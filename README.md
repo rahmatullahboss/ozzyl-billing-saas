@@ -1,6 +1,6 @@
 # Ozzyl Billing SaaS — Billing-only Local QA
 
-**Updated:** 2026-11-05. **Status:** Local billing, owner/cashier, manual SaaS control and email-token identity flows implemented; real PostgreSQL API, Chrome E2E and isolated restore tests. **NOT production-ready/deployed**. See [M4 checkpoint](docs/26-M4-IDENTITY-LOCAL.md).
+**Updated:** 2026-11-05. **Status:** Billing-only MVP and one-shop Docker Pilot package implemented with local QA, Chromium E2E and encrypted backup/restore smoke. **Actual shop setup, HTTPS, physical printer UAT and offsite backup remain pending; not public production-ready.** See [M4 checkpoint](docs/26-M4-IDENTITY-LOCAL.md).
 
 ## Owner's revised instruction (single source of truth)
 **V1 is a VERY BASIC online billing and sales record system. Absolutely NO inventory in V1.** Staff can create and reprint only their permitted bills and see a limited today's summary; only the shop OWNER can view complete revenue totals, historical reports, all-staff analytics and financial exports. Build quickly and correctly. Future versions may add inventory and support every type of business, without forcing redesign.
@@ -46,6 +46,7 @@ Local server only:
 - [M3 Super Admin / subscription extension](docs/25-M3-PLATFORM-SUBSCRIPTION.md).
 - [Resend transactional email provider and local SMTP QA](docs/26-RESEND-EMAIL.md).
 - [M4 Verified email, staff invitations and password recovery](docs/26-M4-IDENTITY-LOCAL.md).
+- [এক দোকানের MVP পাইলট Setup ও Backup Runbook](docs/27-STORE-PILOT-MVP-BN.md): production Docker build, allowlisted signup, encrypted backup, isolated restore. **No MFA or inventory.**
 
 ## Launch gate
 Two synthetic shops, each owner+employee, create a fully-paid bill -> print -> correct/void (owner only) -> owner reports -> cashier restricted summary; tenant/role adversarial tests, retry test, backup independently restored. NO release claims until actual evidence.

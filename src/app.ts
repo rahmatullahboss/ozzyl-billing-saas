@@ -1,6 +1,8 @@
 import Fastify, { type FastifyRequest } from 'fastify';
 import cookie from '@fastify/cookie';
 import rateLimit from '@fastify/rate-limit';
+import fastifyStatic from '@fastify/static';
+import {resolve} from 'node:path';
 import { z, ZodError } from 'zod';
 import { randomUUID, createHash } from 'node:crypto';
 import { pool, scopedTx } from './db.js';
@@ -118,11 +120,22 @@ export async function buildApp() {
     request.log.error({err:error},'Request failed');
     return reply.code(500).send({code:'INTERNAL_ERROR',message:'সার্ভারে সমস্যা হয়েছে'});
   });
-  app.get('/api/health', async ()=>({ok:true,service:'ozzyl-billing',mode:'local-qa'}));
+  app.get('/api/health', async ()=>({ok:true,service:'ozzyl-billing',mode:config.production?'pilot':'local-qa'}));
+  app.get('/api/public-config', async ()=>({signupAvailable:config.signupEnabled}));
+  app.get('/api/ready', async (_request,reply)=>{
+    try {
+      const schema=await pool.query("SELECT to_regclass('public.invoices') IS NOT NULL AS invoices, to_regclass('public.users') IS NOT NULL AS users");
+      if(!schema.rows[0]?.invoices||!schema.rows[0]?.users)return reply.code(503).send({ok:false});
+      return {ok:true};
+    }
+    catch {return reply.code(503).send({ok:false});}
+  });
 
   app.post('/api/auth/register', {config:{rateLimit:{max:6,timeWindow:'1 hour'}}}, async (request,reply)=>{
-    if (!config.localSignup || config.production) bad('SIGNUP_NOT_READY','সাইনআপ শুধু লোকাল QA-তে চালু আছে',403);
+    if (!config.signupEnabled) bad('SIGNUP_NOT_READY','নতুন দোকান নিবন্ধন এখন বন্ধ',403);
     const x=signupInput.parse(request.body);
+    // The first real shop is onboarded by an explicit server-side email allowlist.
+    if (config.production && !config.pilotOwnerEmails.includes(x.email)) bad('SIGNUP_NOT_READY','নতুন দোকান নিবন্ধন এখন বন্ধ',403);
     const password=await passwordHash(x.password);
     const client=await pool.connect();
     let userId='';
@@ -564,5 +577,15 @@ export async function buildApp() {
       return {ok:true,alreadyVoided:false};
     });
   });
+  // In a shop pilot the compiled React app and API share one HTTPS origin.
+  if(config.production || process.env.SERVE_WEB==='true'){
+    await app.register(fastifyStatic,{root:resolve(process.cwd(),'dist/web'),prefix:'/'});
+    app.setNotFoundHandler((request,reply)=>{
+      if(request.method==='GET' && !request.url.startsWith('/api/') && !request.url.split('?')[0].includes('.')){
+        return reply.header('cache-control','no-store').type('text/html').sendFile('index.html');
+      }
+      return reply.code(404).send({code:'NOT_FOUND'});
+    });
+  }
   return app;
 }

@@ -1,0 +1,89 @@
+# Run with docker compose --env-file .env.pilot -f compose.pilot.yml ...
+# Pilot database is not exposed on the host or to the public network.
+name: ozzyl-billing-pilot
+services:
+  postgres:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ozzyl_billing
+      POSTGRES_USER: ozzyl_owner
+      POSTGRES_PASSWORD: ${PILOT_DB_OWNER_PASSWORD:?Set a unique pilot database owner password}
+    volumes:
+      - billing_pilot_pg:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ozzyl_owner -d ozzyl_billing"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+    networks:
+      - billing_private
+  migrate:
+    profiles: ["setup"]
+    build:
+      context: .
+      dockerfile: Dockerfile.pilot
+    image: ozzyl-billing:pilot
+    command: ["node","dist/server/migrate.js"]
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgres://ozzyl_app:${PILOT_DB_APP_PASSWORD:?Set app password}@postgres:5432/ozzyl_billing
+      DATABASE_OWNER_URL: postgres://ozzyl_owner:${PILOT_DB_OWNER_PASSWORD:?Set owner password}@postgres:5432/ozzyl_billing
+      DATABASE_APP_PASSWORD: ${PILOT_DB_APP_PASSWORD:?Set app password}
+      APP_ORIGIN: ${PILOT_APP_ORIGIN:?Set HTTPS store URL}
+      EMAIL_PROVIDER: resend
+      RESEND_API_KEY: ${RESEND_API_KEY:?Set verified provider key}
+      RESEND_FROM: ${RESEND_FROM:?Set verified sender}
+      API_HOST: 0.0.0.0
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - billing_private
+    restart: "no"
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile.pilot
+    image: ozzyl-billing:pilot
+    restart: unless-stopped
+    init: true
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgres://ozzyl_app:${PILOT_DB_APP_PASSWORD:?Set app password}@postgres:5432/ozzyl_billing
+      DATABASE_APP_PASSWORD: ${PILOT_DB_APP_PASSWORD:?Set app password}
+      APP_ORIGIN: ${PILOT_APP_ORIGIN:?Set HTTPS store URL}
+      EMAIL_PROVIDER: resend
+      RESEND_API_KEY: ${RESEND_API_KEY:?Set verified provider key}
+      RESEND_FROM: ${RESEND_FROM:?Set verified sender}
+      API_HOST: 0.0.0.0
+      API_PORT: 8788
+      ENABLE_PILOT_SIGNUP: ${ENABLE_PILOT_SIGNUP:-false}
+      PILOT_OWNER_EMAILS: ${PILOT_OWNER_EMAILS:-}
+    ports:
+      - "127.0.0.1:8788:8788"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - billing_private
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD","node","-e","fetch('http://127.0.0.1:8788/api/ready').then(x=>process.exit(x.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+networks:
+  billing_private:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${PILOT_DOCKER_SUBNET:-10.253.190.0/24}
+volumes:
+  billing_pilot_pg: {}

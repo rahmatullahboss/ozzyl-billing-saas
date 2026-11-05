@@ -24,6 +24,7 @@ export async function migrate() {
     throw error;
   } finally { await client.end(); }
 }
-if (process.argv[1]?.endsWith('migrate.ts')) {
+// Allow both TypeScript local entry and compiled Docker/production entry.
+if (process.argv[1] && /(?:^|\/)migrate\.(?:ts|js)$/.test(process.argv[1])) {
   migrate().catch((error) => { console.error(error); process.exitCode=1; });
 }
