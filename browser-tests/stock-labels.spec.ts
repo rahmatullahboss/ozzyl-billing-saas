@@ -89,6 +89,20 @@ test('Desktop owner: 6-piece 38×25 labels, custom 50×30, batch, scanner and ex
   await page.getByRole('dialog',{name:'রসিদ'}).getByRole('button',{name:'বন্ধ'}).click();
   await page.getByRole('button',{name:'পণ্য তালিকা'}).click();
   await expect(page.locator('.catalog-item').filter({hasText:'টেস্ট পানি ১ লিটার'})).toContainText('স্টক 4 পিস');
+  // Explicit, owner-confirmed resumption avoids an accidental reliance on a stale balance.
+  await productA.getByRole('button',{name:'টেস্ট পানি ১ লিটার সম্পাদনা'}).click();
+  await page.getByLabel('পিস হিসেবে স্টক ট্র্যাক করুন').uncheck();
+  await expect(page.getByText(/স্টক OFF করলে আগের 4 পিস সংরক্ষিত থাকবে/)).toBeVisible();
+  await page.getByRole('button',{name:'পরিবর্তন সেভ করুন'}).click();
+  await expect(productA).toContainText('স্টক ট্র্যাক হয় না');
+  await productA.getByRole('button',{name:'টেস্ট পানি ১ লিটার সম্পাদনা'}).click();
+  await page.getByLabel('পিস হিসেবে স্টক ট্র্যাক করুন').check();
+  await expect(page.getByRole('alert').filter({hasText:'স্টক আবার চালু করলে'})).toContainText('সংরক্ষিত 4 পিস');
+  await expect(page.getByRole('button',{name:'পরিবর্তন সেভ করুন'})).toBeDisabled();
+  await page.getByLabel(/বাস্তব স্টক মিলিয়েছি/).check();
+  await page.getByRole('button',{name:'পরিবর্তন সেভ করুন'}).click();
+  await expect(productA).toContainText('স্টক 4 পিস');
+  await expect(page.getByText(/স্টক ট্র্যাকিং চালু হয়েছে/)).toBeVisible();
   // Reuse the VERIFIED owner session on an independent Chromium mobile-device context.
   // Creating a new shop per mobile check would incorrectly exhaust public signup rate limits.
   const mobile=await browser.newContext({...devices['Pixel 7'],storageState:await context.storageState()});
