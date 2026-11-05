@@ -53,6 +53,7 @@ Local server only:
 
 - [Fastify finalization, VPS/Cloudflare hybrid options, QA schema grants preflight and production release runbook](docs/34-FASTIFY-FINALIZATION-BN.md) — current backend remains Fastify; Hono migration archived.
 - [Public signup browser-smoke repair and private R2 backup cron reliability](docs/35-PUBLIC-SMOKE-BACKUP-CRON-BN.md) — read-only HTTPS smoke, verified restore, cron logging and remaining monitoring work.
+- [Super Admin subscription dashboard, manual renewal history and backup watchdog](docs/36-PLATFORM-SUBSCRIPTION-OPS-BN.md) — server-side shop search/filter/pagination; deployment requires an explicitly approved verified admin account and notification destination.
 
 ## Launch gate
 Two synthetic shops, each owner+employee, create a fully-paid bill -> print -> correct/void (owner only) -> owner reports -> cashier restricted summary; tenant/role adversarial tests, retry test, backup independently restored. NO release claims until actual evidence.
