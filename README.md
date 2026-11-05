@@ -1,12 +1,12 @@
 # Ozzyl Billing SaaS — Billing-only Local QA
 
-**Updated:** 2026-11-05. **Status:** Local billing + owner/cashier + minimal manual SaaS control implemented; unit/PostgreSQL API/Chrome E2E and isolated restore tests PASS. **NOT production-ready/deployed**. See [M3 checkpoint](docs/25-M3-PLATFORM-SUBSCRIPTION.md).
+**Updated:** 2026-11-05. **Status:** Local billing, owner/cashier, manual SaaS control and email-token identity flows implemented; real PostgreSQL API, Chrome E2E and isolated restore tests. **NOT production-ready/deployed**. See [M4 checkpoint](docs/26-M4-IDENTITY-LOCAL.md).
 
 ## Owner's revised instruction (single source of truth)
 **V1 is a VERY BASIC online billing and sales record system. Absolutely NO inventory in V1.** Staff can create and reprint only their permitted bills and see a limited today's summary; only the shop OWNER can view complete revenue totals, historical reports, all-staff analytics and financial exports. Build quickly and correctly. Future versions may add inventory and support every type of business, without forcing redesign.
 
 ## V1: what is in
-- Local QA multi-tenant signup, owner login, manually created cashier credentials and separate roles; secure email invitation/verification is NOT implemented yet.
+- Local QA multi-tenant signup requiring email verification, owner login, email-only cashier invitation, password setup via single-use link and password recovery; no owner-defined cashier passwords. Real SMTP delivery is NOT configured.
 - Free-text invoice line: item/service description, quantity, unit price, line amount. **No product master, barcode, stock, purchase or supplier.**
 - Create/commit bill, automatically assigned unique invoice number, server-authoritative total, simple payment modes (cash/manual mobile/bank record; external verification not claimed), print/reprint receipt.
 - Owner reporting implemented locally: date-range totals, employee and payment breakdown, void/correction and **CSV export**; employees denied those APIs. **Revenue is not profit** because purchases/costs are not tracked.
@@ -33,10 +33,10 @@ TypeScript strict; Vite + React frontend, Fastify Node API, PostgreSQL 18; one m
 
 ## Local development quick start
 Local server only: 
-1. Start the dedicated database container: export OZZYL_BILLING_OWNER_PASSWORD in your local shell, then run `docker compose -f compose.dev.yml up -d postgres`. Use dedicated disposable QA credentials only.
+1. Start isolated QA database and mail capture: set OZZYL_BILLING_OWNER_PASSWORD in your local shell, then run `docker compose -f compose.dev.yml up -d postgres mailpit`. Both database and Mailpit ports are bound to localhost only.
 2. `npm ci` and `npm run db:migrate` (with local DB environment configured).
 3. In terminal A `npm run dev:api`; in terminal B `npm run dev:web`.
-4. Visit `http://127.0.0.1:5175` on the same machine; create synthetic owner/cashier users. **Do not use real customers or publish these local demo credentials.**
+4. Visit `http://127.0.0.1:5175`; create only synthetic owner/cashier addresses. Verify email and invitation links in local Mailpit UI `http://127.0.0.1:55493`. **Do not use real customers or publish QA credentials.**
 5. `npm run verify:local` runs TypeScript, real PostgreSQL API/role tests, unit tests, Vite build, desktop and mobile Chrome E2E. `npm run verify:release-local` additionally runs isolated PostgreSQL restore and production dependency audit.
 
 ## Implementation references
@@ -44,6 +44,7 @@ Local server only:
 - [M1 local QA result](docs/23-M1-LOCAL-IMPLEMENTATION-STATUS.md).
 - [M2 Chrome, CSV, staff access and restore](docs/24-M2-LOCAL-QA.md).
 - [M3 Super Admin / subscription extension](docs/25-M3-PLATFORM-SUBSCRIPTION.md).
+- [M4 Verified email, staff invitations and password recovery](docs/26-M4-IDENTITY-LOCAL.md).
 
 ## Launch gate
 Two synthetic shops, each owner+employee, create a fully-paid bill -> print -> correct/void (owner only) -> owner reports -> cashier restricted summary; tenant/role adversarial tests, retry test, backup independently restored. NO release claims until actual evidence.

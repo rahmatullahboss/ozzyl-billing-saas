@@ -20,7 +20,7 @@ export async function actorFromRequest(request: FastifyRequest): Promise<Actor |
   const token = request.cookies[cookieName];
   if (!token) return null;
   const result = await pool.query(
-    "SELECT u.id,u.display_name AS name,u.email FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at > now()",
+    "SELECT u.id,u.display_name AS name,u.email FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at > now() AND u.email_verified_at IS NOT NULL",
     [digest(token)]
   );
   return result.rowCount ? result.rows[0] as Actor : null;
