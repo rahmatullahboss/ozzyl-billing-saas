@@ -148,6 +148,14 @@ test('PostgreSQL: billing + cashier restrictions + owner reports + RLS + replay'
   assert.equal(report.statusCode,200,report.body);
   assert.equal(report.json().totalMinor,5000);
   assert.equal(report.json().count,1);
+  assert.equal(report.json().byDay.length,1);
+  assert.equal(report.json().byDay[0].count,1);
+  assert.equal(report.json().byDay[0].totalMinor,5000);
+  assert.equal(report.json().byDay.reduce((sum:number,d:{totalMinor:number})=>sum+d.totalMinor,0),report.json().totalMinor);
+  assert.match(report.json().byDay[0].date,/^2026-\d{2}-\d{2}$/);
+  const otherShopReport=await send('GET','/api/shops/'+B.id+'/reports'+dateQuery,undefined,B.cookie);
+  assert.equal(otherShopReport.statusCode,200);
+  assert.deepEqual(otherShopReport.json().byDay,[]);
   const csv=await send('GET','/api/shops/'+A.id+'/reports/export.csv'+dateQuery,undefined,A.cookie);
   assert.equal(csv.statusCode,200,csv.body);
   assert.match(String(csv.headers['content-type']),/text\/csv/);
@@ -165,6 +173,7 @@ test('PostgreSQL: billing + cashier restrictions + owner reports + RLS + replay'
   const afterVoid=await send('GET','/api/shops/'+A.id+'/reports'+dateQuery,undefined,A.cookie);
   assert.equal(afterVoid.json().totalMinor,0);
   assert.equal(afterVoid.json().voidCount,1);
+  assert.deepEqual(afterVoid.json().byDay,[]);
   const otherRls=await scopedTx(B.id,async tx=>tx.query('SELECT id FROM invoices WHERE id=$1',[id]));
   assert.equal(otherRls.rowCount,0);
   const noShop=await pool.query('SELECT id FROM invoices WHERE id=$1',[id]);

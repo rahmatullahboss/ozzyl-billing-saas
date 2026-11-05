@@ -9,7 +9,7 @@
 - Public multi-tenant signup requiring email verification; 14-day shop trial, owner login, email-only cashier invitation, password setup via single-use link and password recovery; production email via verified Resend domain.
 - Free-text invoice line: item/service description, quantity, unit price, line amount. **Reusable product name/SKU/price shortcuts; no barcode, stock, purchase or supplier.**
 - Create/commit bill, automatically assigned unique invoice number, server-authoritative total, simple payment modes (cash/manual mobile/bank record; external verification not claimed), print/reprint receipt.
-- Owner reporting implemented locally: date-range totals, employee and payment breakdown, void/correction and **CSV export**; employees denied those APIs. **Revenue is not profit** because purchases/costs are not tracked.
+- Owner-only report infographics: date-range revenue and invoice KPIs, Bangladesh-time daily sales trend, employee and payment-method comparisons, void/correction and **CSV export**; employees denied those APIs. **Revenue is not profit** because purchases/costs are not tracked.
 - Staff default: create bill; view/reprint own today's bills; own today summary only. Other staff and owner reports denied by API. Optional owner-controlled today-store aggregate is **future**, not implemented.
 - Audit, owner-only void, idempotency/retries, data isolation and minimal SaaS expiration/renewal enforced on server. **SaaS payment verification is NOT implemented; platform admins only manually extend subscription with audit.**
 - Simple cash/money paid vs due **V1 policy**: first pilot requires fully-paid invoices; optional due/customer ledger is Phase 1.1 and must not block initial launch. Expenses and net profit also deferred.
@@ -49,6 +49,7 @@ Local server only:
 - [Historical one-shop pilot runbook](docs/27-STORE-PILOT-MVP-BN.md); superseded by the canonical public deployment.
 - [PUBLIC SaaS deployment & encrypted R2 backup](docs/28-PUBLIC-SAAS-DEPLOYMENT-BN.md) — same codebase, open verified-email signup. **No MFA or inventory.**
 - [Reusable product catalog, shop logo and multi-paper invoice templates](docs/29-CATALOG-PRINT-DESIGN-BN.md).
+- [Owner-only visual reports and daily sales trends](docs/31-REPORT-INFOGRAPHICS-BN.md).
 
 ## Launch gate
 Two synthetic shops, each owner+employee, create a fully-paid bill -> print -> correct/void (owner only) -> owner reports -> cashier restricted summary; tenant/role adversarial tests, retry test, backup independently restored. NO release claims until actual evidence.
