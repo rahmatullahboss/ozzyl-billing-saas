@@ -52,6 +52,7 @@ Local server only:
 - [Owner-only visual reports and daily sales trends](docs/31-REPORT-INFOGRAPHICS-BN.md).
 
 - [Fastify finalization, VPS/Cloudflare hybrid options, QA schema grants preflight and production release runbook](docs/34-FASTIFY-FINALIZATION-BN.md) — current backend remains Fastify; Hono migration archived.
+- [Public signup browser-smoke repair and private R2 backup cron reliability](docs/35-PUBLIC-SMOKE-BACKUP-CRON-BN.md) — read-only HTTPS smoke, verified restore, cron logging and remaining monitoring work.
 
 ## Launch gate
 Two synthetic shops, each owner+employee, create a fully-paid bill -> print -> correct/void (owner only) -> owner reports -> cashier restricted summary; tenant/role adversarial tests, retry test, backup independently restored. NO release claims until actual evidence.
