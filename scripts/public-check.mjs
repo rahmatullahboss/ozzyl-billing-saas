@@ -16,9 +16,10 @@ try{
     return response.json();
   });
   if(config.signupAvailable!==true)throw new Error('Public signup is not enabled yet');
-  await page.getByRole('button',{name:'নতুন দোকান খুলুন'}).click();
+  // The current public landing CTA is a link, not the retired login-page button.
+  await page.getByRole('link',{name:/১৪ দিন ফ্রি শুরু করুন/}).click();
   await page.getByRole('heading',{name:'নতুন দোকান তৈরি করুন'}).waitFor({state:'visible'});
-  await page.goto(origin+'/#signup',{waitUntil:'networkidle'});
+  await page.goto(origin+'/signup#signup',{waitUntil:'networkidle'});
   await page.getByRole('heading',{name:'নতুন দোকান তৈরি করুন'}).waitFor({state:'visible'});
   console.log(JSON.stringify({
     status:'PASS',

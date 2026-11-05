@@ -39,4 +39,9 @@ The existing `web/landing.css` is the design source. The shared theme tokens are
 - Local release verification: TypeScript, 15/15 API/unit tests, 12/12 browser E2E, build, 20-metric isolated restore and production-dependency npm audit all PASS.
 - Browser-based simulated print checks still pass. Physical thermal printer verification is outside this release.
 
-Deployment confirmation, Git SHA and smoke test should be appended to this report only after commands successfully execute.
+## Production release verification — 2026-11-05
+- Tested and GitHub-pushed runtime source `main`: `4372266cdf560441dc440f68b7df47714f521901`.
+- Docker `ozzyl-billing:public` rebuilt and app recreated from clean main; runtime image ID begins `cf551ec1b624`. PostgreSQL migrations applied; app and DB healthy.
+- Pre/post-release encrypted production R2 backup roundtrip verified by checksum and independent restore. Stock and financial relations retain forced RLS.
+- Updated read-only `scripts/public-check.mjs` to use the current landing CTA link and `/signup#signup`; live HTTPS Chromium returned **PASS**, HTTP 200, signup enabled, 14-day trial, signup form visible. No live account, invoice or payment was created.
+- Physical printer/scanner UAT remains outside this release. Owner granted standing authorization for subsequent qualified releases, with mandatory safety gates and no GitHub Actions.
