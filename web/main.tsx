@@ -6,6 +6,7 @@ import './style.css';
 import './staff.css';
 import './platform.css';
 import {SecureAuth} from './SecureAuth.js';
+import {LandingPage} from './LandingPage.js';
 import {ProductCatalog,BrandingSettings,listCatalog,paperOptions,type ShopProduct,type ShopBranding,type PrintPaper} from './StoreTools.js';
 import './receipt-enhancements.css';
 import {ReportInsights,type ReportVisualData} from './ReportInsights.js';
@@ -149,7 +150,12 @@ function App(){
     catch(e){setError((e as Error).message);}
   }
   if(loading)return <div className="loading">Ozzyl Billing চালু হচ্ছে…</div>;
-  if(!session)return <SecureAuth done={identify}/>;
+  if(!session){
+    // Public homepage is separate from authenticated billing and token-based auth flows.
+    const authPath=/^\/(login|signup)\/?$/.test(window.location.pathname);
+    const authHash=/^#(?:signup$|(?:verify|invite|reset)=)/.test(window.location.hash);
+    return authPath||authHash?<SecureAuth done={identify}/>:<LandingPage/>;
+  }
   if(!shop)return <div className="empty">দোকান পাওয়া যায়নি</div>;
   return <>
   <div className="app">
@@ -166,7 +172,7 @@ function App(){
           <button className={view==='branding'?'active':''} onClick={()=>setView('branding')}><Settings2 size={18}/>দোকান ও বিল ডিজাইন</button></>}
         {session.isPlatformAdmin&&<button className={view==='platform'?'active':''} onClick={()=>setView('platform')}><Shield size={18}/>SaaS Super Admin</button>}
       </nav>
-      <div className="sidebar-bottom"><span><Shield size={15}/>{owner?'OWNER ACCESS':'CASHIER ACCESS'}</span><button onClick={()=>post('/auth/logout',{}).then(()=>{setSession(null);setReceipt(null);})}><LogOut size={18}/>লগআউট</button></div>
+      <div className="sidebar-bottom"><span><Shield size={15}/>{owner?'OWNER ACCESS':'CASHIER ACCESS'}</span><button onClick={()=>post('/auth/logout',{}).then(()=>{window.history.replaceState(null,'','/login');setSession(null);setReceipt(null);})}><LogOut size={18}/>লগআউট</button></div>
     </aside>
     <main className="content">
       <header className="topbar"><div className="location">দোকান <ChevronRight size={14}/> {view==='billing'?'নতুন বিল':view==='today'?'আজকের হিসাব':view==='reports'?'সম্পূর্ণ রিপোর্ট':view==='staff'?'কর্মচারী':view==='catalog'?'পণ্য তালিকা':view==='branding'?'দোকান ও বিল ডিজাইন':'SaaS Super Admin'}</div><div className="profile"><span className="avatar">{session.user.name.slice(0,1)}</span><div><strong>{session.user.name}</strong><small>{owner?'Owner':'Cashier'}</small></div></div></header>

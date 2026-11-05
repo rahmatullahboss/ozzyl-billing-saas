@@ -9,8 +9,7 @@ test('Platform Super Admin is explicit and can extend subscription with audit',a
   const email='platform-'+tag+'@example.invalid';
   const password=['QA','Owner','Pass','93'].join('');
   const shopName='Platform QA '+tag;
-  await page.goto('/');
-  await page.getByRole('button',{name:'নতুন দোকান খুলুন'}).click();
+  await page.goto('/signup#signup');
   await page.getByLabel('নাম',{exact:true}).fill('QA Platform Operator');
   await page.getByLabel('দোকানের নাম').fill(shopName);
   await page.getByLabel('ইমেইল').fill(email);
