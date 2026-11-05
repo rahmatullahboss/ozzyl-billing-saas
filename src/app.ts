@@ -348,22 +348,48 @@ export async function buildApp() {
     return {user:actor,shops:r.rows.map(x=>({id:x.shop_id,name:x.name,role:x.role,activeUntil:x.active_until})),isPlatformAdmin:!!platform.rowCount};
   });
   // Platform control plane: SaaS metadata only; these routes cannot read merchant invoices.
+  // Subscription control-plane analytics: shop metadata only (no merchant bills).
+  app.get('/api/platform/overview',async(request)=>{
+    await requirePlatformAdmin(request);
+    const r=await pool.query(
+      "SELECT COUNT(*)::int AS total,COUNT(*) FILTER(WHERE active_until>now())::int AS active,COUNT(*) FILTER(WHERE active_until>now() AND active_until<=now()+interval '7 days')::int AS expiring,COUNT(*) FILTER(WHERE active_until<=now())::int AS expired,COUNT(*) FILTER(WHERE created_at>=now()-interval '30 days')::int AS new_last_30_days FROM shops"
+    );
+    const x=r.rows[0];
+    return {total:x.total,active:x.active,expiringSoon:x.expiring,
+      expired:x.expired,newLast30Days:x.new_last_30_days};
+  });
+  const platformListInput=z.object({
+    search:z.string().trim().max(100).default(''),
+    status:z.enum(['ALL','ACTIVE','EXPIRING','EXPIRED']).default('ALL'),
+    page:z.coerce.number().int().min(1).max(100000).default(1),
+    limit:z.coerce.number().int().min(1).max(100).default(100)
+  });
   app.get('/api/platform/shops',async(request)=>{
     await requirePlatformAdmin(request);
+    const query=platformListInput.parse(request.query);
+    const where="FROM shops s JOIN users u ON u.id=s.owner_user_id WHERE ($1::text='' OR s.name ILIKE '%'||$1||'%' OR s.slug ILIKE '%'||$1||'%' OR u.email ILIKE '%'||$1||'%') AND ($2::text='ALL' OR ($2='ACTIVE' AND s.active_until>now()) OR ($2='EXPIRING' AND s.active_until>now() AND s.active_until<=now()+interval '7 days') OR ($2='EXPIRED' AND s.active_until<=now()))";
+    const count=await pool.query('SELECT COUNT(*)::int AS total '+where,[query.search,query.status]);
+    const total=count.rows[0].total as number;
+    const offset=(query.page-1)*query.limit;
     const result=await pool.query(
-      'SELECT s.id,s.slug,s.name,s.active_until,s.created_at,u.email AS owner_email FROM shops s JOIN users u ON u.id=s.owner_user_id ORDER BY s.created_at DESC LIMIT 100'
+      'SELECT s.id,s.slug,s.name,s.active_until,s.created_at,u.email AS owner_email '+where+
+        ' ORDER BY s.created_at DESC,s.id DESC LIMIT $3 OFFSET $4',
+      [query.search,query.status,query.limit,offset]
     );
-    return {shops:result.rows.map(x=>({
-      id:x.id,slug:x.slug,name:x.name,ownerEmail:x.owner_email,
-      activeUntil:x.active_until,createdAt:x.created_at,
-      status:new Date(x.active_until).getTime()>Date.now()?'ACTIVE':'EXPIRED'
-    })),truncated:result.rowCount===100};
+    const now=Date.now();
+    return {shops:result.rows.map(x=>{
+      const expiry=new Date(x.active_until).getTime();
+      return {id:x.id,slug:x.slug,name:x.name,ownerEmail:x.owner_email,
+        activeUntil:x.active_until,createdAt:x.created_at,
+        status:expiry<=now?'EXPIRED':expiry<=now+7*86400_000?'EXPIRING':'ACTIVE'};
+    }),total,page:query.page,limit:query.limit,pages:Math.max(1,Math.ceil(total/query.limit)),
+      hasNext:offset+result.rows.length<total,truncated:offset+result.rows.length<total};
   });
   app.get('/api/platform/shops/:shopId/subscription/history',async(request)=>{
     await requirePlatformAdmin(request);
     const {shopId}=idParams.parse(request.params);
     const result=await pool.query(
-      'SELECT id,old_until,new_until,days_added,reason,created_at FROM platform_subscription_audit WHERE shop_id=$1 ORDER BY created_at DESC LIMIT 100',
+      'SELECT a.id,a.old_until,a.new_until,a.days_added,a.reason,a.created_at,u.display_name AS actor_name FROM platform_subscription_audit a JOIN users u ON u.id=a.actor_user_id WHERE a.shop_id=$1 ORDER BY a.created_at DESC LIMIT 100',
       [shopId]
     );
     return {events:result.rows};
