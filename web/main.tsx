@@ -4,9 +4,11 @@ import {Plus, Receipt, Users, BarChart3, LogOut, Wallet, Printer, Trash2, Shield
 import {calculateLines,takaToMinor,formatBDT} from '../src/money.js';
 import './style.css';
 import './staff.css';
+import './platform.css';
 
 type Shop={id:string;name:string;role:'OWNER'|'CASHIER';activeUntil:string};
-type Session={user:{id:string;name:string;email:string};shops:Shop[]};
+type Session={user:{id:string;name:string;email:string};shops:Shop[];isPlatformAdmin:boolean};
+type PlatformShop={id:string;slug:string;name:string;ownerEmail:string;activeUntil:string;createdAt:string;status:'ACTIVE'|'EXPIRED'};
 type Bill={id:string;number:string;status:string;totalMinor:number;issuedAt:string;cashierName?:string};
 type ReceiptData=Bill&{storeName:string;lines:{description:string;quantity:string;unitPriceMinor:number;lineTotalMinor:number}[];payments:{method:string;amountMinor:number}[]};
 type Today={date:string;count:number;totalMinor:number;bills:Bill[]};
@@ -26,7 +28,7 @@ const post=<T,>(url:string,body:unknown,headers?:Record<string,string>)=>api<T>(
 
 function App(){
   const [session,setSession]=useState<Session|null>(null),[loading,setLoading]=useState(true);
-  const [view,setView]=useState<'billing'|'today'|'reports'|'staff'>('billing');
+  const [view,setView]=useState<'billing'|'today'|'reports'|'staff'|'platform'>('billing');
   const [shopId,setShopId]=useState('');
   const [rows,setRows]=useState<Row[]>([mkRow()]);
   const [method,setMethod]=useState('CASH');
@@ -36,6 +38,8 @@ function App(){
   const [from,setFrom]=useState(day()),[to,setTo]=useState(day());
   const [staff,setStaff]=useState<{id:string;display_name:string;email:string;role:string;active:boolean}[]>([]);
   const [addStaff,setAddStaff]=useState(false);
+  const [platformShops,setPlatformShops]=useState<PlatformShop[]>([]);
+  const pendingRenewal=useRef<Map<string,{key:string;body:{days:number;reason:string}}>>(new Map());
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
   const inFlight=useRef<{key:string;body:unknown}|null>(null);
   const shop=session?.shops.find(x=>x.id===shopId)??session?.shops[0];
@@ -50,9 +54,36 @@ function App(){
     if(view==='today')api<Today>('/shops/'+shop.id+'/my/today').then(setToday).catch(e=>setError(e.message));
     if(view==='reports'&&owner)void refreshReport();
     if(view==='staff'&&owner)void refreshStaff();
+    if(view==='platform'&&session?.isPlatformAdmin)void refreshPlatform();
   },[view,shop?.id]);
   async function refreshReport(){if(!shop)return;try{setReport(await api<Report>('/shops/'+shop.id+'/reports?from='+from+'&to='+to));}catch(e){setError((e as Error).message);}}
   async function refreshStaff(){if(!shop)return;try{const r=await api<{staff:typeof staff}>('/shops/'+shop.id+'/staff');setStaff(r.staff);}catch(e){setError((e as Error).message);}}
+  async function refreshPlatform(){
+    if(!session?.isPlatformAdmin)return;
+    try{const result=await api<{shops:PlatformShop[]}>('/platform/shops');setPlatformShops(result.shops);}
+    catch(e){setError((e as Error).message);}
+  }
+  async function extendSubscription(target:PlatformShop){
+    if(!session?.isPlatformAdmin)return;
+    let pending=pendingRenewal.current.get(target.id);
+    if(!pending){
+      const daysInput=window.prompt('কত দিন মেয়াদ বাড়াবেন? (১–৩৬৫)', '30');
+      if(daysInput===null)return;
+      const days=Number(daysInput);
+      if(!Number.isInteger(days)||days<1||days>365){setError('১ থেকে ৩৬৫ দিনের পূর্ণসংখ্যা দিন।');return;}
+      const reason=window.prompt('অনুমোদনের কারণ লিখুন (অন্তত ৮ অক্ষর):');
+      if(!reason||reason.trim().length<8){setError('মেয়াদ বৃদ্ধির কারণ লিখতে হবে।');return;}
+      pending={key:crypto.randomUUID(),body:{days,reason:reason.trim()}};
+      pendingRenewal.current.set(target.id,pending);
+    }
+    try{
+      await post('/platform/shops/'+target.id+'/subscription/extend',pending.body,{'idempotency-key':pending.key});
+      pendingRenewal.current.delete(target.id);
+      setNotice('মেয়াদ বাড়ানো হয়েছে; অডিট হিস্টরিতে রেকর্ড রয়েছে।');
+      await refreshPlatform();
+    }catch(e){setError((e as Error).message+' — একই অনুরোধ আবার পাঠাতে “মেয়াদ বাড়ান” চাপুন।');}
+  }
+
   function update(id:string,key:keyof Row,value:string){if(inFlight.current)return;setRows(prev=>prev.map(r=>r.id===id?{...r,[key]:value}:r));}
   function reset(){inFlight.current=null;setRows([mkRow()]);setMethod('CASH');setReceipt(null);setError('');setNotice('');}
   async function submit(){
@@ -94,11 +125,12 @@ function App(){
         <button className={view==='today'?'active':''} onClick={()=>setView('today')}><Receipt size={18}/>আমার আজকের হিসাব</button>
         {owner&&<><button className={view==='reports'?'active':''} onClick={()=>setView('reports')}><BarChart3 size={18}/>সম্পূর্ণ রিপোর্ট</button>
           <button className={view==='staff'?'active':''} onClick={()=>setView('staff')}><Users size={18}/>কর্মচারী</button></>}
+        {session.isPlatformAdmin&&<button className={view==='platform'?'active':''} onClick={()=>setView('platform')}><Shield size={18}/>SaaS Super Admin</button>}
       </nav>
       <div className="sidebar-bottom"><span><Shield size={15}/>{owner?'OWNER ACCESS':'CASHIER ACCESS'}</span><button onClick={()=>post('/auth/logout',{}).then(()=>{setSession(null);setReceipt(null);})}><LogOut size={18}/>লগআউট</button></div>
     </aside>
     <main className="content">
-      <header className="topbar"><div className="location">দোকান <ChevronRight size={14}/> {view==='billing'?'নতুন বিল':view==='today'?'আজকের হিসাব':view==='reports'?'সম্পূর্ণ রিপোর্ট':'কর্মচারী'}</div><div className="profile"><span className="avatar">{session.user.name.slice(0,1)}</span><div><strong>{session.user.name}</strong><small>{owner?'Owner':'Cashier'}</small></div></div></header>
+      <header className="topbar"><div className="location">দোকান <ChevronRight size={14}/> {view==='billing'?'নতুন বিল':view==='today'?'আজকের হিসাব':view==='reports'?'সম্পূর্ণ রিপোর্ট':view==='staff'?'কর্মচারী':'SaaS Super Admin'}</div><div className="profile"><span className="avatar">{session.user.name.slice(0,1)}</span><div><strong>{session.user.name}</strong><small>{owner?'Owner':'Cashier'}</small></div></div></header>
       <div className="page">
         {error&&<div role="alert" className="alert error">{error}<button onClick={()=>setError('')}>বন্ধ</button></div>}
         {notice&&<div className="alert success">{notice}</div>}
@@ -136,6 +168,15 @@ function App(){
         {view==='staff'&&owner&&<><div className="heading"><div><div className="eyebrow">TEAM</div><h1>কর্মচারী</h1><p>ক্যাশিয়ার শুধু নিজের আজকের হিসাব দেখতে পারবে।</p></div><button className="primary" onClick={()=>setAddStaff(true)}><Plus size={16}/>যোগ করুন</button></div>
           <section className="panel breakdown">{staff.map(s=><div className="break-row" key={s.id}><span><strong>{s.display_name}</strong><small>{s.email} · {s.role}</small></span><span className="staff-actions"><span className="status">{s.active?'সক্রিয়':'বন্ধ'}</span>{s.role==='CASHIER'&&s.active&&<button className="danger-btn" onClick={()=>disableStaff(s.id,s.display_name)}>অ্যাক্সেস বন্ধ</button>}</span></div>)}</section>
           {addStaff&&<AddStaff shopId={shop.id} close={()=>setAddStaff(false)} done={()=>{setAddStaff(false);void refreshStaff();}}/>}
+        </>}
+        {view==='platform'&&session.isPlatformAdmin&&<>
+          <div className="heading"><div><div className="eyebrow">PLATFORM CONTROL</div><h1>SaaS Super Admin</h1><p>দোকানের সাবস্ক্রিপশন ও মেয়াদ। বিক্রির বিস্তারিত এখানে দেখানো হয় না।</p></div><button className="secondary" onClick={refreshPlatform}><RefreshCw size={16}/>রিফ্রেশ</button></div>
+          <section className="panel tablepanel"><div className="table-scroll"><table className="platform-table">
+            <thead><tr><th>দোকান</th><th>মালিকের ইমেইল</th><th>অবস্থা</th><th>মেয়াদ</th><th>ম্যানেজ</th></tr></thead>
+            <tbody>{platformShops.map(s=><tr key={s.id}><td><strong>{s.name}</strong><small className="platform-slug">{s.slug}</small></td><td>{s.ownerEmail}</td><td><span className={'status '+(s.status==='ACTIVE'?'posted':'voided')}>{s.status==='ACTIVE'?'সক্রিয়':'মেয়াদ শেষ'}</span></td><td>{dateText(s.activeUntil)}</td><td><button className="secondary platform-extend" onClick={()=>extendSubscription(s)}>মেয়াদ বাড়ান</button></td></tr>)}
+              {!platformShops.length&&<tr><td colSpan={5} className="nothing">কোনো দোকান পাওয়া যায়নি</td></tr>}</tbody>
+          </table></div></section>
+          <p className="platform-warning">ম্যানুয়াল মেয়াদ বৃদ্ধি শুধু অনুমোদিত ও যাচাইকৃত পেমেন্ট/পরীক্ষার জন্য। এটি স্বয়ংক্রিয় পেমেন্ট যাচাই নয়।</p>
         </>}
       </div>
     </main>

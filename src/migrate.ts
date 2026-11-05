@@ -12,9 +12,11 @@ export async function migrate() {
       const escaped = config.appPassword.replaceAll("'", "''");
       await client.query("CREATE ROLE ozzyl_app LOGIN PASSWORD '" + escaped + "' NOSUPERUSER NOBYPASSRLS");
     }
-    const sql = await readFile(new URL('../sql/001_init.sql', import.meta.url), 'utf8');
     await client.query('BEGIN');
-    await client.query(sql);
+    for (const filename of ['001_init.sql','002_platform.sql']) {
+      const sql = await readFile(new URL('../sql/'+filename, import.meta.url), 'utf8');
+      await client.query(sql);
+    }
     await client.query('COMMIT');
     console.log('Schema migrated; financial tables use forced RLS');
   } catch(error) {
