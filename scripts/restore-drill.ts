@@ -10,6 +10,8 @@ import {randomBytes} from 'node:crypto';
 
 if(process.env.OZZYL_RESTORE_DRILL!=='1') throw new Error('Set OZZYL_RESTORE_DRILL=1 to allow this local QA drill');
 const source='ozzyl-billing-local-postgres-1';
+const sourceDb=process.env.OZZYL_RESTORE_SOURCE_DB??'ozzyl_billing';
+if(!['ozzyl_billing','ozzyl_billing_stock_agent_qa'].includes(sourceDb))throw new Error('Refusing unexpected QA source DB');
 const target='ozzyl-billing-restore-'+randomBytes(5).toString('hex');
 const password=randomBytes(32).toString('base64url');
 
@@ -27,11 +29,11 @@ function docker(args:string[],input?:Buffer,extraEnv?:Record<string,string>):Run
 }
 function sqlCount(container:string,table:string,valueColumn:'total_minor'|'amount_minor'|'unit_price_minor'='total_minor'){
   // Identifiers from a fixed allowlist; table is not taken from untrusted input.
-  return docker(['exec',container,'psql','-U','ozzyl_owner','-d','ozzyl_billing','-tA','-c',
+  return docker(['exec',container,'psql','-U','ozzyl_owner','-d',sourceDb,'-tA','-c',
     "SELECT count(*)::text||','||coalesce(sum("+valueColumn+"),0)::text FROM "+table]).stdout.toString('utf8').trim();
 }
 function sqlScalar(container:string,statement:string){
-  return docker(['exec',container,'psql','-U','ozzyl_owner','-d','ozzyl_billing','-tA','-c',statement]).stdout.toString('utf8').trim();
+  return docker(['exec',container,'psql','-U','ozzyl_owner','-d',sourceDb,'-tA','-c',statement]).stdout.toString('utf8').trim();
 }
 
 let running=false;
@@ -47,6 +49,12 @@ try{
     shops:sqlScalar(source,'SELECT count(*) FROM shops'),
     payments:sqlCount(source,'invoice_payments','amount_minor'),
     products:sqlCount(source,'catalog_products','unit_price_minor'),
+    stockTotal:sqlScalar(source,'SELECT coalesce(sum(stock_on_hand),0)::text FROM catalog_products'),
+    stockStateHash:sqlScalar(source,"SELECT md5(coalesce(string_agg(id::text||':'||track_stock::text||':'||stock_on_hand::text||':'||barcode_code,'|' ORDER BY id),'')) FROM catalog_products"),
+    stockMovementCount:sqlScalar(source,'SELECT count(*) FROM stock_movements'),
+    stockMovementHash:sqlScalar(source,"SELECT md5(coalesce(string_agg(id::text||':'||product_id::text||':'||kind||':'||delta_pieces::text||':'||before_pieces::text||':'||after_pieces::text||':'||coalesce(reverses_id::text,''),'|' ORDER BY id),'')) FROM stock_movements"),
+    stockLinkedLines:sqlScalar(source,'SELECT count(*) FROM invoice_lines WHERE product_id IS NOT NULL'),
+    labelPrefsHash:sqlScalar(source,"SELECT md5(coalesce(string_agg(id::text||':'||label_width_mm::text||':'||label_height_mm::text||':'||label_gap_mm::text||':'||label_margin_mm::text||':'||label_columns::text||':'||label_page_format,'|' ORDER BY id),'')) FROM shops"),
     catalogHash:sqlScalar(source,"SELECT md5(coalesce(string_agg(id::text||':'||name||':'||active::text||':'||unit_price_minor::text,'|' ORDER BY id),'')) FROM catalog_products"),
     brandingHash:sqlScalar(source,"SELECT md5(coalesce(string_agg(id::text||':'||name||':'||receipt_address||':'||receipt_phone||':'||receipt_footer||':'||coalesce(receipt_logo_data_url,'')||':'||default_paper,'|' ORDER BY id),'')) FROM shops"),
     audit:sqlScalar(source,'SELECT count(*) FROM audit_events'),
@@ -55,19 +63,19 @@ try{
     renewalHash:sqlScalar(source,"SELECT md5(coalesce(string_agg(id::text||':'||request_hash||':'||extract(epoch from new_until)::text,'|' ORDER BY id),'')) FROM platform_subscription_audit"),
     hash:sqlScalar(source,"SELECT md5(coalesce(string_agg(id::text||':'||invoice_no::text||':'||status||':'||total_minor::text,'|' ORDER BY id),'')) FROM invoices")
   };
-  const dump=docker(['exec',source,'pg_dump','-U','ozzyl_owner','-d','ozzyl_billing','--format=custom','--no-owner']).stdout;
+  const dump=docker(['exec',source,'pg_dump','-U','ozzyl_owner','-d',sourceDb,'--format=custom','--no-owner']).stdout;
   if(dump.length<500)throw new Error('Unexpectedly short PostgreSQL dump');
-  docker(['run','--rm','-d','--name',target,'--network','none','-e','POSTGRES_DB=ozzyl_billing',
+  docker(['run','--rm','-d','--name',target,'--network','none','-e','POSTGRES_DB='+sourceDb,
     '-e','POSTGRES_USER=ozzyl_owner','-e','POSTGRES_PASSWORD','postgres:18'],undefined,{POSTGRES_PASSWORD:password});
   running=true;
   let ready=false;
   for(let attempt=0;attempt<40;attempt++){
-    const result=spawnSync('docker',['exec',target,'psql','-U','ozzyl_owner','-d','ozzyl_billing','-tA','-c','SELECT 1'],{timeout:5000,encoding:'utf8'});
+    const result=spawnSync('docker',['exec',target,'psql','-U','ozzyl_owner','-d',sourceDb,'-tA','-c','SELECT 1'],{timeout:5000,encoding:'utf8'});
     if(result.status===0){ready=true;break;}
     await new Promise(resolve=>setTimeout(resolve,300));
   }
   if(!ready)throw new Error('Temporary PostgreSQL restore container never became ready');
-  docker(['exec','-i',target,'pg_restore','-U','ozzyl_owner','-d','ozzyl_billing','--no-owner','--no-acl','--exit-on-error'],dump);
+  docker(['exec','-i',target,'pg_restore','-U','ozzyl_owner','-d',sourceDb,'--no-owner','--no-acl','--exit-on-error'],dump);
   const restoredStats={
     invoices:sqlCount(target,'invoices'),
     users:sqlScalar(target,'SELECT count(*) FROM users'),
@@ -76,6 +84,12 @@ try{
     shops:sqlScalar(target,'SELECT count(*) FROM shops'),
     payments:sqlCount(target,'invoice_payments','amount_minor'),
     products:sqlCount(target,'catalog_products','unit_price_minor'),
+    stockTotal:sqlScalar(target,'SELECT coalesce(sum(stock_on_hand),0)::text FROM catalog_products'),
+    stockStateHash:sqlScalar(target,"SELECT md5(coalesce(string_agg(id::text||':'||track_stock::text||':'||stock_on_hand::text||':'||barcode_code,'|' ORDER BY id),'')) FROM catalog_products"),
+    stockMovementCount:sqlScalar(target,'SELECT count(*) FROM stock_movements'),
+    stockMovementHash:sqlScalar(target,"SELECT md5(coalesce(string_agg(id::text||':'||product_id::text||':'||kind||':'||delta_pieces::text||':'||before_pieces::text||':'||after_pieces::text||':'||coalesce(reverses_id::text,''),'|' ORDER BY id),'')) FROM stock_movements"),
+    stockLinkedLines:sqlScalar(target,'SELECT count(*) FROM invoice_lines WHERE product_id IS NOT NULL'),
+    labelPrefsHash:sqlScalar(target,"SELECT md5(coalesce(string_agg(id::text||':'||label_width_mm::text||':'||label_height_mm::text||':'||label_gap_mm::text||':'||label_margin_mm::text||':'||label_columns::text||':'||label_page_format,'|' ORDER BY id),'')) FROM shops"),
     catalogHash:sqlScalar(target,"SELECT md5(coalesce(string_agg(id::text||':'||name||':'||active::text||':'||unit_price_minor::text,'|' ORDER BY id),'')) FROM catalog_products"),
     brandingHash:sqlScalar(target,"SELECT md5(coalesce(string_agg(id::text||':'||name||':'||receipt_address||':'||receipt_phone||':'||receipt_footer||':'||coalesce(receipt_logo_data_url,'')||':'||default_paper,'|' ORDER BY id),'')) FROM shops"),
     audit:sqlScalar(target,'SELECT count(*) FROM audit_events'),
@@ -84,7 +98,7 @@ try{
     renewalHash:sqlScalar(target,"SELECT md5(coalesce(string_agg(id::text||':'||request_hash||':'||extract(epoch from new_until)::text,'|' ORDER BY id),'')) FROM platform_subscription_audit"),
     hash:sqlScalar(target,"SELECT md5(coalesce(string_agg(id::text||':'||invoice_no::text||':'||status||':'||total_minor::text,'|' ORDER BY id),'')) FROM invoices")
   };
-  const rls=sqlScalar(target,"SELECT bool_and(relrowsecurity AND relforcerowsecurity) FROM pg_class WHERE relname IN ('invoices','invoice_lines','invoice_payments','idempotency_keys','audit_events','catalog_products')");
+  const rls=sqlScalar(target,"SELECT bool_and(relrowsecurity AND relforcerowsecurity) FROM pg_class WHERE relname IN ('invoices','invoice_lines','invoice_payments','idempotency_keys','audit_events','catalog_products','stock_movements')");
   if(rls!=='t')throw new Error('Forced RLS was not restored on all financial tables');
   for(const key of Object.keys(sourceStats) as (keyof typeof sourceStats)[]){
     if(restoredStats[key]!==sourceStats[key])throw new Error('Restore mismatch: '+key);

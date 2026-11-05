@@ -3,11 +3,11 @@
 **Updated:** 2026-11-05. **Status:** Canonical Public SaaS Docker/Cloudflare deployment at billing.ozzyl.com. Signup, trial, verified owner login, cashier invitations, billing and reports use the SAME codebase. Backups in private R2 with independent restore checks. Physical thermal printer and public human-browser signup acceptance remain to be verified. See [public release runbook](docs/28-PUBLIC-SAAS-DEPLOYMENT-BN.md).
 
 ## Owner's revised instruction (single source of truth)
-**V1 is a simple online billing and sales record system, with reusable saved product/service shortcuts but NO stock or purchase management.** Staff can create and reprint only their permitted bills and see a limited today's summary; only the shop OWNER can view complete revenue totals, historical reports, all-staff analytics and financial exports. Build quickly and correctly. Future versions may add inventory and support every type of business, without forcing redesign.
+**The same Fastify billing SaaS now includes an owner-authorized basic optional per-product piece-stock, barcode and label module (source/tested locally; not automatically deployed). No purchases, warehouse transfers or supplier management.** Staff can create and reprint only their permitted bills and see a limited today's summary; only the shop OWNER can view complete revenue totals, historical reports, all-staff analytics and financial exports. Build quickly and correctly. Advanced inventory can follow later without forcing an unrelated redesign.
 
 ## V1: what is in
 - Public multi-tenant signup requiring email verification; 14-day shop trial, owner login, email-only cashier invitation, password setup via single-use link and password recovery; production email via verified Resend domain.
-- Free-text invoice line: item/service description, quantity, unit price, line amount. **Reusable product name/SKU/price shortcuts; no barcode, stock, purchase or supplier.**
+- Free-text invoice line: item/service description, quantity, unit price, line amount. **Reusable product name/SKU/price shortcuts, optional per-product stock ON/OFF, POS barcode scan and 1D/QR labels. No purchases or supplier module.**
 - Create/commit bill, automatically assigned unique invoice number, server-authoritative total, simple payment modes (cash/manual mobile/bank record; external verification not claimed), print/reprint receipt.
 - Owner-only report infographics: date-range revenue and invoice KPIs, Bangladesh-time daily sales trend, employee and payment-method comparisons, void/correction and **CSV export**; employees denied those APIs. **Revenue is not profit** because purchases/costs are not tracked.
 - Staff default: create bill; view/reprint own today's bills; own today summary only. Other staff and owner reports denied by API. Optional owner-controlled today-store aggregate is **future**, not implemented.
@@ -16,7 +16,7 @@
 - Ordinary merchant receipts only; specific VAT/NBR-certified invoices require separate legal/regulatory check.
 
 ## V1 intentionally NOT in
-NO inventory, stock, variants, barcode, purchases, suppliers, shifts, expense accounting, salary, multi-branch, online PSP, subscription auto-charge, customer due ledger, offline sale, restaurant KOT, pharmacy, full accounting, POS hardware integration, or GitHub Actions/CI.
+NO advanced inventory, warehouse, variants, purchase/AP, suppliers, shifts, expense accounting, salary, multi-branch, online PSP, subscription auto-charge, customer due ledger, offline sale, restaurant KOT, pharmacy, full accounting, paid native printer adapter, or GitHub Actions/CI. Physical device scanning/printing still requires UAT.
 
 ## Tech choice
 TypeScript strict; Vite + React frontend, Fastify Node API, PostgreSQL 18; one modular monolith, Docker Compose isolated local database. **Tested locally with Node 22.23.2** and npm lockfile. No microservices.

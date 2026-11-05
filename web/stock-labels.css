@@ -1,0 +1,32 @@
+/* Labels UI only; never change receipt printing rules. */
+.stock-modal-backdrop{position:fixed;inset:0;background:rgba(12,20,31,.65);z-index:220;overflow:auto;padding:14px;display:flex;align-items:flex-start;justify-content:center}
+.stock-modal{width:min(960px,100%);margin:14px auto;background:#fff;color:#182332;border-radius:14px;padding:20px;box-shadow:0 18px 55px rgba(0,0,0,.3)}
+.stock-modal-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.stock-modal-head h2{margin:0;font-size:1.35rem}
+.stock-form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin:16px 0}
+.stock-form-grid label{display:flex;flex-direction:column;gap:5px;font-size:.83rem;font-weight:600}
+.stock-form-grid input,.stock-form-grid select{width:100%;padding:9px;border:1px solid #b4becb;border-radius:7px;color:#182332;background:white}
+.stock-label-toggles{display:flex;flex-wrap:wrap;gap:16px;margin-bottom:15px}
+.stock-queue{border:1px solid #d5deea;border-radius:9px;padding:12px;max-height:180px;overflow:auto}
+.stock-queue-line{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 0;border-bottom:1px solid #edf1f5}
+.stock-queue-line:last-child{border-bottom:0}
+.stock-queue-line span{min-width:0;overflow-wrap:anywhere}
+.stock-queue-line small{display:block;color:#64748b;font-size:.75rem}
+.stock-queue-line input{width:82px;padding:8px;border:1px solid #adb8c8;border-radius:7px}
+.stock-preview-panel{padding:14px;border:1px solid #dae1ea;border-radius:9px;overflow:auto;background:#fafafa}
+.stock-true-size{margin-top:10px;border:1px dashed #94a3b8;background:#fff;box-sizing:border-box;overflow:hidden;display:flex;align-items:center;justify-content:center}
+.stock-preview-content{width:100%;height:100%;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:.2mm;font-family:Arial,sans-serif;color:#000}
+.stock-preview-content .symbol{flex:none;display:block}
+.stock-preview-content .symbol svg{display:block;max-width:none;shape-rendering:crispEdges}
+.stock-preview-content .product-title{width:100%;height:3mm;font-size:7pt;line-height:3mm;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center}
+.stock-preview-content .human-code{font-family:monospace;font-size:8pt;font-weight:700;line-height:3.5mm;height:3.5mm;white-space:nowrap;letter-spacing:.25mm}
+.stock-preview-content .product-price{font-size:7pt;line-height:2.8mm;height:2.8mm}
+.stock-preview-content .product-sku{font-size:6pt;line-height:2.4mm;height:2.4mm}
+.stock-modal-actions{display:flex;gap:9px;justify-content:flex-end;flex-wrap:wrap;margin-top:18px}
+.stock-product-actions{display:flex;gap:6px;flex-wrap:wrap}
+.stock-product-actions button{font-size:.8rem}
+.stock-product-meta{display:block;color:#526174;font-size:.76rem}
+.stock-batch-list{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin:12px 0}
+.stock-form-extra{display:flex;flex-wrap:wrap;align-items:center;gap:10px;font-size:.85rem}
+.stock-form-extra input{max-width:125px}
+@media(max-width:650px){.stock-modal{padding:12px}.stock-form-grid{grid-template-columns:1fr 1fr}.stock-modal-actions{justify-content:stretch}.stock-modal-actions button{flex:1}}

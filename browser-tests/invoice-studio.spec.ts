@@ -66,6 +66,8 @@ test('50-line Bengali invoice prints with correct A4 PDF pagination and temporar
   await page.getByLabel('পাসওয়ার্ড').fill('visual-design-qa-99');
   await page.getByRole('button',{name:'দোকান তৈরি করুন'}).click();
   await page.goto(await mailLink(email,'verify'));
+  // Authentication completes asynchronously after the verification token is consumed.
+  await expect(page.getByRole('heading',{name:'নতুন বিল তৈরি করুন'})).toBeVisible();
   const bill=await page.evaluate(async()=>{
     const me=await fetch('/api/me').then(r=>r.json());
     const lines=Array.from({length:50},(_,i)=>({description:'দীর্ঘ বাংলা পণ্যের নাম – Premium bulk invoice item '+String(i+1)+' / বিশেষ পণ্য ২০২৬',quantity:'1',unitPriceMinor:12345}));

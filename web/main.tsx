@@ -22,7 +22,7 @@ type Bill={id:string;number:string;status:string;totalMinor:number;issuedAt:stri
 type ReceiptData=Bill&{storeName:string;storeAddress:string;storePhone:string;storeLogoDataUrl:string|null;footer:string;defaultPaper:PrintPaper;defaultTemplate?:ReceiptTemplate;lines:{description:string;quantity:string;unitPriceMinor:number;lineTotalMinor:number}[];payments:{method:string;amountMinor:number}[]};
 type Today={date:string;count:number;totalMinor:number;bills:Bill[]};
 type Report=ReportVisualData&{bills:Bill[];truncated:boolean};
-type Row={id:string;description:string;quantity:string;price:string};
+type Row={id:string;description:string;quantity:string;price:string;productId?:string};
 const day=()=>new Date(Date.now()+21600000).toISOString().slice(0,10);
 const dayOffset=(n:number)=>new Date(Date.now()+21600000-n*86400000).toISOString().slice(0,10);
 const mkRow=():Row=>({id:crypto.randomUUID(),description:'',quantity:'1',price:''});
@@ -44,6 +44,7 @@ function App(){
   const [method,setMethod]=useState('CASH');
   const [receipt,setReceipt]=useState<ReceiptData|null>(null);
   const [products,setProducts]=useState<ShopProduct[]>([]);
+  const [scanValue,setScanValue]=useState(''),[scanBusy,setScanBusy]=useState(false);
   const [printPaper,setPrintPaper]=useState<PrintPaper>('POS80');
   const [printTemplate,setPrintTemplate]=useState<ReceiptTemplate>('classic');
   const [today,setToday]=useState<Today|null>(null);
@@ -115,17 +116,35 @@ function App(){
     }catch(e){setError((e as Error).message+' — একই অনুরোধ আবার পাঠাতে “মেয়াদ বাড়ান” চাপুন।');}
   }
 
-  function update(id:string,key:keyof Row,value:string){if(inFlight.current)return;setRows(prev=>prev.map(r=>r.id===id?{...r,[key]:value}:r));}
+  function update(id:string,key:keyof Row,value:string){if(inFlight.current)return;setRows(prev=>prev.map(r=>r.id===id?{...r,[key]:value,...(key==='description'?{productId:undefined}:{})}:r));}
   function reset(){inFlight.current=null;setRows([mkRow()]);setMethod('CASH');setReceipt(null);setError('');setNotice('');}
   function chooseProduct(rowId:string,productId:string){
     const match=products.find(p=>p.id===productId);if(!match||inFlight.current)return;
-    setRows(prev=>prev.map(r=>r.id===rowId?{...r,description:match.name,price:(match.unitPriceMinor/100).toFixed(2)}:r));
+    setRows(prev=>prev.map(r=>r.id===rowId?{...r,productId:match.id,description:match.name,price:(match.unitPriceMinor/100).toFixed(2)}:r));
+  }
+  async function scanProduct(){
+    if(!shop||scanBusy||inFlight.current)return;
+    const code=scanValue.trim().toUpperCase();setScanValue('');
+    if(!code)return;
+    setScanBusy(true);setError('');
+    try{
+      const result=await api<{product:ShopProduct}>('/shops/'+shop.id+'/products/scan/'+encodeURIComponent(code));
+      const p=result.product;
+      if(p.trackStock&&p.stockOnHand<1)throw Error('পর্যাপ্ত স্টক নেই: '+p.name+' — আছে ০ পিস');
+      setRows(current=>{
+        const prior=current.find(r=>r.productId===p.id);
+        if(prior)return current.map(r=>r.id===prior.id?{...r,quantity:String(Number(r.quantity)+1)}:r);
+        const empty=current.find(r=>!r.description.trim()&&!r.productId);
+        if(empty)return current.map(r=>r.id===empty.id?{...r,productId:p.id,description:p.name,quantity:'1',price:(p.unitPriceMinor/100).toFixed(2)}:r);
+        return [...current,{...mkRow(),productId:p.id,description:p.name,quantity:'1',price:(p.unitPriceMinor/100).toFixed(2)}];
+      });
+    }catch(e){setError((e as Error).message)}finally{setScanBusy(false)}
   }
   async function submit(){
     if(!shop||busy)return;setBusy(true);setError('');
     try{
       if(!inFlight.current){
-        const lines=rows.map(r=>({description:r.description.trim(),quantity:r.quantity,unitPriceMinor:takaToMinor(r.price)}));
+        const lines=rows.map(r=>({description:r.description.trim(),quantity:r.quantity,unitPriceMinor:takaToMinor(r.price),...(r.productId?{productId:r.productId}:{})}));
         const info=calculateLines(lines);
         if(info.totalMinor<=0)throw Error('বিলের মোট শূন্য নয়');
         inFlight.current={key:crypto.randomUUID(),body:{lines,payments:[{method,amountMinor:info.totalMinor}]}};
@@ -189,12 +208,13 @@ function App(){
         {view==='dashboard'&&owner&&<OwnerDashboard shopName={shop.name} report={report} loading={reportLoading} openBilling={()=>setView('billing')} openReports={()=>setView('reports')} openSettings={()=>setView('branding')} openBill={openBill}/>}
         {view==='billing'&&<>
           <div className="heading"><div><div className="eyebrow">QUICK BILLING</div><h1>নতুন বিল তৈরি করুন</h1><p>পণ্যের নাম, পরিমাণ ও দাম দিলেই বিল প্রস্তুত।</p></div><span className="date-tag"><CalendarDays size={16}/>{new Date().toLocaleDateString('bn-BD',{timeZone:'Asia/Dhaka',day:'numeric',month:'long',year:'numeric'})}</span></div>
+          <section className="panel" style={{marginBottom:14,padding:14}}><label htmlFor="scan-product-code"><strong>বারকোড স্ক্যান করুন</strong></label><div style={{display:'flex',gap:10,marginTop:8}}><input id="scan-product-code" aria-label="বারকোড স্ক্যান" placeholder="Code 128 স্ক্যান করুন অথবা কোড লিখে Enter দিন" value={scanValue} disabled={scanBusy||!!inFlight.current} onChange={e=>setScanValue(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();void scanProduct();}}}/><button type="button" className="secondary" disabled={scanBusy||!!inFlight.current} onClick={()=>void scanProduct()}>যোগ করুন</button></div><p>স্ক্যান করা পণ্য বিলে যোগ হবে; স্টক শুধু বিল কনফার্ম হলে কমবে।</p></section>
           <div className="bill-grid">
-            <section className="panel formpanel"><div className="panel-top"><div><h2>বিলের বিবরণ</h2><p>যেকোনো পণ্য বা সেবার নাম লিখুন</p></div><span className="itemcounter">{rows.length} টি আইটেম</span></div>
+            <section className="panel formpanel"><div className="panel-top"><div><h2>বিলের বিবরণ</h2><p>সেভ করা পণ্য বা ফ্রি-টেক্সট সেবা ব্যবহার করুন</p></div><span className="itemcounter">{rows.length} টি আইটেম</span></div>
               <div className="line-head"><span>পণ্য / সেবার নাম</span><span>পরিমাণ</span><span>একক দাম (৳)</span><span></span></div>
               {rows.map((r,i)=><div className="itemline" key={r.id}>
                 <div className="item-description"><input aria-label="পণ্যের নাম" placeholder={'আইটেম '+(i+1)+' এর নাম'} value={r.description} disabled={!!inFlight.current} onChange={e=>update(r.id,'description',e.target.value)}/>
-                  {products.length>0&&<select aria-label="সেভ করা পণ্য" defaultValue="" disabled={!!inFlight.current} onChange={e=>{chooseProduct(r.id,e.target.value);e.target.value='';}}><option value="">সেভ করা পণ্য বাছুন…</option>{products.map(p=><option key={p.id} value={p.id}>{p.name} — {formatBDT(p.unitPriceMinor)}</option>)}</select>}</div>
+                  {products.length>0&&<select aria-label="সেভ করা পণ্য" value={r.productId||''} disabled={!!inFlight.current} onChange={e=>{if(e.target.value)chooseProduct(r.id,e.target.value);else setRows(prev=>prev.map(x=>x.id===r.id?{...x,productId:undefined}:x));}}><option value="">সেভ করা পণ্য বাছুন…</option>{products.map(p=><option key={p.id} value={p.id}>{p.name} — {formatBDT(p.unitPriceMinor)} {p.trackStock?' (স্টক '+p.stockOnHand+')':''}</option>)}</select>}</div>
                 <input aria-label="পরিমাণ" inputMode="decimal" value={r.quantity} disabled={!!inFlight.current} onChange={e=>update(r.id,'quantity',e.target.value)}/>
                 <input aria-label="দাম" inputMode="decimal" placeholder="0.00" value={r.price} disabled={!!inFlight.current} onChange={e=>update(r.id,'price',e.target.value)}/>
                 <button className="icon-btn" disabled={rows.length===1||!!inFlight.current} title="সরান" onClick={()=>setRows(x=>x.filter(z=>z.id!==r.id))}><Trash2 size={16}/></button>

@@ -1,7 +1,8 @@
-import React,{useEffect,useState} from 'react';
+import React,{useEffect,useRef,useState} from 'react';
 import {Check,ImagePlus,PackagePlus,Save,Search,RotateCcw,Palette} from 'lucide-react';
 import {formatBDT,takaToMinor} from '../src/money.js';
 import {InvoicePaper,InvoiceTemplateGallery,previewInvoice} from './InvoiceTemplates.js';
+const StockLabels=React.lazy(async()=>({default:(await import('./StockLabels.js')).StockLabels}));
 
 export type PrintPaper='POS58'|'POS80'|'A5'|'A4'|'LETTER';
 export type ReceiptTemplate='classic'|'minimal'|'modern'|'ledger'|'blue'|'emerald';
@@ -13,7 +14,7 @@ export const templateOptions:{value:ReceiptTemplate;label:string;detail:string;c
   {value:'blue',label:'Executive Blue',detail:'রঙিন প্রিন্ট',color:true},
   {value:'emerald',label:'Emerald Accent',detail:'রঙিন প্রিন্ট',color:true}
 ];
-export type ShopProduct={id:string;name:string;sku:string;unitPriceMinor:number;active:boolean};
+export type ShopProduct={id:string;name:string;sku:string;unitPriceMinor:number;active:boolean;trackStock:boolean;stockOnHand:number;barcodeCode:string};
 export type ShopBranding={
   name:string;address:string;phone:string;footer:string;
   logoDataUrl:string|null;defaultPaper:PrintPaper;defaultTemplate:ReceiptTemplate
@@ -43,18 +44,24 @@ export function ProductCatalog({shopId,onSaved}:{shopId:string;onSaved?:()=>void
   const [items,setItems]=useState<ShopProduct[]>([]);
   const [name,setName]=useState(''),[sku,setSku]=useState(''),[price,setPrice]=useState('');
   const [editing,setEditing]=useState<string|null>(null);
+  const [trackStock,setTrackStock]=useState(false),[initialStock,setInitialStock]=useState('0');
+  const [selected,setSelected]=useState<string[]>([]),[printSelection,setPrintSelection]=useState<ShopProduct[]>([]);
+  const [adjusting,setAdjusting]=useState<ShopProduct|null>(null);
+  const [movementKind,setMovementKind]=useState<'IN'|'OUT'|'CORRECTION'>('IN'),[movementQty,setMovementQty]=useState('1'),[movementReason,setMovementReason]=useState('');
+  const [history,setHistory]=useState<{product:ShopProduct;rows:{kind:string;deltaPieces:number;beforePieces:number;afterPieces:number;reason:string;createdAt:string}[]}|null>(null);
   const [filter,setFilter]=useState('');
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
+  const pendingAdjustment=useRef<{productId:string;key:string;body:{kind:'IN'|'OUT'|'CORRECTION';quantity:number;reason:string}}|null>(null);
   async function reload(){
     const result=await storeFetch<{products:ShopProduct[]}>('/shops/'+shopId+'/products');
     setItems(result.products);
   }
   useEffect(()=>{setItems([]);void reload().catch(e=>setError(e.message));},[shopId]);
-  function clear(){setEditing(null);setName('');setSku('');setPrice('');}
+  function clear(){setEditing(null);setName('');setSku('');setPrice('');setTrackStock(false);setInitialStock('0');}
   async function submit(e:React.FormEvent){
     e.preventDefault();setBusy(true);setError('');setNotice('');
     try{
-      const payload={name,sku,unitPriceMinor:takaToMinor(price),active:true};
+      const payload={name,sku,unitPriceMinor:takaToMinor(price),active:editing?(items.find(p=>p.id===editing)?.active??true):true,trackStock,...(editing?{}:{initialStockPieces:Number(initialStock)})};
       await storeFetch('/shops/'+shopId+'/products'+(editing?'/'+editing:''),editing?'PATCH':'POST',payload);
       await reload();onSaved?.();clear();
       setNotice(editing?'পণ্য আপডেট হয়েছে।':'পণ্য সেভ হয়েছে; এখন বিলে ব্যবহার করা যাবে।');
@@ -65,22 +72,45 @@ export function ProductCatalog({shopId,onSaved}:{shopId:string;onSaved?:()=>void
     setError('');
     try{
       await storeFetch('/shops/'+shopId+'/products/'+p.id,'PATCH',{
-        name:p.name,sku:p.sku,unitPriceMinor:p.unitPriceMinor,active:!p.active
+        name:p.name,sku:p.sku,unitPriceMinor:p.unitPriceMinor,active:!p.active,trackStock:p.trackStock
       });
       await reload();onSaved?.();
     }catch(e){setError((e as Error).message);}
   }
-  const filtered=items.filter(p=>(p.name+' '+p.sku).toLowerCase().includes(filter.toLowerCase()));
+  const filtered=items.filter(p=>(p.name+' '+p.sku+' '+p.barcodeCode).toLowerCase().includes(filter.toLowerCase()));
+  async function adjustStock(e:React.FormEvent){
+    e.preventDefault();if(!adjusting)return;
+    const q=Number(movementQty);
+    if(!Number.isSafeInteger(q)||q<0||q>1_000_000_000){setError('স্টকের পরিমাণ সঠিক পূর্ণসংখ্যা দিন');return;}
+    setBusy(true);setError('');
+    try{
+      const body={kind:movementKind,quantity:q,reason:movementReason};
+      const pending=pendingAdjustment.current;
+      if(!pending||pending.productId!==adjusting.id||JSON.stringify(pending.body)!==JSON.stringify(body))pendingAdjustment.current={productId:adjusting.id,key:crypto.randomUUID(),body};
+      const res=await fetch('/api/shops/'+shopId+'/products/'+adjusting.id+'/stock',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json','x-ozzyl-client':'1','idempotency-key':pendingAdjustment.current!.key},body:JSON.stringify(body)});
+      const data=await res.json();if(!res.ok)throw Error(data.message||'স্টক পরিবর্তন ব্যর্থ');
+      pendingAdjustment.current=null;
+      setAdjusting(null);setMovementReason('');await reload();onSaved?.();setNotice('স্টক সমন্বয় ও অডিট হিস্টরি সেভ হয়েছে।');
+    }catch(err){setError((err as Error).message)}finally{setBusy(false)}
+  }
+  async function showHistory(p:ShopProduct){
+    setError('');
+    try{const data=await storeFetch<{movements:typeof history extends never ? never : {kind:string;deltaPieces:number;beforePieces:number;afterPieces:number;reason:string;createdAt:string}[]}>('/shops/'+shopId+'/products/'+p.id+'/stock-history');setHistory({product:p,rows:data.movements});}
+    catch(err){setError((err as Error).message)}
+  }
   return <div className="store-tools-layout">
     <section className="panel store-tool-card">
       <div className="tool-eyebrow"><PackagePlus size={17}/>{editing?'পণ্য সম্পাদনা':'নতুন পণ্য সেভ করুন'}</div>
-      <h2>পণ্যের তথ্য</h2><p className="tool-muted">বারবার টাইপ না করে পরের বিলগুলোতে সরাসরি বেছে নিন। স্টক গণনা হবে না।</p>
+      <h2>পণ্যের তথ্য</h2><p className="tool-muted">স্টক ট্র্যাকিং ঐচ্ছিক। পুরোনো পণ্যগুলোতে স্টক গণনা স্বয়ংক্রিয়ভাবে চালু হবে না।</p>
       {error&&<p className="alert error" role="alert">{error}</p>}
       {notice&&<p className="alert success">{notice}</p>}
       <form className="tool-fields" onSubmit={submit}>
         <label>পণ্যের নাম<input required maxLength={160} value={name} onChange={e=>setName(e.target.value)} placeholder="যেমন: মিনারেল ওয়াটার ১ লিটার"/></label>
         <label>SKU / কোড (ঐচ্ছিক)<input maxLength={48} value={sku} onChange={e=>setSku(e.target.value)} placeholder="PRD-001"/></label>
         <label>বিক্রয় মূল্য (৳)<input required inputMode="decimal" value={price} onChange={e=>setPrice(e.target.value)} placeholder="0.00"/></label>
+        <label className="stock-form-extra"><input type="checkbox" checked={trackStock} onChange={e=>setTrackStock(e.target.checked)}/> পিস হিসেবে স্টক ট্র্যাক করুন</label>
+        {!editing&&trackStock&&<label>প্রাথমিক স্টক (পিস)<input aria-label="প্রাথমিক স্টক" type="number" min="0" max="1000000000" step="1" value={initialStock} onChange={e=>setInitialStock(e.target.value)}/></label>}
+        {editing&&<p className="tool-muted">বর্তমান স্টক পরিবর্তন করতে নিচে “স্টক সমন্বয়” ব্যবহার করুন।</p>}
         <button className="primary" disabled={busy}><Save size={17}/>{busy?'সেভ হচ্ছে…':editing?'পরিবর্তন সেভ করুন':'পণ্য সেভ করুন'}</button>
         {editing&&<button type="button" className="secondary" onClick={clear}><RotateCcw size={16}/>বাতিল</button>}
       </form>
@@ -88,15 +118,27 @@ export function ProductCatalog({shopId,onSaved}:{shopId:string;onSaved?:()=>void
     <section className="panel store-tool-card">
       <div className="tool-eyebrow"><Search size={17}/>সেভ করা পণ্য</div>
       <div className="product-title-row"><h2>পণ্য তালিকা</h2><span>{items.filter(p=>p.active).length} টি চালু</span></div>
-      <input className="catalog-search" aria-label="পণ্য খুঁজুন" placeholder="নাম বা SKU দিয়ে খুঁজুন…" value={filter} onChange={e=>setFilter(e.target.value)}/>
+      <input className="catalog-search" aria-label="পণ্য খুঁজুন" placeholder="নাম, SKU বা বারকোড দিয়ে খুঁজুন…" value={filter} onChange={e=>setFilter(e.target.value)}/>
+      <div className="stock-batch-list"><span>{selected.length}টি নির্বাচিত</span><button type="button" className="secondary" disabled={!selected.length} onClick={()=>setPrintSelection(items.filter(p=>selected.includes(p.id)))}>নির্বাচিত পণ্যের লেবেল ব্যাচ</button><button type="button" className="text-btn" onClick={()=>setSelected(filtered.map(p=>p.id))}>সব নির্বাচন</button><button type="button" className="text-btn" onClick={()=>setSelected([])}>নির্বাচন বাতিল</button></div>
       <div className="catalog-list">{filtered.map(p=><div className="catalog-item" key={p.id}>
-        <div><strong>{p.name}</strong><small>{p.sku||'কোনো SKU নেই'} · {p.active?'চালু':'বন্ধ'}</small></div>
+        <div><label className="stock-product-actions"><input aria-label={p.name+' নির্বাচন'} type="checkbox" checked={selected.includes(p.id)} onChange={e=>setSelected(v=>e.target.checked?[...v.filter(id=>id!==p.id),p.id]:v.filter(id=>id!==p.id))}/><strong>{p.name}</strong></label><small>{p.sku||'কোনো SKU নেই'} · {p.active?'চালু':'বন্ধ'}</small><span className="stock-product-meta">{p.barcodeCode} · {p.trackStock?'স্টক '+p.stockOnHand+' পিস':'স্টক ট্র্যাক হয় না'}</span></div>
         <div className="catalog-actions"><b>{formatBDT(p.unitPriceMinor)}</b>
-          <button className="secondary" onClick={()=>{setEditing(p.id);setName(p.name);setSku(p.sku);setPrice(priceText(p.unitPriceMinor));setError('');}} aria-label={p.name+' সম্পাদনা'}>Edit</button>
+          <button className="secondary" onClick={()=>{setEditing(p.id);setName(p.name);setSku(p.sku);setPrice(priceText(p.unitPriceMinor));setTrackStock(p.trackStock);setError('');}} aria-label={p.name+' সম্পাদনা'}>সম্পাদনা</button>
+          <button type="button" className="secondary" onClick={()=>setPrintSelection([p])}>বারকোড / লেবেল প্রিন্ট</button>
+          <button type="button" className="secondary" disabled={!p.trackStock} onClick={()=>{pendingAdjustment.current=null;setAdjusting(p);setMovementKind('IN');setMovementQty('1');setMovementReason('');}}>স্টক সমন্বয়</button>
+          <button type="button" className="text-btn" onClick={()=>void showHistory(p)}>হিস্টরি</button>
           <button className="text-btn" onClick={()=>void toggle(p)}>{p.active?'বন্ধ':'চালু'}</button>
         </div>
       </div>)}{filtered.length===0&&<p className="tool-muted">কোনো পণ্য পাওয়া যায়নি।</p>}</div>
     </section>
+    {adjusting&&<div className="stock-modal-backdrop" role="dialog" aria-label="স্টক সমন্বয়"><div className="stock-modal"><h2>{adjusting.name} — স্টক সমন্বয়</h2><p>বর্তমান স্টক: {adjusting.stockOnHand} পিস</p><form className="tool-fields" onSubmit={e=>void adjustStock(e)}>
+      <label>পরিবর্তনের ধরন<select value={movementKind} onChange={e=>setMovementKind(e.target.value as 'IN'|'OUT'|'CORRECTION')}><option value="IN">স্টক যোগ করুন</option><option value="OUT">স্টক বাদ দিন</option><option value="CORRECTION">সঠিক মোট স্টক সেট করুন</option></select></label>
+      <label>{movementKind==='CORRECTION'?'সঠিক মোট স্টক':'পিস সংখ্যা'}<input required aria-label="স্টক পিস সংখ্যা" type="number" min={movementKind==='CORRECTION'?'0':'1'} max="1000000000" step="1" value={movementQty} onChange={e=>setMovementQty(e.target.value)}/></label>
+      <label>সমন্বয়ের কারণ<input required minLength={3} maxLength={300} value={movementReason} onChange={e=>setMovementReason(e.target.value)} placeholder="কেন স্টক পরিবর্তন হচ্ছে?"/></label>
+      <div className="stock-modal-actions"><button className="secondary" type="button" onClick={()=>{pendingAdjustment.current=null;setAdjusting(null);}}>বাতিল</button><button className="primary" disabled={busy}>স্টক সেভ</button></div>
+    </form></div></div>}
+    {history&&<div className="stock-modal-backdrop" role="dialog" aria-label="স্টক হিস্টরি"><div className="stock-modal"><div className="stock-modal-head"><h2>{history.product.name} — অডিট হিস্টরি</h2><button className="secondary" onClick={()=>setHistory(null)}>বন্ধ</button></div>{history.rows.map((m,i)=><p key={i}>{new Date(m.createdAt).toLocaleString('bn-BD')} — {m.kind} {m.deltaPieces>0?'+':''}{m.deltaPieces} পিস ({m.beforePieces}→{m.afterPieces}) — {m.reason}</p>)}{!history.rows.length&&<p>কোনো স্টক মুভমেন্ট নেই।</p>}</div></div>}
+    {printSelection.length>0&&<React.Suspense fallback={<p>লেবেল প্রিভিউ লোড হচ্ছে…</p>}><StockLabels shopId={shopId} products={printSelection} onClose={()=>setPrintSelection([])}/></React.Suspense>}
   </div>;
 }
 async function processLogo(file:File){
