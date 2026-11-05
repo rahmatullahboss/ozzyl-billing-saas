@@ -1,0 +1,107 @@
+import {test,expect,devices,type Page} from '@playwright/test';
+import {randomUUID} from 'node:crypto';
+import {mailLink} from '../tests/mailpit.js';
+
+async function ownerSetup(page:Page){
+  const tag=randomUUID().slice(0,10),email='labels-'+tag+'@example.invalid';
+  await page.goto('/');
+  await page.getByRole('button',{name:'নতুন দোকান খুলুন'}).click();
+  await page.getByLabel('নাম',{exact:true}).fill('Stock Owner');
+  await page.getByLabel('দোকানের নাম').fill('QA Labels '+tag);
+  await page.getByLabel('ইমেইল').fill(email);
+  await page.getByLabel('পাসওয়ার্ড').fill('a'.repeat(16));
+  await page.getByRole('button',{name:'দোকান তৈরি করুন'}).click();
+  await page.goto(await mailLink(email,'verify'));
+  await expect(page.getByRole('heading',{name:'নতুন বিল তৈরি করুন'})).toBeVisible();
+  await page.getByRole('button',{name:'পণ্য তালিকা'}).click();
+}
+async function makeProduct(page:Page,name:string,sku:string,pieces:number){
+  await page.getByLabel('পণ্যের নাম').fill(name);
+  await page.getByLabel('SKU / কোড (ঐচ্ছিক)').fill(sku);
+  await page.getByLabel('বিক্রয় মূল্য (৳)').fill('45.50');
+  await page.getByLabel('পিস হিসেবে স্টক ট্র্যাক করুন').check();
+  await page.getByLabel('প্রাথমিক স্টক').fill(String(pieces));
+  await page.getByRole('button',{name:'পণ্য সেভ করুন'}).click();
+  await expect(page.getByText('পণ্য সেভ হয়েছে; এখন বিলে ব্যবহার করা যাবে।')).toBeVisible();
+}
+function getDimensions(pdf:Buffer){
+  return [...pdf.toString('latin1').matchAll(/\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)/g)]
+    .map(m=>({w:Number(m[1]),h:Number(m[2])}));
+}
+const pt=mm=>mm*72/25.4;
+test('Desktop owner: 6-piece 38×25 labels, custom 50×30, batch, scanner and exact stock',async({page,context,browser})=>{
+  await ownerSetup(page);
+  await makeProduct(page,'টেস্ট পানি ১ লিটার','WATER-PW',6);
+  await makeProduct(page,'টেস্ট বিস্কুট','BISCUIT-PW',10);
+  await expect(page.getByText('স্টক 6 পিস')).toBeVisible();
+  const productA=page.locator('.catalog-item').filter({hasText:'টেস্ট পানি ১ লিটার'});
+  const code=(await productA.locator('.stock-product-meta').innerText()).match(/O\d{6,12}/)?.[0];
+  expect(code).toMatch(/^O\d{6,12}$/);
+  await productA.getByRole('button',{name:'বারকোড / লেবেল প্রিন্ট'}).click();
+  const modal=page.getByRole('dialog',{name:'বারকোড ও লেবেল প্রিন্ট'});
+  await expect(modal).toContainText('মোট 6টি লেবেল');
+  await expect(modal.getByLabel('লেবেলের মাপ')).toHaveValue('38x25');
+  const trueSize=modal.locator('.stock-true-size');
+  const box=await trueSize.evaluate(el=>({width:getComputedStyle(el).width,height:getComputedStyle(el).height,inlineWidth:(el as HTMLElement).style.width,inlineHeight:(el as HTMLElement).style.height}));
+  expect(box.inlineWidth).toBe('38mm');expect(box.inlineHeight).toBe('25mm');
+  const pop=page.waitForEvent('popup');
+  await modal.getByRole('button',{name:/প্রিন্ট \/ PDF/}).click();
+  const labelPage=await pop;
+  await labelPage.waitForLoadState();
+  expect(await labelPage.locator('.label').count()).toBe(6);
+  const pdf=await labelPage.pdf({preferCSSPageSize:true,printBackground:true});
+  const pages=getDimensions(pdf);
+  expect(pages.length).toBeGreaterThan(0);
+  expect(Math.abs(pages[0].w-pt(38))).toBeLessThan(2);
+  expect(Math.abs(pages[0].h-pt(25))).toBeLessThan(2);
+  await labelPage.close();
+  await modal.getByLabel('লেবেল প্রস্থ').fill('50');
+  await modal.getByLabel('লেবেল উচ্চতা').fill('30');
+  await modal.getByLabel('টেস্ট পানি ১ লিটার লেবেল সংখ্যা').fill('10');
+  page.once('dialog',d=>d.accept());
+  const customPopup=page.waitForEvent('popup');
+  await modal.getByRole('button',{name:/প্রিন্ট \/ PDF/}).click();
+  const custom=await customPopup;await custom.waitForLoadState();
+  expect(await custom.locator('.label').count()).toBe(10);
+  const boxes=getDimensions(await custom.pdf({preferCSSPageSize:true,printBackground:true}));
+  expect(Math.abs(boxes[0].w-pt(50))).toBeLessThan(2);
+  expect(Math.abs(boxes[0].h-pt(30))).toBeLessThan(2);
+  await custom.close();
+  await modal.getByRole('button',{name:'বন্ধ'}).click();
+  const second=page.locator('.catalog-item').filter({hasText:'টেস্ট বিস্কুট'});
+  await productA.getByLabel('টেস্ট পানি ১ লিটার নির্বাচন').check();
+  await second.getByLabel('টেস্ট বিস্কুট নির্বাচন').check();
+  await page.getByRole('button',{name:'নির্বাচিত পণ্যের লেবেল ব্যাচ'}).click();
+  await expect(page.getByRole('dialog',{name:'বারকোড ও লেবেল প্রিন্ট'})).toContainText('মোট 16টি লেবেল');
+  await page.getByRole('dialog',{name:'বারকোড ও লেবেল প্রিন্ট'}).getByRole('button',{name:'বন্ধ'}).click();
+  // Printing the same barcode never affects on-hand stock.
+  await expect(productA).toContainText('স্টক 6 পিস');
+  await page.getByRole('button',{name:'নতুন বিল'}).click();
+  await page.getByLabel('বারকোড স্ক্যান').fill(code!);
+  await page.getByLabel('বারকোড স্ক্যান').press('Enter');
+  await expect(page.getByLabel('পণ্যের নাম').first()).toHaveValue('টেস্ট পানি ১ লিটার');
+  await page.getByLabel('বারকোড স্ক্যান').fill(code!);
+  await page.getByLabel('বারকোড স্ক্যান').press('Enter');
+  await expect(page.getByLabel('পরিমাণ').first()).toHaveValue('2');
+  await page.getByRole('button',{name:'বিল কনফার্ম করুন'}).click();
+  await expect(page.getByRole('dialog',{name:'রসিদ'})).toContainText('৳91.00');
+  await page.getByRole('dialog',{name:'রসিদ'}).getByRole('button',{name:'বন্ধ'}).click();
+  await page.getByRole('button',{name:'পণ্য তালিকা'}).click();
+  await expect(page.locator('.catalog-item').filter({hasText:'টেস্ট পানি ১ লিটার'})).toContainText('স্টক 4 পিস');
+  // Reuse the VERIFIED owner session on an independent Chromium mobile-device context.
+  // Creating a new shop per mobile check would incorrectly exhaust public signup rate limits.
+  const mobile=await browser.newContext({...devices['Pixel 7'],storageState:await context.storageState()});
+  const mobilePage=await mobile.newPage();
+  try{
+    await mobilePage.goto('/');
+    await mobilePage.getByRole('button',{name:'পণ্য তালিকা'}).click();
+    await mobilePage.locator('.catalog-item').filter({hasText:'টেস্ট বিস্কুট'}).getByRole('button',{name:'বারকোড / লেবেল প্রিন্ট'}).click();
+    const modal=mobilePage.getByRole('dialog',{name:'বারকোড ও লেবেল প্রিন্ট'});
+    await expect(modal).toBeVisible();
+    await expect(modal.getByLabel('টেস্ট বিস্কুট লেবেল সংখ্যা')).toHaveValue('10');
+    await modal.getByLabel('লেবেল প্রস্থ').fill('50');
+    await modal.getByLabel('লেবেল উচ্চতা').fill('30');
+    await expect(modal.getByText('আকার 50 × 30 মিমি')).toBeVisible();
+    await expect(modal.getByRole('button',{name:/প্রিন্ট \/ PDF/})).toBeEnabled();
+  }finally{await mobile.close();}
+});

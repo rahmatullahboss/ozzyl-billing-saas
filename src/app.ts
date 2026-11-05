@@ -14,6 +14,7 @@ import { calculateLines, type BillLine } from './money.js';
 import {issueIdentityToken,useIdentityToken,hashIdentityToken} from './identity.js';
 import {sendIdentityMail} from './mail.js';
 import { makeCsv } from './csv.js';
+import {applySaleStock,reverseInvoiceStock,StockError,MAX_PIECES} from './stock.js';
 
 export class HttpError extends Error {
   constructor(public statusCode: number, public code: string, message: string) { super(message); }
@@ -31,7 +32,8 @@ const billInput = z.object({
   lines: z.array(z.object({
     description: z.string().trim().min(1).max(200),
     quantity: z.string(),
-    unitPriceMinor: z.number().int().nonnegative().safe().max(10_000_000_000)
+    unitPriceMinor: z.number().int().nonnegative().safe().max(10_000_000_000),
+    productId: z.string().uuid().optional()
   })).min(1).max(50),
   payments: z.array(z.object({
     method: z.enum(['CASH','MANUAL_MOBILE','MANUAL_BANK']),
@@ -43,8 +45,12 @@ const catalogInput=z.object({
   name:z.string().trim().min(1).max(160),
   sku:z.string().trim().max(48).default(''),
   unitPriceMinor:z.number().int().safe().min(0).max(10_000_000_000),
-  active:z.boolean().default(true)
+  active:z.boolean().default(true),
+  trackStock:z.boolean().optional(),
+  initialStockPieces:z.number().int().min(0).max(MAX_PIECES).optional()
 });
+const stockInput=z.object({kind:z.enum(['IN','OUT','CORRECTION']),quantity:z.number().int().min(0).max(MAX_PIECES),reason:z.string().trim().min(3).max(300)});
+const labelPreferencesInput=z.object({widthMm:z.number().min(20).max(150),heightMm:z.number().min(15).max(150),gapMm:z.number().min(0).max(15),marginMm:z.number().min(0).max(12),columns:z.number().int().min(1).max(8),pageFormat:z.enum(['ROLL','A4','A5'])});
 const profileInput=z.object({
   name:z.string().trim().min(2).max(100),
   address:z.string().trim().max(260),
@@ -164,7 +170,7 @@ export async function buildApp() {
   });
   app.setErrorHandler((error,request,reply)=>{
     if (error instanceof ZodError) return reply.code(422).send({code:'VALIDATION_ERROR',message:'ফর্মের তথ্য সঠিক নয়'});
-    if (error instanceof HttpError) return reply.code(error.statusCode).send({code:error.code,message:error.message});
+    if (error instanceof HttpError || error instanceof StockError) return reply.code(error.statusCode).send({code:error.code,message:error.message});
     if (error && typeof error === 'object' && 'statusCode' in error && typeof error.statusCode === 'number' && error.statusCode < 500) return reply.code(error.statusCode).send({code:'INVALID_REQUEST',message:'অনুরোধ সঠিক নয়'});
     request.log.error({err:error},'Request failed');
     return reply.code(500).send({code:'INTERNAL_ERROR',message:'সার্ভারে সমস্যা হয়েছে'});
@@ -495,10 +501,10 @@ export async function buildApp() {
     const {search}=z.object({search:z.string().trim().max(100).default('')}).parse(request.query);
     return scopedTx(shopId,async tx=>{
       const result=await tx.query(
-        "SELECT id,name,sku,unit_price_minor,active FROM catalog_products WHERE shop_id=$1 AND ($2::text='' OR name ILIKE '%'||$2||'%' OR sku ILIKE '%'||$2||'%') AND ($3::boolean OR active=true) ORDER BY active DESC,name ASC LIMIT 200",
+        "SELECT id,name,sku,unit_price_minor,active,track_stock,stock_on_hand,barcode_code FROM catalog_products WHERE shop_id=$1 AND ($2::text='' OR name ILIKE '%'||$2||'%' OR sku ILIKE '%'||$2||'%') AND ($3::boolean OR active=true) ORDER BY active DESC,name ASC LIMIT 200",
         [shopId,search,actor.role==='OWNER']
       );
-      return {products:result.rows.map(x=>({id:x.id,name:x.name,sku:x.sku??'',unitPriceMinor:Number(x.unit_price_minor),active:x.active}))};
+      return {products:result.rows.map(x=>({id:x.id,name:x.name,sku:x.sku??'',unitPriceMinor:Number(x.unit_price_minor),active:x.active,trackStock:x.track_stock,stockOnHand:Number(x.stock_on_hand),barcodeCode:x.barcode_code}))};
     });
   });
   app.post('/api/shops/:shopId/products',async(request,reply)=>{
@@ -507,11 +513,20 @@ export async function buildApp() {
     requireActive(owner);
     const input=catalogInput.parse(request.body);
     try{
-      const created=await scopedTx(shopId,async tx=>tx.query(
-        "INSERT INTO catalog_products(shop_id,name,sku,unit_price_minor,active) VALUES($1,$2,$3,$4,$5) RETURNING id",
-        [shopId,input.name,input.sku||null,input.unitPriceMinor,input.active]
-      ));
-      return reply.code(201).send({id:created.rows[0].id});
+      if((input.initialStockPieces??0)>0 && !input.trackStock)bad('TRACKING_REQUIRED','প্রাথমিক স্টক দিতে স্টক ট্র্যাকিং চালু করুন',422);
+      const created=await scopedTx(shopId,async tx=>{
+        const saved=await tx.query(
+          "INSERT INTO catalog_products(shop_id,name,sku,unit_price_minor,active,track_stock,stock_on_hand) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id,barcode_code",
+          [shopId,input.name,input.sku||null,input.unitPriceMinor,input.active,input.trackStock??false,input.initialStockPieces??0]
+        );
+        const id=saved.rows[0].id;
+        if((input.initialStockPieces??0)>0)await tx.query(
+          "INSERT INTO stock_movements(shop_id,product_id,actor_user_id,kind,delta_pieces,before_pieces,after_pieces,reason) VALUES($1,$2,$3,'INITIAL',$4,0,$4,$5)",
+          [shopId,id,owner.id,input.initialStockPieces,'প্রাথমিক স্টক গণনা']
+        );
+        return saved;
+      });
+      return reply.code(201).send({id:created.rows[0].id,barcodeCode:created.rows[0].barcode_code});
     }catch(e){
       if((e as {code?:string}).code==='23505')bad('PRODUCT_EXISTS','এই নামের পণ্য আগেই সেভ করা আছে',409);
       throw e;
@@ -523,16 +538,134 @@ export async function buildApp() {
     requireActive(owner);
     const input=catalogInput.parse(request.body);
     try{
-      const updated=await scopedTx(shopId,async tx=>tx.query(
-        "UPDATE catalog_products SET name=$3,sku=$4,unit_price_minor=$5,active=$6,updated_at=now() WHERE shop_id=$1 AND id=$2 RETURNING id",
-        [shopId,productId,input.name,input.sku||null,input.unitPriceMinor,input.active]
-      ));
+      if(input.initialStockPieces!==undefined)bad('USE_STOCK_ADJUSTMENT','স্টক পরিবর্তনের জন্য স্টক ইন/সমন্বয় ব্যবহার করুন',422);
+      const updated=await scopedTx(shopId,async tx=>{
+        const previous=await tx.query('SELECT track_stock,stock_on_hand FROM catalog_products WHERE shop_id=$1 AND id=$2 FOR UPDATE',[shopId,productId]);
+        if(!previous.rowCount)bad('PRODUCT_NOT_FOUND','পণ্যটি পাওয়া যায়নি',404);
+        if(input.trackStock===false&&previous.rows[0].track_stock&&Number(previous.rows[0].stock_on_hand)>0)bad('STOCK_NOT_EMPTY','স্টক থাকা অবস্থায় ট্র্যাকিং বন্ধ করা যাবে না',409);
+        if(input.trackStock!==undefined&&input.trackStock!==previous.rows[0].track_stock)await tx.query(
+          "INSERT INTO audit_events(shop_id,user_id,action,target_id,detail) VALUES($1,$2,'STOCK_TRACKING_CHANGED',$3,$4)",
+          [shopId,owner.id,productId,JSON.stringify({from:previous.rows[0].track_stock,to:input.trackStock})]
+        );
+        return tx.query(
+          "UPDATE catalog_products SET name=$3,sku=$4,unit_price_minor=$5,active=$6,track_stock=COALESCE($7,track_stock),updated_at=now() WHERE shop_id=$1 AND id=$2 RETURNING id",
+          [shopId,productId,input.name,input.sku||null,input.unitPriceMinor,input.active,input.trackStock??null]
+        );
+      });
       if(!updated.rowCount)bad('PRODUCT_NOT_FOUND','পণ্যটি পাওয়া যায়নি',404);
       return {ok:true};
     }catch(e){
       if((e as {code?:string}).code==='23505')bad('PRODUCT_EXISTS','এই নামের পণ্য আগেই সেভ করা আছে',409);
       throw e;
     }
+  });
+  // Shop-scoped scanner lookup: internal Code 128 identifiers only, never a foreign-tenant match.
+  app.get('/api/shops/:shopId/products/scan/:code',async request=>{
+    const {shopId,code}=idParams.extend({code:z.string().regex(/^O[0-9]{6,12}$/)}).parse(request.params);
+    await requireShop(request,shopId);
+    const result=await scopedTx(shopId,async tx=>tx.query(
+      'SELECT id,name,sku,unit_price_minor,active,track_stock,stock_on_hand,barcode_code FROM catalog_products WHERE shop_id=$1 AND barcode_code=$2 AND active=true',
+      [shopId,code]
+    ));
+    if(!result.rowCount)bad('PRODUCT_NOT_FOUND','এই দোকানে বারকোডটি পাওয়া যায়নি',404);
+    const x=result.rows[0];
+    return {product:{id:x.id,name:x.name,sku:x.sku??'',unitPriceMinor:Number(x.unit_price_minor),
+      active:x.active,trackStock:x.track_stock,stockOnHand:Number(x.stock_on_hand),barcodeCode:x.barcode_code}};
+  });
+  app.get('/api/shops/:shopId/products/:productId/stock-history',async request=>{
+    const {shopId,productId}=idParams.extend({productId:uuid}).parse(request.params);
+    await requireShop(request,shopId,true);
+    return scopedTx(shopId,async tx=>{
+      const found=await tx.query('SELECT 1 FROM catalog_products WHERE shop_id=$1 AND id=$2',[shopId,productId]);
+      if(!found.rowCount)bad('PRODUCT_NOT_FOUND','পণ্যটি পাওয়া যায়নি',404);
+      const movements=await tx.query(
+        'SELECT id,kind,delta_pieces,before_pieces,after_pieces,reason,invoice_line_id,created_at FROM stock_movements WHERE shop_id=$1 AND product_id=$2 ORDER BY created_at DESC,id DESC LIMIT 200',
+        [shopId,productId]
+      );
+      return {movements:movements.rows.map(x=>({
+        id:x.id,kind:x.kind,deltaPieces:Number(x.delta_pieces),beforePieces:Number(x.before_pieces),
+        afterPieces:Number(x.after_pieces),reason:x.reason,invoiceLineId:x.invoice_line_id,createdAt:x.created_at
+      }))};
+    });
+  });
+  app.post('/api/shops/:shopId/products/:productId/stock',async request=>{
+    const {shopId,productId}=idParams.extend({productId:uuid}).parse(request.params);
+    const owner=await requireShop(request,shopId,true);
+    requireActive(owner);
+    const input=stockInput.parse(request.body);
+    if(input.kind!=='CORRECTION' && input.quantity===0)bad('INVALID_STOCK','যোগ বা বিয়োগের পরিমাণ শূন্য হতে পারে না',422);
+    const requestKey=request.headers['idempotency-key'];
+    if(typeof requestKey!=='string'||!/^[A-Za-z0-9_-]{16,100}$/.test(requestKey))bad('IDEMPOTENCY_REQUIRED','স্টক পরিবর্তনের নিরাপদ রিকোয়েস্ট আইডি নেই',422);
+    const key=requestKey as string;
+    const action='stock_adjust_'+owner.id+'_'+productId;
+    const hash=createHash('sha256').update(JSON.stringify(input)).digest('hex');
+    return scopedTx(shopId,async tx=>{
+      const membership=await tx.query(
+        "SELECT m.active,m.role,s.active_until FROM memberships m JOIN shops s ON s.id=m.shop_id WHERE m.shop_id=$1 AND m.user_id=$2 FOR SHARE",
+        [shopId,owner.id]
+      );
+      if(!membership.rowCount||!membership.rows[0].active||membership.rows[0].role!=='OWNER')
+        bad('FORBIDDEN','স্টক পরিবর্তনের অনুমতি নেই',403);
+      if(membership.rows[0].active_until<=new Date())
+        bad('SUBSCRIPTION_EXPIRED','দোকানের মেয়াদ শেষ হয়েছে',403);
+      await tx.query('INSERT INTO idempotency_keys(shop_id,action,idem_key,request_hash) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING',[shopId,action,key,hash]);
+      const idem=await tx.query('SELECT request_hash,response_json FROM idempotency_keys WHERE shop_id=$1 AND action=$2 AND idem_key=$3 FOR UPDATE',[shopId,action,key]);
+      if(idem.rows[0].request_hash!==hash)bad('IDEMPOTENCY_MISMATCH','একই অনুরোধ আইডিতে ভিন্ন স্টক সমন্বয়',409);
+      if(idem.rows[0].response_json)return {...idem.rows[0].response_json,replayed:true};
+      const r=await tx.query('SELECT track_stock,stock_on_hand::text AS stock_on_hand FROM catalog_products WHERE shop_id=$1 AND id=$2 FOR UPDATE',[shopId,productId]);
+      if(!r.rowCount)bad('PRODUCT_NOT_FOUND','পণ্যটি পাওয়া যায়নি',404);
+      if(!r.rows[0].track_stock)bad('TRACKING_DISABLED','প্রথমে এই পণ্যে স্টক ট্র্যাকিং চালু করুন',409);
+      const before=Number(r.rows[0].stock_on_hand);
+      const after=input.kind==='IN'?before+input.quantity:input.kind==='OUT'?before-input.quantity:input.quantity;
+      if(after<0)throw new StockError('INSUFFICIENT_STOCK',`পর্যাপ্ত স্টক নেই: আছে ${before} পিস`);
+      if(after>MAX_PIECES)throw new StockError('STOCK_OVERFLOW','সর্বোচ্চ স্টক সীমা অতিক্রম করেছে');
+      if(after===before)bad('STOCK_UNCHANGED','স্টকে কোনো পরিবর্তন হয়নি',422);
+      await tx.query('UPDATE catalog_products SET stock_on_hand=$3,updated_at=now() WHERE shop_id=$1 AND id=$2',[shopId,productId,after]);
+      await tx.query(
+        'INSERT INTO stock_movements(shop_id,product_id,actor_user_id,kind,delta_pieces,before_pieces,after_pieces,reason) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',
+        [shopId,productId,owner.id,input.kind,after-before,before,after,input.reason]
+      );
+      const output={ok:true,stockOnHand:after};
+      await tx.query('UPDATE idempotency_keys SET response_json=$1 WHERE shop_id=$2 AND action=$3 AND idem_key=$4',[JSON.stringify(output),shopId,action,key]);
+      return {...output,replayed:false};
+    });
+  });
+  app.get('/api/shops/:shopId/label-settings',async request=>{
+    const {shopId}=idParams.parse(request.params);
+    await requireShop(request,shopId,true);
+    const row=await pool.query(
+      'SELECT label_width_mm,label_height_mm,label_gap_mm,label_margin_mm,label_columns,label_page_format FROM shops WHERE id=$1',[shopId]
+    );
+    if(!row.rowCount)bad('NOT_FOUND','দোকান পাওয়া যায়নি',404);
+    const x=row.rows[0];
+    return {widthMm:Number(x.label_width_mm),heightMm:Number(x.label_height_mm),gapMm:Number(x.label_gap_mm),
+      marginMm:Number(x.label_margin_mm),columns:x.label_columns,pageFormat:x.label_page_format};
+  });
+  app.put('/api/shops/:shopId/label-settings',async request=>{
+    const {shopId}=idParams.parse(request.params);
+    const owner=await requireShop(request,shopId,true);
+    requireActive(owner);
+    const x=labelPreferencesInput.parse(request.body);
+    await scopedTx(shopId,async tx=>{
+      const membership=await tx.query(
+        "SELECT m.active,m.role,s.active_until FROM memberships m JOIN shops s ON s.id=m.shop_id WHERE m.shop_id=$1 AND m.user_id=$2 FOR SHARE",
+        [shopId,owner.id]
+      );
+      if(!membership.rowCount||!membership.rows[0].active||membership.rows[0].role!=='OWNER')
+        bad('FORBIDDEN','দোকানের মালিকের অনুমতি নেই',403);
+      if(membership.rows[0].active_until<=new Date())
+        bad('SUBSCRIPTION_EXPIRED','দোকানের মেয়াদ শেষ হয়েছে',403);
+      const result=await tx.query(
+        'UPDATE shops SET label_width_mm=$2,label_height_mm=$3,label_gap_mm=$4,label_margin_mm=$5,label_columns=$6,label_page_format=$7 WHERE id=$1 RETURNING id',
+        [shopId,x.widthMm,x.heightMm,x.gapMm,x.marginMm,x.columns,x.pageFormat]
+      );
+      if(!result.rowCount)bad('NOT_FOUND','দোকান পাওয়া যায়নি',404);
+      await tx.query(
+        "INSERT INTO audit_events(shop_id,user_id,action,detail) VALUES($1,$2,'LABEL_PREFERENCES_CHANGED',$3)",
+        [shopId,owner.id,JSON.stringify(x)]
+      );
+    });
+    return {ok:true};
   });
   app.get('/api/shops/:shopId/receipt-settings',async request=>{
     const {shopId}=idParams.parse(request.params);
@@ -569,7 +702,7 @@ export async function buildApp() {
     const key=request.headers['idempotency-key'];
     if (typeof key!=='string' || !/^[A-Za-z0-9_-]{16,100}$/.test(key)) bad('IDEMPOTENCY_REQUIRED','বিলের নিরাপদ রিকোয়েস্ট আইডি নেই',422);
     const action='post_bill_'+actor.id;
-    const hash=createHash('sha256').update(JSON.stringify({lines:computed.lines,payments:body.payments})).digest('hex');
+    const hash=createHash('sha256').update(JSON.stringify({lines:computed.lines.map((line,i)=>({...line,productId:body.lines[i].productId??null})),payments:body.payments})).digest('hex');
     const result=await scopedTx(shopId,async tx=>{
       // Revalidate membership and subscription while holding shop row lock.
       const lock=await tx.query('SELECT active_until FROM shops WHERE id=$1',[shopId]);
@@ -584,10 +717,15 @@ export async function buildApp() {
       const no=seq.rows[0].last_number;
       const inv=await tx.query('INSERT INTO invoices(shop_id,invoice_no,cashier_user_id,total_minor,paid_minor) VALUES($1,$2,$3,$4,$4) RETURNING id,created_at',[shopId,no,actor.id,computed.totalMinor]);
       const billId=inv.rows[0].id;
-      for (const [i,line] of computed.lines.entries()) await tx.query(
-        'INSERT INTO invoice_lines(shop_id,invoice_id,line_no,description,quantity,unit_price_minor,total_minor) VALUES($1,$2,$3,$4,$5,$6,$7)',
-        [shopId,billId,i+1,line.description,line.quantity,line.unitPriceMinor,line.lineTotalMinor]
-      );
+      const stockLines=[];
+      for (const [i,line] of computed.lines.entries()) {
+        const saved=await tx.query(
+          'INSERT INTO invoice_lines(shop_id,invoice_id,line_no,description,quantity,unit_price_minor,total_minor,product_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id',
+          [shopId,billId,i+1,line.description,line.quantity,line.unitPriceMinor,line.lineTotalMinor,body.lines[i].productId??null]
+        );
+        stockLines.push({invoiceLineId:saved.rows[0].id,productId:body.lines[i].productId,description:line.description,quantity:line.quantity});
+      }
+      await applySaleStock(tx,shopId,actor.id,stockLines);
       for (const payment of body.payments) await tx.query(
         'INSERT INTO invoice_payments(shop_id,invoice_id,method,amount_minor) VALUES($1,$2,$3,$4)',
         [shopId,billId,payment.method,payment.amountMinor]
@@ -689,6 +827,7 @@ export async function buildApp() {
       const inv=await tx.query('SELECT status FROM invoices WHERE shop_id=$1 AND id=$2 FOR UPDATE',[shopId,billId]);
       if(!inv.rowCount) bad('NOT_FOUND','বিল পাওয়া যায়নি',404);
       if(inv.rows[0].status==='VOIDED') return {ok:true,alreadyVoided:true};
+      await reverseInvoiceStock(tx,shopId,actor.id,billId);
       await tx.query("UPDATE invoices SET status='VOIDED',voided_at=now(),voided_by=$3,void_reason=$4 WHERE shop_id=$1 AND id=$2",[shopId,billId,actor.id,reason]);
       await tx.query("INSERT INTO audit_events(shop_id,user_id,action,target_id,detail) VALUES($1,$2,'BILL_VOIDED',$3,$4)",[shopId,actor.id,billId,JSON.stringify({reason})]);
       return {ok:true,alreadyVoided:false};

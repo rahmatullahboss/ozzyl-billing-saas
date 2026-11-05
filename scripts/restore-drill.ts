@@ -47,6 +47,12 @@ try{
     shops:sqlScalar(source,'SELECT count(*) FROM shops'),
     payments:sqlCount(source,'invoice_payments','amount_minor'),
     products:sqlCount(source,'catalog_products','unit_price_minor'),
+    stockTotal:sqlScalar(source,'SELECT coalesce(sum(stock_on_hand),0)::text FROM catalog_products'),
+    stockStateHash:sqlScalar(source,"SELECT md5(coalesce(string_agg(id::text||':'||track_stock::text||':'||stock_on_hand::text||':'||barcode_code,'|' ORDER BY id),'')) FROM catalog_products"),
+    stockMovementCount:sqlScalar(source,'SELECT count(*) FROM stock_movements'),
+    stockMovementHash:sqlScalar(source,"SELECT md5(coalesce(string_agg(id::text||':'||product_id::text||':'||kind||':'||delta_pieces::text||':'||before_pieces::text||':'||after_pieces::text||':'||coalesce(reverses_id::text,''),'|' ORDER BY id),'')) FROM stock_movements"),
+    stockLinkedLines:sqlScalar(source,'SELECT count(*) FROM invoice_lines WHERE product_id IS NOT NULL'),
+    labelPrefsHash:sqlScalar(source,"SELECT md5(coalesce(string_agg(id::text||':'||label_width_mm::text||':'||label_height_mm::text||':'||label_gap_mm::text||':'||label_margin_mm::text||':'||label_columns::text||':'||label_page_format,'|' ORDER BY id),'')) FROM shops"),
     catalogHash:sqlScalar(source,"SELECT md5(coalesce(string_agg(id::text||':'||name||':'||active::text||':'||unit_price_minor::text,'|' ORDER BY id),'')) FROM catalog_products"),
     brandingHash:sqlScalar(source,"SELECT md5(coalesce(string_agg(id::text||':'||name||':'||receipt_address||':'||receipt_phone||':'||receipt_footer||':'||coalesce(receipt_logo_data_url,'')||':'||default_paper,'|' ORDER BY id),'')) FROM shops"),
     audit:sqlScalar(source,'SELECT count(*) FROM audit_events'),
@@ -76,6 +82,12 @@ try{
     shops:sqlScalar(target,'SELECT count(*) FROM shops'),
     payments:sqlCount(target,'invoice_payments','amount_minor'),
     products:sqlCount(target,'catalog_products','unit_price_minor'),
+    stockTotal:sqlScalar(target,'SELECT coalesce(sum(stock_on_hand),0)::text FROM catalog_products'),
+    stockStateHash:sqlScalar(target,"SELECT md5(coalesce(string_agg(id::text||':'||track_stock::text||':'||stock_on_hand::text||':'||barcode_code,'|' ORDER BY id),'')) FROM catalog_products"),
+    stockMovementCount:sqlScalar(target,'SELECT count(*) FROM stock_movements'),
+    stockMovementHash:sqlScalar(target,"SELECT md5(coalesce(string_agg(id::text||':'||product_id::text||':'||kind||':'||delta_pieces::text||':'||before_pieces::text||':'||after_pieces::text||':'||coalesce(reverses_id::text,''),'|' ORDER BY id),'')) FROM stock_movements"),
+    stockLinkedLines:sqlScalar(target,'SELECT count(*) FROM invoice_lines WHERE product_id IS NOT NULL'),
+    labelPrefsHash:sqlScalar(target,"SELECT md5(coalesce(string_agg(id::text||':'||label_width_mm::text||':'||label_height_mm::text||':'||label_gap_mm::text||':'||label_margin_mm::text||':'||label_columns::text||':'||label_page_format,'|' ORDER BY id),'')) FROM shops"),
     catalogHash:sqlScalar(target,"SELECT md5(coalesce(string_agg(id::text||':'||name||':'||active::text||':'||unit_price_minor::text,'|' ORDER BY id),'')) FROM catalog_products"),
     brandingHash:sqlScalar(target,"SELECT md5(coalesce(string_agg(id::text||':'||name||':'||receipt_address||':'||receipt_phone||':'||receipt_footer||':'||coalesce(receipt_logo_data_url,'')||':'||default_paper,'|' ORDER BY id),'')) FROM shops"),
     audit:sqlScalar(target,'SELECT count(*) FROM audit_events'),
@@ -84,7 +96,7 @@ try{
     renewalHash:sqlScalar(target,"SELECT md5(coalesce(string_agg(id::text||':'||request_hash||':'||extract(epoch from new_until)::text,'|' ORDER BY id),'')) FROM platform_subscription_audit"),
     hash:sqlScalar(target,"SELECT md5(coalesce(string_agg(id::text||':'||invoice_no::text||':'||status||':'||total_minor::text,'|' ORDER BY id),'')) FROM invoices")
   };
-  const rls=sqlScalar(target,"SELECT bool_and(relrowsecurity AND relforcerowsecurity) FROM pg_class WHERE relname IN ('invoices','invoice_lines','invoice_payments','idempotency_keys','audit_events','catalog_products')");
+  const rls=sqlScalar(target,"SELECT bool_and(relrowsecurity AND relforcerowsecurity) FROM pg_class WHERE relname IN ('invoices','invoice_lines','invoice_payments','idempotency_keys','audit_events','catalog_products','stock_movements')");
   if(rls!=='t')throw new Error('Forced RLS was not restored on all financial tables');
   for(const key of Object.keys(sourceStats) as (keyof typeof sourceStats)[]){
     if(restoredStats[key]!==sourceStats[key])throw new Error('Restore mismatch: '+key);
