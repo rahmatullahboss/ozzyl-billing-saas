@@ -7,7 +7,7 @@ import {spawnSync} from 'node:child_process';
 
 const filename=process.argv[2];
 if(!filename||!filename.endsWith('.pgc.gcm'))throw new Error('Provide encrypted .pgc.gcm backup path');
-const key=Buffer.from(process.env.PILOT_BACKUP_KEY_B64??'','base64');
+const key=Buffer.from(process.env.BILLING_BACKUP_KEY_B64??process.env.PILOT_BACKUP_KEY_B64??'','base64');
 if(key.length!==32)throw new Error('PILOT_BACKUP_KEY_B64 must be a separate 32-byte Base64 key');
 if((await stat(filename)).size>256*1024*1024)throw new Error('Pilot restore check limit 256 MiB (use streaming restore for larger files)');
 const payload=await readFile(filename);

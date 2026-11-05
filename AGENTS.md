@@ -1,8 +1,8 @@
 # Ozzyl Billing SaaS — Agent instructions (2026-11-05)
 - Read README.md before any implementation. V1 is *billing-only*; absolutely **NO inventory/product catalog/purchases/stock**. The owner has explicitly prioritized speed over feature breadth.
-- **MVP freeze as of 2026-11-05:** Do NOT implement platform MFA, advanced authentication extras, advanced reporting, offline mode, inventory or other new business features. Finish one shop's HTTPS setup, physical print test and backup readiness first. Keep experimental MFA only in its isolated branch.
+- **2026-11-05 owner direction:** One permanent PUBLIC SaaS at billing.ozzyl.com, not a separate demo/MVP product. Public verified-email signup, Owner/Cashier, billing and reports; limited initial feature set. Do NOT implement platform MFA, inventory, advanced reporting, offline mode or extra modules. Experimental MFA stays in its isolated non-main branch.
 - Working root /data/pos/ozzyl-billing-saas. Never alter /data/pos/retail-pos-saas or any sibling POS/NexoPOS worktree, local DB, production, backup or legal notices.
-- Local Git and local testing ONLY. GitHub private remote is code backup only. DO NOT create .github/workflows, use Actions/CI/runners, create PRs, enable deploy hooks or automatic release.
+- Local Git tests and local main non-force merge ONLY, then explicitly authorized direct Docker/Cloudflare production deployment. GitHub private remote is source backup only. No GitHub Actions/CI, PRs, deploy hooks or automatic release.
 - Work from refreshed local main on one task branch; optional isolated worktree; test locally; independent review; non-force merge locally; re-test main; push main when approved. Never force push.
 - PostgreSQL only (no D1). Strict tenant_id scoping + RLS as defense in depth, non-privileged app DB role, authorization on EVERY API endpoint.
 - Roles: OWNER all financial reports/export/manage staff/void; CASHIER can create + read/reprint own bills and view limited today-own summary only. No global totals, no historical analytics, no all-employee figures. Optional today-shop total only behind explicit owner-controlled permission, OFF by default.

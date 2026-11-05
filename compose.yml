@@ -1,0 +1,98 @@
+# Canonical PUBLIC SaaS deployment: one billing codebase, no demo fork.
+name: ozzyl-billing
+services:
+  postgres:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ozzyl_billing
+      POSTGRES_USER: ozzyl_owner
+      POSTGRES_PASSWORD: ${BILLING_DB_OWNER_PASSWORD:?Missing dedicated owner password}
+    volumes:
+      - production_pg:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U ozzyl_owner -d ozzyl_billing"]
+      interval: 5s
+      timeout: 3s
+      retries: 18
+    networks: [private]
+  migrate:
+    profiles: ["setup"]
+    build:
+      context: .
+      dockerfile: Dockerfile.pilot
+    image: ozzyl-billing:public
+    command: ["node","dist/server/migrate.js"]
+    restart: "no"
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgres://ozzyl_app:${BILLING_DB_APP_PASSWORD:?Missing app password}@postgres:5432/ozzyl_billing
+      DATABASE_OWNER_URL: postgres://ozzyl_owner:${BILLING_DB_OWNER_PASSWORD:?Missing owner password}@postgres:5432/ozzyl_billing
+      DATABASE_APP_PASSWORD: ${BILLING_DB_APP_PASSWORD:?Missing app password}
+      APP_ORIGIN: ${BILLING_PUBLIC_ORIGIN:?Missing public HTTPS origin}
+      EMAIL_PROVIDER: resend
+      RESEND_API_KEY: ${RESEND_API_KEY:?Missing server-side Resend key}
+      RESEND_FROM: ${RESEND_FROM:?Missing verified sender}
+      API_HOST: 0.0.0.0
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [private]
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile.pilot
+    image: ozzyl-billing:public
+    restart: unless-stopped
+    init: true
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgres://ozzyl_app:${BILLING_DB_APP_PASSWORD:?Missing app password}@postgres:5432/ozzyl_billing
+      DATABASE_APP_PASSWORD: ${BILLING_DB_APP_PASSWORD:?Missing app password}
+      APP_ORIGIN: ${BILLING_PUBLIC_ORIGIN:?Missing public HTTPS origin}
+      EMAIL_PROVIDER: resend
+      RESEND_API_KEY: ${RESEND_API_KEY:?Missing server-side Resend key}
+      RESEND_FROM: ${RESEND_FROM:?Missing verified sender}
+      API_HOST: 0.0.0.0
+      API_PORT: 8788
+      ENABLE_PUBLIC_SIGNUP: ${BILLING_PUBLIC_SIGNUP_ENABLED:-false}
+      TRUST_CLOUDFLARE_TUNNEL: "true"
+    ports:
+      - "127.0.0.1:18788:8788"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [private]
+    read_only: true
+    tmpfs: ["/tmp"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    healthcheck:
+      test: ["CMD","node","-e","fetch('http://127.0.0.1:8788/api/ready').then(x=>process.exit(x.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+  tunnel:
+    image: cloudflare/cloudflared:2026.10.1
+    # Match the host credential-file owner without making the secret world-readable.
+    user: "1000:1000"
+    restart: unless-stopped
+    command: ["tunnel","--no-autoupdate","--config","/etc/cloudflared/config.yml","run"]
+    volumes:
+      - "./ops/cloudflared-public.yml:/etc/cloudflared/config.yml:ro"
+      - "${BILLING_TUNNEL_CREDENTIAL_FILE:?Missing tunnel credential path}:/etc/cloudflared/tunnel.json:ro"
+    depends_on:
+      app:
+        condition: service_healthy
+    networks: [private]
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+networks:
+  private:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${BILLING_DOCKER_SUBNET:-10.253.191.0/24}
+volumes:
+  production_pg: {}
