@@ -103,6 +103,7 @@ test('real browser: owner creates cashier, cashier bills, owner reports and CSV'
 });
 
 test('mobile viewport keeps cashier billing usable',async({page})=>{
+  test.setTimeout(90_000);
   const tag=randomUUID().replaceAll('-','').slice(0,9);
   await page.setViewportSize({width:390,height:844});
   await page.goto('/signup#signup');
@@ -113,13 +114,54 @@ test('mobile viewport keeps cashier billing usable',async({page})=>{
   await page.getByRole('button',{name:'দোকান তৈরি করুন'}).click();
   await page.goto(await mailLink('mobile-'+tag+'@example.invalid','verify'));
   await expect(page.getByRole('heading',{name:'নতুন বিল তৈরি করুন'})).toBeVisible();
+  await expect(page.locator('.mobile-app-header')).toBeVisible();
+  await expect(page.locator('.mobile-bottom-nav')).toBeVisible();
+  await expect(page.locator('.pos-mobile-checkout')).toBeVisible();
   await expect(page.locator('.pos-workspace')).toBeVisible();
-  const viewport=await page.evaluate(()=>({screen:document.documentElement.clientWidth,content:document.body.scrollWidth}));
-  expect(viewport.content).toBeLessThanOrEqual(viewport.screen+1);
-  await page.screenshot({path:'docs/visual-evidence/ozzyl-billing-redesign-mobile.png',fullPage:true});
+  await page.getByRole('button',{name:'বারকোড স্ক্যান',exact:true}).click();
+  await expect(page.locator('#scan-product-code')).toBeFocused();
+  await page.getByRole('button',{name:'পণ্য খুঁজুন',exact:true}).click();
+  const withinScreen=async()=>page.evaluate(()=>({screen:document.documentElement.clientWidth,content:document.documentElement.scrollWidth}));
+  let viewport=await withinScreen();expect(viewport.content).toBeLessThanOrEqual(viewport.screen+1);
   await page.getByLabel('পণ্যের নাম').fill('মোবাইল টেস্ট');
   await page.getByLabel('দাম').fill('42.50');
-  await expect(page.locator('.grand-total')).toContainText('৳42.50');
+  await page.getByRole('button',{name:'আইটেম 1 বাড়ান'}).click();
+  await expect(page.locator('.pos-mobile-grand')).toContainText('৳85.00');
+  await page.getByRole('button',{name:'আইটেম 1 কমান'}).click();
+  await page.getByLabel('পেমেন্ট পদ্ধতি').selectOption('MANUAL_MOBILE');
+  await expect(page.locator('.pos-mobile-checkout')).toContainText('মোবাইল ব্যাংকিং');
+  await page.evaluate(()=>window.scrollTo(0,0));
+  await page.screenshot({path:'docs/visual-evidence/ozzyl-billing-redesign-mobile.png'});
   await page.getByRole('button',{name:'বিল কনফার্ম করুন'}).click();
   await expect(page.getByRole('dialog',{name:'রসিদ'}).locator('.r-total')).toContainText('৳42.50');
+  await page.getByRole('dialog',{name:'রসিদ'}).getByRole('button',{name:'বন্ধ'}).click();
+
+  await page.getByRole('button',{name:'ড্যাশবোর্ড'}).click();
+  await expect(page.getByRole('heading',{name:'ড্যাশবোর্ড'})).toBeVisible();
+  await page.evaluate(()=>window.scrollTo(0,0));
+  await page.screenshot({path:'docs/visual-evidence/mobile-dashboard-390.png'});
+  await page.getByRole('navigation',{name:'মোবাইল নেভিগেশন'}).getByRole('button',{name:'রিপোর্ট',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'দোকানের সম্পূর্ণ হিসাব'})).toBeVisible();
+  await page.evaluate(()=>window.scrollTo(0,0));
+  await page.screenshot({path:'docs/visual-evidence/mobile-reports-390.png'});
+  await page.getByRole('button',{name:'বিল হিসাব'}).click();
+  await expect(page.getByRole('heading',{name:'আমার আজকের হিসাব'})).toBeVisible();
+  await page.evaluate(()=>window.scrollTo(0,0));
+  await page.screenshot({path:'docs/visual-evidence/mobile-history-390.png'});
+  for(const [name,heading,file] of [
+    ['পণ্য তালিকা','পণ্য তালিকা','mobile-products-390.png'],
+    ['কর্মচারী','কর্মচারী','mobile-staff-390.png'],
+    ['দোকান ও বিল ডিজাইন','দোকান ও বিল ডিজাইন','mobile-invoice-studio-390.png']
+  ] as const){
+    await page.getByRole('button',{name:'আরও মেনু'}).click();
+    await page.getByRole('dialog',{name:'মোবাইল মেনু'}).getByRole('button',{name}).click();
+    await expect(page.getByRole('heading',{level:1,name:heading})).toBeVisible();
+    viewport=await withinScreen();expect(viewport.content).toBeLessThanOrEqual(viewport.screen+1);
+    await page.evaluate(()=>window.scrollTo(0,0));
+    await page.screenshot({path:'docs/visual-evidence/'+file});
+  }
+  await page.setViewportSize({width:320,height:700});
+  viewport=await withinScreen();expect(viewport.content).toBeLessThanOrEqual(viewport.screen+1);
+  await page.getByRole('button',{name:'নতুন বিল'}).click();
+  viewport=await withinScreen();expect(viewport.content).toBeLessThanOrEqual(viewport.screen+1);
 });

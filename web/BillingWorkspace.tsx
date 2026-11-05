@@ -1,8 +1,9 @@
-import React,{useMemo,useState} from 'react';
+import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {ArrowRight,Barcode,CalendarDays,Check,ChevronDown,Keyboard,Package,Plus,Receipt,RefreshCw,Search,ShieldCheck,ShoppingBag,Trash2,Wallet} from 'lucide-react';
 import {calculateLines,formatBDT,takaToMinor} from '../src/money.js';
 import type {ShopProduct} from './StoreTools.js';
 import './billing-workspace.css';
+import './billing-mobile.css';
 
 export type BillingRow={id:string;description:string;quantity:string;price:string;productId?:string};
 
@@ -73,6 +74,9 @@ export function BillingWorkspace({
   onAddRow,onRemoveRow,onQuickAdd,onChangeMethod,onChangeScan,onScan,onSubmit,onReset
 }:BillingWorkspaceProps){
   const [query,setQuery]=useState('');
+  const [mobileLookupMode,setMobileLookupMode]=useState<'search'|'scan'>('search');
+  const scanFieldRef=useRef<HTMLInputElement>(null);
+  useEffect(()=>{if(mobileLookupMode==='scan'&&window.matchMedia('(max-width:680px)').matches)scanFieldRef.current?.focus();},[mobileLookupMode]);
   const matching=useMemo(()=>{
     const q=query.trim().toLocaleLowerCase();
     if(!q)return products.slice(0,8);
@@ -101,14 +105,18 @@ export function BillingWorkspace({
             <div className="pos-icon-tile"><ShoppingBag size={20}/></div>
             <div><h2>পণ্য যোগ করুন</h2><p>পণ্য খুঁজুন অথবা বারকোড স্ক্যান করুন</p></div>
           </div>
-          <div className="pos-search-grid">
+          <div className="pos-mobile-search-tabs" role="group" aria-label="পণ্য খোঁজার পদ্ধতি">
+            <button type="button" className={mobileLookupMode==='search'?'selected':''} aria-pressed={mobileLookupMode==='search'} onClick={()=>setMobileLookupMode('search')}><Search size={17}/>পণ্য খুঁজুন</button>
+            <button type="button" className={mobileLookupMode==='scan'?'selected':''} aria-pressed={mobileLookupMode==='scan'} onClick={()=>setMobileLookupMode('scan')}><Barcode size={17}/>বারকোড স্ক্যান</button>
+          </div>
+          <div className={'pos-search-grid mode-'+mobileLookupMode}>
             <label className="pos-search-box"><Search size={18} aria-hidden="true"/>
               <input aria-label="পণ্য খুঁজুন" placeholder="পণ্যের নাম, SKU বা কোড দিয়ে খুঁজুন" value={query} onChange={e=>setQuery(e.target.value)} disabled={locked}/>
               <span>SEARCH</span>
             </label>
             <div className="pos-barcode-box">
               <Barcode size={19} aria-hidden="true"/>
-              <input id="scan-product-code" aria-label="বারকোড স্ক্যান" placeholder="বারকোড স্ক্যান / কোড লিখুন" value={scanValue}
+              <input id="scan-product-code" ref={scanFieldRef} aria-label="বারকোড স্ক্যান" placeholder="বারকোড স্ক্যান / কোড লিখুন" value={scanValue}
                 disabled={scanBusy||locked} onChange={e=>onChangeScan(e.target.value)}
                 onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();onScan();}}}/>
               <button type="button" disabled={scanBusy||locked||!scanValue.trim()} onClick={onScan}>যোগ করুন <ArrowRight size={14}/></button>
@@ -179,6 +187,15 @@ export function BillingWorkspace({
           <div className="protection pos-protection"><ShieldCheck size={17}/>একই অনুরোধে ডুপ্লিকেট বিল তৈরি হয় না।</div>
         </div>
       </aside>
+    </div>
+    <div className="pos-mobile-checkout" aria-label="মোবাইল চেকআউট">
+      <div className="pos-mobile-checkout-top">
+        <div className="pos-mobile-payment"><Wallet size={17}/><span><small>পেমেন্ট পদ্ধতি</small><strong>{method==='CASH'?'নগদ টাকা':method==='MANUAL_MOBILE'?'মোবাইল ব্যাংকিং':'ব্যাংক'}</strong></span></div>
+        <div className="pos-mobile-grand"><small>সর্বমোট</small><strong aria-live="polite">{total===null?'—':formatBDT(total)}</strong></div>
+      </div>
+      <button type="button" className="pos-mobile-confirm" disabled={busy||total===null||total<=0} onClick={onSubmit}>
+        <Receipt size={19}/>{busy?'সেভ হচ্ছে…':locked?'আগের বিল রিট্রাই করুন':'বিল কনফার্ম করুন'}<ArrowRight size={19}/>
+      </button>
     </div>
   </div>;
 }

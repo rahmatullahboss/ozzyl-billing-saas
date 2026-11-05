@@ -15,8 +15,10 @@ import './invoice-templates.css';
 import {ReportInsights,type ReportVisualData} from './ReportInsights.js';
 import {OwnerDashboard} from './SaaSDashboard.js';
 import {BillingWorkspace} from './BillingWorkspace.js';
+import {MobileAppNavigation} from './MobileAppNavigation.js';
 import './saas-refresh.css';
 import './brand-theme.css';
+import './mobile-experience.css';
 
 type Shop={id:string;name:string;role:'OWNER'|'CASHIER';activeUntil:string};
 type Session={user:{id:string;name:string;email:string};shops:Shop[];isPlatformAdmin:boolean};
@@ -207,7 +209,7 @@ function App(){
   }
   if(!shop)return <div className="empty">দোকান পাওয়া যায়নি</div>;
   return <>
-  <div className="app">
+  <div className={'app'+(view==='billing'?' mobile-billing-active':'')}>
     <aside className="sidebar">
       <div className="brand"><span className="brandmark">O</span><div><strong>OZZYL</strong><small>BILLING SAAS</small></div></div>
       <div className="store-label">আপনার দোকান</div>
@@ -225,6 +227,10 @@ function App(){
       <div className="sidebar-bottom"><span><Shield size={15}/>{owner?'OWNER ACCESS':'CASHIER ACCESS'}</span><button onClick={()=>post('/auth/logout',{}).then(()=>{window.history.replaceState(null,'','/login');setSession(null);setReceipt(null);})}><LogOut size={18}/>লগআউট</button></div>
     </aside>
     <main className="content">
+      <MobileAppNavigation view={view} owner={!!owner} admin={session.isPlatformAdmin}
+        shopName={shop.name} userName={session.user.name}
+        onNavigate={next=>{setView(next);window.scrollTo({top:0,behavior:'instant'});}}
+        onLogout={()=>{void post('/auth/logout',{}).then(()=>{window.history.replaceState(null,'','/login');setSession(null);setReceipt(null);}).catch(e=>setError((e as Error).message));}}/>
       <header className="topbar"><div className="location">দোকান <ChevronRight size={14}/> {view==='dashboard'?'ড্যাশবোর্ড':view==='billing'?'নতুন বিল':view==='today'?'আজকের হিসাব':view==='reports'?'সম্পূর্ণ রিপোর্ট':view==='staff'?'কর্মচারী':view==='catalog'?'পণ্য তালিকা':view==='branding'?'দোকান ও বিল ডিজাইন':'SaaS Super Admin'}</div><div className="profile"><span className="avatar">{session.user.name.slice(0,1)}</span><div><strong>{session.user.name}</strong><small>{owner?'Owner':'Cashier'}</small></div></div></header>
       <div className="page">
         {error&&<div role="alert" className="alert error">{error}<button onClick={()=>setError('')}>বন্ধ</button></div>}

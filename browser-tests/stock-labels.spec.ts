@@ -109,7 +109,8 @@ test('Desktop owner: 6-piece 38×25 labels, custom 50×30, batch, scanner and ex
   const mobilePage=await mobile.newPage();
   try{
     await mobilePage.goto('/');
-    await mobilePage.getByRole('button',{name:'পণ্য তালিকা'}).click();
+    await mobilePage.getByRole('button',{name:'আরও মেনু'}).click();
+    await mobilePage.getByRole('dialog',{name:'মোবাইল মেনু'}).getByRole('button',{name:'পণ্য তালিকা'}).click();
     await mobilePage.locator('.catalog-item').filter({hasText:'টেস্ট বিস্কুট'}).getByRole('button',{name:'বারকোড / লেবেল প্রিন্ট'}).click();
     const modal=mobilePage.getByRole('dialog',{name:'বারকোড ও লেবেল প্রিন্ট'});
     await expect(modal).toBeVisible();
