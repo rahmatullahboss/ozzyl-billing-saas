@@ -44,6 +44,7 @@ Local server only:
 - [M1 local QA result](docs/23-M1-LOCAL-IMPLEMENTATION-STATUS.md).
 - [M2 Chrome, CSV, staff access and restore](docs/24-M2-LOCAL-QA.md).
 - [M3 Super Admin / subscription extension](docs/25-M3-PLATFORM-SUBSCRIPTION.md).
+- [Resend transactional email provider and local SMTP QA](docs/26-RESEND-EMAIL.md).
 - [M4 Verified email, staff invitations and password recovery](docs/26-M4-IDENTITY-LOCAL.md).
 
 ## Launch gate
