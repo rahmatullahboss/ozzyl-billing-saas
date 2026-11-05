@@ -9,6 +9,7 @@
     "db:migrate": "tsx src/migrate.ts",
     "restore:qa": "OZZYL_RESTORE_DRILL=1 tsx scripts/restore-drill.ts",
     "platform:grant": "tsx scripts/grant-platform-admin.ts",
+    "mail:test:resend": "tsx scripts/resend-smoke.ts",
     "verify:release-local": "npm run verify:local && npm run restore:qa && npm audit --omit=dev --audit-level=high",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test tests/*.test.ts",
@@ -26,12 +27,14 @@
     "@fastify/rate-limit": "^11.2.2",
     "@types/nodemailer": "^8.0.2",
     "argon2": "^0.44.0",
+    "dotenv": "^18.0.9",
     "fastify": "^5.6.0",
     "lucide-react": "^0.468.0",
     "nodemailer": "^10.3.1",
     "pg": "^8.16.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
+    "resend": "^6.37.0",
     "zod": "^4.1.0"
   },
   "devDependencies": {
