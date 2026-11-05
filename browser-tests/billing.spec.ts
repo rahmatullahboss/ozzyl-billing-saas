@@ -63,7 +63,21 @@ test('real browser: owner creates cashier, cashier bills, owner reports and CSV'
   await page.getByLabel('পাসওয়ার্ড').fill(password);
   await page.getByRole('button',{name:'লগইন',exact:true}).click();
   await page.getByRole('button',{name:'সম্পূর্ণ রিপোর্ট'}).click();
-  await expect(page.locator('.stat').first()).toContainText('৳50.00');
+  await expect(page.locator('.insight-metric').first()).toContainText('৳50.00');
+  await expect(page.getByRole('img',{name:'নির্বাচিত সময়ের বিক্রির রেখাচিত্র'})).toBeVisible();
+  await expect(page.getByRole('region',{name:'পেমেন্টের ধরন অনুযায়ী বিক্রি'})).toContainText('নগদ');
+  await expect(page.getByRole('region',{name:'কর্মচারীভিত্তিক বিক্রি'})).toContainText('QA Cashier');
+  await expect(page.locator('.insight-chart-foot')).toContainText('সেরা দিন');
+  await page.locator('.insight-dashboard').screenshot({path:'test-results/owner-report-infographic.png'});
+  await page.setViewportSize({width:390,height:844});
+  await expect(page.getByRole('img',{name:'নির্বাচিত সময়ের বিক্রির রেখাচিত্র'})).toBeVisible();
+  const chartBounds=await page.locator('.insight-dashboard').evaluate(node=>{
+    const rect=node.getBoundingClientRect();
+    return {left:rect.left,right:rect.right,viewport:window.innerWidth};
+  });
+  expect(chartBounds.left).toBeGreaterThanOrEqual(-1);
+  expect(chartBounds.right).toBeLessThanOrEqual(chartBounds.viewport+1);
+  await page.setViewportSize({width:1280,height:800});
   const [download]=await Promise.all([
     page.waitForEvent('download'),
     page.getByRole('button',{name:'CSV ডাউনলোড'}).click()
@@ -73,7 +87,10 @@ test('real browser: owner creates cashier, cashier bills, owner reports and CSV'
   await expect(page.getByRole('dialog',{name:'রসিদ'})).toBeVisible();
   page.once('dialog',dialog=>dialog.accept('QA correction'));
   await page.getByRole('dialog',{name:'রসিদ'}).getByRole('button',{name:'বাতিল করুন'}).click();
-  await expect(page.locator('.stat').first()).toContainText('৳0.00');
+  await expect(page.locator('.insight-metric').first()).toContainText('৳0.00');
+  await expect(page.getByText('এই সময়ে কোনো সফল বিল পাওয়া যায়নি।')).toBeVisible();
+  await page.getByRole('button',{name:'গত ৩০ দিন'}).click();
+  await expect(page.locator('.insight-metric').first()).toContainText('৳0.00');
   await expect(page.getByRole('dialog',{name:'রসিদ'})).toHaveCount(0);
   await page.getByRole('button',{name:'কর্মচারী',exact:true}).click();
   page.once('dialog',dialog=>dialog.accept());
