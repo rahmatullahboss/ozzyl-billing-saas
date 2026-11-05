@@ -5,7 +5,7 @@ import {config} from '../src/config.js';
 import {mailLink} from '../tests/mailpit.js';
 
 test('Platform Super Admin is explicit and can extend subscription with audit',async({page})=>{
-  const tag=randomUUID().slice(0,9);
+  const tag=randomUUID().replaceAll('-','').slice(0,8);
   const email='platform-'+tag+'@example.invalid';
   const password=['QA','Owner','Pass','93'].join('');
   const shopName='Platform QA '+tag;

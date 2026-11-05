@@ -15,7 +15,7 @@
     "test": "tsx --test tests/*.test.ts",
     "test:unit": "tsx --test tests/money.test.ts",
     "test:db": "tsx --test tests/api.test.ts",
-    "test:e2e": "playwright test",
+    "test:e2e": "node scripts/verify-browser.mjs",
     "test:security": "tsx --test tests/api.test.ts",
     "lint": "tsc --noEmit",
     "build": "tsc --noEmit && vite build && npm run build:api",
