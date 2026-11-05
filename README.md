@@ -26,10 +26,10 @@ TypeScript strict; Vite + React frontend, Fastify Node API, PostgreSQL 18; one m
 - GitHub remote: **private code-backup only**. NO GitHub Actions, workflows, runners, GitHub CI/CD or automated deployments.
 - Local Git is source of truth for work: task branch / optional git worktree from updated local main, local build/tests, independent review, local non-force merge main, then push ONLY main to GitHub as remote backup.
 - Do not edit/delete any sibling POS directories, NexoPOS code, data, secrets or backups.
-- GitHub repository URL and push verification to be recorded only after CLI success.
+- **Verified GitHub remote:** https://github.com/rahmatullahboss/ozzyl-billing-saas (PRIVATE, main pushed by gh CLI; GitHub Actions DISABLED via repository settings API).
 
 ## Read order
-00 Executive decisions, 01 PRD, 02 Architecture, 03 Data model, 04 Billing workflow, 05 Subscription, 06 API, 07 UI/printing, 08 Security/legal, 09 Local QA, 10 Ops, 11 Agents, 12 Future modules, 13 Research sources, 14 UAT, 15 Starter steps, 16 Comparison, 17 Risk/timebox, 18 Local Git workflow.
+**বাংলায় শুরু:** [START-HERE-BN.md](START-HERE-BN.md). Then 00 Executive decisions, 01 PRD, 02 Architecture, 03 Data model, 04 Billing workflow, 05 Subscription, 06 API, 07 UI/printing, 08 Security/legal, 09 Local QA, 10 Ops, 11 Agents, 12 Future modules, 13 Research sources, 14 UAT, 15 Starter steps, 16 Comparison, 17 Risk/timebox, 18 Local Git workflow, 19 Secure bill posting, 20 SQL/RLS blueprint, 21 Local QA runbook.
 
 ## Launch gate
 Two synthetic shops, each owner+employee, create a fully-paid bill -> print -> correct/void (owner only) -> owner reports -> cashier restricted summary; tenant/role adversarial tests, retry test, backup independently restored. NO release claims until actual evidence.

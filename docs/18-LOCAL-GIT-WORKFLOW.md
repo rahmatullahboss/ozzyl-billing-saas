@@ -46,7 +46,7 @@ Only one integrator owns local main; task ownership file map; preserve all uncom
 Local QA uses disposable PostgreSQL + seeded two shops and cashier accounts. Run lint/typecheck/unit/DB/E2E/security + repeat/void + role denial before merge and AGAIN on main. Record commit SHA, command, timestamp, tests pass/fail and evidence in local QA report. Never fake status, never let git push imply app works.
 
 ## GitHub settings
-Private repo, default main, Actions workflows EMPTY; optional manually disable Actions repository-level setting if available (not needed for absence of workflow files), disable automatic deployment, no GitHub Pages. Private visibility must be verified after creation.
+**Verified 2026-11-05:** https://github.com/rahmatullahboss/ozzyl-billing-saas is PRIVATE, default main, original docs commit 7d17920 was pushed. GitHub repository Actions setting is explicitly DISABLED (API returned enabled=false). No .github/workflows files. Keep disabled and never configure remote deploy. Pushes are source backup only.
 No GitHub CI means code push is not a build quality signal; local release gate is mandatory.
 
 ## Remote recovery
