@@ -35,6 +35,22 @@ test('Desktop owner: 6-piece 38×25 labels, custom 50×30, batch, scanner and ex
   await makeProduct(page,'টেস্ট পানি ১ লিটার','WATER-PW',6);
   await makeProduct(page,'টেস্ট বিস্কুট','BISCUIT-PW',10);
   await expect(page.getByText('স্টক 6 পিস')).toBeVisible();
+  await expect(page.locator('.catalog-overview-card')).toHaveCount(3);
+  await expect(page.locator('.catalog-item')).toHaveCount(2);
+  const layout=await page.evaluate(()=>{
+    const form=document.querySelector('.catalog-form-panel')!.getBoundingClientRect();
+    const list=document.querySelector('.catalog-list-panel')!.getBoundingClientRect();
+    const content=document.querySelector('.catalog-list-panel')! as HTMLElement;
+    return {formWidth:form.width,listWidth:list.width,overflow:content.scrollWidth>content.clientWidth+2};
+  });
+  expect(layout.listWidth).toBeGreaterThan(layout.formWidth);
+  expect(layout.overflow).toBe(false);
+  const status=page.getByRole('group',{name:'পণ্যের অবস্থা অনুযায়ী ফিল্টার'});
+  await status.getByRole('button',{name:/বন্ধ/}).click();
+  await expect(page.locator('.catalog-item')).toHaveCount(0);
+  await status.getByRole('button',{name:/সব/}).click();
+  await expect(page.locator('.catalog-item')).toHaveCount(2);
+  await page.screenshot({path:'docs/visual-evidence/ozzyl-catalog-refresh-desktop.png',fullPage:true});
   const productA=page.locator('.catalog-item').filter({hasText:'টেস্ট পানি ১ লিটার'});
   const code=(await productA.locator('.stock-product-meta').innerText()).match(/O\d{6,12}/)?.[0];
   expect(code).toMatch(/^O\d{6,12}$/);
@@ -111,6 +127,15 @@ test('Desktop owner: 6-piece 38×25 labels, custom 50×30, batch, scanner and ex
     await mobilePage.goto('/');
     await mobilePage.getByRole('button',{name:'আরও মেনু'}).click();
     await mobilePage.getByRole('dialog',{name:'মোবাইল মেনু'}).getByRole('button',{name:'পণ্য তালিকা'}).click();
+    await expect(mobilePage.locator('.catalog-form-panel form')).toHaveCount(0);
+    await expect(mobilePage.getByRole('button',{name:'নতুন পণ্য যোগ করুন'})).toBeVisible();
+    const mobileSize=await mobilePage.evaluate(()=>({viewport:document.documentElement.clientWidth,content:document.documentElement.scrollWidth}));
+    expect(mobileSize.content).toBeLessThanOrEqual(mobileSize.viewport+1);
+    await mobilePage.screenshot({path:'docs/visual-evidence/ozzyl-catalog-refresh-mobile.png'});
+    await mobilePage.getByRole('button',{name:'নতুন পণ্য যোগ করুন'}).click();
+    await expect(mobilePage.locator('.catalog-form-panel form')).toBeVisible();
+    await mobilePage.locator('.catalog-form-toggle').click();
+    await expect(mobilePage.locator('.catalog-form-panel form')).toHaveCount(0);
     await mobilePage.locator('.catalog-item').filter({hasText:'টেস্ট বিস্কুট'}).getByRole('button',{name:'বারকোড / লেবেল প্রিন্ট'}).click();
     const modal=mobilePage.getByRole('dialog',{name:'বারকোড ও লেবেল প্রিন্ট'});
     await expect(modal).toBeVisible();
