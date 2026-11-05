@@ -88,4 +88,6 @@
  .platform-dialog{padding:18px}
  .platform-list-footer{flex-wrap:wrap}
 }
+.platform-only-toolbar{display:none}
+@media(max-width:680px){.platform-only .sidebar{display:none}.platform-only .topbar{height:58px}.platform-only-toolbar{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px}}
 @media print{.platform-workspace{display:none!important}}

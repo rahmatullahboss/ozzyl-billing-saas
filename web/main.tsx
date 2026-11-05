@@ -7,6 +7,7 @@ import './style.css';
 import './staff.css';
 import './platform.css';
 import {PlatformSubscriptionDashboard} from './PlatformSubscriptionDashboard.js';
+import {PlatformOnlyApp} from './PlatformOnlyApp.js';
 import {SecureAuth} from './SecureAuth.js';
 import {LandingPage} from './LandingPage.js';
 import {ProductCatalog,BrandingSettings,listCatalog,paperOptions,type ShopProduct,type PrintPaper,type ReceiptTemplate} from './StoreTools.js';
@@ -67,7 +68,7 @@ function App(){
     try{return calculateLines(rows.map(r=>({description:r.description,quantity:r.quantity,unitPriceMinor:takaToMinor(r.price)}))).totalMinor;}
     catch{return null;}
   },[rows]);
-  async function identify(){try{const me=await api<Session>('/me');setSession(me);setShopId(me.shops[0]?.id||'');setView('billing');setReceipt(null);setReport(null);setToday(null);setError('');}catch{setSession(null);setView('billing');}finally{setLoading(false);}}
+  async function identify(){try{const me=await api<Session>('/me');setSession(me);setShopId(me.shops[0]?.id||'');setView(me.isPlatformAdmin&&!me.shops.length?'platform':'billing');setReceipt(null);setReport(null);setToday(null);setError('');}catch{setSession(null);setView('billing');}finally{setLoading(false);}}
   useEffect(()=>{void identify();},[]);
   useEffect(()=>{if(!shop)return;
     if(view==='today')api<Today>('/shops/'+shop.id+'/my/today').then(setToday).catch(e=>setError(e.message));
@@ -178,6 +179,7 @@ function App(){
     const authHash=/^#(?:signup$|(?:verify|invite|reset)=)/.test(window.location.hash);
     return authPath||authHash?<SecureAuth done={identify}/>:<LandingPage/>;
   }
+  if(!shop&&session.isPlatformAdmin)return <PlatformOnlyApp name={session.user.name} onLogout={()=>{void post("/auth/logout",{}).then(()=>{window.history.replaceState(null,"","/login");setSession(null);}).catch(e=>setError((e as Error).message));}}/>;
   if(!shop)return <div className="empty">দোকান পাওয়া যায়নি</div>;
   return <>
   <div className={'app'+(view==='billing'?' mobile-billing-active':'')}>
