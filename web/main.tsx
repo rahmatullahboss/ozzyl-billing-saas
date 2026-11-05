@@ -2,6 +2,7 @@ import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {Plus, Receipt, Users, BarChart3, LogOut, Wallet, Printer, Trash2, Shield, ChevronRight, CalendarDays, ShoppingBag, X, RefreshCw, Package, Settings2, LayoutDashboard} from 'lucide-react';
 import {calculateLines,takaToMinor,formatBDT} from '../src/money.js';
+import './brand-tokens.css';
 import './style.css';
 import './staff.css';
 import './platform.css';
@@ -14,6 +15,7 @@ import './invoice-templates.css';
 import {ReportInsights,type ReportVisualData} from './ReportInsights.js';
 import {OwnerDashboard} from './SaaSDashboard.js';
 import './saas-refresh.css';
+import './brand-theme.css';
 
 type Shop={id:string;name:string;role:'OWNER'|'CASHIER';activeUntil:string};
 type Session={user:{id:string;name:string;email:string};shops:Shop[];isPlatformAdmin:boolean};

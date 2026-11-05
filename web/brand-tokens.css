@@ -1,0 +1,19 @@
+/* Ozzyl brand colors, sourced from the existing public landing page.
+   One shared palette for marketing and authenticated Fastify/React screens. */
+:root {
+  --brand-ink: #132f39;
+  --brand-deep: #123944;
+  --brand-teal: #078875;
+  --brand-teal-hover: #057d69;
+  --brand-mint: #18b99b;
+  --brand-mint-bright: #27c5a5;
+  --brand-muted: #607983;
+  --brand-border: #e2eeec;
+  --brand-bg: #f4faf7;
+  --brand-surface: #ffffff;
+  --brand-soft: #edfaf4;
+  --brand-focus: #11b99c;
+  /* Genuine secondary accents used sparingly on landing features */
+  --brand-blue-secondary: #2c7ab2;
+  --brand-gold-secondary: #aa7c27;
+}

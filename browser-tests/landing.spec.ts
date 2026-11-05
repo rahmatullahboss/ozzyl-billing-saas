@@ -3,6 +3,12 @@ import {test,expect} from '@playwright/test';
 test('public landing routes guests to real login and signup',async({page})=>{
   await page.goto('/');
   await expect(page.getByRole('heading',{level:1})).toContainText('বিলিংয়ের ঝামেলা কমান');
+  const landingPalette=await page.evaluate(()=>{
+    const root=getComputedStyle(document.documentElement);
+    const landing=getComputedStyle(document.querySelector('.lp')!);
+    return {teal:root.getPropertyValue('--brand-teal').trim(),landingTeal:landing.getPropertyValue('--lp-teal').trim(),deep:landing.getPropertyValue('--lp-deep').trim()};
+  });
+  expect(landingPalette).toEqual({teal:'#078875',landingTeal:'#078875',deep:'#123944'});
   await page.screenshot({path:'test-results/landing-desktop.png',fullPage:true});
   await expect(page.getByRole('link',{name:'১৪ দিন ফ্রি শুরু করুন'})).toHaveAttribute('href','/signup#signup');
   await expect(page.getByRole('heading',{name:/প্রতিদিনের যে কাজগুলো দরকার/})).toBeVisible();

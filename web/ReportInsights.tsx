@@ -17,7 +17,7 @@ const shortCash=(minor:number)=>'৳'+new Intl.NumberFormat('bn-BD',{
 }).format(minor/100);
 const dayText=(d:string)=>new Date(d+'T00:00:00Z').toLocaleDateString('bn-BD',{day:'numeric',month:'short',timeZone:'UTC'});
 const paymentLabel=(v:string)=>v==='CASH'?'নগদ':v==='MANUAL_MOBILE'?'মোবাইল ব্যাংকিং':v==='MANUAL_BANK'?'ব্যাংক':'অন্যান্য';
-const paymentPalette=['#0c9f8d','#4a8ed9','#e7aa55','#9678df','#697e91'];
+const paymentPalette=['var(--brand-teal)','var(--brand-blue-secondary)','var(--brand-gold-secondary)','var(--brand-mint)','var(--brand-muted)'];
 
 function completeDays(report:ReportVisualData):ReportDay[]{
   const known=new Map(report.byDay.map(d=>[d.date,d]));
@@ -61,13 +61,13 @@ function TrendChart({report}:{report:ReportVisualData}){
       <svg className="insight-chart" viewBox={'0 0 '+width+' '+height} role="img" aria-label="নির্বাচিত সময়ের বিক্রির রেখাচিত্র" xmlns="http://www.w3.org/2000/svg">
         <title>দোকানের বিক্রির ট্রেন্ড</title>
         <desc>মোট {amount(report.totalMinor)} বিক্রি। সর্বোচ্চ বিক্রির দিন {peak?dayText(peak.date):'নেই'}।</desc>
-        <defs><linearGradient id="insight-trend-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="#1fb5a0" stopOpacity=".27"/><stop offset="100%" stopColor="#1fb5a0" stopOpacity=".01"/></linearGradient></defs>
+        <defs><linearGradient id="insight-trend-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="var(--brand-mint)" stopOpacity=".27"/><stop offset="100%" stopColor="var(--brand-mint)" stopOpacity=".01"/></linearGradient></defs>
         {[0,.25,.5,.75,1].map(f=>{
           const v=max*f,cy=y(v);
           return <g key={f}><line x1={left} x2={width-right} y1={cy} y2={cy} stroke="#dce9e9" strokeDasharray="4 5"/><text x={left-8} y={cy+4} textAnchor="end" fill="#849aa0" fontSize="11">{shortCash(v)}</text></g>;
         })}
-        {series.length>0&&<><path d={fill} fill="url(#insight-trend-fill)"/><path d={path} fill="none" stroke="#0d9e8c" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round"/>
-          {series.length<=28&&series.map((d,i)=><circle key={d.date} cx={at(i)} cy={y(d.totalMinor)} r={series.length<15?4:2.9} fill="#fff" stroke="#0d9e8c" strokeWidth="2"><title>{dayText(d.date)} · {amount(d.totalMinor)} · {num(d.count)} বিল</title></circle>)}
+        {series.length>0&&<><path d={fill} fill="url(#insight-trend-fill)"/><path d={path} fill="none" stroke="var(--brand-teal)" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round"/>
+          {series.length<=28&&series.map((d,i)=><circle key={d.date} cx={at(i)} cy={y(d.totalMinor)} r={series.length<15?4:2.9} fill="#fff" stroke="var(--brand-teal)" strokeWidth="2"><title>{dayText(d.date)} · {amount(d.totalMinor)} · {num(d.count)} বিল</title></circle>)}
         </>}
         {[0,.25,.5,.75,1].map(f=>{
           const idx=Math.round(f*(series.length-1));const p=series[idx];

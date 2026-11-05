@@ -11,6 +11,18 @@ test('owner dashboard, invoice gallery and responsive visual evidence',async({pa
   await page.getByLabel('পাসওয়ার্ড').fill('visual-design-qa-99');
   await page.getByRole('button',{name:'দোকান তৈরি করুন'}).click();
   await page.goto(await mailLink(email,'verify'));
+  await expect(page.getByRole('heading',{name:'নতুন বিল তৈরি করুন'})).toBeVisible();
+  const brandColors=await page.evaluate(()=>{
+    const root=getComputedStyle(document.documentElement);
+    return {
+      teal:root.getPropertyValue('--brand-teal').trim(),
+      deep:root.getPropertyValue('--brand-deep').trim(),
+      primary:getComputedStyle(document.querySelector('.app .primary')!).backgroundColor,
+      sidebar:getComputedStyle(document.querySelector('.app .sidebar')!).backgroundColor,
+      nav:getComputedStyle(document.querySelector('.app .sidebar nav button.active')!).backgroundColor
+    };
+  });
+  expect(brandColors).toEqual({teal:'#078875',deep:'#123944',primary:'rgb(7, 136, 117)',sidebar:'rgb(18, 57, 68)',nav:'rgb(39, 197, 165)'});
 
   await page.getByLabel('পণ্যের নাম').fill('বিশেষ বাংলা চা ৫০০ গ্রাম');
   await page.getByLabel('দাম').fill('250');
