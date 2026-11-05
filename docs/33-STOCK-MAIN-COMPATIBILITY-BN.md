@@ -28,5 +28,10 @@ The canonical full gate `node --import tsx scripts/stock-qa.mjs verify:release-l
 
 **Not verified**: real USB/BT scanner and actual 203/300-DPI printer first-scan behavior; print driver physical dimensions. Must print/scan 10 labels at 38×25 and custom 50×30 for each supported hardware, measure true dimensions/quiet zones, test curved packaging and capture scan success attempts. Computer tests are not a substitute.
 
+## Additional latest-main invoice compatibility (54ad984)
+The next Fastify `main` adds six invoice templates, dashboard and `sql/007_invoice_templates.sql`. Both stock and invoice modules are now preserved together. Migration order is explicitly `005_catalog_receipts.sql → 006_stock_barcodes.sql → 007_invoice_templates.sql`; shared `web/StoreTools.tsx` retains both the stock-label controls and receipt template chooser. A new invoice studio browser test required waiting until email verification established the session before fetching `/api/me` (a test synchronization fix; no receipt CSS change).
+
+With this latest integration: TypeScript, **15/15 unit/API**, Vite/Fastify production build and **12/12 Chromium tests PASS** (including long 50-line Bengali A4 invoice, stock scanner/labels and 203/300 DPI software decode). Physical printer/scanner first-scan is still unverified.
+
 ## Deployment/integration boundary
 This document certifies **local synthetic QA only**, NOT production release. Prior to separately authorized production migration, take and independently verify a production backup; validate exact current `main` merge, RLS, live invoice/void/idempotency, physical printer. Never merge incomplete Hono branch or force push. GitHub Actions stay disabled.

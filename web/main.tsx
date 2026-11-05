@@ -1,21 +1,25 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import {Plus, Receipt, Users, BarChart3, LogOut, Wallet, Printer, Trash2, Shield, ChevronRight, CalendarDays, ShoppingBag, X, RefreshCw, Package, Settings2} from 'lucide-react';
+import {Plus, Receipt, Users, BarChart3, LogOut, Wallet, Printer, Trash2, Shield, ChevronRight, CalendarDays, ShoppingBag, X, RefreshCw, Package, Settings2, LayoutDashboard} from 'lucide-react';
 import {calculateLines,takaToMinor,formatBDT} from '../src/money.js';
 import './style.css';
 import './staff.css';
 import './platform.css';
 import {SecureAuth} from './SecureAuth.js';
 import {LandingPage} from './LandingPage.js';
-import {ProductCatalog,BrandingSettings,listCatalog,paperOptions,type ShopProduct,type ShopBranding,type PrintPaper} from './StoreTools.js';
+import {ProductCatalog,BrandingSettings,listCatalog,paperOptions,type ShopProduct,type PrintPaper,type ReceiptTemplate} from './StoreTools.js';
+import {InvoicePaper,InvoiceTemplateGallery} from './InvoiceTemplates.js';
 import './receipt-enhancements.css';
+import './invoice-templates.css';
 import {ReportInsights,type ReportVisualData} from './ReportInsights.js';
+import {OwnerDashboard} from './SaaSDashboard.js';
+import './saas-refresh.css';
 
 type Shop={id:string;name:string;role:'OWNER'|'CASHIER';activeUntil:string};
 type Session={user:{id:string;name:string;email:string};shops:Shop[];isPlatformAdmin:boolean};
 type PlatformShop={id:string;slug:string;name:string;ownerEmail:string;activeUntil:string;createdAt:string;status:'ACTIVE'|'EXPIRED'};
 type Bill={id:string;number:string;status:string;totalMinor:number;issuedAt:string;cashierName?:string};
-type ReceiptData=Bill&{storeName:string;storeAddress:string;storePhone:string;storeLogoDataUrl:string|null;footer:string;defaultPaper:PrintPaper;lines:{description:string;quantity:string;unitPriceMinor:number;lineTotalMinor:number}[];payments:{method:string;amountMinor:number}[]};
+type ReceiptData=Bill&{storeName:string;storeAddress:string;storePhone:string;storeLogoDataUrl:string|null;footer:string;defaultPaper:PrintPaper;defaultTemplate?:ReceiptTemplate;lines:{description:string;quantity:string;unitPriceMinor:number;lineTotalMinor:number}[];payments:{method:string;amountMinor:number}[]};
 type Today={date:string;count:number;totalMinor:number;bills:Bill[]};
 type Report=ReportVisualData&{bills:Bill[];truncated:boolean};
 type Row={id:string;description:string;quantity:string;price:string;productId?:string};
@@ -34,7 +38,7 @@ const post=<T,>(url:string,body:unknown,headers?:Record<string,string>)=>api<T>(
 
 function App(){
   const [session,setSession]=useState<Session|null>(null),[loading,setLoading]=useState(true);
-  const [view,setView]=useState<'billing'|'today'|'reports'|'staff'|'catalog'|'branding'|'platform'>('billing');
+  const [view,setView]=useState<'dashboard'|'billing'|'today'|'reports'|'staff'|'catalog'|'branding'|'platform'>('billing');
   const [shopId,setShopId]=useState('');
   const [rows,setRows]=useState<Row[]>([mkRow()]);
   const [method,setMethod]=useState('CASH');
@@ -42,6 +46,7 @@ function App(){
   const [products,setProducts]=useState<ShopProduct[]>([]);
   const [scanValue,setScanValue]=useState(''),[scanBusy,setScanBusy]=useState(false);
   const [printPaper,setPrintPaper]=useState<PrintPaper>('POS80');
+  const [printTemplate,setPrintTemplate]=useState<ReceiptTemplate>('classic');
   const [today,setToday]=useState<Today|null>(null);
   const [report,setReport]=useState<Report|null>(null);
   const [reportLoading,setReportLoading]=useState(false);
@@ -64,6 +69,7 @@ function App(){
   useEffect(()=>{if(!shop)return;
     if(view==='today')api<Today>('/shops/'+shop.id+'/my/today').then(setToday).catch(e=>setError(e.message));
     if(view==='reports'&&owner)void refreshReport();
+    if(view==='dashboard'&&owner)void refreshReport(dayOffset(6),day());
     if(view==='staff'&&owner)void refreshStaff();
     if(view==='platform'&&session?.isPlatformAdmin)void refreshPlatform();
     if(view==='billing')void loadProducts();
@@ -145,12 +151,12 @@ function App(){
       }
       const bill=await post<Bill>('/shops/'+shop.id+'/bills',inFlight.current.body,{'idempotency-key':inFlight.current.key});
       const printed=await api<ReceiptData>('/shops/'+shop.id+'/bills/'+bill.id+'/receipt');
-      setReceipt(printed);setPrintPaper(printed.defaultPaper||'POS80');
+      setReceipt(printed);setPrintPaper(printed.defaultPaper||'POS80');setPrintTemplate(printed.defaultTemplate||'classic');
       inFlight.current=null;setNotice('বিল নিরাপদে সেভ হয়েছে।');
     }catch(e){setError((e as Error).message+' — আগের অনুরোধটি একই বিল হিসেবে রিট্রাই করা যাবে।');}
     finally{setBusy(false);}
   }
-  async function openBill(id:string){if(!shop)return;try{const printed=await api<ReceiptData>('/shops/'+shop.id+'/bills/'+id+'/receipt');setReceipt(printed);setPrintPaper(printed.defaultPaper||'POS80');}catch(e){setError((e as Error).message);}}
+  async function openBill(id:string){if(!shop)return;try{const printed=await api<ReceiptData>('/shops/'+shop.id+'/bills/'+id+'/receipt');setReceipt(printed);setPrintPaper(printed.defaultPaper||'POS80');setPrintTemplate(printed.defaultTemplate||'classic');}catch(e){setError((e as Error).message);}}
   async function resendStaffInvitation(userId:string){
     if(!shop||!owner)return;
     setError('');
@@ -183,6 +189,7 @@ function App(){
       <div className="store-label">আপনার দোকান</div>
       <div className="store-switch"><ShoppingBag size={18}/><div><strong>{shop.name}</strong><small>{owner?'দোকানের মালিক':'ক্যাশিয়ার'}</small></div></div>
       <nav>
+        {owner&&<button className={view==='dashboard'?'active':''} onClick={()=>setView('dashboard')}><LayoutDashboard size={18}/>ড্যাশবোর্ড</button>}
         <button className={view==='billing'?'active':''} onClick={()=>setView('billing')}><Plus size={18}/>নতুন বিল</button>
         <button className={view==='today'?'active':''} onClick={()=>setView('today')}><Receipt size={18}/>আমার আজকের হিসাব</button>
         {owner&&<><button className={view==='reports'?'active':''} onClick={()=>setView('reports')}><BarChart3 size={18}/>সম্পূর্ণ রিপোর্ট</button>
@@ -194,10 +201,11 @@ function App(){
       <div className="sidebar-bottom"><span><Shield size={15}/>{owner?'OWNER ACCESS':'CASHIER ACCESS'}</span><button onClick={()=>post('/auth/logout',{}).then(()=>{window.history.replaceState(null,'','/login');setSession(null);setReceipt(null);})}><LogOut size={18}/>লগআউট</button></div>
     </aside>
     <main className="content">
-      <header className="topbar"><div className="location">দোকান <ChevronRight size={14}/> {view==='billing'?'নতুন বিল':view==='today'?'আজকের হিসাব':view==='reports'?'সম্পূর্ণ রিপোর্ট':view==='staff'?'কর্মচারী':view==='catalog'?'পণ্য তালিকা':view==='branding'?'দোকান ও বিল ডিজাইন':'SaaS Super Admin'}</div><div className="profile"><span className="avatar">{session.user.name.slice(0,1)}</span><div><strong>{session.user.name}</strong><small>{owner?'Owner':'Cashier'}</small></div></div></header>
+      <header className="topbar"><div className="location">দোকান <ChevronRight size={14}/> {view==='dashboard'?'ড্যাশবোর্ড':view==='billing'?'নতুন বিল':view==='today'?'আজকের হিসাব':view==='reports'?'সম্পূর্ণ রিপোর্ট':view==='staff'?'কর্মচারী':view==='catalog'?'পণ্য তালিকা':view==='branding'?'দোকান ও বিল ডিজাইন':'SaaS Super Admin'}</div><div className="profile"><span className="avatar">{session.user.name.slice(0,1)}</span><div><strong>{session.user.name}</strong><small>{owner?'Owner':'Cashier'}</small></div></div></header>
       <div className="page">
         {error&&<div role="alert" className="alert error">{error}<button onClick={()=>setError('')}>বন্ধ</button></div>}
         {notice&&<div className="alert success">{notice}</div>}
+        {view==='dashboard'&&owner&&<OwnerDashboard shopName={shop.name} report={report} loading={reportLoading} openBilling={()=>setView('billing')} openReports={()=>setView('reports')} openSettings={()=>setView('branding')} openBill={openBill}/>}
         {view==='billing'&&<>
           <div className="heading"><div><div className="eyebrow">QUICK BILLING</div><h1>নতুন বিল তৈরি করুন</h1><p>পণ্যের নাম, পরিমাণ ও দাম দিলেই বিল প্রস্তুত।</p></div><span className="date-tag"><CalendarDays size={16}/>{new Date().toLocaleDateString('bn-BD',{timeZone:'Asia/Dhaka',day:'numeric',month:'long',year:'numeric'})}</span></div>
           <section className="panel" style={{marginBottom:14,padding:14}}><label htmlFor="scan-product-code"><strong>বারকোড স্ক্যান করুন</strong></label><div style={{display:'flex',gap:10,marginTop:8}}><input id="scan-product-code" aria-label="বারকোড স্ক্যান" placeholder="Code 128 স্ক্যান করুন অথবা কোড লিখে Enter দিন" value={scanValue} disabled={scanBusy||!!inFlight.current} onChange={e=>setScanValue(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();void scanProduct();}}}/><button type="button" className="secondary" disabled={scanBusy||!!inFlight.current} onClick={()=>void scanProduct()}>যোগ করুন</button></div><p>স্ক্যান করা পণ্য বিলে যোগ হবে; স্টক শুধু বিল কনফার্ম হলে কমবে।</p></section>
@@ -236,7 +244,7 @@ function App(){
           {addStaff&&<AddStaff shopId={shop.id} close={()=>setAddStaff(false)} done={()=>{setAddStaff(false);void refreshStaff();}}/>}
         </>}
         {view==='catalog'&&owner&&<><div className="heading"><div><div className="eyebrow">SAVED ITEMS</div><h1>পণ্য তালিকা</h1><p>একবার সেভ করুন, পরের প্রতিটি বিলে ব্যবহার করুন।</p></div></div><ProductCatalog shopId={shop.id} onSaved={()=>void loadProducts()}/></>}
-        {view==='branding'&&owner&&<><div className="heading"><div><div className="eyebrow">RECEIPT STUDIO</div><h1>দোকান ও বিল ডিজাইন</h1><p>লোগো, যোগাযোগ, বার্তা এবং প্রিন্টের আকার ঠিক করুন।</p></div></div><BrandingSettings shopId={shop.id} onSaved={profile=>{setSession(current=>current?{...current,shops:current.shops.map(s=>s.id===shop.id?{...s,name:profile.name}:s)}:current);setPrintPaper(profile.defaultPaper);}}/></>}
+        {view==='branding'&&owner&&<><div className="heading"><div><div className="eyebrow">RECEIPT STUDIO</div><h1>দোকান ও বিল ডিজাইন</h1><p>লোগো, যোগাযোগ, বার্তা এবং প্রিন্টের আকার ঠিক করুন।</p></div></div><BrandingSettings shopId={shop.id} onSaved={profile=>{setSession(current=>current?{...current,shops:current.shops.map(s=>s.id===shop.id?{...s,name:profile.name}:s)}:current);setPrintPaper(profile.defaultPaper);setPrintTemplate(profile.defaultTemplate);}}/></>}
         {view==='platform'&&session.isPlatformAdmin&&<>
           <div className="heading"><div><div className="eyebrow">PLATFORM CONTROL</div><h1>SaaS Super Admin</h1><p>দোকানের সাবস্ক্রিপশন ও মেয়াদ। বিক্রির বিস্তারিত এখানে দেখানো হয় না।</p></div><button className="secondary" onClick={refreshPlatform}><RefreshCw size={16}/>রিফ্রেশ</button></div>
           <section className="panel tablepanel"><div className="table-scroll"><table className="platform-table">
@@ -249,33 +257,18 @@ function App(){
       </div>
     </main>
   </div>
-  {receipt&&<div className="modal-wrap" role="dialog" aria-label="রসিদ"><div className="modal receipt-modal"><div className="modalhead"><h2>বিলের প্রিভিউ</h2><button className="icon-btn" onClick={()=>setReceipt(null)}><X/></button></div>
-    <div className="paper-picker"><label>প্রিন্টের কাগজ<select aria-label="প্রিন্টের কাগজ" value={printPaper} onChange={e=>setPrintPaper(e.target.value as PrintPaper)}>{paperOptions.map(p=><option key={p.value} value={p.value}>{p.label}</option>)}</select></label><small>প্রিন্টার ডায়ালগে একই কাগজের আকার নির্বাচন করুন।</small></div>
-    <div className={'receipt-preview format-'+printPaper}><ReceiptView bill={receipt}/></div>
+  {receipt&&<div className="modal-wrap" role="dialog" aria-label="রসিদ"><div className="modal receipt-modal invoice-studio-modal"><div className="modalhead"><h2>ইনভয়েস প্রিভিউ</h2><button className="icon-btn" onClick={()=>setReceipt(null)}><X/></button></div>
+    <div className="paper-picker"><label>প্রিন্টের কাগজ<select aria-label="প্রিন্টের কাগজ" value={printPaper} onChange={e=>setPrintPaper(e.target.value as PrintPaper)}>{paperOptions.map(p=><option key={p.value} value={p.value}>{p.label}</option>)}</select></label><small>এখানে ডিজাইন বা কাগজ বদলালে দোকানের সেভ করা ডিফল্ট বদলাবে না। প্রিন্টার ডায়ালগেও একই আকার নির্বাচন করুন।</small></div>
+    <div className="invoice-preview-layout"><div className={'receipt-preview format-'+printPaper}><ReceiptView bill={receipt} template={printTemplate} paper={printPaper}/></div><div className="invoice-modal-gallery"><InvoiceTemplateGallery selected={printTemplate} onSelect={setPrintTemplate} compact/></div></div>
     <div className="modal-actions"><button className="secondary" onClick={()=>setReceipt(null)}>বন্ধ</button>{owner&&receipt.status==='POSTED'&&<button className="danger-btn" onClick={voidBill}>বাতিল করুন</button>}<button className="primary" onClick={()=>window.print()}><Printer size={16}/>প্রিন্ট / PDF</button>{view==='billing'&&<button className="secondary" onClick={reset}>পরের বিল</button>}</div></div></div>}
-  <div className={'print-only print-'+printPaper}>{receipt&&<ReceiptView bill={receipt}/>}</div>
+  <div className={'print-only print-'+printPaper}>{receipt&&<ReceiptView bill={receipt} template={printTemplate} paper={printPaper}/>}</div>
   </>;
 }
 function Stat({title,value}:{title:string;value:string}){return <div className="stat"><div><span>{title}</span><strong>{value}</strong></div><div className="stat-icon"><Wallet size={23}/></div></div>;}
 function BillTable({bills,open}:{bills:Bill[];open:(id:string)=>void}){return <section className="panel tablepanel"><div className="table-scroll"><table><thead><tr><th>বিল নং</th><th>তারিখ</th><th>মোট</th><th>স্ট্যাটাস</th><th></th></tr></thead><tbody>{bills.map(b=><tr key={b.id}><td className="bill-no">#{b.number}</td><td>{dateText(b.issuedAt)}</td><td>{formatBDT(b.totalMinor)}</td><td><span className={'status '+(b.status==='POSTED'?'posted':'voided')}>{b.status==='POSTED'?'সম্পন্ন':'বাতিল'}</span></td><td><button className="text-btn" onClick={()=>open(b.id)}>রসিদ <ChevronRight size={13}/></button></td></tr>)}{bills.length===0&&<tr><td className="nothing" colSpan={5}>কোনো বিল নেই</td></tr>}</tbody></table></div></section>;}
-function ReceiptView({bill}:{bill:ReceiptData}){return <div className="receipt-paper">
-  <div className="receipt-band"><span>SALES INVOICE</span><span>#{bill.number}</span></div>
-  <div className="r-header">
-    {bill.storeLogoDataUrl&&<img className="receipt-logo" src={bill.storeLogoDataUrl} alt="দোকানের লোগো"/>}
-    <strong>{bill.storeName}</strong>
-    {bill.storeAddress&&<p>{bill.storeAddress}</p>}
-    {bill.storePhone&&<small>ফোন: {bill.storePhone}</small>}
-  </div>
-  <div className="r-meta"><span><small>বিল নম্বর</small><b>#{bill.number}</b></span><span><small>তারিখ ও সময়</small><b>{dateText(bill.issuedAt)}</b></span></div>
-  <div className="r-th"><span>পণ্য / সেবা</span><span>পরিমাণ</span><span>দর</span><span>মোট</span></div>
-  {bill.lines.map((x,i)=><div className="r-line" key={i}><span><strong>{i+1}. {x.description}</strong></span><span>{x.quantity}</span><span>{formatBDT(x.unitPriceMinor)}</span><b>{formatBDT(x.lineTotalMinor)}</b></div>)}
-  <div className="receipt-summary"><div className="r-total"><span>সর্বমোট</span><strong>{formatBDT(bill.totalMinor)}</strong></div>
-    {bill.payments.map((x,i)=><div className="r-pay" key={i}><span>{methodName(x.method)}</span><strong>{formatBDT(x.amountMinor)}</strong></div>)}
-    <div className="r-pay"><span>পরিশোধিত</span><strong>{formatBDT(bill.totalMinor)}</strong></div>
-  </div>
-  {bill.status==='VOIDED'&&<div className="voidstamp">বাতিল</div>}
-  <div className="r-footer"><span>{bill.footer||'ধন্যবাদ, আবার আসবেন।'}</span><small>Powered by Ozzyl Billing</small></div>
-</div>;}
+function ReceiptView({bill,template,paper}:{bill:ReceiptData;template:ReceiptTemplate;paper:PrintPaper}){
+  return <InvoicePaper bill={bill} template={template} paper={paper}/>;
+}
 function Auth({done}:{done:()=>Promise<void>}){const [mode,setMode]=useState<'login'|'register'>('login'),[email,setEmail]=useState(''),[password,setPassword]=useState(''),[displayName,setName]=useState(''),[shopName,setShopName]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
   async function submit(e:React.FormEvent){e.preventDefault();setBusy(true);setError('');try{await post('/auth/'+(mode==='login'?'login':'register'),mode==='login'?{email,password}:{email,password,displayName,shopName});await done();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
   return <div className="auth-page"><aside className="auth-side"><div className="auth-brand"><span className="brandmark">O</span> OZZYL BILLING</div><div><div className="eyebrow">SIMPLE · SMART · SECURE</div><h1>বিলিং এবার<br/>আরও <em>সহজ।</em></h1><p>দ্রুত বিল তৈরি করুন, বিক্রির হিসাব রাখুন, ব্যবসার নিয়ন্ত্রণ নিজের হাতে রাখুন।</p></div><div className="auth-footer">© Ozzyl · Local QA Pilot</div></aside><main className="auth-main"><div className="auth-box"><div className="auth-mobile-brand">OZZYL BILLING</div><div className="eyebrow">{mode==='login'?'WELCOME BACK':'LOCAL QA SIGNUP'}</div><h2>{mode==='login'?'লগইন করুন':'নতুন দোকান তৈরি করুন'}</h2><p>{mode==='login'?'আপনার দোকানের হিসাব শুরু করুন।':'শুধু লোকাল QA; ইমেইল যাচাই এখনও নেই।'}</p>{error&&<div role="alert" className="alert error">{error}</div>}<form onSubmit={submit}>{mode==='register'&&<><label>নাম<input required value={displayName} onChange={e=>setName(e.target.value)}/></label><label>দোকানের নাম<input required value={shopName} onChange={e=>setShopName(e.target.value)}/></label></>}<label>ইমেইল<input type="email" required value={email} onChange={e=>setEmail(e.target.value)}/></label><label>পাসওয়ার্ড<input type="password" minLength={8} required value={password} onChange={e=>setPassword(e.target.value)}/></label><button className="primary auth-submit" disabled={busy}>{busy?'অপেক্ষা করুন…':mode==='login'?'লগইন':'দোকান তৈরি করুন'} <ChevronRight size={17}/></button></form><button className="auth-toggle" onClick={()=>{setMode(mode==='login'?'register':'login');setError('')}}>{mode==='login'?'লোকাল টেস্টে নতুন দোকান খুলুন':'অ্যাকাউন্ট আছে? লগইন করুন'}</button><div className="auth-disclaimer">Local QA Only — Production চালু নয়</div></div></main></div>;

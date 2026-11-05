@@ -1,0 +1,88 @@
+/* Ozzyl Billing SaaS — premium light visual system (presentation only). */
+:root{--saas-accent:#1768d5;--saas-accent-soft:#e9f2ff;--saas-text:#17344e;--saas-muted:#647e92;--saas-border:#e0eaf3}
+body{background:#f5f8fe;color:var(--saas-text)}
+.app{background:radial-gradient(ellipse at 70% -10%,#edf4ff 0,transparent 55%),#f5f8fe}
+.sidebar{width:252px;background:#fff;border-right:1px solid #e5edf7;box-shadow:2px 0 22px #18477708;color:#344e69;padding:25px 13px 17px}
+.brand{color:#183650;padding:0 12px}
+.brandmark{background:linear-gradient(135deg,#09bfbb,#1471de);color:white;box-shadow:0 8px 19px #268cd52d;border-radius:12px}
+.brand strong{color:#173653;letter-spacing:.09em;font-size:18px}
+.brand small{color:#8098af;letter-spacing:.14em;font-size:9px}
+.store-label{color:#8294a9;margin:42px 12px 10px}
+.store-switch{background:#f3f7fd;border-color:#e1eaf4;color:#173f5d;margin:0 6px 30px}
+.store-switch svg{color:#1768d5}
+.store-switch strong{font-size:13px}
+.store-switch small{color:#7790a6}
+.sidebar nav{gap:6px}
+.sidebar nav button,.sidebar-bottom button{color:#516e89;border-radius:11px;font-weight:600}
+.sidebar nav button:hover,.sidebar-bottom button:hover{color:#145bb0;background:#ecf3ff}
+.sidebar nav button.active{background:#e5f0ff;color:#1260c2;font-weight:800;box-shadow:inset 3px 0 0 #217de8}
+.sidebar nav button.active svg{stroke-width:2.3}
+.sidebar-bottom{background:#fff!important;border-top:1px solid #e1eaf5}
+.sidebar-bottom>span{color:#64819a}
+.topbar{background:#fffffff0;backdrop-filter:blur(8px);border-color:#e5edf6;height:76px;padding:0 33px}
+.location{color:#6e88a1}
+.profile .avatar{background:#e8f0ff;color:#1768d5}
+.profile strong{color:#2a4b6b}
+.page{max-width:1530px;padding:32px 36px}
+.heading h1{font-size:30px;font-weight:800;color:#132d48}
+.heading p{color:#7891a6}
+.eyebrow,.tool-eyebrow{color:#2275d0}
+.panel,.stat{border-color:var(--saas-border);box-shadow:0 7px 25px #163f7510;border-radius:15px}
+.panel h2{color:#18364f}
+.primary{background:linear-gradient(110deg,#0a9ecc,#2069dd);box-shadow:0 5px 14px #1468c72b}
+.primary:hover{background:linear-gradient(110deg,#0887b4,#1457bb)}
+.primary:focus-visible,.secondary:focus-visible,.addline:focus-visible,.sidebar nav button:focus-visible{outline:3px solid #3d9bff;outline-offset:2px}
+.secondary{border-color:#d9e5f2;color:#2a5d86}
+.secondary:hover{background:#f0f6ff;border-color:#bad5f2}
+.bill-grid{gap:21px}
+.itemcounter{background:#eaf4ff;color:#286daf}
+.formpanel,.summarypanel{background:#fff}
+.item-description>select{background:#f1f7ff;border-color:#d6e7fa;color:#32679b}
+.addline{background:#f0f7ff;border-color:#9dc8f5;color:#1e70c6}
+.grand-total{color:#1264c5}
+.protection{background:#eff6ff;color:#607f9b}
+.invoice-paper{font-family:'Hind Siliguri','DM Sans',sans-serif}
+.status.posted{background:#e8f7ee;color:#168159}
+.text-btn{color:#176bc3}
+.stat-icon{background:#e9f2ff;color:#1265c6}
+.modal-wrap{background:#102b4db6}
+.modal{background:#f7faff}
+.paper-picker{background:#fff;border-color:#e0eaf4}
+.receipt-preview{background:#e6edf6}
+.catalog-search,.tool-fields input,.tool-fields select,.tool-fields textarea,.itemline input{border-color:#dce7f3}
+.catalog-item{border-color:#e9eef5}
+.store-tool-card h2{color:#1b3956}
+.invoice-studio-settings{background:#fff}
+.saas-dashboard-heading{align-items:center}
+.saas-kpi-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:17px;margin-bottom:20px}
+.saas-kpi{min-width:0;border:1px solid #e1ebf5;border-radius:15px;background:#fff;box-shadow:0 7px 20px #1d599010;padding:18px 20px;position:relative;overflow:hidden}
+.saas-kpi::after{content:'';position:absolute;width:95px;height:70px;right:-38px;bottom:-47px;border-radius:50%;background:#e8f4ff}
+.saas-kpi:nth-child(2)::after{background:#e4faf3}
+.saas-kpi:nth-child(3)::after{background:#f8eeff}
+.saas-kpi:nth-child(4)::after{background:#e8f6f9}
+.saas-kpi-label{display:flex;align-items:center;justify-content:space-between;gap:10px;color:#657f96;font-weight:700;font-size:12px}
+.saas-kpi-icon{width:37px;height:37px;display:grid;place-items:center;border-radius:11px;background:#eef6ff;color:#1766c7}
+.saas-kpi:nth-child(2) .saas-kpi-icon{color:#0d987a;background:#e9f9f2}
+.saas-kpi:nth-child(3) .saas-kpi-icon{color:#8658bf;background:#f5efff}
+.saas-kpi:nth-child(4) .saas-kpi-icon{color:#0a94a8;background:#ecfafb}
+.saas-kpi>strong{display:block;font-size:clamp(19px,2vw,27px);color:#182e45;margin-top:13px;font-weight:800;overflow-wrap:anywhere}
+.saas-kpi>small{display:block;color:#91a4b4;font-size:11px;margin-top:5px}
+.dashboard-actions{display:flex;align-items:center;flex-wrap:wrap;gap:9px;border:1px solid #e0e9f4;background:#fff;border-radius:15px;padding:14px 17px;margin-bottom:21px}
+.dashboard-actions>div{display:grid;gap:3px;margin-right:auto}
+.dashboard-actions>div strong{font-size:15px;color:#19384f}
+.dashboard-actions>div span{font-size:11px;color:#8198a7}
+.dashboard-actions button{display:flex;align-items:center;justify-content:center;gap:7px;border:1px solid #dbe7f3;border-radius:9px;background:#fbfdff;color:#245f97;padding:10px 13px;font-size:12px;font-weight:700}
+.dashboard-actions button:first-of-type{color:#fff;background:linear-gradient(110deg,#0caaa8,#1c79d6);border-color:transparent}
+.dashboard-actions button:hover{box-shadow:0 3px 12px #134d8b1a}
+.saas-recent{margin-top:22px;overflow:hidden}
+.saas-recent-heading{display:flex;justify-content:space-between;align-items:center;gap:15px;padding:18px 22px}
+.saas-recent-heading h2{margin:0;font-size:17px}
+.saas-recent-heading p{margin:3px 0 0;color:#8198ab;font-size:12px}
+.saas-recent-heading button{border:0;background:transparent;display:flex;gap:6px;color:#176bc5;align-items:center;font-weight:700}
+.dashboard-disclaimer{display:flex;align-items:center;gap:7px;color:#839bac;font-size:11px;margin:14px 0}
+.saas-dashboard .insight-dashboard{margin-top:10px}
+.saas-dashboard .insight-metric-grid{display:none}
+.saas-dashboard .insight-metric{background:#fff}
+@media(max-width:1200px){.saas-kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.page{padding:27px 22px}}
+@media(max-width:680px){.sidebar{width:100%;position:relative;top:auto;border-right:0;border-bottom:1px solid #dce7f4;padding:13px 12px}.sidebar nav{gap:6px}.sidebar nav button{padding:9px 10px}.sidebar-bottom{display:none!important}.store-switch{background:#f0f6ff;margin-bottom:7px;padding:8px}.topbar{height:53px;padding:0 16px}.page{padding:19px 12px}.saas-kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.saas-kpi{padding:12px}.saas-kpi>strong{font-size:19px}.saas-kpi-label{font-size:10px}.saas-kpi-icon{width:29px;height:29px}.saas-dashboard-heading .primary{margin-top:12px}.dashboard-actions{gap:7px}.dashboard-actions>div{width:100%}.dashboard-actions button{flex:1}.saas-recent-heading{padding:13px}}
+@media(max-width:380px){.saas-kpi-grid{grid-template-columns:1fr}}

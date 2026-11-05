@@ -35,6 +35,10 @@ test('owner catalog, branded invoice, print formats and sticky sidebar',async({p
   await expect(page.locator('.logo-control img')).toBeVisible();
   await page.getByRole('button',{name:'দোকানের তথ্য সেভ করুন'}).click();
   await expect(page.getByText('দোকানের তথ্য ও প্রিন্ট সেটিংস সেভ হয়েছে।')).toBeVisible();
+  await page.getByRole('button',{name:'Executive Blue নির্বাচন করুন'}).click();
+  await expect(page.locator('.invoice-studio-settings .invoice-template-choice.selected')).toContainText('Executive Blue');
+  await page.getByRole('button',{name:'ডিফল্ট হিসেবে সেভ করুন'}).click();
+  await expect(page.locator('.invoice-studio-settings .invoice-template-choice.selected')).toContainText('ডিফল্ট');
 
   await page.getByRole('button',{name:'নতুন বিল'}).click();
   await page.getByLabel('সেভ করা পণ্য').selectOption({index:1});
@@ -45,12 +49,35 @@ test('owner catalog, branded invoice, print formats and sticky sidebar',async({p
   await page.getByRole('button',{name:'বিল কনফার্ম করুন'}).click();
   const dialog=page.getByRole('dialog',{name:'রসিদ'});
   await expect(dialog.locator('.r-header')).toContainText('ওজিল টেস্ট স্টোর');
+  await expect(dialog.locator('.receipt-paper')).toHaveClass(/template-blue/);
   await expect(dialog.locator('.r-header')).toContainText('প্রধান সড়ক, বরগুনা');
   await expect(dialog.locator('.receipt-logo')).toBeVisible();
   await expect(dialog.locator('.r-total')).toContainText('৳91.00');
   await expect(dialog.locator('.r-footer')).toContainText('আবার আসবেন, ধন্যবাদ!');
   await expect(dialog).not.toContainText('NBR অনুমোদিত');
-  await dialog.locator('.receipt-paper').screenshot({path:'test-results/receipt-branded-preview.png'});
+  await dialog.locator('.receipt-paper').screenshot({path:'docs/visual-evidence/receipt-branded-preview.png'});
+  const choices={classic:'Classic Receipt',minimal:'Minimal Clean',modern:'Modern Bold',ledger:'Ledger Table',blue:'Executive Blue',emerald:'Emerald Accent'} as const;
+  for(const [style,label] of Object.entries(choices)){
+    await dialog.getByRole('button',{name:label+' নির্বাচন করুন'}).click();
+    await expect(dialog.locator('.receipt-paper')).toHaveClass(new RegExp('template-'+style));
+    await dialog.locator('.receipt-paper').screenshot({path:'docs/visual-evidence/invoice-'+style+'-preview.png'});
+  }
+  await dialog.getByRole('button',{name:'Executive Blue নির্বাচন করুন'}).click();
+  await page.getByLabel('প্রিন্টের কাগজ').selectOption('POS58');
+  await page.emulateMedia({media:'print'});
+  const thermal=await page.locator('.print-only .invoice-paper').evaluate(node=>{
+    const band=node.querySelector('.receipt-band')!;
+    const total=node.querySelector('.r-total')!;
+    return {background:getComputedStyle(band).backgroundColor,totalBackground:getComputedStyle(total).backgroundColor,totalColor:getComputedStyle(total).color};
+  });
+  expect(thermal.background).toBe('rgb(255, 255, 255)');
+  expect(thermal.totalBackground).toBe('rgb(255, 255, 255)');
+  expect(thermal.totalColor).toBe('rgb(17, 17, 17)');
+  await page.emulateMedia({media:'screen'});
+  await page.getByLabel('প্রিন্টের কাগজ').selectOption('A5');
+  await dialog.getByRole('button',{name:'Minimal Clean নির্বাচন করুন'}).click();
+  const savedTemplate=await page.evaluate(async()=>{const me=await fetch('/api/me').then(r=>r.json());return (await fetch('/api/shops/'+me.shops[0].id+'/receipt-settings')).json();});
+  expect(savedTemplate.defaultTemplate).toBe('blue');
   const picker=page.getByLabel('প্রিন্টের কাগজ');
   await expect(picker).toHaveValue('A5');
   for(const [paper,pageName] of [['A4','receipt-a4'],['A5','receipt-a5'],['LETTER','receipt-letter'],['POS80','receipt-pos80'],['POS58','receipt-pos58']] as const){
@@ -61,7 +88,7 @@ test('owner catalog, branded invoice, print formats and sticky sidebar',async({p
     expect(info.page).toBe(pageName);
     expect(info.text).toContain('প্রিমিয়াম চা');
     expect(info.text).not.toContain('NBR');
-    if(paper==='A5')await page.locator('.print-only .receipt-paper').screenshot({path:'test-results/receipt-a5-print.png'});
+    if(paper==='A5')await page.locator('.print-only .receipt-paper').screenshot({path:'docs/visual-evidence/print-a5-browser.png'});
     if(paper==='A4'||paper==='A5'){
       const pdf=await page.pdf({preferCSSPageSize:true,printBackground:true});
       const pattern=new RegExp(String.raw`/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)`,'g');

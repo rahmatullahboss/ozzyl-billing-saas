@@ -1,13 +1,23 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {Check,ImagePlus,PackagePlus,Save,Search,RotateCcw} from 'lucide-react';
+import {Check,ImagePlus,PackagePlus,Save,Search,RotateCcw,Palette} from 'lucide-react';
 import {formatBDT,takaToMinor} from '../src/money.js';
+import {InvoicePaper,InvoiceTemplateGallery,previewInvoice} from './InvoiceTemplates.js';
 const StockLabels=React.lazy(async()=>({default:(await import('./StockLabels.js')).StockLabels}));
 
 export type PrintPaper='POS58'|'POS80'|'A5'|'A4'|'LETTER';
+export type ReceiptTemplate='classic'|'minimal'|'modern'|'ledger'|'blue'|'emerald';
+export const templateOptions:{value:ReceiptTemplate;label:string;detail:string;color:boolean}[]=[
+  {value:'classic',label:'Classic Receipt',detail:'পরিচ্ছন্ন সাদা-কালো',color:false},
+  {value:'minimal',label:'Minimal Clean',detail:'সহজ ও কম কালি',color:false},
+  {value:'modern',label:'Modern Bold',detail:'বড় টোটাল, আধুনিক',color:false},
+  {value:'ledger',label:'Ledger Table',detail:'টেবিল-স্টাইল ইনভয়েস',color:false},
+  {value:'blue',label:'Executive Blue',detail:'রঙিন প্রিন্ট',color:true},
+  {value:'emerald',label:'Emerald Accent',detail:'রঙিন প্রিন্ট',color:true}
+];
 export type ShopProduct={id:string;name:string;sku:string;unitPriceMinor:number;active:boolean;trackStock:boolean;stockOnHand:number;barcodeCode:string};
 export type ShopBranding={
   name:string;address:string;phone:string;footer:string;
-  logoDataUrl:string|null;defaultPaper:PrintPaper
+  logoDataUrl:string|null;defaultPaper:PrintPaper;defaultTemplate:ReceiptTemplate
 };
 export const paperOptions:{value:PrintPaper;label:string}[]=[
   {value:'POS80',label:'POS / থার্মাল ৮০ মিমি'},
@@ -149,23 +159,27 @@ async function processLogo(file:File){
   }finally{bitmap.close();}
 }
 export function BrandingSettings({shopId,onSaved}:{shopId:string;onSaved:(value:ShopBranding)=>void}){
-  const [value,setValue]=useState<ShopBranding>({name:'',address:'',phone:'',footer:'ধন্যবাদ, আবার আসবেন।',logoDataUrl:null,defaultPaper:'POS80'});
+  const [value,setValue]=useState<ShopBranding>({name:'',address:'',phone:'',footer:'ধন্যবাদ, আবার আসবেন।',logoDataUrl:null,defaultPaper:'POS80',defaultTemplate:'classic'});
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
-  useEffect(()=>{void storeFetch<ShopBranding>('/shops/'+shopId+'/receipt-settings').then(setValue).catch(e=>setError(e.message));},[shopId]);
+  const [savedDefault,setSavedDefault]=useState<ReceiptTemplate>('classic');
+  useEffect(()=>{setError('');setNotice('');void storeFetch<ShopBranding>('/shops/'+shopId+'/receipt-settings').then(data=>{setValue(data);setSavedDefault(data.defaultTemplate||'classic');}).catch(e=>setError(e.message));},[shopId]);
   const change=(key:keyof ShopBranding,text:string)=>setValue(prev=>({...prev,[key]:text}));
   async function updateLogo(e:React.ChangeEvent<HTMLInputElement>){
     const file=e.target.files?.[0];if(!file)return;
     setError('');try{change('logoDataUrl',await processLogo(file));}catch(err){setError((err as Error).message);}
     e.target.value='';
   }
-  async function submit(e:React.FormEvent){
-    e.preventDefault();setError('');setBusy(true);
+  async function saveSettings(){
+    if(busy)return;
+    setError('');setBusy(true);
     try{
       await storeFetch('/shops/'+shopId+'/receipt-settings','PUT',value);
+      setSavedDefault(value.defaultTemplate);
       setNotice('দোকানের তথ্য ও প্রিন্ট সেটিংস সেভ হয়েছে।');onSaved(value);
     }catch(err){setError((err as Error).message);}
     finally{setBusy(false);}
   }
+  async function submit(e:React.FormEvent){e.preventDefault();await saveSettings();}
   return <div className="store-tools-layout">
     <section className="panel store-tool-card">
       <div className="tool-eyebrow"><ImagePlus size={17}/>দোকানের পরিচিতি ও বিল ডিজাইন</div>
@@ -178,6 +192,7 @@ export function BrandingSettings({shopId,onSaved}:{shopId:string;onSaved:(value:
         <label>ফোন / যোগাযোগ<input maxLength={45} value={value.phone} onChange={e=>change('phone',e.target.value)} placeholder="+880…"/></label>
         <label>বিলের শেষে বার্তা<input maxLength={160} value={value.footer} onChange={e=>change('footer',e.target.value)}/></label>
         <label>ডিফল্ট প্রিন্ট সাইজ<select value={value.defaultPaper} onChange={e=>change('defaultPaper',e.target.value)}>{paperOptions.map(p=><option value={p.value} key={p.value}>{p.label}</option>)}</select></label>
+        <label>ডিফল্ট বিলের ডিজাইন<select aria-label="ডিফল্ট বিলের ডিজাইন" value={value.defaultTemplate} onChange={e=>change('defaultTemplate',e.target.value)}>{templateOptions.map(x=><option value={x.value} key={x.value}>{x.label}</option>)}</select></label>
         <label>দোকানের লোগো (PNG/JPG/WebP)<input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>void updateLogo(e)}/></label>
         {value.logoDataUrl&&<div className="logo-control"><img src={value.logoDataUrl} alt="দোকানের লোগো"/><button type="button" className="secondary" onClick={()=>setValue(x=>({...x,logoDataUrl:null}))}>লোগো সরান</button></div>}
         <button className="primary" disabled={busy}><Save size={17}/>{busy?'সেভ হচ্ছে…':'দোকানের তথ্য সেভ করুন'}</button>
@@ -195,6 +210,13 @@ export function BrandingSettings({shopId,onSaved}:{shopId:string;onSaved:(value:
         <div className="brand-preview-rule"/><p>{value.footer}</p>
       </div>
       <p className="tool-muted">রসিদের মূল ডিজাইন A4/A5/POS সাইজের সঙ্গে স্বয়ংক্রিয়ভাবে মানিয়ে নেবে। প্রিন্ট দেওয়ার সময় কাগজ নির্বাচন করতে পারবেন।</p>
+    </section>
+    <section className="panel invoice-studio-settings">
+      <InvoiceTemplateGallery selected={value.defaultTemplate} defaultValue={savedDefault} onSelect={template=>change('defaultTemplate',template)}/>
+      <div className="invoice-settings-preview"><div><h3>{templateOptions.find(x=>x.value===value.defaultTemplate)?.label} — সম্পূর্ণ প্রিভিউ</h3><small>উদাহরণ, এটি আসল বিক্রির বিল নয়</small></div>
+        <InvoicePaper bill={{...previewInvoice,storeName:value.name||previewInvoice.storeName,storeAddress:value.address,storePhone:value.phone,storeLogoDataUrl:value.logoDataUrl,footer:value.footer}} template={value.defaultTemplate} paper={value.defaultPaper}/>
+      </div>
+      <div className="invoice-settings-actions"><small>শুধু মালিক ডিফল্ট পরিবর্তন করতে পারবেন। বিল প্রিন্ট করার সময় অস্থায়ী অন্য ডিজাইনও নেওয়া যাবে।</small><button type="button" className="primary" disabled={busy} onClick={()=>void saveSettings()}><Save size={16}/>{busy?'সেভ হচ্ছে…':'ডিফল্ট হিসেবে সেভ করুন'}</button></div>
     </section>
   </div>;
 }

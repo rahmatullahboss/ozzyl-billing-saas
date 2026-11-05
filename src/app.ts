@@ -41,6 +41,7 @@ const billInput = z.object({
   })).min(1).max(3)
 });
 const paperInput=z.enum(['POS58','POS80','A5','A4','LETTER']);
+const templateInput=z.enum(['classic','minimal','modern','ledger','blue','emerald']);
 const catalogInput=z.object({
   name:z.string().trim().min(1).max(160),
   sku:z.string().trim().max(48).default(''),
@@ -57,7 +58,8 @@ const profileInput=z.object({
   phone:z.string().trim().max(45),
   footer:z.string().trim().max(160),
   logoDataUrl:z.string().max(185000).nullable(),
-  defaultPaper:paperInput
+  defaultPaper:paperInput,
+  defaultTemplate:templateInput.optional()
 });
 function safeRasterLogo(value:string|null){
   if(!value)return null;
@@ -127,14 +129,14 @@ async function loadBill(member: ShopActor, billId: string) {
     if (!invoice.rowCount) return null;
     const lines = await tx.query('SELECT description,quantity::text AS quantity,unit_price_minor,total_minor FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2 ORDER BY line_no',[member.shopId,billId]);
     const payments = await tx.query('SELECT method, amount_minor FROM invoice_payments WHERE shop_id=$1 AND invoice_id=$2',[member.shopId,billId]);
-    const branding=await tx.query('SELECT name,receipt_address,receipt_phone,receipt_footer,receipt_logo_data_url,default_paper FROM shops WHERE id=$1',[member.shopId]);
+    const branding=await tx.query('SELECT name,receipt_address,receipt_phone,receipt_footer,receipt_logo_data_url,default_paper,default_template FROM shops WHERE id=$1',[member.shopId]);
     const profile=branding.rows[0];
     return {
       ...formatInvoice(invoice.rows[0]),
       storeName: profile?.name??member.shopName,
       storeAddress:profile?.receipt_address??'',storePhone:profile?.receipt_phone??'',
       storeLogoDataUrl:profile?.receipt_logo_data_url??null,footer:profile?.receipt_footer??'ধন্যবাদ, আবার আসবেন।',
-      defaultPaper:profile?.default_paper??'POS80',
+      defaultPaper:profile?.default_paper??'POS80',defaultTemplate:profile?.default_template??'classic',
       lines: lines.rows.map(x=>({description:x.description,quantity:x.quantity,unitPriceMinor:Number(x.unit_price_minor),lineTotalMinor:Number(x.total_minor)})),
       payments: payments.rows.map(x=>({method:x.method,amountMinor:Number(x.amount_minor)}))
     };
@@ -670,12 +672,12 @@ export async function buildApp() {
     const {shopId}=idParams.parse(request.params);
     await requireShop(request,shopId);
     const row=await pool.query(
-      'SELECT name,receipt_address,receipt_phone,receipt_footer,receipt_logo_data_url,default_paper FROM shops WHERE id=$1',[shopId]
+      'SELECT name,receipt_address,receipt_phone,receipt_footer,receipt_logo_data_url,default_paper,default_template FROM shops WHERE id=$1',[shopId]
     );
     if(!row.rowCount)bad('NOT_FOUND','দোকান পাওয়া যায়নি',404);
     const x=row.rows[0];
     return {name:x.name,address:x.receipt_address,phone:x.receipt_phone,
-      footer:x.receipt_footer,logoDataUrl:x.receipt_logo_data_url??null,defaultPaper:x.default_paper};
+      footer:x.receipt_footer,logoDataUrl:x.receipt_logo_data_url??null,defaultPaper:x.default_paper,defaultTemplate:x.default_template??'classic'};
   });
   app.put('/api/shops/:shopId/receipt-settings',async request=>{
     const {shopId}=idParams.parse(request.params);
@@ -684,8 +686,8 @@ export async function buildApp() {
     const input=profileInput.parse(request.body);
     const logo=safeRasterLogo(input.logoDataUrl);
     const result=await pool.query(
-      "UPDATE shops SET name=$2,receipt_address=$3,receipt_phone=$4,receipt_footer=$5,receipt_logo_data_url=$6,default_paper=$7 WHERE id=$1 RETURNING id",
-      [shopId,input.name,input.address,input.phone,input.footer,logo,input.defaultPaper]
+      "UPDATE shops SET name=$2,receipt_address=$3,receipt_phone=$4,receipt_footer=$5,receipt_logo_data_url=$6,default_paper=$7,default_template=COALESCE($8,default_template) WHERE id=$1 RETURNING id",
+      [shopId,input.name,input.address,input.phone,input.footer,logo,input.defaultPaper,input.defaultTemplate??null]
     );
     if(!result.rowCount)bad('NOT_FOUND','দোকান পাওয়া যায়নি',404);
     return {ok:true};
