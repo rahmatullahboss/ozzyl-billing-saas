@@ -1,0 +1,67 @@
+<svg width="1200" height="630" viewBox="0 0 1200 630" fill="none" xmlns="http://www.w3.org/2000/svg">
+<defs>
+  <linearGradient id="deep" x1="20" y1="70" x2="660" y2="620" gradientUnits="userSpaceOnUse"><stop stop-color="#123944"/><stop offset=".66" stop-color="#086252"/><stop offset="1" stop-color="#078875"/></linearGradient>
+  <linearGradient id="mint" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#49E7BA"/><stop offset="1" stop-color="#18B99B"/></linearGradient>
+  <linearGradient id="pane" x1="655" y1="60" x2="1140" y2="560" gradientUnits="userSpaceOnUse"><stop stop-color="#FFFFFF"/><stop offset="1" stop-color="#F2FBF6"/></linearGradient>
+  <filter id="shadow" x="595" y="8" width="642" height="615" filterUnits="userSpaceOnUse"><feGaussianBlur stdDeviation="23"/></filter>
+  <clipPath id="right-round"><rect x="640" y="65" width="505" height="500" rx="29"/></clipPath>
+</defs>
+<rect width="1200" height="630" fill="#F2FAF6"/>
+<rect x="0" y="0" width="690" height="630" fill="url(#deep)"/>
+<circle cx="-130" cy="658" r="390" stroke="#9FEAD0" stroke-opacity=".12" stroke-width="90"/>
+<circle cx="611" cy="-64" r="250" fill="#42D9B5" fill-opacity=".10"/>
+<circle cx="610" cy="555" r="194" fill="#3CE1AB" fill-opacity=".10"/>
+<path d="M 13 570 Q 170 422 367 541 T 695 433" stroke="#58CDB0" stroke-width="2" stroke-opacity=".15" fill="none"/>
+<!-- Mark and wordmark -->
+<rect x="65" y="65" width="68" height="68" rx="20" fill="url(#mint)"/>
+<text x="99" y="115" font-family="'DejaVu Sans',sans-serif" font-size="50" font-weight="900" text-anchor="middle" fill="#0C4E4C">O</text>
+<text x="155" y="100" font-family="'DejaVu Sans',sans-serif" font-size="29" font-weight="900" letter-spacing="5" fill="#FFFFFF">OZZYL</text>
+<text x="156" y="124" font-family="'DejaVu Sans',sans-serif" font-size="12" font-weight="700" letter-spacing="5" fill="#8AE8D0">BILLING SAAS</text>
+<rect x="65" y="187" width="275" height="37" rx="18" fill="#9CFFE1" fill-opacity=".11" stroke="#79F1CE" stroke-opacity=".28"/>
+<circle cx="88" cy="205" r="5" fill="#55E7BF"/>
+<text x="105" y="211" font-family="'Noto Sans Bengali',sans-serif" font-size="16" font-weight="650" fill="#C2F9E5">আপনার দোকানের সহজ সফটওয়্যার</text>
+<!-- hero copy -->
+<text x="65" y="310" font-family="'Noto Sans Bengali',sans-serif" font-size="47" font-weight="800" fill="#FFFFFF">বিলিং হোক সহজ,</text>
+<text x="65" y="373" font-family="'Noto Sans Bengali',sans-serif" font-size="44" font-weight="800" fill="#5DE7B9">হিসাব থাকুক গোছানো।</text>
+<text x="66" y="418" font-family="'Noto Sans Bengali',sans-serif" font-size="20" font-weight="500" fill="#C5EBDD">বিল তৈরি, রসিদ প্রিন্ট, পণ্য ও বিক্রির রিপোর্ট</text>
+<text x="66" y="455" font-family="'Noto Sans Bengali',sans-serif" font-size="20" font-weight="500" fill="#C5EBDD">সব এক জায়গায় — মোবাইল ও কম্পিউটারে।</text>
+<rect x="65" y="503" width="340" height="59" rx="15" fill="#E1FFF2"/>
+<text x="96" y="542" font-family="'DejaVu Sans',sans-serif" font-size="23" font-weight="800" fill="#0C6252">billing.ozzyl.com</text>
+<circle cx="452" cy="533" r="27" fill="#63E3B9" fill-opacity=".2"/>
+<path d="M440 533 H460 M453 526 L460 533 L453 540" stroke="#B1FFDD" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+<!-- visual card -->
+<rect x="640" y="80" width="510" height="500" rx="30" fill="#001E23" opacity=".15" filter="url(#shadow)"/>
+<rect x="635" y="62" width="513" height="507" rx="30" fill="url(#pane)" stroke="#D4EAE1" stroke-width="2"/>
+<g clip-path="url(#right-round)">
+<rect x="640" y="65" width="505" height="62" fill="#F6FCF9"/>
+<rect x="667" y="83" width="32" height="32" rx="10" fill="#0B957A"/>
+<text x="683" y="107" font-family="'DejaVu Sans',sans-serif" font-size="23" font-weight="900" text-anchor="middle" fill="#FFFFFF">O</text>
+<text x="711" y="104" font-family="'DejaVu Sans',sans-serif" font-size="14" font-weight="900" fill="#173E42" letter-spacing="2">OZZYL</text>
+<rect x="1039" y="83" width="78" height="30" rx="15" fill="#E4F7EE"/>
+<circle cx="1054" cy="98" r="5" fill="#18B99B"/>
+<text x="1065" y="102" font-family="'DejaVu Sans',sans-serif" font-size="10" font-weight="750" fill="#078875">LIVE</text>
+<text x="671" y="169" font-family="'Noto Sans Bengali',sans-serif" font-size="22" font-weight="800" fill="#153F42">সহজ ড্যাশবোর্ড</text>
+<text x="671" y="196" font-family="'Noto Sans Bengali',sans-serif" font-size="13" fill="#839E97">নমুনা বিক্রির সারাংশ</text>
+<rect x="671" y="218" width="228" height="121" rx="17" fill="#0B685A"/>
+<text x="690" y="248" font-family="'Noto Sans Bengali',sans-serif" font-size="14" fill="#BEF6E1">আজকের বিক্রি</text>
+<text x="690" y="302" font-family="'Noto Sans Bengali','DejaVu Sans',sans-serif" font-size="29" font-weight="800" fill="#FFFFFF">৳ 24,850</text>
+<circle cx="858" cy="263" r="21" fill="#FFFFFF" fill-opacity=".13"/>
+<path d="M849 270 L856 260 L863 265 L869 254" stroke="#A1F4D0" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="915" y="218" width="205" height="121" rx="17" fill="#FFFFFF" stroke="#E1EDE7"/>
+<text x="930" y="248" font-family="'Noto Sans Bengali',sans-serif" font-size="14" fill="#567A72">আজকের বিল</text>
+<text x="930" y="303" font-family="'DejaVu Sans',sans-serif" font-size="32" font-weight="900" fill="#123944">48</text>
+<rect x="671" y="352" width="449" height="173" rx="17" fill="#FFFFFF" stroke="#E2ECE7"/>
+<text x="691" y="382" font-family="'Noto Sans Bengali',sans-serif" font-size="16" font-weight="700" fill="#264A48">বিক্রির অগ্রগতি</text>
+<text x="1011" y="381" font-family="'DejaVu Sans',sans-serif" font-size="10" font-weight="600" fill="#8FA39B">LAST 7 DAYS</text>
+<path d="M689 487 H1100 M689 448 H1100 M689 410 H1100" stroke="#ECF4EF" stroke-width="1.5"/>
+<rect x="718" y="457" width="26" height="30" rx="6" fill="#A1E6CD"/>
+<rect x="770" y="436" width="26" height="51" rx="6" fill="#69D7B4"/>
+<rect x="822" y="446" width="26" height="41" rx="6" fill="#92E1C6"/>
+<rect x="874" y="416" width="26" height="71" rx="6" fill="#3CC6A0"/>
+<rect x="926" y="425" width="26" height="62" rx="6" fill="#57D1AC"/>
+<rect x="978" y="402" width="26" height="85" rx="6" fill="#17AC8B"/>
+<rect x="1030" y="393" width="26" height="94" rx="6" fill="#078875"/>
+</g>
+<!-- right balance detail -->
+<circle cx="1163" cy="569" r="66" fill="#18B99B" fill-opacity=".08"/>
+</svg>
