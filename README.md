@@ -3,7 +3,7 @@
 **Updated:** 2026-11-05. **Status:** Canonical Public SaaS Docker/Cloudflare deployment at billing.ozzyl.com. Signup, trial, verified owner login, cashier invitations, billing and reports use the SAME codebase. Backups in private R2 with independent restore checks. Physical thermal printer and public human-browser signup acceptance remain to be verified. See [public release runbook](docs/28-PUBLIC-SAAS-DEPLOYMENT-BN.md).
 
 ## Owner's revised instruction (single source of truth)
-**The same Fastify billing SaaS now includes an owner-authorized basic optional per-product piece-stock, barcode and label module (source/tested locally; not automatically deployed). No purchases, warehouse transfers or supplier management.** Staff can create and reprint only their permitted bills and see a limited today's summary; only the shop OWNER can view complete revenue totals, historical reports, all-staff analytics and financial exports. Build quickly and correctly. Advanced inventory can follow later without forcing an unrelated redesign.
+**The same Fastify billing SaaS includes an owner-authorized basic optional per-product piece-stock, barcode and label module (merged to `main` and deployed on 2026-11-05). No purchases, warehouse transfers or supplier management.** Staff can create and reprint only their permitted bills and see a limited today's summary; only the shop OWNER can view complete revenue totals, historical reports, all-staff analytics and financial exports. Build quickly and correctly. Advanced inventory can follow later without forcing an unrelated redesign.
 
 ## V1: what is in
 - Public multi-tenant signup requiring email verification; 14-day shop trial, owner login, email-only cashier invitation, password setup via single-use link and password recovery; production email via verified Resend domain.
@@ -24,7 +24,7 @@ TypeScript strict; Vite + React frontend, Fastify Node API, PostgreSQL 18; one m
 ## Local / GitHub workflow
 - Local project: /data/pos/ozzyl-billing-saas — wholly independent of NexoPOS sources.
 - GitHub remote: **private code-backup only**. NO GitHub Actions, workflows, runners, GitHub CI/CD or automated deployments.
-- Local Git is source of truth for work: task branch / optional git worktree from updated local main, local build/tests, independent review, local non-force merge main, then push ONLY main to GitHub as remote backup.
+- Local Git is source of truth for work: task branch / optional git worktree from updated local main, local build/tests, independent review, local non-force merge main, then push ONLY main to GitHub as remote backup. **Owner granted standing production release authorization on 2026-11-05:** after successful release tests and fresh encrypted production R2 backup with independent restore, deploy qualified changes from main to the existing Docker/Cloudflare server without asking for a new approval; verify post-deploy health, signup and permissions. Stop and report if any safety gate fails. No GitHub Actions/automatic CI/CD.
 - Do not edit/delete any sibling POS directories, NexoPOS code, data, secrets or backups.
 - **Verified GitHub remote:** https://github.com/rahmatullahboss/ozzyl-billing-saas (PRIVATE, main pushed by gh CLI; GitHub Actions DISABLED via repository settings API).
 
