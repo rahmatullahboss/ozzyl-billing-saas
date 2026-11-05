@@ -3,7 +3,7 @@ import {randomUUID} from 'node:crypto';
 import {mailLink} from '../tests/mailpit.js';
 
 test('real browser: owner creates cashier, cashier bills, owner reports and CSV',async({page})=>{
-  const tag=randomUUID().slice(0,9);
+  const tag=randomUUID().replaceAll('-','').slice(0,9);
   const ownerEmail='owner-'+tag+'@example.invalid';
   const cashierEmail='cash-'+tag+'@example.invalid';
   const password=['Secret','Password','93'].join('');
@@ -103,7 +103,7 @@ test('real browser: owner creates cashier, cashier bills, owner reports and CSV'
 });
 
 test('mobile viewport keeps cashier billing usable',async({page})=>{
-  const tag=randomUUID().slice(0,9);
+  const tag=randomUUID().replaceAll('-','').slice(0,9);
   await page.setViewportSize({width:390,height:844});
   await page.goto('/signup#signup');
   await page.getByLabel('নাম',{exact:true}).fill('Mobile Owner');
@@ -113,6 +113,10 @@ test('mobile viewport keeps cashier billing usable',async({page})=>{
   await page.getByRole('button',{name:'দোকান তৈরি করুন'}).click();
   await page.goto(await mailLink('mobile-'+tag+'@example.invalid','verify'));
   await expect(page.getByRole('heading',{name:'নতুন বিল তৈরি করুন'})).toBeVisible();
+  await expect(page.locator('.pos-workspace')).toBeVisible();
+  const viewport=await page.evaluate(()=>({screen:document.documentElement.clientWidth,content:document.body.scrollWidth}));
+  expect(viewport.content).toBeLessThanOrEqual(viewport.screen+1);
+  await page.screenshot({path:'docs/visual-evidence/ozzyl-billing-redesign-mobile.png',fullPage:true});
   await page.getByLabel('পণ্যের নাম').fill('মোবাইল টেস্ট');
   await page.getByLabel('দাম').fill('42.50');
   await expect(page.locator('.grand-total')).toContainText('৳42.50');

@@ -14,6 +14,7 @@ import './receipt-enhancements.css';
 import './invoice-templates.css';
 import {ReportInsights,type ReportVisualData} from './ReportInsights.js';
 import {OwnerDashboard} from './SaaSDashboard.js';
+import {BillingWorkspace} from './BillingWorkspace.js';
 import './saas-refresh.css';
 import './brand-theme.css';
 
@@ -121,8 +122,29 @@ function App(){
   function update(id:string,key:keyof Row,value:string){if(inFlight.current)return;setRows(prev=>prev.map(r=>r.id===id?{...r,[key]:value,...(key==='description'?{productId:undefined}:{})}:r));}
   function reset(){inFlight.current=null;setRows([mkRow()]);setMethod('CASH');setReceipt(null);setError('');setNotice('');}
   function chooseProduct(rowId:string,productId:string){
-    const match=products.find(p=>p.id===productId);if(!match||inFlight.current)return;
+    if(inFlight.current)return;
+    if(!productId){setRows(prev=>prev.map(r=>r.id===rowId?{...r,productId:undefined}:r));return;}
+    const match=products.find(p=>p.id===productId);if(!match)return;
     setRows(prev=>prev.map(r=>r.id===rowId?{...r,productId:match.id,description:match.name,price:(match.unitPriceMinor/100).toFixed(2)}:r));
+  }
+  function quickAddProduct(productId:string){
+    if(inFlight.current)return;
+    const product=products.find(p=>p.id===productId);
+    if(!product)return;
+    const current=rows.find(r=>r.productId===product.id);
+    if(product.trackStock && (current?Number(current.quantity)+1:1)>product.stockOnHand){
+      setError('পর্যাপ্ত স্টক নেই: '+product.name+' — আছে '+product.stockOnHand+' পিস');
+      return;
+    }
+    setError('');
+    setRows(prev=>{
+      const prior=prev.find(r=>r.productId===product.id);
+      if(prior)return prev.map(r=>r.id===prior.id?{...r,quantity:String(Number(r.quantity)+1)}:r);
+      const empty=prev.find(r=>!r.description.trim()&&!r.productId);
+      const next={productId:product.id,description:product.name,quantity:'1',price:(product.unitPriceMinor/100).toFixed(2)};
+      if(empty)return prev.map(r=>r.id===empty.id?{...r,...next}:r);
+      return [...prev,{...mkRow(),...next}];
+    });
   }
   async function scanProduct(){
     if(!shop||scanBusy||inFlight.current)return;
@@ -208,30 +230,16 @@ function App(){
         {error&&<div role="alert" className="alert error">{error}<button onClick={()=>setError('')}>বন্ধ</button></div>}
         {notice&&<div className="alert success">{notice}</div>}
         {view==='dashboard'&&owner&&<OwnerDashboard shopName={shop.name} report={report} loading={reportLoading} openBilling={()=>setView('billing')} openReports={()=>setView('reports')} openSettings={()=>setView('branding')} openBill={openBill}/>}
-        {view==='billing'&&<>
-          <div className="heading"><div><div className="eyebrow">QUICK BILLING</div><h1>নতুন বিল তৈরি করুন</h1><p>পণ্যের নাম, পরিমাণ ও দাম দিলেই বিল প্রস্তুত।</p></div><span className="date-tag"><CalendarDays size={16}/>{new Date().toLocaleDateString('bn-BD',{timeZone:'Asia/Dhaka',day:'numeric',month:'long',year:'numeric'})}</span></div>
-          <section className="panel" style={{marginBottom:14,padding:14}}><label htmlFor="scan-product-code"><strong>বারকোড স্ক্যান করুন</strong></label><div style={{display:'flex',gap:10,marginTop:8}}><input id="scan-product-code" aria-label="বারকোড স্ক্যান" placeholder="Code 128 স্ক্যান করুন অথবা কোড লিখে Enter দিন" value={scanValue} disabled={scanBusy||!!inFlight.current} onChange={e=>setScanValue(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();void scanProduct();}}}/><button type="button" className="secondary" disabled={scanBusy||!!inFlight.current} onClick={()=>void scanProduct()}>যোগ করুন</button></div><p>স্ক্যান করা পণ্য বিলে যোগ হবে; স্টক শুধু বিল কনফার্ম হলে কমবে।</p></section>
-          <div className="bill-grid">
-            <section className="panel formpanel"><div className="panel-top"><div><h2>বিলের বিবরণ</h2><p>সেভ করা পণ্য বা ফ্রি-টেক্সট সেবা ব্যবহার করুন</p></div><span className="itemcounter">{rows.length} টি আইটেম</span></div>
-              <div className="line-head"><span>পণ্য / সেবার নাম</span><span>পরিমাণ</span><span>একক দাম (৳)</span><span></span></div>
-              {rows.map((r,i)=><div className="itemline" key={r.id}>
-                <div className="item-description"><input aria-label="পণ্যের নাম" placeholder={'আইটেম '+(i+1)+' এর নাম'} value={r.description} disabled={!!inFlight.current} onChange={e=>update(r.id,'description',e.target.value)}/>
-                  {products.length>0&&<select aria-label="সেভ করা পণ্য" value={r.productId||''} disabled={!!inFlight.current} onChange={e=>{if(e.target.value)chooseProduct(r.id,e.target.value);else setRows(prev=>prev.map(x=>x.id===r.id?{...x,productId:undefined}:x));}}><option value="">সেভ করা পণ্য বাছুন…</option>{products.map(p=><option key={p.id} value={p.id}>{p.name} — {formatBDT(p.unitPriceMinor)} {p.trackStock?' (স্টক '+p.stockOnHand+')':''}</option>)}</select>}</div>
-                <input aria-label="পরিমাণ" inputMode="decimal" value={r.quantity} disabled={!!inFlight.current} onChange={e=>update(r.id,'quantity',e.target.value)}/>
-                <input aria-label="দাম" inputMode="decimal" placeholder="0.00" value={r.price} disabled={!!inFlight.current} onChange={e=>update(r.id,'price',e.target.value)}/>
-                <button className="icon-btn" disabled={rows.length===1||!!inFlight.current} title="সরান" onClick={()=>setRows(x=>x.filter(z=>z.id!==r.id))}><Trash2 size={16}/></button>
-              </div>)}
-              <button className="addline" disabled={!!inFlight.current} onClick={()=>setRows(x=>[...x,mkRow()])}><Plus size={16}/>আরেকটি আইটেম যোগ করুন</button>
-            </section>
-            <section className="panel summarypanel"><h2>বিলের সারাংশ</h2><div className="summary-label"><span>মোট আইটেম</span><strong>{rows.length}</strong></div><div className="summary-label"><span>ডিসকাউন্ট</span><strong>৳0.00</strong></div><hr/>
-              <div className="grand-label">সর্বমোট</div><div className="grand-total">{total===null?'—':formatBDT(total)}</div><div className="payment-label">পেমেন্ট পদ্ধতি</div>
-              <select value={method} disabled={!!inFlight.current} onChange={e=>setMethod(e.target.value)}><option value="CASH">নগদ টাকা</option><option value="MANUAL_MOBILE">মোবাইল ব্যাংকিং (ম্যানুয়াল)</option><option value="MANUAL_BANK">ব্যাংক (ম্যানুয়াল)</option></select>
-              <p className="manual-note">মোবাইল/ব্যাংক পেমেন্টের সত্যতা স্বয়ংক্রিয়ভাবে যাচাই হয় না।</p>
-              <button className="primary submit" disabled={busy||total===null||total<=0} onClick={submit}><Receipt size={18}/>{busy?'সেভ হচ্ছে…':inFlight.current?'আগের বিল রিট্রাই করুন':'বিল কনফার্ম করুন'}</button>
-              <button className="clearbtn" disabled={busy} onClick={reset}><RefreshCw size={15}/>নতুন করে শুরু</button><div className="protection"><Shield size={16}/>একই অনুরোধে ডুপ্লিকেট বিল তৈরি হয় না।</div>
-            </section>
-          </div>
-        </>}
+        {view==='billing'&&<BillingWorkspace
+          rows={rows} products={products} total={total} method={method}
+          scanValue={scanValue} scanBusy={scanBusy} busy={busy} locked={!!inFlight.current}
+          onChangeRow={update} onChooseProduct={chooseProduct}
+          onAddRow={()=>setRows(x=>[...x,mkRow()])}
+          onRemoveRow={rowId=>{if(!inFlight.current)setRows(x=>x.filter(z=>z.id!==rowId));}}
+          onQuickAdd={quickAddProduct} onChangeMethod={setMethod}
+          onChangeScan={setScanValue} onScan={()=>{void scanProduct();}}
+          onSubmit={()=>{void submit();}} onReset={reset}
+        />}
         {view==='today'&&<><div className="heading"><div><div className="eyebrow">MY ACTIVITY</div><h1>আমার আজকের হিসাব</h1><p>শুধু আপনার নিজের বিলগুলো।</p></div><button className="secondary" onClick={()=>api<Today>('/shops/'+shop.id+'/my/today').then(setToday)}>রিফ্রেশ</button></div>
           <div className="metrics"><Stat title="আমার বিল" value={String(today?.count??'—')}/><Stat title="আমার বিক্রি" value={today?formatBDT(today.totalMinor):'—'}/></div><BillTable bills={today?.bills||[]} open={openBill}/></>}
         {view==='reports'&&owner&&<><div className="heading"><div><div className="eyebrow">OWNER ONLY</div><h1>দোকানের সম্পূর্ণ হিসাব</h1><p>এটি বিক্রির হিসাব, লাভের হিসাব নয়।</p></div></div>

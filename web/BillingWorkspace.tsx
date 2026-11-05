@@ -1,0 +1,184 @@
+import React,{useMemo,useState} from 'react';
+import {ArrowRight,Barcode,CalendarDays,Check,ChevronDown,Keyboard,Package,Plus,Receipt,RefreshCw,Search,ShieldCheck,ShoppingBag,Trash2,Wallet} from 'lucide-react';
+import {calculateLines,formatBDT,takaToMinor} from '../src/money.js';
+import type {ShopProduct} from './StoreTools.js';
+import './billing-workspace.css';
+
+export type BillingRow={id:string;description:string;quantity:string;price:string;productId?:string};
+
+export type BillingWorkspaceProps={
+  rows:BillingRow[];
+  products:ShopProduct[];
+  total:number|null;
+  method:string;
+  scanValue:string;
+  scanBusy:boolean;
+  busy:boolean;
+  locked:boolean;
+  onChangeRow:(id:string,key:'description'|'quantity'|'price',value:string)=>void;
+  onChooseProduct:(rowId:string,productId:string)=>void;
+  onAddRow:()=>void;
+  onRemoveRow:(rowId:string)=>void;
+  onQuickAdd:(productId:string)=>void;
+  onChangeMethod:(method:string)=>void;
+  onChangeScan:(value:string)=>void;
+  onScan:()=>void;
+  onSubmit:()=>void;
+  onReset:()=>void;
+};
+
+function amountForRow(row:BillingRow):number|null{
+  if(!row.description.trim())return null;
+  try{return calculateLines([{description:row.description.trim(),quantity:row.quantity,unitPriceMinor:takaToMinor(row.price)}]).totalMinor;}
+  catch{return null;}
+}
+
+function BillingItem({row,index,count,locked,products,onChangeRow,onChooseProduct,onRemoveRow}:{
+  row:BillingRow;index:number;count:number;locked:boolean;products:ShopProduct[];
+  onChangeRow:BillingWorkspaceProps['onChangeRow'];
+  onChooseProduct:BillingWorkspaceProps['onChooseProduct'];
+  onRemoveRow:BillingWorkspaceProps['onRemoveRow'];
+}){
+  const lineTotal=amountForRow(row);
+  return <div className="pos-line" data-testid="billing-item-row">
+    <span className="pos-line-index">{String(index+1).padStart(2,'0')}</span>
+    <div className="pos-line-name">
+      <input aria-label="পণ্যের নাম" placeholder="পণ্য বা সেবার নাম লিখুন" value={row.description} disabled={locked}
+        onChange={e=>onChangeRow(row.id,'description',e.target.value)}/>
+      {products.length>0&&<select aria-label="সেভ করা পণ্য" value={row.productId||''} disabled={locked}
+        onChange={e=>onChooseProduct(row.id,e.target.value)}>
+        <option value="">সেভ করা পণ্য বাছুন…</option>
+        {products.map(p=><option key={p.id} value={p.id}>{p.name} — {formatBDT(p.unitPriceMinor)}{p.trackStock?' (স্টক '+p.stockOnHand+')':''}</option>)}
+      </select>}
+    </div>
+    <div className="pos-quantity">
+      <button type="button" aria-label={'আইটেম '+(index+1)+' কমান'} disabled={locked||!Number.isFinite(Number(row.quantity))||Number(row.quantity)<=1}
+        onClick={()=>onChangeRow(row.id,'quantity',String(Math.max(1,Number(row.quantity)-1)))}>−</button>
+      <input aria-label="পরিমাণ" inputMode="decimal" value={row.quantity} disabled={locked} onChange={e=>onChangeRow(row.id,'quantity',e.target.value)}/>
+      <button type="button" aria-label={'আইটেম '+(index+1)+' বাড়ান'} disabled={locked||!Number.isFinite(Number(row.quantity))}
+        onClick={()=>onChangeRow(row.id,'quantity',String(Number(row.quantity)+1))}>+</button>
+    </div>
+    <div className="pos-price"><span className="pos-mobile-field-label">একক দর</span>
+      <input aria-label="দাম" inputMode="decimal" placeholder="0.00" value={row.price} disabled={locked}
+        onChange={e=>onChangeRow(row.id,'price',e.target.value)}/>
+    </div>
+    <strong className="pos-line-total">{lineTotal===null?'—':formatBDT(lineTotal)}</strong>
+    <button type="button" className="pos-remove" disabled={locked||count===1} aria-label={'আইটেম '+(index+1)+' সরান'}
+      title="আইটেম সরান" onClick={()=>onRemoveRow(row.id)}><Trash2 size={16}/></button>
+  </div>;
+}
+
+export function BillingWorkspace({
+  rows,products,total,method,scanValue,scanBusy,busy,locked,onChangeRow,onChooseProduct,
+  onAddRow,onRemoveRow,onQuickAdd,onChangeMethod,onChangeScan,onScan,onSubmit,onReset
+}:BillingWorkspaceProps){
+  const [query,setQuery]=useState('');
+  const matching=useMemo(()=>{
+    const q=query.trim().toLocaleLowerCase();
+    if(!q)return products.slice(0,8);
+    return products.filter(p=>p.name.toLocaleLowerCase().includes(q)||p.sku.toLocaleLowerCase().includes(q)||p.barcodeCode.toLocaleLowerCase().includes(q)).slice(0,8);
+  },[products,query]);
+  const visibleItemCount=rows.filter(r=>r.description.trim()).length;
+  const displayCount=rows.length;
+  const dateLabel=new Date().toLocaleDateString('bn-BD',{timeZone:'Asia/Dhaka',day:'numeric',month:'long',year:'numeric'});
+  return <div className="pos-workspace">
+    <header className="pos-hero">
+      <div className="pos-hero-title">
+        <div className="pos-eyebrow"><span className="pos-pulse"/> NEW SALE · FAST CHECKOUT</div>
+        <h1>নতুন বিল তৈরি করুন</h1>
+        <p>পণ্য বাছুন, পরিমাণ ঠিক করুন এবং কয়েক ক্লিকেই বিল সম্পন্ন করুন।</p>
+      </div>
+      <div className="pos-hero-meta">
+        <span className="pos-live-date"><CalendarDays size={16}/>{dateLabel}</span>
+        <span className="pos-draft-state"><span/> নতুন বিল</span>
+      </div>
+    </header>
+
+    <div className="pos-layout">
+      <div className="pos-left-col">
+        <section className="panel pos-catalog-panel" aria-label="পণ্য খোঁজা ও বারকোড">
+          <div className="pos-section-heading">
+            <div className="pos-icon-tile"><ShoppingBag size={20}/></div>
+            <div><h2>পণ্য যোগ করুন</h2><p>পণ্য খুঁজুন অথবা বারকোড স্ক্যান করুন</p></div>
+          </div>
+          <div className="pos-search-grid">
+            <label className="pos-search-box"><Search size={18} aria-hidden="true"/>
+              <input aria-label="পণ্য খুঁজুন" placeholder="পণ্যের নাম, SKU বা কোড দিয়ে খুঁজুন" value={query} onChange={e=>setQuery(e.target.value)} disabled={locked}/>
+              <span>SEARCH</span>
+            </label>
+            <div className="pos-barcode-box">
+              <Barcode size={19} aria-hidden="true"/>
+              <input id="scan-product-code" aria-label="বারকোড স্ক্যান" placeholder="বারকোড স্ক্যান / কোড লিখুন" value={scanValue}
+                disabled={scanBusy||locked} onChange={e=>onChangeScan(e.target.value)}
+                onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();onScan();}}}/>
+              <button type="button" disabled={scanBusy||locked||!scanValue.trim()} onClick={onScan}>যোগ করুন <ArrowRight size={14}/></button>
+            </div>
+          </div>
+          {products.length>0
+            ? <div className="pos-products-section">
+                <div className="pos-products-heading"><span><Package size={15}/> {query.trim()?'খোঁজার ফলাফল':'দ্রুত যোগ করুন'}</span><small>{matching.length}টি পণ্য</small></div>
+                {matching.length>0
+                  ? <div className="pos-product-grid">{matching.map(p=><button type="button" key={p.id} className="pos-product-card"
+                    disabled={locked||Boolean(p.trackStock&&p.stockOnHand<=0)} onClick={()=>onQuickAdd(p.id)}>
+                    <span className="pos-product-avatar"><Package size={19}/></span>
+                    <span className="pos-product-detail"><strong title={p.name}>{p.name}</strong><small>{p.sku||'সেভ করা পণ্য'}{p.trackStock?' · স্টক '+p.stockOnHand:''}</small></span>
+                    <span className="pos-product-price"><b>{formatBDT(p.unitPriceMinor)}</b><Plus size={15}/></span>
+                  </button>)}</div>
+                  : <div className="pos-no-match">এই নামে কোনো পণ্য পাওয়া যায়নি। নিচের তালিকায় নতুন পণ্য/সেবা লিখতে পারবেন।</div>}
+              </div>
+            : <div className="pos-empty-catalog"><Keyboard size={17}/> সেভ করা পণ্য না থাকলেও নিচে সরাসরি নাম ও দাম লিখে বিল তৈরি করতে পারবেন।</div>}
+          <div className="pos-scan-hint"><Check size={14}/> স্ক্যান করা পণ্য বিলে যুক্ত হবে; স্টক কমবে শুধু বিল কনফার্ম হলে।</div>
+        </section>
+
+        <section className="panel pos-bill-items" aria-label="বিলের আইটেম">
+          <div className="pos-items-top">
+            <div className="pos-section-heading">
+              <div className="pos-icon-tile pos-invoice-tile"><Receipt size={20}/></div>
+              <div><h2>বিলের আইটেম</h2><p>পণ্য, পরিমাণ ও দাম যাচাই করুন</p></div>
+            </div>
+            <span className="pos-count-badge">{displayCount} টি আইটেম</span>
+          </div>
+          <div className="pos-lines-scroll">
+            <div className="pos-line-head"><span>#</span><span>পণ্য / সেবা</span><span>পরিমাণ</span><span>দাম (৳)</span><span>মোট</span><span/></div>
+            {rows.map((row,i)=><BillingItem key={row.id} row={row} index={i} count={rows.length}
+              locked={locked} products={products} onChangeRow={onChangeRow} onChooseProduct={onChooseProduct} onRemoveRow={onRemoveRow}/>)}
+          </div>
+          <div className="pos-items-footer">
+            <button type="button" className="addline pos-add-item" disabled={locked} onClick={onAddRow}>
+              <Plus size={17}/>আরেকটি আইটেম যোগ করুন
+            </button>
+            <small><ShieldCheck size={14}/> মূল্য ও মোটের হিসাব বিল সেভের সময় সার্ভারেও যাচাই হবে</small>
+          </div>
+        </section>
+      </div>
+
+      <aside className="panel pos-checkout" aria-label="বিলের সারাংশ">
+        <div className="pos-checkout-heading"><div className="pos-checkout-heading-icon"><Receipt size={19}/></div>
+          <div><span>CHECKOUT</span><h2>বিলের সারাংশ</h2></div>
+          <span className="pos-checkout-dot"/></div>
+        <div className="pos-checkout-content">
+          <div className="pos-order-row"><span>মোট আইটেম</span><strong>{displayCount}</strong></div>
+          <div className="pos-order-row"><span>পণ্য/সেবা লেখা হয়েছে</span><strong>{visibleItemCount}</strong></div>
+          <div className="pos-order-row"><span>ডিসকাউন্ট</span><strong>৳0.00</strong></div>
+          <div className="pos-total-block"><div><span>সর্বমোট বিল</span><small>প্রদেয় পরিমাণ</small></div>
+            <strong className="grand-total">{total===null?'—':formatBDT(total)}</strong></div>
+          <div className="pos-method">
+            <label className="payment-label" htmlFor="pos-payment-method"><Wallet size={17}/>পেমেন্ট পদ্ধতি</label>
+            <div className="pos-select-wrap"><select id="pos-payment-method" aria-label="পেমেন্ট পদ্ধতি" value={method} disabled={locked}
+              onChange={e=>onChangeMethod(e.target.value)}>
+              <option value="CASH">নগদ টাকা</option>
+              <option value="MANUAL_MOBILE">মোবাইল ব্যাংকিং (ম্যানুয়াল)</option>
+              <option value="MANUAL_BANK">ব্যাংক (ম্যানুয়াল)</option>
+            </select><ChevronDown size={16} aria-hidden="true"/></div>
+            {method!=='CASH'&&<p className="manual-note">মোবাইল/ব্যাংক পেমেন্টের সত্যতা স্বয়ংক্রিয়ভাবে যাচাই হয় না।</p>}
+          </div>
+          <button className="primary submit pos-checkout-button" disabled={busy||total===null||total<=0} onClick={onSubmit}>
+            <Receipt size={19}/>{busy?'সেভ হচ্ছে…':locked?'আগের বিল রিট্রাই করুন':'বিল কনফার্ম করুন'}<ArrowRight size={18}/>
+          </button>
+          <button className="clearbtn pos-reset" disabled={busy} onClick={onReset}><RefreshCw size={15}/>নতুন করে শুরু</button>
+          <div className="protection pos-protection"><ShieldCheck size={17}/>একই অনুরোধে ডুপ্লিকেট বিল তৈরি হয় না।</div>
+        </div>
+      </aside>
+    </div>
+  </div>;
+}

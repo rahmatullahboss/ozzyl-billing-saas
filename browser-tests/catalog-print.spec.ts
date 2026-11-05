@@ -41,6 +41,19 @@ test('owner catalog, branded invoice, print formats and sticky sidebar',async({p
   await expect(page.locator('.invoice-studio-settings .invoice-template-choice.selected')).toContainText('ডিফল্ট');
 
   await page.getByRole('button',{name:'নতুন বিল'}).click();
+  await expect(page.locator('.pos-workspace')).toBeVisible();
+  await expect(page.locator('.pos-checkout')).toBeVisible();
+  await page.getByLabel('পণ্য খুঁজুন').fill('প্রিমিয়াম');
+  await expect(page.locator('.pos-product-card')).toHaveCount(1);
+  await page.locator('.pos-product-card').click();
+  await expect(page.getByLabel('পণ্যের নাম')).toHaveValue('প্রিমিয়াম চা');
+  await expect(page.locator('.grand-total')).toContainText('৳45.50');
+  await page.getByRole('button',{name:'আইটেম 1 বাড়ান'}).click();
+  await expect(page.locator('.grand-total')).toContainText('৳91.00');
+  await page.getByRole('button',{name:'আইটেম 1 কমান'}).click();
+  await expect(page.locator('.grand-total')).toContainText('৳45.50');
+  await page.screenshot({path:'docs/visual-evidence/ozzyl-billing-redesign-desktop.png',fullPage:true});
+  await page.getByRole('button',{name:'নতুন করে শুরু'}).click();
   await page.getByLabel('সেভ করা পণ্য').selectOption({index:1});
   await expect(page.getByLabel('পণ্যের নাম')).toHaveValue('প্রিমিয়াম চা');
   await expect(page.getByLabel('দাম')).toHaveValue('45.50');

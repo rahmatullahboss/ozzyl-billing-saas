@@ -34,7 +34,7 @@ for(let i=0;i<files.length;i+=2){
   const apiPort=await availableLocalPort();
   const webPort=await availableLocalPort();
   if(apiPort===webPort)throw new Error('Cannot reserve distinct QA ports');
-  const env={...process.env,OZZYL_QA_API_PORT:String(apiPort),OZZYL_QA_WEB_PORT:String(webPort),OZZYL_QA_APP_ORIGIN:'http://127.0.0.1:'+webPort};
+  const env={...process.env,API_PORT:String(apiPort),WEB_PORT:String(webPort),APP_ORIGIN:'http://127.0.0.1:'+webPort,OZZYL_QA_API_PORT:String(apiPort),OZZYL_QA_WEB_PORT:String(webPort),OZZYL_QA_APP_ORIGIN:'http://127.0.0.1:'+webPort};
   console.log('\n=== Isolated E2E batch '+(Math.floor(i/2)+1)+': '+group.join(', ')+', ports '+apiPort+'/'+webPort+' ===');
   // Separate trace folders prevent concurrent QA runs from deleting each other's recordings.
   const output=join('test-results','e2e-'+process.pid+'-batch-'+(Math.floor(i/2)+1));
