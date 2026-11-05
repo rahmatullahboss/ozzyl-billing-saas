@@ -5,6 +5,7 @@ import {buildApp} from '../src/app.js';
 import {pool,scopedTx} from '../src/db.js';
 import pg from 'pg';
 import {config} from '../src/config.js';
+import {mailLink} from './mailpit.js';
 
 test('PostgreSQL: billing + cashier restrictions + owner reports + RLS + replay',async t=>{
   const app=await buildApp();
@@ -21,7 +22,18 @@ test('PostgreSQL: billing + cashier restrictions + owner reports + RLS + replay'
     const email=n+'-'+tag+'@example.invalid';
     const r=await send('POST','/api/auth/register',{email,password:sample,displayName:n,shopName:'Shop '+n});
     assert.equal(r.statusCode,201,r.body);
-    return {id:r.json().shopId,email,cookie:String(r.headers['set-cookie']).split(';')[0]};
+    assert.equal(r.json().requiresVerification,true);
+    const premature=await send('POST','/api/auth/login',{email,password:sample});
+    assert.equal(premature.statusCode,401);
+    const noSession=await send('GET','/api/me',undefined,String(r.headers['set-cookie']||''));
+    assert.equal(noSession.statusCode,401);
+    const link=await mailLink(email,'verify');
+    const token=link.split('verify=')[1];
+    const confirmed=await send('POST','/api/auth/verify-email',{token});
+    assert.equal(confirmed.statusCode,200,confirmed.body);
+    const second=await send('POST','/api/auth/verify-email',{token});
+    assert.equal(second.statusCode,422);
+    return {id:r.json().shopId,email,cookie:String(confirmed.headers['set-cookie']).split(';')[0]};
   }
   const A=await register('owner-a'),B=await register('owner-b');
   const noPlatform=await send('GET','/api/platform/shops',undefined,A.cookie);
@@ -37,10 +49,20 @@ test('PostgreSQL: billing + cashier restrictions + owner reports + RLS + replay'
   assert.equal(JSON.stringify(shopsList.json()).includes('totalMinor'),false);
   const unauthorizedPlatform=await send('GET','/api/platform/shops',undefined,B.cookie);
   assert.equal(unauthorizedPlatform.statusCode,403);
-  const mkCashier=async (name:string)=>send('POST','/api/shops/'+A.id+'/staff',{email:name+'-'+tag+'@example.invalid',password:sample,displayName:name},A.cookie);
+  const mkCashier=async (name:string)=>send('POST','/api/shops/'+A.id+'/staff',{email:name+'-'+tag+'@example.invalid',displayName:name},A.cookie);
   const staff=await mkCashier('cash1');
   const staff2=await mkCashier('cash2');
   assert.equal(staff.statusCode,201,staff.body);assert.equal(staff2.statusCode,201,staff2.body);
+  assert.equal(staff.json().pendingInvitation,true);
+  for(const name of ['cash1','cash2']){
+    const email=name+'-'+tag+'@example.invalid';
+    const link=await mailLink(email,'invite');
+    const token=link.split('invite=')[1];
+    const accepted=await send('POST','/api/auth/invitation/accept',{token,password:sample});
+    assert.equal(accepted.statusCode,200,accepted.body);
+    const again=await send('POST','/api/auth/invitation/accept',{token,password:sample});
+    assert.equal(again.statusCode,422);
+  }
   async function login(n:string){
     const r=await send('POST','/api/auth/login',{email:n+'-'+tag+'@example.invalid',password:sample});
     assert.equal(r.statusCode,200,r.body);
@@ -135,10 +157,42 @@ test('PostgreSQL: billing + cashier restrictions + owner reports + RLS + replay'
   assert.equal(disabled.statusCode,403);
   const csrf=await app.inject({method:'POST',url:'/api/auth/logout',headers:{cookie:A.cookie}});
   assert.equal(csrf.statusCode,403);
+  const pendingEmployee=await mkCashier('cash3');
+  assert.equal(pendingEmployee.statusCode,201);
+  const pendingLink=await mailLink('cash3-'+tag+'@example.invalid','invite');
+  const tooSoon=await send('POST','/api/shops/'+A.id+'/staff/'+pendingEmployee.json().id+'/resend-invitation',{},A.cookie);
+  assert.equal(tooSoon.statusCode,429);
+  await ownerDb.query("UPDATE identity_tokens SET created_at=now()-interval '2 minutes' WHERE user_id=$1 AND purpose='STAFF_INVITE'",[pendingEmployee.json().id]);
+  const resent=await send('POST','/api/shops/'+A.id+'/staff/'+pendingEmployee.json().id+'/resend-invitation',{},A.cookie);
+  assert.equal(resent.statusCode,200,resent.body);
+  const oldInvite=await send('POST','/api/auth/invitation/accept',{token:pendingLink.split('invite=')[1],password:sample});
+  assert.equal(oldInvite.statusCode,422);
+  const stopped=await send('POST','/api/shops/'+A.id+'/staff/'+pendingEmployee.json().id+'/disable',{},A.cookie);
+  assert.equal(stopped.statusCode,200,stopped.body);
+  const resendRevoked=await send('POST','/api/shops/'+A.id+'/staff/'+pendingEmployee.json().id+'/resend-invitation',{},A.cookie);
+  assert.equal(resendRevoked.statusCode,409);
   const logout=await send('POST','/api/auth/logout',{},A.cookie);
   assert.equal(logout.statusCode,200,logout.body);
   const afterLogout=await send('GET','/api/me',undefined,A.cookie);
   assert.equal(afterLogout.statusCode,401);
+  const resetUnknown=await send('POST','/api/auth/password-reset/request',{email:'unknown-'+tag+'@example.invalid'});
+  const resetRequest=await send('POST','/api/auth/password-reset/request',{email:B.email});
+  assert.equal(resetUnknown.statusCode,200);
+  assert.equal(resetRequest.statusCode,200);
+  assert.equal(resetUnknown.body,resetRequest.body);
+  const resetUrl=await mailLink(B.email,'reset');
+  const resetToken=resetUrl.split('reset=')[1];
+  const nextPassword=sample+'V2';
+  const resetResult=await send('POST','/api/auth/password-reset/confirm',{token:resetToken,password:nextPassword});
+  assert.equal(resetResult.statusCode,200,resetResult.body);
+  const resetReplay=await send('POST','/api/auth/password-reset/confirm',{token:resetToken,password:nextPassword});
+  assert.equal(resetReplay.statusCode,422);
+  const revokedSession=await send('GET','/api/me',undefined,B.cookie);
+  assert.equal(revokedSession.statusCode,401);
+  const loginOld=await send('POST','/api/auth/login',{email:B.email,password:sample});
+  assert.equal(loginOld.statusCode,401);
+  const loginNew=await send('POST','/api/auth/login',{email:B.email,password:nextPassword});
+  assert.equal(loginNew.statusCode,200,loginNew.body);
   let throttled=false;
   for(let n=0;n<12;n++){
     const attempt=await send('POST','/api/auth/login',{email:'missing-'+tag+'@example.invalid',password:sample});

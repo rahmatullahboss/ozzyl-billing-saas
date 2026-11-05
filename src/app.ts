@@ -7,6 +7,8 @@ import { pool, scopedTx } from './db.js';
 import { config } from './config.js';
 import { passwordHash, passwordMatches, createSession, actorFromRequest, shopActor, activeSubscription, sessionTokenHash, cookieName, type ShopActor } from './auth.js';
 import { calculateLines, type BillLine } from './money.js';
+import {issueIdentityToken,useIdentityToken,hashIdentityToken} from './identity.js';
+import {sendIdentityMail} from './mail.js';
 import { makeCsv } from './csv.js';
 
 export class HttpError extends Error {
@@ -16,7 +18,11 @@ const bad = (code: string, message: string, status=400): never => { throw new Ht
 const uuid = z.string().uuid();
 const authInput = z.object({ email: z.email().max(254).transform(x=>x.trim().toLowerCase()), password: z.string().min(8).max(128) });
 const signupInput = authInput.extend({ displayName: z.string().trim().min(2).max(80), shopName: z.string().trim().min(2).max(100) });
-const staffInput = authInput.extend({ displayName: z.string().trim().min(2).max(80) });
+const staffInput = z.object({email:z.email().max(254).transform(x=>x.trim().toLowerCase()),displayName:z.string().trim().min(2).max(80)});
+const tokenInput=z.object({token:z.string().min(30).max(128)});
+const inviteAcceptInput=tokenInput.extend({password:z.string().min(10).max(128)});
+const resetConfirmInput=inviteAcceptInput;
+const emailInput=z.object({email:z.email().max(254).transform(x=>x.trim().toLowerCase())});
 const billInput = z.object({
   lines: z.array(z.object({
     description: z.string().trim().min(1).max(200),
@@ -121,6 +127,7 @@ export async function buildApp() {
     const client=await pool.connect();
     let userId='';
     let shopId='';
+    let verificationToken='';
     try {
       await client.query('BEGIN');
       const u=await client.query('INSERT INTO users(email,display_name,password_hash) VALUES($1,$2,$3) RETURNING id',[x.email,x.displayName,password]);
@@ -129,21 +136,135 @@ export async function buildApp() {
       const s=await client.query("INSERT INTO shops(slug,name,owner_user_id,active_until) VALUES($1,$2,$3,now()+ interval '14 days') RETURNING id",[slug,x.shopName,userId]);
       shopId=s.rows[0].id;
       await client.query("INSERT INTO memberships(shop_id,user_id,role) VALUES($1,$2,'OWNER')",[shopId,userId]);
+      verificationToken=await issueIdentityToken(client,userId,'VERIFY_EMAIL',shopId);
       await client.query('COMMIT');
     } catch(e) {
       await client.query('ROLLBACK');
       if ((e as {code?:string}).code==='23505') bad('ALREADY_REGISTERED','এই ইমেইল ইতিমধ্যে ব্যবহৃত হয়েছে',409);
       throw e;
     } finally { client.release(); }
-    await createSession(userId,reply);
-    return reply.code(201).send({shopId,userId});
+    try{await sendIdentityMail(x.email,verificationToken,'verify');}
+    catch{ return bad('MAIL_UNAVAILABLE','ভেরিফিকেশন মেইল পাঠানো যায়নি; পরে পুনরায় পাঠাতে পারবেন',503); }
+    return reply.code(201).send({shopId,userId,requiresVerification:true});
   });
   app.post('/api/auth/login', {config:{rateLimit:{max:8,timeWindow:'1 minute'}}}, async (request,reply)=>{
     const x=authInput.parse(request.body);
-    const user=await pool.query('SELECT id,password_hash FROM users WHERE email=$1',[x.email]);
-    const valid=!!user.rowCount && await passwordMatches(user.rows[0].password_hash,x.password);
+    const user=await pool.query('SELECT id,password_hash,email_verified_at FROM users WHERE email=$1',[x.email]);
+    const valid=!!user.rowCount && !!user.rows[0].email_verified_at && user.rows[0].password_hash.startsWith('$argon2') && await passwordMatches(user.rows[0].password_hash,x.password);
     if (!valid) bad('LOGIN_FAILED','ইমেইল অথবা পাসওয়ার্ড সঠিক নয়',401);
     await createSession(user.rows[0].id,reply);
+    return {ok:true};
+  });
+  app.post('/api/auth/verify-email',{config:{rateLimit:{max:20,timeWindow:'1 hour'}}},async(request,reply)=>{
+    const {token}=tokenInput.parse(request.body);
+    const client=await pool.connect();
+    let userId='';
+    try{
+      await client.query('BEGIN');
+      const consumed=await useIdentityToken(client,token,'VERIFY_EMAIL');
+      if(!consumed)throw new HttpError(422,'INVALID_TOKEN','লিংকটি অবৈধ বা মেয়াদ শেষ হয়েছে');
+      userId=consumed.userId;
+      await client.query('UPDATE users SET email_verified_at=COALESCE(email_verified_at,now()) WHERE id=$1',[userId]);
+      await client.query("UPDATE identity_tokens SET used_at=now() WHERE user_id=$1 AND purpose='VERIFY_EMAIL' AND used_at IS NULL",[userId]);
+      await client.query('COMMIT');
+    }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}
+    finally{client.release();}
+    await createSession(userId,reply);
+    return {ok:true};
+  });
+  app.post('/api/auth/resend-verification',{config:{rateLimit:{max:4,timeWindow:'1 hour'}}},async(request)=>{
+    const {email}=emailInput.parse(request.body);
+    const row=await pool.query("SELECT id,password_hash FROM users WHERE email=$1 AND email_verified_at IS NULL",[email]);
+    if(row.rowCount && row.rows[0].password_hash.startsWith('$argon2')){
+      const recent=await pool.query(
+        "SELECT 1 FROM identity_tokens WHERE user_id=$1 AND purpose='VERIFY_EMAIL' AND created_at>now()-interval '90 seconds' LIMIT 1",[row.rows[0].id]
+      );
+      if(!recent.rowCount){
+        const client=await pool.connect();let token='';
+        try{
+          await client.query('BEGIN');
+          token=await issueIdentityToken(client,row.rows[0].id,'VERIFY_EMAIL');
+          await client.query('COMMIT');
+        }catch(e){await client.query('ROLLBACK').catch(()=>undefined);throw e;}
+        finally{client.release();}
+        try{await sendIdentityMail(email,token,'verify');}catch{/* Generic response; retain token for safe retry. */}
+      }
+    }
+    return {ok:true,message:'অ্যাকাউন্ট থাকলে যাচাইয়ের ইমেইল পাঠানো হবে'};
+  });
+  app.post('/api/auth/password-reset/request',{config:{rateLimit:{max:5,timeWindow:'1 hour'}}},async(request)=>{
+    const {email}=emailInput.parse(request.body);
+    const found=await pool.query('SELECT id FROM users WHERE email=$1 AND email_verified_at IS NOT NULL',[email]);
+    if(found.rowCount){
+      const old=await pool.query(
+        "SELECT 1 FROM identity_tokens WHERE user_id=$1 AND purpose='PASSWORD_RESET' AND created_at>now()-interval '90 seconds' LIMIT 1",
+        [found.rows[0].id]
+      );
+      if(!old.rowCount){
+        const client=await pool.connect();let token='';
+        try{
+          await client.query('BEGIN');
+          token=await issueIdentityToken(client,found.rows[0].id,'PASSWORD_RESET');
+          await client.query('COMMIT');
+        }catch(e){await client.query('ROLLBACK').catch(()=>undefined);throw e;}
+        finally{client.release();}
+        try{await sendIdentityMail(email,token,'reset');}catch{/* Do not disclose existence. */}
+      }
+    }
+    return {ok:true,message:'ইমেইলটি নিবন্ধিত থাকলে নির্দেশনা পাঠানো হবে'};
+  });
+  app.post('/api/auth/password-reset/confirm',{config:{rateLimit:{max:12,timeWindow:'1 hour'}}},async(request)=>{
+    const {token,password}=resetConfirmInput.parse(request.body);
+    const passwordDigest=await passwordHash(password);
+    const client=await pool.connect();
+    try{
+      await client.query('BEGIN');
+      const consumed=await useIdentityToken(client,token,'PASSWORD_RESET');
+      if(!consumed)throw new HttpError(422,'INVALID_TOKEN','লিংকটি অবৈধ বা মেয়াদ শেষ হয়েছে');
+      const affected=await client.query('UPDATE users SET password_hash=$2 WHERE id=$1 AND email_verified_at IS NOT NULL RETURNING id',[consumed.userId,passwordDigest]);
+      if(!affected.rowCount)bad('INVALID_TOKEN','লিংকটি অবৈধ',422);
+      await client.query('DELETE FROM sessions WHERE user_id=$1',[consumed.userId]);
+      await client.query("UPDATE identity_tokens SET used_at=now() WHERE user_id=$1 AND purpose='PASSWORD_RESET' AND used_at IS NULL",[consumed.userId]);
+      await client.query('COMMIT');
+      return {ok:true};
+    }catch(e){await client.query('ROLLBACK').catch(()=>undefined);throw e;}
+    finally{client.release();}
+  });
+  app.post('/api/auth/invitation/accept',{config:{rateLimit:{max:12,timeWindow:'1 hour'}}},async(request,reply)=>{
+    const {token,password}=inviteAcceptInput.parse(request.body);
+    const passwordDigest=await passwordHash(password);
+    const client=await pool.connect();
+    let userId='';
+    try{
+      await client.query('BEGIN');
+      // Lock membership before token to match owner cancellation and resend lock order.
+      const preview=await client.query(
+        "SELECT user_id,shop_id FROM identity_tokens WHERE token_hash=$1 AND purpose='STAFF_INVITE'",
+        [hashIdentityToken(token)]
+      );
+      if(!preview.rowCount||!preview.rows[0].shop_id)throw new HttpError(422,'INVALID_TOKEN','আমন্ত্রণটি অবৈধ');
+      const membershipLock=await client.query(
+        'SELECT 1 FROM memberships WHERE shop_id=$1 AND user_id=$2 AND role=$3 AND active=false AND invite_revoked_at IS NULL FOR UPDATE',
+        [preview.rows[0].shop_id,preview.rows[0].user_id,'CASHIER']
+      );
+      if(!membershipLock.rowCount)throw new HttpError(422,'INVALID_TOKEN','আমন্ত্রণটি বাতিল হয়েছে');
+      const consumed=await useIdentityToken(client,token,'STAFF_INVITE');
+      if(!consumed?.shopId)throw new HttpError(422,'INVALID_TOKEN','আমন্ত্রণটি অবৈধ বা মেয়াদ শেষ হয়েছে');
+      userId=consumed.userId;
+      const active=await client.query(
+        "UPDATE users SET password_hash=$2,email_verified_at=COALESCE(email_verified_at,now()) WHERE id=$1 AND password_hash='!INVITED!' AND email_verified_at IS NULL RETURNING id",
+        [userId,passwordDigest]
+      );
+      if(!active.rowCount)bad('INVALID_TOKEN','এই আমন্ত্রণটি আর কার্যকর নেই',422);
+      const membership=await client.query(
+        "UPDATE memberships SET active=true WHERE shop_id=$1 AND user_id=$2 AND role='CASHIER' AND active=false AND invite_revoked_at IS NULL RETURNING user_id",
+        [consumed.shopId,userId]
+      );
+      if(!membership.rowCount)bad('INVALID_TOKEN','এই দোকানের আমন্ত্রণটি আর কার্যকর নেই',422);
+      await client.query('COMMIT');
+    }catch(e){await client.query('ROLLBACK').catch(()=>undefined);throw e;}
+    finally{client.release();}
+    await createSession(userId,reply);
     return {ok:true};
   });
   app.post('/api/auth/logout', async (request,reply)=>{
@@ -222,33 +343,90 @@ export async function buildApp() {
     const actor=await requireShop(request,shopId,true);
     requireActive(actor);
     const input=staffInput.parse(request.body);
-    const password=await passwordHash(input.password);
     const client=await pool.connect();
+    let invitedId='';
+    let token='';
     try {
       await client.query('BEGIN');
-      const newUser=await client.query('INSERT INTO users(email,display_name,password_hash) VALUES($1,$2,$3) RETURNING id',[input.email,input.displayName,password]);
-      await client.query("INSERT INTO memberships(shop_id,user_id,role) VALUES($1,$2,'CASHIER')",[shopId,newUser.rows[0].id]);
+      // New users only in this pilot; no owner-specified/stored staff passwords.
+      const newUser=await client.query("INSERT INTO users(email,display_name,password_hash) VALUES($1,$2,'!INVITED!') RETURNING id",[input.email,input.displayName]);
+      invitedId=newUser.rows[0].id;
+      await client.query("INSERT INTO memberships(shop_id,user_id,role,active) VALUES($1,$2,'CASHIER',false)",[shopId,invitedId]);
+      token=await issueIdentityToken(client,invitedId,'STAFF_INVITE',shopId);
       await client.query('COMMIT');
-      return reply.code(201).send({id:newUser.rows[0].id,email:input.email});
     } catch(e) {
       await client.query('ROLLBACK');
-      if ((e as {code?:string}).code==='23505') bad('ALREADY_REGISTERED','ইমেইল আগে থেকেই আছে',409);
+      if ((e as {code?:string}).code==='23505') bad('ALREADY_REGISTERED','এই ইমেইল ইতিমধ্যে ব্যবহৃত হয়েছে; বিদ্যমান অ্যাকাউন্টের আমন্ত্রণ পরের সংস্করণে যোগ হবে',409);
       throw e;
     } finally {client.release();}
+    try{await sendIdentityMail(input.email,token,'invite',actor.shopName);}
+    catch{return bad('MAIL_UNAVAILABLE','আমন্ত্রণ পাঠানো যায়নি; SMTP পরীক্ষা করুন',503);}
+    return reply.code(201).send({id:invitedId,email:input.email,pendingInvitation:true});
   });
   app.get('/api/shops/:shopId/staff', async (request)=>{
     const {shopId}=idParams.parse(request.params);
     await requireShop(request,shopId,true);
-    const r=await pool.query('SELECT u.id,u.display_name,u.email,m.role,m.active FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.shop_id=$1 ORDER BY u.created_at',[shopId]);
+    const r=await pool.query('SELECT u.id,u.display_name,u.email,u.email_verified_at,m.role,m.active FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.shop_id=$1 ORDER BY u.created_at',[shopId]);
     return {staff:r.rows};
   });
+  app.post('/api/shops/:shopId/staff/:userId/resend-invitation',
+    {config:{rateLimit:{max:5,timeWindow:'1 hour'}}},
+    async(request)=>{
+      const p=idParams.extend({userId:uuid}).parse(request.params);
+      const actor=await requireShop(request,p.shopId,true);
+      requireActive(actor);
+      const candidate=await pool.query(
+        "SELECT u.email FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.shop_id=$1 AND m.user_id=$2 AND m.role='CASHIER' AND m.active=false AND m.invite_revoked_at IS NULL AND u.email_verified_at IS NULL AND u.password_hash='!INVITED!'",
+        [p.shopId,p.userId]
+      );
+      if(!candidate.rowCount)bad('INVITATION_NOT_PENDING','এই আমন্ত্রণটি আর Pending নেই',409);
+      const recent=await pool.query(
+        "SELECT 1 FROM identity_tokens WHERE user_id=$1 AND shop_id=$2 AND purpose='STAFF_INVITE' AND created_at>now()-interval '60 seconds' LIMIT 1",
+        [p.userId,p.shopId]
+      );
+      if(recent.rowCount)bad('RETRY_TOO_SOON','এক মিনিট পরে আমন্ত্রণ আবার পাঠান',429);
+      const client=await pool.connect();let token='';
+      try{
+        await client.query('BEGIN');
+        const locked=await client.query(
+          'SELECT 1 FROM memberships WHERE shop_id=$1 AND user_id=$2 AND active=false AND invite_revoked_at IS NULL FOR UPDATE',
+          [p.shopId,p.userId]
+        );
+        if(!locked.rowCount)bad('INVITATION_NOT_PENDING','এই আমন্ত্রণটি বাতিল হয়েছে',409);
+        // Every new invite supersedes any earlier outstanding token.
+        await client.query(
+          "UPDATE identity_tokens SET used_at=now() WHERE user_id=$1 AND shop_id=$2 AND purpose='STAFF_INVITE' AND used_at IS NULL",
+          [p.userId,p.shopId]
+        );
+        token=await issueIdentityToken(client,p.userId,'STAFF_INVITE',p.shopId);
+        await client.query('COMMIT');
+      }catch(e){await client.query('ROLLBACK').catch(()=>undefined);throw e;}
+      finally{client.release();}
+      try{await sendIdentityMail(candidate.rows[0].email,token,'invite',actor.shopName);}
+      catch{return bad('MAIL_UNAVAILABLE','আমন্ত্রণ পাঠানো যায়নি; SMTP পরীক্ষা করুন',503);}
+      return {ok:true};
+    });
   app.post('/api/shops/:shopId/staff/:userId/disable', async (request)=>{
     const p=idParams.extend({userId:uuid}).parse(request.params);
     const actor=await requireShop(request,p.shopId,true);
     if (p.userId===actor.id) bad('CANNOT_DISABLE_OWNER','নিজেকে বন্ধ করা যাবে না',409);
-    const r=await pool.query("UPDATE memberships SET active=false WHERE shop_id=$1 AND user_id=$2 AND role='CASHIER' RETURNING user_id",[p.shopId,p.userId]);
-    if (!r.rowCount) bad('NOT_FOUND','কর্মচারী পাওয়া যায়নি',404);
-    return {ok:true};
+    const client=await pool.connect();
+    try{
+      await client.query('BEGIN');
+      const disabled=await client.query(
+        "UPDATE memberships SET active=false,invite_revoked_at=now() WHERE shop_id=$1 AND user_id=$2 AND role='CASHIER' RETURNING user_id",
+        [p.shopId,p.userId]
+      );
+      if(!disabled.rowCount)bad('NOT_FOUND','কর্মচারী পাওয়া যায়নি',404);
+      // A revoked pending invitation must never reactivate a disabled cashier.
+      await client.query(
+        "UPDATE identity_tokens SET used_at=now() WHERE shop_id=$1 AND user_id=$2 AND purpose='STAFF_INVITE' AND used_at IS NULL",
+        [p.shopId,p.userId]
+      );
+      await client.query('COMMIT');
+      return {ok:true};
+    }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}
+    finally{client.release();}
   });
   app.post('/api/shops/:shopId/bills', async (request,reply)=>{
     const {shopId}=idParams.parse(request.params);

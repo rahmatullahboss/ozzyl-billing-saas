@@ -1,5 +1,6 @@
 import {test,expect} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
+import {mailLink} from '../tests/mailpit.js';
 
 test('real browser: owner creates cashier, cashier bills, owner reports and CSV',async({page})=>{
   const tag=randomUUID().slice(0,9);
@@ -13,20 +14,24 @@ test('real browser: owner creates cashier, cashier bills, owner reports and CSV'
   await page.getByLabel('ইমেইল').fill(ownerEmail);
   await page.getByLabel('পাসওয়ার্ড').fill(password);
   await page.getByRole('button',{name:'দোকান তৈরি করুন'}).click();
+  await expect(page.getByRole('heading',{name:'ইমেইল দেখুন'})).toBeVisible();
+  await page.goto(await mailLink(ownerEmail,'verify'));
   await expect(page.getByRole('heading',{name:'নতুন বিল তৈরি করুন'})).toBeVisible();
   await page.getByRole('button',{name:'কর্মচারী',exact:true}).click();
   await expect(page.getByRole('heading',{name:'কর্মচারী'})).toBeVisible();
   await page.getByRole('button',{name:'যোগ করুন'}).click();
   await page.getByLabel('নাম',{exact:true}).fill('QA Cashier');
   await page.getByLabel('ইমেইল').fill(cashierEmail);
-  await page.getByLabel('পাসওয়ার্ড').fill(password);
   await page.locator('.modal').getByRole('button',{name:'যোগ করুন'}).click();
   await expect(page.getByText(cashierEmail)).toBeVisible();
+  await expect(page.getByText('আমন্ত্রণ বাকি')).toBeVisible();
+  await expect(page.getByRole('button',{name:'আবার আমন্ত্রণ'})).toBeVisible();
   await page.getByRole('button',{name:'লগআউট'}).click();
   await expect(page.getByRole('heading',{name:'লগইন করুন'})).toBeVisible();
-  await page.getByLabel('ইমেইল').fill(cashierEmail);
-  await page.getByLabel('পাসওয়ার্ড').fill(password);
-  await page.getByRole('button',{name:'লগইন',exact:true}).click();
+  await page.goto(await mailLink(cashierEmail,'invite'));
+  await page.getByLabel('নতুন পাসওয়ার্ড').fill(password);
+  await page.getByLabel('পাসওয়ার্ড নিশ্চিত করুন').fill(password);
+  await page.getByRole('button',{name:'আমন্ত্রণ গ্রহণ করুন'}).click();
   await expect(page.getByRole('heading',{name:'নতুন বিল তৈরি করুন'})).toBeVisible();
   await expect(page.getByRole('button',{name:'সম্পূর্ণ রিপোর্ট'})).toHaveCount(0);
   await page.getByLabel('পণ্যের নাম').fill('চা');
@@ -91,6 +96,7 @@ test('mobile viewport keeps cashier billing usable',async({page})=>{
   await page.getByLabel('ইমেইল').fill('mobile-'+tag+'@example.invalid');
   await page.getByLabel('পাসওয়ার্ড').fill(['Local','Pass','99'].join(''));
   await page.getByRole('button',{name:'দোকান তৈরি করুন'}).click();
+  await page.goto(await mailLink('mobile-'+tag+'@example.invalid','verify'));
   await expect(page.getByRole('heading',{name:'নতুন বিল তৈরি করুন'})).toBeVisible();
   await page.getByLabel('পণ্যের নাম').fill('মোবাইল টেস্ট');
   await page.getByLabel('দাম').fill('42.50');

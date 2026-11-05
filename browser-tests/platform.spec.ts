@@ -2,6 +2,7 @@ import {test,expect} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import pg from 'pg';
 import {config} from '../src/config.js';
+import {mailLink} from '../tests/mailpit.js';
 
 test('Platform Super Admin is explicit and can extend subscription with audit',async({page})=>{
   const tag=randomUUID().slice(0,9);
@@ -15,6 +16,7 @@ test('Platform Super Admin is explicit and can extend subscription with audit',a
   await page.getByLabel('ইমেইল').fill(email);
   await page.getByLabel('পাসওয়ার্ড').fill(password);
   await page.getByRole('button',{name:'দোকান তৈরি করুন'}).click();
+  await page.goto(await mailLink(email,'verify'));
   await expect(page.getByRole('heading',{name:'নতুন বিল তৈরি করুন'})).toBeVisible();
   await expect(page.getByRole('button',{name:'SaaS Super Admin'})).toHaveCount(0);
   const before=await page.evaluate(async()=>{

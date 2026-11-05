@@ -42,6 +42,8 @@ try{
   const sourceStats={
     invoices:sqlCount(source,'invoices'),
     users:sqlScalar(source,'SELECT count(*) FROM users'),
+    verifiedUsers:sqlScalar(source,'SELECT count(*) FROM users WHERE email_verified_at IS NOT NULL'),
+    identityTokens:sqlScalar(source,'SELECT count(*) FROM identity_tokens'),
     shops:sqlScalar(source,'SELECT count(*) FROM shops'),
     payments:sqlCount(source,'invoice_payments','amount_minor'),
     audit:sqlScalar(source,'SELECT count(*) FROM audit_events'),
@@ -66,6 +68,8 @@ try{
   const restoredStats={
     invoices:sqlCount(target,'invoices'),
     users:sqlScalar(target,'SELECT count(*) FROM users'),
+    verifiedUsers:sqlScalar(target,'SELECT count(*) FROM users WHERE email_verified_at IS NOT NULL'),
+    identityTokens:sqlScalar(target,'SELECT count(*) FROM identity_tokens'),
     shops:sqlScalar(target,'SELECT count(*) FROM shops'),
     payments:sqlCount(target,'invoice_payments','amount_minor'),
     audit:sqlScalar(target,'SELECT count(*) FROM audit_events'),

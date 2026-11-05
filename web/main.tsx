@@ -5,6 +5,7 @@ import {calculateLines,takaToMinor,formatBDT} from '../src/money.js';
 import './style.css';
 import './staff.css';
 import './platform.css';
+import {SecureAuth} from './SecureAuth.js';
 
 type Shop={id:string;name:string;role:'OWNER'|'CASHIER';activeUntil:string};
 type Session={user:{id:string;name:string;email:string};shops:Shop[];isPlatformAdmin:boolean};
@@ -36,7 +37,7 @@ function App(){
   const [today,setToday]=useState<Today|null>(null);
   const [report,setReport]=useState<Report|null>(null);
   const [from,setFrom]=useState(day()),[to,setTo]=useState(day());
-  const [staff,setStaff]=useState<{id:string;display_name:string;email:string;role:string;active:boolean}[]>([]);
+  const [staff,setStaff]=useState<{id:string;display_name:string;email:string;email_verified_at:string|null;role:string;active:boolean}[]>([]);
   const [addStaff,setAddStaff]=useState(false);
   const [platformShops,setPlatformShops]=useState<PlatformShop[]>([]);
   const pendingRenewal=useRef<Map<string,{key:string;body:{days:number;reason:string}}>>(new Map());
@@ -102,6 +103,14 @@ function App(){
     finally{setBusy(false);}
   }
   async function openBill(id:string){if(!shop)return;try{setReceipt(await api<ReceiptData>('/shops/'+shop.id+'/bills/'+id+'/receipt'));}catch(e){setError((e as Error).message);}}
+  async function resendStaffInvitation(userId:string){
+    if(!shop||!owner)return;
+    setError('');
+    try{
+      await post('/shops/'+shop.id+'/staff/'+userId+'/resend-invitation',{});
+      setNotice('আমন্ত্রণের ইমেইল আবার পাঠানো হয়েছে।');
+    }catch(e){setError((e as Error).message);}
+  }
   async function disableStaff(userId:string,displayName:string){
     if(!shop||!owner||!window.confirm(displayName+'-এর ক্যাশিয়ার অ্যাক্সেস বন্ধ করবেন?'))return;
     try{await post('/shops/'+shop.id+'/staff/'+userId+'/disable',{});setNotice('কর্মচারীর অ্যাক্সেস বন্ধ হয়েছে।');await refreshStaff();}
@@ -112,7 +121,7 @@ function App(){
     catch(e){setError((e as Error).message);}
   }
   if(loading)return <div className="loading">Ozzyl Billing চালু হচ্ছে…</div>;
-  if(!session)return <Auth done={identify}/>;
+  if(!session)return <SecureAuth done={identify}/>;
   if(!shop)return <div className="empty">দোকান পাওয়া যায়নি</div>;
   return <>
   <div className="app">
@@ -166,7 +175,7 @@ function App(){
           <h2 className="sectiontitle">বিলের তালিকা</h2><BillTable bills={report?.bills||[]} open={openBill}/>{report?.truncated&&<p>প্রথম ৫০০টি বিল দেখানো হয়েছে।</p>}
         </>}
         {view==='staff'&&owner&&<><div className="heading"><div><div className="eyebrow">TEAM</div><h1>কর্মচারী</h1><p>ক্যাশিয়ার শুধু নিজের আজকের হিসাব দেখতে পারবে।</p></div><button className="primary" onClick={()=>setAddStaff(true)}><Plus size={16}/>যোগ করুন</button></div>
-          <section className="panel breakdown">{staff.map(s=><div className="break-row" key={s.id}><span><strong>{s.display_name}</strong><small>{s.email} · {s.role}</small></span><span className="staff-actions"><span className="status">{s.active?'সক্রিয়':'বন্ধ'}</span>{s.role==='CASHIER'&&s.active&&<button className="danger-btn" onClick={()=>disableStaff(s.id,s.display_name)}>অ্যাক্সেস বন্ধ</button>}</span></div>)}</section>
+          <section className="panel breakdown">{staff.map(s=><div className="break-row" key={s.id}><span><strong>{s.display_name}</strong><small>{s.email} · {s.role}</small></span><span className="staff-actions"><span className="status">{s.active?'সক্রিয়':s.email_verified_at?'বন্ধ':'আমন্ত্রণ বাকি'}</span>{s.role==='CASHIER'&&!s.active&&!s.email_verified_at&&<button className="secondary" onClick={()=>resendStaffInvitation(s.id)}>আবার আমন্ত্রণ</button>}{s.role==='CASHIER'&&(s.active||!s.email_verified_at)&&<button className="danger-btn" onClick={()=>disableStaff(s.id,s.display_name)}>{s.active?'অ্যাক্সেস বন্ধ':'আমন্ত্রণ বাতিল'}</button>}</span></div>)}</section>
           {addStaff&&<AddStaff shopId={shop.id} close={()=>setAddStaff(false)} done={()=>{setAddStaff(false);void refreshStaff();}}/>}
         </>}
         {view==='platform'&&session.isPlatformAdmin&&<>
@@ -192,7 +201,7 @@ function Auth({done}:{done:()=>Promise<void>}){const [mode,setMode]=useState<'lo
   async function submit(e:React.FormEvent){e.preventDefault();setBusy(true);setError('');try{await post('/auth/'+(mode==='login'?'login':'register'),mode==='login'?{email,password}:{email,password,displayName,shopName});await done();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
   return <div className="auth-page"><aside className="auth-side"><div className="auth-brand"><span className="brandmark">O</span> OZZYL BILLING</div><div><div className="eyebrow">SIMPLE · SMART · SECURE</div><h1>বিলিং এবার<br/>আরও <em>সহজ।</em></h1><p>দ্রুত বিল তৈরি করুন, বিক্রির হিসাব রাখুন, ব্যবসার নিয়ন্ত্রণ নিজের হাতে রাখুন।</p></div><div className="auth-footer">© Ozzyl · Local QA Pilot</div></aside><main className="auth-main"><div className="auth-box"><div className="auth-mobile-brand">OZZYL BILLING</div><div className="eyebrow">{mode==='login'?'WELCOME BACK':'LOCAL QA SIGNUP'}</div><h2>{mode==='login'?'লগইন করুন':'নতুন দোকান তৈরি করুন'}</h2><p>{mode==='login'?'আপনার দোকানের হিসাব শুরু করুন।':'শুধু লোকাল QA; ইমেইল যাচাই এখনও নেই।'}</p>{error&&<div role="alert" className="alert error">{error}</div>}<form onSubmit={submit}>{mode==='register'&&<><label>নাম<input required value={displayName} onChange={e=>setName(e.target.value)}/></label><label>দোকানের নাম<input required value={shopName} onChange={e=>setShopName(e.target.value)}/></label></>}<label>ইমেইল<input type="email" required value={email} onChange={e=>setEmail(e.target.value)}/></label><label>পাসওয়ার্ড<input type="password" minLength={8} required value={password} onChange={e=>setPassword(e.target.value)}/></label><button className="primary auth-submit" disabled={busy}>{busy?'অপেক্ষা করুন…':mode==='login'?'লগইন':'দোকান তৈরি করুন'} <ChevronRight size={17}/></button></form><button className="auth-toggle" onClick={()=>{setMode(mode==='login'?'register':'login');setError('')}}>{mode==='login'?'লোকাল টেস্টে নতুন দোকান খুলুন':'অ্যাকাউন্ট আছে? লগইন করুন'}</button><div className="auth-disclaimer">Local QA Only — Production চালু নয়</div></div></main></div>;
 }
-function AddStaff({shopId,close,done}:{shopId:string;close:()=>void;done:()=>void}){const [email,setEmail]=useState(''),[displayName,setName]=useState(''),[password,setPassword]=useState(''),[error,setError]=useState('');async function submit(e:React.FormEvent){e.preventDefault();try{await post('/shops/'+shopId+'/staff',{email,displayName,password});done();}catch(e){setError((e as Error).message);}}
-  return <div className="modal-wrap"><div className="modal smallmodal"><div className="modalhead"><h2>নতুন ক্যাশিয়ার</h2><button className="icon-btn" onClick={close}><X/></button></div>{error&&<p className="alert error">{error}</p>}<form className="modalform" onSubmit={submit}><label>নাম<input required value={displayName} onChange={e=>setName(e.target.value)}/></label><label>ইমেইল<input required type="email" value={email} onChange={e=>setEmail(e.target.value)}/></label><label>পাসওয়ার্ড<input required type="password" minLength={8} value={password} onChange={e=>setPassword(e.target.value)}/></label><p>ক্যাশিয়ার শুধু নিজের আজকের বিল দেখতে পারবে।</p><button className="primary">যোগ করুন</button></form></div></div>;
+function AddStaff({shopId,close,done}:{shopId:string;close:()=>void;done:()=>void}){const [email,setEmail]=useState(''),[displayName,setName]=useState(''),[error,setError]=useState('');async function submit(e:React.FormEvent){e.preventDefault();try{await post('/shops/'+shopId+'/staff',{email,displayName});done();}catch(e){setError((e as Error).message);}}
+  return <div className="modal-wrap"><div className="modal smallmodal"><div className="modalhead"><h2>নতুন ক্যাশিয়ার</h2><button className="icon-btn" onClick={close}><X/></button></div>{error&&<p className="alert error">{error}</p>}<form className="modalform" onSubmit={submit}><label>নাম<input required value={displayName} onChange={e=>setName(e.target.value)}/></label><label>ইমেইল<input required type="email" value={email} onChange={e=>setEmail(e.target.value)}/></label><p>কর্মচারী ইমেইলে আমন্ত্রণ পাবেন এবং নিজের পাসওয়ার্ড সেট করবেন। আমন্ত্রণ গ্রহণের আগে অ্যাক্সেস বন্ধ থাকবে।</p><button className="primary">যোগ করুন</button></form></div></div>;
 }
 createRoot(document.getElementById('root')!).render(<App/>);

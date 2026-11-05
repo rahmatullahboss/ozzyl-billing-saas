@@ -1,0 +1,88 @@
+import React,{useEffect,useState} from 'react';
+
+type Mode='login'|'register'|'forgot'|'pending'|'invite'|'reset'|'verifying';
+async function call(endpoint:string,body:unknown){
+  const r=await fetch('/api/auth/'+endpoint,{method:'POST',credentials:'same-origin',
+    headers:{'content-type':'application/json','x-ozzyl-client':'1'},body:JSON.stringify(body)});
+  const response=await r.json().catch(()=>({message:'সার্ভার পাওয়া যায়নি'}));
+  if(!r.ok)throw new Error(response.message||'অনুরোধ ব্যর্থ');
+  return response;
+}
+export function SecureAuth({done}:{done:()=>Promise<void>}){
+  const [mode,setMode]=useState<Mode>('login');
+  const [pendingKind,setPendingKind]=useState<'verify'|'reset'>('verify');
+  const [email,setEmail]=useState(''),[password,setPassword]=useState(''),[repeat,setRepeat]=useState('');
+  const [displayName,setName]=useState(''),[shopName,setShopName]=useState('');
+  const [token,setToken]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false);
+  useEffect(()=>{
+    const onHash=()=>{
+      const hash=window.location.hash.slice(1);
+      const match=/^(verify|invite|reset)=([A-Za-z0-9_-]{43})$/.exec(hash);
+      if(!match)return;
+      window.history.replaceState(null,'',window.location.pathname+window.location.search);
+      const action=match[1];
+      setToken(match[2]);
+      if(action==='verify'){
+        setMode('verifying');
+        void call('verify-email',{token:match[2]}).then(()=>done())
+          .catch((e:Error)=>{setMode('login');setError(e.message)});
+      }else setMode(action as Mode);
+    };
+    window.addEventListener('hashchange',onHash);
+    onHash();
+    return ()=>window.removeEventListener('hashchange',onHash);
+  },[done]);
+  const go=(next:Mode)=>{setMode(next);setError('');setPassword('');setRepeat('');};
+  async function submit(e:React.FormEvent){
+    e.preventDefault();setError('');setNotice('');setBusy(true);
+    try{
+      if((mode==='invite'||mode==='reset')&&password!==repeat)throw new Error('পাসওয়ার্ড দুটি মেলেনি');
+      if(mode==='login'){await call('login',{email,password});await done();}
+      if(mode==='register'){await call('register',{email,password,displayName,shopName});setPendingKind('verify');go('pending');}
+      if(mode==='forgot'){await call('password-reset/request',{email});setPendingKind('reset');go('pending');}
+      if(mode==='invite'){await call('invitation/accept',{token,password});await done();}
+      if(mode==='reset'){await call('password-reset/confirm',{token,password});go('login');setNotice('পাসওয়ার্ড পরিবর্তন হয়েছে। নতুন পাসওয়ার্ড দিয়ে লগইন করুন।');}
+    }catch(e){setError((e as Error).message);}
+    finally{setBusy(false);}
+  }
+  async function resend(){
+    setBusy(true);setError('');
+    try{await call('resend-verification',{email});setNotice('অ্যাকাউন্ট থাকলে ইমেইল পাঠানো হবে।');}
+    catch(e){setError((e as Error).message)}finally{setBusy(false)}
+  }
+  const pending=mode==='pending'||mode==='verifying';
+  const tokenMode=mode==='invite'||mode==='reset';
+  const title=mode==='login'?'লগইন করুন':mode==='register'?'নতুন দোকান তৈরি করুন':
+    mode==='forgot'?'পাসওয়ার্ড পুনরুদ্ধার':mode==='pending'?'ইমেইল দেখুন':
+    mode==='invite'?'কর্মচারীর আমন্ত্রণ':mode==='reset'?'পাসওয়ার্ড পরিবর্তন':'যাচাই হচ্ছে';
+  return <div className="auth-page">
+    <aside className="auth-side"><div className="auth-brand"><span className="brandmark">O</span> OZZYL BILLING</div>
+      <div><div className="eyebrow">SIMPLE · SMART · SECURE</div><h1>বিলিং এবার<br/>আরও <em>সহজ।</em></h1>
+        <p>দ্রুত বিল তৈরি করুন, বিক্রির হিসাব রাখুন, ব্যবসার নিয়ন্ত্রণ নিজের হাতে রাখুন।</p></div>
+      <div className="auth-footer">© Ozzyl · Local QA Pilot</div></aside>
+    <main className="auth-main"><div className="auth-box">
+      <div className="auth-mobile-brand">OZZYL BILLING</div><div className="eyebrow">SECURE ACCOUNT</div>
+      <h2>{title}</h2>
+      <p>{pending?'ইমেইলে পাঠানো লিংকটি খুলুন।':tokenMode?'নতুন পাসওয়ার্ড নিজের হাতে সেট করুন।':'শুধু Local QA; Production এখনো চালু নয়।'}</p>
+      {error&&<div role="alert" className="alert error">{error}</div>}
+      {notice&&<div className="alert success">{notice}</div>}
+      {!pending&&<form onSubmit={submit}>
+        {mode==='register'&&<><label>নাম<input required value={displayName} onChange={e=>setName(e.target.value)}/></label>
+          <label>দোকানের নাম<input required value={shopName} onChange={e=>setShopName(e.target.value)}/></label></>}
+        {!tokenMode&&<label>ইমেইল<input required type="email" value={email} onChange={e=>setEmail(e.target.value)}/></label>}
+        {mode!=='forgot'&&<label>{tokenMode?'নতুন পাসওয়ার্ড':'পাসওয়ার্ড'}<input required type="password"
+          minLength={tokenMode?10:8} value={password} onChange={e=>setPassword(e.target.value)}/></label>}
+        {tokenMode&&<label>পাসওয়ার্ড নিশ্চিত করুন<input required type="password" minLength={10}
+          value={repeat} onChange={e=>setRepeat(e.target.value)}/></label>}
+        <button className="primary auth-submit" disabled={busy}>{busy?'অপেক্ষা করুন…':mode==='register'?'দোকান তৈরি করুন':
+          mode==='login'?'লগইন':mode==='forgot'?'নির্দেশনা পাঠান':mode==='invite'?'আমন্ত্রণ গ্রহণ করুন':'পাসওয়ার্ড পরিবর্তন করুন'}</button>
+      </form>}
+      {mode==='pending'&&pendingKind==='verify'&&<button className="secondary" onClick={resend} disabled={busy}>যাচাইয়ের ইমেইল আবার পাঠান</button>}
+      <div className="auth-followups">{mode==='login'&&<><button className="auth-toggle" onClick={()=>go('register')}>লোকাল টেস্টে নতুন দোকান খুলুন</button>
+        <button className="auth-toggle" onClick={()=>go('forgot')}>পাসওয়ার্ড ভুলে গেছেন?</button>
+        <button className="auth-toggle" onClick={resend} disabled={busy||!email}>যাচাইয়ের ইমেইল আবার পাঠান</button></>}
+      {mode!=='login'&&<button className="auth-toggle" onClick={()=>go('login')}>লগইন পেজে ফিরুন</button>}</div>
+      <div className="auth-disclaimer">Local QA Only — Production চালু নয়</div>
+    </div></main>
+  </div>;
+}

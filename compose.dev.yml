@@ -16,5 +16,12 @@ services:
       interval: 3s
       timeout: 3s
       retries: 15
+  mailpit:
+    image: axllent/mailpit:v1.30.4
+    ports:
+      - "127.0.0.1:55493:8025"
+      - "127.0.0.1:55494:1025"
+    environment:
+      MP_MAX_MESSAGES: 2500
 volumes:
   ozzyl_billing_local_pg: {}
