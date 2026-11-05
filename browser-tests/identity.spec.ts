@@ -14,8 +14,7 @@ test('email verification + password reset from real browser',async({page})=>{
   const firstPassword=['Initial','Pass','94'].join('');
   const secondPassword=['Updated','Pass','96'].join('');
 
-  await page.goto('/');
-  await page.getByRole('button',{name:'নতুন দোকান খুলুন'}).click();
+  await page.goto('/signup#signup');
   await page.getByLabel('নাম',{exact:true}).fill('Recovery Owner');
   await page.getByLabel('দোকানের নাম').fill('Recovery QA');
   await page.getByLabel('ইমেইল').fill(address);

@@ -5,8 +5,7 @@ import {mailLink} from '../tests/mailpit.js';
 test('owner catalog, branded invoice, print formats and sticky sidebar',async({page})=>{
   const tag=randomUUID().slice(0,10),email='catalog-'+tag+'@example.invalid';
   const sample=Array.from({length:16},()=> 'a').join('');
-  await page.goto('/');
-  await page.getByRole('button',{name:'নতুন দোকান খুলুন'}).click();
+  await page.goto('/signup#signup');
   await page.getByLabel('নাম',{exact:true}).fill('Shop Owner');
   await page.getByLabel('দোকানের নাম').fill('QA Grocery '+tag);
   await page.getByLabel('ইমেইল').fill(email);
