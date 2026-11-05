@@ -51,5 +51,7 @@ Local server only:
 - [Reusable product catalog, shop logo and multi-paper invoice templates](docs/29-CATALOG-PRINT-DESIGN-BN.md).
 - [Owner-only visual reports and daily sales trends](docs/31-REPORT-INFOGRAPHICS-BN.md).
 
+- [Fastify finalization, VPS/Cloudflare hybrid options, QA schema grants preflight and production release runbook](docs/34-FASTIFY-FINALIZATION-BN.md) — current backend remains Fastify; Hono migration archived.
+
 ## Launch gate
 Two synthetic shops, each owner+employee, create a fully-paid bill -> print -> correct/void (owner only) -> owner reports -> cashier restricted summary; tenant/role adversarial tests, retry test, backup independently restored. NO release claims until actual evidence.
