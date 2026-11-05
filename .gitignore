@@ -1,0 +1,43 @@
+# Dependencies / local builds
+node_modules/
+dist/
+build/
+coverage/
+.playwright/
+playwright-report/
+test-results/
+*.tsbuildinfo
+
+# Local secrets and environments
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+credentials/
+
+# Database / backups / runtime content
+*.sqlite
+*.db
+*.dump
+*.backup
+*.sql.gz
+*.tar.gz
+*.zip
+backups/
+uploads/
+storage/
+runtime/
+
+# Logs, local scratch, editor settings
+*.log
+logs/
+tmp/
+temp/
+.cache/
+.ai-bridge/
+.DS_Store
+.vscode/
+.idea/
+# Note: source documentation (*.md) and migrations are tracked.

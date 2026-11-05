@@ -1,0 +1,12 @@
+# Ozzyl Billing SaaS — Agent instructions (2026-11-05)
+- Read README.md before any implementation. V1 is *billing-only*; absolutely **NO inventory/product catalog/purchases/stock**. The owner has explicitly prioritized speed over feature breadth.
+- Working root /data/pos/ozzyl-billing-saas. Never alter /data/pos/retail-pos-saas or any sibling POS/NexoPOS worktree, local DB, production, backup or legal notices.
+- Local Git and local testing ONLY. GitHub private remote is code backup only. DO NOT create .github/workflows, use Actions/CI/runners, create PRs, enable deploy hooks or automatic release.
+- Work from refreshed local main on one task branch; optional isolated worktree; test locally; independent review; non-force merge locally; re-test main; push main when approved. Never force push.
+- PostgreSQL only (no D1). Strict tenant_id scoping + RLS as defense in depth, non-privileged app DB role, authorization on EVERY API endpoint.
+- Roles: OWNER all financial reports/export/manage staff/void; CASHIER can create + read/reprint own bills and view limited today-own summary only. No global totals, no historical analytics, no all-employee figures. Optional today-shop total only behind explicit owner-controlled permission, OFF by default.
+- All billed amounts computed on server as exact money integer minor units; no float. Invoice+lines+payment+invoice number+audit+idempotency in one DB transaction.
+- No deleting/mutating posted invoice to hide history; use owner-authorized void with compensating entries and audit. No payout/expense/profit module in V1.
+- Never claim test/deploy/remote push without verified command evidence; never put secrets/customer data in commits or chat.
+- Safety: ordinary receipt is NOT automatically a VAT-compliant EFD/SDC fiscal invoice. Confirm applicable NBR rules before using with regulated VAT businesses.
+- Report in Bengali; keep scope lean and surface unverified assumptions.
