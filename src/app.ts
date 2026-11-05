@@ -38,6 +38,34 @@ const billInput = z.object({
     amountMinor: z.number().int().safe().nonnegative()
   })).min(1).max(3)
 });
+const paperInput=z.enum(['POS58','POS80','A5','A4','LETTER']);
+const catalogInput=z.object({
+  name:z.string().trim().min(1).max(160),
+  sku:z.string().trim().max(48).default(''),
+  unitPriceMinor:z.number().int().safe().min(0).max(10_000_000_000),
+  active:z.boolean().default(true)
+});
+const profileInput=z.object({
+  name:z.string().trim().min(2).max(100),
+  address:z.string().trim().max(260),
+  phone:z.string().trim().max(45),
+  footer:z.string().trim().max(160),
+  logoDataUrl:z.string().max(185000).nullable(),
+  defaultPaper:paperInput
+});
+function safeRasterLogo(value:string|null){
+  if(!value)return null;
+  const match=/^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/.exec(value);
+  if(!match)throw new HttpError(422,'BAD_LOGO','শুধু PNG, JPEG বা WebP লোগো ব্যবহার করুন');
+  const bytes=Buffer.from(match[2],'base64');
+  if(bytes.length<16||bytes.length>130000)bad('BAD_LOGO','লোগো ১৩০ কিলোবাইটের মধ্যে রাখুন',422);
+  const ext=match[1];
+  const signature=ext==='png'?bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])):
+    ext==='jpeg'?bytes.subarray(0,3).equals(Buffer.from([255,216,255])):
+    bytes.subarray(0,4).toString('ascii')==='RIFF'&&bytes.subarray(8,12).toString('ascii')==='WEBP';
+  if(!signature)bad('BAD_LOGO','লোগোর ফাইল সঠিক নয়',422);
+  return value;
+}
 const voidInput = z.object({ reason: z.string().trim().min(4).max(300) });
 const extendInput = z.object({days:z.number().int().min(1).max(365),reason:z.string().trim().min(8).max(300)});
 const idParams = z.object({ shopId: uuid });
@@ -93,9 +121,14 @@ async function loadBill(member: ShopActor, billId: string) {
     if (!invoice.rowCount) return null;
     const lines = await tx.query('SELECT description,quantity::text AS quantity,unit_price_minor,total_minor FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2 ORDER BY line_no',[member.shopId,billId]);
     const payments = await tx.query('SELECT method, amount_minor FROM invoice_payments WHERE shop_id=$1 AND invoice_id=$2',[member.shopId,billId]);
+    const branding=await tx.query('SELECT name,receipt_address,receipt_phone,receipt_footer,receipt_logo_data_url,default_paper FROM shops WHERE id=$1',[member.shopId]);
+    const profile=branding.rows[0];
     return {
       ...formatInvoice(invoice.rows[0]),
-      storeName: member.shopName,
+      storeName: profile?.name??member.shopName,
+      storeAddress:profile?.receipt_address??'',storePhone:profile?.receipt_phone??'',
+      storeLogoDataUrl:profile?.receipt_logo_data_url??null,footer:profile?.receipt_footer??'ধন্যবাদ, আবার আসবেন।',
+      defaultPaper:profile?.default_paper??'POS80',
       lines: lines.rows.map(x=>({description:x.description,quantity:x.quantity,unitPriceMinor:Number(x.unit_price_minor),lineTotalMinor:Number(x.total_minor)})),
       payments: payments.rows.map(x=>({method:x.method,amountMinor:Number(x.amount_minor)}))
     };
@@ -103,7 +136,7 @@ async function loadBill(member: ShopActor, billId: string) {
 }
 
 export async function buildApp() {
-  const app = Fastify({ logger: {level:'error'}, bodyLimit: 64 * 1024 });
+  const app = Fastify({ logger: {level:'error'}, bodyLimit: 256 * 1024 }); // bounded raster logo uploads
   await app.register(cookie);
   await app.register(helmet,{
     contentSecurityPolicy:{directives:{
@@ -454,6 +487,76 @@ export async function buildApp() {
       return {ok:true};
     }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}
     finally{client.release();}
+  });
+  // Saved products are reusable billing shortcuts, not stock/inventory.
+  app.get('/api/shops/:shopId/products',async request=>{
+    const {shopId}=idParams.parse(request.params);
+    const actor=await requireShop(request,shopId);
+    const {search}=z.object({search:z.string().trim().max(100).default('')}).parse(request.query);
+    return scopedTx(shopId,async tx=>{
+      const result=await tx.query(
+        "SELECT id,name,sku,unit_price_minor,active FROM catalog_products WHERE shop_id=$1 AND ($2::text='' OR name ILIKE '%'||$2||'%' OR sku ILIKE '%'||$2||'%') AND ($3::boolean OR active=true) ORDER BY active DESC,name ASC LIMIT 200",
+        [shopId,search,actor.role==='OWNER']
+      );
+      return {products:result.rows.map(x=>({id:x.id,name:x.name,sku:x.sku??'',unitPriceMinor:Number(x.unit_price_minor),active:x.active}))};
+    });
+  });
+  app.post('/api/shops/:shopId/products',async(request,reply)=>{
+    const {shopId}=idParams.parse(request.params);
+    const owner=await requireShop(request,shopId,true);
+    requireActive(owner);
+    const input=catalogInput.parse(request.body);
+    try{
+      const created=await scopedTx(shopId,async tx=>tx.query(
+        "INSERT INTO catalog_products(shop_id,name,sku,unit_price_minor,active) VALUES($1,$2,$3,$4,$5) RETURNING id",
+        [shopId,input.name,input.sku||null,input.unitPriceMinor,input.active]
+      ));
+      return reply.code(201).send({id:created.rows[0].id});
+    }catch(e){
+      if((e as {code?:string}).code==='23505')bad('PRODUCT_EXISTS','এই নামের পণ্য আগেই সেভ করা আছে',409);
+      throw e;
+    }
+  });
+  app.patch('/api/shops/:shopId/products/:productId',async request=>{
+    const {shopId,productId}=idParams.extend({productId:uuid}).parse(request.params);
+    const owner=await requireShop(request,shopId,true);
+    requireActive(owner);
+    const input=catalogInput.parse(request.body);
+    try{
+      const updated=await scopedTx(shopId,async tx=>tx.query(
+        "UPDATE catalog_products SET name=$3,sku=$4,unit_price_minor=$5,active=$6,updated_at=now() WHERE shop_id=$1 AND id=$2 RETURNING id",
+        [shopId,productId,input.name,input.sku||null,input.unitPriceMinor,input.active]
+      ));
+      if(!updated.rowCount)bad('PRODUCT_NOT_FOUND','পণ্যটি পাওয়া যায়নি',404);
+      return {ok:true};
+    }catch(e){
+      if((e as {code?:string}).code==='23505')bad('PRODUCT_EXISTS','এই নামের পণ্য আগেই সেভ করা আছে',409);
+      throw e;
+    }
+  });
+  app.get('/api/shops/:shopId/receipt-settings',async request=>{
+    const {shopId}=idParams.parse(request.params);
+    await requireShop(request,shopId);
+    const row=await pool.query(
+      'SELECT name,receipt_address,receipt_phone,receipt_footer,receipt_logo_data_url,default_paper FROM shops WHERE id=$1',[shopId]
+    );
+    if(!row.rowCount)bad('NOT_FOUND','দোকান পাওয়া যায়নি',404);
+    const x=row.rows[0];
+    return {name:x.name,address:x.receipt_address,phone:x.receipt_phone,
+      footer:x.receipt_footer,logoDataUrl:x.receipt_logo_data_url??null,defaultPaper:x.default_paper};
+  });
+  app.put('/api/shops/:shopId/receipt-settings',async request=>{
+    const {shopId}=idParams.parse(request.params);
+    const owner=await requireShop(request,shopId,true);
+    requireActive(owner);
+    const input=profileInput.parse(request.body);
+    const logo=safeRasterLogo(input.logoDataUrl);
+    const result=await pool.query(
+      "UPDATE shops SET name=$2,receipt_address=$3,receipt_phone=$4,receipt_footer=$5,receipt_logo_data_url=$6,default_paper=$7 WHERE id=$1 RETURNING id",
+      [shopId,input.name,input.address,input.phone,input.footer,logo,input.defaultPaper]
+    );
+    if(!result.rowCount)bad('NOT_FOUND','দোকান পাওয়া যায়নি',404);
+    return {ok:true};
   });
   app.post('/api/shops/:shopId/bills', async (request,reply)=>{
     const {shopId}=idParams.parse(request.params);

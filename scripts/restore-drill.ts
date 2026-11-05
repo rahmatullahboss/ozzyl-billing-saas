@@ -25,7 +25,7 @@ function docker(args:string[],input?:Buffer,extraEnv?:Record<string,string>):Run
   }
   return {stdout:result.stdout as Buffer,stderr:result.stderr as Buffer};
 }
-function sqlCount(container:string,table:string,valueColumn:'total_minor'|'amount_minor'='total_minor'){
+function sqlCount(container:string,table:string,valueColumn:'total_minor'|'amount_minor'|'unit_price_minor'='total_minor'){
   // Identifiers from a fixed allowlist; table is not taken from untrusted input.
   return docker(['exec',container,'psql','-U','ozzyl_owner','-d','ozzyl_billing','-tA','-c',
     "SELECT count(*)::text||','||coalesce(sum("+valueColumn+"),0)::text FROM "+table]).stdout.toString('utf8').trim();
@@ -46,6 +46,9 @@ try{
     identityTokens:sqlScalar(source,'SELECT count(*) FROM identity_tokens'),
     shops:sqlScalar(source,'SELECT count(*) FROM shops'),
     payments:sqlCount(source,'invoice_payments','amount_minor'),
+    products:sqlCount(source,'catalog_products','unit_price_minor'),
+    catalogHash:sqlScalar(source,"SELECT md5(coalesce(string_agg(id::text||':'||name||':'||active::text||':'||unit_price_minor::text,'|' ORDER BY id),'')) FROM catalog_products"),
+    brandingHash:sqlScalar(source,"SELECT md5(coalesce(string_agg(id::text||':'||name||':'||receipt_address||':'||receipt_phone||':'||receipt_footer||':'||coalesce(receipt_logo_data_url,'')||':'||default_paper,'|' ORDER BY id),'')) FROM shops"),
     audit:sqlScalar(source,'SELECT count(*) FROM audit_events'),
     admins:sqlScalar(source,'SELECT count(*) FROM platform_admins'),
     renewals:sqlScalar(source,'SELECT count(*) FROM platform_subscription_audit'),
@@ -72,13 +75,16 @@ try{
     identityTokens:sqlScalar(target,'SELECT count(*) FROM identity_tokens'),
     shops:sqlScalar(target,'SELECT count(*) FROM shops'),
     payments:sqlCount(target,'invoice_payments','amount_minor'),
+    products:sqlCount(target,'catalog_products','unit_price_minor'),
+    catalogHash:sqlScalar(target,"SELECT md5(coalesce(string_agg(id::text||':'||name||':'||active::text||':'||unit_price_minor::text,'|' ORDER BY id),'')) FROM catalog_products"),
+    brandingHash:sqlScalar(target,"SELECT md5(coalesce(string_agg(id::text||':'||name||':'||receipt_address||':'||receipt_phone||':'||receipt_footer||':'||coalesce(receipt_logo_data_url,'')||':'||default_paper,'|' ORDER BY id),'')) FROM shops"),
     audit:sqlScalar(target,'SELECT count(*) FROM audit_events'),
     admins:sqlScalar(target,'SELECT count(*) FROM platform_admins'),
     renewals:sqlScalar(target,'SELECT count(*) FROM platform_subscription_audit'),
     renewalHash:sqlScalar(target,"SELECT md5(coalesce(string_agg(id::text||':'||request_hash||':'||extract(epoch from new_until)::text,'|' ORDER BY id),'')) FROM platform_subscription_audit"),
     hash:sqlScalar(target,"SELECT md5(coalesce(string_agg(id::text||':'||invoice_no::text||':'||status||':'||total_minor::text,'|' ORDER BY id),'')) FROM invoices")
   };
-  const rls=sqlScalar(target,"SELECT bool_and(relrowsecurity AND relforcerowsecurity) FROM pg_class WHERE relname IN ('invoices','invoice_lines','invoice_payments','idempotency_keys','audit_events')");
+  const rls=sqlScalar(target,"SELECT bool_and(relrowsecurity AND relforcerowsecurity) FROM pg_class WHERE relname IN ('invoices','invoice_lines','invoice_payments','idempotency_keys','audit_events','catalog_products')");
   if(rls!=='t')throw new Error('Forced RLS was not restored on all financial tables');
   for(const key of Object.keys(sourceStats) as (keyof typeof sourceStats)[]){
     if(restoredStats[key]!==sourceStats[key])throw new Error('Restore mismatch: '+key);

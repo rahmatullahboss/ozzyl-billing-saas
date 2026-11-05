@@ -1,5 +1,5 @@
 # Ozzyl Billing SaaS — Agent instructions (2026-11-05)
-- Read README.md before any implementation. V1 is *billing-only*; absolutely **NO inventory/product catalog/purchases/stock**. The owner has explicitly prioritized speed over feature breadth.
+- Read README.md before any implementation. Keep billing lightweight. **Owner explicitly authorized a reusable product/service catalog on 2026-11-05** (name, SKU, sale price; no inventory/stock/purchase). Avoid more complex inventory, supplier or warehouse features.
 - **2026-11-05 owner direction:** One permanent PUBLIC SaaS at billing.ozzyl.com, not a separate demo/MVP product. Public verified-email signup, Owner/Cashier, billing and reports; limited initial feature set. Do NOT implement platform MFA, inventory, advanced reporting, offline mode or extra modules. Experimental MFA stays in its isolated non-main branch.
 - Working root /data/pos/ozzyl-billing-saas. Never alter /data/pos/retail-pos-saas or any sibling POS/NexoPOS worktree, local DB, production, backup or legal notices.
 - Local Git tests and local main non-force merge ONLY, then explicitly authorized direct Docker/Cloudflare production deployment. GitHub private remote is source backup only. No GitHub Actions/CI, PRs, deploy hooks or automatic release.

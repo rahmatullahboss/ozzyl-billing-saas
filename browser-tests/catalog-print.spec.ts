@@ -1,0 +1,89 @@
+import {test,expect} from '@playwright/test';
+import {randomUUID} from 'node:crypto';
+import {mailLink} from '../tests/mailpit.js';
+
+test('owner catalog, branded invoice, print formats and sticky sidebar',async({page})=>{
+  const tag=randomUUID().slice(0,10),email='catalog-'+tag+'@example.invalid';
+  const sample=Array.from({length:16},()=> 'a').join('');
+  await page.goto('/');
+  await page.getByRole('button',{name:'নতুন দোকান খুলুন'}).click();
+  await page.getByLabel('নাম',{exact:true}).fill('Shop Owner');
+  await page.getByLabel('দোকানের নাম').fill('QA Grocery '+tag);
+  await page.getByLabel('ইমেইল').fill(email);
+  await page.getByLabel('পাসওয়ার্ড').fill(sample);
+  await page.getByRole('button',{name:'দোকান তৈরি করুন'}).click();
+  await page.goto(await mailLink(email,'verify'));
+  await expect(page.getByRole('heading',{name:'নতুন বিল তৈরি করুন'})).toBeVisible();
+  await page.getByRole('button',{name:'পণ্য তালিকা'}).click();
+  await page.getByLabel('পণ্যের নাম').fill('প্রিমিয়াম চা');
+  await page.getByLabel('SKU / কোড (ঐচ্ছিক)').fill('TEA-101');
+  await page.getByLabel('বিক্রয় মূল্য (৳)').fill('45.50');
+  await page.getByRole('button',{name:'পণ্য সেভ করুন'}).click();
+  await expect(page.getByText('পণ্য সেভ হয়েছে; এখন বিলে ব্যবহার করা যাবে।')).toBeVisible();
+
+  await page.getByRole('button',{name:'দোকান ও বিল ডিজাইন'}).click();
+  await page.getByLabel('দোকানের নাম').fill('ওজিল টেস্ট স্টোর');
+  await page.getByLabel('দোকানের ঠিকানা').fill('প্রধান সড়ক, বরগুনা');
+  await page.getByLabel('ফোন / যোগাযোগ').fill('01700000000');
+  await page.getByLabel('বিলের শেষে বার্তা').fill('আবার আসবেন, ধন্যবাদ!');
+  await page.getByLabel('ডিফল্ট প্রিন্ট সাইজ').selectOption('A5');
+  const imageBase64=await page.evaluate(()=>{
+    const canvas=document.createElement('canvas');canvas.width=70;canvas.height=50;
+    const ctx=canvas.getContext('2d')!;ctx.fillStyle='#149a8a';ctx.fillRect(0,0,70,50);
+    return canvas.toDataURL('image/png').split(',')[1];
+  });
+  await page.locator('input[type=file]').setInputFiles({name:'test-logo.png',mimeType:'image/png',buffer:Buffer.from(imageBase64,'base64')});
+  await expect(page.locator('.logo-control img')).toBeVisible();
+  await page.getByRole('button',{name:'দোকানের তথ্য সেভ করুন'}).click();
+  await expect(page.getByText('দোকানের তথ্য ও প্রিন্ট সেটিংস সেভ হয়েছে।')).toBeVisible();
+
+  await page.getByRole('button',{name:'নতুন বিল'}).click();
+  await page.getByLabel('সেভ করা পণ্য').selectOption({index:1});
+  await expect(page.getByLabel('পণ্যের নাম')).toHaveValue('প্রিমিয়াম চা');
+  await expect(page.getByLabel('দাম')).toHaveValue('45.50');
+  await page.getByLabel('পরিমাণ').fill('2');
+  await expect(page.locator('.grand-total')).toContainText('৳91.00');
+  await page.getByRole('button',{name:'বিল কনফার্ম করুন'}).click();
+  const dialog=page.getByRole('dialog',{name:'রসিদ'});
+  await expect(dialog.locator('.r-header')).toContainText('ওজিল টেস্ট স্টোর');
+  await expect(dialog.locator('.r-header')).toContainText('প্রধান সড়ক, বরগুনা');
+  await expect(dialog.locator('.receipt-logo')).toBeVisible();
+  await expect(dialog.locator('.r-total')).toContainText('৳91.00');
+  await expect(dialog.locator('.r-footer')).toContainText('আবার আসবেন, ধন্যবাদ!');
+  await expect(dialog).not.toContainText('NBR অনুমোদিত');
+  await dialog.locator('.receipt-paper').screenshot({path:'test-results/receipt-branded-preview.png'});
+  const picker=page.getByLabel('প্রিন্টের কাগজ');
+  await expect(picker).toHaveValue('A5');
+  for(const [paper,pageName] of [['A4','receipt-a4'],['A5','receipt-a5'],['LETTER','receipt-letter'],['POS80','receipt-pos80'],['POS58','receipt-pos58']] as const){
+    await picker.selectOption(paper);
+    await page.emulateMedia({media:'print'});
+    const info=await page.locator('.print-only').evaluate(e=>({className:e.className,page:getComputedStyle(e).page,text:e.textContent||''}));
+    expect(info.className).toContain('print-'+paper);
+    expect(info.page).toBe(pageName);
+    expect(info.text).toContain('প্রিমিয়াম চা');
+    expect(info.text).not.toContain('NBR');
+    if(paper==='A5')await page.locator('.print-only .receipt-paper').screenshot({path:'test-results/receipt-a5-print.png'});
+    if(paper==='A4'||paper==='A5'){
+      const pdf=await page.pdf({preferCSSPageSize:true,printBackground:true});
+      const pattern=new RegExp(String.raw`/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)`,'g');
+      const boxes=Array.from(pdf.toString('latin1').matchAll(pattern))
+        .map(x=>({w:Number(x[1]),h:Number(x[2])}));
+      expect(boxes.length).toBeGreaterThan(0);
+      const required=paper==='A4'?{w:595,h:842}:{w:420,h:595};
+      expect(Math.abs(boxes[0].w-required.w)).toBeLessThan(3);
+      expect(Math.abs(boxes[0].h-required.h)).toBeLessThan(3);
+    }
+    await page.emulateMedia({media:'screen'});
+  }
+  await dialog.getByRole('button',{name:'বন্ধ'}).click();
+  await page.getByRole('button',{name:'সম্পূর্ণ রিপোর্ট'}).click();
+  await page.setViewportSize({width:1280,height:560});
+  const info=await page.locator('.sidebar').evaluate(e=>{
+    window.scrollTo(0,document.body.scrollHeight);
+    const box=e.getBoundingClientRect(),bottom=e.querySelector('.sidebar-bottom')!.getBoundingClientRect();
+    return {top:box.top,height:box.height,roleBottom:bottom.bottom,viewport:window.innerHeight};
+  });
+  expect(info.top).toBe(0);
+  expect(info.height).toBeLessThanOrEqual(info.viewport+1);
+  expect(info.roleBottom).toBeLessThanOrEqual(info.viewport+1);
+});
