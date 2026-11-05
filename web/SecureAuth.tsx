@@ -1,4 +1,5 @@
 import React,{useEffect,useState} from 'react';
+import {PasswordField} from './PasswordField.js';
 
 type Mode='login'|'register'|'forgot'|'pending'|'invite'|'reset'|'verifying';
 async function call(endpoint:string,body:unknown){
@@ -81,10 +82,10 @@ export function SecureAuth({done}:{done:()=>Promise<void>}){
         {mode==='register'&&<><label>নাম<input required value={displayName} onChange={e=>setName(e.target.value)}/></label>
           <label>দোকানের নাম<input required value={shopName} onChange={e=>setShopName(e.target.value)}/></label></>}
         {!tokenMode&&<label>ইমেইল<input required type="email" value={email} onChange={e=>setEmail(e.target.value)}/></label>}
-        {mode!=='forgot'&&<label>{tokenMode?'নতুন পাসওয়ার্ড':'পাসওয়ার্ড'}<input required type="password"
-          minLength={tokenMode?10:8} value={password} onChange={e=>setPassword(e.target.value)}/></label>}
-        {tokenMode&&<label>পাসওয়ার্ড নিশ্চিত করুন<input required type="password" minLength={10}
-          value={repeat} onChange={e=>setRepeat(e.target.value)}/></label>}
+        {mode!=='forgot'&&<PasswordField key={'password-'+mode} id="account-password" label={tokenMode?'নতুন পাসওয়ার্ড':'পাসওয়ার্ড'} 
+          minLength={tokenMode?10:8} value={password} onChange={setPassword}/>}
+        {tokenMode&&<PasswordField key={'confirm-'+mode} id="confirm-password" label="পাসওয়ার্ড নিশ্চিত করুন"  minLength={10}
+          value={repeat} onChange={setRepeat}/>}
         <button className="primary auth-submit" disabled={busy}>{busy?'অপেক্ষা করুন…':mode==='register'?'দোকান তৈরি করুন':
           mode==='login'?'লগইন':mode==='forgot'?'নির্দেশনা পাঠান':mode==='invite'?'আমন্ত্রণ গ্রহণ করুন':'পাসওয়ার্ড পরিবর্তন করুন'}</button>
       </form>}
