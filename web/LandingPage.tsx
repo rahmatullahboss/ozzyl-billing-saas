@@ -1,4 +1,4 @@
-import React from 'react';
+import React,{useEffect,useState} from 'react';
 import {
   ArrowRight, ArrowUpRight, BarChart3, Check, CheckCircle2,
   FileSpreadsheet, LockKeyhole, Package, Printer, ReceiptText,
@@ -46,6 +46,15 @@ const steps = [
 ];
 
 export function LandingPage() {
+  const [trialDays,setTrialDays]=useState(15);
+  useEffect(()=>{
+    let alive=true;
+    void fetch('/api/public-config',{cache:'no-store'}).then(r=>r.json()).then(x=>{
+      if(alive&&Number.isInteger(x.trialDays)&&x.trialDays>=1&&x.trialDays<=90)setTrialDays(x.trialDays);
+    }).catch(()=>undefined);
+    return ()=>{alive=false;};
+  },[]);
+  const trial=new Intl.NumberFormat('bn-BD').format(trialDays);
   return <div className="lp">
     <a className="lp-skip" href="#lp-main">মূল বিষয়বস্তুতে যান</a>
     <header className="lp-header">
@@ -74,7 +83,7 @@ export function LandingPage() {
             <h1 id="lp-heading">বিলিংয়ের ঝামেলা কমান। <span>ব্যবসার হিসাব রাখুন সহজে।</span></h1>
             <p>প্রতিদিনের বিল তৈরি, রসিদ প্রিন্ট, পণ্য তালিকা ও বিক্রির রিপোর্ট—সব এক জায়গায়। ছোট ও মাঝারি ব্যবসার জন্য তৈরি Ozzyl Billing SaaS।</p>
             <div className="lp-hero-actions">
-              <a href="/signup#signup" className="lp-button lp-button-solid lp-button-large">১৪ দিন ফ্রি শুরু করুন <ArrowRight size={19}/></a>
+              <a href="/signup#signup" className="lp-button lp-button-solid lp-button-large">{trial} দিন ফ্রি শুরু করুন <ArrowRight size={19}/></a>
               <a href="/login" className="lp-button lp-button-outline lp-button-large">আমার অ্যাকাউন্টে লগইন</a>
             </div>
             <div className="lp-trust-line">
@@ -165,14 +174,14 @@ export function LandingPage() {
       <section className="lp-section lp-trial-section" aria-labelledby="lp-trial-title">
         <div className="lp-container lp-trial-panel">
           <div>
-            <span className="lp-trial-tag">১৪ দিনের ফ্রি ট্রায়াল</span>
+            <span className="lp-trial-tag">{trial} দিনের ফ্রি ট্রায়াল</span>
             <h2 id="lp-trial-title">আপনার দোকানের পরবর্তী বিলটা<br/>Ozzyl দিয়ে তৈরি করুন।</h2>
             <p>ইমেইল দিয়ে দোকান খুলুন, যাচাই করুন, তারপরই বিলিং শুরু করুন। ট্রায়ালের পর সাবস্ক্রিপশন চালু রাখতে প্রশাসনিক অনুমোদন প্রয়োজন।</p>
             <a className="lp-button lp-button-light" href="/signup#signup">দোকান খুলুন <ArrowRight size={19}/></a>
           </div>
           <div className="lp-trial-card" aria-label="ট্রায়ালে যা পাবেন">
             <span className="lp-trial-card-title">আপনার ট্রায়ালে</span>
-            <strong>১৪ <small>দিন</small></strong>
+            <strong>{trial} <small>দিন</small></strong>
             <div><Check size={17}/> বিল ও রসিদ</div>
             <div><Check size={17}/> পণ্য তালিকা</div>
             <div><Check size={17}/> বিক্রির রিপোর্ট</div>
@@ -189,7 +198,7 @@ export function LandingPage() {
             <p>শুরু করার আগে গুরুত্বপূর্ণ বিষয়গুলো জেনে নিন।</p>
           </div>
           <div className="lp-faq-items">
-            <details><summary>ফ্রি ট্রায়াল কত দিন?</summary><p>নতুন দোকান রেজিস্ট্রেশন করলে ১৪ দিনের ট্রায়াল পাবেন। ইমেইল যাচাই করে ব্যবহার শুরু করতে হবে।</p></details>
+            <details><summary>ফ্রি ট্রায়াল কত দিন?</summary><p>নতুন দোকান রেজিস্ট্রেশন করলে {trial} দিনের ট্রায়াল পাবেন। ইমেইল যাচাই করে ব্যবহার শুরু করতে হবে।</p></details>
             <details><summary>মোবাইল থেকে বিল করা যাবে?</summary><p>হ্যাঁ। Ozzyl Billing-এর ওয়েব ইন্টারফেস মোবাইল ও কম্পিউটার থেকে ব্যবহার করার জন্য তৈরি।</p></details>
             <details><summary>ক্যাশিয়ার কি সব বিক্রির রিপোর্ট দেখতে পারবে?</summary><p>না। ক্যাশিয়ার শুধু নিজের অনুমোদিত বিল ও আজকের সীমিত হিসাব দেখতে পারবে। সম্পূর্ণ রিপোর্ট দোকানের মালিকের জন্য।</p></details>
             <details><summary>এখানে স্টক ও অটোমেটিক পেমেন্ট আছে?</summary><p>বর্তমান সংস্করণটি বিলিং ও বিক্রির হিসাবের জন্য। স্টক ম্যানেজমেন্ট বা অনলাইন পেমেন্ট স্বয়ংক্রিয় যাচাই এখন অন্তর্ভুক্ত নয়।</p></details>

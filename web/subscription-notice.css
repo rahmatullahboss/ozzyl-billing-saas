@@ -1,0 +1,19 @@
+.subscription-notice{display:flex;align-items:center;gap:13px;padding:13px 17px;border-radius:15px;border:1px solid #d7e7e3;background:#f4fbf9;color:#2c6662;min-width:0}
+.subscription-icon{display:grid;place-items:center;width:39px;height:39px;flex:0 0 39px;border-radius:11px;background:#e3f4ef;color:#0b9478}
+.subscription-copy{flex:1;min-width:0}
+.subscription-copy strong{font-size:13px;color:#20584f}
+.subscription-copy p{margin:3px 0 0;font-size:12px;line-height:1.5;color:#487570}
+.subscription-contact{display:inline-flex;align-items:center;justify-content:center;gap:7px;background:#087d6b;color:white;border-radius:9px;text-decoration:none;padding:10px 12px;font-size:12px;font-weight:750;white-space:nowrap}
+.subscription-contact:hover{background:#056753;color:white}
+.subscription-contact:focus-visible{outline:3px solid #27c5a4;outline-offset:2px}
+.subscription-progress{display:block;height:5px;border-radius:20px;background:#d7e9e4;max-width:370px;margin:9px 0 0;overflow:hidden}
+.subscription-progress i{display:block;height:100%;background:#15ab8a;border-radius:20px}
+.subscription-warning{background:#fff9ed;border-color:#efdcb6}
+.subscription-warning .subscription-icon{background:#fff0d0;color:#ba791c}
+.subscription-warning .subscription-copy strong{color:#885619}
+.subscription-expired{background:#fff5f2;border-color:#eccbc3}
+.subscription-expired .subscription-icon{background:#fbe2db;color:#b95a48}
+.subscription-expired .subscription-copy strong{color:#964837}
+.subscription-ongoing{background:#f1faf7;border-color:#d2eee0}
+@media(max-width:750px){.subscription-notice{align-items:flex-start;flex-wrap:wrap;padding:13px}.subscription-contact{margin-left:52px;width:calc(100% - 52px);white-space:normal}}
+@media print{.subscription-notice{display:none!important}}

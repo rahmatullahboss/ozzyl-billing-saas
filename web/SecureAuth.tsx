@@ -11,14 +11,14 @@ async function call(endpoint:string,body:unknown){
 }
 export function SecureAuth({done}:{done:()=>Promise<void>}){
   const [mode,setMode]=useState<Mode>(()=>window.location.pathname==='/signup'?'register':'login');
-  const [canSignup,setCanSignup]=useState(false);
+  const [canSignup,setCanSignup]=useState(false),[trialDays,setTrialDays]=useState(15);
   const [pendingKind,setPendingKind]=useState<'verify'|'reset'>('verify');
   const [email,setEmail]=useState(''),[password,setPassword]=useState(''),[repeat,setRepeat]=useState('');
   const [displayName,setName]=useState(''),[shopName,setShopName]=useState('');
   const [token,setToken]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false);
   useEffect(()=>{
     let active=true;
-    void fetch('/api/public-config').then(r=>r.json()).then(data=>{if(active)setCanSignup(data.signupAvailable===true);}).catch(()=>undefined);
+    void fetch('/api/public-config').then(r=>r.json()).then(data=>{if(active){setCanSignup(data.signupAvailable===true);if(Number.isInteger(data.trialDays)&&data.trialDays>=1&&data.trialDays<=90)setTrialDays(data.trialDays);}}).catch(()=>undefined);
     return ()=>{active=false;};
   },[]);
   useEffect(()=>{
@@ -70,7 +70,7 @@ export function SecureAuth({done}:{done:()=>Promise<void>}){
   return <div className="auth-page">
     <aside className="auth-side"><div className="auth-brand"><span className="brandmark">O</span> OZZYL BILLING</div>
       <div><div className="eyebrow">SIMPLE · SMART · SECURE</div><h1>বিলিং এবার<br/>আরও <em>সহজ।</em></h1>
-        <p>দ্রুত বিল তৈরি করুন, বিক্রির হিসাব রাখুন, ব্যবসার নিয়ন্ত্রণ নিজের হাতে রাখুন।</p><p>১৪ দিনের বিনামূল্যে ট্রায়াল · Owner ও Cashier আলাদা অ্যাক্সেস · কোনো Inventory জটিলতা নেই</p></div>
+        <p>দ্রুত বিল তৈরি করুন, বিক্রির হিসাব রাখুন, ব্যবসার নিয়ন্ত্রণ নিজের হাতে রাখুন।</p><p>{new Intl.NumberFormat('bn-BD').format(trialDays)} দিনের বিনামূল্যে ট্রায়াল · Owner ও Cashier আলাদা অ্যাক্সেস · কোনো Inventory জটিলতা নেই</p></div>
       <div className="auth-footer">© Ozzyl · Billing SaaS</div></aside>
     <main className="auth-main"><div className="auth-box">
       <div className="auth-mobile-brand">OZZYL BILLING</div><div className="eyebrow">SECURE ACCOUNT</div>

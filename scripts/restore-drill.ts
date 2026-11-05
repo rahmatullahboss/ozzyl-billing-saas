@@ -61,6 +61,11 @@ try{
     admins:sqlScalar(source,'SELECT count(*) FROM platform_admins'),
     renewals:sqlScalar(source,'SELECT count(*) FROM platform_subscription_audit'),
     renewalHash:sqlScalar(source,"SELECT md5(coalesce(string_agg(id::text||':'||request_hash||':'||extract(epoch from new_until)::text,'|' ORDER BY id),'')) FROM platform_subscription_audit"),
+    subscriptionStateHash:sqlScalar(source,"SELECT md5(coalesce(string_agg(id::text||':'||subscription_mode||':'||subscription_kind||':'||coalesce(subscription_disabled_at::text,'')||':'||trial_days_granted::text||':'||active_until::text,'|' ORDER BY id),'')) FROM shops"),
+    platformSettingsHash:sqlScalar(source,"SELECT md5(coalesce(string_agg(singleton_id::text||':'||trial_days::text||':'||billing_contact_email,'|' ORDER BY singleton_id),'')) FROM platform_settings"),
+    policyChangesCount:sqlScalar(source,'SELECT count(*) FROM platform_policy_audit'),
+    policyChangesHash:sqlScalar(source,"SELECT md5(coalesce(string_agg(id::text||':'||request_hash||':'||new_mode||':'||new_disabled::text,'|' ORDER BY id),'')) FROM platform_policy_audit"),
+    settingsChangesCount:sqlScalar(source,'SELECT count(*) FROM platform_settings_audit'),
     hash:sqlScalar(source,"SELECT md5(coalesce(string_agg(id::text||':'||invoice_no::text||':'||status||':'||total_minor::text,'|' ORDER BY id),'')) FROM invoices")
   };
   const dump=docker(['exec',source,'pg_dump','-U','ozzyl_owner','-d',sourceDb,'--format=custom','--no-owner']).stdout;
@@ -96,6 +101,11 @@ try{
     admins:sqlScalar(target,'SELECT count(*) FROM platform_admins'),
     renewals:sqlScalar(target,'SELECT count(*) FROM platform_subscription_audit'),
     renewalHash:sqlScalar(target,"SELECT md5(coalesce(string_agg(id::text||':'||request_hash||':'||extract(epoch from new_until)::text,'|' ORDER BY id),'')) FROM platform_subscription_audit"),
+    subscriptionStateHash:sqlScalar(target,"SELECT md5(coalesce(string_agg(id::text||':'||subscription_mode||':'||subscription_kind||':'||coalesce(subscription_disabled_at::text,'')||':'||trial_days_granted::text||':'||active_until::text,'|' ORDER BY id),'')) FROM shops"),
+    platformSettingsHash:sqlScalar(target,"SELECT md5(coalesce(string_agg(singleton_id::text||':'||trial_days::text||':'||billing_contact_email,'|' ORDER BY singleton_id),'')) FROM platform_settings"),
+    policyChangesCount:sqlScalar(target,'SELECT count(*) FROM platform_policy_audit'),
+    policyChangesHash:sqlScalar(target,"SELECT md5(coalesce(string_agg(id::text||':'||request_hash||':'||new_mode||':'||new_disabled::text,'|' ORDER BY id),'')) FROM platform_policy_audit"),
+    settingsChangesCount:sqlScalar(target,'SELECT count(*) FROM platform_settings_audit'),
     hash:sqlScalar(target,"SELECT md5(coalesce(string_agg(id::text||':'||invoice_no::text||':'||status||':'||total_minor::text,'|' ORDER BY id),'')) FROM invoices")
   };
   const rls=sqlScalar(target,"SELECT bool_and(relrowsecurity AND relforcerowsecurity) FROM pg_class WHERE relname IN ('invoices','invoice_lines','invoice_payments','idempotency_keys','audit_events','catalog_products','stock_movements')");

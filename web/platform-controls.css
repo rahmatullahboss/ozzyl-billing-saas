@@ -1,0 +1,73 @@
+/* Subscription Control Center: consistent teal controls, readable density, responsive cards. */
+.platform-workspace{gap:18px}
+.platform-metric-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+.platform-metric{background:linear-gradient(145deg,#fff 72%,#f3fbf9);border-radius:18px}
+.platform-metric strong{font-size:clamp(23px,2.5vw,31px)}
+.platform-heading{align-items:center}
+.platform-heading p{max-width:620px;line-height:1.65}
+.platform-shop-card{min-width:0}
+.platform-mobile-cards{display:none}
+.platform-row-actions{flex-wrap:wrap;gap:7px}
+.platform-action{transition:background .18s,border-color .18s}
+.platform-action:focus-visible,.platform-filter button:focus-visible{outline:3px solid #65d6bd;outline-offset:2px}
+.platform-action:disabled{opacity:.5;cursor:not-allowed}
+.platform-table{min-width:1120px}
+.platform-settings{background:linear-gradient(125deg,#fff,#f5fbf8);padding:22px;border:1px solid #dcece9;border-radius:18px}
+.platform-settings-head{display:flex;justify-content:space-between;align-items:center;gap:14px}
+.platform-settings-title{display:flex;align-items:center;gap:12px;min-width:0}
+.platform-settings-icon{background:#e6f5f1;color:#0e8d79;border-radius:12px;width:43px;height:43px;flex-shrink:0;display:grid;place-items:center}
+.platform-settings h2{color:#204a4b;font-size:17px;margin:0 0 3px}
+.platform-settings p{color:#718b8b;font-size:12px;line-height:1.5;margin:0}
+.platform-settings-summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:16px}
+.platform-settings-summary>div{background:#fff;border:1px solid #e0eee9;border-radius:12px;display:flex;align-items:center;gap:10px;padding:15px;color:#168b79;min-width:0;flex-wrap:wrap}
+.platform-settings-summary span{font-size:12px;color:#66878a;flex:1}
+.platform-settings-summary strong{font-size:15px;color:#1d4c50;overflow-wrap:anywhere}
+.platform-settings-form{border-top:1px solid #e1edeb;margin-top:18px;padding-top:18px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px}
+.platform-settings-form>label:not(.platform-approval),.platform-renew-form>label:not(.platform-approval):not(.platform-toggle-line){display:grid;gap:7px;color:#385c67;font-size:12px;font-weight:700}
+.platform-settings-form>label:nth-child(3),.platform-settings-form .platform-approval,.platform-settings-form .platform-legal{grid-column:1/-1}
+.platform-settings-form input:not([type=checkbox]),.platform-settings-form textarea{font:inherit;width:100%;min-width:0;background:white;border:1px solid #d2e5e2;border-radius:10px;color:#204654;padding:12px}
+.platform-settings-form input:focus-visible,.platform-settings-form textarea:focus-visible,.platform-renew-form input:focus-visible{outline:3px solid #9fe3d3;outline-offset:1px}
+.platform-settings-form textarea{resize:vertical}
+.platform-settings-form .primary{justify-self:start;grid-column:1/-1;display:inline-flex;align-items:center;gap:8px}
+.platform-settings .platform-success{margin-top:12px;color:#07866c;font-weight:700}
+.platform-mode-choices{border:0;padding:0;display:grid;gap:9px;margin:0}
+.platform-mode-choices legend{color:#375c63;font-size:13px;font-weight:800;padding-bottom:9px}
+.platform-mode-choices label{display:flex;gap:13px;align-items:center;padding:14px;border:1px solid #dce8e5;border-radius:12px;cursor:pointer;background:#fff}
+.platform-mode-choices label.selected{border-color:#0ba48b;background:#ecfaf6}
+.platform-mode-choices input{accent-color:#078c75;width:18px;height:18px;flex-shrink:0}
+.platform-mode-choices label span{display:grid;grid-template-columns:auto 1fr;column-gap:8px;align-items:center}
+.platform-mode-choices label span svg{color:#0b947b;grid-row:1/3}
+.platform-mode-choices label strong{font-size:13px;color:#245362}
+.platform-mode-choices label small{grid-column:2;color:#718d8f;font-size:11px;line-height:1.5}
+.platform-toggle-line{display:flex!important;gap:12px;align-items:center;background:#f8fbfa;border:1px solid #dceae7;border-radius:11px;padding:13px}
+.platform-toggle-line input{width:19px;height:19px;accent-color:#c25756}
+.platform-toggle-line span{display:grid;gap:3px}
+.platform-toggle-line strong{font-size:13px;color:#335b5d}
+.platform-toggle-line small{font-size:11px;line-height:1.5;color:#688b8c}
+.platform-warning{display:flex;gap:8px;align-items:flex-start;font-size:12px;line-height:1.6;color:#aa6818;background:#fff7e5;padding:13px;border-radius:11px}
+.platform-policy-history{border-top:1px solid #e1ebe9;margin-top:18px;padding-top:13px}
+.platform-policy-history h3{color:#254c55;font-size:14px}
+@media(max-width:1150px){.platform-metric-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:850px){.platform-metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:700px){
+  .platform-heading{align-items:flex-start;flex-wrap:wrap}
+  .platform-heading>.secondary{width:100%;justify-content:center}
+  .platform-table-scroll{display:none}
+  .platform-mobile-cards{display:grid;gap:10px;padding:12px}
+  .platform-shop-card{border:1px solid #dcebe8;border-radius:13px;background:#fff;padding:14px;display:grid;gap:13px}
+  .platform-shop-card-top{display:flex;justify-content:space-between;align-items:flex-start;gap:7px}
+  .platform-shop-card-top strong{display:block;color:#214d56;font-size:14px;overflow-wrap:anywhere}
+  .platform-shop-card-top small{display:block;margin-top:4px;font-size:11px;color:#799196;overflow-wrap:anywhere}
+  .platform-shop-facts{display:flex;gap:7px;flex-wrap:wrap}
+  .platform-shop-facts span{background:#f2f8f6;color:#426d6d;border-radius:8px;padding:7px 8px;font-size:11px}
+  .platform-row-actions .platform-action{flex:1;justify-content:center;min-height:40px;white-space:normal}
+  .platform-settings{padding:15px}
+  .platform-settings-head{align-items:flex-start}
+  .platform-settings-title{align-items:flex-start}
+  .platform-settings-summary{grid-template-columns:1fr}
+  .platform-settings-form{grid-template-columns:1fr}
+  .platform-settings-form>label:nth-child(3){grid-column:auto}
+  .platform-filter{justify-content:flex-start;overflow-x:auto;flex-wrap:nowrap}
+  .platform-filter button{white-space:nowrap}
+}
+@media print{.platform-settings,.platform-mobile-cards{display:none!important}}

@@ -1,0 +1,41 @@
+import {test,expect} from '@playwright/test';
+import {randomUUID} from 'node:crypto';
+import pg from 'pg';
+import {config} from '../src/config.js';
+import {mailLink} from '../tests/mailpit.js';
+
+test('trial countdown, expired billing lock, contact CTA and ongoing admin access',async({page})=>{
+  const tag=randomUUID().slice(0,8),email='trial-banner-'+tag+'@example.invalid';
+  await page.goto('/signup#signup');
+  await page.getByLabel('নাম',{exact:true}).fill('QA Trial Merchant');
+  await page.getByLabel('দোকানের নাম').fill('Trial Shop '+tag);
+  await page.getByLabel('ইমেইল').fill(email);
+  await page.getByLabel('পাসওয়ার্ড').fill('QA-Session-Password-2026');
+  await page.getByRole('button',{name:'দোকান তৈরি করুন'}).click();
+  await page.goto(await mailLink(email,'verify'));
+  await expect(page.getByRole('heading',{name:'নতুন বিল তৈরি করুন'})).toBeVisible();
+  const shopId=await page.evaluate(async()=>(await fetch('/api/me').then(r=>r.json())).shops[0].id as string);
+  const notice=page.locator('.subscription-notice');
+  await expect(notice).toContainText('ফ্রি ট্রায়াল চলছে');
+  const db=new pg.Client({connectionString:config.ownerUrl});
+  await db.connect();
+  try{
+    await db.query("UPDATE shops SET active_until=now()+interval '2 days' WHERE id=$1",[shopId]);
+    await page.reload();
+    await expect(notice).toContainText('ট্রায়াল শেষ হতে যাচ্ছে');
+    await expect(notice.getByRole('link',{name:/Admin-এর সঙ্গে যোগাযোগ/})).toHaveAttribute('href',/mailto:contact@ozzyl\.com/);
+    await db.query("UPDATE shops SET active_until=now()-interval '1 day' WHERE id=$1",[shopId]);
+    await page.reload();
+    await expect(notice).toContainText('আপনার ফ্রি ট্রায়াল শেষ হয়েছে');
+    await expect(notice).toContainText('নতুন বিল তৈরি বন্ধ আছে');
+    await expect(page.getByLabel('পণ্যের নাম')).toBeDisabled();
+    await db.query("UPDATE shops SET subscription_mode='ONGOING',subscription_kind='MANAGED' WHERE id=$1",[shopId]);
+    await page.reload();
+    await expect(notice).toContainText('আপনার সাবস্ক্রিপশন চলমান');
+    await expect(page.getByLabel('পণ্যের নাম')).toBeEnabled();
+    await db.query("UPDATE shops SET subscription_disabled_at=now() WHERE id=$1",[shopId]);
+    await page.reload();
+    await expect(notice).toContainText('দোকানের অ্যাক্সেস সাময়িক বন্ধ');
+    await expect(page.getByLabel('পণ্যের নাম')).toBeDisabled();
+  }finally{await db.end();}
+});

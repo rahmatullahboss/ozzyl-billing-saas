@@ -19,15 +19,16 @@ try{
   const title=await page.title();
   if(!title.includes(appTitle))throw new Error('Unexpected public landing page');
   // Verify React has mounted, rather than just returning an HTML shell with HTTP 200.
-  const start=page.getByRole('link',{name:/১৪ দিন ফ্রি শুরু করুন/});
+  const start=page.getByRole('link',{name:/দিন ফ্রি শুরু করুন/});
   await start.waitFor({state:'visible',timeout:15000});
   const config=await page.evaluate(async()=>{
     const res=await fetch('/api/public-config',{credentials:'same-origin',cache:'no-store'});
     if(!res.ok)throw new Error('Public config failed: HTTP '+res.status);
     return res.json();
   });
-  if(config.signupAvailable!==true||config.trialDays!==14)
+  if(config.signupAvailable!==true||!Number.isInteger(config.trialDays)||config.trialDays<1||config.trialDays>90)
     throw new Error('Public signup/trial configuration differs from expected live SaaS');
+  await page.getByRole('link',{name:new Intl.NumberFormat('bn-BD').format(config.trialDays)+' দিন ফ্রি শুরু করুন'}).waitFor({state:'visible',timeout:15000});
   await start.click();
   await page.getByRole('heading',{name:createStore}).waitFor({state:'visible',timeout:15000});
   const clickedRoute=page.url();

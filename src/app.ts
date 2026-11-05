@@ -76,6 +76,11 @@ function safeRasterLogo(value:string|null){
 }
 const voidInput = z.object({ reason: z.string().trim().min(4).max(300) });
 const extendInput = z.object({days:z.number().int().min(1).max(365),reason:z.string().trim().min(8).max(300)});
+const settingsInput = z.object({trialDays:z.number().int().min(1).max(90),
+  billingContactEmail:z.email().max(254).transform(x=>x.trim().toLowerCase()),
+  reason:z.string().trim().min(8).max(300)});
+const policyInput=z.object({mode:z.enum(['FIXED','ONGOING']),disabled:z.boolean(),
+  reason:z.string().trim().min(8).max(300)});
 const idParams = z.object({ shopId: uuid });
 const billParams = idParams.extend({ billId: uuid });
 
@@ -178,7 +183,10 @@ export async function buildApp() {
     return reply.code(500).send({code:'INTERNAL_ERROR',message:'সার্ভারে সমস্যা হয়েছে'});
   });
   app.get('/api/health', async ()=>({ok:true,service:'ozzyl-billing',mode:config.production?'public-saas':'local-qa'}));
-  app.get('/api/public-config', async ()=>({signupAvailable:config.signupEnabled,trialDays:14}));
+  app.get('/api/public-config', async ()=>{
+    const r=await pool.query('SELECT trial_days,billing_contact_email FROM platform_settings WHERE singleton_id=1');
+    return {signupAvailable:config.signupEnabled,trialDays:r.rows[0].trial_days,billingContactEmail:r.rows[0].billing_contact_email};
+  });
   app.get('/api/ready', async (_request,reply)=>{
     try {
       const schema=await pool.query("SELECT to_regclass('public.invoices') IS NOT NULL AS invoices, to_regclass('public.users') IS NOT NULL AS users");
@@ -201,7 +209,9 @@ export async function buildApp() {
       const u=await client.query('INSERT INTO users(email,display_name,password_hash) VALUES($1,$2,$3) RETURNING id',[x.email,x.displayName,password]);
       userId=u.rows[0].id;
       const slug='shop-'+randomUUID().replaceAll('-','').slice(0,18);
-      const s=await client.query("INSERT INTO shops(slug,name,owner_user_id,active_until) VALUES($1,$2,$3,now()+ interval '14 days') RETURNING id",[slug,x.shopName,userId]);
+      const policy=await client.query('SELECT trial_days FROM platform_settings WHERE singleton_id=1');
+      const trialDays=Number(policy.rows[0].trial_days);
+      const s=await client.query("INSERT INTO shops(slug,name,owner_user_id,active_until,trial_days_granted) VALUES($1,$2,$3,now()+$4::int * interval '1 day',$4) RETURNING id",[slug,x.shopName,userId,trialDays]);
       shopId=s.rows[0].id;
       await client.query("INSERT INTO memberships(shop_id,user_id,role) VALUES($1,$2,'OWNER')",[shopId,userId]);
       verificationToken=await issueIdentityToken(client,userId,'VERIFY_EMAIL',shopId);
@@ -343,46 +353,112 @@ export async function buildApp() {
   });
   app.get('/api/me', async (request)=>{
     const actor=await requireActor(request);
-    const r=await pool.query("SELECT m.shop_id, m.role, s.name, s.active_until FROM memberships m JOIN shops s ON s.id=m.shop_id WHERE m.user_id=$1 AND m.active=true ORDER BY s.created_at",[actor.id]);
+    const r=await pool.query("SELECT m.shop_id, m.role, s.name, s.active_until,s.created_at,s.trial_days_granted,s.subscription_mode,s.subscription_kind,s.subscription_disabled_at FROM memberships m JOIN shops s ON s.id=m.shop_id WHERE m.user_id=$1 AND m.active=true ORDER BY s.created_at",[actor.id]);
     const platform=await pool.query('SELECT 1 FROM platform_admins WHERE user_id=$1 AND enabled=true',[actor.id]);
-    return {user:actor,shops:r.rows.map(x=>({id:x.shop_id,name:x.name,role:x.role,activeUntil:x.active_until})),isPlatformAdmin:!!platform.rowCount};
+    return {user:actor,shops:r.rows.map(x=>({id:x.shop_id,name:x.name,role:x.role,activeUntil:x.active_until,
+      createdAt:x.created_at,trialDaysGranted:x.trial_days_granted,subscriptionMode:x.subscription_mode,
+      subscriptionKind:x.subscription_kind,subscriptionDisabledAt:x.subscription_disabled_at})),isPlatformAdmin:!!platform.rowCount};
   });
-  // Platform control plane: SaaS metadata only; these routes cannot read merchant invoices.
+  // Platform control plane: subscription metadata only. Payment is never auto-charged.
+  app.get('/api/platform/settings',async(request)=>{
+    await requirePlatformAdmin(request);
+    const r=await pool.query('SELECT trial_days,billing_contact_email,updated_at FROM platform_settings WHERE singleton_id=1');
+    return {trialDays:r.rows[0].trial_days,billingContactEmail:r.rows[0].billing_contact_email,updatedAt:r.rows[0].updated_at};
+  });
+  app.put('/api/platform/settings',async(request)=>{
+    const actor=await requirePlatformAdmin(request);
+    const input=settingsInput.parse(request.body);
+    const requestKey=request.headers['idempotency-key'];
+    if(typeof requestKey!=='string'||!/^[A-Za-z0-9_-]{16,100}$/.test(requestKey))bad('IDEMPOTENCY_REQUIRED','নিরাপদ রিকোয়েস্ট আইডি নেই',422);
+    const hash=createHash('sha256').update(JSON.stringify(input)).digest('hex');
+    const client=await pool.connect();
+    try{
+      await client.query('BEGIN');
+      const old=await client.query('SELECT trial_days,billing_contact_email FROM platform_settings WHERE singleton_id=1 FOR UPDATE');
+      const prev=await client.query('SELECT request_hash,new_trial_days,new_contact FROM platform_settings_audit WHERE request_key=$1',[requestKey]);
+      if(prev.rowCount){
+        if(prev.rows[0].request_hash!==hash)bad('IDEMPOTENCY_MISMATCH','এই আইডিতে ভিন্ন সেটিংস',409);
+        await client.query('COMMIT');
+        return {trialDays:prev.rows[0].new_trial_days,billingContactEmail:prev.rows[0].new_contact,replayed:true};
+      }
+      await client.query('UPDATE platform_settings SET trial_days=$1,billing_contact_email=$2,updated_at=now(),updated_by=$3 WHERE singleton_id=1',
+        [input.trialDays,input.billingContactEmail,actor.id]);
+      await client.query('INSERT INTO platform_settings_audit(actor_user_id,request_key,request_hash,old_trial_days,new_trial_days,old_contact,new_contact,reason) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',
+        [actor.id,requestKey,hash,old.rows[0].trial_days,input.trialDays,old.rows[0].billing_contact_email,input.billingContactEmail,input.reason]);
+      await client.query('COMMIT');
+      return {trialDays:input.trialDays,billingContactEmail:input.billingContactEmail,replayed:false};
+    }catch(e){await client.query('ROLLBACK').catch(()=>undefined);throw e;}
+    finally{client.release();}
+  });
+  app.post('/api/platform/shops/:shopId/subscription/policy',async(request)=>{
+    const actor=await requirePlatformAdmin(request);
+    const {shopId}=idParams.parse(request.params);
+    const input=policyInput.parse(request.body);
+    const requestKey=request.headers['idempotency-key'];
+    if(typeof requestKey!=='string'||!/^[A-Za-z0-9_-]{16,100}$/.test(requestKey))bad('IDEMPOTENCY_REQUIRED','নিরাপদ রিকোয়েস্ট আইডি নেই',422);
+    const hash=createHash('sha256').update(JSON.stringify(input)).digest('hex');
+    const client=await pool.connect();
+    try{
+      await client.query('BEGIN');
+      const target=await client.query('SELECT subscription_mode,subscription_disabled_at FROM shops WHERE id=$1 FOR UPDATE',[shopId]);
+      if(!target.rowCount)bad('NOT_FOUND','দোকান পাওয়া যায়নি',404);
+      const prev=await client.query('SELECT request_hash,new_mode,new_disabled FROM platform_policy_audit WHERE shop_id=$1 AND request_key=$2',[shopId,requestKey]);
+      if(prev.rowCount){
+        if(prev.rows[0].request_hash!==hash)bad('IDEMPOTENCY_MISMATCH','একই আইডিতে ভিন্ন পরিবর্তন',409);
+        await client.query('COMMIT');
+        return {shopId,mode:prev.rows[0].new_mode,disabled:prev.rows[0].new_disabled,replayed:true};
+      }
+      const prior=target.rows[0],wasDisabled=!!prior.subscription_disabled_at;
+      await client.query("UPDATE shops SET subscription_mode=$2,subscription_disabled_at=CASE WHEN $3::boolean THEN now() ELSE NULL END,subscription_kind=CASE WHEN $2='ONGOING' THEN 'MANAGED' ELSE subscription_kind END WHERE id=$1",
+        [shopId,input.mode,input.disabled]);
+      await client.query('INSERT INTO platform_policy_audit(shop_id,actor_user_id,request_key,request_hash,old_mode,new_mode,old_disabled,new_disabled,reason) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)',
+        [shopId,actor.id,requestKey,hash,prior.subscription_mode,input.mode,wasDisabled,input.disabled,input.reason]);
+      await client.query('COMMIT');
+      return {shopId,mode:input.mode,disabled:input.disabled,replayed:false};
+    }catch(e){await client.query('ROLLBACK').catch(()=>undefined);throw e;}
+    finally{client.release();}
+  });
+  const shopStatusSql="CASE WHEN s.subscription_disabled_at IS NOT NULL THEN 'DISABLED' WHEN s.subscription_mode='ONGOING' THEN 'ONGOING' WHEN s.active_until<=now() THEN 'EXPIRED' WHEN s.active_until<=now()+interval '7 days' THEN 'EXPIRING' WHEN s.subscription_kind='TRIAL' THEN 'TRIAL' ELSE 'ACTIVE' END";
   // Subscription control-plane analytics: shop metadata only (no merchant bills).
   app.get('/api/platform/overview',async(request)=>{
     await requirePlatformAdmin(request);
     const r=await pool.query(
-      "SELECT COUNT(*)::int AS total,COUNT(*) FILTER(WHERE active_until>now())::int AS active,COUNT(*) FILTER(WHERE active_until>now() AND active_until<=now()+interval '7 days')::int AS expiring,COUNT(*) FILTER(WHERE active_until<=now())::int AS expired,COUNT(*) FILTER(WHERE created_at>=now()-interval '30 days')::int AS new_last_30_days FROM shops"
+      "SELECT COUNT(*)::int AS total,COUNT(*) FILTER(WHERE subscription_disabled_at IS NULL AND (subscription_mode='ONGOING' OR active_until>now()))::int AS active,"+
+      "COUNT(*) FILTER(WHERE subscription_disabled_at IS NULL AND subscription_mode='FIXED' AND active_until>now() AND active_until<=now()+interval '7 days')::int AS expiring,"+
+      "COUNT(*) FILTER(WHERE subscription_disabled_at IS NULL AND subscription_mode='FIXED' AND active_until<=now())::int AS expired,"+
+      "COUNT(*) FILTER(WHERE subscription_disabled_at IS NULL AND subscription_mode='ONGOING')::int AS ongoing,"+
+      "COUNT(*) FILTER(WHERE subscription_disabled_at IS NOT NULL)::int AS disabled,"+
+      "COUNT(*) FILTER(WHERE subscription_kind='TRIAL' AND subscription_disabled_at IS NULL AND subscription_mode='FIXED' AND active_until>now())::int AS trial,"+
+      "COUNT(*) FILTER(WHERE created_at>=now()-interval '30 days')::int AS new_last_30_days FROM shops"
     );
     const x=r.rows[0];
     return {total:x.total,active:x.active,expiringSoon:x.expiring,
-      expired:x.expired,newLast30Days:x.new_last_30_days};
+      expired:x.expired,ongoing:x.ongoing,disabled:x.disabled,trial:x.trial,newLast30Days:x.new_last_30_days};
   });
   const platformListInput=z.object({
     search:z.string().trim().max(100).default(''),
-    status:z.enum(['ALL','ACTIVE','EXPIRING','EXPIRED']).default('ALL'),
+    status:z.enum(['ALL','TRIAL','ACTIVE','EXPIRING','EXPIRED','ONGOING','DISABLED']).default('ALL'),
     page:z.coerce.number().int().min(1).max(100000).default(1),
     limit:z.coerce.number().int().min(1).max(100).default(100)
   });
   app.get('/api/platform/shops',async(request)=>{
     await requirePlatformAdmin(request);
     const query=platformListInput.parse(request.query);
-    const where="FROM shops s JOIN users u ON u.id=s.owner_user_id WHERE ($1::text='' OR s.name ILIKE '%'||$1||'%' OR s.slug ILIKE '%'||$1||'%' OR u.email ILIKE '%'||$1||'%') AND ($2::text='ALL' OR ($2='ACTIVE' AND s.active_until>now()) OR ($2='EXPIRING' AND s.active_until>now() AND s.active_until<=now()+interval '7 days') OR ($2='EXPIRED' AND s.active_until<=now()))";
+    const where="FROM shops s JOIN users u ON u.id=s.owner_user_id WHERE ($1::text='' OR s.name ILIKE '%'||$1||'%' OR s.slug ILIKE '%'||$1||'%' OR u.email ILIKE '%'||$1||'%') AND ($2::text='ALL' OR ("+shopStatusSql+")=$2)";
     const count=await pool.query('SELECT COUNT(*)::int AS total '+where,[query.search,query.status]);
     const total=count.rows[0].total as number;
     const offset=(query.page-1)*query.limit;
     const result=await pool.query(
-      'SELECT s.id,s.slug,s.name,s.active_until,s.created_at,u.email AS owner_email '+where+
+      'SELECT s.id,s.slug,s.name,s.active_until,s.created_at,s.trial_days_granted,s.subscription_mode,s.subscription_kind,s.subscription_disabled_at,u.email AS owner_email,u.last_login_at,('+shopStatusSql+') AS status '+where+
         ' ORDER BY s.created_at DESC,s.id DESC LIMIT $3 OFFSET $4',
       [query.search,query.status,query.limit,offset]
     );
-    const now=Date.now();
-    return {shops:result.rows.map(x=>{
-      const expiry=new Date(x.active_until).getTime();
-      return {id:x.id,slug:x.slug,name:x.name,ownerEmail:x.owner_email,
-        activeUntil:x.active_until,createdAt:x.created_at,
-        status:expiry<=now?'EXPIRED':expiry<=now+7*86400_000?'EXPIRING':'ACTIVE'};
-    }),total,page:query.page,limit:query.limit,pages:Math.max(1,Math.ceil(total/query.limit)),
+    return {shops:result.rows.map(x=>({
+        id:x.id,slug:x.slug,name:x.name,ownerEmail:x.owner_email,activeUntil:x.active_until,
+        createdAt:x.created_at,trialDaysGranted:x.trial_days_granted,subscriptionMode:x.subscription_mode,
+        subscriptionKind:x.subscription_kind,subscriptionDisabledAt:x.subscription_disabled_at,
+        lastLoginAt:x.last_login_at,status:x.status
+    })),total,page:query.page,limit:query.limit,pages:Math.max(1,Math.ceil(total/query.limit)),
       hasNext:offset+result.rows.length<total,truncated:offset+result.rows.length<total};
   });
   app.get('/api/platform/shops/:shopId/subscription/history',async(request)=>{
@@ -392,7 +468,9 @@ export async function buildApp() {
       'SELECT a.id,a.old_until,a.new_until,a.days_added,a.reason,a.created_at,u.display_name AS actor_name FROM platform_subscription_audit a JOIN users u ON u.id=a.actor_user_id WHERE a.shop_id=$1 ORDER BY a.created_at DESC LIMIT 100',
       [shopId]
     );
-    return {events:result.rows};
+    const policies=await pool.query(
+      'SELECT p.id,p.old_mode,p.new_mode,p.old_disabled,p.new_disabled,p.reason,p.created_at,u.display_name AS actor_name FROM platform_policy_audit p JOIN users u ON u.id=p.actor_user_id WHERE p.shop_id=$1 ORDER BY p.created_at DESC LIMIT 100',[shopId]);
+    return {events:result.rows,policyEvents:policies.rows};
   });
   app.post('/api/platform/shops/:shopId/subscription/extend',async(request)=>{
     const actor=await requirePlatformAdmin(request);
@@ -420,7 +498,7 @@ export async function buildApp() {
       const now=Date.now();
       const base=Math.max(oldUntil.getTime(),now);
       const newUntil=new Date(base+days*86400_000);
-      await client.query('UPDATE shops SET active_until=$2 WHERE id=$1',[shopId,newUntil]);
+      await client.query("UPDATE shops SET active_until=$2,subscription_kind='MANAGED' WHERE id=$1",[shopId,newUntil]);
       await client.query(
         'INSERT INTO platform_subscription_audit(shop_id,actor_user_id,request_key,request_hash,old_until,new_until,days_added,reason) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',
         [shopId,actor.id,requestKey,hash,oldUntil,newUntil,days,reason]
@@ -628,12 +706,12 @@ export async function buildApp() {
     const hash=createHash('sha256').update(JSON.stringify(input)).digest('hex');
     return scopedTx(shopId,async tx=>{
       const membership=await tx.query(
-        "SELECT m.active,m.role,s.active_until FROM memberships m JOIN shops s ON s.id=m.shop_id WHERE m.shop_id=$1 AND m.user_id=$2 FOR SHARE",
+        "SELECT m.active,m.role,s.active_until,s.subscription_mode,s.subscription_disabled_at FROM memberships m JOIN shops s ON s.id=m.shop_id WHERE m.shop_id=$1 AND m.user_id=$2 FOR SHARE",
         [shopId,owner.id]
       );
       if(!membership.rowCount||!membership.rows[0].active||membership.rows[0].role!=='OWNER')
         bad('FORBIDDEN','স্টক পরিবর্তনের অনুমতি নেই',403);
-      if(membership.rows[0].active_until<=new Date())
+      if(membership.rows[0].subscription_disabled_at || (membership.rows[0].subscription_mode!=='ONGOING'&&membership.rows[0].active_until<=new Date()))
         bad('SUBSCRIPTION_EXPIRED','দোকানের মেয়াদ শেষ হয়েছে',403);
       await tx.query('INSERT INTO idempotency_keys(shop_id,action,idem_key,request_hash) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING',[shopId,action,key,hash]);
       const idem=await tx.query('SELECT request_hash,response_json FROM idempotency_keys WHERE shop_id=$1 AND action=$2 AND idem_key=$3 FOR UPDATE',[shopId,action,key]);
@@ -675,12 +753,12 @@ export async function buildApp() {
     const x=labelPreferencesInput.parse(request.body);
     await scopedTx(shopId,async tx=>{
       const membership=await tx.query(
-        "SELECT m.active,m.role,s.active_until FROM memberships m JOIN shops s ON s.id=m.shop_id WHERE m.shop_id=$1 AND m.user_id=$2 FOR SHARE",
+        "SELECT m.active,m.role,s.active_until,s.subscription_mode,s.subscription_disabled_at FROM memberships m JOIN shops s ON s.id=m.shop_id WHERE m.shop_id=$1 AND m.user_id=$2 FOR SHARE",
         [shopId,owner.id]
       );
       if(!membership.rowCount||!membership.rows[0].active||membership.rows[0].role!=='OWNER')
         bad('FORBIDDEN','দোকানের মালিকের অনুমতি নেই',403);
-      if(membership.rows[0].active_until<=new Date())
+      if(membership.rows[0].subscription_disabled_at || (membership.rows[0].subscription_mode!=='ONGOING'&&membership.rows[0].active_until<=new Date()))
         bad('SUBSCRIPTION_EXPIRED','দোকানের মেয়াদ শেষ হয়েছে',403);
       const result=await tx.query(
         'UPDATE shops SET label_width_mm=$2,label_height_mm=$3,label_gap_mm=$4,label_margin_mm=$5,label_columns=$6,label_page_format=$7 WHERE id=$1 RETURNING id',
@@ -732,10 +810,12 @@ export async function buildApp() {
     const hash=createHash('sha256').update(JSON.stringify({lines:computed.lines.map((line,i)=>({...line,productId:body.lines[i].productId??null})),payments:body.payments})).digest('hex');
     const result=await scopedTx(shopId,async tx=>{
       // Revalidate membership and subscription while holding shop row lock.
-      const lock=await tx.query('SELECT active_until FROM shops WHERE id=$1',[shopId]);
+      const lock=await tx.query('SELECT active_until,subscription_mode,subscription_disabled_at FROM shops WHERE id=$1 FOR SHARE',[shopId]);
       const member=await tx.query('SELECT active FROM memberships WHERE shop_id=$1 AND user_id=$2',[shopId,actor.id]);
       if (!member.rowCount || !member.rows[0].active) bad('FORBIDDEN','অনুমতি বাতিল হয়েছে',403);
-      if (!lock.rowCount || lock.rows[0].active_until <= new Date()) bad('SUBSCRIPTION_EXPIRED','মেয়াদ শেষ হয়েছে',403);
+      if (!lock.rowCount || lock.rows[0].subscription_disabled_at ||
+        (lock.rows[0].subscription_mode!=='ONGOING'&&lock.rows[0].active_until<=new Date()))
+        bad('SUBSCRIPTION_EXPIRED','মেয়াদ শেষ হয়েছে',403);
       await tx.query('INSERT INTO idempotency_keys(shop_id,action,idem_key,request_hash) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING',[shopId,action,key,hash]);
       const idem=await tx.query('SELECT request_hash,response_json FROM idempotency_keys WHERE shop_id=$1 AND action=$2 AND idem_key=$3 FOR UPDATE',[shopId,action,key]);
       if (idem.rows[0].request_hash!==hash) bad('IDEMPOTENCY_MISMATCH','একই রিকোয়েস্ট আইডিতে ভিন্ন বিল পাঠানো হয়েছে',409);

@@ -5,7 +5,7 @@ import { pool } from './db.js';
 import { config } from './config.js';
 
 export type Actor = { id: string; name: string; email: string };
-export type ShopActor = Actor & { shopId: string; shopName: string; role: 'OWNER' | 'CASHIER'; activeUntil: Date };
+export type ShopActor = Actor & { shopId: string; shopName: string; role: 'OWNER' | 'CASHIER'; activeUntil: Date; subscriptionMode:'FIXED'|'ONGOING'; subscriptionDisabledAt:Date|null };
 export const cookieName = 'ozzyl_session';
 const digest = (token: string) => createHash('sha256').update(token).digest('hex');
 
@@ -14,6 +14,7 @@ export async function passwordMatches(hash: string, password: string) { return a
 export async function createSession(userId: string, reply: FastifyReply) {
   const token = randomBytes(32).toString('base64url');
   await pool.query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now() + interval '7 days')", [digest(token), userId]);
+  await pool.query('UPDATE users SET last_login_at=now() WHERE id=$1',[userId]);
   reply.setCookie(cookieName, token, { path: '/', httpOnly: true, secure: config.production, sameSite: 'lax', maxAge: 7 * 86400 });
 }
 export async function actorFromRequest(request: FastifyRequest): Promise<Actor | null> {
@@ -29,11 +30,11 @@ export async function shopActor(request: FastifyRequest, shopId: string): Promis
   const actor = await actorFromRequest(request);
   if (!actor) return null;
   const r = await pool.query(
-    'SELECT m.role,s.name AS shop_name,s.active_until FROM memberships m JOIN shops s ON s.id=m.shop_id WHERE m.shop_id=$1 AND m.user_id=$2 AND m.active=true',
+    'SELECT m.role,s.name AS shop_name,s.active_until,s.subscription_mode,s.subscription_disabled_at FROM memberships m JOIN shops s ON s.id=m.shop_id WHERE m.shop_id=$1 AND m.user_id=$2 AND m.active=true',
     [shopId, actor.id]
   );
   if (!r.rowCount) return null;
-  return { ...actor, shopId, role: r.rows[0].role, shopName: r.rows[0].shop_name, activeUntil: r.rows[0].active_until };
+  return { ...actor, shopId, role: r.rows[0].role, shopName: r.rows[0].shop_name, activeUntil: r.rows[0].active_until, subscriptionMode:r.rows[0].subscription_mode, subscriptionDisabledAt:r.rows[0].subscription_disabled_at };
 }
-export function activeSubscription(actor: ShopActor) { return actor.activeUntil.getTime() > Date.now(); }
+export function activeSubscription(actor: ShopActor) { return !actor.subscriptionDisabledAt && (actor.subscriptionMode==='ONGOING'||actor.activeUntil.getTime()>Date.now()); }
 export function sessionTokenHash(token: string) { return digest(token); }
