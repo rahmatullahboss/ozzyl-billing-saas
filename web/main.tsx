@@ -1,0 +1,151 @@
+import React, {useEffect, useMemo, useRef, useState} from 'react';
+import {createRoot} from 'react-dom/client';
+import {Plus, Receipt, Users, BarChart3, LogOut, Wallet, Printer, Trash2, Shield, ChevronRight, CalendarDays, ShoppingBag, X, RefreshCw} from 'lucide-react';
+import {calculateLines,takaToMinor,formatBDT} from '../src/money.js';
+import './style.css';
+
+type Shop={id:string;name:string;role:'OWNER'|'CASHIER';activeUntil:string};
+type Session={user:{id:string;name:string;email:string};shops:Shop[]};
+type Bill={id:string;number:string;status:string;totalMinor:number;issuedAt:string;cashierName?:string};
+type ReceiptData=Bill&{storeName:string;lines:{description:string;quantity:string;unitPriceMinor:number;lineTotalMinor:number}[];payments:{method:string;amountMinor:number}[]};
+type Today={date:string;count:number;totalMinor:number;bills:Bill[]};
+type Report={count:number;totalMinor:number;voidCount:number;bills:Bill[];byCashier:{name:string;count:number;totalMinor:number}[];byPayment:{method:string;totalMinor:number}[];truncated:boolean};
+type Row={id:string;description:string;quantity:string;price:string};
+const day=()=>new Date(Date.now()+21600000).toISOString().slice(0,10);
+const mkRow=():Row=>({id:crypto.randomUUID(),description:'',quantity:'1',price:''});
+const dateText=(v:string)=>new Date(v).toLocaleString('bn-BD',{timeZone:'Asia/Dhaka',day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit'});
+const methodName=(v:string)=>v==='CASH'?'নগদ':v==='MANUAL_MOBILE'?'মোবাইল ব্যাংকিং':'ব্যাংক';
+async function api<T>(url:string,opts:RequestInit={}):Promise<T>{
+  const res=await fetch('/api'+url,{...opts,credentials:'same-origin',headers:{'content-type':'application/json','x-ozzyl-client':'1',...(opts.headers||{})}});
+  const data=await res.json().catch(()=>({message:'সার্ভার পাওয়া যায়নি'}));
+  if(!res.ok)throw new Error(data.message||'অনুরোধ ব্যর্থ');
+  return data as T;
+}
+const post=<T,>(url:string,body:unknown,headers?:Record<string,string>)=>api<T>(url,{method:'POST',body:JSON.stringify(body),headers});
+
+function App(){
+  const [session,setSession]=useState<Session|null>(null),[loading,setLoading]=useState(true);
+  const [view,setView]=useState<'billing'|'today'|'reports'|'staff'>('billing');
+  const [shopId,setShopId]=useState('');
+  const [rows,setRows]=useState<Row[]>([mkRow()]);
+  const [method,setMethod]=useState('CASH');
+  const [receipt,setReceipt]=useState<ReceiptData|null>(null);
+  const [today,setToday]=useState<Today|null>(null);
+  const [report,setReport]=useState<Report|null>(null);
+  const [from,setFrom]=useState(day()),[to,setTo]=useState(day());
+  const [staff,setStaff]=useState<{id:string;display_name:string;email:string;role:string;active:boolean}[]>([]);
+  const [addStaff,setAddStaff]=useState(false);
+  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
+  const inFlight=useRef<{key:string;body:unknown}|null>(null);
+  const shop=session?.shops.find(x=>x.id===shopId)??session?.shops[0];
+  const owner=shop?.role==='OWNER';
+  const total=useMemo(()=>{
+    try{return calculateLines(rows.map(r=>({description:r.description,quantity:r.quantity,unitPriceMinor:takaToMinor(r.price)}))).totalMinor;}
+    catch{return null;}
+  },[rows]);
+  async function identify(){try{const me=await api<Session>('/me');setSession(me);setShopId(me.shops[0]?.id||'');}catch{setSession(null);}finally{setLoading(false);}}
+  useEffect(()=>{void identify();},[]);
+  useEffect(()=>{if(!shop)return;
+    if(view==='today')api<Today>('/shops/'+shop.id+'/my/today').then(setToday).catch(e=>setError(e.message));
+    if(view==='reports'&&owner)void refreshReport();
+    if(view==='staff'&&owner)void refreshStaff();
+  },[view,shop?.id]);
+  async function refreshReport(){if(!shop)return;try{setReport(await api<Report>('/shops/'+shop.id+'/reports?from='+from+'&to='+to));}catch(e){setError((e as Error).message);}}
+  async function refreshStaff(){if(!shop)return;try{const r=await api<{staff:typeof staff}>('/shops/'+shop.id+'/staff');setStaff(r.staff);}catch(e){setError((e as Error).message);}}
+  function update(id:string,key:keyof Row,value:string){if(inFlight.current)return;setRows(prev=>prev.map(r=>r.id===id?{...r,[key]:value}:r));}
+  function reset(){inFlight.current=null;setRows([mkRow()]);setMethod('CASH');setReceipt(null);setError('');setNotice('');}
+  async function submit(){
+    if(!shop||busy)return;setBusy(true);setError('');
+    try{
+      if(!inFlight.current){
+        const lines=rows.map(r=>({description:r.description.trim(),quantity:r.quantity,unitPriceMinor:takaToMinor(r.price)}));
+        const info=calculateLines(lines);
+        if(info.totalMinor<=0)throw Error('বিলের মোট শূন্য নয়');
+        inFlight.current={key:crypto.randomUUID(),body:{lines,payments:[{method,amountMinor:info.totalMinor}]}};
+      }
+      const bill=await post<Bill>('/shops/'+shop.id+'/bills',inFlight.current.body,{'idempotency-key':inFlight.current.key});
+      setReceipt(await api<ReceiptData>('/shops/'+shop.id+'/bills/'+bill.id+'/receipt'));
+      inFlight.current=null;setNotice('বিল নিরাপদে সেভ হয়েছে।');
+    }catch(e){setError((e as Error).message+' — আগের অনুরোধটি একই বিল হিসেবে রিট্রাই করা যাবে।');}
+    finally{setBusy(false);}
+  }
+  async function openBill(id:string){if(!shop)return;try{setReceipt(await api<ReceiptData>('/shops/'+shop.id+'/bills/'+id+'/receipt'));}catch(e){setError((e as Error).message);}}
+  async function voidBill(){if(!owner||!shop||!receipt)return;const reason=window.prompt('বিল বাতিলের কারণ লিখুন:');if(!reason)return;
+    try{await post('/shops/'+shop.id+'/bills/'+receipt.id+'/void',{reason});setReceipt(null);setNotice('বিল বাতিল করা হয়েছে।');await refreshReport();}
+    catch(e){setError((e as Error).message);}
+  }
+  if(loading)return <div className="loading">Ozzyl Billing চালু হচ্ছে…</div>;
+  if(!session)return <Auth done={identify}/>;
+  if(!shop)return <div className="empty">দোকান পাওয়া যায়নি</div>;
+  return <>
+  <div className="app">
+    <aside className="sidebar">
+      <div className="brand"><span className="brandmark">O</span><div><strong>OZZYL</strong><small>BILLING SAAS</small></div></div>
+      <div className="store-label">আপনার দোকান</div>
+      <div className="store-switch"><ShoppingBag size={18}/><div><strong>{shop.name}</strong><small>{owner?'দোকানের মালিক':'ক্যাশিয়ার'}</small></div></div>
+      <nav>
+        <button className={view==='billing'?'active':''} onClick={()=>setView('billing')}><Plus size={18}/>নতুন বিল</button>
+        <button className={view==='today'?'active':''} onClick={()=>setView('today')}><Receipt size={18}/>আমার আজকের হিসাব</button>
+        {owner&&<><button className={view==='reports'?'active':''} onClick={()=>setView('reports')}><BarChart3 size={18}/>সম্পূর্ণ রিপোর্ট</button>
+          <button className={view==='staff'?'active':''} onClick={()=>setView('staff')}><Users size={18}/>কর্মচারী</button></>}
+      </nav>
+      <div className="sidebar-bottom"><span><Shield size={15}/>{owner?'OWNER ACCESS':'CASHIER ACCESS'}</span><button onClick={()=>post('/auth/logout',{}).then(()=>{setSession(null);setReceipt(null);})}><LogOut size={18}/>লগআউট</button></div>
+    </aside>
+    <main className="content">
+      <header className="topbar"><div className="location">দোকান <ChevronRight size={14}/> {view==='billing'?'নতুন বিল':view==='today'?'আজকের হিসাব':view==='reports'?'সম্পূর্ণ রিপোর্ট':'কর্মচারী'}</div><div className="profile"><span className="avatar">{session.user.name.slice(0,1)}</span><div><strong>{session.user.name}</strong><small>{owner?'Owner':'Cashier'}</small></div></div></header>
+      <div className="page">
+        {error&&<div role="alert" className="alert error">{error}<button onClick={()=>setError('')}>বন্ধ</button></div>}
+        {notice&&<div className="alert success">{notice}</div>}
+        {view==='billing'&&<>
+          <div className="heading"><div><div className="eyebrow">QUICK BILLING</div><h1>নতুন বিল তৈরি করুন</h1><p>পণ্যের নাম, পরিমাণ ও দাম দিলেই বিল প্রস্তুত।</p></div><span className="date-tag"><CalendarDays size={16}/>{new Date().toLocaleDateString('bn-BD',{timeZone:'Asia/Dhaka',day:'numeric',month:'long',year:'numeric'})}</span></div>
+          <div className="bill-grid">
+            <section className="panel formpanel"><div className="panel-top"><div><h2>বিলের বিবরণ</h2><p>যেকোনো পণ্য বা সেবার নাম লিখুন</p></div><span className="itemcounter">{rows.length} টি আইটেম</span></div>
+              <div className="line-head"><span>পণ্য / সেবার নাম</span><span>পরিমাণ</span><span>একক দাম (৳)</span><span></span></div>
+              {rows.map((r,i)=><div className="itemline" key={r.id}>
+                <input aria-label="পণ্যের নাম" placeholder={'আইটেম '+(i+1)+' এর নাম'} value={r.description} disabled={!!inFlight.current} onChange={e=>update(r.id,'description',e.target.value)}/>
+                <input aria-label="পরিমাণ" inputMode="decimal" value={r.quantity} disabled={!!inFlight.current} onChange={e=>update(r.id,'quantity',e.target.value)}/>
+                <input aria-label="দাম" inputMode="decimal" placeholder="0.00" value={r.price} disabled={!!inFlight.current} onChange={e=>update(r.id,'price',e.target.value)}/>
+                <button className="icon-btn" disabled={rows.length===1||!!inFlight.current} title="সরান" onClick={()=>setRows(x=>x.filter(z=>z.id!==r.id))}><Trash2 size={16}/></button>
+              </div>)}
+              <button className="addline" disabled={!!inFlight.current} onClick={()=>setRows(x=>[...x,mkRow()])}><Plus size={16}/>আরেকটি আইটেম যোগ করুন</button>
+            </section>
+            <section className="panel summarypanel"><h2>বিলের সারাংশ</h2><div className="summary-label"><span>মোট আইটেম</span><strong>{rows.length}</strong></div><div className="summary-label"><span>ডিসকাউন্ট</span><strong>৳0.00</strong></div><hr/>
+              <div className="grand-label">সর্বমোট</div><div className="grand-total">{total===null?'—':formatBDT(total)}</div><div className="payment-label">পেমেন্ট পদ্ধতি</div>
+              <select value={method} disabled={!!inFlight.current} onChange={e=>setMethod(e.target.value)}><option value="CASH">নগদ টাকা</option><option value="MANUAL_MOBILE">মোবাইল ব্যাংকিং (ম্যানুয়াল)</option><option value="MANUAL_BANK">ব্যাংক (ম্যানুয়াল)</option></select>
+              <p className="manual-note">মোবাইল/ব্যাংক পেমেন্টের সত্যতা স্বয়ংক্রিয়ভাবে যাচাই হয় না।</p>
+              <button className="primary submit" disabled={busy||total===null||total<=0} onClick={submit}><Receipt size={18}/>{busy?'সেভ হচ্ছে…':inFlight.current?'আগের বিল রিট্রাই করুন':'বিল কনফার্ম করুন'}</button>
+              <button className="clearbtn" disabled={busy} onClick={reset}><RefreshCw size={15}/>নতুন করে শুরু</button><div className="protection"><Shield size={16}/>একই অনুরোধে ডুপ্লিকেট বিল তৈরি হয় না।</div>
+            </section>
+          </div>
+        </>}
+        {view==='today'&&<><div className="heading"><div><div className="eyebrow">MY ACTIVITY</div><h1>আমার আজকের হিসাব</h1><p>শুধু আপনার নিজের বিলগুলো।</p></div><button className="secondary" onClick={()=>api<Today>('/shops/'+shop.id+'/my/today').then(setToday)}>রিফ্রেশ</button></div>
+          <div className="metrics"><Stat title="আমার বিল" value={String(today?.count??'—')}/><Stat title="আমার বিক্রি" value={today?formatBDT(today.totalMinor):'—'}/></div><BillTable bills={today?.bills||[]} open={openBill}/></>}
+        {view==='reports'&&owner&&<><div className="heading"><div><div className="eyebrow">OWNER ONLY</div><h1>দোকানের সম্পূর্ণ হিসাব</h1><p>এটি বিক্রির হিসাব, লাভের হিসাব নয়।</p></div></div>
+          <div className="filters"><label>শুরু<input type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label>শেষ<input type="date" value={to} onChange={e=>setTo(e.target.value)}/></label><button className="primary" onClick={refreshReport}>রিপোর্ট দেখুন</button></div>
+          <div className="metrics"><Stat title="মোট বিক্রি" value={report?formatBDT(report.totalMinor):'—'}/><Stat title="সফল বিল" value={String(report?.count??'—')}/><Stat title="বাতিল বিল" value={String(report?.voidCount??'—')}/></div>
+          <section className="panel breakdown"><h2>কর্মচারীভিত্তিক বিক্রি</h2>{(report?.byCashier||[]).map(r=><div className="break-row" key={r.name}><span>{r.name}<small>{r.count} টি বিল</small></span><strong>{formatBDT(r.totalMinor)}</strong></div>)}</section>
+          <section className="panel breakdown"><h2>পেমেন্ট অনুযায়ী</h2>{(report?.byPayment||[]).map(r=><div className="break-row" key={r.method}><span>{methodName(r.method)}</span><strong>{formatBDT(r.totalMinor)}</strong></div>)}</section>
+          <h2 className="sectiontitle">বিলের তালিকা</h2><BillTable bills={report?.bills||[]} open={openBill}/>{report?.truncated&&<p>প্রথম ৫০০টি বিল দেখানো হয়েছে।</p>}
+        </>}
+        {view==='staff'&&owner&&<><div className="heading"><div><div className="eyebrow">TEAM</div><h1>কর্মচারী</h1><p>ক্যাশিয়ার শুধু নিজের আজকের হিসাব দেখতে পারবে।</p></div><button className="primary" onClick={()=>setAddStaff(true)}><Plus size={16}/>যোগ করুন</button></div>
+          <section className="panel breakdown">{staff.map(s=><div className="break-row" key={s.id}><span><strong>{s.display_name}</strong><small>{s.email} · {s.role}</small></span><span className="status">{s.active?'সক্রিয়':'বন্ধ'}</span></div>)}</section>
+          {addStaff&&<AddStaff shopId={shop.id} close={()=>setAddStaff(false)} done={()=>{setAddStaff(false);void refreshStaff();}}/>}
+        </>}
+      </div>
+    </main>
+  </div>
+  {receipt&&<div className="modal-wrap" role="dialog" aria-label="রসিদ"><div className="modal"><div className="modalhead"><h2>বিলের রসিদ</h2><button className="icon-btn" onClick={()=>setReceipt(null)}><X/></button></div><ReceiptView bill={receipt}/><div className="modal-actions"><button className="secondary" onClick={()=>setReceipt(null)}>বন্ধ</button>{owner&&receipt.status==='POSTED'&&<button className="danger-btn" onClick={voidBill}>বাতিল করুন</button>}<button className="primary" onClick={()=>window.print()}><Printer size={16}/>প্রিন্ট</button>{view==='billing'&&<button className="secondary" onClick={reset}>পরের বিল</button>}</div></div></div>}
+  <div className="print-only">{receipt&&<ReceiptView bill={receipt}/>}</div>
+  </>;
+}
+function Stat({title,value}:{title:string;value:string}){return <div className="stat"><div><span>{title}</span><strong>{value}</strong></div><div className="stat-icon"><Wallet size={23}/></div></div>;}
+function BillTable({bills,open}:{bills:Bill[];open:(id:string)=>void}){return <section className="panel tablepanel"><div className="table-scroll"><table><thead><tr><th>বিল নং</th><th>তারিখ</th><th>মোট</th><th>স্ট্যাটাস</th><th></th></tr></thead><tbody>{bills.map(b=><tr key={b.id}><td className="bill-no">#{b.number}</td><td>{dateText(b.issuedAt)}</td><td>{formatBDT(b.totalMinor)}</td><td><span className={'status '+(b.status==='POSTED'?'posted':'voided')}>{b.status==='POSTED'?'সম্পন্ন':'বাতিল'}</span></td><td><button className="text-btn" onClick={()=>open(b.id)}>রসিদ <ChevronRight size={13}/></button></td></tr>)}{bills.length===0&&<tr><td className="nothing" colSpan={5}>কোনো বিল নেই</td></tr>}</tbody></table></div></section>;}
+function ReceiptView({bill}:{bill:ReceiptData}){return <div className="receipt-paper"><div className="r-header"><strong>{bill.storeName}</strong><small>বিক্রয়ের সাধারণ রসিদ</small></div><div className="r-meta"><span>#{bill.number}</span><span>{dateText(bill.issuedAt)}</span></div><div className="r-th"><span>বিবরণ</span><span>টাকা</span></div>{bill.lines.map((x,i)=><div className="r-line" key={i}><div><strong>{x.description}</strong><small>{x.quantity} × {formatBDT(x.unitPriceMinor)}</small></div><b>{formatBDT(x.lineTotalMinor)}</b></div>)}<div className="r-total"><span>সর্বমোট</span><strong>{formatBDT(bill.totalMinor)}</strong></div>{bill.payments.map((x,i)=><div className="r-pay" key={i}><span>{methodName(x.method)}</span><span>{formatBDT(x.amountMinor)}</span></div>)}{bill.status==='VOIDED'&&<div className="voidstamp">বাতিল</div>}<div className="r-footer">ধন্যবাদ, আবার আসবেন।<small>এটি NBR অনুমোদিত স্মার্ট চালান নয়।</small></div></div>;}
+function Auth({done}:{done:()=>Promise<void>}){const [mode,setMode]=useState<'login'|'register'>('login'),[email,setEmail]=useState(''),[password,setPassword]=useState(''),[displayName,setName]=useState(''),[shopName,setShopName]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
+  async function submit(e:React.FormEvent){e.preventDefault();setBusy(true);setError('');try{await post('/auth/'+(mode==='login'?'login':'register'),mode==='login'?{email,password}:{email,password,displayName,shopName});await done();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
+  return <div className="auth-page"><aside className="auth-side"><div className="auth-brand"><span className="brandmark">O</span> OZZYL BILLING</div><div><div className="eyebrow">SIMPLE · SMART · SECURE</div><h1>বিলিং এবার<br/>আরও <em>সহজ।</em></h1><p>দ্রুত বিল তৈরি করুন, বিক্রির হিসাব রাখুন, ব্যবসার নিয়ন্ত্রণ নিজের হাতে রাখুন।</p></div><div className="auth-footer">© Ozzyl · Local QA Pilot</div></aside><main className="auth-main"><div className="auth-box"><div className="auth-mobile-brand">OZZYL BILLING</div><div className="eyebrow">{mode==='login'?'WELCOME BACK':'LOCAL QA SIGNUP'}</div><h2>{mode==='login'?'লগইন করুন':'নতুন দোকান তৈরি করুন'}</h2><p>{mode==='login'?'আপনার দোকানের হিসাব শুরু করুন।':'শুধু লোকাল QA; ইমেইল যাচাই এখনও নেই।'}</p>{error&&<div role="alert" className="alert error">{error}</div>}<form onSubmit={submit}>{mode==='register'&&<><label>নাম<input required value={displayName} onChange={e=>setName(e.target.value)}/></label><label>দোকানের নাম<input required value={shopName} onChange={e=>setShopName(e.target.value)}/></label></>}<label>ইমেইল<input type="email" required value={email} onChange={e=>setEmail(e.target.value)}/></label><label>পাসওয়ার্ড<input type="password" minLength={8} required value={password} onChange={e=>setPassword(e.target.value)}/></label><button className="primary auth-submit" disabled={busy}>{busy?'অপেক্ষা করুন…':mode==='login'?'লগইন':'দোকান তৈরি করুন'} <ChevronRight size={17}/></button></form><button className="auth-toggle" onClick={()=>{setMode(mode==='login'?'register':'login');setError('')}}>{mode==='login'?'লোকাল টেস্টে নতুন দোকান খুলুন':'অ্যাকাউন্ট আছে? লগইন করুন'}</button><div className="auth-disclaimer">Local QA Only — Production চালু নয়</div></div></main></div>;
+}
+function AddStaff({shopId,close,done}:{shopId:string;close:()=>void;done:()=>void}){const [email,setEmail]=useState(''),[displayName,setName]=useState(''),[password,setPassword]=useState(''),[error,setError]=useState('');async function submit(e:React.FormEvent){e.preventDefault();try{await post('/shops/'+shopId+'/staff',{email,displayName,password});done();}catch(e){setError((e as Error).message);}}
+  return <div className="modal-wrap"><div className="modal smallmodal"><div className="modalhead"><h2>নতুন ক্যাশিয়ার</h2><button className="icon-btn" onClick={close}><X/></button></div>{error&&<p className="alert error">{error}</p>}<form className="modalform" onSubmit={submit}><label>নাম<input required value={displayName} onChange={e=>setName(e.target.value)}/></label><label>ইমেইল<input required type="email" value={email} onChange={e=>setEmail(e.target.value)}/></label><label>পাসওয়ার্ড<input required type="password" minLength={8} value={password} onChange={e=>setPassword(e.target.value)}/></label><p>ক্যাশিয়ার শুধু নিজের আজকের বিল দেখতে পারবে।</p><button className="primary">যোগ করুন</button></form></div></div>;
+}
+createRoot(document.getElementById('root')!).render(<App/>);
