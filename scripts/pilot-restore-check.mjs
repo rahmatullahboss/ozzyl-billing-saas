@@ -40,9 +40,9 @@ try{
   const integrity=run(['exec',name,'psql','-U','ozzyl_owner','-d','ozzyl_billing','-tA','-c',
     "SELECT (SELECT count(*) FROM invoices)::text||' invoices; '||(SELECT count(*) FROM invoice_payments)::text||' payments; '||(SELECT count(*) FROM shops)::text||' shops'"]);
   const rls=run(['exec',name,'psql','-U','ozzyl_owner','-d','ozzyl_billing','-tA','-c',
-    "SELECT count(*) FILTER(WHERE relrowsecurity AND relforcerowsecurity) FROM pg_class WHERE relname IN ('invoices','invoice_lines','invoice_payments','idempotency_keys','audit_events')"]);
-  if(rls!=='5')throw new Error('Financial forced RLS policies not preserved');
-  console.log('RESTORE PASS in fresh network-isolated PostgreSQL 18:',integrity,'RLS 5/5');
+    "SELECT count(*) FILTER(WHERE relrowsecurity AND relforcerowsecurity) FROM pg_class WHERE relname IN ('invoices','invoice_lines','invoice_payments','idempotency_keys','audit_events','catalog_products')"]);
+  if(rls!=='6')throw new Error('Financial forced RLS policies not preserved');
+  console.log('RESTORE PASS in fresh network-isolated PostgreSQL 18:',integrity,'RLS 6/6');
 }finally{
   if(created){
     const stop=spawnSync('docker',['rm','-f',name],{encoding:'utf8',timeout:15000});

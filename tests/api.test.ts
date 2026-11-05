@@ -15,7 +15,7 @@ test('PostgreSQL: billing + cashier restrictions + owner reports + RLS + replay'
   const tag=randomUUID().slice(0,12);
   const sample=Array.from({length:16},()=> 'a').join('');
   const headers={'x-ozzyl-client':'1','content-type':'application/json'};
-  async function send(method:'GET'|'POST',url:string,payload?:unknown,cookie?:string,extra?:Record<string,string>){
+  async function send(method:'GET'|'POST'|'PUT'|'PATCH',url:string,payload?:unknown,cookie?:string,extra?:Record<string,string>){
     return await app.inject({method,url,payload:payload as object | undefined,headers:{...headers,...(cookie?{cookie}:{}),...(extra||{})}});
   }
   async function register(n:string){
@@ -36,6 +36,37 @@ test('PostgreSQL: billing + cashier restrictions + owner reports + RLS + replay'
     return {id:r.json().shopId,email,cookie:String(confirmed.headers['set-cookie']).split(';')[0]};
   }
   const A=await register('owner-a'),B=await register('owner-b');
+  // Saved catalog is tenant-scoped; only an owner may change reusable product definitions.
+  const productInput={name:'মিনারেল ওয়াটার',sku:'WATER-1L',unitPriceMinor:3500,active:true};
+  const newProduct=await send('POST','/api/shops/'+A.id+'/products',productInput,A.cookie);
+  assert.equal(newProduct.statusCode,201,newProduct.body);
+  const productId=newProduct.json().id;
+  const duplicates=await send('POST','/api/shops/'+A.id+'/products',productInput,A.cookie);
+  assert.equal(duplicates.statusCode,409);
+  const listOwn=await send('GET','/api/shops/'+A.id+'/products',undefined,A.cookie);
+  assert.equal(listOwn.statusCode,200,listOwn.body);
+  assert.ok(listOwn.json().products.some((p:{id:string})=>p.id===productId));
+  const foreignCatalog=await send('GET','/api/shops/'+A.id+'/products',undefined,B.cookie);
+  assert.equal(foreignCatalog.statusCode,403);
+  const foreignUpdate=await send('PATCH','/api/shops/'+A.id+'/products/'+productId,{...productInput,name:'hijack'},B.cookie);
+  assert.equal(foreignUpdate.statusCode,403);
+  const altered=await send('PATCH','/api/shops/'+A.id+'/products/'+productId,{...productInput,unitPriceMinor:4000},A.cookie);
+  assert.equal(altered.statusCode,200,altered.body);
+  // Even app-DB queries outside a scoped transaction do not see financial/catalog rows.
+  const noRlsSession=await pool.query('SELECT id FROM catalog_products WHERE shop_id=$1',[A.id]);
+  assert.equal(noRlsSession.rowCount,0);
+  const sampleLogo='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9dHvwAAAAASUVORK5CYII=';
+  const branding={name:'Shop owner-a',address:'বরগুনা সদর',phone:'01700000000',footer:'আপনাকে ধন্যবাদ',logoDataUrl:sampleLogo,defaultPaper:'A5'};
+  const saveBrand=await send('PUT','/api/shops/'+A.id+'/receipt-settings',branding,A.cookie);
+  assert.equal(saveBrand.statusCode,200,saveBrand.body);
+  const readBrand=await send('GET','/api/shops/'+A.id+'/receipt-settings',undefined,A.cookie);
+  assert.equal(readBrand.statusCode,200,readBrand.body);
+  assert.equal(readBrand.json().defaultPaper,'A5');
+  assert.equal(readBrand.json().logoDataUrl,sampleLogo);
+  const deniedBrand=await send('PUT','/api/shops/'+A.id+'/receipt-settings',branding,B.cookie);
+  assert.equal(deniedBrand.statusCode,403);
+  const unsafeLogo=await send('PUT','/api/shops/'+A.id+'/receipt-settings',{...branding,logoDataUrl:'data:image/svg+xml;base64,PHN2Zy8+'},A.cookie);
+  assert.equal(unsafeLogo.statusCode,422);
   const noPlatform=await send('GET','/api/platform/shops',undefined,A.cookie);
   assert.equal(noPlatform.statusCode,403,noPlatform.body);
   await ownerDb.query('INSERT INTO platform_admins(user_id,note) SELECT owner_user_id,$2 FROM shops WHERE id=$1 ON CONFLICT DO NOTHING',[A.id,'Synthetic local QA grant']);
@@ -69,6 +100,13 @@ test('PostgreSQL: billing + cashier restrictions + owner reports + RLS + replay'
     return String(r.headers['set-cookie']).split(';')[0];
   }
   const cashier=await login('cash1'),cashier2=await login('cash2');
+  const cashierCatalog=await send('GET','/api/shops/'+A.id+'/products',undefined,cashier);
+  assert.equal(cashierCatalog.statusCode,200);
+  assert.equal(cashierCatalog.json().products.find((p:{id:string})=>p.id===productId).unitPriceMinor,4000);
+  const cashierCannotAdd=await send('POST','/api/shops/'+A.id+'/products',productInput,cashier);
+  assert.equal(cashierCannotAdd.statusCode,403);
+  const cashierCannotBrand=await send('PUT','/api/shops/'+A.id+'/receipt-settings',branding,cashier);
+  assert.equal(cashierCannotBrand.statusCode,403);
   const bill={lines:[{description:'চা',quantity:'2',unitPriceMinor:1500},{description:'বিস্কুট',quantity:'1',unitPriceMinor:2000}],payments:[{method:'CASH',amountMinor:5000}]};
   const key=randomUUID();
   const first=await send('POST','/api/shops/'+A.id+'/bills',bill,cashier,{'idempotency-key':key});
@@ -85,6 +123,10 @@ test('PostgreSQL: billing + cashier restrictions + owner reports + RLS + replay'
   const receipt=await send('GET','/api/shops/'+A.id+'/bills/'+id+'/receipt',undefined,cashier);
   assert.equal(receipt.statusCode,200,receipt.body);
   assert.equal(receipt.json().lines.length,2);
+  assert.equal(receipt.json().storeAddress,branding.address);
+  assert.equal(receipt.json().storePhone,branding.phone);
+  assert.equal(receipt.json().defaultPaper,'A5');
+  assert.equal(receipt.json().storeLogoDataUrl,sampleLogo);
   const dateQuery='?from=2026-01-01&to=2026-12-31';
   const denied=await send('GET','/api/shops/'+A.id+'/reports'+dateQuery,undefined,cashier);
   assert.equal(denied.statusCode,403,denied.body);

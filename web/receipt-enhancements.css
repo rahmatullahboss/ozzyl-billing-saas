@@ -1,0 +1,115 @@
+/* Owner-designed invoices, reusable catalog, and fixed sidebar. Scoped overrides only. */
+.sidebar{position:sticky;top:0;height:100dvh;min-height:0;overflow:hidden}
+.sidebar nav{flex:1;min-height:0;align-content:start;overflow-y:auto}
+.sidebar-bottom{flex-shrink:0;margin-top:auto;background:#102a3b}
+.item-description{min-width:0;display:grid;gap:5px}
+.item-description>select{width:100%;min-width:0;max-width:100%;border:1px solid #c9e8df;border-radius:7px;background:#f3fbf7;color:#247965;font-size:11px;padding:6px 8px}
+.store-tools-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,1fr);gap:20px;align-items:start}
+.store-tool-card{padding:25px;min-width:0}
+.store-tool-card h2{font-size:19px;margin:8px 0}
+.tool-eyebrow{display:flex;align-items:center;gap:8px;color:#0c9982;font-size:11px;font-weight:800;letter-spacing:.07em}
+.tool-muted{font-size:12px;color:#8096a0;line-height:1.7;margin:10px 0 18px}
+.tool-fields{display:grid;gap:15px}
+.tool-fields label{display:grid;gap:7px;font-size:13px;color:#405f6d;font-weight:600}
+.tool-fields input,.tool-fields textarea,.tool-fields select,.catalog-search,.paper-picker select{width:100%;font:inherit;min-width:0;border:1px solid #dce7eb;border-radius:8px;padding:10px 12px;background:#fcfdfd;color:#173644;outline:none}
+.tool-fields input:focus,.tool-fields textarea:focus,.tool-fields select:focus,.catalog-search:focus,.paper-picker select:focus{border-color:#14b29b;box-shadow:0 0 0 3px #12b49d20}
+.tool-fields input[type=file]{font-size:12px}
+.tool-fields .primary{width:100%}
+.logo-control{display:flex;align-items:center;gap:18px;justify-content:space-between;background:#f6faf9;padding:12px;border:1px dashed #c3d8d4;border-radius:12px}
+.logo-control img{width:96px;height:66px;object-fit:contain}
+.product-title-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.product-title-row span{font-size:12px;color:#80939c}
+.catalog-search{margin:17px 0}
+.catalog-list{max-height:640px;overflow:auto}
+.catalog-item{display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid #e8f0f1;padding:14px 0}
+.catalog-item strong{display:block;color:#153b4a;font-size:13px;overflow-wrap:anywhere}
+.catalog-item small{display:block;font-size:11px;color:#8ca3ad}
+.catalog-actions{display:flex;align-items:center;gap:9px;flex-shrink:0}
+.catalog-actions b{font-size:13px;white-space:nowrap}
+.catalog-actions button{font-size:12px;padding:7px 9px}
+.brand-preview{background:#fff;border:1px solid #dce8eb;box-shadow:0 8px 28px #2236460d;max-width:440px;margin:25px auto;padding:34px 24px;text-align:center;border-radius:4px}
+.brand-preview img{max-width:130px;max-height:75px;object-fit:contain}
+.brand-preview-placeholder{display:grid;place-items:center;margin:auto;width:58px;height:58px;background:#0d766d;color:white;font:bold 28px sans-serif;border-radius:10px}
+.brand-preview h2{font-size:25px;margin:14px 0 6px}
+.brand-preview p{font-size:12px;color:#6c818a;margin:6px 0;overflow-wrap:anywhere}
+.brand-preview strong{font-size:23px}
+.brand-preview-rule{height:1px;background:#d2dde0;margin:17px 0}
+.receipt-modal{width:min(740px,96vw);max-height:96dvh}
+.paper-picker{display:flex;align-items:end;justify-content:space-between;flex-wrap:wrap;gap:12px;padding:12px 14px;border:1px solid #e1eaed;border-radius:10px;margin:10px 0 18px;background:#fff}
+.paper-picker label{display:grid;gap:5px;font-weight:700;font-size:12px;color:#234655;min-width:230px}
+.paper-picker select{padding:8px}
+.paper-picker small{color:#778f9b;font-size:11px;max-width:260px}
+.receipt-preview{max-height:56dvh;overflow:auto;background:#e8eef0;padding:17px;border-radius:10px}
+.receipt-paper{box-shadow:0 8px 30px #15333f13;max-width:100%;width:100%;border-radius:4px;padding:23px 22px;font-family:'Hind Siliguri','DM Sans',sans-serif;color:#183341}
+.receipt-preview.format-POS80 .receipt-paper{max-width:360px}
+.receipt-preview.format-POS58 .receipt-paper{max-width:255px;padding:15px 10px}
+.receipt-preview.format-A5 .receipt-paper{max-width:485px}
+.receipt-preview.format-A4 .receipt-paper,.receipt-preview.format-LETTER .receipt-paper{max-width:680px;padding:32px 35px}
+.receipt-band{display:flex;justify-content:space-between;gap:10px;text-transform:uppercase;letter-spacing:.12em;font:700 10px 'DM Sans',sans-serif;color:#0c7b72;border-bottom:3px solid #126f6b;padding:0 0 13px}
+.r-header{text-align:center;border:0;padding:22px 0 16px}
+.receipt-logo{display:block;max-width:140px;max-height:85px;object-fit:contain;margin:0 auto 12px}
+.r-header strong{display:block;color:#163d4b;font-size:25px;line-height:1.25;overflow-wrap:anywhere}
+.r-header p{white-space:pre-line;font-size:12px;margin:7px 0 3px;color:#647c87}
+.r-header small{font-size:12px;color:#647c87}
+.r-meta{display:flex;align-items:start;justify-content:space-between;gap:16px;padding:14px 0;border-top:1px solid #d8e1e4;border-bottom:1px solid #d8e1e4}
+.r-meta span{display:grid;gap:3px;font-size:11px}
+.r-meta small{color:#889ca5;font-size:10px}
+.r-meta b{font-weight:700;color:#23414e;overflow-wrap:anywhere}
+.r-th,.r-line{display:grid;grid-template-columns:minmax(0,1fr) 65px 90px 100px;gap:9px;align-items:start}
+.r-th{border-bottom:1px solid #dde5e7;padding:12px 0 10px;text-transform:none;font-size:10px;color:#6f8791}
+.r-th span:not(:first-child),.r-line span:not(:first-child),.r-line b{text-align:right}
+.r-line{padding:13px 0;border-bottom:1px solid #eff2f3;margin:0;font-size:11px;break-inside:avoid}
+.r-line strong{font-size:12px;font-weight:700;display:block;overflow-wrap:anywhere}
+.r-line span,.r-line b{overflow-wrap:anywhere}
+.receipt-summary{margin-top:16px;margin-left:auto;width:min(280px,100%)}
+.receipt-summary .r-total{display:flex;align-items:baseline;justify-content:space-between;margin:0 0 10px;padding:12px 0;border-top:2px solid #143f4c;border-bottom:1px solid #e1e9ec}
+.receipt-summary .r-total span{font-weight:800}
+.receipt-summary .r-total strong{font:800 22px 'DM Sans','Hind Siliguri',sans-serif;color:#113c44}
+.receipt-summary .r-pay{font-size:11px;display:flex;justify-content:space-between;color:#5d7783;gap:15px;padding:3px 0}
+.receipt-summary .r-pay strong{color:#234352}
+.r-footer{margin-top:28px;padding:18px 0 0;text-align:center;border-top:1px dashed #9cadb3}
+.r-footer span{display:block;font-size:12px;white-space:pre-line}
+.r-footer small{display:block;color:#a1b0b5;font-size:9px;margin-top:8px}
+.receipt-preview.format-POS58 .r-th,.receipt-preview.format-POS58 .r-line{grid-template-columns:minmax(0,1fr) 24px 42px 55px;gap:2px;font-size:9px}
+.receipt-preview.format-POS80 .r-th,.receipt-preview.format-POS80 .r-line{grid-template-columns:minmax(0,1fr) 33px 55px 72px;gap:4px;font-size:10px}
+.receipt-preview.format-POS58 .r-header strong{font-size:19px}
+.receipt-preview.format-POS58 .receipt-summary .r-total strong{font-size:16px}
+
+@media(max-width:980px){.store-tools-layout{grid-template-columns:1fr}.catalog-list{max-height:none}}
+@media(max-width:680px){
+  .sidebar{position:sticky;top:0;height:auto;min-height:0;z-index:40;overflow:visible;padding:12px 13px}
+  .sidebar nav{overflow-x:auto;overflow-y:hidden;min-height:0;display:flex}
+  .sidebar-bottom{display:flex;align-items:center;justify-content:space-between;border-top:1px solid #325160;padding:4px 0 0;margin-top:5px}
+  .sidebar-bottom>span{padding:0;font-size:10px}
+  .sidebar-bottom button{width:auto;padding:7px 10px;font-size:12px}
+  .store-tool-card{padding:17px}
+  .catalog-item{flex-wrap:wrap}
+  .receipt-preview{padding:9px}
+  .receipt-preview.format-A4 .receipt-paper,.receipt-preview.format-LETTER .receipt-paper{padding:16px}
+}
+@page receipt-a4{size:A4;margin:12mm}
+@page receipt-a5{size:A5;margin:9mm}
+@page receipt-letter{size:letter;margin:12mm}
+@page receipt-pos80{size:auto;margin:0}
+@page receipt-pos58{size:auto;margin:0}
+@media print{
+  @page{size:auto;margin:0}
+  html,body{width:auto!important;min-height:0!important;margin:0!important;background:#fff!important}
+  .app,.modal-wrap{display:none!important}
+  .print-only{display:block!important;margin:0!important;background:#fff!important}
+  .print-only.print-A4{page:receipt-a4;width:100%!important}
+  .print-only.print-A5{page:receipt-a5;width:100%!important}
+  .print-only.print-LETTER{page:receipt-letter;width:100%!important}
+  .print-only.print-POS80{page:receipt-pos80;width:80mm!important}
+  .print-only.print-POS58{page:receipt-pos58;width:58mm!important}
+  .print-only .receipt-paper{box-shadow:none!important;border:0!important;border-radius:0!important;max-width:none!important;margin:0!important;color:black!important;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+  .print-only.print-A4 .receipt-paper,.print-only.print-A5 .receipt-paper,.print-only.print-LETTER .receipt-paper{width:100%!important;padding:0!important;font-size:12px}
+  .print-only.print-POS80 .receipt-paper{width:80mm!important;padding:4mm!important;font-size:10px}
+  .print-only.print-POS58 .receipt-paper{width:58mm!important;padding:3mm!important;font-size:9px}
+  .print-only.print-POS80 .r-th,.print-only.print-POS80 .r-line{grid-template-columns:minmax(0,1fr) 32px 51px 67px;gap:3px;font-size:9px}
+  .print-only.print-POS58 .r-th,.print-only.print-POS58 .r-line{grid-template-columns:minmax(0,1fr) 23px 40px 54px;gap:2px;font-size:8px}
+  .print-only.print-POS58 .r-header strong{font-size:16px}
+  .print-only.print-POS58 .receipt-logo{max-height:45px;max-width:100px}
+  .print-only.print-POS58 .receipt-summary .r-total strong{font-size:14px}
+  .print-only .r-line,.print-only .r-total,.print-only .r-header{break-inside:avoid}
+}
