@@ -1,0 +1,5 @@
+.platform-table{min-width:720px}
+.platform-table td{vertical-align:middle}
+.platform-slug{font-family:monospace;display:block;color:#8096a2;font-size:11px;margin-top:4px}
+.platform-extend{padding:8px 12px;font-size:12px}
+.platform-warning{color:#8197a0;font-size:12px;margin-top:15px}

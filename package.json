@@ -8,6 +8,7 @@
     "dev:web": "vite --host 127.0.0.1",
     "db:migrate": "tsx src/migrate.ts",
     "restore:qa": "OZZYL_RESTORE_DRILL=1 tsx scripts/restore-drill.ts",
+    "platform:grant": "tsx scripts/grant-platform-admin.ts",
     "verify:release-local": "npm run verify:local && npm run restore:qa && npm audit --omit=dev --audit-level=high",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test tests/*.test.ts",

@@ -29,12 +29,19 @@ const billInput = z.object({
   })).min(1).max(3)
 });
 const voidInput = z.object({ reason: z.string().trim().min(4).max(300) });
+const extendInput = z.object({days:z.number().int().min(1).max(365),reason:z.string().trim().min(8).max(300)});
 const idParams = z.object({ shopId: uuid });
 const billParams = idParams.extend({ billId: uuid });
 
 async function requireActor(request: FastifyRequest) {
   const actor = await actorFromRequest(request);
   if (!actor) return bad('NOT_AUTHENTICATED','লগইন করুন',401);
+  return actor;
+}
+async function requirePlatformAdmin(request: FastifyRequest) {
+  const actor=await requireActor(request);
+  const permit=await pool.query('SELECT 1 FROM platform_admins WHERE user_id=$1 AND enabled=true',[actor.id]);
+  if(!permit.rowCount) bad('FORBIDDEN','প্ল্যাটফর্ম অ্যাডমিনের অনুমতি নেই',403);
   return actor;
 }
 async function requireShop(request: FastifyRequest, shopId: string, ownerOnly=false): Promise<ShopActor> {
@@ -148,7 +155,67 @@ export async function buildApp() {
   app.get('/api/me', async (request)=>{
     const actor=await requireActor(request);
     const r=await pool.query("SELECT m.shop_id, m.role, s.name, s.active_until FROM memberships m JOIN shops s ON s.id=m.shop_id WHERE m.user_id=$1 AND m.active=true ORDER BY s.created_at",[actor.id]);
-    return {user:actor,shops:r.rows.map(x=>({id:x.shop_id,name:x.name,role:x.role,activeUntil:x.active_until}))};
+    const platform=await pool.query('SELECT 1 FROM platform_admins WHERE user_id=$1 AND enabled=true',[actor.id]);
+    return {user:actor,shops:r.rows.map(x=>({id:x.shop_id,name:x.name,role:x.role,activeUntil:x.active_until})),isPlatformAdmin:!!platform.rowCount};
+  });
+  // Platform control plane: SaaS metadata only; these routes cannot read merchant invoices.
+  app.get('/api/platform/shops',async(request)=>{
+    await requirePlatformAdmin(request);
+    const result=await pool.query(
+      'SELECT s.id,s.slug,s.name,s.active_until,s.created_at,u.email AS owner_email FROM shops s JOIN users u ON u.id=s.owner_user_id ORDER BY s.created_at DESC LIMIT 100'
+    );
+    return {shops:result.rows.map(x=>({
+      id:x.id,slug:x.slug,name:x.name,ownerEmail:x.owner_email,
+      activeUntil:x.active_until,createdAt:x.created_at,
+      status:new Date(x.active_until).getTime()>Date.now()?'ACTIVE':'EXPIRED'
+    })),truncated:result.rowCount===100};
+  });
+  app.get('/api/platform/shops/:shopId/subscription/history',async(request)=>{
+    await requirePlatformAdmin(request);
+    const {shopId}=idParams.parse(request.params);
+    const result=await pool.query(
+      'SELECT id,old_until,new_until,days_added,reason,created_at FROM platform_subscription_audit WHERE shop_id=$1 ORDER BY created_at DESC LIMIT 100',
+      [shopId]
+    );
+    return {events:result.rows};
+  });
+  app.post('/api/platform/shops/:shopId/subscription/extend',async(request)=>{
+    const actor=await requirePlatformAdmin(request);
+    const {shopId}=idParams.parse(request.params);
+    const {days,reason}=extendInput.parse(request.body);
+    const requestKey=request.headers['idempotency-key'];
+    if(typeof requestKey!=='string'||!/^[A-Za-z0-9_-]{16,100}$/.test(requestKey))bad('IDEMPOTENCY_REQUIRED','নিরাপদ রিকোয়েস্ট আইডি নেই',422);
+    const hash=createHash('sha256').update(JSON.stringify({days,reason})).digest('hex');
+    const client=await pool.connect();
+    try{
+      await client.query('BEGIN');
+      // Row lock serializes renewals and replay within the same shop.
+      const target=await client.query('SELECT active_until FROM shops WHERE id=$1 FOR UPDATE',[shopId]);
+      if(!target.rowCount)bad('NOT_FOUND','দোকান পাওয়া যায়নি',404);
+      const previous=await client.query(
+        'SELECT request_hash,new_until FROM platform_subscription_audit WHERE shop_id=$1 AND request_key=$2',
+        [shopId,requestKey]
+      );
+      if(previous.rowCount){
+        if(previous.rows[0].request_hash!==hash)bad('IDEMPOTENCY_MISMATCH','একই রিকোয়েস্ট আইডিতে ভিন্ন পরিবর্তন',409);
+        await client.query('COMMIT');
+        return {shopId,activeUntil:previous.rows[0].new_until,replayed:true};
+      }
+      const oldUntil=new Date(target.rows[0].active_until);
+      const now=Date.now();
+      const base=Math.max(oldUntil.getTime(),now);
+      const newUntil=new Date(base+days*86400_000);
+      await client.query('UPDATE shops SET active_until=$2 WHERE id=$1',[shopId,newUntil]);
+      await client.query(
+        'INSERT INTO platform_subscription_audit(shop_id,actor_user_id,request_key,request_hash,old_until,new_until,days_added,reason) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',
+        [shopId,actor.id,requestKey,hash,oldUntil,newUntil,days,reason]
+      );
+      await client.query('COMMIT');
+      return {shopId,activeUntil:newUntil,replayed:false};
+    }catch(error){
+      await client.query('ROLLBACK').catch(()=>undefined);
+      throw error;
+    }finally{client.release();}
   });
   app.post('/api/shops/:shopId/staff', {config:{rateLimit:{max:15,timeWindow:'1 hour'}}}, async (request,reply)=>{
     const {shopId}=idParams.parse(request.params);

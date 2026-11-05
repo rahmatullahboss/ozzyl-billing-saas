@@ -45,6 +45,9 @@ try{
     shops:sqlScalar(source,'SELECT count(*) FROM shops'),
     payments:sqlCount(source,'invoice_payments','amount_minor'),
     audit:sqlScalar(source,'SELECT count(*) FROM audit_events'),
+    admins:sqlScalar(source,'SELECT count(*) FROM platform_admins'),
+    renewals:sqlScalar(source,'SELECT count(*) FROM platform_subscription_audit'),
+    renewalHash:sqlScalar(source,"SELECT md5(coalesce(string_agg(id::text||':'||request_hash||':'||extract(epoch from new_until)::text,'|' ORDER BY id),'')) FROM platform_subscription_audit"),
     hash:sqlScalar(source,"SELECT md5(coalesce(string_agg(id::text||':'||invoice_no::text||':'||status||':'||total_minor::text,'|' ORDER BY id),'')) FROM invoices")
   };
   const dump=docker(['exec',source,'pg_dump','-U','ozzyl_owner','-d','ozzyl_billing','--format=custom','--no-owner']).stdout;
@@ -66,6 +69,9 @@ try{
     shops:sqlScalar(target,'SELECT count(*) FROM shops'),
     payments:sqlCount(target,'invoice_payments','amount_minor'),
     audit:sqlScalar(target,'SELECT count(*) FROM audit_events'),
+    admins:sqlScalar(target,'SELECT count(*) FROM platform_admins'),
+    renewals:sqlScalar(target,'SELECT count(*) FROM platform_subscription_audit'),
+    renewalHash:sqlScalar(target,"SELECT md5(coalesce(string_agg(id::text||':'||request_hash||':'||extract(epoch from new_until)::text,'|' ORDER BY id),'')) FROM platform_subscription_audit"),
     hash:sqlScalar(target,"SELECT md5(coalesce(string_agg(id::text||':'||invoice_no::text||':'||status||':'||total_minor::text,'|' ORDER BY id),'')) FROM invoices")
   };
   const rls=sqlScalar(target,"SELECT bool_and(relrowsecurity AND relforcerowsecurity) FROM pg_class WHERE relname IN ('invoices','invoice_lines','invoice_payments','idempotency_keys','audit_events')");
@@ -74,7 +80,7 @@ try{
     if(restoredStats[key]!==sourceStats[key])throw new Error('Restore mismatch: '+key);
   }
   console.log(JSON.stringify({status:'PASS',scope:'isolated LOCAL QA',source:'ozzyl-billing-local',
-    restoredTables:Object.keys(sourceStats).length,rls:'FORCED',compressedDumpBytes:dump.byteLength,
+    verifiedMetrics:Object.keys(sourceStats).length,rls:'FORCED',compressedDumpBytes:dump.byteLength,
     sourceStats,restoredStats,offsiteBackup:false},null,2));
 }finally{
   if(running)try{docker(['rm','-f',target]);}catch(e){console.error('Unable to remove ephemeral restore container',String(e));}
