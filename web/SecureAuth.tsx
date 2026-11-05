@@ -9,7 +9,7 @@ async function call(endpoint:string,body:unknown){
   return response;
 }
 export function SecureAuth({done}:{done:()=>Promise<void>}){
-  const [mode,setMode]=useState<Mode>('login');
+  const [mode,setMode]=useState<Mode>(()=>window.location.pathname==='/signup'?'register':'login');
   const [canSignup,setCanSignup]=useState(false);
   const [pendingKind,setPendingKind]=useState<'verify'|'reset'>('verify');
   const [email,setEmail]=useState(''),[password,setPassword]=useState(''),[repeat,setRepeat]=useState('');
@@ -93,7 +93,7 @@ export function SecureAuth({done}:{done:()=>Promise<void>}){
         <button className="auth-toggle" onClick={()=>go('forgot')}>পাসওয়ার্ড ভুলে গেছেন?</button>
         <button className="auth-toggle" onClick={resend} disabled={busy||!email}>যাচাইয়ের ইমেইল আবার পাঠান</button></>}
       {mode!=='login'&&<button className="auth-toggle" onClick={()=>go('login')}>লগইন পেজে ফিরুন</button>}</div>
-      <div className="auth-disclaimer">Ozzyl Billing · সহজ ও নিরাপদ বিলিং</div>
+      <div className="auth-disclaimer">Ozzyl Billing · সহজ ও নিরাপদ বিলিং · <a href="/">হোমে ফিরুন</a></div>
     </div></main>
   </div>;
 }

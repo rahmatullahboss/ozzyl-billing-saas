@@ -2,6 +2,7 @@
 // This prevents another agent's recurring 001 migration (which revokes table privileges)
 // from temporarily removing our migration-006 grants in a shared QA database.
 import {spawn} from 'node:child_process';
+import {createServer} from 'node:net';
 import pg from 'pg';
 import {config} from '../src/config.ts';
 
@@ -18,9 +19,27 @@ try{
   if(!result.rowCount)await client.query('CREATE DATABASE '+database);
 }finally{await client.end();}
 owner.pathname='/'+database;app.pathname='/'+database;
+// Select distinct available loopback ports so parallel agents/old test servers do not collide.
+// Listening on port zero asks the OS to choose free ports. Hold both reservations
+// until both are chosen (rare bind races after release remain possible).
+async function availablePort(held){
+  const server=createServer();
+  await new Promise((resolve,reject)=>{
+    server.once('error',reject);
+    server.listen(0,'127.0.0.1',resolve);
+  });
+  held.push(server);
+  const address=server.address();
+  if(!address || typeof address==='string')throw new Error('QA port reservation failed');
+  return address.port;
+}
+const held=[];
+const apiPort=await availablePort(held);
+const webPort=await availablePort(held);
+await Promise.all(held.map(server=>new Promise(resolve=>server.close(resolve))));
 const env={...process.env,DATABASE_OWNER_URL:owner.toString(),DATABASE_URL:app.toString(),NODE_ENV:'test',
   OZZYL_RESTORE_SOURCE_DB:database,
-  API_PORT:'35888',WEB_PORT:'35175',APP_ORIGIN:'http://127.0.0.1:35175'};
+  API_PORT:String(apiPort),WEB_PORT:String(webPort),APP_ORIGIN:'http://127.0.0.1:'+webPort};
 const run=(args)=>new Promise((resolve,reject)=>{
   const child=spawn('npm',['run',...args],{env,stdio:'inherit'});
   child.on('error',reject);

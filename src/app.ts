@@ -788,10 +788,17 @@ export async function buildApp() {
         "SELECT p.method,COALESCE(SUM(p.amount_minor),0)::bigint AS total FROM invoice_payments p JOIN invoices i ON i.id=p.invoice_id AND i.shop_id=p.shop_id WHERE i.shop_id=$1 AND i.status='POSTED' AND i.created_at >= $2 AND i.created_at < $3 GROUP BY p.method",
         [shopId,range.begin,range.endExclusive]
       );
+      // Server-side daily totals include ALL posted invoices, not just the first 500 displayed.
+      // Group by the same Bangladesh-local calendar day used for dateWindow.
+      const byDay=await tx.query(
+        "SELECT to_char((created_at AT TIME ZONE 'Asia/Dhaka')::date,'YYYY-MM-DD') AS day,COUNT(*)::int AS count,COALESCE(SUM(total_minor),0)::bigint AS total FROM invoices WHERE shop_id=$1 AND status='POSTED' AND created_at >= $2 AND created_at < $3 GROUP BY 1 ORDER BY 1 ASC",
+        [shopId,range.begin,range.endExclusive]
+      );
       return {
         from,to,count:totals.rows[0].count,totalMinor:Number(totals.rows[0].total),voidCount:totals.rows[0].void_count,
         byCashier:byCashier.rows.map(x=>({cashierId:x.cashier_user_id,name:x.display_name,count:x.count,totalMinor:Number(x.total)})),
         byPayment:byPayment.rows.map(x=>({method:x.method,totalMinor:Number(x.total)})),
+        byDay:byDay.rows.map(x=>({date:x.day,count:x.count,totalMinor:Number(x.total)})),
         bills:list.rows.map(x=>({...formatInvoice(x),cashierName:x.cashier_name})),
         truncated:list.rowCount===500
       };

@@ -4,8 +4,9 @@ import {mailLink} from '../tests/mailpit.js';
 
 async function ownerSetup(page:Page){
   const tag=randomUUID().slice(0,10),email='labels-'+tag+'@example.invalid';
-  await page.goto('/');
-  await page.getByRole('button',{name:'নতুন দোকান খুলুন'}).click();
+  // Use the canonical public Landing Page signup flow (not the retired home button).
+  await page.goto('/signup#signup');
+  await expect(page.getByRole('heading',{name:'নতুন দোকান তৈরি করুন'})).toBeVisible();
   await page.getByLabel('নাম',{exact:true}).fill('Stock Owner');
   await page.getByLabel('দোকানের নাম').fill('QA Labels '+tag);
   await page.getByLabel('ইমেইল').fill(email);

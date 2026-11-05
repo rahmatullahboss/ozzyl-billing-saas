@@ -6,8 +6,10 @@ import './style.css';
 import './staff.css';
 import './platform.css';
 import {SecureAuth} from './SecureAuth.js';
+import {LandingPage} from './LandingPage.js';
 import {ProductCatalog,BrandingSettings,listCatalog,paperOptions,type ShopProduct,type ShopBranding,type PrintPaper} from './StoreTools.js';
 import './receipt-enhancements.css';
+import {ReportInsights,type ReportVisualData} from './ReportInsights.js';
 
 type Shop={id:string;name:string;role:'OWNER'|'CASHIER';activeUntil:string};
 type Session={user:{id:string;name:string;email:string};shops:Shop[];isPlatformAdmin:boolean};
@@ -15,9 +17,10 @@ type PlatformShop={id:string;slug:string;name:string;ownerEmail:string;activeUnt
 type Bill={id:string;number:string;status:string;totalMinor:number;issuedAt:string;cashierName?:string};
 type ReceiptData=Bill&{storeName:string;storeAddress:string;storePhone:string;storeLogoDataUrl:string|null;footer:string;defaultPaper:PrintPaper;lines:{description:string;quantity:string;unitPriceMinor:number;lineTotalMinor:number}[];payments:{method:string;amountMinor:number}[]};
 type Today={date:string;count:number;totalMinor:number;bills:Bill[]};
-type Report={count:number;totalMinor:number;voidCount:number;bills:Bill[];byCashier:{name:string;count:number;totalMinor:number}[];byPayment:{method:string;totalMinor:number}[];truncated:boolean};
+type Report=ReportVisualData&{bills:Bill[];truncated:boolean};
 type Row={id:string;description:string;quantity:string;price:string;productId?:string};
 const day=()=>new Date(Date.now()+21600000).toISOString().slice(0,10);
+const dayOffset=(n:number)=>new Date(Date.now()+21600000-n*86400000).toISOString().slice(0,10);
 const mkRow=():Row=>({id:crypto.randomUUID(),description:'',quantity:'1',price:''});
 const dateText=(v:string)=>new Date(v).toLocaleString('bn-BD',{timeZone:'Asia/Dhaka',day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit'});
 const methodName=(v:string)=>v==='CASH'?'নগদ':v==='MANUAL_MOBILE'?'মোবাইল ব্যাংকিং':'ব্যাংক';
@@ -41,7 +44,9 @@ function App(){
   const [printPaper,setPrintPaper]=useState<PrintPaper>('POS80');
   const [today,setToday]=useState<Today|null>(null);
   const [report,setReport]=useState<Report|null>(null);
-  const [from,setFrom]=useState(day()),[to,setTo]=useState(day());
+  const [reportLoading,setReportLoading]=useState(false);
+  const reportRequest=useRef(0);
+  const [from,setFrom]=useState(dayOffset(6)),[to,setTo]=useState(day());
   const [staff,setStaff]=useState<{id:string;display_name:string;email:string;email_verified_at:string|null;role:string;active:boolean}[]>([]);
   const [addStaff,setAddStaff]=useState(false);
   const [platformShops,setPlatformShops]=useState<PlatformShop[]>([]);
@@ -64,7 +69,20 @@ function App(){
     if(view==='billing')void loadProducts();
   },[view,shop?.id]);
   async function loadProducts(){if(!shop)return;try{setProducts(await listCatalog(shop.id));}catch(e){setError((e as Error).message);}}
-  async function refreshReport(){if(!shop)return;try{setReport(await api<Report>('/shops/'+shop.id+'/reports?from='+from+'&to='+to));}catch(e){setError((e as Error).message);}}
+  async function refreshReport(start=from,end=to){
+    if(!shop)return;
+    const requestId=++reportRequest.current;
+    setReportLoading(true);setReport(null);setError('');
+    try{
+      const result=await api<Report>('/shops/'+shop.id+'/reports?from='+encodeURIComponent(start)+'&to='+encodeURIComponent(end));
+      if(requestId===reportRequest.current)setReport(result);
+    }catch(e){if(requestId===reportRequest.current)setError((e as Error).message);}
+    finally{if(requestId===reportRequest.current)setReportLoading(false);}
+  }
+  function quickReport(days:number){
+    const start=dayOffset(days-1),end=day();
+    setFrom(start);setTo(end);void refreshReport(start,end);
+  }
   async function refreshStaff(){if(!shop)return;try{const r=await api<{staff:typeof staff}>('/shops/'+shop.id+'/staff');setStaff(r.staff);}catch(e){setError((e as Error).message);}}
   async function refreshPlatform(){
     if(!session?.isPlatformAdmin)return;
@@ -151,7 +169,12 @@ function App(){
     catch(e){setError((e as Error).message);}
   }
   if(loading)return <div className="loading">Ozzyl Billing চালু হচ্ছে…</div>;
-  if(!session)return <SecureAuth done={identify}/>;
+  if(!session){
+    // Public homepage is separate from authenticated billing and token-based auth flows.
+    const authPath=/^\/(login|signup)\/?$/.test(window.location.pathname);
+    const authHash=/^#(?:signup$|(?:verify|invite|reset)=)/.test(window.location.hash);
+    return authPath||authHash?<SecureAuth done={identify}/>:<LandingPage/>;
+  }
   if(!shop)return <div className="empty">দোকান পাওয়া যায়নি</div>;
   return <>
   <div className="app">
@@ -168,7 +191,7 @@ function App(){
           <button className={view==='branding'?'active':''} onClick={()=>setView('branding')}><Settings2 size={18}/>দোকান ও বিল ডিজাইন</button></>}
         {session.isPlatformAdmin&&<button className={view==='platform'?'active':''} onClick={()=>setView('platform')}><Shield size={18}/>SaaS Super Admin</button>}
       </nav>
-      <div className="sidebar-bottom"><span><Shield size={15}/>{owner?'OWNER ACCESS':'CASHIER ACCESS'}</span><button onClick={()=>post('/auth/logout',{}).then(()=>{setSession(null);setReceipt(null);})}><LogOut size={18}/>লগআউট</button></div>
+      <div className="sidebar-bottom"><span><Shield size={15}/>{owner?'OWNER ACCESS':'CASHIER ACCESS'}</span><button onClick={()=>post('/auth/logout',{}).then(()=>{window.history.replaceState(null,'','/login');setSession(null);setReceipt(null);})}><LogOut size={18}/>লগআউট</button></div>
     </aside>
     <main className="content">
       <header className="topbar"><div className="location">দোকান <ChevronRight size={14}/> {view==='billing'?'নতুন বিল':view==='today'?'আজকের হিসাব':view==='reports'?'সম্পূর্ণ রিপোর্ট':view==='staff'?'কর্মচারী':view==='catalog'?'পণ্য তালিকা':view==='branding'?'দোকান ও বিল ডিজাইন':'SaaS Super Admin'}</div><div className="profile"><span className="avatar">{session.user.name.slice(0,1)}</span><div><strong>{session.user.name}</strong><small>{owner?'Owner':'Cashier'}</small></div></div></header>
@@ -202,10 +225,10 @@ function App(){
         {view==='today'&&<><div className="heading"><div><div className="eyebrow">MY ACTIVITY</div><h1>আমার আজকের হিসাব</h1><p>শুধু আপনার নিজের বিলগুলো।</p></div><button className="secondary" onClick={()=>api<Today>('/shops/'+shop.id+'/my/today').then(setToday)}>রিফ্রেশ</button></div>
           <div className="metrics"><Stat title="আমার বিল" value={String(today?.count??'—')}/><Stat title="আমার বিক্রি" value={today?formatBDT(today.totalMinor):'—'}/></div><BillTable bills={today?.bills||[]} open={openBill}/></>}
         {view==='reports'&&owner&&<><div className="heading"><div><div className="eyebrow">OWNER ONLY</div><h1>দোকানের সম্পূর্ণ হিসাব</h1><p>এটি বিক্রির হিসাব, লাভের হিসাব নয়।</p></div></div>
-          <div className="filters"><label>শুরু<input type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label>শেষ<input type="date" value={to} onChange={e=>setTo(e.target.value)}/></label><button className="primary" onClick={refreshReport}>রিপোর্ট দেখুন</button><button className="secondary" onClick={()=>{window.location.href="/api/shops/"+shop.id+"/reports/export.csv?from="+encodeURIComponent(from)+"&to="+encodeURIComponent(to);}}>CSV ডাউনলোড</button></div>
-          <div className="metrics"><Stat title="মোট বিক্রি" value={report?formatBDT(report.totalMinor):'—'}/><Stat title="সফল বিল" value={String(report?.count??'—')}/><Stat title="বাতিল বিল" value={String(report?.voidCount??'—')}/></div>
-          <section className="panel breakdown"><h2>কর্মচারীভিত্তিক বিক্রি</h2>{(report?.byCashier||[]).map(r=><div className="break-row" key={r.name}><span>{r.name}<small>{r.count} টি বিল</small></span><strong>{formatBDT(r.totalMinor)}</strong></div>)}</section>
-          <section className="panel breakdown"><h2>পেমেন্ট অনুযায়ী</h2>{(report?.byPayment||[]).map(r=><div className="break-row" key={r.method}><span>{methodName(r.method)}</span><strong>{formatBDT(r.totalMinor)}</strong></div>)}</section>
+          <div className="filters"><label>শুরু<input type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label>শেষ<input type="date" value={to} onChange={e=>setTo(e.target.value)}/></label><button className="primary" disabled={reportLoading} onClick={()=>void refreshReport()}>রিপোর্ট দেখুন</button><button className="secondary" onClick={()=>{window.location.href="/api/shops/"+shop.id+"/reports/export.csv?from="+encodeURIComponent(report?.from??from)+"&to="+encodeURIComponent(report?.to??to);}}>CSV ডাউনলোড</button></div>
+          <div className="insight-shortcuts" aria-label="দ্রুত তারিখ নির্বাচন"><button onClick={()=>quickReport(1)}>আজ</button><button onClick={()=>quickReport(7)}>গত ৭ দিন</button><button onClick={()=>quickReport(30)}>গত ৩০ দিন</button></div>
+          {reportLoading&&<p className="insight-loading" role="status">বিক্রির চার্ট তৈরি হচ্ছে…</p>}
+          <ReportInsights report={report} loading={reportLoading}/>
           <h2 className="sectiontitle">বিলের তালিকা</h2><BillTable bills={report?.bills||[]} open={openBill}/>{report?.truncated&&<p>প্রথম ৫০০টি বিল দেখানো হয়েছে।</p>}
         </>}
         {view==='staff'&&owner&&<><div className="heading"><div><div className="eyebrow">TEAM</div><h1>কর্মচারী</h1><p>ক্যাশিয়ার শুধু নিজের আজকের হিসাব দেখতে পারবে।</p></div><button className="primary" onClick={()=>setAddStaff(true)}><Plus size={16}/>যোগ করুন</button></div>
