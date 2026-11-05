@@ -1,0 +1,258 @@
+/* Landing-page brand palette applied to the entire interactive SaaS.
+   Scoped to the authenticated application, auth screens and invoice selector.
+   No rules alter .print-only, the printable receipt layouts or financial data. */
+:root {
+  --saas-accent: var(--brand-teal);
+  --saas-accent-soft: var(--brand-soft);
+  --saas-text: var(--brand-ink);
+  --saas-muted: var(--brand-muted);
+  --saas-border: var(--brand-border);
+}
+body { color:var(--brand-ink); background:var(--brand-bg); }
+.app {
+  background:radial-gradient(circle at 85% 3%,#e6f8ee 0%,transparent 32%),var(--brand-bg);
+  color:var(--brand-ink);
+}
+.app .sidebar {
+  background:var(--brand-deep);
+  color:#e8fbf3;
+  border-right:1px solid #235663;
+  box-shadow:3px 0 25px #12394418;
+}
+.app .brand { color:#fff; }
+.app .brandmark {
+  background:var(--brand-mint);
+  color:var(--brand-deep);
+  box-shadow:0 7px 17px #031f2833;
+}
+.app .brand strong { color:#fff; }
+.app .brand small { color:#91c8c1; }
+.app .store-label { color:#9fc3c7; }
+.app .store-switch {
+  background:#1a4b55;
+  border-color:#386571;
+  color:#ecfff9;
+}
+.app .store-switch strong { color:#fff; }
+.app .store-switch small { color:#beded8; }
+.app .store-switch svg { color:#67d8c1; }
+.app .sidebar nav button,.app .sidebar-bottom button { color:#bad8d8; }
+.app .sidebar nav button:hover,.app .sidebar-bottom button:hover {
+  color:#fff;
+  background:#255962;
+}
+.app .sidebar nav button.active {
+  background:var(--brand-mint-bright);
+  color:#123b3c;
+  box-shadow:inset 3px 0 0 #c8ffee;
+}
+.app .sidebar nav button.active svg { color:#123b3c; }
+.app .sidebar-bottom {
+  background:var(--brand-deep)!important;
+  border-top-color:#3b6770;
+}
+.app .sidebar-bottom>span { color:#b1d4d4; }
+.app .topbar { background:#fffffff2; border-bottom-color:var(--brand-border); }
+.app .topbar .location { color:var(--brand-muted); }
+.app .profile .avatar {
+  background:#dff8ed;
+  color:var(--brand-teal);
+}
+.app .profile strong { color:var(--brand-ink); }
+.app .heading h1,.app .panel h2,.app .store-tool-card h2 { color:var(--brand-ink); }
+.app .heading p { color:var(--brand-muted); }
+.app .eyebrow,.app .tool-eyebrow { color:var(--brand-teal); }
+.app .panel,.app .stat {
+  background:#fff;
+  border-color:var(--brand-border);
+  box-shadow:0 7px 27px #1239440b;
+}
+.app .primary,.modal-wrap .primary,.auth-page .primary {
+  background:var(--brand-teal);
+  color:#fff;
+  box-shadow:0 7px 18px #07887524;
+}
+.app .primary:hover,.modal-wrap .primary:hover,.auth-page .primary:hover {
+  background:var(--brand-teal-hover);
+}
+.app .secondary,.modal-wrap .secondary,.auth-page .secondary {
+  border-color:#c9dbd7;
+  color:#244c50;
+  background:#fff;
+}
+.app .secondary:hover,.modal-wrap .secondary:hover {
+  background:var(--brand-soft);
+  border-color:#8fcdba;
+  color:#076953;
+}
+.app .primary:focus-visible,.app .secondary:focus-visible,.app .addline:focus-visible,
+.app .sidebar button:focus-visible,.modal-wrap button:focus-visible,
+.auth-page button:focus-visible,.auth-page a:focus-visible {
+  outline:3px solid var(--brand-focus);
+  outline-offset:3px;
+}
+.app .date-tag,.app .filters select,.app .summarypanel select {
+  color:#35545c;
+  border-color:var(--brand-border);
+  background:#fcfefd;
+}
+.app .itemline input:focus,.app .filters input:focus,
+.app .catalog-search:focus,.app .modalform input:focus,
+.app select:focus-visible,.app textarea:focus-visible {
+  border-color:var(--brand-teal);
+  box-shadow:0 0 0 3px #18b99b26;
+}
+.app .itemcounter,.app .stat-icon {
+  background:#e7f8ef;
+  color:var(--brand-teal);
+}
+.app .item-description>select {
+  background:#f3fbf7;
+  border-color:#c9eadd;
+  color:#235d55;
+}
+.app .addline {
+  background:#ecfaf4;
+  border-color:#8ccfbd;
+  color:#087d69;
+}
+.app .grand-total,.app .bill-no,.app .text-btn {
+  color:var(--brand-teal);
+}
+.app .protection {
+  background:#f0faf4;
+  color:#526e70;
+}
+.app .status.posted { background:#e8f8f0; color:#117c62; }
+.app .receipt-preview,.modal-wrap .receipt-preview { background:#e6f0eb; }
+.app .catalog-item { border-color:#e7f0eb; }
+.app .tool-card,.app .store-tool-card { border-color:var(--brand-border); }
+
+/* Dashboard metrics: soft green variants rather than the former blue/purple. */
+.app .saas-kpi { border-color:var(--brand-border); box-shadow:0 6px 22px #1239440d; }
+.app .saas-kpi::after { background:#e0f6eb; }
+.app .saas-kpi:nth-child(2)::after { background:#d5f1e7; }
+.app .saas-kpi:nth-child(3)::after { background:#e5f3ef; }
+.app .saas-kpi:nth-child(4)::after { background:#ebf8ed; }
+.app .saas-kpi-icon,.app .saas-kpi:nth-child(2) .saas-kpi-icon,
+.app .saas-kpi:nth-child(3) .saas-kpi-icon,
+.app .saas-kpi:nth-child(4) .saas-kpi-icon {
+  background:#e6f7ed;
+  color:#078875;
+}
+.app .saas-kpi>strong { color:var(--brand-ink); }
+.app .saas-kpi-label { color:var(--brand-muted); }
+.app .dashboard-actions { border-color:var(--brand-border); background:#fff; }
+.app .dashboard-actions>div strong { color:var(--brand-ink); }
+.app .dashboard-actions button {
+  background:#fbfffc;
+  color:#255e58;
+  border-color:#cfe7dc;
+}
+.app .dashboard-actions button:first-of-type {
+  background:var(--brand-teal);
+  color:#fff;
+  border-color:var(--brand-teal);
+}
+.app .dashboard-actions button:hover {
+  box-shadow:0 4px 11px #0788751a;
+}
+.app .saas-recent-heading button { color:var(--brand-teal); }
+.app .dashboard-disclaimer { color:var(--brand-muted); }
+
+/* Reports use the same green/teal header and focus accents. */
+.app .insight-sales {
+  background:linear-gradient(115deg,var(--brand-deep),#106456);
+  border-color:#236956;
+}
+.app .insight-trend,.app .insight-panel,.app .insight-metric {
+  border-color:var(--brand-border);
+}
+.app .insight-metric:not(.insight-sales):before { background:var(--brand-mint); }
+.app .insight-orders:before { background:#078875; }
+.app .insight-average:before { background:#3ba993; }
+.app .insight-void:before { background:#aa7c27; }
+.app .insight-eyebrow,.app .insight-loading { color:var(--brand-teal); }
+.app .insight-section-heading h2 { color:var(--brand-ink); }
+.app .insight-period { background:#eef8f2; color:#34655b; }
+.app .insight-legend-dot { background:var(--brand-teal); }
+.app .insight-staff-track { background:#e9f5ed; }
+.app .insight-staff-track>div { background:linear-gradient(90deg,#078875,#6ad8bd); }
+.app .insight-shortcuts button:hover,.app .insight-shortcuts button:focus-visible {
+  color:#076953; background:#e8faf1; border-color:#90d3bd;
+}
+
+/* Studio interface uses brand mint selection; printable templates stay distinct. */
+.app .gallery-count,.invoice-studio-modal .gallery-count {
+  border-color:#cfe8de; background:#f3fbf7; color:#3c7265;
+}
+.app .invoice-template-choice,.invoice-studio-modal .invoice-template-choice {
+  border-color:var(--brand-border);
+}
+.app .invoice-template-choice:hover,.invoice-studio-modal .invoice-template-choice:hover {
+  border-color:#7ccab5;
+}
+.app .invoice-template-choice.selected,.invoice-studio-modal .invoice-template-choice.selected {
+  border-color:var(--brand-teal);
+  background:#f2fcf6;
+  box-shadow:0 0 0 3px #18b99b19;
+}
+.app .invoice-template-choice:focus-visible,.invoice-studio-modal .invoice-template-choice:focus-visible {
+  outline:3px solid var(--brand-focus); outline-offset:3px;
+}
+.app .template-choice-title svg,.invoice-studio-modal .template-choice-title svg { color:var(--brand-teal); }
+.app .invoice-settings-preview { background:#f5fbf7; border-color:#d6eae0; }
+.invoice-studio-modal .invoice-modal-gallery { border-color:var(--brand-border); }
+.invoice-studio-modal .paper-picker { border-color:var(--brand-border); }
+.invoice-studio-modal .receipt-modal { background:#f8fcf9; }
+
+/* Owner/cashier authentication, preserving login layout and controls. */
+.auth-page .auth-side {
+  background:linear-gradient(135deg,var(--brand-deep),#106456);
+}
+.auth-page .auth-box h2 { color:var(--brand-ink); }
+.auth-page .auth-box input:focus {
+  border-color:var(--brand-teal);
+  box-shadow:0 0 0 3px #18b99b26;
+}
+.auth-page .auth-brand .brandmark { background:var(--brand-mint);color:var(--brand-deep); }
+.auth-page .auth-toggle { color:var(--brand-teal); }
+
+@media(max-width:680px) {
+  .app .sidebar { border-bottom-color:#32616a; }
+  .app .store-switch { background:#1a4b55; color:#fff; }
+  .app .sidebar nav button { color:#c9e9e5; }
+  .app .sidebar nav button.active { color:#123b3c; }
+}
+/* Product/stock and barcode-label *controls* share the same palette.
+   Physical barcode and invoice print surfaces remain monochrome. */
+.stock-modal-backdrop { background:#123944b8; }
+.stock-modal { border:1px solid var(--brand-border); color:var(--brand-ink); }
+.stock-modal-head h2 { color:var(--brand-ink); }
+.stock-form-grid input,.stock-form-grid select,.stock-queue-line input {
+  border-color:#c9dbd7;
+  color:var(--brand-ink);
+}
+.stock-form-grid input:focus,.stock-form-grid select:focus,.stock-queue-line input:focus {
+  outline:2px solid var(--brand-focus); outline-offset:1px;
+  border-color:var(--brand-teal);
+}
+.stock-queue { border-color:var(--brand-border); }
+.stock-queue-line { border-bottom-color:#e7f0eb; }
+.stock-queue-line small,.stock-product-meta { color:var(--brand-muted); }
+.stock-preview-panel { border-color:var(--brand-border); background:var(--brand-bg); }
+.stock-modal .primary {
+  background:var(--brand-teal); color:#fff;
+  box-shadow:0 7px 18px #07887524;
+}
+.stock-modal .primary:hover { background:var(--brand-teal-hover); }
+.stock-modal .secondary { background:#fff; border-color:#c9dbd7;color:#244c50; }
+.stock-modal .secondary:hover { background:var(--brand-soft); }
+.stock-modal button:focus-visible { outline:3px solid var(--brand-focus);outline-offset:3px; }
+.app .tool-fields input:focus,.app .tool-fields textarea:focus,.app .tool-fields select:focus,
+.invoice-studio-modal .paper-picker select:focus {
+  border-color:var(--brand-teal);box-shadow:0 0 0 3px #18b99b26;
+}
+
+/* Printing is intentionally not themed: Classic, Minimal, Modern and Ledger
+   remain low-ink B&W; Executive Blue/Emerald remain optional color prints. */

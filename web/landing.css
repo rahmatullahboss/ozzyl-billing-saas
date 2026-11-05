@@ -1,9 +1,9 @@
 .lp {
-  --lp-ink:#132f39;
-  --lp-muted:#607983;
-  --lp-teal:#078875;
-  --lp-deep:#123944;
-  --lp-border:#e2eeec;
+  --lp-ink:var(--brand-ink);
+  --lp-muted:var(--brand-muted);
+  --lp-teal:var(--brand-teal);
+  --lp-deep:var(--brand-deep);
+  --lp-border:var(--brand-border);
   color:var(--lp-ink);
   background:#fff;
   font-family:'Hind Siliguri','DM Sans',system-ui,sans-serif;
