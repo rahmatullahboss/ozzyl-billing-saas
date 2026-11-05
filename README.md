@@ -1,6 +1,6 @@
-# Ozzyl Billing SaaS — V1-first documentation pack
+# Ozzyl Billing SaaS — Billing-only Local QA
 
-**Updated:** 2026-11-05. **Status:** Planning/documentation only; implementation and production deployment have NOT started.
+**Updated:** 2026-11-05. **Status:** Local development implemented and unit/real-PostgreSQL API tests PASS; **NOT production-ready/deployed**. See [M1 checkpoint](docs/23-M1-LOCAL-IMPLEMENTATION-STATUS.md).
 
 ## Owner's revised instruction (single source of truth)
 **V1 is a VERY BASIC online billing and sales record system. Absolutely NO inventory in V1.** Staff can create and reprint only their permitted bills and see a limited today's summary; only the shop OWNER can view complete revenue totals, historical reports, all-staff analytics and financial exports. Build quickly and correctly. Future versions may add inventory and support every type of business, without forcing redesign.
@@ -9,8 +9,8 @@
 - Private multi-tenant SaaS: shop registration, owner login, invite staff, role separation.
 - Free-text invoice line: item/service description, quantity, unit price, line amount. **No product master, barcode, stock, purchase or supplier.**
 - Create/commit bill, automatically assigned unique invoice number, server-authoritative total, simple payment modes (cash/manual mobile/bank record; external verification not claimed), print/reprint receipt.
-- Owner ledger: every bill and payment, totals by day/date-range, employee-wise sales, void/correction log and CSV export. **Revenue is not profit** because purchases/costs are not tracked.
-- Staff default: create bill; view/reprint own bills; today's own billed/collected summary, not historical/all-staff/overall totals. Optional owner-configurable store-wide TODAY total only (no historical series), if truly needed; default OFF.
+- Owner reporting implemented locally: billed totals by date range, employee-wise totals, tender method breakdown and void/correction. CSV export **not implemented yet**. **Revenue is not profit** because purchases/costs are not tracked.
+- Staff default: create bill; view/reprint own today's bills; own today summary only. Other staff and owner reports denied by API. Optional owner-controlled today-store aggregate is **future**, not implemented.
 - Audit, safe bill cancellation/void by OWNER only, idempotency/retries, data isolation, minimal SaaS trial/subscription enforcement. Billing and SaaS payment records are separate.
 - Simple cash/money paid vs due **V1 policy**: first pilot requires fully-paid invoices; optional due/customer ledger is Phase 1.1 and must not block initial launch. Expenses and net profit also deferred.
 - Ordinary merchant receipts only; specific VAT/NBR-certified invoices require separate legal/regulatory check.
@@ -19,7 +19,7 @@
 NO inventory, product catalog, stock, SKU, variants, barcode, purchases, suppliers, shifts, expense accounting, salary, multi-branch, online PSP, subscription auto-charge, customer due ledger, offline sale, restaurant KOT, pharmacy, full accounting, POS hardware integration, or GitHub Actions/CI.
 
 ## Tech choice
-TypeScript strict; Vite + React frontend, Fastify Node API, PostgreSQL 18; one modular monolith, Docker/Compose for local tests and optional server deployment. Use Node 26 LTS if runtime/platform supports it; pin exact tested version. Do not build a microservice infrastructure.
+TypeScript strict; Vite + React frontend, Fastify Node API, PostgreSQL 18; one modular monolith, Docker Compose isolated local database. **Tested locally with Node 22.23.2** and npm lockfile. No microservices.
 
 ## Local / GitHub workflow
 - Local project: /data/pos/ozzyl-billing-saas — wholly independent of NexoPOS sources.
@@ -30,6 +30,18 @@ TypeScript strict; Vite + React frontend, Fastify Node API, PostgreSQL 18; one m
 
 ## Read order
 **বাংলায় শুরু:** [START-HERE-BN.md](START-HERE-BN.md). Then 00 Executive decisions, 01 PRD, 02 Architecture, 03 Data model, 04 Billing workflow, 05 Subscription, 06 API, 07 UI/printing, 08 Security/legal, 09 Local QA, 10 Ops, 11 Agents, 12 Future modules, 13 Research sources, 14 UAT, 15 Starter steps, 16 Comparison, 17 Risk/timebox, 18 Local Git workflow, 19 Secure bill posting, 20 SQL/RLS blueprint, 21 Local QA runbook.
+
+## Local development quick start
+Local server only: 
+1. Start the dedicated database container: export OZZYL_BILLING_OWNER_PASSWORD in your local shell, then run `docker compose -f compose.dev.yml up -d postgres`. Use dedicated disposable QA credentials only.
+2. `npm ci` and `npm run db:migrate` (with local DB environment configured).
+3. In terminal A `npm run dev:api`; in terminal B `npm run dev:web`.
+4. Visit `http://127.0.0.1:5175` on the same machine; create synthetic owner/cashier users. **Do not use real customers or publish these local demo credentials.**
+5. `npm run verify:local` runs TypeScript, real PostgreSQL API/role tests, unit tests and Vite build. 
+
+## Implementation references
+- [Open source reuse review](docs/22-OPEN-SOURCE-REUSE-REVIEW.md): official checked MIT projects and license approach.
+- [M1 local QA result and known blockers](docs/23-M1-LOCAL-IMPLEMENTATION-STATUS.md).
 
 ## Launch gate
 Two synthetic shops, each owner+employee, create a fully-paid bill -> print -> correct/void (owner only) -> owner reports -> cashier restricted summary; tenant/role adversarial tests, retry test, backup independently restored. NO release claims until actual evidence.
