@@ -8,7 +8,7 @@ test('real browser: owner creates cashier, cashier bills, owner reports and CSV'
   const cashierEmail='cash-'+tag+'@example.invalid';
   const password=['Secret','Password','93'].join('');
   await page.goto('/');
-  await page.getByRole('button',{name:'লোকাল টেস্টে নতুন দোকান খুলুন'}).click();
+  await page.getByRole('button',{name:'নতুন দোকান খুলুন'}).click();
   await page.getByLabel('নাম',{exact:true}).fill('Test Owner');
   await page.getByLabel('দোকানের নাম').fill('QA দোকান '+tag);
   await page.getByLabel('ইমেইল').fill(ownerEmail);
@@ -90,7 +90,7 @@ test('mobile viewport keeps cashier billing usable',async({page})=>{
   const tag=randomUUID().slice(0,9);
   await page.setViewportSize({width:390,height:844});
   await page.goto('/');
-  await page.getByRole('button',{name:'লোকাল টেস্টে নতুন দোকান খুলুন'}).click();
+  await page.getByRole('button',{name:'নতুন দোকান খুলুন'}).click();
   await page.getByLabel('নাম',{exact:true}).fill('Mobile Owner');
   await page.getByLabel('দোকানের নাম').fill('Mobile QA');
   await page.getByLabel('ইমেইল').fill('mobile-'+tag+'@example.invalid');

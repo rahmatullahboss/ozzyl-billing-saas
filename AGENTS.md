@@ -1,5 +1,6 @@
 # Ozzyl Billing SaaS — Agent instructions (2026-11-05)
 - Read README.md before any implementation. V1 is *billing-only*; absolutely **NO inventory/product catalog/purchases/stock**. The owner has explicitly prioritized speed over feature breadth.
+- **MVP freeze as of 2026-11-05:** Do NOT implement platform MFA, advanced authentication extras, advanced reporting, offline mode, inventory or other new business features. Finish one shop's HTTPS setup, physical print test and backup readiness first. Keep experimental MFA only in its isolated branch.
 - Working root /data/pos/ozzyl-billing-saas. Never alter /data/pos/retail-pos-saas or any sibling POS/NexoPOS worktree, local DB, production, backup or legal notices.
 - Local Git and local testing ONLY. GitHub private remote is code backup only. DO NOT create .github/workflows, use Actions/CI/runners, create PRs, enable deploy hooks or automatic release.
 - Work from refreshed local main on one task branch; optional isolated worktree; test locally; independent review; non-force merge locally; re-test main; push main when approved. Never force push.

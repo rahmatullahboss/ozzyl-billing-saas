@@ -10,10 +10,16 @@ async function call(endpoint:string,body:unknown){
 }
 export function SecureAuth({done}:{done:()=>Promise<void>}){
   const [mode,setMode]=useState<Mode>('login');
+  const [canSignup,setCanSignup]=useState(false);
   const [pendingKind,setPendingKind]=useState<'verify'|'reset'>('verify');
   const [email,setEmail]=useState(''),[password,setPassword]=useState(''),[repeat,setRepeat]=useState('');
   const [displayName,setName]=useState(''),[shopName,setShopName]=useState('');
   const [token,setToken]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false);
+  useEffect(()=>{
+    let active=true;
+    void fetch('/api/public-config').then(r=>r.json()).then(data=>{if(active)setCanSignup(data.signupAvailable===true);}).catch(()=>undefined);
+    return ()=>{active=false;};
+  },[]);
   useEffect(()=>{
     const onHash=()=>{
       const hash=window.location.hash.slice(1);
@@ -59,11 +65,11 @@ export function SecureAuth({done}:{done:()=>Promise<void>}){
     <aside className="auth-side"><div className="auth-brand"><span className="brandmark">O</span> OZZYL BILLING</div>
       <div><div className="eyebrow">SIMPLE · SMART · SECURE</div><h1>বিলিং এবার<br/>আরও <em>সহজ।</em></h1>
         <p>দ্রুত বিল তৈরি করুন, বিক্রির হিসাব রাখুন, ব্যবসার নিয়ন্ত্রণ নিজের হাতে রাখুন।</p></div>
-      <div className="auth-footer">© Ozzyl · Local QA Pilot</div></aside>
+      <div className="auth-footer">© Ozzyl · Billing SaaS</div></aside>
     <main className="auth-main"><div className="auth-box">
       <div className="auth-mobile-brand">OZZYL BILLING</div><div className="eyebrow">SECURE ACCOUNT</div>
       <h2>{title}</h2>
-      <p>{pending?'ইমেইলে পাঠানো লিংকটি খুলুন।':tokenMode?'নতুন পাসওয়ার্ড নিজের হাতে সেট করুন।':'শুধু Local QA; Production এখনো চালু নয়।'}</p>
+      <p>{pending?'ইমেইলে পাঠানো লিংকটি খুলুন।':tokenMode?'নতুন পাসওয়ার্ড নিজের হাতে সেট করুন।':'ইমেইল যাচাই করে আপনার দোকানের বিলিং শুরু করুন।'}</p>
       {error&&<div role="alert" className="alert error">{error}</div>}
       {notice&&<div className="alert success">{notice}</div>}
       {!pending&&<form onSubmit={submit}>
@@ -78,11 +84,11 @@ export function SecureAuth({done}:{done:()=>Promise<void>}){
           mode==='login'?'লগইন':mode==='forgot'?'নির্দেশনা পাঠান':mode==='invite'?'আমন্ত্রণ গ্রহণ করুন':'পাসওয়ার্ড পরিবর্তন করুন'}</button>
       </form>}
       {mode==='pending'&&pendingKind==='verify'&&<button className="secondary" onClick={resend} disabled={busy}>যাচাইয়ের ইমেইল আবার পাঠান</button>}
-      <div className="auth-followups">{mode==='login'&&<><button className="auth-toggle" onClick={()=>go('register')}>লোকাল টেস্টে নতুন দোকান খুলুন</button>
+      <div className="auth-followups">{mode==='login'&&<>{canSignup&&<button className="auth-toggle" onClick={()=>go('register')}>নতুন দোকান খুলুন</button>}
         <button className="auth-toggle" onClick={()=>go('forgot')}>পাসওয়ার্ড ভুলে গেছেন?</button>
         <button className="auth-toggle" onClick={resend} disabled={busy||!email}>যাচাইয়ের ইমেইল আবার পাঠান</button></>}
       {mode!=='login'&&<button className="auth-toggle" onClick={()=>go('login')}>লগইন পেজে ফিরুন</button>}</div>
-      <div className="auth-disclaimer">Local QA Only — Production চালু নয়</div>
+      <div className="auth-disclaimer">Ozzyl Billing · সহজ ও নিরাপদ বিলিং</div>
     </div></main>
   </div>;
 }

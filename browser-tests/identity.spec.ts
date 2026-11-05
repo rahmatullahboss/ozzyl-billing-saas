@@ -9,7 +9,7 @@ test('email verification + password reset from real browser',async({page})=>{
   const secondPassword=['Updated','Pass','96'].join('');
 
   await page.goto('/');
-  await page.getByRole('button',{name:'লোকাল টেস্টে নতুন দোকান খুলুন'}).click();
+  await page.getByRole('button',{name:'নতুন দোকান খুলুন'}).click();
   await page.getByLabel('নাম',{exact:true}).fill('Recovery Owner');
   await page.getByLabel('দোকানের নাম').fill('Recovery QA');
   await page.getByLabel('ইমেইল').fill(address);
