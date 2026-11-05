@@ -22,7 +22,8 @@
     "build:api": "esbuild src/server.ts src/migrate.ts --bundle --platform=node --target=node22 --format=esm --packages=external --outdir=dist/server",
     "start:pilot": "node dist/server/server.js",
     "pilot:smoke": "node scripts/pilot-smoke.mjs",
-    "verify:local": "npm run typecheck && npm test && npm run build && npm run test:e2e",
+    "qa:prepare": "tsx scripts/qa-schema-preflight.ts",
+    "verify:local": "npm run qa:prepare && npm run typecheck && npm test && npm run build && npm run test:e2e",
     "start:api": "node --import tsx src/server.ts"
   },
   "dependencies": {
