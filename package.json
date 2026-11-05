@@ -7,19 +7,22 @@
     "dev:api": "tsx watch src/server.ts",
     "dev:web": "vite --host 127.0.0.1",
     "db:migrate": "tsx src/migrate.ts",
+    "restore:qa": "OZZYL_RESTORE_DRILL=1 tsx scripts/restore-drill.ts",
+    "verify:release-local": "npm run verify:local && npm run restore:qa && npm audit --omit=dev --audit-level=high",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test tests/*.test.ts",
     "test:unit": "tsx --test tests/money.test.ts",
     "test:db": "tsx --test tests/api.test.ts",
-    "test:e2e": "tsx --test tests/api.test.ts",
+    "test:e2e": "playwright test",
     "test:security": "tsx --test tests/api.test.ts",
     "lint": "tsc --noEmit",
     "build": "tsc --noEmit && vite build",
-    "verify:local": "npm run typecheck && npm test && npm run build",
+    "verify:local": "npm run typecheck && npm test && npm run build && npm run test:e2e",
     "start:api": "node --import tsx src/server.ts"
   },
   "dependencies": {
     "@fastify/cookie": "^11.0.0",
+    "@fastify/rate-limit": "^11.2.2",
     "argon2": "^0.44.0",
     "fastify": "^5.6.0",
     "lucide-react": "^0.468.0",
@@ -29,6 +32,7 @@
     "zod": "^4.1.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.64.1",
     "@types/node": "^22.19.0",
     "@types/pg": "^8.15.0",
     "@types/react": "^19.2.0",

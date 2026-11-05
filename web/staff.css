@@ -1,0 +1,1 @@
+.staff-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.staff-actions .danger-btn{font-size:12px;padding:7px 11px}@media(max-width:680px){.staff-actions{justify-content:flex-end}}
