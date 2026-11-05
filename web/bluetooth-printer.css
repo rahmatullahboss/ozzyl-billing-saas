@@ -1,0 +1,31 @@
+.ble-receipt-panel{
+  margin:12px 0 14px;padding:13px 15px;background:#f6fcf8;
+  border:1px solid #d5ece1;border-radius:13px;color:#173e40
+}
+.ble-panel-heading{display:flex;align-items:center;gap:11px;color:#087b68}
+.ble-panel-heading>svg{width:36px;height:36px;padding:8px;border-radius:10px;background:#e4f6ec}
+.ble-panel-heading strong{display:block;color:#153f40;font-size:14px}
+.ble-panel-heading small{display:block;color:#719289;font-size:11px;margin-top:3px}
+.ble-panel-status{margin:10px 0}
+.ble-status{display:inline-flex;align-items:center;gap:7px;font-size:12px;color:#6f8581}
+.ble-status>span{width:8px;height:8px;border-radius:50%;background:#abbcb8}
+.ble-status.online{color:#097e63;font-weight:750}
+.ble-status.online>span{background:#0cb482}
+.ble-controls{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.ble-controls button{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:42px;max-width:100%;font-size:12px;border-radius:9px;padding:10px 13px}
+.ble-controls .ble-connect{border-color:#88cdb9;color:#066f58}
+.ble-speed{display:flex;align-items:center;flex-wrap:wrap;gap:9px;margin:12px 0 0;font-size:11px;font-weight:650;color:#4a7467}
+.ble-speed select{min-width:0;max-width:100%;background:#fff;color:#21524a;border:1px solid #c6e5d8;padding:7px;border-radius:8px;font-size:11px}
+.ble-message,.ble-error,.ble-instructions{font-size:11px;line-height:1.6;margin:10px 0 0}
+.ble-message{color:#0d7758;display:flex;gap:7px;align-items:flex-start}
+.ble-message svg{flex-shrink:0;margin-top:2px}
+.ble-error{color:#a6352d;background:#fff0ee;padding:10px;border-radius:8px}
+.ble-instructions{color:#6b8781;display:flex;align-items:flex-start;gap:7px}
+.ble-instructions svg{flex-shrink:0;margin-top:2px;color:#078875}
+.ble-progress{margin:11px 0;font-weight:700;font-size:11px;color:#155f51}
+.ble-progress progress{width:100%;height:9px;accent-color:#0a9b7b}
+@media(max-width:680px){
+  .ble-receipt-panel{padding:12px;margin:9px 0}
+  .ble-controls button{flex:1;min-height:44px}
+}
+@media print{.ble-receipt-panel{display:none!important}}

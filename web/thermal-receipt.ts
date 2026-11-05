@@ -1,0 +1,120 @@
+import {formatBDT} from '../src/money.js';
+import type {PrintableInvoice} from './InvoiceTemplates.js';
+import {THERMAL_DOTS,escPosRasterStrips} from './escpos-raster.js';
+
+type Paper='POS58'|'POS80';
+type DrawOp=
+  |{kind:'text';text:string;x:number;y:number;size:number;weight:number;align:CanvasTextAlign}
+  |{kind:'rule';y:number};
+
+const FONT="'Hind Siliguri', 'Noto Sans Bengali', sans-serif";
+const paymentName=(method:string)=>method==='CASH'?'নগদ':method==='MANUAL_MOBILE'?'মোবাইল ব্যাংকিং':method==='MANUAL_BANK'?'ব্যাংক':'পেমেন্ট';
+
+function wrappedText(ctx:CanvasRenderingContext2D,value:string,maxWidth:number):string[]{
+  const text=value.trim();
+  if(!text)return [];
+  const out:string[]=[];
+  for(const paragraph of text.split(/\r?\n/)){
+    const words=paragraph.split(/\s+/).filter(Boolean);
+    if(!words.length){out.push(' ');continue;}
+    let line='';
+    for(const word of words){
+      const candidate=line?line+' '+word:word;
+      if(ctx.measureText(candidate).width<=maxWidth){line=candidate;continue;}
+      if(line){out.push(line);line='';}
+      let fragment='';
+      // Keep Bengali vowel signs and conjuncts together when wrapping.
+      const graphemes=typeof Intl.Segmenter==='function'
+        ?Array.from(new Intl.Segmenter('bn',{granularity:'grapheme'}).segment(word),part=>part.segment)
+        :Array.from(word);
+      for(const ch of graphemes){
+        const next=fragment+ch;
+        if(fragment&&ctx.measureText(next).width>maxWidth){out.push(fragment);fragment=ch;}
+        else fragment=next;
+      }
+      line=fragment;
+    }
+    if(line)out.push(line);
+  }
+  return out;
+}
+
+/**
+ * Bengali-friendly raster receipt, built only from the authorized server invoice response.
+ * The thermal output is intentionally black-and-white irrespective of on-screen template.
+ */
+export async function renderThermalReceipt(bill:PrintableInvoice,paper:Paper):Promise<HTMLCanvasElement>{
+  if(typeof document==='undefined')throw new Error('Browser canvas is required');
+  if(document.fonts?.ready)await document.fonts.ready;
+  const width=THERMAL_DOTS[paper],margin=paper==='POS58'?19:24;
+  const usable=width-margin*2;
+  const measuringContext=document.createElement('canvas').getContext('2d');
+  if(!measuringContext)throw new Error('Canvas is not available');
+  const measure:CanvasRenderingContext2D=measuringContext;
+  const operations:DrawOp[]=[];
+  let y=24;
+  const font=(weight:number,size:number)=>weight+' '+size+'px '+FONT;
+  function put(value:string,size=19,weight=500,align:CanvasTextAlign='left',maxWidth=usable){
+    measure.font=font(weight,size);
+    const lines=wrappedText(measure,value,maxWidth);
+    const lineHeight=size+8;
+    for(const line of lines){operations.push({kind:'text',text:line,x:align==='right'?width-margin:align==='center'?width/2:margin,y:y+size,size,weight,align});y+=lineHeight;}
+  }
+  function rule(){y+=5;operations.push({kind:'rule',y});y+=15;}
+  function pair(left:string,right:string,size=19,weight=600){
+    measure.font=font(weight,size);
+    const rightWidth=measure.measureText(right).width;
+    const leftWidth=Math.max(78,usable-rightWidth-15);
+    const lines=wrappedText(measure,left,leftWidth);
+    const h=(size+8)*Math.max(lines.length,1);
+    for(let i=0;i<lines.length;i++)operations.push({kind:'text',text:lines[i],x:margin,y:y+size+(size+8)*i,size,weight:500,align:'left'});
+    operations.push({kind:'text',text:right,x:width-margin,y:y+size,size,weight,align:'right'});
+    y+=h;
+  }
+
+  put(bill.storeName||'OZZYL',paper==='POS58'?26:29,800,'center');y+=4;
+  if(bill.storeAddress)put(bill.storeAddress,16,500,'center');
+  if(bill.storePhone)put('ফোন: '+bill.storePhone,16,500,'center');
+  rule();
+  pair('বিল নম্বর','#'+bill.number,18,750);
+  const date=new Date(bill.issuedAt);
+  put('তারিখ: '+(Number.isNaN(date.getTime())?bill.issuedAt:date.toLocaleString('bn-BD',{timeZone:'Asia/Dhaka',day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit'})),16);
+  if(bill.status==='VOIDED')put('*** বাতিল ইনভয়েস ***',19,800,'center');
+  rule();
+  put('পণ্য / সেবা',18,700);
+  y+=4;
+  for(const [i,line] of bill.lines.entries()){
+    put((i+1)+'. '+line.description,19,650);
+    pair(line.quantity+' × '+formatBDT(line.unitPriceMinor),formatBDT(line.lineTotalMinor),17,700);
+    y+=8;
+  }
+  rule();
+  pair('সর্বমোট',formatBDT(bill.totalMinor),paper==='POS58'?22:26,800);
+  y+=8;
+  for(const payment of bill.payments)pair(paymentName(payment.method),formatBDT(payment.amountMinor),17,600);
+  rule();
+  put(bill.footer||'ধন্যবাদ, আবার আসবেন।',17,600,'center');
+  put('Powered by Ozzyl Billing',12,500,'center');
+  y+=25;
+  if(y>30000)throw new Error('This receipt is too long for this Bluetooth printer. Use Print / PDF instead.');
+
+  const canvas=document.createElement('canvas');
+  canvas.width=width;canvas.height=Math.ceil(y);
+  const ctx=canvas.getContext('2d',{willReadFrequently:true});
+  if(!ctx)throw new Error('Canvas 2D is unavailable');
+  ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.textBaseline='alphabetic';
+  for(const op of operations){
+    if(op.kind==='rule'){ctx.fillStyle='#222';ctx.fillRect(margin,op.y,usable,2);}
+    else {ctx.fillStyle='#111';ctx.textAlign=op.align;ctx.font=font(op.weight,op.size);ctx.fillText(op.text,op.x,op.y);}
+  }
+  return canvas;
+}
+
+export function* receiptEscPosCommands(canvas:HTMLCanvasElement):Generator<Uint8Array>{
+  const ctx=canvas.getContext('2d',{willReadFrequently:true});
+  if(!ctx)throw new Error('Unable to read receipt bitmap');
+  yield Uint8Array.from([0x1b,0x40]); // ESC @ init
+  yield* escPosRasterStrips(ctx.getImageData(0,0,canvas.width,canvas.height),48);
+  yield Uint8Array.from([0x0a,0x0a,0x0a]); // Feed only; auto-cut cannot be assumed.
+}

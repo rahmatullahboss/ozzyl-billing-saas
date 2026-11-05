@@ -1,0 +1,73 @@
+import React,{useState} from 'react';
+import {Bluetooth,CheckCircle2,Link2Off,Printer,ShieldCheck} from 'lucide-react';
+import type {PrintableInvoice} from './InvoiceTemplates.js';
+import type {PrintPaper} from './StoreTools.js';
+import {connectBlePrinter,disconnectBlePrinter,hasWebBluetooth,printBleReceipt,type PrinterConnection} from './bluetooth-printer.js';
+import './bluetooth-printer.css';
+
+export function BluetoothPrinterControls({bill,paper,connection,onChangeConnection}:{
+  bill:PrintableInvoice;paper:PrintPaper;
+  connection:PrinterConnection|null;
+  onChangeConnection:(connection:PrinterConnection|null)=>void;
+}){
+  const [connecting,setConnecting]=useState(false);
+  const [printing,setPrinting]=useState(false);
+  const [message,setMessage]=useState('');
+  const [error,setError]=useState('');
+  const [progress,setProgress]=useState(0);
+  const [chunkSize,setChunkSize]=useState<20|64|128>(20);
+  const supported=hasWebBluetooth();
+  const thermal=paper==='POS58'||paper==='POS80';
+  const connected=Boolean(connection?.device.gatt?.connected);
+  if(!thermal)return null;
+
+  function connect(){
+    if(connecting||printing)return;
+    setError('');setMessage('');setConnecting(true);
+    // Invoke device chooser synchronously from click: required by Web Bluetooth user-activation rules.
+    void connectBlePrinter().then(device=>{
+      onChangeConnection(device);
+      setMessage('Bluetooth প্রিন্টার কানেক্ট হয়েছে। এখন প্রিন্ট করতে পারবেন।');
+    }).catch((cause:unknown)=>{
+      setError((cause as Error).name==='NotFoundError'?'প্রিন্টার নির্বাচন বাতিল হয়েছে।':(cause as Error).message||'Bluetooth কানেক্ট করা যায়নি।');
+    }).finally(()=>setConnecting(false));
+  }
+  async function print(){
+    if(!connection||printing||connecting||!thermal)return;
+    setError('');setMessage('');setProgress(0);setPrinting(true);
+    try{
+      await printBleReceipt(connection,bill,paper,{chunkSize,onProgress:(sent,total)=>setProgress(Math.min(100,Math.round(sent/total*100)))});
+      setProgress(100);
+      setMessage('প্রিন্টের ডেটা Bluetooth-এ পাঠানো হয়েছে। প্রিন্টার থেকে কাগজ বের হয়েছে কি না দেখে নিন।');
+    }catch(cause){
+      setError('প্রিন্ট সম্পূর্ণ হয়েছে কি না নিশ্চিত নয়; আংশিক রসিদ বের হতে পারে। '+((cause as Error).message||'প্রিন্ট ব্যর্থ')+' আবার পাঠানোর আগে প্রিন্টারের কাগজ যাচাই করুন।');
+    }finally{setPrinting(false);}
+  }
+  function disconnect(){
+    disconnectBlePrinter(connection);onChangeConnection(null);setProgress(0);setMessage('Bluetooth প্রিন্টার বিচ্ছিন্ন করা হয়েছে।');
+  }
+  return <section className="ble-receipt-panel" aria-label="Bluetooth POS প্রিন্টার">
+    <div className="ble-panel-heading"><Bluetooth size={19}/><div><strong>Bluetooth POS প্রিন্টার</strong><small>Android Chrome · BLE ESC/POS · {paper==='POS58'?'58mm':'80mm'}</small></div></div>
+    <div className="ble-panel-status">
+      <span className={connected?'ble-status online':'ble-status'}><span/>{connected?'কানেক্টেড: '+(connection?.device.name||'BLE Printer'):'প্রিন্টার কানেক্ট করা নেই'}</span>
+    </div>
+    <div className="ble-controls">
+      {connected
+        ? <><button type="button" className="primary" disabled={printing||connecting} onClick={()=>void print()}><Printer size={17}/>{printing?'প্রিন্ট পাঠানো হচ্ছে…':'Bluetooth-এ প্রিন্ট করুন'}</button>
+            <button type="button" className="secondary" disabled={printing||connecting} onClick={disconnect}><Link2Off size={16}/>ডিসকানেক্ট</button></>
+        : <button type="button" className="secondary ble-connect" disabled={!supported||connecting} onClick={connect}><Bluetooth size={16}/>{connecting?'কানেক্ট হচ্ছে…':'Bluetooth প্রিন্টার কানেক্ট করুন'}</button>}
+    </div>
+    {connected&&<label className="ble-speed">প্রিন্ট ডেটা (BLE প্যাকেট)
+      <select aria-label="Bluetooth প্যাকেট সাইজ" value={chunkSize} disabled={printing} onChange={e=>setChunkSize(Number(e.target.value) as 20|64|128)}>
+        <option value={20}>20 byte · বেশি সামঞ্জস্যপূর্ণ</option>
+        <option value={64}>64 byte · দ্রুত, যদি সমর্থিত হয়</option>
+        <option value={128}>128 byte · দ্রুত, যদি সমর্থিত হয়</option>
+      </select>
+    </label>}
+    {printing&&<div className="ble-progress" role="status">Bluetooth-এ পাঠানো হচ্ছে: {progress}% <progress value={progress} max={100}/></div>}
+    {message&&<p className="ble-message" role="status"><CheckCircle2 size={15}/>{message}</p>}
+    {error&&<p className="ble-error" role="alert">{error}</p>}
+    {!supported&&<p className="ble-instructions">এই ব্রাউজারে সরাসরি BLE printing নেই। Android Chrome-এ HTTPS সাইট খুলুন, অথবা নিচের <strong>প্রিন্ট / PDF</strong> ব্যবহার করুন।</p>}
+    <p className="ble-instructions"><ShieldCheck size={14}/>সরাসরি Bluetooth প্রিন্ট শুধু BLE ESC/POS সমর্থিত প্রিন্টারের জন্য। Classic Bluetooth/SPP প্রিন্টার হলে Android printer app ব্যবহার করুন। বাংলা অক্ষর monochrome ছবিতে পাঠানো হয়।</p>
+  </section>;
+}
