@@ -119,6 +119,25 @@ test('PostgreSQL: tracked stock, immutable history, cross-shop scanners, concurr
   const historyAfter=await send('GET',path+'/'+pid+'/stock-history',undefined,a.cookie);
   assert.equal(historyAfter.json().movements.filter((m:{kind:string})=>m.kind==='VOID').length,1);
 
+  // Per-product tracking can be disabled even with 13 pieces on hand.
+  // While OFF, sales remain possible with no stock movement; re-enable retains the last count.
+  const off=await send('PATCH',path+'/'+pid,{name:'ট্র্যাকড পানি (নতুন)',sku:'WATER',unitPriceMinor:9000,active:true,trackStock:false},a.cookie);
+  assert.equal(off.statusCode,200,off.body);
+  const whileOff=await send('POST','/api/shops/'+a.id+'/bills',bill([{description:'ট্র্যাকড পানি (নতুন)',quantity:'20',unitPriceMinor:9000,productId:pid}]),cashier,randomUUID());
+  assert.equal(whileOff.statusCode,201,whileOff.body);
+  const offSnapshot=await send('GET',path,undefined,a.cookie);
+  assert.equal(offSnapshot.json().products.find((p:{id:string})=>p.id===pid).stockOnHand,13);
+  assert.equal(offSnapshot.json().products.find((p:{id:string})=>p.id===pid).trackStock,false);
+  const offHistory=await send('GET',path+'/'+pid+'/stock-history',undefined,a.cookie);
+  assert.equal(offHistory.json().movements.filter((m:{kind:string})=>m.kind==='SALE').length,1);
+  const backOn=await send('PATCH',path+'/'+pid,{name:'ট্র্যাকড পানি (নতুন)',sku:'WATER',unitPriceMinor:9000,active:true,trackStock:true},a.cookie);
+  assert.equal(backOn.statusCode,200,backOn.body);
+  const backSnapshot=await send('GET',path,undefined,a.cookie);
+  assert.equal(backSnapshot.json().products.find((p:{id:string})=>p.id===pid).stockOnHand,13);
+  assert.equal(backSnapshot.json().products.find((p:{id:string})=>p.id===pid).trackStock,true);
+  // Cashier cannot change tracking state.
+  assert.equal((await send('PATCH',path+'/'+pid,{name:'ট্র্যাকড পানি (নতুন)',sku:'WATER',unitPriceMinor:9000,active:true,trackStock:false},cashier)).statusCode,403);
+
   const oversell=await send('POST','/api/shops/'+a.id+'/bills',bill([{description:'ট্র্যাকড পানি (নতুন)',quantity:'20',unitPriceMinor:9000,productId:pid}]),cashier,randomUUID());
   assert.equal(oversell.statusCode,409,oversell.body);
   assert.match(oversell.json().message,/১৩|13/);

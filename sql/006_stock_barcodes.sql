@@ -72,5 +72,4 @@ END $$;
 GRANT USAGE,SELECT ON SEQUENCE catalog_barcode_seq TO ozzyl_app;
 GRANT SELECT,INSERT ON stock_movements TO ozzyl_app;
 GRANT UPDATE(track_stock,stock_on_hand) ON catalog_products TO ozzyl_app;
-GRANT UPDATE(product_id) ON invoice_lines TO ozzyl_app;
 GRANT UPDATE(label_width_mm,label_height_mm,label_gap_mm,label_margin_mm,label_columns,label_page_format) ON shops TO ozzyl_app;

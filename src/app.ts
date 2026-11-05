@@ -494,7 +494,7 @@ export async function buildApp() {
     }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}
     finally{client.release();}
   });
-  // Saved products are reusable billing shortcuts, not stock/inventory.
+  // Saved products may independently enable or disable per-piece stock tracking.
   app.get('/api/shops/:shopId/products',async request=>{
     const {shopId}=idParams.parse(request.params);
     const actor=await requireShop(request,shopId);
@@ -542,7 +542,6 @@ export async function buildApp() {
       const updated=await scopedTx(shopId,async tx=>{
         const previous=await tx.query('SELECT track_stock,stock_on_hand FROM catalog_products WHERE shop_id=$1 AND id=$2 FOR UPDATE',[shopId,productId]);
         if(!previous.rowCount)bad('PRODUCT_NOT_FOUND','পণ্যটি পাওয়া যায়নি',404);
-        if(input.trackStock===false&&previous.rows[0].track_stock&&Number(previous.rows[0].stock_on_hand)>0)bad('STOCK_NOT_EMPTY','স্টক থাকা অবস্থায় ট্র্যাকিং বন্ধ করা যাবে না',409);
         if(input.trackStock!==undefined&&input.trackStock!==previous.rows[0].track_stock)await tx.query(
           "INSERT INTO audit_events(shop_id,user_id,action,target_id,detail) VALUES($1,$2,'STOCK_TRACKING_CHANGED',$3,$4)",
           [shopId,owner.id,productId,JSON.stringify({from:previous.rows[0].track_stock,to:input.trackStock})]

@@ -10,6 +10,8 @@ import {randomBytes} from 'node:crypto';
 
 if(process.env.OZZYL_RESTORE_DRILL!=='1') throw new Error('Set OZZYL_RESTORE_DRILL=1 to allow this local QA drill');
 const source='ozzyl-billing-local-postgres-1';
+const sourceDb=process.env.OZZYL_RESTORE_SOURCE_DB??'ozzyl_billing';
+if(!['ozzyl_billing','ozzyl_billing_stock_agent_qa'].includes(sourceDb))throw new Error('Refusing unexpected QA source DB');
 const target='ozzyl-billing-restore-'+randomBytes(5).toString('hex');
 const password=randomBytes(32).toString('base64url');
 
@@ -27,11 +29,11 @@ function docker(args:string[],input?:Buffer,extraEnv?:Record<string,string>):Run
 }
 function sqlCount(container:string,table:string,valueColumn:'total_minor'|'amount_minor'|'unit_price_minor'='total_minor'){
   // Identifiers from a fixed allowlist; table is not taken from untrusted input.
-  return docker(['exec',container,'psql','-U','ozzyl_owner','-d','ozzyl_billing','-tA','-c',
+  return docker(['exec',container,'psql','-U','ozzyl_owner','-d',sourceDb,'-tA','-c',
     "SELECT count(*)::text||','||coalesce(sum("+valueColumn+"),0)::text FROM "+table]).stdout.toString('utf8').trim();
 }
 function sqlScalar(container:string,statement:string){
-  return docker(['exec',container,'psql','-U','ozzyl_owner','-d','ozzyl_billing','-tA','-c',statement]).stdout.toString('utf8').trim();
+  return docker(['exec',container,'psql','-U','ozzyl_owner','-d',sourceDb,'-tA','-c',statement]).stdout.toString('utf8').trim();
 }
 
 let running=false;
@@ -61,19 +63,19 @@ try{
     renewalHash:sqlScalar(source,"SELECT md5(coalesce(string_agg(id::text||':'||request_hash||':'||extract(epoch from new_until)::text,'|' ORDER BY id),'')) FROM platform_subscription_audit"),
     hash:sqlScalar(source,"SELECT md5(coalesce(string_agg(id::text||':'||invoice_no::text||':'||status||':'||total_minor::text,'|' ORDER BY id),'')) FROM invoices")
   };
-  const dump=docker(['exec',source,'pg_dump','-U','ozzyl_owner','-d','ozzyl_billing','--format=custom','--no-owner']).stdout;
+  const dump=docker(['exec',source,'pg_dump','-U','ozzyl_owner','-d',sourceDb,'--format=custom','--no-owner']).stdout;
   if(dump.length<500)throw new Error('Unexpectedly short PostgreSQL dump');
-  docker(['run','--rm','-d','--name',target,'--network','none','-e','POSTGRES_DB=ozzyl_billing',
+  docker(['run','--rm','-d','--name',target,'--network','none','-e','POSTGRES_DB='+sourceDb,
     '-e','POSTGRES_USER=ozzyl_owner','-e','POSTGRES_PASSWORD','postgres:18'],undefined,{POSTGRES_PASSWORD:password});
   running=true;
   let ready=false;
   for(let attempt=0;attempt<40;attempt++){
-    const result=spawnSync('docker',['exec',target,'psql','-U','ozzyl_owner','-d','ozzyl_billing','-tA','-c','SELECT 1'],{timeout:5000,encoding:'utf8'});
+    const result=spawnSync('docker',['exec',target,'psql','-U','ozzyl_owner','-d',sourceDb,'-tA','-c','SELECT 1'],{timeout:5000,encoding:'utf8'});
     if(result.status===0){ready=true;break;}
     await new Promise(resolve=>setTimeout(resolve,300));
   }
   if(!ready)throw new Error('Temporary PostgreSQL restore container never became ready');
-  docker(['exec','-i',target,'pg_restore','-U','ozzyl_owner','-d','ozzyl_billing','--no-owner','--no-acl','--exit-on-error'],dump);
+  docker(['exec','-i',target,'pg_restore','-U','ozzyl_owner','-d',sourceDb,'--no-owner','--no-acl','--exit-on-error'],dump);
   const restoredStats={
     invoices:sqlCount(target,'invoices'),
     users:sqlScalar(target,'SELECT count(*) FROM users'),

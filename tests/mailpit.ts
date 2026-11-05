@@ -15,7 +15,7 @@ export async function mailLink(email:string,action:'verify'|'invite'|'reset'):Pr
         const pos=text.indexOf(prefix);
         if(pos>=0){
           const fragment=text.slice(pos+prefix.length).match(/^[A-Za-z0-9_-]{43}/);
-          if(fragment)return 'http://127.0.0.1:5175/'+prefix+fragment[0];
+          if(fragment)return (process.env.APP_ORIGIN??'http://127.0.0.1:5175')+'/'+prefix+fragment[0];
         }
       }
     }
