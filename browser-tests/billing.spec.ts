@@ -1,0 +1,100 @@
+import {test,expect} from '@playwright/test';
+import {randomUUID} from 'node:crypto';
+
+test('real browser: owner creates cashier, cashier bills, owner reports and CSV',async({page})=>{
+  const tag=randomUUID().slice(0,9);
+  const ownerEmail='owner-'+tag+'@example.invalid';
+  const cashierEmail='cash-'+tag+'@example.invalid';
+  const password=['Secret','Password','93'].join('');
+  await page.goto('/');
+  await page.getByRole('button',{name:'লোকাল টেস্টে নতুন দোকান খুলুন'}).click();
+  await page.getByLabel('নাম',{exact:true}).fill('Test Owner');
+  await page.getByLabel('দোকানের নাম').fill('QA দোকান '+tag);
+  await page.getByLabel('ইমেইল').fill(ownerEmail);
+  await page.getByLabel('পাসওয়ার্ড').fill(password);
+  await page.getByRole('button',{name:'দোকান তৈরি করুন'}).click();
+  await expect(page.getByRole('heading',{name:'নতুন বিল তৈরি করুন'})).toBeVisible();
+  await page.getByRole('button',{name:'কর্মচারী',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'কর্মচারী'})).toBeVisible();
+  await page.getByRole('button',{name:'যোগ করুন'}).click();
+  await page.getByLabel('নাম',{exact:true}).fill('QA Cashier');
+  await page.getByLabel('ইমেইল').fill(cashierEmail);
+  await page.getByLabel('পাসওয়ার্ড').fill(password);
+  await page.locator('.modal').getByRole('button',{name:'যোগ করুন'}).click();
+  await expect(page.getByText(cashierEmail)).toBeVisible();
+  await page.getByRole('button',{name:'লগআউট'}).click();
+  await expect(page.getByRole('heading',{name:'লগইন করুন'})).toBeVisible();
+  await page.getByLabel('ইমেইল').fill(cashierEmail);
+  await page.getByLabel('পাসওয়ার্ড').fill(password);
+  await page.getByRole('button',{name:'লগইন',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'নতুন বিল তৈরি করুন'})).toBeVisible();
+  await expect(page.getByRole('button',{name:'সম্পূর্ণ রিপোর্ট'})).toHaveCount(0);
+  await page.getByLabel('পণ্যের নাম').fill('চা');
+  await page.getByLabel('পরিমাণ').fill('2');
+  await page.getByLabel('দাম').fill('15');
+  await page.getByRole('button',{name:'আরেকটি আইটেম যোগ করুন'}).click();
+  await page.getByLabel('পণ্যের নাম').nth(1).fill('বিস্কুট');
+  await page.getByLabel('পরিমাণ').nth(1).fill('1');
+  await page.getByLabel('দাম').nth(1).fill('20');
+  await expect(page.locator('.grand-total')).toContainText('৳50.00');
+  await page.getByRole('button',{name:'বিল কনফার্ম করুন'}).click();
+  await expect(page.getByRole('dialog',{name:'রসিদ'})).toBeVisible();
+  await expect(page.getByRole('dialog',{name:'রসিদ'}).locator('.r-total')).toContainText('৳50.00');
+  await page.emulateMedia({media:'print'});
+  await expect(page.locator('.print-only')).toBeVisible();
+  await page.emulateMedia({media:'screen'});
+  await page.getByRole('dialog',{name:'রসিদ'}).getByRole('button',{name:'বন্ধ'}).click();
+  await page.getByRole('button',{name:'আমার আজকের হিসাব'}).click();
+  await expect(page.getByText('আমার বিক্রি')).toBeVisible();
+  await expect(page.locator('.stat')).toContainText(['1','৳50.00']);
+  // Deliberately bypass the hidden UI with an authenticated direct API call.
+  const reportStatus=await page.evaluate(async()=>{
+    const me=await fetch('/api/me').then(r=>r.json());
+    return (await fetch('/api/shops/'+me.shops[0].id+'/reports?from=2026-01-01&to=2026-12-31')).status;
+  });
+  expect(reportStatus).toBe(403);
+  await page.getByRole('button',{name:'লগআউট'}).click();
+  await page.getByLabel('ইমেইল').fill(ownerEmail);
+  await page.getByLabel('পাসওয়ার্ড').fill(password);
+  await page.getByRole('button',{name:'লগইন',exact:true}).click();
+  await page.getByRole('button',{name:'সম্পূর্ণ রিপোর্ট'}).click();
+  await expect(page.locator('.stat').first()).toContainText('৳50.00');
+  const [download]=await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button',{name:'CSV ডাউনলোড'}).click()
+  ]);
+  expect(download.suggestedFilename()).toMatch(/^ozzyl-bills-/);
+  await page.getByRole('button',{name:'রসিদ'}).first().click();
+  await expect(page.getByRole('dialog',{name:'রসিদ'})).toBeVisible();
+  page.once('dialog',dialog=>dialog.accept('QA correction'));
+  await page.getByRole('dialog',{name:'রসিদ'}).getByRole('button',{name:'বাতিল করুন'}).click();
+  await expect(page.locator('.stat').first()).toContainText('৳0.00');
+  await expect(page.getByRole('dialog',{name:'রসিদ'})).toHaveCount(0);
+  await page.getByRole('button',{name:'কর্মচারী',exact:true}).click();
+  page.once('dialog',dialog=>dialog.accept());
+  await page.getByRole('button',{name:'অ্যাক্সেস বন্ধ'}).click();
+  await expect(page.locator('.break-row').filter({hasText:cashierEmail}).locator('.status')).toHaveText('বন্ধ');
+  await page.getByRole('button',{name:'লগআউট'}).click();
+  await page.getByLabel('ইমেইল').fill(cashierEmail);
+  await page.getByLabel('পাসওয়ার্ড').fill(password);
+  await page.getByRole('button',{name:'লগইন',exact:true}).click();
+  await expect(page.getByText('দোকান পাওয়া যায়নি')).toBeVisible();
+});
+
+test('mobile viewport keeps cashier billing usable',async({page})=>{
+  const tag=randomUUID().slice(0,9);
+  await page.setViewportSize({width:390,height:844});
+  await page.goto('/');
+  await page.getByRole('button',{name:'লোকাল টেস্টে নতুন দোকান খুলুন'}).click();
+  await page.getByLabel('নাম',{exact:true}).fill('Mobile Owner');
+  await page.getByLabel('দোকানের নাম').fill('Mobile QA');
+  await page.getByLabel('ইমেইল').fill('mobile-'+tag+'@example.invalid');
+  await page.getByLabel('পাসওয়ার্ড').fill(['Local','Pass','99'].join(''));
+  await page.getByRole('button',{name:'দোকান তৈরি করুন'}).click();
+  await expect(page.getByRole('heading',{name:'নতুন বিল তৈরি করুন'})).toBeVisible();
+  await page.getByLabel('পণ্যের নাম').fill('মোবাইল টেস্ট');
+  await page.getByLabel('দাম').fill('42.50');
+  await expect(page.locator('.grand-total')).toContainText('৳42.50');
+  await page.getByRole('button',{name:'বিল কনফার্ম করুন'}).click();
+  await expect(page.getByRole('dialog',{name:'রসিদ'}).locator('.r-total')).toContainText('৳42.50');
+});

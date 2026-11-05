@@ -1,11 +1,13 @@
 import Fastify, { type FastifyRequest } from 'fastify';
 import cookie from '@fastify/cookie';
+import rateLimit from '@fastify/rate-limit';
 import { z, ZodError } from 'zod';
 import { randomUUID, createHash } from 'node:crypto';
 import { pool, scopedTx } from './db.js';
 import { config } from './config.js';
 import { passwordHash, passwordMatches, createSession, actorFromRequest, shopActor, activeSubscription, sessionTokenHash, cookieName, type ShopActor } from './auth.js';
 import { calculateLines, type BillLine } from './money.js';
+import { makeCsv } from './csv.js';
 
 export class HttpError extends Error {
   constructor(public statusCode: number, public code: string, message: string) { super(message); }
@@ -86,6 +88,8 @@ async function loadBill(member: ShopActor, billId: string) {
 export async function buildApp() {
   const app = Fastify({ logger: {level:'error'}, bodyLimit: 64 * 1024 });
   await app.register(cookie);
+  // Local single-process protection. Production multi-instance requires a shared/edge limiter.
+  await app.register(rateLimit,{global:false});
   app.addHook('onRequest', async (request) => {
     if (['POST','PUT','PATCH','DELETE'].includes(request.method)) {
       const origin = request.headers.origin;
@@ -103,7 +107,7 @@ export async function buildApp() {
   });
   app.get('/api/health', async ()=>({ok:true,service:'ozzyl-billing',mode:'local-qa'}));
 
-  app.post('/api/auth/register', async (request,reply)=>{
+  app.post('/api/auth/register', {config:{rateLimit:{max:6,timeWindow:'1 hour'}}}, async (request,reply)=>{
     if (!config.localSignup || config.production) bad('SIGNUP_NOT_READY','সাইনআপ শুধু লোকাল QA-তে চালু আছে',403);
     const x=signupInput.parse(request.body);
     const password=await passwordHash(x.password);
@@ -127,7 +131,7 @@ export async function buildApp() {
     await createSession(userId,reply);
     return reply.code(201).send({shopId,userId});
   });
-  app.post('/api/auth/login', async (request,reply)=>{
+  app.post('/api/auth/login', {config:{rateLimit:{max:8,timeWindow:'1 minute'}}}, async (request,reply)=>{
     const x=authInput.parse(request.body);
     const user=await pool.query('SELECT id,password_hash FROM users WHERE email=$1',[x.email]);
     const valid=!!user.rowCount && await passwordMatches(user.rows[0].password_hash,x.password);
@@ -146,7 +150,7 @@ export async function buildApp() {
     const r=await pool.query("SELECT m.shop_id, m.role, s.name, s.active_until FROM memberships m JOIN shops s ON s.id=m.shop_id WHERE m.user_id=$1 AND m.active=true ORDER BY s.created_at",[actor.id]);
     return {user:actor,shops:r.rows.map(x=>({id:x.shop_id,name:x.name,role:x.role,activeUntil:x.active_until}))};
   });
-  app.post('/api/shops/:shopId/staff', async (request,reply)=>{
+  app.post('/api/shops/:shopId/staff', {config:{rateLimit:{max:15,timeWindow:'1 hour'}}}, async (request,reply)=>{
     const {shopId}=idParams.parse(request.params);
     const actor=await requireShop(request,shopId,true);
     requireActive(actor);
@@ -280,6 +284,26 @@ export async function buildApp() {
         truncated:list.rowCount===500
       };
     });
+  });
+  app.get('/api/shops/:shopId/reports/export.csv', async (request,reply)=>{
+    const {shopId}=idParams.parse(request.params);
+    // Ownership is verified server-side for every CSV request.
+    await requireShop(request,shopId,true);
+    const {from,to}=z.object({from:z.string(),to:z.string()}).parse(request.query);
+    const range=dateWindow(from,to);
+    const rows=await scopedTx(shopId,async tx=>tx.query(
+      "SELECT i.invoice_no,i.status,i.created_at,i.total_minor,i.paid_minor,u.display_name AS cashier_name FROM invoices i JOIN users u ON u.id=i.cashier_user_id WHERE i.shop_id=$1 AND i.created_at >= $2 AND i.created_at < $3 ORDER BY i.created_at DESC,i.invoice_no DESC LIMIT 10001",
+      [shopId,range.begin,range.endExclusive]
+    ));
+    if (rows.rows.length>10000) bad('EXPORT_TOO_LARGE','১০,০০০ বিলের বেশি; তারিখ সীমিত করুন',422);
+    const csv=makeCsv([
+      ['Invoice Number','Issued at (UTC)','Cashier','Status','Billed BDT (poisha)','Collected BDT (poisha)'],
+      ...rows.rows.map(x=>[String(x.invoice_no).padStart(6,'0'),new Date(x.created_at).toISOString(),x.cashier_name,x.status,x.total_minor,x.status==='POSTED'?x.paid_minor:0])
+    ]);
+    return reply.header('content-type','text/csv; charset=utf-8')
+      .header('content-disposition','attachment; filename="ozzyl-bills-'+from+'-to-'+to+'.csv"')
+      .header('cache-control','private, no-store')
+      .send(csv);
   });
   app.post('/api/shops/:shopId/bills/:billId/void',async(request)=>{
     const {shopId,billId}=billParams.parse(request.params);

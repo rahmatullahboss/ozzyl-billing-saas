@@ -1,0 +1,81 @@
+/**
+ * LOCAL QA recovery drill: read a dump from the dedicated synthetic-data
+ * Ozzyl Billing container and restore into a NEW isolated temporary container.
+ *
+ * This does not create an offsite backup and does not touch production.
+ * It holds the compressed dump in memory and removes the temporary container.
+ */
+import {spawnSync} from 'node:child_process';
+import {randomBytes} from 'node:crypto';
+
+if(process.env.OZZYL_RESTORE_DRILL!=='1') throw new Error('Set OZZYL_RESTORE_DRILL=1 to allow this local QA drill');
+const source='ozzyl-billing-local-postgres-1';
+const target='ozzyl-billing-restore-'+randomBytes(5).toString('hex');
+const password=randomBytes(32).toString('base64url');
+
+type RunResult={stdout:Buffer;stderr:Buffer};
+function docker(args:string[],input?:Buffer,extraEnv?:Record<string,string>):RunResult{
+  const result=spawnSync('docker',args,{
+    input,encoding:'buffer',timeout:60000,maxBuffer:64*1024*1024,
+    env:{...process.env,...extraEnv}
+  });
+  if(result.status!==0||result.error){
+    const error=result.stderr?.toString('utf8').slice(0,2500)||String(result.error);
+    throw new Error('docker '+args.slice(0,3).join(' ')+' failed: '+error);
+  }
+  return {stdout:result.stdout as Buffer,stderr:result.stderr as Buffer};
+}
+function sqlCount(container:string,table:string,valueColumn:'total_minor'|'amount_minor'='total_minor'){
+  // Identifiers from a fixed allowlist; table is not taken from untrusted input.
+  return docker(['exec',container,'psql','-U','ozzyl_owner','-d','ozzyl_billing','-tA','-c',
+    "SELECT count(*)::text||','||coalesce(sum("+valueColumn+"),0)::text FROM "+table]).stdout.toString('utf8').trim();
+}
+function sqlScalar(container:string,statement:string){
+  return docker(['exec',container,'psql','-U','ozzyl_owner','-d','ozzyl_billing','-tA','-c',statement]).stdout.toString('utf8').trim();
+}
+
+let running=false;
+try{
+  // Guard against accidentally reading a similarly named production container.
+  const label=docker(['inspect','-f','{{ index .Config.Labels "com.docker.compose.project" }}',source]).stdout.toString().trim();
+  if(label!=='ozzyl-billing-local')throw new Error('Refusing: source container is not the isolated Ozzyl Billing QA project');
+  const sourceStats={
+    invoices:sqlCount(source,'invoices'),
+    users:sqlScalar(source,'SELECT count(*) FROM users'),
+    shops:sqlScalar(source,'SELECT count(*) FROM shops'),
+    payments:sqlCount(source,'invoice_payments','amount_minor'),
+    audit:sqlScalar(source,'SELECT count(*) FROM audit_events'),
+    hash:sqlScalar(source,"SELECT md5(coalesce(string_agg(id::text||':'||invoice_no::text||':'||status||':'||total_minor::text,'|' ORDER BY id),'')) FROM invoices")
+  };
+  const dump=docker(['exec',source,'pg_dump','-U','ozzyl_owner','-d','ozzyl_billing','--format=custom','--no-owner']).stdout;
+  if(dump.length<500)throw new Error('Unexpectedly short PostgreSQL dump');
+  docker(['run','--rm','-d','--name',target,'--network','none','-e','POSTGRES_DB=ozzyl_billing',
+    '-e','POSTGRES_USER=ozzyl_owner','-e','POSTGRES_PASSWORD','postgres:18'],undefined,{POSTGRES_PASSWORD:password});
+  running=true;
+  let ready=false;
+  for(let attempt=0;attempt<40;attempt++){
+    const result=spawnSync('docker',['exec',target,'psql','-U','ozzyl_owner','-d','ozzyl_billing','-tA','-c','SELECT 1'],{timeout:5000,encoding:'utf8'});
+    if(result.status===0){ready=true;break;}
+    await new Promise(resolve=>setTimeout(resolve,300));
+  }
+  if(!ready)throw new Error('Temporary PostgreSQL restore container never became ready');
+  docker(['exec','-i',target,'pg_restore','-U','ozzyl_owner','-d','ozzyl_billing','--no-owner','--no-acl','--exit-on-error'],dump);
+  const restoredStats={
+    invoices:sqlCount(target,'invoices'),
+    users:sqlScalar(target,'SELECT count(*) FROM users'),
+    shops:sqlScalar(target,'SELECT count(*) FROM shops'),
+    payments:sqlCount(target,'invoice_payments','amount_minor'),
+    audit:sqlScalar(target,'SELECT count(*) FROM audit_events'),
+    hash:sqlScalar(target,"SELECT md5(coalesce(string_agg(id::text||':'||invoice_no::text||':'||status||':'||total_minor::text,'|' ORDER BY id),'')) FROM invoices")
+  };
+  const rls=sqlScalar(target,"SELECT bool_and(relrowsecurity AND relforcerowsecurity) FROM pg_class WHERE relname IN ('invoices','invoice_lines','invoice_payments','idempotency_keys','audit_events')");
+  if(rls!=='t')throw new Error('Forced RLS was not restored on all financial tables');
+  for(const key of Object.keys(sourceStats) as (keyof typeof sourceStats)[]){
+    if(restoredStats[key]!==sourceStats[key])throw new Error('Restore mismatch: '+key);
+  }
+  console.log(JSON.stringify({status:'PASS',scope:'isolated LOCAL QA',source:'ozzyl-billing-local',
+    restoredTables:Object.keys(sourceStats).length,rls:'FORCED',compressedDumpBytes:dump.byteLength,
+    sourceStats,restoredStats,offsiteBackup:false},null,2));
+}finally{
+  if(running)try{docker(['rm','-f',target]);}catch(e){console.error('Unable to remove ephemeral restore container',String(e));}
+}

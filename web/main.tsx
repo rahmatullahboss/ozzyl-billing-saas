@@ -3,6 +3,7 @@ import {createRoot} from 'react-dom/client';
 import {Plus, Receipt, Users, BarChart3, LogOut, Wallet, Printer, Trash2, Shield, ChevronRight, CalendarDays, ShoppingBag, X, RefreshCw} from 'lucide-react';
 import {calculateLines,takaToMinor,formatBDT} from '../src/money.js';
 import './style.css';
+import './staff.css';
 
 type Shop={id:string;name:string;role:'OWNER'|'CASHIER';activeUntil:string};
 type Session={user:{id:string;name:string;email:string};shops:Shop[]};
@@ -43,7 +44,7 @@ function App(){
     try{return calculateLines(rows.map(r=>({description:r.description,quantity:r.quantity,unitPriceMinor:takaToMinor(r.price)}))).totalMinor;}
     catch{return null;}
   },[rows]);
-  async function identify(){try{const me=await api<Session>('/me');setSession(me);setShopId(me.shops[0]?.id||'');}catch{setSession(null);}finally{setLoading(false);}}
+  async function identify(){try{const me=await api<Session>('/me');setSession(me);setShopId(me.shops[0]?.id||'');setView('billing');setReceipt(null);setReport(null);setToday(null);setError('');}catch{setSession(null);setView('billing');}finally{setLoading(false);}}
   useEffect(()=>{void identify();},[]);
   useEffect(()=>{if(!shop)return;
     if(view==='today')api<Today>('/shops/'+shop.id+'/my/today').then(setToday).catch(e=>setError(e.message));
@@ -70,6 +71,11 @@ function App(){
     finally{setBusy(false);}
   }
   async function openBill(id:string){if(!shop)return;try{setReceipt(await api<ReceiptData>('/shops/'+shop.id+'/bills/'+id+'/receipt'));}catch(e){setError((e as Error).message);}}
+  async function disableStaff(userId:string,displayName:string){
+    if(!shop||!owner||!window.confirm(displayName+'-এর ক্যাশিয়ার অ্যাক্সেস বন্ধ করবেন?'))return;
+    try{await post('/shops/'+shop.id+'/staff/'+userId+'/disable',{});setNotice('কর্মচারীর অ্যাক্সেস বন্ধ হয়েছে।');await refreshStaff();}
+    catch(e){setError((e as Error).message);}
+  }
   async function voidBill(){if(!owner||!shop||!receipt)return;const reason=window.prompt('বিল বাতিলের কারণ লিখুন:');if(!reason)return;
     try{await post('/shops/'+shop.id+'/bills/'+receipt.id+'/void',{reason});setReceipt(null);setNotice('বিল বাতিল করা হয়েছে।');await refreshReport();}
     catch(e){setError((e as Error).message);}
@@ -121,14 +127,14 @@ function App(){
         {view==='today'&&<><div className="heading"><div><div className="eyebrow">MY ACTIVITY</div><h1>আমার আজকের হিসাব</h1><p>শুধু আপনার নিজের বিলগুলো।</p></div><button className="secondary" onClick={()=>api<Today>('/shops/'+shop.id+'/my/today').then(setToday)}>রিফ্রেশ</button></div>
           <div className="metrics"><Stat title="আমার বিল" value={String(today?.count??'—')}/><Stat title="আমার বিক্রি" value={today?formatBDT(today.totalMinor):'—'}/></div><BillTable bills={today?.bills||[]} open={openBill}/></>}
         {view==='reports'&&owner&&<><div className="heading"><div><div className="eyebrow">OWNER ONLY</div><h1>দোকানের সম্পূর্ণ হিসাব</h1><p>এটি বিক্রির হিসাব, লাভের হিসাব নয়।</p></div></div>
-          <div className="filters"><label>শুরু<input type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label>শেষ<input type="date" value={to} onChange={e=>setTo(e.target.value)}/></label><button className="primary" onClick={refreshReport}>রিপোর্ট দেখুন</button></div>
+          <div className="filters"><label>শুরু<input type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label>শেষ<input type="date" value={to} onChange={e=>setTo(e.target.value)}/></label><button className="primary" onClick={refreshReport}>রিপোর্ট দেখুন</button><button className="secondary" onClick={()=>{window.location.href="/api/shops/"+shop.id+"/reports/export.csv?from="+encodeURIComponent(from)+"&to="+encodeURIComponent(to);}}>CSV ডাউনলোড</button></div>
           <div className="metrics"><Stat title="মোট বিক্রি" value={report?formatBDT(report.totalMinor):'—'}/><Stat title="সফল বিল" value={String(report?.count??'—')}/><Stat title="বাতিল বিল" value={String(report?.voidCount??'—')}/></div>
           <section className="panel breakdown"><h2>কর্মচারীভিত্তিক বিক্রি</h2>{(report?.byCashier||[]).map(r=><div className="break-row" key={r.name}><span>{r.name}<small>{r.count} টি বিল</small></span><strong>{formatBDT(r.totalMinor)}</strong></div>)}</section>
           <section className="panel breakdown"><h2>পেমেন্ট অনুযায়ী</h2>{(report?.byPayment||[]).map(r=><div className="break-row" key={r.method}><span>{methodName(r.method)}</span><strong>{formatBDT(r.totalMinor)}</strong></div>)}</section>
           <h2 className="sectiontitle">বিলের তালিকা</h2><BillTable bills={report?.bills||[]} open={openBill}/>{report?.truncated&&<p>প্রথম ৫০০টি বিল দেখানো হয়েছে।</p>}
         </>}
         {view==='staff'&&owner&&<><div className="heading"><div><div className="eyebrow">TEAM</div><h1>কর্মচারী</h1><p>ক্যাশিয়ার শুধু নিজের আজকের হিসাব দেখতে পারবে।</p></div><button className="primary" onClick={()=>setAddStaff(true)}><Plus size={16}/>যোগ করুন</button></div>
-          <section className="panel breakdown">{staff.map(s=><div className="break-row" key={s.id}><span><strong>{s.display_name}</strong><small>{s.email} · {s.role}</small></span><span className="status">{s.active?'সক্রিয়':'বন্ধ'}</span></div>)}</section>
+          <section className="panel breakdown">{staff.map(s=><div className="break-row" key={s.id}><span><strong>{s.display_name}</strong><small>{s.email} · {s.role}</small></span><span className="staff-actions"><span className="status">{s.active?'সক্রিয়':'বন্ধ'}</span>{s.role==='CASHIER'&&s.active&&<button className="danger-btn" onClick={()=>disableStaff(s.id,s.display_name)}>অ্যাক্সেস বন্ধ</button>}</span></div>)}</section>
           {addStaff&&<AddStaff shopId={shop.id} close={()=>setAddStaff(false)} done={()=>{setAddStaff(false);void refreshStaff();}}/>}
         </>}
       </div>

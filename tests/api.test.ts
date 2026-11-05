@@ -53,6 +53,8 @@ test('PostgreSQL: billing + cashier restrictions + owner reports + RLS + replay'
   const dateQuery='?from=2026-01-01&to=2026-12-31';
   const denied=await send('GET','/api/shops/'+A.id+'/reports'+dateQuery,undefined,cashier);
   assert.equal(denied.statusCode,403,denied.body);
+  const deniedCsv=await send('GET','/api/shops/'+A.id+'/reports/export.csv'+dateQuery,undefined,cashier);
+  assert.equal(deniedCsv.statusCode,403,deniedCsv.body);
   const ownToday=await send('GET','/api/shops/'+A.id+'/my/today',undefined,cashier);
   assert.equal(ownToday.statusCode,200,ownToday.body);
   assert.equal(ownToday.json().count,1);
@@ -69,6 +71,13 @@ test('PostgreSQL: billing + cashier restrictions + owner reports + RLS + replay'
   assert.equal(report.statusCode,200,report.body);
   assert.equal(report.json().totalMinor,5000);
   assert.equal(report.json().count,1);
+  const csv=await send('GET','/api/shops/'+A.id+'/reports/export.csv'+dateQuery,undefined,A.cookie);
+  assert.equal(csv.statusCode,200,csv.body);
+  assert.match(String(csv.headers['content-type']),/text\/csv/);
+  assert.ok(csv.body.startsWith('\uFEFF'));
+  assert.match(csv.body,/000001/);
+  const crossCsv=await send('GET','/api/shops/'+A.id+'/reports/export.csv'+dateQuery,undefined,B.cookie);
+  assert.equal(crossCsv.statusCode,403);
   const wrongVoid=await send('POST','/api/shops/'+A.id+'/bills/'+id+'/void',{reason:'Cashier tries'},cashier);
   assert.equal(wrongVoid.statusCode,403);
   const voided=await send('POST','/api/shops/'+A.id+'/bills/'+id+'/void',{reason:'Owner correction'},A.cookie);
@@ -97,4 +106,10 @@ test('PostgreSQL: billing + cashier restrictions + owner reports + RLS + replay'
   assert.equal(logout.statusCode,200,logout.body);
   const afterLogout=await send('GET','/api/me',undefined,A.cookie);
   assert.equal(afterLogout.statusCode,401);
+  let throttled=false;
+  for(let n=0;n<12;n++){
+    const attempt=await send('POST','/api/auth/login',{email:'missing-'+tag+'@example.invalid',password:sample});
+    if(attempt.statusCode===429){throttled=true;break;}
+  }
+  assert.equal(throttled,true,'login must rate-limit repeated attempts');
 });
