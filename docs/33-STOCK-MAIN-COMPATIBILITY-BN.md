@@ -33,5 +33,8 @@ The next Fastify `main` adds six invoice templates, dashboard and `sql/007_invoi
 
 With this latest integration: TypeScript, **15/15 unit/API**, Vite/Fastify production build and **12/12 Chromium tests PASS** (including long 50-line Bengali A4 invoice, stock scanner/labels and 203/300 DPI software decode). Physical printer/scanner first-scan is still unverified.
 
+## Owner-facing stock resume guard (additional local regression)
+When an OWNER edits a saved product and changes tracking **OFF → ON**, the UI displays the previously retained count and warns that untracked sales have not reduced it. The Save action remains disabled until the owner acknowledges a physical count or commits to a correction **before the next tracked sale**. Turning tracking OFF also explains the frozen count. This is a frontend guard and **not** a server-side guarantee of physical reconciliation; direct API callers can still toggle, so the OWNER remains responsible for accurate count. The updated Chromium stock E2E now covers OFF → ON warnings, disabled Save, confirmation and retained count; all 12 Chromium tests and TypeScript passed on the feature branch.
+
 ## Deployment/integration boundary
 This document certifies **local synthetic QA only**, NOT production release. Prior to separately authorized production migration, take and independently verify a production backup; validate exact current `main` merge, RLS, live invoice/void/idempotency, physical printer. Never merge incomplete Hono branch or force push. GitHub Actions stay disabled.
