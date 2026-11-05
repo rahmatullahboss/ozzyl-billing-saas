@@ -8,12 +8,12 @@ import {resolve,join} from 'node:path';
 import {spawn} from 'node:child_process';
 import {pipeline} from 'node:stream/promises';
 
-const key=Buffer.from(process.env.PILOT_BACKUP_KEY_B64??'','base64');
+const key=Buffer.from(process.env.BILLING_BACKUP_KEY_B64??process.env.PILOT_BACKUP_KEY_B64??'','base64');
 if(key.length!==32)throw new Error('PILOT_BACKUP_KEY_B64 must be a separate 32-byte Base64 key');
-const project=process.env.PILOT_COMPOSE_PROJECT??'ozzyl-billing-pilot';
-if(!/^ozzyl-billing-(?:pilot|smoke)$/.test(project))throw new Error('Unexpected project name: refusing backup');
-const envFile=process.env.PILOT_ENV_FILE??'.env.pilot';
-const folder=resolve(process.env.PILOT_BACKUP_DIR??'backups/pilot');
+const project=process.env.BILLING_COMPOSE_PROJECT??process.env.PILOT_COMPOSE_PROJECT??'ozzyl-billing';
+if(!/^ozzyl-billing(?:-(?:pilot|smoke))?$/.test(project))throw new Error('Unexpected project name: refusing backup');
+const envFile=process.env.BILLING_ENV_FILE??process.env.PILOT_ENV_FILE??'.env.production';
+const folder=resolve(process.env.BILLING_BACKUP_DIR??process.env.PILOT_BACKUP_DIR??'backups/production');
 await mkdir(folder,{recursive:true,mode:0o700});
 await chmod(folder,0o700);
 const filename='ozzyl-billing-'+new Date().toISOString().replaceAll(':','-')+'-'+randomBytes(4).toString('hex')+'.pgc.gcm';
@@ -22,7 +22,7 @@ const partial=target+'.partial';
 const iv=randomBytes(12);
 const cipher=createCipheriv('aes-256-gcm',key,iv);
 const out=createWriteStream(partial,{flags:'wx',mode:0o600});
-const args=['compose','-p',project,'--env-file',envFile,'-f','compose.pilot.yml','exec','-T',
+const args=['compose','-p',project,'--env-file',envFile,'-f',project==='ozzyl-billing'?'compose.yml':'compose.pilot.yml','exec','-T',
   'postgres','pg_dump','-U','ozzyl_owner','-d','ozzyl_billing','-Fc','--no-owner'];
 const dump=spawn('docker',args,{stdio:['ignore','pipe','pipe']});
 let stderr='';

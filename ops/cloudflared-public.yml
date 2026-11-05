@@ -1,0 +1,8 @@
+tunnel: c3991164-7168-446a-ad61-da59220966d4
+credentials-file: /etc/cloudflared/tunnel.json
+ingress:
+  - hostname: billing.ozzyl.com
+    service: http://app:8788
+    originRequest:
+      connectTimeout: 10s
+  - service: http_status:404

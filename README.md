@@ -1,12 +1,12 @@
-# Ozzyl Billing SaaS — Billing-only Local QA
+# Ozzyl Billing SaaS — Public Billing Platform
 
-**Updated:** 2026-11-05. **Status:** Billing-only MVP and one-shop Docker Pilot package implemented with local QA, Chromium E2E and encrypted backup/restore smoke. **Actual shop setup, HTTPS, physical printer UAT and offsite backup remain pending; not public production-ready.** See [M4 checkpoint](docs/26-M4-IDENTITY-LOCAL.md).
+**Updated:** 2026-11-05. **Status:** Canonical Public SaaS Docker/Cloudflare deployment at billing.ozzyl.com. Signup, trial, verified owner login, cashier invitations, billing and reports use the SAME codebase. Backups in private R2 with independent restore checks. Physical thermal printer and public human-browser signup acceptance remain to be verified. See [public release runbook](docs/28-PUBLIC-SAAS-DEPLOYMENT-BN.md).
 
 ## Owner's revised instruction (single source of truth)
 **V1 is a VERY BASIC online billing and sales record system. Absolutely NO inventory in V1.** Staff can create and reprint only their permitted bills and see a limited today's summary; only the shop OWNER can view complete revenue totals, historical reports, all-staff analytics and financial exports. Build quickly and correctly. Future versions may add inventory and support every type of business, without forcing redesign.
 
 ## V1: what is in
-- Local QA multi-tenant signup requiring email verification, owner login, email-only cashier invitation, password setup via single-use link and password recovery; no owner-defined cashier passwords. Real SMTP delivery is NOT configured.
+- Public multi-tenant signup requiring email verification; 14-day shop trial, owner login, email-only cashier invitation, password setup via single-use link and password recovery; production email via verified Resend domain.
 - Free-text invoice line: item/service description, quantity, unit price, line amount. **No product master, barcode, stock, purchase or supplier.**
 - Create/commit bill, automatically assigned unique invoice number, server-authoritative total, simple payment modes (cash/manual mobile/bank record; external verification not claimed), print/reprint receipt.
 - Owner reporting implemented locally: date-range totals, employee and payment breakdown, void/correction and **CSV export**; employees denied those APIs. **Revenue is not profit** because purchases/costs are not tracked.
@@ -46,7 +46,8 @@ Local server only:
 - [M3 Super Admin / subscription extension](docs/25-M3-PLATFORM-SUBSCRIPTION.md).
 - [Resend transactional email provider and local SMTP QA](docs/26-RESEND-EMAIL.md).
 - [M4 Verified email, staff invitations and password recovery](docs/26-M4-IDENTITY-LOCAL.md).
-- [এক দোকানের MVP পাইলট Setup ও Backup Runbook](docs/27-STORE-PILOT-MVP-BN.md): production Docker build, allowlisted signup, encrypted backup, isolated restore. **No MFA or inventory.**
+- [Historical one-shop pilot runbook](docs/27-STORE-PILOT-MVP-BN.md); superseded by the canonical public deployment.
+- [PUBLIC SaaS deployment & encrypted R2 backup](docs/28-PUBLIC-SAAS-DEPLOYMENT-BN.md) — same codebase, open verified-email signup. **No MFA or inventory.**
 
 ## Launch gate
 Two synthetic shops, each owner+employee, create a fully-paid bill -> print -> correct/void (owner only) -> owner reports -> cashier restricted summary; tenant/role adversarial tests, retry test, backup independently restored. NO release claims until actual evidence.

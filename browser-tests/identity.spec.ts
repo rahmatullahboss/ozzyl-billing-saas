@@ -2,6 +2,12 @@ import {test,expect} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {mailLink} from '../tests/mailpit.js';
 
+test('direct public signup link opens create-store form',async({page})=>{
+  await page.goto('/#signup');
+  await expect(page.getByRole('heading',{name:'নতুন দোকান তৈরি করুন'})).toBeVisible();
+  await expect(page.getByLabel('দোকানের নাম')).toBeVisible();
+});
+
 test('email verification + password reset from real browser',async({page})=>{
   const tag=randomUUID().slice(0,10);
   const address='recovery-'+tag+'@example.invalid';

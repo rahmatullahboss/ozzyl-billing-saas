@@ -2,6 +2,8 @@ import Fastify, { type FastifyRequest } from 'fastify';
 import cookie from '@fastify/cookie';
 import rateLimit from '@fastify/rate-limit';
 import fastifyStatic from '@fastify/static';
+import helmet from '@fastify/helmet';
+import {isIP} from 'node:net';
 import {resolve} from 'node:path';
 import { z, ZodError } from 'zod';
 import { randomUUID, createHash } from 'node:crypto';
@@ -103,8 +105,22 @@ async function loadBill(member: ShopActor, billId: string) {
 export async function buildApp() {
   const app = Fastify({ logger: {level:'error'}, bodyLimit: 64 * 1024 });
   await app.register(cookie);
-  // Local single-process protection. Production multi-instance requires a shared/edge limiter.
-  await app.register(rateLimit,{global:false});
+  await app.register(helmet,{
+    contentSecurityPolicy:{directives:{
+      defaultSrc:["'self'"],scriptSrc:["'self'"],
+      styleSrc:["'self'","'unsafe-inline'",'https://fonts.googleapis.com'],
+      fontSrc:["'self'",'https://fonts.gstatic.com','data:'],
+      imgSrc:["'self'",'data:'],connectSrc:["'self'"],
+      objectSrc:["'none'"],frameAncestors:["'none'"],baseUri:["'self'"],formAction:["'self'"]
+    }},
+    crossOriginEmbedderPolicy:false
+  });
+  // Cloudflare Tunnel is the only public ingress; otherwise key on direct socket IP.
+  await app.register(rateLimit,{global:false,keyGenerator(request){
+    const cf=request.headers['cf-connecting-ip'];
+    if(config.trustCloudflareTunnel&&typeof cf==='string'&&isIP(cf))return cf;
+    return request.ip;
+  }});
   app.addHook('onRequest', async (request) => {
     if (['POST','PUT','PATCH','DELETE'].includes(request.method)) {
       const origin = request.headers.origin;
@@ -120,8 +136,8 @@ export async function buildApp() {
     request.log.error({err:error},'Request failed');
     return reply.code(500).send({code:'INTERNAL_ERROR',message:'সার্ভারে সমস্যা হয়েছে'});
   });
-  app.get('/api/health', async ()=>({ok:true,service:'ozzyl-billing',mode:config.production?'pilot':'local-qa'}));
-  app.get('/api/public-config', async ()=>({signupAvailable:config.signupEnabled}));
+  app.get('/api/health', async ()=>({ok:true,service:'ozzyl-billing',mode:config.production?'public-saas':'local-qa'}));
+  app.get('/api/public-config', async ()=>({signupAvailable:config.signupEnabled,trialDays:14}));
   app.get('/api/ready', async (_request,reply)=>{
     try {
       const schema=await pool.query("SELECT to_regclass('public.invoices') IS NOT NULL AS invoices, to_regclass('public.users') IS NOT NULL AS users");
@@ -134,8 +150,6 @@ export async function buildApp() {
   app.post('/api/auth/register', {config:{rateLimit:{max:6,timeWindow:'1 hour'}}}, async (request,reply)=>{
     if (!config.signupEnabled) bad('SIGNUP_NOT_READY','নতুন দোকান নিবন্ধন এখন বন্ধ',403);
     const x=signupInput.parse(request.body);
-    // The first real shop is onboarded by an explicit server-side email allowlist.
-    if (config.production && !config.pilotOwnerEmails.includes(x.email)) bad('SIGNUP_NOT_READY','নতুন দোকান নিবন্ধন এখন বন্ধ',403);
     const password=await passwordHash(x.password);
     const client=await pool.connect();
     let userId='';
@@ -145,7 +159,7 @@ export async function buildApp() {
       await client.query('BEGIN');
       const u=await client.query('INSERT INTO users(email,display_name,password_hash) VALUES($1,$2,$3) RETURNING id',[x.email,x.displayName,password]);
       userId=u.rows[0].id;
-      const slug='demo-'+randomUUID().slice(0,12);
+      const slug='shop-'+randomUUID().replaceAll('-','').slice(0,18);
       const s=await client.query("INSERT INTO shops(slug,name,owner_user_id,active_until) VALUES($1,$2,$3,now()+ interval '14 days') RETURNING id",[slug,x.shopName,userId]);
       shopId=s.rows[0].id;
       await client.query("INSERT INTO memberships(shop_id,user_id,role) VALUES($1,$2,'OWNER')",[shopId,userId]);

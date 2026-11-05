@@ -23,6 +23,11 @@ export function SecureAuth({done}:{done:()=>Promise<void>}){
   useEffect(()=>{
     const onHash=()=>{
       const hash=window.location.hash.slice(1);
+      if(hash==='signup'){
+        window.history.replaceState(null,'',window.location.pathname+window.location.search);
+        setMode('register');
+        return;
+      }
       const match=/^(verify|invite|reset)=([A-Za-z0-9_-]{43})$/.exec(hash);
       if(!match)return;
       window.history.replaceState(null,'',window.location.pathname+window.location.search);
@@ -64,7 +69,7 @@ export function SecureAuth({done}:{done:()=>Promise<void>}){
   return <div className="auth-page">
     <aside className="auth-side"><div className="auth-brand"><span className="brandmark">O</span> OZZYL BILLING</div>
       <div><div className="eyebrow">SIMPLE · SMART · SECURE</div><h1>বিলিং এবার<br/>আরও <em>সহজ।</em></h1>
-        <p>দ্রুত বিল তৈরি করুন, বিক্রির হিসাব রাখুন, ব্যবসার নিয়ন্ত্রণ নিজের হাতে রাখুন।</p></div>
+        <p>দ্রুত বিল তৈরি করুন, বিক্রির হিসাব রাখুন, ব্যবসার নিয়ন্ত্রণ নিজের হাতে রাখুন।</p><p>১৪ দিনের বিনামূল্যে ট্রায়াল · Owner ও Cashier আলাদা অ্যাক্সেস · কোনো Inventory জটিলতা নেই</p></div>
       <div className="auth-footer">© Ozzyl · Billing SaaS</div></aside>
     <main className="auth-main"><div className="auth-box">
       <div className="auth-mobile-brand">OZZYL BILLING</div><div className="eyebrow">SECURE ACCOUNT</div>
