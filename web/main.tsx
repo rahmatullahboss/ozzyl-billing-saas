@@ -8,6 +8,7 @@ import './staff.css';
 import './platform.css';
 import {PlatformSubscriptionDashboard} from './PlatformSubscriptionDashboard.js';
 import {PlatformOnlyApp} from './PlatformOnlyApp.js';
+import {SubscriptionNotice,subscriptionCanBill,type SubscribedShop} from './SubscriptionNotice.js';
 import {SecureAuth} from './SecureAuth.js';
 import {LandingPage} from './LandingPage.js';
 import {ProductCatalog,BrandingSettings,listCatalog,paperOptions,type ShopProduct,type PrintPaper,type ReceiptTemplate} from './StoreTools.js';
@@ -24,7 +25,7 @@ import './saas-refresh.css';
 import './brand-theme.css';
 import './mobile-experience.css';
 
-type Shop={id:string;name:string;role:'OWNER'|'CASHIER';activeUntil:string};
+type Shop=SubscribedShop & {id:string;role:'OWNER'|'CASHIER'};
 type Session={user:{id:string;name:string;email:string};shops:Shop[];isPlatformAdmin:boolean};
 type Bill={id:string;number:string;status:string;totalMinor:number;issuedAt:string;cashierName?:string};
 type ReceiptData=Bill&{storeName:string;storeAddress:string;storePhone:string;storeLogoDataUrl:string|null;footer:string;defaultPaper:PrintPaper;defaultTemplate?:ReceiptTemplate;lines:{description:string;quantity:string;unitPriceMinor:number;lineTotalMinor:number}[];payments:{method:string;amountMinor:number}[]};
@@ -73,6 +74,18 @@ function App(){
   },[rows]);
   async function identify(){try{const me=await api<Session>('/me');setSession(me);setShopId(me.shops[0]?.id||'');setView(me.isPlatformAdmin&&!me.shops.length?'platform':'billing');setReceipt(null);setReport(null);setToday(null);setError('');}catch{setSession(null);setView('billing');}finally{setLoading(false);}}
   useEffect(()=>{void identify();},[]);
+  useEffect(()=>{
+    if(!session)return;
+    let alive=true;
+    const refresh=async()=>{
+      try{const updated=await api<Session>('/me');if(alive)setSession(updated);}
+      catch{if(alive)setSession(null);}
+    };
+    const timer=window.setInterval(()=>void refresh(),60000);
+    const visible=()=>{if(document.visibilityState==='visible')void refresh();};
+    document.addEventListener('visibilitychange',visible);
+    return ()=>{alive=false;window.clearInterval(timer);document.removeEventListener('visibilitychange',visible);};
+  },[session?.user.id]);
   useEffect(()=>{if(!shop)return;
     if(view==='today')api<Today>('/shops/'+shop.id+'/my/today').then(setToday).catch(e=>setError(e.message));
     if(view==='reports'&&owner)void refreshReport();
@@ -142,7 +155,9 @@ function App(){
     }catch(e){setError((e as Error).message)}finally{setScanBusy(false)}
   }
   async function submit(){
-    if(!shop||busy)return;setBusy(true);setError('');
+    if(!shop||busy)return;
+    if(!subscriptionCanBill(shop)){setError('সাবস্ক্রিপশন বন্ধ বা মেয়াদ শেষ। নতুন বিলের জন্য Admin-এর সঙ্গে যোগাযোগ করুন।');return;}
+    setBusy(true);setError('');
     try{
       if(!inFlight.current){
         const lines=rows.map(r=>({description:r.description.trim(),quantity:r.quantity,unitPriceMinor:takaToMinor(r.price),...(r.productId?{productId:r.productId}:{})}));
@@ -209,12 +224,13 @@ function App(){
         onLogout={()=>{void post('/auth/logout',{}).then(()=>{window.history.replaceState(null,'','/login');setSession(null);setReceipt(null);}).catch(e=>setError((e as Error).message));}}/>
       <header className="topbar"><div className="location">দোকান <ChevronRight size={14}/> {view==='dashboard'?'ড্যাশবোর্ড':view==='billing'?'নতুন বিল':view==='today'?'আজকের হিসাব':view==='reports'?'সম্পূর্ণ রিপোর্ট':view==='staff'?'কর্মচারী':view==='catalog'?'পণ্য তালিকা':view==='branding'?'দোকান ও বিল ডিজাইন':'SaaS Super Admin'}</div><div className="profile"><span className="avatar">{session.user.name.slice(0,1)}</span><div><strong>{session.user.name}</strong><small>{owner?'Owner':'Cashier'}</small></div></div></header>
       <div className="page">
+        <SubscriptionNotice shop={shop}/>
         {error&&<div role="alert" className="alert error">{error}<button onClick={()=>setError('')}>বন্ধ</button></div>}
         {notice&&<div className="alert success">{notice}</div>}
         {view==='dashboard'&&owner&&<OwnerDashboard shopName={shop.name} report={report} loading={reportLoading} openBilling={()=>setView('billing')} openReports={()=>setView('reports')} openSettings={()=>setView('branding')} openBill={openBill}/>}
         {view==='billing'&&<BillingWorkspace
           rows={rows} products={products} total={total} method={method}
-          scanValue={scanValue} scanBusy={scanBusy} busy={busy} locked={!!inFlight.current}
+          scanValue={scanValue} scanBusy={scanBusy} busy={busy} locked={!!inFlight.current} subscriptionBlocked={!subscriptionCanBill(shop)}
           onChangeRow={update} onChooseProduct={chooseProduct}
           onAddRow={()=>setRows(x=>[...x,mkRow()])}
           onRemoveRow={rowId=>{if(!inFlight.current)setRows(x=>x.filter(z=>z.id!==rowId));}}

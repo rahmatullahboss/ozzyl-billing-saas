@@ -16,6 +16,7 @@ export type BillingWorkspaceProps={
   scanBusy:boolean;
   busy:boolean;
   locked:boolean;
+  subscriptionBlocked:boolean;
   onChangeRow:(id:string,key:'description'|'quantity'|'price',value:string)=>void;
   onChooseProduct:(rowId:string,productId:string)=>void;
   onAddRow:()=>void;
@@ -70,9 +71,10 @@ function BillingItem({row,index,count,locked,products,onChangeRow,onChooseProduc
 }
 
 export function BillingWorkspace({
-  rows,products,total,method,scanValue,scanBusy,busy,locked,onChangeRow,onChooseProduct,
+  rows,products,total,method,scanValue,scanBusy,busy,locked:requestLocked,subscriptionBlocked,onChangeRow,onChooseProduct,
   onAddRow,onRemoveRow,onQuickAdd,onChangeMethod,onChangeScan,onScan,onSubmit,onReset
 }:BillingWorkspaceProps){
+  const locked=requestLocked||subscriptionBlocked;
   const [query,setQuery]=useState('');
   const [mobileLookupMode,setMobileLookupMode]=useState<'search'|'scan'>('search');
   const scanFieldRef=useRef<HTMLInputElement>(null);
@@ -180,8 +182,8 @@ export function BillingWorkspace({
             </select><ChevronDown size={16} aria-hidden="true"/></div>
             {method!=='CASH'&&<p className="manual-note">মোবাইল/ব্যাংক পেমেন্টের সত্যতা স্বয়ংক্রিয়ভাবে যাচাই হয় না।</p>}
           </div>
-          <button className="primary submit pos-checkout-button" disabled={busy||total===null||total<=0} onClick={onSubmit}>
-            <Receipt size={19}/>{busy?'সেভ হচ্ছে…':locked?'আগের বিল রিট্রাই করুন':'বিল কনফার্ম করুন'}<ArrowRight size={18}/>
+          <button className="primary submit pos-checkout-button" disabled={busy||subscriptionBlocked||total===null||total<=0} onClick={onSubmit}>
+            <Receipt size={19}/>{busy?'সেভ হচ্ছে…':subscriptionBlocked?'সাবস্ক্রিপশন বন্ধ':requestLocked?'আগের বিল রিট্রাই করুন':'বিল কনফার্ম করুন'}<ArrowRight size={18}/>
           </button>
           <button className="clearbtn pos-reset" disabled={busy} onClick={onReset}><RefreshCw size={15}/>নতুন করে শুরু</button>
           <div className="protection pos-protection"><ShieldCheck size={17}/>একই অনুরোধে ডুপ্লিকেট বিল তৈরি হয় না।</div>
@@ -193,8 +195,8 @@ export function BillingWorkspace({
         <div className="pos-mobile-payment"><Wallet size={17}/><span><small>পেমেন্ট পদ্ধতি</small><strong>{method==='CASH'?'নগদ টাকা':method==='MANUAL_MOBILE'?'মোবাইল ব্যাংকিং':'ব্যাংক'}</strong></span></div>
         <div className="pos-mobile-grand"><small>সর্বমোট</small><strong aria-live="polite">{total===null?'—':formatBDT(total)}</strong></div>
       </div>
-      <button type="button" className="pos-mobile-confirm" disabled={busy||total===null||total<=0} onClick={onSubmit}>
-        <Receipt size={19}/>{busy?'সেভ হচ্ছে…':locked?'আগের বিল রিট্রাই করুন':'বিল কনফার্ম করুন'}<ArrowRight size={19}/>
+      <button type="button" className="pos-mobile-confirm" disabled={busy||subscriptionBlocked||total===null||total<=0} onClick={onSubmit}>
+        <Receipt size={19}/>{busy?'সেভ হচ্ছে…':subscriptionBlocked?'সাবস্ক্রিপশন বন্ধ':requestLocked?'আগের বিল রিট্রাই করুন':'বিল কনফার্ম করুন'}<ArrowRight size={19}/>
       </button>
     </div>
   </div>;

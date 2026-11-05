@@ -94,7 +94,7 @@ test('PostgreSQL: billing + cashier restrictions + owner reports + RLS + replay'
   const overview=await send('GET','/api/platform/overview',undefined,A.cookie);
   assert.equal(overview.statusCode,200,overview.body);
   assert.ok(overview.json().total>=2);
-  assert.equal(overview.json().active+overview.json().expired,overview.json().total);
+  assert.equal(overview.json().active+overview.json().expired+overview.json().disabled,overview.json().total);
   assert.ok(overview.json().expiringSoon<=overview.json().active);
   assert.equal(JSON.stringify(overview.json()).includes('totalMinor'),false);
   const filtered=await send('GET','/api/platform/shops?search='+encodeURIComponent('Shop owner-a')+'&limit=20&page=1',undefined,A.cookie);
@@ -112,6 +112,35 @@ test('PostgreSQL: billing + cashier restrictions + owner reports + RLS + replay'
   assert.equal(illegalStatus.statusCode,422);
   const forbiddenFilter=await send('GET','/api/platform/shops?search=anything&status=EXPIRED',undefined,B.cookie);
   assert.equal(forbiddenFilter.statusCode,403);
+  // Platform settings are admin-only and source of truth for new signup + public marketing.
+  const baseConfig=await send('GET','/api/public-config');
+  assert.equal(baseConfig.statusCode,200);
+  const originalTrial=baseConfig.json().trialDays;
+  const originalContact=baseConfig.json().billingContactEmail;
+  const deniedSettings=await send('GET','/api/platform/settings',undefined,B.cookie);
+  assert.equal(deniedSettings.statusCode,403);
+  const settingsKey=randomUUID();
+  const changeSettings={trialDays:9,billingContactEmail:'contact@ozzyl.com',reason:'Synthetic QA settings review'};
+  const unauthorizedUpdate=await send('PUT','/api/platform/settings',changeSettings,B.cookie,{'idempotency-key':randomUUID()});
+  assert.equal(unauthorizedUpdate.statusCode,403);
+  const savedSettings=await send('PUT','/api/platform/settings',changeSettings,A.cookie,{'idempotency-key':settingsKey});
+  assert.equal(savedSettings.statusCode,200,savedSettings.body);
+  const retrySettings=await send('PUT','/api/platform/settings',changeSettings,A.cookie,{'idempotency-key':settingsKey});
+  assert.equal(retrySettings.json().replayed,true);
+  const changedKey=await send('PUT','/api/platform/settings',{...changeSettings,trialDays:8},A.cookie,{'idempotency-key':settingsKey});
+  assert.equal(changedKey.statusCode,409);
+  assert.equal((await send('GET','/api/public-config')).json().trialDays,9);
+  const C=await register('trial-settings');
+  const duration=await ownerDb.query('SELECT EXTRACT(EPOCH FROM (active_until-created_at))/86400 AS days,trial_days_granted FROM shops WHERE id=$1',[C.id]);
+  assert.equal(Number(duration.rows[0].days),9);
+  assert.equal(duration.rows[0].trial_days_granted,9);
+  const oldTrial=await ownerDb.query('SELECT trial_days_granted FROM shops WHERE id=$1',[B.id]);
+  assert.equal(oldTrial.rows[0].trial_days_granted,originalTrial);
+  const restore=await send('PUT','/api/platform/settings',
+    {trialDays:originalTrial,billingContactEmail:originalContact,reason:'Restore initial QA marketing settings'},A.cookie,
+    {'idempotency-key':randomUUID()});
+  assert.equal(restore.statusCode,200,restore.body);
+  assert.equal((await send('GET','/api/public-config')).json().trialDays,originalTrial);
   const mkCashier=async (name:string)=>send('POST','/api/shops/'+A.id+'/staff',{email:name+'-'+tag+'@example.invalid',displayName:name},A.cookie);
   const staff=await mkCashier('cash1');
   const staff2=await mkCashier('cash2');
@@ -218,6 +247,49 @@ test('PostgreSQL: billing + cashier restrictions + owner reports + RLS + replay'
   assert.equal(expired.statusCode,403,expired.body);
   const expiredRead=await send('GET','/api/shops/'+A.id+'/reports'+dateQuery,undefined,A.cookie);
   assert.equal(expiredRead.statusCode,200);
+  // Ongoing mode is explicit, auditable, and overrides a past fixed expiry only while enabled.
+  const policyBody={mode:'ONGOING',disabled:false,reason:'QA approved ongoing access'};
+  const modeKey=randomUUID();
+  const deniedPolicy=await send('POST','/api/platform/shops/'+B.id+'/subscription/policy',policyBody,B.cookie,{'idempotency-key':randomUUID()});
+  assert.equal(deniedPolicy.statusCode,403);
+  const ongoing=await send('POST','/api/platform/shops/'+B.id+'/subscription/policy',policyBody,A.cookie,{'idempotency-key':modeKey});
+  assert.equal(ongoing.statusCode,200,ongoing.body);
+  assert.equal(ongoing.json().replayed,false);
+  const ongoingReplay=await send('POST','/api/platform/shops/'+B.id+'/subscription/policy',policyBody,A.cookie,{'idempotency-key':modeKey});
+  assert.equal(ongoingReplay.json().replayed,true);
+  const policyMismatch=await send('POST','/api/platform/shops/'+B.id+'/subscription/policy',
+    {...policyBody,disabled:true},A.cookie,{'idempotency-key':modeKey});
+  assert.equal(policyMismatch.statusCode,409);
+  await ownerDb.query("UPDATE shops SET active_until=now()-interval '1 day' WHERE id=$1",[B.id]);
+  const aliveOngoing=await send('POST','/api/shops/'+B.id+'/bills',bill,B.cookie,{'idempotency-key':randomUUID()});
+  assert.equal(aliveOngoing.statusCode,201,aliveOngoing.body);
+  const ongoingFilter=await send('GET','/api/platform/shops?status=ONGOING',undefined,A.cookie);
+  assert.equal(ongoingFilter.statusCode,200);
+  assert.ok(ongoingFilter.json().shops.some((s:{id:string})=>s.id===B.id),JSON.stringify(ongoingFilter.json()));
+  const combinedOngoing=await send('GET','/api/platform/shops?status=ONGOING&search='+encodeURIComponent(B.email),undefined,A.cookie);
+  assert.equal(combinedOngoing.statusCode,200);
+  assert.ok(combinedOngoing.json().shops.some((s:{id:string})=>s.id===B.id),JSON.stringify(combinedOngoing.json()));
+  const stop=await send('POST','/api/platform/shops/'+B.id+'/subscription/policy',
+    {mode:'ONGOING',disabled:true,reason:'QA owner paused unpaid account'},A.cookie,{'idempotency-key':randomUUID()});
+  assert.equal(stop.statusCode,200,stop.body);
+  const deniedBill=await send('POST','/api/shops/'+B.id+'/bills',bill,B.cookie,{'idempotency-key':randomUUID()});
+  assert.equal(deniedBill.statusCode,403);
+  const disabledFilter=await send('GET','/api/platform/shops?status=DISABLED',undefined,A.cookie);
+  assert.ok(disabledFilter.json().shops.some((s:{id:string})=>s.id===B.id));
+  const reenable=await send('POST','/api/platform/shops/'+B.id+'/subscription/policy',
+    {mode:'ONGOING',disabled:false,reason:'QA approval to resume ongoing access'},A.cookie,{'idempotency-key':randomUUID()});
+  assert.equal(reenable.statusCode,200);
+  assert.equal((await send('POST','/api/shops/'+B.id+'/bills',bill,B.cookie,{'idempotency-key':randomUUID()})).statusCode,201);
+  const fixed=await send('POST','/api/platform/shops/'+B.id+'/subscription/policy',
+    {mode:'FIXED',disabled:false,reason:'QA return to expired fixed schedule'},A.cookie,{'idempotency-key':randomUUID()});
+  assert.equal(fixed.statusCode,200);
+  assert.equal((await send('POST','/api/shops/'+B.id+'/bills',bill,B.cookie,{'idempotency-key':randomUUID()})).statusCode,403);
+  const policyHistory=await send('GET','/api/platform/shops/'+B.id+'/subscription/history',undefined,A.cookie);
+  assert.equal(policyHistory.statusCode,200);
+  assert.ok(policyHistory.json().policyEvents.length>=4);
+  const modeFromMe=(await send('GET','/api/me',undefined,B.cookie)).json().shops[0];
+  assert.equal(modeFromMe.subscriptionMode,'FIXED');
+  assert.equal(modeFromMe.subscriptionKind,'MANAGED');
   const extendKey=randomUUID();
   const extensionBody={days:30,reason:'Synthetic subscription renewal approved'};
   const forbiddenExtend=await send('POST','/api/platform/shops/'+A.id+'/subscription/extend',extensionBody,B.cookie,{'idempotency-key':randomUUID()});

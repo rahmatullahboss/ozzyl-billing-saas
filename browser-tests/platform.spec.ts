@@ -40,7 +40,7 @@ test('Platform Super Admin is explicit and can extend subscription with audit',a
   await page.getByRole('button',{name:'খুঁজুন'}).click();
   const row=page.locator('.platform-table tbody tr').filter({hasText:shopName});
   await expect(row).toBeVisible();
-  await expect(row.getByText('সক্রিয়')).toBeVisible();
+  await expect(row.getByText('ফ্রি ট্রায়াল')).toBeVisible();
   const adminResponse=await page.evaluate(async()=>{
     const [r,o]=await Promise.all([fetch('/api/platform/shops?limit=20'),fetch('/api/platform/overview')]);
     return {status:r.status,body:await r.json(),overviewStatus:o.status,overview:await o.json()};
@@ -72,6 +72,31 @@ test('Platform Super Admin is explicit and can extend subscription with audit',a
   expect(history.body.events[0].actor_name).toBe('QA Platform Operator');
   expect(history.body.events[0].days_added).toBe(10);
   expect(new Date(history.body.events[0].new_until).getTime()).toBeGreaterThan(new Date(history.body.events[0].old_until).getTime());
+  // Simple settings are live configuration, not hardcoded marketing text.
+  await page.getByRole('button',{name:'সেটিংস বদলান'}).click();
+  await page.getByLabel('ডিফল্ট ট্রায়াল দিন').fill('11');
+  await page.getByLabel('সেটিংস পরিবর্তনের কারণ').fill('QA verified onboarding campaign duration');
+  await page.getByRole('checkbox',{name:/আমি এই পরিবর্তন অনুমোদন করছি/}).check();
+  await page.getByRole('button',{name:'সেটিংস সেভ করুন'}).click();
+  await expect(page.getByText(/সেটিংস সেভ হয়েছে/)).toBeVisible();
+  const changedTrial=await page.evaluate(async()=>(await fetch('/api/public-config')).json());
+  expect(changedTrial.trialDays).toBe(11);
+  await page.getByRole('button',{name:'সেটিংস বদলান'}).click();
+  await page.getByLabel('ডিফল্ট ট্রায়াল দিন').fill('15');
+  await page.getByLabel('সেটিংস পরিবর্তনের কারণ').fill('Restore QA trial setting to fifteen days');
+  await page.getByRole('checkbox',{name:/আমি এই পরিবর্তন অনুমোদন করছি/}).check();
+  await page.getByRole('button',{name:'সেটিংস সেভ করুন'}).click();
+  await expect(page.getByText(/সেটিংস সেভ হয়েছে/)).toBeVisible();
+  // Grant ongoing access with confirmation and an auditable reason.
+  await row.getByRole('button',{name:shopName+' অ্যাক্সেস সেটিংস'}).click();
+  const access=page.getByRole('dialog',{name:'দোকানের অ্যাক্সেস নিয়ন্ত্রণ'});
+  await expect(access).toBeVisible();
+  await access.getByRole('radio',{name:/চলমান/}).check();
+  await access.getByLabel('অ্যাক্সেস পরিবর্তনের কারণ').fill('QA manual payment reviewed for ongoing membership');
+  await access.getByRole('checkbox',{name:/আমি এই পরিবর্তন অনুমোদন করছি/}).check();
+  await access.getByRole('button',{name:'পরিবর্তন নিশ্চিত করুন'}).click();
+  await expect(row.locator('.platform-status').getByText('চলমান',{exact:true})).toBeVisible();
   await page.setViewportSize({width:390,height:844});
   await expect(page.getByRole('heading',{name:'SaaS Super Admin'})).toBeVisible();
+  await expect(page.locator('.platform-mobile-cards .platform-shop-card').first()).toBeVisible();
 });
