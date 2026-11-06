@@ -43,6 +43,7 @@ test('Agent00 integrated HTTP refund: exactly-once stock, void 409, receipt, rep
   assert.equal(product.statusCode,201,product.body);
   const pid=product.json().id as string;
   const bill=await send('POST',a.shopId,'/bills',a.cookie,{
+    customer:{name:'Refund QA Customer',phone:'01712345678'},
     lines:[{description:'Synthetic QA Product '+tag,quantity:'2',unitPriceMinor:5000,productId:pid}],
     payments:[{method:'CASH',amountMinor:10000}]
   },randomUUID());

@@ -37,7 +37,8 @@ async function main(){
   const env={...process.env,
     NODE_ENV:'test',DATABASE_URL:appUrl.toString(),DATABASE_OWNER_URL:ownerUrl.toString(),
     DATABASE_APP_PASSWORD:config.appPassword,
-    OZZYL_REFUND_PG_TESTS:'1',OZZYL_INTEGRATION_QA:'1',OZZYL_R09_INTEGRATION:'1'
+    OZZYL_REFUND_PG_TESTS:'1',OZZYL_INTEGRATION_QA:'1',OZZYL_R09_INTEGRATION:'1',
+    ORDER_AGENT01_QA_PORT:'55492'
   };
   const admin=new Client({connectionString:adminUrl.toString()});
   await admin.connect();
@@ -52,7 +53,7 @@ async function main(){
       if(result.error)throw result.error;
       if(result.status!==0)throw Error('QA failed: '+command.join(' ')+' (status '+result.status+')');
     }
-    if(process.env.OZZYL_RETAIL_BROWSER_QA==='1'){
+    if(process.env.OZZYL_RETAIL_BROWSER_QA==='1'||process.env.OZZYL_RETAIL_BROWSER_QA==='tracked'){
       const apiPort=await freeLocalPort(),webPort=await freeLocalPort();
       if(apiPort===webPort)throw Error('QA ports must be distinct');
       const browserEnv={...env,API_PORT:String(apiPort),WEB_PORT:String(webPort),
@@ -60,7 +61,10 @@ async function main(){
       // Keep production's strict six-signups-per-IP rate limit unchanged.
       // Each Playwright command starts a fresh isolated Fastify server, so a
       // sequential all-in-one synthetic signup batch cannot hit the limit.
-      const browserBatches=[
+      const browserBatches=process.env.OZZYL_RETAIL_BROWSER_QA==='tracked' ? [
+        ['browser-tests/tracked-orders-flow.spec.ts','browser-tests/tracked-orders-print-default.spec.ts','browser-tests/tracked-orders-qa.spec.ts'],
+        ['browser-tests/tracked-orders-role-qa.spec.ts','browser-tests/customers.spec.ts']
+      ] : [
         ['browser-tests/retail-pos-ux.spec.ts','browser-tests/billing.spec.ts',
           'browser-tests/expense-live-integration.spec.ts',
           'browser-tests/pos-thermal-polish.spec.ts',
