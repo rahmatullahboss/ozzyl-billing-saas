@@ -18,6 +18,16 @@ During Finance+Category QA, the shared host `/data` filesystem briefly reached 1
 
 Before this patch, host crontab used `/data/pos/ozzyl-billing-discount-live-20261106` (code at `0a1361f`) for its 03:25 UTC daily offsite backup and two-hourly backup watchdog. Its existing backup/monitor script SHA-256 **matched** the newer operational copy at inspection and the verified R2 backup log was healthy. Nevertheless, an older checkout hard-coded in cron could fail to pick up future bugfixes. To avoid editing other projects, preserve the already working backup schedule and log paths. Update **only** the Billing watchdog cron executable to the current reviewed `main` script by absolute path while keeping the same working directory, `.env.production`, recipient, state file and log, and verifying all unrelated crontab lines byte-for-byte. The existing backup runner path remains an explicit follow-up until its stable canonical runner is certified.
 
+## Executed acceptance on this host
+
+- Source merged and pushed directly to `main` at **`fcfe07f`**; no new application Docker image or database migration was required.
+- `npm run test:ops`: **9 PASS, 0 FAIL, 0 SKIP** (backup freshness, media restore markers, cron isolation/idempotence, statfs thresholds and corrupt-input rejection).
+- `npm run storage:preflight`: **HEALTHY**, about 127.13 GiB / 9.23% free from 1376.95 GiB shared `/data`.
+- `node scripts/align-billing-watchdog-cron.mjs --apply`: `APPLIED`, with existing daily backup schedule and all unrelated crontab lines preserved. Follow-up read-only dry-run: `ALREADY_ALIGNED`.
+- Controlled immediate host smoke from the existing Billing cron working directory, using absolute `main/scripts/backup-watchdog.mjs`: **backup HEALTHY**, **storage HEALTHY**, both alerts `NO_ALERT_NEEDED`. Recipient was deliberately disabled **for this smoke test only**; the scheduled cron still has its existing configured alert recipient.
+- The original daily backup runner remains pinned to the previous checkout because it has independent working backups and matching reviewed script checksum. Do not silently replace or reschedule it; first certify a stable canonical runner with the same encryption, media and log behavior.
+- **Unverified:** actual future two-hourly cron invocation using the new absolute executable, provider email delivery/recovery, and future 03:25 UTC unattended daily backup after this change.
+
 ## Operational acceptance boundaries
 
 - Running `npm run test:ops` exercises backup and storage pure functions; `npm run storage:preflight` tests real host storage read-only.
