@@ -25,6 +25,8 @@ import {MobileAppNavigation} from './MobileAppNavigation.js';
 import './saas-refresh.css';
 import './brand-theme.css';
 import './mobile-experience.css';
+import './invoice-premium.css';
+import './invoice-studio-preview.css';
 
 type Shop=SubscribedShop & {id:string;role:'OWNER'|'CASHIER'};
 type Session={user:SecurityUser;shops:Shop[];isPlatformAdmin:boolean};

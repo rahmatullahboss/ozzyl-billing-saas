@@ -57,7 +57,7 @@ test('owner dashboard, invoice gallery and responsive visual evidence',async({pa
 
   await page.getByRole('button',{name:'দোকান ও বিল ডিজাইন'}).click();
   await expect(page.locator('.invoice-template-choice')).toHaveCount(6);
-  await page.getByRole('button',{name:'Emerald Accent নির্বাচন করুন'}).click();
+  await page.getByRole('button',{name:'Emerald Signature নির্বাচন করুন'}).click();
   await expect(page.locator('.invoice-settings-preview .receipt-paper')).toHaveClass(/template-emerald/);
   await page.getByRole('button',{name:'ডিফল্ট হিসেবে সেভ করুন'}).click();
   await page.locator('.invoice-studio-settings').screenshot({path:'docs/visual-evidence/ozzyl-template-studio-desktop.png'});
@@ -67,7 +67,7 @@ test('owner dashboard, invoice gallery and responsive visual evidence',async({pa
   await page.getByRole('button',{name:'আরও মেনু'}).click();
   await page.getByRole('dialog',{name:'মোবাইল মেনু'}).getByRole('button',{name:'দোকান ও বিল ডিজাইন'}).click();
   await expect(page.getByLabel('ডিফল্ট বিলের ডিজাইন')).toHaveValue('emerald');
-  await expect(page.locator('.invoice-studio-settings .invoice-template-choice.selected')).toContainText('Emerald Accent');
+  await expect(page.locator('.invoice-studio-settings .invoice-template-choice.selected')).toContainText('Emerald Signature');
 });
 
 test('50-line Bengali invoice prints with correct A4 PDF pagination and temporary style',async({page})=>{
@@ -91,7 +91,7 @@ test('50-line Bengali invoice prints with correct A4 PDF pagination and temporar
   await page.getByRole('button',{name:'আমার আজকের হিসাব'}).click();
   await page.locator('.tablepanel').getByRole('button',{name:'রসিদ'}).first().click();
   const dialog=page.getByRole('dialog',{name:'রসিদ'});
-  await dialog.getByRole('button',{name:'Ledger Table নির্বাচন করুন'}).click();
+  await dialog.getByRole('button',{name:'Heritage Ledger নির্বাচন করুন'}).click();
   await page.getByLabel('প্রিন্টের কাগজ').selectOption('A4');
   await page.emulateMedia({media:'print'});
   await expect(page.locator('.print-only .r-line')).toHaveCount(50);
@@ -100,6 +100,18 @@ test('50-line Bengali invoice prints with correct A4 PDF pagination and temporar
   const pdf=await page.pdf({path:'docs/visual-evidence/ozzyl-50-lines-ledger-a4.pdf',preferCSSPageSize:true,printBackground:true});
   const count=(pdf.toString('latin1').match(/\/Type\s*\/Page\b/g)||[]).length;
   expect(count).toBeGreaterThan(1);
+  await page.emulateMedia({media:'screen'});
+  await page.getByLabel('প্রিন্টের কাগজ').selectOption('A5');
+  await page.emulateMedia({media:'print'});
+  expect(await page.locator('.print-only').evaluate(node=>getComputedStyle(node).page)).toBe('receipt-a5');
+  const pdfA5=await page.pdf({preferCSSPageSize:true,printBackground:true});
+  expect((pdfA5.toString('latin1').match(/\/Type\s*\/Page\b/g)||[]).length).toBeGreaterThan(1);
+  await page.emulateMedia({media:'screen'});
+  await page.getByLabel('প্রিন্টের কাগজ').selectOption('POS58');
+  await page.emulateMedia({media:'print'});
+  await expect(page.locator('.print-only .invoice-thermal')).toBeVisible();
+  await expect(page.locator('.print-only .r-line')).toHaveCount(50);
+  expect(await page.locator('.print-only').evaluate(node=>getComputedStyle(node).width)).toMatch(/219/);
   await page.emulateMedia({media:'screen'});
   const me=await page.evaluate(async()=>{const x=await fetch('/api/me').then(r=>r.json());return (await fetch('/api/shops/'+x.shops[0].id+'/receipt-settings')).json();});
   expect(me.defaultTemplate).toBe('classic');

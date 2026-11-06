@@ -8,12 +8,12 @@ const StockLabels=React.lazy(async()=>({default:(await import('./StockLabels.js'
 export type PrintPaper='POS58'|'POS80'|'A5'|'A4'|'LETTER';
 export type ReceiptTemplate='classic'|'minimal'|'modern'|'ledger'|'blue'|'emerald';
 export const templateOptions:{value:ReceiptTemplate;label:string;detail:string;color:boolean}[]=[
-  {value:'classic',label:'Classic Receipt',detail:'পরিচ্ছন্ন সাদা-কালো',color:false},
-  {value:'minimal',label:'Minimal Clean',detail:'সহজ ও কম কালি',color:false},
-  {value:'modern',label:'Modern Bold',detail:'বড় টোটাল, আধুনিক',color:false},
-  {value:'ledger',label:'Ledger Table',detail:'টেবিল-স্টাইল ইনভয়েস',color:false},
-  {value:'blue',label:'Executive Blue',detail:'রঙিন প্রিন্ট',color:true},
-  {value:'emerald',label:'Emerald Accent',detail:'রঙিন প্রিন্ট',color:true}
+  {value:'classic',label:'Timeless Classic',detail:'মার্জিত, কেন্দ্রিক ব্র্যান্ড হেডার',color:false},
+  {value:'minimal',label:'Nordic Minimal',detail:'প্রচুর সাদা জায়গা, পরিষ্কার টাইপোগ্রাফি',color:false},
+  {value:'modern',label:'Midnight Modern',detail:'প্রিমিয়াম ডার্ক হেডার ও স্পষ্ট টোটাল',color:false},
+  {value:'ledger',label:'Heritage Ledger',detail:'ফরমাল টেবিল ও অফিসিয়াল লেআউট',color:false},
+  {value:'blue',label:'Corporate Blue',detail:'ইন্টারন্যাশনাল ব্যবসায়িক ডিজাইন',color:true},
+  {value:'emerald',label:'Emerald Signature',detail:'সফট সবুজ, আধুনিক ব্র্যান্ডিং',color:true}
 ];
 export type ShopProduct={id:string;name:string;sku:string;unitPriceMinor:number;active:boolean;trackStock:boolean;stockOnHand:number;barcodeCode:string};
 export type ShopBranding={
@@ -238,6 +238,7 @@ export function BrandingSettings({shopId,onSaved}:{shopId:string;onSaved:(value:
   const [value,setValue]=useState<ShopBranding>({name:'',address:'',phone:'',footer:'ধন্যবাদ, আবার আসবেন।',logoDataUrl:null,defaultPaper:'POS80',defaultTemplate:'classic'});
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
   const [savedDefault,setSavedDefault]=useState<ReceiptTemplate>('classic');
+  const [previewPaper,setPreviewPaper]=useState<PrintPaper>('A4');
   useEffect(()=>{setError('');setNotice('');void storeFetch<ShopBranding>('/shops/'+shopId+'/receipt-settings').then(data=>{setValue(data);setSavedDefault(data.defaultTemplate||'classic');}).catch(e=>setError(e.message));},[shopId]);
   const change=(key:keyof ShopBranding,text:string)=>setValue(prev=>({...prev,[key]:text}));
   async function updateLogo(e:React.ChangeEvent<HTMLInputElement>){
@@ -289,8 +290,18 @@ export function BrandingSettings({shopId,onSaved}:{shopId:string;onSaved:(value:
     </section>
     <section className="panel invoice-studio-settings">
       <InvoiceTemplateGallery selected={value.defaultTemplate} defaultValue={savedDefault} onSelect={template=>change('defaultTemplate',template)}/>
-      <div className="invoice-settings-preview"><div><h3>{templateOptions.find(x=>x.value===value.defaultTemplate)?.label} — সম্পূর্ণ প্রিভিউ</h3><small>উদাহরণ, এটি আসল বিক্রির বিল নয়</small></div>
-        <InvoicePaper bill={{...previewInvoice,storeName:value.name||previewInvoice.storeName,storeAddress:value.address,storePhone:value.phone,storeLogoDataUrl:value.logoDataUrl,footer:value.footer}} template={value.defaultTemplate} paper={value.defaultPaper}/>
+      <div className={'invoice-settings-preview invoice-paper-preview-'+previewPaper}>
+        <div className="invoice-preview-toolbar"><div><h3>{templateOptions.find(x=>x.value===value.defaultTemplate)?.label} — লাইভ প্রিভিউ</h3><small>উদাহরণস্বরূপ বিল — আসল বিক্রির তথ্য নয়</small></div>
+          <label>প্রিভিউ কাগজ
+            <select aria-label="ইনভয়েস প্রিভিউয়ের কাগজ" value={previewPaper} onChange={e=>setPreviewPaper(e.target.value as PrintPaper)}>
+              {paperOptions.map(p=><option key={p.value} value={p.value}>{p.label}</option>)}
+            </select>
+          </label>
+        </div>
+        <div className={'invoice-studio-preview-surface format-'+previewPaper}>
+          <InvoicePaper bill={{...previewInvoice,storeName:value.name||previewInvoice.storeName,storeAddress:value.address,storePhone:value.phone,storeLogoDataUrl:value.logoDataUrl,footer:value.footer}} template={value.defaultTemplate} paper={previewPaper}/>
+        </div>
+        <p className="invoice-preview-hint">এই কাগজের নির্বাচন শুধু প্রিভিউয়ের জন্য। দোকানের ডিফল্ট প্রিন্ট সাইজ বদলাবে না।</p>
       </div>
       <div className="invoice-settings-actions"><small>শুধু মালিক ডিফল্ট পরিবর্তন করতে পারবেন। বিল প্রিন্ট করার সময় অস্থায়ী অন্য ডিজাইনও নেওয়া যাবে।</small><button type="button" className="primary" disabled={busy} onClick={()=>void saveSettings()}><Save size={16}/>{busy?'সেভ হচ্ছে…':'ডিফল্ট হিসেবে সেভ করুন'}</button></div>
     </section>
