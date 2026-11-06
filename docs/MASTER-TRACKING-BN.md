@@ -36,6 +36,13 @@
 | P17 | P1 | Comparison with Square, Shopify and Lightspeed | DOCUMENTED | docs/57-20261106-POS-COMPETITOR-UX-GAP-REVIEW-BN.md | Proposals are not implementation |
 | P18 | P1 | F4 cash-flow dates and F8 invoice-counter RLS | ISOLATED QA PASS; NOT DEPLOYED | sql/024 invoice-sequences FORCE RLS; payment/refund event dates separated; 100 PASS / 4 SKIP / 0 FAIL | New encrypted production R2 backup, restored-copy rehearsal and live migration required |
 | P19 | P1 | Customer keyboard lookup, staff UI, due/delivery filters | ISOLATED QA PASS; NOT DEPLOYED | Finance+UX integrated disposable PG 100 PASS / 4 SKIP; 5 UX Chrome PASS; build/restore/audit PASS | Physical UAT and new release gate remain |
+| P20 | P1 | Inline category in Product Entry, saved with cost/price/stock | QA PASS; NOT YET LIVE | Optional categoryId in existing product POST/PATCH, shop+active category validation, atomic save, audit; dedicated PG & 5 Chrome PASS | Final commit/main push and fresh production release gate |
+
+## New integrated candidate QA (2026-11-06)
+- Finance+UX candidate includes additive **024** invoice counter RLS; never modify historical 021–023. Isolated 20-version migration applied then no-op re-run; 22 restored QA tables and 17 forced-RLS entries; 100 PASS / 4 environment-gated SKIP / 0 FAIL.
+- Product Entry now saves category/cost/price/initial stock in one atomic request. Cross-shop/archived category denied; existing PATCH preserving category/cost, explicit category clear, owner-only cost and category-change audit tested in dedicated PostgreSQL R01. Five Chrome QA scenarios PASS (Customer/Staff/Due/Print/Refund/Product).
+- A full QA run was interrupted by PostgreSQL 53100 **No space left on device** when /data reached 100%; only generated dependencies in an earlier worktree were removed. No database, media object, backup or production data deleted. Following available disk recovery, fresh disposable full QA was run again: **100 PASS, 4 SKIP, 0 FAIL**, with independent local restore PASS. Treat near-full /data as a production capacity/reliability blocker to review separately.
+- Current **local QA** does not prove encrypted R2 backup freshness or certify production rollout of 024. Strict live release gate remains fresh encrypted DB+media backup, isolated restore, disk headroom, controlled migration, app restart, public and tenant permission probes.
 
 ## Financial and UX invariants
 - Normal sale defaults full paid and immediate delivery; extra fields only in optional advanced path.

@@ -223,9 +223,20 @@ test('retail R01 on dedicated PostgreSQL: tenant, privacy and historical integri
   assert.equal((await send('POST',catA+'/'+catId+'/archive')).statusCode,200);
   assert.equal((await send('PATCH',catA+'/'+catId,{name:'Renaming archived'})).statusCode,404);
   assert.equal((await send('POST',catA,{name:'BEVERAGES'})).statusCode,409);
+  const activeCategory=await send('POST',catA,{name:'Personal Care'});
+  assert.equal(activeCategory.statusCode,201,activeCategory.body);
+  const personalCareId=activeCategory.json().category.id as string;
+  // Category and purchase-cost must be captured in the same atomic product INSERT.
+  assert.equal((await send('POST',url+ids.shopA+'/products',{
+    name:'Foreign Category Rejected',sku:'QA-FOREIGN',unitPriceMinor:200,active:true,categoryId:cb.json().category.id
+  })).statusCode,422);
+  assert.equal((await send('POST',url+ids.shopA+'/products',{
+    name:'Archived Category Rejected',sku:'QA-ARCHIVED',unitPriceMinor:200,active:true,categoryId:catId
+  })).statusCode,422);
+  assert.equal((await owner.query("SELECT 1 FROM catalog_products WHERE shop_id=$1 AND sku IN ('QA-FOREIGN','QA-ARCHIVED')",[ids.shopA])).rowCount,0);
 
   const newer=await send('POST',url+ids.shopA+'/products',{
-    name:'Fresh QA Soap',sku:'QA-SOAP',unitPriceMinor:2500,costPriceMinor:1400,active:true
+    name:'Fresh QA Soap',sku:'QA-SOAP',unitPriceMinor:2500,costPriceMinor:1400,categoryId:personalCareId,active:true
   });
   assert.equal(newer.statusCode,201,newer.body);
   const freshId=newer.json().id as string;
@@ -233,6 +244,8 @@ test('retail R01 on dedicated PostgreSQL: tenant, privacy and historical integri
   const ownerProducts=(await send('GET',simpleProductUrl)).json().products;
   assert.equal(ownerProducts.find((p:{id:string})=>p.id===freshId).costPriceMinor,1400,
     'Owner sees cost entered alongside new product and initial stock');
+  assert.equal(ownerProducts.find((p:{id:string})=>p.id===freshId).categoryId,personalCareId,
+    'Owner sees category assigned atomically on product creation');
   const cashierProducts=(await send('GET',simpleProductUrl,undefined,'cashier')).json().products;
   assert.equal(JSON.stringify(cashierProducts).includes('costPriceMinor'),false,
     'Cashier must never receive purchasing cost in ordinary product response');
@@ -240,6 +253,8 @@ test('retail R01 on dedicated PostgreSQL: tenant, privacy and historical integri
     name:'Fresh QA Soap',sku:'QA-SOAP',unitPriceMinor:2600,active:true
   })).statusCode,200,'Older clients may update sale price without losing saved cost');
   assert.equal((await send('GET',simpleProductUrl)).json().products.find((p:{id:string})=>p.id===freshId).costPriceMinor,1400);
+  assert.equal((await send('GET',simpleProductUrl)).json().products.find((p:{id:string})=>p.id===freshId).categoryId,personalCareId,
+    'Older product edit without categoryId preserves assignment');
   assert.equal((await send('PATCH',simpleProductUrl+'/'+freshId,{
     name:'Fresh QA Soap',sku:'QA-SOAP',unitPriceMinor:2600,active:true,costPriceMinor:1200
   })).statusCode,200);
@@ -259,6 +274,20 @@ test('retail R01 on dedicated PostgreSQL: tenant, privacy and historical integri
   })).statusCode,200);
   assert.equal((await send('GET',simpleProductUrl)).json().products.find((p:{id:string})=>p.id===freshId).costPriceMinor,null,
     'Explicit clearing is different from an omitted cost field');
+  assert.equal((await send('PATCH',simpleProductUrl+'/'+freshId,{
+    name:'Fresh QA Soap',sku:'QA-SOAP',unitPriceMinor:2600,active:true,categoryId:cb.json().category.id
+  })).statusCode,422,'Other shop category must not be accepted');
+  assert.equal((await send('PATCH',simpleProductUrl+'/'+freshId,{
+    name:'Fresh QA Soap',sku:'QA-SOAP',unitPriceMinor:2600,active:true,categoryId:catId
+  })).statusCode,422,'Archived category must not be newly selected');
+  assert.equal((await send('PATCH',simpleProductUrl+'/'+freshId,{
+    name:'Fresh QA Soap',sku:'QA-SOAP',unitPriceMinor:2600,active:true,categoryId:null
+  })).statusCode,200,'Explicit null clears category');
+  assert.equal((await send('GET',simpleProductUrl)).json().products.find((p:{id:string})=>p.id===freshId).categoryId,null);
+  const changedCategory=await owner.query(
+    "SELECT count(*)::int AS total FROM audit_events WHERE shop_id=$1 AND target_id=$2 AND action='RETAIL_PRODUCT_CATEGORY_CHANGED'",
+    [ids.shopA,freshId]);
+  assert.equal(changedCategory.rows[0].total,1,'Inline category change is audited once');
   assert.equal((await send('PATCH',prodA+'/'+newer.json().id+'/category',{categoryId:catId})).statusCode,422);
   assert.equal((await send('PATCH',prodA+'/'+newer.json().id+'/category',{categoryId:null})).statusCode,200);
   assert.ok((await send('GET',prodA+'?categoryId=uncategorized')).json().products.some(

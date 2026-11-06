@@ -18,7 +18,8 @@ export const templateOptions:{value:ReceiptTemplate;label:string;detail:string;c
   {value:'blue',label:'Corporate Blue',detail:'ইন্টারন্যাশনাল ব্যবসায়িক ডিজাইন',color:true},
   {value:'emerald',label:'Emerald Signature',detail:'সফট সবুজ, আধুনিক ব্র্যান্ডিং',color:true}
 ];
-export type ShopProduct={id:string;name:string;sku:string;unitPriceMinor:number;costPriceMinor?:number|null;active:boolean;trackStock:boolean;stockOnHand:number;reservedPieces?:number;availablePieces?:number;barcodeCode:string;imageUrl?:string};
+export type ShopProduct={id:string;name:string;sku:string;unitPriceMinor:number;costPriceMinor?:number|null;categoryId?:string|null;active:boolean;trackStock:boolean;stockOnHand:number;reservedPieces?:number;availablePieces?:number;barcodeCode:string;imageUrl?:string};
+type CatalogCategory={id:string;name:string;archivedAt:string|null};
 export type ShopBranding={
   name:string;address:string;phone:string;footer:string;
   logoDataUrl:string|null;defaultPaper:PrintPaper;defaultTemplate:ReceiptTemplate;
@@ -48,6 +49,7 @@ const stockMovementName=(kind:string):string=>({INITIAL:'প্রাথমি�
 
 export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjustmentOpened}:{shopId:string;onSaved?:()=>void;stockAdjustProductId?:string|null;onStockAdjustmentOpened?:()=>void}){
   const [items,setItems]=useState<ShopProduct[]>([]);
+  const [categories,setCategories]=useState<CatalogCategory[]>([]),[categoryId,setCategoryId]=useState('');
   const [name,setName]=useState(''),[sku,setSku]=useState(''),[price,setPrice]=useState(''),[costPrice,setCostPrice]=useState('');
   const [editing,setEditing]=useState<string|null>(null);
   const [trackStock,setTrackStock]=useState(false),[initialStock,setInitialStock]=useState('0');
@@ -68,9 +70,14 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
     const result=await storeFetch<{products:ShopProduct[]}>('/shops/'+shopId+'/products');
     setItems(result.products);
   }
-  useEffect(()=>{setItems([]);void reload().catch(e=>setError(e.message));},[shopId]);
+  useEffect(()=>{
+    setItems([]);setCategories([]);
+    void reload().catch(e=>setError(e.message));
+    void storeFetch<{categories:CatalogCategory[]}>('/shops/'+shopId+'/retail/categories')
+      .then(result=>setCategories(result.categories)).catch(e=>setError(e.message));
+  },[shopId]);
   useEffect(()=>{if(!stockAdjustProductId)return;const target=items.find(p=>p.id===stockAdjustProductId);if(!target)return;setAdjusting(target);onStockAdjustmentOpened?.();},[stockAdjustProductId,items,onStockAdjustmentOpened]);
-  function clear(){setEditing(null);setName('');setSku('');setPrice('');setCostPrice('');setTrackStock(false);setInitialStock('0');setConfirmStockResume(false);}
+  function clear(){setEditing(null);setName('');setSku('');setPrice('');setCostPrice('');setCategoryId('');setTrackStock(false);setInitialStock('0');setConfirmStockResume(false);}
   const editingProduct=items.find(p=>p.id===editing);
   const resumingStock=!!editingProduct&&!editingProduct.trackStock&&trackStock;
   async function submit(e:React.FormEvent){
@@ -80,7 +87,7 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
     try{
       const costPriceMinor=costPrice.trim()===''?null:takaToMinor(costPrice);
       if(costPriceMinor!==null&&costPriceMinor>10_000_000_000)throw new Error('ক্রয়মূল্য সর্বোচ্চ ১০ কোটি টাকা হতে পারে।');
-      const payload={name,sku,unitPriceMinor:takaToMinor(price),costPriceMinor,active:editing?(items.find(p=>p.id===editing)?.active??true):true,trackStock,...(editing?{}:{initialStockPieces:Number(initialStock)})};
+      const payload={name,sku,unitPriceMinor:takaToMinor(price),costPriceMinor,categoryId:categoryId||null,active:editing?(items.find(p=>p.id===editing)?.active??true):true,trackStock,...(editing?{}:{initialStockPieces:Number(initialStock)})};
       await storeFetch('/shops/'+shopId+'/products'+(editing?'/'+editing:''),editing?'PATCH':'POST',payload);
       await reload();onSaved?.();clear();
       if(window.matchMedia('(max-width:680px)').matches)setFormOpen(false);
@@ -101,7 +108,7 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
   const activeCount=items.filter(p=>p.active).length;
   const trackedCount=items.filter(p=>p.trackStock).length;
   function beginEdit(p:ShopProduct){
-    setEditing(p.id);setName(p.name);setSku(p.sku);setPrice(priceText(p.unitPriceMinor));setCostPrice(p.costPriceMinor==null?'':priceText(p.costPriceMinor));setTrackStock(p.trackStock);
+    setEditing(p.id);setName(p.name);setSku(p.sku);setPrice(priceText(p.unitPriceMinor));setCostPrice(p.costPriceMinor==null?'':priceText(p.costPriceMinor));setCategoryId(p.categoryId??'');setTrackStock(p.trackStock);
     setConfirmStockResume(false);setError('');setNotice('');setFormOpen(true);
     if(window.matchMedia('(max-width:680px)').matches)window.requestAnimationFrame(()=>formRef.current?.scrollIntoView({behavior:'smooth',block:'start'}));
   }
@@ -151,6 +158,13 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
           <form className="tool-fields catalog-fields" onSubmit={submit}>
             <label>পণ্যের নাম<input required maxLength={160} value={name} onChange={e=>setName(e.target.value)} placeholder="যেমন: মিনারেল ওয়াটার ১ লিটার"/></label>
             <label>SKU / কোড (ঐচ্ছিক)<input maxLength={48} value={sku} onChange={e=>setSku(e.target.value)} placeholder="PRD-001"/></label>
+            <label>ক্যাটাগরি (ঐচ্ছিক)
+              <select aria-label="পণ্যের ক্যাটাগরি" value={categoryId} onChange={e=>setCategoryId(e.target.value)}>
+                <option value="">ক্যাটাগরি নেই</option>
+                {categories.filter(c=>!c.archivedAt).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
+                {categoryId&&!categories.some(c=>c.id===categoryId&&!c.archivedAt)&&<option value={categoryId}>পূর্বের / আর্কাইভ ক্যাটাগরি</option>}
+              </select>
+            </label>
             <div className="catalog-pricing-fields">
               <label>ক্রয় মূল্য (৳) — ঐচ্ছিক<input aria-label="ক্রয় মূল্য (৳)" inputMode="decimal" value={costPrice} onChange={e=>setCostPrice(e.target.value)} placeholder="অজানা"/><small className="tool-muted">শুধু মালিক দেখতে পারবেন।</small></label>
               <label>বিক্রয় মূল্য (৳)<input required inputMode="decimal" value={price} onChange={e=>setPrice(e.target.value)} placeholder="0.00"/></label>
@@ -203,7 +217,7 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
                 <label className="stock-product-actions catalog-product-title">
                   <input aria-label={p.name+' নির্বাচন'} type="checkbox" checked={selected.includes(p.id)} onChange={e=>setSelected(v=>e.target.checked?[...v.filter(id=>id!==p.id),p.id]:v.filter(id=>id!==p.id))}/>
                   <span className="catalog-product-icon"><ProductImageThumbnail key={p.id+'-'+imageRevision} shopId={shopId} productId={p.id}/></span>
-                  <span className="catalog-product-name"><strong>{p.name}</strong><small>{p.sku||'কোনো SKU নেই'}</small></span>
+                  <span className="catalog-product-name"><strong>{p.name}</strong><small>{p.sku||'কোনো SKU নেই'}{p.categoryId?' · '+(categories.find(c=>c.id===p.categoryId)?.name??'আর্কাইভ ক্যাটাগরি'):''}</small></span>
                 </label>
                 <div className="catalog-badges">
                   <span className={'catalog-status '+(p.active?'status-active':'status-inactive')}>{p.active?'চালু':'বন্ধ'}</span>

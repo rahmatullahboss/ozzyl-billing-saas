@@ -18,6 +18,12 @@ test('owner: cost + stock same product save, compact staff, owner permissions in
   test.setTimeout(90_000);
   await newShop(page,'retail-ux');
   await page.locator('.sidebar nav').getByRole('button',{name:'পণ্য তালিকা'}).click();
+  await page.getByRole('button',{name:'ক্যাটাগরি ও কস্ট প্রাইস'}).click();
+  await page.locator('.retail-category-form input').fill('Personal Care');
+  await page.locator('.retail-category-form').getByRole('button',{name:'যোগ'}).click();
+  await expect(page.locator('.retail-category-options')).toContainText('Personal Care');
+  await page.getByRole('button',{name:'পণ্য ও স্টক'}).click();
+  await page.getByLabel('পণ্যের ক্যাটাগরি').selectOption({label:'Personal Care'});
   await page.getByLabel('পণ্যের নাম',{exact:true}).fill('Retail Cost QA');
   await page.getByLabel('SKU / কোড (ঐচ্ছিক)').fill('SKU-U01');
   await page.getByLabel('ক্রয় মূল্য (৳)',{exact:true}).fill('80.25');
@@ -32,13 +38,19 @@ test('owner: cost + stock same product save, compact staff, owner permissions in
     const me=await fetch('/api/me').then(r=>r.json());
     const list=await fetch('/api/shops/'+me.shops[0].id+'/products').then(r=>r.json());
     return list.products.find((x:{sku:string})=>x.sku==='SKU-U01') as
-      {id:string;costPriceMinor:number;unitPriceMinor:number;stockOnHand:number};
+      {id:string;costPriceMinor:number;unitPriceMinor:number;stockOnHand:number;categoryId:string};
   });
   expect(product.costPriceMinor).toBe(8025);
   expect(product.unitPriceMinor).toBe(10050);
   expect(product.stockOnHand).toBe(24);
+  const categories=await page.evaluate(async()=>{
+    const me=await fetch('/api/me').then(r=>r.json());
+    return (await fetch('/api/shops/'+me.shops[0].id+'/retail/categories').then(r=>r.json())).categories as {id:string;name:string}[];
+  });
+  expect(product.categoryId).toBe(categories.find(c=>c.name==='Personal Care')?.id);
 
   await page.getByRole('button',{name:'Retail Cost QA সম্পাদনা'}).click();
+  await expect(page.getByLabel('পণ্যের ক্যাটাগরি')).toHaveValue(product.categoryId);
   await expect(page.getByLabel('ক্রয় মূল্য (৳)',{exact:true})).toHaveValue('80.25');
   await page.getByLabel('ক্রয় মূল্য (৳)',{exact:true}).fill('65.00');
   await page.getByRole('button',{name:'পরিবর্তন সেভ করুন'}).click();

@@ -6,7 +6,7 @@
 - **Fast sale:** পণ্য/ম্যানুয়াল লাইন → গ্রাহকের নাম ও বাংলাদেশি মোবাইল → ঐচ্ছিক ডিসকাউন্ট → পুরো পেমেন্ট → অ্যাটমিক বিল ও স্টক → সেটিংসে নির্ধারিত কাগজে প্রিন্ট। সাধারণ বিক্রয়ে extra modal/approval নেই।
 - **Advanced, optional:** একই checkout থেকে বাকি/অগ্রিম ও পরে/আংশিক পণ্য দেওয়া; Owner-এর আলাদা মেমো, কিস্তি, stock reservation/handover, CSV; ordinary full-refund API দিয়ে tracked order reverse করা নিরাপদ নয়।
 - **Customer:** shop-scoped নাম/ফোন/ঠিকানা, search/create, history, bill snapshot, owner archive/restore; cashier cross-shop history বা owner-only cost দেখতে পারে না।
-- **Products:** নাম/SKU/বিক্রয়মূল্য/স্টক, barcode/labels, category ও owner-only cost আগে পৃথক পেজে ছিল। Current change একই পণ্য এন্ট্রি/এডিটে ঐচ্ছিক cost দেয়; কোনো নতুন table, worker, ledger বা migration নেই।
+- **Products:** নাম/SKU, **একই ফর্মে ঐচ্ছিক category + owner-only cost + বিক্রয়মূল্য + প্রাথমিক স্টক**; category পূর্বের পৃথক management page-এও সম্পাদনাযোগ্য। Current change নতুন table, worker, ledger বা migration যোগ করে না; 024 migration finance counter protection-এর জন্য আলাদা।
 - **Staff & invoice:** আমন্ত্রণ/রিভোক/রিঅ্যাক্টিভেট, A4/A5/POS58/POS80 সেভ করা ডিজাইন, refund evidence, owner reports, mobile checkout।
 
 ## Official-product benchmark (published capability, not an exact UX screenshot comparison)
@@ -38,9 +38,9 @@
 | P0 | Product Entry cost directly | Owner can enter/edit/clear cost alongside selling price, existing cost preserved by older API callers; cashier JSON excludes; audit event + DB atomicity; no new migration | এই branch-এ implement + isolated tests |
 | P0 (release) | Fresh encrypted production backup/restore + current image & app health | Fresh R2 checksum, isolated restored DB & existing media, preflight and rollback; app-only deploy; live tenant 401/403 checks | Gate pending for **new** commit; old release `347a69a` certified separately |
 | P1 | Customer detail compact tabs: Summary / Orders / Due | Mobile drawer scroll without repeated header; due accurately excludes voided; shop-owner-only detail; infinite history not rendered in one payload | Future UI/API bounded feature |
-| P1 | Due & delivery quick chips: Unpaid / Partial / Overdue delivery / Cancelled | Server-filtered 25/page and independent finance/physical status; filters cannot expose cross-tenant data or wrong due | Future small enhancement |
-| P1 | Catalog entry with category inline | Select category when adding/editing product, continue to support separate category management; atomic save; no double network round trip | Future after owner UX signoff |
-| P1 | Reports: sale issuance vs payment-day collections vs refund-day outflow | Date timezone, historical cash movement, partial payments and void tests; never label net sale as cash-in-hand | Finance F4 |
+| P1 | Due & delivery quick chips | Server-filtered 25/page and independent finance/physical status, no cross-tenant leakage or wrong due | Implemented in source: All/Due/Delivery/Overdue/Completed; other granular filters remain optional |
+| P1 | Catalog entry with category inline | Owner selects active same-shop category when adding/editing product; atomic one-request save with cost/price/stock; existing clients preserve assignment | Implemented in source, isolated PostgreSQL + Chrome QA PASS; live pending |
+| P1 | Reports: sale issuance vs payment-day collections vs refund-date record | Date timezone, historical cash movement, partial payments and void tests; never label sales as cash-in-hand or refund record as bank reversal | Finance F4 partial implementation in source; live pending |
 | P1 | Device print and p95 latency UAT | Real POS58/POS80 printer, A5 margins, Bengali text/cutter; p95 measured on representative data | Human/production acceptance |
 | P1 | Backup alerts & recovery | Approved notification destination, restore nonempty media archive and realistic RTO/RPO | F2 |
 | P2 | Owner-controlled CSV customer export/import | Idempotent same-shop phone dedupe; validation preview, permissions, privacy, rate limits; no automatic destructive merge | Later |

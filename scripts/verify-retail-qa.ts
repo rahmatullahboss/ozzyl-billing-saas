@@ -46,9 +46,10 @@ async function main(){
   try{
     await admin.query('CREATE DATABASE "'+name+'"');
     created=true;
-    // Product UI smoke runs focused DB assertions here. The general and tracked
-    // release modes still execute every generic test before their browser suites.
-    const commands:readonly (readonly string[])[]=process.env.OZZYL_RETAIL_BROWSER_QA==='product' ? [
+    // Focused product/UX browser smoke uses dedicated catalog DB assertions.
+    // General and tracked release modes still run the complete backend suite.
+    const focusedUiQa=['product','ux'].includes(process.env.OZZYL_RETAIL_BROWSER_QA??'');
+    const commands:readonly (readonly string[])[]=focusedUiQa ? [
       ['npm','run','db:migrate'],['npm','run','db:migrate'],
       ['npx','tsx','--test','tests/retail-catalog.test.ts'],
       ['npx','tsx','scripts/verify-retail-restore.ts']
