@@ -1,0 +1,83 @@
+/* Isolated Expense Voucher: black/white low-ink A4/A5 print. */
+.expense-voucher-overlay{position:fixed;inset:0;z-index:1200;background:#0d2835c5;display:flex;align-items:flex-start;justify-content:center;overflow:auto;padding:22px}
+.expense-voucher-dialog{font-family:'Hind Siliguri',sans-serif;background:#f4f7f6;border-radius:16px;width:min(790px,100%);max-height:calc(100vh - 44px);display:flex;flex-direction:column;min-width:0;overflow:hidden;box-shadow:0 24px 80px #092c3450}
+.expense-voucher-toolbar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:17px 20px;background:#fff;border-bottom:1px solid #dfe9e5}
+.expense-voucher-toolbar small{font:700 10px 'DM Sans',sans-serif;letter-spacing:.13em;color:#078875}
+.expense-voucher-toolbar h2{font-size:19px;color:#123944;margin:5px 0 0}
+.expense-voucher-close{display:grid;place-items:center;width:36px;height:36px;border:1px solid #dce9e3;border-radius:9px;background:white;color:#456667;cursor:pointer}
+.expense-voucher-actions{display:flex;flex-wrap:wrap;align-items:center;gap:9px;padding:15px 20px 0}
+.expense-voucher-actions label{display:flex;align-items:center;gap:9px;color:#55736e;font-size:12px;margin-right:auto;font-weight:700}
+.expense-voucher-actions select{min-height:39px;border-radius:8px;border:1px solid #ceded8;background:#fff;padding:7px 11px;color:#294b4c}
+.expense-voucher-actions button{display:inline-flex;align-items:center;justify-content:center;gap:7px;border-radius:9px;border:1px solid #cce5d9;background:white;color:#087763;padding:9px 13px;font-size:12px;font-weight:700;min-height:39px;cursor:pointer}
+.expense-voucher-actions button:nth-of-type(1){color:white;background:#078875;border-color:#078875}
+.expense-voucher-help{padding:0 20px;color:#718d87;font-size:11px;margin:10px 0}
+.expense-voucher-paper-preview{overflow:auto;padding:16px;background:#ebf0ef;flex:1}
+.expense-voucher-paper-preview>.expense-voucher-sheet{background:#fff;box-shadow:0 8px 25px #12394415;margin:0 auto;width:min(100%,640px);min-height:420px;padding:31px 34px}
+.expense-voucher-print{display:none}
+.expense-voucher-sheet{font-family:'Hind Siliguri',system-ui,sans-serif;color:#111;line-height:1.55;font-size:11px}
+.expense-voucher-sheet *{box-sizing:border-box}
+.expense-voucher-head{display:flex;align-items:center;gap:13px;padding-bottom:17px;border-bottom:2px solid #111}
+.expense-voucher-mark{width:43px;height:43px;border:2px solid #111;display:grid;place-items:center;border-radius:50%;font:900 22px 'DM Sans',sans-serif;flex:none}
+.expense-voucher-head>div:nth-child(2){flex:1;min-width:0}
+.expense-voucher-shop{font-size:15px;font-weight:800;overflow-wrap:anywhere}
+.expense-voucher-head strong{display:block;font-size:20px;line-height:1.35}
+.expense-voucher-head small{display:block;font-size:9px;letter-spacing:.07em}
+.expense-voucher-status{border:1px solid #111;border-radius:2px;padding:4px 8px;font-size:10px;font-weight:750;white-space:nowrap}
+.expense-voucher-meta{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;padding:15px 0;border-bottom:1px solid #999}
+.expense-voucher-meta small{display:block;font-size:9px;color:#555}
+.expense-voucher-meta strong{display:block;font-size:11px;margin-top:4px;overflow-wrap:anywhere}
+.expense-voucher-section{padding-top:19px;break-inside:avoid}
+.expense-voucher-section h3{font-size:13px;margin:0 0 10px;padding-bottom:5px;border-bottom:1px solid #999}
+.expense-voucher-section dl{margin:0}
+.expense-voucher-section dl>div{display:grid;grid-template-columns:110px minmax(0,1fr);gap:12px;padding:4px 0}
+.expense-voucher-section dt{color:#555}
+.expense-voucher-section dd{margin:0;font-weight:650;overflow-wrap:anywhere}
+.expense-voucher-total,.expense-voucher-sum{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:7px 0}
+.expense-voucher-total{border-bottom:1px dashed #aaa;font-weight:750}
+.expense-voucher-total strong{font-size:18px}
+.expense-voucher-sum.outstanding{border-top:1px solid #333;font-weight:800;margin-top:5px}
+.expense-voucher-section table{border-collapse:collapse;width:100%;min-width:0;font-size:10px;text-align:left}
+.expense-voucher-section th,.expense-voucher-section td{border:1px solid #777;padding:7px 8px;background:white;color:#111;text-align:left;font-size:10px;overflow-wrap:anywhere}
+.expense-voucher-section .amount{text-align:right;white-space:nowrap}
+.expense-voucher-void{font-weight:800;border:2px solid #111;padding:9px;text-align:center;margin:22px 0}
+.expense-voucher-footer{margin-top:70px;break-inside:avoid}
+.expense-voucher-footer>div{display:flex;justify-content:space-between;gap:25px}
+.expense-voucher-footer>div span{border-top:1px solid #333;padding-top:6px;min-width:125px;text-align:center}
+.expense-voucher-footer p{font-size:9px;text-align:center;border-top:1px dashed #aaa;padding-top:10px;margin-top:27px}
+@media(max-width:550px){
+  .expense-voucher-overlay{padding:0}
+  .expense-voucher-dialog{width:100%;height:100dvh;max-height:none;border-radius:0}
+  .expense-voucher-toolbar{padding:14px}
+  .expense-voucher-actions{padding:12px 14px 0}
+  .expense-voucher-actions label{width:100%}
+  .expense-voucher-actions button{flex:1}
+  .expense-voucher-paper-preview{padding:10px}
+  .expense-voucher-paper-preview>.expense-voucher-sheet{padding:18px 12px}
+  .expense-voucher-head{gap:7px;flex-wrap:wrap}
+  .expense-voucher-head strong{font-size:15px}
+  .expense-voucher-head small{font-size:8px}
+  .expense-voucher-shop{font-size:12px}
+  .expense-voucher-mark{width:34px;height:34px;font-size:18px}
+  .expense-voucher-status{font-size:9px}
+  .expense-voucher-meta{gap:5px}
+  .expense-voucher-meta strong{font-size:9px}
+  .expense-voucher-section dl>div{grid-template-columns:75px minmax(0,1fr)}
+}
+@page expense-a4 {size:A4 portrait;margin:12mm}
+@page expense-a5 {size:A5 portrait;margin:9mm}
+@media print {
+  /* Portal is a direct child of BODY: never print the authenticated app, other receipts or preview. */
+  body:has(#expense-voucher-print) .app,
+  body:has(#expense-voucher-print) .modal-wrap,
+  body:has(#expense-voucher-print) .print-only,
+  body:has(#expense-voucher-print) .expense-voucher-overlay {display:none!important}
+  html:has(#expense-voucher-print),body:has(#expense-voucher-print){width:auto!important;min-height:0!important;margin:0!important;padding:0!important;background:#fff!important}
+  body:has(#expense-voucher-print)>:not(#expense-voucher-print){display:none!important}
+  body:has(#expense-voucher-print) #expense-voucher-print {display:block!important;position:static!important;overflow:visible!important;margin:0!important;color:#000!important;background:#fff!important}
+  #expense-voucher-print.expense-paper-a4{page:expense-a4;width:100%}
+  #expense-voucher-print.expense-paper-a5{page:expense-a5;width:100%}
+  #expense-voucher-print .expense-voucher-sheet{color:black!important;background:white!important;box-shadow:none!important;max-width:100%;padding:0;margin:0;break-after:auto}
+  #expense-voucher-print .expense-voucher-section{break-inside:avoid}
+  #expense-voucher-print table{border-collapse:collapse}
+  #expense-voucher-print tr{break-inside:avoid}
+}
