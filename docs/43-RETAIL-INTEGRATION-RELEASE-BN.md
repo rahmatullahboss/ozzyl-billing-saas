@@ -4,7 +4,7 @@
 Main Agent 00 integrates R01 catalog/cost (011), R02 product media (012), R03 stock alerts/damage (013),
 R06 audit (014), R07 staff reactivation (no migration), R05 POS shortcuts/theme (no migration),
 and R09 QA-only tax calculation (016). **No refund module (015) is integrated yet.**
-Expense migration (010) remains owned by Expense Agent 00 and must merge before retail release.
+Expense Management integration from local `main` (Expense migration 010, routes and UI) was merged into the Retail candidate after its own agent's integration. This is still an isolated candidate, not a production release.
 Existing Fastify 5 + PostgreSQL + React/Vite is unchanged.
 
 ## Source / freeze
@@ -15,8 +15,7 @@ R06 89dc9942, R07 114fa42d, R09 64dbdb7e; cherry-picked without force push.
 These source branches stay unchanged. No production/customer data used in integration.
 
 ## Mandatory gates
-- Before any retail migration: latest Expense Agent 00 candidate merged and independently
-  tested, with migration 010 before 011/012/013/014/016. Migration 015 awaits R08.
+- Expense migration 010 precedes Retail 011/012/013/014/016 in the combined migration runner. Verify final current main parity and independent whole-candidate tests before release. Migration 015 awaits R08.
 - Confirm encryption R2 backup, restore DB to an isolated throwaway DB, verify catalog,
   category, cost, stock ledger, audit, tax default-off, and shared finance invariants.
 - Product media is **NOT** covered by a PostgreSQL-only backup: production upload cannot
@@ -50,8 +49,8 @@ These source branches stay unchanged. No production/customer data used in integr
    ONLY after every gate above; rollback must preserve original invoices and stock.
 
 ## Known pending issues
-- Final merged candidate and production deployment not yet verified.
-- Media host directory and encrypted media backup/restore not provisioned.
-- R08 refunds and R04 product-level analytics still to be integrated.
+- Expense+Retail combined candidate passes TypeScript, unit/API, build and local DB restore checks. However final main merge, R10/R11 signoffs and production deployment are not completed.
+- Media host directory and encrypted media backup/restore not provisioned; offsiteBackup=false during local QA restore. Do not activate uploads on production.
+- R08 refunds and R04 product-level analytics still to be integrated. Tax remains forced OFF in production.
 - Audit IP is nullable; past events cannot be retroactively attributed.
 - Real hardware/image UAT and independent QA reviewers R10/R11 pending.

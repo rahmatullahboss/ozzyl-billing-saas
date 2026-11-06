@@ -17,6 +17,7 @@ import { makeCsv } from './csv.js';
 import {applySaleStock,reverseInvoiceStock,StockError,MAX_PIECES} from './stock.js';
 import {verifyGoogleIdToken,type GoogleIdentity} from './google-identity.js';
 import {registerGoogleAuthRoutes,GoogleAuthError} from './google-routes.js';
+import {registerExpenseRoutes} from './expense-routes.js';
 import {registerRetailCatalogRoutes} from './retail/catalog-routes.js';
 import {registerProductMediaRoutes} from './retail/media-routes.js';
 import {registerRetailStockAlertsRoutes} from './retail/stock-alert-routes.js';
@@ -976,6 +977,8 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       return {ok:true,alreadyVoided:false};
     });
   });
+  // Expense Management V1: owner-only, shop-scoped Fastify routes.
+  registerExpenseRoutes(app,{requireShop,requireActive});
   // In a shop pilot the compiled React app and API share one HTTPS origin.
   if(config.production || process.env.SERVE_WEB==='true'){
     await app.register(fastifyStatic,{root:resolve(process.cwd(),'dist/web'),prefix:'/'});

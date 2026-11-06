@@ -8,9 +8,9 @@ const number=new Intl.NumberFormat('bn-BD',{maximumFractionDigits:0});
 function DashboardCard({title,value,sub,icon}:{title:string;value:string;sub:string;icon:React.ReactNode}){
   return <div className="saas-kpi"><div className="saas-kpi-label"><span>{title}</span><span className="saas-kpi-icon">{icon}</span></div><strong>{value}</strong><small>{sub}</small></div>;
 }
-export function OwnerDashboard({shopName,report,loading,openBilling,openReports,openSettings,openBill}:{
+export function OwnerDashboard({shopName,report,loading,openBilling,openReports,openExpenses,openSettings,openBill}:{
   shopName:string;report:(ReportVisualData&{bills:RecentBill[]})|null;loading:boolean;
-  openBilling:()=>void;openReports:()=>void;openSettings:()=>void;openBill:(id:string)=>void;
+  openBilling:()=>void;openReports:()=>void;openExpenses:()=>void;openSettings:()=>void;openBill:(id:string)=>void;
 }){
   const total=report?.totalMinor??0,successful=report?.count??0,voided=report?.voidCount??0;
   const method=report?.byPayment.reduce<{method:string;totalMinor:number}|null>((best,x)=>!best||x.totalMinor>best.totalMinor?x:best,null);
@@ -24,7 +24,7 @@ export function OwnerDashboard({shopName,report,loading,openBilling,openReports,
       <DashboardCard title="প্রধান পেমেন্ট" value={payName} sub={method?formatBDT(method.totalMinor):'কোনো বিক্রি নেই'} icon={<TrendingUp size={19}/>}/>
     </div>
     <div className="dashboard-actions"><div><strong>দ্রুত কাজ করুন</strong><span>আপনার দোকানের গুরুত্বপূর্ণ কাজ এক জায়গায়</span></div>
-      <button onClick={openBilling}><Plus size={17}/>নতুন বিল</button><button onClick={openReports}><BarChart3 size={17}/>পূর্ণ রিপোর্ট</button><button onClick={openSettings}><Settings2 size={17}/>বিলের ডিজাইন</button>
+      <button onClick={openBilling}><Plus size={17}/>নতুন বিল</button><button onClick={openReports}><BarChart3 size={17}/>পূর্ণ রিপোর্ট</button><button onClick={openExpenses}><Wallet size={17}/>খরচ দেখুন</button><button onClick={openSettings}><Settings2 size={17}/>বিলের ডিজাইন</button>
     </div>
     {loading&&<p className="insight-loading" role="status">ড্যাশবোর্ড আপডেট হচ্ছে…</p>}
     {report&&<ReportInsights report={report} loading={loading}/>}

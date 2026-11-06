@@ -1,9 +1,9 @@
 import React,{useState} from 'react';
 import {ThemeToggle} from './retail/ThemeToggle.js';
-import {BarChart3,ChevronRight,FileText,LayoutDashboard,LogOut,Menu,Package,Plus,Settings2,Shield,ShoppingBag,Users,X} from 'lucide-react';
+import {BarChart3,ChevronRight,FileText,LayoutDashboard,LogOut,Menu,Package,Plus,Settings2,Shield,ShoppingBag,Users,Wallet,X} from 'lucide-react';
 import './mobile-experience.css';
 
-export type MobileView='dashboard'|'billing'|'today'|'reports'|'staff'|'catalog'|'stock'|'audit'|'branding'|'platform';
+export type MobileView='dashboard'|'billing'|'today'|'reports'|'expenses'|'staff'|'catalog'|'stock'|'audit'|'branding'|'platform';
 
 type Item={id:MobileView;label:string;icon:React.ReactNode;ownerOnly?:boolean;adminOnly?:boolean};
 const items:Item[]=[
@@ -11,6 +11,7 @@ const items:Item[]=[
   {id:'billing',label:'নতুন বিল',icon:<Plus size={22}/>},
   {id:'today',label:'বিল হিসাব',icon:<FileText size={21}/>},
   {id:'reports',label:'রিপোর্ট',icon:<BarChart3 size={21}/>,ownerOnly:true},
+  {id:'expenses',label:'খরচ ব্যবস্থাপনা',icon:<Wallet size={21}/>,ownerOnly:true},
   {id:'catalog',label:'পণ্য তালিকা',icon:<Package size={21}/>,ownerOnly:true},
   {id:'stock',label:'স্টক সতর্কতা',icon:<Package size={21}/>,ownerOnly:true},
   {id:'audit',label:'অডিট হিস্টরি',icon:<Shield size={21}/>,ownerOnly:true},
