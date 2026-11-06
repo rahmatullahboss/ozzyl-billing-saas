@@ -1,0 +1,75 @@
+/* Compact dashboard status and dedicated identity/subscription settings.
+   This file changes presentation only; subscription policy and account security remain server-authoritative. */
+.dashboard-heading-actions{display:flex;align-items:center;justify-content:flex-end;gap:10px;flex-wrap:wrap}
+.dashboard-heading-actions>.primary{white-space:nowrap}
+.dashboard-subscription-chip{
+  display:inline-flex;align-items:center;justify-content:center;gap:7px;
+  max-width:100%;min-height:36px;padding:7px 11px;
+  border:1px solid #cde8dc;border-radius:100px;background:#effaf4;
+  color:#157658;font-size:11px;font-weight:800;line-height:1.3;
+  box-shadow:0 1px 3px #0c5a3620;cursor:pointer;
+}
+.dashboard-subscription-chip span{white-space:nowrap}
+.dashboard-subscription-chip svg{flex-shrink:0}
+.dashboard-subscription-chip:hover{background:#e2f5e9;border-color:#9bd1b5}
+.dashboard-subscription-chip:focus-visible{outline:3px solid #20ad86;outline-offset:3px}
+.dashboard-subscription-chip.subscription-chip-warning{background:#fff8e8;border-color:#eacb8e;color:#925d14}
+.dashboard-subscription-chip.subscription-chip-warning:hover{background:#fff1cd}
+.dashboard-subscription-chip.subscription-chip-expired{background:#fff0ed;border-color:#edbdb7;color:#ab443e}
+.dashboard-subscription-chip.subscription-chip-expired:hover{background:#ffe3df}
+
+.account-settings-page{width:100%;min-width:0}
+.account-settings-heading{margin-bottom:20px}
+.account-settings-sections{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;max-width:920px}
+.account-settings-section{
+  padding:22px 24px;min-width:0;background:#fff;
+  border:1px solid #dcece6;border-radius:16px;
+}
+.account-settings-section-head{display:flex;gap:12px;align-items:flex-start;margin-bottom:17px}
+.account-settings-icon{
+  width:39px;height:39px;flex:0 0 39px;display:grid;place-items:center;
+  border-radius:11px;color:#098976;background:#e8f7f0
+}
+.account-settings-section-head>div{min-width:0}
+.account-settings-section-head h2{font-size:16px;color:#193d3f;margin:0 0 4px;line-height:1.4}
+.account-settings-section-head p{color:#6e8a89;font-size:12px;line-height:1.65;margin:0}
+.account-settings-subscription .subscription-notice{margin:0;border-radius:12px}
+.account-settings-login .account-security-settings{
+  border:1px solid #dce9e4;background:#f9fcfa;border-radius:12px;margin:0;
+}
+.account-security-settings .account-security-heading{
+  display:flex;align-items:center;gap:9px;margin:0;padding:13px 16px;
+  color:#275d56;font-size:13px;font-weight:800;line-height:1.4;
+}
+.account-security-settings .account-security-body{padding:16px;background:#fff;border-radius:0 0 12px 12px}
+.account-security-settings .account-security-email{font-weight:650;color:#334e54}
+.account-settings-footnote{
+  display:flex;align-items:flex-start;gap:8px;color:#75918e;font-size:11px;
+  margin:13px 0 0;line-height:1.6
+}
+.account-settings-footnote svg{flex:0 0 auto;margin-top:1px}
+.account-settings-link{
+  display:inline-flex;align-items:center;justify-content:center;gap:7px;
+  width:auto;min-height:41px;background:#f6fbf8;border-color:#bfe3d6;
+}
+.account-settings-link:hover{background:#e8f8f0}
+@media(max-width:900px){
+  .dashboard-heading-actions{justify-content:flex-start}
+  .account-settings-sections{max-width:none}
+}
+@media(max-width:680px){
+  .app .saas-dashboard-heading{flex-wrap:wrap;align-items:flex-start}
+  .app .saas-dashboard-heading>div:first-child{flex:1 1 160px}
+  .app .dashboard-heading-actions{flex:1 1 auto;display:flex;justify-content:flex-start;gap:7px}
+  .app .dashboard-heading-actions>.primary{margin:0;min-height:40px;padding:9px 13px}
+  .app .dashboard-subscription-chip{min-height:39px;max-width:100%;padding:8px 10px}
+  .app .dashboard-subscription-chip span{white-space:normal}
+  .account-settings-section{padding:16px 14px}
+  .account-settings-section-head{gap:10px;margin-bottom:14px}
+  .account-settings-icon{width:35px;height:35px;flex-basis:35px}
+  .account-settings-subscription .subscription-contact{margin-left:0;width:100%}
+  .account-settings-link{width:100%}
+}
+@media print{
+  .dashboard-subscription-chip,.account-settings-page{display:none!important}
+}
