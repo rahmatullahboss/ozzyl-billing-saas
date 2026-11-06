@@ -1,0 +1,34 @@
+import {test,expect} from '@playwright/test';
+import {randomUUID} from 'node:crypto';
+import {mailLink} from '../tests/mailpit.js';
+
+test('special order memo and dues page inherit the shop A5 print preference',async({page})=>{
+  test.setTimeout(90_000);
+  const tag=randomUUID().slice(0,9),email='order-paper-'+tag+'@example.invalid';
+  await page.goto('/signup#signup');
+  await page.getByLabel('নাম',{exact:true}).fill('Paper QA Owner');
+  await page.getByLabel('দোকানের নাম').fill('Paper QA Shop '+tag);
+  await page.getByLabel('ইমেইল').fill(email);
+  await page.getByLabel('পাসওয়ার্ড').fill(['QA','Print','Pass','2026'].join(''));
+  await page.getByRole('button',{name:'দোকান তৈরি করুন'}).click();
+  await page.goto(await mailLink(email,'verify'));
+  await page.getByRole('button',{name:'দোকান ও বিল ডিজাইন'}).click();
+  await page.getByLabel('প্রিন্টারের ধরন').selectOption('PAGE');
+  await page.getByLabel('কাগজের মাপ').selectOption('A5');
+  await page.getByRole('button',{name:'দোকানের তথ্য সেভ করুন'}).click();
+  await expect(page.getByText('দোকানের তথ্য ও প্রিন্ট সেটিংস সেভ হয়েছে।')).toBeVisible();
+  await page.getByRole('button',{name:'নতুন বিল'}).click();
+  await page.getByLabel('পণ্যের নাম').fill('A5 order');
+  await page.getByLabel('দাম').fill('100');
+  await page.getByRole('button',{name:'বাকি / পরে ডেলিভারি (ঐচ্ছিক)'}).click();
+  const modal=page.getByRole('dialog',{name:'বাকি বা পরবর্তী ডেলিভারির বিল'});
+  await modal.getByLabel('গ্রাহকের নাম').fill('Paper Customer');
+  await modal.getByLabel('মোবাইল নম্বর').fill('01712345678');
+  await modal.getByRole('button',{name:'মেমো তৈরি করুন'}).click();
+  await expect(modal.getByText('বিল সফলভাবে তৈরি হয়েছে')).toBeVisible();
+  await expect(modal.getByLabel('বিশেষ মেমোর কাগজ')).toHaveValue('A5');
+  await modal.getByRole('button',{name:'বাকি / ডেলিভারি দেখুন'}).click();
+  await expect(page.getByRole('heading',{name:'বাকি টাকা ও ডেলিভারি'})).toBeVisible();
+  await page.locator('.tracked-list-item').first().click();
+  await expect(page.getByLabel('মেমোর প্রিন্ট সাইজ')).toHaveValue('A5');
+});

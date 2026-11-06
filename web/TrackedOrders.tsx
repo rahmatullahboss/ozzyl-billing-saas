@@ -5,7 +5,7 @@ import {formatBDT,takaToMinor} from '../src/money.js';
 import type {OrderPaymentMethod,TrackedOrderDto,TrackedOrderHandoverInput} from '../shared/order-delivery-contract.js';
 import {
   cancelTrackedOrder,collectTrackedPayment,dhakaDate,getOrderSummary,getTrackedOrder,
-  handoverTrackedOrder,listTrackedOrders,newOrderKey,OrderRequestError,readyTrackedOrder,
+  handoverTrackedOrder,listTrackedOrders,newOrderKey,getSavedOrderPaper,OrderRequestError,readyTrackedOrder,
   type CreateOrderReply,type TrackedOrderDetailResponse,type TrackedOrderFinancialSummary,type TrackedOrderListResponse
 } from './order-delivery-api.js';
 import {TrackedOrderPrint,type TrackedPrintMode} from './TrackedOrderPrint.js';
@@ -39,6 +39,11 @@ export function TrackedOrders({shopId,shopName,active}:{
   const [quantities,setQuantities]=useState<Record<string,string>>({});
   const [printTarget,setPrintTarget]=useState<PrintTarget|null>(null);
   const [paper,setPaper]=useState<PrintPaper>('POS80');
+  const paperChosen=useRef(false);
+  useEffect(()=>{let active=true;
+    void getSavedOrderPaper(shopId).then(value=>{if(active&&!paperChosen.current)setPaper(value);}).catch(()=>{});
+    return ()=>{active=false;};
+  },[shopId]);
   const attempt=useRef<Operation|null>(null);
   const frozen=busy||Boolean(attempt.current);
   async function refresh(p=page,q=searched){
@@ -172,7 +177,7 @@ export function TrackedOrders({shopId,shopName,active}:{
         <section className="tracked-order-detail" aria-label="নির্বাচিত অর্ডার">
           {!selected?<div className="tracked-empty"><ClipboardList size={28}/><p>মেমো নির্বাচন করলে টাকা আদায় ও পণ্য ডেলিভারির অপশন দেখবেন।</p></div>:<>
             <div className="tracked-detail-heading"><div><small>মেমো #{order!.invoiceNumber}</small><h2>{order!.customerName}</h2><p>{order!.customerPhone}</p></div>
-              <div className="tracked-print-settings"><label>কাগজ <select aria-label="মেমোর প্রিন্ট সাইজ" value={paper} onChange={e=>setPaper(e.target.value as PrintPaper)}>{paperOptions.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
+              <div className="tracked-print-settings"><label>কাগজ <select aria-label="মেমোর প্রিন্ট সাইজ" value={paper} onChange={e=>{paperChosen.current=true;setPaper(e.target.value as PrintPaper);}}>{paperOptions.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
               <button type="button" className="secondary" onClick={()=>print('invoice')}><Printer size={15}/>মেমো</button></div></div>
             <div className="tracked-summary-grid">
               <span>মোট: <b>{formatBDT(order!.totalMinor)}</b></span><span>জমা: <b>{formatBDT(order!.receivedMinor)}</b></span>

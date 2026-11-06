@@ -3,10 +3,16 @@ import type {
   TrackedOrderFinancialSummary, TrackedOrderHandoverInput, OrderPaymentMethod,
   OrderHandoverMethod
 } from '../shared/order-delivery-contract.js';
+import type {PrintPaper} from '../shared/print-profile-contract.js';
 
 export type {TrackedOrderDetailResponse, TrackedOrderListResponse, TrackedOrderFinancialSummary};
 export const dhakaDate=()=>new Date(Date.now()+6*60*60*1000).toISOString().slice(0,10);
 export const newOrderKey=()=>crypto.randomUUID();
+export async function getSavedOrderPaper(shopId:string):Promise<PrintPaper>{
+  const result=await orderApi<{defaultPaper?:PrintPaper}>(shopId,'/receipt-settings');
+  const choice=result.defaultPaper;
+  return choice&&(['POS58','POS80','A4','A5','LETTER'] as string[]).includes(choice)?choice:'POS80';
+}
 export class OrderRequestError extends Error{
   constructor(message:string,readonly status:number){super(message);this.name='OrderRequestError';}
 }

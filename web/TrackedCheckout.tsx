@@ -1,8 +1,8 @@
-import React,{useRef,useState} from 'react';
+import React,{useEffect,useRef,useState} from 'react';
 import {CheckCircle2,ChevronDown,Printer,X} from 'lucide-react';
 import {formatBDT,takaToMinor} from '../src/money.js';
 import type {CreateTrackedOrderInput,OrderHandoverMethod,OrderPaymentMethod} from '../shared/order-delivery-contract.js';
-import {buildTrackedDraft,createTrackedOrder,dhakaDate,newOrderKey,OrderRequestError,type CreateOrderReply} from './order-delivery-api.js';
+import {buildTrackedDraft,createTrackedOrder,dhakaDate,newOrderKey,getSavedOrderPaper,OrderRequestError,type CreateOrderReply} from './order-delivery-api.js';
 import {TrackedOrderPrint} from './TrackedOrderPrint.js';
 import {paperOptions} from './StoreTools.js';
 import type {PrintPaper} from '../shared/print-profile-contract.js';
@@ -27,6 +27,11 @@ export function TrackedCheckout({shopId,shopName,rows,totalMinor,method,onClose,
   const [busy,setBusy]=useState(false);
   const [created,setCreated]=useState<CreateOrderReply|null>(null);
   const [paper,setPaper]=useState<PrintPaper>('POS80');
+  const paperChosen=useRef(false);
+  useEffect(()=>{let active=true;
+    void getSavedOrderPaper(shopId).then(value=>{if(active&&!paperChosen.current)setPaper(value);}).catch(()=>{});
+    return ()=>{active=false;};
+  },[shopId]);
   const attempt=useRef<{key:string;body:CreateTrackedOrderInput}|null>(null);
   const locked=busy||!!attempt.current;
   const today=dhakaDate();
@@ -74,7 +79,7 @@ export function TrackedCheckout({shopId,shopName,rows,totalMinor,method,onClose,
             <span>ডেলিভারি: <b>{created.order.deliveryStatus==='DELIVERED'?'দেওয়া হয়েছে':created.order.deliveryStatus==='NOT_REQUIRED'?'প্রয়োজন নেই':'বাকি'}</b></span>
           </div>
           <div className="tracked-actions">
-            <label className="tracked-paper-choice">প্রিন্ট সাইজ <select aria-label="বিশেষ মেমোর কাগজ" value={paper} onChange={e=>setPaper(e.target.value as PrintPaper)}>{paperOptions.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
+            <label className="tracked-paper-choice">প্রিন্ট সাইজ <select aria-label="বিশেষ মেমোর কাগজ" value={paper} onChange={e=>{paperChosen.current=true;setPaper(e.target.value as PrintPaper);}}>{paperOptions.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
             <button type="button" className="primary" onClick={()=>window.print()}><Printer size={16}/>মেমো প্রিন্ট</button>
             {owner&&<button type="button" className="secondary" onClick={()=>{onClose();onViewOrders();}}>বাকি / ডেলিভারি দেখুন</button>}
             <button type="button" className="secondary" onClick={onClose}>পরের বিল</button>

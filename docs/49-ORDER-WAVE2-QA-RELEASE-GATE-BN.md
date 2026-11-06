@@ -24,6 +24,7 @@
 - Added `browser-tests/tracked-orders-qa.spec.ts`: narrow-screen usability, replayed payment returns the same payment ID, overpayment and over-delivery reject, cross-tenant shop access denied.
 - Added `browser-tests/tracked-orders-role-qa.spec.ts`: cashier can issue a credit memo and read their own same-day detail, but cannot list all dues, collect installments or hand over goods; owner can access order management.
 - Existing `browser-tests/tracked-orders-flow.spec.ts`: desktop advance + later two-stage delivery + installments, mobile zero-paid memo, due reprint, A5 PDF size.
+- Follow-up printer preference correction: optional memo and owner order page now fetch the shop's saved default paper (`POS58`/`POS80`/`A4`/`A5`/`LETTER`); explicit print-time changes are not overwritten by the delayed settings response. `browser-tests/tracked-orders-print-default.spec.ts` passed with a real saved A5 profile; the two original tracked browser flows also passed afterward. This new targeted test is additional to the prior 35-test full-suite tally.
 - The tests used synthetic shops, not production patient/customer data.
 
 ## Release gates still unfulfilled
