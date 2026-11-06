@@ -1,0 +1,149 @@
+/**
+ * Ozzyl Billing — due collection and delayed delivery shared contract.
+ * Phase-0 planning contract, 2026-11-06. Agent 00 owns this file.
+ * No runtime API is changed simply by importing these interfaces.
+ *
+ * Existing POST /bills stays fully paid + immediately fulfilled unless
+ * an explicitly versioned tracked order route is used.
+ */
+export const ORDER_PAYMENT_METHODS=['CASH','MANUAL_MOBILE','MANUAL_BANK'] as const;
+export type OrderPaymentMethod=typeof ORDER_PAYMENT_METHODS[number];
+export type OrderPaymentStatus='UNPAID'|'PARTIAL'|'PAID';
+export type OrderDeliveryStatus='NOT_REQUIRED'|'NOT_DELIVERED'|'PARTIAL'|'DELIVERED';
+export type OrderHandoverMethod='TAKE_NOW'|'PICKUP_LATER'|'SHIP_LATER';
+export type OrderFulfillmentStage='PENDING'|'READY'|'PARTIAL'|'FULFILLED'|'CANCELLED';
+export type OrderIsoDate=string; // YYYY-MM-DD, Asia/Dhaka, strict calendar validated
+export type OrderLineQuantity=string; // up to 3 decimals, as in existing invoice lines
+
+export interface OrderCustomerInput {
+  name:string; // 1-120 chars
+  phone:string; // normalized Bangladesh mobile +8801... or business-configured supported number
+  note?:string|null;
+}
+export interface OrderLineInput {
+  description:string;
+  quantity:OrderLineQuantity;
+  unitPriceMinor:number;
+  productId?:string;
+  requiresDelivery:boolean; // false for services / no tangible handover
+}
+export interface OrderPaymentInput {
+  amountMinor:number; // positive integer poisha
+  method:OrderPaymentMethod;
+  receivedOn:OrderIsoDate;
+  reference?:string|null;
+}
+export interface CreateTrackedOrderInput {
+  customer:OrderCustomerInput;
+  lines:OrderLineInput[];
+  handoverMethod:OrderHandoverMethod;
+  expectedDeliveryOn?:OrderIsoDate|null;
+  initialPayments:OrderPaymentInput[]; // 0..3; total <= bill amount
+  deliveryNote?:string|null;
+  // TAKE_NOW fully delivers all physical lines; later modes reserve
+  // tracked stock and start as NOT_DELIVERED.
+}
+export interface TrackedOrderLineDto {
+  id:string;
+  description:string;
+  productId:string|null;
+  quantity:OrderLineQuantity;
+  deliveredQuantity:OrderLineQuantity;
+  reservedPieces:number;
+  requiresDelivery:boolean;
+  unitPriceMinor:number;
+  lineTotalMinor:number;
+}
+export interface TrackedOrderDto {
+  invoiceId:string;
+  invoiceNumber:string;
+  shopId:string;
+  status:'POSTED'|'VOIDED';
+  customerName:string;
+  customerPhone:string;
+  handoverMethod:OrderHandoverMethod;
+  expectedDeliveryOn:OrderIsoDate|null;
+  deliveryStage:OrderFulfillmentStage;
+  deliveryStatus:OrderDeliveryStatus;
+  paymentStatus:OrderPaymentStatus;
+  totalMinor:number;
+  receivedMinor:number;
+  dueMinor:number;
+  lineItems:TrackedOrderLineDto[];
+  deliveryNote:string|null;
+  createdAt:string;
+  updatedAt:string;
+}
+export interface TrackedOrderPaymentDto {
+  id:string;
+  invoiceId:string;
+  amountMinor:number;
+  method:OrderPaymentMethod;
+  receivedOn:OrderIsoDate;
+  receivedAt:string;
+  reference:string|null;
+  receivedByUserId:string;
+  recordedAt:string;
+}
+export interface TrackedOrderHandoverLineInput {
+  invoiceLineId:string;
+  quantity:OrderLineQuantity;
+}
+export interface TrackedOrderHandoverInput {
+  items:TrackedOrderHandoverLineInput[];
+  handedOverOn:OrderIsoDate;
+  recipientName?:string|null;
+  recipientPhone?:string|null;
+  note?:string|null;
+}
+export interface TrackedOrderHandoverDto {
+  id:string;
+  invoiceId:string;
+  items:TrackedOrderHandoverLineInput[];
+  handedOverOn:OrderIsoDate;
+  recordedAt:string;
+  actorUserId:string;
+  recipientName:string|null;
+  note:string|null;
+}
+export interface TrackedOrderDetailResponse {
+  order:TrackedOrderDto;
+  payments:TrackedOrderPaymentDto[];
+  handovers:TrackedOrderHandoverDto[];
+  audit:Array<{
+    id:string;action:string;actorUserId:string;createdAt:string;reason:string|null
+  }>;
+}
+export interface TrackedOrderListResponse {
+  items:TrackedOrderDto[];
+  page:number;limit:number;total:number;hasNext:boolean;
+}
+export interface TrackedOrderFinancialSummary {
+  from:OrderIsoDate;to:OrderIsoDate;generatedAt:string;
+  invoicedMinor:number; // bills issued in range
+  receivedMinor:number; // payment events in range
+  outstandingMinor:number; // currently outstanding active bills
+  overdueOutstandingMinor:number;
+  awaitingDeliveryCount:number;
+  overdueDeliveryCount:number;
+  partiallyDeliveredCount:number;
+  deliveredWithDueCount:number;
+}
+export interface StockAvailabilityDto {
+  productId:string;
+  physicalPieces:number; // stock_on_hand
+  reservedPieces:number;
+  availablePieces:number; // physical - reserved (never negative)
+}
+/** All mutation routes require idempotency-key of 16..100 allowed chars. */
+export const TRACKED_ORDER_ROUTE_SUFFIXES={
+  orders:'/orders',
+  order:'/orders/:invoiceId',
+  collect:'/orders/:invoiceId/payments',
+  deliver:'/orders/:invoiceId/handovers',
+  ready:'/orders/:invoiceId/ready',
+  cancel:'/orders/:invoiceId/cancel',
+  dashboard:'/order-tracking/summary',
+  report:'/order-tracking/report',
+  export:'/order-tracking/export.csv'
+} as const;
