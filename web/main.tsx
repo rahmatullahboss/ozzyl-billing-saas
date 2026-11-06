@@ -30,6 +30,7 @@ import './brand-theme.css';
 import './mobile-experience.css';
 import './invoice-premium.css';
 import './invoice-studio-preview.css';
+import './thermal-pos-polish.css';
 
 type Shop=SubscribedShop & {id:string;role:'OWNER'|'CASHIER'};
 type Session={user:SecurityUser;shops:Shop[];isPlatformAdmin:boolean};
@@ -290,7 +291,7 @@ function App(){
       <small>এখানে ডিজাইন বা কাগজ বদলালে দোকানের সেভ করা ডিফল্ট বদলাবে না। প্রিন্টার ডায়ালগেও একই আকার নির্বাচন করুন।</small>
     </div>
     <div className="invoice-preview-layout"><div className={'receipt-preview format-'+printPaper}><ReceiptView bill={receipt} template={printTemplate} paper={printPaper}/></div><div className="invoice-modal-gallery"><InvoiceTemplateGallery paper={printPaper} selected={printTemplate} onSelect={changePrintTemplate} compact/></div></div>
-    <BluetoothPrinterControls bill={receipt} paper={printPaper} connection={bluetoothPrinter} onChangeConnection={setBluetoothPrinter}/>
+    <BluetoothPrinterControls bill={receipt} paper={printPaper} template={printTemplate} connection={bluetoothPrinter} onChangeConnection={setBluetoothPrinter}/>
     <div className="modal-actions"><button className="secondary" onClick={()=>setReceipt(null)}>বন্ধ</button>{owner&&receipt.status==='POSTED'&&<button className="danger-btn" onClick={voidBill}>বাতিল করুন</button>}<button className="primary" onClick={()=>window.print()}><Printer size={16}/>প্রিন্ট / PDF</button>{view==='billing'&&<button className="secondary" onClick={reset}>পরের বিল</button>}</div></div></div>}
   <div className={'print-only print-'+printPaper}>{receipt&&<ReceiptView bill={receipt} template={printTemplate} paper={printPaper}/>}</div>
   </>;

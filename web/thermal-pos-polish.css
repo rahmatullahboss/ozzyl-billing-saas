@@ -1,0 +1,346 @@
+/* POS58/POS80 receipt typography and visual gallery — layout only, never financial posting. */
+.invoice-paper.invoice-thermal.thermal-redesign{
+  --thermal-ink:#111;--thermal-grey:#666;--thermal-line:#d7d7d7;
+  color:#111!important;background:#fff!important;line-height:1.45;letter-spacing:0;
+  font-variant-numeric:tabular-nums;
+}
+.invoice-paper.invoice-thermal.thermal-redesign .receipt-band{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  color:#222!important;background:#fff!important;
+  border-top:1px solid #222!important;border-bottom:1px solid #222!important;
+  padding:7px 0!important;margin:0!important;
+  font:800 9px/1.35 'DM Sans','Hind Siliguri',sans-serif;letter-spacing:.085em;
+}
+.invoice-paper.invoice-thermal.thermal-redesign .r-header{
+  padding:17px 1px 15px!important;margin:0;text-align:center!important;
+  border-bottom:0;min-width:0;
+}
+.invoice-paper.invoice-thermal.thermal-redesign .r-header .receipt-logo{
+  max-width:96px;max-height:45px;object-fit:contain;margin:0 auto 9px;
+}
+.invoice-paper.invoice-thermal.thermal-redesign .r-header strong{
+  color:#111!important;font-size:23px;font-weight:850;line-height:1.22;
+  overflow-wrap:anywhere;letter-spacing:-.025em;
+}
+.invoice-paper.invoice-thermal.thermal-redesign .r-header p{
+  margin:6px 0 2px;color:#4b4b4b;font-size:10px;line-height:1.5;
+  white-space:pre-line;overflow-wrap:anywhere;
+}
+.invoice-paper.invoice-thermal.thermal-redesign .r-header small{
+  color:#555;font-size:10px;overflow-wrap:anywhere;
+}
+.invoice-paper.invoice-thermal.thermal-redesign .r-meta{
+  display:grid;grid-template-columns:minmax(0,.85fr) minmax(0,1.15fr);
+  gap:10px;padding:10px 0!important;margin:0 0 11px;
+  border-top:1px dashed #555;border-bottom:1px dashed #555;
+}
+.invoice-paper.invoice-thermal.thermal-redesign .r-meta span{min-width:0;display:grid;gap:4px;align-content:start}
+.invoice-paper.invoice-thermal.thermal-redesign .r-meta small{
+  color:#686868;font-size:9px;font-weight:600;line-height:1.35;
+}
+.invoice-paper.invoice-thermal.thermal-redesign .r-meta b{
+  color:#141414;font-size:10px;font-weight:750;line-height:1.5;
+  overflow-wrap:anywhere;
+}
+.invoice-paper.invoice-thermal.thermal-redesign .r-meta span:last-child{text-align:right}
+.invoice-paper.invoice-thermal.thermal-redesign .thermal-items{display:block;min-width:0;width:100%}
+.invoice-paper.invoice-thermal.thermal-redesign .thermal-items .r-th{
+  display:flex!important;align-items:center;justify-content:space-between;gap:10px;
+  padding:8px 0!important;min-width:0;margin:0;
+  border-top:1px solid #333!important;border-bottom:2px solid #222!important;
+  color:#111!important;background:#fff!important;font-size:10px;font-weight:800;
+  line-height:1.4;letter-spacing:0;
+}
+.invoice-paper.invoice-thermal.thermal-redesign .thermal-items .r-th span{min-width:0;padding:0!important}
+.invoice-paper.invoice-thermal.thermal-redesign .thermal-items .r-th span:last-child{text-align:right;white-space:nowrap}
+.invoice-paper.invoice-thermal.thermal-redesign .thermal-items .r-line{
+  display:block!important;padding:10px 0!important;margin:0;
+  border:0!important;border-bottom:1px dotted #bbb!important;background:#fff!important;
+  break-inside:avoid;page-break-inside:avoid;
+}
+.invoice-paper.invoice-thermal.thermal-redesign .thermal-line-main{
+  display:grid;grid-template-columns:minmax(0,1fr) max-content;
+  align-items:baseline;gap:8px;width:100%;padding:0!important;
+}
+.invoice-paper.invoice-thermal.thermal-redesign .thermal-item-name{
+  display:flex;align-items:baseline;gap:6px;min-width:0;padding:0!important;
+  text-align:left!important;
+}
+.invoice-paper.invoice-thermal.thermal-redesign .thermal-line-number{
+  flex:0 0 16px;color:#898989;font:700 9px/1.5 'DM Sans',sans-serif;text-align:left;
+}
+.invoice-paper.invoice-thermal.thermal-redesign .thermal-item-name strong{
+  display:block;color:#141414;font-size:11px;font-weight:750;line-height:1.5;
+  overflow-wrap:anywhere;word-break:normal;
+}
+.invoice-paper.invoice-thermal.thermal-redesign .thermal-line-amount{
+  font:800 11px/1.5 'DM Sans','Hind Siliguri',sans-serif;
+  color:#111;white-space:nowrap;text-align:right;min-width:0;
+}
+.invoice-paper.invoice-thermal.thermal-redesign .thermal-line-sub{
+  color:#626262;padding:1px 0 0 22px!important;
+  font:550 10px/1.4 'DM Sans','Hind Siliguri',sans-serif;
+}
+.invoice-paper.invoice-thermal.thermal-redesign .thermal-summary{
+  display:block;margin:14px 0 0!important;width:100%;max-width:none!important;padding:0!important;
+}
+.invoice-paper.invoice-thermal.thermal-redesign .thermal-summary .r-total{
+  display:flex;align-items:baseline;justify-content:space-between;gap:8px;
+  margin:0 0 8px;padding:11px 0!important;
+  border:0!important;border-top:3px double #222!important;border-bottom:1px solid #aaa!important;
+  color:#111!important;background:#fff!important;
+}
+.invoice-paper.invoice-thermal.thermal-redesign .thermal-summary .r-total span{
+  color:#111!important;font-weight:850;font-size:12px;white-space:nowrap;
+}
+.invoice-paper.invoice-thermal.thermal-redesign .thermal-summary .r-total strong{
+  color:#111!important;font:850 20px/1.25 'DM Sans','Hind Siliguri',sans-serif;
+  text-align:right;white-space:nowrap;
+}
+.invoice-paper.invoice-thermal.thermal-redesign .thermal-summary .r-pay{
+  display:flex;justify-content:space-between;align-items:baseline;gap:10px;
+  padding:4px 1px;color:#555;font-size:10px;
+}
+.invoice-paper.invoice-thermal.thermal-redesign .thermal-summary .r-pay strong{
+  color:#111!important;font-weight:750;font-size:11px;
+  white-space:nowrap;text-align:right;
+}
+.invoice-paper.invoice-thermal.thermal-redesign .thermal-summary .thermal-paid{
+  border-top:1px dotted #bbb;margin-top:4px;padding-top:8px;
+}
+.invoice-paper.invoice-thermal.thermal-redesign .thermal-summary .thermal-due{
+  border-top:1px solid #555;color:#111!important;font-weight:850;
+}
+.invoice-paper.invoice-thermal.thermal-redesign .r-footer{
+  margin:18px 0 0;padding:12px 0 0;border-top:1px dashed #888;text-align:center;
+}
+.invoice-paper.invoice-thermal.thermal-redesign .r-footer span{
+  color:#262626;font-size:11px;line-height:1.5;overflow-wrap:anywhere;
+}
+.invoice-paper.invoice-thermal.thermal-redesign .r-footer small{
+  margin-top:6px;color:#777;font:650 8px/1.4 'DM Sans',sans-serif;letter-spacing:.06em;
+}
+.invoice-paper.invoice-thermal.thermal-redesign .voidstamp{
+  color:#111;border:3px double #111;background:white;opacity:.85;
+}
+
+/* 58mm: never force four price columns into a narrow roll. */
+.invoice-paper.invoice-thermal.paper-pos58.thermal-redesign .receipt-band{font-size:8px;padding:6px 0!important}
+.invoice-paper.invoice-thermal.paper-pos58.thermal-redesign .r-header{padding:11px 0 10px!important}
+.invoice-paper.invoice-thermal.paper-pos58.thermal-redesign .r-header strong{font-size:18px}
+.invoice-paper.invoice-thermal.paper-pos58.thermal-redesign .r-meta{gap:6px;padding:8px 0!important;margin-bottom:7px}
+.invoice-paper.invoice-thermal.paper-pos58.thermal-redesign .r-meta b{font-size:9px}
+.invoice-paper.invoice-thermal.paper-pos58.thermal-redesign .r-meta small{font-size:8px}
+.invoice-paper.invoice-thermal.paper-pos58.thermal-redesign .thermal-items .r-th{font-size:9px;padding:6px 0!important}
+.invoice-paper.invoice-thermal.paper-pos58.thermal-redesign .thermal-items .r-line{padding:8px 0!important}
+.invoice-paper.invoice-thermal.paper-pos58.thermal-redesign .thermal-item-name strong{font-size:10px}
+.invoice-paper.invoice-thermal.paper-pos58.thermal-redesign .thermal-line-number{flex-basis:13px;font-size:8px}
+.invoice-paper.invoice-thermal.paper-pos58.thermal-redesign .thermal-line-sub{padding-left:19px!important;font-size:9px}
+.invoice-paper.invoice-thermal.paper-pos58.thermal-redesign .thermal-line-amount{font-size:10px}
+.invoice-paper.invoice-thermal.paper-pos58.thermal-redesign .thermal-summary .r-total strong{font-size:17px}
+
+/* Eight recognizable template personalities, all paper-safe monochrome. */
+.invoice-paper.invoice-thermal.template-pos58_compact .r-header{padding:7px 0!important}
+.invoice-paper.invoice-thermal.template-pos58_compact .r-header strong{font-size:17px}
+.invoice-paper.invoice-thermal.template-pos58_compact .thermal-items .r-line{padding:6px 0!important}
+.invoice-paper.invoice-thermal.template-pos58_compact .thermal-summary{margin-top:8px!important}
+.invoice-paper.invoice-thermal.template-pos58_minimal .r-header{text-align:left!important;padding:19px 0 14px!important}
+.invoice-paper.invoice-thermal.template-pos58_minimal .receipt-logo{margin-left:0!important}
+.invoice-paper.invoice-thermal.template-pos58_minimal .r-header strong{font-weight:650;letter-spacing:-.03em}
+.invoice-paper.invoice-thermal.template-pos58_minimal .thermal-line-number{display:none}
+.invoice-paper.invoice-thermal.template-pos58_minimal .thermal-line-sub{padding-left:0!important}
+.invoice-paper.invoice-thermal.template-pos58_minimal .thermal-items .r-line{border-color:#e7e7e7!important}
+.invoice-paper.invoice-thermal.template-pos58_dense .r-header{padding:6px 0!important}
+.invoice-paper.invoice-thermal.template-pos58_dense .thermal-items .r-line{padding:4px 0!important}
+.invoice-paper.invoice-thermal.template-pos58_dense .thermal-line-sub{font-size:8px}
+.invoice-paper.invoice-thermal.template-pos58_dense .thermal-items .r-th{border-top:0!important}
+.invoice-paper.invoice-thermal.template-pos58_bold .receipt-band{border-top:3px solid #111!important;border-bottom:2px solid #111!important}
+.invoice-paper.invoice-thermal.template-pos58_bold .r-header strong{font-weight:900;font-size:21px}
+.invoice-paper.invoice-thermal.template-pos58_bold .thermal-summary .r-total{border-top:4px double #000!important;border-bottom:3px solid #111!important}
+.invoice-paper.invoice-thermal.template-pos58_bold .thermal-summary .r-total strong{font-size:20px}
+.invoice-paper.invoice-thermal.template-pos80_classic .r-header{padding:22px 0 18px!important}
+.invoice-paper.invoice-thermal.template-pos80_classic .thermal-items .r-line{padding:12px 0!important}
+.invoice-paper.invoice-thermal.template-pos80_brand .r-header{
+  border:2px solid #111!important;padding:15px 9px!important;margin:13px 0!important;
+}
+.invoice-paper.invoice-thermal.template-pos80_brand .r-header strong{font-size:25px;font-weight:900}
+.invoice-paper.invoice-thermal.template-pos80_brand .receipt-band{border-bottom:0!important}
+.invoice-paper.invoice-thermal.template-pos80_modern .r-header{text-align:left!important;padding:19px 0 17px!important}
+.invoice-paper.invoice-thermal.template-pos80_modern .r-header .receipt-logo{margin-left:0}
+.invoice-paper.invoice-thermal.template-pos80_modern .r-header strong{font-size:24px;font-weight:900;letter-spacing:-.035em}
+.invoice-paper.invoice-thermal.template-pos80_modern .receipt-band{border-top:3px solid #111!important;font-size:11px}
+.invoice-paper.invoice-thermal.template-pos80_modern .thermal-summary .r-total{
+  border:2px solid #111!important;padding:12px 9px!important;
+}
+.invoice-paper.invoice-thermal.template-pos80_modern .thermal-summary .r-total strong{font-size:23px}
+.invoice-paper.invoice-thermal.template-pos80_itemized .r-meta{border:1px solid #aaa;padding:11px!important;margin:12px 0}
+.invoice-paper.invoice-thermal.template-pos80_itemized .thermal-items .r-th{background:#efefef!important;border-top:2px solid #111!important;padding:9px 7px!important}
+.invoice-paper.invoice-thermal.template-pos80_itemized .thermal-items .r-line{
+  border-bottom:1px solid #aaa!important;padding:9px 7px!important;
+}
+.invoice-paper.invoice-thermal.template-pos80_itemized .thermal-summary .r-total{border:2px solid #111!important;padding:12px 8px!important}
+.invoice-paper.invoice-thermal.template-pos80_itemized .thermal-line-sub{font-weight:650}
+
+/* Explicit four-way 58mm hierarchy; overrides general roll-size spacing. */
+.invoice-paper.invoice-thermal.paper-pos58.thermal-redesign.template-pos58_compact .r-header{padding:6px 0 7px!important}
+.invoice-paper.invoice-thermal.paper-pos58.thermal-redesign.template-pos58_minimal .r-header{padding:20px 0 18px!important}
+.invoice-paper.invoice-thermal.paper-pos58.thermal-redesign.template-pos58_dense .r-header{padding:3px 0 4px!important}
+.invoice-paper.invoice-thermal.paper-pos58.thermal-redesign.template-pos58_bold .r-header{padding:11px 0 10px!important}
+
+/* Four available POS templates must fill four columns (legacy six-column grid left gaps). */
+.invoice-studio-settings .invoice-gallery:has(.thermal-mini) .invoice-template-grid{
+  grid-template-columns:repeat(4,minmax(0,1fr));
+  align-items:stretch;column-gap:14px;
+}
+.invoice-modal-gallery .invoice-gallery:has(.thermal-mini) .invoice-template-grid{
+  grid-template-columns:repeat(2,minmax(0,1fr));
+}
+@media(max-width:1080px){
+  .invoice-studio-settings .invoice-gallery:has(.thermal-mini) .invoice-template-grid{
+    grid-template-columns:repeat(2,minmax(0,1fr));
+  }
+}
+
+/* Gallery miniatures mirror the distinct real receipt hierarchy. */
+.invoice-template-choice:has(.thermal-mini){border-radius:16px;padding:13px;gap:5px;transition:border-color .18s,box-shadow .18s,transform .18s}
+.invoice-template-choice:has(.thermal-mini).selected{
+  border-color:#009b7d;background:#f3fbf7;box-shadow:0 0 0 3px #0c9e7f17,0 12px 26px #0c68591b;
+}
+.invoice-template-choice:has(.thermal-mini) .template-choice-title{font-size:13px;color:#1c3941}
+.invoice-template-choice:has(.thermal-mini) .template-choice-detail{line-height:1.5;min-height:30px}
+.invoice-template-choice .thermal-mini{box-sizing:border-box;width:100%!important;max-width:164px!important;
+  height:220px;min-height:0;aspect-ratio:auto!important;display:flex;flex-direction:column;
+  align-items:stretch;gap:0;margin:4px auto 13px;padding:12px 11px!important;
+  overflow:hidden;border:1px solid #d7dedf;border-radius:2px;box-shadow:0 8px 17px #162d351d;
+  color:#141414!important;background:#fff!important;font:500 7px/1.4 'DM Sans',sans-serif;
+}
+.invoice-template-choice .thermal-mini.template-pos58_compact,
+.invoice-template-choice .thermal-mini.template-pos58_minimal,
+.invoice-template-choice .thermal-mini.template-pos58_dense,
+.invoice-template-choice .thermal-mini.template-pos58_bold{max-width:118px!important;height:215px;padding:10px 9px!important}
+.invoice-template-choice .thermal-mini .mini-band{display:flex;align-items:center;justify-content:space-between;gap:4px;
+  font:700 5px/1.35 'DM Sans',sans-serif;letter-spacing:.09em;
+  color:#262626;background:#fff;border:0;border-bottom:1px solid #333;padding:0 0 5px!important}
+.invoice-template-choice .thermal-mini .mini-hero{display:flex;justify-content:center;align-items:center;
+  padding:16px 0 11px!important;margin:0!important;gap:6px;
+  background:white!important;color:#151515!important;border:0!important;text-align:center}
+.invoice-template-choice .thermal-mini .mini-brand{display:grid;gap:4px;text-align:inherit;padding:0!important;
+  border:0!important;background:none!important;color:#151515!important;margin:0!important}
+.invoice-template-choice .thermal-mini .mini-brand b{font:850 10px/1.3 'DM Sans',sans-serif;color:inherit}
+.invoice-template-choice .thermal-mini .mini-brand small{font-size:5px;color:#777;display:block}
+.invoice-template-choice .thermal-mini .mini-title{display:none}
+.invoice-template-choice .thermal-mini .mini-caption{font-size:5px;padding:5px 0!important;
+  color:#666;background:#fff;border-top:1px dashed #aaa;border-bottom:1px dashed #aaa;margin:0 0 4px;text-align:center}
+.invoice-template-choice .thermal-mini .mini-table-head{display:flex;justify-content:space-between;gap:5px;
+  color:#333!important;background:#fff!important;border:0;border-bottom:2px solid #222!important;
+  font-size:5px;letter-spacing:.04em;margin:0!important;padding:5px 0!important}
+.invoice-template-choice .thermal-mini .mini-line{display:flex;justify-content:space-between;align-items:flex-start;
+  gap:5px;margin:0!important;padding:5px 0!important;border:0;border-bottom:1px dotted #bbb!important}
+.invoice-template-choice .thermal-mini .mini-line span{font-weight:700;display:grid;gap:1px;color:#111}
+.invoice-template-choice .thermal-mini .mini-line small{font-size:5px;color:#777;font-weight:500}
+.invoice-template-choice .thermal-mini .mini-line b{font-size:7px;font-weight:850;white-space:nowrap}
+.invoice-template-choice .thermal-mini .mini-total{display:flex;align-items:center;justify-content:space-between;
+  margin:auto 0 0!important;padding:7px 0!important;width:100%!important;
+  color:#111!important;background:#fff!important;border:0!important;
+  border-top:2px double #222!important;font-weight:850;font-size:7px}
+.invoice-template-choice .thermal-mini .mini-total b{font-size:11px;white-space:nowrap;color:#111}
+.invoice-template-choice .thermal-mini .mini-thanks{
+  color:#666;font-size:5px;text-align:center;margin:5px 0 0;border-top:1px dashed #bbb;padding:5px 0 0}
+.invoice-template-choice .thermal-mini.template-pos58_compact .mini-hero{padding:7px 0!important}
+.invoice-template-choice .thermal-mini.template-pos58_compact .mini-line{padding:3px 0!important}
+.invoice-template-choice .thermal-mini.template-pos58_minimal .mini-hero{justify-content:flex-start;text-align:left;padding:16px 0!important}
+.invoice-template-choice .thermal-mini.template-pos58_minimal .mini-line{border-color:#e9e9e9!important}
+.invoice-template-choice .thermal-mini.template-pos58_dense .mini-hero{padding:7px 0!important}
+.invoice-template-choice .thermal-mini.template-pos58_dense .mini-line{padding:2px 0!important;font-size:6px}
+.invoice-template-choice .thermal-mini.template-pos58_bold .mini-band{border-top:3px solid #111!important;padding:5px 0!important}
+.invoice-template-choice .thermal-mini.template-pos58_bold .mini-brand b{font-size:12px}
+.invoice-template-choice .thermal-mini.template-pos58_bold .mini-total{border-top:4px double #111!important;border-bottom:2px solid #111!important}
+.invoice-template-choice .thermal-mini.template-pos58_bold .mini-total b{font-size:13px}
+.invoice-template-choice .thermal-mini.template-pos80_classic .mini-hero{padding:20px 0 13px!important}
+.invoice-template-choice .thermal-mini.template-pos80_brand .mini-hero{border:2px solid #111!important;padding:11px 7px!important;margin:9px 0!important}
+.invoice-template-choice .thermal-mini.template-pos80_brand .mini-brand b{font-size:13px}
+.invoice-template-choice .thermal-mini.template-pos80_brand .mini-caption{border-top:0}
+.invoice-template-choice .thermal-mini.template-pos80_modern .mini-band{border-top:3px solid #111!important;font-size:6px;padding-top:4px!important}
+.invoice-template-choice .thermal-mini.template-pos80_modern .mini-hero{justify-content:space-between;text-align:left;padding:15px 0!important}
+.invoice-template-choice .thermal-mini.template-pos80_modern .mini-title{display:grid;text-align:right;gap:3px}
+.invoice-template-choice .thermal-mini.template-pos80_modern .mini-title strong{font-size:8px;letter-spacing:-.04em}
+.invoice-template-choice .thermal-mini.template-pos80_modern .mini-title span{font-size:5px}
+.invoice-template-choice .thermal-mini.template-pos80_modern .mini-total{border:2px solid #111!important;padding:8px 5px!important}
+.invoice-template-choice .thermal-mini.template-pos80_itemized .mini-table-head{background:#eee!important;padding:6px 4px!important}
+.invoice-template-choice .thermal-mini.template-pos80_itemized .mini-line{border-bottom:1px solid #999!important;padding:5px 4px!important}
+.invoice-template-choice .thermal-mini.template-pos80_itemized .mini-total{border:1px solid #111!important;padding:8px 5px!important}
+.gallery-compact .invoice-template-choice .thermal-mini{max-width:124px!important;height:170px;padding:7px!important}
+.gallery-compact .invoice-template-choice .thermal-mini .mini-hero{padding:7px 0!important}
+.gallery-compact .invoice-template-choice .thermal-mini .mini-line{padding:2px 0!important}
+.gallery-compact .invoice-template-choice .thermal-mini .mini-brand b{font-size:8px}
+.gallery-compact .invoice-template-choice .thermal-mini .mini-total b{font-size:8px}
+
+/* POS live preview: realistic roll presentation without affecting saved print size. */
+.invoice-studio-preview-surface.format-POS80,
+.invoice-studio-preview-surface.format-POS58{
+  flex-direction:column;align-items:center;justify-content:flex-start;gap:11px;
+  padding:20px 14px 26px!important;
+  background:radial-gradient(ellipse at 50% 0,#fff 0,#edf2f4 65%,#e4ecef 100%);
+  min-height:350px;
+}
+.invoice-studio-preview-surface.format-POS80::before,
+.invoice-studio-preview-surface.format-POS58::before{
+  display:block;content:'80 mm  •  THERMAL RECEIPT';letter-spacing:.18em;
+  color:#70868f;font:750 10px/1.3 'DM Sans',sans-serif;
+}
+.invoice-studio-preview-surface.format-POS58::before{content:'58 mm  •  THERMAL RECEIPT'}
+.invoice-settings-preview .invoice-studio-preview-surface.format-POS80 .invoice-thermal{
+  width:100%;max-width:340px!important;padding:19px 17px!important;
+  box-shadow:0 18px 38px #193b4930!important;border:1px solid #eff1f1!important;
+}
+.invoice-settings-preview .invoice-studio-preview-surface.format-POS58 .invoice-thermal{
+  width:100%;max-width:235px!important;padding:14px 11px!important;
+  box-shadow:0 16px 35px #193b4930!important;border:1px solid #eff1f1!important;
+}
+.invoice-studio-preview-surface.format-POS80 .invoice-thermal,
+.invoice-studio-preview-surface.format-POS58 .invoice-thermal{
+  position:relative;border-radius:1px!important;
+}
+.invoice-studio-preview-surface.format-POS80 .invoice-thermal::after,
+.invoice-studio-preview-surface.format-POS58 .invoice-thermal::after{
+  content:'';position:absolute;bottom:-6px;left:0;right:0;height:7px;
+  background:linear-gradient(135deg,transparent 4px,#fff 0) 0 0/10px 10px,
+             linear-gradient(225deg,transparent 4px,#fff 0) 0 0/10px 10px;
+}
+.receipt-preview.format-POS80,.receipt-preview.format-POS58{
+  background:radial-gradient(ellipse at 50% 0,#f6f9fa,#e3ebee);
+}
+.receipt-preview.format-POS80 .thermal-redesign,.receipt-preview.format-POS58 .thermal-redesign{
+  box-shadow:0 14px 34px #193b4922!important;border-radius:1px;
+}
+@media(max-width:640px){
+  .invoice-template-choice .thermal-mini{max-width:130px!important;height:200px}
+  .invoice-template-choice .thermal-mini.template-pos58_compact,
+  .invoice-template-choice .thermal-mini.template-pos58_minimal,
+  .invoice-template-choice .thermal-mini.template-pos58_dense,
+  .invoice-template-choice .thermal-mini.template-pos58_bold{max-width:104px!important;height:195px}
+  .invoice-settings-preview .invoice-studio-preview-surface.format-POS80 .invoice-thermal{
+    max-width:min(100%,340px)!important
+  }
+}
+@media print{
+  .print-only.print-POS58 .invoice-paper.invoice-thermal.thermal-redesign,
+  .print-only.print-POS80 .invoice-paper.invoice-thermal.thermal-redesign{
+    color:#000!important;background:#fff!important;box-shadow:none!important;
+    border:0!important;letter-spacing:0!important;
+  }
+  .print-only .invoice-paper.invoice-thermal.thermal-redesign .thermal-items .r-line{
+    display:block!important;break-inside:avoid!important;page-break-inside:avoid!important;
+  }
+  .print-only .invoice-paper.invoice-thermal.thermal-redesign .thermal-items .r-th{
+    display:flex!important;break-after:avoid!important;
+  }
+  .print-only .invoice-paper.invoice-thermal.thermal-redesign .thermal-line-main{
+    display:grid!important;grid-template-columns:minmax(0,1fr) max-content!important;
+  }
+  .print-only.print-POS58 .invoice-paper.invoice-thermal.thermal-redesign .r-header strong{font-size:17px!important}
+  .print-only.print-POS58 .invoice-paper.invoice-thermal.thermal-redesign .thermal-summary .r-total strong{
+    font-size:16px!important
+  }
+  .invoice-thermal.thermal-redesign::after{display:none!important}
+}

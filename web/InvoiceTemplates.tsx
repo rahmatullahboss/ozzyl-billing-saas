@@ -73,24 +73,47 @@ function ItemLines({bill}:{bill:PrintableInvoice}){
   </div>;
 }
 function ThermalInvoice({bill,template,paper}:{bill:PrintableInvoice;template:ReceiptTemplate;paper:PrintPaper}){
-  return <article className={'receipt-paper invoice-paper '+paperClass(paper,template)+' invoice-thermal'} aria-label="থার্মাল বিক্রির রসিদ">
-    <div className="receipt-band"><span>SALES INVOICE</span><span>#{bill.number}</span></div>
+  const paid=amountPaid(bill);
+  const outstanding=Math.max(0,bill.totalMinor-paid);
+  const resolved=resolvedTemplateForPaper(paper,template);
+  const compact=paper==='POS58';
+  return <article className={'receipt-paper invoice-paper '+paperClass(paper,template)+' invoice-thermal thermal-redesign'} aria-label="থার্মাল বিক্রির রসিদ">
+    <div className="receipt-band"><span>{resolved.endsWith('modern')?'POS / RECEIPT':'SALES RECEIPT'}</span><span>#{bill.number}</span></div>
     <header className="r-header">
       {bill.storeLogoDataUrl&&<img className="receipt-logo" src={bill.storeLogoDataUrl} alt="দোকানের লোগো"/>}
-      <strong>{bill.storeName}</strong>{bill.storeAddress&&<p>{bill.storeAddress}</p>}
+      <strong>{bill.storeName}</strong>
+      {bill.storeAddress&&<p>{bill.storeAddress}</p>}
       {bill.storePhone&&<small>ফোন: {bill.storePhone}</small>}
     </header>
     <div className="r-meta"><span><small>বিল নম্বর</small><b>#{bill.number}</b></span>
       <span><small>তারিখ ও সময়</small><b>{dateText(bill.issuedAt)}</b></span></div>
-    <ItemLines bill={bill}/>
-    <div className="receipt-summary">
+    <div className="invoice-items thermal-items" role="table" aria-label="বিক্রির পণ্য ও সেবার বিবরণ">
+      <div className="r-th" role="row">
+        <span role="columnheader">পণ্য / সেবা</span>
+        <span role="columnheader">মোট (৳)</span>
+      </div>
+      {bill.lines.map((line,i)=><div className="r-line thermal-line" role="row" key={i}>
+        <div className="thermal-line-main">
+          <span className="thermal-item-name" role="cell">
+            <small className="thermal-line-number" aria-hidden="true">{String(i+1).padStart(2,'0')}</small>
+            <strong>{line.description}</strong>
+          </span>
+          <strong className="thermal-line-amount" role="cell">{formatBDT(line.lineTotalMinor)}</strong>
+        </div>
+        <div className="thermal-line-sub">
+          <span>{line.quantity} × {formatBDT(line.unitPriceMinor)}</span>
+        </div>
+      </div>)}
+    </div>
+    <section className="receipt-summary thermal-summary" aria-label="মোট ও পরিশোধের বিবরণ">
       <div className="r-total"><span>সর্বমোট</span><strong>{formatBDT(bill.totalMinor)}</strong></div>
       {bill.payments.map((payment,i)=><div className="r-pay" key={i}><span>{paidType(payment.method)}</span><strong>{formatBDT(payment.amountMinor)}</strong></div>)}
-      <div className="r-pay"><span>পরিশোধিত</span><strong>{formatBDT(amountPaid(bill))}</strong></div>
-    </div>
+      <div className="r-pay thermal-paid"><span>পরিশোধিত</span><strong>{formatBDT(paid)}</strong></div>
+      {outstanding>0&&<div className="r-pay thermal-due"><span>অবশিষ্ট</span><strong>{formatBDT(outstanding)}</strong></div>}
+    </section>
     {bill.status==='VOIDED'&&<div className="voidstamp">বাতিল</div>}
     <footer className="r-footer"><span>{bill.footer||'ধন্যবাদ, আবার আসবেন।'}</span>
-      <small>Powered by Ozzyl Billing</small></footer>
+      <small>{compact?'OZZYL BILLING':'Powered by Ozzyl Billing'}</small></footer>
   </article>;
 }
 export function InvoicePaper({bill,template,paper}:{bill:PrintableInvoice;template:ReceiptTemplate;paper:PrintPaper}){
@@ -132,6 +155,28 @@ export function InvoicePaper({bill,template,paper}:{bill:PrintableInvoice;templa
       <small>Powered by Ozzyl Billing</small></footer>
   </article>;
 }
+function ThermalTemplateMiniature({id,paper}:{id:PrintTemplateId;paper:PrintPaper}){
+  const is58=paper==='POS58';
+  const brand=id==='pos80_brand';
+  const dense=id==='pos58_dense'||id==='pos80_itemized';
+  const bold=id==='pos58_bold'||id==='pos80_modern';
+  return <div className={'template-mini thermal-mini template-'+id} aria-hidden="true">
+    <div className="mini-band"><span>{bold?'POS / RECEIPT':'SALES RECEIPT'}</span><span>#{'000125'}</span></div>
+    <div className="mini-hero">
+      <div className="mini-brand"><b>{brand?'OZZYL STORE':is58?'MINI MART':'YOUR STORE'}</b>
+        <small>{brand?'EST. 2026 • BANGLADESH':'Bangladesh · Store'}</small></div>
+      {bold&&<div className="mini-title"><strong>RECEIPT</strong><span>05 NOV 2026</span></div>}
+    </div>
+    <div className="mini-caption">05 NOV 2026 &nbsp;•&nbsp; 10:24 AM</div>
+    <div className="mini-table-head"><span>ITEM</span><span>AMOUNT</span></div>
+    <div className="mini-line"><span>Premium Tea <small>2 × 280</small></span><b>560</b></div>
+    <div className="mini-line"><span>Biscuits <small>3 × 45</small></span><b>135</b></div>
+    <div className="mini-line"><span>Sugar <small>1 × 100</small></span><b>100</b></div>
+    {dense&&<div className="mini-line"><span>Milk <small>1 × 60</small></span><b>60</b></div>}
+    <div className="mini-total"><span>TOTAL</span><b>৳ 795</b></div>
+    <div className="mini-thanks">THANK YOU</div>
+  </div>;
+}
 export function InvoiceTemplateGallery({paper,selected,onSelect,defaultValue,compact=false}:{
  paper:PrintPaper;selected:ReceiptTemplate;onSelect:(value:PrintTemplateId)=>void;defaultValue?:ReceiptTemplate;compact?:boolean
 }){
@@ -148,7 +193,7 @@ export function InvoiceTemplateGallery({paper,selected,onSelect,defaultValue,com
      className={'invoice-template-choice'+(selectedId===item.id?' selected':'')}
      aria-pressed={selectedId===item.id} aria-label={item.name+' নির্বাচন করুন'}
      onClick={()=>onSelect(item.id)}>
-     <div className={'template-mini template-'+item.id+' template-'+familyFor(item.id)} aria-hidden="true">
+     {paper==='POS58'||paper==='POS80'?<ThermalTemplateMiniature id={item.id} paper={paper}/>:<div className={'template-mini template-'+item.id+' template-'+familyFor(item.id)} aria-hidden="true">
        <div className="mini-band"><span>SALES INVOICE</span><span>{paper}</span></div>
        <div className="mini-hero"><div className="mini-brand"><b>OZZYL STORE</b><small>Bangladesh · Since 2026</small></div>
           <div className="mini-title"><strong>INVOICE</strong><span>#000125</span></div></div>
@@ -159,7 +204,7 @@ export function InvoiceTemplateGallery({paper,selected,onSelect,defaultValue,com
        <div className="mini-line"><span>Sugar × 1</span><span>100.00</span></div>
        <div className="mini-total"><span>TOTAL</span><b>৳ 795.00</b></div>
        <div className="mini-thanks">THANK YOU FOR YOUR BUSINESS</div>
-     </div>
+     </div>}
      <span className="template-choice-title"><strong>{item.name}</strong>{selectedId===item.id&&<Check size={16}/>}</span>
      <span className="template-choice-detail">{item.description}</span>
      <span className="template-choice-badges"><em>{item.inkMode==='MONO'?'Black & White':'Color'}</em>
