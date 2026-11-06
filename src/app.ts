@@ -16,6 +16,9 @@ import {sendIdentityMail} from './mail.js';
 import { makeCsv } from './csv.js';
 import {reverseInvoiceStock,StockError,MAX_PIECES} from './stock.js';
 import {registerOrderDeliveryRoutes} from './order-delivery-routes.js';
+import {registerCustomerRoutes} from './customer-routes.js';
+import {checkoutCustomer} from './customer-schema.js';
+import {resolveCheckoutCustomer,CustomerError} from './customer-repository.js';
 import {reserveTrackedOrderStock,handoverTrackedOrderStock,releaseUnpaidUndeliveredOrderStock,applyReservationAwareImmediateSale,assertPhysicalStockAdjustmentAllowed} from './order-stock-engine.js';
 import {verifyGoogleIdToken,type GoogleIdentity} from './google-identity.js';
 import {registerGoogleAuthRoutes,GoogleAuthError} from './google-routes.js';
@@ -35,6 +38,7 @@ const inviteAcceptInput=tokenInput.extend({password:z.string().min(10).max(128)}
 const resetConfirmInput=inviteAcceptInput;
 const emailInput=z.object({email:z.email().max(254).transform(x=>x.trim().toLowerCase())});
 const billInput = z.object({
+  customer:checkoutCustomer,
   lines: z.array(z.object({
     description: z.string().trim().min(1).max(200),
     quantity: z.string(),
@@ -133,7 +137,8 @@ const formatInvoice = (r: Record<string,unknown>) => ({
   cashierId: r.cashier_user_id, issuedAt: r.created_at,
   voidReason: r.void_reason ?? undefined,
   trackedOrder: r.tracked_order === true,
-  customerName: r.customer_name ?? null,customerPhone: r.customer_phone ?? null,
+  customerId:r.customer_id ?? null,customerName: r.customer_name ?? null,customerPhone: r.customer_phone ?? null,
+  customerAddress:r.customer_address??null,
   deliveryStage: r.delivery_stage ?? null
 });
 async function loadBill(member: ShopActor, billId: string) {
@@ -194,7 +199,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   });
   app.setErrorHandler((error,request,reply)=>{
     if (error instanceof ZodError) return reply.code(422).send({code:'VALIDATION_ERROR',message:'ফর্মের তথ্য সঠিক নয়'});
-    if (error instanceof HttpError || error instanceof StockError || error instanceof GoogleAuthError) return reply.code(error.statusCode).send({code:error.code,message:error.message});
+    if (error instanceof HttpError || error instanceof StockError || error instanceof GoogleAuthError || error instanceof CustomerError) return reply.code(error.statusCode).send({code:error.code,message:error.message});
     if (error && typeof error === 'object' && 'statusCode' in error && typeof error.statusCode === 'number' && error.statusCode < 500) return reply.code(error.statusCode).send({code:'INVALID_REQUEST',message:'অনুরোধ সঠিক নয়'});
     request.log.error({err:error},'Request failed');
     return reply.code(500).send({code:'INTERNAL_ERROR',message:'সার্ভারে সমস্যা হয়েছে'});
@@ -864,7 +869,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     const key=request.headers['idempotency-key'];
     if (typeof key!=='string' || !/^[A-Za-z0-9_-]{16,100}$/.test(key)) bad('IDEMPOTENCY_REQUIRED','বিলের নিরাপদ রিকোয়েস্ট আইডি নেই',422);
     const action='post_bill_'+actor.id;
-    const hash=createHash('sha256').update(JSON.stringify({lines:computed.lines.map((line,i)=>({...line,productId:body.lines[i].productId??null})),payments:body.payments})).digest('hex');
+    const hash=createHash('sha256').update(JSON.stringify({lines:computed.lines.map((line,i)=>({...line,productId:body.lines[i].productId??null})),payments:body.payments,customer:body.customer})).digest('hex');
     const result=await scopedTx(shopId,async tx=>{
       // Revalidate membership and subscription while holding shop row lock.
       const lock=await tx.query('SELECT active_until,subscription_mode,subscription_disabled_at FROM shops WHERE id=$1 FOR SHARE',[shopId]);
@@ -877,9 +882,10 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       const idem=await tx.query('SELECT request_hash,response_json FROM idempotency_keys WHERE shop_id=$1 AND action=$2 AND idem_key=$3 FOR UPDATE',[shopId,action,key]);
       if (idem.rows[0].request_hash!==hash) bad('IDEMPOTENCY_MISMATCH','একই রিকোয়েস্ট আইডিতে ভিন্ন বিল পাঠানো হয়েছে',409);
       if (idem.rows[0].response_json) return {...idem.rows[0].response_json,replayed:true};
+      const customer=await resolveCheckoutCustomer(tx,shopId,body.customer);
       const seq=await tx.query('INSERT INTO invoice_sequences(shop_id,last_number) VALUES($1,1) ON CONFLICT(shop_id) DO UPDATE SET last_number=invoice_sequences.last_number+1 RETURNING last_number',[shopId]);
       const no=seq.rows[0].last_number;
-      const inv=await tx.query('INSERT INTO invoices(shop_id,invoice_no,cashier_user_id,total_minor,paid_minor) VALUES($1,$2,$3,$4,$4) RETURNING id,created_at',[shopId,no,actor.id,computed.totalMinor]);
+      const inv=await tx.query('INSERT INTO invoices(shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,customer_id,customer_name,customer_phone,customer_address) VALUES($1,$2,$3,$4,$4,$5,$6,$7,$8) RETURNING id,created_at',[shopId,no,actor.id,computed.totalMinor,customer.id,customer.name,customer.phone,customer.address]);
       const billId=inv.rows[0].id;
       const stockLines=[];
       for (const [i,line] of computed.lines.entries()) {
@@ -1009,6 +1015,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     });
   });
   // Credit orders use Agent 02's single-authority stock transaction functions.
+  registerCustomerRoutes(app,{requireShop,requireActive});
   registerOrderDeliveryRoutes(app,{requireShop,requireActive,stock:{
     reserveTrackedOrderStock,handoverTrackedOrderStock,releaseUnpaidUndeliveredOrderStock
   }});

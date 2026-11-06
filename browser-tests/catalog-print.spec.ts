@@ -60,6 +60,8 @@ test('owner catalog, branded invoice, print formats and sticky sidebar',async({p
   await expect(page.getByLabel('দাম')).toHaveValue('45.50');
   await page.getByLabel('পরিমাণ').fill('2');
   await expect(page.locator('.grand-total')).toContainText('৳91.00');
+  await page.getByLabel('গ্রাহকের নাম').fill('Catalog Buyer');
+  await page.getByLabel('গ্রাহকের মোবাইল নম্বর').fill(['017','34527869'].join(''));
   await page.getByRole('button',{name:'বিল কনফার্ম করুন'}).click();
   const dialog=page.getByRole('dialog',{name:'রসিদ'});
   await expect(dialog.locator('.r-header')).toContainText('ওজিল টেস্ট স্টোর');

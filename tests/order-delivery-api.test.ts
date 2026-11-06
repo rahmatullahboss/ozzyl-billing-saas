@@ -80,7 +80,7 @@ test('Order credit V1: isolated PostgreSQL 18 migration, payment/stock/delivery/
     if(shops.length){
       // Synthetic tenants ONLY, in the isolated QA container.
       for(const table of ['stock_movements','invoice_handover_lines','invoice_handovers','invoice_payments',
-        'invoice_lines','invoices','invoice_sequences','catalog_products','audit_events','idempotency_keys']){
+        'invoice_lines','invoices','invoice_sequences','catalog_products','audit_events','idempotency_keys','customers']){
         await owner.query('DELETE FROM '+table+' WHERE shop_id=ANY($1::uuid[])',[shops]);
       }
       await owner.query('DELETE FROM memberships WHERE shop_id=ANY($1::uuid[])',[shops]);
@@ -368,7 +368,7 @@ test('Order credit V1: isolated PostgreSQL 18 migration, payment/stock/delivery/
     assert.deepEqual([scanned.json().product.stockOnHand,scanned.json().product.availablePieces],[1,0]);
 
     const immediate=await live('POST',root(shopA)+'/bills',C,{
-      lines:[{description:'Last Piece',quantity:'1',unitPriceMinor:200000,productId:contest}],
+      customer:{name:'Immediate QA',phone:'01788888888'},lines:[{description:'Last Piece',quantity:'1',unitPriceMinor:200000,productId:contest}],
       payments:[{method:'CASH',amountMinor:200000}]
     },newKey());
     assert.equal(immediate.statusCode,409,immediate.body);

@@ -47,6 +47,8 @@ test('Android-style mocked BLE 58/80mm invoice transmission, manual retry, disco
 
   await page.getByLabel('পণ্যের নাম').fill('বাংলা প্রিন্ট পরীক্ষার পণ্য');
   await page.getByLabel('দাম').fill('42.50');
+  await page.getByLabel('গ্রাহকের নাম').fill('Bluetooth Buyer');
+  await page.getByLabel('গ্রাহকের মোবাইল নম্বর').fill(['017','45623981'].join(''));
   await page.getByRole('button',{name:'বিল কনফার্ম করুন'}).click();
   const dialog=page.getByRole('dialog',{name:'রসিদ'});
   await expect(dialog).toBeVisible();
@@ -127,6 +129,8 @@ test('mock Bluetooth packet failure stops sending and requires manual action',as
   await page.goto(await mailLink(email,'verify'));
   await page.getByLabel('পণ্যের নাম').fill('Fault QA Item');
   await page.getByLabel('দাম').fill('25');
+  await page.getByLabel('গ্রাহকের নাম').fill('Printer Failure Buyer');
+  await page.getByLabel('গ্রাহকের মোবাইল নম্বর').fill(['017','87346529'].join(''));
   await page.getByRole('button',{name:'বিল কনফার্ম করুন'}).click();
   const dialog=page.getByRole('dialog',{name:'রসিদ'});
   await page.getByLabel('প্রিন্টের কাগজ').selectOption('POS58');

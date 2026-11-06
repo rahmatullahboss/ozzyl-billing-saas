@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import type {PoolClient} from 'pg';
 import {scopedTx} from './db.js';
+import {resolveCheckoutCustomer} from './customer-repository.js';
 import {HttpError} from './app.js';
 import {calculateLines,quantityMills} from './money.js';
 import type {ShopActor} from './auth.js';
@@ -172,12 +173,13 @@ export async function createOrder(tx:OrderTx,shop:string,actor:string,
   const computed=calculateLines(body.lines);
   const received=body.initialPayments.reduce((sum,p)=>sum+BigInt(p.amountMinor),0n);
   if(received>BigInt(computed.totalMinor))orderFail('OVERPAYMENT','মোট বিলে বেশি টাকা গ্রহণ করা যাবে না',422);
+  const customer=await resolveCheckoutCustomer(tx,shop,body.customer);
   const seq=await tx.query('INSERT INTO invoice_sequences(shop_id,last_number) VALUES($1,1) ON CONFLICT(shop_id) DO UPDATE SET last_number=invoice_sequences.last_number+1 RETURNING last_number',[shop]);
   const num=seq.rows[0].last_number;
   const inv=await tx.query(
-    'INSERT INTO invoices(shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,tracked_order,customer_name,customer_phone,customer_note,handover_method,expected_delivery_on,payment_due_on,delivery_note,delivery_stage) VALUES($1,$2,$3,$4,$5,true,$6,$7,$8,$9,$10::date,$11::date,$12,$13) RETURNING id',
-    [shop,num,actor,computed.totalMinor,received.toString(),body.customer.name,body.customer.phone,
-      body.customer.note??null,body.handoverMethod,body.expectedDeliveryOn??null,body.paymentDueOn??null,
+    'INSERT INTO invoices(shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,tracked_order,customer_id,customer_name,customer_phone,customer_address,customer_note,handover_method,expected_delivery_on,payment_due_on,delivery_note,delivery_stage) VALUES($1,$2,$3,$4,$5,true,$6,$7,$8,$9,$10,$11,$12::date,$13::date,$14,$15) RETURNING id',
+    [shop,num,actor,computed.totalMinor,received.toString(),customer.id,customer.name,customer.phone,
+      customer.address,body.customer.note??null,body.handoverMethod,body.expectedDeliveryOn??null,body.paymentDueOn??null,
       body.deliveryNote??null,'PENDING']
   );
   const id=inv.rows[0].id as string;
@@ -196,11 +198,11 @@ export async function createOrder(tx:OrderTx,shop:string,actor:string,
   if(body.handoverMethod==='TAKE_NOW'&&immediateLines.length){
     await appendHandover(tx,shop,actor,id,{
       items:immediateLines,handedOverOn:dhakaToday(),
-      recipientName:body.customer.name,recipientPhone:body.customer.phone,note:null
+      recipientName:customer.name,recipientPhone:customer.phone,note:null
     },stock);
   }else await updateStage(tx,shop,id);
   await audit(tx,shop,actor,'ORDER_CREATED',id,{
-    customerPhone:body.customer.phone,lineCount:computed.lines.length,totalMinor:computed.totalMinor
+    customerId:customer.id,lineCount:computed.lines.length,totalMinor:computed.totalMinor
   });
   return orderDetail(tx,shop,id);
 }

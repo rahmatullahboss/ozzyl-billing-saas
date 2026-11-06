@@ -41,6 +41,8 @@ test('real browser: owner creates cashier, cashier bills, owner reports and CSV'
   await page.getByLabel('পরিমাণ').nth(1).fill('1');
   await page.getByLabel('দাম').nth(1).fill('20');
   await expect(page.locator('.grand-total')).toContainText('৳50.00');
+  await page.getByLabel('গ্রাহকের নাম').fill('QA Browser Customer');
+  await page.getByLabel('গ্রাহকের মোবাইল নম্বর').fill(['017','45327869'].join(''));
   await page.getByRole('button',{name:'বিল কনফার্ম করুন'}).click();
   await expect(page.getByRole('dialog',{name:'রসিদ'})).toBeVisible();
   await expect(page.getByRole('dialog',{name:'রসিদ'}).locator('.r-total')).toContainText('৳50.00');
@@ -130,6 +132,8 @@ test('mobile viewport keeps cashier billing usable',async({page})=>{
   await page.getByRole('button',{name:'আইটেম 1 কমান'}).click();
   await page.getByLabel('পেমেন্ট পদ্ধতি').selectOption('MANUAL_MOBILE');
   await expect(page.locator('.pos-mobile-checkout')).toContainText('মোবাইল ব্যাংকিং');
+  await page.getByLabel('গ্রাহকের নাম').fill('Mobile QA Customer');
+  await page.getByLabel('গ্রাহকের মোবাইল নম্বর').fill(['017','56789034'].join(''));
   await page.evaluate(()=>window.scrollTo(0,0));
   await page.screenshot({path:'docs/visual-evidence/ozzyl-billing-redesign-mobile.png'});
   await page.getByRole('button',{name:'বিল কনফার্ম করুন'}).click();

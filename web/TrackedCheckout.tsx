@@ -7,15 +7,16 @@ import {TrackedOrderPrint} from './TrackedOrderPrint.js';
 import {paperOptions} from './StoreTools.js';
 import type {PrintPaper} from '../shared/print-profile-contract.js';
 import './tracked-orders.css';
+import {CustomerPicker} from './CustomerPicker.js';
+import type {CustomerDraft} from './customer-api.js';
 
 export type TrackedCheckoutRow={id:string;description:string;quantity:string;price:string;productId?:string};
-export function TrackedCheckout({shopId,shopName,rows,totalMinor,method,onClose,onSaved,onViewOrders,owner}:{
+export function TrackedCheckout({shopId,shopName,rows,totalMinor,method,onClose,onSaved,onViewOrders,owner,initialCustomer}:{
   shopId:string;shopName:string;rows:TrackedCheckoutRow[];totalMinor:number;
-  method:OrderPaymentMethod;owner:boolean;
+  method:OrderPaymentMethod;owner:boolean;initialCustomer:CustomerDraft;
   onClose:()=>void;onSaved:()=>void;onViewOrders:()=>void
 }){
-  const [customerName,setCustomerName]=useState('');
-  const [customerPhone,setCustomerPhone]=useState('');
+  const [customer,setCustomer]=useState<CustomerDraft>(initialCustomer);
   const [payment,setPayment]=useState<'FULL'|'PARTIAL'|'NONE'>('FULL');
   const [partial,setPartial]=useState('');
   const [delivery,setDelivery]=useState<OrderHandoverMethod>('TAKE_NOW');
@@ -49,7 +50,7 @@ export function TrackedCheckout({shopId,shopName,rows,totalMinor,method,onClose,
           requiresDelivery:!serviceIds.has(row.id)
         }));
         const body=buildTrackedDraft({
-          customerName,customerPhone,lines,payment,partialMinor:payment==='PARTIAL'?takaToMinor(partial):0,
+          customerName:customer.name,customerPhone:customer.phone,customerAddress:customer.address,customerId:customer.id,lines,payment,partialMinor:payment==='PARTIAL'?takaToMinor(partial):0,
           method,delivery,expectedDate,paymentDueDate,deliveryNote,totalMinor
         },today);
         attempt.current={key:newOrderKey(),body};
@@ -86,10 +87,7 @@ export function TrackedCheckout({shopId,shopName,rows,totalMinor,method,onClose,
           </div>
         </div>:<form className="tracked-checkout-form" onSubmit={submit}>
           <div className="tracked-order-mini"><span>পণ্য {rows.length}টি</span><strong>মোট {formatBDT(totalMinor)}</strong></div>
-          <div className="tracked-fields two">
-            <label>গ্রাহকের নাম <b>*</b><input required autoFocus disabled={locked} value={customerName} maxLength={120} placeholder="গ্রাহকের নাম" onChange={e=>setCustomerName(e.target.value)}/></label>
-            <label>মোবাইল নম্বর <b>*</b><input required disabled={locked} value={customerPhone} inputMode="tel" placeholder="01XXXXXXXXX" pattern="(?:01[3-9][0-9]{8}|\+8801[3-9][0-9]{8})" onChange={e=>setCustomerPhone(e.target.value)}/></label>
-          </div>
+          <CustomerPicker shopId={shopId} value={customer} onChange={setCustomer} disabled={locked}/>
           <div className="tracked-fields two">
             <fieldset>
               <legend>কত টাকা পেলেন?</legend>

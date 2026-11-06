@@ -1,5 +1,7 @@
 import {z} from 'zod';
 import {ORDER_PAYMENT_METHODS} from '../shared/order-delivery-contract.js';
+import {checkoutCustomer} from './customer-schema.js';
+export {orderPhone} from './customer-schema.js';
 
 export const orderUuid=z.string().uuid();
 export const orderDate=z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(value=>{
@@ -11,11 +13,8 @@ export const orderMinor=z.number().int().safe().min(1).max(1_000_000_000_000);
 export const orderNonnegativeMinor=z.number().int().safe().min(0).max(10_000_000_000);
 export const orderQuantity=z.string().regex(/^(?:0|[1-9]\d{0,6})(?:\.\d{1,3})?$/).refine(v=>Number(v)>0);
 const nullableText=(max:number)=>z.string().trim().max(max).nullable().optional().transform(x=>x||null);
-export const orderPhone=z.string().trim().transform(raw=>raw.replace(/[\s()-]/g,'')).refine(
-  v=>/^(?:\+8801[3-9]\d{8}|01[3-9]\d{8})$/.test(v),'Bangladesh mobile number required'
-).transform(v=>v.startsWith('01')?'+88'+v:v);
 export const createOrderInput=z.strictObject({
-  customer:z.strictObject({name:z.string().trim().min(1).max(120),phone:orderPhone,note:nullableText(500)}),
+  customer:checkoutCustomer.extend({note:nullableText(500)}),
   lines:z.array(z.strictObject({
     description:z.string().trim().min(1).max(200),
     quantity:orderQuantity,unitPriceMinor:orderNonnegativeMinor,

@@ -16,6 +16,8 @@ export type OrderIsoDate=string; // YYYY-MM-DD, Asia/Dhaka, strict calendar vali
 export type OrderLineQuantity=string; // up to 3 decimals, as in existing invoice lines
 
 export interface OrderCustomerInput {
+  id?:string; // selected customer in this shop
+  address?:string|null;
   name:string; // 1-120 chars
   phone:string; // normalized Bangladesh mobile +8801... or business-configured supported number
   note?:string|null;

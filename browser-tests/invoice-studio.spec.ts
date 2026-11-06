@@ -29,6 +29,8 @@ test('owner dashboard, invoice gallery and responsive visual evidence',async({pa
   await page.getByLabel('দাম').fill('250');
   await page.setViewportSize({width:1440,height:900});
   await page.screenshot({path:'docs/visual-evidence/ozzyl-pos-billing-desktop.png',fullPage:true});
+  await page.getByLabel('গ্রাহকের নাম').fill('Invoice Studio Buyer');
+  await page.getByLabel('গ্রাহকের মোবাইল নম্বর').fill(['017','36782594'].join(''));
   await page.getByRole('button',{name:'বিল কনফার্ম করুন'}).click();
   await expect(page.getByRole('dialog',{name:'রসিদ'})).toBeVisible();
   await page.locator('.invoice-studio-modal').screenshot({path:'docs/visual-evidence/ozzyl-invoice-preview-desktop.png'});

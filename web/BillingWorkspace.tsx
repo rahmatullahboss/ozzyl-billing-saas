@@ -5,6 +5,8 @@ import type {ShopProduct} from './StoreTools.js';
 import './billing-workspace.css';
 import './billing-mobile.css';
 import './tracked-checkout-button.css';
+import {CustomerPicker} from './CustomerPicker.js';
+import type {CustomerDraft} from './customer-api.js';
 
 export type BillingRow={id:string;description:string;quantity:string;price:string;productId?:string};
 
@@ -13,6 +15,9 @@ export type BillingWorkspaceProps={
   products:ShopProduct[];
   total:number|null;
   method:string;
+  shopId:string;
+  customer:CustomerDraft;
+  onChangeCustomer:(draft:CustomerDraft)=>void;
   scanValue:string;
   scanBusy:boolean;
   busy:boolean;
@@ -73,7 +78,7 @@ function BillingItem({row,index,count,locked,products,onChangeRow,onChooseProduc
 }
 
 export function BillingWorkspace({
-  rows,products,total,method,scanValue,scanBusy,busy,locked:requestLocked,subscriptionBlocked,onChangeRow,onChooseProduct,
+  rows,products,total,method,shopId,customer,onChangeCustomer,scanValue,scanBusy,busy,locked:requestLocked,subscriptionBlocked,onChangeRow,onChooseProduct,
   onAddRow,onRemoveRow,onQuickAdd,onChangeMethod,onChangeScan,onScan,onSubmit,onAdvanced,onReset
 }:BillingWorkspaceProps){
   const locked=requestLocked||subscriptionBlocked;
@@ -174,6 +179,7 @@ export function BillingWorkspace({
           <div className="pos-order-row"><span>ডিসকাউন্ট</span><strong>৳0.00</strong></div>
           <div className="pos-total-block"><div><span>সর্বমোট বিল</span><small>প্রদেয় পরিমাণ</small></div>
             <strong className="grand-total">{total===null?'—':formatBDT(total)}</strong></div>
+          <CustomerPicker shopId={shopId} value={customer} onChange={onChangeCustomer} disabled={locked}/>
           <div className="pos-method">
             <label className="payment-label" htmlFor="pos-payment-method"><Wallet size={17}/>পেমেন্ট পদ্ধতি</label>
             <div className="pos-select-wrap"><select id="pos-payment-method" aria-label="পেমেন্ট পদ্ধতি" value={method} disabled={locked}

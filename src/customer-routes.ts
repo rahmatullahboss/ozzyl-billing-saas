@@ -1,0 +1,92 @@
+import type {FastifyInstance,FastifyRequest} from 'fastify';
+import {z} from 'zod';
+import type {ShopActor} from './auth.js';
+import {scopedTx} from './db.js';
+import {CustomerError} from './customer-repository.js';
+import {customerUuid,createCustomerInput,updateCustomerInput} from './customer-schema.js';
+
+interface CustomerDeps {
+  requireShop:(request:FastifyRequest,shopId:string,ownerOnly?:boolean)=>Promise<ShopActor>;
+  requireActive:(member:ShopActor)=>void;
+}
+const params=z.strictObject({shopId:customerUuid});
+const customerParams=params.extend({customerId:customerUuid});
+const listQuery=z.object({q:z.string().trim().max(120).default(''),page:z.coerce.number().int().min(1).max(100000).default(1),
+  limit:z.coerce.number().int().min(1).max(100).default(25)});
+function formatCustomer(row:Record<string,unknown>){
+  return {id:row.id,name:row.name,phone:row.phone,address:row.address??null,
+    active:row.active,createdAt:row.created_at,updatedAt:row.updated_at};
+}
+function dbFail(error:unknown):never{
+  if((error as {code?:string}).code==='23505')throw new CustomerError(409,'DUPLICATE_PHONE','এই মোবাইল নম্বরের গ্রাহক আগে থেকেই আছে');
+  throw error;
+}
+export function registerCustomerRoutes(app:FastifyInstance,deps:CustomerDeps){
+  app.get('/api/shops/:shopId/customers',async request=>{
+    const {shopId}=params.parse(request.params);
+    const member=await deps.requireShop(request,shopId);
+    const {q,page,limit}=listQuery.parse(request.query);
+    return scopedTx(shopId,async tx=>{
+      const conditions=`shop_id=$1 AND ($2::text='' OR strpos(lower(name),lower($2))>0 OR strpos(phone,$2)>0 OR strpos(replace(phone,'+88',''),$2)>0) AND ($3::boolean OR active)`;
+      const args=[shopId,q,member.role==='OWNER'];
+      const count=await tx.query('SELECT count(*)::int AS total FROM customers WHERE '+conditions,args);
+      const rows=await tx.query('SELECT id,name,phone,address,active,created_at,updated_at FROM customers WHERE '+conditions+' ORDER BY active DESC, name ASC, id ASC LIMIT $4 OFFSET $5',[...args,limit,(page-1)*limit]);
+      return {customers:rows.rows.map(formatCustomer),total:count.rows[0].total,page,limit};
+    });
+  });
+  app.post('/api/shops/:shopId/customers',async (request,reply)=>{
+    const {shopId}=params.parse(request.params),member=await deps.requireShop(request,shopId);
+    deps.requireActive(member);
+    const body=createCustomerInput.parse(request.body);
+    try{
+      return reply.code(201).send(await scopedTx(shopId,async tx=>{
+        const result=await tx.query('INSERT INTO customers(shop_id,name,phone,address) VALUES($1,$2,$3,$4) RETURNING *',[shopId,body.name,body.phone,body.address??null]);
+        await tx.query("INSERT INTO audit_events(shop_id,user_id,action,target_id) VALUES($1,$2,'CUSTOMER_CREATED',$3)",[shopId,member.id,result.rows[0].id]);
+        return {customer:formatCustomer(result.rows[0])};
+      }));
+    }catch(error){dbFail(error);}
+  });
+  app.get('/api/shops/:shopId/customers/:customerId',async request=>{
+    const {shopId,customerId}=customerParams.parse(request.params);
+    await deps.requireShop(request,shopId,true);
+    return scopedTx(shopId,async tx=>{
+      const found=await tx.query('SELECT * FROM customers WHERE shop_id=$1 AND id=$2',[shopId,customerId]);
+      if(!found.rowCount)throw new CustomerError(404,'CUSTOMER_NOT_FOUND','গ্রাহক পাওয়া যায়নি');
+      const totals=await tx.query(`SELECT COUNT(*)::int AS invoice_count,
+        COALESCE(SUM(total_minor),0)::bigint AS total_minor,
+        COALESCE(SUM(paid_minor),0)::bigint AS paid_minor,
+        COALESCE(SUM(total_minor-paid_minor),0)::bigint AS due_minor
+        FROM invoices WHERE shop_id=$1 AND customer_id=$2 AND status='POSTED'`,[shopId,customerId]);
+      const invoices=await tx.query(`SELECT id,invoice_no,total_minor,paid_minor,status,tracked_order,created_at
+        FROM invoices WHERE shop_id=$1 AND customer_id=$2 ORDER BY created_at DESC LIMIT 100`,[shopId,customerId]);
+      const t=totals.rows[0];
+      return {customer:formatCustomer(found.rows[0]),
+        summary:{invoiceCount:t.invoice_count,totalMinor:Number(t.total_minor),paidMinor:Number(t.paid_minor),dueMinor:Number(t.due_minor)},
+        invoices:invoices.rows.map(r=>({id:r.id,number:String(r.invoice_no).padStart(6,'0'),totalMinor:Number(r.total_minor),
+          paidMinor:Number(r.paid_minor),status:r.status,trackedOrder:r.tracked_order,issuedAt:r.created_at})),
+        historyLimit:100};
+    });
+  });
+  app.patch('/api/shops/:shopId/customers/:customerId',async request=>{
+    const {shopId,customerId}=customerParams.parse(request.params),member=await deps.requireShop(request,shopId,true);
+    deps.requireActive(member);
+    const body=updateCustomerInput.parse(request.body);
+    if(Object.keys(request.body as object).length===0)
+      throw new CustomerError(422,'EMPTY_UPDATE','কোনো পরিবর্তন নেই');
+    try{
+      return await scopedTx(shopId,async tx=>{
+        const previous=await tx.query('SELECT id FROM customers WHERE shop_id=$1 AND id=$2 FOR UPDATE',[shopId,customerId]);
+        if(!previous.rowCount)throw new CustomerError(404,'CUSTOMER_NOT_FOUND','গ্রাহক পাওয়া যায়নি');
+        const result=await tx.query(`UPDATE customers
+          SET name=COALESCE($3,name),phone=COALESCE($4,phone),
+            address=CASE WHEN $5::boolean THEN $6 ELSE address END,
+            active=COALESCE($7,active),updated_at=now()
+          WHERE shop_id=$1 AND id=$2 RETURNING *`,
+          [shopId,customerId,body.name??null,body.phone??null,
+            Object.prototype.hasOwnProperty.call(request.body,'address'),body.address??null,body.active??null]);
+        await tx.query("INSERT INTO audit_events(shop_id,user_id,action,target_id) VALUES($1,$2,'CUSTOMER_UPDATED',$3)",[shopId,member.id,customerId]);
+        return {customer:formatCustomer(result.rows[0])};
+      });
+    }catch(error){dbFail(error);}
+  });
+}

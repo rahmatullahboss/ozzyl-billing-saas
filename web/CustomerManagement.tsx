@@ -1,0 +1,112 @@
+import React,{useEffect,useState} from 'react';
+import {CheckCircle2,Plus,Search,UserRound} from 'lucide-react';
+import {formatBDT} from '../src/money.js';
+import {createCustomer,editCustomer,emptyCustomer,findCustomers,fromCustomer,loadCustomer,validCustomer,
+  type Customer,type CustomerDetail,type CustomerDraft} from './customer-api.js';
+import './customer-management.css';
+
+export function CustomerManagement({shopId,owner}:{shopId:string;owner:boolean}){
+  const [q,setQ]=useState('');
+  const [page,setPage]=useState(1);
+  const [list,setList]=useState<Customer[]>([]);
+  const [total,setTotal]=useState(0);
+  const [draft,setDraft]=useState<CustomerDraft>(emptyCustomer);
+  const [editing,setEditing]=useState<string|null>(null);
+  const [detail,setDetail]=useState<CustomerDetail|null>(null);
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState('');
+  const [notice,setNotice]=useState('');
+  const [revision,setRevision]=useState(0);
+  useEffect(()=>{
+    let active=true;
+    void findCustomers(shopId,q,page).then(r=>{if(active){setList(r.customers);setTotal(r.total);}})
+      .catch(e=>{if(active)setError((e as Error).message);});
+    return ()=>{active=false;};
+  },[shopId,q,page,revision]);
+  async function openDetail(id:string){
+    if(!owner)return;
+    setError('');
+    try{setDetail(await loadCustomer(shopId,id));}
+    catch(e){setError((e as Error).message);}
+  }
+  async function save(e:React.FormEvent){
+    e.preventDefault();if(busy)return;
+    if(!validCustomer(draft)){setError('গ্রাহকের সঠিক নাম ও ১১ সংখ্যার বাংলাদেশি মোবাইল নম্বর দিন।');return;}
+    setBusy(true);setError('');setNotice('');
+    try{
+      if(editing){
+        await editCustomer(shopId,editing,{name:draft.name,phone:draft.phone,address:draft.address||null});
+        setNotice('গ্রাহকের তথ্য সংশোধন হয়েছে');
+        if(detail?.customer.id===editing)await openDetail(editing);
+      }else{
+        await createCustomer(shopId,{name:draft.name,phone:draft.phone,address:draft.address});
+        setNotice('নতুন গ্রাহক সেভ হয়েছে');
+      }
+      setDraft(emptyCustomer());setEditing(null);setRevision(x=>x+1);
+    }catch(e){setError((e as Error).message);}
+    finally{setBusy(false);}
+  }
+  async function archive(customer:Customer){
+    if(!owner||!window.confirm(customer.name+'-কে নিষ্ক্রিয় করবেন? পুরোনো বিল ও বাকি হিসাব থাকবে।'))return;
+    try{await editCustomer(shopId,customer.id,{active:false});setRevision(x=>x+1);setDetail(null);setNotice('গ্রাহক নিষ্ক্রিয় হয়েছে');}
+    catch(e){setError((e as Error).message);}
+  }
+  return <section className="customer-management">
+    <div className="heading"><div><div className="eyebrow">CUSTOMERS</div><h1>গ্রাহক ব্যবস্থাপনা</h1>
+      <p>গ্রাহকের পরিচয়, ঠিকানা, ক্রয়ের ইতিহাস ও বাকি হিসাব একই জায়গায়।</p></div></div>
+    {error&&<p role="alert" className="alert error">{error}</p>}
+    {notice&&<p role="status" className="alert success"><CheckCircle2 size={15}/>{notice}</p>}
+    <div className="customer-module-layout">
+      <div className="panel customer-list-panel">
+        <label className="customer-search"><Search size={17}/><input placeholder="নাম বা মোবাইল দিয়ে খুঁজুন"
+          aria-label="গ্রাহক খুঁজুন" value={q} onChange={e=>{setQ(e.target.value);setPage(1);}}/></label>
+        <small>মোট {total} জন গ্রাহক</small>
+        <div className="customer-directory-list">
+          {list.map(c=><div className="customer-directory-row" key={c.id}>
+            <div className="customer-avatar"><UserRound size={17}/></div>
+            <button type="button" className="customer-row-info" disabled={!owner} onClick={()=>void openDetail(c.id)}>
+              <strong>{c.name} {!c.active&&<small>(নিষ্ক্রিয়)</small>}</strong>
+              <small>{c.phone}{c.address?' · '+c.address:''}</small></button>
+            {owner&&<button type="button" className="secondary customer-edit" onClick={()=>{
+              setEditing(c.id);setDraft(fromCustomer(c));}}>এডিট</button>}
+          </div>)}
+          {!list.length&&<div className="nothing">কোনো গ্রাহক নেই</div>}
+        </div>
+        <div className="customer-pagination">
+          <button className="secondary" type="button" disabled={page===1} onClick={()=>setPage(p=>p-1)}>আগের</button>
+          <span>পৃষ্ঠা {page}</span>
+          <button className="secondary" type="button" disabled={page*25>=total} onClick={()=>setPage(p=>p+1)}>পরের</button>
+        </div>
+      </div>
+      <div className="customer-side">
+        <form className="panel customer-editor" onSubmit={save}>
+          <h2><Plus size={18}/>{editing?'গ্রাহক সংশোধন':'নতুন গ্রাহক'}</h2>
+          <label>নাম *<input required value={draft.name} maxLength={120} onChange={e=>setDraft({...draft,name:e.target.value})}/></label>
+          <label>মোবাইল নম্বর *<input required type="tel" inputMode="tel" value={draft.phone} maxLength={22}
+            placeholder="01XXXXXXXXX" onChange={e=>setDraft({...draft,phone:e.target.value})}/></label>
+          <label>ঠিকানা (ঐচ্ছিক)<textarea rows={2} maxLength={260} value={draft.address}
+            onChange={e=>setDraft({...draft,address:e.target.value})}/></label>
+          <div className="customer-form-buttons"><button className="primary" disabled={busy}>{busy?'সেভ হচ্ছে…':'সেভ করুন'}</button>
+            {editing&&<button className="secondary" type="button" onClick={()=>{setEditing(null);setDraft(emptyCustomer());}}>বাতিল</button>}</div>
+        </form>
+        {owner&&detail&&<div className="panel customer-statement">
+          <div className="customer-detail-title"><h2>{detail.customer.name}</h2>
+            <button type="button" className="secondary" onClick={()=>setDetail(null)}>বন্ধ</button></div>
+          <p>{detail.customer.phone}{detail.customer.address?' · '+detail.customer.address:''}</p>
+          <div className="customer-summary"><span>মোট বিক্রয় <strong>{formatBDT(detail.summary.totalMinor)}</strong></span>
+            <span>মোট আদায় <strong>{formatBDT(detail.summary.paidMinor)}</strong></span>
+            <span>বর্তমান বাকি <strong>{formatBDT(detail.summary.dueMinor)}</strong></span></div>
+          <h3>বিলের ইতিহাস ({detail.summary.invoiceCount})</h3>
+          {detail.invoices.map(i=><div key={i.id} className="customer-history-row">
+            <span>#{i.number} <small>{new Date(i.issuedAt).toLocaleDateString('bn-BD',{timeZone:'Asia/Dhaka'})}</small></span>
+            <span>{formatBDT(i.totalMinor)} <small>{i.status==='VOIDED'?'বাতিল':'বাকি '+formatBDT(i.totalMinor-i.paidMinor)}</small></span>
+          </div>)}
+          {!detail.invoices.length&&<p>এখনো কোনো যুক্ত বিল নেই।</p>}
+          {detail.invoices.length===detail.historyLimit&&<small>সাম্প্রতিক ১০০টি বিল দেখানো হয়েছে।</small>}
+          {detail.customer.active&&<button className="secondary customer-archive" type="button"
+            onClick={()=>void archive(detail.customer)}>গ্রাহক নিষ্ক্রিয় করুন</button>}
+        </div>}
+      </div>
+    </div>
+  </section>;
+}

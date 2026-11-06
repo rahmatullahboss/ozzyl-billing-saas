@@ -264,7 +264,7 @@ test('PostgreSQL: billing + cashier restrictions + owner reports + RLS + replay'
   assert.equal(cashierCannotBrand.statusCode,403);
   const cashierCannotChangeTemplate=await send('PUT','/api/shops/'+A.id+'/receipt-settings',{...branding,defaultTemplate:'emerald'},cashier);
   assert.equal(cashierCannotChangeTemplate.statusCode,403);
-  const bill={lines:[{description:'চা',quantity:'2',unitPriceMinor:1500},{description:'বিস্কুট',quantity:'1',unitPriceMinor:2000}],payments:[{method:'CASH',amountMinor:5000}]};
+  const bill={customer:{name:'QA Customer',phone:['017','24567893'].join('')},lines:[{description:'চা',quantity:'2',unitPriceMinor:1500},{description:'বিস্কুট',quantity:'1',unitPriceMinor:2000}],payments:[{method:'CASH',amountMinor:5000}]};
   const key=randomUUID();
   const first=await send('POST','/api/shops/'+A.id+'/bills',bill,cashier,{'idempotency-key':key});
   assert.equal(first.statusCode,201,first.body);

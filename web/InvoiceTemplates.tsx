@@ -6,7 +6,7 @@ import {PRINT_TEMPLATES,templatesForPaper,resolvedTemplateForPaper,type PrintPap
 /** Presentation-only data from the authorised invoice API. Amounts are never recalculated for posting. */
 export type PrintableInvoice={
   number:string;issuedAt:string;status:string;totalMinor:number;
-  trackedOrder?:boolean;customerName?:string|null;customerPhone?:string|null;deliveryStage?:string|null;
+  trackedOrder?:boolean;customerName?:string|null;customerPhone?:string|null;customerAddress?:string|null;deliveryStage?:string|null;
   storeName:string;storeAddress:string;storePhone:string;storeLogoDataUrl:string|null;footer:string;
   lines:{description:string;quantity:string;unitPriceMinor:number;lineTotalMinor:number}[];
   payments:{method:string;amountMinor:number}[];
@@ -60,6 +60,11 @@ function BrandIdentity({bill}:{bill:PrintableInvoice}){
     </div>
   </div>;
 }
+function CustomerInvoiceInfo({bill}:{bill:PrintableInvoice}){
+  if(!bill.customerName&&!bill.customerPhone)return null;
+  return <div className="invoice-customer-info"><span>গ্রাহক: <strong>{bill.customerName}</strong></span>
+    <span>মোবাইল: {bill.customerPhone}</span>{bill.customerAddress&&<span>ঠিকানা: {bill.customerAddress}</span>}</div>;
+}
 function ItemLines({bill}:{bill:PrintableInvoice}){
   return <div className="invoice-items" role="table" aria-label="বিক্রির পণ্য ও সেবার বিবরণ">
     <div className="r-th" role="row">
@@ -88,6 +93,7 @@ function ThermalInvoice({bill,template,paper}:{bill:PrintableInvoice;template:Re
     </header>
     <div className="r-meta"><span><small>বিল নম্বর</small><b>#{bill.number}</b></span>
       <span><small>তারিখ ও সময়</small><b>{dateText(bill.issuedAt)}</b></span></div>
+    <CustomerInvoiceInfo bill={bill}/>
     <div className="invoice-items thermal-items" role="table" aria-label="বিক্রির পণ্য ও সেবার বিবরণ">
       <div className="r-th" role="row">
         <span role="columnheader">পণ্য / সেবা</span>
@@ -137,6 +143,7 @@ export function InvoicePaper({bill,template,paper}:{bill:PrintableInvoice;templa
       <span><small>ISSUED ON / ইস্যুর সময়</small><b>{dateText(bill.issuedAt)}</b></span>
       <span><small>PAYMENT STATUS / অবস্থা</small><b>{invoiceStatus(bill)}</b></span>
     </div>
+    <CustomerInvoiceInfo bill={bill}/>
     <div className="invoice-section-title"><div><small>ITEMIZED STATEMENT</small><h3>পণ্য ও সেবার বিবরণ</h3></div>
       <span>{bill.lines.length.toLocaleString('bn-BD')} টি আইটেম</span></div>
     <ItemLines bill={bill}/>

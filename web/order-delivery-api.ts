@@ -59,7 +59,7 @@ export function cancelTrackedOrder(shopId:string,id:string,reason:string,key:str
 }
 export type DraftChoice={
   lines:Array<{description:string;quantity:string;unitPriceMinor:number;productId?:string;requiresDelivery:boolean}>;
-  customerName:string;customerPhone:string;
+  customerName:string;customerPhone:string;customerAddress?:string;customerId?:string;
   payment:'FULL'|'PARTIAL'|'NONE';partialMinor:number;method:OrderPaymentMethod;
   delivery:OrderHandoverMethod;expectedDate:string;paymentDueDate:string;deliveryNote:string;totalMinor:number;
 };
@@ -73,7 +73,7 @@ export function buildTrackedDraft(draft:DraftChoice,today:string):CreateTrackedO
     throw Error('আংশিক পেমেন্ট শূন্যের বেশি এবং মোট বিলের কম হতে হবে।');
   const paid=draft.payment==='FULL'?draft.totalMinor:draft.payment==='NONE'?0:draft.partialMinor;
   return {
-    customer:{name:draft.customerName.trim(),phone:draft.customerPhone.trim()},
+    customer:{...(draft.customerId?{id:draft.customerId}:{}),name:draft.customerName.trim(),phone:draft.customerPhone.trim(),address:draft.customerAddress?.trim()||null},
     lines:draft.lines,
     handoverMethod:draft.delivery,
     ...(draft.delivery==='TAKE_NOW'?{}:{expectedDeliveryOn:draft.expectedDate}),

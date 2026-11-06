@@ -2,13 +2,14 @@ import React,{useState} from 'react';
 import {BarChart3,ChevronRight,FileText,LayoutDashboard,LogOut,Menu,Package,Plus,Settings2,Shield,ShoppingBag,Users,Wallet,X} from 'lucide-react';
 import './mobile-experience.css';
 
-export type MobileView='dashboard'|'billing'|'orders'|'today'|'reports'|'expenses'|'staff'|'catalog'|'branding'|'platform';
+export type MobileView='dashboard'|'billing'|'orders'|'today'|'reports'|'expenses'|'customers'|'staff'|'catalog'|'branding'|'platform';
 
 type Item={id:MobileView;label:string;icon:React.ReactNode;ownerOnly?:boolean;adminOnly?:boolean};
 const items:Item[]=[
   {id:'dashboard',label:'ড্যাশবোর্ড',icon:<LayoutDashboard size={21}/>,ownerOnly:true},
   {id:'billing',label:'নতুন বিল',icon:<Plus size={22}/>},
   {id:'today',label:'বিল হিসাব',icon:<FileText size={21}/>},
+  {id:'customers',label:'গ্রাহক',icon:<Users size={21}/>},
   {id:'reports',label:'রিপোর্ট',icon:<BarChart3 size={21}/>,ownerOnly:true},
   {id:'orders',label:'বাকি ও ডেলিভারি',icon:<Wallet size={21}/>,ownerOnly:true},
   {id:'expenses',label:'খরচ ব্যবস্থাপনা',icon:<Wallet size={21}/>,ownerOnly:true},
@@ -25,7 +26,7 @@ export function MobileAppNavigation({view,shopName,userName,owner,admin,onNaviga
   const available=items.filter(i=>(!i.ownerOnly||owner)&&(!i.adminOnly||admin));
   const showMore=!['dashboard','billing','today','reports'].includes(view);
   const openView=(v:MobileView)=>{setOpen(false);onNavigate(v);};
-  const nav=[...(owner?[items[0]]:[]),items[1],items[2],...(owner?[items[3]]:[])];
+  const nav=[...(owner?[items[0]]:[]),items[1],items[2],...(owner?[items.find(i=>i.id==='reports')!]:[])];
   return <>
     <header className="mobile-app-header">
       <button type="button" className="mobile-header-menu" aria-label="মেনু খুলুন" aria-expanded={open} onClick={()=>setOpen(true)}><Menu size={22}/></button>
