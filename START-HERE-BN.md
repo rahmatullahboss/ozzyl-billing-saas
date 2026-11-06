@@ -1,53 +1,38 @@
 # Ozzyl Billing SaaS — বাংলায় শুরু করুন
-**তারিখ:** ৫ নভেম্বর ২০২৬। **অবস্থা:** গবেষণা ও ডকুমেন্টেশন সম্পন্ন; সফটওয়্যারের কোড/টেস্ট/ডেপ্লয় এখনো শুরু হয়নি।
 
-## মালিকের নির্দেশ — V1 অনেক ছোট
-প্রথম ভার্সন শুধু বিল তৈরি, বিলের হিসাব রাখা, মালিকের পূর্ণ রিপোর্ট ও কর্মচারীর সীমিত অ্যাক্সেস। **কোনো ইনভেন্টরি, পণ্য তালিকা, স্টক, বারকোড, ক্রয়, সাপ্লায়ার, শিফট, পূর্ণ অ্যাকাউন্টিং, দেনা বা অফলাইন বিক্রি নয়।**
+**হালনাগাদ:** ৬ নভেম্বর ২০২৬। এটি Fastify + React/Vite + PostgreSQL-ভিত্তিক বিদ্যমান SaaS-এর নির্দেশিকা। পুরোনো planning document-এর “কোড এখনও শুরু হয়নি” বা “কোনো catalog/stock নয়” বক্তব্য বর্তমান scope নয়।
 
-### কর্মচারী
-- নিজের দোকানে লগইন করে বিল করতে পারবে: আইটেমের নাম/বিবরণ, পরিমাণ, দাম → মোট → টাকা গ্রহণ → কনফার্ম → প্রিন্ট।
-- আজ নিজের করা বিল সংখ্যা, মোট বিল, সংগৃহীত টাকা ও নিজের আজকের বিল প্রিন্ট করতে পারবে।
-- পুরোনো দিন, অন্য কর্মচারী, দোকানের সব সময়ের মোট আয়, রিপোর্ট বা CSV দেখতে পারবে না। অ্যাক্সেস শুধু UI-তে লুকানো নয়, সার্ভারেও বন্ধ।
-- মালিক চাইলে আলাদাভাবে **শুধু আজকের দোকানের মোট** দেখার অনুমতি দিতে পারবেন; ডিফল্ট বন্ধ।
+## নতুন এজেন্টের প্রথম কাজ
 
-### দোকানের মালিক
-- সব বিল, তারিখভিত্তিক রিপোর্ট, কর্মচারীভিত্তিক বিল, ক্যাশ/ম্যানুয়ালি রেকর্ড করা মোবাইল/ব্যাংক সংগ্রহ, CSV এক্সপোর্ট ও ভুল বিল বাতিলের অডিট দেখতে পারবে।
-- কর্মচারী যোগ/বন্ধ ও দোকানের সাধারণ সেটিংস নিয়ন্ত্রণ করবে।
-- 'মোট বিক্রি' মানেই 'লাভ' নয়; খরচ ও ইনভেন্টরি ছাড়াই লাভ হিসাব দেখানো যাবে না।
+1. `AGENTS.md`, [README](README.md) এবং [Engineering guardrails](docs/50-ENGINEERING-GUARDRAILS-BN.md) পড়ুন।
+2. Actual branch, clean/dirty status ও local main SHA যাচাই করুন। মূল folder পুরোনো archived branch-এ থাকতে পারে; অন্যের পরিবর্তন অক্ষত রাখুন।
+3. [বর্তমান architecture](docs/02-ARCHITECTURE-ADR.md), [data model](docs/03-DATABASE-TENANCY.md), [review snapshot](docs/49-ARCHITECTURE-DATABASE-REVIEW-BN.md) এবং feature contract পড়ুন।
+4. Guardrails-এর F1–F9-এর প্রযোজ্য কাজ ও acceptance checks চিহ্নিত করুন। সব finding এখনো OPEN; documentation merge মানে runtime fix নয়।
 
-### Ozzyl System Admin
-- সব দোকানের তালিকা, Trial/Subscription মেয়াদ, প্ল্যান ও সিস্টেম ম্যানেজ করবে।
-- ডিফল্টভাবে দোকানের গোপন বিলের বিস্তারিত দেখতে পারবে না।
+## বর্তমান source-এর সক্ষমতা
 
-## টেকনোলজি
-React + Vite + TypeScript, Fastify API, PostgreSQL 18, Docker Compose। একটাই অ্যাপ/এপিআই ডিজাইন, অপ্রয়োজনীয় microservice নয়। টাকা integer poisha-তে এবং বিলের হিসাব সার্ভারে হবে, Browser-এ হিসাব কেবল preview।
+- Verified-email signup/login, Google identity support, shop trial ও manually managed subscription; platform admin membership আলাদা।
+- Server-calculated invoice, exact poisha, optional discount, immutable lines/payments, idempotency, receipt/reprint ও owner void।
+- Reusable catalog, optional per-product piece-stock, barcode/QR labels; stock movement audit।
+- Owner reports/CSV, retail analytics, owner-only expense/payment records; recorded full refund।
+- Private product-media support আলাদা durable storage/configuration চায়। Tax code থাকলেও production activation বন্ধ।
+- Legacy checkout fully-paid এবং checkout-এ stock কাটে। Credit sale/dues/partial handover-এর [অনুমোদিত contract](docs/44-CREDIT-SALES-DELIVERY-MASTER-CONTRACT-BN.md) আছে; source review baseline-এ order implementation নেই। অন্য branch-এর কাজ যাচাই ছাড়া main/live feature বলবেন না।
 
-## এখন যে ফাইলগুলো পড়বেন
-- README.md: সংক্ষিপ্ত প্রধান নীতি
-- docs/00-EXECUTIVE-DECISIONS.md: সীমা ও সিদ্ধান্ত
-- docs/01-PRD-SCOPE.md: ভূমিকা/ফিচার/অ্যাক্সেস
-- docs/02-ARCHITECTURE-ADR.md: কেন এই architecture
-- docs/03-DATABASE-TENANCY.md: DB এবং tenant নিরাপত্তা
-- docs/04-CHECKOUT-WORKFLOWS.md: শুরু থেকে বিল সম্পন্ন
-- docs/08-SECURITY-COMPLIANCE.md: নিরাপত্তা এবং NBR সতর্কতা
-- docs/09-QUALITY-TEST-GATES.md: কী টেস্ট হবে
-- docs/11-ROADMAP-AGENTS.md: কী ক্রমে agent কাজ করবে
-- docs/13-RESEARCH-SOURCES.md: অফিসিয়াল রিসার্চ লিংক
-- docs/18-LOCAL-GIT-WORKFLOW.md: লোকাল branch/worktree/test/merge এবং GitHub backup
-- docs/19-SECURE-BILL-POST-REFERENCE.md: Post endpoint implementation design
-- docs/20-DATABASE-SQL-RLS-BLUEPRINT.md: DB/RLS reference
-- docs/21-LOCAL-QA-RUNBOOK.md: লোকাল QA যাচাই
+Source-এ feature থাকা, synthetic QA pass এবং live deployment যাচাই—পৃথক বিষয়। Runtime configuration/backup freshness বাস্তবে পরীক্ষা করতে হবে।
 
-## লোকাল ও GitHub
-- নতুন ফোল্ডার: /data/pos/ozzyl-billing-saas
-- আলাদা Private GitHub: https://github.com/rahmatullahboss/ozzyl-billing-saas
-- GitHub Actions/CI রিপো সেটিংসে বন্ধ (enabled=false), আলাদা কোনো workflow নেই।
-- Git branch, worktree, code review, local tests, local main merge—সব লোকাল সার্ভারে।
-- শুধু যাচাইকৃত local main GitHub-এ push করা হবে, কোডের ব্যাকআপ হিসেবে।
-- পুরোনো NexoPOS প্রজেক্টের কোনো ফাইল পরিবর্তন বা মুছে ফেলা হয়নি।
+## অনুমতি ও হিসাব
 
-## পরের কাজ (এখনো শুরু হয়নি)
-প্রথমে Owner/Cashier login, তারপর বর্ণনা+পরিমাণ+দাম দিয়ে একটি বিল, PostgreSQL-এ save, পেমেন্ট record এবং receipt print—একসঙ্গে কাজ করানো। এরপর restricted role, রিপোর্ট, SaaS subscription ও QA। **দ্রুত ডেমো দেখানোর জন্য Inventory যোগ করা যাবে না।**
+Cashier নিজের আজকের অনুমোদিত বিল/summary দেখে; owner পূর্ণ shop reports, staff, expense ও settings পরিচালনা করে। Refund exception শুধু owner-controlled policy অনুযায়ী। Platform admin ডিফল্টভাবে merchant financial content দেখতে পারে না। প্রতিটি API-তে backend permission enforcement থাকতে হবে।
 
-## আইনগত সতর্কতা
-সাধারণ বিল প্রিন্ট করে তাকে NBR অনুমোদিত VAT Smart Challan বলা যাবে না। সংশ্লিষ্ট দোকানের VAT/EFD/SDC/PKI নিয়ম আলাদা পরীক্ষা করে নিতে হবে।
+Money exact integer poisha; historical posted evidence বদলাবেন না। Invoice/payment/stock/audit/idempotency একই transaction। বিক্রি, টাকা আদায়, refund, outstanding, physical stock ও reserved stock আলাদা ধারণা। Revenue বা stock valuation-কে profit বলবেন না।
+
+## কাজ ও যাচাই
+
+- Local main থেকে task branch/isolated worktree; independent review; non-force local merge। GitHub private source backup; কোনো Actions/CI/PR workflow নয়।
+- Documentation-only কাজ: changed Markdown links, whitespace/diff, source consistency ও independent review। Runtime/SQL বদল না হলে production restart বা migration নয়।
+- Backend/schema change: উপযুক্ত unit + real disposable PostgreSQL, tenant/role, exact money, concurrency/idempotency ও সংশ্লিষ্ট browser tests। Schema upgrade-এ restored-copy rehearsal ও recovery gate প্রয়োজন।
+- Runtime release-এ `AGENTS.md`-এর standing authorization ও existing encrypted backup/restore/post-deploy gates মানুন। PASS/FAIL/SKIP এবং merge/push/deploy আলাদা রিপোর্ট করুন।
+
+## সীমা
+
+Purchases/suppliers/warehouse, payroll, full general ledger, offline final checkout, subscription auto-charge ও নতুন framework migration অনুমোদিত বর্তমান কাজের অংশ নয়। Ordinary receipt-কে NBR-certified fiscal invoice বলা যাবে না। Secret/customer record Git বা chat-এ প্রকাশ করবেন না।

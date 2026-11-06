@@ -1,4 +1,8 @@
 # 10 — Local development operations / future pilot deployment
+**Current status, 2026-11-06:** This started as a planning document. Current source is Docker/Fastify/PostgreSQL with Cloudflare Tunnel; use AGENTS.md standing authorization, [public runbook](28-PUBLIC-SAAS-DEPLOYMENT-BN.md), [retail recovery evidence](retail-release-recovery-gates-20261106-BN.md) and [Engineering guardrails](50-ENGINEERING-GUARDRAILS-BN.md). Proposed environments/variable names below are historical examples, not live configuration instructions. Production role/schema/backup freshness must be inspected; source or old PASS logs alone cannot certify them.
+
+**Open operational work:** F1 migration tracking; F2 full app-role/current-table restore certification; F6 DB resource budgets/retries. Daily logical dumps are not PITR; define RPO/RTO. Product-media retention and DB/media archive caps require growth planning. Documentation-only local merge does not call for live migration, backup invocation or production restart. Runtime changes retain existing release gates.
+
 ## Local-first policy
 All Git branches/worktrees and tests happen on the local server. GitHub private repo is only an offsite source mirror. Do not create .github/workflows, use GitHub Actions or runners. Code pushing is not deployment.
 Development uses Docker Compose with a new dedicated project name and port mapping to avoid collision with running NexoPOS containers, PostgreSQL in disposable DB, Fastify API and Vite web. Never reuse existing POS production DB/volume or secrets.

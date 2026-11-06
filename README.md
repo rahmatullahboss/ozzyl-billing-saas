@@ -1,22 +1,26 @@
 # Ozzyl Billing SaaS — Public Billing Platform
 
-**Updated:** 2026-11-05. **Status:** Canonical Public SaaS Docker/Cloudflare deployment at billing.ozzyl.com. Signup, trial, verified owner login, cashier invitations, billing and reports use the SAME codebase. Backups in private R2 with independent restore checks. Physical thermal printer and public human-browser signup acceptance remain to be verified. See [public release runbook](docs/28-PUBLIC-SAAS-DEPLOYMENT-BN.md).
+**Updated:** 2026-11-06. **Status:** Canonical Public SaaS Docker/Cloudflare deployment at billing.ozzyl.com. Signup, trial, verified owner login, cashier invitations, billing and reports use the SAME codebase. Backups in private R2 with independent restore checks. New source/documentation changes do not certify current live configuration or backup freshness. Physical thermal printer and public human-browser signup acceptance remain to be verified. See [public release runbook](docs/28-PUBLIC-SAAS-DEPLOYMENT-BN.md).
 
 ## Owner's revised instruction (single source of truth)
+**Future agents:** read [Engineering guardrails and open F1–F9 register](docs/50-ENGINEERING-GUARDRAILS-BN.md) before backend/database/reporting/recovery work. [Architecture/database review](docs/49-ARCHITECTURE-DATABASE-REVIEW-BN.md) is a historical source review of `0a1361f`, not a claim that its findings have been fixed or live recovery certified. Current source architecture/data model: [02](docs/02-ARCHITECTURE-ADR.md), [03](docs/03-DATABASE-TENANCY.md).
+
 **The same Fastify billing SaaS includes an owner-authorized basic optional per-product piece-stock, barcode and label module (merged to `main` and deployed on 2026-11-05). No purchases, warehouse transfers or supplier management.** Staff can create and reprint only their permitted bills and see a limited today's summary; only the shop OWNER can view complete revenue totals, historical reports, all-staff analytics and financial exports. Build quickly and correctly. Advanced inventory can follow later without forcing an unrelated redesign.
 
 ## V1: what is in
 - Public multi-tenant signup requiring email verification; 14-day shop trial, owner login, email-only cashier invitation, password setup via single-use link and password recovery; production email via verified Resend domain.
 - Free-text invoice line: item/service description, quantity, unit price, line amount. **Reusable product name/SKU/price shortcuts, optional per-product stock ON/OFF, POS barcode scan and 1D/QR labels. No purchases or supplier module.**
 - Create/commit bill, automatically assigned unique invoice number, server-authoritative total, simple payment modes (cash/manual mobile/bank record; external verification not claimed), print/reprint receipt.
-- Owner-only report infographics: date-range revenue and invoice KPIs, Bangladesh-time daily sales trend, employee and payment-method comparisons, void/correction and **CSV export**; employees denied those APIs. **Revenue is not profit** because purchases/costs are not tracked.
+- Owner-only report infographics: date-range revenue and invoice KPIs, Bangladesh-time daily sales trend, employee and payment-method comparisons, void/correction and **CSV export**; employees denied those APIs. **Revenue is not profit**; expense records and current product cost valuation do not establish historical COGS or full accounting.
 - Staff default: create bill; view/reprint own today's bills; own today summary only. Other staff and owner reports denied by API. Optional owner-controlled today-store aggregate is **future**, not implemented.
 - Audit, owner-only void, idempotency/retries, data isolation and minimal SaaS expiration/renewal enforced on server. **SaaS payment verification is NOT implemented; platform admins only manually extend subscription with audit.**
-- Simple cash/money paid vs due **V1 policy**: first pilot requires fully-paid invoices; optional due/customer ledger is Phase 1.1 and must not block initial launch. Expenses and net profit also deferred.
+- Current legacy checkout requires fully-paid invoices. Credit sale, later collections and partial/deferred delivery are authorized by [the master contract](docs/44-CREDIT-SALES-DELIVERY-MASTER-CONTRACT-BN.md); a contract is not implementation evidence. Main at the review baseline does not contain those order tables/routes.
+- Source includes owner-only expense categories, expenses, partial expense payments and reports, plus recorded full refunds, retail analytics and private product-media support. Source presence does not prove live configuration/deployment. Expense and current stock valuation do not establish net profit.
+- Tax calculation code/snapshots exist; activation is forced OFF in production. That module does not certify ordinary receipts as fiscal invoices.
 - Ordinary merchant receipts only; specific VAT/NBR-certified invoices require separate legal/regulatory check.
 
 ## V1 intentionally NOT in
-NO advanced inventory, warehouse, variants, purchase/AP, suppliers, shifts, expense accounting, salary, multi-branch, online PSP, subscription auto-charge, customer due ledger, offline sale, restaurant KOT, pharmacy, full accounting, paid native printer adapter, or GitHub Actions/CI. Physical device scanning/printing still requires UAT.
+NO warehouse, product variants, purchase/AP, suppliers, shifts, payroll, multi-branch, online PSP, subscription auto-charge, offline sale, restaurant KOT, pharmacy, full general-ledger accounting, paid native printer adapter, or GitHub Actions/CI. Customer due/delivery implementation requires its contract/integration gates. Physical device scanning/printing still requires UAT.
 
 ## Tech choice
 TypeScript strict; Vite + React frontend, Fastify Node API, PostgreSQL 18; one modular monolith, Docker Compose isolated local database. **Tested locally with Node 22.23.2** and npm lockfile. No microservices.
@@ -29,7 +33,7 @@ TypeScript strict; Vite + React frontend, Fastify Node API, PostgreSQL 18; one m
 - **Verified GitHub remote:** https://github.com/rahmatullahboss/ozzyl-billing-saas (PRIVATE, main pushed by gh CLI; GitHub Actions DISABLED via repository settings API).
 
 ## Read order
-**বাংলায় শুরু:** [START-HERE-BN.md](START-HERE-BN.md). Then 00 Executive decisions, 01 PRD, 02 Architecture, 03 Data model, 04 Billing workflow, 05 Subscription, 06 API, 07 UI/printing, 08 Security/legal, 09 Local QA, 10 Ops, 11 Agents, 12 Future modules, 13 Research sources, 14 UAT, 15 Starter steps, 16 Comparison, 17 Risk/timebox, 18 Local Git workflow, 19 Secure bill posting, 20 SQL/RLS blueprint, 21 Local QA runbook.
+**বাংলায় শুরু:** [START-HERE-BN.md](START-HERE-BN.md). Then [50 Engineering guardrails](docs/50-ENGINEERING-GUARDRAILS-BN.md), [02 current architecture](docs/02-ARCHITECTURE-ADR.md), [03 current data model](docs/03-DATABASE-TENANCY.md), [49 review snapshot](docs/49-ARCHITECTURE-DATABASE-REVIEW-BN.md), and the relevant feature contract. Earlier planning docs remain historical where their scope/schema differs from current code and AGENTS.md.
 
 ## Local development quick start
 Local server only: 
@@ -47,7 +51,7 @@ Local server only:
 - [Resend transactional email provider and local SMTP QA](docs/26-RESEND-EMAIL.md).
 - [M4 Verified email, staff invitations and password recovery](docs/26-M4-IDENTITY-LOCAL.md).
 - [Historical one-shop pilot runbook](docs/27-STORE-PILOT-MVP-BN.md); superseded by the canonical public deployment.
-- [PUBLIC SaaS deployment & encrypted R2 backup](docs/28-PUBLIC-SAAS-DEPLOYMENT-BN.md) — same codebase, open verified-email signup. **No MFA or inventory.**
+- [PUBLIC SaaS deployment & encrypted R2 backup](docs/28-PUBLIC-SAAS-DEPLOYMENT-BN.md) — original public-release runbook; later authorized stock/expense/retail changes require their current integration/recovery instructions.
 - [Reusable product catalog, shop logo and multi-paper invoice templates](docs/29-CATALOG-PRINT-DESIGN-BN.md).
 - [Owner-only visual reports and daily sales trends](docs/31-REPORT-INFOGRAPHICS-BN.md).
 
