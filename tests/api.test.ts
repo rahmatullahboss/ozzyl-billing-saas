@@ -8,11 +8,23 @@ import {config} from '../src/config.js';
 import {mailLink} from './mailpit.js';
 
 test('PostgreSQL: billing + cashier restrictions + owner reports + RLS + replay',async t=>{
-  const app=await buildApp();
+  const tag=randomUUID().slice(0,12);
+  const qaClientId='1234567890-'+tag.replaceAll('-','')+'.apps.googleusercontent.com';
+  const qaAssertion=('synthetic-'+tag).padEnd(140,'x');
+  let googleNonce='',googleEmail='google-'+tag+'@example.invalid';
+  let googleSub='qa-google-'+tag,acceptGoogle=true;
+  const app=await buildApp({googleVerifier:async(assertion,audience)=>{
+    if(assertion!==qaAssertion||audience!==qaClientId||!acceptGoogle)throw Error('Invalid synthetic assertion');
+    return {sub:googleSub,email:googleEmail,emailVerified:true,name:'QA Google Merchant',hostedDomain:null,
+      nonce:googleNonce,authoritative:true};
+  }});
   const ownerDb=new pg.Client({connectionString:config.ownerUrl});
   await ownerDb.connect();
-  t.after(async()=>{await app.close();await pool.end();await ownerDb.end();});
-  const tag=randomUUID().slice(0,12);
+  const initialGoogleClient=(await ownerDb.query('SELECT google_client_id FROM platform_settings WHERE singleton_id=1')).rows[0].google_client_id;
+  t.after(async()=>{
+    await ownerDb.query('UPDATE platform_settings SET google_client_id=$1 WHERE singleton_id=1',[initialGoogleClient]);
+    await app.close();await pool.end();await ownerDb.end();
+  });
   const sample=Array.from({length:16},()=> 'a').join('');
   const headers={'x-ozzyl-client':'1','content-type':'application/json'};
   async function send(method:'GET'|'POST'|'PUT'|'PATCH',url:string,payload?:unknown,cookie?:string,extra?:Record<string,string>){
@@ -112,6 +124,88 @@ test('PostgreSQL: billing + cashier restrictions + owner reports + RLS + replay'
   assert.equal(illegalStatus.statusCode,422);
   const forbiddenFilter=await send('GET','/api/platform/shops?search=anything&status=EXPIRED',undefined,B.cookie);
   assert.equal(forbiddenFilter.statusCode,403);
+  // Google Identity Services: Client ID only, explicit grant, verified subject, no automatic email-linking.
+  assert.equal((await send('GET','/api/platform/google-config',undefined,B.cookie)).statusCode,403);
+  const invalidGoogleConfig=await send('PUT','/api/platform/google-config',
+    {clientId:'not-a-web-client',reason:'QA invalid Google client'},A.cookie,{'idempotency-key':randomUUID()});
+  assert.equal(invalidGoogleConfig.statusCode,422);
+  const googleConfig={clientId:qaClientId,reason:'QA approved Google web login setup'};
+  const clientKey=randomUUID();
+  const deniedGoogleConfig=await send('PUT','/api/platform/google-config',googleConfig,B.cookie,{'idempotency-key':randomUUID()});
+  assert.equal(deniedGoogleConfig.statusCode,403);
+  const savedGoogle=await send('PUT','/api/platform/google-config',googleConfig,A.cookie,{'idempotency-key':clientKey});
+  assert.equal(savedGoogle.statusCode,200,savedGoogle.body);
+  const replayGoogle=await send('PUT','/api/platform/google-config',googleConfig,A.cookie,{'idempotency-key':clientKey});
+  assert.equal(replayGoogle.statusCode,200);
+  assert.equal(replayGoogle.json().replayed,true);
+  assert.equal((await send('GET','/api/public-config')).json().googleClientId,qaClientId);
+  const googleNonceResponse=await send('GET','/api/auth/google/nonce');
+  assert.equal(googleNonceResponse.statusCode,200,googleNonceResponse.body);
+  const googleCookie=String(googleNonceResponse.headers['set-cookie']).split(';')[0];
+  googleNonce=googleNonceResponse.json().nonce;
+  const loginWithoutNonce=await send('POST','/api/auth/google',{credential:qaAssertion});
+  assert.equal(loginWithoutNonce.statusCode,403);
+  googleNonce='tampered-value';
+  assert.equal((await send('POST','/api/auth/google',{credential:qaAssertion},googleCookie)).statusCode,403);
+  googleNonce=googleNonceResponse.json().nonce;
+  acceptGoogle=false;
+  assert.equal((await send('POST','/api/auth/google',{credential:qaAssertion},googleCookie)).statusCode,401);
+  acceptGoogle=true;
+  const needsShop=await send('POST','/api/auth/google',{credential:qaAssertion},googleCookie);
+  assert.equal(needsShop.statusCode,409);
+  assert.equal(needsShop.json().code,'SHOP_NAME_REQUIRED');
+  const newGoogle=await send('POST','/api/auth/google',{credential:qaAssertion,shopName:'Google Shop '+tag},googleCookie);
+  assert.equal(newGoogle.statusCode,201,newGoogle.body);
+  assert.equal(newGoogle.json().created,true);
+  const googleSession=String(newGoogle.headers['set-cookie']).split(',').find(v=>v.includes('ozzyl_session'))?.trim().split(';')[0];
+  assert.ok(googleSession);
+  const meGoogle=await send('GET','/api/me',undefined,googleSession);
+  assert.equal(meGoogle.json().user.hasPassword,false);
+  assert.equal(meGoogle.json().user.googleConnected,true);
+  const googleStored=await ownerDb.query('SELECT u.password_hash,g.google_sub FROM users u JOIN google_identities g ON g.user_id=u.id WHERE u.email=$1',[googleEmail]);
+  assert.equal(googleStored.rows[0].password_hash,'!GOOGLE_ONLY!');
+  assert.equal(googleStored.rows[0].google_sub,googleSub);
+  const googleReset=await send('POST','/api/auth/password-reset/request',{email:googleEmail});
+  assert.equal(googleReset.statusCode,200);
+  const resetGoogleLink=await mailLink(googleEmail,'reset');
+  const resetGoogleToken=resetGoogleLink.split('reset=')[1];
+  const fallbackGoogle=await send('POST','/api/auth/password-reset/confirm',{token:resetGoogleToken,password:sample+'G'});
+  assert.equal(fallbackGoogle.statusCode,200,fallbackGoogle.body);
+  const fallbackLogin=await send('POST','/api/auth/login',{email:googleEmail,password:sample+'G'});
+  assert.equal(fallbackLogin.statusCode,200);
+  const afterPassword=(await send('GET','/api/me',undefined,String(fallbackLogin.headers['set-cookie']).split(';')[0])).json();
+  assert.equal(afterPassword.user.hasPassword,true);
+  const secondNonce=await send('GET','/api/auth/google/nonce');
+  googleNonce=secondNonce.json().nonce;
+  const secondGoogleCookie=String(secondNonce.headers['set-cookie']).split(';')[0];
+  const googleReturn=await send('POST','/api/auth/google',{credential:qaAssertion},secondGoogleCookie);
+  assert.equal(googleReturn.statusCode,200,googleReturn.body);
+  assert.equal(googleReturn.json().created,false);
+  assert.equal((await send('POST','/api/auth/google',{credential:qaAssertion},secondGoogleCookie)).statusCode,403);
+  googleEmail=B.email;
+  googleSub='qa-google-link-'+tag;
+  const linkNonce=await send('GET','/api/auth/google/nonce');
+  googleNonce=linkNonce.json().nonce;
+  const linkCookie=String(linkNonce.headers['set-cookie']).split(';')[0];
+  const needsLink=await send('POST','/api/auth/google',{credential:qaAssertion},linkCookie);
+  assert.equal(needsLink.statusCode,409);
+  assert.equal(needsLink.json().code,'GOOGLE_LINK_REQUIRED');
+  assert.equal((await send('POST','/api/auth/google/link',{credential:qaAssertion},linkCookie)).statusCode,401);
+  const linked=await send('POST','/api/auth/google/link',{credential:qaAssertion},B.cookie+'; '+linkCookie);
+  assert.equal(linked.statusCode,200,linked.body);
+  const linkedNonce=await send('GET','/api/auth/google/nonce');
+  googleNonce=linkedNonce.json().nonce;
+  assert.equal((await send('POST','/api/auth/google',{credential:qaAssertion},String(linkedNonce.headers['set-cookie']).split(';')[0])).statusCode,200);
+  const adminLinkNonce=await send('GET','/api/auth/google/nonce');
+  googleNonce=adminLinkNonce.json().nonce;
+  googleEmail=A.email;
+  assert.equal((await send('POST','/api/auth/google/link',{credential:qaAssertion},A.cookie+'; '+String(adminLinkNonce.headers['set-cookie']).split(';')[0])).statusCode,403);
+  const disabledGoogle=await send('PUT','/api/platform/google-config',
+    {clientId:'',reason:'QA restore disabled Google provider'},A.cookie,{'idempotency-key':randomUUID()});
+  assert.equal(disabledGoogle.statusCode,200);
+  assert.equal((await send('GET','/api/public-config')).json().googleClientId,'');
+  assert.equal((await send('GET','/api/auth/google/nonce')).statusCode,503);
+
   // Platform settings are admin-only and source of truth for new signup + public marketing.
   const baseConfig=await send('GET','/api/public-config');
   assert.equal(baseConfig.statusCode,200);
