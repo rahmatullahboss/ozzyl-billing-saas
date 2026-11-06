@@ -75,10 +75,15 @@ function safeUnit(value: unknown, minimum: number, maximum: number): string | nu
 export function presentAuditDetail(action: string, unsafeDetail: unknown): { reason: string | null; summary: string } {
   const detail = safeDetail(unsafeDetail);
   // An explicit allowlist: unknown keys are never displayed, even for known actions.
-  const reason = action === 'BILL_VOIDED' ? redactAuditText(detail.reason) : null;
+  const reason = ['BILL_VOIDED','BILL_REFUNDED','REFUND_POLICY_CHANGED'].includes(action) ? redactAuditText(detail.reason) : null;
   switch (action) {
     case 'BILL_POSTED': return { reason: null, summary: 'নতুন বিল সংরক্ষণ করা হয়েছে' };
     case 'BILL_VOIDED': return { reason, summary: 'বিল বাতিল করা হয়েছে' };
+    case 'BILL_REFUNDED': {
+      const amount=safeUnit(detail.amountMinor,1,9_007_199_254_740_991);
+      return {reason,summary:'পূর্ণ বিক্রির রিফান্ড রেকর্ড'+(amount?' · '+amount+' পয়সা':'')+' (স্বয়ংক্রিয় ব্যাংক রিভার্সাল নয়)'};
+    }
+    case 'REFUND_POLICY_CHANGED':return {reason,summary:'ক্যাশিয়ার রিফান্ড অনুমতি: '+safeBoolean(detail.from)+' → '+safeBoolean(detail.to)};
     case 'STOCK_TRACKING_CHANGED':
       return { reason: null, summary: `স্টক ট্র্যাকিং: ${safeBoolean(detail.from)} → ${safeBoolean(detail.to)}` };
     case 'LABEL_PREFERENCES_CHANGED': {

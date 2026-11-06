@@ -31,7 +31,7 @@ BEGIN
  END LOOP;
 END $$;
 ALTER TABLE stock_movements ADD CONSTRAINT stock_movements_refund_kind_check
-  CHECK (kind IN ('INITIAL','IN','OUT','CORRECTION','SALE','VOID','REFUND'));
+  CHECK (kind IN ('INITIAL','IN','OUT','CORRECTION','SALE','VOID','DAMAGE','REFUND'));
 ALTER TABLE stock_movements ADD CONSTRAINT stock_movements_refund_line_check
   CHECK ((kind IN ('SALE','VOID','REFUND')) = (invoice_line_id IS NOT NULL));
 ALTER TABLE stock_movements ADD CONSTRAINT stock_movements_refund_reverse_check

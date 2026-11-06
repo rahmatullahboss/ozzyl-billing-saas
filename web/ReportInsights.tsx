@@ -5,7 +5,7 @@ import './report-insights.css';
 
 export type ReportDay={date:string;count:number;totalMinor:number};
 export type ReportVisualData={
-  from:string;to:string;count:number;totalMinor:number;voidCount:number;
+  from:string;to:string;count:number;totalMinor:number;voidCount:number;refundCount?:number;refundedMinor?:number;
   byDay:ReportDay[];
   byCashier:{name:string;count:number;totalMinor:number}[];
   byPayment:{method:string;totalMinor:number}[];

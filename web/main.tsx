@@ -18,6 +18,7 @@ import {StockAlertsPanel} from './retail/StockAlertsPanel.js';
 import {AuditViewer} from './retail/AuditViewer.js';
 import {StaffRestoreAction,StaffReactivationAcceptance} from './retail/StaffRestoreAction.js';
 import {TaxSettings} from './retail/TaxSettings.js';
+import {RefundDialog,RefundPolicySettings,type RefundView} from './retail/RefundDialog.js';
 import {ThemeToggle} from './retail/ThemeToggle.js';
 import {RouteLoadingIndicator} from './retail/LoadingStates.js';
 import {InvoicePaper,InvoiceTemplateGallery} from './InvoiceTemplates.js';
@@ -39,7 +40,7 @@ import './invoice-studio-preview.css';
 type Shop=SubscribedShop & {id:string;role:'OWNER'|'CASHIER'};
 type Session={user:SecurityUser;shops:Shop[];isPlatformAdmin:boolean};
 type Bill={id:string;number:string;status:string;totalMinor:number;issuedAt:string;cashierName?:string};
-type ReceiptData=Bill&{subtotalMinor?:number;taxMinor?:number;taxRateBps?:number;storeName:string;storeAddress:string;storePhone:string;storeLogoDataUrl:string|null;footer:string;defaultPaper:PrintPaper;defaultTemplate?:ReceiptTemplate;lines:{description:string;quantity:string;unitPriceMinor:number;lineTotalMinor:number}[];payments:{method:string;amountMinor:number}[]};
+type ReceiptData=Bill&{subtotalMinor?:number;taxMinor?:number;taxRateBps?:number;refundAllowed?:boolean;refund?:{amountMinor:number;method:string;reason:string;reference:string|null;recordedAt:string;recordedOnly:true}|null;storeName:string;storeAddress:string;storePhone:string;storeLogoDataUrl:string|null;footer:string;defaultPaper:PrintPaper;defaultTemplate?:ReceiptTemplate;lines:{description:string;quantity:string;unitPriceMinor:number;lineTotalMinor:number}[];payments:{method:string;amountMinor:number}[]};
 type Today={date:string;count:number;totalMinor:number;bills:Bill[]};
 type Report=ReportVisualData&{bills:Bill[];truncated:boolean};
 type Row={id:string;description:string;quantity:string;price:string;productId?:string};
@@ -66,6 +67,7 @@ function App(){
   const [rows,setRows]=useState<Row[]>([mkRow()]);
   const [method,setMethod]=useState('CASH');
   const [receipt,setReceipt]=useState<ReceiptData|null>(null);
+  const [refundOpen,setRefundOpen]=useState(false);
   const [products,setProducts]=useState<ShopProduct[]>([]);
   const [scanValue,setScanValue]=useState(''),[scanBusy,setScanBusy]=useState(false);
   const [printPaper,setPrintPaper]=useState<PrintPaper>('POS80');
@@ -218,6 +220,18 @@ function App(){
     try{await post('/shops/'+shop.id+'/staff/'+userId+'/disable',{});setNotice('কর্মচারীর অ্যাক্সেস বন্ধ হয়েছে।');await refreshStaff();}
     catch(e){setError((e as Error).message);}
   }
+  async function onRefundRecorded(record:RefundView){
+    if(!shop)return;
+    setRefundOpen(false);
+    setNotice('রিফান্ডের রেকর্ড সংরক্ষিত হয়েছে। অর্থ ফেরত স্বয়ংক্রিয়ভাবে সম্পন্ন হয়নি।');
+    try{
+      const updated=await api<ReceiptData>('/shops/'+shop.id+'/bills/'+record.invoiceId+'/receipt');
+      setReceipt(updated);
+      await loadProducts();
+      if(view==='today')setToday(await api<Today>('/shops/'+shop.id+'/my/today'));
+      if(owner)await refreshReport(view==='dashboard'?dayOffset(6):from,view==='dashboard'?day():to);
+    }catch(e){setError((e as Error).message+' — রিফান্ড রেকর্ড হয়েছে, রসিদ আবার খুলুন।');}
+  }
   async function voidBill(){if(!owner||!shop||!receipt)return;const reason=window.prompt('বিল বাতিলের কারণ লিখুন:');if(!reason)return;
     try{await post('/shops/'+shop.id+'/bills/'+receipt.id+'/void',{reason});setReceipt(null);setNotice('বিল বাতিল করা হয়েছে।');await refreshReport();}
     catch(e){setError((e as Error).message);}
@@ -266,7 +280,7 @@ function App(){
         {!session.isPlatformAdmin&&<AccountSecurity user={session.user} onChanged={identify}/>}
         {error&&<div role="alert" className="alert error">{error}<button onClick={()=>setError('')}>বন্ধ</button></div>}
         {notice&&<div className="alert success">{notice}</div>}
-        {view==='dashboard'&&owner&&<OwnerDashboard shopName={shop.name} report={report} loading={reportLoading} openBilling={()=>setView('billing')} openReports={()=>setView('reports')} openExpenses={()=>setView('expenses')} openSettings={()=>setView('branding')} openBill={openBill}/>}
+        {view==='dashboard'&&owner&&<OwnerDashboard shopId={shop.id} shopName={shop.name} report={report} loading={reportLoading} openBilling={()=>setView('billing')} openReports={()=>setView('reports')} openExpenses={()=>setView('expenses')} openSettings={()=>setView('branding')} openBill={openBill}/>}
         {view==='billing'&&<BillingWorkspace
           shopId={shop.id} rows={rows} products={products} total={total} method={method} taxEnabled={taxEnabled}
           scanValue={scanValue} scanBusy={scanBusy} busy={busy} locked={busy||!!inFlight.current} subscriptionBlocked={!subscriptionCanBill(shop)}
@@ -284,11 +298,13 @@ function App(){
           <div className="insight-shortcuts" aria-label="দ্রুত তারিখ নির্বাচন"><button onClick={()=>quickReport(1)}>আজ</button><button onClick={()=>quickReport(7)}>গত ৭ দিন</button><button onClick={()=>quickReport(30)}>গত ৩০ দিন</button></div>
           {reportLoading&&<p className="insight-loading" role="status">বিক্রির চার্ট তৈরি হচ্ছে…</p>}
           <ReportInsights report={report} loading={reportLoading}/>
+          {report&&<p className="tool-muted" role="status">নেট বিক্রি {formatBDT(report.totalMinor)} · রিফান্ডকৃত বিল {report.refundCount??0}টি ({formatBDT(report.refundedMinor??0)})। রিফান্ড শুধু অর্থ ফেরতের রেকর্ড; ব্যাংক বা মোবাইলে স্বয়ংক্রিয় রিভার্সাল নয়।</p>}
           <h2 className="sectiontitle">বিলের তালিকা</h2><BillTable bills={report?.bills||[]} open={openBill}/>{report?.truncated&&<p>প্রথম ৫০০টি বিল দেখানো হয়েছে।</p>}
         </>}
         {view==='expenses'&&owner&&<ExpenseManagement key={shop.id} shopId={shop.id} active={subscriptionCanBill(shop)} shopName={shop.name}/>}
         {view==='staff'&&owner&&<><div className="heading"><div><div className="eyebrow">TEAM</div><h1>কর্মচারী</h1><p>ক্যাশিয়ার শুধু নিজের আজকের হিসাব দেখতে পারবে।</p></div><button className="primary" onClick={()=>setAddStaff(true)}><Plus size={16}/>যোগ করুন</button></div>
           <StaffRestoreAction shopId={shop.id} refreshKey={staffRefreshVersion} onChanged={()=>void refreshStaff()}/>
+          <RefundPolicySettings shopId={shop.id}/>
           {addStaff&&<AddStaff shopId={shop.id} close={()=>setAddStaff(false)} done={()=>{setAddStaff(false);setStaffRefreshVersion(v=>v+1);void refreshStaff();}}/>}
         </>}
         {view==='catalog'&&owner&&<><div className="heading"><div><div className="eyebrow">SAVED ITEMS</div><h1>পণ্য তালিকা</h1><p>একবার সেভ করুন, পরের প্রতিটি বিলে ব্যবহার করুন।</p></div></div>
@@ -308,12 +324,13 @@ function App(){
     <div className="paper-picker"><label>প্রিন্টের কাগজ<select aria-label="প্রিন্টের কাগজ" value={printPaper} onChange={e=>setPrintPaper(e.target.value as PrintPaper)}>{paperOptions.map(p=><option key={p.value} value={p.value}>{p.label}</option>)}</select></label><small>এখানে ডিজাইন বা কাগজ বদলালে দোকানের সেভ করা ডিফল্ট বদলাবে না। প্রিন্টার ডায়ালগেও একই আকার নির্বাচন করুন।</small></div>
     <div className="invoice-preview-layout"><div className={'receipt-preview format-'+printPaper}><ReceiptView bill={receipt} template={printTemplate} paper={printPaper}/></div><div className="invoice-modal-gallery"><InvoiceTemplateGallery selected={printTemplate} onSelect={setPrintTemplate} compact/></div></div>
     <BluetoothPrinterControls bill={receipt} paper={printPaper} connection={bluetoothPrinter} onChangeConnection={setBluetoothPrinter}/>
-    <div className="modal-actions"><button className="secondary" onClick={()=>setReceipt(null)}>বন্ধ</button>{owner&&receipt.status==='POSTED'&&<button className="danger-btn" onClick={voidBill}>বাতিল করুন</button>}<button className="primary" onClick={()=>window.print()}><Printer size={16}/>প্রিন্ট / PDF</button>{view==='billing'&&<button className="secondary" onClick={reset}>পরের বিল</button>}</div></div></div>}
+    <div className="modal-actions"><button className="secondary" onClick={()=>setReceipt(null)}>বন্ধ</button>{owner&&receipt.status==='POSTED'&&<button className="danger-btn" onClick={voidBill}>বাতিল করুন</button>}{receipt.refundAllowed&&subscriptionCanBill(shop)&&<button className="danger-btn" onClick={()=>setRefundOpen(true)}>রিফান্ড রেকর্ড</button>}<button className="primary" onClick={()=>window.print()}><Printer size={16}/>প্রিন্ট / PDF</button>{view==='billing'&&<button className="secondary" onClick={reset}>পরের বিল</button>}</div></div></div>}
+  {receipt&&<RefundDialog open={refundOpen} shopId={shop.id} invoiceId={receipt.id} invoiceNumber={receipt.number} status={receipt.status} totalMinor={receipt.totalMinor} role={owner?'OWNER':'CASHIER'} onClose={()=>setRefundOpen(false)} onRecorded={record=>{void onRefundRecorded(record);}}/>}
   <div className={'print-only print-'+printPaper}>{receipt&&<ReceiptView bill={receipt} template={printTemplate} paper={printPaper}/>}</div>
   </>;
 }
 function Stat({title,value}:{title:string;value:string}){return <div className="stat"><div><span>{title}</span><strong>{value}</strong></div><div className="stat-icon"><Wallet size={23}/></div></div>;}
-function BillTable({bills,open}:{bills:Bill[];open:(id:string)=>void}){return <section className="panel tablepanel"><div className="table-scroll"><table><thead><tr><th>বিল নং</th><th>তারিখ</th><th>মোট</th><th>স্ট্যাটাস</th><th></th></tr></thead><tbody>{bills.map(b=><tr key={b.id}><td className="bill-no">#{b.number}</td><td>{dateText(b.issuedAt)}</td><td>{formatBDT(b.totalMinor)}</td><td><span className={'status '+(b.status==='POSTED'?'posted':'voided')}>{b.status==='POSTED'?'সম্পন্ন':'বাতিল'}</span></td><td><button className="text-btn" onClick={()=>open(b.id)}>রসিদ <ChevronRight size={13}/></button></td></tr>)}{bills.length===0&&<tr><td className="nothing" colSpan={5}>কোনো বিল নেই</td></tr>}</tbody></table></div></section>;}
+function BillTable({bills,open}:{bills:Bill[];open:(id:string)=>void}){return <section className="panel tablepanel"><div className="table-scroll"><table><thead><tr><th>বিল নং</th><th>তারিখ</th><th>মোট</th><th>স্ট্যাটাস</th><th></th></tr></thead><tbody>{bills.map(b=><tr key={b.id}><td className="bill-no">#{b.number}</td><td>{dateText(b.issuedAt)}</td><td>{formatBDT(b.totalMinor)}</td><td><span className={'status '+(b.status==='POSTED'?'posted':b.status==='REFUNDED'?'refunded':'voided')}>{b.status==='POSTED'?'সম্পন্ন':b.status==='REFUNDED'?'রিফান্ড':'বাতিল'}</span></td><td><button className="text-btn" onClick={()=>open(b.id)}>রসিদ <ChevronRight size={13}/></button></td></tr>)}{bills.length===0&&<tr><td className="nothing" colSpan={5}>কোনো বিল নেই</td></tr>}</tbody></table></div></section>;}
 function ReceiptView({bill,template,paper}:{bill:ReceiptData;template:ReceiptTemplate;paper:PrintPaper}){
   return <InvoicePaper bill={bill} template={template} paper={paper}/>;
 }

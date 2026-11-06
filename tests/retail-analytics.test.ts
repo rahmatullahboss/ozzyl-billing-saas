@@ -39,7 +39,7 @@ test('R04: isolated PostgreSQL owner analytics, tenant boundaries, historical pr
     '001_init.sql','002_platform.sql','003_identity.sql','005_catalog_receipts.sql',
     '006_stock_barcodes.sql','007_invoice_templates.sql','008_subscription_control.sql',
     '009_google_identity.sql','010_expense_management.sql','011_retail_catalog.sql',
-    '012_product_media.sql','013_stock_intelligence.sql','014_audit_ip.sql','016_tax_policy.sql'
+    '012_product_media.sql','013_stock_intelligence.sql','014_audit_ip.sql','015_refund_records.sql','016_tax_policy.sql'
   ])await owner.query(await readFile(new URL('../sql/'+filename,import.meta.url),'utf8'));
 
   const ids={
@@ -123,9 +123,7 @@ test('R04: isolated PostgreSQL owner analytics, tenant boundaries, historical pr
   await invoice(ids.shopA,ids.cashierA,'2026-11-05T19:00:00Z','VOIDED',[
     {id:ids.productA,name:'Voided',quantity:'100',unitMinor:3000,totalMinor:300000}
   ]);
-  // Forward-compatibility simulation in disposable QA database only: R08 is NOT integrated.
-  await owner.query('ALTER TABLE invoices DROP CONSTRAINT invoices_status_check');
-  await owner.query("ALTER TABLE invoices ADD CONSTRAINT invoices_status_check CHECK(status IN ('POSTED','VOIDED','REFUNDED'))");
+  // Integrated R08 schema already recognizes refunded invoices; historical sales exclude them.
   await invoice(ids.shopA,ids.cashierA,'2026-11-05T20:00:00Z','REFUNDED',[
     {id:ids.productA,name:'Refunded',quantity:'50',unitMinor:4000,totalMinor:200000}
   ]);
@@ -137,12 +135,11 @@ test('R04: isolated PostgreSQL owner analytics, tenant boundaries, historical pr
 
   config.databaseUrl=dbAppUrl.toString();
   config.ownerUrl=dbOwnerUrl.toString();
-  const [{buildApp},database,{registerRetailAnalyticsRoutes}]=await Promise.all([
-    import('../src/app.js'),import('../src/db.js'),import('../src/retail/analytics-routes.js')
+  const [{buildApp},database]=await Promise.all([
+    import('../src/app.js'),import('../src/db.js')
   ]);
   db=database;
   app=await buildApp();
-  registerRetailAnalyticsRoutes(app);
   const url=(shopId:string,q='from=2026-11-06&to=2026-11-06')=>
     '/api/shops/'+shopId+'/retail/analytics/insights?'+q;
   async function get(shopId:string,key:string,q?:string){
@@ -162,7 +159,7 @@ test('R04: isolated PostgreSQL owner analytics, tenant boundaries, historical pr
   const report=first.json();
   assert.equal(report.timezone,'Asia/Dhaka');
   assert.equal(report.statusContract,'POSTED_ONLY');
-  assert.equal(report.partialRefundSupport,'PENDING_R08');
+  assert.equal(report.partialRefundSupport,'FULL_REFUNDS_EXCLUDED');
   assert.equal(report.topProducts.length,2,'Service and void/refunded invoices excluded');
   assert.equal(report.topProducts[0].productId,ids.productA);
   assert.equal(report.topProducts[0].sku,'MILK-01');

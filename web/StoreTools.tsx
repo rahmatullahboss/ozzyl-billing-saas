@@ -42,6 +42,7 @@ export async function listCatalog(shopId:string):Promise<ShopProduct[]>{
   return result.products.filter(p=>p.active);
 }
 function priceText(n:number){return (n/100).toFixed(2);}
+const stockMovementName=(kind:string):string=>({INITIAL:'প্রাথমিক স্টক',IN:'স্টক যোগ',OUT:'স্টক বাদ',CORRECTION:'স্টক সংশোধন',SALE:'বিক্রি',VOID:'বিল বাতিলে স্টক ফেরত',DAMAGE:'ক্ষতিগ্রস্ত স্টক',REFUND:'রিফান্ডে স্টক ফেরত'} as Record<string,string>)[kind]??kind;
 
 export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjustmentOpened}:{shopId:string;onSaved?:()=>void;stockAdjustProductId?:string|null;onStockAdjustmentOpened?:()=>void}){
   const [items,setItems]=useState<ShopProduct[]>([]);
@@ -220,7 +221,7 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
       <label>সমন্বয়ের কারণ<input required minLength={3} maxLength={300} value={movementReason} onChange={e=>setMovementReason(e.target.value)} placeholder="কেন স্টক পরিবর্তন হচ্ছে?"/></label>
       <div className="stock-modal-actions"><button className="secondary" type="button" onClick={()=>{pendingAdjustment.current=null;setAdjusting(null);}}>বাতিল</button><button className="primary" disabled={busy}>স্টক সেভ</button></div>
     </form></div></div>}
-    {history&&<div className="stock-modal-backdrop" role="dialog" aria-label="স্টক হিস্টরি"><div className="stock-modal"><div className="stock-modal-head"><h2>{history.product.name} — অডিট হিস্টরি</h2><button className="secondary" onClick={()=>setHistory(null)}>বন্ধ</button></div>{history.rows.map((m,i)=><p key={i}>{new Date(m.createdAt).toLocaleString('bn-BD')} — {m.kind} {m.deltaPieces>0?'+':''}{m.deltaPieces} পিস ({m.beforePieces}→{m.afterPieces}) — {m.reason}</p>)}{!history.rows.length&&<p>কোনো স্টক মুভমেন্ট নেই।</p>}</div></div>}
+    {history&&<div className="stock-modal-backdrop" role="dialog" aria-label="স্টক হিস্টরি"><div className="stock-modal"><div className="stock-modal-head"><h2>{history.product.name} — অডিট হিস্টরি</h2><button className="secondary" onClick={()=>setHistory(null)}>বন্ধ</button></div>{history.rows.map((m,i)=><p key={i}>{new Date(m.createdAt).toLocaleString('bn-BD')} — {stockMovementName(m.kind)} {m.deltaPieces>0?'+':''}{m.deltaPieces} পিস ({m.beforePieces}→{m.afterPieces}) — {m.reason}</p>)}{!history.rows.length&&<p>কোনো স্টক মুভমেন্ট নেই।</p>}</div></div>}
     {printSelection.length>0&&<React.Suspense fallback={<p>লেবেল প্রিভিউ লোড হচ্ছে…</p>}><StockLabels shopId={shopId} products={printSelection} onClose={()=>setPrintSelection([])}/></React.Suspense>}
   </div>;
 }

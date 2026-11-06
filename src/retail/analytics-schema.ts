@@ -36,7 +36,7 @@ export type RetailAnalyticsResponse={
   topProducts:TopRetailProduct[];dailySales:RetailDailySale[];
   valuation:RetailValuation;
   statusContract:'POSTED_ONLY';
-  partialRefundSupport:'PENDING_R08';
+  partialRefundSupport:'FULL_REFUNDS_EXCLUDED';
 };
 export function bangladeshDateWindow(input:RetailAnalyticsFilter){
   // Bangladesh has had UTC+06:00 with no DST for the billing app's supported dates.

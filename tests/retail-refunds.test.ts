@@ -184,7 +184,7 @@ test('Concurrent request model: invoice serialization must permit one refund and
 test('Migration states REFUND as recorded, tenant-RLS, immutable; old invoice & stock constraints updated',async()=>{
   const sql=await readFile(new URL('../sql/015_refund_records.sql',import.meta.url),'utf8');
   assert.match(sql,/status IN \('POSTED','VOIDED','REFUNDED'\)/);
-  assert.match(sql,/kind IN \('INITIAL','IN','OUT','CORRECTION','SALE','VOID','REFUND'\)/);
+  assert.match(sql,/kind IN \('INITIAL','IN','OUT','CORRECTION','SALE','VOID','DAMAGE','REFUND'\)/);
   assert.match(sql,/UNIQUE\(shop_id,invoice_id\)/);
   assert.match(sql,/FORCE ROW LEVEL SECURITY/);
   assert.match(sql,/GRANT SELECT,INSERT ON refund_records/);

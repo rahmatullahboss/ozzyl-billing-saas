@@ -1,11 +1,13 @@
 import React from 'react';
 import {Check, FileText, Palette} from 'lucide-react';
 import {formatBDT} from '../src/money.js';
+import './retail/refund-receipt.css';
 import type {PrintPaper,ReceiptTemplate} from './StoreTools.js';
 
 /** Presentation-only data from the authorised invoice API. Amounts are never recalculated for posting. */
 export type PrintableInvoice={
   number:string;issuedAt:string;status:string;totalMinor:number;
+  refund?:{amountMinor:number;method:string;reason:string;reference:string|null;recordedAt:string;recordedOnly:true}|null;
   subtotalMinor?:number;taxMinor?:number;taxRateBps?:number;
   storeName:string;storeAddress:string;storePhone:string;storeLogoDataUrl:string|null;footer:string;
   lines:{description:string;quantity:string;unitPriceMinor:number;lineTotalMinor:number}[];
@@ -34,6 +36,7 @@ const dateText=(value:string)=>new Date(value).toLocaleString('bn-BD',{timeZone:
 const amountPaid=(bill:PrintableInvoice)=>Number(bill.payments.reduce((sum,p)=>sum+BigInt(p.amountMinor),0n));
 const invoiceStatus=(bill:PrintableInvoice)=>{
   if(bill.status==='VOIDED')return 'বাতিল';
+  if(bill.status==='REFUNDED')return 'রিফান্ডকৃত';
   return amountPaid(bill)>=bill.totalMinor?'পরিশোধিত':'নথিভুক্ত';
 };
 function BrandIdentity({bill}:{bill:PrintableInvoice}){
@@ -77,6 +80,7 @@ function ThermalInvoice({bill,template}:{bill:PrintableInvoice;template:ReceiptT
       {bill.payments.map((payment,i)=><div className="r-pay" key={i}><span>{paidType(payment.method)}</span><strong>{formatBDT(payment.amountMinor)}</strong></div>)}
       <div className="r-pay"><span>পরিশোধিত</span><strong>{formatBDT(amountPaid(bill))}</strong></div>
     </div>
+    {bill.status==='REFUNDED'&&bill.refund&&<div className="receipt-refund-evidence"><strong>রিফান্ড রেকর্ড: {formatBDT(bill.refund.amountMinor)}</strong><small>মাধ্যম: {paidType(bill.refund.method)} · {dateText(bill.refund.recordedAt)}</small><small>কারণ: {bill.refund.reason}</small><small>শুধু রেকর্ড; ব্যাংক বা মোবাইল পেমেন্ট স্বয়ংক্রিয়ভাবে ফেরত যায়নি।</small></div>}
     {bill.status==='VOIDED'&&<div className="voidstamp">বাতিল</div>}
     <footer className="r-footer"><span>{bill.footer||'ধন্যবাদ, আবার আসবেন।'}</span>
       <small>Powered by Ozzyl Billing</small></footer>
@@ -88,7 +92,7 @@ export function InvoicePaper({bill,template,paper}:{bill:PrintableInvoice;templa
   return <article className={'receipt-paper invoice-paper invoice-premium template-'+template}
     aria-label={invoiceStyles.find(x=>x.value===template)?.label+' ইনভয়েস'}>
     <div className="receipt-band"><span>SALES DOCUMENT <span className="invoice-band-dot">/</span> OZZYL BILLING</span>
-      <span className={'invoice-status '+(bill.status==='VOIDED'?'invoice-status-void':'')}>{invoiceStatus(bill)}</span></div>
+      <span className={'invoice-status '+(bill.status==='VOIDED'?'invoice-status-void':bill.status==='REFUNDED'?'refunded':'')}>{invoiceStatus(bill)}</span></div>
     <div className="invoice-masthead">
       <header className="r-header"><BrandIdentity bill={bill}/></header>
       <div className="invoice-document-title"><span>SALES INVOICE</span><strong>INVOICE</strong>
@@ -116,6 +120,7 @@ export function InvoicePaper({bill,template,paper}:{bill:PrintableInvoice;templa
         <div className="r-pay"><span>পরিশোধিত</span><strong>{formatBDT(paid)}</strong></div>
       </section>
     </div>
+    {bill.status==='REFUNDED'&&bill.refund&&<div className="receipt-refund-evidence"><strong>রিফান্ড রেকর্ড: {formatBDT(bill.refund.amountMinor)}</strong><small>মাধ্যম: {paidType(bill.refund.method)} · {dateText(bill.refund.recordedAt)}</small><small>কারণ: {bill.refund.reason}</small><small>শুধু রেকর্ড; ব্যাংক বা মোবাইল পেমেন্ট স্বয়ংক্রিয়ভাবে ফেরত যায়নি।</small></div>}
     {bill.status==='VOIDED'&&<div className="voidstamp">বাতিল</div>}
     <footer className="r-footer"><div><span>{bill.footer||'ধন্যবাদ, আবার আসবেন।'}</span>
       <small>আপনার ক্রয়টি আমাদের কাছে মূল্যবান।</small></div>

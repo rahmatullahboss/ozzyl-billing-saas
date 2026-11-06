@@ -18,9 +18,16 @@ BEGIN
   SELECT pg_get_constraintdef(oid) INTO definition
   FROM pg_constraint WHERE conrelid='stock_movements'::regclass AND conname='stock_movements_kind_check';
   IF definition IS NULL THEN
-    RAISE EXCEPTION 'Expected original stock_movements_kind_check is missing';
-  END IF;
-  IF position('DAMAGE' IN definition)=0 THEN
+    -- R08 migration 015 upgrades the original constraint to the final
+    -- REFUND-aware name. Reapplying 013 after 015 must remain idempotent.
+    SELECT pg_get_constraintdef(oid) INTO definition
+    FROM pg_constraint WHERE conrelid='stock_movements'::regclass
+      AND conname='stock_movements_refund_kind_check';
+    IF definition IS NULL OR position('DAMAGE' IN definition)=0
+      OR position('REFUND' IN definition)=0 THEN
+      RAISE EXCEPTION 'Expected a DAMAGE+REFUND-aware stock movement constraint';
+    END IF;
+  ELSIF position('DAMAGE' IN definition)=0 THEN
     ALTER TABLE stock_movements DROP CONSTRAINT stock_movements_kind_check;
     ALTER TABLE stock_movements ADD CONSTRAINT stock_movements_kind_check
       CHECK (kind IN ('INITIAL','IN','OUT','CORRECTION','SALE','VOID','DAMAGE'));

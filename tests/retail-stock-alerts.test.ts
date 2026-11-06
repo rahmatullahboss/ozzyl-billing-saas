@@ -8,12 +8,13 @@ import {config} from '../src/config.js';
 import {pool,scopedTx} from '../src/db.js';
 
 const allowedDb='ozzyl_billing_r03_20261106';
+const qaDatabaseAllowed=(name:string)=>name===allowedDb || (process.env.OZZYL_INTEGRATION_QA==='1' && /^ozzyl_r08_qa_[0-9a-f]{16}$/.test(name));
 function isolatedDatabaseGuard(){
   for(const source of [config.databaseUrl,config.ownerUrl]){
     const url=new URL(source);
     assert.equal(url.hostname,'127.0.0.1','No remote/prod database');
     assert.equal(url.port,'55492','Only local QA instance');
-    assert.equal(decodeURIComponent(url.pathname.slice(1)),allowedDb,'Only isolated R03 database');
+    assert.ok(qaDatabaseAllowed(decodeURIComponent(url.pathname.slice(1))),'Only approved isolated R03 or integration QA database');
   }
 }
 type Fixture={shopId:string;ownerId:string;ownerCookie:string;cashierId:string;cashierCookie:string};
@@ -22,7 +23,7 @@ test('R03: migration twice, owner-only smart alerts, audited damage, idempotency
   // This adversarial suite is intentionally restricted to its own pre-provisioned QA DB.
   // Ordinary full-suite runs skip it; run with R03's isolated DB to execute.
   if(![config.databaseUrl,config.ownerUrl].every(value=>{
-    const u=new URL(value);return u.hostname==='127.0.0.1'&&u.port==='55492'&&decodeURIComponent(u.pathname.slice(1))===allowedDb;
+    const u=new URL(value);return u.hostname==='127.0.0.1'&&u.port==='55492'&&qaDatabaseAllowed(decodeURIComponent(u.pathname.slice(1)));
   })){t.skip('Requires the dedicated isolated R03 QA database');return;}
   isolatedDatabaseGuard();
   const ownerDb=new pg.Client({connectionString:config.ownerUrl});
@@ -33,7 +34,7 @@ test('R03: migration twice, owner-only smart alerts, audited damage, idempotency
   await ownerDb.query(upgrade);
   await ownerDb.query(upgrade); // proof repeatable
   const constraints=await ownerDb.query(
-    "SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint WHERE conrelid='stock_movements'::regclass AND conname='stock_movements_kind_check'"
+    "SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint WHERE conrelid='stock_movements'::regclass AND conname IN ('stock_movements_kind_check','stock_movements_refund_kind_check') ORDER BY (conname='stock_movements_refund_kind_check') DESC LIMIT 1"
   );
   assert.match(constraints.rows[0].definition,/DAMAGE/);
   const rel=await ownerDb.query(

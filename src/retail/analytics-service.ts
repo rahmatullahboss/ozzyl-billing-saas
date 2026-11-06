@@ -98,7 +98,7 @@ export async function getRetailAnalytics(
         trackedPieces:valuation.tracked_pieces,
         costBasis:'CURRENT_COST',asOf:new Date().toISOString()
       },
-      statusContract:'POSTED_ONLY',partialRefundSupport:'PENDING_R08'
+      statusContract:'POSTED_ONLY',partialRefundSupport:'FULL_REFUNDS_EXCLUDED'
     };
   });
 }
