@@ -1,0 +1,121 @@
+import type {FastifyInstance,FastifyReply,FastifyRequest} from 'fastify';
+import {z} from 'zod';
+import type {ShopActor} from './auth.js';
+import {makeCsv} from './csv.js';
+import {
+  orderUuid,createOrderInput,laterPaymentInput,handoverInput,readyInput,cancelInput,
+  orderListQuery,orderReportQuery,validateOrderRange
+} from './order-delivery-schema.js';
+import {
+  orderFail,orderRead,orderWrite,orderIdempotent,createOrder,orderDetailForActor,
+  collectOrder,handoverOrder,markOrderReady,cancelOrder,listOrders,orderReport,exportOrders,
+  type OrderStockPort
+} from './order-delivery-repository.js';
+
+export interface OrderRouteDeps {
+  requireShop:(request:FastifyRequest,shopId:string,ownerOnly?:boolean)=>Promise<ShopActor>;
+  requireActive:(actor:ShopActor)=>void;
+  stock:OrderStockPort; // Required fail-closed dependency, provided by Agent 02/00 integration.
+}
+const params=z.strictObject({shopId:orderUuid});
+const invoiceParams=params.extend({invoiceId:orderUuid});
+const todayDhaka=()=>new Date(Date.now()+6*3600_000).toISOString().slice(0,10);
+function keyFrom(req:FastifyRequest){
+  const key=req.headers['idempotency-key'];
+  if(typeof key!=='string'||!/^[A-Za-z0-9_-]{16,100}$/.test(key))
+    orderFail('IDEMPOTENCY_REQUIRED','নিরাপদ Idempotency-Key প্রয়োজন',422);
+  return key;
+}
+function databaseError(e:unknown):never{
+  const code=(e as {code?:string})?.code;
+  if(code==='23505')orderFail('DUPLICATE_EVENT','এই রেকর্ড আগে সংরক্ষিত হয়েছে',409);
+  if(code==='23503')orderFail('INVALID_REFERENCE','ভিন্ন দোকানের বা অনুপস্থিত তথ্য',422);
+  if(code==='23514'||code==='22003'||code==='22008'||code==='22P02')
+    orderFail('INVALID_ORDER','অর্ডারের পরিমাণ/তারিখ সঠিক নয়',422);
+  throw e;
+}
+async function authenticate(req:FastifyRequest,id:string,deps:OrderRouteDeps,ownerOnly=true,write=false){
+  const actor=await deps.requireShop(req,id,ownerOnly);
+  if(actor.shopId!==id||(ownerOnly&&actor.role!=='OWNER'))
+    orderFail('FORBIDDEN','এই দোকানে অনুমতি নেই',403);
+  if(write)deps.requireActive(actor);
+  return actor;
+}
+async function mutate<T extends object>(
+  actor:ShopActor,key:string,operation:string,body:unknown,ownerOnly:boolean,
+  action:(tx:import('pg').PoolClient)=>Promise<T>
+):Promise<T&{replayed:boolean}>{
+  try{return await orderWrite(actor,ownerOnly,tx=>
+    orderIdempotent(tx,actor.shopId,actor.id,key,operation,body,()=>action(tx)));}
+  catch(e){return databaseError(e);}
+}
+export function registerOrderDeliveryRoutes(app:FastifyInstance,deps:OrderRouteDeps):void{
+  app.post('/api/shops/:shopId/orders',async(req,reply:FastifyReply)=>{
+    const {shopId}=params.parse(req.params);
+    const actor=await authenticate(req,shopId,deps,false,true);
+    const key=keyFrom(req),body=createOrderInput.parse(req.body);
+    const result=await mutate(actor,key,'order_create',body,false,tx=>createOrder(tx,shopId,actor.id,body,deps.stock));
+    return reply.code(result.replayed?200:201).send(result);
+  });
+  app.get('/api/shops/:shopId/orders',async req=>{
+    const {shopId}=params.parse(req.params),actor=await authenticate(req,shopId,deps);
+    const q=orderListQuery.parse(req.query);
+    validateOrderRange(q.expectedFrom,q.expectedTo);
+    return orderRead(actor,tx=>listOrders(tx,shopId,q));
+  });
+  app.get('/api/shops/:shopId/orders/:invoiceId',async req=>{
+    const {shopId,invoiceId}=invoiceParams.parse(req.params),actor=await authenticate(req,shopId,deps,false);
+    return orderDetailForActor(actor,invoiceId);
+  });
+  app.post('/api/shops/:shopId/orders/:invoiceId/payments',async req=>{
+    const {shopId,invoiceId}=invoiceParams.parse(req.params);
+    const actor=await authenticate(req,shopId,deps,true,true);
+    const key=keyFrom(req),body=laterPaymentInput.parse(req.body);
+    return mutate(actor,key,'order_payment:'+invoiceId,body,true,tx=>collectOrder(tx,shopId,actor.id,invoiceId,body));
+  });
+  app.post('/api/shops/:shopId/orders/:invoiceId/handovers',async req=>{
+    const {shopId,invoiceId}=invoiceParams.parse(req.params);
+    const actor=await authenticate(req,shopId,deps,true,true);
+    const key=keyFrom(req),body=handoverInput.parse(req.body);
+    return mutate(actor,key,'order_handover:'+invoiceId,body,true,tx=>
+      handoverOrder(tx,shopId,actor.id,invoiceId,body,deps.stock));
+  });
+  app.post('/api/shops/:shopId/orders/:invoiceId/ready',async req=>{
+    const {shopId,invoiceId}=invoiceParams.parse(req.params);
+    const actor=await authenticate(req,shopId,deps,true,true);
+    const key=keyFrom(req),body=readyInput.parse(req.body??{});
+    return mutate(actor,key,'order_ready:'+invoiceId,body,true,tx=>markOrderReady(tx,shopId,actor.id,invoiceId));
+  });
+  app.post('/api/shops/:shopId/orders/:invoiceId/cancel',async req=>{
+    const {shopId,invoiceId}=invoiceParams.parse(req.params);
+    const actor=await authenticate(req,shopId,deps,true,true);
+    const key=keyFrom(req),body=cancelInput.parse(req.body);
+    return mutate(actor,key,'order_cancel:'+invoiceId,body,true,tx=>cancelOrder(tx,shopId,actor.id,invoiceId,body.reason,deps.stock));
+  });
+  app.get('/api/shops/:shopId/order-tracking/summary',async req=>{
+    const {shopId}=params.parse(req.params),actor=await authenticate(req,shopId,deps);
+    const month=todayDhaka().slice(0,7)+'-01',today=todayDhaka();
+    const query=z.strictObject({from:orderReportQuery.shape.from.optional(),to:orderReportQuery.shape.to.optional()}).parse(req.query);
+    const from=query.from??month,to=query.to??today;
+    validateOrderRange(from,to);
+    return orderRead(actor,tx=>orderReport(tx,shopId,from,to));
+  });
+  app.get('/api/shops/:shopId/order-tracking/report',async req=>{
+    const {shopId}=params.parse(req.params),actor=await authenticate(req,shopId,deps);
+    const {from,to}=orderReportQuery.parse(req.query);
+    validateOrderRange(from,to);
+    return orderRead(actor,tx=>orderReport(tx,shopId,from,to));
+  });
+  app.get('/api/shops/:shopId/order-tracking/export.csv',async(req,reply:FastifyReply)=>{
+    const {shopId}=params.parse(req.params),actor=await authenticate(req,shopId,deps);
+    const orders=await orderRead(actor,tx=>exportOrders(tx,shopId));
+    return reply.header('content-type','text/csv; charset=utf-8')
+      .header('cache-control','private, no-store')
+      .header('content-disposition','attachment; filename="ozzyl-order-dues.csv"')
+      .send(makeCsv([
+        ['Invoice','Customer','Phone','Date','Status','Payment Status','Delivery Stage','Delivery Status','Total Poisha','Collected Poisha','Due Poisha','Expected Delivery'],
+        ...orders.map(x=>[x.invoiceNumber,x.customerName,x.customerPhone,x.createdAt,x.status,
+          x.paymentStatus,x.deliveryStage,x.deliveryStatus,x.totalMinor,x.receivedMinor,x.dueMinor,x.expectedDeliveryOn??''])
+      ]));
+  });
+}

@@ -41,6 +41,7 @@ export type BillingWorkspaceProps={
   onChangeScan:(value:string)=>void;
   onScan:()=>void;
   onSubmit:()=>void;
+  onAdvanced:()=>void;
   onReset:()=>void;
 };
 
@@ -87,7 +88,7 @@ function BillingItem({row,index,count,locked,products,onChangeRow,onChooseProduc
 
 export function BillingWorkspace({
   shopId,customer,onChangeCustomer,rows,products,total,netTotal,discountMode,discountValue,discountMinor,discountError,onDiscountMode,onDiscountValue,method,taxEnabled=false,scanValue,scanBusy,busy,locked:requestLocked,subscriptionBlocked,onChangeRow,onChooseProduct,
-  onAddRow,onRemoveRow,onQuickAdd,onChangeMethod,onChangeScan,onScan,onSubmit,onReset
+  onAddRow,onRemoveRow,onQuickAdd,onChangeMethod,onChangeScan,onScan,onSubmit,onAdvanced,onReset
 }:BillingWorkspaceProps){
   const locked=requestLocked||subscriptionBlocked;
   const [query,setQuery]=useState('');
@@ -220,6 +221,7 @@ export function BillingWorkspace({
           <button className="primary submit pos-checkout-button" disabled={busy||subscriptionBlocked||netTotal===null||total===null||total<=0} onClick={onSubmit}>
             <Receipt size={19}/>{busy?'সেভ হচ্ছে…':subscriptionBlocked?'সাবস্ক্রিপশন বন্ধ':requestLocked?'আগের বিল রিট্রাই করুন':'বিল কনফার্ম করুন'}<ArrowRight size={18}/>
           </button>
+          <button type="button" className="secondary tracked-option-button" disabled={busy||subscriptionBlocked||requestLocked||netTotal===null||total===null||total<=0} onClick={onAdvanced}><CalendarDays size={16}/>বাকি / পরে ডেলিভারি (ঐচ্ছিক)</button>
           <button className="clearbtn pos-reset" disabled={busy} onClick={onReset}><RefreshCw size={15}/>নতুন করে শুরু</button>
           <div className="protection pos-protection"><ShieldCheck size={17}/>একই অনুরোধে ডুপ্লিকেট বিল তৈরি হয় না।</div>
         </div>
@@ -233,6 +235,7 @@ export function BillingWorkspace({
       <button type="button" className="pos-mobile-confirm" disabled={busy||subscriptionBlocked||netTotal===null||total===null||total<=0} onClick={onSubmit}>
         <Receipt size={19}/>{busy?'সেভ হচ্ছে…':subscriptionBlocked?'সাবস্ক্রিপশন বন্ধ':requestLocked?'আগের বিল রিট্রাই করুন':'বিল কনফার্ম করুন'}<ArrowRight size={19}/>
       </button>
+      <button type="button" className="tracked-mobile-option" disabled={busy||subscriptionBlocked||requestLocked||netTotal===null||total===null||total<=0} onClick={onAdvanced}>বাকি / পরে ডেলিভারি</button>
     </div>
   </div>;
 }

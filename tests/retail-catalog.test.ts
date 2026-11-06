@@ -110,6 +110,10 @@ test('retail R01 on dedicated PostgreSQL: tenant, privacy and historical integri
   assert.equal(rls.rows[0].relrowsecurity,true);
   assert.equal(rls.rows[0].relforcerowsecurity,true);
 
+  // R01's original legacy baseline is checked above. The integrated application
+  // also exposes the newer reservation-aware scanner, which requires this additive
+  // stock column even when this standalone fixture deliberately skips order migrations.
+  await owner.query('ALTER TABLE catalog_products ADD COLUMN IF NOT EXISTS reserved_pieces BIGINT NOT NULL DEFAULT 0');
   config.databaseUrl=appUrl.toString();
   config.ownerUrl=ownUrl.toString();
   const [{buildApp},database]=await Promise.all([
