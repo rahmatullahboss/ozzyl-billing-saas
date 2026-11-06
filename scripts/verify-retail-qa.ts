@@ -57,16 +57,25 @@ async function main(){
       if(apiPort===webPort)throw Error('QA ports must be distinct');
       const browserEnv={...env,API_PORT:String(apiPort),WEB_PORT:String(webPort),
         APP_ORIGIN:'http://127.0.0.1:'+String(webPort)};
-      const args=['playwright','test','browser-tests/retail-refund-integration.spec.ts',
-        'browser-tests/retail-pos-ux.spec.ts','browser-tests/billing.spec.ts',
-        'browser-tests/expense-live-integration.spec.ts',
-        'browser-tests/pos-thermal-polish.spec.ts',
-        'browser-tests/catalog-print.spec.ts'];
-      const result=spawnSync('npx',args,{
-        env:browserEnv,cwd:process.cwd(),stdio:'inherit',timeout:95000
-      });
-      if(result.error)throw result.error;
-      if(result.status!==0)throw Error('Integrated browser QA failed (status '+result.status+')');
+      // Keep production's strict six-signups-per-IP rate limit unchanged.
+      // Each Playwright command starts a fresh isolated Fastify server, so a
+      // sequential all-in-one synthetic signup batch cannot hit the limit.
+      const browserBatches=[
+        ['browser-tests/retail-pos-ux.spec.ts','browser-tests/billing.spec.ts',
+          'browser-tests/expense-live-integration.spec.ts',
+          'browser-tests/pos-thermal-polish.spec.ts',
+          'browser-tests/catalog-print.spec.ts',
+          'browser-tests/dashboard-settings-layout.spec.ts'],
+        ['browser-tests/retail-refund-integration.spec.ts',
+          'browser-tests/subscription-notice.spec.ts']
+      ];
+      for(const files of browserBatches){
+        const result=spawnSync('npx',['playwright','test',...files],{
+          env:browserEnv,cwd:process.cwd(),stdio:'inherit',timeout:95000
+        });
+        if(result.error)throw result.error;
+        if(result.status!==0)throw Error('Integrated browser QA failed (status '+result.status+')');
+      }
     }
     process.stdout.write('ISOLATED RETAIL QA: PASS (migration twice, API and optional browser suites)\n');
   } finally{

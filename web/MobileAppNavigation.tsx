@@ -3,7 +3,7 @@ import {ThemeToggle} from './retail/ThemeToggle.js';
 import {BarChart3,ChevronRight,FileText,LayoutDashboard,LogOut,Menu,Package,Plus,Settings2,Shield,ShoppingBag,Users,Wallet,X} from 'lucide-react';
 import './mobile-experience.css';
 
-export type MobileView='dashboard'|'billing'|'today'|'reports'|'expenses'|'staff'|'catalog'|'stock'|'audit'|'branding'|'platform';
+export type MobileView='dashboard'|'billing'|'today'|'reports'|'expenses'|'staff'|'catalog'|'stock'|'audit'|'branding'|'settings'|'platform';
 
 type Item={id:MobileView;label:string;icon:React.ReactNode;ownerOnly?:boolean;adminOnly?:boolean};
 const items:Item[]=[
@@ -17,6 +17,7 @@ const items:Item[]=[
   {id:'audit',label:'অডিট হিস্টরি',icon:<Shield size={21}/>,ownerOnly:true},
   {id:'staff',label:'কর্মচারী',icon:<Users size={21}/>,ownerOnly:true},
   {id:'branding',label:'দোকান ও বিল ডিজাইন',icon:<Settings2 size={21}/>,ownerOnly:true},
+  {id:'settings',label:'সেটিংস',icon:<Shield size={21}/>},
   {id:'platform',label:'SaaS Super Admin',icon:<Shield size={21}/>,adminOnly:true}
 ];
 export function MobileAppNavigation({view,shopName,userName,owner,admin,onNavigate,onLogout}:{
