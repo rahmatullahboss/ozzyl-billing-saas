@@ -1,0 +1,31 @@
+/* Checkout discount and read-only saved-profile invoice preview. */
+.pos-discount{padding:10px 0 12px;border-bottom:1px solid #e1eae8;display:grid;gap:9px}
+.pos-discount>label{font-size:12px;font-weight:750;color:#294f54}
+.pos-discount-controls{display:flex;gap:8px;flex-wrap:wrap}
+.pos-discount-controls select,.pos-discount-controls input{min-width:0;flex:1 1 116px;max-width:100%;border:1px solid #bedad3;border-radius:9px;padding:10px 11px;color:#16433d;background:#fff;font:600 12px 'Hind Siliguri',sans-serif}
+.pos-discount-controls select:focus-visible,.pos-discount-controls input:focus-visible{outline:2px solid #008b79;outline-offset:1px}
+.pos-discount-error{color:#9d2934;font-size:11px;line-height:1.5}
+.pos-discount-saved strong{color:#087e65}
+.invoice-preview-info{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 15px;padding:9px 12px;margin:0 0 13px;background:#eff7f4;border:1px solid #d7eae2;border-radius:8px;color:#385f59;font-size:11px}
+.receipt-modal.invoice-studio-modal{width:min(735px,96vw)}
+.receipt-modal .invoice-preview-layout{display:block}
+.receipt-modal .invoice-preview-layout .receipt-preview{max-height:65dvh;min-height:0;width:100%;padding:12px}
+.receipt-modal .invoice-preview-layout .receipt-preview .receipt-paper{margin:auto}
+.receipt-preview.format-A5 .receipt-paper{max-width:440px;padding:17px}
+.receipt-discount strong{color:#087d66!important}
+@media(max-width:680px){
+  .pos-discount-controls{flex-direction:column}
+  .pos-discount-controls select,.pos-discount-controls input{flex:auto;width:100%}
+  .receipt-modal .invoice-preview-layout .receipt-preview{padding:7px;max-height:60dvh}
+}
+@media print{
+  /* One physical margin source: named @page A5=5mm, invoice canvas padding=0.
+     Content must not be scaled into a smaller nested preview column. */
+  .print-only.print-A5{width:100%!important;max-width:none!important;margin:0!important;padding:0!important}
+  .print-only.print-A5 .receipt-paper{box-sizing:border-box!important;width:100%!important;max-width:none!important;margin:0!important;padding:0!important}
+  .print-only.print-A5 .invoice-premium .receipt-band{margin-bottom:9px}
+  .print-only.print-A5 .invoice-premium .invoice-masthead{padding-bottom:11px}
+  .print-only.print-A5 .invoice-premium .r-meta{margin-bottom:17px;padding:9px}
+  .print-only.print-A5 .invoice-premium .invoice-settlement{margin-top:18px;gap:11px}
+  .print-only.print-A5 .invoice-premium .r-footer{margin-top:25px;padding-top:12px}
+}

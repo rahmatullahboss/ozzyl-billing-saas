@@ -3,6 +3,7 @@ import {z} from 'zod';
 import {actorFromRequest,shopActor,activeSubscription,type ShopActor} from '../auth.js';
 import {scopedTx} from '../db.js';
 import {calculateLines} from '../money.js';
+import {calculateBillDiscount} from '../bill-discount.js';
 import {TaxPolicyInput,TaxPreviewInput} from './tax-schema.js';
 import {TaxError,readTaxPolicy,updateTaxPolicy,quoteTax,taxQaActivationAvailable} from './tax-service.js';
 
@@ -44,7 +45,7 @@ export async function registerTaxRoutes(app:FastifyInstance){
     const {shopId}=params.parse(request.params);
     await taxActor(request,shopId);
     const body=TaxPreviewInput.parse(request.body);
-    const subtotal=calculateLines(body.lines).totalMinor;
+    const subtotal=calculateBillDiscount(calculateLines(body.lines).totalMinor,body.discount).netSubtotalMinor;
     const policy=await scopedTx(shopId,tx=>readTaxPolicy(tx,shopId));
     return quoteTax(subtotal,policy);
   });

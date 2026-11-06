@@ -9,8 +9,13 @@ export const TaxPreviewInput=z.strictObject({
   lines:z.array(z.strictObject({
     description:z.string().trim().min(1).max(200),
     quantity:z.string(),
-    unitPriceMinor:z.number().int().safe().nonnegative().max(10_000_000_000)
-  })).min(1).max(50)
+    unitPriceMinor:z.number().int().safe().nonnegative().max(10_000_000_000),
+    productId:z.string().uuid().optional()
+  })).min(1).max(50),
+  discount:z.discriminatedUnion('mode',[
+    z.strictObject({mode:z.literal('FIXED'),amountMinor:z.number().int().nonnegative().safe()}),
+    z.strictObject({mode:z.literal('PERCENT'),rateBps:z.number().int().min(0).max(10000)})
+  ]).optional()
 });
 export const TaxConfirmationSchema=z.strictObject({
   policyVersion:z.string().regex(/^(?:0|[1-9]\d*)$/).max(20),

@@ -88,7 +88,7 @@
   .receipt-preview.format-A4 .receipt-paper,.receipt-preview.format-LETTER .receipt-paper{padding:16px}
 }
 @page receipt-a4{size:A4;margin:12mm}
-@page receipt-a5{size:A5;margin:9mm}
+@page receipt-a5{size:148mm 210mm;margin:5mm}
 @page receipt-letter{size:letter;margin:12mm}
 @page receipt-pos80{size:auto;margin:0}
 @page receipt-pos58{size:auto;margin:0}

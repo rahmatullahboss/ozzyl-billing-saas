@@ -2,6 +2,7 @@ import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {Plus, Receipt, Users, BarChart3, LogOut, Wallet, Printer, Trash2, Shield, ChevronRight, CalendarDays, ShoppingBag, X, RefreshCw, Package, Settings2, LayoutDashboard} from 'lucide-react';
 import {calculateLines,takaToMinor,formatBDT} from '../src/money.js';
+import {calculateBillDiscount,parseDiscountPercent,type BillDiscount} from '../src/bill-discount.js';
 import './brand-tokens.css';
 import './style.css';
 import './staff.css';
@@ -22,8 +23,8 @@ import {TaxSettings} from './retail/TaxSettings.js';
 import {RefundDialog,RefundPolicySettings,type RefundView} from './retail/RefundDialog.js';
 import {ThemeToggle} from './retail/ThemeToggle.js';
 import {RouteLoadingIndicator} from './retail/LoadingStates.js';
-import {InvoicePaper,InvoiceTemplateGallery} from './InvoiceTemplates.js';
-import {defaultPrinterForPaper,papersForPrinter,resolvedPreferences,resolvedTemplateForPaper,type PrintTemplateId,type PrinterType,type TemplatePreferences} from '../shared/print-profile-contract.js';
+import {InvoicePaper} from './InvoiceTemplates.js';
+import {resolvedPreferences,resolvedTemplateForPaper,type PrinterType,type TemplatePreferences} from '../shared/print-profile-contract.js';
 import './print-profile.css';
 import {BluetoothPrinterControls} from './BluetoothPrinterControls.js';
 import type {PrinterConnection} from './bluetooth-printer.js';
@@ -41,11 +42,12 @@ import './invoice-premium.css';
 import './invoice-studio-preview.css';
 import './thermal-pos-polish.css';
 import './account-settings.css';
+import './discount-print.css';
 
 type Shop=SubscribedShop & {id:string;role:'OWNER'|'CASHIER'};
 type Session={user:SecurityUser;shops:Shop[];isPlatformAdmin:boolean};
 type Bill={id:string;number:string;status:string;totalMinor:number;issuedAt:string;cashierName?:string};
-type ReceiptData=Bill&{subtotalMinor?:number;taxMinor?:number;taxRateBps?:number;refundAllowed?:boolean;refund?:{amountMinor:number;method:string;reason:string;reference:string|null;recordedAt:string;recordedOnly:true}|null;storeName:string;storeAddress:string;storePhone:string;storeLogoDataUrl:string|null;footer:string;defaultPaper:PrintPaper;defaultTemplate?:ReceiptTemplate;printerType?:PrinterType;templatePreferences?:TemplatePreferences;lines:{description:string;quantity:string;unitPriceMinor:number;lineTotalMinor:number}[];payments:{method:string;amountMinor:number}[]};
+type ReceiptData=Bill&{discountMinor?:number;discountMode?:'NONE'|'FIXED'|'PERCENT';discountRateBps?:number;subtotalMinor?:number;taxMinor?:number;taxRateBps?:number;refundAllowed?:boolean;refund?:{amountMinor:number;method:string;reason:string;reference:string|null;recordedAt:string;recordedOnly:true}|null;storeName:string;storeAddress:string;storePhone:string;storeLogoDataUrl:string|null;footer:string;defaultPaper:PrintPaper;defaultTemplate?:ReceiptTemplate;printerType?:PrinterType;templatePreferences?:TemplatePreferences;lines:{description:string;quantity:string;unitPriceMinor:number;lineTotalMinor:number}[];payments:{method:string;amountMinor:number}[]};
 type Today={date:string;count:number;totalMinor:number;bills:Bill[]};
 type Report=ReportVisualData&{bills:Bill[];truncated:boolean};
 type Row={id:string;description:string;quantity:string;price:string;productId?:string};
@@ -71,13 +73,15 @@ function App(){
   const [taxEnabled,setTaxEnabled]=useState(false);
   const [rows,setRows]=useState<Row[]>([mkRow()]);
   const [method,setMethod]=useState('CASH');
+  const [discountMode,setDiscountMode]=useState<'NONE'|'FIXED'|'PERCENT'>('NONE');
+  const [discountValue,setDiscountValue]=useState('');
   const [receipt,setReceipt]=useState<ReceiptData|null>(null);
   const [refundOpen,setRefundOpen]=useState(false);
   const [products,setProducts]=useState<ShopProduct[]>([]);
   const [scanValue,setScanValue]=useState(''),[scanBusy,setScanBusy]=useState(false);
   const [printPaper,setPrintPaper]=useState<PrintPaper>('POS80');
   const [printTemplate,setPrintTemplate]=useState<ReceiptTemplate>('pos80_classic');
-  const [printDraft,setPrintDraft]=useState<TemplatePreferences>({});
+
   const [bluetoothPrinter,setBluetoothPrinter]=useState<PrinterConnection|null>(null);
   const [today,setToday]=useState<Today|null>(null);
   const [report,setReport]=useState<Report|null>(null);
@@ -95,6 +99,15 @@ function App(){
     try{return calculateLines(rows.map(r=>({description:r.description,quantity:r.quantity,unitPriceMinor:takaToMinor(r.price)}))).totalMinor;}
     catch{return null;}
   },[rows]);
+  const discount=useMemo(()=>{
+    try{
+      if(total===null)return {summary:null,error:''};
+      const selected:BillDiscount|undefined=discountMode==='NONE'?undefined:discountMode==='FIXED'
+        ?{mode:'FIXED',amountMinor:takaToMinor(discountValue||'0')}
+        :{mode:'PERCENT',rateBps:parseDiscountPercent(discountValue||'0')};
+      return {summary:calculateBillDiscount(total,selected),input:selected,error:''};
+    }catch(e){return {summary:null,input:undefined,error:(e as Error).message};}
+  },[total,discountMode,discountValue]);
   async function identify(){try{const me=await api<Session>('/me');setSession(me);setShopId(me.shops[0]?.id||'');setView(me.isPlatformAdmin&&!me.shops.length?'platform':'billing');setReceipt(null);setReport(null);setToday(null);setError('');}catch{setSession(null);setView('billing');}finally{setLoading(false);}}
   useEffect(()=>{void identify();},[]);
   useEffect(()=>{
@@ -136,7 +149,7 @@ function App(){
   }
   async function refreshStaff(){if(!shop)return;try{const r=await api<{staff:typeof staff}>('/shops/'+shop.id+'/staff');setStaff(r.staff);}catch(e){setError((e as Error).message);}}
   function update(id:string,key:keyof Row,value:string){if(inFlight.current)return;setRows(prev=>prev.map(r=>r.id===id?{...r,[key]:value,...(key==='description'?{productId:undefined}:{})}:r));}
-  function reset(){inFlight.current=null;setRows([mkRow()]);setMethod('CASH');setReceipt(null);setError('');setNotice('');}
+  function reset(){inFlight.current=null;setRows([mkRow()]);setMethod('CASH');setDiscountMode('NONE');setDiscountValue('');setReceipt(null);setError('');setNotice('');}
   function chooseProduct(rowId:string,productId:string){
     if(inFlight.current)return;
     if(!productId){setRows(prev=>prev.map(r=>r.id===rowId?{...r,productId:undefined}:r));return;}
@@ -189,17 +202,19 @@ function App(){
         const lines=rows.map(r=>({description:r.description.trim(),quantity:r.quantity,unitPriceMinor:takaToMinor(r.price),...(r.productId?{productId:r.productId}:{})}));
         const info=calculateLines(lines);
         if(info.totalMinor<=0)throw Error('বিলের মোট শূন্য নয়');
-        let payable=info.totalMinor;
+        if(!discount.summary)throw Error(discount.error||'ডিসকাউন্ট সঠিক নয়');
+        const applied=calculateBillDiscount(info.totalMinor,discount.input);
+        let payable=applied.netSubtotalMinor;
         let taxConfirmation:Record<string,unknown>|undefined;
         if(taxEnabled){
-          const quote=await post<{enabled:boolean;policyVersion:string;subtotalMinor:number;taxMinor:number;rateBps:number;totalMinor:number}>('/shops/'+shop.id+'/tax/preview',{lines});
+          const quote=await post<{enabled:boolean;policyVersion:string;subtotalMinor:number;taxMinor:number;rateBps:number;totalMinor:number}>('/shops/'+shop.id+'/tax/preview',{lines,...(discount.input?{discount:discount.input}:{})});
           if(quote.enabled){
             if(!window.confirm('করসহ মোট '+formatBDT(quote.totalMinor)+' (মূল্য '+formatBDT(quote.subtotalMinor)+' + কর '+formatBDT(quote.taxMinor)+')। এই পরিমাণে বিল করবেন?'))return;
             payable=quote.totalMinor;
             taxConfirmation={policyVersion:quote.policyVersion,subtotalMinor:quote.subtotalMinor,rateBps:quote.rateBps,taxMinor:quote.taxMinor,totalMinor:quote.totalMinor};
           }
         }
-        inFlight.current={key:crypto.randomUUID(),body:{lines,payments:[{method,amountMinor:payable}],...(taxConfirmation?{taxConfirmation}:{})}};
+        inFlight.current={key:crypto.randomUUID(),body:{lines,payments:[{method,amountMinor:payable}],...(discount.input?{discount:discount.input}:{}),...(taxConfirmation?{taxConfirmation}:{})}};
       }
       const bill=await post<Bill>('/shops/'+shop.id+'/bills',inFlight.current.body,{'idempotency-key':inFlight.current.key});
       const printed=await api<ReceiptData>('/shops/'+shop.id+'/bills/'+bill.id+'/receipt');
@@ -215,16 +230,8 @@ function App(){
   function openPrintPreview(printed:ReceiptData){
     const paper=printed.defaultPaper||'POS80';
     const preferences=resolvedPreferences(printed.templatePreferences,printed.defaultTemplate);
-    setReceipt(printed);setPrintPaper(paper);setPrintDraft(preferences);
+    setReceipt(printed);setPrintPaper(paper);
     setPrintTemplate(preferences[paper]??resolvedTemplateForPaper(paper,printed.defaultTemplate));
-  }
-  function changePrintPaper(paper:PrintPaper){
-    setPrintPaper(paper);
-    setPrintTemplate(printDraft[paper]??resolvedTemplateForPaper(paper,receipt?.defaultTemplate));
-  }
-  function changePrintPrinter(printer:PrinterType){changePrintPaper(printer==='THERMAL'?'POS80':'A4');}
-  function changePrintTemplate(template:PrintTemplateId){
-    setPrintTemplate(template);setPrintDraft(prev=>({...prev,[printPaper]:template}));
   }
   async function openBill(id:string){if(!shop)return;try{const printed=await api<ReceiptData>('/shops/'+shop.id+'/bills/'+id+'/receipt');openPrintPreview(printed);}catch(e){setError((e as Error).message);}}
   async function resendStaffInvitation(userId:string){
@@ -303,6 +310,8 @@ function App(){
         {view==='dashboard'&&owner&&<OwnerDashboard shopId={shop.id} shopName={shop.name} subscription={shop} report={report} loading={reportLoading} openBilling={()=>setView('billing')} openReports={()=>setView('reports')} openExpenses={()=>setView('expenses')} openSettings={()=>setView('branding')} openAccountSettings={()=>setView('settings')} openBill={openBill}/>}
         {view==='billing'&&<BillingWorkspace
           shopId={shop.id} rows={rows} products={products} total={total} method={method} taxEnabled={taxEnabled}
+          discountMode={discountMode} discountValue={discountValue} discountMinor={discount.summary?.discountMinor??0}
+          netTotal={discount.summary?.netSubtotalMinor??null} discountError={discount.error} onDiscountMode={setDiscountMode} onDiscountValue={setDiscountValue}
           scanValue={scanValue} scanBusy={scanBusy} busy={busy} locked={busy||!!inFlight.current} subscriptionBlocked={!subscriptionCanBill(shop)}
           onChangeRow={update} onChooseProduct={chooseProduct}
           onAddRow={()=>setRows(x=>[...x,mkRow()])}
@@ -342,14 +351,8 @@ function App(){
     </main>
   </div>
   {receipt&&<div className="modal-wrap" role="dialog" aria-label="রসিদ"><div className="modal receipt-modal invoice-studio-modal"><div className="modalhead"><h2>ইনভয়েস প্রিভিউ</h2><button className="icon-btn" onClick={()=>setReceipt(null)}><X/></button></div>
-    <div className="paper-picker">
-      <label>প্রিন্টারের ধরন<select aria-label="প্রিন্টারের ধরন" value={defaultPrinterForPaper(printPaper)} onChange={e=>changePrintPrinter(e.target.value as PrinterType)}>
-        <option value="THERMAL">POS / থার্মাল</option><option value="PAGE">Normal / A4-A5-Letter</option></select></label>
-      <label>প্রিন্টের কাগজ<select aria-label="প্রিন্টের কাগজ" value={printPaper} onChange={e=>changePrintPaper(e.target.value as PrintPaper)}>
-        {papersForPrinter(defaultPrinterForPaper(printPaper)).map(p=><option key={p} value={p}>{paperOptions.find(x=>x.value===p)?.label}</option>)}</select></label>
-      <small>এখানে ডিজাইন বা কাগজ বদলালে দোকানের সেভ করা ডিফল্ট বদলাবে না। প্রিন্টার ডায়ালগেও একই আকার নির্বাচন করুন।</small>
-    </div>
-    <div className="invoice-preview-layout"><div className={'receipt-preview format-'+printPaper}><ReceiptView bill={receipt} template={printTemplate} paper={printPaper}/></div><div className="invoice-modal-gallery"><InvoiceTemplateGallery paper={printPaper} selected={printTemplate} onSelect={changePrintTemplate} compact/></div></div>
+    <div className="invoice-preview-info"><span>সেটিংসে নির্ধারিত কাগজ: <strong>{paperOptions.find(option=>option.value===printPaper)?.label??printPaper}</strong></span><span>ডিজাইন পরিবর্তন: Settings → দোকান ও বিল ডিজাইন</span></div>
+    <div className="invoice-preview-layout"><div className={'receipt-preview format-'+printPaper}><ReceiptView bill={receipt} template={printTemplate} paper={printPaper}/></div></div>
     <BluetoothPrinterControls bill={receipt} paper={printPaper} template={printTemplate} connection={bluetoothPrinter} onChangeConnection={setBluetoothPrinter}/>
     <div className="modal-actions"><button className="secondary" onClick={()=>setReceipt(null)}>বন্ধ</button>{owner&&receipt.status==='POSTED'&&<button className="danger-btn" onClick={voidBill}>বাতিল করুন</button>}{receipt.refundAllowed&&subscriptionCanBill(shop)&&<button className="danger-btn" onClick={()=>setRefundOpen(true)}>রিফান্ড রেকর্ড</button>}<button className="primary" onClick={()=>window.print()}><Printer size={16}/>প্রিন্ট / PDF</button>{view==='billing'&&<button className="secondary" onClick={reset}>পরের বিল</button>}</div></div></div>}
   {receipt&&<RefundDialog open={refundOpen} shopId={shop.id} invoiceId={receipt.id} invoiceNumber={receipt.number} status={receipt.status} totalMinor={receipt.totalMinor} role={owner?'OWNER':'CASHIER'} onClose={()=>setRefundOpen(false)} onRecorded={record=>{void onRefundRecorded(record);}}/>}

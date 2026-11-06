@@ -27,6 +27,7 @@ import {registerTaxRoutes} from './retail/tax-routes.js';
 import {registerRetailRefundRoutes} from './retail/refund-routes.js';
 import {registerRetailAnalyticsRoutes} from './retail/analytics-routes.js';
 import {TaxConfirmationSchema} from './retail/tax-schema.js';
+import {calculateBillDiscount,DiscountError} from './bill-discount.js';
 import {TaxError,taxQaActivationAvailable,prepareTaxCheckout,persistInvoiceTaxSnapshot,readInvoiceTaxSnapshot,quoteTax,confirmTaxQuote} from './retail/tax-service.js';
 import {PRINT_TEMPLATES,LEGACY_TEMPLATE_IDS,defaultPrinterForPaper,requiredTemplateForPaper,resolvedPreferences,resolvedTemplateForPaper,type PrintPaper} from '../shared/print-profile-contract.js';
 
@@ -53,7 +54,11 @@ const billInput = z.object({
     method: z.enum(['CASH','MANUAL_MOBILE','MANUAL_BANK']),
     amountMinor: z.number().int().safe().nonnegative()
   })).min(1).max(3),
-  taxConfirmation:TaxConfirmationSchema.optional()
+  taxConfirmation:TaxConfirmationSchema.optional(),
+  discount:z.discriminatedUnion('mode',[
+    z.object({mode:z.literal('FIXED'),amountMinor:z.number().int().nonnegative().safe()}),
+    z.object({mode:z.literal('PERCENT'),rateBps:z.number().int().min(0).max(10000)})
+  ]).optional()
 });
 const paperInput=z.enum(['POS58','POS80','A5','A4','LETTER']);
 const templateInput=z.enum([...LEGACY_TEMPLATE_IDS,...PRINT_TEMPLATES.map(t=>t.id)]);
@@ -169,6 +174,9 @@ async function loadBill(member: ShopActor, billId: string) {
       printerType:defaultPrinterForPaper(paper),templatePreferences:preferences,
       lines: lines.rows.map(x=>({description:x.description,quantity:x.quantity,unitPriceMinor:Number(x.unit_price_minor),lineTotalMinor:Number(x.total_minor)})),
       payments: payments.rows.map(x=>({method:x.method,amountMinor:Number(x.amount_minor)})),
+      discountMinor:Number(invoice.rows[0].discount_minor),
+      discountMode:invoice.rows[0].discount_mode,
+      discountRateBps:Number(invoice.rows[0].discount_rate_bps),
       refundAllowed:invoice.rows[0].status==='POSTED' && (member.role==='OWNER'||Boolean(profile?.cashier_refunds_enabled)),
       refund:refund.rows[0]?{amountMinor:Number(refund.rows[0].amount_minor),method:refund.rows[0].method,reason:refund.rows[0].reason,reference:refund.rows[0].reference,recordedAt:refund.rows[0].recorded_at,recordedOnly:true}:null,
       ...(taxSnapshot?{subtotalMinor:taxSnapshot.subtotalMinor,taxMinor:taxSnapshot.taxMinor,taxRateBps:taxSnapshot.rateBps}:{})
@@ -892,11 +900,12 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     requireActive(actor);
     const body=billInput.parse(request.body);
     const computed=calculateLines(body.lines as BillLine[]);
+    const discount=calculateBillDiscount(computed.totalMinor,body.discount);
     const paymentsTotal=body.payments.reduce((s,p)=>s+BigInt(p.amountMinor),0n);
     const key=request.headers['idempotency-key'];
     if (typeof key!=='string' || !/^[A-Za-z0-9_-]{16,100}$/.test(key)) bad('IDEMPOTENCY_REQUIRED','বিলের নিরাপদ রিকোয়েস্ট আইডি নেই',422);
     const action='post_bill_'+actor.id;
-    const hash=createHash('sha256').update(JSON.stringify({lines:computed.lines.map((line,i)=>({...line,productId:body.lines[i].productId??null})),payments:body.payments,taxConfirmation:body.taxConfirmation})).digest('hex');
+    const hash=createHash('sha256').update(JSON.stringify({lines:computed.lines.map((line,i)=>({...line,productId:body.lines[i].productId??null})),payments:body.payments,discount:body.discount??null,taxConfirmation:body.taxConfirmation})).digest('hex');
     const result=await scopedTx(shopId,async tx=>{
       // Revalidate membership and subscription while holding shop row lock.
       const lock=await tx.query('SELECT active_until,subscription_mode,subscription_disabled_at FROM shops WHERE id=$1 FOR SHARE',[shopId]);
@@ -912,13 +921,13 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       // Tax is forcibly unavailable in production. QA uses the current locked
       // shop policy and explicit server-issued confirmation before any invoice write.
       const taxQuote=taxQaActivationAvailable()
-        ?await prepareTaxCheckout(tx,shopId,computed.totalMinor,body.taxConfirmation)
-        :quoteTax(computed.totalMinor,{enabled:false,rateBps:0,version:'0'});
+        ?await prepareTaxCheckout(tx,shopId,discount.netSubtotalMinor,body.taxConfirmation)
+        :quoteTax(discount.netSubtotalMinor,{enabled:false,rateBps:0,version:'0'});
       if(!taxQaActivationAvailable())confirmTaxQuote(taxQuote,body.taxConfirmation);
       if(paymentsTotal!==BigInt(taxQuote.totalMinor))bad('PAYMENT_MISMATCH','বিলের মোট ও পরিশোধের পরিমাণ সমান নয়',422);
       const seq=await tx.query('INSERT INTO invoice_sequences(shop_id,last_number) VALUES($1,1) ON CONFLICT(shop_id) DO UPDATE SET last_number=invoice_sequences.last_number+1 RETURNING last_number',[shopId]);
       const no=seq.rows[0].last_number;
-      const inv=await tx.query('INSERT INTO invoices(shop_id,invoice_no,cashier_user_id,total_minor,paid_minor) VALUES($1,$2,$3,$4,$4) RETURNING id,created_at',[shopId,no,actor.id,taxQuote.totalMinor]);
+      const inv=await tx.query('INSERT INTO invoices(shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,discount_minor,discount_mode,discount_rate_bps) VALUES($1,$2,$3,$4,$4,$5,$6,$7) RETURNING id,created_at',[shopId,no,actor.id,taxQuote.totalMinor,discount.discountMinor,discount.discountMode,discount.discountRateBps]);
       const billId=inv.rows[0].id;
       const stockLines=[];
       for (const [i,line] of computed.lines.entries()) {

@@ -67,7 +67,9 @@ async function main(){
           'browser-tests/catalog-print.spec.ts',
           'browser-tests/dashboard-settings-layout.spec.ts'],
         ['browser-tests/retail-refund-integration.spec.ts',
-          'browser-tests/subscription-notice.spec.ts']
+          'browser-tests/subscription-notice.spec.ts',
+          'browser-tests/discount-print.spec.ts'],
+        ['browser-tests/invoice-studio.spec.ts','browser-tests/bluetooth-printer.spec.ts']
       ];
       for(const files of browserBatches){
         const result=spawnSync('npx',['playwright','test',...files],{

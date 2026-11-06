@@ -104,8 +104,8 @@ export function RetailInsights({shopId}:{shopId:string}){
             {report.topProducts.map(p=><ProductBar key={p.productId} product={p} max={maxQty}/>)}
           </div>
           <div className="retail-insights-table-wrap"><table>
-            <caption>সর্বাধিক বিক্রিত পণ্যের পরিমাণ এবং ঐতিহাসিক বিলের বিক্রিমূল্য</caption>
-            <thead><tr><th scope="col">পণ্য ও SKU</th><th scope="col">পরিমাণ</th><th scope="col">বিক্রির পরিমাণ (৳)</th></tr></thead>
+            <caption>সর্বাধিক বিক্রিত পণ্যের পরিমাণ ও ডিসকাউন্টের আগের বিক্রিমূল্য</caption>
+            <thead><tr><th scope="col">পণ্য ও SKU</th><th scope="col">পরিমাণ</th><th scope="col">ছাড়ের আগের মূল্য (৳)</th></tr></thead>
             <tbody>{report.topProducts.map(p=><tr key={p.productId}>
               <th scope="row">{p.name}<small>{p.sku||'SKU নেই'}</small></th>
               <td>{quantity(p.quantitySold)}</td><td>{money(p.salesMinor)}</td>
@@ -114,8 +114,8 @@ export function RetailInsights({shopId}:{shopId:string}){
         </>}
         {report.dailySales.length>0&&<details className="retail-insights-daily">
           <summary>দিনভিত্তিক পণ্যের বিক্রি ({digits.format(report.dailySales.length)} দিন)</summary>
-          <div className="retail-insights-table-wrap"><table><caption>এশিয়া/ঢাকা তারিখ অনুযায়ী ক্যাটালগ বিক্রি</caption>
-            <thead><tr><th scope="col">তারিখ</th><th scope="col">পরিমাণ</th><th scope="col">বিক্রি</th></tr></thead>
+          <div className="retail-insights-table-wrap"><table><caption>এশিয়া/ঢাকা তারিখ অনুযায়ী ক্যাটালগের ডিসকাউন্টের আগের বিক্রিমূল্য</caption>
+            <thead><tr><th scope="col">তারিখ</th><th scope="col">পরিমাণ</th><th scope="col">ছাড়ের আগের মূল্য</th></tr></thead>
             <tbody>{report.dailySales.map(d=><tr key={d.date}><th scope="row">{displayDate(d.date)}</th>
               <td>{quantity(d.quantitySold)}</td><td>{money(d.salesMinor)}</td></tr>)}</tbody>
           </table></div>

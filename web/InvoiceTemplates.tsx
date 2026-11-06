@@ -9,6 +9,7 @@ export type PrintableInvoice={
   number:string;issuedAt:string;status:string;totalMinor:number;
   refund?:{amountMinor:number;method:string;reason:string;reference:string|null;recordedAt:string;recordedOnly:true}|null;
   subtotalMinor?:number;taxMinor?:number;taxRateBps?:number;
+  discountMinor?:number;discountMode?:'NONE'|'FIXED'|'PERCENT';discountRateBps?:number;
   storeName:string;storeAddress:string;storePhone:string;storeLogoDataUrl:string|null;footer:string;
   lines:{description:string;quantity:string;unitPriceMinor:number;lineTotalMinor:number}[];
   payments:{method:string;amountMinor:number}[];
@@ -110,7 +111,8 @@ function ThermalInvoice({bill,template,paper}:{bill:PrintableInvoice;template:Re
       </div>)}
     </div>
     <section className="receipt-summary thermal-summary" aria-label="মোট ও পরিশোধের বিবরণ">
-      {!!bill.taxMinor&&<><div className="r-pay"><span>পণ্য/সেবার মূল্য</span><strong>{formatBDT(bill.subtotalMinor??bill.totalMinor-bill.taxMinor)}</strong></div><div className="r-pay"><span>কর ({((bill.taxRateBps??0)/100).toFixed(2)}%)</span><strong>{formatBDT(bill.taxMinor)}</strong></div></>}
+      {!!bill.discountMinor&&<><div className="r-pay"><span>মূল মূল্য</span><strong>{formatBDT((bill.subtotalMinor??bill.totalMinor-(bill.taxMinor??0))+(bill.discountMinor??0))}</strong></div><div className="r-pay receipt-discount"><span>ডিসকাউন্ট{bill.discountMode==='PERCENT'?' ('+((bill.discountRateBps??0)/100).toFixed(2)+'%)':''}</span><strong>−{formatBDT(bill.discountMinor)}</strong></div></>}
+        {!!bill.taxMinor&&<div className="r-pay"><span>কর ({((bill.taxRateBps??0)/100).toFixed(2)}%)</span><strong>{formatBDT(bill.taxMinor)}</strong></div>}
       <div className="r-total"><span>সর্বমোট</span><strong>{formatBDT(bill.totalMinor)}</strong></div>
       {bill.payments.map((payment,i)=><div className="r-pay" key={i}><span>{paidType(payment.method)}</span><strong>{formatBDT(payment.amountMinor)}</strong></div>)}
       <div className="r-pay thermal-paid"><span>পরিশোধিত</span><strong>{formatBDT(paid)}</strong></div>
@@ -150,7 +152,8 @@ export function InvoicePaper({bill,template,paper}:{bill:PrintableInvoice;templa
           <p className="invoice-payment-unavailable">পেমেন্টের তথ্য নেই</p>}
       </section>
       <section className="receipt-summary" aria-label="বিলের সর্বমোট">
-        {!!bill.taxMinor&&<><div className="r-pay"><span>পণ্য/সেবার মূল্য</span><strong>{formatBDT(bill.subtotalMinor??bill.totalMinor-bill.taxMinor)}</strong></div><div className="r-pay"><span>কর ({((bill.taxRateBps??0)/100).toFixed(2)}%)</span><strong>{formatBDT(bill.taxMinor)}</strong></div></>}
+        {!!bill.discountMinor&&<><div className="r-pay"><span>মূল মূল্য</span><strong>{formatBDT((bill.subtotalMinor??bill.totalMinor-(bill.taxMinor??0))+(bill.discountMinor??0))}</strong></div><div className="r-pay receipt-discount"><span>ডিসকাউন্ট{bill.discountMode==='PERCENT'?' ('+((bill.discountRateBps??0)/100).toFixed(2)+'%)':''}</span><strong>−{formatBDT(bill.discountMinor)}</strong></div></>}
+        {!!bill.taxMinor&&<div className="r-pay"><span>কর ({((bill.taxRateBps??0)/100).toFixed(2)}%)</span><strong>{formatBDT(bill.taxMinor)}</strong></div>}
         <div className="r-total"><span>সর্বমোট <small>INVOICE TOTAL</small></span>
           <strong>{formatBDT(bill.totalMinor)}</strong></div>
         <div className="r-pay"><span>পরিশোধিত</span><strong>{formatBDT(paid)}</strong></div>
