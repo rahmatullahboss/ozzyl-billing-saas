@@ -93,7 +93,7 @@ test('Order credit V1: isolated PostgreSQL 18 migration, payment/stock/delivery/
     if(shops.length){
       // Synthetic tenants ONLY, in the isolated QA container.
       for(const table of ['stock_movements','invoice_handover_lines','invoice_handovers','invoice_payments',
-        'invoice_lines','invoices','invoice_sequences','catalog_products','audit_events','idempotency_keys','customers']){
+        'invoice_lines','invoices','invoice_sequences','catalog_products','audit_events','idempotency_keys','shop_tax_policies','customers']){
         await owner.query('DELETE FROM '+table+' WHERE shop_id=ANY($1::uuid[])',[shops]);
       }
       await owner.query('DELETE FROM memberships WHERE shop_id=ANY($1::uuid[])',[shops]);
@@ -249,6 +249,17 @@ test('Order credit V1: isolated PostgreSQL 18 migration, payment/stock/delivery/
   assert.equal((await request('POST',root(shopA)+'/orders/'+cancelId+'/ready',A,{},newKey())).json().order.deliveryStage,'READY');
   const cancel=await request('POST',root(shopA)+'/orders/'+cancelId+'/cancel',A,{reason:'Customer changed mind'},newKey());
   assert.equal(cancel.statusCode,200,cancel.body);assert.equal(cancel.json().order.deliveryStage,'CANCELLED');
+  assert.equal(cancel.json().order.dueMinor,0,'voided no-payment memo has no collectible due');
+  assert.equal(cancel.json().order.totalMinor,200000,'original historical total remains auditable');
+  const orderHistory=await request('GET',root(shopA)+'/orders',A);
+  assert.equal(orderHistory.statusCode,200,orderHistory.body);
+  assert.ok(orderHistory.json().items.some((x:{invoiceId:string})=>x.invoiceId===cancelId));
+  const dues=await request('GET',root(shopA)+'/orders?paymentStatus=UNPAID',A);
+  assert.equal(dues.statusCode,200,dues.body);
+  assert.ok(!dues.json().items.some((x:{invoiceId:string})=>x.invoiceId===cancelId));
+  const waiting=await request('GET',root(shopA)+'/orders?deliveryStatus=NOT_DELIVERED',A);
+  assert.equal(waiting.statusCode,200,waiting.body);
+  assert.ok(!waiting.json().items.some((x:{invoiceId:string})=>x.invoiceId===cancelId));
   const reserveAfter=await owner.query('SELECT stock_on_hand,reserved_pieces FROM catalog_products WHERE id=$1',[prod2]);
   assert.deepEqual([Number(reserveAfter.rows[0].stock_on_hand),Number(reserveAfter.rows[0].reserved_pieces)],[3,0]);
   const instant=await request('POST',root(shopA)+'/orders',C,{
@@ -442,5 +453,55 @@ test('Order credit V1: isolated PostgreSQL 18 migration, payment/stock/delivery/
     assert.equal(nov7Sales.json().byPayment.find((p:{method:string})=>p.method==='MANUAL_BANK')?.totalMinor,700000);
     const booked=(await owner.query('SELECT stock_on_hand,reserved_pieces FROM catalog_products WHERE id=$1',[contest])).rows[0];
     assert.deepEqual([Number(booked.stock_on_hand),Number(booked.reserved_pieces)],[1,1]);
+
+    // A fully paid but NOT YET delivered order still owns its original stock
+    // reservation. Retail full refund only reverses SALE movements, so it
+    // must never be allowed to touch a tracked-order invoice.
+    const reservedProduct=await createProduct(shopA,'Refund Fence QA',2);
+    const prepaid=await live('POST',root(shopA)+'/orders',A,{
+      customer:{name:'Prepaid But Undelivered',phone:'01744444444'},
+      lines:[{description:'Refund Fence QA',quantity:'1',unitPriceMinor:200000,
+        productId:reservedProduct,requiresDelivery:true}],
+      handoverMethod:'PICKUP_LATER',expectedDeliveryOn:'2026-11-16',
+      initialPayments:[{amountMinor:200000,method:'CASH',receivedOn:'2026-11-06'}]
+    },newKey());
+    assert.equal(prepaid.statusCode,201,prepaid.body);
+    const prepaidId=prepaid.json().order.invoiceId;
+    assert.equal(prepaid.json().order.deliveryStatus,'NOT_DELIVERED');
+    assert.equal(prepaid.json().order.paymentStatus,'PAID');
+    const prepaidReceipt=await live('GET',root(shopA)+'/bills/'+prepaidId+'/receipt',A);
+    assert.equal(prepaidReceipt.statusCode,200,prepaidReceipt.body);
+    assert.equal(prepaidReceipt.json().refundAllowed,false,'tracked-order receipt cannot advertise Retail refund');
+    const forbiddenRefund=await live('POST',root(shopA)+'/bills/'+prepaidId+'/refund',A,{
+      confirmed:true,reason:'Reserved goods must not be refunded through sale-only reversal',
+      method:'CASH',expectedAmountMinor:200000
+    },randomUUID());
+    assert.equal(forbiddenRefund.statusCode,409,forbiddenRefund.body);
+    assert.equal(forbiddenRefund.json().code,'TRACKED_ORDER_REFUND_NOT_SUPPORTED');
+    const afterForbiddenRefund=await owner.query(
+      'SELECT status,paid_minor FROM invoices WHERE shop_id=$1 AND id=$2',[shopA,prepaidId]);
+    assert.equal(afterForbiddenRefund.rows[0].status,'POSTED');
+    assert.equal(Number(afterForbiddenRefund.rows[0].paid_minor),200000);
+    const afterReserved=await owner.query(
+      'SELECT stock_on_hand,reserved_pieces FROM catalog_products WHERE id=$1',[reservedProduct]);
+    assert.deepEqual([Number(afterReserved.rows[0].stock_on_hand),
+      Number(afterReserved.rows[0].reserved_pieces)],[2,1]);
+    const refundRows=await owner.query(
+      'SELECT id FROM refund_records WHERE shop_id=$1 AND invoice_id=$2',[shopA,prepaidId]);
+    assert.equal(refundRows.rowCount,0);
+
+    // A concurrent/active tax policy must not create an untaxed special memo.
+    await owner.query('UPDATE shop_tax_policies SET enabled=true WHERE shop_id=$1',[shopA]);
+    const beforeTaxBlocked=(await owner.query('SELECT count(*)::int AS n FROM invoices WHERE shop_id=$1',[shopA])).rows[0].n;
+    const taxedTracked=await live('POST',root(shopA)+'/orders',A,{
+      customer:{name:'Tax QA Customer',phone:'01755555555'},
+      lines:[{description:'Unposted tax-on memo',quantity:'1',unitPriceMinor:200000,requiresDelivery:false}],
+      handoverMethod:'TAKE_NOW',initialPayments:[]
+    },newKey());
+    assert.equal(taxedTracked.statusCode,409,taxedTracked.body);
+    assert.equal(taxedTracked.json().code,'TRACKED_ORDER_TAX_UNSUPPORTED');
+    const afterTaxBlocked=(await owner.query('SELECT count(*)::int AS n FROM invoices WHERE shop_id=$1',[shopA])).rows[0].n;
+    assert.equal(afterTaxBlocked,beforeTaxBlocked);
+    await owner.query('UPDATE shop_tax_policies SET enabled=false WHERE shop_id=$1',[shopA]);
   }finally{await liveApp.close();}
 });

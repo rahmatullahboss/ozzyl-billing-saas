@@ -17,7 +17,7 @@ const safeMinor=(value:string|number):number=>{
 };
 type InvoiceRow={
   status:string;total_minor:string;paid_minor:string;cashier_user_id:string;
-  same_dhaka_day:boolean;
+  tracked_order:boolean;same_dhaka_day:boolean;
 };
 type MembershipRow={role:'OWNER'|'CASHIER';active:boolean};
 type ShopRow={
@@ -89,7 +89,7 @@ export async function performFullRefundTx(
 ):Promise<RefundResult>{
   const hash=digest([actor.shopId,invoiceId,actor.id,input]);
     const locked=await tx.query<InvoiceRow>(
-      `SELECT status,total_minor::text,paid_minor::text,cashier_user_id,
+      `SELECT status,total_minor::text,paid_minor::text,cashier_user_id,tracked_order,
           ((created_at AT TIME ZONE 'Asia/Dhaka')::date =
            (transaction_timestamp() AT TIME ZONE 'Asia/Dhaka')::date) AS same_dhaka_day
        FROM invoices WHERE shop_id=$1 AND id=$2 FOR UPDATE`,
@@ -119,6 +119,12 @@ export async function performFullRefundTx(
       if(!invoice.same_dhaka_day)
         fail(403,'SAME_DAY_ONLY','শুধু আজকের নিজের বিল রিফান্ড করা যাবে');
     }
+    // Tracked credit orders may have outstanding physical reservations even
+    // after their full amount is paid. Ordinary Retail refunds only reverse
+    // SALE movements; using them here could strand reserved inventory.
+    if(invoice.tracked_order)
+      fail(409,'TRACKED_ORDER_REFUND_NOT_SUPPORTED',
+        'বাকি/ডেলিভারি মেমো রিফান্ডের জন্য আলাদা অর্থ ও স্টক ফেরত প্রক্রিয়া দরকার');
     if(invoice.status!=='POSTED')
       fail(409,invoice.status==='VOIDED'?'INVOICE_VOIDED':'INVOICE_ALREADY_REFUNDED',
         'এই বিল আর রিফান্ডযোগ্য নয়');

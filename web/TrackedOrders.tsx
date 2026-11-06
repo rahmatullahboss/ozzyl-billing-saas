@@ -130,6 +130,11 @@ export function TrackedOrders({shopId,shopName,active}:{
   }
   function print(mode:TrackedPrintMode,eventId?:string){
     if(!selected)return;
+    if((mode==='payment'&&!selected.payments.some(p=>p.id===eventId))||
+       (mode==='handover'&&!selected.handovers.some(h=>h.id===eventId))){
+      setError('নির্বাচিত রসিদ বা চালানের তথ্য পাওয়া যায়নি। অর্ডারটি রিফ্রেশ করুন।');
+      return;
+    }
     setPrintTarget({mode,eventId,detail:selected});
     window.requestAnimationFrame(()=>window.print());
   }
@@ -166,7 +171,7 @@ export function TrackedOrders({shopId,shopName,active}:{
           {list?.items.map(item=><button key={item.invoiceId} type="button" className={'tracked-list-item'+(order?.invoiceId===item.invoiceId?' selected':'')} onClick={()=>void selectOrder(item.invoiceId)} disabled={frozen}>
             <span className="tracked-list-heading"><b>#{item.invoiceNumber}</b><small>{item.createdAt.slice(0,10)}</small></span>
             <strong>{item.customerName}</strong><small>{item.customerPhone}</small>
-            <span className="tracked-list-bottom"><span className={item.dueMinor>0?'tracked-due':''}>বাকি {formatBDT(item.dueMinor)}</span><span>{deliveryLabel(item.deliveryStatus)}</span></span>
+            <span className="tracked-list-bottom"><span className={item.status==='POSTED'&&item.dueMinor>0?'tracked-due':''}>{item.status==='VOIDED'?'বাতিল — বকেয়া নেই':'বাকি '+formatBDT(item.dueMinor)}</span><span>{item.status==='VOIDED'?'ডেলিভারি বাতিল':deliveryLabel(item.deliveryStatus)}</span></span>
           </button>)}
           {list&&<div className="tracked-pagination"><small>{list.total}টি অর্ডার</small>
             <button type="button" disabled={loading||page<=1} onClick={()=>{setPage(page-1);void refresh(page-1,searched);}}>আগে</button>
@@ -180,7 +185,7 @@ export function TrackedOrders({shopId,shopName,active}:{
               <button type="button" className="secondary" onClick={()=>print('invoice')}><Printer size={15}/>মেমো</button></div></div>
             <div className="tracked-summary-grid">
               <span>মোট: <b>{formatBDT(order!.totalMinor)}</b></span><span>জমা: <b>{formatBDT(order!.receivedMinor)}</b></span>
-              <span>বাকি: <b>{formatBDT(order!.dueMinor)}</b></span><span>ডেলিভারি: <b>{deliveryLabel(order!.deliveryStatus)}</b></span>
+              <span>বাকি: <b>{formatBDT(order!.dueMinor)}</b></span><span>ডেলিভারি: <b>{order!.status==='VOIDED'?'বাতিল':deliveryLabel(order!.deliveryStatus)}</b></span>
             </div>
             <p className="tracked-dates">{order!.paymentDueOn?'টাকা দেওয়ার দিন: '+order!.paymentDueOn+' · ':''}{order!.expectedDeliveryOn?'পণ্য দেওয়ার দিন: '+order!.expectedDeliveryOn:''}</p>
             {order!.status==='VOIDED'&&<p className="tracked-cancelled">এই অর্ডার বাতিল।</p>}

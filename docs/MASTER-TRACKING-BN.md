@@ -73,3 +73,5 @@
 | R19 | External physical printer/Google UAT; real nonempty media; F3/F5/F6/F7b/F8b/F9 | OPEN SEPARATE | Requires actual devices or separately scoped performance/architecture evidence; no claim of certification |
 
 **Reminder:** This section records a NEW scoped release, not a revision of historical credit/deployment evidence. The earlier `347a69a` deployment remains verified separately.
+
+- 2026-11-06: Parallel safety+product-cost branch arrived in `main` as `16be70f` (tracked-order refunds and receipt history) and `d0fe4ef` (owner product cost-entry improvements). Those are preserved in the new merged finance candidate; focused safety 98 PASS / 4 gated SKIP, 6/6 Chrome and owner-cost PG 1/1 were previously recorded by that branch. Shared QA DB's `handover_read` grant is stale, so release evidence uses fresh isolated databases. See review 57.

@@ -17,8 +17,10 @@ test('owner catalog, branded invoice, print formats and sticky sidebar',async({p
   await page.getByLabel('পণ্যের নাম').fill('প্রিমিয়াম চা');
   await page.getByLabel('SKU / কোড (ঐচ্ছিক)').fill('TEA-101');
   await page.getByLabel('বিক্রয় মূল্য (৳)').fill('45.50');
+  await page.getByLabel('ক্রয় মূল্য (৳)',{exact:true}).fill('30.25');
   await page.getByRole('button',{name:'পণ্য সেভ করুন'}).click();
   await expect(page.getByText('পণ্য সেভ হয়েছে; এখন বিলে ব্যবহার করা যাবে।')).toBeVisible();
+  await expect(page.locator('.catalog-price').filter({hasText:'৳45.50'})).toContainText('৳30.25');
 
   await page.getByRole('button',{name:'দোকান ও বিল ডিজাইন'}).click();
   await page.getByLabel('দোকানের নাম').fill('ওজিল টেস্ট স্টোর');

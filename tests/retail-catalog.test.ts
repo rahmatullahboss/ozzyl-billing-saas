@@ -185,9 +185,40 @@ test('retail R01 on dedicated PostgreSQL: tenant, privacy and historical integri
   assert.equal((await send('POST',catA,{name:'BEVERAGES'})).statusCode,409);
 
   const newer=await send('POST',url+ids.shopA+'/products',{
-    name:'Fresh QA Soap',sku:'QA-SOAP',unitPriceMinor:2500,active:true
+    name:'Fresh QA Soap',sku:'QA-SOAP',unitPriceMinor:2500,costPriceMinor:1400,active:true
   });
   assert.equal(newer.statusCode,201,newer.body);
+  const freshId=newer.json().id as string;
+  const simpleProductUrl=url+ids.shopA+'/products';
+  const ownerProducts=(await send('GET',simpleProductUrl)).json().products;
+  assert.equal(ownerProducts.find((p:{id:string})=>p.id===freshId).costPriceMinor,1400,
+    'Owner sees cost entered alongside new product and initial stock');
+  const cashierProducts=(await send('GET',simpleProductUrl,undefined,'cashier')).json().products;
+  assert.equal(JSON.stringify(cashierProducts).includes('costPriceMinor'),false,
+    'Cashier must never receive purchasing cost in ordinary product response');
+  assert.equal((await send('PATCH',simpleProductUrl+'/'+freshId,{
+    name:'Fresh QA Soap',sku:'QA-SOAP',unitPriceMinor:2600,active:true
+  })).statusCode,200,'Older clients may update sale price without losing saved cost');
+  assert.equal((await send('GET',simpleProductUrl)).json().products.find((p:{id:string})=>p.id===freshId).costPriceMinor,1400);
+  assert.equal((await send('PATCH',simpleProductUrl+'/'+freshId,{
+    name:'Fresh QA Soap',sku:'QA-SOAP',unitPriceMinor:2600,active:true,costPriceMinor:1200
+  })).statusCode,200);
+  assert.equal((await send('GET',simpleProductUrl)).json().products.find((p:{id:string})=>p.id===freshId).costPriceMinor,1200);
+  assert.equal((await send('PATCH',simpleProductUrl+'/'+freshId,{
+    name:'Fresh QA Soap',sku:'QA-SOAP',unitPriceMinor:2600,active:true,costPriceMinor:-1
+  })).statusCode,422);
+  assert.equal((await send('PATCH',simpleProductUrl+'/'+freshId,{
+    name:'Fresh QA Soap',sku:'QA-SOAP',unitPriceMinor:2600,active:true,costPriceMinor:100
+  },'cashier')).statusCode,403);
+  const costAudits=await owner.query(
+    "SELECT detail FROM audit_events WHERE shop_id=$1 AND target_id=$2 AND action='RETAIL_PRODUCT_COST_CHANGED' ORDER BY created_at,id",
+    [ids.shopA,freshId]);
+  assert.equal(costAudits.rowCount,2,'Cost creation and change must be audited once each');
+  assert.equal((await send('PATCH',simpleProductUrl+'/'+freshId,{
+    name:'Fresh QA Soap',sku:'QA-SOAP',unitPriceMinor:2600,active:true,costPriceMinor:null
+  })).statusCode,200);
+  assert.equal((await send('GET',simpleProductUrl)).json().products.find((p:{id:string})=>p.id===freshId).costPriceMinor,null,
+    'Explicit clearing is different from an omitted cost field');
   assert.equal((await send('PATCH',prodA+'/'+newer.json().id+'/category',{categoryId:catId})).statusCode,422);
   assert.equal((await send('PATCH',prodA+'/'+newer.json().id+'/category',{categoryId:null})).statusCode,200);
   assert.ok((await send('GET',prodA+'?categoryId=uncategorized')).json().products.some(
