@@ -17,6 +17,7 @@ import { makeCsv } from './csv.js';
 import {applySaleStock,reverseInvoiceStock,StockError,MAX_PIECES} from './stock.js';
 import {verifyGoogleIdToken,type GoogleIdentity} from './google-identity.js';
 import {registerGoogleAuthRoutes,GoogleAuthError} from './google-routes.js';
+import {registerRetailCatalogRoutes} from './retail/catalog-routes.js';
 
 export class HttpError extends Error {
   constructor(public statusCode: number, public code: string, message: string) { super(message); }
@@ -191,6 +192,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       googleClientId:r.rows[0].google_client_id};
   });
   await registerGoogleAuthRoutes(app,options?.googleVerifier??verifyGoogleIdToken);
+  await registerRetailCatalogRoutes(app);
   app.get('/api/ready', async (_request,reply)=>{
     try {
       const schema=await pool.query("SELECT to_regclass('public.invoices') IS NOT NULL AS invoices, to_regclass('public.users') IS NOT NULL AS users");

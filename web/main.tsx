@@ -13,6 +13,7 @@ import {SecureAuth} from './SecureAuth.js';
 import {AccountSecurity,type SecurityUser} from './AccountSecurity.js';
 import {LandingPage} from './LandingPage.js';
 import {ProductCatalog,BrandingSettings,listCatalog,paperOptions,type ShopProduct,type PrintPaper,type ReceiptTemplate} from './StoreTools.js';
+import {CategoriesPanel} from './retail/CategoriesPanel.js';
 import {InvoicePaper,InvoiceTemplateGallery} from './InvoiceTemplates.js';
 import {BluetoothPrinterControls} from './BluetoothPrinterControls.js';
 import type {PrinterConnection} from './bluetooth-printer.js';
@@ -52,6 +53,7 @@ function App(){
   const [session,setSession]=useState<Session|null>(null),[loading,setLoading]=useState(true);
   const [view,setView]=useState<'dashboard'|'billing'|'today'|'reports'|'staff'|'catalog'|'branding'|'platform'>('billing');
   const [shopId,setShopId]=useState('');
+  const [catalogTab,setCatalogTab]=useState<'products'|'categories'>('products');
   const [rows,setRows]=useState<Row[]>([mkRow()]);
   const [method,setMethod]=useState('CASH');
   const [receipt,setReceipt]=useState<ReceiptData|null>(null);
@@ -255,7 +257,12 @@ function App(){
           <section className="panel breakdown">{staff.map(s=><div className="break-row" key={s.id}><span><strong>{s.display_name}</strong><small>{s.email} · {s.role}</small></span><span className="staff-actions"><span className="status">{s.active?'সক্রিয়':s.email_verified_at?'বন্ধ':'আমন্ত্রণ বাকি'}</span>{s.role==='CASHIER'&&!s.active&&!s.email_verified_at&&<button className="secondary" onClick={()=>resendStaffInvitation(s.id)}>আবার আমন্ত্রণ</button>}{s.role==='CASHIER'&&(s.active||!s.email_verified_at)&&<button className="danger-btn" onClick={()=>disableStaff(s.id,s.display_name)}>{s.active?'অ্যাক্সেস বন্ধ':'আমন্ত্রণ বাতিল'}</button>}</span></div>)}</section>
           {addStaff&&<AddStaff shopId={shop.id} close={()=>setAddStaff(false)} done={()=>{setAddStaff(false);void refreshStaff();}}/>}
         </>}
-        {view==='catalog'&&owner&&<><div className="heading"><div><div className="eyebrow">SAVED ITEMS</div><h1>পণ্য তালিকা</h1><p>একবার সেভ করুন, পরের প্রতিটি বিলে ব্যবহার করুন।</p></div></div><ProductCatalog shopId={shop.id} onSaved={()=>void loadProducts()}/></>}
+        {view==='catalog'&&owner&&<><div className="heading"><div><div className="eyebrow">SAVED ITEMS</div><h1>পণ্য তালিকা</h1><p>একবার সেভ করুন, পরের প্রতিটি বিলে ব্যবহার করুন।</p></div></div>
+          <div role="group" aria-label="পণ্য তালিকা ব্যবস্থাপনা" style={{display:'flex',gap:8,flexWrap:'wrap',marginBottom:16}}>
+            <button type="button" className={catalogTab==='products'?'primary':'secondary'} aria-pressed={catalogTab==='products'} onClick={()=>setCatalogTab('products')}>পণ্য ও স্টক</button>
+            <button type="button" className={catalogTab==='categories'?'primary':'secondary'} aria-pressed={catalogTab==='categories'} onClick={()=>setCatalogTab('categories')}>ক্যাটাগরি ও কস্ট প্রাইস</button>
+          </div>
+          {catalogTab==='products'?<ProductCatalog shopId={shop.id} onSaved={()=>void loadProducts()}/>:<CategoriesPanel shopId={shop.id} isOwner={owner} onChanged={()=>void loadProducts()}/>}</>}
         {view==='branding'&&owner&&<><div className="heading"><div><div className="eyebrow">RECEIPT STUDIO</div><h1>দোকান ও বিল ডিজাইন</h1><p>লোগো, যোগাযোগ, বার্তা এবং প্রিন্টের আকার ঠিক করুন।</p></div></div><BrandingSettings shopId={shop.id} onSaved={profile=>{setSession(current=>current?{...current,shops:current.shops.map(s=>s.id===shop.id?{...s,name:profile.name}:s)}:current);setPrintPaper(profile.defaultPaper);setPrintTemplate(profile.defaultTemplate);}}/></>}
         {view==='platform'&&session.isPlatformAdmin&&<PlatformSubscriptionDashboard/>}
       </div>

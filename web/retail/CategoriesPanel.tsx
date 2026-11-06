@@ -29,7 +29,7 @@ function parseCostTaka(value:string):number|null {
 }
 
 /** Owner catalog companion; Agent 00 mounts this inside the current catalog workspace. */
-export function CategoriesPanel({shopId,isOwner=true,onChanged}:Props) {
+export function CategoriesPanel({shopId,isOwner,onChanged}:Props) {
   const [categories,setCategories]=useState<RetailCategory[]>([]);
   const [products,setProducts]=useState<Product[]>([]);
   const [filter,setFilter]=useState<Filter>('all');

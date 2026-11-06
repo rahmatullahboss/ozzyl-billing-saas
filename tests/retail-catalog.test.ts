@@ -112,12 +112,11 @@ test('retail R01 on dedicated PostgreSQL: tenant, privacy and historical integri
 
   config.databaseUrl=appUrl.toString();
   config.ownerUrl=ownUrl.toString();
-  const [{buildApp},{registerRetailCatalogRoutes},database]=await Promise.all([
-    import('../src/app.js'),import('../src/retail/catalog-routes.js'),import('../src/db.js')
+  const [{buildApp},database]=await Promise.all([
+    import('../src/app.js'),import('../src/db.js')
   ]);
   pool=database.pool;
-  app=await buildApp();
-  await registerRetailCatalogRoutes(app);
+  app=await buildApp(); // Routes are mounted by Agent 00 in the integrated app.
   const url='/api/shops/';
   const send=async(method:'GET'|'POST'|'PATCH',path:string,payload?:object,actor='a')=>
     app!.inject({method,url:path,payload,
