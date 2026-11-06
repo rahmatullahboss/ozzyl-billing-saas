@@ -1,0 +1,42 @@
+.stock-intelligence{display:grid;gap:16px;padding:clamp(16px,2.6vw,26px);border:1px solid #dae5ee;border-radius:20px;background:var(--surface,#fff);box-shadow:0 8px 30px rgba(22,45,76,.045);color:var(--text,#182936)}
+.stock-intelligence-header{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.stock-intelligence-eyebrow{font-size:11px;letter-spacing:1.4px;font-weight:800;color:#036681}
+.stock-intelligence-header h2{font-size:clamp(19px,2.6vw,25px);margin:4px 0 7px}
+.stock-intelligence-header p,.stock-intelligence-form p{margin:0;color:var(--muted,#657887);font-size:13px;line-height:1.6}
+.stock-intelligence button{font:inherit;display:inline-flex;align-items:center;justify-content:center;gap:7px;cursor:pointer;border-radius:10px;padding:10px 13px;border:1px solid #bed0dd;background:#fff;color:#174865;font-weight:700;font-size:13px;transition:background .15s ease,transform .15s ease}
+.stock-intelligence button:hover:not(:disabled){background:#eaf5f8}
+.stock-intelligence button:focus-visible,.stock-intelligence input:focus-visible,.stock-intelligence select:focus-visible,.stock-intelligence textarea:focus-visible{outline:3px solid #69b2da;outline-offset:2px}
+.stock-intelligence button:disabled{opacity:.55;cursor:not-allowed}
+.stock-intelligence-summary{display:flex;align-items:center;gap:13px;border-radius:14px;background:#fff9ed;border:1px solid #f1dba5;padding:15px 18px;color:#865304}
+.stock-intelligence-summary div{display:flex;align-items:baseline;gap:7px}
+.stock-intelligence-summary strong{font-size:27px;line-height:1;font-variant-numeric:tabular-nums}
+.stock-intelligence-summary span{font-weight:750}
+.stock-intelligence-summary small{margin-left:auto;max-width:230px;line-height:1.45;color:#8c6c37}
+.stock-intelligence-tabs{display:flex;gap:8px;flex-wrap:wrap;border-bottom:1px solid #e4eaf0;padding-bottom:11px}
+.stock-intelligence-tabs button[aria-current=page]{background:#0f6582;color:white;border-color:#0f6582}
+.stock-intelligence-error,.stock-intelligence-success{padding:11px 14px;margin:0;border-radius:10px;font-size:13px}
+.stock-intelligence-error{background:#fff0f0;color:#a42c2c;border:1px solid #efb1b1}
+.stock-intelligence-success{display:flex;gap:8px;align-items:center;background:#eef9f0;color:#1c6c37;border:1px solid #bbdfc5}
+.stock-intelligence-list{display:grid;gap:9px}
+.stock-intelligence-item{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;border:1px solid #e4ebf0;border-radius:12px;padding:13px 15px;background:#fdfefe}
+.stock-intelligence-item>div:first-child{display:grid;gap:4px;min-width:170px;flex:1 1 180px}
+.stock-intelligence-item strong{font-size:14px}
+.stock-intelligence-item small{color:#768694;font-size:12px}
+.stock-intelligence-numbers{display:flex;align-items:center;gap:13px;flex-wrap:wrap;font-size:12px;color:#5a6c78}
+.stock-intelligence-numbers b{color:#243848;font-size:14px}
+.stock-intelligence-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.stock-intelligence-actions button:first-child,.stock-intelligence-form>button[type=submit],.stock-intelligence-form .stock-intelligence-actions button[type=submit]{background:#0f6582;border-color:#0f6582;color:white}
+.stock-intelligence-actions button:first-child:hover:not(:disabled),.stock-intelligence-form>button[type=submit]:hover:not(:disabled),.stock-intelligence-form .stock-intelligence-actions button[type=submit]:hover:not(:disabled){background:#0b4e64}
+.stock-intelligence-empty{display:flex;align-items:center;justify-content:center;gap:10px;min-height:85px;text-align:center;color:#526c78;font-size:14px}
+.stock-intelligence-search{display:flex;gap:9px;align-items:center;border:1px solid #c4d3de;border-radius:11px;padding:0 12px}
+.stock-intelligence-search input{width:100%;border:0;outline:none;font:inherit;padding:12px 0;background:transparent}
+.stock-intelligence-form{display:grid;gap:14px;max-width:540px;border:1px solid #dae5ee;background:#f9fcff;border-radius:14px;padding:20px}
+.stock-intelligence-form h3{display:flex;align-items:center;gap:9px;margin:0;font-size:17px}
+.stock-intelligence-form label{display:grid;gap:6px;color:#355465;font-weight:700;font-size:13px}
+.stock-intelligence-form input:not([type=checkbox]),.stock-intelligence-form select,.stock-intelligence-form textarea{font:inherit;width:100%;box-sizing:border-box;padding:11px 12px;border:1px solid #c6d7e0;border-radius:9px;background:white;color:#1c2f3c}
+.stock-intelligence-form textarea{resize:vertical;min-height:78px}
+.stock-intelligence-form label.stock-intelligence-check{display:flex;align-items:center;gap:9px}
+.stock-intelligence-form input[type=checkbox]{width:17px;height:17px}
+.stock-intelligence-hint{font-size:12px;color:#5e7180}
+.stock-intelligence-pagination{display:flex;justify-content:center;align-items:center;gap:15px;padding:9px;font-size:13px}
+@media(max-width:650px){.stock-intelligence{padding:14px;border-radius:14px}.stock-intelligence-summary{flex-wrap:wrap}.stock-intelligence-summary small{margin-left:0;max-width:none;width:100%}.stock-intelligence-header{align-items:flex-start}.stock-intelligence-item{align-items:stretch}.stock-intelligence-item>div:first-child{flex:1 1 100%}.stock-intelligence-numbers{width:100%}.stock-intelligence-actions{width:100%}.stock-intelligence-actions button{flex:1}.stock-intelligence-tabs button{flex:1 1 auto}.stock-intelligence-form{padding:14px}}
