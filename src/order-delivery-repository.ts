@@ -1,0 +1,303 @@
+import {createHash} from 'node:crypto';
+import type {PoolClient} from 'pg';
+import {scopedTx} from './db.js';
+import {HttpError} from './app.js';
+import {calculateLines,quantityMills} from './money.js';
+import type {ShopActor} from './auth.js';
+import type {
+  CreateTrackedOrderInput,OrderPaymentInput,TrackedOrderDto,TrackedOrderLineDto,
+  TrackedOrderDetailResponse,TrackedOrderPaymentDto,TrackedOrderHandoverDto,
+  TrackedOrderListResponse,TrackedOrderFinancialSummary,TrackedOrderHandoverInput
+} from '../shared/order-delivery-contract.js';
+
+export type OrderTx=PoolClient;
+/** Agent 02's stock engine is the ONLY writer of catalog reservations, invoice
+ * line reservations, delivered quantities, immutable handover lines and SALE movements.
+ * Master 00 passes those three actual exports into this port in one scopedTx.
+ */
+export interface OrderStockPort {
+  reserveTrackedOrderStock(tx:OrderTx,shopId:string,invoiceId:string):
+    Promise<{invoiceId:string;reservedByLine:Array<{invoiceLineId:string;productId:string;pieces:number}>}>;
+  handoverTrackedOrderStock(tx:OrderTx,shopId:string,invoiceId:string,handoverId:string,
+    items:TrackedOrderHandoverInput['items'],actorId:string):
+    Promise<{invoiceId:string;handoverId:string;replayed:boolean;items:Array<{
+      invoiceLineId:string;handoverLineId:string;quantity:string;stockPieces:number
+    }> }>;
+  releaseUnpaidUndeliveredOrderStock(tx:OrderTx,shopId:string,invoiceId:string):
+    Promise<{invoiceId:string;releasedByProduct:Array<{productId:string;pieces:number}>;alreadyReleased:boolean}>;
+}
+export function orderFail(code:string,message:string,status=409):never{throw new HttpError(status,code,message);}
+const n=(v:unknown):number=>{
+  const x=Number(v);if(!Number.isSafeInteger(x)||x<0)orderFail('AMOUNT_OVERFLOW','টাকা বা পরিমাণ নিরাপদ সীমা অতিক্রম করেছে',422);return x;
+};
+const iso=(v:unknown)=>v instanceof Date?v.toISOString():String(v);
+const dhakaToday=()=>new Date(Date.now()+6*3600_000).toISOString().slice(0,10);
+const orderSelect="SELECT i.*,to_char(i.expected_delivery_on,'YYYY-MM-DD') AS expected_date FROM invoices i";
+function paymentState(total:number,paid:number):'UNPAID'|'PARTIAL'|'PAID'{
+  return paid===0?'UNPAID':paid===total?'PAID':'PARTIAL';
+}
+const deliveredMills=(value:string)=>/^0(?:\.0{1,3})?$/.test(value)?0n:quantityMills(value);
+function deliveryState(lines:TrackedOrderLineDto[]):TrackedOrderDto['deliveryStatus']{
+  const needed=lines.filter(l=>l.requiresDelivery);
+  if(!needed.length)return 'NOT_REQUIRED';
+  const delivered=needed.filter(l=>deliveredMills(l.deliveredQuantity)>0n);
+  return needed.every(l=>deliveredMills(l.deliveredQuantity)===quantityMills(l.quantity))?'DELIVERED':
+    delivered.length?'PARTIAL':'NOT_DELIVERED';
+}
+function lineDto(r:any):TrackedOrderLineDto{
+  return {id:r.id,description:r.description,productId:r.product_id,quantity:String(r.quantity),
+    deliveredQuantity:String(r.delivered_quantity),reservedPieces:n(r.reserved_pieces),requiresDelivery:r.requires_delivery,
+    unitPriceMinor:n(r.unit_price_minor),lineTotalMinor:n(r.total_minor)};
+}
+function orderDto(r:any,lines:TrackedOrderLineDto[]):TrackedOrderDto{
+  const total=n(r.total_minor),paid=n(r.paid_minor);
+  return {invoiceId:r.id,invoiceNumber:String(r.invoice_no).padStart(6,'0'),shopId:r.shop_id,
+    status:r.status,customerName:r.customer_name,customerPhone:r.customer_phone,
+    handoverMethod:r.handover_method,expectedDeliveryOn:r.expected_date,
+    deliveryStage:r.delivery_stage,deliveryStatus:deliveryState(lines),paymentStatus:paymentState(total,paid),
+    totalMinor:total,receivedMinor:paid,dueMinor:total-paid,lineItems:lines,deliveryNote:r.delivery_note,
+    createdAt:iso(r.created_at),updatedAt:iso(r.updated_at)};
+}
+export async function recheckOrderActor(tx:OrderTx,actor:ShopActor,write:boolean,ownerOnly:boolean){
+  const r=await tx.query('SELECT m.role,m.active,s.active_until,s.subscription_mode,s.subscription_disabled_at FROM shops s JOIN memberships m ON m.shop_id=s.id WHERE s.id=$1 AND m.user_id=$2 FOR SHARE OF s,m',[actor.shopId,actor.id]);
+  if(!r.rowCount||!r.rows[0].active||(ownerOnly&&r.rows[0].role!=='OWNER'))
+    orderFail('FORBIDDEN','এই দোকানের অনুমতি নেই',403);
+  if(write&&(r.rows[0].subscription_disabled_at||
+    (r.rows[0].subscription_mode!=='ONGOING'&&new Date(r.rows[0].active_until).getTime()<=Date.now())))
+    orderFail('SUBSCRIPTION_EXPIRED','দোকানের সাবস্ক্রিপশন শেষ',403);
+  return r.rows[0].role as 'OWNER'|'CASHIER';
+}
+export function orderRead<T>(actor:ShopActor,fn:(tx:OrderTx)=>Promise<T>):Promise<T>{
+  return scopedTx(actor.shopId,async tx=>{await recheckOrderActor(tx,actor,false,true);return fn(tx);});
+}
+export function orderWrite<T>(actor:ShopActor,ownerOnly:boolean,fn:(tx:OrderTx)=>Promise<T>):Promise<T>{
+  return scopedTx(actor.shopId,async tx=>{await recheckOrderActor(tx,actor,true,ownerOnly);return fn(tx);});
+}
+export async function orderIdempotent<T extends object>(
+  tx:OrderTx,shop:string,actor:string,key:string,operation:string,payload:unknown,fn:()=>Promise<T>
+):Promise<T&{replayed:boolean}>{
+  const action='order_delivery_v1';
+  const hash=createHash('sha256').update(JSON.stringify({actor,operation,payload})).digest('hex');
+  const inserted=await tx.query('INSERT INTO idempotency_keys(shop_id,action,idem_key,request_hash) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING idem_key',[shop,action,key,hash]);
+  const check=await tx.query('SELECT request_hash,response_json FROM idempotency_keys WHERE shop_id=$1 AND action=$2 AND idem_key=$3 FOR UPDATE',[shop,action,key]);
+  if(!check.rowCount||check.rows[0].request_hash!==hash)
+    orderFail('IDEMPOTENCY_MISMATCH','একই Idempotency-Key ভিন্ন কাজে ব্যবহার করা যাবে না',409);
+  if(!inserted.rowCount){
+    if(check.rows[0].response_json!==null)return {...check.rows[0].response_json,replayed:true};
+    orderFail('IDEMPOTENCY_IN_PROGRESS','আগের অনুরোধ অসম্পূর্ণ',409);
+  }
+  const result=await fn();
+  await tx.query('UPDATE idempotency_keys SET response_json=$4 WHERE shop_id=$1 AND action=$2 AND idem_key=$3',
+    [shop,action,key,JSON.stringify(result)]);
+  return {...result,replayed:false};
+}
+async function audit(tx:OrderTx,shop:string,user:string,action:string,target:string,detail:object={}){
+  await tx.query('INSERT INTO audit_events(shop_id,user_id,action,target_id,detail) VALUES($1,$2,$3,$4,$5::jsonb)',
+    [shop,user,action,target,JSON.stringify(detail)]);
+}
+async function requiredInvoice(tx:OrderTx,shop:string,id:string,lock=false){
+  const r=await tx.query(orderSelect+' WHERE i.shop_id=$1 AND i.id=$2 AND i.tracked_order=true'+(lock?' FOR UPDATE OF i':''),[shop,id]);
+  if(!r.rowCount)orderFail('NOT_FOUND','অর্ডার পাওয়া যায়নি',404);
+  return r.rows[0];
+}
+async function invoiceLines(tx:OrderTx,shop:string,id:string){
+  const r=await tx.query('SELECT id,description,product_id,quantity::text AS quantity,delivered_quantity::text AS delivered_quantity,requires_delivery,reserved_pieces,unit_price_minor,total_minor FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2 ORDER BY line_no',[shop,id]);
+  return r.rows.map(lineDto);
+}
+export async function orderDetail(tx:OrderTx,shop:string,id:string):Promise<TrackedOrderDetailResponse>{
+  const invoice=await requiredInvoice(tx,shop,id),lines=await invoiceLines(tx,shop,id);
+  const pays=await tx.query("SELECT id,invoice_id,amount_minor,method,to_char(received_on,'YYYY-MM-DD') AS day,received_at,received_by,reference FROM invoice_payments WHERE shop_id=$1 AND invoice_id=$2 ORDER BY received_at,id",[shop,id]);
+  const handovers=await tx.query("SELECT id,invoice_id,to_char(handed_over_on,'YYYY-MM-DD') AS day,recorded_at,actor_user_id,recipient_name,note FROM invoice_handovers WHERE shop_id=$1 AND invoice_id=$2 ORDER BY recorded_at,id",[shop,id]);
+  const handLines=await tx.query('SELECT handover_id,invoice_line_id,quantity::text AS quantity FROM invoice_handover_lines WHERE shop_id=$1 AND invoice_id=$2',[shop,id]);
+  const audits=await tx.query("SELECT id,action,user_id,created_at,detail FROM audit_events WHERE shop_id=$1 AND target_id=$2 AND action LIKE 'ORDER_%' ORDER BY created_at,id",[shop,id]);
+  const payments:TrackedOrderPaymentDto[]=pays.rows.map(p=>({
+    id:p.id,invoiceId:p.invoice_id,amountMinor:n(p.amount_minor),method:p.method,receivedOn:p.day,
+    receivedAt:iso(p.received_at),reference:p.reference,receivedByUserId:p.received_by,recordedAt:iso(p.received_at)
+  }));
+  const handoversDto:TrackedOrderHandoverDto[]=handovers.rows.map(h=>({
+    id:h.id,invoiceId:h.invoice_id,handedOverOn:h.day,recordedAt:iso(h.recorded_at),
+    actorUserId:h.actor_user_id,recipientName:h.recipient_name,note:h.note,
+    items:handLines.rows.filter(l=>l.handover_id===h.id).map(l=>({invoiceLineId:l.invoice_line_id,quantity:l.quantity}))
+  }));
+  return {order:orderDto(invoice,lines),payments,handovers:handoversDto,
+    audit:audits.rows.map(a=>({id:a.id,action:a.action,actorUserId:a.user_id,createdAt:iso(a.created_at),reason:a.detail?.reason??null}))};
+}
+/** Owner can view all orders. A cashier may view only their own invoices issued today;
+ * this preserves the legacy reprint access boundary without exposing historic dues.
+ */
+export async function orderDetailForActor(actor:ShopActor,id:string):Promise<TrackedOrderDetailResponse>{
+  return scopedTx(actor.shopId,async tx=>{
+    const role=await recheckOrderActor(tx,actor,false,false);
+    if(role==='CASHIER'){
+      const permitted=await tx.query(
+        "SELECT 1 FROM invoices WHERE shop_id=$1 AND id=$2 AND tracked_order=true AND cashier_user_id=$3 AND (created_at AT TIME ZONE 'Asia/Dhaka')::date=(now() AT TIME ZONE 'Asia/Dhaka')::date",
+        [actor.shopId,id,actor.id]);
+      if(!permitted.rowCount)orderFail('NOT_FOUND','অর্ডার পাওয়া যায়নি',404);
+    }
+    return orderDetail(tx,actor.shopId,id);
+  });
+}
+async function appendPayment(tx:OrderTx,shop:string,invoice:string,actor:string,payment:OrderPaymentInput){
+  const r=await tx.query(
+    'INSERT INTO invoice_payments(shop_id,invoice_id,amount_minor,method,received_on,received_at,received_by,reference) VALUES($1,$2,$3,$4,$5::date,now(),$6,$7) RETURNING id',
+    [shop,invoice,payment.amountMinor,payment.method,payment.receivedOn,actor,payment.reference??null]);
+  await audit(tx,shop,actor,'ORDER_PAYMENT_RECEIVED',invoice,{paymentId:r.rows[0].id,amountMinor:payment.amountMinor,method:payment.method});
+}
+async function updateStage(tx:OrderTx,shop:string,id:string){
+  const lines=await invoiceLines(tx,shop,id),state=deliveryState(lines);
+  const stage=state==='DELIVERED'||state==='NOT_REQUIRED'?'FULFILLED':
+    state==='PARTIAL'?'PARTIAL':null;
+  if(stage)await tx.query('UPDATE invoices SET delivery_stage=$3,updated_at=now() WHERE shop_id=$1 AND id=$2',[shop,id,stage]);
+}
+async function appendHandover(
+  tx:OrderTx,shop:string,actor:string,invoiceId:string,body:TrackedOrderHandoverInput,stock:OrderStockPort
+){
+  const hand=await tx.query(
+    'INSERT INTO invoice_handovers(shop_id,invoice_id,handed_over_on,actor_user_id,recipient_name,recipient_phone,note) VALUES($1,$2,$3::date,$4,$5,$6,$7) RETURNING id',
+    [shop,invoiceId,body.handedOverOn,actor,body.recipientName??null,body.recipientPhone??null,body.note??null]
+  );
+  const handId=hand.rows[0].id as string;
+  // The stock engine alone inserts each handover line, updates quantities and
+  // reservation counters, and records immutable stock movements by handover_line_id.
+  const result=await stock.handoverTrackedOrderStock(tx,shop,invoiceId,handId,body.items,actor);
+  if(result.replayed||result.invoiceId!==invoiceId||result.handoverId!==handId||result.items.length!==body.items.length)
+    orderFail('HANDOVER_INTEGRITY','হস্তান্তরের তথ্য মিলছে না',409);
+  await updateStage(tx,shop,invoiceId);
+  await audit(tx,shop,actor,'ORDER_HANDOVER_RECORDED',invoiceId,{handoverId:handId,items:body.items});
+  return handId;
+}
+export async function createOrder(tx:OrderTx,shop:string,actor:string,
+  body:CreateTrackedOrderInput&{paymentDueOn?:string|null},stock:OrderStockPort){
+  const computed=calculateLines(body.lines);
+  const received=body.initialPayments.reduce((sum,p)=>sum+BigInt(p.amountMinor),0n);
+  if(received>BigInt(computed.totalMinor))orderFail('OVERPAYMENT','মোট বিলে বেশি টাকা গ্রহণ করা যাবে না',422);
+  const seq=await tx.query('INSERT INTO invoice_sequences(shop_id,last_number) VALUES($1,1) ON CONFLICT(shop_id) DO UPDATE SET last_number=invoice_sequences.last_number+1 RETURNING last_number',[shop]);
+  const num=seq.rows[0].last_number;
+  const inv=await tx.query(
+    'INSERT INTO invoices(shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,tracked_order,customer_name,customer_phone,customer_note,handover_method,expected_delivery_on,payment_due_on,delivery_note,delivery_stage) VALUES($1,$2,$3,$4,$5,true,$6,$7,$8,$9,$10::date,$11::date,$12,$13) RETURNING id',
+    [shop,num,actor,computed.totalMinor,received.toString(),body.customer.name,body.customer.phone,
+      body.customer.note??null,body.handoverMethod,body.expectedDeliveryOn??null,body.paymentDueOn??null,
+      body.deliveryNote??null,'PENDING']
+  );
+  const id=inv.rows[0].id as string;
+  const immediateLines:TrackedOrderHandoverInput['items']=[];
+  for(let i=0;i<computed.lines.length;i++){
+    const l=computed.lines[i],input=body.lines[i];
+    const saved=await tx.query(
+      'INSERT INTO invoice_lines(shop_id,invoice_id,line_no,description,quantity,unit_price_minor,total_minor,product_id,requires_delivery) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id',
+      [shop,id,i+1,l.description,l.quantity,l.unitPriceMinor,l.lineTotalMinor,input.productId??null,input.requiresDelivery]);
+    if(input.requiresDelivery) immediateLines.push({invoiceLineId:saved.rows[0].id,quantity:l.quantity});
+  }
+  // Agent 02 alone writes catalog and invoice-line reservations, in this transaction.
+  const reservation=await stock.reserveTrackedOrderStock(tx,shop,id);
+  if(reservation.invoiceId!==id)orderFail('STOCK_RESERVATION_MISMATCH','রিজার্ভ ইনভয়েস মিলছে না',409);
+  for(const pay of body.initialPayments)await appendPayment(tx,shop,id,actor,pay);
+  if(body.handoverMethod==='TAKE_NOW'&&immediateLines.length){
+    await appendHandover(tx,shop,actor,id,{
+      items:immediateLines,handedOverOn:dhakaToday(),
+      recipientName:body.customer.name,recipientPhone:body.customer.phone,note:null
+    },stock);
+  }else await updateStage(tx,shop,id);
+  await audit(tx,shop,actor,'ORDER_CREATED',id,{
+    customerPhone:body.customer.phone,lineCount:computed.lines.length,totalMinor:computed.totalMinor
+  });
+  return orderDetail(tx,shop,id);
+}
+export async function collectOrder(tx:OrderTx,shop:string,actor:string,id:string,payment:OrderPaymentInput){
+  const inv=await requiredInvoice(tx,shop,id,true);
+  if(inv.status!=='POSTED')orderFail('ORDER_CANCELLED','বাতিল অর্ডারে টাকা জমা দেওয়া যাবে না',409);
+  const balance=BigInt(inv.total_minor)-BigInt(inv.paid_minor);
+  if(BigInt(payment.amountMinor)>balance)orderFail('OVERPAYMENT','বকেয়ার বেশি টাকা জমা দেওয়া যাবে না',409);
+  await appendPayment(tx,shop,id,actor,payment);
+  await tx.query('UPDATE invoices SET paid_minor=paid_minor+$3,updated_at=now() WHERE shop_id=$1 AND id=$2',[shop,id,payment.amountMinor]);
+  return orderDetail(tx,shop,id);
+}
+export async function handoverOrder(tx:OrderTx,shop:string,actor:string,id:string,body:TrackedOrderHandoverInput,stock:OrderStockPort){
+  const inv=await requiredInvoice(tx,shop,id,true);
+  if(inv.status!=='POSTED')orderFail('ORDER_CANCELLED','বাতিল অর্ডারে ডেলিভারি নেই',409);
+  await appendHandover(tx,shop,actor,id,body,stock);
+  return orderDetail(tx,shop,id);
+}
+export async function markOrderReady(tx:OrderTx,shop:string,actor:string,id:string){
+  const inv=await requiredInvoice(tx,shop,id,true);
+  if(inv.status!=='POSTED'||inv.delivery_stage==='CANCELLED')orderFail('ORDER_CANCELLED','বাতিল অর্ডার',409);
+  if(inv.delivery_stage==='PENDING'){
+    const lines=await invoiceLines(tx,shop,id);
+    if(!lines.some(l=>l.requiresDelivery))orderFail('NO_DELIVERY_REQUIRED','ডেলিভারির দরকার নেই',409);
+    await tx.query("UPDATE invoices SET delivery_stage='READY',updated_at=now() WHERE shop_id=$1 AND id=$2",[shop,id]);
+    await audit(tx,shop,actor,'ORDER_READY',id);
+  }
+  return orderDetail(tx,shop,id);
+}
+export async function cancelOrder(tx:OrderTx,shop:string,actor:string,id:string,reason:string,stock:OrderStockPort){
+  const inv=await requiredInvoice(tx,shop,id,true);
+  if(inv.status!=='POSTED')orderFail('ORDER_CANCELLED','অর্ডার আগেই বাতিল হয়েছে',409);
+  const lines=await invoiceLines(tx,shop,id);
+  if(n(inv.paid_minor)>0||lines.some(l=>deliveredMills(l.deliveredQuantity)>0n))
+    orderFail('CANCEL_REQUIRES_REFUND','টাকা বা পণ্য দেওয়া হয়েছে; আলাদা রিফান্ড/রিটার্ন ছাড়া বাতিল অসম্ভব',409);
+  // This engine call atomically releases catalog AND invoice-line reservations.
+  const released=await stock.releaseUnpaidUndeliveredOrderStock(tx,shop,id);
+  if(released.invoiceId!==id)orderFail('STOCK_RELEASE_MISMATCH','রিজার্ভ ছাড়ের ইনভয়েস মিলছে না',409);
+  await tx.query("UPDATE invoices SET status='VOIDED',delivery_stage='CANCELLED',voided_at=now(),voided_by=$3,void_reason=$4,updated_at=now() WHERE shop_id=$1 AND id=$2",[shop,id,actor,reason]);
+  await audit(tx,shop,actor,'ORDER_CANCELLED',id,{reason});
+  return orderDetail(tx,shop,id);
+}
+export type OrderFilters={q?:string;paymentStatus?:string;deliveryStatus?:string;stage?:string;expectedFrom?:string;expectedTo?:string;page:number;limit:number};
+function filterSql(shop:string,f:OrderFilters){
+  const where=['i.shop_id=$1','i.tracked_order=true'],params:unknown[]=[shop];
+  const add=(sql:string,value:unknown)=>{params.push(value);where.push(sql.replaceAll('?', '$'+params.length));};
+  if(f.stage)add('i.delivery_stage=?',f.stage);
+  if(f.expectedFrom)add('i.expected_delivery_on>=?::date',f.expectedFrom);
+  if(f.expectedTo)add('i.expected_delivery_on<=?::date',f.expectedTo);
+  if(f.paymentStatus)where.push(f.paymentStatus==='UNPAID'?'i.paid_minor=0':f.paymentStatus==='PAID'?'i.paid_minor=i.total_minor':'i.paid_minor>0 AND i.paid_minor<i.total_minor');
+  if(f.deliveryStatus){
+    const required="EXISTS(SELECT 1 FROM invoice_lines l WHERE l.shop_id=i.shop_id AND l.invoice_id=i.id AND l.requires_delivery)";
+    const outstanding="EXISTS(SELECT 1 FROM invoice_lines l WHERE l.shop_id=i.shop_id AND l.invoice_id=i.id AND l.requires_delivery AND l.delivered_quantity<l.quantity)";
+    const delivered="EXISTS(SELECT 1 FROM invoice_lines l WHERE l.shop_id=i.shop_id AND l.invoice_id=i.id AND l.requires_delivery AND l.delivered_quantity>0)";
+    where.push(f.deliveryStatus==='NOT_REQUIRED'?'NOT '+required:
+      f.deliveryStatus==='NOT_DELIVERED'?required+' AND '+outstanding+' AND NOT '+delivered:
+      f.deliveryStatus==='PARTIAL'?delivered+' AND '+outstanding:required+' AND NOT '+outstanding);
+  }
+  if(f.q){
+    const safe=f.q.replace(/[\\%_]/g,'\\$&');
+    params.push('%'+safe+'%');const p='$'+params.length;
+    where.push("(i.customer_name ILIKE "+p+" ESCAPE '\\' OR i.customer_phone ILIKE "+p+" ESCAPE '\\' OR i.invoice_no::text ILIKE "+p+" ESCAPE '\\' OR EXISTS(SELECT 1 FROM invoice_lines l WHERE l.shop_id=i.shop_id AND l.invoice_id=i.id AND l.description ILIKE "+p+" ESCAPE '\\'))");
+  }
+  return {where:where.map(w=>'('+w+')').join(' AND '),params};
+}
+export async function listOrders(tx:OrderTx,shop:string,f:OrderFilters):Promise<TrackedOrderListResponse>{
+  const {where,params}=filterSql(shop,f);
+  const c=await tx.query('SELECT COUNT(*)::bigint AS n FROM invoices i WHERE '+where,params);
+  const total=n(c.rows[0].n),p=[...params,f.limit,(f.page-1)*f.limit];
+  const rows=await tx.query(orderSelect+' WHERE '+where+' ORDER BY i.created_at DESC,i.id DESC LIMIT $'+(p.length-1)+' OFFSET $'+p.length,p);
+  const ids=rows.rows.map(x=>x.id);
+  const grouped=new Map<string,TrackedOrderLineDto[]>();
+  if(ids.length){
+    const all=await tx.query('SELECT invoice_id,id,description,product_id,quantity::text AS quantity,delivered_quantity::text AS delivered_quantity,requires_delivery,reserved_pieces,unit_price_minor,total_minor FROM invoice_lines WHERE shop_id=$1 AND invoice_id=ANY($2::uuid[]) ORDER BY invoice_id,line_no',[shop,ids]);
+    for(const line of all.rows)grouped.set(line.invoice_id,[...(grouped.get(line.invoice_id)??[]),lineDto(line)]);
+  }
+  return {items:rows.rows.map(r=>orderDto(r,grouped.get(r.id)??[])),page:f.page,limit:f.limit,total,hasNext:f.page*f.limit<total};
+}
+export async function orderReport(tx:OrderTx,shop:string,from:string,to:string):Promise<TrackedOrderFinancialSummary>{
+  const dateArgs=[shop,from,to];
+  const issued=await tx.query("SELECT COALESCE(SUM(total_minor),0)::text AS minor FROM invoices WHERE shop_id=$1 AND status='POSTED' AND (created_at AT TIME ZONE 'Asia/Dhaka')::date BETWEEN $2::date AND $3::date",dateArgs);
+  const collected=await tx.query("SELECT COALESCE(SUM(p.amount_minor),0)::text AS minor FROM invoice_payments p JOIN invoices i ON i.shop_id=p.shop_id AND i.id=p.invoice_id WHERE p.shop_id=$1 AND i.status='POSTED' AND COALESCE(p.received_on,(i.created_at AT TIME ZONE 'Asia/Dhaka')::date) BETWEEN $2::date AND $3::date",dateArgs);
+  const r=await tx.query(
+    "SELECT COALESCE(SUM(total_minor-paid_minor),0)::text AS due,COALESCE(SUM(total_minor-paid_minor) FILTER(WHERE payment_due_on IS NOT NULL AND payment_due_on<((now() AT TIME ZONE 'Asia/Dhaka')::date) AND paid_minor<total_minor),0)::text AS overdue_due,COUNT(*) FILTER(WHERE delivery_stage IN ('PENDING','READY','PARTIAL'))::int AS waiting,COUNT(*) FILTER(WHERE expected_delivery_on<((now() AT TIME ZONE 'Asia/Dhaka')::date) AND delivery_stage IN ('PENDING','READY','PARTIAL'))::int AS overdue_delivery,COUNT(*) FILTER(WHERE delivery_stage='PARTIAL')::int AS partial,COUNT(*) FILTER(WHERE delivery_stage='FULFILLED' AND paid_minor<total_minor)::int AS delivered_due FROM invoices WHERE shop_id=$1 AND tracked_order=true AND status='POSTED'",[shop]);
+  return {from,to,generatedAt:new Date().toISOString(),invoicedMinor:n(issued.rows[0].minor),
+    receivedMinor:n(collected.rows[0].minor),outstandingMinor:n(r.rows[0].due),
+    overdueOutstandingMinor:n(r.rows[0].overdue_due),awaitingDeliveryCount:n(r.rows[0].waiting),
+    overdueDeliveryCount:n(r.rows[0].overdue_delivery),partiallyDeliveredCount:n(r.rows[0].partial),
+    deliveredWithDueCount:n(r.rows[0].delivered_due)};
+}
+export async function exportOrders(tx:OrderTx,shop:string){
+  const f:OrderFilters={page:1,limit:100};
+  const out:TrackedOrderDto[]=[];
+  for(let page=1;page<=101;page++){
+    const res=await listOrders(tx,shop,{...f,page});
+    if(page===101&&res.items.length)orderFail('EXPORT_TOO_LARGE','১০,০০০ অর্ডারের বেশি একবারে এক্সপোর্ট নয়',422);
+    out.push(...res.items);
+    if(!res.hasNext)break;
+  }
+  return out;
+}
