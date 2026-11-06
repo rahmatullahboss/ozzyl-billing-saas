@@ -1,6 +1,6 @@
 # 03 — Current PostgreSQL data model, tenancy and invariants
 
-**Updated:** 2026-11-06. Source baseline: main `0a1361f`, through `021_invoice_discount.sql`. Actual schema: `sql/`; runner: `src/migrate.ts`. Inspect live schema separately. Read [engineering guardrails](50-ENGINEERING-GUARDRAILS-BN.md) before changes.
+**Updated:** 2026-11-06. Historical baseline: main `0a1361f`, through `021_invoice_discount.sql`. Customer Management adds the **additive `022_customer_management.sql` on a tested integration branch**; it is not evidence of a live production upgrade. Actual schema: `sql/`; runner: `src/migrate.ts`. Inspect live schema separately. Read [engineering guardrails](50-ENGINEERING-GUARDRAILS-BN.md) before changes.
 
 ## Actual tables
 
@@ -11,17 +11,20 @@ Tables use `public`. Original proposed `control.*`/`billing.*`, `plans`, `subscr
 | Identity | users, sessions, identity_tokens, google_identities, google_auth_nonces | No; shared identity/auth boundary |
 | Tenant/control | shops, memberships, platform_admins, platform_subscription_audit, platform_settings, platform_settings_audit, platform_policy_audit, platform_google_config_audit | No; explicit control-plane authorization |
 | Billing | invoices, invoice_lines, invoice_payments, idempotency_keys, audit_events | Yes, all five |
+| Customer (022 integration branch) | customers; invoice customer_id/name/phone/address snapshots | Yes; shop-scoped forced RLS |
 | Counter | invoice_sequences | No; OPEN F8 |
 | Catalog/stock | catalog_products, catalog_categories, stock_movements | Yes |
 | Expenses | expense_categories, expenses, expense_payments | Yes |
 | Media | product_media, product_media_events | Yes |
 | Refund/tax | refund_records, shop_tax_policies, invoice_tax_snapshots | Yes |
 
-Baseline: 30 table definitions and 16 distinct forced-RLS tables. Update the recovery manifest with schema evolution; these are not permanent acceptance constants.
+Historical pre-022 baseline: 30 table definitions and 16 distinct forced-RLS tables. Customer migration adds one new forced-RLS table, so expected new-schema total is 31 tables and 17 protected relations (verify independently). These are not permanent acceptance constants; recovery QA now checks customer count, identity hash and linked invoice count.
 
 ## Relations and evidence
 
 - `memberships` PK `(shop_id,user_id)`; OWNER/CASHIER with active/revocation evidence.
+- `customers` (022): UUID id; `shop_id` tenant FK; required name and normalized Bangladesh mobile, nullable address, active status; unique `(shop_id,phone)` and `(shop_id,id)` with RLS. Only owner may edit/archive/reactivate/view cross-invoice totals; cashier may search/create to complete a bill. Sensitive records are never exposed across shops.
+- `invoices.customer_id` references `(shop_id,id)` of customers, while `customer_name`, `customer_phone`, `customer_address` are immutable bill-time snapshots; historic no-customer invoices remain nullable. On first sale with a new phone, creation/reuse is inside the exact same invoice transaction and idempotency scope.
 - `invoices`: UUID id, shop-unique invoice_no, cashier, total/paid poisha, POSTED/VOIDED/REFUNDED status/void metadata; discount amount/mode/rate in 021.
 - `invoice_lines`: description, NUMERIC(12,3) quantity, integer unit price/line total, optional product identity. Composite invoice/product FKs include shop_id. Current catalog price never reconstructs old financial amounts.
 - `invoice_payments`: invoice/method/amount. Legacy rows have no later-collection date/actor/reference fields. Full-paid checkout enforces payment sum=total in server transaction.
@@ -61,7 +64,7 @@ Financial column grants restrict historical mutations/deletion. Some relations, 
 | Schema upgrade history | Replayed SQL list + replay guards | F1 ledger/checksum/migrator lock |
 | Application recovery | Logical restore + partial integrity/RLS checks | F2 complete manifest/role/grants/business/API probes |
 
-Proposed currency/timezone columns do not exist in baseline invoices/shops. Baseline receipt/report is BDT/Asia-Dhaka; multi-currency/timezone needs a migration/API contract. No customer/due/delivery tables at this baseline; follow [credit/delivery contract](44-CREDIT-SALES-DELIVERY-MASTER-CONTRACT-BN.md), not UI-only relaxation.
+Proposed currency/timezone columns do not exist in baseline invoices/shops. Baseline receipt/report is BDT/Asia-Dhaka; multi-currency/timezone needs a migration/API contract. Customer directory/identity is now available in the integration branch via 022; **credit collection and delivery tables are still not part of the main-compatible Customer scope**. The Customer statement only sums linked, posted invoices; current full-paid checkout normally shows zero due. Follow the separate [credit/delivery contract](44-CREDIT-SALES-DELIVERY-MASTER-CONTRACT-BN.md), not UI-only relaxation.
 
 ## Required future DB validation
 

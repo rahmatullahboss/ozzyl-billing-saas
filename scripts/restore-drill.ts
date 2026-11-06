@@ -43,6 +43,9 @@ try{
   if(label!=='ozzyl-billing-local')throw new Error('Refusing: source container is not the isolated Ozzyl Billing QA project');
   const sourceStats={
     invoices:sqlCount(source,'invoices'),
+    customers:sqlScalar(source,'SELECT count(*) FROM customers'),
+    customerStateHash:sqlScalar(source,"SELECT md5(coalesce(string_agg(id::text||':'||shop_id::text||':'||name||':'||phone||':'||coalesce(address,'')||':'||active::text,'|' ORDER BY id),'')) FROM customers"),
+    invoiceCustomerLinks:sqlScalar(source,'SELECT count(*) FROM invoices WHERE customer_id IS NOT NULL'),
     users:sqlScalar(source,'SELECT count(*) FROM users'),
     verifiedUsers:sqlScalar(source,'SELECT count(*) FROM users WHERE email_verified_at IS NOT NULL'),
     identityTokens:sqlScalar(source,'SELECT count(*) FROM identity_tokens'),
@@ -94,6 +97,9 @@ try{
   docker(['exec','-i',target,'pg_restore','-U','ozzyl_owner','-d',sourceDb,'--no-owner','--no-acl','--exit-on-error'],dump);
   const restoredStats={
     invoices:sqlCount(target,'invoices'),
+    customers:sqlScalar(target,'SELECT count(*) FROM customers'),
+    customerStateHash:sqlScalar(target,"SELECT md5(coalesce(string_agg(id::text||':'||shop_id::text||':'||name||':'||phone||':'||coalesce(address,'')||':'||active::text,'|' ORDER BY id),'')) FROM customers"),
+    invoiceCustomerLinks:sqlScalar(target,'SELECT count(*) FROM invoices WHERE customer_id IS NOT NULL'),
     users:sqlScalar(target,'SELECT count(*) FROM users'),
     verifiedUsers:sqlScalar(target,'SELECT count(*) FROM users WHERE email_verified_at IS NOT NULL'),
     identityTokens:sqlScalar(target,'SELECT count(*) FROM identity_tokens'),
@@ -130,8 +136,8 @@ try{
     googleNonceHash:sqlScalar(target,"SELECT md5(coalesce(string_agg(nonce_hash||':'||coalesce(consumed_at::text,''),'|' ORDER BY nonce_hash),'')) FROM google_auth_nonces"),
     hash:sqlScalar(target,"SELECT md5(coalesce(string_agg(id::text||':'||invoice_no::text||':'||status||':'||total_minor::text,'|' ORDER BY id),'')) FROM invoices")
   };
-  const rls=sqlScalar(target,"SELECT count(*)=10 AND bool_and(relrowsecurity AND relforcerowsecurity) FROM pg_class WHERE relname IN ('invoices','invoice_lines','invoice_payments','idempotency_keys','audit_events','catalog_products','stock_movements','expense_categories','expenses','expense_payments')");
-  if(rls!=='t')throw new Error('Forced RLS was not restored on all 10 financial tables');
+  const rls=sqlScalar(target,"SELECT count(*)=11 AND bool_and(relrowsecurity AND relforcerowsecurity) FROM pg_class WHERE relname IN ('invoices','invoice_lines','invoice_payments','idempotency_keys','audit_events','catalog_products','stock_movements','expense_categories','expenses','expense_payments','customers')");
+  if(rls!=='t')throw new Error('Forced RLS was not restored on all 11 protected tables');
   if(sourceStats.expenseBalanceIntegrity!=='t'||restoredStats.expenseBalanceIntegrity!=='t')throw new Error('Expense payments must equal recorded paid balances');
   for(const key of Object.keys(sourceStats) as (keyof typeof sourceStats)[]){
     if(restoredStats[key]!==sourceStats[key])throw new Error('Restore mismatch: '+key);

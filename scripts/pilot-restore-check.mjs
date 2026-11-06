@@ -42,10 +42,25 @@ try{
   const expenseTableCount=run(['exec',name,'psql','-U','ozzyl_owner','-d','ozzyl_billing','-tA','-c',
     "SELECT count(*) FROM pg_class WHERE relname IN ('expense_categories','expenses','expense_payments') AND relkind='r'"]);
   if(expenseTableCount!=='0'&&expenseTableCount!=='3')throw new Error('Partial expense schema was restored');
-  const expectedRls=expenseTableCount==='3'?9:6;
+  const customersRestored=run(['exec',name,'psql','-U','ozzyl_owner','-d','ozzyl_billing','-tA','-c',
+    "SELECT to_regclass('public.customers') IS NOT NULL"]);
+  if(process.env.BILLING_EXPECT_CUSTOMERS==='1'&&customersRestored!=='t')throw new Error('Customer directory missing from expected release backup');
+  const customerPresent=customersRestored==='t';
+  const expectedRls=(expenseTableCount==='3'?9:6)+(customerPresent?1:0);
   const rls=run(['exec',name,'psql','-U','ozzyl_owner','-d','ozzyl_billing','-tA','-c',
-    "SELECT count(*) FILTER(WHERE relrowsecurity AND relforcerowsecurity) FROM pg_class WHERE relname IN ('invoices','invoice_lines','invoice_payments','idempotency_keys','audit_events','catalog_products','expense_categories','expenses','expense_payments')"]);
+    "SELECT count(*) FILTER(WHERE relrowsecurity AND relforcerowsecurity) FROM pg_class WHERE relname IN ('invoices','invoice_lines','invoice_payments','idempotency_keys','audit_events','catalog_products','expense_categories','expenses','expense_payments','customers')"]);
   if(rls!==String(expectedRls))throw new Error('Financial forced RLS policies not preserved');
+  if(customerPresent){
+    const customerRls=run(['exec',name,'psql','-U','ozzyl_owner','-d','ozzyl_billing','-tA','-c',
+      "SELECT count(*)=1 AND bool_and(relrowsecurity AND relforcerowsecurity) FROM pg_class WHERE relname='customers'"]);
+    if(customerRls!=='t')throw new Error('Restored customer directory is not FORCE RLS protected');
+    const customerSchema=run(['exec',name,'psql','-U','ozzyl_owner','-d','ozzyl_billing','-tA','-c',
+      "SELECT count(*)=4 FROM information_schema.columns WHERE table_schema='public' AND table_name='invoices' AND column_name IN ('customer_id','customer_name','customer_phone','customer_address')"]);
+    if(customerSchema!=='t')throw new Error('Restored invoice customer identity columns incomplete');
+    const identity=run(['exec',name,'psql','-U','ozzyl_owner','-d','ozzyl_billing','-tA','-c',
+      "SELECT count(*)::text||' customers; '||(SELECT count(*) FROM invoices WHERE customer_id IS NOT NULL)::text||' linked invoices' FROM customers"]);
+    if(!identity.includes('customers'))throw new Error('Customer integrity evidence missing');
+  }
   let expenseIntegrity='legacy pre-expense schema';
   if(expenseTableCount==='3'){
     expenseIntegrity=run(['exec',name,'psql','-U','ozzyl_owner','-d','ozzyl_billing','-tA','-c',

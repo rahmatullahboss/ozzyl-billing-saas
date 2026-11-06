@@ -16,6 +16,7 @@ Keep the modular monolith. The Dockerfile currently uses Node 22; PostgreSQL ima
 - `src/db.ts`: pool/tenant transaction helper; `src/migrate.ts` and `sql/`: schema bootstrap/upgrade.
 - `src/money.ts`, `bill-discount.ts`, `stock.ts`, `stock-repository.ts`: financial/stock logic.
 - `src/expense-*`, `src/retail/`: expense, catalog/media, audit, staff lifecycle, stock alerts, refund/tax and analytics modules.
+- `src/customer-schema.ts`, `customer-repository.ts`, `customer-routes.ts` and `web/CustomerManagement.tsx`, `CustomerPicker.tsx`: tenant-scoped customer directory and checkout identity (added on integration branch; deployment must be verified separately).
 - `shared/`: cross-layer contracts, including proposed order/delivery extension; contract alone does not imply implementation.
 - `tests/`, `browser-tests/`, `scripts/`, `ops/`: local checks, recovery/deployment tooling.
 
@@ -25,7 +26,7 @@ The original `apps/*` / `packages/*` layout plan was not implemented. Do not gen
 
 Browser → identity/session → shop membership/role → write subscription entitlement → validated service → tenant-scoped transaction → committed invoice/receipt. Printer failure never rolls back a committed invoice. External email/image processing is outside financial posting transactions.
 
-Legacy checkout is fully paid and applies tracked stock SALE movements. Catalog is optional input; description/quantity/price/discount are historical evidence. Void/full recorded refund preserve invoice/payment history and reverse original tracked stock effects once. Tax snapshots exist, but production tax activation is OFF. Expense is owner-only and does not imply full accounting/profit.
+Legacy checkout is fully paid and applies tracked stock SALE movements. New checkout requests require a valid customer name and mobile number; optionally an address. Customer create/reuse and linked invoice snapshots commit atomically with the original invoice/stock/payment/audit/idempotency transaction. Old invoices without customer metadata remain readable and unlinked. Catalog is optional input; description/quantity/price/discount are historical evidence. Void/full recorded refund preserve invoice/payment history and reverse original tracked stock effects once. Tax snapshots exist, but production tax activation is OFF. Expense is owner-only and does not imply full accounting/profit.
 
 Credit/partial collection/deferred delivery is governed by [its contract](44-CREDIT-SALES-DELIVERY-MASTER-CONTRACT-BN.md). Check actual main before claiming implementation; preserve fully-paid checkout compatibility.
 
