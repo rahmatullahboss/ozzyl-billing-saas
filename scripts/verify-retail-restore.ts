@@ -28,13 +28,13 @@ const tables=[
   'invoice_lines','invoice_payments','idempotency_keys','catalog_products',
   'stock_movements','expense_categories','expenses','expense_payments',
   'catalog_categories','product_media','product_media_events','refund_records',
-  'shop_tax_policies','invoice_tax_snapshots','audit_events'
+  'shop_tax_policies','invoice_tax_snapshots','audit_events','invoice_sequences'
 ] as const;
 const tenantTables=[
   'invoices','invoice_lines','invoice_payments','idempotency_keys','catalog_products',
   'stock_movements','expense_categories','expenses','expense_payments',
   'catalog_categories','product_media','product_media_events','refund_records',
-  'shop_tax_policies','invoice_tax_snapshots','audit_events'
+  'shop_tax_policies','invoice_tax_snapshots','audit_events','invoice_sequences'
 ] as const;
 const fingerprintSql=`SELECT jsonb_object_agg(table_name,record) AS metrics FROM (
 ${tables.map(name=>`SELECT '${name}' AS table_name,jsonb_build_object(

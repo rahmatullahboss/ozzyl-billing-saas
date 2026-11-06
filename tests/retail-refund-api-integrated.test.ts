@@ -58,7 +58,7 @@ test('Agent00 integrated HTTP refund: exactly-once stock, void 409, receipt, rep
     confirmed:true,reason:'wrong tenant',method:'CASH',expectedAmountMinor:10000
   },randomUUID());
   assert.equal(forbidden.statusCode,403,forbidden.body);
-  const expected={confirmed:true,reason:'Full refund for integration QA',method:'CASH',expectedAmountMinor:10000};
+  const expected={confirmed:true,reason:'Full refund for integration QA',method:'MANUAL_BANK',expectedAmountMinor:10000};
   const idem=randomUUID();
   const refund=await send('POST',a.shopId,'/bills/'+billId+'/refund',a.cookie,expected,idem);
   assert.equal(refund.statusCode,201,refund.body);
@@ -84,10 +84,35 @@ test('Agent00 integrated HTTP refund: exactly-once stock, void 409, receipt, rep
   assert.equal(report.json().refundCount,1);
   assert.equal(report.json().refundedMinor,10000);
   assert.equal(report.json().totalMinor,0);
+  // A later refund must not erase the historical original cash receipt.
+  assert.equal(report.json().collectedMinor,10000);
+  assert.equal(report.json().byPayment.find((p:{method:string})=>p.method==='CASH')?.totalMinor,10000);
+  assert.equal(report.json().refundRecordedCount,1);
+  assert.equal(report.json().refundRecordedMinor,10000);
+  assert.equal(report.json().byRefundMethod.find((r:{method:string})=>r.method==='MANUAL_BANK')?.totalMinor,10000);
+  assert.equal(report.json().refundRecordedOnly,true);
   const csv=await send('GET',a.shopId,'/reports/export.csv?from='+day+'&to='+day,a.cookie);
   assert.equal(csv.statusCode,200,csv.body);
   assert.ok(csv.body.includes('Refunded BDT'));
-  assert.ok(csv.body.includes('"REFUNDED","10000","0","10000","0"'));
+  assert.ok(csv.body.includes('"REFUNDED","10000","10000","10000","0"'));
+  assert.ok(csv.body.includes('MANUAL_BANK'));
+  // Synthetic QA-only event-date rearrangement: invoice yesterday, refund today.
+  // This checks the report dimensions without writing any real customer history.
+  await owner.query("UPDATE invoices SET created_at='2026-10-28T10:00:00+06:00' WHERE shop_id=$1 AND id=$2",[a.shopId,billId]);
+  await owner.query("UPDATE invoice_payments SET received_on='2026-10-28' WHERE shop_id=$1 AND invoice_id=$2",[a.shopId,billId]);
+  await owner.query("UPDATE refund_records SET recorded_at='2026-10-29T10:00:00+06:00' WHERE shop_id=$1 AND invoice_id=$2",[a.shopId,billId]);
+  const previous=await send('GET',a.shopId,'/reports?from=2026-10-28&to=2026-10-28',a.cookie);
+  const next=await send('GET',a.shopId,'/reports?from=2026-10-29&to=2026-10-29',a.cookie);
+  assert.equal(previous.statusCode,200,previous.body);
+  assert.equal(next.statusCode,200,next.body);
+  assert.equal(previous.json().refundedMinor,10000); // issue-day current net sales
+  assert.equal(previous.json().collectedMinor,10000);
+  assert.equal(previous.json().refundRecordedMinor,0);
+  assert.equal(next.json().totalMinor,0);
+  assert.equal(next.json().collectedMinor,0);
+  assert.equal(next.json().refundRecordedCount,1);
+  assert.equal(next.json().refundRecordedMinor,10000);
+  assert.deepEqual(next.json().byRefundMethod,[{method:'MANUAL_BANK',totalMinor:10000}]);
   const analytics=await send('GET',a.shopId,'/retail/analytics/insights?from='+day+'&to='+day,a.cookie);
   assert.equal(analytics.statusCode,200,analytics.body);
   assert.equal(analytics.json().topProducts.length,0);

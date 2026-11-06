@@ -337,7 +337,12 @@ function App(){
           <div className="insight-shortcuts" aria-label="দ্রুত তারিখ নির্বাচন"><button onClick={()=>quickReport(1)}>আজ</button><button onClick={()=>quickReport(7)}>গত ৭ দিন</button><button onClick={()=>quickReport(30)}>গত ৩০ দিন</button></div>
           {reportLoading&&<p className="insight-loading" role="status">বিক্রির চার্ট তৈরি হচ্ছে…</p>}
           <ReportInsights report={report} loading={reportLoading}/>
-          {report&&<p className="tool-muted" role="status">পেমেন্ট পদ্ধতির হিসাব আদায়ের তারিখ অনুযায়ী; নেট বিক্রি {formatBDT(report.totalMinor)} · রিফান্ডকৃত বিল {report.refundCount??0}টি ({formatBDT(report.refundedMinor??0)})। রিফান্ড শুধু অর্থ ফেরতের রেকর্ড; ব্যাংক বা মোবাইলে স্বয়ংক্রিয় রিভার্সাল নয়।</p>}
+          {report&&<div className="metrics" aria-label="টাকা আদায় ও রিফান্ডের পৃথক হিসাব">
+            <Stat title="আদায় — টাকা পাওয়ার তারিখে" value={formatBDT(report.collectedMinor??0)}/>
+            <Stat title="রিফান্ড রেকর্ড — রেকর্ডের তারিখে" value={formatBDT(report.refundRecordedMinor??0)}/>
+            <Stat title="রিফান্ড রেকর্ড সংখ্যা" value={String(report.refundRecordedCount??0)}/>
+          </div>}
+          {report&&<p className="tool-muted" role="status">নির্বাচিত সময়ের বিক্রি {formatBDT(report.totalMinor)} (বিল তৈরির তারিখে); টাকা আদায় {formatBDT(report.collectedMinor??0)} (আদায়ের তারিখে); রিফান্ডের রেকর্ড {formatBDT(report.refundRecordedMinor??0)} (রেকর্ড করার তারিখে)। {report.byRefundMethod?.map(p=>(p.method==='CASH'?'নগদ':p.method==='MANUAL_BANK'?'ব্যাংক':'মোবাইল')+' '+formatBDT(p.totalMinor)).join(' · ')}। রিফান্ড রেকর্ড করা মানেই ব্যাংক/মোবাইলে স্বয়ংক্রিয়ভাবে টাকা ফেরত নয়।</p>}
           <h2 className="sectiontitle">বিলের তালিকা</h2><BillTable bills={report?.bills||[]} open={openBill}/>{report?.truncated&&<p>প্রথম ৫০০টি বিল দেখানো হয়েছে।</p>}
         </>}
         {view==='customers'&&<CustomerManagement key={shop.id} shopId={shop.id} owner={!!owner}/>}

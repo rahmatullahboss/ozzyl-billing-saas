@@ -65,6 +65,7 @@ const financial={
   movements:"SELECT count(*)::text||':'||md5(coalesce(string_agg(id::text||':'||kind||':'||delta_pieces::text,'|' ORDER BY id),'')) AS value FROM stock_movements",
   shopDefaults:"SELECT count(*)::text||':'||md5(coalesce(string_agg(id::text||':'||default_paper||':'||default_template,'|' ORDER BY id),'')) AS value FROM shops",
   audit:"SELECT count(*)::text AS value FROM audit_events",
+  invoiceCounters:"SELECT count(*)::text||':'||md5(coalesce(string_agg(shop_id::text||':'||last_number::text,'|' ORDER BY shop_id),'')) AS value FROM invoice_sequences",
   discount:"SELECT count(*)::text||':'||coalesce(sum(discount_minor),0)::text||':'||md5(coalesce(string_agg(id::text||':'||discount_mode||':'||discount_rate_bps::text,'|' ORDER BY id),'')) AS value FROM invoices"
 };
 const optional={
@@ -127,8 +128,8 @@ try{
       'invoices','invoice_lines','invoice_payments','catalog_products','stock_movements',
       'expense_categories','expenses','expense_payments','catalog_categories','product_media',
       'product_media_events','refund_records','shop_tax_policies','invoice_tax_snapshots',
-      'audit_events','idempotency_keys')`);
-  if(checked.rows[0].count!==19||checked.rows[0].forced!==19)
+      'audit_events','idempotency_keys','invoice_sequences')`);
+  if(checked.rows[0].count!==20||checked.rows[0].forced!==20)
     throw Error('Production-copy Retail forced RLS incomplete');
   const appRole=await client.query("SELECT rolcanlogin,rolsuper,rolbypassrls FROM pg_roles WHERE rolname='ozzyl_app'");
   if(appRole.rowCount!==1||!appRole.rows[0].rolcanlogin||appRole.rows[0].rolsuper||appRole.rows[0].rolbypassrls)
@@ -137,9 +138,10 @@ try{
     has_table_privilege('ozzyl_app','public.invoices','SELECT') AS invoice_read,
     has_table_privilege('ozzyl_app','public.invoices','DELETE') AS invoice_delete,
     has_table_privilege('ozzyl_app','public.invoice_payments','UPDATE') AS payment_mutation,
+    has_table_privilege('ozzyl_app','public.invoice_sequences','DELETE') AS counter_delete,
     has_table_privilege('ozzyl_app','public.schema_migrations','SELECT') AS migration_read`);
   const g=grants.rows[0];
-  if(!g.invoice_read||g.invoice_delete||g.payment_mutation||g.migration_read)
+  if(!g.invoice_read||g.invoice_delete||g.payment_mutation||g.counter_delete||g.migration_read)
     throw Error('Restored application role does not match least-privilege grants');
   // Synthetic second tenant exists only inside this disposable restored DB.
   // Original fingerprints were already compared, and the container is destroyed.
@@ -150,6 +152,7 @@ try{
     VALUES($1,'RESTORE QA ONLY',$2,now()+interval '1 day') RETURNING id`,
     ['preflight-'+randomBytes(10).toString('hex'),original.cashier_user_id]);
   const otherShop=syntheticShop.rows[0].id;
+  await client.query('INSERT INTO invoice_sequences(shop_id,last_number) VALUES($1,1)',[otherShop]);
   const syntheticInvoice=await client.query(`INSERT INTO invoices(shop_id,invoice_no,cashier_user_id,total_minor,paid_minor)
     VALUES($1,1,$2,100,100) RETURNING id`,[otherShop,original.cashier_user_id]);
   const app=new pg.Client({connectionString:qaEnv.DATABASE_URL});
@@ -167,6 +170,8 @@ try{
       [otherShop,syntheticInvoice.rows[0].id]);
     if(own.rowCount!==1||foreign.rowCount!==0)
       throw Error('Restored application role failed two-tenant RLS separation');
+    const counter=await app.query('SELECT shop_id FROM invoice_sequences WHERE shop_id=$1',[otherShop]);
+    if(counter.rowCount!==0)throw Error('Restored invoice sequence leaked across tenants');
   }finally{
     if(appTransaction)await app.query('ROLLBACK').catch(()=>undefined);
     await app.end().catch(()=>undefined);

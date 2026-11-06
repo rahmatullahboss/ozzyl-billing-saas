@@ -53,7 +53,9 @@ test('Retail integrated browser: posted + refunded sale, receipt evidence, Owner
   await expect(receipt.getByRole('button',{name:'রিফান্ড রেকর্ড'})).toHaveCount(0);
   await receipt.getByRole('button',{name:'বন্ধ',exact:true}).click();
   await page.getByRole('button',{name:'সম্পূর্ণ রিপোর্ট'}).click();
-  await expect(page.getByText(/রিফান্ডকৃত বিল 1টি/)).toBeVisible();
+  await expect(page.getByText('রিফান্ড রেকর্ড সংখ্যা')).toBeVisible();
+  await expect(page.locator('main')).toContainText('রিফান্ডের রেকর্ড ৳100.00');
+  await expect(page.locator('main')).toContainText('টাকা আদায় ৳150.00');
   await page.getByRole('button',{name:'ড্যাশবোর্ড',exact:true}).click();
   const product=page.locator('.retail-insights').first();
   await expect(product.getByRole('heading',{name:'পণ্য বিক্রি ও স্টকের মূল্যায়ন'})).toBeVisible();

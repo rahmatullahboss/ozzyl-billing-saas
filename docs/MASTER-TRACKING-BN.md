@@ -56,3 +56,20 @@
 - 2026-11-06: Migration history additionally rejects non-prefix gaps; generic suite now **98 total: 86 PASS, 12 environment-gated SKIP, 0 FAIL**; current fresh production-copy rehearsal repeated and PASS.
 - 2026-11-06: Earlier separate R10 review at `1314879` and R11 production NO-GO at `9b559eb` are not transferable to a newer RC. They were read; neither constitutes current-SHA production authorization.
 - **RELEASE COMPLETE (application scope)**: main and running app `347a69a`, 19 live migrations, app/Postgres Healthy, post-deploy R2 restore PASS. See release report 52. Independent QA retained **4 explicit environment-gated SKIPs**, not counted as passing.
+
+## Finance hardening wave — branch-scoped tracking (2026-11-06)
+
+**Latest base:** `6ef2665` (later than deployed source `347a69a`). **Candidate branch:** `fix/billing-financial-reports-20261106`. See `53-FINANCE-REFUND-COUNTER-HARDENING-BN.md`.
+
+| ID | Work | Current state | Evidence / next action |
+| --- | --- | --- | --- |
+| F4 | Separate issue-date sales, payment-date collections and refund-recorded-date | CODE COMPLETE IN CANDIDATE | Historical cash-sale / later bank-recorded-refund PostgreSQL test PASS, CSV method/date and owner UI; release pending |
+| F7a | Owner Sales Report exact aggregate safety | CODE COMPLETE IN CANDIDATE | `reportMinor` boundary test PASS; other aggregates remain separately open |
+| F8a | FORCE RLS for `invoice_sequences` | CODE COMPLETE IN CANDIDATE | Migration **024**, counter concurrency and cross-tenant denial PASS, production-copy replay twice PASS; live migration pending |
+| R15 | Whole-application PG release QA | PASS | 100 tests = 96 PASS, 0 FAIL, 4 environment gated SKIP; 22-table local restore, 17 forced-RLS in local manifest; TypeScript/build/ops/0-high-dependency PASS |
+| R16 | Browser QA | PASS WITH SCOPE LIMIT | First 10 non-order batches PASS, refund integration 1/1, **5/5 tracked-order Chrome in fresh disposable PG**; shared long-lived QA PG is stale and not used for order certification |
+| R17 | Fresh encrypted R2 release preflight | PASS | Archive `2026-11-06T16-34-10.003Z`; joint PG+empty media R2 restore PASS. Restored copy: 17 identical financial fingerprints, 20 FORCE-RLS, app grants and two-tenant probe PASS |
+| R18 | Source commit/main merge/production runtime migration | PENDING | Freeze exact candidate SHA, clean independent checkout review, non-force main/remote and controlled deployment; do not overwrite active other agents |
+| R19 | External physical printer/Google UAT; real nonempty media; F3/F5/F6/F7b/F8b/F9 | OPEN SEPARATE | Requires actual devices or separately scoped performance/architecture evidence; no claim of certification |
+
+**Reminder:** This section records a NEW scoped release, not a revision of historical credit/deployment evidence. The earlier `347a69a` deployment remains verified separately.

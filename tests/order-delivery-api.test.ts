@@ -27,7 +27,7 @@ test('Order credit V1: isolated PostgreSQL 18 migration, payment/stock/delivery/
   const owner=new pg.Client({connectionString:config.ownerUrl});
   await owner.connect();
   const history=await owner.query("SELECT filename,checksum,baselined FROM schema_migrations ORDER BY filename");
-  assert.equal(history.rowCount,19,'All 19 canonical migrations must be recorded');
+  assert.equal(history.rowCount,20,'All 20 canonical migrations must be recorded');
   await Promise.all([migrate(),migrate()]); // competing migration processes serialize
   const savedHash=String(history.rows.find(row=>row.filename==='023_order_delivery_credit.sql').checksum);
   try{

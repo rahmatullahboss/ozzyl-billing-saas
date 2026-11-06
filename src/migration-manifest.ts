@@ -8,7 +8,8 @@ export const MIGRATION_FILES=[
   '009_google_identity.sql','010_expense_management.sql','011_retail_catalog.sql',
   '012_product_media.sql','013_stock_intelligence.sql','014_audit_ip.sql',
   '015_refund_records.sql','016_tax_policy.sql','020_print_profile.sql',
-  '021_invoice_discount.sql','022_customer_management.sql','023_order_delivery_credit.sql'
+  '021_invoice_discount.sql','022_customer_management.sql','023_order_delivery_credit.sql',
+  '024_invoice_counter_rls.sql'
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Guard against silently reapplying missing historical migrations out of order. */

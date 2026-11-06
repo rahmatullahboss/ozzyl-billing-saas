@@ -33,6 +33,7 @@ import {registerRetailRefundRoutes} from './retail/refund-routes.js';
 import {registerRetailAnalyticsRoutes} from './retail/analytics-routes.js';
 import {TaxConfirmationSchema} from './retail/tax-schema.js';
 import {calculateBillDiscount,DiscountError} from './bill-discount.js';
+import {reportMinor} from './report-money.js';
 import {TaxError,taxQaActivationAvailable,prepareTaxCheckout,persistInvoiceTaxSnapshot,readInvoiceTaxSnapshot,quoteTax,confirmTaxQuote} from './retail/tax-service.js';
 import {PRINT_TEMPLATES,LEGACY_TEMPLATE_IDS,defaultPrinterForPaper,requiredTemplateForPaper,resolvedPreferences,resolvedTemplateForPaper,type PrintPaper} from '../shared/print-profile-contract.js';
 
@@ -992,7 +993,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
         "SELECT COUNT(*) FILTER(WHERE status='POSTED')::int AS count,COALESCE(SUM(total_minor) FILTER(WHERE status='POSTED'),0)::bigint AS total FROM invoices WHERE shop_id=$1 AND cashier_user_id=$2 AND created_at >= $3 AND created_at < $4",
         [shopId,actor.id,from,until]
       );
-      return {date,count:totals.rows[0].count,totalMinor:Number(totals.rows[0].total),bills:r.rows.map(formatInvoice)};
+      return {date,count:totals.rows[0].count,totalMinor:reportMinor(totals.rows[0].total),bills:r.rows.map(formatInvoice)};
     });
   });
   app.get('/api/shops/:shopId/reports',async(request)=>{
@@ -1014,7 +1015,15 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
         [shopId,range.begin,range.endExclusive]
       );
       const byPayment=await tx.query(
-        "SELECT p.method,COALESCE(SUM(p.amount_minor),0)::bigint AS total FROM invoice_payments p JOIN invoices i ON i.id=p.invoice_id AND i.shop_id=p.shop_id WHERE p.shop_id=$1 AND i.status='POSTED' AND COALESCE(p.received_on,(i.created_at AT TIME ZONE 'Asia/Dhaka')::date) >= ($2::timestamptz AT TIME ZONE 'Asia/Dhaka')::date AND COALESCE(p.received_on,(i.created_at AT TIME ZONE 'Asia/Dhaka')::date) < ($3::timestamptz AT TIME ZONE 'Asia/Dhaka')::date GROUP BY p.method",
+        "SELECT p.method,COALESCE(SUM(p.amount_minor),0)::bigint AS total FROM invoice_payments p JOIN invoices i ON i.id=p.invoice_id AND i.shop_id=p.shop_id WHERE p.shop_id=$1 AND COALESCE(p.received_on,(i.created_at AT TIME ZONE 'Asia/Dhaka')::date) >= ($2::timestamptz AT TIME ZONE 'Asia/Dhaka')::date AND COALESCE(p.received_on,(i.created_at AT TIME ZONE 'Asia/Dhaka')::date) < ($3::timestamptz AT TIME ZONE 'Asia/Dhaka')::date GROUP BY p.method",
+        [shopId,range.begin,range.endExclusive]
+      );
+      const refundEvents=await tx.query(
+        "SELECT COUNT(*)::int AS count,COALESCE(SUM(amount_minor),0)::bigint AS total FROM refund_records WHERE shop_id=$1 AND recorded_at >= $2 AND recorded_at < $3",
+        [shopId,range.begin,range.endExclusive]
+      );
+      const byRefundMethod=await tx.query(
+        "SELECT method,COALESCE(SUM(amount_minor),0)::bigint AS total FROM refund_records WHERE shop_id=$1 AND recorded_at >= $2 AND recorded_at < $3 GROUP BY method ORDER BY method",
         [shopId,range.begin,range.endExclusive]
       );
       // Server-side daily totals include ALL posted invoices, not just the first 500 displayed.
@@ -1024,10 +1033,17 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
         [shopId,range.begin,range.endExclusive]
       );
       return {
-        from,to,count:totals.rows[0].count,totalMinor:Number(totals.rows[0].total),voidCount:totals.rows[0].void_count,refundCount:totals.rows[0].refund_count,refundedMinor:Number(totals.rows[0].refund_minor),
-        byCashier:byCashier.rows.map(x=>({cashierId:x.cashier_user_id,name:x.display_name,count:x.count,totalMinor:Number(x.total)})),
-        byPayment:byPayment.rows.map(x=>({method:x.method,totalMinor:Number(x.total)})),
-        byDay:byDay.rows.map(x=>({date:x.day,count:x.count,totalMinor:Number(x.total)})),
+        from,to,count:totals.rows[0].count,totalMinor:reportMinor(totals.rows[0].total),voidCount:totals.rows[0].void_count,
+        // These two legacy fields count REFUNDED invoices by their original issuance date.
+        refundCount:totals.rows[0].refund_count,refundedMinor:reportMinor(totals.rows[0].refund_minor),
+        // Separate cash-flow evidence from issue-date sales; refunds are recorded-only,
+        // never assumed to have moved money at the bank or mobile provider.
+        collectedMinor:reportMinor(byPayment.rows.reduce((sum,row)=>sum+BigInt(row.total),0n)),
+        refundRecordedCount:refundEvents.rows[0].count,refundRecordedMinor:reportMinor(refundEvents.rows[0].total),
+        refundRecordedOnly:true,byRefundMethod:byRefundMethod.rows.map(x=>({method:x.method,totalMinor:reportMinor(x.total)})),
+        byCashier:byCashier.rows.map(x=>({cashierId:x.cashier_user_id,name:x.display_name,count:x.count,totalMinor:reportMinor(x.total)})),
+        byPayment:byPayment.rows.map(x=>({method:x.method,totalMinor:reportMinor(x.total)})),
+        byDay:byDay.rows.map(x=>({date:x.day,count:x.count,totalMinor:reportMinor(x.total)})),
         bills:list.rows.map(x=>({...formatInvoice(x),cashierName:x.cashier_name})),
         truncated:list.rowCount===500
       };
@@ -1040,13 +1056,13 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     const {from,to}=z.object({from:z.string(),to:z.string()}).parse(request.query);
     const range=dateWindow(from,to);
     const rows=await scopedTx(shopId,async tx=>tx.query(
-      "SELECT i.invoice_no,i.status,i.created_at,i.total_minor,i.paid_minor,u.display_name AS cashier_name FROM invoices i JOIN users u ON u.id=i.cashier_user_id WHERE i.shop_id=$1 AND i.created_at >= $2 AND i.created_at < $3 ORDER BY i.created_at DESC,i.invoice_no DESC LIMIT 10001",
+      "SELECT i.invoice_no,i.status,i.created_at,i.total_minor,i.paid_minor,u.display_name AS cashier_name,r.amount_minor AS recorded_refund_minor,r.method AS recorded_refund_method,r.recorded_at AS recorded_refund_at FROM invoices i JOIN users u ON u.id=i.cashier_user_id LEFT JOIN refund_records r ON r.shop_id=i.shop_id AND r.invoice_id=i.id WHERE i.shop_id=$1 AND i.created_at >= $2 AND i.created_at < $3 ORDER BY i.created_at DESC,i.invoice_no DESC LIMIT 10001",
       [shopId,range.begin,range.endExclusive]
     ));
     if (rows.rows.length>10000) bad('EXPORT_TOO_LARGE','১০,০০০ বিলের বেশি; তারিখ সীমিত করুন',422);
     const csv=makeCsv([
-      ['Invoice Number','Issued at (UTC)','Cashier','Status','Billed BDT (poisha)','Collected BDT (poisha)','Refunded BDT (poisha)','Net Sales BDT (poisha)'],
-      ...rows.rows.map(x=>[String(x.invoice_no).padStart(6,'0'),new Date(x.created_at).toISOString(),x.cashier_name,x.status,x.total_minor,x.status==='POSTED'?x.paid_minor:0,x.status==='REFUNDED'?x.paid_minor:0,x.status==='POSTED'?x.total_minor:0])
+      ['Invoice Number','Issued at (UTC)','Cashier','Status','Billed BDT (poisha)','Collected BDT (poisha)','Refunded BDT (poisha)','Net Sales BDT (poisha)','Refund recorded at (UTC)','Recorded refund method (not automatic reversal)'],
+      ...rows.rows.map(x=>[String(x.invoice_no).padStart(6,'0'),new Date(x.created_at).toISOString(),x.cashier_name,x.status,x.total_minor,x.status==='VOIDED'?0:x.paid_minor,x.recorded_refund_minor??0,x.status==='POSTED'?x.total_minor:0,x.recorded_refund_at?new Date(x.recorded_refund_at).toISOString():'',x.recorded_refund_method??''])
     ]);
     return reply.header('content-type','text/csv; charset=utf-8')
       .header('content-disposition','attachment; filename="ozzyl-bills-'+from+'-to-'+to+'.csv"')
