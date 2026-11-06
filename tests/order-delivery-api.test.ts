@@ -152,7 +152,10 @@ test('Order credit V1: isolated PostgreSQL 18 migration, payment/stock/delivery/
   const pay={amountMinor:200000,method:'MANUAL_BANK',receivedOn:'2026-11-07',reference:'BANK-QA'};
   const pay1Key=newKey(),pay1=await request('POST',root(shopA)+'/orders/'+id+'/payments',A,pay,pay1Key);
   assert.equal(pay1.statusCode,200,pay1.body);assert.equal(pay1.json().order.dueMinor,500000);
-  assert.equal((await request('POST',root(shopA)+'/orders/'+id+'/payments',A,pay,pay1Key)).json().replayed,true);
+  assert.match(pay1.json().newPaymentId,/^[0-9a-f-]{36}$/i);
+  const replayPay=await request('POST',root(shopA)+'/orders/'+id+'/payments',A,pay,pay1Key);
+  assert.equal(replayPay.json().replayed,true);
+  assert.equal(replayPay.json().newPaymentId,pay1.json().newPaymentId);
   const [payFinalA,payFinalB]=await Promise.all([
     request('POST',root(shopA)+'/orders/'+id+'/payments',A,{...pay,amountMinor:500000},newKey()),
     request('POST',root(shopA)+'/orders/'+id+'/payments',A,{...pay,amountMinor:500000},newKey())
@@ -166,9 +169,12 @@ test('Order credit V1: isolated PostgreSQL 18 migration, payment/stock/delivery/
   const hand={items:[{invoiceLineId:lineId,quantity:'2'}],handedOverOn:'2026-11-16',recipientName:'Receiver'};
   const handKey=newKey(),hand1=await request('POST',root(shopA)+'/orders/'+id+'/handovers',A,hand,handKey);
   assert.equal(hand1.statusCode,200,hand1.body);
+  assert.match(hand1.json().newHandoverId,/^[0-9a-f-]{36}$/i);
   assert.equal(hand1.json().order.deliveryStatus,'PARTIAL');
   assert.equal(hand1.json().order.lineItems[0].reservedPieces,3);
-  assert.equal((await request('POST',root(shopA)+'/orders/'+id+'/handovers',A,hand,handKey)).json().replayed,true);
+  const replayHand=await request('POST',root(shopA)+'/orders/'+id+'/handovers',A,hand,handKey);
+  assert.equal(replayHand.json().replayed,true);
+  assert.equal(replayHand.json().newHandoverId,hand1.json().newHandoverId);
   assert.deepEqual([Number((await counts()).stock_on_hand),Number((await counts()).reserved_pieces)],[3,3]);
   const over=await request('POST',root(shopA)+'/orders/'+id+'/handovers',A,{...hand,items:[{invoiceLineId:lineId,quantity:'4'}]},newKey());
   assert.equal(over.statusCode,409);
@@ -385,6 +391,16 @@ test('Order credit V1: isolated PostgreSQL 18 migration, payment/stock/delivery/
     const fullOrderList=await live('GET',root(shopA)+'/orders',A);
     assert.equal(fullOrderList.statusCode,200,fullOrderList.body);
     assert.equal((await live('GET',root(shopA)+'/orders',C)).statusCode,403);
+    // Legacy sales reports retain issue-day sales, but payment mix follows
+    // ACTUAL money receipt date even when the original invoice was issued earlier.
+    const nov6Sales=await live('GET',root(shopA)+'/reports?from=2026-11-06&to=2026-11-06',A);
+    const nov7Sales=await live('GET',root(shopA)+'/reports?from=2026-11-07&to=2026-11-07',A);
+    assert.equal(nov6Sales.statusCode,200,nov6Sales.body);
+    assert.equal(nov7Sales.statusCode,200,nov7Sales.body);
+    assert.equal(nov6Sales.json().byPayment.find((p:{method:string})=>p.method==='CASH')?.totalMinor,300000);
+    assert.equal(nov6Sales.json().byPayment.some((p:{method:string})=>p.method==='MANUAL_BANK'),false);
+    assert.equal(nov7Sales.json().totalMinor,0);
+    assert.equal(nov7Sales.json().byPayment.find((p:{method:string})=>p.method==='MANUAL_BANK')?.totalMinor,700000);
     const booked=(await owner.query('SELECT stock_on_hand,reserved_pieces FROM catalog_products WHERE id=$1',[contest])).rows[0];
     assert.deepEqual([Number(booked.stock_on_hand),Number(booked.reserved_pieces)],[1,1]);
   }finally{await liveApp.close();}

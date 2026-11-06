@@ -131,7 +131,10 @@ const formatInvoice = (r: Record<string,unknown>) => ({
   id: r.id, number: String(r.invoice_no).padStart(6,'0'),
   status: r.status, totalMinor: Number(r.total_minor), paidMinor: Number(r.paid_minor),
   cashierId: r.cashier_user_id, issuedAt: r.created_at,
-  voidReason: r.void_reason ?? undefined
+  voidReason: r.void_reason ?? undefined,
+  trackedOrder: r.tracked_order === true,
+  customerName: r.customer_name ?? null,customerPhone: r.customer_phone ?? null,
+  deliveryStage: r.delivery_stage ?? null
 });
 async function loadBill(member: ShopActor, billId: string) {
   return scopedTx(member.shopId, async tx => {
@@ -946,9 +949,12 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
         "SELECT i.cashier_user_id,u.display_name,COUNT(*) FILTER(WHERE i.status='POSTED')::int AS count,COALESCE(SUM(i.total_minor) FILTER(WHERE i.status='POSTED'),0)::bigint AS total FROM invoices i JOIN users u ON u.id=i.cashier_user_id WHERE i.shop_id=$1 AND i.created_at >= $2 AND i.created_at < $3 GROUP BY i.cashier_user_id,u.display_name ORDER BY total DESC",
         [shopId,range.begin,range.endExclusive]
       );
+      // Collection follows the date money was actually received, NOT the
+      // original invoice date. Older payment rows have no received_on, so only
+      // those use the historical invoice issue date as the documented fallback.
       const byPayment=await tx.query(
-        "SELECT p.method,COALESCE(SUM(p.amount_minor),0)::bigint AS total FROM invoice_payments p JOIN invoices i ON i.id=p.invoice_id AND i.shop_id=p.shop_id WHERE i.shop_id=$1 AND i.status='POSTED' AND i.created_at >= $2 AND i.created_at < $3 GROUP BY p.method",
-        [shopId,range.begin,range.endExclusive]
+        "SELECT p.method,COALESCE(SUM(p.amount_minor),0)::bigint AS total FROM invoice_payments p JOIN invoices i ON i.id=p.invoice_id AND i.shop_id=p.shop_id WHERE i.shop_id=$1 AND i.status='POSTED' AND COALESCE(p.received_on,(i.created_at AT TIME ZONE 'Asia/Dhaka')::date) BETWEEN $2::date AND $3::date GROUP BY p.method",
+        [shopId,from,to]
       );
       // Server-side daily totals include ALL posted invoices, not just the first 500 displayed.
       // Group by the same Bangladesh-local calendar day used for dateWindow.

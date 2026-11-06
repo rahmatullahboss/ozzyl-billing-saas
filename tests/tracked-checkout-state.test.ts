@@ -1,0 +1,38 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {buildTrackedDraft} from '../web/order-delivery-api.js';
+
+const lines=[{description:'চাল',quantity:'5',unitPriceMinor:200000,productId:'7b43e8a1-c6bc-4acd-b1c1-38a3a3c1f3d2',requiresDelivery:true}];
+const base={
+  customerName:'ক্রেতা এক',customerPhone:'01712345678',lines,
+  payment:'FULL' as const,partialMinor:0,method:'CASH' as const,
+  delivery:'TAKE_NOW' as const,expectedDate:'',paymentDueDate:'',deliveryNote:'',totalMinor:1000000
+};
+test('normal checkout remains separate: optional full-paid immediate tracked path has exact full payment',()=>{
+  const draft=buildTrackedDraft(base,'2026-11-06');
+  assert.equal(draft.handoverMethod,'TAKE_NOW');
+  assert.equal(draft.expectedDeliveryOn,undefined);
+  assert.deepEqual(draft.initialPayments,[{amountMinor:1000000,method:'CASH',receivedOn:'2026-11-06'}]);
+});
+test('today advance, collection due later, and physical pickup later are independent',()=>{
+  const draft=buildTrackedDraft({...base,payment:'PARTIAL',partialMinor:300000,
+    delivery:'PICKUP_LATER',expectedDate:'2026-11-16',paymentDueDate:'2026-11-12'},'2026-11-06');
+  assert.equal(draft.initialPayments[0].amountMinor,300000);
+  assert.equal(draft.paymentDueOn,'2026-11-12');
+  assert.equal(draft.expectedDeliveryOn,'2026-11-16');
+});
+test('full payment with deferred delivery, and delivery now with no money, are both possible',()=>{
+  const prepaid=buildTrackedDraft({...base,delivery:'SHIP_LATER',expectedDate:'2026-11-16'},'2026-11-06');
+  assert.equal(prepaid.initialPayments[0].amountMinor,1000000);
+  assert.equal(prepaid.handoverMethod,'SHIP_LATER');
+  const credit=buildTrackedDraft({...base,payment:'NONE',delivery:'TAKE_NOW'},'2026-11-06');
+  assert.equal(credit.initialPayments.length,0);
+  assert.equal(credit.handoverMethod,'TAKE_NOW');
+});
+test('invalid partial, empty customer and missing pickup date are rejected before sending',()=>{
+  assert.throws(()=>buildTrackedDraft({...base,payment:'PARTIAL',partialMinor:0},'2026-11-06'));
+  assert.throws(()=>buildTrackedDraft({...base,payment:'PARTIAL',partialMinor:1000000},'2026-11-06'));
+  assert.throws(()=>buildTrackedDraft({...base,customerName:'   '},'2026-11-06'));
+  assert.throws(()=>buildTrackedDraft({...base,delivery:'PICKUP_LATER'},'2026-11-06'));
+  assert.throws(()=>buildTrackedDraft({...base,lines:[{...lines[0],requiresDelivery:false}]},'2026-11-06'));
+});

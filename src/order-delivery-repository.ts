@@ -142,6 +142,7 @@ async function appendPayment(tx:OrderTx,shop:string,invoice:string,actor:string,
     'INSERT INTO invoice_payments(shop_id,invoice_id,amount_minor,method,received_on,received_at,received_by,reference) VALUES($1,$2,$3,$4,$5::date,now(),$6,$7) RETURNING id',
     [shop,invoice,payment.amountMinor,payment.method,payment.receivedOn,actor,payment.reference??null]);
   await audit(tx,shop,actor,'ORDER_PAYMENT_RECEIVED',invoice,{paymentId:r.rows[0].id,amountMinor:payment.amountMinor,method:payment.method});
+  return r.rows[0].id as string;
 }
 async function updateStage(tx:OrderTx,shop:string,id:string){
   const lines=await invoiceLines(tx,shop,id),state=deliveryState(lines);
@@ -208,15 +209,15 @@ export async function collectOrder(tx:OrderTx,shop:string,actor:string,id:string
   if(inv.status!=='POSTED')orderFail('ORDER_CANCELLED','বাতিল অর্ডারে টাকা জমা দেওয়া যাবে না',409);
   const balance=BigInt(inv.total_minor)-BigInt(inv.paid_minor);
   if(BigInt(payment.amountMinor)>balance)orderFail('OVERPAYMENT','বকেয়ার বেশি টাকা জমা দেওয়া যাবে না',409);
-  await appendPayment(tx,shop,id,actor,payment);
+  const paymentId=await appendPayment(tx,shop,id,actor,payment);
   await tx.query('UPDATE invoices SET paid_minor=paid_minor+$3,updated_at=now() WHERE shop_id=$1 AND id=$2',[shop,id,payment.amountMinor]);
-  return orderDetail(tx,shop,id);
+  return {...await orderDetail(tx,shop,id),newPaymentId:paymentId};
 }
 export async function handoverOrder(tx:OrderTx,shop:string,actor:string,id:string,body:TrackedOrderHandoverInput,stock:OrderStockPort){
   const inv=await requiredInvoice(tx,shop,id,true);
   if(inv.status!=='POSTED')orderFail('ORDER_CANCELLED','বাতিল অর্ডারে ডেলিভারি নেই',409);
-  await appendHandover(tx,shop,actor,id,body,stock);
-  return orderDetail(tx,shop,id);
+  const handoverId=await appendHandover(tx,shop,actor,id,body,stock);
+  return {...await orderDetail(tx,shop,id),newHandoverId:handoverId};
 }
 export async function markOrderReady(tx:OrderTx,shop:string,actor:string,id:string){
   const inv=await requiredInvoice(tx,shop,id,true);

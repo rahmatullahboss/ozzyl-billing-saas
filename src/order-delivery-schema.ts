@@ -30,6 +30,9 @@ export const createOrderInput=z.strictObject({
   })).max(3),
   deliveryNote:nullableText(500)
 }).superRefine((x,ctx)=>{
+  for(const [index,line] of x.lines.entries())
+    if(line.productId&&!line.requiresDelivery)
+      ctx.addIssue({code:'custom',path:['lines',index,'requiresDelivery'],message:'Catalog product must have physical delivery'});
   if(x.handoverMethod!=='TAKE_NOW'&&!x.expectedDeliveryOn)
     ctx.addIssue({code:'custom',path:['expectedDeliveryOn'],message:'Expected delivery date required'});
   if(x.handoverMethod==='TAKE_NOW'&&x.expectedDeliveryOn)

@@ -1,0 +1,7 @@
+.pos-checkout .tracked-option-button{margin-top:9px;width:100%;display:flex;justify-content:center;align-items:center;gap:8px;min-height:39px;border:1px solid #cbd5e1;border-radius:9px;background:transparent;font-size:13px;font-weight:650}
+.pos-checkout .tracked-option-button:hover:not(:disabled){background:#f8fafc}
+.tracked-mobile-option{display:none}
+@media(max-width:680px){
+ .tracked-mobile-option{display:block;border:0;background:transparent;color:#1d4ed8;font-size:12px;font-weight:650;padding:6px;margin:auto;min-height:32px}
+ .tracked-mobile-option:disabled{opacity:.5}
+}

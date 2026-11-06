@@ -82,7 +82,7 @@ function PaymentBreakdown({report}:{report:ReportVisualData}){
   const ordered=[...report.byPayment].filter(x=>x.totalMinor>0).sort((a,b)=>b.totalMinor-a.totalMinor);
   const total=ordered.reduce((v,x)=>v+x.totalMinor,0);
   return <section className="panel insight-panel" aria-label="পেমেন্টের ধরন অনুযায়ী বিক্রি">
-    <div className="insight-section-heading"><div><div className="insight-eyebrow"><Coins size={14}/> COLLECTION MIX</div><h2>পেমেন্টের ধরন</h2><p>নগদ ও ম্যানুয়ালি নথিভুক্ত পেমেন্ট</p></div></div>
+    <div className="insight-section-heading"><div><div className="insight-eyebrow"><Coins size={14}/> COLLECTION MIX</div><h2>পেমেন্টের ধরন</h2><p>মোট আদায় {amount(total)} · টাকা পাওয়ার তারিখ অনুযায়ী, বিলের তারিখ অনুযায়ী নয়</p></div></div>
     {!total?<div className="insight-empty">এখনো পেমেন্টের তথ্য নেই।</div>:
     <><div className="insight-stackedbar" role="img" aria-label="পেমেন্ট ধরন অনুযায়ী বিক্রির ভাগ">
       {ordered.map((x,i)=><div key={x.method} style={{width:(x.totalMinor/total*100)+'%',background:paymentPalette[i%paymentPalette.length]}} title={paymentLabel(x.method)+': '+amount(x.totalMinor)}/>)}
