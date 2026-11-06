@@ -22,6 +22,7 @@
 
 ## Host release constraints
 - The existing cron executable is already aligned to `/data/pos/ozzyl-billing-stock-main-final/scripts/backup-watchdog.mjs`; a non-force `main` update replaces the script for the **next** scheduled run. No rewrite of the backup cron, recipient, production secrets, media configuration or Docker containers is needed.
-- After merge/push, run the watchdog directly from the current cron working directory with alert recipient **unset for this manual smoke**. This must read the real production backup log and preserve its state. Verify `backup=HEALTHY`, `storage=HEALTHY`, and no alert delivery attempted.
+- **Executed:** `873555e` fast-forward merged into local `main`, non-force pushed to private GitHub, and 11/11 operations tests passed again. `npm run storage:preflight` reported **125.21 GiB / 9.09% free, HEALTHY**. The existing cron repair command returned `ALREADY_ALIGNED`; no crontab was rewritten by this release.
+- **Executed:** Manual host smoke twice from the established backup-log directory using the current `main` watchdog path. Both returned **backup HEALTHY, storage HEALTHY, alert NO_ALERT_NEEDED**. First run deliberately omitted the recipient; the second used the established cron recipient and reported `notificationConfigured:true`. No alert email was sent in either run and the real backup state file remained in use.
 - The next actual scheduled cron invocation and real Resend delivery during a genuine failure remain separately unverified. A healthy smoke is not proof that an email was delivered.
 - Do not delete HMS/project assets or production Docker volumes to reclaim storage.
