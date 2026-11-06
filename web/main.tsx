@@ -129,8 +129,8 @@ function App(){
     const product=products.find(p=>p.id===productId);
     if(!product)return;
     const current=rows.find(r=>r.productId===product.id);
-    if(product.trackStock && (current?Number(current.quantity)+1:1)>product.stockOnHand){
-      setError('পর্যাপ্ত স্টক নেই: '+product.name+' — আছে '+product.stockOnHand+' পিস');
+    if(product.trackStock && (current?Number(current.quantity)+1:1)>(product.availablePieces??product.stockOnHand)){
+      setError('পর্যাপ্ত স্টক নেই: '+product.name+' — আছে '+(product.availablePieces??product.stockOnHand)+' পিস');
       return;
     }
     setError('');
@@ -151,7 +151,7 @@ function App(){
     try{
       const result=await api<{product:ShopProduct}>('/shops/'+shop.id+'/products/scan/'+encodeURIComponent(code));
       const p=result.product;
-      if(p.trackStock&&p.stockOnHand<1)throw Error('পর্যাপ্ত স্টক নেই: '+p.name+' — আছে ০ পিস');
+      if(p.trackStock&&(p.availablePieces??p.stockOnHand)<1)throw Error('পর্যাপ্ত স্টক নেই: '+p.name+' — আছে ০ পিস');
       setRows(current=>{
         const prior=current.find(r=>r.productId===p.id);
         if(prior)return current.map(r=>r.id===prior.id?{...r,quantity:String(Number(r.quantity)+1)}:r);

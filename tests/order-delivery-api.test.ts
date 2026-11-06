@@ -342,4 +342,50 @@ test('Order credit V1: isolated PostgreSQL 18 migration, payment/stock/delivery/
   await assert.rejects(owner.query(
     "INSERT INTO stock_movements(shop_id,product_id,actor_user_id,kind,delta_pieces,before_pieces,after_pieces,reason,invoice_line_id,handover_line_id) VALUES($1,$2,$3,'SALE',-1,1,0,'Cross shop probe',$4,$5)",
     [shopB,foreign,B.id,lineId,saleRows.rows[0].handover_line_id]),(e:any)=>['23503','23514'].includes(e.code));
+
+  // Master Agent 00: exercise the ACTUAL Fastify buildApp integration, not just
+  // the Agent 01 isolated route module. Verify all existing POS write paths.
+  const {buildApp}=await import('../src/app.js');
+  const liveApp=await buildApp();
+  await liveApp.ready();
+  try{
+    const live=(method:'GET'|'POST'|'PATCH',url:string,user=A,payload?:unknown,key?:string)=>
+      liveApp.inject({method,url,headers:{cookie:user.cookie,'x-ozzyl-client':'1',
+        ...(key?{'idempotency-key':key}:{})},payload:payload as object|undefined});
+    const products=await live('GET',root(shopA)+'/products');
+    assert.equal(products.statusCode,200,products.body);
+    const lockedProduct=products.json().products.find((p:{id:string})=>p.id===contest);
+    assert.deepEqual([lockedProduct.stockOnHand,lockedProduct.reservedPieces,lockedProduct.availablePieces],[1,1,0]);
+    const scanner=(await owner.query('SELECT barcode_code FROM catalog_products WHERE id=$1',[contest])).rows[0].barcode_code;
+    const scanned=await live('GET',root(shopA)+'/products/scan/'+scanner);
+    assert.equal(scanned.statusCode,200,scanned.body);
+    assert.deepEqual([scanned.json().product.stockOnHand,scanned.json().product.availablePieces],[1,0]);
+
+    const immediate=await live('POST',root(shopA)+'/bills',C,{
+      lines:[{description:'Last Piece',quantity:'1',unitPriceMinor:200000,productId:contest}],
+      payments:[{method:'CASH',amountMinor:200000}]
+    },newKey());
+    assert.equal(immediate.statusCode,409,immediate.body);
+    assert.equal(immediate.json().code,'INSUFFICIENT_STOCK');
+    const adjust=await live('POST',root(shopA)+'/products/'+contest+'/stock',A,{
+      kind:'OUT',quantity:1,reason:'master reservation safety test'
+    },newKey());
+    assert.equal(adjust.statusCode,409,adjust.body);
+    assert.equal(adjust.json().code,'STOCK_RESERVED');
+    const toggle=await live('PATCH',root(shopA)+'/products/'+contest,A,{
+      name:'Last Piece',sku:'',unitPriceMinor:200000,active:true,trackStock:false
+    });
+    assert.equal(toggle.statusCode,409,toggle.body);
+    assert.equal(toggle.json().code,'PENDING_ORDER_STOCK_TRACKING');
+    const voidTracked=await live('POST',root(shopA)+'/bills/'+id+'/void',A,{
+      reason:'Wrong historical void route'
+    });
+    assert.equal(voidTracked.statusCode,409,voidTracked.body);
+    assert.equal(voidTracked.json().code,'TRACKED_ORDER_CANCELLATION_REQUIRED');
+    const fullOrderList=await live('GET',root(shopA)+'/orders',A);
+    assert.equal(fullOrderList.statusCode,200,fullOrderList.body);
+    assert.equal((await live('GET',root(shopA)+'/orders',C)).statusCode,403);
+    const booked=(await owner.query('SELECT stock_on_hand,reserved_pieces FROM catalog_products WHERE id=$1',[contest])).rows[0];
+    assert.deepEqual([Number(booked.stock_on_hand),Number(booked.reserved_pieces)],[1,1]);
+  }finally{await liveApp.close();}
 });

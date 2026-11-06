@@ -50,7 +50,7 @@ function BillingItem({row,index,count,locked,products,onChangeRow,onChooseProduc
       {products.length>0&&<select aria-label="সেভ করা পণ্য" value={row.productId||''} disabled={locked}
         onChange={e=>onChooseProduct(row.id,e.target.value)}>
         <option value="">সেভ করা পণ্য বাছুন…</option>
-        {products.map(p=><option key={p.id} value={p.id}>{p.name} — {formatBDT(p.unitPriceMinor)}{p.trackStock?' (স্টক '+p.stockOnHand+')':''}</option>)}
+        {products.map(p=><option key={p.id} value={p.id}>{p.name} — {formatBDT(p.unitPriceMinor)}{p.trackStock?' (বিক্রয়যোগ্য '+(p.availablePieces??p.stockOnHand)+')':''}</option>)}
       </select>}
     </div>
     <div className="pos-quantity">
@@ -129,9 +129,9 @@ export function BillingWorkspace({
                 <div className="pos-products-heading"><span><Package size={15}/> {query.trim()?'খোঁজার ফলাফল':'দ্রুত যোগ করুন'}</span><small>{matching.length}টি পণ্য</small></div>
                 {matching.length>0
                   ? <div className="pos-product-grid">{matching.map(p=><button type="button" key={p.id} className="pos-product-card"
-                    disabled={locked||Boolean(p.trackStock&&p.stockOnHand<=0)} onClick={()=>onQuickAdd(p.id)}>
+                    disabled={locked||Boolean(p.trackStock&&(p.availablePieces??p.stockOnHand)<=0)} onClick={()=>onQuickAdd(p.id)}>
                     <span className="pos-product-avatar"><Package size={19}/></span>
-                    <span className="pos-product-detail"><strong title={p.name}>{p.name}</strong><small>{p.sku||'সেভ করা পণ্য'}{p.trackStock?' · স্টক '+p.stockOnHand:''}</small></span>
+                    <span className="pos-product-detail"><strong title={p.name}>{p.name}</strong><small>{p.sku||'সেভ করা পণ্য'}{p.trackStock?' · বিক্রয়যোগ্য '+(p.availablePieces??p.stockOnHand):''}</small></span>
                     <span className="pos-product-price"><b>{formatBDT(p.unitPriceMinor)}</b><Plus size={15}/></span>
                   </button>)}</div>
                   : <div className="pos-no-match">এই নামে কোনো পণ্য পাওয়া যায়নি। নিচের তালিকায় নতুন পণ্য/সেবা লিখতে পারবেন।</div>}

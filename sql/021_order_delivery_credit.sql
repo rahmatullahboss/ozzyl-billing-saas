@@ -93,6 +93,11 @@ CREATE TABLE IF NOT EXISTS invoice_handover_lines (
   UNIQUE(shop_id,id),
   UNIQUE(shop_id,handover_id,invoice_line_id)
 );
+-- Older isolated QA revisions may already contain the handover table without
+-- its composite identity constraint. A repeatable nonpartial UNIQUE index is
+-- sufficient for tenant-safe foreign keys, without changing historical rows.
+CREATE UNIQUE INDEX IF NOT EXISTS invoice_handover_lines_shop_identity
+  ON invoice_handover_lines(shop_id,id);
 -- Agent 02 inserts immutable lines with (shop_id,handover_id,invoice_line_id,quantity).
 -- Populate invoice_id from the parent, then enforce BOTH composite same-invoice FKs.
 CREATE OR REPLACE FUNCTION set_order_handover_line_invoice() RETURNS trigger
@@ -132,6 +137,22 @@ DO $stock_identity_migration$ BEGIN
     ALTER TABLE stock_movements DROP CONSTRAINT stock_movements_shop_id_invoice_line_id_kind_key;
   END IF;
 END $stock_identity_migration$;
+-- An early isolated QA draft created these names with handover_id instead of
+-- canonical handover_line_id. IF NOT EXISTS alone would leave wrong indexes
+-- in place, incorrectly rejecting a second partial delivery. Drop ONLY the
+-- obsolete definitions, transactionally, while retaining correct indexes.
+DO $stock_index_upgrade$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_indexes WHERE schemaname='public'
+      AND tablename='stock_movements' AND indexname='stock_legacy_movement_unique'
+      AND indexdef NOT LIKE '%handover_line_id%') THEN
+    DROP INDEX public.stock_legacy_movement_unique;
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_indexes WHERE schemaname='public'
+      AND tablename='stock_movements' AND indexname='stock_handover_sale_unique'
+      AND indexdef NOT LIKE '%handover_line_id%') THEN
+    DROP INDEX public.stock_handover_sale_unique;
+  END IF;
+END $stock_index_upgrade$;
 CREATE UNIQUE INDEX IF NOT EXISTS stock_legacy_movement_unique
   ON stock_movements(shop_id,invoice_line_id,kind)
   WHERE invoice_line_id IS NOT NULL AND handover_line_id IS NULL;

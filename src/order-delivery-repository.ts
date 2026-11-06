@@ -32,7 +32,7 @@ const n=(v:unknown):number=>{
 };
 const iso=(v:unknown)=>v instanceof Date?v.toISOString():String(v);
 const dhakaToday=()=>new Date(Date.now()+6*3600_000).toISOString().slice(0,10);
-const orderSelect="SELECT i.*,to_char(i.expected_delivery_on,'YYYY-MM-DD') AS expected_date FROM invoices i";
+const orderSelect="SELECT i.*,to_char(i.expected_delivery_on,'YYYY-MM-DD') AS expected_date,to_char(i.payment_due_on,'YYYY-MM-DD') AS payment_due_date FROM invoices i";
 function paymentState(total:number,paid:number):'UNPAID'|'PARTIAL'|'PAID'{
   return paid===0?'UNPAID':paid===total?'PAID':'PARTIAL';
 }
@@ -53,7 +53,7 @@ function orderDto(r:any,lines:TrackedOrderLineDto[]):TrackedOrderDto{
   const total=n(r.total_minor),paid=n(r.paid_minor);
   return {invoiceId:r.id,invoiceNumber:String(r.invoice_no).padStart(6,'0'),shopId:r.shop_id,
     status:r.status,customerName:r.customer_name,customerPhone:r.customer_phone,
-    handoverMethod:r.handover_method,expectedDeliveryOn:r.expected_date,
+    handoverMethod:r.handover_method,expectedDeliveryOn:r.expected_date,paymentDueOn:r.payment_due_date,
     deliveryStage:r.delivery_stage,deliveryStatus:deliveryState(lines),paymentStatus:paymentState(total,paid),
     totalMinor:total,receivedMinor:paid,dueMinor:total-paid,lineItems:lines,deliveryNote:r.delivery_note,
     createdAt:iso(r.created_at),updatedAt:iso(r.updated_at)};

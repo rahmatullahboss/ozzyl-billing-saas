@@ -38,6 +38,7 @@ export interface CreateTrackedOrderInput {
   lines:OrderLineInput[];
   handoverMethod:OrderHandoverMethod;
   expectedDeliveryOn?:OrderIsoDate|null;
+  paymentDueOn?:OrderIsoDate|null; // independent of expectedDeliveryOn
   initialPayments:OrderPaymentInput[]; // 0..3; total <= bill amount
   deliveryNote?:string|null;
   // TAKE_NOW fully delivers all physical lines; later modes reserve
@@ -63,6 +64,7 @@ export interface TrackedOrderDto {
   customerPhone:string;
   handoverMethod:OrderHandoverMethod;
   expectedDeliveryOn:OrderIsoDate|null;
+  paymentDueOn:OrderIsoDate|null;
   deliveryStage:OrderFulfillmentStage;
   deliveryStatus:OrderDeliveryStatus;
   paymentStatus:OrderPaymentStatus;

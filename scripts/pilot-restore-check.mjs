@@ -42,9 +42,13 @@ try{
   const expenseTableCount=run(['exec',name,'psql','-U','ozzyl_owner','-d','ozzyl_billing','-tA','-c',
     "SELECT count(*) FROM pg_class WHERE relname IN ('expense_categories','expenses','expense_payments') AND relkind='r'"]);
   if(expenseTableCount!=='0'&&expenseTableCount!=='3')throw new Error('Partial expense schema was restored');
-  const expectedRls=expenseTableCount==='3'?9:6;
+  const handoverTableCount=run(['exec',name,'psql','-U','ozzyl_owner','-d','ozzyl_billing','-tA','-c',
+    "SELECT count(*) FROM pg_class WHERE relname IN ('invoice_handovers','invoice_handover_lines') AND relkind='r'"]);
+  if(!['0','2'].includes(handoverTableCount))throw new Error('Partial credit/delivery schema was restored');
+  if(handoverTableCount==='2'&&expenseTableCount!=='3')throw new Error('Unexpected order schema without base expense schema');
+  const expectedRls=(expenseTableCount==='3'?9:6)+(handoverTableCount==='2'?2:0);
   const rls=run(['exec',name,'psql','-U','ozzyl_owner','-d','ozzyl_billing','-tA','-c',
-    "SELECT count(*) FILTER(WHERE relrowsecurity AND relforcerowsecurity) FROM pg_class WHERE relname IN ('invoices','invoice_lines','invoice_payments','idempotency_keys','audit_events','catalog_products','expense_categories','expenses','expense_payments')"]);
+    "SELECT count(*) FILTER(WHERE relrowsecurity AND relforcerowsecurity) FROM pg_class WHERE relname IN ('invoices','invoice_lines','invoice_payments','idempotency_keys','audit_events','catalog_products','expense_categories','expenses','expense_payments','invoice_handovers','invoice_handover_lines')"]);
   if(rls!==String(expectedRls))throw new Error('Financial forced RLS policies not preserved');
   let expenseIntegrity='legacy pre-expense schema';
   if(expenseTableCount==='3'){
@@ -54,7 +58,15 @@ try{
       "SELECT NOT EXISTS(SELECT 1 FROM expenses e WHERE e.paid_minor<>(SELECT coalesce(sum(p.amount_minor),0) FROM expense_payments p WHERE p.shop_id=e.shop_id AND p.expense_id=e.id))"]);
     if(balanced!=='t')throw new Error('Restored expense and payment balances disagree');
   }
-  console.log('RESTORE PASS in fresh network-isolated PostgreSQL 18:',integrity,'RLS '+expectedRls+'/'+expectedRls,expenseIntegrity);
+  let orderIntegrity='legacy pre-order schema';
+  if(handoverTableCount==='2'){
+    const integrityChecks=run(['exec',name,'psql','-U','ozzyl_owner','-d','ozzyl_billing','-tA','-c',
+      "SELECT NOT EXISTS(SELECT 1 FROM catalog_products WHERE reserved_pieces<0 OR reserved_pieces>stock_on_hand) AND NOT EXISTS(SELECT 1 FROM invoices i WHERE i.tracked_order AND i.paid_minor<>(SELECT coalesce(sum(p.amount_minor),0) FROM invoice_payments p WHERE p.shop_id=i.shop_id AND p.invoice_id=i.id)) AND NOT EXISTS(SELECT 1 FROM invoice_lines l JOIN invoices i ON i.shop_id=l.shop_id AND i.id=l.invoice_id WHERE i.tracked_order AND l.delivered_quantity<>(SELECT coalesce(sum(h.quantity),0) FROM invoice_handover_lines h WHERE h.shop_id=l.shop_id AND h.invoice_line_id=l.id))"]);
+    if(integrityChecks!=='t')throw new Error('Restored order payment / stock reservation / handover balances disagree');
+    orderIntegrity=run(['exec',name,'psql','-U','ozzyl_owner','-d','ozzyl_billing','-tA','-c',
+      "SELECT (SELECT count(*) FROM invoices WHERE tracked_order)::text||' tracked orders; '||(SELECT count(*) FROM invoice_handovers)::text||' handovers; '||(SELECT coalesce(sum(reserved_pieces),0) FROM catalog_products)::text||' reserved pieces'"]);
+  }
+  console.log('RESTORE PASS in fresh network-isolated PostgreSQL 18:',integrity,'RLS '+expectedRls+'/'+expectedRls,expenseIntegrity,orderIntegrity);
 }finally{
   if(created){
     const stop=spawnSync('docker',['rm','-f',name],{encoding:'utf8',timeout:15000});

@@ -47,6 +47,14 @@ try{
     verifiedUsers:sqlScalar(source,'SELECT count(*) FROM users WHERE email_verified_at IS NOT NULL'),
     identityTokens:sqlScalar(source,'SELECT count(*) FROM identity_tokens'),
     shops:sqlScalar(source,'SELECT count(*) FROM shops'),
+    trackedOrders:sqlScalar(source,"SELECT count(*) FROM invoices WHERE tracked_order=true"),
+    trackedOrderHash:sqlScalar(source,"SELECT md5(coalesce(string_agg(id::text||':'||total_minor::text||':'||paid_minor::text||':'||delivery_stage||':'||coalesce(payment_due_on::text,''),'|' ORDER BY id),'')) FROM invoices WHERE tracked_order=true"),
+    trackedPaymentBalance:sqlScalar(source,"SELECT NOT EXISTS(SELECT 1 FROM invoices i WHERE i.tracked_order AND i.paid_minor<>(SELECT coalesce(sum(p.amount_minor),0) FROM invoice_payments p WHERE p.shop_id=i.shop_id AND p.invoice_id=i.id))"),
+    reservedPiecesTotal:sqlScalar(source,"SELECT coalesce(sum(reserved_pieces),0)::text FROM catalog_products"),
+    reservedStockIntegrity:sqlScalar(source,"SELECT NOT EXISTS(SELECT 1 FROM catalog_products WHERE reserved_pieces<0 OR reserved_pieces>stock_on_hand)"),
+    handovers:sqlScalar(source,"SELECT count(*) FROM invoice_handovers"),
+    handoverLines:sqlScalar(source,"SELECT count(*) FROM invoice_handover_lines"),
+    handoverStateHash:sqlScalar(source,"SELECT md5(coalesce(string_agg(id::text||':'||invoice_id::text||':'||invoice_line_id::text||':'||quantity::text,'|' ORDER BY id),'')) FROM invoice_handover_lines"),
     payments:sqlCount(source,'invoice_payments','amount_minor'),
     expenseCategories:sqlScalar(source,'SELECT count(*) FROM expense_categories'),
     expenses:sqlCount(source,'expenses','amount_minor'),
@@ -56,9 +64,9 @@ try{
     expenseBalanceIntegrity:sqlScalar(source,'SELECT NOT EXISTS(SELECT 1 FROM expenses e WHERE e.paid_minor<>(SELECT coalesce(sum(p.amount_minor),0) FROM expense_payments p WHERE p.shop_id=e.shop_id AND p.expense_id=e.id))'),
     products:sqlCount(source,'catalog_products','unit_price_minor'),
     stockTotal:sqlScalar(source,'SELECT coalesce(sum(stock_on_hand),0)::text FROM catalog_products'),
-    stockStateHash:sqlScalar(source,"SELECT md5(coalesce(string_agg(id::text||':'||track_stock::text||':'||stock_on_hand::text||':'||barcode_code,'|' ORDER BY id),'')) FROM catalog_products"),
+    stockStateHash:sqlScalar(source,"SELECT md5(coalesce(string_agg(id::text||':'||track_stock::text||':'||stock_on_hand::text||':'||reserved_pieces::text||':'||barcode_code,'|' ORDER BY id),'')) FROM catalog_products"),
     stockMovementCount:sqlScalar(source,'SELECT count(*) FROM stock_movements'),
-    stockMovementHash:sqlScalar(source,"SELECT md5(coalesce(string_agg(id::text||':'||product_id::text||':'||kind||':'||delta_pieces::text||':'||before_pieces::text||':'||after_pieces::text||':'||coalesce(reverses_id::text,''),'|' ORDER BY id),'')) FROM stock_movements"),
+    stockMovementHash:sqlScalar(source,"SELECT md5(coalesce(string_agg(id::text||':'||product_id::text||':'||kind||':'||delta_pieces::text||':'||before_pieces::text||':'||after_pieces::text||':'||coalesce(handover_line_id::text,'')||':'||coalesce(reverses_id::text,''),'|' ORDER BY id),'')) FROM stock_movements"),
     stockLinkedLines:sqlScalar(source,'SELECT count(*) FROM invoice_lines WHERE product_id IS NOT NULL'),
     labelPrefsHash:sqlScalar(source,"SELECT md5(coalesce(string_agg(id::text||':'||label_width_mm::text||':'||label_height_mm::text||':'||label_gap_mm::text||':'||label_margin_mm::text||':'||label_columns::text||':'||label_page_format,'|' ORDER BY id),'')) FROM shops"),
     catalogHash:sqlScalar(source,"SELECT md5(coalesce(string_agg(id::text||':'||name||':'||active::text||':'||unit_price_minor::text,'|' ORDER BY id),'')) FROM catalog_products"),
@@ -98,6 +106,14 @@ try{
     verifiedUsers:sqlScalar(target,'SELECT count(*) FROM users WHERE email_verified_at IS NOT NULL'),
     identityTokens:sqlScalar(target,'SELECT count(*) FROM identity_tokens'),
     shops:sqlScalar(target,'SELECT count(*) FROM shops'),
+    trackedOrders:sqlScalar(target,"SELECT count(*) FROM invoices WHERE tracked_order=true"),
+    trackedOrderHash:sqlScalar(target,"SELECT md5(coalesce(string_agg(id::text||':'||total_minor::text||':'||paid_minor::text||':'||delivery_stage||':'||coalesce(payment_due_on::text,''),'|' ORDER BY id),'')) FROM invoices WHERE tracked_order=true"),
+    trackedPaymentBalance:sqlScalar(target,"SELECT NOT EXISTS(SELECT 1 FROM invoices i WHERE i.tracked_order AND i.paid_minor<>(SELECT coalesce(sum(p.amount_minor),0) FROM invoice_payments p WHERE p.shop_id=i.shop_id AND p.invoice_id=i.id))"),
+    reservedPiecesTotal:sqlScalar(target,"SELECT coalesce(sum(reserved_pieces),0)::text FROM catalog_products"),
+    reservedStockIntegrity:sqlScalar(target,"SELECT NOT EXISTS(SELECT 1 FROM catalog_products WHERE reserved_pieces<0 OR reserved_pieces>stock_on_hand)"),
+    handovers:sqlScalar(target,"SELECT count(*) FROM invoice_handovers"),
+    handoverLines:sqlScalar(target,"SELECT count(*) FROM invoice_handover_lines"),
+    handoverStateHash:sqlScalar(target,"SELECT md5(coalesce(string_agg(id::text||':'||invoice_id::text||':'||invoice_line_id::text||':'||quantity::text,'|' ORDER BY id),'')) FROM invoice_handover_lines"),
     payments:sqlCount(target,'invoice_payments','amount_minor'),
     expenseCategories:sqlScalar(target,'SELECT count(*) FROM expense_categories'),
     expenses:sqlCount(target,'expenses','amount_minor'),
@@ -107,9 +123,9 @@ try{
     expenseBalanceIntegrity:sqlScalar(target,'SELECT NOT EXISTS(SELECT 1 FROM expenses e WHERE e.paid_minor<>(SELECT coalesce(sum(p.amount_minor),0) FROM expense_payments p WHERE p.shop_id=e.shop_id AND p.expense_id=e.id))'),
     products:sqlCount(target,'catalog_products','unit_price_minor'),
     stockTotal:sqlScalar(target,'SELECT coalesce(sum(stock_on_hand),0)::text FROM catalog_products'),
-    stockStateHash:sqlScalar(target,"SELECT md5(coalesce(string_agg(id::text||':'||track_stock::text||':'||stock_on_hand::text||':'||barcode_code,'|' ORDER BY id),'')) FROM catalog_products"),
+    stockStateHash:sqlScalar(target,"SELECT md5(coalesce(string_agg(id::text||':'||track_stock::text||':'||stock_on_hand::text||':'||reserved_pieces::text||':'||barcode_code,'|' ORDER BY id),'')) FROM catalog_products"),
     stockMovementCount:sqlScalar(target,'SELECT count(*) FROM stock_movements'),
-    stockMovementHash:sqlScalar(target,"SELECT md5(coalesce(string_agg(id::text||':'||product_id::text||':'||kind||':'||delta_pieces::text||':'||before_pieces::text||':'||after_pieces::text||':'||coalesce(reverses_id::text,''),'|' ORDER BY id),'')) FROM stock_movements"),
+    stockMovementHash:sqlScalar(target,"SELECT md5(coalesce(string_agg(id::text||':'||product_id::text||':'||kind||':'||delta_pieces::text||':'||before_pieces::text||':'||after_pieces::text||':'||coalesce(handover_line_id::text,'')||':'||coalesce(reverses_id::text,''),'|' ORDER BY id),'')) FROM stock_movements"),
     stockLinkedLines:sqlScalar(target,'SELECT count(*) FROM invoice_lines WHERE product_id IS NOT NULL'),
     labelPrefsHash:sqlScalar(target,"SELECT md5(coalesce(string_agg(id::text||':'||label_width_mm::text||':'||label_height_mm::text||':'||label_gap_mm::text||':'||label_margin_mm::text||':'||label_columns::text||':'||label_page_format,'|' ORDER BY id),'')) FROM shops"),
     catalogHash:sqlScalar(target,"SELECT md5(coalesce(string_agg(id::text||':'||name||':'||active::text||':'||unit_price_minor::text,'|' ORDER BY id),'')) FROM catalog_products"),
@@ -130,9 +146,11 @@ try{
     googleNonceHash:sqlScalar(target,"SELECT md5(coalesce(string_agg(nonce_hash||':'||coalesce(consumed_at::text,''),'|' ORDER BY nonce_hash),'')) FROM google_auth_nonces"),
     hash:sqlScalar(target,"SELECT md5(coalesce(string_agg(id::text||':'||invoice_no::text||':'||status||':'||total_minor::text,'|' ORDER BY id),'')) FROM invoices")
   };
-  const rls=sqlScalar(target,"SELECT count(*)=10 AND bool_and(relrowsecurity AND relforcerowsecurity) FROM pg_class WHERE relname IN ('invoices','invoice_lines','invoice_payments','idempotency_keys','audit_events','catalog_products','stock_movements','expense_categories','expenses','expense_payments')");
-  if(rls!=='t')throw new Error('Forced RLS was not restored on all 10 financial tables');
+  const rls=sqlScalar(target,"SELECT count(*)=12 AND bool_and(relrowsecurity AND relforcerowsecurity) FROM pg_class WHERE relname IN ('invoices','invoice_lines','invoice_payments','idempotency_keys','audit_events','catalog_products','stock_movements','expense_categories','expenses','expense_payments','invoice_handovers','invoice_handover_lines')");
+  if(rls!=='t')throw new Error('Forced RLS was not restored on all 12 financial/order tables');
   if(sourceStats.expenseBalanceIntegrity!=='t'||restoredStats.expenseBalanceIntegrity!=='t')throw new Error('Expense payments must equal recorded paid balances');
+  if(sourceStats.trackedPaymentBalance!=='t'||restoredStats.trackedPaymentBalance!=='t')throw new Error('Tracked order paid amount differs from collected payment events');
+  if(sourceStats.reservedStockIntegrity!=='t'||restoredStats.reservedStockIntegrity!=='t')throw new Error('Restored reserved stock exceeds physical stock');
   for(const key of Object.keys(sourceStats) as (keyof typeof sourceStats)[]){
     if(restoredStats[key]!==sourceStats[key])throw new Error('Restore mismatch: '+key);
   }

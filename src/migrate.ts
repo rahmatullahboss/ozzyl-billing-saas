@@ -17,7 +17,7 @@ export async function migrate() {
     // its 25-ID CHECK with the original six IDs and fail on saved modern designs.
     // Keep 007 unchanged; skip only its obsolete constraint migration on upgraded DBs.
     const modernProfiles=await client.query("SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='shops' AND column_name='paper_template_preferences'");
-    for (const filename of ['001_init.sql','002_platform.sql','003_identity.sql','005_catalog_receipts.sql','006_stock_barcodes.sql','007_invoice_templates.sql','008_subscription_control.sql','009_google_identity.sql','010_expense_management.sql','020_print_profile.sql']) {
+    for (const filename of ['001_init.sql','002_platform.sql','003_identity.sql','005_catalog_receipts.sql','006_stock_barcodes.sql','007_invoice_templates.sql','008_subscription_control.sql','009_google_identity.sql','010_expense_management.sql','020_print_profile.sql','021_order_delivery_credit.sql']) {
       if(modernProfiles.rowCount&&filename==='007_invoice_templates.sql')continue;
       const sql = await readFile(new URL('../sql/'+filename, import.meta.url), 'utf8');
       await client.query(sql);

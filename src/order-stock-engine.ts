@@ -320,7 +320,7 @@ export async function applyReservationAwareImmediateSale(
   }
   for(const [id,qty] of aggregated){
     if(!Number.isSafeInteger(qty)||qty>balance(products.get(id)!).availablePieces)
-      error('INSUFFICIENT_STOCK','রিজার্ভ বাদে পর্যাপ্ত পণ্য নেই');
+      error('INSUFFICIENT_STOCK',`রিজার্ভ বাদে পর্যাপ্ত পণ্য নেই: ${products.get(id)!.name} — বিক্রয়যোগ্য ${balance(products.get(id)!).availablePieces} পিস`);
   }
   for(const line of lines){
     if(!line.productId)continue;

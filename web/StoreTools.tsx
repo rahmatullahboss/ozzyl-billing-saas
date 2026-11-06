@@ -16,7 +16,7 @@ export const templateOptions:{value:ReceiptTemplate;label:string;detail:string;c
   {value:'blue',label:'Corporate Blue',detail:'ইন্টারন্যাশনাল ব্যবসায়িক ডিজাইন',color:true},
   {value:'emerald',label:'Emerald Signature',detail:'সফট সবুজ, আধুনিক ব্র্যান্ডিং',color:true}
 ];
-export type ShopProduct={id:string;name:string;sku:string;unitPriceMinor:number;active:boolean;trackStock:boolean;stockOnHand:number;barcodeCode:string};
+export type ShopProduct={id:string;name:string;sku:string;unitPriceMinor:number;active:boolean;trackStock:boolean;stockOnHand:number;reservedPieces?:number;availablePieces?:number;barcodeCode:string};
 export type ShopBranding={
   name:string;address:string;phone:string;footer:string;
   logoDataUrl:string|null;defaultPaper:PrintPaper;defaultTemplate:ReceiptTemplate;
@@ -191,9 +191,9 @@ export function ProductCatalog({shopId,onSaved}:{shopId:string;onSaved?:()=>void
                 </label>
                 <div className="catalog-badges">
                   <span className={'catalog-status '+(p.active?'status-active':'status-inactive')}>{p.active?'চালু':'বন্ধ'}</span>
-                  {p.trackStock&&<span className={'catalog-stock-tag'+(p.stockOnHand<=0?' empty':'')}>{p.stockOnHand} পিস মজুত</span>}
+                  {p.trackStock&&<span className={'catalog-stock-tag'+((p.availablePieces??p.stockOnHand)<=0?' empty':'')}>{p.stockOnHand} মজুত · {p.availablePieces??p.stockOnHand} বিক্রয়যোগ্য</span>}
                 </div>
-                <span className="stock-product-meta"><Barcode size={14}/>{p.barcodeCode} · {p.trackStock?'স্টক '+p.stockOnHand+' পিস':'স্টক ট্র্যাক হয় না'}</span>
+                <span className="stock-product-meta"><Barcode size={14}/>{p.barcodeCode} · {p.trackStock?'স্টক '+p.stockOnHand+' পিস'+((p.reservedPieces??0)>0?' · রিজার্ভ '+p.reservedPieces+' পিস':''):'স্টক ট্র্যাক হয় না'}</span>
               </div>
               <div className="catalog-price"><small>বিক্রয় মূল্য</small><strong>{formatBDT(p.unitPriceMinor)}</strong></div>
             </div>
