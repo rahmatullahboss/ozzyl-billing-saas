@@ -29,8 +29,9 @@ test('Retail integrated browser: posted + refunded sale, receipt evidence, Owner
       name:'Browser Test Tea',sku:'BT-REFUND',unitPriceMinor:5000,active:true,trackStock:true,initialStockPieces:20
     });
     const lines=[{description:'Browser Test Tea',quantity:'2',unitPriceMinor:5000,productId:prod.id}];
-    const bill=await create('/bills',{lines,payments:[{method:'CASH',amountMinor:10000}]},true);
-    await create('/bills',{lines:[{...lines[0],quantity:'1'}],payments:[{method:'CASH',amountMinor:5000}]},true);
+    const customer={name:'QA Refund Buyer',phone:['017','49625873'].join('')};
+    const bill=await create('/bills',{customer,lines,payments:[{method:'CASH',amountMinor:10000}]},true);
+    await create('/bills',{customer,lines:[{...lines[0],quantity:'1'}],payments:[{method:'CASH',amountMinor:5000}]},true);
     return {billId:bill.id as string};
   });
   await page.getByRole('button',{name:'আমার আজকের হিসাব'}).click();

@@ -81,7 +81,7 @@ test('PostgreSQL: tracked stock, immutable history, cross-shop scanners, concurr
   assert.equal((await send('GET',path+'/'+pid+'/stock-history',undefined,cashier)).statusCode,403);
 
   const bill=(lines:{description:string;quantity:string;unitPriceMinor:number;productId?:string}[])=>({
-    lines,payments:[{method:'CASH',amountMinor:lines.reduce((s,l)=>s+Number(l.quantity)*l.unitPriceMinor,0)}]
+    customer:{name:'QA Stock Buyer',phone:['017','98345726'].join('')},lines,payments:[{method:'CASH',amountMinor:lines.reduce((s,l)=>s+Number(l.quantity)*l.unitPriceMinor,0)}]
   });
   const invoiceInput=bill([{description:original.name,quantity:'2',unitPriceMinor:3000,productId:pid}]);
   const invoiceKey=randomUUID();

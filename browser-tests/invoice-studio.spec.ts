@@ -29,6 +29,8 @@ test('owner dashboard, invoice gallery and responsive visual evidence',async({pa
   await page.getByLabel('দাম').fill('250');
   await page.setViewportSize({width:1440,height:900});
   await page.screenshot({path:'docs/visual-evidence/ozzyl-pos-billing-desktop.png',fullPage:true});
+  await page.getByLabel('গ্রাহকের নাম').fill('Invoice Studio Buyer');
+  await page.getByLabel('গ্রাহকের মোবাইল নম্বর').fill(['017','43692785'].join(''));
   await page.getByRole('button',{name:'বিল কনফার্ম করুন'}).click();
   await expect(page.getByRole('dialog',{name:'রসিদ'})).toBeVisible();
   await page.locator('.invoice-studio-modal').screenshot({path:'docs/visual-evidence/ozzyl-invoice-preview-desktop.png'});
@@ -135,7 +137,7 @@ test('50-line Bengali invoice prints with Settings-saved A4, A5 and POS58 profil
   const bill=await page.evaluate(async()=>{
     const me=await fetch('/api/me').then(r=>r.json());
     const lines=Array.from({length:50},(_,i)=>({description:'দীর্ঘ বাংলা পণ্যের নাম – Premium bulk invoice item '+String(i+1)+' / বিশেষ পণ্য ২০২৬',quantity:'1',unitPriceMinor:12345}));
-    const result=await fetch('/api/shops/'+me.shops[0].id+'/bills',{method:'POST',headers:{'content-type':'application/json','x-ozzyl-client':'1','idempotency-key':crypto.randomUUID()},body:JSON.stringify({lines,payments:[{method:'CASH',amountMinor:617250}]})});
+    const result=await fetch('/api/shops/'+me.shops[0].id+'/bills',{method:'POST',headers:{'content-type':'application/json','x-ozzyl-client':'1','idempotency-key':crypto.randomUUID()},body:JSON.stringify({customer:{name:'Long Print Buyer',phone:['017','68253947'].join('')},lines,payments:[{method:'CASH',amountMinor:617250}]})});
     return {id:(await result.json()).id,status:result.status};
   });
   expect(bill.status).toBe(201);

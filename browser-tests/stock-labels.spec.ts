@@ -100,6 +100,8 @@ test('Desktop owner: 6-piece 38×25 labels, custom 50×30, batch, scanner and ex
   await page.getByLabel('বারকোড স্ক্যান').fill(code!);
   await page.getByLabel('বারকোড স্ক্যান').press('Enter');
   await expect(page.getByLabel('পরিমাণ').first()).toHaveValue('2');
+  await page.getByLabel('গ্রাহকের নাম').fill('Stock Buyer');
+  await page.getByLabel('গ্রাহকের মোবাইল নম্বর').fill(['017','39284657'].join(''));
   await page.getByRole('button',{name:'বিল কনফার্ম করুন'}).click();
   await expect(page.getByRole('dialog',{name:'রসিদ'})).toContainText('৳91.00');
   await page.getByRole('dialog',{name:'রসিদ'}).getByRole('button',{name:'বন্ধ'}).click();

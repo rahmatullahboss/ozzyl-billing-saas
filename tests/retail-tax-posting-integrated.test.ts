@@ -48,7 +48,8 @@ test('integrated QA-only tax checkout: confirmation, immutable invoice snapshot,
       headers:{cookie:'ozzyl_session='+credentials[who],'x-ozzyl-client':'1',
         'content-type':'application/json',...(key?{'idempotency-key':key}:{})}});
   const lines=[{description:'QA item',quantity:'1',unitPriceMinor:10001}];
-  const untaxed=await req('POST','/bills',{lines,payments:[{method:'CASH',amountMinor:10001}]},'cashier',randomUUID());
+  const customer={name:'QA Tax Buyer',phone:['017','37592486'].join('')};
+  const untaxed=await req('POST','/bills',{customer,lines,payments:[{method:'CASH',amountMinor:10001}]},'cashier',randomUUID());
   assert.equal(untaxed.statusCode,201,untaxed.body);
   const policy=await req('PUT','/tax-policy',{enabled:true,rateBps:1250});
   assert.equal(policy.statusCode,200,policy.body);
@@ -56,10 +57,10 @@ test('integrated QA-only tax checkout: confirmation, immutable invoice snapshot,
   assert.equal(quote.statusCode,200,quote.body);
   const q=quote.json();
   assert.equal(q.taxMinor,1250);assert.equal(q.totalMinor,11251);
-  const withoutConfirmation=await req('POST','/bills',{lines,payments:[{method:'CASH',amountMinor:11251}]},'cashier',randomUUID());
+  const withoutConfirmation=await req('POST','/bills',{customer,lines,payments:[{method:'CASH',amountMinor:11251}]},'cashier',randomUUID());
   assert.equal(withoutConfirmation.statusCode,409,withoutConfirmation.body);
   const confirmation={policyVersion:q.policyVersion,subtotalMinor:q.subtotalMinor,rateBps:q.rateBps,taxMinor:q.taxMinor,totalMinor:q.totalMinor};
-  const saleBody={lines,payments:[{method:'CASH',amountMinor:q.totalMinor}],taxConfirmation:confirmation};
+  const saleBody={customer,lines,payments:[{method:'CASH',amountMinor:q.totalMinor}],taxConfirmation:confirmation};
   const idKey=randomUUID();
   const sale=await req('POST','/bills',saleBody,'cashier',idKey);
   assert.equal(sale.statusCode,201,sale.body);

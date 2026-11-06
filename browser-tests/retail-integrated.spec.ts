@@ -35,6 +35,8 @@ test('R10 real browser: 320px and 390px checkout, accessible controls and receip
   await page.getByLabel('পণ্যের নাম').first().fill('R10 Accessible Item');
   await page.getByLabel('দাম').first().fill('37.25');
   await expect(page.locator('.grand-total')).toContainText('৳37.25');
+  await page.getByLabel('গ্রাহকের নাম').fill('Retail QA Buyer');
+  await page.getByLabel('গ্রাহকের মোবাইল নম্বর').fill(['017','34596872'].join(''));
   await page.getByRole('button',{name:'বিল কনফার্ম করুন'}).click();
   const receipt=page.getByRole('dialog',{name:'রসিদ'});
   await expect(receipt).toBeVisible();

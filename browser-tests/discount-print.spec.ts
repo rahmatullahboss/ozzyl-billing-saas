@@ -22,6 +22,8 @@ test('cashier can apply optional fixed or percent bill discount, receipt is read
   await page.getByLabel('ডিসকাউন্টের ধরন').selectOption('FIXED');
   await page.getByLabel('ডিসকাউন্টের পরিমাণ').fill('10.50');
   await expect(page.locator('.grand-total')).toContainText('৳89.50');
+  await page.getByLabel('গ্রাহকের নাম').fill('Discount Buyer');
+  await page.getByLabel('গ্রাহকের মোবাইল নম্বর').fill(['017','24586973'].join(''));
   await page.getByRole('button',{name:'বিল কনফার্ম করুন'}).click();
 
   const receipt=page.getByRole('dialog',{name:'রসিদ'});
@@ -57,6 +59,8 @@ test('cashier can apply optional fixed or percent bill discount, receipt is read
   await expect(page.getByRole('alert')).toContainText('১০০%');
   await expect(page.getByRole('button',{name:'বিল কনফার্ম করুন'})).toBeDisabled();
   await page.getByLabel('ডিসকাউন্টের পরিমাণ').fill('12.5');
+  await page.getByLabel('গ্রাহকের নাম').fill('Percent Discount Buyer');
+  await page.getByLabel('গ্রাহকের মোবাইল নম্বর').fill(['017','45386297'].join(''));
   await page.getByRole('button',{name:'বিল কনফার্ম করুন'}).click();
   await expect(receipt.locator('.r-total')).toContainText('৳87.50');
   await expect(receipt.locator('.receipt-discount').first()).toContainText('12.50%');
