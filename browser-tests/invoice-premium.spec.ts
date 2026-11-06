@@ -2,7 +2,7 @@ import {test,expect} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {mailLink} from '../tests/mailpit.js';
 
-test('six premium invoice layouts preview independently from the saved thermal default',async({page})=>{
+test('five A4 premium invoice layouts preview independently from the saved thermal default',async({page})=>{
   const id=randomUUID().slice(0,8),email='premium-'+id+'@example.invalid';
   await page.goto('/signup#signup');
   await page.getByLabel('নাম',{exact:true}).fill('Premium Invoice QA');
@@ -13,16 +13,16 @@ test('six premium invoice layouts preview independently from the saved thermal d
   await page.goto(await mailLink(email,'verify'));
   await expect(page.getByRole('heading',{name:'নতুন বিল তৈরি করুন'})).toBeVisible();
   await page.getByRole('button',{name:'দোকান ও বিল ডিজাইন'}).click();
-  const paper=page.getByLabel('ইনভয়েস প্রিভিউয়ের কাগজ');
-  await expect(paper).toHaveValue('A4');
-  await expect(page.getByLabel('ডিফল্ট বিলের ডিজাইন')).toHaveValue('classic');
+  const paper=page.getByLabel('কাগজের মাপ');
+  await expect(paper).toHaveValue('POS80');
+  await page.getByLabel('প্রিন্টারের ধরন').selectOption('PAGE');
+  await paper.selectOption('A4');
   const variants=[
-    {id:'classic',label:'Timeless Classic'},
-    {id:'minimal',label:'Nordic Minimal'},
-    {id:'modern',label:'Midnight Modern'},
-    {id:'ledger',label:'Heritage Ledger'},
-    {id:'blue',label:'Corporate Blue'},
-    {id:'emerald',label:'Emerald Signature'}
+    {id:'a4_corporate',label:'A4 Corporate'},
+    {id:'a4_emerald',label:'A4 Emerald'},
+    {id:'a4_ledger',label:'A4 Ledger'},
+    {id:'a4_minimal',label:'A4 Minimal'},
+    {id:'a4_modern',label:'A4 Modern'}
   ];
   const content=page.locator('.invoice-settings-preview .invoice-premium');
   const title=page.locator('.invoice-settings-preview .invoice-document-title');
@@ -46,16 +46,18 @@ test('six premium invoice layouts preview independently from the saved thermal d
   }
   expect(new Set(signatures).size).toBe(variants.length);
   await paper.selectOption('A5');
-  await expect(content).toHaveClass(/template-emerald/);
+  await expect(content).toHaveClass(/template-a5_smart/);
   await expect(content.locator('.r-total strong')).toContainText('795.00');
+  await page.getByLabel('প্রিন্টারের ধরন').selectOption('THERMAL');
   await paper.selectOption('POS80');
   await expect(page.locator('.invoice-settings-preview .invoice-thermal')).toBeVisible();
   await expect(page.locator('.invoice-settings-preview .invoice-thermal .r-total strong')).toContainText('795.00');
   await paper.selectOption('POS58');
   await expect(page.locator('.invoice-settings-preview .invoice-thermal')).toBeVisible();
-  await expect(page.getByLabel('ডিফল্ট প্রিন্ট সাইজ')).toHaveValue('POS80');
+  const saved=await page.evaluate(async()=>{const me=await fetch('/api/me').then(r=>r.json());return fetch('/api/shops/'+me.shops[0].id+'/receipt-settings').then(r=>r.json());});
+  expect(saved.defaultPaper).toBe('POS80');
+  expect(saved.defaultTemplate).toBe('classic');
   await page.reload();
   await page.getByRole('button',{name:'দোকান ও বিল ডিজাইন'}).click();
-  await expect(page.getByLabel('ডিফল্ট বিলের ডিজাইন')).toHaveValue('classic');
-  await expect(page.getByLabel('ইনভয়েস প্রিভিউয়ের কাগজ')).toHaveValue('A4');
+  await expect(page.getByLabel('কাগজের মাপ')).toHaveValue('POS80');
 });

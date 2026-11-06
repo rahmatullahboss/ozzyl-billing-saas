@@ -14,6 +14,8 @@ import {AccountSecurity,type SecurityUser} from './AccountSecurity.js';
 import {LandingPage} from './LandingPage.js';
 import {ProductCatalog,BrandingSettings,listCatalog,paperOptions,type ShopProduct,type PrintPaper,type ReceiptTemplate} from './StoreTools.js';
 import {InvoicePaper,InvoiceTemplateGallery} from './InvoiceTemplates.js';
+import {defaultPrinterForPaper,papersForPrinter,resolvedPreferences,resolvedTemplateForPaper,type PrintTemplateId,type PrinterType,type TemplatePreferences} from '../shared/print-profile-contract.js';
+import './print-profile.css';
 import {BluetoothPrinterControls} from './BluetoothPrinterControls.js';
 import type {PrinterConnection} from './bluetooth-printer.js';
 import './receipt-enhancements.css';
@@ -32,7 +34,7 @@ import './invoice-studio-preview.css';
 type Shop=SubscribedShop & {id:string;role:'OWNER'|'CASHIER'};
 type Session={user:SecurityUser;shops:Shop[];isPlatformAdmin:boolean};
 type Bill={id:string;number:string;status:string;totalMinor:number;issuedAt:string;cashierName?:string};
-type ReceiptData=Bill&{storeName:string;storeAddress:string;storePhone:string;storeLogoDataUrl:string|null;footer:string;defaultPaper:PrintPaper;defaultTemplate?:ReceiptTemplate;lines:{description:string;quantity:string;unitPriceMinor:number;lineTotalMinor:number}[];payments:{method:string;amountMinor:number}[]};
+type ReceiptData=Bill&{storeName:string;storeAddress:string;storePhone:string;storeLogoDataUrl:string|null;footer:string;defaultPaper:PrintPaper;defaultTemplate?:ReceiptTemplate;printerType?:PrinterType;templatePreferences?:TemplatePreferences;lines:{description:string;quantity:string;unitPriceMinor:number;lineTotalMinor:number}[];payments:{method:string;amountMinor:number}[]};
 type Today={date:string;count:number;totalMinor:number;bills:Bill[]};
 type Report=ReportVisualData&{bills:Bill[];truncated:boolean};
 type Row={id:string;description:string;quantity:string;price:string;productId?:string};
@@ -59,7 +61,8 @@ function App(){
   const [products,setProducts]=useState<ShopProduct[]>([]);
   const [scanValue,setScanValue]=useState(''),[scanBusy,setScanBusy]=useState(false);
   const [printPaper,setPrintPaper]=useState<PrintPaper>('POS80');
-  const [printTemplate,setPrintTemplate]=useState<ReceiptTemplate>('classic');
+  const [printTemplate,setPrintTemplate]=useState<ReceiptTemplate>('pos80_classic');
+  const [printDraft,setPrintDraft]=useState<TemplatePreferences>({});
   const [bluetoothPrinter,setBluetoothPrinter]=useState<PrinterConnection|null>(null);
   const [today,setToday]=useState<Today|null>(null);
   const [report,setReport]=useState<Report|null>(null);
@@ -171,12 +174,26 @@ function App(){
       }
       const bill=await post<Bill>('/shops/'+shop.id+'/bills',inFlight.current.body,{'idempotency-key':inFlight.current.key});
       const printed=await api<ReceiptData>('/shops/'+shop.id+'/bills/'+bill.id+'/receipt');
-      setReceipt(printed);setPrintPaper(printed.defaultPaper||'POS80');setPrintTemplate(printed.defaultTemplate||'classic');
+      openPrintPreview(printed);
       inFlight.current=null;setNotice('বিল নিরাপদে সেভ হয়েছে।');
     }catch(e){setError((e as Error).message+' — আগের অনুরোধটি একই বিল হিসেবে রিট্রাই করা যাবে।');}
     finally{setBusy(false);}
   }
-  async function openBill(id:string){if(!shop)return;try{const printed=await api<ReceiptData>('/shops/'+shop.id+'/bills/'+id+'/receipt');setReceipt(printed);setPrintPaper(printed.defaultPaper||'POS80');setPrintTemplate(printed.defaultTemplate||'classic');}catch(e){setError((e as Error).message);}}
+  function openPrintPreview(printed:ReceiptData){
+    const paper=printed.defaultPaper||'POS80';
+    const preferences=resolvedPreferences(printed.templatePreferences,printed.defaultTemplate);
+    setReceipt(printed);setPrintPaper(paper);setPrintDraft(preferences);
+    setPrintTemplate(preferences[paper]??resolvedTemplateForPaper(paper,printed.defaultTemplate));
+  }
+  function changePrintPaper(paper:PrintPaper){
+    setPrintPaper(paper);
+    setPrintTemplate(printDraft[paper]??resolvedTemplateForPaper(paper,receipt?.defaultTemplate));
+  }
+  function changePrintPrinter(printer:PrinterType){changePrintPaper(printer==='THERMAL'?'POS80':'A4');}
+  function changePrintTemplate(template:PrintTemplateId){
+    setPrintTemplate(template);setPrintDraft(prev=>({...prev,[printPaper]:template}));
+  }
+  async function openBill(id:string){if(!shop)return;try{const printed=await api<ReceiptData>('/shops/'+shop.id+'/bills/'+id+'/receipt');openPrintPreview(printed);}catch(e){setError((e as Error).message);}}
   async function resendStaffInvitation(userId:string){
     if(!shop||!owner)return;
     setError('');
@@ -259,14 +276,20 @@ function App(){
           {addStaff&&<AddStaff shopId={shop.id} close={()=>setAddStaff(false)} done={()=>{setAddStaff(false);void refreshStaff();}}/>}
         </>}
         {view==='catalog'&&owner&&<><div className="heading"><div><div className="eyebrow">SAVED ITEMS</div><h1>পণ্য তালিকা</h1><p>একবার সেভ করুন, পরের প্রতিটি বিলে ব্যবহার করুন।</p></div></div><ProductCatalog shopId={shop.id} onSaved={()=>void loadProducts()}/></>}
-        {view==='branding'&&owner&&<><div className="heading"><div><div className="eyebrow">RECEIPT STUDIO</div><h1>দোকান ও বিল ডিজাইন</h1><p>লোগো, যোগাযোগ, বার্তা এবং প্রিন্টের আকার ঠিক করুন।</p></div></div><BrandingSettings shopId={shop.id} onSaved={profile=>{setSession(current=>current?{...current,shops:current.shops.map(s=>s.id===shop.id?{...s,name:profile.name}:s)}:current);setPrintPaper(profile.defaultPaper);setPrintTemplate(profile.defaultTemplate);}}/></>}
+        {view==='branding'&&owner&&<><div className="heading"><div><div className="eyebrow">RECEIPT STUDIO</div><h1>দোকান ও বিল ডিজাইন</h1><p>লোগো, যোগাযোগ, বার্তা এবং প্রিন্টের আকার ঠিক করুন।</p></div></div><BrandingSettings shopId={shop.id} onSaved={profile=>{setSession(current=>current?{...current,shops:current.shops.map(s=>s.id===shop.id?{...s,name:profile.name}:s)}:current);setPrintPaper(profile.defaultPaper);setPrintTemplate(resolvedTemplateForPaper(profile.defaultPaper,profile.defaultTemplate));}}/></>}
         {view==='platform'&&session.isPlatformAdmin&&<PlatformSubscriptionDashboard/>}
       </div>
     </main>
   </div>
   {receipt&&<div className="modal-wrap" role="dialog" aria-label="রসিদ"><div className="modal receipt-modal invoice-studio-modal"><div className="modalhead"><h2>ইনভয়েস প্রিভিউ</h2><button className="icon-btn" onClick={()=>setReceipt(null)}><X/></button></div>
-    <div className="paper-picker"><label>প্রিন্টের কাগজ<select aria-label="প্রিন্টের কাগজ" value={printPaper} onChange={e=>setPrintPaper(e.target.value as PrintPaper)}>{paperOptions.map(p=><option key={p.value} value={p.value}>{p.label}</option>)}</select></label><small>এখানে ডিজাইন বা কাগজ বদলালে দোকানের সেভ করা ডিফল্ট বদলাবে না। প্রিন্টার ডায়ালগেও একই আকার নির্বাচন করুন।</small></div>
-    <div className="invoice-preview-layout"><div className={'receipt-preview format-'+printPaper}><ReceiptView bill={receipt} template={printTemplate} paper={printPaper}/></div><div className="invoice-modal-gallery"><InvoiceTemplateGallery selected={printTemplate} onSelect={setPrintTemplate} compact/></div></div>
+    <div className="paper-picker">
+      <label>প্রিন্টারের ধরন<select aria-label="প্রিন্টারের ধরন" value={defaultPrinterForPaper(printPaper)} onChange={e=>changePrintPrinter(e.target.value as PrinterType)}>
+        <option value="THERMAL">POS / থার্মাল</option><option value="PAGE">Normal / A4-A5-Letter</option></select></label>
+      <label>প্রিন্টের কাগজ<select aria-label="প্রিন্টের কাগজ" value={printPaper} onChange={e=>changePrintPaper(e.target.value as PrintPaper)}>
+        {papersForPrinter(defaultPrinterForPaper(printPaper)).map(p=><option key={p} value={p}>{paperOptions.find(x=>x.value===p)?.label}</option>)}</select></label>
+      <small>এখানে ডিজাইন বা কাগজ বদলালে দোকানের সেভ করা ডিফল্ট বদলাবে না। প্রিন্টার ডায়ালগেও একই আকার নির্বাচন করুন।</small>
+    </div>
+    <div className="invoice-preview-layout"><div className={'receipt-preview format-'+printPaper}><ReceiptView bill={receipt} template={printTemplate} paper={printPaper}/></div><div className="invoice-modal-gallery"><InvoiceTemplateGallery paper={printPaper} selected={printTemplate} onSelect={changePrintTemplate} compact/></div></div>
     <BluetoothPrinterControls bill={receipt} paper={printPaper} connection={bluetoothPrinter} onChangeConnection={setBluetoothPrinter}/>
     <div className="modal-actions"><button className="secondary" onClick={()=>setReceipt(null)}>বন্ধ</button>{owner&&receipt.status==='POSTED'&&<button className="danger-btn" onClick={voidBill}>বাতিল করুন</button>}<button className="primary" onClick={()=>window.print()}><Printer size={16}/>প্রিন্ট / PDF</button>{view==='billing'&&<button className="secondary" onClick={reset}>পরের বিল</button>}</div></div></div>}
   <div className={'print-only print-'+printPaper}>{receipt&&<ReceiptView bill={receipt} template={printTemplate} paper={printPaper}/>}</div>

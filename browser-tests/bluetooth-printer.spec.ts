@@ -94,6 +94,7 @@ test('Android-style mocked BLE 58/80mm invoice transmission, manual retry, disco
   expect(final.disconnects).toBe(1);
   expect(final.connected).toBe(false);
 
+  await dialog.getByLabel('প্রিন্টারের ধরন').selectOption('PAGE');
   await paper.selectOption('A5');
   await expect(dialog.getByRole('region',{name:'Bluetooth POS প্রিন্টার'})).toHaveCount(0);
   await expect(dialog.getByRole('button',{name:'প্রিন্ট / PDF'})).toBeVisible();

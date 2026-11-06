@@ -2,11 +2,12 @@ import React,{useEffect,useRef,useState} from 'react';
 import {Check,ImagePlus,PackagePlus,Save,Search,RotateCcw,Palette,Barcode,Boxes,PackageCheck,PackageX,Printer,Pencil,History,Plus,SlidersHorizontal,ChevronUp} from 'lucide-react';
 import {formatBDT,takaToMinor} from '../src/money.js';
 import {InvoicePaper,InvoiceTemplateGallery,previewInvoice} from './InvoiceTemplates.js';
+import {defaultPrinterForPaper,papersForPrinter,resolvedPreferences,resolvedTemplateForPaper,type PrintTemplateId,type PrinterType,type TemplatePreferences} from '../shared/print-profile-contract.js';
+export type {PrintPaper,ReceiptTemplate} from '../shared/print-profile-contract.js';
+import type {PrintPaper,ReceiptTemplate} from '../shared/print-profile-contract.js';
 import './catalog-refresh.css';
 const StockLabels=React.lazy(async()=>({default:(await import('./StockLabels.js')).StockLabels}));
 
-export type PrintPaper='POS58'|'POS80'|'A5'|'A4'|'LETTER';
-export type ReceiptTemplate='classic'|'minimal'|'modern'|'ledger'|'blue'|'emerald';
 export const templateOptions:{value:ReceiptTemplate;label:string;detail:string;color:boolean}[]=[
   {value:'classic',label:'Timeless Classic',detail:'মার্জিত, কেন্দ্রিক ব্র্যান্ড হেডার',color:false},
   {value:'minimal',label:'Nordic Minimal',detail:'প্রচুর সাদা জায়গা, পরিষ্কার টাইপোগ্রাফি',color:false},
@@ -18,7 +19,8 @@ export const templateOptions:{value:ReceiptTemplate;label:string;detail:string;c
 export type ShopProduct={id:string;name:string;sku:string;unitPriceMinor:number;active:boolean;trackStock:boolean;stockOnHand:number;barcodeCode:string};
 export type ShopBranding={
   name:string;address:string;phone:string;footer:string;
-  logoDataUrl:string|null;defaultPaper:PrintPaper;defaultTemplate:ReceiptTemplate
+  logoDataUrl:string|null;defaultPaper:PrintPaper;defaultTemplate:ReceiptTemplate;
+  printerType?:PrinterType;templatePreferences?:TemplatePreferences
 };
 export const paperOptions:{value:PrintPaper;label:string}[]=[
   {value:'POS80',label:'POS / থার্মাল ৮০ মিমি'},
@@ -235,11 +237,27 @@ async function processLogo(file:File){
   }finally{bitmap.close();}
 }
 export function BrandingSettings({shopId,onSaved}:{shopId:string;onSaved:(value:ShopBranding)=>void}){
-  const [value,setValue]=useState<ShopBranding>({name:'',address:'',phone:'',footer:'ধন্যবাদ, আবার আসবেন।',logoDataUrl:null,defaultPaper:'POS80',defaultTemplate:'classic'});
+  const [value,setValue]=useState<ShopBranding>({name:'',address:'',phone:'',footer:'ধন্যবাদ, আবার আসবেন।',logoDataUrl:null,defaultPaper:'POS80',defaultTemplate:'pos80_classic',
+    printerType:'THERMAL',templatePreferences:{}});
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
-  const [savedDefault,setSavedDefault]=useState<ReceiptTemplate>('classic');
-  const [previewPaper,setPreviewPaper]=useState<PrintPaper>('A4');
-  useEffect(()=>{setError('');setNotice('');void storeFetch<ShopBranding>('/shops/'+shopId+'/receipt-settings').then(data=>{setValue(data);setSavedDefault(data.defaultTemplate||'classic');}).catch(e=>setError(e.message));},[shopId]);
+  const [savedProfile,setSavedProfile]=useState<{paper:PrintPaper;template:PrintTemplateId}>({paper:'POS80',template:'pos80_classic'});
+  useEffect(()=>{setError('');setNotice('');void storeFetch<ShopBranding>('/shops/'+shopId+'/receipt-settings').then(data=>{
+    const preferences=resolvedPreferences(data.templatePreferences,data.defaultTemplate);
+    const template=preferences[data.defaultPaper]??resolvedTemplateForPaper(data.defaultPaper,data.defaultTemplate);
+    setValue({...data,defaultTemplate:template,printerType:defaultPrinterForPaper(data.defaultPaper),templatePreferences:preferences});
+    setSavedProfile({paper:data.defaultPaper,template});
+  }).catch(e=>setError(e.message));},[shopId]);
+  function choosePaper(paper:PrintPaper){
+    setValue(current=>({...current,printerType:defaultPrinterForPaper(paper),defaultPaper:paper,
+      defaultTemplate:current.templatePreferences?.[paper]??resolvedTemplateForPaper(paper,current.defaultTemplate)}));
+  }
+  function choosePrinter(printer:PrinterType){
+    const paper=printer==='THERMAL'?'POS80':'A4';
+    choosePaper(paper);
+  }
+  function chooseTemplate(template:PrintTemplateId){
+    setValue(current=>({...current,defaultTemplate:template,templatePreferences:{...current.templatePreferences,[current.defaultPaper]:template}}));
+  }
   const change=(key:keyof ShopBranding,text:string)=>setValue(prev=>({...prev,[key]:text}));
   async function updateLogo(e:React.ChangeEvent<HTMLInputElement>){
     const file=e.target.files?.[0];if(!file)return;
@@ -250,9 +268,12 @@ export function BrandingSettings({shopId,onSaved}:{shopId:string;onSaved:(value:
     if(busy)return;
     setError('');setBusy(true);
     try{
-      await storeFetch('/shops/'+shopId+'/receipt-settings','PUT',value);
-      setSavedDefault(value.defaultTemplate);
-      setNotice('দোকানের তথ্য ও প্রিন্ট সেটিংস সেভ হয়েছে।');onSaved(value);
+      const template=resolvedTemplateForPaper(value.defaultPaper,value.defaultTemplate);
+      const payload={...value,printerType:defaultPrinterForPaper(value.defaultPaper),defaultTemplate:template,
+        templatePreferences:{...value.templatePreferences,[value.defaultPaper]:template}};
+      await storeFetch('/shops/'+shopId+'/receipt-settings','PUT',payload);
+      setValue(payload);setSavedProfile({paper:payload.defaultPaper,template});
+      setNotice('দোকানের তথ্য ও প্রিন্ট সেটিংস সেভ হয়েছে।');onSaved(payload);
     }catch(err){setError((err as Error).message);}
     finally{setBusy(false);}
   }
@@ -268,8 +289,6 @@ export function BrandingSettings({shopId,onSaved}:{shopId:string;onSaved:(value:
         <label>দোকানের ঠিকানা<textarea rows={2} maxLength={260} value={value.address} onChange={e=>change('address',e.target.value)} placeholder="রোড, এলাকা, জেলা"/></label>
         <label>ফোন / যোগাযোগ<input maxLength={45} value={value.phone} onChange={e=>change('phone',e.target.value)} placeholder="+880…"/></label>
         <label>বিলের শেষে বার্তা<input maxLength={160} value={value.footer} onChange={e=>change('footer',e.target.value)}/></label>
-        <label>ডিফল্ট প্রিন্ট সাইজ<select value={value.defaultPaper} onChange={e=>change('defaultPaper',e.target.value)}>{paperOptions.map(p=><option value={p.value} key={p.value}>{p.label}</option>)}</select></label>
-        <label>ডিফল্ট বিলের ডিজাইন<select aria-label="ডিফল্ট বিলের ডিজাইন" value={value.defaultTemplate} onChange={e=>change('defaultTemplate',e.target.value)}>{templateOptions.map(x=><option value={x.value} key={x.value}>{x.label}</option>)}</select></label>
         <label>দোকানের লোগো (PNG/JPG/WebP)<input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>void updateLogo(e)}/></label>
         {value.logoDataUrl&&<div className="logo-control"><img src={value.logoDataUrl} alt="দোকানের লোগো"/><button type="button" className="secondary" onClick={()=>setValue(x=>({...x,logoDataUrl:null}))}>লোগো সরান</button></div>}
         <button className="primary" disabled={busy}><Save size={17}/>{busy?'সেভ হচ্ছে…':'দোকানের তথ্য সেভ করুন'}</button>
@@ -289,21 +308,41 @@ export function BrandingSettings({shopId,onSaved}:{shopId:string;onSaved:(value:
       <p className="tool-muted">রসিদের মূল ডিজাইন A4/A5/POS সাইজের সঙ্গে স্বয়ংক্রিয়ভাবে মানিয়ে নেবে। প্রিন্ট দেওয়ার সময় কাগজ নির্বাচন করতে পারবেন।</p>
     </section>
     <section className="panel invoice-studio-settings">
-      <InvoiceTemplateGallery selected={value.defaultTemplate} defaultValue={savedDefault} onSelect={template=>change('defaultTemplate',template)}/>
-      <div className={'invoice-settings-preview invoice-paper-preview-'+previewPaper}>
-        <div className="invoice-preview-toolbar"><div><h3>{templateOptions.find(x=>x.value===value.defaultTemplate)?.label} — লাইভ প্রিভিউ</h3><small>উদাহরণস্বরূপ বিল — আসল বিক্রির তথ্য নয়</small></div>
-          <label>প্রিভিউ কাগজ
-            <select aria-label="ইনভয়েস প্রিভিউয়ের কাগজ" value={previewPaper} onChange={e=>setPreviewPaper(e.target.value as PrintPaper)}>
-              {paperOptions.map(p=><option key={p.value} value={p.value}>{p.label}</option>)}
+      <div className="print-profile-selector" aria-label="প্রিন্ট প্রোফাইল নির্বাচন">
+        <div><span className="tool-eyebrow"><Printer size={17}/> STEP 01 · PRINTER</span>
+          <h2>প্রিন্টারের ধরন নির্বাচন করুন</h2>
+          <p className="tool-muted">POS প্রিন্টার হলে শুধু ৫৮/৮০ মিমি ডিজাইন, সাধারণ প্রিন্টার হলে A5/A4/Letter ডিজাইন দেখাবে।</p>
+        </div>
+        <div className="print-profile-selectors">
+          <label>প্রিন্টারের ধরন
+            <select aria-label="প্রিন্টারের ধরন" value={value.printerType??defaultPrinterForPaper(value.defaultPaper)}
+              onChange={e=>choosePrinter(e.target.value as PrinterType)}>
+              <option value="THERMAL">POS / থার্মাল প্রিন্টার</option>
+              <option value="PAGE">Normal / ইঙ্কজেট / লেজার প্রিন্টার</option>
+            </select>
+          </label>
+          <label>কাগজের মাপ
+            <select aria-label="কাগজের মাপ" value={value.defaultPaper} onChange={e=>choosePaper(e.target.value as PrintPaper)}>
+              {papersForPrinter(value.printerType??defaultPrinterForPaper(value.defaultPaper)).map(p=><option key={p} value={p}>{paperOptions.find(x=>x.value===p)?.label}</option>)}
             </select>
           </label>
         </div>
-        <div className={'invoice-studio-preview-surface format-'+previewPaper}>
-          <InvoicePaper bill={{...previewInvoice,storeName:value.name||previewInvoice.storeName,storeAddress:value.address,storePhone:value.phone,storeLogoDataUrl:value.logoDataUrl,footer:value.footer}} template={value.defaultTemplate} paper={previewPaper}/>
-        </div>
-        <p className="invoice-preview-hint">এই কাগজের নির্বাচন শুধু প্রিভিউয়ের জন্য। দোকানের ডিফল্ট প্রিন্ট সাইজ বদলাবে না।</p>
       </div>
-      <div className="invoice-settings-actions"><small>শুধু মালিক ডিফল্ট পরিবর্তন করতে পারবেন। বিল প্রিন্ট করার সময় অস্থায়ী অন্য ডিজাইনও নেওয়া যাবে।</small><button type="button" className="primary" disabled={busy} onClick={()=>void saveSettings()}><Save size={16}/>{busy?'সেভ হচ্ছে…':'ডিফল্ট হিসেবে সেভ করুন'}</button></div>
+      <InvoiceTemplateGallery paper={value.defaultPaper} selected={value.defaultTemplate}
+        defaultValue={savedProfile.paper===value.defaultPaper?savedProfile.template:undefined} onSelect={chooseTemplate}/>
+      <div className={'invoice-settings-preview invoice-paper-preview-'+value.defaultPaper}>
+        <div className="invoice-preview-toolbar"><div><h3>লাইভ প্রিভিউ · {value.defaultPaper}</h3>
+          <small>উদাহরণস্বরূপ বিল — আসল বিক্রির তথ্য নয়</small></div>
+          <span className="print-profile-preview-size">STEP 03 · LIVE PREVIEW</span>
+        </div>
+        <div className={'invoice-studio-preview-surface format-'+value.defaultPaper}>
+          <InvoicePaper bill={{...previewInvoice,storeName:value.name||previewInvoice.storeName,storeAddress:value.address,storePhone:value.phone,storeLogoDataUrl:value.logoDataUrl,footer:value.footer}}
+            template={value.defaultTemplate} paper={value.defaultPaper}/>
+        </div>
+        <p className="invoice-preview-hint">প্রিভিউ বদলালে ডাটাবেজ আপডেট হবে না। কেবল নিচের সেভ বাটন চাপলেই ডিফল্ট পরিবর্তন হবে।</p>
+      </div>
+      <div className="invoice-settings-actions"><small>বর্তমানে সেভ করা: {savedProfile.paper} · {savedProfile.template}। অন্য কাগজের পছন্দ অক্ষত থাকবে।</small>
+        <button type="button" className="primary" disabled={busy} onClick={()=>void saveSettings()}><Save size={16}/>{busy?'সেভ হচ্ছে…':'ডিফল্ট হিসেবে সেভ করুন'}</button></div>
     </section>
   </div>;
 }
