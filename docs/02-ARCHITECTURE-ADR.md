@@ -1,6 +1,6 @@
 # 02 — Current architecture and decisions
 
-**Updated:** 2026-11-06. Source baseline: local main `0a1361f`. Read [mandatory engineering guardrails](50-ENGINEERING-GUARDRAILS-BN.md) and [historical review](49-ARCHITECTURE-DATABASE-REVIEW-BN.md). This describes source, not a verified live deployment.
+**Updated:** 2026-11-06. Verified running release and GitHub main: **`347a69a`**; live migration ledger **19 entries**. Read [release evidence](52-20261106-CUSTOMER-CREDIT-DELIVERY-PRODUCTION-RELEASE-BN.md), [mandatory engineering guardrails](50-ENGINEERING-GUARDRAILS-BN.md) and [historical review](49-ARCHITECTURE-DATABASE-REVIEW-BN.md).
 
 ## Runtime and deployment boundary
 
@@ -16,8 +16,8 @@ Keep the modular monolith. The Dockerfile currently uses Node 22; PostgreSQL ima
 - `src/db.ts`: pool/tenant transaction helper; `src/migrate.ts` and `sql/`: schema bootstrap/upgrade.
 - `src/money.ts`, `bill-discount.ts`, `stock.ts`, `stock-repository.ts`: financial/stock logic.
 - `src/expense-*`, `src/retail/`: expense, catalog/media, audit, staff lifecycle, stock alerts, refund/tax and analytics modules.
-- `src/customer-schema.ts`, `customer-repository.ts`, `customer-routes.ts` and `web/CustomerManagement.tsx`, `CustomerPicker.tsx`: tenant-scoped customer directory and checkout identity (added on integration branch; deployment must be verified separately).
-- `shared/`: cross-layer contracts, including proposed order/delivery extension; contract alone does not imply implementation.
+- `src/customer-schema.ts`, `customer-repository.ts`, `customer-routes.ts` and `web/CustomerManagement.tsx`, `CustomerPicker.tsx`: tenant-scoped customer directory and checkout identity (Customer migration 022 verified live).
+- `shared/`: cross-layer contracts. Live tracked-order module includes `src/order-delivery-*`, `src/order-stock-engine.ts`, `web/TrackedCheckout.tsx`, `web/TrackedOrders.tsx` and migration 023.
 - `tests/`, `browser-tests/`, `scripts/`, `ops/`: local checks, recovery/deployment tooling.
 
 The original `apps/*` / `packages/*` layout plan was not implemented. Do not generate it merely to match old documentation. Improve framework-independent boundaries within the current repository.
@@ -28,7 +28,7 @@ Browser → identity/session → shop membership/role → write subscription ent
 
 Legacy checkout is fully paid and applies tracked stock SALE movements. New checkout requests require a valid customer name and mobile number; optionally an address. Customer create/reuse and linked invoice snapshots commit atomically with the original invoice/stock/payment/audit/idempotency transaction. Old invoices without customer metadata remain readable and unlinked. Catalog is optional input; description/quantity/price/discount are historical evidence. Void/full recorded refund preserve invoice/payment history and reverse original tracked stock effects once. Tax snapshots exist, but production tax activation is OFF. Expense is owner-only and does not imply full accounting/profit.
 
-Credit/partial collection/deferred delivery is governed by [its contract](44-CREDIT-SALES-DELIVERY-MASTER-CONTRACT-BN.md). Check actual main before claiming implementation; preserve fully-paid checkout compatibility.
+Optional credit, later collections and partial/later handovers are now implemented and live under [the frozen contract](44-CREDIT-SALES-DELIVERY-MASTER-CONTRACT-BN.md). Normal full-paid checkout remains primary. Incomplete/refunded orders require explicit financial procedures; automatic refund-date cashflow is not certified.
 
 ## Architecture decisions
 
@@ -40,7 +40,7 @@ Credit/partial collection/deferred delivery is governed by [its contract](44-CRE
 | 04 | Secure server sessions, CSRF prevention and per-API authorization |
 | 05 | Atomic invoice number, invoice/lines, payment, stock, audit and idempotency response |
 | 06 | Cashier own-today and owner-only financial report boundary on server |
-| 07 | Forward schema evolution; migration ledger/checksum/lock target is OPEN F1 |
+| 07 | Versioned migration ledger with SHA-256 checksums and transactional advisory lock deployed (F1 verified 2026-11-06) |
 | 08 | Reprint reads existing invoice; branding currently comes from live shop settings |
 | 09 | Merchant sales and platform subscriptions are distinct; renewal is manual without verified PSP charging |
 | 10 | Local QA/Git workflow; GitHub private source backup, no Actions/CI |
@@ -49,7 +49,7 @@ Credit/partial collection/deferred delivery is governed by [its contract](44-CRE
 
 ## Reliability limits and next work
 
-Shared transaction helper currently uses plain BEGIN and an eight-connection pool. Migrator replays its SQL list. Version tracking, read-only report snapshots and timeout/retry improvements are follow-up work, not delivered safeguards. Acceptance conditions: [F1–F9 register](50-ENGINEERING-GUARDRAILS-BN.md).
+Shared transaction helper keeps plain BEGIN for normal writes and supports read-only REPEATABLE READ snapshots in order/report paths. Migrator uses a checksum-locked, ordered version ledger and advisory lock. Bounded waits/retries, full refund-date reporting, nonempty real media recovery and remaining safeguards still need separate acceptance. See [F1–F9 register](50-ENGINEERING-GUARDRAILS-BN.md).
 
 Single-host Compose is not HA. Daily logical backup is not PITR; validate acceptable downtime/data loss and restore. Indexes alone do not establish supported shop count—measure representative query plans, concurrent checkout and report latency.
 

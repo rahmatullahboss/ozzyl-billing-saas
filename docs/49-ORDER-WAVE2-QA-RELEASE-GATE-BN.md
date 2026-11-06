@@ -27,7 +27,11 @@
 - Follow-up printer preference correction: optional memo and owner order page now fetch the shop's saved default paper (`POS58`/`POS80`/`A4`/`A5`/`LETTER`); explicit print-time changes are not overwritten by the delayed settings response. `browser-tests/tracked-orders-print-default.spec.ts` passed with a real saved A5 profile; the two original tracked browser flows also passed afterward. This new targeted test is additional to the prior 35-test full-suite tally.
 - The tests used synthetic shops, not production patient/customer data.
 
-## Release gates still unfulfilled
+## Historical pre-release gates (superseded by verified 2026-11-06 release)
+
+This document records the earlier candidate hold. The application was subsequently independently reviewed and deployed as `347a69a`; see [final release evidence](52-20261106-CUSTOMER-CREDIT-DELIVERY-PRODUCTION-RELEASE-BN.md). The old numbered gates below describe the historical decision point, not the current live status.
+
+## Release gates that were unfulfilled at this older point
 
 1. A **separate reviewer/Agent 05 independent sign-off** is still required for the final release candidate. The additional black-box tests above are implementation-team QA, not independent human/agent sign-off.
 2. Confirm no conflicting Retail/Expense/Print work has since landed in `main`; integrate without overwriting siblings or their uncommitted work.

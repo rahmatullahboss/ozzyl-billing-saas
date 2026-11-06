@@ -4,33 +4,33 @@
 
 ## Source of truth and concurrent-work rules
 - Project: `rahmatullahboss/ozzyl-billing-saas`.
-- Frozen **initial** main: `c005ad0` (Customer Management merged locally and into origin/main, but production status needs fresh verification).
-- This task branch: `integration/retail-customer-orders-master-20261106`, isolated worktree: `/data/pos/ozzyl-billing-master-20261106`.
+- Frozen **initial** main: `c005ad0`. **Current deployed code and GitHub main: `347a69a` (verified 2026-11-06)**; later docs-only commits do not require app redeployment.
+- Historical development branch: `integration/retail-customer-orders-master-20261106`. Independently reviewed QA branch `qa/order-credit-independent-final-20261106`; production release documented in `52-20261106-CUSTOMER-CREDIT-DELIVERY-PRODUCTION-RELEASE-BN.md`.
 - Source candidate for existing order+customer implementation: `feat/customer-management-20261106` at `ff89152`; isolated QA fix candidate `verify/customer-qa-20261106` at `9ea8521`. Do not overwrite their commits or files.
 - Existing live runtime baseline at start: Discount+Retail code `0a1361f`, running healthy.
 - `main`/remote/live must be checked again before any merge/deploy. Do not touch other agents' worktrees, screenshots, secrets or customer data.
-- Migration `021_invoice_discount.sql` is **already live**; `022_customer_management.sql` is in latest main; order delivery's old `021_order_delivery_credit.sql` must be **renumbered to 023**, not replace discount.
+- Live schema contains **021 discounts, 022 Customer Management and 023 Credit/Delivery**; versioned migration ledger has **19 entries**. Historical 021 order draft was renumbered to 023 without replacing discount.
 - QA source state is NOT a production-deployment assertion. Preserve status for every item individually.
 
 ## Live task ledger
 
 | ID | Priority | Work | State | Source/evidence | Blocker/next action |
 |---|---|---|---|---|---|
-| P00 | P0 | Freeze base / isolated worktree / task tracking | DONE (LOCAL) | main `c005ad0`, new worktree and this file | Keep evidence log up to date |
-| P01 | P0 | Customer directory / required mobile / optional address / existing invoice identity | IN MAIN, NOT VERIFIED LIVE | commit `0142a34` and Customer migration 022 | Integrated QA + migration/production rollout |
-| P02 | P0 | Optional credit: 0/partial/full payment, due collection | INTEGRATED LOCALLY | 023 migration; `tests/order-delivery-api.test.ts`, actual PostgreSQL PASS | Independent QA and production-copy preflight |
-| P03 | P0 | Reservation and later/partial physical handovers | INTEGRATED LOCALLY | Real PostgreSQL concurrency/2+3 handover/legacy stock tests PASS | Full release regression and deployment gate |
-| P04 | P0 | Customer/order invoice receipts, owner reports, cashier restrictions, print Settings parity | VERIFIED LOCALLY | 5/5 targeted E2E; full 44/44 browser PASS; saved A5, cashier 403 | Production smoke/independent review |
-| P05 | P0 | Advanced checkout discount compatibility & print-only design selector | IMPLEMENTED & PG TESTED | Fixed/percent 50000/62500 poisha snapshot; over-discount 422; Settings-saved paper; browser 5/5 | Independent QA and production smoke |
-| P06 | P0 | Legacy instant sale and refund/void, expense, tax OFF, tenant separation | LOCAL QA PASS | 97 tests: 85 PASS / 12 environment SKIP / 0 FAIL; full 44 Chrome PASS; role/RLS preflight PASS | Independent final review / live smoke |
-| P07 | P1 | F1 versioned migrations/checksum/advisory lock | DONE IN RC, PROD-COPY PASS | `schema_migrations` SHA-256, transactional advisory lock, legacy baseline guard, corrupted checksum fail-close, double-run PASS on disposable production copy | Release only after independent sign-off |
-| P08 | P1 | F2 recovery: DB, role/grants, RLS, media and financial accounting | DB+EMPTY-MEDIA RESTORE PASS | 2026-11-06T14:29:46Z backup; R2 digest MATCH; 13 source fingerprints, 19 FORCE-RLS, app least privilege, two-tenant probe, expense balance; active media 0 objects/0 references; synthetic 1-file R2 restore PASS | Nonempty real media restore awaits actual uploads; PITR/operational RTO not certified |
+| P00 | P0 | Freeze base / isolated worktree / task tracking | DONE | Base `c005ad0`; production release `347a69a` | Keep release evidence current |
+| P01 | P0 | Customer directory / required mobile / optional address / existing invoice identity | DEPLOYED | Migration 022 live; browser and API tests PASS; running assets verified | Physical user UAT pending |
+| P02 | P0 | Optional credit: 0/partial/full payment, due collection | DEPLOYED | 023 live; real PG + tracked order Chrome PASS | User operational UAT pending |
+| P03 | P0 | Reservation and later/partial physical handovers | DEPLOYED | Native PG stock/reservation/concurrency and 2+3 handover PASS | Real device/operational UAT pending |
+| P04 | P0 | Customer/order invoice receipts, owner reports, cashier restrictions, print Settings parity | DEPLOYED | 23 independently run browser tests; live assets; unauthorized endpoints 401 | Physical printer UAT pending |
+| P05 | P0 | Advanced checkout discount compatibility & print-only design selector | DEPLOYED | Discount/print/credit compatibility and saved A5 tests PASS | Hardware margin checks pending |
+| P06 | P0 | Legacy instant sale and refund/void, expense, tax OFF, tenant separation | DEPLOYED WITH QA | Independent disposable PG 94 PASS / 4 SKIP; 23 Chrome PASS; live 19 FORCE-RLS | Live synthetic finance writes intentionally not run |
+| P07 | P1 | F1 versioned migrations/checksum/advisory lock | DEPLOYED · F1 CODE DONE | Live ledger 19; 022/023 applied with checksum+advisory transaction; restored replay twice PASS | Continue operational monitoring |
+| P08 | P1 | F2 recovery: DB, role/grants, RLS, media and financial accounting | DB RESTORE VERIFIED · MEDIA PARTIAL | Post-deploy archive 15:34:24Z, 16 hashes, 19 FORCE-RLS, remote checksum & restore PASS | Nonempty real media/PITR/RTO pending |
 | P09 | P1 | F3/F4 reporting consistency and payment/refund event date | PARTIAL FIX (LOCAL) | Report mixed-date test PASS; byPayment real collection dates; read snapshot RR | Distinct dated refund outflows, full F4 acceptance pending |
 | P10 | P2 | F5–F9 remaining safeguards | OPEN | docs/50 | Separate scoped acceptance; no unapproved architecture |
-| P11 | P0 | Typecheck, build, PostgreSQL, browser, security & independent QA | CODE QA PASS; INDEPENDENT REVIEW PENDING | Typecheck/build PASS; PostgreSQL/API **86 PASS, 12 environment SKIP, 0 FAIL**; **R02/R06/R09 specialized 8/8 PASS 0 SKIP**; **44/44 Chrome** (15 batches); 4/4 ops; audit 0 vulnerabilities; local restore 39 metrics PASS | R10/R11 exact-candidate review and physical hardware UAT |
-| P12 | P0 | Encrypted production R2 backup, independent restore, migration preflight | PASS FOR DB + ZERO-MEDIA SNAPSHOT | New archive 2026-11-06T14:29:46.173Z; R2 SHA256 `2ff5486865bab2b48b3a218248ec088ad120de5ea1c2e4d96f64dc476d8d24ab`; independent restore migration twice PASS; 10 original invoices intact; media 0 objects/0 references; synthetic image restore PASS | Final release review + live upgrade scheduling |
-| P13 | P0 | Non-force main merge, source backup push, controlled production deploy | RELEASE HOLD (NOT EXECUTED) | Current integration candidate HEAD: see `git log` (safety commit `d127aba` plus specialized QA); live DB unchanged. Earlier independent R10 `1314879` and R11 `9b559eb` reviewed DIFFERENT source snapshots | Obtain final separate R11 approval on exact new SHA; retain prior image and hardware UAT before actual deployment |
-| P14 | P0 | Post-deploy ready/public signup/RLS/backups/rollback | BLOCKED | must follow deploy | Verify against exact deployed image |
+| P11 | P0 | Typecheck, build, PostgreSQL, browser, security & independent QA | INDEPENDENT QA PASS | Exact merged `347a69a`: 94 PASS / 0 FAIL / 4 SKIP; 23 Chrome; build/ops/audit PASS | Hardware and omitted opt-in suites not falsely certified |
+| P12 | P0 | Encrypted production R2 backup, independent restore, migration preflight | PASS | Fresh before/after R2 archives; checksum MATCH; restored-migration double run; 10 invoices & 16 post fingerprints intact | Media nonempty pending |
+| P13 | P0 | Non-force main merge, source backup push, controlled production deploy | DONE | `347a69a` fast-forward to main, non-force GitHub push, live migration 022/023, app-only recreate | Rollback image preserved |
+| P14 | P0 | Post-deploy ready/public signup/RLS/backups/rollback | PASS WITH LIMITATIONS | App/postgres Healthy, signup 200, trial15, unauthenticated endpoints401, R2 restore and independent two-tenant RLS PASS | Hardware/media/RTO/email alert remaining |
 
 ## Financial and UX invariants
 - Normal sale defaults full paid and immediate delivery; extra fields only in optional advanced path.
@@ -46,7 +46,7 @@
 - 2026-11-06: QA `npm ci` PASS; `npm run qa:prepare` PASS; `npm run typecheck` PASS; `npm test` **83 PASS 12 SKIP 0 FAIL**; `npm run build` PASS; `npm run restore:qa` PASS (local, offsiteBackup=false); `npm run test:ops` **4/4 PASS**; `npm audit --omit=dev --audit-level=high` **0 vulnerabilities**.
 - 2026-11-06: Five native Chrome tracked-order tests **5/5 PASS**: full/partial/no-payment, 2-stage handover, 320/390px, saved A5 paper, tenant/cashier access. Auth QA-only test now waits for logout completion before invite navigation.
 - 2026-11-06: F3/F4 mixed-date Sales Report mismatch fixed in actual SQL; Sales Report multi-query snapshot now READ COMMITTED → opt-in REPEATABLE READ; order reports use same snapshot. Original refund outflow by refund-date remains OPEN.
-- 2026-11-06: Migration 023 has not been applied to production. Full release, independent reviewer and real hardware remain pending.
+- Historical 2026-11-06 pre-release note: Migration 023 had not yet been applied at that stage; **later deployed in `347a69a`**. Physical hardware UAT is still pending.
 - 2026-11-06: **44/44 Chrome E2E PASS** in 15 isolated-rate-limit batches (Billing, Customer, Discount, Expense, Retail Refund, tax OFF, Identity, Print, Stock, Subscription, Order/Due/Delivery). This is a combined, local candidate QA result.
 - 2026-11-06: F1 migration ledger/advisory lock/checksum migrated **19/19**; corrupted checksum intentionally rejected; competing migrators serialize; 97 tests **85 PASS, 0 FAIL, 12 environment-gated SKIP**; Build, ops 4/4 and npm production audit 0 high vulnerabilities.
 - 2026-11-06T14:29:46Z: Fresh **real production DB encrypted archive** generated and uploaded R2 with downloaded checksum MATCH; live media backup reports 0 active references/0 files, R2 encrypted restore PASS for empty snapshot. An independent synthetic single WebP R2 media restore PASS (80 bytes); production media file recovery awaits a nonempty archive.
@@ -55,4 +55,4 @@
 - 2026-11-06: Dedicated `npm run qa:retail:specialized` PASS: R02 private media **4/4**, R06 audit **3/3**, R09 QA-only tax **1/1**, all on isolated PostgreSQL with **0 SKIP**; no real retail data touched.
 - 2026-11-06: Migration history additionally rejects non-prefix gaps; generic suite now **98 total: 86 PASS, 12 environment-gated SKIP, 0 FAIL**; current fresh production-copy rehearsal repeated and PASS.
 - 2026-11-06: Earlier separate R10 review at `1314879` and R11 production NO-GO at `9b559eb` are not transferable to a newer RC. They were read; neither constitutes current-SHA production authorization.
-- RELEASE HOLD: no source main merge, no production deployment/restart, no production migration 023 until independent exact-SHA review. Do not report the 12 intentionally skipped gated tests as passing.
+- **RELEASE COMPLETE (application scope)**: main and running app `347a69a`, 19 live migrations, app/Postgres Healthy, post-deploy R2 restore PASS. See release report 52. Independent QA retained **4 explicit environment-gated SKIPs**, not counted as passing.

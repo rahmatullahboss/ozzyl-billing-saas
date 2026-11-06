@@ -1,6 +1,6 @@
 # 03 — Current PostgreSQL data model, tenancy and invariants
 
-**Updated:** 2026-11-06. Historical baseline: main `0a1361f`, through `021_invoice_discount.sql`. Customer Management adds the **additive `022_customer_management.sql` on a tested integration branch**; it is not evidence of a live production upgrade. Actual schema: `sql/`; runner: `src/migrate.ts`. Inspect live schema separately. Read [engineering guardrails](50-ENGINEERING-GUARDRAILS-BN.md) before changes.
+**Updated:** 2026-11-06. Live source and schema verified at `347a69a`: 021 discount, **022 Customer**, **023 Order/Credit/Delivery** and 19 checksum-locked migration ledger entries. Actual schema: `sql/`; migrator: `src/migrate.ts`. Verified [production release evidence](52-20261106-CUSTOMER-CREDIT-DELIVERY-PRODUCTION-RELEASE-BN.md); see [engineering guardrails](50-ENGINEERING-GUARDRAILS-BN.md).
 
 ## Actual tables
 
@@ -11,14 +11,15 @@ Tables use `public`. Original proposed `control.*`/`billing.*`, `plans`, `subscr
 | Identity | users, sessions, identity_tokens, google_identities, google_auth_nonces | No; shared identity/auth boundary |
 | Tenant/control | shops, memberships, platform_admins, platform_subscription_audit, platform_settings, platform_settings_audit, platform_policy_audit, platform_google_config_audit | No; explicit control-plane authorization |
 | Billing | invoices, invoice_lines, invoice_payments, idempotency_keys, audit_events | Yes, all five |
-| Customer (022 integration branch) | customers; invoice customer_id/name/phone/address snapshots | Yes; shop-scoped forced RLS |
+| Customer (022 live) | customers; invoice customer_id/name/phone/address snapshots | Yes; shop-scoped forced RLS |
 | Counter | invoice_sequences | No; OPEN F8 |
 | Catalog/stock | catalog_products, catalog_categories, stock_movements | Yes |
 | Expenses | expense_categories, expenses, expense_payments | Yes |
 | Media | product_media, product_media_events | Yes |
 | Refund/tax | refund_records, shop_tax_policies, invoice_tax_snapshots | Yes |
+| Tracked order/delivery (023 live) | invoice_handovers, invoice_handover_lines; invoice/line/payment reservation and handover fields | Yes, both new tables |
 
-Historical pre-022 baseline: 30 table definitions and 16 distinct forced-RLS tables. Customer migration adds one new forced-RLS table, so expected new-schema total is 31 tables and 17 protected relations (verify independently). These are not permanent acceptance constants; recovery QA now checks customer count, identity hash and linked invoice count.
+Historical pre-022 baseline: 16 distinct forced-RLS tables. Customer 022 adds one and Order 023 adds two. The current running Production database independently verifies **19 FORCE-RLS tables**. Schema history is versioned and checked, not inferred from a fixed table count.
 
 ## Relations and evidence
 
@@ -27,9 +28,9 @@ Historical pre-022 baseline: 30 table definitions and 16 distinct forced-RLS tab
 - `invoices.customer_id` references `(shop_id,id)` of customers, while `customer_name`, `customer_phone`, `customer_address` are immutable bill-time snapshots; historic no-customer invoices remain nullable. On first sale with a new phone, creation/reuse is inside the exact same invoice transaction and idempotency scope.
 - `invoices`: UUID id, shop-unique invoice_no, cashier, total/paid poisha, POSTED/VOIDED/REFUNDED status/void metadata; discount amount/mode/rate in 021.
 - `invoice_lines`: description, NUMERIC(12,3) quantity, integer unit price/line total, optional product identity. Composite invoice/product FKs include shop_id. Current catalog price never reconstructs old financial amounts.
-- `invoice_payments`: invoice/method/amount. Legacy rows have no later-collection date/actor/reference fields. Full-paid checkout enforces payment sum=total in server transaction.
+- `invoice_payments`: invoice/method/amount and (023) later collection date/actor/reference. Legacy rows retain NULL event-date fields, with explicit report fallback. Normal fully-paid checkout enforces payment sum=total; tracked orders permit partial payment and append immutable payment events.
 - `invoice_sequences`: last_number per shop updated atomically. `idempotency_keys`: unique shop/action/key, request hash and response.
-- `stock_movements`: signed delta, before/after, actor, optional invoice-line and unique reversal link; DB arithmetic checks. One-SALE-per-line uniqueness must evolve explicitly for partial handovers.
+- `stock_movements`: signed delta, before/after, actor and optional invoice-line; tracked handover SALE uniqueness is tied to immutable `handover_line_id` (023), while historical SALE/VOID uniqueness remains on legacy lines. Physical stock and reservations remain distinct.
 - `expenses`: amount/paid cache/status/category/spent_on. Immutable expense_payments has payment date/method/actor. Payment recording locks expense; current API denies void after any payment.
 - `refund_records`: one full recorded refund per shop/invoice with recorded_at/method. Original payments remain intact; no external reversal.
 - `invoice_tax_snapshots`: subtotal/tax/total/rate/version evidence when authorized QA tax applies; production activation OFF.
@@ -59,12 +60,12 @@ Financial column grants restrict historical mutations/deletion. Some relations, 
 | Tenant invoice/product relationship | Composite FK + RLS | F8 counter RLS/control privilege contract |
 | No negative tracked stock | Product locks/checks/movement ledger | Preserve under reservations/partial delivery |
 | One full refund/reversal | Invoice lock + unique constraints | F4 event-date reports |
-| Internally coherent multi-query report | Plain BEGIN | F3 coherent read snapshot |
+| Internally coherent multi-query report | Order/report read-only REPEATABLE READ | F3 further concurrent operational QA |
 | Large aggregate exactness | Invoice safe bound; some Number aggregates | F7 checked/string contract |
-| Schema upgrade history | Replayed SQL list + replay guards | F1 ledger/checksum/migrator lock |
+| Schema upgrade history | 19-entry SHA-256 ledger + advisory lock live | F1 operational monitoring / immutable migration history |
 | Application recovery | Logical restore + partial integrity/RLS checks | F2 complete manifest/role/grants/business/API probes |
 
-Proposed currency/timezone columns do not exist in baseline invoices/shops. Baseline receipt/report is BDT/Asia-Dhaka; multi-currency/timezone needs a migration/API contract. Customer directory/identity is now available in the integration branch via 022; **credit collection and delivery tables are still not part of the main-compatible Customer scope**. The Customer statement only sums linked, posted invoices; current full-paid checkout normally shows zero due. Follow the separate [credit/delivery contract](44-CREDIT-SALES-DELIVERY-MASTER-CONTRACT-BN.md), not UI-only relaxation.
+Proposed multi-currency/timezone columns do not exist; receipts/reports use BDT/Asia-Dhaka. Customer 022 and tracked credit/delivery 023 are live. Customer statements join immutable invoice/customer snapshots, while payment-day collected and issued sales are distinct. Optional later collections and handover events follow the [credit/delivery contract](44-CREDIT-SALES-DELIVERY-MASTER-CONTRACT-BN.md); full refund-date cashflow reconciliation remains open.
 
 ## Required future DB validation
 

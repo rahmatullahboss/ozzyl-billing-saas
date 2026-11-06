@@ -2,7 +2,7 @@
 
 **Owner-authorized:** ৬ নভেম্বর ২০২৬। **Scope:** Ozzyl Billing SaaS-এর ভবিষ্যৎ architecture, backend, database, reporting ও recovery কাজ।
 
-এই নির্দেশনা [architecture/database review](49-ARCHITECTURE-DATABASE-REVIEW-BN.md)-এর সিদ্ধান্তকে কাজের নিয়মে রূপ দেয়। এটি runtime fix নয়। F1–F9 নিচে OPEN; নথি লেখাকে বাস্তবায়ন বা production verification বলা যাবে না। মানুষের সর্বশেষ স্পষ্ট নির্দেশ অগ্রাধিকার পাবে।
+এই নির্দেশনা [architecture/database review](49-ARCHITECTURE-DATABASE-REVIEW-BN.md)-এর সিদ্ধান্তকে কাজের নিয়মে রূপ দেয়। এটি runtime fix নয়। F1 migration ledger/lock live `347a69a`-তে যাচাইকৃত; F2 DB recovery partial, এবং F3–F9-এর acceptance এখনো OPEN। বিস্তারিত [release evidence](52-20261106-CUSTOMER-CREDIT-DELIVERY-PRODUCTION-RELEASE-BN.md)-এ। কেবল নথি লেখাকে runtime বাস্তবায়ন বলা যাবে না। মানুষের সর্বশেষ স্পষ্ট নির্দেশ অগ্রাধিকার পাবে।
 
 ## 1. কাজ শুরুর আগে
 
@@ -48,7 +48,7 @@
 
 ## 6. Migration discipline
 
-- Target: append-only migration files + `schema_migrations(version,checksum,applied_at)` + migrator advisory lock। Existing installation-এর baseline/upgrade plan আগে নির্ধারণ করুন। F1 resolve হওয়ার আগে current replay runner-এ নতুন SQL-কে repeated-run এবং upgrade-safe করতেই হবে।
+- Live: append-only migration files + `schema_migrations(filename,checksum,applied_at,baselined)` + transaction-scoped migrator advisory lock; 19 entries verified at `347a69a`. Historical SQL অপরিবর্তিত রাখুন; নতুন migration যোগ করার আগে checksum, baseline, concurrent run, re-run এবং restored-production-copy rehearsal যাচাই করুন।
 - Applied SQL নীরবে edit/reorder/renumber নয়। ইতিমধ্যে পরিবর্তিত historical migration থাকলে reconciliation plan দিয়ে নতুন forward migration-এ নিয়ম স্থির করুন; database history আন্দাজ করে backfill নয়।
 - Fresh disposable DB এবং production-backup থেকে isolated restored copy—দুটিতে upgrade rehearsal করুন; data fingerprints, constraints, grants ও RLS অক্ষত আছে কিনা দেখুন। Re-run/no-op path-ও যাচাই করুন।
 - Existing row-তে সত্য নয় এমন stock/payment/tax evidence synthesize করবেন না। Long locks, full-table validation, backfill volume এবং rollback compatibility লিখুন। Financial write হওয়ার পরে destructive down-migration দিয়ে data মুছবেন না।
@@ -72,8 +72,8 @@
 
 | ID | অবস্থা | পরবর্তী কাজ ও acceptance evidence |
 |---|---|---|
-| F1 | OPEN · P1 | Migration ledger/checksum/lock; fresh + restored upgrade, repeated run, concurrent migrator, altered-checksum rejection; baseline strategy |
-| F2 | OPEN · P1 | পূর্ণ restore manifest/role/grants/tenant probes; stock/refund/financial reconciliation এবং application smoke; intentionally broken gate must fail |
+| F1 | DEPLOYED · VERIFIED `347a69a` | 19-entry SHA-256 migration history and advisory lock; fresh/restored upgrade, twice-run, concurrent migration and corrupt checksum rejection PASS. Continue monitoring; see release report 52. |
+| F2 | PARTIAL · P1 | Encrypted R2 DB restore, 16 post-deploy fingerprints, 19 FORCE-RLS tables, app-role grants, two-tenant probe PASS. Nonempty real media, PITR/RTO ও intentionally broken full-gate failure certification এখনও বাকি। |
 | F3 | OPEN · P2 | Report snapshot; controlled concurrent post/void/payment-এর সময় response components reconcile করে |
 | F4 | OPEN · P2 | Metric contract; previous-day sale/today refund/different method, later collections; sales বনাম cash-flow label/tests |
 | F5 | OPEN · P2 | DB/domain invariant boundary; invalid direct-write rejection অথবা restricted writer + reconciliation; future credit semantics preserved |
