@@ -32,11 +32,15 @@
 - `npm run build` — **PASS**, TypeScript + web + Fastify.
 - Dedicated Chrome E2E — **2/2 PASS** (desktop partial payment then later partial handovers and collection, mobile zero-paid delivery, due reprint, selected A5 page size).
 - `npm run restore:qa` — **PASS**, isolated non-production PostgreSQL backup/restore metrics.
-- A prior `npm run verify:local` invocation reached and passed several browser batches but **TIMEOUT after 120 seconds** before completion. It must NOT be counted as full E2E pass.
+- A prior monolithic `npm run verify:local` run hit the per-command 120s ceiling. All **19 browser spec files were then executed separately in bounded port-isolated batches**, including old and new scenarios: **31/31 Chrome tests PASS**. One initial rerun encountered `EADDRINUSE` at a chosen QA-only port; fresh isolated-port rerun passed.
+- `npm run qa:prepare` — **PASS**, 10 forced-RLS tables and privileges verified.
+- `npm run test:ops` — **3/3 PASS**.
+- `npm audit --omit=dev --audit-level=high` — **0 vulnerabilities**.
+- Entire 19-spec Chrome suite was covered without disabling signup rate limits or replacing real DB operations with mocks.
 
 ## Release blockers — DO NOT silently deploy
 
-1. Complete all old/new browser specs across bounded batches and verify final tally. Do not weaken signup rate limiting.
+1. All current browser specs passed in bounded isolated batches; if another agent changes main, rerun affected specs against that candidate before release.
 2. Independent Agent 05 QA signoff: tenant RLS/role, 320/390px UI, overpayment, concurrent double-charge, handover over-delivery, partial/toggle stock, legacy void, all receipt sizes, asynchronous retry, refund-required cancellation.
 3. Confirm concurrent Retail, Expense, Print, Super Admin and any active feature work merged into current `main` without conflicts; non-force merge only on a qualified main.
 4. Pre-live encrypted production R2 backup, download/checksum, independent restore, safe additive Migration 021, Docker smoke and rollback readiness are mandatory before release.
