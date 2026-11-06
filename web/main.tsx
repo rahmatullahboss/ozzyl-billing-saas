@@ -10,6 +10,7 @@ import {PlatformSubscriptionDashboard} from './PlatformSubscriptionDashboard.js'
 import {PlatformOnlyApp} from './PlatformOnlyApp.js';
 import {SubscriptionNotice,subscriptionCanBill,type SubscribedShop} from './SubscriptionNotice.js';
 import {SecureAuth} from './SecureAuth.js';
+import {AccountSecurity,type SecurityUser} from './AccountSecurity.js';
 import {LandingPage} from './LandingPage.js';
 import {ProductCatalog,BrandingSettings,listCatalog,paperOptions,type ShopProduct,type PrintPaper,type ReceiptTemplate} from './StoreTools.js';
 import {InvoicePaper,InvoiceTemplateGallery} from './InvoiceTemplates.js';
@@ -26,7 +27,7 @@ import './brand-theme.css';
 import './mobile-experience.css';
 
 type Shop=SubscribedShop & {id:string;role:'OWNER'|'CASHIER'};
-type Session={user:{id:string;name:string;email:string};shops:Shop[];isPlatformAdmin:boolean};
+type Session={user:SecurityUser;shops:Shop[];isPlatformAdmin:boolean};
 type Bill={id:string;number:string;status:string;totalMinor:number;issuedAt:string;cashierName?:string};
 type ReceiptData=Bill&{storeName:string;storeAddress:string;storePhone:string;storeLogoDataUrl:string|null;footer:string;defaultPaper:PrintPaper;defaultTemplate?:ReceiptTemplate;lines:{description:string;quantity:string;unitPriceMinor:number;lineTotalMinor:number}[];payments:{method:string;amountMinor:number}[]};
 type Today={date:string;count:number;totalMinor:number;bills:Bill[]};
@@ -225,6 +226,7 @@ function App(){
       <header className="topbar"><div className="location">দোকান <ChevronRight size={14}/> {view==='dashboard'?'ড্যাশবোর্ড':view==='billing'?'নতুন বিল':view==='today'?'আজকের হিসাব':view==='reports'?'সম্পূর্ণ রিপোর্ট':view==='staff'?'কর্মচারী':view==='catalog'?'পণ্য তালিকা':view==='branding'?'দোকান ও বিল ডিজাইন':'SaaS Super Admin'}</div><div className="profile"><span className="avatar">{session.user.name.slice(0,1)}</span><div><strong>{session.user.name}</strong><small>{owner?'Owner':'Cashier'}</small></div></div></header>
       <div className="page">
         <SubscriptionNotice shop={shop}/>
+        {!session.isPlatformAdmin&&<AccountSecurity user={session.user} onChanged={identify}/>}
         {error&&<div role="alert" className="alert error">{error}<button onClick={()=>setError('')}>বন্ধ</button></div>}
         {notice&&<div className="alert success">{notice}</div>}
         {view==='dashboard'&&owner&&<OwnerDashboard shopName={shop.name} report={report} loading={reportLoading} openBilling={()=>setView('billing')} openReports={()=>setView('reports')} openSettings={()=>setView('branding')} openBill={openBill}/>}

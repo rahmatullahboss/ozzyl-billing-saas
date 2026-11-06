@@ -3,6 +3,7 @@ import {CalendarClock,CheckCircle2,ChevronLeft,ChevronRight,Clock3,History,
   Search,ShieldCheck,Store,RefreshCw,AlertTriangle,X,Save,ArrowRight,Users} from 'lucide-react';
 import './platform.css';
 import {PlatformSettingsCard,ShopAccessDialog} from './PlatformControls.js';
+import {PlatformGoogleConfig} from './PlatformGoogleConfig.js';
 
 type ShopStatus='TRIAL'|'ACTIVE'|'EXPIRING'|'EXPIRED'|'ONGOING'|'DISABLED';
 type Shop={id:string;slug:string;name:string;ownerEmail:string;activeUntil:string;createdAt:string;status:ShopStatus;
@@ -157,6 +158,7 @@ export function PlatformSubscriptionDashboard(){
       <Metric label="Admin বন্ধ করেছেন" value={overview.disabled} description="ম্যানুয়ালি বন্ধ" icon={<ShieldCheck size={19}/>} accent="platform-metric-expired"/>
     </div>
     <PlatformSettingsCard onSaved={refresh}/>
+    <PlatformGoogleConfig/>
     <div className="platform-content-head">
       <div><h2>দোকানের সাবস্ক্রিপশন</h2><p>গত ৩০ দিনে নতুন দোকান: {plural(overview.newLast30Days)}টি</p></div>
       <span className="platform-count">{plural(total)}টি দোকান</span>

@@ -15,6 +15,8 @@ import {issueIdentityToken,useIdentityToken,hashIdentityToken} from './identity.
 import {sendIdentityMail} from './mail.js';
 import { makeCsv } from './csv.js';
 import {applySaleStock,reverseInvoiceStock,StockError,MAX_PIECES} from './stock.js';
+import {verifyGoogleIdToken,type GoogleIdentity} from './google-identity.js';
+import {registerGoogleAuthRoutes,GoogleAuthError} from './google-routes.js';
 
 export class HttpError extends Error {
   constructor(public statusCode: number, public code: string, message: string) { super(message); }
@@ -148,18 +150,18 @@ async function loadBill(member: ShopActor, billId: string) {
   });
 }
 
-export async function buildApp() {
+export async function buildApp(options?:{googleVerifier?:(assertion:string,audience:string)=>Promise<GoogleIdentity>}) {
   const app = Fastify({ logger: {level:'error'}, bodyLimit: 256 * 1024 }); // bounded raster logo uploads
   await app.register(cookie);
   await app.register(helmet,{
     contentSecurityPolicy:{directives:{
-      defaultSrc:["'self'"],scriptSrc:["'self'"],
-      styleSrc:["'self'","'unsafe-inline'",'https://fonts.googleapis.com'],
+      defaultSrc:["'self'"],scriptSrc:["'self'",'https://accounts.google.com/gsi/client'],
+      styleSrc:["'self'","'unsafe-inline'",'https://fonts.googleapis.com','https://accounts.google.com/gsi/style'],
       fontSrc:["'self'",'https://fonts.gstatic.com','data:'],
-      imgSrc:["'self'",'data:'],connectSrc:["'self'"],
+      imgSrc:["'self'",'data:','https://*.googleusercontent.com'],connectSrc:["'self'",'https://accounts.google.com/gsi/'],frameSrc:["'self'",'https://accounts.google.com/'],
       objectSrc:["'none'"],frameAncestors:["'none'"],baseUri:["'self'"],formAction:["'self'"]
     }},
-    crossOriginEmbedderPolicy:false
+    crossOriginEmbedderPolicy:false,crossOriginOpenerPolicy:{policy:'same-origin-allow-popups'}
   });
   // Cloudflare Tunnel is the only public ingress; otherwise key on direct socket IP.
   await app.register(rateLimit,{global:false,keyGenerator(request){
@@ -177,16 +179,18 @@ export async function buildApp() {
   });
   app.setErrorHandler((error,request,reply)=>{
     if (error instanceof ZodError) return reply.code(422).send({code:'VALIDATION_ERROR',message:'ফর্মের তথ্য সঠিক নয়'});
-    if (error instanceof HttpError || error instanceof StockError) return reply.code(error.statusCode).send({code:error.code,message:error.message});
+    if (error instanceof HttpError || error instanceof StockError || error instanceof GoogleAuthError) return reply.code(error.statusCode).send({code:error.code,message:error.message});
     if (error && typeof error === 'object' && 'statusCode' in error && typeof error.statusCode === 'number' && error.statusCode < 500) return reply.code(error.statusCode).send({code:'INVALID_REQUEST',message:'অনুরোধ সঠিক নয়'});
     request.log.error({err:error},'Request failed');
     return reply.code(500).send({code:'INTERNAL_ERROR',message:'সার্ভারে সমস্যা হয়েছে'});
   });
   app.get('/api/health', async ()=>({ok:true,service:'ozzyl-billing',mode:config.production?'public-saas':'local-qa'}));
   app.get('/api/public-config', async ()=>{
-    const r=await pool.query('SELECT trial_days,billing_contact_email FROM platform_settings WHERE singleton_id=1');
-    return {signupAvailable:config.signupEnabled,trialDays:r.rows[0].trial_days,billingContactEmail:r.rows[0].billing_contact_email};
+    const r=await pool.query('SELECT trial_days,billing_contact_email,google_client_id FROM platform_settings WHERE singleton_id=1');
+    return {signupAvailable:config.signupEnabled,trialDays:r.rows[0].trial_days,billingContactEmail:r.rows[0].billing_contact_email,
+      googleClientId:r.rows[0].google_client_id};
   });
+  await registerGoogleAuthRoutes(app,options?.googleVerifier??verifyGoogleIdToken);
   app.get('/api/ready', async (_request,reply)=>{
     try {
       const schema=await pool.query("SELECT to_regclass('public.invoices') IS NOT NULL AS invoices, to_regclass('public.users') IS NOT NULL AS users");
@@ -253,7 +257,7 @@ export async function buildApp() {
   app.post('/api/auth/resend-verification',{config:{rateLimit:{max:4,timeWindow:'1 hour'}}},async(request)=>{
     const {email}=emailInput.parse(request.body);
     const row=await pool.query("SELECT id,password_hash FROM users WHERE email=$1 AND email_verified_at IS NULL",[email]);
-    if(row.rowCount && row.rows[0].password_hash.startsWith('$argon2')){
+    if(row.rowCount && (row.rows[0].password_hash.startsWith('$argon2')||row.rows[0].password_hash==='!GOOGLE_ONLY!')){
       const recent=await pool.query(
         "SELECT 1 FROM identity_tokens WHERE user_id=$1 AND purpose='VERIFY_EMAIL' AND created_at>now()-interval '90 seconds' LIMIT 1",[row.rows[0].id]
       );
@@ -355,7 +359,8 @@ export async function buildApp() {
     const actor=await requireActor(request);
     const r=await pool.query("SELECT m.shop_id, m.role, s.name, s.active_until,s.created_at,s.trial_days_granted,s.subscription_mode,s.subscription_kind,s.subscription_disabled_at FROM memberships m JOIN shops s ON s.id=m.shop_id WHERE m.user_id=$1 AND m.active=true ORDER BY s.created_at",[actor.id]);
     const platform=await pool.query('SELECT 1 FROM platform_admins WHERE user_id=$1 AND enabled=true',[actor.id]);
-    return {user:actor,shops:r.rows.map(x=>({id:x.shop_id,name:x.name,role:x.role,activeUntil:x.active_until,
+    const identity=await pool.query("SELECT (password_hash LIKE '$argon2%') AS has_password, EXISTS(SELECT 1 FROM google_identities WHERE user_id=$1) AS google_connected FROM users WHERE id=$1",[actor.id]);
+    return {user:{...actor,hasPassword:identity.rows[0].has_password,googleConnected:identity.rows[0].google_connected},shops:r.rows.map(x=>({id:x.shop_id,name:x.name,role:x.role,activeUntil:x.active_until,
       createdAt:x.created_at,trialDaysGranted:x.trial_days_granted,subscriptionMode:x.subscription_mode,
       subscriptionKind:x.subscription_kind,subscriptionDisabledAt:x.subscription_disabled_at})),isPlatformAdmin:!!platform.rowCount};
   });

@@ -1,24 +1,27 @@
 import React,{useEffect,useState} from 'react';
 import {PasswordField} from './PasswordField.js';
+import {GoogleIdentityButton} from './GoogleIdentityButton.js';
 
-type Mode='login'|'register'|'forgot'|'pending'|'invite'|'reset'|'verifying';
+type Mode='login'|'register'|'google-shop'|'forgot'|'pending'|'invite'|'reset'|'verifying';
 async function call(endpoint:string,body:unknown){
   const r=await fetch('/api/auth/'+endpoint,{method:'POST',credentials:'same-origin',
     headers:{'content-type':'application/json','x-ozzyl-client':'1'},body:JSON.stringify(body)});
   const response=await r.json().catch(()=>({message:'সার্ভার পাওয়া যায়নি'}));
-  if(!r.ok)throw new Error(response.message||'অনুরোধ ব্যর্থ');
+  if(!r.ok){const err=new Error(response.message||'অনুরোধ ব্যর্থ') as Error & {code?:string};err.code=response.code;throw err;}
   return response;
 }
 export function SecureAuth({done}:{done:()=>Promise<void>}){
   const [mode,setMode]=useState<Mode>(()=>window.location.pathname==='/signup'?'register':'login');
   const [canSignup,setCanSignup]=useState(false),[trialDays,setTrialDays]=useState(15);
+  const [googleClientId,setGoogleClientId]=useState('');
+  const [googleAssertion,setGoogleAssertion]=useState('');
   const [pendingKind,setPendingKind]=useState<'verify'|'reset'>('verify');
   const [email,setEmail]=useState(''),[password,setPassword]=useState(''),[repeat,setRepeat]=useState('');
   const [displayName,setName]=useState(''),[shopName,setShopName]=useState('');
   const [token,setToken]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false);
   useEffect(()=>{
     let active=true;
-    void fetch('/api/public-config').then(r=>r.json()).then(data=>{if(active){setCanSignup(data.signupAvailable===true);if(Number.isInteger(data.trialDays)&&data.trialDays>=1&&data.trialDays<=90)setTrialDays(data.trialDays);}}).catch(()=>undefined);
+    void fetch('/api/public-config').then(r=>r.json()).then(data=>{if(active){setCanSignup(data.signupAvailable===true);if(Number.isInteger(data.trialDays)&&data.trialDays>=1&&data.trialDays<=90)setTrialDays(data.trialDays);if(typeof data.googleClientId==='string')setGoogleClientId(data.googleClientId);}}).catch(()=>undefined);
     return ()=>{active=false;};
   },[]);
   useEffect(()=>{
@@ -44,12 +47,35 @@ export function SecureAuth({done}:{done:()=>Promise<void>}){
     onHash();
     return ()=>window.removeEventListener('hashchange',onHash);
   },[done]);
-  const go=(next:Mode)=>{setMode(next);setError('');setPassword('');setRepeat('');};
+  const go=(next:Mode)=>{setMode(next);setError('');setPassword('');setRepeat('');setGoogleAssertion('');};
+  async function onGoogle(assertion:string){
+    if(busy)return;
+    setError('');setNotice('');setBusy(true);
+    try{
+      const body={credential:assertion,...(mode==='register'&&shopName.trim()?{shopName:shopName.trim()}: {})};
+      const result=await call('google',body);
+      if(result.requiresVerification){setEmail(result.email);setPendingKind('verify');go('pending');}
+      else await done();
+    }catch(e){
+      const issue=e as Error & {code?:string};
+      if(issue.code==='SHOP_NAME_REQUIRED'){
+        setGoogleAssertion(assertion);
+        setMode('google-shop');
+        setError('Google যাচাই হয়েছে। এখন শুধু আপনার দোকানের নাম লিখুন।');
+      }else setError(issue.message);
+    }finally{setBusy(false);}
+  }
   async function submit(e:React.FormEvent){
     e.preventDefault();setError('');setNotice('');setBusy(true);
     try{
       if((mode==='invite'||mode==='reset')&&password!==repeat)throw new Error('পাসওয়ার্ড দুটি মেলেনি');
       if(mode==='login'){await call('login',{email,password});await done();}
+      if(mode==='google-shop'){
+        if(!googleAssertion)throw new Error('Google verification সেশন নেই। আবার Google দিয়ে শুরু করুন');
+        const result=await call('google',{credential:googleAssertion,shopName});
+        if(result.requiresVerification){setEmail(result.email);setPendingKind('verify');go('pending');}
+        else await done();
+      }
       if(mode==='register'){await call('register',{email,password,displayName,shopName});setPendingKind('verify');go('pending');}
       if(mode==='forgot'){await call('password-reset/request',{email});setPendingKind('reset');go('pending');}
       if(mode==='invite'){await call('invitation/accept',{token,password});await done();}
@@ -65,6 +91,7 @@ export function SecureAuth({done}:{done:()=>Promise<void>}){
   const pending=mode==='pending'||mode==='verifying';
   const tokenMode=mode==='invite'||mode==='reset';
   const title=mode==='login'?'লগইন করুন':mode==='register'?'নতুন দোকান তৈরি করুন':
+    mode==='google-shop'?'Google দিয়ে দোকান তৈরি':
     mode==='forgot'?'পাসওয়ার্ড পুনরুদ্ধার':mode==='pending'?'ইমেইল দেখুন':
     mode==='invite'?'কর্মচারীর আমন্ত্রণ':mode==='reset'?'পাসওয়ার্ড পরিবর্তন':'যাচাই হচ্ছে';
   return <div className="auth-page">
@@ -79,16 +106,18 @@ export function SecureAuth({done}:{done:()=>Promise<void>}){
       {error&&<div role="alert" className="alert error">{error}</div>}
       {notice&&<div className="alert success">{notice}</div>}
       {!pending&&<form onSubmit={submit}>
+        {mode==='google-shop'&&<label>দোকানের নাম<input required minLength={2} maxLength={100} value={shopName} onChange={e=>setShopName(e.target.value)}/></label>}
         {mode==='register'&&<><label>নাম<input required value={displayName} onChange={e=>setName(e.target.value)}/></label>
           <label>দোকানের নাম<input required value={shopName} onChange={e=>setShopName(e.target.value)}/></label></>}
-        {!tokenMode&&<label>ইমেইল<input required type="email" value={email} onChange={e=>setEmail(e.target.value)}/></label>}
-        {mode!=='forgot'&&<PasswordField key={'password-'+mode} id="account-password" label={tokenMode?'নতুন পাসওয়ার্ড':'পাসওয়ার্ড'} 
+        {!tokenMode&&mode!=='google-shop'&&<label>ইমেইল<input required type="email" value={email} onChange={e=>setEmail(e.target.value)}/></label>}
+        {mode!=='forgot'&&mode!=='google-shop'&&<PasswordField key={'password-'+mode} id="account-password" label={tokenMode?'নতুন পাসওয়ার্ড':'পাসওয়ার্ড'}
           minLength={tokenMode?10:8} value={password} onChange={setPassword}/>}
         {tokenMode&&<PasswordField key={'confirm-'+mode} id="confirm-password" label="পাসওয়ার্ড নিশ্চিত করুন"  minLength={10}
           value={repeat} onChange={setRepeat}/>}
-        <button className="primary auth-submit" disabled={busy}>{busy?'অপেক্ষা করুন…':mode==='register'?'দোকান তৈরি করুন':
+        <button className="primary auth-submit" disabled={busy}>{busy?'অপেক্ষা করুন…':mode==='register'||mode==='google-shop'?'দোকান তৈরি করুন':
           mode==='login'?'লগইন':mode==='forgot'?'নির্দেশনা পাঠান':mode==='invite'?'আমন্ত্রণ গ্রহণ করুন':'পাসওয়ার্ড পরিবর্তন করুন'}</button>
       </form>}
+      {(mode==='login'||mode==='register')&&googleClientId&&<GoogleIdentityButton key={mode} clientId={googleClientId} onCredential={value=>{void onGoogle(value);}}/>}
       {mode==='pending'&&pendingKind==='verify'&&<button className="secondary" onClick={resend} disabled={busy}>যাচাইয়ের ইমেইল আবার পাঠান</button>}
       <div className="auth-followups">{mode==='login'&&<>{canSignup&&<button className="auth-toggle" onClick={()=>go('register')}>নতুন দোকান খুলুন</button>}
         <button className="auth-toggle" onClick={()=>go('forgot')}>পাসওয়ার্ড ভুলে গেছেন?</button>

@@ -62,10 +62,15 @@ try{
     renewals:sqlScalar(source,'SELECT count(*) FROM platform_subscription_audit'),
     renewalHash:sqlScalar(source,"SELECT md5(coalesce(string_agg(id::text||':'||request_hash||':'||extract(epoch from new_until)::text,'|' ORDER BY id),'')) FROM platform_subscription_audit"),
     subscriptionStateHash:sqlScalar(source,"SELECT md5(coalesce(string_agg(id::text||':'||subscription_mode||':'||subscription_kind||':'||coalesce(subscription_disabled_at::text,'')||':'||trial_days_granted::text||':'||active_until::text,'|' ORDER BY id),'')) FROM shops"),
-    platformSettingsHash:sqlScalar(source,"SELECT md5(coalesce(string_agg(singleton_id::text||':'||trial_days::text||':'||billing_contact_email,'|' ORDER BY singleton_id),'')) FROM platform_settings"),
+    platformSettingsHash:sqlScalar(source,"SELECT md5(coalesce(string_agg(singleton_id::text||':'||trial_days::text||':'||billing_contact_email||':'||google_client_id,'|' ORDER BY singleton_id),'')) FROM platform_settings"),
     policyChangesCount:sqlScalar(source,'SELECT count(*) FROM platform_policy_audit'),
     policyChangesHash:sqlScalar(source,"SELECT md5(coalesce(string_agg(id::text||':'||request_hash||':'||new_mode||':'||new_disabled::text,'|' ORDER BY id),'')) FROM platform_policy_audit"),
     settingsChangesCount:sqlScalar(source,'SELECT count(*) FROM platform_settings_audit'),
+    googleIdentityCount:sqlScalar(source,'SELECT count(*) FROM google_identities'),
+    googleIdentityHash:sqlScalar(source,"SELECT md5(coalesce(string_agg(google_sub||':'||user_id::text||':'||email_at_link,'|' ORDER BY google_sub),'')) FROM google_identities"),
+    googleConfigAuditCount:sqlScalar(source,'SELECT count(*) FROM platform_google_config_audit'),
+    googleNonceCount:sqlScalar(source,'SELECT count(*) FROM google_auth_nonces'),
+    googleNonceHash:sqlScalar(source,"SELECT md5(coalesce(string_agg(nonce_hash||':'||coalesce(consumed_at::text,''),'|' ORDER BY nonce_hash),'')) FROM google_auth_nonces"),
     hash:sqlScalar(source,"SELECT md5(coalesce(string_agg(id::text||':'||invoice_no::text||':'||status||':'||total_minor::text,'|' ORDER BY id),'')) FROM invoices")
   };
   const dump=docker(['exec',source,'pg_dump','-U','ozzyl_owner','-d',sourceDb,'--format=custom','--no-owner']).stdout;
@@ -102,10 +107,15 @@ try{
     renewals:sqlScalar(target,'SELECT count(*) FROM platform_subscription_audit'),
     renewalHash:sqlScalar(target,"SELECT md5(coalesce(string_agg(id::text||':'||request_hash||':'||extract(epoch from new_until)::text,'|' ORDER BY id),'')) FROM platform_subscription_audit"),
     subscriptionStateHash:sqlScalar(target,"SELECT md5(coalesce(string_agg(id::text||':'||subscription_mode||':'||subscription_kind||':'||coalesce(subscription_disabled_at::text,'')||':'||trial_days_granted::text||':'||active_until::text,'|' ORDER BY id),'')) FROM shops"),
-    platformSettingsHash:sqlScalar(target,"SELECT md5(coalesce(string_agg(singleton_id::text||':'||trial_days::text||':'||billing_contact_email,'|' ORDER BY singleton_id),'')) FROM platform_settings"),
+    platformSettingsHash:sqlScalar(target,"SELECT md5(coalesce(string_agg(singleton_id::text||':'||trial_days::text||':'||billing_contact_email||':'||google_client_id,'|' ORDER BY singleton_id),'')) FROM platform_settings"),
     policyChangesCount:sqlScalar(target,'SELECT count(*) FROM platform_policy_audit'),
     policyChangesHash:sqlScalar(target,"SELECT md5(coalesce(string_agg(id::text||':'||request_hash||':'||new_mode||':'||new_disabled::text,'|' ORDER BY id),'')) FROM platform_policy_audit"),
     settingsChangesCount:sqlScalar(target,'SELECT count(*) FROM platform_settings_audit'),
+    googleIdentityCount:sqlScalar(target,'SELECT count(*) FROM google_identities'),
+    googleIdentityHash:sqlScalar(target,"SELECT md5(coalesce(string_agg(google_sub||':'||user_id::text||':'||email_at_link,'|' ORDER BY google_sub),'')) FROM google_identities"),
+    googleConfigAuditCount:sqlScalar(target,'SELECT count(*) FROM platform_google_config_audit'),
+    googleNonceCount:sqlScalar(target,'SELECT count(*) FROM google_auth_nonces'),
+    googleNonceHash:sqlScalar(target,"SELECT md5(coalesce(string_agg(nonce_hash||':'||coalesce(consumed_at::text,''),'|' ORDER BY nonce_hash),'')) FROM google_auth_nonces"),
     hash:sqlScalar(target,"SELECT md5(coalesce(string_agg(id::text||':'||invoice_no::text||':'||status||':'||total_minor::text,'|' ORDER BY id),'')) FROM invoices")
   };
   const rls=sqlScalar(target,"SELECT bool_and(relrowsecurity AND relforcerowsecurity) FROM pg_class WHERE relname IN ('invoices','invoice_lines','invoice_payments','idempotency_keys','audit_events','catalog_products','stock_movements')");
