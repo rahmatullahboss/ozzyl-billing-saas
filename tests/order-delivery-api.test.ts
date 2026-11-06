@@ -26,6 +26,19 @@ test('Order credit V1: isolated PostgreSQL 18 migration, payment/stock/delivery/
   await migrate();
   const owner=new pg.Client({connectionString:config.ownerUrl});
   await owner.connect();
+  const history=await owner.query("SELECT filename,checksum,baselined FROM schema_migrations ORDER BY filename");
+  assert.equal(history.rowCount,19,'All 19 canonical migrations must be recorded');
+  await Promise.all([migrate(),migrate()]); // competing migration processes serialize
+  const savedHash=String(history.rows.find(row=>row.filename==='023_order_delivery_credit.sql').checksum);
+  try{
+    await owner.query("UPDATE schema_migrations SET checksum=$1 WHERE filename='023_order_delivery_credit.sql'",
+      ['0'.repeat(64)]);
+    await assert.rejects(()=>migrate(),/Previously recorded SQL was modified/);
+  }finally{
+    await owner.query("UPDATE schema_migrations SET checksum=$1 WHERE filename='023_order_delivery_credit.sql'",
+      [savedHash]);
+  }
+  await migrate(); // failed checksum never leaves partial schema/ledger mutations
   const sql=await readFile(new URL('../sql/023_order_delivery_credit.sql',import.meta.url),'utf8');
   await owner.query(sql);
   await owner.query(sql); // additive migration re-run is safe

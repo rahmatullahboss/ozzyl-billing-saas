@@ -1,0 +1,42 @@
+/** Ozzyl SaaS schema migration manifest. Historical files must remain immutable.
+ * A first upgrade from the legacy replay runner is baselined only after verifying
+ * canonical marker tables/columns: no old SQL replays against a live schema.
+ */
+export const MIGRATION_FILES=[
+  '001_init.sql','002_platform.sql','003_identity.sql','005_catalog_receipts.sql',
+  '006_stock_barcodes.sql','007_invoice_templates.sql','008_subscription_control.sql',
+  '009_google_identity.sql','010_expense_management.sql','011_retail_catalog.sql',
+  '012_product_media.sql','013_stock_intelligence.sql','014_audit_ip.sql',
+  '015_refund_records.sql','016_tax_policy.sql','020_print_profile.sql',
+  '021_invoice_discount.sql','022_customer_management.sql','023_order_delivery_credit.sql'
+] as const;
+export type MigrationFile=typeof MIGRATION_FILES[number];
+export class MigrationHistoryError extends Error{
+  constructor(public readonly reason:string,message:string){super(message);}
+}
+export type LegacyMarkers={
+  base:boolean;partialBase:boolean;print:boolean;discount:boolean;
+  customer:boolean;tracked:boolean;
+  expense:boolean;categories:boolean;productMedia:boolean;mediaEvents:boolean;
+  refunds:boolean;tax:boolean;stockMovement:boolean;
+};
+/**
+ * Return last historically applied filename index for a transactional baseline.
+ * If an existing schema is unexpected, fail rather than blindly skipping SQL.
+ */
+export function legacyBaselineEnd(m:LegacyMarkers):number{
+  if(!m.base){
+    if(m.partialBase||m.print||m.discount||m.customer||m.tracked||m.expense||m.categories||m.productMedia||m.mediaEvents||m.refunds||m.tax||m.stockMovement)
+      throw new MigrationHistoryError('PARTIAL_SCHEMA','Partially initialized schema; manual reconciliation required');
+    return -1; // genuinely empty database
+  }
+  if(m.partialBase||![m.expense,m.categories,m.productMedia,m.mediaEvents,m.refunds,m.tax,m.stockMovement].every(Boolean))
+    throw new MigrationHistoryError('LEGACY_SCHEMA_INCOMPLETE','Retail/finance baseline manifest is incomplete');
+  if(!m.print)throw new MigrationHistoryError('UNSUPPORTED_LEGACY_SCHEMA','Existing schema predates Print Profile 020; needs explicit upgrade plan');
+  if(m.customer&&!m.discount)throw new MigrationHistoryError('INVALID_HISTORY','Customer schema exists without discount migration');
+  if(m.tracked&&!m.customer)throw new MigrationHistoryError('INVALID_HISTORY','Order schema exists without customer migration');
+  if(m.tracked)return MIGRATION_FILES.indexOf('023_order_delivery_credit.sql');
+  if(m.customer)return MIGRATION_FILES.indexOf('022_customer_management.sql');
+  if(m.discount)return MIGRATION_FILES.indexOf('021_invoice_discount.sql');
+  return MIGRATION_FILES.indexOf('020_print_profile.sql');
+}

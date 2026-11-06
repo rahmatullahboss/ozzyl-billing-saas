@@ -28,8 +28,13 @@ const files=readdirSync(new URL('../browser-tests/',import.meta.url))
   .filter(name=>name.endsWith('.spec.ts')).sort()
   .map(name=>join('browser-tests',name));
 if(!files.length)throw new Error('No browser specs found');
+const batches=Math.ceil(files.length/2);
+const first=Number(process.env.OZZYL_E2E_START_BATCH??1);
+const last=Number(process.env.OZZYL_E2E_END_BATCH??batches);
+if(!Number.isInteger(first)||!Number.isInteger(last)||first<1||last>Math.ceil(files.length/2)||first>last)
+  throw new Error('Invalid requested isolated browser batch bounds');
 let total=0;
-for(let i=0;i<files.length;i+=2){
+for(let i=(first-1)*2;i<Math.min(files.length,last*2);i+=2){
   const group=files.slice(i,i+2);
   const apiPort=await availableLocalPort();
   const webPort=await availableLocalPort();

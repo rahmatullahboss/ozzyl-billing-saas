@@ -64,7 +64,8 @@ const financial={
   products:"SELECT count(*)::text||':'||coalesce(sum(stock_on_hand),0)::text||':'||md5(coalesce(string_agg(id::text||':'||unit_price_minor::text||':'||stock_on_hand::text,'|' ORDER BY id),'')) AS value FROM catalog_products",
   movements:"SELECT count(*)::text||':'||md5(coalesce(string_agg(id::text||':'||kind||':'||delta_pieces::text,'|' ORDER BY id),'')) AS value FROM stock_movements",
   shopDefaults:"SELECT count(*)::text||':'||md5(coalesce(string_agg(id::text||':'||default_paper||':'||default_template,'|' ORDER BY id),'')) AS value FROM shops",
-  audit:"SELECT count(*)::text AS value FROM audit_events"
+  audit:"SELECT count(*)::text AS value FROM audit_events",
+  discount:"SELECT count(*)::text||':'||coalesce(sum(discount_minor),0)::text||':'||md5(coalesce(string_agg(id::text||':'||discount_mode||':'||discount_rate_bps::text,'|' ORDER BY id),'')) AS value FROM invoices"
 };
 const optional={
   expenses:"SELECT count(*)::text||':'||coalesce(sum(amount_minor),0)::text||':'||coalesce(sum(paid_minor),0)::text AS value FROM expenses",
@@ -72,7 +73,10 @@ const optional={
   taxSnapshots:"SELECT count(*)::text||':'||coalesce(sum(tax_minor),0)::text AS value FROM invoice_tax_snapshots",
   categories:"SELECT count(*)::text AS value FROM catalog_categories",
   mediaMetadata:"SELECT count(*)::text AS value FROM product_media",
-  mediaEvents:"SELECT count(*)::text AS value FROM product_media_events"
+  mediaEvents:"SELECT count(*)::text AS value FROM product_media_events",
+  customers:"SELECT count(*)::text||':'||md5(coalesce(string_agg(id::text||':'||phone,'|' ORDER BY id),'')) AS value FROM customers",
+  handovers:"SELECT count(*)::text AS value FROM invoice_handovers",
+  handoverLines:"SELECT count(*)::text AS value FROM invoice_handover_lines"
 };
 let started=false,client;
 try{
@@ -91,8 +95,12 @@ try{
   }
   if(!ready)throw Error('Disposable restore PostgreSQL unavailable');
   await sleep(1200);
+  // The archive contains role grants; recreate a nonprivileged app role first,
+  // then restore ACLs rather than pretending a superuser restore tests app access.
+  execute('docker',['exec',container,'psql','-U','ozzyl_owner','-d','ozzyl_billing',
+    '-c',"CREATE ROLE ozzyl_app LOGIN PASSWORD '"+pwApp+"' NOSUPERUSER NOBYPASSRLS"]);
   execute('docker',['exec','-i',container,'pg_restore','-U','ozzyl_owner','-d','ozzyl_billing',
-    '--no-owner','--no-acl','--exit-on-error'],dump,undefined,90000);
+    '--no-owner','--exit-on-error'],dump,undefined,90000);
   client=new pg.Client({connectionString:qaEnv.DATABASE_OWNER_URL});
   await client.connect();
   async function fingerprint(){
@@ -101,7 +109,8 @@ try{
     for(const [name,sql] of Object.entries(optional)){
       const table=name==='expenses'?'expenses':name==='refunds'?'refund_records':
         name==='taxSnapshots'?'invoice_tax_snapshots':name==='categories'?'catalog_categories':
-        name==='mediaMetadata'?'product_media':'product_media_events';
+        name==='mediaMetadata'?'product_media':name==='mediaEvents'?'product_media_events':
+        name==='customers'?'customers':name==='handovers'?'invoice_handovers':'invoice_handover_lines';
       if((await client.query('SELECT to_regclass($1) AS value',[table])).rows[0].value)
         result[name]=String((await client.query(sql)).rows[0].value);
     }
@@ -114,15 +123,54 @@ try{
   const checked=await client.query(`SELECT count(*)::int AS count,
     count(*) FILTER (WHERE relrowsecurity AND relforcerowsecurity)::int AS forced
     FROM pg_class WHERE relkind='r' AND relname IN (
+      'customers','invoice_handovers','invoice_handover_lines',
       'invoices','invoice_lines','invoice_payments','catalog_products','stock_movements',
       'expense_categories','expenses','expense_payments','catalog_categories','product_media',
       'product_media_events','refund_records','shop_tax_policies','invoice_tax_snapshots',
       'audit_events','idempotency_keys')`);
-  if(checked.rows[0].count!==16||checked.rows[0].forced!==16)
+  if(checked.rows[0].count!==19||checked.rows[0].forced!==19)
     throw Error('Production-copy Retail forced RLS incomplete');
   const appRole=await client.query("SELECT rolcanlogin,rolsuper,rolbypassrls FROM pg_roles WHERE rolname='ozzyl_app'");
-  if(appRole.rowCount!==1||appRole.rows[0].rolsuper||appRole.rows[0].rolbypassrls)
+  if(appRole.rowCount!==1||!appRole.rows[0].rolcanlogin||appRole.rows[0].rolsuper||appRole.rows[0].rolbypassrls)
     throw Error('Unsafe app role on restored production copy');
+  const grants=await client.query(`SELECT
+    has_table_privilege('ozzyl_app','public.invoices','SELECT') AS invoice_read,
+    has_table_privilege('ozzyl_app','public.invoices','DELETE') AS invoice_delete,
+    has_table_privilege('ozzyl_app','public.invoice_payments','UPDATE') AS payment_mutation,
+    has_table_privilege('ozzyl_app','public.schema_migrations','SELECT') AS migration_read`);
+  const g=grants.rows[0];
+  if(!g.invoice_read||g.invoice_delete||g.payment_mutation||g.migration_read)
+    throw Error('Restored application role does not match least-privilege grants');
+  // Synthetic second tenant exists only inside this disposable restored DB.
+  // Original fingerprints were already compared, and the container is destroyed.
+  const evidence=await client.query('SELECT shop_id,cashier_user_id,id FROM invoices LIMIT 1');
+  if(!evidence.rowCount)throw Error('No invoice available for restored tenant RLS probe');
+  const original=evidence.rows[0];
+  const syntheticShop=await client.query(`INSERT INTO shops(slug,name,owner_user_id,active_until)
+    VALUES($1,'RESTORE QA ONLY',$2,now()+interval '1 day') RETURNING id`,
+    ['preflight-'+randomBytes(10).toString('hex'),original.cashier_user_id]);
+  const otherShop=syntheticShop.rows[0].id;
+  const syntheticInvoice=await client.query(`INSERT INTO invoices(shop_id,invoice_no,cashier_user_id,total_minor,paid_minor)
+    VALUES($1,1,$2,100,100) RETURNING id`,[otherShop,original.cashier_user_id]);
+  const app=new pg.Client({connectionString:qaEnv.DATABASE_URL});
+  await app.connect();
+  let appTransaction=false;
+  try{
+    const global=await app.query('SELECT count(*)::int AS count FROM invoices');
+    if(global.rows[0].count!==0)
+      throw Error('Unscoped app role can read tenant invoices');
+    await app.query('BEGIN READ ONLY');appTransaction=true;
+    await app.query("SELECT set_config('app.shop_id',$1,true)",[original.shop_id]);
+    const own=await app.query('SELECT id FROM invoices WHERE shop_id=$1 AND id=$2',
+      [original.shop_id,original.id]);
+    const foreign=await app.query('SELECT id FROM invoices WHERE shop_id=$1 AND id=$2',
+      [otherShop,syntheticInvoice.rows[0].id]);
+    if(own.rowCount!==1||foreign.rowCount!==0)
+      throw Error('Restored application role failed two-tenant RLS separation');
+  }finally{
+    if(appTransaction)await app.query('ROLLBACK').catch(()=>undefined);
+    await app.end().catch(()=>undefined);
+  }
   const balanced=await client.query(`SELECT NOT EXISTS(
     SELECT 1 FROM expenses e WHERE e.paid_minor<>(
       SELECT coalesce(sum(p.amount_minor),0)
@@ -131,7 +179,8 @@ try{
   console.log(JSON.stringify({
     status:'PASS',source:'fresh encrypted production backup, restored copy only',
     migrationAttempts:2,retainedBaselineMetrics:Object.keys(before).length,
-    forcedRlsTables:checked.rows[0].forced,expenseBalanceIntegrity:true,
+    forcedRlsTables:checked.rows[0].forced,appRoleLeastPrivilege:true,twoTenantRlsProbe:true,
+    expenseBalanceIntegrity:true,
     originalInvoices:before.invoices?.split(':')[0]??'unknown',
     encryptedArchiveSha256:createHash('sha256').update(ciphertext).digest('hex'),
     destination:'disposable loopback-only PostgreSQL',
