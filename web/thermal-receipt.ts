@@ -1,5 +1,6 @@
 import {formatBDT} from '../src/money.js';
 import type {PrintableInvoice} from './InvoiceTemplates.js';
+import {resolvedTemplateForPaper,type ReceiptTemplate} from '../shared/print-profile-contract.js';
 import {THERMAL_DOTS,escPosRasterStrips} from './escpos-raster.js';
 
 type Paper='POS58'|'POS80';
@@ -43,7 +44,13 @@ function wrappedText(ctx:CanvasRenderingContext2D,value:string,maxWidth:number):
  * Bengali-friendly raster receipt, built only from the authorized server invoice response.
  * The thermal output is intentionally black-and-white irrespective of on-screen template.
  */
-export async function renderThermalReceipt(bill:PrintableInvoice,paper:Paper):Promise<HTMLCanvasElement>{
+export async function renderThermalReceipt(bill:PrintableInvoice,paper:Paper,template?:ReceiptTemplate):Promise<HTMLCanvasElement>{
+  const style=resolvedTemplateForPaper(paper,template);
+  const compact=style==='pos58_compact'||style==='pos58_dense';
+  const bold=style==='pos58_bold'||style==='pos80_modern';
+  const minimal=style==='pos58_minimal';
+  const brand=style==='pos80_brand';
+  const itemized=style==='pos80_itemized'||style==='pos58_dense';
   if(typeof document==='undefined')throw new Error('Browser canvas is required');
   if(document.fonts?.ready)await document.fonts.ready;
   const width=THERMAL_DOTS[paper],margin=paper==='POS58'?19:24;
@@ -57,14 +64,15 @@ export async function renderThermalReceipt(bill:PrintableInvoice,paper:Paper):Pr
   function put(value:string,size=19,weight=500,align:CanvasTextAlign='left',maxWidth=usable){
     measure.font=font(weight,size);
     const lines=wrappedText(measure,value,maxWidth);
-    const lineHeight=size+8;
+    const lineHeight=size+(compact?5:8);
     for(const line of lines){operations.push({kind:'text',text:line,x:align==='right'?width-margin:align==='center'?width/2:margin,y:y+size,size,weight,align});y+=lineHeight;}
   }
   function rule(){y+=5;operations.push({kind:'rule',y});y+=15;}
   function pair(left:string,right:string,size=19,weight=600){
     measure.font=font(weight,size);
     const rightWidth=measure.measureText(right).width;
-    const leftWidth=Math.max(78,usable-rightWidth-15);
+    if(rightWidth>usable*.58){put(left,size,500,'left');put(right,size,weight,'right');return;}
+    const leftWidth=Math.max(42,usable-rightWidth-15);
     const lines=wrappedText(measure,left,leftWidth);
     const h=(size+8)*Math.max(lines.length,1);
     for(let i=0;i<lines.length;i++)operations.push({kind:'text',text:lines[i],x:margin,y:y+size+(size+8)*i,size,weight:500,align:'left'});
@@ -72,33 +80,37 @@ export async function renderThermalReceipt(bill:PrintableInvoice,paper:Paper):Pr
     y+=h;
   }
 
-  put(bill.storeName||'OZZYL',paper==='POS58'?26:29,800,'center');y+=4;
-  if(bill.storeAddress)put(bill.storeAddress,16,500,'center');
-  if(bill.storePhone)put('ফোন: '+bill.storePhone,16,500,'center');
+  if(brand)rule();
+  put(bill.storeName||'OZZYL',paper==='POS58'?(bold?29:compact?23:26):(brand?34:bold?32:29),bold||brand?850:750,minimal||bold?'left':'center');
+  y+=compact?1:5;
+  if(bill.storeAddress)put(bill.storeAddress,compact?14:16,500,minimal||bold?'left':'center');
+  if(bill.storePhone)put('ফোন: '+bill.storePhone,compact?14:16,500,minimal||bold?'left':'center');
+  if(brand)rule();
   rule();
   pair('বিল নম্বর','#'+bill.number,18,750);
   const date=new Date(bill.issuedAt);
   put('তারিখ: '+(Number.isNaN(date.getTime())?bill.issuedAt:date.toLocaleString('bn-BD',{timeZone:'Asia/Dhaka',day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit'})),16);
   if(bill.status==='VOIDED')put('*** বাতিল ইনভয়েস ***',19,800,'center');
-  rule();
-  put('পণ্য / সেবা',18,700);
-  y+=4;
+  if(itemized)rule();
+  put('পণ্য / সেবা',compact?16:18,750);
+  y+=compact?1:4;
   for(const [i,line] of bill.lines.entries()){
-    put((i+1)+'. '+line.description,19,650);
-    pair(line.quantity+' × '+formatBDT(line.unitPriceMinor),formatBDT(line.lineTotalMinor),17,700);
-    y+=8;
+    put((i+1)+'. '+line.description,compact?17:19,700);
+    pair(line.quantity+' × '+formatBDT(line.unitPriceMinor),formatBDT(line.lineTotalMinor),compact?15:17,700);
+    y+=compact?3:8;
   }
   rule();
-  pair('সর্বমোট',formatBDT(bill.totalMinor),paper==='POS58'?22:26,800);
-  y+=8;
+  pair('সর্বমোট',formatBDT(bill.totalMinor),paper==='POS58'?(bold?24:21):(bold?29:26),850);
+  y+=bold?12:7;
   for(const payment of bill.payments)pair(paymentName(payment.method),formatBDT(payment.amountMinor),17,600);
+  const paid=bill.payments.reduce((sum,p)=>sum+BigInt(p.amountMinor),0n);
+  const due=BigInt(bill.totalMinor)-paid;
   if(bill.trackedOrder){
     if(bill.customerName)put('গ্রাহক: '+bill.customerName,16);
-    const collected=bill.payments.reduce((sum,p)=>sum+p.amountMinor,0);
-    pair('মোট পরিশোধ',formatBDT(collected),17,700);
-    pair('বাকি টাকা',formatBDT(Math.max(0,bill.totalMinor-collected)),18,800);
+    pair('মোট পরিশোধ',formatBDT(Number(paid)),17,700);
+    pair('বাকি টাকা',formatBDT(Number(due>0n?due:0n)),18,800);
     if(bill.status==='POSTED'&&bill.deliveryStage!=='FULFILLED')put('পণ্য ডেলিভারি বাকি',17,750);
-  }
+  }else if(due>0n)pair('অবশিষ্ট',formatBDT(Number(due)),18,800);
   rule();
   put(bill.footer||'ধন্যবাদ, আবার আসবেন।',17,600,'center');
   put('Powered by Ozzyl Billing',12,500,'center');
