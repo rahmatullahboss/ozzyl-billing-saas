@@ -1,0 +1,48 @@
+.retail-insights{margin-top:24px;padding:22px;border:1px solid var(--line,#dce7e9);border-radius:18px;background:var(--panel,#fff);color:var(--text,#1b3439);min-width:0}
+.retail-insights *{box-sizing:border-box}
+.retail-insights-heading,.retail-insights-title{display:flex;align-items:center;gap:12px}
+.retail-insights-heading{justify-content:space-between;align-items:flex-start;margin-bottom:16px}
+.retail-insights-eyebrow{display:flex;align-items:center;gap:6px;color:var(--brand-teal,#107d79);font-size:.72rem;font-weight:700;letter-spacing:.08em}
+.retail-insights h2{margin:5px 0;font-size:1.25rem}
+.retail-insights h3{margin:0 0 3px;font-size:1.05rem}
+.retail-insights p{margin:4px 0;color:var(--muted,#68818a)}
+.retail-insights small{font-size:.76rem;color:var(--muted,#68818a)}
+.retail-insights-refresh{display:inline-flex;gap:7px;align-items:center;border:1px solid var(--line,#dce7e9);background:transparent;padding:9px 12px;border-radius:10px;cursor:pointer}
+.retail-insights-filters{display:flex;flex-wrap:wrap;align-items:end;gap:12px;margin-bottom:12px}
+.retail-insights-filters label{display:grid;gap:5px;min-width:125px;font-size:.85rem;font-weight:600}
+.retail-insights-filters input,.retail-insights-filters select{min-height:38px;max-width:240px;padding:7px;border-radius:9px;border:1px solid var(--line,#dce7e9);background:var(--panel,#fff);color:inherit;font:inherit}
+.retail-insights-loading:empty{display:none}
+.retail-insights-loading{font-size:.85rem;color:var(--muted,#68818a);margin-bottom:8px}
+.retail-insights-grid{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(250px,1fr);gap:16px}
+.retail-insights-panel{border:1px solid var(--line,#dce7e9);border-radius:14px;padding:18px;min-width:0}
+.retail-insights-title{margin-bottom:16px;color:var(--brand-teal,#107d79)}
+.retail-insights-title div{color:var(--text,#1b3439)}
+.retail-insights-bars{display:grid;gap:11px;margin-bottom:16px}
+.retail-insights-bar-row{display:grid;grid-template-columns:minmax(100px,1.2fr) minmax(90px,2fr) auto;gap:9px;align-items:center;font-size:.83rem}
+.retail-insights-bar-label{min-width:0}
+.retail-insights-bar-label b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.retail-insights-bar-label small{display:block}
+.retail-insights-track{height:9px;border-radius:20px;background:#e9f1f1;overflow:hidden}
+.retail-insights-track div{background:var(--brand-teal,#107d79);height:100%;border-radius:20px}
+.retail-insights-bar-row strong{white-space:nowrap}
+.retail-insights-table-wrap{max-width:100%;overflow-x:auto}
+.retail-insights table{border-collapse:collapse;width:100%;min-width:400px;font-size:.85rem}
+.retail-insights table caption{text-align:left;font-size:.76rem;color:var(--muted,#68818a);padding:8px 0}
+.retail-insights table th,.retail-insights table td{padding:9px 7px;text-align:left;border-bottom:1px solid var(--line,#dce7e9)}
+.retail-insights table td:last-child,.retail-insights table th:last-child{text-align:right}
+.retail-insights table th small{display:block;font-weight:400}
+.retail-insights-daily{margin-top:12px;font-size:.85rem}
+.retail-insights-daily summary{cursor:pointer;font-weight:600;padding:7px 0}
+.retail-insights-value-label{font-size:.8rem;color:var(--muted,#68818a)}
+.retail-insights-value{display:block;margin:5px 0 18px;font-size:clamp(1.4rem,2.4vw,2rem);overflow-wrap:anywhere}
+.retail-insights-stats{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0}
+.retail-insights-stats>div{background:var(--surface,#f5faf9);padding:12px;border-radius:10px}
+.retail-insights-stats strong,.retail-insights-stats small{display:block;margin-top:4px}
+.retail-insights-missing{display:flex;gap:10px;border:1px solid #eacba4;border-radius:10px;padding:10px;background:#fff8ed;color:#825010;margin:14px 0}
+.retail-insights-missing p{margin:0;color:inherit}
+.retail-insights-missing span{display:block;font-size:.83rem}
+.retail-insights-complete{padding:10px;background:#edf7f4;border-radius:10px}
+.retail-insights-disclaimer{font-size:.8rem;line-height:1.6}
+.retail-insights-empty{padding:20px 4px}
+@media(max-width:860px){.retail-insights-grid{grid-template-columns:1fr}}
+@media(max-width:560px){.retail-insights{padding:12px}.retail-insights-heading{gap:8px}.retail-insights-filters label{flex:1;min-width:125px}.retail-insights-filters input,.retail-insights-filters select{width:100%}.retail-insights-panel{padding:12px}.retail-insights-bar-row{grid-template-columns:minmax(75px,1fr) minmax(70px,1fr) auto;font-size:.72rem}.retail-insights-stats{grid-template-columns:1fr 1fr}}
