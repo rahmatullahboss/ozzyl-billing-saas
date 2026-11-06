@@ -1,5 +1,5 @@
 # 11 — Extremely short build roadmap + precise agent scopes
-**North star:** first working bill, then secured staff reporting. Do NOT implement inventory.
+**2026-11-06:** M0–M4 below are the historical initial build sequence, not current feature prohibitions or claims of unimplemented code. Current authorized catalog/optional stock, expense, refunds/retail and delivery contract are governed by AGENTS.md/README.md. Before future work read [Engineering guardrails](50-ENGINEERING-GUARDRAILS-BN.md), [architecture](02-ARCHITECTURE-ADR.md), [data model](03-DATABASE-TENANCY.md) and the OPEN F1–F9 register. Do not repeat the old greenfield roadmap or change frameworks without authorization.
 
 ## M0 — Local foundation
 Initialize independent Git repo, safe .gitignore, Node LTS lockfile, Vite React shell, Fastify API skeleton, PostgreSQL migrations, synthetic demo shops. Locally test scripts only. No GitHub Actions.
@@ -29,10 +29,10 @@ Agent 06: independent tester/backup/security/ops; owns tests/QA scripts/runbooks
 00→02→03 (coordinate schema) → 01 in parallel after contract → 04 → 05 → 06 gates. Integrate each coherent slice in local main; do not leave 10 PRs. Do not let modules outrun full billing E2E.
 
 ### Common agent prompt (copy and customize)
-You are [agent ID] in /data/pos/ozzyl-billing-saas. Read README.md, AGENTS.md, relevant docs. V1 is billing-only with NO inventory/catalog/purchase/stock. Do not touch sibling NexoPOS worktrees.
+You are [agent ID] working on Ozzyl Billing SaaS. Verify actual branch/local main SHA and worktree; the original root may be an archived checkout. Read AGENTS.md, README.md, docs/50-ENGINEERING-GUARDRAILS-BN.md, current architecture/data model and your feature contract. Current scope is the owner-authorized lightweight Fastify/PostgreSQL SaaS; preserve existing billing, optional stock, expense and retail behavior. Do not touch unrelated NexoPOS projects.
 Task: [specific bounded files and testable behavior]. Start from latest local main, use local isolated branch/worktree, keep shared files coordinated. No PR and no GitHub Actions/CI.
 Implement exact tests locally: [repro commands], PostgreSQL real DB tests where relevant. Validate cashier cannot read owner reports/historical data, tenant isolation, idempotency, exact amount and subscription gating.
-Independently review; merge non-force into local main only after passing; retest main; push main to private GitHub mirror if authorized. No production deploy without explicit permission.
+Identify affected F1–F9 findings and acceptance checks. Independently review; non-force local main merge and relevant verification. Preserve other agents' edits. Apply AGENTS.md standing release authorization and safety gates to runtime changes; docs-only changes need docs validation, not production restart/migration. Record local merge, source-backup push and deployment as separate verified statuses.
 Provide Bengali evidence: files, tests pass/fail counts, current SHA, what is blocked. Never invent pass/deploy.
 
 ## Stop-the-line

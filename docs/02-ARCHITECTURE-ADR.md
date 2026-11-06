@@ -1,46 +1,57 @@
-# 02 — Architecture and reasons
-## Optimize for speed + durability
-React 19 compatible stable release + Vite SPA, strict TypeScript, Fastify API using validation schemas, PostgreSQL 18 and plain Docker Compose. Prefer a modular-monolith repository, not microservices, Kafka, k8s, Redis or complex monorepo generators. Version-pin at kickoff; Node 26 LTS if server works; no magic 'latest'.
+# 02 — Current architecture and decisions
 
-## Architecture
-Browser (Cashier POS / Owner Dashboard / Platform Admin)
-  -> HTTPS / session cookie
-  -> API middleware (identity, tenant membership, role, plan)
-  -> Billing service / Reports queries / Tenant & plan services
-  -> PostgreSQL: users, shops, memberships, invoice, invoice_line,
-     payment, idempotency, audit, subscriptions
-  -> Browser print committed snapshot
+**Updated:** 2026-11-06. Source baseline: local main `0a1361f`. Read [mandatory engineering guardrails](50-ENGINEERING-GUARDRAILS-BN.md) and [historical review](49-ARCHITECTURE-DATABASE-REVIEW-BN.md). This describes source, not a verified live deployment.
 
-No inventory service, stock movement, purchase ledger or barcode dependency. This is deliberate.
+## Runtime and deployment boundary
 
-## Architecture decisions (ADR)
-ADR-01: Server-calculated invoice and payment, never frontend-trusted totals.
-ADR-02: Store invoice lines as immutable snapshots (description, quantity, unit_price, tax/discount fields) even after a future catalog is introduced.
-ADR-03: Tenant-scoped composite constraints & RLS defense-in-depth; application non-owner DB role and transaction-local context.
-ADR-04: Simple sessions with HttpOnly/Secure/SameSite cookies + CSRF prevention; enforce role on backend on EVERY call.
-ADR-05: Single PostgreSQL transaction for invoice number + invoice + items + money + audit + dedupe key; no third-party calls before commit.
-ADR-06: Separate cashier APIs from owner reports to reduce accidental information leakage. Do not return owner fields then merely hide them in UI.
-ADR-07: One schema with additive migrations; later product_id nullable FK on invoice lines. Old records remain readable without inventory.
-ADR-08: Receipt printing reads posted snapshot; printer failure does not cancel committed invoice.
-ADR-09: Initially manually verified SaaS subscription; backend denies suspended write operations. Subscription invoice is not merchant sale.
-ADR-10: Development and testing ONLY local; GitHub is private offsite source backup, never CI.
+React/Vite SPA and strict TypeScript → same-origin Fastify Node.js API → PostgreSQL. Canonical Docker Compose runs app, dedicated PostgreSQL and Cloudflare Tunnel. Email uses Resend/SMTP. Private product images use separately configured durable local storage; encrypted DB/media backup goes to private R2. R2 backup is not the application image CDN.
 
-## Repository layout
-apps/web (React POS/owner/admin routes)
-apps/api (Fastify routes, command handlers)
-packages/contracts (typed schemas, error codes)
-packages/db (migrations, scoped SQL, transaction helpers)
-tests/unit, tests/integration, tests/e2e, docs/
-Future optional worker lives in apps/worker ONLY when async work is actually needed.
+Keep the modular monolith. The Dockerfile currently uses Node 22; PostgreSQL image is 18. Use versions verified against lockfile/build/runtime; an old planning recommendation to move Node or Hono is not authorization to migrate. Hono/Workers experiments remain archived.
 
-## Why not database-per-tenant now?
-One database reduces provisioning and upgrade steps for initial low volume. Use composite keys and RLS plus adversarial tests. Enterprise tenant-per-database is future migration work, not promised.
+## Actual source layout
 
-## Why not offline now?
-Offline final billing risks conflicting invoice sequences and duplicates on sync; network-required V1 can be shipped sooner and audited more easily. Never pretend service worker cache means safe offline checkout.
+- `web/`: React billing, reports, staff/settings, expense/retail UI and printing.
+- `src/app.ts`: shared hooks and existing identity/platform/catalog/billing/report routes, plus module registration.
+- `src/auth.ts`, `identity.ts`, `google-routes.ts`, `mail.ts`: identity/session/email.
+- `src/db.ts`: pool/tenant transaction helper; `src/migrate.ts` and `sql/`: schema bootstrap/upgrade.
+- `src/money.ts`, `bill-discount.ts`, `stock.ts`, `stock-repository.ts`: financial/stock logic.
+- `src/expense-*`, `src/retail/`: expense, catalog/media, audit, staff lifecycle, stock alerts, refund/tax and analytics modules.
+- `shared/`: cross-layer contracts, including proposed order/delivery extension; contract alone does not imply implementation.
+- `tests/`, `browser-tests/`, `scripts/`, `ops/`: local checks, recovery/deployment tooling.
 
-## Official sources
-https://fastify.dev/docs/latest/Reference/TypeScript/
-https://www.postgresql.org/docs/current/ddl-rowsecurity.html
-https://www.postgresql.org/docs/current/transaction-iso.html
-https://nodejs.org/en/about/previous-releases
+The original `apps/*` / `packages/*` layout plan was not implemented. Do not generate it merely to match old documentation. Improve framework-independent boundaries within the current repository.
+
+## Business flow
+
+Browser → identity/session → shop membership/role → write subscription entitlement → validated service → tenant-scoped transaction → committed invoice/receipt. Printer failure never rolls back a committed invoice. External email/image processing is outside financial posting transactions.
+
+Legacy checkout is fully paid and applies tracked stock SALE movements. Catalog is optional input; description/quantity/price/discount are historical evidence. Void/full recorded refund preserve invoice/payment history and reverse original tracked stock effects once. Tax snapshots exist, but production tax activation is OFF. Expense is owner-only and does not imply full accounting/profit.
+
+Credit/partial collection/deferred delivery is governed by [its contract](44-CREDIT-SALES-DELIVERY-MASTER-CONTRACT-BN.md). Check actual main before claiming implementation; preserve fully-paid checkout compatibility.
+
+## Architecture decisions
+
+| ADR | Decision |
+|---|---|
+| 01 | Server-authoritative exact money/quantity/rounding; checked aggregates |
+| 02 | Immutable historical financial snapshots and explicit correction/refund/audit events |
+| 03 | Shared PostgreSQL tenant schema, composite tenant FKs, forced RLS and least-privileged app role |
+| 04 | Secure server sessions, CSRF prevention and per-API authorization |
+| 05 | Atomic invoice number, invoice/lines, payment, stock, audit and idempotency response |
+| 06 | Cashier own-today and owner-only financial report boundary on server |
+| 07 | Forward schema evolution; migration ledger/checksum/lock target is OPEN F1 |
+| 08 | Reprint reads existing invoice; branding currently comes from live shop settings |
+| 09 | Merchant sales and platform subscriptions are distinct; renewal is manual without verified PSP charging |
+| 10 | Local QA/Git workflow; GitHub private source backup, no Actions/CI |
+| 11 | Coherent report snapshot and separate sale/collection/refund dates; OPEN F3/F4 |
+| 12 | Whole-application recovery, explicit RPO/RTO and bounded DB waits; OPEN F2/F6 |
+
+## Reliability limits and next work
+
+Shared transaction helper currently uses plain BEGIN and an eight-connection pool. Migrator replays its SQL list. Version tracking, read-only report snapshots and timeout/retry improvements are follow-up work, not delivered safeguards. Acceptance conditions: [F1–F9 register](50-ENGINEERING-GUARDRAILS-BN.md).
+
+Single-host Compose is not HA. Daily logical backup is not PITR; validate acceptable downtime/data loss and restore. Indexes alone do not establish supported shop count—measure representative query plans, concurrent checkout and report latency.
+
+## Primary sources
+
+[PostgreSQL RLS](https://www.postgresql.org/docs/18/ddl-rowsecurity.html), [isolation](https://www.postgresql.org/docs/18/transaction-iso.html), [PITR](https://www.postgresql.org/docs/18/continuous-archiving.html), [Fastify TypeScript](https://fastify.dev/docs/latest/Reference/TypeScript/).

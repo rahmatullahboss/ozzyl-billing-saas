@@ -1,44 +1,70 @@
-# 03 — Minimal PostgreSQL billing schema and invariants
-## V1 tables ONLY
-control.users(id, email unique, password_hash, status, email_verified_at, created_at)
-control.sessions(id, user_id, secret_hash, expires_at, revoked_at)
-control.shops(id, slug unique, display_name, timezone, currency, status, owner_user_id)
-control.memberships(id, shop_id, user_id, role enum owner/cashier, status, unique(shop_id,user_id))
-control.plans(id, code, version, limits, active)
-control.subscriptions(id, shop_id unique, plan_id, status, starts_at, expires_at, grace_ends_at, version)
-billing.invoices(id, shop_id, invoice_no, cashier_user_id, status posted/voided, original_total_minor, discount_minor, total_minor, paid_minor, currency, issued_at, voided_at, voided_by, void_reason, unique(shop_id, invoice_no))
-billing.invoice_lines(id, shop_id, invoice_id, line_no, description_snapshot, quantity DECIMAL(12,3), unit_price_minor BIGINT, line_total_minor BIGINT)
-billing.payments(id, shop_id, invoice_id, method cash/manual_mobile/manual_bank, amount_minor BIGINT, reference nullable, recorded_at)
-billing.invoice_counter(shop_id primary key, next_no BIGINT)
-billing.idempotency(shop_id, action, idem_key, body_hash, result_snapshot, created_at, unique(shop_id,action,idem_key))
-billing.audit_log(id, shop_id, actor_id, action, target_type, target_id, before/after_summary, reason, at)
-optional control.platform_audit for super-admin actions. All IDs UUID; no tenant/customer financial records in Git.
+# 03 — Current PostgreSQL data model, tenancy and invariants
 
-## No inventory anywhere in V1
-No product, sku, stock balance/movement, supplier, purchase, variant, tax EFD certification, expense, due ledger, shifts or accounting chart of accounts. New invoice lines are NOT stock-managed.
+**Updated:** 2026-11-06. Source baseline: main `0a1361f`, through `021_invoice_discount.sql`. Actual schema: `sql/`; runner: `src/migrate.ts`. Inspect live schema separately. Read [engineering guardrails](50-ENGINEERING-GUARDRAILS-BN.md) before changes.
 
-## Financial arithmetic
-Store money as integer *poisha*; qty exact decimal; unit price minor-unit integer (per billing unit); policy: amount_minor = round_half_up(qty × unit_price_minor) once per line, apply authorized discount, then sum. For unusually fractional units, use decimal arithmetic library, never binary float. Tax profile: simple receipt only unless compliant fiscal integration approved. **Example:** 2.000 × ৳150.00 + 1.000 × ৳75.00 => ৳375.00. Exact integer minor values: 30000 + 7500 = 37500.
+## Actual tables
 
-## Tenant rules
-Every billing row includes shop_id. Primary/unique/foreign keys constrained with shop_id where feasible so a B record cannot reference an A invoice. App checks membership + role + subscription before SQL. RLS enabled/forced with transaction-local shop ID and least-privilege DB role. Set LOCAL app.shop_id only AFTER authenticated membership verification. In pooled connections never use global/session-scoped shop SET. No platform-admin bypass of merchant invoices by default.
+Tables use `public`. Original proposed `control.*`/`billing.*`, `plans`, `subscriptions`, `invoice_counter`, `payments` and `audit_log` names are not the implemented schema. Entitlement is stored on `shops` with platform settings/audit; tenant key is `shop_id`.
 
-## Posting transaction
-BEGIN;
-1. Validate auth, shop membership, cashier permission, entitlement and payload.
-2. Claim (shop_id,'post_invoice', Idempotency-Key) uniquely; same body returns previous stored result, different body conflicts.
-3. Lock/increment invoice_counter row to allocate monotonic shop sequence; note sequence may have gaps only if policy explicitly allows cancellation/rollbacks.
-4. Insert invoice, immutable lines, matching fully-paid payment record(s), audit and idempotency final result atomically.
-5. COMMIT and return response. Printing is separate GET.
-Concurrency: bounded whole-transaction retry on 40001/40P01, same idempotency key. Never return invoice if commit failed. Never mutate posted amounts for a correction.
+| Domain | Implemented tables | Forced RLS in source |
+|---|---|---|
+| Identity | users, sessions, identity_tokens, google_identities, google_auth_nonces | No; shared identity/auth boundary |
+| Tenant/control | shops, memberships, platform_admins, platform_subscription_audit, platform_settings, platform_settings_audit, platform_policy_audit, platform_google_config_audit | No; explicit control-plane authorization |
+| Billing | invoices, invoice_lines, invoice_payments, idempotency_keys, audit_events | Yes, all five |
+| Counter | invoice_sequences | No; OPEN F8 |
+| Catalog/stock | catalog_products, catalog_categories, stock_movements | Yes |
+| Expenses | expense_categories, expenses, expense_payments | Yes |
+| Media | product_media, product_media_events | Yes |
+| Refund/tax | refund_records, shop_tax_policies, invoice_tax_snapshots | Yes |
 
-## Void
-Owner-only command locks invoice; append void audit and one uniquely-linked reversing effect; status marks voided and reports use posted minus void exactly once. Repeated void same idempotency returns previous result. No DELETE of financial history.
+Baseline: 30 table definitions and 16 distinct forced-RLS tables. Update the recovery manifest with schema evolution; these are not permanent acceptance constants.
 
-## Future inventory compatibility
-Later products table and optional invoice_lines.product_id reference can be added. Existing descriptions/prices/totals remain self-contained, and no retroactive stock deduction for old bills. Product catalog is optional input to a new line, never source of historic invoice truth.
+## Relations and evidence
 
-## Indexes
-(shop_id, issued_at DESC), (shop_id, cashier_user_id, issued_at DESC), (shop_id, invoice_no), (shop_id, invoice_id). Validate query plans with representative shops.
+- `memberships` PK `(shop_id,user_id)`; OWNER/CASHIER with active/revocation evidence.
+- `invoices`: UUID id, shop-unique invoice_no, cashier, total/paid poisha, POSTED/VOIDED/REFUNDED status/void metadata; discount amount/mode/rate in 021.
+- `invoice_lines`: description, NUMERIC(12,3) quantity, integer unit price/line total, optional product identity. Composite invoice/product FKs include shop_id. Current catalog price never reconstructs old financial amounts.
+- `invoice_payments`: invoice/method/amount. Legacy rows have no later-collection date/actor/reference fields. Full-paid checkout enforces payment sum=total in server transaction.
+- `invoice_sequences`: last_number per shop updated atomically. `idempotency_keys`: unique shop/action/key, request hash and response.
+- `stock_movements`: signed delta, before/after, actor, optional invoice-line and unique reversal link; DB arithmetic checks. One-SALE-per-line uniqueness must evolve explicitly for partial handovers.
+- `expenses`: amount/paid cache/status/category/spent_on. Immutable expense_payments has payment date/method/actor. Payment recording locks expense; current API denies void after any payment.
+- `refund_records`: one full recorded refund per shop/invoice with recorded_at/method. Original payments remain intact; no external reversal.
+- `invoice_tax_snapshots`: subtotal/tax/total/rate/version evidence when authorized QA tax applies; production activation OFF.
+- Product-media metadata stores private object key/hash; bytes live separately. Retained immutable objects protect recovery snapshots.
 
-Source: https://www.postgresql.org/docs/current/ddl-rowsecurity.html
+## Tenant/access rules
+
+Authenticate actor/membership before scoped SQL. Financial mutations must revalidate mutable authorization evidence with appropriate consistent locks. `src/db.ts` uses transaction-local app.shop_id; never session-level tenant context on pooled connections.
+
+Use explicit filters + RLS + composite tenant FKs. Cashier ownership/day policy is API-enforced; RLS is not a replacement. Global users/control tables cannot receive generic shop policy blindly. Runtime ozzyl_app must remain non-owner/NOSUPERUSER/NOBYPASSRLS; bootstrap/migrations use separate owner credentials.
+
+Financial column grants restrict historical mutations/deletion. Some relations, such as invoice cashier to global users and stock reversal linkage, are not tenant-composite constraints; preserve service contracts and evaluate F5/F8.
+
+## Atomic posting/reversal
+
+1. Validate exact quantity/price; half-up round once per line, then bill discount and applicable tax.
+2. Begin tenant transaction; verify membership/subscription; claim actor-scoped idempotency/hash.
+3. Allocate invoice number; insert snapshots; lock sorted product IDs and apply valid stock effects.
+4. Insert payments, audit and completed idempotency response; commit before success. Print separately.
+5. Owner void/full refund lock invoice, validate state, reverse original SALE once and append audit/refund evidence. Never rewrite original money/payment history.
+
+## Implemented protection versus open requirements
+
+| Invariant | Baseline | Remaining work |
+|---|---|---|
+| Exact lines/payment matches checkout | Server computation + transaction | F5 alternate-writer/cross-row protections |
+| Tenant invoice/product relationship | Composite FK + RLS | F8 counter RLS/control privilege contract |
+| No negative tracked stock | Product locks/checks/movement ledger | Preserve under reservations/partial delivery |
+| One full refund/reversal | Invoice lock + unique constraints | F4 event-date reports |
+| Internally coherent multi-query report | Plain BEGIN | F3 coherent read snapshot |
+| Large aggregate exactness | Invoice safe bound; some Number aggregates | F7 checked/string contract |
+| Schema upgrade history | Replayed SQL list + replay guards | F1 ledger/checksum/migrator lock |
+| Application recovery | Logical restore + partial integrity/RLS checks | F2 complete manifest/role/grants/business/API probes |
+
+Proposed currency/timezone columns do not exist in baseline invoices/shops. Baseline receipt/report is BDT/Asia-Dhaka; multi-currency/timezone needs a migration/API contract. No customer/due/delivery tables at this baseline; follow [credit/delivery contract](44-CREDIT-SALES-DELIVERY-MASTER-CONTRACT-BN.md), not UI-only relaxation.
+
+## Required future DB validation
+
+Use disposable fresh and restored-copy databases. Check upgrade/re-run, roles/grants, two-tenant RLS/composite-FK rejection; last-unit/payment/refund/retry concurrency; financial/stock reconciliation and recovery manifest. Inspect representative query plans. Record exact SHA/commands/PASS/FAIL/SKIP; unavailable DB is not PASS.
+
+[PostgreSQL RLS](https://www.postgresql.org/docs/18/ddl-rowsecurity.html), [constraints](https://www.postgresql.org/docs/18/ddl-constraints.html), [isolation](https://www.postgresql.org/docs/18/transaction-iso.html).
