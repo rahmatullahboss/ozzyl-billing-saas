@@ -13,7 +13,7 @@ export async function migrate() {
       await client.query("CREATE ROLE ozzyl_app LOGIN PASSWORD '" + escaped + "' NOSUPERUSER NOBYPASSRLS");
     }
     await client.query('BEGIN');
-    for (const filename of ['001_init.sql','002_platform.sql','003_identity.sql','005_catalog_receipts.sql','006_stock_barcodes.sql','007_invoice_templates.sql','008_subscription_control.sql','009_google_identity.sql','011_retail_catalog.sql']) {
+    for (const filename of ['001_init.sql','002_platform.sql','003_identity.sql','005_catalog_receipts.sql','006_stock_barcodes.sql','007_invoice_templates.sql','008_subscription_control.sql','009_google_identity.sql','011_retail_catalog.sql','012_product_media.sql','013_stock_intelligence.sql','014_audit_ip.sql','016_tax_policy.sql']) {
       const sql = await readFile(new URL('../sql/'+filename, import.meta.url), 'utf8');
       await client.query(sql);
     }

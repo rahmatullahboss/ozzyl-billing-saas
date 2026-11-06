@@ -61,7 +61,7 @@ async function audit(tx:PoolClient,shopId:string,actorId:string,action:string,ta
     [shopId,actorId,action,targetId,JSON.stringify(detail)]);
 }
 function statusFor(item:TargetRow):StaffLifecycleStatus{
-  if(item.active)return 'ACTIVE';
+  if(item.active&&!item.invite_revoked_at)return 'ACTIVE';
   if(!item.email_verified_at && item.password_hash==='!INVITED!')
     return item.invite_revoked_at?'INVITATION_REVOKED':'PENDING_INVITATION';
   return 'DISABLED';

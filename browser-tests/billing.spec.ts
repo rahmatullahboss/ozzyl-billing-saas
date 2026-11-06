@@ -92,9 +92,10 @@ test('real browser: owner creates cashier, cashier bills, owner reports and CSV'
   await expect(page.locator('.insight-metric').first()).toContainText('৳0.00');
   await expect(page.getByRole('dialog',{name:'রসিদ'})).toHaveCount(0);
   await page.getByRole('button',{name:'কর্মচারী',exact:true}).click();
-  page.once('dialog',dialog=>dialog.accept());
-  await page.getByRole('button',{name:'অ্যাক্সেস বন্ধ'}).click();
-  await expect(page.locator('.break-row').filter({hasText:cashierEmail}).locator('.status')).toHaveText('বন্ধ');
+  await page.locator('.retail-staff-row').filter({hasText:cashierEmail}).getByRole('button',{name:'বন্ধ করুন'}).click();
+  await page.getByRole('textbox',{name:/কারণ/}).fill('QA Security disable for regression');
+  await page.getByRole('button',{name:'নিশ্চিত করুন'}).click();
+  await expect(page.locator('.retail-staff-row').filter({hasText:cashierEmail}).locator('.retail-staff-status')).toHaveText('বন্ধ');
   await page.getByRole('button',{name:'লগআউট'}).click();
   await page.getByLabel('ইমেইল').fill(cashierEmail);
   await page.getByLabel('পাসওয়ার্ড').fill(password);

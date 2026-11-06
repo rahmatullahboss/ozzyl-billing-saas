@@ -1,0 +1,15 @@
+# Optional private media storage overlay; use ONLY after the host directory exists,
+# is durable, non-symlinked, mode 0700, and owned by the runtime's node UID/GID 1000.
+# Do not enable until backup/restore covers BOTH PostgreSQL and media files.
+services:
+  app:
+    environment:
+      OZZYL_MEDIA_STORAGE: local
+      OZZYL_MEDIA_DIR: /app/product-media
+    volumes:
+      - type: bind
+        source: ${BILLING_MEDIA_HOST_DIR:?Pre-provision a private durable media directory}
+        target: /app/product-media
+        read_only: false
+        bind:
+          create_host_path: false

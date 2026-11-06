@@ -6,6 +6,7 @@ import type {PrintPaper,ReceiptTemplate} from './StoreTools.js';
 /** Presentation-only data from the authorised invoice API. Amounts are never recalculated for posting. */
 export type PrintableInvoice={
   number:string;issuedAt:string;status:string;totalMinor:number;
+  subtotalMinor?:number;taxMinor?:number;taxRateBps?:number;
   storeName:string;storeAddress:string;storePhone:string;storeLogoDataUrl:string|null;footer:string;
   lines:{description:string;quantity:string;unitPriceMinor:number;lineTotalMinor:number}[];
   payments:{method:string;amountMinor:number}[];
@@ -71,6 +72,7 @@ function ThermalInvoice({bill,template}:{bill:PrintableInvoice;template:ReceiptT
       <span><small>তারিখ ও সময়</small><b>{dateText(bill.issuedAt)}</b></span></div>
     <ItemLines bill={bill}/>
     <div className="receipt-summary">
+      {!!bill.taxMinor&&<><div className="r-pay"><span>পণ্য/সেবার মূল্য</span><strong>{formatBDT(bill.subtotalMinor??bill.totalMinor-bill.taxMinor)}</strong></div><div className="r-pay"><span>কর ({((bill.taxRateBps??0)/100).toFixed(2)}%)</span><strong>{formatBDT(bill.taxMinor)}</strong></div></>}
       <div className="r-total"><span>সর্বমোট</span><strong>{formatBDT(bill.totalMinor)}</strong></div>
       {bill.payments.map((payment,i)=><div className="r-pay" key={i}><span>{paidType(payment.method)}</span><strong>{formatBDT(payment.amountMinor)}</strong></div>)}
       <div className="r-pay"><span>পরিশোধিত</span><strong>{formatBDT(amountPaid(bill))}</strong></div>
@@ -108,6 +110,7 @@ export function InvoicePaper({bill,template,paper}:{bill:PrintableInvoice;templa
           <p className="invoice-payment-unavailable">পেমেন্টের তথ্য নেই</p>}
       </section>
       <section className="receipt-summary" aria-label="বিলের সর্বমোট">
+        {!!bill.taxMinor&&<><div className="r-pay"><span>পণ্য/সেবার মূল্য</span><strong>{formatBDT(bill.subtotalMinor??bill.totalMinor-bill.taxMinor)}</strong></div><div className="r-pay"><span>কর ({((bill.taxRateBps??0)/100).toFixed(2)}%)</span><strong>{formatBDT(bill.taxMinor)}</strong></div></>}
         <div className="r-total"><span>সর্বমোট <small>INVOICE TOTAL</small></span>
           <strong>{formatBDT(bill.totalMinor)}</strong></div>
         <div className="r-pay"><span>পরিশোধিত</span><strong>{formatBDT(paid)}</strong></div>

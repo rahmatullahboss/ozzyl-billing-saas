@@ -7,7 +7,7 @@ type ActionKind='disable'|'reactivate'|'reissue-invitation';
 type Mutation={userId:string;kind:ActionKind};
 type ApiError={code?:string;message?:string};
 const statusName:Record<StaffLifecycleStatus,string>={
-  ACTIVE:'সক্রিয়',DISABLED:'বন্ধ',PENDING_INVITATION:'আমন্ত্রণ অপেক্ষমাণ',
+  ACTIVE:'সক্রিয়',DISABLED:'বন্ধ',PENDING_INVITATION:'আমন্ত্রণ বাকি',
   INVITATION_REVOKED:'আমন্ত্রণ বাতিল',PENDING_REACTIVATION:'পুনঃসক্রিয়করণ অপেক্ষমাণ'
 };
 async function fetchJson<T>(url:string,method='GET',body?:unknown):Promise<T>{
@@ -22,7 +22,7 @@ function actionTitle(kind:ActionKind){
   return kind==='disable'?'কর্মীর প্রবেশাধিকার বন্ধ করুন':
     kind==='reactivate'?'নতুন অনুমোদন লিংক পাঠান':'নতুন আমন্ত্রণ পাঠান';
 }
-export function StaffRestoreAction({shopId,onChanged}:{shopId:string;onChanged?:()=>void}){
+export function StaffRestoreAction({shopId,onChanged,refreshKey=0}:{shopId:string;onChanged?:()=>void;refreshKey?:number}){
   const [staff,setStaff]=useState<StaffLifecycleRow[]>([]);
   const [loading,setLoading]=useState(true);
   const [busy,setBusy]=useState(false);
@@ -42,7 +42,7 @@ export function StaffRestoreAction({shopId,onChanged}:{shopId:string;onChanged?:
       .catch(e=>{if(live)setError((e as Error).message);})
       .finally(()=>{if(live)setLoading(false);});
     return()=>{live=false;};
-  },[shopId]);
+  },[shopId,refreshKey]);
   function choose(userId:string,kind:ActionKind){
     setSelected({userId,kind});setReason('');setError('');setNotice('');
   }
@@ -81,7 +81,7 @@ export function StaffRestoreAction({shopId,onChanged}:{shopId:string;onChanged?:
     <label className="retail-staff-filter">অবস্থা অনুযায়ী দেখুন
       <select value={statusFilter} onChange={e=>setStatusFilter(e.target.value as typeof statusFilter)}>
         <option value="ALL">সব কর্মী</option>
-        {Object.entries(statusName).map(([key,label])=><option value={key} key={key}>{label}</option>)}
+        {Object.entries(statusName).map(([key,label])=><option value={key} key={key}>{key==='PENDING_INVITATION'?'অপেক্ষমাণ আমন্ত্রণ':'ফিল্টার: '+label}</option>)}
       </select>
     </label>
     {error&&<p role="alert" className="retail-staff-feedback error"><AlertCircle size={16}/>{error}</p>}
@@ -105,7 +105,7 @@ export function StaffRestoreAction({shopId,onChanged}:{shopId:string;onChanged?:
             {member.role==='CASHIER'&&member.status==='PENDING_REACTIVATION'&&
               <button type="button" onClick={()=>choose(member.id,'disable')} disabled={busy}><UserRoundX size={16}/> অনুরোধ বাতিল</button>}
             {member.role==='CASHIER'&&(member.status==='PENDING_INVITATION'||member.status==='INVITATION_REVOKED')&&
-              <button type="button" onClick={()=>choose(member.id,'reissue-invitation')} disabled={busy}><Send size={16}/> আমন্ত্রণ পাঠান</button>}
+              <button type="button" onClick={()=>choose(member.id,'reissue-invitation')} disabled={busy}><Send size={16}/> আবার আমন্ত্রণ</button>}
           </div>
         </article>)}
       </div>}

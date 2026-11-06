@@ -18,6 +18,13 @@ import {applySaleStock,reverseInvoiceStock,StockError,MAX_PIECES} from './stock.
 import {verifyGoogleIdToken,type GoogleIdentity} from './google-identity.js';
 import {registerGoogleAuthRoutes,GoogleAuthError} from './google-routes.js';
 import {registerRetailCatalogRoutes} from './retail/catalog-routes.js';
+import {registerProductMediaRoutes} from './retail/media-routes.js';
+import {registerRetailStockAlertsRoutes} from './retail/stock-alert-routes.js';
+import {registerAuditRoutes} from './retail/audit-routes.js';
+import {registerStaffLifecycleRoutes} from './retail/staff-lifecycle-routes.js';
+import {registerTaxRoutes} from './retail/tax-routes.js';
+import {TaxConfirmationSchema} from './retail/tax-schema.js';
+import {TaxError,taxQaActivationAvailable,prepareTaxCheckout,persistInvoiceTaxSnapshot,readInvoiceTaxSnapshot,quoteTax,confirmTaxQuote} from './retail/tax-service.js';
 
 export class HttpError extends Error {
   constructor(public statusCode: number, public code: string, message: string) { super(message); }
@@ -41,7 +48,8 @@ const billInput = z.object({
   payments: z.array(z.object({
     method: z.enum(['CASH','MANUAL_MOBILE','MANUAL_BANK']),
     amountMinor: z.number().int().safe().nonnegative()
-  })).min(1).max(3)
+  })).min(1).max(3),
+  taxConfirmation:TaxConfirmationSchema.optional()
 });
 const paperInput=z.enum(['POS58','POS80','A5','A4','LETTER']);
 const templateInput=z.enum(['classic','minimal','modern','ledger','blue','emerald']);
@@ -137,6 +145,7 @@ async function loadBill(member: ShopActor, billId: string) {
     if (!invoice.rowCount) return null;
     const lines = await tx.query('SELECT description,quantity::text AS quantity,unit_price_minor,total_minor FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2 ORDER BY line_no',[member.shopId,billId]);
     const payments = await tx.query('SELECT method, amount_minor FROM invoice_payments WHERE shop_id=$1 AND invoice_id=$2',[member.shopId,billId]);
+    const taxSnapshot=taxQaActivationAvailable()?await readInvoiceTaxSnapshot(tx,member.shopId,billId):null;
     const branding=await tx.query('SELECT name,receipt_address,receipt_phone,receipt_footer,receipt_logo_data_url,default_paper,default_template FROM shops WHERE id=$1',[member.shopId]);
     const profile=branding.rows[0];
     return {
@@ -146,7 +155,8 @@ async function loadBill(member: ShopActor, billId: string) {
       storeLogoDataUrl:profile?.receipt_logo_data_url??null,footer:profile?.receipt_footer??'ধন্যবাদ, আবার আসবেন।',
       defaultPaper:profile?.default_paper??'POS80',defaultTemplate:profile?.default_template??'classic',
       lines: lines.rows.map(x=>({description:x.description,quantity:x.quantity,unitPriceMinor:Number(x.unit_price_minor),lineTotalMinor:Number(x.total_minor)})),
-      payments: payments.rows.map(x=>({method:x.method,amountMinor:Number(x.amount_minor)}))
+      payments: payments.rows.map(x=>({method:x.method,amountMinor:Number(x.amount_minor)})),
+      ...(taxSnapshot?{subtotalMinor:taxSnapshot.subtotalMinor,taxMinor:taxSnapshot.taxMinor,taxRateBps:taxSnapshot.rateBps}:{})
     };
   });
 }
@@ -180,7 +190,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   });
   app.setErrorHandler((error,request,reply)=>{
     if (error instanceof ZodError) return reply.code(422).send({code:'VALIDATION_ERROR',message:'ফর্মের তথ্য সঠিক নয়'});
-    if (error instanceof HttpError || error instanceof StockError || error instanceof GoogleAuthError) return reply.code(error.statusCode).send({code:error.code,message:error.message});
+    if (error instanceof HttpError || error instanceof StockError || error instanceof GoogleAuthError || error instanceof TaxError) return reply.code(error.statusCode).send({code:error.code,message:error.message});
     if (error && typeof error === 'object' && 'statusCode' in error && typeof error.statusCode === 'number' && error.statusCode < 500) return reply.code(error.statusCode).send({code:'INVALID_REQUEST',message:'অনুরোধ সঠিক নয়'});
     request.log.error({err:error},'Request failed');
     return reply.code(500).send({code:'INTERNAL_ERROR',message:'সার্ভারে সমস্যা হয়েছে'});
@@ -193,6 +203,11 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   });
   await registerGoogleAuthRoutes(app,options?.googleVerifier??verifyGoogleIdToken);
   await registerRetailCatalogRoutes(app);
+  await registerProductMediaRoutes(app);
+  registerRetailStockAlertsRoutes(app);
+  await registerAuditRoutes(app);
+  registerStaffLifecycleRoutes(app);
+  await registerTaxRoutes(app);
   app.get('/api/ready', async (_request,reply)=>{
     try {
       const schema=await pool.query("SELECT to_regclass('public.invoices') IS NOT NULL AS invoices, to_regclass('public.users') IS NOT NULL AS users");
@@ -359,7 +374,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   });
   app.get('/api/me', async (request)=>{
     const actor=await requireActor(request);
-    const r=await pool.query("SELECT m.shop_id, m.role, s.name, s.active_until,s.created_at,s.trial_days_granted,s.subscription_mode,s.subscription_kind,s.subscription_disabled_at FROM memberships m JOIN shops s ON s.id=m.shop_id WHERE m.user_id=$1 AND m.active=true ORDER BY s.created_at",[actor.id]);
+    const r=await pool.query("SELECT m.shop_id, m.role, s.name, s.active_until,s.created_at,s.trial_days_granted,s.subscription_mode,s.subscription_kind,s.subscription_disabled_at FROM memberships m JOIN shops s ON s.id=m.shop_id WHERE m.user_id=$1 AND m.active=true AND m.invite_revoked_at IS NULL ORDER BY s.created_at",[actor.id]);
     const platform=await pool.query('SELECT 1 FROM platform_admins WHERE user_id=$1 AND enabled=true',[actor.id]);
     const identity=await pool.query("SELECT (password_hash LIKE '$argon2%') AS has_password, EXISTS(SELECT 1 FROM google_identities WHERE user_id=$1) AS google_connected FROM users WHERE id=$1",[actor.id]);
     return {user:{...actor,hasPassword:identity.rows[0].has_password,googleConnected:identity.rows[0].google_connected},shops:r.rows.map(x=>({id:x.shop_id,name:x.name,role:x.role,activeUntil:x.active_until,
@@ -810,15 +825,14 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     const body=billInput.parse(request.body);
     const computed=calculateLines(body.lines as BillLine[]);
     const paymentsTotal=body.payments.reduce((s,p)=>s+BigInt(p.amountMinor),0n);
-    if (paymentsTotal!==BigInt(computed.totalMinor)) bad('PAYMENT_MISMATCH','বিলের মোট ও পরিশোধের পরিমাণ সমান নয়',422);
     const key=request.headers['idempotency-key'];
     if (typeof key!=='string' || !/^[A-Za-z0-9_-]{16,100}$/.test(key)) bad('IDEMPOTENCY_REQUIRED','বিলের নিরাপদ রিকোয়েস্ট আইডি নেই',422);
     const action='post_bill_'+actor.id;
-    const hash=createHash('sha256').update(JSON.stringify({lines:computed.lines.map((line,i)=>({...line,productId:body.lines[i].productId??null})),payments:body.payments})).digest('hex');
+    const hash=createHash('sha256').update(JSON.stringify({lines:computed.lines.map((line,i)=>({...line,productId:body.lines[i].productId??null})),payments:body.payments,taxConfirmation:body.taxConfirmation})).digest('hex');
     const result=await scopedTx(shopId,async tx=>{
       // Revalidate membership and subscription while holding shop row lock.
       const lock=await tx.query('SELECT active_until,subscription_mode,subscription_disabled_at FROM shops WHERE id=$1 FOR SHARE',[shopId]);
-      const member=await tx.query('SELECT active FROM memberships WHERE shop_id=$1 AND user_id=$2',[shopId,actor.id]);
+      const member=await tx.query('SELECT active FROM memberships WHERE shop_id=$1 AND user_id=$2 AND invite_revoked_at IS NULL',[shopId,actor.id]);
       if (!member.rowCount || !member.rows[0].active) bad('FORBIDDEN','অনুমতি বাতিল হয়েছে',403);
       if (!lock.rowCount || lock.rows[0].subscription_disabled_at ||
         (lock.rows[0].subscription_mode!=='ONGOING'&&lock.rows[0].active_until<=new Date()))
@@ -827,9 +841,16 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       const idem=await tx.query('SELECT request_hash,response_json FROM idempotency_keys WHERE shop_id=$1 AND action=$2 AND idem_key=$3 FOR UPDATE',[shopId,action,key]);
       if (idem.rows[0].request_hash!==hash) bad('IDEMPOTENCY_MISMATCH','একই রিকোয়েস্ট আইডিতে ভিন্ন বিল পাঠানো হয়েছে',409);
       if (idem.rows[0].response_json) return {...idem.rows[0].response_json,replayed:true};
+      // Tax is forcibly unavailable in production. QA uses the current locked
+      // shop policy and explicit server-issued confirmation before any invoice write.
+      const taxQuote=taxQaActivationAvailable()
+        ?await prepareTaxCheckout(tx,shopId,computed.totalMinor,body.taxConfirmation)
+        :quoteTax(computed.totalMinor,{enabled:false,rateBps:0,version:'0'});
+      if(!taxQaActivationAvailable())confirmTaxQuote(taxQuote,body.taxConfirmation);
+      if(paymentsTotal!==BigInt(taxQuote.totalMinor))bad('PAYMENT_MISMATCH','বিলের মোট ও পরিশোধের পরিমাণ সমান নয়',422);
       const seq=await tx.query('INSERT INTO invoice_sequences(shop_id,last_number) VALUES($1,1) ON CONFLICT(shop_id) DO UPDATE SET last_number=invoice_sequences.last_number+1 RETURNING last_number',[shopId]);
       const no=seq.rows[0].last_number;
-      const inv=await tx.query('INSERT INTO invoices(shop_id,invoice_no,cashier_user_id,total_minor,paid_minor) VALUES($1,$2,$3,$4,$4) RETURNING id,created_at',[shopId,no,actor.id,computed.totalMinor]);
+      const inv=await tx.query('INSERT INTO invoices(shop_id,invoice_no,cashier_user_id,total_minor,paid_minor) VALUES($1,$2,$3,$4,$4) RETURNING id,created_at',[shopId,no,actor.id,taxQuote.totalMinor]);
       const billId=inv.rows[0].id;
       const stockLines=[];
       for (const [i,line] of computed.lines.entries()) {
@@ -840,12 +861,13 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
         stockLines.push({invoiceLineId:saved.rows[0].id,productId:body.lines[i].productId,description:line.description,quantity:line.quantity});
       }
       await applySaleStock(tx,shopId,actor.id,stockLines);
+      if(taxQuote.enabled)await persistInvoiceTaxSnapshot(tx,shopId,billId,taxQuote);
       for (const payment of body.payments) await tx.query(
         'INSERT INTO invoice_payments(shop_id,invoice_id,method,amount_minor) VALUES($1,$2,$3,$4)',
         [shopId,billId,payment.method,payment.amountMinor]
       );
       await tx.query("INSERT INTO audit_events(shop_id,user_id,action,target_id) VALUES($1,$2,'BILL_POSTED',$3)",[shopId,actor.id,billId]);
-      const output={id:billId,number:String(no).padStart(6,'0'),status:'POSTED',totalMinor:computed.totalMinor,paidMinor:computed.totalMinor,issuedAt:inv.rows[0].created_at};
+      const output={id:billId,number:String(no).padStart(6,'0'),status:'POSTED',totalMinor:taxQuote.totalMinor,paidMinor:taxQuote.totalMinor,issuedAt:inv.rows[0].created_at};
       await tx.query('UPDATE idempotency_keys SET response_json=$1 WHERE shop_id=$2 AND action=$3 AND idem_key=$4',[JSON.stringify(output),shopId,action,key]);
       return output;
     });

@@ -2,6 +2,8 @@ import React,{useEffect,useRef,useState} from 'react';
 import {Check,ImagePlus,PackagePlus,Save,Search,RotateCcw,Palette,Barcode,Boxes,PackageCheck,PackageX,Printer,Pencil,History,Plus,SlidersHorizontal,ChevronUp} from 'lucide-react';
 import {formatBDT,takaToMinor} from '../src/money.js';
 import {InvoicePaper,InvoiceTemplateGallery,previewInvoice} from './InvoiceTemplates.js';
+import {ProductImageEditor} from './retail/ProductImageEditor.js';
+import {ProductImageThumbnail} from './retail/ProductImageThumbnail.js';
 import './catalog-refresh.css';
 const StockLabels=React.lazy(async()=>({default:(await import('./StockLabels.js')).StockLabels}));
 
@@ -15,7 +17,7 @@ export const templateOptions:{value:ReceiptTemplate;label:string;detail:string;c
   {value:'blue',label:'Corporate Blue',detail:'ইন্টারন্যাশনাল ব্যবসায়িক ডিজাইন',color:true},
   {value:'emerald',label:'Emerald Signature',detail:'সফট সবুজ, আধুনিক ব্র্যান্ডিং',color:true}
 ];
-export type ShopProduct={id:string;name:string;sku:string;unitPriceMinor:number;active:boolean;trackStock:boolean;stockOnHand:number;barcodeCode:string};
+export type ShopProduct={id:string;name:string;sku:string;unitPriceMinor:number;active:boolean;trackStock:boolean;stockOnHand:number;barcodeCode:string;imageUrl?:string};
 export type ShopBranding={
   name:string;address:string;phone:string;footer:string;
   logoDataUrl:string|null;defaultPaper:PrintPaper;defaultTemplate:ReceiptTemplate
@@ -41,7 +43,7 @@ export async function listCatalog(shopId:string):Promise<ShopProduct[]>{
 }
 function priceText(n:number){return (n/100).toFixed(2);}
 
-export function ProductCatalog({shopId,onSaved}:{shopId:string;onSaved?:()=>void}){
+export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjustmentOpened}:{shopId:string;onSaved?:()=>void;stockAdjustProductId?:string|null;onStockAdjustmentOpened?:()=>void}){
   const [items,setItems]=useState<ShopProduct[]>([]);
   const [name,setName]=useState(''),[sku,setSku]=useState(''),[price,setPrice]=useState('');
   const [editing,setEditing]=useState<string|null>(null);
@@ -49,6 +51,8 @@ export function ProductCatalog({shopId,onSaved}:{shopId:string;onSaved?:()=>void
   const [confirmStockResume,setConfirmStockResume]=useState(false);
   const [selected,setSelected]=useState<string[]>([]),[printSelection,setPrintSelection]=useState<ShopProduct[]>([]);
   const [adjusting,setAdjusting]=useState<ShopProduct|null>(null);
+  const [imageProductId,setImageProductId]=useState<string|null>(null);
+  const [imageRevision,setImageRevision]=useState(0);
   const [movementKind,setMovementKind]=useState<'IN'|'OUT'|'CORRECTION'>('IN'),[movementQty,setMovementQty]=useState('1'),[movementReason,setMovementReason]=useState('');
   const [history,setHistory]=useState<{product:ShopProduct;rows:{kind:string;deltaPieces:number;beforePieces:number;afterPieces:number;reason:string;createdAt:string}[]}|null>(null);
   const [filter,setFilter]=useState('');
@@ -62,6 +66,7 @@ export function ProductCatalog({shopId,onSaved}:{shopId:string;onSaved?:()=>void
     setItems(result.products);
   }
   useEffect(()=>{setItems([]);void reload().catch(e=>setError(e.message));},[shopId]);
+  useEffect(()=>{if(!stockAdjustProductId)return;const target=items.find(p=>p.id===stockAdjustProductId);if(!target)return;setAdjusting(target);onStockAdjustmentOpened?.();},[stockAdjustProductId,items,onStockAdjustmentOpened]);
   function clear(){setEditing(null);setName('');setSku('');setPrice('');setTrackStock(false);setInitialStock('0');setConfirmStockResume(false);}
   const editingProduct=items.find(p=>p.id===editing);
   const resumingStock=!!editingProduct&&!editingProduct.trackStock&&trackStock;
@@ -184,7 +189,7 @@ export function ProductCatalog({shopId,onSaved}:{shopId:string;onSaved?:()=>void
               <div className="catalog-item-ident">
                 <label className="stock-product-actions catalog-product-title">
                   <input aria-label={p.name+' নির্বাচন'} type="checkbox" checked={selected.includes(p.id)} onChange={e=>setSelected(v=>e.target.checked?[...v.filter(id=>id!==p.id),p.id]:v.filter(id=>id!==p.id))}/>
-                  <span className="catalog-product-icon"><Boxes size={19}/></span>
+                  <span className="catalog-product-icon"><ProductImageThumbnail key={p.id+'-'+imageRevision} shopId={shopId} productId={p.id}/></span>
                   <span className="catalog-product-name"><strong>{p.name}</strong><small>{p.sku||'কোনো SKU নেই'}</small></span>
                 </label>
                 <div className="catalog-badges">
@@ -197,6 +202,7 @@ export function ProductCatalog({shopId,onSaved}:{shopId:string;onSaved?:()=>void
             </div>
             <div className="catalog-actions">
               <button type="button" className="catalog-action-primary" onClick={()=>beginEdit(p)} aria-label={p.name+' সম্পাদনা'}><Pencil size={15}/>সম্পাদনা</button>
+              <button type="button" className="secondary" onClick={()=>setImageProductId(p.id)} aria-label={p.name+' পণ্যের ছবি'}><ImagePlus size={15}/>ছবি</button>
               <button type="button" className="secondary" onClick={()=>setPrintSelection([p])}><Printer size={15}/>বারকোড / লেবেল প্রিন্ট</button>
               <button type="button" className="secondary" disabled={!p.trackStock} onClick={()=>{pendingAdjustment.current=null;setAdjusting(p);setMovementKind('IN');setMovementQty('1');setMovementReason('');}}><PackageCheck size={15}/>স্টক সমন্বয়</button>
               <button type="button" className="text-btn" onClick={()=>void showHistory(p)}><History size={15}/>হিস্টরি</button>
@@ -207,6 +213,7 @@ export function ProductCatalog({shopId,onSaved}:{shopId:string;onSaved?:()=>void
         </div>
       </section>
     </div>
+    {imageProductId&&<div className="stock-modal-backdrop" role="dialog" aria-modal="true" aria-label="পণ্যের ছবি সম্পাদনা"><div className="stock-modal"><button type="button" className="secondary" onClick={()=>setImageProductId(null)}>বন্ধ</button><ProductImageEditor shopId={shopId} productId={imageProductId} onChange={()=>{setImageRevision(v=>v+1);void reload();onSaved?.();}}/></div></div>}
     {adjusting&&<div className="stock-modal-backdrop" role="dialog" aria-label="স্টক সমন্বয়"><div className="stock-modal"><h2>{adjusting.name} — স্টক সমন্বয়</h2><p>বর্তমান স্টক: {adjusting.stockOnHand} পিস</p><form className="tool-fields" onSubmit={e=>void adjustStock(e)}>
       <label>পরিবর্তনের ধরন<select value={movementKind} onChange={e=>setMovementKind(e.target.value as 'IN'|'OUT'|'CORRECTION')}><option value="IN">স্টক যোগ করুন</option><option value="OUT">স্টক বাদ দিন</option><option value="CORRECTION">সঠিক মোট স্টক সেট করুন</option></select></label>
       <label>{movementKind==='CORRECTION'?'সঠিক মোট স্টক':'পিস সংখ্যা'}<input required aria-label="স্টক পিস সংখ্যা" type="number" min={movementKind==='CORRECTION'?'0':'1'} max="1000000000" step="1" value={movementQty} onChange={e=>setMovementQty(e.target.value)}/></label>

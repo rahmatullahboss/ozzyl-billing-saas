@@ -6,7 +6,6 @@ import pg from 'pg';
 import {buildApp} from '../src/app.js';
 import {config} from '../src/config.js';
 import {pool,scopedTx} from '../src/db.js';
-import {registerRetailStockAlertsRoutes} from '../src/retail/stock-alert-routes.js';
 
 const allowedDb='ozzyl_billing_r03_20261106';
 function isolatedDatabaseGuard(){
@@ -20,11 +19,15 @@ function isolatedDatabaseGuard(){
 type Fixture={shopId:string;ownerId:string;ownerCookie:string;cashierId:string;cashierCookie:string};
 const headers={'x-ozzyl-client':'1','content-type':'application/json'};
 test('R03: migration twice, owner-only smart alerts, audited damage, idempotency, sale/void, concurrency and isolation',async t=>{
+  // This adversarial suite is intentionally restricted to its own pre-provisioned QA DB.
+  // Ordinary full-suite runs skip it; run with R03's isolated DB to execute.
+  if(![config.databaseUrl,config.ownerUrl].every(value=>{
+    const u=new URL(value);return u.hostname==='127.0.0.1'&&u.port==='55492'&&decodeURIComponent(u.pathname.slice(1))===allowedDb;
+  })){t.skip('Requires the dedicated isolated R03 QA database');return;}
   isolatedDatabaseGuard();
   const ownerDb=new pg.Client({connectionString:config.ownerUrl});
   await ownerDb.connect();
   const app=await buildApp();
-  registerRetailStockAlertsRoutes(app);
   t.after(async()=>{await app.close();await pool.end();await ownerDb.end();});
   const upgrade=await readFile(new URL('../sql/013_stock_intelligence.sql',import.meta.url),'utf8');
   await ownerDb.query(upgrade);

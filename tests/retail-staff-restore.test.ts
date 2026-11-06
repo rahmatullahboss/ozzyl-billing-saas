@@ -50,7 +50,6 @@ test('R07: isolated PostgreSQL state transitions, session fencing, owner scoping
     await (await import('../src/migrate.js')).migrate();
     ({pool}=await import('../src/db.js'));
     app=await (await import('../src/app.js')).buildApp();
-    (await import('../src/retail/staff-lifecycle-routes.js')).registerStaffLifecycleRoutes(app);
     ownerDb=new pg.Client({connectionString:config.ownerUrl});await ownerDb.connect();
     const tag=randomBytes(5).toString('hex'),pass='synthetic-only-qa-passphrase';
     const headers={'x-ozzyl-client':'1','content-type':'application/json'};
@@ -123,6 +122,16 @@ test('R07: isolated PostgreSQL state transitions, session fencing, owner scoping
     assert.equal((await ownerDb.query('SELECT active FROM memberships WHERE shop_id=$1 AND user_id=$2',[B.shop,cashierId])).rows[0].active,true);
     // Owner cancellation must consume the reactivation link without restoring access.
     assert.equal((await send('POST',endpoint+'/disable',reason,A.cookie)).statusCode,200);
+    // Adversarial DB tampering: active=true must NEVER undo a revoked membership.
+    await ownerDb.query('UPDATE memberships SET active=true WHERE shop_id=$1 AND user_id=$2',[A.shop,cashierId]);
+    const tamperLogin=await send('POST','/api/auth/login',{email:cashEmail,password:pass});
+    assert.equal(tamperLogin.statusCode,200,tamperLogin.body);
+    const tamperSession=session(tamperLogin);
+    const tamperMe=await send('GET','/api/me',undefined,tamperSession);
+    assert.equal(tamperMe.statusCode,200,tamperMe.body);
+    assert.deepEqual(tamperMe.json().shops.map((s:{id:string})=>s.id),[B.shop]);
+    assert.equal((await send('GET','/api/shops/'+A.shop+'/products',undefined,tamperSession)).statusCode,403);
+    await ownerDb.query('UPDATE memberships SET active=false WHERE shop_id=$1 AND user_id=$2',[A.shop,cashierId]);
     assert.equal((await send('POST',endpoint+'/reactivate',reason,A.cookie)).statusCode,200);
     const cancelledToken=await reactivateToken(cashEmail);
     const cancelled=await send('POST',endpoint+'/disable',{reason:'Owner withdrew staff restoration request'},A.cookie);

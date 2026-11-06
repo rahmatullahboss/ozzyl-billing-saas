@@ -30,7 +30,7 @@ export async function shopActor(request: FastifyRequest, shopId: string): Promis
   const actor = await actorFromRequest(request);
   if (!actor) return null;
   const r = await pool.query(
-    'SELECT m.role,s.name AS shop_name,s.active_until,s.subscription_mode,s.subscription_disabled_at FROM memberships m JOIN shops s ON s.id=m.shop_id WHERE m.shop_id=$1 AND m.user_id=$2 AND m.active=true',
+    'SELECT m.role,s.name AS shop_name,s.active_until,s.subscription_mode,s.subscription_disabled_at FROM memberships m JOIN shops s ON s.id=m.shop_id WHERE m.shop_id=$1 AND m.user_id=$2 AND m.active=true AND m.invite_revoked_at IS NULL',
     [shopId, actor.id]
   );
   if (!r.rowCount) return null;
