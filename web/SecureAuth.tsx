@@ -1,6 +1,7 @@
 import React,{useEffect,useState} from 'react';
 import {PasswordField} from './PasswordField.js';
 import {GoogleIdentityButton} from './GoogleIdentityButton.js';
+import {CheckCircle2} from 'lucide-react';
 
 type Mode='login'|'register'|'google-shop'|'forgot'|'pending'|'invite'|'reset'|'verifying';
 async function call(endpoint:string,body:unknown){
@@ -61,7 +62,8 @@ export function SecureAuth({done}:{done:()=>Promise<void>}){
       if(issue.code==='SHOP_NAME_REQUIRED'){
         setGoogleAssertion(assertion);
         setMode('google-shop');
-        setError('Google যাচাই হয়েছে। এখন শুধু আপনার দোকানের নাম লিখুন।');
+        setError('');
+        setNotice('');
       }else setError(issue.message);
     }finally{setBusy(false);}
   }
@@ -102,9 +104,13 @@ export function SecureAuth({done}:{done:()=>Promise<void>}){
     <main className="auth-main"><div className="auth-box">
       <div className="auth-mobile-brand">OZZYL BILLING</div><div className="eyebrow">SECURE ACCOUNT</div>
       <h2>{title}</h2>
-      <p>{pending?'ইমেইলে পাঠানো লিংকটি খুলুন।':tokenMode?'নতুন পাসওয়ার্ড নিজের হাতে সেট করুন।':'ইমেইল যাচাই করে আপনার দোকানের বিলিং শুরু করুন।'}</p>
+      <p>{pending?'ইমেইলে পাঠানো লিংকটি খুলুন।':tokenMode?'নতুন পাসওয়ার্ড নিজের হাতে সেট করুন।':mode==='google-shop'?'আপনার Google পরিচয় যাচাই হয়েছে। দোকান তৈরি করতে আর মাত্র একটি ধাপ বাকি।':'ইমেইল যাচাই করে আপনার দোকানের বিলিং শুরু করুন।'}</p>
       {error&&<div role="alert" className="alert error">{error}</div>}
-      {notice&&<div className="alert success">{notice}</div>}
+      {notice&&<div role="status" className="alert success">{notice}</div>}
+      {mode==='google-shop'&&<div className="google-signup-confirmation" role="status">
+        <CheckCircle2 size={22} aria-hidden="true"/>
+        <div><strong>Google যাচাই সফল!</strong><p>পরবর্তী ধাপ (২/২): আপনার দোকানের নাম লিখে নিচের বাটনে চাপুন।</p></div>
+      </div>}
       {!pending&&<form onSubmit={submit}>
         {mode==='google-shop'&&<label>দোকানের নাম<input required minLength={2} maxLength={100} value={shopName} onChange={e=>setShopName(e.target.value)}/></label>}
         {mode==='register'&&<><label>নাম<input required value={displayName} onChange={e=>setName(e.target.value)}/></label>
