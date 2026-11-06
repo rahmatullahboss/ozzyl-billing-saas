@@ -37,7 +37,16 @@ function recipients(){
     return null;
   return [...new Set(emails)];
 }
-async function deliverAlert(kind,assessment){
+// Per-incident identity prevents deduplication of separate incidents in one
+// reminder window. A changed message gets a distinct key (Resend requires
+// identical payloads for a repeated idempotency key).
+export function alertIdempotencyKey(kind,incidentId,windowSlot,payload){
+  const digest=createHash('sha256').update(JSON.stringify([
+    kind,String(incidentId??'legacy'),windowSlot,payload
+  ])).digest('hex');
+  return 'ozzyl-billing-backup-v2-'+digest.slice(0,40);
+}
+async function deliverAlert(kind,assessment,{incidentId}={}){
   const to=recipients();
   if(!to)return {sent:false,reason:'BILLING_ALERT_TO_NOT_CONFIGURED'};
   const key=process.env.RESEND_API_KEY;
@@ -64,14 +73,14 @@ async function deliverAlert(kind,assessment){
       '\nCheck the restricted backup logs on the authorized server. Never email encryption keys.\n');
   // Six-hour idempotency window: retries dedupe, but later reminders/recoveries stay deliverable.
   const windowSlot=Math.floor(Date.now()/(6*HOUR));
-  const attemptId=createHash('sha256').update(kind+':'+(assessment.requiredSince??'disk')+':'+(assessment.latestTime??assessment.status)+':'+windowSlot).digest('hex');
+  const payload={from,to,subject,text:body};
   try{
     const response=await fetch('https://api.resend.com/emails',{
       method:'POST',headers:{
         Authorization:'Bearer '+key,'Content-Type':'application/json',
-        'Idempotency-Key':'ozzyl-billing-backup-v1-'+attemptId.slice(0,40)
+        'Idempotency-Key':alertIdempotencyKey(kind,incidentId,windowSlot,payload)
       },
-      body:JSON.stringify({from,to,subject,text:body}),
+      body:JSON.stringify(payload),
       signal:AbortSignal.timeout(12000)
     });
     if(!response.ok)return {sent:false,reason:'EMAIL_PROVIDER_REJECTED'};
@@ -87,7 +96,7 @@ async function deliverAlert(kind,assessment){
  */
 export async function nextAlertState({
   bad,wasBad,lastNotifiedAt=0,pendingRecovery=false,pendingFailure=false,
-  now=Date.now(),assessment,failureKind,recoveryKind
+  incidentId=null,now=Date.now(),assessment,failureKind,recoveryKind
 },notify=deliverAlert){
   let lastSent=Number.isFinite(lastNotifiedAt)&&lastNotifiedAt>0?lastNotifiedAt:0;
   let recoveryPending=pendingRecovery===true;
@@ -95,11 +104,13 @@ export async function nextAlertState({
   // previous successful failure message. Keep failed delivery pending so a
   // second failed attempt is not suppressed by the old six-hour timestamp.
   let failurePending=pendingFailure===true||(bad&&!wasBad);
+  let currentIncident=typeof incidentId==='string'&&incidentId.length>0?incidentId:null;
+  if(bad&&(!wasBad||!currentIncident))currentIncident=String(now);
   let alert='NO_ALERT_NEEDED';
   if(bad){
     recoveryPending=false;
     if(failurePending||!lastSent||now-lastSent>=6*HOUR){
-      const sent=await notify(failureKind,assessment);
+      const sent=await notify(failureKind,assessment,{incidentId:currentIncident});
       alert=sent.reason;
       if(sent.sent){lastSent=now;failurePending=false;}
       else failurePending=true;
@@ -107,14 +118,17 @@ export async function nextAlertState({
   }else{
     failurePending=false;
     if((wasBad&&lastSent>0)||recoveryPending){
-      const sent=await notify(recoveryKind,assessment);
+      // Legacy state files may not have an incident identity; keep one on retry.
+      currentIncident??=String(now);
+      const sent=await notify(recoveryKind,assessment,{incidentId:currentIncident});
       alert=sent.reason;
-      if(sent.sent){lastSent=0;recoveryPending=false;}
+      if(sent.sent){lastSent=0;recoveryPending=false;currentIncident=null;}
       else recoveryPending=true;
-    }
+    }else currentIncident=null;
   }
   return {alert,lastNotifiedAt:lastSent,
-    pendingRecovery:recoveryPending,pendingFailure:failurePending};
+    pendingRecovery:recoveryPending,pendingFailure:failurePending,
+    incidentId:currentIncident};
 }
 async function main(){
   if(process.env.BILLING_COMPOSE_PROJECT!=='ozzyl-billing')
@@ -126,8 +140,8 @@ async function main(){
   try{log=await readFile(logFile,'utf8');}catch(e){if(e?.code!=='ENOENT')throw e;}
   const assessment=evaluateBackup(log,new Date(),{requireMedia:Boolean(process.env.BILLING_MEDIA_HOST_DIR)});
   let old={status:'UNKNOWN',lastNotifiedAt:0,backupPendingRecovery:false,backupPendingFailure:false,
-    storageStatus:'UNKNOWN',storageLastNotifiedAt:0,
-    storagePendingRecovery:false,storagePendingFailure:false};
+    backupIncidentId:null,storageStatus:'UNKNOWN',storageLastNotifiedAt:0,
+    storagePendingRecovery:false,storagePendingFailure:false,storageIncidentId:null};
   try{old=JSON.parse(await readFile(stateFile,'utf8'));}catch(e){if(e?.code!=='ENOENT')throw e;}
   const now=Date.now();
   // Statfs inspection is host read-only; storage failure must not erase backup status.
@@ -138,7 +152,7 @@ async function main(){
   const backupAlert=await nextAlertState({
     bad:assessment.status==='STALE',wasBad:old.status==='STALE',
     lastNotifiedAt:old.lastNotifiedAt,pendingRecovery:old.backupPendingRecovery,
-    pendingFailure:old.backupPendingFailure,
+    pendingFailure:old.backupPendingFailure,incidentId:old.backupIncidentId,
     now,assessment,failureKind:'FAILURE',recoveryKind:'RECOVERED'
   });
   const storageTransition=await nextAlertState({
@@ -146,17 +160,19 @@ async function main(){
     wasBad:!!old.storageStatus&&old.storageStatus!=='HEALTHY',
     lastNotifiedAt:old.storageLastNotifiedAt,
     pendingRecovery:old.storagePendingRecovery,
-    pendingFailure:old.storagePendingFailure,
+    pendingFailure:old.storagePendingFailure,incidentId:old.storageIncidentId,
     now,assessment:storage,failureKind:'STORAGE_LOW',recoveryKind:'STORAGE_RECOVERED'
   });
   const next={status:assessment.status,lastSuccess:assessment.latestTime,
     lastNotifiedAt:backupAlert.lastNotifiedAt,
     backupPendingRecovery:backupAlert.pendingRecovery,
     backupPendingFailure:backupAlert.pendingFailure,
+    backupIncidentId:backupAlert.incidentId,
     storageStatus:storage.status,
     storageLastNotifiedAt:storageTransition.lastNotifiedAt,
     storagePendingRecovery:storageTransition.pendingRecovery,
     storagePendingFailure:storageTransition.pendingFailure,
+    storageIncidentId:storageTransition.incidentId,
     checkedAt:new Date(now).toISOString()};
   await mkdir(dirname(stateFile),{recursive:true,mode:0o700});
   const tmp=stateFile+'.tmp-'+process.pid;

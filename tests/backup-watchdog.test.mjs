@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {evaluateBackup,nextAlertState} from '../scripts/backup-watchdog.mjs';
+import {evaluateBackup,nextAlertState,alertIdempotencyKey} from '../scripts/backup-watchdog.mjs';
 
 const stamp=date=>date.toISOString().replace(/T(\d{2}):(\d{2}):(\d{2})\./,'T$1-$2-$3.');
 const line=d=>'OFFSITE BACKUP PASS ozzyl-billing-'+stamp(d)+'-af019b2a.pgc.gcm bytes 62097 R2 download checksum MATCH; isolated PostgreSQL RESTORE PASS';
@@ -120,4 +120,53 @@ test('storage low/recovered notifications retry; failed warning and old state re
   assert.equal(restored.lastNotifiedAt,0);
   assert.equal(restored.pendingRecovery,false);
   assert.deepEqual(events,['STORAGE_LOW','STORAGE_LOW','STORAGE_RECOVERED']);
+});
+
+test('idempotency key distinguishes incidents, reminder slots and changed alert payloads',()=>{
+  const payload={from:'alerts@example.org',to:['owner@example.org'],
+    subject:'Storage low',text:'disk low, 1 GiB'};
+  const k=alertIdempotencyKey('STORAGE_LOW','incident-one',42,payload);
+  assert.equal(k,alertIdempotencyKey('STORAGE_LOW','incident-one',42,payload));
+  assert.notEqual(k,alertIdempotencyKey('STORAGE_LOW','incident-two',42,payload));
+  assert.notEqual(k,alertIdempotencyKey('STORAGE_LOW','incident-one',43,payload));
+  assert.notEqual(k,alertIdempotencyKey('STORAGE_LOW','incident-one',42,
+    {...payload,text:'disk low, 2 GiB'}));
+  assert.notEqual(k,alertIdempotencyKey('STORAGE_LOW','incident-one',42,
+    {...payload,to:['another@example.org']}));
+  assert.notEqual(k,alertIdempotencyKey('STORAGE_RECOVERED','incident-one',42,payload));
+});
+
+test('new unhealthy incident obtains a fresh identity; retries keep that identity',async()=>{
+  const now=Date.parse('2026-11-07T03:00:00Z');
+  const seen=[];
+  let failNext=false;
+  const notify=async (kind,_assessment,{incidentId})=>{
+    seen.push({kind,incidentId});
+    if(failNext){failNext=false;return {sent:false,reason:'EMAIL_PROVIDER_REJECTED'};}
+    return {sent:true,reason:'SENT'};
+  };
+  const common={assessment:{status:'LOW',freeGiB:2},
+    failureKind:'STORAGE_LOW',recoveryKind:'STORAGE_RECOVERED'};
+  const first=await nextAlertState({...common,bad:true,wasBad:false,now},notify);
+  assert.ok(first.incidentId);
+  const recovered=await nextAlertState({...common,bad:false,wasBad:true,
+    lastNotifiedAt:first.lastNotifiedAt,incidentId:first.incidentId,now:now+60000},notify);
+  assert.equal(recovered.incidentId,null);
+  failNext=true;
+  const second=await nextAlertState({...common,bad:true,wasBad:false,
+    lastNotifiedAt:recovered.lastNotifiedAt,incidentId:recovered.incidentId,
+    now:now+120000},notify);
+  assert.notEqual(first.incidentId,second.incidentId);
+  assert.equal(second.pendingFailure,true);
+  const retried=await nextAlertState({...common,bad:true,wasBad:true,
+    lastNotifiedAt:second.lastNotifiedAt,pendingFailure:second.pendingFailure,
+    incidentId:second.incidentId,now:now+180000},notify);
+  assert.equal(retried.alert,'SENT');
+  assert.equal(retried.incidentId,second.incidentId);
+  assert.deepEqual(seen.map(x=>x.kind),[
+    'STORAGE_LOW','STORAGE_RECOVERED','STORAGE_LOW','STORAGE_LOW'
+  ]);
+  assert.equal(seen[0].incidentId,seen[1].incidentId);
+  assert.equal(seen[2].incidentId,seen[3].incidentId);
+  assert.notEqual(seen[0].incidentId,seen[2].incidentId);
 });
