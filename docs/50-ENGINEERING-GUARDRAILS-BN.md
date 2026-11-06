@@ -72,14 +72,14 @@
 
 | ID | অবস্থা | পরবর্তী কাজ ও acceptance evidence |
 |---|---|---|
-| F1 | DEPLOYED · VERIFIED `347a69a` | 19-entry SHA-256 migration history and advisory lock; fresh/restored upgrade, twice-run, concurrent migration and corrupt checksum rejection PASS. Continue monitoring; see release report 52. |
-| F2 | PARTIAL · P1 | Encrypted R2 DB restore, 16 post-deploy fingerprints, 19 FORCE-RLS tables, app-role grants, two-tenant probe PASS. Nonempty real media, PITR/RTO ও intentionally broken full-gate failure certification এখনও বাকি। |
+| F1 | DEPLOYED · VERIFIED `5e14863` | Live 20-entry SHA-256 migration ledger with advisory lock (024 applied 1/skipped 19); restored-production-copy migration twice PASS. Earlier concurrent/checksum corruption controls unchanged; see releases 52 and 59. |
+| F2 | PARTIAL · P1 | Release 59 before/after encrypted R2 DB+media checksum/restore PASS; 17 fingerprints unchanged, 20 FORCE-RLS tables, app-role grants and two-tenant probe PASS. Nonempty real media, PITR/RTO ও intentionally broken full-gate failure certification এখনও বাকি। |
 | F3 | OPEN · P2 | Report snapshot; controlled concurrent post/void/payment-এর সময় response components reconcile করে |
-| F4 | OPEN · P2 | Metric contract; previous-day sale/today refund/different method, later collections; sales বনাম cash-flow label/tests |
+| F4 | PARTIAL DEPLOYED · P2 | Release 59 separates issue-date sales, payment-received-date collections and refund-recorded-date outflow, with mixed-date isolated tests. Provider-settlement reconciliation, full historical cash-flow reporting and merchant UAT remain open. |
 | F5 | OPEN · P2 | DB/domain invariant boundary; invalid direct-write rejection অথবা restricted writer + reconciliation; future credit semantics preserved |
 | F6 | OPEN · P2 | Bounded DB/pool/lock waits ও retry policy; lock contention, deadlock, connection failure ও unknown-commit replay evidence |
-| F7 | OPEN · P2 | Aggregate exact-money contract; safe integer boundary-এর উপরেও exact response/display বা explicit rejection |
-| F8 | OPEN · P2 | Counter tenant RLS, control-plane privilege contract, runtime role/schema validation; cross-tenant counter denial/app-role probes |
+| F7 | PARTIAL DEPLOYED · P2 | Owner Sales Report `reportMinor` rejects unsafe JS integer conversion, deployed in release 59. All other module aggregates and exact contract still need independent acceptance. |
+| F8 | PARTIAL DEPLOYED · P2 | Release 59 migration 024 enabled live invoice_sequences FORCE RLS and restricted app grants; restored-copy cross-tenant counter denial and role probes PASS. Remaining control-plane privilege/schema boundaries require acceptance. |
 | F9 | OPEN · P2 | Framework-independent module boundary; current ERD/capability docs; obsolete prompts corrected; related runtime refactor/type/integration checks |
 
 F9-এর documentation অংশ এই change-এ শুরু হয়েছে; `app.ts` coupling এখনও আছে, তাই F9 OPEN। কোনো finding CLOSED করতে সংশ্লিষ্ট implementation commit, exact test commands/results, test scope/date এবং remaining limitation এই register-এ যোগ করুন। Proposed/implemented-in-branch/merged-to-main/deployed আলাদা status দিন। Hard-coded date/SHA/line number পুরোনো হলে fresh source পুনরায় পড়ুন।
