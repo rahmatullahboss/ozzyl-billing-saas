@@ -10,7 +10,7 @@ type Shop={id:string;slug:string;name:string;ownerEmail:string;activeUntil:strin
   trialDaysGranted:number;subscriptionMode:'FIXED'|'ONGOING';subscriptionKind:'TRIAL'|'MANAGED';
   subscriptionDisabledAt:string|null;lastLoginAt:string|null};
 type Overview={total:number;active:number;expiringSoon:number;expired:number;newLast30Days:number;trial:number;ongoing:number;disabled:number};
-type ShopListing={shops:Shop[];total:number;page:number;limit:number;pages:number;hasNext:boolean};
+type ShopListing={shops:Shop[];total:number;page:number;limit:number;pages:number;hasNext:boolean;nextCursor:string|null};
 type Event={id:string;old_until:string;new_until:string;days_added:number;reason:string;created_at:string;actor_name:string};
 type Filter='ALL'|'TRIAL'|'ACTIVE'|'EXPIRING'|'EXPIRED'|'ONGOING'|'DISABLED';
 const defaultSummary:Overview={total:0,active:0,expiringSoon:0,expired:0,newLast30Days:0,trial:0,ongoing:0,disabled:0};
@@ -46,6 +46,8 @@ export function PlatformSubscriptionDashboard(){
   const [submitted,setSubmitted]=useState('');
   const [filter,setFilter]=useState<Filter>('ALL');
   const [page,setPage]=useState(1);
+  const [pageCursors,setPageCursors]=useState<Record<number,string>>({});
+  const [hasNext,setHasNext]=useState(false);
   const [total,setTotal]=useState(0);
   const [pages,setPages]=useState(1);
   const [loading,setLoading]=useState(false);
@@ -77,10 +79,12 @@ export function PlatformSubscriptionDashboard(){
     const seq=++requestNumber.current;
     setLoading(true);setError('');
     const params=new URLSearchParams({search:submitted,status:filter,page:String(page),limit:'20'});
+    if(page>1&&pageCursors[page])params.set('cursor',pageCursors[page]);
     try{
       const result=await platformApi<ShopListing>('/shops?'+params);
       if(seq===requestNumber.current){
-        setShops(result.shops);setTotal(result.total);setPages(result.pages);
+        setShops(result.shops);setTotal(result.total);setPages(result.pages);setHasNext(result.hasNext);
+        if(result.nextCursor)setPageCursors(current=>({...current,[page+1]:result.nextCursor!}));
       }
     }catch(e){if(seq===requestNumber.current)setError((e as Error).message);}
     finally{if(seq===requestNumber.current)setLoading(false);}
@@ -88,7 +92,7 @@ export function PlatformSubscriptionDashboard(){
   useEffect(()=>{void loadOverview();},[]);
   useEffect(()=>{void loadShops();},[submitted,filter,page]);
   function refresh(){void Promise.all([loadOverview(),loadShops()]);}
-  function applyFilter(value:Filter){setPage(1);setFilter(value);}
+  function applyFilter(value:Filter){setPage(1);setPageCursors({});setFilter(value);}
   async function openHistory(shop:Shop){
     setHistoryShop(shop);setHistoryLoading(true);setEvents([]);setPolicyEvents([]);setError('');
     try{
@@ -164,7 +168,7 @@ export function PlatformSubscriptionDashboard(){
       <span className="platform-count">{plural(total)}টি দোকান</span>
     </div>
     <div className="platform-toolbar">
-      <form onSubmit={e=>{e.preventDefault();setPage(1);setSubmitted(query.trim());}} className="platform-search">
+      <form onSubmit={e=>{e.preventDefault();setPage(1);setPageCursors({});setSubmitted(query.trim());}} className="platform-search">
         <Search size={18}/>
         <input aria-label="দোকান খুঁজুন" maxLength={100} placeholder="দোকানের নাম, স্লাগ বা মালিকের ইমেইল" value={query} onChange={e=>setQuery(e.target.value)}/>
         <button className="primary" type="submit">খুঁজুন</button>
@@ -213,7 +217,7 @@ export function PlatformSubscriptionDashboard(){
       <div className="platform-list-footer">
         <span>পৃষ্ঠা {plural(page)} / {plural(pages)} · মোট {plural(total)}টি</span>
         <div><button className="secondary" disabled={page===1||loading} onClick={()=>setPage(p=>Math.max(1,p-1))}><ChevronLeft size={16}/> আগের</button>
-          <button className="secondary" disabled={page>=pages||loading} onClick={()=>setPage(p=>p+1)}>পরের <ChevronRight size={16}/></button></div>
+          <button className="secondary" disabled={!hasNext||!pageCursors[page+1]||loading} onClick={()=>setPage(p=>p+1)}>পরের <ChevronRight size={16}/></button></div>
       </div>
     </section>
     <p className="platform-legal">মেয়াদ বাড়ানো মানে পেমেন্ট স্বয়ংক্রিয়ভাবে যাচাই হওয়া নয়। শুধুমাত্র অনুমোদিত এবং যাচাইকৃত অনুরোধেই Renewal করুন। এই স্ক্রিনে দোকানের বিক্রির তথ্য প্রদর্শন করা হয় না।</p>

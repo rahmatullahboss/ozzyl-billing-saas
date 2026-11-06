@@ -478,8 +478,12 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     search:z.string().trim().max(100).default(''),
     status:z.enum(['ALL','TRIAL','ACTIVE','EXPIRING','EXPIRED','ONGOING','DISABLED']).default('ALL'),
     page:z.coerce.number().int().min(1).max(100000).default(1),
-    limit:z.coerce.number().int().min(1).max(100).default(100)
+    limit:z.coerce.number().int().min(1).max(100).default(100),
+    cursor:z.string().regex(/^[A-Za-z0-9_-]{10,400}$/).optional()
   });
+  const platformCursorSchema=z.object({
+    createdAt:z.string().datetime({offset:true}),id:z.string().uuid()
+  }).strict();
   app.get('/api/platform/shops',async(request)=>{
     await requirePlatformAdmin(request);
     const query=platformListInput.parse(request.query);
@@ -487,18 +491,34 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     const count=await pool.query('SELECT COUNT(*)::int AS total '+where,[query.search,query.status]);
     const total=count.rows[0].total as number;
     const offset=(query.page-1)*query.limit;
+    let cursor:{createdAt:string;id:string}|undefined;
+    if(query.cursor){
+      try{
+        const decoded=Buffer.from(query.cursor,'base64url').toString('utf8');
+        cursor=platformCursorSchema.parse(JSON.parse(decoded));
+        if(!Number.isFinite(new Date(cursor.createdAt).getTime()))throw Error('Invalid timestamp');
+      }catch{bad('INVALID_CURSOR','পৃষ্ঠার কার্সর অবৈধ; নতুন করে তালিকা খুলুন',422);}
+    }
     const result=await pool.query(
       'SELECT s.id,s.slug,s.name,s.active_until,s.created_at,s.trial_days_granted,s.subscription_mode,s.subscription_kind,s.subscription_disabled_at,u.email AS owner_email,u.last_login_at,('+shopStatusSql+') AS status '+where+
-        ' ORDER BY s.created_at DESC,s.id DESC LIMIT $3 OFFSET $4',
-      [query.search,query.status,query.limit,offset]
+        (cursor?' AND (s.created_at,s.id)<($4::timestamptz,$5::uuid)':'')+
+        ' ORDER BY s.created_at DESC,s.id DESC LIMIT $3'+(cursor?'':' OFFSET $4'),
+      cursor?[query.search,query.status,query.limit+1,cursor.createdAt,cursor.id]:
+        [query.search,query.status,query.limit+1,offset]
     );
-    return {shops:result.rows.map(x=>({
+    const pageRows=result.rows.slice(0,query.limit);
+    const hasNext=result.rows.length>query.limit;
+    const last=pageRows.at(-1);
+    const nextCursor=last&&hasNext?Buffer.from(JSON.stringify({
+      createdAt:new Date(last.created_at).toISOString(),id:last.id
+    })).toString('base64url'):null;
+    return {shops:pageRows.map(x=>({
         id:x.id,slug:x.slug,name:x.name,ownerEmail:x.owner_email,activeUntil:x.active_until,
         createdAt:x.created_at,trialDaysGranted:x.trial_days_granted,subscriptionMode:x.subscription_mode,
         subscriptionKind:x.subscription_kind,subscriptionDisabledAt:x.subscription_disabled_at,
         lastLoginAt:x.last_login_at,status:x.status
     })),total,page:query.page,limit:query.limit,pages:Math.max(1,Math.ceil(total/query.limit)),
-      hasNext:offset+result.rows.length<total,truncated:offset+result.rows.length<total};
+      hasNext,truncated:hasNext,nextCursor};
   });
   app.get('/api/platform/shops/:shopId/subscription/history',async(request)=>{
     await requirePlatformAdmin(request);

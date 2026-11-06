@@ -38,7 +38,21 @@ try{
   if(digest(source)!==digest(copy))throw new Error('R2 object checksum differs from local encrypted backup');
   const result=run(process.execPath,['--env-file=.env.production','scripts/pilot-restore-check.mjs',downloaded]);
   if(!result.includes('RESTORE PASS'))throw new Error('Offsite restored data failed integrity gate');
-  console.log('OFFSITE BACKUP PASS',filename,'bytes',source.length,'R2 download checksum MATCH; isolated PostgreSQL RESTORE PASS');
+  if(process.env.BILLING_MEDIA_HOST_DIR){
+    const mediaOutput=run(process.execPath,['scripts/backup-media-offsite.mjs'],180000);
+    let media;
+    try{media=JSON.parse(mediaOutput);}catch{throw Error('Media archive returned no verifiable restore result');}
+    if(media.status!=='PASS'||media.r2Checksum!=='MATCH'||media.isolatedFileRestore!=='PASS'||
+      media.mediaMetadataReconciled!==true){
+      throw Error('Media backup/DB metadata reconciliation failed; combined release backup NOT certified');
+    }
+    console.log('OFFSITE BACKUP PASS',filename,'bytes',source.length,
+      'R2 download checksum MATCH; PostgreSQL RESTORE PASS; MEDIA RESTORE PASS;',
+      'media objects',media.objects,'active metadata references',media.activeMetadataReferences);
+  }else{
+    console.log('OFFSITE BACKUP PASS',filename,'bytes',source.length,
+      'R2 download checksum MATCH; PostgreSQL RESTORE PASS; media not configured');
+  }
 }finally{
   await rm(tmp,{recursive:true,force:true});
 }

@@ -161,11 +161,16 @@ test('isolated PostgreSQL: migration RLS, owner-only settings, cashier 403 and h
   const {config}=await import('../src/config.js');
   assert.equal(config.production,false,'Never execute R09 integration against production');
   const ownerUrl=new URL(config.ownerUrl),appUrl=new URL(config.databaseUrl);
-  assert.ok(['127.0.0.1','localhost'].includes(ownerUrl.hostname),'QA must be local');
-  assert.ok(['127.0.0.1','localhost'].includes(appUrl.hostname),'QA must be local');
-  ownerUrl.pathname='/ozzyl_retail_r09_qa';
-  appUrl.pathname='/ozzyl_retail_r09_qa';
-  config.databaseUrl=appUrl.toString();
+  // Never use another agent's fixed-name database. Only the current
+  // ephemeral database created by Agent00's integration QA runner is allowed.
+  const currentDb=decodeURIComponent(appUrl.pathname.slice(1));
+  assert.equal(process.env.OZZYL_INTEGRATION_QA,'1','Disposable DB harness required');
+  assert.equal(ownerUrl.hostname,'127.0.0.1');
+  assert.equal(appUrl.hostname,'127.0.0.1');
+  assert.equal(ownerUrl.port,'55492');
+  assert.equal(appUrl.port,'55492');
+  assert.match(currentDb,/^ozzyl_r08_qa_[a-f0-9]{16}$/,'Refuse any fixed or production DB');
+  assert.equal(ownerUrl.pathname,appUrl.pathname,'Owner and app must use same disposable database');
   const {scopedTx,pool}=await import('../src/db.js');
   const {registerTaxRoutes}=await import('../src/retail/tax-routes.js');
   const [{default:Fastify},{default:cookie},{default:pg},{createHash}]=await Promise.all([

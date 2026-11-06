@@ -37,7 +37,7 @@ async function main(){
   const env={...process.env,
     NODE_ENV:'test',DATABASE_URL:appUrl.toString(),DATABASE_OWNER_URL:ownerUrl.toString(),
     DATABASE_APP_PASSWORD:config.appPassword,
-    OZZYL_REFUND_PG_TESTS:'1',OZZYL_INTEGRATION_QA:'1'
+    OZZYL_REFUND_PG_TESTS:'1',OZZYL_INTEGRATION_QA:'1',OZZYL_R09_INTEGRATION:'1'
   };
   const admin=new Client({connectionString:adminUrl.toString()});
   await admin.connect();
@@ -45,7 +45,7 @@ async function main(){
   try{
     await admin.query('CREATE DATABASE "'+name+'"');
     created=true;
-    for(const command of [['npm','run','db:migrate'],['npm','run','db:migrate'],['npm','test']] as const){
+    for(const command of [['npm','run','db:migrate'],['npm','run','db:migrate'],['npm','test'],['npx','tsx','scripts/verify-retail-restore.ts']] as const){
       const result=spawnSync(command[0],[...command.slice(1)],{
         env,cwd:process.cwd(),stdio:'inherit',timeout:90000
       });

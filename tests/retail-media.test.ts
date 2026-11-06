@@ -183,7 +183,9 @@ test('isolated QA PostgreSQL: owner mutations, tenant reads, RLS, retry, replace
   const replace=await send('PUT',base,a.cookie,other,{...content,'idempotency-key':randomUUID()});
   assert.equal(replace.statusCode,201,replace.body);
   assert.notEqual(replace.json().image.version,uploaded.json().image.version);
-  await assert.rejects(store.read(previous));
+  // Backup-safe retention: no active URL exposes the superseded object, but a
+  // recent database snapshot can still restore it from the private media archive.
+  assert.ok((await store.read(previous)).byteLength>0);
   const ownerOnlyRows=await pool.query('SELECT * FROM product_media');
   assert.equal(ownerOnlyRows.rowCount,0,'forced RLS must hide rows outside scopedTx');
   const otherTenant=await scopedTx(b.shop,tx=>tx.query('SELECT * FROM product_media WHERE product_id=$1',[product]));

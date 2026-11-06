@@ -178,9 +178,10 @@ export async function registerProductMediaRoutes(app: FastifyInstance, options: 
         } finally {
           if (!newKeyUsed) await store.remove(newKey).catch(err=>request.log.error({err},'Orphan upload cleanup failed'));
         }
-        // Never return a public object key. A superseded object is unreachable immediately
-        // after commit; best-effort physical cleanup does not undo a successful DB commit.
-        if (previousKey) await store.remove(previousKey).catch(err=>request.log.error({err},'Superseded image cleanup failed'));
+        // Keep superseded objects privately until a verified DB+media recovery
+        // checkpoint has aged out. Immediate deletion could invalidate a just-
+        // captured database snapshot while its media archive is still running.
+        // These keys are not exposed by any API after the metadata switch.
         headers(reply);
         return reply.code(response.replayed?200:201).send(response);
       });
@@ -212,7 +213,9 @@ export async function registerProductMediaRoutes(app: FastifyInstance, options: 
           );
           return {ok:true,replayed:false};
         });
-        if(previousKey) await store.remove(previousKey).catch(err=>request.log.error({err},'Removed image cleanup failed'));
+        // Logical deletion takes effect immediately; bytes remain in the private
+        // store for backup consistency. Future explicit, backup-aware GC may remove
+        // unreachable objects after the recovery retention window.
         headers(reply);
         return result;
       });
