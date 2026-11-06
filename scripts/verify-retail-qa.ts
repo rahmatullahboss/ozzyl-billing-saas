@@ -46,14 +46,21 @@ async function main(){
   try{
     await admin.query('CREATE DATABASE "'+name+'"');
     created=true;
-    for(const command of [['npm','run','db:migrate'],['npm','run','db:migrate'],['npm','test'],['npx','tsx','scripts/verify-retail-restore.ts']] as const){
+    // Product UI smoke runs focused DB assertions here. The general and tracked
+    // release modes still execute every generic test before their browser suites.
+    const commands:readonly (readonly string[])[]=process.env.OZZYL_RETAIL_BROWSER_QA==='product' ? [
+      ['npm','run','db:migrate'],['npm','run','db:migrate'],
+      ['npx','tsx','--test','tests/retail-catalog.test.ts'],
+      ['npx','tsx','scripts/verify-retail-restore.ts']
+    ] : [['npm','run','db:migrate'],['npm','run','db:migrate'],['npm','test'],['npx','tsx','scripts/verify-retail-restore.ts']];
+    for(const command of commands){
       const result=spawnSync(command[0],[...command.slice(1)],{
         env,cwd:process.cwd(),stdio:'inherit',timeout:90000
       });
       if(result.error)throw result.error;
       if(result.status!==0)throw Error('QA failed: '+command.join(' ')+' (status '+result.status+')');
     }
-    if(process.env.OZZYL_RETAIL_BROWSER_QA==='1'||process.env.OZZYL_RETAIL_BROWSER_QA==='tracked'){
+    if(['1','tracked','product'].includes(process.env.OZZYL_RETAIL_BROWSER_QA??'')){
       const apiPort=await freeLocalPort(),webPort=await freeLocalPort();
       if(apiPort===webPort)throw Error('QA ports must be distinct');
       const browserEnv={...env,API_PORT:String(apiPort),WEB_PORT:String(webPort),
@@ -61,7 +68,9 @@ async function main(){
       // Keep production's strict six-signups-per-IP rate limit unchanged.
       // Each Playwright command starts a fresh isolated Fastify server, so a
       // sequential all-in-one synthetic signup batch cannot hit the limit.
-      const browserBatches=process.env.OZZYL_RETAIL_BROWSER_QA==='tracked' ? [
+      const browserBatches=process.env.OZZYL_RETAIL_BROWSER_QA==='product' ? [
+        ['browser-tests/catalog-print.spec.ts']
+      ] : process.env.OZZYL_RETAIL_BROWSER_QA==='tracked' ? [
         ['browser-tests/tracked-orders-flow.spec.ts','browser-tests/tracked-orders-print-default.spec.ts','browser-tests/tracked-orders-qa.spec.ts'],
         ['browser-tests/tracked-orders-role-qa.spec.ts','browser-tests/customers.spec.ts']
       ] : [

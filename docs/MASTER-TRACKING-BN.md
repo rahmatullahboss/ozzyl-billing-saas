@@ -31,6 +31,9 @@
 | P12 | P0 | Encrypted production R2 backup, independent restore, migration preflight | PASS | Fresh before/after R2 archives; checksum MATCH; restored-migration double run; 10 invoices & 16 post fingerprints intact | Media nonempty pending |
 | P13 | P0 | Non-force main merge, source backup push, controlled production deploy | DONE | `347a69a` fast-forward to main, non-force GitHub push, live migration 022/023, app-only recreate | Rollback image preserved |
 | P14 | P0 | Post-deploy ready/public signup/RLS/backups/rollback | PASS WITH LIMITATIONS | App/postgres Healthy, signup 200, trial15, unauthenticated endpoints401, R2 restore and independent two-tenant RLS PASS | Hardware/media/RTO/email alert remaining |
+| P15 | P0 | Tracked order refund/void receipt safety | VERIFIED IN ISOLATED BRANCH; LIVE NOT YET CERTIFIED | Hotfix 779377d cherry-picked; native order tests + event receipt tests + 6 Chrome tracked flows PASS | New commit requires fresh live backup/restore and controlled deployment |
+| P16 | P1 | Initial product entry owner purchase-cost and cost privacy | VERIFIED IN ISOLATED BRANCH; LIVE NOT YET CERTIFIED | Dedicated PG owner/cashier/audit/legacy PATCH test PASS; product Chrome PASS | New commit requires main merge, fresh live release gate; no SQL migration |
+| P17 | P1 | Square/Shopify/Lightspeed UX gap review | DOCUMENTED | docs/57-20261106-POS-COMPETITOR-UX-GAP-REVIEW-BN.md | P1/P2 listed; not implemented unless separately verified |
 
 ## Financial and UX invariants
 - Normal sale defaults full paid and immediate delivery; extra fields only in optional advanced path.
@@ -55,4 +58,5 @@
 - 2026-11-06: Dedicated `npm run qa:retail:specialized` PASS: R02 private media **4/4**, R06 audit **3/3**, R09 QA-only tax **1/1**, all on isolated PostgreSQL with **0 SKIP**; no real retail data touched.
 - 2026-11-06: Migration history additionally rejects non-prefix gaps; generic suite now **98 total: 86 PASS, 12 environment-gated SKIP, 0 FAIL**; current fresh production-copy rehearsal repeated and PASS.
 - 2026-11-06: Earlier separate R10 review at `1314879` and R11 production NO-GO at `9b559eb` are not transferable to a newer RC. They were read; neither constitutes current-SHA production authorization.
-- **RELEASE COMPLETE (application scope)**: main and running app `347a69a`, 19 live migrations, app/Postgres Healthy, post-deploy R2 restore PASS. See release report 52. Independent QA retained **4 explicit environment-gated SKIPs**, not counted as passing.
+- **RELEASE COMPLETE (application scope, prior baseline only)**: running app `347a69a`, 19 live migrations, app/Postgres Healthy, post-deploy R2 restore PASS. See release report 52. Independent QA retained **4 explicit environment-gated SKIPs**, not counted as passing.
+- 2026-11-06: Follow-up isolated safety/product-cost candidate: baseline main `6ef2665`, safety cherry-pick `16be70f`. Disposable PostgreSQL 19/19 migrations twice; tracked acceptance **98 PASS, 4 gated SKIP, 0 FAIL**, Chrome 6/6; focused owner-cost PG 1/1, Chrome 1/1; local restore PASS; production build PASS; audit 0 vulnerabilities. Shared canonical QA DB has **handover_read** permission drift, so browser run against that shared DB is not release evidence. New candidate is not a statement of live deployment. See review 57.

@@ -72,6 +72,8 @@ const catalogInput=z.object({
   name:z.string().trim().min(1).max(160),
   sku:z.string().trim().max(48).default(''),
   unitPriceMinor:z.number().int().safe().min(0).max(10_000_000_000),
+  // Optional owner-only purchasing cost; omitted on existing callers preserves it.
+  costPriceMinor:z.number().int().safe().min(0).max(10_000_000_000).nullable().optional(),
   active:z.boolean().default(true),
   trackStock:z.boolean().optional(),
   initialStockPieces:z.number().int().min(0).max(MAX_PIECES).optional()
@@ -683,10 +685,12 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     const {search}=z.object({search:z.string().trim().max(100).default('')}).parse(request.query);
     return scopedTx(shopId,async tx=>{
       const result=await tx.query(
-        "SELECT id,name,sku,unit_price_minor,active,track_stock,stock_on_hand,reserved_pieces,barcode_code FROM catalog_products WHERE shop_id=$1 AND ($2::text='' OR name ILIKE '%'||$2||'%' OR sku ILIKE '%'||$2||'%') AND ($3::boolean OR active=true) ORDER BY active DESC,name ASC LIMIT 200",
+        "SELECT id,name,sku,unit_price_minor,active,track_stock,stock_on_hand,reserved_pieces,barcode_code"+(actor.role==='OWNER'?',cost_price_minor':'')+
+          " FROM catalog_products WHERE shop_id=$1 AND ($2::text='' OR name ILIKE '%'||$2||'%' OR sku ILIKE '%'||$2||'%') AND ($3::boolean OR active=true) ORDER BY active DESC,name ASC LIMIT 200",
         [shopId,search,actor.role==='OWNER']
       );
-      return {products:result.rows.map(x=>({id:x.id,name:x.name,sku:x.sku??'',unitPriceMinor:Number(x.unit_price_minor),active:x.active,trackStock:x.track_stock,stockOnHand:Number(x.stock_on_hand),reservedPieces:Number(x.reserved_pieces),availablePieces:Number(x.stock_on_hand)-Number(x.reserved_pieces),barcodeCode:x.barcode_code}))};
+      return {products:result.rows.map(x=>({id:x.id,name:x.name,sku:x.sku??'',unitPriceMinor:Number(x.unit_price_minor),active:x.active,trackStock:x.track_stock,stockOnHand:Number(x.stock_on_hand),reservedPieces:Number(x.reserved_pieces),availablePieces:Number(x.stock_on_hand)-Number(x.reserved_pieces),barcodeCode:x.barcode_code,
+          ...(actor.role==='OWNER'?{costPriceMinor:x.cost_price_minor===null?null:Number(x.cost_price_minor)}:{})}))};
     });
   });
   app.post('/api/shops/:shopId/products',async(request,reply)=>{
@@ -698,10 +702,14 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       if((input.initialStockPieces??0)>0 && !input.trackStock)bad('TRACKING_REQUIRED','প্রাথমিক স্টক দিতে স্টক ট্র্যাকিং চালু করুন',422);
       const created=await scopedTx(shopId,async tx=>{
         const saved=await tx.query(
-          "INSERT INTO catalog_products(shop_id,name,sku,unit_price_minor,active,track_stock,stock_on_hand) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id,barcode_code",
-          [shopId,input.name,input.sku||null,input.unitPriceMinor,input.active,input.trackStock??false,input.initialStockPieces??0]
+          "INSERT INTO catalog_products(shop_id,name,sku,unit_price_minor,active,track_stock,stock_on_hand,cost_price_minor) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id,barcode_code",
+          [shopId,input.name,input.sku||null,input.unitPriceMinor,input.active,input.trackStock??false,input.initialStockPieces??0,input.costPriceMinor??null]
         );
         const id=saved.rows[0].id;
+        if(input.costPriceMinor!==undefined&&input.costPriceMinor!==null)await tx.query(
+          "INSERT INTO audit_events(shop_id,user_id,action,target_id,detail) VALUES($1,$2,'RETAIL_PRODUCT_COST_CHANGED',$3,$4::jsonb)",
+          [shopId,owner.id,id,JSON.stringify({from:null,to:input.costPriceMinor})]
+        );
         if((input.initialStockPieces??0)>0)await tx.query(
           "INSERT INTO stock_movements(shop_id,product_id,actor_user_id,kind,delta_pieces,before_pieces,after_pieces,reason) VALUES($1,$2,$3,'INITIAL',$4,0,$4,$5)",
           [shopId,id,owner.id,input.initialStockPieces,'প্রাথমিক স্টক গণনা']
@@ -722,7 +730,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     try{
       if(input.initialStockPieces!==undefined)bad('USE_STOCK_ADJUSTMENT','স্টক পরিবর্তনের জন্য স্টক ইন/সমন্বয় ব্যবহার করুন',422);
       const updated=await scopedTx(shopId,async tx=>{
-        const previous=await tx.query('SELECT track_stock,stock_on_hand,reserved_pieces FROM catalog_products WHERE shop_id=$1 AND id=$2 FOR UPDATE',[shopId,productId]);
+        const previous=await tx.query('SELECT track_stock,stock_on_hand,reserved_pieces,cost_price_minor FROM catalog_products WHERE shop_id=$1 AND id=$2 FOR UPDATE',[shopId,productId]);
         if(!previous.rowCount)bad('PRODUCT_NOT_FOUND','পণ্যটি পাওয়া যায়নি',404);
         if(input.trackStock!==undefined&&input.trackStock!==previous.rows[0].track_stock){
           const pending=await tx.query("SELECT 1 FROM invoice_lines l JOIN invoices i ON i.shop_id=l.shop_id AND i.id=l.invoice_id WHERE l.shop_id=$1 AND l.product_id=$2 AND i.tracked_order=true AND i.status='POSTED' AND l.requires_delivery AND l.delivered_quantity<l.quantity LIMIT 1",[shopId,productId]);
@@ -732,9 +740,14 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
           "INSERT INTO audit_events(shop_id,user_id,action,target_id,detail) VALUES($1,$2,'STOCK_TRACKING_CHANGED',$3,$4)",
           [shopId,owner.id,productId,JSON.stringify({from:previous.rows[0].track_stock,to:input.trackStock})]
         );
+        if(input.costPriceMinor!==undefined && (previous.rows[0].cost_price_minor===null?null:Number(previous.rows[0].cost_price_minor))!==input.costPriceMinor)
+          await tx.query(
+            "INSERT INTO audit_events(shop_id,user_id,action,target_id,detail) VALUES($1,$2,'RETAIL_PRODUCT_COST_CHANGED',$3,$4::jsonb)",
+            [shopId,owner.id,productId,JSON.stringify({from:previous.rows[0].cost_price_minor===null?null:Number(previous.rows[0].cost_price_minor),to:input.costPriceMinor})]
+          );
         return tx.query(
-          "UPDATE catalog_products SET name=$3,sku=$4,unit_price_minor=$5,active=$6,track_stock=COALESCE($7,track_stock),updated_at=now() WHERE shop_id=$1 AND id=$2 RETURNING id",
-          [shopId,productId,input.name,input.sku||null,input.unitPriceMinor,input.active,input.trackStock??null]
+          "UPDATE catalog_products SET name=$3,sku=$4,unit_price_minor=$5,active=$6,track_stock=COALESCE($7,track_stock),cost_price_minor=CASE WHEN $8::boolean THEN $9::bigint ELSE cost_price_minor END,updated_at=now() WHERE shop_id=$1 AND id=$2 RETURNING id",
+          [shopId,productId,input.name,input.sku||null,input.unitPriceMinor,input.active,input.trackStock??null,input.costPriceMinor!==undefined,input.costPriceMinor??null]
         );
       });
       if(!updated.rowCount)bad('PRODUCT_NOT_FOUND','পণ্যটি পাওয়া যায়নি',404);
