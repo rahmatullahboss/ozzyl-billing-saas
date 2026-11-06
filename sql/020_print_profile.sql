@@ -17,4 +17,5 @@ ALTER TABLE shops ADD CONSTRAINT shops_paper_template_preferences_object_check C
 -- Existing page-default shops must be classified correctly without changing their actual default paper/template.
 UPDATE shops SET default_printer_type=CASE WHEN default_paper IN ('POS58','POS80') THEN 'THERMAL' ELSE 'PAGE' END
  WHERE default_printer_type IS DISTINCT FROM CASE WHEN default_paper IN ('POS58','POS80') THEN 'THERMAL' ELSE 'PAGE' END;
-GRANT UPDATE(default_printer_type,paper_template_preferences) ON shops TO ozzyl_app;
+-- Legacy 001 replays REVOKE ALL on every migration; restore 007's column grant as well.
+GRANT UPDATE(default_template,default_printer_type,paper_template_preferences) ON shops TO ozzyl_app;
