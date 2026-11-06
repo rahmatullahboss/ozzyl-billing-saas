@@ -80,6 +80,33 @@ async function deliverAlert(kind,assessment){
     return {sent:false,reason:'EMAIL_PROVIDER_UNREACHABLE'};
   }
 }
+/**
+ * Purely orchestrates notification state; notify is injectable for offline tests.
+ * A failed recovery email stays pending even after the next healthy sample.
+ * Existing persisted state files without pendingRecovery remain compatible.
+ */
+export async function nextAlertState({
+  bad,wasBad,lastNotifiedAt=0,pendingRecovery=false,
+  now=Date.now(),assessment,failureKind,recoveryKind
+},notify=deliverAlert){
+  let lastSent=Number.isFinite(lastNotifiedAt)&&lastNotifiedAt>0?lastNotifiedAt:0;
+  let recoveryPending=pendingRecovery===true;
+  let alert='NO_ALERT_NEEDED';
+  if(bad){
+    recoveryPending=false;
+    if(!lastSent||now-lastSent>=6*HOUR){
+      const sent=await notify(failureKind,assessment);
+      alert=sent.reason;
+      if(sent.sent)lastSent=now;
+    }else alert='ALREADY_NOTIFIED';
+  }else if((wasBad&&lastSent>0)||recoveryPending){
+    const sent=await notify(recoveryKind,assessment);
+    alert=sent.reason;
+    if(sent.sent){lastSent=0;recoveryPending=false;}
+    else recoveryPending=true;
+  }
+  return {alert,lastNotifiedAt:lastSent,pendingRecovery:recoveryPending};
+}
 async function main(){
   if(process.env.BILLING_COMPOSE_PROJECT!=='ozzyl-billing')
     throw new Error('Refusing backup monitoring outside canonical Billing host');
@@ -89,48 +116,41 @@ async function main(){
   let log='';
   try{log=await readFile(logFile,'utf8');}catch(e){if(e?.code!=='ENOENT')throw e;}
   const assessment=evaluateBackup(log,new Date(),{requireMedia:Boolean(process.env.BILLING_MEDIA_HOST_DIR)});
-  let old={status:'UNKNOWN',lastNotifiedAt:0,storageStatus:'UNKNOWN',storageLastNotifiedAt:0};
+  let old={status:'UNKNOWN',lastNotifiedAt:0,backupPendingRecovery:false,
+    storageStatus:'UNKNOWN',storageLastNotifiedAt:0,storagePendingRecovery:false};
   try{old=JSON.parse(await readFile(stateFile,'utf8'));}catch(e){if(e?.code!=='ENOENT')throw e;}
   const now=Date.now();
-  let alert='NO_ALERT_NEEDED';
   // Statfs inspection is host read-only; storage failure must not erase backup status.
   let storage;
   try{storage=evaluateStorageCapacity(await statfs('/data',{bigint:true}));}
   catch{storage={status:'ERROR',freeGiB:null,freePercent:null,
     minimumFreeGiB:20,minimumPercent:5};}
-  if(assessment.status==='STALE'){
-    // Alert on the first stale detection and remind every six hours.
-    if(!old.lastNotifiedAt||now-old.lastNotifiedAt>=6*HOUR){
-      const sent=await deliverAlert('FAILURE',assessment);
-      alert=sent.reason;
-      if(sent.sent)old.lastNotifiedAt=now;
-    }else alert='ALREADY_NOTIFIED';
-  }else if(old.status==='STALE'&&old.lastNotifiedAt){
-    const recovered=await deliverAlert('RECOVERED',assessment);
-    alert=recovered.reason;
-    if(recovered.sent)old.lastNotifiedAt=0;
-  }
-  let storageAlert='NO_ALERT_NEEDED';
-  if(storage.status!=='HEALTHY'){
-    if(!old.storageLastNotifiedAt||now-old.storageLastNotifiedAt>=6*HOUR){
-      const sent=await deliverAlert('STORAGE_LOW',storage);
-      storageAlert=sent.reason;
-      if(sent.sent)old.storageLastNotifiedAt=now;
-    }else storageAlert='ALREADY_NOTIFIED';
-  }else if(old.storageStatus&&old.storageStatus!=='HEALTHY'&&old.storageLastNotifiedAt){
-    const sent=await deliverAlert('STORAGE_RECOVERED',storage);
-    storageAlert=sent.reason;
-    if(sent.sent)old.storageLastNotifiedAt=0;
-  }
+  const backupAlert=await nextAlertState({
+    bad:assessment.status==='STALE',wasBad:old.status==='STALE',
+    lastNotifiedAt:old.lastNotifiedAt,pendingRecovery:old.backupPendingRecovery,
+    now,assessment,failureKind:'FAILURE',recoveryKind:'RECOVERED'
+  });
+  const storageTransition=await nextAlertState({
+    bad:storage.status!=='HEALTHY',
+    wasBad:!!old.storageStatus&&old.storageStatus!=='HEALTHY',
+    lastNotifiedAt:old.storageLastNotifiedAt,
+    pendingRecovery:old.storagePendingRecovery,
+    now,assessment:storage,failureKind:'STORAGE_LOW',recoveryKind:'STORAGE_RECOVERED'
+  });
   const next={status:assessment.status,lastSuccess:assessment.latestTime,
-    lastNotifiedAt:old.lastNotifiedAt??0,storageStatus:storage.status,
-    storageLastNotifiedAt:old.storageLastNotifiedAt??0,checkedAt:new Date().toISOString()};
+    lastNotifiedAt:backupAlert.lastNotifiedAt,
+    backupPendingRecovery:backupAlert.pendingRecovery,
+    storageStatus:storage.status,
+    storageLastNotifiedAt:storageTransition.lastNotifiedAt,
+    storagePendingRecovery:storageTransition.pendingRecovery,
+    checkedAt:new Date(now).toISOString()};
   await mkdir(dirname(stateFile),{recursive:true,mode:0o700});
   const tmp=stateFile+'.tmp-'+process.pid;
   await writeFile(tmp,JSON.stringify(next)+'\n',{mode:0o600});
   await rename(tmp,stateFile);
   console.log('BILLING BACKUP WATCHDOG',JSON.stringify({
-    ...assessment,alert,storage,storageAlert,notificationConfigured:!!recipients()
+    ...assessment,alert:backupAlert.alert,storage,storageAlert:storageTransition.alert,
+    notificationConfigured:!!recipients()
   }));
   if(assessment.status==='STALE'||storage.status!=='HEALTHY')process.exitCode=2;
 }

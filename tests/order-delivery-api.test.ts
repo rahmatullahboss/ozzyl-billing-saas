@@ -271,13 +271,20 @@ test('Order credit V1: isolated PostgreSQL 18 migration, payment/stock/delivery/
   assert.equal(instant.json().order.paymentStatus,'UNPAID');
   assert.equal((await request('POST',root(shopA)+'/orders/'+instant.json().order.invoiceId+'/cancel',A,
     {reason:'Delivered goods cannot cancel'},newKey())).statusCode,409);
-  const report=await request('GET',root(shopA)+'/order-tracking/report?from=2026-11-06&to=2026-11-06',A);
+  // Invoice issue date is from the real DB clock; fixed November 6 assumptions
+  // fail when tests run after Bangladesh midnight. Payment events stay fixed
+  // so this still validates separate issue and collection dates.
+  const issuedAt=(await owner.query('SELECT created_at FROM invoices WHERE shop_id=$1 AND id=$2',
+    [shopA,id])).rows[0].created_at as Date;
+  const issueDate=new Date(issuedAt.getTime()+6*3600_000).toISOString().slice(0,10);
+  const report=await request('GET',root(shopA)+'/order-tracking/report?from='+issueDate+'&to='+issueDate,A);
   assert.equal(report.statusCode,200,report.body);
   assert.equal(report.json().invoicedMinor,1200000);
-  assert.equal(report.json().receivedMinor,300000);
+  const reportNov6=await request('GET',root(shopA)+'/order-tracking/report?from=2026-11-06&to=2026-11-06',A);
+  assert.equal(reportNov6.statusCode,200,reportNov6.body);
+  assert.equal(reportNov6.json().receivedMinor,300000);
   const reportNov7=await request('GET',root(shopA)+'/order-tracking/report?from=2026-11-07&to=2026-11-07',A);
   assert.equal(reportNov7.statusCode,200,reportNov7.body);
-  assert.equal(reportNov7.json().invoicedMinor,0);
   assert.equal(reportNov7.json().receivedMinor,700000);
   const exportCsv=await request('GET',root(shopA)+'/order-tracking/export.csv',A);
   assert.equal(exportCsv.statusCode,200);assert.ok(exportCsv.body.includes("'=HACK"));
@@ -312,7 +319,7 @@ test('Order credit V1: isolated PostgreSQL 18 migration, payment/stock/delivery/
     initialPayments:[]
   },newKey());
   assert.equal(deliveryOnly.statusCode,201,deliveryOnly.body);
-  const separated=await request('GET',root(shopA)+'/order-tracking/report?from=2026-11-06&to=2026-11-06',A);
+  const separated=await request('GET',root(shopA)+'/order-tracking/report?from='+issueDate+'&to='+issueDate,A);
   assert.equal(separated.statusCode,200,separated.body);
   assert.equal(separated.json().overdueOutstandingMinor,12345);
   assert.ok(separated.json().overdueDeliveryCount>=1);
@@ -449,7 +456,8 @@ test('Order credit V1: isolated PostgreSQL 18 migration, payment/stock/delivery/
     assert.equal(nov7Sales.statusCode,200,nov7Sales.body);
     assert.equal(nov6Sales.json().byPayment.find((p:{method:string})=>p.method==='CASH')?.totalMinor,300000);
     assert.equal(nov6Sales.json().byPayment.some((p:{method:string})=>p.method==='MANUAL_BANK'),false);
-    assert.equal(nov7Sales.json().totalMinor,0);
+    if(issueDate!=='2026-11-07')assert.equal(nov7Sales.json().totalMinor,0);
+    else assert.ok(nov7Sales.json().totalMinor>=1200000,'issued-day totals must not be mistaken for payment-day totals');
     assert.equal(nov7Sales.json().byPayment.find((p:{method:string})=>p.method==='MANUAL_BANK')?.totalMinor,700000);
     const booked=(await owner.query('SELECT stock_on_hand,reserved_pieces FROM catalog_products WHERE id=$1',[contest])).rows[0];
     assert.deepEqual([Number(booked.stock_on_hand),Number(booked.reserved_pieces)],[1,1]);
