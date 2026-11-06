@@ -4,6 +4,10 @@
 .google-auth-slot{width:100%;min-height:41px;display:flex;justify-content:center}
 .google-auth-loading,.google-auth-error{font-size:11px;line-height:1.6;color:#779297;text-align:center;margin:0}
 .google-auth-error{color:#ac6258}
+.google-signup-confirmation{display:flex;align-items:flex-start;gap:11px;padding:14px 15px;margin:14px 0 18px;border:1px solid #a9dfc4;background:#effbf3;border-radius:12px;color:#14744e;box-shadow:0 2px 10px rgba(18,115,77,.05)}
+.google-signup-confirmation>svg{flex:0 0 auto;margin-top:1px;color:#13a66f}
+.google-signup-confirmation strong{display:block;font-size:14px;font-weight:800;line-height:1.5;color:#13784c}
+.google-signup-confirmation p{margin:3px 0 0;font-size:12px;line-height:1.65;color:#326d57}
 .account-security{border:1px solid #d8e8e6;border-radius:13px;background:#f8fcfb;margin-bottom:13px}
 .account-security summary{display:flex;align-items:center;gap:9px;cursor:pointer;padding:13px 15px;font-size:12px;font-weight:750;color:#34635f;list-style:none}
 .account-security summary span{margin-left:auto}
