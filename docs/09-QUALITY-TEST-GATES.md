@@ -1,4 +1,6 @@
 # 09 — LOCAL tests only: quality matrix
+**2026-11-06 update:** [Engineering guardrails](50-ENGINEERING-GUARDRAILS-BN.md) and its OPEN F1–F9 acceptance register extend this matrix. For documentation-only changes validate diff/whitespace, local Markdown links and source/schema consistency, then independent review; do not run DB migrations or restart production for documentation. Runtime/schema changes still require relevant real PostgreSQL/browser/recovery checks. Report skipped checks separately from PASS.
+
 NO GitHub Actions / GitHub CI / remote runners. All build/typecheck/lint/unit/PostgreSQL integration/Playwright browser/security/concurrency/restore checks execute in /data/pos/ozzyl-billing-saas on an isolated local QA setup.
 
 ## Test types
@@ -30,10 +32,13 @@ G2 Owner/cashier data separation, two-tenant adversarial tests.
 G3 Subscription bypass/void/duplicate tests.
 G4 Independent DB restore + real printer sample.
 G5 Owner UAT and fiscal review.
-G6 OWNER explicitly approves deployment; never say passed before actually running.
+G6 Apply current AGENTS.md release authorization and backup/restore/post-deploy gates; never say passed before actually running. Documentation-only merge is not runtime deployment.
 
 ## Performance targets are hypotheses
-Pilot p95 billing API <1s on tested hardware/network excluding print dialog; avoid adding arbitrary timeout to force target. Measure local trace and PostgreSQL query stats under realistic dataset; report environment and percentiles. No code or tests exist yet for this document pack.
+Pilot p95 billing API <1s on tested hardware/network excluding print dialog is a target, not a verified capacity promise. Measure representative data/query plans, pool waits and percentiles. Bound connection/statement/lock waits using justified operational budgets; do not use artificial delays or timeouts to disguise failed work. Source/tests now exist; historical planning statements are not current evidence.
 
-## Commands to implement as future local package scripts
-npm run lint; npm run typecheck; npm run test:unit; npm run test:db; npm run test:e2e; npm run test:security; npm run build; npm run verify:local. No GitHub workflow YAML.
+## Current local scripts
+Check package.json before use: npm run typecheck, test:unit, test:db, test:e2e, test:security, test:ops, build, verify:local, verify:release-local. Some DB suites require disposable QA environment flags; inspect/refuse production targets before execution. No GitHub workflow YAML.
+
+## Required additions for affected hardening work
+F1 migration ledger/baseline/lock/checksum; F2 full current-schema restore + real app role/tenant/reconciliation/API checks; F3 controlled concurrent report snapshot tests; F4 cross-date collection/refund semantics; F5 invalid alternate-writer invariants; F6 bounded waits/deadlock/unknown-commit retry; F7 aggregate precision boundary; F8 counter isolation/runtime role/schema checks; F9 source docs/module boundaries. Follow exact acceptance conditions in document 50; this list does not assert those fixes exist.
