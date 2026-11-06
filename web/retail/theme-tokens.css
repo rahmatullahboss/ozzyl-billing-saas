@@ -1,0 +1,131 @@
+/* Ozzyl R05 opt-in theme layer; only activates after ThemeToggle/usePosTheme mounts.
+   Never recolor receipt, invoice paper, or print-only nodes. */
+.ozzyl-theme-control{display:inline-flex;align-items:center;gap:7px;max-width:100%;min-width:0}
+.ozzyl-theme-toggle,.ozzyl-theme-system{
+  display:inline-flex;align-items:center;justify-content:center;gap:7px;min-width:44px;min-height:44px;
+  border:1px solid var(--brand-border,#d7e7e3);border-radius:11px;background:var(--brand-surface,#fff);
+  color:var(--brand-ink,#132f39);font-size:12px;font-weight:750;padding:9px 12px;
+}
+.ozzyl-theme-toggle svg{color:var(--brand-teal,#078875)}
+.ozzyl-theme-system{border-style:dashed;font-size:11px}
+.ozzyl-theme-control.is-compact .ozzyl-theme-toggle,.ozzyl-theme-control.is-compact .ozzyl-theme-system{padding:9px}
+.ozzyl-theme-control button:focus-visible{outline:3px solid var(--brand-focus,#11b99c);outline-offset:2px}
+.ozzyl-theme-control button:hover{border-color:var(--brand-teal,#078875)}
+html[data-ozzyl-theme="dark"]{
+  --brand-ink:#e5f4f0;--brand-deep:#092e36;--brand-teal:#55dfbc;
+  --brand-teal-hover:#79efd0;--brand-mint:#29caa8;--brand-mint-bright:#54dfb7;
+  --brand-muted:#acc6c4;--brand-border:#34545b;--brand-bg:#102b32;
+  --brand-surface:#183943;--brand-soft:#214a49;--brand-focus:#6af0c8;
+}
+html[data-ozzyl-theme="dark"] body{background:var(--brand-bg);color:var(--brand-ink)}
+html[data-ozzyl-theme="dark"] .app{
+  background:radial-gradient(circle at 82% 0%,#154840 0%,transparent 34%),var(--brand-bg);
+  color:var(--brand-ink)
+}
+html[data-ozzyl-theme="dark"] .app .topbar,
+html[data-ozzyl-theme="dark"] .app .panel,
+html[data-ozzyl-theme="dark"] .app .stat,
+html[data-ozzyl-theme="dark"] .app .dashboard-actions,
+html[data-ozzyl-theme="dark"] .app .pos-product-card,
+html[data-ozzyl-theme="dark"] .app .pos-search-box,
+html[data-ozzyl-theme="dark"] .app .pos-barcode-box,
+html[data-ozzyl-theme="dark"] .app .pos-line-name input,
+html[data-ozzyl-theme="dark"] .app .pos-line-name select,
+html[data-ozzyl-theme="dark"] .app .pos-quantity,
+html[data-ozzyl-theme="dark"] .app .pos-quantity input,
+html[data-ozzyl-theme="dark"] .app .pos-price input,
+html[data-ozzyl-theme="dark"] .app .pos-select-wrap select,
+html[data-ozzyl-theme="dark"] .app .filters input,
+html[data-ozzyl-theme="dark"] .app .filters select,
+html[data-ozzyl-theme="dark"] .app .summarypanel select{
+  background:var(--brand-surface)!important;color:var(--brand-ink)!important;
+  border-color:var(--brand-border)!important
+}
+html[data-ozzyl-theme="dark"] .app .heading h1,
+html[data-ozzyl-theme="dark"] .app .panel h2,
+html[data-ozzyl-theme="dark"] .app .pos-section-heading h2,
+html[data-ozzyl-theme="dark"] .app .pos-hero h1,
+html[data-ozzyl-theme="dark"] .app .pos-product-detail strong,
+html[data-ozzyl-theme="dark"] .app .pos-line-total,
+html[data-ozzyl-theme="dark"] .app .pos-order-row strong,
+html[data-ozzyl-theme="dark"] .app .pos-method .payment-label,
+html[data-ozzyl-theme="dark"] .app .pos-total-block span,
+html[data-ozzyl-theme="dark"] .app .profile strong,
+html[data-ozzyl-theme="dark"] .app .saas-kpi>strong{
+  color:var(--brand-ink)!important
+}
+html[data-ozzyl-theme="dark"] .app .pos-search-box input,
+html[data-ozzyl-theme="dark"] .app .pos-barcode-box input{
+  color:var(--brand-ink)!important
+}
+html[data-ozzyl-theme="dark"] .app .pos-search-box input::placeholder,
+html[data-ozzyl-theme="dark"] .app .pos-barcode-box input::placeholder{color:#b0c9c7}
+html[data-ozzyl-theme="dark"] .app .pos-products-section,
+html[data-ozzyl-theme="dark"] .app .pos-line,
+html[data-ozzyl-theme="dark"] .app .pos-items-footer{border-color:var(--brand-border)}
+html[data-ozzyl-theme="dark"] .app .pos-line-head,
+html[data-ozzyl-theme="dark"] .app .pos-no-match,
+html[data-ozzyl-theme="dark"] .app .pos-empty-catalog,
+html[data-ozzyl-theme="dark"] .app .pos-total-block,
+html[data-ozzyl-theme="dark"] .app .pos-draft-state,
+html[data-ozzyl-theme="dark"] .app .pos-count-badge,
+html[data-ozzyl-theme="dark"] .app .pos-mobile-search-tabs,
+html[data-ozzyl-theme="dark"] .app .pos-protection,
+html[data-ozzyl-theme="dark"] .app .protection{
+  background:var(--brand-soft)!important;border-color:var(--brand-border)!important;
+  color:var(--brand-ink)!important
+}
+html[data-ozzyl-theme="dark"] .app .pos-product-detail small,
+html[data-ozzyl-theme="dark"] .app .pos-hero p,
+html[data-ozzyl-theme="dark"] .app .pos-order-row,
+html[data-ozzyl-theme="dark"] .app .pos-no-match,
+html[data-ozzyl-theme="dark"] .app .pos-products-heading small,
+html[data-ozzyl-theme="dark"] .app .pos-section-heading p{
+  color:var(--brand-muted)!important
+}
+html[data-ozzyl-theme="dark"] .app .pos-mobile-checkout,
+html[data-ozzyl-theme="dark"] .app .pos-checkout-heading{
+  background:linear-gradient(115deg,#082d35,#126a5d)!important;color:#fff
+}
+html[data-ozzyl-theme="dark"] .app .pos-mobile-confirm{background:#50dfb7;color:#073c35}
+html[data-ozzyl-theme="dark"] .app .primary,
+html[data-ozzyl-theme="dark"] .app .dashboard-actions button:first-of-type,
+html[data-ozzyl-theme="dark"] .modal-wrap .primary{
+  color:#073b35!important
+}
+html[data-ozzyl-theme="dark"] .app .pos-product-price,
+html[data-ozzyl-theme="dark"] .app .pos-hero .pos-eyebrow{
+  color:#79efd0!important
+}
+html[data-ozzyl-theme="dark"] .app button:focus-visible,
+html[data-ozzyl-theme="dark"] .app input:focus-visible{outline-color:var(--brand-focus)}
+html[data-ozzyl-theme="dark"] .app .receipt-preview{
+  background:#253f45!important
+}
+html[data-ozzyl-theme="dark"] .app .receipt-paper,
+html[data-ozzyl-theme="dark"] .modal-wrap .receipt-paper,
+html[data-ozzyl-theme="dark"] .invoice-paper,
+html[data-ozzyl-theme="dark"] .print-only{
+  background:#fff!important;color:#172f36!important;color-scheme:light
+}
+html[data-ozzyl-theme="dark"] .modal-wrap .modal,
+html[data-ozzyl-theme="dark"] .stock-modal{
+  background:#1a3841;color:#e5f4f0;border-color:#34545b
+}
+html[data-ozzyl-theme="dark"] .modal-wrap .modal h2{color:#e5f4f0}
+html[data-ozzyl-theme="dark"] .modal-wrap button:not(.primary){color:inherit}
+@media(max-width:390px){
+  .ozzyl-theme-control{gap:5px}
+  .ozzyl-theme-toggle,.ozzyl-theme-system{padding:7px}
+}
+@media(prefers-reduced-motion:reduce){
+  .ozzyl-theme-control *,html[data-ozzyl-theme="dark"] .app *{transition-duration:0.01ms!important}
+}
+@media print{
+  .ozzyl-theme-control{display:none!important}
+  html[data-ozzyl-theme="dark"],html[data-ozzyl-theme="dark"] body{
+    background:#fff!important;color:#111!important;color-scheme:light!important
+  }
+  /* Printable template descendants keep their own branded/monochrome ink rules. */
+  html[data-ozzyl-theme="dark"] .print-only{color-scheme:light!important}
+}
