@@ -260,4 +260,3 @@ test('isolated PostgreSQL: migration RLS, owner-only settings, cashier 403 and h
   const rls=await scopedTx(shopB,tx=>tx.query('SELECT invoice_id FROM invoice_tax_snapshots WHERE shop_id=$1',[shopA]));
   assert.equal(rls.rowCount,0);
 });
-

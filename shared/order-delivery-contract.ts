@@ -16,6 +16,8 @@ export type OrderIsoDate=string; // YYYY-MM-DD, Asia/Dhaka, strict calendar vali
 export type OrderLineQuantity=string; // up to 3 decimals, as in existing invoice lines
 
 export interface OrderCustomerInput {
+  id?:string; // selected customer in this shop
+  address?:string|null;
   name:string; // 1-120 chars
   phone:string; // normalized Bangladesh mobile +8801... or business-configured supported number
   note?:string|null;
@@ -38,7 +40,9 @@ export interface CreateTrackedOrderInput {
   lines:OrderLineInput[];
   handoverMethod:OrderHandoverMethod;
   expectedDeliveryOn?:OrderIsoDate|null;
-  initialPayments:OrderPaymentInput[]; // 0..3; total <= bill amount
+  paymentDueOn?:OrderIsoDate|null; // independent of expectedDeliveryOn
+  initialPayments:OrderPaymentInput[]; // 0..3; total <= bill amount after discount
+  discount?:{mode:'FIXED';amountMinor:number}|{mode:'PERCENT';rateBps:number};
   deliveryNote?:string|null;
   // TAKE_NOW fully delivers all physical lines; later modes reserve
   // tracked stock and start as NOT_DELIVERED.
@@ -63,10 +67,14 @@ export interface TrackedOrderDto {
   customerPhone:string;
   handoverMethod:OrderHandoverMethod;
   expectedDeliveryOn:OrderIsoDate|null;
+  paymentDueOn:OrderIsoDate|null;
   deliveryStage:OrderFulfillmentStage;
   deliveryStatus:OrderDeliveryStatus;
   paymentStatus:OrderPaymentStatus;
   totalMinor:number;
+  discountMinor:number;
+  discountMode:'NONE'|'FIXED'|'PERCENT';
+  discountRateBps:number;
   receivedMinor:number;
   dueMinor:number;
   lineItems:TrackedOrderLineDto[];

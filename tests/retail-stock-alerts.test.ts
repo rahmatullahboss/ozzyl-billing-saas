@@ -184,6 +184,7 @@ test('R03: migration twice, owner-only smart alerts, audited damage, idempotency
   const saleThreshold=products+'/'+saleProduct+'/stock-alert';
   await send('PATCH',saleThreshold,{minStockPieces:3,lowStockEnabled:true},a.ownerCookie);
   const bill=(p:string,name:string,q:number)=>({
+    customer:{name:'Stock Alert QA Customer',phone:'01712345678'},
     lines:[{productId:p,description:name,quantity:String(q),unitPriceMinor:200}],
     payments:[{method:'CASH',amountMinor:q*200}]
   });

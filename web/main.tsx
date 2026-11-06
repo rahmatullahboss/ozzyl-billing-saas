@@ -35,6 +35,9 @@ import {OwnerDashboard} from './SaaSDashboard.js';
 import {BillingWorkspace} from './BillingWorkspace.js';
 import {ExpenseManagement} from './ExpenseManagement.js';
 import {CustomerManagement} from './CustomerManagement.js';
+import {TrackedCheckout} from './TrackedCheckout.js';
+import {TrackedOrders} from './TrackedOrders.js';
+import type {OrderPaymentMethod} from '../shared/order-delivery-contract.js';
 import {emptyCustomer,validCustomer,type CustomerDraft} from './customer-api.js';
 import {MobileAppNavigation} from './MobileAppNavigation.js';
 import './saas-refresh.css';
@@ -68,7 +71,7 @@ const post=<T,>(url:string,body:unknown,headers?:Record<string,string>)=>api<T>(
 
 function App(){
   const [session,setSession]=useState<Session|null>(null),[loading,setLoading]=useState(true);
-  const [view,setView]=useState<'dashboard'|'billing'|'today'|'reports'|'expenses'|'customers'|'staff'|'catalog'|'stock'|'audit'|'branding'|'settings'|'platform'>('billing');
+  const [view,setView]=useState<'dashboard'|'billing'|'orders'|'today'|'reports'|'expenses'|'customers'|'staff'|'catalog'|'stock'|'audit'|'branding'|'settings'|'platform'>('billing');
   const [shopId,setShopId]=useState('');
   const [catalogTab,setCatalogTab]=useState<'products'|'categories'>('products');
   const [stockAdjustTarget,setStockAdjustTarget]=useState<string|null>(null);
@@ -78,6 +81,7 @@ function App(){
   const [discountMode,setDiscountMode]=useState<'NONE'|'FIXED'|'PERCENT'>('NONE');
   const [discountValue,setDiscountValue]=useState('');
   const [customer,setCustomer]=useState<CustomerDraft>(emptyCustomer);
+  const [advancedOpen,setAdvancedOpen]=useState(false);
   const [receipt,setReceipt]=useState<ReceiptData|null>(null);
   const [refundOpen,setRefundOpen]=useState(false);
   const [products,setProducts]=useState<ShopProduct[]>([]);
@@ -289,6 +293,7 @@ function App(){
         <button className={view==='billing'?'active':''} onClick={()=>setView('billing')}><Plus size={18}/>নতুন বিল</button>
         <button className={view==='today'?'active':''} onClick={()=>setView('today')}><Receipt size={18}/>আমার আজকের হিসাব</button>
         <button className={view==='customers'?'active':''} onClick={()=>setView('customers')}><Users size={18}/>গ্রাহক ব্যবস্থাপনা</button>
+        {owner&&<button className={view==='orders'?'active':''} onClick={()=>setView('orders')}><Wallet size={18}/>বাকি ও ডেলিভারি</button>}
         {owner&&<><button className={view==='reports'?'active':''} onClick={()=>setView('reports')}><BarChart3 size={18}/>সম্পূর্ণ রিপোর্ট</button>
           <button className={view==='expenses'?'active':''} onClick={()=>setView('expenses')}><Wallet size={18}/>খরচ ব্যবস্থাপনা</button>
           <button className={view==='staff'?'active':''} onClick={()=>setView('staff')}><Users size={18}/>কর্মচারী</button>
@@ -306,7 +311,7 @@ function App(){
         shopName={shop.name} userName={session.user.name}
         onNavigate={next=>{setView(next);window.scrollTo({top:0,behavior:'instant'});}}
         onLogout={()=>{void post('/auth/logout',{}).then(()=>{window.history.replaceState(null,'','/login');setSession(null);setReceipt(null);}).catch(e=>setError((e as Error).message));}}/>
-      <header className="topbar"><div className="location">দোকান <ChevronRight size={14}/> {view==='dashboard'?'ড্যাশবোর্ড':view==='billing'?'নতুন বিল':view==='today'?'আজকের হিসাব':view==='customers'?'গ্রাহক ব্যবস্থাপনা':view==='reports'?'সম্পূর্ণ রিপোর্ট':view==='expenses'?'খরচ ব্যবস্থাপনা':view==='staff'?'কর্মচারী':view==='catalog'?'পণ্য তালিকা':view==='stock'?'স্টক সতর্কতা':view==='audit'?'অডিট হিস্টরি':view==='branding'?'দোকান ও বিল ডিজাইন':view==='settings'?'সেটিংস':'SaaS Super Admin'}</div><ThemeToggle compact/><div className="profile"><span className="avatar">{session.user.name.slice(0,1)}</span><div><strong>{session.user.name}</strong><small>{owner?'Owner':'Cashier'}</small></div></div></header>
+      <header className="topbar"><div className="location">দোকান <ChevronRight size={14}/> {view==='dashboard'?'ড্যাশবোর্ড':view==='billing'?'নতুন বিল':view==='today'?'আজকের হিসাব':view==='customers'?'গ্রাহক ব্যবস্থাপনা':view==='orders'?'বাকি ও ডেলিভারি':view==='reports'?'সম্পূর্ণ রিপোর্ট':view==='expenses'?'খরচ ব্যবস্থাপনা':view==='staff'?'কর্মচারী':view==='catalog'?'পণ্য তালিকা':view==='stock'?'স্টক সতর্কতা':view==='audit'?'অডিট হিস্টরি':view==='branding'?'দোকান ও বিল ডিজাইন':view==='settings'?'সেটিংস':'SaaS Super Admin'}</div><ThemeToggle compact/><div className="profile"><span className="avatar">{session.user.name.slice(0,1)}</span><div><strong>{session.user.name}</strong><small>{owner?'Owner':'Cashier'}</small></div></div></header>
       <div className="page">
         <RouteLoadingIndicator loading={busy||scanBusy||reportLoading} label="অনুরোধ যাচাই হচ্ছে"/>
         {view==='billing'&&!subscriptionCanBill(shop)&&<SubscriptionNotice shop={shop}/>}
@@ -323,7 +328,7 @@ function App(){
           onRemoveRow={rowId=>{if(!inFlight.current)setRows(x=>x.filter(z=>z.id!==rowId));}}
           onQuickAdd={quickAddProduct} onChangeMethod={setMethod}
           onChangeScan={setScanValue} onScan={()=>{void scanProduct();}}
-          onSubmit={()=>{void submit();}} onReset={reset}
+          onSubmit={()=>{void submit();}} onAdvanced={()=>{if(!inFlight.current&&discount.summary){setError('');setAdvancedOpen(true);}}} onReset={reset}
         />}
         {view==='today'&&<><div className="heading"><div><div className="eyebrow">MY ACTIVITY</div><h1>আমার আজকের হিসাব</h1><p>শুধু আপনার নিজের বিলগুলো।</p></div><button className="secondary" onClick={()=>api<Today>('/shops/'+shop.id+'/my/today').then(setToday)}>রিফ্রেশ</button></div>
           <div className="metrics"><Stat title="আমার বিল" value={String(today?.count??'—')}/><Stat title="আমার বিক্রি" value={today?formatBDT(today.totalMinor):'—'}/></div><BillTable bills={today?.bills||[]} open={openBill}/></>}
@@ -332,10 +337,11 @@ function App(){
           <div className="insight-shortcuts" aria-label="দ্রুত তারিখ নির্বাচন"><button onClick={()=>quickReport(1)}>আজ</button><button onClick={()=>quickReport(7)}>গত ৭ দিন</button><button onClick={()=>quickReport(30)}>গত ৩০ দিন</button></div>
           {reportLoading&&<p className="insight-loading" role="status">বিক্রির চার্ট তৈরি হচ্ছে…</p>}
           <ReportInsights report={report} loading={reportLoading}/>
-          {report&&<p className="tool-muted" role="status">নেট বিক্রি {formatBDT(report.totalMinor)} · রিফান্ডকৃত বিল {report.refundCount??0}টি ({formatBDT(report.refundedMinor??0)})। রিফান্ড শুধু অর্থ ফেরতের রেকর্ড; ব্যাংক বা মোবাইলে স্বয়ংক্রিয় রিভার্সাল নয়।</p>}
+          {report&&<p className="tool-muted" role="status">পেমেন্ট পদ্ধতির হিসাব আদায়ের তারিখ অনুযায়ী; নেট বিক্রি {formatBDT(report.totalMinor)} · রিফান্ডকৃত বিল {report.refundCount??0}টি ({formatBDT(report.refundedMinor??0)})। রিফান্ড শুধু অর্থ ফেরতের রেকর্ড; ব্যাংক বা মোবাইলে স্বয়ংক্রিয় রিভার্সাল নয়।</p>}
           <h2 className="sectiontitle">বিলের তালিকা</h2><BillTable bills={report?.bills||[]} open={openBill}/>{report?.truncated&&<p>প্রথম ৫০০টি বিল দেখানো হয়েছে।</p>}
         </>}
         {view==='customers'&&<CustomerManagement key={shop.id} shopId={shop.id} owner={!!owner}/>}
+        {view==='orders'&&owner&&<TrackedOrders key={shop.id} shopId={shop.id} shopName={shop.name} active={subscriptionCanBill(shop)}/>}
         {view==='expenses'&&owner&&<ExpenseManagement key={shop.id} shopId={shop.id} active={subscriptionCanBill(shop)} shopName={shop.name}/>}
         {view==='staff'&&owner&&<><div className="heading"><div><div className="eyebrow">TEAM</div><h1>কর্মচারী</h1><p>ক্যাশিয়ার শুধু নিজের আজকের হিসাব দেখতে পারবে।</p></div><button className="primary" onClick={()=>setAddStaff(true)}><Plus size={16}/>যোগ করুন</button></div>
           <StaffRestoreAction shopId={shop.id} refreshKey={staffRefreshVersion} onChanged={()=>void refreshStaff()}/>
@@ -356,6 +362,10 @@ function App(){
       </div>
     </main>
   </div>
+  {advancedOpen&&<TrackedCheckout shopId={shop.id} shopName={shop.name} rows={rows} totalMinor={discount.summary?.netSubtotalMinor??0}
+    discount={discount.input} method={method as OrderPaymentMethod} owner={!!owner} initialCustomer={customer} onClose={()=>setAdvancedOpen(false)}
+    onSaved={()=>{setRows([mkRow()]);setCustomer(emptyCustomer());setDiscountMode('NONE');setDiscountValue('');setReceipt(null);setNotice('বাকি / ডেলিভারি মেমো সংরক্ষিত হয়েছে।');void loadProducts();}}
+    onViewOrders={()=>setView('orders')}/>}
   {receipt&&<div className="modal-wrap" role="dialog" aria-label="রসিদ"><div className="modal receipt-modal invoice-studio-modal"><div className="modalhead"><h2>ইনভয়েস প্রিভিউ</h2><button className="icon-btn" onClick={()=>setReceipt(null)}><X/></button></div>
     <div className="invoice-preview-info"><span>সেটিংসে নির্ধারিত কাগজ: <strong>{paperOptions.find(option=>option.value===printPaper)?.label??printPaper}</strong></span><span>ডিজাইন পরিবর্তন: Settings → দোকান ও বিল ডিজাইন</span></div>
     <div className="invoice-preview-layout"><div className={'receipt-preview format-'+printPaper}><ReceiptView bill={receipt} template={printTemplate} paper={printPaper}/></div></div>

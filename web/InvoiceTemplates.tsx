@@ -7,10 +7,10 @@ import {PRINT_TEMPLATES,templatesForPaper,resolvedTemplateForPaper,type PrintPap
 /** Presentation-only data from the authorised invoice API. Amounts are never recalculated for posting. */
 export type PrintableInvoice={
   number:string;issuedAt:string;status:string;totalMinor:number;
+  trackedOrder?:boolean;customerName?:string|null;customerPhone?:string|null;customerAddress?:string|null;deliveryStage?:string|null;
   refund?:{amountMinor:number;method:string;reason:string;reference:string|null;recordedAt:string;recordedOnly:true}|null;
   subtotalMinor?:number;taxMinor?:number;taxRateBps?:number;
   discountMinor?:number;discountMode?:'NONE'|'FIXED'|'PERCENT';discountRateBps?:number;
-  customerName?:string|null;customerPhone?:string|null;customerAddress?:string|null;
   storeName:string;storeAddress:string;storePhone:string;storeLogoDataUrl:string|null;footer:string;
   lines:{description:string;quantity:string;unitPriceMinor:number;lineTotalMinor:number}[];
   payments:{method:string;amountMinor:number}[];
@@ -52,7 +52,7 @@ const amountPaid=(bill:PrintableInvoice)=>Number(bill.payments.reduce((sum,p)=>s
 const invoiceStatus=(bill:PrintableInvoice)=>{
   if(bill.status==='VOIDED')return 'বাতিল';
   if(bill.status==='REFUNDED')return 'রিফান্ডকৃত';
-  return amountPaid(bill)>=bill.totalMinor?'পরিশোধিত':'নথিভুক্ত';
+  return amountPaid(bill)>=bill.totalMinor?'পরিশোধিত':bill.trackedOrder?'বাকি আছে':'নথিভুক্ত';
 };
 function BrandIdentity({bill}:{bill:PrintableInvoice}){
   return <div className="invoice-brand-identity">
@@ -123,7 +123,10 @@ function ThermalInvoice({bill,template,paper}:{bill:PrintableInvoice;template:Re
       <div className="r-total"><span>সর্বমোট</span><strong>{formatBDT(bill.totalMinor)}</strong></div>
       {bill.payments.map((payment,i)=><div className="r-pay" key={i}><span>{paidType(payment.method)}</span><strong>{formatBDT(payment.amountMinor)}</strong></div>)}
       <div className="r-pay thermal-paid"><span>পরিশোধিত</span><strong>{formatBDT(paid)}</strong></div>
-      {outstanding>0&&<div className="r-pay thermal-due"><span>অবশিষ্ট</span><strong>{formatBDT(outstanding)}</strong></div>}
+      {bill.trackedOrder
+        ? <div className="r-pay thermal-due"><span>বাকি টাকা</span><strong>{formatBDT(outstanding)}</strong></div>
+        : outstanding>0&&<div className="r-pay thermal-due"><span>বাকি টাকা</span><strong>{formatBDT(outstanding)}</strong></div>}
+      {bill.trackedOrder&&bill.status==='POSTED'&&bill.deliveryStage!=='FULFILLED'&&<div className="r-pay"><span>পণ্য ডেলিভারি</span><strong>এখনও বাকি</strong></div>}
     </section>
     {bill.status==='REFUNDED'&&bill.refund&&<div className="receipt-refund-evidence"><strong>রিফান্ড রেকর্ড: {formatBDT(bill.refund.amountMinor)}</strong><small>মাধ্যম: {paidType(bill.refund.method)} · {dateText(bill.refund.recordedAt)}</small><small>কারণ: {bill.refund.reason}</small><small>শুধু রেকর্ড; ব্যাংক বা মোবাইল পেমেন্ট স্বয়ংক্রিয়ভাবে ফেরত যায়নি।</small></div>}
     {bill.status==='VOIDED'&&<div className="voidstamp">বাতিল</div>}
@@ -165,6 +168,8 @@ export function InvoicePaper({bill,template,paper}:{bill:PrintableInvoice;templa
         <div className="r-total"><span>সর্বমোট <small>INVOICE TOTAL</small></span>
           <strong>{formatBDT(bill.totalMinor)}</strong></div>
         <div className="r-pay"><span>পরিশোধিত</span><strong>{formatBDT(paid)}</strong></div>
+        {bill.trackedOrder&&<div className="r-pay"><span>বাকি টাকা</span><strong>{formatBDT(Math.max(0,bill.totalMinor-paid))}</strong></div>}
+        {bill.trackedOrder&&bill.status==='POSTED'&&bill.deliveryStage!=='FULFILLED'&&<div className="r-pay"><span>পণ্য ডেলিভারি</span><strong>এখনও বাকি</strong></div>}
       </section>
     </div>
     {bill.status==='REFUNDED'&&bill.refund&&<div className="receipt-refund-evidence"><strong>রিফান্ড রেকর্ড: {formatBDT(bill.refund.amountMinor)}</strong><small>মাধ্যম: {paidType(bill.refund.method)} · {dateText(bill.refund.recordedAt)}</small><small>কারণ: {bill.refund.reason}</small><small>শুধু রেকর্ড; ব্যাংক বা মোবাইল পেমেন্ট স্বয়ংক্রিয়ভাবে ফেরত যায়নি।</small></div>}

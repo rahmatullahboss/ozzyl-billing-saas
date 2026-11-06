@@ -43,7 +43,7 @@ test('full invoice discount: posting, immutable evidence, replay, rejected over-
   assert.equal(product.statusCode,201,product.body);
   const prodId=product.json().id;
   const lines=[{description:'Discount Test '+tag,quantity:'1',unitPriceMinor:101330,productId:prodId}];
-  const fixedPayload={lines,discount:{mode:'FIXED',amountMinor:5000},payments:[{method:'CASH',amountMinor:96330}]};
+  const fixedPayload={customer:{name:'Discount QA Customer',phone:'01712345678'},lines,discount:{mode:'FIXED',amountMinor:5000},payments:[{method:'CASH',amountMinor:96330}]};
   const idem=randomUUID();
   const fixed=await send('POST','/bills',fixedPayload,idem);
   assert.equal(fixed.statusCode,201,fixed.body);
@@ -62,14 +62,14 @@ test('full invoice discount: posting, immutable evidence, replay, rejected over-
   assert.equal(receipt.json().lines[0].lineTotalMinor,101330);
   assert.equal(receipt.json().payments[0].amountMinor,96330);
   const percent=await send('POST','/bills',{
-    lines,discount:{mode:'PERCENT',rateBps:1250},payments:[{method:'CASH',amountMinor:88664}]
+    customer:fixedPayload.customer,lines,discount:{mode:'PERCENT',rateBps:1250},payments:[{method:'CASH',amountMinor:88664}]
   },randomUUID());
   assert.equal(percent.statusCode,201,percent.body);
   const pctReceipt=await send('GET','/bills/'+percent.json().id+'/receipt');
   assert.equal(pctReceipt.json().discountMinor,12666);
   assert.equal(pctReceipt.json().discountMode,'PERCENT');
   assert.equal(pctReceipt.json().discountRateBps,1250);
-  const over=await send('POST','/bills',{lines,discount:{mode:'FIXED',amountMinor:101331},payments:[{method:'CASH',amountMinor:0}]},randomUUID());
+  const over=await send('POST','/bills',{customer:fixedPayload.customer,lines,discount:{mode:'FIXED',amountMinor:101331},payments:[{method:'CASH',amountMinor:0}]},randomUUID());
   assert.equal(over.statusCode,422,over.body);
   const wrongPayment=await send('POST','/bills',{...fixedPayload,payments:[{method:'CASH',amountMinor:101330}]},randomUUID());
   assert.equal(wrongPayment.statusCode,422,wrongPayment.body);

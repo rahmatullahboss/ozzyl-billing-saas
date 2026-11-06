@@ -13,7 +13,8 @@ try{
   await writeFile(resolve(dir,key),image,{mode:0o600,flag:'wx'});
   const script=resolve(import.meta.dirname,'backup-media-offsite.mjs');
   const env={...process.env,BILLING_MEDIA_HOST_DIR:dir,BILLING_MEDIA_SYNTHETIC_QA:'1'};
-  const r=spawnSync(process.execPath,['--env-file=.env.production',script],{cwd:process.cwd(),env,encoding:'utf8',timeout:120000});
+  const envFile=process.env.BILLING_ENV_FILE??'.env.production';
+  const r=spawnSync(process.execPath,['--env-file='+envFile,script],{cwd:process.cwd(),env,encoding:'utf8',timeout:120000});
   if(r.status!==0)throw Error('Synthetic media R2 QA failed: '+String(r.stderr).slice(-700));
   const output=JSON.parse(r.stdout.trim());
   if(output.status!=='PASS'||output.qaSynthetic!==true||output.objects!==1||

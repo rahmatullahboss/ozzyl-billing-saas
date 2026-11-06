@@ -105,7 +105,12 @@ export async function renderThermalReceipt(bill:PrintableInvoice,paper:Paper,tem
   for(const payment of bill.payments)pair(paymentName(payment.method),formatBDT(payment.amountMinor),17,600);
   const paid=bill.payments.reduce((sum,p)=>sum+BigInt(p.amountMinor),0n);
   const due=BigInt(bill.totalMinor)-paid;
-  if(due>0n)pair('অবশিষ্ট',formatBDT(Number(due)),18,800);
+  if(bill.trackedOrder){
+    if(bill.customerName)put('গ্রাহক: '+bill.customerName,16);
+    pair('মোট পরিশোধ',formatBDT(Number(paid)),17,700);
+    pair('বাকি টাকা',formatBDT(Number(due>0n?due:0n)),18,800);
+    if(bill.status==='POSTED'&&bill.deliveryStage!=='FULFILLED')put('পণ্য ডেলিভারি বাকি',17,750);
+  }else if(due>0n)pair('অবশিষ্ট',formatBDT(Number(due)),18,800);
   rule();
   put(bill.footer||'ধন্যবাদ, আবার আসবেন।',17,600,'center');
   put('Powered by Ozzyl Billing',12,500,'center');

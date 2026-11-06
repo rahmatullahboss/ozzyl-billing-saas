@@ -39,7 +39,7 @@ test('R10 independent: concurrent stock, retries, recorded refund, tax default O
       {name:'R10 Limited Stock',sku:'R10-LIMIT-'+tag,unitPriceMinor:1234,active:true,trackStock:true,initialStockPieces:3});
     assert.equal(prod.statusCode,201,prod.body);
     const pid=prod.json().id as string;
-    const payload={lines:[{description:'R10 Limited Stock',quantity:'2',unitPriceMinor:1234,productId:pid}],
+    const payload={customer:{name:'R10 QA Customer',phone:'01712345678'},lines:[{description:'R10 Limited Stock',quantity:'2',unitPriceMinor:1234,productId:pid}],
       payments:[{method:'CASH',amountMinor:2468}]};
     const [first,second]=await Promise.all([
       send('POST','/bills',a.cookie,payload,randomUUID()),
@@ -51,14 +51,14 @@ test('R10 independent: concurrent stock, retries, recorded refund, tax default O
     const current=(await send('GET','/products')).json().products.find((p:{id:string})=>p.id===pid);
     assert.equal(current.stockOnHand,1);
     const retryKey=randomUUID();
-    const free={lines:[{description:'R10 small service',quantity:'1',unitPriceMinor:7}],payments:[{method:'CASH',amountMinor:7}]};
+    const free={customer:payload.customer,lines:[{description:'R10 small service',quantity:'1',unitPriceMinor:7}],payments:[{method:'CASH',amountMinor:7}]};
     const once=await send('POST','/bills',a.cookie,free,retryKey);
     assert.equal(once.statusCode,201,once.body);
     const repeat=await send('POST','/bills',a.cookie,free,retryKey);
     assert.equal(repeat.statusCode,200,repeat.body);
     assert.equal(repeat.json().id,once.json().id);
     const altered=await send('POST','/bills',a.cookie,
-      {lines:[{description:'Altered',quantity:'1',unitPriceMinor:7}],payments:[{method:'CASH',amountMinor:7}]},retryKey);
+      {customer:payload.customer,lines:[{description:'Altered',quantity:'1',unitPriceMinor:7}],payments:[{method:'CASH',amountMinor:7}]},retryKey);
     assert.equal(altered.statusCode,409);
     assert.equal((await send('GET','/products')).json().products.find((p:{id:string})=>p.id===pid).stockOnHand,1);
 
