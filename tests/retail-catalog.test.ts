@@ -1,0 +1,207 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID, createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import pg from 'pg';
+
+// R01 creates and destroys its OWN database; never migrates shared billing DB.
+test('retail R01 on dedicated PostgreSQL: tenant, privacy and historical integrity', { timeout: 120_000 }, async t => {
+  const { config } = await import('../src/config.js');
+  const ownerAdmin=new URL(config.ownerUrl);
+  if (ownerAdmin.hostname!=='127.0.0.1'||ownerAdmin.port!=='55492'||ownerAdmin.username!=='ozzyl_owner') {
+    throw Error('R01 QA blocked: requires the approved local-only PostgreSQL service');
+  }
+  const name='ozzyl_r01_qa_'+randomUUID().replaceAll('-','').slice(0,20);
+  ownerAdmin.pathname='/postgres';
+  const ownUrl=new URL(ownerAdmin);ownUrl.pathname='/'+name;
+  const appUrl=new URL(ownUrl);appUrl.username='ozzyl_app';
+  // Reuse the password already configured for the local app, never serialize secrets in fixtures.
+  appUrl.password=new URL(config.databaseUrl).password;
+
+  const admin=new pg.Client({connectionString:ownerAdmin.toString()});
+  let owner:pg.Client|undefined;
+  let app:Awaited<ReturnType<typeof import('../src/app.js')['buildApp']>>|undefined;
+  let pool:typeof import('../src/db.js')['pool']|undefined;
+  let created=false;
+  await admin.connect();
+  t.after(async()=>{
+    await app?.close().catch(()=>undefined);
+    await pool?.end().catch(()=>undefined);
+    await owner?.end().catch(()=>undefined);
+    if (created) await admin.query('DROP DATABASE "'+name+'" WITH (FORCE)');
+    await admin.end();
+  });
+  const role=await admin.query("SELECT 1 FROM pg_roles WHERE rolname='ozzyl_app' AND rolcanlogin AND NOT rolbypassrls");
+  assert.equal(role.rowCount,1,'Existing non-bypass app role is required');
+  await admin.query('CREATE DATABASE "'+name+'"');
+  created=true;
+  owner=new pg.Client({connectionString:ownUrl.toString()});
+  await owner.connect();
+
+  // Migrate a CLEAN dedicated database to the current existing baseline.
+  await owner.query('BEGIN');
+  for (const filename of [
+    '001_init.sql','002_platform.sql','003_identity.sql','005_catalog_receipts.sql',
+    '006_stock_barcodes.sql','007_invoice_templates.sql','008_subscription_control.sql',
+    '009_google_identity.sql'
+  ]) await owner.query(await readFile(new URL('../sql/'+filename,import.meta.url),'utf8'));
+  await owner.query('COMMIT');
+
+  const ids={
+    ownerA:randomUUID(),ownerB:randomUUID(),cashier:randomUUID(),
+    shopA:randomUUID(),shopB:randomUUID(),productA:randomUUID(),invoice:randomUUID()
+  };
+  const tag=randomUUID().slice(0,10);
+  const sessions=new Map<string,string>();
+  for (const [id,label] of [[ids.ownerA,'a'],[ids.ownerB,'b'],[ids.cashier,'cashier']] as const) {
+    await owner.query(
+      'INSERT INTO users(id,email,display_name,password_hash,email_verified_at) VALUES($1,$2,$3,$4,now())',
+      [id,'r01-'+label+'-'+tag+'@example.invalid',label,'local-test-hash']
+    );
+    const token=randomUUID()+'-qa';
+    sessions.set(label,'ozzyl_session='+token);
+    await owner.query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '1 day')",
+      [createHash('sha256').update(token).digest('hex'),id]);
+  }
+  for (const [shopId,userId,label] of [
+    [ids.shopA,ids.ownerA,'a'],[ids.shopB,ids.ownerB,'b']
+  ] as const) {
+    await owner.query(
+      "INSERT INTO shops(id,slug,name,owner_user_id,active_until) VALUES($1,$2,$3,$4,now()+interval '365 days')",
+      [shopId,'r01-shop-'+label+'-'+tag,'QA Shop '+label,userId]);
+    await owner.query("INSERT INTO memberships(shop_id,user_id,role) VALUES($1,$2,'OWNER')",
+      [shopId,userId]);
+  }
+  await owner.query("INSERT INTO memberships(shop_id,user_id,role) VALUES($1,$2,'CASHIER')",
+    [ids.shopA,ids.cashier]);
+
+  // Product + paid invoice BEFORE applying R01 migration: existing data must survive.
+  await owner.query(
+    'INSERT INTO catalog_products(id,shop_id,name,sku,unit_price_minor,track_stock,stock_on_hand) VALUES($1,$2,$3,$4,3500,true,12)',
+    [ids.productA,ids.shopA,'Existing QA Water','R01-WATER']
+  );
+  const barcode=(await owner.query('SELECT barcode_code FROM catalog_products WHERE id=$1',[ids.productA])).rows[0].barcode_code;
+  await owner.query(
+    "INSERT INTO invoices(id,shop_id,invoice_no,cashier_user_id,status,total_minor,paid_minor) VALUES($1,$2,1,$3,'POSTED',7000,7000)",
+    [ids.invoice,ids.shopA,ids.cashier]
+  );
+  await owner.query(
+    'INSERT INTO invoice_lines(shop_id,invoice_id,line_no,description,quantity,unit_price_minor,total_minor,product_id) VALUES($1,$2,1,$3,2,3500,7000,$4)',
+    [ids.shopA,ids.invoice,'Existing QA Water',ids.productA]
+  );
+  await owner.query(
+    "INSERT INTO invoice_payments(shop_id,invoice_id,method,amount_minor) VALUES($1,$2,'CASH',7000)",
+    [ids.shopA,ids.invoice]
+  );
+
+  const migration=await readFile(new URL('../sql/011_retail_catalog.sql',import.meta.url),'utf8');
+  await owner.query(migration);
+  await owner.query(migration); // Idempotent on pre-existing data.
+  const previous=await owner.query(
+    'SELECT category_id,cost_price_minor,stock_on_hand,barcode_code FROM catalog_products WHERE id=$1',
+    [ids.productA]);
+  assert.equal(previous.rows[0].category_id,null);
+  assert.equal(previous.rows[0].cost_price_minor,null);
+  assert.equal(Number(previous.rows[0].stock_on_hand),12);
+  assert.equal(previous.rows[0].barcode_code,barcode);
+  const rls=await owner.query(
+    "SELECT relrowsecurity,relforcerowsecurity FROM pg_class WHERE oid='public.catalog_categories'::regclass"
+  );
+  assert.equal(rls.rows[0].relrowsecurity,true);
+  assert.equal(rls.rows[0].relforcerowsecurity,true);
+
+  config.databaseUrl=appUrl.toString();
+  config.ownerUrl=ownUrl.toString();
+  const [{buildApp},{registerRetailCatalogRoutes},database]=await Promise.all([
+    import('../src/app.js'),import('../src/retail/catalog-routes.js'),import('../src/db.js')
+  ]);
+  pool=database.pool;
+  app=await buildApp();
+  await registerRetailCatalogRoutes(app);
+  const url='/api/shops/';
+  const send=async(method:'GET'|'POST'|'PATCH',path:string,payload?:object,actor='a')=>
+    app!.inject({method,url:path,payload,
+      headers:{cookie:sessions.get(actor)??'','x-ozzyl-client':'1',...(payload===undefined?{}:{'content-type':'application/json'})}});
+  const catA=url+ids.shopA+'/retail/categories';
+  const catB=url+ids.shopB+'/retail/categories';
+  const prodA=url+ids.shopA+'/retail/products';
+  const prodB=url+ids.shopB+'/retail/products';
+
+  const ca=await send('POST',catA,{name:'Dairy'});
+  assert.equal(ca.statusCode,201,ca.body);
+  const catId=ca.json().category.id;
+  const cb=await send('POST',catB,{name:'Dairy'},'b');
+  assert.equal(cb.statusCode,201,cb.body);
+  assert.notEqual(catId,cb.json().category.id);
+  assert.equal((await send('POST',catA,{name:'dAiRy'})).statusCode,409);
+  assert.equal((await send('PATCH',catA+'/'+catId,{name:'Beverages'})).statusCode,200);
+  assert.equal((await send('GET',catA,undefined,'b')).statusCode,403);
+  assert.equal((await send('POST',catA,{name:'Forged'},'cashier')).statusCode,403);
+  assert.equal((await send('PATCH',catA+'/'+catId,{name:'Forged'},'cashier')).statusCode,403);
+  assert.equal((await send('POST',catA+'/'+catId+'/archive',undefined,'cashier')).statusCode,403);
+
+  assert.equal((await send('PATCH',prodA+'/'+ids.productA+'/category',{categoryId:catId})).statusCode,200);
+  assert.equal((await send('PATCH',prodA+'/'+ids.productA+'/category',{categoryId:cb.json().category.id})).statusCode,422);
+  // The composite FK protects cross-shop assignment independently of route validation.
+  await assert.rejects(database.scopedTx(ids.shopA,async tx=>tx.query(
+    'UPDATE catalog_products SET category_id=$3 WHERE shop_id=$1 AND id=$2',
+    [ids.shopA,ids.productA,cb.json().category.id]
+  )),(e:unknown)=>!!e&&typeof e==='object'&&'code' in e&&e.code==='23503');
+  assert.equal((await database.pool.query('SELECT id FROM catalog_categories')).rowCount,0);
+  assert.equal((await database.scopedTx(ids.shopB,tx=>tx.query(
+    'SELECT id FROM catalog_categories WHERE shop_id=$1',[ids.shopA]))).rowCount,0);
+
+  assert.equal((await send('GET',prodA)).json().products[0].costPriceMinor,null);
+  const publicResult=await send('GET',prodA,undefined,'cashier');
+  assert.equal(publicResult.statusCode,200);
+  assert.equal(JSON.stringify(publicResult.json()).includes('costPriceMinor'),false);
+  assert.equal(JSON.stringify(publicResult.json()).includes('cost_price_minor'),false);
+  assert.equal((await send('PATCH',prodA+'/'+ids.productA+'/cost',{costPriceMinor:10},'cashier')).statusCode,403);
+  assert.equal((await send('PATCH',prodA+'/'+ids.productA+'/category',{categoryId:null},'cashier')).statusCode,403);
+  assert.equal((await send('GET',prodB,undefined,'a')).statusCode,403);
+  assert.equal((await send('PATCH',prodA+'/'+ids.productA+'/cost',{costPriceMinor:0})).statusCode,200);
+  assert.equal((await send('GET',prodA)).json().products[0].costPriceMinor,0);
+  assert.equal((await send('PATCH',prodA+'/'+ids.productA+'/cost',{costPriceMinor:-1})).statusCode,422);
+  assert.equal((await send('PATCH',prodA+'/'+ids.productA+'/cost',{costPriceMinor:null})).statusCode,200);
+  assert.equal((await send('GET',prodA)).json().products[0].costPriceMinor,null);
+
+  const scan=await send('GET',url+ids.shopA+'/products/scan/'+barcode,undefined,'cashier');
+  assert.equal(scan.statusCode,200,scan.body);
+  assert.equal(JSON.stringify(scan.json()).includes('cost'),false);
+  const oldProductList=await send('GET',url+ids.shopA+'/products',undefined,'cashier');
+  assert.equal(oldProductList.statusCode,200);
+  assert.equal(JSON.stringify(oldProductList.json()).includes('cost'),false);
+
+  const archived=await send('POST',catA+'/'+catId+'/archive');
+  assert.equal(archived.statusCode,200,archived.body);
+  const archivedRows=(await send('GET',catA+'?includeArchived=true')).json().categories;
+  assert.equal(archivedRows.find((c:{id:string})=>c.id===catId).productCount,1);
+  assert.ok(archivedRows.find((c:{id:string})=>c.id===catId).archivedAt);
+  assert.equal((await send('POST',catA+'/'+catId+'/archive')).statusCode,200);
+  assert.equal((await send('PATCH',catA+'/'+catId,{name:'Renaming archived'})).statusCode,404);
+  assert.equal((await send('POST',catA,{name:'BEVERAGES'})).statusCode,409);
+
+  const newer=await send('POST',url+ids.shopA+'/products',{
+    name:'Fresh QA Soap',sku:'QA-SOAP',unitPriceMinor:2500,active:true
+  });
+  assert.equal(newer.statusCode,201,newer.body);
+  assert.equal((await send('PATCH',prodA+'/'+newer.json().id+'/category',{categoryId:catId})).statusCode,422);
+  assert.equal((await send('PATCH',prodA+'/'+newer.json().id+'/category',{categoryId:null})).statusCode,200);
+  assert.ok((await send('GET',prodA+'?categoryId=uncategorized')).json().products.some(
+    (p:{id:string})=>p.id===newer.json().id));
+
+  const invoice=await owner.query(
+    'SELECT i.total_minor,i.paid_minor,l.unit_price_minor,l.product_id FROM invoices i JOIN invoice_lines l ON l.shop_id=i.shop_id AND l.invoice_id=i.id WHERE i.id=$1',
+    [ids.invoice]
+  );
+  assert.equal(Number(invoice.rows[0].total_minor),7000);
+  assert.equal(Number(invoice.rows[0].paid_minor),7000);
+  assert.equal(Number(invoice.rows[0].unit_price_minor),3500);
+  assert.equal(invoice.rows[0].product_id,ids.productA);
+  const product=(await owner.query(
+    'SELECT stock_on_hand,barcode_code,category_id FROM catalog_products WHERE id=$1',
+    [ids.productA])).rows[0];
+  assert.equal(Number(product.stock_on_hand),12);
+  assert.equal(product.barcode_code,barcode);
+  assert.equal(product.category_id,catId);
+});
