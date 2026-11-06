@@ -54,6 +54,26 @@ test('optional advanced memo: advance -> later partial handovers -> installments
   await expect(page.locator('.tracked-order-detail .tracked-summary-grid')).toContainText('৳0.00');
   await expect(page.locator('.tracked-order-detail .tracked-history')).toContainText('টাকা জমার ইতিহাস');
   await expect(page.locator('.tracked-order-detail .tracked-history')).toContainText('ডেলিভারি ইতিহাস');
+
+  // Reprint an older installment AFTER the final collection; the original
+  // receipt must show event-time balance, not the customer's present zero due.
+  await page.evaluate(()=>{window.print=()=>{};});
+  const history=page.locator('.tracked-order-detail .tracked-history');
+  const receipts=history.getByRole('button',{name:'রসিদ'});
+  await expect(receipts).toHaveCount(3);
+  await receipts.nth(1).click();
+  const voucher=page.locator('.tracked-print-only');
+  await expect(voucher.locator('.tracked-voucher-line').filter({hasText:'আগে পরিশোধ'})).toContainText('৳50.00');
+  await expect(voucher.locator('.tracked-voucher-line').filter({hasText:'এখন গ্রহণ'})).toContainText('৳100.00');
+  await expect(voucher.locator('.tracked-voucher-line').filter({hasText:'মোট পরিশোধ'})).toContainText('৳150.00');
+  await expect(voucher.locator('.tracked-voucher-line').filter({hasText:'এই রসিদের পর বাকি'})).toContainText('৳50.00');
+  const challans=history.getByRole('button',{name:'চালান'});
+  await expect(challans).toHaveCount(2);
+  await challans.first().click();
+  await expect(voucher).toContainText('এইবারের পর বাকি');
+  await expect(voucher.locator('.tracked-voucher tbody tr').first().locator('td').nth(2)).toHaveText('1');
+  await challans.nth(1).click();
+  await expect(voucher.locator('.tracked-voucher tbody tr').first().locator('td').nth(2)).toHaveText('0');
 });
 
 

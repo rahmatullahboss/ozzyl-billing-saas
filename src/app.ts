@@ -185,7 +185,7 @@ async function loadBill(member: ShopActor, billId: string) {
       discountMinor:Number(invoice.rows[0].discount_minor),
       discountMode:invoice.rows[0].discount_mode,
       discountRateBps:Number(invoice.rows[0].discount_rate_bps),
-      refundAllowed:invoice.rows[0].status==='POSTED' && (member.role==='OWNER'||Boolean(profile?.cashier_refunds_enabled)),
+      refundAllowed:invoice.rows[0].status==='POSTED' && !invoice.rows[0].tracked_order && (member.role==='OWNER'||Boolean(profile?.cashier_refunds_enabled)),
       refund:refund.rows[0]?{amountMinor:Number(refund.rows[0].amount_minor),method:refund.rows[0].method,reason:refund.rows[0].reason,reference:refund.rows[0].reference,recordedAt:refund.rows[0].recorded_at,recordedOnly:true}:null,
       ...(taxSnapshot?{subtotalMinor:taxSnapshot.subtotalMinor,taxMinor:taxSnapshot.taxMinor,taxRateBps:taxSnapshot.rateBps}:{})
     };

@@ -5,6 +5,7 @@ import {resolveCheckoutCustomer} from './customer-repository.js';
 import {HttpError} from './app.js';
 import {calculateLines,quantityMills} from './money.js';
 import {calculateBillDiscount} from './bill-discount.js';
+import {readTaxPolicy} from './retail/tax-service.js';
 import type {ShopActor} from './auth.js';
 import type {
   CreateTrackedOrderInput,OrderPaymentInput,TrackedOrderDto,TrackedOrderLineDto,
@@ -57,7 +58,7 @@ function orderDto(r:any,lines:TrackedOrderLineDto[]):TrackedOrderDto{
     status:r.status,customerName:r.customer_name,customerPhone:r.customer_phone,
     handoverMethod:r.handover_method,expectedDeliveryOn:r.expected_date,paymentDueOn:r.payment_due_date,
     deliveryStage:r.delivery_stage,deliveryStatus:deliveryState(lines),paymentStatus:paymentState(total,paid),
-    totalMinor:total,discountMinor:n(r.discount_minor),discountMode:r.discount_mode,discountRateBps:n(r.discount_rate_bps),receivedMinor:paid,dueMinor:total-paid,lineItems:lines,deliveryNote:r.delivery_note,
+    totalMinor:total,discountMinor:n(r.discount_minor),discountMode:r.discount_mode,discountRateBps:n(r.discount_rate_bps),receivedMinor:paid,dueMinor:r.status==='POSTED'?total-paid:0,lineItems:lines,deliveryNote:r.delivery_note,
     createdAt:iso(r.created_at),updatedAt:iso(r.updated_at)};
 }
 export async function recheckOrderActor(tx:OrderTx,actor:ShopActor,write:boolean,ownerOnly:boolean){
@@ -141,7 +142,7 @@ export async function orderDetailForActor(actor:ShopActor,id:string):Promise<Tra
 }
 async function appendPayment(tx:OrderTx,shop:string,invoice:string,actor:string,payment:OrderPaymentInput){
   const r=await tx.query(
-    'INSERT INTO invoice_payments(shop_id,invoice_id,amount_minor,method,received_on,received_at,received_by,reference) VALUES($1,$2,$3,$4,$5::date,now(),$6,$7) RETURNING id',
+    'INSERT INTO invoice_payments(shop_id,invoice_id,amount_minor,method,received_on,received_at,received_by,reference) VALUES($1,$2,$3,$4,$5::date,clock_timestamp(),$6,$7) RETURNING id',
     [shop,invoice,payment.amountMinor,payment.method,payment.receivedOn,actor,payment.reference??null]);
   await audit(tx,shop,actor,'ORDER_PAYMENT_RECEIVED',invoice,{paymentId:r.rows[0].id,amountMinor:payment.amountMinor,method:payment.method});
   return r.rows[0].id as string;
@@ -156,7 +157,7 @@ async function appendHandover(
   tx:OrderTx,shop:string,actor:string,invoiceId:string,body:TrackedOrderHandoverInput,stock:OrderStockPort
 ){
   const hand=await tx.query(
-    'INSERT INTO invoice_handovers(shop_id,invoice_id,handed_over_on,actor_user_id,recipient_name,recipient_phone,note) VALUES($1,$2,$3::date,$4,$5,$6,$7) RETURNING id',
+    'INSERT INTO invoice_handovers(shop_id,invoice_id,handed_over_on,recorded_at,actor_user_id,recipient_name,recipient_phone,note) VALUES($1,$2,$3::date,clock_timestamp(),$4,$5,$6,$7) RETURNING id',
     [shop,invoiceId,body.handedOverOn,actor,body.recipientName??null,body.recipientPhone??null,body.note??null]
   );
   const handId=hand.rows[0].id as string;
@@ -171,6 +172,12 @@ async function appendHandover(
 }
 export async function createOrder(tx:OrderTx,shop:string,actor:string,
   body:CreateTrackedOrderInput&{paymentDueOn?:string|null},stock:OrderStockPort){
+  // Serialize tracked posting against tax policy edits. Tax-on tracked
+  // receipts are not implemented; never silently post an untaxed credit.
+  const policy=await readTaxPolicy(tx,shop,true);
+  if(policy.enabled)
+    orderFail('TRACKED_ORDER_TAX_UNSUPPORTED',
+      'কর চালু থাকলে বাকি বা পরবর্তী ডেলিভারির মেমো তৈরি করা যাবে না',409);
   const computed=calculateLines(body.lines);
   const discount=calculateBillDiscount(computed.totalMinor,body.discount);
   const received=body.initialPayments.reduce((sum,p)=>sum+BigInt(p.amountMinor),0n);
@@ -254,8 +261,13 @@ function filterSql(shop:string,f:OrderFilters){
   if(f.stage)add('i.delivery_stage=?',f.stage);
   if(f.expectedFrom)add('i.expected_delivery_on>=?::date',f.expectedFrom);
   if(f.expectedTo)add('i.expected_delivery_on<=?::date',f.expectedTo);
-  if(f.paymentStatus)where.push(f.paymentStatus==='UNPAID'?'i.paid_minor=0':f.paymentStatus==='PAID'?'i.paid_minor=i.total_minor':'i.paid_minor>0 AND i.paid_minor<i.total_minor');
+  // Voided memos are still visible in unfiltered history, never active dues.
+  if(f.paymentStatus){
+    where.push("i.status='POSTED'");
+    where.push(f.paymentStatus==='UNPAID'?'i.paid_minor=0':f.paymentStatus==='PAID'?'i.paid_minor=i.total_minor':'i.paid_minor>0 AND i.paid_minor<i.total_minor');
+  }
   if(f.deliveryStatus){
+    where.push("i.status='POSTED'");
     const required="EXISTS(SELECT 1 FROM invoice_lines l WHERE l.shop_id=i.shop_id AND l.invoice_id=i.id AND l.requires_delivery)";
     const outstanding="EXISTS(SELECT 1 FROM invoice_lines l WHERE l.shop_id=i.shop_id AND l.invoice_id=i.id AND l.requires_delivery AND l.delivered_quantity<l.quantity)";
     const delivered="EXISTS(SELECT 1 FROM invoice_lines l WHERE l.shop_id=i.shop_id AND l.invoice_id=i.id AND l.requires_delivery AND l.delivered_quantity>0)";
