@@ -2,7 +2,7 @@ import {readFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import pg from 'pg';
 import {config} from './config.js';
-import {MIGRATION_FILES,legacyBaselineEnd,MigrationHistoryError,type LegacyMarkers} from './migration-manifest.js';
+import {MIGRATION_FILES,legacyBaselineEnd,assertMigrationPrefix,MigrationHistoryError,type LegacyMarkers} from './migration-manifest.js';
 
 /**
  * Transactional, owner-only schema migration engine. Every file is identified by
@@ -90,6 +90,9 @@ export async function migrate():Promise<void>{
       if(hasShops.rows[0].value)
         throw new MigrationHistoryError('EMPTY_HISTORY','Existing database has an empty migration ledger');
     }
+    // A later applied version without every earlier version is corruption,
+    // not a reason to replay an older historical DDL out of order.
+    assertMigrationPrefix(new Set(recorded.keys()));
     let applied=0,skipped=0;
     for(const script of scripts){
       const checksum=recorded.get(script.filename);
@@ -109,7 +112,7 @@ export async function migrate():Promise<void>{
       throw new MigrationHistoryError('MIGRATION_HISTORY_INCOMPLETE','Migration history does not match the manifest');
     await client.query('COMMIT');begun=false;
     console.log(JSON.stringify({status:'MIGRATION_PASS',applied,skipped,ledgerEntries:finalCount.rows[0].total,
-      history:'sha256+advisory-lock+transaction',productionSchemaModified:applied>0}));
+      history:'sha256+advisory-lock+transaction',targetSchemaModified:applied>0}));
   }catch(error){
     if(begun)await client.query('ROLLBACK').catch(()=>undefined);
     throw error;

@@ -11,6 +11,15 @@ export const MIGRATION_FILES=[
   '021_invoice_discount.sql','022_customer_management.sql','023_order_delivery_credit.sql'
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
+/** Guard against silently reapplying missing historical migrations out of order. */
+export function assertMigrationPrefix(recorded:ReadonlySet<string>):void{
+  let missingEarlier=false;
+  for(const filename of MIGRATION_FILES){
+    if(!recorded.has(filename)){missingEarlier=true;continue;}
+    if(missingEarlier)throw new MigrationHistoryError('MIGRATION_HISTORY_GAP',
+      'A later migration is recorded without an earlier one: '+filename);
+  }
+}
 export class MigrationHistoryError extends Error{
   constructor(public readonly reason:string,message:string){super(message);}
 }
