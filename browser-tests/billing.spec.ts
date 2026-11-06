@@ -23,7 +23,7 @@ test('real browser: owner creates cashier, cashier bills, owner reports and CSV'
   await page.getByLabel('ইমেইল').fill(cashierEmail);
   await page.locator('.modal').getByRole('button',{name:'যোগ করুন'}).click();
   await expect(page.getByText(cashierEmail)).toBeVisible();
-  await expect(page.getByText('আমন্ত্রণ বাকি')).toBeVisible();
+  await expect(page.locator('.retail-staff-status.status-pending-invitation').filter({hasText:'আমন্ত্রণ বাকি'})).toBeVisible();
   await expect(page.getByRole('button',{name:'আবার আমন্ত্রণ'})).toBeVisible();
   await page.getByRole('button',{name:'লগআউট'}).click();
   await expect(page.getByRole('heading',{name:'লগইন করুন'})).toBeVisible();
