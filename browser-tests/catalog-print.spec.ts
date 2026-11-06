@@ -35,8 +35,8 @@ test('owner catalog, branded invoice, print formats and sticky sidebar',async({p
   await expect(page.locator('.logo-control img')).toBeVisible();
   await page.getByRole('button',{name:'দোকানের তথ্য সেভ করুন'}).click();
   await expect(page.getByText('দোকানের তথ্য ও প্রিন্ট সেটিংস সেভ হয়েছে।')).toBeVisible();
-  await page.getByRole('button',{name:'Executive Blue নির্বাচন করুন'}).click();
-  await expect(page.locator('.invoice-studio-settings .invoice-template-choice.selected')).toContainText('Executive Blue');
+  await page.getByRole('button',{name:'Corporate Blue নির্বাচন করুন'}).click();
+  await expect(page.locator('.invoice-studio-settings .invoice-template-choice.selected')).toContainText('Corporate Blue');
   await page.getByRole('button',{name:'ডিফল্ট হিসেবে সেভ করুন'}).click();
   await expect(page.locator('.invoice-studio-settings .invoice-template-choice.selected')).toContainText('ডিফল্ট');
 
@@ -69,13 +69,13 @@ test('owner catalog, branded invoice, print formats and sticky sidebar',async({p
   await expect(dialog.locator('.r-footer')).toContainText('আবার আসবেন, ধন্যবাদ!');
   await expect(dialog).not.toContainText('NBR অনুমোদিত');
   await dialog.locator('.receipt-paper').screenshot({path:'docs/visual-evidence/receipt-branded-preview.png'});
-  const choices={classic:'Classic Receipt',minimal:'Minimal Clean',modern:'Modern Bold',ledger:'Ledger Table',blue:'Executive Blue',emerald:'Emerald Accent'} as const;
+  const choices={classic:'Timeless Classic',minimal:'Nordic Minimal',modern:'Midnight Modern',ledger:'Heritage Ledger',blue:'Corporate Blue',emerald:'Emerald Signature'} as const;
   for(const [style,label] of Object.entries(choices)){
     await dialog.getByRole('button',{name:label+' নির্বাচন করুন'}).click();
     await expect(dialog.locator('.receipt-paper')).toHaveClass(new RegExp('template-'+style));
     await dialog.locator('.receipt-paper').screenshot({path:'docs/visual-evidence/invoice-'+style+'-preview.png'});
   }
-  await dialog.getByRole('button',{name:'Executive Blue নির্বাচন করুন'}).click();
+  await dialog.getByRole('button',{name:'Corporate Blue নির্বাচন করুন'}).click();
   await page.getByLabel('প্রিন্টের কাগজ').selectOption('POS58');
   await page.emulateMedia({media:'print'});
   const thermal=await page.locator('.print-only .invoice-paper').evaluate(node=>{
@@ -88,7 +88,7 @@ test('owner catalog, branded invoice, print formats and sticky sidebar',async({p
   expect(thermal.totalColor).toBe('rgb(17, 17, 17)');
   await page.emulateMedia({media:'screen'});
   await page.getByLabel('প্রিন্টের কাগজ').selectOption('A5');
-  await dialog.getByRole('button',{name:'Minimal Clean নির্বাচন করুন'}).click();
+  await dialog.getByRole('button',{name:'Nordic Minimal নির্বাচন করুন'}).click();
   const savedTemplate=await page.evaluate(async()=>{const me=await fetch('/api/me').then(r=>r.json());return (await fetch('/api/shops/'+me.shops[0].id+'/receipt-settings')).json();});
   expect(savedTemplate.defaultTemplate).toBe('blue');
   const picker=page.getByLabel('প্রিন্টের কাগজ');
