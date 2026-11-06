@@ -5,7 +5,8 @@
  * A successful run is only counted after encrypted R2 download+isolated restore.
  * No email is sent until BILLING_ALERT_TO is explicitly configured.
  */
-import {readFile,writeFile,rename,mkdir} from 'node:fs/promises';
+import {readFile,writeFile,rename,mkdir,statfs} from 'node:fs/promises';
+import {evaluateStorageCapacity} from './storage-capacity.mjs';
 import {resolve,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
@@ -42,16 +43,28 @@ async function deliverAlert(kind,assessment){
   const key=process.env.RESEND_API_KEY;
   const from=process.env.RESEND_FROM;
   if(!key?.startsWith('re_')||!from)return {sent:false,reason:'RESEND_ALERT_PROVIDER_NOT_CONFIGURED'};
-  const issue=kind==='FAILURE';
-  const subject=issue?'[Action Required] Ozzyl Billing R2 backup is stale':
-    '[Recovered] Ozzyl Billing R2 backup healthy';
-  const body=(issue?
-    'The scheduled encrypted R2 backup has not passed its expected daily verification.\n':
-    'A new encrypted R2 backup has passed download and isolated restore.\n')+
-    '\nLast successful restore: '+(assessment.latestTime??'None detected')+
-    '\nExpected since (UTC): '+assessment.requiredSince+
-    '\nCheck the restricted backup logs on the authorized server. Never email encryption keys.\n';
-  const attemptId=createHash('sha256').update(kind+':'+assessment.requiredSince+':'+assessment.latestTime).digest('hex');
+  const isStorage=kind.startsWith('STORAGE_');
+  const issue=kind==='FAILURE'||kind==='STORAGE_LOW';
+  const subject=isStorage?
+    (issue?'[Action Required] Ozzyl Billing host disk capacity is low or unreadable':
+      '[Recovered] Ozzyl Billing host disk capacity healthy'):
+    (issue?'[Action Required] Ozzyl Billing R2 backup is stale':
+      '[Recovered] Ozzyl Billing R2 backup healthy');
+  const body=isStorage?
+    ('Host shared /data filesystem capacity: '+assessment.status+
+     '\nFree GiB: '+(assessment.freeGiB??'unknown')+
+     '\nFree percent: '+(assessment.freePercent??'unknown')+
+     '\nThreshold: minimum '+(assessment.minimumFreeGiB??20)+' GiB AND '+(assessment.minimumPercent??5)+'% free.'+
+     '\nRead-only alert only. Do not delete shared volumes, backups or other projects.\n'):
+    ((issue?
+      'The scheduled encrypted R2 backup has not passed its expected daily verification.\n':
+      'A new encrypted R2 backup has passed download and isolated restore.\n')+
+      '\nLast successful restore: '+(assessment.latestTime??'None detected')+
+      '\nExpected since (UTC): '+assessment.requiredSince+
+      '\nCheck the restricted backup logs on the authorized server. Never email encryption keys.\n');
+  // Six-hour idempotency window: retries dedupe, but later reminders/recoveries stay deliverable.
+  const windowSlot=Math.floor(Date.now()/(6*HOUR));
+  const attemptId=createHash('sha256').update(kind+':'+(assessment.requiredSince??'disk')+':'+(assessment.latestTime??assessment.status)+':'+windowSlot).digest('hex');
   try{
     const response=await fetch('https://api.resend.com/emails',{
       method:'POST',headers:{
@@ -76,10 +89,15 @@ async function main(){
   let log='';
   try{log=await readFile(logFile,'utf8');}catch(e){if(e?.code!=='ENOENT')throw e;}
   const assessment=evaluateBackup(log,new Date(),{requireMedia:Boolean(process.env.BILLING_MEDIA_HOST_DIR)});
-  let old={status:'UNKNOWN',lastNotifiedAt:0};
+  let old={status:'UNKNOWN',lastNotifiedAt:0,storageStatus:'UNKNOWN',storageLastNotifiedAt:0};
   try{old=JSON.parse(await readFile(stateFile,'utf8'));}catch(e){if(e?.code!=='ENOENT')throw e;}
   const now=Date.now();
   let alert='NO_ALERT_NEEDED';
+  // Statfs inspection is host read-only; storage failure must not erase backup status.
+  let storage;
+  try{storage=evaluateStorageCapacity(await statfs('/data',{bigint:true}));}
+  catch{storage={status:'ERROR',freeGiB:null,freePercent:null,
+    minimumFreeGiB:20,minimumPercent:5};}
   if(assessment.status==='STALE'){
     // Alert on the first stale detection and remind every six hours.
     if(!old.lastNotifiedAt||now-old.lastNotifiedAt>=6*HOUR){
@@ -92,16 +110,29 @@ async function main(){
     alert=recovered.reason;
     if(recovered.sent)old.lastNotifiedAt=0;
   }
+  let storageAlert='NO_ALERT_NEEDED';
+  if(storage.status!=='HEALTHY'){
+    if(!old.storageLastNotifiedAt||now-old.storageLastNotifiedAt>=6*HOUR){
+      const sent=await deliverAlert('STORAGE_LOW',storage);
+      storageAlert=sent.reason;
+      if(sent.sent)old.storageLastNotifiedAt=now;
+    }else storageAlert='ALREADY_NOTIFIED';
+  }else if(old.storageStatus&&old.storageStatus!=='HEALTHY'&&old.storageLastNotifiedAt){
+    const sent=await deliverAlert('STORAGE_RECOVERED',storage);
+    storageAlert=sent.reason;
+    if(sent.sent)old.storageLastNotifiedAt=0;
+  }
   const next={status:assessment.status,lastSuccess:assessment.latestTime,
-    lastNotifiedAt:old.lastNotifiedAt??0,checkedAt:new Date().toISOString()};
+    lastNotifiedAt:old.lastNotifiedAt??0,storageStatus:storage.status,
+    storageLastNotifiedAt:old.storageLastNotifiedAt??0,checkedAt:new Date().toISOString()};
   await mkdir(dirname(stateFile),{recursive:true,mode:0o700});
   const tmp=stateFile+'.tmp-'+process.pid;
   await writeFile(tmp,JSON.stringify(next)+'\n',{mode:0o600});
   await rename(tmp,stateFile);
   console.log('BILLING BACKUP WATCHDOG',JSON.stringify({
-    ...assessment,alert,notificationConfigured:!!recipients()
+    ...assessment,alert,storage,storageAlert,notificationConfigured:!!recipients()
   }));
-  if(assessment.status==='STALE')process.exitCode=2;
+  if(assessment.status==='STALE'||storage.status!=='HEALTHY')process.exitCode=2;
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url))
   await main();

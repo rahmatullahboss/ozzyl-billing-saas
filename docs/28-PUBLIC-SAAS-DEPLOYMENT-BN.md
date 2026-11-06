@@ -10,7 +10,8 @@ Verified owner email -> new shop (14-day trial) -> invite cashier -> bill + rece
 ## Production
 Canonical Docker Compose file: compose.yml, dedicated PostgreSQL 18 volume, app available locally at 127.0.0.1:18788, named Cloudflare tunnel ozzyl-billing-public to internal app:8788; no public PostgreSQL or direct app host port. Credentials are outside Git in private .env.production with chmod 600.
 
-Deploy on the authorized host:
+Deploy on the authorized host (after fresh encrypted R2 backup + restored-production-copy migration rehearsal):
+0. Run read-only `npm run storage:preflight` from reviewed source; **stop the release** if `/data` is below 20 GiB or 5% free. This must not stop regularly scheduled backups; no automatic disk cleanup.
 1. docker compose --env-file .env.production -f compose.yml build app
 2. docker compose --env-file .env.production -f compose.yml up -d postgres
 3. docker compose --env-file .env.production -f compose.yml --profile setup run --rm migrate
@@ -28,10 +29,10 @@ Production uses server-side Resend key and verified sender Ozzyl Billing <no-rep
 ## Recovery
 Daily AES-256-GCM encrypted PostgreSQL dump uploaded to private R2 bucket ozzyl-billing-backups. Script: node --env-file=.env.production scripts/backup-offsite.mjs
 The script downloads a copy from R2, compares SHA-256, restores to a disposable isolated PostgreSQL container and checks forced RLS.
-User cron: daily 03:25 SERVER time; logs/offsite-backup.log. Monitor logs and latest object age.
+User cron: daily 03:25 UTC (09:25 Bangladesh) for encrypted offsite backup; a separate two-hourly watchdog checks **verified restore freshness AND shared `/data` capacity**. Use `npm run test:ops` and [storage/cron safety documentation](60-20261106-HOST-CAPACITY-CRON-SAFETY-BN.md). Keep backup and watchdog log streams restricted; do not infer actual email delivery from a configured recipient.
 KEEP the encryption key separately and securely off host. Without that key, R2 encrypted data cannot be restored after a server loss.
 R2 CLI authentication uses the host's existing authenticated Wrangler. Ensure the credential stays valid for unattended daily work. Restore script currently supports backup files up to 256 MiB; extend safely when production grows.
 
 ## Release and scope
 **Standing owner release authorization (2026-11-05):** For every qualified update, run the full local verification (TypeScript, PostgreSQL/API/unit, Chrome E2E, local restore, dependency audit), non-force merge the verified source to `main`, push `origin/main`, and deploy to the existing dedicated Docker/Cloudflare server without re-asking. **Before the live migration/runtime change**, run encrypted offsite R2 production backup and independent restore. After deploy verify app/DB health, forced tenant RLS, HTTPS homepage, public signup and backup/restore. If any gate fails, stop and report instead of shipping blindly. GitHub private main is source backup only; Actions and auto-deploy hooks remain disabled.
-Limited optional per-product piece-stock ON/OFF, internal Code 128/QR labels and scanner billing are now included. No advanced inventory, multi-branch, due ledger, expense/profit, subscription payment gateway, silent printer driver, or advanced MFA. Cash/mobile/bank transfers are manually recorded, not automatically verified. Physical printers/scanners still need shop UAT. System is a general receipt app, not NBR-certified fiscal e-invoicing.
+Limited optional per-product piece-stock ON/OFF, internal Code 128/QR labels, scanner billing, **Customer Management, optional credit/advance, due collection, and partial/later delivery** are included (see releases 52 and 59). No full general ledger, suppliers/AP, subscription payment gateway, silent printer driver, or advanced MFA. Cash/mobile/bank transfers are manually recorded, not automatically verified. Physical printers/scanners still need shop UAT. System is a general receipt app, not NBR-certified fiscal e-invoicing.
