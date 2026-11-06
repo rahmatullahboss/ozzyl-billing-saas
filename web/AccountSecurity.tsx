@@ -44,8 +44,8 @@ export function AccountSecurity({user,onChanged}:{user:SecurityUser;onChanged:()
     }catch(e){setError((e as Error).message);}
     finally{setBusy(false);}
   }
-  return <details className="account-security">
-    <summary><ShieldCheck size={17}/> আমার অ্যাকাউন্ট ও লগইন পদ্ধতি <span>সেটিংস</span></summary>
+  return <section className="account-security account-security-settings" aria-label="অ্যাকাউন্ট ও লগইন পদ্ধতি">
+    <h3 className="account-security-heading"><ShieldCheck size={18}/> অ্যাকাউন্ট ও লগইন পদ্ধতি</h3>
     <div className="account-security-body">
       <p className="account-security-email">{user.email}</p>
       <div className="account-security-methods">
@@ -64,5 +64,5 @@ export function AccountSecurity({user,onChanged}:{user:SecurityUser;onChanged:()
       {message&&<p className="platform-success" role="status">{message}</p>}
       {error&&<p className="alert error" role="alert">{error}</p>}
     </div>
-  </details>;
+  </section>;
 }

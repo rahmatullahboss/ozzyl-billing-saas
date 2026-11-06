@@ -1,8 +1,9 @@
 import React,{useState} from 'react';
+import {ThemeToggle} from './retail/ThemeToggle.js';
 import {BarChart3,ChevronRight,FileText,LayoutDashboard,LogOut,Menu,Package,Plus,Settings2,Shield,ShoppingBag,Users,Wallet,X} from 'lucide-react';
 import './mobile-experience.css';
 
-export type MobileView='dashboard'|'billing'|'orders'|'today'|'reports'|'expenses'|'customers'|'staff'|'catalog'|'branding'|'platform';
+export type MobileView='dashboard'|'billing'|'orders'|'today'|'reports'|'expenses'|'customers'|'staff'|'catalog'|'stock'|'audit'|'branding'|'settings'|'platform';
 
 type Item={id:MobileView;label:string;icon:React.ReactNode;ownerOnly?:boolean;adminOnly?:boolean};
 const items:Item[]=[
@@ -14,8 +15,11 @@ const items:Item[]=[
   {id:'orders',label:'বাকি ও ডেলিভারি',icon:<Wallet size={21}/>,ownerOnly:true},
   {id:'expenses',label:'খরচ ব্যবস্থাপনা',icon:<Wallet size={21}/>,ownerOnly:true},
   {id:'catalog',label:'পণ্য তালিকা',icon:<Package size={21}/>,ownerOnly:true},
+  {id:'stock',label:'স্টক সতর্কতা',icon:<Package size={21}/>,ownerOnly:true},
+  {id:'audit',label:'অডিট হিস্টরি',icon:<Shield size={21}/>,ownerOnly:true},
   {id:'staff',label:'কর্মচারী',icon:<Users size={21}/>,ownerOnly:true},
   {id:'branding',label:'দোকান ও বিল ডিজাইন',icon:<Settings2 size={21}/>,ownerOnly:true},
+  {id:'settings',label:'সেটিংস',icon:<Shield size={21}/>},
   {id:'platform',label:'SaaS Super Admin',icon:<Shield size={21}/>,adminOnly:true}
 ];
 export function MobileAppNavigation({view,shopName,userName,owner,admin,onNavigate,onLogout}:{
@@ -48,6 +52,7 @@ export function MobileAppNavigation({view,shopName,userName,owner,admin,onNaviga
       <div className="mobile-drawer" role="dialog" aria-modal="true" aria-label="মোবাইল মেনু" onClick={e=>e.stopPropagation()}>
         <div className="mobile-drawer-top"><div><strong>{shopName}</strong><small>{userName} · {owner?'দোকানের মালিক':'ক্যাশিয়ার'}</small></div><button type="button" aria-label="মেনু বন্ধ করুন" onClick={()=>setOpen(false)}><X size={20}/></button></div>
         <div className="mobile-drawer-items">{available.map(item=><button key={item.id} type="button" className={view===item.id?'active':''} onClick={()=>openView(item.id)}>{item.icon}<span>{item.label}</span><ChevronRight size={17}/></button>)}</div>
+        <ThemeToggle compact/>
         <button className="mobile-drawer-logout" onClick={()=>{setOpen(false);onLogout();}}><LogOut size={19}/> লগআউট</button>
       </div>
     </div>}

@@ -2,6 +2,8 @@ import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {ArrowRight,Barcode,CalendarDays,Check,ChevronDown,Keyboard,Package,Plus,Receipt,RefreshCw,Search,ShieldCheck,ShoppingBag,Trash2,Wallet} from 'lucide-react';
 import {calculateLines,formatBDT,takaToMinor} from '../src/money.js';
 import type {ShopProduct} from './StoreTools.js';
+import {usePosKeyboardShortcuts,PosShortcutHints,PosSearchFeedback} from './retail/PosEnhancements.js';
+import {ProductImageThumbnail} from './retail/ProductImageThumbnail.js';
 import './billing-workspace.css';
 import './billing-mobile.css';
 import './tracked-checkout-button.css';
@@ -11,13 +13,21 @@ import type {CustomerDraft} from './customer-api.js';
 export type BillingRow={id:string;description:string;quantity:string;price:string;productId?:string};
 
 export type BillingWorkspaceProps={
+  shopId:string;
   rows:BillingRow[];
   products:ShopProduct[];
   total:number|null;
+  netTotal:number|null;
+  discountMode:'NONE'|'FIXED'|'PERCENT';
+  discountValue:string;
+  discountMinor:number;
+  discountError:string;
+  onDiscountMode:(mode:'NONE'|'FIXED'|'PERCENT')=>void;
+  onDiscountValue:(value:string)=>void;
   method:string;
-  shopId:string;
   customer:CustomerDraft;
   onChangeCustomer:(draft:CustomerDraft)=>void;
+  taxEnabled?:boolean;
   scanValue:string;
   scanBusy:boolean;
   busy:boolean;
@@ -78,14 +88,17 @@ function BillingItem({row,index,count,locked,products,onChangeRow,onChooseProduc
 }
 
 export function BillingWorkspace({
-  rows,products,total,method,shopId,customer,onChangeCustomer,scanValue,scanBusy,busy,locked:requestLocked,subscriptionBlocked,onChangeRow,onChooseProduct,
+  shopId,rows,products,total,netTotal,discountMode,discountValue,discountMinor,discountError,onDiscountMode,onDiscountValue,
+  customer,onChangeCustomer,method,taxEnabled=false,scanValue,scanBusy,busy,locked:requestLocked,subscriptionBlocked,onChangeRow,onChooseProduct,
   onAddRow,onRemoveRow,onQuickAdd,onChangeMethod,onChangeScan,onScan,onSubmit,onAdvanced,onReset
 }:BillingWorkspaceProps){
   const locked=requestLocked||subscriptionBlocked;
   const [query,setQuery]=useState('');
   const [mobileLookupMode,setMobileLookupMode]=useState<'search'|'scan'>('search');
   const scanFieldRef=useRef<HTMLInputElement>(null);
+  const searchInputRef=useRef<HTMLInputElement>(null);
   useEffect(()=>{if(mobileLookupMode==='scan'&&window.matchMedia('(max-width:680px)').matches)scanFieldRef.current?.focus();},[mobileLookupMode]);
+  const {highlightedProductId}=usePosKeyboardShortcuts({searchInputRef,query,onQueryChange:setQuery,products,onChooseProduct:onQuickAdd,enabled:!locked,scannerActive:scanBusy,onRequestSearch:()=>setMobileLookupMode('search')});
   const matching=useMemo(()=>{
     const q=query.trim().toLocaleLowerCase();
     if(!q)return products.slice(0,8);
@@ -120,7 +133,7 @@ export function BillingWorkspace({
           </div>
           <div className={'pos-search-grid mode-'+mobileLookupMode}>
             <label className="pos-search-box"><Search size={18} aria-hidden="true"/>
-              <input aria-label="পণ্য খুঁজুন" placeholder="পণ্যের নাম, SKU বা কোড দিয়ে খুঁজুন" value={query} onChange={e=>setQuery(e.target.value)} disabled={locked}/>
+              <input ref={searchInputRef} aria-label="পণ্য খুঁজুন" placeholder="পণ্যের নাম, SKU বা কোড দিয়ে খুঁজুন" value={query} onChange={e=>setQuery(e.target.value)} disabled={locked}/>
               <span>SEARCH</span>
             </label>
             <div className="pos-barcode-box">
@@ -131,13 +144,15 @@ export function BillingWorkspace({
               <button type="button" disabled={scanBusy||locked||!scanValue.trim()} onClick={onScan}>যোগ করুন <ArrowRight size={14}/></button>
             </div>
           </div>
+          <PosShortcutHints disabled={locked}/>
+          {query&&<PosSearchFeedback query={query} count={matching.length}/>}
           {products.length>0
             ? <div className="pos-products-section">
                 <div className="pos-products-heading"><span><Package size={15}/> {query.trim()?'খোঁজার ফলাফল':'দ্রুত যোগ করুন'}</span><small>{matching.length}টি পণ্য</small></div>
                 {matching.length>0
-                  ? <div className="pos-product-grid">{matching.map(p=><button type="button" key={p.id} className="pos-product-card"
+                  ? <div className="pos-product-grid">{matching.map(p=><button type="button" key={p.id} className={'pos-product-card'+(p.id===highlightedProductId?' ozzyl-pos-search-highlight':'')}
                     disabled={locked||Boolean(p.trackStock&&(p.availablePieces??p.stockOnHand)<=0)} onClick={()=>onQuickAdd(p.id)}>
-                    <span className="pos-product-avatar"><Package size={19}/></span>
+                    <span className="pos-product-avatar"><ProductImageThumbnail shopId={shopId} productId={p.id}/></span>
                     <span className="pos-product-detail"><strong title={p.name}>{p.name}</strong><small>{p.sku||'সেভ করা পণ্য'}{p.trackStock?' · বিক্রয়যোগ্য '+(p.availablePieces??p.stockOnHand):''}</small></span>
                     <span className="pos-product-price"><b>{formatBDT(p.unitPriceMinor)}</b><Plus size={15}/></span>
                   </button>)}</div>
@@ -176,9 +191,24 @@ export function BillingWorkspace({
         <div className="pos-checkout-content">
           <div className="pos-order-row"><span>মোট আইটেম</span><strong>{displayCount}</strong></div>
           <div className="pos-order-row"><span>পণ্য/সেবা লেখা হয়েছে</span><strong>{visibleItemCount}</strong></div>
-          <div className="pos-order-row"><span>ডিসকাউন্ট</span><strong>৳0.00</strong></div>
-          <div className="pos-total-block"><div><span>সর্বমোট বিল</span><small>প্রদেয় পরিমাণ</small></div>
-            <strong className="grand-total">{total===null?'—':formatBDT(total)}</strong></div>
+          <div className="pos-order-row"><span>মোট মূল্য</span><strong>{total===null?'—':formatBDT(total)}</strong></div>
+          <div className="pos-discount">
+            <label htmlFor="pos-discount-mode">ডিসকাউন্ট (ঐচ্ছিক)</label>
+            <div className="pos-discount-controls">
+              <select id="pos-discount-mode" aria-label="ডিসকাউন্টের ধরন" value={discountMode} disabled={locked}
+                onChange={e=>onDiscountMode(e.target.value as 'NONE'|'FIXED'|'PERCENT')}>
+                <option value="NONE">ছাড় নেই</option><option value="FIXED">টাকার অঙ্ক (৳)</option><option value="PERCENT">শতাংশ (%)</option>
+              </select>
+              {discountMode!=='NONE'&&<input aria-label="ডিসকাউন্টের পরিমাণ" inputMode="decimal"
+                placeholder={discountMode==='FIXED'?'টাকা, যেমন ৫০.০০':'শতাংশ, যেমন ৫.৫'}
+                disabled={locked} value={discountValue} onChange={e=>onDiscountValue(e.target.value)}/>}
+            </div>
+            {discountError&&<small className="pos-discount-error" role="alert">{discountError}</small>}
+            {discountMode!=='NONE'&&<div className="pos-order-row pos-discount-saved"><span>ছাড় (-)</span><strong>{netTotal===null?'—':'−'+formatBDT(discountMinor)}</strong></div>}
+          </div>
+          {taxEnabled&&<p role="status" className="manual-note">কর চালু আছে। বিল নিশ্চিত করার আগে সার্ভার থেকে করসহ চূড়ান্ত মোট দেখানো হবে।</p>}
+           <div className="pos-total-block"><div><span>{taxEnabled?'পণ্যের মূল্য':'সর্বমোট বিল'}</span><small>{taxEnabled?'কর বাদে, চূড়ান্ত মোট নিশ্চিতকরণে':'প্রদেয় পরিমাণ'}</small></div>
+            <strong className="grand-total">{netTotal===null?'—':formatBDT(netTotal)}</strong></div>
           <CustomerPicker shopId={shopId} value={customer} onChange={onChangeCustomer} disabled={locked}/>
           <div className="pos-method">
             <label className="payment-label" htmlFor="pos-payment-method"><Wallet size={17}/>পেমেন্ট পদ্ধতি</label>
@@ -190,7 +220,7 @@ export function BillingWorkspace({
             </select><ChevronDown size={16} aria-hidden="true"/></div>
             {method!=='CASH'&&<p className="manual-note">মোবাইল/ব্যাংক পেমেন্টের সত্যতা স্বয়ংক্রিয়ভাবে যাচাই হয় না।</p>}
           </div>
-          <button className="primary submit pos-checkout-button" disabled={busy||subscriptionBlocked||total===null||total<=0} onClick={onSubmit}>
+          <button className="primary submit pos-checkout-button" disabled={busy||subscriptionBlocked||netTotal===null||total===null||total<=0} onClick={onSubmit}>
             <Receipt size={19}/>{busy?'সেভ হচ্ছে…':subscriptionBlocked?'সাবস্ক্রিপশন বন্ধ':requestLocked?'আগের বিল রিট্রাই করুন':'বিল কনফার্ম করুন'}<ArrowRight size={18}/>
           </button>
           <button type="button" className="secondary tracked-option-button" disabled={busy||subscriptionBlocked||requestLocked||total===null||total<=0} onClick={onAdvanced}>
@@ -204,9 +234,9 @@ export function BillingWorkspace({
     <div className="pos-mobile-checkout" aria-label="মোবাইল চেকআউট">
       <div className="pos-mobile-checkout-top">
         <div className="pos-mobile-payment"><Wallet size={17}/><span><small>পেমেন্ট পদ্ধতি</small><strong>{method==='CASH'?'নগদ টাকা':method==='MANUAL_MOBILE'?'মোবাইল ব্যাংকিং':'ব্যাংক'}</strong></span></div>
-        <div className="pos-mobile-grand"><small>সর্বমোট</small><strong aria-live="polite">{total===null?'—':formatBDT(total)}</strong></div>
+        <div className="pos-mobile-grand"><small>{taxEnabled?'কর বাদে মূল্য':'সর্বমোট'}</small><strong aria-live="polite">{netTotal===null?'—':formatBDT(netTotal)}</strong></div>
       </div>
-      <button type="button" className="pos-mobile-confirm" disabled={busy||subscriptionBlocked||total===null||total<=0} onClick={onSubmit}>
+      <button type="button" className="pos-mobile-confirm" disabled={busy||subscriptionBlocked||netTotal===null||total===null||total<=0} onClick={onSubmit}>
         <Receipt size={19}/>{busy?'সেভ হচ্ছে…':subscriptionBlocked?'সাবস্ক্রিপশন বন্ধ':requestLocked?'আগের বিল রিট্রাই করুন':'বিল কনফার্ম করুন'}<ArrowRight size={19}/>
       </button>
       <button type="button" className="tracked-mobile-option" disabled={busy||subscriptionBlocked||requestLocked||total===null||total<=0} onClick={onAdvanced}>বাকি / পরে ডেলিভারি</button>

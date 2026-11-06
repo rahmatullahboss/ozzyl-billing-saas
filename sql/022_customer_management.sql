@@ -42,8 +42,7 @@ SELECT DISTINCT ON (shop_id,customer_phone)
 FROM invoices
 WHERE tracked_order=true AND customer_id IS NULL
   AND customer_name IS NOT NULL AND char_length(btrim(customer_name)) BETWEEN 1 AND 120
-  AND customer_phone ~ '^[+]8801[3-9][0-9]{8}
-
+  AND customer_phone ~ '^[+]8801[3-9][0-9]{8}' AND char_length(customer_phone)=14
 ORDER BY shop_id,customer_phone,created_at
 ON CONFLICT(shop_id,phone) DO NOTHING;
 

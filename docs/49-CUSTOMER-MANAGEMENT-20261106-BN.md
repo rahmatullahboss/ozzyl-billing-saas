@@ -11,8 +11,11 @@
 ## QA and rollout
 - Local PostgreSQL schema migration and role permissions checked using npm run qa:prepare.
 - Real local PostgreSQL Customer API tests cover create, duplicate, RLS, owner/cashier roles, invoice association, statement, profile edit and archive.
-- Typecheck, npm test and npm run build must pass.
-- Real Chrome Customer directory → select customer → normal invoice → print → history scenario passes.
+- After merging current local `main`, `npm run typecheck`, `npm run qa:prepare`, and `npm run build` passed.
+- Merged `npm test`: 95 tests, 83 passed, 12 environment-gated skips, 0 failed.
+- Real Chrome Customer directory → select customer → normal invoice → print → history scenario passed.
+- Real Chrome: normal cashier billing and 390px mobile, fixed/percent discounts, retail 320/390px, optional advance/installment/partial delivery, A5 print profile and cashier role restrictions all passed in focused batches.
+- The complete multi-batch browser runner and independent production release checklist are not certified by this feature branch alone.
 - Deployment to production requires refreshing latest main release candidate, encrypted R2 backup, independent restore, final regression and smoke checks. Do not deploy the feature branch directly.
 
 ## User behavior

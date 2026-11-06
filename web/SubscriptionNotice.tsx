@@ -1,5 +1,5 @@
 import React,{useEffect,useState} from 'react';
-import {CalendarClock,CheckCircle2,Clock3,Mail,ShieldAlert} from 'lucide-react';
+import {CalendarClock,CheckCircle2,ChevronRight,Clock3,Mail,ShieldAlert} from 'lucide-react';
 import './subscription-notice.css';
 
 export type SubscribedShop={
@@ -11,6 +11,29 @@ const bn=(n:number)=>new Intl.NumberFormat('bn-BD').format(n);
 const formatDate=(value:string)=>new Date(value).toLocaleDateString('bn-BD',{timeZone:'Asia/Dhaka',day:'numeric',month:'long',year:'numeric'});
 export function subscriptionCanBill(shop:SubscribedShop){
   return !shop.subscriptionDisabledAt&&(shop.subscriptionMode==='ONGOING'||new Date(shop.activeUntil).getTime()>Date.now());
+}
+/** A single-line dashboard shortcut; full details/actions live on the Settings screen. */
+export function SubscriptionStatusChip({shop,onOpenSettings}:{shop:SubscribedShop;onOpenSettings:()=>void}){
+  const [clock,setClock]=useState(Date.now());
+  useEffect(()=>{
+    const timer=window.setInterval(()=>setClock(Date.now()),60000);
+    const refresh=()=>{if(document.visibilityState==='visible')setClock(Date.now());};
+    document.addEventListener('visibilitychange',refresh);
+    return ()=>{window.clearInterval(timer);document.removeEventListener('visibilitychange',refresh);};
+  },[]);
+  const disabled=Boolean(shop.subscriptionDisabledAt);
+  const ongoing=shop.subscriptionMode==='ONGOING';
+  const remaining=Math.max(0,Math.ceil((new Date(shop.activeUntil).getTime()-clock)/86400000));
+  const expired=!ongoing&&remaining===0;
+  const warning=!disabled&&!expired&&!ongoing&&remaining<=7;
+  const tone=disabled||expired?'expired':warning?'warning':'active';
+  const label=disabled?'অ্যাক্সেস বন্ধ':expired?'মেয়াদ শেষ':ongoing?'সাবস্ক্রিপশন চলমান':
+    shop.subscriptionKind==='TRIAL'?'ট্রায়াল: '+bn(remaining)+' দিন বাকি':'মেয়াদ: '+bn(remaining)+' দিন বাকি';
+  const Icon=disabled||expired?ShieldAlert:warning?Clock3:CheckCircle2;
+  return <button type="button" className={'dashboard-subscription-chip subscription-chip-'+tone}
+    aria-label={'সাবস্ক্রিপশন অবস্থা: '+label+'। বিস্তারিত সেটিংসে দেখুন'} onClick={onOpenSettings}>
+    <Icon size={16} aria-hidden="true"/><span>{label}</span><ChevronRight size={15} aria-hidden="true"/>
+  </button>;
 }
 export function SubscriptionNotice({shop}:{shop:SubscribedShop}){
   const [clock,setClock]=useState(Date.now());

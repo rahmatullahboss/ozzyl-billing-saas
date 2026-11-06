@@ -44,6 +44,10 @@ test('Android-style mocked BLE 58/80mm invoice transmission, manual retry, disco
   await page.getByLabel('পাসওয়ার্ড').fill('qa-ble-testing-2026');
   await page.getByRole('button',{name:'দোকান তৈরি করুন'}).click();
   await page.goto(await mailLink(email,'verify'));
+  await page.getByRole('button',{name:'দোকান ও বিল ডিজাইন'}).click();
+  await page.getByLabel('কাগজের মাপ').selectOption('POS58');
+  await page.getByRole('button',{name:'ডিফল্ট হিসেবে সেভ করুন'}).click();
+  await page.getByRole('button',{name:'নতুন বিল'}).click();
 
   await page.getByLabel('পণ্যের নাম').fill('বাংলা প্রিন্ট পরীক্ষার পণ্য');
   await page.getByLabel('দাম').fill('42.50');
@@ -52,8 +56,7 @@ test('Android-style mocked BLE 58/80mm invoice transmission, manual retry, disco
   await page.getByRole('button',{name:'বিল কনফার্ম করুন'}).click();
   const dialog=page.getByRole('dialog',{name:'রসিদ'});
   await expect(dialog).toBeVisible();
-  const paper=page.getByLabel('প্রিন্টের কাগজ');
-  await paper.selectOption('POS58');
+  await expect(dialog.getByLabel('প্রিন্টের কাগজ')).toHaveCount(0);
   const connect=dialog.getByRole('button',{name:'Bluetooth প্রিন্টার কানেক্ট করুন'});
   await expect(connect).toBeEnabled();
   await connect.click();
@@ -83,7 +86,12 @@ test('Android-style mocked BLE 58/80mm invoice transmission, manual retry, disco
   expect(small.maxChunk).toBeLessThanOrEqual(20);
   expect(small.bytes).toBeGreaterThan(1500);
 
-  await paper.selectOption('POS80');
+  await dialog.getByRole('button',{name:'বন্ধ'}).click();
+  await page.getByRole('button',{name:'দোকান ও বিল ডিজাইন'}).click();
+  await page.getByLabel('কাগজের মাপ').selectOption('POS80');
+  await page.getByRole('button',{name:'ডিফল্ট হিসেবে সেভ করুন'}).click();
+  await page.getByRole('button',{name:'আমার আজকের হিসাব'}).click();
+  await page.locator('.tablepanel').getByRole('button',{name:'রসিদ'}).first().click();
   await dialog.getByRole('button',{name:'Bluetooth-এ প্রিন্ট করুন'}).click();
   await expect(dialog.getByText(/প্রিন্টের ডেটা Bluetooth-এ পাঠানো হয়েছে/)).toBeVisible();
   const large=await measure();
@@ -96,8 +104,13 @@ test('Android-style mocked BLE 58/80mm invoice transmission, manual retry, disco
   expect(final.disconnects).toBe(1);
   expect(final.connected).toBe(false);
 
-  await dialog.getByLabel('প্রিন্টারের ধরন').selectOption('PAGE');
-  await paper.selectOption('A5');
+  await dialog.getByRole('button',{name:'বন্ধ'}).click();
+  await page.getByRole('button',{name:'দোকান ও বিল ডিজাইন'}).click();
+  await page.getByLabel('প্রিন্টারের ধরন').selectOption('PAGE');
+  await page.getByLabel('কাগজের মাপ').selectOption('A5');
+  await page.getByRole('button',{name:'ডিফল্ট হিসেবে সেভ করুন'}).click();
+  await page.getByRole('button',{name:'আমার আজকের হিসাব'}).click();
+  await page.locator('.tablepanel').getByRole('button',{name:'রসিদ'}).first().click();
   await expect(dialog.getByRole('region',{name:'Bluetooth POS প্রিন্টার'})).toHaveCount(0);
   await expect(dialog.getByRole('button',{name:'প্রিন্ট / PDF'})).toBeVisible();
 });
@@ -127,13 +140,16 @@ test('mock Bluetooth packet failure stops sending and requires manual action',as
   await page.getByLabel('পাসওয়ার্ড').fill('qa-ble-fault-2026');
   await page.getByRole('button',{name:'দোকান তৈরি করুন'}).click();
   await page.goto(await mailLink(email,'verify'));
+  await page.getByRole('button',{name:'দোকান ও বিল ডিজাইন'}).click();
+  await page.getByLabel('কাগজের মাপ').selectOption('POS58');
+  await page.getByRole('button',{name:'ডিফল্ট হিসেবে সেভ করুন'}).click();
+  await page.getByRole('button',{name:'নতুন বিল'}).click();
   await page.getByLabel('পণ্যের নাম').fill('Fault QA Item');
   await page.getByLabel('দাম').fill('25');
   await page.getByLabel('গ্রাহকের নাম').fill('Printer Failure Buyer');
   await page.getByLabel('গ্রাহকের মোবাইল নম্বর').fill(['017','87346529'].join(''));
   await page.getByRole('button',{name:'বিল কনফার্ম করুন'}).click();
   const dialog=page.getByRole('dialog',{name:'রসিদ'});
-  await page.getByLabel('প্রিন্টের কাগজ').selectOption('POS58');
   await dialog.getByRole('button',{name:'Bluetooth প্রিন্টার কানেক্ট করুন'}).click();
   await expect(dialog.getByText('কানেক্টেড: Faulty QA Printer')).toBeVisible();
   await dialog.getByRole('button',{name:'Bluetooth-এ প্রিন্ট করুন'}).click();

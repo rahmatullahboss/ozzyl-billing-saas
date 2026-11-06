@@ -1,0 +1,141 @@
+import React,{useEffect,useState} from 'react';
+import {AlertTriangle,BarChart3,CalendarDays,PackageSearch,RefreshCcw,Boxes} from 'lucide-react';
+import type {RetailAnalyticsResponse,TopRetailProduct} from '../../src/retail/analytics-schema.js';
+import './retail-insights.css';
+
+const digits=new Intl.NumberFormat('bn-BD',{maximumFractionDigits:0});
+const money=(minor:string):string=>{
+  const amount=BigInt(minor);
+  const absolute=amount<0n?-amount:amount;
+  return (amount<0n?'-':'')+'৳'+digits.format(absolute/100n)+'.'+String(absolute%100n).padStart(2,'0');
+};
+const quantity=(value:string):string=>{
+  const [whole,fraction='']=value.split('.');
+  return digits.format(BigInt(whole))+ (fraction.replace(/0+$/,'')?'.'+fraction.replace(/0+$/,''):'');
+};
+const mills=(value:string):bigint=>{
+  const [whole,decimal='']=value.split('.');
+  return BigInt(whole)*1000n+BigInt(decimal.padEnd(3,'0').slice(0,3));
+};
+const percent=(value:string,maximum:string):number=>{
+  const max=mills(maximum),n=mills(value);
+  return max===0n?0:Number(n*10_000n/max)/100;
+};
+function dhakaToday():string {return new Date(Date.now()+6*3_600_000).toISOString().slice(0,10);}
+function daysAgo(today:string,n:number):string {
+  return new Date(Date.parse(today+'T00:00:00Z')-n*86_400_000).toISOString().slice(0,10);
+}
+const blankRange=()=>{
+  const today=dhakaToday();return {from:daysAgo(today,6),to:today};
+};
+function ProductBar({product,max}:{product:TopRetailProduct;max:string}){
+  return <div className="retail-insights-bar-row">
+    <div className="retail-insights-bar-label"><b>{product.name}</b><small>{product.sku||'SKU নেই'}</small></div>
+    <div className="retail-insights-track" aria-hidden="true"><div style={{width:percent(product.quantitySold,max)+'%'}}/></div>
+    <strong>{quantity(product.quantitySold)} পিস</strong>
+  </div>;
+}
+
+/** Insert this section into the existing OwnerDashboard; do not mount for cashiers. */
+export function RetailInsights({shopId}:{shopId:string}){
+  const [range,setRange]=useState(blankRange);
+  const [categoryId,setCategoryId]=useState('');
+  const [categories,setCategories]=useState<{id:string;name:string}[]>([]);
+  const [report,setReport]=useState<RetailAnalyticsResponse|null>(null);
+  const [loading,setLoading]=useState(true);
+  const [error,setError]=useState('');
+  const [revision,setRevision]=useState(0);
+  useEffect(()=>{
+    const abort=new AbortController();
+    fetch('/api/shops/'+encodeURIComponent(shopId)+'/retail/categories',{credentials:'same-origin',signal:abort.signal})
+      .then(async response=>response.ok?response.json():null)
+      .then(body=>{if(body?.categories)setCategories(body.categories);})
+      .catch(()=>{});
+    return ()=>abort.abort();
+  },[shopId]);
+  useEffect(()=>{
+    if(!range.from||!range.to||range.from>range.to){setError('সঠিক তারিখের পরিসর দিন');setLoading(false);return;}
+    const abort=new AbortController();
+    const query=new URLSearchParams({from:range.from,to:range.to});
+    if(categoryId)query.set('categoryId',categoryId);
+    setLoading(true);setError('');
+    fetch('/api/shops/'+encodeURIComponent(shopId)+'/retail/analytics/insights?'+query.toString(),{
+      credentials:'same-origin',signal:abort.signal
+    }).then(async response=>{
+      if(!response.ok)throw new Error(response.status===403?'এই রিপোর্ট দেখার অনুমতি নেই':'রিপোর্ট লোড করা যায়নি');
+      return response.json() as Promise<RetailAnalyticsResponse>;
+    }).then(body=>{setReport(body);setLoading(false);})
+      .catch(err=>{if(!abort.signal.aborted){setError(err.message);setReport(null);setLoading(false);}});
+    return ()=>abort.abort();
+  },[shopId,range.from,range.to,categoryId,revision]);
+
+  const maxQty=(report?.topProducts??[]).reduce((a,b)=>mills(b.quantitySold)>mills(a)?b.quantitySold:a,'0');
+  const unknown=report?.valuation.unknownCostProducts??0;
+  const displayDate=(s:string)=>new Date(s+'T00:00:00Z').toLocaleDateString('bn-BD',{day:'numeric',month:'short',timeZone:'UTC'});
+  return <section className="retail-insights" aria-labelledby="retail-insights-title">
+    <div className="retail-insights-heading">
+      <div><div className="retail-insights-eyebrow"><BarChart3 size={15}/> PRODUCT ANALYTICS</div>
+        <h2 id="retail-insights-title">পণ্য বিক্রি ও স্টকের মূল্যায়ন</h2>
+        <p>বিদ্যমান মালিকের ড্যাশবোর্ড · শুধু ক্যাটালগ পণ্য</p></div>
+      <button className="retail-insights-refresh" type="button" onClick={()=>setRevision(x=>x+1)}
+        aria-label="পণ্য রিপোর্ট আপডেট করুন"><RefreshCcw size={16}/> আপডেট</button>
+    </div>
+    <div className="retail-insights-filters" aria-label="পণ্য বিক্রির ফিল্টার">
+      <label><CalendarDays size={15}/> শুরু
+        <input type="date" value={range.from} onChange={event=>setRange(r=>({...r,from:event.target.value}))}/></label>
+      <label>শেষ
+        <input type="date" value={range.to} onChange={event=>setRange(r=>({...r,to:event.target.value}))}/></label>
+      <label>ক্যাটাগরি
+        <select value={categoryId} onChange={event=>setCategoryId(event.target.value)}>
+          <option value="">সব ক্যাটাগরি</option><option value="uncategorized">ক্যাটাগরি ছাড়া</option>
+          {categories.map(c=><option value={c.id} key={c.id}>{c.name}</option>)}
+        </select></label>
+    </div>
+    <div role="status" aria-live="polite" className="retail-insights-loading">
+      {loading?'রিপোর্ট লোড হচ্ছে…':error||''}
+    </div>
+    {report&&!error&&<div className="retail-insights-grid">
+      <div className="retail-insights-panel">
+        <div className="retail-insights-title"><PackageSearch size={19}/><div><h3>সর্বাধিক বিক্রীত ৫ পণ্য</h3>
+          <small>{displayDate(report.from)} – {displayDate(report.to)} · বাংলাদেশ সময়</small></div></div>
+        {!report.topProducts.length?<p className="retail-insights-empty">এই সময়ে কোনো ক্যাটালগ পণ্য বিক্রি হয়নি।</p>:<>
+          <div className="retail-insights-bars" role="img"
+            aria-label={'শীর্ষ পণ্যের পরিমাণ: '+report.topProducts.map(x=>x.name+' '+quantity(x.quantitySold)+' পিস').join(', ')}>
+            {report.topProducts.map(p=><ProductBar key={p.productId} product={p} max={maxQty}/>)}
+          </div>
+          <div className="retail-insights-table-wrap"><table>
+            <caption>সর্বাধিক বিক্রিত পণ্যের পরিমাণ ও ডিসকাউন্টের আগের বিক্রিমূল্য</caption>
+            <thead><tr><th scope="col">পণ্য ও SKU</th><th scope="col">পরিমাণ</th><th scope="col">ছাড়ের আগের মূল্য (৳)</th></tr></thead>
+            <tbody>{report.topProducts.map(p=><tr key={p.productId}>
+              <th scope="row">{p.name}<small>{p.sku||'SKU নেই'}</small></th>
+              <td>{quantity(p.quantitySold)}</td><td>{money(p.salesMinor)}</td>
+            </tr>)}</tbody>
+          </table></div>
+        </>}
+        {report.dailySales.length>0&&<details className="retail-insights-daily">
+          <summary>দিনভিত্তিক পণ্যের বিক্রি ({digits.format(report.dailySales.length)} দিন)</summary>
+          <div className="retail-insights-table-wrap"><table><caption>এশিয়া/ঢাকা তারিখ অনুযায়ী ক্যাটালগের ডিসকাউন্টের আগের বিক্রিমূল্য</caption>
+            <thead><tr><th scope="col">তারিখ</th><th scope="col">পরিমাণ</th><th scope="col">ছাড়ের আগের মূল্য</th></tr></thead>
+            <tbody>{report.dailySales.map(d=><tr key={d.date}><th scope="row">{displayDate(d.date)}</th>
+              <td>{quantity(d.quantitySold)}</td><td>{money(d.salesMinor)}</td></tr>)}</tbody>
+          </table></div>
+        </details>}
+      </div>
+      <div className="retail-insights-panel retail-insights-valuation">
+        <div className="retail-insights-title"><Boxes size={19}/><div><h3>বর্তমান স্টকের মূল্য</h3>
+          <small>বিক্রির তারিখ ফিল্টার থেকে স্বতন্ত্র · বর্তমান ক্রয়মূল্যে</small></div></div>
+        <div className="retail-insights-value-label">যেসব পণ্যের খরচ জানা আছে</div>
+        <strong className="retail-insights-value">{money(report.valuation.knownCostValueMinor)}</strong>
+        <div className="retail-insights-stats">
+          <div><small>স্টক ট্র্যাক করা পণ্য</small><strong>{digits.format(report.valuation.trackedProducts)}</strong></div>
+          <div><small>মোট বর্তমান স্টক</small><strong>{quantity(report.valuation.trackedPieces)} পিস</strong></div>
+        </div>
+        {unknown>0?<div className="retail-insights-missing" role="note">
+          <AlertTriangle size={18}/><p><strong>সম্পূর্ণ স্টক মূল্য জানা নেই</strong>
+            <span>{digits.format(unknown)}টি পণ্যের খরচ অজানা; {quantity(report.valuation.unknownCostPieces)} পিস স্টকের মূল্য অন্তর্ভুক্ত হয়নি।</span></p>
+        </div>:<p className="retail-insights-complete">সব ট্র্যাক করা পণ্যের ক্রয়মূল্য দেওয়া আছে।</p>}
+        <p className="retail-insights-disclaimer">এটি বর্তমান খরচভিত্তিক স্টকের মূল্য, যাচাইকৃত নেট প্রফিট নয়। বিক্রির পরিমাণ ঐতিহাসিক বিলের সংরক্ষিত মূল্য থেকে আসে। Refund/partial refund হিসাব R08 ইন্টিগ্রেশনের পর যাচাই করতে হবে।</p>
+      </div>
+    </div>}
+  </section>;
+}

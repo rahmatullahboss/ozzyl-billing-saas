@@ -1,0 +1,23 @@
+.retail-refund-backdrop{position:fixed;inset:0;z-index:1100;background:rgba(11,18,32,.65);display:grid;place-items:center;padding:12px}
+.retail-refund-dialog{width:min(100%,490px);max-height:calc(100dvh - 24px);overflow:auto;background:var(--surface,#fff);color:var(--text,#172033);border-radius:14px;box-shadow:0 18px 60px rgba(0,0,0,.24);padding:18px;box-sizing:border-box}
+.retail-refund-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px}
+.retail-refund-head h2{font-size:1.15rem;line-height:1.3;margin:0}
+.retail-refund-head button{border:0;background:transparent;font-size:1.6rem;line-height:1;padding:4px 9px;cursor:pointer}
+.retail-refund-invoice{display:flex;justify-content:space-between;align-items:center;gap:12px;border-radius:8px;background:rgba(120,126,135,.09);padding:12px;margin:8px 0}
+.retail-refund-invoice strong{font-size:1.15rem;white-space:nowrap}
+.retail-refund-notice{font-size:.86rem;line-height:1.45;border-inline-start:3px solid #b76f1a;padding:6px 10px;background:rgba(180,112,24,.08);margin:12px 0}
+.retail-refund-dialog form{display:grid;gap:10px}
+.retail-refund-dialog form>label,.retail-refund-policy>label{display:grid;gap:4px;font-size:.88rem;font-weight:600}
+.retail-refund-dialog :is(input:not([type=checkbox]),select,textarea),.retail-refund-policy input:not([type=checkbox]){box-sizing:border-box;width:100%;font:inherit;font-weight:400;border:1px solid #a6afbc;border-radius:8px;background:transparent;color:inherit;padding:9px}
+.retail-refund-dialog textarea{resize:vertical}
+.retail-refund-dialog .retail-refund-check,.retail-refund-policy .retail-refund-check{display:flex;align-items:flex-start;gap:8px;line-height:1.4;font-weight:500}
+.retail-refund-check input{width:18px;height:18px;flex:0 0 auto;margin-top:1px}
+.retail-refund-hint{font-size:.8rem;color:var(--muted,#555);margin:0}
+.retail-refund-error{color:#b21f27;font-size:.85rem;margin:0}
+.retail-refund-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:4px;flex-wrap:wrap}
+.retail-refund-actions button,.retail-refund-policy button{font:inherit;border:1px solid #8996a8;border-radius:8px;padding:9px 14px;cursor:pointer}
+.retail-refund-actions button[type=submit]{background:#a92b33;color:#fff;border-color:#a92b33}
+.retail-refund-actions button:disabled,.retail-refund-policy button:disabled{opacity:.52;cursor:not-allowed}
+.retail-refund-policy{display:grid;gap:10px;max-width:460px}
+.retail-refund-policy h3{font-size:1rem;margin:0}
+@media(max-width:520px){.retail-refund-backdrop{align-items:end;padding:0}.retail-refund-dialog{max-height:93dvh;border-radius:14px 14px 0 0;padding:14px}.retail-refund-actions button{flex:1}}

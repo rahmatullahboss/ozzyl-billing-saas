@@ -12,9 +12,9 @@ import {createHash} from 'node:crypto';
 
 const HOUR=3600_000;
 const DAY=24*HOUR;
-export function evaluateBackup(logText, now=new Date()){
-  const matches=[...logText.matchAll(/OFFSITE BACKUP PASS (ozzyl-billing-(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.\d{3}Z)-[A-Za-z0-9]+\.pgc\.gcm) bytes \d+ R2 download checksum MATCH; isolated PostgreSQL RESTORE PASS/g)];
-  const valid=matches.map(x=>{
+export function evaluateBackup(logText, now=new Date(), {requireMedia=false}={}){
+  const matches=[...logText.matchAll(/OFFSITE BACKUP PASS (ozzyl-billing-(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.\d{3}Z)-[A-Za-z0-9]+\.pgc\.gcm) bytes \d+ R2 download checksum MATCH; (?:isolated )?PostgreSQL RESTORE PASS(; MEDIA RESTORE PASS; media objects \d+ active metadata references \d+)?/g)];
+  const valid=matches.filter(x=>!requireMedia||Boolean(x[3])).map(x=>{
     const iso=x[2].replace(/T(\d{2})-(\d{2})-(\d{2})\./,'T$1:$2:$3.');
     return {file:x[1],time:Date.parse(iso)};
   }).filter(x=>Number.isFinite(x.time)&&x.time<=now.getTime()+5*60_000);
@@ -75,7 +75,7 @@ async function main(){
   const stateFile=resolve('logs/backup-watchdog-state.json');
   let log='';
   try{log=await readFile(logFile,'utf8');}catch(e){if(e?.code!=='ENOENT')throw e;}
-  const assessment=evaluateBackup(log);
+  const assessment=evaluateBackup(log,new Date(),{requireMedia:Boolean(process.env.BILLING_MEDIA_HOST_DIR)});
   let old={status:'UNKNOWN',lastNotifiedAt:0};
   try{old=JSON.parse(await readFile(stateFile,'utf8'));}catch(e){if(e?.code!=='ENOENT')throw e;}
   const now=Date.now();

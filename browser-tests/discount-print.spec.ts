@@ -1,0 +1,67 @@
+import {test,expect} from '@playwright/test';
+import {randomUUID} from 'node:crypto';
+import {mailLink} from '../tests/mailpit.js';
+
+test('cashier can apply optional fixed or percent bill discount, receipt is read-only with saved design',async({page})=>{
+  test.setTimeout(75000);
+  const email='discount-ui-'+randomUUID().slice(0,12)+'@example.invalid';
+  await page.goto('/signup#signup');
+  await page.getByLabel('নাম',{exact:true}).fill('Discount QA Owner');
+  await page.getByLabel('দোকানের নাম').fill('Discount QA Shop');
+  await page.getByLabel('ইমেইল').fill(email);
+  await page.getByLabel('পাসওয়ার্ড').fill('QA-Discount-Password-993');
+  await page.getByRole('button',{name:'দোকান তৈরি করুন'}).click();
+  await page.goto(await mailLink(email,'verify'));
+  await expect(page.getByRole('heading',{name:'নতুন বিল তৈরি করুন'})).toBeVisible();
+
+  // Zero-discount remains the default: no extra input in the normal checkout.
+  await expect(page.getByLabel('ডিসকাউন্টের ধরন')).toHaveValue('NONE');
+  await expect(page.getByLabel('ডিসকাউন্টের পরিমাণ')).toHaveCount(0);
+  await page.getByLabel('পণ্যের নাম').fill('QA Paper');
+  await page.getByLabel('দাম',{exact:true}).fill('100.00');
+  await page.getByLabel('ডিসকাউন্টের ধরন').selectOption('FIXED');
+  await page.getByLabel('ডিসকাউন্টের পরিমাণ').fill('10.50');
+  await expect(page.locator('.grand-total')).toContainText('৳89.50');
+  await page.getByLabel('গ্রাহকের নাম').fill('Discount Buyer');
+  await page.getByLabel('গ্রাহকের মোবাইল নম্বর').fill(['017','56892347'].join(''));
+  await page.getByRole('button',{name:'বিল কনফার্ম করুন'}).click();
+
+  const receipt=page.getByRole('dialog',{name:'রসিদ'});
+  await expect(receipt).toBeVisible();
+  await expect(receipt.locator('.r-total')).toContainText('৳89.50');
+  await expect(receipt.locator('.receipt-discount').first()).toContainText('৳10.50');
+  await expect(receipt.locator('.invoice-modal-gallery')).toHaveCount(0);
+  await expect(receipt.getByLabel('প্রিন্টের কাগজ')).toHaveCount(0);
+  await expect(receipt.getByLabel('প্রিন্টারের ধরন')).toHaveCount(0);
+  await expect(receipt.getByRole('button',{name:'প্রিন্ট / PDF'})).toBeVisible();
+  await expect(page.locator('.print-only .receipt-discount')).toContainText('৳10.50');
+
+  const shopData=await page.evaluate(async()=>{
+    const me=await fetch('/api/me').then(r=>r.json()) as {shops:Array<{id:string}>};
+    const shopId=me.shops[0].id;
+    const day=new Date(Date.now()+6*3600000).toISOString().slice(0,10);
+    const results=await fetch('/api/shops/'+shopId+'/reports?from='+day+'&to='+day).then(r=>r.json()) as {bills:Array<{id:string}>};
+    const invoice=await fetch('/api/shops/'+shopId+'/bills/'+results.bills[0].id+'/receipt').then(r=>r.json());
+    return invoice;
+  });
+  expect(shopData.discountMinor).toBe(1050);
+  expect(shopData.discountMode).toBe('FIXED');
+  expect(shopData.totalMinor).toBe(8950);
+  expect(shopData.lines[0].lineTotalMinor).toBe(10000);
+  await receipt.getByRole('button',{name:'পরের বিল'}).click();
+
+  await page.getByLabel('পণ্যের নাম').fill('QA Percent');
+  await page.getByLabel('গ্রাহকের নাম').fill('Percent Buyer');
+  await page.getByLabel('গ্রাহকের মোবাইল নম্বর').fill(['017','45268937'].join(''));
+  await page.getByLabel('দাম',{exact:true}).fill('100.00');
+  await page.getByLabel('ডিসকাউন্টের ধরন').selectOption('PERCENT');
+  await page.getByLabel('ডিসকাউন্টের পরিমাণ').fill('12.5');
+  await expect(page.locator('.grand-total')).toContainText('৳87.50');
+  await page.getByLabel('ডিসকাউন্টের পরিমাণ').fill('120');
+  await expect(page.getByRole('alert')).toContainText('১০০%');
+  await expect(page.getByRole('button',{name:'বিল কনফার্ম করুন'})).toBeDisabled();
+  await page.getByLabel('ডিসকাউন্টের পরিমাণ').fill('12.5');
+  await page.getByRole('button',{name:'বিল কনফার্ম করুন'}).click();
+  await expect(receipt.locator('.r-total')).toContainText('৳87.50');
+  await expect(receipt.locator('.receipt-discount').first()).toContainText('12.50%');
+});

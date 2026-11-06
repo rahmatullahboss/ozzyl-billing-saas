@@ -1,0 +1,34 @@
+import {z} from 'zod';
+
+export const RefundShopParams=z.object({shopId:z.string().uuid()});
+export const RefundBillParams=RefundShopParams.extend({billId:z.string().uuid()});
+export const RefundMethod=z.enum(['CASH','MANUAL_MOBILE','MANUAL_BANK']);
+export type RefundMethodType=z.infer<typeof RefundMethod>;
+
+/** Expected amount is a confirmation snapshot, NEVER the authority for money. */
+export const RefundInput=z.strictObject({
+  confirmed:z.literal(true),
+  reason:z.string().trim().min(4).max(300),
+  method:RefundMethod,
+  expectedAmountMinor:z.number().int().safe().positive(),
+  reference:z.string().trim().min(1).max(120).optional()
+});
+export type RefundRequest=z.infer<typeof RefundInput>;
+
+export const RefundPolicyInput=z.strictObject({
+  cashierRefundsEnabled:z.boolean(),
+  reason:z.string().trim().min(4).max(300)
+});
+export type RefundPolicyRequest=z.infer<typeof RefundPolicyInput>;
+
+export const RefundIdempotencyKey=z.string().uuid();
+export type RefundActor={id:string;shopId:string;role:'OWNER'|'CASHIER'};
+export type RefundResult={
+  id:string;invoiceId:string;status:'REFUNDED';amountMinor:number;
+  method:RefundMethodType;reason:string;reference:string|null;
+  recordedAt:string;recordedOnly:true;externalReversalExecuted:false;
+  replayed?:boolean;
+};
+export class RefundError extends Error{
+  constructor(public statusCode:number,public code:string,message:string){super(message);}
+}

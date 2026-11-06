@@ -117,7 +117,7 @@ test('owner dashboard, invoice gallery and responsive visual evidence',async({pa
   await expect(page.locator('.invoice-studio-settings .invoice-template-choice.selected')).toContainText('Brand Signature');
 });
 
-test('50-line Bengali invoice prints with correct A4 PDF pagination and temporary style',async({page})=>{
+test('50-line Bengali invoice prints with Settings-saved A4, A5 and POS58 profiles',async({page})=>{
   const id=randomUUID().slice(0,8),email='longprint-'+id+'@example.invalid';
   await page.goto('/signup#signup');
   await page.getByLabel('নাম',{exact:true}).fill('Large Invoice QA');
@@ -128,6 +128,12 @@ test('50-line Bengali invoice prints with correct A4 PDF pagination and temporar
   await page.goto(await mailLink(email,'verify'));
   // Authentication completes asynchronously after the verification token is consumed.
   await expect(page.getByRole('heading',{name:'নতুন বিল তৈরি করুন'})).toBeVisible();
+  await page.getByRole('button',{name:'দোকান ও বিল ডিজাইন'}).click();
+  await page.getByLabel('প্রিন্টারের ধরন').selectOption('PAGE');
+  await page.getByLabel('কাগজের মাপ').selectOption('A4');
+  await page.getByRole('button',{name:'A4 Ledger নির্বাচন করুন'}).click();
+  await page.getByRole('button',{name:'ডিফল্ট হিসেবে সেভ করুন'}).click();
+  await page.getByRole('button',{name:'নতুন বিল'}).click();
   const bill=await page.evaluate(async()=>{
     const me=await fetch('/api/me').then(r=>r.json());
     const lines=Array.from({length:50},(_,i)=>({description:'দীর্ঘ বাংলা পণ্যের নাম – Premium bulk invoice item '+String(i+1)+' / বিশেষ পণ্য ২০২৬',quantity:'1',unitPriceMinor:12345}));
@@ -138,9 +144,8 @@ test('50-line Bengali invoice prints with correct A4 PDF pagination and temporar
   await page.getByRole('button',{name:'আমার আজকের হিসাব'}).click();
   await page.locator('.tablepanel').getByRole('button',{name:'রসিদ'}).first().click();
   const dialog=page.getByRole('dialog',{name:'রসিদ'});
-  await page.getByLabel('প্রিন্টারের ধরন').selectOption('PAGE');
-  await page.getByLabel('প্রিন্টের কাগজ').selectOption('A4');
-  await dialog.getByRole('button',{name:'A4 Ledger নির্বাচন করুন'}).click();
+  await expect(dialog.getByLabel('প্রিন্টের কাগজ')).toHaveCount(0);
+  await expect(dialog.locator('.invoice-modal-gallery')).toHaveCount(0);
   await page.emulateMedia({media:'print'});
   await expect(page.locator('.print-only .r-line')).toHaveCount(50);
   const pageSize=await page.locator('.print-only').evaluate(node=>getComputedStyle(node).page);
@@ -149,19 +154,29 @@ test('50-line Bengali invoice prints with correct A4 PDF pagination and temporar
   const count=(pdf.toString('latin1').match(/\/Type\s*\/Page\b/g)||[]).length;
   expect(count).toBeGreaterThan(1);
   await page.emulateMedia({media:'screen'});
-  await page.getByLabel('প্রিন্টের কাগজ').selectOption('A5');
+  await dialog.getByRole('button',{name:'বন্ধ'}).click();
+  await page.getByRole('button',{name:'দোকান ও বিল ডিজাইন'}).click();
+  await page.getByLabel('কাগজের মাপ').selectOption('A5');
+  await page.getByRole('button',{name:'ডিফল্ট হিসেবে সেভ করুন'}).click();
+  await page.getByRole('button',{name:'আমার আজকের হিসাব'}).click();
+  await page.locator('.tablepanel').getByRole('button',{name:'রসিদ'}).first().click();
   await page.emulateMedia({media:'print'});
   expect(await page.locator('.print-only').evaluate(node=>getComputedStyle(node).page)).toBe('receipt-a5');
   const pdfA5=await page.pdf({preferCSSPageSize:true,printBackground:true});
   expect((pdfA5.toString('latin1').match(/\/Type\s*\/Page\b/g)||[]).length).toBeGreaterThan(1);
   await page.emulateMedia({media:'screen'});
+  await dialog.getByRole('button',{name:'বন্ধ'}).click();
+  await page.getByRole('button',{name:'দোকান ও বিল ডিজাইন'}).click();
   await page.getByLabel('প্রিন্টারের ধরন').selectOption('THERMAL');
-  await page.getByLabel('প্রিন্টের কাগজ').selectOption('POS58');
+  await page.getByLabel('কাগজের মাপ').selectOption('POS58');
+  await page.getByRole('button',{name:'ডিফল্ট হিসেবে সেভ করুন'}).click();
+  await page.getByRole('button',{name:'আমার আজকের হিসাব'}).click();
+  await page.locator('.tablepanel').getByRole('button',{name:'রসিদ'}).first().click();
   await page.emulateMedia({media:'print'});
   await expect(page.locator('.print-only .invoice-thermal')).toBeVisible();
   await expect(page.locator('.print-only .r-line')).toHaveCount(50);
   expect(await page.locator('.print-only').evaluate(node=>getComputedStyle(node).width)).toMatch(/219/);
   await page.emulateMedia({media:'screen'});
   const me=await page.evaluate(async()=>{const x=await fetch('/api/me').then(r=>r.json());return (await fetch('/api/shops/'+x.shops[0].id+'/receipt-settings')).json();});
-  expect(me.defaultTemplate).toBe('classic');
+  expect(me.defaultPaper).toBe('POS58');
 });

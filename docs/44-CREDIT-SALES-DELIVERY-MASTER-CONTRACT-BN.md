@@ -1,8 +1,8 @@
 # MASTER AGENT 00 — Ozzyl Billing: বাকি টাকা, অগ্রিম, পণ্য রিজার্ভ ও ডেলিভারি ট্র্যাকিং
 
-**তারিখ:** ২০২৬-১১-০৬  
-**Project:** `rahmatullahboss/ozzyl-billing-saas`  
-**Baseline:** `main` commit `d8d61e3` at audit time  
+**তারিখ:** ২০২৬-১১-০৬
+**Project:** `rahmatullahboss/ozzyl-billing-saas`
+**Baseline:** `main` commit `d8d61e3` at audit time
 **Architecture:** Existing Fastify 5 + PostgreSQL 18 + React/Vite + Docker/Cloudflare Tunnel. Hono/D1 migration বন্ধ।
 
 > এই নথি **Phase-0 architecture / implementation contract**। এতে কোনো নতুন production endpoint/schema চালু হয় না। পরবর্তী agents-কে independently code ও test করতে হবে; Master Agent 00 একমাত্র integrator/release owner।

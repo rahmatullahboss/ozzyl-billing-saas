@@ -13,11 +13,10 @@ export async function migrate() {
       await client.query("CREATE ROLE ozzyl_app LOGIN PASSWORD '" + escaped + "' NOSUPERUSER NOBYPASSRLS");
     }
     await client.query('BEGIN');
-    // After the additive print-profile migration, replaying legacy 007 would replace
-    // its 25-ID CHECK with the original six IDs and fail on saved modern designs.
-    // Keep 007 unchanged; skip only its obsolete constraint migration on upgraded DBs.
+    // Print profile migration 020 is additive. Replaying original 007 after 020
+    // would shrink the 25-template CHECK and invalidate live saved designs.
     const modernProfiles=await client.query("SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='shops' AND column_name='paper_template_preferences'");
-    for (const filename of ['001_init.sql','002_platform.sql','003_identity.sql','005_catalog_receipts.sql','006_stock_barcodes.sql','007_invoice_templates.sql','008_subscription_control.sql','009_google_identity.sql','010_expense_management.sql','020_print_profile.sql','021_order_delivery_credit.sql','022_customer_management.sql']) {
+    for (const filename of ['001_init.sql','002_platform.sql','003_identity.sql','005_catalog_receipts.sql','006_stock_barcodes.sql','007_invoice_templates.sql','008_subscription_control.sql','009_google_identity.sql','010_expense_management.sql','011_retail_catalog.sql','012_product_media.sql','013_stock_intelligence.sql','014_audit_ip.sql','015_refund_records.sql','016_tax_policy.sql','020_print_profile.sql','021_invoice_discount.sql','021_order_delivery_credit.sql','022_customer_management.sql']) {
       if(modernProfiles.rowCount&&filename==='007_invoice_templates.sql')continue;
       const sql = await readFile(new URL('../sql/'+filename, import.meta.url), 'utf8');
       await client.query(sql);

@@ -1,0 +1,212 @@
+import {createHash} from 'node:crypto';
+import type {PoolClient} from 'pg';
+import {scopedTx} from '../db.js';
+import {MAX_PIECES} from '../stock.js';
+import {lockStockCount,saleMovementsForVoid,setStockPieces} from '../stock-repository.js';
+import {redactAuditText} from './audit-repository.js';
+import {
+  RefundError,type RefundActor,type RefundRequest,type RefundPolicyRequest,
+  type RefundResult
+} from './refund-schema.js';
+
+const fail=(status:number,code:string,message:string):never=>{throw new RefundError(status,code,message);};
+const safeMinor=(value:string|number):number=>{
+  const amount=Number(value);
+  if(!Number.isSafeInteger(amount)||amount<0)fail(409,'INVALID_FINANCIAL_HISTORY','বিলের অর্থের ইতিহাস যাচাই করা যায়নি');
+  return amount;
+};
+type InvoiceRow={
+  status:string;total_minor:string;paid_minor:string;cashier_user_id:string;
+  same_dhaka_day:boolean;
+};
+type MembershipRow={role:'OWNER'|'CASHIER';active:boolean};
+type ShopRow={
+  cashier_refunds_enabled:boolean;active_until:Date;
+  subscription_mode:string;subscription_disabled_at:Date|null;
+};
+type StoredRefund={
+  id:string;invoice_id:string;amount_minor:string;method:RefundResult['method'];
+  reason:string;reference:string|null;recorded_at:Date|string;
+};
+const digest=(parts:unknown)=>createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+const toResult=(r:StoredRefund):RefundResult=>({
+  id:r.id,invoiceId:r.invoice_id,status:'REFUNDED',
+  amountMinor:safeMinor(r.amount_minor),method:r.method,reason:r.reason,
+  reference:r.reference,recordedAt:new Date(r.recorded_at).toISOString(),
+  recordedOnly:true,externalReversalExecuted:false
+});
+
+async function recheckMember(tx:PoolClient,actor:RefundActor){
+  const row=await tx.query<MembershipRow>(
+    'SELECT role,active FROM memberships WHERE shop_id=$1 AND user_id=$2 AND invite_revoked_at IS NULL FOR SHARE',
+    [actor.shopId,actor.id]);
+  if(!row.rows[0]?.active||row.rows[0].role!==actor.role)
+    fail(403,'PERMISSION_REVOKED','স্টাফের অনুমতি পরিবর্তিত হয়েছে');
+}
+async function readShopPolicy(tx:PoolClient,shopId:string):Promise<ShopRow>{
+  const row=await tx.query<ShopRow>(
+    'SELECT cashier_refunds_enabled,active_until,subscription_mode,subscription_disabled_at FROM shops WHERE id=$1 FOR SHARE',
+    [shopId]);
+  if(!row.rows[0])fail(404,'SHOP_NOT_FOUND','দোকান পাওয়া যায়নি');
+  const s=row.rows[0];
+  if(s.subscription_disabled_at||(s.subscription_mode!=='ONGOING'&&new Date(s.active_until).getTime()<=Date.now()))
+    fail(403,'SUBSCRIPTION_EXPIRED','দোকানের সাবস্ক্রিপশন শেষ হয়েছে');
+  return s;
+}
+
+/** Independent of the product's CURRENT track_stock setting, reverse only original SALE entries. */
+export async function restoreRefundStock(tx:PoolClient,shopId:string,actorId:string,invoiceId:string){
+  const lines=await saleMovementsForVoid(tx,shopId,invoiceId);
+  const ids=[...new Set(lines.map(x=>x.product_id))].sort();
+  const counts=new Map<string,number>();
+  for(const id of ids){
+    const count=await lockStockCount(tx,shopId,id);
+    if(count===null)throw new RefundError(409,'PRODUCT_MISSING','পণ্যটির স্টক যাচাই করা যায়নি');
+    if(!Number.isSafeInteger(count)||count<0)
+      throw new RefundError(409,'INVALID_STOCK','পণ্যটির স্টক গণনা সঠিক নয়');
+    counts.set(id,count);
+  }
+  for(const line of lines){
+    const quantity=-Number(line.delta_pieces);
+    const before=counts.get(line.product_id)!;
+    const after=before+quantity;
+    if(!Number.isSafeInteger(quantity)||quantity<=0||!Number.isSafeInteger(after)||after>MAX_PIECES)
+      fail(409,'STOCK_OVERFLOW','স্টক ফেরতের সীমা অতিক্রম করেছে');
+    await setStockPieces(tx,shopId,line.product_id,after);
+    await tx.query(
+      `INSERT INTO stock_movements
+       (shop_id,product_id,actor_user_id,kind,delta_pieces,before_pieces,after_pieces,reason,invoice_line_id,reverses_id)
+       VALUES($1,$2,$3,'REFUND',$4,$5,$6,$7,$8,$9)`,
+      [shopId,line.product_id,actorId,quantity,before,after,'রেকর্ডকৃত পূর্ণ রিফান্ডে স্টক ফেরত',line.id,line.movement_id]);
+    counts.set(line.product_id,after);
+  }
+  return lines.length;
+}
+
+/** Invoice lock is the serialization point for refund, refund retry, and canonical owner void. */
+export async function performFullRefundTx(
+  tx:PoolClient,actor:RefundActor,invoiceId:string,input:RefundRequest,key:string,ipAddress:string|null=null
+):Promise<RefundResult>{
+  const hash=digest([actor.shopId,invoiceId,actor.id,input]);
+    const locked=await tx.query<InvoiceRow>(
+      `SELECT status,total_minor::text,paid_minor::text,cashier_user_id,
+          ((created_at AT TIME ZONE 'Asia/Dhaka')::date =
+           (transaction_timestamp() AT TIME ZONE 'Asia/Dhaka')::date) AS same_dhaka_day
+       FROM invoices WHERE shop_id=$1 AND id=$2 FOR UPDATE`,
+      [actor.shopId,invoiceId]);
+    if(!locked.rows[0])fail(404,'INVOICE_NOT_FOUND','বিল পাওয়া যায়নি');
+    const invoice=locked.rows[0];
+    // This is locked even on a retry: an old idempotency key cannot skip invoice serialization.
+    const action='BILL_REFUND';
+    await tx.query(
+      'INSERT INTO idempotency_keys(shop_id,action,idem_key,request_hash) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING',
+      [actor.shopId,action,key,hash]);
+    const idem=await tx.query<{request_hash:string;response_json:RefundResult|null}>(
+      'SELECT request_hash,response_json FROM idempotency_keys WHERE shop_id=$1 AND action=$2 AND idem_key=$3 FOR UPDATE',
+      [actor.shopId,action,key]);
+    if(idem.rows[0]?.request_hash!==hash)
+      fail(409,'IDEMPOTENCY_MISMATCH','একই অনুরোধ আইডিতে ভিন্ন রিফান্ড তথ্য পাঠানো হয়েছে');
+    await recheckMember(tx,actor);
+    // A completed same-key replay is not a NEW refund: it remains retrievable
+    // after the cashier's same-day window or owner policy changes.
+    if(idem.rows[0]?.response_json)return {...idem.rows[0].response_json,replayed:true};
+    const policy=await readShopPolicy(tx,actor.shopId);
+    if(actor.role==='CASHIER'){
+      if(!policy.cashier_refunds_enabled)
+        fail(403,'CASHIER_REFUNDS_DISABLED','ক্যাশিয়ারের রিফান্ড অনুমতি বন্ধ');
+      if(invoice.cashier_user_id!==actor.id)
+        fail(403,'FOREIGN_CASHIER_INVOICE','অন্য কর্মীর বিল রিফান্ড করা যাবে না');
+      if(!invoice.same_dhaka_day)
+        fail(403,'SAME_DAY_ONLY','শুধু আজকের নিজের বিল রিফান্ড করা যাবে');
+    }
+    if(invoice.status!=='POSTED')
+      fail(409,invoice.status==='VOIDED'?'INVOICE_VOIDED':'INVOICE_ALREADY_REFUNDED',
+        'এই বিল আর রিফান্ডযোগ্য নয়');
+    const total=safeMinor(invoice.total_minor),paid=safeMinor(invoice.paid_minor);
+    if(!total||paid!==total)
+      fail(409,'FULLY_PAID_REQUIRED','শুধু সম্পূর্ণ পরিশোধিত বিক্রির পূর্ণ রিফান্ড করা যাবে');
+    if(input.expectedAmountMinor!==total)
+      fail(409,'STALE_REFUND_AMOUNT','বিলের টাকার পরিমাণ বদলেছে; নতুন করে নিশ্চিত করুন');
+    const payment=await tx.query<{paid:string}>(
+      'SELECT COALESCE(SUM(amount_minor),0)::text AS paid FROM invoice_payments WHERE shop_id=$1 AND invoice_id=$2',
+      [actor.shopId,invoiceId]);
+    if(safeMinor(payment.rows[0].paid)!==paid)
+      fail(409,'PAYMENT_HISTORY_MISMATCH','বিলের payment history সঠিক নয়');
+    const record=await tx.query<StoredRefund>(
+      `INSERT INTO refund_records
+       (shop_id,invoice_id,actor_user_id,original_cashier_user_id,amount_minor,method,reason,reference)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+       RETURNING id,invoice_id,amount_minor::text,method,reason,reference,recorded_at`,
+      [actor.shopId,invoiceId,actor.id,invoice.cashier_user_id,total,input.method,input.reason,input.reference??null]);
+    const restoredLines=await restoreRefundStock(tx,actor.shopId,actor.id,invoiceId);
+    const updated=await tx.query(
+      "UPDATE invoices SET status='REFUNDED' WHERE shop_id=$1 AND id=$2 AND status='POSTED'",
+      [actor.shopId,invoiceId]);
+    if(updated.rowCount!==1)fail(409,'INVOICE_STATUS_RACE','বিলের অবস্থা পরিবর্তিত হয়েছে');
+    await tx.query(
+      'INSERT INTO audit_events(shop_id,user_id,action,target_id,detail,ip_address) VALUES($1,$2,$3,$4,$5,$6)',
+      [actor.shopId,actor.id,'BILL_REFUNDED',invoiceId,JSON.stringify({
+        refundId:record.rows[0].id,amountMinor:total,method:input.method,recordedOnly:true,
+        stockLinesRestored:restoredLines,reason:redactAuditText(input.reason)
+      }),ipAddress]);
+    const output=toResult(record.rows[0]);
+    await tx.query(
+      'UPDATE idempotency_keys SET response_json=$1 WHERE shop_id=$2 AND action=$3 AND idem_key=$4',
+      [JSON.stringify(output),actor.shopId,action,key]);
+    return output;
+}
+export async function recordFullRefund(
+  actor:RefundActor,invoiceId:string,input:RefundRequest,key:string,ipAddress:string|null=null
+):Promise<RefundResult>{
+  return scopedTx(actor.shopId,tx=>performFullRefundTx(tx,actor,invoiceId,input,key,ipAddress));
+}
+
+export async function readRefundPolicy(shopId:string,ownerId:string){
+  return scopedTx(shopId,async tx=>{
+    const member=await tx.query(
+      "SELECT 1 FROM memberships WHERE shop_id=$1 AND user_id=$2 AND active=true AND role='OWNER' AND invite_revoked_at IS NULL",
+      [shopId,ownerId]);
+    if(!member.rowCount)fail(403,'FORBIDDEN','শুধু মালিক পারবেন');
+    const r=await tx.query<{cashier_refunds_enabled:boolean}>(
+      'SELECT cashier_refunds_enabled FROM shops WHERE id=$1',[shopId]);
+    return {cashierRefundsEnabled:r.rows[0]?.cashier_refunds_enabled??false};
+  });
+}
+export async function updateRefundPolicy(
+  shopId:string,ownerId:string,input:RefundPolicyRequest,ipAddress:string|null=null
+){
+  return scopedTx(shopId,async tx=>{
+    const owner=await tx.query(
+      "SELECT 1 FROM memberships WHERE shop_id=$1 AND user_id=$2 AND active=true AND role='OWNER' AND invite_revoked_at IS NULL FOR SHARE",
+      [shopId,ownerId]);
+    if(!owner.rowCount)fail(403,'FORBIDDEN','শুধু মালিক অনুমতি পরিবর্তন করতে পারবেন');
+    const before=await tx.query<{cashier_refunds_enabled:boolean}>(
+      'SELECT cashier_refunds_enabled FROM shops WHERE id=$1 FOR UPDATE',[shopId]);
+    if(!before.rowCount)fail(404,'SHOP_NOT_FOUND','দোকান পাওয়া যায়নি');
+    await tx.query('UPDATE shops SET cashier_refunds_enabled=$2 WHERE id=$1',
+      [shopId,input.cashierRefundsEnabled]);
+    await tx.query(
+      'INSERT INTO audit_events(shop_id,user_id,action,detail,ip_address) VALUES($1,$2,$3,$4,$5)',
+      [shopId,ownerId,'REFUND_POLICY_CHANGED',JSON.stringify({
+        from:before.rows[0].cashier_refunds_enabled,to:input.cashierRefundsEnabled,
+        reason:redactAuditText(input.reason)
+      }),ipAddress]);
+    return {cashierRefundsEnabled:input.cashierRefundsEnabled};
+  });
+}
+export async function readInvoiceRefund(
+  actor:RefundActor,invoiceId:string
+):Promise<RefundResult|null>{
+  return scopedTx(actor.shopId,async tx=>{
+    await recheckMember(tx,actor);
+    const r=await tx.query<StoredRefund>(
+      `SELECT r.id,r.invoice_id,r.amount_minor::text,r.method,r.reason,r.reference,r.recorded_at
+       FROM refund_records r JOIN invoices i ON i.shop_id=r.shop_id AND i.id=r.invoice_id
+       WHERE r.shop_id=$1 AND r.invoice_id=$2
+         AND ($3='OWNER' OR (i.cashier_user_id=$4
+           AND (i.created_at AT TIME ZONE 'Asia/Dhaka')::date =
+               (transaction_timestamp() AT TIME ZONE 'Asia/Dhaka')::date))`,
+      [actor.shopId,invoiceId,actor.role,actor.id]);
+    return r.rows[0]?toResult(r.rows[0]):null;
+  });
+}
