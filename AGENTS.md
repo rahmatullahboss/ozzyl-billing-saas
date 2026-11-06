@@ -1,4 +1,4 @@
-# Ozzyl Billing SaaS — Agent instructions (2026-11-05)
+# Ozzyl Billing SaaS — Agent instructions (updated 2026-11-06)
 - Read README.md before any implementation. Keep billing lightweight. **Owner explicitly authorized reusable catalog AND per-product optional piece-stock tracking, internal Code 128/QR labels, stock movements and scanner billing on 2026-11-05.** Avoid purchases, suppliers, warehouse transfers and complex inventory modules.
 - **2026-11-05 LATEST owner decision:** KEEP Fastify + Node.js + React/Vite + PostgreSQL, finish and deploy the existing SaaS on Docker/VPS. Hono/Workers migration is PAUSED, its experiments are archived on isolated branches. DO NOT merge/deploy Hono or add new framework migrations without explicit renewed authorization. See docs/34-FASTIFY-FINALIZATION-BN.md.
 - **2026-11-05 owner direction:** One permanent PUBLIC SaaS at billing.ozzyl.com, not a separate demo/MVP product. Public verified-email signup, Owner/Cashier, billing and reports; limited initial feature set. Do NOT implement platform MFA, unrelated advanced inventory/accounting, unrelated advanced reporting or offline mode. Owner authorized basic sales-report infographics (daily trend, payment mix, employee breakdown) on 2026-11-05 without changing permissions. Experimental MFA stays in its isolated non-main branch.
@@ -8,7 +8,7 @@
 - PostgreSQL only (no D1). Strict tenant_id scoping + RLS as defense in depth, non-privileged app DB role, authorization on EVERY API endpoint.
 - Roles: OWNER all financial reports/export/manage staff/void; CASHIER can create + read/reprint own bills and view limited today-own summary only. No global totals, no historical analytics, no all-employee figures. Optional today-shop total only behind explicit owner-controlled permission, OFF by default.
 - All billed amounts computed on server as exact money integer minor units; no float. Invoice+lines+payment+invoice number+audit+idempotency in one DB transaction.
-- No deleting/mutating posted invoice to hide history; use owner-authorized void with compensating entries and audit. No payout/expense/profit module in V1.
+- No deleting/mutating posted invoices to hide history; use owner-authorized void with audit. **2026-11-06 owner update:** a limited shop-scoped Expense Management module is authorized. Follow `docs/41-EXPENSE-MANAGEMENT-IMPLEMENTATION-CONTRACT-BN.md` and `shared/expense-contract.ts`. Expense != profit; do not create General Ledger, scheduler, payroll or heavy approval engines in V1. Expense Agent 00 alone owns shared integration; maximum two simultaneous coding agents.
 - Never claim test/deploy/remote push without verified command evidence; never put secrets/customer data in commits or chat.
 - Safety: ordinary receipt is NOT automatically a VAT-compliant EFD/SDC fiscal invoice. Confirm applicable NBR rules before using with regulated VAT businesses.
 - Report in Bengali; keep scope lean and surface unverified assumptions.
