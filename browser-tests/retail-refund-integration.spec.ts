@@ -68,7 +68,8 @@ test('Retail integrated browser: posted + refunded sale, receipt evidence, Owner
       .then(r=>r.json()) as Promise<{topProducts:Array<{quantitySold:string}>}>;
   });
   expect(Number(response.topProducts[0].quantitySold)).toBe(1);
-  await page.getByRole('button',{name:'কর্মচারী',exact:true}).click();
+  await page.getByRole('button',{name:'সেটিংস',exact:true}).click();
+  await page.locator('.account-permission-details summary').click();
   await expect(page.getByRole('heading',{name:'ক্যাশিয়ার রিফান্ড অনুমতি'})).toBeVisible();
   await expect(page.getByRole('checkbox',{name:'ক্যাশিয়ারকে নিজের আজকের বিল রিফান্ডের অনুমতি দিন'})).not.toBeChecked();
   expect(billId).toMatch(/^[0-9a-f-]{36}$/);

@@ -30,7 +30,7 @@ export function StaffRestoreAction({shopId,onChanged,refreshKey=0}:{shopId:strin
   const [notice,setNotice]=useState('');
   const [selected,setSelected]=useState<Mutation|null>(null);
   const [reason,setReason]=useState('');
-  const [statusFilter,setStatusFilter]=useState<'ALL'|StaffLifecycleStatus>('ALL');
+  const [statusFilter,setStatusFilter]=useState<'ALL'|'ACTIVE'|'PENDING'|'DISABLED'>('ALL');
   async function reload(){
     const result=await fetchJson<{staff:StaffLifecycleRow[]}>('/api/shops/'+shopId+'/staff-lifecycle');
     setStaff(result.staff);
@@ -62,28 +62,26 @@ export function StaffRestoreAction({shopId,onChanged,refreshKey=0}:{shopId:strin
     }catch(err){setError((err as Error).message);void reload().catch(()=>undefined);}
     finally{setBusy(false);}
   }
-  const filtered=staff.filter(s=>statusFilter==='ALL'||s.status===statusFilter);
+  const filtered=staff.filter(s=>statusFilter==='ALL'||(statusFilter==='ACTIVE'?s.status==='ACTIVE':
+    statusFilter==='PENDING'?s.status==='PENDING_INVITATION'||s.status==='PENDING_REACTIVATION':
+    s.status==='DISABLED'||s.status==='INVITATION_REVOKED'));
   const active=staff.filter(s=>s.status==='ACTIVE'&&s.role==='CASHIER').length;
   const disabled=staff.filter(s=>s.status==='DISABLED'||s.status==='INVITATION_REVOKED').length;
   const pending=staff.filter(s=>s.status==='PENDING_INVITATION'||s.status==='PENDING_REACTIVATION').length;
   return <section className="retail-staff" aria-label="কর্মী ব্যবস্থাপনা">
-    <header className="retail-staff-head">
-      <div><p className="retail-staff-eyebrow">SECURE STAFF ACCESS</p><h2>ক্যাশিয়ার ও আমন্ত্রণ</h2>
-        <p>Owner কর্মীর প্রবেশাধিকার বন্ধ করতে ও নতুন যাচাই লিংকের মাধ্যমে পুনরায় চালু করতে পারবেন।</p>
+    <div className="retail-staff-toolbar">
+      <div className="retail-staff-tabs" role="group" aria-label="কর্মীর অবস্থা অনুযায়ী ফিল্টার">
+        {([
+          ['ALL','সব কর্মী',staff.length],
+          ['ACTIVE','সক্রিয়',active],
+          ['PENDING','আমন্ত্রণ বাকি',pending],
+          ['DISABLED','বন্ধ',disabled]
+        ] as const).map(([value,label,count])=>
+          <button key={value} type="button" className={statusFilter===value?'selected':''}
+            aria-pressed={statusFilter===value} onClick={()=>setStatusFilter(value)}>{label} <b>{count}</b></button>)}
       </div>
       <button type="button" className="retail-staff-reload" onClick={()=>{setError('');void reload().catch(e=>setError((e as Error).message));}} disabled={busy||loading}><RefreshCw size={16}/> রিফ্রেশ</button>
-    </header>
-    <div className="retail-staff-stats">
-      <div><strong>{active}</strong><span>সক্রিয় ক্যাশিয়ার</span></div>
-      <div><strong>{disabled}</strong><span>বন্ধ / বাতিল</span></div>
-      <div><strong>{pending}</strong><span>অপেক্ষমাণ</span></div>
     </div>
-    <label className="retail-staff-filter">অবস্থা অনুযায়ী দেখুন
-      <select value={statusFilter} onChange={e=>setStatusFilter(e.target.value as typeof statusFilter)}>
-        <option value="ALL">সব কর্মী</option>
-        {Object.entries(statusName).map(([key,label])=><option value={key} key={key}>{key==='PENDING_INVITATION'?'অপেক্ষমাণ আমন্ত্রণ':'ফিল্টার: '+label}</option>)}
-      </select>
-    </label>
     {error&&<p role="alert" className="retail-staff-feedback error"><AlertCircle size={16}/>{error}</p>}
     {notice&&<p role="status" className="retail-staff-feedback success"><ShieldCheck size={16}/>{notice}</p>}
     {loading?<p className="retail-staff-muted">কর্মীদের তথ্য লোড হচ্ছে…</p>:filtered.length===0?

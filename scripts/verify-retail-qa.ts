@@ -60,7 +60,7 @@ async function main(){
       if(result.error)throw result.error;
       if(result.status!==0)throw Error('QA failed: '+command.join(' ')+' (status '+result.status+')');
     }
-    if(['1','tracked','product'].includes(process.env.OZZYL_RETAIL_BROWSER_QA??'')){
+    if(['1','tracked','product','ux'].includes(process.env.OZZYL_RETAIL_BROWSER_QA??'')){
       const apiPort=await freeLocalPort(),webPort=await freeLocalPort();
       if(apiPort===webPort)throw Error('QA ports must be distinct');
       const browserEnv={...env,API_PORT:String(apiPort),WEB_PORT:String(webPort),
@@ -70,6 +70,10 @@ async function main(){
       // sequential all-in-one synthetic signup batch cannot hit the limit.
       const browserBatches=process.env.OZZYL_RETAIL_BROWSER_QA==='product' ? [
         ['browser-tests/catalog-print.spec.ts']
+      ] : process.env.OZZYL_RETAIL_BROWSER_QA==='ux' ? [
+        ['browser-tests/retail-ux-cost-staff-delivery.spec.ts'],
+        ['browser-tests/retail-refund-integration.spec.ts'],
+        ['browser-tests/customers.spec.ts','browser-tests/catalog-print.spec.ts']
       ] : process.env.OZZYL_RETAIL_BROWSER_QA==='tracked' ? [
         ['browser-tests/tracked-orders-flow.spec.ts','browser-tests/tracked-orders-print-default.spec.ts','browser-tests/tracked-orders-qa.spec.ts'],
         ['browser-tests/tracked-orders-role-qa.spec.ts','browser-tests/customers.spec.ts']

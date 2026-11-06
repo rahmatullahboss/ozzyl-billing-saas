@@ -31,6 +31,11 @@
 | P12 | P0 | Encrypted production R2 backup, independent restore, migration preflight | PASS | Fresh before/after R2 archives; checksum MATCH; restored-migration double run; 10 invoices & 16 post fingerprints intact | Media nonempty pending |
 | P13 | P0 | Non-force main merge, source backup push, controlled production deploy | DONE | `347a69a` fast-forward to main, non-force GitHub push, live migration 022/023, app-only recreate | Rollback image preserved |
 | P14 | P0 | Post-deploy ready/public signup/RLS/backups/rollback | PASS WITH LIMITATIONS | App/postgres Healthy, signup 200, trial15, unauthenticated endpoints401, R2 restore and independent two-tenant RLS PASS | Hardware/media/RTO/email alert remaining |
+| P15 | P0 | Tracked refund guard + historical receipt print | SOURCE MERGED IN MAIN, LIVE NOT RECERTIFIED | d0fe4ef safety + historical event tests | Current live version must be verified independently |
+| P16 | P1 | Product cost in ordinary product entry | SOURCE MERGED IN MAIN, LIVE NOT RECERTIFIED | d0fe4ef product cost owner-only, audit, catalog Chrome PASS | Live release gate remains |
+| P17 | P1 | Comparison with Square, Shopify and Lightspeed | DOCUMENTED | docs/57-20261106-POS-COMPETITOR-UX-GAP-REVIEW-BN.md | Proposals are not implementation |
+| P18 | P1 | F4 cash-flow dates and F8 invoice-counter RLS | ISOLATED QA PASS; NOT DEPLOYED | sql/024 invoice-sequences FORCE RLS; payment/refund event dates separated; 100 PASS / 4 SKIP / 0 FAIL | New encrypted production R2 backup, restored-copy rehearsal and live migration required |
+| P19 | P1 | Customer keyboard lookup, staff UI, due/delivery filters | ISOLATED QA PASS; NOT DEPLOYED | Finance+UX integrated disposable PG 100 PASS / 4 SKIP; 5 UX Chrome PASS; build/restore/audit PASS | Physical UAT and new release gate remain |
 
 ## Financial and UX invariants
 - Normal sale defaults full paid and immediate delivery; extra fields only in optional advanced path.

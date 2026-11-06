@@ -254,10 +254,15 @@ export async function cancelOrder(tx:OrderTx,shop:string,actor:string,id:string,
   await audit(tx,shop,actor,'ORDER_CANCELLED',id,{reason});
   return orderDetail(tx,shop,id);
 }
-export type OrderFilters={q?:string;paymentStatus?:string;deliveryStatus?:string;stage?:string;expectedFrom?:string;expectedTo?:string;page:number;limit:number};
+export type OrderFilters={q?:string;attention?:'DUE'|'DELIVERY'|'OVERDUE'|'COMPLETED';paymentStatus?:string;deliveryStatus?:string;stage?:string;expectedFrom?:string;expectedTo?:string;page:number;limit:number};
 function filterSql(shop:string,f:OrderFilters){
   const where=['i.shop_id=$1','i.tracked_order=true'],params:unknown[]=[shop];
   const add=(sql:string,value:unknown)=>{params.push(value);where.push(sql.replaceAll('?', '$'+params.length));};
+  // Server-side filters are applied before pagination, never just to the visible 25 rows.
+  if(f.attention==='DUE')where.push("i.status='POSTED' AND i.paid_minor<i.total_minor");
+  if(f.attention==='DELIVERY')where.push("i.status='POSTED' AND i.delivery_stage IN ('PENDING','READY','PARTIAL')");
+  if(f.attention==='OVERDUE')where.push("i.status='POSTED' AND i.expected_delivery_on<((now() AT TIME ZONE 'Asia/Dhaka')::date) AND i.delivery_stage IN ('PENDING','READY','PARTIAL')");
+  if(f.attention==='COMPLETED')where.push("i.status='POSTED' AND i.paid_minor=i.total_minor AND i.delivery_stage='FULFILLED'");
   if(f.stage)add('i.delivery_stage=?',f.stage);
   if(f.expectedFrom)add('i.expected_delivery_on>=?::date',f.expectedFrom);
   if(f.expectedTo)add('i.expected_delivery_on<=?::date',f.expectedTo);

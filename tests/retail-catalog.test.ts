@@ -168,6 +168,46 @@ test('retail R01 on dedicated PostgreSQL: tenant, privacy and historical integri
   assert.equal((await send('PATCH',prodA+'/'+ids.productA+'/cost',{costPriceMinor:null})).statusCode,200);
   assert.equal((await send('GET',prodA)).json().products[0].costPriceMinor,null);
 
+  // Atomic owner-only product setup: sell price + exact unit cost + opening stock,
+  // with one scoped transaction (not a second browser PATCH).
+  const productPath=url+ids.shopA+'/products';
+  const stockCost={
+    name:'Cost Entry QA Product',sku:'COST-ATOMIC-'+tag,unitPriceMinor:12000,
+    costPriceMinor:8550,active:true,trackStock:true,initialStockPieces:8
+  };
+  const createdCost=await send('POST',productPath,stockCost);
+  assert.equal(createdCost.statusCode,201,createdCost.body);
+  const costId=createdCost.json().id as string;
+  const costRow=(await owner.query('SELECT cost_price_minor,stock_on_hand FROM catalog_products WHERE shop_id=$1 AND id=$2',
+    [ids.shopA,costId])).rows[0];
+  assert.equal(Number(costRow.cost_price_minor),8550);
+  assert.equal(Number(costRow.stock_on_hand),8);
+  const initialMovement=await owner.query(
+    "SELECT delta_pieces FROM stock_movements WHERE shop_id=$1 AND product_id=$2 AND kind='INITIAL'",[ids.shopA,costId]);
+  assert.equal(initialMovement.rowCount,1);
+  assert.equal(Number(initialMovement.rows[0].delta_pieces),8);
+  const costAudit=await owner.query(
+    "SELECT detail FROM audit_events WHERE shop_id=$1 AND target_id=$2 AND action='RETAIL_PRODUCT_COST_CHANGED'",
+    [ids.shopA,costId]);
+  assert.equal(costAudit.rowCount,1);
+  assert.equal(costAudit.rows[0].detail.to,8550);
+  const cashierCostList=await send('GET',productPath,undefined,'cashier');
+  assert.equal(cashierCostList.statusCode,200);
+  assert.equal(JSON.stringify(cashierCostList.json()).includes('costPriceMinor'),false);
+  assert.equal((await send('POST',productPath,{...stockCost,sku:'CASHIER-COST'},'cashier')).statusCode,403);
+  const editCost=async(fields:Record<string,unknown>)=>send('PATCH',productPath+'/'+costId,{
+    name:stockCost.name,sku:stockCost.sku,unitPriceMinor:stockCost.unitPriceMinor,active:true,trackStock:true,...fields
+  });
+  assert.equal((await editCost({costPriceMinor:7300})).statusCode,200);
+  assert.equal((await editCost({})).statusCode,200); // omission must preserve existing cost
+  assert.equal(Number((await owner.query('SELECT cost_price_minor FROM catalog_products WHERE id=$1',[costId])).rows[0].cost_price_minor),7300);
+  assert.equal((await editCost({costPriceMinor:null})).statusCode,200); // explicit clearing means unknown
+  assert.equal((await owner.query('SELECT cost_price_minor FROM catalog_products WHERE id=$1',[costId])).rows[0].cost_price_minor,null);
+  const badCost=await send('POST',productPath,{...stockCost,sku:'INVALID-COST',costPriceMinor:-1});
+  assert.ok(badCost.statusCode>=400,badCost.body);
+  assert.equal((await owner.query('SELECT 1 FROM catalog_products WHERE shop_id=$1 AND sku=$2',[ids.shopA,'INVALID-COST'])).rowCount,0);
+  assert.equal((await owner.query('SELECT total_minor FROM invoices WHERE id=$1',[ids.invoice])).rows[0].total_minor, '7000');
+
   const scan=await send('GET',url+ids.shopA+'/products/scan/'+barcode,undefined,'cashier');
   assert.equal(scan.statusCode,200,scan.body);
   assert.equal(JSON.stringify(scan.json()).includes('cost'),false);

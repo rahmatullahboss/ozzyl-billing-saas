@@ -151,8 +151,15 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
           <form className="tool-fields catalog-fields" onSubmit={submit}>
             <label>পণ্যের নাম<input required maxLength={160} value={name} onChange={e=>setName(e.target.value)} placeholder="যেমন: মিনারেল ওয়াটার ১ লিটার"/></label>
             <label>SKU / কোড (ঐচ্ছিক)<input maxLength={48} value={sku} onChange={e=>setSku(e.target.value)} placeholder="PRD-001"/></label>
-            <label>বিক্রয় মূল্য (৳)<input required inputMode="decimal" value={price} onChange={e=>setPrice(e.target.value)} placeholder="0.00"/></label>
-            <label>ক্রয় মূল্য (৳) — ঐচ্ছিক<input aria-label="ক্রয় মূল্য (৳)" inputMode="decimal" value={costPrice} onChange={e=>setCostPrice(e.target.value)} placeholder="জানা না থাকলে খালি রাখুন"/><small className="tool-muted">শুধু মালিক দেখতে পারবেন; পুরোনো বিলের দাম বদলাবে না।</small></label>
+            <div className="catalog-pricing-fields">
+              <label>ক্রয় মূল্য (৳) — ঐচ্ছিক<input aria-label="ক্রয় মূল্য (৳)" inputMode="decimal" value={costPrice} onChange={e=>setCostPrice(e.target.value)} placeholder="অজানা"/><small className="tool-muted">শুধু মালিক দেখতে পারবেন।</small></label>
+              <label>বিক্রয় মূল্য (৳)<input required inputMode="decimal" value={price} onChange={e=>setPrice(e.target.value)} placeholder="0.00"/></label>
+            </div>
+            {costPrice.trim()!==''&&Number(price)>0&&Number.isFinite(Number(costPrice))&&Number(costPrice)>=0&&
+              <p className="catalog-margin-hint" role="status">আনুমানিক প্রতি পিস গ্রস মার্জিন
+                <strong>{(((Number(price)-Number(costPrice))/Number(price))*100).toFixed(1)}%</strong>
+                <small>এটি বর্তমান ক্রয়/বিক্রয়মূল্যের পার্থক্য; কর, ডিসকাউন্ট ও আগের বিক্রির প্রকৃত লাভ নয়।</small>
+              </p>}
             <label className="stock-form-extra catalog-stock-option"><input type="checkbox" checked={trackStock} onChange={e=>{setTrackStock(e.target.checked);setConfirmStockResume(false);}}/> <span><strong>পিস হিসেবে স্টক ট্র্যাক করুন</strong><small>স্টক না রাখলেও পণ্য বিক্রি করা যাবে</small></span></label>
             {resumingStock&&<div role="alert" className="alert"><p>স্টক আবার চালু করলে আগের সংরক্ষিত {editingProduct!.stockOnHand} পিস থেকেই বিক্রি গণনা শুরু হবে। OFF থাকা অবস্থার বিক্রি এই সংখ্যায় বাদ যায়নি।</p><label><input type="checkbox" checked={confirmStockResume} onChange={e=>setConfirmStockResume(e.target.checked)}/> বাস্তব স্টক মিলিয়েছি, অথবা নতুন বিক্রির আগে “স্টক সমন্বয়” করব।</label></div>}
             {editingProduct?.trackStock&&!trackStock&&<p className="tool-muted">স্টক OFF করলে আগের {editingProduct.stockOnHand} পিস সংরক্ষিত থাকবে, কিন্তু OFF থাকা অবস্থার বিক্রিতে স্টক কমবে না।</p>}
