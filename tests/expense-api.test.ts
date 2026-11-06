@@ -139,6 +139,10 @@ test('Expense V1: actual local PostgreSQL, API, concurrency, RLS, audit',async t
   assert.equal(expenseList.statusCode,200,expenseList.body);
   assert.equal(expenseList.json().items.length,1);
   assert.equal(expenseList.json().items[0].id,id);
+  const searchNote=await request('GET',root(a)+'/expenses?q=Corrected%20only%20metadata',A);
+  assert.equal(searchNote.statusCode,200,searchNote.body);
+  assert.equal(searchNote.json().total,1);
+  assert.equal(searchNote.json().items[0].id,id);
   const inc=await request('GET',root(a)+'/expense-reports?from=2026-11-06&to=2026-11-06',A);
   assert.equal(inc.statusCode,200,inc.body);
   assert.equal(inc.json().incurredMinor,100000);

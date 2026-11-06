@@ -21,6 +21,7 @@ import './invoice-templates.css';
 import {ReportInsights,type ReportVisualData} from './ReportInsights.js';
 import {OwnerDashboard} from './SaaSDashboard.js';
 import {BillingWorkspace} from './BillingWorkspace.js';
+import {ExpenseManagement} from './ExpenseManagement.js';
 import {MobileAppNavigation} from './MobileAppNavigation.js';
 import './saas-refresh.css';
 import './brand-theme.css';
@@ -50,7 +51,7 @@ const post=<T,>(url:string,body:unknown,headers?:Record<string,string>)=>api<T>(
 
 function App(){
   const [session,setSession]=useState<Session|null>(null),[loading,setLoading]=useState(true);
-  const [view,setView]=useState<'dashboard'|'billing'|'today'|'reports'|'staff'|'catalog'|'branding'|'platform'>('billing');
+  const [view,setView]=useState<'dashboard'|'billing'|'today'|'reports'|'expenses'|'staff'|'catalog'|'branding'|'platform'>('billing');
   const [shopId,setShopId]=useState('');
   const [rows,setRows]=useState<Row[]>([mkRow()]);
   const [method,setMethod]=useState('CASH');
@@ -213,6 +214,7 @@ function App(){
         <button className={view==='billing'?'active':''} onClick={()=>setView('billing')}><Plus size={18}/>নতুন বিল</button>
         <button className={view==='today'?'active':''} onClick={()=>setView('today')}><Receipt size={18}/>আমার আজকের হিসাব</button>
         {owner&&<><button className={view==='reports'?'active':''} onClick={()=>setView('reports')}><BarChart3 size={18}/>সম্পূর্ণ রিপোর্ট</button>
+          <button className={view==='expenses'?'active':''} onClick={()=>setView('expenses')}><Wallet size={18}/>খরচ ব্যবস্থাপনা</button>
           <button className={view==='staff'?'active':''} onClick={()=>setView('staff')}><Users size={18}/>কর্মচারী</button>
           <button className={view==='catalog'?'active':''} onClick={()=>setView('catalog')}><Package size={18}/>পণ্য তালিকা</button>
           <button className={view==='branding'?'active':''} onClick={()=>setView('branding')}><Settings2 size={18}/>দোকান ও বিল ডিজাইন</button></>}
@@ -225,13 +227,13 @@ function App(){
         shopName={shop.name} userName={session.user.name}
         onNavigate={next=>{setView(next);window.scrollTo({top:0,behavior:'instant'});}}
         onLogout={()=>{void post('/auth/logout',{}).then(()=>{window.history.replaceState(null,'','/login');setSession(null);setReceipt(null);}).catch(e=>setError((e as Error).message));}}/>
-      <header className="topbar"><div className="location">দোকান <ChevronRight size={14}/> {view==='dashboard'?'ড্যাশবোর্ড':view==='billing'?'নতুন বিল':view==='today'?'আজকের হিসাব':view==='reports'?'সম্পূর্ণ রিপোর্ট':view==='staff'?'কর্মচারী':view==='catalog'?'পণ্য তালিকা':view==='branding'?'দোকান ও বিল ডিজাইন':'SaaS Super Admin'}</div><div className="profile"><span className="avatar">{session.user.name.slice(0,1)}</span><div><strong>{session.user.name}</strong><small>{owner?'Owner':'Cashier'}</small></div></div></header>
+      <header className="topbar"><div className="location">দোকান <ChevronRight size={14}/> {view==='dashboard'?'ড্যাশবোর্ড':view==='billing'?'নতুন বিল':view==='today'?'আজকের হিসাব':view==='reports'?'সম্পূর্ণ রিপোর্ট':view==='expenses'?'খরচ ব্যবস্থাপনা':view==='staff'?'কর্মচারী':view==='catalog'?'পণ্য তালিকা':view==='branding'?'দোকান ও বিল ডিজাইন':'SaaS Super Admin'}</div><div className="profile"><span className="avatar">{session.user.name.slice(0,1)}</span><div><strong>{session.user.name}</strong><small>{owner?'Owner':'Cashier'}</small></div></div></header>
       <div className="page">
         <SubscriptionNotice shop={shop}/>
         {!session.isPlatformAdmin&&<AccountSecurity user={session.user} onChanged={identify}/>}
         {error&&<div role="alert" className="alert error">{error}<button onClick={()=>setError('')}>বন্ধ</button></div>}
         {notice&&<div className="alert success">{notice}</div>}
-        {view==='dashboard'&&owner&&<OwnerDashboard shopName={shop.name} report={report} loading={reportLoading} openBilling={()=>setView('billing')} openReports={()=>setView('reports')} openSettings={()=>setView('branding')} openBill={openBill}/>}
+        {view==='dashboard'&&owner&&<OwnerDashboard shopName={shop.name} report={report} loading={reportLoading} openBilling={()=>setView('billing')} openReports={()=>setView('reports')} openExpenses={()=>setView('expenses')} openSettings={()=>setView('branding')} openBill={openBill}/>}
         {view==='billing'&&<BillingWorkspace
           rows={rows} products={products} total={total} method={method}
           scanValue={scanValue} scanBusy={scanBusy} busy={busy} locked={!!inFlight.current} subscriptionBlocked={!subscriptionCanBill(shop)}
@@ -251,6 +253,7 @@ function App(){
           <ReportInsights report={report} loading={reportLoading}/>
           <h2 className="sectiontitle">বিলের তালিকা</h2><BillTable bills={report?.bills||[]} open={openBill}/>{report?.truncated&&<p>প্রথম ৫০০টি বিল দেখানো হয়েছে।</p>}
         </>}
+        {view==='expenses'&&owner&&<ExpenseManagement key={shop.id} shopId={shop.id} active={subscriptionCanBill(shop)} shopName={shop.name}/>}
         {view==='staff'&&owner&&<><div className="heading"><div><div className="eyebrow">TEAM</div><h1>কর্মচারী</h1><p>ক্যাশিয়ার শুধু নিজের আজকের হিসাব দেখতে পারবে।</p></div><button className="primary" onClick={()=>setAddStaff(true)}><Plus size={16}/>যোগ করুন</button></div>
           <section className="panel breakdown">{staff.map(s=><div className="break-row" key={s.id}><span><strong>{s.display_name}</strong><small>{s.email} · {s.role}</small></span><span className="staff-actions"><span className="status">{s.active?'সক্রিয়':s.email_verified_at?'বন্ধ':'আমন্ত্রণ বাকি'}</span>{s.role==='CASHIER'&&!s.active&&!s.email_verified_at&&<button className="secondary" onClick={()=>resendStaffInvitation(s.id)}>আবার আমন্ত্রণ</button>}{s.role==='CASHIER'&&(s.active||!s.email_verified_at)&&<button className="danger-btn" onClick={()=>disableStaff(s.id,s.display_name)}>{s.active?'অ্যাক্সেস বন্ধ':'আমন্ত্রণ বাতিল'}</button>}</span></div>)}</section>
           {addStaff&&<AddStaff shopId={shop.id} close={()=>setAddStaff(false)} done={()=>{setAddStaff(false);void refreshStaff();}}/>}

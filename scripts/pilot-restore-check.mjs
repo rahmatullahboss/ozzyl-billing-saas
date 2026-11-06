@@ -39,10 +39,22 @@ try{
   run(['exec','-i',name,'pg_restore','-U','ozzyl_owner','-d','ozzyl_billing','--no-owner','--no-acl','--exit-on-error'],sqlDump);
   const integrity=run(['exec',name,'psql','-U','ozzyl_owner','-d','ozzyl_billing','-tA','-c',
     "SELECT (SELECT count(*) FROM invoices)::text||' invoices; '||(SELECT count(*) FROM invoice_payments)::text||' payments; '||(SELECT count(*) FROM shops)::text||' shops'"]);
+  const expenseTableCount=run(['exec',name,'psql','-U','ozzyl_owner','-d','ozzyl_billing','-tA','-c',
+    "SELECT count(*) FROM pg_class WHERE relname IN ('expense_categories','expenses','expense_payments') AND relkind='r'"]);
+  if(expenseTableCount!=='0'&&expenseTableCount!=='3')throw new Error('Partial expense schema was restored');
+  const expectedRls=expenseTableCount==='3'?9:6;
   const rls=run(['exec',name,'psql','-U','ozzyl_owner','-d','ozzyl_billing','-tA','-c',
-    "SELECT count(*) FILTER(WHERE relrowsecurity AND relforcerowsecurity) FROM pg_class WHERE relname IN ('invoices','invoice_lines','invoice_payments','idempotency_keys','audit_events','catalog_products')"]);
-  if(rls!=='6')throw new Error('Financial forced RLS policies not preserved');
-  console.log('RESTORE PASS in fresh network-isolated PostgreSQL 18:',integrity,'RLS 6/6');
+    "SELECT count(*) FILTER(WHERE relrowsecurity AND relforcerowsecurity) FROM pg_class WHERE relname IN ('invoices','invoice_lines','invoice_payments','idempotency_keys','audit_events','catalog_products','expense_categories','expenses','expense_payments')"]);
+  if(rls!==String(expectedRls))throw new Error('Financial forced RLS policies not preserved');
+  let expenseIntegrity='legacy pre-expense schema';
+  if(expenseTableCount==='3'){
+    expenseIntegrity=run(['exec',name,'psql','-U','ozzyl_owner','-d','ozzyl_billing','-tA','-c',
+      "SELECT count(*)::text||' expenses; '||coalesce(sum(paid_minor),0)::text||' paid poisha' FROM expenses"]);
+    const balanced=run(['exec',name,'psql','-U','ozzyl_owner','-d','ozzyl_billing','-tA','-c',
+      "SELECT NOT EXISTS(SELECT 1 FROM expenses e WHERE e.paid_minor<>(SELECT coalesce(sum(p.amount_minor),0) FROM expense_payments p WHERE p.shop_id=e.shop_id AND p.expense_id=e.id))"]);
+    if(balanced!=='t')throw new Error('Restored expense and payment balances disagree');
+  }
+  console.log('RESTORE PASS in fresh network-isolated PostgreSQL 18:',integrity,'RLS '+expectedRls+'/'+expectedRls,expenseIntegrity);
 }finally{
   if(created){
     const stop=spawnSync('docker',['rm','-f',name],{encoding:'utf8',timeout:15000});

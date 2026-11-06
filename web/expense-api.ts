@@ -52,10 +52,10 @@ export const expenseApi={
   initializeCategories:(shopId:string,key:string)=>request<ExpenseCategoryListResponse>(
     base(shopId)+'/expense-categories/initialize','POST',{},key
   ),
-  createCategory:(shopId:string,name:string,key:string)=>request<ExpenseCategoryDto>(
+  createCategory:(shopId:string,name:string,key:string)=>request<{category:ExpenseCategoryDto}>(
     base(shopId)+'/expense-categories','POST',{name},key
   ),
-  updateCategory:(shopId:string,id:string,body:{name:string;active:boolean},key:string)=>request<ExpenseCategoryDto>(
+  updateCategory:(shopId:string,id:string,body:{name:string;active:boolean},key:string)=>request<{category:ExpenseCategoryDto}>(
     base(shopId)+'/expense-categories/'+encodeURIComponent(id),'PATCH',body,key
   ),
   list:(shopId:string,f:ExpenseFilters)=>request<ExpenseListResponse>(

@@ -288,7 +288,7 @@ export function ExpenseManagement({shopId,active,shopName}:ExpenseManagementProp
     return [...categories].sort((a,b)=>a.name.localeCompare(b.name,'bn'));
   },[categories]);
 
-  return <main className="expense-management" aria-label="খরচ ব্যবস্থাপনা">
+  return <section className="expense-management" aria-label="খরচ ব্যবস্থাপনা">
     <header className="expense-header">
       <div className="expense-header-copy"><span className="expense-overline"><span/> OZZYL · FINANCE WORKSPACE</span>
         <h1>খরচ ব্যবস্থাপনা</h1>
@@ -425,6 +425,7 @@ export function ExpenseManagement({shopId,active,shopName}:ExpenseManagementProp
           <button type="button" className="expense-close" aria-label="নতুন খরচ বন্ধ করুন" disabled={busy||!!pendingLabel} onClick={()=>setShowAdd(false)}><X size={20}/></button>
         </div>
         <form onSubmit={submitExpense} className="expense-add-form">
+          {categoryChoices.length===0&&<div className="expense-banner" role="status">এখনও খরচের ক্যাটাগরি নেই। আগে ক্যাটাগরি তৈরি করুন। <button type="button" className="expense-outline" onClick={()=>{setShowAdd(false);setSection('categories');}}>ক্যাটাগরি সেটআপ করুন</button></div>}
           <div className="expense-form-grid">
             <label className="expense-field"><span>ক্যাটাগরি *</span><select aria-label="খরচের ক্যাটাগরি" autoFocus required value={category} disabled={busy||!!pendingLabel} onChange={e=>setCategory(e.target.value)}>
               <option value="">ক্যাটাগরি নির্বাচন করুন</option>{categoryChoices.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
@@ -520,7 +521,7 @@ export function ExpenseManagement({shopId,active,shopName}:ExpenseManagementProp
       </aside>
     </div>}
     {showVoucher&&detail&&<ExpenseVoucher detail={detail} shopName={shopName} onClose={()=>setShowVoucher(false)}/>}
-  </main>;
+  </section>;
 }
 
 function ExpenseRows({rows,loading,onOpen}:{rows:ExpenseDto[];loading:boolean;onOpen:(id:string)=>void}){

@@ -33,21 +33,26 @@ try{
       "has_table_privilege('ozzyl_app','stock_movements','INSERT') AS movements_insert",
       "has_table_privilege('ozzyl_app','stock_movements','UPDATE') AS movements_update",
       "has_column_privilege('ozzyl_app','shops','default_template','UPDATE') AS template_update",
-      "has_sequence_privilege('ozzyl_app','catalog_barcode_seq','USAGE') AS barcode_usage"
+      "has_sequence_privilege('ozzyl_app','catalog_barcode_seq','USAGE') AS barcode_usage",
+      "has_table_privilege('ozzyl_app','expense_categories','SELECT') AS expense_category_read",
+      "has_table_privilege('ozzyl_app','expenses','INSERT') AS expense_insert",
+      "has_table_privilege('ozzyl_app','expense_payments','INSERT') AS expense_payment_insert",
+      "has_table_privilege('ozzyl_app','expense_payments','DELETE') AS expense_payment_delete",
+      "has_table_privilege('ozzyl_app','expenses','DELETE') AS expense_delete"
     ].join(',')
   );
   const x=privileges.rows[0] as Record<string,boolean>;
-  for(const key of ['catalog_select','catalog_insert','catalog_stock_update','movements_select','movements_insert','template_update','barcode_usage']){
+  for(const key of ['catalog_select','catalog_insert','catalog_stock_update','movements_select','movements_insert','template_update','barcode_usage','expense_category_read','expense_insert','expense_payment_insert']){
     if(x[key]!==true)throw new Error('QA schema missing required permission: '+key);
   }
-  if(x.movements_update!==false)throw new Error('QA stock ledger has unexpected UPDATE privilege');
+  if(x.movements_update!==false||x.expense_payment_delete!==false||x.expense_delete!==false)throw new Error('QA financial ledger has unexpected mutation/deletion privilege');
   const rls=await client.query(
     "SELECT relname,relrowsecurity,relforcerowsecurity FROM pg_class WHERE relname = ANY($1::text[]) AND relkind='r'",
-    [['invoices','invoice_lines','invoice_payments','catalog_products','stock_movements']]
+    [['invoices','invoice_lines','invoice_payments','catalog_products','stock_movements','expense_categories','expenses','expense_payments']]
   );
-  if(rls.rows.length!==5||rls.rows.some(x=>!x.relrowsecurity||!x.relforcerowsecurity))
+  if(rls.rows.length!==8||rls.rows.some(x=>!x.relrowsecurity||!x.relforcerowsecurity))
     throw new Error('QA financial/stock forced RLS is missing');
-  console.log('LOCAL QA MIGRATION/PERMISSIONS PASS: PostgreSQL grants, immutable stock ledger, 5 forced RLS tables');
+  console.log('LOCAL QA MIGRATION/PERMISSIONS PASS: PostgreSQL grants, immutable expense payments, 8 forced RLS tables');
 }finally{
   await client.end().catch(()=>undefined);
 }

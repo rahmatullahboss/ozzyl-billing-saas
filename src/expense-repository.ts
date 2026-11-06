@@ -147,7 +147,7 @@ export async function listExpenses(tx:Tx,shop:string,f:ExpenseFilters):Promise<E
     const safe=f.q.replace(/[\\%_]/g,'\\$&');
     params.push('%'+safe+'%');
     const n='$'+params.length;
-    where.push("(e.title ILIKE "+n+" ESCAPE '\\' OR COALESCE(e.paid_to,'') ILIKE "+n+" ESCAPE '\\')");
+    where.push("(e.title ILIKE "+n+" ESCAPE '\\' OR COALESCE(e.paid_to,'') ILIKE "+n+" ESCAPE '\\' OR COALESCE(e.note,'') ILIKE "+n+" ESCAPE '\\')");
   }
   const filter=where.map(x=>'('+x+')').join(' AND ');
   const count=await tx.query('SELECT count(*)::bigint AS total FROM expenses e WHERE '+filter,params);
