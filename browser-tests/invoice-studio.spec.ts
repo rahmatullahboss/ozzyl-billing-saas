@@ -1,6 +1,7 @@
 import {test,expect} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {mailLink} from '../tests/mailpit.js';
+import {PRINT_PAPERS,templatesForPaper,defaultPrinterForPaper} from '../shared/print-profile-contract.js';
 
 test('owner dashboard, invoice gallery and responsive visual evidence',async({page})=>{
   const id=randomUUID().slice(0,8),email='design-'+id+'@example.invalid';
@@ -56,18 +57,62 @@ test('owner dashboard, invoice gallery and responsive visual evidence',async({pa
   await page.setViewportSize({width:1440,height:900});
 
   await page.getByRole('button',{name:'দোকান ও বিল ডিজাইন'}).click();
-  await expect(page.locator('.invoice-template-choice')).toHaveCount(6);
-  await page.getByRole('button',{name:'Emerald Signature নির্বাচন করুন'}).click();
-  await expect(page.locator('.invoice-settings-preview .receipt-paper')).toHaveClass(/template-emerald/);
+  await expect(page.locator('.invoice-template-choice')).toHaveCount(4);
+  let rendered=0;
+  for(const paper of PRINT_PAPERS){
+    await page.getByLabel('প্রিন্টারের ধরন').selectOption(defaultPrinterForPaper(paper));
+    await page.getByLabel('কাগজের মাপ').selectOption(paper);
+    const templates=templatesForPaper(paper);
+    await expect(page.locator('.invoice-studio-settings .invoice-template-choice')).toHaveCount(templates.length);
+    for(const template of templates){
+      await page.getByRole('button',{name:template.name+' নির্বাচন করুন'}).click();
+      await expect(page.locator('.invoice-settings-preview .receipt-paper')).toHaveClass(new RegExp('template-'+template.id));
+      rendered++;
+    }
+  }
+  expect(rendered).toBe(19);
+  await page.getByLabel('প্রিন্টারের ধরন').selectOption('THERMAL');
+  await page.getByLabel('কাগজের মাপ').selectOption('POS80');
+  await page.getByRole('button',{name:'Brand Signature নির্বাচন করুন'}).click();
+  await expect(page.locator('.invoice-settings-preview .receipt-paper')).toHaveClass(/template-pos80_brand/);
+  // Live preview is a draft only; no server save until the OWNER clicks Save.
+  const profileChecks=await page.evaluate(async()=>{
+    const me=await fetch('/api/me').then(r=>r.json());
+    const url='/api/shops/'+me.shops[0].id+'/receipt-settings';
+    const saved=await fetch(url).then(r=>r.json());
+    const put=(body:object)=>fetch(url,{method:'PUT',credentials:'same-origin',headers:{'content-type':'application/json','x-ozzyl-client':'1'},body:JSON.stringify(body)});
+    const wrongPrinter=await put({...saved,printerType:'PAGE',defaultPaper:'POS80'});
+    const wrongTemplate=await put({...saved,defaultTemplate:'a4_ledger'});
+    const wrongPreference=await put({...saved,templatePreferences:{A4:'pos58_dense'}});
+    const unchanged=await fetch(url).then(r=>r.json());
+    return {before:saved.defaultTemplate,after:unchanged.defaultTemplate,
+      printer:wrongPrinter.status,template:wrongTemplate.status,preference:wrongPreference.status};
+  });
+  expect(profileChecks).toEqual({before:'classic',after:'classic',printer:422,template:422,preference:422});
+  // Save A4 first, then POS80: the other paper's saved selection must survive.
+  await page.getByLabel('প্রিন্টারের ধরন').selectOption('PAGE');
+  await page.getByLabel('কাগজের মাপ').selectOption('A4');
+  await page.getByRole('button',{name:'A4 Emerald নির্বাচন করুন'}).click();
   await page.getByRole('button',{name:'ডিফল্ট হিসেবে সেভ করুন'}).click();
+  await page.getByLabel('প্রিন্টারের ধরন').selectOption('THERMAL');
+  await page.getByLabel('কাগজের মাপ').selectOption('POS80');
+  await page.getByRole('button',{name:'Brand Signature নির্বাচন করুন'}).click();
+  await page.getByRole('button',{name:'ডিফল্ট হিসেবে সেভ করুন'}).click();
+  const savedProfiles=await page.evaluate(async()=>{
+    const me=await fetch('/api/me').then(r=>r.json());
+    return fetch('/api/shops/'+me.shops[0].id+'/receipt-settings').then(r=>r.json());
+  });
+  expect(savedProfiles.defaultTemplate).toBe('pos80_brand');
+  expect(savedProfiles.templatePreferences.A4).toBe('a4_emerald');
+  expect(savedProfiles.templatePreferences.POS80).toBe('pos80_brand');
   await page.locator('.invoice-studio-settings').screenshot({path:'docs/visual-evidence/ozzyl-template-studio-desktop.png'});
   await page.setViewportSize({width:390,height:844});
   await page.locator('.invoice-studio-settings').screenshot({path:'docs/visual-evidence/ozzyl-template-studio-mobile.png'});
   await page.reload();
   await page.getByRole('button',{name:'আরও মেনু'}).click();
   await page.getByRole('dialog',{name:'মোবাইল মেনু'}).getByRole('button',{name:'দোকান ও বিল ডিজাইন'}).click();
-  await expect(page.getByLabel('ডিফল্ট বিলের ডিজাইন')).toHaveValue('emerald');
-  await expect(page.locator('.invoice-studio-settings .invoice-template-choice.selected')).toContainText('Emerald Signature');
+  await expect(page.getByLabel('কাগজের মাপ')).toHaveValue('POS80');
+  await expect(page.locator('.invoice-studio-settings .invoice-template-choice.selected')).toContainText('Brand Signature');
 });
 
 test('50-line Bengali invoice prints with correct A4 PDF pagination and temporary style',async({page})=>{
@@ -91,8 +136,9 @@ test('50-line Bengali invoice prints with correct A4 PDF pagination and temporar
   await page.getByRole('button',{name:'আমার আজকের হিসাব'}).click();
   await page.locator('.tablepanel').getByRole('button',{name:'রসিদ'}).first().click();
   const dialog=page.getByRole('dialog',{name:'রসিদ'});
-  await dialog.getByRole('button',{name:'Heritage Ledger নির্বাচন করুন'}).click();
+  await page.getByLabel('প্রিন্টারের ধরন').selectOption('PAGE');
   await page.getByLabel('প্রিন্টের কাগজ').selectOption('A4');
+  await dialog.getByRole('button',{name:'A4 Ledger নির্বাচন করুন'}).click();
   await page.emulateMedia({media:'print'});
   await expect(page.locator('.print-only .r-line')).toHaveCount(50);
   const pageSize=await page.locator('.print-only').evaluate(node=>getComputedStyle(node).page);
@@ -107,6 +153,7 @@ test('50-line Bengali invoice prints with correct A4 PDF pagination and temporar
   const pdfA5=await page.pdf({preferCSSPageSize:true,printBackground:true});
   expect((pdfA5.toString('latin1').match(/\/Type\s*\/Page\b/g)||[]).length).toBeGreaterThan(1);
   await page.emulateMedia({media:'screen'});
+  await page.getByLabel('প্রিন্টারের ধরন').selectOption('THERMAL');
   await page.getByLabel('প্রিন্টের কাগজ').selectOption('POS58');
   await page.emulateMedia({media:'print'});
   await expect(page.locator('.print-only .invoice-thermal')).toBeVisible();

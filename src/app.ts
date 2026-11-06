@@ -28,6 +28,7 @@ import {registerRetailRefundRoutes} from './retail/refund-routes.js';
 import {registerRetailAnalyticsRoutes} from './retail/analytics-routes.js';
 import {TaxConfirmationSchema} from './retail/tax-schema.js';
 import {TaxError,taxQaActivationAvailable,prepareTaxCheckout,persistInvoiceTaxSnapshot,readInvoiceTaxSnapshot,quoteTax,confirmTaxQuote} from './retail/tax-service.js';
+import {PRINT_TEMPLATES,LEGACY_TEMPLATE_IDS,defaultPrinterForPaper,requiredTemplateForPaper,resolvedPreferences,resolvedTemplateForPaper,type PrintPaper} from '../shared/print-profile-contract.js';
 
 export class HttpError extends Error {
   constructor(public statusCode: number, public code: string, message: string) { super(message); }
@@ -55,7 +56,7 @@ const billInput = z.object({
   taxConfirmation:TaxConfirmationSchema.optional()
 });
 const paperInput=z.enum(['POS58','POS80','A5','A4','LETTER']);
-const templateInput=z.enum(['classic','minimal','modern','ledger','blue','emerald']);
+const templateInput=z.enum([...LEGACY_TEMPLATE_IDS,...PRINT_TEMPLATES.map(t=>t.id)]);
 const catalogInput=z.object({
   name:z.string().trim().min(1).max(160),
   sku:z.string().trim().max(48).default(''),
@@ -73,7 +74,12 @@ const profileInput=z.object({
   footer:z.string().trim().max(160),
   logoDataUrl:z.string().max(185000).nullable(),
   defaultPaper:paperInput,
-  defaultTemplate:templateInput.optional()
+  defaultTemplate:templateInput.optional(),
+  printerType:z.enum(['THERMAL','PAGE']).optional(),
+  templatePreferences:z.object({
+    POS58:templateInput.optional(),POS80:templateInput.optional(),
+    A5:templateInput.optional(),A4:templateInput.optional(),LETTER:templateInput.optional()
+  }).strict().optional()
 });
 function safeRasterLogo(value:string|null){
   if(!value)return null;
@@ -149,15 +155,18 @@ async function loadBill(member: ShopActor, billId: string) {
     const lines = await tx.query('SELECT description,quantity::text AS quantity,unit_price_minor,total_minor FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2 ORDER BY line_no',[member.shopId,billId]);
     const payments = await tx.query('SELECT method, amount_minor FROM invoice_payments WHERE shop_id=$1 AND invoice_id=$2',[member.shopId,billId]);
     const taxSnapshot=taxQaActivationAvailable()?await readInvoiceTaxSnapshot(tx,member.shopId,billId):null;
-    const branding=await tx.query('SELECT name,receipt_address,receipt_phone,receipt_footer,receipt_logo_data_url,default_paper,default_template,cashier_refunds_enabled FROM shops WHERE id=$1',[member.shopId]);
+    const branding=await tx.query('SELECT name,receipt_address,receipt_phone,receipt_footer,receipt_logo_data_url,default_paper,default_template,default_printer_type,paper_template_preferences,cashier_refunds_enabled FROM shops WHERE id=$1',[member.shopId]);
     const refund=await tx.query('SELECT amount_minor,method,reason,reference,recorded_at FROM refund_records WHERE shop_id=$1 AND invoice_id=$2',[member.shopId,billId]);
     const profile=branding.rows[0];
+    const paper=(profile?.default_paper??'POS80') as PrintPaper;
+    const preferences=resolvedPreferences(profile?.paper_template_preferences,profile?.default_template);
     return {
       ...formatInvoice(invoice.rows[0]),
       storeName: profile?.name??member.shopName,
       storeAddress:profile?.receipt_address??'',storePhone:profile?.receipt_phone??'',
       storeLogoDataUrl:profile?.receipt_logo_data_url??null,footer:profile?.receipt_footer??'ধন্যবাদ, আবার আসবেন।',
-      defaultPaper:profile?.default_paper??'POS80',defaultTemplate:profile?.default_template??'classic',
+      defaultPaper:paper,defaultTemplate:profile?.default_template??'classic',
+      printerType:defaultPrinterForPaper(paper),templatePreferences:preferences,
       lines: lines.rows.map(x=>({description:x.description,quantity:x.quantity,unitPriceMinor:Number(x.unit_price_minor),lineTotalMinor:Number(x.total_minor)})),
       payments: payments.rows.map(x=>({method:x.method,amountMinor:Number(x.amount_minor)})),
       refundAllowed:invoice.rows[0].status==='POSTED' && (member.role==='OWNER'||Boolean(profile?.cashier_refunds_enabled)),
@@ -806,24 +815,55 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     const {shopId}=idParams.parse(request.params);
     await requireShop(request,shopId);
     const row=await pool.query(
-      'SELECT name,receipt_address,receipt_phone,receipt_footer,receipt_logo_data_url,default_paper,default_template FROM shops WHERE id=$1',[shopId]
+      'SELECT name,receipt_address,receipt_phone,receipt_footer,receipt_logo_data_url,default_paper,default_template,default_printer_type,paper_template_preferences FROM shops WHERE id=$1',[shopId]
     );
     if(!row.rowCount)bad('NOT_FOUND','দোকান পাওয়া যায়নি',404);
     const x=row.rows[0];
+    const paper=x.default_paper as PrintPaper;
     return {name:x.name,address:x.receipt_address,phone:x.receipt_phone,
-      footer:x.receipt_footer,logoDataUrl:x.receipt_logo_data_url??null,defaultPaper:x.default_paper,defaultTemplate:x.default_template??'classic'};
+      footer:x.receipt_footer,logoDataUrl:x.receipt_logo_data_url??null,defaultPaper:paper,defaultTemplate:x.default_template??'classic',
+      printerType:defaultPrinterForPaper(paper),templatePreferences:resolvedPreferences(x.paper_template_preferences,x.default_template)};
   });
   app.put('/api/shops/:shopId/receipt-settings',async request=>{
     const {shopId}=idParams.parse(request.params);
     const owner=await requireShop(request,shopId,true);
     requireActive(owner);
     const input=profileInput.parse(request.body);
+    if(input.printerType&&input.printerType!==defaultPrinterForPaper(input.defaultPaper))
+      bad('INCOMPATIBLE_PRINTER','নির্বাচিত প্রিন্টারে এই কাগজ ব্যবহার করা যায় না',422);
     const logo=safeRasterLogo(input.logoDataUrl);
-    const result=await pool.query(
-      "UPDATE shops SET name=$2,receipt_address=$3,receipt_phone=$4,receipt_footer=$5,receipt_logo_data_url=$6,default_paper=$7,default_template=COALESCE($8,default_template) WHERE id=$1 RETURNING id",
-      [shopId,input.name,input.address,input.phone,input.footer,logo,input.defaultPaper,input.defaultTemplate??null]
-    );
-    if(!result.rowCount)bad('NOT_FOUND','দোকান পাওয়া যায়নি',404);
+    const requestedPreferences:Partial<Record<PrintPaper,string>>={};
+    for(const [paper,template] of Object.entries(input.templatePreferences??{})){
+      if(template){
+        try{requestedPreferences[paper as PrintPaper]=requiredTemplateForPaper(paper as PrintPaper,template);}
+        catch{bad('INCOMPATIBLE_TEMPLATE','কাগজের মাপের সঙ্গে ইনভয়েস ডিজাইনটি মেলে না',422);}
+      }
+    }
+    let requestedTemplate:ReturnType<typeof requiredTemplateForPaper>|undefined;
+    if(input.defaultTemplate){
+      try{requestedTemplate=requiredTemplateForPaper(input.defaultPaper,input.defaultTemplate);}
+      catch{bad('INCOMPATIBLE_TEMPLATE','কাগজের মাপের সঙ্গে ইনভয়েস ডিজাইনটি মেলে না',422);}
+    }
+    await scopedTx(shopId,async tx=>{
+      const membership=await tx.query('SELECT active,role FROM memberships WHERE shop_id=$1 AND user_id=$2 FOR SHARE',[shopId,owner.id]);
+      if(!membership.rowCount||!membership.rows[0].active||membership.rows[0].role!=='OWNER')
+        bad('FORBIDDEN','দোকানের মালিকের অনুমতি নেই',403);
+      const prior=await tx.query('SELECT default_template,paper_template_preferences FROM shops WHERE id=$1 FOR UPDATE',[shopId]);
+      if(!prior.rowCount)bad('NOT_FOUND','দোকান পাওয়া যায়নি',404);
+      const preferences=resolvedPreferences(prior.rows[0].paper_template_preferences,prior.rows[0].default_template);
+      for(const [paper,template] of Object.entries(requestedPreferences))
+        preferences[paper as PrintPaper]=template as NonNullable<typeof preferences[PrintPaper]>;
+      const chosen=requestedTemplate??preferences[input.defaultPaper]??resolvedTemplateForPaper(input.defaultPaper,prior.rows[0].default_template);
+      // Legacy clients may still round-trip their old six IDs.
+      const storedTemplate=input.defaultTemplate??chosen;
+      preferences[input.defaultPaper]=chosen;
+      await tx.query(
+        'UPDATE shops SET name=$2,receipt_address=$3,receipt_phone=$4,receipt_footer=$5,receipt_logo_data_url=$6,default_paper=$7,default_template=$8,default_printer_type=$9,paper_template_preferences=$10::jsonb WHERE id=$1',
+        [shopId,input.name,input.address,input.phone,input.footer,logo,input.defaultPaper,storedTemplate,defaultPrinterForPaper(input.defaultPaper),JSON.stringify(preferences)]
+      );
+      await tx.query("INSERT INTO audit_events(shop_id,user_id,action,detail) VALUES($1,$2,'PRINT_PROFILE_CHANGED',$3::jsonb)",
+        [shopId,owner.id,JSON.stringify({paper:input.defaultPaper,template:chosen,printerType:defaultPrinterForPaper(input.defaultPaper)})]);
+    });
     return {ok:true};
   });
   app.post('/api/shops/:shopId/bills', async (request,reply)=>{

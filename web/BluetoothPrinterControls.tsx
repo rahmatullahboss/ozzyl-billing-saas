@@ -1,12 +1,12 @@
 import React,{useState} from 'react';
 import {Bluetooth,CheckCircle2,Link2Off,Printer,ShieldCheck} from 'lucide-react';
 import type {PrintableInvoice} from './InvoiceTemplates.js';
-import type {PrintPaper} from './StoreTools.js';
+import type {PrintPaper,ReceiptTemplate} from './StoreTools.js';
 import {connectBlePrinter,disconnectBlePrinter,hasWebBluetooth,printBleReceipt,type PrinterConnection} from './bluetooth-printer.js';
 import './bluetooth-printer.css';
 
-export function BluetoothPrinterControls({bill,paper,connection,onChangeConnection}:{
-  bill:PrintableInvoice;paper:PrintPaper;
+export function BluetoothPrinterControls({bill,paper,template,connection,onChangeConnection}:{
+  bill:PrintableInvoice;paper:PrintPaper;template:ReceiptTemplate;
   connection:PrinterConnection|null;
   onChangeConnection:(connection:PrinterConnection|null)=>void;
 }){
@@ -36,7 +36,7 @@ export function BluetoothPrinterControls({bill,paper,connection,onChangeConnecti
     if(!connection||printing||connecting||!thermal)return;
     setError('');setMessage('');setProgress(0);setPrinting(true);
     try{
-      await printBleReceipt(connection,bill,paper,{chunkSize,onProgress:(sent,total)=>setProgress(Math.min(100,Math.round(sent/total*100)))});
+      await printBleReceipt(connection,bill,paper,{chunkSize,template,onProgress:(sent,total)=>setProgress(Math.min(100,Math.round(sent/total*100)))});
       setProgress(100);
       setMessage('প্রিন্টের ডেটা Bluetooth-এ পাঠানো হয়েছে। প্রিন্টার থেকে কাগজ বের হয়েছে কি না দেখে নিন।');
     }catch(cause){

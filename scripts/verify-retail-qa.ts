@@ -59,7 +59,9 @@ async function main(){
         APP_ORIGIN:'http://127.0.0.1:'+String(webPort)};
       const args=['playwright','test','browser-tests/retail-refund-integration.spec.ts',
         'browser-tests/retail-pos-ux.spec.ts','browser-tests/billing.spec.ts',
-        'browser-tests/expense-live-integration.spec.ts'];
+        'browser-tests/expense-live-integration.spec.ts',
+        'browser-tests/pos-thermal-polish.spec.ts',
+        'browser-tests/catalog-print.spec.ts'];
       const result=spawnSync('npx',args,{
         env:browserEnv,cwd:process.cwd(),stdio:'inherit',timeout:95000
       });

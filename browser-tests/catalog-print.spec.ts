@@ -25,7 +25,8 @@ test('owner catalog, branded invoice, print formats and sticky sidebar',async({p
   await page.getByLabel('দোকানের ঠিকানা').fill('প্রধান সড়ক, বরগুনা');
   await page.getByLabel('ফোন / যোগাযোগ').fill('01700000000');
   await page.getByLabel('বিলের শেষে বার্তা').fill('আবার আসবেন, ধন্যবাদ!');
-  await page.getByLabel('ডিফল্ট প্রিন্ট সাইজ').selectOption('A5');
+  await page.getByLabel('প্রিন্টারের ধরন').selectOption('PAGE');
+   await page.getByLabel('কাগজের মাপ').selectOption('A5');
   const imageBase64=await page.evaluate(()=>{
     const canvas=document.createElement('canvas');canvas.width=70;canvas.height=50;
     const ctx=canvas.getContext('2d')!;ctx.fillStyle='#149a8a';ctx.fillRect(0,0,70,50);
@@ -35,10 +36,10 @@ test('owner catalog, branded invoice, print formats and sticky sidebar',async({p
   await expect(page.locator('.logo-control img')).toBeVisible();
   await page.getByRole('button',{name:'দোকানের তথ্য সেভ করুন'}).click();
   await expect(page.getByText('দোকানের তথ্য ও প্রিন্ট সেটিংস সেভ হয়েছে।')).toBeVisible();
-  await page.getByRole('button',{name:'Corporate Blue নির্বাচন করুন'}).click();
-  await expect(page.locator('.invoice-studio-settings .invoice-template-choice.selected')).toContainText('Corporate Blue');
+  await page.getByRole('button',{name:'A5 Smart Invoice নির্বাচন করুন'}).click();
+  await expect(page.locator('.invoice-studio-settings .invoice-template-choice.selected')).toContainText('A5 Smart Invoice');
   await page.getByRole('button',{name:'ডিফল্ট হিসেবে সেভ করুন'}).click();
-  await expect(page.locator('.invoice-studio-settings .invoice-template-choice.selected')).toContainText('ডিফল্ট');
+  await expect(page.locator('.invoice-studio-settings .invoice-template-choice.selected')).toContainText('সেভ করা');
 
   await page.getByRole('button',{name:'নতুন বিল'}).click();
   await expect(page.locator('.pos-workspace')).toBeVisible();
@@ -62,20 +63,21 @@ test('owner catalog, branded invoice, print formats and sticky sidebar',async({p
   await page.getByRole('button',{name:'বিল কনফার্ম করুন'}).click();
   const dialog=page.getByRole('dialog',{name:'রসিদ'});
   await expect(dialog.locator('.r-header')).toContainText('ওজিল টেস্ট স্টোর');
-  await expect(dialog.locator('.receipt-paper')).toHaveClass(/template-blue/);
+  await expect(dialog.locator('.receipt-paper')).toHaveClass(/template-a5_smart/);
   await expect(dialog.locator('.r-header')).toContainText('প্রধান সড়ক, বরগুনা');
   await expect(dialog.locator('.receipt-logo')).toBeVisible();
   await expect(dialog.locator('.r-total')).toContainText('৳91.00');
   await expect(dialog.locator('.r-footer')).toContainText('আবার আসবেন, ধন্যবাদ!');
   await expect(dialog).not.toContainText('NBR অনুমোদিত');
   await dialog.locator('.receipt-paper').screenshot({path:'docs/visual-evidence/receipt-branded-preview.png'});
-  const choices={classic:'Timeless Classic',minimal:'Nordic Minimal',modern:'Midnight Modern',ledger:'Heritage Ledger',blue:'Corporate Blue',emerald:'Emerald Signature'} as const;
+  const choices={a5_smart:'A5 Smart Invoice',a5_clean:'A5 Clean',a5_retail:'A5 Retail'} as const;
   for(const [style,label] of Object.entries(choices)){
     await dialog.getByRole('button',{name:label+' নির্বাচন করুন'}).click();
     await expect(dialog.locator('.receipt-paper')).toHaveClass(new RegExp('template-'+style));
     await dialog.locator('.receipt-paper').screenshot({path:'docs/visual-evidence/invoice-'+style+'-preview.png'});
   }
-  await dialog.getByRole('button',{name:'Corporate Blue নির্বাচন করুন'}).click();
+  await dialog.getByRole('button',{name:'A5 Smart Invoice নির্বাচন করুন'}).click();
+  await page.getByLabel('প্রিন্টারের ধরন').selectOption('THERMAL');
   await page.getByLabel('প্রিন্টের কাগজ').selectOption('POS58');
   await page.emulateMedia({media:'print'});
   const thermal=await page.locator('.print-only .invoice-paper').evaluate(node=>{
@@ -87,13 +89,15 @@ test('owner catalog, branded invoice, print formats and sticky sidebar',async({p
   expect(thermal.totalBackground).toBe('rgb(255, 255, 255)');
   expect(thermal.totalColor).toBe('rgb(17, 17, 17)');
   await page.emulateMedia({media:'screen'});
+  await page.getByLabel('প্রিন্টারের ধরন').selectOption('PAGE');
   await page.getByLabel('প্রিন্টের কাগজ').selectOption('A5');
-  await dialog.getByRole('button',{name:'Nordic Minimal নির্বাচন করুন'}).click();
+  await dialog.getByRole('button',{name:'A5 Clean নির্বাচন করুন'}).click();
   const savedTemplate=await page.evaluate(async()=>{const me=await fetch('/api/me').then(r=>r.json());return (await fetch('/api/shops/'+me.shops[0].id+'/receipt-settings')).json();});
-  expect(savedTemplate.defaultTemplate).toBe('blue');
+  expect(savedTemplate.defaultTemplate).toBe('a5_smart');
   const picker=page.getByLabel('প্রিন্টের কাগজ');
   await expect(picker).toHaveValue('A5');
   for(const [paper,pageName] of [['A4','receipt-a4'],['A5','receipt-a5'],['LETTER','receipt-letter'],['POS80','receipt-pos80'],['POS58','receipt-pos58']] as const){
+    await page.getByLabel('প্রিন্টারের ধরন').selectOption(paper.startsWith('POS')?'THERMAL':'PAGE');
     await picker.selectOption(paper);
     await page.emulateMedia({media:'print'});
     const info=await page.locator('.print-only').evaluate(e=>({className:e.className,page:getComputedStyle(e).page,text:e.textContent||''}));
@@ -102,13 +106,13 @@ test('owner catalog, branded invoice, print formats and sticky sidebar',async({p
     expect(info.text).toContain('প্রিমিয়াম চা');
     expect(info.text).not.toContain('NBR');
     if(paper==='A5')await page.locator('.print-only .receipt-paper').screenshot({path:'docs/visual-evidence/print-a5-browser.png'});
-    if(paper==='A4'||paper==='A5'){
+    if(paper==='A4'||paper==='A5'||paper==='LETTER'){
       const pdf=await page.pdf({preferCSSPageSize:true,printBackground:true});
       const pattern=new RegExp(String.raw`/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)`,'g');
       const boxes=Array.from(pdf.toString('latin1').matchAll(pattern))
         .map(x=>({w:Number(x[1]),h:Number(x[2])}));
       expect(boxes.length).toBeGreaterThan(0);
-      const required=paper==='A4'?{w:595,h:842}:{w:420,h:595};
+      const required=paper==='A4'?{w:595,h:842}:paper==='A5'?{w:420,h:595}:{w:612,h:792};
       expect(Math.abs(boxes[0].w-required.w)).toBeLessThan(3);
       expect(Math.abs(boxes[0].h-required.h)).toBeLessThan(3);
     }
@@ -122,7 +126,7 @@ test('owner catalog, branded invoice, print formats and sticky sidebar',async({p
     const box=e.getBoundingClientRect(),bottom=e.querySelector('.sidebar-bottom')!.getBoundingClientRect();
     return {top:box.top,height:box.height,roleBottom:bottom.bottom,viewport:window.innerHeight};
   });
-  expect(info.top).toBe(0);
+  expect(Math.abs(info.top)).toBeLessThan(1); // Chromium fractional CSS pixel rounding
   expect(info.height).toBeLessThanOrEqual(info.viewport+1);
   expect(info.roleBottom).toBeLessThanOrEqual(info.viewport+1);
 });
