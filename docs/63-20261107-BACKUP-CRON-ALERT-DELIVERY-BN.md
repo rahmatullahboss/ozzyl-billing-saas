@@ -30,6 +30,16 @@ From `/data/pos/ozzyl-billing-live-20261106`, using the existing protected produ
 
 ## Go-live and open limitations
 
-- Host installation of the daily cron change, post-change cron reinspection and direct operations smoke must be separately recorded; a dry-run and backup rehearsal do not prove that the **next** unattended 03:25 UTC run occurred.
+- Host installation and independent post-change cron reinspection are recorded below. A dry-run and backup rehearsal still do not prove that the **next** unattended 03:25 UTC run has occurred.
 - Keep the previous production backup archives and app rollback image. Do not prune Docker/volumes, delete unrelated data, or weaken Cloudflare security for a synthetic test.
 - Media object recovery is still unproven against nonempty real production data; actual 58/80mm printer, A5, and authenticated merchant UAT remain open.
+
+## Final executed activation
+
+- **Source:** `1d8545d` fast-forward merged into `main` and pushed to `origin/main`. Rebasing onto the concurrent `70646b0` incident-scoped Resend notification improvement and newer `0f175b8` QA documentation did not overwrite those changes.
+- **Host:** `node scripts/align-billing-backup-cron.mjs --apply` reported `APPLIED`; the only changed cron line is the 03:25 UTC daily backup working directory, now `/data/pos/ozzyl-billing-live-20261106`. Read-only `crontab -l` confirmed the existing watchdog, HMS and other scheduled jobs unchanged. Both `align-billing-backup-cron.mjs` and `align-billing-watchdog-cron.mjs` then returned `ALREADY_ALIGNED`.
+- **QA on latest reviewed `main`:** `npm run test:ops` **18 PASS, 0 FAIL, 0 SKIP**, including the unrelated concurrent incident-identity tests. Billing Docker application remains Healthy; shared `/data` had about **124 GiB** free (91% used) at post-change check.
+- **Alert:** The single Test Only email was accepted by Resend with ID `01a1b33d-344f-73ba-8ae2-0287ffa08fd1`. Direct provider lookup returned HTTP 200 and `last_event: delivered` for that same ID. This is **provider-level delivery**, not proof the recipient read it or that an actual forced outage was exercised.
+- **Next scheduled daily backup:** 2026-11-07 **03:25 UTC / 09:25 Bangladesh**. That unattended run from the newly aligned path has **not occurred at report time**; its later R2/download/restore marker must be inspected before declaring the cron change autonomously certified. The already completed manual R2 backup from that exact production checkout is verified above.
+
+No application image, live database schema, invoice/payment, Cloudflare configuration, alert recipient, backup bucket, R2 object, or another project's files were modified by the cron activation.

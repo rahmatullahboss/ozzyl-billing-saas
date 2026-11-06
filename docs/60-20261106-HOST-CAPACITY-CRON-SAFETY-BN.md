@@ -40,3 +40,5 @@ Before this patch, host crontab used `/data/pos/ozzyl-billing-discount-live-2026
 1. Verify a real two-hourly scheduled run after cron change, with `storage.status` and backup freshness in the log. Monitor `/data` occupancy and investigate **per-project** allocation read-only.
 2. Prove notification delivery and recovery semantics with a non-financial test that does not falsify a production backup or fill the production disk.
 3. Nonempty real product-media restore, PITR/RTO, physical printers and authenticated merchant UAT remain outside this ops patch.
+
+**Later update (2026-11-07):** This report describes the historical state when daily cron still used the old checkout. The subsequent [release 63](63-20261107-BACKUP-CRON-ALERT-DELIVERY-BN.md) aligns the daily runner to the verified production checkout, confirms two real scheduled watchdog runs, and records a Test Only email with provider-reported `delivered` status. Next unattended daily backup from the new path remains to be observed.
