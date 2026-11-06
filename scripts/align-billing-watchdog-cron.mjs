@@ -10,12 +10,14 @@ const monitoredScript='/data/pos/ozzyl-billing-stock-main-final/scripts/backup-w
 const watchdogOld='10 */2 * * * cd '+checkout+' && umask 077 && BILLING_ALERT_TO=contact@ozzyl.com /usr/bin/node --env-file=.env.production scripts/backup-watchdog.mjs >> logs/backup-watchdog.log 2>&1';
 const watchdogNew='10 */2 * * * cd '+checkout+' && umask 077 && BILLING_ALERT_TO=contact@ozzyl.com /usr/bin/node --env-file=.env.production '+monitoredScript+' >> logs/backup-watchdog.log 2>&1';
 const backupOld='25 3 * * * cd '+checkout+' && mkdir -p logs && chmod 700 logs && PATH=/home/user/.local/bin:/usr/bin:/bin /usr/bin/node --env-file=.env.production scripts/backup-offsite.mjs >> logs/offsite-backup.log 2>&1';
+const backupNew=backupOld.replace(checkout,'/data/pos/ozzyl-billing-live-20261106');
 export function reconcileWatchdogCron(crontab){
   if(typeof crontab!=='string'||!crontab.includes('# OZZYL-BILLING-WATCHDOG-20261105')||
       !crontab.includes('# ozzyl-billing-production-offsite-backup'))
     throw Error('Canonical billing cron markers not found');
   const lines=crontab.split('\n');
-  if(lines.filter(x=>x===backupOld).length!==1)throw Error('Backup schedule differs; refusing to modify crontab');
+  if(lines.filter(x=>x===backupOld||x===backupNew).length!==1)
+    throw Error('Backup schedule differs; refusing to modify crontab');
   const watchdogJobs=lines.filter(x=>x.startsWith('10 */2 * * * cd '+checkout));
   if(watchdogJobs.length!==1)throw Error('Watchdog job duplicate or missing');
   if(![watchdogOld,watchdogNew].includes(watchdogJobs[0]))throw Error('Unexpected watchdog command; refusing cron mutation');
