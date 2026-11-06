@@ -20,7 +20,7 @@ import {StockAlertsPanel} from './retail/StockAlertsPanel.js';
 import {AuditViewer} from './retail/AuditViewer.js';
 import {StaffRestoreAction,StaffReactivationAcceptance} from './retail/StaffRestoreAction.js';
 import {TaxSettings} from './retail/TaxSettings.js';
-import {RefundDialog,RefundPolicySettings,type RefundView} from './retail/RefundDialog.js';
+import {RefundDialog,type RefundView} from './retail/RefundDialog.js';
 import {ThemeToggle} from './retail/ThemeToggle.js';
 import {RouteLoadingIndicator} from './retail/LoadingStates.js';
 import {InvoicePaper} from './InvoiceTemplates.js';
@@ -38,7 +38,7 @@ import {CustomerManagement} from './CustomerManagement.js';
 import {TrackedCheckout} from './TrackedCheckout.js';
 import {TrackedOrders} from './TrackedOrders.js';
 import type {OrderPaymentMethod} from '../shared/order-delivery-contract.js';
-import {emptyCustomer,validCustomer,type CustomerDraft} from './customer-api.js';
+import {emptyCustomer,fromCustomer,validCustomer,type CustomerDraft} from './customer-api.js';
 import {MobileAppNavigation} from './MobileAppNavigation.js';
 import './saas-refresh.css';
 import './brand-theme.css';
@@ -48,6 +48,7 @@ import './invoice-studio-preview.css';
 import './thermal-pos-polish.css';
 import './account-settings.css';
 import './discount-print.css';
+import './retail-ux-polish.css';
 
 type Shop=SubscribedShop & {id:string;role:'OWNER'|'CASHIER'};
 type Session={user:SecurityUser;shops:Shop[];isPlatformAdmin:boolean};
@@ -340,12 +341,11 @@ function App(){
           {report&&<p className="tool-muted" role="status">পেমেন্ট পদ্ধতির হিসাব আদায়ের তারিখ অনুযায়ী; নেট বিক্রি {formatBDT(report.totalMinor)} · রিফান্ডকৃত বিল {report.refundCount??0}টি ({formatBDT(report.refundedMinor??0)})। রিফান্ড শুধু অর্থ ফেরতের রেকর্ড; ব্যাংক বা মোবাইলে স্বয়ংক্রিয় রিভার্সাল নয়।</p>}
           <h2 className="sectiontitle">বিলের তালিকা</h2><BillTable bills={report?.bills||[]} open={openBill}/>{report?.truncated&&<p>প্রথম ৫০০টি বিল দেখানো হয়েছে।</p>}
         </>}
-        {view==='customers'&&<CustomerManagement key={shop.id} shopId={shop.id} owner={!!owner}/>}
+        {view==='customers'&&<CustomerManagement key={shop.id} shopId={shop.id} owner={!!owner} onStartBill={c=>{setRows([mkRow()]);setDiscountMode('NONE');setDiscountValue('');setCustomer(fromCustomer(c));setView('billing');}}/>}
         {view==='orders'&&owner&&<TrackedOrders key={shop.id} shopId={shop.id} shopName={shop.name} active={subscriptionCanBill(shop)}/>}
         {view==='expenses'&&owner&&<ExpenseManagement key={shop.id} shopId={shop.id} active={subscriptionCanBill(shop)} shopName={shop.name}/>}
-        {view==='staff'&&owner&&<><div className="heading"><div><div className="eyebrow">TEAM</div><h1>কর্মচারী</h1><p>ক্যাশিয়ার শুধু নিজের আজকের হিসাব দেখতে পারবে।</p></div><button className="primary" onClick={()=>setAddStaff(true)}><Plus size={16}/>যোগ করুন</button></div>
+        {view==='staff'&&owner&&<><div className="heading"><div><div className="eyebrow">TEAM</div><h1>কর্মচারী</h1><p>কর্মী যোগ, আমন্ত্রণ ও প্রবেশাধিকার এক জায়গায়। রিফান্ড অনুমতি Settings-এ।</p></div><button className="primary" onClick={()=>setAddStaff(true)}><Plus size={16}/>যোগ করুন</button></div>
           <StaffRestoreAction shopId={shop.id} refreshKey={staffRefreshVersion} onChanged={()=>void refreshStaff()}/>
-          <RefundPolicySettings shopId={shop.id}/>
           {addStaff&&<AddStaff shopId={shop.id} close={()=>setAddStaff(false)} done={()=>{setAddStaff(false);setStaffRefreshVersion(v=>v+1);void refreshStaff();}}/>}
         </>}
         {view==='catalog'&&owner&&<><div className="heading"><div><div className="eyebrow">SAVED ITEMS</div><h1>পণ্য তালিকা</h1><p>একবার সেভ করুন, পরের প্রতিটি বিলে ব্যবহার করুন।</p></div></div>

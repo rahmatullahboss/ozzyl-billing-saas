@@ -6,7 +6,7 @@ import type {OrderPaymentMethod,TrackedOrderDto,TrackedOrderHandoverInput} from 
 import {
   cancelTrackedOrder,collectTrackedPayment,dhakaDate,getOrderSummary,getTrackedOrder,
   handoverTrackedOrder,listTrackedOrders,newOrderKey,getSavedOrderPaper,OrderRequestError,readyTrackedOrder,
-  type CreateOrderReply,type TrackedOrderDetailResponse,type TrackedOrderFinancialSummary,type TrackedOrderListResponse
+  type CreateOrderReply,type TrackedOrderDetailResponse,type TrackedOrderFinancialSummary,type TrackedOrderListResponse,type OrderAttentionFilter
 } from './order-delivery-api.js';
 import {TrackedOrderPrint,type TrackedPrintMode} from './TrackedOrderPrint.js';
 
@@ -30,6 +30,7 @@ export function TrackedOrders({shopId,shopName,active}:{
   const [summary,setSummary]=useState<TrackedOrderFinancialSummary|null>(null);
   const [query,setQuery]=useState(''),[searched,setSearched]=useState('');
   const [page,setPage]=useState(1);
+  const [attention,setAttention]=useState<OrderAttentionFilter>('ALL');
   const [selected,setSelected]=useState<TrackedOrderDetailResponse|null>(null);
   const [loading,setLoading]=useState(false),[busy,setBusy]=useState(false);
   const [error,setError]=useState(''),[notice,setNotice]=useState('');
@@ -45,10 +46,10 @@ export function TrackedOrders({shopId,shopName,active}:{
   },[shopId]);
   const attempt=useRef<Operation|null>(null);
   const frozen=busy||Boolean(attempt.current);
-  async function refresh(p=page,q=searched){
+  async function refresh(p=page,q=searched,f=attention){
     setLoading(true);
     try{
-      const [all,totals]=await Promise.all([listTrackedOrders(shopId,q,p),getOrderSummary(shopId)]);
+      const [all,totals]=await Promise.all([listTrackedOrders(shopId,q,p,f),getOrderSummary(shopId)]);
       setList(all);setSummary(totals);setError('');
     }catch(e){setError((e as Error).message);}
     finally{setLoading(false);}
@@ -135,18 +136,40 @@ export function TrackedOrders({shopId,shopName,active}:{
   }
   const order=selected?.order;
   const editable=active&&order?.status==='POSTED';
+  const paymentPercent=order&&order.totalMinor>0?Math.max(0,Math.min(100,Math.round(order.receivedMinor/order.totalMinor*100))):0;
+  const deliverable=order?.lineItems.filter(l=>l.requiresDelivery)??[];
+  const totalQty=deliverable.reduce((sum,l)=>sum+Number(l.quantity),0);
+  const deliveredQty=deliverable.reduce((sum,l)=>sum+Number(l.deliveredQuantity),0);
+  const deliveryPercent=totalQty>0?Math.max(0,Math.min(100,Math.round(deliveredQty/totalQty*100))):100;
   return <>
     <section className="tracked-page">
       <div className="tracked-page-heading"><div><small>OWNER · ORDER TRACKING</small><h1>বাকি টাকা ও ডেলিভারি</h1><p>স্বাভাবিক বিল আগের মতোই। শুধু বাকি বা পরে দেওয়ার মেমো এখানে আসবে।</p></div>
         <button className="secondary" type="button" disabled={loading} onClick={()=>void refresh()}><RefreshCw size={16}/>রিফ্রেশ</button>
       </div>
-      <div className="tracked-kpis">
-        <div><small>এই মাসে বিল ইস্যু</small><strong>{summary?formatBDT(summary.invoicedMinor):'—'}</strong></div>
-        <div><small>এই মাসে টাকা আদায়</small><strong>{summary?formatBDT(summary.receivedMinor):'—'}</strong></div>
-        <div><small>মোট বাকি টাকা</small><strong>{summary?formatBDT(summary.outstandingMinor):'—'}</strong></div>
-        <div><small>ডেলিভারি বাকি</small><strong>{summary?.awaitingDeliveryCount??'—'}</strong></div>
-        <div><small>টাকা বাকি, পণ্য দেওয়া</small><strong>{summary?.deliveredWithDueCount??'—'}</strong></div>
-        <div><small>নির্ধারিত তারিখ পেরিয়েছে (ডেলিভারি)</small><strong>{summary?.overdueDeliveryCount??'—'}</strong></div>
+
+      <div className="tracked-kpis" aria-label="বকেয়া ও ডেলিভারির গুরুত্বপূর্ণ সূচক">
+        <div className="tracked-kpi"><small>মোট বাকি টাকা</small><strong>{summary?formatBDT(summary.outstandingMinor):'—'}</strong><span>এখনো আদায় হয়নি</span></div>
+        <div className="tracked-kpi"><small>মেয়াদ পেরানো বকেয়া</small><strong>{summary?formatBDT(summary.overdueOutstandingMinor):'—'}</strong><span>টাকা দেওয়ার তারিখ পেরিয়েছে</span></div>
+        <div className="tracked-kpi"><small>ডেলিভারি বাকি</small><strong>{summary?.awaitingDeliveryCount??'—'}</strong><span>পণ্য দেওয়ার কাজ বাকি</span></div>
+        <div className="tracked-kpi"><small>বিলম্বিত ডেলিভারি</small><strong>{summary?.overdueDeliveryCount??'—'}</strong><span>নির্ধারিত দিন পেরিয়েছে</span></div>
+      </div>
+      <details className="tracked-extra-kpis">
+        <summary>এই মাসের অতিরিক্ত হিসাব দেখুন</summary>
+        <div><span>এই মাসে বিল ইস্যু <b>{summary?formatBDT(summary.invoicedMinor):'—'}</b></span>
+          <span>এই মাসে টাকা আদায় <b>{summary?formatBDT(summary.receivedMinor):'—'}</b></span>
+          <span>পণ্য দেওয়া, টাকা বাকি <b>{summary?.deliveredWithDueCount??'—'}</b></span></div>
+        <small>ইস্যু ও আদায়ের সময়সীমা মাসভিত্তিক; মোট বকেয়া বর্তমান অবস্থা।</small>
+      </details>
+      <div className="tracked-quick-filters" role="group" aria-label="কাজ অনুযায়ী অর্ডার দেখুন">
+        {([
+          ['ALL','সব অর্ডার'],
+          ['DUE','টাকা বাকি'],
+          ['DELIVERY','ডেলিভারি বাকি'],
+          ['OVERDUE','বিলম্বিত ডেলিভারি'],
+          ['COMPLETED','সম্পূর্ণ']
+        ] as const).map(([filter,label])=><button type="button" key={filter} aria-pressed={attention===filter}
+          className={attention===filter?'active':''} disabled={loading}
+          onClick={()=>{setAttention(filter);setPage(1);setSelected(null);void refresh(1,searched,filter);}}>{label}</button>)}
       </div>
       <div className="tracked-toolbar">
         <form onSubmit={e=>{e.preventDefault();setPage(1);setSearched(query);void refresh(1,query);}}>
@@ -169,8 +192,8 @@ export function TrackedOrders({shopId,shopName,active}:{
             <span className="tracked-list-bottom"><span className={item.dueMinor>0?'tracked-due':''}>বাকি {formatBDT(item.dueMinor)}</span><span>{deliveryLabel(item.deliveryStatus)}</span></span>
           </button>)}
           {list&&<div className="tracked-pagination"><small>{list.total}টি অর্ডার</small>
-            <button type="button" disabled={loading||page<=1} onClick={()=>{setPage(page-1);void refresh(page-1,searched);}}>আগে</button>
-            <span>{page}</span><button type="button" disabled={loading||!list.hasNext} onClick={()=>{setPage(page+1);void refresh(page+1,searched);}}>পরে</button>
+            <button type="button" disabled={loading||page<=1} onClick={()=>{setPage(page-1);void refresh(page-1,searched,attention);}}>আগে</button>
+            <span>{page}</span><button type="button" disabled={loading||!list.hasNext} onClick={()=>{setPage(page+1);void refresh(page+1,searched,attention);}}>পরে</button>
           </div>}
         </section>
         <section className="tracked-order-detail" aria-label="নির্বাচিত অর্ডার">
@@ -181,6 +204,18 @@ export function TrackedOrders({shopId,shopName,active}:{
             <div className="tracked-summary-grid">
               <span>মোট: <b>{formatBDT(order!.totalMinor)}</b></span><span>জমা: <b>{formatBDT(order!.receivedMinor)}</b></span>
               <span>বাকি: <b>{formatBDT(order!.dueMinor)}</b></span><span>ডেলিভারি: <b>{deliveryLabel(order!.deliveryStatus)}</b></span>
+            </div>
+            <div className="tracked-progress-grid" aria-label="অর্ডারের অগ্রগতি">
+              <div className="tracked-progress-card">
+                <div><span>টাকা আদায়ের অগ্রগতি</span><b>{paymentPercent}%</b></div>
+                <progress aria-label="টাকা আদায়ের অগ্রগতি" value={paymentPercent} max={100}/>
+                <small>{formatBDT(order!.receivedMinor)} আদায় · {formatBDT(order!.dueMinor)} বাকি</small>
+              </div>
+              {deliverable.length>0&&<div className="tracked-progress-card">
+                <div><span>পণ্য ডেলিভারি</span><b>{deliveryPercent}%</b></div>
+                <progress aria-label="পণ্য ডেলিভারির অগ্রগতি" value={deliveryPercent} max={100}/>
+                <small>{numberText(deliveredQty)} / {numberText(totalQty)} পিস বা ইউনিট দেওয়া</small>
+              </div>}
             </div>
             <p className="tracked-dates">{order!.paymentDueOn?'টাকা দেওয়ার দিন: '+order!.paymentDueOn+' · ':''}{order!.expectedDeliveryOn?'পণ্য দেওয়ার দিন: '+order!.expectedDeliveryOn:''}</p>
             {order!.status==='VOIDED'&&<p className="tracked-cancelled">এই অর্ডার বাতিল।</p>}

@@ -1,10 +1,11 @@
 import React from 'react';
 import {ArrowRight,CalendarClock,KeyRound,Palette,ShieldCheck} from 'lucide-react';
 import {AccountSecurity,type SecurityUser} from './AccountSecurity.js';
+import {RefundPolicySettings} from './retail/RefundDialog.js';
 import {SubscriptionNotice,type SubscribedShop} from './SubscriptionNotice.js';
 
 export function AccountSettings({shop,user,owner,onIdentityChanged,onOpenInvoiceDesign}:{
-  shop:SubscribedShop;user:SecurityUser;owner:boolean;
+  shop:SubscribedShop & {id:string};user:SecurityUser;owner:boolean;
   onIdentityChanged:()=>Promise<void>;onOpenInvoiceDesign:()=>void;
 }){
   return <div className="account-settings-page">
@@ -30,6 +31,12 @@ export function AccountSettings({shop,user,owner,onIdentityChanged,onOpenInvoice
         <AccountSecurity user={user} onChanged={onIdentityChanged}/>
         <p className="account-settings-footnote"><ShieldCheck size={15}/> পাসওয়ার্ড সেট করার লিংক শুধু আপনার নিবন্ধিত ইমেইলে পাঠানো হয়।</p>
       </section>
+      {owner&&<section className="panel account-settings-section account-settings-permissions" aria-label="কর্মচারীর অনুমতি">
+        <details className="account-permission-details">
+          <summary><ShieldCheck size={18}/> কর্মচারীর অনুমতি <span>রিফান্ডসহ অনুমতি নিয়ন্ত্রণ</span></summary>
+          <RefundPolicySettings shopId={shop.id}/>
+        </details>
+      </section>}
       {owner&&<section className="panel account-settings-section account-settings-shortcut">
         <div className="account-settings-section-head">
           <span className="account-settings-icon"><Palette size={19}/></span>

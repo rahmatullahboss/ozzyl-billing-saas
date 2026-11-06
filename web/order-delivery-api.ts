@@ -34,8 +34,9 @@ export type CreateOrderReply=TrackedOrderDetailResponse&{replayed?:boolean;newPa
 export function createTrackedOrder(shopId:string,body:CreateTrackedOrderInput,key:string){
   return orderApi<CreateOrderReply>(shopId,'/orders',{method:'POST',body,key});
 }
-export function listTrackedOrders(shopId:string,query:string,page=1){
-  return orderApi<TrackedOrderListResponse>(shopId,'/orders?q='+encodeURIComponent(query)+'&page='+page+'&limit=25');
+export type OrderAttentionFilter='ALL'|'DUE'|'DELIVERY'|'OVERDUE'|'COMPLETED';
+export function listTrackedOrders(shopId:string,query:string,page=1,attention:OrderAttentionFilter='ALL'){
+  return orderApi<TrackedOrderListResponse>(shopId,'/orders?q='+encodeURIComponent(query)+'&page='+page+'&limit=25'+(attention==='ALL'?'':'&attention='+attention));
 }
 export function getTrackedOrder(shopId:string,id:string){
   return orderApi<TrackedOrderDetailResponse>(shopId,'/orders/'+encodeURIComponent(id));

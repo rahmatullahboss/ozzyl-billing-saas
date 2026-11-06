@@ -55,6 +55,7 @@ export const readyInput=z.strictObject({});
 export const cancelInput=z.strictObject({reason:z.string().trim().min(8).max(300)});
 export const orderListQuery=z.strictObject({
   q:z.string().trim().max(120).optional(),
+  attention:z.enum(['DUE','DELIVERY','OVERDUE','COMPLETED']).optional(),
   paymentStatus:z.enum(['UNPAID','PARTIAL','PAID']).optional(),
   deliveryStatus:z.enum(['NOT_REQUIRED','NOT_DELIVERED','PARTIAL','DELIVERED']).optional(),
   stage:z.enum(['PENDING','READY','PARTIAL','FULFILLED','CANCELLED']).optional(),

@@ -5,7 +5,7 @@ import {createCustomer,editCustomer,emptyCustomer,findCustomers,fromCustomer,loa
   type Customer,type CustomerDetail,type CustomerDraft} from './customer-api.js';
 import './customer-management.css';
 
-export function CustomerManagement({shopId,owner}:{shopId:string;owner:boolean}){
+export function CustomerManagement({shopId,owner,onStartBill}:{shopId:string;owner:boolean;onStartBill?:(customer:Customer)=>void}){
   const [q,setQ]=useState('');
   const [page,setPage]=useState(1);
   const [list,setList]=useState<Customer[]>([]);
@@ -98,6 +98,7 @@ export function CustomerManagement({shopId,owner}:{shopId:string;owner:boolean})
           <div className="customer-detail-title"><h2>{detail.customer.name}</h2>
             <button type="button" className="secondary" onClick={()=>setDetail(null)}>বন্ধ</button></div>
           <p>{detail.customer.phone}{detail.customer.address?' · '+detail.customer.address:''}</p>
+          <p className="customer-last-order">শেষ কেনাকাটা: {detail.invoices.length?new Date(Math.max(...detail.invoices.map(i=>new Date(i.issuedAt).getTime()))).toLocaleDateString('bn-BD',{timeZone:'Asia/Dhaka'}):'এখনো কোনো বিল নেই'}</p>
           <div className="customer-summary"><span>মোট বিক্রয় <strong>{formatBDT(detail.summary.totalMinor)}</strong></span>
             <span>মোট আদায় <strong>{formatBDT(detail.summary.paidMinor)}</strong></span>
             <span>বর্তমান বাকি <strong>{formatBDT(detail.summary.dueMinor)}</strong></span></div>
@@ -108,6 +109,7 @@ export function CustomerManagement({shopId,owner}:{shopId:string;owner:boolean})
           </div>)}
           {!detail.invoices.length&&<p>এখনো কোনো যুক্ত বিল নেই।</p>}
           {detail.invoices.length===detail.historyLimit&&<small>সাম্প্রতিক ১০০টি বিল দেখানো হয়েছে।</small>}
+          {detail.customer.active&&onStartBill&&<button className="primary customer-start-bill" type="button" onClick={()=>onStartBill(detail.customer)}>এই গ্রাহকের নতুন বিল</button>}
           {detail.customer.active?<button className="secondary customer-archive" type="button"
             onClick={()=>void archive(detail.customer)}>গ্রাহক নিষ্ক্রিয় করুন</button>:
             <button className="secondary customer-archive" type="button"

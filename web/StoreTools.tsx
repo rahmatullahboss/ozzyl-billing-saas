@@ -18,7 +18,7 @@ export const templateOptions:{value:ReceiptTemplate;label:string;detail:string;c
   {value:'blue',label:'Corporate Blue',detail:'ইন্টারন্যাশনাল ব্যবসায়িক ডিজাইন',color:true},
   {value:'emerald',label:'Emerald Signature',detail:'সফট সবুজ, আধুনিক ব্র্যান্ডিং',color:true}
 ];
-export type ShopProduct={id:string;name:string;sku:string;unitPriceMinor:number;active:boolean;trackStock:boolean;stockOnHand:number;reservedPieces?:number;availablePieces?:number;barcodeCode:string;imageUrl?:string};
+export type ShopProduct={id:string;name:string;sku:string;unitPriceMinor:number;costPriceMinor?:number|null;active:boolean;trackStock:boolean;stockOnHand:number;reservedPieces?:number;availablePieces?:number;barcodeCode:string;imageUrl?:string};
 export type ShopBranding={
   name:string;address:string;phone:string;footer:string;
   logoDataUrl:string|null;defaultPaper:PrintPaper;defaultTemplate:ReceiptTemplate;
@@ -48,7 +48,7 @@ const stockMovementName=(kind:string):string=>({INITIAL:'প্রাথমি�
 
 export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjustmentOpened}:{shopId:string;onSaved?:()=>void;stockAdjustProductId?:string|null;onStockAdjustmentOpened?:()=>void}){
   const [items,setItems]=useState<ShopProduct[]>([]);
-  const [name,setName]=useState(''),[sku,setSku]=useState(''),[price,setPrice]=useState('');
+  const [name,setName]=useState(''),[sku,setSku]=useState(''),[price,setPrice]=useState(''),[costPrice,setCostPrice]=useState('');
   const [editing,setEditing]=useState<string|null>(null);
   const [trackStock,setTrackStock]=useState(false),[initialStock,setInitialStock]=useState('0');
   const [confirmStockResume,setConfirmStockResume]=useState(false);
@@ -70,7 +70,7 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
   }
   useEffect(()=>{setItems([]);void reload().catch(e=>setError(e.message));},[shopId]);
   useEffect(()=>{if(!stockAdjustProductId)return;const target=items.find(p=>p.id===stockAdjustProductId);if(!target)return;setAdjusting(target);onStockAdjustmentOpened?.();},[stockAdjustProductId,items,onStockAdjustmentOpened]);
-  function clear(){setEditing(null);setName('');setSku('');setPrice('');setTrackStock(false);setInitialStock('0');setConfirmStockResume(false);}
+  function clear(){setEditing(null);setName('');setSku('');setPrice('');setCostPrice('');setTrackStock(false);setInitialStock('0');setConfirmStockResume(false);}
   const editingProduct=items.find(p=>p.id===editing);
   const resumingStock=!!editingProduct&&!editingProduct.trackStock&&trackStock;
   async function submit(e:React.FormEvent){
@@ -78,7 +78,7 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
     if(resumingStock&&!confirmStockResume){setError('স্টক পুনরায় চালু করার আগে গণনার সতর্কবার্তাটি নিশ্চিত করুন');return;}
     setBusy(true);setError('');setNotice('');
     try{
-      const payload={name,sku,unitPriceMinor:takaToMinor(price),active:editing?(items.find(p=>p.id===editing)?.active??true):true,trackStock,...(editing?{}:{initialStockPieces:Number(initialStock)})};
+      const payload={name,sku,unitPriceMinor:takaToMinor(price),costPriceMinor:costPrice.trim()===''?null:takaToMinor(costPrice),active:editing?(items.find(p=>p.id===editing)?.active??true):true,trackStock,...(editing?{}:{initialStockPieces:Number(initialStock)})};
       await storeFetch('/shops/'+shopId+'/products'+(editing?'/'+editing:''),editing?'PATCH':'POST',payload);
       await reload();onSaved?.();clear();
       if(window.matchMedia('(max-width:680px)').matches)setFormOpen(false);
@@ -99,7 +99,7 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
   const activeCount=items.filter(p=>p.active).length;
   const trackedCount=items.filter(p=>p.trackStock).length;
   function beginEdit(p:ShopProduct){
-    setEditing(p.id);setName(p.name);setSku(p.sku);setPrice(priceText(p.unitPriceMinor));setTrackStock(p.trackStock);
+    setEditing(p.id);setName(p.name);setSku(p.sku);setPrice(priceText(p.unitPriceMinor));setCostPrice(p.costPriceMinor===null||p.costPriceMinor===undefined?'':priceText(p.costPriceMinor));setTrackStock(p.trackStock);
     setConfirmStockResume(false);setError('');setNotice('');setFormOpen(true);
     if(window.matchMedia('(max-width:680px)').matches)window.requestAnimationFrame(()=>formRef.current?.scrollIntoView({behavior:'smooth',block:'start'}));
   }
@@ -149,7 +149,21 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
           <form className="tool-fields catalog-fields" onSubmit={submit}>
             <label>পণ্যের নাম<input required maxLength={160} value={name} onChange={e=>setName(e.target.value)} placeholder="যেমন: মিনারেল ওয়াটার ১ লিটার"/></label>
             <label>SKU / কোড (ঐচ্ছিক)<input maxLength={48} value={sku} onChange={e=>setSku(e.target.value)} placeholder="PRD-001"/></label>
-            <label>বিক্রয় মূল্য (৳)<input required inputMode="decimal" value={price} onChange={e=>setPrice(e.target.value)} placeholder="0.00"/></label>
+            <div className="catalog-pricing-fields">
+              <label>ক্রয়মূল্য (৳) <small>ঐচ্ছিক · শুধু মালিক</small>
+                <input aria-label="ক্রয়মূল্য" inputMode="decimal" value={costPrice} onChange={e=>setCostPrice(e.target.value)}
+                  placeholder="অজানা" pattern="(?:[0-9]+)(?:[.][0-9]{1,2})?"/>
+              </label>
+              <label>বিক্রয়মূল্য (৳) *
+                <input aria-label="বিক্রয় মূল্য (৳)" required inputMode="decimal" value={price} onChange={e=>setPrice(e.target.value)}
+                  placeholder="0.00" pattern="(?:[0-9]+)(?:[.][0-9]{1,2})?"/>
+              </label>
+            </div>
+            {costPrice.trim()!==''&&Number(price)>0&&Number.isFinite(Number(costPrice))&&Number(costPrice)>=0&&
+              <p className="catalog-margin-hint" role="status">আনুমানিক প্রতি পিস গ্রস মার্জিন
+                <strong>{(((Number(price)-Number(costPrice))/Number(price))*100).toFixed(1)}%</strong>
+                <small>বর্তমান ক্রয়/বিক্রয়মূল্যের পার্থক্য; কর, ডিসকাউন্ট ও পুরোনো বিক্রির প্রকৃত লাভ নয়।</small>
+              </p>}
             <label className="stock-form-extra catalog-stock-option"><input type="checkbox" checked={trackStock} onChange={e=>{setTrackStock(e.target.checked);setConfirmStockResume(false);}}/> <span><strong>পিস হিসেবে স্টক ট্র্যাক করুন</strong><small>স্টক না রাখলেও পণ্য বিক্রি করা যাবে</small></span></label>
             {resumingStock&&<div role="alert" className="alert"><p>স্টক আবার চালু করলে আগের সংরক্ষিত {editingProduct!.stockOnHand} পিস থেকেই বিক্রি গণনা শুরু হবে। OFF থাকা অবস্থার বিক্রি এই সংখ্যায় বাদ যায়নি।</p><label><input type="checkbox" checked={confirmStockResume} onChange={e=>setConfirmStockResume(e.target.checked)}/> বাস্তব স্টক মিলিয়েছি, অথবা নতুন বিক্রির আগে “স্টক সমন্বয়” করব।</label></div>}
             {editingProduct?.trackStock&&!trackStock&&<p className="tool-muted">স্টক OFF করলে আগের {editingProduct.stockOnHand} পিস সংরক্ষিত থাকবে, কিন্তু OFF থাকা অবস্থার বিক্রিতে স্টক কমবে না।</p>}

@@ -1,0 +1,71 @@
+/* Ozzyl Retail UX — compact owner workflows. No checkout or financial data changes. */
+.catalog-pricing-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;min-width:0}
+.catalog-pricing-fields label{display:grid;align-content:start;gap:7px;min-width:0;font-size:12px;font-weight:750;color:#385e59}
+.catalog-pricing-fields label small{font-size:10px;font-weight:550;color:#809b91}
+.catalog-pricing-fields input{box-sizing:border-box;width:100%;min-width:0}
+.catalog-margin-hint{display:flex;align-items:center;flex-wrap:wrap;gap:7px 10px;margin:0;padding:10px 12px;border:1px solid #d0eee0;border-radius:10px;background:#f3fcf7;color:#32645a;font-size:11px}
+.catalog-margin-hint strong{font-size:15px;font-variant-numeric:tabular-nums;color:#087a5a}
+.catalog-margin-hint>small{flex:1 1 100%;color:#6b887e;font-size:10px;line-height:1.5}
+.retail-staff{gap:11px}
+.retail-staff-toolbar{display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap}
+.retail-staff-tabs{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.retail-staff-tabs button{display:inline-flex;align-items:center;gap:7px;min-height:36px;padding:8px 11px;border:1px solid #d8e8e2;border-radius:24px;background:#fff;color:#4c7167;font-size:12px;font-weight:700}
+.retail-staff-tabs button b{font-size:10px;min-width:18px;text-align:center;padding:2px 5px;background:#edf4f0;border-radius:20px}
+.retail-staff-tabs button.selected{background:#0e8b72;color:white;border-color:#0e8b72}
+.retail-staff-tabs button.selected b{background:#ffffff30;color:white}
+.retail-staff-tabs button:hover:not(.selected){background:#eaf6ee;border-color:#9ed3bd}
+.retail-staff-tabs button:focus-visible{outline:3px solid #48b88e;outline-offset:2px}
+.retail-staff-rows{gap:8px}
+.retail-staff-row{padding:10px 14px}
+.retail-staff-avatar{width:34px;height:34px;border-radius:10px}
+.account-permission-details>summary{cursor:pointer;display:flex;align-items:center;gap:10px;color:#214e48;font-size:14px;font-weight:800;list-style:none}
+.account-permission-details>summary::-webkit-details-marker{display:none}
+.account-permission-details>summary::after{content:'⌄';margin-left:auto;color:#6d8c85}
+.account-permission-details[open]>summary::after{content:'⌃'}
+.account-permission-details>summary span{color:#7b948d;font-size:11px;font-weight:500}
+.account-permission-details .retail-refund-policy{margin-top:16px;padding:14px;border:1px solid #d9ebe5;border-radius:11px;background:#f9fcfa;max-width:680px}
+.account-permission-details:focus-within{outline-offset:3px}
+.tracked-kpis{grid-template-columns:repeat(4,minmax(0,1fr))}
+.tracked-kpis .tracked-kpi{background:linear-gradient(155deg,#fff,#f8fdfa);border-color:#dceee7;gap:5px}
+.tracked-kpis .tracked-kpi:nth-child(2),.tracked-kpis .tracked-kpi:nth-child(4){background:linear-gradient(155deg,#fff,#fff9f2);border-color:#f3e4cf}
+.tracked-kpi strong{color:#174b43;font-variant-numeric:tabular-nums}
+.tracked-kpi>span{font-size:10px;color:#839a92;line-height:1.45}
+.tracked-extra-kpis{padding:9px 12px;border:1px solid #e2eae6;border-radius:11px;background:#f9fcfa}
+.tracked-extra-kpis>summary{cursor:pointer;color:#476c63;font-size:12px;font-weight:700}
+.tracked-extra-kpis>div{display:flex;gap:10px;flex-wrap:wrap;margin:12px 0 6px}
+.tracked-extra-kpis>div span{display:flex;justify-content:space-between;gap:12px;flex:1 1 180px;background:white;border:1px solid #e5ede8;border-radius:8px;padding:10px;font-size:11px;color:#526961}
+.tracked-extra-kpis>div b{color:#174b43;white-space:nowrap}
+.tracked-extra-kpis>small{color:#7d9188;font-size:10px}
+.tracked-quick-filters{display:flex;gap:7px;flex-wrap:wrap;align-items:center}
+.tracked-quick-filters button{border:1px solid #d3e3dc;border-radius:20px;background:white;color:#476c61;padding:8px 12px;min-height:36px;font-weight:700;font-size:11px;cursor:pointer}
+.tracked-quick-filters button.active{background:#087e6c;color:white;border-color:#087e6c}
+.tracked-quick-filters button:focus-visible{outline:3px solid #1fb08b;outline-offset:2px}
+.tracked-quick-filters button:disabled{opacity:.6;cursor:wait}
+.tracked-progress-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:12px 0 3px}
+.tracked-progress-card{min-width:0;border:1px solid #dfeae5;background:#fafffc;border-radius:10px;padding:11px;display:grid;gap:8px}
+.tracked-progress-card>div{display:flex;justify-content:space-between;gap:8px;align-items:center;font-size:12px;font-weight:750;color:#315b52}
+.tracked-progress-card>div b{font-variant-numeric:tabular-nums}
+.tracked-progress-card progress{appearance:none;-webkit-appearance:none;width:100%;height:9px;border:0;border-radius:50px;overflow:hidden;background:#e0ebe6}
+.tracked-progress-card progress::-webkit-progress-bar{background:#e0ebe6;border-radius:50px}
+.tracked-progress-card progress::-webkit-progress-value{background:#0d9278;border-radius:50px}
+.tracked-progress-card progress::-moz-progress-bar{background:#0d9278;border-radius:50px}
+.tracked-progress-card small{color:#739085;line-height:1.5;font-size:10px}
+.customer-last-order{font-size:11px;color:#65837a}
+.customer-start-bill{width:100%;margin-top:10px;min-height:40px}
+.customer-existing-warning{padding:9px 10px;margin:9px 0 0;background:#fff8e8;color:#805a26;border:1px solid #efd9ad;border-radius:8px;font-size:11px;line-height:1.55}
+.customer-picker-suggestions button.active,.customer-picker-suggestions button[aria-selected=true]{background:#e5f6ec;color:#165948}
+.customer-picker-suggestions button:focus-visible{outline:2px solid #087a63;outline-offset:-2px}
+@media(max-width:920px){.tracked-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:680px){
+  .catalog-pricing-fields{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .catalog-pricing-fields label{font-size:11px}
+  .catalog-pricing-fields input{font-size:12px!important;padding:8px!important}
+  .retail-staff-tabs{gap:5px}
+  .retail-staff-tabs button{font-size:11px;padding:7px 9px;min-height:34px}
+  .tracked-kpis .tracked-kpi{padding:11px}
+  .tracked-progress-grid{grid-template-columns:1fr}
+  .account-permission-details>summary{flex-wrap:wrap}
+  .account-permission-details>summary span{flex:1 1 auto}
+  .tracked-quick-filters button{padding:8px 9px}
+}
+@media(max-width:370px){.catalog-pricing-fields{grid-template-columns:1fr}.retail-staff-toolbar{align-items:stretch}}
