@@ -86,26 +86,35 @@ async function deliverAlert(kind,assessment){
  * Existing persisted state files without pendingRecovery remain compatible.
  */
 export async function nextAlertState({
-  bad,wasBad,lastNotifiedAt=0,pendingRecovery=false,
+  bad,wasBad,lastNotifiedAt=0,pendingRecovery=false,pendingFailure=false,
   now=Date.now(),assessment,failureKind,recoveryKind
 },notify=deliverAlert){
   let lastSent=Number.isFinite(lastNotifiedAt)&&lastNotifiedAt>0?lastNotifiedAt:0;
   let recoveryPending=pendingRecovery===true;
+  // A newly broken condition starts a new incident, independent of the
+  // previous successful failure message. Keep failed delivery pending so a
+  // second failed attempt is not suppressed by the old six-hour timestamp.
+  let failurePending=pendingFailure===true||(bad&&!wasBad);
   let alert='NO_ALERT_NEEDED';
   if(bad){
     recoveryPending=false;
-    if(!lastSent||now-lastSent>=6*HOUR){
+    if(failurePending||!lastSent||now-lastSent>=6*HOUR){
       const sent=await notify(failureKind,assessment);
       alert=sent.reason;
-      if(sent.sent)lastSent=now;
+      if(sent.sent){lastSent=now;failurePending=false;}
+      else failurePending=true;
     }else alert='ALREADY_NOTIFIED';
-  }else if((wasBad&&lastSent>0)||recoveryPending){
-    const sent=await notify(recoveryKind,assessment);
-    alert=sent.reason;
-    if(sent.sent){lastSent=0;recoveryPending=false;}
-    else recoveryPending=true;
+  }else{
+    failurePending=false;
+    if((wasBad&&lastSent>0)||recoveryPending){
+      const sent=await notify(recoveryKind,assessment);
+      alert=sent.reason;
+      if(sent.sent){lastSent=0;recoveryPending=false;}
+      else recoveryPending=true;
+    }
   }
-  return {alert,lastNotifiedAt:lastSent,pendingRecovery:recoveryPending};
+  return {alert,lastNotifiedAt:lastSent,
+    pendingRecovery:recoveryPending,pendingFailure:failurePending};
 }
 async function main(){
   if(process.env.BILLING_COMPOSE_PROJECT!=='ozzyl-billing')
@@ -116,8 +125,9 @@ async function main(){
   let log='';
   try{log=await readFile(logFile,'utf8');}catch(e){if(e?.code!=='ENOENT')throw e;}
   const assessment=evaluateBackup(log,new Date(),{requireMedia:Boolean(process.env.BILLING_MEDIA_HOST_DIR)});
-  let old={status:'UNKNOWN',lastNotifiedAt:0,backupPendingRecovery:false,
-    storageStatus:'UNKNOWN',storageLastNotifiedAt:0,storagePendingRecovery:false};
+  let old={status:'UNKNOWN',lastNotifiedAt:0,backupPendingRecovery:false,backupPendingFailure:false,
+    storageStatus:'UNKNOWN',storageLastNotifiedAt:0,
+    storagePendingRecovery:false,storagePendingFailure:false};
   try{old=JSON.parse(await readFile(stateFile,'utf8'));}catch(e){if(e?.code!=='ENOENT')throw e;}
   const now=Date.now();
   // Statfs inspection is host read-only; storage failure must not erase backup status.
@@ -128,6 +138,7 @@ async function main(){
   const backupAlert=await nextAlertState({
     bad:assessment.status==='STALE',wasBad:old.status==='STALE',
     lastNotifiedAt:old.lastNotifiedAt,pendingRecovery:old.backupPendingRecovery,
+    pendingFailure:old.backupPendingFailure,
     now,assessment,failureKind:'FAILURE',recoveryKind:'RECOVERED'
   });
   const storageTransition=await nextAlertState({
@@ -135,14 +146,17 @@ async function main(){
     wasBad:!!old.storageStatus&&old.storageStatus!=='HEALTHY',
     lastNotifiedAt:old.storageLastNotifiedAt,
     pendingRecovery:old.storagePendingRecovery,
+    pendingFailure:old.storagePendingFailure,
     now,assessment:storage,failureKind:'STORAGE_LOW',recoveryKind:'STORAGE_RECOVERED'
   });
   const next={status:assessment.status,lastSuccess:assessment.latestTime,
     lastNotifiedAt:backupAlert.lastNotifiedAt,
     backupPendingRecovery:backupAlert.pendingRecovery,
+    backupPendingFailure:backupAlert.pendingFailure,
     storageStatus:storage.status,
     storageLastNotifiedAt:storageTransition.lastNotifiedAt,
     storagePendingRecovery:storageTransition.pendingRecovery,
+    storagePendingFailure:storageTransition.pendingFailure,
     checkedAt:new Date(now).toISOString()};
   await mkdir(dirname(stateFile),{recursive:true,mode:0o700});
   const tmp=stateFile+'.tmp-'+process.pid;

@@ -67,6 +67,36 @@ test('failed backup recovery email remains pending across HEALTHY watchdog runs'
   assert.deepEqual(notice,['FAILURE','RECOVERED','RECOVERED']);
 });
 
+test('failed recovery followed by a new outage retries even after the first new alert fails',async()=>{
+  const now=Date.parse('2026-11-07T02:00:00Z');
+  const events=[];
+  const notify=async kind=>{
+    events.push(kind);
+    // Recovery fails, first new incident fails; second attempt succeeds.
+    if(events.length===1||events.length===2)
+      return {sent:false,reason:'EMAIL_PROVIDER_UNREACHABLE'};
+    return {sent:true,reason:'SENT'};
+  };
+  const common={assessment:{status:'LOW',freeGiB:15},
+    failureKind:'STORAGE_LOW',recoveryKind:'STORAGE_RECOVERED'};
+  const alreadySent=now-1000;
+  const failedRecovery=await nextAlertState({...common,bad:false,wasBad:true,
+    lastNotifiedAt:alreadySent,now},notify);
+  assert.equal(failedRecovery.pendingRecovery,true);
+  const firstLow=await nextAlertState({...common,bad:true,wasBad:false,
+    pendingRecovery:failedRecovery.pendingRecovery,
+    lastNotifiedAt:failedRecovery.lastNotifiedAt,
+    now:now+60000},notify);
+  assert.equal(firstLow.alert,'EMAIL_PROVIDER_UNREACHABLE');
+  assert.equal(firstLow.pendingFailure,true);
+  const retried=await nextAlertState({...common,bad:true,wasBad:true,
+    pendingFailure:firstLow.pendingFailure,
+    lastNotifiedAt:firstLow.lastNotifiedAt,now:now+120000},notify);
+  assert.equal(retried.alert,'SENT');
+  assert.equal(retried.pendingFailure,false);
+  assert.equal(retried.lastNotifiedAt,now+120000);
+  assert.deepEqual(events,['STORAGE_RECOVERED','STORAGE_LOW','STORAGE_LOW']);
+});
 test('storage low/recovered notifications retry; failed warning and old state remain compatible',async()=>{
   const now=Date.parse('2026-11-06T07:00:00Z'),events=[];
   let accepted=false;
