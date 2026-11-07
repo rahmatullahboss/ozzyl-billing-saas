@@ -1,0 +1,45 @@
+# Agent 06 — PARTIAL_ITEMS Reporting Integration (migration 027)
+
+**Date:** 2026-11-07 Asia/Dhaka. **Owner:** Agent 06; isolated worktree `/data/pos/ozzyl-billing-golive-a06-20261107`, branch `agent/a06-report-reconciliation-20261107`. Initial reporting commit `c81a8765f843fb9e77adb7c965e36b1ea68733fa`. A01 dependency **`ebcc45dbfba4892986f41482e9d85f34f980469f`**, `docs/production-readiness-20261107/qa/A01-PARTIAL-RETURN-API-A00-A06-HANDOFF-BN.md`.
+
+**Isolation:** Agent 06 only changed reporting, customer-history/receipt rendering and its own tests/docs. A01 migration 025/026/027, return posting, stock, and A02 refund UI are unchanged. No main merge, push, live money, production database, backup or deploy.
+
+## Changes and frozen report contract
+
+1. **Sales CSV**: still one `ISSUED_INVOICE` row per invoice even if 2+ `refund_records` exist. Original invoice snapshot uses one `LEFT JOIN LATERAL SUM(amount_minor)` from `refund_records`, never one row per refund. Separate `REFUND_RECORDED`, `COLLECTION`, `CREDIT_ADJUSTMENT` rows come from immutable event sources, with `Row Type` only in the event-type field, not a Billed amount field. The first 10 issue-snapshot fields remain in order, and event columns remain separate. Only `refund_records` are cash money-out evidence. A partial header's `refund_minor` is **not** separately summed.
+2. **Events CSV and owner reports**: `CREDIT_ADJUSTMENT` unions `invoice_order_returns` (terminal) and `invoice_order_partial_returns` (repeatable), each on `recorded_at` in Asia/Dhaka. Refund events only from `refund_records.recorded_at`, original collections on their received dates and expenses on paid dates. Current all-time `outstandingMinor` and Customer History active due use original invoice minus **both** credit ledgers minus net recorded received (original collected less recorded refund). One report response remains `REPEATABLE READ READ ONLY`; manual recorded outflow is not evidence of bank/payment gateway execution.
+3. **Customer History**: owner-only per-invoice cumulative partial credits/refunds, remaining due and sorted distinct event rows (method/reason/date); no refund is silently collapsed into the first record. Cashier and other-shop access still denied.
+4. **Receipt**: `refunds[]` is all recorded money-out rows, ordered by immutable date/id; `creditEvents[]` shows terminal and repeatable noncash credits. `refundRecordedMinor`, `creditAdjustedMinor`, `adjustedTotalMinor`, `netReceivedMinor`, `dueMinor` are server exact, checked amounts. Old `refund` object is preserved when **exactly one** refund exists; it is null when zero or multiple refunds, so no one can confuse the first refund with total. Print rendering shows all events even if invoice is still `POSTED`, and displays adjusted due for POS58/POS80/A4/A5 instead of original-total minus paid. Original issue/payment evidence and line quantities are never rewritten.
+5. **Stock**: A06 only reads the A01 result for acceptance. Neither return posting nor stock movements were edited.
+
+## Verified integrated sequence (real native Fastify + disposable PostgreSQL)
+
+QA source base: A01 `ebcc45db...` + three existing A06 commits (`554306b...`, `c81a876...`, `5f828cc...`) + Sales CSV mapping correction `5b098a...`. Dedicated temporary **Agent 06** integration QA worktree: `/data/pos/ozzyl-billing-golive-a06-027-qa-20261107`. Nothing was cherry-picked into A01, A02, main or frozen RC.
+
+Synthetic scenario per A01 contract: 5 × 10,000 gross, 2,500 discounted -> original net **47,500 poisha**, original payment **20,000**, 3 delivered and 2 reserved. Batch 1: 1 undelivered, credit **9,500**, refund 0, reservation release. Batch 2: 1 inspected physically returned, credit **9,500**, manually recorded refund **5,000**, one physical restock; still `POSTED` with adjusted total **28,500**, net received **15,000**, current due **13,500**. Batch 3: 3 inspected remaining units, credit **28,500**, refund **15,000**, terminal `REFUNDED`; total credited **47,500**, total money-out **20,000**, due 0; physical stock returns exactly to initial on-hand.
+
+D1 issued/payment, D2 credit, D3 credit/refund, later final return: D3 report and both CSVs reflect D3 only. The original invoice still appears **once** on D1 Sales CSV, never as a false D3 issue. Customer event history records three separate credit entries and two refund entries with reason and date. Final receipt returns `refund:null` and `refunds.length=2`, not the first 5,000-only partial refund. Concurrent refund/write and read can report coherent old OR new state, not a mix; same-key retry 201 + 200, no double postings. A second tenant and cashier see 403 or RLS-hidden rows. Zero-paid credit-only order has 10,000 due after a 10,000 credit on a 20,000 invoice, no cash refund. Large two-event return exercises original **2,000,000,000,000 poisha**, cumulative 2e12 credit and 1e12 refund with exact amounts.
+
+## Commands and acceptance evidence
+
+| Executed command (combined QA worktree unless indicated) | Result | Scope |
+| --- | --- | --- |
+| `npm run typecheck && npm run build` | **PASS**, 0 TypeScript errors; bundle PASS | A01 027 + A06 reporting; existing >500 KB chunk warning |
+| `npx tsx scripts/verify-a06-report-qa.ts` | **139 PASS / 0 FAIL / 4 SKIP**, 143 total in 49 files; exit 0 | Real native PostgreSQL `127.0.0.1:55492`, randomly named `ozzyl_r08_qa_*` created/dropped; migrations 23 applied then idempotent replay 0; money/tenant/RLS/stock/report/receipt tests |
+| `OZZYL_RETAIL_BROWSER_QA=ux npx tsx scripts/verify-retail-qa.ts` | **5/5 native Chrome PASS**, R01 PostgreSQL 1/1 PASS | Local browser, API + disposable PostgreSQL, checkout/customer/report/refund; **not** human device UAT |
+| `npm run test:ops` | **18/18 PASS** | Backup/watchdog unit suite, not production R2 restore |
+| `npx esbuild scripts/a06-partial-return-print-check.ts --bundle --platform=node --target=node22 --format=esm --packages=external --loader:.css=empty --outfile=dist/a06-partial-return-print-check.mjs && node --test dist/a06-partial-return-print-check.mjs` | **2/2 PASS** | Static POS80/A4 multi-refund+noncash credit print and POS58 zero-refund print. No actual printer connected. |
+
+**Transparent failed attempts:** initial combined 143-test run was **138 PASS / 1 FAIL / 4 SKIP**: an A06 assertion correctly detected a CSV event-type also wrongly written into the first-10 invoice amount fields, which doubled simple string matches. Corrected the Sales CSV row mapping and reran 139/0/4. Initial direct TSX print test could not import CSS in Node and failed at loader startup; moved that focused check to an esbuild CSS-free runner, reran 2/2 PASS. These failed attempts are **not** counted as final passes.
+
+**Restored-copy test caveat:** the existing synthetic QA restore manifest still checks **28 tables and 22 FORCE-RLS tables**. Migration 027 adds two additional RLS-protected tables; therefore the current 28/22 restore **does not certify** a complete migration-027 production backup/table fingerprint inventory. A05/A00 must update and independently verify a fresh full encrypted production DB+media restore and its revised RLS/grants manifest before release. Do not claim production recovery or migration 027 restored-copy coverage from the QA PASS.
+
+## Handoff and release blockers for A00
+
+1. Integrate `025`->`026`->`027` and A06 report changes as a single migration-aware release candidate. **Do not deploy this A06 commit alone to a 025 schema:** it intentionally queries `invoice_order_partial_returns`, which exists only after 027. The Agent06 branch does **not** contain A01's backend/schema change, by instruction.
+2. Recheck source conflicts with A02 (the A06 touched receipt templates, customer statement and main sales UI only; it did not edit A02 TrackedOrders/refund module files). Run A02 final partial-items UX on actual A01 responses, not merely mocked fixtures.
+3. Independently repeat A03/A04 security and PostgreSQL/Chrome tests on the final **frozen A00 SHA**; perform lock/unknown-commit, lost-ack retry, direct-writer F5 integrity, more deterministic snapshot interleaving and performance gates. One best-effort concurrent report read alone does not certify all concurrency outcomes.
+4. Four environment-gated SKIPs from broader suite remain SKIP, not PASS. Human authenticated UAT, POS58/POS80/A4/A5 physical printing/scanning, production encrypted R2 DB+media backup, restore, rollback, and live merchant financial fingerprint checks are unverified.
+5. Original sale-date total, net currently-active sales, payment-date collection, noncash credit, refund-recorded outflow, outstanding receivable, expense paid events and true bank/PSP settlement are distinct concepts. Do not relabel recorded flow as a reconciled bank balance.
+
+**Independent Agent 06 verdict:** reporting/receipt requirements for repeated `PARTIAL_ITEMS` are **PASS on combined local PostgreSQL candidate**, conditional on A00 integration. **Full production GO: NOT CERTIFIED.** No merge/push/deploy.
