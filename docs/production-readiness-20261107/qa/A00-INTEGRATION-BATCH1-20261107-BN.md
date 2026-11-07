@@ -35,6 +35,7 @@ Cherry-picks completed without conflicts on a **separate clean worktree**. Exist
 | `npx playwright test --config=browser-tests/refund-playwright.config.ts` | 11 Chrome fixture tests PASS |
 | `npm run qa:retail:specialized` | 8 PASS (R02 4, R06 3, R09 1) |
 | `OZZYL_RETAIL_BROWSER_QA=ux npx tsx scripts/verify-retail-qa.ts` | 5/5 native local Chrome + real local Fastify/PostgreSQL PASS; 1/1 R01 PG PASS, migration replay/restore PASS |
+| `OZZYL_RETAIL_BROWSER_QA=tracked npx tsx scripts/verify-retail-qa.ts` | **139 PASS / 0 FAIL / 4 SKIP** backend; 6/6 integrated native Chrome PASS for tracked checkout, partial delivery, installment, role/tenant, mobile. No FULL_RETURN UI journey in this six-test batch. |
 
 Four full-suite opt-in SKIPs were not treated as PASS; separate specialized R02/R06/R09 execution covers much, but the dedicated full tracked-return browser certification is still missing. The successful five UX tests cover general owner/customer/delivery/ordinary refund, **not yet FULL_RETURN from creation to terminal return in native Chrome**. All PostgreSQL QA uses disposable loopback databases; no real merchant transactions were intentionally modified.
 
