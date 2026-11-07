@@ -99,13 +99,24 @@ export function CustomerManagement({shopId,owner,onStartBill}:{shopId:string;own
             <button type="button" className="secondary" onClick={()=>setDetail(null)}>বন্ধ</button></div>
           <p>{detail.customer.phone}{detail.customer.address?' · '+detail.customer.address:''}</p>
           <p className="customer-last-order">শেষ কেনাকাটা: {detail.invoices.length?new Date(Math.max(...detail.invoices.map(i=>new Date(i.issuedAt).getTime()))).toLocaleDateString('bn-BD',{timeZone:'Asia/Dhaka'}):'এখনো কোনো বিল নেই'}</p>
-          <div className="customer-summary"><span>মোট বিক্রয় <strong>{formatBDT(detail.summary.totalMinor)}</strong></span>
-            <span>চলতি বিলের আদায় <strong>{formatBDT(detail.summary.paidMinor)}</strong></span>
-            <span>বর্তমান বাকি <strong>{formatBDT(detail.summary.dueMinor)}</strong></span></div>
+          <div className="customer-summary">
+            <span>মোট ইস্যু (বাতিল ছাড়া)<strong>{formatBDT(detail.summary.grossIssuedMinor)}</strong></span>
+            <span>চলতি বিক্রি (পূর্ণ ফেরত বাদে)<strong>{formatBDT(detail.summary.adjustedActiveSalesMinor)}</strong></span>
+            <span>মোট টাকা আদায়ের রেকর্ড<strong>{formatBDT(detail.summary.collectedEventMinor)}</strong></span>
+            <span>রিফান্ডের রেকর্ড<strong>{formatBDT(detail.summary.refundedRecordedMinor)}</strong></span>
+            <span>বর্তমান বাকি<strong>{formatBDT(detail.summary.dueMinor)}</strong></span>
+            <span>ক্রেডিট সমন্বয় (নগদ নয়)<strong>{formatBDT(detail.summary.creditAdjustmentMinor)}</strong></span>
+          </div>
+          <small>আদায় − রিফান্ডের রেকর্ড: {formatBDT(detail.summary.recordedNetFlowMinor)}। ব্যাংক/মোবাইলের প্রকৃত সেটেলমেন্ট নিশ্চিত নয়।</small>
           <h3>বিলের ইতিহাস ({detail.summary.invoiceCount})</h3>
           {detail.invoices.map(i=><div key={i.id} className="customer-history-row">
             <span>#{i.number} <small>{new Date(i.issuedAt).toLocaleDateString('bn-BD',{timeZone:'Asia/Dhaka'})}</small>{i.trackedOrder&&<small> · বাকি/ডেলিভারি মেমো</small>}</span>
-            <span>{formatBDT(i.totalMinor)} <small>{i.status==='VOIDED'?'বাতিল':'বাকি '+formatBDT(i.totalMinor-i.paidMinor)}</small></span>
+            <span>{formatBDT(i.totalMinor)}
+              <small>{i.status==='VOIDED'?'বাতিল · বাকি নেই':
+                i.status==='REFUNDED'?'ফেরত/সমন্বয় · বাকি নেই':'বাকি '+formatBDT(i.dueMinor)}</small>
+              {i.refundedMinor>0&&<small>ফেরতের রেকর্ড {formatBDT(i.refundedMinor)}</small>}
+              {i.creditAdjustedMinor>0&&<small>ক্রেডিট সমন্বয় {formatBDT(i.creditAdjustedMinor)}</small>}
+            </span>
           </div>)}
           {!detail.invoices.length&&<p>এখনো কোনো যুক্ত বিল নেই।</p>}
           <h3>টাকা আদায়, রিফান্ড ও ক্রেডিটের ইতিহাস</h3>

@@ -10,7 +10,7 @@ export type FinancialEventRow={
   collection_minor:string;refund_minor:string;expense_minor:string;credit_minor:string;
 };
 export async function financialEventsForExport(
-  tx:PoolClient,shopId:string,from:string,to:string
+  tx:PoolClient,shopId:string,from:string,to:string,includeExpenses=true
 ):Promise<FinancialEventRow[]>{
   const result=await tx.query<FinancialEventRow>(`
     SELECT to_char(event_day,'YYYY-MM-DD') AS event_day,recorded_at,kind,source_id,invoice_no,description,method,
@@ -48,7 +48,8 @@ export async function financialEventsForExport(
       WHERE r.shop_id=$1
     ) events
     WHERE event_day BETWEEN $2::date AND $3::date
+      AND ($4::boolean OR kind <> 'EXPENSE_PAID')
     ORDER BY event_day,recorded_at,kind,source_id LIMIT 10001
-  `,[shopId,from,to]);
+  `,[shopId,from,to,includeExpenses]);
   return result.rows;
 }

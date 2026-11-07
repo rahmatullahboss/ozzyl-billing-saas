@@ -19,8 +19,15 @@ export async function createCustomer(shopId:string,body:Omit<CustomerDraft,'id'>
 export async function editCustomer(shopId:string,id:string,body:Partial<Omit<CustomerDraft,'address'>>&{address?:string|null;active?:boolean}){
   return request<{customer:Customer}>(prefix(shopId)+'/'+encodeURIComponent(id),{method:'PATCH',body:JSON.stringify(body)});
 }
-export type CustomerDetail={customer:Customer;summary:{invoiceCount:number;totalMinor:number;paidMinor:number;dueMinor:number};
-  invoices:Array<{id:string;number:string;totalMinor:number;paidMinor:number;status:string;trackedOrder:boolean;issuedAt:string}>;
+export type CustomerDetail={customer:Customer;summary:{
+  invoiceCount:number;postedInvoiceCount:number;refundedInvoiceCount:number;voidedInvoiceCount:number;
+  totalMinor:number;paidMinor:number;dueMinor:number;grossIssuedMinor:number;
+  adjustedActiveSalesMinor:number;collectedEventMinor:number;refundedRecordedMinor:number;
+  creditAdjustmentMinor:number;recordedNetFlowMinor:number;recordedOnly:true;
+};
+  invoices:Array<{id:string;number:string;totalMinor:number;paidMinor:number;status:string;
+    dueMinor:number;adjustedTotalMinor:number;netReceivedMinor:number;refundedMinor:number;
+    creditAdjustedMinor:number;trackedOrder:boolean;issuedAt:string}>;
   historyLimit:number;
   events?:Array<{id:string;invoiceNumber:string;kind:'COLLECTION'|'REFUND_RECORDED'|'CREDIT_ADJUSTMENT';
     day:string;recordedAt:string;amountMinor:number;method:string|null;recordedOnly:boolean;nonCash:boolean}>;

@@ -1044,7 +1044,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
         [shopId,range.begin,range.endExclusive]
       );
       const totals=await tx.query(
-        "SELECT COUNT(*) FILTER(WHERE status='POSTED')::int AS count,COALESCE(SUM(total_minor) FILTER(WHERE status='POSTED'),0)::bigint AS total,COUNT(*) FILTER(WHERE status='VOIDED')::int AS void_count,COUNT(*) FILTER(WHERE status='REFUNDED')::int AS refund_count,COALESCE(SUM(total_minor) FILTER(WHERE status='REFUNDED'),0)::bigint AS refund_minor FROM invoices WHERE shop_id=$1 AND created_at >= $2 AND created_at < $3",
+        "SELECT COUNT(*) FILTER(WHERE status='POSTED')::int AS count,COALESCE(SUM(total_minor) FILTER(WHERE status='POSTED'),0)::bigint AS total,COUNT(*) FILTER(WHERE status='VOIDED')::int AS void_count,COUNT(*) FILTER(WHERE status='REFUNDED')::int AS refund_count,COALESCE(SUM(total_minor) FILTER(WHERE status='REFUNDED'),0)::bigint AS refund_minor,COALESCE(SUM(total_minor::numeric) FILTER(WHERE status IN ('POSTED','REFUNDED')),0)::text AS gross_issued_minor FROM invoices WHERE shop_id=$1 AND created_at >= $2 AND created_at < $3",
         [shopId,range.begin,range.endExclusive]
       );
       const byCashier=await tx.query(
@@ -1063,6 +1063,19 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
         "SELECT method,COALESCE(SUM(amount_minor),0)::bigint AS total FROM refund_records WHERE shop_id=$1 AND recorded_at >= $2 AND recorded_at < $3 GROUP BY method ORDER BY method",
         [shopId,range.begin,range.endExclusive]
       );
+      const creditEvents=await tx.query(
+        "SELECT COALESCE(SUM(credit_minor::numeric),0)::text AS total FROM invoice_order_returns WHERE shop_id=$1 AND recorded_at >= $2 AND recorded_at < $3",
+        [shopId,range.begin,range.endExclusive]
+      );
+      // Current outstanding is all-time POSTED receivable, not a period cashflow.
+      // Additive returns/credits are projection-only and never rewrite posted rows.
+      const outstanding=await tx.query(`
+        SELECT COALESCE(SUM(i.total_minor::numeric-i.paid_minor::numeric
+          -COALESCE((SELECT SUM(r.credit_minor::numeric) FROM invoice_order_returns r
+            WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id),0)
+          +COALESCE((SELECT SUM(r.amount_minor::numeric) FROM refund_records r
+            WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id),0)),0)::text AS due
+        FROM invoices i WHERE i.shop_id=$1 AND i.status='POSTED'`,[shopId]);
       // Server-side daily totals include ALL posted invoices, not just the first 500 displayed.
       // Group by the same Bangladesh-local calendar day used for dateWindow.
       const byDay=await tx.query(
@@ -1073,8 +1086,13 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       const refundMethods=byRefundMethod.rows.map(x=>({method:x.method,totalMinor:reportMinor(x.total)}));
       const collectedMinor=reportMinor(byPayment.rows.reduce((sum,row)=>sum+BigInt(row.total),0n));
       const refundRecordedMinor=reportMinor(refundEvents.rows[0].total);
+      const outstandingMinor=reportMinor(outstanding.rows[0].due);
+      if(outstandingMinor<0)bad('REPORT_DUE_INTEGRITY','বকেয়া হিসাব যাচাই করা যায়নি',409);
       return {
-        from,to,count:totals.rows[0].count,totalMinor:reportMinor(totals.rows[0].total),voidCount:totals.rows[0].void_count,
+        from,to,count:totals.rows[0].count,totalMinor:reportMinor(totals.rows[0].total),
+        grossIssuedMinor:reportMinor(totals.rows[0].gross_issued_minor),
+        outstandingMinor,creditAdjustedMinor:reportMinor(creditEvents.rows[0].total),
+        voidCount:totals.rows[0].void_count,
         // These two legacy fields count REFUNDED invoices by their original issuance date.
         refundCount:totals.rows[0].refund_count,refundedMinor:reportMinor(totals.rows[0].refund_minor),
         // Separate cash-flow evidence from issue-date sales; refunds are recorded-only,
@@ -1122,18 +1140,46 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   });
   app.get('/api/shops/:shopId/reports/export.csv', async (request,reply)=>{
     const {shopId}=idParams.parse(request.params);
-    // Ownership is verified server-side for every CSV request.
-    await requireShop(request,shopId,true);
+    const member=await requireShop(request,shopId,true);
     const {from,to}=z.object({from:z.string(),to:z.string()}).parse(request.query);
     const range=dateWindow(from,to);
-    const rows=await scopedTx(shopId,async tx=>tx.query(
-      "SELECT i.invoice_no,i.status,i.created_at,i.total_minor,i.paid_minor,u.display_name AS cashier_name,r.amount_minor AS recorded_refund_minor,r.method AS recorded_refund_method,r.recorded_at AS recorded_refund_at FROM invoices i JOIN users u ON u.id=i.cashier_user_id LEFT JOIN refund_records r ON r.shop_id=i.shop_id AND r.invoice_id=i.id WHERE i.shop_id=$1 AND i.created_at >= $2 AND i.created_at < $3 ORDER BY i.created_at DESC,i.invoice_no DESC LIMIT 10001",
-      [shopId,range.begin,range.endExclusive]
-    ),{isolation:'REPEATABLE READ',readOnly:true});
-    if (rows.rows.length>10000) bad('EXPORT_TOO_LARGE','১০,০০০ বিলের বেশি; তারিখ সীমিত করুন',422);
+    // Issue-date invoice snapshots and payment/refund-date movements MUST come
+    // from one PostgreSQL snapshot. A D2 refund is present even if issued on D1.
+    const {invoices,movements}=await scopedTx(shopId,async tx=>{
+      const allowed=await tx.query(
+        "SELECT 1 FROM memberships WHERE shop_id=$1 AND user_id=$2 AND role='OWNER' AND active=true AND invite_revoked_at IS NULL",
+        [shopId,member.id]);
+      if(!allowed.rowCount)bad('FORBIDDEN','শুধু মালিক রিপোর্ট দেখতে পারবেন',403);
+      const invoices=await tx.query(
+        "SELECT i.invoice_no,i.status,i.created_at,i.total_minor,i.paid_minor,u.display_name AS cashier_name,r.amount_minor AS recorded_refund_minor,r.method AS recorded_refund_method,r.recorded_at AS recorded_refund_at FROM invoices i JOIN users u ON u.id=i.cashier_user_id LEFT JOIN LATERAL (SELECT COALESCE(SUM(rr.amount_minor::numeric),0)::text AS amount_minor,(ARRAY_AGG(rr.method ORDER BY rr.recorded_at DESC,rr.id DESC))[1] AS method,MAX(rr.recorded_at) AS recorded_at FROM refund_records rr WHERE rr.shop_id=i.shop_id AND rr.invoice_id=i.id) r ON true WHERE i.shop_id=$1 AND i.created_at >= $2 AND i.created_at < $3 ORDER BY i.created_at DESC,i.invoice_no DESC LIMIT 10001",
+        [shopId,range.begin,range.endExclusive]);
+      const movements=await financialEventsForExport(tx,shopId,from,to,false);
+      return {invoices:invoices.rows,movements};
+    },{isolation:'REPEATABLE READ',readOnly:true});
+    if(invoices.length+movements.length>10000)
+      bad('EXPORT_TOO_LARGE','১০,০০০ বিল ও ইভেন্টের বেশি; তারিখ সীমিত করুন',422);
     const csv=makeCsv([
-      ['Invoice Number','Issued at (UTC)','Cashier','Status','Billed BDT (poisha)','Collected BDT (poisha)','Refunded BDT (poisha)','Net Sales BDT (poisha)','Refund recorded at (UTC)','Recorded refund method (not automatic reversal)'],
-      ...rows.rows.map(x=>[String(x.invoice_no).padStart(6,'0'),new Date(x.created_at).toISOString(),x.cashier_name,x.status,x.total_minor,x.status==='VOIDED'?0:x.paid_minor,x.recorded_refund_minor??0,x.status==='POSTED'?x.total_minor:0,x.recorded_refund_at?new Date(x.recorded_refund_at).toISOString():'',x.recorded_refund_method??''])
+      // Original ten columns are retained for existing importers. Snapshot
+      // fields on ISSUED_INVOICE rows are LIFETIME figures, not period cashflow.
+      // Sum only the dedicated event columns for payment/refund-date totals.
+      ['Invoice Number','Issued at (UTC)','Cashier','Status','Billed BDT (poisha)',
+        'Collected BDT (poisha; invoice lifetime)','Refunded BDT (poisha; invoice lifetime)','Net Sales BDT (poisha)',
+        'Refund recorded at (UTC)','Recorded refund method (not automatic reversal)',
+        'Row Type','Event Date (Asia/Dhaka)','Collection Event (poisha)',
+        'Refund Recorded Event (poisha)','Noncash Credit Adjustment (poisha)',
+        'Event Method','Event ID'],
+      ...invoices.map(x=>[
+        String(x.invoice_no).padStart(6,'0'),new Date(x.created_at).toISOString(),x.cashier_name,x.status,
+        x.total_minor,x.paid_minor,x.recorded_refund_minor??0,x.status==='POSTED'?x.total_minor:0,
+        x.recorded_refund_at?new Date(x.recorded_refund_at).toISOString():'',x.recorded_refund_method??'',
+        'ISSUED_INVOICE','','','','','',''
+      ]),
+      ...movements.map(e=>[
+        e.invoice_no?String(e.invoice_no).padStart(6,'0'):'','','',e.kind,
+        '','','','',e.kind==='REFUND_RECORDED'?new Date(e.recorded_at).toISOString():'',
+        e.kind==='REFUND_RECORDED'?(e.method??''):'',
+        e.kind,e.event_day,e.collection_minor,e.refund_minor,e.credit_minor,e.method??'',e.source_id
+      ])
     ]);
     return reply.header('content-type','text/csv; charset=utf-8')
       .header('content-disposition','attachment; filename="ozzyl-bills-'+from+'-to-'+to+'.csv"')

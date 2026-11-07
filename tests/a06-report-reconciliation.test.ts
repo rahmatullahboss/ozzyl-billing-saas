@@ -75,8 +75,13 @@ test('A06 event-date CSV, customer event history, expenses, two-tenant permissio
   assert.equal(report2.statusCode,200,report2.body);
   assert.equal(report1.json().collectedMinor,10000);
   assert.equal(report1.json().refundRecordedMinor,0);
+  assert.equal(report1.json().grossIssuedMinor,10000);
+  assert.equal(report1.json().creditAdjustedMinor,0);
   assert.equal(report2.json().collectedMinor,0);
   assert.equal(report2.json().refundRecordedMinor,10000);
+  assert.equal(report2.json().grossIssuedMinor,0);
+  assert.equal(report2.json().creditAdjustedMinor,0);
+  assert.equal(report2.json().outstandingMinor,0);
   assert.equal(report2.json().recordedFlow.netMinor,-10000);
   const d1=await send(a,'GET','/reports/events.csv?from='+day1+'&to='+day1);
   const d2=await send(a,'GET','/reports/events.csv?from='+day2+'&to='+day2);
@@ -91,10 +96,39 @@ test('A06 event-date CSV, customer event history, expenses, two-tenant permissio
   assert.match(d2.body,/NOT_EXECUTED_BY_APP/);
   const issueCsv=await send(a,'GET','/reports/export.csv?from='+day2+'&to='+day2);
   assert.equal(issueCsv.statusCode,200);
-  assert.doesNotMatch(issueCsv.body,/"REFUNDED"/,'issue-date sales CSV must not masquerade as refund-event export');
+  assert.match(issueCsv.body,/"REFUND_RECORDED"/,
+    'D2 sales CSV must include D2 refund event, even for a D1 invoice');
+  assert.doesNotMatch(issueCsv.body,/"ISSUED_INVOICE"/,
+    'D2 must not fake a D2-issued invoice for an earlier bill');
+  const rows2=issueCsv.body.replace(/^\uFEFF/,'').trim().split('\r\n').map(
+    line=>line.slice(1,-1).split('","').map(cell=>cell.replaceAll('""','"')));
+  const header=rows2[0],eventType=header.indexOf('Row Type');
+  const collectionCol=header.indexOf('Collection Event (poisha)');
+  const refundCol=header.indexOf('Refund Recorded Event (poisha)');
+  assert.ok(eventType>0 && collectionCol>0 && refundCol>0);
+  const paymentSum=rows2.slice(1).reduce((sum,row)=>sum+BigInt(row[collectionCol]||0),0n);
+  const refundSum=rows2.slice(1).reduce((sum,row)=>sum+BigInt(row[refundCol]||0),0n);
+  assert.equal(paymentSum,BigInt(report2.json().collectedMinor));
+  assert.equal(refundSum,BigInt(report2.json().refundRecordedMinor));
+  assert.equal(rows2.filter(row=>row[eventType]==='REFUND_RECORDED').length,1);
+  const firstDaySalesCsv=await send(a,'GET','/reports/export.csv?from='+day1+'&to='+day1);
+  assert.equal(firstDaySalesCsv.statusCode,200);
+  assert.match(firstDaySalesCsv.body,/"ISSUED_INVOICE"/);
+  assert.match(firstDaySalesCsv.body,/"COLLECTION"/);
   const profile=await send(a,'GET','/customers/'+customerId);
   assert.equal(profile.statusCode,200,profile.body);
   assert.equal(profile.json().summary.dueMinor,0);
+  assert.equal(profile.json().summary.invoiceCount,1,'returned invoice must still count in customer history');
+  assert.equal(profile.json().summary.postedInvoiceCount,0);
+  assert.equal(profile.json().summary.refundedInvoiceCount,1);
+  assert.equal(profile.json().summary.grossIssuedMinor,10000);
+  assert.equal(profile.json().summary.totalMinor,0,'POSTED-only active sale is not historical gross');
+  assert.equal(profile.json().summary.collectedEventMinor,10000);
+  assert.equal(profile.json().summary.refundedRecordedMinor,10000);
+  assert.equal(profile.json().summary.recordedNetFlowMinor,0);
+  assert.equal(profile.json().invoices[0].status,'REFUNDED');
+  assert.equal(profile.json().invoices[0].dueMinor,0);
+  assert.equal(profile.json().invoices[0].refundedMinor,10000);
   assert.deepEqual(profile.json().events.map((x:{kind:string})=>x.kind).sort(),['COLLECTION','REFUND_RECORDED']);
   assert.deepEqual(profile.json().events.map((x:{day:string})=>x.day).sort(),[day1,day2]);
   assert.equal((await send(cashier,'GET','/customers/'+customerId)).statusCode,403);
@@ -136,6 +170,11 @@ test('A06 event-date CSV, customer event history, expenses, two-tenant permissio
     'concurrent same-key return must have one committed event and one replay');
   const current=await send(a,'GET','/reports/events.csv?from='+today+'&to='+today);
   assert.equal(current.statusCode,200,current.body);
+  const todayReport=await send(a,'GET','/reports?from='+today+'&to='+today);
+  assert.equal(todayReport.statusCode,200,todayReport.body);
+  assert.equal(todayReport.json().creditAdjustedMinor,10000,'return credit is noncash on event day');
+  assert.equal(todayReport.json().grossIssuedMinor,10000,'returned original invoice remains gross issued');
+  assert.equal(todayReport.json().outstandingMinor,0);
   assert.match(current.body,/"CREDIT_ADJUSTMENT"/,'noncash credit is separately traceable');
   assert.match(current.body,/"REFUND_RECORDED"/,'recorded refund is separately traceable');
   assert.equal((current.body.match(/"CREDIT_ADJUSTMENT"/g)??[]).length,1,
@@ -147,6 +186,16 @@ test('A06 event-date CSV, customer event history, expenses, two-tenant permissio
   assert.ok(updatedCustomer.json().events.some((e:{kind:string})=>e.kind==='CREDIT_ADJUSTMENT'));
   assert.ok(updatedCustomer.json().events.some((e:{kind:string})=>e.kind==='REFUND_RECORDED'));
   assert.equal(updatedCustomer.json().summary.dueMinor,0);
+  assert.equal(updatedCustomer.json().summary.creditAdjustmentMinor,10000);
+  assert.equal(updatedCustomer.json().summary.grossIssuedMinor,20000);
+  assert.equal(updatedCustomer.json().summary.invoiceCount,2);
+  const trackedHistory=updatedCustomer.json().invoices.find((i:{id:string})=>i.id===trackedId);
+  assert.equal(trackedHistory.status,'REFUNDED');
+  assert.equal(trackedHistory.dueMinor,0);
+  assert.equal(trackedHistory.adjustedTotalMinor,0);
+  assert.equal(trackedHistory.netReceivedMinor,0);
+  assert.equal(trackedHistory.creditAdjustedMinor,10000);
+  assert.equal(trackedHistory.refundedMinor,10000);
   // Voiding an ordinary bill does not erase the original immutable payment row.
   // Match the primary owner report: do not silently omit that receipt from event CSV.
   const voidCandidate=await send(a,'POST','/bills',{
@@ -164,6 +213,17 @@ test('A06 event-date CSV, customer event history, expenses, two-tenant permissio
   assert.equal(ownerToday.statusCode,200,ownerToday.body);
   assert.equal(ownerToday.json().collectedMinor,15300,
     'owner report and event CSV both include the immutable 10000 + 5300 payments');
+  const customerAfterVoid=await send(a,'GET','/customers/'+customerId);
+  assert.equal(customerAfterVoid.statusCode,200,customerAfterVoid.body);
+  assert.equal(customerAfterVoid.json().summary.invoiceCount,3);
+  assert.equal(customerAfterVoid.json().summary.voidedInvoiceCount,1);
+  const voidHistory=customerAfterVoid.json().invoices.find(
+    (i:{id:string})=>i.id===voidCandidate.json().id);
+  assert.equal(voidHistory.status,'VOIDED');
+  assert.equal(voidHistory.dueMinor,0);
+  assert.equal(customerAfterVoid.json().summary.collectedEventMinor,25300);
+  assert.equal(customerAfterVoid.json().summary.refundedRecordedMinor,20000);
+  assert.equal(customerAfterVoid.json().summary.recordedNetFlowMinor,5300);
   // Exact 2e12 poisha: exercise real API, REPEATABLE READ report, and CSV under
   // concurrent POST return. The report may see before OR after, never a mixed state.
   const largeProduct=await send(a,'POST','/products',{
@@ -200,9 +260,53 @@ test('A06 event-date CSV, customer event history, expenses, two-tenant permissio
   assert.equal(finalReport.json().collectedMinor,2000000015300);
   assert.equal(finalReport.json().refundRecordedMinor,2000000010000);
   assert.equal(finalReport.json().recordedFlow.netMinor,5300);
+  assert.equal(finalReport.json().grossIssuedMinor,2000000010000);
+  assert.equal(finalReport.json().creditAdjustedMinor,2000000010000);
+  assert.equal(finalReport.json().outstandingMinor,0);
   const largeEvents=await send(a,'GET','/reports/events.csv?from='+today+'&to='+today);
   assert.equal(largeEvents.statusCode,200,largeEvents.body);
   assert.match(largeEvents.body,/"2000000000000"/,'exact 2e12 poisha preserved in CSV');
   assert.equal((largeEvents.body.match(/"CREDIT_ADJUSTMENT"/g)??[]).length,2,
     'one credit event for each committed tracked return, not for retries');
+  const largeSalesCsv=await send(a,'GET','/reports/export.csv?from='+today+'&to='+today);
+  assert.equal(largeSalesCsv.statusCode,200,largeSalesCsv.body);
+  assert.match(largeSalesCsv.body,/"2000000000000"/,
+    'large refund must retain exact integer decimal string in sales CSV');
+  const afterLargeHistory=await send(a,'GET','/customers/'+customerId);
+  assert.equal(afterLargeHistory.statusCode,200,afterLargeHistory.body);
+  assert.equal(afterLargeHistory.json().summary.invoiceCount,3,
+    'other customer high-value sale must not leak into this customer statement');
+  // Partial payment with outstanding dues: customer keeps a POSTED order and
+  // payment history despite other refunded and voided invoices.
+  const dueOrder=await send(a,'POST','/orders',{
+    customer:{name:'A06 Synthetic Customer',phone:'01712345678'},
+    lines:[{description:'A06 due service',quantity:'1',unitPriceMinor:4800,requiresDelivery:false}],
+    handoverMethod:'TAKE_NOW',
+    initialPayments:[{method:'CASH',amountMinor:1300,receivedOn:today}]
+  },randomUUID());
+  assert.equal(dueOrder.statusCode,201,dueOrder.body);
+  const dueInvoice=dueOrder.json().order.invoiceId as string;
+  const finalCustomer=await send(a,'GET','/customers/'+customerId);
+  assert.equal(finalCustomer.statusCode,200,finalCustomer.body);
+  const statement=finalCustomer.json().summary;
+  assert.equal(statement.invoiceCount,4,'all statuses count as historical invoices');
+  assert.equal(statement.postedInvoiceCount,1);
+  assert.equal(statement.refundedInvoiceCount,2);
+  assert.equal(statement.voidedInvoiceCount,1);
+  assert.equal(statement.grossIssuedMinor,24800);
+  assert.equal(statement.totalMinor,4800);
+  assert.equal(statement.paidMinor,1300);
+  assert.equal(statement.dueMinor,3500);
+  assert.equal(statement.collectedEventMinor,26600);
+  assert.equal(statement.refundedRecordedMinor,20000);
+  assert.equal(statement.creditAdjustmentMinor,10000);
+  assert.equal(statement.recordedNetFlowMinor,6600);
+  const dueBill=finalCustomer.json().invoices.find((i:{id:string})=>i.id===dueInvoice);
+  assert.equal(dueBill.status,'POSTED');
+  assert.equal(dueBill.dueMinor,3500);
+  assert.equal(dueBill.netReceivedMinor,1300);
+  const dueReport=await send(a,'GET','/reports?from='+today+'&to='+today);
+  assert.equal(dueReport.statusCode,200,dueReport.body);
+  assert.equal(dueReport.json().outstandingMinor,3500);
+  assert.equal(dueReport.json().recordedFlow.netMinor,6600);
 });

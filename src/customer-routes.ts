@@ -4,6 +4,7 @@ import type {ShopActor} from './auth.js';
 import {scopedTx} from './db.js';
 import {CustomerError} from './customer-repository.js';
 import {reportMinor} from './report-money.js';
+import {customerInvoiceFinancialView} from './customer-financial-view.js';
 import {customerUuid,createCustomerInput,updateCustomerInput} from './customer-schema.js';
 
 interface CustomerDeps {
@@ -53,13 +54,48 @@ export function registerCustomerRoutes(app:FastifyInstance,deps:CustomerDeps){
     return scopedTx(shopId,async tx=>{
       const found=await tx.query('SELECT * FROM customers WHERE shop_id=$1 AND id=$2',[shopId,customerId]);
       if(!found.rowCount)throw new CustomerError(404,'CUSTOMER_NOT_FOUND','গ্রাহক পাওয়া যায়নি');
-      const totals=await tx.query(`SELECT COUNT(*)::int AS invoice_count,
-        COALESCE(SUM(total_minor),0)::bigint AS total_minor,
-        COALESCE(SUM(paid_minor),0)::bigint AS paid_minor,
-        COALESCE(SUM(total_minor-paid_minor),0)::bigint AS due_minor
-        FROM invoices WHERE shop_id=$1 AND customer_id=$2 AND status='POSTED'`,[shopId,customerId]);
-      const invoices=await tx.query(`SELECT id,invoice_no,total_minor,paid_minor,status,tracked_order,created_at
-        FROM invoices WHERE shop_id=$1 AND customer_id=$2 ORDER BY created_at DESC LIMIT 100`,[shopId,customerId]);
+      // One source snapshot: issued gross, active receivables, original receipts
+      // and refunded/credited amounts are intentionally distinct accounting views.
+      const totals=await tx.query(`
+        WITH balances AS (
+          SELECT i.status,i.total_minor::numeric AS total_minor,i.paid_minor::numeric AS paid_minor,
+            COALESCE((SELECT SUM(r.credit_minor::numeric) FROM invoice_order_returns r
+              WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id),0) AS credit_minor,
+            COALESCE((SELECT SUM(r.amount_minor::numeric) FROM refund_records r
+              WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id),0) AS refund_minor
+          FROM invoices i WHERE i.shop_id=$1 AND i.customer_id=$2
+        )
+        SELECT COUNT(*)::int AS invoice_count,
+          COUNT(*) FILTER(WHERE status='POSTED')::int AS posted_count,
+          COUNT(*) FILTER(WHERE status='REFUNDED')::int AS refunded_count,
+          COUNT(*) FILTER(WHERE status='VOIDED')::int AS voided_count,
+          COALESCE(SUM(total_minor) FILTER(WHERE status IN ('POSTED','REFUNDED')),0)::text AS gross_issued_minor,
+          COALESCE(SUM(total_minor) FILTER(WHERE status='POSTED'),0)::text AS total_minor,
+          COALESCE(SUM(paid_minor) FILTER(WHERE status='POSTED'),0)::text AS paid_minor,
+          COALESCE(SUM(total_minor-credit_minor) FILTER(WHERE status='POSTED'),0)::text AS adjusted_active_sales_minor,
+          COALESCE(SUM(total_minor-credit_minor-paid_minor+refund_minor)
+            FILTER(WHERE status='POSTED'),0)::text AS due_minor
+        FROM balances`,[shopId,customerId]);
+      const moneyEvents=await tx.query(`
+        SELECT
+          COALESCE((SELECT SUM(p.amount_minor::numeric) FROM invoice_payments p
+            JOIN invoices i ON i.shop_id=p.shop_id AND i.id=p.invoice_id
+            WHERE p.shop_id=$1 AND i.customer_id=$2),0)::text AS collected_minor,
+          COALESCE((SELECT SUM(r.amount_minor::numeric) FROM refund_records r
+            JOIN invoices i ON i.shop_id=r.shop_id AND i.id=r.invoice_id
+            WHERE r.shop_id=$1 AND i.customer_id=$2),0)::text AS refunded_minor,
+          COALESCE((SELECT SUM(r.credit_minor::numeric) FROM invoice_order_returns r
+            JOIN invoices i ON i.shop_id=r.shop_id AND i.id=r.invoice_id
+            WHERE r.shop_id=$1 AND i.customer_id=$2),0)::text AS credited_minor`,
+        [shopId,customerId]);
+      const invoices=await tx.query(`
+        SELECT i.id,i.invoice_no,i.total_minor,i.paid_minor,i.status,i.tracked_order,i.created_at,
+          COALESCE((SELECT SUM(r.credit_minor::numeric) FROM invoice_order_returns r
+            WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id),0)::text AS credit_minor,
+          COALESCE((SELECT SUM(r.amount_minor::numeric) FROM refund_records r
+            WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id),0)::text AS refund_minor
+        FROM invoices i WHERE i.shop_id=$1 AND i.customer_id=$2
+        ORDER BY i.created_at DESC,i.id DESC LIMIT 100`,[shopId,customerId]);
       const events=await tx.query(`
         SELECT to_char(event_day,'YYYY-MM-DD') AS event_day,kind,source_id,invoice_no,
           method,amount_minor,recorded_at
@@ -83,11 +119,31 @@ export function registerCustomerRoutes(app:FastifyInstance,deps:CustomerDeps){
         ) historical
         ORDER BY event_day DESC,recorded_at DESC,kind,source_id LIMIT 101
       `,[shopId,customerId]);
-      const t=totals.rows[0];
+      const t=totals.rows[0],m=moneyEvents.rows[0];
+      const collected=BigInt(m.collected_minor),refunded=BigInt(m.refunded_minor);
+      const due=reportMinor(t.due_minor);
+      if(due<0)throw new CustomerError(409,'CUSTOMER_STATEMENT_INTEGRITY','বকেয়া হিসাব যাচাই করা যায়নি');
       return {customer:formatCustomer(found.rows[0]),
-        summary:{invoiceCount:t.invoice_count,totalMinor:reportMinor(t.total_minor),paidMinor:reportMinor(t.paid_minor),dueMinor:reportMinor(t.due_minor)},
-        invoices:invoices.rows.map(r=>({id:r.id,number:String(r.invoice_no).padStart(6,'0'),totalMinor:reportMinor(r.total_minor),
-          paidMinor:reportMinor(r.paid_minor),status:r.status,trackedOrder:r.tracked_order===true,issuedAt:r.created_at})),
+        summary:{
+          // These original three totals remain POSTED-only for backward compatibility.
+          invoiceCount:t.invoice_count,postedInvoiceCount:t.posted_count,
+          refundedInvoiceCount:t.refunded_count,voidedInvoiceCount:t.voided_count,
+          totalMinor:reportMinor(t.total_minor),paidMinor:reportMinor(t.paid_minor),
+          adjustedActiveSalesMinor:reportMinor(t.adjusted_active_sales_minor),
+          grossIssuedMinor:reportMinor(t.gross_issued_minor),dueMinor:due,
+          collectedEventMinor:reportMinor(collected),refundedRecordedMinor:reportMinor(refunded),
+          creditAdjustmentMinor:reportMinor(m.credited_minor),
+          recordedNetFlowMinor:reportMinor(collected-refunded),recordedOnly:true
+        },
+        invoices:invoices.rows.map(r=>{
+          const financial=customerInvoiceFinancialView({
+            status:r.status,totalMinor:r.total_minor,paidMinor:r.paid_minor,
+            creditMinor:r.credit_minor,refundMinor:r.refund_minor
+          });
+          return {id:r.id,number:String(r.invoice_no).padStart(6,'0'),
+            totalMinor:reportMinor(r.total_minor),paidMinor:reportMinor(r.paid_minor),
+            ...financial,status:r.status,trackedOrder:r.tracked_order===true,issuedAt:r.created_at};
+        }),
         historyLimit:100,
         events:events.rows.slice(0,100).map(e=>({
           id:e.source_id,invoiceNumber:String(e.invoice_no).padStart(6,'0'),
