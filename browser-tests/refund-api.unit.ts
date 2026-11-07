@@ -136,11 +136,17 @@ test('refund money display keeps the final poisha at the safe integer boundary',
 });
 
 
-test('tracked refund amount follows A01 positive integer cap, not only JavaScript safe range',()=>{
+test('tracked full refund permits safe totals over the per-installment cap but never unsafe integers',()=>{
   const detail=structuredClone(refundDetail);
-  for(const amount of [1_000_000_000_000,1_000_000_000_001]){
+  for(const amount of [1_000_000_000_000,1_000_000_000_001,2_000_000_000_000]){
     Object.assign(detail.order,{totalMinor:amount,receivedMinor:amount,netReceivedMinor:amount,adjustedTotalMinor:amount});
-    detail.order.lineItems[0].lineTotalMinor=amount;detail.payments[0].amountMinor=amount;
-    assert.equal(trackedReturnAvailability(detail,'OWNER',true).enabled,amount===1_000_000_000_000);
+    detail.order.lineItems[0].lineTotalMinor=amount;
+    detail.payments=amount<=1_000_000_000_000?[{...detail.payments[0],amountMinor:amount}]:[
+      {...detail.payments[0],amountMinor:1_000_000_000_000},
+      {...detail.payments[0],id:'second-payment',amountMinor:amount-1_000_000_000_000}
+    ];
+    assert.equal(trackedReturnAvailability(detail,'OWNER',true).enabled,true);
   }
+  Object.assign(detail.order,{totalMinor:Number.MAX_SAFE_INTEGER+1,receivedMinor:Number.MAX_SAFE_INTEGER+1});
+  assert.equal(trackedReturnAvailability(detail,'OWNER',true).enabled,false);
 });
