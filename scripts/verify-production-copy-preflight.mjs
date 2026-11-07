@@ -10,6 +10,7 @@ import {resolve,dirname,isAbsolute,sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {setTimeout as sleep} from 'node:timers/promises';
 import pg from 'pg';
+import {verifyRestoredFinanceIntegrity} from './verify-finance-integrity.mjs';
 
 if(process.env.BILLING_COMPOSE_PROJECT!=='ozzyl-billing')throw Error('Production backup project guard failed');
 const base=resolve(process.env.BILLING_BACKUP_DIR||'backups/production');
@@ -143,6 +144,9 @@ try{
   const g=grants.rows[0];
   if(!g.invoice_read||g.invoice_delete||g.payment_mutation||g.counter_delete||g.migration_read)
     throw Error('Restored application role does not match least-privilege grants');
+  // Validate full money/stock handover invariants on a single read-only
+  // snapshot of the actual restored dataset, before synthetic RLS probes.
+  const financeIntegrity=await verifyRestoredFinanceIntegrity(client);
   // Synthetic second tenant exists only inside this disposable restored DB.
   // Original fingerprints were already compared, and the container is destroyed.
   const evidence=await client.query('SELECT shop_id,cashier_user_id,id FROM invoices LIMIT 1');
@@ -185,7 +189,7 @@ try{
     status:'PASS',source:'fresh encrypted production backup, restored copy only',
     migrationAttempts:2,retainedBaselineMetrics:Object.keys(before).length,
     forcedRlsTables:checked.rows[0].forced,appRoleLeastPrivilege:true,twoTenantRlsProbe:true,
-    expenseBalanceIntegrity:true,
+    expenseBalanceIntegrity:true,financeIntegrity,
     originalInvoices:before.invoices?.split(':')[0]??'unknown',
     encryptedArchiveSha256:createHash('sha256').update(ciphertext).digest('hex'),
     destination:'disposable loopback-only PostgreSQL',
