@@ -1,4 +1,6 @@
 import {useEffect,useRef,useState,type FormEvent} from 'react';
+import {OrderRequestError,returnTrackedOrder,trackedReturnAvailability,newOrderKey,
+  type TrackedOrderDetailResponse,type TrackedReturnInput,type TrackedReturnRecord} from '../order-delivery-api.js';
 import './refund-dialog.css';
 
 export type RefundView={
@@ -12,13 +14,45 @@ type RefundDialogProps={
   status:string;totalMinor:number;role:'OWNER'|'CASHIER';
   onClose:()=>void;onRecorded:(record:RefundView)=>void;
 };
-const money=(minor:number)=>'৳'+(minor/100).toLocaleString('en-BD',{minimumFractionDigits:2,maximumFractionDigits:2});
+const money=(minor:number)=>{
+  if(!Number.isSafeInteger(minor)||minor<0)return 'যাচাই হয়নি';
+  const exact=BigInt(minor);
+  return '৳'+(exact/100n).toLocaleString('en-BD')+'.'+(exact%100n).toString().padStart(2,'0');
+};
+// Keep focus inside the financial dialog and restore the entry action on close.
+function useRefundFocus(open:boolean,locked:boolean,onClose:()=>void){
+  const dialog=useRef<HTMLElement|null>(null);
+  const state=useRef({locked,onClose});state.current={locked,onClose};
+  useEffect(()=>{
+    if(!open)return;
+    const previous=document.activeElement as HTMLElement|null;
+    dialog.current?.querySelector<HTMLElement>('[data-autofocus]')?.focus();
+    function keyboard(event:KeyboardEvent){
+      if(event.key==='Escape'){
+        event.preventDefault();event.stopPropagation();
+        if(!state.current.locked)state.current.onClose();
+      }
+      if(event.key!=='Tab')return;
+      const fields=Array.from(dialog.current?.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),[tabindex="0"]')??[]);
+      const first=fields[0],last=fields.at(-1);
+      if(!first){event.preventDefault();dialog.current?.focus();return;}
+      if(event.shiftKey&&(document.activeElement===first||!dialog.current?.contains(document.activeElement))){event.preventDefault();last?.focus();}
+      else if(!event.shiftKey&&(document.activeElement===last||!dialog.current?.contains(document.activeElement))){event.preventDefault();first.focus();}
+    }
+    document.addEventListener('keydown',keyboard,true);
+    return()=>{document.removeEventListener('keydown',keyboard,true);previous?.focus();};
+  },[open]);
+  return dialog;
+}
+class RefundRequestError extends Error{
+  constructor(message:string,readonly status:number){super(message);}
+}
 const head={'content-type':'application/json','x-ozzyl-client':'1'};
 async function api<T>(url:string,init?:RequestInit):Promise<T>{
   const response=await fetch(url,{...init,credentials:'same-origin',
     headers:{...head,...init?.headers},cache:'no-store'});
   const body=await response.json().catch(()=>({}));
-  if(!response.ok)throw new Error(typeof body.message==='string'?body.message:'অনুরোধটি সম্পন্ন হয়নি');
+  if(!response.ok)throw new RefundRequestError((typeof body.message==='string'?body.message:'অনুরোধটি সম্পন্ন হয়নি')+(typeof body.code==='string'?' ('+body.code+')':''),response.status);
   return body as T;
 }
 
@@ -30,6 +64,9 @@ export function RefundDialog({open,shopId,invoiceId,invoiceNumber,status,totalMi
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
   const key=useRef<string|null>(null);
+  const sending=useRef(false);
+  const locked=busy||Boolean(key.current);
+  const dialog=useRefundFocus(open,locked,onClose);
   useEffect(()=>{if(open){setReason('');setReference('');setMethod('CASH');
     setConfirmed(false);setError('');key.current=null;}},[open,invoiceId]);
   if(!open)return null;
@@ -37,7 +74,8 @@ export function RefundDialog({open,shopId,invoiceId,invoiceNumber,status,totalMi
   function resetKey(){key.current=null;setError('');}
   async function submit(event:FormEvent){
     event.preventDefault();
-    if(!eligible||reason.trim().length<4||!confirmed||busy)return;
+    if((!key.current&&!eligible)||reason.trim().length<4||!confirmed||sending.current)return;
+    sending.current=true;
     if(!key.current)key.current=crypto.randomUUID();
     setBusy(true);setError('');
     try{
@@ -46,15 +84,18 @@ export function RefundDialog({open,shopId,invoiceId,invoiceNumber,status,totalMi
         body:JSON.stringify({confirmed:true,reason:reason.trim(),method,
           expectedAmountMinor:totalMinor,...(reference.trim()?{reference:reference.trim()}:{})})
       });
+      key.current=null;
       onRecorded(result);
-    }catch(e){setError(e instanceof Error?e.message:'রিফান্ড রেকর্ড করা যায়নি');}
-    finally{setBusy(false);}
+    }catch(e){
+      if(e instanceof RefundRequestError&&e.status>=400&&e.status<500&&e.status!==408)key.current=null;
+      setError((e instanceof Error?e.message:'রিফান্ড রেকর্ড করা যায়নি')+(key.current?' — ফল অনিশ্চিত। ফর্ম বদলাবেন না বা নতুন রেকর্ড করবেন না; একই অনুরোধ রিট্রাই করুন।':''));
+    }finally{sending.current=false;setBusy(false);}
   }
-  return <div className="retail-refund-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget&&!busy)onClose();}}>
-    <section className="retail-refund-dialog" role="dialog" aria-modal="true" aria-labelledby="retail-refund-title">
+  return <div className="retail-refund-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget&&!locked)onClose();}}>
+    <section ref={dialog} tabIndex={-1} className="retail-refund-dialog" role="dialog" aria-modal="true" aria-labelledby="retail-refund-title">
       <header className="retail-refund-head">
         <h2 id="retail-refund-title">পূর্ণ বিক্রির রিফান্ড রেকর্ড</h2>
-        <button type="button" onClick={onClose} disabled={busy} aria-label="বন্ধ করুন">×</button>
+        <button type="button" onClick={onClose} disabled={locked} aria-label="বন্ধ করুন">×</button>
       </header>
       <div className="retail-refund-invoice">
         <span>বিল #{invoiceNumber}</span><strong>{money(totalMinor)}</strong>
@@ -66,24 +107,24 @@ export function RefundDialog({open,shopId,invoiceId,invoiceNumber,status,totalMi
       </p>
       <form onSubmit={submit}>
         <label>টাকা ফেরতের মাধ্যম
-          <select value={method} onChange={e=>{setMethod(e.target.value as RefundView['method']);resetKey();}} disabled={busy}>
+          <select value={method} onChange={e=>{setMethod(e.target.value as RefundView['method']);resetKey();}} disabled={locked}>
             <option value="CASH">নগদ ফেরত</option>
             <option value="MANUAL_MOBILE">ম্যানুয়াল মোবাইল রিটার্ন</option>
             <option value="MANUAL_BANK">ম্যানুয়াল ব্যাংক রিটার্ন</option>
           </select>
         </label>
         <label>রিফান্ডের কারণ <span aria-hidden="true">*</span>
-          <textarea minLength={4} maxLength={300} rows={2} required value={reason}
-            onChange={e=>{setReason(e.target.value);resetKey();}} disabled={busy}
+          <textarea data-autofocus minLength={4} maxLength={300} rows={2} required value={reason}
+            onChange={e=>{setReason(e.target.value);resetKey();}} disabled={locked}
             placeholder="রিফান্ড দেওয়ার কারণ লিখুন"/>
         </label>
         <label>রেফারেন্স (ঐচ্ছিক)
-          <input value={reference} maxLength={120} disabled={busy}
+          <input value={reference} maxLength={120} disabled={locked}
             onChange={e=>{setReference(e.target.value);resetKey();}}
             placeholder="রসিদ / লেনদেন রেফারেন্স"/>
         </label>
         <label className="retail-refund-check">
-          <input type="checkbox" checked={confirmed} disabled={busy}
+          <input type="checkbox" checked={confirmed} disabled={locked}
             onChange={e=>setConfirmed(e.target.checked)}/>
           আমি নিশ্চিত করছি {money(totalMinor)} সম্পূর্ণ টাকা ফেরত দেওয়া হয়েছে।
         </label>
@@ -91,12 +132,96 @@ export function RefundDialog({open,shopId,invoiceId,invoiceNumber,status,totalMi
         {!eligible&&<p role="alert">এই বিলটি পূর্ণ রিফান্ডের উপযুক্ত নয়।</p>}
         {error&&<p className="retail-refund-error" role="alert">{error}</p>}
         <footer className="retail-refund-actions">
-          <button type="button" onClick={onClose} disabled={busy}>বাতিল</button>
-          <button type="submit" disabled={busy||!eligible||!confirmed||reason.trim().length<4}>
-            {busy?'রেকর্ড হচ্ছে…':'রিফান্ড রেকর্ড করুন'}
+          <button type="button" onClick={onClose} disabled={locked}>বাতিল</button>
+          <button type="submit" disabled={busy||(!key.current&&!eligible)||!confirmed||reason.trim().length<4}>
+            {busy?'রেকর্ড হচ্ছে…':key.current?'একই রিফান্ড রিট্রাই করুন':'রিফান্ড রেকর্ড করুন'}
           </button>
         </footer>
       </form>
+    </section>
+  </div>;
+}
+
+/** Deliberately narrow: no partial credit, physical return or restock controls. */
+export function TrackedReturnDialog({open,shopId,detail,active,role,onClose,onRecorded,onUnavailable}:{
+  open:boolean;shopId:string;detail:TrackedOrderDetailResponse;active:boolean;role:'OWNER'|'CASHIER';
+  onClose:()=>void;onRecorded:(record:TrackedReturnRecord)=>void;onUnavailable?:()=>void;
+}){
+  const [reason,setReason]=useState(''),[reference,setReference]=useState('');
+  const [method,setMethod]=useState<RefundView['method']>('CASH');
+  const [confirmed,setConfirmed]=useState(false),[busy,setBusy]=useState(false);
+  const [blocked,setBlocked]=useState(false);
+  const [error,setError]=useState(''),[record,setRecord]=useState<TrackedReturnRecord|null>(null);
+  const attempt=useRef<{key:string;body:TrackedReturnInput}|null>(null),sending=useRef(false);
+  const locked=busy||Boolean(attempt.current);
+  const dialog=useRefundFocus(open,locked,onClose);
+  useEffect(()=>{if(open){setReason('');setReference('');setMethod('CASH');setConfirmed(false);
+    setError('');setBlocked(false);setRecord(null);attempt.current=null;}},[open,detail.order.invoiceId]);
+  useEffect(()=>{if(record)dialog.current?.querySelector<HTMLElement>('[role="status"]')?.focus();},[record]);
+  if(!open||role!=='OWNER')return null;
+  const available=trackedReturnAvailability(detail,role,active);
+  const availability=blocked?{enabled:false,reason:'সার্ভারে এই রিটার্ন চালু নেই বা অনুমতি/অবস্থা বদলেছে। মেমোটি আবার খুলুন; মেমো নম্বর দিয়ে সহায়তায় যোগাযোগ করুন।'}:available;
+  const order=detail.order;
+  const released=order.lineItems.reduce((sum,l)=>sum+BigInt(Number.isSafeInteger(l.reservedPieces)&&l.reservedPieces>=0?l.reservedPieces:0),0n);
+  async function submit(event:FormEvent){
+    event.preventDefault();
+    if(sending.current||record||(!attempt.current&&(!availability.enabled||!confirmed||reason.trim().length<8)))return;
+    if(!attempt.current)attempt.current={key:newOrderKey(),body:{confirmed:true,scope:'FULL_UNDELIVERED',
+      reason:reason.trim(),expectedCreditMinor:order.totalMinor,refundAmountMinor:order.receivedMinor,method,
+      ...(reference.trim()?{reference:reference.trim()}:{})}};
+    const pending=attempt.current;sending.current=true;setBusy(true);setError('');
+    try{
+      const result=await returnTrackedOrder(shopId,order.invoiceId,pending.body,pending.key);
+      attempt.current=null;setRecord(result);onRecorded(result);
+    }catch(e){
+      if(e instanceof OrderRequestError&&e.status>=400&&e.status<500&&e.status!==408){
+        attempt.current=null;
+        if([401,403,404,405].includes(e.status)||['TRACKED_RETURN_UNSUPPORTED','ORDER_CLOSED'].includes(e.code??'')){
+          setBlocked(true);onUnavailable?.();
+        }
+      }
+      setError((e instanceof Error?e.message:'রিটার্ন রেকর্ড হয়নি')+(attempt.current?
+        ' — ফল অনিশ্চিত। ফর্ম বদলাবেন না, পৃষ্ঠা রিলোড বা নতুন রেকর্ড করবেন না; একই অনুরোধ রিট্রাই করুন।':
+        ' — মেমোটি আবার খুলে বর্তমান অবস্থা যাচাই করুন; প্রয়োজনে কারণ/রেফারেন্স ঠিক করুন।'));
+    }finally{sending.current=false;setBusy(false);}
+  }
+  return <div className="retail-refund-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget&&!locked)onClose();}}>
+    <section ref={dialog} tabIndex={-1} className="retail-refund-dialog" role="dialog" aria-modal="true" aria-labelledby="tracked-return-title">
+      <header className="retail-refund-head"><h2 id="tracked-return-title">রিফান্ড / রিটার্ন</h2>
+        <button type="button" aria-label="বন্ধ করুন" disabled={locked} onClick={onClose}>×</button></header>
+      <div className="retail-refund-invoice"><span>মেমো #{order.invoiceNumber}</span><strong>{money(order.totalMinor)}</strong></div>
+      <p className="retail-refund-notice">ম্যানুয়াল <strong>রেকর্ডমাত্র</strong>; ব্যাংক, কার্ড বা মোবাইল পেমেন্টে স্বয়ংক্রিয় রিভার্সাল হবে না। পুরো টাকা নিজে ফেরত দেওয়ার পর নিশ্চিত করুন।</p>
+      {record?<div className="tracked-return-success" role="status" tabIndex={0}>
+        <h3>পূর্ণ রিটার্ন রেকর্ড হয়েছে{record.replayed?' · একই অনুরোধের ফল':''}</h3>
+        <p>রিটার্ন: {record.returnId}<br/>রিফান্ড: {record.refundId}<br/>রেকর্ডের সময়: {record.recordedAt}</p>
+        <p>Credit সমন্বয় {money(record.creditMinor)} · ফেরতের রেকর্ড {money(record.refundAmountMinor)} · বর্তমান বাকি {money(record.dueMinor)}</p>
+        <p>রিজার্ভ মুক্ত {record.releasedByProduct.reduce((sum,p)=>sum+BigInt(p.pieces),0n).toString()} পিস · শারীরিক স্টক যোগ ০।</p>
+        <p>কারণ: {reason.trim()}</p>
+        <p>মাধ্যম: {record.method}{record.reference?' · রেফারেন্স: '+record.reference:''}। প্রদানকারীর টাকা ফেরতের নিশ্চয়তা নয়।</p>
+        <footer className="retail-refund-actions"><button type="button" data-autofocus onClick={onClose}>ফিরে যান</button></footer>
+      </div>:<form onSubmit={submit}>
+        <dl className="tracked-return-impact" aria-label="রিটার্নের প্রভাব">
+          <div><dt>প্রকৃত টাকা পাওয়া</dt><dd>{money(order.receivedMinor)}</dd></div>
+          <div><dt>রিফান্ড সর্বোচ্চ / এখন পূর্ণ ফেরত</dt><dd>{availability.enabled?money(order.receivedMinor):'যাচাই হয়নি'}</dd></div>
+          <div><dt>বিলের credit সমন্বয় (নগদ ফেরত নয়)</dt><dd>{availability.enabled?money(order.totalMinor):'যাচাই হয়নি'}</dd></div>
+          <div><dt>বাকি এখন → পরে</dt><dd>{money(order.dueMinor)} → {availability.enabled?money(0):'যাচাই হয়নি'}</dd></div>
+          <div><dt>শারীরিক ফেরত / পুনরায় স্টকে যোগ</dt><dd>০ / না</dd></div>
+          <div><dt>শুধু রিজার্ভ মুক্ত হবে</dt><dd>{released.toString()} পিস</dd></div>
+        </dl>
+        <p className="retail-refund-hint">পুরো মেমো বাতিল/সমন্বয় হবে; মূল বিল ও জমার ইতিহাস থাকবে। আংশিক রিটার্ন, দেওয়া পণ্য বা সেবা এই পথে সমর্থিত নয়।</p>
+        {!availability.enabled&&<p role="alert">{availability.reason}</p>}
+        <label>টাকা ফেরতের মাধ্যম<select disabled={locked||!availability.enabled} value={method} onChange={e=>setMethod(e.target.value as RefundView['method'])}>
+          <option value="CASH">নগদ ফেরত</option><option value="MANUAL_MOBILE">ম্যানুয়াল মোবাইল রিটার্ন</option><option value="MANUAL_BANK">ম্যানুয়াল ব্যাংক রিটার্ন</option></select></label>
+        <label>রিটার্নের কারণ *<textarea data-autofocus required minLength={8} maxLength={300} rows={2} disabled={locked||!availability.enabled}
+          value={reason} onChange={e=>setReason(e.target.value)}/></label>
+        <label>রেফারেন্স (ঐচ্ছিক)<input maxLength={120} disabled={locked||!availability.enabled} value={reference} onChange={e=>setReference(e.target.value)}/></label>
+        <label className="retail-refund-check"><input type="checkbox" disabled={locked||!availability.enabled} checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>
+          আমি {money(order.receivedMinor)} পুরো টাকা নিজে ফেরত দিয়েছি; কোনো পণ্য হস্তান্তর হয়নি। Credit সমন্বয় ও শুধু রিজার্ভ মুক্ত করা নিশ্চিত করছি।</label>
+        {error&&<p className="retail-refund-error" role="alert">{error}</p>}
+        <footer className="retail-refund-actions"><button type="button" disabled={locked} onClick={onClose}>বাতিল</button>
+          <button type="submit" disabled={busy||(!attempt.current&&(!availability.enabled||!confirmed||reason.trim().length<8))}>
+            {busy?'রেকর্ড হচ্ছে…':attempt.current?'একই রিটার্ন রিট্রাই করুন':'পূর্ণ রিটার্ন রেকর্ড করুন'}</button></footer>
+      </form>}
     </section>
   </div>;
 }

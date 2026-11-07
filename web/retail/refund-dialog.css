@@ -21,3 +21,16 @@
 .retail-refund-policy{display:grid;gap:10px;max-width:460px}
 .retail-refund-policy h3{font-size:1rem;margin:0}
 @media(max-width:520px){.retail-refund-backdrop{align-items:end;padding:0}.retail-refund-dialog{max-height:93dvh;border-radius:14px 14px 0 0;padding:14px}.retail-refund-actions button{flex:1}}
+.retail-refund-dialog{min-width:0;overflow-wrap:anywhere}
+.retail-refund-head>*{min-width:0}.retail-refund-head button{flex-shrink:0;min-width:44px;min-height:44px}
+.retail-refund-invoice{flex-wrap:wrap}.retail-refund-invoice span{min-width:0}
+.retail-refund-dialog :is(input:not([type=checkbox]),select,textarea){min-width:0;min-height:44px;max-width:100%}
+.retail-refund-actions{position:sticky;bottom:-1px;padding:10px 0 0;background:var(--surface,#fff)}
+.retail-refund-actions button{min-height:44px;max-width:100%;white-space:normal}
+.retail-refund-check{min-height:44px;padding-block:6px}
+.tracked-return-impact{margin:0;display:grid;gap:7px;font-size:.85rem}
+.tracked-return-impact>div{display:flex;justify-content:space-between;gap:12px;align-items:baseline;border-bottom:1px solid #e2e8f0;padding-bottom:5px}
+.tracked-return-impact dt{min-width:0}.tracked-return-impact dd{margin:0;text-align:right;font-weight:700;flex-shrink:0}
+.tracked-return-success{font-size:.88rem;line-height:1.6;overflow-wrap:anywhere}
+.tracked-return-success h3{font-size:1rem}
+@media(max-width:360px){.tracked-return-impact>div{flex-direction:column;gap:2px}.tracked-return-impact dd{text-align:left}.retail-refund-actions{flex-direction:column}.retail-refund-actions button{width:100%}}
