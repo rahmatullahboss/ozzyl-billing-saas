@@ -12,6 +12,7 @@ import {
   type OrderStockPort
 } from './order-delivery-repository.js';
 import {returnUndeliveredOrder} from './order-return-repository.js';
+import {returnFullTrackedOrder} from './order-full-return-repository.js';
 
 export interface OrderRouteDeps {
   requireShop:(request:FastifyRequest,shopId:string,ownerOnly?:boolean)=>Promise<ShopActor>;
@@ -55,8 +56,10 @@ export function registerOrderDeliveryRoutes(app:FastifyInstance,deps:OrderRouteD
     const {shopId,invoiceId}=invoiceParams.parse(req.params);
     const actor=await authenticate(req,shopId,deps,true,true);
     const key=keyFrom(req),body=orderReturnInput.parse(req.body);
-    const result=await mutate(actor,key,'order_return:'+invoiceId,body,true,
-      tx=>returnUndeliveredOrder(tx,actor,invoiceId,body));
+    const result=await mutate<Awaited<ReturnType<typeof returnUndeliveredOrder>>|Awaited<ReturnType<typeof returnFullTrackedOrder>>>(actor,key,'order_return:'+invoiceId,body,true,
+      tx=>body.scope==='FULL_UNDELIVERED'
+        ?returnUndeliveredOrder(tx,actor,invoiceId,body)
+        :returnFullTrackedOrder(tx,actor,invoiceId,body));
     return reply.code(result.replayed?200:201).send(result);
   });
   app.post('/api/shops/:shopId/orders',async(req,reply:FastifyReply)=>{

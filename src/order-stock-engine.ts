@@ -328,6 +328,118 @@ async function releaseUndeliveredStock(
   }
   return {invoiceId,releasedByProduct,alreadyReleased:releasedByProduct.length===0};
 }
+/** Owner-confirmed terminal FULL_RETURN. Original handovers, SALE events and
+ * invoice values are immutable. Stock is restored ONLY for original tracked
+ * SALE pieces, and only after the operator confirms each delivered line was
+ * physically received and inspected. All locks are invoice -> lines -> sorted
+ * product rows and writes stay inside the caller's one scoped transaction.
+ */
+export async function releaseAndReceiveFullReturnedOrder(
+  tx:OrderStockTransaction,shopId:string,invoiceId:string,returnId:string,
+  actorId:string,receivedItems:Array<{invoiceLineId:string;quantity:string}>
+){
+  const invoice=await lockInvoice(tx,shopId,invoiceId);
+  if(invoice.status!=='POSTED')error('ORDER_CLOSED','অর্ডারটি আর ফেরতযোগ্য নয়');
+  const lines=await lockLines(tx,shopId,invoiceId);
+  if(!lines.length||lines.some(l=>!l.requires_delivery))
+    error('SERVICE_RETURN_UNSUPPORTED','সার্ভিস বা ফাঁকা মেমো এই রিটার্নে সমর্থিত নয়');
+  const received=new Map(receivedItems.map(x=>[x.invoiceLineId,x.quantity]));
+  if(received.size!==receivedItems.length)
+    error('DUPLICATE_RECEIPT','একই পণ্য একাধিকবার রিসিভ দেখানো হয়েছে',422);
+  const byId=new Map(lines.map(l=>[l.id,l]));
+  for(const [id,quantity] of received){
+    const line=byId.get(id);
+    if(!line||qtyMilli(line.delivered_quantity)===0n||
+       qtyMilli(quantity)!==qtyMilli(line.delivered_quantity))
+      error('RECEIPT_EVIDENCE_MISMATCH','যত পণ্য ডেলিভারি হয়েছে ততটুকুর প্রকৃত ফেরত নিশ্চিত করুন');
+  }
+  for(const line of lines){
+    const delivered=qtyMilli(line.delivered_quantity);
+    if((delivered>0n)!==received.has(line.id))
+      error('PHYSICAL_RECEIPT_REQUIRED','হস্তান্তরিত প্রতিটি পণ্য ফেরত পেয়ে পরীক্ষা করার নিশ্চিতকরণ দরকার');
+  }
+  const sales=await tx.query<{invoice_line_id:string;product_id:string;delta_pieces:string}>(
+    `SELECT invoice_line_id,product_id,delta_pieces::text FROM stock_movements
+     WHERE shop_id=$1 AND invoice_line_id=ANY($2::uuid[]) AND kind='SALE'`,
+    [shopId,lines.map(l=>l.id)]
+  );
+  const salePieces=new Map<string,number>();
+  for(const move of sales.rows){
+    const line=byId.get(move.invoice_line_id);
+    if(!line||move.product_id!==line.product_id)
+      error('STOCK_HISTORY_MISMATCH','পুরোনো বিক্রয় স্টকের পরিচয় মেলেনি');
+    const piecesSold=-Number(move.delta_pieces);
+    if(!Number.isSafeInteger(piecesSold)||piecesSold<=0)
+      error('STOCK_HISTORY_MISMATCH','বিক্রয়ের স্টক মুভমেন্ট সঠিক নয়');
+    const cumulative=(salePieces.get(line.id)??0)+piecesSold;
+    if(!Number.isSafeInteger(cumulative)||cumulative>MAX_PIECES||
+       BigInt(cumulative)*1000n>qtyMilli(line.delivered_quantity))
+      error('STOCK_HISTORY_MISMATCH','ডেলিভারির চেয়ে বেশি স্টক বিক্রয় দেখানো হয়েছে');
+    salePieces.set(line.id,cumulative);
+  }
+  const previouslyReturned=await tx.query(
+    `SELECT 1 FROM stock_movements WHERE shop_id=$1 AND invoice_line_id=ANY($2::uuid[])
+       AND kind IN ('RETURN','REFUND') LIMIT 1`,
+    [shopId,lines.map(l=>l.id)]);
+  if(previouslyReturned.rowCount)error('ALREADY_RESTOCKED','এই অর্ডারের স্টক আগে ফেরত হয়েছে');
+
+  const products=await lockProducts(tx,shopId,lines.filter(l=>
+    Number(l.reserved_pieces)>0||(salePieces.get(l.id)??0)>0).map(l=>l.product_id!));
+  const released=new Map<string,number>(),restocked=new Map<string,number>();
+  const effects:Array<{invoiceLineId:string;releasedPieces:number;restockedPieces:number}>=[];
+  for(const line of [...lines].sort((a,b)=>
+    (a.product_id??'').localeCompare(b.product_id??'')||a.id.localeCompare(b.id))){
+    const reserved=numericPieces(line.reserved_pieces,'line reserved');
+    const restore=salePieces.get(line.id)??0;
+    if((reserved||restore)&&!line.product_id)
+      error('STOCK_INTEGRITY','স্টক মুভমেন্টে পণ্য নেই');
+    if(reserved||restore){
+      const product=products.get(line.product_id!)!;
+      const before=balance(product);
+      const next=before.physicalPieces+restore;
+      if(next>MAX_PIECES||reserved>before.reservedPieces)
+        error('STOCK_OVERFLOW','ফেরত পণ্যের স্টক নিরাপদ সীমার বাইরে');
+      const changed=await tx.query(
+        `UPDATE catalog_products
+         SET reserved_pieces=reserved_pieces-$3,stock_on_hand=stock_on_hand+$4,updated_at=now()
+         WHERE shop_id=$1 AND id=$2 AND reserved_pieces >= $3
+           AND stock_on_hand+$4 <= $5 RETURNING id`,
+        [shopId,line.product_id,reserved,restore,MAX_PIECES]);
+      if(changed.rowCount!==1)error('STOCK_CONCURRENT_CHANGE','স্টক ফেরতের সময় হিসাব বদলে গেছে');
+      product.stock_on_hand=String(next);
+      product.reserved_pieces=String(before.reservedPieces-reserved);
+      if(reserved)released.set(line.product_id!, (released.get(line.product_id!)??0)+reserved);
+      if(restore)restocked.set(line.product_id!, (restocked.get(line.product_id!)??0)+restore);
+    }
+    if(reserved){
+      const changed=await tx.query(
+        `UPDATE invoice_lines SET reserved_pieces=0 WHERE shop_id=$1 AND invoice_id=$2
+         AND id=$3 AND reserved_pieces=$4 RETURNING id`,
+        [shopId,invoiceId,line.id,reserved]);
+      if(changed.rowCount!==1)error('STOCK_CONCURRENT_CHANGE','রিজার্ভ লাইন বদলে গেছে');
+    }
+    await tx.query(
+      `INSERT INTO invoice_order_return_lines
+       (shop_id,return_id,invoice_id,invoice_line_id,quantity,released_pieces,physical_restocked_pieces)
+       VALUES($1,$2,$3,$4,$5::numeric,$6,$7)`,
+      [shopId,returnId,invoiceId,line.id,line.quantity,reserved,restore]);
+    if(restore){
+      const product=products.get(line.product_id!)!;
+      const after=Number(product.stock_on_hand);
+      await tx.query(
+        `INSERT INTO stock_movements
+         (shop_id,product_id,actor_user_id,kind,delta_pieces,before_pieces,after_pieces,
+          reason,invoice_line_id,order_return_id)
+         VALUES($1,$2,$3,'RETURN',$4,$5,$6,$7,$8,$9)`,
+        [shopId,line.product_id,actorId,restore,after-restore,after,
+          'শারীরিকভাবে ফেরত পেয়ে যাচাই করা tracked-order return',line.id,returnId]);
+    }
+    effects.push({invoiceLineId:line.id,releasedPieces:reserved,restockedPieces:restore});
+  }
+  return {releasedByProduct:[...released].map(([productId,pieces])=>({productId,pieces})),
+    restockedByProduct:[...restocked].map(([productId,pieces])=>({productId,pieces})),effects};
+}
+
 /** Replacement hook for legacy applySaleStock: barcodes and legacy SALE/VOID stay unchanged. */
 export async function applyReservationAwareImmediateSale(
   tx:OrderStockTransaction,shopId:string,actorId:string,lines:ImmediateStockLine[]

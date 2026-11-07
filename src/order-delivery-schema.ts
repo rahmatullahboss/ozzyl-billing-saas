@@ -53,18 +53,29 @@ export const handoverInput=z.strictObject({
   {message:'Duplicate invoice line in handover'});
 export const readyInput=z.strictObject({});
 export const cancelInput=z.strictObject({reason:z.string().trim().min(8).max(300)});
-/** V1: entire prepaid, wholly unhanded order only. No physical receipt/restock. */
-export const orderReturnInput=z.strictObject({
+const fullReturnBase={
   confirmed:z.literal(true),
-  scope:z.literal('FULL_UNDELIVERED'),
   reason:z.string().trim().min(8).max(300),
-  // Full order totals can exceed the per-installment orderMinor limit;
-  // both historical invoice money and refund_records allow safe integers.
+  // Historic invoice totals may exceed a single installment's upper bound.
   expectedCreditMinor:z.number().int().safe().min(1),
-  refundAmountMinor:z.number().int().safe().min(1),
-  method:z.enum(ORDER_PAYMENT_METHODS),
+  refundAmountMinor:z.number().int().safe().min(0),
+  method:z.enum(ORDER_PAYMENT_METHODS).optional(),
   reference:z.string().trim().min(1).max(120).optional()
-});
+};
+/** Preserve the already approved prepaid-undelivered request exactly.
+ * FULL_RETURN additionally requires evidence for every previously handed-over line.
+ * Never infer physical receipt from an earlier handover.
+ */
+export const orderReturnInput=z.discriminatedUnion('scope',[
+  z.strictObject({...fullReturnBase,scope:z.literal('FULL_UNDELIVERED'),method:z.enum(ORDER_PAYMENT_METHODS),
+    refundAmountMinor:z.number().int().safe().min(1)}),
+  z.strictObject({...fullReturnBase,scope:z.literal('FULL_RETURN'),
+    receivedItems:z.array(z.strictObject({
+      invoiceLineId:orderUuid,quantity:orderQuantity,inspected:z.literal(true)
+    })).max(50)
+  }).refine(x=>new Set(x.receivedItems.map(i=>i.invoiceLineId)).size===x.receivedItems.length,
+    {message:'Duplicate received invoice line',path:['receivedItems']})
+]);
 export const orderListQuery=z.strictObject({
   q:z.string().trim().max(120).optional(),
   attention:z.enum(['DUE','DELIVERY','OVERDUE','COMPLETED']).optional(),

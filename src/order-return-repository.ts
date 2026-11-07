@@ -9,7 +9,7 @@ import {releaseFullyPaidUndeliveredOrderStock} from './order-stock-engine.js';
  * Caller owns scopedTx and idempotency. Original money, payments and handovers are immutable.
  */
 export async function returnUndeliveredOrder(
-  tx:OrderTx,actor:ShopActor,invoiceId:string,input:z.infer<typeof orderReturnInput>
+  tx:OrderTx,actor:ShopActor,invoiceId:string,input:Extract<z.infer<typeof orderReturnInput>,{scope:'FULL_UNDELIVERED'}>
 ){
   await recheckOrderActor(tx,actor,true,true);
   const shop=actor.shopId;
