@@ -49,6 +49,15 @@ Optional credit, later collections and partial/later handovers are now implement
 
 ## Reliability limits and next work
 
+**A01 candidate, unverified/unreleased (2026-11-07):** owner-only
+`POST /api/shops/:shopId/orders/:invoiceId/returns` supports only a complete,
+fully paid, wholly unhanded tangible order return. The same transaction releases
+reservations without adding physical stock, appends full credit/line evidence
+and an existing manual `refund_records` event, and closes status as `REFUNDED`.
+Partial payment/delivery/return and service credits fail closed. Original money,
+payment and handover history remain intact. Migration 025 and A00 acceptance
+are required; see [A01 Stage 3 verification](production-readiness-20261107/qa/A01-STAGE3-RESULT-BN.md).
+
 Shared transaction helper keeps plain BEGIN for normal writes and uses explicit read-only REPEATABLE READ snapshots in Sales, Expense, Retail Analytics and Customer report paths. Existing tracked-order report also uses REPEATABLE READ but retains its membership row locking. Migrator uses a checksum-locked, ordered version ledger and advisory lock. Bounded waits/retries, full refund-date reporting, nonempty real media recovery and remaining safeguards still need separate acceptance. See [F1–F9 register](50-ENGINEERING-GUARDRAILS-BN.md).
 
 Single-host Compose is not HA. Daily logical backup is not PITR; validate acceptable downtime/data loss and restore. Indexes alone do not establish supported shop count—measure representative query plans, concurrent checkout and report latency.

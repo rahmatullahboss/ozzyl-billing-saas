@@ -9,6 +9,7 @@ import Fastify from 'fastify';
 import cookie from '@fastify/cookie';
 import {ZodError} from 'zod';
 import type {OrderStockPort} from '../src/order-delivery-repository.js';
+import {MIGRATION_FILES} from '../src/migration-manifest.js';
 
 /** REAL PostgreSQL in a separate disposable local container, never shared/production DB. */
 test('Order credit V1: isolated PostgreSQL 18 migration, payment/stock/delivery/RLS/roles',async t=>{
@@ -27,7 +28,7 @@ test('Order credit V1: isolated PostgreSQL 18 migration, payment/stock/delivery/
   const owner=new pg.Client({connectionString:config.ownerUrl});
   await owner.connect();
   const history=await owner.query("SELECT filename,checksum,baselined FROM schema_migrations ORDER BY filename");
-  assert.equal(history.rowCount,20,'All 20 canonical migrations must be recorded');
+  assert.equal(history.rowCount,MIGRATION_FILES.length,'All canonical migrations must be recorded');
   await Promise.all([migrate(),migrate()]); // competing migration processes serialize
   const savedHash=String(history.rows.find(row=>row.filename==='023_order_delivery_credit.sql').checksum);
   try{

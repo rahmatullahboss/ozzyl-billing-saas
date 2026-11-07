@@ -69,6 +69,19 @@ Proposed multi-currency/timezone columns do not exist; receipts/reports use BDT/
 
 ## Required future DB validation
 
+**A01 candidate, not applied/verified:** forward migration
+`025_tracked_order_returns.sql` adds `invoice_order_returns` (one full credit
+per shop/invoice, linked to that invoice's existing refund record) and
+`invoice_order_return_lines` (original whole-line quantity, released reservation,
+physical restock constrained to zero). Both use FORCE RLS, tenant-composite FKs
+and app SELECT/INSERT grants only. It makes no historical backfill or money
+mutation. The application posting boundary validates original discounted total,
+payment sum, no prior refund/handover/stock-sale evidence, then writes the entire
+return atomically. Direct-writer cross-row reconciliation remains part of F5.
+The local retail restore manifest now includes both new tables, customers,
+handovers/lines and the migration ledger; execution remains blocked in the A01
+sandbox. Other production recovery tooling still needs A00 review before release.
+
 Use disposable fresh and restored-copy databases. Check upgrade/re-run, roles/grants, two-tenant RLS/composite-FK rejection; last-unit/payment/refund/retry concurrency; financial/stock reconciliation and recovery manifest. Inspect representative query plans. Record exact SHA/commands/PASS/FAIL/SKIP; unavailable DB is not PASS.
 
 [PostgreSQL RLS](https://www.postgresql.org/docs/18/ddl-rowsecurity.html), [constraints](https://www.postgresql.org/docs/18/ddl-constraints.html), [isolation](https://www.postgresql.org/docs/18/transaction-iso.html).

@@ -53,6 +53,16 @@ export const handoverInput=z.strictObject({
   {message:'Duplicate invoice line in handover'});
 export const readyInput=z.strictObject({});
 export const cancelInput=z.strictObject({reason:z.string().trim().min(8).max(300)});
+/** V1: entire prepaid, wholly unhanded order only. No physical receipt/restock. */
+export const orderReturnInput=z.strictObject({
+  confirmed:z.literal(true),
+  scope:z.literal('FULL_UNDELIVERED'),
+  reason:z.string().trim().min(8).max(300),
+  expectedCreditMinor:orderMinor,
+  refundAmountMinor:orderMinor,
+  method:z.enum(ORDER_PAYMENT_METHODS),
+  reference:z.string().trim().min(1).max(120).optional()
+});
 export const orderListQuery=z.strictObject({
   q:z.string().trim().max(120).optional(),
   attention:z.enum(['DUE','DELIVERY','OVERDUE','COMPLETED']).optional(),
