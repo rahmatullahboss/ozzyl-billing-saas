@@ -179,7 +179,11 @@ test('R10 specialized R02/R06/R09 isolated database gates', {timeout:120_000},as
     const output=(result.stdout??'')+'\n'+(result.stderr??'');
     process.stdout.write(output.slice(-9000));
     assert.equal(result.status,0,'Specialized QA command failed: npx '+args.join(' ')+'; '+String(result.error||output).slice(-1000));
-    if(args.includes('--test'))assert.match(result.stdout??'',/# fail 0/);
+    if(args.includes('--test')){
+      assert.match(result.stdout??'',/# fail 0/);
+      assert.match(result.stdout??'',/# skipped 0/,
+        'A nested gated test was skipped; cannot certify specialized QA');
+    }
   };
   const envBase:NodeJS.ProcessEnv={...process.env,NODE_ENV:'test'};
   // A nested node:test process must not inherit the parent's test-runner context.
@@ -206,13 +210,11 @@ test('R10 specialized R02/R06/R09 isolated database gates', {timeout:120_000},as
       if(mediaCreated)await admin.query('DROP DATABASE "'+mediaName+'" WITH (FORCE)');
     }
 
-    // R09 has a hardcoded DB name. Never touch it if it already exists.
-    const taxName='ozzyl_retail_r09_qa';
-    const existing=await admin.query('SELECT 1 FROM pg_database WHERE datname=$1',[taxName]);
-    if(existing.rowCount){
-      t.diagnostic('R09 not run: fixed-name QA database already exists; refusing to mutate another owner’s data');
-      return;
-    }
+    // R09 must use an independently named disposable database. A previous
+    // fixed-name DB can belong to another agent; never inspect, reuse or drop it.
+    // R09's own guard requires the canonical R08 disposable-test naming
+    // contract. Keep the per-run random name and strict isolated DB flag.
+    const taxName='ozzyl_r08_qa_'+randomUUID().replaceAll('-','').slice(0,16);
     let taxCreated=false;
     try{
       await admin.query('CREATE DATABASE "'+taxName+'"');
@@ -220,7 +222,8 @@ test('R10 specialized R02/R06/R09 isolated database gates', {timeout:120_000},as
       const ownerUrl=new URL(ownBase);ownerUrl.pathname='/'+taxName;
       const appUrl=new URL(appBase);appUrl.pathname='/'+taxName;
       const taxEnv={...envBase,DATABASE_OWNER_URL:ownerUrl.toString(),DATABASE_URL:appUrl.toString(),
-        DATABASE_APP_PASSWORD:config.appPassword,OZZYL_R09_INTEGRATION:'1',OZZYL_TAX_QA_ENABLED:'true'};
+        DATABASE_APP_PASSWORD:config.appPassword,OZZYL_INTEGRATION_QA:'1',
+        OZZYL_R09_INTEGRATION:'1',OZZYL_TAX_QA_ENABLED:'true'};
       safeRun(['tsx','src/migrate.ts'],taxEnv);
       safeRun(['tsx','--test','tests/retail-tax.test.ts'],taxEnv);
     }finally{
