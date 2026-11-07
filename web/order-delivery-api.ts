@@ -7,10 +7,53 @@ import type {PrintPaper} from '../shared/print-profile-contract.js';
 
 // A01's additive detail fields. Older servers omit them and remain fail-closed.
 // Shared DTO/status integration remains owned by A00.
-export type TrackedOrderDetailResponse=BaseOrderDetailResponse&{
-  order:{creditAdjustmentMinor?:number;refundedMinor?:number;netReceivedMinor?:number;adjustedTotalMinor?:number};
+export type TrackedOrderDetailResponse=Omit<BaseOrderDetailResponse,'order'>&{
+  order:Omit<BaseOrderDetailResponse['order'],'lineItems'>&{
+    creditAdjustmentMinor?:number;refundedMinor?:number;netReceivedMinor?:number;adjustedTotalMinor?:number;
+    lineItems:Array<BaseOrderDetailResponse['order']['lineItems'][number]&{
+      returnedQuantity?:string;returnedUnhandedQuantity?:string;
+      returnedReceivedQuantity?:string;netDeliveredQuantity?:string;
+    }>;
+  };
 };
 export type {TrackedOrderListResponse, TrackedOrderFinancialSummary};
+export type TrackedPartialItem={
+  invoiceLineId:string;quantity:string;receivedQuantity:string;
+  inspected:boolean;restockable:boolean;
+};
+export type TrackedPartialReturnInput={
+  confirmed:true;scope:'PARTIAL_ITEMS';reason:string;
+  expectedCreditBeforeMinor:number;expectedCreditMinor:number;
+  refundAmountMinor:number;method?:OrderPaymentMethod;reference?:string;
+  items:TrackedPartialItem[];
+};
+export type TrackedPartialEffect={
+  invoiceLineId:string;releasedPieces:number;restockedPieces:number;
+  returnedQuantity:string;receivedQuantity:string;creditMinor:string;
+};
+export type TrackedPartialReturnRecord={
+  scope:'PARTIAL_ITEMS';status:'POSTED'|'REFUNDED';returnId:string;invoiceId:string;
+  creditMinor:number;refundAmountMinor:number;
+  cumulativeCreditMinor:number;cumulativeRefundMinor:number;
+  adjustedTotalMinor:number;netReceivedMinor:number;dueMinor:number;
+  refundId:string|null;method:OrderPaymentMethod|null;reference:string|null;
+  recordedAt:string;recordedOnly:boolean;externalReversalExecuted:false;
+  effects:TrackedPartialEffect[];allReturned:boolean;replayed:boolean;
+};
+/** Proposed A00 read-only quote contract. NO mutation endpoint is enabled
+ * until the authenticated backend returns a validated quote tied to this draft.
+ */
+export type TrackedPartialQuoteDraft={
+  scope:'PARTIAL_ITEMS';items:TrackedPartialItem[];refundAmountMinor:number;
+};
+export type TrackedPartialQuote={
+  scope:'PARTIAL_ITEMS';invoiceId:string;orderUpdatedAt:string;
+  expectedCreditBeforeMinor:number;expectedCreditMinor:number;refundAmountMinor:number;
+  cumulativeCreditMinor:number;cumulativeRefundMinor:number;
+  adjustedTotalMinor:number;netReceivedMinor:number;dueMinor:number;
+  allReturned:boolean;items:TrackedPartialItem[];
+  effects:TrackedPartialEffect[];quotedAt:string;verified:true;
+};
 export type TrackedReturnInput={
   confirmed:true;scope:'FULL_UNDELIVERED';reason:string;
   expectedCreditMinor:number;refundAmountMinor:number;method:OrderPaymentMethod;reference?:string;
@@ -18,19 +61,21 @@ export type TrackedReturnInput={
   confirmed:true;scope:'FULL_RETURN';reason:string;
   expectedCreditMinor:number;refundAmountMinor:number;method?:OrderPaymentMethod;reference?:string;
   receivedItems:Array<{invoiceLineId:string;quantity:string;inspected:true}>;
-};
+}|TrackedPartialReturnInput;
 type ReturnResultBase={
-  returnId:string;invoiceId:string;status:'REFUNDED';
-  creditMinor:number;refundAmountMinor:number;dueMinor:0;
-  reference:string|null;recordedAt:string;externalReversalExecuted:false;
-  releasedByProduct:Array<{productId:string;pieces:number}>;replayed:boolean;
+  returnId:string;invoiceId:string;creditMinor:number;refundAmountMinor:number;
+  reference:string|null;recordedAt:string;externalReversalExecuted:false;replayed:boolean;
 };
 export type TrackedReturnRecord=ReturnResultBase&(
-  {scope:'FULL_UNDELIVERED';refundId:string;method:OrderPaymentMethod;
-   recordedOnly:true;physicalRestockedPieces:0}
-  |{scope:'FULL_RETURN';refundId:string|null;method:OrderPaymentMethod|null;
+  {scope:'FULL_UNDELIVERED';status:'REFUNDED';dueMinor:0;
+   refundId:string;method:OrderPaymentMethod;recordedOnly:true;physicalRestockedPieces:0;
+   releasedByProduct:Array<{productId:string;pieces:number}>}
+  |{scope:'FULL_RETURN';status:'REFUNDED';dueMinor:0;
+   refundId:string|null;method:OrderPaymentMethod|null;
    recordedOnly:boolean;physicalRestockedPieces:number;
+   releasedByProduct:Array<{productId:string;pieces:number}>;
    restockedByProduct:Array<{productId:string;pieces:number}>}
+  |TrackedPartialReturnRecord
 );
 export type TrackedReturnMode=TrackedReturnInput['scope'];
 /** Exact thousandths, never use floating point for return/stock eligibility. */
@@ -191,28 +236,193 @@ export async function returnTrackedOrder(shopId:string,id:string,body:TrackedRet
     Array.isArray(parts)&&parts.every(p=>p&&typeof p.productId==='string'&&p.productId.length>0&&
       Number.isSafeInteger(p.pieces)&&p.pieces>=0);
   const sum=(parts:Array<{pieces:number}>)=>parts.reduce((n,p)=>n+BigInt(p.pieces),0n);
-  if(!result||result.invoiceId!==id||result.status!=='REFUNDED'||result.scope!==body.scope||
-    typeof result.replayed!=='boolean'||result.creditMinor!==body.expectedCreditMinor||
-    result.refundAmountMinor!==body.refundAmountMinor||result.dueMinor!==0||
+  if(!result||result.invoiceId!==id||result.scope!==body.scope||
+    typeof result.replayed!=='boolean'||
+    result.creditMinor!==body.expectedCreditMinor||
+    result.refundAmountMinor!==body.refundAmountMinor||
     result.reference!==(body.reference??null)||
     result.externalReversalExecuted!==false||
     typeof result.returnId!=='string'||!result.returnId||
-    typeof result.recordedAt!=='string'||!Number.isFinite(Date.parse(result.recordedAt))||
-    !validProducts(result.releasedByProduct)||sum(result.releasedByProduct)>BigInt(Number.MAX_SAFE_INTEGER)||
-    !Number.isSafeInteger(result.physicalRestockedPieces)||result.physicalRestockedPieces<0)
+    typeof result.recordedAt!=='string'||!Number.isFinite(Date.parse(result.recordedAt)))
     throw new Error('রিটার্নের নিশ্চিত ফল পাওয়া যায়নি');
-  if(body.scope==='FULL_UNDELIVERED'){
-    if(result.scope!=='FULL_UNDELIVERED'||result.recordedOnly!==true||result.method!==body.method||
-      typeof result.refundId!=='string'||!result.refundId||result.physicalRestockedPieces!==0)
-      throw new Error('রিটার্নের নিশ্চিত ফল পাওয়া যায়নি');
+  if(body.scope==='PARTIAL_ITEMS'){
+    if(result.scope!=='PARTIAL_ITEMS'||!validPartialReturnResponse(body,result))
+      throw new Error('আংশিক রিটার্নের নিশ্চিত ফল পাওয়া যায়নি');
   }else{
-    if(result.scope!=='FULL_RETURN'||result.method!==(body.method??null)||
-      result.recordedOnly!==(body.refundAmountMinor>0)||
-      (body.refundAmountMinor>0?(typeof result.refundId!=='string'||!result.refundId):result.refundId!==null)||
-      !validProducts(result.restockedByProduct)||
-      sum(result.restockedByProduct)!==BigInt(result.physicalRestockedPieces)||
-      (!body.receivedItems.length&&result.physicalRestockedPieces!==0))
+    if(result.scope==='PARTIAL_ITEMS')throw new Error('রিটার্নের নিশ্চিত ফল পাওয়া যায়নি');
+    if(result.status!=='REFUNDED'||result.dueMinor!==0||
+      !validProducts(result.releasedByProduct)||
+      sum(result.releasedByProduct)>BigInt(Number.MAX_SAFE_INTEGER)||
+      !Number.isSafeInteger(result.physicalRestockedPieces)||result.physicalRestockedPieces<0)
       throw new Error('রিটার্নের নিশ্চিত ফল পাওয়া যায়নি');
+    if(body.scope==='FULL_UNDELIVERED'){
+      if(result.scope!=='FULL_UNDELIVERED'||result.recordedOnly!==true||result.method!==body.method||
+        typeof result.refundId!=='string'||!result.refundId||result.physicalRestockedPieces!==0)
+        throw new Error('রিটার্নের নিশ্চিত ফল পাওয়া যায়নি');
+    }else{
+      if(result.scope!=='FULL_RETURN'||result.method!==(body.method??null)||
+        result.recordedOnly!==(body.refundAmountMinor>0)||
+        (body.refundAmountMinor>0?(typeof result.refundId!=='string'||!result.refundId):result.refundId!==null)||
+        !validProducts(result.restockedByProduct)||
+        sum(result.restockedByProduct)!==BigInt(result.physicalRestockedPieces)||
+        (!body.receivedItems.length&&result.physicalRestockedPieces!==0))
+        throw new Error('রিটার্নের নিশ্চিত ফল পাওয়া যায়নি');
+    }
   }
   return result;
+}
+
+/** 027 cumulative amounts stay in integers; a bad 2xx is an UNKNOWN COMMIT
+ * and must be retried with the same frozen key, never counted as success. */
+export function validPartialReturnResponse(body:TrackedPartialReturnInput,result:TrackedPartialReturnRecord):boolean{
+  const safe=(n:unknown)=>typeof n==='number'&&Number.isSafeInteger(n)&&n>=0;
+  if(result.scope!=='PARTIAL_ITEMS'||!['POSTED','REFUNDED'].includes(result.status)||
+    ![result.creditMinor,result.refundAmountMinor,result.cumulativeCreditMinor,
+      result.cumulativeRefundMinor,result.adjustedTotalMinor,result.netReceivedMinor,result.dueMinor]
+      .every(safe)||result.creditMinor<=0||
+    result.cumulativeCreditMinor!==body.expectedCreditBeforeMinor+result.creditMinor||
+    result.cumulativeRefundMinor<result.refundAmountMinor||
+    result.adjustedTotalMinor<result.netReceivedMinor||
+    result.dueMinor!==result.adjustedTotalMinor-result.netReceivedMinor||
+    result.allReturned!==(result.status==='REFUNDED')||
+    (result.allReturned&&result.dueMinor!==0)||
+    result.recordedOnly!==(result.refundAmountMinor>0)||
+    result.method!==(body.refundAmountMinor>0?(body.method??null):null)||
+    (body.refundAmountMinor>0?!(typeof result.refundId==='string'&&result.refundId):
+      result.refundId!==null)||
+    !Array.isArray(result.effects)||result.effects.length!==body.items.length)
+    return false;
+  const used=new Set<string>();let sum=0n;
+  for(const e of result.effects){
+    const item=body.items.find(i=>i.invoiceLineId===e.invoiceLineId);
+    const returned=trackedQuantityMilli(e.returnedQuantity),received=trackedQuantityMilli(e.receivedQuantity);
+    const credit=typeof e.creditMinor==='string'&&/^\d+$/.test(e.creditMinor)?BigInt(e.creditMinor):null;
+    if(!item||used.has(e.invoiceLineId)||!safe(e.releasedPieces)||!safe(e.restockedPieces)||
+      returned===null||received===null||received>returned||credit===null||
+      returned!==trackedQuantityMilli(item.quantity)||
+      received!==trackedQuantityMilli(item.receivedQuantity))return false;
+    used.add(e.invoiceLineId);sum+=credit;
+    if(item.receivedQuantity==='0'&&e.restockedPieces!==0)return false;
+    if(!item.restockable&&e.restockedPieces!==0)return false;
+  }
+  return sum===BigInt(result.creditMinor);
+}
+export function trackedPartialAvailability(detail:TrackedOrderDetailResponse,role:'OWNER'|'CASHIER',active:boolean):
+  {enabled:boolean;reason:string}{
+  const deny=(reason:string)=>({enabled:false,reason});
+  const o=detail.order;
+  if(role!=='OWNER')return deny('আংশিক রিটার্ন শুধু মালিক করতে পারবেন।');
+  if(!active)return deny('সাবস্ক্রিপশন সক্রিয় নয়।');
+  if(o.status!=='POSTED')return deny('এই মেমো বন্ধ; নতুন partial return সম্ভব নয়।');
+  if(!Number.isSafeInteger(o.totalMinor)||o.totalMinor<=0||
+    !Number.isSafeInteger(o.receivedMinor)||o.receivedMinor<0||o.receivedMinor>o.totalMinor||
+    !Number.isSafeInteger(o.creditAdjustmentMinor)||o.creditAdjustmentMinor!<0||
+    !Number.isSafeInteger(o.refundedMinor)||o.refundedMinor!<0||
+    !Number.isSafeInteger(o.netReceivedMinor)||o.netReceivedMinor!<0||
+    !Number.isSafeInteger(o.adjustedTotalMinor)||o.adjustedTotalMinor!<0||
+    !Number.isSafeInteger(o.dueMinor)||o.dueMinor<0)
+    return deny('সার্ভারের আর্থিক ইতিহাস যাচাই করা যাচ্ছে না।');
+  const net=o.receivedMinor-o.refundedMinor!;
+  const adj=o.totalMinor-o.creditAdjustmentMinor!;
+  if(adj!==o.adjustedTotalMinor||net!==o.netReceivedMinor||adj-net!==o.dueMinor||
+    net<0||adj<net||!Number.isSafeInteger(o.discountMinor)||o.discountMinor<0||
+    o.paymentStatus!==(net===0?'UNPAID':net===adj?'PAID':'PARTIAL'))
+    return deny('আর্থিক credit, refund বা বকেয়া হিসাব মিলছে না।');
+  if(!Array.isArray(o.lineItems)||o.lineItems.length===0||o.lineItems.length>50||
+    !Array.isArray(detail.payments)||!Array.isArray(detail.handovers)||
+    o.lineItems.some(l=>!l.requiresDelivery||!Number.isSafeInteger(l.lineTotalMinor)||l.lineTotalMinor<0)||
+    new Set(o.lineItems.map(l=>l.id)).size!==o.lineItems.length||
+    o.lineItems.reduce((n,l)=>n+BigInt(l.lineTotalMinor),0n)-BigInt(o.discountMinor)!==BigInt(o.totalMinor)||
+    detail.payments.some(p=>!Number.isSafeInteger(p.amountMinor)||p.amountMinor<=0)||
+    detail.payments.reduce((n,p)=>n+BigInt(p.amountMinor),0n)!==BigInt(o.receivedMinor))
+    return deny('মূল বিল বা পেমেন্টের উৎসতথ্য মিলছে না।');
+  const handed=new Map<string,bigint>();
+  for(const h of detail.handovers){
+    if(!Array.isArray(h.items)||!h.items.length)return deny('ডেলিভারি ইতিহাস অসম্পূর্ণ।');
+    for(const item of h.items){
+      const qty=trackedQuantityMilli(item.quantity);
+      if(qty===null||qty<=0n)return deny('ডেলিভারি পরিমাণ যাচাই হয়নি।');
+      handed.set(item.invoiceLineId,(handed.get(item.invoiceLineId)??0n)+qty);
+    }
+  }
+  let hasAvailable=false;
+  for(const l of o.lineItems){
+    const original=trackedQuantityMilli(l.quantity),delivered=trackedQuantityMilli(l.deliveredQuantity);
+    const returned=trackedQuantityMilli(l.returnedQuantity??''),unhanded=trackedQuantityMilli(l.returnedUnhandedQuantity??'');
+    const received=trackedQuantityMilli(l.returnedReceivedQuantity??''),netDelivered=trackedQuantityMilli(l.netDeliveredQuantity??'');
+    if(original===null||original<=0n||delivered===null||returned===null||unhanded===null||
+      received===null||netDelivered===null||
+      delivered>original||returned!==unhanded+received||
+      received>delivered||unhanded>original-delivered||
+      netDelivered!==delivered-received||
+      (handed.get(l.id)??0n)!==delivered||
+      !Number.isSafeInteger(l.reservedPieces)||l.reservedPieces<0)
+      return deny('পণ্যের রিটার্ন ও মূল ডেলিভারি ইতিহাস মিলছে না।');
+    if(original>returned)hasAvailable=true;
+  }
+  if([...handed.keys()].some(id=>!o.lineItems.some(l=>l.id===id)))
+    return deny('ভিন্ন মেমোর ডেলিভারি রেকর্ড পাওয়া গেছে।');
+  return hasAvailable?{enabled:true,reason:''}:deny('সব পণ্য ফেরত দেওয়া হয়েছে।');
+}
+/** Exact, lossless poisha conversion; no Number floating-point arithmetic. */
+export function partialRefundMinor(input:string):number|null{
+  if(!/^(?:0|[1-9]\d{0,13})(?:\.\d{1,2})?$/.test(input))return null;
+  const [whole,frac='']=input.split('.');
+  const amount=BigInt(whole)*100n+BigInt(frac.padEnd(2,'0'));
+  return amount<=BigInt(Number.MAX_SAFE_INTEGER)?Number(amount):null;
+}
+export function quantityFromMilli(n:bigint):string{
+  if(n<0n)return '0';
+  return String(n/1000n)+(n%1000n===0n?'':'.'+String(n%1000n).padStart(3,'0').replace(/0+$/,''));
+}
+/** Validates authenticated server quote against full immutable draft/state.
+ * This is NOT a local money-quote calculator. No verified quote -> no submit. */
+export function acceptPartialQuote(detail:TrackedOrderDetailResponse,draft:TrackedPartialQuoteDraft,
+  value:unknown):TrackedPartialQuote|null{
+  if(!value||typeof value!=='object')return null;
+  const q=value as TrackedPartialQuote,o=detail.order;
+  const safe=(n:unknown)=>typeof n==='number'&&Number.isSafeInteger(n)&&n>=0;
+  if(q.verified!==true||q.scope!=='PARTIAL_ITEMS'||q.invoiceId!==o.invoiceId||
+    q.orderUpdatedAt!==o.updatedAt||!Number.isFinite(Date.parse(q.quotedAt))||
+    ![q.expectedCreditBeforeMinor,q.expectedCreditMinor,q.refundAmountMinor,
+      q.cumulativeCreditMinor,q.cumulativeRefundMinor,q.adjustedTotalMinor,
+      q.netReceivedMinor,q.dueMinor].every(safe)||
+    q.expectedCreditMinor<=0||q.refundAmountMinor!==draft.refundAmountMinor||
+    q.expectedCreditBeforeMinor!==o.creditAdjustmentMinor||
+    q.cumulativeCreditMinor!==q.expectedCreditBeforeMinor+q.expectedCreditMinor||
+    q.cumulativeRefundMinor!==o.refundedMinor!+q.refundAmountMinor||
+    q.adjustedTotalMinor!==o.totalMinor-q.cumulativeCreditMinor||
+    q.netReceivedMinor!==o.receivedMinor-q.cumulativeRefundMinor||
+    q.dueMinor!==q.adjustedTotalMinor-q.netReceivedMinor||q.dueMinor<0||
+    q.allReturned&&(q.adjustedTotalMinor!==0||q.netReceivedMinor!==0)||
+    !Array.isArray(q.items)||q.items.length!==draft.items.length||
+    !Array.isArray(q.effects)||q.effects.length!==draft.items.length)return null;
+  const seen=new Set<string>();let credit=0n;
+  for(const item of q.items){
+    const wanted=draft.items.find(x=>x.invoiceLineId===item.invoiceLineId);
+    if(!wanted||seen.has(item.invoiceLineId)||
+      trackedQuantityMilli(item.quantity)!==trackedQuantityMilli(wanted.quantity)||
+      trackedQuantityMilli(item.receivedQuantity)!==trackedQuantityMilli(wanted.receivedQuantity)||
+      item.inspected!==wanted.inspected||item.restockable!==wanted.restockable)return null;
+    seen.add(item.invoiceLineId);
+    const effect=q.effects.find(e=>e.invoiceLineId===item.invoiceLineId);
+    if(!effect||!safe(effect.releasedPieces)||!safe(effect.restockedPieces)||
+      trackedQuantityMilli(effect.returnedQuantity)!==trackedQuantityMilli(item.quantity)||
+      trackedQuantityMilli(effect.receivedQuantity)!==trackedQuantityMilli(item.receivedQuantity)||
+      (!item.restockable&&effect.restockedPieces!==0)||
+      (trackedQuantityMilli(item.receivedQuantity)===0n&&effect.restockedPieces!==0)||
+      !/^\d+$/.test(effect.creditMinor))return null;
+    credit+=BigInt(effect.creditMinor);
+  }
+  return credit===BigInt(q.expectedCreditMinor)?q:null;
+}
+export function requestPartialQuote(shopId:string,id:string,detail:TrackedOrderDetailResponse,draft:TrackedPartialQuoteDraft){
+  // Backend currently returns 404 until A00 implements this read-only POST.
+  // Unlike the return POST this call must not create any financial/stock event.
+  return orderApi<unknown>(shopId,'/orders/'+encodeURIComponent(id)+'/returns/preview',
+    {method:'POST',body:draft}).then(value=>{
+      const q=acceptPartialQuote(detail,draft,value);
+      if(!q)throw new Error('সার্ভারের যাচাইকৃত রিটার্ন quote পাওয়া যায়নি');
+      return q;
+    });
 }

@@ -6,12 +6,13 @@ import type {OrderPaymentMethod,TrackedOrderDto,TrackedOrderHandoverInput} from 
 import {
   cancelTrackedOrder,collectTrackedPayment,dhakaDate,getOrderSummary,getTrackedOrder,
   handoverTrackedOrder,listTrackedOrders,newOrderKey,getSavedOrderPaper,OrderRequestError,readyTrackedOrder,
-  trackedReturnAvailability,type TrackedReturnRecord,type CreateOrderReply,type TrackedOrderDetailResponse,type TrackedOrderFinancialSummary,type TrackedOrderListResponse,type OrderAttentionFilter
+  trackedReturnAvailability,trackedPartialAvailability,trackedQuantityMilli,quantityFromMilli,type TrackedReturnRecord,type CreateOrderReply,type TrackedOrderDetailResponse,type TrackedOrderFinancialSummary,type TrackedOrderListResponse,type OrderAttentionFilter
 } from './order-delivery-api.js';
 import {TrackedOrderPrint,type TrackedPrintMode} from './TrackedOrderPrint.js';
 
 import type {PrintPaper} from '../shared/print-profile-contract.js';
 import {TrackedReturnDialog} from './retail/RefundDialog.js';
+const PartialReturnDialog=React.lazy(()=>import('./retail/PartialReturnDialog.js').then(m=>({default:m.PartialReturnDialog})));
 import './tracked-orders.css';
 
 type Operation={kind:'payment'|'handover'|'ready'|'cancel';key:string;body:unknown;orderId:string};
@@ -20,8 +21,12 @@ const deliveryLabel=(status:TrackedOrderDto['deliveryStatus'])=>
   status==='DELIVERED'?'সম্পূর্ণ দেওয়া':status==='PARTIAL'?'আংশিক দেওয়া':status==='NOT_REQUIRED'?'ডেলিভারি নেই':'ডেলিভারি বাকি';
 const payLabel=(status:TrackedOrderDto['paymentStatus'])=>
   status==='PAID'?'পরিশোধিত':status==='PARTIAL'?'কিছু টাকা বাকি':'টাকা বাকি';
-const remaining=(l:TrackedOrderDto['lineItems'][number])=>
-  Math.max(0,Math.round((Number(l.quantity)-Number(l.deliveredQuantity))*1000))/1000;
+const remaining=(l:TrackedOrderDto['lineItems'][number])=>{
+  const original=trackedQuantityMilli(l.quantity)??0n;
+  const delivered=trackedQuantityMilli(l.deliveredQuantity)??0n;
+  const returned=trackedQuantityMilli((l as typeof l&{returnedUnhandedQuantity?:string}).returnedUnhandedQuantity??'0')??0n;
+  return Number(original>delivered+returned?original-delivered-returned:0n)/1000;
+};
 const numberText=(v:number)=>v.toFixed(3).replace(/\.?0+$/,'')||'0';
 
 export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
@@ -41,15 +46,16 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
   const [quantities,setQuantities]=useState<Record<string,string>>({});
   const [printTarget,setPrintTarget]=useState<PrintTarget|null>(null);
   const [paper,setPaper]=useState<PrintPaper>('POS80');
-  const [returnOpen,setReturnOpen]=useState(false),[returnedId,setReturnedId]=useState<string|null>(null);
+  const [returnOpen,setReturnOpen]=useState(false),[partialOpen,setPartialOpen]=useState(false),[returnedId,setReturnedId]=useState<string|null>(null);
   const [returnBlockedId,setReturnBlockedId]=useState<string|null>(null);
   useEffect(()=>{let active=true;
     if(role!=='OWNER')return;
     void getSavedOrderPaper(shopId).then(value=>{if(active)setPaper(value);}).catch(()=>{});
     return ()=>{active=false;};
   },[shopId,role]);
+  const partialEntryRef=useRef<HTMLButtonElement|null>(null);
   const attempt=useRef<Operation|null>(null);
-  const frozen=busy||Boolean(attempt.current)||returnOpen;
+  const frozen=busy||Boolean(attempt.current)||returnOpen||partialOpen;
   async function refresh(p=page,q=searched,f=attention){
     if(role!=='OWNER')return;
     setLoading(true);
@@ -59,7 +65,7 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
     }catch(e){setError((e as Error).message);}
     finally{setLoading(false);}
   }
-  useEffect(()=>{setSelected(null);setList(null);setSummary(null);setReturnOpen(false);setReturnedId(null);void refresh(1,'');},[shopId,role]);
+  useEffect(()=>{setSelected(null);setList(null);setSummary(null);setReturnOpen(false);setPartialOpen(false);setReturnedId(null);void refresh(1,'');},[shopId,role]);
   async function selectOrder(id:string){
     if(frozen||role!=='OWNER')return;
     setLoading(true);setError('');setNotice('');
@@ -145,23 +151,41 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
     window.requestAnimationFrame(()=>window.print());
   }
   function onReturnRecorded(record:TrackedReturnRecord){
+    // A successful partial event keeps the rest of the order active. Freeze further
+    // writes until fresh authoritative detail is retrieved (or operator reopens).
     setReturnedId(record.invoiceId);
-    setNotice('পূর্ণ রিটার্ন রেকর্ড হয়েছে · '+record.returnId+' · '+record.recordedAt+'। প্রদানকারীর স্বয়ংক্রিয় টাকা ফেরত নয়।');
-    // The POST already succeeded. A failed GET must never become a fresh POST.
+    setNotice((record.scope==='PARTIAL_ITEMS'?'পণ্যভিত্তিক রিটার্ন':'পূর্ণ রিটার্ন')+
+      ' রেকর্ড হয়েছে · '+record.returnId+' · '+record.recordedAt+
+      '। প্রদানকারীর স্বয়ংক্রিয় টাকা ফেরত নয়।');
     void getTrackedOrder(shopId,record.invoiceId).then(detail=>{
+      const fresh=record.scope==='PARTIAL_ITEMS'
+        ?detail.order.creditAdjustmentMinor===record.cumulativeCreditMinor&&
+          detail.order.refundedMinor===record.cumulativeRefundMinor&&
+          detail.order.dueMinor===record.dueMinor&&detail.order.status===record.status
+        :detail.order.status==='REFUNDED';
+      if(!fresh){
+        setReturnBlockedId(record.invoiceId);
+        setError('রিটার্ন রেকর্ড হয়েছে; সার্ভারের নতুন হিসাব এখনো মেলেনি। মেমোটি আবার খুলুন; নতুন রিটার্ন করবেন না।');
+        return;
+      }
       setSelected(current=>current?.order.invoiceId===record.invoiceId?detail:current);
-    }).catch(()=>setError('রিটার্ন রেকর্ড হয়েছে; হালনাগাদ মেমো আনা যায়নি। মেমোটি আবার খুলুন; আরেকটি রিটার্ন করবেন না।'));
+      setReturnedId(detail.order.status==='POSTED'?null:record.invoiceId);
+      setReturnBlockedId(null);
+    }).catch(()=>{setReturnBlockedId(record.invoiceId);
+      setError('রিটার্ন রেকর্ড হয়েছে; হালনাগাদ মেমো আনা যায়নি। মেমোটি আবার খুলুন; নতুন রিটার্ন করবেন না।');});
     void refresh();
   }
   const order=selected?.order;
   const editable=active&&order?.status==='POSTED'&&order.invoiceId!==returnedId;
   const returned=String(order?.status)==='REFUNDED'||order?.invoiceId===returnedId;
   const returnAvailability=selected?trackedReturnAvailability(selected,role,active):{enabled:false,reason:''};
+  const partialAvailability=selected?trackedPartialAvailability(selected,role,active):{enabled:false,reason:''};
   const returnedMoney=(value:number|undefined)=>value!==undefined&&Number.isSafeInteger(value)&&value>=0?formatBDT(value):'যাচাই হয়নি';
-  const paymentPercent=order&&order.totalMinor>0?Math.max(0,Math.min(100,Math.round(order.receivedMinor/order.totalMinor*100))):0;
+  const paymentPercent=order&&(order.adjustedTotalMinor??order.totalMinor)>0?
+    Math.max(0,Math.min(100,Math.round((order.netReceivedMinor??order.receivedMinor)/(order.adjustedTotalMinor??order.totalMinor)*100))):0;
   const deliverable=order?.lineItems.filter(l=>l.requiresDelivery)??[];
-  const totalQty=deliverable.reduce((sum,l)=>sum+Number(l.quantity),0);
-  const deliveredQty=deliverable.reduce((sum,l)=>sum+Number(l.deliveredQuantity),0);
+  const totalQty=deliverable.reduce((sum,l)=>sum+Number(l.quantity)-Number((l as typeof l&{returnedQuantity?:string}).returnedQuantity??'0'),0);
+  const deliveredQty=deliverable.reduce((sum,l)=>sum+Number((l as typeof l&{netDeliveredQuantity?:string}).netDeliveredQuantity??l.deliveredQuantity),0);
   const deliveryPercent=totalQty>0?Math.max(0,Math.min(100,Math.round(deliveredQty/totalQty*100))):100;
   if(role!=='OWNER')return null;
   return <>
@@ -228,17 +252,26 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
               <span>{returned?'মূল বিল:':'মোট:'} <b>{formatBDT(order!.totalMinor)}</b></span><span>{returned?'মূল জমা:':'জমা:'} <b>{formatBDT(order!.receivedMinor)}</b></span>
               <span>বাকি: <b>{formatBDT(order!.dueMinor)}</b></span><span>ডেলিভারি: <b>{returned?'ফেরত':order!.status==='VOIDED'?'বাতিল':deliveryLabel(order!.deliveryStatus)}</b></span>
             </div>
-            {returned&&<div className="tracked-summary-grid" aria-label="রিটার্নের রেকর্ড">
+            {(returned||(order!.creditAdjustmentMinor??0)>0)&&<div className="tracked-summary-grid" aria-label="রিটার্নের রেকর্ড">
               <span>Credit সমন্বয়: <b>{returnedMoney(order!.creditAdjustmentMinor)}</b></span>
               <span>ম্যানুয়াল ফেরতের রেকর্ড: <b>{returnedMoney(order!.refundedMinor)}</b></span>
               <span>সমন্বিত বিল: <b>{returnedMoney(order!.adjustedTotalMinor)}</b></span>
               <span>ফেরতের পর জমা: <b>{returnedMoney(order!.netReceivedMinor)}</b></span>
             </div>}
             <div className="tracked-return-entry">
-              <button type="button" className="secondary" aria-describedby="tracked-return-guidance"
-                disabled={frozen||returned||returnBlockedId===order!.invoiceId||!returnAvailability.enabled} onClick={()=>setReturnOpen(true)}>রিফান্ড / রিটার্ন</button>
-              <p id="tracked-return-guidance">{returned?'পুরো মেমো রিটার্ন রেকর্ড হয়েছে। মূল বিল ও জমার ইতিহাস অপরিবর্তিত; প্রদানকারীর স্বয়ংক্রিয় টাকা ফেরত নয়।':returnBlockedId===order!.invoiceId?'সার্ভারে রিটার্ন চালু নেই বা অনুমতি/অবস্থা বদলেছে। মেমোটি আবার খুলুন; সহায়তায় যোগাযোগ করুন।':returnAvailability.enabled?
-                'পুরো মেমো রিটার্ন: আদায়কৃত টাকা ফেরত, মোট credit সমন্বয়, বাকি শূন্য ও অবশিষ্ট রিজার্ভ মুক্ত। ডেলিভারি করা পণ্য বাস্তবে ফেরত পেয়ে পরীক্ষা করতে হবে। Item-wise partial return এখন সমর্থিত নয়।':returnAvailability.reason}</p>
+              <div className="tracked-return-choices">
+                <button type="button" className="secondary" aria-describedby="tracked-return-guidance"
+                  disabled={frozen||returned||returnBlockedId===order!.invoiceId||!returnAvailability.enabled}
+                  onClick={()=>setReturnOpen(true)}>পুরো মেমো রিটার্ন</button>
+                <button type="button" ref={partialEntryRef} className="secondary" aria-describedby="tracked-partial-guidance"
+                  disabled={frozen||returned||returnBlockedId===order!.invoiceId||!partialAvailability.enabled}
+                  onClick={()=>setPartialOpen(true)}>পণ্যভিত্তিক আংশিক রিটার্ন</button>
+              </div>
+              <p id="tracked-return-guidance">{returned?'রিটার্ন সম্পন্ন; মূল বিল ও পেমেন্ট ইতিহাস অপরিবর্তিত।':
+                returnAvailability.enabled?'পুরো মেমো বন্ধ করতে চাইলে full return ব্যবহার করুন।':returnAvailability.reason}</p>
+              <p id="tracked-partial-guidance">{partialAvailability.enabled?
+                'নির্বাচিত পরিমাণ credit ও stock adjustment হবে; অবশিষ্ট মেমো চালু থাকবে। Verified server quote ছাড়া submit হবে না।':
+                partialAvailability.reason}</p>
             </div>
             {!returned&&<div className="tracked-progress-grid" aria-label="অর্ডারের অগ্রগতি">
               <div className="tracked-progress-card">
@@ -293,6 +326,11 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
     </section>
     {selected&&returnOpen&&createPortal(<TrackedReturnDialog open={returnOpen} shopId={shopId} detail={selected} active={active} role={role}
       onClose={()=>setReturnOpen(false)} onRecorded={onReturnRecorded} onUnavailable={()=>setReturnBlockedId(selected.order.invoiceId)}/>,document.body)}
+    {selected&&partialOpen&&createPortal(<React.Suspense fallback={<div role="status">রিটার্ন ফর্ম লোড হচ্ছে…</div>}>
+      <PartialReturnDialog open={partialOpen} shopId={shopId} detail={selected} active={active} role={role}
+        onClose={()=>{setPartialOpen(false);window.requestAnimationFrame(()=>partialEntryRef.current?.focus());}} onRecorded={onReturnRecorded}
+        onUnavailable={()=>setReturnBlockedId(selected.order.invoiceId)}/>
+      </React.Suspense>,document.body)}
     {printTarget&&createPortal(<TrackedOrderPrint shopName={shopName} detail={printTarget.detail} mode={printTarget.mode} eventId={printTarget.eventId} paper={paper}/>,document.body)}
   </>;
 }

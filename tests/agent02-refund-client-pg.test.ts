@@ -2,7 +2,8 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID,createHash} from 'node:crypto';
 import pg from 'pg';
-import {getTrackedOrder,returnTrackedOrder,trackedReturnAvailability,type TrackedReturnInput} from '../web/order-delivery-api.js';
+import {getTrackedOrder,returnTrackedOrder,trackedReturnAvailability,trackedPartialAvailability,
+  requestPartialQuote,OrderRequestError,type TrackedReturnInput} from '../web/order-delivery-api.js';
 
 /**
  * Native PostgreSQL + real Fastify handlers + frontend API adapter.
@@ -109,4 +110,78 @@ test('Agent02 UI client matches real FULL_RETURN and FULL_UNDELIVERED PostgreSQL
   assert.equal(zero.recordedOnly,false);assert.equal(zero.physicalRestockedPieces,1);
   assert.equal((await owner.query('SELECT count(*)::int AS c FROM refund_records WHERE shop_id=$1 AND invoice_id=$2',
     [shopId,unpaid.id])).rows[0].c,0);
+
+  // 027 client integration: repeat PARTIAL_ITEMS events and no fabricated quote.
+  const selected=await makeOrder(5,10000);
+  assert.equal((await inject('POST','/orders/'+selected.id+'/handovers',{
+    handedOverOn:day,items:[{invoiceLineId:selected.lineId,quantity:'3'}]},randomUUID())).statusCode,200);
+  let current=await getTrackedOrder(shopId,selected.id);
+  assert.equal(trackedPartialAvailability(current,'OWNER',true).enabled,true);
+  assert.equal(trackedPartialAvailability(current,'CASHIER',true).enabled,false);
+  const candidate={scope:'PARTIAL_ITEMS' as const,refundAmountMinor:0,
+    items:[{invoiceLineId:selected.lineId,quantity:'1',receivedQuantity:'0',
+      inspected:false,restockable:false}]};
+  await assert.rejects(requestPartialQuote(shopId,selected.id,current,candidate),e=>
+    e instanceof OrderRequestError&&e.status===404);
+  assert.equal((await owner.query('SELECT count(*)::int AS n FROM invoice_order_partial_returns WHERE shop_id=$1 AND invoice_id=$2',
+    [shopId,selected.id])).rows[0].n,0,'no money/stock POST without server quote');
+  // Adapter response shape only; the UI itself never bypasses quote gating.
+  const unhanded=await returnTrackedOrder(shopId,selected.id,{confirmed:true,scope:'PARTIAL_ITEMS',
+    reason:'Synthetic native client adapter returned unhanded piece',
+    expectedCreditBeforeMinor:0,expectedCreditMinor:5000,refundAmountMinor:0,
+    items:candidate.items},randomUUID());
+  assert.equal(unhanded.scope,'PARTIAL_ITEMS');
+  assert.equal(unhanded.status,'POSTED');assert.equal(unhanded.dueMinor,10000);
+  assert.equal(unhanded.refundId,null);
+  current=await getTrackedOrder(shopId,selected.id);
+  assert.equal(current.order.creditAdjustmentMinor,5000);
+  assert.equal(current.order.lineItems[0].returnedUnhandedQuantity,'1');
+  assert.equal(trackedPartialAvailability(current,'OWNER',true).enabled,true);
+  const damaged=await returnTrackedOrder(shopId,selected.id,{confirmed:true,scope:'PARTIAL_ITEMS',
+    reason:'Synthetic damaged inspected return for adapter',
+    expectedCreditBeforeMinor:5000,expectedCreditMinor:5000,refundAmountMinor:3000,
+    method:'MANUAL_BANK',reference:'QA-NATIVE',
+    items:[{invoiceLineId:selected.lineId,quantity:'1',receivedQuantity:'1',
+      inspected:true,restockable:false}]},randomUUID());
+  assert.equal(damaged.scope,'PARTIAL_ITEMS');
+  assert.equal(damaged.cumulativeCreditMinor,10000);
+  assert.equal(damaged.cumulativeRefundMinor,3000);
+  assert.equal(damaged.dueMinor,8000);assert.equal(damaged.effects[0].restockedPieces,0);
+  current=await getTrackedOrder(shopId,selected.id);
+  assert.equal(current.order.lineItems[0].returnedReceivedQuantity,'1');
+  const restock=await returnTrackedOrder(shopId,selected.id,{confirmed:true,scope:'PARTIAL_ITEMS',
+    reason:'Synthetic inspected sale restock after two prior events',
+    expectedCreditBeforeMinor:10000,expectedCreditMinor:5000,refundAmountMinor:0,
+    items:[{invoiceLineId:selected.lineId,quantity:'1',receivedQuantity:'1',
+      inspected:true,restockable:true}]},randomUUID());
+  assert.equal(restock.scope,'PARTIAL_ITEMS');
+  assert.equal(restock.effects[0].restockedPieces,1);
+  assert.equal(restock.status,'POSTED');
+  assert.equal(restock.dueMinor,3000);
+  const events=await owner.query(
+    'SELECT count(*)::int AS n,COALESCE(SUM(credit_minor),0)::text AS credit FROM invoice_order_partial_returns WHERE shop_id=$1 AND invoice_id=$2',
+    [shopId,selected.id]);
+  assert.deepEqual(events.rows[0],{n:3,credit:'15000'});
+  assert.equal((await owner.query('SELECT count(*)::int AS n FROM refund_records WHERE shop_id=$1 AND invoice_id=$2',
+    [shopId,selected.id])).rows[0].n,1);
+  const stock2=await owner.query('SELECT stock_on_hand::int AS physical,reserved_pieces::int AS reserved FROM catalog_products WHERE shop_id=$1 AND id=$2',
+    [shopId,selected.productId]);
+  assert.deepEqual(stock2.rows[0],{physical:8,reserved:1});
+
+  // Two different keys quoting the same old credit version compete; only one
+  // can commit (native PostgreSQL invoice lock), not two refund/stock entries.
+  const raced=await makeOrder(3,5000);
+  const racedBody:TrackedReturnInput={confirmed:true,scope:'PARTIAL_ITEMS',
+    reason:'Concurrent UI client guard native PostgreSQL',expectedCreditBeforeMinor:0,
+    expectedCreditMinor:5000,refundAmountMinor:0,
+    items:[{invoiceLineId:raced.lineId,quantity:'1',receivedQuantity:'0',
+      inspected:false,restockable:false}]};
+  const settled=await Promise.allSettled([
+    returnTrackedOrder(shopId,raced.id,racedBody,randomUUID()),
+    returnTrackedOrder(shopId,raced.id,racedBody,randomUUID())
+  ]);
+  assert.equal(settled.filter(x=>x.status==='fulfilled').length,1);
+  assert.equal(settled.filter(x=>x.status==='rejected'&&x.reason instanceof OrderRequestError&&x.reason.status===409).length,1);
+  assert.equal((await owner.query('SELECT count(*)::int AS n FROM invoice_order_partial_returns WHERE shop_id=$1 AND invoice_id=$2',
+    [shopId,raced.id])).rows[0].n,1);
 });

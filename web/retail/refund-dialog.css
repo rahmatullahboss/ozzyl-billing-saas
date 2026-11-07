@@ -39,3 +39,33 @@
 .tracked-return-inspection legend{font-size:.88rem;font-weight:700;padding:0 4px}
 .tracked-return-inspection .retail-refund-check{font-weight:500;font-size:.85rem;overflow-wrap:anywhere}
 .tracked-return-inspection .retail-refund-hint{margin-top:0}
+
+/* Same compact modal and keyboard interaction as the existing full-refund UI. */
+.retail-partial-dialog{width:min(680px,calc(100vw - 16px));max-height:min(92dvh,900px)}
+.retail-partial-body{min-width:0;display:grid;gap:12px}
+.retail-partial-body form{min-width:0;display:grid;gap:12px}
+.retail-partial-body form>label{display:grid;gap:4px;min-width:0}
+.retail-partial-body input,.retail-partial-body select,.retail-partial-body textarea{max-width:100%;min-width:0}
+.retail-partial-line{display:grid;gap:10px;min-width:0;padding:10px 0;border-bottom:1px solid var(--border,#d6dae2)}
+.retail-partial-line:last-child{border-bottom:0}
+.retail-partial-line strong,.retail-partial-line small{overflow-wrap:anywhere}
+.retail-partial-line-fields{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.retail-partial-line-fields>label{min-width:0;display:grid;gap:4px}
+.retail-partial-line-fields input{width:100%}
+.retail-partial-dialog .retail-refund-actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
+.retail-partial-dialog .retail-refund-actions button{min-height:44px}
+@media(max-width:440px){
+  .retail-partial-dialog{width:calc(100vw - 12px);max-height:calc(100dvh - 12px)}
+  .retail-partial-line-fields{grid-template-columns:minmax(0,1fr)}
+  .retail-partial-dialog .retail-refund-actions button{flex:1 1 100%;white-space:normal}
+}
+
+@media(max-width:440px){
+  .retail-partial-dialog .retail-refund-actions{
+    display:grid;grid-template-columns:minmax(0,1fr);justify-content:stretch;
+    min-width:0;width:100%;box-sizing:border-box
+  }
+  .retail-partial-dialog .retail-refund-actions button{
+    display:block;min-width:0;width:100%;max-width:100%;overflow-wrap:anywhere
+  }
+}

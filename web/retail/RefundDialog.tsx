@@ -20,7 +20,7 @@ const money=(minor:number)=>{
   return '৳'+(exact/100n).toLocaleString('en-BD')+'.'+(exact%100n).toString().padStart(2,'0');
 };
 // Keep focus inside the financial dialog and restore the entry action on close.
-function useRefundFocus(open:boolean,locked:boolean,onClose:()=>void){
+export function useRefundFocus(open:boolean,locked:boolean,onClose:()=>void){
   const dialog=useRef<HTMLElement|null>(null);
   const state=useRef({locked,onClose});state.current={locked,onClose};
   useEffect(()=>{
@@ -231,7 +231,7 @@ export function TrackedReturnDialog({open,shopId,detail,active,role,onClose,onRe
         <h3>পুরো মেমো রিটার্ন রেকর্ড হয়েছে{record.replayed?' · একই অনুরোধের ফল':''}</h3>
         <p>রিটার্ন: {record.returnId}{record.refundId?' · রিফান্ড: '+record.refundId:''}<br/>রেকর্ডের সময়: {record.recordedAt}</p>
         <p>Credit সমন্বয় {money(record.creditMinor)} · {refunded>0?'ম্যানুয়াল টাকা ফেরতের রেকর্ড '+money(refunded):'কোনো টাকা ফেরত নেই'} · বর্তমান বাকি {money(record.dueMinor)}</p>
-        <p>রিজার্ভ মুক্ত {record.releasedByProduct.reduce((sum,p)=>sum+BigInt(p.pieces),0n).toString()} পিস · যাচাই করে স্টকে ফেরত {record.physicalRestockedPieces} পিস।</p>
+        <p>রিজার্ভ মুক্ত {(record.scope==='PARTIAL_ITEMS'?[]:record.releasedByProduct).reduce((sum,p)=>sum+BigInt(p.pieces),0n).toString()} পিস · যাচাই করে স্টকে ফেরত {record.scope==='PARTIAL_ITEMS'?0:record.physicalRestockedPieces} পিস।</p>
         <p>কারণ: {reason.trim()}</p>
         {record.method&&<p>মাধ্যম: {record.method}{record.reference?' · রেফারেন্স: '+record.reference:''}। এটি ম্যানুয়াল রেকর্ড, স্বয়ংক্রিয় প্রদানকারী রিভার্সাল নয়।</p>}
         <footer className="retail-refund-actions"><button type="button" data-autofocus onClick={onClose}>ফিরে যান</button></footer>

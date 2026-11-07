@@ -48,3 +48,59 @@ export function fullReturnResponse(detail:TrackedOrderDetailResponse):TrackedRet
     releasedByProduct:reserved?[{productId:'product-1',pieces:reserved}]:[],
     restockedByProduct:returned?[{productId:'product-1',pieces:returned}]:[],replayed:false};
 }
+
+/** Synthetic Chrome fixture only — actual money authority is PostgreSQL. */
+export function partialItemsDetail(){
+  const d=structuredClone(refundDetail);
+  Object.assign(d.order,{totalMinor:47500,discountMinor:2500,receivedMinor:20000,dueMinor:27500,
+    paymentStatus:'PARTIAL',deliveryStage:'PARTIAL',deliveryStatus:'PARTIAL',
+    creditAdjustmentMinor:0,refundedMinor:0,adjustedTotalMinor:47500,netReceivedMinor:20000,
+    updatedAt:'2026-11-07T03:00:00Z'});
+  Object.assign(d.order.lineItems[0],{quantity:'5.000',deliveredQuantity:'3.000',reservedPieces:2,
+    lineTotalMinor:50000,unitPriceMinor:10000,returnedQuantity:'0',
+    returnedUnhandedQuantity:'0',returnedReceivedQuantity:'0',netDeliveredQuantity:'3'});
+  d.payments[0].amountMinor=20000;
+  d.handovers=[{id:'handover-1',invoiceId:d.order.invoiceId,
+    items:[{invoiceLineId:d.order.lineItems[0].id,quantity:'3'}],handedOverOn:'2026-11-07',
+    recordedAt:'2026-11-07T03:00:00Z',actorUserId:'owner-1',recipientName:'Synthetic Customer',note:null}];
+  return d;
+}
+export function partialItemsAfterFirstEvent(){
+  const d=partialItemsDetail();
+  Object.assign(d.order,{creditAdjustmentMinor:9500,refundedMinor:0,
+    adjustedTotalMinor:38000,netReceivedMinor:20000,dueMinor:18000,updatedAt:'2026-11-07T03:12:00Z'});
+  Object.assign(d.order.lineItems[0],{returnedQuantity:'1',returnedUnhandedQuantity:'1',
+    returnedReceivedQuantity:'0',netDeliveredQuantity:'3',reservedPieces:1});
+  return d;
+}
+/** Backend's proposed read-only quote shape, not a local production calculator. */
+export function partialItemsQuote(detail:ReturnType<typeof partialItemsDetail>,
+  draft:import('../../web/order-delivery-api.js').TrackedPartialQuoteDraft,
+  creditMinor=9500,restockedPieces=0,releasedPieces=1){
+  const o=detail.order;
+  const afterCredit=(o.creditAdjustmentMinor??0)+creditMinor;
+  const refunds=(o.refundedMinor??0)+draft.refundAmountMinor;
+  return {scope:'PARTIAL_ITEMS',invoiceId:o.invoiceId,orderUpdatedAt:o.updatedAt,
+    expectedCreditBeforeMinor:o.creditAdjustmentMinor??0,expectedCreditMinor:creditMinor,
+    refundAmountMinor:draft.refundAmountMinor,cumulativeCreditMinor:afterCredit,
+    cumulativeRefundMinor:refunds,adjustedTotalMinor:o.totalMinor-afterCredit,
+    netReceivedMinor:o.receivedMinor-refunds,
+    dueMinor:o.totalMinor-afterCredit-o.receivedMinor+refunds,
+    allReturned:false,items:draft.items,
+    effects:draft.items.map(i=>({invoiceLineId:i.invoiceLineId,returnedQuantity:i.quantity,
+      receivedQuantity:i.receivedQuantity,creditMinor:String(creditMinor),
+      releasedPieces,restockedPieces})),
+    quotedAt:new Date().toISOString(),verified:true as const};
+}
+export function partialItemsResult(detail:ReturnType<typeof partialItemsDetail>,
+  draft:import('../../web/order-delivery-api.js').TrackedPartialQuoteDraft,
+  creditMinor=9500,restockedPieces=0,releasedPieces=1){
+  const q=partialItemsQuote(detail,draft,creditMinor,restockedPieces,releasedPieces);
+  return {scope:'PARTIAL_ITEMS',status:'POSTED',returnId:'return-partial-1',invoiceId:detail.order.invoiceId,
+    creditMinor,refundAmountMinor:draft.refundAmountMinor,recordedAt:new Date().toISOString(),
+    cumulativeCreditMinor:q.cumulativeCreditMinor,cumulativeRefundMinor:q.cumulativeRefundMinor,
+    adjustedTotalMinor:q.adjustedTotalMinor,netReceivedMinor:q.netReceivedMinor,dueMinor:q.dueMinor,
+    refundId:draft.refundAmountMinor>0?'refund-partial-1':null,
+    method:draft.refundAmountMinor>0?'CASH':null,reference:null,recordedOnly:draft.refundAmountMinor>0,
+    externalReversalExecuted:false,allReturned:false,effects:q.effects,replayed:false};
+}

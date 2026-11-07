@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {OrderRequestError,trackedQuantityMilli,trackedReturnAvailability,returnTrackedOrder,
-  type TrackedReturnInput} from '../web/order-delivery-api.js';
-import {refundDetail,trackedReturnRecord,fullReturnDetail,fullReturnResponse} from './fixtures/refund-responses.js';
+import {OrderRequestError,trackedQuantityMilli,trackedReturnAvailability,trackedPartialAvailability,
+  returnTrackedOrder,requestPartialQuote,acceptPartialQuote,partialRefundMinor,
+  type TrackedReturnInput,type TrackedPartialQuoteDraft} from '../web/order-delivery-api.js';
+import {refundDetail,trackedReturnRecord,fullReturnDetail,fullReturnResponse,
+  partialItemsDetail,partialItemsAfterFirstEvent,partialItemsQuote,partialItemsResult} from './fixtures/refund-responses.js';
 
 const legacyBody:TrackedReturnInput={confirmed:true,scope:'FULL_UNDELIVERED',
   reason:'Synthetic full undelivered return',expectedCreditMinor:10000,refundAmountMinor:10000,method:'CASH'};
@@ -133,5 +135,81 @@ test('HTTP rejection retains status & no automatic replay; unknown outcome may r
     await assert.rejects(returnTrackedOrder('fixture-shop','tracked-invoice',legacyBody,'same-key-123456'),/Synthetic loss/);
     assert.equal((await returnTrackedOrder('fixture-shop','tracked-invoice',legacyBody,'same-key-123456')).replayed,true);
     assert.deepEqual(requests[0],requests[1]);
+  }finally{globalThis.fetch=original;}
+});
+
+test('PARTIAL_ITEMS availability accepts repeated credits and rejects stale/incomplete detail',()=>{
+  for(const d of [partialItemsDetail(),partialItemsAfterFirstEvent()]){
+    assert.deepEqual(trackedPartialAvailability(d,'OWNER',true),{enabled:true,reason:''});
+    assert.equal(trackedPartialAvailability(d,'CASHIER',true).enabled,false);
+    assert.equal(trackedPartialAvailability(d,'OWNER',false).enabled,false);
+  }
+  for(const corrupt of [
+    (d:ReturnType<typeof partialItemsDetail>)=>{delete d.order.lineItems[0].returnedQuantity;},
+    (d:ReturnType<typeof partialItemsDetail>)=>{d.order.lineItems[0].returnedReceivedQuantity='4';},
+    (d:ReturnType<typeof partialItemsDetail>)=>{d.order.creditAdjustmentMinor=1;},
+    (d:ReturnType<typeof partialItemsDetail>)=>{d.order.lineItems[0].netDeliveredQuantity='2';},
+    (d:ReturnType<typeof partialItemsDetail>)=>{d.handovers[0].items[0].quantity='2';},
+    (d:ReturnType<typeof partialItemsDetail>)=>{d.order.status='VOIDED';},
+  ]){
+    const d=partialItemsDetail();corrupt(d);assert.equal(trackedPartialAvailability(d,'OWNER',true).enabled,false);
+  }
+});
+test('PARTIAL_ITEMS amount strings are exact paisha and never floating-point/unsafe',()=>{
+  assert.equal(partialRefundMinor('0'),0);
+  assert.equal(partialRefundMinor('50.03'),5003);
+  assert.equal(partialRefundMinor('90071992547409.91'),9007199254740991);
+  assert.equal(partialRefundMinor('0.001'),null);
+  assert.equal(partialRefundMinor('-1'),null);
+  assert.equal(partialRefundMinor('Infinity'),null);
+  assert.equal(partialRefundMinor('90071992547410.00'),null);
+});
+test('PARTIAL_ITEMS authenticated server quote must exactly match memo, selected items, exact amount, effects and version',async()=>{
+  const d=partialItemsDetail();
+  const draft:TrackedPartialQuoteDraft={scope:'PARTIAL_ITEMS',refundAmountMinor:0,items:[{
+    invoiceLineId:'line-1',quantity:'1',receivedQuantity:'0',inspected:false,restockable:false}]};
+  const q=partialItemsQuote(d,draft);
+  assert.ok(acceptPartialQuote(d,draft,q));
+  for(const change of [
+    {invoiceId:'cross-invoice'},{orderUpdatedAt:'stale'}, {verified:false}, {expectedCreditBeforeMinor:1},
+    {expectedCreditMinor:9501}, {dueMinor:9999}, {allReturned:true}, {refundAmountMinor:1},
+    {items:[{...draft.items[0],restockable:true}]},
+    {effects:[{...q.effects[0],restockedPieces:1}]},
+    {effects:[{...q.effects[0],creditMinor:'9501'}]}
+  ]){
+    assert.equal(acceptPartialQuote(d,draft,{...q,...change}),null);
+  }
+  const original=globalThis.fetch;let calls=0;
+  globalThis.fetch=async(url,init)=>{calls++;
+    assert.equal(String(url),'/api/shops/fixture-shop/orders/tracked-invoice/returns/preview');
+    assert.equal(init?.method,'POST');assert.equal(init?.cache,'no-store');
+    assert.deepEqual(JSON.parse(String(init?.body)),draft);
+    return new Response(JSON.stringify(q),{status:200});
+  };
+  try{assert.equal((await requestPartialQuote('fixture-shop','tracked-invoice',d,draft)).expectedCreditMinor,9500);
+    assert.equal(calls,1);
+  }finally{globalThis.fetch=original;}
+});
+test('PARTIAL_ITEMS client validates real response shape and rejects malformed 2xx without false success',async()=>{
+  const d=partialItemsDetail();
+  const draft:TrackedPartialQuoteDraft={scope:'PARTIAL_ITEMS',refundAmountMinor:0,items:[{
+    invoiceLineId:'line-1',quantity:'1',receivedQuantity:'0',inspected:false,restockable:false}]};
+  const input:TrackedReturnInput={confirmed:true,reason:'Native client contract regression',scope:'PARTIAL_ITEMS',
+    expectedCreditBeforeMinor:0,expectedCreditMinor:9500,refundAmountMinor:0,items:draft.items};
+  const original=globalThis.fetch;
+  try{
+    globalThis.fetch=async()=>new Response(JSON.stringify(partialItemsResult(d,draft)),{status:201});
+    const ok=await returnTrackedOrder('fixture-shop','tracked-invoice',input,'same-key-123456');
+    assert.equal(ok.scope,'PARTIAL_ITEMS');assert.equal(ok.status,'POSTED');assert.equal(ok.dueMinor,18000);
+    const base=partialItemsResult(d,draft);
+    for(const change of [
+      {invoiceId:'wrong'},{scope:'FULL_RETURN'},{status:'REFUNDED'},{creditMinor:9501},
+      {cumulativeCreditMinor:9501},{dueMinor:-1},{refundId:'fake-refund'},
+      {effects:[{...base.effects[0],creditMinor:'9501'}]},
+      {externalReversalExecuted:true},{recordedAt:'invalid'}
+    ]){
+      globalThis.fetch=async()=>new Response(JSON.stringify({...base,...change}),{status:200});
+      await assert.rejects(returnTrackedOrder('fixture-shop','tracked-invoice',input,'same-key-123456'),/নিশ্চিত ফল/);
+    }
   }finally{globalThis.fetch=original;}
 });
