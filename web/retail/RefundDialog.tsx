@@ -56,6 +56,23 @@ async function api<T>(url:string,init?:RequestInit):Promise<T>{
   return body as T;
 }
 
+// An HTTP 2xx alone does not prove a financial write belongs to this invoice.
+// If the response is incomplete/mismatched, preserve the original key and retry.
+function validRefundResponse(value:unknown,expected:{
+  invoiceId:string;amountMinor:number;method:RefundView['method'];
+  reason:string;reference:string|null;
+}):value is RefundView{
+  if(!value||typeof value!=='object')return false;
+  const response=value as Partial<RefundView>;
+  return typeof response.id==='string'&&response.id.length>0&&
+    response.invoiceId===expected.invoiceId&&response.status==='REFUNDED'&&
+    response.amountMinor===expected.amountMinor&&response.method===expected.method&&
+    response.reason===expected.reason&&response.reference===expected.reference&&
+    typeof response.recordedAt==='string'&&Number.isFinite(Date.parse(response.recordedAt))&&
+    response.recordedOnly===true&&response.externalReversalExecuted===false&&
+    (response.replayed===undefined||typeof response.replayed==='boolean');
+}
+
 export function RefundDialog({open,shopId,invoiceId,invoiceNumber,status,totalMinor,role,onClose,onRecorded}:RefundDialogProps){
   const [reason,setReason]=useState('');
   const [reference,setReference]=useState('');
@@ -79,11 +96,14 @@ export function RefundDialog({open,shopId,invoiceId,invoiceNumber,status,totalMi
     if(!key.current)key.current=crypto.randomUUID();
     setBusy(true);setError('');
     try{
-      const result=await api<RefundView>(`/api/shops/${shopId}/bills/${invoiceId}/refund`,{
+      const requested={invoiceId,amountMinor:totalMinor,method,reason:reason.trim(),reference:reference.trim()||null};
+      const result=await api<unknown>(`/api/shops/${encodeURIComponent(shopId)}/bills/${encodeURIComponent(invoiceId)}/refund`,{
         method:'POST',headers:{'idempotency-key':key.current},
-        body:JSON.stringify({confirmed:true,reason:reason.trim(),method,
-          expectedAmountMinor:totalMinor,...(reference.trim()?{reference:reference.trim()}:{})})
+        body:JSON.stringify({confirmed:true,reason:requested.reason,method,
+          expectedAmountMinor:totalMinor,...(requested.reference?{reference:requested.reference}:{})})
       });
+      if(!validRefundResponse(result,requested))
+        throw new Error('রিফান্ডের নিশ্চিত ফল পাওয়া যায়নি');
       key.current=null;
       onRecorded(result);
     }catch(e){

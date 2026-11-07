@@ -44,11 +44,32 @@ test('ordinary full refund: unknown commit freezes payload/key; replay, double-c
   await expect(page.getByRole('status')).toContainText('পুনরাবৃত্ত অনুরোধ');
   await expect(page.getByRole('button',{name:'পূর্ণ রিফান্ড খুলুন'})).toBeFocused();
 });
+test('ordinary inconsistent 2xx never claims financial success and replays the same request',async({page})=>{
+  for(const mismatch of [{invoiceId:'other-invoice'},{amountMinor:9999},{externalReversalExecuted:true},{recordedAt:'invalid'}]){
+    const calls:Array<{key:string;body:unknown}>=[];
+    await page.route('**/api/shops/fixture-shop/bills/ordinary-invoice/refund',route=>{
+      calls.push({key:route.request().headers()['idempotency-key'],body:route.request().postDataJSON()});
+      return route.fulfill({json:calls.length===1?{...recorded,...mismatch}:{...recorded,replayed:true}});
+    });
+    const dialog=await ordinary(page);
+    await dialog.getByRole('button',{name:'রিফান্ড রেকর্ড করুন',exact:true}).click();
+    await expect(dialog.getByRole('alert')).toContainText('ফল অনিশ্চিত');
+    await expect(dialog.getByRole('alert')).toContainText('নিশ্চিত ফল পাওয়া যায়নি');
+    await expect(dialog.getByLabel(/রিফান্ডের কারণ/)).toBeDisabled();
+    await expect(dialog.getByRole('button',{name:'বন্ধ করুন'})).toBeDisabled();
+    await expect(page.getByRole('status')).not.toContainText('refund-fixture');
+    await dialog.getByRole('button',{name:'একই রিফান্ড রিট্রাই করুন'}).dblclick();
+    await expect(dialog).toHaveCount(0);
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).toEqual(calls[1]);
+    await page.unroute('**/api/shops/fixture-shop/bills/ordinary-invoice/refund');
+  }
+});
 test('ordinary validation rejection permits correction with a new key; money and method remain full-only',async({page})=>{
   const keys:string[]=[];
   await page.route('**/api/shops/fixture-shop/bills/ordinary-invoice/refund',route=>{
     keys.push(route.request().headers()['idempotency-key']);
-    return route.fulfill(keys.length===1?{status:409,json:{message:'Synthetic stale state; refresh invoice'}}:{json:recorded});
+    return route.fulfill(keys.length===1?{status:409,json:{message:'Synthetic stale state; refresh invoice'}}:{json:{...recorded,reason:'Corrected synthetic return reason'}});
   });
   const dialog=await ordinary(page);
   await expect(dialog.getByText('৳100.00',{exact:true})).toBeVisible();
