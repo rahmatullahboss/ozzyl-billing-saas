@@ -100,7 +100,7 @@ export function CustomerManagement({shopId,owner,onStartBill}:{shopId:string;own
           <p>{detail.customer.phone}{detail.customer.address?' · '+detail.customer.address:''}</p>
           <p className="customer-last-order">শেষ কেনাকাটা: {detail.invoices.length?new Date(Math.max(...detail.invoices.map(i=>new Date(i.issuedAt).getTime()))).toLocaleDateString('bn-BD',{timeZone:'Asia/Dhaka'}):'এখনো কোনো বিল নেই'}</p>
           <div className="customer-summary"><span>মোট বিক্রয় <strong>{formatBDT(detail.summary.totalMinor)}</strong></span>
-            <span>মোট আদায় <strong>{formatBDT(detail.summary.paidMinor)}</strong></span>
+            <span>চলতি বিলের আদায় <strong>{formatBDT(detail.summary.paidMinor)}</strong></span>
             <span>বর্তমান বাকি <strong>{formatBDT(detail.summary.dueMinor)}</strong></span></div>
           <h3>বিলের ইতিহাস ({detail.summary.invoiceCount})</h3>
           {detail.invoices.map(i=><div key={i.id} className="customer-history-row">
@@ -108,6 +108,13 @@ export function CustomerManagement({shopId,owner,onStartBill}:{shopId:string;own
             <span>{formatBDT(i.totalMinor)} <small>{i.status==='VOIDED'?'বাতিল':'বাকি '+formatBDT(i.totalMinor-i.paidMinor)}</small></span>
           </div>)}
           {!detail.invoices.length&&<p>এখনো কোনো যুক্ত বিল নেই।</p>}
+          <h3>টাকা আদায়, রিফান্ড ও ক্রেডিটের ইতিহাস</h3>
+          {(detail.events??[]).map(e=><div key={e.kind+e.id} className="customer-history-row">
+            <span><b>#{e.invoiceNumber}</b><small>{e.day} · {e.kind==='COLLECTION'?'টাকা আদায়':e.kind==='REFUND_RECORDED'?'রিফান্ড রেকর্ড':'ক্রেডিট সমন্বয় (নগদ নয়)'}</small></span>
+            <span>{formatBDT(e.amountMinor)}<small>{e.method??(e.nonCash?'বকেয়া সমন্বয়':'—')}{e.recordedOnly?' · স্বয়ংক্রিয় ব্যাংক ফেরত নয়':''}</small></span>
+          </div>)}
+          {!(detail.events??[]).length&&<p>এখনো কোনো টাকা আদায়, রিফান্ড বা ক্রেডিট ইভেন্ট নেই।</p>}
+          {detail.eventsTruncated&&<small>সর্বশেষ ১০০টি ইভেন্ট দেখানো হয়েছে।</small>}
           {detail.invoices.length===detail.historyLimit&&<small>সাম্প্রতিক ১০০টি বিল দেখানো হয়েছে।</small>}
           {detail.customer.active&&onStartBill&&<button className="primary customer-start-bill" type="button" onClick={()=>onStartBill(detail.customer)}>এই গ্রাহকের নতুন বিল</button>}
           {detail.customer.active?<button className="secondary customer-archive" type="button"

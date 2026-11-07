@@ -60,12 +60,42 @@ export function registerCustomerRoutes(app:FastifyInstance,deps:CustomerDeps){
         FROM invoices WHERE shop_id=$1 AND customer_id=$2 AND status='POSTED'`,[shopId,customerId]);
       const invoices=await tx.query(`SELECT id,invoice_no,total_minor,paid_minor,status,tracked_order,created_at
         FROM invoices WHERE shop_id=$1 AND customer_id=$2 ORDER BY created_at DESC LIMIT 100`,[shopId,customerId]);
+      const events=await tx.query(`
+        SELECT to_char(event_day,'YYYY-MM-DD') AS event_day,kind,source_id,invoice_no,
+          method,amount_minor,recorded_at
+        FROM (
+          SELECT COALESCE(p.received_on,(i.created_at AT TIME ZONE 'Asia/Dhaka')::date) AS event_day,
+            'COLLECTION'::text AS kind,p.id::text AS source_id,i.invoice_no,
+            p.method::text AS method,p.amount_minor::text AS amount_minor,
+            COALESCE(p.received_at,i.created_at) AS recorded_at
+          FROM invoice_payments p JOIN invoices i ON i.shop_id=p.shop_id AND i.id=p.invoice_id
+          WHERE p.shop_id=$1 AND i.customer_id=$2
+          UNION ALL
+          SELECT (r.recorded_at AT TIME ZONE 'Asia/Dhaka')::date,'REFUND_RECORDED',
+            r.id::text,i.invoice_no,r.method::text,r.amount_minor::text,r.recorded_at
+          FROM refund_records r JOIN invoices i ON i.shop_id=r.shop_id AND i.id=r.invoice_id
+          WHERE r.shop_id=$1 AND i.customer_id=$2
+          UNION ALL
+          SELECT (r.recorded_at AT TIME ZONE 'Asia/Dhaka')::date,'CREDIT_ADJUSTMENT',
+            r.id::text,i.invoice_no,NULL::text,r.credit_minor::text,r.recorded_at
+          FROM invoice_order_returns r JOIN invoices i ON i.shop_id=r.shop_id AND i.id=r.invoice_id
+          WHERE r.shop_id=$1 AND i.customer_id=$2
+        ) historical
+        ORDER BY event_day DESC,recorded_at DESC,kind,source_id LIMIT 101
+      `,[shopId,customerId]);
       const t=totals.rows[0];
       return {customer:formatCustomer(found.rows[0]),
         summary:{invoiceCount:t.invoice_count,totalMinor:reportMinor(t.total_minor),paidMinor:reportMinor(t.paid_minor),dueMinor:reportMinor(t.due_minor)},
         invoices:invoices.rows.map(r=>({id:r.id,number:String(r.invoice_no).padStart(6,'0'),totalMinor:reportMinor(r.total_minor),
           paidMinor:reportMinor(r.paid_minor),status:r.status,trackedOrder:r.tracked_order===true,issuedAt:r.created_at})),
-        historyLimit:100};
+        historyLimit:100,
+        events:events.rows.slice(0,100).map(e=>({
+          id:e.source_id,invoiceNumber:String(e.invoice_no).padStart(6,'0'),
+          kind:e.kind,day:e.event_day,recordedAt:e.recorded_at,
+          amountMinor:reportMinor(e.amount_minor),method:e.method??null,
+          recordedOnly:e.kind==='REFUND_RECORDED',nonCash:e.kind==='CREDIT_ADJUSTMENT'
+        })),
+        eventsTruncated:events.rows.length>100};
     },{isolation:'REPEATABLE READ',readOnly:true});
   });
   app.patch('/api/shops/:shopId/customers/:customerId',async request=>{

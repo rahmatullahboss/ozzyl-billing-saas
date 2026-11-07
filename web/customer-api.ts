@@ -21,7 +21,10 @@ export async function editCustomer(shopId:string,id:string,body:Partial<Omit<Cus
 }
 export type CustomerDetail={customer:Customer;summary:{invoiceCount:number;totalMinor:number;paidMinor:number;dueMinor:number};
   invoices:Array<{id:string;number:string;totalMinor:number;paidMinor:number;status:string;trackedOrder:boolean;issuedAt:string}>;
-  historyLimit:number};
+  historyLimit:number;
+  events?:Array<{id:string;invoiceNumber:string;kind:'COLLECTION'|'REFUND_RECORDED'|'CREDIT_ADJUSTMENT';
+    day:string;recordedAt:string;amountMinor:number;method:string|null;recordedOnly:boolean;nonCash:boolean}>;
+  eventsTruncated?:boolean};
 export function loadCustomer(shopId:string,id:string){
   return request<CustomerDetail>(prefix(shopId)+'/'+encodeURIComponent(id));
 }

@@ -36,6 +36,7 @@ import {TaxConfirmationSchema} from './retail/tax-schema.js';
 import {calculateBillDiscount,DiscountError} from './bill-discount.js';
 import {reportMinor} from './report-money.js';
 import {recordedFlowFromSnapshot} from './report-cashflow.js';
+import {financialEventsForExport} from './report-event-export.js';
 import {HttpError} from './http-error.js';
 export {HttpError} from './http-error.js';
 import {TaxError,taxQaActivationAvailable,prepareTaxCheckout,persistInvoiceTaxSnapshot,readInvoiceTaxSnapshot,quoteTax,confirmTaxQuote} from './retail/tax-service.js';
@@ -147,7 +148,13 @@ function shopToday(): { from: Date; until: Date; date: string } {
   return { date, from, until: new Date(from.getTime()+86400_000) };
 }
 function dateWindow(from: string, to: string) {
-  for (const d of [from,to]) if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || Number.isNaN(Date.parse(d+'T00:00:00+06:00'))) bad('INVALID_DATE','সঠিক তারিখ দিন',422);
+  for(const d of [from,to]){
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(d))bad('INVALID_DATE','সঠিক তারিখ দিন',422);
+    const parsed=new Date(d+'T00:00:00+06:00');
+    if(Number.isNaN(parsed.getTime())||
+      new Date(parsed.getTime()+6*3600_000).toISOString().slice(0,10)!==d)
+      bad('INVALID_DATE','সঠিক তারিখ দিন',422);
+  }
   const begin = new Date(from+'T00:00:00+06:00');
   const end = new Date(to+'T00:00:00+06:00');
   if (begin > end || end.getTime()-begin.getTime()>366*86400_000) bad('INVALID_RANGE','তারিখের পরিসর সঠিক নয়',422);
@@ -195,7 +202,7 @@ async function loadBill(member: ShopActor, billId: string) {
       refund:refund.rows[0]?{amountMinor:Number(refund.rows[0].amount_minor),method:refund.rows[0].method,reason:refund.rows[0].reason,reference:refund.rows[0].reference,recordedAt:refund.rows[0].recorded_at,recordedOnly:true}:null,
       ...(taxSnapshot?{subtotalMinor:taxSnapshot.subtotalMinor,taxMinor:taxSnapshot.taxMinor,taxRateBps:taxSnapshot.rateBps}:{})
     };
-  });
+  },{isolation:'REPEATABLE READ',readOnly:true});
 }
 
 export async function buildApp(options?:{googleVerifier?:(assertion:string,audience:string)=>Promise<GoogleIdentity>}) {
@@ -1085,6 +1092,33 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
         truncated:list.rowCount===500
       };
     },{isolation:'REPEATABLE READ',readOnly:true});
+  });
+  // Event-date export complements (does not change) the existing issue-date sales CSV.
+  // Collection, refund, paid expense and non-cash credit stay distinct.
+  app.get('/api/shops/:shopId/reports/events.csv',async(request,reply)=>{
+    const {shopId}=idParams.parse(request.params);
+    const member=await requireShop(request,shopId,true);
+    const {from,to}=z.object({from:z.string(),to:z.string()}).parse(request.query);
+    dateWindow(from,to);
+    const events=await scopedTx(shopId,async tx=>{
+      const allowed=await tx.query(
+        "SELECT 1 FROM memberships WHERE shop_id=$1 AND user_id=$2 AND role='OWNER' AND active=true AND invite_revoked_at IS NULL",
+        [shopId,member.id]);
+      if(!allowed.rowCount)bad('FORBIDDEN','শুধু মালিক রিপোর্ট দেখতে পারবেন',403);
+      return financialEventsForExport(tx,shopId,from,to);
+    },{isolation:'REPEATABLE READ',readOnly:true});
+    if(events.length>10000)bad('EXPORT_TOO_LARGE','১০,০০০ ইভেন্টের বেশি; তারিখ সীমিত করুন',422);
+    const csv=makeCsv([
+      ['Event Date (Asia/Dhaka)','Event Type','Event ID','Invoice Number','Customer / Expense',
+       'Method','Collected (poisha)','Refund Recorded (poisha)','Expense Paid (poisha)',
+       'Noncash Credit Adjustment (poisha)','Recorded At (UTC)','External Provider Reversal'],
+      ...events.map(e=>[e.event_day,e.kind,e.source_id,e.invoice_no??'',e.description??'',
+        e.method??'',e.collection_minor,e.refund_minor,e.expense_minor,e.credit_minor,
+        new Date(e.recorded_at).toISOString(),e.kind==='REFUND_RECORDED'?'NOT_EXECUTED_BY_APP':'NOT_APPLICABLE'])
+    ]);
+    return reply.header('content-type','text/csv; charset=utf-8')
+      .header('content-disposition','attachment; filename="ozzyl-financial-events-'+from+'-to-'+to+'.csv"')
+      .header('cache-control','private, no-store').send(csv);
   });
   app.get('/api/shops/:shopId/reports/export.csv', async (request,reply)=>{
     const {shopId}=idParams.parse(request.params);
