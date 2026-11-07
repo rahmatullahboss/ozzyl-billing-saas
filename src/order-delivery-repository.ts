@@ -2,7 +2,7 @@ import {createHash} from 'node:crypto';
 import type {PoolClient} from 'pg';
 import {scopedTx} from './db.js';
 import {resolveCheckoutCustomer} from './customer-repository.js';
-import {HttpError} from './app.js';
+import {HttpError} from './http-error.js';
 import {calculateLines,quantityMills} from './money.js';
 import {calculateBillDiscount} from './bill-discount.js';
 import {readTaxPolicy} from './retail/tax-service.js';

@@ -3,6 +3,7 @@ import {z} from 'zod';
 import type {ShopActor} from './auth.js';
 import {scopedTx} from './db.js';
 import {CustomerError} from './customer-repository.js';
+import {reportMinor} from './report-money.js';
 import {customerUuid,createCustomerInput,updateCustomerInput} from './customer-schema.js';
 
 interface CustomerDeps {
@@ -32,7 +33,7 @@ export function registerCustomerRoutes(app:FastifyInstance,deps:CustomerDeps){
       const count=await tx.query('SELECT count(*)::int AS total FROM customers WHERE '+conditions,args);
       const rows=await tx.query('SELECT id,name,phone,address,active,created_at,updated_at FROM customers WHERE '+conditions+' ORDER BY active DESC, name ASC, id ASC LIMIT $4 OFFSET $5',[...args,limit,(page-1)*limit]);
       return {customers:rows.rows.map(formatCustomer),total:count.rows[0].total,page,limit};
-    });
+    },{isolation:'REPEATABLE READ',readOnly:true});
   });
   app.post('/api/shops/:shopId/customers',async (request,reply)=>{
     const {shopId}=params.parse(request.params),member=await deps.requireShop(request,shopId);
@@ -57,15 +58,15 @@ export function registerCustomerRoutes(app:FastifyInstance,deps:CustomerDeps){
         COALESCE(SUM(paid_minor),0)::bigint AS paid_minor,
         COALESCE(SUM(total_minor-paid_minor),0)::bigint AS due_minor
         FROM invoices WHERE shop_id=$1 AND customer_id=$2 AND status='POSTED'`,[shopId,customerId]);
-      const invoices=await tx.query(`SELECT id,invoice_no,total_minor,paid_minor,status,created_at
+      const invoices=await tx.query(`SELECT id,invoice_no,total_minor,paid_minor,status,tracked_order,created_at
         FROM invoices WHERE shop_id=$1 AND customer_id=$2 ORDER BY created_at DESC LIMIT 100`,[shopId,customerId]);
       const t=totals.rows[0];
       return {customer:formatCustomer(found.rows[0]),
-        summary:{invoiceCount:t.invoice_count,totalMinor:Number(t.total_minor),paidMinor:Number(t.paid_minor),dueMinor:Number(t.due_minor)},
-        invoices:invoices.rows.map(r=>({id:r.id,number:String(r.invoice_no).padStart(6,'0'),totalMinor:Number(r.total_minor),
-          paidMinor:Number(r.paid_minor),status:r.status,trackedOrder:false,issuedAt:r.created_at})),
+        summary:{invoiceCount:t.invoice_count,totalMinor:reportMinor(t.total_minor),paidMinor:reportMinor(t.paid_minor),dueMinor:reportMinor(t.due_minor)},
+        invoices:invoices.rows.map(r=>({id:r.id,number:String(r.invoice_no).padStart(6,'0'),totalMinor:reportMinor(r.total_minor),
+          paidMinor:reportMinor(r.paid_minor),status:r.status,trackedOrder:r.tracked_order===true,issuedAt:r.created_at})),
         historyLimit:100};
-    });
+    },{isolation:'REPEATABLE READ',readOnly:true});
   });
   app.patch('/api/shops/:shopId/customers/:customerId',async request=>{
     const {shopId,customerId}=customerParams.parse(request.params),member=await deps.requireShop(request,shopId,true);

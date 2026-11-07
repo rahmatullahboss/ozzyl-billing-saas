@@ -17,7 +17,7 @@ test('Customer Management API: required fields, RLS, CRUD, invoice links, due an
   t.after(async()=>{
     await app.close();
     for(const table of ['invoice_payments','invoice_handover_lines','invoice_handovers','invoice_lines','invoices',
-      'invoice_sequences','customers','audit_events','idempotency_keys']){
+      'invoice_sequences','customers','audit_events','idempotency_keys','shop_tax_policies']){
       await owner.query('DELETE FROM '+table+' WHERE shop_id=ANY($1::uuid[])',[shops]);
     }
     await owner.query('DELETE FROM memberships WHERE shop_id=ANY($1::uuid[])',[shops]);
@@ -88,6 +88,22 @@ test('Customer Management API: required fields, RLS, CRUD, invoice links, due an
   assert.equal(statement.json().summary.totalMinor,25000);
   assert.equal(statement.json().summary.paidMinor,25000);
   assert.equal(statement.json().summary.dueMinor,0);
+  const tracked=await api('POST',endpoint(shopA)+'/orders',C,{
+    customer:{id:customer.id,name:'Test Buyer',phone},
+    lines:[{description:'QA Customer Credit',quantity:'1',unitPriceMinor:5000,requiresDelivery:false}],
+    handoverMethod:'TAKE_NOW',initialPayments:[]
+  },randomUUID());
+  assert.equal(tracked.statusCode,201,tracked.body);
+  const trackedInvoiceId=tracked.json().order.invoiceId;
+  const withCredit=await api('GET',endpoint(shopA)+'/customers/'+customer.id,A);
+  assert.equal(withCredit.statusCode,200,withCredit.body);
+  assert.equal(withCredit.json().summary.invoiceCount,3);
+  assert.equal(withCredit.json().summary.totalMinor,30000);
+  assert.equal(withCredit.json().summary.paidMinor,25000);
+  assert.equal(withCredit.json().summary.dueMinor,5000);
+  assert.ok(withCredit.json().invoices.some((item:{id:string;trackedOrder:boolean})=>
+    item.id===trackedInvoiceId&&item.trackedOrder===true),
+    'Customer history must identify optional credit/delivery invoices');
   const updated=await api('PATCH',endpoint(shopA)+'/customers/'+customer.id,A,
     {name:'Updated Buyer',address:'Updated Address'});
   assert.equal(updated.statusCode,200,updated.body);

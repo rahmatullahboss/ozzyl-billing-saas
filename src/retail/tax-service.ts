@@ -9,6 +9,17 @@ export type TaxPolicy={enabled:boolean;rateBps:number;version:string};
 type QueryTx=Pick<PoolClient,'query'>;
 const maxSafe=BigInt(Number.MAX_SAFE_INTEGER);
 const noPolicy:TaxPolicy={enabled:false,rateBps:0,version:'0'};
+/** Historical tax money is NUMERIC/BIGINT in PostgreSQL. Never coerce an
+ * out-of-range decimal to an imprecise JavaScript Number for receipt display. */
+export function exactHistoricalTaxMinor(value:unknown):number {
+  const text=String(value);
+  if(!/^(0|[1-9][0-9]*)$/.test(text))
+    throw new TaxError(409,'INVALID_TAX_SNAPSHOT','Historical tax snapshot contains invalid money');
+  const exact=BigInt(text);
+  if(exact>maxSafe)
+    throw new TaxError(409,'TAX_SNAPSHOT_OVERFLOW','Historical tax snapshot exceeds exact JS minor-unit range');
+  return Number(exact);
+}
 
 /** The runtime gate is hard-disabled in production, regardless of shop DB state or env. */
 export function taxQaActivationAvailable(){
@@ -94,6 +105,6 @@ export async function readInvoiceTaxSnapshot(tx:QueryTx,shopId:string,invoiceId:
     FROM invoice_tax_snapshots WHERE shop_id=$1 AND invoice_id=$2`,[shopId,invoiceId]);
   if(!r.rowCount)return null;
   const x=r.rows[0];
-  return {subtotalMinor:Number(x.subtotal_minor),taxMinor:Number(x.tax_minor),totalMinor:Number(x.total_minor),
+  return {subtotalMinor:exactHistoricalTaxMinor(x.subtotal_minor),taxMinor:exactHistoricalTaxMinor(x.tax_minor),totalMinor:exactHistoricalTaxMinor(x.total_minor),
     rateBps:Number(x.rate_bps),policyVersion:String(x.policy_version),calculationMode:'EXCLUSIVE'};
 }

@@ -104,7 +104,7 @@ export function CustomerManagement({shopId,owner,onStartBill}:{shopId:string;own
             <span>বর্তমান বাকি <strong>{formatBDT(detail.summary.dueMinor)}</strong></span></div>
           <h3>বিলের ইতিহাস ({detail.summary.invoiceCount})</h3>
           {detail.invoices.map(i=><div key={i.id} className="customer-history-row">
-            <span>#{i.number} <small>{new Date(i.issuedAt).toLocaleDateString('bn-BD',{timeZone:'Asia/Dhaka'})}</small></span>
+            <span>#{i.number} <small>{new Date(i.issuedAt).toLocaleDateString('bn-BD',{timeZone:'Asia/Dhaka'})}</small>{i.trackedOrder&&<small> · বাকি/ডেলিভারি মেমো</small>}</span>
             <span>{formatBDT(i.totalMinor)} <small>{i.status==='VOIDED'?'বাতিল':'বাকি '+formatBDT(i.totalMinor-i.paidMinor)}</small></span>
           </div>)}
           {!detail.invoices.length&&<p>এখনো কোনো যুক্ত বিল নেই।</p>}

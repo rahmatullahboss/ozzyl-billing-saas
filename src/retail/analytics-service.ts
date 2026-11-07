@@ -100,5 +100,5 @@ export async function getRetailAnalytics(
       },
       statusContract:'POSTED_ONLY',partialRefundSupport:'FULL_REFUNDS_EXCLUDED'
     };
-  });
+  },{isolation:'REPEATABLE READ',readOnly:true});
 }

@@ -34,12 +34,11 @@ import {registerRetailAnalyticsRoutes} from './retail/analytics-routes.js';
 import {TaxConfirmationSchema} from './retail/tax-schema.js';
 import {calculateBillDiscount,DiscountError} from './bill-discount.js';
 import {reportMinor} from './report-money.js';
+import {HttpError} from './http-error.js';
+export {HttpError} from './http-error.js';
 import {TaxError,taxQaActivationAvailable,prepareTaxCheckout,persistInvoiceTaxSnapshot,readInvoiceTaxSnapshot,quoteTax,confirmTaxQuote} from './retail/tax-service.js';
 import {PRINT_TEMPLATES,LEGACY_TEMPLATE_IDS,defaultPrinterForPaper,requiredTemplateForPaper,resolvedPreferences,resolvedTemplateForPaper,type PrintPaper} from '../shared/print-profile-contract.js';
 
-export class HttpError extends Error {
-  constructor(public statusCode: number, public code: string, message: string) { super(message); }
-}
 const bad = (code: string, message: string, status=400): never => { throw new HttpError(status,code,message); };
 const uuid = z.string().uuid();
 const authInput = z.object({ email: z.email().max(254).transform(x=>x.trim().toLowerCase()), password: z.string().min(8).max(128) });
@@ -1023,7 +1022,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
         [shopId,actor.id,from,until]
       );
       return {date,count:totals.rows[0].count,totalMinor:reportMinor(totals.rows[0].total),bills:r.rows.map(formatInvoice)};
-    });
+    },{isolation:'REPEATABLE READ',readOnly:true});
   });
   app.get('/api/shops/:shopId/reports',async(request)=>{
     const {shopId}=idParams.parse(request.params);
@@ -1076,7 +1075,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
         bills:list.rows.map(x=>({...formatInvoice(x),cashierName:x.cashier_name})),
         truncated:list.rowCount===500
       };
-    },{isolation:'REPEATABLE READ'});
+    },{isolation:'REPEATABLE READ',readOnly:true});
   });
   app.get('/api/shops/:shopId/reports/export.csv', async (request,reply)=>{
     const {shopId}=idParams.parse(request.params);
@@ -1087,7 +1086,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     const rows=await scopedTx(shopId,async tx=>tx.query(
       "SELECT i.invoice_no,i.status,i.created_at,i.total_minor,i.paid_minor,u.display_name AS cashier_name,r.amount_minor AS recorded_refund_minor,r.method AS recorded_refund_method,r.recorded_at AS recorded_refund_at FROM invoices i JOIN users u ON u.id=i.cashier_user_id LEFT JOIN refund_records r ON r.shop_id=i.shop_id AND r.invoice_id=i.id WHERE i.shop_id=$1 AND i.created_at >= $2 AND i.created_at < $3 ORDER BY i.created_at DESC,i.invoice_no DESC LIMIT 10001",
       [shopId,range.begin,range.endExclusive]
-    ));
+    ),{isolation:'REPEATABLE READ',readOnly:true});
     if (rows.rows.length>10000) bad('EXPORT_TOO_LARGE','১০,০০০ বিলের বেশি; তারিখ সীমিত করুন',422);
     const csv=makeCsv([
       ['Invoice Number','Issued at (UTC)','Cashier','Status','Billed BDT (poisha)','Collected BDT (poisha)','Refunded BDT (poisha)','Net Sales BDT (poisha)','Refund recorded at (UTC)','Recorded refund method (not automatic reversal)'],

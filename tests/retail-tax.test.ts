@@ -4,7 +4,7 @@ import {randomUUID} from 'node:crypto';
 import type {PoolClient} from 'pg';
 import {
   TaxError,calculateExclusiveTax,quoteTax,confirmTaxQuote,readTaxPolicy,updateTaxPolicy,
-  persistInvoiceTaxSnapshot,readInvoiceTaxSnapshot,prepareTaxCheckout,taxQaActivationAvailable
+  persistInvoiceTaxSnapshot,readInvoiceTaxSnapshot,prepareTaxCheckout,taxQaActivationAvailable,exactHistoricalTaxMinor
 } from '../src/retail/tax-service.js';
 import {TaxPolicyInput,TaxConfirmationSchema} from '../src/retail/tax-schema.js';
 
@@ -27,6 +27,24 @@ function mockTx(handler:(sql:string,args:unknown[])=>{rowCount:number;rows:Recor
   }} as unknown as PoolClient;
   return {tx,calls};
 }
+test('F7: historical tax snapshots refuse unsafe integer conversion',async()=>{
+  assert.equal(exactHistoricalTaxMinor('9007199254740991'),Number.MAX_SAFE_INTEGER);
+  for(const x of ['9007199254740992','9007199254740993','-1','0.5','abc',null,undefined]){
+    assert.throws(()=>exactHistoricalTaxMinor(x),
+      (e:TaxError)=>e.code==='TAX_SNAPSHOT_OVERFLOW'||e.code==='INVALID_TAX_SNAPSHOT');
+  }
+  const id=randomUUID();
+  const {tx}=mockTx((sql,args)=>{
+    assert.match(sql,/invoice_tax_snapshots/);
+    assert.equal(args[0],id);
+    return {rowCount:1,rows:[{
+      subtotal_minor:'9007199254740993',tax_minor:'0',total_minor:'9007199254740993',
+      rate_bps:0,policy_version:'1',calculation_mode:'EXCLUSIVE'
+    }]};
+  });
+  await assert.rejects(readInvoiceTaxSnapshot(tx,id,randomUUID()),
+    (e:TaxError)=>e.code==='TAX_SNAPSHOT_OVERFLOW');
+});
 test('disabled tax and zero rate keep original subtotal exactly',()=>{
   assert.deepEqual(calculateExclusiveTax(0,0),{taxMinor:0,totalMinor:0});
   assert.deepEqual(calculateExclusiveTax(12345,0),{taxMinor:0,totalMinor:12345});

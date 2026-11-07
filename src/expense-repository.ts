@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 import type {PoolClient} from 'pg';
 import {scopedTx} from './db.js';
-import {HttpError} from './app.js';
+import {HttpError} from './http-error.js';
 import type {ShopActor} from './auth.js';
 import type {ExpenseCategoryDto,ExpenseDetailResponse,ExpenseDto,ExpensePaymentDto,ExpenseAuditDto,ExpenseListResponse,ExpenseReportResponse,ExpensePaymentStatus,CreateExpenseInput,ExpenseInitialPaymentInput,UpdateExpenseMetadataInput} from '../shared/expense-contract.js';
 
@@ -24,7 +24,10 @@ const expenseSelect="SELECT e.*,to_char(e.spent_on,'YYYY-MM-DD') AS spent_on,c.n
   'FROM expenses e JOIN expense_categories c ON c.shop_id=e.shop_id AND c.id=e.category_id JOIN users u ON u.id=e.created_by';
 
 export async function recheckOwner(tx:Tx,actor:ShopActor,write:boolean){
-  const r=await tx.query('SELECT m.role,m.active,s.active_until,s.subscription_mode,s.subscription_disabled_at FROM shops s JOIN memberships m ON m.shop_id=s.id WHERE s.id=$1 AND m.user_id=$2 FOR SHARE OF s,m',[actor.shopId,actor.id]);
+  // Writes hold the membership/shop share locks while posting money.
+  // Read-only report snapshots must not request row locks in PostgreSQL.
+  const sql='SELECT m.role,m.active,s.active_until,s.subscription_mode,s.subscription_disabled_at FROM shops s JOIN memberships m ON m.shop_id=s.id WHERE s.id=$1 AND m.user_id=$2'+(write?' FOR SHARE OF s,m':'');
+  const r=await tx.query(sql,[actor.shopId,actor.id]);
   if(!r.rowCount||!r.rows[0].active||r.rows[0].role!=='OWNER')expenseFail('FORBIDDEN','দোকানের মালিকের অনুমতি নেই',403);
   if(write&&(r.rows[0].subscription_disabled_at||(r.rows[0].subscription_mode!=='ONGOING'&&new Date(r.rows[0].active_until).getTime()<=Date.now())))
     expenseFail('SUBSCRIPTION_EXPIRED','দোকানের সাবস্ক্রিপশন শেষ হয়েছে',403);
@@ -33,7 +36,7 @@ export async function expenseWrite<T>(actor:ShopActor,fn:(tx:Tx)=>Promise<T>):Pr
   return scopedTx(actor.shopId,async tx=>{await recheckOwner(tx,actor,true);return fn(tx);});
 }
 export async function expenseRead<T>(actor:ShopActor,fn:(tx:Tx)=>Promise<T>):Promise<T>{
-  return scopedTx(actor.shopId,async tx=>{await recheckOwner(tx,actor,false);return fn(tx);});
+  return scopedTx(actor.shopId,async tx=>{await recheckOwner(tx,actor,false);return fn(tx);},{isolation:'REPEATABLE READ',readOnly:true});
 }
 export async function idempotent<T extends object>(tx:Tx,shopId:string,key:string,operation:string,payload:unknown,fn:()=>Promise<T>):Promise<T&{replayed:boolean}>{
   // Deliberately ONE shared action for all expense operations. Reusing a key on another endpoint conflicts.
