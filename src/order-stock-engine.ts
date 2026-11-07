@@ -79,8 +79,17 @@ async function lockInvoice(tx:OrderStockTransaction,shopId:string,invoiceId:stri
   return invoice;
 }
 async function lockLines(tx:OrderStockTransaction,shopId:string,invoiceId:string):Promise<LineRow[]>{
+  // A no-op on the mutable reservation column obtains row locks using its
+  // existing column UPDATE grant. SELECT FOR UPDATE's table privilege check
+  // must not be repaired by granting UPDATE on historical line snapshots.
+  // The parent invoice is already locked, so these lines cannot race another
+  // supported order writer; products are subsequently locked in sorted order.
+  await tx.query(
+    '/*order-stock:lock-lines*/ UPDATE invoice_lines SET reserved_pieces=reserved_pieces WHERE shop_id=$1 AND invoice_id=$2 RETURNING reserved_pieces',
+    [shopId,invoiceId]
+  );
   const r=await tx.query<LineRow>(
-    '/*order-stock:lines*/ SELECT id,product_id,description,quantity::text,delivered_quantity::text,reserved_pieces::text,requires_delivery FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2 ORDER BY id FOR UPDATE',
+    '/*order-stock:lines*/ SELECT id,product_id,description,quantity::text,delivered_quantity::text,reserved_pieces::text,requires_delivery FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2 ORDER BY id',
     [shopId,invoiceId]
   );
   return r.rows;
@@ -266,9 +275,25 @@ export async function handoverTrackedOrderStock(
 export async function releaseUnpaidUndeliveredOrderStock(
   tx:OrderStockTransaction,shopId:string,invoiceId:string
 ):Promise<CancellationStockResult>{
+  return releaseUndeliveredStock(tx,shopId,invoiceId,false);
+}
+/** Only the owner return transaction may release a prepaid, wholly unhanded order. */
+export async function releaseFullyPaidUndeliveredOrderStock(
+  tx:OrderStockTransaction,shopId:string,invoiceId:string
+):Promise<CancellationStockResult>{
+  return releaseUndeliveredStock(tx,shopId,invoiceId,true);
+}
+async function releaseUndeliveredStock(
+  tx:OrderStockTransaction,shopId:string,invoiceId:string,prepaid:boolean
+):Promise<CancellationStockResult>{
   const invoice=await lockInvoice(tx,shopId,invoiceId);
   if(invoice.status!=='POSTED')error('ORDER_CLOSED','অর্ডার বাতিল করা যাবে না');
-  if(BigInt(invoice.paid_minor)!==0n)error('PAID_ORDER_CANNOT_CANCEL','টাকা নেওয়া অর্ডার ফেরতের নিয়ম ছাড়া বাতিল নয়');
+  if(!prepaid&&BigInt(invoice.paid_minor)!==0n)error('PAID_ORDER_CANNOT_CANCEL','টাকা নেওয়া অর্ডার ফেরতের নিয়ম ছাড়া বাতিল নয়');
+  if(prepaid){
+    const paid=await tx.query<{valid:boolean}>(
+      'SELECT (paid_minor=total_minor AND total_minor>0) AS valid FROM invoices WHERE shop_id=$1 AND id=$2',[shopId,invoiceId]);
+    if(!paid.rows[0]?.valid)error('FULLY_PAID_REQUIRED','পূর্ণ পরিশোধ ছাড়া এই রিটার্ন সমর্থিত নয়');
+  }
   const lines=await lockLines(tx,shopId,invoiceId);
   if(lines.some(l=>qtyMilli(l.delivered_quantity)>0n))
     error('DELIVERED_ORDER_CANNOT_CANCEL','পণ্য দেওয়া অর্ডার বাতিল করা যাবে না');

@@ -4,13 +4,14 @@ import type {ShopActor} from './auth.js';
 import {makeCsv} from './csv.js';
 import {
   orderUuid,createOrderInput,laterPaymentInput,handoverInput,readyInput,cancelInput,
-  orderListQuery,orderReportQuery,validateOrderRange
+  orderListQuery,orderReportQuery,validateOrderRange,orderReturnInput
 } from './order-delivery-schema.js';
 import {
   orderFail,orderRead,orderWrite,orderIdempotent,createOrder,orderDetailForActor,
   collectOrder,handoverOrder,markOrderReady,cancelOrder,listOrders,orderReport,exportOrders,
   type OrderStockPort
 } from './order-delivery-repository.js';
+import {returnUndeliveredOrder} from './order-return-repository.js';
 
 export interface OrderRouteDeps {
   requireShop:(request:FastifyRequest,shopId:string,ownerOnly?:boolean)=>Promise<ShopActor>;
@@ -50,6 +51,14 @@ async function mutate<T extends object>(
   catch(e){return databaseError(e);}
 }
 export function registerOrderDeliveryRoutes(app:FastifyInstance,deps:OrderRouteDeps):void{
+  app.post('/api/shops/:shopId/orders/:invoiceId/returns',async(req,reply)=>{
+    const {shopId,invoiceId}=invoiceParams.parse(req.params);
+    const actor=await authenticate(req,shopId,deps,true,true);
+    const key=keyFrom(req),body=orderReturnInput.parse(req.body);
+    const result=await mutate(actor,key,'order_return:'+invoiceId,body,true,
+      tx=>returnUndeliveredOrder(tx,actor,invoiceId,body));
+    return reply.code(result.replayed?200:201).send(result);
+  });
   app.post('/api/shops/:shopId/orders',async(req,reply:FastifyReply)=>{
     const {shopId}=params.parse(req.params);
     const actor=await authenticate(req,shopId,deps,false,true);
@@ -113,9 +122,10 @@ export function registerOrderDeliveryRoutes(app:FastifyInstance,deps:OrderRouteD
       .header('cache-control','private, no-store')
       .header('content-disposition','attachment; filename="ozzyl-order-dues.csv"')
       .send(makeCsv([
-        ['Invoice','Customer','Phone','Date','Status','Payment Status','Delivery Stage','Delivery Status','Total Poisha','Collected Poisha','Due Poisha','Expected Delivery'],
+        ['Invoice','Customer','Phone','Date','Status','Payment Status','Delivery Stage','Delivery Status','Total Poisha','Collected Poisha','Due Poisha','Expected Delivery','Credit Adjustment Poisha','Manual Recorded Refund Poisha','Net Collected Poisha','Adjusted Total Poisha'],
         ...orders.map(x=>[x.invoiceNumber,x.customerName,x.customerPhone,x.createdAt,x.status,
-          x.paymentStatus,x.deliveryStage,x.deliveryStatus,x.totalMinor,x.receivedMinor,x.dueMinor,x.expectedDeliveryOn??''])
+          x.paymentStatus,x.deliveryStage,x.deliveryStatus,x.totalMinor,x.receivedMinor,x.dueMinor,x.expectedDeliveryOn??'',
+          x.creditAdjustmentMinor,x.refundedMinor,x.netReceivedMinor,x.adjustedTotalMinor])
       ]));
   });
 }

@@ -40,6 +40,7 @@ export class FakeStockDb {
         const p=(id:string)=>this.state.products[id];
         const l=(id:string)=>this.state.lines[id];
         switch(mark){
+          case 'lock-lines':return no();
           case 'invoice':return row(this.state.invoices[String(id)]);
           case 'lines':return {rows:Object.values(this.state.lines).filter(x=>x.invoice_id===id).sort((x,y)=>x.id.localeCompare(y.id)),rowCount:0};
           case 'product':return row(p(String(id)));

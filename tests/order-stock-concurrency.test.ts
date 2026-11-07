@@ -14,6 +14,7 @@ class ConcurrentFixture {
   products:Record<string,P>={};
   movementCount=0;
   lockOrder:string[]=[];
+  lineLocks=new Set<string>();
   private prior:Promise<void>=Promise.resolve();
   createOrder(id:string,qty='5',productId='p'){
     this.invoices[id]={id,status:'POSTED',tracked_order:true,paid_minor:'0',delivery_stage:'PENDING'};
@@ -36,8 +37,13 @@ class ConcurrentFixture {
         const row=(obj:unknown)=>({rows:obj==null?[]:[obj],rowCount:obj==null?0:1});
         const none=()=>({rows:[],rowCount:0});
         switch(tag){
+          // The reservation helper now obtains line-row UPDATE locks using its
+          // existing column grant before reading line snapshots.
+          case 'lock-lines':this.lineLocks.add(String(id));return none();
           case 'invoice':return row(this.invoices[String(id)]);
-          case 'lines':{const rows=Object.values(this.lines).filter(l=>l.invoice_id===id);
+          case 'lines':{
+            assert.ok(this.lineLocks.has(String(id)),'line snapshots require the reservation-column row lock first');
+            const rows=Object.values(this.lines).filter(l=>l.invoice_id===id);
             return {rows,rowCount:rows.length};}
           case 'product':this.lockOrder.push(String(id));return row(this.products[String(id)]);
           case 'reserve-product':{
@@ -65,7 +71,7 @@ class ConcurrentFixture {
       this.invoices=before.invoices;this.lines=before.lines;this.products=before.products;
       this.movementCount=before.movementCount;
       throw e;
-    }finally{finish();}
+    }finally{this.lineLocks.clear();finish();}
   }
 }
 
