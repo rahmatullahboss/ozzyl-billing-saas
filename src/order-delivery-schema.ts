@@ -95,6 +95,25 @@ export const orderReturnInput=z.discriminatedUnion('scope',[
     }
   })
 ]);
+/** Strict draft for read-only PARTIAL_ITEMS server quote, not a posting request. */
+export const partialReturnPreviewInput=z.strictObject({
+  scope:z.literal('PARTIAL_ITEMS'),
+  refundAmountMinor:z.number().int().safe().min(0),
+  items:z.array(z.strictObject({
+    invoiceLineId:orderUuid,quantity:orderQuantity,
+    receivedQuantity:z.string().regex(/^(?:0|[1-9]\d{0,6})(?:\.\d{1,3})?$/),
+    inspected:z.boolean(),restockable:z.boolean()
+  })).min(1).max(50)
+}).superRefine((v,ctx)=>{
+  if(new Set(v.items.map(i=>i.invoiceLineId)).size!==v.items.length)
+    ctx.addIssue({code:'custom',path:['items'],message:'Duplicate returned line'});
+  for(const [i,item] of v.items.entries()){
+    if(Number(item.receivedQuantity)>0&&!item.inspected)
+      ctx.addIssue({code:'custom',path:['items',i,'inspected'],message:'Physical receipt requires inspection'});
+    if(Number(item.receivedQuantity)===0&&item.restockable)
+      ctx.addIssue({code:'custom',path:['items',i,'restockable'],message:'Cannot restock unreceived goods'});
+  }
+});
 export const orderListQuery=z.strictObject({
   q:z.string().trim().max(120).optional(),
   attention:z.enum(['DUE','DELIVERY','OVERDUE','COMPLETED']).optional(),

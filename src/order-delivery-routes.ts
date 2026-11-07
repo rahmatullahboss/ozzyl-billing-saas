@@ -4,7 +4,7 @@ import type {ShopActor} from './auth.js';
 import {makeCsv} from './csv.js';
 import {
   orderUuid,createOrderInput,laterPaymentInput,handoverInput,readyInput,cancelInput,
-  orderListQuery,orderReportQuery,validateOrderRange,orderReturnInput
+  orderListQuery,orderReportQuery,validateOrderRange,orderReturnInput,partialReturnPreviewInput
 } from './order-delivery-schema.js';
 import {
   orderFail,orderRead,orderWrite,orderIdempotent,createOrder,orderDetailForActor,
@@ -14,6 +14,8 @@ import {
 import {returnUndeliveredOrder} from './order-return-repository.js';
 import {returnFullTrackedOrder} from './order-full-return-repository.js';
 import {returnPartialTrackedOrder} from './order-partial-return-repository.js';
+import {previewPartialTrackedReturn} from './order-partial-return-preview.js';
+import {scopedTx} from './db.js';
 
 export interface OrderRouteDeps {
   requireShop:(request:FastifyRequest,shopId:string,ownerOnly?:boolean)=>Promise<ShopActor>;
@@ -53,6 +55,14 @@ async function mutate<T extends object>(
   catch(e){return databaseError(e);}
 }
 export function registerOrderDeliveryRoutes(app:FastifyInstance,deps:OrderRouteDeps):void{
+  app.post('/api/shops/:shopId/orders/:invoiceId/returns/preview',async(req,reply)=>{
+    const {shopId,invoiceId}=invoiceParams.parse(req.params);
+    const actor=await authenticate(req,shopId,deps,true,true);
+    const draft=partialReturnPreviewInput.parse(req.body);
+    const quote=await scopedTx(shopId,tx=>previewPartialTrackedReturn(tx,actor,invoiceId,draft),
+      {isolation:'REPEATABLE READ',readOnly:true});
+    return reply.header('cache-control','private, no-store').send(quote);
+  });
   app.post('/api/shops/:shopId/orders/:invoiceId/returns',async(req,reply)=>{
     const {shopId,invoiceId}=invoiceParams.parse(req.params);
     const actor=await authenticate(req,shopId,deps,true,true);

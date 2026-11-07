@@ -121,8 +121,13 @@ test('Agent02 UI client matches real FULL_RETURN and FULL_UNDELIVERED PostgreSQL
   const candidate={scope:'PARTIAL_ITEMS' as const,refundAmountMinor:0,
     items:[{invoiceLineId:selected.lineId,quantity:'1',receivedQuantity:'0',
       inspected:false,restockable:false}]};
-  await assert.rejects(requestPartialQuote(shopId,selected.id,current,candidate),e=>
-    e instanceof OrderRequestError&&e.status===404);
+  const verified=await requestPartialQuote(shopId,selected.id,current,candidate);
+  assert.equal(verified.verified,true);
+  assert.equal(verified.expectedCreditMinor,5000);
+  assert.equal(verified.expectedCreditBeforeMinor,0);
+  assert.equal(verified.refundAmountMinor,0);
+  assert.equal(verified.dueMinor,10000);
+  assert.deepEqual(verified.effects.map(e=>[e.releasedPieces,e.restockedPieces]),[[1,0]]);
   assert.equal((await owner.query('SELECT count(*)::int AS n FROM invoice_order_partial_returns WHERE shop_id=$1 AND invoice_id=$2',
     [shopId,selected.id])).rows[0].n,0,'no money/stock POST without server quote');
   // Adapter response shape only; the UI itself never bypasses quote gating.
