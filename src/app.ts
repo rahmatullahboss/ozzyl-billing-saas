@@ -1207,7 +1207,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
         'ISSUED_INVOICE','','','','','',''
       ]),
       ...movements.map(e=>[
-        e.invoice_no?String(e.invoice_no).padStart(6,'0'):'','','',e.kind,
+        e.invoice_no?String(e.invoice_no).padStart(6,'0'):'','','','',
         '','','','',e.kind==='REFUND_RECORDED'?new Date(e.recorded_at).toISOString():'',
         e.kind==='REFUND_RECORDED'?(e.method??''):'',
         e.kind,e.event_day,e.collection_minor,e.refund_minor,e.credit_minor,e.method??'',e.source_id
