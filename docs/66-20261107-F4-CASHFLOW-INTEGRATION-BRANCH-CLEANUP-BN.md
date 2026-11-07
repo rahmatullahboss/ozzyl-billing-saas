@@ -36,3 +36,5 @@ At the earlier audit, 30 legacy branch tips were not ancestors of `main`. Patch-
 ## Remaining real product work
 
 Paid tracked-order returns/refunds and tax-on-credit are intentionally refused by current safety fences. Hardware 58/80mm printer/scanner, authenticated merchant operational UAT, genuine nonempty production photo+metadata restore and PITR/RTO remain open. F3 full concurrent posting/void/payment/refund response evidence, F5–F9 deeper invariants and hardening remain explicit backlog, not hidden as merge completion.
+
+**Post-review outcome:** The scoped F4 integration was merged into `main` at `f174891`, released as a new app-only Docker image, and passed fresh pre/post encrypted R2 restore plus live application health checks. This document's earlier candidate status is historical; see [full production evidence 67](67-20261107-F4-CASHFLOW-PRODUCTION-RELEASE-BN.md). The original F4 branch remains archived/superseded, not force-merged or deleted.
