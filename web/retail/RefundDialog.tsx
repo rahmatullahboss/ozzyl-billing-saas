@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState,type FormEvent} from 'react';
-import {OrderRequestError,returnTrackedOrder,trackedReturnAvailability,newOrderKey,
+import {OrderRequestError,returnTrackedOrder,trackedReturnAvailability,trackedQuantityMilli,newOrderKey,
   type TrackedOrderDetailResponse,type TrackedReturnInput,type TrackedReturnRecord} from '../order-delivery-api.js';
 import './refund-dialog.css';
 
@@ -162,33 +162,50 @@ export function RefundDialog({open,shopId,invoiceId,invoiceNumber,status,totalMi
   </div>;
 }
 
-/** Deliberately narrow: no partial credit, physical return or restock controls. */
+/** A01 terminal FULL_RETURN: never claims item-wise partial adjustment support. */
 export function TrackedReturnDialog({open,shopId,detail,active,role,onClose,onRecorded,onUnavailable}:{
   open:boolean;shopId:string;detail:TrackedOrderDetailResponse;active:boolean;role:'OWNER'|'CASHIER';
   onClose:()=>void;onRecorded:(record:TrackedReturnRecord)=>void;onUnavailable?:()=>void;
 }){
   const [reason,setReason]=useState(''),[reference,setReference]=useState('');
   const [method,setMethod]=useState<RefundView['method']>('CASH');
+  const [inspected,setInspected]=useState<Record<string,boolean>>({});
   const [confirmed,setConfirmed]=useState(false),[busy,setBusy]=useState(false);
   const [blocked,setBlocked]=useState(false);
   const [error,setError]=useState(''),[record,setRecord]=useState<TrackedReturnRecord|null>(null);
   const attempt=useRef<{key:string;body:TrackedReturnInput}|null>(null),sending=useRef(false);
   const locked=busy||Boolean(attempt.current);
   const dialog=useRefundFocus(open,locked,onClose);
-  useEffect(()=>{if(open){setReason('');setReference('');setMethod('CASH');setConfirmed(false);
+  useEffect(()=>{if(open){setReason('');setReference('');setMethod('CASH');setConfirmed(false);setInspected({});
     setError('');setBlocked(false);setRecord(null);attempt.current=null;}},[open,detail.order.invoiceId]);
   useEffect(()=>{if(record)dialog.current?.querySelector<HTMLElement>('[role="status"]')?.focus();},[record]);
   if(!open||role!=='OWNER')return null;
   const available=trackedReturnAvailability(detail,role,active);
-  const availability=blocked?{enabled:false,reason:'সার্ভারে এই রিটার্ন চালু নেই বা অনুমতি/অবস্থা বদলেছে। মেমোটি আবার খুলুন; মেমো নম্বর দিয়ে সহায়তায় যোগাযোগ করুন।'}:available;
-  const order=detail.order;
-  const released=order.lineItems.reduce((sum,l)=>sum+BigInt(Number.isSafeInteger(l.reservedPieces)&&l.reservedPieces>=0?l.reservedPieces:0),0n);
+  const availability=blocked?{enabled:false,mode:null,reason:
+    'সার্ভারে এই রিটার্নটি এখন করা যাচ্ছে না বা অর্ডারের অবস্থা বদলেছে। মেমোটি আবার খুলে যাচাই করুন; প্রয়োজনে সহায়তায় যোগাযোগ করুন।'}:available;
+  const order=detail.order,paid=order.receivedMinor;
+  const receivedItems=order.lineItems.filter(l=>(trackedQuantityMilli(l.deliveredQuantity)??0n)>0n);
+  const allInspected=receivedItems.every(l=>inspected[l.id]===true);
+  const releasable=order.lineItems.reduce((sum,l)=>
+    sum+BigInt(Number.isSafeInteger(l.reservedPieces)&&l.reservedPieces>=0?l.reservedPieces:0),0n);
+  const canConfirm=availability.enabled&&Boolean(availability.mode)&&confirmed&&reason.trim().length>=8&&allInspected;
+  const fullReturn=availability.mode==='FULL_RETURN';
   async function submit(event:FormEvent){
     event.preventDefault();
-    if(sending.current||record||(!attempt.current&&(!availability.enabled||!confirmed||reason.trim().length<8)))return;
-    if(!attempt.current)attempt.current={key:newOrderKey(),body:{confirmed:true,scope:'FULL_UNDELIVERED',
-      reason:reason.trim(),expectedCreditMinor:order.totalMinor,refundAmountMinor:order.receivedMinor,method,
-      ...(reference.trim()?{reference:reference.trim()}:{})}};
+    if(sending.current||record||(!attempt.current&&!canConfirm))return;
+    if(!attempt.current){
+      const base={confirmed:true as const,reason:reason.trim(),
+        expectedCreditMinor:order.totalMinor,refundAmountMinor:paid};
+      const body:TrackedReturnInput=fullReturn?{
+        ...base,scope:'FULL_RETURN',...(paid>0?{method}:{}),
+        ...(paid>0&&reference.trim()?{reference:reference.trim()}:{}),
+        receivedItems:receivedItems.map(l=>({invoiceLineId:l.id,quantity:l.deliveredQuantity,inspected:true as const}))
+      }:{
+        ...base,scope:'FULL_UNDELIVERED',method,
+        ...(reference.trim()?{reference:reference.trim()}:{})
+      };
+      attempt.current={key:newOrderKey(),body};
+    }
     const pending=attempt.current;sending.current=true;setBusy(true);setError('');
     try{
       const result=await returnTrackedOrder(shopId,order.invoiceId,pending.body,pending.key);
@@ -196,51 +213,65 @@ export function TrackedReturnDialog({open,shopId,detail,active,role,onClose,onRe
     }catch(e){
       if(e instanceof OrderRequestError&&e.status>=400&&e.status<500&&e.status!==408){
         attempt.current=null;
-        if([401,403,404,405].includes(e.status)||['TRACKED_RETURN_UNSUPPORTED','ORDER_CLOSED'].includes(e.code??'')){
-          setBlocked(true);onUnavailable?.();
-        }
+        // The old detail is no longer authoritative; never submit a new key against it.
+        setBlocked(true);onUnavailable?.();
       }
       setError((e instanceof Error?e.message:'রিটার্ন রেকর্ড হয়নি')+(attempt.current?
-        ' — ফল অনিশ্চিত। ফর্ম বদলাবেন না, পৃষ্ঠা রিলোড বা নতুন রেকর্ড করবেন না; একই অনুরোধ রিট্রাই করুন।':
-        ' — মেমোটি আবার খুলে বর্তমান অবস্থা যাচাই করুন; প্রয়োজনে কারণ/রেফারেন্স ঠিক করুন।'));
+        ' — ফল অনিশ্চিত। ফর্ম বদলাবেন না বা বন্ধ করবেন না; একই কী দিয়ে অনুরোধটি রিট্রাই করুন।':
+        ' — মেমো আবার খুলে বর্তমান হিসাব যাচাই করুন; নতুন রিটার্ন করবেন না।'));
     }finally{sending.current=false;setBusy(false);}
   }
+  const refunded=record?.refundAmountMinor??paid;
   return <div className="retail-refund-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget&&!locked)onClose();}}>
     <section ref={dialog} tabIndex={-1} className="retail-refund-dialog" role="dialog" aria-modal="true" aria-labelledby="tracked-return-title">
-      <header className="retail-refund-head"><h2 id="tracked-return-title">রিফান্ড / রিটার্ন</h2>
+      <header className="retail-refund-head"><h2 id="tracked-return-title">রিফান্ড / পুরো মেমো রিটার্ন</h2>
         <button type="button" aria-label="বন্ধ করুন" disabled={locked} onClick={onClose}>×</button></header>
       <div className="retail-refund-invoice"><span>মেমো #{order.invoiceNumber}</span><strong>{money(order.totalMinor)}</strong></div>
-      <p className="retail-refund-notice">ম্যানুয়াল <strong>রেকর্ডমাত্র</strong>; ব্যাংক, কার্ড বা মোবাইল পেমেন্টে স্বয়ংক্রিয় রিভার্সাল হবে না। পুরো টাকা নিজে ফেরত দেওয়ার পর নিশ্চিত করুন।</p>
       {record?<div className="tracked-return-success" role="status" tabIndex={0}>
-        <h3>পূর্ণ রিটার্ন রেকর্ড হয়েছে{record.replayed?' · একই অনুরোধের ফল':''}</h3>
-        <p>রিটার্ন: {record.returnId}<br/>রিফান্ড: {record.refundId}<br/>রেকর্ডের সময়: {record.recordedAt}</p>
-        <p>Credit সমন্বয় {money(record.creditMinor)} · ফেরতের রেকর্ড {money(record.refundAmountMinor)} · বর্তমান বাকি {money(record.dueMinor)}</p>
-        <p>রিজার্ভ মুক্ত {record.releasedByProduct.reduce((sum,p)=>sum+BigInt(p.pieces),0n).toString()} পিস · শারীরিক স্টক যোগ ০।</p>
+        <h3>পুরো মেমো রিটার্ন রেকর্ড হয়েছে{record.replayed?' · একই অনুরোধের ফল':''}</h3>
+        <p>রিটার্ন: {record.returnId}{record.refundId?' · রিফান্ড: '+record.refundId:''}<br/>রেকর্ডের সময়: {record.recordedAt}</p>
+        <p>Credit সমন্বয় {money(record.creditMinor)} · {refunded>0?'ম্যানুয়াল টাকা ফেরতের রেকর্ড '+money(refunded):'কোনো টাকা ফেরত নেই'} · বর্তমান বাকি {money(record.dueMinor)}</p>
+        <p>রিজার্ভ মুক্ত {record.releasedByProduct.reduce((sum,p)=>sum+BigInt(p.pieces),0n).toString()} পিস · যাচাই করে স্টকে ফেরত {record.physicalRestockedPieces} পিস।</p>
         <p>কারণ: {reason.trim()}</p>
-        <p>মাধ্যম: {record.method}{record.reference?' · রেফারেন্স: '+record.reference:''}। প্রদানকারীর টাকা ফেরতের নিশ্চয়তা নয়।</p>
+        {record.method&&<p>মাধ্যম: {record.method}{record.reference?' · রেফারেন্স: '+record.reference:''}। এটি ম্যানুয়াল রেকর্ড, স্বয়ংক্রিয় প্রদানকারী রিভার্সাল নয়।</p>}
         <footer className="retail-refund-actions"><button type="button" data-autofocus onClick={onClose}>ফিরে যান</button></footer>
       </div>:<form onSubmit={submit}>
-        <dl className="tracked-return-impact" aria-label="রিটার্নের প্রভাব">
-          <div><dt>প্রকৃত টাকা পাওয়া</dt><dd>{money(order.receivedMinor)}</dd></div>
-          <div><dt>রিফান্ড সর্বোচ্চ / এখন পূর্ণ ফেরত</dt><dd>{availability.enabled?money(order.receivedMinor):'যাচাই হয়নি'}</dd></div>
-          <div><dt>বিলের credit সমন্বয় (নগদ ফেরত নয়)</dt><dd>{availability.enabled?money(order.totalMinor):'যাচাই হয়নি'}</dd></div>
-          <div><dt>বাকি এখন → পরে</dt><dd>{money(order.dueMinor)} → {availability.enabled?money(0):'যাচাই হয়নি'}</dd></div>
-          <div><dt>শারীরিক ফেরত / পুনরায় স্টকে যোগ</dt><dd>০ / না</dd></div>
-          <div><dt>শুধু রিজার্ভ মুক্ত হবে</dt><dd>{released.toString()} পিস</dd></div>
+        <p className="retail-refund-notice">
+          পুরো মেমো রিটার্ন হবে; <strong>একটি পণ্য রেখে বাকিটা ফেরত দেওয়া (item-wise partial return) এখন সমর্থিত নয়।</strong>
+          টাকা ফেরত শুধু ম্যানুয়াল রেকর্ড; ব্যাংক/মোবাইলে স্বয়ংক্রিয় রিভার্সাল হবে না।
+        </p>
+        <dl className="tracked-return-impact" aria-label="রিটার্নের আর্থিক ও স্টক প্রভাব">
+          <div><dt>মূল মেমোর মোট</dt><dd>{money(order.totalMinor)}</dd></div>
+          <div><dt>প্রকৃত আদায় / সর্বোচ্চ ফেরত</dt><dd>{money(paid)}</dd></div>
+          <div><dt>এখন পুরো টাকা ফেরতের রেকর্ড</dt><dd>{availability.enabled?money(paid):'যাচাই হয়নি'}</dd></div>
+          <div><dt>Credit সমন্বয় (টাকা ফেরত নয়)</dt><dd>{availability.enabled?money(order.totalMinor):'যাচাই হয়নি'}</dd></div>
+          <div><dt>বাকি এখন → পরে</dt><dd>{money(order.dueMinor)} → {availability.enabled?'৳0.00':'যাচাই হয়নি'}</dd></div>
+          <div><dt>অবশিষ্ট রিজার্ভ মুক্ত</dt><dd>{releasable.toString()} পিস (শারীরিক স্টক বাড়বে না)</dd></div>
+          <div><dt>হাতে ফেরত নিয়ে যাচাই করতে হবে</dt><dd>{receivedItems.length}টি পণ্যের লাইন</dd></div>
         </dl>
-        <p className="retail-refund-hint">পুরো মেমো বাতিল/সমন্বয় হবে; মূল বিল ও জমার ইতিহাস থাকবে। আংশিক রিটার্ন, দেওয়া পণ্য বা সেবা এই পথে সমর্থিত নয়।</p>
+        {receivedItems.length>0&&<fieldset className="tracked-return-inspection" disabled={locked||!availability.enabled}>
+          <legend>ফেরত পণ্য গ্রহণ ও পরীক্ষা (প্রতিটি বাধ্যতামূলক)</legend>
+          {receivedItems.map(l=><label className="retail-refund-check" key={l.id}>
+            <input type="checkbox" checked={Boolean(inspected[l.id])} onChange={e=>{setInspected(prev=>({...prev,[l.id]:e.target.checked}));setConfirmed(false);}}/>
+            {l.description} — ডেলিভারি করা {l.deliveredQuantity} ইউনিট সম্পূর্ণ ফেরত পেয়েছি ও পরীক্ষা করেছি
+          </label>)}
+          <p className="retail-refund-hint">শুধু মূল স্টক-ট্র্যাককৃত বিক্রির পিস স্টকে যোগ হবে; সঠিক স্টক সংখ্যা সার্ভার ফলাফলে দেখাবে। শুধু রিজার্ভ থাকা পণ্যকে ফেরত স্টক ধরবে না।</p>
+        </fieldset>}
         {!availability.enabled&&<p role="alert">{availability.reason}</p>}
-        <label>টাকা ফেরতের মাধ্যম<select disabled={locked||!availability.enabled} value={method} onChange={e=>setMethod(e.target.value as RefundView['method'])}>
-          <option value="CASH">নগদ ফেরত</option><option value="MANUAL_MOBILE">ম্যানুয়াল মোবাইল রিটার্ন</option><option value="MANUAL_BANK">ম্যানুয়াল ব্যাংক রিটার্ন</option></select></label>
+        {paid>0&&<label>টাকা ফেরতের মাধ্যম<select disabled={locked||!availability.enabled} value={method} onChange={e=>{setMethod(e.target.value as RefundView['method']);setConfirmed(false);}}>
+          <option value="CASH">নগদ ফেরত</option><option value="MANUAL_MOBILE">ম্যানুয়াল মোবাইল রিটার্ন</option><option value="MANUAL_BANK">ম্যানুয়াল ব্যাংক রিটার্ন</option></select></label>}
         <label>রিটার্নের কারণ *<textarea data-autofocus required minLength={8} maxLength={300} rows={2} disabled={locked||!availability.enabled}
           value={reason} onChange={e=>setReason(e.target.value)}/></label>
-        <label>রেফারেন্স (ঐচ্ছিক)<input maxLength={120} disabled={locked||!availability.enabled} value={reference} onChange={e=>setReference(e.target.value)}/></label>
-        <label className="retail-refund-check"><input type="checkbox" disabled={locked||!availability.enabled} checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>
-          আমি {money(order.receivedMinor)} পুরো টাকা নিজে ফেরত দিয়েছি; কোনো পণ্য হস্তান্তর হয়নি। Credit সমন্বয় ও শুধু রিজার্ভ মুক্ত করা নিশ্চিত করছি।</label>
+        {paid>0&&<label>টাকা ফেরতের রেফারেন্স (ঐচ্ছিক)<input maxLength={120} disabled={locked||!availability.enabled} value={reference} onChange={e=>setReference(e.target.value)}/></label>}
+        <label className="retail-refund-check"><input type="checkbox" disabled={locked||!availability.enabled||!allInspected}
+          checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>
+          {paid>0?'আমি '+money(paid)+' প্রকৃত টাকা ফেরত দিয়েছি; ': 'কোনো টাকা ফেরত নেই; '}
+          পুরো বিলের credit, বাকি শূন্য, রিজার্ভ মুক্ত ও পরীক্ষা করা পণ্যের স্টক ফেরত বুঝে নিশ্চিত করছি।
+        </label>
         {error&&<p className="retail-refund-error" role="alert">{error}</p>}
         <footer className="retail-refund-actions"><button type="button" disabled={locked} onClick={onClose}>বাতিল</button>
-          <button type="submit" disabled={busy||(!attempt.current&&(!availability.enabled||!confirmed||reason.trim().length<8))}>
-            {busy?'রেকর্ড হচ্ছে…':attempt.current?'একই রিটার্ন রিট্রাই করুন':'পূর্ণ রিটার্ন রেকর্ড করুন'}</button></footer>
+          <button type="submit" disabled={busy||(!attempt.current&&!canConfirm)}>
+            {busy?'রেকর্ড হচ্ছে…':attempt.current?'একই রিটার্ন রিট্রাই করুন':'পুরো মেমো রিটার্ন রেকর্ড করুন'}</button></footer>
       </form>}
     </section>
   </div>;

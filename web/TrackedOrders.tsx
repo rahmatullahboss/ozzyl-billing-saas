@@ -237,8 +237,8 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
             <div className="tracked-return-entry">
               <button type="button" className="secondary" aria-describedby="tracked-return-guidance"
                 disabled={frozen||returned||returnBlockedId===order!.invoiceId||!returnAvailability.enabled} onClick={()=>setReturnOpen(true)}>রিফান্ড / রিটার্ন</button>
-              <p id="tracked-return-guidance">{returned?'পূর্ণ রিটার্ন রেকর্ড হয়েছে। মূল বিল ও জমার ইতিহাস অপরিবর্তিত; প্রদানকারীর স্বয়ংক্রিয় টাকা ফেরত নয়।':returnBlockedId===order!.invoiceId?'সার্ভারে রিটার্ন চালু নেই বা অনুমতি/অবস্থা বদলেছে। মেমোটি আবার খুলুন; সহায়তায় যোগাযোগ করুন।':returnAvailability.enabled?
-                'শুধু পুরো টাকা পাওয়া, একটিও পণ্য না দেওয়া মেমোর পূর্ণ রিটার্ন। টাকা ফেরত ও রিজার্ভ মুক্ত করার প্রভাব দেখে নিশ্চিত করুন।':returnAvailability.reason}</p>
+              <p id="tracked-return-guidance">{returned?'পুরো মেমো রিটার্ন রেকর্ড হয়েছে। মূল বিল ও জমার ইতিহাস অপরিবর্তিত; প্রদানকারীর স্বয়ংক্রিয় টাকা ফেরত নয়।':returnBlockedId===order!.invoiceId?'সার্ভারে রিটার্ন চালু নেই বা অনুমতি/অবস্থা বদলেছে। মেমোটি আবার খুলুন; সহায়তায় যোগাযোগ করুন।':returnAvailability.enabled?
+                'পুরো মেমো রিটার্ন: আদায়কৃত টাকা ফেরত, মোট credit সমন্বয়, বাকি শূন্য ও অবশিষ্ট রিজার্ভ মুক্ত। ডেলিভারি করা পণ্য বাস্তবে ফেরত পেয়ে পরীক্ষা করতে হবে। Item-wise partial return এখন সমর্থিত নয়।':returnAvailability.reason}</p>
             </div>
             {!returned&&<div className="tracked-progress-grid" aria-label="অর্ডারের অগ্রগতি">
               <div className="tracked-progress-card">

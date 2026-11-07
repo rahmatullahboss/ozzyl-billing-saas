@@ -1,6 +1,6 @@
 import {test,expect,type Page} from '@playwright/test';
 import {readFile} from 'node:fs/promises';
-import {refundDetail,trackedReturnRecord} from './fixtures/refund-responses.js';
+import {refundDetail,trackedReturnRecord,fullReturnDetail,fullReturnResponse} from './fixtures/refund-responses.js';
 
 async function fixture(page:Page,query=''){
   await page.route('https://fonts.googleapis.com/**',route=>route.abort());
@@ -112,7 +112,7 @@ async function tracked(page:Page,detail=structuredClone(refundDetail),query=''){
 }
 async function returnForm(page:Page){
   await page.getByRole('button',{name:'রিফান্ড / রিটার্ন',exact:true}).click();
-  const dialog=page.getByRole('dialog',{name:'রিফান্ড / রিটার্ন',exact:true});
+  const dialog=page.getByRole('dialog',{name:'রিফান্ড / পুরো মেমো রিটার্ন',exact:true});
   await dialog.getByLabel('রিটার্নের কারণ *').fill('Synthetic full undelivered return');
   await dialog.getByRole('checkbox').check();
   return dialog;
@@ -129,15 +129,136 @@ test('tracked legacy/missing adjustment fields: disabled actionable guidance, ze
   }
   expect(writes).toEqual([]);
 });
-test('tracked partial payment/delivery/service and expired subscription fail closed',async({page})=>{
-  for(const kind of ['partial-paid','partial-delivered','service','expired']){
-    const detail=structuredClone(refundDetail);
-    if(kind==='partial-paid'){detail.order.receivedMinor=5000;detail.order.dueMinor=5000;detail.payments[0].amountMinor=5000;}
-    if(kind==='partial-delivered')detail.order.lineItems[0].deliveredQuantity='1';
+test('tracked service/expired/unpaid untouched or mismatched handover are fail-closed',async({page})=>{
+  const writes:string[]=[];page.on('request',r=>{if(r.method()==='POST')writes.push(r.url());});
+  for(const kind of ['service','expired','unpaid-untouched','mismatched-handover']){
+    const detail=kind==='unpaid-untouched'?fullReturnDetail('PARTIAL_UNDELIVERED'):structuredClone(refundDetail);
     if(kind==='service')detail.order.lineItems[0].requiresDelivery=false;
+    if(kind==='unpaid-untouched'){
+      detail.order.receivedMinor=0;detail.order.dueMinor=10000;detail.order.netReceivedMinor=0;
+      detail.order.paymentStatus='UNPAID';detail.payments=[];
+    }
+    if(kind==='mismatched-handover'){
+      detail.order.lineItems[0].deliveredQuantity='1.000';detail.order.lineItems[0].reservedPieces=1;
+      detail.order.deliveryStatus='PARTIAL';detail.order.deliveryStage='PARTIAL';
+    }
     await tracked(page,detail,kind==='expired'?'?expired':'');
     await expect(page.getByRole('button',{name:'রিফান্ড / রিটার্ন',exact:true})).toBeDisabled();
-    await expect(page.locator('#tracked-return-guidance')).toContainText(kind==='expired'?'সাবস্ক্রিপশন':'সমর্থিত');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    if(kind==='unpaid-untouched')await expect(page.locator('#tracked-return-guidance')).toContainText('Cancel');
+    await page.unroute('**/api/shops/fixture-shop/**');
+  }
+  expect(writes).toEqual([]);
+});
+test('FULL_RETURN part-paid undelivered: paid cash-out differs from credit, reservation released, no restock',async({page})=>{
+  const detail=fullReturnDetail('PARTIAL_UNDELIVERED');
+  await tracked(page,detail);
+  const calls:Array<{key:string;body:unknown}>=[];
+  await page.route('**/api/shops/fixture-shop/orders/tracked-invoice/returns',route=>{
+    calls.push({key:route.request().headers()['idempotency-key'],body:route.request().postDataJSON()});
+    return route.fulfill({status:201,json:fullReturnResponse(detail)});
+  });
+  const dialog=await returnForm(page);
+  await expect(dialog).toContainText('৳30.00');
+  await expect(dialog).toContainText('৳100.00');
+  await expect(dialog).toContainText('৳70.00');
+  await expect(dialog).toContainText('একটি পণ্য রেখে বাকিটা ফেরত দেওয়া');
+  await expect(dialog.locator('.tracked-return-inspection')).toHaveCount(0);
+  await dialog.getByRole('button',{name:'পুরো মেমো রিটার্ন রেকর্ড করুন',exact:true}).click();
+  await expect(dialog.getByRole('status')).toContainText('রিজার্ভ মুক্ত 2 পিস');
+  await expect(dialog.getByRole('status')).toContainText('স্টকে ফেরত 0 পিস');
+  expect(calls).toHaveLength(1);
+  expect(calls[0].body).toEqual({confirmed:true,scope:'FULL_RETURN',
+    reason:'Synthetic full undelivered return',expectedCreditMinor:10000,refundAmountMinor:3000,
+    method:'CASH',receivedItems:[]});
+});
+test('FULL_RETURN part-paid partial handover: explicit inspection, stock & credit, retry frozen',async({page})=>{
+  const detail=fullReturnDetail('PARTIAL_DELIVERED');
+  await tracked(page,detail);
+  const calls:Array<{key:string;body:unknown}>=[];
+  await page.route('**/api/shops/fixture-shop/orders/tracked-invoice/returns',route=>{
+    calls.push({key:route.request().headers()['idempotency-key'],body:route.request().postDataJSON()});
+    return route.fulfill(calls.length===1?{status:503,json:{message:'Synthetic unknown commit'}}:
+      {status:200,json:{...fullReturnResponse(detail),replayed:true}});
+  });
+  await page.getByRole('button',{name:'রিফান্ড / রিটার্ন',exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:'রিফান্ড / পুরো মেমো রিটার্ন',exact:true});
+  await dialog.getByLabel('রিটার্নের কারণ *').fill('Inspected every delivered item, synthetic QA');
+  await expect(dialog.getByRole('button',{name:'পুরো মেমো রিটার্ন রেকর্ড করুন'})).toBeDisabled();
+  await expect(dialog.getByRole('checkbox')).toHaveCount(2);
+  await expect(dialog.locator('form>label.retail-refund-check input[type=checkbox]')).toBeDisabled();
+  // The real physical inspection checkbox is required BEFORE financial confirmation can be checked.
+  await dialog.locator('.tracked-return-inspection input[type=checkbox]').check();
+  await dialog.locator('form>label.retail-refund-check input[type=checkbox]').check();
+  await dialog.getByRole('button',{name:'পুরো মেমো রিটার্ন রেকর্ড করুন'}).click();
+  await expect(dialog.getByRole('alert')).toContainText('ফল অনিশ্চিত');
+  await expect(dialog.locator('.tracked-return-inspection input[type=checkbox]')).toBeDisabled();
+  await dialog.getByRole('button',{name:'একই রিটার্ন রিট্রাই করুন'}).dblclick();
+  await expect(dialog.getByRole('status')).toContainText('স্টকে ফেরত 1 পিস');
+  await expect(dialog.getByRole('status')).toContainText('রিজার্ভ মুক্ত 1 পিস');
+  expect(calls).toHaveLength(2);expect(calls[0]).toEqual(calls[1]);
+  expect(calls[0].body).toEqual({confirmed:true,scope:'FULL_RETURN',
+    reason:'Inspected every delivered item, synthetic QA',expectedCreditMinor:10000,
+    refundAmountMinor:3000,method:'CASH',
+    receivedItems:[{invoiceLineId:'line-1',quantity:'1.000',inspected:true}]});
+});
+test('FULL_RETURN fully delivered & unpaid delivered: exact full receipt, no fictitious refund',async({page})=>{
+  for(const kind of ['FULL_DELIVERED','UNPAID_DELIVERED'] as const){
+    const detail=fullReturnDetail(kind);await tracked(page,detail);
+    const calls:unknown[]=[];
+    await page.route('**/api/shops/fixture-shop/orders/tracked-invoice/returns',route=>{
+      calls.push(route.request().postDataJSON());
+      return route.fulfill({status:201,json:fullReturnResponse(detail)});
+    });
+    await page.getByRole('button',{name:'রিফান্ড / রিটার্ন',exact:true}).click();
+    const dialog=page.getByRole('dialog',{name:'রিফান্ড / পুরো মেমো রিটার্ন',exact:true});
+    await dialog.getByLabel('রিটার্নের কারণ *').fill('Inspected and received physical goods');
+    await dialog.locator('.tracked-return-inspection input[type=checkbox]').check();
+    await dialog.locator('form>label.retail-refund-check input[type=checkbox]').check();
+    await dialog.getByRole('button',{name:'পুরো মেমো রিটার্ন রেকর্ড করুন'}).click();
+    await expect(dialog.getByRole('status')).toContainText(kind==='FULL_DELIVERED'?'স্টকে ফেরত 2 পিস':'স্টকে ফেরত 1 পিস');
+    const sent=calls[0] as Record<string,unknown>;
+    expect(sent.scope).toBe('FULL_RETURN');
+    expect(sent.refundAmountMinor).toBe(detail.order.receivedMinor);
+    expect(sent.method).toBe(kind==='UNPAID_DELIVERED'?undefined:'CASH');
+    if(kind==='UNPAID_DELIVERED'){
+      await expect(dialog.getByRole('status')).toContainText('কোনো টাকা ফেরত নেই');
+      expect(sent.reference).toBeUndefined();
+    }
+    await page.unroute('**/api/shops/fixture-shop/orders/tracked-invoice/returns');
+    await page.unroute('**/api/shops/fixture-shop/**');
+  }
+});
+test('FULL_RETURN two separately delivered lines need independent physical inspection at 320/390',async({page})=>{
+  for(const width of [320,390]){
+    await page.setViewportSize({width,height:844});
+    const detail=fullReturnDetail('PARTIAL_DELIVERED');
+    detail.order.lineItems[0].lineTotalMinor=5000;
+    detail.order.lineItems[0].unitPriceMinor=2500;
+    detail.order.lineItems.push({...detail.order.lineItems[0],id:'line-2',description:'Second inspected product',
+      productId:'product-2',quantity:'1.000',deliveredQuantity:'1.000',reservedPieces:0,
+      lineTotalMinor:5000,unitPriceMinor:5000});
+    detail.handovers[0].items.push({invoiceLineId:'line-2',quantity:'1.000'});
+    await tracked(page,detail);
+    await page.getByRole('button',{name:'রিফান্ড / রিটার্ন',exact:true}).click();
+    const dialog=page.getByRole('dialog',{name:'রিফান্ড / পুরো মেমো রিটার্ন',exact:true});
+    await dialog.getByLabel('রিটার্নের কারণ *').fill('Physically inspected every delivered line');
+    const checks=dialog.locator('.tracked-return-inspection input[type=checkbox]');
+    await expect(checks).toHaveCount(2);
+    const financial=dialog.locator('form>label.retail-refund-check input[type=checkbox]');
+    await expect(financial).toBeDisabled();
+    await checks.first().check();
+    await expect(financial).toBeDisabled();
+    await checks.last().check();
+    await expect(financial).toBeEnabled();
+    await financial.check();
+    await expect(dialog.getByRole('button',{name:'পুরো মেমো রিটার্ন রেকর্ড করুন'})).toBeEnabled();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    expect(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+    const bounds=await dialog.boundingBox();
+    expect(bounds!.x).toBeGreaterThanOrEqual(0);
+    expect(bounds!.x+bounds!.width).toBeLessThanOrEqual(width);
+    await page.screenshot({path:`test-results/a02-refund/inspected-two-lines-${width}.png`,fullPage:true});
     await page.unroute('**/api/shops/fixture-shop/**');
   }
 });
@@ -149,11 +270,11 @@ test('tracked full undelivered return: exact endpoint/body, single submit, manua
     await new Promise(resolve=>setTimeout(resolve,150));return route.fulfill({status:201,json:trackedReturnRecord});
   });
   const dialog=await returnForm(page);
-  await expect(dialog.getByRole('definition')).toHaveCount(6);
-  await expect(dialog).toContainText('শারীরিক ফেরত / পুনরায় স্টকে যোগ');
-  await expect(dialog).toContainText('০ / না');
+  await expect(dialog.getByRole('definition')).toHaveCount(7);
+  await expect(dialog).toContainText('হাতে ফেরত নিয়ে যাচাই করতে হবে');
+  await expect(dialog).toContainText('রিজার্ভ মুক্ত');
   await page.route('**/api/shops/fixture-shop/orders/tracked-invoice',route=>route.fulfill({status:503,json:{message:'Synthetic refresh failure'}}));
-  await dialog.getByRole('button',{name:'পূর্ণ রিটার্ন রেকর্ড করুন',exact:true}).dblclick();
+  await dialog.getByRole('button',{name:'পুরো মেমো রিটার্ন রেকর্ড করুন',exact:true}).dblclick();
   await expect(dialog.getByRole('status')).toContainText('return-1');
   await expect(dialog.getByRole('status')).toContainText('refund-1');
   await expect(dialog.getByRole('status')).toContainText('2026-11-07T01:30:00Z');
@@ -176,7 +297,7 @@ test('tracked network/5xx/malformed success: same payload/key replay and frozen 
       return route.fulfill({json:{...trackedReturnRecord,replayed:true}});
     });
     const dialog=await returnForm(page);
-    await dialog.getByRole('button',{name:'পূর্ণ রিটার্ন রেকর্ড করুন',exact:true}).click();
+    await dialog.getByRole('button',{name:'পুরো মেমো রিটার্ন রেকর্ড করুন',exact:true}).click();
     await expect(dialog.getByRole('alert')).toContainText('ফল অনিশ্চিত');
     await expect(dialog.getByLabel('রিটার্নের কারণ *')).toBeDisabled();
     await expect(dialog.getByRole('button',{name:'বন্ধ করুন'})).toBeDisabled();
@@ -193,8 +314,8 @@ test('tracked API missing or permission revoked: actionable disabled submit afte
     await tracked(page);
     await page.route('**/api/shops/fixture-shop/orders/tracked-invoice/returns',route=>route.fulfill({status,json:{message:'Synthetic unavailable',code:status===403?'FORBIDDEN':'NOT_FOUND'}}));
     const dialog=await returnForm(page);
-    await dialog.getByRole('button',{name:'পূর্ণ রিটার্ন রেকর্ড করুন',exact:true}).click();
-    await expect(dialog.getByRole('button',{name:'পূর্ণ রিটার্ন রেকর্ড করুন',exact:true})).toBeDisabled();
+    await dialog.getByRole('button',{name:'পুরো মেমো রিটার্ন রেকর্ড করুন',exact:true}).click();
+    await expect(dialog.getByRole('button',{name:'পুরো মেমো রিটার্ন রেকর্ড করুন',exact:true})).toBeDisabled();
     await expect(dialog).toContainText('সহায়তায় যোগাযোগ');
     await dialog.getByRole('button',{name:'বাতিল',exact:true}).click();
     await expect(page.getByRole('button',{name:'রিফান্ড / রিটার্ন',exact:true})).toBeDisabled();
@@ -216,7 +337,7 @@ test('tracked dialog and disabled detail at 320/390: no overflow, touch targets,
     const dialog=await returnForm(page);
     expect(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
     const bounds=await dialog.boundingBox();expect(bounds!.x).toBeGreaterThanOrEqual(0);expect(bounds!.x+bounds!.width).toBeLessThanOrEqual(width);
-    const submit=dialog.getByRole('button',{name:'পূর্ণ রিটার্ন রেকর্ড করুন',exact:true});
+    const submit=dialog.getByRole('button',{name:'পুরো মেমো রিটার্ন রেকর্ড করুন',exact:true});
     expect((await submit.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     await page.screenshot({path:`test-results/a02-refund/tracked-${width}.png`,fullPage:true});
     await page.keyboard.press('Escape');await expect(dialog).toHaveCount(0);

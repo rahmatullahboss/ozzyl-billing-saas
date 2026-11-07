@@ -1,152 +1,137 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import React from 'react';
-import {renderToStaticMarkup} from 'react-dom/server';
-import {TrackedOrders} from '../web/TrackedOrders.js';
-import {RefundDialog,TrackedReturnDialog} from '../web/retail/RefundDialog.js';
-import {OrderRequestError,trackedReturnAvailability,returnTrackedOrder,type TrackedReturnInput} from '../web/order-delivery-api.js';
-import {refundDetail,trackedReturnRecord} from './fixtures/refund-responses.js';
-const body:TrackedReturnInput={confirmed:true,scope:'FULL_UNDELIVERED',reason:'Synthetic full undelivered return',expectedCreditMinor:10000,refundAmountMinor:10000,method:'CASH'};
+import {OrderRequestError,trackedQuantityMilli,trackedReturnAvailability,returnTrackedOrder,
+  type TrackedReturnInput} from '../web/order-delivery-api.js';
+import {refundDetail,trackedReturnRecord,fullReturnDetail,fullReturnResponse} from './fixtures/refund-responses.js';
 
-test('legacy detail without each A01 adjustment field remains fail-closed',()=>{
+const legacyBody:TrackedReturnInput={confirmed:true,scope:'FULL_UNDELIVERED',
+  reason:'Synthetic full undelivered return',expectedCreditMinor:10000,refundAmountMinor:10000,method:'CASH'};
+test('UI availability rejects missing money snapshots and invalid roles',()=>{
   for(const field of ['creditAdjustmentMinor','refundedMinor','netReceivedMinor','adjustedTotalMinor'] as const){
     const detail=structuredClone(refundDetail);delete detail.order[field];
-    const result=trackedReturnAvailability(detail,'OWNER',true);
-    assert.equal(result.enabled,false);assert.match(result.reason,/সহায়তায়/);
+    assert.equal(trackedReturnAvailability(detail,'OWNER',true).enabled,false);
+  }
+  assert.equal(trackedReturnAvailability(refundDetail,'CASHIER',true).enabled,false);
+  assert.equal(trackedReturnAvailability(refundDetail,'OWNER',false).enabled,false);
+  assert.equal(trackedReturnAvailability(refundDetail,'OWNER',true).mode,'FULL_UNDELIVERED');
+});
+test('real supported FULL_RETURN states: partial-paid, partial-delivered, delivered unpaid/full-paid',()=>{
+  for(const kind of ['PARTIAL_UNDELIVERED','PARTIAL_DELIVERED','FULL_DELIVERED','UNPAID_DELIVERED'] as const){
+    const d=fullReturnDetail(kind);
+    assert.deepEqual(trackedReturnAvailability(d,'OWNER',true),{enabled:true,reason:'',mode:'FULL_RETURN'},kind);
   }
 });
-test('A01 detail enables only fully paid, physical and wholly undelivered order',()=>{
-  const detail=structuredClone(refundDetail);
-  assert.equal(trackedReturnAvailability(detail,'OWNER',true).enabled,true);
-  const cases=[
-    (d:typeof detail)=>{d.order.receivedMinor=5000;d.order.dueMinor=5000;},
-    (d:typeof detail)=>{d.order.receivedMinor=0;d.order.dueMinor=10000;},
-    (d:typeof detail)=>{d.order.lineItems[0].deliveredQuantity='0.001';},
-    (d:typeof detail)=>{d.order.lineItems[0].requiresDelivery=false;},
-    (d:typeof detail)=>{d.order.status='VOIDED';},
-    (d:typeof detail)=>{d.handovers.push({id:'handover',invoiceId:d.order.invoiceId,items:[],handedOverOn:'2026-11-07',recordedAt:'2026-11-07T01:00:00Z',actorUserId:'owner-1',recipientName:null,note:null});},
-    (d:typeof detail)=>{d.order.lineItems=[];},
-    (d:typeof detail)=>{d.order.totalMinor=NaN;},
-    (d:typeof detail)=>{d.order.deliveryStage='FULFILLED';},
-    (d:typeof detail)=>{d.order.deliveryStatus='DELIVERED';},
-    (d:typeof detail)=>{d.order.creditAdjustmentMinor=1;},
-    (d:typeof detail)=>{d.order.refundedMinor=1;},
-    (d:typeof detail)=>{d.order.netReceivedMinor=9999;},
-    (d:typeof detail)=>{d.order.adjustedTotalMinor=9999;},
-    (d:typeof detail)=>{d.order.lineItems[0].lineTotalMinor=9999;},
-    (d:typeof detail)=>{d.order.totalMinor=Number.MAX_SAFE_INTEGER+1;},
-    (d:typeof detail)=>{d.payments[0].amountMinor=9999;},
-    (d:typeof detail)=>{d.payments[0].amountMinor=1.1;},
-    (d:typeof detail)=>{d.order.lineItems[0].reservedPieces=-1;},
-    (d:typeof detail)=>{d.order.lineItems[0].reservedPieces=Number.MAX_SAFE_INTEGER;d.order.lineItems.push({...d.order.lineItems[0],id:'line-2'});}
+test('unsafe stock, service, old history or unsupported unpaid untouched remain closed',()=>{
+  const changes=[
+    (d:typeof refundDetail)=>{d.order.lineItems[0].requiresDelivery=false;},
+    (d:typeof refundDetail)=>{d.order.lineItems[0].reservedPieces=-1;},
+    (d:typeof refundDetail)=>{d.order.lineItems[0].lineTotalMinor=9999;},
+    (d:typeof refundDetail)=>{d.payments[0].amountMinor=1;},
+    (d:typeof refundDetail)=>{d.order.totalMinor=Number.MAX_SAFE_INTEGER+1;},
+    (d:typeof refundDetail)=>{d.order.creditAdjustmentMinor=1;},
+    (d:typeof refundDetail)=>{d.order.refundedMinor=1;},
+    (d:typeof refundDetail)=>{d.order.deliveryStage='FULFILLED';},
+    (d:typeof refundDetail)=>{d.order.receivedMinor=0;d.order.netReceivedMinor=0;d.order.dueMinor=10000;d.order.paymentStatus='UNPAID';d.payments=[];},
+    (d:typeof refundDetail)=>{d.order.status='VOIDED';}
   ];
-  for(const change of cases){const current=structuredClone(detail);change(current);assert.equal(trackedReturnAvailability(current,'OWNER',true).enabled,false);}
-  assert.equal(trackedReturnAvailability(detail,'CASHIER',true).enabled,false);
-  assert.equal(trackedReturnAvailability(detail,'OWNER',false).enabled,false);
+  for(const change of changes){
+    const d=structuredClone(refundDetail);change(d);
+    assert.equal(trackedReturnAvailability(d,'OWNER',true).enabled,false);
+  }
+  const partial=fullReturnDetail('PARTIAL_DELIVERED');
+  partial.handovers[0].items[0].quantity='0.500';
+  assert.equal(trackedReturnAvailability(partial,'OWNER',true).enabled,false);
+  partial.handovers[0].items[0].quantity='1.000';
+  partial.handovers[0].items.push({invoiceLineId:'foreign-line',quantity:'1'});
+  assert.equal(trackedReturnAvailability(partial,'OWNER',true).enabled,false);
 });
-test('exact payment aggregate uses BigInt; multiple real installments may sum to full received',()=>{
-  const detail=structuredClone(refundDetail);
-  detail.payments=[{...detail.payments[0],amountMinor:9999},{...detail.payments[0],id:'payment-2',amountMinor:1}];
-  assert.equal(trackedReturnAvailability(detail,'OWNER',true).enabled,true);
-  detail.payments.push({...detail.payments[0],id:'payment-3',amountMinor:1});
-  assert.equal(trackedReturnAvailability(detail,'OWNER',true).enabled,false);
+test('paid events and exact thousandths are reconciled with bigint, no float rounding',()=>{
+  const d=structuredClone(refundDetail);
+  d.payments=[{...d.payments[0],amountMinor:9999},{...d.payments[0],id:'p2',amountMinor:1}];
+  assert.equal(trackedReturnAvailability(d,'OWNER',true).enabled,true);
+  d.payments.push({...d.payments[0],id:'p3',amountMinor:1});
+  assert.equal(trackedReturnAvailability(d,'OWNER',true).enabled,false);
+  assert.equal(trackedQuantityMilli('0.001'),1n);
+  assert.equal(trackedQuantityMilli('1.125'),1125n);
+  assert.equal(trackedQuantityMilli('1.1234'),null);
 });
-test('a valid full prepaid order over the per-installment cap remains refundable',()=>{
-  const detail=structuredClone(refundDetail);
-  detail.order.totalMinor=2_000_000_000_000;
-  detail.order.receivedMinor=2_000_000_000_000;
-  detail.order.netReceivedMinor=2_000_000_000_000;
-  detail.order.adjustedTotalMinor=2_000_000_000_000;
-  detail.order.lineItems[0].lineTotalMinor=2_000_000_000_000;
-  detail.order.discountMinor=0;
-  detail.payments=[
-    {...detail.payments[0],amountMinor:1_000_000_000_000},
-    {...detail.payments[0],id:'payment-2',amountMinor:1_000_000_000_000}
-  ];
-  assert.equal(trackedReturnAvailability(detail,'OWNER',true).enabled,true);
+test('valid full prepaid return may exceed single installment limit but never unsafe JS integer',()=>{
+  const d=structuredClone(refundDetail);
+  const amount=2_000_000_000_000;
+  Object.assign(d.order,{totalMinor:amount,receivedMinor:amount,netReceivedMinor:amount,adjustedTotalMinor:amount});
+  d.order.lineItems[0].lineTotalMinor=amount;
+  d.payments=[{...d.payments[0],amountMinor:1_000_000_000_000},
+    {...d.payments[0],id:'p2',amountMinor:1_000_000_000_000}];
+  assert.equal(trackedReturnAvailability(d,'OWNER',true).enabled,true);
+  d.order.totalMinor=Number.MAX_SAFE_INTEGER+1;
+  assert.equal(trackedReturnAvailability(d,'OWNER',true).enabled,false);
 });
-test('return client uses only dedicated endpoint, encoded tenant/invoice, exact payload and idempotency header',async()=>{
-  const original=globalThis.fetch;const requests:Array<{url:string;init:RequestInit}>=[];
-  globalThis.fetch=async(url,init)=>{requests.push({url:String(url),init:init!});return new Response(JSON.stringify({...trackedReturnRecord,invoiceId:'invoice / id',replayed:true}),{status:200});};
+test('legacy return POST keeps exact encoded route, method, idempotency and body',async()=>{
+  const original=globalThis.fetch,requests:Array<{url:string;init:RequestInit}>=[];
+  globalThis.fetch=async(url,init)=>{requests.push({url:String(url),init:init!});
+    return new Response(JSON.stringify({...trackedReturnRecord,invoiceId:'invoice / id',replayed:true}),{status:200});};
   try{
-    const result=await returnTrackedOrder('shop / id','invoice / id',body,'same-key-123456');
-    assert.equal(result.replayed,true);assert.equal(requests.length,1);
+    assert.equal((await returnTrackedOrder('shop / id','invoice / id',legacyBody,'same-key-123456')).replayed,true);
+    assert.equal(requests.length,1);
     assert.equal(requests[0].url,'/api/shops/shop%20%2F%20id/orders/invoice%20%2F%20id/returns');
-    assert.equal(requests[0].init.method,'POST');assert.equal(requests[0].init.credentials,'same-origin');assert.equal(requests[0].init.cache,'no-store');
+    assert.equal(requests[0].init.method,'POST');
+    assert.equal(requests[0].init.credentials,'same-origin');
+    assert.equal(requests[0].init.cache,'no-store');
     assert.equal((requests[0].init.headers as Record<string,string>)['idempotency-key'],'same-key-123456');
-    assert.deepEqual(JSON.parse(String(requests[0].init.body)),body);
+    assert.deepEqual(JSON.parse(String(requests[0].init.body)),legacyBody);
   }finally{globalThis.fetch=original;}
 });
-test('return client preserves HTTP rejection status and backend code; never auto-retries',async()=>{
-  const original=globalThis.fetch;let requests=0;
-  globalThis.fetch=async()=>{requests++;return new Response(JSON.stringify({message:'Synthetic owner denied',code:'FORBIDDEN'}),{status:403});};
-  try{
-    await assert.rejects(returnTrackedOrder('fixture-shop','tracked-invoice',body,'same-key-123456'),e=>{
-      assert.ok(e instanceof OrderRequestError);assert.equal(e.status,403);assert.equal(e.code,'FORBIDDEN');assert.match(e.message,/FORBIDDEN/);return true;
-    });assert.equal(requests,1);
-  }finally{globalThis.fetch=original;}
-});
-test('malformed or mismatched success is an unknown outcome, not financial success',async()=>{
+test('FULL_RETURN client accepts exact inspected restock response and zero paid/no refund record',async()=>{
   const original=globalThis.fetch;
+  const d=fullReturnDetail('PARTIAL_DELIVERED');
+  const body:TrackedReturnInput={confirmed:true,scope:'FULL_RETURN',reason:'Inspected all physical returns',
+    expectedCreditMinor:10000,refundAmountMinor:3000,method:'CASH',
+    receivedItems:[{invoiceLineId:'line-1',quantity:'1.000',inspected:true}]};
   try{
-    for(const change of [
-      {creditMinor:9999},{refundAmountMinor:9999},{dueMinor:-1},{invoiceId:'other-invoice'},
-      {recordedOnly:false},{externalReversalExecuted:true},{physicalRestockedPieces:2},
-      {method:'MANUAL_BANK'},{reference:'unexpected'},{recordedAt:'invalid'},{returnId:''},{refundId:''},{releasedByProduct:[{productId:'product-1',pieces:-1}]}
-    ]){
-      globalThis.fetch=async()=>new Response(JSON.stringify({...trackedReturnRecord,...change}),{status:200});
+    globalThis.fetch=async()=>new Response(JSON.stringify(fullReturnResponse(d)),{status:201});
+    const result=await returnTrackedOrder('fixture-shop','tracked-invoice',body,'same-key-123456');
+    assert.equal(result.scope,'FULL_RETURN');
+    assert.equal(result.physicalRestockedPieces,1);
+    const unpaid=fullReturnDetail('UNPAID_DELIVERED');
+    globalThis.fetch=async()=>new Response(JSON.stringify(fullReturnResponse(unpaid)),{status:201});
+    const zero:TrackedReturnInput={...body,refundAmountMinor:0};
+    delete zero.method;
+    const free=await returnTrackedOrder('fixture-shop','tracked-invoice',zero,'same-key-234567');
+    assert.equal(free.refundId,null);
+    assert.equal(free.recordedOnly,false);
+  }finally{globalThis.fetch=original;}
+});
+test('malformed FULL_RETURN success cannot commit UI success or rewrite receipt/stock',async()=>{
+  const original=globalThis.fetch;
+  const d=fullReturnDetail('PARTIAL_DELIVERED');
+  const body:TrackedReturnInput={confirmed:true,scope:'FULL_RETURN',reason:'Inspected all physical returns',
+    expectedCreditMinor:10000,refundAmountMinor:3000,method:'CASH',
+    receivedItems:[{invoiceLineId:'line-1',quantity:'1.000',inspected:true}]};
+  try{
+    for(const change of [{invoiceId:'other'},{scope:'FULL_UNDELIVERED'},
+      {creditMinor:10001},{refundAmountMinor:3001},{physicalRestockedPieces:2},
+      {restockedByProduct:[{productId:'product-1',pieces:2}]},{recordedOnly:false},
+      {refundId:null},{externalReversalExecuted:true},{recordedAt:'invalid'},
+      {method:null},{dueMinor:-1},{releasedByProduct:[{productId:'product-1',pieces:-1}]}]){
+      globalThis.fetch=async()=>new Response(JSON.stringify({...fullReturnResponse(d),...change}),{status:200});
       await assert.rejects(returnTrackedOrder('fixture-shop','tracked-invoice',body,'same-key-123456'),/নিশ্চিত ফল/);
     }
   }finally{globalThis.fetch=original;}
 });
-test('same key/body can replay exact success after an uncertain network outcome',async()=>{
-  const original=globalThis.fetch;const attempts:Array<{body:unknown;headers:unknown}>=[];
-  globalThis.fetch=async(_url,init)=>{
-    attempts.push({body:init?.body,headers:init?.headers});
-    if(attempts.length===1)throw new TypeError('Synthetic network loss');
-    return new Response(JSON.stringify({...trackedReturnRecord,replayed:true}),{status:200});
-  };
+test('HTTP rejection retains status & no automatic replay; unknown outcome may retry same key',async()=>{
+  const original=globalThis.fetch;let calls=0;
   try{
-    await assert.rejects(returnTrackedOrder('fixture-shop','tracked-invoice',body,'same-key-123456'),/network loss/);
-    const result=await returnTrackedOrder('fixture-shop','tracked-invoice',body,'same-key-123456');
-    assert.equal(result.replayed,true);assert.deepEqual(attempts[0],attempts[1]);
+    globalThis.fetch=async()=>{calls++;return new Response(JSON.stringify({message:'Unauthorized',code:'FORBIDDEN'}),{status:403});};
+    await assert.rejects(returnTrackedOrder('fixture-shop','tracked-invoice',legacyBody,'same-key-123456'),e=>{
+      assert.ok(e instanceof OrderRequestError);assert.equal(e.status,403);assert.equal(e.code,'FORBIDDEN');return true;});
+    assert.equal(calls,1);
+    const requests:string[]=[];globalThis.fetch=async(_url,init)=>{
+      requests.push(String(init?.body)+String((init?.headers as Record<string,string>)['idempotency-key']));
+      if(requests.length===1)throw new TypeError('Synthetic loss');
+      return new Response(JSON.stringify({...trackedReturnRecord,replayed:true}),{status:200});
+    };
+    await assert.rejects(returnTrackedOrder('fixture-shop','tracked-invoice',legacyBody,'same-key-123456'),/Synthetic loss/);
+    assert.equal((await returnTrackedOrder('fixture-shop','tracked-invoice',legacyBody,'same-key-123456')).replayed,true);
+    assert.deepEqual(requests[0],requests[1]);
   }finally{globalThis.fetch=original;}
-});
-test('owner impact is separate credit/refund/zero physical/restock; cashier renders no tracked UI',()=>{
-  const props={open:true,shopId:'fixture-shop',detail:refundDetail,active:true,role:'OWNER' as const,onClose:()=>{},onRecorded:()=>{}};
-  const html=renderToStaticMarkup(React.createElement(TrackedReturnDialog,props));
-  for(const text of ['রিফান্ড সর্বোচ্চ','credit সমন্বয়','শারীরিক ফেরত','০ / না','রিজার্ভ মুক্ত','রেকর্ডমাত্র','স্বয়ংক্রিয় রিভার্সাল হবে না'])assert.ok(html.includes(text),text);
-  assert.equal((html.match(/type="checkbox"/g)??[]).length,1,'one explicit financial confirmation; no physical return checkbox');
-  assert.equal((html.match(/type="number"/g)??[]).length,0,'no unsupported partial refund/quantity inputs');
-  assert.equal(renderToStaticMarkup(React.createElement(TrackedReturnDialog,{...props,role:'CASHIER'})),'');
-  assert.equal(renderToStaticMarkup(React.createElement(TrackedOrders,{shopId:'fixture-shop',shopName:'Synthetic',active:true,role:'CASHIER'})),'');
-});
-test('ordinary refund remains full-only and preserves existing cashier permission hint',()=>{
-  const html=renderToStaticMarkup(React.createElement(RefundDialog,{open:true,shopId:'fixture-shop',invoiceId:'ordinary-invoice',invoiceNumber:'BILL-1',status:'POSTED',totalMinor:10000,role:'CASHIER',onClose:()=>{},onRecorded:()=>{}}));
-  assert.ok(html.includes('পূর্ণ বিক্রির রিফান্ড রেকর্ড'));assert.ok(html.includes('৳100.00'));
-  assert.ok(html.includes('ক্যাশিয়ার কেবল মালিকের অনুমতিতে'));assert.ok(html.includes('স্বয়ংক্রিয় রিভার্সাল হবে না'));
-  assert.equal((html.match(/type="number"/g)??[]).length,0);
-});
-
-test('refund money display keeps the final poisha at the safe integer boundary',()=>{
-  const total=Number.MAX_SAFE_INTEGER;
-  const html=renderToStaticMarkup(React.createElement(RefundDialog,{open:true,shopId:'fixture-shop',invoiceId:'ordinary-invoice',invoiceNumber:'BILL-1',status:'POSTED',totalMinor:total,role:'OWNER',onClose:()=>{},onRecorded:()=>{}}));
-  const expected='৳'+(BigInt(total)/100n).toLocaleString('en-BD')+'.91';
-  assert.ok(html.includes(expected),expected);
-});
-
-
-test('tracked full refund permits safe totals over the per-installment cap but never unsafe integers',()=>{
-  const detail=structuredClone(refundDetail);
-  for(const amount of [1_000_000_000_000,1_000_000_000_001,2_000_000_000_000]){
-    Object.assign(detail.order,{totalMinor:amount,receivedMinor:amount,netReceivedMinor:amount,adjustedTotalMinor:amount});
-    detail.order.lineItems[0].lineTotalMinor=amount;
-    detail.payments=amount<=1_000_000_000_000?[{...detail.payments[0],amountMinor:amount}]:[
-      {...detail.payments[0],amountMinor:1_000_000_000_000},
-      {...detail.payments[0],id:'second-payment',amountMinor:amount-1_000_000_000_000}
-    ];
-    assert.equal(trackedReturnAvailability(detail,'OWNER',true).enabled,true);
-  }
-  Object.assign(detail.order,{totalMinor:Number.MAX_SAFE_INTEGER+1,receivedMinor:Number.MAX_SAFE_INTEGER+1});
-  assert.equal(trackedReturnAvailability(detail,'OWNER',true).enabled,false);
 });

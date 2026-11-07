@@ -14,37 +14,95 @@ export type {TrackedOrderListResponse, TrackedOrderFinancialSummary};
 export type TrackedReturnInput={
   confirmed:true;scope:'FULL_UNDELIVERED';reason:string;
   expectedCreditMinor:number;refundAmountMinor:number;method:OrderPaymentMethod;reference?:string;
+}|{
+  confirmed:true;scope:'FULL_RETURN';reason:string;
+  expectedCreditMinor:number;refundAmountMinor:number;method?:OrderPaymentMethod;reference?:string;
+  receivedItems:Array<{invoiceLineId:string;quantity:string;inspected:true}>;
 };
-export type TrackedReturnRecord={
-  returnId:string;invoiceId:string;status:'REFUNDED';scope:'FULL_UNDELIVERED';
-  creditMinor:number;refundAmountMinor:number;dueMinor:0;refundId:string;
-  method:OrderPaymentMethod;reference:string|null;recordedAt:string;
-  recordedOnly:true;externalReversalExecuted:false;physicalRestockedPieces:0;
+type ReturnResultBase={
+  returnId:string;invoiceId:string;status:'REFUNDED';
+  creditMinor:number;refundAmountMinor:number;dueMinor:0;
+  reference:string|null;recordedAt:string;externalReversalExecuted:false;
   releasedByProduct:Array<{productId:string;pieces:number}>;replayed:boolean;
 };
-export function trackedReturnAvailability(detail:TrackedOrderDetailResponse,role:'OWNER'|'CASHIER',active:boolean){
-  if(role!=='OWNER')return {enabled:false,reason:'ট্র্যাক করা মেমোর রিটার্ন কেবল মালিক করতে পারবেন।'};
-  if(!active)return {enabled:false,reason:'সাবস্ক্রিপশন সক্রিয় করে মেমোটি আবার খুলুন।'};
+export type TrackedReturnRecord=ReturnResultBase&(
+  {scope:'FULL_UNDELIVERED';refundId:string;method:OrderPaymentMethod;
+   recordedOnly:true;physicalRestockedPieces:0}
+  |{scope:'FULL_RETURN';refundId:string|null;method:OrderPaymentMethod|null;
+   recordedOnly:boolean;physicalRestockedPieces:number;
+   restockedByProduct:Array<{productId:string;pieces:number}>}
+);
+export type TrackedReturnMode=TrackedReturnInput['scope'];
+/** Exact thousandths, never use floating point for return/stock eligibility. */
+export function trackedQuantityMilli(value:string):bigint|null{
+  if(typeof value!=='string'||!/^(?:0|[1-9]\d{0,6})(?:\.\d{1,3})?$/.test(value))return null;
+  const [whole,decimal='']=value.split('.');
+  return BigInt(whole)*1000n+BigInt(decimal.padEnd(3,'0'));
+}
+/** Fail-closed client preflight. Backend revalidates everything in scoped PG transaction. */
+export function trackedReturnAvailability(detail:TrackedOrderDetailResponse,role:'OWNER'|'CASHIER',active:boolean):
+  {enabled:boolean;reason:string;mode:TrackedReturnMode|null}{
+  const deny=(reason:string)=>({enabled:false,reason,mode:null});
+  if(role!=='OWNER')return deny('ট্র্যাক করা মেমোর রিটার্ন কেবল মালিক করতে পারবেন।');
+  if(!active)return deny('সাবস্ক্রিপশন সক্রিয় করে মেমোটি আবার খুলুন।');
   const order=detail.order;
-  if(order.status!=='POSTED')return {enabled:false,reason:'এই মেমো বন্ধ বা ফেরত হয়েছে। ইতিহাস যাচাই করুন; নতুন রিটার্ন করবেন না।'};
+  if(order.status!=='POSTED')return deny('এই মেমো বন্ধ বা ফেরত হয়েছে। ইতিহাস যাচাই করুন; নতুন রিটার্ন করবেন না।');
   if(order.creditAdjustmentMinor===undefined||order.refundedMinor===undefined||
     order.netReceivedMinor===undefined||order.adjustedTotalMinor===undefined)
-    return {enabled:false,reason:'সার্ভারে নিরাপদ রিটার্ন সুবিধা চালু নেই বা যাচাই হয়নি। রিফান্ড সর্বোচ্চ / credit সমন্বয় যাচাই হয়নি। মেমো নম্বর দিয়ে মালিক/সহায়তায় যোগাযোগ করুন; সুবিধা চালু হলে মেমোটি আবার খুলুন।'};
-  if(!Number.isSafeInteger(order.totalMinor)||order.totalMinor<=0||
-    order.receivedMinor!==order.totalMinor||order.dueMinor!==0||
-    !['PENDING','READY'].includes(order.deliveryStage)||order.deliveryStatus!=='NOT_DELIVERED'||order.paymentStatus!=='PAID'||
-    !order.lineItems.length||detail.handovers.length>0||
-    order.lineItems.some(l=>!l.requiresDelivery||!/^0(?:\.0{1,3})?$/.test(l.deliveredQuantity)||!Number.isSafeInteger(l.reservedPieces)||l.reservedPieces<0))
-    return {enabled:false,reason:'শুধু পুরো টাকা পাওয়া, একটিও পণ্য না দেওয়া মেমোর পূর্ণ রিটার্ন সমর্থিত। আংশিক টাকা, হস্তান্তরিত পণ্য বা সেবার জন্য সহায়তায় যোগাযোগ করুন; সাধারণ বিলের রিফান্ড দিয়ে এটি করবেন না।'};
-  if(order.creditAdjustmentMinor!==0||order.refundedMinor!==0||order.netReceivedMinor!==order.receivedMinor||order.adjustedTotalMinor!==order.totalMinor||
+    return deny('সার্ভারে নিরাপদ রিটার্ন সুবিধা চালু নেই বা যাচাই হয়নি। মেমো নম্বর দিয়ে সহায়তায় যোগাযোগ করুন।');
+  const total=order.totalMinor,paid=order.receivedMinor,due=order.dueMinor;
+  if(!Number.isSafeInteger(total)||total<=0||!Number.isSafeInteger(paid)||paid<0||paid>total||
+    !Number.isSafeInteger(due)||due!==total-paid||
     !Number.isSafeInteger(order.discountMinor)||order.discountMinor<0||
-    order.lineItems.some(l=>!Number.isSafeInteger(l.lineTotalMinor)||l.lineTotalMinor<0)||
-    order.lineItems.reduce((sum,l)=>sum+BigInt(l.lineTotalMinor),0n)-BigInt(order.discountMinor)!==BigInt(order.totalMinor)||
-    detail.payments.some(p=>!Number.isSafeInteger(p.amountMinor)||p.amountMinor<=0)||
-    detail.payments.reduce((sum,p)=>sum+BigInt(p.amountMinor),0n)!==BigInt(order.receivedMinor)||
-    order.lineItems.reduce((sum,l)=>sum+BigInt(l.reservedPieces),0n)>BigInt(Number.MAX_SAFE_INTEGER))
-    return {enabled:false,reason:'টাকা বা রিজার্ভের হিসাব মিলছে না। মেমোটি আবার খুলুন; অমিল থাকলে সহায়তায় যোগাযোগ করুন।'};
-  return {enabled:true,reason:''};
+    order.creditAdjustmentMinor!==0||order.refundedMinor!==0||
+    order.netReceivedMinor!==paid||order.adjustedTotalMinor!==total||
+    !['PENDING','READY','PARTIAL','FULFILLED'].includes(order.deliveryStage)||
+    order.paymentStatus!==(paid===0?'UNPAID':paid===total?'PAID':'PARTIAL'))
+    return deny('টাকা বা অর্ডারের হিসাব মিলছে না। মেমোটি আবার খুলুন; অমিল থাকলে সহায়তায় যোগাযোগ করুন।');
+  const lines=order.lineItems;
+  if(!Array.isArray(lines)||lines.length<1||lines.length>50||
+    lines.some(l=>!l.requiresDelivery||!Number.isSafeInteger(l.lineTotalMinor)||l.lineTotalMinor<0)||
+    new Set(lines.map(l=>l.id)).size!==lines.length||
+    lines.reduce((sum,l)=>sum+BigInt(l.lineTotalMinor),0n)-BigInt(order.discountMinor)!==BigInt(total)||
+    !Array.isArray(detail.payments)||detail.payments.some(p=>!Number.isSafeInteger(p.amountMinor)||p.amountMinor<=0)||
+    detail.payments.reduce((sum,p)=>sum+BigInt(p.amountMinor),0n)!==BigInt(paid))
+    return deny('মূল বিল, কিস্তি বা পণ্যের হিসাব মিলছে না। মেমোটি আবার খুলুন; সহায়তায় যোগাযোগ করুন।');
+  const delivered=new Map<string,bigint>(),totalQuantities=new Map<string,bigint>();
+  let allDelivered=true,hasDelivered=false,reserved=0n;
+  for(const line of lines){
+    const original=trackedQuantityMilli(line.quantity),handed=trackedQuantityMilli(line.deliveredQuantity);
+    if(original===null||handed===null||original<=0n||handed>original||
+      !Number.isSafeInteger(line.reservedPieces)||line.reservedPieces<0)
+      return deny('ডেলিভারি বা রিজার্ভের পরিমাণ যাচাই করা যায়নি। সহায়তায় যোগাযোগ করুন।');
+    delivered.set(line.id,handed);totalQuantities.set(line.id,original);
+    hasDelivered ||= handed>0n;
+    allDelivered &&= handed===original;
+    reserved+=BigInt(line.reservedPieces);
+  }
+  if(reserved>BigInt(Number.MAX_SAFE_INTEGER))
+    return deny('রিজার্ভের পরিমাণ নিরাপদ সীমার বাইরে।');
+  if(!Array.isArray(detail.handovers))return deny('ডেলিভারি ইতিহাস যাচাই করা যায়নি।');
+  const ledger=new Map<string,bigint>();
+  for(const handover of detail.handovers){
+    if(!Array.isArray(handover.items)||!handover.items.length)
+      return deny('ডেলিভারি ইতিহাস অসম্পূর্ণ। মেমোটি আবার খুলুন।');
+    for(const item of handover.items){
+      if(!delivered.has(item.invoiceLineId))return deny('ডেলিভারি ইতিহাসে অচেনা পণ্য পাওয়া গেছে।');
+      const amount=trackedQuantityMilli(item.quantity);
+      if(amount===null||amount<=0n)return deny('ডেলিভারি ইতিহাসের পরিমাণ অবৈধ।');
+      ledger.set(item.invoiceLineId,(ledger.get(item.invoiceLineId)??0n)+amount);
+    }
+  }
+  if(lines.some(l=>(ledger.get(l.id)??0n)!==delivered.get(l.id)))
+    return deny('ডেলিভারি হিসাব মূল হস্তান্তর রেকর্ডের সঙ্গে মিলছে না। মেমোটি আবার খুলুন।');
+  if(order.deliveryStatus!==(allDelivered?'DELIVERED':hasDelivered?'PARTIAL':'NOT_DELIVERED')||
+    (!hasDelivered&&!['PENDING','READY'].includes(order.deliveryStage))||
+    (hasDelivered&&!allDelivered&&order.deliveryStage!=='PARTIAL')||
+    (allDelivered&&order.deliveryStage!=='FULFILLED'))
+    return deny('অর্ডারের ডেলিভারি অবস্থা যাচাই করা যায়নি।');
+  if(paid===0&&!hasDelivered)
+    return deny('টাকা বা পণ্য কোনোটিই দেওয়া হয়নি। রিটার্ন নয়, নিচের সাধারণ Cancel ব্যবহার করুন।');
+  return {enabled:true,reason:'',mode:paid===total&&!hasDelivered?'FULL_UNDELIVERED':'FULL_RETURN'};
 }
 export const dhakaDate=()=>new Date(Date.now()+6*60*60*1000).toISOString().slice(0,10);
 export const newOrderKey=()=>crypto.randomUUID();
@@ -128,15 +186,33 @@ export function buildTrackedDraft(draft:DraftChoice,today:string):CreateTrackedO
 
 export async function returnTrackedOrder(shopId:string,id:string,body:TrackedReturnInput,key:string){
   const result=await orderApi<TrackedReturnRecord>(shopId,'/orders/'+encodeURIComponent(id)+'/returns',{method:'POST',body,key});
-  // A malformed success is an unknown outcome. Keep the original attempt for replay.
-  if(result.invoiceId!==id||result.status!=='REFUNDED'||result.scope!=='FULL_UNDELIVERED'||typeof result.replayed!=='boolean'||
-    result.method!==body.method||result.reference!==(body.reference??null)||
-    result.creditMinor!==body.expectedCreditMinor||result.refundAmountMinor!==body.refundAmountMinor||result.dueMinor!==0||
-    result.recordedOnly!==true||result.externalReversalExecuted!==false||result.physicalRestockedPieces!==0||
-    typeof result.returnId!=='string'||!result.returnId||typeof result.refundId!=='string'||!result.refundId||
-    !Number.isFinite(Date.parse(result.recordedAt))||!Array.isArray(result.releasedByProduct)||
-    result.releasedByProduct.some(p=>typeof p.productId!=='string'||!Number.isSafeInteger(p.pieces)||p.pieces<0)||
-    result.releasedByProduct.reduce((sum,p)=>sum+BigInt(p.pieces),0n)>BigInt(Number.MAX_SAFE_INTEGER))
+  // A malformed 2xx is an UNKNOWN outcome; the caller must preserve key/body and retry.
+  const validProducts=(parts:unknown):parts is Array<{productId:string;pieces:number}>=>
+    Array.isArray(parts)&&parts.every(p=>p&&typeof p.productId==='string'&&p.productId.length>0&&
+      Number.isSafeInteger(p.pieces)&&p.pieces>=0);
+  const sum=(parts:Array<{pieces:number}>)=>parts.reduce((n,p)=>n+BigInt(p.pieces),0n);
+  if(!result||result.invoiceId!==id||result.status!=='REFUNDED'||result.scope!==body.scope||
+    typeof result.replayed!=='boolean'||result.creditMinor!==body.expectedCreditMinor||
+    result.refundAmountMinor!==body.refundAmountMinor||result.dueMinor!==0||
+    result.reference!==(body.reference??null)||
+    result.externalReversalExecuted!==false||
+    typeof result.returnId!=='string'||!result.returnId||
+    typeof result.recordedAt!=='string'||!Number.isFinite(Date.parse(result.recordedAt))||
+    !validProducts(result.releasedByProduct)||sum(result.releasedByProduct)>BigInt(Number.MAX_SAFE_INTEGER)||
+    !Number.isSafeInteger(result.physicalRestockedPieces)||result.physicalRestockedPieces<0)
     throw new Error('রিটার্নের নিশ্চিত ফল পাওয়া যায়নি');
+  if(body.scope==='FULL_UNDELIVERED'){
+    if(result.scope!=='FULL_UNDELIVERED'||result.recordedOnly!==true||result.method!==body.method||
+      typeof result.refundId!=='string'||!result.refundId||result.physicalRestockedPieces!==0)
+      throw new Error('রিটার্নের নিশ্চিত ফল পাওয়া যায়নি');
+  }else{
+    if(result.scope!=='FULL_RETURN'||result.method!==(body.method??null)||
+      result.recordedOnly!==(body.refundAmountMinor>0)||
+      (body.refundAmountMinor>0?(typeof result.refundId!=='string'||!result.refundId):result.refundId!==null)||
+      !validProducts(result.restockedByProduct)||
+      sum(result.restockedByProduct)!==BigInt(result.physicalRestockedPieces)||
+      (!body.receivedItems.length&&result.physicalRestockedPieces!==0))
+      throw new Error('রিটার্নের নিশ্চিত ফল পাওয়া যায়নি');
+  }
   return result;
 }
