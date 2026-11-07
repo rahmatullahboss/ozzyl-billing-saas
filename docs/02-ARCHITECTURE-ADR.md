@@ -1,6 +1,6 @@
 # 02 — Current architecture and decisions
 
-**Updated:** 2026-11-06. Verified running release and GitHub main: **`347a69a`**; live migration ledger **19 entries**. Read [release evidence](52-20261106-CUSTOMER-CREDIT-DELIVERY-PRODUCTION-RELEASE-BN.md), [mandatory engineering guardrails](50-ENGINEERING-GUARDRAILS-BN.md) and [historical review](49-ARCHITECTURE-DATABASE-REVIEW-BN.md).
+**Updated:** 2026-11-07. Verified running application release and GitHub main: **`a512738`**; live migration ledger **20 entries**. Read [latest release evidence](65-20261107-FINANCE-CUSTOMER-REPORT-PRODUCTION-RELEASE-BN.md), [mandatory engineering guardrails](50-ENGINEERING-GUARDRAILS-BN.md) and [historical review](49-ARCHITECTURE-DATABASE-REVIEW-BN.md).
 
 ## Runtime and deployment boundary
 
@@ -13,7 +13,7 @@ Keep the modular monolith. The Dockerfile currently uses Node 22; PostgreSQL ima
 - `web/`: React billing, reports, staff/settings, expense/retail UI and printing.
 - `src/app.ts`: shared hooks and existing identity/platform/catalog/billing/report routes, plus module registration.
 - `src/auth.ts`, `identity.ts`, `google-routes.ts`, `mail.ts`: identity/session/email.
-- `src/db.ts`: pool/tenant transaction helper; `src/migrate.ts` and `sql/`: schema bootstrap/upgrade.
+- `src/db.ts`: pool/tenant transaction helper; `src/migrate.ts` and `sql/`: schema bootstrap/upgrade. `src/http-error.ts` is the shared framework-independent API/domain error identity.
 - `src/money.ts`, `bill-discount.ts`, `stock.ts`, `stock-repository.ts`: financial/stock logic.
 - `src/expense-*`, `src/retail/`: expense, catalog/media, audit, staff lifecycle, stock alerts, refund/tax and analytics modules.
 - `src/customer-schema.ts`, `customer-repository.ts`, `customer-routes.ts` and `web/CustomerManagement.tsx`, `CustomerPicker.tsx`: tenant-scoped customer directory and checkout identity (Customer migration 022 verified live).
@@ -44,12 +44,12 @@ Optional credit, later collections and partial/later handovers are now implement
 | 08 | Reprint reads existing invoice; branding currently comes from live shop settings |
 | 09 | Merchant sales and platform subscriptions are distinct; renewal is manual without verified PSP charging |
 | 10 | Local QA/Git workflow; GitHub private source backup, no Actions/CI |
-| 11 | Coherent report snapshot and separate sale/collection/refund dates; OPEN F3/F4 |
+| 11 | Read-only REPEATABLE READ report snapshots deployed; event-date cash-flow partly deployed; F3/F4 concurrent provider/merchant acceptance remains partial |
 | 12 | Whole-application recovery, explicit RPO/RTO and bounded DB waits; OPEN F2/F6 |
 
 ## Reliability limits and next work
 
-Shared transaction helper keeps plain BEGIN for normal writes and supports read-only REPEATABLE READ snapshots in order/report paths. Migrator uses a checksum-locked, ordered version ledger and advisory lock. Bounded waits/retries, full refund-date reporting, nonempty real media recovery and remaining safeguards still need separate acceptance. See [F1–F9 register](50-ENGINEERING-GUARDRAILS-BN.md).
+Shared transaction helper keeps plain BEGIN for normal writes and uses explicit read-only REPEATABLE READ snapshots in Sales, Expense, Retail Analytics and Customer report paths. Existing tracked-order report also uses REPEATABLE READ but retains its membership row locking. Migrator uses a checksum-locked, ordered version ledger and advisory lock. Bounded waits/retries, full refund-date reporting, nonempty real media recovery and remaining safeguards still need separate acceptance. See [F1–F9 register](50-ENGINEERING-GUARDRAILS-BN.md).
 
 Single-host Compose is not HA. Daily logical backup is not PITR; validate acceptable downtime/data loss and restore. Indexes alone do not establish supported shop count—measure representative query plans, concurrent checkout and report latency.
 

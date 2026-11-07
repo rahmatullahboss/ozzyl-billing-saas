@@ -2,7 +2,7 @@
 
 **Owner-authorized:** ৬ নভেম্বর ২০২৬। **Scope:** Ozzyl Billing SaaS-এর ভবিষ্যৎ architecture, backend, database, reporting ও recovery কাজ।
 
-এই নির্দেশনা [architecture/database review](49-ARCHITECTURE-DATABASE-REVIEW-BN.md)-এর সিদ্ধান্তকে কাজের নিয়মে রূপ দেয়। এটি runtime fix নয়। F1 migration ledger/lock live `347a69a`-তে যাচাইকৃত; F2 DB recovery partial, এবং F3–F9-এর acceptance এখনো OPEN। বিস্তারিত [release evidence](52-20261106-CUSTOMER-CREDIT-DELIVERY-PRODUCTION-RELEASE-BN.md)-এ। কেবল নথি লেখাকে runtime বাস্তবায়ন বলা যাবে না। মানুষের সর্বশেষ স্পষ্ট নির্দেশ অগ্রাধিকার পাবে।
+এই নির্দেশনা [architecture/database review](49-ARCHITECTURE-DATABASE-REVIEW-BN.md)-এর সিদ্ধান্তকে কাজের নিয়মে রূপ দেয়। এটি runtime fix নয়। F1 migration ledger/lock live; F2 recovery partial; F3/F4/F7/F8/F9 আংশিক deployed, F5/F6 OPEN। বর্তমান অবস্থার বিস্তারিত [release 65](65-20261107-FINANCE-CUSTOMER-REPORT-PRODUCTION-RELEASE-BN.md)-এ। কেবল নথি লেখাকে runtime বাস্তবায়ন বলা যাবে না। মানুষের সর্বশেষ স্পষ্ট নির্দেশ অগ্রাধিকার পাবে।
 
 ## 1. কাজ শুরুর আগে
 
@@ -74,15 +74,15 @@
 |---|---|---|
 | F1 | DEPLOYED · VERIFIED `5e14863` | Live 20-entry SHA-256 migration ledger with advisory lock (024 applied 1/skipped 19); restored-production-copy migration twice PASS. Earlier concurrent/checksum corruption controls unchanged; see releases 52 and 59. |
 | F2 | PARTIAL · P1 | Release 59 before/after encrypted R2 DB+media checksum/restore PASS; 17 fingerprints unchanged, 20 FORCE-RLS tables, app-role grants and two-tenant probe PASS. Nonempty real media, PITR/RTO ও intentionally broken full-gate failure certification এখনও বাকি। |
-| F3 | OPEN · P2 | Report snapshot; controlled concurrent post/void/payment-এর সময় response components reconcile করে |
+| F3 | PARTIAL DEPLOYED · P2 | `a512738`: Sales/Expense/Retail/Customer read-only REPEATABLE READ; native PG concurrent snapshot/read-only/no-cross-tenant test PASS. Full HTTP concurrent post/void/payment/refund reconciliation & representative latency still OPEN; see release 65 |
 | F4 | PARTIAL DEPLOYED · P2 | Release 59 separates issue-date sales, payment-received-date collections and refund-recorded-date outflow, with mixed-date isolated tests. Provider-settlement reconciliation, full historical cash-flow reporting and merchant UAT remain open. |
 | F5 | OPEN · P2 | DB/domain invariant boundary; invalid direct-write rejection অথবা restricted writer + reconciliation; future credit semantics preserved |
 | F6 | OPEN · P2 | Bounded DB/pool/lock waits ও retry policy; lock contention, deadlock, connection failure ও unknown-commit replay evidence |
-| F7 | PARTIAL DEPLOYED · P2 | Owner Sales Report `reportMinor` rejects unsafe JS integer conversion, deployed in release 59. All other module aggregates and exact contract still need independent acceptance. |
+| F7 | PARTIAL DEPLOYED · P2 | Owner Sales Report plus `a512738` Customer statement/history and historical tax snapshots now reject unsafe JS integer conversion. Remaining module-wide aggregates and decimal-string contract need independent acceptance; see release 65. |
 | F8 | PARTIAL DEPLOYED · P2 | Release 59 migration 024 enabled live invoice_sequences FORCE RLS and restricted app grants; restored-copy cross-tenant counter denial and role probes PASS. Remaining control-plane privilege/schema boundaries require acceptance. |
-| F9 | OPEN · P2 | Framework-independent module boundary; current ERD/capability docs; obsolete prompts corrected; related runtime refactor/type/integration checks |
+| F9 | PARTIAL DEPLOYED · P2 | `a512738` separated shared `HttpError` identity and removed Expense/Order repository's Fastify app-bootstrap imports, with API compatibility tests. Remaining module decomposition, current ERD and capability docs still OPEN; see release 65 |
 
-F9-এর documentation অংশ এই change-এ শুরু হয়েছে; `app.ts` coupling এখনও আছে, তাই F9 OPEN। কোনো finding CLOSED করতে সংশ্লিষ্ট implementation commit, exact test commands/results, test scope/date এবং remaining limitation এই register-এ যোগ করুন। Proposed/implemented-in-branch/merged-to-main/deployed আলাদা status দিন। Hard-coded date/SHA/line number পুরোনো হলে fresh source পুনরায় পড়ুন।
+F9-এর framework-independent error অংশ `a512738`-এ deployed; অন্য app.ts coupling ও পূর্ণ ERD/capability documentation এখনও বাকি, তাই F9 পুরোপুরি CLOSED নয়। কোনো finding CLOSED করতে সংশ্লিষ্ট implementation commit, exact test commands/results, test scope/date এবং remaining limitation এই register-এ যোগ করুন। Proposed/implemented-in-branch/merged-to-main/deployed আলাদা status দিন। Hard-coded date/SHA/line number পুরোনো হলে fresh source পুনরায় পড়ুন।
 
 ## 10. Agent handoff
 

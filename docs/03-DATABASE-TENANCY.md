@@ -1,6 +1,6 @@
 # 03 — Current PostgreSQL data model, tenancy and invariants
 
-**Updated:** 2026-11-06. Live source and schema verified at `347a69a`: 021 discount, **022 Customer**, **023 Order/Credit/Delivery** and 19 checksum-locked migration ledger entries. Actual schema: `sql/`; migrator: `src/migrate.ts`. Verified [production release evidence](52-20261106-CUSTOMER-CREDIT-DELIVERY-PRODUCTION-RELEASE-BN.md); see [engineering guardrails](50-ENGINEERING-GUARDRAILS-BN.md).
+**Updated:** 2026-11-07. Live application source `a512738`: 021 discount, **022 Customer**, **023 Order/Credit/Delivery**, **024 invoice-counter RLS** and 20 checksum-locked migration ledger entries. Actual schema: `sql/`; migrator: `src/migrate.ts`. Verified [production release evidence](52-20261106-CUSTOMER-CREDIT-DELIVERY-PRODUCTION-RELEASE-BN.md); see [engineering guardrails](50-ENGINEERING-GUARDRAILS-BN.md).
 
 ## Actual tables
 
@@ -12,14 +12,14 @@ Tables use `public`. Original proposed `control.*`/`billing.*`, `plans`, `subscr
 | Tenant/control | shops, memberships, platform_admins, platform_subscription_audit, platform_settings, platform_settings_audit, platform_policy_audit, platform_google_config_audit | No; explicit control-plane authorization |
 | Billing | invoices, invoice_lines, invoice_payments, idempotency_keys, audit_events | Yes, all five |
 | Customer (022 live) | customers; invoice customer_id/name/phone/address snapshots | Yes; shop-scoped forced RLS |
-| Counter | invoice_sequences | No; OPEN F8 |
+| Counter | invoice_sequences | Yes, FORCE RLS via migration 024; broader F8 identity/control-plane boundary remains PARTIAL |
 | Catalog/stock | catalog_products, catalog_categories, stock_movements | Yes |
 | Expenses | expense_categories, expenses, expense_payments | Yes |
 | Media | product_media, product_media_events | Yes |
 | Refund/tax | refund_records, shop_tax_policies, invoice_tax_snapshots | Yes |
 | Tracked order/delivery (023 live) | invoice_handovers, invoice_handover_lines; invoice/line/payment reservation and handover fields | Yes, both new tables |
 
-Historical pre-022 baseline: 16 distinct forced-RLS tables. Customer 022 adds one and Order 023 adds two. The current running Production database independently verifies **19 FORCE-RLS tables**. Schema history is versioned and checked, not inferred from a fixed table count.
+Historical pre-022 baseline: 16 distinct forced-RLS tables. Customer 022 adds one and Order 023 adds two. The current running Production database independently verifies **20 FORCE-RLS tables**. Schema history is versioned and checked, not inferred from a fixed table count.
 
 ## Relations and evidence
 
@@ -57,13 +57,13 @@ Financial column grants restrict historical mutations/deletion. Some relations, 
 | Invariant | Baseline | Remaining work |
 |---|---|---|
 | Exact lines/payment matches checkout | Server computation + transaction | F5 alternate-writer/cross-row protections |
-| Tenant invoice/product relationship | Composite FK + RLS | F8 counter RLS/control privilege contract |
+| Tenant invoice/product relationship | Composite FK + RLS; counter FORCE RLS via 024 | F8 wider control privilege contract |
 | No negative tracked stock | Product locks/checks/movement ledger | Preserve under reservations/partial delivery |
 | One full refund/reversal | Invoice lock + unique constraints | F4 event-date reports |
-| Internally coherent multi-query report | Order/report read-only REPEATABLE READ | F3 further concurrent operational QA |
-| Large aggregate exactness | Invoice safe bound; some Number aggregates | F7 checked/string contract |
-| Schema upgrade history | 19-entry SHA-256 ledger + advisory lock live | F1 operational monitoring / immutable migration history |
-| Application recovery | Logical restore + partial integrity/RLS checks | F2 complete manifest/role/grants/business/API probes |
+| Internally coherent multi-query report | Sales/Expense/Retail/Customer read-only REPEATABLE READ; tracked order read RR | F3 entire HTTP report under concurrent post/void/payment/refund still needs acceptance |
+| Large aggregate exactness | Sales plus Customer and tax historical money safe bound; other Number aggregates remain | F7 broader checked/string contract |
+| Schema upgrade history | 20-entry SHA-256 ledger + advisory lock live | F1 ongoing operational monitoring / immutable migration history |
+| Application recovery | Encrypted R2 restore + 17 financial fingerprints/20 RLS + app tenant probes | F2 nonempty real media, PITR/RTO and full API restore smoke |
 
 Proposed multi-currency/timezone columns do not exist; receipts/reports use BDT/Asia-Dhaka. Customer 022 and tracked credit/delivery 023 are live. Customer statements join immutable invoice/customer snapshots, while payment-day collected and issued sales are distinct. Optional later collections and handover events follow the [credit/delivery contract](44-CREDIT-SALES-DELIVERY-MASTER-CONTRACT-BN.md); full refund-date cashflow reconciliation remains open.
 
