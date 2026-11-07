@@ -105,53 +105,87 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
   }
   async function commit(event:FormEvent){
     event.preventDefault();
-    if(inFlight.current||record||(!attempt.current&&(!quoteBundle||!confirmed||!canEdit||reason.trim().length<8)))return;
-    if(!attempt.current){
-      const built=buildDraft();
-      if('error' in built||!quoteBundle||JSON.stringify(built.draft)!==JSON.stringify(quoteBundle.draft)){
-        setQuoteBundle(null);setConfirmed(false);setError('নতুন করে server quote যাচাই করুন।');return;
-      }
-      const q=quoteBundle.quote;
-      if(Date.now()-Date.parse(q.quotedAt)>120000||Date.now()<Date.parse(q.quotedAt)-30000){
-        setQuoteBundle(null);setConfirmed(false);setError('Quote-এর মেয়াদ শেষ; নতুন করে যাচাই করুন।');return;
-      }
-      // This GET checks that the memo snapshot has not changed since preview.
-      setPosting(true);
-      try{
-        const fresh=await getTrackedOrder(shopId,order.invoiceId);
-        if(fresh.order.updatedAt!==q.orderUpdatedAt||
-          fresh.order.creditAdjustmentMinor!==q.expectedCreditBeforeMinor||
-          fresh.order.refundedMinor!==order.refundedMinor||
-          fresh.order.receivedMinor!==order.receivedMinor||
-          !trackedPartialAvailability(fresh,role,active).enabled){
-          setQuoteBundle(null);setConfirmed(false);
-          setError('মেমোর টাকা/ডেলিভারি পরিবর্তিত হয়েছে। আবার খুলে নতুন preview নিন।');return;
-        }
-      }catch(e){setError((e instanceof Error?e.message:'বর্তমান মেমো যাচাই হয়নি')+' — কোনো রিটার্ন পাঠানো হয়নি।');return;}
-      finally{setPosting(false);}
-      const body:TrackedPartialReturnInput={confirmed:true,scope:'PARTIAL_ITEMS',
-        reason:reason.trim(),expectedCreditBeforeMinor:q.expectedCreditBeforeMinor,
-        expectedCreditMinor:q.expectedCreditMinor,refundAmountMinor:q.refundAmountMinor,
-        items:quoteBundle.draft.items,
-        ...(q.refundAmountMinor>0?{method}:{}),
-        ...(q.refundAmountMinor>0&&reference.trim()?{reference:reference.trim()}:{}),
-      };
-      attempt.current={key:newOrderKey(),body};
-    }
-    const pending=attempt.current;
-    inFlight.current=true;setPosting(true);setError('');
+    if(inFlight.current||record||
+      (!attempt.current&&(!quoteBundle||!confirmed||!canEdit||reason.trim().length<8)))return;
+
+    // DOM button.click() can dispatch twice before React paints disabled state.
+    // Acquire this synchronous lock BEFORE first await, including GET preflight.
+    // Exactly one frozen key/body belongs to the financial action.
+    inFlight.current=true;
+    setPosting(true);
     try{
-      const result=await returnTrackedOrder(shopId,order.invoiceId,pending.body,pending.key);
-      if(result.scope!=='PARTIAL_ITEMS')throw new Error('আংশিক রিটার্নের নিশ্চিত ফল পাওয়া যায়নি');
-      attempt.current=null;setRecord(result);onRecorded(result);
-    }catch(e){
-      if(e instanceof OrderRequestError&&e.status>=400&&e.status<500&&e.status!==408){
-        attempt.current=null;setBlocked(true);onUnavailable?.();
+      if(!attempt.current){
+        const built=buildDraft();
+        if('error' in built||!quoteBundle||
+          JSON.stringify(built.draft)!==JSON.stringify(quoteBundle.draft)){
+          setQuoteBundle(null);setConfirmed(false);
+          setError('নতুন করে server quote যাচাই করুন।');return;
+        }
+        const q=quoteBundle.quote;
+        if(Date.now()-Date.parse(q.quotedAt)>120000||
+          Date.now()<Date.parse(q.quotedAt)-30000){
+          setQuoteBundle(null);setConfirmed(false);
+          setError('Quote-এর মেয়াদ শেষ; নতুন করে যাচাই করুন।');return;
+        }
+        // Freeze the immutable request (including the key) before the first
+        // asynchronous preflight. A preflight rejection has sent NO return POST,
+        // so clear it; once POST begins, unknown outcomes keep it for replay.
+        const body:TrackedPartialReturnInput={confirmed:true,scope:'PARTIAL_ITEMS',
+          reason:reason.trim(),expectedCreditBeforeMinor:q.expectedCreditBeforeMinor,
+          expectedCreditMinor:q.expectedCreditMinor,refundAmountMinor:q.refundAmountMinor,
+          items:quoteBundle.draft.items,
+          ...(q.refundAmountMinor>0?{method}:{}),
+          ...(q.refundAmountMinor>0&&reference.trim()?{reference:reference.trim()}:{}),
+        };
+        attempt.current={key:newOrderKey(),body};
+        try{
+          const fresh=await getTrackedOrder(shopId,order.invoiceId);
+          if(fresh.order.updatedAt!==q.orderUpdatedAt||
+            fresh.order.creditAdjustmentMinor!==q.expectedCreditBeforeMinor||
+            fresh.order.refundedMinor!==order.refundedMinor||
+            fresh.order.receivedMinor!==order.receivedMinor||
+            !trackedPartialAvailability(fresh,role,active).enabled){
+            attempt.current=null;
+            setQuoteBundle(null);setConfirmed(false);
+            setError('মেমোর টাকা/ডেলিভারি পরিবর্তিত হয়েছে। আবার খুলে নতুন preview নিন।');
+            return;
+          }
+        }catch(e){
+          attempt.current=null;
+          setError((e instanceof Error?e.message:'বর্তমান মেমো যাচাই হয়নি')+
+            ' — কোনো রিটার্ন পাঠানো হয়নি।');
+          return;
+        }
       }
-      setError((e instanceof Error?e.message:'রিটার্ন সম্পন্ন হয়নি')+(attempt.current?
-        ' — ফল অনিশ্চিত। ফর্ম বন্ধ করবেন না; একই key এবং একই payload দিয়ে retry করুন।':
-        ' — কোনো নতুন অনুরোধ পাঠানোর আগে মেমো আবার খুলুন।'));
-    }finally{inFlight.current=false;setPosting(false);}
+      // Retries intentionally skip stale GET/quote rechecks: the original
+      // POST may already have committed. Replay exactly the same key/payload.
+      const pending=attempt.current;
+      if(!pending)return;
+      setError('');
+      try{
+        const result=await returnTrackedOrder(shopId,order.invoiceId,pending.body,pending.key);
+        if(result.scope!=='PARTIAL_ITEMS')
+          throw new Error('আংশিক রিটার্নের নিশ্চিত ফল পাওয়া যায়নি');
+        attempt.current=null;
+        setRecord(result);
+        onRecorded(result);
+      }catch(e){
+        const knownRejection=e instanceof OrderRequestError&&e.status>=400&&
+          e.status<500&&e.status!==408&&e.code!=='IDEMPOTENCY_IN_PROGRESS';
+        if(knownRejection){
+          attempt.current=null;
+          setBlocked(true);onUnavailable?.();
+        }
+        setError((e instanceof Error?e.message:'রিটার্ন সম্পন্ন হয়নি')+(attempt.current?
+          ' — ফল অনিশ্চিত। ফর্ম বন্ধ করবেন না; একই key এবং একই payload দিয়ে retry করুন।':
+          ' — কোনো নতুন অনুরোধ পাঠানোর আগে মেমো আবার খুলুন।'));
+      }
+    }finally{
+      // Only the owner of this critical section can release it. Concurrent
+      // synthetic/native clicks return above without touching this flag.
+      inFlight.current=false;
+      setPosting(false);
+    }
   }
   return <div className="retail-refund-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget&&!locked)onClose();}}>
     <section className="retail-refund-dialog retail-partial-dialog" ref={dialog} tabIndex={-1}

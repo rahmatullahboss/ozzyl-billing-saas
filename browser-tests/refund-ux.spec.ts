@@ -394,6 +394,45 @@ test('PARTIAL_ITEMS: server-verified quote, credit-only undelivered reservation 
     expectedCreditBeforeMinor:0,expectedCreditMinor:9500,refundAmountMinor:0,
     items:[{invoiceLineId:'line-1',quantity:'1',receivedQuantity:'0',inspected:false,restockable:false}]});
 });
+test('PARTIAL_ITEMS: synchronous lock rejects DOM double click BEFORE slow GET preflight; retry freezes key/body',async({page})=>{
+  const detail=partialItemsDetail(),requests:Array<{key:string;body:unknown;getsBeforePost:number}>=[];
+  let preflightGets=0;
+  const dialog=await partialComposer(page,detail);
+  await page.route('**/api/shops/fixture-shop/orders/tracked-invoice/returns/preview',route=>
+    route.fulfill({json:partialItemsQuote(detail,route.request().postDataJSON())}));
+  await page.route('**/api/shops/fixture-shop/orders/tracked-invoice',async route=>{
+    preflightGets++;
+    await new Promise(resolve=>setTimeout(resolve,180));
+    return route.fulfill({json:detail});
+  });
+  await page.route('**/api/shops/fixture-shop/orders/tracked-invoice/returns',route=>{
+    requests.push({key:route.request().headers()['idempotency-key'],
+      body:route.request().postDataJSON(),getsBeforePost:preflightGets});
+    if(requests.length===1)return route.fulfill({status:503,json:{message:'Unknown commit'}});
+    return route.fulfill({status:200,json:{
+      ...partialItemsResult(detail,{scope:'PARTIAL_ITEMS',items:(requests[0].body as any).items,refundAmountMinor:0}),
+      replayed:true}});
+  });
+  await dialog.getByLabel('Synthetic reserved item রিজার্ভ বাতিল').fill('1');
+  await dialog.getByRole('button',{name:'সার্ভার থেকে রিটার্ন হিসাব যাচাই করুন'}).click();
+  await dialog.getByLabel('চূড়ান্ত আর্থিক নিশ্চিতকরণ').check();
+  await page.evaluate(()=>{
+    const button=[...document.querySelectorAll<HTMLButtonElement>(
+      '[role="dialog"][aria-labelledby="tracked-partial-title"] button')]
+      .find(b=>b.textContent?.includes('নির্বাচিত পণ্য রিটার্ন রেকর্ড করুন'));
+    if(!button)throw Error('Commit action missing');
+    button.click();button.click();
+  });
+  await expect(dialog.getByRole('alert')).toContainText('ফল অনিশ্চিত');
+  expect(preflightGets).toBe(1);
+  expect(requests).toHaveLength(1);
+  await dialog.getByRole('button',{name:'একই রিটার্ন রিট্রাই করুন'}).click();
+  await expect(dialog.getByRole('status')).toContainText('মেমো চালু আছে');
+  expect(requests).toHaveLength(2);
+  expect(requests[0].getsBeforePost).toBe(1);
+  expect(requests[1].getsBeforePost).toBe(1); // no second preflight for same-key retry
+  expect(requests[0]).toEqual(requests[1]);
+});
 test('PARTIAL_ITEMS: repeated event uses updated credit version, manual refund, inspected stock',async({page})=>{
   const detail=partialItemsAfterFirstEvent();
   const dialog=await partialComposer(page,detail);
