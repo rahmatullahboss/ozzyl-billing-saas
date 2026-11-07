@@ -55,6 +55,8 @@ export class FakeStockDb {
             line.reserved_pieces=String(b);return row({id:a});
           }
           case 'handover-parent':return row(this.state.parents[String(id)]?{invoice_id:this.state.parents[String(id)]}:null);
+          // Legacy synthetic fixtures have no partial-return history.
+          case 'handover-returns':return no();
           case 'handover-previous':{
             const rows=this.state.handoverLines.filter(x=>x.handover_id===id).sort((x,y)=>x.invoice_line_id.localeCompare(y.invoice_line_id));
             return {rows,rowCount:rows.length};

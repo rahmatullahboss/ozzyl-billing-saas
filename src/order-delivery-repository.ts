@@ -35,33 +35,63 @@ const n=(v:unknown):number=>{
 };
 const iso=(v:unknown)=>v instanceof Date?v.toISOString():String(v);
 const dhakaToday=()=>new Date(Date.now()+6*3600_000).toISOString().slice(0,10);
-const orderSelect="SELECT i.*,(SELECT r.credit_minor FROM invoice_order_returns r WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id) AS return_credit_minor,(SELECT r.refund_minor FROM invoice_order_returns r WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id) AS return_refund_minor,to_char(i.expected_delivery_on,'YYYY-MM-DD') AS expected_date,to_char(i.payment_due_on,'YYYY-MM-DD') AS payment_due_date FROM invoices i";
+// Refund cash is always read from the ONE original refund_records ledger;
+// noncash credit combines terminal and repeatable partial-return events.
+const orderSelect=`SELECT i.*,
+  (COALESCE((SELECT SUM(credit_minor) FROM invoice_order_returns r
+    WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id),0)
+   +COALESCE((SELECT SUM(credit_minor) FROM invoice_order_partial_returns p
+    WHERE p.shop_id=i.shop_id AND p.invoice_id=i.id),0)) AS return_credit_minor,
+  (SELECT COALESCE(SUM(amount_minor),0) FROM refund_records r
+    WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id) AS return_refund_minor,
+  to_char(i.expected_delivery_on,'YYYY-MM-DD') AS expected_date,
+  to_char(i.payment_due_on,'YYYY-MM-DD') AS payment_due_date FROM invoices i`;
 type ReturnAmounts={creditAdjustmentMinor:number;refundedMinor:number;netReceivedMinor:number;adjustedTotalMinor:number};
+type ReturnedLine=TrackedOrderLineDto&{
+  returnedQuantity:string;returnedUnhandedQuantity:string;returnedReceivedQuantity:string;
+  netDeliveredQuantity:string
+};
 function paymentState(total:number,paid:number):'UNPAID'|'PARTIAL'|'PAID'{
   return paid===0?'UNPAID':paid===total?'PAID':'PARTIAL';
 }
 const deliveredMills=(value:string)=>/^0(?:\.0{1,3})?$/.test(value)?0n:quantityMills(value);
+const asQty=(value:bigint)=>String(value/1000n)+(value%1000n===0n?'':'.'+String(value%1000n).padStart(3,'0').replace(/0+$/,''));
 function deliveryState(lines:TrackedOrderLineDto[]):TrackedOrderDto['deliveryStatus']{
-  const needed=lines.filter(l=>l.requiresDelivery);
+  const needed=lines.filter(l=>l.requiresDelivery) as ReturnedLine[];
   if(!needed.length)return 'NOT_REQUIRED';
-  const delivered=needed.filter(l=>deliveredMills(l.deliveredQuantity)>0n);
-  return needed.every(l=>deliveredMills(l.deliveredQuantity)===quantityMills(l.quantity))?'DELIVERED':
+  const delivered=needed.filter(l=>deliveredMills(l.netDeliveredQuantity)>0n);
+  return needed.every(l=>
+    deliveredMills(l.netDeliveredQuantity)===
+      quantityMills(l.quantity)-deliveredMills(l.returnedQuantity))?'DELIVERED':
     delivered.length?'PARTIAL':'NOT_DELIVERED';
 }
-function lineDto(r:any):TrackedOrderLineDto{
+function lineDto(r:any):ReturnedLine{
+  const returnedUnhanded=deliveredMills(String(r.returned_unhanded_quantity??'0'));
+  const returnedReceived=deliveredMills(String(r.returned_received_quantity??'0'));
+  const delivered=deliveredMills(String(r.delivered_quantity));
+  if(returnedReceived>delivered||returnedUnhanded+delivered>quantityMills(String(r.quantity)))
+    orderFail('RETURN_HISTORY_MISMATCH','মেমোর ফেরতের পরিমাণ মূল হস্তান্তরের সঙ্গে মেলেনি');
   return {id:r.id,description:r.description,productId:r.product_id,quantity:String(r.quantity),
     deliveredQuantity:String(r.delivered_quantity),reservedPieces:n(r.reserved_pieces),requiresDelivery:r.requires_delivery,
-    unitPriceMinor:n(r.unit_price_minor),lineTotalMinor:n(r.total_minor)};
+    unitPriceMinor:n(r.unit_price_minor),lineTotalMinor:n(r.total_minor),
+    returnedQuantity:asQty(returnedUnhanded+returnedReceived),
+    returnedUnhandedQuantity:asQty(returnedUnhanded),
+    returnedReceivedQuantity:asQty(returnedReceived),
+    netDeliveredQuantity:asQty(delivered-returnedReceived)};
 }
 function orderDto(r:any,lines:TrackedOrderLineDto[]):TrackedOrderDto&ReturnAmounts{
   const total=n(r.total_minor),paid=n(r.paid_minor);
   const credit=n(r.return_credit_minor??0),refund=n(r.return_refund_minor??0);
+  const adjusted=total-credit,net=paid-refund;
+  if(adjusted<0||net<0||net>adjusted)
+    orderFail('RETURN_FINANCIAL_DRIFT','বিলের credit/refund/collection ইতিহাস মেলেনি');
   return {invoiceId:r.id,invoiceNumber:String(r.invoice_no).padStart(6,'0'),shopId:r.shop_id,
     status:r.status,customerName:r.customer_name,customerPhone:r.customer_phone,
     handoverMethod:r.handover_method,expectedDeliveryOn:r.expected_date,paymentDueOn:r.payment_due_date,
-    deliveryStage:r.delivery_stage,deliveryStatus:deliveryState(lines),paymentStatus:paymentState(total,paid),
-    totalMinor:total,discountMinor:n(r.discount_minor),discountMode:r.discount_mode,discountRateBps:n(r.discount_rate_bps),receivedMinor:paid,dueMinor:r.status==='POSTED'?total-paid:0,lineItems:lines,deliveryNote:r.delivery_note,
-    creditAdjustmentMinor:credit,refundedMinor:refund,netReceivedMinor:n(paid-refund),adjustedTotalMinor:n(total-credit),
+    deliveryStage:r.delivery_stage,deliveryStatus:deliveryState(lines),paymentStatus:paymentState(adjusted,net),
+    totalMinor:total,discountMinor:n(r.discount_minor),discountMode:r.discount_mode,discountRateBps:n(r.discount_rate_bps),receivedMinor:paid,
+    dueMinor:r.status==='POSTED'?adjusted-net:0,lineItems:lines,deliveryNote:r.delivery_note,
+    creditAdjustmentMinor:credit,refundedMinor:refund,netReceivedMinor:net,adjustedTotalMinor:adjusted,
     createdAt:iso(r.created_at),updatedAt:iso(r.updated_at)};
 }
 export async function recheckOrderActor(tx:OrderTx,actor:ShopActor,write:boolean,ownerOnly:boolean){
@@ -107,7 +137,16 @@ async function requiredInvoice(tx:OrderTx,shop:string,id:string,lock=false){
   return r.rows[0];
 }
 async function invoiceLines(tx:OrderTx,shop:string,id:string){
-  const r=await tx.query('SELECT id,description,product_id,quantity::text AS quantity,delivered_quantity::text AS delivered_quantity,requires_delivery,reserved_pieces,unit_price_minor,total_minor FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2 ORDER BY line_no',[shop,id]);
+  const r=await tx.query(`SELECT l.id,l.description,l.product_id,l.quantity::text AS quantity,
+    l.delivered_quantity::text AS delivered_quantity,l.requires_delivery,l.reserved_pieces,
+    l.unit_price_minor,l.total_minor,
+    (SELECT COALESCE(SUM(p.unhanded_quantity),0)::text
+       FROM invoice_order_partial_return_lines p WHERE p.shop_id=l.shop_id
+         AND p.invoice_id=l.invoice_id AND p.invoice_line_id=l.id) AS returned_unhanded_quantity,
+    (SELECT COALESCE(SUM(p.received_quantity),0)::text
+       FROM invoice_order_partial_return_lines p WHERE p.shop_id=l.shop_id
+         AND p.invoice_id=l.invoice_id AND p.invoice_line_id=l.id) AS returned_received_quantity
+    FROM invoice_lines l WHERE l.shop_id=$1 AND l.invoice_id=$2 ORDER BY l.line_no`,[shop,id]);
   return r.rows.map(lineDto);
 }
 export async function orderDetail(tx:OrderTx,shop:string,id:string):Promise<TrackedOrderDetailResponse>{
@@ -221,8 +260,13 @@ export async function createOrder(tx:OrderTx,shop:string,actor:string,
 export async function collectOrder(tx:OrderTx,shop:string,actor:string,id:string,payment:OrderPaymentInput){
   const inv=await requiredInvoice(tx,shop,id,true);
   if(inv.status!=='POSTED')orderFail('ORDER_CANCELLED','বাতিল অর্ডারে টাকা জমা দেওয়া যাবে না',409);
-  const balance=BigInt(inv.total_minor)-BigInt(inv.paid_minor);
-  if(BigInt(payment.amountMinor)>balance)orderFail('OVERPAYMENT','বকেয়ার বেশি টাকা জমা দেওয়া যাবে না',409);
+  // A credit adjustment lowers the receivable; a manual refund lowers the
+  // already-collected balance. Do not collect the original unadjusted due.
+  const balance=BigInt(inv.total_minor)-BigInt(inv.return_credit_minor??0)
+    -BigInt(inv.paid_minor)+BigInt(inv.return_refund_minor??0);
+  if(balance<0n)orderFail('RETURN_FINANCIAL_DRIFT','বকেয়ার মূল হিসাব মেলেনি');
+  if(BigInt(payment.amountMinor)>balance)
+    orderFail('OVERPAYMENT','ক্রেডিট সমন্বয়ের পর বকেয়ার বেশি টাকা জমা নেওয়া যাবে না',409);
   const paymentId=await appendPayment(tx,shop,id,actor,payment);
   await tx.query('UPDATE invoices SET paid_minor=paid_minor+$3,updated_at=now() WHERE shop_id=$1 AND id=$2',[shop,id,payment.amountMinor]);
   return {...await orderDetail(tx,shop,id),newPaymentId:paymentId};
@@ -262,23 +306,31 @@ function filterSql(shop:string,f:OrderFilters){
   const where=['i.shop_id=$1','i.tracked_order=true'],params:unknown[]=[shop];
   const add=(sql:string,value:unknown)=>{params.push(value);where.push(sql.replaceAll('?', '$'+params.length));};
   // Server-side filters are applied before pagination, never just to the visible 25 rows.
-  if(f.attention==='DUE')where.push("i.status='POSTED' AND i.paid_minor<i.total_minor");
+  const priorCredit="COALESCE((SELECT SUM(p.credit_minor) FROM invoice_order_partial_returns p WHERE p.shop_id=i.shop_id AND p.invoice_id=i.id),0)";
+  const priorRefund="COALESCE((SELECT SUM(r.amount_minor) FROM refund_records r WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id),0)";
+  const netReceived="(i.paid_minor-"+priorRefund+")";
+  const due="(i.total_minor-"+priorCredit+"-"+netReceived+")";
+  if(f.attention==='DUE')where.push("i.status='POSTED' AND "+due+">0");
   if(f.attention==='DELIVERY')where.push("i.status='POSTED' AND i.delivery_stage IN ('PENDING','READY','PARTIAL')");
   if(f.attention==='OVERDUE')where.push("i.status='POSTED' AND i.expected_delivery_on<((now() AT TIME ZONE 'Asia/Dhaka')::date) AND i.delivery_stage IN ('PENDING','READY','PARTIAL')");
-  if(f.attention==='COMPLETED')where.push("i.status='POSTED' AND i.paid_minor=i.total_minor AND i.delivery_stage='FULFILLED'");
+  if(f.attention==='COMPLETED')where.push("i.status='POSTED' AND "+due+"=0 AND i.delivery_stage='FULFILLED'");
   if(f.stage)add('i.delivery_stage=?',f.stage);
   if(f.expectedFrom)add('i.expected_delivery_on>=?::date',f.expectedFrom);
   if(f.expectedTo)add('i.expected_delivery_on<=?::date',f.expectedTo);
   // Voided memos are still visible in unfiltered history, never active dues.
   if(f.paymentStatus){
     where.push("i.status='POSTED'");
-    where.push(f.paymentStatus==='UNPAID'?'i.paid_minor=0':f.paymentStatus==='PAID'?'i.paid_minor=i.total_minor':'i.paid_minor>0 AND i.paid_minor<i.total_minor');
+    where.push(f.paymentStatus==='UNPAID'?netReceived+'=0':
+      f.paymentStatus==='PAID'?due+'=0':
+      netReceived+'>0 AND '+due+'>0');
   }
   if(f.deliveryStatus){
     where.push("i.status='POSTED'");
     const required="EXISTS(SELECT 1 FROM invoice_lines l WHERE l.shop_id=i.shop_id AND l.invoice_id=i.id AND l.requires_delivery)";
-    const outstanding="EXISTS(SELECT 1 FROM invoice_lines l WHERE l.shop_id=i.shop_id AND l.invoice_id=i.id AND l.requires_delivery AND l.delivered_quantity<l.quantity)";
-    const delivered="EXISTS(SELECT 1 FROM invoice_lines l WHERE l.shop_id=i.shop_id AND l.invoice_id=i.id AND l.requires_delivery AND l.delivered_quantity>0)";
+    const priorUnhanded="COALESCE((SELECT SUM(p.unhanded_quantity) FROM invoice_order_partial_return_lines p WHERE p.shop_id=l.shop_id AND p.invoice_id=l.invoice_id AND p.invoice_line_id=l.id),0)";
+    const priorReceived="COALESCE((SELECT SUM(p.received_quantity) FROM invoice_order_partial_return_lines p WHERE p.shop_id=l.shop_id AND p.invoice_id=l.invoice_id AND p.invoice_line_id=l.id),0)";
+    const outstanding="EXISTS(SELECT 1 FROM invoice_lines l WHERE l.shop_id=i.shop_id AND l.invoice_id=i.id AND l.requires_delivery AND l.delivered_quantity+"+priorUnhanded+"<l.quantity)";
+    const delivered="EXISTS(SELECT 1 FROM invoice_lines l WHERE l.shop_id=i.shop_id AND l.invoice_id=i.id AND l.requires_delivery AND l.delivered_quantity>"+priorReceived+")";
     where.push(f.deliveryStatus==='NOT_REQUIRED'?'NOT '+required:
       f.deliveryStatus==='NOT_DELIVERED'?required+' AND '+outstanding+' AND NOT '+delivered:
       f.deliveryStatus==='PARTIAL'?delivered+' AND '+outstanding:required+' AND NOT '+outstanding);
@@ -298,7 +350,17 @@ export async function listOrders(tx:OrderTx,shop:string,f:OrderFilters):Promise<
   const ids=rows.rows.map(x=>x.id);
   const grouped=new Map<string,TrackedOrderLineDto[]>();
   if(ids.length){
-    const all=await tx.query('SELECT invoice_id,id,description,product_id,quantity::text AS quantity,delivered_quantity::text AS delivered_quantity,requires_delivery,reserved_pieces,unit_price_minor,total_minor FROM invoice_lines WHERE shop_id=$1 AND invoice_id=ANY($2::uuid[]) ORDER BY invoice_id,line_no',[shop,ids]);
+    const all=await tx.query(`SELECT l.invoice_id,l.id,l.description,l.product_id,l.quantity::text AS quantity,
+        l.delivered_quantity::text AS delivered_quantity,l.requires_delivery,l.reserved_pieces,
+        l.unit_price_minor,l.total_minor,
+        (SELECT COALESCE(SUM(p.unhanded_quantity),0)::text
+          FROM invoice_order_partial_return_lines p WHERE p.shop_id=l.shop_id
+          AND p.invoice_id=l.invoice_id AND p.invoice_line_id=l.id) AS returned_unhanded_quantity,
+        (SELECT COALESCE(SUM(p.received_quantity),0)::text
+          FROM invoice_order_partial_return_lines p WHERE p.shop_id=l.shop_id
+          AND p.invoice_id=l.invoice_id AND p.invoice_line_id=l.id) AS returned_received_quantity
+       FROM invoice_lines l WHERE l.shop_id=$1 AND l.invoice_id=ANY($2::uuid[])
+       ORDER BY l.invoice_id,l.line_no`,[shop,ids]);
     for(const line of all.rows)grouped.set(line.invoice_id,[...(grouped.get(line.invoice_id)??[]),lineDto(line)]);
   }
   return {items:rows.rows.map(r=>orderDto(r,grouped.get(r.id)??[])),page:f.page,limit:f.limit,total,hasNext:f.page*f.limit<total};
@@ -308,13 +370,36 @@ export async function orderReport(tx:OrderTx,shop:string,from:string,to:string):
   const issued=await tx.query("SELECT COALESCE(SUM(total_minor),0)::text AS minor FROM invoices WHERE shop_id=$1 AND status='POSTED' AND (created_at AT TIME ZONE 'Asia/Dhaka')::date BETWEEN $2::date AND $3::date",dateArgs);
   const collected=await tx.query("SELECT COALESCE(SUM(p.amount_minor),0)::text AS minor FROM invoice_payments p JOIN invoices i ON i.shop_id=p.shop_id AND i.id=p.invoice_id WHERE p.shop_id=$1 AND i.status IN ('POSTED','REFUNDED') AND COALESCE(p.received_on,(i.created_at AT TIME ZONE 'Asia/Dhaka')::date) BETWEEN $2::date AND $3::date",dateArgs);
   const gross=await tx.query("SELECT COALESCE(SUM(total_minor),0)::text AS minor FROM invoices WHERE shop_id=$1 AND status IN ('POSTED','REFUNDED') AND (created_at AT TIME ZONE 'Asia/Dhaka')::date BETWEEN $2::date AND $3::date",dateArgs);
-  const credits=await tx.query("SELECT COALESCE(SUM(credit_minor),0)::text AS minor FROM invoice_order_returns WHERE shop_id=$1 AND (recorded_at AT TIME ZONE 'Asia/Dhaka')::date BETWEEN $2::date AND $3::date",dateArgs);
+  const credits=await tx.query(
+    `SELECT COALESCE(SUM(credit_minor),0)::text AS minor FROM (
+       SELECT credit_minor FROM invoice_order_returns
+         WHERE shop_id=$1 AND (recorded_at AT TIME ZONE 'Asia/Dhaka')::date BETWEEN $2::date AND $3::date
+       UNION ALL
+       SELECT credit_minor FROM invoice_order_partial_returns
+         WHERE shop_id=$1 AND (recorded_at AT TIME ZONE 'Asia/Dhaka')::date BETWEEN $2::date AND $3::date
+     ) c`,dateArgs);
   const refunds=await tx.query("SELECT COALESCE(SUM(amount_minor),0)::text AS minor FROM refund_records WHERE shop_id=$1 AND (recorded_at AT TIME ZONE 'Asia/Dhaka')::date BETWEEN $2::date AND $3::date",dateArgs);
   const received=n(collected.rows[0].minor),refunded=n(refunds.rows[0].minor);
   const net=BigInt(collected.rows[0].minor)-BigInt(refunds.rows[0].minor);
   if(net>BigInt(Number.MAX_SAFE_INTEGER)||net< -BigInt(Number.MAX_SAFE_INTEGER))orderFail('AMOUNT_OVERFLOW','টাকা নিরাপদ সীমার বাইরে',422);
   const r=await tx.query(
-    "SELECT COALESCE(SUM(total_minor-paid_minor),0)::text AS due,COALESCE(SUM(total_minor-paid_minor) FILTER(WHERE payment_due_on IS NOT NULL AND payment_due_on<((now() AT TIME ZONE 'Asia/Dhaka')::date) AND paid_minor<total_minor),0)::text AS overdue_due,COUNT(*) FILTER(WHERE delivery_stage IN ('PENDING','READY','PARTIAL'))::int AS waiting,COUNT(*) FILTER(WHERE expected_delivery_on<((now() AT TIME ZONE 'Asia/Dhaka')::date) AND delivery_stage IN ('PENDING','READY','PARTIAL'))::int AS overdue_delivery,COUNT(*) FILTER(WHERE delivery_stage='PARTIAL')::int AS partial,COUNT(*) FILTER(WHERE delivery_stage='FULFILLED' AND paid_minor<total_minor)::int AS delivered_due FROM invoices WHERE shop_id=$1 AND tracked_order=true AND status='POSTED'",[shop]);
+    `SELECT COALESCE(SUM(due),0)::text AS due,
+       COALESCE(SUM(due) FILTER(WHERE payment_due_on IS NOT NULL
+        AND payment_due_on<((now() AT TIME ZONE 'Asia/Dhaka')::date) AND due>0),0)::text AS overdue_due,
+       COUNT(*) FILTER(WHERE delivery_stage IN ('PENDING','READY','PARTIAL'))::int AS waiting,
+       COUNT(*) FILTER(WHERE expected_delivery_on<((now() AT TIME ZONE 'Asia/Dhaka')::date)
+         AND delivery_stage IN ('PENDING','READY','PARTIAL'))::int AS overdue_delivery,
+       COUNT(*) FILTER(WHERE delivery_stage='PARTIAL')::int AS partial,
+       COUNT(*) FILTER(WHERE delivery_stage='FULFILLED' AND due>0)::int AS delivered_due
+     FROM (
+       SELECT i.delivery_stage,i.expected_delivery_on,i.payment_due_on,
+         (i.total_minor-i.paid_minor
+          -COALESCE((SELECT SUM(p.credit_minor) FROM invoice_order_partial_returns p
+            WHERE p.shop_id=i.shop_id AND p.invoice_id=i.id),0)
+          +COALESCE((SELECT SUM(f.amount_minor) FROM refund_records f
+            WHERE f.shop_id=i.shop_id AND f.invoice_id=i.id),0)) AS due
+       FROM invoices i WHERE i.shop_id=$1 AND i.tracked_order=true AND i.status='POSTED'
+     ) sums`,[shop]);
   return {from,to,generatedAt:new Date().toISOString(),invoicedMinor:n(issued.rows[0].minor),
     receivedMinor:received,grossIssuedMinor:n(gross.rows[0].minor),creditAdjustedMinor:n(credits.rows[0].minor),
     refundRecordedMinor:refunded,recordedNetFlowMinor:Number(net),recordedOnly:true,outstandingMinor:n(r.rows[0].due),

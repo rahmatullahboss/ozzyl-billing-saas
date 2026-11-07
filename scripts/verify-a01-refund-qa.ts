@@ -21,7 +21,7 @@ const env={...process.env,NODE_ENV:'test',DATABASE_URL:appUrl.toString(),
 const admin=new Client({connectionString:adminUrl.toString()});
 const fullSuite=process.env.A01_FULL_SUITE==='1';
 const tests=fullSuite ? readdirSync('tests').filter(x=>x.endsWith('.test.ts')).sort().map(x=>'tests/'+x)
-  : ['tests/order-full-return-api.test.ts','tests/order-return-api.test.ts','tests/order-return-guards.test.ts'];
+  : ['tests/order-full-return-api.test.ts','tests/order-partial-return-api.test.ts','tests/order-return-api.test.ts','tests/order-return-guards.test.ts'];
 await admin.connect();
 let created=false;
 try{

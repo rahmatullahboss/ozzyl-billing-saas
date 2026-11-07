@@ -10,7 +10,7 @@ export const MIGRATION_FILES=[
   '015_refund_records.sql','016_tax_policy.sql','020_print_profile.sql',
   '021_invoice_discount.sql','022_customer_management.sql','023_order_delivery_credit.sql',
   '024_invoice_counter_rls.sql','025_tracked_order_returns.sql',
-  '026_tracked_full_return_safety.sql'
+  '026_tracked_full_return_safety.sql','027_tracked_partial_return_events.sql'
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Guard against silently reapplying missing historical migrations out of order. */

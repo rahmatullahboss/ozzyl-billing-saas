@@ -46,9 +46,11 @@ export async function returnFullTrackedOrder(tx:OrderTx,actor:ShopActor,id:strin
             EXISTS(SELECT 1 FROM invoice_order_returns
                    WHERE shop_id=$1 AND invoice_id=$2) AS returned,
             EXISTS(SELECT 1 FROM refund_records
-                   WHERE shop_id=$1 AND invoice_id=$2) AS already_refunded`,[shop,id]);
+                   WHERE shop_id=$1 AND invoice_id=$2) AS already_refunded,
+            EXISTS(SELECT 1 FROM invoice_order_partial_returns
+                   WHERE shop_id=$1 AND invoice_id=$2) AS partly_returned`,[shop,id]);
   const e=evidence.rows[0];
-  if(!e||BigInt(e.collected)!==paid||e.returned||e.already_refunded)
+  if(!e||BigInt(e.collected)!==paid||e.returned||e.already_refunded||e.partly_returned)
     orderFail('RETURN_HISTORY_MISMATCH','আগের সংগ্রহ বা রিটার্নের ইতিহাস মেলেনি');
 
   // A FULL_RETURN requires explicit matching proof for *every* delivered line.

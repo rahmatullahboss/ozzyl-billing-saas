@@ -74,7 +74,26 @@ export const orderReturnInput=z.discriminatedUnion('scope',[
       invoiceLineId:orderUuid,quantity:orderQuantity,inspected:z.literal(true)
     })).max(50)
   }).refine(x=>new Set(x.receivedItems.map(i=>i.invoiceLineId)).size===x.receivedItems.length,
-    {message:'Duplicate received invoice line',path:['receivedItems']})
+    {message:'Duplicate received invoice line',path:['receivedItems']}),
+  z.strictObject({...fullReturnBase,scope:z.literal('PARTIAL_ITEMS'),
+    expectedCreditBeforeMinor:z.number().int().safe().min(0),
+    items:z.array(z.strictObject({
+      invoiceLineId:orderUuid,
+      quantity:orderQuantity,
+      receivedQuantity:z.string().regex(/^(?:0|[1-9]\d{0,6})(?:\.\d{1,3})?$/),
+      inspected:z.boolean().optional(),
+      restockable:z.boolean()
+    })).min(1).max(50)
+  }).superRefine((x,ctx)=>{
+    if(new Set(x.items.map(i=>i.invoiceLineId)).size!==x.items.length)
+      ctx.addIssue({code:'custom',message:'Duplicate returned line',path:['items']});
+    for(const [i,item] of x.items.entries()){
+      if(Number(item.receivedQuantity)>0&&item.inspected!==true)
+        ctx.addIssue({code:'custom',message:'Physical receipt requires inspection',path:['items',i,'inspected']});
+      if(Number(item.receivedQuantity)===0&&item.restockable)
+        ctx.addIssue({code:'custom',message:'Cannot restock goods not received',path:['items',i,'restockable']});
+    }
+  })
 ]);
 export const orderListQuery=z.strictObject({
   q:z.string().trim().max(120).optional(),

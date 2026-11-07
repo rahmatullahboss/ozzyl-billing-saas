@@ -1,0 +1,197 @@
+import type {z} from 'zod';
+import type {ShopActor} from './auth.js';
+import type {orderReturnInput} from './order-delivery-schema.js';
+import {orderFail,recheckOrderActor,type OrderTx} from './order-delivery-repository.js';
+import {applyPartialOrderReturnStock} from './order-stock-engine.js';
+
+type Input=Extract<z.infer<typeof orderReturnInput>,{scope:'PARTIAL_ITEMS'}>;
+const MAX=BigInt(Number.MAX_SAFE_INTEGER);
+function mills(value:string):bigint{
+  if(!/^(?:0|[1-9]\d{0,8})(?:\.\d{1,3})?$/.test(value))
+    orderFail('INVALID_RETURN_QUANTITY','পণ্যের ফেরত পরিমাণ অবৈধ',422);
+  const [whole,part='']=value.split('.');
+  return BigInt(whole)*1000n+BigInt(part.padEnd(3,'0'));
+}
+const minor=(value:bigint)=>{
+  if(value<0n||value>MAX)orderFail('AMOUNT_OVERFLOW','টাকার হিসাব নিরাপদ সীমার বাইরে',422);
+  return Number(value);
+};
+const asQuantity=(m:bigint)=>String(m/1000n)+(m%1000n===0n?'':'.'+String(m%1000n).padStart(3,'0').replace(/0+$/,''));
+
+/** Owner-only. This is an ADDITIVE item/quantity adjustment against immutable
+ * tracked invoice snapshots. A partial return keeps the remaining order open.
+ * Credit is allocated from the original discounted line totals, not arbitrary
+ * operator-entered money. Optional manual refund is never a provider transfer.
+ */
+export async function returnPartialTrackedOrder(tx:OrderTx,actor:ShopActor,id:string,body:Input){
+  await recheckOrderActor(tx,actor,true,true);
+  const shop=actor.shopId;
+  const invoiceQuery=await tx.query(
+    `SELECT id,status,tracked_order,total_minor::text,paid_minor::text,
+       discount_minor::text,cashier_user_id,delivery_stage FROM invoices
+     WHERE shop_id=$1 AND id=$2 FOR UPDATE`,[shop,id]);
+  const inv=invoiceQuery.rows[0];
+  if(!inv?.tracked_order)orderFail('NOT_FOUND','অর্ডার পাওয়া যায়নি',404);
+  if(inv.status!=='POSTED')orderFail('ORDER_CLOSED','আগেই ফেরত বা বাতিল অর্ডার',409);
+  const total=BigInt(inv.total_minor),paid=BigInt(inv.paid_minor);
+  if(total<=0n||paid<0n||paid>total||total>MAX)
+    orderFail('INVALID_FINANCIAL_HISTORY','মেমোর মূল আর্থিক তথ্য সঠিক নয়');
+  const original=await tx.query(
+    `SELECT id,line_no,quantity::text,total_minor::text,requires_delivery
+     FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2 ORDER BY line_no,id`,[shop,id]);
+  if(!original.rowCount||original.rows.some(l=>!l.requires_delivery))
+    orderFail('SERVICE_RETURN_UNSUPPORTED','সার্ভিস বা ফাঁকা মেমো এখানে আংশিক রিটার্নযোগ্য নয়');
+  const originalGross=original.rows.reduce((sum,l)=>sum+BigInt(l.total_minor),0n);
+  if(originalGross-BigInt(inv.discount_minor)!==total)
+    orderFail('RETURN_HISTORY_MISMATCH','মূল লাইন, ডিসকাউন্ট ও বিলের হিসাব মেলেনি');
+
+  // Stable integer discount allocation. Earlier line shares use floor, final
+  // line receives remainder. Repeated quantity refunds telescope exactly:
+  // floor(lineNet * cumulativeQty / originalQty) minus prior line credits.
+  const lineNet=new Map<string,bigint>();
+  let allocated=0n;
+  original.rows.forEach((l,i)=>{
+    const v=i===original.rows.length-1?total-allocated:
+      BigInt(l.total_minor)*total/originalGross;
+    if(v<0n)orderFail('RETURN_HISTORY_MISMATCH','ডিসকাউন্টের ভাগ মেলেনি');
+    lineNet.set(l.id,v);
+    allocated+=v;
+  });
+  if(allocated!==total)orderFail('RETURN_HISTORY_MISMATCH','ডিসকাউন্টের মোট হিসাব মেলেনি');
+
+  const past=await tx.query(
+    `SELECT l.invoice_line_id,COALESCE(SUM(l.quantity),0)::text AS qty,
+       COALESCE(SUM(l.credit_minor),0)::text AS credit
+     FROM invoice_order_partial_return_lines l
+     WHERE l.shop_id=$1 AND l.invoice_id=$2 GROUP BY l.invoice_line_id`,[shop,id]);
+  const pastById=new Map(past.rows.map(r=>[r.invoice_line_id,r]));
+  const all=await tx.query(
+    `SELECT
+      (SELECT COALESCE(SUM(amount_minor),0)::text FROM invoice_payments
+        WHERE shop_id=$1 AND invoice_id=$2) AS collected,
+      (SELECT COALESCE(SUM(credit_minor),0)::text FROM invoice_order_partial_returns
+        WHERE shop_id=$1 AND invoice_id=$2) AS previous_credit,
+      (SELECT COALESCE(SUM(amount_minor),0)::text FROM refund_records
+        WHERE shop_id=$1 AND invoice_id=$2) AS previous_refund,
+      EXISTS(SELECT 1 FROM invoice_order_returns
+        WHERE shop_id=$1 AND invoice_id=$2) AS full_returned,
+      EXISTS(SELECT 1 FROM refund_records
+        WHERE shop_id=$1 AND invoice_id=$2 AND partial_return_id IS NULL) AS legacy_refund`,[shop,id]);
+  const a=all.rows[0];
+  const oldCredit=BigInt(a.previous_credit),oldRefund=BigInt(a.previous_refund);
+  // Fences a duplicated return submitted under DIFFERENT idempotency keys.
+  // The UI must refresh the cumulative credit preview for each new event.
+  if(oldCredit!==BigInt(body.expectedCreditBeforeMinor))
+    orderFail('STALE_RETURN_VERSION','এর মধ্যে আরেকটি রিটার্ন হয়েছে; নতুন হিসাব দেখে আবার নিশ্চিত করুন');
+  if(!a||a.full_returned||a.legacy_refund||
+    BigInt(a.collected)!==paid||oldCredit<0n||oldCredit>total||
+    oldRefund<0n||oldRefund>paid)
+    orderFail('RETURN_HISTORY_MISMATCH','পূর্বের payment বা return-এর হিসাব মেলেনি');
+
+  const byId=new Map(original.rows.map(l=>[l.id,l]));
+  const requested=new Map(body.items.map(item=>[item.invoiceLineId,item]));
+  if(requested.size!==body.items.length)
+    orderFail('DUPLICATE_RETURN_LINE','একই পণ্য একাধিকবার দেওয়া হয়েছে',422);
+  let credit=0n;
+  const effects:Array<{invoiceLineId:string;quantity:string;unhandedQuantity:string;
+    receivedQuantity:string;inspected:boolean;restockable:boolean;creditMinor:string}>=[];
+  let allReturned=true;
+  for(const l of original.rows){
+    const old=pastById.get(l.id);
+    const prevQty=mills(old?.qty??'0'),prevCredit=BigInt(old?.credit??'0');
+    const originalQty=mills(l.quantity),availableNet=lineNet.get(l.id)!;
+    if(originalQty<=0n||prevQty>originalQty||
+      prevCredit!==availableNet*prevQty/originalQty)
+      orderFail('RETURN_HISTORY_MISMATCH','পূর্বের পণ্য ও credit মেলেনি');
+    const chosen=requested.get(l.id);
+    if(chosen){
+      const qty=mills(chosen.quantity),received=mills(chosen.receivedQuantity);
+      if(qty<=0n||received>qty||prevQty+qty>originalQty)
+        orderFail('OVER_RETURN','অবশিষ্ট অর্ডারের চেয়ে বেশি পণ্য ফেরত',409);
+      const nextCredit=availableNet*(prevQty+qty)/originalQty;
+      const lineCredit=nextCredit-prevCredit;
+      credit+=lineCredit;
+      effects.push({invoiceLineId:l.id,quantity:chosen.quantity,
+        unhandedQuantity:asQuantity(qty-received),
+        receivedQuantity:chosen.receivedQuantity,
+        inspected:chosen.inspected===true,restockable:chosen.restockable,
+        creditMinor:lineCredit.toString()});
+      if(prevQty+qty<originalQty)allReturned=false;
+    }else if(prevQty<originalQty)allReturned=false;
+  }
+  if([...requested.keys()].some(k=>!byId.has(k)))
+    orderFail('FOREIGN_RETURN_LINE','অন্য দোকান বা অর্ডারের লাইন ফেরত দেওয়া যাবে না',422);
+  if(credit<=0n||credit>total-oldCredit)
+    orderFail('RETURN_CREDIT_INVALID','ফেরত পণ্যের credit নেই বা বেশি',409);
+  if(credit!==BigInt(body.expectedCreditMinor))
+    orderFail('STALE_RETURN_AMOUNTS','ফেরত পণ্যের মূল্য পরিবর্তিত হয়েছে; নতুন preview দেখুন');
+  const refund=BigInt(body.refundAmountMinor);
+  if(refund>credit||refund>paid-oldRefund)
+    orderFail('OVER_REFUND','প্রকৃত পাওনা বা ফেরতের credit-এর বেশি টাকা দেওয়া যাবে না');
+  if((refund>0n&&!body.method)||(refund===0n&&(body.method||body.reference)))
+    orderFail('RETURN_REFUND_METHOD','টাকা ফেরত হলে manual method, credit-only হলে method নয়',422);
+  const adjusted=total-oldCredit-credit,netReceived=paid-oldRefund-refund;
+  if(netReceived<0n||adjusted<netReceived)
+    orderFail('NEGATIVE_DUE','অর্থ ফেরত ছাড়া credit দিলে গ্রাহকের অতিরিক্ত জমা তৈরি হবে; সমন্বয় করুন');
+  const due=adjusted-netReceived;
+  if(allReturned&&(adjusted!==0n||netReceived!==0n))
+    orderFail('RETURN_HISTORY_MISMATCH','পুরো ফেরতের পরে খোলা টাকা থাকা যাবে না');
+
+  const event=await tx.query(
+    `INSERT INTO invoice_order_partial_returns
+     (shop_id,invoice_id,actor_user_id,credit_minor,refund_minor,reason)
+     VALUES($1,$2,$3,$4,$5,$6) RETURNING id,recorded_at`,
+    [shop,id,actor.id,credit.toString(),refund.toString(),body.reason]);
+  const returnId=event.rows[0].id as string;
+  const stock=await applyPartialOrderReturnStock(tx,shop,id,returnId,actor.id,effects);
+  let refundId:string|null=null;
+  if(refund>0n){
+    const cash=await tx.query(
+      `INSERT INTO refund_records
+       (shop_id,invoice_id,actor_user_id,original_cashier_user_id,
+        partial_return_id,amount_minor,method,reason,reference)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+      [shop,id,actor.id,inv.cashier_user_id,returnId,refund.toString(),
+        body.method,body.reason,body.reference??null]);
+    refundId=cash.rows[0].id;
+  }
+  if(allReturned){
+    const changed=await tx.query(
+      `UPDATE invoices SET status='REFUNDED',delivery_stage='CANCELLED',updated_at=now()
+       WHERE shop_id=$1 AND id=$2 AND status='POSTED'`,[shop,id]);
+    if(changed.rowCount!==1)orderFail('ORDER_CLOSED','রিটার্নের সময় অর্ডার বদলেছে');
+  }else{
+    const fulfillment=await tx.query(
+      `SELECT
+        EXISTS(SELECT 1 FROM invoice_lines l WHERE l.shop_id=$1 AND l.invoice_id=$2
+          AND l.requires_delivery AND
+          l.quantity>l.delivered_quantity+COALESCE((
+            SELECT SUM(pl.unhanded_quantity) FROM invoice_order_partial_return_lines pl
+            WHERE pl.shop_id=l.shop_id AND pl.invoice_id=l.invoice_id AND pl.invoice_line_id=l.id),0)) AS outstanding,
+        EXISTS(SELECT 1 FROM invoice_lines l WHERE l.shop_id=$1 AND l.invoice_id=$2
+          AND l.delivered_quantity>COALESCE((
+            SELECT SUM(pl.received_quantity) FROM invoice_order_partial_return_lines pl
+            WHERE pl.shop_id=l.shop_id AND pl.invoice_id=l.invoice_id AND pl.invoice_line_id=l.id),0)) AS net_delivered`,
+      [shop,id]);
+    const state=fulfillment.rows[0],stage=(!state.outstanding?'FULFILLED':
+      state.net_delivered?'PARTIAL':inv.delivery_stage==='READY'?'READY':'PENDING');
+    await tx.query('UPDATE invoices SET delivery_stage=$3,updated_at=now() WHERE shop_id=$1 AND id=$2',
+      [shop,id,stage]);
+  }
+  const result={returnId,invoiceId:id,scope:'PARTIAL_ITEMS' as const,
+    status:allReturned?'REFUNDED' as const:'POSTED' as const,
+    creditMinor:minor(credit),refundAmountMinor:minor(refund),
+    cumulativeCreditMinor:minor(oldCredit+credit),
+    cumulativeRefundMinor:minor(oldRefund+refund),
+    adjustedTotalMinor:minor(adjusted),netReceivedMinor:minor(netReceived),
+    dueMinor:minor(due),refundId,method:body.method??null,reference:body.reference??null,
+    recordedAt:new Date(event.rows[0].recorded_at).toISOString(),
+    recordedOnly:refund>0n,externalReversalExecuted:false,
+    effects:stock.effects,allReturned};
+  await tx.query(
+    'INSERT INTO audit_events(shop_id,user_id,action,target_id,detail) VALUES($1,$2,$3,$4,$5::jsonb)',
+    [shop,actor.id,'ORDER_PARTIAL_RETURN_RECORDED',id,JSON.stringify({
+      ...result,reason:body.reason,items:body.items
+    })]);
+  return result;
+}

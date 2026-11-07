@@ -35,13 +35,14 @@ export async function returnUndeliveredOrder(
     `SELECT
       (SELECT COALESCE(SUM(amount_minor),0)::text FROM invoice_payments WHERE shop_id=$1 AND invoice_id=$2) AS collected,
       EXISTS(SELECT 1 FROM refund_records WHERE shop_id=$1 AND invoice_id=$2) AS refunded,
+       EXISTS(SELECT 1 FROM invoice_order_partial_returns WHERE shop_id=$1 AND invoice_id=$2) AS partial_returned,
       EXISTS(SELECT 1 FROM invoice_handovers WHERE shop_id=$1 AND invoice_id=$2) AS handed,
       EXISTS(SELECT 1 FROM stock_movements m JOIN invoice_lines l ON l.shop_id=m.shop_id AND l.id=m.invoice_line_id
         WHERE l.shop_id=$1 AND l.invoice_id=$2 AND m.kind IN ('SALE','VOID','REFUND')) AS moved`,
     [shop,invoiceId]);
   const e=evidence.rows[0];
   const lineTotal=lines.rows.reduce((sum,l)=>sum+BigInt(l.total_minor),0n);
-  if(e.refunded||e.handed||e.moved||BigInt(e.collected)!==paid||lineTotal-BigInt(inv.discount_minor)!==total)
+  if(e.refunded||e.partial_returned||e.handed||e.moved||BigInt(e.collected)!==paid||lineTotal-BigInt(inv.discount_minor)!==total)
     orderFail('RETURN_HISTORY_MISMATCH','বিলের payment/stock/হস্তান্তরের ইতিহাস নিরাপদ রিটার্নের সঙ্গে মেলেনি');
 
   const released=await releaseFullyPaidUndeliveredOrderStock(tx,shop,invoiceId);
