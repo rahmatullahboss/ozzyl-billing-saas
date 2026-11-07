@@ -56,6 +56,9 @@ test('Retail integrated browser: posted + refunded sale, receipt evidence, Owner
   await expect(page.getByText('রিফান্ড রেকর্ড সংখ্যা')).toBeVisible();
   await expect(page.locator('main')).toContainText('রিফান্ডের রেকর্ড ৳100.00');
   await expect(page.locator('main')).toContainText('টাকা আদায় ৳150.00');
+  // F4: keep the owner-facing recorded net separate from issue-date sales.
+  await expect(page.locator('.insight-category').filter({hasText:'আদায় − ফেরত (নিট)'})).toContainText('৳50.00');
+  await expect(page.locator('.insight-category').filter({hasText:'নথিভুক্ত ফেরত'})).toContainText('৳100.00');
   await page.getByRole('button',{name:'ড্যাশবোর্ড',exact:true}).click();
   const product=page.locator('.retail-insights').first();
   await expect(product.getByRole('heading',{name:'পণ্য বিক্রি ও স্টকের মূল্যায়ন'})).toBeVisible();

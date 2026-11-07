@@ -91,6 +91,11 @@ test('Agent00 integrated HTTP refund: exactly-once stock, void 409, receipt, rep
   assert.equal(report.json().refundRecordedMinor,10000);
   assert.equal(report.json().byRefundMethod.find((r:{method:string})=>r.method==='MANUAL_BANK')?.totalMinor,10000);
   assert.equal(report.json().refundRecordedOnly,true);
+  assert.deepEqual(report.json().recordedFlow,{
+    recordedOnly:true,collectedMinor:10000,refundedMinor:10000,netMinor:0,
+    collectionsByMethod:[{method:'CASH',totalMinor:10000}],
+    refundsByMethod:[{method:'MANUAL_BANK',totalMinor:10000}]
+  });
   const csv=await send('GET',a.shopId,'/reports/export.csv?from='+day+'&to='+day,a.cookie);
   assert.equal(csv.statusCode,200,csv.body);
   assert.ok(csv.body.includes('Refunded BDT'));
@@ -113,6 +118,11 @@ test('Agent00 integrated HTTP refund: exactly-once stock, void 409, receipt, rep
   assert.equal(next.json().refundRecordedCount,1);
   assert.equal(next.json().refundRecordedMinor,10000);
   assert.deepEqual(next.json().byRefundMethod,[{method:'MANUAL_BANK',totalMinor:10000}]);
+  assert.equal(previous.json().recordedFlow.netMinor,10000,
+    'original inflow belongs to the earlier receipt date');
+  assert.equal(next.json().recordedFlow.netMinor,-10000,
+    'recorded refund outflow belongs to the later date');
+  assert.equal(next.json().recordedFlow.recordedOnly,true);
   const analytics=await send('GET',a.shopId,'/retail/analytics/insights?from='+day+'&to='+day,a.cookie);
   assert.equal(analytics.statusCode,200,analytics.body);
   assert.equal(analytics.json().topProducts.length,0);

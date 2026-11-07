@@ -34,6 +34,7 @@ import {registerRetailAnalyticsRoutes} from './retail/analytics-routes.js';
 import {TaxConfirmationSchema} from './retail/tax-schema.js';
 import {calculateBillDiscount,DiscountError} from './bill-discount.js';
 import {reportMinor} from './report-money.js';
+import {recordedFlowFromSnapshot} from './report-cashflow.js';
 import {HttpError} from './http-error.js';
 export {HttpError} from './http-error.js';
 import {TaxError,taxQaActivationAvailable,prepareTaxCheckout,persistInvoiceTaxSnapshot,readInvoiceTaxSnapshot,quoteTax,confirmTaxQuote} from './retail/tax-service.js';
@@ -1060,17 +1061,24 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
         "SELECT to_char((created_at AT TIME ZONE 'Asia/Dhaka')::date,'YYYY-MM-DD') AS day,COUNT(*)::int AS count,COALESCE(SUM(total_minor),0)::bigint AS total FROM invoices WHERE shop_id=$1 AND status='POSTED' AND created_at >= $2 AND created_at < $3 GROUP BY 1 ORDER BY 1 ASC",
         [shopId,range.begin,range.endExclusive]
       );
+      const paymentMethods=byPayment.rows.map(x=>({method:x.method,totalMinor:reportMinor(x.total)}));
+      const refundMethods=byRefundMethod.rows.map(x=>({method:x.method,totalMinor:reportMinor(x.total)}));
+      const collectedMinor=reportMinor(byPayment.rows.reduce((sum,row)=>sum+BigInt(row.total),0n));
+      const refundRecordedMinor=reportMinor(refundEvents.rows[0].total);
       return {
         from,to,count:totals.rows[0].count,totalMinor:reportMinor(totals.rows[0].total),voidCount:totals.rows[0].void_count,
         // These two legacy fields count REFUNDED invoices by their original issuance date.
         refundCount:totals.rows[0].refund_count,refundedMinor:reportMinor(totals.rows[0].refund_minor),
         // Separate cash-flow evidence from issue-date sales; refunds are recorded-only,
         // never assumed to have moved money at the bank or mobile provider.
-        collectedMinor:reportMinor(byPayment.rows.reduce((sum,row)=>sum+BigInt(row.total),0n)),
-        refundRecordedCount:refundEvents.rows[0].count,refundRecordedMinor:reportMinor(refundEvents.rows[0].total),
-        refundRecordedOnly:true,byRefundMethod:byRefundMethod.rows.map(x=>({method:x.method,totalMinor:reportMinor(x.total)})),
+        collectedMinor,
+        refundRecordedCount:refundEvents.rows[0].count,refundRecordedMinor,
+        refundRecordedOnly:true,byRefundMethod:refundMethods,
+        // The additive field is derived from the existing query results to
+        // avoid a second DB read, extra latency or a different report snapshot.
+        recordedFlow:recordedFlowFromSnapshot(collectedMinor,refundRecordedMinor,paymentMethods,refundMethods),
         byCashier:byCashier.rows.map(x=>({cashierId:x.cashier_user_id,name:x.display_name,count:x.count,totalMinor:reportMinor(x.total)})),
-        byPayment:byPayment.rows.map(x=>({method:x.method,totalMinor:reportMinor(x.total)})),
+        byPayment:paymentMethods,
         byDay:byDay.rows.map(x=>({date:x.day,count:x.count,totalMinor:reportMinor(x.total)})),
         bills:list.rows.map(x=>({...formatInvoice(x),cashierName:x.cashier_name})),
         truncated:list.rowCount===500

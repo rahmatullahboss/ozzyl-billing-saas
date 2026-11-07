@@ -8,6 +8,9 @@ export type ReportVisualData={
   from:string;to:string;count:number;totalMinor:number;voidCount:number;refundCount?:number;refundedMinor?:number;
   collectedMinor?:number;refundRecordedCount?:number;refundRecordedMinor?:number;
   refundRecordedOnly?:boolean;byRefundMethod?:{method:string;totalMinor:number}[];
+  recordedFlow?:{recordedOnly:true;collectedMinor:number;refundedMinor:number;netMinor:number;
+    collectionsByMethod:{method:string;totalMinor:number}[];
+    refundsByMethod:{method:string;totalMinor:number}[]};
   byDay:ReportDay[];
   byCashier:{name:string;count:number;totalMinor:number}[];
   byPayment:{method:string;totalMinor:number}[];
@@ -97,7 +100,11 @@ function PaymentBreakdown({report}:{report:ReportVisualData}){
       </div>;
     })}</div>
     </>}
-    <small className="insight-interpretation">মোবাইল/ব্যাংক পেমেন্টের তথ্য ম্যানুয়ালি দেওয়া; ব্যাংকের মাধ্যমে স্বয়ংক্রিয়ভাবে যাচাই করা নয়।</small>
+    {report.recordedFlow&&<div className="insight-category-list" aria-label="নথিভুক্ত টাকা আসা-যাওয়া">
+      <div className="insight-category"><span>নথিভুক্ত ফেরত</span><strong>{amount(report.recordedFlow.refundedMinor)}</strong></div>
+      <div className="insight-category"><span>আদায় − ফেরত (নিট)</span><strong>{amount(report.recordedFlow.netMinor)}</strong></div>
+    </div>}
+    <small className="insight-interpretation">এই হিসাব টাকা আদায় ও ফেরত নথিভুক্ত করার তারিখ অনুযায়ী। ব্যাংক যাচাইকৃত ব্যালেন্স বা লাভ নয়; ব্যাংক/মোবাইল পেমেন্ট ম্যানুয়ালি নথিভুক্ত।</small>
   </section>;
 }
 function EmployeeBreakdown({report}:{report:ReportVisualData}){
