@@ -122,7 +122,7 @@ export function CustomerManagement({shopId,owner,onStartBill}:{shopId:string;own
           <h3>টাকা আদায়, রিফান্ড ও ক্রেডিটের ইতিহাস</h3>
           {(detail.events??[]).map(e=><div key={e.kind+e.id} className="customer-history-row">
             <span><b>#{e.invoiceNumber}</b><small>{e.day} · {e.kind==='COLLECTION'?'টাকা আদায়':e.kind==='REFUND_RECORDED'?'রিফান্ড রেকর্ড':'ক্রেডিট সমন্বয় (নগদ নয়)'}</small></span>
-            <span>{formatBDT(e.amountMinor)}<small>{e.method??(e.nonCash?'বকেয়া সমন্বয়':'—')}{e.recordedOnly?' · স্বয়ংক্রিয় ব্যাংক ফেরত নয়':''}</small></span>
+            <span>{formatBDT(e.amountMinor)}<small>{e.method??(e.nonCash?'বকেয়া সমন্বয়':'—')}{e.recordedOnly?' · স্বয়ংক্রিয় ব্যাংক ফেরত নয়':''}</small>{e.reason&&<small title={e.reason}>{e.reason}</small>}</span>
           </div>)}
           {!(detail.events??[]).length&&<p>এখনো কোনো টাকা আদায়, রিফান্ড বা ক্রেডিট ইভেন্ট নেই।</p>}
           {detail.eventsTruncated&&<small>সর্বশেষ ১০০টি ইভেন্ট দেখানো হয়েছে।</small>}

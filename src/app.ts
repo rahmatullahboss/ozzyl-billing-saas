@@ -182,7 +182,30 @@ async function loadBill(member: ShopActor, billId: string) {
     const payments = await tx.query('SELECT method, amount_minor FROM invoice_payments WHERE shop_id=$1 AND invoice_id=$2',[member.shopId,billId]);
     const taxSnapshot=taxQaActivationAvailable()?await readInvoiceTaxSnapshot(tx,member.shopId,billId):null;
     const branding=await tx.query('SELECT name,receipt_address,receipt_phone,receipt_footer,receipt_logo_data_url,default_paper,default_template,default_printer_type,paper_template_preferences,cashier_refunds_enabled FROM shops WHERE id=$1',[member.shopId]);
-    const refund=await tx.query('SELECT amount_minor,method,reason,reference,recorded_at FROM refund_records WHERE shop_id=$1 AND invoice_id=$2',[member.shopId,billId]);
+    // All immutable refund rows belong to the same receipt snapshot. Migration
+    // 027 permits multiple partial refund records for a single invoice.
+    const refund=await tx.query(
+      'SELECT id,amount_minor,method,reason,reference,recorded_at FROM refund_records WHERE shop_id=$1 AND invoice_id=$2 ORDER BY recorded_at,id',
+      [member.shopId,billId]);
+    const credit=await tx.query(`
+      SELECT credit_minor::text,recorded_at,NULL::text AS reason FROM invoice_order_returns
+        WHERE shop_id=$1 AND invoice_id=$2
+      UNION ALL
+      SELECT credit_minor::text,recorded_at,reason FROM invoice_order_partial_returns
+        WHERE shop_id=$1 AND invoice_id=$2
+      ORDER BY recorded_at`,[member.shopId,billId]);
+    const refunds=refund.rows.map(r=>({
+      id:r.id,amountMinor:reportMinor(r.amount_minor),method:r.method,reason:r.reason,
+      reference:r.reference,recordedAt:r.recorded_at,recordedOnly:true as const
+    }));
+    const refundMinor=reportMinor(refund.rows.reduce((sum,r)=>sum+BigInt(r.amount_minor),0n));
+    const creditMinor=reportMinor(credit.rows.reduce((sum,r)=>sum+BigInt(r.credit_minor),0n));
+    const total=BigInt(reportMinor(invoice.rows[0].total_minor));
+    const collected=payments.rows.reduce((sum,r)=>sum+BigInt(r.amount_minor),0n);
+    const adjusted=total-BigInt(creditMinor),netReceived=collected-BigInt(refundMinor);
+    const due=invoice.rows[0].status==='POSTED'?adjusted-netReceived:0n;
+    if(adjusted<0n||netReceived<0n||due<0n)
+      bad('RECEIPT_FINANCIAL_INTEGRITY','রসিদের বকেয়া হিসাব যাচাই করা যায়নি',409);
     const profile=branding.rows[0];
     const paper=(profile?.default_paper??'POS80') as PrintPaper;
     const preferences=resolvedPreferences(profile?.paper_template_preferences,profile?.default_template);
@@ -199,7 +222,14 @@ async function loadBill(member: ShopActor, billId: string) {
       discountMode:invoice.rows[0].discount_mode,
       discountRateBps:Number(invoice.rows[0].discount_rate_bps),
       refundAllowed:invoice.rows[0].status==='POSTED' && !invoice.rows[0].tracked_order && (member.role==='OWNER'||Boolean(profile?.cashier_refunds_enabled)),
-      refund:refund.rows[0]?{amountMinor:Number(refund.rows[0].amount_minor),method:refund.rows[0].method,reason:refund.rows[0].reason,reference:refund.rows[0].reference,recordedAt:refund.rows[0].recorded_at,recordedOnly:true}:null,
+      // Preserve the historical single-refund shape; never misrepresent the
+      // first of several partial refunds as the total.
+      refund:refunds.length===1?refunds[0]:null,refunds,
+      refundRecordedMinor:refundMinor,creditAdjustedMinor:creditMinor,
+      adjustedTotalMinor:reportMinor(adjusted),netReceivedMinor:reportMinor(netReceived),
+      dueMinor:reportMinor(due),
+      creditEvents:credit.rows.map(r=>({amountMinor:reportMinor(r.credit_minor),
+        recordedAt:r.recorded_at,reason:r.reason??null,nonCash:true as const})),
       ...(taxSnapshot?{subtotalMinor:taxSnapshot.subtotalMinor,taxMinor:taxSnapshot.taxMinor,taxRateBps:taxSnapshot.rateBps}:{})
     };
   },{isolation:'REPEATABLE READ',readOnly:true});
@@ -1064,7 +1094,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
         [shopId,range.begin,range.endExclusive]
       );
       const creditEvents=await tx.query(
-        "SELECT COALESCE(SUM(credit_minor::numeric),0)::text AS total FROM invoice_order_returns WHERE shop_id=$1 AND recorded_at >= $2 AND recorded_at < $3",
+        "SELECT (COALESCE((SELECT SUM(credit_minor::numeric) FROM invoice_order_returns WHERE shop_id=$1 AND recorded_at >= $2 AND recorded_at < $3),0)+COALESCE((SELECT SUM(credit_minor::numeric) FROM invoice_order_partial_returns WHERE shop_id=$1 AND recorded_at >= $2 AND recorded_at < $3),0))::text AS total",
         [shopId,range.begin,range.endExclusive]
       );
       // Current outstanding is all-time POSTED receivable, not a period cashflow.
@@ -1072,6 +1102,8 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       const outstanding=await tx.query(`
         SELECT COALESCE(SUM(i.total_minor::numeric-i.paid_minor::numeric
           -COALESCE((SELECT SUM(r.credit_minor::numeric) FROM invoice_order_returns r
+            WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id),0)
+          -COALESCE((SELECT SUM(r.credit_minor::numeric) FROM invoice_order_partial_returns r
             WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id),0)
           +COALESCE((SELECT SUM(r.amount_minor::numeric) FROM refund_records r
             WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id),0)),0)::text AS due

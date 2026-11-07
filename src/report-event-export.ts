@@ -46,6 +46,13 @@ export async function financialEventsForExport(
       FROM invoice_order_returns r
       JOIN invoices i ON i.shop_id=r.shop_id AND i.id=r.invoice_id
       WHERE r.shop_id=$1
+      UNION ALL
+      SELECT (r.recorded_at AT TIME ZONE 'Asia/Dhaka')::date,r.recorded_at,
+        'CREDIT_ADJUSTMENT',r.id::text,i.invoice_no::text,i.customer_name::text,NULL::text,
+        '0','0','0',r.credit_minor::text
+      FROM invoice_order_partial_returns r
+      JOIN invoices i ON i.shop_id=r.shop_id AND i.id=r.invoice_id
+      WHERE r.shop_id=$1
     ) events
     WHERE event_day BETWEEN $2::date AND $3::date
       AND ($4::boolean OR kind <> 'EXPENSE_PAID')

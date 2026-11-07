@@ -9,6 +9,9 @@ export type PrintableInvoice={
   number:string;issuedAt:string;status:string;totalMinor:number;
   trackedOrder?:boolean;customerName?:string|null;customerPhone?:string|null;customerAddress?:string|null;deliveryStage?:string|null;
   refund?:{amountMinor:number;method:string;reason:string;reference:string|null;recordedAt:string;recordedOnly:true}|null;
+  refunds?:Array<{id:string;amountMinor:number;method:string;reason:string;reference:string|null;recordedAt:string;recordedOnly:true}>;
+  creditEvents?:Array<{amountMinor:number;recordedAt:string;reason:string|null;nonCash:true}>;
+  refundRecordedMinor?:number;creditAdjustedMinor?:number;adjustedTotalMinor?:number;netReceivedMinor?:number;dueMinor?:number;
   subtotalMinor?:number;taxMinor?:number;taxRateBps?:number;
   discountMinor?:number;discountMode?:'NONE'|'FIXED'|'PERCENT';discountRateBps?:number;
   storeName:string;storeAddress:string;storePhone:string;storeLogoDataUrl:string|null;footer:string;
@@ -49,10 +52,23 @@ const paperClass=(paper:PrintPaper,template:ReceiptTemplate)=>{
 const paidType=(s:string)=>s==='CASH'?'নগদ':s==='MANUAL_MOBILE'?'মোবাইল ব্যাংকিং':s==='BANK'?'ব্যাংক':s;
 const dateText=(value:string)=>new Date(value).toLocaleString('bn-BD',{timeZone:'Asia/Dhaka',day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit'});
 const amountPaid=(bill:PrintableInvoice)=>Number(bill.payments.reduce((sum,p)=>sum+BigInt(p.amountMinor),0n));
+const receiptDue=(bill:PrintableInvoice)=>bill.dueMinor??Math.max(0,bill.totalMinor-amountPaid(bill));
+const receiptRefunds=(bill:PrintableInvoice)=>bill.refunds??(bill.refund?[{id:'legacy',...bill.refund}]:[]);
+function RefundEvidence({bill}:{bill:PrintableInvoice}){
+  const refunds=receiptRefunds(bill);
+  if(!refunds.length && !(bill.creditAdjustedMinor??0))return null;
+  return <div className="receipt-refund-evidence">
+    {(bill.creditAdjustedMinor??0)>0&&<><strong>ক্রেডিট সমন্বয় (নগদ নয়): {formatBDT(bill.creditAdjustedMinor!)}</strong>
+      {(bill.creditEvents??[]).map((e,i)=><small key={i}>{dateText(e.recordedAt)} · {formatBDT(e.amountMinor)}{e.reason?' · '+e.reason:''}</small>)}</>}
+    {refunds.length>0&&<><strong>রিফান্ডের মোট রেকর্ড: {formatBDT(bill.refundRecordedMinor??refunds.reduce((n,e)=>n+e.amountMinor,0))}</strong>
+      {refunds.map(r=><small key={r.id}>{dateText(r.recordedAt)} · {paidType(r.method)} · {formatBDT(r.amountMinor)} · {r.reason}</small>)}
+      <small>শুধু রেকর্ড; ব্যাংক বা মোবাইল পেমেন্ট স্বয়ংক্রিয়ভাবে ফেরত যায়নি।</small></>}
+  </div>;
+}
 const invoiceStatus=(bill:PrintableInvoice)=>{
   if(bill.status==='VOIDED')return 'বাতিল';
   if(bill.status==='REFUNDED')return 'রিফান্ডকৃত';
-  return amountPaid(bill)>=bill.totalMinor?'পরিশোধিত':bill.trackedOrder?'বাকি আছে':'নথিভুক্ত';
+  return receiptDue(bill)===0?'পরিশোধিত':bill.trackedOrder?'বাকি আছে':'নথিভুক্ত';
 };
 function BrandIdentity({bill}:{bill:PrintableInvoice}){
   return <div className="invoice-brand-identity">
@@ -85,7 +101,7 @@ function ItemLines({bill}:{bill:PrintableInvoice}){
 }
 function ThermalInvoice({bill,template,paper}:{bill:PrintableInvoice;template:ReceiptTemplate;paper:PrintPaper}){
   const paid=amountPaid(bill);
-  const outstanding=Math.max(0,bill.totalMinor-paid);
+  const outstanding=receiptDue(bill);
   const resolved=resolvedTemplateForPaper(paper,template);
   const compact=paper==='POS58';
   return <article className={'receipt-paper invoice-paper '+paperClass(paper,template)+' invoice-thermal thermal-redesign'} aria-label="থার্মাল বিক্রির রসিদ">
@@ -122,13 +138,17 @@ function ThermalInvoice({bill,template,paper}:{bill:PrintableInvoice;template:Re
         {!!bill.taxMinor&&<div className="r-pay"><span>কর ({((bill.taxRateBps??0)/100).toFixed(2)}%)</span><strong>{formatBDT(bill.taxMinor)}</strong></div>}
       <div className="r-total"><span>সর্বমোট</span><strong>{formatBDT(bill.totalMinor)}</strong></div>
       {bill.payments.map((payment,i)=><div className="r-pay" key={i}><span>{paidType(payment.method)}</span><strong>{formatBDT(payment.amountMinor)}</strong></div>)}
-      <div className="r-pay thermal-paid"><span>পরিশোধিত</span><strong>{formatBDT(paid)}</strong></div>
+      <div className="r-pay thermal-paid"><span>মূল আদায়</span><strong>{formatBDT(paid)}</strong></div>
+      {(bill.creditAdjustedMinor??0)>0&&<div className="r-pay"><span>নগদ নয়, ক্রেডিট সমন্বয়</span><strong>{formatBDT(bill.creditAdjustedMinor!)}</strong></div>}
+      {(bill.refundRecordedMinor??0)>0&&<div className="r-pay"><span>রিফান্ডের রেকর্ড</span><strong>{formatBDT(bill.refundRecordedMinor!)}</strong></div>}
+      {(bill.creditAdjustedMinor??0)>0&&<div className="r-pay"><span>সমন্বিত বিল</span><strong>{formatBDT(bill.adjustedTotalMinor??bill.totalMinor)}</strong></div>}
+      {(bill.creditAdjustedMinor??0)>0&&<div className="r-pay"><span>রিফান্ড-পরবর্তী আদায়</span><strong>{formatBDT(bill.netReceivedMinor??paid)}</strong></div>}
       {bill.trackedOrder
         ? <div className="r-pay thermal-due"><span>বাকি টাকা</span><strong>{formatBDT(outstanding)}</strong></div>
         : outstanding>0&&<div className="r-pay thermal-due"><span>বাকি টাকা</span><strong>{formatBDT(outstanding)}</strong></div>}
       {bill.trackedOrder&&bill.status==='POSTED'&&bill.deliveryStage!=='FULFILLED'&&<div className="r-pay"><span>পণ্য ডেলিভারি</span><strong>এখনও বাকি</strong></div>}
     </section>
-    {bill.status==='REFUNDED'&&bill.refund&&<div className="receipt-refund-evidence"><strong>রিফান্ড রেকর্ড: {formatBDT(bill.refund.amountMinor)}</strong><small>মাধ্যম: {paidType(bill.refund.method)} · {dateText(bill.refund.recordedAt)}</small><small>কারণ: {bill.refund.reason}</small><small>শুধু রেকর্ড; ব্যাংক বা মোবাইল পেমেন্ট স্বয়ংক্রিয়ভাবে ফেরত যায়নি।</small></div>}
+    <RefundEvidence bill={bill}/>
     {bill.status==='VOIDED'&&<div className="voidstamp">বাতিল</div>}
     <footer className="r-footer"><span>{bill.footer||'ধন্যবাদ, আবার আসবেন।'}</span>
       <small>{compact?'OZZYL BILLING':'Powered by Ozzyl Billing'}</small></footer>
@@ -167,12 +187,16 @@ export function InvoicePaper({bill,template,paper}:{bill:PrintableInvoice;templa
         {!!bill.taxMinor&&<div className="r-pay"><span>কর ({((bill.taxRateBps??0)/100).toFixed(2)}%)</span><strong>{formatBDT(bill.taxMinor)}</strong></div>}
         <div className="r-total"><span>সর্বমোট <small>INVOICE TOTAL</small></span>
           <strong>{formatBDT(bill.totalMinor)}</strong></div>
-        <div className="r-pay"><span>পরিশোধিত</span><strong>{formatBDT(paid)}</strong></div>
-        {bill.trackedOrder&&<div className="r-pay"><span>বাকি টাকা</span><strong>{formatBDT(Math.max(0,bill.totalMinor-paid))}</strong></div>}
+        <div className="r-pay"><span>মূল আদায়</span><strong>{formatBDT(paid)}</strong></div>
+        {(bill.creditAdjustedMinor??0)>0&&<div className="r-pay"><span>ক্রেডিট সমন্বয় (নগদ নয়)</span><strong>{formatBDT(bill.creditAdjustedMinor!)}</strong></div>}
+        {(bill.creditAdjustedMinor??0)>0&&<div className="r-pay"><span>সমন্বিত বিল</span><strong>{formatBDT(bill.adjustedTotalMinor??bill.totalMinor)}</strong></div>}
+        {(bill.refundRecordedMinor??0)>0&&<div className="r-pay"><span>রিফান্ডের রেকর্ড</span><strong>{formatBDT(bill.refundRecordedMinor!)}</strong></div>}
+        {(bill.creditAdjustedMinor??0)>0&&<div className="r-pay"><span>রিফান্ড-পরবর্তী আদায়</span><strong>{formatBDT(bill.netReceivedMinor??paid)}</strong></div>}
+        {bill.trackedOrder&&<div className="r-pay"><span>বাকি টাকা</span><strong>{formatBDT(receiptDue(bill))}</strong></div>}
         {bill.trackedOrder&&bill.status==='POSTED'&&bill.deliveryStage!=='FULFILLED'&&<div className="r-pay"><span>পণ্য ডেলিভারি</span><strong>এখনও বাকি</strong></div>}
       </section>
     </div>
-    {bill.status==='REFUNDED'&&bill.refund&&<div className="receipt-refund-evidence"><strong>রিফান্ড রেকর্ড: {formatBDT(bill.refund.amountMinor)}</strong><small>মাধ্যম: {paidType(bill.refund.method)} · {dateText(bill.refund.recordedAt)}</small><small>কারণ: {bill.refund.reason}</small><small>শুধু রেকর্ড; ব্যাংক বা মোবাইল পেমেন্ট স্বয়ংক্রিয়ভাবে ফেরত যায়নি।</small></div>}
+    <RefundEvidence bill={bill}/>
     {bill.status==='VOIDED'&&<div className="voidstamp">বাতিল</div>}
     <footer className="r-footer"><div><span>{bill.footer||'ধন্যবাদ, আবার আসবেন।'}</span>
       <small>আপনার ক্রয়টি আমাদের কাছে মূল্যবান।</small></div>

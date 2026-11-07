@@ -59,8 +59,10 @@ export function registerCustomerRoutes(app:FastifyInstance,deps:CustomerDeps){
       const totals=await tx.query(`
         WITH balances AS (
           SELECT i.status,i.total_minor::numeric AS total_minor,i.paid_minor::numeric AS paid_minor,
-            COALESCE((SELECT SUM(r.credit_minor::numeric) FROM invoice_order_returns r
-              WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id),0) AS credit_minor,
+            (COALESCE((SELECT SUM(r.credit_minor::numeric) FROM invoice_order_returns r
+              WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id),0)
+            +COALESCE((SELECT SUM(r.credit_minor::numeric) FROM invoice_order_partial_returns r
+              WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id),0)) AS credit_minor,
             COALESCE((SELECT SUM(r.amount_minor::numeric) FROM refund_records r
               WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id),0) AS refund_minor
           FROM invoices i WHERE i.shop_id=$1 AND i.customer_id=$2
@@ -84,37 +86,47 @@ export function registerCustomerRoutes(app:FastifyInstance,deps:CustomerDeps){
           COALESCE((SELECT SUM(r.amount_minor::numeric) FROM refund_records r
             JOIN invoices i ON i.shop_id=r.shop_id AND i.id=r.invoice_id
             WHERE r.shop_id=$1 AND i.customer_id=$2),0)::text AS refunded_minor,
-          COALESCE((SELECT SUM(r.credit_minor::numeric) FROM invoice_order_returns r
+          (COALESCE((SELECT SUM(r.credit_minor::numeric) FROM invoice_order_returns r
             JOIN invoices i ON i.shop_id=r.shop_id AND i.id=r.invoice_id
-            WHERE r.shop_id=$1 AND i.customer_id=$2),0)::text AS credited_minor`,
+            WHERE r.shop_id=$1 AND i.customer_id=$2),0)
+          +COALESCE((SELECT SUM(r.credit_minor::numeric) FROM invoice_order_partial_returns r
+            JOIN invoices i ON i.shop_id=r.shop_id AND i.id=r.invoice_id
+            WHERE r.shop_id=$1 AND i.customer_id=$2),0))::text AS credited_minor`,
         [shopId,customerId]);
       const invoices=await tx.query(`
         SELECT i.id,i.invoice_no,i.total_minor,i.paid_minor,i.status,i.tracked_order,i.created_at,
-          COALESCE((SELECT SUM(r.credit_minor::numeric) FROM invoice_order_returns r
-            WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id),0)::text AS credit_minor,
+          (COALESCE((SELECT SUM(r.credit_minor::numeric) FROM invoice_order_returns r
+            WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id),0)
+          +COALESCE((SELECT SUM(r.credit_minor::numeric) FROM invoice_order_partial_returns r
+            WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id),0))::text AS credit_minor,
           COALESCE((SELECT SUM(r.amount_minor::numeric) FROM refund_records r
             WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id),0)::text AS refund_minor
         FROM invoices i WHERE i.shop_id=$1 AND i.customer_id=$2
         ORDER BY i.created_at DESC,i.id DESC LIMIT 100`,[shopId,customerId]);
       const events=await tx.query(`
         SELECT to_char(event_day,'YYYY-MM-DD') AS event_day,kind,source_id,invoice_no,
-          method,amount_minor,recorded_at
+          method,amount_minor,recorded_at,reason
         FROM (
           SELECT COALESCE(p.received_on,(i.created_at AT TIME ZONE 'Asia/Dhaka')::date) AS event_day,
             'COLLECTION'::text AS kind,p.id::text AS source_id,i.invoice_no,
             p.method::text AS method,p.amount_minor::text AS amount_minor,
-            COALESCE(p.received_at,i.created_at) AS recorded_at
+            COALESCE(p.received_at,i.created_at) AS recorded_at,NULL::text AS reason
           FROM invoice_payments p JOIN invoices i ON i.shop_id=p.shop_id AND i.id=p.invoice_id
           WHERE p.shop_id=$1 AND i.customer_id=$2
           UNION ALL
           SELECT (r.recorded_at AT TIME ZONE 'Asia/Dhaka')::date,'REFUND_RECORDED',
-            r.id::text,i.invoice_no,r.method::text,r.amount_minor::text,r.recorded_at
+            r.id::text,i.invoice_no,r.method::text,r.amount_minor::text,r.recorded_at,r.reason
           FROM refund_records r JOIN invoices i ON i.shop_id=r.shop_id AND i.id=r.invoice_id
           WHERE r.shop_id=$1 AND i.customer_id=$2
           UNION ALL
           SELECT (r.recorded_at AT TIME ZONE 'Asia/Dhaka')::date,'CREDIT_ADJUSTMENT',
-            r.id::text,i.invoice_no,NULL::text,r.credit_minor::text,r.recorded_at
+            r.id::text,i.invoice_no,NULL::text,r.credit_minor::text,r.recorded_at,NULL::text
           FROM invoice_order_returns r JOIN invoices i ON i.shop_id=r.shop_id AND i.id=r.invoice_id
+          WHERE r.shop_id=$1 AND i.customer_id=$2
+          UNION ALL
+          SELECT (r.recorded_at AT TIME ZONE 'Asia/Dhaka')::date,'CREDIT_ADJUSTMENT',
+            r.id::text,i.invoice_no,NULL::text,r.credit_minor::text,r.recorded_at,r.reason
+          FROM invoice_order_partial_returns r JOIN invoices i ON i.shop_id=r.shop_id AND i.id=r.invoice_id
           WHERE r.shop_id=$1 AND i.customer_id=$2
         ) historical
         ORDER BY event_day DESC,recorded_at DESC,kind,source_id LIMIT 101
@@ -148,7 +160,7 @@ export function registerCustomerRoutes(app:FastifyInstance,deps:CustomerDeps){
         events:events.rows.slice(0,100).map(e=>({
           id:e.source_id,invoiceNumber:String(e.invoice_no).padStart(6,'0'),
           kind:e.kind,day:e.event_day,recordedAt:e.recorded_at,
-          amountMinor:reportMinor(e.amount_minor),method:e.method??null,
+          amountMinor:reportMinor(e.amount_minor),method:e.method??null,reason:e.reason??null,
           recordedOnly:e.kind==='REFUND_RECORDED',nonCash:e.kind==='CREDIT_ADJUSTMENT'
         })),
         eventsTruncated:events.rows.length>100};

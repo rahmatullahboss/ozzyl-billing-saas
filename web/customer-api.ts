@@ -30,7 +30,7 @@ export type CustomerDetail={customer:Customer;summary:{
     creditAdjustedMinor:number;trackedOrder:boolean;issuedAt:string}>;
   historyLimit:number;
   events?:Array<{id:string;invoiceNumber:string;kind:'COLLECTION'|'REFUND_RECORDED'|'CREDIT_ADJUSTMENT';
-    day:string;recordedAt:string;amountMinor:number;method:string|null;recordedOnly:boolean;nonCash:boolean}>;
+    day:string;recordedAt:string;amountMinor:number;method:string|null;reason:string|null;recordedOnly:boolean;nonCash:boolean}>;
   eventsTruncated?:boolean};
 export function loadCustomer(shopId:string,id:string){
   return request<CustomerDetail>(prefix(shopId)+'/'+encodeURIComponent(id));
