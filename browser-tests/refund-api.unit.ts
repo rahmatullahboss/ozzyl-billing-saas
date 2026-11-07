@@ -51,6 +51,20 @@ test('exact payment aggregate uses BigInt; multiple real installments may sum to
   detail.payments.push({...detail.payments[0],id:'payment-3',amountMinor:1});
   assert.equal(trackedReturnAvailability(detail,'OWNER',true).enabled,false);
 });
+test('a valid full prepaid order over the per-installment cap remains refundable',()=>{
+  const detail=structuredClone(refundDetail);
+  detail.order.totalMinor=2_000_000_000_000;
+  detail.order.receivedMinor=2_000_000_000_000;
+  detail.order.netReceivedMinor=2_000_000_000_000;
+  detail.order.adjustedTotalMinor=2_000_000_000_000;
+  detail.order.lineItems[0].lineTotalMinor=2_000_000_000_000;
+  detail.order.discountMinor=0;
+  detail.payments=[
+    {...detail.payments[0],amountMinor:1_000_000_000_000},
+    {...detail.payments[0],id:'payment-2',amountMinor:1_000_000_000_000}
+  ];
+  assert.equal(trackedReturnAvailability(detail,'OWNER',true).enabled,true);
+});
 test('return client uses only dedicated endpoint, encoded tenant/invoice, exact payload and idempotency header',async()=>{
   const original=globalThis.fetch;const requests:Array<{url:string;init:RequestInit}>=[];
   globalThis.fetch=async(url,init)=>{requests.push({url:String(url),init:init!});return new Response(JSON.stringify({...trackedReturnRecord,invoiceId:'invoice / id',replayed:true}),{status:200});};

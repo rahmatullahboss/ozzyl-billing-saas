@@ -179,6 +179,33 @@ test('tracked prepaid unhanded return: owner, RLS, immutable money, once-only re
   assert.ok([201,409].includes(sale.statusCode),sale.body);
   if(sale.statusCode===409){const retry=await checkout();assert.equal(retry.statusCode,201,retry.body);}
   assert.deepEqual((await owner.query('SELECT stock_on_hand::int,reserved_pieces::int FROM catalog_products WHERE shop_id=$1 AND id=$2',[a.shopId,lastPid])).rows[0],{stock_on_hand:0,reserved_pieces:0});
+  // Two capped 1e12 installments can lawfully prepay a 2e12 memo.
+  // Its full return must not be rejected by a per-installment request limit.
+  const highProduct=await send('POST','/products',{
+    name:'Synthetic high-value return '+tag,unitPriceMinor:10_000_000_000,
+    active:true,trackStock:true,initialStockPieces:200
+  });
+  assert.equal(highProduct.statusCode,201,highProduct.body);
+  const highOrder=await send('POST','/orders',{
+    customer:{name:'Synthetic Return',phone:'01712345678'},
+    lines:[{description:'Synthetic high-value return '+tag,quantity:'200',unitPriceMinor:10_000_000_000,
+      productId:highProduct.json().id,requiresDelivery:true}],
+    handoverMethod:'PICKUP_LATER',expectedDeliveryOn:day,
+    initialPayments:[
+      {amountMinor:1_000_000_000_000,method:'CASH',receivedOn:day},
+      {amountMinor:1_000_000_000_000,method:'MANUAL_BANK',receivedOn:day}
+    ]
+  },randomUUID());
+  assert.equal(highOrder.statusCode,201,highOrder.body);
+  const highId=highOrder.json().order.invoiceId;
+  const highReturn=await send('POST','/orders/'+highId+'/returns',{
+    ...body,expectedCreditMinor:2_000_000_000_000,refundAmountMinor:2_000_000_000_000
+  },randomUUID());
+  assert.equal(highReturn.statusCode,201,highReturn.body);
+  assert.equal(highReturn.json().creditMinor,2_000_000_000_000);
+  assert.equal(highReturn.json().physicalRestockedPieces,0);
+  const highStock=await owner.query('SELECT stock_on_hand,reserved_pieces FROM catalog_products WHERE shop_id=$1 AND id=$2',[a.shopId,highProduct.json().id]);
+  assert.deepEqual(highStock.rows[0],{stock_on_hand:'200',reserved_pieces:'0'});
   await owner.query("UPDATE memberships SET invite_revoked_at=now() WHERE shop_id=$1 AND user_id=$2",[a.shopId,a.id]);
   assert.equal((await send('POST',url,body,key)).statusCode,403,'revoked invitation cannot replay');
   await owner.query('UPDATE memberships SET invite_revoked_at=NULL WHERE shop_id=$1 AND user_id=$2',[a.shopId,a.id]);

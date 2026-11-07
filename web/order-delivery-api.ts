@@ -30,7 +30,7 @@ export function trackedReturnAvailability(detail:TrackedOrderDetailResponse,role
   if(order.creditAdjustmentMinor===undefined||order.refundedMinor===undefined||
     order.netReceivedMinor===undefined||order.adjustedTotalMinor===undefined)
     return {enabled:false,reason:'সার্ভারে নিরাপদ রিটার্ন সুবিধা চালু নেই বা যাচাই হয়নি। রিফান্ড সর্বোচ্চ / credit সমন্বয় যাচাই হয়নি। মেমো নম্বর দিয়ে মালিক/সহায়তায় যোগাযোগ করুন; সুবিধা চালু হলে মেমোটি আবার খুলুন।'};
-  if(!Number.isSafeInteger(order.totalMinor)||order.totalMinor<=0||order.totalMinor>1_000_000_000_000||
+  if(!Number.isSafeInteger(order.totalMinor)||order.totalMinor<=0||
     order.receivedMinor!==order.totalMinor||order.dueMinor!==0||
     !['PENDING','READY'].includes(order.deliveryStage)||order.deliveryStatus!=='NOT_DELIVERED'||order.paymentStatus!=='PAID'||
     !order.lineItems.length||detail.handovers.length>0||
