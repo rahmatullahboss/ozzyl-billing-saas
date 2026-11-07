@@ -16,6 +16,7 @@ import {sendIdentityMail} from './mail.js';
 import { makeCsv } from './csv.js';
 import {reverseInvoiceStock,StockError,MAX_PIECES} from './stock.js';
 import {registerOrderDeliveryRoutes} from './order-delivery-routes.js';
+import {recheckOrderActor} from './order-delivery-repository.js';
 import {reserveTrackedOrderStock,handoverTrackedOrderStock,releaseUnpaidUndeliveredOrderStock,applyReservationAwareImmediateSale,assertPhysicalStockAdjustmentAllowed} from './order-stock-engine.js';
 import {verifyGoogleIdToken,type GoogleIdentity} from './google-identity.js';
 import {registerGoogleAuthRoutes,GoogleAuthError} from './google-routes.js';
@@ -1112,6 +1113,9 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     const {reason}=voidInput.parse(request.body);
     return scopedTx(shopId,async tx=>{
       const inv=await tx.query('SELECT status,tracked_order FROM invoices WHERE shop_id=$1 AND id=$2 FOR UPDATE',[shopId,billId]);
+      // Revalidate against current membership/subscription *after* waiting on
+      // the invoice lock; FOR SHARE holds this authorization until commit.
+      await recheckOrderActor(tx,actor,true,true);
       if(!inv.rowCount) bad('NOT_FOUND','বিল পাওয়া যায়নি',404);
       if(inv.rows[0].tracked_order)bad('TRACKED_ORDER_CANCELLATION_REQUIRED','অগ্রিম/ডেলিভারিযুক্ত অর্ডারের জন্য নির্দিষ্ট বাতিল নিয়ম ব্যবহার করুন',409);
        if(inv.rows[0].status==='VOIDED') return {ok:true,alreadyVoided:true};

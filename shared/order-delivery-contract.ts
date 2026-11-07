@@ -62,7 +62,7 @@ export interface TrackedOrderDto {
   invoiceId:string;
   invoiceNumber:string;
   shopId:string;
-  status:'POSTED'|'VOIDED';
+  status:'POSTED'|'VOIDED'|'REFUNDED';
   customerName:string;
   customerPhone:string;
   handoverMethod:OrderHandoverMethod;
@@ -75,8 +75,13 @@ export interface TrackedOrderDto {
   discountMinor:number;
   discountMode:'NONE'|'FIXED'|'PERCENT';
   discountRateBps:number;
-  receivedMinor:number;
+  receivedMinor:number; // original gross collected amount; historical event is immutable
   dueMinor:number;
+  // Additive tracked return accounting; absent on pre-return deployments.
+  creditAdjustmentMinor?:number;
+  refundedMinor?:number; // manually recorded refund, not provider reversal
+  netReceivedMinor?:number;
+  adjustedTotalMinor?:number;
   lineItems:TrackedOrderLineDto[];
   deliveryNote:string|null;
   createdAt:string;
@@ -129,7 +134,13 @@ export interface TrackedOrderListResponse {
 export interface TrackedOrderFinancialSummary {
   from:OrderIsoDate;to:OrderIsoDate;generatedAt:string;
   invoicedMinor:number; // bills issued in range
-  receivedMinor:number; // payment events in range
+  receivedMinor:number; // payment events in range, including later-refunded invoices
+  // Historic issue-day gross / return-day separate recorded outflows, additive fields.
+  grossIssuedMinor?:number;
+  creditAdjustedMinor?:number;
+  refundRecordedMinor?:number;
+  recordedNetFlowMinor?:number; // signed; negative possible on refund-only days
+  recordedOnly?:true; // never means verified external bank/gateway reversal
   outstandingMinor:number; // currently outstanding active bills
   overdueOutstandingMinor:number;
   awaitingDeliveryCount:number;
@@ -151,6 +162,7 @@ export const TRACKED_ORDER_ROUTE_SUFFIXES={
   deliver:'/orders/:invoiceId/handovers',
   ready:'/orders/:invoiceId/ready',
   cancel:'/orders/:invoiceId/cancel',
+  returns:'/orders/:invoiceId/returns',
   dashboard:'/order-tracking/summary',
   report:'/order-tracking/report',
   export:'/order-tracking/export.csv'
