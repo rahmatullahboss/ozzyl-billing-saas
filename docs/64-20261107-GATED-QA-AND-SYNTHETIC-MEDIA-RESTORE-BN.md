@@ -37,4 +37,6 @@ The new opt-in `scripts/verify-nonempty-media-r2-qa.mjs` uses a throwaway, permi
 - No production DB queries or writes, no new migration, queue, worker or media migration, no Docker app recreation.
 - CI-style tests and synthetic R2 checks must explicitly opt in; default `npm test` never reaches R2.
 - No credentials, real personal data or product images are printed or committed.
-- Recheck the latest shared `main` before merge; preserve concurrent agents' work; non-force merge + GitHub source backup only after review. This is QA/test source and **does not require runtime deployment**.
+- **Executed:** test-only commit `14b672b` fast-forward merged into `main` and non-force pushed to GitHub. No production runtime/container/schema redeployment.
+- **Post-push read-only checks:** public Billing homepage/signup smoke PASS (HTTP 200, 15-day trial); `/data` storage HEALTHY with about 120.18 GiB free (8.72%); backup and watchdog cron alignment both `ALREADY_ALIGNED`; existing scheduled watchdog log showed 16 entries with recent backup/storage HEALTHY and no alert needed.
+- Remaining real merchant media and physical printer limitations above are not closed by the synthetic run.
