@@ -160,7 +160,7 @@ function App(){
   }
   async function refreshStaff(){if(!shop)return;try{const r=await api<{staff:typeof staff}>('/shops/'+shop.id+'/staff');setStaff(r.staff);}catch(e){setError((e as Error).message);}}
   function update(id:string,key:keyof Row,value:string){if(inFlight.current||committedBill)return;setRows(prev=>prev.map(r=>r.id===id?{...r,[key]:value,...(key==='description'?{productId:undefined}:{})}:r));}
-  function reset(){inFlight.current=null;setCommittedBill(null);setRows([mkRow()]);setMethod('CASH');setDiscountMode('NONE');setDiscountValue('');setCustomer(emptyCustomer());setReceipt(null);setError('');setNotice('');}
+  function reset(){if(inFlight.current&&!committedBill){setError('আগের বিলের ফল নিশ্চিত হয়নি। একই বিল রিট্রাই করুন; নতুন বিল শুরু করলে ডুপ্লিকেট হতে পারে।');return;}inFlight.current=null;setCommittedBill(null);setRows([mkRow()]);setMethod('CASH');setDiscountMode('NONE');setDiscountValue('');setCustomer(emptyCustomer());setReceipt(null);setError('');setNotice('');}
   function chooseProduct(rowId:string,productId:string){
     if(inFlight.current||committedBill)return;
     if(!productId){setRows(prev=>prev.map(r=>r.id===rowId?{...r,productId:undefined}:r));return;}

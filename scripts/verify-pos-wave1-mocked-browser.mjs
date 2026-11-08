@@ -89,3 +89,62 @@ test('two scans allowed, third blocked; receipt GET retry never re-POSTs acknowl
     await vite.close();
   }
 });
+
+test('unknown invoice POST response retries original idempotency key, never claims a confirmed bill',async()=>{
+  const webPort=await availablePort();
+  const vite=await createServer({
+    configFile:join(process.cwd(),'vite.config.ts'),
+    server:{port:webPort,strictPort:true,host:'127.0.0.1',proxy:{}}
+  });
+  let browser;
+  const keys=[];
+  const pageErrors=[];
+  try{
+    await vite.listen();
+    browser=await chromium.launch({channel:'chrome',headless:true});
+    const page=await browser.newPage({viewport:{width:390,height:844}});
+    page.on('pageerror',error=>pageErrors.push(error.message));
+    await page.route('**/api/**',async route=>{
+      const request=route.request(),path=new URL(request.url()).pathname;
+      if(path==='/api/me')return route.fulfill(data(200,{
+        user:{id:'00000000-0000-4000-8000-000000000004',name:'QA Cashier',email:'cashier@example.invalid'},
+        shops:[{id:shopId,name:'QA Store',role:'CASHIER',activeUntil:'2099-01-01T00:00:00Z',
+          createdAt:'2026-11-01T00:00:00Z',trialDaysGranted:15,subscriptionMode:'ONGOING',
+          subscriptionKind:'MANAGED',subscriptionDisabledAt:null}],
+        isPlatformAdmin:false
+      }));
+      if(path==='/api/shops/'+shopId+'/products')return route.fulfill(data(200,{products:[]}));
+      if(path==='/api/shops/'+shopId+'/tax-policy')return route.fulfill(data(200,{enabled:false}));
+      if(path.includes('/customers'))return route.fulfill(data(200,{customers:[]}));
+      if(path==='/api/shops/'+shopId+'/bills'&&request.method()==='POST'){
+        keys.push(request.headers()['idempotency-key']);
+        if(keys.length===1)return route.fulfill(data(503,{code:'UNKNOWN_COMMIT',message:'Synthetic lost acknowledgement'}));
+        return route.fulfill(data(201,{
+          id:receipt.id,number:receipt.number,status:'POSTED',totalMinor:50000,issuedAt:receipt.issuedAt
+        }));
+      }
+      if(path==='/api/shops/'+shopId+'/bills/'+receipt.id+'/receipt')
+        return route.fulfill(data(200,receipt));
+      return route.fulfill(data(200,{}));
+    });
+    await page.goto('http://127.0.0.1:'+webPort+'/',{waitUntil:'domcontentloaded'});
+    await page.getByRole('heading',{name:'নতুন বিল তৈরি করুন'}).waitFor({timeout:20000});
+    await page.getByLabel('পণ্যের নাম').fill('Test Sale');
+    await page.getByLabel('দাম').fill('500.00');
+    await page.getByLabel('গ্রাহকের মোবাইল নম্বর').fill('01712345678');
+    await page.getByLabel('গ্রাহকের নাম').fill('QA Buyer');
+    await page.locator('.pos-mobile-confirm').click();
+    await page.getByRole('button',{name:'আগের বিল রিট্রাই করুন'}).waitFor({timeout:10000});
+    assert.equal(await page.getByRole('button',{name:'নতুন করে শুরু'}).isDisabled(),true,'unknown POST must not be discarded by New Bill');
+    assert.equal(keys.length,1);
+    assert.equal(await page.getByText('বিল #QA-001 সংরক্ষিত।').count(),0);
+    await page.locator('.pos-mobile-confirm').click();
+    await page.getByRole('dialog',{name:'রসিদ'}).waitFor({timeout:12000});
+    assert.equal(keys.length,2);
+    assert.ok(keys[0]&&keys[0]===keys[1],'retry must preserve the original idempotency key');
+    assert.deepEqual(pageErrors,[]);
+  }finally{
+    await browser?.close();
+    await vite.close();
+  }
+});

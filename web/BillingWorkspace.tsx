@@ -223,7 +223,8 @@ export function BillingWorkspace({
             <Receipt size={19}/>{busy?'সেভ হচ্ছে…':postedBillNumber?'বিল সেভ হয়েছে':subscriptionBlocked?'সাবস্ক্রিপশন বন্ধ':requestLocked?'আগের বিল রিট্রাই করুন':'বিল কনফার্ম করুন'}<ArrowRight size={18}/>
           </button>
           <button type="button" className="secondary tracked-option-button" disabled={busy||!!postedBillNumber||subscriptionBlocked||requestLocked||netTotal===null||total===null||total<=0} onClick={onAdvanced}><CalendarDays size={16}/>বাকি / পরে ডেলিভারি (ঐচ্ছিক)</button>
-          <button className="clearbtn pos-reset" disabled={busy} onClick={onReset}><RefreshCw size={15}/>নতুন করে শুরু</button>
+          <button className="clearbtn pos-reset" disabled={busy||(requestLocked&&!postedBillNumber)} onClick={onReset}><RefreshCw size={15}/>নতুন করে শুরু</button>
+          {requestLocked&&!postedBillNumber&&<p role="status" className="manual-note">আগের বিলের ফল নিশ্চিত হয়নি। একই অনুরোধ আবার চেষ্টা করুন; নতুন বিল শুরু করা সাময়িকভাবে বন্ধ।</p>}
           <div className="protection pos-protection"><ShieldCheck size={17}/>একই অনুরোধে ডুপ্লিকেট বিল তৈরি হয় না।</div>
         </div>
       </aside>
