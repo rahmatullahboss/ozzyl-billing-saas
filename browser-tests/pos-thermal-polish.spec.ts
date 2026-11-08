@@ -1,3 +1,4 @@
+import {exitBillingForNavigation} from './helpers/billing-navigation.js';
 import {test,expect} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {mailLink} from '../tests/mailpit.js';
@@ -50,6 +51,7 @@ test('POS 58/80: professional two-line item hierarchy and 8 visually distinct re
   await page.getByRole('button',{name:'দোকান তৈরি করুন'}).click();
   await page.goto(await mailLink(email,'verify'));
   await expect(page.getByRole('heading',{name:'নতুন বিল তৈরি করুন'})).toBeVisible();
+  await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'দোকান ও বিল ডিজাইন'}).click();
 
   const preview=page.locator('.invoice-settings-preview .thermal-redesign');

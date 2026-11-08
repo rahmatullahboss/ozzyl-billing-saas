@@ -1,3 +1,4 @@
+import {exitBillingForNavigation} from './helpers/billing-navigation.js';
 import {test,expect} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import pg from 'pg';
@@ -17,7 +18,7 @@ test('Platform Super Admin is explicit and can extend subscription with audit',a
   await page.getByRole('button',{name:'দোকান তৈরি করুন'}).click();
   await page.goto(await mailLink(email,'verify'));
   await expect(page.getByRole('heading',{name:'নতুন বিল তৈরি করুন'})).toBeVisible();
-  await expect(page.getByRole('button',{name:'SaaS Super Admin'})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'প্ল্যাটফর্ম অ্যাডমিন'})).toHaveCount(0);
   const before=await page.evaluate(async()=>{
     const me=await fetch('/api/me').then(r=>r.json());
     const denied=await fetch('/api/platform/shops');
@@ -33,8 +34,9 @@ test('Platform Super Admin is explicit and can extend subscription with audit',a
     await db.query('INSERT INTO platform_admins(user_id,note) SELECT id,$2 FROM users WHERE email=$1',[email,'Synthetic Playwright grant']);
   }finally{await db.end();}
   await page.reload();
-  await page.getByRole('button',{name:'SaaS Super Admin'}).click();
-  await expect(page.getByRole('heading',{name:'SaaS Super Admin'})).toBeVisible();
+  await exitBillingForNavigation(page);
+  await page.getByRole('button',{name:'প্ল্যাটফর্ম অ্যাডমিন'}).click();
+  await expect(page.getByRole('heading',{name:'প্ল্যাটফর্ম অ্যাডমিন'})).toBeVisible();
   await expect(page.getByText('৭ দিনের মধ্যে শেষ')).toBeVisible();
   await page.getByRole('textbox',{name:'দোকান খুঁজুন'}).fill(shopName);
   await page.getByRole('button',{name:'খুঁজুন'}).click();
@@ -97,6 +99,6 @@ test('Platform Super Admin is explicit and can extend subscription with audit',a
   await access.getByRole('button',{name:'পরিবর্তন নিশ্চিত করুন'}).click();
   await expect(row.locator('.platform-status').getByText('চলমান',{exact:true})).toBeVisible();
   await page.setViewportSize({width:390,height:844});
-  await expect(page.getByRole('heading',{name:'SaaS Super Admin'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'প্ল্যাটফর্ম অ্যাডমিন'})).toBeVisible();
   await expect(page.locator('.platform-mobile-cards .platform-shop-card').first()).toBeVisible();
 });

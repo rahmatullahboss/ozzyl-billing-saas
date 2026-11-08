@@ -1,3 +1,4 @@
+import {exitBillingForNavigation} from './helpers/billing-navigation.js';
 import {test,expect} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {mailLink} from '../tests/mailpit.js';
@@ -17,6 +18,7 @@ async function newShop(page:import('@playwright/test').Page,prefix:string){
 test('owner: cost + stock same product save, compact staff, owner permissions in Settings, customer-to-checkout',async({page})=>{
   test.setTimeout(90_000);
   await newShop(page,'retail-ux');
+  await exitBillingForNavigation(page);
   await page.locator('.sidebar nav').getByRole('button',{name:'পণ্য তালিকা'}).click();
   await page.getByRole('button',{name:'ক্যাটাগরি ও কস্ট প্রাইস'}).click();
   await page.locator('.retail-category-form input').fill('Personal Care');
@@ -63,16 +65,19 @@ test('owner: cost + stock same product save, compact staff, owner permissions in
   await page.getByRole('button',{name:'ক্যাটাগরি ও কস্ট প্রাইস'}).click();
   await expect(page.getByLabel('পণ্য ক্যাটাগরি ও কস্ট প্রাইস')).toBeVisible();
 
+  await exitBillingForNavigation(page);
   await page.locator('.sidebar nav').getByRole('button',{name:'কর্মচারী',exact:true}).click();
   await expect(page.getByRole('heading',{name:'কর্মচারী',exact:true})).toBeVisible();
   await expect(page.locator('.retail-staff-stats')).toHaveCount(0);
   await expect(page.getByRole('group',{name:'কর্মীর অবস্থা অনুযায়ী ফিল্টার'})).toBeVisible();
   await page.locator('.retail-staff').screenshot({path:'test-results/retail-ux-staff-panel.png'});
   await expect(page.getByRole('heading',{name:'ক্যাশিয়ার রিফান্ড অনুমতি'})).toHaveCount(0);
+  await exitBillingForNavigation(page);
   await page.locator('.sidebar nav').getByRole('button',{name:'সেটিংস',exact:true}).click();
   await page.locator('.account-permission-details summary').click();
   await expect(page.getByRole('heading',{name:'ক্যাশিয়ার রিফান্ড অনুমতি'})).toBeVisible();
 
+  await exitBillingForNavigation(page);
   await page.locator('.sidebar nav').getByRole('button',{name:'গ্রাহক ব্যবস্থাপনা'}).click();
   await page.locator('.customer-editor input').first().fill('UX Buyer');
   await page.locator('.customer-editor input').nth(1).fill('01734567891');

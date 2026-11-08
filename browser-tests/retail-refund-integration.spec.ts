@@ -1,3 +1,4 @@
+import {exitBillingForNavigation} from './helpers/billing-navigation.js';
 import {test,expect} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {mailLink} from '../tests/mailpit.js';
@@ -34,6 +35,7 @@ test('Retail integrated browser: posted + refunded sale, receipt evidence, Owner
     await create('/bills',{customer,lines:[{...lines[0],quantity:'1'}],payments:[{method:'CASH',amountMinor:5000}]},true);
     return {billId:bill.id as string};
   });
+  await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'আমার আজকের হিসাব'}).click();
   await expect(page.getByText('আমার বিক্রি')).toBeVisible();
   const firstRow=page.locator('.tablepanel tbody tr').filter({hasText:'৳100.00'});
@@ -52,6 +54,7 @@ test('Retail integrated browser: posted + refunded sale, receipt evidence, Owner
   await expect(receipt.locator('.receipt-refund-evidence').first()).toContainText('স্বয়ংক্রিয়ভাবে ফেরত যায়নি');
   await expect(receipt.getByRole('button',{name:'রিফান্ড রেকর্ড'})).toHaveCount(0);
   await receipt.getByRole('button',{name:'বন্ধ',exact:true}).click();
+  await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'সম্পূর্ণ রিপোর্ট'}).click();
   await expect(page.getByText('রিফান্ড রেকর্ড সংখ্যা')).toBeVisible();
   await expect(page.locator('main')).toContainText('রিফান্ডের রেকর্ড ৳100.00');
@@ -59,6 +62,7 @@ test('Retail integrated browser: posted + refunded sale, receipt evidence, Owner
   // F4: keep the owner-facing recorded net separate from issue-date sales.
   await expect(page.locator('.insight-category').filter({hasText:'আদায় − ফেরত (নিট)'})).toContainText('৳50.00');
   await expect(page.locator('.insight-category').filter({hasText:'নথিভুক্ত ফেরত'})).toContainText('৳100.00');
+  await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'ড্যাশবোর্ড',exact:true}).click();
   const product=page.locator('.retail-insights').first();
   await expect(product.getByRole('heading',{name:'পণ্য বিক্রি ও স্টকের মূল্যায়ন'})).toBeVisible();
@@ -71,6 +75,7 @@ test('Retail integrated browser: posted + refunded sale, receipt evidence, Owner
       .then(r=>r.json()) as Promise<{topProducts:Array<{quantitySold:string}>}>;
   });
   expect(Number(response.topProducts[0].quantitySold)).toBe(1);
+  await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'সেটিংস',exact:true}).click();
   await page.locator('.account-permission-details summary').click();
   await expect(page.getByRole('heading',{name:'ক্যাশিয়ার রিফান্ড অনুমতি'})).toBeVisible();

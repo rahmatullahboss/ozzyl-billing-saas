@@ -1,3 +1,4 @@
+import {exitBillingForNavigation} from './helpers/billing-navigation.js';
 import {test,expect} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {mailLink} from '../tests/mailpit.js';
@@ -15,6 +16,7 @@ test('credit checkout cashier may issue own memo but may not read full ledger, c
   await page.getByLabel('পাসওয়ার্ড').fill(passwd);
   await page.getByRole('button',{name:'দোকান তৈরি করুন'}).click();
   await page.goto(await mailLink(owner,'verify'));
+  await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'কর্মচারী',exact:true}).click();
   await page.getByRole('button',{name:'যোগ করুন'}).click();
   await page.getByLabel('নাম',{exact:true}).fill('Cashier Credit QA');
@@ -62,6 +64,7 @@ test('credit checkout cashier may issue own memo but may not read full ledger, c
   await page.getByLabel('ইমেইল').fill(owner);
   await page.getByLabel('পাসওয়ার্ড').fill(passwd);
   await page.getByRole('button',{name:'লগইন',exact:true}).click();
+  await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'বাকি ও ডেলিভারি'}).click();
   await expect(page.getByRole('heading',{name:'বাকি টাকা ও ডেলিভারি'})).toBeVisible();
   await expect(page.locator('.tracked-list-item').first()).toContainText('Cashier Debtor');

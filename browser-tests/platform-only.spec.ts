@@ -23,7 +23,7 @@ test('verified standalone platform admin has admin console without creating a me
   await page.getByLabel('ইমেইল').fill(email);
   await page.getByLabel('পাসওয়ার্ড').fill(credential);
   await page.getByRole('button',{name:'লগইন',exact:true}).click();
-  await expect(page.getByRole('heading',{name:'SaaS Super Admin'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'প্ল্যাটফর্ম অ্যাডমিন'})).toBeVisible();
   const me=await page.evaluate(()=>fetch('/api/me').then(r=>r.json()));
   expect(me.shops).toEqual([]);
   expect(me.isPlatformAdmin).toBe(true);
@@ -31,7 +31,7 @@ test('verified standalone platform admin has admin console without creating a me
   expect(result).toBe(200);
   await expect(page.getByRole('button',{name:'নতুন বিল'})).toHaveCount(0);
   await page.setViewportSize({width:390,height:844});
-  await expect(page.getByRole('heading',{name:'SaaS Super Admin'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'প্ল্যাটফর্ম অ্যাডমিন'})).toBeVisible();
   await page.getByRole('button',{name:'লগআউট'}).last().click();
-  await expect(page.getByRole('heading',{name:'SaaS Super Admin'})).toHaveCount(0);
+  await expect(page.getByRole('heading',{name:'প্ল্যাটফর্ম অ্যাডমিন'})).toHaveCount(0);
 });

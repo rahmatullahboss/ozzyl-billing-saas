@@ -1,4 +1,4 @@
-/* Ozzyl Billing SaaS — premium light visual system (presentation only). */
+/* Ozzyl Billing — premium light visual system (presentation only). */
 :root{--saas-accent:#1768d5;--saas-accent-soft:#e9f2ff;--saas-text:#17344e;--saas-muted:#647e92;--saas-border:#e0eaf3}
 body{background:#f5f8fe;color:var(--saas-text)}
 .app{background:radial-gradient(ellipse at 70% -10%,#edf4ff 0,transparent 55%),#f5f8fe}

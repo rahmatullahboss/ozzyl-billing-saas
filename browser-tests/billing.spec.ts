@@ -1,3 +1,4 @@
+import {exitBillingForNavigation} from './helpers/billing-navigation.js';
 import {test,expect} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {mailLink} from '../tests/mailpit.js';
@@ -16,6 +17,7 @@ test('real browser: owner creates cashier, cashier bills, owner reports and CSV'
   await expect(page.getByRole('heading',{name:'ইমেইল দেখুন'})).toBeVisible();
   await page.goto(await mailLink(ownerEmail,'verify'));
   await expect(page.getByRole('heading',{name:'নতুন বিল তৈরি করুন'})).toBeVisible();
+  await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'কর্মচারী',exact:true}).click();
   await expect(page.getByRole('heading',{name:'কর্মচারী'})).toBeVisible();
   await page.getByRole('button',{name:'যোগ করুন'}).click();
@@ -50,6 +52,7 @@ test('real browser: owner creates cashier, cashier bills, owner reports and CSV'
   await expect(page.locator('.print-only')).toBeVisible();
   await page.emulateMedia({media:'screen'});
   await page.getByRole('dialog',{name:'রসিদ'}).getByRole('button',{name:'বন্ধ'}).click();
+  await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'আমার আজকের হিসাব'}).click();
   await expect(page.getByText('আমার বিক্রি')).toBeVisible();
   await expect(page.locator('.stat')).toContainText(['1','৳50.00']);
@@ -63,6 +66,7 @@ test('real browser: owner creates cashier, cashier bills, owner reports and CSV'
   await page.getByLabel('ইমেইল').fill(ownerEmail);
   await page.getByLabel('পাসওয়ার্ড').fill(password);
   await page.getByRole('button',{name:'লগইন',exact:true}).click();
+  await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'সম্পূর্ণ রিপোর্ট'}).click();
   await expect(page.locator('.insight-metric').first()).toContainText('৳50.00');
   await expect(page.getByRole('img',{name:'নির্বাচিত সময়ের বিক্রির রেখাচিত্র'})).toBeVisible();
@@ -93,6 +97,7 @@ test('real browser: owner creates cashier, cashier bills, owner reports and CSV'
   await page.getByRole('button',{name:'গত ৩০ দিন'}).click();
   await expect(page.locator('.insight-metric').first()).toContainText('৳0.00');
   await expect(page.getByRole('dialog',{name:'রসিদ'})).toHaveCount(0);
+  await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'কর্মচারী',exact:true}).click();
   await page.locator('.retail-staff-row').filter({hasText:cashierEmail}).getByRole('button',{name:'বন্ধ করুন'}).click();
   await page.locator('.retail-staff-confirm').getByRole('textbox',{name:/কারণ/}).fill('QA Security disable for regression');
@@ -141,6 +146,7 @@ test('mobile viewport keeps cashier billing usable',async({page})=>{
   await expect(page.getByRole('dialog',{name:'রসিদ'}).locator('.r-total')).toContainText('৳42.50');
   await page.getByRole('dialog',{name:'রসিদ'}).getByRole('button',{name:'বন্ধ'}).click();
 
+  await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'ড্যাশবোর্ড'}).click();
   await expect(page.getByRole('heading',{name:'ড্যাশবোর্ড'})).toBeVisible();
   await page.evaluate(()=>window.scrollTo(0,0));
@@ -167,6 +173,7 @@ test('mobile viewport keeps cashier billing usable',async({page})=>{
   }
   await page.setViewportSize({width:320,height:700});
   viewport=await withinScreen();expect(viewport.content).toBeLessThanOrEqual(viewport.screen+1);
+  await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'নতুন বিল'}).click();
   viewport=await withinScreen();expect(viewport.content).toBeLessThanOrEqual(viewport.screen+1);
 });

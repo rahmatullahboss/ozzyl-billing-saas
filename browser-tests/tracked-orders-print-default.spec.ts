@@ -1,3 +1,4 @@
+import {exitBillingForNavigation} from './helpers/billing-navigation.js';
 import {test,expect} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {mailLink} from '../tests/mailpit.js';
@@ -12,11 +13,13 @@ test('special order memo and dues page inherit the shop A5 print preference',asy
   await page.getByLabel('পাসওয়ার্ড').fill(['QA','Print','Pass','2026'].join(''));
   await page.getByRole('button',{name:'দোকান তৈরি করুন'}).click();
   await page.goto(await mailLink(email,'verify'));
+  await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'দোকান ও বিল ডিজাইন'}).click();
   await page.getByLabel('প্রিন্টারের ধরন').selectOption('PAGE');
   await page.getByLabel('কাগজের মাপ').selectOption('A5');
   await page.getByRole('button',{name:'দোকানের তথ্য সেভ করুন'}).click();
   await expect(page.getByText('দোকানের তথ্য ও প্রিন্ট সেটিংস সেভ হয়েছে।')).toBeVisible();
+  await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'নতুন বিল'}).click();
   await page.getByLabel('পণ্যের নাম').fill('A5 order');
   await page.getByLabel('দাম').fill('100');

@@ -81,7 +81,7 @@ export function LandingPage() {
           <div className="lp-hero-copy">
             <span className="lp-pill"><Sparkles size={14}/> আপনার ব্যবসার জন্য সহজ বিলিং সফটওয়্যার</span>
             <h1 id="lp-heading">বিলিংয়ের ঝামেলা কমান। <span>ব্যবসার হিসাব রাখুন সহজে।</span></h1>
-            <p>প্রতিদিনের বিল তৈরি, রসিদ প্রিন্ট, পণ্য তালিকা ও বিক্রির রিপোর্ট—সব এক জায়গায়। ছোট ও মাঝারি ব্যবসার জন্য তৈরি Ozzyl Billing SaaS।</p>
+            <p>প্রতিদিনের বিল তৈরি, রসিদ প্রিন্ট, পণ্য তালিকা ও বিক্রির রিপোর্ট—সব এক জায়গায়। ছোট ও মাঝারি ব্যবসার জন্য তৈরি Ozzyl Billing।</p>
             <div className="lp-hero-actions">
               <a href="/signup#signup" className="lp-button lp-button-solid lp-button-large">{trial} দিন ফ্রি শুরু করুন <ArrowRight size={19}/></a>
               <a href="/login" className="lp-button lp-button-outline lp-button-large">আমার অ্যাকাউন্টে লগইন</a>

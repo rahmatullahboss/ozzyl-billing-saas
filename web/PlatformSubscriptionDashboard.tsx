@@ -145,7 +145,7 @@ export function PlatformSubscriptionDashboard(){
     <div className="platform-heading">
       <div>
         <div className="platform-eyebrow"><ShieldCheck size={16}/> PLATFORM MANAGEMENT</div>
-        <h1>SaaS Super Admin</h1>
+        <h1>প্ল্যাটফর্ম অ্যাডমিন</h1>
         <p>সকল দোকান, ট্রায়াল, চলমান অ্যাক্সেস, মেয়াদ ও পেমেন্ট-পরবর্তী অনুমোদন—এক জায়গায়।</p>
       </div>
       <button className="secondary" onClick={refresh} disabled={loading}><RefreshCw size={16}/> রিফ্রেশ</button>

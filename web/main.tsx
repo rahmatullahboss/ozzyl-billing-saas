@@ -54,6 +54,7 @@ import './thermal-pos-polish.css';
 import './account-settings.css';
 import './discount-print.css';
 import './retail-ux-polish.css';
+import './billing-fullscreen.css';
 
 type Shop=SubscribedShop & {id:string;role:'OWNER'|'CASHIER'};
 type Session={user:SecurityUser;shops:Shop[];isPlatformAdmin:boolean};
@@ -372,9 +373,9 @@ function App(){
   if(!shop&&session.isPlatformAdmin)return <PlatformOnlyApp name={session.user.name} onLogout={()=>{void post("/auth/logout",{}).then(()=>{window.history.replaceState(null,"","/login");setSession(null);}).catch(e=>setError((e as Error).message));}}/>;
   if(!shop)return <div className="empty">দোকান পাওয়া যায়নি</div>;
   return <>
-  <div className={'app'+(view==='billing'?' mobile-billing-active':'')}>
+  <div className={'app'+(view==='billing'?' mobile-billing-active billing-fullscreen':'')}>
     <aside className="sidebar">
-      <div className="brand"><span className="brandmark">O</span><div><strong>OZZYL</strong><small>BILLING SAAS</small></div></div>
+      <div className="brand"><span className="brandmark">O</span><div><strong>OZZYL</strong><small>BILLING</small></div></div>
       <div className="store-label">আপনার দোকান</div>
       <div className="store-switch"><ShoppingBag size={18}/><div><strong>{shop.name}</strong><small>{owner?'দোকানের মালিক':'ক্যাশিয়ার'}</small></div></div>
       <nav>
@@ -391,7 +392,7 @@ function App(){
           <button className={view==='audit'?'active':''} onClick={()=>setView('audit')}><Shield size={18}/>অডিট হিস্টরি</button>
           <button className={view==='branding'?'active':''} onClick={()=>setView('branding')}><Settings2 size={18}/>দোকান ও বিল ডিজাইন</button></>}
         <button className={view==='settings'?'active':''} onClick={()=>setView('settings')}><Shield size={18}/>সেটিংস</button>
-        {session.isPlatformAdmin&&<button className={view==='platform'?'active':''} onClick={()=>setView('platform')}><Shield size={18}/>SaaS Super Admin</button>}
+        {session.isPlatformAdmin&&<button className={view==='platform'?'active':''} onClick={()=>setView('platform')}><Shield size={18}/>প্ল্যাটফর্ম অ্যাডমিন</button>}
       </nav>
       <div className="sidebar-bottom"><span><Shield size={15}/>{owner?'OWNER ACCESS':'CASHIER ACCESS'}</span><button onClick={()=>post('/auth/logout',{}).then(()=>{window.history.replaceState(null,'','/login');setSession(null);setReceipt(null);})}><LogOut size={18}/>লগআউট</button></div>
     </aside>
@@ -400,7 +401,7 @@ function App(){
         shopName={shop.name} userName={session.user.name}
         onNavigate={next=>{setView(next);window.scrollTo({top:0,behavior:'instant'});}}
         onLogout={()=>{void post('/auth/logout',{}).then(()=>{window.history.replaceState(null,'','/login');setSession(null);setReceipt(null);}).catch(e=>setError((e as Error).message));}}/>
-      <header className="topbar"><div className="location">দোকান <ChevronRight size={14}/> {view==='dashboard'?'ড্যাশবোর্ড':view==='billing'?'নতুন বিল':view==='today'?'আজকের হিসাব':view==='customers'?'গ্রাহক ব্যবস্থাপনা':view==='orders'?'বাকি ও ডেলিভারি':view==='reports'?'সম্পূর্ণ রিপোর্ট':view==='expenses'?'খরচ ব্যবস্থাপনা':view==='staff'?'কর্মচারী':view==='catalog'?'পণ্য তালিকা':view==='stock'?'স্টক সতর্কতা':view==='audit'?'অডিট হিস্টরি':view==='branding'?'দোকান ও বিল ডিজাইন':view==='settings'?'সেটিংস':'SaaS Super Admin'}</div><ThemeToggle compact/><div className="profile"><span className="avatar">{session.user.name.slice(0,1)}</span><div><strong>{session.user.name}</strong><small>{owner?'Owner':'Cashier'}</small></div></div></header>
+      <header className="topbar"><div className="location">{view==='billing'&&<button type="button" className="billing-back-button" onClick={()=>setView(owner?'dashboard':'today')}>{owner?'ড্যাশবোর্ডে ফিরুন':'আজকের হিসাবে ফিরুন'}</button>}দোকান <ChevronRight size={14}/> {view==='dashboard'?'ড্যাশবোর্ড':view==='billing'?'নতুন বিল':view==='today'?'আজকের হিসাব':view==='customers'?'গ্রাহক ব্যবস্থাপনা':view==='orders'?'বাকি ও ডেলিভারি':view==='reports'?'সম্পূর্ণ রিপোর্ট':view==='expenses'?'খরচ ব্যবস্থাপনা':view==='staff'?'কর্মচারী':view==='catalog'?'পণ্য তালিকা':view==='stock'?'স্টক সতর্কতা':view==='audit'?'অডিট হিস্টরি':view==='branding'?'দোকান ও বিল ডিজাইন':view==='settings'?'সেটিংস':'প্ল্যাটফর্ম অ্যাডমিন'}</div><ThemeToggle compact/>{view==='billing'&&<button type="button" className="billing-logout-button" onClick={()=>post('/auth/logout',{}).then(()=>{window.history.replaceState(null,'','/login');setSession(null);setReceipt(null);}).catch(e=>setError((e as Error).message))}><LogOut size={15}/>লগআউট</button>}<div className="profile"><span className="avatar">{session.user.name.slice(0,1)}</span><div><strong>{session.user.name}</strong><small>{owner?'Owner':'Cashier'}</small></div></div></header>
       <div className="page">
         <RouteLoadingIndicator loading={busy||scanBusy||reportLoading} label="অনুরোধ যাচাই হচ্ছে"/>
         {view==='billing'&&!subscriptionCanBill(shop)&&<SubscriptionNotice shop={shop}/>}

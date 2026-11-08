@@ -20,7 +20,7 @@ const items:Item[]=[
   {id:'staff',label:'কর্মচারী',icon:<Users size={21}/>,ownerOnly:true},
   {id:'branding',label:'দোকান ও বিল ডিজাইন',icon:<Settings2 size={21}/>,ownerOnly:true},
   {id:'settings',label:'সেটিংস',icon:<Shield size={21}/>},
-  {id:'platform',label:'SaaS Super Admin',icon:<Shield size={21}/>,adminOnly:true}
+  {id:'platform',label:'প্ল্যাটফর্ম অ্যাডমিন',icon:<Shield size={21}/>,adminOnly:true}
 ];
 export function MobileAppNavigation({view,shopName,userName,owner,admin,onNavigate,onLogout}:{
   view:MobileView;shopName:string;userName:string;owner:boolean;admin:boolean;
@@ -34,7 +34,7 @@ export function MobileAppNavigation({view,shopName,userName,owner,admin,onNaviga
   return <>
     <header className="mobile-app-header">
       <button type="button" className="mobile-header-menu" aria-label="মেনু খুলুন" aria-expanded={open} onClick={()=>setOpen(true)}><Menu size={22}/></button>
-      <div className="mobile-brand"><span className="mobile-brandmark">O</span><span><strong>OZZYL</strong><small>BILLING SAAS</small></span></div>
+      <div className="mobile-brand"><span className="mobile-brandmark">O</span><span><strong>OZZYL</strong><small>BILLING</small></span></div>
       <button type="button" className="mobile-user" aria-label="দোকান ও প্রোফাইল মেনু" onClick={()=>setOpen(true)}><span>{userName.slice(0,1).toUpperCase()}</span></button>
       <div className="mobile-shop-strip"><ShoppingBag size={14}/><span title={shopName}>{shopName}</span><span className="mobile-role">{owner?'OWNER':'CASHIER'}</span></div>
     </header>

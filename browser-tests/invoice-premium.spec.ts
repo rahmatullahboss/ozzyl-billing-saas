@@ -1,3 +1,4 @@
+import {exitBillingForNavigation} from './helpers/billing-navigation.js';
 import {test,expect} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {mailLink} from '../tests/mailpit.js';
@@ -12,6 +13,7 @@ test('five A4 premium invoice layouts preview independently from the saved therm
   await page.getByRole('button',{name:'দোকান তৈরি করুন'}).click();
   await page.goto(await mailLink(email,'verify'));
   await expect(page.getByRole('heading',{name:'নতুন বিল তৈরি করুন'})).toBeVisible();
+  await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'দোকান ও বিল ডিজাইন'}).click();
   const paper=page.getByLabel('কাগজের মাপ');
   await expect(paper).toHaveValue('POS80');
@@ -58,6 +60,7 @@ test('five A4 premium invoice layouts preview independently from the saved therm
   expect(saved.defaultPaper).toBe('POS80');
   expect(saved.defaultTemplate).toBe('classic');
   await page.reload();
+  await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'দোকান ও বিল ডিজাইন'}).click();
   await expect(page.getByLabel('কাগজের মাপ')).toHaveValue('POS80');
 });

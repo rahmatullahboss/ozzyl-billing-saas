@@ -1,3 +1,4 @@
+import {exitBillingForNavigation} from './helpers/billing-navigation.js';
 import {test,expect} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {mailLink} from '../tests/mailpit.js';
@@ -36,19 +37,24 @@ test('owner dashboard, invoice gallery and responsive visual evidence',async({pa
   await page.locator('.invoice-studio-modal').screenshot({path:'docs/visual-evidence/ozzyl-invoice-preview-desktop.png'});
   await page.getByRole('dialog',{name:'রসিদ'}).getByRole('button',{name:'বন্ধ'}).click();
 
+  await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'ড্যাশবোর্ড'}).click();
   await expect(page.getByRole('heading',{name:'ড্যাশবোর্ড'})).toBeVisible();
   await expect(page.locator('.saas-kpi-grid')).toContainText('৳250.00');
   await page.setViewportSize({width:1440,height:900});
   await page.locator('.saas-dashboard').screenshot({path:'docs/visual-evidence/ozzyl-dashboard-desktop.png'});
   await page.screenshot({path:'docs/visual-evidence/ozzyl-dashboard-full-desktop.png',fullPage:true});
+  await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'সম্পূর্ণ রিপোর্ট'}).click();
   await expect(page.getByRole('heading',{name:'দোকানের সম্পূর্ণ হিসাব'})).toBeVisible();
   await page.screenshot({path:'docs/visual-evidence/ozzyl-reports-desktop.png',fullPage:true});
+  await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'কর্মচারী',exact:true}).click();
   await page.screenshot({path:'docs/visual-evidence/ozzyl-staff-desktop.png',fullPage:true});
+  await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'পণ্য তালিকা'}).click();
   await page.screenshot({path:'docs/visual-evidence/ozzyl-products-desktop.png',fullPage:true});
+  await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'ড্যাশবোর্ড'}).click();
   await page.setViewportSize({width:820,height:1000});
   await page.locator('.saas-dashboard').screenshot({path:'docs/visual-evidence/ozzyl-dashboard-tablet.png'});
@@ -58,6 +64,7 @@ test('owner dashboard, invoice gallery and responsive visual evidence',async({pa
   await page.locator('.saas-dashboard').screenshot({path:'docs/visual-evidence/ozzyl-dashboard-mobile.png'});
   await page.setViewportSize({width:1440,height:900});
 
+  await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'দোকান ও বিল ডিজাইন'}).click();
   await expect(page.locator('.invoice-template-choice')).toHaveCount(4);
   let rendered=0;
@@ -112,6 +119,7 @@ test('owner dashboard, invoice gallery and responsive visual evidence',async({pa
   await page.locator('.invoice-studio-settings').screenshot({path:'docs/visual-evidence/ozzyl-template-studio-mobile.png'});
   await page.reload();
   await page.getByRole('button',{name:'আরও মেনু'}).click();
+  await exitBillingForNavigation(page);
   await page.getByRole('dialog',{name:'মোবাইল মেনু'}).getByRole('button',{name:'দোকান ও বিল ডিজাইন'}).click();
   await expect(page.getByLabel('কাগজের মাপ')).toHaveValue('POS80');
   await expect(page.locator('.invoice-studio-settings .invoice-template-choice.selected')).toContainText('Brand Signature');
@@ -128,11 +136,13 @@ test('50-line Bengali invoice prints with Settings-saved A4, A5 and POS58 profil
   await page.goto(await mailLink(email,'verify'));
   // Authentication completes asynchronously after the verification token is consumed.
   await expect(page.getByRole('heading',{name:'নতুন বিল তৈরি করুন'})).toBeVisible();
+  await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'দোকান ও বিল ডিজাইন'}).click();
   await page.getByLabel('প্রিন্টারের ধরন').selectOption('PAGE');
   await page.getByLabel('কাগজের মাপ').selectOption('A4');
   await page.getByRole('button',{name:'A4 Ledger নির্বাচন করুন'}).click();
   await page.getByRole('button',{name:'ডিফল্ট হিসেবে সেভ করুন'}).click();
+  await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'নতুন বিল'}).click();
   const bill=await page.evaluate(async()=>{
     const me=await fetch('/api/me').then(r=>r.json());
@@ -141,6 +151,7 @@ test('50-line Bengali invoice prints with Settings-saved A4, A5 and POS58 profil
     return {id:(await result.json()).id,status:result.status};
   });
   expect(bill.status).toBe(201);
+  await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'আমার আজকের হিসাব'}).click();
   await page.locator('.tablepanel').getByRole('button',{name:'রসিদ'}).first().click();
   const dialog=page.getByRole('dialog',{name:'রসিদ'});
@@ -155,9 +166,11 @@ test('50-line Bengali invoice prints with Settings-saved A4, A5 and POS58 profil
   expect(count).toBeGreaterThan(1);
   await page.emulateMedia({media:'screen'});
   await dialog.getByRole('button',{name:'বন্ধ'}).click();
+  await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'দোকান ও বিল ডিজাইন'}).click();
   await page.getByLabel('কাগজের মাপ').selectOption('A5');
   await page.getByRole('button',{name:'ডিফল্ট হিসেবে সেভ করুন'}).click();
+  await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'আমার আজকের হিসাব'}).click();
   await page.locator('.tablepanel').getByRole('button',{name:'রসিদ'}).first().click();
   await page.emulateMedia({media:'print'});
@@ -166,10 +179,12 @@ test('50-line Bengali invoice prints with Settings-saved A4, A5 and POS58 profil
   expect((pdfA5.toString('latin1').match(/\/Type\s*\/Page\b/g)||[]).length).toBeGreaterThan(1);
   await page.emulateMedia({media:'screen'});
   await dialog.getByRole('button',{name:'বন্ধ'}).click();
+  await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'দোকান ও বিল ডিজাইন'}).click();
   await page.getByLabel('প্রিন্টারের ধরন').selectOption('THERMAL');
   await page.getByLabel('কাগজের মাপ').selectOption('POS58');
   await page.getByRole('button',{name:'ডিফল্ট হিসেবে সেভ করুন'}).click();
+  await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'আমার আজকের হিসাব'}).click();
   await page.locator('.tablepanel').getByRole('button',{name:'রসিদ'}).first().click();
   await page.emulateMedia({media:'print'});

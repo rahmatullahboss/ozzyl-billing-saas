@@ -1,0 +1,29 @@
+/* Checkout-only layout. Other dashboard pages retain their normal sidebar. */
+.app.billing-fullscreen > .sidebar { display:none; }
+.app.billing-fullscreen > .content { flex:1 1 auto; width:100%; min-width:0; max-width:none; }
+.app.billing-fullscreen .page { width:100%; max-width:none; margin:0; padding:clamp(16px,2.2vw,34px); }
+.app.billing-fullscreen .pos-workspace { width:100%; max-width:none; }
+.app.billing-fullscreen .topbar .location { display:flex; align-items:center; gap:12px; min-width:0; }
+.app.billing-fullscreen .billing-back-button {
+  flex:none; display:inline-flex; align-items:center; justify-content:center;
+  min-height:36px; padding:7px 12px; border:1px solid var(--brand-border);
+  border-radius:9px; background:#fff; color:var(--brand-ink);
+  font-size:12px; font-weight:750;
+}
+.app.billing-fullscreen .billing-logout-button {
+  display:inline-flex; align-items:center; justify-content:center; gap:6px;
+  flex:none; min-height:36px; border:1px solid var(--brand-border);
+  border-radius:9px; background:#fff; color:var(--brand-ink);
+  padding:7px 12px; font-size:12px; font-weight:750; white-space:nowrap;
+}
+.app.billing-fullscreen .billing-logout-button:hover { background:var(--brand-soft); }
+.app.billing-fullscreen .billing-logout-button:focus-visible {
+  outline:3px solid var(--brand-focus); outline-offset:2px;
+}
+.app.billing-fullscreen .billing-back-button:hover { background:var(--brand-soft); }
+.app.billing-fullscreen .billing-back-button:focus-visible {
+  outline:3px solid var(--brand-focus); outline-offset:2px;
+}
+@media(max-width:680px) {
+  .app.billing-fullscreen .page { padding:19px 12px 24px; }
+}

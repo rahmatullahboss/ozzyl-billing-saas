@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import {exitBillingForNavigation} from './helpers/billing-navigation.js';
 import {randomUUID} from 'node:crypto';
 import {mailLink} from '../tests/mailpit.js';
 
@@ -49,6 +50,7 @@ test('R10 real browser: 320px and 390px checkout, accessible controls and receip
   await receipt.getByRole('button',{name:'বন্ধ'}).click();
   await page.setViewportSize({width:1280,height:800});
   // Same authenticated synthetic tenant: avoid flaky second signup/page startup.
+  await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'দোকান ও বিল ডিজাইন'}).click();
   const selection=page.getByLabel('কাগজের মাপ');
   await expect(selection).toBeVisible();
@@ -68,6 +70,7 @@ test('R10 real browser: 320px and 390px checkout, accessible controls and receip
     expect(amount).toContain('795.00');
   }
   await page.reload();
+  await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'দোকান ও বিল ডিজাইন'}).click();
   await expect(page.getByLabel('কাগজের মাপ')).toHaveValue('POS80');
 });

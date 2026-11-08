@@ -1,3 +1,4 @@
+import {exitBillingForNavigation} from './helpers/billing-navigation.js';
 import {test,expect} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import pg from 'pg';
@@ -16,7 +17,10 @@ test('Settings shows trial countdown and contact; expired/disabled billing still
   await expect(page.getByRole('heading',{name:'নতুন বিল তৈরি করুন'})).toBeVisible();
   const shopId=await page.evaluate(async()=>(await fetch('/api/me').then(r=>r.json())).shops[0].id as string);
   const notice=page.locator('.subscription-notice');
-  const openSettings=async()=>page.locator('.sidebar nav').getByRole('button',{name:'সেটিংস',exact:true}).click();
+  const openSettings=async()=>{
+    await exitBillingForNavigation(page);
+    await page.locator('.sidebar nav').getByRole('button',{name:'সেটিংস',exact:true}).click();
+  };
   await expect(notice).toHaveCount(0);
   await openSettings();
   await expect(notice).toContainText('ফ্রি ট্রায়াল চলছে');
