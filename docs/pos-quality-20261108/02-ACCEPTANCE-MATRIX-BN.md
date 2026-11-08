@@ -25,7 +25,9 @@
 - Command from isolated Fastify project worktree: `node --import tsx --test ../ozzyl-billing-pos-quality-qa-20261108/tests/pos-stock-guard.test.ts` — **5 PASS, 0 FAIL**.
 - Command: `node --test ../ozzyl-billing-pos-quality-qa-20261108/tests/pos-source-syntax.test.mjs` — **5 PASS, 0 FAIL** (TypeScript parse diagnostics on 4 copied files and receipt path static check; NOT runtime E2E).
 - Command: `node --test ../ozzyl-billing-pos-quality-qa-20261108/tests/pos-overlay-typecheck.test.mjs` — **1 PASS, 0 FAIL**. TypeScript compiler overlaid 4 branch files into isolated Fastify source; 164 roots/639 files, **0 type diagnostics**. This is **overlay typecheck**, not a full exact-branch build.
-- Independent React/Playwright browser and actual API/db test: **SKIP — not run**; production printer/scanner/merchant UAT **SKIP**; production backup/restore/deploy **NOT STARTED**.
+- Synthetic Chrome browser run with Vite overlay of exact GitHub branch files: `node --test ../ozzyl-billing-pos-quality-qa-20261108/tests/pos-mocked-browser.test.mjs` — **1 PASS / 0 FAIL**. This drove Chrome UI with mocked API: first 2 scans added, third blocked at stock=2, acknowledged POST exactly once, receipt GET first returned 503, click `রসিদ আবার খুলুন` succeeded via GET only with **zero additional POST**. Mocked browser is **not** original Fastify/PostgreSQL integration or live shop certification.
+- Portable in-repository executable `scripts/verify-pos-wave1-mocked-browser.mjs` committed for Agent 00 (command `node --test scripts/verify-pos-wave1-mocked-browser.mjs`). Exact repository checkout run of this portable script: **SKIP — not yet run**; overlay QA already demonstrates equivalent scenario.
+- Actual API/PostgreSQL full integration and exact-branch Vite production build: **SKIP — not run**; hardware/mobile 390px/merchant UAT: **SKIP — not run**; production backup/restore/deploy: **NOT STARTED**.
 - Scoped comparison to base: 7 changed files, no Dealer Program/merchant schema/financial server migrations touched.
 
 ## Pending review before integration
