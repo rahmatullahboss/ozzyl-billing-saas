@@ -31,6 +31,7 @@ export type BillingWorkspaceProps={
   scanBusy:boolean;
   busy:boolean;
   locked:boolean;
+  postedBillNumber?:string;
   subscriptionBlocked:boolean;
   onChangeRow:(id:string,key:'description'|'quantity'|'price',value:string)=>void;
   onChooseProduct:(rowId:string,productId:string)=>void;
@@ -87,10 +88,10 @@ function BillingItem({row,index,count,locked,products,onChangeRow,onChooseProduc
 }
 
 export function BillingWorkspace({
-  shopId,customer,onChangeCustomer,rows,products,total,netTotal,discountMode,discountValue,discountMinor,discountError,onDiscountMode,onDiscountValue,method,taxEnabled=false,scanValue,scanBusy,busy,locked:requestLocked,subscriptionBlocked,onChangeRow,onChooseProduct,
+  shopId,customer,onChangeCustomer,rows,products,total,netTotal,discountMode,discountValue,discountMinor,discountError,onDiscountMode,onDiscountValue,method,taxEnabled=false,scanValue,scanBusy,busy,locked:requestLocked,postedBillNumber,subscriptionBlocked,onChangeRow,onChooseProduct,
   onAddRow,onRemoveRow,onQuickAdd,onChangeMethod,onChangeScan,onScan,onSubmit,onAdvanced,onReset
 }:BillingWorkspaceProps){
-  const locked=requestLocked||subscriptionBlocked;
+  const locked=requestLocked||subscriptionBlocked||!!postedBillNumber;
   const [query,setQuery]=useState('');
   const [mobileLookupMode,setMobileLookupMode]=useState<'search'|'scan'>('search');
   const scanFieldRef=useRef<HTMLInputElement>(null);
@@ -218,10 +219,10 @@ export function BillingWorkspace({
             </select><ChevronDown size={16} aria-hidden="true"/></div>
             {method!=='CASH'&&<p className="manual-note">মোবাইল/ব্যাংক পেমেন্টের সত্যতা স্বয়ংক্রিয়ভাবে যাচাই হয় না।</p>}
           </div>
-          <button className="primary submit pos-checkout-button" disabled={busy||subscriptionBlocked||netTotal===null||total===null||total<=0} onClick={onSubmit}>
-            <Receipt size={19}/>{busy?'সেভ হচ্ছে…':subscriptionBlocked?'সাবস্ক্রিপশন বন্ধ':requestLocked?'আগের বিল রিট্রাই করুন':'বিল কনফার্ম করুন'}<ArrowRight size={18}/>
+          <button className="primary submit pos-checkout-button" disabled={busy||!!postedBillNumber||subscriptionBlocked||netTotal===null||total===null||total<=0} onClick={onSubmit}>
+            <Receipt size={19}/>{busy?'সেভ হচ্ছে…':postedBillNumber?'বিল সেভ হয়েছে':subscriptionBlocked?'সাবস্ক্রিপশন বন্ধ':requestLocked?'আগের বিল রিট্রাই করুন':'বিল কনফার্ম করুন'}<ArrowRight size={18}/>
           </button>
-          <button type="button" className="secondary tracked-option-button" disabled={busy||subscriptionBlocked||requestLocked||netTotal===null||total===null||total<=0} onClick={onAdvanced}><CalendarDays size={16}/>বাকি / পরে ডেলিভারি (ঐচ্ছিক)</button>
+          <button type="button" className="secondary tracked-option-button" disabled={busy||!!postedBillNumber||subscriptionBlocked||requestLocked||netTotal===null||total===null||total<=0} onClick={onAdvanced}><CalendarDays size={16}/>বাকি / পরে ডেলিভারি (ঐচ্ছিক)</button>
           <button className="clearbtn pos-reset" disabled={busy} onClick={onReset}><RefreshCw size={15}/>নতুন করে শুরু</button>
           <div className="protection pos-protection"><ShieldCheck size={17}/>একই অনুরোধে ডুপ্লিকেট বিল তৈরি হয় না।</div>
         </div>
@@ -232,10 +233,10 @@ export function BillingWorkspace({
         <div className="pos-mobile-payment"><Wallet size={17}/><span><small>পেমেন্ট পদ্ধতি</small><strong>{method==='CASH'?'নগদ টাকা':method==='MANUAL_MOBILE'?'মোবাইল ব্যাংকিং':'ব্যাংক'}</strong></span></div>
         <div className="pos-mobile-grand"><small>{taxEnabled?'কর বাদে মূল্য':'সর্বমোট'}</small><strong aria-live="polite">{netTotal===null?'—':formatBDT(netTotal)}</strong></div>
       </div>
-      <button type="button" className="pos-mobile-confirm" disabled={busy||subscriptionBlocked||netTotal===null||total===null||total<=0} onClick={onSubmit}>
-        <Receipt size={19}/>{busy?'সেভ হচ্ছে…':subscriptionBlocked?'সাবস্ক্রিপশন বন্ধ':requestLocked?'আগের বিল রিট্রাই করুন':'বিল কনফার্ম করুন'}<ArrowRight size={19}/>
+      <button type="button" className="pos-mobile-confirm" disabled={busy||!!postedBillNumber||subscriptionBlocked||netTotal===null||total===null||total<=0} onClick={onSubmit}>
+        <Receipt size={19}/>{busy?'সেভ হচ্ছে…':postedBillNumber?'বিল সেভ হয়েছে':subscriptionBlocked?'সাবস্ক্রিপশন বন্ধ':requestLocked?'আগের বিল রিট্রাই করুন':'বিল কনফার্ম করুন'}<ArrowRight size={19}/>
       </button>
-      <button type="button" className="tracked-mobile-option" disabled={busy||subscriptionBlocked||requestLocked||netTotal===null||total===null||total<=0} onClick={onAdvanced}>বাকি / পরে ডেলিভারি</button>
+      <button type="button" className="tracked-mobile-option" disabled={busy||!!postedBillNumber||subscriptionBlocked||requestLocked||netTotal===null||total===null||total<=0} onClick={onAdvanced}>বাকি / পরে ডেলিভারি</button>
     </div>
   </div>;
 }
