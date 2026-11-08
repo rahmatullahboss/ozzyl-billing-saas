@@ -1,3 +1,4 @@
+import {exitBillingForNavigation} from './helpers/billing-navigation.js';
 import {test,expect,devices,type Page} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {mailLink} from '../tests/mailpit.js';
@@ -14,6 +15,7 @@ async function ownerSetup(page:Page){
   await page.getByRole('button',{name:'দোকান তৈরি করুন'}).click();
   await page.goto(await mailLink(email,'verify'));
   await expect(page.getByRole('heading',{name:'নতুন বিল তৈরি করুন'})).toBeVisible();
+  await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'পণ্য তালিকা'}).click();
 }
 async function makeProduct(page:Page,name:string,sku:string,pieces:number){
@@ -93,6 +95,7 @@ test('Desktop owner: 6-piece 38×25 labels, custom 50×30, batch, scanner and ex
   await page.getByRole('dialog',{name:'বারকোড ও লেবেল প্রিন্ট'}).getByRole('button',{name:'বন্ধ'}).click();
   // Printing the same barcode never affects on-hand stock.
   await expect(productA).toContainText('স্টক 6 পিস');
+  await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'নতুন বিল'}).click();
   await page.getByLabel('বারকোড স্ক্যান').fill(code!);
   await page.getByLabel('বারকোড স্ক্যান').press('Enter');
@@ -105,6 +108,7 @@ test('Desktop owner: 6-piece 38×25 labels, custom 50×30, batch, scanner and ex
   await page.getByRole('button',{name:'বিল কনফার্ম করুন'}).click();
   await expect(page.getByRole('dialog',{name:'রসিদ'})).toContainText('৳91.00');
   await page.getByRole('dialog',{name:'রসিদ'}).getByRole('button',{name:'বন্ধ'}).click();
+  await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'পণ্য তালিকা'}).click();
   await expect(page.locator('.catalog-item').filter({hasText:'টেস্ট পানি ১ লিটার'})).toContainText('স্টক 4 পিস');
   // Explicit, owner-confirmed resumption avoids an accidental reliance on a stale balance.
