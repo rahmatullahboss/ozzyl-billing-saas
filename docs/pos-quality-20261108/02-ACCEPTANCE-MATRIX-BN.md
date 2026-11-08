@@ -1,5 +1,7 @@
 # POS Quality — Wave 1 Test Matrix / Release Decision
 
+> **Historical initial acceptance snapshot.** Subsequent batches, source merges and production releases are recorded in reports 03–14. The latest effective status, evidence and unverified operator tests are in [15 — Current POS Status and Merchant UAT](15-CURRENT-POS-STATUS-AND-MERCHANT-UAT-BN.md). The original cells below are deliberately preserved as historical observations.
+
 | Scenario | Expected | Actual |
 |---|---|---|
 | Tracked onHand 2, first/second scan | Add | PASS — mock Chrome + unit, not live |

@@ -1,5 +1,7 @@
 # Ozzyl Billing — POS Quality & Growth (2026-11-08)
 
+> **Historical Wave-1 planning record.** The initial “not main/production” status below describes its frozen starting checkpoint, not today's deployed system. For verified current runtime SHA, release QA and remaining merchant/hardware UAT, see [15 — Current POS Status and Merchant UAT](15-CURRENT-POS-STATUS-AND-MERCHANT-UAT-BN.md). Do not replace or erase this historical evidence.
+
 Status: IMPLEMENTATION WAVE 1 IN ISOLATED BRANCH, NOT MAIN/PRODUCTION.
 Repo: `rahmatullahboss/ozzyl-billing-saas`. Frozen base main: `77afa406c86feb79fb9aa819843761aaab3ce183`. Working branch: `task/pos-quality-p0-wave1-20261108`.
 **Dealer Program**: independent branch, owners and migrations. Don't touch `docs/dealer-program-v1/**`, `web/LandingPage.tsx`, `web/PlatformOnlyApp.tsx`, dealer platform APIs, shop subscription charging or any other agent work.
