@@ -16,4 +16,21 @@
 | Local Fastify/PG source + restore | Exact-current SHA and encrypted copy tested | Not yet executed |
 | Physical scanner & printer UAT | Signed evidence required before scale | Not yet executed |
 
-Never change these to PASS without command, exact SHA, env and evidence. Until runtime tests/recovery gate: **NOT APPROVED FOR PRODUCTION**.
+## Code changes and verification (source branch, not deployed)
+- Branch base `77afa406c86feb79fb9aa819843761aaab3ce183`; wave-1 application commit `0aac4dd31ce5f44a9d226143109d8577ced252ec`.
+- `web/retail/pos-stock-guard.ts`: aggregate cart tracked-stock check; `tests/pos-stock-guard.test.ts` 5 unit tests.
+- `web/main.tsx`: synchronous scanner-flight guard and backed cart aggregation; committed POST separates receipt GET errors; saved bill ID and retry receipt GET without repeat POST.
+- `web/BillingWorkspace.tsx`: disable second checkout while confirmed bill awaits explicit next-bill reset; visible recovery.
+- Isolated non-production QA scratch at `/data/pos/ozzyl-billing-pos-quality-qa-20261108`; copies fetched from exact branch GitHub blobs, NOT work on production DB or other agent branch.
+- Command from isolated Fastify project worktree: `node --import tsx --test ../ozzyl-billing-pos-quality-qa-20261108/tests/pos-stock-guard.test.ts` — **5 PASS, 0 FAIL**.
+- Command: `node --test ../ozzyl-billing-pos-quality-qa-20261108/tests/pos-source-syntax.test.mjs` — **5 PASS, 0 FAIL** (TypeScript parse diagnostics on 4 copied files and receipt path static check; NOT runtime E2E).
+- Command: `node --test ../ozzyl-billing-pos-quality-qa-20261108/tests/pos-overlay-typecheck.test.mjs` — **1 PASS, 0 FAIL**. TypeScript compiler overlaid 4 branch files into isolated Fastify source; 164 roots/639 files, **0 type diagnostics**. This is **overlay typecheck**, not a full exact-branch build.
+- Independent React/Playwright browser and actual API/db test: **SKIP — not run**; production printer/scanner/merchant UAT **SKIP**; production backup/restore/deploy **NOT STARTED**.
+- Scoped comparison to base: 7 changed files, no Dealer Program/merchant schema/financial server migrations touched.
+
+## Pending review before integration
+1. Run full `npm run verify:release-local` in a **clean current-main + wave1 code** worktree with synthetic Fastify/PostgreSQL test DB; measure partial refund/receipt regressions.
+2. Add/execute Playwright browser test intercepting successful bill POST then receipt GET failure; assert saved-bill notice, GET-only recovery, no duplicate POST; test unknown POST outcome still same idempotency key.
+3. Re-run independent code review, UI keyboard/mouse/mobile 360px, physical print and dedicated original-owner release controls. No release without full backup/restore gate.
+
+Never change test cells to PASS without exact command, SHA, environment and evidence. Until full integrated browser, recoverability and production safety gates: **NOT APPROVED FOR PRODUCTION**.
