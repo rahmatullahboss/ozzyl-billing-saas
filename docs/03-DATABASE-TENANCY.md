@@ -1,6 +1,8 @@
 # 03 — Current PostgreSQL data model, tenancy and invariants
 
-**Updated:** 2026-11-07. Live application source `a512738`: 021 discount, **022 Customer**, **023 Order/Credit/Delivery**, **024 invoice-counter RLS** and 20 checksum-locked migration ledger entries. Actual schema: `sql/`; migrator: `src/migrate.ts`. Verified [production release evidence](52-20261106-CUSTOMER-CREDIT-DELIVERY-PRODUCTION-RELEASE-BN.md); see [engineering guardrails](50-ENGINEERING-GUARDRAILS-BN.md).
+**Historical baseline:** 2026-11-07, application source `a512738`: 021 discount, **022 Customer**, **023 Order/Credit/Delivery**, **024 invoice-counter RLS** and 20 checksum-locked migration ledger entries. Actual schema: `sql/`; migrator: `src/migrate.ts`. Verified [production release evidence](52-20261106-CUSTOMER-CREDIT-DELIVERY-PRODUCTION-RELEASE-BN.md); see [engineering guardrails](50-ENGINEERING-GUARDRAILS-BN.md).
+
+**Latest live verification (2026-11-08):** source `ddbd4e6` deployed; migration ledger **24 entries**, **24 FORCE-RLS tables** and migration `028_catalog_sku_normalized_unique.sql` protecting nonblank per-shop SKU values. See [release and independent recovery evidence](pos-quality-20261108/12-LARGE-CATALOG-SKU-PRODUCTION-20261108-BN.md). The counts below for earlier releases are explicitly historical.
 
 ## Actual tables
 
