@@ -33,6 +33,15 @@ Date: 2026-11-08 (BDT). Status: isolated code branch. THIS IS NOT A PRODUCTION D
 - Existing API and SQL migration unchanged; no revenue/report/return math changes.
 - Full `verify:release-local` on exact combined current-main source not yet certified; shared local QA default has preexisting handover_read grant drift. Source-only work does not authorize live deployment. Fresh encrypted R2 DB+media backup and independently restored-copy production gate not executed in this P1 task. Live signup, cashier permission, after-deploy checks and real hardware UAT pending.
 
+## Combined latest-main candidate verification (2026-11-08)
+- Latest verified remote-main base `0d6344f6051e7b8977584d8d394cd1bd2436147c` merged into task via normal non-force local merge, combined candidate SHA `0262ec14a3cdb4beef8bc03c8969f2367343abb2`. Merge touched only AGENTS.md, README.md and GitHub-first QA policy on the main side.
+- At exact combined candidate: `npm run build` PASS, `node --test scripts/verify-pos-hold-mocked-browser.mjs` 1/1 PASS, `node --test scripts/verify-pos-wave1-mocked-browser.mjs` 2/2 PASS.
+- Combined candidate: `OZZYL_RETAIL_BROWSER_QA=ux npx tsx scripts/verify-retail-qa.ts` 5 real Fastify/PostgreSQL/Chrome PASS, 0 FAIL, independent local ephemeral PG migration and snapshot verification PASS. Larger 17-browser matrix was successfully executed on code-identical P1 source before the main docs-only merge; do not mislabel it as tested after 0262 commit.
+- `npm run restore:qa` PASS: separate disposable container restored the local synthetic QA database and matched all tracked data hashes. This is **NOT a fresh production offsite encrypted DB+media backup/recovery**.
+- `npm audit --omit=dev --audit-level=high` PASS: 0 vulnerabilities on test environment.
+- Default `npm run qa:prepare` remains BLOCKED by older shared local QA DB `handover_read` grant mismatch. Other isolated PG tests work; do not silently alter shared DB roles or bypass this gate.
+- **Release decision: SOURCE QA GOOD, PRODUCTION NO-GO** pending actual encrypted R2 DB+media production backup, independent production-copy restore, operator/physical devices, release-local guard and authenticated post-deploy smoke. Never say merged into remote main or deployed until verified.
+
 ## Integration instructions
 - First verify current main SHA again, reconcile any unpublished local main commits, combine this branch with main (prefer task branch), then run exact combined SHA's local build + API/DB/security + Chrome + backup/restore gates and independent code review.
 - Only after all required release gates pass, non-force merge & push main, and deploy under standing authorization. Otherwise STOP with actual blockers and do not assert production-ready.
