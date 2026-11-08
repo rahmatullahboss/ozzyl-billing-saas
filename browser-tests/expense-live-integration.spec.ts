@@ -1,3 +1,4 @@
+import {exitBillingForNavigation} from './helpers/billing-navigation.js';
 import {test,expect} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {mailLink} from '../tests/mailpit.js';
@@ -19,6 +20,7 @@ test('Owner real API: categories → 1000 expense + 300 paid → 200 due settlem
   await page.getByRole('button',{name:'দোকান তৈরি করুন'}).click();
   await page.goto(await mailLink(email,'verify'));
   await expect(page.getByRole('heading',{name:'নতুন বিল তৈরি করুন'})).toBeVisible();
+  await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'খরচ ব্যবস্থাপনা',exact:true}).click();
   await expect(page.getByRole('heading',{name:'খরচ ব্যবস্থাপনা'})).toBeVisible();
 
