@@ -2,13 +2,13 @@
 
 | Scenario | Expected | Actual |
 |---|---|---|
-| Tracked onHand 2, first/second scan | Add | Not yet executed |
-| Tracked onHand 2, third scan | Reject, show Bangla stock error, cart unchanged | Not yet executed |
-| Product appears on two separate rows with totals at max | Further scan rejected | Not yet executed |
-| Nontracked product multiple scan | Allowed, no false stock block | Not yet executed |
+| Tracked onHand 2, first/second scan | Add | PASS — mock Chrome + unit, not live |
+| Tracked onHand 2, third scan | Reject, show Bangla stock error, cart unchanged | PASS — mock Chrome + unit, not live |
+| Product appears on two separate rows with totals at max | Further scan rejected | PASS — pure helper unit; UI E2E not run |
+| Nontracked product multiple scan | Allowed, no false stock block | PASS — pure helper unit; UI E2E not run |
 | Scanner concurrent keypresses, request guard | No duplicate unintended add | Not yet executed |
-| Successful POST + failed receipt GET | No second POST; saved notice + GET retry action | Not yet executed |
-| Retry GET succeeds | Print preview opens for same bill | Not yet executed |
+| Successful POST + failed receipt GET | No second POST; saved notice + GET retry action | PASS — mocked Chrome/Vite, not real DB |
+| Retry GET succeeds | Print preview opens for same bill | PASS — mocked Chrome/Vite, not real DB |
 | Unknown POST outcome | Preserve original idempotency request, not success | Not yet executed |
 | Owner/Cashier + tenant permission, unchanged | No new permission gap | Not yet executed |
 | Mobile 360px and desktop | CTA clearly visible; no clipped text | Not yet executed |
