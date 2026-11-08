@@ -411,7 +411,7 @@ function App(){
           {!receipt&&<button type="button" className="secondary" disabled={busy} onClick={()=>{void retryCommittedReceipt();}}>রসিদ আবার খুলুন</button>}
           <button type="button" className="secondary" disabled={busy} onClick={reset}>পরের বিল</button>
         </div>}
-        {view==='dashboard'&&owner&&<React.Suspense fallback={<p role="status">ড্যাশবোর্ড লোড হচ্ছে…</p>}><OwnerDashboard shopId={shop.id} shopName={shop.name} subscription={shop} report={report} loading={reportLoading} openBilling={()=>setView('billing')} openReports={()=>setView('reports')} openExpenses={()=>setView('expenses')} openSettings={()=>setView('branding')} openAccountSettings={()=>setView('settings')} openBill={openBill}/></React.Suspense>}
+        {view==='dashboard'&&owner&&<React.Suspense fallback={<p role="status">ড্যাশবোর্ড লোড হচ্ছে…</p>}><OwnerDashboard shopId={shop.id} shopName={shop.name} subscription={shop} report={report} loading={reportLoading} openBilling={()=>setView('billing')} openReports={()=>setView('reports')} openExpenses={()=>setView('expenses')} openSettings={()=>setView('branding')} openProducts={()=>setView('catalog')} openStaff={()=>setView('staff')} openAccountSettings={()=>setView('settings')} openBill={openBill}/></React.Suspense>}
         {view==='billing'&&<BillingWorkspace
           shopId={shop.id} customer={customer} onChangeCustomer={setCustomer} rows={rows} products={products} total={total} method={method} taxEnabled={taxEnabled}
           discountMode={discountMode} discountValue={discountValue} discountMinor={discount.summary?.discountMinor??0}

@@ -9,6 +9,7 @@ export type {PrintPaper,ReceiptTemplate} from '../shared/print-profile-contract.
 import type {PrintPaper,ReceiptTemplate} from '../shared/print-profile-contract.js';
 import './catalog-refresh.css';
 const StockLabels=React.lazy(async()=>({default:(await import('./StockLabels.js')).StockLabels}));
+const ProductCsvImport=React.lazy(async()=>({default:(await import('./retail/ProductCsvImport.js')).ProductCsvImport}));
 
 export const templateOptions:{value:ReceiptTemplate;label:string;detail:string;color:boolean}[]=[
   {value:'classic',label:'Timeless Classic',detail:'মার্জিত, কেন্দ্রিক ব্র্যান্ড হেডার',color:false},
@@ -61,13 +62,14 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
   const [movementKind,setMovementKind]=useState<'IN'|'OUT'|'CORRECTION'>('IN'),[movementQty,setMovementQty]=useState('1'),[movementReason,setMovementReason]=useState('');
   const [history,setHistory]=useState<{product:ShopProduct;rows:{kind:string;deltaPieces:number;beforePieces:number;afterPieces:number;reason:string;createdAt:string}[]}|null>(null);
   const [filter,setFilter]=useState('');
+  const [csvOpen,setCsvOpen]=useState(false);
   const [statusFilter,setStatusFilter]=useState<'all'|'active'|'inactive'>('all');
   const [formOpen,setFormOpen]=useState(()=>typeof window==='undefined'||!window.matchMedia('(max-width:680px)').matches);
   const formRef=useRef<HTMLElement|null>(null);
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
   const pendingAdjustment=useRef<{productId:string;key:string;body:{kind:'IN'|'OUT'|'CORRECTION';quantity:number;reason:string}}|null>(null);
   async function reload(){
-    const result=await storeFetch<{products:ShopProduct[]}>('/shops/'+shopId+'/products');
+    const result=await storeFetch<{products:ShopProduct[]}>('/shops/'+shopId+'/products?limit=500');
     setItems(result.products);
   }
   useEffect(()=>{
@@ -138,6 +140,13 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
       <div className="catalog-overview-card"><span className="catalog-overview-icon"><PackageCheck size={20}/></span><div><small>চালু পণ্য</small><strong>{activeCount}</strong></div></div>
       <div className="catalog-overview-card"><span className="catalog-overview-icon"><Barcode size={20}/></span><div><small>স্টক ট্র্যাকিং</small><strong>{trackedCount}</strong></div></div>
     </div>
+    <div className="catalog-import-toggle">
+      <button type="button" className="secondary" aria-expanded={csvOpen} onClick={()=>setCsvOpen(x=>!x)}>{csvOpen?'CSV আমদানি বন্ধ করুন':'CSV দিয়ে পণ্য আমদানি করুন'}</button>
+    </div>
+    {csvOpen&&<React.Suspense fallback={<p role="status">CSV আমদানির ফর্ম লোড হচ্ছে…</p>}>
+      <ProductCsvImport key={shopId} shopId={shopId} categories={categories}
+        onImported={async()=>{await reload();onSaved?.();}}/>
+    </React.Suspense>}
     {(error||notice)&&<div className="catalog-feedback">{error&&<p className="alert error" role="alert">{error}</p>}{notice&&<p className="alert success">{notice}</p>}</div>}
     <div className="store-tools-layout catalog-main-grid">
       <section ref={formRef} className={'panel store-tool-card catalog-form-panel'+(formOpen?' is-expanded':'')}>

@@ -1,0 +1,12 @@
+.catalog-csv-import{display:grid;gap:12px;border:1px solid #c4d9e6;background:#f7fafc;border-radius:14px;padding:16px;margin:14px 0;min-width:0}
+.catalog-csv-header{display:flex;flex-wrap:wrap;gap:10px;align-items:start;justify-content:space-between}
+.catalog-csv-header>div{flex:1 1 190px}.catalog-csv-header h3{font-size:16px;margin:0}.catalog-csv-header p{font-size:12px;margin:5px 0 0;color:#4a5b6b}
+.catalog-csv-help{font-size:12px;line-height:1.65;margin:0}
+.catalog-csv-file{font-size:12px;font-weight:600;display:grid;gap:8px}.catalog-csv-file input{max-width:100%;min-width:0;font-size:12px}
+.catalog-csv-preview h4{font-size:13px;margin:0 0 8px}.catalog-csv-scroll{overflow:auto;max-width:100%}
+.catalog-csv-scroll table{width:100%;border-collapse:collapse;font-size:12px;text-align:left}
+.catalog-csv-scroll th,.catalog-csv-scroll td{padding:8px 10px;border-bottom:1px solid #dbe5eb;white-space:nowrap}
+.catalog-csv-errors{color:#9d2733;font-size:12px;margin:0;max-height:190px;overflow:auto;padding-left:22px}
+.catalog-csv-import button{min-height:38px}
+@media(max-width:680px){.catalog-csv-import{padding:11px}.catalog-csv-header button{width:100%}}
+@media print{.catalog-csv-import{display:none!important}}

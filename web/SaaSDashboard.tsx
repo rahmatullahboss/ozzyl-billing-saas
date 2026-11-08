@@ -4,15 +4,16 @@ import {formatBDT} from '../src/money.js';
 import {ReportInsights,type ReportVisualData} from './ReportInsights.js';
 import {RetailInsights} from './retail/RetailInsights.js';
 import {SubscriptionStatusChip,type SubscribedShop} from './SubscriptionNotice.js';
+import {ShopOnboardingChecklist} from './retail/ShopOnboardingChecklist.js';
 
 type RecentBill={id:string;number:string;issuedAt:string;totalMinor:number;status:string};
 const number=new Intl.NumberFormat('bn-BD',{maximumFractionDigits:0});
 function DashboardCard({title,value,sub,icon}:{title:string;value:string;sub:string;icon:React.ReactNode}){
   return <div className="saas-kpi"><div className="saas-kpi-label"><span>{title}</span><span className="saas-kpi-icon">{icon}</span></div><strong>{value}</strong><small>{sub}</small></div>;
 }
-export function OwnerDashboard({shopId,shopName,subscription,report,loading,openBilling,openReports,openExpenses,openSettings,openAccountSettings,openBill}:{
+export function OwnerDashboard({shopId,shopName,subscription,report,loading,openBilling,openReports,openExpenses,openSettings,openProducts,openStaff,openAccountSettings,openBill}:{
   shopId:string;shopName:string;subscription:SubscribedShop;report:(ReportVisualData&{bills:RecentBill[]})|null;loading:boolean;
-  openBilling:()=>void;openReports:()=>void;openExpenses:()=>void;openSettings:()=>void;openAccountSettings:()=>void;openBill:(id:string)=>void;
+  openBilling:()=>void;openReports:()=>void;openExpenses:()=>void;openSettings:()=>void;openProducts:()=>void;openStaff:()=>void;openAccountSettings:()=>void;openBill:(id:string)=>void;
 }){
   const total=report?.totalMinor??0,successful=report?.count??0,voided=report?.voidCount??0,refunded=report?.refundCount??0;
   const method=report?.byPayment.reduce<{method:string;totalMinor:number}|null>((best,x)=>!best||x.totalMinor>best.totalMinor?x:best,null);
@@ -24,6 +25,7 @@ export function OwnerDashboard({shopId,shopName,subscription,report,loading,open
         <button className="primary" onClick={openBilling}><Plus size={17}/>নতুন বিল</button>
       </div>
     </div>
+    <ShopOnboardingChecklist shopId={shopId} openBilling={openBilling} openProducts={openProducts} openStaff={openStaff} openSettings={openSettings}/>
     <div className="saas-kpi-grid">
       <DashboardCard title="মোট বিক্রি" value={report?formatBDT(total):'—'} sub="নির্বাচিত ৭ দিন" icon={<Wallet size={19}/>}/>
       <DashboardCard title="সফল ইনভয়েস" value={report?number.format(successful):'—'} sub="সফলভাবে সংরক্ষিত" icon={<Receipt size={19}/>}/>

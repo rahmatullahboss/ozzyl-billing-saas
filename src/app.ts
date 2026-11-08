@@ -25,6 +25,8 @@ import {registerCustomerRoutes} from './customer-routes.js';
 import {checkoutCustomer} from './customer-schema.js';
 import {resolveCheckoutCustomer,CustomerError} from './customer-repository.js';
 import {registerRetailCatalogRoutes} from './retail/catalog-routes.js';
+import {registerRetailCatalogImportRoutes} from './retail/catalog-import-routes.js';
+import {registerShopOnboardingRoutes} from './retail/onboarding-routes.js';
 import {registerProductMediaRoutes} from './retail/media-routes.js';
 import {registerRetailStockAlertsRoutes} from './retail/stock-alert-routes.js';
 import {registerAuditRoutes} from './retail/audit-routes.js';
@@ -277,6 +279,8 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   });
   await registerGoogleAuthRoutes(app,options?.googleVerifier??verifyGoogleIdToken);
   await registerRetailCatalogRoutes(app);
+  await registerRetailCatalogImportRoutes(app);
+  registerShopOnboardingRoutes(app);
   await registerProductMediaRoutes(app);
   registerRetailStockAlertsRoutes(app);
   await registerAuditRoutes(app);
@@ -723,12 +727,12 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   app.get('/api/shops/:shopId/products',async request=>{
     const {shopId}=idParams.parse(request.params);
     const actor=await requireShop(request,shopId);
-    const {search}=z.object({search:z.string().trim().max(100).default('')}).parse(request.query);
+    const {search,limit}=z.object({search:z.string().trim().max(100).default(''),limit:z.coerce.number().int().min(1).max(500).default(200)}).parse(request.query);
     return scopedTx(shopId,async tx=>{
       const result=await tx.query(
         "SELECT id,name,sku,unit_price_minor,active,track_stock,stock_on_hand,reserved_pieces,barcode_code,category_id"+(actor.role==='OWNER'?',cost_price_minor':'')+
-          " FROM catalog_products WHERE shop_id=$1 AND ($2::text='' OR name ILIKE '%'||$2||'%' OR sku ILIKE '%'||$2||'%') AND ($3::boolean OR active=true) ORDER BY active DESC,name ASC LIMIT 200",
-        [shopId,search,actor.role==='OWNER']
+          " FROM catalog_products WHERE shop_id=$1 AND ($2::text='' OR name ILIKE '%'||$2||'%' OR sku ILIKE '%'||$2||'%') AND ($3::boolean OR active=true) ORDER BY active DESC,name ASC LIMIT $4",
+        [shopId,search,actor.role==='OWNER',Math.min(limit,actor.role==='OWNER'?500:200)]
       );
       return {products:result.rows.map(x=>({id:x.id,name:x.name,sku:x.sku??'',unitPriceMinor:Number(x.unit_price_minor),active:x.active,trackStock:x.track_stock,stockOnHand:Number(x.stock_on_hand),reservedPieces:Number(x.reserved_pieces),availablePieces:Number(x.stock_on_hand)-Number(x.reserved_pieces),barcodeCode:x.barcode_code,categoryId:x.category_id??null,
           ...(actor.role==='OWNER'?{costPriceMinor:x.cost_price_minor===null?null:Number(x.cost_price_minor)}:{})}))};

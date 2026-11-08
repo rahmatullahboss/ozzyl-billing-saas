@@ -70,7 +70,7 @@ async function main(){
       // Each Playwright command starts a fresh isolated Fastify server, so a
       // sequential all-in-one synthetic signup batch cannot hit the limit.
       const browserBatches=process.env.OZZYL_RETAIL_BROWSER_QA==='product' ? [
-        ['browser-tests/catalog-print.spec.ts']
+        ['browser-tests/catalog-import.spec.ts','browser-tests/catalog-print.spec.ts']
       ] : process.env.OZZYL_RETAIL_BROWSER_QA==='ux' ? [
         ['browser-tests/retail-ux-cost-staff-delivery.spec.ts'],
         ['browser-tests/retail-refund-integration.spec.ts'],
