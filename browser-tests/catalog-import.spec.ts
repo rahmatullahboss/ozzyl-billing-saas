@@ -1,6 +1,7 @@
 import {test,expect} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {mailLink} from '../tests/mailpit.js';
+import {exitBillingForNavigation} from './helpers/billing-navigation.js';
 
 test('owner CSV product import: preview, atomic stock, generated barcode, invalid file rejection',async({page})=>{
   const tag=randomUUID().slice(0,9),email='csv-import-'+tag+'@example.invalid';
@@ -12,6 +13,7 @@ test('owner CSV product import: preview, atomic stock, generated barcode, invali
   await page.getByRole('button',{name:'দোকান তৈরি করুন'}).click();
   await page.goto(await mailLink(email,'verify'));
   await page.getByRole('heading',{name:'নতুন বিল তৈরি করুন'}).waitFor();
+  await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'পণ্য তালিকা'}).click();
   await page.getByRole('button',{name:'CSV দিয়ে পণ্য আমদানি করুন'}).click();
   await expect(page.getByRole('heading',{name:'CSV দিয়ে একসঙ্গে পণ্য যোগ করুন'})).toBeVisible();
