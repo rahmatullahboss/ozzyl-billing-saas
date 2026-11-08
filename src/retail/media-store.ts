@@ -55,14 +55,29 @@ export async function normalizeImage(bytes: Buffer, declaredType: string): Promi
       header.width * header.height > MEDIA_MAX_PIXELS || (header.pages ?? 1) !== 1) {
       mediaError(422, 'UNSAFE_IMAGE', 'ছবির আকার বা প্রকৃত ফরম্যাট গ্রহণযোগ্য নয়');
     }
-    // Sharp writes a fresh WebP file, discarding EXIF, comments, original metadata and ICC.
-    // rotate() applies EXIF orientation without retaining EXIF.
-    const output = await sharp(bytes, {failOn: 'error', limitInputPixels: MEDIA_MAX_PIXELS, pages: 1})
-      .rotate().resize({width: MEDIA_MAX_EDGE, height: MEDIA_MAX_EDGE, fit: 'inside', withoutEnlargement: true})
-      .webp({quality: 75, effort: 4, animated: false}).toBuffer();
-    if (output.byteLength < 16 || output.byteLength > MEDIA_MAX_OUTPUT_BYTES) {
-      mediaError(422, 'IMAGE_OUTPUT_TOO_LARGE', 'ছবিটি যথেষ্ট ছোট করা যায়নি');
+    // Always re-encode server-side, regardless of browser compression.
+    // Adaptive fallback prevents valid, noisy WebP inputs from failing merely
+    // because re-encoding at fixed quality 75 made the payload too large.
+    // Sharp discards source EXIF/comments/ICC; rotate() honors EXIF orientation.
+    let output: Buffer | null = null;
+    const attempts = [
+      {edge: MEDIA_MAX_EDGE, quality: 75},
+      {edge: MEDIA_MAX_EDGE, quality: 58},
+      {edge: 896, quality: 50},
+      {edge: 768, quality: 44},
+      {edge: 640, quality: 38},
+      {edge: 512, quality: 32}
+    ];
+    for (const attempt of attempts) {
+      const result = await sharp(bytes, {failOn: 'error', limitInputPixels: MEDIA_MAX_PIXELS, pages: 1})
+        .rotate().resize({width: attempt.edge, height: attempt.edge, fit: 'inside', withoutEnlargement: true})
+        .webp({quality: attempt.quality, effort: 4, animated: false}).toBuffer();
+      if (result.byteLength >= 16 && result.byteLength <= MEDIA_MAX_OUTPUT_BYTES) {
+        output = result;
+        break;
+      }
     }
+    if (!output) mediaError(422, 'IMAGE_OUTPUT_TOO_LARGE', 'ছবিটি যথেষ্ট ছোট করা যায়নি');
     const processed = await sharp(output, {limitInputPixels: MEDIA_MAX_PIXELS}).metadata();
     if (processed.format !== 'webp' || !processed.width || !processed.height ||
       processed.width > MEDIA_MAX_EDGE || processed.height > MEDIA_MAX_EDGE) {

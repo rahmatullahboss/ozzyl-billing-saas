@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {createPortal} from 'react-dom';
 import {Check,ImagePlus,PackagePlus,Save,Search,RotateCcw,Palette,Barcode,Boxes,PackageCheck,PackageX,Printer,Pencil,History,Plus,SlidersHorizontal,ChevronUp} from 'lucide-react';
 import {formatBDT,takaToMinor} from '../src/money.js';
 import {InvoicePaper,InvoiceTemplateGallery,previewInvoice} from './InvoiceTemplates.js';
@@ -8,6 +9,7 @@ import {defaultPrinterForPaper,papersForPrinter,resolvedPreferences,resolvedTemp
 export type {PrintPaper,ReceiptTemplate} from '../shared/print-profile-contract.js';
 import type {PrintPaper,ReceiptTemplate} from '../shared/print-profile-contract.js';
 import './catalog-refresh.css';
+import './stock-labels.css';
 const StockLabels=React.lazy(async()=>({default:(await import('./StockLabels.js')).StockLabels}));
 const ProductCsvImport=React.lazy(async()=>({default:(await import('./retail/ProductCsvImport.js')).ProductCsvImport}));
 const HardwareSelfTest=React.lazy(async()=>({default:(await import('./retail/HardwareSelfTest.js')).HardwareSelfTest}));
@@ -59,6 +61,12 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
   const [selected,setSelected]=useState<string[]>([]),[printSelection,setPrintSelection]=useState<ShopProduct[]>([]);
   const [adjusting,setAdjusting]=useState<ShopProduct|null>(null);
   const [imageProductId,setImageProductId]=useState<string|null>(null);
+  useEffect(()=>{
+    if(!imageProductId)return;
+    const onEscape=(event:KeyboardEvent)=>{if(event.key==='Escape')setImageProductId(null);};
+    window.addEventListener('keydown',onEscape);
+    return ()=>window.removeEventListener('keydown',onEscape);
+  },[imageProductId]);
   const [imageRevision,setImageRevision]=useState(0);
   const [movementKind,setMovementKind]=useState<'IN'|'OUT'|'CORRECTION'>('IN'),[movementQty,setMovementQty]=useState('1'),[movementReason,setMovementReason]=useState('');
   const [history,setHistory]=useState<{product:ShopProduct;rows:{kind:string;deltaPieces:number;beforePieces:number;afterPieces:number;reason:string;createdAt:string}[]}|null>(null);
@@ -286,7 +294,15 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
         {!hasMore&&items.length>0&&<small className="catalog-results-count" role="status">এই অনুসন্ধানের সব পণ্য দেখানো হয়েছে।</small>}
       </section>
     </div>
-    {imageProductId&&<div className="stock-modal-backdrop" role="dialog" aria-modal="true" aria-label="পণ্যের ছবি সম্পাদনা"><div className="stock-modal"><button type="button" className="secondary" onClick={()=>setImageProductId(null)}>বন্ধ</button><ProductImageEditor shopId={shopId} productId={imageProductId} onChange={()=>{setImageRevision(v=>v+1);void reload();onSaved?.();}}/></div></div>}
+    {imageProductId&&typeof document!=='undefined'&&createPortal(<div className="stock-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="product-image-dialog-title" onMouseDown={e=>{if(e.target===e.currentTarget)setImageProductId(null);}}>
+      <div className="stock-modal product-image-modal">
+        <div className="stock-modal-head">
+          <h2 id="product-image-dialog-title">{items.find(item=>item.id===imageProductId)?.name??'পণ্য'} — ছবি</h2>
+          <button type="button" className="secondary" autoFocus onClick={()=>setImageProductId(null)}>বন্ধ</button>
+        </div>
+        <ProductImageEditor shopId={shopId} productId={imageProductId} onChange={()=>{setImageRevision(v=>v+1);void reload();onSaved?.();}}/>
+      </div>
+    </div>,document.body)}
     {adjusting&&<div className="stock-modal-backdrop" role="dialog" aria-label="স্টক সমন্বয়"><div className="stock-modal"><h2>{adjusting.name} — স্টক সমন্বয়</h2><p>বর্তমান স্টক: {adjusting.stockOnHand} পিস</p><form className="tool-fields" onSubmit={e=>void adjustStock(e)}>
       <label>পরিবর্তনের ধরন<select value={movementKind} onChange={e=>setMovementKind(e.target.value as 'IN'|'OUT'|'CORRECTION')}><option value="IN">স্টক যোগ করুন</option><option value="OUT">স্টক বাদ দিন</option><option value="CORRECTION">সঠিক মোট স্টক সেট করুন</option></select></label>
       <label>{movementKind==='CORRECTION'?'সঠিক মোট স্টক':'পিস সংখ্যা'}<input required aria-label="স্টক পিস সংখ্যা" type="number" min={movementKind==='CORRECTION'?'0':'1'} max="1000000000" step="1" value={movementQty} onChange={e=>setMovementQty(e.target.value)}/></label>

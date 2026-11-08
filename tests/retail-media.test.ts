@@ -60,6 +60,18 @@ test('real decoder rejects corrupt raster, oversized decoded dimensions and norm
     (e:unknown)=>e instanceof MediaError && e.code==='IMAGE_CONTENT_MISMATCH');
 });
 
+test('noisy real WebP re-encode adapts output quality/size rather than rejecting',async()=>{
+  const {default:sharp}=await import('sharp');
+  const random= randomBytes(2000*1500*3);
+  const source=await sharp(random,{raw:{width:2000,height:1500,channels:3}})
+    .webp({quality:82,effort:2}).toBuffer();
+  assert.ok(source.length<MEDIA_MAX_UPLOAD_BYTES,'noisy source remains inside upload policy');
+  const saved=await normalizeImage(source,'image/webp');
+  assert.ok(saved.bytes.length<=512*1024,'stored output must remain at most 512 KiB');
+  assert.ok(saved.width<=1024&&saved.height<=1024);
+  assert.equal((await sharp(saved.bytes).metadata()).format,'webp');
+});
+
 test('isolated QA PostgreSQL: owner mutations, tenant reads, RLS, retry, replace, remove, failure',async t=>{
   const ownerUrl=process.env.R02_QA_OWNER_URL;
   const appUrl=process.env.R02_QA_APP_URL;

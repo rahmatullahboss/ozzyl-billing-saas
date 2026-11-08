@@ -10,6 +10,16 @@
 .retail-image-danger{color:#b42318;border-color:#f6cdc9}
 .retail-image-minor{background:#f6f8fb}
 .retail-image-controls button:disabled{opacity:.55;cursor:not-allowed}
+.retail-image-choose.disabled{opacity:.55;pointer-events:none;cursor:not-allowed}
+.retail-image-compression{margin:0;display:flex;align-items:center;flex-wrap:wrap;gap:6px;font-size:13px;font-weight:600;color:#147454;overflow-wrap:anywhere}
+.stock-modal.product-image-modal{width:min(520px,100%);max-height:calc(100dvh - 28px);overflow-y:auto;box-sizing:border-box}
+.product-image-modal .stock-modal-head{margin-bottom:18px}
+.product-image-modal .stock-modal-head h2{font-size:1.15rem;line-height:1.5;min-width:0;overflow-wrap:anywhere}
+.product-image-modal .retail-image-editor{max-width:none;width:100%;box-sizing:border-box}
+.product-image-modal .retail-image-frame{width:100%;max-width:none;aspect-ratio:1.65;box-sizing:border-box}
+.product-image-modal .retail-image-feedback{align-items:flex-start;overflow-wrap:anywhere}
+.product-image-modal .retail-image-feedback svg{flex:none}
+
 .retail-image-input:focus-visible+.retail-image-choose,.retail-image-choose:focus-visible,.retail-image-controls button:focus-visible{outline:3px solid #96bdff;outline-offset:3px}
 .retail-image-help{font-size:12px;line-height:1.5;color:#6c7d90;margin:0}
 .retail-image-feedback{border-radius:9px;padding:9px 11px;font-size:13px;display:flex;gap:7px;align-items:center;margin:0}

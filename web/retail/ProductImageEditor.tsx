@@ -1,6 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {Camera, CheckCircle2, Image as ImageIcon, LoaderCircle, Trash2, UploadCloud, XCircle} from 'lucide-react';
 import './product-image.css';
+import {compressProductImage} from './client-image-compression.js';
 
 export type ProductImageMeta = {
   url: string;
@@ -18,8 +19,6 @@ export type ProductImageEditorProps = {
   initialImage?: ProductImageMeta | null;
   onChange?: (image: ProductImageMeta | null) => void;
 };
-const MAX_BYTES = 4 * 1024 * 1024;
-const ACCEPTED = new Set(['image/jpeg','image/png','image/webp']);
 const apiPath = (shopId: string, productId: string) =>
   '/api/shops/' + encodeURIComponent(shopId) + '/products/' + encodeURIComponent(productId) + '/image';
 type Feedback = {kind:'success'|'error';message:string} | null;
@@ -39,18 +38,22 @@ export function ProductImageEditor({shopId,productId,readOnly=false,initialImage
   const [file,setFile] = useState<File|null>(null);
   const [preview,setPreview] = useState('');
   const [busy,setBusy] = useState(false);
+  const [processing,setProcessing] = useState(false);
+  const [compression,setCompression] = useState<{original:number;compressed:number}|null>(null);
   const [progress,setProgress] = useState(0);
   const [feedback,setFeedback] = useState<Feedback>(null);
   const input=useRef<HTMLInputElement|null>(null);
   const xhr=useRef<XMLHttpRequest|null>(null);
   const uploadRetry=useRef<{file:File;key:string}|null>(null);
   const removeRetry=useRef<string|null>(null);
+  const selectionToken=useRef(0);
   const base = apiPath(shopId,productId);
   const imageSrc = image ? base + '?v=' + encodeURIComponent(image.version) : '';
 
   useEffect(()=>{
     let cancelled=false;
-    setFile(null);setPreview('');setFeedback(null);setImage(initialImage??null);
+    selectionToken.current++;
+    setFile(null);setPreview('');setFeedback(null);setProcessing(false);setCompression(null);setImage(initialImage??null);
     fetch(base+'/meta',{credentials:'same-origin'})
       .then(async r=>{
         const data=await r.json().catch(()=>({}));
@@ -58,7 +61,7 @@ export function ProductImageEditor({shopId,productId,readOnly=false,initialImage
         return data as {image:ProductImageMeta|null};
       }).then(data=>{if(!cancelled)setImage(data.image);})
       .catch(e=>{if(!cancelled)setFeedback({kind:'error',message:(e as Error).message})});
-    return ()=>{cancelled=true;xhr.current?.abort();xhr.current=null;};
+    return ()=>{cancelled=true;selectionToken.current++;xhr.current?.abort();xhr.current=null;};
   },[shopId,productId]);
   useEffect(()=>{
     if(!file){setPreview('');return;}
@@ -67,18 +70,27 @@ export function ProductImageEditor({shopId,productId,readOnly=false,initialImage
     return ()=>URL.revokeObjectURL(objectURL);
   },[file]);
 
-  function choose(candidate:File|null) {
-    setFeedback(null);setProgress(0);
-    if(!candidate){setFile(null);return;}
-    if(!ACCEPTED.has(candidate.type)){setFeedback({kind:'error',message:'শুধু JPEG, PNG বা WebP ছবি নির্বাচন করুন'});return;}
-    if(candidate.size===0||candidate.size>MAX_BYTES){setFeedback({kind:'error',message:'ছবিটি সর্বোচ্চ ৪ মেগাবাইট হতে হবে'});return;}
+  async function choose(candidate:File|null) {
+    const sequence=++selectionToken.current;
+    setFeedback(null);setProgress(0);setFile(null);setCompression(null);
+    if(!candidate)return;
+    setProcessing(true);
     uploadRetry.current=null;removeRetry.current=null;
-    setFile(candidate);
+    try {
+      const compressed=await compressProductImage(candidate);
+      if(sequence!==selectionToken.current)return;
+      setFile(compressed);
+      setCompression({original:candidate.size,compressed:compressed.size});
+    }catch(error){
+      if(sequence===selectionToken.current)setFeedback({kind:'error',message:(error as Error).message});
+    }finally{
+      if(sequence===selectionToken.current)setProcessing(false);
+    }
   }
-  function clearSelection(){setFile(null);setProgress(0);uploadRetry.current=null;if(input.current)input.current.value='';}
+  function clearSelection(){selectionToken.current++;setFile(null);setCompression(null);setProcessing(false);setProgress(0);uploadRetry.current=null;if(input.current)input.current.value='';}
 
   async function upload() {
-    if(!file||busy||readOnly)return;
+    if(!file||busy||processing||readOnly)return;
     setBusy(true);setProgress(0);setFeedback(null);
     const requestKey=uploadRetry.current?.file===file?uploadRetry.current.key:crypto.randomUUID();
     uploadRetry.current={file,key:requestKey};
@@ -131,33 +143,37 @@ export function ProductImageEditor({shopId,productId,readOnly=false,initialImage
       {preview?<img src={preview} alt="নির্বাচিত পণ্যের ছবি"/>:
         imageSrc?<img src={imageSrc} alt="পণ্যের সংরক্ষিত ছবি" loading="lazy" decoding="async"/>:
         <div className="retail-image-empty"><ImageIcon size={34} strokeWidth={1.5}/><span>পণ্যের ছবি নেই</span></div>}
-      {busy&&<div className="retail-image-loading"><LoaderCircle className="retail-image-spin" size={25}/><span>{progress?progress+'%':'প্রসেস হচ্ছে…'}</span></div>}
+      {(busy||processing)&&<div className="retail-image-loading"><LoaderCircle className="retail-image-spin" size={25}/><span>{processing?'ব্রাউজারে WebP কম্প্রেস হচ্ছে…':progress?progress+'% আপলোড হয়েছে':'ছবি সেভ হচ্ছে…'}</span></div>}
     </div>
     {!readOnly&&<div className="retail-image-controls">
       <input ref={input} className="retail-image-input" id={'product-image-'+productId}
         type="file" accept="image/jpeg,image/png,image/webp" aria-label="পণ্যের ছবি নির্বাচন করুন"
-        disabled={busy} onChange={event=>choose(event.target.files?.[0]??null)}/>
-      <label className="retail-image-choose" htmlFor={'product-image-'+productId}>
+        disabled={busy||processing} onChange={event=>{const selected=event.currentTarget.files?.[0]??null;event.currentTarget.value='';void choose(selected);}}/>
+      <label className={'retail-image-choose'+(busy||processing?' disabled':'')} htmlFor={'product-image-'+productId}>
         <Camera size={16}/> {image?'ছবি পরিবর্তন করুন':'ছবি নির্বাচন করুন'}
       </label>
-      {file&&<button type="button" disabled={busy} className="retail-image-primary" onClick={()=>void upload()}>
+      {file&&<button type="button" disabled={busy||processing} className="retail-image-primary" onClick={()=>void upload()}>
         <UploadCloud size={16}/> আপলোড করুন
       </button>}
-      {file&&<button type="button" disabled={busy} className="retail-image-minor" onClick={clearSelection}>
+      {file&&<button type="button" disabled={busy||processing} className="retail-image-minor" onClick={clearSelection}>
         <XCircle size={15}/> বাতিল
       </button>}
-      {image&&!file&&<button type="button" disabled={busy} className="retail-image-danger" onClick={()=>void removeImage()}>
+      {image&&!file&&<button type="button" disabled={busy||processing} className="retail-image-danger" onClick={()=>void removeImage()}>
         <Trash2 size={15}/> ছবি সরান
       </button>}
       {busy&&<div className="retail-image-progress" aria-label="আপলোডের অগ্রগতি" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress}>
         <span style={{width:progress+'%'}}/>
       </div>}
     </div>}
+    {compression&&file&&<p className="retail-image-compression" role="status">
+      <CheckCircle2 size={16}/> WebP প্রস্তুত · {(compression.original/1024).toFixed(0)} KB → {(compression.compressed/1024).toFixed(0)} KB
+      {' · '+Math.max(0,Math.round((1-compression.compressed/compression.original)*100))+'% কম'}
+    </p>}
     {feedback&&<p className={'retail-image-feedback '+feedback.kind} role={feedback.kind==='error'?'alert':'status'}>
       {feedback.kind==='success'?<CheckCircle2 size={16}/>:<XCircle size={16}/>}
       {feedback.message}
     </p>}
-    {!readOnly&&<p className="retail-image-help">JPEG, PNG বা WebP · সর্বোচ্চ ৪ MB · ছবি স্বয়ংক্রিয়ভাবে ছোট WebP-তে রূপান্তর হবে</p>}
+    {!readOnly&&<p className="retail-image-help">JPEG, PNG বা WebP · মূল ছবি সর্বোচ্চ ২৪ MB · ব্রাউজারেই WebP (সর্বোচ্চ ১০২৪px, ৫১২ KB) হয়ে তারপর আপলোড হবে</p>}
   </div>;
 }
 export default ProductImageEditor;
