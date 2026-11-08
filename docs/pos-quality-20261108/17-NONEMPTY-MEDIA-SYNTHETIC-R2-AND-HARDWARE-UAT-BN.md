@@ -10,6 +10,11 @@ Date: **2026-11-08 (Asia/Dhaka)**. Status: **SYNTHETIC NONEMPTY MEDIA PASS; LIVE
 - The production media directory and merchant database were not modified. The QA R2 object is intentionally a separate synthetic backup, not a merchant image.
 - The replay **does not** verify restoration of a real merchant's media objects **and matching live product_media metadata**. Last production backups included **0 actual objects/0 active metadata references**, so production nonempty restore remains uncertified.
 - Separately reran `OZZYL_RETAIL_BROWSER_QA=product npx tsx scripts/verify-retail-qa.ts`: local disposable PostgreSQL migration twice PASS (24 applied, then 24 skipped), snapshot restore (28 tables/22 forced-RLS) PASS, Chrome **2/2 PASS**: CSV Import and branded invoice/print-format preview. Browser screenshot/print-format PASS is **NOT** an actual paper feed, cutter, printer driver, USB/BLE or Bangla glyph physical-device PASS.
+- Additional targeted print/browser regression (local-only, randomized disposable PostgreSQL per invocation) using `POS_RELEASE_STAGE=browser ... npx tsx scripts/verify-pos-isolated-release.ts`:
+  - Batch 2 (`bluetooth-printer.spec.ts` + `catalog-import.spec.ts`) **2 spec files PASS**. Mock BLE pairing/raster transport, 58/80 printer payload widths and disconnect/retry behavior; it does NOT connect to a real printer.
+  - Batch 8 (`invoice-studio.spec.ts` + `landing.spec.ts`) **2 spec files PASS**. Includes settings-saved invoice templates, 50-line Bengali invoice on A4/A5/POS58 and browser print-size checks; it does NOT certify physical print output.
+  - Batch 10 (`platform.spec.ts` + `pos-thermal-polish.spec.ts`) **2 spec files PASS**. Includes 8 distinct 58/80 thermal receipt raster templates at 384/576 dots and browser clipping checks; not a real paper/cutter test.
+  - Combined **6/6 targeted spec files PASS**, each run with canonical local migration/grants/forced-RLS preflight. No new product, financial, database, customer, or media changes in production.
 - A prior postdeploy production-copy verification of PostgreSQL source, tenant RLS and 7/7 financial integrity checks remains distinct and is not replaced by this media-only rehearsal.
 
 ## Current release unchanged
