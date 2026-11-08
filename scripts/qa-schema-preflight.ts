@@ -16,7 +16,8 @@ if(process.env.NODE_ENV==='production'||
    !allowedHost(app.hostname)||!allowedHost(owner.hostname)||
    app.port!=='55492'||owner.port!=='55492'||
    app.username!=='ozzyl_app'||owner.username!=='ozzyl_owner'||
-   databaseName!==ownerDb||!databaseName.startsWith('ozzyl_billing')){
+   databaseName!==ownerDb||
+   !(databaseName.startsWith('ozzyl_billing')||/^ozzyl_r08_qa_[a-f0-9]{16}$/.test(databaseName))){
   throw new Error('QA migration is restricted to the dedicated local PostgreSQL instance on loopback port 55492');
 }
 
