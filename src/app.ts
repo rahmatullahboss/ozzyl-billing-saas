@@ -727,15 +727,39 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   app.get('/api/shops/:shopId/products',async request=>{
     const {shopId}=idParams.parse(request.params);
     const actor=await requireShop(request,shopId);
-    const {search,limit}=z.object({search:z.string().trim().max(100).default(''),limit:z.coerce.number().int().min(1).max(500).default(200)}).parse(request.query);
+    const {search,limit,offset,status,summary}=z.object({
+      search:z.string().trim().max(100).default(''),
+      limit:z.coerce.number().int().min(1).max(500).default(200),
+      offset:z.coerce.number().int().min(0).max(100000).default(0),
+      status:z.enum(['all','active','inactive']).default('all'),
+      summary:z.enum(['0','1']).default('0')
+    }).parse(request.query);
     return scopedTx(shopId,async tx=>{
+      const owner=actor.role==='OWNER';
+      const pageSize=Math.min(limit,owner?500:200);
+      // Cashier access stays ACTIVE-only and at most 200 items per request.
+      const productStatus=owner?status:'active';
+      const scope=" FROM catalog_products WHERE shop_id=$1 AND ($2::text='' OR name ILIKE '%'||$2||'%' OR sku ILIKE '%'||$2||'%' OR barcode_code ILIKE '%'||$2||'%')"+
+        " AND ($3::text='all' OR ($3::text='active' AND active=true) OR ($3::text='inactive' AND active=false))";
       const result=await tx.query(
-        "SELECT id,name,sku,unit_price_minor,active,track_stock,stock_on_hand,reserved_pieces,barcode_code,category_id"+(actor.role==='OWNER'?',cost_price_minor':'')+
-          " FROM catalog_products WHERE shop_id=$1 AND ($2::text='' OR name ILIKE '%'||$2||'%' OR sku ILIKE '%'||$2||'%') AND ($3::boolean OR active=true) ORDER BY active DESC,name ASC LIMIT $4",
-        [shopId,search,actor.role==='OWNER',Math.min(limit,actor.role==='OWNER'?500:200)]
+        "SELECT id,name,sku,unit_price_minor,active,track_stock,stock_on_hand,reserved_pieces,barcode_code,category_id"+(owner?',cost_price_minor':'')+
+          scope+" ORDER BY active DESC,name ASC,id ASC LIMIT $4 OFFSET $5",
+        [shopId,search,productStatus,pageSize+1,offset]
       );
-      return {products:result.rows.map(x=>({id:x.id,name:x.name,sku:x.sku??'',unitPriceMinor:Number(x.unit_price_minor),active:x.active,trackStock:x.track_stock,stockOnHand:Number(x.stock_on_hand),reservedPieces:Number(x.reserved_pieces),availablePieces:Number(x.stock_on_hand)-Number(x.reserved_pieces),barcodeCode:x.barcode_code,categoryId:x.category_id??null,
-          ...(actor.role==='OWNER'?{costPriceMinor:x.cost_price_minor===null?null:Number(x.cost_price_minor)}:{})}))};
+      const rows=result.rows.slice(0,pageSize);
+      const hasMore=result.rows.length>pageSize;
+      let totals:{totalCount:number;activeCount:number;trackedCount:number;matchingCount:number}|undefined;
+      if(owner&&summary==='1'){
+        const [overview,matching]=await Promise.all([
+          tx.query("SELECT count(*)::int AS total,count(*) FILTER(WHERE active=true)::int AS active,count(*) FILTER(WHERE track_stock=true)::int AS tracked FROM catalog_products WHERE shop_id=$1",[shopId]),
+          tx.query("SELECT count(*)::int AS count"+scope,[shopId,search,productStatus])
+        ]);
+        totals={totalCount:Number(overview.rows[0].total),activeCount:Number(overview.rows[0].active),
+          trackedCount:Number(overview.rows[0].tracked),matchingCount:Number(matching.rows[0].count)};
+      }
+      return {products:rows.map(x=>({id:x.id,name:x.name,sku:x.sku??'',unitPriceMinor:Number(x.unit_price_minor),active:x.active,trackStock:x.track_stock,stockOnHand:Number(x.stock_on_hand),reservedPieces:Number(x.reserved_pieces),availablePieces:Number(x.stock_on_hand)-Number(x.reserved_pieces),barcodeCode:x.barcode_code,categoryId:x.category_id??null,
+          ...(owner?{costPriceMinor:x.cost_price_minor===null?null:Number(x.cost_price_minor)}:{})})),
+        hasMore,nextOffset:hasMore?offset+pageSize:null,...(totals??{})};
     });
   });
   app.post('/api/shops/:shopId/products',async(request,reply)=>{
@@ -767,7 +791,11 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       });
       return reply.code(201).send({id:created.rows[0].id,barcodeCode:created.rows[0].barcode_code});
     }catch(e){
-      if((e as {code?:string}).code==='23505')bad('PRODUCT_EXISTS','এই নামের পণ্য আগেই সেভ করা আছে',409);
+      if((e as {code?:string}).code==='23505'){
+        if((e as {constraint?:string}).constraint==='catalog_products_shop_sku_normalized_key')
+          bad('SKU_EXISTS','এই দোকানে একই SKU আগে থেকে রয়েছে',409);
+        bad('PRODUCT_EXISTS','এই নামের পণ্য আগেই সেভ করা আছে',409);
+      }
       throw e;
     }
   });
@@ -812,7 +840,11 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       if(!updated.rowCount)bad('PRODUCT_NOT_FOUND','পণ্যটি পাওয়া যায়নি',404);
       return {ok:true};
     }catch(e){
-      if((e as {code?:string}).code==='23505')bad('PRODUCT_EXISTS','এই নামের পণ্য আগেই সেভ করা আছে',409);
+      if((e as {code?:string}).code==='23505'){
+        if((e as {constraint?:string}).constraint==='catalog_products_shop_sku_normalized_key')
+          bad('SKU_EXISTS','এই দোকানে একই SKU আগে থেকে রয়েছে',409);
+        bad('PRODUCT_EXISTS','এই নামের পণ্য আগেই সেভ করা আছে',409);
+      }
       throw e;
     }
   });

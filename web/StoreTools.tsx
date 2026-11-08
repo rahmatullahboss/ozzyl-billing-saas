@@ -64,17 +64,47 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
   const [filter,setFilter]=useState('');
   const [csvOpen,setCsvOpen]=useState(false);
   const [statusFilter,setStatusFilter]=useState<'all'|'active'|'inactive'>('all');
+  const [pageBusy,setPageBusy]=useState(false),[hasMore,setHasMore]=useState(false);
+  const [listSummary,setListSummary]=useState<{totalCount:number;activeCount:number;trackedCount:number;matchingCount:number}|null>(null);
+  const pageRequest=useRef(0),loadMoreFlight=useRef(false);
+  const searchKey=shopId+'|'+filter.trim().toLocaleLowerCase()+'|'+statusFilter;
+  const currentSearchKey=useRef(searchKey);
+  currentSearchKey.current=searchKey;
   const [formOpen,setFormOpen]=useState(()=>typeof window==='undefined'||!window.matchMedia('(max-width:680px)').matches);
   const formRef=useRef<HTMLElement|null>(null);
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
   const pendingAdjustment=useRef<{productId:string;key:string;body:{kind:'IN'|'OUT'|'CORRECTION';quantity:number;reason:string}}|null>(null);
-  async function reload(){
-    const result=await storeFetch<{products:ShopProduct[]}>('/shops/'+shopId+'/products?limit=500');
-    setItems(result.products);
+  async function loadPage(append=false){
+    if(append&&(pageBusy||loadMoreFlight.current||!hasMore))return;
+    const seq=append?pageRequest.current:++pageRequest.current;
+    const queryAtStart=searchKey;
+    if(append)loadMoreFlight.current=true;
+    setPageBusy(true);
+    try{
+      const offset=append?items.length:0;
+      const params=new URLSearchParams({limit:'100',offset:String(offset),search:filter.trim(),status:statusFilter,summary:'1'});
+      const result=await storeFetch<{products:ShopProduct[];hasMore:boolean;totalCount:number;activeCount:number;trackedCount:number;matchingCount:number}>(
+        '/shops/'+shopId+'/products?'+params.toString());
+      if(seq!==pageRequest.current||queryAtStart!==currentSearchKey.current)return;
+      setItems(previous=>append?[...previous,...result.products]:result.products);
+      if(!append)setSelected([]);
+      setHasMore(result.hasMore);
+      setListSummary({totalCount:result.totalCount,activeCount:result.activeCount,trackedCount:result.trackedCount,matchingCount:result.matchingCount});
+    }catch(e){
+      if(seq===pageRequest.current&&queryAtStart===currentSearchKey.current)setError((e as Error).message);
+    }finally{
+      if(seq===pageRequest.current&&queryAtStart===currentSearchKey.current)setPageBusy(false);
+      if(append)loadMoreFlight.current=false;
+    }
   }
+  async function reload(){await loadPage(false);}
   useEffect(()=>{
-    setItems([]);setCategories([]);
-    void reload().catch(e=>setError(e.message));
+    setItems([]);setHasMore(false);setSelected([]);setListSummary(null);
+    const task=setTimeout(()=>{void reload();},filter.trim()?250:0);
+    return ()=>{clearTimeout(task);pageRequest.current++;};
+  },[shopId,filter,statusFilter]);
+  useEffect(()=>{
+    setCategories([]);
     void storeFetch<{categories:CatalogCategory[]}>('/shops/'+shopId+'/retail/categories')
       .then(result=>setCategories(result.categories)).catch(e=>setError(e.message));
   },[shopId]);
@@ -106,9 +136,11 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
       await reload();onSaved?.();
     }catch(e){setError((e as Error).message);}
   }
-  const filtered=items.filter(p=>(p.name+' '+p.sku+' '+p.barcodeCode).toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase()) && (statusFilter==='all'||(statusFilter==='active'?p.active:!p.active)));
-  const activeCount=items.filter(p=>p.active).length;
-  const trackedCount=items.filter(p=>p.trackStock).length;
+  // The server filters across the full shop catalog; local filtering misses rows beyond page 1.
+  const filtered=items;
+  const activeCount=listSummary?.activeCount??items.filter(p=>p.active).length;
+  const trackedCount=listSummary?.trackedCount??items.filter(p=>p.trackStock).length;
+  const totalCount=listSummary?.totalCount??items.length;
   function beginEdit(p:ShopProduct){
     setEditing(p.id);setName(p.name);setSku(p.sku);setPrice(priceText(p.unitPriceMinor));setCostPrice(p.costPriceMinor==null?'':priceText(p.costPriceMinor));setCategoryId(p.categoryId??'');setTrackStock(p.trackStock);
     setConfirmStockResume(false);setError('');setNotice('');setFormOpen(true);
@@ -136,7 +168,7 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
   }
   return <div className="catalog-workspace">
     <div className="catalog-overview" aria-label="পণ্যের সংক্ষিপ্ত তথ্য">
-      <div className="catalog-overview-card"><span className="catalog-overview-icon"><Boxes size={20}/></span><div><small>মোট পণ্য</small><strong>{items.length}</strong></div></div>
+      <div className="catalog-overview-card"><span className="catalog-overview-icon"><Boxes size={20}/></span><div><small>মোট পণ্য</small><strong>{totalCount}</strong></div></div>
       <div className="catalog-overview-card"><span className="catalog-overview-icon"><PackageCheck size={20}/></span><div><small>চালু পণ্য</small><strong>{activeCount}</strong></div></div>
       <div className="catalog-overview-card"><span className="catalog-overview-icon"><Barcode size={20}/></span><div><small>স্টক ট্র্যাকিং</small><strong>{trackedCount}</strong></div></div>
     </div>
@@ -203,15 +235,15 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
               <p className="catalog-heading-description">পণ্য খুঁজুন, সম্পাদনা করুন বা বারকোড প্রিন্ট করুন।</p>
             </div>
           </div>
-          <span className="catalog-results-count">{filtered.length} টি দেখাচ্ছে</span>
+          <span className="catalog-results-count">{filtered.length} / {listSummary?.matchingCount??filtered.length} টি দেখাচ্ছে</span>
         </div>
         {(!formOpen)&&<button type="button" className="catalog-new-mobile primary" onClick={()=>{setFormOpen(true);window.requestAnimationFrame(()=>formRef.current?.scrollIntoView({behavior:'smooth',block:'start'}));}}><Plus size={17}/>নতুন পণ্য যোগ করুন</button>}
         <label className="catalog-search-field"><Search size={18}/><input className="catalog-search" aria-label="পণ্য খুঁজুন" placeholder="নাম, SKU বা বারকোড দিয়ে খুঁজুন…" value={filter} onChange={e=>setFilter(e.target.value)}/></label>
         <div className="catalog-filter-row" role="group" aria-label="পণ্যের অবস্থা অনুযায়ী ফিল্টার">
           <span className="catalog-filter-caption"><SlidersHorizontal size={15}/> ফিল্টার</span>
-          <button type="button" className={statusFilter==='all'?'active':''} aria-pressed={statusFilter==='all'} onClick={()=>setStatusFilter('all')}>সব ({items.length})</button>
+          <button type="button" className={statusFilter==='all'?'active':''} aria-pressed={statusFilter==='all'} onClick={()=>setStatusFilter('all')}>সব ({totalCount})</button>
           <button type="button" className={statusFilter==='active'?'active':''} aria-pressed={statusFilter==='active'} onClick={()=>setStatusFilter('active')}>চালু ({activeCount})</button>
-          <button type="button" className={statusFilter==='inactive'?'active':''} aria-pressed={statusFilter==='inactive'} onClick={()=>setStatusFilter('inactive')}>বন্ধ ({items.length-activeCount})</button>
+          <button type="button" className={statusFilter==='inactive'?'active':''} aria-pressed={statusFilter==='inactive'} onClick={()=>setStatusFilter('inactive')}>বন্ধ ({totalCount-activeCount})</button>
         </div>
         <div className="stock-batch-list catalog-batch-toolbar">
           <span className="catalog-selection-count">{selected.length}টি নির্বাচিত</span>
@@ -245,8 +277,12 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
               <button type="button" className="text-btn" onClick={()=>void toggle(p)}>{p.active?<PackageX size={15}/>:<Check size={15}/>} {p.active?'বন্ধ':'চালু'}</button>
             </div>
           </article>)}
-          {filtered.length===0&&<div className="catalog-empty"><Boxes size={27}/><strong>{items.length===0?'এখনো কোনো পণ্য নেই':'কোনো পণ্য পাওয়া যায়নি'}</strong><p>{items.length===0?'নতুন পণ্য যোগ করলে এখানে দেখাবে।':'অন্য নাম বা ফিল্টার দিয়ে চেষ্টা করুন।'}</p></div>}
+          {pageBusy&&<p role="status">পণ্য তালিকা লোড হচ্ছে…</p>}
+          {!pageBusy&&filtered.length===0&&<div className="catalog-empty"><Boxes size={27}/><strong>{items.length===0?'এখনো কোনো পণ্য নেই':'কোনো পণ্য পাওয়া যায়নি'}</strong><p>{items.length===0?'নতুন পণ্য যোগ করলে এখানে দেখাবে।':'অন্য নাম বা ফিল্টার দিয়ে চেষ্টা করুন।'}</p></div>}
         </div>
+        {hasMore&&<button type="button" className="secondary catalog-more" disabled={pageBusy}
+          onClick={()=>{void loadPage(true);}}>{pageBusy?'পণ্য লোড হচ্ছে…':'আরও পণ্য দেখুন'}</button>}
+        {!hasMore&&items.length>0&&<small className="catalog-results-count" role="status">এই অনুসন্ধানের সব পণ্য দেখানো হয়েছে।</small>}
       </section>
     </div>
     {imageProductId&&<div className="stock-modal-backdrop" role="dialog" aria-modal="true" aria-label="পণ্যের ছবি সম্পাদনা"><div className="stock-modal"><button type="button" className="secondary" onClick={()=>setImageProductId(null)}>বন্ধ</button><ProductImageEditor shopId={shopId} productId={imageProductId} onChange={()=>{setImageRevision(v=>v+1);void reload();onSaved?.();}}/></div></div>}

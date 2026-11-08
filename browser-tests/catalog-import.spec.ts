@@ -54,4 +54,23 @@ test('owner CSV product import: preview, atomic stock, generated barcode, invali
   await expect(page.getByText(/প্রিন্টার পরীক্ষার ধাপ সফটওয়্যার স্বয়ংক্রিয়ভাবে সফল দেখায় না/)).toBeVisible();
   await page.getByRole('button',{name:'পণ্য যোগ'}).click();
   await expect(page.getByRole('heading',{name:'সেভ করা পণ্য'})).toBeVisible();
+
+  // Paging must not hide products beyond the first 100; searches query the full shop.
+  await page.getByRole('button',{name:'CSV দিয়ে পণ্য আমদানি করুন'}).click();
+  const bulkCsv='name,sku,unit_price,track_stock,initial_stock,cost_price,category\n'+
+    Array.from({length:140},(_,i)=>'CSV PAGE '+String(i).padStart(3,'0')+' '+tag+
+      ',PAGE-'+tag+'-'+i+',10.00,false,0,,').join('\n')+'\n';
+  await page.locator('.catalog-csv-file input[type=file]').setInputFiles({
+    name:'bulk.csv',mimeType:'text/csv',buffer:Buffer.from(bulkCsv)
+  });
+  await expect(page.getByRole('button',{name:'আমদানি নিশ্চিত করুন (140)'})).toBeEnabled();
+  await page.getByRole('button',{name:'আমদানি নিশ্চিত করুন (140)'}).click();
+  await expect(page.getByText(/পণ্য আমদানি সফল: 140টি পণ্য/)).toBeVisible({timeout:20000});
+  await expect(page.locator('.catalog-item')).toHaveCount(100);
+  await expect(page.getByRole('button',{name:'আরও পণ্য দেখুন'})).toBeVisible();
+  await page.getByRole('button',{name:'আরও পণ্য দেখুন'}).click();
+  await expect(page.locator('.catalog-item')).toHaveCount(142);
+  await page.getByLabel('পণ্য খুঁজুন').fill('PAGE-'+tag+'-139');
+  await expect(page.locator('.catalog-item')).toHaveCount(1,{timeout:12000});
+  await expect(page.locator('.catalog-item').first()).toContainText('PAGE-'+tag+'-139');
 });

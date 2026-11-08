@@ -117,6 +117,60 @@ test('CSV import: native PostgreSQL, exactly-once, roles, RLS, stock, duplicate 
     assert.equal(cashierList.json().products.length,200,'cashier limit remains capped at 200');
     assert.ok(cashierList.json().products.every((p:{costPriceMinor?:number})=>p.costPriceMinor===undefined),
       'cashier still cannot view owner-only cost prices');
+    // Regular Add/Edit and CSV must all honor the same normalized per-shop SKU constraint.
+    const postProduct=(name:string,code:string)=>app.inject({
+      method:'POST',url:'/api/shops/'+shopA+'/products',
+      headers:{cookie:a.cookie,'x-ozzyl-client':'1'},
+      payload:{name,sku:code,unitPriceMinor:1000,active:true,trackStock:false}
+    });
+    const dupNormal=await postProduct('Duplicate SKU from normal add '+suffix,'  note-'+suffix.toUpperCase()+'  ');
+    assert.equal(dupNormal.statusCode,409,dupNormal.body);
+    assert.equal(dupNormal.json().code,'SKU_EXISTS');
+    const duplicateEdit=await app.inject({
+      method:'PATCH',url:'/api/shops/'+shopA+'/products/'+first.json().products[1].id,
+      headers:{cookie:a.cookie,'x-ozzyl-client':'1'},
+      payload:{name:'পরীক্ষা কলম '+suffix,sku:' NoTe-'+suffix+' ',unitPriceMinor:1500,active:true,trackStock:false}
+    });
+    assert.equal(duplicateEdit.statusCode,409,duplicateEdit.body);
+    assert.equal(duplicateEdit.json().code,'SKU_EXISTS');
+    const dupCsv=await send(a,shopA,{items:[{...mkItem('CSV duplicate SKU '+suffix,' nOtE-'+suffix+' '),categoryId:null}]},key());
+    assert.equal(dupCsv.statusCode,409,dupCsv.body);
+
+    // Large-shop catalog is server filtered and paged; never load 650 images/rows at once.
+    await db.query(
+      "INSERT INTO catalog_products(shop_id,name,sku,unit_price_minor,active,track_stock,stock_on_hand)"+
+      " SELECT $1,'QA PAGE '||$2::text||' '||g::text,'PAGE-'||$2::text||'-'||g::text,1000,true,false,0 FROM generate_series(1,400) AS g",
+      [shopA,suffix]
+    );
+    const list=(url:string,session=a)=>app.inject({method:'GET',url:'/api/shops/'+shopA+'/products'+url,
+      headers:{cookie:session.cookie}});
+    const firstPage=await list('?limit=100&offset=0&status=all&summary=1');
+    assert.equal(firstPage.statusCode,200,firstPage.body);
+    assert.equal(firstPage.json().products.length,100);
+    assert.equal(firstPage.json().hasMore,true);
+    assert.equal(firstPage.json().nextOffset,100);
+    assert.equal(firstPage.json().totalCount,653);
+    assert.equal(firstPage.json().matchingCount,653);
+    assert.equal(firstPage.json().trackedCount,1);
+    const finalPage=await list('?limit=200&offset=600&status=all&summary=1');
+    assert.equal(finalPage.statusCode,200,finalPage.body);
+    assert.equal(finalPage.json().products.length,53);
+    assert.equal(finalPage.json().hasMore,false);
+    const found=await list('?search='+encodeURIComponent('PAGE-'+suffix+'-400')+'&status=all&summary=1');
+    assert.equal(found.statusCode,200,found.body);
+    assert.equal(found.json().matchingCount,1);
+    assert.equal(found.json().products[0].sku,'PAGE-'+suffix+'-400');
+    await db.query("UPDATE catalog_products SET active=false WHERE shop_id=$1 AND sku=$2",
+      [shopA,'PAGE-'+suffix+'-400']);
+    const inactive=await list('?status=inactive&summary=1');
+    assert.equal(inactive.json().products.length,1);
+    assert.equal(inactive.json().totalCount,653);
+    assert.equal(inactive.json().activeCount,652);
+    const cashierInactive=await list('?status=inactive&limit=500&summary=1',cashier);
+    assert.equal(cashierInactive.statusCode,200,cashierInactive.body);
+    assert.equal(cashierInactive.json().products.length,200,'cashier always uses active-only catalog');
+    assert.equal('totalCount' in cashierInactive.json(),false,'owner summary is private');
+    assert.equal(cashierInactive.json().products.some((p:{costPriceMinor?:number})=>p.costPriceMinor!==undefined),false);
     // Another shop can independently use the same name, without seeing the first shop.
     const foreign={items:[{...mkItem('পরীক্ষা খাতা '+suffix,'NOTE-'+suffix),categoryId:null}]};
     assert.equal((await send(b,shopB,foreign,key())).statusCode,201);

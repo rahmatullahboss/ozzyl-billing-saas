@@ -53,10 +53,10 @@ async function main(){
       ['npm','run','db:migrate'],['npm','run','db:migrate'],
       ['npx','tsx','--test','tests/retail-catalog.test.ts'],
       ['npx','tsx','scripts/verify-retail-restore.ts']
-    ] : [['npm','run','db:migrate'],['npm','run','db:migrate'],['npm','test'],['npx','tsx','scripts/verify-retail-restore.ts']];
+    ] : [['npm','run','db:migrate'],['npm','run','db:migrate'],['npm','run','test:serial'],['npx','tsx','scripts/verify-retail-restore.ts']];
     for(const command of commands){
       const result=spawnSync(command[0],[...command.slice(1)],{
-        env,cwd:process.cwd(),stdio:'inherit',timeout:90000
+        env,cwd:process.cwd(),stdio:'inherit',timeout:110000
       });
       if(result.error)throw result.error;
       if(result.status!==0)throw Error('QA failed: '+command.join(' ')+' (status '+result.status+')');

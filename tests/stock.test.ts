@@ -141,7 +141,7 @@ test('PostgreSQL: tracked stock, immutable history, cross-shop scanners, concurr
   const oversell=await send('POST','/api/shops/'+a.id+'/bills',bill([{description:'ট্র্যাকড পানি (নতুন)',quantity:'20',unitPriceMinor:9000,productId:pid}]),cashier,randomUUID());
   assert.equal(oversell.statusCode,409,oversell.body);
   assert.match(oversell.json().message,/১৩|13/);
-  const competing=await send('POST',path,{...productInput,name:'সীমিত স্টক',initialStockPieces:10},a.cookie);
+  const competing=await send('POST',path,{...productInput,name:'সীমিত স্টক',sku:'WATER-LIMITED',initialStockPieces:10},a.cookie);
   assert.equal(competing.statusCode,201,competing.body);
   const cpath='/api/shops/'+a.id+'/bills';
   const in1=bill([{description:'সীমিত স্টক',quantity:'7',unitPriceMinor:3000,productId:competing.json().id}]);

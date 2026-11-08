@@ -130,8 +130,11 @@ export async function registerRetailCatalogImportRoutes(app:FastifyInstance):Pro
       });
       return reply.code(response.replayed?200:201).send(response);
     }catch(e){
-      if(e&&typeof e==='object'&&'code' in e&&(e as {code?:string}).code==='23505')
+      if(e&&typeof e==='object'&&'code' in e&&(e as {code?:string}).code==='23505'){
+        if((e as {constraint?:string}).constraint==='catalog_products_shop_sku_normalized_key')
+          fail(409,'SKU_EXISTS','একই SKU এই দোকানে আগেই রয়েছে');
         fail(409,'PRODUCT_EXISTS','পণ্যের নাম বা বারকোড আগেই রয়েছে');
+      }
       throw e;
     }
   });

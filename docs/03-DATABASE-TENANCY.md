@@ -13,7 +13,7 @@ Tables use `public`. Original proposed `control.*`/`billing.*`, `plans`, `subscr
 | Billing | invoices, invoice_lines, invoice_payments, idempotency_keys, audit_events | Yes, all five |
 | Customer (022 live) | customers; invoice customer_id/name/phone/address snapshots | Yes; shop-scoped forced RLS |
 | Counter | invoice_sequences | Yes, FORCE RLS via migration 024; broader F8 identity/control-plane boundary remains PARTIAL |
-| Catalog/stock | catalog_products, catalog_categories, stock_movements | Yes |
+| Catalog/stock | catalog_products, catalog_categories, stock_movements | Yes — 028 adds shop-local normalized nonblank SKU uniqueness (no new RLS table); release evidence in `docs/pos-quality-20261108/11-LARGE-CATALOG-SKU-RELEASE-BN.md` |
 | Expenses | expense_categories, expenses, expense_payments | Yes |
 | Media | product_media, product_media_events | Yes |
 | Refund/tax | refund_records, shop_tax_policies, invoice_tax_snapshots | Yes |
