@@ -6,6 +6,7 @@ import {usePosKeyboardShortcuts,PosShortcutHints,PosSearchFeedback} from './reta
 import {ProductImageThumbnail} from './retail/ProductImageThumbnail.js';
 import './billing-workspace.css';
 import './billing-mobile.css';
+import './pos-held-drafts.css';
 import {CustomerPicker} from './CustomerPicker.js';
 import type {CustomerDraft} from './customer-api.js';
 
@@ -32,6 +33,10 @@ export type BillingWorkspaceProps={
   busy:boolean;
   locked:boolean;
   postedBillNumber?:string;
+  heldCarts?:Array<{id:string;label:string;itemCount:number;createdAt:string}>;
+  onHold?:()=>void;
+  onResumeHeld?:(id:string)=>void;
+  onDiscardHeld?:(id:string)=>void;
   subscriptionBlocked:boolean;
   onChangeRow:(id:string,key:'description'|'quantity'|'price',value:string)=>void;
   onChooseProduct:(rowId:string,productId:string)=>void;
@@ -88,7 +93,7 @@ function BillingItem({row,index,count,locked,products,onChangeRow,onChooseProduc
 }
 
 export function BillingWorkspace({
-  shopId,customer,onChangeCustomer,rows,products,total,netTotal,discountMode,discountValue,discountMinor,discountError,onDiscountMode,onDiscountValue,method,taxEnabled=false,scanValue,scanBusy,busy,locked:requestLocked,postedBillNumber,subscriptionBlocked,onChangeRow,onChooseProduct,
+  shopId,customer,onChangeCustomer,rows,products,total,netTotal,discountMode,discountValue,discountMinor,discountError,onDiscountMode,onDiscountValue,method,taxEnabled=false,scanValue,scanBusy,busy,locked:requestLocked,postedBillNumber,heldCarts=[],onHold,onResumeHeld,onDiscardHeld,subscriptionBlocked,onChangeRow,onChooseProduct,
   onAddRow,onRemoveRow,onQuickAdd,onChangeMethod,onChangeScan,onScan,onSubmit,onAdvanced,onReset
 }:BillingWorkspaceProps){
   const locked=requestLocked||subscriptionBlocked||!!postedBillNumber;
@@ -224,6 +229,16 @@ export function BillingWorkspace({
           </button>
           <button type="button" className="secondary tracked-option-button" disabled={busy||!!postedBillNumber||subscriptionBlocked||requestLocked||netTotal===null||total===null||total<=0} onClick={onAdvanced}><CalendarDays size={16}/>বাকি / পরে ডেলিভারি (ঐচ্ছিক)</button>
           <button className="clearbtn pos-reset" disabled={busy||(requestLocked&&!postedBillNumber)} onClick={onReset}><RefreshCw size={15}/>নতুন করে শুরু</button>
+          {onHold&&<button type="button" className="secondary pos-hold-button" onClick={onHold} disabled={locked||busy}>বিল হোল্ড করুন (সাময়িক)</button>}
+          {heldCarts.length>0&&<section className="pos-held-panel" aria-label="হোল্ড করা বিল">
+            <strong>হোল্ড করা বিল ({heldCarts.length}/৫)</strong>
+            {heldCarts.map(draft=><div className="pos-held-item" key={draft.id}>
+              <span><b>{draft.label}</b><small>{draft.itemCount}টি আইটেম · {new Date(draft.createdAt).toLocaleTimeString('bn-BD',{timeZone:'Asia/Dhaka',hour:'numeric',minute:'2-digit'})}</small></span>
+              <button type="button" className="secondary" disabled={locked||busy||!onResumeHeld} onClick={()=>onResumeHeld?.(draft.id)}>ফিরিয়ে আনুন</button>
+              <button type="button" className="secondary" disabled={locked||busy||!onDiscardHeld} onClick={()=>onDiscardHeld?.(draft.id)}>মুছুন</button>
+            </div>)}
+            <small>শুধু বর্তমান ট্যাবে থাকবে; রিফ্রেশ/লগআউটে হারাবে। স্টক রিজার্ভ নয়।</small>
+          </section>}
           {requestLocked&&!postedBillNumber&&<p role="status" className="manual-note">আগের বিলের ফল নিশ্চিত হয়নি। একই অনুরোধ আবার চেষ্টা করুন; নতুন বিল শুরু করা সাময়িকভাবে বন্ধ।</p>}
           <div className="protection pos-protection"><ShieldCheck size={17}/>একই অনুরোধে ডুপ্লিকেট বিল তৈরি হয় না।</div>
         </div>
