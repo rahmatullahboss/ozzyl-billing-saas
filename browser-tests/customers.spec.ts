@@ -1,3 +1,4 @@
+import {exitBillingForNavigation} from './helpers/billing-navigation.js';
 import {test,expect} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {mailLink} from '../tests/mailpit.js';
@@ -12,6 +13,7 @@ test('customer directory: add, search, pick for fast invoice, print and owner hi
   await page.getByLabel('পাসওয়ার্ড').fill(['Customer','SafePass','93'].join(''));
   await page.getByRole('button',{name:'দোকান তৈরি করুন'}).click();
   await page.goto(await mailLink(email,'verify'));
+  await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'গ্রাহক ব্যবস্থাপনা'}).click();
   await expect(page.getByRole('heading',{name:'গ্রাহক ব্যবস্থাপনা'})).toBeVisible();
   const phone=['017','35246879'].join('');
@@ -21,6 +23,7 @@ test('customer directory: add, search, pick for fast invoice, print and owner hi
   await page.locator('.customer-editor').getByRole('button',{name:'সেভ করুন'}).click();
   await expect(page.getByText('নতুন গ্রাহক সেভ হয়েছে')).toBeVisible();
   await expect(page.locator('.customer-directory-row').first()).toContainText('QA Buyer');
+  await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'নতুন বিল'}).click();
   await page.getByLabel('পণ্যের নাম').fill('QA Customer Product');
   await page.getByLabel('দাম').fill('180');
@@ -34,6 +37,7 @@ test('customer directory: add, search, pick for fast invoice, print and owner hi
   await expect(receipt.locator('.invoice-customer-info').first()).toContainText('QA Buyer');
   await expect(receipt.locator('.invoice-customer-info').first()).toContainText('QA Road');
   await receipt.getByRole('button',{name:'বন্ধ'}).click();
+  await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'গ্রাহক ব্যবস্থাপনা'}).click();
   await page.locator('.customer-row-info').filter({hasText:'QA Buyer'}).click();
   await expect(page.locator('.customer-statement')).toContainText('৳180.00');
