@@ -1,7 +1,7 @@
 import {test,expect} from '@playwright/test';
 
 const imagePath='/images/ozzyl-billing-social-v1.png';
-const publicImageUrl='https://billing.ozzyl.com'+imagePath;
+const publicImageUrl='https://billing.ozzyl.com'+imagePath+'?v=2';
 const readMeta=(html:string,attribute:string,value:string)=>{
   const esc=attribute.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
   const matches=[...html.matchAll(/<meta\s+[^>]*>/g)].map(x=>x[0]);
