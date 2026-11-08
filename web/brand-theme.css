@@ -1,4 +1,4 @@
-/* Landing-page brand palette applied to the entire interactive SaaS.
+/* Landing-page brand palette applied to the entire interactive application.
    Scoped to the authenticated application, auth screens and invoice selector.
    No rules alter .print-only, the printable receipt layouts or financial data. */
 :root {
