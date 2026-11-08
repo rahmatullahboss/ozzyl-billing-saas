@@ -1,3 +1,4 @@
+import {exitBillingForNavigation} from './helpers/billing-navigation.js';
 import {test,expect} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {mailLink} from '../tests/mailpit.js';
@@ -13,6 +14,7 @@ test('owner catalog, branded invoice, print formats and sticky sidebar',async({p
   await page.getByRole('button',{name:'দোকান তৈরি করুন'}).click();
   await page.goto(await mailLink(email,'verify'));
   await expect(page.getByRole('heading',{name:'নতুন বিল তৈরি করুন'})).toBeVisible();
+  await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'পণ্য তালিকা'}).click();
   await page.getByLabel('পণ্যের নাম').fill('প্রিমিয়াম চা');
   await page.getByLabel('SKU / কোড (ঐচ্ছিক)').fill('TEA-101');
@@ -22,6 +24,7 @@ test('owner catalog, branded invoice, print formats and sticky sidebar',async({p
   await expect(page.getByText('পণ্য সেভ হয়েছে; এখন বিলে ব্যবহার করা যাবে।')).toBeVisible();
   await expect(page.locator('.catalog-price').filter({hasText:'৳45.50'})).toContainText('৳30.25');
 
+  await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'দোকান ও বিল ডিজাইন'}).click();
   await page.getByLabel('দোকানের নাম').fill('ওজিল টেস্ট স্টোর');
   await page.getByLabel('দোকানের ঠিকানা').fill('প্রধান সড়ক, বরগুনা');
@@ -43,6 +46,7 @@ test('owner catalog, branded invoice, print formats and sticky sidebar',async({p
   await page.getByRole('button',{name:'ডিফল্ট হিসেবে সেভ করুন'}).click();
   await expect(page.locator('.invoice-studio-settings .invoice-template-choice.selected')).toContainText('সেভ করা');
 
+  await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'নতুন বিল'}).click();
   await expect(page.locator('.pos-workspace')).toBeVisible();
   await expect(page.locator('.pos-checkout')).toBeVisible();
@@ -99,6 +103,7 @@ test('owner catalog, branded invoice, print formats and sticky sidebar',async({p
   expect(Math.abs(boxes[0].h-595)).toBeLessThan(3);
   await page.emulateMedia({media:'screen'});
   await dialog.getByRole('button',{name:'বন্ধ'}).click();
+  await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'সম্পূর্ণ রিপোর্ট'}).click();
   await page.setViewportSize({width:1280,height:560});
   const info=await page.locator('.sidebar').evaluate(e=>{
