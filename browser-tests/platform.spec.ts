@@ -1,3 +1,4 @@
+import {exitBillingForNavigation} from './helpers/billing-navigation.js';
 import {test,expect} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import pg from 'pg';
@@ -33,6 +34,7 @@ test('Platform Super Admin is explicit and can extend subscription with audit',a
     await db.query('INSERT INTO platform_admins(user_id,note) SELECT id,$2 FROM users WHERE email=$1',[email,'Synthetic Playwright grant']);
   }finally{await db.end();}
   await page.reload();
+  await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'প্ল্যাটফর্ম অ্যাডমিন'}).click();
   await expect(page.getByRole('heading',{name:'প্ল্যাটফর্ম অ্যাডমিন'})).toBeVisible();
   await expect(page.getByText('৭ দিনের মধ্যে শেষ')).toBeVisible();
