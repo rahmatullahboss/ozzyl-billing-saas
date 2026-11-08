@@ -19,6 +19,7 @@ test('product photo dialog is correctly positioned; all uploaded bytes are brows
   await page.goto(await mailLink(email,'verify'));
   await expect(page.getByRole('heading',{name:'নতুন বিল তৈরি করুন'})).toBeVisible();
   console.log('PHOTO_E2E: authenticated');
+  await page.getByRole('button',{name:'ড্যাশবোর্ডে ফিরুন'}).click();
   await page.getByRole('button',{name:'পণ্য তালিকা'}).click();
   await page.getByLabel('পণ্যের নাম').fill('Media QA Product');
   await page.getByLabel('SKU / কোড (ঐচ্ছিক)').fill('MEDIA-QA-'+id);
