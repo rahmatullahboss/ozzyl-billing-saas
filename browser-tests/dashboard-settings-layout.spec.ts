@@ -22,7 +22,7 @@ test('dashboard keeps only a compact subscription shortcut; account and subscrip
   });
   expect(checkoutBounds.left).toBeGreaterThanOrEqual(-1);
   expect(checkoutBounds.right).toBeGreaterThanOrEqual(checkoutBounds.viewport-2);
-  await expect(page.locator('body')).not.toContainText(/\\bSaaS\\b/i);
+  await expect(page.locator('body')).not.toContainText(/SaaS/i);
 
   // Do not reserve permanent screen space for two legacy banners on normal billing views.
   await expect(page.locator('.page>.subscription-notice')).toHaveCount(0);
