@@ -1,3 +1,4 @@
+import {exitBillingForNavigation} from './helpers/billing-navigation.js';
 import {test,expect} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {mailLink} from '../tests/mailpit.js';
@@ -17,6 +18,7 @@ test('dashboard keeps only a compact subscription shortcut; account and subscrip
   await expect(page.locator('.page>.subscription-notice')).toHaveCount(0);
   await expect(page.locator('.page>.account-security')).toHaveCount(0);
 
+  await exitBillingForNavigation(page);
   await page.locator('.sidebar nav').getByRole('button',{name:'ড্যাশবোর্ড'}).click();
   await expect(page.getByRole('heading',{name:'ড্যাশবোর্ড'})).toBeVisible();
   const chip=page.getByRole('button',{name:/সাবস্ক্রিপশন অবস্থা:.*বিস্তারিত সেটিংসে/});
