@@ -10,6 +10,7 @@ import type {PrintPaper,ReceiptTemplate} from '../shared/print-profile-contract.
 import './catalog-refresh.css';
 const StockLabels=React.lazy(async()=>({default:(await import('./StockLabels.js')).StockLabels}));
 const ProductCsvImport=React.lazy(async()=>({default:(await import('./retail/ProductCsvImport.js')).ProductCsvImport}));
+const HardwareSelfTest=React.lazy(async()=>({default:(await import('./retail/HardwareSelfTest.js')).HardwareSelfTest}));
 
 export const templateOptions:{value:ReceiptTemplate;label:string;detail:string;color:boolean}[]=[
   {value:'classic',label:'Timeless Classic',detail:'মার্জিত, কেন্দ্রিক ব্র্যান্ড হেডার',color:false},
@@ -421,5 +422,8 @@ export function BrandingSettings({shopId,onSaved}:{shopId:string;onSaved:(value:
       <div className="invoice-settings-actions"><small>বর্তমানে সেভ করা: {savedProfile.paper} · {savedProfile.template}। অন্য কাগজের পছন্দ অক্ষত থাকবে।</small>
         <button type="button" className="primary" disabled={busy} onClick={()=>void saveSettings()}><Save size={16}/>{busy?'সেভ হচ্ছে…':'ডিফল্ট হিসেবে সেভ করুন'}</button></div>
     </section>
+    <React.Suspense fallback={<p role="status">ডিভাইস পরীক্ষার নির্দেশনা লোড হচ্ছে…</p>}>
+      <HardwareSelfTest paper={value.defaultPaper}/>
+    </React.Suspense>
   </div>;
 }
