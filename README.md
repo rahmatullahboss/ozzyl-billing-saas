@@ -27,6 +27,8 @@ NO warehouse, product variants, purchase/AP, suppliers, shifts, payroll, multi-b
 TypeScript strict; Vite + React frontend, Fastify Node API, PostgreSQL 18; one modular monolith, Docker Compose isolated local database. **Tested locally with Node 22.23.2** and npm lockfile. No microservices.
 
 ## Local / GitHub workflow
+
+> **2026-11-08 owner override:** [GitHub-first agent branch/local-only testing](docs/GITHUB-FIRST-LOCAL-QA-AGENTS-20261108.md). New agent code edits default to remote GitHub task branches; tests run in a coordinated local checkout. Previous local-editing/backup-only process notes below are historical where contradictory. Non-force reconciled local verification and production release safety remain mandatory.
 - Local project: /data/pos/ozzyl-billing-saas — wholly independent of NexoPOS sources.
 - GitHub remote: **private code-backup only**. NO GitHub Actions, workflows, runners, GitHub CI/CD or automated deployments.
 - Local Git is source of truth for work: task branch / optional git worktree from updated local main, local build/tests, independent review, local non-force merge main, then push ONLY main to GitHub as remote backup. **Owner granted standing production release authorization on 2026-11-05:** after successful release tests and fresh encrypted production R2 backup with independent restore, deploy qualified changes from main to the existing Docker/Cloudflare server without asking for a new approval; verify post-deploy health, signup and permissions. Stop and report if any safety gate fails. No GitHub Actions/automatic CI/CD.
