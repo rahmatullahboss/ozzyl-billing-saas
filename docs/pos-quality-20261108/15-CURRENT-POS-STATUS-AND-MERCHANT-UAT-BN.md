@@ -9,7 +9,7 @@ Date: 2026-11-08 (Asia/Dhaka)
 - Docker runtime image: `sha256:c9f2a7fd441f0ae329bb7b7c480e24d4df4d24256ea2ab510a29a1b338592a57`.
 - Production PostgreSQL schema: 24 canonical migration ledger entries; 24 FORCE-RLS tables; migration 028 normalized per-shop SKU unique index.
 - Read-only recheck: app+postgres healthy, Cloudflare tunnel running, `/api/ready` returned `{"ok":true}`; public and anonymous access gates previously PASS. No merchant invoice needed or posted for this check.
-- Production media currently 0 file objects and 0 active references in last encrypted R2 backup. Therefore nonempty file recovery remains **uncertified**.
+- Production media currently 0 file objects and 0 active references in last encrypted R2 backup. Therefore **real merchant nonempty file + metadata recovery remains uncertified**. A separate controlled one-file encrypted private R2 synthetic QA roundtrip (80-byte WebP) PASS, with production media untouched; see [17 — Nonempty Media Synthetic R2 & Hardware UAT](17-NONEMPTY-MEDIA-SYNTHETIC-R2-AND-HARDWARE-UAT-BN.md). This does not certify an actual populated merchant archive.
 
 ## Delivered features (source + live)
 1. Scanner and quick-add aggregate stock including reserved stock, checked server-side on actual financial writes.
