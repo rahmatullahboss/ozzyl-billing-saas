@@ -171,6 +171,13 @@ test('CSV import: native PostgreSQL, exactly-once, roles, RLS, stock, duplicate 
     assert.equal(cashierInactive.json().products.length,200,'cashier always uses active-only catalog');
     assert.equal('totalCount' in cashierInactive.json(),false,'owner summary is private');
     assert.equal(cashierInactive.json().products.some((p:{costPriceMinor?:number})=>p.costPriceMinor!==undefined),false);
+    // Text search must find a product outside the cashier's initial 200-row list without returning cost or Owner summary.
+    const deepCashier=await list('?search='+encodeURIComponent('PAGE-'+suffix+'-399')+'&limit=8&status=active&summary=1',cashier);
+    assert.equal(deepCashier.statusCode,200,deepCashier.body);
+    assert.equal(deepCashier.json().products.length,1);
+    assert.equal(deepCashier.json().products[0].sku,'PAGE-'+suffix+'-399');
+    assert.equal('costPriceMinor' in deepCashier.json().products[0],false);
+    assert.equal('totalCount' in deepCashier.json(),false);
     // Another shop can independently use the same name, without seeing the first shop.
     const foreign={items:[{...mkItem('পরীক্ষা খাতা '+suffix,'NOTE-'+suffix),categoryId:null}]};
     assert.equal((await send(b,shopB,foreign,key())).statusCode,201);

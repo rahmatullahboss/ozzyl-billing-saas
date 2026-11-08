@@ -73,4 +73,33 @@ test('owner CSV product import: preview, atomic stock, generated barcode, invali
   await page.getByLabel('পণ্য খুঁজুন').fill('PAGE-'+tag+'-139');
   await expect(page.locator('.catalog-item')).toHaveCount(1,{timeout:12000});
   await expect(page.locator('.catalog-item').first()).toContainText('PAGE-'+tag+'-139');
+
+  // Produce a catalog larger than the cashier's default 200 rows; search by a deep SKU in checkout.
+  const deepCsv='name,sku,unit_price,track_stock,initial_stock,cost_price,category\n'+
+    Array.from({length:120},(_,i)=>'ZZZ CSV DEEP '+String(i).padStart(3,'0')+' '+tag+
+      ',END-'+tag+'-'+i+',10.00,false,0,,').join('\n')+'\n';
+  await page.locator('.catalog-csv-file input[type=file]').setInputFiles({
+    name:'deep-products.csv',mimeType:'text/csv',buffer:Buffer.from(deepCsv)
+  });
+  await expect(page.getByRole('button',{name:'আমদানি নিশ্চিত করুন (120)'})).toBeEnabled();
+  await page.getByRole('button',{name:'আমদানি নিশ্চিত করুন (120)'}).click();
+  await expect(page.getByText(/পণ্য আমদানি সফল: 120টি পণ্য/)).toBeVisible({timeout:20000});
+  const absentFromFirstPage=await page.evaluate(async lastSku=>{
+    const shop=(await fetch('/api/me').then(r=>r.json())).shops[0].id;
+    const first=(await fetch('/api/shops/'+shop+'/products').then(r=>r.json())).products;
+    return first.every((p:{sku:string})=>p.sku!==lastSku);
+  },'END-'+tag+'-119');
+  expect(absentFromFirstPage).toBe(true);
+
+  await page.getByRole('button',{name:'নতুন বিল'}).click();
+  await page.getByRole('heading',{name:'নতুন বিল তৈরি করুন'}).waitFor();
+  const search=page.locator('.pos-search-box input');
+  await search.fill('END-'+tag+'-119');
+  await expect(page.locator('.pos-product-card').filter({hasText:'ZZZ CSV DEEP 119 '+tag})).toBeVisible({timeout:12000});
+  await search.press('Enter');
+  await expect(page.getByLabel('পণ্যের নাম').first()).toHaveValue('ZZZ CSV DEEP 119 '+tag);
+  await search.fill('END-'+tag+'-118');
+  await page.locator('.pos-product-card').filter({hasText:'ZZZ CSV DEEP 118 '+tag}).click();
+  await expect(page.getByLabel('পণ্যের নাম')).toHaveCount(2);
+  await expect(page.getByLabel('পণ্যের নাম').nth(1)).toHaveValue('ZZZ CSV DEEP 118 '+tag);
 });

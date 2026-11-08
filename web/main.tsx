@@ -233,14 +233,12 @@ function App(){
     const match=products.find(p=>p.id===productId);if(!match)return;
     setRows(prev=>prev.map(r=>r.id===rowId?{...r,productId:match.id,description:match.name,price:(match.unitPriceMinor/100).toFixed(2)}:r));
   }
-  function quickAddProduct(productId:string){
-    if(inFlight.current||committedBill)return;
-    const product=products.find(p=>p.id===productId);
-    if(!product)return;
+  function quickAddResolvedProduct(product:ShopProduct){
+    if(inFlight.current||committedBill||!product.active)return;
     if(!hasRoomForOne(rows,product)){setError(stockLimitError(product));return;}
     setError('');
     setRows(prev=>{
-      // Recheck against the latest React cart state if multiple clicks were queued.
+      // Recheck against latest cart state even when the item came from bounded server search.
       if(!hasRoomForOne(prev,product))return prev;
       const prior=prev.find(r=>r.productId===product.id);
       if(prior)return prev.map(r=>r.id===prior.id?{...r,quantity:String(Number(r.quantity)+1)}:r);
@@ -249,6 +247,10 @@ function App(){
       if(empty)return prev.map(r=>r.id===empty.id?{...r,...next}:r);
       return [...prev,{...mkRow(),...next}];
     });
+  }
+  function quickAddProduct(productId:string){
+    const product=products.find(p=>p.id===productId);
+    if(product)quickAddResolvedProduct(product);
   }
   async function scanProduct(){
     if(!shop||scanBusy||scanFlight.current||inFlight.current||committedBill)return;
@@ -423,7 +425,7 @@ function App(){
           onChangeRow={update} onChooseProduct={chooseProduct}
           onAddRow={()=>setRows(x=>[...x,mkRow()])}
           onRemoveRow={rowId=>{if(!inFlight.current)setRows(x=>x.filter(z=>z.id!==rowId));}}
-          onQuickAdd={quickAddProduct} onChangeMethod={setMethod}
+          onQuickAdd={quickAddProduct} onQuickAddProduct={quickAddResolvedProduct} onChangeMethod={setMethod}
           onChangeScan={setScanValue} onScan={()=>{void scanProduct();}}
           onSubmit={()=>{void submit();}} onAdvanced={()=>{if(!inFlight.current&&!committedBill&&discount.summary){setError('');setAdvancedOpen(true);}}} onReset={reset}
         />}

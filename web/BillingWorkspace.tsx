@@ -43,6 +43,7 @@ export type BillingWorkspaceProps={
   onAddRow:()=>void;
   onRemoveRow:(rowId:string)=>void;
   onQuickAdd:(productId:string)=>void;
+  onQuickAddProduct:(product:ShopProduct)=>void;
   onChangeMethod:(method:string)=>void;
   onChangeScan:(value:string)=>void;
   onScan:()=>void;
@@ -94,20 +95,50 @@ function BillingItem({row,index,count,locked,products,onChangeRow,onChooseProduc
 
 export function BillingWorkspace({
   shopId,customer,onChangeCustomer,rows,products,total,netTotal,discountMode,discountValue,discountMinor,discountError,onDiscountMode,onDiscountValue,method,taxEnabled=false,scanValue,scanBusy,busy,locked:requestLocked,postedBillNumber,heldCarts=[],onHold,onResumeHeld,onDiscardHeld,subscriptionBlocked,onChangeRow,onChooseProduct,
-  onAddRow,onRemoveRow,onQuickAdd,onChangeMethod,onChangeScan,onScan,onSubmit,onAdvanced,onReset
+  onAddRow,onRemoveRow,onQuickAdd,onQuickAddProduct,onChangeMethod,onChangeScan,onScan,onSubmit,onAdvanced,onReset
 }:BillingWorkspaceProps){
   const locked=requestLocked||subscriptionBlocked||!!postedBillNumber;
   const [query,setQuery]=useState('');
+  const [lookup,setLookup]=useState<{key:string;products:ShopProduct[];failed:boolean}|null>(null);
   const [mobileLookupMode,setMobileLookupMode]=useState<'search'|'scan'>('search');
   const scanFieldRef=useRef<HTMLInputElement>(null);
   const searchInputRef=useRef<HTMLInputElement>(null);
+  const searchText=query.trim();
+  const searchKey=shopId+'|'+searchText.toLocaleLowerCase();
+  const serverSearch=searchText.length>=2;
   useEffect(()=>{if(mobileLookupMode==='scan'&&window.matchMedia('(max-width:680px)').matches)scanFieldRef.current?.focus();},[mobileLookupMode]);
-  const {highlightedProductId}=usePosKeyboardShortcuts({searchInputRef,query,onQueryChange:setQuery,products,onChooseProduct:onQuickAdd,enabled:!locked,scannerActive:scanBusy,onRequestSearch:()=>setMobileLookupMode('search')});
+  useEffect(()=>{
+    if(!serverSearch||locked){setLookup(null);return;}
+    const controller=new AbortController();
+    const timer=window.setTimeout(()=>{
+      void fetch('/api/shops/'+encodeURIComponent(shopId)+'/products?search='+encodeURIComponent(searchText)+'&limit=8&status=active',{
+        credentials:'same-origin',signal:controller.signal,cache:'no-store',
+        headers:{'x-ozzyl-client':'1'}
+      }).then(async response=>{
+        if(!response.ok)throw Error('পণ্য অনুসন্ধান এখন পাওয়া যাচ্ছে না');
+        return await response.json() as {products:ShopProduct[]};
+      }).then(data=>{
+        if(!controller.signal.aborted)setLookup({key:searchKey,products:data.products,failed:false});
+      }).catch(()=>{
+        if(!controller.signal.aborted)setLookup({key:searchKey,products:[],failed:true});
+      });
+    },250);
+    return ()=>{window.clearTimeout(timer);controller.abort();};
+  },[shopId,searchText,searchKey,serverSearch,locked]);
+  const currentLookup=serverSearch&&lookup?.key===searchKey?lookup:null;
+  const searchPending=serverSearch&&!locked&&!currentLookup;
+  const searchFailed=Boolean(currentLookup?.failed);
+  const searchableProducts=serverSearch?(currentLookup?.failed?products:currentLookup?.products??[]):products;
+  const {highlightedProductId}=usePosKeyboardShortcuts({
+    searchInputRef,query,onQueryChange:setQuery,products:searchableProducts,
+    onChooseProduct:id=>{const product=searchableProducts.find(p=>p.id===id);if(product)onQuickAddProduct(product);},
+    enabled:!locked,scannerActive:scanBusy,onRequestSearch:()=>setMobileLookupMode('search')
+  });
   const matching=useMemo(()=>{
     const q=query.trim().toLocaleLowerCase();
-    if(!q)return products.slice(0,8);
-    return products.filter(p=>p.name.toLocaleLowerCase().includes(q)||p.sku.toLocaleLowerCase().includes(q)||p.barcodeCode.toLocaleLowerCase().includes(q)).slice(0,8);
-  },[products,query]);
+    if(!q)return searchableProducts.slice(0,8);
+    return searchableProducts.filter(p=>p.name.toLocaleLowerCase().includes(q)||p.sku.toLocaleLowerCase().includes(q)||p.barcodeCode.toLocaleLowerCase().includes(q)).slice(0,8);
+  },[searchableProducts,query]);
   const visibleItemCount=rows.filter(r=>r.description.trim()).length;
   const displayCount=rows.length;
   const dateLabel=new Date().toLocaleDateString('bn-BD',{timeZone:'Asia/Dhaka',day:'numeric',month:'long',year:'numeric'});
@@ -149,13 +180,16 @@ export function BillingWorkspace({
             </div>
           </div>
           <PosShortcutHints disabled={locked}/>
-          {query&&<PosSearchFeedback query={query} count={matching.length}/>}
+          {query&&(!searchPending?<PosSearchFeedback query={query} count={matching.length}/>:<p role="status" className="ozzyl-pos-search-feedback">পুরো পণ্য তালিকায় খোঁজা হচ্ছে…</p>)}
+          {searchFailed&&<p role="status" className="ozzyl-pos-search-feedback">সার্ভারে খোঁজা যায়নি; সাময়িকভাবে প্রথম লোড হওয়া পণ্যগুলো দেখানো হচ্ছে।</p>}
           {products.length>0
             ? <div className="pos-products-section">
                 <div className="pos-products-heading"><span><Package size={15}/> {query.trim()?'খোঁজার ফলাফল':'দ্রুত যোগ করুন'}</span><small>{matching.length}টি পণ্য</small></div>
-                {matching.length>0
+                {searchPending
+                  ? <p role="status" className="pos-no-match">পুরো পণ্য তালিকা খোঁজা হচ্ছে…</p>
+                  : matching.length>0
                   ? <div className="pos-product-grid">{matching.map(p=><button type="button" key={p.id} className={'pos-product-card'+(p.id===highlightedProductId?' ozzyl-pos-search-highlight':'')}
-                    disabled={locked||Boolean(p.trackStock&&p.stockOnHand<=0)} onClick={()=>onQuickAdd(p.id)}>
+                    disabled={locked||Boolean(p.trackStock&&(p.availablePieces??p.stockOnHand)<=0)} onClick={()=>serverSearch?onQuickAddProduct(p):onQuickAdd(p.id)}>
                     <span className="pos-product-avatar"><ProductImageThumbnail shopId={shopId} productId={p.id}/></span>
                     <span className="pos-product-detail"><strong title={p.name}>{p.name}</strong><small>{p.sku||'সেভ করা পণ্য'}{p.trackStock?' · স্টক '+p.stockOnHand:''}</small></span>
                     <span className="pos-product-price"><b>{formatBDT(p.unitPriceMinor)}</b><Plus size={15}/></span>
