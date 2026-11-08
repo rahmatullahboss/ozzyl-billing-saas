@@ -24,6 +24,7 @@ Date: 2026-11-08 (Asia/Dhaka)
 ## Evidence summary (relevant final checkpoints)
 - Exact source `77ec802`: backend 163 PASS / 0 FAIL / 4 gated SKIP, 7 stock tests, 18 ops tests, 16/16 Playwright batches and 32/32 spec files PASS; targeted Chrome test with over 260 synthetic products and deep SKU Enter/click PASS.
 - Build/typecheck PASS. Minified initial JS ~504.62 KB (before cashier full-text-search ~502.98 KB); no measured production p95 performance claim.
+- **New disposable local synthetic performance baseline:** 10,000 products, p95 deep-SKU/common/missing ~39/30/50 ms; 20,000 products ~76/76/81 ms via authenticated Fastify `app.inject` (40 samples/scenario, 5 warmups). Tenant isolation and Cashier cost privacy PASS. These results are NOT network, browser, production or hardware p95. See [16 — Catalog Search Synthetic Performance](16-CATALOG-SEARCH-SYNTHETIC-PERFORMANCE-BN.md).
 - Deployment: app-only image transition; guarded migrator applied 0 new migrations, skipped all 24, schema unchanged.
 - Pre/post fresh encrypted R2 backup: both restored and checksum matched. Postbackup `ozzyl-billing-2026-11-08T14-40-35.323Z-ac1393a7.pgc.gcm`, SHA256 `29c7b6568deb8053229b3744b3be84b5648d96a3a90c136288b0c544a04b684d`, independent restored-copy two-tenant RLS and 7/7 financial integrity PASS; 11 original invoice records preserved.
 - No production merchant bill or payment was created for QA. Do not equate read-only public Chrome smoke with authenticated merchant operator/UAT.

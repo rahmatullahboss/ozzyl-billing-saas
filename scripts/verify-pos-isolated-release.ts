@@ -7,6 +7,7 @@
  *  POS_RELEASE_STAGE=core npx tsx scripts/verify-pos-isolated-release.ts
  *  npx tsx scripts/verify-retail-qa.ts   // separate complete backend suite
  *  POS_RELEASE_STAGE=browser OZZYL_E2E_START_BATCH=1 OZZYL_E2E_END_BATCH=1 npx tsx scripts/verify-pos-isolated-release.ts
+ *  POS_RELEASE_STAGE=benchmark npx tsx scripts/verify-pos-isolated-release.ts
  */
 import {randomBytes} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
@@ -22,7 +23,7 @@ if(config.production||process.env.NODE_ENV==='production'
   throw Error('REFUSE: this tool is for the dedicated 127.0.0.1:55492 local QA only');
 
 const stage=process.env.POS_RELEASE_STAGE??'core';
-if(!['core','browser'].includes(stage))throw Error('POS_RELEASE_STAGE must be core or browser');
+if(!['core','browser','benchmark'].includes(stage))throw Error('POS_RELEASE_STAGE must be core, browser or benchmark');
 if(stage==='browser'){
   const a=Number(process.env.OZZYL_E2E_START_BATCH),b=Number(process.env.OZZYL_E2E_END_BATCH);
   if(!Number.isInteger(a)||!Number.isInteger(b)||a<1||b<a||b>40||b-a>1)
@@ -50,6 +51,8 @@ try{
     [['npm','run','qa:prepare'],['npm','run','typecheck'],
       ['node','--import','tsx','--test','tests/pos-stock-guard.test.ts'],
       ['npm','run','test:ops'],['npm','run','build']]:
+    stage==='benchmark'?
+    [['npm','run','qa:prepare'],['npx','tsx','scripts/bench-pos-catalog-search-local.ts']]:
     [['npm','run','qa:prepare'],['npm','run','test:e2e']];
   for(const args of commands){
     process.stdout.write('[POS isolated QA] '+args.join(' ')+'\n');
@@ -66,7 +69,7 @@ try{
       if(result.error)throw result.error;
       throw Error('Isolated release QA FAILED ('+result.status+'): '+args.join(' '));
     }
-    const summary=output.split('\n').filter(line=>/^(# pass |# fail |# skipped |# tests |✓ built|LOCAL QA|MIGRATION_PASS|Completed \d+ browser|ISOLATED)/.test(line));
+    const summary=output.split('\n').filter(line=>/^(# pass |# fail |# skipped |# tests |✓ built|LOCAL QA|MIGRATION_PASS|Completed \d+ browser|ISOLATED|LOCAL_SYNTHETIC_CATALOG_BENCHMARK)/.test(line));
     process.stdout.write(summary.slice(-16).join('\n')+'\n');
   }
   process.stdout.write('[POS isolated QA] PASS stage='+stage+'; temporary database='+name+'\n');
