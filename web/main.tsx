@@ -128,14 +128,37 @@ function App(){
       return {summary:calculateBillDiscount(total,selected),input:selected,error:''};
     }catch(e){return {summary:null,input:undefined,error:(e as Error).message};}
   },[total,discountMode,discountValue]);
-  async function identify(){try{const me=await api<Session>('/me');setSession(me);setShopId(me.shops[0]?.id||'');setView(me.isPlatformAdmin&&!me.shops.length?'platform':'billing');setReceipt(null);setCommittedBill(null);setHeldSales([]);setReport(null);setToday(null);setError('');}catch{setSession(null);setView('billing');}finally{setLoading(false);}}
+  async function identify(){try{const me=await api<Session>('/me');setSession(me);setShopId(me.shops[0]?.id||'');setView(me.isPlatformAdmin&&!me.shops.length?'platform':'billing');setReceipt(null);setCommittedBill(null);setHeldSales([]);inFlight.current=null;setProducts([]);setStaff([]);setReport(null);setToday(null);setNotice('');setError('');}catch{setSession(null);setHeldSales([]);setRows([mkRow()]);setCustomer(emptyCustomer());setReceipt(null);setCommittedBill(null);inFlight.current=null;setProducts([]);setStaff([]);setReport(null);setToday(null);setNotice('');setView('billing');}finally{setLoading(false);}}
   useEffect(()=>{void identify();},[]);
   useEffect(()=>{
     if(!session)return;
     let alive=true;
     const refresh=async()=>{
-      try{const updated=await api<Session>('/me');if(alive)setSession(updated);}
-      catch{if(alive)setSession(null);}
+      try{
+        const updated=await api<Session>('/me');
+        if(!alive)return;
+        const formerShop=session.shops.find(x=>x.id===shopId);
+        const updatedShop=updated.shops.find(x=>x.id===shopId);
+        const authorityChanged=updated.user.id!==session.user.id||!updatedShop
+          ||updatedShop.role!==formerShop?.role;
+        if(authorityChanged){
+          // Never let an incoming account or downgraded role inherit private cashier drafts.
+          setHeldSales([]);setRows([mkRow()]);setCustomer(emptyCustomer());
+          setReceipt(null);setCommittedBill(null);setReport(null);setToday(null);setProducts([]);setStaff([]);setNotice('');
+          const hadPendingBill=Boolean(inFlight.current);
+          inFlight.current=null;
+          setError(hadPendingBill?'আগের লগইনে একটি বিলের ফল অনিশ্চিত ছিল; নতুন বিল করার আগে প্রশাসনিক রেকর্ড যাচাই করুন।':'');
+          setView(updated.isPlatformAdmin&&!updated.shops.length?'platform':'billing');
+          setShopId(updated.shops[0]?.id||'');
+        }
+        setSession(updated);
+      }catch{
+        if(alive){
+          setHeldSales([]);setRows([mkRow()]);setCustomer(emptyCustomer());
+          setReceipt(null);setCommittedBill(null);setProducts([]);setStaff([]);setReport(null);setToday(null);setNotice('');
+          inFlight.current=null;setSession(null);
+        }
+      }
     };
     const timer=window.setInterval(()=>void refresh(),60000);
     const visible=()=>{if(document.visibilityState==='visible')void refresh();};

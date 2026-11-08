@@ -19,6 +19,7 @@ test('Hold and recall one draft without creating a bill or losing an unfinished 
     configFile:join(process.cwd(),'vite.config.ts'),server:{host:'127.0.0.1',port:webPort,strictPort:true,proxy:{}}
   });
   let browser,posts=0;
+  let sessionUserId='00000000-0000-4000-8000-000000000004';
   try{
     await vite.listen();
     browser=await chromium.launch({channel:'chrome',headless:true});
@@ -26,7 +27,7 @@ test('Hold and recall one draft without creating a bill or losing an unfinished 
     await page.route('**/api/**',async route=>{
       const path=new URL(route.request().url()).pathname;
       if(path==='/api/me')return route.fulfill(json(200,{user:{
-        id:'00000000-0000-4000-8000-000000000004',name:'QA Cashier',email:'qa@example.invalid'},
+        id:sessionUserId,name:'QA Cashier',email:'qa@example.invalid'},
         shops:[{id:shopId,name:'QA Shop',role:'CASHIER',activeUntil:'2099-01-01T00:00:00Z',
           createdAt:'2026-11-01T00:00:00Z',trialDaysGranted:15,subscriptionMode:'ONGOING',
           subscriptionKind:'MANAGED',subscriptionDisabledAt:null}],isPlatformAdmin:false}));
@@ -53,5 +54,14 @@ test('Hold and recall one draft without creating a bill or losing an unfinished 
     assert.equal(await page.getByLabel('গ্রাহকের নাম').inputValue(),'Held Customer');
     assert.equal(await page.locator('.pos-held-item').count(),0);
     assert.equal(posts,0,'holding a draft must never create a financial invoice');
+    // A cashier handoff can happen in another tab; a new identity must not inherit held PII.
+    await page.getByRole('button',{name:'বিল হোল্ড করুন (সাময়িক)'}).click();
+    await page.getByText('হোল্ড করা বিল (1/৫)').waitFor();
+    sessionUserId='00000000-0000-4000-8000-000000000005';
+    await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+    await page.locator('.pos-held-item').waitFor({state:'detached',timeout:8000});
+    assert.equal(await page.getByText('Held Customer').count(),0);
+    assert.equal(await page.getByLabel('গ্রাহকের নাম').inputValue(),'');
+    assert.equal(posts,0,'cross-account draft clearing must never POST invoices');
   }finally{await browser?.close();await vite.close();}
 });
