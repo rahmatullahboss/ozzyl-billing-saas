@@ -14,6 +14,16 @@ test('dashboard keeps only a compact subscription shortcut; account and subscrip
   await page.goto(await mailLink(email,'verify'));
   await expect(page.getByRole('heading',{name:'নতুন বিল তৈরি করুন'})).toBeVisible();
 
+  // Checkout must use the full viewport without the desktop sidebar.
+  await expect(page.locator('.app.billing-fullscreen > .sidebar')).toBeHidden();
+  const checkoutBounds=await page.locator('.app.billing-fullscreen > .content').evaluate(node=>{
+    const box=node.getBoundingClientRect();
+    return {left:box.left,right:box.right,viewport:document.documentElement.clientWidth};
+  });
+  expect(checkoutBounds.left).toBeGreaterThanOrEqual(-1);
+  expect(checkoutBounds.right).toBeGreaterThanOrEqual(checkoutBounds.viewport-2);
+  await expect(page.locator('body')).not.toContainText(/\\bSaaS\\b/i);
+
   // Do not reserve permanent screen space for two legacy banners on normal billing views.
   await expect(page.locator('.page>.subscription-notice')).toHaveCount(0);
   await expect(page.locator('.page>.account-security')).toHaveCount(0);
