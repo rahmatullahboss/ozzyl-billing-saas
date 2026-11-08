@@ -81,7 +81,7 @@ test('real browser: owner creates cashier, cashier bills, owner reports and CSV'
   await page.setViewportSize({width:1280,height:800});
   const [download]=await Promise.all([
     page.waitForEvent('download'),
-    page.getByRole('button',{name:'CSV ডাউনলোড'}).click()
+    page.getByRole('button',{name:'বিল + ইভেন্ট CSV'}).click()
   ]);
   expect(download.suggestedFilename()).toMatch(/^ozzyl-bills-/);
   await page.getByRole('button',{name:'রসিদ'}).first().click();

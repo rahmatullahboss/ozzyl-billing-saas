@@ -79,17 +79,23 @@ async function main(){
         ['browser-tests/tracked-orders-flow.spec.ts','browser-tests/tracked-orders-print-default.spec.ts','browser-tests/tracked-orders-qa.spec.ts'],
         ['browser-tests/tracked-orders-role-qa.spec.ts','browser-tests/customers.spec.ts']
       ] : [
-        ['browser-tests/retail-pos-ux.spec.ts','browser-tests/billing.spec.ts',
-          'browser-tests/expense-live-integration.spec.ts',
-          'browser-tests/pos-thermal-polish.spec.ts',
-          'browser-tests/catalog-print.spec.ts',
-          'browser-tests/dashboard-settings-layout.spec.ts'],
-        ['browser-tests/retail-refund-integration.spec.ts',
-          'browser-tests/subscription-notice.spec.ts',
-          'browser-tests/discount-print.spec.ts'],
-        ['browser-tests/invoice-studio.spec.ts','browser-tests/bluetooth-printer.spec.ts']
+        // Isolate high-cost browser flows so an old test does not consume the whole
+        // 95s Playwright budget or exhaust the six-signups-per-IP rate limit.
+        ['browser-tests/retail-pos-ux.spec.ts','browser-tests/billing.spec.ts'],
+        ['browser-tests/expense-live-integration.spec.ts','browser-tests/pos-thermal-polish.spec.ts'],
+        ['browser-tests/catalog-print.spec.ts','browser-tests/dashboard-settings-layout.spec.ts'],
+        ['browser-tests/retail-refund-integration.spec.ts','browser-tests/subscription-notice.spec.ts'],
+        ['browser-tests/discount-print.spec.ts','browser-tests/invoice-studio.spec.ts'],
+        ['browser-tests/bluetooth-printer.spec.ts']
       ];
-      for(const files of browserBatches){
+      const selectedBatch=process.env.OZZYL_RETAIL_BATCH;
+      const chosenBatches=selectedBatch ? (()=>{
+        const number=Number(selectedBatch);
+        if(process.env.OZZYL_RETAIL_BROWSER_QA!=='1'||!Number.isInteger(number)||number<1||number>browserBatches.length)
+          throw Error('OZZYL_RETAIL_BATCH must be a valid 1-based browser batch in OZZYL_RETAIL_BROWSER_QA=1 mode');
+        return [browserBatches[number-1]];
+      })() : browserBatches;
+      for(const files of chosenBatches){
         const result=spawnSync('npx',['playwright','test',...files],{
           env:browserEnv,cwd:process.cwd(),stdio:'inherit',timeout:95000
         });

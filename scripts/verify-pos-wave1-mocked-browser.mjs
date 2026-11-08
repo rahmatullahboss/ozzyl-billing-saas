@@ -6,6 +6,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {join} from 'node:path';
+import {createServer as createNodeServer} from 'node:net';
 import {createServer} from 'vite';
 import {chromium} from '@playwright/test';
 
@@ -20,11 +21,13 @@ const receipt={
   payments:[{method:'CASH',amountMinor:100000}]
 };
 const data=(status,body)=>({status,contentType:'application/json',body:JSON.stringify(body)});
+function availablePort(){return new Promise((resolve,reject)=>{const srv=createNodeServer();srv.once('error',reject);srv.listen(0,'127.0.0.1',()=>{const address=srv.address();srv.close(err=>err?reject(err):resolve(address.port));});});}
 
 test('two scans allowed, third blocked; receipt GET retry never re-POSTs acknowledged invoice',async()=>{
+  const webPort=await availablePort();
   const vite=await createServer({
     configFile:join(process.cwd(),'vite.config.ts'),
-    server:{port:55918,strictPort:true,host:'127.0.0.1',proxy:{}}
+    server:{port:webPort,strictPort:true,host:'127.0.0.1',proxy:{}}
   });
   let browser;
   let postCount=0,receiptGets=0;
@@ -58,7 +61,7 @@ test('two scans allowed, third blocked; receipt GET retry never re-POSTs acknowl
       }
       return route.fulfill(data(200,{}));
     });
-    await page.goto('http://127.0.0.1:55918/',{waitUntil:'domcontentloaded'});
+    await page.goto('http://127.0.0.1:'+webPort+'/',{waitUntil:'domcontentloaded'});
     await page.getByRole('heading',{name:'নতুন বিল তৈরি করুন'}).waitFor({timeout:20000});
     for(let i=0;i<3;i++){
       await page.getByLabel('বারকোড স্ক্যান').fill('QA001');
