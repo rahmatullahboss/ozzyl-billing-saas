@@ -10,6 +10,16 @@
   border-radius:9px; background:#fff; color:var(--brand-ink);
   font-size:12px; font-weight:750;
 }
+.app.billing-fullscreen .billing-logout-button {
+  display:inline-flex; align-items:center; justify-content:center; gap:6px;
+  flex:none; min-height:36px; border:1px solid var(--brand-border);
+  border-radius:9px; background:#fff; color:var(--brand-ink);
+  padding:7px 12px; font-size:12px; font-weight:750; white-space:nowrap;
+}
+.app.billing-fullscreen .billing-logout-button:hover { background:var(--brand-soft); }
+.app.billing-fullscreen .billing-logout-button:focus-visible {
+  outline:3px solid var(--brand-focus); outline-offset:2px;
+}
 .app.billing-fullscreen .billing-back-button:hover { background:var(--brand-soft); }
 .app.billing-fullscreen .billing-back-button:focus-visible {
   outline:3px solid var(--brand-focus); outline-offset:2px;
