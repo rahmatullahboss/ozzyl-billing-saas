@@ -59,13 +59,18 @@ async function getOrder(tx:PoolClient,shopId:string,orderId:string){
     FROM purchase_orders po JOIN retail_suppliers s ON s.shop_id=po.shop_id AND s.id=po.supplier_id
     WHERE po.shop_id=$1 AND po.id=$2`,[shopId,orderId]);
   if(!result.rowCount)fail(404,'PURCHASE_NOT_FOUND','এই দোকানে ক্রয় ড্রাফট পাওয়া যায়নি');
-  const lines=await tx.query(`SELECT id AS "purchaseOrderLineId",product_id AS "productId",line_no AS "lineNo",
-    product_name AS "productName",sale_unit_code AS "saleUnitCode",
-    package_label AS "packageLabel",pack_quantity::text AS "packQuantity",
-    base_units_per_pack::text AS "baseUnitsPerPack",
-    ordered_base_units::text AS "orderedBaseUnits",unit_cost_minor::text AS "unitCostMinor",
-    line_total_minor::text AS "lineTotalMinor"
-    FROM purchase_order_lines WHERE shop_id=$1 AND purchase_order_id=$2 ORDER BY line_no`,[shopId,orderId]);
+  const lines=await tx.query(`SELECT l.id AS "purchaseOrderLineId",l.product_id AS "productId",l.line_no AS "lineNo",
+    l.product_name AS "productName",l.sale_unit_code AS "saleUnitCode",
+    l.package_label AS "packageLabel",l.pack_quantity::text AS "packQuantity",
+    l.base_units_per_pack::text AS "baseUnitsPerPack",
+    l.ordered_base_units::text AS "orderedBaseUnits",l.unit_cost_minor::text AS "unitCostMinor",
+    l.line_total_minor::text AS "lineTotalMinor",
+    COALESCE(received.base_units,0)::text AS "receivedBaseUnits"
+    FROM purchase_order_lines l LEFT JOIN (
+      SELECT purchase_order_line_id,SUM(received_base_units) AS base_units
+      FROM purchase_receipt_lines WHERE shop_id=$1 AND order_id=$2 GROUP BY purchase_order_line_id
+    ) received ON received.purchase_order_line_id=l.id
+    WHERE l.shop_id=$1 AND l.purchase_order_id=$2 ORDER BY l.line_no`,[shopId,orderId]);
   return {...result.rows[0],lines:lines.rows};
 }
 
