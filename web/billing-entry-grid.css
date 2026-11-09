@@ -1,0 +1,154 @@
+/* Cashier top-row reflow: customer + search/barcode share one row.
+ * Quick add is an independent compact strip, preserving bill-item height.
+ * Only layout changes; no invoice, pricing, inventory or customer logic changes. */
+.app.billing-fullscreen .pos-entry-row{
+  display:grid;grid-template-columns:minmax(0,1.06fr) minmax(0,.94fr);
+  gap:10px;align-items:stretch;min-width:0
+}
+.app.billing-fullscreen .pos-entry-row>*{min-width:0}
+.app.billing-fullscreen .pos-entry-row .pos-customer-panel,
+.app.billing-fullscreen .pos-entry-row .pos-catalog-panel{
+  padding:9px 12px;border-radius:12px
+}
+.app.billing-fullscreen .pos-entry-row .pos-catalog-panel{
+  min-height:0;display:flex;flex-direction:column;justify-content:flex-start
+}
+.app.billing-fullscreen .pos-entry-row .pos-section-heading{gap:7px}
+.app.billing-fullscreen .pos-entry-row .pos-icon-tile{
+  width:27px;height:27px;border-radius:7px
+}
+.app.billing-fullscreen .pos-entry-row .pos-section-heading h2{font-size:13px!important}
+.app.billing-fullscreen .pos-entry-row .pos-search-grid{
+  display:grid;grid-template-columns:minmax(0,1fr);gap:6px;margin-top:7px
+}
+.app.billing-fullscreen .pos-entry-row .pos-search-box,
+.app.billing-fullscreen .pos-entry-row .pos-barcode-box{
+  min-height:34px;padding:2px 7px;border-radius:8px;gap:6px
+}
+.app.billing-fullscreen .pos-entry-row .pos-search-box input,
+.app.billing-fullscreen .pos-entry-row .pos-barcode-box input{
+  font-size:11px;padding:5px 0!important
+}
+.app.billing-fullscreen .pos-entry-row .pos-search-box>span{display:none}
+.app.billing-fullscreen .pos-entry-row .pos-barcode-box button{
+  padding:6px 7px;font-size:10px
+}
+.app.billing-fullscreen .pos-entry-row .pos-shortcut-disclosure{
+  margin:3px 0 0;font-size:10px
+}
+.app.billing-fullscreen .pos-entry-row .customer-picker-heading{margin-bottom:4px}
+.app.billing-fullscreen .pos-entry-row .customer-picker-fields{gap:5px}
+.app.billing-fullscreen .pos-entry-row .customer-picker-fields input{
+  width:100%;min-width:0;box-sizing:border-box
+}
+.app.billing-fullscreen .pos-entry-row .customer-picker .customer-hint{
+  margin:3px 0 0;font-size:9px;line-height:1.25
+}
+.app.billing-fullscreen .pos-entry-row .customer-address-details{margin-top:3px}
+.app.billing-fullscreen .pos-entry-row .customer-address-details summary{font-size:10px}
+.app.billing-fullscreen .pos-quick-panel{
+  box-sizing:border-box;min-width:0;min-height:0;
+  padding:8px 12px;border-radius:12px;
+  display:flex;flex-direction:column;justify-content:flex-start
+}
+.app.billing-fullscreen .pos-quick-panel .pos-products-section{
+  border:0;padding:0;margin:0;min-height:0
+}
+.app.billing-fullscreen .pos-quick-panel .pos-products-heading{
+  margin-bottom:5px;gap:6px
+}
+.app.billing-fullscreen .pos-quick-panel .pos-products-heading span{font-size:11px}
+.app.billing-fullscreen .pos-quick-panel .pos-products-heading small{font-size:10px}
+.app.billing-fullscreen .pos-quick-panel .pos-empty-catalog{
+  margin:0;padding:7px 9px;font-size:11px
+}
+.app.billing-fullscreen .pos-quick-panel .ozzyl-pos-search-feedback{
+  font-size:10px;margin:2px 0 4px
+}
+.app.billing-fullscreen .pos-quick-panel .pos-scan-disclosure{display:none}
+.app.billing-fullscreen .pos-quick-panel .pos-product-grid{gap:5px}
+.app.billing-fullscreen .pos-quick-panel .pos-product-card{
+  min-height:54px;padding:4px 6px;gap:2px
+}
+.app.billing-fullscreen .pos-quick-panel .pos-product-avatar{
+  width:28px;height:28px
+}
+.app.billing-fullscreen .pos-quick-panel .pos-product-detail strong{font-size:10px}
+.app.billing-fullscreen .pos-quick-panel .pos-product-detail small{font-size:9px}
+.app.billing-fullscreen .pos-quick-panel .pos-product-price b{font-size:10px}
+.app.billing-fullscreen .pos-left-col{
+  gap:9px
+}
+/* Desktop: allocate the freed vertical space to cart lines, not the quick grid. */
+@media(min-width:1100px) and (min-height:740px){
+ .app.billing-fullscreen .pos-left-col{
+   grid-template-rows:auto 109px minmax(0,1fr)
+ }
+ .app.billing-fullscreen .pos-quick-panel{
+   height:109px;min-height:0;overflow:hidden
+ }
+ .app.billing-fullscreen .pos-quick-panel .pos-products-section{
+   flex:1;min-height:0;max-height:none;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin
+ }
+ .app.billing-fullscreen .pos-bill-items{min-height:0}
+ .app.billing-fullscreen .pos-lines-scroll{min-height:0;overflow:auto}
+}
+/* Compact 1024-wide cashier monitors: preserve a full row of quick-add tiles. */
+@media(min-width:961px) and (max-width:1099px) and (min-height:740px){
+ .app.billing-fullscreen .pos-left-col{
+   grid-template-rows:auto 109px minmax(0,1fr)
+ }
+ .app.billing-fullscreen .pos-quick-panel{
+   height:109px;min-height:0;overflow:hidden
+ }
+ .app.billing-fullscreen .pos-quick-panel .pos-products-section{
+   flex:1;min-height:0;max-height:none;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin
+ }
+ .app.billing-fullscreen .pos-bill-items{min-height:0}
+ .app.billing-fullscreen .pos-lines-scroll{min-height:0;overflow:auto}
+}
+/* Smaller screens: no forced viewport clipping or fixed panel height. */
+@media(max-width:960px), (max-height:739px){
+ .app.billing-fullscreen .pos-left-col{
+   display:grid;grid-template-rows:auto auto auto
+ }
+ .app.billing-fullscreen .pos-quick-panel{
+   height:auto;max-height:none;overflow:visible
+ }
+ .app.billing-fullscreen .pos-quick-panel .pos-products-section{
+   max-height:none;overflow:visible
+ }
+}
+@media(max-width:680px){
+ .app.billing-fullscreen .pos-entry-row{grid-template-columns:minmax(0,1fr)}
+ .app.billing-fullscreen .pos-entry-row .pos-customer-panel,
+ .app.billing-fullscreen .pos-entry-row .pos-catalog-panel{padding:10px 12px}
+ .app.billing-fullscreen .pos-entry-row .pos-search-grid{
+   grid-template-columns:minmax(0,1fr);margin-top:5px
+ }
+ .app.billing-fullscreen .pos-quick-panel .pos-products-section{
+   overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain
+ }
+ .app.billing-fullscreen .pos-quick-panel .pos-product-grid{display:flex;gap:7px}
+ .app.billing-fullscreen .pos-quick-panel .pos-product-card{
+   flex:0 0 136px;min-width:136px;min-height:90px;padding:7px 9px
+ }
+}
+@media(min-width:681px) and (max-width:960px){
+ .app.billing-fullscreen .pos-entry-row{
+   grid-template-columns:repeat(2,minmax(0,1fr));gap:9px
+ }
+ .app.billing-fullscreen .pos-quick-panel .pos-products-section{
+   max-height:160px;overflow:auto;overscroll-behavior:contain
+ }
+}
+@media(max-width:430px){
+ .app.billing-fullscreen .pos-entry-row .customer-picker-fields{
+  grid-template-columns:repeat(2,minmax(0,1fr))
+ }
+}
+@media(max-width:359px){
+ .app.billing-fullscreen .pos-entry-row .customer-picker-fields{
+  grid-template-columns:minmax(0,1fr)
+ }
+}

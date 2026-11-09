@@ -59,6 +59,7 @@ import './retail-ux-polish.css';
 import './billing-fullscreen.css';
 import './billing-compact.css';
 import './billing-speed.css';
+import './billing-entry-grid.css';
 
 type Shop=SubscribedShop & {id:string;role:'OWNER'|'CASHIER'};
 type Session={user:SecurityUser;shops:Shop[];isPlatformAdmin:boolean};

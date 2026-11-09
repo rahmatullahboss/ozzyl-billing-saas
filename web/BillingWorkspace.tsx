@@ -177,6 +177,7 @@ export function BillingWorkspace({
 
     <div className="pos-layout">
       <div className="pos-left-col">
+        <div className="pos-entry-row">
         <div className="panel pos-customer-panel"><CustomerPicker shopId={shopId} value={customer} onChange={onChangeCustomer} disabled={locked}/></div>
         <section className="panel pos-catalog-panel" aria-label="পণ্য খোঁজা ও বারকোড">
           <div className="pos-section-heading">
@@ -201,6 +202,9 @@ export function BillingWorkspace({
             </div>
           </div>
           <details className="pos-disclosure pos-shortcut-disclosure"><summary>কিবোর্ড শর্টকাট</summary><PosShortcutHints disabled={locked}/></details>
+        </section>
+        </div>
+        <section className="panel pos-quick-panel" aria-label="দ্রুত যোগ করুন">
           {query&&(!searchPending?<PosSearchFeedback query={query} count={matching.length}/>:<p role="status" className="ozzyl-pos-search-feedback">পুরো পণ্য তালিকায় খোঁজা হচ্ছে…</p>)}
           {searchFailed&&<p role="status" className="ozzyl-pos-search-feedback">সার্ভারে খোঁজা যায়নি; সাময়িকভাবে প্রথম লোড হওয়া পণ্যগুলো দেখানো হচ্ছে।</p>}
           {products.length>0
