@@ -56,7 +56,7 @@ const inviteAcceptInput=tokenInput.extend({password:z.string().min(10).max(128)}
 const resetConfirmInput=inviteAcceptInput;
 const emailInput=z.object({email:z.email().max(254).transform(x=>x.trim().toLowerCase())});
 const billInput = z.object({
-  customer:checkoutCustomer,
+  customer:checkoutCustomer.nullable(),
   lines: z.array(z.object({
     description: z.string().trim().min(1).max(200),
     quantity: z.string(),
@@ -1028,6 +1028,43 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     });
     return {ok:true};
   });
+  app.get('/api/shops/:shopId/walk-in-policy',async request=>{
+    const {shopId}=idParams.parse(request.params);
+    await requireShop(request,shopId);
+    return scopedTx(shopId,async tx=>{
+      const row=await tx.query('SELECT walk_in_full_paid_enabled FROM shops WHERE id=$1',[shopId]);
+      if(!row.rowCount)bad('NOT_FOUND','দোকান পাওয়া যায়নি',404);
+      return {enabled:row.rows[0].walk_in_full_paid_enabled===true};
+    },{isolation:'REPEATABLE READ',readOnly:true});
+  });
+  app.put('/api/shops/:shopId/walk-in-policy',async request=>{
+    const {shopId}=idParams.parse(request.params);
+    const actor=await requireShop(request,shopId,true);
+    requireActive(actor);
+    const data=z.strictObject({enabled:z.boolean()}).parse(request.body);
+    return scopedTx(shopId,async tx=>{
+      const member=await tx.query(`SELECT m.active,m.role,m.invite_revoked_at,
+        s.active_until,s.subscription_mode,s.subscription_disabled_at
+        FROM memberships m JOIN shops s ON s.id=m.shop_id
+        WHERE m.shop_id=$1 AND m.user_id=$2 FOR UPDATE OF s FOR SHARE OF m`,
+        [shopId,actor.id]);
+      const m=member.rows[0];
+      if(!m||!m.active||m.role!=='OWNER'||m.invite_revoked_at)
+        bad('FORBIDDEN','শুধু দোকানের মালিক এই অনুমতি পরিবর্তন করতে পারবেন',403);
+      if(m.subscription_disabled_at||
+        (m.subscription_mode!=='ONGOING'&&new Date(m.active_until).getTime()<=Date.now()))
+        bad('SUBSCRIPTION_EXPIRED','দোকানের সাবস্ক্রিপশন শেষ হয়েছে',403);
+      const current=await tx.query('SELECT walk_in_full_paid_enabled AS enabled FROM shops WHERE id=$1',[shopId]);
+      if(current.rows[0].enabled!==data.enabled){
+        await tx.query('UPDATE shops SET walk_in_full_paid_enabled=$2 WHERE id=$1',[shopId,data.enabled]);
+        await tx.query(`INSERT INTO audit_events(shop_id,user_id,action,detail)
+          VALUES($1,$2,'RETAIL_WALKIN_POLICY_CHANGED',$3::jsonb)`,
+          [shopId,actor.id,JSON.stringify({before:current.rows[0].enabled,after:data.enabled})]);
+      }
+      return {enabled:data.enabled};
+    });
+  });
+
   app.post('/api/shops/:shopId/bills', async (request,reply)=>{
     const {shopId}=idParams.parse(request.params);
     const actor=await requireShop(request,shopId);
@@ -1042,7 +1079,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     const hash=createHash('sha256').update(JSON.stringify({lines:computed.lines.map((line,i)=>({...line,productId:body.lines[i].productId??null})),payments:body.payments,discount:body.discount??null,taxConfirmation:body.taxConfirmation,customer:body.customer})).digest('hex');
     const result=await scopedTx(shopId,async tx=>{
       // Revalidate membership and subscription while holding shop row lock.
-      const lock=await tx.query('SELECT active_until,subscription_mode,subscription_disabled_at FROM shops WHERE id=$1 FOR SHARE',[shopId]);
+      const lock=await tx.query('SELECT active_until,subscription_mode,subscription_disabled_at,walk_in_full_paid_enabled FROM shops WHERE id=$1 FOR SHARE',[shopId]);
       const member=await tx.query('SELECT active FROM memberships WHERE shop_id=$1 AND user_id=$2 AND invite_revoked_at IS NULL',[shopId,actor.id]);
       if (!member.rowCount || !member.rows[0].active) bad('FORBIDDEN','অনুমতি বাতিল হয়েছে',403);
       if (!lock.rowCount || lock.rows[0].subscription_disabled_at ||
@@ -1059,10 +1096,14 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
         :quoteTax(discount.netSubtotalMinor,{enabled:false,rateBps:0,version:'0'});
       if(!taxQaActivationAvailable())confirmTaxQuote(taxQuote,body.taxConfirmation);
       if(paymentsTotal!==BigInt(taxQuote.totalMinor))bad('PAYMENT_MISMATCH','বিলের মোট ও পরিশোধের পরিমাণ সমান নয়',422);
-      const customer=await resolveCheckoutCustomer(tx,shopId,body.customer);
+      // Anonymous walk-in is permitted only for THIS immediate paid-in-full bill,
+      // under the current shop policy. No fake profile/phone/directory row.
+      if(body.customer===null&&!lock.rows[0].walk_in_full_paid_enabled)
+        bad('WALKIN_DISABLED','এই দোকানে নাম ছাড়া Walk-in বিল অনুমোদিত নয়',403);
+      const customer=body.customer===null?null:await resolveCheckoutCustomer(tx,shopId,body.customer);
       const seq=await tx.query('INSERT INTO invoice_sequences(shop_id,last_number) VALUES($1,1) ON CONFLICT(shop_id) DO UPDATE SET last_number=invoice_sequences.last_number+1 RETURNING last_number',[shopId]);
       const no=seq.rows[0].last_number;
-      const inv=await tx.query('INSERT INTO invoices(shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,discount_minor,discount_mode,discount_rate_bps,customer_id,customer_name,customer_phone,customer_address) VALUES($1,$2,$3,$4,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id,created_at',[shopId,no,actor.id,taxQuote.totalMinor,discount.discountMinor,discount.discountMode,discount.discountRateBps,customer.id,customer.name,customer.phone,customer.address]);
+      const inv=await tx.query('INSERT INTO invoices(shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,discount_minor,discount_mode,discount_rate_bps,customer_id,customer_name,customer_phone,customer_address) VALUES($1,$2,$3,$4,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id,created_at',[shopId,no,actor.id,taxQuote.totalMinor,discount.discountMinor,discount.discountMode,discount.discountRateBps,customer?.id??null,customer?.name??null,customer?.phone??null,customer?.address??null]);
       const billId=inv.rows[0].id;
       const stockLines=[];
       for (const [i,line] of computed.lines.entries()) {
