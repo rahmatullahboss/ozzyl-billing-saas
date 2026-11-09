@@ -35,7 +35,7 @@ async function recheck(tx:PoolClient,actor:ShopActor,write:boolean){
   const r=await tx.query(`SELECT m.active,m.role,m.invite_revoked_at,
     s.active_until,s.subscription_mode,s.subscription_disabled_at
     FROM shops s JOIN memberships m ON m.shop_id=s.id
-    WHERE s.id=$1 AND m.user_id=$2 FOR SHARE OF s,m`,
+    WHERE s.id=$1 AND m.user_id=$2`+(write?' FOR SHARE OF s,m':''),
     [actor.shopId,actor.id]);
   const x=r.rows[0];
   if(!x||!x.active||x.invite_revoked_at||x.role!==actor.role)
