@@ -14,13 +14,20 @@ test('cashier can apply optional fixed or percent bill discount, receipt is read
   await page.goto(await mailLink(email,'verify'));
   await expect(page.getByRole('heading',{name:'নতুন বিল তৈরি করুন'})).toBeVisible();
 
-  // Zero-discount remains the default: no extra input in the normal checkout.
-  await expect(page.getByLabel('ডিসকাউন্টের ধরন')).toHaveValue('NONE');
-  await expect(page.getByLabel('ডিসকাউন্টের পরিমাণ')).toHaveCount(0);
+  // Both quick-discount fields are always visible; both start empty.
+  const percent=page.getByLabel('শতাংশে ডিসকাউন্ট');
+  const fixed=page.getByLabel('টাকায় ডিসকাউন্ট');
+  await expect(percent).toBeVisible();await expect(fixed).toBeVisible();
+  await expect(percent).toHaveValue('');await expect(fixed).toHaveValue('');
   await page.getByLabel('পণ্যের নাম').fill('QA Paper');
   await page.getByLabel('দাম',{exact:true}).fill('100.00');
-  await page.getByLabel('ডিসকাউন্টের ধরন').selectOption('FIXED');
-  await page.getByLabel('ডিসকাউন্টের পরিমাণ').fill('10.50');
+  await fixed.fill('10.50');
+  await expect(page.locator('.grand-total')).toContainText('৳89.50');
+  await percent.fill('10');
+  await expect(fixed).toHaveValue(''); // no stacked percentage+fixed discount
+  await expect(page.locator('.grand-total')).toContainText('৳90.00');
+  await fixed.fill('10.50');
+  await expect(percent).toHaveValue('');
   await expect(page.locator('.grand-total')).toContainText('৳89.50');
   await page.getByLabel('গ্রাহকের নাম').fill('Discount Buyer');
   await page.getByLabel('গ্রাহকের মোবাইল নম্বর').fill(['017','24586973'].join(''));
@@ -52,13 +59,15 @@ test('cashier can apply optional fixed or percent bill discount, receipt is read
 
   await page.getByLabel('পণ্যের নাম').fill('QA Percent');
   await page.getByLabel('দাম',{exact:true}).fill('100.00');
-  await page.getByLabel('ডিসকাউন্টের ধরন').selectOption('PERCENT');
-  await page.getByLabel('ডিসকাউন্টের পরিমাণ').fill('12.5');
+  await percent.fill('12.5');
+  await expect(fixed).toHaveValue('');
   await expect(page.locator('.grand-total')).toContainText('৳87.50');
-  await page.getByLabel('ডিসকাউন্টের পরিমাণ').fill('120');
+  await percent.fill('120');
   await expect(page.getByRole('alert')).toContainText('১০০%');
   await expect(page.getByRole('button',{name:'বিল কনফার্ম করুন'})).toBeDisabled();
-  await page.getByLabel('ডিসকাউন্টের পরিমাণ').fill('12.5');
+  await percent.fill('');
+  await expect(page.locator('.grand-total')).toContainText('৳100.00');
+  await percent.fill('12.5');
   await page.getByLabel('গ্রাহকের নাম').fill('Percent Discount Buyer');
   await page.getByLabel('গ্রাহকের মোবাইল নম্বর').fill(['017','45386297'].join(''));
   await page.getByRole('button',{name:'বিল কনফার্ম করুন'}).click();

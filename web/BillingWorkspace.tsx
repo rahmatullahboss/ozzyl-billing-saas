@@ -140,7 +140,16 @@ export function BillingWorkspace({
     return searchableProducts.filter(p=>p.name.toLocaleLowerCase().includes(q)||p.sku.toLocaleLowerCase().includes(q)||p.barcodeCode.toLocaleLowerCase().includes(q)).slice(0,8);
   },[searchableProducts,query]);
   const visibleItemCount=rows.filter(r=>r.description.trim()).length;
-  const displayCount=rows.length;
+  // Only one order-level discount can be active. Typing in the other box
+  // atomically replaces the old mode/value; clearing the active box means no discount.
+  function changeDirectDiscount(mode:'FIXED'|'PERCENT',value:string){
+    if(value===''){
+      if(discountMode===mode){onDiscountMode('NONE');onDiscountValue('');}
+      return;
+    }
+    onDiscountMode(mode);
+    onDiscountValue(value);
+  }
   const dateLabel=new Date().toLocaleDateString('bn-BD',{timeZone:'Asia/Dhaka',day:'numeric',month:'long',year:'numeric'});
   return <div className="pos-workspace">
     <header className="pos-hero">
@@ -155,6 +164,7 @@ export function BillingWorkspace({
 
     <div className="pos-layout">
       <div className="pos-left-col">
+        <div className="panel pos-customer-panel"><CustomerPicker shopId={shopId} value={customer} onChange={onChangeCustomer} disabled={locked}/></div>
         <section className="panel pos-catalog-panel" aria-label="পণ্য খোঁজা ও বারকোড">
           <div className="pos-section-heading">
             <div className="pos-icon-tile"><ShoppingBag size={20}/></div>
@@ -204,7 +214,7 @@ export function BillingWorkspace({
               <div className="pos-icon-tile pos-invoice-tile"><Receipt size={20}/></div>
               <div><h2>বিলের আইটেম</h2><p>পণ্য, পরিমাণ ও দাম যাচাই করুন</p></div>
             </div>
-            <span className="pos-count-badge">{displayCount} টি আইটেম</span>
+            <span className="pos-count-badge">{visibleItemCount} টি আইটেম</span>
           </div>
           <div className="pos-lines-scroll" role="region" aria-label="বিলের আইটেম তালিকা" tabIndex={0}>
             <div className="pos-line-head"><span>#</span><span>পণ্য / সেবা</span><span>পরিমাণ</span><span>দাম (৳)</span><span>মোট</span><span/></div>
@@ -225,19 +235,20 @@ export function BillingWorkspace({
           <div><span>CHECKOUT</span><h2>বিলের সারাংশ</h2></div>
           <span className="pos-checkout-dot"/></div>
         <div className="pos-checkout-content">
-          <div className="pos-order-row"><span>মোট আইটেম</span><strong>{displayCount}</strong></div>
-          <div className="pos-order-row"><span>পণ্য/সেবা লেখা হয়েছে</span><strong>{visibleItemCount}</strong></div>
           <div className="pos-order-row"><span>মোট মূল্য</span><strong>{total===null?'—':formatBDT(total)}</strong></div>
           <div className="pos-discount">
-            <label htmlFor="pos-discount-mode">ডিসকাউন্ট (ঐচ্ছিক)</label>
-            <div className="pos-discount-controls">
-              <select id="pos-discount-mode" aria-label="ডিসকাউন্টের ধরন" value={discountMode} disabled={locked}
-                onChange={e=>onDiscountMode(e.target.value as 'NONE'|'FIXED'|'PERCENT')}>
-                <option value="NONE">ছাড় নেই</option><option value="FIXED">টাকার অঙ্ক (৳)</option><option value="PERCENT">শতাংশ (%)</option>
-              </select>
-              {discountMode!=='NONE'&&<input aria-label="ডিসকাউন্টের পরিমাণ" inputMode="decimal"
-                placeholder={discountMode==='FIXED'?'টাকা, যেমন ৫০.০০':'শতাংশ, যেমন ৫.৫'}
-                disabled={locked} value={discountValue} onChange={e=>onDiscountValue(e.target.value)}/>}
+            <div className="pos-discount-heading"><strong>ডিসকাউন্ট</strong><small>যেকোনো একটি ঘরে লিখুন</small></div>
+            <div className="pos-discount-direct">
+              <label className={discountMode==='PERCENT'?'is-active':''}>শতাংশ (%)
+                <input aria-label="শতাংশে ডিসকাউন্ট" inputMode="decimal" placeholder="০"
+                  disabled={locked} value={discountMode==='PERCENT'?discountValue:''}
+                  onChange={e=>changeDirectDiscount('PERCENT',e.target.value)}/>
+              </label>
+              <label className={discountMode==='FIXED'?'is-active':''}>টাকার অঙ্ক (৳)
+                <input aria-label="টাকায় ডিসকাউন্ট" inputMode="decimal" placeholder="০.০০"
+                  disabled={locked} value={discountMode==='FIXED'?discountValue:''}
+                  onChange={e=>changeDirectDiscount('FIXED',e.target.value)}/>
+              </label>
             </div>
             {discountError&&<small className="pos-discount-error" role="alert">{discountError}</small>}
             {discountMode!=='NONE'&&<div className="pos-order-row pos-discount-saved"><span>ছাড় (-)</span><strong>{netTotal===null?'—':'−'+formatBDT(discountMinor)}</strong></div>}
@@ -245,7 +256,6 @@ export function BillingWorkspace({
           {taxEnabled&&<p role="status" className="manual-note">কর চালু আছে। বিল নিশ্চিত করার আগে সার্ভার থেকে করসহ চূড়ান্ত মোট দেখানো হবে।</p>}
            <div className="pos-total-block"><div><span>{taxEnabled?'পণ্যের মূল্য':'সর্বমোট বিল'}</span><small>{taxEnabled?'কর বাদে, চূড়ান্ত মোট নিশ্চিতকরণে':'প্রদেয় পরিমাণ'}</small></div>
             <strong className="grand-total">{netTotal===null?'—':formatBDT(netTotal)}</strong></div>
-          <CustomerPicker shopId={shopId} value={customer} onChange={onChangeCustomer} disabled={locked}/>
           <div className="pos-method">
             <label className="payment-label" htmlFor="pos-payment-method"><Wallet size={17}/>পেমেন্ট পদ্ধতি</label>
             <div className="pos-select-wrap"><select id="pos-payment-method" aria-label="পেমেন্ট পদ্ধতি" value={method} disabled={locked}
