@@ -29,3 +29,12 @@ Feature migration: `035_cashier_drawer_shifts.sql`. This is **not live**.
 
 ## Safety
 Keep the task branch isolated. No production data, deployment, or main merge has been performed. Migrations 030–035 are sequential and not independently releasable without all parent changes and final required gates.
+
+## Expanded local regression — tested code SHA `074e0a4fd53a89e78af126ce8e23022a6089475f`
+- Exact disposable PostgreSQL forward/replay migrations: `31 applied` on clean DB, `31 skipped` on rerun; G01+G03 supplier/shift tests **27/27 PASS**, 0 fail, 0 skipped, including a direct DB check that CLOSED-shift cash events are rejected and no unassigned-cash audit is added for a merchant who never opted in.
+- `POS_RELEASE_STAGE=browser OZZYL_E2E_START_BATCH=3 OZZYL_E2E_END_BATCH=3 ...`: **2/2 spec PASS** (Cash Shift owner UI plus Bluetooth printer regression).
+- Browser batch **18**: **2/2 spec PASS** (Supplier Purchase and Tracked Orders flow).
+- Browser batch **20**: **2/2 spec PASS** (Walk-in Customer and Tracked Orders role QA).
+- `POS_RELEASE_STAGE=core npx tsx scripts/verify-pos-isolated-release.ts`: PASS; schema/permissions preflight, TypeScript, stock guard **8/8**, operational tests **18/18**, complete Vite/API build.
+- All synthetic QA databases were disposable and removed by the harness. These are selected regressions, **not** the full 42-file browser matrix or full monolithic native finance suite.
+- No main merge, production migration, production release or live sale/merchant device acceptance is claimed.
