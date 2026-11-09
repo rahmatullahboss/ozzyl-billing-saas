@@ -52,7 +52,7 @@ test('Supplier/Purchase Draft: tenant isolation, owner security, idempotency and
     const headers=(user:{cookie:string},key?:string)=>({
       cookie:user.cookie,'x-ozzyl-client':'1',...(key?{'idempotency-key':key}:{})
     });
-    const send=(user:{cookie:string},shop:string,method:'GET'|'POST'|'PATCH',route:string,body?:unknown,key?:string)=>
+    const send=(user:{cookie:string},shop:string,method:'GET'|'POST'|'PATCH'|'PUT',route:string,body?:unknown,key?:string)=>
       app.inject({method,url:'/api/shops/'+shop+route,headers:headers(user,key),...(body===undefined?{}:{payload:body as object})});
     const supp={name:'খেজুর সরবরাহকারী '+suffix,phone:'01712345678',contact:null,address:null};
     const noAuth=await app.inject({method:'GET',url:'/api/shops/'+a+'/suppliers'});
@@ -213,6 +213,41 @@ test('Supplier/Purchase Draft: tenant isolation, owner security, idempotency and
       assert.equal((await runtimeDB.query('SELECT count(*)::int AS n FROM purchase_receipts WHERE shop_id=$1',[a])).rows[0].n,0,
         'other tenant cannot see receiving records');
     }finally{await runtimeDB.query('ROLLBACK').catch(()=>undefined);}
+    // G04: Optional walk-in cash sale contains NO invented customer identity.
+    const walkinBody={customer:null,lines:[{
+      description:'Walk-in QA no catalog',quantity:'1',unitPriceMinor:12500
+    }],payments:[{method:'CASH',amountMinor:12500}]};
+    assert.equal((await send(oa,a,'GET','/walk-in-policy')).json().enabled,false);
+    assert.equal((await send(cashier,a,'PUT','/walk-in-policy',{enabled:true})).statusCode,403);
+    assert.equal((await send(oa,b,'PUT','/walk-in-policy',{enabled:true})).statusCode,403);
+    assert.equal((await send(oa,a,'POST','/bills',walkinBody,randomUUID())).statusCode,403,
+      'walk-in default OFF must fail closed');
+    const enable=await send(oa,a,'PUT','/walk-in-policy',{enabled:true});
+    assert.equal(enable.statusCode,200,enable.body);
+    assert.equal(enable.json().enabled,true);
+    assert.equal((await send(cashier,a,'GET','/walk-in-policy')).json().enabled,true);
+    assert.equal((await send(ob,b,'GET','/walk-in-policy')).json().enabled,false);
+    const oldCustomers=Number((await ownerDB.query('SELECT COUNT(*)::int AS n FROM customers WHERE shop_id=$1',[a])).rows[0].n);
+    const walkKey=randomUUID();
+    const walkPair=await Promise.all([
+      send(cashier,a,'POST','/bills',walkinBody,walkKey),
+      send(cashier,a,'POST','/bills',walkinBody,walkKey)
+    ]);
+    assert.deepEqual(walkPair.map(x=>x.statusCode).sort(),[200,201],walkPair.map(x=>x.body).join('\n'));
+    assert.equal(walkPair[0].json().id,walkPair[1].json().id);
+    assert.equal(Number((await ownerDB.query('SELECT COUNT(*)::int AS n FROM customers WHERE shop_id=$1',[a])).rows[0].n),oldCustomers);
+    const anonymous=await ownerDB.query('SELECT customer_id,customer_name,customer_phone,customer_address,total_minor,paid_minor FROM invoices WHERE shop_id=$1 AND id=$2',
+      [a,walkPair[0].json().id]);
+    assert.equal(anonymous.rowCount,1);
+    for(const field of ['customer_id','customer_name','customer_phone','customer_address'])
+      assert.equal(anonymous.rows[0][field],null,'no fake directory history or name');
+    assert.equal(anonymous.rows[0].total_minor,anonymous.rows[0].paid_minor,'walk-in always paid in full');
+    assert.equal((await send(oa,a,'PUT','/walk-in-policy',{enabled:false})).statusCode,200);
+    assert.equal((await send(cashier,a,'POST','/bills',walkinBody,randomUUID())).statusCode,403);
+    assert.equal((await send(cashier,a,'POST','/bills',{
+      ...walkinBody,customer:{name:'',phone:''}
+    },randomUUID())).statusCode,400,
+      'blank fake customer is still invalid');
     await ownerDB.query('UPDATE memberships SET active=false WHERE shop_id=$1 AND user_id=$2',[a,oa.id]);
     assert.equal((await send(oa,a,'POST','/suppliers',{...supp,name:'Blocked New Supplier'})).statusCode,403);
   }finally{
