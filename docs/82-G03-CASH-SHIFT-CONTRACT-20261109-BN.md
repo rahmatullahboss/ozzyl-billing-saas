@@ -30,3 +30,9 @@ It returns exact expected drawer cash, signed variance and BALANCED/SHORT/OVER. 
 
 ## Safety / scope
 No API, migration, UI or live cash shift feature is delivered by this foundation. No production database changes. G03 remains OPEN. No request should claim the arithmetic helper is a certified shift implementation.
+
+## Local foundation QA checkpoint
+- Candidate source SHA before this documentation update: `03f5e68730bf7bb55f4b8fbf10f721db82be963e`.
+- `node --import tsx --test tests/cash-shift-reconciliation.test.ts`: **7/7 PASS, 0 FAIL, 0 SKIP**; balanced/short/over, zero sales, impossible negative expected cash, invalid formats/overflow and deterministic result.
+- `npm run typecheck`: PASS.
+- Neither a PostgreSQL shift schema nor cash-shift API/browser workflow exists; full shift GO must not be claimed.
