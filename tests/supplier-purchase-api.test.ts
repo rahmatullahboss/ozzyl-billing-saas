@@ -246,7 +246,7 @@ test('Supplier/Purchase Draft: tenant isolation, owner security, idempotency and
     assert.equal((await send(cashier,a,'POST','/bills',walkinBody,randomUUID())).statusCode,403);
     assert.equal((await send(cashier,a,'POST','/bills',{
       ...walkinBody,customer:{name:'',phone:''}
-    },randomUUID())).statusCode,400,
+    },randomUUID())).statusCode,422,
       'blank fake customer is still invalid');
     await ownerDB.query('UPDATE memberships SET active=false WHERE shop_id=$1 AND user_id=$2',[a,oa.id]);
     assert.equal((await send(oa,a,'POST','/suppliers',{...supp,name:'Blocked New Supplier'})).statusCode,403);
