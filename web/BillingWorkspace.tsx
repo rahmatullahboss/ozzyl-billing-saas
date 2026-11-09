@@ -7,6 +7,7 @@ import {usePosKeyboardShortcuts,PosShortcutHints,PosSearchFeedback} from './reta
 import {ProductImageThumbnail} from './retail/ProductImageThumbnail.js';
 import './billing-workspace.css';
 import './billing-mobile.css';
+import './walkin-checkout.css';
 import './pos-held-drafts.css';
 import {CustomerPicker} from './CustomerPicker.js';
 import type {CustomerDraft} from './customer-api.js';
