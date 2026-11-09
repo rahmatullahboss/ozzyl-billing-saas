@@ -63,7 +63,7 @@ try{
     stockMovementCount:sqlScalar(source,'SELECT count(*) FROM stock_movements'),
     stockMovementHash:sqlScalar(source,"SELECT md5(coalesce(string_agg(id::text||':'||product_id::text||':'||kind||':'||delta_pieces::text||':'||before_pieces::text||':'||after_pieces::text||':'||coalesce(reverses_id::text,''),'|' ORDER BY id),'')) FROM stock_movements"),
     stockLinkedLines:sqlScalar(source,'SELECT count(*) FROM invoice_lines WHERE product_id IS NOT NULL'),
-    labelPrefsHash:sqlScalar(source,"SELECT md5(coalesce(string_agg(id::text||':'||label_width_mm::text||':'||label_height_mm::text||':'||label_gap_mm::text||':'||label_margin_mm::text||':'||label_columns::text||':'||label_page_format,'|' ORDER BY id),'')) FROM shops"),
+    labelPrefsHash:sqlScalar(source,"SELECT md5(coalesce(string_agg(id::text||':'||label_width_mm::text||':'||label_height_mm::text||':'||label_gap_mm::text||':'||label_margin_mm::text||':'||label_columns::text||':'||label_page_format||':'||label_extra_preferences::text,'|' ORDER BY id),'')) FROM shops"),
     catalogHash:sqlScalar(source,"SELECT md5(coalesce(string_agg(id::text||':'||name||':'||active::text||':'||unit_price_minor::text,'|' ORDER BY id),'')) FROM catalog_products"),
     brandingHash:sqlScalar(source,"SELECT md5(coalesce(string_agg(id::text||':'||name||':'||receipt_address||':'||receipt_phone||':'||receipt_footer||':'||coalesce(receipt_logo_data_url,'')||':'||default_paper,'|' ORDER BY id),'')) FROM shops"),
     audit:sqlScalar(source,'SELECT count(*) FROM audit_events'),
@@ -117,7 +117,7 @@ try{
     stockMovementCount:sqlScalar(target,'SELECT count(*) FROM stock_movements'),
     stockMovementHash:sqlScalar(target,"SELECT md5(coalesce(string_agg(id::text||':'||product_id::text||':'||kind||':'||delta_pieces::text||':'||before_pieces::text||':'||after_pieces::text||':'||coalesce(reverses_id::text,''),'|' ORDER BY id),'')) FROM stock_movements"),
     stockLinkedLines:sqlScalar(target,'SELECT count(*) FROM invoice_lines WHERE product_id IS NOT NULL'),
-    labelPrefsHash:sqlScalar(target,"SELECT md5(coalesce(string_agg(id::text||':'||label_width_mm::text||':'||label_height_mm::text||':'||label_gap_mm::text||':'||label_margin_mm::text||':'||label_columns::text||':'||label_page_format,'|' ORDER BY id),'')) FROM shops"),
+    labelPrefsHash:sqlScalar(target,"SELECT md5(coalesce(string_agg(id::text||':'||label_width_mm::text||':'||label_height_mm::text||':'||label_gap_mm::text||':'||label_margin_mm::text||':'||label_columns::text||':'||label_page_format||':'||label_extra_preferences::text,'|' ORDER BY id),'')) FROM shops"),
     catalogHash:sqlScalar(target,"SELECT md5(coalesce(string_agg(id::text||':'||name||':'||active::text||':'||unit_price_minor::text,'|' ORDER BY id),'')) FROM catalog_products"),
     brandingHash:sqlScalar(target,"SELECT md5(coalesce(string_agg(id::text||':'||name||':'||receipt_address||':'||receipt_phone||':'||receipt_footer||':'||coalesce(receipt_logo_data_url,'')||':'||default_paper,'|' ORDER BY id),'')) FROM shops"),
     audit:sqlScalar(target,'SELECT count(*) FROM audit_events'),
@@ -148,3 +148,4 @@ try{
 }finally{
   if(running)try{docker(['rm','-f',target]);}catch(e){console.error('Unable to remove ephemeral restore container',String(e));}
 }
+

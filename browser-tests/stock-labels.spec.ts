@@ -59,6 +59,9 @@ test('Desktop owner: 6-piece 38×25 labels, custom 50×30, batch, scanner and ex
   await productA.getByRole('button',{name:'বারকোড / লেবেল প্রিন্ট'}).click();
   const modal=page.getByRole('dialog',{name:'বারকোড ও লেবেল প্রিন্ট'});
   await expect(modal).toContainText('মোট 6টি লেবেল');
+  await expect(modal.getByText('38 × 25 মিমি · Code 128')).toBeVisible();
+  await expect(modal.getByLabel('লেবেলের মাপ')).toHaveCount(0);
+  await modal.getByRole('button',{name:'সেটিংস পরিবর্তন'}).click();
   await expect(modal.getByLabel('লেবেলের মাপ')).toHaveValue('38x25');
   const trueSize=modal.locator('.stock-true-size');
   const box=await trueSize.evaluate(el=>({width:getComputedStyle(el).width,height:getComputedStyle(el).height,inlineWidth:(el as HTMLElement).style.width,inlineHeight:(el as HTMLElement).style.height}));
@@ -86,13 +89,30 @@ test('Desktop owner: 6-piece 38×25 labels, custom 50×30, batch, scanner and ex
   expect(Math.abs(boxes[0].w-pt(50))).toBeLessThan(2);
   expect(Math.abs(boxes[0].h-pt(30))).toBeLessThan(2);
   await custom.close();
-  await modal.getByRole('button',{name:'বন্ধ'}).click();
+  await modal.getByLabel('কোডের ধরন').selectOption('QR');
+  await modal.getByLabel('প্রিন্টার DPI').selectOption('300');
+  await modal.getByText('SKU',{exact:true}).click();
+  await modal.getByText('বিক্রয় মূল্য',{exact:true}).click();
+  await modal.getByRole('button',{name:'দোকানের সেটিংস সেভ করুন'}).click();
+  await expect(modal.getByLabel('লেবেলের মাপ')).toHaveCount(0);
+  await expect(modal).toContainText('50 × 30 মিমি · QR');
+  await modal.getByRole('button',{name:'বন্ধ',exact:true}).click();
+  await productA.getByRole('button',{name:'বারকোড / লেবেল প্রিন্ট'}).click();
+  const reopened=page.getByRole('dialog',{name:'বারকোড ও লেবেল প্রিন্ট'});
+  await expect(reopened).toContainText('50 × 30 মিমি · QR');
+  await expect(reopened.getByLabel('লেবেলের মাপ')).toHaveCount(0);
+  await reopened.getByRole('button',{name:'সেটিংস পরিবর্তন'}).click();
+  await expect(reopened.getByLabel('কোডের ধরন')).toHaveValue('QR');
+  await expect(reopened.getByLabel('প্রিন্টার DPI')).toHaveValue('300');
+  await expect(reopened.getByText('SKU',{exact:true}).locator('input')).toBeChecked();
+  await expect(reopened.getByText('বিক্রয় মূল্য',{exact:true}).locator('input')).not.toBeChecked();
+  await reopened.getByRole('button',{name:'বন্ধ',exact:true}).click();
   const second=page.locator('.catalog-item').filter({hasText:'টেস্ট বিস্কুট'});
   await productA.getByLabel('টেস্ট পানি ১ লিটার নির্বাচন').check();
   await second.getByLabel('টেস্ট বিস্কুট নির্বাচন').check();
   await page.getByRole('button',{name:'নির্বাচিত পণ্যের লেবেল ব্যাচ'}).click();
   await expect(page.getByRole('dialog',{name:'বারকোড ও লেবেল প্রিন্ট'})).toContainText('মোট 16টি লেবেল');
-  await page.getByRole('dialog',{name:'বারকোড ও লেবেল প্রিন্ট'}).getByRole('button',{name:'বন্ধ'}).click();
+  await page.getByRole('dialog',{name:'বারকোড ও লেবেল প্রিন্ট'}).getByRole('button',{name:'বন্ধ',exact:true}).click();
   // Printing the same barcode never affects on-hand stock.
   await expect(productA).toContainText('স্টক 6 পিস');
   await exitBillingForNavigation(page);
@@ -107,7 +127,7 @@ test('Desktop owner: 6-piece 38×25 labels, custom 50×30, batch, scanner and ex
   await page.getByLabel('গ্রাহকের মোবাইল নম্বর').fill(['017','39284657'].join(''));
   await page.getByRole('button',{name:'বিল কনফার্ম করুন'}).click();
   await expect(page.getByRole('dialog',{name:'রসিদ'})).toContainText('৳91.00');
-  await page.getByRole('dialog',{name:'রসিদ'}).getByRole('button',{name:'বন্ধ'}).click();
+  await page.getByRole('dialog',{name:'রসিদ'}).getByRole('button',{name:'বন্ধ',exact:true}).click();
   await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'পণ্য তালিকা'}).click();
   await expect(page.locator('.catalog-item').filter({hasText:'টেস্ট পানি ১ লিটার'})).toContainText('স্টক 4 পিস');
@@ -146,9 +166,12 @@ test('Desktop owner: 6-piece 38×25 labels, custom 50×30, batch, scanner and ex
     const modal=mobilePage.getByRole('dialog',{name:'বারকোড ও লেবেল প্রিন্ট'});
     await expect(modal).toBeVisible();
     await expect(modal.getByLabel('টেস্ট বিস্কুট লেবেল সংখ্যা')).toHaveValue('10');
+    await expect(modal.getByLabel('লেবেল প্রস্থ')).toHaveCount(0);
+    await modal.getByRole('button',{name:'সেটিংস পরিবর্তন'}).click();
     await modal.getByLabel('লেবেল প্রস্থ').fill('50');
     await modal.getByLabel('লেবেল উচ্চতা').fill('30');
     await expect(modal.getByText('আকার 50 × 30 মিমি')).toBeVisible();
     await expect(modal.getByRole('button',{name:/প্রিন্ট \/ PDF/})).toBeEnabled();
   }finally{await mobile.close();}
 });
+

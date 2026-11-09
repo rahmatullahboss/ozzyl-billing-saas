@@ -48,6 +48,17 @@ test('50×30 custom: ten labels, batch 6+10 and large 100×50',()=>{
   const large=printJobHtml([{product:a,copies:1}],{...opts,widthMm:100,heightMm:50});
   assert.match(large,/@page\{size:100mm 50mm;margin:0\}/);
 });
+test('Saved printer choices control displayed SKU, price and barcode without altering product identity',()=>{
+  const options={...defaultLabelOptions,widthMm:50,heightMm:30,dpi:300 as const,
+    showTitle:false,showPrice:false,showSku:true};
+  const html=printJobHtml([{product:a,copies:2}],options);
+  assert.match(html,/SKU: WATER1/);
+  assert.doesNotMatch(html,/class="product-title"/);
+  assert.doesNotMatch(html,/class="product-price"/);
+  assert.equal((html.match(/O100001/g)||[]).length,2);
+  assert.equal(a.stockOnHand,6);
+  assert.ok(labelFit(a,{...options,kind:'QR',showPrice:false}).fits);
+});
 test('No clipping or barcode squeezing: warns about impossible widths, validates grids',()=>{
   assert.ok(!labelFit(a,{...defaultLabelOptions,widthMm:20,marginMm:2}).fits);
   assert.throws(()=>printJobHtml([{product:a,copies:6}],{...defaultLabelOptions,widthMm:20,marginMm:2}),/বড় লেবেল/);
@@ -58,3 +69,4 @@ test('No clipping or barcode squeezing: warns about impossible widths, validates
   assert.match(a4,/grid-template-columns:repeat\(4,38mm\)/);
   assert.equal((a4.match(/class="label"/g)||[]).length,26);
 });
+

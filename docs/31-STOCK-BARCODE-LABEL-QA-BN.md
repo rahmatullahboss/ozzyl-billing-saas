@@ -29,6 +29,16 @@
 - `scripts/restore-drill.ts`: local in-memory pg_dump restored independently into a fresh throwaway PostgreSQL container, compare 20 metrics including stock totals, immutable movement ledger/hash, barcode code/hash, product-linked invoice lines, shop label preferences, and forced stock RLS.
 - `npm run verify:release-local`: typecheck, all unit/API tests, production build, Chromium suite, independent QA restore, production dependency audit.
 
+## ৯ নভেম্বর — একবার সেটিংস, পরের বার Quick Print
+- আগে প্রত্যেকবার পুরো Barcode/QR printer form দেখা যেত, যদিও মাপ দোকানে সেভ ছিল।
+- এখন সাধারণ প্রিন্টের modal শুধু নির্বাচিত মাপ, code type, printer DPI-র সারাংশ, পণ্যভিত্তিক label count, download ও Print/PDF দেখায়।
+- “সেটিংস পরিবর্তন” খুললে পূর্ণ form, physical true-size preview ও “দোকানের সেটিংস সেভ করুন” দেখা যায়।
+- মাপ, gap, margin, columns ও paper layout-এর সঙ্গে kind (CODE128/QR), DPI (203/300), নাম/দাম/SKU flags-ও দোকানভিত্তিক PostgreSQL-এ সেভ হয়।
+- নতুন additive migration: `sql/031_label_print_preferences.sql`, নিবন্ধিত `src/migration-manifest.ts`-এ; audit event ও owner-only write বজায়।
+- Print/PDF-তে পরিবর্তন অটোমেটিক সেভ হয় না; শুধুমাত্র “দোকানের সেটিংস সেভ করুন” সফল হলে নতুন default কার্যকর হয়।
+- QA: পৃথক, auto-deleted local PostgreSQL database-এ ২৭টি migration, RLS/grants ও API test PASS; Chromium stock-label E2E PASS; ৬/৬ label unit tests PASS; TypeScript/build PASS।
+- Shared development PostgreSQL-এ আগে থেকে duplicate SKU থাকায় তার migration preflight fail; সেটিকে পরিবর্তন করা হয়নি। Live release/physical printer UAT আলাদা gate।
+
 ## Hardware acceptance still required
 **No physical first-scan claim yet.** The Chromium/ZXing decoding proves raster logic only. With both 203 dpi and 300 dpi thermal label printers and at least two ordinary USB/Bluetooth POS scanners:
 1. Configure real 38×25 mm and custom 50×30 mm in the printer driver; print 10 identical codes at scale 100% without “Fit to Page”, headers/footers, clipping, scaling, fading or blur.
@@ -39,3 +49,4 @@
 
 ## Deployment boundary
 No production migration, Cloudflare config, R2 backup modification, GitHub Actions, mandatory PR or deploy was performed by this agent. Only after local main integration/retest, a separately approved deployment must take a verified production backup and restore proof BEFORE migration 006, then migrate and release the existing Fastify app.
+
