@@ -6,7 +6,7 @@ import {scopedTx} from '../db.js';
 import {HttpError} from '../http-error.js';
 import {
   purchaseShopId,supplierInput,supplierUpdate,supplierListQuery,purchaseDraftInput,
-  purchaseListQuery,idempotencyKey,purchaseLineAmounts,purchaseReceiptInput
+  purchaseListQuery,idempotencyKey,purchaseLineAmounts,purchaseReceiptInput,supplierPaymentInput
 } from './purchase-schema.js';
 import type {UnitCode} from '../../shared/quantity-units.js';
 import {planPurchaseReceiptQuantity} from '../../shared/purchase-receiving-quantity.js';
@@ -38,7 +38,7 @@ async function audit(tx:PoolClient,shopId:string,actorId:string,action:string,id
     [shopId,actorId,action,id,JSON.stringify(detail)]);
 }
 const params=(raw:unknown)=>purchaseShopId.parse((raw as {shopId?:unknown}).shopId);
-const resource=(raw:unknown,key:'supplierId'|'orderId')=>purchaseShopId.parse((raw as Record<string,unknown>)[key]);
+const resource=(raw:unknown,key:'supplierId'|'orderId'|'payableId')=>purchaseShopId.parse((raw as Record<string,unknown>)[key]);
 const methodKey=(request:FastifyRequest)=>{
   const key=request.headers['idempotency-key'];
   if(typeof key!=='string'||!idempotencyKey.test(key))
@@ -230,7 +230,7 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
       if(!idem.rowCount||idem.rows[0].request_hash!==hash)
         fail(409,'IDEMPOTENCY_MISMATCH','একই receipt request ID-তে ভিন্ন তথ্য');
       if(idem.rows[0].response_json)return {...idem.rows[0].response_json,replayed:true};
-      const order=await tx.query('SELECT status FROM purchase_orders WHERE shop_id=$1 AND id=$2 FOR UPDATE',
+      const order=await tx.query('SELECT status,supplier_id FROM purchase_orders WHERE shop_id=$1 AND id=$2 FOR UPDATE',
         [shopId,orderId]);
       if(!order.rowCount)fail(404,'PURCHASE_NOT_FOUND','Purchase Order পাওয়া যায়নি');
       if(!['ORDERED','PART_RECEIVED'].includes(order.rows[0].status))
@@ -284,6 +284,12 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
       const receipt=await tx.query('INSERT INTO purchase_receipts(shop_id,order_id,received_by,reference,total_minor) VALUES($1,$2,$3,$4,$5) RETURNING id,created_at',
         [shopId,orderId,actor.id,body.reference,total.toString()]);
       const receiptId=receipt.rows[0].id as string;
+      // AP is created from ACCEPTED stock receipts, never PO drafts or promises.
+      const payable=await tx.query(`INSERT INTO purchase_payables(
+        shop_id,receipt_id,order_id,supplier_id,original_amount_minor)
+        VALUES($1,$2,$3,$4,$5) RETURNING id`,
+        [shopId,receiptId,orderId,order.rows[0].supplier_id,total.toString()]);
+      const payableId=payable.rows[0].id as string;
       for(const {line,input,plan,before,after} of plans){
         const received=await tx.query(`INSERT INTO purchase_receipt_lines(
           shop_id,receipt_id,order_id,purchase_order_line_id,product_id,received_pack_quantity,
@@ -309,13 +315,69 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
         [shopId,orderId,status]);
       await audit(tx,shopId,actor.id,'RETAIL_PURCHASE_GOODS_RECEIVED',receiptId,{
         orderId,lines:plans.map(x=>({purchaseOrderLineId:x.line.id,receivedBaseUnits:x.plan.receivedBaseUnits})),
-        receivedCostMinor:total.toString(),status,payableState:'NOT_IMPLEMENTED'
+        receivedCostMinor:total.toString(),status,payableState:'RECORDED',payableId
       });
       const result={receiptId,orderId,status,totalMinor:total.toString(),
         lines:plans.map(x=>({
           purchaseOrderLineId:x.line.id,receivedBaseUnits:x.plan.receivedBaseUnits,
           receivedCostMinor:x.plan.receiptCostMinor,remainingBaseUnits:x.plan.remainingBaseUnits
-        })),payableRecorded:false,receivedAt:receipt.rows[0].created_at};
+        })),payableRecorded:true,payableId,receivedAt:receipt.rows[0].created_at};
+      await tx.query('UPDATE idempotency_keys SET response_json=$4::jsonb WHERE shop_id=$1 AND action=$2 AND idem_key=$3',
+        [shopId,action,key,JSON.stringify(result)]);
+      return {...result,replayed:false};
+    });
+    return reply.code(response.replayed?200:201).send(response);
+  });
+
+  app.get('/api/shops/:shopId/purchases/:orderId/payables',async request=>{
+    const shopId=params(request.params),orderId=resource(request.params,'orderId');
+    await ownerRequest(request,shopId);
+    return scopedTx(shopId,async tx=>{
+      const r=await tx.query(`SELECT p.id AS "payableId",p.receipt_id AS "receiptId",
+        p.supplier_id AS "supplierId",p.original_amount_minor::text AS "originalMinor",
+        COALESCE(SUM(sp.amount_minor),0)::text AS "paidMinor",
+        (p.original_amount_minor-COALESCE(SUM(sp.amount_minor),0))::text AS "dueMinor",
+        p.created_at AS "createdAt"
+        FROM purchase_payables p
+        LEFT JOIN purchase_supplier_payments sp ON sp.shop_id=p.shop_id AND sp.payable_id=p.id
+        WHERE p.shop_id=$1 AND p.order_id=$2
+        GROUP BY p.id ORDER BY p.created_at,p.id`,[shopId,orderId]);
+      return {payables:r.rows};
+    },{isolation:'REPEATABLE READ',readOnly:true});
+  });
+  app.post('/api/shops/:shopId/purchase-payables/:payableId/payments',async(request,reply)=>{
+    const shopId=params(request.params),payableId=resource(request.params,'payableId');
+    const actor=await ownerRequest(request,shopId,true);
+    const body=supplierPaymentInput.parse(request.body),key=methodKey(request);
+    const action='PURCHASE_SUPPLIER_PAYMENT_'+payableId;
+    const hash=createHash('sha256').update(JSON.stringify({payableId,body})).digest('hex');
+    const response=await scopedTx(shopId,async tx=>{
+      await lockOwner(tx,shopId,actor.id);
+      await tx.query('INSERT INTO idempotency_keys(shop_id,action,idem_key,request_hash) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING',
+        [shopId,action,key,hash]);
+      const idem=await tx.query('SELECT request_hash,response_json FROM idempotency_keys WHERE shop_id=$1 AND action=$2 AND idem_key=$3 FOR UPDATE',
+        [shopId,action,key]);
+      if(!idem.rowCount||idem.rows[0].request_hash!==hash)
+        fail(409,'IDEMPOTENCY_MISMATCH','একই পেমেন্ট request ID-তে ভিন্ন তথ্য');
+      if(idem.rows[0].response_json)return {...idem.rows[0].response_json,replayed:true};
+      const payable=await tx.query('SELECT id,original_amount_minor::text FROM purchase_payables WHERE shop_id=$1 AND id=$2 FOR UPDATE',
+        [shopId,payableId]);
+      if(!payable.rowCount)fail(404,'PAYABLE_NOT_FOUND','সাপ্লায়ারের পাওনা পাওয়া যায়নি');
+      const paid=await tx.query('SELECT COALESCE(SUM(amount_minor),0)::text AS amount FROM purchase_supplier_payments WHERE shop_id=$1 AND payable_id=$2',
+        [shopId,payableId]);
+      const due=BigInt(payable.rows[0].original_amount_minor)-BigInt(paid.rows[0].amount);
+      if(due<=0n||BigInt(body.amountMinor)>due)
+        fail(422,'SUPPLIER_OVERPAYMENT','বাকি পাওনার বেশি বা শূন্য পাওনায় পেমেন্ট রেকর্ড করা যায় না');
+      const saved=await tx.query(`INSERT INTO purchase_supplier_payments(
+        shop_id,payable_id,recorded_by,amount_minor,method,reference)
+        VALUES($1,$2,$3,$4,$5,$6) RETURNING id,recorded_at`,
+        [shopId,payableId,actor.id,body.amountMinor,body.method,body.reference]);
+      await audit(tx,shopId,actor.id,'RETAIL_SUPPLIER_MANUAL_PAYMENT_RECORDED',saved.rows[0].id,{
+        payableId,amountMinor:body.amountMinor,method:body.method,recordedOnly:true
+      });
+      const result={paymentId:saved.rows[0].id,payableId,paidMinor:String(body.amountMinor),
+        remainingDueMinor:(due-BigInt(body.amountMinor)).toString(),recordedOnly:true,
+        recordedAt:saved.rows[0].recorded_at};
       await tx.query('UPDATE idempotency_keys SET response_json=$4::jsonb WHERE shop_id=$1 AND action=$2 AND idem_key=$3',
         [shopId,action,key,JSON.stringify(result)]);
       return {...result,replayed:false};
