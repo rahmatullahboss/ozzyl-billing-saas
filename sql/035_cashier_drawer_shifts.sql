@@ -86,3 +86,39 @@ GRANT UPDATE(status,closed_at,closed_by,closing_note,counted_cash_minor,expected
   ON cash_shifts TO ozzyl_app;
 GRANT SELECT,INSERT ON cash_drawer_events TO ozzyl_app;
 -- No cash_drawer_events UPDATE/DELETE. No adjustment to original invoice/payment rows.
+
+-- Database-level one-way finality; even a privileged alternate application writer
+-- must not silently rewrite a previously closed drawer.
+CREATE FUNCTION reject_cash_shift_reopen() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF OLD.status='CLOSED' THEN
+    RAISE EXCEPTION 'Closed cash shifts are immutable' USING ERRCODE='23514';
+  END IF;
+  IF NEW.status<>'CLOSED' OR
+     NEW.id IS DISTINCT FROM OLD.id OR NEW.shop_id IS DISTINCT FROM OLD.shop_id OR
+     NEW.cashier_user_id IS DISTINCT FROM OLD.cashier_user_id OR
+     NEW.opened_by IS DISTINCT FROM OLD.opened_by OR
+     NEW.opened_at IS DISTINCT FROM OLD.opened_at OR
+     NEW.opening_float_minor IS DISTINCT FROM OLD.opening_float_minor THEN
+    RAISE EXCEPTION 'Open cash shift can only transition to CLOSED' USING ERRCODE='23514';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER cash_shift_one_way_close BEFORE UPDATE ON cash_shifts
+  FOR EACH ROW EXECUTE FUNCTION reject_cash_shift_reopen();
+
+-- A drawer source event may only be appended to an OPEN shift. Locking the
+-- shift in the trigger serializes alternate app inserts with close snapshots.
+CREATE FUNCTION cash_drawer_open_event_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE active_status TEXT;
+BEGIN
+  SELECT status INTO active_status FROM cash_shifts
+    WHERE shop_id=NEW.shop_id AND id=NEW.shift_id
+      AND cashier_user_id=NEW.cashier_user_id FOR UPDATE;
+  IF active_status IS DISTINCT FROM 'OPEN' THEN
+    RAISE EXCEPTION 'Cash drawer shift is not open' USING ERRCODE='23514';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER cash_drawer_open_guard BEFORE INSERT ON cash_drawer_events
+  FOR EACH ROW EXECUTE FUNCTION cash_drawer_open_event_guard();
