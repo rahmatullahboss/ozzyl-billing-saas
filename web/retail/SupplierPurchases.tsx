@@ -20,6 +20,8 @@ type OrderDetails=Order&{note:string|null;lines:Array<{
   orderedBaseUnits:string;receivedBaseUnits:string;lineTotalMinor:string
 }>};
 type ReceiptPayload={reference:string|null;lines:Array<{purchaseOrderLineId:string;receivePacks:string}>};
+type Payable={payableId:string;receiptId:string;originalMinor:string;paidMinor:string;dueMinor:string;createdAt:string};
+type SupplierPaymentPayload={amountMinor:number;method:'CASH'|'MANUAL_MOBILE'|'MANUAL_BANK';reference:string|null};
 const emptyLine=():PurchaseLine=>({productId:'',packageLabel:'কার্টন',packQuantity:'1',
   contentQuantity:'12',unitCostText:''});
 async function request<T>(path:string,method='GET',payload?:unknown,key?:string):Promise<T>{
@@ -81,6 +83,11 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
   const receiptRetry=useRef<{key:string;body:ReceiptPayload;orderId:string}|null>(null);
   const [receivePacks,setReceivePacks]=useState<Record<string,string>>({});
   const [receiptReference,setReceiptReference]=useState('');
+  const [payables,setPayables]=useState<Payable[]>([]);
+  const [paymentAmounts,setPaymentAmounts]=useState<Record<string,string>>({});
+  const [paymentMethod,setPaymentMethod]=useState<'CASH'|'MANUAL_MOBILE'|'MANUAL_BANK'>('CASH');
+  const [paymentReference,setPaymentReference]=useState('');
+  const paymentRetry=useRef<{key:string;payableId:string;body:SupplierPaymentPayload}|null>(null);
   async function reload(){
     setLoading(true);
     try{
@@ -150,9 +157,12 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
     });
   }
   async function openOrder(id:string){
-    const result=await request<{order:OrderDetails}>(base+'/purchases/'+id);
+    const [result,dues]=await Promise.all([
+      request<{order:OrderDetails}>(base+'/purchases/'+id),
+      request<{payables:Payable[]}>(base+'/purchases/'+id+'/payables')
+    ]);
     if(details?.id!==id&&!receiptRetry.current){setReceivePacks({});setReceiptReference('');}
-    setDetails(result.order);
+    setDetails(result.order);setPayables(dues.payables);
   }
   async function receiveOrder(event:React.FormEvent){
     event.preventDefault();
@@ -174,7 +184,7 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
         receiptRetry.current=null;
         setReceivePacks({});setReceiptReference('');
         await reload();await openOrder(order.id);
-        setNotice('মাল গ্রহণ সংরক্ষিত হয়েছে ('+result.status+'); প্রাপ্ত পরিমাণ স্টকে যোগ হয়েছে। Supplier Payable/Payment এখনো চালু নয়।');
+        setNotice('মাল গ্রহণ সংরক্ষিত হয়েছে ('+result.status+'); প্রাপ্ত পরিমাণ স্টকে যোগ হয়েছে এবং Supplier Payable তৈরি হয়েছে।');
       }catch(e){
         const status=(e as {status?:number}).status;
         if(status&&status>=400&&status<500&&status!==408&&status!==429)receiptRetry.current=null;
@@ -189,10 +199,38 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
       setNotice(action==='confirm'?'Purchase Order নিশ্চিত হয়েছে। এটি এখনো মাল গ্রহণ বা স্টক বৃদ্ধি নয়।':'Purchase Draft বাতিল হয়েছে।');
     });
   }
+  async function recordSupplierPayment(event:React.FormEvent,payable:Payable){
+    event.preventDefault();
+    await run(async()=>{
+      let pending=paymentRetry.current;
+      if(!pending){
+        const amountText=paymentAmounts[payable.payableId]?.trim();
+        if(!amountText)throw Error('পরিশোধিত টাকার পরিমাণ লিখুন');
+        const amountMinor=takaToMinor(amountText);
+        if(amountMinor<=0||BigInt(amountMinor)>BigInt(payable.dueMinor))
+          throw Error('পরিশোধের পরিমাণ বাকি পাওনার মধ্যে হতে হবে');
+        pending={key:crypto.randomUUID(),payableId:payable.payableId,
+          body:{amountMinor,method:paymentMethod,reference:paymentReference.trim()||null}};
+        paymentRetry.current=pending;
+      }
+      if(pending.payableId!==payable.payableId)throw Error('আগের payment request শেষ করে নতুনটি করুন');
+      try{
+        await request(base+'/purchase-payables/'+payable.payableId+'/payments','POST',pending.body,pending.key);
+        paymentRetry.current=null;
+        setPaymentAmounts(prev=>({...prev,[payable.payableId]:''}));setPaymentReference('');
+        if(details)await openOrder(details.id);
+        setNotice('Supplier-এর পেমেন্ট রেকর্ড হয়েছে। Bank/Mobile পদ্ধতি শুধু ম্যানুয়াল হিসাব, যাচাইকৃত ব্যাংক ট্রান্সফার নয়।');
+      }catch(e){
+        const status=(e as {status?:number}).status;
+        if(status&&status>=400&&status<500&&status!==408&&status!==429)paymentRetry.current=null;
+        throw e;
+      }
+    });
+  }
   return <section className="supplier-purchases">
     <div className="heading">
       <div><div className="eyebrow">PROCUREMENT · OWNER ONLY</div><h1>Supplier ও Purchase</h1>
-        <p>Supplier, Purchase Order ও বাস্তবে পাওয়া পণ্যের Receiving। Supplier Payable/Payment পরের ধাপে।</p></div>
+        <p>Supplier, Purchase Order, বাস্তব Goods Receiving, এবং Supplier Payable-এর ম্যানুয়াল পরিশোধ।</p></div>
       <button type="button" className="secondary" disabled={loading||busy} onClick={()=>void reload()}><RefreshCw size={16}/>রিফ্রেশ</button>
     </div>
     <nav className="purchase-tabs" aria-label="Supplier ও Purchase ট্যাব">
@@ -280,9 +318,40 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
             <button type="submit" className="primary" disabled={busy||!active}>
               <PackageCheck size={16}/>{receiptRetry.current?'একই Receipt request আবার চেষ্টা করুন':'প্রাপ্ত পণ্য স্টকে যোগ করুন'}
             </button>
-            <p className="purchase-hint">Supplier Payable বা Bank Book থেকে টাকা কাটার কাজ এখনো যুক্ত নয়।</p>
+            <p className="purchase-hint">Goods Receiving-এর সঙ্গে Supplier Payable তৈরি হবে। Bank Book থেকে টাকা স্বয়ংক্রিয়ভাবে কাটবে না।</p>
           </form>}
-          {details.status==='RECEIVED'&&<p role="status" className="purchase-hint">অর্ডারের সব পণ্য গ্রহণ সম্পন্ন। Supplier Payable/Payment এখনো চালু নয়।</p>}
+          {details.status==='RECEIVED'&&<p role="status" className="purchase-hint">অর্ডারের সব পণ্য গ্রহণ সম্পন্ন। নিচে Supplier-এর বাকি পাওনা দেখুন।</p>}
+          {payables.length>0&&<section className="purchase-payment-list" aria-label="Supplier Payables">
+            <h3>Supplier Payable ও ম্যানুয়াল পেমেন্ট</h3>
+            <p className="purchase-hint">রিসিভ করা পণ্যের পাওনা আলাদা থাকে; Management Expense-এ আবার যোগ হয় না। Bank/Mobile পেমেন্ট শুধু আপনার দেওয়া রেকর্ড—অটো ব্যাংক settlement নয়।</p>
+            {payables.map(payable=><div className="purchase-payment-record" key={payable.payableId}>
+              <p>চালান: {amount(payable.originalMinor)} · পরিশোধ: {amount(payable.paidMinor)} · <strong>বাকি: {amount(payable.dueMinor)}</strong></p>
+              {BigInt(payable.dueMinor)>0n&&<form onSubmit={e=>void recordSupplierPayment(e,payable)}>
+                <label>পরিশোধের পরিমাণ (৳)
+                  <input aria-label={'Supplier Payment Amount '+payable.payableId} type="number" min=".01" step=".01"
+                    disabled={busy||!active||!!paymentRetry.current} required
+                    value={paymentAmounts[payable.payableId]||''}
+                    onChange={e=>setPaymentAmounts(prev=>({...prev,[payable.payableId]:e.target.value}))}/>
+                </label>
+                <label>পেমেন্ট পদ্ধতি
+                  <select aria-label="Supplier Payment Method" disabled={busy||!active||!!paymentRetry.current}
+                    value={paymentMethod} onChange={e=>setPaymentMethod(e.target.value as typeof paymentMethod)}>
+                    <option value="CASH">Cash</option><option value="MANUAL_MOBILE">Mobile (ম্যানুয়াল)</option>
+                    <option value="MANUAL_BANK">Bank (ম্যানুয়াল)</option>
+                  </select>
+                </label>
+                <label>রেফারেন্স (ঐচ্ছিক)
+                  <input aria-label="Supplier Payment Reference" maxLength={120}
+                    disabled={busy||!active||!!paymentRetry.current}
+                    value={paymentReference} onChange={e=>setPaymentReference(e.target.value)}/>
+                </label>
+                <button type="submit" className="primary" disabled={busy||!active}>
+                  {paymentRetry.current?'একই পেমেন্ট আবার চেষ্টা করুন':'পেমেন্ট রেকর্ড করুন'}
+                </button>
+              </form>}
+              {BigInt(payable.dueMinor)===0n&&<p role="status">এই চালানের পাওনা পরিশোধ হয়েছে।</p>}
+            </div>)}
+          </section>}
         </div>}
       </div>
     </div>}
