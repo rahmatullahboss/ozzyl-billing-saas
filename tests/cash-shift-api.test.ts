@@ -89,6 +89,38 @@ test('G03 cash shifts: isolated cashier attribution, drawer paid-out, close snap
     assert.equal(afterSale.json().events[0].kind,'CASH_SALE');
     assert.equal(afterSale.json().events[0].amountMinor,'7000');
 
+    // Tracked-order initial cash and later collection must be attributed
+    // to the ACTUAL receiving actor's shift, and mobile/bank never count.
+    const stored=await send(owner,a,'POST','/products',{
+      name:'Shift tracked stock '+tag,sku:'SHIFT-'+tag,unitPriceMinor:10000,
+      active:true,trackStock:true,initialStockPieces:10,unitCode:'PCS'
+    });
+    assert.equal(stored.statusCode,201,stored.body);
+    const productId=stored.json().id as string;
+    const day=new Date().toISOString().slice(0,10);
+    const tracked=await send(owner,a,'POST','/orders',{
+      customer:{name:'Shift QA Tracked',phone:'01712345678'},
+      lines:[{description:'Shift tracked stock',quantity:'1',unitPriceMinor:10000,
+        productId,requiresDelivery:true}],
+      handoverMethod:'PICKUP_LATER',expectedDeliveryOn:day,
+      initialPayments:[{method:'CASH',amountMinor:2000,receivedOn:day}]
+    },randomUUID());
+    assert.equal(tracked.statusCode,201,tracked.body);
+    const invoiceId=tracked.json().order.invoiceId as string;
+    const laterPay={method:'CASH',amountMinor:3000,receivedOn:day};
+    const laterKey=randomUUID();
+    const laterCash=await send(owner,a,'POST','/orders/'+invoiceId+'/payments',laterPay,laterKey);
+    assert.equal(laterCash.statusCode,200,laterCash.body);
+    assert.equal((await send(owner,a,'POST','/orders/'+invoiceId+'/payments',laterPay,laterKey)).statusCode,200);
+    assert.equal((await send(owner,a,'POST','/orders/'+invoiceId+'/payments',
+      {method:'MANUAL_BANK',amountMinor:5000,receivedOn:day},randomUUID())).statusCode,200);
+    const ownerCash=await send(owner,a,'GET','/cash-shifts/'+ownerShift);
+    assert.equal(ownerCash.statusCode,200,ownerCash.body);
+    assert.equal(ownerCash.json().shift.expectedCashMinor,'5100');
+    assert.equal(ownerCash.json().shift.collectedCashMinor,'5000');
+    assert.equal(ownerCash.json().events.length,2);
+    assert.ok(ownerCash.json().events.every((event:{kind:string})=>event.kind==='CASH_COLLECTION'));
+    assert.equal((await send(cashier,a,'GET','/cash-shifts/'+ownerShift)).statusCode,404);
     const adjustment={kind:'CASH_TOPUP',amountMinor:'1000',
       reason:'Owner replenished change',reference:'FLOAT-'+tag};
     assert.equal((await send(cashier,a,'POST','/cash-shifts/'+cashierShift+'/adjustments',
