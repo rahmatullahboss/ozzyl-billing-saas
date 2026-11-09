@@ -59,7 +59,7 @@ async function getOrder(tx:PoolClient,shopId:string,orderId:string){
     FROM purchase_orders po JOIN retail_suppliers s ON s.shop_id=po.shop_id AND s.id=po.supplier_id
     WHERE po.shop_id=$1 AND po.id=$2`,[shopId,orderId]);
   if(!result.rowCount)fail(404,'PURCHASE_NOT_FOUND','এই দোকানে ক্রয় ড্রাফট পাওয়া যায়নি');
-  const lines=await tx.query(`SELECT product_id AS "productId",line_no AS "lineNo",
+  const lines=await tx.query(`SELECT id AS "purchaseOrderLineId",product_id AS "productId",line_no AS "lineNo",
     product_name AS "productName",sale_unit_code AS "saleUnitCode",
     package_label AS "packageLabel",pack_quantity::text AS "packQuantity",
     base_units_per_pack::text AS "baseUnitsPerPack",
