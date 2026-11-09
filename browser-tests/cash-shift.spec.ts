@@ -19,6 +19,10 @@ test('Owner can open, reconcile and close cash shift without counting manual ban
   await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'Cash Shift'}).click();
   await expect(page.getByRole('heading',{name:'Cash Shift'})).toBeVisible();
+  await expect(page).toHaveURL(/\/app\/shifts$/);
+  await page.reload();
+  await expect(page).toHaveURL(/\/app\/shifts$/);
+  await expect(page.getByRole('heading',{name:'Cash Shift'})).toBeVisible();
   await page.getByLabel('Shift Opening Float').fill('100');
   await page.getByRole('button',{name:'Open Shift'}).click();
   await expect(page.getByText(/আপনার ক্যাশ শিফট খোলা হয়েছে/)).toBeVisible();

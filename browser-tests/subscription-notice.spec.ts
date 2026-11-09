@@ -17,6 +17,10 @@ test('Settings shows trial countdown and contact; expired/disabled billing still
   await expect(page.getByRole('heading',{name:'নতুন বিল তৈরি করুন'})).toBeVisible();
   const shopId=await page.evaluate(async()=>(await fetch('/api/me').then(r=>r.json())).shops[0].id as string);
   const notice=page.locator('.subscription-notice');
+  const openBilling=async()=>{
+    await page.locator('.sidebar nav').getByRole('button',{name:'নতুন বিল',exact:true}).click();
+    await expect(page).toHaveURL(/\/app\/billing$/);
+  };
   const openSettings=async()=>{
     await exitBillingForNavigation(page);
     await page.locator('.sidebar nav').getByRole('button',{name:'সেটিংস',exact:true}).click();
@@ -35,7 +39,9 @@ test('Settings shows trial countdown and contact; expired/disabled billing still
 
     await db.query("UPDATE shops SET active_until=now()-interval '1 day' WHERE id=$1",[shopId]);
     await page.reload();
+    await expect(page).toHaveURL(/\/app\/settings$/);
     await expect(notice).toContainText('আপনার ফ্রি ট্রায়াল শেষ হয়েছে');
+    await openBilling();
     await expect(notice).toContainText('নতুন বিল তৈরি বন্ধ আছে');
     await expect(page.getByLabel('পণ্যের নাম')).toBeDisabled();
     await openSettings();
@@ -43,6 +49,9 @@ test('Settings shows trial countdown and contact; expired/disabled billing still
 
     await db.query("UPDATE shops SET subscription_mode='ONGOING',subscription_kind='MANAGED' WHERE id=$1",[shopId]);
     await page.reload();
+    await expect(page).toHaveURL(/\/app\/settings$/);
+    await expect(notice).toContainText('আপনার সাবস্ক্রিপশন চলমান');
+    await openBilling();
     await expect(notice).toHaveCount(0);
     await expect(page.getByLabel('পণ্যের নাম')).toBeEnabled();
     await openSettings();
@@ -50,7 +59,9 @@ test('Settings shows trial countdown and contact; expired/disabled billing still
 
     await db.query("UPDATE shops SET subscription_disabled_at=now() WHERE id=$1",[shopId]);
     await page.reload();
+    await expect(page).toHaveURL(/\/app\/settings$/);
     await expect(notice).toContainText('দোকানের অ্যাক্সেস সাময়িক বন্ধ');
+    await openBilling();
     await expect(page.getByLabel('পণ্যের নাম')).toBeDisabled();
     await openSettings();
     await expect(notice).toContainText('দোকানের অ্যাক্সেস সাময়িক বন্ধ');
