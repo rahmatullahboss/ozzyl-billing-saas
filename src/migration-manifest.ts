@@ -14,7 +14,8 @@ export const MIGRATION_FILES=[
   '028_catalog_sku_normalized_unique.sql',
   '029_catalog_measured_units.sql',
   '030_supplier_purchase_drafts.sql',
-  '031_purchase_goods_receiving.sql'
+  '031_purchase_goods_receiving.sql',
+  '032_purchase_supplier_payables.sql'
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Guard against silently reapplying missing historical migrations out of order. */
