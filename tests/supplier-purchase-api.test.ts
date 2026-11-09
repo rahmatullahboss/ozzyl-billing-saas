@@ -133,6 +133,55 @@ test('Supplier/Purchase Draft: tenant isolation, owner security, idempotency and
       assert.equal(hidden.rows[0].n,0);
       await assert.rejects(runtimeDB.query("UPDATE purchase_order_lines SET line_total_minor=1 WHERE shop_id=$1",[a]),/permission denied/);
     }finally{await runtimeDB.query('ROLLBACK').catch(()=>undefined);}
+    // Phase II: only PHYSICALLY accepted packs may post stock, once per receipt line.
+    const purchaseLines=full.json().order.lines as Array<{purchaseOrderLineId:string;productId:string}>;
+    const sackLine=purchaseLines.find(l=>l.productId===p)!.purchaseOrderLineId;
+    const cartonLine=purchaseLines.find(l=>l.productId===p2)!.purchaseOrderLineId;
+    assert.ok(sackLine&&cartonLine);
+    const firstBody={reference:'QA-SHIPMENT-1',lines:[{purchaseOrderLineId:sackLine,receivePacks:'1'}]};
+    assert.equal((await send(cashier,a,'POST','/purchases/'+orderId+'/receipts',firstBody,randomUUID())).statusCode,403);
+    assert.equal((await send(oa,b,'POST','/purchases/'+orderId+'/receipts',firstBody,randomUUID())).statusCode,403);
+    assert.equal((await send(oa,a,'POST','/purchases/'+orderId+'/receipts',firstBody)).statusCode,422);
+    const receiptKey=randomUUID();
+    const receiptPair=await Promise.all([
+      send(oa,a,'POST','/purchases/'+orderId+'/receipts',firstBody,receiptKey),
+      send(oa,a,'POST','/purchases/'+orderId+'/receipts',firstBody,receiptKey)
+    ]);
+    assert.deepEqual(receiptPair.map(x=>x.statusCode).sort(),[200,201],receiptPair.map(x=>x.body).join('\n'));
+    assert.equal(receiptPair[0].json().receiptId,receiptPair[1].json().receiptId);
+    assert.equal(receiptPair[0].json().status,'PART_RECEIVED');
+    assert.equal(receiptPair[0].json().totalMinor,'400000');
+    assert.equal(receiptPair[0].json().payableRecorded,false);
+    assert.equal((await send(oa,a,'POST','/purchases/'+orderId+'/receipts',{...firstBody,reference:'DIFFERENT'},receiptKey)).statusCode,409);
+    assert.equal((await send(oa,a,'POST','/purchases/'+orderId+'/receipts',
+      {reference:null,lines:[{purchaseOrderLineId:sackLine,receivePacks:'2'}]},randomUUID())).statusCode,422,
+      'second shipment cannot over-receive two more sacks');
+    let stock=await ownerDB.query('SELECT stock_on_hand::text AS stock FROM catalog_products WHERE shop_id=$1 AND id=$2',[a,p]);
+    assert.equal(stock.rows[0].stock,'25000');
+    const last=await send(oa,a,'POST','/purchases/'+orderId+'/receipts',{
+      reference:'QA-SHIPMENT-2',lines:[
+        {purchaseOrderLineId:sackLine,receivePacks:'1'},
+        {purchaseOrderLineId:cartonLine,receivePacks:'10'}
+      ]
+    },randomUUID());
+    assert.equal(last.statusCode,201,last.body);
+    assert.equal(last.json().status,'RECEIVED');
+    assert.equal(last.json().totalMinor,'500000');
+    stock=await ownerDB.query('SELECT stock_on_hand::text AS stock FROM catalog_products WHERE shop_id=$1 AND id=$2',[a,p]);
+    assert.equal(stock.rows[0].stock,'50000');
+    stock=await ownerDB.query('SELECT stock_on_hand::text AS stock FROM catalog_products WHERE shop_id=$1 AND id=$2',[a,p2]);
+    assert.equal(stock.rows[0].stock,'120');
+    assert.equal((await send(oa,a,'POST','/purchases/'+orderId+'/receipts',firstBody,randomUUID())).statusCode,409);
+    assert.equal((await ownerDB.query("SELECT count(*)::int AS n FROM stock_movements WHERE shop_id=$1 AND kind='PURCHASE'",[a])).rows[0].n,3);
+    assert.equal((await ownerDB.query('SELECT count(*)::int AS n FROM purchase_receipt_lines WHERE shop_id=$1',[a])).rows[0].n,3);
+    assert.equal((await ownerDB.query('SELECT count(*)::int AS n FROM purchase_receipts WHERE shop_id=$1',[a])).rows[0].n,2);
+    assert.equal((await ownerDB.query('SELECT count(*)::int AS n FROM expenses WHERE shop_id=$1',[a])).rows[0].n,0);
+    await runtimeDB.query('BEGIN');
+    try{
+      await runtimeDB.query("SELECT set_config('app.shop_id',$1,true)",[b]);
+      assert.equal((await runtimeDB.query('SELECT count(*)::int AS n FROM purchase_receipts WHERE shop_id=$1',[a])).rows[0].n,0,
+        'other tenant cannot see receiving records');
+    }finally{await runtimeDB.query('ROLLBACK').catch(()=>undefined);}
     await ownerDB.query('UPDATE memberships SET active=false WHERE shop_id=$1 AND user_id=$2',[a,oa.id]);
     assert.equal((await send(oa,a,'POST','/suppliers',{...supp,name:'Blocked New Supplier'})).statusCode,403);
   }finally{
