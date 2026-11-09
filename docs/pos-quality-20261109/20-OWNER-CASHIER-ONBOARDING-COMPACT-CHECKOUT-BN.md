@@ -23,4 +23,4 @@
 - Operations: **18 PASS**, production dependency audit: **0 vulnerabilities**.
 - TypeScript and Vite/server production build: **PASS**.
 - Local Chrome full 17-batch / 33-spec regression: **PASS** on the first tested compact candidate; after the final searchable two-column refinement and scroll-region labels, the focused owner/billing browser batch, TypeScript and build were rerun and **PASS**.
-- Production release requires exact-source review and fresh encrypted R2 PostgreSQL+media backup/independent restore, Docker image recreation, API health, authenticated manual visual acceptance; do not claim deployed merely from this document.
+- This design/QA note alone was not deployment evidence. The actual Docker runtime release and independent DB+media restore evidence are recorded in [release 21](21-COMPACT-OWNER-CASHIER-PRODUCTION-RELEASE-BN.md). Authenticated real-merchant visual acceptance and hardware printer checks remain separate.
