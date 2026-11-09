@@ -41,6 +41,8 @@ test('R04: isolated PostgreSQL owner analytics, tenant boundaries, historical pr
     '009_google_identity.sql','010_expense_management.sql','011_retail_catalog.sql',
     '012_product_media.sql','013_stock_intelligence.sql','014_audit_ip.sql','015_refund_records.sql','016_tax_policy.sql'
   ])await owner.query(await readFile(new URL('../sql/'+filename,import.meta.url),'utf8'));
+  // The isolated legacy fixture must include the forward measured-unit columns used by analytics.
+  await owner.query(await readFile(new URL('../sql/029_catalog_measured_units.sql',import.meta.url),'utf8'));
 
   const ids={
     ownerA:randomUUID(),ownerB:randomUUID(),cashierA:randomUUID(),cashierA2:randomUUID(),
