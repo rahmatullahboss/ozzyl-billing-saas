@@ -51,6 +51,18 @@ test('G03 cash shifts: isolated cashier attribution, drawer paid-out, close snap
     });
     assert.equal((await app.inject({method:'GET',url:'/api/shops/'+a+'/cash-shifts/current'})).statusCode,401);
     assert.equal((await send(foreign,a,'GET','/cash-shifts/current')).statusCode,403);
+
+    // A merchant that never enabled Cash Shift continues normal CASH billing
+    // without a noisy unassigned drawer audit on every old-style sale.
+    const legacySale=await send(foreign,b,'POST','/bills',{
+      customer:{name:'Legacy cash sale',phone:'01712345678'},
+      lines:[{description:'Ordinary no-shift service',quantity:'1',unitPriceMinor:500}],
+      payments:[{method:'CASH',amountMinor:500}]
+    },randomUUID());
+    assert.equal(legacySale.statusCode,201,legacySale.body);
+    assert.equal((await ownerDB.query(`SELECT COUNT(*)::int AS n FROM audit_events
+      WHERE shop_id=$1 AND action='CASH_DRAWER_UNASSIGNED'`,[b])).rows[0].n,0);
+
     assert.equal((await send(cashier,a,'GET','/cash-shifts/current')).json().shift,null);
     assert.equal((await send(cashier,a,'POST','/cash-shifts/open',{openingFloatMinor:'10000'})).statusCode,422);
     const openKey=randomUUID(),openBody={openingFloatMinor:'10000'};
