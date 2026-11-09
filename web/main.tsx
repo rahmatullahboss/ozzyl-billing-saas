@@ -38,6 +38,7 @@ import type {ReportVisualData} from './ReportInsights.js';
 const ReportInsights=React.lazy(async()=>({default:(await import('./ReportInsights.js')).ReportInsights}));
 const OwnerDashboard=React.lazy(async()=>({default:(await import('./SaaSDashboard.js')).OwnerDashboard}));
 import {BillingWorkspace} from './BillingWorkspace.js';
+import {appPath,appViewFromPath,canOpenAppView,type AppView} from './retail/app-location.js';
 // Load less-used modules only when their view is opened; ordinary cashier checkout stays eager.
 const ExpenseManagement=React.lazy(async()=>({default:(await import('./ExpenseManagement.js')).ExpenseManagement}));
 const CustomerManagement=React.lazy(async()=>({default:(await import('./CustomerManagement.js')).CustomerManagement}));
@@ -87,7 +88,17 @@ const post=<T,>(url:string,body:unknown,headers?:Record<string,string>)=>api<T>(
 
 function App(){
   const [session,setSession]=useState<Session|null>(null),[loading,setLoading]=useState(true);
-  const [view,setView]=useState<'dashboard'|'billing'|'orders'|'today'|'reports'|'expenses'|'purchases'|'customers'|'staff'|'catalog'|'stock'|'audit'|'branding'|'settings'|'platform'>('billing');
+  const [view,setViewState]=useState<AppView>('billing');
+  // The React view and browser address must always describe the same page.
+  // Do not put shop/customer/cart/receipt state into navigable URLs.
+  function setView(next:AppView){
+    const activeShop=session?.shops.find(s=>s.id===shopId)??session?.shops[0];
+    if(session&&!canOpenAppView(next,activeShop?.role??null,session.isPlatformAdmin))return;
+    if(session&&window.location.pathname!==appPath(next)){
+      window.history.pushState(null,'',appPath(next));
+    }
+    setViewState(next);
+  }
   const [shopId,setShopId]=useState('');
   const [catalogTab,setCatalogTab]=useState<'products'|'categories'>('products');
   const [stockAdjustTarget,setStockAdjustTarget]=useState<string|null>(null);
@@ -134,7 +145,12 @@ function App(){
       return {summary:calculateBillDiscount(total,selected),input:selected,error:''};
     }catch(e){return {summary:null,input:undefined,error:(e as Error).message};}
   },[total,discountMode,discountValue]);
-  async function identify(){try{const me=await api<Session>('/me');setSession(me);setShopId(me.shops[0]?.id||'');setView(me.isPlatformAdmin&&!me.shops.length?'platform':'billing');setReceipt(null);setCommittedBill(null);setHeldSales([]);inFlight.current=null;setProducts([]);setStaff([]);setReport(null);setToday(null);setNotice('');setError('');}catch{setSession(null);setHeldSales([]);setRows([mkRow()]);setCustomer(emptyCustomer());setReceipt(null);setCommittedBill(null);inFlight.current=null;setProducts([]);setStaff([]);setReport(null);setToday(null);setNotice('');setView('billing');}finally{setLoading(false);}}
+  async function identify(){try{const me=await api<Session>('/me');setSession(me);setShopId(me.shops[0]?.id||'');setViewState((()=>{
+    const defaultView:AppView=me.isPlatformAdmin&&!me.shops.length?'platform':'billing';
+    const requested=appViewFromPath(window.location.pathname);
+    return requested&&canOpenAppView(requested,me.shops[0]?.role??null,me.isPlatformAdmin)
+      ?requested:defaultView;
+  })());setReceipt(null);setCommittedBill(null);setHeldSales([]);inFlight.current=null;setProducts([]);setStaff([]);setReport(null);setToday(null);setNotice('');setError('');}catch{setSession(null);setHeldSales([]);setRows([mkRow()]);setCustomer(emptyCustomer());setReceipt(null);setCommittedBill(null);inFlight.current=null;setProducts([]);setStaff([]);setReport(null);setToday(null);setNotice('');setViewState('billing');}finally{setLoading(false);}}
   useEffect(()=>{void identify();},[]);
   useEffect(()=>{
     if(!session)return;
@@ -154,7 +170,7 @@ function App(){
           const hadPendingBill=Boolean(inFlight.current);
           inFlight.current=null;
           setError(hadPendingBill?'আগের লগইনে একটি বিলের ফল অনিশ্চিত ছিল; নতুন বিল করার আগে প্রশাসনিক রেকর্ড যাচাই করুন।':'');
-          setView(updated.isPlatformAdmin&&!updated.shops.length?'platform':'billing');
+          setViewState(updated.isPlatformAdmin&&!updated.shops.length?'platform':'billing');
           setShopId(updated.shops[0]?.id||'');
         }
         setSession(updated);
@@ -171,6 +187,33 @@ function App(){
     document.addEventListener('visibilitychange',visible);
     return ()=>{alive=false;window.clearInterval(timer);document.removeEventListener('visibilitychange',visible);};
   },[session?.user.id]);
+  useEffect(()=>{
+    if(loading||!session)return;
+    const activeShop=session.shops.find(s=>s.id===shopId)??session.shops[0];
+    if(!activeShop&&!session.isPlatformAdmin)return;
+    const path=appPath(view);
+    if(window.location.pathname!==path || window.location.search || window.location.hash){
+      // Login/signup/auth callback should never remain in the address of an authenticated page.
+      window.history.replaceState(null,'',path);
+    }
+  },[loading,session?.user.id,shopId,view]);
+
+  useEffect(()=>{
+    if(!session)return;
+    const onBackForward=()=>{
+      const target=appViewFromPath(window.location.pathname);
+      const activeShop=session.shops.find(s=>s.id===shopId)??session.shops[0];
+      if(target&&canOpenAppView(target,activeShop?.role??null,session.isPlatformAdmin)){
+        setViewState(target);
+      }else{
+        // Do not show protected app content under /login or an unauthorized deep link.
+        window.history.replaceState(null,'',appPath(view));
+      }
+    };
+    window.addEventListener('popstate',onBackForward);
+    return ()=>window.removeEventListener('popstate',onBackForward);
+  },[session?.user.id,session?.shops,session?.isPlatformAdmin,shopId,view]);
+
   useEffect(()=>{if(!shop)return;
     if(view==='today')api<Today>('/shops/'+shop.id+'/my/today').then(setToday).catch(e=>setError(e.message));
     if(view==='reports'&&owner)void refreshReport();
@@ -377,7 +420,7 @@ function App(){
   if(reactivationHash)return <StaffReactivationAcceptance token={decodeURIComponent(reactivationHash)} onAccepted={()=>{setSession(null);window.history.replaceState(null,'','/login');}}/>;
   if(!session){
     // Public homepage is separate from authenticated billing and token-based auth flows.
-    const authPath=/^\/(login|signup)\/?$/.test(window.location.pathname);
+    const authPath=/^\/(login|signup)\/?$/.test(window.location.pathname) || /^\/app(?:\/|$)/.test(window.location.pathname);
     const authHash=/^#(?:signup$|(?:verify|invite|reset)=)/.test(window.location.hash);
     return authPath||authHash?<SecureAuth done={identify}/>:<LandingPage/>;
   }
