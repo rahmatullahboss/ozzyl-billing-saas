@@ -1,0 +1,27 @@
+.cash-shifts{display:grid;gap:16px;min-width:0;width:100%}
+.cash-shifts .heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:0}
+.cash-shift-note{margin:0;color:var(--text-muted,#64748b);font-size:.9rem;line-height:1.65}
+.cash-shift-form{display:grid;gap:12px;min-width:0}
+.cash-shift-form h2,.cash-shift-form h3{margin:0;display:flex;gap:8px;align-items:center}
+.cash-shift-form label{display:grid;gap:5px;font-weight:600;font-size:.9rem;min-width:0}
+.cash-shift-form input,.cash-shift-form select{width:100%;min-width:0;font:inherit;color:inherit;
+ background:var(--surface,#fff);border:1px solid var(--line,#cbd5e1);border-radius:9px;padding:10px}
+.cash-shift-form button{display:flex;gap:8px;align-items:center;justify-content:center}
+.cash-shift-details{display:grid;gap:16px}
+.cash-shift-head{display:flex;gap:12px;align-items:center;justify-content:space-between}
+.cash-shift-head h2{margin:0}.cash-shift-head small{color:var(--text-muted,#64748b)}
+.cash-shift-status{font-size:.73rem;font-weight:800;letter-spacing:.07em;padding:6px 9px;border-radius:8px;
+ background:var(--surface-soft,#eff4f9)}
+.cash-shift-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:9px}
+.cash-shift-metrics>div{padding:12px;border-radius:10px;border:1px solid var(--line,#dde2e8);display:grid;gap:5px}
+.cash-shift-metrics small{color:var(--text-muted,#64748b)}.cash-shift-metrics strong{font-size:1.05rem}
+.cash-shift-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
+.cash-shift-actions form{border:1px solid var(--line,#dde2e8);padding:15px;border-radius:12px}
+.cash-shift-events{display:grid;gap:0}.cash-shift-event,.cash-shift-history-row{display:flex;align-items:center;
+ justify-content:space-between;gap:12px;padding:12px 0;border:0;border-bottom:1px solid var(--line,#dde2e8)}
+.cash-shift-event span,.cash-shift-history-row span{display:grid;gap:4px}
+.cash-shift-event small,.cash-shift-history-row small{color:var(--text-muted,#64748b);font-size:.8rem}
+.cash-shift-history-row{width:100%;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.cash-shift-history-row:hover{background:var(--surface-soft,#f4f6fb)}
+.cash-shift-history{display:grid;gap:6px}.cash-shift-history h2{margin:0}
+@media(max-width:730px){.cash-shift-actions{grid-template-columns:minmax(0,1fr)}}
