@@ -1,0 +1,62 @@
+import {test,expect} from '@playwright/test';
+import {randomUUID} from 'node:crypto';
+import {mailLink} from '../tests/mailpit.js';
+import {exitBillingForNavigation} from './helpers/billing-navigation.js';
+
+test('Owner can open, reconcile and close cash shift without counting manual bank sale',async({page})=>{
+  const tag=randomUUID().slice(0,10),email='shift-'+tag+'@example.invalid';
+  await page.goto('/signup#signup');
+  await page.getByLabel('নাম',{exact:true}).fill('Shift QA Owner');
+  await page.getByLabel('দোকানের নাম').fill('Shift QA '+tag);
+  await page.getByLabel('ইমেইল').fill(email);
+  await page.getByLabel('পাসওয়ার্ড').fill('v'.repeat(16));
+  await page.getByRole('button',{name:'দোকান তৈরি করুন'}).click();
+  await page.goto(await mailLink(email,'verify'));
+  await expect(page.getByRole('heading',{name:'নতুন বিল তৈরি করুন'})).toBeVisible();
+  const me=await page.request.get('/api/me');
+  expect(me.ok()).toBeTruthy();
+  const shopId=(await me.json()).shops[0].id as string;
+  await exitBillingForNavigation(page);
+  await page.getByRole('button',{name:'Cash Shift'}).click();
+  await expect(page.getByRole('heading',{name:'Cash Shift'})).toBeVisible();
+  await page.getByLabel('Shift Opening Float').fill('100');
+  await page.getByRole('button',{name:'Open Shift'}).click();
+  await expect(page.getByText(/আপনার ক্যাশ শিফট খোলা হয়েছে/)).toBeVisible();
+  await expect(page.getByRole('heading',{name:'চলমান শিফট'})).toBeVisible();
+
+  const policy=await page.request.put('/api/shops/'+shopId+'/walk-in-policy',{
+    headers:{'x-ozzyl-client':'1'},data:{enabled:true}
+  });
+  expect(policy.status()).toBe(200);
+  const sale=await page.request.post('/api/shops/'+shopId+'/bills',{
+    headers:{'x-ozzyl-client':'1','idempotency-key':randomUUID()},
+    data:{customer:null,lines:[{description:'Cash shift merchant QA',quantity:'1',unitPriceMinor:3500}],
+      payments:[{method:'CASH',amountMinor:2500},{method:'MANUAL_BANK',amountMinor:1000}]}
+  });
+  expect(sale.status(),await sale.text()).toBe(201);
+  await page.getByRole('button',{name:'রিফ্রেশ'}).click();
+  const expected=page.locator('.cash-shift-metrics > div').filter({hasText:'Expected Cash'});
+  await expect(expected).toContainText(/125/);
+  await expect(page.getByText('নগদ বিক্রয়',{exact:true}).first()).toBeVisible();
+
+  await page.getByLabel('Cash Drawer Movement Amount').fill('10');
+  await page.getByLabel('Cash Drawer Movement Reason').fill('Cash change replenishment');
+  await page.getByRole('button',{name:'নগদ Movement রেকর্ড'}).click();
+  await expect(page.getByText(/নগদ movement অডিটসহ সংরক্ষিত/)).toBeVisible();
+  await expect(expected).toContainText(/135/);
+  await page.getByLabel('Cash Drawer Movement Kind').selectOption('CASH_PAID_OUT');
+  await page.getByLabel('Cash Drawer Movement Amount').fill('5');
+  await page.getByLabel('Cash Drawer Movement Reason').fill('Stationery cash paid');
+  await page.getByRole('button',{name:'নগদ Movement রেকর্ড'}).click();
+  await expect(expected).toContainText(/130/);
+
+  await page.getByLabel('Shift Counted Cash').fill('130');
+  await page.getByLabel('Shift Close Note').fill('Merchant counted till and checked cash');
+  await page.getByRole('button',{name:'Save & Close Shift'}).click();
+  await expect(page.getByRole('heading',{name:'বন্ধ শিফট'})).toBeVisible();
+  const history=await page.request.get('/api/shops/'+shopId+'/cash-shifts');
+  expect(history.ok()).toBeTruthy();
+  expect((await history.json()).shifts[0].varianceMinor).toBe('0');
+  const current=await page.request.get('/api/shops/'+shopId+'/cash-shifts/current');
+  expect((await current.json()).shift).toBeNull();
+});
