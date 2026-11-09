@@ -1,5 +1,5 @@
 import React,{useEffect,useMemo,useRef,useState} from 'react';
-import {Printer,X,Save} from 'lucide-react';
+import {Printer,X,Save,Settings2} from 'lucide-react';
 import {
   LABEL_PRESETS,defaultLabelOptions,labelFit,printJobHtml,
   type LabelOptions,type LabelProduct,type LabelQueueItem
@@ -8,7 +8,7 @@ import './stock-labels.css';
 import {formatStockQuantity} from '../shared/quantity-units.js';
 
 type Item=LabelProduct&{active:boolean;unitCode?:string};
-type Preferences=Pick<LabelOptions,'widthMm'|'heightMm'|'gapMm'|'marginMm'|'columns'|'pageFormat'>;
+type Preferences=LabelOptions;
 const request=async<T,>(shopId:string,method:string,path:string,body?:unknown):Promise<T>=>{
   const res=await fetch('/api/shops/'+shopId+path,{method,credentials:'same-origin',headers:{'content-type':'application/json','x-ozzyl-client':'1'},...(body===undefined?{}:{body:JSON.stringify(body)})});
   const value=await res.json().catch(()=>({message:'সার্ভার থেকে তথ্য আসেনি'}));
@@ -17,15 +17,20 @@ const request=async<T,>(shopId:string,method:string,path:string,body?:unknown):P
 };
 export function StockLabels({shopId,products,onClose}:{shopId:string;products:Item[];onClose:()=>void}){
   const [opts,setOpts]=useState<LabelOptions>(defaultLabelOptions);
+  const [savedOpts,setSavedOpts]=useState<LabelOptions>(defaultLabelOptions);
   const [queue,setQueue]=useState<LabelQueueItem[]>(products.map(product=>({
     product,copies:product.trackStock&&(!product.unitCode||product.unitCode==='PCS')?product.stockOnHand:1
   })));
   const [error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false);
+  const [showSettings,setShowSettings]=useState(false),[settingsLoaded,setSettingsLoaded]=useState(false);
   const jobSubmissionLock=useRef(false);
   // A changed print job is intentional, not a duplicate click on the preceding job.
   useEffect(()=>{jobSubmissionLock.current=false;},[opts,queue]);
   useEffect(()=>{
-    void request<Preferences>(shopId,'GET','/label-settings').then(pref=>setOpts(prev=>({...prev,...pref}))).catch(e=>setError(e.message));
+    setSettingsLoaded(false);
+    void request<Preferences>(shopId,'GET','/label-settings').then(pref=>{
+      setOpts({...defaultLabelOptions,...pref});setSavedOpts({...defaultLabelOptions,...pref});setSettingsLoaded(true);
+    }).catch(e=>setError('প্রিন্ট সেটিংস লোড করা যায়নি: '+e.message));
   },[shopId]);
   const change=<K extends keyof LabelOptions>(key:K,value:LabelOptions[K])=>setOpts(p=>({...p,[key]:value}));
   const count=useMemo(()=>queue.reduce((n,x)=>n+(Number.isSafeInteger(x.copies)?x.copies:0),0),[queue]);
@@ -77,11 +82,12 @@ export function StockLabels({shopId,products,onClose}:{shopId:string;products:It
   async function savePreference(){
     setError('');setNotice('');setBusy(true);
     try{
-      // Ensure job dimensions are validated before persisting.
-      if(queue.length)labelFit(queue[0].product,opts);
-      const {widthMm,heightMm,gapMm,marginMm,columns,pageFormat}=opts;
-      await request(shopId,'PUT','/label-settings',{widthMm,heightMm,gapMm,marginMm,columns,pageFormat});
-      setNotice('এই দোকানের পছন্দের লেবেল মাপ সেভ হয়েছে।');
+      // Invalid saved defaults should never repeatedly block quick printing.
+      if(invalid.length)throw Error('সব পণ্যের জন্য প্রিন্টযোগ্য লেবেল সেটিংস দিন');
+      await request(shopId,'PUT','/label-settings',opts);
+      setSavedOpts({...opts});
+      setNotice('এই দোকানের বারকোড ও লেবেল প্রিন্ট সেটিংস সেভ হয়েছে।');
+      setShowSettings(false);
     }catch(e){setError((e as Error).message);}
     finally{setBusy(false);}
   }
@@ -99,11 +105,19 @@ export function StockLabels({shopId,products,onClose}:{shopId:string;products:It
   }catch{/* Invalid sizes are already described in the warnings. */}
   // Build preview with the same renderer as print, but scoped to avoid receipt print CSS.
   return <div className="stock-modal-backdrop" role="dialog" aria-modal="true" aria-label="বারকোড ও লেবেল প্রিন্ট">
-    <div className="stock-modal">
+    <div className={showSettings?'stock-modal stock-modal-settings':'stock-modal stock-modal-quick'}>
       <header className="stock-modal-head"><h2>বারকোড / লেবেল প্রিন্ট</h2><button type="button" className="secondary" onClick={onClose}><X size={16}/> বন্ধ</button></header>
-      <p>Code 128 সাধারণ POS স্ক্যানারের জন্য নির্বাচিত। QR মোবাইল ক্যামেরার জন্য। প্রিন্ট করলে স্টক কমবে না।</p>
       {error&&<p className="alert error" role="alert">{error}</p>}
       {notice&&<p className="alert success">{notice}</p>}
+      <div className="stock-label-profile">
+        <div><strong>{settingsLoaded?`${opts.widthMm} × ${opts.heightMm} মিমি · ${opts.kind==='CODE128'?'Code 128':'QR'}`:'দোকানের সেটিংস লোড হচ্ছে...'}</strong>
+          <small>{opts.pageFormat==='ROLL'?'থার্মাল রোল':opts.pageFormat+' শিট'} · {opts.dpi} DPI · প্রিন্টে স্টক কমবে না</small></div>
+        <button type="button" className="secondary" aria-expanded={showSettings} disabled={busy} onClick={()=>{if(showSettings)setOpts(savedOpts);setShowSettings(value=>!value);}}>
+          <Settings2 size={16}/>{showSettings?'সেটিংস বন্ধ':'সেটিংস পরিবর্তন'}
+        </button>
+      </div>
+      {showSettings&&<>
+      <p>দোকানের প্রিন্টার ও লেবেলের সেটিংস একবার সেভ করলেই পরের প্রিন্টে শুধু পণ্য, সংখ্যা এবং প্রিন্ট অপশন দেখা যাবে।</p>
       <div className="stock-form-grid">
         <label>কোডের ধরন<select aria-label="কোডের ধরন" value={opts.kind} onChange={e=>change('kind',e.target.value as LabelOptions['kind'])}>
           <option value="CODE128">Code 128 — বারকোড (ডিফল্ট)</option><option value="QR">QR কোড — মোবাইল</option>
@@ -128,6 +142,7 @@ export function StockLabels({shopId,products,onClose}:{shopId:string;products:It
         <label><input type="checkbox" checked={opts.showPrice} onChange={e=>change('showPrice',e.target.checked)}/> বিক্রয় মূল্য</label>
         <label><input type="checkbox" checked={opts.showSku} onChange={e=>change('showSku',e.target.checked)}/> SKU</label>
       </div>
+      </>}
       <div className="stock-queue"><strong>লেবেল ব্যাচ</strong>
         {queue.map(q=><label key={q.product.id} className="stock-queue-line"><span>{q.product.name}<small>{q.product.barcodeCode} · {q.product.trackStock?'স্টক '+formatStockQuantity(q.product.stockOnHand,q.product.unitCode??'PCS'):'স্টক ট্র্যাক হয় না'}</small></span>
           <input aria-label={q.product.name+' লেবেল সংখ্যা'} type="number" min="0" max="5000" step="1" value={q.copies} onChange={e=>setCopies(q.product.id,Number(e.target.value))}/>
@@ -135,14 +150,15 @@ export function StockLabels({shopId,products,onClose}:{shopId:string;products:It
       </div>
       {invalid.map((s,i)=><p className="alert error" key={i}>{s.name}: {s.error??('fit' in s?s.fit?.reason:'')}</p>)}
       <p><strong>মোট {count}টি লেবেল</strong> · আকার {opts.widthMm} × {opts.heightMm} মিমি। ব্রাউজারের Print/PDF এবং প্রিন্টার ড্রাইভারে একই মাপ বেছে নিন; Scale 100% রাখুন।</p>
-      {first&&<div className="stock-preview-panel"><strong>প্রথম লেবেলের প্রকৃত মাপের প্রিভিউ</strong><div className="stock-true-size" style={{width:opts.widthMm+'mm',height:opts.heightMm+'mm',padding:opts.marginMm+'mm'}}>
+      {showSettings&&first&&<div className="stock-preview-panel"><strong>প্রথম লেবেলের প্রকৃত মাপের প্রিভিউ</strong><div className="stock-true-size" style={{width:opts.widthMm+'mm',height:opts.heightMm+'mm',padding:opts.marginMm+'mm'}}>
         {previewSvg?<div className="stock-preview-content" dangerouslySetInnerHTML={{__html:previewSvg}}/>:<span>এই মাপে স্ক্যানযোগ্য কোড ফিট হচ্ছে না</span>}
       </div></div>}
       <div className="stock-modal-actions">
-        <button type="button" className="secondary" disabled={busy} onClick={()=>void savePreference()}><Save size={16}/> দোকানের মাপ সেভ করুন</button>
-        <button type="button" className="secondary" onClick={download}>প্রিন্ট ফাইল ডাউনলোড</button>
-        <button type="button" className="primary" disabled={count<1||count>5000||!!invalid.length||countInvalid} onClick={preview}><Printer size={16}/> প্রিন্ট / PDF ({count})</button>
+        {showSettings&&<button type="button" className="secondary" disabled={busy||!settingsLoaded} onClick={()=>void savePreference()}><Save size={16}/> দোকানের সেটিংস সেভ করুন</button>}
+        <button type="button" className="secondary" disabled={!settingsLoaded||busy||count<1||count>5000||!!invalid.length||countInvalid} onClick={download}>প্রিন্ট ফাইল ডাউনলোড</button>
+        <button type="button" className="primary" disabled={!settingsLoaded||busy||count<1||count>5000||!!invalid.length||countInvalid} onClick={preview}><Printer size={16}/> প্রিন্ট / PDF ({count})</button>
       </div>
     </div>
   </div>;
 }
+

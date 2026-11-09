@@ -1,5 +1,5 @@
--- 036: cash drawer source evidence hardening. Never rewrite deployed/committed
--- migration 035. Sources are authenticated payment records, not client labels.
+-- 037: cash drawer source evidence hardening. Never rewrite deployed/committed
+-- migration 036. Sources are authenticated payment records, not client labels.
 CREATE FUNCTION cash_drawer_verify_source() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
   source_payment RECORD;

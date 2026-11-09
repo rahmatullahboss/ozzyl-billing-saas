@@ -1,4 +1,4 @@
--- 034: Append-only supplier return / purchase credit evidence.
+-- 035: Append-only supplier return / purchase credit evidence.
 -- A physical return is an immutable counter-movement, NOT a refund of past payment.
 -- Returns against already-settled due fail closed in the posting service until a
 -- separate supplier-refund-receivable workflow is certified.

@@ -1,4 +1,4 @@
--- 032: Per-receipt Supplier Payable and immutable manual settlement evidence.
+-- 033: Per-receipt Supplier Payable and immutable manual settlement evidence.
 -- No automatic banking integration and no duplicate Management Expense rows.
 ALTER TABLE purchase_orders ADD CONSTRAINT purchase_orders_supplier_identity
   UNIQUE(shop_id,id,supplier_id);

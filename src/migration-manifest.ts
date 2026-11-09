@@ -14,12 +14,13 @@ export const MIGRATION_FILES=[
   '028_catalog_sku_normalized_unique.sql',
   '029_catalog_measured_units.sql',
   '030_supplier_purchase_drafts.sql',
-  '031_purchase_goods_receiving.sql',
-  '032_purchase_supplier_payables.sql',
-  '033_walkin_full_paid_policy.sql',
-  '034_purchase_supplier_returns.sql',
-  '035_cashier_drawer_shifts.sql',
-  '036_cash_drawer_source_guard.sql'
+  '031_label_print_preferences.sql',
+  '032_purchase_goods_receiving.sql',
+  '033_purchase_supplier_payables.sql',
+  '034_walkin_full_paid_policy.sql',
+  '035_purchase_supplier_returns.sql',
+  '036_cashier_drawer_shifts.sql',
+  '037_cash_drawer_source_guard.sql'
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Guard against silently reapplying missing historical migrations out of order. */
@@ -60,3 +61,4 @@ export function legacyBaselineEnd(m:LegacyMarkers):number{
   if(m.discount)return MIGRATION_FILES.indexOf('021_invoice_discount.sql');
   return MIGRATION_FILES.indexOf('020_print_profile.sql');
 }
+

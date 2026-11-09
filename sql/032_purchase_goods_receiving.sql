@@ -1,4 +1,4 @@
--- 031: Purchase goods receiving evidence. Does not create supplier payable/payments.
+-- 032: Purchase goods receiving evidence. Does not create supplier payable/payments.
 -- Guarded forward-only migration; preserve all 001..030 checksum history.
 ALTER TABLE purchase_order_lines
   ADD CONSTRAINT purchase_order_line_receipt_identity

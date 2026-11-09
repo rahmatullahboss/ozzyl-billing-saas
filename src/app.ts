@@ -96,7 +96,16 @@ function validatedStockQuantity(quantity:string,unit:UnitCode):number{
   try{return quantityToBaseUnits(quantity,unit);}
   catch{return bad('INVALID_STOCK_QUANTITY','পরিমাণটি পণ্যের ইউনিট বা স্টকের নির্ভুলতার সঙ্গে মেলেনি',422);}
 }
-const labelPreferencesInput=z.object({widthMm:z.number().min(20).max(150),heightMm:z.number().min(15).max(150),gapMm:z.number().min(0).max(15),marginMm:z.number().min(0).max(12),columns:z.number().int().min(1).max(8),pageFormat:z.enum(['ROLL','A4','A5'])});
+const labelPreferencesInput=z.object({
+  widthMm:z.number().min(20).max(150),heightMm:z.number().min(15).max(150),
+  gapMm:z.number().min(0).max(15),marginMm:z.number().min(0).max(12),
+  columns:z.number().int().min(1).max(8),pageFormat:z.enum(['ROLL','A4','A5']),
+  kind:z.enum(['CODE128','QR']).default('CODE128'),
+  dpi:z.union([z.literal(203),z.literal(300)]).default(203),
+  showTitle:z.boolean().default(true),showPrice:z.boolean().default(true),showSku:z.boolean().default(false)
+}).refine(x=>x.pageFormat!=='ROLL'||x.columns===1,{message:'রোল লেবেলে এক কলাম হতে হবে'})
+  .refine(x=>x.pageFormat==='ROLL'||x.columns*x.widthMm+(x.columns-1)*x.gapMm<=(x.pageFormat==='A4'?200:138),
+    {message:'লেবেলগুলো নির্বাচিত শিটে ফিট হচ্ছে না'});
 const profileInput=z.object({
   name:z.string().trim().min(2).max(100),
   address:z.string().trim().max(260),
@@ -943,12 +952,17 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     const {shopId}=idParams.parse(request.params);
     await requireShop(request,shopId,true);
     const row=await pool.query(
-      'SELECT label_width_mm,label_height_mm,label_gap_mm,label_margin_mm,label_columns,label_page_format FROM shops WHERE id=$1',[shopId]
+      'SELECT label_width_mm,label_height_mm,label_gap_mm,label_margin_mm,label_columns,label_page_format,label_extra_preferences FROM shops WHERE id=$1',[shopId]
     );
     if(!row.rowCount)bad('NOT_FOUND','দোকান পাওয়া যায়নি',404);
     const x=row.rows[0];
+    const extra=x.label_extra_preferences??{};
     return {widthMm:Number(x.label_width_mm),heightMm:Number(x.label_height_mm),gapMm:Number(x.label_gap_mm),
-      marginMm:Number(x.label_margin_mm),columns:x.label_columns,pageFormat:x.label_page_format};
+      marginMm:Number(x.label_margin_mm),columns:x.label_columns,pageFormat:x.label_page_format,
+      kind:extra.kind==='QR'?'QR':'CODE128',dpi:extra.dpi===300?300:203,
+      showTitle:typeof extra.showTitle==='boolean'?extra.showTitle:true,
+      showPrice:typeof extra.showPrice==='boolean'?extra.showPrice:true,
+      showSku:typeof extra.showSku==='boolean'?extra.showSku:false};
   });
   app.put('/api/shops/:shopId/label-settings',async request=>{
     const {shopId}=idParams.parse(request.params);
@@ -965,8 +979,9 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       if(membership.rows[0].subscription_disabled_at || (membership.rows[0].subscription_mode!=='ONGOING'&&membership.rows[0].active_until<=new Date()))
         bad('SUBSCRIPTION_EXPIRED','দোকানের মেয়াদ শেষ হয়েছে',403);
       const result=await tx.query(
-        'UPDATE shops SET label_width_mm=$2,label_height_mm=$3,label_gap_mm=$4,label_margin_mm=$5,label_columns=$6,label_page_format=$7 WHERE id=$1 RETURNING id',
-        [shopId,x.widthMm,x.heightMm,x.gapMm,x.marginMm,x.columns,x.pageFormat]
+        'UPDATE shops SET label_width_mm=$2,label_height_mm=$3,label_gap_mm=$4,label_margin_mm=$5,label_columns=$6,label_page_format=$7,label_extra_preferences=$8 WHERE id=$1 RETURNING id',
+        [shopId,x.widthMm,x.heightMm,x.gapMm,x.marginMm,x.columns,x.pageFormat,
+          JSON.stringify({kind:x.kind,dpi:x.dpi,showTitle:x.showTitle,showPrice:x.showPrice,showSku:x.showSku})]
       );
       if(!result.rowCount)bad('NOT_FOUND','দোকান পাওয়া যায়নি',404);
       await tx.query(
@@ -1354,3 +1369,4 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   }
   return app;
 }
+

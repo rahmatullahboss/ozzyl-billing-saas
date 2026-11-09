@@ -1,6 +1,11 @@
 /* Labels UI only; never change receipt printing rules. */
 .stock-modal-backdrop{position:fixed;inset:0;background:rgba(12,20,31,.65);z-index:220;overflow:auto;padding:14px;display:flex;align-items:flex-start;justify-content:center}
 .stock-modal{width:min(960px,100%);margin:14px auto;background:#fff;color:#182332;border-radius:14px;padding:20px;box-shadow:0 18px 55px rgba(0,0,0,.3)}
+.stock-modal-quick{width:min(560px,100%)}
+.stock-label-profile{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:18px 0 14px;border:1px solid #d5deea;background:#f8fbfa;border-radius:9px;padding:12px}
+.stock-label-profile>div{min-width:0}
+.stock-label-profile small{display:block;color:#64748b;margin-top:3px}
+.stock-label-profile button{display:inline-flex;align-items:center;gap:5px;flex-shrink:0}
 .stock-modal-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .stock-modal-head h2{margin:0;font-size:1.35rem}
 .stock-form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin:16px 0}
@@ -29,4 +34,5 @@
 .stock-batch-list{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin:12px 0}
 .stock-form-extra{display:flex;flex-wrap:wrap;align-items:center;gap:10px;font-size:.85rem}
 .stock-form-extra input{max-width:125px}
-@media(max-width:650px){.stock-modal{padding:12px}.stock-form-grid{grid-template-columns:1fr 1fr}.stock-modal-actions{justify-content:stretch}.stock-modal-actions button{flex:1}}
+@media(max-width:650px){.stock-modal{padding:12px}.stock-form-grid{grid-template-columns:1fr 1fr}.stock-modal-actions{justify-content:stretch}.stock-modal-actions button{flex:1}.stock-label-profile{align-items:flex-start;flex-direction:column}}
+

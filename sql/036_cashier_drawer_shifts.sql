@@ -1,4 +1,4 @@
--- 035: cashier-specific opt-in physical cash drawer shifts (G03 Phase I).
+-- 036: cashier-specific opt-in physical cash drawer shifts (G03 Phase I).
 -- Financial source rows are immutable; a drawer event is never bank settlement.
 ALTER TABLE invoice_payments ADD CONSTRAINT invoice_payments_drawer_identity
   UNIQUE(shop_id,id);
