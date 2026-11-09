@@ -43,8 +43,10 @@ test('G03 physical CASH refund: owner-only immutable source payout and drawer re
     const a=await shop('A',owner.id),b=await shop('B',foreign.id);
     await ownerDb.query("INSERT INTO memberships(shop_id,user_id,role,active) VALUES($1,$2,'CASHIER',true)",
       [a,cashier.id]);
+    let requestSerial=0;
     const send=(who:{cookie:string},shopId:string,method:'GET'|'POST',url:string,
       body?:unknown,key?:string)=>app.inject({method,url:'/api/shops/'+shopId+url,
+        remoteAddress:'10.231.'+Math.floor(requestSerial/200)+'.'+(1+(requestSerial++%200)),
         headers:{cookie:who.cookie,'x-ozzyl-client':'1',...(key?{'idempotency-key':key}:{})},
         ...(body===undefined?{}:{payload:body as object})});
     async function makeRecordedRefund(shopId:string,who:{cookie:string},minor:number,method:

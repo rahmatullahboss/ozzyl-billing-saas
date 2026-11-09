@@ -9,7 +9,8 @@ const uuid=z.string().uuid();
 const params=z.strictObject({shopId:uuid,shiftId:uuid});
 const shopParams=z.strictObject({shopId:uuid});
 const amount=z.string().regex(/^[1-9]\d*$/)
-  .refine(s=>BigInt(s)<=BigInt(Number.MAX_SAFE_INTEGER),'Amount is outside safe poisha range');
+  .refine(s=>/^[1-9]\d*$/.test(s)&&BigInt(s)<=BigInt(Number.MAX_SAFE_INTEGER),
+    'Amount is outside safe poisha range');
 const input=z.strictObject({
   refundRecordId:uuid,amountMinor:amount,confirmed:z.literal(true),
   reason:z.string().trim().min(5).max(300),
