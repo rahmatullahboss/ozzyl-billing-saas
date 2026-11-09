@@ -255,13 +255,15 @@ test('Supplier/Purchase Draft: tenant isolation, owner security, idempotency and
     assert.equal(settled.json().remainingDueMinor,'0');
     assert.equal((await send(oa,a,'POST','/purchase-payables/'+payableId+'/payments',
       {...payBody,amountMinor:1},randomUUID())).statusCode,422);
-    assert.equal((await ownerDB.query('SELECT count(*)::int AS n FROM purchase_supplier_payments WHERE shop_id=$1',[a])).rows[0].n,2);
+    assert.equal((await ownerDB.query('SELECT count(*)::int AS n FROM purchase_supplier_payments WHERE shop_id=$1',[a])).rows[0].n,3);
     assert.equal((await ownerDB.query('SELECT count(*)::int AS n FROM expenses WHERE shop_id=$1',[a])).rows[0].n,0);
     await runtimeDB.query('BEGIN');
     try{
       await runtimeDB.query("SELECT set_config('app.shop_id',$1,true)",[b]);
       assert.equal((await runtimeDB.query('SELECT count(*)::int AS n FROM purchase_receipts WHERE shop_id=$1',[a])).rows[0].n,0,
         'other tenant cannot see receiving records');
+      assert.equal((await runtimeDB.query('SELECT count(*)::int AS n FROM purchase_supplier_returns WHERE shop_id=$1',[a])).rows[0].n,0,
+        'other tenant cannot see vendor returns');
     }finally{await runtimeDB.query('ROLLBACK').catch(()=>undefined);}
     // G04: Optional walk-in cash sale contains NO invented customer identity.
     const walkinBody={customer:null,lines:[{
