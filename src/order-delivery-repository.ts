@@ -6,6 +6,7 @@ import {HttpError} from './http-error.js';
 import {calculateLines,quantityMills} from './money.js';
 import {calculateBillDiscount} from './bill-discount.js';
 import {readTaxPolicy} from './retail/tax-service.js';
+import {attributePostedCashPayment} from './retail/cash-shift-repository.js';
 import type {ShopActor} from './auth.js';
 import type {
   CreateTrackedOrderInput,OrderPaymentInput,TrackedOrderDto,TrackedOrderLineDto,
@@ -186,6 +187,8 @@ async function appendPayment(tx:OrderTx,shop:string,invoice:string,actor:string,
   const r=await tx.query(
     'INSERT INTO invoice_payments(shop_id,invoice_id,amount_minor,method,received_on,received_at,received_by,reference) VALUES($1,$2,$3,$4,$5::date,clock_timestamp(),$6,$7) RETURNING id',
     [shop,invoice,payment.amountMinor,payment.method,payment.receivedOn,actor,payment.reference??null]);
+  if(payment.method==='CASH'&&payment.amountMinor>0)
+    await attributePostedCashPayment(tx,shop,actor,r.rows[0].id,payment.amountMinor,'CASH_COLLECTION');
   await audit(tx,shop,actor,'ORDER_PAYMENT_RECEIVED',invoice,{paymentId:r.rows[0].id,amountMinor:payment.amountMinor,method:payment.method});
   return r.rows[0].id as string;
 }
