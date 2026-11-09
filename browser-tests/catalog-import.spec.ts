@@ -32,7 +32,7 @@ test('owner CSV product import: preview, atomic stock, generated barcode, invali
   await expect(page.locator('.catalog-item').filter({hasText:nameA})).toBeVisible();
   await expect(page.locator('.catalog-item').filter({hasText:nameB})).toBeVisible();
   const stock=page.locator('.catalog-item').filter({hasText:nameA});
-  await expect(stock).toContainText('6 মজুত');
+  await expect(stock).toContainText('6 পিস মজুত');
 
   const invalid='name,unit_price,track_stock,initial_stock\nInvalid,5.00,false,3\n';
   await page.locator('.catalog-csv-file input[type=file]').setInputFiles({

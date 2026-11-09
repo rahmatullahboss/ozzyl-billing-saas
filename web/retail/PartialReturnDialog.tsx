@@ -8,6 +8,7 @@ import {
 } from '../order-delivery-api.js';
 import {useRefundFocus} from './RefundDialog.js';
 import './refund-dialog.css';
+import {formatReturnStockCounts} from './return-stock-summary.js';
 
 type Choice={received:string;cancel:string;inspected:boolean;condition:'RESTOCKABLE'|'DAMAGED'};
 type Props={
@@ -200,7 +201,7 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
         <p>রিটার্ন #{record.returnId} · {record.recordedAt}{record.replayed?' · একই অনুরোধের ফল':''}</p>
         <p>এবার credit {money(record.creditMinor)} · ম্যানুয়াল ফেরতের রেকর্ড {money(record.refundAmountMinor)} · এখন বাকি {money(record.dueMinor)}</p>
         <p>সব মিলিয়ে credit {money(record.cumulativeCreditMinor)} · মোট ফেরত {money(record.cumulativeRefundMinor)}</p>
-        <p>রিজার্ভ মুক্ত ও পরীক্ষার পরে স্টকে ফেরত দেওয়ার হিসাব পণ্যভিত্তিক নিজস্ব এককে সংরক্ষিত হয়েছে; বিস্তারিত স্টক হিস্টরিতে দেখুন।</p>
+        <p>রিজার্ভ মুক্ত {formatReturnStockCounts(record.effects.map(e=>({baseUnits:e.releasedPieces,unitCode:order.lineItems.find(l=>l.id===e.invoiceLineId)?.unitCode})))} · পরীক্ষা করে স্টকে যোগ {formatReturnStockCounts(record.effects.map(e=>({baseUnits:e.restockedPieces,unitCode:order.lineItems.find(l=>l.id===e.invoiceLineId)?.unitCode})))}।</p>
         <p>প্রদানকারীর স্বয়ংক্রিয় টাকা ফেরত নয়; এটি ম্যানুয়াল রেকর্ড।</p>
         <footer className="retail-refund-actions"><button type="button" data-autofocus onClick={onClose}>মেমোতে ফিরুন</button></footer>
       </div>:<div className="retail-partial-body">

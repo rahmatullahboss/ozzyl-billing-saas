@@ -29,7 +29,7 @@ test('owner: cost + stock same product save, compact staff, owner permissions in
   await page.getByLabel('পণ্যের নাম',{exact:true}).fill('Retail Cost QA');
   await page.getByLabel('SKU / কোড (ঐচ্ছিক)').fill('SKU-U01');
   await page.getByLabel('ক্রয় মূল্য (৳)',{exact:true}).fill('80.25');
-  await page.getByLabel('বিক্রয় মূল্য (৳)',{exact:true}).fill('100.50');
+  await page.getByLabel('বিক্রয় মূল্য (৳) / পিস',{exact:true}).fill('100.50');
   await expect(page.locator('.catalog-margin-hint')).toContainText('20.1%');
   await page.locator('.catalog-form-panel').screenshot({path:'test-results/retail-ux-product-form.png'});
   await page.getByLabel('পিস হিসেবে স্টক ট্র্যাক করুন').check();
