@@ -33,7 +33,7 @@ try{
   run('npm',['run','db:migrate']);
   run('node',['--import','tsx','--test','tests/purchase-receiving-quantity.test.ts',
     'tests/purchase-pack-conversion.test.ts','tests/supplier-purchase-api.test.ts']);
-  console.log('G01_RECEIVING_QA_PASS: disposable isolated PG, 031 migration replay, owner/tenant/invoice stock checks');
+  console.log('G01_SUPPLIER_QA_PASS: disposable isolated PG, 031+032 migration replay, stock, payable, partial settlement and owner/tenant checks');
 }catch(e){console.error(String(e));process.exitCode=1;}
 finally{
   if(created){
