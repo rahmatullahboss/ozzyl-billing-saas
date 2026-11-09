@@ -2,7 +2,7 @@ import React,{useEffect,useRef,useState} from 'react';
 import {Plus,RefreshCw,PackageCheck,Truck,Save,CheckCircle2,XCircle} from 'lucide-react';
 import {formatBDT,takaToMinor} from '../../src/money.js';
 import {convertPurchasePack} from '../../shared/purchase-pack-conversion.js';
-import {UNIT_LABEL,type UnitCode} from '../../shared/quantity-units.js';
+import {UNIT_LABEL,quantityToBaseUnits,baseUnitsToQuantity,type UnitCode} from '../../shared/quantity-units.js';
 import './supplier-purchases.css';
 
 type Supplier={id:string;name:string;phone:string|null;contact:string|null;address:string|null;active:boolean};
@@ -20,8 +20,12 @@ type OrderDetails=Order&{note:string|null;lines:Array<{
   orderedBaseUnits:string;receivedBaseUnits:string;lineTotalMinor:string
 }>};
 type ReceiptPayload={reference:string|null;lines:Array<{purchaseOrderLineId:string;receivePacks:string}>};
-type Payable={payableId:string;receiptId:string;originalMinor:string;paidMinor:string;dueMinor:string;createdAt:string};
+type PayableLine={payableId:string;receiptLineId:string;productName:string;saleUnitCode:UnitCode;
+  receivedBaseUnits:string;receivedCostMinor:string;returnedBaseUnits:string};
+type Payable={payableId:string;receiptId:string;originalMinor:string;paidMinor:string;
+  creditedMinor:string;dueMinor:string;createdAt:string;lines:PayableLine[]};
 type SupplierPaymentPayload={amountMinor:number;method:'CASH'|'MANUAL_MOBILE'|'MANUAL_BANK';reference:string|null};
+type SupplierReturnPayload={purchaseReceiptLineId:string;returnBaseUnits:string;reason:string;reference:string|null};
 const emptyLine=():PurchaseLine=>({productId:'',packageLabel:'কার্টন',packQuantity:'1',
   contentQuantity:'12',unitCostText:''});
 async function request<T>(path:string,method='GET',payload?:unknown,key?:string):Promise<T>{
@@ -88,6 +92,10 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
   const [paymentMethod,setPaymentMethod]=useState<'CASH'|'MANUAL_MOBILE'|'MANUAL_BANK'>('CASH');
   const [paymentReference,setPaymentReference]=useState('');
   const paymentRetry=useRef<{key:string;payableId:string;body:SupplierPaymentPayload}|null>(null);
+  const [returnQuantity,setReturnQuantity]=useState<Record<string,string>>({});
+  const [returnReason,setReturnReason]=useState<Record<string,string>>({});
+  const [returnReference,setReturnReference]=useState<Record<string,string>>({});
+  const returnRetry=useRef<{key:string;payableId:string;body:SupplierReturnPayload}|null>(null);
   async function reload(){
     setLoading(true);
     try{
@@ -227,10 +235,44 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
       }
     });
   }
+  async function recordSupplierReturn(event:React.FormEvent,payable:Payable,line:PayableLine){
+    event.preventDefault();
+    await run(async()=>{
+      let pending=returnRetry.current;
+      if(!pending){
+        const raw=returnQuantity[line.receiptLineId]?.trim();
+        const reason=returnReason[line.receiptLineId]?.trim()||'';
+        if(!raw)throw Error('ফেরত দেওয়া পণ্যের পরিমাণ লিখুন');
+        if(reason.length<5)throw Error('সাপ্লায়ারকে ফেরত দেওয়ার কারণ লিখুন');
+        const baseUnits=quantityToBaseUnits(raw,line.saleUnitCode);
+        const left=BigInt(line.receivedBaseUnits)-BigInt(line.returnedBaseUnits);
+        if(baseUnits<=0||BigInt(baseUnits)>left)throw Error('গ্রহণ করা পণ্যের বাকি পরিমাণের মধ্যে ফেরত দিন');
+        pending={key:crypto.randomUUID(),payableId:payable.payableId,
+          body:{purchaseReceiptLineId:line.receiptLineId,returnBaseUnits:String(baseUnits),
+            reason,reference:returnReference[line.receiptLineId]?.trim()||null}};
+        returnRetry.current=pending;
+      }
+      if(pending.payableId!==payable.payableId||pending.body.purchaseReceiptLineId!==line.receiptLineId)
+        throw Error('আগের সাপ্লায়ার রিটার্ন সম্পন্ন করে নতুনটি করুন');
+      try{
+        await request(base+'/purchase-payables/'+payable.payableId+'/returns','POST',pending.body,pending.key);
+        returnRetry.current=null;
+        setReturnQuantity(previous=>({...previous,[line.receiptLineId]:''}));
+        setReturnReason(previous=>({...previous,[line.receiptLineId]:''}));
+        setReturnReference(previous=>({...previous,[line.receiptLineId]:''}));
+        if(details)await openOrder(details.id);
+        setNotice('সাপ্লায়ারকে ফেরত দেওয়া পণ্য স্টক থেকে কমেছে এবং বকেয়া পাওনায় ক্রেডিট সমন্বয় হয়েছে। আগে পরিশোধিত টাকা স্বয়ংক্রিয়ভাবে ফেরত দেখানো হয়নি।');
+      }catch(e){
+        const status=(e as {status?:number}).status;
+        if(status&&status>=400&&status<500&&status!==408&&status!==429)returnRetry.current=null;
+        throw e;
+      }
+    });
+  }
   return <section className="supplier-purchases">
     <div className="heading">
       <div><div className="eyebrow">PROCUREMENT · OWNER ONLY</div><h1>Supplier ও Purchase</h1>
-        <p>Supplier, Purchase Order, বাস্তব Goods Receiving, এবং Supplier Payable-এর ম্যানুয়াল পরিশোধ।</p></div>
+        <p>Supplier, Purchase Order, Goods Receiving, Payable, ম্যানুয়াল পরিশোধ ও সাপ্লায়ার রিটার্ন।</p></div>
       <button type="button" className="secondary" disabled={loading||busy} onClick={()=>void reload()}><RefreshCw size={16}/>রিফ্রেশ</button>
     </div>
     <nav className="purchase-tabs" aria-label="Supplier ও Purchase ট্যাব">
@@ -325,7 +367,8 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
             <h3>Supplier Payable ও ম্যানুয়াল পেমেন্ট</h3>
             <p className="purchase-hint">রিসিভ করা পণ্যের পাওনা আলাদা থাকে; Management Expense-এ আবার যোগ হয় না। Bank/Mobile পেমেন্ট শুধু আপনার দেওয়া রেকর্ড—অটো ব্যাংক settlement নয়।</p>
             {payables.map(payable=><div className="purchase-payment-record" key={payable.payableId}>
-              <p>চালান: {amount(payable.originalMinor)} · পরিশোধ: {amount(payable.paidMinor)} · <strong>বাকি: {amount(payable.dueMinor)}</strong></p>
+              <p>চালান: {amount(payable.originalMinor)} · পরিশোধ: {amount(payable.paidMinor)} ·
+                রিটার্ন ক্রেডিট: {amount(payable.creditedMinor)} · <strong>বাকি: {amount(payable.dueMinor)}</strong></p>
               {BigInt(payable.dueMinor)>0n&&<form onSubmit={e=>void recordSupplierPayment(e,payable)}>
                 <label>পরিশোধের পরিমাণ (৳)
                   <input aria-label={'Supplier Payment Amount '+payable.payableId} type="number" min=".01" step=".01"
@@ -349,7 +392,43 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
                   {paymentRetry.current?'একই পেমেন্ট আবার চেষ্টা করুন':'পেমেন্ট রেকর্ড করুন'}
                 </button>
               </form>}
-              {BigInt(payable.dueMinor)===0n&&<p role="status">এই চালানের পাওনা পরিশোধ হয়েছে।</p>}
+              {BigInt(payable.dueMinor)===0n&&<p role="status">এই চালানের পাওনা সমন্বয়/পরিশোধ হয়েছে।</p>}
+              {payable.lines.map(line=>{
+                const left=BigInt(line.receivedBaseUnits)-BigInt(line.returnedBaseUnits);
+                return <details className="purchase-supplier-return" key={line.receiptLineId}>
+                  <summary>সাপ্লায়ারকে ফেরত: {line.productName} ·
+                    গ্রহণ {baseUnitsToQuantity(Number(line.receivedBaseUnits),line.saleUnitCode)} {UNIT_LABEL[line.saleUnitCode]} ·
+                    ফেরত {baseUnitsToQuantity(Number(line.returnedBaseUnits),line.saleUnitCode)} {UNIT_LABEL[line.saleUnitCode]}
+                  </summary>
+                  {left>0n?<form onSubmit={event=>void recordSupplierReturn(event,payable,line)}>
+                    <p className="purchase-hint">অবশিষ্ট ফেরতযোগ্য পরিমাণ: {baseUnitsToQuantity(Number(left),line.saleUnitCode)} {UNIT_LABEL[line.saleUnitCode]}।
+                      শুধু বিক্রয়/রিজার্ভ ছাড়া শারীরিকভাবে স্টকে থাকা পণ্য ফেরত দিন।</p>
+                    <label>ফেরত পরিমাণ ({UNIT_LABEL[line.saleUnitCode]})
+                      <input aria-label={'Supplier Return Quantity '+line.receiptLineId} type="number" step=".001" min=".001"
+                        required disabled={busy||!active||!!returnRetry.current}
+                        value={returnQuantity[line.receiptLineId]||''}
+                        onChange={e=>setReturnQuantity(previous=>({...previous,[line.receiptLineId]:e.target.value}))}/>
+                    </label>
+                    <label>ফেরতের কারণ
+                      <input aria-label={'Supplier Return Reason '+line.receiptLineId} minLength={5} maxLength={300}
+                        required disabled={busy||!active||!!returnRetry.current}
+                        value={returnReason[line.receiptLineId]||''}
+                        onChange={e=>setReturnReason(previous=>({...previous,[line.receiptLineId]:e.target.value}))}/>
+                    </label>
+                    <label>রিটার্ন রেফারেন্স (ঐচ্ছিক)
+                      <input aria-label={'Supplier Return Reference '+line.receiptLineId} maxLength={120}
+                        disabled={busy||!active||!!returnRetry.current}
+                        value={returnReference[line.receiptLineId]||''}
+                        onChange={e=>setReturnReference(previous=>({...previous,[line.receiptLineId]:e.target.value}))}/>
+                    </label>
+                    <button type="submit" className="secondary" disabled={busy||!active}>
+                      {returnRetry.current?'একই রিটার্ন আবার চেষ্টা করুন':'সাপ্লায়ার রিটার্ন রেকর্ড করুন'}
+                    </button>
+                    <p className="purchase-hint">আগে টাকা পরিশোধ করা থাকলে এবং ক্রেডিট দেওয়ার মতো বাকি পাওনা না থাকলে এই কাজ বন্ধ থাকবে;
+                      সেক্ষেত্রে আলাদা Supplier Refund সমাধান প্রয়োজন।</p>
+                  </form>:<p>এই রিসিভিং লাইনের সব পণ্য ফেরত হয়েছে।</p>}
+                </details>;
+              })}
             </div>)}
           </section>}
         </div>}
