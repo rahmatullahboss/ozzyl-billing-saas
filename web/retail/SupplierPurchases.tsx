@@ -15,9 +15,11 @@ type Order={
   reference:string|null;totalMinor:string;createdAt:string
 };
 type OrderDetails=Order&{note:string|null;lines:Array<{
-  lineNo:number;productName:string;saleUnitCode:UnitCode;packageLabel:string;packQuantity:string;
-  baseUnitsPerPack:string;orderedBaseUnits:string;lineTotalMinor:string
+  purchaseOrderLineId:string;lineNo:number;productName:string;saleUnitCode:UnitCode;
+  packageLabel:string;packQuantity:string;baseUnitsPerPack:string;
+  orderedBaseUnits:string;receivedBaseUnits:string;lineTotalMinor:string
 }>};
+type ReceiptPayload={reference:string|null;lines:Array<{purchaseOrderLineId:string;receivePacks:string}>};
 const emptyLine=():PurchaseLine=>({productId:'',packageLabel:'কার্টন',packQuantity:'1',
   contentQuantity:'12',unitCostText:''});
 async function request<T>(path:string,method='GET',payload?:unknown,key?:string):Promise<T>{
@@ -76,6 +78,9 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
   const [details,setDetails]=useState<OrderDetails|null>(null);
   const [busy,setBusy]=useState(false),[loading,setLoading]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
   const retry=useRef<{key:string;body:PurchaseDraft}|null>(null);
+  const receiptRetry=useRef<{key:string;body:ReceiptPayload;orderId:string}|null>(null);
+  const [receivePacks,setReceivePacks]=useState<Record<string,string>>({});
+  const [receiptReference,setReceiptReference]=useState('');
   async function reload(){
     setLoading(true);
     try{
@@ -146,7 +151,36 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
   }
   async function openOrder(id:string){
     const result=await request<{order:OrderDetails}>(base+'/purchases/'+id);
+    if(details?.id!==id&&!receiptRetry.current){setReceivePacks({});setReceiptReference('');}
     setDetails(result.order);
+  }
+  async function receiveOrder(event:React.FormEvent){
+    event.preventDefault();
+    const order=details;
+    if(!order||!['ORDERED','PART_RECEIVED'].includes(order.status))return;
+    await run(async()=>{
+      let pending=receiptRetry.current;
+      if(!pending){
+        const chosen=order.lines.filter(l=>receivePacks[l.purchaseOrderLineId]?.trim())
+          .map(l=>({purchaseOrderLineId:l.purchaseOrderLineId,receivePacks:receivePacks[l.purchaseOrderLineId].trim()}));
+        if(!chosen.length)throw Error('যে পণ্য বাস্তবে পেয়েছেন তার প্যাকেট সংখ্যা লিখুন');
+        pending={key:crypto.randomUUID(),orderId:order.id,body:{reference:receiptReference.trim()||null,lines:chosen}};
+        receiptRetry.current=pending;
+      }
+      if(pending.orderId!==order.id)throw Error('আগের Receipt request সম্পন্ন করে অন্য Order খুলুন');
+      try{
+        const result=await request<{status:string;receiptId:string;totalMinor:string}>(
+          base+'/purchases/'+order.id+'/receipts','POST',pending.body,pending.key);
+        receiptRetry.current=null;
+        setReceivePacks({});setReceiptReference('');
+        await reload();await openOrder(order.id);
+        setNotice('মাল গ্রহণ সংরক্ষিত হয়েছে ('+result.status+'); প্রাপ্ত পরিমাণ স্টকে যোগ হয়েছে। Supplier Payable/Payment এখনো চালু নয়।');
+      }catch(e){
+        const status=(e as {status?:number}).status;
+        if(status&&status>=400&&status<500&&status!==408&&status!==429)receiptRetry.current=null;
+        throw e;
+      }
+    });
   }
   async function stateChange(id:string,action:'confirm'|'cancel'){
     await run(async()=>{
@@ -158,7 +192,7 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
   return <section className="supplier-purchases">
     <div className="heading">
       <div><div className="eyebrow">PROCUREMENT · OWNER ONLY</div><h1>Supplier ও Purchase</h1>
-        <p>সরবরাহকারী ও ক্রয় ড্রাফট। মাল গ্রহণ, স্টক বৃদ্ধি ও Supplier Payable এখনো চালু নয়।</p></div>
+        <p>Supplier, Purchase Order ও বাস্তবে পাওয়া পণ্যের Receiving। Supplier Payable/Payment পরের ধাপে।</p></div>
       <button type="button" className="secondary" disabled={loading||busy} onClick={()=>void reload()}><RefreshCw size={16}/>রিফ্রেশ</button>
     </div>
     <nav className="purchase-tabs" aria-label="Supplier ও Purchase ট্যাব">
@@ -189,7 +223,7 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
     {tab==='purchases'&&<div className="purchase-columns">
       <form className="panel purchase-form" onSubmit={e=>void makeDraft(e)}>
         <h2>Purchase Draft তৈরি</h2>
-        <p className="purchase-hint">শুধু ড্রাফট: এখন টাকা/স্টক পরিবর্তিত হবে না। মাল গ্রহণের ফিচার পরের ধাপে।</p>
+        <p className="purchase-hint">ড্রাফট বা অর্ডার নিশ্চিত করলেই স্টক বাড়ে না। মাল এলে আলাদা Receiving করতে হবে।</p>
         <label>Supplier নির্বাচন
           <select aria-label="Purchase Supplier" required value={supplierId} disabled={editingLocked}
             onChange={e=>setSupplierId(e.target.value)}>
@@ -222,14 +256,33 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
         {details&&<div className="purchase-details">
           <h3>{details.supplierName} — {details.status}</h3>
           <p>মোট ক্রয়মূল্য: <strong>{amount(details.totalMinor)}</strong></p>
-          {details.lines.map(line=><p key={line.lineNo}>{line.lineNo}. {line.productName}: {line.packQuantity} × {line.packageLabel} ({line.orderedBaseUnits} মূল ইউনিট) — {amount(line.lineTotalMinor)}</p>)}
+          {details.lines.map(line=><p key={line.lineNo}>{line.lineNo}. {line.productName}: {line.packQuantity} × {line.packageLabel} ({line.orderedBaseUnits} মূল ইউনিট; গ্রহণ {line.receivedBaseUnits}; বাকি {(BigInt(line.orderedBaseUnits)-BigInt(line.receivedBaseUnits)).toString()}) — {amount(line.lineTotalMinor)}</p>)}
           {details.status==='DRAFT'&&<div className="purchase-form-actions">
             <button type="button" className="primary" disabled={busy||!active}
               onClick={()=>void stateChange(details.id,'confirm')}><CheckCircle2 size={16}/>অর্ডার নিশ্চিত করুন</button>
             <button type="button" className="secondary" disabled={busy||!active}
               onClick={()=>void stateChange(details.id,'cancel')}><XCircle size={16}/>ড্রাফট বাতিল</button>
           </div>}
-          {details.status==='ORDERED'&&<p className="purchase-hint">অর্ডার নিশ্চিত। মাল গ্রহণ ও Payable এখনো যুক্ত করা হয়নি; স্টক নিজে থেকে বাড়বে না।</p>}
+          {['ORDERED','PART_RECEIVED'].includes(details.status)&&<form className="purchase-form" onSubmit={e=>void receiveOrder(e)}>
+            <h3>পণ্য গ্রহণ (Goods Receiving)</h3>
+            <p className="purchase-hint">শুধু বাস্তবে পাওয়া প্যাকেটের পরিমাণ লিখুন। জমা দেওয়ার পর স্টক বাড়বে; অর্ডারের বাকি অংশ পরেও গ্রহণ করা যাবে।</p>
+            {details.lines.filter(line=>BigInt(line.receivedBaseUnits)<BigInt(line.orderedBaseUnits)).map(line=>
+              <label key={line.purchaseOrderLineId}>{line.productName} · {line.packageLabel} (বাকি {(BigInt(line.orderedBaseUnits)-BigInt(line.receivedBaseUnits)).toString()} মূল ইউনিট)
+                <input type="number" aria-label={'প্রাপ্ত প্যাকেট '+line.lineNo} min=".001" step=".001"
+                  disabled={busy||!active||!!receiptRetry.current} placeholder="এবার পাওয়া প্যাকেট সংখ্যা"
+                  value={receivePacks[line.purchaseOrderLineId]||''}
+                  onChange={e=>setReceivePacks(prev=>({...prev,[line.purchaseOrderLineId]:e.target.value}))}/>
+              </label>)}
+            <label>চালান / রিসিভ রেফারেন্স (ঐচ্ছিক)
+              <input aria-label="Goods Receipt Reference" maxLength={100} disabled={busy||!active||!!receiptRetry.current}
+                value={receiptReference} onChange={e=>setReceiptReference(e.target.value)}/>
+            </label>
+            <button type="submit" className="primary" disabled={busy||!active}>
+              <PackageCheck size={16}/>{receiptRetry.current?'একই Receipt request আবার চেষ্টা করুন':'প্রাপ্ত পণ্য স্টকে যোগ করুন'}
+            </button>
+            <p className="purchase-hint">Supplier Payable বা Bank Book থেকে টাকা কাটার কাজ এখনো যুক্ত নয়।</p>
+          </form>}
+          {details.status==='RECEIVED'&&<p role="status" className="purchase-hint">অর্ডারের সব পণ্য গ্রহণ সম্পন্ন। Supplier Payable/Payment এখনো চালু নয়।</p>}
         </div>}
       </div>
     </div>}
