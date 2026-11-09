@@ -18,7 +18,8 @@ export const MIGRATION_FILES=[
   '032_purchase_supplier_payables.sql',
   '033_walkin_full_paid_policy.sql',
   '034_purchase_supplier_returns.sql',
-  '035_cashier_drawer_shifts.sql'
+  '035_cashier_drawer_shifts.sql',
+  '036_cash_drawer_source_guard.sql'
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Guard against silently reapplying missing historical migrations out of order. */

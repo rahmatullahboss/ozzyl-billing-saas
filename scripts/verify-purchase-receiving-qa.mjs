@@ -34,7 +34,7 @@ try{
   run('node',['--import','tsx','--test','tests/purchase-receiving-quantity.test.ts',
     'tests/purchase-pack-conversion.test.ts','tests/supplier-return-credit.test.ts',
     'tests/supplier-purchase-api.test.ts','tests/cash-shift-reconciliation.test.ts','tests/cash-shift-api.test.ts']);
-  console.log('POS_G01_G03_QA_PASS: disposable PG migrations 031–035 replayed; supplier receiving/return and cash shift/tenant tests');
+  console.log('POS_G01_G03_QA_PASS: disposable PG migrations 031–036 replayed; supplier receiving/return and cash shift/source evidence/tenant tests');
 }catch(e){console.error(String(e));process.exitCode=1;}
 finally{
   if(created){

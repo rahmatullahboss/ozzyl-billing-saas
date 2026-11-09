@@ -100,6 +100,41 @@ test('G03 cash shifts: isolated cashier attribution, drawer paid-out, close snap
     assert.equal(afterSale.json().events.length,1);
     assert.equal(afterSale.json().events[0].kind,'CASH_SALE');
     assert.equal(afterSale.json().events[0].amountMinor,'7000');
+    // Even a direct DB writer cannot reclassify manual bank as actual cash,
+    // forge the payment amount, or book a cashier-only till top-up.
+    const bank=await ownerDB.query(`SELECT id FROM invoice_payments WHERE shop_id=$1
+      AND invoice_id=$2 AND method='MANUAL_BANK'`,[a,sale.json().id]);
+    const actualCash=await ownerDB.query(`SELECT id FROM invoice_payments WHERE shop_id=$1
+      AND invoice_id=$2 AND method='CASH'`,[a,sale.json().id]);
+    assert.equal(bank.rowCount,1);assert.equal(actualCash.rowCount,1);
+    const insertEvent=(kind:string,minor:string,paymentId:string,actorId=cashier.id)=>
+      ownerDB.query(`INSERT INTO cash_drawer_events(
+        shop_id,shift_id,cashier_user_id,actor_user_id,event_kind,
+        amount_minor,invoice_payment_id)
+        VALUES($1,$2,$3,$4,$5,$6,$7)`,
+        [a,cashierShift,cashier.id,actorId,kind,minor,paymentId]);
+    await assert.rejects(
+      insertEvent('CASH_SALE','3000',bank.rows[0].id),
+      /does not match original cash payment evidence/);
+    await assert.rejects(
+      insertEvent('CASH_SALE','6999',actualCash.rows[0].id),
+      /does not match original cash payment evidence/);
+    await assert.rejects(ownerDB.query(`INSERT INTO cash_drawer_events(
+      shop_id,shift_id,cashier_user_id,actor_user_id,event_kind,
+      amount_minor,invoice_payment_id)
+      VALUES($1,$2,$3,$3,'CASH_SALE',7000,$4)`,
+      [a,ownerShift,owner.id,actualCash.rows[0].id]),
+      /does not match original cash payment evidence/);
+    await assert.rejects(ownerDB.query(`INSERT INTO cash_drawer_events(
+      shop_id,shift_id,cashier_user_id,actor_user_id,event_kind,
+      amount_minor,reason)
+      VALUES($1,$2,$3,$3,'CASH_REFUND',500,'Unverified refund claim')`,
+      [a,ownerShift,owner.id]),/requires a separately certified source/);
+    await assert.rejects(ownerDB.query(`INSERT INTO cash_drawer_events(
+      shop_id,shift_id,cashier_user_id,actor_user_id,event_kind,
+      amount_minor,reason) VALUES($1,$2,$3,$3,'CASH_TOPUP',100,'Unapproved cashier topup')`,
+      [a,cashierShift,cashier.id]),/requires active shop owner/);
+
 
     // Tracked-order initial cash and later collection must be attributed
     // to the ACTUAL receiving actor's shift, and mobile/bank never count.
