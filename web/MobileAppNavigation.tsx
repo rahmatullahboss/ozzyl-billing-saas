@@ -3,13 +3,14 @@ import {ThemeToggle} from './retail/ThemeToggle.js';
 import {BarChart3,ChevronRight,FileText,LayoutDashboard,LogOut,Menu,Package,Plus,Settings2,Shield,ShoppingBag,Users,Wallet,X} from 'lucide-react';
 import './mobile-experience.css';
 
-export type MobileView='dashboard'|'billing'|'orders'|'today'|'reports'|'expenses'|'purchases'|'customers'|'staff'|'catalog'|'stock'|'audit'|'branding'|'settings'|'platform';
+export type MobileView='dashboard'|'billing'|'orders'|'today'|'shifts'|'reports'|'expenses'|'purchases'|'customers'|'staff'|'catalog'|'stock'|'audit'|'branding'|'settings'|'platform';
 
 type Item={id:MobileView;label:string;icon:React.ReactNode;ownerOnly?:boolean;adminOnly?:boolean};
 const items:Item[]=[
   {id:'dashboard',label:'ড্যাশবোর্ড',icon:<LayoutDashboard size={21}/>,ownerOnly:true},
   {id:'billing',label:'নতুন বিল',icon:<Plus size={22}/>},
   {id:'today',label:'বিল হিসাব',icon:<FileText size={21}/>},
+  {id:'shifts',label:'Cash Shift',icon:<Wallet size={21}/>},
   {id:'customers',label:'গ্রাহক',icon:<Users size={21}/>},
   {id:'orders',label:'বাকি ও ডেলিভারি',icon:<Wallet size={21}/>,ownerOnly:true},
   {id:'reports',label:'রিপোর্ট',icon:<BarChart3 size={21}/>,ownerOnly:true},
