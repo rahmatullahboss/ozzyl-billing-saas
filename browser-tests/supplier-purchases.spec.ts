@@ -59,6 +59,12 @@ test('Owner creates Supplier and confirms 2x25kg purchase draft without touching
   await page.getByLabel('প্রাপ্ত প্যাকেট 1').fill('1');
   await page.getByRole('button',{name:'প্রাপ্ত পণ্য স্টকে যোগ করুন'}).click();
   await expect(page.getByText(/অর্ডারের সব পণ্য গ্রহণ সম্পন্ন/)).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Supplier Payable ও ম্যানুয়াল পেমেন্ট'})).toBeVisible();
+  const payable=page.locator('.purchase-payment-record').first();
+  await payable.locator('input[type=number]').fill('500');
+  await payable.getByRole('button',{name:'পেমেন্ট রেকর্ড করুন'}).click();
+  await expect(page.getByText(/Supplier-এর পেমেন্ট রেকর্ড হয়েছে/)).toBeVisible();
+  await expect(page.locator('.purchase-payment-record').first()).toContainText('পরিশোধ:');
   await page.getByRole('button',{name:'পণ্য তালিকা'}).click();
   await expect(page.locator('.catalog-item').filter({hasText:'খোলা চাল '+tag})).toContainText('স্টক 50 কেজি');
 });
