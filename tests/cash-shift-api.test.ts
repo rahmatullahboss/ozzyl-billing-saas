@@ -129,7 +129,7 @@ test('G03 cash shifts: isolated cashier attribution, drawer paid-out, close snap
       shop_id,shift_id,cashier_user_id,actor_user_id,event_kind,
       amount_minor,reason)
       VALUES($1,$2,$3,$3,'CASH_REFUND',500,'Unverified refund claim')`,
-      [a,ownerShift,owner.id]),/requires a separately certified source/);
+      [a,ownerShift,owner.id]),/requires matching physical payout evidence/);
     await assert.rejects(ownerDB.query(`INSERT INTO cash_drawer_events(
       shop_id,shift_id,cashier_user_id,actor_user_id,event_kind,
       amount_minor,reason) VALUES($1,$2,$3,$3,'CASH_TOPUP',100,'Unapproved cashier topup')`,

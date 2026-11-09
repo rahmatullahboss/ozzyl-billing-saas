@@ -2,6 +2,7 @@ import React,{useCallback,useEffect,useRef,useState} from 'react';
 import {RefreshCw,UnlockKeyhole,LockKeyhole,Wallet,PlusCircle,MinusCircle} from 'lucide-react';
 import {takaToMinor,formatBDT} from '../../src/money.js';
 import './cash-shifts.css';
+import CashRefundPayout from './CashRefundPayout.js';
 
 type ShiftRow={
   id:string;cashierUserId:string;status:'OPEN'|'CLOSED';openedAt:string;closedAt:string|null;
@@ -129,7 +130,7 @@ export default function CashShifts({shopId,active,owner}:{shopId:string;active:b
     {error&&<p role="alert" className="alert error">{error}</p>}
     {notice&&<p role="status" className="alert success">{notice}</p>}
     <p className="cash-shift-note">শুধু সত্যিকারের CASH payment এই শিফটের নগদ বিক্রয় হিসাবে ধরা হবে। ব্যাংক ও মোবাইল পেমেন্ট যোগ হবে না।
-      আগের রিফান্ড/সাধারণ খরচ স্বয়ংক্রিয়ভাবে ড্রয়ার থেকে বাদ দেওয়া হচ্ছে না; ড্রয়ার থেকে টাকা বের হলে মালিককে আলাদা movement রেকর্ড করতে হবে।</p>
+      কেবল রিফান্ড রেকর্ড করলেই ড্রয়ার থেকে টাকা বাদ যায় না। মালিক সত্যি CASH হাতে ফেরত দেওয়ার পরে নিচের আলাদা confirmation করবেন; সাধারণ নগদ খরচ আলাদা movement।</p>
     {!current.shift&&<form className="panel cash-shift-form" onSubmit={open}>
       <h2><UnlockKeyhole size={19}/>নিজের শিফট খুলুন</h2>
       <label>ড্রয়ারে শুরুর নগদ (৳)
@@ -150,6 +151,7 @@ export default function CashShifts({shopId,active,owner}:{shopId:string;active:b
         <div><small>নগদ আদায়</small><strong>{money(detail.shift.collectedCashMinor)}</strong></div>
         <div><small>নগদ যোগ</small><strong>{money(detail.shift.cashTopupsMinor)}</strong></div>
         <div><small>নগদ বের</small><strong>{money(detail.shift.cashPaidOutMinor)}</strong></div>
+        <div><small>বাস্তবে দেওয়া CASH refund</small><strong>{money(detail.shift.cashRefundsMinor)}</strong></div>
         <div><small>Expected Cash</small><strong>{money(detail.shift.expectedCashMinor)}</strong></div>
         {detail.shift.status==='CLOSED'&&<div><small>Counted Cash</small><strong>{money(detail.shift.countedCashMinor)}</strong></div>}
         {detail.shift.status==='CLOSED'&&<div><small>পার্থক্য (+/−)</small><strong>{money(detail.shift.varianceMinor)}</strong></div>}
@@ -176,6 +178,8 @@ export default function CashShifts({shopId,active,owner}:{shopId:string;active:b
             নগদ Movement রেকর্ড
           </button>
         </form>}
+        {owner&&<CashRefundPayout shopId={shopId} shiftId={detail.shift.id} active={active&&!busy}
+          onSuccess={()=>afterSave('নগদ টাকা হাতে ফেরত দেওয়া নিশ্চিত হয়েছে; ড্রয়ারে একবারই বাদ গেছে।',detail.shift!.id)}/>}
         <form className="cash-shift-form" onSubmit={e=>close(e,detail.shift!)}>
           <h3><LockKeyhole size={17}/>শিফট বন্ধ করুন</h3>
           <label>হাতে গোনা নগদ টাকা (৳)
