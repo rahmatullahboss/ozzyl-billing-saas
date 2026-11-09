@@ -50,7 +50,7 @@ BEGIN
  END IF;
  IF TG_OP='DELETE' THEN RETURN OLD; END IF;
  RETURN NEW;
-END $;
+END $$;
 CREATE TRIGGER cash_refund_source_paid_immutable BEFORE UPDATE OR DELETE ON refund_records
  FOR EACH ROW EXECUTE FUNCTION cash_refund_source_snapshot_guard();
 
