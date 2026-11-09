@@ -52,3 +52,12 @@ export function purchaseLineAmounts(item:z.infer<typeof purchaseDraftLine>,unitC
   if(total>BigInt(Number.MAX_SAFE_INTEGER))throw Error('PURCHASE_MONEY_OVERFLOW');
   return {...converted,lineTotalMinor:Number(total)};
 }
+
+/** A goods receipt records ACTUAL packs arrived, not all ordered packs. */
+export const purchaseReceiptInput=z.object({
+  reference:z.string().trim().min(1).max(100).nullable().default(null),
+  lines:z.array(z.object({
+    purchaseOrderLineId:z.string().uuid(),
+    receivePacks:packCount
+  }).strict()).min(1).max(50)
+}).strict();
