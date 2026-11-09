@@ -98,6 +98,8 @@ function App(){
   const [discountMode,setDiscountMode]=useState<'NONE'|'FIXED'|'PERCENT'>('NONE');
   const [discountValue,setDiscountValue]=useState('');
   const [customer,setCustomer]=useState<CustomerDraft>(emptyCustomer);
+  const [walkInAllowed,setWalkInAllowed]=useState(false);
+  const [walkIn,setWalkIn]=useState(false);
   const [advancedOpen,setAdvancedOpen]=useState(false);
   const [receipt,setReceipt]=useState<ReceiptData|null>(null);
   const [committedBill,setCommittedBill]=useState<{id:string;number:string;shopId:string}|null>(null);
@@ -171,6 +173,27 @@ function App(){
     document.addEventListener('visibilitychange',visible);
     return ()=>{alive=false;window.clearInterval(timer);document.removeEventListener('visibilitychange',visible);};
   },[session?.user.id]);
+  useEffect(()=>{
+    if(!shop||view!=='billing')return;
+    let live=true;
+    setWalkInAllowed(false);setWalkIn(false);
+    void api<{enabled:boolean}>('/shops/'+shop.id+'/walk-in-policy')
+      .then(policy=>{if(live){setWalkInAllowed(policy.enabled);if(!policy.enabled)setWalkIn(false);}})
+      .catch(()=>{if(live){setWalkInAllowed(false);setWalkIn(false);}});
+    return()=>{live=false;};
+  },[shop?.id,view]);
+  async function updateWalkInAllowed(enabled:boolean){
+    if(!shop||!owner||busy||inFlight.current||committedBill)return;
+    try{
+      const state=await api<{enabled:boolean}>('/shops/'+shop.id+'/walk-in-policy',{
+        method:'PUT',body:JSON.stringify({enabled})
+      });
+      setWalkInAllowed(state.enabled);
+      if(!state.enabled)setWalkIn(false);
+      setNotice(state.enabled?'Walk-in বিল চালু হয়েছে।':'Walk-in বিল বন্ধ হয়েছে।');
+      setError('');
+    }catch(e){setError((e as Error).message);}
+  }
   useEffect(()=>{if(!shop)return;
     if(view==='today')api<Today>('/shops/'+shop.id+'/my/today').then(setToday).catch(e=>setError(e.message));
     if(view==='reports'&&owner)void refreshReport();
@@ -201,9 +224,10 @@ function App(){
   }
   async function refreshStaff(){if(!shop)return;try{const r=await api<{staff:typeof staff}>('/shops/'+shop.id+'/staff');setStaff(r.staff);}catch(e){setError((e as Error).message);}}
   function update(id:string,key:keyof Row,value:string){if(inFlight.current||committedBill)return;setRows(prev=>prev.map(r=>r.id===id?{...r,[key]:value,...(key==='description'?{productId:undefined}:{})}:r));}
-  function reset(){if(inFlight.current&&!committedBill){setError('আগের বিলের ফল নিশ্চিত হয়নি। একই বিল রিট্রাই করুন; নতুন বিল শুরু করলে ডুপ্লিকেট হতে পারে।');return;}inFlight.current=null;setCommittedBill(null);setRows([mkRow()]);setMethod('CASH');setDiscountMode('NONE');setDiscountValue('');setCustomer(emptyCustomer());setReceipt(null);setError('');setNotice('');}
+  function reset(){if(inFlight.current&&!committedBill){setError('আগের বিলের ফল নিশ্চিত হয়নি। একই বিল রিট্রাই করুন; নতুন বিল শুরু করলে ডুপ্লিকেট হতে পারে।');return;}inFlight.current=null;setCommittedBill(null);setRows([mkRow()]);setMethod('CASH');setDiscountMode('NONE');setDiscountValue('');setCustomer(emptyCustomer());setWalkIn(false);setReceipt(null);setError('');setNotice('');}
   function holdCurrentSale(){
     if(!shop||busy||inFlight.current||committedBill)return;
+    if(walkIn){setError('Walk-in বিলে Hold নয়; পরে বিক্রির জন্য গ্রাহকের নাম ও নম্বর ব্যবহার করুন।');return;}
     if(!rows.some(r=>r.description.trim())){
       setError('হোল্ড করার জন্য অন্তত একটি পণ্য বা সেবা যুক্ত করুন।');return;
     }
@@ -285,7 +309,8 @@ function App(){
   async function submit(){
     if(!shop||busy||committedBill)return;
     if(!subscriptionCanBill(shop)){setError('সাবস্ক্রিপশন বন্ধ বা মেয়াদ শেষ। নতুন বিলের জন্য Admin-এর সঙ্গে যোগাযোগ করুন।');return;}
-    if(!validCustomer(customer)){setError('বিলের জন্য গ্রাহকের নাম ও সঠিক মোবাইল নম্বর দিন।');return;}
+    if(walkIn&&!walkInAllowed){setError('এই দোকানে Walk-in বিল অনুমোদিত নয়।');return;}
+    if(!walkIn&&!validCustomer(customer)){setError('বিলের জন্য গ্রাহকের নাম ও সঠিক মোবাইল নম্বর দিন।');return;}
     setBusy(true);setError('');
     try{
       if(!inFlight.current){
@@ -304,13 +329,13 @@ function App(){
             taxConfirmation={policyVersion:quote.policyVersion,subtotalMinor:quote.subtotalMinor,rateBps:quote.rateBps,taxMinor:quote.taxMinor,totalMinor:quote.totalMinor};
           }
         }
-        inFlight.current={key:crypto.randomUUID(),body:{customer:{...customer,name:customer.name.trim(),phone:customer.phone.trim(),address:customer.address.trim()||null},lines,payments:[{method,amountMinor:payable}],...(discount.input?{discount:discount.input}:{}),...(taxConfirmation?{taxConfirmation}:{})}};
+        inFlight.current={key:crypto.randomUUID(),body:{customer:walkIn?null:{...customer,name:customer.name.trim(),phone:customer.phone.trim(),address:customer.address.trim()||null},lines,payments:[{method,amountMinor:payable}],...(discount.input?{discount:discount.input}:{}),...(taxConfirmation?{taxConfirmation}:{})}};
       }
       const bill=await post<Bill>('/shops/'+shop.id+'/bills',inFlight.current.body,{'idempotency-key':inFlight.current.key});
       // The server has acknowledged a committed invoice. Never replay POST to recover its receipt.
       inFlight.current=null;
       setCommittedBill({id:bill.id,number:bill.number,shopId:shop.id});
-      setCustomer(emptyCustomer());
+      setCustomer(emptyCustomer());setWalkIn(false);
       setNotice('বিল #'+bill.number+' নিরাপদে সেভ হয়েছে।');
       try{
         const printed=await api<ReceiptData>('/shops/'+shop.id+'/bills/'+bill.id+'/receipt');
@@ -426,7 +451,10 @@ function App(){
         </div>}
         {view==='dashboard'&&owner&&<React.Suspense fallback={<p role="status">ড্যাশবোর্ড লোড হচ্ছে…</p>}><OwnerDashboard shopId={shop.id} shopName={shop.name} subscription={shop} report={report} loading={reportLoading} openBilling={()=>setView('billing')} openReports={()=>setView('reports')} openExpenses={()=>setView('expenses')} openSettings={()=>setView('branding')} openProducts={()=>setView('catalog')} openStaff={()=>setView('staff')} openAccountSettings={()=>setView('settings')} openBill={openBill}/></React.Suspense>}
         {view==='billing'&&<BillingWorkspace
-          shopId={shop.id} customer={customer} onChangeCustomer={setCustomer} rows={rows} products={products} total={total} method={method} taxEnabled={taxEnabled}
+          shopId={shop.id} customer={customer} onChangeCustomer={setCustomer}
+          owner={!!owner} walkInAllowed={walkInAllowed} walkIn={walkIn}
+          onChangeWalkIn={setWalkIn} onChangeWalkInAllowed={enabled=>{void updateWalkInAllowed(enabled);}}
+          rows={rows} products={products} total={total} method={method} taxEnabled={taxEnabled}
           discountMode={discountMode} discountValue={discountValue} discountMinor={discount.summary?.discountMinor??0}
           netTotal={discount.summary?.netSubtotalMinor??null} discountError={discount.error} onDiscountMode={setDiscountMode} onDiscountValue={setDiscountValue}
           scanValue={scanValue} scanBusy={scanBusy} busy={busy} locked={busy||!!inFlight.current||!!committedBill} postedBillNumber={committedBill?.number}
@@ -437,7 +465,7 @@ function App(){
           onRemoveRow={rowId=>{if(!inFlight.current)setRows(x=>x.filter(z=>z.id!==rowId));}}
           onQuickAdd={quickAddProduct} onQuickAddProduct={quickAddResolvedProduct} onChangeMethod={setMethod}
           onChangeScan={setScanValue} onScan={()=>{void scanProduct();}}
-          onSubmit={()=>{void submit();}} onAdvanced={()=>{if(!inFlight.current&&!committedBill&&discount.summary){setError('');setAdvancedOpen(true);}}} onReset={reset}
+          onSubmit={()=>{void submit();}} onAdvanced={()=>{if(walkIn){setError('বাকি বা পরে ডেলিভারির জন্য গ্রাহকের তথ্য আবশ্যক। Walk-in বন্ধ করুন।');return;}if(!inFlight.current&&!committedBill&&discount.summary){setError('');setAdvancedOpen(true);}}} onReset={reset}
         />}
         {view==='today'&&<><div className="heading"><div><div className="eyebrow">MY ACTIVITY</div><h1>আমার আজকের হিসাব</h1><p>শুধু আপনার নিজের বিলগুলো।</p></div><button className="secondary" onClick={()=>api<Today>('/shops/'+shop.id+'/my/today').then(setToday)}>রিফ্রেশ</button></div>
           <div className="metrics"><Stat title="আমার বিল" value={String(today?.count??'—')}/><Stat title="আমার বিক্রি" value={today?formatBDT(today.totalMinor):'—'}/></div><BillTable bills={today?.bills||[]} open={openBill}/></>}
