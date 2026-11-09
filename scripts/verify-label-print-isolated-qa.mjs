@@ -44,7 +44,10 @@ try{
     command(['--import','tsx','--test','tests/api.test.ts'],'Isolated PostgreSQL API');
   }else if(mode==='tests'){
     const tests=readdirSync('tests').filter(file=>file.endsWith('.test.ts')).sort().map(file=>'tests/'+file);
-    command(['--import','tsx','--test','--test-concurrency=1',...tests],'Isolated full Node test suites');
+    // Order-credit regression defaults to 55502, but this runner already owns a new disposable DB on 55492.
+    // Point it at that database instead of assuming an unrelated QA container/database exists.
+    command(['--import','tsx','--test','--test-concurrency=1',...tests],'Isolated full Node test suites',
+      {ORDER_AGENT01_QA_PORT:owner.port});
   }else if(mode==='restore'){
     command(['--import','tsx','--test','tests/api.test.ts'],'Seed synthetic shop rows with API test');
     const seeded=new pg.Client({connectionString:replaceDb(owner)});

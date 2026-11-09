@@ -39,8 +39,9 @@
 - QA: পৃথক, auto-deleted local PostgreSQL database-এ ২৭টি migration, RLS/grants ও API test PASS; Chromium stock-label E2E PASS; ৬/৬ label unit tests PASS; TypeScript/build PASS।
 - Shared development PostgreSQL-এ আগে থেকে duplicate SKU থাকায় তার migration preflight fail; সেটিকে পরিবর্তন করা হয়নি।
 - Fresh synthetic DB-তে ৪টি shop, নতুন label flags ও ৩৯টি metric সহ source→restore parity এবং forced RLS PASS; offsite/production backup নয়।
-- Full Node regression: ১৮৪ tests = ১৫৭ PASS, ২৬ SKIP, ১ FAIL। ব্যর্থ `order-delivery-api.test.ts` নিজস্ব আলাদা PostgreSQL port 55502-এ একই disposable database প্রত্যাশা করে, কিন্তু সেই database/provisioning ছিল না। এই ফলকে full-suite PASS বলা যাবে না।
-- Label-specific Chromium E2E ও unit/API PASS; live release gate এখনো BLOCKED। Physical printer UAT আলাদা।
+- Full Node regression: ১৮৪ tests = ১৫৮ PASS, ২৬ SKIP, ০ FAIL। বিচ্ছিন্ন synthetic DB-র সঠিক port `ORDER_AGENT01_QA_PORT` দিয়ে order-delivery QA-র আগের ভাঙা setup ঠিক হয়েছে। Skip-গুলো অন্যান্য ফিচারের optional environment-gated tests; এগুলো PASS দাবি নয়।
+- Label-specific Chromium E2E, unit/API, ৩৯-metric DB restore, build এবং `npm run test:ops` (১৮/১৮) PASS; production dependency audit-এ high vulnerability ০।
+- `/data` storage preflight 441.48 GiB free (31.17%) PASS। GitHub `main` integration ও production R2 encrypted backup/restore gate আলাদা release step। Physical printer UAT-ও আলাদা।
 
 ## Hardware acceptance still required
 **No physical first-scan claim yet.** The Chromium/ZXing decoding proves raster logic only. With both 203 dpi and 300 dpi thermal label printers and at least two ordinary USB/Bluetooth POS scanners:
