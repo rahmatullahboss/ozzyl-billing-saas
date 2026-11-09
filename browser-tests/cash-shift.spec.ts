@@ -38,7 +38,7 @@ test('Owner can open, reconcile and close cash shift without counting manual ban
       payments:[{method:'CASH',amountMinor:2500},{method:'MANUAL_BANK',amountMinor:1000}]}
   });
   expect(sale.status(),await sale.text()).toBe(201);
-  await page.getByRole('button',{name:'রিফ্রেশ'}).click();
+  await page.getByRole('button',{name:'রিফ্রেশ',exact:true}).click();
   const expected=page.locator('.cash-shift-metrics > div').filter({hasText:'Expected Cash'});
   await expect(expected).toContainText(/125/);
   await expect(page.getByText('নগদ বিক্রয়',{exact:true}).first()).toBeVisible();
@@ -60,7 +60,7 @@ test('Owner can open, reconcile and close cash shift without counting manual ban
     data:{confirmed:true,reason:'Customer return confirmed',method:'CASH',expectedAmountMinor:3500}
   });
   expect(refund.status(),await refund.text()).toBe(201);
-  await page.getByRole('button',{name:'রিফ্রেশ'}).click();
+  await page.getByRole('button',{name:'রিফ্রেশ',exact:true}).click();
   await expect(expected).toContainText(/130/);
   await page.getByRole('button',{name:'Refund list রিফ্রেশ'}).click();
   await page.getByLabel('Physical Cash Refund Source').selectOption((await refund.json()).id);
