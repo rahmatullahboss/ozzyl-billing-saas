@@ -38,3 +38,15 @@ Keep the task branch isolated. No production data, deployment, or main merge has
 - `POS_RELEASE_STAGE=core npx tsx scripts/verify-pos-isolated-release.ts`: PASS; schema/permissions preflight, TypeScript, stock guard **8/8**, operational tests **18/18**, complete Vite/API build.
 - All synthetic QA databases were disposable and removed by the harness. These are selected regressions, **not** the full 42-file browser matrix or full monolithic native finance suite.
 - No main merge, production migration, production release or live sale/merchant device acceptance is claimed.
+
+## Concurrent main moved during task — required reconciliation
+At final GitHub verification, `main` advanced from `bb937c5` to `8841250cd6a0236bd39f7624d34a0925638ebfaa` (two auth-routing commits). The Cash Shift task branch is behind by two main commits. The newly released route work changes **`web/main.tsx`**, which this task also changes. Do not overwrite the signed-in URL/history fix by blindly merging the POS task branch.
+
+Next source integration must:
+1. Merge or rebase onto fresh origin/main in an isolated task branch; retain signed-in URL state synchronization, back/forward and deep-link restoration.
+2. Add `shifts` to the newer `web/retail/app-location.ts` authenticated view registry, with owner/cashier access, before enabling the Cash Shift nav.
+3. Reconcile the `web/main.tsx` view/navigation modifications with the new shared route change rather than replacing its file with an older version.
+4. Re-run `tests/app-location.test.ts`, `browser-tests/authenticated-app-routing.spec.ts`, Cash Shift, Walk-in and Supplier browser suites, plus independent tenant/finance and production backup/restore gates.
+These are **release blockers**, not a failure of the earlier `074e0a4` isolated source tests.
+
+The task remains a non-released isolated candidate; GitHub `main` and the production site were not changed by this task.
