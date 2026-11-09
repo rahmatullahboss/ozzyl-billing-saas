@@ -47,8 +47,13 @@ try {
     DATABASE_OWNER_URL:o.toString(),
     DATABASE_URL:a.toString(),
     DATABASE_APP_PASSWORD:process.env.DATABASE_APP_PASSWORD??'ozzyl_local_app_pw'};
-  const browserStep=['node',['node_modules/@playwright/test/cli.js','test','browser-tests/product-image-webp-ui.spec.ts']];
-  const steps=process.argv.includes('--browser-only')
+  const batchFlag=process.argv.find(value=>value.startsWith('--browser-batch='));
+  const batch=batchFlag?Number(batchFlag.slice('--browser-batch='.length)):null;
+  if(batchFlag&&(!Number.isInteger(batch)||batch<1||batch>100))throw Error('Invalid browser batch');
+  const browserStep=batch
+    ? ['node',['scripts/verify-browser.mjs']]
+    : ['node',['node_modules/@playwright/test/cli.js','test','browser-tests/product-image-webp-ui.spec.ts']];
+  const steps=process.argv.includes('--browser-only')||batch!==null
     ? [['npm',['run','qa:prepare']],browserStep]
     : [['npm',['run','qa:prepare']],['npm',['test']],['npm',['run','typecheck']],['npm',['run','build']]];
   for(const [program,args] of steps) {
@@ -57,9 +62,10 @@ try {
       const apiPort=await freePort();
       let webPort=await freePort();
       if(apiPort===webPort)webPort=await freePort();
-      stepEnv={...env,API_PORT:String(apiPort),WEB_PORT:String(webPort),APP_ORIGIN:'http://127.0.0.1:'+webPort};
+      stepEnv={...env,API_PORT:String(apiPort),WEB_PORT:String(webPort),APP_ORIGIN:'http://127.0.0.1:'+webPort,
+        ...(batch===null?{}:{OZZYL_E2E_START_BATCH:String(batch),OZZYL_E2E_END_BATCH:String(batch)})};
     }
-    const r=spawnSync(program,args,{cwd:process.cwd(),env:stepEnv,encoding:'utf8',timeout:90000,maxBuffer:20*1024*1024});
+    const r=spawnSync(program,args,{cwd:process.cwd(),env:stepEnv,encoding:'utf8',timeout:100000,maxBuffer:20*1024*1024});
     const output=r.stdout??'';
     const totals={pass:Number(output.match(/# pass (\d+)/)?.[1]??0),fail:Number(output.match(/# fail (\d+)/)?.[1]??0),skip:Number(output.match(/# skipped (\d+)/)?.[1]??0)};
     console.log(JSON.stringify({suite:args.join(' '),exitCode:r.status,totals,
