@@ -54,7 +54,27 @@ test('Owner can open, reconcile and close cash shift without counting manual ban
   await page.getByRole('button',{name:'নগদ Movement রেকর্ড'}).click();
   await expect(expected).toContainText(/130/);
 
-  await page.getByLabel('Shift Counted Cash').fill('130');
+  // A recorded refund is NOT a physical cash outflow before OWNER confirms it.
+  const refund=await page.request.post('/api/shops/'+shopId+'/bills/'+(await sale.json()).id+'/refund',{
+    headers:{'x-ozzyl-client':'1','idempotency-key':randomUUID()},
+    data:{confirmed:true,reason:'Customer return confirmed',method:'CASH',expectedAmountMinor:3500}
+  });
+  expect(refund.status(),await refund.text()).toBe(201);
+  await page.getByRole('button',{name:'রিফ্রেশ'}).click();
+  await expect(expected).toContainText(/130/);
+  await page.getByRole('button',{name:'Refund list রিফ্রেশ'}).click();
+  await page.getByLabel('Physical Cash Refund Source').selectOption((await refund.json()).id);
+  await page.getByLabel('Physical Refund Reason').fill('Cash physically returned to customer');
+  await page.getByLabel('Confirm Physical Cash Handout').check();
+  await page.getByRole('button',{name:'CASH দেওয়া নিশ্চিত করুন'}).click();
+  await expect(page.getByText(/CASH প্রদান নিশ্চিত/)).toBeVisible();
+  await expect(expected).toContainText(/95/);
+  const status=await page.request.get('/api/shops/'+shopId+'/cash-refunds/physical-status');
+  expect(status.status()).toBe(200);
+  expect((await status.json()).refunds.find((r:{refundRecordId:string})=>
+    r.refundRecordId===(await refund.json()).id).cashPhysicallyDisbursed).toBe(true);
+
+  await page.getByLabel('Shift Counted Cash').fill('95');
   await page.getByLabel('Shift Close Note').fill('Merchant counted till and checked cash');
   await page.getByRole('button',{name:'Save & Close Shift'}).click();
   await expect(page.getByRole('heading',{name:'বন্ধ শিফট'})).toBeVisible();

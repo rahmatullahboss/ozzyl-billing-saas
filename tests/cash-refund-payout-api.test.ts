@@ -229,6 +229,29 @@ test('G03 physical CASH refund: owner-only immutable source payout and drawer re
       assert.equal(after.status,'CLOSED');
       assert.equal(after.expectedCashMinor,before.expectedCashMinor);
     });
+    await t.test('race: owner close and physical payout serialize with immutable closing snapshot',async()=>{
+      const racingShift=await open(owner,a,'1000');
+      const racingRefund=await makeRecordedRefund(a,owner,100,'CASH');
+      const handout={...payout,refundRecordId:racingRefund.id,amountMinor:'100'};
+      const [close,disburse]=await Promise.all([
+        send(owner,a,'POST','/cash-shifts/'+racingShift+'/close',
+          {countedCashMinor:'1000',closingNote:'Race close counted cash physically'},randomUUID()),
+        send(owner,a,'POST','/cash-shifts/'+racingShift+'/refund-payouts',handout,randomUUID())
+      ]);
+      assert.equal(close.statusCode,201,close.body);
+      assert.ok([201,409].includes(disburse.statusCode),disburse.body);
+      const snapshot=await ownerDb.query(
+        'SELECT status,closed_at,expected_cash_minor::text AS expected FROM cash_shifts WHERE shop_id=$1 AND id=$2',
+        [a,racingShift]);
+      assert.equal(snapshot.rows[0].status,'CLOSED');
+      const actual=await ownerDb.query(
+        'SELECT physically_disbursed_at FROM cash_refund_payouts WHERE shop_id=$1 AND refund_record_id=$2',
+        [a,racingRefund.id]);
+      assert.equal(actual.rowCount,disburse.statusCode===201?1:0);
+      if(actual.rowCount)assert.ok(new Date(actual.rows[0].physically_disbursed_at).getTime()<=
+        new Date(snapshot.rows[0].closed_at).getTime());
+      assert.equal(snapshot.rows[0].expected,disburse.statusCode===201?'1000':'1100');
+    });
     await t.test('recorded bank refund remains recorded-only, no provider settlement claim',async()=>{
       const list=(await send(owner,a,'GET',statusUrl)).json().refunds as Array<{refundRecordId:string}>;
       assert.equal(list.some(x=>x.refundRecordId===refund.id),true);
