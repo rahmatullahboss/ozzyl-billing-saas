@@ -151,7 +151,7 @@ test('Supplier/Purchase Draft: tenant isolation, owner security, idempotency and
     assert.equal(receiptPair[0].json().receiptId,receiptPair[1].json().receiptId);
     assert.equal(receiptPair[0].json().status,'PART_RECEIVED');
     assert.equal(receiptPair[0].json().totalMinor,'400000');
-    assert.equal(receiptPair[0].json().payableRecorded,false);
+    assert.equal(receiptPair[0].json().payableRecorded,true);
     assert.equal((await send(oa,a,'POST','/purchases/'+orderId+'/receipts',{...firstBody,reference:'DIFFERENT'},receiptKey)).statusCode,409);
     assert.equal((await send(oa,a,'POST','/purchases/'+orderId+'/receipts',
       {reference:null,lines:[{purchaseOrderLineId:sackLine,receivePacks:'2'}]},randomUUID())).statusCode,422,
@@ -175,6 +175,37 @@ test('Supplier/Purchase Draft: tenant isolation, owner security, idempotency and
     assert.equal((await ownerDB.query("SELECT count(*)::int AS n FROM stock_movements WHERE shop_id=$1 AND kind='PURCHASE'",[a])).rows[0].n,3);
     assert.equal((await ownerDB.query('SELECT count(*)::int AS n FROM purchase_receipt_lines WHERE shop_id=$1',[a])).rows[0].n,3);
     assert.equal((await ownerDB.query('SELECT count(*)::int AS n FROM purchase_receipts WHERE shop_id=$1',[a])).rows[0].n,2);
+    assert.equal((await ownerDB.query('SELECT count(*)::int AS n FROM expenses WHERE shop_id=$1',[a])).rows[0].n,0);
+    const payables=await send(oa,a,'GET','/purchases/'+orderId+'/payables');
+    assert.equal(payables.statusCode,200,payables.body);
+    assert.equal(payables.json().payables.length,2);
+    assert.equal(payables.json().payables.reduce((n:number,x:{originalMinor:string})=>n+Number(x.originalMinor),0),900000);
+    const payableId=receiptPair[0].json().payableId as string;
+    assert.equal((await send(cashier,a,'GET','/purchases/'+orderId+'/payables')).statusCode,403);
+    assert.equal((await send(cashier,a,'POST','/purchase-payables/'+payableId+'/payments',{
+      amountMinor:100000,method:'MANUAL_BANK',reference:'TRX-1'
+    },randomUUID())).statusCode,403);
+    const payBody={amountMinor:100000,method:'MANUAL_BANK',reference:'manual-reference'};
+    const paymentKey=randomUUID();
+    const payPair=await Promise.all([
+      send(oa,a,'POST','/purchase-payables/'+payableId+'/payments',payBody,paymentKey),
+      send(oa,a,'POST','/purchase-payables/'+payableId+'/payments',payBody,paymentKey)
+    ]);
+    assert.deepEqual(payPair.map(x=>x.statusCode).sort(),[200,201],payPair.map(x=>x.body).join('\n'));
+    assert.equal(payPair[0].json().paymentId,payPair[1].json().paymentId);
+    assert.equal(payPair[0].json().recordedOnly,true);
+    assert.equal(payPair[0].json().remainingDueMinor,'300000');
+    assert.equal((await send(oa,a,'POST','/purchase-payables/'+payableId+'/payments',
+      {...payBody,amountMinor:2},paymentKey)).statusCode,409);
+    assert.equal((await send(oa,a,'POST','/purchase-payables/'+payableId+'/payments',
+      {...payBody,amountMinor:300001},randomUUID())).statusCode,422);
+    const settled=await send(oa,a,'POST','/purchase-payables/'+payableId+'/payments',
+      {amountMinor:300000,method:'CASH',reference:null},randomUUID());
+    assert.equal(settled.statusCode,201,settled.body);
+    assert.equal(settled.json().remainingDueMinor,'0');
+    assert.equal((await send(oa,a,'POST','/purchase-payables/'+payableId+'/payments',
+      {...payBody,amountMinor:1},randomUUID())).statusCode,422);
+    assert.equal((await ownerDB.query('SELECT count(*)::int AS n FROM purchase_supplier_payments WHERE shop_id=$1',[a])).rows[0].n,2);
     assert.equal((await ownerDB.query('SELECT count(*)::int AS n FROM expenses WHERE shop_id=$1',[a])).rows[0].n,0);
     await runtimeDB.query('BEGIN');
     try{
