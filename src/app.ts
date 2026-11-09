@@ -36,6 +36,8 @@ import {registerTaxRoutes} from './retail/tax-routes.js';
 import {registerRetailRefundRoutes} from './retail/refund-routes.js';
 import {registerRetailAnalyticsRoutes} from './retail/analytics-routes.js';
 import {registerSupplierPurchaseRoutes} from './retail/purchase-routes.js';
+import {registerCashShiftRoutes} from './retail/cash-shift-routes.js';
+import {attributePostedCashPayment} from './retail/cash-shift-repository.js';
 import {TaxConfirmationSchema} from './retail/tax-schema.js';
 import {calculateBillDiscount,DiscountError} from './bill-discount.js';
 import {reportMinor} from './report-money.js';
@@ -297,6 +299,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   registerRetailRefundRoutes(app);
   registerRetailAnalyticsRoutes(app);
   registerSupplierPurchaseRoutes(app);
+  registerCashShiftRoutes(app);
   registerCustomerRoutes(app,{requireShop,requireActive});
   app.get('/api/ready', async (_request,reply)=>{
     try {
@@ -1115,10 +1118,14 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       }
       await applyReservationAwareImmediateSale(tx,shopId,actor.id,stockLines);
       if(taxQuote.enabled)await persistInvoiceTaxSnapshot(tx,shopId,billId,taxQuote);
-      for (const payment of body.payments) await tx.query(
-        'INSERT INTO invoice_payments(shop_id,invoice_id,method,amount_minor) VALUES($1,$2,$3,$4)',
-        [shopId,billId,payment.method,payment.amountMinor]
-      );
+      for (const payment of body.payments) {
+        const saved=await tx.query(
+          'INSERT INTO invoice_payments(shop_id,invoice_id,method,amount_minor) VALUES($1,$2,$3,$4) RETURNING id',
+          [shopId,billId,payment.method,payment.amountMinor]
+        );
+        if(payment.method==='CASH'&&payment.amountMinor>0)
+          await attributePostedCashPayment(tx,shopId,actor.id,saved.rows[0].id,payment.amountMinor,'CASH_SALE');
+      }
       await tx.query("INSERT INTO audit_events(shop_id,user_id,action,target_id) VALUES($1,$2,'BILL_POSTED',$3)",[shopId,actor.id,billId]);
       const output={id:billId,number:String(no).padStart(6,'0'),status:'POSTED',totalMinor:taxQuote.totalMinor,paidMinor:taxQuote.totalMinor,issuedAt:inv.rows[0].created_at};
       await tx.query('UPDATE idempotency_keys SET response_json=$1 WHERE shop_id=$2 AND action=$3 AND idem_key=$4',[JSON.stringify(output),shopId,action,key]);
