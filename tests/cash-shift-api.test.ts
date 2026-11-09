@@ -184,6 +184,16 @@ test('G03 cash shifts: isolated cashier attribution, drawer paid-out, close snap
     assert.equal((await ownerDB.query(`SELECT COUNT(*)::int AS n FROM audit_events
       WHERE shop_id=$1 AND action='CASH_DRAWER_UNASSIGNED'`,[a])).rows[0].n,1);
 
+    // The DB trigger must reject even a privileged direct attempt to insert a
+    // later payment into a historically CLOSED shift.
+    const latePayment=await ownerDB.query(`SELECT id FROM invoice_payments
+      WHERE shop_id=$1 AND invoice_id=$2 AND method='CASH'`,[a,later.json().id]);
+    assert.equal(latePayment.rowCount,1);
+    await assert.rejects(ownerDB.query(`INSERT INTO cash_drawer_events(
+      shop_id,shift_id,cashier_user_id,actor_user_id,event_kind,
+      amount_minor,invoice_payment_id) VALUES($1,$2,$3,$3,'CASH_SALE',7000,$4)`,
+      [a,cashierShift,cashier.id,latePayment.rows[0].id]),/Cash drawer shift is not open/);
+
     await runtimeDB.query('BEGIN');
     try{
       await runtimeDB.query("SELECT set_config('app.shop_id',$1,true)",[b]);
