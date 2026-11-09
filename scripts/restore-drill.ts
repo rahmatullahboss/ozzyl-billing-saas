@@ -11,7 +11,7 @@ import {randomBytes} from 'node:crypto';
 if(process.env.OZZYL_RESTORE_DRILL!=='1') throw new Error('Set OZZYL_RESTORE_DRILL=1 to allow this local QA drill');
 const source='ozzyl-billing-local-postgres-1';
 const sourceDb=process.env.OZZYL_RESTORE_SOURCE_DB??'ozzyl_billing';
-if(!['ozzyl_billing','ozzyl_billing_stock_agent_qa','ozzyl_billing_print_qa_20261106'].includes(sourceDb))throw new Error('Refusing unexpected QA source DB');
+if(!['ozzyl_billing','ozzyl_billing_stock_agent_qa','ozzyl_billing_print_qa_20261106'].includes(sourceDb)&&!/^ozzyl_r08_qa_[a-f0-9]{16}$/.test(sourceDb))throw new Error('Refusing unexpected QA source DB');
 const target='ozzyl-billing-restore-'+randomBytes(5).toString('hex');
 const password=randomBytes(32).toString('base64url');
 

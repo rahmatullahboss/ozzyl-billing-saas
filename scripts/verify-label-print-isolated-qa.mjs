@@ -5,6 +5,7 @@
 import {spawnSync} from 'node:child_process';
 import {randomBytes} from 'node:crypto';
 import {createServer} from 'node:net';
+import {readdirSync} from 'node:fs';
 import pg from 'pg';
 import {config} from '../src/config.js';
 
@@ -15,14 +16,19 @@ if(config.production||process.env.NODE_ENV==='production'||!isApproved(owner)||!
   throw Error('REFUSE: requires the exact approved loopback QA service; never production.');
 }
 const mode=process.argv[2]??'db';
-if(!['db','browser'].includes(mode))throw Error('Mode must be db or browser');
+if(!['db','browser','tests','restore'].includes(mode))throw Error('Mode must be db, browser, tests or restore');
 const name='ozzyl_r08_qa_'+randomBytes(8).toString('hex');
 function replaceDb(base){const url=new URL(base);url.pathname='/'+name;return url.toString();}
 const env={...process.env,NODE_ENV:'test',DATABASE_OWNER_URL:replaceDb(owner),DATABASE_URL:replaceDb(app)};
 function command(args,title,extra={}){
   const result=spawnSync(process.execPath,args,{cwd:process.cwd(),env:{...env,...extra},encoding:'utf8',timeout:105000,maxBuffer:8*1024*1024});
-  process.stdout.write('\n== '+title+' ==\n'+String(result.stdout??'').slice(-5200)+'\n');
-  if(result.status!==0||result.error)throw Error(title+': '+String(result.stderr??result.error??'failed').slice(-1400));
+  const output=String(result.stdout??'');
+  process.stdout.write('\n== '+title+' ==\n'+output.slice(-5200)+'\n');
+  if(result.status!==0||result.error){
+    const bad=output.indexOf('not ok ');
+    if(bad>=0)process.stdout.write('\nFAILURE DETAIL:\n'+output.slice(Math.max(0,bad-220),bad+2300)+'\n');
+    throw Error(title+': '+String(result.stderr??result.error??'failed').slice(-1400));
+  }
 }
 function freePort(){return new Promise((resolve,reject)=>{
   const server=createServer();server.once('error',reject);
@@ -36,6 +42,19 @@ try{
   command(['--import','tsx','scripts/qa-schema-preflight.ts'],'Isolated schema and grants');
   if(mode==='db'){
     command(['--import','tsx','--test','tests/api.test.ts'],'Isolated PostgreSQL API');
+  }else if(mode==='tests'){
+    const tests=readdirSync('tests').filter(file=>file.endsWith('.test.ts')).sort().map(file=>'tests/'+file);
+    command(['--import','tsx','--test','--test-concurrency=1',...tests],'Isolated full Node test suites');
+  }else if(mode==='restore'){
+    command(['--import','tsx','--test','tests/api.test.ts'],'Seed synthetic shop rows with API test');
+    const seeded=new pg.Client({connectionString:replaceDb(owner)});
+    try{
+      await seeded.connect();
+      await seeded.query("UPDATE shops SET label_extra_preferences=$1::jsonb WHERE id=(SELECT id FROM shops ORDER BY id LIMIT 1)",
+        [JSON.stringify({kind:'QR',dpi:300,showTitle:true,showPrice:false,showSku:true})]);
+    }finally{await seeded.end();}
+    command(['--import','tsx','scripts/restore-drill.ts'],'Isolated DB backup and restore',
+      {OZZYL_RESTORE_DRILL:'1',OZZYL_RESTORE_SOURCE_DB:name});
   }else{
     const apiPort=await freePort(),webPort=await freePort();
     if(apiPort===webPort)throw Error('Could not reserve separate loopback ports');

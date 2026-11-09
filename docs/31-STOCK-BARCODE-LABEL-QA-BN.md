@@ -37,7 +37,10 @@
 - নতুন additive migration: `sql/031_label_print_preferences.sql`, নিবন্ধিত `src/migration-manifest.ts`-এ; audit event ও owner-only write বজায়।
 - Print/PDF-তে পরিবর্তন অটোমেটিক সেভ হয় না; শুধুমাত্র “দোকানের সেটিংস সেভ করুন” সফল হলে নতুন default কার্যকর হয়।
 - QA: পৃথক, auto-deleted local PostgreSQL database-এ ২৭টি migration, RLS/grants ও API test PASS; Chromium stock-label E2E PASS; ৬/৬ label unit tests PASS; TypeScript/build PASS।
-- Shared development PostgreSQL-এ আগে থেকে duplicate SKU থাকায় তার migration preflight fail; সেটিকে পরিবর্তন করা হয়নি। Live release/physical printer UAT আলাদা gate।
+- Shared development PostgreSQL-এ আগে থেকে duplicate SKU থাকায় তার migration preflight fail; সেটিকে পরিবর্তন করা হয়নি।
+- Fresh synthetic DB-তে ৪টি shop, নতুন label flags ও ৩৯টি metric সহ source→restore parity এবং forced RLS PASS; offsite/production backup নয়।
+- Full Node regression: ১৮৪ tests = ১৫৭ PASS, ২৬ SKIP, ১ FAIL। ব্যর্থ `order-delivery-api.test.ts` নিজস্ব আলাদা PostgreSQL port 55502-এ একই disposable database প্রত্যাশা করে, কিন্তু সেই database/provisioning ছিল না। এই ফলকে full-suite PASS বলা যাবে না।
+- Label-specific Chromium E2E ও unit/API PASS; live release gate এখনো BLOCKED। Physical printer UAT আলাদা।
 
 ## Hardware acceptance still required
 **No physical first-scan claim yet.** The Chromium/ZXing decoding proves raster logic only. With both 203 dpi and 300 dpi thermal label printers and at least two ordinary USB/Bluetooth POS scanners:
