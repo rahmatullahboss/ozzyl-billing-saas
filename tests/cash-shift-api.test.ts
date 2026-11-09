@@ -100,7 +100,7 @@ test('G03 cash shifts: isolated cashier attribution, drawer paid-out, close snap
     const day=new Date().toISOString().slice(0,10);
     const tracked=await send(owner,a,'POST','/orders',{
       customer:{name:'Shift QA Tracked',phone:'01712345678'},
-      lines:[{description:'Shift tracked stock',quantity:'1',unitPriceMinor:10000,
+      lines:[{description:'Shift tracked stock '+tag,quantity:'1',unitPriceMinor:10000,
         productId,requiresDelivery:true}],
       handoverMethod:'PICKUP_LATER',expectedDeliveryOn:day,
       initialPayments:[{method:'CASH',amountMinor:2000,receivedOn:day}]
