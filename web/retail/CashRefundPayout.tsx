@@ -9,8 +9,8 @@ type RefundRow={
 type Pending={key:string;body:{refundRecordId:string;amountMinor:string;reason:string;
   reference:string|null;confirmed:true}};
 async function api<T>(path:string,init?:RequestInit):Promise<T>{
-  const r=await fetch('/api'+path,{credentials:'same-origin',
-    headers:{'content-type':'application/json','x-ozzyl-client':'1',...(init?.headers||{})},...init});
+  const r=await fetch('/api'+path,{...init,credentials:'same-origin',
+    headers:{'content-type':'application/json','x-ozzyl-client':'1',...(init?.headers||{})}});
   const data=await r.json().catch(()=>({message:'সার্ভার থেকে উত্তর পাওয়া যায়নি'}));
   if(!r.ok)throw Object.assign(new Error(data.message||'কাজটি ব্যর্থ হয়েছে'),{status:r.status});
   return data as T;
