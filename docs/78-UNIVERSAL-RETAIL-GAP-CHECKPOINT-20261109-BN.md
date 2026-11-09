@@ -1,0 +1,28 @@
+# Ozzyl POS — Universal Retail Gap Checkpoint
+Date: 2026-11-09 Asia/Dhaka; current observed GitHub production evidence `main@bb937c5`.
+Canonical requirements: [73 original gap register](73-UNIVERSAL-RETAIL-GAP-MASTER-20261109-BN.md). This checkpoint supersedes only its timestamped status, not scope.
+
+| Gap | Current state | Next acceptance |
+| --- | --- | --- |
+| G01 Suppliers/Purchase | **LIVE PHASE I** supplier registry, draft & confirmation; **Phase II candidate** `task/pos-g01-receiving-phase2-20261109` with PG/browser QA PASS; no AP/payment | Close Phase III payable/partial settlement/returns; full release gates |
+| G02 Buy pack vs stock base unit | Pure conversion exists in main; Phase II integrates into tested candidate | Signed invoice/stock invariant and release |
+| G03 Cash Shift/Reconciliation | OPEN | Shift opener, counted close, variance audit |
+| G04 Optional Walk-in Customer | OPEN; checkout still requires named/mobile customer | Owner switch default OFF, fully paid immediate checkout only, no fake identity |
+| G05 Weighted CSV import | Code in main and prior local E2E tests; 029 migration present in reported production schema | Live merchant CSV acceptance incl legacy |
+| G06 True COGS/margin | OPEN | Source cost lots and returns reconciliation |
+| G07 Stock Count/Variance | OPEN | Audit, counted stock locks |
+| G08 Product variants | OPEN | Variant SKU, barcode and returns |
+| G09 Batch/expiry/FEFO | OPEN | Explicit batch and expiry policy |
+| G10 Exchanges | OPEN | Compensating return + new sale atomically |
+| G11 Promotion/wholesale/loyalty | OPEN | Consent and abuse-safe pricing |
+| G12 Multi-device persistent Hold | OPEN; tab-only Hold active | Durable draft with owner and expiry |
+| G13 PSP settlement | OPEN; manual labels NOT provider settlement | Provider statement reconciliation |
+| G14 Moving/slow/reorder analytics | PARTIAL | Cost-backed margin and reorder |
+| G15 Offline sync | OPEN | Transaction replay/idempotency |
+| G16 Multi-branch/warehouse | OPEN | Branch scope and transfer ledger |
+| G17 Hardware integration | PARTIAL; receipt/scanner software exists | Real scanner/printer/scale certification |
+| G18 Vertical-specific modules | OPEN | Separate official compliance QA |
+| G19 VAT/NBR fiscal | ACTIVATION OFF | Regulatory authority verification |
+| G20 PITR/RTO/on-call | PARTIAL backup/restore | Live continuity/owner RTO approval |
+
+Priority order after Phase II: G01 payable/settlement → G04 walk-in → G03 cash shift → G06 stock cost/COGS → G07 count → others. No whole-system completion claimed.
