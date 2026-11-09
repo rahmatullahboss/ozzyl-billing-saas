@@ -6,9 +6,10 @@ import {scopedTx} from '../db.js';
 import {HttpError} from '../http-error.js';
 import {
   purchaseShopId,supplierInput,supplierUpdate,supplierListQuery,purchaseDraftInput,
-  purchaseListQuery,idempotencyKey,purchaseLineAmounts
+  purchaseListQuery,idempotencyKey,purchaseLineAmounts,purchaseReceiptInput
 } from './purchase-schema.js';
 import type {UnitCode} from '../../shared/quantity-units.js';
+import {planPurchaseReceiptQuantity} from '../../shared/purchase-receiving-quantity.js';
 
 const fail=(status:number,code:string,message:string):never=>{throw new HttpError(status,code,message);};
 type ShopMember=ShopActor;
@@ -206,6 +207,117 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
     });
     return reply.code(response.replayed?200:201).send(response);
   });
+  // Phase II: accepted physical goods only. No automatic supplier payable or payment posting.
+  app.post('/api/shops/:shopId/purchases/:orderId/receipts',async(request,reply)=>{
+    const shopId=params(request.params),orderId=resource(request.params,'orderId');
+    const actor=await ownerRequest(request,shopId,true);
+    const body=purchaseReceiptInput.parse(request.body),key=methodKey(request);
+    if(new Set(body.lines.map(x=>x.purchaseOrderLineId)).size!==body.lines.length)
+      fail(422,'DUPLICATE_RECEIPT_LINE','একই Purchase Line একবারের বেশি দেওয়া যাবে না');
+    const hash=createHash('sha256').update(JSON.stringify({orderId,body})).digest('hex');
+    const action='PURCHASE_RECEIPT_'+orderId;
+    const response=await scopedTx(shopId,async tx=>{
+      await lockOwner(tx,shopId,actor.id);
+      await tx.query('INSERT INTO idempotency_keys(shop_id,action,idem_key,request_hash) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING',
+        [shopId,action,key,hash]);
+      const idem=await tx.query('SELECT request_hash,response_json FROM idempotency_keys WHERE shop_id=$1 AND action=$2 AND idem_key=$3 FOR UPDATE',
+        [shopId,action,key]);
+      if(!idem.rowCount||idem.rows[0].request_hash!==hash)
+        fail(409,'IDEMPOTENCY_MISMATCH','একই receipt request ID-তে ভিন্ন তথ্য');
+      if(idem.rows[0].response_json)return {...idem.rows[0].response_json,replayed:true};
+      const order=await tx.query('SELECT status FROM purchase_orders WHERE shop_id=$1 AND id=$2 FOR UPDATE',
+        [shopId,orderId]);
+      if(!order.rowCount)fail(404,'PURCHASE_NOT_FOUND','Purchase Order পাওয়া যায়নি');
+      if(!['ORDERED','PART_RECEIVED'].includes(order.rows[0].status))
+        fail(409,'PURCHASE_NOT_RECEIVABLE','শুধু নিশ্চিতকৃত বাকি Purchase Order গ্রহণ করা যাবে');
+      const all=await tx.query<{
+        id:string;product_id:string;pack_quantity:string;base_units_per_pack:string;
+        ordered_base_units:string;unit_cost_minor:string;sale_unit_code:UnitCode;
+      }>(`SELECT id,product_id,pack_quantity::text,base_units_per_pack::text,
+        ordered_base_units::text,unit_cost_minor::text,sale_unit_code
+        FROM purchase_order_lines WHERE shop_id=$1 AND purchase_order_id=$2 ORDER BY product_id,id`,
+        [shopId,orderId]);
+      const byLine=new Map(all.rows.map(line=>[line.id,line]));
+      const prior=await tx.query<{purchase_order_line_id:string;received_base_units:string}>(`
+        SELECT l.purchase_order_line_id,SUM(l.received_base_units)::text AS received_base_units
+        FROM purchase_receipt_lines l
+        WHERE l.shop_id=$1 AND l.order_id=$2 GROUP BY l.purchase_order_line_id`,
+        [shopId,orderId]);
+      const cumulative=new Map(prior.rows.map(line=>[line.purchase_order_line_id,line.received_base_units]));
+      const products=new Map<string,{id:string;stock_on_hand:string;active:boolean;track_stock:boolean;unit_code:UnitCode}>();
+      const chosen=body.lines.map(input=>{
+        const line=byLine.get(input.purchaseOrderLineId);
+        if(!line)fail(422,'PURCHASE_LINE_MISMATCH','এই ক্রয়ের পণ্য নয়');
+        return {input,line:line!};
+      });
+      for(const productId of [...new Set(chosen.map(x=>x.line.product_id))].sort()){
+        const r=await tx.query<{id:string;stock_on_hand:string;active:boolean;track_stock:boolean;unit_code:UnitCode}>(
+          'SELECT id,stock_on_hand::text,active,track_stock,unit_code FROM catalog_products WHERE shop_id=$1 AND id=$2 FOR UPDATE',
+          [shopId,productId]);
+        if(!r.rowCount||!r.rows[0].active||!r.rows[0].track_stock)
+          fail(422,'PURCHASE_PRODUCT_INACTIVE','শুধু সক্রিয় স্টক ট্র্যাককৃত পণ্য গ্রহণ করা যাবে');
+        products.set(productId,r.rows[0]);
+      }
+      const plans=chosen.map(({input,line})=>{
+        const product=products.get(line.product_id)!;
+        if(line.sale_unit_code!==product.unit_code)
+          fail(409,'PURCHASE_UNIT_CHANGED','Purchase Order-এর পরে পণ্যের ইউনিট বদলেছে; যাচাই প্রয়োজন');
+        const plan=domainGuard(()=>planPurchaseReceiptQuantity({
+          orderedPacks:line.pack_quantity,baseUnitsPerPack:line.base_units_per_pack,
+          receivedBeforeBaseUnits:cumulative.get(line.id)??'0',receivePacks:input.receivePacks,
+          costPerPackMinor:line.unit_cost_minor
+        }));
+        const before=BigInt(product.stock_on_hand);
+        const after=before+BigInt(plan.receivedBaseUnits);
+        if(after>1_000_000_000n)
+          fail(422,'PURCHASE_STOCK_LIMIT','পণ্য স্টকের অনুমোদিত সীমা অতিক্রম করছে');
+        return {line,input,plan,before:before.toString(),after:after.toString()};
+      });
+      const total=plans.reduce((sum,x)=>sum+BigInt(x.plan.receiptCostMinor),0n);
+      if(total>BigInt(Number.MAX_SAFE_INTEGER))
+        fail(422,'PURCHASE_MONEY_OVERFLOW','Receipt-এর মোট মূল্য সীমা অতিক্রম করেছে');
+      const receipt=await tx.query('INSERT INTO purchase_receipts(shop_id,order_id,received_by,reference,total_minor) VALUES($1,$2,$3,$4,$5) RETURNING id,created_at',
+        [shopId,orderId,actor.id,body.reference,total.toString()]);
+      const receiptId=receipt.rows[0].id as string;
+      for(const {line,input,plan,before,after} of plans){
+        const received=await tx.query(`INSERT INTO purchase_receipt_lines(
+          shop_id,receipt_id,order_id,purchase_order_line_id,product_id,received_pack_quantity,
+          received_base_units,received_cost_minor,stock_before,stock_after)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
+          [shopId,receiptId,orderId,line.id,line.product_id,input.receivePacks,
+            plan.receivedBaseUnits,plan.receiptCostMinor,before,after]);
+        const updated=await tx.query(`UPDATE catalog_products SET stock_on_hand=$3,updated_at=now()
+          WHERE shop_id=$1 AND id=$2 AND stock_on_hand=$4 RETURNING id`,
+          [shopId,line.product_id,after,before]);
+        if(updated.rowCount!==1)fail(409,'STOCK_CHANGED','পণ্যের স্টক পরিবর্তিত হয়েছে, আবার চেষ্টা করুন');
+        await tx.query(`INSERT INTO stock_movements(
+          shop_id,product_id,actor_user_id,kind,delta_pieces,before_pieces,after_pieces,
+          reason,purchase_receipt_line_id)
+          VALUES($1,$2,$3,'PURCHASE',$4,$5,$6,$7,$8)`,
+          [shopId,line.product_id,actor.id,plan.receivedBaseUnits,before,after,
+            'সাপ্লায়ারের মাল গ্রহণ',received.rows[0].id]);
+        cumulative.set(line.id,plan.cumulativeReceivedBaseUnits);
+      }
+      const complete=all.rows.every(line=>cumulative.get(line.id)===line.ordered_base_units);
+      const status=complete?'RECEIVED':'PART_RECEIVED';
+      await tx.query('UPDATE purchase_orders SET status=$3,updated_at=now() WHERE shop_id=$1 AND id=$2',
+        [shopId,orderId,status]);
+      await audit(tx,shopId,actor.id,'RETAIL_PURCHASE_GOODS_RECEIVED',receiptId,{
+        orderId,lines:plans.map(x=>({purchaseOrderLineId:x.line.id,receivedBaseUnits:x.plan.receivedBaseUnits})),
+        receivedCostMinor:total.toString(),status,payableState:'NOT_IMPLEMENTED'
+      });
+      const result={receiptId,orderId,status,totalMinor:total.toString(),
+        lines:plans.map(x=>({
+          purchaseOrderLineId:x.line.id,receivedBaseUnits:x.plan.receivedBaseUnits,
+          receivedCostMinor:x.plan.receiptCostMinor,remainingBaseUnits:x.plan.remainingBaseUnits
+        })),payableRecorded:false,receivedAt:receipt.rows[0].created_at};
+      await tx.query('UPDATE idempotency_keys SET response_json=$4::jsonb WHERE shop_id=$1 AND action=$2 AND idem_key=$3',
+        [shopId,action,key,JSON.stringify(result)]);
+      return {...result,replayed:false};
+    });
+    return reply.code(response.replayed?200:201).send(response);
+  });
+
   for(const action of ['confirm','cancel'] as const){
     app.post('/api/shops/:shopId/purchases/:orderId/'+action,async request=>{
       const shopId=params(request.params),orderId=resource(request.params,'orderId');
