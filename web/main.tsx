@@ -44,6 +44,7 @@ const CustomerManagement=React.lazy(async()=>({default:(await import('./Customer
 const TrackedCheckout=React.lazy(async()=>({default:(await import('./TrackedCheckout.js')).TrackedCheckout}));
 const TrackedOrders=React.lazy(async()=>({default:(await import('./TrackedOrders.js')).TrackedOrders}));
 const SupplierPurchases=React.lazy(async()=>({default:(await import('./retail/SupplierPurchases.js')).default}));
+const CashShifts=React.lazy(async()=>({default:(await import('./retail/CashShifts.js')).default}));
 import type {OrderPaymentMethod} from '../shared/order-delivery-contract.js';
 import {emptyCustomer,fromCustomer,validCustomer,type CustomerDraft} from './customer-api.js';
 import {MobileAppNavigation} from './MobileAppNavigation.js';
@@ -87,7 +88,7 @@ const post=<T,>(url:string,body:unknown,headers?:Record<string,string>)=>api<T>(
 
 function App(){
   const [session,setSession]=useState<Session|null>(null),[loading,setLoading]=useState(true);
-  const [view,setView]=useState<'dashboard'|'billing'|'orders'|'today'|'reports'|'expenses'|'purchases'|'customers'|'staff'|'catalog'|'stock'|'audit'|'branding'|'settings'|'platform'>('billing');
+  const [view,setView]=useState<'dashboard'|'billing'|'orders'|'today'|'shifts'|'reports'|'expenses'|'purchases'|'customers'|'staff'|'catalog'|'stock'|'audit'|'branding'|'settings'|'platform'>('billing');
   const [shopId,setShopId]=useState('');
   const [catalogTab,setCatalogTab]=useState<'products'|'categories'>('products');
   const [stockAdjustTarget,setStockAdjustTarget]=useState<string|null>(null);
@@ -418,6 +419,7 @@ function App(){
         {owner&&<button className={view==='dashboard'?'active':''} onClick={()=>setView('dashboard')}><LayoutDashboard size={18}/>ড্যাশবোর্ড</button>}
         <button className={view==='billing'?'active':''} onClick={()=>setView('billing')}><Plus size={18}/>নতুন বিল</button>
         <button className={view==='today'?'active':''} onClick={()=>setView('today')}><Receipt size={18}/>আমার আজকের হিসাব</button>
+        <button className={view==='shifts'?'active':''} onClick={()=>setView('shifts')}><Wallet size={18}/>Cash Shift</button>
         <button className={view==='customers'?'active':''} onClick={()=>setView('customers')}><Users size={18}/>গ্রাহক ব্যবস্থাপনা</button>
         {owner&&<button className={view==='orders'?'active':''} onClick={()=>setView('orders')}><Wallet size={18}/>বাকি ও ডেলিভারি</button>}
         {owner&&<><button className={view==='reports'?'active':''} onClick={()=>setView('reports')}><BarChart3 size={18}/>সম্পূর্ণ রিপোর্ট</button>
@@ -438,7 +440,7 @@ function App(){
         shopName={shop.name} userName={session.user.name}
         onNavigate={next=>{setView(next);window.scrollTo({top:0,behavior:'instant'});}}
         onLogout={()=>{void post('/auth/logout',{}).then(()=>{window.history.replaceState(null,'','/login');setSession(null);setReceipt(null);}).catch(e=>setError((e as Error).message));}}/>
-      <header className="topbar"><div className="location">{view==='billing'&&<button type="button" className="billing-back-button" onClick={()=>setView(owner?'dashboard':'today')}>{owner?'ড্যাশবোর্ডে ফিরুন':'আজকের হিসাবে ফিরুন'}</button>}দোকান <ChevronRight size={14}/> {view==='dashboard'?'ড্যাশবোর্ড':view==='billing'?'নতুন বিল':view==='today'?'আজকের হিসাব':view==='customers'?'গ্রাহক ব্যবস্থাপনা':view==='orders'?'বাকি ও ডেলিভারি':view==='reports'?'সম্পূর্ণ রিপোর্ট':view==='expenses'?'খরচ ব্যবস্থাপনা':view==='purchases'?'Supplier ও Purchase':view==='staff'?'কর্মচারী':view==='catalog'?'পণ্য তালিকা':view==='stock'?'স্টক সতর্কতা':view==='audit'?'অডিট হিস্টরি':view==='branding'?'দোকান ও বিল ডিজাইন':view==='settings'?'সেটিংস':'প্ল্যাটফর্ম অ্যাডমিন'}</div><ThemeToggle compact/>{view==='billing'&&<button type="button" className="billing-logout-button" onClick={()=>post('/auth/logout',{}).then(()=>{window.history.replaceState(null,'','/login');setSession(null);setReceipt(null);}).catch(e=>setError((e as Error).message))}><LogOut size={15}/>লগআউট</button>}<div className="profile"><span className="avatar">{session.user.name.slice(0,1)}</span><div><strong>{session.user.name}</strong><small>{owner?'Owner':'Cashier'}</small></div></div></header>
+      <header className="topbar"><div className="location">{view==='billing'&&<button type="button" className="billing-back-button" onClick={()=>setView(owner?'dashboard':'today')}>{owner?'ড্যাশবোর্ডে ফিরুন':'আজকের হিসাবে ফিরুন'}</button>}দোকান <ChevronRight size={14}/> {view==='dashboard'?'ড্যাশবোর্ড':view==='billing'?'নতুন বিল':view==='today'?'আজকের হিসাব':view==='shifts'?'Cash Shift':view==='customers'?'গ্রাহক ব্যবস্থাপনা':view==='orders'?'বাকি ও ডেলিভারি':view==='reports'?'সম্পূর্ণ রিপোর্ট':view==='expenses'?'খরচ ব্যবস্থাপনা':view==='purchases'?'Supplier ও Purchase':view==='staff'?'কর্মচারী':view==='catalog'?'পণ্য তালিকা':view==='stock'?'স্টক সতর্কতা':view==='audit'?'অডিট হিস্টরি':view==='branding'?'দোকান ও বিল ডিজাইন':view==='settings'?'সেটিংস':'প্ল্যাটফর্ম অ্যাডমিন'}</div><ThemeToggle compact/>{view==='billing'&&<button type="button" className="billing-logout-button" onClick={()=>post('/auth/logout',{}).then(()=>{window.history.replaceState(null,'','/login');setSession(null);setReceipt(null);}).catch(e=>setError((e as Error).message))}><LogOut size={15}/>লগআউট</button>}<div className="profile"><span className="avatar">{session.user.name.slice(0,1)}</span><div><strong>{session.user.name}</strong><small>{owner?'Owner':'Cashier'}</small></div></div></header>
       <div className="page">
         <RouteLoadingIndicator loading={busy||scanBusy||reportLoading} label="অনুরোধ যাচাই হচ্ছে"/>
         {view==='billing'&&!subscriptionCanBill(shop)&&<SubscriptionNotice shop={shop}/>}
@@ -485,6 +487,7 @@ function App(){
           {report&&<p className="tool-muted" role="status">নির্বাচিত সময়ের বিক্রি {formatBDT(report.totalMinor)} (বিল তৈরির তারিখে); টাকা আদায় {formatBDT(report.collectedMinor??0)} (আদায়ের তারিখে); রিফান্ডের রেকর্ড {formatBDT(report.refundRecordedMinor??0)} (রেকর্ড করার তারিখে)। {report.byRefundMethod?.map(p=>(p.method==='CASH'?'নগদ':p.method==='MANUAL_BANK'?'ব্যাংক':'মোবাইল')+' '+formatBDT(p.totalMinor)).join(' · ')}। রিফান্ড রেকর্ড করা মানেই ব্যাংক/মোবাইলে স্বয়ংক্রিয়ভাবে টাকা ফেরত নয়।</p>}
           <h2 className="sectiontitle">বিলের তালিকা</h2><BillTable bills={report?.bills||[]} open={openBill}/>{report?.truncated&&<p>প্রথম ৫০০টি বিল দেখানো হয়েছে।</p>}
         </>}
+        {view==='shifts'&&<React.Suspense fallback={<p role="status">Cash Shift লোড হচ্ছে…</p>}><CashShifts key={shop.id} shopId={shop.id} active={subscriptionCanBill(shop)} owner={!!owner}/></React.Suspense>}
         {view==='customers'&&<React.Suspense fallback={<p role="status">গ্রাহকের পেজ লোড হচ্ছে…</p>}><CustomerManagement key={shop.id} shopId={shop.id} owner={!!owner} onStartBill={c=>{setRows([mkRow()]);setDiscountMode('NONE');setDiscountValue('');setCustomer(fromCustomer(c));setView('billing');}}/></React.Suspense>}
         {view==='orders'&&owner&&<React.Suspense fallback={<p role="status">বাকি ও ডেলিভারি লোড হচ্ছে…</p>}><TrackedOrders key={shop.id} shopId={shop.id} shopName={shop.name} active={subscriptionCanBill(shop)}/></React.Suspense>}
         {view==='expenses'&&owner&&<React.Suspense fallback={<p role="status">খরচ ব্যবস্থাপনা লোড হচ্ছে…</p>}><ExpenseManagement key={shop.id} shopId={shop.id} active={subscriptionCanBill(shop)} shopName={shop.name}/></React.Suspense>}
