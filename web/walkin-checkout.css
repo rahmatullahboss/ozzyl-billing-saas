@@ -1,0 +1,6 @@
+/* Walk-in policy remains compact beside checkout; cannot obscure cart lines. */
+.pos-walkin-options{display:flex;flex-wrap:wrap;gap:.35rem .7rem;margin-bottom:.5rem}
+.pos-walkin-setting{display:inline-flex;align-items:center;gap:.4rem;font-size:.8rem;font-weight:600;cursor:pointer}
+.pos-walkin-setting input{width:1rem;height:1rem;accent-color:var(--primary,#166dc3)}
+.pos-walkin-notice{padding:.55rem .75rem;border:1px solid var(--border,#ccd2da);border-radius:.5rem}
+.pos-walkin-notice p{margin:.15rem 0 0;font-size:.8rem}
