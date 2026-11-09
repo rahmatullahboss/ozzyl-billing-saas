@@ -180,6 +180,56 @@ test('Supplier/Purchase Draft: tenant isolation, owner security, idempotency and
     assert.equal(payables.statusCode,200,payables.body);
     assert.equal(payables.json().payables.length,2);
     assert.equal(payables.json().payables.reduce((n:number,x:{originalMinor:string})=>n+Number(x.originalMinor),0),900000);
+    // G01 supplier return: exact quantity, credit, immutable stock movement and
+    // no fake refund of payments that were previously made.
+    const cartonsPayableId=last.json().payableId as string;
+    const cartonPayable=payables.json().payables.find((x:{payableId:string})=>x.payableId===cartonsPayableId);
+    assert.ok(cartonPayable);
+    const cartonReceiptLine=cartonPayable.lines.find((x:{saleUnitCode:string})=>x.saleUnitCode==='PCS');
+    assert.ok(cartonReceiptLine);
+    const returnBody={purchaseReceiptLineId:cartonReceiptLine.receiptLineId as string,
+      returnBaseUnits:'12',reason:'QA damaged carton to supplier',reference:'SRET-'+suffix};
+    assert.equal((await send(cashier,a,'POST','/purchase-payables/'+cartonsPayableId+'/returns',returnBody,randomUUID())).statusCode,403);
+    assert.equal((await send(oa,b,'POST','/purchase-payables/'+cartonsPayableId+'/returns',returnBody,randomUUID())).statusCode,403);
+    assert.equal((await send(ob,b,'POST','/purchase-payables/'+cartonsPayableId+'/returns',returnBody,randomUUID())).statusCode,404);
+    assert.equal((await send(oa,a,'POST','/purchase-payables/'+cartonsPayableId+'/returns',
+      {...returnBody,purchaseReceiptLineId:payables.json().payables.find((x:{payableId:string})=>x.payableId===receiptPair[0].json().payableId).lines[0].receiptLineId},randomUUID())).statusCode,422,
+      'cannot credit a receipt line belonging to another payable');
+    const returnKey=randomUUID();
+    const returnPair=await Promise.all([
+      send(oa,a,'POST','/purchase-payables/'+cartonsPayableId+'/returns',returnBody,returnKey),
+      send(oa,a,'POST','/purchase-payables/'+cartonsPayableId+'/returns',returnBody,returnKey)
+    ]);
+    assert.deepEqual(returnPair.map(x=>x.statusCode).sort(),[200,201],returnPair.map(x=>x.body).join('\n'));
+    assert.equal(returnPair[0].json().returnId,returnPair[1].json().returnId);
+    assert.equal(returnPair[0].json().creditMinor,'10000');
+    assert.equal(returnPair[0].json().remainingDueMinor,'490000');
+    assert.equal(returnPair[0].json().bankRefundRecorded,false);
+    assert.equal((await send(oa,a,'POST','/purchase-payables/'+cartonsPayableId+'/returns',
+      {...returnBody,returnBaseUnits:'6'},returnKey)).statusCode,409);
+    assert.equal((await send(oa,a,'POST','/purchase-payables/'+cartonsPayableId+'/returns',
+      {...returnBody,returnBaseUnits:'109'},randomUUID())).statusCode,422);
+    let currentStock=await ownerDB.query('SELECT stock_on_hand::text AS stock,reserved_pieces::text AS reserved FROM catalog_products WHERE shop_id=$1 AND id=$2',[a,p2]);
+    assert.equal(currentStock.rows[0].stock,'108');
+    assert.equal(currentStock.rows[0].reserved,'0');
+    await ownerDB.query('UPDATE catalog_products SET reserved_pieces=108 WHERE shop_id=$1 AND id=$2',[a,p2]);
+    assert.equal((await send(oa,a,'POST','/purchase-payables/'+cartonsPayableId+'/returns',
+      {...returnBody,returnBaseUnits:'1'},randomUUID())).statusCode,422,'reserved stock cannot be returned');
+    await ownerDB.query('UPDATE catalog_products SET reserved_pieces=0 WHERE shop_id=$1 AND id=$2',[a,p2]);
+    const afterReturn=await send(oa,a,'GET','/purchases/'+orderId+'/payables');
+    const credited=afterReturn.json().payables.find((x:{payableId:string})=>x.payableId===cartonsPayableId);
+    assert.equal(credited.creditedMinor,'10000');
+    assert.equal(credited.dueMinor,'490000');
+    assert.equal(credited.lines.find((x:{receiptLineId:string})=>x.receiptLineId===cartonReceiptLine.receiptLineId).returnedBaseUnits,'12');
+    assert.equal((await ownerDB.query('SELECT count(*)::int AS n FROM purchase_supplier_returns WHERE shop_id=$1',[a])).rows[0].n,1);
+    assert.equal((await ownerDB.query("SELECT count(*)::int AS n FROM stock_movements WHERE shop_id=$1 AND kind='SUPPLIER_RETURN'",[a])).rows[0].n,1);
+    const settleCartons=await send(oa,a,'POST','/purchase-payables/'+cartonsPayableId+'/payments',
+      {amountMinor:490000,method:'CASH',reference:null},randomUUID());
+    assert.equal(settleCartons.statusCode,201,settleCartons.body);
+    assert.equal(settleCartons.json().remainingDueMinor,'0');
+    assert.equal((await send(oa,a,'POST','/purchase-payables/'+cartonsPayableId+'/returns',
+      {...returnBody,returnBaseUnits:'1'},randomUUID())).statusCode,409,
+      'supplier-refund-receivable process is mandatory if payable is fully paid');
     const payableId=receiptPair[0].json().payableId as string;
     assert.equal((await send(cashier,a,'GET','/purchases/'+orderId+'/payables')).statusCode,403);
     assert.equal((await send(cashier,a,'POST','/purchase-payables/'+payableId+'/payments',{
