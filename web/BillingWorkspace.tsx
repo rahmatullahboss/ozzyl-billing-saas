@@ -145,9 +145,7 @@ export function BillingWorkspace({
   return <div className="pos-workspace">
     <header className="pos-hero">
       <div className="pos-hero-title">
-        <div className="pos-eyebrow"><span className="pos-pulse"/> NEW SALE · FAST CHECKOUT</div>
         <h1>নতুন বিল তৈরি করুন</h1>
-        <p>পণ্য বাছুন, পরিমাণ ঠিক করুন এবং কয়েক ক্লিকেই বিল সম্পন্ন করুন।</p>
       </div>
       <div className="pos-hero-meta">
         <span className="pos-live-date"><CalendarDays size={16}/>{dateLabel}</span>
@@ -179,11 +177,11 @@ export function BillingWorkspace({
               <button type="button" disabled={scanBusy||locked||!scanValue.trim()} onClick={onScan}>যোগ করুন <ArrowRight size={14}/></button>
             </div>
           </div>
-          <PosShortcutHints disabled={locked}/>
+          <details className="pos-disclosure pos-shortcut-disclosure"><summary>কিবোর্ড শর্টকাট</summary><PosShortcutHints disabled={locked}/></details>
           {query&&(!searchPending?<PosSearchFeedback query={query} count={matching.length}/>:<p role="status" className="ozzyl-pos-search-feedback">পুরো পণ্য তালিকায় খোঁজা হচ্ছে…</p>)}
           {searchFailed&&<p role="status" className="ozzyl-pos-search-feedback">সার্ভারে খোঁজা যায়নি; সাময়িকভাবে প্রথম লোড হওয়া পণ্যগুলো দেখানো হচ্ছে।</p>}
           {products.length>0
-            ? <div className="pos-products-section">
+            ? <div className="pos-products-section" role="region" aria-label="দ্রুত পণ্য তালিকা" tabIndex={0}>
                 <div className="pos-products-heading"><span><Package size={15}/> {query.trim()?'খোঁজার ফলাফল':'দ্রুত যোগ করুন'}</span><small>{matching.length}টি পণ্য</small></div>
                 {searchPending
                   ? <p role="status" className="pos-no-match">পুরো পণ্য তালিকা খোঁজা হচ্ছে…</p>
@@ -197,7 +195,7 @@ export function BillingWorkspace({
                   : <div className="pos-no-match">এই নামে কোনো পণ্য পাওয়া যায়নি। নিচের তালিকায় নতুন পণ্য/সেবা লিখতে পারবেন।</div>}
               </div>
             : <div className="pos-empty-catalog"><Keyboard size={17}/> সেভ করা পণ্য না থাকলেও নিচে সরাসরি নাম ও দাম লিখে বিল তৈরি করতে পারবেন।</div>}
-          <div className="pos-scan-hint"><Check size={14}/> স্ক্যান করা পণ্য বিলে যুক্ত হবে; স্টক কমবে শুধু বিল কনফার্ম হলে।</div>
+          <details className="pos-disclosure pos-scan-disclosure"><summary>স্ক্যান ও স্টক সম্পর্কে</summary><div className="pos-scan-hint"><Check size={14}/> স্ক্যান করা পণ্য বিলে যুক্ত হবে; স্টক কমবে শুধু বিল কনফার্ম হলে।</div></details>
         </section>
 
         <section className="panel pos-bill-items" aria-label="বিলের আইটেম">
@@ -208,7 +206,7 @@ export function BillingWorkspace({
             </div>
             <span className="pos-count-badge">{displayCount} টি আইটেম</span>
           </div>
-          <div className="pos-lines-scroll">
+          <div className="pos-lines-scroll" role="region" aria-label="বিলের আইটেম তালিকা" tabIndex={0}>
             <div className="pos-line-head"><span>#</span><span>পণ্য / সেবা</span><span>পরিমাণ</span><span>দাম (৳)</span><span>মোট</span><span/></div>
             {rows.map((row,i)=><BillingItem key={row.id} row={row} index={i} count={rows.length}
               locked={locked} products={products} onChangeRow={onChangeRow} onChooseProduct={onChooseProduct} onRemoveRow={onRemoveRow}/>)}
@@ -217,7 +215,7 @@ export function BillingWorkspace({
             <button type="button" className="addline pos-add-item" disabled={locked} onClick={onAddRow}>
               <Plus size={17}/>আরেকটি আইটেম যোগ করুন
             </button>
-            <small><ShieldCheck size={14}/> মূল্য ও মোটের হিসাব বিল সেভের সময় সার্ভারেও যাচাই হবে</small>
+            <details className="pos-disclosure pos-pricing-disclosure"><summary>হিসাব যাচাই</summary><small><ShieldCheck size={14}/> মূল্য ও মোটের হিসাব সার্ভারেও যাচাই হবে</small></details>
           </div>
         </section>
       </div>
@@ -274,7 +272,7 @@ export function BillingWorkspace({
             <small>শুধু বর্তমান ট্যাবে থাকবে; রিফ্রেশ/লগআউটে হারাবে। স্টক রিজার্ভ নয়।</small>
           </section>}
           {requestLocked&&!postedBillNumber&&<p role="status" className="manual-note">আগের বিলের ফল নিশ্চিত হয়নি। একই অনুরোধ আবার চেষ্টা করুন; নতুন বিল শুরু করা সাময়িকভাবে বন্ধ।</p>}
-          <div className="protection pos-protection"><ShieldCheck size={17}/>একই অনুরোধে ডুপ্লিকেট বিল তৈরি হয় না।</div>
+          <details className="pos-disclosure pos-protection-disclosure"><summary>নিরাপদ বিলিং</summary><div className="protection pos-protection"><ShieldCheck size={17}/>একই অনুরোধে ডুপ্লিকেট বিল তৈরি হয় না।</div></details>
         </div>
       </aside>
     </div>

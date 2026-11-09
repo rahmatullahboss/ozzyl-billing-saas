@@ -55,6 +55,7 @@ import './account-settings.css';
 import './discount-print.css';
 import './retail-ux-polish.css';
 import './billing-fullscreen.css';
+import './billing-compact.css';
 
 type Shop=SubscribedShop & {id:string;role:'OWNER'|'CASHIER'};
 type Session={user:SecurityUser;shops:Shop[];isPlatformAdmin:boolean};
@@ -407,9 +408,9 @@ function App(){
       <div className="page">
         <RouteLoadingIndicator loading={busy||scanBusy||reportLoading} label="অনুরোধ যাচাই হচ্ছে"/>
         {view==='billing'&&!subscriptionCanBill(shop)&&<SubscriptionNotice shop={shop}/>}
-        {error&&<div role="alert" className="alert error">{error}<button onClick={()=>setError('')}>বন্ধ</button></div>}
-        {notice&&<div className="alert success" role="status">{notice}</div>}
-        {committedBill&&committedBill.shopId===shop.id&&view==='billing'&&<div className="alert success" role="status">
+        {error&&<div role="alert" className={'alert error'+(view==='billing'?' billing-inline-notice billing-inline-error':'')}>{error}<button onClick={()=>setError('')}>বন্ধ</button></div>}
+        {notice&&<div className={'alert success'+(view==='billing'?' billing-inline-notice':'')} role="status">{notice}{view==='billing'&&<button type="button" aria-label="বার্তা বন্ধ করুন" onClick={()=>setNotice('')}>বন্ধ</button>}</div>}
+        {committedBill&&committedBill.shopId===shop.id&&view==='billing'&&<div className="alert success billing-inline-notice billing-committed-notice" role="status">
           <strong>বিল #{committedBill.number} সংরক্ষিত।</strong>
           {!receipt&&<button type="button" className="secondary" disabled={busy} onClick={()=>{void retryCommittedReceipt();}}>রসিদ আবার খুলুন</button>}
           <button type="button" className="secondary" disabled={busy} onClick={reset}>পরের বিল</button>

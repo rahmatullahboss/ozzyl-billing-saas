@@ -9,6 +9,7 @@
 .shop-onboarding-symbol{color:#167e67;flex:none}.shop-onboarding-step>div{display:grid;gap:3px;min-width:0;flex:1 1 150px}
 .shop-onboarding-step strong{font-size:13px}.shop-onboarding-step small{font-size:11px;color:#637981}
 .shop-onboarding-step button{display:inline-flex;align-items:center;gap:5px;font-size:12px;min-height:34px}
+.shop-onboarding-optional{margin:0;color:#55776e;font-size:12px;line-height:1.6}.shop-onboarding-optional button{margin-left:6px}
 .shop-onboarding-manual{font-size:12px;margin:0;color:#49616b;line-height:1.7}
 .shop-onboarding-manual button{margin:0 8px}.shop-onboarding-manual small{display:block;font-size:11px}
 @media(max-width:680px){.shop-onboarding{padding:11px}.shop-onboarding-step{flex-wrap:wrap}.shop-onboarding-step button{margin-left:28px}}

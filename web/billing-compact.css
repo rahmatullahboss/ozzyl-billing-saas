@@ -1,0 +1,114 @@
+/* Cashier-first layout. No change to billing, stock, money or authorization logic.
+   Wide/normal-height displays dedicate the viewport to work; small screens scroll naturally. */
+.app.billing-fullscreen .topbar{height:60px;min-height:60px;padding:0 18px}
+.app.billing-fullscreen .page{padding:11px 18px 13px}
+.app.billing-fullscreen .pos-hero{margin:0 0 11px;gap:12px}
+.app.billing-fullscreen .pos-hero h1{font-size:24px;letter-spacing:-.025em}
+.app.billing-fullscreen .pos-live-date,
+.app.billing-fullscreen .pos-draft-state{padding:6px 9px;font-size:11px}
+.app.billing-fullscreen .pos-hero-meta{gap:7px}
+.app.billing-fullscreen .pos-layout{gap:12px}
+.app.billing-fullscreen .pos-left-col{gap:12px}
+.app.billing-fullscreen .pos-catalog-panel,
+.app.billing-fullscreen .pos-bill-items{padding:13px 15px;border-radius:13px}
+.app.billing-fullscreen .pos-section-heading{gap:9px}
+.app.billing-fullscreen .pos-icon-tile{width:32px;height:32px;border-radius:9px}
+.app.billing-fullscreen .pos-section-heading h2{font-size:15px!important}
+.app.billing-fullscreen .pos-section-heading p{display:none}
+.app.billing-fullscreen .pos-search-grid{gap:8px;margin-top:10px}
+.app.billing-fullscreen .pos-search-box,
+.app.billing-fullscreen .pos-barcode-box{min-height:40px;padding:3px 9px}
+.app.billing-fullscreen .pos-search-box input,
+.app.billing-fullscreen .pos-barcode-box input{padding:6px 0!important}
+.app.billing-fullscreen .pos-products-section{margin-top:9px;padding-top:8px}
+.app.billing-fullscreen .pos-products-heading{margin-bottom:7px}
+.app.billing-fullscreen .pos-product-grid{gap:7px}
+.app.billing-fullscreen .pos-product-card{padding:7px 9px;row-gap:2px}
+.app.billing-fullscreen .pos-items-top{margin-bottom:8px}
+.app.billing-fullscreen .pos-count-badge{padding:5px 9px}
+.app.billing-fullscreen .pos-line-head{padding:6px 9px;margin-bottom:4px}
+.app.billing-fullscreen .pos-line{padding:6px 9px}
+.app.billing-fullscreen .pos-line-name input,
+.app.billing-fullscreen .pos-price input{height:35px}
+.app.billing-fullscreen .pos-line-name select{height:27px}
+.app.billing-fullscreen .pos-quantity{height:35px}
+.app.billing-fullscreen .pos-items-footer{margin-top:8px;gap:8px}
+.app.billing-fullscreen .pos-add-item{min-height:33px;padding:5px 10px}
+.app.billing-fullscreen .pos-checkout{border-radius:13px}
+.app.billing-fullscreen .pos-checkout-heading{padding:10px 13px;gap:9px}
+.app.billing-fullscreen .pos-checkout-heading-icon{width:33px;height:33px;border-radius:8px}
+.app.billing-fullscreen .pos-checkout-heading h2{font-size:16px!important}
+.app.billing-fullscreen .pos-checkout-heading span:not(.pos-checkout-dot){font-size:9px}
+.app.billing-fullscreen .pos-checkout-content{padding:11px 13px 13px}
+.app.billing-fullscreen .pos-order-row{margin:0 0 7px}
+.app.billing-fullscreen .pos-discount{margin:0}
+.app.billing-fullscreen .pos-discount>label{margin-bottom:4px}
+.app.billing-fullscreen .pos-total-block{margin:10px 0;padding:10px 12px}
+.app.billing-fullscreen .pos-total-block strong.grand-total{font-size:27px;margin:5px 0 0}
+.app.billing-fullscreen .customer-picker{padding:8px 9px;margin-bottom:8px}
+.app.billing-fullscreen .customer-picker-heading{margin-bottom:5px}
+.app.billing-fullscreen .customer-picker-fields{gap:6px}
+.app.billing-fullscreen .customer-picker-fields input{padding:7px}
+.app.billing-fullscreen .customer-hint,
+.app.billing-fullscreen .customer-match{margin-top:4px}
+.app.billing-fullscreen .pos-method{margin-bottom:9px}
+.app.billing-fullscreen .pos-method .payment-label{margin-bottom:5px}
+.app.billing-fullscreen .pos-select-wrap select{padding:9px 35px 9px 10px}
+.app.billing-fullscreen .pos-checkout-button{min-height:43px;padding:8px 11px}
+.app.billing-fullscreen .pos-reset{margin:4px auto}
+.app.billing-fullscreen .pos-protection{padding:5px 7px;margin:4px 0}
+.app.billing-fullscreen .pos-disclosure{min-width:0;color:var(--brand-muted);font-size:11px}
+.app.billing-fullscreen .pos-disclosure summary{display:inline-flex;align-items:center;gap:5px;cursor:pointer;list-style:disclosure-closed;color:#567c73;padding:3px 0;font-size:11px}
+.app.billing-fullscreen .pos-disclosure[open] summary{list-style:disclosure-open}
+.app.billing-fullscreen .pos-disclosure summary::before{content:'▸';display:inline-block;color:#178c75;margin-right:2px}
+.app.billing-fullscreen .pos-disclosure[open] summary::before{content:'▾'}
+.app.billing-fullscreen .pos-disclosure:focus-within summary:focus-visible{outline:2px solid var(--brand-focus);outline-offset:2px}
+.app.billing-fullscreen .pos-shortcut-disclosure{margin-top:4px}
+.app.billing-fullscreen .pos-shortcut-disclosure .ozzyl-pos-shortcuts{margin-top:3px}
+.app.billing-fullscreen .pos-scan-disclosure{margin-top:5px}
+.app.billing-fullscreen .pos-scan-hint{margin-top:3px}
+.app.billing-fullscreen .pos-pricing-disclosure small{display:flex;align-items:center;gap:5px;margin-top:4px}
+.app.billing-fullscreen .pos-protection-disclosure{margin-top:4px}
+.app.billing-fullscreen .billing-inline-notice{display:flex;align-items:center;gap:9px;max-width:100%;width:fit-content;margin:0 0 7px;padding:5px 9px;border-radius:9px;font-size:12px;line-height:1.5}
+.app.billing-fullscreen .billing-inline-notice button{margin-left:auto;padding:3px 7px;min-height:25px;font-size:11px}
+.app.billing-fullscreen .billing-inline-error{width:auto;max-width:100%;align-items:flex-start}
+.app.billing-fullscreen .billing-committed-notice{flex-wrap:wrap}
+
+/* POS viewport mode: internal panes absorb extra lines rather than pushing checkout below the fold.
+   Fallback for zoomed, short, tablet and phone viewports is ordinary document scrolling. */
+@media (min-width:1100px) and (min-height:740px) {
+  .app.billing-fullscreen{height:100dvh;min-height:0;overflow:hidden}
+  .app.billing-fullscreen>.content{height:100dvh;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+  .app.billing-fullscreen .page{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+  .app.billing-fullscreen .pos-workspace{flex:1;min-height:0;display:flex;flex-direction:column}
+  .app.billing-fullscreen .pos-search-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .app.billing-fullscreen .pos-layout{flex:1;min-height:0;align-items:stretch}
+  .app.billing-fullscreen .pos-left-col{height:100%;min-height:0;grid-template-rows:auto minmax(0,1fr)}
+  .app.billing-fullscreen .pos-catalog-panel{min-height:0}
+  .app.billing-fullscreen .pos-products-section{max-height:min(19dvh,170px);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+  .app.billing-fullscreen .pos-bill-items{display:flex;flex-direction:column;min-height:0}
+  .app.billing-fullscreen .pos-lines-scroll{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+  .app.billing-fullscreen .pos-checkout{position:relative;top:auto;max-height:100%;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+}
+@media (max-width:1099px) {
+  .app.billing-fullscreen .pos-products-section{max-height:none}
+}
+@media (max-width:680px) {
+  .app.billing-fullscreen .topbar{height:53px;min-height:53px}
+  .app.billing-fullscreen .page{padding:12px 12px 22px}
+  .app.billing-fullscreen .pos-hero{padding:11px 13px;gap:7px;margin-bottom:10px}
+  .app.billing-fullscreen .pos-hero h1{font-size:22px}
+  .app.billing-fullscreen .pos-hero-meta{width:100%;justify-content:space-between}
+  .app.billing-fullscreen .pos-catalog-panel,
+  .app.billing-fullscreen .pos-bill-items{padding:12px}
+  .app.billing-fullscreen .pos-product-card{padding:11px}
+  .app.billing-fullscreen .pos-line{padding:12px}
+  .app.billing-fullscreen .pos-checkout-content{padding:15px}
+  .app.billing-fullscreen .pos-checkout-heading{padding:13px}
+  .app.billing-fullscreen .pos-quantity{height:45px}
+  .app.billing-fullscreen .pos-line-name input{height:44px}
+  .app.billing-fullscreen .pos-scan-disclosure{display:none}
+}
+@media print{
+  .app.billing-fullscreen .pos-workspace{display:none!important}
+}

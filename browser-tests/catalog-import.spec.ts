@@ -50,7 +50,7 @@ test('owner CSV product import: preview, atomic stock, generated barcode, invali
   expect(authoritative.find((p:{name:string})=>p.name===nameA).barcodeCode).toMatch(/^O\d{6,12}$/);
   await page.getByRole('button',{name:'ড্যাশবোর্ড'}).click();
   await expect(page.getByRole('heading',{name:'দোকান চালু করার সহজ ধাপ'})).toBeVisible();
-  await expect(page.getByText(/1\/৪ ধাপ সম্পন্ন/)).toBeVisible();
+  await expect(page.getByText(/১\/৩ ধাপ সম্পন্ন/)).toBeVisible();
   await expect(page.getByText(/প্রিন্টার পরীক্ষার ধাপ সফটওয়্যার স্বয়ংক্রিয়ভাবে সফল দেখায় না/)).toBeVisible();
   await page.getByRole('button',{name:'পণ্য যোগ'}).click();
   await expect(page.getByRole('heading',{name:'সেভ করা পণ্য'})).toBeVisible();
