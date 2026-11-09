@@ -13,13 +13,16 @@ export class StockError extends Error {
   constructor(public code:string,message:string,public statusCode=409){super(message);}
 }
 export const MAX_PIECES=1_000_000_000;
-export function piecesFromQuantity(quantity:string):number{
-  if(!/^(?:0|[1-9][0-9]*)(?:\.0{1,3})?$/.test(quantity))
-    throw new StockError('WHOLE_PIECES_REQUIRED','স্টকযুক্ত পণ্যের পরিমাণ পূর্ণ পিস হতে হবে',422);
-  const pieces=Number(quantity);
-  if(!Number.isSafeInteger(pieces)||pieces<=0||pieces>MAX_PIECES)
-    throw new StockError('WHOLE_PIECES_REQUIRED','স্টকযুক্ত পণ্যের পরিমাণ সঠিক নয়',422);
-  return pieces;
+import {quantityToBaseUnits,type UnitCode} from '../shared/quantity-units.js';
+export function piecesFromQuantity(quantity:string,unit:UnitCode='PCS'):number{
+  try{
+    const pieces=quantityToBaseUnits(quantity,unit);
+    if(pieces<=0)throw new Error('INVALID_STOCK_QUANTITY');
+    return pieces;
+  }catch{
+    const code=unit==='PCS'?'WHOLE_PIECES_REQUIRED':'INVALID_MEASURED_QUANTITY';
+    throw new StockError(code,unit==='PCS'?'স্টকযুক্ত পণ্যের পরিমাণ পূর্ণ পিস হতে হবে':'পরিমাণ নির্বাচিত ইউনিটের নির্ভুলতার সঙ্গে মেলেনি',422);
+  }
 }
 export type InvoiceStockLine={productId?:string;description:string;quantity:string;invoiceLineId:string};
 
@@ -43,9 +46,9 @@ export async function applySaleStock(
     if(line.description!==product.name)
       throw new StockError('PRODUCT_IDENTITY_MISMATCH','নির্বাচিত পণ্যের নাম পরিবর্তন হয়েছে; আবার পণ্যটি বেছে নিন',422);
     if(!product.track_stock)continue; // Product-level stock OFF: sell normally, no decrement.
-    const qty=piecesFromQuantity(line.quantity);
+    const qty=piecesFromQuantity(line.quantity,product.unit_code);
     const before=Number(product.stock_on_hand);
-    if(before<qty)throw new StockError('INSUFFICIENT_STOCK',`পর্যাপ্ত স্টক নেই: ${product.name} — আছে ${before} পিস, চেয়েছেন ${qty} পিস`);
+    if(before<qty)throw new StockError('INSUFFICIENT_STOCK',`পর্যাপ্ত স্টক নেই: ${product.name} — বিক্রয়যোগ্য স্টক চাওয়া পরিমাণের কম`);
     const after=before-qty;
     await setStockPieces(tx,shopId,product.id,after);
     await recordSaleStock(tx,shopId,actorId,product.id,qty,before,after,line.invoiceLineId);

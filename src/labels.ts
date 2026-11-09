@@ -1,5 +1,6 @@
 import {code128,drawingSVG} from '@bwip-js/generic';
 import QRCode from 'qrcode';
+import {UNIT_LABEL} from '../shared/quantity-units.js';
 
 export type LabelKind='CODE128'|'QR';
 export type LabelPageFormat='ROLL'|'A4'|'A5';
@@ -8,7 +9,7 @@ export type LabelOptions={
   pageFormat:LabelPageFormat;dpi:203|300;kind:LabelKind;
   showTitle:boolean;showPrice:boolean;showSku:boolean;
 };
-export type LabelProduct={id:string;name:string;sku:string;unitPriceMinor:number;barcodeCode:string;trackStock:boolean;stockOnHand:number};
+export type LabelProduct={id:string;name:string;sku:string;unitPriceMinor:number;barcodeCode:string;trackStock:boolean;stockOnHand:number;unitCode?:import('../shared/quantity-units.js').UnitCode};
 export type LabelQueueItem={product:LabelProduct;copies:number};
 export const LABEL_PRESETS=[
   {widthMm:38,heightMm:25},{widthMm:40,heightMm:30},{widthMm:50,heightMm:25},
@@ -83,7 +84,7 @@ export function renderLabel(item:LabelProduct,o:LabelOptions){
   const geometry=labelFit(item,o);
   if(!geometry.fits)throw Error(geometry.reason);
   const title=o.showTitle?`<div class="product-title">${escapeHtml(item.name)}</div>`:'';
-  const price=o.showPrice?`<div class="product-price">৳${(item.unitPriceMinor/100).toFixed(2)}</div>`:'';
+  const price=o.showPrice?`<div class="product-price">৳${(item.unitPriceMinor/100).toFixed(2)}${item.unitCode&&item.unitCode!=='PCS'?' / '+escapeHtml(UNIT_LABEL[item.unitCode]):''}</div>`:'';
   const sku=o.showSku&&item.sku?`<div class="product-sku">SKU: ${escapeHtml(item.sku)}</div>`:'';
   return `<div class="label">${title}<div class="symbol" style="height:${geometry.heightMm.toFixed(3)}mm;width:${geometry.widthMm.toFixed(3)}mm">${geometry.svg}</div><div class="human-code">${escapeHtml(item.barcodeCode)}</div>${sku}${price}</div>`;
 }

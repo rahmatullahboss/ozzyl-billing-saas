@@ -2,6 +2,7 @@ import React,{useEffect,useState} from 'react';
 import {AlertTriangle,BarChart3,CalendarDays,PackageSearch,RefreshCcw,Boxes} from 'lucide-react';
 import type {RetailAnalyticsResponse,TopRetailProduct} from '../../src/retail/analytics-schema.js';
 import './retail-insights.css';
+import {UNIT_LABEL} from '../../shared/quantity-units.js';
 
 const digits=new Intl.NumberFormat('bn-BD',{maximumFractionDigits:0});
 const money=(minor:string):string=>{
@@ -28,11 +29,11 @@ function daysAgo(today:string,n:number):string {
 const blankRange=()=>{
   const today=dhakaToday();return {from:daysAgo(today,6),to:today};
 };
-function ProductBar({product,max}:{product:TopRetailProduct;max:string}){
+function ProductBar({product,maxSales}:{product:TopRetailProduct;maxSales:string}){
   return <div className="retail-insights-bar-row">
     <div className="retail-insights-bar-label"><b>{product.name}</b><small>{product.sku||'SKU নেই'}</small></div>
-    <div className="retail-insights-track" aria-hidden="true"><div style={{width:percent(product.quantitySold,max)+'%'}}/></div>
-    <strong>{quantity(product.quantitySold)} পিস</strong>
+    <div className="retail-insights-track" aria-hidden="true"><div style={{width:percent(product.salesMinor,maxSales)+'%'}}/></div>
+    <strong>{quantity(product.quantitySold)} {UNIT_LABEL[product.unitCode??'PCS']}</strong>
   </div>;
 }
 
@@ -69,7 +70,7 @@ export function RetailInsights({shopId}:{shopId:string}){
     return ()=>abort.abort();
   },[shopId,range.from,range.to,categoryId,revision]);
 
-  const maxQty=(report?.topProducts??[]).reduce((a,b)=>mills(b.quantitySold)>mills(a)?b.quantitySold:a,'0');
+  const maxSales=(report?.topProducts??[]).reduce((a,b)=>BigInt(b.salesMinor)>BigInt(a)?b.salesMinor:a,'0');
   const unknown=report?.valuation.unknownCostProducts??0;
   const displayDate=(s:string)=>new Date(s+'T00:00:00Z').toLocaleDateString('bn-BD',{day:'numeric',month:'short',timeZone:'UTC'});
   return <section className="retail-insights" aria-labelledby="retail-insights-title">
@@ -100,15 +101,15 @@ export function RetailInsights({shopId}:{shopId:string}){
           <small>{displayDate(report.from)} – {displayDate(report.to)} · বাংলাদেশ সময়</small></div></div>
         {!report.topProducts.length?<p className="retail-insights-empty">এই সময়ে কোনো ক্যাটালগ পণ্য বিক্রি হয়নি।</p>:<>
           <div className="retail-insights-bars" role="img"
-            aria-label={'শীর্ষ পণ্যের পরিমাণ: '+report.topProducts.map(x=>x.name+' '+quantity(x.quantitySold)+' পিস').join(', ')}>
-            {report.topProducts.map(p=><ProductBar key={p.productId} product={p} max={maxQty}/>)}
+            aria-label={'শীর্ষ পণ্যের পরিমাণ: '+report.topProducts.map(x=>x.name+' '+quantity(x.quantitySold)+' '+UNIT_LABEL[x.unitCode??'PCS']).join(', ')}>
+            {report.topProducts.map(p=><ProductBar key={p.productId} product={p} maxSales={maxSales}/>)}
           </div>
           <div className="retail-insights-table-wrap"><table>
             <caption>সর্বাধিক বিক্রিত পণ্যের পরিমাণ ও ডিসকাউন্টের আগের বিক্রিমূল্য</caption>
             <thead><tr><th scope="col">পণ্য ও SKU</th><th scope="col">পরিমাণ</th><th scope="col">ছাড়ের আগের মূল্য (৳)</th></tr></thead>
             <tbody>{report.topProducts.map(p=><tr key={p.productId}>
               <th scope="row">{p.name}<small>{p.sku||'SKU নেই'}</small></th>
-              <td>{quantity(p.quantitySold)}</td><td>{money(p.salesMinor)}</td>
+              <td>{quantity(p.quantitySold)} {UNIT_LABEL[p.unitCode??'PCS']}</td><td>{money(p.salesMinor)}</td>
             </tr>)}</tbody>
           </table></div>
         </>}
@@ -117,7 +118,7 @@ export function RetailInsights({shopId}:{shopId:string}){
           <div className="retail-insights-table-wrap"><table><caption>এশিয়া/ঢাকা তারিখ অনুযায়ী ক্যাটালগের ডিসকাউন্টের আগের বিক্রিমূল্য</caption>
             <thead><tr><th scope="col">তারিখ</th><th scope="col">পরিমাণ</th><th scope="col">ছাড়ের আগের মূল্য</th></tr></thead>
             <tbody>{report.dailySales.map(d=><tr key={d.date}><th scope="row">{displayDate(d.date)}</th>
-              <td>{quantity(d.quantitySold)}</td><td>{money(d.salesMinor)}</td></tr>)}</tbody>
+              <td>{report.hasMeasuredSales?'মিশ্র একক':quantity(d.quantitySold)+' পিস'}</td><td>{money(d.salesMinor)}</td></tr>)}</tbody>
           </table></div>
         </details>}
       </div>
@@ -128,13 +129,13 @@ export function RetailInsights({shopId}:{shopId:string}){
         <strong className="retail-insights-value">{money(report.valuation.knownCostValueMinor)}</strong>
         <div className="retail-insights-stats">
           <div><small>স্টক ট্র্যাক করা পণ্য</small><strong>{digits.format(report.valuation.trackedProducts)}</strong></div>
-          <div><small>মোট বর্তমান স্টক</small><strong>{quantity(report.valuation.trackedPieces)} পিস</strong></div>
+          <div><small>মোট বর্তমান স্টক</small><strong>{report.valuation.hasMeasuredStock?'পণ্যের এককভেদে আলাদা':quantity(report.valuation.trackedPieces)+' পিস'}</strong></div>
         </div>
         {unknown>0?<div className="retail-insights-missing" role="note">
           <AlertTriangle size={18}/><p><strong>সম্পূর্ণ স্টক মূল্য জানা নেই</strong>
-            <span>{digits.format(unknown)}টি পণ্যের খরচ অজানা; {quantity(report.valuation.unknownCostPieces)} পিস স্টকের মূল্য অন্তর্ভুক্ত হয়নি।</span></p>
+            <span>{digits.format(unknown)}টি পণ্যের খরচ অজানা; {report.valuation.hasMeasuredStock?'মিশ্র এককের স্টকের মূল্য অন্তর্ভুক্ত হয়নি।':quantity(report.valuation.unknownCostPieces)+' পিস স্টকের মূল্য অন্তর্ভুক্ত হয়নি।'}</span></p>
         </div>:<p className="retail-insights-complete">সব ট্র্যাক করা পণ্যের ক্রয়মূল্য দেওয়া আছে।</p>}
-        <p className="retail-insights-disclaimer">এটি বর্তমান খরচভিত্তিক স্টকের মূল্য, যাচাইকৃত নেট প্রফিট নয়। বিক্রির পরিমাণ ঐতিহাসিক বিলের সংরক্ষিত মূল্য থেকে আসে। Refund/partial refund হিসাব R08 ইন্টিগ্রেশনের পর যাচাই করতে হবে।</p>
+        <p className="retail-insights-disclaimer">এটি প্রতি পণ্যের নির্বাচিত ইউনিট অনুযায়ী বর্তমান খরচভিত্তিক স্টকের আনুমানিক মূল্য, যাচাইকৃত নেট প্রফিট নয়। বিক্রির পরিমাণ ঐতিহাসিক বিলের সংরক্ষিত মূল্য থেকে আসে। Refund/partial refund হিসাব R08 ইন্টিগ্রেশনের পর যাচাই করতে হবে।</p>
       </div>
     </div>}
   </section>;

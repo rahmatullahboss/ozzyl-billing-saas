@@ -1,6 +1,7 @@
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {ArrowRight,Barcode,CalendarDays,Check,ChevronDown,Keyboard,Package,Plus,Receipt,RefreshCw,Search,ShieldCheck,ShoppingBag,Trash2,Wallet} from 'lucide-react';
 import {calculateLines,formatBDT,takaToMinor} from '../src/money.js';
+import {formatStockQuantity,UNIT_LABEL,defaultCartQuantity,baseUnitsToQuantity,quantityToBaseUnits} from '../shared/quantity-units.js';
 import type {ShopProduct} from './StoreTools.js';
 import {usePosKeyboardShortcuts,PosShortcutHints,PosSearchFeedback} from './retail/PosEnhancements.js';
 import {ProductImageThumbnail} from './retail/ProductImageThumbnail.js';
@@ -65,6 +66,15 @@ function BillingItem({row,index,count,locked,products,onChangeRow,onChooseProduc
   onRemoveRow:BillingWorkspaceProps['onRemoveRow'];
 }){
   const lineTotal=amountForRow(row);
+  const product=products.find(p=>p.id===row.productId);
+  const unit=product?.unitCode??'PCS';
+  const changeByStep=(delta:number)=>{
+    try{
+      const now=quantityToBaseUnits(row.quantity,unit),step=quantityToBaseUnits(defaultCartQuantity(unit),unit);
+      if(now+delta*step>0)onChangeRow(row.id,'quantity',baseUnitsToQuantity(now+delta*step,unit));
+    }catch{/* malformed quantity is corrected by user typing */}
+  };
+  const quickPresets=unit==='KG'?[['0.100','১০০ গ্রাম'],['0.200','২০০ গ্রাম'],['0.250','২৫০ গ্রাম'],['0.500','৫০০ গ্রাম'],['1','১ কেজি']]:unit==='L'?[['0.100','১০০ মিলি'],['0.250','২৫০ মিলি'],['0.500','৫০০ মিলি'],['1','১ লিটার']]:unit==='M'?[['0.100','১০ সেমি'],['0.500','৫০ সেমি'],['1','১ মিটার']]:[];
   return <div className="pos-line" data-testid="billing-item-row">
     <span className="pos-line-index">{String(index+1).padStart(2,'0')}</span>
     <div className="pos-line-name">
@@ -73,17 +83,20 @@ function BillingItem({row,index,count,locked,products,onChangeRow,onChooseProduc
       {products.length>0&&<select aria-label="সেভ করা পণ্য" value={row.productId||''} disabled={locked}
         onChange={e=>onChooseProduct(row.id,e.target.value)}>
         <option value="">সেভ করা পণ্য বাছুন…</option>
-        {products.map(p=><option key={p.id} value={p.id}>{p.name} — {formatBDT(p.unitPriceMinor)}{p.trackStock?' (স্টক '+p.stockOnHand+')':''}</option>)}
+        {products.map(p=><option key={p.id} value={p.id}>{p.name} — {formatBDT(p.unitPriceMinor)}{p.trackStock?' (স্টক '+formatStockQuantity(p.stockOnHand,p.unitCode??'PCS')+')':''}</option>)}
       </select>}
     </div>
-    <div className="pos-quantity">
-      <button type="button" aria-label={'আইটেম '+(index+1)+' কমান'} disabled={locked||!Number.isFinite(Number(row.quantity))||Number(row.quantity)<=1}
-        onClick={()=>onChangeRow(row.id,'quantity',String(Math.max(1,Number(row.quantity)-1)))}>−</button>
-      <input aria-label="পরিমাণ" inputMode="decimal" value={row.quantity} disabled={locked} onChange={e=>onChangeRow(row.id,'quantity',e.target.value)}/>
+    <div className="pos-quantity-field"><div className="pos-quantity">
+      <button type="button" aria-label={'আইটেম '+(index+1)+' কমান'} disabled={locked||!Number.isFinite(Number(row.quantity))||Number(row.quantity)<=Number(defaultCartQuantity(unit))}
+        onClick={()=>changeByStep(-1)}>−</button>
+      <input aria-label="পরিমাণ" inputMode="decimal" value={row.quantity} disabled={locked} onChange={e=>onChangeRow(row.id,'quantity',e.target.value)} title={'পরিমাণ ('+UNIT_LABEL[unit]+')'}/>
       <button type="button" aria-label={'আইটেম '+(index+1)+' বাড়ান'} disabled={locked||!Number.isFinite(Number(row.quantity))}
-        onClick={()=>onChangeRow(row.id,'quantity',String(Number(row.quantity)+1))}>+</button>
+        onClick={()=>changeByStep(1)}>+</button>
     </div>
-    <div className="pos-price"><span className="pos-mobile-field-label">একক দর</span>
+    {product&&<small className="pos-quantity-unit">{UNIT_LABEL[unit]}</small>}
+    {quickPresets.length>0&&<select className="pos-quick-unit" aria-label="দ্রুত পরিমাণ" value="" disabled={locked} onChange={e=>onChangeRow(row.id,'quantity',e.target.value)}><option value="">দ্রুত মাপ…</option>{quickPresets.map(([value,label])=><option key={value} value={value}>{label}</option>)}</select>}
+    </div>
+    <div className="pos-price"><span className="pos-mobile-field-label">একক দর / {UNIT_LABEL[unit]}</span>
       <input aria-label="দাম" inputMode="decimal" placeholder="0.00" value={row.price} disabled={locked}
         onChange={e=>onChangeRow(row.id,'price',e.target.value)}/>
     </div>
@@ -199,8 +212,8 @@ export function BillingWorkspace({
                   ? <div className="pos-product-grid">{matching.map(p=><button type="button" key={p.id} className={'pos-product-card'+(p.id===highlightedProductId?' ozzyl-pos-search-highlight':'')}
                     disabled={locked||Boolean(p.trackStock&&(p.availablePieces??p.stockOnHand)<=0)} onClick={()=>serverSearch?onQuickAddProduct(p):onQuickAdd(p.id)}>
                     <span className="pos-product-avatar"><ProductImageThumbnail shopId={shopId} productId={p.id}/></span>
-                    <span className="pos-product-detail"><strong title={p.name}>{p.name}</strong><small>{p.sku||'সেভ করা পণ্য'}{p.trackStock?' · স্টক '+p.stockOnHand:''}</small></span>
-                    <span className="pos-product-price"><b>{formatBDT(p.unitPriceMinor)}</b><Plus size={15}/></span>
+                    <span className="pos-product-detail"><strong title={p.name}>{p.name}</strong><small>{p.sku||'সেভ করা পণ্য'}{p.trackStock?' · স্টক '+formatStockQuantity(p.stockOnHand,p.unitCode??'PCS'):''}</small></span>
+                    <span className="pos-product-price"><b>{formatBDT(p.unitPriceMinor)} / {UNIT_LABEL[p.unitCode??'PCS']}</b><Plus size={15}/></span>
                   </button>)}</div>
                   : <div className="pos-no-match">এই নামে কোনো পণ্য পাওয়া যায়নি। নিচের তালিকায় নতুন পণ্য/সেবা লিখতে পারবেন।</div>}
               </div>

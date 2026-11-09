@@ -2,6 +2,7 @@ import React,{useEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import {Check,ImagePlus,PackagePlus,Save,Search,RotateCcw,Palette,Barcode,Boxes,PackageCheck,PackageX,Printer,Pencil,History,Plus,SlidersHorizontal,ChevronUp} from 'lucide-react';
 import {formatBDT,takaToMinor} from '../src/money.js';
+import {quantityToBaseUnits,formatStockQuantity,UNIT_LABEL,type UnitCode} from '../shared/quantity-units.js';
 import {InvoicePaper,InvoiceTemplateGallery,previewInvoice} from './InvoiceTemplates.js';
 import {ProductImageEditor} from './retail/ProductImageEditor.js';
 import {ProductImageThumbnail} from './retail/ProductImageThumbnail.js';
@@ -22,7 +23,7 @@ export const templateOptions:{value:ReceiptTemplate;label:string;detail:string;c
   {value:'blue',label:'Corporate Blue',detail:'ইন্টারন্যাশনাল ব্যবসায়িক ডিজাইন',color:true},
   {value:'emerald',label:'Emerald Signature',detail:'সফট সবুজ, আধুনিক ব্র্যান্ডিং',color:true}
 ];
-export type ShopProduct={id:string;name:string;sku:string;unitPriceMinor:number;costPriceMinor?:number|null;categoryId?:string|null;active:boolean;trackStock:boolean;stockOnHand:number;reservedPieces?:number;availablePieces?:number;barcodeCode:string;imageUrl?:string};
+export type ShopProduct={id:string;name:string;sku:string;unitPriceMinor:number;costPriceMinor?:number|null;categoryId?:string|null;active:boolean;trackStock:boolean;stockOnHand:number;reservedPieces?:number;availablePieces?:number;barcodeCode:string;imageUrl?:string;unitCode?:UnitCode};
 type CatalogCategory={id:string;name:string;archivedAt:string|null};
 export type ShopBranding={
   name:string;address:string;phone:string;footer:string;
@@ -57,6 +58,7 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
   const [name,setName]=useState(''),[sku,setSku]=useState(''),[price,setPrice]=useState(''),[costPrice,setCostPrice]=useState('');
   const [editing,setEditing]=useState<string|null>(null);
   const [trackStock,setTrackStock]=useState(false),[initialStock,setInitialStock]=useState('0');
+  const [unitCode,setUnitCode]=useState<UnitCode>('PCS');
   const [confirmStockResume,setConfirmStockResume]=useState(false);
   const [selected,setSelected]=useState<string[]>([]),[printSelection,setPrintSelection]=useState<ShopProduct[]>([]);
   const [adjusting,setAdjusting]=useState<ShopProduct|null>(null);
@@ -82,7 +84,7 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
   const [formOpen,setFormOpen]=useState(()=>typeof window==='undefined'||!window.matchMedia('(max-width:680px)').matches);
   const formRef=useRef<HTMLElement|null>(null);
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
-  const pendingAdjustment=useRef<{productId:string;key:string;body:{kind:'IN'|'OUT'|'CORRECTION';quantity:number;reason:string}}|null>(null);
+  const pendingAdjustment=useRef<{productId:string;key:string;body:{kind:'IN'|'OUT'|'CORRECTION';quantity:string|number;reason:string}}|null>(null);
   async function loadPage(append=false){
     if(append&&(pageBusy||loadMoreFlight.current||!hasMore))return;
     const seq=append?pageRequest.current:++pageRequest.current;
@@ -118,7 +120,7 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
       .then(result=>setCategories(result.categories)).catch(e=>setError(e.message));
   },[shopId]);
   useEffect(()=>{if(!stockAdjustProductId)return;const target=items.find(p=>p.id===stockAdjustProductId);if(!target)return;setAdjusting(target);onStockAdjustmentOpened?.();},[stockAdjustProductId,items,onStockAdjustmentOpened]);
-  function clear(){setEditing(null);setName('');setSku('');setPrice('');setCostPrice('');setCategoryId('');setTrackStock(false);setInitialStock('0');setConfirmStockResume(false);}
+  function clear(){setEditing(null);setName('');setSku('');setPrice('');setCostPrice('');setCategoryId('');setTrackStock(false);setInitialStock('0');setUnitCode('PCS');setConfirmStockResume(false);}
   const editingProduct=items.find(p=>p.id===editing);
   const resumingStock=!!editingProduct&&!editingProduct.trackStock&&trackStock;
   async function submit(e:React.FormEvent){
@@ -128,11 +130,13 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
     try{
       const costPriceMinor=costPrice.trim()===''?null:takaToMinor(costPrice);
       if(costPriceMinor!==null&&costPriceMinor>10_000_000_000)throw new Error('ক্রয়মূল্য সর্বোচ্চ ১০ কোটি টাকা হতে পারে।');
-      const payload={name,sku,unitPriceMinor:takaToMinor(price),costPriceMinor,categoryId:categoryId||null,active:editing?(items.find(p=>p.id===editing)?.active??true):true,trackStock,...(editing?{}:{initialStockPieces:Number(initialStock)})};
+      const initial=initialStock.trim()||'0';
+      if(!editing&&trackStock)quantityToBaseUnits(initial,unitCode);
+      const payload={name,sku,unitPriceMinor:takaToMinor(price),costPriceMinor,categoryId:categoryId||null,active:editing?(items.find(p=>p.id===editing)?.active??true):true,trackStock,unitCode,...(editing?{}:unitCode==='PCS'?{initialStockPieces:Number(initial)}:{initialStockQuantity:initial})};
       await storeFetch('/shops/'+shopId+'/products'+(editing?'/'+editing:''),editing?'PATCH':'POST',payload);
       await reload();onSaved?.();clear();
       if(window.matchMedia('(max-width:680px)').matches)setFormOpen(false);
-      setNotice(resumingStock?'স্টক ট্র্যাকিং চালু হয়েছে। সংরক্ষিত পিস সংখ্যা বাস্তব স্টকের সঙ্গে না মিললে বিক্রির আগে “স্টক সমন্বয়” করুন।':editing?'পণ্য আপডেট হয়েছে।':'পণ্য সেভ হয়েছে; এখন বিলে ব্যবহার করা যাবে।');
+      setNotice(resumingStock?'স্টক ট্র্যাকিং চালু হয়েছে। আগের সংরক্ষিত স্টক বাস্তব মজুতের সঙ্গে না মিললে বিক্রির আগে “স্টক সমন্বয়” করুন।':editing?'পণ্য আপডেট হয়েছে।':'পণ্য সেভ হয়েছে; এখন বিলে ব্যবহার করা যাবে।');
     }catch(e){setError((e as Error).message);}
     finally{setBusy(false);}
   }
@@ -151,17 +155,18 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
   const trackedCount=listSummary?.trackedCount??items.filter(p=>p.trackStock).length;
   const totalCount=listSummary?.totalCount??items.length;
   function beginEdit(p:ShopProduct){
-    setEditing(p.id);setName(p.name);setSku(p.sku);setPrice(priceText(p.unitPriceMinor));setCostPrice(p.costPriceMinor==null?'':priceText(p.costPriceMinor));setCategoryId(p.categoryId??'');setTrackStock(p.trackStock);
+    setEditing(p.id);setName(p.name);setSku(p.sku);setPrice(priceText(p.unitPriceMinor));setCostPrice(p.costPriceMinor==null?'':priceText(p.costPriceMinor));setCategoryId(p.categoryId??'');setTrackStock(p.trackStock);setUnitCode(p.unitCode??'PCS');
     setConfirmStockResume(false);setError('');setNotice('');setFormOpen(true);
     if(window.matchMedia('(max-width:680px)').matches)window.requestAnimationFrame(()=>formRef.current?.scrollIntoView({behavior:'smooth',block:'start'}));
   }
   async function adjustStock(e:React.FormEvent){
     e.preventDefault();if(!adjusting)return;
-    const q=Number(movementQty);
-    if(!Number.isSafeInteger(q)||q<0||q>1_000_000_000){setError('স্টকের পরিমাণ সঠিক পূর্ণসংখ্যা দিন');return;}
+    let q:number;
+    try{q=quantityToBaseUnits(movementQty.trim(),adjusting.unitCode??'PCS');}
+    catch{setError('স্টকের পরিমাণ নির্বাচিত ইউনিট অনুযায়ী দিন');return;}
     setBusy(true);setError('');
     try{
-      const body={kind:movementKind,quantity:q,reason:movementReason};
+      const body={kind:movementKind,quantity:(adjusting.unitCode??'PCS')==='PCS'?q:movementQty.trim(),reason:movementReason};
       const pending=pendingAdjustment.current;
       if(!pending||pending.productId!==adjusting.id||JSON.stringify(pending.body)!==JSON.stringify(body))pendingAdjustment.current={productId:adjusting.id,key:crypto.randomUUID(),body};
       const res=await fetch('/api/shops/'+shopId+'/products/'+adjusting.id+'/stock',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json','x-ozzyl-client':'1','idempotency-key':pendingAdjustment.current!.key},body:JSON.stringify(body)});
@@ -215,19 +220,27 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
                 {categoryId&&!categories.some(c=>c.id===categoryId&&!c.archivedAt)&&<option value={categoryId}>পূর্বের / আর্কাইভ ক্যাটাগরি</option>}
               </select>
             </label>
+            <label>বিক্রয়ের ইউনিট (পণ্য তৈরির পর পরিবর্তন করা যাবে না)
+              <select aria-label="বিক্রয়ের ইউনিট" value={unitCode} disabled={!!editing} onChange={e=>{setUnitCode(e.target.value as UnitCode);setInitialStock('0');}}>
+                <option value="PCS">পিস</option><option value="KG">কেজি (গ্রাম হিসেবে বিক্রি)</option>
+                <option value="G">গ্রাম</option><option value="L">লিটার (মিলিলিটার হিসেবে বিক্রি)</option>
+                <option value="ML">মিলিলিটার</option><option value="M">মিটার (সেন্টিমিটার/মিলিমিটার হিসেবে বিক্রি)</option>
+                <option value="CM">সেন্টিমিটার</option>
+              </select>
+            </label>
             <div className="catalog-pricing-fields">
               <label>ক্রয় মূল্য (৳) — ঐচ্ছিক<input aria-label="ক্রয় মূল্য (৳)" inputMode="decimal" value={costPrice} onChange={e=>setCostPrice(e.target.value)} placeholder="অজানা"/><small className="tool-muted">শুধু মালিক দেখতে পারবেন।</small></label>
-              <label>বিক্রয় মূল্য (৳)<input required inputMode="decimal" value={price} onChange={e=>setPrice(e.target.value)} placeholder="0.00"/></label>
+              <label>বিক্রয় মূল্য (৳) / {UNIT_LABEL[unitCode]}<input required inputMode="decimal" value={price} onChange={e=>setPrice(e.target.value)} placeholder="0.00"/></label>
             </div>
             {costPrice.trim()!==''&&Number(price)>0&&Number.isFinite(Number(costPrice))&&Number(costPrice)>=0&&
-              <p className="catalog-margin-hint" role="status">আনুমানিক প্রতি পিস গ্রস মার্জিন
+              <p className="catalog-margin-hint" role="status">আনুমানিক প্রতি {UNIT_LABEL[unitCode]} গ্রস মার্জিন
                 <strong>{(((Number(price)-Number(costPrice))/Number(price))*100).toFixed(1)}%</strong>
                 <small>এটি বর্তমান ক্রয়/বিক্রয়মূল্যের পার্থক্য; কর, ডিসকাউন্ট ও আগের বিক্রির প্রকৃত লাভ নয়।</small>
               </p>}
-            <label className="stock-form-extra catalog-stock-option"><input type="checkbox" checked={trackStock} onChange={e=>{setTrackStock(e.target.checked);setConfirmStockResume(false);}}/> <span><strong>পিস হিসেবে স্টক ট্র্যাক করুন</strong><small>স্টক না রাখলেও পণ্য বিক্রি করা যাবে</small></span></label>
-            {resumingStock&&<div role="alert" className="alert"><p>স্টক আবার চালু করলে আগের সংরক্ষিত {editingProduct!.stockOnHand} পিস থেকেই বিক্রি গণনা শুরু হবে। OFF থাকা অবস্থার বিক্রি এই সংখ্যায় বাদ যায়নি।</p><label><input type="checkbox" checked={confirmStockResume} onChange={e=>setConfirmStockResume(e.target.checked)}/> বাস্তব স্টক মিলিয়েছি, অথবা নতুন বিক্রির আগে “স্টক সমন্বয়” করব।</label></div>}
-            {editingProduct?.trackStock&&!trackStock&&<p className="tool-muted">স্টক OFF করলে আগের {editingProduct.stockOnHand} পিস সংরক্ষিত থাকবে, কিন্তু OFF থাকা অবস্থার বিক্রিতে স্টক কমবে না।</p>}
-            {!editing&&trackStock&&<label>প্রাথমিক স্টক (পিস)<input aria-label="প্রাথমিক স্টক" type="number" min="0" max="1000000000" step="1" value={initialStock} onChange={e=>setInitialStock(e.target.value)}/></label>}
+            <label className="stock-form-extra catalog-stock-option"><input type="checkbox" checked={trackStock} onChange={e=>{setTrackStock(e.target.checked);setConfirmStockResume(false);}}/> <span><strong>{unitCode==='PCS'?'পিস হিসেবে স্টক ট্র্যাক করুন':'ইউনিট অনুযায়ী স্টক ট্র্যাক করুন'}</strong><small>একটি মূল স্টক থেকেই গ্রাম/কেজি বা লিটার/মিলিলিটার বিক্রি হবে</small></span></label>
+            {resumingStock&&<div role="alert" className="alert"><p>স্টক আবার চালু করলে আগের সংরক্ষিত {formatStockQuantity(editingProduct!.stockOnHand,editingProduct!.unitCode??'PCS')} থেকেই বিক্রি গণনা শুরু হবে। OFF থাকা অবস্থার বিক্রি এই সংখ্যায় বাদ যায়নি।</p><label><input type="checkbox" checked={confirmStockResume} onChange={e=>setConfirmStockResume(e.target.checked)}/> বাস্তব স্টক মিলিয়েছি, অথবা নতুন বিক্রির আগে “স্টক সমন্বয়” করব।</label></div>}
+            {editingProduct?.trackStock&&!trackStock&&<p className="tool-muted">স্টক OFF করলে আগের {formatStockQuantity(editingProduct.stockOnHand,editingProduct.unitCode??'PCS')} সংরক্ষিত থাকবে, কিন্তু OFF থাকা অবস্থার বিক্রিতে স্টক কমবে না।</p>}
+            {!editing&&trackStock&&<label>প্রাথমিক স্টক ({UNIT_LABEL[unitCode]})<input aria-label="প্রাথমিক স্টক" inputMode="decimal" type="number" min="0" max="1000000" step={unitCode==='PCS'?'1':'0.001'} value={initialStock} onChange={e=>setInitialStock(e.target.value)}/><small>উদাহরণ: ৫ কেজি খেজুরের জন্য KG বেছে 5 লিখুন; বিক্রিতে ১০০ গ্রাম কমবে।</small></label>}
             {editing&&<p className="tool-muted">বর্তমান স্টক পরিবর্তন করতে নিচে “স্টক সমন্বয়” ব্যবহার করুন।</p>}
             <button className="primary catalog-save-btn" disabled={busy||(resumingStock&&!confirmStockResume)}><Save size={17}/>{busy?'সেভ হচ্ছে…':editing?'পরিবর্তন সেভ করুন':'পণ্য সেভ করুন'}</button>
             {editing&&<button type="button" className="secondary catalog-cancel" onClick={clear}><RotateCcw size={16}/>বাতিল</button>}
@@ -271,9 +284,9 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
                 </label>
                 <div className="catalog-badges">
                   <span className={'catalog-status '+(p.active?'status-active':'status-inactive')}>{p.active?'চালু':'বন্ধ'}</span>
-                  {p.trackStock&&<span className={'catalog-stock-tag'+((p.availablePieces??p.stockOnHand)<=0?' empty':'')}>{p.stockOnHand} মজুত · {p.availablePieces??p.stockOnHand} বিক্রয়যোগ্য</span>}
+                  {p.trackStock&&<span className={'catalog-stock-tag'+((p.availablePieces??p.stockOnHand)<=0?' empty':'')}>{formatStockQuantity(p.stockOnHand,p.unitCode??'PCS')} মজুত · {formatStockQuantity(p.availablePieces??p.stockOnHand,p.unitCode??'PCS')} বিক্রয়যোগ্য</span>}
                 </div>
-                <span className="stock-product-meta"><Barcode size={14}/>{p.barcodeCode} · {p.trackStock?'স্টক '+p.stockOnHand+' পিস'+((p.reservedPieces??0)>0?' · রিজার্ভ '+p.reservedPieces+' পিস':''):'স্টক ট্র্যাক হয় না'}</span>
+                <span className="stock-product-meta"><Barcode size={14}/>{p.barcodeCode} · {p.trackStock?'স্টক '+formatStockQuantity(p.stockOnHand,p.unitCode??'PCS')+((p.reservedPieces??0)>0?' · রিজার্ভ '+formatStockQuantity(p.reservedPieces??0,p.unitCode??'PCS'):''):'স্টক ট্র্যাক হয় না'}</span>
               </div>
               <div className="catalog-price"><small>বিক্রয় মূল্য</small><strong>{formatBDT(p.unitPriceMinor)}</strong><small>ক্রয় মূল্য: {p.costPriceMinor==null?'অজানা':formatBDT(p.costPriceMinor)}</small></div>
             </div>
@@ -303,13 +316,13 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
         <ProductImageEditor shopId={shopId} productId={imageProductId} onChange={()=>{setImageRevision(v=>v+1);void reload();onSaved?.();}}/>
       </div>
     </div>,document.body)}
-    {adjusting&&<div className="stock-modal-backdrop" role="dialog" aria-label="স্টক সমন্বয়"><div className="stock-modal"><h2>{adjusting.name} — স্টক সমন্বয়</h2><p>বর্তমান স্টক: {adjusting.stockOnHand} পিস</p><form className="tool-fields" onSubmit={e=>void adjustStock(e)}>
+    {adjusting&&<div className="stock-modal-backdrop" role="dialog" aria-label="স্টক সমন্বয়"><div className="stock-modal"><h2>{adjusting.name} — স্টক সমন্বয়</h2><p>বর্তমান স্টক: {formatStockQuantity(adjusting.stockOnHand,adjusting.unitCode??'PCS')}</p><form className="tool-fields" onSubmit={e=>void adjustStock(e)}>
       <label>পরিবর্তনের ধরন<select value={movementKind} onChange={e=>setMovementKind(e.target.value as 'IN'|'OUT'|'CORRECTION')}><option value="IN">স্টক যোগ করুন</option><option value="OUT">স্টক বাদ দিন</option><option value="CORRECTION">সঠিক মোট স্টক সেট করুন</option></select></label>
-      <label>{movementKind==='CORRECTION'?'সঠিক মোট স্টক':'পিস সংখ্যা'}<input required aria-label="স্টক পিস সংখ্যা" type="number" min={movementKind==='CORRECTION'?'0':'1'} max="1000000000" step="1" value={movementQty} onChange={e=>setMovementQty(e.target.value)}/></label>
+      <label>{movementKind==='CORRECTION'?'সঠিক মোট স্টক':'পরিমাণ'} ({UNIT_LABEL[adjusting.unitCode??'PCS']})<input required aria-label="স্টক পিস সংখ্যা" type="number" min={movementKind==='CORRECTION'?'0':(adjusting.unitCode??'PCS')==='PCS'?'1':'0.001'} max="1000000" step={(adjusting.unitCode??'PCS')==='PCS'?'1':'0.001'} value={movementQty} onChange={e=>setMovementQty(e.target.value)}/></label>
       <label>সমন্বয়ের কারণ<input required minLength={3} maxLength={300} value={movementReason} onChange={e=>setMovementReason(e.target.value)} placeholder="কেন স্টক পরিবর্তন হচ্ছে?"/></label>
       <div className="stock-modal-actions"><button className="secondary" type="button" onClick={()=>{pendingAdjustment.current=null;setAdjusting(null);}}>বাতিল</button><button className="primary" disabled={busy}>স্টক সেভ</button></div>
     </form></div></div>}
-    {history&&<div className="stock-modal-backdrop" role="dialog" aria-label="স্টক হিস্টরি"><div className="stock-modal"><div className="stock-modal-head"><h2>{history.product.name} — অডিট হিস্টরি</h2><button className="secondary" onClick={()=>setHistory(null)}>বন্ধ</button></div>{history.rows.map((m,i)=><p key={i}>{new Date(m.createdAt).toLocaleString('bn-BD')} — {stockMovementName(m.kind)} {m.deltaPieces>0?'+':''}{m.deltaPieces} পিস ({m.beforePieces}→{m.afterPieces}) — {m.reason}</p>)}{!history.rows.length&&<p>কোনো স্টক মুভমেন্ট নেই।</p>}</div></div>}
+    {history&&<div className="stock-modal-backdrop" role="dialog" aria-label="স্টক হিস্টরি"><div className="stock-modal"><div className="stock-modal-head"><h2>{history.product.name} — অডিট হিস্টরি</h2><button className="secondary" onClick={()=>setHistory(null)}>বন্ধ</button></div>{history.rows.map((m,i)=><p key={i}>{new Date(m.createdAt).toLocaleString('bn-BD')} — {stockMovementName(m.kind)} {m.deltaPieces<0?'-':'+'}{formatStockQuantity(Math.abs(m.deltaPieces),history.product.unitCode??'PCS')} ({formatStockQuantity(m.beforePieces,history.product.unitCode??'PCS')}→{formatStockQuantity(m.afterPieces,history.product.unitCode??'PCS')}) — {m.reason}</p>)}{!history.rows.length&&<p>কোনো স্টক মুভমেন্ট নেই।</p>}</div></div>}
     {printSelection.length>0&&<React.Suspense fallback={<p>লেবেল প্রিভিউ লোড হচ্ছে…</p>}><StockLabels shopId={shopId} products={printSelection} onClose={()=>setPrintSelection([])}/></React.Suspense>}
   </div>;
 }

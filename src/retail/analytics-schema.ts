@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import type {UnitCode} from '../../shared/quantity-units.js';
 
 export const retailAnalyticsParams = z.object({shopId:z.string().uuid()});
 
@@ -22,18 +23,18 @@ export const retailAnalyticsQuery=z.object({
 export type RetailAnalyticsFilter=z.infer<typeof retailAnalyticsQuery>;
 export type TopRetailProduct={
   productId:string;name:string;sku:string;categoryId:string|null;categoryName:string|null;
-  quantitySold:string;salesMinor:string;
+  quantitySold:string;salesMinor:string;unitCode?:UnitCode;
 };
 export type RetailDailySale={date:string;quantitySold:string;salesMinor:string};
 export type RetailValuation={
   knownCostValueMinor:string;
   unknownCostProducts:number;unknownCostPieces:string;
-  trackedProducts:number;trackedPieces:string;
+  trackedProducts:number;trackedPieces:string;hasMeasuredStock?:boolean;
   costBasis:'CURRENT_COST';asOf:string;
 };
 export type RetailAnalyticsResponse={
   from:string;to:string;timezone:'Asia/Dhaka';categoryId:string|null;
-  topProducts:TopRetailProduct[];dailySales:RetailDailySale[];
+  topProducts:TopRetailProduct[];dailySales:RetailDailySale[];hasMeasuredSales?:boolean;
   valuation:RetailValuation;
   statusContract:'POSTED_ONLY';
   partialRefundSupport:'FULL_REFUNDS_EXCLUDED';

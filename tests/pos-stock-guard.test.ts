@@ -35,6 +35,13 @@ test('reserved fallback and invalid available counts fail closed',()=>{
   assert.equal(hasRoomForOne([{productId:'item-a',quantity:'1'}],{...tracked,stockOnHand:5,reservedPieces:4}),false);
   assert.equal(hasRoomForOne([],{...tracked,availablePieces:-1}),false);
 });
+test('weighted quick add keeps one gram-based inventory and refuses overstock',()=>{
+  const dates={...tracked,name:'খেজুর',unitCode:'KG' as const,stockOnHand:5000};
+  assert.equal(hasRoomForOne([],dates),true);
+  assert.equal(hasRoomForOne([{productId:'item-a',quantity:'4.900'}],dates),true);
+  assert.equal(hasRoomForOne([{productId:'item-a',quantity:'5'}],dates),false);
+  assert.match(stockLimitError(dates),/5 কেজি/);
+});
 test('tracked guard emits actionable Bengali text',()=>{
   assert.match(stockLimitError(tracked),/পর্যাপ্ত স্টক নেই/);
   assert.match(stockLimitError(tracked),/2 পিস/);

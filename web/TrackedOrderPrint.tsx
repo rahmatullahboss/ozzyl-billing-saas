@@ -1,5 +1,6 @@
 import React from 'react';
 import {formatBDT} from '../src/money.js';
+import {formatSaleQuantity,quantityToBaseUnits,baseUnitsToQuantity} from '../shared/quantity-units.js';
 import type {TrackedOrderDetailResponse} from '../shared/order-delivery-contract.js';
 import {paymentReceiptAtEvent,handoverReceiptAtEvent} from '../shared/order-print-history.js';
 import type {PrintPaper} from '../shared/print-profile-contract.js';
@@ -40,13 +41,13 @@ export function TrackedOrderPrint({detail,mode='invoice',eventId,shopName,paper=
         <div className="tracked-voucher-line"><span>হস্তান্তরের তারিখ</span><span>{handover.handedOverOn}</span></div>
         <div className="tracked-voucher-line"><span>গ্রহণকারী</span><span>{handover.recipientName||order.customerName}</span></div>
         <table><thead><tr><th>পণ্য</th><th>এইবার দেওয়া</th><th>এইবারের পর বাকি</th></tr></thead><tbody>
-          {delivery!.items.map(item=><tr key={item.invoiceLineId}><td>{item.description}</td><td>{item.quantity}</td><td>{item.remainingQuantity}</td></tr>)}
+          {delivery!.items.map(item=>{const unit=order.lineItems.find(l=>l.id===item.invoiceLineId)?.unitCode??'PCS';return <tr key={item.invoiceLineId}><td>{item.description}</td><td>{formatSaleQuantity(item.quantity,unit)}</td><td>{formatSaleQuantity(item.remainingQuantity,unit)}</td></tr>;})}
         </tbody></table>
         {handover.note&&<p>{handover.note}</p>}
         <p>এটি শুধু পণ্য হস্তান্তরের চালান, টাকা গ্রহণের রসিদ নয়।</p>
       </React.Fragment>:<React.Fragment>
         <table><thead><tr><th>পণ্য / সেবা</th><th>পরিমাণ</th><th>মূল্য</th></tr></thead><tbody>
-          {order.lineItems.map(l=><tr key={l.id}><td>{l.description}</td><td>{l.quantity}</td><td>{formatBDT(l.lineTotalMinor)}</td></tr>)}
+          {order.lineItems.map(l=><tr key={l.id}><td>{l.description}</td><td>{formatSaleQuantity(l.quantity,l.unitCode??'PCS')}</td><td>{formatBDT(l.lineTotalMinor)}</td></tr>)}
         </tbody></table>
         {order.discountMinor>0&&<><div className="tracked-voucher-line"><span>মূল মূল্য</span><strong>{formatBDT(order.totalMinor+order.discountMinor)}</strong></div><div className="tracked-voucher-line"><span>ডিসকাউন্ট{order.discountMode==='PERCENT'?' ('+(order.discountRateBps/100).toFixed(2)+'%)':''}</span><strong>−{formatBDT(order.discountMinor)}</strong></div></>}
         {order.status==='VOIDED'&&<p className="tracked-cancelled">এই মেমো বাতিল। মূল মূল্য শুধু ইতিহাসের জন্য; কোনো বকেয়া আদায়যোগ্য নয়।</p>}
@@ -56,7 +57,7 @@ export function TrackedOrderPrint({detail,mode='invoice',eventId,shopName,paper=
         <div className="tracked-voucher-line"><span>পণ্য ডেলিভারি</span><strong>{order.status==='VOIDED'?'বাতিল':order.deliveryStatus==='DELIVERED'?'সম্পূর্ণ':order.deliveryStatus==='PARTIAL'?'আংশিক':order.deliveryStatus==='NOT_REQUIRED'?'প্রযোজ্য নয়':'বাকি'}</strong></div>
         {order.expectedDeliveryOn&&<div className="tracked-voucher-line"><span>সম্ভাব্য ডেলিভারি</span><span>{order.expectedDeliveryOn}</span></div>}
         {order.lineItems.some(l=>l.requiresDelivery)&&<table><thead><tr><th>পণ্য</th><th>দেওয়া</th><th>বাকি</th></tr></thead><tbody>
-          {order.lineItems.filter(l=>l.requiresDelivery).map(l=><tr key={l.id}><td>{l.description}</td><td>{l.deliveredQuantity}</td><td>{Math.max(0,Number(l.quantity)-Number(l.deliveredQuantity)).toFixed(3).replace(/\.?0+$/,'')}</td></tr>)}
+          {order.lineItems.filter(l=>l.requiresDelivery).map(l=>{const unit=l.unitCode??'PCS';const remaining=quantityToBaseUnits(l.quantity,unit)-quantityToBaseUnits(l.deliveredQuantity,unit);return <tr key={l.id}><td>{l.description}</td><td>{formatSaleQuantity(l.deliveredQuantity,unit)}</td><td>{formatSaleQuantity(baseUnitsToQuantity(Math.max(0,remaining),unit),unit)}</td></tr>;})}
         </tbody></table>}
       </React.Fragment>}
       <footer>Ozzyl Billing · ধন্যবাদ</footer>

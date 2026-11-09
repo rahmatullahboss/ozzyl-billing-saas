@@ -5,8 +5,9 @@ import {
   type LabelOptions,type LabelProduct,type LabelQueueItem
 } from '../src/labels.js';
 import './stock-labels.css';
+import {formatStockQuantity} from '../shared/quantity-units.js';
 
-type Item=LabelProduct&{active:boolean};
+type Item=LabelProduct&{active:boolean;unitCode?:string};
 type Preferences=Pick<LabelOptions,'widthMm'|'heightMm'|'gapMm'|'marginMm'|'columns'|'pageFormat'>;
 const request=async<T,>(shopId:string,method:string,path:string,body?:unknown):Promise<T>=>{
   const res=await fetch('/api/shops/'+shopId+path,{method,credentials:'same-origin',headers:{'content-type':'application/json','x-ozzyl-client':'1'},...(body===undefined?{}:{body:JSON.stringify(body)})});
@@ -17,7 +18,7 @@ const request=async<T,>(shopId:string,method:string,path:string,body?:unknown):P
 export function StockLabels({shopId,products,onClose}:{shopId:string;products:Item[];onClose:()=>void}){
   const [opts,setOpts]=useState<LabelOptions>(defaultLabelOptions);
   const [queue,setQueue]=useState<LabelQueueItem[]>(products.map(product=>({
-    product,copies:product.trackStock?product.stockOnHand:1
+    product,copies:product.trackStock&&(!product.unitCode||product.unitCode==='PCS')?product.stockOnHand:1
   })));
   const [error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false);
   const jobSubmissionLock=useRef(false);
@@ -37,7 +38,7 @@ export function StockLabels({shopId,products,onClose}:{shopId:string;products:It
   const setCopies=(id:string,copies:number)=>setQueue(q=>q.map(x=>x.product.id===id?{...x,copies}:x));
   const generate=()=>{
     if(invalid.length||countInvalid||count<1||count>5000)throw Error('লেবেলের মাপ অথবা প্রিন্ট সংখ্যা ঠিক করুন');
-    const over=queue.filter(q=>q.product.trackStock&&q.copies>q.product.stockOnHand);
+    const over=queue.filter(q=>q.product.trackStock&&(!q.product.unitCode||q.product.unitCode==='PCS')&&q.copies>q.product.stockOnHand);
     if(over.length&&!window.confirm(over.map(q=>q.product.name+': স্টক '+q.product.stockOnHand+' পিস, প্রিন্ট '+q.copies+'টি').join('\n')+'\nস্টকের বেশি লেবেল প্রিন্ট করবেন? (স্টক কমবে না)'))
       return '';
     return printJobHtml(queue,opts);
@@ -128,7 +129,7 @@ export function StockLabels({shopId,products,onClose}:{shopId:string;products:It
         <label><input type="checkbox" checked={opts.showSku} onChange={e=>change('showSku',e.target.checked)}/> SKU</label>
       </div>
       <div className="stock-queue"><strong>লেবেল ব্যাচ</strong>
-        {queue.map(q=><label key={q.product.id} className="stock-queue-line"><span>{q.product.name}<small>{q.product.barcodeCode} · {q.product.trackStock?'স্টক '+q.product.stockOnHand+' পিস':'স্টক ট্র্যাক হয় না'}</small></span>
+        {queue.map(q=><label key={q.product.id} className="stock-queue-line"><span>{q.product.name}<small>{q.product.barcodeCode} · {q.product.trackStock?'স্টক '+formatStockQuantity(q.product.stockOnHand,q.product.unitCode??'PCS'):'স্টক ট্র্যাক হয় না'}</small></span>
           <input aria-label={q.product.name+' লেবেল সংখ্যা'} type="number" min="0" max="5000" step="1" value={q.copies} onChange={e=>setCopies(q.product.id,Number(e.target.value))}/>
         </label>)}
       </div>

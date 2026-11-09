@@ -71,7 +71,7 @@ function lineDto(r:any):ReturnedLine{
   const delivered=deliveredMills(String(r.delivered_quantity));
   if(returnedReceived>delivered||returnedUnhanded+delivered>quantityMills(String(r.quantity)))
     orderFail('RETURN_HISTORY_MISMATCH','মেমোর ফেরতের পরিমাণ মূল হস্তান্তরের সঙ্গে মেলেনি');
-  return {id:r.id,description:r.description,productId:r.product_id,quantity:String(r.quantity),
+  return {id:r.id,description:r.description,productId:r.product_id,unitCode:r.unit_code??'PCS',quantity:String(r.quantity),
     deliveredQuantity:String(r.delivered_quantity),reservedPieces:n(r.reserved_pieces),requiresDelivery:r.requires_delivery,
     unitPriceMinor:n(r.unit_price_minor),lineTotalMinor:n(r.total_minor),
     returnedQuantity:asQty(returnedUnhanded+returnedReceived),
@@ -137,7 +137,7 @@ async function requiredInvoice(tx:OrderTx,shop:string,id:string,lock=false){
   return r.rows[0];
 }
 async function invoiceLines(tx:OrderTx,shop:string,id:string){
-  const r=await tx.query(`SELECT l.id,l.description,l.product_id,l.quantity::text AS quantity,
+  const r=await tx.query(`SELECT l.id,l.description,l.product_id,l.unit_code,l.quantity::text AS quantity,
     l.delivered_quantity::text AS delivered_quantity,l.requires_delivery,l.reserved_pieces,
     l.unit_price_minor,l.total_minor,
     (SELECT COALESCE(SUM(p.unhanded_quantity),0)::text
@@ -238,7 +238,7 @@ export async function createOrder(tx:OrderTx,shop:string,actor:string,
   for(let i=0;i<computed.lines.length;i++){
     const l=computed.lines[i],input=body.lines[i];
     const saved=await tx.query(
-      'INSERT INTO invoice_lines(shop_id,invoice_id,line_no,description,quantity,unit_price_minor,total_minor,product_id,requires_delivery) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id',
+      'INSERT INTO invoice_lines(shop_id,invoice_id,line_no,description,quantity,unit_price_minor,total_minor,product_id,requires_delivery,unit_code) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,COALESCE((SELECT unit_code FROM catalog_products WHERE shop_id=$1 AND id=$8),\'PCS\')) RETURNING id',
       [shop,id,i+1,l.description,l.quantity,l.unitPriceMinor,l.lineTotalMinor,input.productId??null,input.requiresDelivery]);
     if(input.requiresDelivery) immediateLines.push({invoiceLineId:saved.rows[0].id,quantity:l.quantity});
   }

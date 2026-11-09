@@ -3,6 +3,7 @@ import type {PoolClient} from 'pg';
 import {scopedTx} from '../db.js';
 import {lockProduct,setStockPieces} from '../stock-repository.js';
 import {StockError} from '../stock.js';
+import {formatStockQuantity,type UnitCode} from '../../shared/quantity-units.js';
 import type {
   StockAlertPage,StockAlertProduct,StockAlertPageResponse,StockAlertSettingsResponse,
   StockDamageInput,StockThresholdInput,StockDamageResponse
@@ -10,17 +11,17 @@ import type {
 
 type ProductSqlRow={
   id:string;name:string;sku:string|null;active:boolean;track_stock:boolean;
-  stock_on_hand:string;min_stock_pieces:string;low_stock_enabled:boolean;barcode_code:string
+  stock_on_hand:string;min_stock_pieces:string;low_stock_enabled:boolean;barcode_code:string;unit_code:UnitCode
 };
 function productDto(row:ProductSqlRow):StockAlertProduct {
   return {
     id:row.id,name:row.name,sku:row.sku??'',active:row.active,
     trackStock:row.track_stock,stockOnHand:Number(row.stock_on_hand),
     minStockPieces:Number(row.min_stock_pieces),lowStockEnabled:row.low_stock_enabled,
-    barcodeCode:row.barcode_code
+    barcodeCode:row.barcode_code,unitCode:row.unit_code
   };
 }
-const productFields='id,name,sku,active,track_stock,stock_on_hand::text,min_stock_pieces::text,low_stock_enabled,barcode_code';
+const productFields='id,name,sku,active,track_stock,stock_on_hand::text,min_stock_pieces::text,low_stock_enabled,barcode_code,unit_code';
 const lowStockPredicate='shop_id=$1 AND track_stock=true AND low_stock_enabled=true AND stock_on_hand <= min_stock_pieces';
 
 export async function listStockAlerts(shopId:string,options:StockAlertPage):Promise<StockAlertPageResponse>{
@@ -106,7 +107,7 @@ export async function recordStockDamage(
     if(!product)throw new StockError('PRODUCT_NOT_FOUND','এই দোকানে পণ্য পাওয়া যায়নি',404);
     if(!product.track_stock)throw new StockError('TRACKING_DISABLED','এই পণ্যে স্টক ট্র্যাকিং বন্ধ আছে',409);
     const before=Number(product.stock_on_hand);
-    if(before<input.quantity)throw new StockError('INSUFFICIENT_STOCK',`পর্যাপ্ত স্টক নেই: আছে ${before} পিস`,409);
+    if(before<input.quantity)throw new StockError('INSUFFICIENT_STOCK',`পর্যাপ্ত স্টক নেই: আছে ${formatStockQuantity(before,product.unit_code)}`,409);
     const after=before-input.quantity;
     await setStockPieces(tx,shopId,productId,after);
     const saved=await tx.query<{id:string}>(

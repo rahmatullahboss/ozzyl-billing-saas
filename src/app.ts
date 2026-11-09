@@ -15,6 +15,7 @@ import {issueIdentityToken,useIdentityToken,hashIdentityToken} from './identity.
 import {sendIdentityMail} from './mail.js';
 import { makeCsv } from './csv.js';
 import {reverseInvoiceStock,StockError,MAX_PIECES} from './stock.js';
+import {quantityToBaseUnits,type UnitCode} from '../shared/quantity-units.js';
 import {registerOrderDeliveryRoutes} from './order-delivery-routes.js';
 import {recheckOrderActor} from './order-delivery-repository.js';
 import {reserveTrackedOrderStock,handoverTrackedOrderStock,releaseUnpaidUndeliveredOrderStock,applyReservationAwareImmediateSale,assertPhysicalStockAdjustmentAllowed} from './order-stock-engine.js';
@@ -83,9 +84,15 @@ const catalogInput=z.object({
   categoryId:z.string().uuid().nullable().optional(),
   active:z.boolean().default(true),
   trackStock:z.boolean().optional(),
-  initialStockPieces:z.number().int().min(0).max(MAX_PIECES).optional()
+  initialStockPieces:z.number().int().min(0).max(MAX_PIECES).optional(),
+  unitCode:z.enum(['PCS','KG','G','L','ML','M','CM']).optional(),
+  initialStockQuantity:z.string().trim().min(1).max(20).optional()
 });
-const stockInput=z.object({kind:z.enum(['IN','OUT','CORRECTION']),quantity:z.number().int().min(0).max(MAX_PIECES),reason:z.string().trim().min(3).max(300)});
+const stockInput=z.object({kind:z.enum(['IN','OUT','CORRECTION']),quantity:z.union([z.number().int().min(0).max(MAX_PIECES),z.string().trim().min(1).max(20)]),reason:z.string().trim().min(3).max(300)});
+function validatedStockQuantity(quantity:string,unit:UnitCode):number{
+  try{return quantityToBaseUnits(quantity,unit);}
+  catch{return bad('INVALID_STOCK_QUANTITY','পরিমাণটি পণ্যের ইউনিট বা স্টকের নির্ভুলতার সঙ্গে মেলেনি',422);}
+}
 const labelPreferencesInput=z.object({widthMm:z.number().min(20).max(150),heightMm:z.number().min(15).max(150),gapMm:z.number().min(0).max(15),marginMm:z.number().min(0).max(12),columns:z.number().int().min(1).max(8),pageFormat:z.enum(['ROLL','A4','A5'])});
 const profileInput=z.object({
   name:z.string().trim().min(2).max(100),
@@ -180,7 +187,7 @@ async function loadBill(member: ShopActor, billId: string) {
       member.role==='OWNER'?[member.shopId,billId]:[member.shopId,billId,member.id,from,until]
     );
     if (!invoice.rowCount) return null;
-    const lines = await tx.query('SELECT description,quantity::text AS quantity,unit_price_minor,total_minor FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2 ORDER BY line_no',[member.shopId,billId]);
+    const lines = await tx.query('SELECT description,quantity::text AS quantity,unit_price_minor,total_minor,unit_code FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2 ORDER BY line_no',[member.shopId,billId]);
     const payments = await tx.query('SELECT method, amount_minor FROM invoice_payments WHERE shop_id=$1 AND invoice_id=$2',[member.shopId,billId]);
     const taxSnapshot=taxQaActivationAvailable()?await readInvoiceTaxSnapshot(tx,member.shopId,billId):null;
     const branding=await tx.query('SELECT name,receipt_address,receipt_phone,receipt_footer,receipt_logo_data_url,default_paper,default_template,default_printer_type,paper_template_preferences,cashier_refunds_enabled FROM shops WHERE id=$1',[member.shopId]);
@@ -218,7 +225,7 @@ async function loadBill(member: ShopActor, billId: string) {
       storeLogoDataUrl:profile?.receipt_logo_data_url??null,footer:profile?.receipt_footer??'ধন্যবাদ, আবার আসবেন।',
       defaultPaper:paper,defaultTemplate:profile?.default_template??'classic',
       printerType:defaultPrinterForPaper(paper),templatePreferences:preferences,
-      lines: lines.rows.map(x=>({description:x.description,quantity:x.quantity,unitPriceMinor:Number(x.unit_price_minor),lineTotalMinor:Number(x.total_minor)})),
+      lines: lines.rows.map(x=>({description:x.description,quantity:x.quantity,unitCode:x.unit_code,unitPriceMinor:Number(x.unit_price_minor),lineTotalMinor:Number(x.total_minor)})),
       payments: payments.rows.map(x=>({method:x.method,amountMinor:Number(x.amount_minor)})),
       discountMinor:Number(invoice.rows[0].discount_minor),
       discountMode:invoice.rows[0].discount_mode,
@@ -742,7 +749,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       const scope=" FROM catalog_products WHERE shop_id=$1 AND ($2::text='' OR name ILIKE '%'||$2||'%' OR sku ILIKE '%'||$2||'%' OR barcode_code ILIKE '%'||$2||'%')"+
         " AND ($3::text='all' OR ($3::text='active' AND active=true) OR ($3::text='inactive' AND active=false))";
       const result=await tx.query(
-        "SELECT id,name,sku,unit_price_minor,active,track_stock,stock_on_hand,reserved_pieces,barcode_code,category_id"+(owner?',cost_price_minor':'')+
+        "SELECT id,name,sku,unit_price_minor,active,track_stock,stock_on_hand,reserved_pieces,barcode_code,category_id,unit_code"+(owner?',cost_price_minor':'')+
           scope+" ORDER BY active DESC,name ASC,id ASC LIMIT $4 OFFSET $5",
         [shopId,search,productStatus,pageSize+1,offset]
       );
@@ -757,7 +764,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
         totals={totalCount:Number(overview.rows[0].total),activeCount:Number(overview.rows[0].active),
           trackedCount:Number(overview.rows[0].tracked),matchingCount:Number(matching.rows[0].count)};
       }
-      return {products:rows.map(x=>({id:x.id,name:x.name,sku:x.sku??'',unitPriceMinor:Number(x.unit_price_minor),active:x.active,trackStock:x.track_stock,stockOnHand:Number(x.stock_on_hand),reservedPieces:Number(x.reserved_pieces),availablePieces:Number(x.stock_on_hand)-Number(x.reserved_pieces),barcodeCode:x.barcode_code,categoryId:x.category_id??null,
+      return {products:rows.map(x=>({id:x.id,name:x.name,sku:x.sku??'',unitPriceMinor:Number(x.unit_price_minor),active:x.active,trackStock:x.track_stock,stockOnHand:Number(x.stock_on_hand),reservedPieces:Number(x.reserved_pieces),availablePieces:Number(x.stock_on_hand)-Number(x.reserved_pieces),barcodeCode:x.barcode_code,unitCode:x.unit_code,categoryId:x.category_id??null,
           ...(owner?{costPriceMinor:x.cost_price_minor===null?null:Number(x.cost_price_minor)}:{})})),
         hasMore,nextOffset:hasMore?offset+pageSize:null,...(totals??{})};
     });
@@ -768,24 +775,28 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     requireActive(owner);
     const input=catalogInput.parse(request.body);
     try{
-      if((input.initialStockPieces??0)>0 && !input.trackStock)bad('TRACKING_REQUIRED','প্রাথমিক স্টক দিতে স্টক ট্র্যাকিং চালু করুন',422);
+      if(input.initialStockPieces!==undefined&&input.initialStockQuantity!==undefined)bad('STOCK_UNIT_AMBIGUOUS','প্রাথমিক স্টক একবারই দিন',422);
+      const unit:UnitCode=input.unitCode??'PCS';
+      if(unit!=='PCS'&&input.initialStockPieces!==undefined)bad('USE_MEASURED_STOCK','ওজন/পরিমাণভিত্তিক স্টকে নির্দিষ্ট ইউনিট ব্যবহার করুন',422);
+      const initial=validatedStockQuantity(input.initialStockQuantity??String(input.initialStockPieces??0),unit);
+      if(initial>0&&!input.trackStock)bad('TRACKING_REQUIRED','প্রাথমিক স্টক দিতে স্টক ট্র্যাকিং চালু করুন',422);
       const created=await scopedTx(shopId,async tx=>{
         if(input.categoryId){
           const category=await tx.query('SELECT 1 FROM catalog_categories WHERE shop_id=$1 AND id=$2 AND archived_at IS NULL FOR SHARE',[shopId,input.categoryId]);
           if(!category.rowCount)bad('CATEGORY_NOT_AVAILABLE','এই দোকানের সক্রিয় ক্যাটাগরি পাওয়া যায়নি',422);
         }
         const saved=await tx.query(
-          "INSERT INTO catalog_products(shop_id,name,sku,unit_price_minor,active,track_stock,stock_on_hand,cost_price_minor,category_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id,barcode_code",
-          [shopId,input.name,input.sku||null,input.unitPriceMinor,input.active,input.trackStock??false,input.initialStockPieces??0,input.costPriceMinor??null,input.categoryId??null]
+          "INSERT INTO catalog_products(shop_id,name,sku,unit_price_minor,active,track_stock,stock_on_hand,cost_price_minor,category_id,unit_code) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id,barcode_code",
+          [shopId,input.name,input.sku||null,input.unitPriceMinor,input.active,input.trackStock??false,initial,input.costPriceMinor??null,input.categoryId??null,unit]
         );
         const id=saved.rows[0].id;
         if(input.costPriceMinor!==undefined&&input.costPriceMinor!==null)await tx.query(
           "INSERT INTO audit_events(shop_id,user_id,action,target_id,detail) VALUES($1,$2,'RETAIL_PRODUCT_COST_CHANGED',$3,$4::jsonb)",
           [shopId,owner.id,id,JSON.stringify({from:null,to:input.costPriceMinor})]
         );
-        if((input.initialStockPieces??0)>0)await tx.query(
+        if(initial>0)await tx.query(
           "INSERT INTO stock_movements(shop_id,product_id,actor_user_id,kind,delta_pieces,before_pieces,after_pieces,reason) VALUES($1,$2,$3,'INITIAL',$4,0,$4,$5)",
-          [shopId,id,owner.id,input.initialStockPieces,'প্রাথমিক স্টক গণনা']
+          [shopId,id,owner.id,initial,'প্রাথমিক স্টক গণনা']
         );
         return saved;
       });
@@ -805,10 +816,11 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     requireActive(owner);
     const input=catalogInput.parse(request.body);
     try{
-      if(input.initialStockPieces!==undefined)bad('USE_STOCK_ADJUSTMENT','স্টক পরিবর্তনের জন্য স্টক ইন/সমন্বয় ব্যবহার করুন',422);
+      if(input.initialStockPieces!==undefined||input.initialStockQuantity!==undefined)bad('USE_STOCK_ADJUSTMENT','স্টক পরিবর্তনের জন্য স্টক ইন/সমন্বয় ব্যবহার করুন',422);
       const updated=await scopedTx(shopId,async tx=>{
-        const previous=await tx.query('SELECT track_stock,stock_on_hand,reserved_pieces,cost_price_minor,category_id FROM catalog_products WHERE shop_id=$1 AND id=$2 FOR UPDATE',[shopId,productId]);
+        const previous=await tx.query('SELECT track_stock,stock_on_hand,reserved_pieces,cost_price_minor,category_id,unit_code FROM catalog_products WHERE shop_id=$1 AND id=$2 FOR UPDATE',[shopId,productId]);
         if(!previous.rowCount)bad('PRODUCT_NOT_FOUND','পণ্যটি পাওয়া যায়নি',404);
+        if(input.unitCode&&input.unitCode!==previous.rows[0].unit_code)bad('STOCK_UNIT_LOCKED','পণ্যের স্টক ইতিহাস থাকায় ইউনিট পরিবর্তন করা যাবে না; নতুন পণ্য তৈরি করুন',409);
         if(input.trackStock!==undefined&&input.trackStock!==previous.rows[0].track_stock){
           const pending=await tx.query("SELECT 1 FROM invoice_lines l JOIN invoices i ON i.shop_id=l.shop_id AND i.id=l.invoice_id WHERE l.shop_id=$1 AND l.product_id=$2 AND i.tracked_order=true AND i.status='POSTED' AND l.requires_delivery AND l.delivered_quantity<l.quantity LIMIT 1",[shopId,productId]);
           if(pending.rowCount||Number(previous.rows[0].reserved_pieces)>0)bad('PENDING_ORDER_STOCK_TRACKING','এই পণ্যের ডেলিভারি বাকি আছে; আগে ডেলিভারি/বাতিল সম্পন্ন করুন',409);
@@ -853,13 +865,13 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     const {shopId,code}=idParams.extend({code:z.string().regex(/^O[0-9]{6,12}$/)}).parse(request.params);
     await requireShop(request,shopId);
     const result=await scopedTx(shopId,async tx=>tx.query(
-      'SELECT id,name,sku,unit_price_minor,active,track_stock,stock_on_hand,reserved_pieces,barcode_code FROM catalog_products WHERE shop_id=$1 AND barcode_code=$2 AND active=true',
+      'SELECT id,name,sku,unit_price_minor,active,track_stock,stock_on_hand,reserved_pieces,barcode_code,unit_code FROM catalog_products WHERE shop_id=$1 AND barcode_code=$2 AND active=true',
       [shopId,code]
     ));
     if(!result.rowCount)bad('PRODUCT_NOT_FOUND','এই দোকানে বারকোডটি পাওয়া যায়নি',404);
     const x=result.rows[0];
     return {product:{id:x.id,name:x.name,sku:x.sku??'',unitPriceMinor:Number(x.unit_price_minor),
-      active:x.active,trackStock:x.track_stock,stockOnHand:Number(x.stock_on_hand),reservedPieces:Number(x.reserved_pieces),availablePieces:Number(x.stock_on_hand)-Number(x.reserved_pieces),barcodeCode:x.barcode_code}};
+      active:x.active,trackStock:x.track_stock,stockOnHand:Number(x.stock_on_hand),reservedPieces:Number(x.reserved_pieces),availablePieces:Number(x.stock_on_hand)-Number(x.reserved_pieces),barcodeCode:x.barcode_code,unitCode:x.unit_code}};
   });
   app.get('/api/shops/:shopId/products/:productId/stock-history',async request=>{
     const {shopId,productId}=idParams.extend({productId:uuid}).parse(request.params);
@@ -882,7 +894,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     const owner=await requireShop(request,shopId,true);
     requireActive(owner);
     const input=stockInput.parse(request.body);
-    if(input.kind!=='CORRECTION' && input.quantity===0)bad('INVALID_STOCK','যোগ বা বিয়োগের পরিমাণ শূন্য হতে পারে না',422);
+    if(input.kind!=='CORRECTION' && String(input.quantity)==='0')bad('INVALID_STOCK','যোগ বা বিয়োগের পরিমাণ শূন্য হতে পারে না',422);
     const requestKey=request.headers['idempotency-key'];
     if(typeof requestKey!=='string'||!/^[A-Za-z0-9_-]{16,100}$/.test(requestKey))bad('IDEMPOTENCY_REQUIRED','স্টক পরিবর্তনের নিরাপদ রিকোয়েস্ট আইডি নেই',422);
     const key=requestKey as string;
@@ -901,12 +913,14 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       const idem=await tx.query('SELECT request_hash,response_json FROM idempotency_keys WHERE shop_id=$1 AND action=$2 AND idem_key=$3 FOR UPDATE',[shopId,action,key]);
       if(idem.rows[0].request_hash!==hash)bad('IDEMPOTENCY_MISMATCH','একই অনুরোধ আইডিতে ভিন্ন স্টক সমন্বয়',409);
       if(idem.rows[0].response_json)return {...idem.rows[0].response_json,replayed:true};
-      const r=await tx.query('SELECT track_stock,stock_on_hand::text AS stock_on_hand,reserved_pieces::text AS reserved_pieces FROM catalog_products WHERE shop_id=$1 AND id=$2 FOR UPDATE',[shopId,productId]);
+      const r=await tx.query('SELECT track_stock,unit_code,stock_on_hand::text AS stock_on_hand,reserved_pieces::text AS reserved_pieces FROM catalog_products WHERE shop_id=$1 AND id=$2 FOR UPDATE',[shopId,productId]);
       if(!r.rowCount)bad('PRODUCT_NOT_FOUND','পণ্যটি পাওয়া যায়নি',404);
       if(!r.rows[0].track_stock)bad('TRACKING_DISABLED','প্রথমে এই পণ্যে স্টক ট্র্যাকিং চালু করুন',409);
       const before=Number(r.rows[0].stock_on_hand);
-      const after=input.kind==='IN'?before+input.quantity:input.kind==='OUT'?before-input.quantity:input.quantity;
-      if(after<0)throw new StockError('INSUFFICIENT_STOCK',`পর্যাপ্ত স্টক নেই: আছে ${before} পিস`);
+      const quantity=validatedStockQuantity(String(input.quantity),r.rows[0].unit_code as UnitCode);
+      if(input.kind!=='CORRECTION'&&quantity===0)bad('INVALID_STOCK','যোগ বা বিয়োগের পরিমাণ শূন্য হতে পারে না',422);
+      const after=input.kind==='IN'?before+quantity:input.kind==='OUT'?before-quantity:quantity;
+      if(after<0)throw new StockError('INSUFFICIENT_STOCK','পর্যাপ্ত স্টক নেই');
       if(after>MAX_PIECES)throw new StockError('STOCK_OVERFLOW','সর্বোচ্চ স্টক সীমা অতিক্রম করেছে');
       if(after===before)bad('STOCK_UNCHANGED','স্টকে কোনো পরিবর্তন হয়নি',422);
       await assertPhysicalStockAdjustmentAllowed(tx,shopId,productId,after);
@@ -1051,7 +1065,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       const stockLines=[];
       for (const [i,line] of computed.lines.entries()) {
         const saved=await tx.query(
-          'INSERT INTO invoice_lines(shop_id,invoice_id,line_no,description,quantity,unit_price_minor,total_minor,product_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id',
+          'INSERT INTO invoice_lines(shop_id,invoice_id,line_no,description,quantity,unit_price_minor,total_minor,product_id,unit_code) VALUES($1,$2,$3,$4,$5,$6,$7,$8,COALESCE((SELECT unit_code FROM catalog_products WHERE shop_id=$1 AND id=$8),\'PCS\')) RETURNING id',
           [shopId,billId,i+1,line.description,line.quantity,line.unitPriceMinor,line.lineTotalMinor,body.lines[i].productId??null]
         );
         stockLines.push({invoiceLineId:saved.rows[0].id,productId:body.lines[i].productId,description:line.description,quantity:line.quantity});

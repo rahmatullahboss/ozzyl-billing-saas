@@ -1,6 +1,7 @@
 import React from 'react';
 import {Check, FileText, Palette} from 'lucide-react';
 import {formatBDT} from '../src/money.js';
+import {formatSaleQuantity,UNIT_LABEL,type UnitCode} from '../shared/quantity-units.js';
 import './retail/refund-receipt.css';
 import {PRINT_TEMPLATES,templatesForPaper,resolvedTemplateForPaper,type PrintPaper,type ReceiptTemplate,type PrintTemplateId,type LegacyReceiptTemplate} from '../shared/print-profile-contract.js';
 
@@ -15,7 +16,7 @@ export type PrintableInvoice={
   subtotalMinor?:number;taxMinor?:number;taxRateBps?:number;
   discountMinor?:number;discountMode?:'NONE'|'FIXED'|'PERCENT';discountRateBps?:number;
   storeName:string;storeAddress:string;storePhone:string;storeLogoDataUrl:string|null;footer:string;
-  lines:{description:string;quantity:string;unitPriceMinor:number;lineTotalMinor:number}[];
+  lines:{description:string;quantity:string;unitPriceMinor:number;lineTotalMinor:number;unitCode?:UnitCode}[];
   payments:{method:string;amountMinor:number}[];
 };
 export const invoiceStyles:{value:ReceiptTemplate;label:string;description:string;color:boolean}[]=[
@@ -94,7 +95,7 @@ function ItemLines({bill}:{bill:PrintableInvoice}){
     </div>
     {bill.lines.map((line,i)=><div className="r-line" role="row" key={i}>
       <span role="cell"><strong><small className="invoice-line-index">{String(i+1).padStart(2,'0')}</small>{line.description}</strong></span>
-      <span role="cell">{line.quantity}</span><span role="cell">{formatBDT(line.unitPriceMinor)}</span>
+      <span role="cell">{formatSaleQuantity(line.quantity,line.unitCode??'PCS')}</span><span role="cell">{formatBDT(line.unitPriceMinor)}{line.unitCode&&line.unitCode!=='PCS'?' / '+UNIT_LABEL[line.unitCode]:''}</span>
       <b role="cell">{formatBDT(line.lineTotalMinor)}</b>
     </div>)}
   </div>;
@@ -129,7 +130,7 @@ function ThermalInvoice({bill,template,paper}:{bill:PrintableInvoice;template:Re
           <strong className="thermal-line-amount" role="cell">{formatBDT(line.lineTotalMinor)}</strong>
         </div>
         <div className="thermal-line-sub">
-          <span>{line.quantity} × {formatBDT(line.unitPriceMinor)}</span>
+          <span>{formatSaleQuantity(line.quantity,line.unitCode??'PCS')} × {formatBDT(line.unitPriceMinor)}{line.unitCode&&line.unitCode!=='PCS'?' / '+UNIT_LABEL[line.unitCode]:''}</span>
         </div>
       </div>)}
     </div>

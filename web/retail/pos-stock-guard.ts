@@ -2,8 +2,9 @@
  * Client-side cart feedback only. Server-side transactional stock checks remain authoritative.
  * Aggregate ALL matching product rows rather than trusting only the first matching line.
  */
+import {quantityToBaseUnits,defaultCartQuantity,formatStockQuantity,type UnitCode} from '../../shared/quantity-units.js';
 export type CartProductLine = {productId?:string;quantity:string};
-export type CartProductStock = {id:string;name:string;trackStock:boolean;stockOnHand:number;availablePieces?:number;reservedPieces?:number};
+export type CartProductStock = {id:string;name:string;trackStock:boolean;stockOnHand:number;availablePieces?:number;reservedPieces?:number;unitCode?:UnitCode};
 
 /** Stock reserved for tracked orders must not be presented as available for immediate sale. */
 export function availableStock(product:CartProductStock):number {
@@ -16,17 +17,20 @@ export function availableStock(product:CartProductStock):number {
 export function hasRoomForOne(rows:readonly CartProductLine[],product:CartProductStock):boolean {
   if(!product.trackStock)return true;
   const available=availableStock(product);
-  if(available<1)return false;
+  const unit=product.unitCode??'PCS';
+  const next=quantityToBaseUnits(defaultCartQuantity(unit),unit);
+  if(available<next)return false;
   let selected=0;
   for(const row of rows){
     if(row.productId!==product.id)continue;
-    const n=Number(row.quantity);
-    if(!Number.isFinite(n)||n<0)return false;
-    selected+=n;
-    if(!Number.isFinite(selected)||selected+1>available)return false;
+    let qty:number;
+    try{qty=quantityToBaseUnits(row.quantity,unit);}catch{return false;}
+    if(qty<=0)return false;
+    selected+=qty;
+    if(!Number.isSafeInteger(selected)||selected+next>available)return false;
   }
-  return selected+1<=available;
+  return selected+next<=available;
 }
 
 export const stockLimitError=(product:CartProductStock)=>
-  'পর্যাপ্ত স্টক নেই: '+product.name+' — বিক্রির জন্য আছে '+availableStock(product)+' পিস। বিলে যোগ করা পরিমাণ কমান।';
+  'পর্যাপ্ত স্টক নেই: '+product.name+' — বিক্রির জন্য আছে '+formatStockQuantity(availableStock(product),product.unitCode??'PCS')+'। বিলে যোগ করা পরিমাণ কমান।';

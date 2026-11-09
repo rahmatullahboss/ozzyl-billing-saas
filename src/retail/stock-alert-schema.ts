@@ -1,5 +1,6 @@
 import {z} from 'zod';
 import {MAX_PIECES} from '../stock.js';
+import type {UnitCode} from '../../shared/quantity-units.js';
 
 export const stockAlertParams=z.object({shopId:z.string().uuid()});
 export const stockAlertProductParams=stockAlertParams.extend({productId:z.string().uuid()});
@@ -22,7 +23,7 @@ export type StockDamageInput=z.infer<typeof stockDamageInput>;
 export type StockAlertPage=z.infer<typeof stockAlertPageQuery>;
 export type StockAlertProduct={
   id:string;name:string;sku:string;active:boolean;trackStock:boolean;
-  stockOnHand:number;minStockPieces:number;lowStockEnabled:boolean;barcodeCode:string
+  stockOnHand:number;minStockPieces:number;lowStockEnabled:boolean;barcodeCode:string;unitCode?:UnitCode
 };
 export type StockAlertPageResponse={
   count:number;alerts:StockAlertProduct[];page:number;pageSize:number

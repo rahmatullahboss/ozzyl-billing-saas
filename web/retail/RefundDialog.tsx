@@ -231,7 +231,7 @@ export function TrackedReturnDialog({open,shopId,detail,active,role,onClose,onRe
         <h3>পুরো মেমো রিটার্ন রেকর্ড হয়েছে{record.replayed?' · একই অনুরোধের ফল':''}</h3>
         <p>রিটার্ন: {record.returnId}{record.refundId?' · রিফান্ড: '+record.refundId:''}<br/>রেকর্ডের সময়: {record.recordedAt}</p>
         <p>Credit সমন্বয় {money(record.creditMinor)} · {refunded>0?'ম্যানুয়াল টাকা ফেরতের রেকর্ড '+money(refunded):'কোনো টাকা ফেরত নেই'} · বর্তমান বাকি {money(record.dueMinor)}</p>
-        <p>রিজার্ভ মুক্ত {(record.scope==='PARTIAL_ITEMS'?[]:record.releasedByProduct).reduce((sum,p)=>sum+BigInt(p.pieces),0n).toString()} পিস · যাচাই করে স্টকে ফেরত {record.scope==='PARTIAL_ITEMS'?0:record.physicalRestockedPieces} পিস।</p>
+        <p>পণ্যের নিজস্ব একক অনুযায়ী রিজার্ভ মুক্ত ও যাচাইকৃত স্টক ফেরতের হিসাব সংরক্ষিত হয়েছে। বিস্তারিত স্টক হিস্টরিতে দেখুন।</p>
         <p>কারণ: {reason.trim()}</p>
         {record.method&&<p>মাধ্যম: {record.method}{record.reference?' · রেফারেন্স: '+record.reference:''}। এটি ম্যানুয়াল রেকর্ড, স্বয়ংক্রিয় প্রদানকারী রিভার্সাল নয়।</p>}
         <footer className="retail-refund-actions"><button type="button" data-autofocus onClick={onClose}>ফিরে যান</button></footer>
@@ -246,7 +246,7 @@ export function TrackedReturnDialog({open,shopId,detail,active,role,onClose,onRe
           <div><dt>এখন পুরো টাকা ফেরতের রেকর্ড</dt><dd>{availability.enabled?money(paid):'যাচাই হয়নি'}</dd></div>
           <div><dt>Credit সমন্বয় (টাকা ফেরত নয়)</dt><dd>{availability.enabled?money(order.totalMinor):'যাচাই হয়নি'}</dd></div>
           <div><dt>বাকি এখন → পরে</dt><dd>{money(order.dueMinor)} → {availability.enabled?'৳0.00':'যাচাই হয়নি'}</dd></div>
-          <div><dt>অবশিষ্ট রিজার্ভ মুক্ত</dt><dd>{releasable.toString()} পিস (শারীরিক স্টক বাড়বে না)</dd></div>
+          <div><dt>অবশিষ্ট রিজার্ভ মুক্ত</dt><dd>{releasable>0n?'রিজার্ভ মুক্ত হবে (পণ্যের নিজস্ব এককে); শারীরিক স্টক বাড়বে না':'কোনো রিজার্ভ নেই'}</dd></div>
           <div><dt>হাতে ফেরত নিয়ে যাচাই করতে হবে</dt><dd>{receivedItems.length}টি পণ্যের লাইন</dd></div>
         </dl>
         {receivedItems.length>0&&<fieldset className="tracked-return-inspection" disabled={locked||!availability.enabled}>
@@ -255,7 +255,7 @@ export function TrackedReturnDialog({open,shopId,detail,active,role,onClose,onRe
             <input type="checkbox" checked={Boolean(inspected[l.id])} onChange={e=>{setInspected(prev=>({...prev,[l.id]:e.target.checked}));setConfirmed(false);}}/>
             {l.description} — ডেলিভারি করা {l.deliveredQuantity} ইউনিট সম্পূর্ণ ফেরত পেয়েছি ও পরীক্ষা করেছি
           </label>)}
-          <p className="retail-refund-hint">শুধু মূল স্টক-ট্র্যাককৃত বিক্রির পিস স্টকে যোগ হবে; সঠিক স্টক সংখ্যা সার্ভার ফলাফলে দেখাবে। শুধু রিজার্ভ থাকা পণ্যকে ফেরত স্টক ধরবে না।</p>
+          <p className="retail-refund-hint">শুধু মূল স্টক-ট্র্যাককৃত বিক্রির যাচাইকৃত পরিমাণ পণ্যের নিজস্ব এককে স্টকে যোগ হবে; সঠিক স্টক হিসাব সার্ভারের স্টক হিস্টরিতে দেখাবে। শুধু রিজার্ভ থাকা পণ্যকে ফেরত স্টক ধরবে না।</p>
         </fieldset>}
         {!availability.enabled&&<p role="alert">{availability.reason}</p>}
         {paid>0&&<label>টাকা ফেরতের মাধ্যম<select disabled={locked||!availability.enabled} value={method} onChange={e=>{setMethod(e.target.value as RefundView['method']);setConfirmed(false);}}>

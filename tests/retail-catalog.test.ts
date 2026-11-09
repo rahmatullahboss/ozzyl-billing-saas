@@ -114,6 +114,9 @@ test('retail R01 on dedicated PostgreSQL: tenant, privacy and historical integri
   // also exposes the newer reservation-aware scanner, which requires this additive
   // stock column even when this standalone fixture deliberately skips order migrations.
   await owner.query('ALTER TABLE catalog_products ADD COLUMN IF NOT EXISTS reserved_pieces BIGINT NOT NULL DEFAULT 0');
+  // Runtime catalog now reads an additive unit column; this legacy fixture remains
+  // pre-Retail for its historical assertions but must satisfy the modern API schema.
+  await owner.query(await readFile(new URL('../sql/029_catalog_measured_units.sql',import.meta.url),'utf8'));
   config.databaseUrl=appUrl.toString();
   config.ownerUrl=ownUrl.toString();
   const [{buildApp},database]=await Promise.all([

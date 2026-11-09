@@ -7,14 +7,14 @@ import type {PoolClient} from 'pg';
 
 export type StockTransaction=Pick<PoolClient,'query'>;
 export type ProductStockRow={
-  id:string;name:string;active:boolean;track_stock:boolean;stock_on_hand:string;
+  id:string;name:string;active:boolean;track_stock:boolean;stock_on_hand:string;unit_code:import('../shared/quantity-units.js').UnitCode;
 };
 export type SoldStockRow={
   id:string;product_id:string;delta_pieces:string;movement_id:string;
 };
 export async function lockProduct(tx:StockTransaction,shopId:string,productId:string){
   const result=await tx.query<ProductStockRow>(
-    'SELECT id,name,active,track_stock,stock_on_hand::text AS stock_on_hand FROM catalog_products WHERE shop_id=$1 AND id=$2 FOR UPDATE',
+    'SELECT id,name,active,track_stock,unit_code,stock_on_hand::text AS stock_on_hand FROM catalog_products WHERE shop_id=$1 AND id=$2 FOR UPDATE',
     [shopId,productId]
   );
   return result.rows[0]??null;

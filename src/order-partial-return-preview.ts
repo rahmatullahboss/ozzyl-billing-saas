@@ -3,6 +3,7 @@ import type {ShopActor} from './auth.js';
 import type {partialReturnPreviewInput} from './order-delivery-schema.js';
 import {orderFail,type OrderTx} from './order-delivery-repository.js';
 import {MAX_PIECES,piecesFromQuantity} from './stock.js';
+import {UNIT_SCALE,type UnitCode} from '../shared/quantity-units.js';
 
 type Draft=z.infer<typeof partialReturnPreviewInput>;
 const MAX=BigInt(Number.MAX_SAFE_INTEGER);
@@ -124,13 +125,13 @@ export async function previewPartialTrackedReturn(tx:OrderTx,actor:ShopActor,id:
 
   const productIds=[...new Set(lines.map(l=>l.product_id).filter(Boolean))];
   const prs=productIds.length?await tx.query(
-    `SELECT id,stock_on_hand::text,reserved_pieces::text FROM catalog_products
+    `SELECT id,stock_on_hand::text,reserved_pieces::text,unit_code FROM catalog_products
      WHERE shop_id=$1 AND id=ANY($2::uuid[])`,[shop,productIds]):{rows:[]};
-  const products=new Map<string,{physical:number;reserved:number}>();
+  const products=new Map<string,{physical:number;reserved:number;unitCode:UnitCode}>();
   for(const p of prs.rows){
     const physical=safeStock(p.stock_on_hand),reserved=safeStock(p.reserved_pieces);
     if(reserved>physical)orderFail('STOCK_INTEGRITY','রিজার্ভ স্টক মূল স্টকের বেশি');
-    products.set(p.id,{physical,reserved});
+    products.set(p.id,{physical,reserved,unitCode:p.unit_code});
   }
 
   const requested=new Map(draft.items.map(item=>[item.invoiceLineId,item]));
@@ -150,7 +151,7 @@ export async function previewPartialTrackedReturn(tx:OrderTx,actor:ShopActor,id:
       (handed.get(line.id)??0n)!==delivered)
       orderFail('RETURN_HISTORY_MISMATCH','আগের return বা delivery ইতিহাস অবৈধ');
     const sold=soldById.get(line.id)??0;
-    if(sold>0&&BigInt(sold)*1000n!==delivered)
+    if(sold>0&&BigInt(sold)*1000n!==delivered*BigInt(UNIT_SCALE[products.get(line.product_id!)!.unitCode]))
       orderFail('STOCK_HISTORY_MISMATCH','স্টক বিক্রয় ও ডেলিভারি মেলেনি');
     const selected=requested.get(line.id);
     if(!selected){
@@ -168,16 +169,16 @@ export async function previewPartialTrackedReturn(tx:OrderTx,actor:ShopActor,id:
     const part=next-prevCredit;credit+=part;
     if(prevQty+qty<original)allReturned=false;
     const reserved=safeStock(line.reserved_pieces);
-    const release=reserved&&unhanded>0n?piecesFromQuantity(asQty(unhanded)):0;
+    const release=reserved&&unhanded>0n?piecesFromQuantity(asQty(unhanded),products.get(line.product_id!)!.unitCode):0;
     if(release>reserved)
       orderFail('OVER_RETURN','রিজার্ভ স্টকের চেয়ে বেশি ফেরত',409);
     let restore=0;
     if(selected.restockable){
       if(received===0n||!line.product_id||sold===0)
         orderFail('PHYSICAL_RESTOCK_UNSUPPORTED','বিক্রিত স্টক বা inspection প্রমাণ নেই');
-      restore=piecesFromQuantity(asQty(received));
+      restore=piecesFromQuantity(asQty(received),products.get(line.product_id)!.unitCode);
     }
-    if(sold>0&&prevReceived+received>BigInt(sold)*1000n)
+    if(sold>0&&(prevReceived+received)*BigInt(UNIT_SCALE[products.get(line.product_id!)!.unitCode])>BigInt(sold)*1000n)
       orderFail('OVER_RESTOCK','মূল বিক্রয়ের চেয়ে বেশি ফেরত');
     if(release||restore){
       if(!line.product_id||!products.has(line.product_id))

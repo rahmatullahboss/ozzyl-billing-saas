@@ -22,6 +22,7 @@
  */
 import {MAX_PIECES,piecesFromQuantity,StockError} from './stock.js';
 import {recordSaleStock} from './stock-repository.js';
+import {UNIT_SCALE,type UnitCode} from '../shared/quantity-units.js';
 import type {
   OrderStockTransaction,OrderStockBalance,ReservationResult,HandoverResult,
   CancellationStockResult,ImmediateStockLine,TrackedHandoverItem
@@ -34,13 +35,13 @@ type LineRow={
 };
 type ProductRow={
   id:string;name:string;active:boolean;track_stock:boolean;
-  stock_on_hand:string;reserved_pieces:string
+  stock_on_hand:string;reserved_pieces:string;unit_code:UnitCode
 };
 type RecordedHandoverLine={id:string;invoice_line_id:string;quantity:string};
 
 function error(code:string,message:string,status=409):never{throw new StockError(code,message,status);}
-function pieces(value:string):number{
-  return piecesFromQuantity(value);
+function pieces(value:string,unit:UnitCode='PCS'):number{
+  return piecesFromQuantity(value,unit);
 }
 function numericPieces(value:string,field:string):number{
   if(!/^(0|[1-9][0-9]*)$/.test(value))error('STOCK_INTEGRITY',field+' অবৈধ');
@@ -98,7 +99,7 @@ async function lockProducts(tx:OrderStockTransaction,shopId:string,ids:string[])
   const products=new Map<string,ProductRow>();
   for(const id of sortedUnique(ids)){
     const r=await tx.query<ProductRow>(
-      '/*order-stock:product*/ SELECT id,name,active,track_stock,stock_on_hand::text,reserved_pieces::text FROM catalog_products WHERE shop_id=$1 AND id=$2 FOR UPDATE',
+      '/*order-stock:product*/ SELECT id,name,active,track_stock,stock_on_hand::text,reserved_pieces::text,unit_code FROM catalog_products WHERE shop_id=$1 AND id=$2 FOR UPDATE',
       [shopId,id]
     );
     if(!r.rows[0])error('PRODUCT_NOT_FOUND','পণ্যটি দোকানে নেই',422);
@@ -153,7 +154,7 @@ export async function reserveTrackedOrderStock(
     checkLineProduct(line,product);
     if(!product.active)error('PRODUCT_DISABLED','পণ্যটি বন্ধ আছে',422);
     if(!product.track_stock)continue;
-    const count=pieces(line.quantity);
+    const count=pieces(line.quantity,product.unit_code);
     needed.set(product.id,(needed.get(product.id)??0)+count);
     reservations.push({invoiceLineId:line.id,productId:product.id,pieces:count});
   }
@@ -240,7 +241,7 @@ export async function handoverTrackedOrderStock(
       error('STOCK_NOT_RESERVED','স্টকযুক্ত পণ্যের জন্য সক্রিয় রিজার্ভ পাওয়া যায়নি');
     let stockPieces=0;
     if(remaining>0){
-      stockPieces=pieces(req.quantity);
+      stockPieces=pieces(req.quantity,products.get(line.product_id!)!.unit_code);
       if(stockPieces>remaining)error('OVER_DELIVERY','রিজার্ভ করা পরিমাণের বেশি পণ্য দেওয়া যাবে না');
       if(!line.product_id)error('STOCK_INTEGRITY','রিজার্ভ লাইনে পণ্য আইডি নেই');
       if(!products.has(line.product_id))error('STOCK_INTEGRITY','পণ্যের লক নেই');
@@ -365,9 +366,10 @@ export async function releaseAndReceiveFullReturnedOrder(
     if((delivered>0n)!==received.has(line.id))
       error('PHYSICAL_RECEIPT_REQUIRED','হস্তান্তরিত প্রতিটি পণ্য ফেরত পেয়ে পরীক্ষা করার নিশ্চিতকরণ দরকার');
   }
-  const sales=await tx.query<{invoice_line_id:string;product_id:string;delta_pieces:string}>(
-    `SELECT invoice_line_id,product_id,delta_pieces::text FROM stock_movements
-     WHERE shop_id=$1 AND invoice_line_id=ANY($2::uuid[]) AND kind='SALE'`,
+  const sales=await tx.query<{invoice_line_id:string;product_id:string;delta_pieces:string;unit_code:UnitCode}>(
+    `SELECT m.invoice_line_id,m.product_id,m.delta_pieces::text,p.unit_code FROM stock_movements m
+     JOIN catalog_products p ON p.shop_id=m.shop_id AND p.id=m.product_id
+     WHERE m.shop_id=$1 AND m.invoice_line_id=ANY($2::uuid[]) AND m.kind='SALE'`,
     [shopId,lines.map(l=>l.id)]
   );
   const salePieces=new Map<string,number>();
@@ -380,7 +382,7 @@ export async function releaseAndReceiveFullReturnedOrder(
       error('STOCK_HISTORY_MISMATCH','বিক্রয়ের স্টক মুভমেন্ট সঠিক নয়');
     const cumulative=(salePieces.get(line.id)??0)+piecesSold;
     if(!Number.isSafeInteger(cumulative)||cumulative>MAX_PIECES||
-       BigInt(cumulative)*1000n>qtyMilli(line.delivered_quantity))
+       BigInt(cumulative)*1000n>qtyMilli(line.delivered_quantity)*BigInt(UNIT_SCALE[move.unit_code]))
       error('STOCK_HISTORY_MISMATCH','ডেলিভারির চেয়ে বেশি স্টক বিক্রয় দেখানো হয়েছে');
     salePieces.set(line.id,cumulative);
   }
@@ -518,18 +520,18 @@ export async function applyPartialOrderReturnStock(
     let release=0,restore=0;
     if(existingReserved){
       if(!line.product_id)error('STOCK_INTEGRITY','রিজার্ভ লাইনে পণ্য নেই');
-      release=unhanded>0n?pieces(item.unhandedQuantity):0;
+      release=unhanded>0n?pieces(item.unhandedQuantity,products.get(line.product_id!)!.unit_code):0;
       if(release>existingReserved)
         error('OVER_RETURN','রিজার্ভ পণ্যের চেয়ে বেশি ফেরত',409);
     }
     if(item.restockable){
       if(received===0n||!line.product_id||soldPieces===0)
         error('PHYSICAL_RESTOCK_UNSUPPORTED','বিক্রিত স্টক ও প্রকৃত ফেরতের প্রমাণ নেই');
-      restore=pieces(item.receivedQuantity);
+      restore=pieces(item.receivedQuantity,products.get(line.product_id)!.unit_code);
     }
-    if(soldPieces>0&&BigInt(soldPieces)*1000n!==delivered)
+    if(soldPieces>0&&BigInt(soldPieces)*1000n!==delivered*BigInt(UNIT_SCALE[products.get(line.product_id!)!.unit_code]))
       error('STOCK_HISTORY_MISMATCH','বিক্রিত পণ্যের মূল পরিমাণ মেলেনি');
-    if(soldPieces>0&&previousReceived+received>BigInt(soldPieces)*1000n)
+    if(soldPieces>0&&(previousReceived+received)*BigInt(UNIT_SCALE[products.get(line.product_id!)!.unit_code])>BigInt(soldPieces)*1000n)
       error('OVER_RESTOCK','বিক্রিত স্টকের চেয়ে বেশি ফেরত',409);
     if((release||restore)&&!line.product_id)
       error('STOCK_INTEGRITY','স্টক পণ্যের পরিচয় নেই');
@@ -598,7 +600,7 @@ export async function applyReservationAwareImmediateSale(
     if(!p.active)error('PRODUCT_DISABLED','পণ্যটি বন্ধ আছে',422);
     if(line.description!==p.name)error('PRODUCT_IDENTITY_MISMATCH','পণ্যের নাম পরিবর্তিত হয়েছে',422);
     if(!p.track_stock)continue;
-    const qty=pieces(line.quantity);
+    const qty=pieces(line.quantity,p.unit_code);
     aggregated.set(p.id,(aggregated.get(p.id)??0)+qty);
   }
   for(const [id,qty] of aggregated){
@@ -609,7 +611,7 @@ export async function applyReservationAwareImmediateSale(
     if(!line.productId)continue;
     const p=products.get(line.productId)!;
     if(!p.track_stock)continue;
-    const qty=pieces(line.quantity),b=balance(p);
+    const qty=pieces(line.quantity,p.unit_code),b=balance(p);
     const changed=await tx.query(
       '/*order-stock:legacy-sale*/ UPDATE catalog_products SET stock_on_hand=stock_on_hand-$3,updated_at=now() WHERE shop_id=$1 AND id=$2 AND stock_on_hand-reserved_pieces >= $3 RETURNING id',
       [shopId,p.id,qty]

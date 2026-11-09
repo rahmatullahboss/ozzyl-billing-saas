@@ -51,6 +51,7 @@ export interface TrackedOrderLineDto {
   id:string;
   description:string;
   productId:string|null;
+  unitCode?:import('./quantity-units.js').UnitCode;
   quantity:OrderLineQuantity;
   deliveredQuantity:OrderLineQuantity;
   reservedPieces:number;

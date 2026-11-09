@@ -99,6 +99,36 @@ test('PostgreSQL: tracked stock, immutable history, cross-shop scanners, concurr
   assert.equal(untrackedSale.statusCode,201,untrackedSale.body); // Untracked catalog items still allow fractional services.
   const fractional=await send('POST','/api/shops/'+a.id+'/bills',bill([{description:original.name,quantity:'1.5',unitPriceMinor:3000,productId:pid}]),cashier,randomUUID());
   assert.equal(fractional.statusCode,422,fractional.body);
+  // A weighed product has ONE stock balance measured in grams, even when priced per kg.
+  const weighed=await send('POST',path,{
+    name:'মরিয়ম খেজুর',sku:'DATES',unitPriceMinor:80000,active:true,
+    trackStock:true,unitCode:'KG',initialStockQuantity:'5'
+  },a.cookie);
+  assert.equal(weighed.statusCode,201,weighed.body);
+  const datesId=weighed.json().id;
+  const datesBefore=await send('GET',path,undefined,a.cookie);
+  const datesEntry=datesBefore.json().products.find((p:{id:string})=>p.id===datesId);
+  assert.equal(datesEntry.unitCode,'KG');
+  assert.equal(datesEntry.stockOnHand,5000);
+  const datesBill=bill([{description:'মরিয়ম খেজুর',quantity:'0.100',unitPriceMinor:80000,productId:datesId}]);
+  const datesKey=randomUUID();
+  const datesSale=await send('POST','/api/shops/'+a.id+'/bills',datesBill,cashier,datesKey);
+  assert.equal(datesSale.statusCode,201,datesSale.body);
+  assert.equal((await send('POST','/api/shops/'+a.id+'/bills',datesBill,cashier,datesKey)).statusCode,200);
+  const datesReceipt=await send('GET','/api/shops/'+a.id+'/bills/'+datesSale.json().id+'/receipt',undefined,a.cookie);
+  assert.equal(datesReceipt.statusCode,200,datesReceipt.body);
+  assert.equal(datesReceipt.json().lines[0].unitCode,'KG');
+  assert.equal(datesReceipt.json().lines[0].quantity,'0.100');
+  assert.equal(datesReceipt.json().lines[0].lineTotalMinor,8000);
+  const datesAfter=await send('GET',path,undefined,a.cookie);
+  assert.equal(datesAfter.json().products.find((p:{id:string})=>p.id===datesId).stockOnHand,4900);
+  const datesOver=await send('POST','/api/shops/'+a.id+'/bills',
+    bill([{description:'মরিয়ম খেজুর',quantity:'5',unitPriceMinor:80000,productId:datesId}]),cashier,randomUUID());
+  assert.equal(datesOver.statusCode,409,datesOver.body);
+  const datesVoid=await send('POST','/api/shops/'+a.id+'/bills/'+datesSale.json().id+'/void',{reason:'বিক্রয় বাতিল'},a.cookie);
+  assert.equal(datesVoid.statusCode,200,datesVoid.body);
+  const datesRestored=await send('GET',path,undefined,a.cookie);
+  assert.equal(datesRestored.json().products.find((p:{id:string})=>p.id===datesId).stockOnHand,5000);
   const afterFree=await send('GET',path,undefined,a.cookie);
   assert.equal(afterFree.json().products.find((p:{id:string})=>p.id===pid).stockOnHand,11);
   const changed=await send('PATCH',path+'/'+pid,{name:'ট্র্যাকড পানি (নতুন)',sku:'WATER',unitPriceMinor:9000,active:true,trackStock:true},a.cookie);

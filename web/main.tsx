@@ -2,6 +2,7 @@ import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {Plus, Receipt, Users, BarChart3, LogOut, Wallet, Printer, Trash2, Shield, ChevronRight, CalendarDays, ShoppingBag, X, RefreshCw, Package, Settings2, LayoutDashboard} from 'lucide-react';
 import {calculateLines,takaToMinor,formatBDT} from '../src/money.js';
+import {defaultCartQuantity,quantityToBaseUnits,baseUnitsToQuantity,type UnitCode} from '../shared/quantity-units.js';
 import {calculateBillDiscount,parseDiscountPercent,type BillDiscount} from '../src/bill-discount.js';
 import './brand-tokens.css';
 import './style.css';
@@ -61,7 +62,7 @@ import './billing-speed.css';
 type Shop=SubscribedShop & {id:string;role:'OWNER'|'CASHIER'};
 type Session={user:SecurityUser;shops:Shop[];isPlatformAdmin:boolean};
 type Bill={id:string;number:string;status:string;totalMinor:number;issuedAt:string;cashierName?:string};
-type ReceiptData=Bill&{customerId?:string|null;customerName?:string|null;customerPhone?:string|null;customerAddress?:string|null;discountMinor?:number;discountMode?:'NONE'|'FIXED'|'PERCENT';discountRateBps?:number;subtotalMinor?:number;taxMinor?:number;taxRateBps?:number;refundAllowed?:boolean;refund?:{amountMinor:number;method:string;reason:string;reference:string|null;recordedAt:string;recordedOnly:true}|null;refunds?:Array<{id:string;amountMinor:number;method:string;reason:string;reference:string|null;recordedAt:string;recordedOnly:true}>;creditEvents?:Array<{amountMinor:number;recordedAt:string;reason:string|null;nonCash:true}>;refundRecordedMinor?:number;creditAdjustedMinor?:number;adjustedTotalMinor?:number;netReceivedMinor?:number;dueMinor?:number;storeName:string;storeAddress:string;storePhone:string;storeLogoDataUrl:string|null;footer:string;defaultPaper:PrintPaper;defaultTemplate?:ReceiptTemplate;printerType?:PrinterType;templatePreferences?:TemplatePreferences;lines:{description:string;quantity:string;unitPriceMinor:number;lineTotalMinor:number}[];payments:{method:string;amountMinor:number}[]};
+type ReceiptData=Bill&{customerId?:string|null;customerName?:string|null;customerPhone?:string|null;customerAddress?:string|null;discountMinor?:number;discountMode?:'NONE'|'FIXED'|'PERCENT';discountRateBps?:number;subtotalMinor?:number;taxMinor?:number;taxRateBps?:number;refundAllowed?:boolean;refund?:{amountMinor:number;method:string;reason:string;reference:string|null;recordedAt:string;recordedOnly:true}|null;refunds?:Array<{id:string;amountMinor:number;method:string;reason:string;reference:string|null;recordedAt:string;recordedOnly:true}>;creditEvents?:Array<{amountMinor:number;recordedAt:string;reason:string|null;nonCash:true}>;refundRecordedMinor?:number;creditAdjustedMinor?:number;adjustedTotalMinor?:number;netReceivedMinor?:number;dueMinor?:number;storeName:string;storeAddress:string;storePhone:string;storeLogoDataUrl:string|null;footer:string;defaultPaper:PrintPaper;defaultTemplate?:ReceiptTemplate;printerType?:PrinterType;templatePreferences?:TemplatePreferences;lines:{description:string;quantity:string;unitPriceMinor:number;lineTotalMinor:number;unitCode?:UnitCode}[];payments:{method:string;amountMinor:number}[]};
 type Today={date:string;count:number;totalMinor:number;bills:Bill[]};
 type Report=ReportVisualData&{bills:Bill[];truncated:boolean};
 type Row={id:string;description:string;quantity:string;price:string;productId?:string};
@@ -229,11 +230,15 @@ function App(){
     if(!window.confirm('হোল্ড করা খসড়া বিলটি মুছে ফেলবেন? এই কাজ ফেরানো যাবে না।'))return;
     setHeldSales(prev=>prev.filter(x=>!(x.id===id&&x.shopId===shop.id)));
   }
+  function incrementProductQuantity(current:string,product:ShopProduct):string{
+    const unit=product.unitCode??'PCS';
+    return baseUnitsToQuantity(quantityToBaseUnits(current,unit)+quantityToBaseUnits(defaultCartQuantity(unit),unit),unit);
+  }
   function chooseProduct(rowId:string,productId:string){
     if(inFlight.current||committedBill)return;
     if(!productId){setRows(prev=>prev.map(r=>r.id===rowId?{...r,productId:undefined}:r));return;}
     const match=products.find(p=>p.id===productId);if(!match)return;
-    setRows(prev=>prev.map(r=>r.id===rowId?{...r,productId:match.id,description:match.name,price:(match.unitPriceMinor/100).toFixed(2)}:r));
+    setRows(prev=>prev.map(r=>r.id===rowId?{...r,productId:match.id,description:match.name,quantity:defaultCartQuantity(match.unitCode??'PCS'),price:(match.unitPriceMinor/100).toFixed(2)}:r));
   }
   function quickAddResolvedProduct(product:ShopProduct){
     if(inFlight.current||committedBill||!product.active)return;
@@ -243,9 +248,9 @@ function App(){
       // Recheck against latest cart state even when the item came from bounded server search.
       if(!hasRoomForOne(prev,product))return prev;
       const prior=prev.find(r=>r.productId===product.id);
-      if(prior)return prev.map(r=>r.id===prior.id?{...r,quantity:String(Number(r.quantity)+1)}:r);
+      if(prior)return prev.map(r=>r.id===prior.id?{...r,quantity:incrementProductQuantity(r.quantity,product)}:r);
       const empty=prev.find(r=>!r.description.trim()&&!r.productId);
-      const next={productId:product.id,description:product.name,quantity:'1',price:(product.unitPriceMinor/100).toFixed(2)};
+      const next={productId:product.id,description:product.name,quantity:defaultCartQuantity(product.unitCode??'PCS'),price:(product.unitPriceMinor/100).toFixed(2)};
       if(empty)return prev.map(r=>r.id===empty.id?{...r,...next}:r);
       return [...prev,{...mkRow(),...next}];
     });
@@ -267,10 +272,10 @@ function App(){
         // Aggregate ALL occurrences of the product; keep the UI aligned with server stock validation.
         if(!hasRoomForOne(current,p))return current;
         const prior=current.find(r=>r.productId===p.id);
-        if(prior)return current.map(r=>r.id===prior.id?{...r,quantity:String(Number(r.quantity)+1)}:r);
+        if(prior)return current.map(r=>r.id===prior.id?{...r,quantity:incrementProductQuantity(r.quantity,p)}:r);
         const empty=current.find(r=>!r.description.trim()&&!r.productId);
-        if(empty)return current.map(r=>r.id===empty.id?{...r,productId:p.id,description:p.name,quantity:'1',price:(p.unitPriceMinor/100).toFixed(2)}:r);
-        return [...current,{...mkRow(),productId:p.id,description:p.name,quantity:'1',price:(p.unitPriceMinor/100).toFixed(2)}];
+        if(empty)return current.map(r=>r.id===empty.id?{...r,productId:p.id,description:p.name,quantity:defaultCartQuantity(p.unitCode??'PCS'),price:(p.unitPriceMinor/100).toFixed(2)}:r);
+        return [...current,{...mkRow(),productId:p.id,description:p.name,quantity:defaultCartQuantity(p.unitCode??'PCS'),price:(p.unitPriceMinor/100).toFixed(2)}];
       });
     }catch(e){setError((e as Error).message)}
     finally{scanFlight.current=false;setScanBusy(false)}

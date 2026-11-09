@@ -66,6 +66,9 @@
 }
 .pos-line-name input:focus,.pos-line-name select:focus,.pos-price input:focus,.pos-quantity input:focus{border-color:#078875;box-shadow:0 0 0 3px #0788751a}
 .pos-line-name select{height:30px;font-size:10px;padding:3px 7px;color:#387569;background:#f8fcf9}
+.pos-quantity-field{display:grid;gap:4px;min-width:0}
+.pos-quantity-unit{font-size:10px;color:#337568;text-align:center}
+.pos-quick-unit{width:100%;max-width:100%;height:28px;border:1px solid #dfece5;border-radius:7px;background:#f7fcf9;color:#27675b;font-size:11px}
 .pos-quantity{display:flex;align-items:center;min-width:0;border:1px solid #dfece5;border-radius:9px;overflow:hidden;height:42px}
 .pos-quantity button{height:100%;width:30px;flex:none;border:0;background:#f1f8f4;color:#087c65;font-size:17px;font-weight:800}
 .pos-quantity button:disabled{color:#b4c5bb}

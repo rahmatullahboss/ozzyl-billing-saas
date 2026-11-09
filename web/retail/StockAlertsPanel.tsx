@@ -4,6 +4,7 @@ import type {
   StockAlertProduct,StockAlertPageResponse,StockAlertSettingsResponse,StockDamageResponse
 } from '../../src/retail/stock-alert-schema.js';
 import './stock-alerts.css';
+import {quantityToBaseUnits,baseUnitsToQuantity,formatStockQuantity,UNIT_SCALE,UNIT_LABEL,type UnitCode} from '../../shared/quantity-units.js';
 
 type PanelProps={
   shopId:string;
@@ -23,6 +24,7 @@ async function call<T>(path:string,method='GET',body?:unknown,key?:string):Promi
 }
 const base=(shopId:string)=>'/shops/'+encodeURIComponent(shopId);
 const size=50;
+const stockUnit=(p?:{unitCode?:UnitCode}):UnitCode=>p?.unitCode??'PCS';
 
 export function StockAlertsPanel({shopId,onOpenStockAdjustment,onStockChange}:PanelProps){
   const [tab,setTab]=useState<'alerts'|'settings'|'damage'>('alerts');
@@ -56,16 +58,15 @@ export function StockAlertsPanel({shopId,onOpenStockAdjustment,onStockChange}:Pa
   useEffect(()=>{setAlertPage(1);setSettingsPage(1);setEditing(null);setDamageProduct('');pendingDamage.current=null;},[shopId]);
   const products=settings?.products??[];
   function beginThreshold(p:StockAlertProduct){
-    setEditing(p);setMinPieces(String(p.minStockPieces));setEnabled(p.lowStockEnabled);
+    setEditing(p);setMinPieces(baseUnitsToQuantity(p.minStockPieces,stockUnit(p)));setEnabled(p.lowStockEnabled);
     setError('');setNotice('');setTab('settings');
   }
   async function saveThreshold(e:React.FormEvent){
     e.preventDefault();
     if(!editing)return;
-    const min=Number(minPieces);
-    if(!/^(0|[1-9]\d*)$/.test(minPieces)||!Number.isSafeInteger(min)||min>1_000_000_000){
-      setError('সর্বনিম্ন স্টক ০ থেকে ১০০ কোটি পূর্ণ পিস দিন');return;
-    }
+    let min:number;
+    try{min=quantityToBaseUnits(minPieces,stockUnit(editing));}
+    catch{setError('সর্বনিম্ন স্টক নির্ধারিত এককে সঠিক পরিমাণ দিন');return;}
     setSaving(true);setError('');setNotice('');
     try{
       await call(base(shopId)+'/products/'+editing.id+'/stock-alert','PATCH',{
@@ -77,12 +78,12 @@ export function StockAlertsPanel({shopId,onOpenStockAdjustment,onStockChange}:Pa
   }
   async function submitDamage(e:React.FormEvent){
     e.preventDefault();
-    const q=Number(quantity);
-    if(!/^[1-9]\d*$/.test(quantity)||!Number.isSafeInteger(q)||q>1_000_000_000){
-      setError('ক্ষতির পরিমাণ অবশ্যই ধনাত্মক পূর্ণ পিস হতে হবে');return;
-    }
+    const damaged=products.find(p=>p.id===damageProduct);
+    if(!damaged){setError('পণ্য নির্বাচন করুন');return;}
+    let q:number;
+    try{q=quantityToBaseUnits(quantity,stockUnit(damaged));if(q<=0)throw Error('INVALID_QUANTITY');}
+    catch{setError('ক্ষতির পরিমাণ নির্বাচিত এককে সঠিক ধনাত্মক সংখ্যা দিন');return;}
     if(reason.trim().length<3||reason.trim().length>300){setError('ক্ষতির কারণ ৩–৩০০ অক্ষরে লিখুন');return;}
-    if(!damageProduct){setError('পণ্য নির্বাচন করুন');return;}
     const body={quantity:q,reason:reason.trim()};
     const pending=pendingDamage.current;
     if(!pending||pending.productId!==damageProduct||JSON.stringify(pending.body)!==JSON.stringify(body)){
@@ -96,7 +97,7 @@ export function StockAlertsPanel({shopId,onOpenStockAdjustment,onStockChange}:Pa
       pendingDamage.current=null;
       setReason('');setQuantity('1');
       await reload();onStockChange?.();
-      setNotice(result.replayed?'পূর্বের ক্ষতির অনুরোধ নিশ্চিত হয়েছে; নতুন করে স্টক কমেনি।':`ক্ষতির হিসাব সেভ হয়েছে। অবশিষ্ট ${result.afterPieces} পিস।`);
+      setNotice(result.replayed?'পূর্বের ক্ষতির অনুরোধ নিশ্চিত হয়েছে; নতুন করে স্টক কমেনি।':`ক্ষতির হিসাব সেভ হয়েছে। অবশিষ্ট ${formatStockQuantity(result.afterPieces,stockUnit(damaged))}।`);
     }catch(e){setError((e as Error).message);}
     finally{setSaving(false);}
   }
@@ -125,7 +126,7 @@ export function StockAlertsPanel({shopId,onOpenStockAdjustment,onStockChange}:Pa
       {!alerts?.alerts.length&&!loading&&<p className="stock-intelligence-empty"><CheckCircle2 size={23}/>বর্তমানে কোনো Low Stock সতর্কতা নেই।</p>}
       {alerts?.alerts.map(p=><article key={p.id} className="stock-intelligence-item">
         <div><strong>{p.name}</strong><small>{p.sku||p.barcodeCode}{p.active?'':' · নিষ্ক্রিয় পণ্য'}</small></div>
-        <div className="stock-intelligence-numbers"><span>বর্তমান <b>{p.stockOnHand}</b> পিস</span><span>সীমা <b>{p.minStockPieces}</b> পিস</span></div>
+        <div className="stock-intelligence-numbers"><span>বর্তমান <b>{formatStockQuantity(p.stockOnHand,stockUnit(p))}</b></span><span>সীমা <b>{formatStockQuantity(p.minStockPieces,stockUnit(p))}</b></span></div>
         <div className="stock-intelligence-actions">
           <button type="button" onClick={()=>onOpenStockAdjustment(p.id)}>স্টক সমন্বয়</button>
           <button type="button" onClick={()=>beginThreshold(p)}>সীমা বদলান</button>
@@ -142,7 +143,7 @@ export function StockAlertsPanel({shopId,onOpenStockAdjustment,onStockChange}:Pa
       <div className="stock-intelligence-list">
         {products.map(p=><article key={p.id} className="stock-intelligence-item">
           <div><strong>{p.name}</strong><small>{p.sku||p.barcodeCode} · {p.trackStock?'Tracking ON':'Tracking OFF'}</small></div>
-          <div className="stock-intelligence-numbers"><span>স্টক <b>{p.stockOnHand}</b></span><span>সীমা <b>{p.minStockPieces}</b></span><span>{p.lowStockEnabled?'সতর্কতা ON':'সতর্কতা OFF'}</span></div>
+          <div className="stock-intelligence-numbers"><span>স্টক <b>{formatStockQuantity(p.stockOnHand,stockUnit(p))}</b></span><span>সীমা <b>{formatStockQuantity(p.minStockPieces,stockUnit(p))}</b></span><span>{p.lowStockEnabled?'সতর্কতা ON':'সতর্কতা OFF'}</span></div>
           <button type="button" onClick={()=>beginThreshold(p)}>কনফিগার করুন</button>
         </article>)}
         {!products.length&&!loading&&<p className="stock-intelligence-empty">এখানে কোনো পণ্য পাওয়া যায়নি।</p>}
@@ -154,7 +155,7 @@ export function StockAlertsPanel({shopId,onOpenStockAdjustment,onStockChange}:Pa
       </div>
       {editing&&<form className="stock-intelligence-form" onSubmit={saveThreshold}>
         <h3>{editing.name} — সতর্কতার সীমা</h3>
-        <label>সর্বনিম্ন স্টক (পিস)<input type="number" min="0" max="1000000000" step="1" required value={minPieces} onChange={e=>setMinPieces(e.target.value)}/></label>
+        <label>সর্বনিম্ন স্টক ({UNIT_LABEL[stockUnit(editing)]})<input type="number" min="0" max={1000000000/UNIT_SCALE[stockUnit(editing)]} step={1/UNIT_SCALE[stockUnit(editing)]} required value={minPieces} onChange={e=>setMinPieces(e.target.value)}/></label>
         <label className="stock-intelligence-check"><input type="checkbox" checked={enabled} onChange={e=>setEnabled(e.target.checked)}/>Low Stock সতর্কতা চালু করুন</label>
         {!editing.trackStock&&<p className="stock-intelligence-hint">এই পণ্যের Tracking OFF। সেটিংস সেভ হবে, কিন্তু Tracking ON না করা পর্যন্ত সতর্কতা দেখাবে না।</p>}
         <div className="stock-intelligence-actions">
@@ -165,15 +166,15 @@ export function StockAlertsPanel({shopId,onOpenStockAdjustment,onStockChange}:Pa
     </>}
     {tab==='damage'&&<form className="stock-intelligence-form" onSubmit={submitDamage}>
       <h3><ShieldAlert size={18}/>ক্ষতিগ্রস্ত পণ্য বাদ দিন</h3>
-      <p>শুধু ট্র্যাক করা পণ্য থেকে পিস কমবে। প্রতিটি ক্ষতি অপরিবর্তনীয় Stock History ও Audit-এ সংরক্ষিত হবে।</p>
+      <p>শুধু ট্র্যাক করা পণ্য থেকে নির্বাচিত একক অনুযায়ী স্টক কমবে। প্রতিটি ক্ষতি অপরিবর্তনীয় Stock History ও Audit-এ সংরক্ষিত হবে।</p>
       <label>পণ্য খুঁজুন<input value={search} onChange={e=>{setSearch(e.target.value);setSettingsPage(1);}} placeholder="নাম, SKU বা বারকোড"/></label>
       <label>পণ্য নির্বাচন
         <select required value={damageProduct} onChange={e=>setDamageProduct(e.target.value)}>
           <option value="">পণ্য নির্বাচন করুন</option>
-          {products.filter(p=>p.trackStock).map(p=><option key={p.id} value={p.id}>{p.name} — {p.stockOnHand} পিস</option>)}
+          {products.filter(p=>p.trackStock).map(p=><option key={p.id} value={p.id}>{p.name} — {formatStockQuantity(p.stockOnHand,stockUnit(p))}</option>)}
         </select>
       </label>
-      <label>ক্ষতিগ্রস্ত পিস<input type="number" min="1" max="1000000000" step="1" value={quantity} required onChange={e=>setQuantity(e.target.value)}/></label>
+      <label>ক্ষতিগ্রস্ত পরিমাণ ({UNIT_LABEL[stockUnit(products.find(p=>p.id===damageProduct))]})<input type="number" min={1/UNIT_SCALE[stockUnit(products.find(p=>p.id===damageProduct))]} max={1000000000/UNIT_SCALE[stockUnit(products.find(p=>p.id===damageProduct))]} step={1/UNIT_SCALE[stockUnit(products.find(p=>p.id===damageProduct))]} value={quantity} required onChange={e=>setQuantity(e.target.value)}/></label>
       <label>ক্ষতির কারণ<textarea required minLength={3} maxLength={300} value={reason} onChange={e=>setReason(e.target.value)} placeholder="যেমন: ভাঙা বা মেয়াদ শেষ"/></label>
       <button type="submit" disabled={saving||!damageProduct}><PackageMinus size={17}/>{saving?'সেভ হচ্ছে…':'ক্ষতির হিসাব সেভ করুন'}</button>
       {settings?.total!==undefined&&settings.total>settings.products.length&&<p className="stock-intelligence-hint">পণ্যের তালিকায় না পেলে ‘সীমা নির্ধারণ’ ট্যাবে সার্চ করুন।</p>}
