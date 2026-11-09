@@ -61,10 +61,16 @@ test('Owner creates Supplier and confirms 2x25kg purchase draft without touching
   await expect(page.getByText(/অর্ডারের সব পণ্য গ্রহণ সম্পন্ন/)).toBeVisible();
   await expect(page.getByRole('heading',{name:'Supplier Payable ও ম্যানুয়াল পেমেন্ট'})).toBeVisible();
   const payable=page.locator('.purchase-payment-record').first();
-  await payable.locator('input[type=number]').fill('500');
+  await payable.locator('.purchase-supplier-return summary').first().click();
+  await payable.locator('input[aria-label^="Supplier Return Quantity"]').first().fill('5');
+  await payable.locator('input[aria-label^="Supplier Return Reason"]').first().fill('Five kilograms damaged during delivery');
+  await payable.getByRole('button',{name:'সাপ্লায়ার রিটার্ন রেকর্ড করুন'}).click();
+  await expect(page.getByText(/সাপ্লায়ারকে ফেরত দেওয়া পণ্য স্টক থেকে কমেছে/)).toBeVisible();
+  await expect(payable).toContainText('রিটার্ন ক্রেডিট:');
+  await payable.locator('input[type=number]').first().fill('500');
   await payable.getByRole('button',{name:'পেমেন্ট রেকর্ড করুন'}).click();
   await expect(page.getByText(/Supplier-এর পেমেন্ট রেকর্ড হয়েছে/)).toBeVisible();
   await expect(page.locator('.purchase-payment-record').first()).toContainText('পরিশোধ:');
   await page.getByRole('button',{name:'পণ্য তালিকা'}).click();
-  await expect(page.locator('.catalog-item').filter({hasText:'খোলা চাল '+tag})).toContainText('স্টক 50 কেজি');
+  await expect(page.locator('.catalog-item').filter({hasText:'খোলা চাল '+tag})).toContainText('স্টক 45 কেজি');
 });
