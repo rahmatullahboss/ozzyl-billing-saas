@@ -71,8 +71,9 @@ test('Owner can open, reconcile and close cash shift without counting manual ban
   await expect(expected).toContainText(/95/);
   const status=await page.request.get('/api/shops/'+shopId+'/cash-refunds/physical-status');
   expect(status.status()).toBe(200);
+  const refundId=(await refund.json()).id as string;
   expect((await status.json()).refunds.find((r:{refundRecordId:string})=>
-    r.refundRecordId===(await refund.json()).id).cashPhysicallyDisbursed).toBe(true);
+    r.refundRecordId===refundId).cashPhysicallyDisbursed).toBe(true);
 
   await page.getByLabel('Shift Counted Cash').fill('95');
   await page.getByLabel('Shift Close Note').fill('Merchant counted till and checked cash');
