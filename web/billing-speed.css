@@ -40,7 +40,42 @@
 @media (min-width:681px) and (max-width:960px){
  .app.billing-fullscreen .pos-product-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
 }
+/* Customer suggestions must not resize the entire cashier workspace as
+   each digit is entered: on POS desktop monitors show a bounded overlay. */
+@media (min-width:961px) and (min-height:740px){
+ .app.billing-fullscreen .pos-customer-panel{position:relative;z-index:5}
+ .app.billing-fullscreen .pos-customer-panel .customer-picker-suggestions{
+  position:absolute;top:calc(100% - 2px);left:12px;right:12px;z-index:7;
+  max-height:184px;margin:0;overflow-y:auto;overscroll-behavior:contain;
+  background:#fff;box-shadow:0 10px 24px #164c3d24
+ }
+}
+/* Common 1024px POS monitors get the same one-screen cashier workflow as
+   wide desktops. Only the bounded product/results and bill rows scroll. */
+@media (min-width:961px) and (max-width:1099px) and (min-height:740px){
+ .app.billing-fullscreen{height:100dvh;min-height:0;overflow:hidden}
+ .app.billing-fullscreen>.content{height:100dvh;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+ .app.billing-fullscreen .page{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+ .app.billing-fullscreen .pos-workspace{flex:1;min-height:0;display:flex;flex-direction:column}
+ .app.billing-fullscreen .pos-layout{flex:1;min-height:0;align-items:stretch}
+ .app.billing-fullscreen .pos-left-col{height:100%;min-height:0;grid-template-rows:auto 264px minmax(0,1fr)}
+ .app.billing-fullscreen .pos-customer-panel .customer-hint{display:none}
+ .app.billing-fullscreen .pos-catalog-panel .pos-scan-disclosure{display:none}
+ .app.billing-fullscreen .pos-catalog-panel{display:flex;flex-direction:column;min-height:0;overflow:hidden}
+ .app.billing-fullscreen .pos-catalog-panel>.pos-section-heading,
+ .app.billing-fullscreen .pos-catalog-panel>.pos-search-grid,
+ .app.billing-fullscreen .pos-catalog-panel>.pos-disclosure{flex-shrink:0}
+ .app.billing-fullscreen .pos-catalog-panel .pos-search-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .app.billing-fullscreen .pos-products-section{flex:1;min-height:0;max-height:none;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+ .app.billing-fullscreen .pos-bill-items{display:flex;flex-direction:column;min-height:0}
+ .app.billing-fullscreen .pos-lines-scroll{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+ .app.billing-fullscreen .pos-checkout{position:relative;top:auto;max-height:100%;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+}
 @media (max-width:680px){
+ /* The fixed mobile checkout already owns these actions. Keeping duplicates
+    inside the payment panel makes the long mobile page harder to scan. */
+ .app.billing-fullscreen .pos-checkout .pos-checkout-button,
+ .app.billing-fullscreen .pos-checkout .tracked-option-button{display:none}
  .app.billing-fullscreen .pos-customer-panel{padding:10px 12px}
  .app.billing-fullscreen .pos-customer-panel .customer-picker-fields{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
  .app.billing-fullscreen .pos-customer-panel .customer-picker-fields input{font-size:12px}
