@@ -65,7 +65,8 @@ export default function CashRefundPayout({shopId,shiftId,active,onSuccess}:{
   return <form className="cash-shift-form" onSubmit={e=>void submit(e)}>
     <h3><HandCoins size={17}/>বাস্তবে দেওয়া CASH refund</h3>
     <small>রিফান্ড রেকর্ড ≠ টাকা দেওয়া। কেবল মালিক টাকা হাতে ফেরত দেওয়ার পর নিশ্চিত করবেন।
-      শিফটের Expected Cash তখনই কমবে; ব্যাংক বা Expense বদলাবে না।</small>
+      শিফটের Expected Cash তখনই কমবে; ব্যাংক বা Expense বদলাবে না।
+      পুরনো unsourced CASH_PAID_OUT এই রিফান্ডে আগে ব্যবহার হয়েছে কি না মালিক যাচাই করবেন; স্বয়ংক্রিয় backfill বা double count নয়।</small>
     {error&&<p role="alert" className="alert error">{error}</p>}
     {notice&&<p role="status" className="alert success">{notice}</p>}
     <label>রেকর্ডকৃত CASH refund

@@ -252,6 +252,42 @@ test('G03 physical CASH refund: owner-only immutable source payout and drawer re
         new Date(snapshot.rows[0].closed_at).getTime());
       assert.equal(snapshot.rows[0].expected,disburse.statusCode===201?'1000':'1100');
     });
+    await t.test('two distinct recorded refunds race for one cash-limited OPEN drawer',async()=>{
+      const c=await shop('C',foreign.id);
+      const limited=await open(foreign,c,'1000');
+      const a1=await makeRecordedRefund(c,foreign,700,'CASH','MANUAL_BANK');
+      const a2=await makeRecordedRefund(c,foreign,700,'CASH','MANUAL_BANK');
+      const r=await Promise.all([a1,a2].map(source=>
+        send(foreign,c,'POST','/cash-shifts/'+limited+'/refund-payouts',
+          {...payout,refundRecordId:source.id,amountMinor:'700'},randomUUID())));
+      assert.deepEqual(r.map(x=>x.statusCode).sort(),[201,409],r.map(x=>x.body).join('\n'));
+      const detail=(await send(foreign,c,'GET','/cash-shifts/'+limited)).json();
+      assert.equal(detail.shift.expectedCashMinor,'300');
+      assert.equal(detail.shift.cashRefundsMinor,'700');
+    });
+    await t.test('drawer exactly equals full refund, leaving zero expected cash',async()=>{
+      const d=await shop('D',foreign.id),exact=await open(foreign,d,'700');
+      const source=await makeRecordedRefund(d,foreign,700,'CASH','MANUAL_BANK');
+      const r=await send(foreign,d,'POST','/cash-shifts/'+exact+'/refund-payouts',
+        {...payout,refundRecordId:source.id,amountMinor:'700'},randomUUID());
+      assert.equal(r.statusCode,201,r.body);
+      const detail=(await send(foreign,d,'GET','/cash-shifts/'+exact)).json();
+      assert.equal(detail.shift.expectedCashMinor,'0');
+    });
+    await t.test('same-key simultaneous retry returns 201/200 with one event',async()=>{
+      const e=await shop('E',foreign.id),drawer=await open(foreign,e,'1000');
+      const source=await makeRecordedRefund(e,foreign,400,'CASH','MANUAL_BANK');
+      const key=randomUUID(),body={...payout,refundRecordId:source.id,amountMinor:'400'};
+      const r=await Promise.all([
+        send(foreign,e,'POST','/cash-shifts/'+drawer+'/refund-payouts',body,key),
+        send(foreign,e,'POST','/cash-shifts/'+drawer+'/refund-payouts',body,key)
+      ]);
+      assert.deepEqual(r.map(x=>x.statusCode).sort(),[200,201],r.map(x=>x.body).join('\n'));
+      assert.equal(r[0].json().payoutId,r[1].json().payoutId);
+      assert.equal((await ownerDb.query(
+        "SELECT count(*)::int n FROM cash_drawer_events WHERE shop_id=$1 AND shift_id=$2 AND event_kind='CASH_REFUND'",
+        [e,drawer])).rows[0].n,1);
+    });
     await t.test('recorded bank refund remains recorded-only, no provider settlement claim',async()=>{
       const list=(await send(owner,a,'GET',statusUrl)).json().refunds as Array<{refundRecordId:string}>;
       assert.equal(list.some(x=>x.refundRecordId===refund.id),true);
