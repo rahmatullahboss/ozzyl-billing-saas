@@ -28,7 +28,7 @@ test('canonical label migration content stays unchanged',()=>{
     "-- Saved printer defaults belong to each shop, not one browser.\n"+
     "-- Physical label settings remain unchanged for existing shops.\n"+
     "ALTER TABLE shops ADD COLUMN IF NOT EXISTS label_extra_preferences JSONB NOT NULL DEFAULT '{}'::jsonb;\n"+
-    "GRANT UPDATE(label_extra_preferences) ON shops TO ozzyl_app;\n");
+    "GRANT UPDATE(label_extra_preferences) ON shops TO ozzyl_app;\n\n");
 });
 
 test('receiving, AP, returns and cash migrations retain strict tenant isolation and immutable append-only events',()=>{
