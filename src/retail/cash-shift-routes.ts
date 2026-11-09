@@ -49,10 +49,10 @@ async function audit(tx:PoolClient,actor:ShopActor,action:string,id:string,detai
     VALUES($1,$2,$3,$4,$5::jsonb)`,
     [actor.shopId,actor.id,action,id,JSON.stringify(detail)]);
 }
-function idempotency(request:FastifyRequest){
+function idempotency(request:FastifyRequest):string{
   const key=request.headers['idempotency-key'];
   if(typeof key!=='string'||!idemPattern.test(key))
-    fail(422,'IDEMPOTENCY_REQUIRED','নিরাপদ Request ID দরকার');
+    return fail(422,'IDEMPOTENCY_REQUIRED','নিরাপদ Request ID দরকার');
   return key;
 }
 async function once<T>(tx:PoolClient,shopId:string,action:string,key:string,body:unknown,
@@ -83,7 +83,7 @@ async function totals(tx:PoolClient,shopId:string,shiftId:string):Promise<CashEv
     [shopId,shiftId]);
   return r.rows[0];
 }
-function reconcile(openingFloatMinor:string,counts:CashEventTotals,countedCashMinor:string){
+function reconcile(openingFloatMinor:string,counts:CashEventTotals,countedCashMinor:string):ReturnType<typeof calculateCashShiftReconciliation>{
   try{return calculateCashShiftReconciliation({
     openingFloatMinor,
     attributedCashCollectedMinor:counts.collectedMinor,
@@ -92,7 +92,7 @@ function reconcile(openingFloatMinor:string,counts:CashEventTotals,countedCashMi
     recordedDrawerCashInMinor:counts.topupMinor,
     countedCashMinor
   });}
-  catch(e){fail(422,'CASH_SHIFT_TOTAL_INVALID',(e as Error).message);}
+  catch(e){return fail(422,'CASH_SHIFT_TOTAL_INVALID',(e as Error).message);}
 }
 async function shiftDetail(tx:PoolClient,actor:ShopActor,id:string,lock=false){
   const r=await tx.query(`SELECT id,shop_id AS "shopId",cashier_user_id AS "cashierUserId",
