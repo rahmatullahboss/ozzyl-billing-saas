@@ -29,3 +29,11 @@ Exact source/QA evidence is recorded by a subsequent branch commit and the `node
 - Parent integrated branch's earlier selected browser batches 18,20,21 also PASS; these were before migration 036 and do not certify full final-browser matrix.
 
 **Still required:** independent finance/security review, all regression suites, restored-production data migration, R2 DB+private-media backup and restore, physical till merchant UAT. No main merge or production deployment should follow from this isolated QA alone.
+
+## Final post-commit verification (exact source SHA)
+The full source under test was `6a72d0bdf2fca85d441fa78129bba9be776a066b`:
+- Disposable PostgreSQL 18: **32/32 migrations applied, 32/32 replay skipped**; **27/27 QA PASS**, 0 fail/skip.
+- Isolated core stage: PASS (TypeScript, production build, 8/8 stock safety, 18/18 operations).
+- Isolated browser batches **1,4,18,20,21** on exact code: **10/10 spec files PASS** (auth routing, cash shift, supplier, walk-in, tracked order and companion regression cases).
+- The browser suite has more files than these five batches; the full matrix and independent finance/security and restored-production release gates are **NOT** certified.
+- No production schema, main branch or live merchant records changed by this work.
