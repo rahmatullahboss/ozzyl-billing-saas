@@ -6,6 +6,7 @@ import {actorFromRequest,shopActor,activeSubscription,type ShopActor} from '../a
 import {scopedTx} from '../db.js';
 import {HttpError} from '../http-error.js';
 import {calculateCashShiftReconciliation} from '../../shared/cash-shift-reconciliation.js';
+import {registerCashRefundPayoutRoutes} from './cash-refund-payout-routes.js';
 
 const fail=(status:number,code:string,message:string):never=>{
   throw new HttpError(status,code,message);
@@ -123,6 +124,7 @@ async function shiftDetail(tx:PoolClient,actor:ShopActor,id:string,lock=false){
     eventCount:counts.count},events:events.rows};
 }
 export function registerCashShiftRoutes(app:FastifyInstance):void{
+  registerCashRefundPayoutRoutes(app);
   app.get('/api/shops/:shopId/cash-shifts/current',async request=>{
     const {shopId}=shopParams.parse(request.params),actor=await authorize(request,shopId);
     return scopedTx(shopId,async tx=>{
