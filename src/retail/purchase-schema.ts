@@ -61,3 +61,10 @@ export const purchaseReceiptInput=z.object({
     receivePacks:packCount
   }).strict()).min(1).max(50)
 }).strict();
+
+/** Manual supplier settlement evidence; never represents an externally verified transfer. */
+export const supplierPaymentInput=z.object({
+  amountMinor:z.number().int().safe().positive().max(10_000_000_000),
+  method:z.enum(['CASH','MANUAL_MOBILE','MANUAL_BANK']),
+  reference:z.string().trim().min(1).max(120).nullable().default(null)
+}).strict();
