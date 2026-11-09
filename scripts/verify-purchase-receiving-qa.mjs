@@ -32,8 +32,9 @@ try{
   run('npm',['run','db:migrate']);
   run('npm',['run','db:migrate']);
   run('node',['--import','tsx','--test','tests/purchase-receiving-quantity.test.ts',
-    'tests/purchase-pack-conversion.test.ts','tests/supplier-return-credit.test.ts','tests/supplier-purchase-api.test.ts']);
-  console.log('G01_SUPPLIER_QA_PASS: disposable isolated PG, 031–034 migration replay, stock, payable, vendor return, credit and owner/tenant checks');
+    'tests/purchase-pack-conversion.test.ts','tests/supplier-return-credit.test.ts',
+    'tests/supplier-purchase-api.test.ts','tests/cash-shift-reconciliation.test.ts','tests/cash-shift-api.test.ts']);
+  console.log('POS_G01_G03_QA_PASS: disposable PG migrations 031–035 replayed; supplier receiving/return and cash shift/tenant tests');
 }catch(e){console.error(String(e));process.exitCode=1;}
 finally{
   if(created){
