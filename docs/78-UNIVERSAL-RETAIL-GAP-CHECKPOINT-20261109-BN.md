@@ -4,7 +4,7 @@ Canonical requirements: [73 original gap register](73-UNIVERSAL-RETAIL-GAP-MASTE
 
 | Gap | Current state | Next acceptance |
 | --- | --- | --- |
-| G01 Suppliers/Purchase | **LIVE PHASE I** supplier registry, draft & confirmation; **Phase II/III partial candidate** `task/pos-g01-receiving-phase2-20261109` with PG/browser QA PASS, receipts + payable + manual partial settlement; not live | Add supplier returns/credits, full regression and release gates |
+| G01 Suppliers/Purchase | **LIVE PHASE I** supplier registry, draft & confirmation; **Phase II/III partial candidate** `task/pos-g01-receiving-phase2-20261109` with PG/browser QA PASS, receipts + payable + manual partial settlement; not live | Supplier physical return + unpaid-credit QA PASS in dependent task branch; paid-refund, full regression and release gates OPEN |
 | G02 Buy pack vs stock base unit | Pure conversion exists in main; Phase II integrates into tested candidate | Signed invoice/stock invariant and release |
 | G03 Cash Shift/Reconciliation | OPEN | Shift opener, counted close, variance audit |
 | G04 Optional Walk-in Customer | **QA PASSED candidate** on dependent branch `task/pos-g04-owner-walkin-20261109` (OWNER policy OFF by default, no fake identity, immediate fully paid); NOT live | Integrate only after parent migration/complete release and real merchant UAT |
