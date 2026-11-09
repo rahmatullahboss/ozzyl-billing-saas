@@ -1,12 +1,13 @@
 /** Strict, small CSV parser for owner-initiated product onboarding (not Excel formula evaluation). */
+import {isUnitCode,quantityToBaseUnits,type UnitCode} from '../../shared/quantity-units.js';
 export type ImportCategory={id:string;name:string;archivedAt:string|null};
 export type ImportItem={
   name:string;sku:string;unitPriceMinor:number;costPriceMinor:number|null;
-  categoryId:string|null;trackStock:boolean;initialStockPieces:number
+  categoryId:string|null;trackStock:boolean;initialStockPieces:number;unitCode?:UnitCode
 };
 export type CsvPreview={items:ImportItem[];errors:string[];rowCount:number};
 
-const headers=['name','sku','unit_price','track_stock','initial_stock','cost_price','category'] as const;
+const headers=['name','sku','unit_price','track_stock','initial_stock','cost_price','category','unit_code'] as const;
 const required=['name','unit_price'];
 const MAX_ROWS=250;
 const MAX_MINOR=10_000_000_000;
@@ -16,8 +17,9 @@ const fold=(value:string)=>value.trim().normalize('NFC').toLocaleLowerCase('en')
 
 export const exampleCsv=()=>[
   headers.join(','),
-  '"মিনারেল ওয়াটার ১ লিটার",WATER001,25.00,true,12,19.50,',
-  '"খাতা ১০০ পৃষ্ঠা",NOTE001,60.00,false,0,,'
+  '"মিনারেল ওয়াটার ১ লিটার",WATER001,25.00,true,12,19.50,,PCS',
+  '"খাতা ১০০ পৃষ্ঠা",NOTE001,60.00,false,0,,,PCS',
+  '"খোলা খেজুর",DATES001,800.00,true,5.500,520.00,,KG'
 ].join('\r\n')+'\r\n';
 
 export function csvCells(input:string):string[][]{
@@ -59,7 +61,12 @@ function minor(value:string,label:string,mandatory:boolean):number|null{
   if(!Number.isSafeInteger(result)||result>MAX_MINOR)throw Error(label+' সর্বোচ্চ সীমা ছাড়িয়েছে');
   return result;
 }
-function pieces(value:string):number{
+function baseStock(value:string,unit:UnitCode):number{
+  if(unit!=='PCS'){
+    if(!value.trim())return 0;
+    try{return quantityToBaseUnits(value.trim(),unit);}
+    catch{throw Error('প্রাথমিক স্টক নির্বাচিত ইউনিটে সঠিক নির্ভুল পরিমাণ দিন');}
+  }
   const trimmed=value.trim();
   if(!trimmed)return 0;
   if(!/^\d{1,10}$/.test(trimmed))throw Error('প্রাথমিক স্টক পূর্ণসংখ্যা হতে হবে');
@@ -101,12 +108,16 @@ export function previewCsv(input:string,categories:readonly ImportCategory[]=[])
       if(sku&&skus.has(fold(sku)))throw Error('একই SKU CSV-এ একাধিকবার রয়েছে');
       const unitPriceMinor=minor(get('unit_price'),'বিক্রয় মূল্য',true)!;
       const costPriceMinor=minor(get('cost_price'),'ক্রয় মূল্য',false);
-      const trackStock=boolean(get('track_stock')),initialStockPieces=pieces(get('initial_stock'));
+      const unitText=get('unit_code').trim().toUpperCase();
+      if(unitText&&!isUnitCode(unitText))throw Error('অবৈধ unit_code: PCS, KG, G, L, ML, M বা CM দিন');
+      const unitCode:UnitCode=unitText?unitText as UnitCode:'PCS';
+      const trackStock=boolean(get('track_stock')),initialStockPieces=baseStock(get('initial_stock'),unitCode);
       if(initialStockPieces>0&&!trackStock)throw Error('প্রাথমিক স্টক থাকলে track_stock=true দিতে হবে');
       const category=get('category').trim();
       const categoryId=category?availableCategories.get(fold(category))??null:null;
       if(category&&!categoryId)throw Error('ক্যাটাগরি আগে দোকানে তৈরি করুন: '+category);
-      items.push({name,sku,unitPriceMinor,costPriceMinor,categoryId,trackStock,initialStockPieces});
+      items.push({name,sku,unitPriceMinor,costPriceMinor,categoryId,trackStock,initialStockPieces,
+        ...(keys.includes('unit_code')?{unitCode}:{})});
       names.add(fold(name));if(sku)skus.add(fold(sku));
     }catch(e){errors.push('সারি '+line+': '+(e as Error).message);}
   }

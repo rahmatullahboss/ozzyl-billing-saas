@@ -6,14 +6,42 @@ import {catalogImportBatchSchema} from '../src/retail/catalog-import-schema.js';
 test('CSV template imports exact integer minor-unit money and optional stock',()=>{
   const parsed=previewCsv(exampleCsv());
   assert.equal(parsed.errors.length,0);
-  assert.equal(parsed.items.length,2);
+  assert.equal(parsed.items.length,3);
   assert.equal(parsed.items[0].unitPriceMinor,2500);
   assert.equal(parsed.items[0].costPriceMinor,1950);
   assert.equal(parsed.items[0].trackStock,true);
   assert.equal(parsed.items[0].initialStockPieces,12);
   assert.equal(parsed.items[1].trackStock,false);
   assert.equal(parsed.items[1].costPriceMinor,null);
+  assert.equal(parsed.items[0].unitCode,'PCS');
+  assert.equal(parsed.items[2].unitCode,'KG');
+  assert.equal(parsed.items[2].initialStockPieces,5500);
+  assert.equal(parsed.items[2].unitPriceMinor,80000);
+  assert.equal(parsed.items[2].costPriceMinor,52000);
   assert.equal(catalogImportBatchSchema.safeParse({items:parsed.items}).success,true);
+});
+
+test('weighted CSV converts decimal source unit to integer base units without JS floating stock',()=>{
+  const csv='name,sku,unit_price,track_stock,initial_stock,cost_price,unit_code\n'+
+    'খোলা খেজুর,DATE-KG,800.00,true,5.500,510.00,KG\n'+
+    'মধু,HONEY-L,650.00,true,2.250,450.00,L\n'+
+    'তার,CABLE-M,40.00,true,1.123,20.00,M';
+  const parsed=previewCsv(csv);
+  assert.deepEqual(parsed.errors,[]);
+  assert.deepEqual(parsed.items.map(x=>[x.unitCode,x.initialStockPieces]),[['KG',5500],['L',2250],['M',1123]]);
+  assert.equal(catalogImportBatchSchema.safeParse({items:parsed.items}).success,true);
+});
+test('CSV legacy import remains PCS with unmodified API contract, invalid units fail closed',()=>{
+  const old=previewCsv('name,unit_price,track_stock,initial_stock\nখাতা,15.00,true,6');
+  assert.deepEqual(old.errors,[]);
+  assert.equal(old.items[0].initialStockPieces,6);
+  assert.equal('unitCode' in old.items[0],false,'do not mutate legacy idempotency hash');
+  assert.equal(catalogImportBatchSchema.safeParse({items:old.items}).success,true);
+  assert.match(previewCsv('name,unit_price,unit_code,track_stock,initial_stock\nখাতা,5,PACK,true,5').errors.join(' '),/অবৈধ unit_code/);
+  assert.match(previewCsv('name,unit_price,unit_code,track_stock,initial_stock\nচাল,5,KG,true,0.0001').errors.join(' '),/নির্ভুল পরিমাণ/);
+  assert.match(previewCsv('name,unit_price,unit_code,track_stock,initial_stock\nচাল,5,G,true,0.5').errors.join(' '),/নির্ভুল পরিমাণ/);
+  assert.match(previewCsv('name,unit_price,unit_code,track_stock,initial_stock\nচাল,5,KG,true,1.500000').errors.join(' '),/নির্ভুল পরিমাণ/);
+  assert.equal(catalogImportBatchSchema.safeParse({items:[{...old.items[0],unitCode:'CARTON'}]}).success,false);
 });
 
 test('quoted commas, escaped quotes and multiline fields are parsed without content evaluation',()=>{

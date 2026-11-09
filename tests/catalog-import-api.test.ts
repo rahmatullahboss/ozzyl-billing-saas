@@ -183,6 +183,32 @@ test('CSV import: native PostgreSQL, exactly-once, roles, RLS, stock, duplicate 
     assert.equal((await send(b,shopB,foreign,key())).statusCode,201);
     assert.equal((await db.query("SELECT count(*)::int AS n FROM catalog_products WHERE shop_id=$1",[shopB])).rows[0].n,1);
 
+    // Measured CSV: exact base units, per-selling-unit price and cost, immutable stock evidence.
+    const weightedCsv={name:'খোলা খেজুর '+suffix,sku:'DATES-'+suffix,unitPriceMinor:80000,
+      costPriceMinor:51000,unitCode:'KG',trackStock:true,initialStockPieces:5500,categoryId:null};
+    const weightedKey=key();
+    const measured=await send(a,shopA,{items:[weightedCsv]},weightedKey);
+    assert.equal(measured.statusCode,201,measured.body);
+    const measuredId=measured.json().products[0].id as string;
+    const loaded=await db.query(
+      'SELECT unit_code,stock_on_hand::int,cost_price_minor::int,unit_price_minor::int FROM catalog_products WHERE shop_id=$1 AND id=$2',
+      [shopA,measuredId]);
+    assert.deepEqual(loaded.rows[0],{unit_code:'KG',stock_on_hand:5500,cost_price_minor:51000,unit_price_minor:80000});
+    const initial=await db.query(
+      "SELECT kind,delta_pieces::int AS quantity,after_pieces::int AS stock FROM stock_movements WHERE shop_id=$1 AND product_id=$2",
+      [shopA,measuredId]);
+    assert.equal(initial.rowCount,1);
+    assert.deepEqual(initial.rows[0],{kind:'INITIAL',quantity:5500,stock:5500});
+    const measuredReplay=await send(a,shopA,{items:[weightedCsv]},weightedKey);
+    assert.equal(measuredReplay.statusCode,200,measuredReplay.body);
+    assert.equal(measuredReplay.json().replayed,true);
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM stock_movements WHERE shop_id=$1 AND product_id=$2',
+      [shopA,measuredId])).rows[0].n,1);
+    assert.equal((await send(a,shopA,{items:[{...weightedCsv,unitCode:'G'}]},weightedKey)).statusCode,409);
+    assert.equal((await send(cashier,shopA,{items:[weightedCsv]},key())).statusCode,403);
+    assert.equal((await send(a,shopB,{items:[weightedCsv]},key())).statusCode,403);
+    assert.equal((await send(a,shopA,{items:[{...weightedCsv,name:'Wrong Units '+suffix,sku:'WRONG-'+suffix,unitCode:'PACK'}]},key())).statusCode,422);
+
     await db.query("UPDATE memberships SET active=false WHERE shop_id=$1 AND user_id=$2",[shopA,a.id]);
     assert.equal((await send(a,shopA,{items:[{...mkItem('Denied '+suffix,'DENY-'+suffix),categoryId:null}]},key())).statusCode,403);
   }finally{

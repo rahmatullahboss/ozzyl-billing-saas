@@ -1,6 +1,7 @@
 import {useRef,useState} from 'react';
 import {exampleCsv,previewCsv,type CsvPreview,type ImportCategory,type ImportItem} from './catalog-import-csv.js';
 import './catalog-import.css';
+import {formatStockQuantity,UNIT_LABEL} from '../../shared/quantity-units.js';
 
 type PendingImport={key:string;body:{items:ImportItem[]}};
 export function ProductCsvImport({shopId,categories,onImported}:{
@@ -67,7 +68,7 @@ export function ProductCsvImport({shopId,categories,onImported}:{
       <div><h3>CSV দিয়ে একসঙ্গে পণ্য যোগ করুন</h3><p>মালিকের জন্য। আগে প্রিভিউ দেখুন, তারপর সব পণ্য একসঙ্গে সেভ হবে।</p></div>
       <button type="button" className="secondary" onClick={downloadTemplate}>নমুনা CSV নিন</button>
     </div>
-    <p className="catalog-csv-help">ফর্ম্যাট: name, sku, unit_price, track_stock, initial_stock, cost_price, category। সর্বোচ্চ ২৫০টি পণ্য। ক্যাটাগরি আগে তৈরি করা থাকতে হবে। Barcode স্বয়ংক্রিয়ভাবে তৈরি হবে।</p>
+    <p className="catalog-csv-help">ফর্ম্যাট: name, sku, unit_price, track_stock, initial_stock, cost_price, category, unit_code (ঐচ্ছিক: PCS/KG/G/L/ML/M/CM)। initial_stock ও ক্রয়/বিক্রয়মূল্য নির্বাচিত ইউনিট অনুযায়ী; পুরোনো CSV-তে ডিফল্ট PCS। সর্বোচ্চ ২৫০টি পণ্য। ক্যাটাগরি আগে তৈরি করা থাকতে হবে। Barcode স্বয়ংক্রিয়ভাবে তৈরি হবে।</p>
     <label className="catalog-csv-file">CSV ফাইল নির্বাচন করুন
       <input type="file" accept=".csv,text/csv" disabled={busy||pendingRetry} onChange={e=>{void selectFile(e.currentTarget.files?.[0]);e.currentTarget.value='';}}/>
     </label>
@@ -78,9 +79,9 @@ export function ProductCsvImport({shopId,categories,onImported}:{
       <h4>প্রিভিউ: {preview.rowCount} সারি · {preview.items.length} বৈধ</h4>
       {preview.errors.length>0&&<ul className="catalog-csv-errors">{preview.errors.slice(0,25).map((e,i)=><li key={i}>{e}</li>)}
         {preview.errors.length>25&&<li>আরও {preview.errors.length-25}টি ত্রুটি রয়েছে।</li>}</ul>}
-      {!preview.errors.length&&<div className="catalog-csv-scroll"><table><thead><tr><th>পণ্য</th><th>SKU</th><th>বিক্রয় মূল্য</th><th>স্টক</th></tr></thead>
-        <tbody>{preview.items.slice(0,20).map((item,i)=><tr key={i}><td>{item.name}</td><td>{item.sku||'—'}</td><td>৳{(item.unitPriceMinor/100).toFixed(2)}</td>
-          <td>{item.trackStock?item.initialStockPieces+' পিস':'বন্ধ'}</td></tr>)}</tbody></table></div>}
+      {!preview.errors.length&&<div className="catalog-csv-scroll"><table><thead><tr><th>পণ্য</th><th>SKU</th><th>বিক্রয় মূল্য / ইউনিট</th><th>স্টক</th></tr></thead>
+        <tbody>{preview.items.slice(0,20).map((item,i)=><tr key={i}><td>{item.name}</td><td>{item.sku||'—'}</td><td>৳{(item.unitPriceMinor/100).toFixed(2)} / {UNIT_LABEL[item.unitCode??'PCS']}</td>
+          <td>{item.trackStock?formatStockQuantity(item.initialStockPieces,item.unitCode??'PCS'):'বন্ধ'}</td></tr>)}</tbody></table></div>}
       {preview.items.length>20&&<small>প্রথম ২০টি দেখানো হয়েছে। সেভ হলে মোট {preview.items.length}টি আমদানি হবে।</small>}
     </div>}
     {(preview?.items.length&&!preview.errors.length||pendingRetry)&&<button type="button" className="primary" disabled={busy}

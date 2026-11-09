@@ -103,14 +103,14 @@ export async function registerRetailCatalogImportRoutes(app:FastifyInstance):Pro
         const imported:Array<{id:string;name:string;barcodeCode:string}>=[];
         for(const item of batch.items){
           const r=await tx.query(
-            'INSERT INTO catalog_products(shop_id,name,sku,unit_price_minor,active,track_stock,stock_on_hand,cost_price_minor,category_id) VALUES($1,$2,$3,$4,true,$5,$6,$7,$8) RETURNING id,barcode_code',
-            [shopId,item.name,item.sku||null,item.unitPriceMinor,item.trackStock,item.initialStockPieces,item.costPriceMinor,item.categoryId]
+            'INSERT INTO catalog_products(shop_id,name,sku,unit_price_minor,active,track_stock,stock_on_hand,cost_price_minor,category_id,unit_code) VALUES($1,$2,$3,$4,true,$5,$6,$7,$8,$9) RETURNING id,barcode_code',
+            [shopId,item.name,item.sku||null,item.unitPriceMinor,item.trackStock,item.initialStockPieces,item.costPriceMinor,item.categoryId,item.unitCode??'PCS']
           );
           const id=r.rows[0].id as string;
           imported.push({id,name:item.name,barcodeCode:String(r.rows[0].barcode_code)});
           await tx.query(
             "INSERT INTO audit_events(shop_id,user_id,action,target_id,detail) VALUES($1,$2,'RETAIL_PRODUCT_CSV_IMPORTED',$3,$4::jsonb)",
-            [shopId,identity.id,id,JSON.stringify({sku:item.sku,categoryId:item.categoryId,initialStockPieces:item.initialStockPieces,trackStock:item.trackStock})]
+            [shopId,identity.id,id,JSON.stringify({sku:item.sku,categoryId:item.categoryId,initialStockPieces:item.initialStockPieces,unitCode:item.unitCode??'PCS',trackStock:item.trackStock})]
           );
           if(item.costPriceMinor!==null)await tx.query(
             "INSERT INTO audit_events(shop_id,user_id,action,target_id,detail) VALUES($1,$2,'RETAIL_PRODUCT_COST_CHANGED',$3,$4::jsonb)",
@@ -118,7 +118,7 @@ export async function registerRetailCatalogImportRoutes(app:FastifyInstance):Pro
           );
           if(item.initialStockPieces>0)await tx.query(
             "INSERT INTO stock_movements(shop_id,product_id,actor_user_id,kind,delta_pieces,before_pieces,after_pieces,reason) VALUES($1,$2,$3,'INITIAL',$4,0,$4,$5)",
-            [shopId,id,identity.id,item.initialStockPieces,'CSV আমদানি: প্রাথমিক স্টক']
+            [shopId,id,identity.id,item.initialStockPieces,'CSV আমদানি: প্রাথমিক স্টক ('+(item.unitCode??'PCS')+')']
           );
         }
         const result={importedCount:imported.length,products:imported};
