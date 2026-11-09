@@ -17,6 +17,11 @@ export type BillingWorkspaceProps={
   shopId:string;
   customer:CustomerDraft;
   onChangeCustomer:(draft:CustomerDraft)=>void;
+  owner:boolean;
+  walkInAllowed:boolean;
+  walkIn:boolean;
+  onChangeWalkIn:(checked:boolean)=>void;
+  onChangeWalkInAllowed:(enabled:boolean)=>void;
   rows:BillingRow[];
   products:ShopProduct[];
   total:number|null;
@@ -107,7 +112,7 @@ function BillingItem({row,index,count,locked,products,onChangeRow,onChooseProduc
 }
 
 export function BillingWorkspace({
-  shopId,customer,onChangeCustomer,rows,products,total,netTotal,discountMode,discountValue,discountMinor,discountError,onDiscountMode,onDiscountValue,method,taxEnabled=false,scanValue,scanBusy,busy,locked:requestLocked,postedBillNumber,heldCarts=[],onHold,onResumeHeld,onDiscardHeld,subscriptionBlocked,onChangeRow,onChooseProduct,
+  shopId,customer,onChangeCustomer,owner,walkInAllowed,walkIn,onChangeWalkIn,onChangeWalkInAllowed,rows,products,total,netTotal,discountMode,discountValue,discountMinor,discountError,onDiscountMode,onDiscountValue,method,taxEnabled=false,scanValue,scanBusy,busy,locked:requestLocked,postedBillNumber,heldCarts=[],onHold,onResumeHeld,onDiscardHeld,subscriptionBlocked,onChangeRow,onChooseProduct,
   onAddRow,onRemoveRow,onQuickAdd,onQuickAddProduct,onChangeMethod,onChangeScan,onScan,onSubmit,onAdvanced,onReset
 }:BillingWorkspaceProps){
   const locked=requestLocked||subscriptionBlocked||!!postedBillNumber;
@@ -178,7 +183,25 @@ export function BillingWorkspace({
     <div className="pos-layout">
       <div className="pos-left-col">
         <div className="pos-entry-row">
-        <div className="panel pos-customer-panel"><CustomerPicker shopId={shopId} value={customer} onChange={onChangeCustomer} disabled={locked}/></div>
+        <div className="panel pos-customer-panel">
+          <div className="pos-walkin-options">
+            {owner&&<label className="pos-walkin-setting">
+              <input type="checkbox" aria-label="Walk-in বিক্রি অনুমোদন" checked={walkInAllowed}
+                disabled={locked} onChange={e=>onChangeWalkInAllowed(e.target.checked)}/>
+              দোকানে Walk-in বিল চালু রাখুন
+            </label>}
+            {walkInAllowed&&<label className="pos-walkin-setting">
+              <input type="checkbox" aria-label="নাম ছাড়া Walk-in Customer" checked={walkIn}
+                disabled={locked} onChange={e=>onChangeWalkIn(e.target.checked)}/>
+              নাম/নম্বর ছাড়া Walk-in Customer
+            </label>}
+          </div>
+          {walkIn&&walkInAllowed?<div role="status" className="pos-walkin-notice">
+            <strong>Walk-in Customer</strong>
+            <p>শুধু সম্পূর্ণ পরিশোধ ও তাৎক্ষণিক ডেলিভারির বিল। কোনো ভুয়া নাম বা নম্বর সেভ হবে না।
+              বাকিতে বিক্রি বা পরে ডেলিভারি দিতে হলে গ্রাহকের তথ্য দিন।</p>
+          </div>:<CustomerPicker shopId={shopId} value={customer} onChange={onChangeCustomer} disabled={locked}/>}
+        </div>
         <section className="panel pos-catalog-panel" aria-label="পণ্য খোঁজা ও বারকোড">
           <div className="pos-section-heading">
             <div className="pos-icon-tile"><ShoppingBag size={20}/></div>
