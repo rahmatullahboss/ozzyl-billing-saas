@@ -360,9 +360,13 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
       if(!idem.rowCount||idem.rows[0].request_hash!==hash)
         fail(409,'IDEMPOTENCY_MISMATCH','একই পেমেন্ট request ID-তে ভিন্ন তথ্য');
       if(idem.rows[0].response_json)return {...idem.rows[0].response_json,replayed:true};
-      const payable=await tx.query('SELECT id,original_amount_minor::text FROM purchase_payables WHERE shop_id=$1 AND id=$2 FOR UPDATE',
+      // Purchase payables are immutable (SELECT/INSERT only); never grant UPDATE
+      // simply to acquire a row lock. The mutable parent PO is the serialization anchor.
+      const payable=await tx.query('SELECT id,order_id,original_amount_minor::text FROM purchase_payables WHERE shop_id=$1 AND id=$2',
         [shopId,payableId]);
       if(!payable.rowCount)fail(404,'PAYABLE_NOT_FOUND','সাপ্লায়ারের পাওনা পাওয়া যায়নি');
+      await tx.query('SELECT id FROM purchase_orders WHERE shop_id=$1 AND id=$2 FOR UPDATE',
+        [shopId,payable.rows[0].order_id]);
       const paid=await tx.query('SELECT COALESCE(SUM(amount_minor),0)::text AS amount FROM purchase_supplier_payments WHERE shop_id=$1 AND payable_id=$2',
         [shopId,payableId]);
       const due=BigInt(payable.rows[0].original_amount_minor)-BigInt(paid.rows[0].amount);
