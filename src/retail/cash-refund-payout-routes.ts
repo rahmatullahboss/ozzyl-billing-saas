@@ -2,7 +2,7 @@ import {createHash} from 'node:crypto';
 import type {FastifyInstance,FastifyRequest} from 'fastify';
 import {z} from 'zod';
 import {actorFromRequest,shopActor,activeSubscription,type ShopActor} from '../auth.js';
-import {scopedTx} from '../db.js';
+import {scopedTx,scopedCashRefundTx} from '../db.js';
 import {HttpError} from '../http-error.js';
 
 const uuid=z.string().uuid();
@@ -32,6 +32,8 @@ function errorToHttp(error:unknown):never{
   if(code==='23514')fail(409,'CASH_REFUND_NOT_ELIGIBLE','রিফান্ড, শিফট বা নগদের হিসাব যাচাই করা যায়নি');
   if(code==='23503')fail(422,'INVALID_REFUND_SOURCE','অন্য দোকানের বা অনুপস্থিত রিফান্ড');
   if(code==='42501')fail(403,'OWNER_ONLY','শুধু অনুমোদিত মালিক পারবেন');
+  if(code==='CASH_REFUND_EXECUTOR_UNAVAILABLE')
+    fail(503,'CASH_REFUND_UNAVAILABLE','নিরাপদ নগদ রিফান্ড সংযোগ প্রস্তুত নেই');
   throw error;
 }
 /** Registered by the existing G03 Cash Shift route module. No app.ts edits. */
@@ -65,19 +67,11 @@ export function registerCashRefundPayoutRoutes(app:FastifyInstance):void{
       const fingerprint=createHash('sha256')
         .update(JSON.stringify({shopId,shiftId,actorId:actor.id,body})).digest('hex');
       try{
-        const result=await scopedTx(shopId,async tx=>{
+        const result=await scopedCashRefundTx(shopId,async tx=>{
           // Recheck owner and mutable subscription within the same financial transaction.
-          const m=await tx.query(
-            "SELECT m.role,m.active,m.invite_revoked_at,s.active_until,s.subscription_mode,s.subscription_disabled_at "+
-            "FROM memberships m JOIN shops s ON s.id=m.shop_id "+
-            "WHERE m.shop_id=$1 AND m.user_id=$2 FOR SHARE OF m,s",
-            [shopId,actor.id]);
-          const owner=m.rows[0];
-          if(!owner||owner.role!=='OWNER'||!owner.active||owner.invite_revoked_at)
-            fail(403,'OWNER_ONLY','মালিকের অনুমতি বাতিল হয়েছে');
-          if(owner.subscription_disabled_at||
-            (owner.subscription_mode!=='ONGOING'&&new Date(owner.active_until).getTime()<=Date.now()))
-            fail(403,'SUBSCRIPTION_EXPIRED','সাবস্ক্রিপশন শেষ');
+          // SECURITY DEFINER lock helper is granted only to the executor role;
+          // avoids giving the payout login direct control of shop membership.
+          await tx.query('SELECT assert_cash_refund_owner($1,$2)',[shopId,actor.id]);
           const action='CASH_REFUND_PHYSICAL_DISBURSE';
           await tx.query(
             'INSERT INTO idempotency_keys(shop_id,action,idem_key,request_hash) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING',

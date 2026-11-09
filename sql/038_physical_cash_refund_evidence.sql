@@ -125,7 +125,58 @@ BEGIN
   RETURN NEW;
 END $$;
 
--- This function is called inside the API's scopedTx and idempotency transaction.
+-- Privileged executor is a NOLOGIN group role, never granted to ozzyl_app.
+-- The independently provisioned, isolated executor login inherits only the
+-- limited permissions below. Its credentials must not be shared with the
+-- generic application DB connection or exposed to SQL run as ozzyl_app.
+DO $role$
+BEGIN
+  IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='ozzyl_cash_refund_executor') THEN
+    CREATE ROLE ozzyl_cash_refund_executor NOLOGIN NOSUPERUSER NOCREATEDB
+      NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+  END IF;
+  IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname='ozzyl_cash_refund_executor'
+    AND (rolcanlogin OR rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb))
+    OR pg_has_role('ozzyl_app','ozzyl_cash_refund_executor','MEMBER') THEN
+    RAISE EXCEPTION 'Unsafe cash refund executor role configuration' USING ERRCODE='42501';
+  END IF;
+END $role$;
+REVOKE ALL ON cash_refund_payouts FROM ozzyl_cash_refund_executor;
+GRANT USAGE ON SCHEMA public TO ozzyl_cash_refund_executor;
+-- No direct memberships/shops read or write: a definer checks and locks the
+-- authenticated Owner within the *same* transaction without giving the login
+-- membership UPDATE privileges merely to acquire a row lock.
+GRANT SELECT,INSERT ON idempotency_keys TO ozzyl_cash_refund_executor;
+GRANT UPDATE(response_json) ON idempotency_keys TO ozzyl_cash_refund_executor;
+
+-- Owner/membership lock is retained until COMMIT, before idempotency/payout.
+-- Only the isolated executor connection may call this privileged authorization
+-- function; generic SQL using ozzyl_app cannot forge an actor/tenant GUC.
+CREATE FUNCTION assert_cash_refund_owner(p_shop UUID,p_actor UUID)
+RETURNS VOID LANGUAGE plpgsql SECURITY DEFINER
+SET search_path=pg_catalog,public,pg_temp AS $refauth$
+DECLARE v_valid BOOLEAN;
+BEGIN
+  IF p_shop IS NULL OR NULLIF(current_setting('app.shop_id',true),'')::uuid
+      IS DISTINCT FROM p_shop THEN
+    RAISE EXCEPTION 'Shop scope required' USING ERRCODE='42501';
+  END IF;
+  SELECT m.role='OWNER' AND m.active=true AND m.invite_revoked_at IS NULL
+      AND s.subscription_disabled_at IS NULL
+      AND (s.subscription_mode='ONGOING' OR s.active_until>now())
+    INTO v_valid FROM memberships m JOIN shops s ON s.id=m.shop_id
+    WHERE m.shop_id=p_shop AND m.user_id=p_actor
+    FOR SHARE OF m,s;
+  IF v_valid IS DISTINCT FROM TRUE THEN
+    RAISE EXCEPTION 'Active shop owner required' USING ERRCODE='42501';
+  END IF;
+END $refauth$;
+REVOKE ALL ON FUNCTION assert_cash_refund_owner(UUID,UUID) FROM PUBLIC,ozzyl_app;
+GRANT EXECUTE ON FUNCTION assert_cash_refund_owner(UUID,UUID)
+  TO ozzyl_cash_refund_executor;
+
+-- This function is called inside ONE dedicated executor connection transaction,
+-- which also contains the membership lock, idempotency and final response.
 -- Lock order: shop membership -> original refund row -> target OPEN shift.
 -- Closing-shift and alternative refund attempts serialize on those rows.
 CREATE FUNCTION confirm_physical_cash_refund(
@@ -206,6 +257,6 @@ BEGIN
   RETURN QUERY SELECT v_id,v_id,v_paid_at;
 END $$;
 REVOKE ALL ON FUNCTION confirm_physical_cash_refund(
- UUID,UUID,UUID,UUID,BIGINT,TEXT,TEXT) FROM PUBLIC;
+ UUID,UUID,UUID,UUID,BIGINT,TEXT,TEXT) FROM PUBLIC,ozzyl_app;
 GRANT EXECUTE ON FUNCTION confirm_physical_cash_refund(
- UUID,UUID,UUID,UUID,BIGINT,TEXT,TEXT) TO ozzyl_app;
+ UUID,UUID,UUID,UUID,BIGINT,TEXT,TEXT) TO ozzyl_cash_refund_executor;

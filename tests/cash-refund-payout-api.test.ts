@@ -9,7 +9,9 @@ test('G03 physical CASH refund: owner-only immutable source payout and drawer re
   const {config}=await import('../src/config.js');
   assert.equal(config.production,false);
   const ownerUrl=new URL(config.ownerUrl),appUrl=new URL(config.databaseUrl);
-  for(const u of [ownerUrl,appUrl]){
+  assert.ok(config.cashRefundDatabaseUrl,'Dedicated executor login is required for integration QA');
+  const executorUrl=new URL(config.cashRefundDatabaseUrl);
+  for(const u of [ownerUrl,appUrl,executorUrl]){
     assert.equal(u.hostname,'127.0.0.1');
     assert.equal(u.port,'55492');
     assert.match(u.pathname,/^\/ozzyl_r08_qa_[a-f0-9]{16}$/);
@@ -19,7 +21,8 @@ test('G03 physical CASH refund: owner-only immutable source payout and drawer re
   const app=await buildApp();await app.ready();
   const ownerDb=new pg.Client({connectionString:ownerUrl.toString()});
   const appDb=new pg.Client({connectionString:appUrl.toString()});
-  await ownerDb.connect();await appDb.connect();
+  const executorDb=new pg.Client({connectionString:executorUrl.toString()});
+  await ownerDb.connect();await appDb.connect();await executorDb.connect();
   const tag=randomUUID().replaceAll('-','').slice(0,12);
   try{
     async function member(label:string){
@@ -164,6 +167,33 @@ test('G03 physical CASH refund: owner-only immutable source payout and drawer re
       await assert.rejects(ownerDb.query('DELETE FROM cash_refund_payouts WHERE shop_id=$1 AND refund_record_id=$2',
         [a,refund.id]),/Physical cash refund payout evidence is immutable/);
     });
+    await t.test('forged Owner UUID, writable GUC and arbitrary app-role SQL cannot invoke payout',async()=>{
+      const countBefore=(await ownerDb.query('SELECT count(*)::int n FROM cash_refund_payouts WHERE refund_record_id=$1',[refund.id])).rows[0].n;
+      assert.equal((await appDb.query("SELECT has_function_privilege(current_user,'confirm_physical_cash_refund(uuid,uuid,uuid,uuid,bigint,text,text)','EXECUTE') AS can_exec")).rows[0].can_exec,false);
+      assert.equal((await appDb.query("SELECT pg_has_role(current_user,'ozzyl_cash_refund_executor','MEMBER') AS member")).rows[0].member,false);
+      const grants=await ownerDb.query("SELECT "+
+        "has_table_privilege('ozzyl_app','cash_refund_payouts','INSERT') AS app_insert,"+
+        "has_table_privilege('ozzyl_app','cash_refund_payouts','UPDATE') AS app_update,"+
+        "has_table_privilege('ozzyl_app','cash_refund_payouts','DELETE') AS app_delete,"+
+        "has_table_privilege('ozzyl_cash_refund_executor','cash_refund_payouts','INSERT') AS executor_insert,"+
+        "has_table_privilege('ozzyl_cash_refund_executor','cash_refund_payouts','UPDATE') AS executor_update,"+
+        "has_table_privilege('ozzyl_cash_refund_executor','cash_refund_payouts','DELETE') AS executor_delete,"+
+        "has_table_privilege('ozzyl_cash_refund_executor','memberships','SELECT') AS membership_read,"+
+        "has_table_privilege('ozzyl_cash_refund_executor','shops','SELECT') AS shop_read");
+      assert.equal(Object.values(grants.rows[0]).every(v=>v===false),true,JSON.stringify(grants.rows[0]));
+      await assert.rejects(appDb.query('SET ROLE ozzyl_cash_refund_executor'),/permission denied/);
+      await assert.rejects(appDb.query('SELECT rolpassword FROM pg_authid LIMIT 1'),/permission denied/);
+      for(const [scope,actor] of [[a,owner.id],[b,foreign.id],[a,foreign.id]]){
+        await appDb.query('BEGIN');
+        try{
+          await appDb.query("SELECT set_config('app.shop_id',$1,true)",[scope]);
+          await assert.rejects(appDb.query(
+            'SELECT * FROM confirm_physical_cash_refund($1,$2,$3,$4,$5,$6,$7)',
+            [scope,refund.id,shift,actor,'500','Forged Owner handout',null]),/permission denied/);
+        }finally{await appDb.query('ROLLBACK');}
+      }
+      assert.equal((await ownerDb.query('SELECT count(*)::int n FROM cash_refund_payouts WHERE refund_record_id=$1',[refund.id])).rows[0].n,countBefore);
+    });
     await t.test('app role cannot forge physical payout or unsourced drawer event by INSERT',async()=>{
       await appDb.query('BEGIN');
       try{
@@ -202,14 +232,14 @@ test('G03 physical CASH refund: owner-only immutable source payout and drawer re
     });
     await t.test('transaction rollback reverses payout event, audit and evidence together',async()=>{
       const aborted=await makeRecordedRefund(a,owner,100,'CASH');
-      await appDb.query('BEGIN');
+      await executorDb.query('BEGIN');
       try{
-        await appDb.query("SELECT set_config('app.shop_id',$1,true)",[a]);
-        const result=await appDb.query(
+        await executorDb.query("SELECT set_config('app.shop_id',$1,true)",[a]);
+        const result=await executorDb.query(
           'SELECT * FROM confirm_physical_cash_refund($1,$2,$3,$4,$5,$6,$7)',
           [a,aborted.id,shift,owner.id,'100','Simulated crash before COMMIT',null]);
         assert.equal(result.rowCount,1);
-      }finally{await appDb.query('ROLLBACK');}
+      }finally{await executorDb.query('ROLLBACK');}
       assert.equal((await ownerDb.query('SELECT count(*)::int n FROM cash_refund_payouts WHERE refund_record_id=$1',
         [aborted.id])).rows[0].n,0);
       const retry=await send(owner,a,'POST',endpoint,{...payout,refundRecordId:aborted.id,amountMinor:'100'},randomUUID());
@@ -299,6 +329,6 @@ test('G03 physical CASH refund: owner-only immutable source payout and drawer re
         [a,shift])).rows[0].n,3);
     });
   }finally{
-    await app.close();await ownerDb.end();await appDb.end();
+    await app.close();await ownerDb.end();await appDb.end();await executorDb.end();
   }
 });

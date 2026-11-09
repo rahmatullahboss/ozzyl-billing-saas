@@ -3,19 +3,64 @@ import { config } from './config.js';
 
 export const pool = new pg.Pool({ connectionString: config.databaseUrl, max: 8, idleTimeoutMillis: 15_000 });
 
-export async function scopedTx<T>(shopId: string, handler: (tx: PoolClient) => Promise<T>, options:{isolation?:'REPEATABLE READ';readOnly?:boolean}={}): Promise<T> {
-  const client = await pool.connect();
-  try {
+// A separate login with narrowly granted payout permissions is deliberately
+// required. A generic ozzyl_app SQL session must never be able to SET ROLE into
+// this executor or use the SECURITY DEFINER physical cash outflow function.
+const cashRefundPool = config.cashRefundDatabaseUrl
+  ? new pg.Pool({connectionString:config.cashRefundDatabaseUrl,max:2,idleTimeoutMillis:15_000})
+  : null;
+
+type TxOptions={isolation?:'REPEATABLE READ';readOnly?:boolean};
+async function transaction<T>(connection:pg.Pool,shopId:string,
+  handler:(tx:PoolClient)=>Promise<T>,options:TxOptions,refundExecutor:boolean):Promise<T>{
+  const client=await connection.connect();
+  try{
     const begin=options.isolation==='REPEATABLE READ'?'BEGIN ISOLATION LEVEL REPEATABLE READ':'BEGIN';
     await client.query(begin+(options.readOnly?' READ ONLY':''));
+    if(refundExecutor){
+      // A role name or caller-written app.shop_id is not proof of the HTTP actor.
+      // The *separate LOGIN credential* (held server-side, never by ozzyl_app)
+      // is the privilege boundary; this guard prevents accidental use of the
+      // generic app credential, a superuser or the schema-owner connection.
+      const role=await client.query<{allowed:boolean}>(
+        "SELECT session_user <> 'ozzyl_app' AND current_user = session_user "+
+        "AND pg_has_role(session_user,'ozzyl_cash_refund_executor','USAGE') "+
+        "AND NOT r.rolsuper AND NOT r.rolbypassrls AND NOT r.rolcreaterole AS allowed "+
+        "FROM pg_roles r WHERE r.rolname=session_user");
+      if(role.rows[0]?.allowed!==true)
+        throw Object.assign(new Error('Cash refund executor identity unavailable'),
+          {code:'CASH_REFUND_EXECUTOR_UNAVAILABLE'});
+    }
     await client.query("SELECT set_config('app.shop_id', $1, true)", [shopId]);
-    const value = await handler(client);
+    const value=await handler(client);
     await client.query('COMMIT');
     return value;
-  } catch (error) {
-    await client.query('ROLLBACK').catch(() => undefined);
+  }catch(error){
+    await client.query('ROLLBACK').catch(()=>undefined);
     throw error;
-  } finally {
-    client.release();
-  }
+  }finally{client.release();}
+}
+
+export async function scopedTx<T>(shopId:string,handler:(tx:PoolClient)=>Promise<T>,
+  options:TxOptions={}):Promise<T>{
+  return transaction(pool,shopId,handler,options,false);
+}
+
+/** Owner-authenticated HTTP payout only: all writes are in one DB transaction. */
+export async function scopedCashRefundTx<T>(shopId:string,handler:(tx:PoolClient)=>Promise<T>):Promise<T>{
+  if(!cashRefundPool||!config.cashRefundDatabaseUrl)
+    throw Object.assign(new Error('Cash refund executor is not configured'),
+      {code:'CASH_REFUND_EXECUTOR_UNAVAILABLE'});
+  const app=new URL(config.databaseUrl),executor=new URL(config.cashRefundDatabaseUrl);
+  const owner=new URL(config.ownerUrl);
+  // PostgreSQL URLs use a non-special scheme: URL.origin is often 'null'.
+  // Compare each target component explicitly to prevent cross-database writes.
+  if(executor.protocol!==app.protocol||executor.hostname!==app.hostname||
+      executor.port!==app.port||executor.pathname!==app.pathname||
+      executor.username===app.username||executor.username===owner.username||
+      config.cashRefundDatabaseUrl===config.databaseUrl||
+      config.cashRefundDatabaseUrl===config.ownerUrl)
+    throw Object.assign(new Error('Cash refund executor target/role is not isolated'),
+      {code:'CASH_REFUND_EXECUTOR_UNAVAILABLE'});
+  return transaction(cashRefundPool,shopId,handler,{},true);
 }
