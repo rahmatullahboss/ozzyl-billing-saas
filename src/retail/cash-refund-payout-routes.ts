@@ -22,8 +22,8 @@ async function ownerActor(request:FastifyRequest,shopId:string,write:boolean):Pr
   if(!await actorFromRequest(request))fail(401,'NOT_AUTHENTICATED','লগইন করুন');
   const actor=await shopActor(request,shopId);
   if(!actor||actor.role!=='OWNER')fail(403,'OWNER_ONLY','শুধু দোকানের মালিক নগদ রিফান্ড নিশ্চিত করতে পারবেন');
-  if(write&&!activeSubscription(actor))fail(403,'SUBSCRIPTION_EXPIRED','সাবস্ক্রিপশন শেষ');
-  return actor;
+  if(write&&!activeSubscription(actor!))fail(403,'SUBSCRIPTION_EXPIRED','সাবস্ক্রিপশন শেষ');
+  return actor!;
 }
 function errorToHttp(error:unknown):never{
   const code=(error as {code?:string})?.code;

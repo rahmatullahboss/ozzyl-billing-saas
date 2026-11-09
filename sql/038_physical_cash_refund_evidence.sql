@@ -48,8 +48,9 @@ BEGIN
  IF EXISTS(SELECT 1 FROM cash_refund_payouts WHERE shop_id=OLD.shop_id AND refund_record_id=OLD.id)
  THEN RAISE EXCEPTION 'Physically disbursed refund source is immutable' USING ERRCODE='23514';
  END IF;
- RETURN OLD;
-END $$;
+ IF TG_OP='DELETE' THEN RETURN OLD; END IF;
+ RETURN NEW;
+END $;
 CREATE TRIGGER cash_refund_source_paid_immutable BEFORE UPDATE OR DELETE ON refund_records
  FOR EACH ROW EXECUTE FUNCTION cash_refund_source_snapshot_guard();
 

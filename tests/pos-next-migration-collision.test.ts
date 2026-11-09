@@ -15,7 +15,7 @@ const forward=[
 const sql=(name:string)=>readFileSync(new URL('../sql/'+name,import.meta.url),'utf8');
 
 test('POS-NEXT migration ordering preserves deployed label 031 and appends six forward versions',()=>{
-  assert.deepEqual(MIGRATION_FILES.slice(-forward.length),forward);
+  assert.deepEqual(MIGRATION_FILES.slice(-forward.length-1,-1),forward);
   const versions=MIGRATION_FILES.map(file=>Number(file.slice(0,3)));
   assert.equal(new Set(versions).size,versions.length,'duplicate numeric migration prefixes');
   assert.deepEqual(versions,[...versions].sort((a,b)=>a-b),'out-of-order version');
@@ -55,7 +55,7 @@ test('receiving, AP, returns and cash migrations retain strict tenant isolation 
 });
 
 test('existing recorded migration gaps fail closed instead of replaying older SQL',()=>{
-  const prefix=new Set<string>(MIGRATION_FILES.slice(0,-2));
+  const prefix=new Set<string>(MIGRATION_FILES.slice(0,-3));
   prefix.add('037_cash_drawer_source_guard.sql');
   assert.throws(()=>assertMigrationPrefix(prefix),(err:unknown)=>
     err instanceof MigrationHistoryError && err.reason==='MIGRATION_HISTORY_GAP');
