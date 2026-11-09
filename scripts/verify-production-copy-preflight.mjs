@@ -78,7 +78,10 @@ const optional={
   mediaEvents:"SELECT count(*)::text AS value FROM product_media_events",
   customers:"SELECT count(*)::text||':'||md5(coalesce(string_agg(id::text||':'||phone,'|' ORDER BY id),'')) AS value FROM customers",
   handovers:"SELECT count(*)::text AS value FROM invoice_handovers",
-  handoverLines:"SELECT count(*)::text AS value FROM invoice_handover_lines"
+  handoverLines:"SELECT count(*)::text AS value FROM invoice_handover_lines",
+  suppliers:"SELECT count(*)::text||':'||md5(coalesce(string_agg(id::text||':'||name||':'||active::text,'|' ORDER BY id),'')) AS value FROM retail_suppliers",
+  purchaseOrders:"SELECT count(*)::text||':'||coalesce(sum(total_minor),0)::text||':'||md5(coalesce(string_agg(id::text||':'||status||':'||total_minor::text,'|' ORDER BY id),'')) AS value FROM purchase_orders",
+  purchaseOrderLines:"SELECT count(*)::text||':'||coalesce(sum(ordered_base_units),0)::text||':'||coalesce(sum(line_total_minor),0)::text AS value FROM purchase_order_lines"
 };
 let started=false,client;
 try{
@@ -112,7 +115,9 @@ try{
       const table=name==='expenses'?'expenses':name==='refunds'?'refund_records':
         name==='taxSnapshots'?'invoice_tax_snapshots':name==='categories'?'catalog_categories':
         name==='mediaMetadata'?'product_media':name==='mediaEvents'?'product_media_events':
-        name==='customers'?'customers':name==='handovers'?'invoice_handovers':'invoice_handover_lines';
+        name==='customers'?'customers':name==='handovers'?'invoice_handovers':
+        name==='suppliers'?'retail_suppliers':name==='purchaseOrders'?'purchase_orders':
+        name==='purchaseOrderLines'?'purchase_order_lines':'invoice_handover_lines';
       if((await client.query('SELECT to_regclass($1) AS value',[table])).rows[0].value)
         result[name]=String((await client.query(sql)).rows[0].value);
     }
@@ -122,6 +127,9 @@ try{
   for(let n=0;n<2;n++)execute('npx',['tsx','src/migrate.ts'],undefined,qaEnv,90000);
   const after=await fingerprint();
   for(const [key,value] of Object.entries(before))if(after[key]!==value)throw Error('Production-copy invariant changed: '+key);
+  for(const name of ['suppliers','purchaseOrders','purchaseOrderLines']){
+    if(!(name in before)&&!after[name]?.startsWith('0:'))throw Error('New Purchase table has unexpected synthetic rows: '+name);
+  }
   const checked=await client.query(`SELECT count(*)::int AS count,
     count(*) FILTER (WHERE relrowsecurity AND relforcerowsecurity)::int AS forced
     FROM pg_class WHERE relkind='r' AND relname IN (
@@ -129,8 +137,9 @@ try{
       'invoices','invoice_lines','invoice_payments','catalog_products','stock_movements',
       'expense_categories','expenses','expense_payments','catalog_categories','product_media',
       'product_media_events','refund_records','shop_tax_policies','invoice_tax_snapshots',
-      'audit_events','idempotency_keys','invoice_sequences')`);
-  if(checked.rows[0].count!==20||checked.rows[0].forced!==20)
+      'audit_events','idempotency_keys','invoice_sequences',
+      'retail_suppliers','purchase_orders','purchase_order_lines')`);
+  if(checked.rows[0].count!==23||checked.rows[0].forced!==23)
     throw Error('Production-copy Retail forced RLS incomplete');
   const appRole=await client.query("SELECT rolcanlogin,rolsuper,rolbypassrls FROM pg_roles WHERE rolname='ozzyl_app'");
   if(appRole.rowCount!==1||!appRole.rows[0].rolcanlogin||appRole.rows[0].rolsuper||appRole.rows[0].rolbypassrls)
@@ -140,9 +149,13 @@ try{
     has_table_privilege('ozzyl_app','public.invoices','DELETE') AS invoice_delete,
     has_table_privilege('ozzyl_app','public.invoice_payments','UPDATE') AS payment_mutation,
     has_table_privilege('ozzyl_app','public.invoice_sequences','DELETE') AS counter_delete,
-    has_table_privilege('ozzyl_app','public.schema_migrations','SELECT') AS migration_read`);
+    has_table_privilege('ozzyl_app','public.schema_migrations','SELECT') AS migration_read,
+    has_table_privilege('ozzyl_app','public.purchase_order_lines','UPDATE') AS purchase_line_update,
+    has_table_privilege('ozzyl_app','public.purchase_order_lines','DELETE') AS purchase_line_delete,
+    has_table_privilege('ozzyl_app','public.purchase_orders','SELECT') AS purchase_read`);
   const g=grants.rows[0];
-  if(!g.invoice_read||g.invoice_delete||g.payment_mutation||g.counter_delete||g.migration_read)
+  if(!g.invoice_read||g.invoice_delete||g.payment_mutation||g.counter_delete||g.migration_read||
+    g.purchase_line_update||g.purchase_line_delete||!g.purchase_read)
     throw Error('Restored application role does not match least-privilege grants');
   // Validate full money/stock handover invariants on a single read-only
   // snapshot of the actual restored dataset, before synthetic RLS probes.

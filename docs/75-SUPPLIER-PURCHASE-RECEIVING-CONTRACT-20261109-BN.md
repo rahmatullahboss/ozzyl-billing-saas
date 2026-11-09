@@ -1,6 +1,6 @@
 # Ozzyl POS G01/G02 — Supplier, Purchase, Goods Receiving & Pack Conversion Contract
 **Date:** 2026-11-09 · **Base:** `origin/main@cce6bb3` · **Branch:** `task/pos-supplier-purchase-foundation-20261109`
-**State:** DESIGN + PURE DOMAIN CONVERSION IMPLEMENTATION ONLY. **No supplier API/UI/DB migration or live purchasing is active.**
+**State (2026-11-09 task branch):** Phase I supplier + purchase DRAFT schema/API/owner UI built and undergoing release gates. Goods receiving, supplier payable and physical stock posting remain NOT IMPLEMENTED. A task-branch code change alone is not live.
 Parent backlog: [73 — Universal Retail Gap Master](73-UNIVERSAL-RETAIL-GAP-MASTER-20261109-BN.md).
 
 ## Goal
@@ -36,10 +36,10 @@ Candidate next free forward SQL migration: `030_supplier_purchase_drafts.sql` (v
 - Cost per buying pack, landed freight and discounts need approved cost allocation/rounding policy before Phase III. No guessed margin/COGS.
 
 ## Implementation order and evidence
-1. This branch: pure pack conversion helper + tests, draft schema/API design. **No SQL migration included**.
-2. Phase I task branch: migration 030 (if still free), supplier/draft endpoints, owner-only UI and two-tenant PostgreSQL security tests.
+1. Foundation branch: pure pack conversion helper + tests. **Completed and saved** in `3323bb3`.
+2. Phase I current task branch: forward migration `030_supplier_purchase_drafts.sql`, Supplier CRUD, DRAFT create/list/detail, confirm/cancel, owner-only responsive UI and two-tenant PostgreSQL security tests. **QA PASS; release certification in progress.**
 3. Phase II task branch: idempotent receipt and stock movement with concurrency, purchase receiving UI and durable audit; full restore upgrade rehearsal.
 4. Phase III task branch: payable, partial settlement, vendor returns and report proof; reconcile with Expense/Bank before calling release-ready.
 5. Merge only each phase after local exact-commit tests, mandatory production backup/restore, independent security review, non-force integration; deploy with post-release smoke if safe.
 
-**Now-completed QA, not live feature:** `node --import tsx --test tests/purchase-pack-conversion.test.ts` **4/4 PASS**; `npm run typecheck` **PASS**. These do not establish any purchasing/receiving database capability.
+**Current QA:** `node --import tsx --test tests/purchase-pack-conversion.test.ts` **4/4 PASS**; `node --import tsx scripts/verify-weighted-stock-qa.mjs` **180 PASS, 7 SKIP, 0 FAIL** including Supplier/Purchase tenant/RBAC/atomic draft evidence and 030 double-migration; Chrome Supplier/Purchase owner UI batch 17 **PASS**. `npm run typecheck` and `npm run build` **PASS** before final review. **Still no stock receipt/AP**; phase I deployment must be verified separately.

@@ -1,0 +1,141 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import pg from 'pg';
+
+test('Supplier/Purchase Draft: tenant isolation, owner security, idempotency and zero stock/payments', {
+  skip:process.env.OZZYL_INTEGRATION_QA!=='1'
+},async()=>{
+  const {config}=await import('../src/config.js');
+  const ownerURL=new URL(config.ownerUrl),appURL=new URL(config.databaseUrl);
+  assert.equal(config.production,false);
+  for(const url of [ownerURL,appURL]){
+    assert.equal(url.hostname,'127.0.0.1');assert.equal(url.port,'55492');
+    assert.match(url.pathname,/^\/ozzyl_r08_qa_[a-f0-9]{16}$/);
+  }
+  assert.equal(ownerURL.pathname,appURL.pathname);
+  const {sessionTokenHash,cookieName}=await import('../src/auth.js');
+  const {buildApp}=await import('../src/app.js');
+  const ownerDB=new pg.Client({connectionString:ownerURL.toString()});
+  const runtimeDB=new pg.Client({connectionString:appURL.toString()});
+  await ownerDB.connect();await runtimeDB.connect();
+  const app=await buildApp();
+  await app.ready();
+  const suffix=randomUUID().replaceAll('-','').slice(0,12);
+  try{
+    async function mkUser(label:string){
+      const id=randomUUID(),token=randomUUID()+randomUUID();
+      await ownerDB.query("INSERT INTO users(id,email,display_name,password_hash,email_verified_at) VALUES($1,$2,$3,'TEST',now())",
+        [id,'purchase-'+suffix+'-'+label+'@example.invalid',label]);
+      await ownerDB.query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '2 hours')",
+        [sessionTokenHash(token),id]);
+      return {id,cookie:cookieName+'='+token};
+    }
+    async function mkShop(label:string,ownerId:string){
+      const id=randomUUID();
+      await ownerDB.query("INSERT INTO shops(id,slug,name,owner_user_id,active_until) VALUES($1,$2,$3,$4,now()+interval '30 days')",
+        [id,'purchase-'+suffix+'-'+label,label,ownerId]);
+      await ownerDB.query("INSERT INTO memberships(shop_id,user_id,role,active) VALUES($1,$2,'OWNER',true)",[id,ownerId]);
+      return id;
+    }
+    const oa=await mkUser('ownerA'),ob=await mkUser('ownerB'),cashier=await mkUser('cashier');
+    const a=await mkShop('shopA',oa.id),b=await mkShop('shopB',ob.id);
+    await ownerDB.query("INSERT INTO memberships(shop_id,user_id,role,active) VALUES($1,$2,'CASHIER',true)",[a,cashier.id]);
+    async function product(shopId:string,name:string,unitCode:'PCS'|'KG'){
+      const r=await ownerDB.query(`INSERT INTO catalog_products(shop_id,name,sku,unit_price_minor,
+        active,track_stock,stock_on_hand,unit_code) VALUES($1,$2,$3,1000,true,true,0,$4) RETURNING id`,
+        [shopId,name,name.replaceAll(' ','-'),unitCode]);
+      return r.rows[0].id as string;
+    }
+    const p=await product(a,'QA Dates '+suffix,'KG'),p2=await product(a,'QA Pieces '+suffix,'PCS'),
+      pb=await product(b,'QA Foreign '+suffix,'PCS');
+    const headers=(user:{cookie:string},key?:string)=>({
+      cookie:user.cookie,'x-ozzyl-client':'1',...(key?{'idempotency-key':key}:{})
+    });
+    const send=(user:{cookie:string},shop:string,method:'GET'|'POST'|'PATCH',route:string,body?:unknown,key?:string)=>
+      app.inject({method,url:'/api/shops/'+shop+route,headers:headers(user,key),...(body===undefined?{}:{payload:body as object})});
+    const supp={name:'খেজুর সরবরাহকারী '+suffix,phone:'01712345678',contact:null,address:null};
+    const noAuth=await app.inject({method:'GET',url:'/api/shops/'+a+'/suppliers'});
+    assert.equal(noAuth.statusCode,401,noAuth.body);
+    assert.equal((await send(cashier,a,'GET','/suppliers')).statusCode,403);
+    assert.equal((await send(oa,b,'GET','/suppliers')).statusCode,403);
+    const created=await send(oa,a,'POST','/suppliers',supp);
+    assert.equal(created.statusCode,201,created.body);
+    const supplierId=created.json().supplier.id as string;
+    assert.equal((await send(oa,a,'POST','/suppliers',supp)).statusCode,409);
+    const supplierForeign=await send(ob,b,'POST','/suppliers',{...supp,name:'অন্য দোকানের সরবরাহকারী'});
+    assert.equal(supplierForeign.statusCode,201,supplierForeign.body);
+    const list=await send(oa,a,'GET','/suppliers');
+    assert.equal(list.statusCode,200,list.body);
+    assert.deepEqual(list.json().suppliers.map((s:{id:string})=>s.id),[supplierId]);
+    assert.equal((await send(cashier,a,'PATCH','/suppliers/'+supplierId,{name:'Locked Supplier'})).statusCode,403);
+    const updated=await send(oa,a,'PATCH','/suppliers/'+supplierId,{phone:null});
+    assert.equal(updated.statusCode,200,updated.body);assert.equal(updated.json().supplier.phone,null);
+    // A supplier in another tenant can never be referenced by a Purchase Draft.
+    const draft={supplierId,reference:'QA-ORDER',note:null,
+      lines:[
+        {productId:p,packageLabel:'২৫ কেজি বস্তা',packQuantity:'2',contentQuantity:'25',unitCostMinor:400000},
+        {productId:p2,packageLabel:'১২ পিস কার্টন',packQuantity:'10',contentQuantity:'12',unitCostMinor:10000}
+      ]};
+    assert.equal((await send(oa,a,'POST','/purchases',{...draft,supplierId:supplierForeign.json().supplier.id},randomUUID())).statusCode,422);
+    assert.equal((await send(oa,a,'POST','/purchases',{...draft,lines:[{...draft.lines[0],productId:pb}]},randomUUID())).statusCode,422);
+    assert.equal((await send(oa,a,'POST','/purchases',{...draft,lines:[draft.lines[0],draft.lines[0]]},randomUUID())).statusCode,422);
+    assert.equal((await send(oa,a,'POST','/purchases',{...draft,lines:[{...draft.lines[0],packQuantity:'0.0001'}]},randomUUID())).statusCode,422);
+    assert.equal((await send(cashier,a,'POST','/purchases',draft,randomUUID())).statusCode,403);
+    assert.equal((await send(oa,b,'POST','/purchases',draft,randomUUID())).statusCode,403);
+    assert.equal((await send(oa,a,'POST','/purchases',draft)).statusCode,422);
+    const key=randomUUID();
+    const pair=await Promise.all([send(oa,a,'POST','/purchases',draft,key),send(oa,a,'POST','/purchases',draft,key)]);
+    assert.deepEqual(pair.map(x=>x.statusCode).sort(),[200,201],pair.map(x=>x.body).join('\n'));
+    assert.equal(pair[0].json().orderId,pair[1].json().orderId);
+    const orderId=pair[0].json().orderId as string;
+    assert.equal(pair[0].json().totalMinor,'900000','2 sacks at ৳4000 + 10 cartons at ৳100 = ৳9000');
+    const full=await send(oa,a,'GET','/purchases/'+orderId);
+    assert.equal(full.statusCode,200,full.body);
+    assert.equal(full.json().order.status,'DRAFT');
+    assert.deepEqual(full.json().order.lines.map((x:{orderedBaseUnits:string})=>x.orderedBaseUnits),['50000','120']);
+    assert.equal((await send(oa,a,'POST','/purchases',{...draft,reference:'CHANGED'},key)).statusCode,409);
+    assert.equal((await send(cashier,a,'GET','/purchases/'+orderId)).statusCode,403);
+    assert.equal((await send(ob,b,'GET','/purchases/'+orderId)).statusCode,404);
+    assert.equal((await send(oa,a,'GET','/purchases')).statusCode,200);
+    const confirmed=await send(oa,a,'POST','/purchases/'+orderId+'/confirm',{});
+    assert.equal(confirmed.statusCode,200,confirmed.body);
+    assert.equal(confirmed.json().status,'ORDERED');
+    assert.equal((await send(oa,a,'POST','/purchases/'+orderId+'/confirm',{})).json().replayed,true);
+    assert.equal((await send(oa,a,'POST','/purchases/'+orderId+'/cancel',{})).statusCode,409);
+    const key2=randomUUID();
+    const disposable=await send(oa,a,'POST','/purchases',{...draft,reference:'TO CANCEL'},key2);
+    assert.equal(disposable.statusCode,201,disposable.body);
+    const cancel=await send(oa,a,'POST','/purchases/'+disposable.json().orderId+'/cancel',{});
+    assert.equal(cancel.statusCode,200,cancel.body);
+    assert.equal((await send(oa,a,'POST','/purchases/'+disposable.json().orderId+'/cancel',{})).json().replayed,true);
+    const paused=await send(oa,a,'POST','/purchases',{...draft,reference:'SUPPLIER PAUSED'},randomUUID());
+    assert.equal(paused.statusCode,201,paused.body);
+    assert.equal((await send(oa,a,'PATCH','/suppliers/'+supplierId,{active:false})).statusCode,200);
+    assert.equal((await send(oa,a,'POST','/purchases/'+paused.json().orderId+'/confirm',{})).statusCode,409,
+      'Disabled supplier cannot have a new purchase confirmed');
+    assert.equal((await send(oa,a,'PATCH','/suppliers/'+supplierId,{active:true})).statusCode,200);
+    assert.equal((await send(oa,a,'POST','/purchases/'+paused.json().orderId+'/confirm',{})).statusCode,200);
+    // A draft/confirmation/cancel is NEVER a goods receipt, payment, expense or stock movement.
+    const balance=await ownerDB.query(
+      'SELECT id,stock_on_hand::int AS stock FROM catalog_products WHERE shop_id=$1 AND id=ANY($2::uuid[]) ORDER BY id',
+      [a,[p,p2]]);
+    assert.ok(balance.rows.every(x=>x.stock===0));
+    assert.equal((await ownerDB.query('SELECT count(*)::int AS n FROM stock_movements WHERE shop_id=$1',[a])).rows[0].n,0);
+    assert.equal((await ownerDB.query('SELECT count(*)::int AS n FROM expenses WHERE shop_id=$1',[a])).rows[0].n,0);
+    assert.equal((await ownerDB.query('SELECT count(*)::int AS n FROM invoice_payments WHERE shop_id=$1',[a])).rows[0].n,0);
+    assert.equal((await ownerDB.query('SELECT count(*)::int AS n FROM purchase_order_lines WHERE shop_id=$1',[a])).rows[0].n,6);
+    // Confirm runtime role cannot bypass FORCE RLS or mutate immutable purchase order lines.
+    await runtimeDB.query('BEGIN');
+    try{
+      await runtimeDB.query("SELECT set_config('app.shop_id',$1,true)",[b]);
+      const hidden=await runtimeDB.query('SELECT count(*)::int AS n FROM purchase_orders WHERE id=$1',[orderId]);
+      assert.equal(hidden.rows[0].n,0);
+      await assert.rejects(runtimeDB.query("UPDATE purchase_order_lines SET line_total_minor=1 WHERE shop_id=$1",[a]),/permission denied/);
+    }finally{await runtimeDB.query('ROLLBACK').catch(()=>undefined);}
+    await ownerDB.query('UPDATE memberships SET active=false WHERE shop_id=$1 AND user_id=$2',[a,oa.id]);
+    assert.equal((await send(oa,a,'POST','/suppliers',{...supp,name:'Blocked New Supplier'})).statusCode,403);
+  }finally{
+    await app.close();await ownerDB.end();await runtimeDB.end();
+  }
+});

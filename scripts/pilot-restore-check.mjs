@@ -50,6 +50,17 @@ try{
   const rls=run(['exec',name,'psql','-U','ozzyl_owner','-d','ozzyl_billing','-tA','-c',
     "SELECT count(*) FILTER(WHERE relrowsecurity AND relforcerowsecurity) FROM pg_class WHERE relname IN ('invoices','invoice_lines','invoice_payments','idempotency_keys','audit_events','catalog_products','expense_categories','expenses','expense_payments','customers')"]);
   if(rls!==String(expectedRls))throw new Error('Financial forced RLS policies not preserved');
+  // 030 is an additive, post-2026-11-09 purchase-draft release. Old backups may
+  // legitimately predate it; once any purchase table exists all 3 must be FORCE RLS.
+  const purchaseSchema=run(['exec',name,'psql','-U','ozzyl_owner','-d','ozzyl_billing','-tA','-c',
+    "SELECT count(*)::text||':'||count(*) FILTER(WHERE relrowsecurity AND relforcerowsecurity)::text FROM pg_class WHERE relkind='r' AND relname IN ('retail_suppliers','purchase_orders','purchase_order_lines')"]);
+  if(purchaseSchema!=='0:0'&&purchaseSchema!=='3:3')
+    throw new Error('Supplier/Purchase tables missing or restored without FORCE RLS');
+  if(purchaseSchema==='3:3'){
+    const purchaseIntegrity=run(['exec',name,'psql','-U','ozzyl_owner','-d','ozzyl_billing','-tA','-c',
+      "SELECT NOT EXISTS(SELECT 1 FROM purchase_orders o LEFT JOIN retail_suppliers s ON s.shop_id=o.shop_id AND s.id=o.supplier_id WHERE s.id IS NULL)"]);
+    if(purchaseIntegrity!=='t')throw new Error('Supplier/Purchase tenant FK integrity missing');
+  }
   if(customerPresent){
     const customerRls=run(['exec',name,'psql','-U','ozzyl_owner','-d','ozzyl_billing','-tA','-c',
       "SELECT count(*)=1 AND bool_and(relrowsecurity AND relforcerowsecurity) FROM pg_class WHERE relname='customers'"]);

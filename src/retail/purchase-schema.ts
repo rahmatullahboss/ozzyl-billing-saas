@@ -1,0 +1,54 @@
+import {z} from 'zod';
+import {convertPurchasePack} from '../../shared/purchase-pack-conversion.js';
+
+export const purchaseShopId=z.string().uuid();
+export const supplierInput=z.object({
+  name:z.string().trim().min(2).max(160),
+  phone:z.string().trim().min(5).max(45).nullable().default(null),
+  contact:z.string().trim().max(120).nullable().default(null),
+  address:z.string().trim().max(260).nullable().default(null)
+}).strict();
+export const supplierUpdate=z.object({
+  name:z.string().trim().min(2).max(160).optional(),
+  phone:z.string().trim().min(5).max(45).nullable().optional(),
+  contact:z.string().trim().max(120).nullable().optional(),
+  address:z.string().trim().max(260).nullable().optional(),
+  active:z.boolean().optional()
+}).strict().refine(x=>Object.keys(x).length>0);
+const amount=z.number().int().safe().min(0).max(10_000_000_000);
+const packCount=z.string().regex(/^(?:0|[1-9][0-9]{0,6})(?:\.[0-9]{1,3})?$/);
+const contentCount=packCount;
+export const purchaseDraftLine=z.object({
+  productId:z.string().uuid(),
+  packageLabel:z.string().trim().min(1).max(80),
+  packQuantity:packCount,
+  contentQuantity:contentCount,
+  unitCostMinor:amount
+}).strict();
+export const purchaseDraftInput=z.object({
+  supplierId:z.string().uuid(),
+  reference:z.string().trim().max(80).nullable().default(null),
+  note:z.string().trim().max(300).nullable().default(null),
+  lines:z.array(purchaseDraftLine).min(1).max(50)
+}).strict();
+export const purchaseListQuery=z.object({
+  status:z.enum(['DRAFT','ORDERED','PART_RECEIVED','RECEIVED','CANCELLED']).optional(),
+  limit:z.coerce.number().int().min(1).max(100).default(30),
+  offset:z.coerce.number().int().min(0).max(10000).default(0)
+}).strict();
+export const supplierListQuery=z.object({
+  search:z.string().trim().max(100).default(''),
+  includeInactive:z.enum(['true','false']).default('false')
+}).strict();
+export const idempotencyKey=/^[A-Za-z0-9_-]{16,100}$/;
+
+export function purchaseLineAmounts(item:z.infer<typeof purchaseDraftLine>,unitCode:Parameters<typeof convertPurchasePack>[0]['unitCode']){
+  const converted=convertPurchasePack({
+    unitCode,contentQuantity:item.contentQuantity,packQuantity:item.packQuantity
+  });
+  const [whole,frac='']=item.packQuantity.split('.');
+  const packMills=BigInt(whole)*1000n+BigInt(frac.padEnd(3,'0'));
+  const total=(BigInt(item.unitCostMinor)*packMills+500n)/1000n; // nearest poisha, ties up
+  if(total>BigInt(Number.MAX_SAFE_INTEGER))throw Error('PURCHASE_MONEY_OVERFLOW');
+  return {...converted,lineTotalMinor:Number(total)};
+}

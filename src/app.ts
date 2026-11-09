@@ -35,6 +35,7 @@ import {registerStaffLifecycleRoutes} from './retail/staff-lifecycle-routes.js';
 import {registerTaxRoutes} from './retail/tax-routes.js';
 import {registerRetailRefundRoutes} from './retail/refund-routes.js';
 import {registerRetailAnalyticsRoutes} from './retail/analytics-routes.js';
+import {registerSupplierPurchaseRoutes} from './retail/purchase-routes.js';
 import {TaxConfirmationSchema} from './retail/tax-schema.js';
 import {calculateBillDiscount,DiscountError} from './bill-discount.js';
 import {reportMinor} from './report-money.js';
@@ -295,6 +296,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   await registerTaxRoutes(app);
   registerRetailRefundRoutes(app);
   registerRetailAnalyticsRoutes(app);
+  registerSupplierPurchaseRoutes(app);
   registerCustomerRoutes(app,{requireShop,requireActive});
   app.get('/api/ready', async (_request,reply)=>{
     try {
