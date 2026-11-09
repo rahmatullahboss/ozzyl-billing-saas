@@ -22,7 +22,7 @@ let created=false;
 function run(command,args){
   const r=spawnSync(command,args,{cwd:process.cwd(),env,encoding:'utf8',timeout:90000,maxBuffer:12*1024*1024});
   const logs=(r.stdout||'')+'\n'+(r.stderr||'');
-  const tail=logs.split('\n').slice(-95).join('\n');
+  const tail=logs.split('\n').slice(-230).join('\n');
   console.log(tail.replace(/postgres(?:ql)?:\/\/[^\s]+/g,'[redacted connection]'));
   if(r.error||r.status!==0)throw Error('QA_FAIL '+command+' status '+r.status+' '+(r.error?.message||''));
 }
