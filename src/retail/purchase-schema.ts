@@ -68,3 +68,13 @@ export const supplierPaymentInput=z.object({
   method:z.enum(['CASH','MANUAL_MOBILE','MANUAL_BANK']),
   reference:z.string().trim().min(1).max(120).nullable().default(null)
 }).strict();
+
+/** Physical stock supplier return, restricted to still-unpaid purchase credit.
+ * Values are exact canonical base units (PCS/gram/ml/centimetre) as integers.
+ */
+export const supplierReturnInput=z.object({
+  purchaseReceiptLineId:z.string().uuid(),
+  returnBaseUnits:z.string().regex(/^[1-9][0-9]{0,9}$/),
+  reason:z.string().trim().min(5).max(300),
+  reference:z.string().trim().min(1).max(120).nullable().default(null)
+}).strict();
