@@ -16,7 +16,14 @@ export async function attributePostedCashPayment(
     "SELECT id FROM cash_shifts WHERE shop_id=$1 AND cashier_user_id=$2 AND status='OPEN' FOR UPDATE",
     [shopId,cashierUserId]);
   if(!shift.rowCount){
-    // Durable unassigned notice, not fictional assignment to a closed shift.
+    // Cash Shift is opt-in. No extra audit write for a cashier who has never
+    // opened a drawer; preserve fast legacy CASH checkout.
+    const optedIn=await tx.query(`SELECT EXISTS(
+      SELECT 1 FROM cash_shifts WHERE shop_id=$1 AND cashier_user_id=$2
+    ) AS enabled`,[shopId,cashierUserId]);
+    if(!optedIn.rows[0]?.enabled)return {shiftId:null,unassigned:false};
+    // Previously opted-in cashiers with a CLOSED drawer require durable
+    // unassigned evidence; never backdate cash into the old closed shift.
     await tx.query(`INSERT INTO audit_events(shop_id,user_id,action,target_id,detail)
       VALUES($1,$2,'CASH_DRAWER_UNASSIGNED',$3,$4::jsonb)`,
       [shopId,cashierUserId,paymentId,JSON.stringify({kind,amountMinor:amount.toString(),
