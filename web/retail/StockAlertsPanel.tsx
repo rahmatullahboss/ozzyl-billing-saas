@@ -4,6 +4,7 @@ import type {
   StockAlertProduct,StockAlertPageResponse,StockAlertSettingsResponse,StockDamageResponse
 } from '../../src/retail/stock-alert-schema.js';
 import './stock-alerts.css';
+import {useLanguage} from '../i18n.js';
 import {quantityToBaseUnits,baseUnitsToQuantity,formatStockQuantity,UNIT_SCALE,UNIT_LABEL,type UnitCode} from '../../shared/quantity-units.js';
 
 type PanelProps={
@@ -27,6 +28,7 @@ const size=50;
 const stockUnit=(p?:{unitCode?:UnitCode}):UnitCode=>p?.unitCode??'PCS';
 
 export function StockAlertsPanel({shopId,onOpenStockAdjustment,onStockChange}:PanelProps){
+  const {t,number}=useLanguage();
   const [tab,setTab]=useState<'alerts'|'settings'|'damage'>('alerts');
   const [alerts,setAlerts]=useState<StockAlertPageResponse|null>(null);
   const [settings,setSettings]=useState<StockAlertSettingsResponse|null>(null);
@@ -66,24 +68,24 @@ export function StockAlertsPanel({shopId,onOpenStockAdjustment,onStockChange}:Pa
     if(!editing)return;
     let min:number;
     try{min=quantityToBaseUnits(minPieces,stockUnit(editing));}
-    catch{setError('সর্বনিম্ন স্টক নির্ধারিত এককে সঠিক পরিমাণ দিন');return;}
+    catch{setError(t('stock.invalidMin'));return;}
     setSaving(true);setError('');setNotice('');
     try{
       await call(base(shopId)+'/products/'+editing.id+'/stock-alert','PATCH',{
         minStockPieces:min,lowStockEnabled:enabled
       });
-      setEditing(null);await reload();setNotice('সর্বনিম্ন স্টকের সতর্কতা সেভ হয়েছে।');
+      setEditing(null);await reload();setNotice(t('stock.savedMin'));
     }catch(e){setError((e as Error).message);}
     finally{setSaving(false);}
   }
   async function submitDamage(e:React.FormEvent){
     e.preventDefault();
     const damaged=products.find(p=>p.id===damageProduct);
-    if(!damaged){setError('পণ্য নির্বাচন করুন');return;}
+    if(!damaged){setError(t('stock.needProduct'));return;}
     let q:number;
     try{q=quantityToBaseUnits(quantity,stockUnit(damaged));if(q<=0)throw Error('INVALID_QUANTITY');}
-    catch{setError('ক্ষতির পরিমাণ নির্বাচিত এককে সঠিক ধনাত্মক সংখ্যা দিন');return;}
-    if(reason.trim().length<3||reason.trim().length>300){setError('ক্ষতির কারণ ৩–৩০০ অক্ষরে লিখুন');return;}
+    catch{setError(t('stock.invalidQty'));return;}
+    if(reason.trim().length<3||reason.trim().length>300){setError(t('stock.invalidReason'));return;}
     const body={quantity:q,reason:reason.trim()};
     const pending=pendingDamage.current;
     if(!pending||pending.productId!==damageProduct||JSON.stringify(pending.body)!==JSON.stringify(body)){
@@ -97,87 +99,87 @@ export function StockAlertsPanel({shopId,onOpenStockAdjustment,onStockChange}:Pa
       pendingDamage.current=null;
       setReason('');setQuantity('1');
       await reload();onStockChange?.();
-      setNotice(result.replayed?'পূর্বের ক্ষতির অনুরোধ নিশ্চিত হয়েছে; নতুন করে স্টক কমেনি।':`ক্ষতির হিসাব সেভ হয়েছে। অবশিষ্ট ${formatStockQuantity(result.afterPieces,stockUnit(damaged))}।`);
+      setNotice(result.replayed?t('stock.damageReplay'):t('stock.damageSaved')+' '+formatStockQuantity(result.afterPieces,stockUnit(damaged)));
     }catch(e){setError((e as Error).message);}
     finally{setSaving(false);}
   }
   const maxAlertsPage=Math.max(1,Math.ceil((alerts?.count??0)/size));
   const maxSettingsPage=Math.max(1,Math.ceil((settings?.total??0)/size));
-  return <section className="stock-intelligence" aria-label="স্টক সতর্কতা ও ক্ষতির হিসাব">
+  return <section className="stock-intelligence" aria-label={t('stock.title')}>
     <header className="stock-intelligence-header">
-      <div><span className="stock-intelligence-eyebrow">INVENTORY CONTROL</span>
-        <h2>স্টক সতর্কতা ও ক্ষতির হিসাব</h2>
-        <p>সংরক্ষিত স্টক থেকে সতর্কতা দেখুন এবং ক্ষতিগ্রস্ত পণ্য আলাদাভাবে নথিভুক্ত করুন।</p>
+      <div><span className="stock-intelligence-eyebrow">{t('stock.eyebrow')}</span>
+        <h2>{t('stock.title')}</h2>
+        <p>{t('stock.intro')}</p>
       </div>
-      <button className="stock-intelligence-refresh" type="button" onClick={()=>void reload()} disabled={loading||saving}><RefreshCw size={17}/>{loading?'লোড হচ্ছে…':'রিফ্রেশ'}</button>
+      <button className="stock-intelligence-refresh" type="button" onClick={()=>void reload()} disabled={loading||saving}><RefreshCw size={17}/>{t(loading?'stock.loading':'common.refresh')}</button>
     </header>
     <div className="stock-intelligence-summary" aria-live="polite">
-      <AlertTriangle size={22}/><div><strong>{alerts?.count??'—'}</strong><span>টি পণ্যে স্টক কম</span></div>
-      <small>শুধু Tracking ON ও সতর্কতা চালু থাকা পণ্য</small>
+      <AlertTriangle size={22}/><div><strong>{alerts?.count===undefined?'—':number(alerts.count)}</strong><span>{t('stock.lowCount')}</span></div>
+      <small>{t('stock.tracked')}</small>
     </div>
-    <nav className="stock-intelligence-tabs" aria-label="স্টক ম্যানেজমেন্ট">
-      <button type="button" aria-current={tab==='alerts'?'page':undefined} onClick={()=>setTab('alerts')}><AlertTriangle size={16}/>সতর্কতা</button>
-      <button type="button" aria-current={tab==='settings'?'page':undefined} onClick={()=>setTab('settings')}><SlidersHorizontal size={16}/>সীমা নির্ধারণ</button>
-      <button type="button" aria-current={tab==='damage'?'page':undefined} onClick={()=>setTab('damage')}><PackageMinus size={16}/>ক্ষতির হিসাব</button>
+    <nav className="stock-intelligence-tabs" aria-label={t('stock.nav')}>
+      <button type="button" aria-current={tab==='alerts'?'page':undefined} onClick={()=>setTab('alerts')}><AlertTriangle size={16}/>{t('stock.alerts')}</button>
+      <button type="button" aria-current={tab==='settings'?'page':undefined} onClick={()=>setTab('settings')}><SlidersHorizontal size={16}/>{t('stock.thresholds')}</button>
+      <button type="button" aria-current={tab==='damage'?'page':undefined} onClick={()=>setTab('damage')}><PackageMinus size={16}/>{t('stock.damage')}</button>
     </nav>
     {error&&<p role="alert" className="stock-intelligence-error">{error}</p>}
     {notice&&<p role="status" className="stock-intelligence-success"><CheckCircle2 size={16}/>{notice}</p>}
     {tab==='alerts'&&<div className="stock-intelligence-list">
-      {!alerts?.alerts.length&&!loading&&<p className="stock-intelligence-empty"><CheckCircle2 size={23}/>বর্তমানে কোনো Low Stock সতর্কতা নেই।</p>}
+      {!alerts?.alerts.length&&!loading&&<p className="stock-intelligence-empty"><CheckCircle2 size={23}/>{t('stock.noLow')}</p>}
       {alerts?.alerts.map(p=><article key={p.id} className="stock-intelligence-item">
-        <div><strong>{p.name}</strong><small>{p.sku||p.barcodeCode}{p.active?'':' · নিষ্ক্রিয় পণ্য'}</small></div>
-        <div className="stock-intelligence-numbers"><span>বর্তমান <b>{formatStockQuantity(p.stockOnHand,stockUnit(p))}</b></span><span>সীমা <b>{formatStockQuantity(p.minStockPieces,stockUnit(p))}</b></span></div>
+        <div><strong>{p.name}</strong><small>{p.sku||p.barcodeCode}{p.active?'':' · '+t('stock.inactive')}</small></div>
+        <div className="stock-intelligence-numbers"><span>{t('stock.current')} <b>{formatStockQuantity(p.stockOnHand,stockUnit(p))}</b></span><span>{t('stock.limit')} <b>{formatStockQuantity(p.minStockPieces,stockUnit(p))}</b></span></div>
         <div className="stock-intelligence-actions">
-          <button type="button" onClick={()=>onOpenStockAdjustment(p.id)}>স্টক সমন্বয়</button>
-          <button type="button" onClick={()=>beginThreshold(p)}>সীমা বদলান</button>
+          <button type="button" onClick={()=>onOpenStockAdjustment(p.id)}>{t('stock.adjust')}</button>
+          <button type="button" onClick={()=>beginThreshold(p)}>{t('stock.changeLimit')}</button>
         </div>
       </article>)}
       {maxAlertsPage>1&&<div className="stock-intelligence-pagination">
-        <button type="button" disabled={alertPage===1} onClick={()=>setAlertPage(p=>p-1)}>আগের</button>
+        <button type="button" disabled={alertPage===1} onClick={()=>setAlertPage(p=>p-1)}>{t('stock.prev')}</button>
         <span>{alertPage} / {maxAlertsPage}</span>
-        <button type="button" disabled={alertPage>=maxAlertsPage} onClick={()=>setAlertPage(p=>p+1)}>পরের</button>
+        <button type="button" disabled={alertPage>=maxAlertsPage} onClick={()=>setAlertPage(p=>p+1)}>{t('stock.next')}</button>
       </div>}
     </div>}
     {tab==='settings'&&<>
-      <label className="stock-intelligence-search"><Search size={17}/><input value={search} onChange={e=>{setSearch(e.target.value);setSettingsPage(1);}} placeholder="পণ্য, SKU বা বারকোড খুঁজুন"/></label>
+      <label className="stock-intelligence-search"><Search size={17}/><input value={search} onChange={e=>{setSearch(e.target.value);setSettingsPage(1);}} placeholder={t('stock.search')}/></label>
       <div className="stock-intelligence-list">
         {products.map(p=><article key={p.id} className="stock-intelligence-item">
-          <div><strong>{p.name}</strong><small>{p.sku||p.barcodeCode} · {p.trackStock?'Tracking ON':'Tracking OFF'}</small></div>
-          <div className="stock-intelligence-numbers"><span>স্টক <b>{formatStockQuantity(p.stockOnHand,stockUnit(p))}</b></span><span>সীমা <b>{formatStockQuantity(p.minStockPieces,stockUnit(p))}</b></span><span>{p.lowStockEnabled?'সতর্কতা ON':'সতর্কতা OFF'}</span></div>
-          <button type="button" onClick={()=>beginThreshold(p)}>কনফিগার করুন</button>
+          <div><strong>{p.name}</strong><small>{p.sku||p.barcodeCode} · {t(p.trackStock?'stock.trackingOn':'stock.trackingOff')}</small></div>
+          <div className="stock-intelligence-numbers"><span>{t('labels.stock')} <b>{formatStockQuantity(p.stockOnHand,stockUnit(p))}</b></span><span>{t('stock.limit')} <b>{formatStockQuantity(p.minStockPieces,stockUnit(p))}</b></span><span>{t(p.lowStockEnabled?'stock.alertOn':'stock.alertOff')}</span></div>
+          <button type="button" onClick={()=>beginThreshold(p)}>{t('stock.configure')}</button>
         </article>)}
-        {!products.length&&!loading&&<p className="stock-intelligence-empty">এখানে কোনো পণ্য পাওয়া যায়নি।</p>}
+        {!products.length&&!loading&&<p className="stock-intelligence-empty">{t('stock.empty')}</p>}
         {maxSettingsPage>1&&<div className="stock-intelligence-pagination">
-          <button type="button" disabled={settingsPage===1} onClick={()=>setSettingsPage(p=>p-1)}>আগের</button>
+          <button type="button" disabled={settingsPage===1} onClick={()=>setSettingsPage(p=>p-1)}>{t('stock.prev')}</button>
           <span>{settingsPage} / {maxSettingsPage}</span>
-          <button type="button" disabled={settingsPage>=maxSettingsPage} onClick={()=>setSettingsPage(p=>p+1)}>পরের</button>
+          <button type="button" disabled={settingsPage>=maxSettingsPage} onClick={()=>setSettingsPage(p=>p+1)}>{t('stock.next')}</button>
         </div>}
       </div>
       {editing&&<form className="stock-intelligence-form" onSubmit={saveThreshold}>
-        <h3>{editing.name} — সতর্কতার সীমা</h3>
-        <label>সর্বনিম্ন স্টক ({UNIT_LABEL[stockUnit(editing)]})<input type="number" min="0" max={1000000000/UNIT_SCALE[stockUnit(editing)]} step={1/UNIT_SCALE[stockUnit(editing)]} required value={minPieces} onChange={e=>setMinPieces(e.target.value)}/></label>
-        <label className="stock-intelligence-check"><input type="checkbox" checked={enabled} onChange={e=>setEnabled(e.target.checked)}/>Low Stock সতর্কতা চালু করুন</label>
-        {!editing.trackStock&&<p className="stock-intelligence-hint">এই পণ্যের Tracking OFF। সেটিংস সেভ হবে, কিন্তু Tracking ON না করা পর্যন্ত সতর্কতা দেখাবে না।</p>}
+        <h3>{editing.name} — {t('stock.thresholdTitle')}</h3>
+        <label>{t('stock.min')} ({UNIT_LABEL[stockUnit(editing)]})<input type="number" min="0" max={1000000000/UNIT_SCALE[stockUnit(editing)]} step={1/UNIT_SCALE[stockUnit(editing)]} required value={minPieces} onChange={e=>setMinPieces(e.target.value)}/></label>
+        <label className="stock-intelligence-check"><input type="checkbox" checked={enabled} onChange={e=>setEnabled(e.target.checked)}/>{t('stock.enable')}</label>
+        {!editing.trackStock&&<p className="stock-intelligence-hint">{t('stock.disabledHint')}</p>}
         <div className="stock-intelligence-actions">
-          <button disabled={saving} type="submit"><Save size={16}/>{saving?'সেভ হচ্ছে…':'সেভ করুন'}</button>
-          <button type="button" disabled={saving} onClick={()=>setEditing(null)}>বাতিল</button>
+          <button disabled={saving} type="submit"><Save size={16}/>{t(saving?'bill.saving':'stock.save')}</button>
+          <button type="button" disabled={saving} onClick={()=>setEditing(null)}>{t('stock.cancel')}</button>
         </div>
       </form>}
     </>}
     {tab==='damage'&&<form className="stock-intelligence-form" onSubmit={submitDamage}>
-      <h3><ShieldAlert size={18}/>ক্ষতিগ্রস্ত পণ্য বাদ দিন</h3>
-      <p>শুধু ট্র্যাক করা পণ্য থেকে নির্বাচিত একক অনুযায়ী স্টক কমবে। প্রতিটি ক্ষতি অপরিবর্তনীয় Stock History ও Audit-এ সংরক্ষিত হবে।</p>
-      <label>পণ্য খুঁজুন<input value={search} onChange={e=>{setSearch(e.target.value);setSettingsPage(1);}} placeholder="নাম, SKU বা বারকোড"/></label>
-      <label>পণ্য নির্বাচন
+      <h3><ShieldAlert size={18}/>{t('stock.damageTitle')}</h3>
+      <p>{t('stock.damageHelp')}</p>
+      <label>{t('stock.searchName')}<input value={search} onChange={e=>{setSearch(e.target.value);setSettingsPage(1);}} placeholder={t('stock.searchPlaceholder')}/></label>
+      <label>{t('stock.select')}
         <select required value={damageProduct} onChange={e=>setDamageProduct(e.target.value)}>
-          <option value="">পণ্য নির্বাচন করুন</option>
+          <option value="">{t('stock.selectPlaceholder')}</option>
           {products.filter(p=>p.trackStock).map(p=><option key={p.id} value={p.id}>{p.name} — {formatStockQuantity(p.stockOnHand,stockUnit(p))}</option>)}
         </select>
       </label>
-      <label>ক্ষতিগ্রস্ত পরিমাণ ({UNIT_LABEL[stockUnit(products.find(p=>p.id===damageProduct))]})<input type="number" min={1/UNIT_SCALE[stockUnit(products.find(p=>p.id===damageProduct))]} max={1000000000/UNIT_SCALE[stockUnit(products.find(p=>p.id===damageProduct))]} step={1/UNIT_SCALE[stockUnit(products.find(p=>p.id===damageProduct))]} value={quantity} required onChange={e=>setQuantity(e.target.value)}/></label>
-      <label>ক্ষতির কারণ<textarea required minLength={3} maxLength={300} value={reason} onChange={e=>setReason(e.target.value)} placeholder="যেমন: ভাঙা বা মেয়াদ শেষ"/></label>
-      <button type="submit" disabled={saving||!damageProduct}><PackageMinus size={17}/>{saving?'সেভ হচ্ছে…':'ক্ষতির হিসাব সেভ করুন'}</button>
-      {settings?.total!==undefined&&settings.total>settings.products.length&&<p className="stock-intelligence-hint">পণ্যের তালিকায় না পেলে ‘সীমা নির্ধারণ’ ট্যাবে সার্চ করুন।</p>}
+      <label>{t('stock.qty')} ({UNIT_LABEL[stockUnit(products.find(p=>p.id===damageProduct))]})<input type="number" min={1/UNIT_SCALE[stockUnit(products.find(p=>p.id===damageProduct))]} max={1000000000/UNIT_SCALE[stockUnit(products.find(p=>p.id===damageProduct))]} step={1/UNIT_SCALE[stockUnit(products.find(p=>p.id===damageProduct))]} value={quantity} required onChange={e=>setQuantity(e.target.value)}/></label>
+      <label>{t('stock.reason')}<textarea required minLength={3} maxLength={300} value={reason} onChange={e=>setReason(e.target.value)} placeholder={t('stock.reasonPlaceholder')}/></label>
+      <button type="submit" disabled={saving||!damageProduct}><PackageMinus size={17}/>{t(saving?'bill.saving':'stock.damageSave')}</button>
+      {settings?.total!==undefined&&settings.total>settings.products.length&&<p className="stock-intelligence-hint">{t('stock.searchHint')}</p>}
     </form>}
   </section>;
 }
