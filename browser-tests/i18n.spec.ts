@@ -6,7 +6,7 @@ test('public language switch updates landing copy and persists across reload and
   await page.getByRole('combobox',{name:'ভাষা'}).selectOption('en');
   await expect(page.locator('html')).toHaveAttribute('lang','en');
   await expect(page.getByRole('heading',{level:1})).toContainText('Simplify everyday billing.');
-  await expect(page.getByRole('link',{name:'Features',exact:true})).toBeVisible();
+  await expect(page.getByRole('navigation',{name:'Main navigation'}).getByRole('link',{name:'Features',exact:true})).toBeVisible();
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('lang','en');
   await expect(page.getByRole('heading',{level:1})).toContainText('Simplify everyday billing.');
