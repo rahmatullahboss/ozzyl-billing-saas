@@ -51,9 +51,12 @@ async function main(){
   try{
     await admin.query('CREATE DATABASE "'+name+'"');
     created=true;
+    process.stdout.write('LOCAL QA disposable database '+name+' created (owner/app role only until migration)\n');
     // Focused product/UX browser smoke uses dedicated catalog DB assertions.
     // General and tracked release modes still run the complete backend suite.
-    const focusedUiQa=['product','ux','barcode','i18n'].includes(process.env.OZZYL_RETAIL_BROWSER_QA??'');
+    const focusedUiQa=['product','ux','barcode','i18n','browser'].includes(process.env.OZZYL_RETAIL_BROWSER_QA??'');
+    if(process.env.OZZYL_RETAIL_BROWSER_QA==='browser')
+      process.stdout.write('FOCUSED BROWSER QA: complete native tests must be certified separately; running catalog/restore checks only\n');
     // Optional complete native QA sharding: exactly six disjoint test-file subsets,
     // each running on its own isolated PostgreSQL database under the same RLS guards.
     // Default runner behavior is unchanged. The six shards cover every *.test.ts.
@@ -92,7 +95,7 @@ async function main(){
         await admin.query('GRANT ozzyl_cash_refund_executor TO "'+login+'"');
       }
     }
-    if(['1','tracked','product','ux','barcode','i18n'].includes(process.env.OZZYL_RETAIL_BROWSER_QA??'')){
+    if(['1','tracked','product','ux','barcode','i18n','browser'].includes(process.env.OZZYL_RETAIL_BROWSER_QA??'')){
       const apiPort=await freeLocalPort(),webPort=await freeLocalPort();
       if(apiPort===webPort)throw Error('QA ports must be distinct');
       const browserEnv={...env,API_PORT:String(apiPort),WEB_PORT:String(webPort),
@@ -127,8 +130,8 @@ async function main(){
       const selectedBatch=process.env.OZZYL_RETAIL_BATCH;
       const chosenBatches=selectedBatch ? (()=>{
         const number=Number(selectedBatch);
-        if(process.env.OZZYL_RETAIL_BROWSER_QA!=='1'||!Number.isInteger(number)||number<1||number>browserBatches.length)
-          throw Error('OZZYL_RETAIL_BATCH must be a valid 1-based browser batch in OZZYL_RETAIL_BROWSER_QA=1 mode');
+        if(!['1','browser'].includes(process.env.OZZYL_RETAIL_BROWSER_QA??'')||!Number.isInteger(number)||number<1||number>browserBatches.length)
+          throw Error('OZZYL_RETAIL_BATCH requires 1-based batch in OZZYL_RETAIL_BROWSER_QA=1 or browser mode');
         return [browserBatches[number-1]];
       })() : browserBatches;
       for(const files of chosenBatches){
