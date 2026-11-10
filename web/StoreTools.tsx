@@ -4,6 +4,7 @@ import {Check,ImagePlus,PackagePlus,Save,Search,RotateCcw,Palette,Barcode,Boxes,
 import {formatBDT,takaToMinor} from '../src/money.js';
 import {quantityToBaseUnits,formatStockQuantity,UNIT_LABEL,type UnitCode} from '../shared/quantity-units.js';
 import {InvoicePaper,InvoiceTemplateGallery,previewInvoice} from './InvoiceTemplates.js';
+import {useLanguage} from './i18n.js';
 import {ProductImageEditor} from './retail/ProductImageEditor.js';
 import {ProductImageThumbnail} from './retail/ProductImageThumbnail.js';
 import {defaultPrinterForPaper,papersForPrinter,resolvedPreferences,resolvedTemplateForPaper,type PrintTemplateId,type PrinterType,type TemplatePreferences} from '../shared/print-profile-contract.js';
@@ -344,6 +345,7 @@ async function processLogo(file:File){
   }finally{bitmap.close();}
 }
 export function BrandingSettings({shopId,onSaved}:{shopId:string;onSaved:(value:ShopBranding)=>void}){
+  const {t,language}=useLanguage();
   const [value,setValue]=useState<ShopBranding>({name:'',address:'',phone:'',footer:'ধন্যবাদ, আবার আসবেন।',logoDataUrl:null,defaultPaper:'POS80',defaultTemplate:'pos80_classic',
     printerType:'THERMAL',templatePreferences:{}});
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
@@ -380,56 +382,56 @@ export function BrandingSettings({shopId,onSaved}:{shopId:string;onSaved:(value:
         templatePreferences:{...value.templatePreferences,[value.defaultPaper]:template}};
       await storeFetch('/shops/'+shopId+'/receipt-settings','PUT',payload);
       setValue(payload);setSavedProfile({paper:payload.defaultPaper,template});
-      setNotice('দোকানের তথ্য ও প্রিন্ট সেটিংস সেভ হয়েছে।');onSaved(payload);
+      setNotice(t('branding.saved'));onSaved(payload);
     }catch(err){setError((err as Error).message);}
     finally{setBusy(false);}
   }
   async function submit(e:React.FormEvent){e.preventDefault();await saveSettings();}
   return <div className="store-tools-layout">
     <section className="panel store-tool-card">
-      <div className="tool-eyebrow"><ImagePlus size={17}/>দোকানের পরিচিতি ও বিল ডিজাইন</div>
-      <h2>দোকানের তথ্য</h2><p className="tool-muted">প্রিন্টের বিলের উপরে এগুলো দেখাবে।</p>
+      <div className="tool-eyebrow"><ImagePlus size={17}/>{t('branding.identity')}</div>
+      <h2>{t('branding.shopInfo')}</h2><p className="tool-muted">{t('branding.intro')}</p>
       {error&&<p role="alert" className="alert error">{error}</p>}
       {notice&&<p className="alert success">{notice}</p>}
       <form className="tool-fields" onSubmit={submit}>
-        <label>দোকানের নাম<input required maxLength={100} value={value.name} onChange={e=>change('name',e.target.value)}/></label>
-        <label>দোকানের ঠিকানা<textarea rows={2} maxLength={260} value={value.address} onChange={e=>change('address',e.target.value)} placeholder="রোড, এলাকা, জেলা"/></label>
-        <label>ফোন / যোগাযোগ<input maxLength={45} value={value.phone} onChange={e=>change('phone',e.target.value)} placeholder="+880…"/></label>
-        <label>বিলের শেষে বার্তা<input maxLength={160} value={value.footer} onChange={e=>change('footer',e.target.value)}/></label>
-        <label>দোকানের লোগো (PNG/JPG/WebP)<input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>void updateLogo(e)}/></label>
-        {value.logoDataUrl&&<div className="logo-control"><img src={value.logoDataUrl} alt="দোকানের লোগো"/><button type="button" className="secondary" onClick={()=>setValue(x=>({...x,logoDataUrl:null}))}>লোগো সরান</button></div>}
-        <button className="primary" disabled={busy}><Save size={17}/>{busy?'সেভ হচ্ছে…':'দোকানের তথ্য সেভ করুন'}</button>
+        <label>{t('branding.shopName')}<input required maxLength={100} value={value.name} onChange={e=>change('name',e.target.value)}/></label>
+        <label>{t('branding.address')}<textarea rows={2} maxLength={260} value={value.address} onChange={e=>change('address',e.target.value)} placeholder={t('branding.addressPlaceholder')}/></label>
+        <label>{t('branding.contact')}<input maxLength={45} value={value.phone} onChange={e=>change('phone',e.target.value)} placeholder="+880…"/></label>
+        <label>{t('branding.footer')}<input maxLength={160} value={value.footer} onChange={e=>change('footer',e.target.value)}/></label>
+        <label>{t('branding.logo')}<input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>void updateLogo(e)}/></label>
+        {value.logoDataUrl&&<div className="logo-control"><img src={value.logoDataUrl} alt={t('branding.logoAlt')}/><button type="button" className="secondary" onClick={()=>setValue(x=>({...x,logoDataUrl:null}))}>{t('branding.removeLogo')}</button></div>}
+        <button className="primary" disabled={busy}><Save size={17}/>{t(busy?'bill.saving':'branding.saveShop')}</button>
       </form>
     </section>
     <section className="panel store-tool-card">
-      <div className="tool-eyebrow"><Check size={17}/>বিলের হেডার প্রিভিউ</div>
+      <div className="tool-eyebrow"><Check size={17}/>{t('branding.preview')}</div>
       <div className="brand-preview">
-        {value.logoDataUrl?<img src={value.logoDataUrl} alt="লোগো প্রিভিউ"/>:<span className="brand-preview-placeholder">O</span>}
-        <h2>{value.name||'আপনার দোকান'}</h2>
+        {value.logoDataUrl?<img src={value.logoDataUrl} alt={t('branding.logoPreview')}/>:<span className="brand-preview-placeholder">O</span>}
+        <h2>{value.name||t('common.yourShop')}</h2>
         {value.address&&<p>{value.address}</p>}
-        {value.phone&&<p>ফোন: {value.phone}</p>}
+        {value.phone&&<p>{t('receipt.phone')}: {value.phone}</p>}
         <div className="brand-preview-rule"/>
         <p>INVOICE · #000001</p><strong>৳ 1,250.00</strong>
         <div className="brand-preview-rule"/><p>{value.footer}</p>
       </div>
-      <p className="tool-muted">রসিদের মূল ডিজাইন A4/A5/POS সাইজের সঙ্গে স্বয়ংক্রিয়ভাবে মানিয়ে নেবে। প্রিন্ট দেওয়ার সময় কাগজ নির্বাচন করতে পারবেন।</p>
+      <p className="tool-muted">{t('branding.previewDesc')}</p>
     </section>
     <section className="panel invoice-studio-settings">
-      <div className="print-profile-selector" aria-label="প্রিন্ট প্রোফাইল নির্বাচন">
+      <div className="print-profile-selector" aria-label={t('branding.printerSelect')}>
         <div><span className="tool-eyebrow"><Printer size={17}/> STEP 01 · PRINTER</span>
-          <h2>প্রিন্টারের ধরন নির্বাচন করুন</h2>
-          <p className="tool-muted">POS প্রিন্টার হলে শুধু ৫৮/৮০ মিমি ডিজাইন, সাধারণ প্রিন্টার হলে A5/A4/Letter ডিজাইন দেখাবে।</p>
+          <h2>{t('branding.printerSelect')}</h2>
+          <p className="tool-muted">{t('branding.printerDesc')}</p>
         </div>
         <div className="print-profile-selectors">
-          <label>প্রিন্টারের ধরন
-            <select aria-label="প্রিন্টারের ধরন" value={value.printerType??defaultPrinterForPaper(value.defaultPaper)}
+          <label>{t('branding.printerType')}
+            <select aria-label={t('branding.printerType')} value={value.printerType??defaultPrinterForPaper(value.defaultPaper)}
               onChange={e=>choosePrinter(e.target.value as PrinterType)}>
-              <option value="THERMAL">POS / থার্মাল প্রিন্টার</option>
-              <option value="PAGE">Normal / ইঙ্কজেট / লেজার প্রিন্টার</option>
+              <option value="THERMAL">{t('branding.thermal')}</option>
+              <option value="PAGE">{t('branding.page')}</option>
             </select>
           </label>
-          <label>কাগজের মাপ
-            <select aria-label="কাগজের মাপ" value={value.defaultPaper} onChange={e=>choosePaper(e.target.value as PrintPaper)}>
+          <label>{t('branding.paper')}
+            <select aria-label={t('branding.paper')} value={value.defaultPaper} onChange={e=>choosePaper(e.target.value as PrintPaper)}>
               {papersForPrinter(value.printerType??defaultPrinterForPaper(value.defaultPaper)).map(p=><option key={p} value={p}>{paperOptions.find(x=>x.value===p)?.label}</option>)}
             </select>
           </label>
@@ -438,20 +440,20 @@ export function BrandingSettings({shopId,onSaved}:{shopId:string;onSaved:(value:
       <InvoiceTemplateGallery paper={value.defaultPaper} selected={value.defaultTemplate}
         defaultValue={savedProfile.paper===value.defaultPaper?savedProfile.template:undefined} onSelect={chooseTemplate}/>
       <div className={'invoice-settings-preview invoice-paper-preview-'+value.defaultPaper}>
-        <div className="invoice-preview-toolbar"><div><h3>লাইভ প্রিভিউ · {value.defaultPaper}</h3>
-          <small>উদাহরণস্বরূপ বিল — আসল বিক্রির তথ্য নয়</small></div>
+        <div className="invoice-preview-toolbar"><div><h3>{t('branding.livePreview')} · {value.defaultPaper}</h3>
+          <small>{t('branding.sample')}</small></div>
           <span className="print-profile-preview-size">STEP 03 · LIVE PREVIEW</span>
         </div>
         <div className={'invoice-studio-preview-surface format-'+value.defaultPaper}>
           <InvoicePaper bill={{...previewInvoice,storeName:value.name||previewInvoice.storeName,storeAddress:value.address,storePhone:value.phone,storeLogoDataUrl:value.logoDataUrl,footer:value.footer}}
             template={value.defaultTemplate} paper={value.defaultPaper}/>
         </div>
-        <p className="invoice-preview-hint">প্রিভিউ বদলালে ডাটাবেজ আপডেট হবে না। কেবল নিচের সেভ বাটন চাপলেই ডিফল্ট পরিবর্তন হবে।</p>
+        <p className="invoice-preview-hint">{t('branding.previewNote')}</p>
       </div>
-      <div className="invoice-settings-actions"><small>বর্তমানে সেভ করা: {savedProfile.paper} · {savedProfile.template}। অন্য কাগজের পছন্দ অক্ষত থাকবে।</small>
-        <button type="button" className="primary" disabled={busy} onClick={()=>void saveSettings()}><Save size={16}/>{busy?'সেভ হচ্ছে…':'ডিফল্ট হিসেবে সেভ করুন'}</button></div>
+      <div className="invoice-settings-actions"><small>{t('branding.current')} {savedProfile.paper} · {savedProfile.template}. {t('branding.preferences')}</small>
+        <button type="button" className="primary" disabled={busy} onClick={()=>void saveSettings()}><Save size={16}/>{t(busy?'bill.saving':'branding.saveDefault')}</button></div>
     </section>
-    <React.Suspense fallback={<p role="status">ডিভাইস পরীক্ষার নির্দেশনা লোড হচ্ছে…</p>}>
+    <React.Suspense fallback={<p role="status">{t('branding.hardwareLoading')}</p>}>
       <HardwareSelfTest paper={value.defaultPaper}/>
     </React.Suspense>
   </div>;
