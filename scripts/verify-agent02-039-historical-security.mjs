@@ -48,7 +48,7 @@ const root=new URL(owner);root.pathname='/postgres';
 const ownerQa=new URL(owner);ownerQa.pathname='/'+dbName;
 const appQa=new URL(app);appQa.pathname='/'+dbName;
 const admin=new pg.Client({connectionString:root.toString()});
-let db,appDb,appDb2,created=false,step=0;
+let db,appDb,appDb2,httpApp,httpPool,created=false,step=0;
 const checks=[];
 function pass(test,data={}){checks.push(test);console.log(JSON.stringify({test,status:'PASS',...data}));}
 async function one(sql,params=[]){return (await db.query(sql,params)).rows[0];}
@@ -323,6 +323,56 @@ try{
  assert.deepEqual(await snapshot(),moneyBefore,'supplier note/receipt changed original money/history');
  pass('forged_allocation_receivable_note_duplicate_cross_tenant_and_concurrent_receipts_denied',
   {duplicateNoteSqlstate:'23505',overReceiptSqlstate:'23514',raceSuccessful:1,raceRejected:1});
+ // Mixed payment-versus-return HTTP race on the SAME payable: lock/serializability gate.
+ const racing=await seedPurchase(a,'payment-return-race',1000,0,[]);
+ process.env.NODE_ENV='test';
+ process.env.DATABASE_URL=appQa.toString();
+ process.env.DATABASE_OWNER_URL=ownerQa.toString();
+ process.env.DATABASE_APP_PASSWORD=app.password;
+ process.env.CASH_REFUND_DATABASE_URL='';
+ process.env.ENABLE_LOCAL_SIGNUP='true';
+ const {sessionTokenHash,cookieName}=await import('../src/auth.js');
+ const token=randomUUID()+randomUUID();
+ await db.query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '1 hour')",
+  [sessionTokenHash(token),a.user]);
+ const {buildApp}=await import('../src/app.js');
+ const {pool}=await import('../src/db.js');httpPool=pool;
+ httpApp=await buildApp();await httpApp.ready();
+ const req=(route,body)=>httpApp.inject({
+  method:'POST',url:'/api/shops/'+a.shop+route,
+  headers:{cookie:cookieName+'='+token,'x-ozzyl-client':'1','idempotency-key':randomUUID()},
+  payload:body
+ });
+ const [payRace,returnRace]=await Promise.all([
+  req('/purchase-payables/'+racing.payable+'/payments',{
+   amountMinor:850,method:'MANUAL_BANK',reference:'A02-MIXED-RACE-PAY'
+  }),
+  req('/purchase-payables/'+racing.payable+'/returns',{
+   purchaseReceiptLineId:racing.receiptLine,returnBaseUnits:'5',
+   reason:'Concurrent QA supplier physical return',reference:'A02-MIXED-RACE-RETURN'
+  })
+ ]);
+ assert.equal(returnRace.statusCode,201,returnRace.body);
+ assert.ok([201,422].includes(payRace.statusCode),payRace.body);
+ const racePaid=(await one('SELECT COALESCE(sum(amount_minor),0)::bigint::text AS v FROM purchase_supplier_payments WHERE payable_id=$1',[racing.payable])).v;
+ const raceOffset=(await one('SELECT COALESCE(sum(ap_offset_minor),0)::bigint::text AS v FROM purchase_supplier_return_allocations WHERE payable_id=$1',[racing.payable])).v;
+ const raceClaim=(await one('SELECT COALESCE(sum(receivable_minor),0)::bigint::text AS v FROM purchase_supplier_return_allocations WHERE payable_id=$1',[racing.payable])).v;
+ assert.ok(BigInt(racePaid)+BigInt(raceOffset)<=1000n,'negative AP after payment-return race');
+ assert.equal(BigInt(raceOffset)+BigInt(raceClaim),500n,'return credit not fully accounted');
+ assert.equal((await one('SELECT count(*)::int AS n FROM purchase_supplier_returns WHERE payable_id=$1',[racing.payable])).n,1);
+ assert.equal((await one("SELECT count(*)::int AS n FROM stock_movements WHERE shop_id=$1 AND product_id=$2 AND kind='SUPPLIER_RETURN'",[a.shop,racing.product])).n,1);
+ if(payRace.statusCode===201){
+  assert.deepEqual([racePaid,raceOffset,raceClaim],['850','150','350']);
+ }else{
+  assert.deepEqual([racePaid,raceOffset,raceClaim],['0','500','0']);
+ }
+ pass('concurrent_supplier_payment_vs_return_http_serialization',{
+  paymentHttp:payRace.statusCode,returnHttp:returnRace.statusCode,
+  paidMinor:racePaid,apOffsetMinor:raceOffset,receivableMinor:raceClaim,
+  duplicateStockEvents:0
+ });
+ await httpApp.close();httpApp=null;
+ await httpPool.end();httpPool=null;
  const q=await one("SELECT to_regclass('public.bank_book') AS bank_book,to_regclass('public.bank_book_entries') AS bank_entries");
  pass('no_implicit_cash_bank_expense_supplier_payment_mutation',
   {historicalTableFingerprintsUnchanged:true,bankBookTablePresent:Boolean(q.bank_book||q.bank_entries)});
@@ -332,6 +382,8 @@ try{
   taskDbDroppedInFinally:true}));
 }catch(e){console.error(JSON.stringify({status:'AGENT02_039_LOCAL_HISTORICAL_SECURITY_FAIL',reason:String(e.message??e),checks,step}));process.exitCode=1;}
 finally{
+ if(httpApp)await httpApp.close().catch(()=>{});
+ if(httpPool)await httpPool.end().catch(()=>{});
  if(appDb2)await appDb2.end().catch(()=>{});
  if(appDb)await appDb.end().catch(()=>{});
  if(db)await db.end().catch(()=>{});
