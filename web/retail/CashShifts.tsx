@@ -3,6 +3,7 @@ import {RefreshCw,UnlockKeyhole,LockKeyhole,Wallet,PlusCircle,MinusCircle} from 
 import {takaToMinor,formatBDT} from '../../src/money.js';
 import './cash-shifts.css';
 import CashRefundPayout from './CashRefundPayout.js';
+import {useLanguage,getStoredLanguage,translate,type AppLanguage} from '../i18n.js';
 
 type ShiftRow={
   id:string;cashierUserId:string;status:'OPEN'|'CLOSED';openedAt:string;closedAt:string|null;
@@ -16,10 +17,9 @@ type Detail={shift:Shift|null;events:Event[]};
 type Pending={path:string;body:unknown;key:string;tag:string};
 const money=(minor:string|null)=>formatBDT(Number(minor??'0'));
 const unit=(raw:string)=>String(takaToMinor(raw.trim()));
-const date=(raw:string)=>new Date(raw).toLocaleString('bn-BD',{dateStyle:'medium',timeStyle:'short'});
-function labelKind(kind:string){
-  return kind==='CASH_SALE'?'নগদ বিক্রয়':kind==='CASH_COLLECTION'?'বকেয়া নগদ আদায়':
-    kind==='CASH_PAID_OUT'?'ড্রয়ার থেকে নগদ বের':kind==='CASH_TOPUP'?'ড্রয়ারে নগদ যোগ':'নগদ রিফান্ড';
+const date=(raw:string,language:AppLanguage)=>new Date(raw).toLocaleString(language==='bn'?'bn-BD':'en-BD',{timeZone:'Asia/Dhaka',dateStyle:'medium',timeStyle:'short'});
+function labelKind(kind:string,language:AppLanguage){
+  return translate(kind==='CASH_SALE'?'shift.saleEvent':kind==='CASH_COLLECTION'?'shift.collectionEvent':kind==='CASH_PAID_OUT'?'shift.paidEvent':kind==='CASH_TOPUP'?'shift.topupEvent':'shift.refundEvent',language);
 }
 async function request<T>(path:string,method='GET',payload?:unknown,key?:string):Promise<T>{
   const r=await fetch('/api'+path,{method,credentials:'same-origin',
@@ -31,6 +31,7 @@ async function request<T>(path:string,method='GET',payload?:unknown,key?:string)
   return data as T;
 }
 export default function CashShifts({shopId,active,owner}:{shopId:string;active:boolean;owner:boolean}){
+  const {t,language,number}=useLanguage();
   const base='/shops/'+shopId+'/cash-shifts';
   const [current,setCurrent]=useState<Detail>({shift:null,events:[]});
   const [selected,setSelected]=useState<Detail|null>(null);
@@ -69,7 +70,7 @@ export default function CashShifts({shopId,active,owner}:{shopId:string;active:b
     const existing=pending.current;
     const entry=existing??{tag,path,body,key:crypto.randomUUID()};
     if(existing&&(existing.tag!==tag||existing.path!==path))
-      throw Error('আগের অনিশ্চিত অনুরোধটি একইভাবে আবার সম্পন্ন করুন');
+      throw Error(t('shift.uncertain'));
     pending.current=entry;
     try{
       await request(path,'POST',entry.body,entry.key);
@@ -95,7 +96,7 @@ export default function CashShifts({shopId,active,owner}:{shopId:string;active:b
       await commit('OPEN',base+'/open',{openingFloatMinor:unit(openingFloat)});
       setOpeningFloat('0');
       setSelected(null);
-      await afterSave('আপনার ক্যাশ শিফট খোলা হয়েছে। শুধু নতুন নগদ পেমেন্ট এই শিফটে যোগ হবে।');
+      await afterSave(t('shift.opened'));
     });
   }
   function close(e:React.FormEvent,shift:Shift){
@@ -104,7 +105,7 @@ export default function CashShifts({shopId,active,owner}:{shopId:string;active:b
       await commit('CLOSE',base+'/'+shift.id+'/close',
         {countedCashMinor:unit(counted),closingNote:closingNote.trim()});
       setCounted('');setClosingNote('');
-      await afterSave('শিফট বন্ধ হয়েছে; কাউন্ট ও পার্থক্য অডিটসহ সংরক্ষিত।',shift.id);
+      await afterSave(t('shift.closed'),shift.id);
     });
   }
   function adjust(e:React.FormEvent,shift:Shift){
@@ -114,103 +115,102 @@ export default function CashShifts({shopId,active,owner}:{shopId:string;active:b
         {kind:movementKind,amountMinor:unit(movementAmount),
           reason:movementReason.trim(),reference:movementReference.trim()||null});
       setMovementAmount('');setMovementReason('');setMovementReference('');
-      await afterSave('ড্রয়ারের ম্যানুয়াল নগদ movement অডিটসহ সংরক্ষিত হয়েছে।',shift.id);
+      await afterSave(t('shift.adjusted'),shift.id);
     });
   }
   return <section className="cash-shifts">
     <div className="heading">
-      <div><div className="eyebrow">CASH DRAWER · EXACT BDT</div><h1>Cash Shift</h1>
-        <p>নগদ বিক্রয়, ড্রয়ারের হিসাব এবং শিফট শেষে হাতে গোনা টাকা মিলিয়ে দেখুন।</p></div>
+      <div><div className="eyebrow">{t('shift.eyebrow')}</div><h1>{t('shift.title')}</h1>
+        <p>{t('shift.description')}</p></div>
       <button type="button" className="secondary" disabled={busy}
         onClick={()=>void run(async()=>{await reload();if(selected?.shift)setSelected(await request<Detail>(base+'/'+selected.shift.id));})}>
-        <RefreshCw size={16}/>রিফ্রেশ
+        <RefreshCw size={16}/>{t('common.refresh')}
       </button>
     </div>
-    {!active&&<p role="alert" className="alert error">সাবস্ক্রিপশন বন্ধ; পূর্বের শিফট দেখতে পারবেন, নতুন শিফট/ক্লোজ করতে পারবেন না।</p>}
+    {!active&&<p role="alert" className="alert error">{t('shift.inactive')}</p>}
     {error&&<p role="alert" className="alert error">{error}</p>}
     {notice&&<p role="status" className="alert success">{notice}</p>}
-    <p className="cash-shift-note">শুধু সত্যিকারের CASH payment এই শিফটের নগদ বিক্রয় হিসাবে ধরা হবে। ব্যাংক ও মোবাইল পেমেন্ট যোগ হবে না।
-      কেবল রিফান্ড রেকর্ড করলেই ড্রয়ার থেকে টাকা বাদ যায় না। মালিক সত্যি CASH হাতে ফেরত দেওয়ার পরে নিচের আলাদা confirmation করবেন; সাধারণ নগদ খরচ আলাদা movement।</p>
+    <p className="cash-shift-note">{t('shift.policy')}</p>
     {!current.shift&&<form className="panel cash-shift-form" onSubmit={open}>
-      <h2><UnlockKeyhole size={19}/>নিজের শিফট খুলুন</h2>
-      <label>ড্রয়ারে শুরুর নগদ (৳)
+      <h2><UnlockKeyhole size={19}/>{t('shift.openTitle')}</h2>
+      <label>{t('shift.openFloat')}
         <input aria-label="Shift Opening Float" type="number" min="0" step=".01" required
           disabled={!active||busy||!!pending.current} value={openingFloat}
           onChange={e=>setOpeningFloat(e.target.value)}/></label>
-      <button className="primary" disabled={!active||busy}>Open Shift</button>
+      <button className="primary" disabled={!active||busy}>{t('shift.openButton')}</button>
     </form>}
-    {current.shift&&<p className="cash-shift-note">আপনার নিজের শিফট খোলা আছে। বিক্রয়ের CASH payment স্বয়ংক্রিয়ভাবে এতে যুক্ত হবে।</p>}
+    {current.shift&&<p className="cash-shift-note">{t('shift.openInfo')}</p>}
     {detail.shift&&<div className="panel cash-shift-details">
       <div className="cash-shift-head">
-        <div><h2>{detail.shift.status==='OPEN'?'চলমান শিফট':'বন্ধ শিফট'}</h2>
-          <small>শুরু: {date(detail.shift.openedAt)} · ক্যাশিয়ার {detail.shift.cashierUserId.slice(0,8)}</small></div>
-        <span className="cash-shift-status">{detail.shift.status==='OPEN'?'OPEN':'CLOSED'}</span>
+        <div><h2>{t(detail.shift.status==='OPEN'?'shift.openStatus':'shift.closeStatus')}</h2>
+          <small>{t('shift.started')}: {date(detail.shift.openedAt,language)} · {t('shift.cashier')} {detail.shift.cashierUserId.slice(0,8)}</small></div>
+        <span className="cash-shift-status">{t(detail.shift.status==='OPEN'?'shift.openStatus':'shift.closeStatus')}</span>
       </div>
       <div className="cash-shift-metrics">
-        <div><small>শুরুর নগদ</small><strong>{money(detail.shift.openingFloatMinor)}</strong></div>
-        <div><small>নগদ আদায়</small><strong>{money(detail.shift.collectedCashMinor)}</strong></div>
-        <div><small>নগদ যোগ</small><strong>{money(detail.shift.cashTopupsMinor)}</strong></div>
-        <div><small>নগদ বের</small><strong>{money(detail.shift.cashPaidOutMinor)}</strong></div>
-        <div><small>বাস্তবে দেওয়া CASH refund</small><strong>{money(detail.shift.cashRefundsMinor)}</strong></div>
-        <div><small>Expected Cash</small><strong>{money(detail.shift.expectedCashMinor)}</strong></div>
-        {detail.shift.status==='CLOSED'&&<div><small>Counted Cash</small><strong>{money(detail.shift.countedCashMinor)}</strong></div>}
-        {detail.shift.status==='CLOSED'&&<div><small>পার্থক্য (+/−)</small><strong>{money(detail.shift.varianceMinor)}</strong></div>}
+        <div><small>{t('shift.openCash')}</small><strong>{money(detail.shift.openingFloatMinor)}</strong></div>
+        <div><small>{t('shift.collected')}</small><strong>{money(detail.shift.collectedCashMinor)}</strong></div>
+        <div><small>{t('shift.topup')}</small><strong>{money(detail.shift.cashTopupsMinor)}</strong></div>
+        <div><small>{t('shift.paidOut')}</small><strong>{money(detail.shift.cashPaidOutMinor)}</strong></div>
+        <div><small>{t('shift.refundCash')}</small><strong>{money(detail.shift.cashRefundsMinor)}</strong></div>
+        <div><small>{t('shift.expected')}</small><strong>{money(detail.shift.expectedCashMinor)}</strong></div>
+        {detail.shift.status==='CLOSED'&&<div><small>{t('shift.counted')}</small><strong>{money(detail.shift.countedCashMinor)}</strong></div>}
+        {detail.shift.status==='CLOSED'&&<div><small>{t('shift.variance')}</small><strong>{money(detail.shift.varianceMinor)}</strong></div>}
       </div>
-      {detail.shift.status==='CLOSED'&&<p className="cash-shift-note">ক্লোজ নোট: {detail.shift.closingNote}</p>}
+      {detail.shift.status==='CLOSED'&&<p className="cash-shift-note">{t('shift.closeNote')}: {detail.shift.closingNote}</p>}
       {detail.shift.status==='OPEN'&&<div className="cash-shift-actions">
         {owner&&<form className="cash-shift-form" onSubmit={e=>adjust(e,detail.shift!)}>
-          <h3>ড্রয়ারে নগদ যোগ / বের</h3>
-          <label>ধরন<select aria-label="Cash Drawer Movement Kind" disabled={busy||!active||!!pending.current}
+          <h3>{t('shift.movementTitle')}</h3>
+          <label>{t('shift.kind')}<select aria-label="Cash Drawer Movement Kind" disabled={busy||!active||!!pending.current}
             value={movementKind} onChange={e=>setMovementKind(e.target.value as typeof movementKind)}>
-            <option value="CASH_TOPUP">নগদ যোগ</option><option value="CASH_PAID_OUT">নগদ বের</option>
+            <option value="CASH_TOPUP">{t('shift.topup')}</option><option value="CASH_PAID_OUT">{t('shift.paidOut')}</option>
           </select></label>
-          <label>টাকা (৳)<input aria-label="Cash Drawer Movement Amount" required type="number" step=".01" min=".01"
+          <label>{t('shift.amount')}<input aria-label="Cash Drawer Movement Amount" required type="number" step=".01" min=".01"
             disabled={busy||!active||!!pending.current} value={movementAmount}
             onChange={e=>setMovementAmount(e.target.value)}/></label>
-          <label>কারণ<input aria-label="Cash Drawer Movement Reason" minLength={5} maxLength={300} required
+          <label>{t('shift.reason')}<input aria-label="Cash Drawer Movement Reason" minLength={5} maxLength={300} required
             disabled={busy||!active||!!pending.current} value={movementReason}
             onChange={e=>setMovementReason(e.target.value)}/></label>
-          <label>রেফারেন্স (ঐচ্ছিক)<input aria-label="Cash Drawer Movement Reference" maxLength={120}
+          <label>{t('shift.reference')}<input aria-label="Cash Drawer Movement Reference" maxLength={120}
             disabled={busy||!active||!!pending.current} value={movementReference}
             onChange={e=>setMovementReference(e.target.value)}/></label>
           <button className="secondary" disabled={busy||!active}>
             {movementKind==='CASH_TOPUP'?<PlusCircle size={16}/>:<MinusCircle size={16}/>}
-            নগদ Movement রেকর্ড
+            {t('shift.movementButton')}
           </button>
         </form>}
         {owner&&<CashRefundPayout shopId={shopId} shiftId={detail.shift.id} active={active&&!busy}
-          onSuccess={()=>afterSave('নগদ টাকা হাতে ফেরত দেওয়া নিশ্চিত হয়েছে; ড্রয়ারে একবারই বাদ গেছে।',detail.shift!.id)}/>}
+          onSuccess={()=>afterSave(t('shift.refunded'),detail.shift!.id)}/>}
         <form className="cash-shift-form" onSubmit={e=>close(e,detail.shift!)}>
-          <h3><LockKeyhole size={17}/>শিফট বন্ধ করুন</h3>
-          <label>হাতে গোনা নগদ টাকা (৳)
+          <h3><LockKeyhole size={17}/>{t('shift.closeButton')}</h3>
+          <label>{t('shift.countedLabel')}
             <input aria-label="Shift Counted Cash" type="number" step=".01" min="0" required
               disabled={busy||!active||!!pending.current} value={counted}
               onChange={e=>setCounted(e.target.value)}/></label>
-          <label>ক্লোজ নোট
+          <label>{t('shift.closeNote')}
             <input aria-label="Shift Close Note" minLength={5} maxLength={300} required
               disabled={busy||!active||!!pending.current} value={closingNote}
               onChange={e=>setClosingNote(e.target.value)}/></label>
-          <button className="primary" disabled={busy||!active}><Wallet size={16}/>Save & Close Shift</button>
-          <small>নগদ কম/বেশি হলে পার্থক্য ও কারণ Audit History-তে থাকবে।</small>
+          <button className="primary" disabled={busy||!active}><Wallet size={16}/>{t('shift.saveClose')}</button>
+          <small>{t('shift.auditNote')}</small>
         </form>
       </div>}
-      <h3>ড্রয়ারের ঘটনাপঞ্জি ({detail.shift.eventCount})</h3>
+      <h3>{t('shift.events')} ({number(Number(detail.shift.eventCount))})</h3>
       {detail.events.length>0?<div className="cash-shift-events">
         {detail.events.map(event=><div key={event.id} className="cash-shift-event">
-          <span><strong>{labelKind(event.kind)}</strong><small>{date(event.recordedAt)}{event.reason?' · '+event.reason:''}</small></span>
+          <span><strong>{labelKind(event.kind,language)}</strong><small>{date(event.recordedAt,language)}{event.reason?' · '+event.reason:''}</small></span>
           <strong>{event.kind==='CASH_PAID_OUT'||event.kind==='CASH_REFUND'?'-':'+'}{money(event.amountMinor)}</strong>
         </div>)}
-      </div>:<p>এই শিফটে এখনো কোনো CASH event নেই।</p>}
-      {detail.events.length===100&&<p className="cash-shift-note">সর্বশেষ ১০০টি ঘটনা দেখানো হচ্ছে; মোট হিসাব সব event ধরে।</p>}
+      </div>:<p>{t('shift.noEvents')}</p>}
+      {detail.events.length===100&&<p className="cash-shift-note">{t('shift.eventsLimit')}</p>}
     </div>}
-    <div className="panel cash-shift-history"><h2>সাম্প্রতিক শিফট</h2>
+    <div className="panel cash-shift-history"><h2>{t('shift.recent')}</h2>
       {history.map(s=><button className="cash-shift-history-row" type="button" key={s.id} disabled={busy}
         onClick={()=>void view(s.id)}>
-        <span><strong>{s.status==='OPEN'?'খোলা শিফট':'বন্ধ শিফট'}</strong>
-          <small>{date(s.openedAt)} · ক্যাশিয়ার {s.cashierUserId.slice(0,8)}</small></span>
-        <span>{s.status==='CLOSED'?'পার্থক্য: '+money(s.varianceMinor):'দেখুন'}</span>
+        <span><strong>{t(s.status==='OPEN'?'shift.openHistory':'shift.closedHistory')}</strong>
+          <small>{date(s.openedAt,language)} · {t('shift.cashier')} {s.cashierUserId.slice(0,8)}</small></span>
+        <span>{s.status==='CLOSED'?t('shift.variance')+': '+money(s.varianceMinor):t('shift.view')}</span>
       </button>)}
-      {!history.length&&<p>এখনো কোনো শিফট নেই।</p>}
+      {!history.length&&<p>{t('shift.none')}</p>}
     </div>
   </section>;
 }
