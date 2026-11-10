@@ -1901,6 +1901,12 @@ const messages = {
   'catalogEx.paperA5': {bn:"A5 (১৪৮ × ২১০ মিমি)",en:"A5 (148 × 210 mm)"},
   'catalogEx.paperA4': {bn:"A4 (২১০ × ২৯৭ মিমি)",en:"A4 (210 × 297 mm)"},
   'catalogEx.paperLetter': {bn:"Letter (৮.৫ × ১১ ইঞ্চি)",en:"Letter (8.5 × 11 in)"},
+  'catalogEx.photoType': {bn:"শুধু PNG, JPG বা WebP ছবি দিন",en:"Use PNG, JPG or WebP images only"},
+  'catalogEx.photoLarge': {bn:"ছবিটি ৪ MB-এর বেশি; ছোট ফাইল নির্বাচন করুন",en:"Image exceeds 4 MB. Choose a smaller file."},
+  'catalogEx.photoProcess': {bn:"ছবি প্রসেস করা যাচ্ছে না",en:"Unable to process image"},
+  'catalogEx.logoSmaller': {bn:"লোগোটি আরও ছোট করে আপলোড করুন",en:"Upload a smaller logo image"},
+  'catalogEx.paperStep': {bn:"ধাপ ০১ · প্রিন্টার",en:"STEP 01 · PRINTER"},
+  'catalogEx.previewStep': {bn:"ধাপ ০৩ · প্রিভিউ",en:"STEP 03 · LIVE PREVIEW"},
 } as const;
 
 export type TranslationKey = keyof typeof messages;
