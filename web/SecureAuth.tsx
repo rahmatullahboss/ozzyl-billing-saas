@@ -97,12 +97,12 @@ export function SecureAuth({done}:{done:()=>Promise<void>}){
   const tokenMode=mode==='invite'||mode==='reset';
   const title=t(mode==='login'?'app.authLogin':mode==='register'?'app.authSignup':mode==='google-shop'?'auth.googleShop':mode==='forgot'?'auth.forgot':mode==='pending'?'auth.pending':mode==='invite'?'auth.invite':mode==='reset'?'auth.reset':'auth.verifying');
   return <div className="auth-page">
-    <aside className="auth-side"><div className="auth-brand"><span className="brandmark">O</span> OZZYL BILLING</div>
+    <aside className="auth-side"><div className="auth-brand"><img className="ozzyl-brand-icon" src="/branding/ozzyl-icon.svg" width="42" height="42" alt="" /> OZZYL BILLING</div>
       <div><div className="eyebrow">SIMPLE · SMART · SECURE</div><h1>{t('app.authHero')}<br/><em>{t('app.authEasy')}</em></h1>
         <p>{t('app.authDescription')}</p><p>{number(trialDays)} {t('auth.trialDays')} · {t('auth.separate')}</p></div>
       <div className="auth-footer">© Ozzyl Billing</div></aside>
     <main className="auth-main"><div className="auth-box">
-      <div className="auth-mobile-brand">OZZYL BILLING</div><div className="eyebrow">{t('auth.secure')}</div><LanguageSwitcher compact/>
+      <div className="auth-mobile-brand"><img src="/branding/ozzyl-wordmark.svg" width="200" height="50" alt="Ozzyl Billing" /></div><div className="eyebrow">{t('auth.secure')}</div><LanguageSwitcher compact/>
       <h2>{title}</h2>
       <p>{t(pending?'auth.pendingHelp':tokenMode?'auth.tokenHelp':mode==='google-shop'?'auth.googleHelp':'auth.verifyHelp')}</p>
       {error&&<div role="alert" className="alert error">{error}</div>}
