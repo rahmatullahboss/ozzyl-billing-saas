@@ -25,6 +25,7 @@ Updated: 10 November 2026. Source of truth is branch `task/ui-i18n-bn-en-2026111
 - `node --import tsx --test tests/i18n.test.ts`: **2/2 PASS**.
 - `npx playwright test browser-tests/i18n.spec.ts`: **2/2 PASS** (after disambiguating duplicate Features navigation/footer links).
 - Not yet run full end-to-end finance/inventory/RLS/restore production certification on the integration candidate. Browser localization smoke does **not** prove every screen is language-complete.
+- **Regression blocker discovered**: existing `browser-tests/billing.spec.ts --grep 'mobile viewport keeps cashier billing usable'` failed twice on the task branch. Checkout returns a generic server-error alert and an unresolved retry state; receipt dialog is absent (`.r-total` not found, expected ৳42.50). This must be diagnosed against the equivalent main/local DB baseline before release. It is **not** permissible to claim mobile billing E2E PASS. New browser i18n tests 2/2 PASS independently.
 
 ## Remaining release blockers
 1. Complete unlocalized Shop Product/Stock & Branding screens (`StoreTools`, Product CSV, labels and hardware UI); Supplier Purchases and Cash Shifts.
@@ -37,4 +38,4 @@ Updated: 10 November 2026. Source of truth is branch `task/ui-i18n-bn-en-2026111
 8. Run established local release gates, encrypted backup + independent restore, conflict-safe main integration and production smoke before any merge/deploy.
 
 ## Release state
-**PARTIAL IMPLEMENTATION IN REVIEW; NOT COMPLETE; NOT MERGED INTO MAIN; NOT DEPLOYED.**
+**PARTIAL IMPLEMENTATION IN REVIEW; MOBILE BILLING REGRESSION BLOCKER OPEN; NOT COMPLETE; NOT MERGED INTO MAIN; NOT DEPLOYED.**
