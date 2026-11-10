@@ -2,7 +2,7 @@
 Date: 2026-11-10 (Asia/Dhaka).
 
 ## Provenance and merge decision
-- Latest verified GitHub main during integration: `32892053065347872641549ddc9a68df629022c8`, after later unrelated 039-domain-parity and release-readiness commits.
+- First verified main at integration: `32892053065347872641549ddc9a68df629022c8`. A subsequent latest-main cron-only update at `52a31637ff9aed4b4974c60ca84c8d6ada86f81d` was independently merged into the feature branch without conflicts; new 9/9 backup-cron contract tests PASS, with no 039 financial runtime/SQL changed.
 - Previous RI approved dev integration candidate `c35b45c8f971fdebce871c0d59b6e3a903655106` had **diverged** from newer main (ahead 25, behind 21 at comparison time). Never overwrite newer main financial or supplier routes using old whole-tree merge.
 - A00 created `integration/a00-ri02-ri03-main-sync-20261110` **from current main**, restored **only** approved additive RI-02 and RI-03 module files, test files and UI, then wired only required new routes/Owner panels into current `src/app.ts`, `web/main.tsx`, `web/CustomerManagement.tsx`. Product save/customer mutation refresh paths maintained. Latest main `src/retail/purchase-routes.ts`, supplier allocation helper, SQL 001–039, cash payout and backend financial code **not changed or rolled back**.
 - RI-02 original implementation `12ec00c11d423f59696248b2bd7ded1a4cbb6a49`; RI-03 `e09528e9deb68d57896acf3cefae91e1f0d5ac24`. A00 bug fix for negative reserved stock remains: classify as `UNKNOWN` and show no reorder rather than crashing entire report.
