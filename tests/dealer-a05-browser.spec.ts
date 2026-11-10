@@ -837,6 +837,18 @@ test('CP78 risk queue remains not configured after HOLD and terminal REVOKE',asy
   expect(JSON.stringify(actions)).not.toContain('providerApiVerified');
   expect(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth)).toBe(false);
 });
+test('CP81 Platform Admin navigation stays fail-closed after a default-OFF server capability handshake',async({page})=>{
+  await page.setViewportSize({width:360,height:780});
+  await page.goto(url+'/platform/dealers');
+  await expect(page.getByRole('button',{name:'ডিলার পরিচালনা'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'ডিলার পরিচালনা — অনুমোদন অপেক্ষমাণ'}))
+    .toBeVisible();
+  await expect(page.getByText(/ডিলার Admin সেবার চালু হওয়ার অনুমোদন এখনও নেই/)).toBeVisible();
+  await expect(page.getByRole('button',{name:/Dealer.*Register|New Dealer/i})).toHaveCount(0);
+  const calls=await page.evaluate(()=>window.__a05Requests);
+  expect(calls.some(x=>x.includes('/api/platform/dealer-capabilities'))).toBe(true);
+  expect(calls.some(x=>x.includes('/api/platform/dealers?'))).toBe(false);
+});
 test('R03: Tab and Shift+Tab stay in dialog and Escape restores trigger focus',async({page})=>{
   await page.getByRole('button',{name:'ডিলার তালিকা'}).click();
   const trigger=page.getByRole('button',{name:'অনুমোদন',exact:true});

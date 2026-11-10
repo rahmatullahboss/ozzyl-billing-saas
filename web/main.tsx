@@ -166,9 +166,13 @@ function App(){
         if(!alive)return;
         const formerShop=session.shops.find(x=>x.id===shopId);
         const updatedShop=updated.shops.find(x=>x.id===shopId);
-        const authorityChanged=updated.user.id!==session.user.id||!updatedShop
-          ||updatedShop.role!==formerShop?.role;
+        const authorityChanged=updated.user.id!==session.user.id||
+          updated.isPlatformAdmin!==session.isPlatformAdmin||
+          Boolean(updatedShop)!==Boolean(formerShop)||
+          (Boolean(updatedShop&&formerShop)&&updatedShop?.role!==formerShop?.role);
         if(authorityChanged){
+          // A revoked/new platform grant must never reuse private Dealer UI state.
+          setPlatformScope(crypto.randomUUID());
           // Never let an incoming account or downgraded role inherit private cashier drafts.
           setHeldSales([]);setRows([mkRow()]);setCustomer(emptyCustomer());
           setReceipt(null);setCommittedBill(null);setReport(null);setToday(null);setProducts([]);setStaff([]);setNotice('');
@@ -183,7 +187,7 @@ function App(){
         if(alive){
           setHeldSales([]);setRows([mkRow()]);setCustomer(emptyCustomer());
           setReceipt(null);setCommittedBill(null);setProducts([]);setStaff([]);setReport(null);setToday(null);setNotice('');
-          inFlight.current=null;setSession(null);
+          inFlight.current=null;setPlatformScope(crypto.randomUUID());setSession(null);
         }
       }
     };

@@ -64,6 +64,15 @@ export function PlatformOnlyApp({
     <main className="content">
       <header className="topbar"><div className="location">Ozzyl Billing <ChevronRight size={14}/> {page==='dealers'?'ডিলার পরিচালনা':'প্ল্যাটফর্ম অ্যাডমিন'}</div>
         <div className="profile"><span className="avatar">{name.slice(0,1)}</span><div><strong>{name}</strong><small>Platform Admin</small></div></div></header>
+      <nav className="platform-mobile-tabs" aria-label="প্ল্যাটফর্ম মোবাইল নেভিগেশন">
+        <button type="button" className={page==='subscriptions'?'active':''}
+          aria-current={page==='subscriptions'?'page':undefined}
+          onClick={()=>navigate('subscriptions')}><Shield size={16}/> সাবস্ক্রিপশন</button>
+        <button type="button" className={page==='dealers'?'active':''}
+          aria-current={page==='dealers'?'page':undefined}
+          onClick={()=>navigate('dealers')}><Users size={16}/> ডিলার পরিচালনা</button>
+        {hasShops&&<a href="/">দোকানে ফিরুন</a>}
+      </nav>
       <div className="page">
         {page==='subscriptions'?<><div className="platform-only-toolbar"><strong>Platform Management</strong>
           <button className="secondary" type="button" onClick={onLogout}><LogOut size={16}/>লগআউট</button></div>

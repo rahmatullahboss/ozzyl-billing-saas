@@ -7,6 +7,8 @@
 import React,{useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {DealerAdminDashboard} from '../../web/platform-dealers/DealerAdminDashboard.js';
+import {PlatformOnlyApp} from '../../web/PlatformOnlyApp.js';
+import '../../web/platform.css';
 
 const dealerId='11111111-1111-4111-8111-111111111111';
 const applicationId='22222222-2222-4222-8222-222222222222';
@@ -59,6 +61,10 @@ const json=(status:number,value:unknown)=>new Response(JSON.stringify(value),
 window.fetch=async(input:RequestInfo|URL,init?:RequestInit)=>{
   const route=new URL(String(input),location.origin);
   if(!route.pathname.startsWith('/api/platform/'))throw Error('Fixture refuses external fetch');
+  if(route.pathname==='/api/platform/dealer-capabilities'){
+    requests.push(route.pathname);
+    return json(200,{adminReady:false,writesReady:false,privateContractsReady:false});
+  }
   const isPost=init?.method==='POST';
   if(!isPost&&nextGet403){nextGet403=false;return json(403,{code:'FORBIDDEN',message:'rejected'});}
   if(isPost){
@@ -857,4 +863,9 @@ function Fixture(){
     </main>
   </>;
 }
-createRoot(document.getElementById('root')!).render(<Fixture/>);
+createRoot(document.getElementById('root')!).render(
+  location.pathname==='/platform/dealers'
+    ?<PlatformOnlyApp name="CP81 Synthetic Admin" sessionScope="cp81-synthetic-session-a-20261110"
+       onLogout={()=>{throw Error('Synthetic fixture cannot log out a real session');}}/>
+    :<Fixture/>
+);
