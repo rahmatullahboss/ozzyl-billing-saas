@@ -431,6 +431,9 @@ function initialLanguage(): AppLanguage {
   catch { return 'bn'; }
 }
 
+/** For non-React print pipelines; the provider and printer share one persisted selection. */
+export function getStoredLanguage():AppLanguage {return initialLanguage();}
+
 export function LanguageProvider({children}: {children: React.ReactNode}) {
   const [language, setLanguage] = useState<AppLanguage>(initialLanguage);
   useEffect(() => {
