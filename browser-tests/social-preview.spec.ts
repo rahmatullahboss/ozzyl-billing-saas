@@ -1,7 +1,7 @@
 import {test,expect} from '@playwright/test';
 
-const imagePath='/images/ozzyl-billing-social-v1.png';
-const publicImageUrl='https://billing.ozzyl.com'+imagePath+'?v=2';
+const imagePath='/images/ozzyl-billing-social-v2.png';
+const publicImageUrl='https://billing.ozzyl.com'+imagePath+'?v=1';
 const readMeta=(html:string,attribute:string,value:string)=>{
   const esc=attribute.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
   const matches=[...html.matchAll(/<meta\s+[^>]*>/g)].map(x=>x[0]);
@@ -30,7 +30,9 @@ test('public landing metadata unfurls a 1200×630 image without running client J
   expect(raw.subarray(0,8)).toEqual(Buffer.from([137,80,78,71,13,10,26,10]));
   expect(raw.readUInt32BE(16)).toBe(1200);
   expect(raw.readUInt32BE(20)).toBe(630);
-  expect(raw.byteLength).toBeGreaterThan(50_000);
+  // New optimized teal brand social image is smaller than old v1 but retains
+  // exact 1200×630 PNG pixels for WhatsApp/Facebook unfurling.
+  expect(raw.byteLength).toBeGreaterThan(20_000);
   expect(raw.byteLength).toBeLessThan(600_000);
   const head=await request.head(imagePath);
   expect(head.status()).toBe(200);
