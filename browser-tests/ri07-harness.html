@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="bn"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>RI07 standalone consent browser fixture — test only</title></head>
+<body style="margin:0;box-sizing:border-box;font-family:system-ui,sans-serif">
+  <div id="root"></div>
+  <script type="module">
+    import React from 'react';
+    import {createRoot} from 'react-dom/client';
+    import {MarketingConsentPanel} from '../web/MarketingConsentPanel.tsx';
+    import {marketingNotice} from '../shared/marketing-consent-contract.ts';
+    const shopId='00000000-0000-4000-8000-000000000101';
+    const customerId='00000000-0000-4000-8000-000000000201';
+    let count=0;
+    let events={};
+    const key=(channel,purpose)=>channel+'/'+purpose;
+    const view=(channel,purpose)=>{
+      const item=events[key(channel,purpose)];
+      const notice=marketingNotice(channel,purpose);
+      return {channel,purpose,eligible:item?.decision==='OPT_IN',
+        status:!item?'UNKNOWN':item.decision==='OPT_IN'?'OPTED_IN':'REVOKED',
+        revision:item?.revision??null,lastChangedAt:item?.at??null,
+        lastSource:item?.source??null,lastActorKind:item?'SHOP_OWNER':null,
+        noticeVersion:notice.version,noticeText:notice.text};
+    };
+    window.__ri07Commands=[];
+    const transport={
+      async load(_shop,_customer,purpose,signal){
+        if(signal?.aborted)throw new Error('aborted');
+        return {purpose,consents:{SMS:view('SMS',purpose),EMAIL:view('EMAIL',purpose)}};
+      },
+      async command(_shop,_customer,body){
+        window.__ri07Commands.push(body);
+        const k=key(body.channel,body.purpose);
+        const prev=events[k];
+        events[k]={decision:body.decision,revision:String(Number(prev?.revision||0)+1),
+          at:new Date().toISOString(),source:'OWNER_RECORDED_AFFIRMATION'};
+        count++;
+        return {consent:view(body.channel,body.purpose)};
+      }
+    };
+    createRoot(document.querySelector('#root')).render(
+      React.createElement(MarketingConsentPanel,{shopId,customerId,owner:true,transport})
+    );
+  </script>
+</body></html>
