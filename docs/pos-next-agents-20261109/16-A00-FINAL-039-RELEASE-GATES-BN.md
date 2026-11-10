@@ -49,7 +49,7 @@ Actual current verified marker:
 - **1 restored media object + 1 active DB metadata reference**, and the source log was updated 2026-11-10T03:25:23Z.
 - This is a **verified operational log attestation** from the already-run production backup job, not an independently initiated R2 restore or decryption in A00's test worktree. No real customer/media bytes, R2 encryption key or product media were copied into the QA worktree.
 
-The existing script for the current backup should remain scheduled/healthy. An authorized sanitized real-production historical-data **032–039 upgrade rehearsal against a restored copy** is a distinct step; the backup success itself does not prove the new migrations safely apply to real populated shop history.
+The existing script for the current backup should remain scheduled/healthy. A00 additionally checked the latest logged encrypted archive's expected local backup directory (the production environment specifies `BILLING_BACKUP_DIR=backups/production`); the **exact latest archive was not locally present**. That is not contradictory to R2 upload/download/restore success, but it prevents a new local independent restore rehearsal without a separately authorized, controlled private R2 retrieval. **No archive or key was retrieved/decrypted during this review.** An authorized sanitized real-production historical-data **032–039 upgrade rehearsal against a restored copy** is a distinct step; the backup success itself does not prove the new migrations safely apply to real populated shop history.
 
 ## 4. Production GO/HOLD
 
