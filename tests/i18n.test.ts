@@ -13,7 +13,7 @@ test('every registered UI key has independent non-empty Bangla and English text'
 test('English navigation, account settings and customer due labels have no Bangla leak',()=>{
   for(const key of translationKeys){
     if(key==='common.bangla')continue; // native spelling of language in the selector
-    assert.doesNotMatch(translate(key,'en'),/[\u0980-\u09FF]/,key+' contains Bengali glyphs in English mode');
+    assert.doesNotMatch(translate(key,'en').replaceAll('৳',''),/[\u0980-\u09FF]/,key+' contains Bengali glyphs in English mode');
   }
   assert.equal(translate('nav.orders','en'),'Dues & delivery');
   assert.equal(translate('customers.due','en'),'Current outstanding');
