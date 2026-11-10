@@ -219,16 +219,48 @@ test('A00 RI05+RI07 real PG18: consent, cash isolation and immutable COGS stock 
       AND kind='SALE'`,[shop,unknownLine]));
   assert.equal(unverified.rows[0]?.cost_minor,null);
   assert.equal(unverified.rows[0]?.unknown_reason,'MIXED_UNKNOWN_STOCK');
+  // A real physically returned/inspected unit recovers its own ORIGINAL
+  // immutable sale COGS (half-up cumulative), not today's catalog cost.
+  const partialReturnId=uuid();
+  await tenant(shop,async()=>{
+    await owner.query(`INSERT INTO invoice_order_partial_returns
+      (id,shop_id,invoice_id,actor_user_id,credit_minor,refund_minor,reason)
+      VALUES($1,$2,$3,$4,2500,0,'Owner inspected actual returned product')`,
+      [partialReturnId,shop,invoice,who]);
+    await owner.query(`INSERT INTO invoice_order_partial_return_lines
+      (shop_id,partial_return_id,invoice_id,invoice_line_id,quantity,
+       unhanded_quantity,received_quantity,released_pieces,restocked_pieces,
+       credit_minor,inspected,restockable)
+      VALUES($1,$2,$3,$4,1,0,1,0,1,2500,true,true)`,
+      [shop,partialReturnId,invoice,line]);
+    await owner.query('UPDATE catalog_products SET stock_on_hand=9 WHERE shop_id=$1 AND id=$2',
+      [shop,product]);
+    await owner.query(`INSERT INTO stock_movements
+      (shop_id,product_id,actor_user_id,kind,delta_pieces,before_pieces,
+       after_pieces,reason,invoice_line_id,order_partial_return_id)
+      VALUES($1,$2,$3,'RETURN',1,8,9,'Inspected restockable physical return',$4,$5)`,
+      [shop,product,who,line,partialReturnId]);
+  });
+  const returnCogs=await tenant(shop,()=>owner.query(`
+    SELECT cost_minor::text,unknown_reason,source_evidence
+    FROM cogs_stock_events WHERE shop_id=$1 AND invoice_line_id=$2 AND kind='RETURN'`,
+    [shop,line]));
+  assert.equal(returnCogs.rowCount,1);
+  assert.equal(returnCogs.rows[0].cost_minor,'100');
+  assert.equal(returnCogs.rows[0].unknown_reason,null);
+  assert.ok(returnCogs.rows[0].source_evidence.length>=1);
   const after=await tenant(shop,()=>owner.query(`
     SELECT on_hand_base::text,known_asset_minor::text FROM cogs_product_valuations
     WHERE shop_id=$1 AND product_id=$2`,[shop,product]));
-  assert.deepEqual([after.rows[0]?.on_hand_base,after.rows[0]?.known_asset_minor],['8','800']);
+  assert.deepEqual([after.rows[0]?.on_hand_base,after.rows[0]?.known_asset_minor],['9','900']);
   const invoiceCost=await app.inject({method:'GET',
     url:'/api/shops/'+shop+'/retail/cogs/invoices/'+invoice,
     headers:{cookie:signins.get('owner')!}});
   assert.equal(invoiceCost.statusCode,200,invoiceCost.body);
   assert.equal(invoiceCost.json().coverage,'UNKNOWN'); // one unvalued line must not fake full profit
   assert.equal(invoiceCost.json().verifiedProfit,false);
+  assert.equal(invoiceCost.json().physicalReturnCostRecoveredMinor,'100');
+  assert.equal(invoiceCost.json().netPhysicalCogsMinor,null); // second line unknown
   assert.equal(invoiceCost.json().lines.find(
     (x:{invoiceLineId:string})=>x.invoiceLineId===line)?.originalPhysicalExitCostMinor,'200');
   assert.equal(invoiceCost.json().lines.find(
@@ -249,6 +281,16 @@ test('A00 RI05+RI07 real PG18: consent, cash isolation and immutable COGS stock 
   await assert.rejects(scopedTx(shop,tx=>tx.query(
     "INSERT INTO cogs_product_valuations(shop_id,product_id,unit_code,on_hand_base,unknown_base,known_asset_minor) VALUES($1,$2,'PCS',1,0,100)",
     [shop,oldProduct])),()=>true);
+  await assert.rejects(scopedTx(shop,tx=>tx.query(`
+    INSERT INTO cogs_stock_events
+      (shop_id,product_id,stock_movement_id,kind,physical_base,
+       on_hand_before,on_hand_after,valuation_version,asset_before,asset_after,
+       unknown_before,unknown_after,cost_minor,unknown_reason,source_evidence)
+    SELECT shop_id,product_id,stock_movement_id,kind,physical_base,
+       on_hand_before,on_hand_after,valuation_version,asset_before,asset_after,
+       unknown_before,unknown_after,cost_minor,unknown_reason,source_evidence
+    FROM cogs_stock_events WHERE shop_id=$1 LIMIT 1`,[shop])),
+    /COGS_DIRECT_SNAPSHOT_INSERT_DENIED/);
 
   // Deliberately break the OPTIONAL cost sidecar INSERT permission, then run the
   // real immediate stock-sale engine. The valid billing/stock movement MUST still
@@ -273,7 +315,7 @@ test('A00 RI05+RI07 real PG18: consent, cash isolation and immutable COGS stock 
     SELECT stock_on_hand::text FROM catalog_products
     WHERE shop_id=$1 AND id=$2`,[shop,product]),
     {isolation:'REPEATABLE READ',readOnly:true});
-  assert.equal(validSale.rows[0]?.stock_on_hand,'7');
+  assert.equal(validSale.rows[0]?.stock_on_hand,'8');
   const missingCogs=await tenant(shop,()=>owner.query(`
     SELECT count(*)::int AS n FROM cogs_stock_events
     WHERE shop_id=$1 AND invoice_line_id=$2`,[shop,laterLine]));

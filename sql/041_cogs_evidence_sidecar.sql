@@ -111,6 +111,21 @@ CREATE TRIGGER cogs_opening_immutable BEFORE UPDATE OR DELETE ON cogs_opening_ev
 CREATE TRIGGER cogs_stock_immutable BEFORE UPDATE OR DELETE ON cogs_stock_events
   FOR EACH ROW EXECUTE FUNCTION deny_cogs_history_rewrite();
 
+-- Event snapshots may only be emitted by the same atomic stock-movement
+-- transaction. Direct runtime INSERT of fabricated "known COGS" is denied.
+CREATE FUNCTION cogs_guard_stock_evidence_append()
+RETURNS trigger LANGUAGE plpgsql AS $cogs_append$
+BEGIN
+  IF current_user<>'ozzyl_owner' AND pg_trigger_depth()<2 THEN
+    RAISE EXCEPTION 'COGS_DIRECT_SNAPSHOT_INSERT_DENIED' USING ERRCODE='23514';
+  END IF;
+  RETURN NEW;
+END $cogs_append$;
+REVOKE ALL ON FUNCTION cogs_guard_stock_evidence_append() FROM PUBLIC,ozzyl_app;
+CREATE TRIGGER cogs_stock_append_only_via_source
+  BEFORE INSERT ON cogs_stock_events
+  FOR EACH ROW EXECUTE FUNCTION cogs_guard_stock_evidence_append();
+
 -- Verified opening evidence is explicit owner action with no stock delta.
 CREATE FUNCTION cogs_opening_insert_guard()
 RETURNS trigger LANGUAGE plpgsql AS $$
@@ -238,12 +253,76 @@ BEGIN
           recognized_cost:=NULL;reason:='MISSING_COST_EVIDENCE';
           next_asset:=0;next_unknown:=NEW.after_pieces;
         END IF;
-        IF jsonb_array_length(evidence)=0 THEN
-          recognized_cost:=NULL;reason:='MISSING_COST_EVIDENCE';
-          next_asset:=0;next_unknown:=NEW.after_pieces;
-        END IF;
       ELSE
         reason:='MIXED_UNKNOWN_STOCK';next_unknown:=NEW.after_pieces;
+      END IF;
+    ELSIF NEW.kind='RETURN' THEN
+      -- Restore previously recognized physical COGS only for an actual
+      -- inspected/received tracked return. Never infer a current catalog cost
+      -- or cash refund from the return. Cumulative half-up allocates the
+      -- original immutable sale cost across several partial return events.
+      IF v.unknown_base=0 AND NEW.invoice_line_id IS NOT NULL
+          AND NEW.delta_pieces>0
+          AND (NEW.order_return_id IS NOT NULL OR NEW.order_partial_return_id IS NOT NULL)
+      THEN
+        DECLARE
+          sold_base BIGINT; sold_cost BIGINT; sale_count BIGINT; sale_evidence_count BIGINT;
+          sale_cost_count BIGINT;
+          returned_base BIGINT; returned_cost BIGINT; return_count BIGINT;
+          return_evidence_count BIGINT; return_cost_count BIGINT;
+          next_cumulative BIGINT; target_recovered BIGINT;
+        BEGIN
+          SELECT COALESCE(SUM(-m.delta_pieces),0),
+                 COALESCE(SUM(e.cost_minor),0),COUNT(*),COUNT(e.id),COUNT(e.cost_minor)
+          INTO sold_base,sold_cost,sale_count,sale_evidence_count,sale_cost_count
+          FROM stock_movements m
+          LEFT JOIN cogs_stock_events e
+            ON e.shop_id=m.shop_id AND e.stock_movement_id=m.id
+          WHERE m.shop_id=NEW.shop_id AND m.invoice_line_id=NEW.invoice_line_id
+            AND m.product_id=NEW.product_id AND m.kind='SALE';
+
+          SELECT COALESCE(SUM(m.delta_pieces),0),
+                 COALESCE(SUM(e.cost_minor),0),COUNT(*),COUNT(e.id),COUNT(e.cost_minor)
+          INTO returned_base,returned_cost,return_count,return_evidence_count,return_cost_count
+          FROM stock_movements m
+          LEFT JOIN cogs_stock_events e
+            ON e.shop_id=m.shop_id AND e.stock_movement_id=m.id
+          WHERE m.shop_id=NEW.shop_id AND m.invoice_line_id=NEW.invoice_line_id
+            AND m.product_id=NEW.product_id AND m.kind='RETURN'
+            AND m.id<>NEW.id;
+
+          next_cumulative:=returned_base+NEW.delta_pieces;
+          IF sold_base>0 AND next_cumulative<=sold_base
+            AND sale_count=sale_evidence_count AND sale_count=sale_cost_count AND sale_count>0
+            AND return_count=return_evidence_count AND return_count=return_cost_count
+            AND returned_cost<=sold_cost
+          THEN
+            target_recovered:=floor((2::numeric*sold_cost*next_cumulative
+                +sold_base)/(2::numeric*sold_base))::bigint;
+            recognized_cost:=target_recovered-returned_cost;
+            IF recognized_cost>=0 AND recognized_cost<=sold_cost-returned_cost THEN
+              next_asset:=v.known_asset_minor+recognized_cost;
+              next_unknown:=0;reason:=NULL;
+              -- Carry the original verified receipt/opening source identities.
+              -- An original SALE movement ID is NOT a purchase receipt.
+              SELECT COALESCE(jsonb_agg(DISTINCT src.value),'[]'::jsonb)
+              INTO evidence
+              FROM stock_movements m JOIN cogs_stock_events e
+                ON e.shop_id=m.shop_id AND e.stock_movement_id=m.id
+              JOIN LATERAL jsonb_array_elements(e.source_evidence) src(value) ON true
+              WHERE m.shop_id=NEW.shop_id AND m.invoice_line_id=NEW.invoice_line_id
+                AND m.product_id=NEW.product_id AND m.kind='SALE'
+                AND e.cost_minor IS NOT NULL;
+              IF jsonb_array_length(evidence)=0 OR jsonb_array_length(evidence)>500 THEN
+                recognized_cost:=NULL;reason:='MISSING_COST_EVIDENCE';
+                next_asset:=v.known_asset_minor;next_unknown:=NEW.after_pieces;
+              END IF;
+            END IF;
+          END IF;
+        END;
+      END IF;
+      IF recognized_cost IS NULL THEN
+        reason:='LEGACY_NO_IMMUTABLE_SNAPSHOT';next_unknown:=NEW.after_pieces;
       END IF;
     ELSIF NEW.kind='VOID' THEN
       SELECT cost_minor INTO prior_cost FROM cogs_stock_events

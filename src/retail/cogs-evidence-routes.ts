@@ -201,9 +201,34 @@ export function registerCogsEvidenceRoutes(app:FastifyInstance):void{
           physicalExitedBaseUnits:line.physical_base,
           immutableSnapshots:grouped.get(line.id)??[]
         }));
-        return {...buildCogsCostPreview({shopId,invoiceId,actor:{shopId,role:'OWNER'}},
-          preview),invoiceStatus:invoice.rows[0].status,
-          displayScope:'ORIGINAL_PHYSICAL_STOCK_EXIT_ONLY'};
+        const original=buildCogsCostPreview({shopId,invoiceId,
+          actor:{shopId,role:'OWNER'}},preview);
+        // Return recognition is a different physical event. Do not silently
+        // label original stock exit cost as NET COGS after a partial return.
+        const returned=await tx.query<{
+          returned_minor:string;physical_events:string;matched_events:string;known_events:string
+        }>(`
+          SELECT COALESCE(SUM(e.cost_minor),0)::text AS returned_minor,
+            COUNT(*)::text AS physical_events,COUNT(e.id)::text AS matched_events,
+            COUNT(e.cost_minor)::text AS known_events
+          FROM stock_movements m
+          LEFT JOIN cogs_stock_events e ON e.shop_id=m.shop_id
+            AND e.stock_movement_id=m.id AND e.kind='RETURN'
+          WHERE m.shop_id=$1 AND m.kind='RETURN'
+            AND m.invoice_line_id IN (
+              SELECT id FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2
+            )`,[shopId,invoiceId]);
+        const returnedRow=returned.rows[0];
+        const returnCovered=returnedRow.physical_events===returnedRow.matched_events
+          &&returnedRow.physical_events===returnedRow.known_events;
+        const recovered=returnCovered?returnedRow.returned_minor:null;
+        const net=original.originalPhysicalExitCostMinor!==null && recovered!==null
+          ?(BigInt(original.originalPhysicalExitCostMinor)-BigInt(recovered)).toString():null;
+        return {...original,invoiceStatus:invoice.rows[0].status,
+          physicalReturnCostRecoveredMinor:recovered,
+          netPhysicalCogsMinor:net,
+          displayScope:'STOCK_EXIT_AND_PHYSICAL_RESTOCK_ONLY',
+          verifiedProfit:false as const};
       },{isolation:'REPEATABLE READ',readOnly:true});
     }catch(error){return failure(reply,error);}
   });
