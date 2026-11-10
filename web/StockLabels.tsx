@@ -123,7 +123,7 @@ export function StockLabels({shopId,products,onClose}:{shopId:string;products:It
           <option value="CODE128">Code 128 — বারকোড (ডিফল্ট)</option><option value="QR">QR কোড — মোবাইল</option>
         </select></label>
         <label>প্রিন্টার রেজল্যুশন<select aria-label="প্রিন্টার DPI" value={opts.dpi} onChange={e=>change('dpi',Number(e.target.value) as 203|300)}>
-          <option value={203}>২০৩ DPI (২ ডট/বার)</option><option value={300}>৩০০ DPI (৩ ডট/বার)</option>
+          <option value={203}>২০৩ DPI (সরু বার ২ ডট)</option><option value={300}>৩০০ DPI (সরু বার ৩ ডট)</option>
         </select></label>
         <label>লেবেলের মাপ<select aria-label="লেবেলের মাপ" value={LABEL_PRESETS.some(p=>p.widthMm===opts.widthMm&&p.heightMm===opts.heightMm)?opts.widthMm+'x'+opts.heightMm:'CUSTOM'} onChange={e=>{
           const [w,h]=e.target.value.split('x').map(Number);if(w&&h)setOpts(p=>({...p,widthMm:w,heightMm:h}));
@@ -150,6 +150,11 @@ export function StockLabels({shopId,products,onClose}:{shopId:string;products:It
       </div>
       {invalid.map((s,i)=><p className="alert error" key={i}>{s.name}: {s.error??('fit' in s?s.fit?.reason:'')}</p>)}
       <p><strong>মোট {count}টি লেবেল</strong> · আকার {opts.widthMm} × {opts.heightMm} মিমি। ব্রাউজারের Print/PDF এবং প্রিন্টার ড্রাইভারে একই মাপ বেছে নিন; Scale 100% রাখুন।</p>
+      <details className="stock-print-guidance">
+        <summary>বারকোড স্ক্যান না হলে প্রিন্ট পরীক্ষা</summary>
+        <p>Print scale 100%, Fit-to-page বন্ধ, প্রিন্টার DPI ও স্টিকার মাপ একই রাখুন। থার্মাল darkness খুব বেশি বা কম নয়, print speed কমিয়ে পরীক্ষা করুন। বারকোডের দুই পাশে সাদা জায়গা রাখুন। ৩৮ মিমি ও ২০৩ DPI-তে Code 128-এর সরু বার ২ ডট; DPI বদলে ৩০০ লিখলেই ২০৩ DPI প্রিন্টার ভালো হবে না।</p>
+        <p>{opts.kind==='QR'?'QR পড়তে 2D ইমেজ স্ক্যানার দরকার; সাধারণ 1D লেজার স্ক্যানারে Code 128 বেছে নিন।':'Code 128-এর জন্য USB HID scanner ও Enter suffix ব্যবহার করুন; সাধারণ 1D স্ক্যানার QR পড়তে পারে না।'}</p>
+      </details>
       {showSettings&&first&&<div className="stock-preview-panel"><strong>প্রথম লেবেলের প্রকৃত মাপের প্রিভিউ</strong><div className="stock-true-size" style={{width:opts.widthMm+'mm',height:opts.heightMm+'mm',padding:opts.marginMm+'mm'}}>
         {previewSvg?<div className="stock-preview-content" dangerouslySetInnerHTML={{__html:previewSvg}}/>:<span>এই মাপে স্ক্যানযোগ্য কোড ফিট হচ্ছে না</span>}
       </div></div>}

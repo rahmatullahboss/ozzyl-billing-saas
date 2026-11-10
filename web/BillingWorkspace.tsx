@@ -5,6 +5,7 @@ import {formatStockQuantity,UNIT_LABEL,defaultCartQuantity,baseUnitsToQuantity,q
 import type {ShopProduct} from './StoreTools.js';
 import {usePosKeyboardShortcuts,PosShortcutHints,PosSearchFeedback} from './retail/PosEnhancements.js';
 import {ProductImageThumbnail} from './retail/ProductImageThumbnail.js';
+import {KeyboardBarcodeCollector} from './retail/barcode-capture.js';
 import './billing-workspace.css';
 import './billing-mobile.css';
 import './walkin-checkout.css';
@@ -54,6 +55,7 @@ export type BillingWorkspaceProps={
   onChangeMethod:(method:string)=>void;
   onChangeScan:(value:string)=>void;
   onScan:()=>void;
+  onScanCode:(code:string)=>void;
   onSubmit:()=>void;
   onAdvanced:()=>void;
   onReset:()=>void;
@@ -114,7 +116,7 @@ function BillingItem({row,index,count,locked,products,onChangeRow,onChooseProduc
 
 export function BillingWorkspace({
   shopId,customer,onChangeCustomer,owner,walkInAllowed,walkIn,onChangeWalkIn,onChangeWalkInAllowed,rows,products,total,netTotal,discountMode,discountValue,discountMinor,discountError,onDiscountMode,onDiscountValue,method,taxEnabled=false,scanValue,scanBusy,busy,locked:requestLocked,postedBillNumber,heldCarts=[],onHold,onResumeHeld,onDiscardHeld,subscriptionBlocked,onChangeRow,onChooseProduct,
-  onAddRow,onRemoveRow,onQuickAdd,onQuickAddProduct,onChangeMethod,onChangeScan,onScan,onSubmit,onAdvanced,onReset
+  onAddRow,onRemoveRow,onQuickAdd,onQuickAddProduct,onChangeMethod,onChangeScan,onScan,onScanCode,onSubmit,onAdvanced,onReset
 }:BillingWorkspaceProps){
   const locked=requestLocked||subscriptionBlocked||!!postedBillNumber;
   const [query,setQuery]=useState('');
@@ -122,6 +124,44 @@ export function BillingWorkspace({
   const [mobileLookupMode,setMobileLookupMode]=useState<'search'|'scan'>('search');
   const scanFieldRef=useRef<HTMLInputElement>(null);
   const searchInputRef=useRef<HTMLInputElement>(null);
+  const scanCodeCallback=useRef(onScanCode);
+  scanCodeCallback.current=onScanCode;
+  useEffect(()=>{
+    if(locked)return;
+    const detector=new KeyboardBarcodeCollector();
+    const onScannerKey=(event:KeyboardEvent)=>{
+      if(event.defaultPrevented||event.isComposing||event.repeat||event.ctrlKey||event.altKey||event.metaKey||document.visibilityState==='hidden'){
+        detector.reset();return;
+      }
+      const modalOpen=[...document.querySelectorAll<HTMLElement>('[role="dialog"],[aria-modal="true"],.modal-wrap')]
+        .some(node=>node.getClientRects().length>0);
+      if(modalOpen){detector.reset();return;}
+      if(event.key==='F8'){
+        event.preventDefault();
+        detector.reset();
+        if(window.matchMedia('(max-width:680px)').matches)setMobileLookupMode('scan');
+        window.requestAnimationFrame(()=>scanFieldRef.current?.focus({preventScroll:true}));
+        return;
+      }
+      // Keyboard-wedge data must not leak into customer names, amounts or search fields.
+      // The dedicated barcode field already owns its Enter handler.
+      if(event.target instanceof Element && event.target.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"]')){
+        detector.reset();return;
+      }
+      const code=detector.feed(event.key,event.timeStamp);
+      if(code){
+        event.preventDefault();
+        scanCodeCallback.current(code);
+        scanFieldRef.current?.focus({preventScroll:true});
+      }
+    };
+    document.addEventListener('keydown',onScannerKey,true);
+    return ()=>document.removeEventListener('keydown',onScannerKey,true);
+  },[locked]);
+  useEffect(()=>{
+    if(!locked&&window.matchMedia('(min-width:681px)').matches&&document.activeElement===document.body)
+      scanFieldRef.current?.focus({preventScroll:true});
+  },[shopId,locked]);
   const searchText=query.trim();
   const searchKey=shopId+'|'+searchText.toLocaleLowerCase();
   const serverSearch=searchText.length>=2;
@@ -206,7 +246,7 @@ export function BillingWorkspace({
         <section className="panel pos-catalog-panel" aria-label="পণ্য খোঁজা ও বারকোড">
           <div className="pos-section-heading">
             <div className="pos-icon-tile"><ShoppingBag size={20}/></div>
-            <div><h2>পণ্য যোগ করুন</h2><p>পণ্য খুঁজুন অথবা বারকোড স্ক্যান করুন</p></div>
+            <div><h2>পণ্য যোগ করুন</h2><p>{locked?'পণ্য খুঁজুন অথবা বারকোড স্ক্যান করুন':'USB স্ক্যানার প্রস্তুত · F8 চাপলে স্ক্যান ফিল্ডে যাবেন'}</p></div>
           </div>
           <div className="pos-mobile-search-tabs" role="group" aria-label="পণ্য খোঁজার পদ্ধতি">
             <button type="button" className={mobileLookupMode==='search'?'selected':''} aria-pressed={mobileLookupMode==='search'} onClick={()=>setMobileLookupMode('search')}><Search size={17}/>পণ্য খুঁজুন</button>
@@ -220,7 +260,7 @@ export function BillingWorkspace({
             <div className="pos-barcode-box">
               <Barcode size={19} aria-hidden="true"/>
               <input id="scan-product-code" ref={scanFieldRef} aria-label="বারকোড স্ক্যান" placeholder="বারকোড স্ক্যান / কোড লিখুন" value={scanValue}
-                disabled={scanBusy||locked} onChange={e=>onChangeScan(e.target.value)}
+                disabled={locked} onChange={e=>onChangeScan(e.target.value)}
                 onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();onScan();}}}/>
               <button type="button" disabled={scanBusy||locked||!scanValue.trim()} onClick={onScan}>যোগ করুন <ArrowRight size={14}/></button>
             </div>
