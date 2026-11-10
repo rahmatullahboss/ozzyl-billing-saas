@@ -60,3 +60,13 @@ APK (local internal QA): `android/app/build/outputs/apk/debug/app-debug.apk`। 
 - Related `node --import tsx --test tests/native-api-bridge.test.ts tests/native-classic-printer.test.ts`, `npm run typecheck`, `npm run mobile:android:sync`, debug APK compile, release-config tests PASS। Public website/DB/R2/production app-এ এই branch থেকে কোনো পরিবর্তন হয়নি।
 
 **অবশিষ্ট release blockers:** বাস্তব authenticated login→logout→restart/expired-session/tenant-role QA, financial bill write/idempotent replay, বাস্তব paired thermal printer, private media/binary export, Google login/deep links, store signing/UAT। Synthetic cookie test মানেই merchant login E2E PASS নয়। Android APK শুধু internal QA।
+
+## Android P2 — HTTPS Session Transport Regression (১০ নভেম্বর)
+
+- Production Android plugin এখন `OzzylNativeHttpTransport` class ব্যবহার করে। পূর্বের cookie propagation, bounded JSON response, non-retrying request, and redirect/content-type refusal নিয়ম অপরিবর্তিত। এই class-টি isolated Android instrumentation-এ পরীক্ষা করা যায়; test code transport-এর বিকল্প implementation ব্যবহার করে না।
+- `MockWebServer`-এর synthetic TLS hostname `android-qa.test`, temporary in-app trust material এবং আলাদা cookie jar origin-এ login(200/set-cookie) → /me(200/session) → logout(204/expire-cookie) → /me(401/no-session) round trip **১/১ PASS**। Production account, server অথবা private token ব্যবহার হয়নি; cookie JavaScript response-এ ফেরে না। TLS trust extension কেবল Android **test APK** dependency।
+- `npm run mobile:android:qa`: Java policy PASS, cookie persistence after app process restart ২/২ PASS, নতুন HTTPS session round trip ১/১ PASS, native WebView login/unauthenticated public API ১/১ PASS। Exact emulator Android 15 `emulator-5560`।
+- Fastify/PostgreSQL 18-এ `OZZYL_A01_KIND=native OZZYL_A01_START=5 OZZYL_A01_END=5` disposable migration+auth/billing batch **৩/৩ PASS** এবং test database ও temporary login cleanup PASS। **এই server test এবং Android synthetic HTTPS test এখনো একই end-to-end authenticated flow নয়**।
+- TypeScript, native API/printer unit, Android debug APK compilation, mobile release preflight এবং npm production dependency audit PASS; live DB/server untouched।
+
+**বাকি:** একই isolated Fastify QA server থেকে Android app-এ সত্যিকারের verified user login/logout/restart, cashier billing/idempotency এবং cross-tenant checks চালানো; এরপর physically paired POS58/POS80/38mm hardware, private media/exports ও Play Store release governance।

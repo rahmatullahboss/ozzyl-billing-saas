@@ -50,7 +50,9 @@ checkedInstrumentation('OzzylCookiePersistenceTest#storeFixture');
 command(adb,['-s',device,'shell','am','force-stop','com.ozzyl.billing']);
 command(adb,['-s',device,'shell','am','force-stop','com.ozzyl.billing.test']);
 checkedInstrumentation('OzzylCookiePersistenceTest#persistedAfterRestart');
+checkedInstrumentation('OzzylNativeSessionTransportTest#loginCookieMeLogoutAndExpiredSessionDoNotLeakTokens');
 checkedInstrumentation('OzzylStartupUiTest#renderedLoginScreenAndPublicApiAreUsable');
 console.log(JSON.stringify({status:'ANDROID_QA_PASS',device,policy:'JVM policy PASS',
-  cookie:'2/2 instrumentation PASS',webview:'1/1 E2E PASS',
-  note:'No merchant authentication, billing write, or physical printer was tested'}));
+  cookie:'2/2 restart instrumentation PASS',syntheticLogin:'1/1 native HTTPS round-trip PASS',
+  webview:'1/1 login screen + read-only API PASS',
+  note:'No merchant/real Fastify Android authentication, billing write, or physical printer was tested'}));
