@@ -6,6 +6,7 @@ import {
 } from '../src/labels.js';
 import './stock-labels.css';
 import {formatStockQuantity} from '../shared/quantity-units.js';
+import {createProductLabelsPdf} from '../src/label-pdf.js';
 
 type Item=LabelProduct&{active:boolean;unitCode?:string};
 type Preferences=LabelOptions;
@@ -48,7 +49,7 @@ export function StockLabels({shopId,products,onClose}:{shopId:string;products:It
       return '';
     return printJobHtml(queue,opts);
   };
-  function preview(){
+  function previewHtml(){
     if(jobSubmissionLock.current)return;
     jobSubmissionLock.current=true;
     setError('');setNotice('');
@@ -62,22 +63,45 @@ export function StockLabels({shopId,products,onClose}:{shopId:string;products:It
       target.document.open();target.document.write(html);target.document.close();
       target.focus();
       setTimeout(printOnce,350);
-      setNotice('প্রিন্টার ডায়ালগে নির্বাচিত মাপের কাগজ ব্যবহার করুন।');
+      setNotice('HTML ফলোব্যাক প্রিন্ট: কাগজের মাপ মিলিয়ে Scale 100% রাখুন।');
     }catch(e){setError((e as Error).message);}
     finally{setTimeout(()=>{jobSubmissionLock.current=false;},1100);}
   }
-  function download(){
+  async function previewPdf(){
     if(jobSubmissionLock.current)return;
     jobSubmissionLock.current=true;
-    setError('');
+    setBusy(true);setError('');setNotice('');
+    let target:Window|null=null;
     try{
-      const html=generate();if(!html)return;
-      const uri=URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'}));
+      if(!generate())return;
+      // Open synchronously on the click; otherwise browsers block a PDF tab
+      // after the asynchronous Bangla text rasterization completes.
+      target=window.open('','_blank');
+      if(!target)throw Error('ব্রাউজারে পপআপ ব্লক আছে; PDF ডাউনলোড ব্যবহার করুন');
+      const pdf=await createProductLabelsPdf(queue,opts);
+      const url=URL.createObjectURL(new Blob([Uint8Array.from(pdf).buffer],{type:'application/pdf'}));
+      target.location.href=url;
+      target.focus();
+      setTimeout(()=>URL.revokeObjectURL(url),120000);
+      setNotice('Vector PDF খুলেছে। Print-এ Actual Size / 100%, সঠিক স্টিকার সাইজ নির্বাচন করুন।');
+    }catch(e){
+      if(target&&!target.closed)target.close();
+      setError((e as Error).message);
+    }finally{setBusy(false);setTimeout(()=>{jobSubmissionLock.current=false;},1100);}
+  }
+  async function download(){
+    if(jobSubmissionLock.current)return;
+    jobSubmissionLock.current=true;
+    setBusy(true);setError('');
+    try{
+      if(!generate())return;
+      const pdf=await createProductLabelsPdf(queue,opts);
+      const url=URL.createObjectURL(new Blob([Uint8Array.from(pdf).buffer],{type:'application/pdf'}));
       const anchor=document.createElement('a');
-      anchor.href=uri;anchor.download='ozzyl-labels-'+count+'.html';anchor.click();
-      setTimeout(()=>URL.revokeObjectURL(uri),1000);
+      anchor.href=url;anchor.download='ozzyl-vector-labels-'+count+'.pdf';anchor.click();
+      setTimeout(()=>URL.revokeObjectURL(url),120000);
     }catch(e){setError((e as Error).message);}
-    finally{setTimeout(()=>{jobSubmissionLock.current=false;},1100);}
+    finally{setBusy(false);setTimeout(()=>{jobSubmissionLock.current=false;},1100);}
   }
   async function savePreference(){
     setError('');setNotice('');setBusy(true);
@@ -160,8 +184,9 @@ export function StockLabels({shopId,products,onClose}:{shopId:string;products:It
       </div></div>}
       <div className="stock-modal-actions">
         {showSettings&&<button type="button" className="secondary" disabled={busy||!settingsLoaded} onClick={()=>void savePreference()}><Save size={16}/> দোকানের সেটিংস সেভ করুন</button>}
-        <button type="button" className="secondary" disabled={!settingsLoaded||busy||count<1||count>5000||!!invalid.length||countInvalid} onClick={download}>প্রিন্ট ফাইল ডাউনলোড</button>
-        <button type="button" className="primary" disabled={!settingsLoaded||busy||count<1||count>5000||!!invalid.length||countInvalid} onClick={preview}><Printer size={16}/> প্রিন্ট / PDF ({count})</button>
+        <button type="button" className="secondary" disabled={!settingsLoaded||busy||count<1||count>5000||!!invalid.length||countInvalid} onClick={previewHtml}>HTML প্রিন্ট (ফলোব্যাক)</button>
+        <button type="button" className="secondary" disabled={!settingsLoaded||busy||count<1||count>5000||!!invalid.length||countInvalid} onClick={()=>void download()}>PDF ডাউনলোড</button>
+        <button type="button" className="primary" disabled={!settingsLoaded||busy||count<1||count>5000||!!invalid.length||countInvalid} onClick={()=>void previewPdf()}><Printer size={16}/> Vector PDF প্রিন্ট ({count})</button>
       </div>
     </div>
   </div>;
