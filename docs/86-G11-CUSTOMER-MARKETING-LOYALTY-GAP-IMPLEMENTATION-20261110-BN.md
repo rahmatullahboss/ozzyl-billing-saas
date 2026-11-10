@@ -7,7 +7,7 @@
 ## 1. Actual feature availability / proof
 
 - **Live today:** customer name/phone/address, search/archive, individual purchase and financial history, ordinary manually-entered billing discount. These are *prerequisites*, not marketing campaigns or loyalty.
-- **RI-03 Customer Intelligence:** implementation, A00 main-derived PG18/Browser QA candidate in integration/a00-ri02-ri03-main-sync-20261110. Repeat/one-time/top/zero-purchase categories, but NOT merged to current main or available to production marketing.
+- **RI-03 Customer Intelligence:** Owner-only read-only Repeat/One-time/Top/Zero-purchase analysis **LIVE in production** from main@e965e93 / Docker `ri02-ri03-e965e93` on 2026-11-10; this does NOT grant messaging eligibility or make a marketing campaign audience.
 - **RI-07 Marketing Consent:** code-only task/ri07-marketing-consent-core-20261110. SMS/EMAIL per-purpose affirmative opt-in/revoke logic and unregistered API/UI only. No PostgreSQL event schema, no real provider, no WhatsApp scope, no send function, no production release.
 - **Not live:** WhatsApp/SMS mass campaign, promotional broadcast, coupon issuance/redemption, loyalty points, membership rewards, referral bonuses, marketing schedule/automation, campaign delivery analytics or wholesale pricing tiers.
 
@@ -17,8 +17,8 @@
 
 | ID | Priority | Feature & acceptance contract | Evidence status 2026-11-10 |
 |---|---|---|---|
-| G11-01 | P0 | Owner-only repeat, one-time, top spend, zero-purchase and optional 30/60/90-day customer groups; exclude archived/invalid financial events | RI-03 QA integration candidate; NOT LIVE |
-| G11-02 | P0 | Per-shop, customer + channel + purpose immutable positive consent, revocation/UNSUBSCRIBE; safe outbound eligibility, audit, WhatsApp scope | RI-07 SMS/EMAIL core implementation only; schema, WhatsApp & verification NOT DONE |
+| G11-01 | P0 | Owner-only repeat, one-time, top spend, zero-purchase and optional 30/60/90-day customer groups; exclude archived/invalid financial events | **LIVE: RI-03 read-only Owner Intelligence**, 2026-11-10; archived buyers flagged; outbound audience gating NOT DONE |
+| G11-02 | P0 | Per-shop, customer + channel + purpose immutable positive consent, revocation/UNSUBSCRIBE; safe outbound eligibility, audit, WhatsApp scope | **NOT LIVE:** RI-07 SMS/EMAIL core + unnumbered PG18 schema candidate in integration/g11-ri07-consent-storage-20261110, 15/15 core+schema tests and 1 Chrome PASS; real repository, verified customer, numbered migration, WhatsApp policy NOT DONE |
 | G11-03 | P0 | Promotion rules: product/category/season, expiry, min basket, single/stacking policy, margin-safe bounds, Owner permissions | NOT STARTED |
 | G11-04 | P0 | Coupon/offer code lifecycle: unique scope, one-time/usage limits, exact poisha discount, transactional checkout redemption, void/return reversal, concurrency, audit | Quote-only pricing helper coded/tested 16/16 on task/g11-coupon-quote-contract-20261110 (2ffb434); **redemption/schema/checkout NOT STARTED; NOT LIVE** |
 | G11-05 | P0 | Campaign composer: new product/image/detail/link, seasonal/birthday template, offer dates, language, test preview, draft/approval | NOT STARTED |
@@ -33,7 +33,7 @@
 | G11-14 | P1 | Campaign reporting: eligible/suppressed/delivered/failed, actual provider charge, coupon redemption and attributed invoices; no fabricated conversion | NOT STARTED |
 | G11-15 | P1 | Wholesale/customer-group price tiers, explicit precedence against coupons, cash price and existing bargaining discount | NOT STARTED |
 
-**G11 count after first coding slice:** 0/15 production-live; **3/15 code/QA partially started** (G11-01 RI-03, G11-02 RI-07 and G11-04 quote-only pure helper), remaining **12/15 not started**. Coupon redemption, campaign sending, loyalty and membership remain unimplemented. Earlier audit before coupon coding recorded 2/15. This is an *item count*, not a percentage of effort or completion time.
+**G11 current status (2026-11-10 after RI-03 release): 1/15 core feature LIVE** (G11-01 read-only segmentation); **2/15 partially in code/QA, NOT LIVE** (G11-02 RI-07 consent and G11-04 coupon quote), **12/15 not started**. Coupon redemption, campaign sending, loyalty and membership remain unimplemented. Earlier audit before coupon coding recorded 2/15. This is an *item count*, not a percentage of effort or completion time.
 
 ## 3. Implementation sequence (independent release gates)
 
@@ -71,6 +71,8 @@
 
 ## 6. Next coding work (M0)
 
-**Next A00 task:** freeze latest main, review RI-03 read-only segmentation and RI-07 consent, reconcile migration numbering with Dealer candidate, then implement verified consent storage and permission boundary. Separately review [G11 coupon quote code handoff](https://github.com/rahmatullahboss/ozzyl-billing-saas/blob/task/g11-coupon-quote-contract-20261110/docs/retail-intelligence-20261109/g11-coupon-quote-handoff-20261110.md); quoteOnly=true is not coupon redemption. **No campaign sender, coupon posting or migration number may be activated just because these planning documents are merged.** Keep G11 default OFF and all existing Billing/Stock/Refund flows independent.
+**Next A00 task:** RI-03 is deployed; finish RI-07 PostgreSQL repository, verified direct-customer authority/opt-out and tenant safety; reconcile migration numbering with Dealer before registering the unnumbered PG18 schema.  Separately review [G11 coupon quote code handoff](https://github.com/rahmatullahboss/ozzyl-billing-saas/blob/task/g11-coupon-quote-contract-20261110/docs/retail-intelligence-20261109/g11-coupon-quote-handoff-20261110.md); quoteOnly=true is not coupon redemption. **No campaign sender, coupon posting or migration number may be activated just because these planning documents are merged.** Keep G11 default OFF and all existing Billing/Stock/Refund flows independent.
 
 Reference: docs/73-UNIVERSAL-RETAIL-GAP-MASTER-20261109-BN.md (G11), docs/78-UNIVERSAL-RETAIL-GAP-CHECKPOINT-20261109-BN.md, RI-03 / RI-07 handoff branches.
+
+**2026-11-10 software checkpoint:** RI-02 and RI-03 were deployed in image `ozzyl-billing:ri02-ri03-e965e93` after exact-SHA QA (366 Native PASS, 7 SKIP; 83 Browser PASS, 1 SKIP; 35/35 migration/replay). Live health, authorization 401, unchanged SQL ledger and postdeploy R2 DB+media restore PASS. [RI-07 schema candidate and isolated QA report](https://github.com/rahmatullahboss/ozzyl-billing-saas/blob/integration/g11-ri07-consent-storage-20261110/docs/retail-intelligence-20261109/32-A00-G11-RI07-CONSENT-CORE-PG18-SCHEMA-QA-20261110-BN.md) is **not registered or live**. No customer marketing message has been sent.
