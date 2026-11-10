@@ -185,7 +185,7 @@ function App(){
           setReceipt(null);setCommittedBill(null);setReport(null);setToday(null);setProducts([]);setStaff([]);setNotice('');
           const hadPendingBill=Boolean(inFlight.current);
           inFlight.current=null;
-          setError(hadPendingBill?'আগের লগইনে একটি বিলের ফল অনিশ্চিত ছিল; নতুন বিল করার আগে প্রশাসনিক রেকর্ড যাচাই করুন।':'');
+          setError(hadPendingBill?t('app.pendingPrior'):'');
           setViewState(updated.isPlatformAdmin&&!updated.shops.length?'platform':'billing');
           setShopId(updated.shops[0]?.id||'');
         }
@@ -209,7 +209,7 @@ function App(){
     setWalkInAllowed(false);setWalkIn(false);setWalkInPolicyLoading(true);
     void api<{enabled:boolean}>('/shops/'+shop.id+'/walk-in-policy')
       .then(policy=>{if(live){setWalkInAllowed(policy.enabled);if(!policy.enabled)setWalkIn(false);}})
-      .catch(()=>{if(live){setWalkInAllowed(false);setWalkIn(false);setError('Walk-in সেটিংস লোড করা যায়নি। পুনরায় লগইন করে চেষ্টা করুন।');}})
+      .catch(()=>{if(live){setWalkInAllowed(false);setWalkIn(false);setError(t('app.failedWalkinSettings'));}})
       .finally(()=>{if(live)setWalkInPolicyLoading(false);});
     return()=>{live=false;};
   },[shop?.id]);
@@ -227,7 +227,7 @@ function App(){
       });
       setWalkInAllowed(state.enabled);
       if(!state.enabled)setWalkIn(false);
-      setNotice(state.enabled?'Walk-in বিল চালু হয়েছে।':'Walk-in বিল বন্ধ হয়েছে।');
+      setNotice(state.enabled?t('app.walkinOn'):t('app.walkinOff'));
       setError('');
     }catch(e){
       setWalkInAllowed(previousAllowed);
@@ -289,36 +289,36 @@ function App(){
   }
   async function refreshStaff(){if(!shop)return;try{const r=await api<{staff:typeof staff}>('/shops/'+shop.id+'/staff');setStaff(r.staff);}catch(e){setError((e as Error).message);}}
   function update(id:string,key:keyof Row,value:string){if(inFlight.current||committedBill)return;setRows(prev=>prev.map(r=>r.id===id?{...r,[key]:value,...(key==='description'?{productId:undefined}:{})}:r));}
-  function reset(){if(inFlight.current&&!committedBill){setError('আগের বিলের ফল নিশ্চিত হয়নি। একই বিল রিট্রাই করুন; নতুন বিল শুরু করলে ডুপ্লিকেট হতে পারে।');return;}inFlight.current=null;setCommittedBill(null);setRows([mkRow()]);setMethod('CASH');setDiscountMode('NONE');setDiscountValue('');setCustomer(emptyCustomer());setWalkIn(false);setReceipt(null);setError('');setNotice('');}
+  function reset(){if(inFlight.current&&!committedBill){setError(t('app.unsafeReset'));return;}inFlight.current=null;setCommittedBill(null);setRows([mkRow()]);setMethod('CASH');setDiscountMode('NONE');setDiscountValue('');setCustomer(emptyCustomer());setWalkIn(false);setReceipt(null);setError('');setNotice('');}
   function holdCurrentSale(){
     if(!shop||busy||inFlight.current||committedBill)return;
-    if(walkIn){setError('Walk-in বিলে Hold নয়; পরে বিক্রির জন্য গ্রাহকের নাম ও নম্বর ব্যবহার করুন।');return;}
+    if(walkIn){setError(t('app.walkinNoHold'));return;}
     if(!rows.some(r=>r.description.trim())){
-      setError('হোল্ড করার জন্য অন্তত একটি পণ্য বা সেবা যুক্ত করুন।');return;
+      setError(t('app.needItem'));return;
     }
     if(heldSales.filter(x=>x.shopId===shop.id).length>=5){
-      setError('এই ট্যাবে সর্বোচ্চ ৫টি বিল হোল্ড করা যাবে। আগে একটি ফিরিয়ে আনুন বা মুছুন।');return;
+      setError(t('app.holdLimit'));return;
     }
     setHeldSales(prev=>[...prev,{id:crypto.randomUUID(),shopId:shop.id,createdAt:new Date().toISOString(),
       rows:rows.map(r=>({...r})),customer:{...customer},discountMode,discountValue,method}]);
     setRows([mkRow()]);setCustomer(emptyCustomer());setDiscountMode('NONE');setDiscountValue('');setMethod('CASH');
-    setError('');setNotice('বিল সাময়িকভাবে হোল্ড করা হয়েছে। এটি সার্ভারে সেভ হয়নি, স্টকও রিজার্ভ হয়নি।');
+    setError('');setNotice(t('app.holdSaved'));
   }
   function resumeHeldSale(id:string){
     if(!shop||busy||inFlight.current||committedBill)return;
     const candidate=heldSales.find(x=>x.id===id&&x.shopId===shop.id);if(!candidate)return;
     const hasDraft=rows.some(r=>r.description.trim()||r.productId)||customer.name.trim()||customer.phone.trim()
       ||discountMode!=='NONE'||Boolean(discountValue.trim());
-    if(hasDraft){setError('বর্তমান বিল আগে হোল্ড করুন অথবা খালি করুন; অন্যথায় বর্তমান তথ্য হারিয়ে যাবে।');return;}
+    if(hasDraft){setError(t('app.resumeBlock'));return;}
     setRows(candidate.rows.map(r=>({...r,id:crypto.randomUUID()})));
     setCustomer({...candidate.customer});setDiscountMode(candidate.discountMode);setDiscountValue(candidate.discountValue);setMethod(candidate.method);
     setHeldSales(prev=>prev.filter(x=>x.id!==id));
-    setNotice('হোল্ড করা বিল ফিরিয়ে আনা হয়েছে। স্টক ও মূল্য আবার যাচাই করুন।');setError('');
+    setNotice(t('app.resumed'));setError('');
     void loadProducts();
   }
   function discardHeldSale(id:string){
     if(!shop||busy||inFlight.current||committedBill)return;
-    if(!window.confirm('হোল্ড করা খসড়া বিলটি মুছে ফেলবেন? এই কাজ ফেরানো যাবে না।'))return;
+    if(!window.confirm(t('app.deleteHoldConfirm')))return;
     setHeldSales(prev=>prev.filter(x=>!(x.id===id&&x.shopId===shop.id)));
   }
   function incrementProductQuantity(current:string,product:ShopProduct):string{
@@ -354,8 +354,8 @@ function App(){
     if(!shop||inFlight.current||committedBill)return;
     const code=normalizeProductBarcode(inputCode??scanValue);
     setScanValue('');
-    if(!code){setError('ইন্টারনাল বারকোড O-এর পরে ৬–১২টি সংখ্যা হতে হবে।');return;}
-    if(pendingScans.current.length>=30){setError('অনেকগুলো স্ক্যান অপেক্ষায় আছে; আগেরগুলো যোগ হওয়ার পরে আবার স্ক্যান করুন।');return;}
+    if(!code){setError(t('app.invalidBarcode'));return;}
+    if(pendingScans.current.length>=30){setError(t('app.scanQueueFull'));return;}
     pendingScans.current.push(code);
     // Do not drop rapid back-to-back HID scans while a preceding API call is active.
     if(scanFlight.current)return;
@@ -384,17 +384,17 @@ function App(){
   }
   async function submit(){
     if(!shop||busy||committedBill)return;
-    if(scanFlight.current){setError('স্ক্যান শেষ হওয়ার পরে বিল সেভ করুন।');return;}
-    if(!subscriptionCanBill(shop)){setError('সাবস্ক্রিপশন বন্ধ বা মেয়াদ শেষ। নতুন বিলের জন্য Admin-এর সঙ্গে যোগাযোগ করুন।');return;}
-    if(walkIn&&!walkInAllowed){setError('এই দোকানে Walk-in বিল অনুমোদিত নয়।');return;}
-    if(!walkIn&&!validCustomer(customer)){setError('বিলের জন্য গ্রাহকের নাম ও সঠিক মোবাইল নম্বর দিন।');return;}
+    if(scanFlight.current){setError(t('app.waitScan'));return;}
+    if(!subscriptionCanBill(shop)){setError(t('app.subscriptionBlocked'));return;}
+    if(walkIn&&!walkInAllowed){setError(t('app.walkinUnauthorized'));return;}
+    if(!walkIn&&!validCustomer(customer)){setError(t('app.customerRequired'));return;}
     setBusy(true);setError('');
     try{
       if(!inFlight.current){
         const lines=rows.map(r=>({description:r.description.trim(),quantity:r.quantity,unitPriceMinor:takaToMinor(r.price),...(r.productId?{productId:r.productId}:{})}));
         const info=calculateLines(lines);
-        if(info.totalMinor<=0)throw Error('বিলের মোট শূন্য নয়');
-        if(!discount.summary)throw Error(discount.error||'ডিসকাউন্ট সঠিক নয়');
+        if(info.totalMinor<=0)throw Error(t('app.zeroBill'));
+        if(!discount.summary)throw Error(discount.error||t('app.discountInvalid'));
         const applied=calculateBillDiscount(info.totalMinor,discount.input);
         let payable=applied.netSubtotalMinor;
         let taxConfirmation:Record<string,unknown>|undefined;
@@ -413,17 +413,17 @@ function App(){
       inFlight.current=null;
       setCommittedBill({id:bill.id,number:bill.number,shopId:shop.id});
       setCustomer(emptyCustomer());setWalkIn(false);
-      setNotice('বিল #'+bill.number+' নিরাপদে সেভ হয়েছে।');
+      setNotice(t('app.billTitle')+' #'+bill.number+' '+t('app.savedSafely'));
       try{
         const printed=await api<ReceiptData>('/shops/'+shop.id+'/bills/'+bill.id+'/receipt');
         openPrintPreview(printed);
       }catch{
-        setError('বিল #'+bill.number+' সেভ হয়েছে, কিন্তু রসিদ লোড হয়নি। আবার বিল না করে “রসিদ আবার খুলুন” ব্যবহার করুন।');
+        setError(t('app.billTitle')+' #'+bill.number+' '+t('app.receiptRetry'));
       }
     }catch(e){
       const code=(e as Error&{code?:string}).code;
       if(code==='TAX_QUOTE_STALE'||code==='TAX_CONFIRMATION_REQUIRED')inFlight.current=null;
-      setError((e as Error).message+(code?.startsWith('TAX_')?' — নতুন কর হিসাব নিয়ে আবার চেষ্টা করুন।':' — আগের অনুরোধটি একই বিল হিসেবে রিট্রাই করা যাবে।'));
+      setError((e as Error).message+(code?.startsWith('TAX_')?t('app.taxRetry'):t('app.idempotentRetry')));
     }
     finally{setBusy(false);}
   }
@@ -440,9 +440,9 @@ function App(){
     try{
       const printed=await api<ReceiptData>('/shops/'+shop.id+'/bills/'+committedBill.id+'/receipt');
       openPrintPreview(printed);
-      setNotice('বিল #'+committedBill.number+' সেভ আছে; রসিদ আবার খোলা হয়েছে।');
+      setNotice(t('app.billTitle')+' #'+committedBill.number+' '+t('app.receiptReopen'));
     }catch{
-      setError('বিল #'+committedBill.number+' আগে থেকেই সেভ আছে। রসিদ এখনো লোড হচ্ছে না; পরে আবার চেষ্টা করুন।');
+      setError(t('app.billTitle')+' #'+committedBill.number+' '+t('app.receiptUnavailable'));
     }finally{setBusy(false);}
   }
   async function resendStaffInvitation(userId:string){
@@ -450,28 +450,28 @@ function App(){
     setError('');
     try{
       await post('/shops/'+shop.id+'/staff/'+userId+'/resend-invitation',{});
-      setNotice('আমন্ত্রণের ইমেইল আবার পাঠানো হয়েছে।');
+      setNotice(t('app.staffInvited'));
     }catch(e){setError((e as Error).message);}
   }
   async function disableStaff(userId:string,displayName:string){
-    if(!shop||!owner||!window.confirm(displayName+'-এর ক্যাশিয়ার অ্যাক্সেস বন্ধ করবেন?'))return;
-    try{await post('/shops/'+shop.id+'/staff/'+userId+'/disable',{});setNotice('কর্মচারীর অ্যাক্সেস বন্ধ হয়েছে।');await refreshStaff();}
+    if(!shop||!owner||!window.confirm(displayName+(language==='bn'?'-এর ক্যাশিয়ার অ্যাক্সেস বন্ধ করবেন?':': disable cashier access?')))return;
+    try{await post('/shops/'+shop.id+'/staff/'+userId+'/disable',{});setNotice(t('app.staffDisabled'));await refreshStaff();}
     catch(e){setError((e as Error).message);}
   }
   async function onRefundRecorded(record:RefundView){
     if(!shop)return;
     setRefundOpen(false);
-    setNotice('রিফান্ডের রেকর্ড সংরক্ষিত হয়েছে। অর্থ ফেরত স্বয়ংক্রিয়ভাবে সম্পন্ন হয়নি।');
+    setNotice(t('app.refundStored'));
     try{
       const updated=await api<ReceiptData>('/shops/'+shop.id+'/bills/'+record.invoiceId+'/receipt');
       setReceipt(updated);
       await loadProducts();
       if(view==='today')setToday(await api<Today>('/shops/'+shop.id+'/my/today'));
       if(owner)await refreshReport(view==='dashboard'?dayOffset(6):from,view==='dashboard'?day():to);
-    }catch(e){setError((e as Error).message+' — রিফান্ড রেকর্ড হয়েছে, রসিদ আবার খুলুন।');}
+    }catch(e){setError((e as Error).message+t('app.refundReload'));}
   }
-  async function voidBill(){if(!owner||!shop||!receipt)return;const reason=window.prompt('বিল বাতিলের কারণ লিখুন:');if(!reason)return;
-    try{await post('/shops/'+shop.id+'/bills/'+receipt.id+'/void',{reason});setReceipt(null);setNotice('বিল বাতিল করা হয়েছে।');await refreshReport();}
+  async function voidBill(){if(!owner||!shop||!receipt)return;const reason=window.prompt(t('app.voidReason'));if(!reason)return;
+    try{await post('/shops/'+shop.id+'/bills/'+receipt.id+'/void',{reason});setReceipt(null);setNotice(t('app.voidDone'));await refreshReport();}
     catch(e){setError((e as Error).message);}
   }
   if(loading)return <div className="loading">Ozzyl Billing · {t('common.loading')}</div>;
@@ -516,18 +516,18 @@ function App(){
         shopName={shop.name} userName={session.user.name}
         onNavigate={next=>{setView(next);window.scrollTo({top:0,behavior:'instant'});}}
         onLogout={()=>{void post('/auth/logout',{}).then(()=>{window.history.replaceState(null,'','/login');setSession(null);setReceipt(null);}).catch(e=>setError((e as Error).message));}}/>
-      <header className="topbar"><div className="location">{view==='billing'&&<button type="button" className="billing-back-button" onClick={()=>setView(owner?'dashboard':'today')}>{owner?'ড্যাশবোর্ডে ফিরুন':'আজকের হিসাবে ফিরুন'}</button>}{t('common.shop')} <ChevronRight size={14}/> {t(viewLabels[view])}</div><ThemeToggle compact/><LanguageSwitcher compact/>{view==='billing'&&<button type="button" className="billing-logout-button" onClick={()=>post('/auth/logout',{}).then(()=>{window.history.replaceState(null,'','/login');setSession(null);setReceipt(null);}).catch(e=>setError((e as Error).message))}><LogOut size={15}/>{t('common.logout')}</button>}<div className="profile"><span className="avatar">{session.user.name.slice(0,1)}</span><div><strong>{session.user.name}</strong><small>{t(owner?'common.owner':'common.cashier')}</small></div></div></header>
+      <header className="topbar"><div className="location">{view==='billing'&&<button type="button" className="billing-back-button" onClick={()=>setView(owner?'dashboard':'today')}>{t(owner?'app.backDashboard':'app.backToday')}</button>}{t('common.shop')} <ChevronRight size={14}/> {t(viewLabels[view])}</div><ThemeToggle compact/><LanguageSwitcher compact/>{view==='billing'&&<button type="button" className="billing-logout-button" onClick={()=>post('/auth/logout',{}).then(()=>{window.history.replaceState(null,'','/login');setSession(null);setReceipt(null);}).catch(e=>setError((e as Error).message))}><LogOut size={15}/>{t('common.logout')}</button>}<div className="profile"><span className="avatar">{session.user.name.slice(0,1)}</span><div><strong>{session.user.name}</strong><small>{t(owner?'common.owner':'common.cashier')}</small></div></div></header>
       <div className="page">
-        <RouteLoadingIndicator loading={busy||scanBusy||reportLoading} label="অনুরোধ যাচাই হচ্ছে"/>
+        <RouteLoadingIndicator loading={busy||scanBusy||reportLoading} label={t('app.validating')}/>
         {view==='billing'&&!subscriptionCanBill(shop)&&<SubscriptionNotice shop={shop}/>}
-        {error&&<div role="alert" className={'alert error'+(view==='billing'?' billing-inline-notice billing-inline-error':'')}>{error}<button onClick={()=>setError('')}>বন্ধ</button></div>}
-        {notice&&<div className={'alert success'+(view==='billing'?' billing-inline-notice':'')} role="status">{notice}{view==='billing'&&<button type="button" aria-label="বার্তা বন্ধ করুন" onClick={()=>setNotice('')}>বন্ধ</button>}</div>}
+        {error&&<div role="alert" className={'alert error'+(view==='billing'?' billing-inline-notice billing-inline-error':'')}>{error}<button onClick={()=>setError('')}>{t('common.close')}</button></div>}
+        {notice&&<div className={'alert success'+(view==='billing'?' billing-inline-notice':'')} role="status">{notice}{view==='billing'&&<button type="button" aria-label={t('common.close')} onClick={()=>setNotice('')}>{t('common.close')}</button>}</div>}
         {committedBill&&committedBill.shopId===shop.id&&view==='billing'&&<div className="alert success billing-inline-notice billing-committed-notice" role="status">
-          <strong>বিল #{committedBill.number} সংরক্ষিত।</strong>
-          {!receipt&&<button type="button" className="secondary" disabled={busy} onClick={()=>{void retryCommittedReceipt();}}>রসিদ আবার খুলুন</button>}
-          <button type="button" className="secondary" disabled={busy} onClick={reset}>পরের বিল</button>
+          <strong>{t('app.billTitle')} #{committedBill.number} {t('app.saved')}.</strong>
+          {!receipt&&<button type="button" className="secondary" disabled={busy} onClick={()=>{void retryCommittedReceipt();}}>{t('app.receiptOpen')}</button>}
+          <button type="button" className="secondary" disabled={busy} onClick={reset}>{t('app.nextBill')}</button>
         </div>}
-        {view==='dashboard'&&owner&&<React.Suspense fallback={<p role="status">ড্যাশবোর্ড লোড হচ্ছে…</p>}><OwnerDashboard shopId={shop.id} shopName={shop.name} subscription={shop} report={report} loading={reportLoading} openBilling={()=>setView('billing')} openReports={()=>setView('reports')} openExpenses={()=>setView('expenses')} openSettings={()=>setView('branding')} openProducts={()=>setView('catalog')} openStaff={()=>setView('staff')} openAccountSettings={()=>setView('settings')} openBill={openBill}/></React.Suspense>}
+        {view==='dashboard'&&owner&&<React.Suspense fallback={<p role="status">{t('app.loadingDashboard')}</p>}><OwnerDashboard shopId={shop.id} shopName={shop.name} subscription={shop} report={report} loading={reportLoading} openBilling={()=>setView('billing')} openReports={()=>setView('reports')} openExpenses={()=>setView('expenses')} openSettings={()=>setView('branding')} openProducts={()=>setView('catalog')} openStaff={()=>setView('staff')} openAccountSettings={()=>setView('settings')} openBill={openBill}/></React.Suspense>}
         {view==='billing'&&<BillingWorkspace
           shopId={shop.id} customer={customer} onChangeCustomer={setCustomer}
           walkInAllowed={walkInAllowed} walkIn={walkIn} onChangeWalkIn={setWalkIn}
@@ -535,32 +535,32 @@ function App(){
           discountMode={discountMode} discountValue={discountValue} discountMinor={discount.summary?.discountMinor??0}
           netTotal={discount.summary?.netSubtotalMinor??null} discountError={discount.error} onDiscountMode={setDiscountMode} onDiscountValue={setDiscountValue}
           scanValue={scanValue} scanBusy={scanBusy} busy={busy} locked={busy||!!inFlight.current||!!committedBill} postedBillNumber={committedBill?.number}
-          heldCarts={heldSales.filter(x=>x.shopId===shop.id).map(x=>({id:x.id,label:x.customer.name.trim()||'নাম ছাড়া খসড়া',itemCount:x.rows.filter(r=>r.description.trim()).length,createdAt:x.createdAt}))}
+          heldCarts={heldSales.filter(x=>x.shopId===shop.id).map(x=>({id:x.id,label:x.customer.name.trim()||t('app.unnamedDraft'),itemCount:x.rows.filter(r=>r.description.trim()).length,createdAt:x.createdAt}))}
           onHold={holdCurrentSale} onResumeHeld={resumeHeldSale} onDiscardHeld={discardHeldSale} subscriptionBlocked={!subscriptionCanBill(shop)}
           onChangeRow={update} onChooseProduct={chooseProduct}
           onAddRow={()=>setRows(x=>[...x,mkRow()])}
           onRemoveRow={rowId=>{if(!inFlight.current)setRows(x=>x.filter(z=>z.id!==rowId));}}
           onQuickAdd={quickAddProduct} onQuickAddProduct={quickAddResolvedProduct} onChangeMethod={setMethod}
           onChangeScan={setScanValue} onScan={()=>{void scanProduct();}} onScanCode={code=>{void scanProduct(code);}}
-          onSubmit={()=>{void submit();}} onAdvanced={()=>{if(walkIn){setError('বাকি বা পরে ডেলিভারির জন্য গ্রাহকের তথ্য আবশ্যক। Walk-in বন্ধ করুন।');return;}if(!inFlight.current&&!committedBill&&discount.summary){setError('');setAdvancedOpen(true);}}} onReset={reset}
+          onSubmit={()=>{void submit();}} onAdvanced={()=>{if(walkIn){setError(t('app.walkinCreditError'));return;}if(!inFlight.current&&!committedBill&&discount.summary){setError('');setAdvancedOpen(true);}}} onReset={reset}
         />}
-        {view==='today'&&<><div className="heading"><div><div className="eyebrow">MY ACTIVITY</div><h1>আমার আজকের হিসাব</h1><p>শুধু আপনার নিজের বিলগুলো।</p></div><button className="secondary" onClick={()=>api<Today>('/shops/'+shop.id+'/my/today').then(setToday)}>রিফ্রেশ</button></div>
-          <div className="metrics"><Stat title="আমার বিল" value={String(today?.count??'—')}/><Stat title="আমার বিক্রি" value={today?formatBDT(today.totalMinor):'—'}/></div><BillTable bills={today?.bills||[]} open={openBill}/></>}
-        {view==='reports'&&owner&&<><div className="heading"><div><div className="eyebrow">OWNER ONLY</div><h1>দোকানের সম্পূর্ণ হিসাব</h1><p>এটি বিক্রির হিসাব, লাভের হিসাব নয়।</p></div></div>
-          <div className="filters"><label>শুরু<input type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label>শেষ<input type="date" value={to} onChange={e=>setTo(e.target.value)}/></label><button className="primary" disabled={reportLoading} onClick={()=>void refreshReport()}>রিপোর্ট দেখুন</button><button className="secondary" onClick={()=>{window.location.href="/api/shops/"+shop.id+"/reports/export.csv?from="+encodeURIComponent(report?.from??from)+"&to="+encodeURIComponent(report?.to??to);}}>বিল + ইভেন্ট CSV</button><button className="secondary" onClick={()=>{window.location.href="/api/shops/"+shop.id+"/reports/events.csv?from="+encodeURIComponent(report?.from??from)+"&to="+encodeURIComponent(report?.to??to);}}>আদায় ও রিফান্ড CSV</button></div>
-          <div className="insight-shortcuts" aria-label="দ্রুত তারিখ নির্বাচন"><button onClick={()=>quickReport(1)}>আজ</button><button onClick={()=>quickReport(7)}>গত ৭ দিন</button><button onClick={()=>quickReport(30)}>গত ৩০ দিন</button></div>
-          {reportLoading&&<p className="insight-loading" role="status">বিক্রির চার্ট তৈরি হচ্ছে…</p>}
-          <React.Suspense fallback={<p role="status">রিপোর্ট লোড হচ্ছে…</p>}><ReportInsights report={report} loading={reportLoading}/></React.Suspense>
-          {report&&<div className="metrics" aria-label="মোট ইস্যু, আদায়, রিফান্ড ও বকেয়ার পৃথক হিসাব">
-            <Stat title="মোট ইস্যু — বিলের তারিখে" value={formatBDT(report.grossIssuedMinor??0)}/>
-            <Stat title="আদায় — টাকা পাওয়ার তারিখে" value={formatBDT(report.collectedMinor??0)}/>
-            <Stat title="রিফান্ড রেকর্ড — রেকর্ডের তারিখে" value={formatBDT(report.refundRecordedMinor??0)}/>
-            <Stat title="ক্রেডিট সমন্বয় — নগদ নয়" value={formatBDT(report.creditAdjustedMinor??0)}/>
-            <Stat title="বর্তমান মোট বাকি — সব তারিখ" value={formatBDT(report.outstandingMinor??0)}/>
-            <Stat title="রিফান্ড রেকর্ড সংখ্যা" value={String(report.refundRecordedCount??0)}/>
+        {view==='today'&&<><div className="heading"><div><div className="eyebrow">{t('app.myActivity')}</div><h1>{t('app.myActivity')}</h1><p>{t('app.myOnly')}</p></div><button className="secondary" onClick={()=>api<Today>('/shops/'+shop.id+'/my/today').then(setToday)}>{t('common.refresh')}</button></div>
+          <div className="metrics"><Stat title={t('app.myBills')} value={String(today?.count??'—')}/><Stat title={t('app.mySales')} value={today?formatBDT(today.totalMinor):'—'}/></div><BillTable bills={today?.bills||[]} open={openBill}/></>}
+        {view==='reports'&&owner&&<><div className="heading"><div><div className="eyebrow">{t('common.owner')}</div><h1>{t('app.shopReports')}</h1><p>{t('app.salesNotProfit')}</p></div></div>
+          <div className="filters"><label>{t('app.from')}<input type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label>{t('app.to')}<input type="date" value={to} onChange={e=>setTo(e.target.value)}/></label><button className="primary" disabled={reportLoading} onClick={()=>void refreshReport()}>{t('app.viewReports')}</button><button className="secondary" onClick={()=>{window.location.href="/api/shops/"+shop.id+"/reports/export.csv?from="+encodeURIComponent(report?.from??from)+"&to="+encodeURIComponent(report?.to??to);}}>{t('app.exportBills')}</button><button className="secondary" onClick={()=>{window.location.href="/api/shops/"+shop.id+"/reports/events.csv?from="+encodeURIComponent(report?.from??from)+"&to="+encodeURIComponent(report?.to??to);}}>{t('app.exportEvents')}</button></div>
+          <div className="insight-shortcuts" aria-label={t('app.viewReports')}><button onClick={()=>quickReport(1)}>{t('app.today')}</button><button onClick={()=>quickReport(7)}>{t('app.last7')}</button><button onClick={()=>quickReport(30)}>{t('app.last30')}</button></div>
+          {reportLoading&&<p className="insight-loading" role="status">{t('app.chartLoading')}</p>}
+          <React.Suspense fallback={<p role="status">{t('app.loadingReports')}</p>}><ReportInsights report={report} loading={reportLoading}/></React.Suspense>
+          {report&&<div className="metrics" aria-label={t('app.reportSummary')}>
+            <Stat title={t('app.gross')} value={formatBDT(report.grossIssuedMinor??0)}/>
+            <Stat title={t('app.collected')} value={formatBDT(report.collectedMinor??0)}/>
+            <Stat title={t('app.refundRecorded')} value={formatBDT(report.refundRecordedMinor??0)}/>
+            <Stat title={t('app.creditAdjusted')} value={formatBDT(report.creditAdjustedMinor??0)}/>
+            <Stat title={t('app.outstanding')} value={formatBDT(report.outstandingMinor??0)}/>
+            <Stat title={t('app.refundCount')} value={String(report.refundRecordedCount??0)}/>
           </div>}
           {report&&<p className="tool-muted" role="status">নির্বাচিত সময়ের বিক্রি {formatBDT(report.totalMinor)} (বিল তৈরির তারিখে); টাকা আদায় {formatBDT(report.collectedMinor??0)} (আদায়ের তারিখে); রিফান্ডের রেকর্ড {formatBDT(report.refundRecordedMinor??0)} (রেকর্ড করার তারিখে)। {report.byRefundMethod?.map(p=>(p.method==='CASH'?'নগদ':p.method==='MANUAL_BANK'?'ব্যাংক':'মোবাইল')+' '+formatBDT(p.totalMinor)).join(' · ')}। রিফান্ড রেকর্ড করা মানেই ব্যাংক/মোবাইলে স্বয়ংক্রিয়ভাবে টাকা ফেরত নয়।</p>}
-          <h2 className="sectiontitle">বিলের তালিকা</h2><BillTable bills={report?.bills||[]} open={openBill}/>{report?.truncated&&<p>প্রথম ৫০০টি বিল দেখানো হয়েছে।</p>}
+          <h2 className="sectiontitle">{t('app.bills')}</h2><BillTable bills={report?.bills||[]} open={openBill}/>{report?.truncated&&<p>{t('app.first500')}</p>}
         </>}
         {view==='shifts'&&<React.Suspense fallback={<p role="status">Cash Shift লোড হচ্ছে…</p>}><CashShifts key={shop.id} shopId={shop.id} active={subscriptionCanBill(shop)} owner={!!owner}/></React.Suspense>}
         {view==='customers'&&<React.Suspense fallback={<p role="status">গ্রাহকের পেজ লোড হচ্ছে…</p>}><CustomerManagement key={shop.id} shopId={shop.id} owner={!!owner} onStartBill={c=>{setRows([mkRow()]);setDiscountMode('NONE');setDiscountValue('');setCustomer(fromCustomer(c));setView('billing');}}/></React.Suspense>}
@@ -590,13 +590,13 @@ function App(){
   </div>
   {advancedOpen&&<React.Suspense fallback={<p role="status">বাকি বিল প্রস্তুত হচ্ছে…</p>}><TrackedCheckout shopId={shop.id} shopName={shop.name} rows={rows} totalMinor={discount.summary?.netSubtotalMinor??0}
     discount={discount.input} method={method as OrderPaymentMethod} owner={!!owner} initialCustomer={customer} onClose={()=>setAdvancedOpen(false)}
-    onSaved={()=>{setRows([mkRow()]);setCustomer(emptyCustomer());setDiscountMode('NONE');setDiscountValue('');setReceipt(null);setNotice('বাকি / ডেলিভারি মেমো সংরক্ষিত হয়েছে।');void loadProducts();}}
+    onSaved={()=>{setRows([mkRow()]);setCustomer(emptyCustomer());setDiscountMode('NONE');setDiscountValue('');setReceipt(null);setNotice(t('app.saveMemo'));void loadProducts();}}
     onViewOrders={()=>setView('orders')}/></React.Suspense>}
   {receipt&&<div className="modal-wrap" role="dialog" aria-label="রসিদ"><div className="modal receipt-modal invoice-studio-modal"><div className="modalhead"><h2>ইনভয়েস প্রিভিউ</h2><button className="icon-btn" onClick={()=>setReceipt(null)}><X/></button></div>
     <div className="invoice-preview-info"><span>সেটিংসে নির্ধারিত কাগজ: <strong>{paperLabels[printPaper]??printPaper}</strong></span><span>ডিজাইন পরিবর্তন: Settings → দোকান ও বিল ডিজাইন</span></div>
     <div className="invoice-preview-layout"><div className={'receipt-preview format-'+printPaper}><ReceiptView bill={receipt} template={printTemplate} paper={printPaper}/></div></div>
     <BluetoothPrinterControls bill={receipt} paper={printPaper} template={printTemplate} connection={bluetoothPrinter} onChangeConnection={setBluetoothPrinter}/>
-    <div className="modal-actions"><button className="secondary" onClick={()=>setReceipt(null)}>বন্ধ</button>{owner&&receipt.status==='POSTED'&&<button className="danger-btn" onClick={voidBill}>বাতিল করুন</button>}{receipt.refundAllowed&&subscriptionCanBill(shop)&&<button className="danger-btn" onClick={()=>setRefundOpen(true)}>রিফান্ড রেকর্ড</button>}<button className="primary" onClick={()=>window.print()}><Printer size={16}/>প্রিন্ট / PDF</button>{view==='billing'&&<button className="secondary" onClick={reset}>পরের বিল</button>}</div></div></div>}
+    <div className="modal-actions"><button className="secondary" onClick={()=>setReceipt(null)}>{t('common.close')}</button>{owner&&receipt.status==='POSTED'&&<button className="danger-btn" onClick={voidBill}>বাতিল করুন</button>}{receipt.refundAllowed&&subscriptionCanBill(shop)&&<button className="danger-btn" onClick={()=>setRefundOpen(true)}>রিফান্ড রেকর্ড</button>}<button className="primary" onClick={()=>window.print()}><Printer size={16}/>প্রিন্ট / PDF</button>{view==='billing'&&<button className="secondary" onClick={reset}>{t('app.nextBill')}</button>}</div></div></div>}
   {receipt&&<RefundDialog open={refundOpen} shopId={shop.id} invoiceId={receipt.id} invoiceNumber={receipt.number} status={receipt.status} totalMinor={receipt.totalMinor} role={owner?'OWNER':'CASHIER'} onClose={()=>setRefundOpen(false)} onRecorded={record=>{void onRefundRecorded(record);}}/>}
 
   <div className={'print-only print-'+printPaper}>{receipt&&<ReceiptView bill={receipt} template={printTemplate} paper={printPaper}/>}</div>
