@@ -20,7 +20,8 @@ const consentBody = z.discriminatedUnion('decision', [
     affirmative: z.literal(true), expectedRevision: z.string().regex(/^[1-9][0-9]*$/).nullable(),
     noticeVersion: z.literal(MARKETING_NOTICE_VERSION)
   }),
-  z.strictObject({decision: z.literal('REVOKE'), channel, purpose, commandId: uuid})
+  z.strictObject({decision: z.literal('REVOKE'), channel, purpose, commandId: uuid}),
+  z.strictObject({decision: z.literal('UNSUBSCRIBE'), channel, purpose, commandId: uuid})
 ]);
 
 /** Trusted server-side auth output, never deserialized from request body. */
