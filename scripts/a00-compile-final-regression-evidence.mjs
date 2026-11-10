@@ -3,6 +3,7 @@
  */
 import assert from 'node:assert/strict';
 import {readdirSync,readFileSync,writeFileSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
 import {join} from 'node:path';
 const PINNED='793b38b99362e08629e9afe7e7357e5c5c49d308';
 const dir='/data/pos/a00-039-final-qa-'+PINNED.slice(0,12);
@@ -25,16 +26,25 @@ for(const kind of ['native','browser']){
   }
   results.sources.push(file);
  }
- const discovered=readdirSync(kind==='native'?'tests':'browser-tests')
-   .filter(name=>name.endsWith(kind==='native'?'.test.ts':'.spec.ts')).length;
- const batchCount=Math.ceil(discovered/2);
+  // Preserve the manifest of the exact product SHA tested: later review-only
+  // tests cannot mutate the historical 73-file native evidence set.
+  const directory=kind==='native'?'tests':'browser-tests';
+  const extension=kind==='native'?'.test.ts':'.spec.ts';
+  const pinnedManifest=execFileSync('git',
+    ['ls-tree','-r','--name-only',PINNED,directory],{encoding:'utf8'})
+    .split(/\r?\n/).filter(name=>name.startsWith(directory+'/')&&
+      name.split('/').length===2&&name.endsWith(extension))
+    .map(name=>name.slice(directory.length+1)).sort();
+  const discovered=pinnedManifest.length;
+  const batchCount=Math.ceil(discovered/2);
  assert.equal(batches.size,batchCount,kind+' incomplete isolated matrix');
  const ordered=[...batches].sort((a,b)=>a[0]-b[0]);
  let total=0,pass=0,skip=0;
  for(let i=0;i<ordered.length;i++){
   const [index,entry]=ordered[i];
   assert.equal(index,i+1,'missing batch');
-  assert.equal(entry.files.length,Math.min(2,discovered-i*2));
+   assert.deepEqual(entry.files,pinnedManifest.slice(i*2,i*2+2),
+     'batch file list differs from exact frozen product SHA');
   if(kind==='native'){
    total+=entry.summary.tests;pass+=entry.summary.pass;skip+=entry.summary.skipped;
    assert.equal(entry.summary.fail,0);assert.equal(entry.summary.todo,0);
