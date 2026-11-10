@@ -1,4 +1,5 @@
 import {formatBDT} from '../src/money.js';
+import {getStoredLanguage,translate,type AppLanguage} from './i18n.js';
 import {formatSaleQuantity,UNIT_LABEL} from '../shared/quantity-units.js';
 import type {PrintableInvoice} from './InvoiceTemplates.js';
 import {resolvedTemplateForPaper,type ReceiptTemplate} from '../shared/print-profile-contract.js';
@@ -10,7 +11,7 @@ type DrawOp=
   |{kind:'rule';y:number};
 
 const FONT="'Hind Siliguri', 'Noto Sans Bengali', sans-serif";
-const paymentName=(method:string)=>method==='CASH'?'নগদ':method==='MANUAL_MOBILE'?'মোবাইল ব্যাংকিং':method==='MANUAL_BANK'?'ব্যাংক':'পেমেন্ট';
+const paymentName=(method:string,language:AppLanguage)=>method==='CASH'?translate('orders.cash',language):method==='MANUAL_MOBILE'?translate('orders.mobileBank',language):method==='MANUAL_BANK'?translate('orders.bank',language):translate('receipt.paymentDetails',language);
 
 function wrappedText(ctx:CanvasRenderingContext2D,value:string,maxWidth:number):string[]{
   const text=value.trim();
@@ -46,6 +47,8 @@ function wrappedText(ctx:CanvasRenderingContext2D,value:string,maxWidth:number):
  * The thermal output is intentionally black-and-white irrespective of on-screen template.
  */
 export async function renderThermalReceipt(bill:PrintableInvoice,paper:Paper,template?:ReceiptTemplate):Promise<HTMLCanvasElement>{
+  const language=getStoredLanguage();
+  const t=(key:Parameters<typeof translate>[0])=>translate(key,language);
   const style=resolvedTemplateForPaper(paper,template);
   const compact=style==='pos58_compact'||style==='pos58_dense';
   const bold=style==='pos58_bold'||style==='pos80_modern';
@@ -85,15 +88,15 @@ export async function renderThermalReceipt(bill:PrintableInvoice,paper:Paper,tem
   put(bill.storeName||'OZZYL',paper==='POS58'?(bold?29:compact?23:26):(brand?34:bold?32:29),bold||brand?850:750,minimal||bold?'left':'center');
   y+=compact?1:5;
   if(bill.storeAddress)put(bill.storeAddress,compact?14:16,500,minimal||bold?'left':'center');
-  if(bill.storePhone)put('ফোন: '+bill.storePhone,compact?14:16,500,minimal||bold?'left':'center');
+  if(bill.storePhone)put(t('receipt.phone')+': '+bill.storePhone,compact?14:16,500,minimal||bold?'left':'center');
   if(brand)rule();
   rule();
-  pair('বিল নম্বর','#'+bill.number,18,750);
+  pair(t('receipt.billNo'),'#'+bill.number,18,750);
   const date=new Date(bill.issuedAt);
-  put('তারিখ: '+(Number.isNaN(date.getTime())?bill.issuedAt:date.toLocaleString('bn-BD',{timeZone:'Asia/Dhaka',day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit'})),16);
-  if(bill.status==='VOIDED')put('*** বাতিল ইনভয়েস ***',19,800,'center');
+  put(t('thermal.date')+': '+(Number.isNaN(date.getTime())?bill.issuedAt:date.toLocaleString(language==='bn'?'bn-BD':'en-BD',{timeZone:'Asia/Dhaka',day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit'})),16);
+  if(bill.status==='VOIDED')put(t('thermal.voided'),19,800,'center');
   if(itemized)rule();
-  put('পণ্য / সেবা',compact?16:18,750);
+  put(t('bill.productService'),compact?16:18,750);
   y+=compact?1:4;
   for(const [i,line] of bill.lines.entries()){
     put((i+1)+'. '+line.description,compact?17:19,700);
@@ -101,19 +104,19 @@ export async function renderThermalReceipt(bill:PrintableInvoice,paper:Paper,tem
     y+=compact?3:8;
   }
   rule();
-  pair('সর্বমোট',formatBDT(bill.totalMinor),paper==='POS58'?(bold?24:21):(bold?29:26),850);
+  pair(t('receipt.total'),formatBDT(bill.totalMinor),paper==='POS58'?(bold?24:21):(bold?29:26),850);
   y+=bold?12:7;
-  for(const payment of bill.payments)pair(paymentName(payment.method),formatBDT(payment.amountMinor),17,600);
+  for(const payment of bill.payments)pair(paymentName(payment.method,language),formatBDT(payment.amountMinor),17,600);
   const paid=bill.payments.reduce((sum,p)=>sum+BigInt(p.amountMinor),0n);
   const due=BigInt(bill.totalMinor)-paid;
   if(bill.trackedOrder){
-    if(bill.customerName)put('গ্রাহক: '+bill.customerName,16);
-    pair('মোট পরিশোধ',formatBDT(Number(paid)),17,700);
-    pair('বাকি টাকা',formatBDT(Number(due>0n?due:0n)),18,800);
-    if(bill.status==='POSTED'&&bill.deliveryStage!=='FULFILLED')put('পণ্য ডেলিভারি বাকি',17,750);
-  }else if(due>0n)pair('অবশিষ্ট',formatBDT(Number(due)),18,800);
+    if(bill.customerName)put(t('receipt.customer')+': '+bill.customerName,16);
+    pair(t('thermal.paid'),formatBDT(Number(paid)),17,700);
+    pair(t('receipt.balance'),formatBDT(Number(due>0n?due:0n)),18,800);
+    if(bill.status==='POSTED'&&bill.deliveryStage!=='FULFILLED')put(t('thermal.deliveryPending'),17,750);
+  }else if(due>0n)pair(t('thermal.remaining'),formatBDT(Number(due)),18,800);
   rule();
-  put(bill.footer||'ধন্যবাদ, আবার আসবেন।',17,600,'center');
+  put(bill.footer||t('receipt.thanks'),17,600,'center');
   put('Powered by Ozzyl Billing',12,500,'center');
   y+=25;
   if(y>30000)throw new Error('This receipt is too long for this Bluetooth printer. Use Print / PDF instead.');
