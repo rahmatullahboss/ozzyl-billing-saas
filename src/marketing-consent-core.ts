@@ -98,8 +98,13 @@ export async function commandMarketingConsent(
   if (!UUID.test(command.commandId)) {
     throw new MarketingConsentError(422, 'CONSENT_COMMAND_ID_INVALID', 'রিকোয়েস্ট আইডি সঠিক নয়');
   }
-  if (command.decision !== 'OPT_IN' && command.decision !== 'REVOKE') {
+  if (command.decision !== 'OPT_IN' && command.decision !== 'REVOKE' &&
+      command.decision !== 'UNSUBSCRIBE') {
     throw new MarketingConsentError(422, 'CONSENT_DECISION_INVALID', 'সম্মতির নির্দেশ সঠিক নয়');
+  }
+  if (command.decision === 'UNSUBSCRIBE' && actor.kind !== 'VERIFIED_CUSTOMER') {
+    throw new MarketingConsentError(403, 'UNSUBSCRIBE_REQUIRES_VERIFIED_CUSTOMER',
+      'গ্রাহকের যাচাইকৃত unsubscribe প্রয়োজন');
   }
   const notice = marketingNotice(command.scope.channel, command.scope.purpose);
   if (command.decision === 'OPT_IN') {
@@ -144,7 +149,7 @@ export async function commandMarketingConsent(
     });
     const next = verifiedTimeline(await tx.loadCompleteTimeline(command.scope));
     if (next.revision !== event.revision ||
-        (command.decision === 'REVOKE' && next.eligible) ||
+        (command.decision !== 'OPT_IN' && next.eligible) ||
         (command.decision === 'OPT_IN' && !next.eligible)) {
       throw new MarketingConsentError(409, 'CONSENT_WRITE_INTEGRITY', 'সম্মতির ইভেন্ট ও অবস্থা মিলেনি');
     }
