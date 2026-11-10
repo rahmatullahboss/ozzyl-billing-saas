@@ -46,7 +46,7 @@ Priority order after Phase II: G01 payable/settlement → G04 walk-in → G03 ca
 | G08 SKU variant | **OPEN** | Size/color variant stock and print |
 | G09 Batch/expiry/FEFO | **OPEN** | Batch ledger / vertical policy |
 | G10 Atomic exchange | **OPEN** | Original return + replacement / amount delta |
-| G11 Promotion / Loyalty / Wholesale | **FOUNDATION IN CODE ONLY / NOT LIVE** RI-03 segmentation candidate + RI-07 unregistered SMS/EMAIL consent core | G11-01–15: verified consent, coupon, official WA/SMS campaign queue, membership/loyalty, automation |
+| G11 Promotion / Loyalty / Wholesale | **FOUNDATION IN CODE ONLY / NOT LIVE** RI-03 segmentation candidate + RI-07 unregistered SMS/EMAIL consent core + G11-04 quote-only pure helper (not live) | G11-01–15: verified consent, coupon, official WA/SMS campaign queue, membership/loyalty, automation |
 | G12 Durable multi-device cart | **OPEN** | Persistence/expiration/ownership |
 | G13 PSP reconciliation | **OPEN** | Authenticated provider settlement reconciliation |
 | G14 Product velocity/margin insights | **PARTIAL** existing simple analytics; RI-02 source QA candidate not live | Merge/ship RI-02; G06 historical cost for true profit |
@@ -67,8 +67,10 @@ Priority order after Phase II: G01 payable/settlement → G04 walk-in → G03 ca
 
 ### G11 sub-gap truth
 
-Per [the new G11 contract](86-G11-CUSTOMER-MARKETING-LOYALTY-GAP-IMPLEMENTATION-20261110-BN.md): **0/15 live**, **2/15 preparatory branch implementations** (RI-03 and RI-07), **13/15 not started**. In particular, **bulk WhatsApp/SMS, approved marketing templates, promo/coupon redemption, loyalty points and membership do not exist as live features yet**. Main Customer Management collects phone/history; phone capture is NOT permission to send promotions.
+Per [the new G11 contract](86-G11-CUSTOMER-MARKETING-LOYALTY-GAP-IMPLEMENTATION-20261110-BN.md): **0/15 live**, **3/15 partial branch implementations** (RI-03, RI-07 and G11-04 quote-only pricing; NOT redemption), **12/15 not started**. In particular, **bulk WhatsApp/SMS, approved marketing templates, promo/coupon redemption, loyalty points and membership do not exist as live features yet**. Main Customer Management collects phone/history; phone capture is NOT permission to send promotions.
 
 **A00 next work:** latest-main RI-03 independent read-only integration/review, then RI-07 verified consent storage and revoke; only after that G11 coupon/offer atomic engine, campaign draft/queue and verified official messaging. Keep marketing OFF so a provider/consent failure cannot break Billing. No new SQL migration number before collision/reconciliation with Dealer migration 040–053 candidate.
 
 **Out-of-scope hardware:** user directly owns real scanner, label/thermal printing and cash drawer. Do not block optional marketing code planning on an incomplete device test, but do not claim physical UAT PASS.
+
+**Follow-up 2026-11-10 G11-M1 isolated progress:** [Coupon quote task branch](https://github.com/rahmatullahboss/ozzyl-billing-saas/tree/task/g11-coupon-quote-contract-20261110) now has 16/16 native tests PASS, TypeScript/build PASS; no invoice or database mutation and no main merge. This is *only* a preview calculator. Final promotion/coupon checkout acceptance, consent and all outbound marketing remain OPEN.
