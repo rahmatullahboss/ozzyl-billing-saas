@@ -61,8 +61,8 @@ async function main(){
     let shardFiles:string[]|null=null;
     if(shardText!==undefined){
       const parsed=/^([1-6])\/6$/.exec(shardText);
-      if(!parsed||process.env.OZZYL_RETAIL_BROWSER_QA)
-        throw Error('OZZYL_RETAIL_NATIVE_QA_SHARD requires 1/6..6/6 and no browser QA mode');
+      if(!parsed||(process.env.OZZYL_RETAIL_BROWSER_QA && (process.env.OZZYL_RETAIL_BROWSER_QA!=='1'||!process.env.OZZYL_RETAIL_BATCH)))
+        throw Error('OZZYL_RETAIL_NATIVE_QA_SHARD requires 1/6..6/6; optional browser mode must be a single OZZYL_RETAIL_BROWSER_QA=1 batch');
       const files=readdirSync('tests').filter(file=>file.endsWith('.test.ts')).sort();
       shardFiles=files.filter((_,i)=>i%6===Number(parsed[1])-1).map(file=>'tests/'+file);
       if(!shardFiles.length)throw Error('Native QA shard contains no test files');
