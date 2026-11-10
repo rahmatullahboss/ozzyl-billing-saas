@@ -9,6 +9,7 @@ import {
 import {useRefundFocus} from './RefundDialog.js';
 import './refund-dialog.css';
 import {formatReturnStockCounts} from './return-stock-summary.js';
+import {useLanguage,getStoredLanguage,translate} from '../i18n.js';
 
 type Choice={received:string;cancel:string;inspected:boolean;condition:'RESTOCKABLE'|'DAMAGED'};
 type Props={
@@ -16,7 +17,7 @@ type Props={
   onClose:()=>void;onRecorded:(result:TrackedReturnRecord)=>void;onUnavailable?:()=>void;
 };
 const money=(n:number)=>Number.isSafeInteger(n)&&n>=0?
-  '৳'+(BigInt(n)/100n).toLocaleString('en-BD')+'.'+String(BigInt(n)%100n).padStart(2,'0'):'যাচাই হয়নি';
+  '৳'+(BigInt(n)/100n).toLocaleString('en-BD')+'.'+String(BigInt(n)%100n).padStart(2,'0'):translate('partial.unverified',getStoredLanguage());
 const zero:Choice={received:'0',cancel:'0',inspected:false,condition:'DAMAGED'};
 const mills=(s:string)=>trackedQuantityMilli(s)??0n;
 
@@ -25,6 +26,7 @@ const mills=(s:string)=>trackedQuantityMilli(s)??0n;
  * The eventual POST rechecks money, inventory, ownership and version in PostgreSQL.
  */
 export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRecorded,onUnavailable}:Props){
+  const {t}=useLanguage();
   const order=detail.order;
   const [choices,setChoices]=useState<Record<string,Choice>>({});
   const [reason,setReason]=useState(''),[reference,setReference]=useState('');
@@ -61,9 +63,9 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
     resetQuote();
   }
   function buildDraft():{draft:TrackedPartialQuoteDraft}|{error:string}{
-    if(!canEdit)return {error:availability.reason||'রিটার্ন চালু নেই'};
+    if(!canEdit)return {error:availability.reason||t('partial.disabled')};
     if(refundMinor===null||refundMinor>netCollected)
-      return {error:'টাকা ফেরতের পরিমাণ বর্তমান net collection-এর মধ্যে দিন।'};
+      return {error:t('partial.invalidRefund')};
     const items:TrackedPartialItem[]=[];
     for(const l of order.lineItems){
       const selected=choices[l.id]??zero;
@@ -74,18 +76,18 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
       const returnedUnhanded=trackedQuantityMilli(l.returnedUnhandedQuantity??'');
       if(received===null||cancel===null||maxReceived===null||original===null||
         delivered===null||returnedUnhanded===null)
-        return {error:l.description+': ফেরতের পরিমাণ অবৈধ। তিন ঘরের বেশি দশমিক চলবে না।'};
+        return {error:l.description+': '+t('partial.invalidQuantity')};
       const maxCancel=original-delivered-returnedUnhanded;
       if(received>maxReceived||cancel>maxCancel)
-        return {error:l.description+': আগে ফেরত/ডেলিভারি হয়ে যাওয়া পরিমাণ আবার নেওয়া যাবে না।'};
+        return {error:l.description+': '+t('partial.overQuantity')};
       if(received+cancel===0n)continue;
       if(received>0n&&!selected.inspected)
-        return {error:l.description+': হাতে পাওয়া পণ্য পরীক্ষা করে চেক করুন।'};
+        return {error:l.description+': '+t('partial.requireInspection')};
       items.push({invoiceLineId:l.id,quantity:quantityFromMilli(received+cancel),
         receivedQuantity:quantityFromMilli(received),inspected:received>0n,
         restockable:received>0n&&selected.condition==='RESTOCKABLE'});
     }
-    if(items.length===0)return {error:'অন্তত একটি পণ্যের ফেরত/বাতিল পরিমাণ লিখুন।'};
+    if(items.length===0)return {error:t('partial.requireItem')};
     return {draft:{scope:'PARTIAL_ITEMS',items,refundAmountMinor:refundMinor}};
   }
   async function preview(event:FormEvent){
@@ -100,8 +102,8 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
     }catch(e){
       const apiMissing=e instanceof OrderRequestError&&[404,405].includes(e.status);
       setError(apiMissing?
-        'সার্ভারে read-only Return Preview API এখনো নেই। Agent 00 integration ছাড়া রিটার্ন রেকর্ড করা যাবে না।':
-        (e instanceof Error?e.message:'সার্ভারের quote যাচাই করা যায়নি'));
+        t('partial.previewMissing'):
+        (e instanceof Error?e.message:t('partial.quoteFailed')));
     }finally{setLoading(false);}
   }
   async function commit(event:FormEvent){
@@ -120,13 +122,13 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
         if('error' in built||!quoteBundle||
           JSON.stringify(built.draft)!==JSON.stringify(quoteBundle.draft)){
           setQuoteBundle(null);setConfirmed(false);
-          setError('নতুন করে server quote যাচাই করুন।');return;
+          setError(t('partial.quoteAgain'));return;
         }
         const q=quoteBundle.quote;
         if(Date.now()-Date.parse(q.quotedAt)>120000||
           Date.now()<Date.parse(q.quotedAt)-30000){
           setQuoteBundle(null);setConfirmed(false);
-          setError('Quote-এর মেয়াদ শেষ; নতুন করে যাচাই করুন।');return;
+          setError(t('partial.quoteExpired'));return;
         }
         // Freeze the immutable request (including the key) before the first
         // asynchronous preflight. A preflight rejection has sent NO return POST,
@@ -148,13 +150,13 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
             !trackedPartialAvailability(fresh,role,active).enabled){
             attempt.current=null;
             setQuoteBundle(null);setConfirmed(false);
-            setError('মেমোর টাকা/ডেলিভারি পরিবর্তিত হয়েছে। আবার খুলে নতুন preview নিন।');
+            setError(t('partial.changed'));
             return;
           }
         }catch(e){
           attempt.current=null;
           setError((e instanceof Error?e.message:'বর্তমান মেমো যাচাই হয়নি')+
-            ' — কোনো রিটার্ন পাঠানো হয়নি।');
+            ' — '+t('partial.noPost'));
           return;
         }
       }
@@ -177,9 +179,9 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
           attempt.current=null;
           setBlocked(true);onUnavailable?.();
         }
-        setError((e instanceof Error?e.message:'রিটার্ন সম্পন্ন হয়নি')+(attempt.current?
-          ' — ফল অনিশ্চিত। ফর্ম বন্ধ করবেন না; একই key এবং একই payload দিয়ে retry করুন।':
-          ' — কোনো নতুন অনুরোধ পাঠানোর আগে মেমো আবার খুলুন।'));
+        setError((e instanceof Error?e.message:t('partial.failed'))+(attempt.current?
+          ' — '+t('partial.uncertain'):
+          ' — '+t('partial.reopenBefore')));
       }
     }finally{
       // Only the owner of this critical section can release it. Concurrent
@@ -192,28 +194,24 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
     <section className="retail-refund-dialog retail-partial-dialog" ref={dialog} tabIndex={-1}
       role="dialog" aria-modal="true" aria-labelledby="tracked-partial-title">
       <header className="retail-refund-head">
-        <h2 id="tracked-partial-title">পণ্যভিত্তিক আংশিক রিটার্ন</h2>
-        <button type="button" aria-label="বন্ধ করুন" disabled={locked} onClick={onClose}>×</button>
+        <h2 id="tracked-partial-title">{t('partial.title')}</h2>
+        <button type="button" aria-label={t('common.close')} disabled={locked} onClick={onClose}>×</button>
       </header>
-      <div className="retail-refund-invoice"><span>মেমো #{order.invoiceNumber}</span><strong>{money(order.totalMinor)}</strong></div>
+      <div className="retail-refund-invoice"><span>{t('partial.memo')} #{order.invoiceNumber}</span><strong>{money(order.totalMinor)}</strong></div>
       {record?.scope==='PARTIAL_ITEMS'?<div role="status" tabIndex={0} className="tracked-return-success">
-        <h3>{record.status==='POSTED'?'আংশিক রিটার্ন রেকর্ড হয়েছে — মেমো চালু আছে':'সব পণ্য ফেরত — মেমো বন্ধ হয়েছে'}</h3>
-        <p>রিটার্ন #{record.returnId} · {record.recordedAt}{record.replayed?' · একই অনুরোধের ফল':''}</p>
-        <p>এবার credit {money(record.creditMinor)} · ম্যানুয়াল ফেরতের রেকর্ড {money(record.refundAmountMinor)} · এখন বাকি {money(record.dueMinor)}</p>
-        <p>সব মিলিয়ে credit {money(record.cumulativeCreditMinor)} · মোট ফেরত {money(record.cumulativeRefundMinor)}</p>
-        <p>রিজার্ভ মুক্ত {formatReturnStockCounts(record.effects.map(e=>({baseUnits:e.releasedPieces,unitCode:order.lineItems.find(l=>l.id===e.invoiceLineId)?.unitCode})))} · পরীক্ষা করে স্টকে যোগ {formatReturnStockCounts(record.effects.map(e=>({baseUnits:e.restockedPieces,unitCode:order.lineItems.find(l=>l.id===e.invoiceLineId)?.unitCode})))}।</p>
-        <p>প্রদানকারীর স্বয়ংক্রিয় টাকা ফেরত নয়; এটি ম্যানুয়াল রেকর্ড।</p>
-        <footer className="retail-refund-actions"><button type="button" data-autofocus onClick={onClose}>মেমোতে ফিরুন</button></footer>
+        <h3>{t(record.status==='POSTED'?'partial.successPartial':'partial.successFull')}</h3>
+        <p>{t('partial.return')} #{record.returnId} · {record.recordedAt}{record.replayed?' · '+t('partial.replayed'):''}</p>
+        <p>{t('partial.creditNow')} {money(record.creditMinor)} · {t('partial.refundManual')} {money(record.refundAmountMinor)} · {t('partial.dueNow')} {money(record.dueMinor)}</p>
+        <p>{t('partial.cumulativeCredit')} {money(record.cumulativeCreditMinor)} · {t('partial.cumulativeRefund')} {money(record.cumulativeRefundMinor)}</p>
+        <p>{t('partial.released')} {formatReturnStockCounts(record.effects.map(e=>({baseUnits:e.releasedPieces,unitCode:order.lineItems.find(l=>l.id===e.invoiceLineId)?.unitCode})))} · {t('partial.restock')} {formatReturnStockCounts(record.effects.map(e=>({baseUnits:e.restockedPieces,unitCode:order.lineItems.find(l=>l.id===e.invoiceLineId)?.unitCode})))}।</p>
+        <p>{t('partial.noAuto')}</p>
+        <footer className="retail-refund-actions"><button type="button" data-autofocus onClick={onClose}>{t('partial.back')}</button></footer>
       </div>:<div className="retail-partial-body">
-        <p className="retail-refund-notice">
-          একবারে শুধু নির্বাচিত পণ্য/পরিমাণ credit হবে; বাকি মেমো চালু থাকবে।
-          ডেলিভারি হওয়া পণ্য হাতে পেয়ে পরীক্ষা না করে স্টক যোগ করবেন না। ক্ষতিগ্রস্ত পণ্যে স্টক যোগ হবে না।
-          কোনো ব্যাংক/মোবাইল provider reversal স্বয়ংক্রিয়ভাবে হয় না।
-        </p>
-        {!canEdit&&<p role="alert">{blocked?'নতুন রিটার্নের আগে মেমো আবার খুলুন।':availability.reason}</p>}
-        <form onSubmit={preview} aria-label="পণ্যভিত্তিক রিটার্নের খসড়া">
+        <p className="retail-refund-notice">{t('partial.warning')}</p>
+        {!canEdit&&<p role="alert">{blocked?t('partial.reopen'):availability.reason}</p>}
+        <form onSubmit={preview} aria-label={t('partial.draft')}>
           <fieldset className="tracked-return-inspection" disabled={locked||!canEdit}>
-            <legend>যে পণ্য ও পরিমাণ ফেরত/বাতিল করবেন</legend>
+            <legend>{t('partial.choose')}</legend>
             {order.lineItems.map(l=>{
               const v=choices[l.id]??zero;
               const received=trackedQuantityMilli(l.netDeliveredQuantity??'')??0n;
@@ -223,77 +221,77 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
               const cancel=original-alreadyDelivered-returnedUnhanded;
               return <div className="retail-partial-line" key={l.id}>
                 <strong>{l.description}</strong>
-                <small>মোট {l.quantity} · আগে ফেরত {l.returnedQuantity??'যাচাই হয়নি'} · হাতে দেওয়া কিন্তু এখনো ফেরত নয় {quantityFromMilli(received)} · ডেলিভারি না হওয়া বাকি {quantityFromMilli(cancel)}</small>
+                <small>{t('partial.total')} {l.quantity} · {t('partial.previous')} {l.returnedQuantity??t('partial.unverified')} · {t('partial.delivered')} {quantityFromMilli(received)} · {t('partial.undelivered')} {quantityFromMilli(cancel)}</small>
                 <div className="retail-partial-line-fields">
-                  <label>হাতে ফেরত পাওয়া (সর্বোচ্চ {quantityFromMilli(received)})
+                  <label>{t('partial.received')} ({t('partial.max')} {quantityFromMilli(received)})
                     <input type="text" inputMode="decimal" value={v.received}
                       onChange={e=>changeChoice(l.id,{received:e.target.value})}
-                      aria-label={l.description+' হাতে ফেরত পাওয়া'}/></label>
-                  <label>না দেওয়া পণ্য বাতিল (সর্বোচ্চ {quantityFromMilli(cancel)})
+                      aria-label={l.description+' '+t('partial.received')}/></label>
+                  <label>{t('partial.cancel')} ({t('partial.max')} {quantityFromMilli(cancel)})
                     <input type="text" inputMode="decimal" value={v.cancel}
                       onChange={e=>changeChoice(l.id,{cancel:e.target.value})}
-                      aria-label={l.description+' রিজার্ভ বাতিল'}/></label>
+                      aria-label={l.description+' '+t('partial.cancelReserved')}/></label>
                 </div>
                 {mills(v.received)>0n&&<>
                   <label className="retail-refund-check"><input type="checkbox"
                     checked={v.inspected} onChange={e=>changeChoice(l.id,{inspected:e.target.checked})}/>
-                    ফেরত আসা {v.received} ইউনিট হাতে পেয়ে পরীক্ষা করেছি
+                    {t('partial.inspected')} ({v.received})
                   </label>
-                  <label>ফেরত পণ্যের অবস্থা
+                  <label>{t('partial.condition')}
                     <select value={v.condition} onChange={e=>changeChoice(l.id,{condition:e.target.value as Choice['condition']})}>
-                      <option value="DAMAGED">ক্ষতিগ্রস্ত / বিক্রয়যোগ্য নয় — স্টক যোগ হবে না</option>
-                      <option value="RESTOCKABLE">ভালো ও বিক্রয়যোগ্য — মূল স্টক ইতিহাস অনুযায়ী যোগ করুন</option>
+                      <option value="DAMAGED">{t('partial.damaged')}</option>
+                      <option value="RESTOCKABLE">{t('partial.good')}</option>
                     </select>
                   </label>
                 </>}
               </div>;
             })}
           </fieldset>
-          <label>ম্যানুয়াল টাকা ফেরত (টাকা, ০ হলে শুধু credit)
+          <label>{t('partial.refundMoney')}
             <input data-autofocus type="text" inputMode="decimal" value={moneyInput}
-              disabled={locked||!canEdit} onChange={e=>{setMoneyInput(e.target.value);resetQuote();}} aria-label="ম্যানুয়াল ফেরতের টাকা"/></label>
+              disabled={locked||!canEdit} onChange={e=>{setMoneyInput(e.target.value);resetQuote();}} aria-label={t('partial.refundMoney')}/></label>
           {refundMinor!==null&&refundMinor>0&&<>
-            <label>টাকা ফেরতের মাধ্যম
+            <label>{t('partial.method')}
               <select disabled={locked||!canEdit} value={method}
                 onChange={e=>{setMethod(e.target.value as OrderPaymentMethod);resetQuote();}}>
-                <option value="CASH">নগদ ফেরত</option>
-                <option value="MANUAL_MOBILE">ম্যানুয়াল মোবাইল</option>
-                <option value="MANUAL_BANK">ম্যানুয়াল ব্যাংক</option>
+                <option value="CASH">{t('partial.cash')}</option>
+                <option value="MANUAL_MOBILE">{t('partial.mobile')}</option>
+                <option value="MANUAL_BANK">{t('partial.bank')}</option>
               </select></label>
-            <label>রেফারেন্স (ঐচ্ছিক)<input maxLength={120} value={reference}
+            <label>{t('partial.reference')}<input maxLength={120} value={reference}
               disabled={locked||!canEdit} onChange={e=>{setReference(e.target.value);resetQuote();}}/></label>
           </>}
-          <label>কারণ (কমপক্ষে ৮ অক্ষর)
+          <label>{t('partial.reason')}
             <textarea rows={2} minLength={8} maxLength={300} value={reason} disabled={locked||!canEdit}
-              onChange={e=>{setReason(e.target.value);resetQuote();}} aria-label="আংশিক রিটার্নের কারণ"/></label>
+              onChange={e=>{setReason(e.target.value);resetQuote();}} aria-label={t('partial.reason')}/></label>
           <div className="retail-refund-actions">
             <button type="submit" disabled={locked||!canEdit||refundMinor===null||reason.trim().length<8}>
-              {loading?'সার্ভার quote যাচাই হচ্ছে…':'সার্ভার থেকে রিটার্ন হিসাব যাচাই করুন'}</button>
+              {t(loading?'partial.quoteBusy':'partial.quoteButton')}</button>
           </div>
         </form>
-        <dl className="tracked-return-impact" aria-label="আংশিক রিটার্নের যাচাইকৃত হিসাব">
-          <div><dt>মূল বিল</dt><dd>{money(order.totalMinor)}</dd></div>
-          <div><dt>আগের credit</dt><dd>{money(order.creditAdjustmentMinor??NaN)}</dd></div>
-          <div><dt>আগের manual refunds</dt><dd>{money(order.refundedMinor??NaN)}</dd></div>
-          <div><dt>এখনকার বাকি</dt><dd>{money(order.dueMinor)}</dd></div>
-          <div><dt>এইবার credit (সার্ভার)</dt><dd>{quoteBundle?money(quoteBundle.quote.expectedCreditMinor):'যাচাইকৃত quote নেই'}</dd></div>
-          <div><dt>এইবার money-out</dt><dd>{quoteBundle?money(quoteBundle.quote.refundAmountMinor):'যাচাইকৃত quote নেই'}</dd></div>
-          <div><dt>এবারের পর বাকি</dt><dd>{quoteBundle?money(quoteBundle.quote.dueMinor):'যাচাইকৃত quote নেই'}</dd></div>
-          <div><dt>রিজার্ভ মুক্ত / স্টকে ফেরত</dt><dd>{quoteBundle?
+        <dl className="tracked-return-impact" aria-label={t('partial.impact')}>
+          <div><dt>{t('partial.original')}</dt><dd>{money(order.totalMinor)}</dd></div>
+          <div><dt>{t('partial.previousCredit')}</dt><dd>{money(order.creditAdjustmentMinor??NaN)}</dd></div>
+          <div><dt>{t('partial.previousRefund')}</dt><dd>{money(order.refundedMinor??NaN)}</dd></div>
+          <div><dt>{t('partial.dueNow')}</dt><dd>{money(order.dueMinor)}</dd></div>
+          <div><dt>{t('partial.thisCredit')}</dt><dd>{quoteBundle?money(quoteBundle.quote.expectedCreditMinor):t('partial.noQuote')}</dd></div>
+          <div><dt>{t('partial.thisOut')}</dt><dd>{quoteBundle?money(quoteBundle.quote.refundAmountMinor):t('partial.noQuote')}</dd></div>
+          <div><dt>{t('partial.afterDue')}</dt><dd>{quoteBundle?money(quoteBundle.quote.dueMinor):t('partial.noQuote')}</dd></div>
+          <div><dt>{t('partial.stockImpact')}</dt><dd>{quoteBundle?
             quoteBundle.quote.effects.reduce((n,e)=>n+BigInt(e.releasedPieces),0n).toString()+' / '+
-            quoteBundle.quote.effects.reduce((n,e)=>n+BigInt(e.restockedPieces),0n).toString()+' পিস':'সার্ভার quote প্রয়োজন'}</dd></div>
+            quoteBundle.quote.effects.reduce((n,e)=>n+BigInt(e.restockedPieces),0n).toString()+' '+t('pi.pieces'):t('partial.needQuote')}</dd></div>
         </dl>
-        {quoteBundle&&<p className="retail-refund-hint" role="status">সার্ভার quote যাচাইকৃত · মেমোর পরবর্তী অবস্থা: {quoteBundle.quote.allReturned?'পুরো ফেরত':'চালু থাকবে'} · আর্থিক ইতিহাস পরিবর্তন নয়, নতুন event হবে।</p>}
-        {!quoteBundle&&<p className="retail-refund-hint" role="status">সার্ভারের যাচাইকৃত quote ছাড়া কোনো রিটার্ন submit করা যাবে না।</p>}
-        <label className="retail-refund-check"><input type="checkbox" aria-label="চূড়ান্ত আর্থিক নিশ্চিতকরণ"
+        {quoteBundle&&<p className="retail-refund-hint" role="status">{t('partial.verified')} · {t('partial.memo')}: {t(quoteBundle.quote.allReturned?'partial.fullReturned':'partial.active')} · {t('partial.newEvent')}</p>}
+        {!quoteBundle&&<p className="retail-refund-hint" role="status">{t('partial.quoteWarning')}</p>}
+        <label className="retail-refund-check"><input type="checkbox" aria-label={t('partial.financeConfirm')}
           disabled={locked||!canEdit||!quoteBundle} checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>
-          সার্ভারের credit, manual টাকা ফেরত, বর্তমান বাকি, reserved stock release এবং হাতে পরীক্ষা করা পণ্যের restock/nonrestock সব যাচাই করেছি।
+          {t('partial.financeConfirm')}
         </label>
         {error&&<p role="alert" className="retail-refund-error">{error}</p>}
         <form onSubmit={commit} className="retail-refund-actions">
-          <button type="button" disabled={locked} onClick={onClose}>বাতিল</button>
+          <button type="button" disabled={locked} onClick={onClose}>{t('partial.cancelAction')}</button>
           <button type="submit" disabled={posting||(!attempt.current&&(!quoteBundle||!confirmed||!canEdit||reason.trim().length<8))}>
-            {posting?'রেকর্ড হচ্ছে…':attempt.current?'একই রিটার্ন রিট্রাই করুন':'নির্বাচিত পণ্য রিটার্ন রেকর্ড করুন'}
+            {t(posting?'partial.posting':attempt.current?'partial.retry':'partial.submit')}
           </button>
         </form>
       </div>}
