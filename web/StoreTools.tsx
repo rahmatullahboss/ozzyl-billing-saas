@@ -315,25 +315,25 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
     {imageProductId&&typeof document!=='undefined'&&createPortal(<div className="stock-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="product-image-dialog-title" onMouseDown={e=>{if(e.target===e.currentTarget)setImageProductId(null);}}>
       <div className="stock-modal product-image-modal">
         <div className="stock-modal-head">
-          <h2 id="product-image-dialog-title">{items.find(item=>item.id===imageProductId)?.name??t('catalogEx.photo')} — ছবি</h2>
-          <button type="button" className="secondary" autoFocus onClick={()=>setImageProductId(null)}>বন্ধ</button>
+          <h2 id="product-image-dialog-title">{items.find(item=>item.id===imageProductId)?.name??t('catalogEx.photo')} — {t('catalogEx.image')}</h2>
+          <button type="button" className="secondary" autoFocus onClick={()=>setImageProductId(null)}>{t('catalogEx.close')}</button>
         </div>
         <ProductImageEditor shopId={shopId} productId={imageProductId} onChange={()=>{setImageRevision(v=>v+1);void reload();onSaved?.();}}/>
       </div>
     </div>,document.body)}
-    {adjusting&&<div className="stock-modal-backdrop" role="dialog" aria-label="স্টক সমন্বয়"><div className="stock-modal"><h2>{adjusting.name} — স্টক সমন্বয়</h2><p>বর্তমান স্টক: {formatStockQuantity(adjusting.stockOnHand,adjusting.unitCode??'PCS')}</p><form className="tool-fields" onSubmit={e=>void adjustStock(e)}>
-      <label>পরিবর্তনের ধরন<select value={movementKind} onChange={e=>setMovementKind(e.target.value as 'IN'|'OUT'|'CORRECTION')}><option value="IN">স্টক যোগ করুন</option><option value="OUT">স্টক বাদ দিন</option><option value="CORRECTION">সঠিক মোট স্টক সেট করুন</option></select></label>
-      <label>{movementKind==='CORRECTION'?'সঠিক মোট স্টক':'পরিমাণ'} ({UNIT_LABEL[adjusting.unitCode??'PCS']})<input required aria-label="স্টক পিস সংখ্যা" type="number" min={movementKind==='CORRECTION'?'0':(adjusting.unitCode??'PCS')==='PCS'?'1':'0.001'} max="1000000" step={(adjusting.unitCode??'PCS')==='PCS'?'1':'0.001'} value={movementQty} onChange={e=>setMovementQty(e.target.value)}/></label>
-      <label>সমন্বয়ের কারণ<input required minLength={3} maxLength={300} value={movementReason} onChange={e=>setMovementReason(e.target.value)} placeholder="কেন স্টক পরিবর্তন হচ্ছে?"/></label>
-      <div className="stock-modal-actions"><button className="secondary" type="button" onClick={()=>{pendingAdjustment.current=null;setAdjusting(null);}}>বাতিল</button><button className="primary" disabled={busy}>স্টক সেভ</button></div>
+    {adjusting&&<div className="stock-modal-backdrop" role="dialog" aria-label={t('catalogEx.stockAdjustment')}><div className="stock-modal"><h2>{adjusting.name} — {t('catalogEx.stockAdjustment')}</h2><p>{t('catalogEx.current')}: {formatStockQuantity(adjusting.stockOnHand,adjusting.unitCode??'PCS')}</p><form className="tool-fields" onSubmit={e=>void adjustStock(e)}>
+      <label>{t('catalogEx.changeKind')}<select value={movementKind} onChange={e=>setMovementKind(e.target.value as 'IN'|'OUT'|'CORRECTION')}><option value="IN">{t('catalogEx.addStock')}</option><option value="OUT">{t('catalogEx.removeStock')}</option><option value="CORRECTION">{t('catalogEx.setStock')}</option></select></label>
+      <label>{t(movementKind==='CORRECTION'?'catalogEx.corrected':'catalogEx.quantity')} ({UNIT_LABEL[adjusting.unitCode??'PCS']})<input required aria-label={t('catalogEx.stockQty')} type="number" min={movementKind==='CORRECTION'?'0':(adjusting.unitCode??'PCS')==='PCS'?'1':'0.001'} max="1000000" step={(adjusting.unitCode??'PCS')==='PCS'?'1':'0.001'} value={movementQty} onChange={e=>setMovementQty(e.target.value)}/></label>
+      <label>{t('catalogEx.reason')}<input required minLength={3} maxLength={300} value={movementReason} onChange={e=>setMovementReason(e.target.value)} placeholder={t('catalogEx.reasonHint')}/></label>
+      <div className="stock-modal-actions"><button className="secondary" type="button" onClick={()=>{pendingAdjustment.current=null;setAdjusting(null);}}>{t('catalogEx.close')}</button><button className="primary" disabled={busy}>{t('catalogEx.saveStock')}</button></div>
     </form></div></div>}
-    {history&&<div className="stock-modal-backdrop" role="dialog" aria-label="স্টক হিস্টরি"><div className="stock-modal"><div className="stock-modal-head"><h2>{history.product.name} — অডিট হিস্টরি</h2><button className="secondary" onClick={()=>setHistory(null)}>বন্ধ</button></div>{history.rows.map((m,i)=><p key={i}>{new Date(m.createdAt).toLocaleString('bn-BD')} — {stockMovementName(m.kind)} {m.deltaPieces<0?'-':'+'}{formatStockQuantity(Math.abs(m.deltaPieces),history.product.unitCode??'PCS')} ({formatStockQuantity(m.beforePieces,history.product.unitCode??'PCS')}→{formatStockQuantity(m.afterPieces,history.product.unitCode??'PCS')}) — {m.reason}</p>)}{!history.rows.length&&<p>কোনো স্টক মুভমেন্ট নেই।</p>}</div></div>}
-    {printSelection.length>0&&<React.Suspense fallback={<p>লেবেল প্রিভিউ লোড হচ্ছে…</p>}><StockLabels shopId={shopId} products={printSelection} onClose={()=>setPrintSelection([])}/></React.Suspense>}
+    {history&&<div className="stock-modal-backdrop" role="dialog" aria-label={t('catalogEx.history')}><div className="stock-modal"><div className="stock-modal-head"><h2>{history.product.name} — {t('catalogEx.audit')}</h2><button className="secondary" onClick={()=>setHistory(null)}>{t('catalogEx.close')}</button></div>{history.rows.map((m,i)=><p key={i}>{new Date(m.createdAt).toLocaleString(getStoredLanguage()==='bn'?'bn-BD':'en-BD',{timeZone:'Asia/Dhaka'})} — {stockMovementName(m.kind)} {m.deltaPieces<0?'-':'+'}{formatStockQuantity(Math.abs(m.deltaPieces),history.product.unitCode??'PCS')} ({formatStockQuantity(m.beforePieces,history.product.unitCode??'PCS')}→{formatStockQuantity(m.afterPieces,history.product.unitCode??'PCS')}) — {m.reason}</p>)}{!history.rows.length&&<p>{t('catalogEx.noMovements')}</p>}</div></div>}
+    {printSelection.length>0&&<React.Suspense fallback={<p>{t('catalogEx.previewLoading')}</p>}><StockLabels shopId={shopId} products={printSelection} onClose={()=>setPrintSelection([])}/></React.Suspense>}
   </div>;
 }
 async function processLogo(file:File){
-  if(!['image/png','image/jpeg','image/webp'].includes(file.type))throw new Error('শুধু PNG, JPG বা WebP ছবি দিন');
-  if(file.size>4*1024*1024)throw new Error('ছবিটি ৪ এমবির বেশি; ছোট ফাইল নির্বাচন করুন');
+  if(!['image/png','image/jpeg','image/webp'].includes(file.type))throw new Error(translate('catalogEx.photoType',getStoredLanguage()));
+  if(file.size>4*1024*1024)throw new Error(translate('catalogEx.photoLarge',getStoredLanguage()));
   const bitmap=await createImageBitmap(file);
   try{
     const scale=Math.min(1,400/Math.max(bitmap.width,bitmap.height));
@@ -341,10 +341,10 @@ async function processLogo(file:File){
     canvas.width=Math.max(1,Math.round(bitmap.width*scale));
     canvas.height=Math.max(1,Math.round(bitmap.height*scale));
     const ctx=canvas.getContext('2d');
-    if(!ctx)throw new Error('ছবি প্রসেস করা যাচ্ছে না');
+    if(!ctx)throw new Error(translate('catalogEx.photoProcess',getStoredLanguage()));
     ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
     const encoded=canvas.toDataURL('image/webp',.74);
-    if(encoded.length>175000)throw new Error('লোগোটি আরও ছোট করে আপলোড করুন');
+    if(encoded.length>175000)throw new Error(translate('catalogEx.logoSmaller',getStoredLanguage()));
     return encoded;
   }finally{bitmap.close();}
 }
@@ -422,7 +422,7 @@ export function BrandingSettings({shopId,onSaved}:{shopId:string;onSaved:(value:
     </section>
     <section className="panel invoice-studio-settings">
       <div className="print-profile-selector" aria-label={t('branding.printerSelect')}>
-        <div><span className="tool-eyebrow"><Printer size={17}/> STEP 01 · PRINTER</span>
+        <div><span className="tool-eyebrow"><Printer size={17}/> {t('catalogEx.paperStep')}</span>
           <h2>{t('branding.printerSelect')}</h2>
           <p className="tool-muted">{t('branding.printerDesc')}</p>
         </div>
@@ -436,7 +436,7 @@ export function BrandingSettings({shopId,onSaved}:{shopId:string;onSaved:(value:
           </label>
           <label>{t('branding.paper')}
             <select aria-label={t('branding.paper')} value={value.defaultPaper} onChange={e=>choosePaper(e.target.value as PrintPaper)}>
-              {papersForPrinter(value.printerType??defaultPrinterForPaper(value.defaultPaper)).map(p=><option key={p} value={p}>{paperOptions.find(x=>x.value===p)?.label}</option>)}
+              {papersForPrinter(value.printerType??defaultPrinterForPaper(value.defaultPaper)).map(p=><option key={p} value={p}>{t(({POS80:'catalogEx.paper80',POS58:'catalogEx.paper58',A5:'catalogEx.paperA5',A4:'catalogEx.paperA4',LETTER:'catalogEx.paperLetter'} as const)[p])}</option>)}
             </select>
           </label>
         </div>
@@ -446,7 +446,7 @@ export function BrandingSettings({shopId,onSaved}:{shopId:string;onSaved:(value:
       <div className={'invoice-settings-preview invoice-paper-preview-'+value.defaultPaper}>
         <div className="invoice-preview-toolbar"><div><h3>{t('branding.livePreview')} · {value.defaultPaper}</h3>
           <small>{t('branding.sample')}</small></div>
-          <span className="print-profile-preview-size">STEP 03 · LIVE PREVIEW</span>
+          <span className="print-profile-preview-size">{t('catalogEx.previewStep')}</span>
         </div>
         <div className={'invoice-studio-preview-surface format-'+value.defaultPaper}>
           <InvoicePaper bill={{...previewInvoice,storeName:value.name||previewInvoice.storeName,storeAddress:value.address,storePhone:value.phone,storeLogoDataUrl:value.logoDataUrl,footer:value.footer}}
