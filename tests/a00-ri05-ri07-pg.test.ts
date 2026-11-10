@@ -241,6 +241,14 @@ test('A00 RI05+RI07 real PG18: consent, cash isolation and immutable COGS stock 
     [shopB]),{isolation:'REPEATABLE READ',readOnly:true})).rowCount,0);
   await assert.rejects(scopedTx(shop,tx=>tx.query(
     'UPDATE cogs_stock_events SET cost_minor=999 WHERE shop_id=$1',[shop])),()=>true);
+  // The app role needs valuation DML for nested stock triggers, but direct
+  // SQL must not forge a fake "KNOWN" asset/cost basis.
+  await assert.rejects(scopedTx(shop,tx=>tx.query(
+    'UPDATE cogs_product_valuations SET known_asset_minor=999 WHERE shop_id=$1 AND product_id=$2',
+    [shop,product])),/COGS_DIRECT_VALUATION_WRITE_DENIED/);
+  await assert.rejects(scopedTx(shop,tx=>tx.query(
+    "INSERT INTO cogs_product_valuations(shop_id,product_id,unit_code,on_hand_base,unknown_base,known_asset_minor) VALUES($1,$2,'PCS',1,0,100)",
+    [shop,oldProduct])),()=>true);
 
   // Deliberately break the OPTIONAL cost sidecar INSERT permission, then run the
   // real immediate stock-sale engine. The valid billing/stock movement MUST still

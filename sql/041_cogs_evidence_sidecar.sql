@@ -81,6 +81,27 @@ GRANT SELECT,INSERT,UPDATE(version,on_hand_base,unknown_base,known_asset_minor,u
   ON cogs_product_valuations TO ozzyl_app;
 GRANT SELECT,INSERT ON cogs_opening_evidence,cogs_stock_events TO ozzyl_app;
 
+-- Runtime INSERT/UPDATE grants are needed for nested stock/opening triggers,
+-- but generic app-role SQL must not forge a derived asset/coverage balance.
+-- A normal direct DML executes valuation's own trigger at depth 1. Only a
+-- validated upstream source trigger (movement/opening) can enter depth >=2.
+-- Migration-owner maintenance stays explicit and privileged, never app-role.
+CREATE FUNCTION cogs_guard_derived_valuation()
+RETURNS trigger LANGUAGE plpgsql AS $cogs_valuation$
+BEGIN
+  IF TG_OP='DELETE' THEN
+    RAISE EXCEPTION 'COGS_VALUATION_DELETE_DENIED' USING ERRCODE='23514';
+  END IF;
+  IF current_user<>'ozzyl_owner' AND pg_trigger_depth()<2 THEN
+    RAISE EXCEPTION 'COGS_DIRECT_VALUATION_WRITE_DENIED' USING ERRCODE='23514';
+  END IF;
+  RETURN NEW;
+END $cogs_valuation$;
+REVOKE ALL ON FUNCTION cogs_guard_derived_valuation() FROM PUBLIC,ozzyl_app;
+CREATE TRIGGER cogs_derived_valuation_guard
+  BEFORE INSERT OR UPDATE OR DELETE ON cogs_product_valuations
+  FOR EACH ROW EXECUTE FUNCTION cogs_guard_derived_valuation();
+
 CREATE FUNCTION deny_cogs_history_rewrite()
 RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN RAISE EXCEPTION 'COGS_EVIDENCE_IMMUTABLE' USING ERRCODE='23514'; END $$;
