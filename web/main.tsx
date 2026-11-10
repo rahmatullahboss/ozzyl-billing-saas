@@ -21,6 +21,7 @@ import {AccountSettings} from './AccountSettings.js';
 import {LandingPage} from './LandingPage.js';
 import type {ShopProduct,PrintPaper,ReceiptTemplate} from './StoreTools.js';
 const ProductCatalog=React.lazy(async()=>({default:(await import('./StoreTools.js')).ProductCatalog}));
+const ProductIntelligencePanel=React.lazy(async()=>({default:(await import('./retail/ProductIntelligencePanel.js')).ProductIntelligencePanel}));
 const BrandingSettings=React.lazy(async()=>({default:(await import('./StoreTools.js')).BrandingSettings}));
 import {CategoriesPanel} from './retail/CategoriesPanel.js';
 import {StockAlertsPanel} from './retail/StockAlertsPanel.js';
@@ -124,6 +125,7 @@ function App(){
   const [committedBill,setCommittedBill]=useState<{id:string;number:string;shopId:string}|null>(null);
   const [refundOpen,setRefundOpen]=useState(false);
   const [products,setProducts]=useState<ShopProduct[]>([]);
+  const [insightsRevision,setInsightsRevision]=useState(0);
   const [scanValue,setScanValue]=useState(''),[scanBusy,setScanBusy]=useState(false);
   const [printPaper,setPrintPaper]=useState<PrintPaper>('POS80');
   const [printTemplate,setPrintTemplate]=useState<ReceiptTemplate>('pos80_classic');
@@ -581,7 +583,7 @@ function App(){
             <button type="button" className={catalogTab==='products'?'primary':'secondary'} aria-pressed={catalogTab==='products'} onClick={()=>setCatalogTab('products')}>পণ্য ও স্টক</button>
             <button type="button" className={catalogTab==='categories'?'primary':'secondary'} aria-pressed={catalogTab==='categories'} onClick={()=>setCatalogTab('categories')}>ক্যাটাগরি ও কস্ট প্রাইস</button>
           </div>
-          {catalogTab==='products'?<React.Suspense fallback={<p role="status">পণ্য তালিকা লোড হচ্ছে…</p>}><ProductCatalog shopId={shop.id} onSaved={()=>void loadProducts()} stockAdjustProductId={stockAdjustTarget} onStockAdjustmentOpened={()=>setStockAdjustTarget(null)}/></React.Suspense>:<CategoriesPanel shopId={shop.id} isOwner={owner} onChanged={()=>void loadProducts()}/>}</>}
+          {catalogTab==='products'?<><React.Suspense fallback={<p role="status">পণ্য তালিকা লোড হচ্ছে…</p>}><ProductCatalog shopId={shop.id} onSaved={()=>{void loadProducts();setInsightsRevision(v=>v+1);}} stockAdjustProductId={stockAdjustTarget} onStockAdjustmentOpened={()=>setStockAdjustTarget(null)}/></React.Suspense><React.Suspense fallback={<p role="status">পণ্য বিশ্লেষণ লোড হচ্ছে…</p>}><ProductIntelligencePanel key={shop.id+'-'+insightsRevision} shopId={shop.id}/></React.Suspense></>:<CategoriesPanel shopId={shop.id} isOwner={owner} onChanged={()=>void loadProducts()}/>}</>}
         {view==='stock'&&owner&&<StockAlertsPanel shopId={shop.id} onStockChange={()=>void loadProducts()} onOpenStockAdjustment={productId=>{setStockAdjustTarget(productId);setCatalogTab('products');setView('catalog');}}/>}
         {view==='audit'&&owner&&<AuditViewer shopId={shop.id}/>}
         {view==='branding'&&owner&&<><div className="heading"><div><div className="eyebrow">RECEIPT STUDIO</div><h1>দোকান ও বিল ডিজাইন</h1><p>লোগো, যোগাযোগ, বার্তা এবং প্রিন্টের আকার ঠিক করুন।</p></div></div><React.Suspense fallback={<p role="status">বিলের ডিজাইন লোড হচ্ছে…</p>}><BrandingSettings shopId={shop.id} onSaved={profile=>{setSession(current=>current?{...current,shops:current.shops.map(s=>s.id===shop.id?{...s,name:profile.name}:s)}:current);setPrintPaper(profile.defaultPaper);setPrintTemplate(resolvedTemplateForPaper(profile.defaultPaper,profile.defaultTemplate));}}/></React.Suspense><TaxSettings shopId={shop.id}/></>}

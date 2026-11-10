@@ -23,6 +23,8 @@ import {verifyGoogleIdToken,type GoogleIdentity} from './google-identity.js';
 import {registerGoogleAuthRoutes,GoogleAuthError} from './google-routes.js';
 import {registerExpenseRoutes} from './expense-routes.js';
 import {registerCustomerRoutes} from './customer-routes.js';
+import {registerCustomerIntelligenceRoutes} from './customer-intelligence-routes.js';
+import {registerProductIntelligenceRoutes} from './retail/product-intelligence-routes.js';
 import {checkoutCustomer} from './customer-schema.js';
 import {resolveCheckoutCustomer,CustomerError} from './customer-repository.js';
 import {registerRetailCatalogRoutes} from './retail/catalog-routes.js';
@@ -311,6 +313,9 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   registerSupplierPurchaseRoutes(app);
   registerCashShiftRoutes(app);
   registerCustomerRoutes(app,{requireShop,requireActive});
+  // CP83 owner-scoped, READ ONLY analytics. Do not change existing retail writes.
+  registerCustomerIntelligenceRoutes(app);
+  registerProductIntelligenceRoutes(app);
   // CP81: Dealer runtime is wired but ALL public intake, finance, private
   // Admin writes and payouts remain OFF. Feature approval is independent.
   registerDealerRoutes(app,{});
