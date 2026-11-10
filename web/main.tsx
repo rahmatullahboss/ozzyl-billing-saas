@@ -132,6 +132,7 @@ function App(){
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
   const inFlight=useRef<{key:string;body:unknown}|null>(null);
   const scanFlight=useRef(false);
+  const pendingScans=useRef<string[]>([]);
   const shop=session?.shops.find(x=>x.id===shopId)??session?.shops[0];
   const owner=shop?.role==='OWNER';
   const total=useMemo(()=>{
@@ -325,26 +326,40 @@ function App(){
     const product=products.find(p=>p.id===productId);
     if(product)quickAddResolvedProduct(product);
   }
-  async function scanProduct(){
-    if(!shop||scanBusy||scanFlight.current||inFlight.current||committedBill)return;
-    const code=scanValue.trim().toUpperCase();setScanValue('');
+  async function scanProduct(scannedCode?:string){
+    if(!shop||inFlight.current||committedBill)return;
+    const code=(scannedCode??scanValue).trim().toUpperCase();
+    if(scannedCode===undefined)setScanValue('');
     if(!code)return;
+    if(!/^O[0-9]{6,12}$/.test(code)){
+      setError('ইন্টারনাল বারকোড সঠিক নয়। আবার স্ক্যান করুন।');return;
+    }
+    // Queue rapid successive HID scans instead of dropping codes during API lookup.
+    if(pendingScans.current.length>=30){
+      setError('স্ক্যানের অনুরোধ বেশি জমেছে; একবারে কম পণ্য স্ক্যান করুন।');return;
+    }
+    pendingScans.current.push(code);
+    if(scanFlight.current)return;
     scanFlight.current=true;setScanBusy(true);setError('');
     try{
-      const result=await api<{product:ShopProduct}>('/shops/'+shop.id+'/products/scan/'+encodeURIComponent(code));
-      const p=result.product;
-      if(!hasRoomForOne(rows,p))throw Error(stockLimitError(p));
-      setRows(current=>{
-        // Aggregate ALL occurrences of the product; keep the UI aligned with server stock validation.
-        if(!hasRoomForOne(current,p))return current;
-        const prior=current.find(r=>r.productId===p.id);
-        if(prior)return current.map(r=>r.id===prior.id?{...r,quantity:incrementProductQuantity(r.quantity,p)}:r);
-        const empty=current.find(r=>!r.description.trim()&&!r.productId);
-        if(empty)return current.map(r=>r.id===empty.id?{...r,productId:p.id,description:p.name,quantity:defaultCartQuantity(p.unitCode??'PCS'),price:(p.unitPriceMinor/100).toFixed(2)}:r);
-        return [...current,{...mkRow(),productId:p.id,description:p.name,quantity:defaultCartQuantity(p.unitCode??'PCS'),price:(p.unitPriceMinor/100).toFixed(2)}];
-      });
-    }catch(e){setError((e as Error).message)}
-    finally{scanFlight.current=false;setScanBusy(false)}
+      while(pendingScans.current.length){
+        if(inFlight.current||committedBill){pendingScans.current=[];break;}
+        const next=pendingScans.current.shift()!;
+        try{
+          const result=await api<{product:ShopProduct}>('/shops/'+shop.id+'/products/scan/'+encodeURIComponent(next));
+          const p=result.product;
+          setRows(current=>{
+            // Atomic with the latest cart: repeated scans increment quantity once.
+            if(!hasRoomForOne(current,p))return current;
+            const prior=current.find(r=>r.productId===p.id);
+            if(prior)return current.map(r=>r.id===prior.id?{...r,quantity:incrementProductQuantity(r.quantity,p)}:r);
+            const empty=current.find(r=>!r.description.trim()&&!r.productId);
+            if(empty)return current.map(r=>r.id===empty.id?{...r,productId:p.id,description:p.name,quantity:defaultCartQuantity(p.unitCode??'PCS'),price:(p.unitPriceMinor/100).toFixed(2)}:r);
+            return [...current,{...mkRow(),productId:p.id,description:p.name,quantity:defaultCartQuantity(p.unitCode??'PCS'),price:(p.unitPriceMinor/100).toFixed(2)}];
+          });
+        }catch(e){setError((e as Error).message)}
+      }
+    }finally{scanFlight.current=false;setScanBusy(false);}
   }
   async function submit(){
     if(!shop||busy||committedBill)return;
@@ -505,7 +520,7 @@ function App(){
           onAddRow={()=>setRows(x=>[...x,mkRow()])}
           onRemoveRow={rowId=>{if(!inFlight.current)setRows(x=>x.filter(z=>z.id!==rowId));}}
           onQuickAdd={quickAddProduct} onQuickAddProduct={quickAddResolvedProduct} onChangeMethod={setMethod}
-          onChangeScan={setScanValue} onScan={()=>{void scanProduct();}}
+          onChangeScan={setScanValue} onScan={()=>{void scanProduct();}} onScanCode={code=>{void scanProduct(code);}}
           onSubmit={()=>{void submit();}} onAdvanced={()=>{if(walkIn){setError('বাকি বা পরে ডেলিভারির জন্য গ্রাহকের তথ্য আবশ্যক। Walk-in বন্ধ করুন।');return;}if(!inFlight.current&&!committedBill&&discount.summary){setError('');setAdvancedOpen(true);}}} onReset={reset}
         />}
         {view==='today'&&<><div className="heading"><div><div className="eyebrow">MY ACTIVITY</div><h1>আমার আজকের হিসাব</h1><p>শুধু আপনার নিজের বিলগুলো।</p></div><button className="secondary" onClick={()=>api<Today>('/shops/'+shop.id+'/my/today').then(setToday)}>রিফ্রেশ</button></div>
