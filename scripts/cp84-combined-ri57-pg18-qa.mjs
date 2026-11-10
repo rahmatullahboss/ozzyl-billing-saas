@@ -36,7 +36,7 @@ if(process.env.CP84_PG_QA_LOCAL_ONLY!=='YES'||
  panic('local-only opt-in required; CI/production prohibited');
 if(!/^[a-f0-9]{40}$/.test(expected)||proc('git',['rev-parse','HEAD'])!==expected)
  panic('exact reviewed SHA mismatch');
-const nonGeneratedDirty=proc('git',['status','--porcelain'])
+const nonGeneratedDirty=proc('git',['status','--porcelain'],{raw:true})
  .split('\n').filter(Boolean).filter(row=>{
    // Standalone browser suites overwrite screenshots / generate diagnostics.
    // These are NON-SOURCE artifacts. Any code/SQL/script change aborts QA.
