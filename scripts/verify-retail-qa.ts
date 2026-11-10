@@ -31,19 +31,23 @@ async function main(){
     || app.username!=='ozzyl_app' || owner.username!=='ozzyl_owner'
     || app.pathname!=='/ozzyl_billing' || owner.pathname!=='/ozzyl_billing')
     throw new Error('REFUSE: local isolated QA requires approved localhost PostgreSQL config');
-  const name='ozzyl_r08_qa_'+randomBytes(8).toString('hex');
+  const tag=randomBytes(8).toString('hex');
+  const name='ozzyl_r08_qa_'+tag;
+  const login='ozzyl_refund_qa_'+tag;
+  const password=randomBytes(32).toString('hex');
   const adminUrl=new URL(owner);adminUrl.pathname='/postgres';
   const appUrl=new URL(app);appUrl.pathname='/'+name;
   const ownerUrl=new URL(owner);ownerUrl.pathname='/'+name;
+  const executorUrl=new URL(appUrl);executorUrl.username=login;executorUrl.password=password;
   const env={...process.env,
     NODE_ENV:'test',DATABASE_URL:appUrl.toString(),DATABASE_OWNER_URL:ownerUrl.toString(),
-    DATABASE_APP_PASSWORD:config.appPassword,
+    DATABASE_APP_PASSWORD:config.appPassword,CASH_REFUND_DATABASE_URL:executorUrl.toString(),
     OZZYL_REFUND_PG_TESTS:'1',OZZYL_INTEGRATION_QA:'1',OZZYL_R09_INTEGRATION:'1',
     ORDER_AGENT01_QA_PORT:'55492'
   };
   const admin=new Client({connectionString:adminUrl.toString()});
   await admin.connect();
-  let created=false;
+  let created=false,createdLogin=false;
   try{
     await admin.query('CREATE DATABASE "'+name+'"');
     created=true;
@@ -73,12 +77,20 @@ async function main(){
       ['npx','tsx','--test','tests/retail-catalog.test.ts'],
       ['npx','tsx','scripts/verify-retail-restore.ts']
     ] : [['npm','run','db:migrate'],['npm','run','db:migrate'],['npm','run','test:serial'],['npx','tsx','scripts/verify-retail-restore.ts']];
-    for(const command of commands){
+    for(const [index,command] of commands.entries()){
       const result=spawnSync(command[0],[...command.slice(1)],{
         env,cwd:process.cwd(),stdio:'inherit',timeout:110000
       });
       if(result.error)throw result.error;
       if(result.status!==0)throw Error('QA failed: '+command.join(' ')+' (status '+result.status+')');
+      // Migration 038 defines NOLOGIN executor role. Create a random short-lived
+      // restricted LOGIN only after migration and grant *only* that role; never
+      // turn the ordinary application user into a payout executor.
+      if(index===0){
+        await admin.query('CREATE ROLE "'+login+'" LOGIN INHERIT NOSUPERUSER NOBYPASSRLS PASSWORD $1'.replace('$1',"'"+password+"'"));
+        createdLogin=true;
+        await admin.query('GRANT ozzyl_cash_refund_executor TO "'+login+'"');
+      }
     }
     if(['1','tracked','product','ux','barcode','i18n'].includes(process.env.OZZYL_RETAIL_BROWSER_QA??'')){
       const apiPort=await freeLocalPort(),webPort=await freeLocalPort();
@@ -129,8 +141,18 @@ async function main(){
     }
     process.stdout.write('ISOLATED RETAIL QA: PASS (migration twice, API and optional browser suites)\n');
   } finally{
-    if(created)await admin.query('DROP DATABASE "'+name+'" WITH (FORCE)');
-    await admin.end();
+    try{
+      if(created)await admin.query('DROP DATABASE "'+name+'" WITH (FORCE)');
+    } finally {
+      try{
+        if(createdLogin){
+          await admin.query('REVOKE ozzyl_cash_refund_executor FROM "'+login+'"');
+          await admin.query('DROP ROLE "'+login+'"');
+        }
+      } finally {
+        await admin.end();
+      }
+    }
   }
 }
 await main();
