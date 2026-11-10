@@ -22,7 +22,7 @@
 | G08 | P1 | Product variants (size/color); stock by SKU variant; barcode and return support | OPEN | 8 |
 | G09 | P1 | Batch/lot, expiry/FEFO and expiration hold; pharmacy/food-specific fields and access | OPEN | 9 |
 | G10 | P1 | Actual item exchange, price difference and original-return snapshot, one atomic compensating transaction | OPEN | 10 |
-| G11 | P1 | Promotions, wholesale price tiers, loyalty/referral opt-in, repeat vs one-off customer segments; consent/anti-spam | OPEN | 11 |
+| G11 | P1 (M0/P0 preconditions) | Optional Customer Marketing & Loyalty: seasonal/new-product campaigns, official WhatsApp/SMS messaging with verified consent, coupon issuance/redemption, wholesale tiers, points/membership/referral, automation and outcome analytics; **15 tracked slices** | NOT LIVE: RI-03/RI-07 and G11-04 pure coupon quote branches; no campaign or redemption | 11 |
 | G12 | P1 | Persistent multi-device draft cart; expiration, ownership, price and stock revalidation; draft is NOT payment/reservation | OPEN | 12 |
 | G13 | P1 | Integrated payment settlement/import and payout reconciliation for supported providers; no false verification | OPEN | 13 |
 | G14 | P1 | Dashboard: fast/slow moving, dead stock, contribution margin, reorder suggestions; only evidence-backed unit-costs | PARTIAL (simple sales/stock analytics) | 14 |
@@ -78,7 +78,38 @@ Every release: local tests, TypeScript/build, relevant browser, fresh/independen
 - `npm run typecheck` and `npm run build`: **PASS**.
 - No supplier purchase / packing / cash shift code is implemented by Slice A. Merge/deploy status pending separate certification.
 
-## 8. References for later implementation checks
+## 8. G11 expansion — Customer Marketing & Loyalty (2026-11-10)
+
+**Plan update:** G11 remains an *optional, per-shop* module, not a dependency of Main Billing. Detailed 15-slice acceptance, implementation waves M0–M5 and security tests: [G11 implementation gap contract](86-G11-CUSTOMER-MARKETING-LOYALTY-GAP-IMPLEMENTATION-20261110-BN.md). This addendum does **not** activate SMS, WhatsApp, coupons or Loyalty.
+
+The owner-requested capabilities now explicitly tracked:
+- **Broadcast/new product/season offer:** Owner campaign builder, product photo/details, coupon code and time window, preview/schedule and official WhatsApp/SMS providers (G11-05–09, 13). “All customers” means only **channel-and-purpose-consented, eligible, non-suppressed recipients**.
+- **Coupon engine:** shop-scoped code/percentage/amount, product/category/season eligibility, expiry, min bill, max/per-customer uses; atomic invoice discount and return/void reversal; configurable stacking with normal bargaining (G11-03–04).
+- **Customer Loyalty & Membership:** purchase points, redemption/expiry/reversal; store customer Silver/Gold/VIP, referrals and negotiated wholesale tiers—not shop SaaS subscription (G11-10–12, 15).
+- **Customer segments/measurement:** repeat, one-time, top and inactive groups, send history/delivery/failed/provider cost and actual coupon conversion; no invented engagement (G11-01, 06, 14).
+- **Consent/privacy:** separate WhatsApp/SMS/EMAIL affirmative consent, revocation, unsubscribe/STOP, account-verified source, quiet hours, frequency/cost caps and audit (G11-02, 09).
+
+**Evidence at this addendum:** Existing customer CRUD + purchase history + manual billing discount are LIVE. RI-03 Customer Intelligence has an A00 QA candidate but is NOT live. RI-07 consent is developer-tested *unregistered core* with no SQL events or sender. G11-04 pure coupon quote is independently 16/16 tested at task/g11-coupon-quote-contract-20261110; NO schema/redemption/checkout. Official WA/SMS gateway, coupon checkout, loyalty, customer membership, referral, automated campaigns and their delivery evidence have NOT been implemented/deployed.
+
+**G11 count after 2026-11-10 coupon slice:** 0/15 live; **3/15 code/QA partially started** (RI-03, RI-07, quote-only G11-04); **12/15 not started**. Coupon *redemption* remains NOT started. The P0 prerequisites are verified consent and customer segments; there is **no outbound message** before both sender compliance and recipient eligibility pass.
+
+## 9. Current full gap progress audit (2026-11-10)
+
+The table in Section 1 is an **immutable 2026-11-09 baseline**, not a reliable current “OPEN” count. A current software evidence snapshot is maintained in [the updated Gap Checkpoint](78-UNIVERSAL-RETAIL-GAP-CHECKPOINT-20261109-BN.md):
+
+| Bucket (20 parent gaps) | Gap IDs | Count |
+|---|---|---:|
+| Core software delivered in production; merchant device UAT separate | G01, G03, G04, G05 | **4** |
+| Partly live/software ready but broader acceptance open | G02, G14, G17, G20 | **4** |
+| Source branch/QA implementation started, **not live** | G06 (RI-05), G11 (RI-03/RI-07 and coupon quote only; campaign not built) | **2** |
+| Open or regulatory activation explicitly OFF | G07, G08, G09, G10, G12, G13, G15, G16, G18, G19 | **10** |
+| **Total** | G01–G20 | **20** |
+
+**Interpretation:** 4/20 parent gap groups have their core *software* in production; 16/20 are not fully delivered to their broad contract. This is **not** a 20% effort estimate, nor does it mean the core POS Billing software is only 20% complete. G17 real printer/scanner/cash-drawer UAT is owned separately by the merchant owner. G19 certified fiscal integration stays OFF pending verified authority.
+
+Do not backdate this 2026-11-10 evidence into the original baseline; subsequent Agent branches need independent A00 review and latest-main verification before live claims.
+
+## 10. References for later implementation checks
 - Ozzyl: `README.md`, `docs/50-ENGINEERING-GUARDRAILS-BN.md`, `docs/02-ARCHITECTURE-ADR.md`, `docs/03-DATABASE-TENANCY.md`, `docs/72-MEASURED-QUANTITY-INVENTORY-20261109-BN.md`, actual `sql/` and source.
 - Public product benchmarks: Shopify POS purchase orders / inventory, Square for Retail inventory, Lightspeed Retail stock, Loyverse POS inventory. Compare workflows, not UI brand copying.
 - For Bangladesh: NBR VAT/EFD/SDC regulations and DGDA pharmacy guidance require current **official** re-verification before activation.

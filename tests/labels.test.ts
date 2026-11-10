@@ -34,6 +34,8 @@ test('38×25: six real-size copies do not create unit identity or stock movement
   assert.equal(a.stockOnHand,6);
   assert.ok(!html.includes(a.id));
   assert.match(html,/shape-rendering="crispEdges"/);
+  assert.equal((html.match(/class="product-price">Tk 35\.00/g)||[]).length,6);
+  assert.doesNotMatch(html,/class="product-price">৳/);
 });
 test('50×30 custom: ten labels, batch 6+10 and large 100×50',()=>{
   const opts={...defaultLabelOptions,widthMm:50,heightMm:30};
