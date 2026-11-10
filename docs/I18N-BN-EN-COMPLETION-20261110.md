@@ -1,28 +1,40 @@
-# Ozzyl Billing — Bangla / English language system (10 Nov 2026)
+# Ozzyl Billing — Bangla / English dual-language status
 
-## Owner-facing contract
-- A single **বাংলা / English** preference determines all authored UI labels on web, mobile shell, dialogs, alerts, print previews, receipts, PDFs and exports with authored headings.
-- Language can change immediately without logout or loss of an in-progress invoice. Persist the choice per browser; shop/user-specific sync may be introduced only with authorization and tenant isolation.
-- **Do not translate merchant-entered product names, customer names, addresses, notes, or transaction history.** Do not alter invoice amounts, database enums, idempotency keys, tenant data, API payloads or audit evidence.
-- Always show BDT (৳) and preserve exact integer minor-unit money. English mode uses English labels/numerals; Bangla mode uses Bangla labels with appropriate formatting. Dates reflect Asia/Dhaka while labels use the selected language.
-- Never derive financial or clinical state from translated text. Map stable backend error codes to translated UI error strings and preserve a safe fallback.
+Updated: 10 November 2026. Source of truth is branch `task/ui-i18n-bn-en-20261110` on top of the reviewed main baseline. **No production release claim.**
 
-## Completed in isolated task branch
-- Typed translation catalog with explicit Bangla and English copy, persistent React LanguageProvider, accessible language switcher.
-- Desktop and mobile navigation, Account Settings and customer statements/dues UI converted to the catalog.
-- Credit sale / delivery tracking main UI converted for common actions and balances; finance logic unchanged.
-- Unit checks for catalog entries and English-Bangla script isolation; local TypeScript/Vite/API build passed on tested runtime SHA.
+## Contract
+- One বাংলা / English UI preference, saved in browser and carried across navigations/reloads; no forced logout.
+- Translation is presentation-only: keep user-entered merchant, customer, product, memo, address, notes and transaction information unchanged.
+- Never change financial calculations, exact integer minor amounts, tenant IDs, permissions, server enum values, idempotency tokens, audit evidence, inventory stock movements or legal validity.
+- Localized labels, dates and accessibility text must honor selection; preserve the BDT currency mark (৳).
+- Client/server error codes should be translated by stable mapping without rewriting financial API messages or persisting translations into user records.
 
-## Remaining before any merge/deploy
-- Core new-bill BillingWorkspace, scanner/stock errors, quick add, discount, hold/retry, dialogs and post-save flows.
-- Landing, login/signup, password security, staff, dashboard, reports, insights, expenses, supplier/purchase, stock/product/catalog, returns and all platform owner/admin screens.
-- End-user error/validation copy across frontend and API error-code mappings.
-- InvoiceTemplates, thermal receipts, print previews, cash/delivery memos, refund vouchers, POS58/POS80/A4/A5 print, PDF/CSV authored headings, printer setup and hardware self-test.
-- Locale-aware numbers/dates across every screen, not only the converted customer module; ensure user-entered text never changes.
-- Accessibility: labels, placeholders, tooltips, aria, notifications and modal content.
-- Search for **remaining hardcoded UI strings**, add catalog entries, require automated key-completeness/no-language-leak tests.
-- Run current local focused typecheck/build, native + browser regression with both languages, with the exact same source SHA. Check login, billing, customer dues, partial payments, deliveries, refunds, prints, mobile app shell and browser refresh.
-- Run standard release/backup/restore/production safeguards. Do not promote a partial-language build simply because it compiles.
+## Implemented in isolated GitHub task branch
+- Central typed BN/EN `web/i18n.tsx` catalog, React provider, local browser persistence and accessible selector.
+- Main desktop/mobile navigation, user Account Settings, Landing Page and Guest Login / Signup / Password Reset.
+- Customer selector, Customer Management balances, collection/refund history, credit sale / partial payment and delayed delivery checkout, credit/delivery tracking.
+- POS billing form: product lookup, scanning, line items, discount fields, payment methods, hold/retry and key validations.
+- Owner dashboard, sales chart and reporting KPIs, payment and employee breakdown, bill history and invoice preview main shell.
+- Expense overview, categories, period filters, expense creation and partial payment, settlement, correction, void, ledger, and A4/A5 expense voucher.
+- POS58/POS80 invoice labels and thermal raster receipt copy; A4/A5 invoice and related refund evidence; due-payment receipt and handover memo document.
+- Browser regression: `browser-tests/i18n.spec.ts` verifies English/Bangla switch, guest landing copy, reload persistence, login continuity and 390px mobile viewport.
 
-## Current release status
-**IN PROGRESS; NOT COMPLETE; NOT MERGED; NOT DEPLOYED.** Branch: `task/ui-i18n-bn-en-20261110`.
+## Verified on actual QA task-branch source
+- `npm ci --prefer-offline` succeeded.
+- `npm run build`: TypeScript + Vite + API build PASS on source up through `1ac2c4e`; later test-only commits do not affect runtime.
+- `node --import tsx --test tests/i18n.test.ts`: **2/2 PASS**.
+- `npx playwright test browser-tests/i18n.spec.ts`: **2/2 PASS** (after disambiguating duplicate Features navigation/footer links).
+- Not yet run full end-to-end finance/inventory/RLS/restore production certification on the integration candidate. Browser localization smoke does **not** prove every screen is language-complete.
+
+## Remaining release blockers
+1. Complete unlocalized Shop Product/Stock & Branding screens (`StoreTools`, Product CSV, labels and hardware UI); Supplier Purchases and Cash Shifts.
+2. Refund, partial return and customer intelligence/product intelligence screens, and any embedded secondary warning dialogs.
+3. Platform Admin, subscription controls/notices, Account Security, and other `web/retail` components.
+4. All frontend/API validation/error-code localization; today some backend response messages remain in Bangla in English UI.
+5. Audit hardcoded strings and untranslated chart labels throughout all screen modules; ensure English mode has zero unexpected Bengali UI strings and Bangla mode no English-only descriptive UI.
+6. Print copy and headings in every remaining voucher, legacy or non-React PDF/CSV export path; mobile/Capacitor appearance and language.
+7. Full browser functional regression for both languages: signup, billing, barcode, customer ledger, partial collection, handover, returns/refunds, print, owner/cashier permissions and tenant isolation. Confirm numbers, dates, customer inputs and money remain consistent.
+8. Run established local release gates, encrypted backup + independent restore, conflict-safe main integration and production smoke before any merge/deploy.
+
+## Release state
+**PARTIAL IMPLEMENTATION IN REVIEW; NOT COMPLETE; NOT MERGED INTO MAIN; NOT DEPLOYED.**
