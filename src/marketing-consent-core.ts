@@ -126,8 +126,15 @@ export async function commandMarketingConsent(
     if (prior) {
       if (prior.requestFingerprint !== requestFingerprint)
         throw new MarketingConsentError(409, 'CONSENT_IDEMPOTENCY_CONFLICT', 'একই রিকোয়েস্টে ভিন্ন নির্দেশ');
+      // A receipt without matching immutable event is not trustworthy.
+      const replayTimeline = await tx.loadCompleteTimeline(command.scope);
+      if (!replayTimeline.events.some(event =>
+        event.commandId === prior.commandId && event.eventId === prior.eventId)) {
+        throw new MarketingConsentError(409, 'CONSENT_RECEIPT_INTEGRITY',
+          'রিকোয়েস্ট ও সম্মতির ইভেন্ট মিলেনি');
+      }
       // Replayed action NEVER writes again or returns an obsolete eligibility.
-      return verifiedTimeline(await tx.loadCompleteTimeline(command.scope));
+      return verifiedTimeline(replayTimeline);
     }
     const timeline = await tx.loadCompleteTimeline(command.scope);
     const current = verifiedTimeline(timeline);
@@ -147,7 +154,14 @@ export async function commandMarketingConsent(
       source: actor.kind === 'SHOP_OWNER' ? 'OWNER_RECORDED_AFFIRMATION' : 'VERIFIED_CUSTOMER_ACTION',
       noticeVersion: notice.version, noticeText: notice.text
     });
-    const next = verifiedTimeline(await tx.loadCompleteTimeline(command.scope));
+    const afterAppend = await tx.loadCompleteTimeline(command.scope);
+    const lastEvent = afterAppend.events[afterAppend.events.length - 1];
+    if (!lastEvent || lastEvent.eventId !== event.eventId ||
+        lastEvent.commandId !== command.commandId) {
+      throw new MarketingConsentError(409, 'CONSENT_WRITE_INTEGRITY',
+        'ইভেন্টের পরিচয় ও রিকোয়েস্ট মিলেনি');
+    }
+    const next = verifiedTimeline(afterAppend);
     if (next.revision !== event.revision ||
         (command.decision !== 'OPT_IN' && next.eligible) ||
         (command.decision === 'OPT_IN' && !next.eligible)) {
