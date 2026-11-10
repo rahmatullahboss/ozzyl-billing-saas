@@ -922,6 +922,7 @@ const messages = {
   'landing.wednesday': {bn:"বুধ",en:"Wed"},
   'landing.thursday': {bn:"বৃহঃ",en:"Thu"},
   'landing.friday': {bn:"শুক্র",en:"Fri"},
+  'bill.removeVerb': {bn:'সরান',en:'remove'},
 } as const;
 
 export type TranslationKey = keyof typeof messages;
