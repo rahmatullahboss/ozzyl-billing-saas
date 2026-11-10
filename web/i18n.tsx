@@ -816,6 +816,20 @@ const messages = {
   'expense.methodNew': {bn:"নতুন খরচের পেমেন্ট পদ্ধতি",en:"New expense payment method"},
   'expense.detailsLabel': {bn:"বিস্তারিত",en:"Details"},
   'expense.recordedOnly': {bn:"শুধু রেকর্ড",en:"Recorded only"},
+  'voucher.expenseTitle': {bn:"খরচের ভাউচার",en:"Expense voucher"},
+  'voucher.paymentRecord': {bn:"পেমেন্ট রেকর্ড",en:"Payment record"},
+  'voucher.amountSummary': {bn:"পরিমাণের হিসাব",en:"Amount summary"},
+  'voucher.expense': {bn:"খরচ",en:"Expense"},
+  'voucher.noPayments': {bn:"এখনও কোনো পেমেন্ট রেকর্ড করা হয়নি।",en:"No payments recorded yet."},
+  'voucher.preparedBy': {bn:"প্রস্তুতকারীর স্বাক্ষর",en:"Prepared by"},
+  'voucher.verifiedBy': {bn:"যাচাইকারীর স্বাক্ষর",en:"Verified by"},
+  'voucher.legal': {bn:"এটি দোকানের অভ্যন্তরীণ খরচের রেকর্ড; ভ্যাট চালান বা ব্যাংক পেমেন্টের নিশ্চয়তা নয়।",en:"This is an internal expense record, not a VAT invoice or confirmation of bank payment."},
+  'voucher.printPreview': {bn:"প্রিন্ট প্রিভিউ",en:"PRINT PREVIEW"},
+  'voucher.close': {bn:"ভাউচার বন্ধ করুন",en:"Close voucher"},
+  'voucher.paperSize': {bn:"কাগজের মাপ",en:"Paper size"},
+  'voucher.print': {bn:"প্রিন্ট করুন",en:"Print"},
+  'voucher.savePdf': {bn:"PDF হিসেবে সেভ",en:"Save as PDF"},
+  'voucher.pdfNote': {bn:"PDF সেভ করতে প্রিন্ট ডায়ালগে “Save as PDF” নির্বাচন করুন।",en:"To save a PDF, select “Save as PDF” in the print dialog."},
 } as const;
 
 export type TranslationKey = keyof typeof messages;
