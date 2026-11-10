@@ -51,8 +51,8 @@ export function buildCogsCostPreview(request:CogsPreviewRequest,lines:readonly C
       }
     }
     if(recognized>expected)throw new RangeError('COGS_EXIT_QUANTITY_EXCEEDED');
-    if(expected!==recognized)reason=reason??(row.immutableSnapshots.length===0?
-      'LEGACY_NO_IMMUTABLE_SNAPSHOT':'INCOMPLETE_LINE_COVERAGE');
+    if(row.immutableSnapshots.length===0)reason=reason??'LEGACY_NO_IMMUTABLE_SNAPSHOT';
+    if(expected!==recognized)reason=reason??'INCOMPLETE_LINE_COVERAGE';
     if(reason)allKnown=false;
     else sum+=cost;
     return {invoiceLineId:row.invoiceLineId,productId:row.productId,
