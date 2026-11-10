@@ -1,4 +1,5 @@
-import {Capacitor,CapacitorHttp} from '@capacitor/core';
+import {Capacitor,registerPlugin} from '@capacitor/core';
+const OzzylNativeApi=registerPlugin<NativeRequestPlugin>('OzzylNativeApi');
 
 /**
  * Android bundled-app API transport.
@@ -17,6 +18,7 @@ export function nativeApiUrl(input:string,webOrigin:string):string|null{
   return NATIVE_BILLING_API_ORIGIN+local.pathname+local.search;
 }
 
+type NativeRequestPlugin={request:NativeRequest};
 type NativeRequest=(options:{
   url:string;method:string;headers:Record<string,string>;data?:unknown;
   responseType:'text';disableRedirects:true;
@@ -55,6 +57,16 @@ export async function nativeJsonApiFetch(
   return new Response(text,{status:response.status,headers:{'content-type':kind}});
 }
 
+/** Native app launches into login, while public website routes remain unchanged. */
+export function nativeLaunchPath(pathname:string,hash:string,native:boolean):string|null{
+  return native && !hash && (pathname==='/' || pathname==='/index.html')?'/login':null;
+}
+export function prepareNativeLaunchRoute():void{
+  if(typeof window==='undefined')return;
+  const next=nativeLaunchPath(window.location.pathname,window.location.hash,Capacitor.isNativePlatform());
+  if(next)window.history.replaceState(null,'',next);
+}
+
 let installed=false;
 export function installNativeApiBridge():boolean{
   if(installed||!Capacitor.isNativePlatform()||
@@ -65,7 +77,7 @@ export function installNativeApiBridge():boolean{
       return priorFetch(input,options);
     }
     return nativeJsonApiFetch(input,options,window.location.origin,
-      args=>CapacitorHttp.request(args));
+      args=>OzzylNativeApi.request(args));
   }) as typeof window.fetch;
   installed=true;
   return true;

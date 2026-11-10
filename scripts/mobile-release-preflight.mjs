@@ -14,6 +14,10 @@ export function validateAndroidPackage(config,manifest){
   if(config.server?.allowNavigation?.length)throw Error('Release forbidden: WebView allowNavigation overrides');
   if(config.server?.cleartext===true)throw Error('Release forbidden: cleartext WebView');
   if(config.android?.allowMixedContent===true)throw Error('Release forbidden: mixed content');
+  if(config.loggingBehavior!=='none' || (config.android?.loggingBehavior && config.android.loggingBehavior!=='none'))
+    throw Error('Release forbidden: Android native/JavaScript logging');
+  if(config.android?.webContentsDebuggingEnabled!==false)
+    throw Error('Release forbidden: Android WebView debugging');
   if(!manifest.includes('android:allowBackup="false"'))throw Error('Release forbidden: Android data backup is enabled');
   if(!manifest.includes('android:usesCleartextTraffic="false"'))throw Error('Release forbidden: cleartext Android network');
   return true;

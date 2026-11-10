@@ -49,3 +49,14 @@ APK (local internal QA): `android/app/build/outputs/apk/debug/app-debug.apk`। 
 - Combined TypeScript PASS; PDF label + native API + printer tests ১১/১১ PASS; branding/Android package tests ৭/৭ PASS; Capacitor sync PASS; Java 21/Gradle debug APK assemble PASS।
 - Android 15 emulator `emulator-5560`-এ নতুন debug APK install/launch PASS এবং process active। আগে unauthenticated API reachability (public-config 200, /me 401) যাচাই হয়েছে; **এই smoke test authenticated login/cookie persistence নয়**।
 - Production app/backend/DB-এ এই Android branch থেকে কিছু deploy করা হয়নি। Google native sign-in, private media/PDF export, offline bills এবং বাস্তব printer UAT এখনও blockers।
+
+## Android P1 — Native session transport ও login-first launch (১০ নভেম্বর)
+
+- পূর্বের generic `CapacitorHttp.request`-এর বদলে `OzzylNativeApi` Android Java plugin: dedicated OkHttp client, `https://billing.ozzyl.com/api/` host/path allowlist, TLS-only, redirects disabled, implicit network retries disabled, bounded 256KB JSON request/8MB response, restricted headers ও required `x-ozzyl-client=1` for writes। Existing Fastify RBAC/RLS/CSRF/idempotency unchanged।
+- `HttpOnly` session token JS-এ পাঠানো হয় না। Android `CookieManager`-এ host-scoped cookie সংরক্ষণ/পুনর্ব্যবহার; raw `Set-Cookie` এবং cookie header JS response বা app log-এ প্রকাশ করা হয় না। Native HTTP client global Java `CookieHandler` ব্যবহার করে না।
+- Capacitor `loggingBehavior=none`, `webContentsDebuggingEnabled=false` enforced in release preflight। QA emulator-এর Logcat-এ আগের debug API body output আর আসছে না।
+- Android first launch `/` → `/login` (native-only); public website landing page এবং email-token hash routes অপরিবর্তিত।
+- Android 15 emulator `emulator-5560`-এ `npm run mobile:android:qa` PASS: Java `OzzylApiPolicyTest`, synthetic (merchant credential নয়) cookie storage/restart ২/২, real WebView login screen + read-only public-config 200 and unauthenticated /api/me 401 ১/১। Android test runner shell status 0 হলেও `FAILURES!!!` detection করে fail-closed।
+- Related `node --import tsx --test tests/native-api-bridge.test.ts tests/native-classic-printer.test.ts`, `npm run typecheck`, `npm run mobile:android:sync`, debug APK compile, release-config tests PASS। Public website/DB/R2/production app-এ এই branch থেকে কোনো পরিবর্তন হয়নি।
+
+**অবশিষ্ট release blockers:** বাস্তব authenticated login→logout→restart/expired-session/tenant-role QA, financial bill write/idempotent replay, বাস্তব paired thermal printer, private media/binary export, Google login/deep links, store signing/UAT। Synthetic cookie test মানেই merchant login E2E PASS নয়। Android APK শুধু internal QA।

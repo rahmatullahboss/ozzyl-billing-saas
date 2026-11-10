@@ -1,5 +1,5 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
-import {installNativeApiBridge} from './native-api-bridge.js';
+import {installNativeApiBridge,prepareNativeLaunchRoute} from './native-api-bridge.js';
 import {createRoot} from 'react-dom/client';
 import {Plus, Receipt, Users, BarChart3, LogOut, Wallet, Printer, Trash2, Shield, ChevronRight, CalendarDays, ShoppingBag, X, RefreshCw, Package, Settings2, LayoutDashboard} from 'lucide-react';
 import {calculateLines,takaToMinor,formatBDT} from '../src/money.js';
@@ -616,5 +616,6 @@ function Auth({done}:{done:()=>Promise<void>}){const [mode,setMode]=useState<'lo
 function AddStaff({shopId,close,done}:{shopId:string;close:()=>void;done:()=>void}){const [email,setEmail]=useState(''),[displayName,setName]=useState(''),[error,setError]=useState('');async function submit(e:React.FormEvent){e.preventDefault();try{await post('/shops/'+shopId+'/staff',{email,displayName});done();}catch(e){setError((e as Error).message);}}
   return <div className="modal-wrap"><div className="modal smallmodal"><div className="modalhead"><h2>নতুন ক্যাশিয়ার</h2><button className="icon-btn" onClick={close}><X/></button></div>{error&&<p className="alert error">{error}</p>}<form className="modalform" onSubmit={submit}><label>নাম<input required value={displayName} onChange={e=>setName(e.target.value)}/></label><label>ইমেইল<input required type="email" value={email} onChange={e=>setEmail(e.target.value)}/></label><p>কর্মচারী ইমেইলে আমন্ত্রণ পাবেন এবং নিজের পাসওয়ার্ড সেট করবেন। আমন্ত্রণ গ্রহণের আগে অ্যাক্সেস বন্ধ থাকবে।</p><button className="primary">যোগ করুন</button></form></div></div>;
 }
+prepareNativeLaunchRoute();
 installNativeApiBridge();
 createRoot(document.getElementById('root')!).render(<App/>);

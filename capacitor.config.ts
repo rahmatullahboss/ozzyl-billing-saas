@@ -16,11 +16,13 @@ const config:CapacitorConfig={
   appId:'com.ozzyl.billing',
   appName:'Ozzyl Billing',
   webDir:'dist/web',
+  // Keep API payloads and customer data out of Android Logcat, including debug APKs.
+  loggingBehavior:'none',
   server:{
     androidScheme:'https',
     hostname:'localhost',
     ...(internalPreview?{url:'https://billing.ozzyl.com'}:{})
   },
-  android:{allowMixedContent:false}
+  android:{allowMixedContent:false,webContentsDebuggingEnabled:false}
 };
 export default config;

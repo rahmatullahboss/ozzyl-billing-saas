@@ -1,7 +1,15 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {nativeApiUrl,nativeJsonApiFetch,NATIVE_BILLING_API_ORIGIN} from '../web/native-api-bridge.js';
+import {nativeApiUrl,nativeJsonApiFetch,nativeLaunchPath,NATIVE_BILLING_API_ORIGIN} from '../web/native-api-bridge.js';
 const local='https://localhost';
+test('Android starts on login without changing public website and token/deep-link routes',()=>{
+  assert.equal(nativeLaunchPath('/', '', true),'/login');
+  assert.equal(nativeLaunchPath('/index.html', '', true),'/login');
+  assert.equal(nativeLaunchPath('/', '', false),null);
+  assert.equal(nativeLaunchPath('/', '#verify=token', true),null);
+  assert.equal(nativeLaunchPath('/login','',true),null);
+  assert.equal(nativeLaunchPath('/app/billing','',true),null);
+});
 
 test('native API bridge only targets the pinned Ozzyl HTTPS origin',()=>{
   assert.equal(nativeApiUrl('/api/ready',local),NATIVE_BILLING_API_ORIGIN+'/api/ready');

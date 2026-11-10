@@ -33,7 +33,8 @@
     "mobile:android:sync": "npm run build && cap sync android",
     "mobile:android:preview:sync": "npm run build && OZZYL_ANDROID_LIVE_PREVIEW=INTERNAL_ONLY cap sync android",
     "mobile:android:doctor": "cap doctor android",
-    "mobile:android:release:preflight": "node scripts/mobile-release-preflight.mjs"
+    "mobile:android:release:preflight": "node scripts/mobile-release-preflight.mjs",
+    "mobile:android:qa": "node scripts/verify-android-emulator.mjs"
   },
   "dependencies": {
     "@bwip-js/generic": "^4.11.4",

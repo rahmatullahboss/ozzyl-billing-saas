@@ -7,6 +7,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(OzzylClassicPrinterPlugin.class);
+        registerPlugin(OzzylNativeApiPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }
