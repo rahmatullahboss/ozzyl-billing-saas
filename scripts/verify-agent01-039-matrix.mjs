@@ -46,7 +46,8 @@ const env={...process.env,NODE_ENV:'test',DATABASE_OWNER_URL:owner.toString(),
  DATABASE_APP_PASSWORD:config.appPassword,ENABLE_LOCAL_SIGNUP:'true',
  OZZYL_INTEGRATION_QA:'1',OZZYL_REFUND_PG_TESTS:'1',OZZYL_R09_INTEGRATION:'1',
  ORDER_AGENT01_QA_PORT:'55492'};
-const evidence='/data/pos/agent01-039-qa-evidence';
+// Coordinator reruns may specify their own folder; never overwrite Agent01 evidence.
+const evidence=process.env.OZZYL_QA_EVIDENCE_DIR??'/data/pos/agent01-039-qa-evidence';
 mkdirSync(evidence,{recursive:true});
 const admin=new pg.Client({connectionString:maintenance.toString()});
 let created=false,role=false;
