@@ -284,3 +284,20 @@ test('RI05 no fabricated receipt evidence or monetary posting from incomplete in
       invoiceLineId:'line-1',productId:product,trackedStock:true,
       physicalExitedBaseUnits:'4',immutableSnapshots:[changed]}]),/UNPROVEN/);
 });
+
+test('RI05 zero physical exit without cost snapshot is not mislabeled verified',()=>{
+  const preview=buildCogsCostPreview({shopId:shop,invoiceId:invoice,
+    actor:{shopId:shop,role:'OWNER'}},[{shopId:shop,invoiceId:invoice,
+      invoiceLineId:'reserved',productId:product,trackedStock:true,
+      physicalExitedBaseUnits:'0',immutableSnapshots:[]}]);
+  assert.equal(preview.coverage,'UNKNOWN');
+  assert.equal(preview.originalPhysicalExitCostMinor,null);
+});
+test('RI05 compensation rejects a forged original monetary snapshot without receipt provenance',()=>{
+  const s=sale(),forged={...s.snapshots[0],sourceEvidence:[]};
+  assert.throws(()=>planCogsCompensation({kind:'CUSTOMER_RETURN',shopId:shop,
+    invoiceId:invoice,invoiceLineId:'line-1',compensationEventId:'bad-cost',
+    original:forged,reversedBeforeBaseUnits:'0',reversedBeforeCostMinor:'0',
+    disposition:disp('1','0','1'),physicallyReceivedAndInspected:true,refundMode:'NONE'}),
+  /UNVERIFIED_ORIGINAL_COST_PROVENANCE/);
+});
