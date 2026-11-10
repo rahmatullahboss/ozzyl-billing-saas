@@ -1,0 +1,48 @@
+import {test, expect} from '@playwright/test';
+import {createServer, type ViteDevServer} from 'vite';
+import type {AddressInfo} from 'node:net';
+
+let vite: ViteDevServer;
+let base = '';
+test.beforeAll(async () => {
+  // Isolated component harness: neither production app.ts nor shared UI is edited.
+  vite = await createServer({configFile: false, root: process.cwd(),
+    server: {host: '127.0.0.1', port: 0, strictPort: false}});
+  await vite.listen();
+  const address = vite.httpServer?.address() as AddressInfo;
+  base = `http://127.0.0.1:${address.port}`;
+});
+test.afterAll(async () => { await vite?.close(); });
+
+test('RI07 390px consent UI defaults unchecked, responsive, no external send', async ({page}) => {
+  await page.setViewportSize({width: 390, height: 844});
+  const external: string[] = [];
+  page.on('request', request => {
+    if (!request.url().startsWith(base)) external.push(request.url());
+  });
+  await page.goto(base + '/browser-tests/ri07-harness.html');
+  await expect(page.getByRole('heading', {name: 'বিপণন বার্তার সম্মতি'})).toBeVisible();
+  const toggles = page.getByRole('checkbox');
+  await expect(toggles).toHaveCount(2);
+  await expect(toggles.nth(0)).not.toBeChecked();
+  await expect(toggles.nth(1)).not.toBeChecked();
+  await expect(page.getByRole('button', {name: 'সম্মতি নথিভুক্ত'}).first()).toBeDisabled();
+  const dimensions = await page.evaluate(() => ({
+    pageWidth: document.documentElement.scrollWidth,
+    viewportWidth: window.innerWidth
+  }));
+  expect(dimensions.pageWidth).toBeLessThanOrEqual(dimensions.viewportWidth);
+  expect(dimensions.viewportWidth).toBe(390);
+  await toggles.first().check();
+  await expect(toggles.first()).toBeChecked();
+  await page.getByRole('button', {name: 'সম্মতি নথিভুক্ত'}).first().click();
+  await expect(page.getByText('সম্মতি সক্রিয়')).toBeVisible();
+  await expect(toggles.first()).not.toBeChecked();
+  await expect(toggles.last()).not.toBeChecked();
+  await page.getByRole('button', {name: 'সম্মতি প্রত্যাহার'}).first().click();
+  await expect(page.getByText('সম্মতি প্রত্যাহার করা হয়েছে')).toBeVisible();
+  expect(external).toEqual([]);
+  expect(await page.getByText('এই প্যানেল থেকে কোনো এসএমএস বা ইমেইল পাঠানো হয় না।', {
+    exact: false
+  }).count()).toBe(1);
+});
