@@ -163,7 +163,7 @@ try {
   run(adb,['-s',device,'install','-r',join(cwd,'android/app/build/outputs/apk/debug/app-debug.apk')],{timeout:45000});
   run(adb,['-s',device,'install','-r',join(cwd,'android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk')],{timeout:45000});
   const output=await runAsync(adb,['-s',device,'shell','am','instrument','-w',
-    '-e','class','com.ozzyl.billing.OzzylFastifyBillingE2ETest',
+    '-e','class','com.ozzyl.billing.OzzylFastifyBillingE2ETest,com.ozzyl.billing.OzzylUiBillingE2ETest',
     '-e','qaPort',String(proxyPort),
     '-e','qaCert',cert64,
     '-e','qaPassword',qaPassword,
@@ -173,12 +173,12 @@ try {
     '-e','shopB',shops[1],
     '-e','qaRunId',tag,
     'com.ozzyl.billing.test/androidx.test.runner.AndroidJUnitRunner'],85000);
-  if(!/\bOK \(1 test\)/.test(output)||/FAILURES!!!|There was [0-9]+ failure/.test(output))
-    throw Error('Android genuine Fastify E2E rejected: '+output.slice(-3000));
+  if(!/\bOK \(2 tests\)/.test(output)||/FAILURES!!!|There was [0-9]+ failure/.test(output))
+    throw Error('Android genuine Fastify + React UI E2E rejected: '+output.slice(-3000));
   const count=await qaOwner.query('SELECT count(*)::int AS count FROM invoices WHERE shop_id=$1',[shops[0]]);
-  assert.equal(count.rows[0].count,2,'Owner and cashier must each post exactly one invoice despite replays');
-  console.log(JSON.stringify({status:'ANDROID_REAL_FASTIFY_QA_PASS',androidInstrumented:'1/1',
-    verifiedUsers:3,isolatedShops:2,postedInvoices:2,idempotency:'one invoice per owner/cashier key',
+  assert.equal(count.rows[0].count,3,'Owner, cashier and React UI must each post one invoice despite replays');
+  console.log(JSON.stringify({status:'ANDROID_REAL_FASTIFY_QA_PASS',androidInstrumented:'2/2',
+    verifiedUsers:3,isolatedShops:2,postedInvoices:3,idempotency:'one invoice per owner/cashier/UI request',
     access:'cross-tenant+cashier denied',noProductionChanges:true}));
 } finally {
   if(reverseAdded)try{run(adb,['-s',device,'reverse','--remove','tcp:'+proxyPort],{timeout:10000});}catch{}
