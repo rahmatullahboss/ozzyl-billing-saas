@@ -41,3 +41,15 @@ test('Vector labels survive Chrome rasterization and decode Code 128 at 203/300 
     expect(Math.abs(Number(match![2])-50*72/25.4)).toBeLessThan(2);
   }finally{await context.close();}
 });
+
+test('38x25 Code 128 is decodable from Chrome rasterization at 203 thermal-printer DPI',async({browser})=>{
+  const context=await browser.newContext({deviceScaleFactor:203/96,viewport:{width:600,height:450}});
+  const page=await context.newPage();
+  try{
+    const code='O100001';
+    const product={id:'synthetic',name:'Brick',sku:'',unitPriceMinor:1330,barcodeCode:code,trackStock:false,stockOnHand:0};
+    await page.setContent(printJobHtml([{product,copies:1}],defaultLabelOptions));
+    const raster=await page.locator('.label').screenshot({scale:'device'});
+    expect(decodePng(raster,BarcodeFormat.CODE_128)).toBe(code);
+  }finally{await context.close();}
+});
