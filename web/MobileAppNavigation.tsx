@@ -41,10 +41,10 @@ export function MobileAppNavigation({view,shopName,userName,owner,admin,onNaviga
       <button type="button" className="mobile-header-menu" aria-label={t('common.openMenu')} aria-expanded={open} onClick={()=>setOpen(true)}><Menu size={22}/></button>
       <div className="mobile-brand"><span className="mobile-brandmark">O</span><span><strong>OZZYL</strong><small>BILLING</small></span></div>
       <button type="button" className="mobile-user" aria-label={t('common.shopProfileMenu')} onClick={()=>setOpen(true)}><span>{userName.slice(0,1).toUpperCase()}</span></button>
-      <div className="mobile-shop-strip"><ShoppingBag size={14}/><span title={shopName}>{shopName}</span><span className="mobile-role">{owner?'OWNER':'CASHIER'}</span></div>
+      <div className="mobile-shop-strip"><ShoppingBag size={14}/><span title={shopName}>{shopName}</span><span className="mobile-role">{t(owner?'common.owner':'common.cashier')}</span></div>
     </header>
 
-    <nav className="mobile-bottom-nav" aria-label="মোবাইল নেভিগেশন">
+    <nav className="mobile-bottom-nav" aria-label={t('common.mobileNavigation')}>
       {nav.map(item=><button key={item.id} type="button" className={view===item.id?'selected':''} aria-current={view===item.id?'page':undefined} onClick={()=>openView(item.id)}>
         <span className="mobile-tab-icon">{item.icon}</span><small>{t(item.labelKey)}</small>
       </button>)}
