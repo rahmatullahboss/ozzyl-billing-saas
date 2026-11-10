@@ -6,7 +6,14 @@ let vite: ViteDevServer;
 let base = '';
 test.beforeAll(async () => {
   // Isolated component harness: neither production app.ts nor shared UI is edited.
+  // Optional path only for scratch QA without a node_modules link; canonical repo needs none.
+  const qaDeps = process.env.RI07_QA_NODE_MODULES;
   vite = await createServer({configFile: false, root: process.cwd(),
+    resolve: qaDeps ? {alias: [
+      {find: /^react$/, replacement: qaDeps + '/react/index.js'},
+      {find: /^react-dom\\/client$/, replacement: qaDeps + '/react-dom/client.js'},
+      {find: /^react\\/jsx-runtime$/, replacement: qaDeps + '/react/jsx-runtime.js'}
+    ]} : undefined,
     server: {host: '127.0.0.1', port: 0, strictPort: false}});
   await vite.listen();
   const address = vite.httpServer?.address() as AddressInfo;
