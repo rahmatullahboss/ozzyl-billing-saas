@@ -12,7 +12,8 @@ import {
 import type {UnitCode} from '../../shared/quantity-units.js';
 import {planPurchaseReceiptQuantity} from '../../shared/purchase-receiving-quantity.js';
 import {planSupplierReturnCredit} from '../../shared/supplier-return-credit.js';
-import {splitSupplierReturnCredit,remainingSupplierRefund,checkedSupplierMoney} from '../../shared/supplier-paid-return.js';
+import {remainingSupplierRefund,checkedSupplierMoney} from '../../shared/supplier-paid-return.js';
+import {planSupplierPaidReturnAllocation} from '../../shared/supplier-paid-return-allocation.js';
 
 const fail=(status:number,code:string,message:string):never=>{throw new HttpError(status,code,message);};
 type ShopMember=ShopActor;
@@ -495,21 +496,59 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
       const previous=await tx.query(`SELECT COALESCE(SUM(returned_base_units),0)::text AS quantity
         FROM purchase_supplier_returns WHERE shop_id=$1 AND payable_id=$2 AND purchase_receipt_line_id=$3`,
         [shopId,payableId,body.purchaseReceiptLineId]);
-      const plan=domainGuard(()=>planSupplierReturnCredit({
+      const returnLine={
         receivedBaseUnits:line.rows[0].received_base_units,
         receivedCostMinor:line.rows[0].received_cost_minor,
         returnedBeforeBaseUnits:previous.rows[0].quantity,
         returnBaseUnits:body.returnBaseUnits
-      }));
-      const paid=await tx.query('SELECT COALESCE(SUM(amount_minor),0)::text AS amount FROM purchase_supplier_payments WHERE shop_id=$1 AND payable_id=$2',
+      };
+      const plan=domainGuard(()=>planSupplierReturnCredit(returnLine));
+      // Each independent aggregate is scoped to this payable. Do not join raw
+      // payments/returns/receipts into a row-multiplying cartesian product.
+      // The existing purchase_orders FOR UPDATE lock serializes all postings.
+      const ledger=await tx.query<{
+        paidMinor:string;apOffsetMinor:string;receivableMinor:string;
+        receivedMinor:string;creditedMinor:string;
+      }>(`SELECT
+        (SELECT COALESCE(SUM(amount_minor),0)::text FROM purchase_supplier_payments
+          WHERE shop_id=$1 AND payable_id=$2) AS "paidMinor",
+        (SELECT COALESCE(SUM(ap_offset_minor),0)::text FROM purchase_supplier_return_allocations
+          WHERE shop_id=$1 AND payable_id=$2) AS "apOffsetMinor",
+        (SELECT COALESCE(SUM(receivable_minor),0)::text FROM purchase_supplier_return_allocations
+          WHERE shop_id=$1 AND payable_id=$2) AS "receivableMinor",
+        (SELECT COALESCE(SUM(f.amount_minor),0)::text FROM purchase_supplier_refund_receipts f
+          JOIN purchase_supplier_refund_receivables c
+            ON c.shop_id=f.shop_id AND c.id=f.receivable_id
+          WHERE c.shop_id=$1 AND c.payable_id=$2) AS "receivedMinor",
+        (SELECT COALESCE(SUM(credit_minor),0)::text FROM purchase_supplier_returns
+          WHERE shop_id=$1 AND payable_id=$2) AS "creditedMinor"`,
         [shopId,payableId]);
-      const allocated=await tx.query('SELECT COALESCE(SUM(ap_offset_minor),0)::text AS amount FROM purchase_supplier_return_allocations WHERE shop_id=$1 AND payable_id=$2',
-        [shopId,payableId]);
-      let split!:ReturnType<typeof splitSupplierReturnCredit>;
+      // The stronger pure planner rejects mismatched historic allocations,
+      // excess refund receipts, invalid cumulative returns and unsafe money.
+      // Failed checks roll back the same idempotency/stock/finance transaction.
+      let split!:{
+        dueBeforeMinor:string;apOffsetMinor:string;
+        refundReceivableMinor:string;remainingDueMinor:string;
+      };
       try{
-        split=splitSupplierReturnCredit({originalMinor:payable.rows[0].original_amount_minor,
-          paidMinor:paid.rows[0].amount,apOffsetBeforeMinor:allocated.rows[0].amount,
-          creditMinor:plan.creditMinor});
+        const history=ledger.rows[0];
+        const proposal=planSupplierPaidReturnAllocation({
+          originalMinor:payable.rows[0].original_amount_minor,
+          paidMinor:history.paidMinor,
+          apOffsetBeforeMinor:history.apOffsetMinor,
+          refundReceivableBeforeMinor:history.receivableMinor,
+          refundReceivedBeforeMinor:history.receivedMinor,
+          creditedBeforeMinor:history.creditedMinor,
+          returnLine
+        });
+        if(proposal.creditedMinor!==plan.creditMinor)
+          throw new RangeError('physical return planner disagreement');
+        split={
+          dueBeforeMinor:proposal.dueBeforeMinor,
+          apOffsetMinor:proposal.apOffsetMinor,
+          refundReceivableMinor:proposal.refundReceivableMinor,
+          remainingDueMinor:proposal.dueAfterMinor
+        };
       }catch{fail(409,'SUPPLIER_AP_LEDGER_INCONSISTENT','Supplier payable ledger যাচাই প্রয়োজন');}
       const product=await tx.query<{
         stock_on_hand:string;reserved_pieces:string;track_stock:boolean;unit_code:UnitCode;
