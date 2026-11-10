@@ -66,6 +66,7 @@ import './billing-fullscreen.css';
 import './billing-compact.css';
 import './billing-speed.css';
 import './billing-entry-grid.css';
+import './language-layout.css';
 
 const viewLabels:Record<AppView,TranslationKey>={dashboard:'nav.dashboard',billing:'nav.billing',
   orders:'nav.orders',today:'nav.todayMine',shifts:'nav.shifts',reports:'nav.reports',
