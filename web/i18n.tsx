@@ -1139,6 +1139,23 @@ const messages = {
   'purchase.cash': {bn:"নগদ",en:"Cash"},
   'purchase.manualMobile': {bn:"মোবাইল (ম্যানুয়াল)",en:"Mobile (manual)"},
   'purchase.manualBank': {bn:"ব্যাংক (ম্যানুয়াল)",en:"Bank (manual)"},
+  'cashRefund.title': {bn:"বাস্তবে দেওয়া নগদ রিফান্ড",en:"Physical cash refunds"},
+  'cashRefund.policy': {bn:"রিফান্ড রেকর্ড করা মানেই টাকা ফেরত দেওয়া নয়। শুধু মালিক টাকা হাতে ফেরত দেওয়ার পর নিশ্চিত করবেন। তখনই শিফটের প্রত্যাশিত নগদ কমবে; ব্যাংক বা খরচের হিসাব বদলাবে না। আগের কোনো সাধারণ Cash Paid Out একই রিফান্ডে ব্যবহৃত হয়েছিল কি না মালিক যাচাই করবেন—স্বয়ংক্রিয় সমন্বয় বা দ্বিগুণ গণনা হবে না।",en:"Recording a refund does not mean cash was paid. The owner confirms only after physically handing it over. Expected shift cash then decreases; bank and expense records do not change. The owner must check whether a prior ordinary cash payout covered the refund—no automatic backfill or double counting."},
+  'cashRefund.record': {bn:"রেকর্ডকৃত নগদ রিফান্ড",en:"Recorded cash refund"},
+  'cashRefund.choose': {bn:"রিফান্ড নির্বাচন করুন",en:"Select refund"},
+  'cashRefund.recordOnly': {bn:"শুধু রেকর্ডকৃত",en:"Recorded only"},
+  'cashRefund.notPaid': {bn:"এখনো নগদ দেওয়া হয়নি। সম্পূর্ণ পরিমাণ একবারে দিতে হবে।",en:"Not physically paid yet. Pay the full amount at once."},
+  'cashRefund.reason': {bn:"প্রদানের কারণ",en:"Payment reason"},
+  'cashRefund.reference': {bn:"প্রমাণ / রেফারেন্স (ঐচ্ছিক)",en:"Evidence / reference (optional)"},
+  'cashRefund.confirm': {bn:"আমি মালিক হিসেবে নিশ্চিত করছি—গ্রাহককে এই নগদ টাকা বাস্তবে হাতে ফেরত দেওয়া হয়েছে।",en:"As the owner, I confirm that this cash was physically handed back to the customer."},
+  'cashRefund.button': {bn:"নগদ প্রদান নিশ্চিত করুন",en:"Confirm cash payout"},
+  'cashRefund.none': {bn:"অপরিশোধিত নগদ রিফান্ড নেই। ব্যাংক বা মোবাইল রিফান্ড এখানে দেখানো হয় না।",en:"No unpaid cash refunds. Bank/mobile refunds are not shown here."},
+  'cashRefund.refresh': {bn:"রিফান্ড তালিকা রিফ্রেশ",en:"Refresh refund list"},
+  'cashRefund.confirmed': {bn:"পূর্বে প্রদান নিশ্চিত",en:"Previously disbursed"},
+  'cashRefund.pending': {bn:"শুধু রেকর্ডকৃত",en:"Recorded only"},
+  'cashRefund.needRecord': {bn:"রিফান্ড রেকর্ড নির্বাচন করুন",en:"Select a refund record"},
+  'cashRefund.needConfirm': {bn:"হাতে নগদ ফেরত দেওয়ার নিশ্চয়তা দিন",en:"Confirm physical cash handover"},
+  'cashRefund.success': {bn:"নগদ রিফান্ড প্রদান নিশ্চিত হয়েছে এবং শিফট থেকে একবারই বাদ গেছে।",en:"Cash refund confirmed and deducted once from this shift."},
 } as const;
 
 export type TranslationKey = keyof typeof messages;
