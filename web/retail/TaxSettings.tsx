@@ -1,6 +1,7 @@
 import React,{useEffect,useState} from 'react';
 import {formatBDT} from '../../src/money.js';
 import './tax-settings.css';
+import {useLanguage} from '../i18n.js';
 
 type Policy={enabled:boolean;configuredEnabled:boolean;rateBps:number;policyVersion:string;activationAvailable:boolean;calculationMode:'EXCLUSIVE'};
 type Quote={subtotalMinor:number;taxMinor:number;totalMinor:number;rateBps:number;requiresConfirmation:boolean};
@@ -14,6 +15,7 @@ function parsePercent(value:string):number|null{
 const headers={'content-type':'application/json','x-ozzyl-client':'1'};
 
 export function TaxSettings({shopId}:{shopId:string}){
+  const {t}=useLanguage();
   const [policy,setPolicy]=useState<Policy|null>(null);
   const [enabled,setEnabled]=useState(false);
   const [rate,setRate]=useState('0.00');
@@ -24,7 +26,7 @@ export function TaxSettings({shopId}:{shopId:string}){
   async function api(path:string,init?:RequestInit){
     const response=await fetch('/api/shops/'+encodeURIComponent(shopId)+path,{credentials:'same-origin',headers,...init});
     const data=await response.json().catch(()=>({}));
-    if(!response.ok)throw new Error(data.message||'অনুরোধ সফল হয়নি');
+    if(!response.ok)throw new Error(data.message||t('tax.requestFailed'));
     return data;
   }
   useEffect(()=>{
@@ -39,12 +41,12 @@ export function TaxSettings({shopId}:{shopId:string}){
   const rateBps=parsePercent(rate);
   const hasUnsavedChanges=!!policy&&(enabled!==policy.enabled||rateBps!==policy.rateBps);
   async function save(){
-    if(rateBps===null){setError('শতকরা হার ০ থেকে ১০০; সর্বোচ্চ দুই দশমিক ঘর।');return;}
+    if(rateBps===null){setError(t('tax.errorRate'));return;}
     setBusy(true);setError('');setMessage('');
     try{
       const p=await api('/tax-policy',{method:'PUT',body:JSON.stringify({enabled,rateBps})}) as Policy;
       setPolicy(p);setEnabled(p.enabled);setRate(percent(p.rateBps));setPreview(null);
-      setMessage('ট্যাক্স সেটিংস সংরক্ষিত হয়েছে। পূর্বের বিল অপরিবর্তিত।');
+      setMessage(t('tax.saved'));
     }catch(e){setError((e as Error).message);}
     finally{setBusy(false);}
   }
@@ -52,25 +54,25 @@ export function TaxSettings({shopId}:{shopId:string}){
     setBusy(true);setError('');setMessage('');
     try{
       const q=await api('/tax/preview',{method:'POST',body:JSON.stringify({
-        lines:[{description:'উদাহরণ পণ্য',quantity:'1',unitPriceMinor:10000}]
+        lines:[{description:t('tax.example'),quantity:'1',unitPriceMinor:10000}]
       })}) as Quote;
       setPreview(q);
     }catch(e){setError((e as Error).message);}
     finally{setBusy(false);}
   }
-  return <section className="retail-tax-settings" aria-label="Optional sales tax settings">
-    <header><h2>বিক্রয় ট্যাক্স (ঐচ্ছিক)</h2><p>সাধারণ tax-exclusive হিসাব। এটি NBR/EFD/SDC সনদপ্রাপ্ত ইনভয়েস নয়।</p></header>
-    {!policy&&!error&&<p role="status">সেটিংস লোড হচ্ছে…</p>}
+  return <section className="retail-tax-settings" aria-label={t('tax.title')}>
+    <header><h2>{t('tax.title')}</h2><p>{t('tax.disclaimer')}</p></header>
+    {!policy&&!error&&<p role="status">{t('tax.loading')}</p>}
     {policy&&<>
-      {!policy.activationAvailable&&<p className="tax-notice" role="status">Production activation বন্ধ। এই মডিউল Agent 00-এর অনুমোদন ও QA verification ছাড়া চালু হবে না।</p>}
-      <label className="tax-switch"><input type="checkbox" checked={enabled} disabled={busy||!policy.activationAvailable} onChange={e=>{setEnabled(e.target.checked);setPreview(null);}}/> ট্যাক্স চালু</label>
-      <label className="tax-rate">ট্যাক্স হার (%)<input inputMode="decimal" type="text" value={rate} disabled={busy} onChange={e=>{setRate(e.target.value);setPreview(null);}} aria-describedby="tax-rate-help"/></label>
-      <small id="tax-rate-help">০.০০%–১০০.০০%; backend-এ integer basis points সংরক্ষণ হয়।</small>
-      <p>হিসাব: পণ্যের subtotal + tax = মোট বিল। নতুন বিলের জন্য চূড়ান্ত confirmation প্রয়োজন।</p>
-      <div className="tax-actions"><button type="button" onClick={save} disabled={busy||rateBps===null||(!policy.activationAvailable&&enabled)}>সেটিংস সংরক্ষণ</button>
-        <button className="tax-secondary" type="button" onClick={showPreview} disabled={busy||hasUnsavedChanges}>উদাহরণ প্রিভিউ</button></div>
-      {hasUnsavedChanges&&<small>প্রিভিউ দেখার আগে বর্তমান পরিবর্তনগুলো সংরক্ষণ করুন।</small>}
-      {preview&&<dl className="tax-preview"><div><dt>Subtotal</dt><dd>{formatBDT(preview.subtotalMinor)}</dd></div><div><dt>Tax ({percent(preview.rateBps)}%)</dt><dd>{formatBDT(preview.taxMinor)}</dd></div><div><dt>মোট</dt><dd>{formatBDT(preview.totalMinor)}</dd></div></dl>}
+      {!policy.activationAvailable&&<p className="tax-notice" role="status">{t('tax.activation')}</p>}
+      <label className="tax-switch"><input type="checkbox" checked={enabled} disabled={busy||!policy.activationAvailable} onChange={e=>{setEnabled(e.target.checked);setPreview(null);}}/> {t('tax.toggle')}</label>
+      <label className="tax-rate">{t('tax.rate')}<input inputMode="decimal" type="text" value={rate} disabled={busy} onChange={e=>{setRate(e.target.value);setPreview(null);}} aria-describedby="tax-rate-help"/></label>
+      <small id="tax-rate-help">{t('tax.rateHelp')}</small>
+      <p>{t('tax.calc')}</p>
+      <div className="tax-actions"><button type="button" onClick={save} disabled={busy||rateBps===null||(!policy.activationAvailable&&enabled)}>{t('tax.save')}</button>
+        <button className="tax-secondary" type="button" onClick={showPreview} disabled={busy||hasUnsavedChanges}>{t('tax.preview')}</button></div>
+      {hasUnsavedChanges&&<small>{t('tax.saveFirst')}</small>}
+      {preview&&<dl className="tax-preview"><div><dt>{t('tax.subtotal')}</dt><dd>{formatBDT(preview.subtotalMinor)}</dd></div><div><dt>{t('tax.title')} ({percent(preview.rateBps)}%)</dt><dd>{formatBDT(preview.taxMinor)}</dd></div><div><dt>{t('tax.total')}</dt><dd>{formatBDT(preview.totalMinor)}</dd></div></dl>}
     </>}
     {message&&<p className="tax-success" role="status">{message}</p>}
     {error&&<p className="tax-error" role="alert">{error}</p>}
