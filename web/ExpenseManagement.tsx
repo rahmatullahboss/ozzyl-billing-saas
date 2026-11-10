@@ -302,7 +302,7 @@ export function ExpenseManagement({shopId,active,shopName}:ExpenseManagementProp
       </div>
     </header>
 
-    {!active&&<div className="expense-banner"><CircleAlert size={18}/> সাবস্ক্রিপশন নিষ্ক্রিয়। আগের খরচ ও রিপোর্ট দেখা যাবে, নতুন খরচ বা পেমেন্ট রেকর্ড করা যাবে না।</div>}
+    {!active&&<div className="expense-banner"><CircleAlert size={18}/> {t('expense.inactive')}</div>}
     {error&&<div className="expense-message error" role="alert"><CircleAlert size={17}/><span>{error}</span><button type="button" aria-label={t('common.close')} onClick={()=>setError('')}><X size={16}/></button></div>}
     {notice&&<div className="expense-message success" role="status"><Check size={17}/><span>{notice}</span><button type="button" aria-label={t('common.close')} onClick={()=>setNotice('')}><X size={16}/></button></div>}
     {pendingLabel&&!busy&&<div className="expense-retry" role="status"><Clock3 size={18}/><span>“{pendingLabel}” {t('expense.retryState')}</span>
@@ -528,18 +528,19 @@ export function ExpenseManagement({shopId,active,shopName}:ExpenseManagementProp
 }
 
 function ExpenseRows({rows,loading,onOpen}:{rows:ExpenseDto[];loading:boolean;onOpen:(id:string)=>void}){
+  const {t}=useLanguage();
   return <div className="expense-table-scroller">
-    <table className="expense-table"><thead><tr><th>খরচের বিবরণ</th><th>তারিখ</th><th>মোট খরচ</th><th>পরিশোধ</th><th>বকেয়া</th><th>অবস্থা</th><th aria-label="বিস্তারিত"/></tr></thead>
+    <table className="expense-table"><thead><tr><th>{t("expense.description")}</th><th>{t("app.date")}</th><th>{t("expense.amount")}</th><th>{t("expense.paidShort")}</th><th>{t("expense.dueShort")}</th><th>{t("app.status")}</th><th aria-label={t("expense.detailsLabel")}/></tr></thead>
       <tbody>{rows.map(row=><tr key={row.id}>
-        <td data-label="খরচ"><strong>{row.title}</strong><small>{row.categoryName}{row.paidTo?' · '+row.paidTo:''}</small></td>
-        <td data-label="তারিখ">{dayLabel(row.spentOn)}</td>
-        <td data-label="মোট খরচ" className="expense-amount">{formatBDT(row.amountMinor)}</td>
-        <td data-label="পরিশোধ" className="expense-amount">{formatBDT(row.paidMinor)}</td>
-        <td data-label="বকেয়া" className="expense-amount">{formatBDT(row.dueMinor)}</td>
-        <td data-label="অবস্থা"><StatusPill expense={row}/></td>
-        <td className="expense-row-action"><button type="button" aria-label={row.title+' বিস্তারিত দেখুন'} onClick={()=>onOpen(row.id)}><ChevronRight size={19}/></button></td>
+        <td data-label={t('expense.description')}><strong>{row.title}</strong><small>{row.categoryName}{row.paidTo?' · '+row.paidTo:''}</small></td>
+        <td data-label={t('app.date')}>{dayLabel(row.spentOn)}</td>
+        <td data-label={t('expense.amount')} className="expense-amount">{formatBDT(row.amountMinor)}</td>
+        <td data-label={t('expense.paidShort')} className="expense-amount">{formatBDT(row.paidMinor)}</td>
+        <td data-label={t('expense.dueShort')} className="expense-amount">{formatBDT(row.dueMinor)}</td>
+        <td data-label={t('app.status')}><StatusPill expense={row}/></td>
+        <td className="expense-row-action"><button type="button" aria-label={row.title+' '+t('expense.openDetail')} onClick={()=>onOpen(row.id)}><ChevronRight size={19}/></button></td>
       </tr>)}
-        {!rows.length&&<tr><td colSpan={7}><div className="expense-table-empty">{loading?<><LoaderCircle size={22}/> খরচের তালিকা লোড হচ্ছে…</>:<><ReceiptText size={25}/><strong>এখানে কোনো খরচ নেই</strong><span>নতুন খরচ যোগ করুন অথবা ফিল্টার পরিবর্তন করুন।</span></>}</div></td></tr>}
+        {!rows.length&&<tr><td colSpan={7}><div className="expense-table-empty">{loading?<><LoaderCircle size={22}/> {t('expense.noExpensesLoading')}</>:<><ReceiptText size={25}/><strong>{t('expense.empty')}</strong><span>{t('expense.emptyHelp')}</span></>}</div></td></tr>}
       </tbody>
     </table>
   </div>;
