@@ -124,6 +124,8 @@ const messages = {
 } as const;
 
 export type TranslationKey = keyof typeof messages;
+export function translate(key: TranslationKey, language: AppLanguage): string {return messages[key][language];}
+export const translationKeys = Object.freeze(Object.keys(messages) as TranslationKey[]);
 type LanguageContextValue = {
   language: AppLanguage;
   setLanguage: (language: AppLanguage) => void;
@@ -148,7 +150,7 @@ export function LanguageProvider({children}: {children: React.ReactNode}) {
   }, [language]);
   const value = useMemo<LanguageContextValue>(() => ({
     language, setLanguage,
-    t: (key) => messages[key][language],
+    t: (key) => translate(key,language),
     number: value => new Intl.NumberFormat(language === 'bn' ? 'bn-BD' : 'en-BD').format(value),
     date: (value, options) => new Intl.DateTimeFormat(language === 'bn' ? 'bn-BD' : 'en-BD',
       {timeZone:'Asia/Dhaka', ...options}).format(value),
