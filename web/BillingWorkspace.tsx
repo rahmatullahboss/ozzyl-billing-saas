@@ -54,6 +54,7 @@ export type BillingWorkspaceProps={
   onChangeMethod:(method:string)=>void;
   onChangeScan:(value:string)=>void;
   onScan:()=>void;
+  onScanCode:(code:string)=>void;
   onSubmit:()=>void;
   onAdvanced:()=>void;
   onReset:()=>void;
@@ -114,7 +115,7 @@ function BillingItem({row,index,count,locked,products,onChangeRow,onChooseProduc
 
 export function BillingWorkspace({
   shopId,customer,onChangeCustomer,owner,walkInAllowed,walkIn,onChangeWalkIn,onChangeWalkInAllowed,rows,products,total,netTotal,discountMode,discountValue,discountMinor,discountError,onDiscountMode,onDiscountValue,method,taxEnabled=false,scanValue,scanBusy,busy,locked:requestLocked,postedBillNumber,heldCarts=[],onHold,onResumeHeld,onDiscardHeld,subscriptionBlocked,onChangeRow,onChooseProduct,
-  onAddRow,onRemoveRow,onQuickAdd,onQuickAddProduct,onChangeMethod,onChangeScan,onScan,onSubmit,onAdvanced,onReset
+  onAddRow,onRemoveRow,onQuickAdd,onQuickAddProduct,onChangeMethod,onChangeScan,onScan,onScanCode,onSubmit,onAdvanced,onReset
 }:BillingWorkspaceProps){
   const locked=requestLocked||subscriptionBlocked||!!postedBillNumber;
   const [query,setQuery]=useState('');
@@ -122,6 +123,54 @@ export function BillingWorkspace({
   const [mobileLookupMode,setMobileLookupMode]=useState<'search'|'scan'>('search');
   const scanFieldRef=useRef<HTMLInputElement>(null);
   const searchInputRef=useRef<HTMLInputElement>(null);
+  const scanFocusAfterSubmit=useRef(false);
+  const scannerBurst=useRef({text:'',first:0,last:0});
+  // HID keyboard-wedge scanners emit rapid characters followed by Enter.
+  // Only observe while a non-editable part of Billing has focus: scanner
+  // keystrokes must never overwrite customer details or other form controls.
+  useEffect(()=>{
+    if(locked){scannerBurst.current={text:'',first:0,last:0};return;}
+    const capture=(event:KeyboardEvent)=>{
+      if(event.defaultPrevented||event.repeat||event.isComposing||event.ctrlKey||event.altKey||event.metaKey)return;
+      if(event.target instanceof Element&&event.target.closest('input,textarea,select,[contenteditable],[role="textbox"]'))return;
+      if([...document.querySelectorAll<HTMLElement>('[role="dialog"],[aria-modal="true"],.modal-wrap,[data-pos-shortcut-block]')]
+        .some(element=>element.getClientRects().length>0&&getComputedStyle(element).visibility!=='hidden'))return;
+      const now=performance.now();
+      const burst=scannerBurst.current;
+      if(event.key==='Enter'){
+        const code=burst.text;
+        const duration=now-burst.first;
+        const recent=now-burst.last<=140;
+        scannerBurst.current={text:'',first:0,last:0};
+        if(/^O[0-9]{6,12}$/.test(code)&&duration<=1800&&recent){
+          event.preventDefault();
+          onScanCode(code);
+        }
+        return;
+      }
+      if(event.key.length!==1||!/[A-Za-z0-9]/.test(event.key)){
+        scannerBurst.current={text:'',first:0,last:0};return;
+      }
+      if(!burst.text||now-burst.last>140){
+        scannerBurst.current=event.key.toUpperCase()==='O'
+          ?{text:'O',first:now,last:now}:{text:'',first:0,last:0};
+        return;
+      }
+      if(burst.text.length>=13){scannerBurst.current={text:'',first:0,last:0};return;}
+      burst.text+=event.key.toUpperCase();
+      burst.last=now;
+    };
+    document.addEventListener('keydown',capture,true);
+    return ()=>document.removeEventListener('keydown',capture,true);
+  },[locked,onScanCode]);
+  // The scanner input can lose focus during asynchronous product lookup.
+  // Restore it only when the cashier originally submitted from that field.
+  useEffect(()=>{
+    if(!scanBusy&&scanFocusAfterSubmit.current&&!locked){
+      scanFocusAfterSubmit.current=false;
+      requestAnimationFrame(()=>scanFieldRef.current?.focus({preventScroll:true}));
+    }
+  },[scanBusy,locked]);
   const searchText=query.trim();
   const searchKey=shopId+'|'+searchText.toLocaleLowerCase();
   const serverSearch=searchText.length>=2;
@@ -220,9 +269,9 @@ export function BillingWorkspace({
             <div className="pos-barcode-box">
               <Barcode size={19} aria-hidden="true"/>
               <input id="scan-product-code" ref={scanFieldRef} aria-label="বারকোড স্ক্যান" placeholder="বারকোড স্ক্যান / কোড লিখুন" value={scanValue}
-                disabled={scanBusy||locked} onChange={e=>onChangeScan(e.target.value)}
-                onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();onScan();}}}/>
-              <button type="button" disabled={scanBusy||locked||!scanValue.trim()} onClick={onScan}>যোগ করুন <ArrowRight size={14}/></button>
+                disabled={locked} onChange={e=>onChangeScan(e.target.value)}
+                onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();if(!scanBusy){scanFocusAfterSubmit.current=true;onScan();}}}}/>
+              <button type="button" disabled={scanBusy||locked||!scanValue.trim()} onClick={()=>{scanFocusAfterSubmit.current=true;onScan();}}>যোগ করুন <ArrowRight size={14}/></button>
             </div>
           </div>
           <details className="pos-disclosure pos-shortcut-disclosure"><summary>কিবোর্ড শর্টকাট</summary><PosShortcutHints disabled={locked}/></details>
