@@ -48,7 +48,7 @@ async function main(){
     created=true;
     // Focused product/UX browser smoke uses dedicated catalog DB assertions.
     // General and tracked release modes still run the complete backend suite.
-    const focusedUiQa=['product','ux','barcode'].includes(process.env.OZZYL_RETAIL_BROWSER_QA??'');
+    const focusedUiQa=['product','ux','barcode','i18n'].includes(process.env.OZZYL_RETAIL_BROWSER_QA??'');
     const commands:readonly (readonly string[])[]=focusedUiQa ? [
       ['npm','run','db:migrate'],['npm','run','db:migrate'],
       ['npx','tsx','--test','tests/retail-catalog.test.ts'],
@@ -61,7 +61,7 @@ async function main(){
       if(result.error)throw result.error;
       if(result.status!==0)throw Error('QA failed: '+command.join(' ')+' (status '+result.status+')');
     }
-    if(['1','tracked','product','ux','barcode'].includes(process.env.OZZYL_RETAIL_BROWSER_QA??'')){
+    if(['1','tracked','product','ux','barcode','i18n'].includes(process.env.OZZYL_RETAIL_BROWSER_QA??'')){
       const apiPort=await freeLocalPort(),webPort=await freeLocalPort();
       if(apiPort===webPort)throw Error('QA ports must be distinct');
       const browserEnv={...env,API_PORT:String(apiPort),WEB_PORT:String(webPort),
@@ -69,7 +69,10 @@ async function main(){
       // Keep production's strict six-signups-per-IP rate limit unchanged.
       // Each Playwright command starts a fresh isolated Fastify server, so a
       // sequential all-in-one synthetic signup batch cannot hit the limit.
-      const browserBatches=process.env.OZZYL_RETAIL_BROWSER_QA==='barcode' ? [
+      const browserBatches=process.env.OZZYL_RETAIL_BROWSER_QA==='i18n' ? [
+        ['browser-tests/billing.spec.ts','--grep','mobile viewport keeps cashier billing usable'],
+        ['browser-tests/i18n.spec.ts']
+      ] : process.env.OZZYL_RETAIL_BROWSER_QA==='barcode' ? [
         ['browser-tests/scan-listener.spec.ts','browser-tests/barcode-roundtrip.spec.ts','browser-tests/stock-labels.spec.ts']
       ] : process.env.OZZYL_RETAIL_BROWSER_QA==='product' ? [
         ['browser-tests/catalog-import.spec.ts','browser-tests/catalog-print.spec.ts']
