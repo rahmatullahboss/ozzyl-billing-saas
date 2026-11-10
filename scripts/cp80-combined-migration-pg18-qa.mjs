@@ -166,7 +166,22 @@ async function schemaDigest(conn){
  is_nullable,COALESCE(column_default,'') AS default_value
  FROM information_schema.columns WHERE table_schema='public'
  ORDER BY table_name,ordinal_position`);
- return digest(JSON.stringify({relations:rel.rows,columns:columns.rows}));
+ const policies=await conn.query(`SELECT schemaname,tablename,policyname,
+ permissive,roles::text,cmd,COALESCE(qual,'') AS qual,
+ COALESCE(with_check,'') AS with_check
+ FROM pg_policies WHERE schemaname='public'
+ ORDER BY tablename,policyname`);
+ const triggers=await conn.query(`SELECT c.relname,t.tgname,
+ pg_get_triggerdef(t.oid,true) AS definition
+ FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid
+ JOIN pg_namespace n ON n.oid=c.relnamespace
+ WHERE n.nspname='public' AND NOT t.tgisinternal
+ ORDER BY c.relname,t.tgname`);
+ const privileges=await conn.query(`SELECT table_name,grantee,privilege_type
+ FROM information_schema.table_privileges WHERE table_schema='public'
+ ORDER BY table_name,grantee,privilege_type`);
+ return digest(JSON.stringify({relations:rel.rows,columns:columns.rows,
+   policies:policies.rows,triggers:triggers.rows,privileges:privileges.rows}));
 }
 try{
  docker(['run','--rm','-d','--pull=never','--name',container,
@@ -231,6 +246,19 @@ try{
  assert.equal(privileges.rows[0].evidence_edit,false);
  assert.equal(privileges.rows[0].review_delete,false);
  pass('both POSNEXT purchase and Dealer tables coexist, least-privilege app role survives');
+ const rls=await restored.query(`SELECT relname,relrowsecurity,relforcerowsecurity
+ FROM pg_class WHERE oid IN(
+ 'public.stock_movements'::regclass,'public.purchase_receipts'::regclass)
+ ORDER BY relname`);
+ assert.equal(rls.rows.length,2);
+ for(const record of rls.rows){
+   assert.equal(record.relrowsecurity,true,record.relname+' RLS');
+   assert.equal(record.relforcerowsecurity,true,record.relname+' FORCE RLS');
+ }
+ const appRole=await restored.query(
+   "SELECT rolsuper,rolbypassrls FROM pg_roles WHERE rolname='ozzyl_app'");
+ assert.deepEqual(appRole.rows[0],{rolsuper:false,rolbypassrls:false});
+ pass('both stock and purchase retain FORCE RLS; app role cannot bypass tenant policies');
  const finalFingerprint=await canaryHash(restored);
  const expectedFinal=await schemaDigest(restored);
  copyDB('posnext_restore_cp80','combined_restored_cp80','post-upgrade.dump');
