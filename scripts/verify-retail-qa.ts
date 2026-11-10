@@ -6,6 +6,7 @@
  */
 import {spawnSync} from 'node:child_process';
 import {randomBytes} from 'node:crypto';
+import {readdirSync} from 'node:fs';
 import {createServer} from 'node:net';
 import {Client} from 'pg';
 import {config} from '../src/config.js';
@@ -49,7 +50,25 @@ async function main(){
     // Focused product/UX browser smoke uses dedicated catalog DB assertions.
     // General and tracked release modes still run the complete backend suite.
     const focusedUiQa=['product','ux','barcode','i18n'].includes(process.env.OZZYL_RETAIL_BROWSER_QA??'');
-    const commands:readonly (readonly string[])[]=focusedUiQa ? [
+    // Optional complete native QA sharding: exactly six disjoint test-file subsets,
+    // each running on its own isolated PostgreSQL database under the same RLS guards.
+    // Default runner behavior is unchanged. The six shards cover every *.test.ts.
+    const shardText=process.env.OZZYL_RETAIL_NATIVE_QA_SHARD;
+    let shardFiles:string[]|null=null;
+    if(shardText!==undefined){
+      const parsed=/^([1-6])\/6$/.exec(shardText);
+      if(!parsed||process.env.OZZYL_RETAIL_BROWSER_QA)
+        throw Error('OZZYL_RETAIL_NATIVE_QA_SHARD requires 1/6..6/6 and no browser QA mode');
+      const files=readdirSync('tests').filter(file=>file.endsWith('.test.ts')).sort();
+      shardFiles=files.filter((_,i)=>i%6===Number(parsed[1])-1).map(file=>'tests/'+file);
+      if(!shardFiles.length)throw Error('Native QA shard contains no test files');
+      process.stdout.write('NATIVE QA SHARD '+shardText+' — '+shardFiles.length+'/'+files.length+' test files; isolated DB\n');
+    }
+    const commands:readonly (readonly string[])[]=shardFiles ? [
+      ['npm','run','db:migrate'],['npm','run','db:migrate'],
+      ['node','--import','tsx','--test','--test-concurrency=1',...shardFiles],
+      ['npx','tsx','scripts/verify-retail-restore.ts']
+    ] : focusedUiQa ? [
       ['npm','run','db:migrate'],['npm','run','db:migrate'],
       ['npx','tsx','--test','tests/retail-catalog.test.ts'],
       ['npx','tsx','scripts/verify-retail-restore.ts']
