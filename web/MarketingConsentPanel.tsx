@@ -38,7 +38,8 @@ const sourceLabel = (source: MarketingConsentView['lastSource']) =>
 function statusLabel(view: MarketingConsentView): string {
   switch (view.status) {
     case 'OPTED_IN': return 'সম্মতি সক্রিয়';
-    case 'REVOKED': return 'সম্মতি প্রত্যাহার করা হয়েছে';
+    case 'REVOKED': return view.lastDecision === 'UNSUBSCRIBE' ?
+      'গ্রাহক আনসাবস্ক্রাইব করেছেন' : 'সম্মতি প্রত্যাহার করা হয়েছে';
     case 'ARCHIVED': return 'গ্রাহক নিষ্ক্রিয় — প্রচার নিষিদ্ধ';
     case 'INTEGRITY_BLOCKED': return 'রেকর্ড যাচাই করা যাচ্ছে না — প্রচার নিষিদ্ধ';
     default: return 'কোনো সম্মতি নেই — প্রচার নিষিদ্ধ';
@@ -110,7 +111,6 @@ export function MarketingConsentPanel({
     } catch (err) {
       setAgreements(off()); // never retain an affirmative checkbox after an error
       setError((err as Error).message || 'সম্মতি সংরক্ষণ করা যায়নি');
-      refresh();
     } finally { setBusy(false); }
   }
   if (!owner) return null;
