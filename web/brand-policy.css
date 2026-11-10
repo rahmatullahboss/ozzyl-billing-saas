@@ -1,0 +1,76 @@
+.obp {
+  --obp-ink:var(--brand-ink,#132f39);
+  --obp-teal:var(--brand-teal,#078875);
+  --obp-border:var(--brand-border,#e2eeec);
+  --obp-muted:var(--brand-muted,#607983);
+  min-height:100vh;
+  background:#fff;
+  color:var(--obp-ink);
+  font-family:'Hind Siliguri','DM Sans',system-ui,sans-serif;
+  overflow-wrap:anywhere;
+}
+.obp *, .obp *::before, .obp *::after {box-sizing:border-box}
+.obp a {color:inherit;text-decoration:none}
+.obp a:focus-visible {outline:3px solid #07957d;outline-offset:4px;border-radius:3px}
+.obp-container {width:min(1100px,calc(100% - 40px));margin-inline:auto}
+.obp-skip {position:absolute;z-index:101;left:12px;top:-120px;background:#fff;padding:12px 18px;border-radius:9px;box-shadow:0 5px 20px #0002}
+.obp-skip:focus {top:12px}
+.obp-header {border-bottom:1px solid var(--obp-border);background:#fff}
+.obp-header-inner {display:flex;align-items:center;justify-content:space-between;min-height:78px;gap:22px}
+.obp-logo {display:inline-flex;align-items:center;gap:11px;flex-shrink:0}
+.obp-mark {display:grid;place-items:center;width:43px;height:43px;background:#078875;color:#fff;border-radius:12px;font:800 28px/1 'DM Sans',sans-serif}
+.obp-wordmark strong,.obp-wordmark small {display:block;font-family:'DM Sans',sans-serif}
+.obp-wordmark strong {font-size:17px;letter-spacing:.15em;line-height:1.1}
+.obp-wordmark small {font-size:9px;letter-spacing:.29em;color:var(--obp-teal);margin-top:4px}
+.obp .obp-nav {display:flex;align-items:center;gap:23px;flex-wrap:wrap}
+.obp .obp-nav a {font-size:14px;color:#365a60;font-weight:600}
+.obp .obp-nav a:hover,.obp .obp-footer-links a:hover {color:#067662;text-decoration:underline}
+.obp-login {border:1px solid #cbded9;border-radius:10px;padding:10px 14px;font-size:13px;font-weight:700;white-space:nowrap}
+.obp-hero {background:radial-gradient(ellipse at 90% 4%,#d9f9ee 0,transparent 46%),linear-gradient(180deg,#f5fbf8,#fff);padding:72px 0 58px;border-bottom:1px solid var(--obp-border)}
+.obp-eyebrow {font-size:13px;color:#08715f;letter-spacing:.09em;font-weight:800;margin:0 0 15px}
+.obp h1 {font-size:clamp(32px,5vw,53px);line-height:1.22;max-width:800px;letter-spacing:-.025em;margin:0 0 19px}
+.obp-summary {font-size:clamp(16px,1.9vw,19px);max-width:790px;color:#395963;line-height:1.9;margin:0}
+.obp-draft {margin-top:27px;padding:18px 21px;border-radius:12px;border:1px solid #e1c99b;background:#fff8e9;color:#554322;max-width:870px}
+.obp-draft strong {display:block;font-size:16px}
+.obp-draft p {margin:7px 0;line-height:1.75}
+.obp-draft small {font-size:12px}
+.obp-body {padding:46px 0 86px;max-width:1100px}
+.obp-section {max-width:960px;padding:29px 0;border-bottom:1px solid var(--obp-border)}
+.obp-section:last-child {border-bottom:0}
+.obp-section h2 {font-size:clamp(22px,2.8vw,29px);line-height:1.45;margin:0 0 18px;color:#103c43}
+.obp-copy {color:#365963;font-size:16px;line-height:1.95}
+.obp-copy p {margin:0 0 15px}
+.obp-copy p:last-child {margin-bottom:0}
+.obp-copy ul {padding-inline-start:27px;margin:0 0 15px}
+.obp-copy li {padding-inline-start:3px;margin-bottom:9px}
+.obp-copy strong {color:#173e46}
+.obp-copy a {color:#067763;text-decoration:underline;text-underline-offset:3px}
+.obp-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin:20px 0 6px}
+.obp-card {padding:22px;border:1px solid var(--obp-border);border-radius:15px;background:#f9fcfb}
+.obp-card h3 {font-size:17px;line-height:1.45;margin:0 0 11px;color:#164950}
+.obp-card p {margin:0}
+.obp-callout {padding:18px 22px;border-left:4px solid #078875;border-radius:9px;background:#f1faf7;margin:17px 0}
+.obp-footer {background:#10333b;color:#daedeb;padding-top:43px}
+.obp-footer-inner {display:grid;grid-template-columns:1.1fr 1fr;gap:50px}
+.obp-footer-brand {font:800 22px 'DM Sans',sans-serif;color:#fff!important}
+.obp-footer p {font-size:13px;max-width:390px;line-height:1.8;color:#b5d3d1;margin:14px 0 24px}
+.obp .obp-footer-links {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 22px;align-content:start}
+.obp-footer-links a {font-size:13px;color:#d1ebe4}
+.obp-footer-end {padding:20px 0;border-top:1px solid #2c535b;font-size:12px;color:#b8d1d2}
+@media(max-width:760px) {
+  .obp-header-inner {flex-wrap:wrap;padding:14px 0;gap:12px}
+  .obp .obp-nav {order:3;width:100%;gap:14px 23px;padding:10px 0 4px}
+  .obp-hero {padding:48px 0 38px}
+  .obp-grid,.obp-footer-inner {grid-template-columns:1fr}
+  .obp-footer-inner {gap:15px}
+  .obp-body {padding:25px 0 54px}
+}
+@media(max-width:380px) {
+  .obp-container {width:calc(100% - 28px)}
+  .obp .obp-nav {gap:11px 15px}
+  .obp .obp-nav a {font-size:13px}
+  .obp-card {padding:17px}
+}
+@media(prefers-reduced-motion:reduce) {
+  .obp * {scroll-behavior:auto!important;transition:none!important}
+}

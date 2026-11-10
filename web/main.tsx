@@ -10,6 +10,10 @@ import './staff.css';
 import './platform.css';
 import {PlatformSubscriptionDashboard} from './PlatformSubscriptionDashboard.js';
 import {PlatformOnlyApp} from './PlatformOnlyApp.js';
+import {dealerRouteKind} from './dealer-route-contract.js';
+const DealerPublicEntry=React.lazy(async()=>({default:(await import('./DealerPublicEntry.js')).DealerPublicEntry}));
+const DealerLogin=React.lazy(async()=>({default:(await import('./dealer-portal/DealerDashboard.js')).DealerLogin}));
+const DealerPortalEntry=React.lazy(async()=>({default:(await import('./dealer-portal/DealerPortalEntry.js')).DealerPortalEntry}));
 import {SubscriptionNotice,subscriptionCanBill,type SubscribedShop} from './SubscriptionNotice.js';
 import {SecureAuth} from './SecureAuth.js';
 import type {SecurityUser} from './AccountSecurity.js';
@@ -461,13 +465,27 @@ function App(){
   if(loading)return <div className="loading">Ozzyl Billing চালু হচ্ছে…</div>;
   const reactivationHash=window.location.hash.startsWith('#reactivate=')?window.location.hash.slice('#reactivate='.length):'';
   if(reactivationHash)return <StaffReactivationAcceptance token={decodeURIComponent(reactivationHash)} onAccepted={()=>{setSession(null);window.history.replaceState(null,'','/login');}}/>;
-  if(!session){
-    // Public homepage is separate from authenticated billing and token-based auth flows.
-    const authPath=/^\/(login|signup)\/?$/.test(window.location.pathname) || /^\/app(?:\/|$)/.test(window.location.pathname);
-    const authHash=/^#(?:signup$|(?:verify|invite|reset)=)/.test(window.location.hash);
-    return authPath||authHash?<SecureAuth done={identify}/>:<LandingPage/>;
-  }
+  // Identity-token auth takes precedence over public information pages.
+  const authHash=/^#(?:signup$|(?:verify|invite|reset)=)/.test(window.location.hash);
+  if(!session&&authHash)return <SecureAuth done={identify}/>;
   const pathname=window.location.pathname.replace(/\/+$/,'')||'/';
+  const dealerRoute=dealerRouteKind(pathname);
+  if(dealerRoute==='public')return <React.Suspense fallback={<main role="status">তথ্য পৃষ্ঠা লোড হচ্ছে…</main>}>
+    <DealerPublicEntry pathname={pathname}/>
+  </React.Suspense>;
+  if(dealerRoute==='login')return <React.Suspense fallback={<main role="status">ডিলার প্রবেশ পৃষ্ঠা লোড হচ্ছে…</main>}>
+    <DealerLogin/>
+  </React.Suspense>;
+  // Shop Owner/Cashier and Platform Admin are never implicit Dealer identities.
+  // Only a live authenticated /api/dealer/me reply may render private records.
+  if(dealerRoute==='portal')return <React.Suspense fallback={<main role="status">ডিলার পরিচয় যাচাই হচ্ছে…</main>}>
+    <DealerPortalEntry key={(session?.user.id??'guest')+':'+platformScope}
+      sessionUserId={session?.user.id??null} sessionScope={platformScope}/>
+  </React.Suspense>;
+  if(!session){
+    const authPath=/^\/(login|signup)\/?$/.test(window.location.pathname) || /^\/app(?:\/|$)/.test(window.location.pathname);
+    return authPath?<SecureAuth done={identify}/>:<LandingPage/>;
+  }
   if(session.isPlatformAdmin&&(!shop||pathname==='/platform'||pathname==='/platform/dealers'))return <PlatformOnlyApp name={session.user.name} sessionScope={platformScope} hasShops={session.shops.length>0} onLogout={()=>{void post("/auth/logout",{}).then(()=>{setPlatformScope(crypto.randomUUID());window.history.replaceState(null,"","/login");setSession(null);}).catch(e=>setError((e as Error).message));}}/>;
   if(!shop)return <div className="empty">দোকান পাওয়া যায়নি</div>;
   return <>

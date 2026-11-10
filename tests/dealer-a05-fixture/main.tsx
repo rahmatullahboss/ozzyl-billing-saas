@@ -8,6 +8,10 @@ import React,{useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {DealerAdminDashboard} from '../../web/platform-dealers/DealerAdminDashboard.js';
 import {PlatformOnlyApp} from '../../web/PlatformOnlyApp.js';
+import {dealerRouteKind} from '../../web/dealer-route-contract.js';
+import {DealerPublicEntry} from '../../web/DealerPublicEntry.js';
+import {DealerLogin} from '../../web/dealer-portal/DealerDashboard.js';
+import {DealerPortalEntry} from '../../web/dealer-portal/DealerPortalEntry.js';
 import '../../web/platform.css';
 
 const dealerId='11111111-1111-4111-8111-111111111111';
@@ -60,6 +64,10 @@ const json=(status:number,value:unknown)=>new Response(JSON.stringify(value),
   {status,headers:{'content-type':'application/json'}});
 window.fetch=async(input:RequestInfo|URL,init?:RequestInit)=>{
   const route=new URL(String(input),location.origin);
+  if(route.pathname==='/api/dealer/me'){
+    requests.push(route.pathname);
+    return json(503,{code:'DEALER_NOT_AVAILABLE',message:'SYNTHETIC QA: portal remains OFF'});
+  }
   if(!route.pathname.startsWith('/api/platform/'))throw Error('Fixture refuses external fetch');
   if(route.pathname==='/api/platform/dealer-capabilities'){
     requests.push(route.pathname);
@@ -863,9 +871,15 @@ function Fixture(){
     </main>
   </>;
 }
+const cp82Route=dealerRouteKind(location.pathname);
 createRoot(document.getElementById('root')!).render(
   location.pathname==='/platform/dealers'
     ?<PlatformOnlyApp name="CP81 Synthetic Admin" sessionScope="cp81-synthetic-session-a-20261110"
        onLogout={()=>{throw Error('Synthetic fixture cannot log out a real session');}}/>
+    :cp82Route==='public'?<DealerPublicEntry pathname={location.pathname}/>
+    :cp82Route==='login'?<DealerLogin/>
+    :cp82Route==='portal'?<DealerPortalEntry
+       sessionUserId={location.search==='?qa=merchant'?userId:null}
+       sessionScope="cp82-synthetic-session-a-20261110"/>
     :<Fixture/>
 );
