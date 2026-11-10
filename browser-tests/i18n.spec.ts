@@ -1,4 +1,6 @@
 import {test,expect} from '@playwright/test';
+import {randomUUID} from 'node:crypto';
+import {mailLink} from '../tests/mailpit.js';
 
 test('public language switch updates landing copy and persists across reload and login',async({page})=>{
   await page.goto('/');
@@ -39,4 +41,44 @@ test('public header stays inside narrow viewport in either language',async({page
     expect(picker!.x).toBeGreaterThanOrEqual(0);
     expect(picker!.x+picker!.width).toBeLessThanOrEqual(321);
   }
+});
+
+
+// Real authenticated, server-backed transaction: translation must change the UI,
+// not the tenant, payment, invoice amount or issued receipt.
+test('authenticated mobile owner bills and views receipt in English after switching from Bangla',async({page})=>{
+  test.setTimeout(90_000);
+  const tag=randomUUID().replaceAll('-','').slice(0,10);
+  const email='i18n-mobile-'+tag+'@example.invalid';
+  await page.setViewportSize({width:390,height:844});
+  await page.goto('/signup#signup');
+  await page.getByLabel('নাম',{exact:true}).fill('Locale QA Owner');
+  await page.getByLabel('দোকানের নাম').fill('Locale QA Shop');
+  await page.getByLabel('ইমেইল').fill(email);
+  await page.getByLabel('পাসওয়ার্ড').fill('LocaleTestPassword93');
+  await page.getByRole('button',{name:'দোকান তৈরি করুন'}).click();
+  await page.goto(await mailLink(email,'verify'));
+  await expect(page.getByRole('heading',{name:'নতুন বিল তৈরি করুন'})).toBeVisible();
+
+  await page.getByRole('button',{name:'মেনু খুলুন'}).click();
+  await page.getByRole('dialog',{name:'মোবাইল মেনু'}).getByRole('combobox',{name:'ভাষা'}).selectOption('en');
+  await expect(page.locator('html')).toHaveAttribute('lang','en');
+  await expect(page.getByRole('navigation',{name:'Mobile navigation'})).toBeVisible();
+  await page.getByRole('button',{name:'Close menu'}).click();
+  await expect(page.getByRole('heading',{name:'Create new bill'})).toBeVisible();
+
+  await page.getByLabel('Product name').fill('English QA soap');
+  await page.getByLabel('Price',{exact:true}).fill('19.75');
+  await page.getByLabel('Customer name').fill('English QA Buyer');
+  await page.getByLabel('Customer mobile number').fill('01783457962');
+  await expect(page.locator('.pos-mobile-grand')).toContainText('৳19.75');
+  await page.getByRole('button',{name:'Confirm bill'}).click();
+  await expect(page.getByRole('dialog',{name:'Receipt'}).locator('.r-total')).toContainText('৳19.75');
+  await page.getByRole('dialog',{name:'Receipt'}).getByRole('button',{name:'Close'}).click();
+
+  await expect(page.getByRole('navigation',{name:'Mobile navigation'}).getByRole('button',{name:'Reports',exact:true})).toBeVisible();
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('lang','en');
+  await expect(page.getByRole('navigation',{name:'Mobile navigation'})).toBeVisible();
+  expect((await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth))).toBeLessThanOrEqual(1);
 });
