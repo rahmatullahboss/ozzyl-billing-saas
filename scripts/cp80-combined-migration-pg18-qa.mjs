@@ -68,7 +68,7 @@ const renamed=dealerTail.map((file,i)=>
 assert.deepEqual(MIGRATION_FILES.slice(35),renamed);
 assert.deepEqual(findMigrationNamespaceCollisions(MIGRATION_FILES,[]),[]);
 assert.deepEqual(findMigrationNamespaceCollisions(MIGRATION_FILES,dealer)
- .map(x=>x.version),[32,33,34,35,36,37,38,39]);
+ .map(x=>x.version),Array.from({length:14},(_,i)=>i+32));
 assert.throws(()=>assertMigrationNamespaceCompatible(MIGRATION_FILES,dealer),
  err=>err instanceof MigrationHistoryError&&
    err.reason==='MIGRATION_NAMESPACE_CONFLICT');
