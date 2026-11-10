@@ -133,7 +133,9 @@ function App(){
   const inFlight=useRef<{key:string;body:unknown}|null>(null);
   const scanFlight=useRef(false);
   const pendingScans=useRef<string[]>([]);
+  const activeScanShopId=useRef<string|null>(null);
   const shop=session?.shops.find(x=>x.id===shopId)??session?.shops[0];
+  activeScanShopId.current=shop?.id??null;
   const owner=shop?.role==='OWNER';
   const total=useMemo(()=>{
     try{return calculateLines(rows.map(r=>({description:r.description,quantity:r.quantity,unitPriceMinor:takaToMinor(r.price)}))).totalMinor;}
@@ -343,11 +345,12 @@ function App(){
     scanFlight.current=true;setScanBusy(true);setError('');
     try{
       while(pendingScans.current.length){
-        if(inFlight.current||committedBill){pendingScans.current=[];break;}
+        if(inFlight.current||committedBill||activeScanShopId.current!==shop.id){pendingScans.current=[];break;}
         const next=pendingScans.current.shift()!;
         try{
           const result=await api<{product:ShopProduct}>('/shops/'+shop.id+'/products/scan/'+encodeURIComponent(next));
           const p=result.product;
+          if(inFlight.current||activeScanShopId.current!==shop.id){pendingScans.current=[];break;}
           setRows(current=>{
             // Atomic with the latest cart: repeated scans increment quantity once.
             if(!hasRoomForOne(current,p))return current;
