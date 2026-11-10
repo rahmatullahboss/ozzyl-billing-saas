@@ -24,3 +24,18 @@ test('mobile viewport can change language from public landing',async({page})=>{
   await expect(page.getByRole('heading',{level:1})).toContainText('Simplify everyday billing.');
   await expect(page.locator('html')).toHaveAttribute('lang','en');
 });
+
+test('public header stays inside narrow viewport in either language',async({page})=>{
+  await page.setViewportSize({width:320,height:700});
+  await page.goto('/');
+  for(const [value,label] of [['bn','ভাষা'],['en','Language']] as const){
+    await page.getByRole('combobox',{name:label}).selectOption(value);
+    await expect(page.locator('html')).toHaveAttribute('lang',value==='bn'?'bn-BD':'en');
+    const width=await page.evaluate(()=>({viewport:document.documentElement.clientWidth,document:document.documentElement.scrollWidth}));
+    expect(width.document).toBeLessThanOrEqual(width.viewport+1);
+    const picker=await page.locator('.lp-header-actions .ozzyl-language-picker').boundingBox();
+    expect(picker).not.toBeNull();
+    expect(picker!.x).toBeGreaterThanOrEqual(0);
+    expect(picker!.x+picker!.width).toBeLessThanOrEqual(321);
+  }
+});
