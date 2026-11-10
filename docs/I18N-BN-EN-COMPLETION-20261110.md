@@ -49,3 +49,9 @@ Updated: 10 November 2026. Source of truth is branch `task/ui-i18n-bn-en-2026111
 ## Current branch validation update
 - Source branch latest changes included UI layout polish and primary catalog translations; `npm run build` and `tests/i18n.test.ts` **PASS** on `02cc257`; `browser-tests/i18n.spec.ts` **3/3 PASS** on `06a5775` (test-only follow-up).
 - Screenshot-specific visual parity remains unverified; no complete production browser billing regression certification. Release blocked.
+
+## Continuation — Cash Shift & Supplier Purchase
+- Cash Shift main screen translated (open/close, cash counts, variance, cash in/out, recent shifts, event history); subscription warning and money/date display labels follow selected locale. Cash refunds subform translated with its physical handover confirmation and double-count warning retained.
+- Supplier Purchase core screens translated: suppliers, draft order, receiving entry and payable/manual payment controls. Supplier returns, credit notes, advanced refund claims and backend error messages still require complete bilingual audit.
+- Verified on translation branch through `4400b407`: TypeScript/Vite/API build PASS; i18n browser tests 3/3 PASS. Extended dictionary unit checks at `69107a80`: 3/3 PASS.
+- **Still blocked from integration/deploy**: previous mobile billing receipt E2E failure, QA migration 028 duplicate SKU preflight, divergence with main and untranslated secondary screens. No data deletion or production changes performed.
