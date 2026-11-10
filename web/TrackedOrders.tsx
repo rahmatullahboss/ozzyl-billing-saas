@@ -14,11 +14,14 @@ import type {PrintPaper} from '../shared/print-profile-contract.js';
 import {TrackedReturnDialog} from './retail/RefundDialog.js';
 const PartialReturnDialog=React.lazy(()=>import('./retail/PartialReturnDialog.js').then(m=>({default:m.PartialReturnDialog})));
 import './tracked-orders.css';
+import {useLanguage,type AppLanguage} from './i18n.js';
 
 type Operation={kind:'payment'|'handover'|'ready'|'cancel';key:string;body:unknown;orderId:string};
 type PrintTarget={mode:TrackedPrintMode;eventId?:string;detail:TrackedOrderDetailResponse};
-const deliveryLabel=(status:TrackedOrderDto['deliveryStatus'])=>
-  status==='DELIVERED'?'সম্পূর্ণ দেওয়া':status==='PARTIAL'?'আংশিক দেওয়া':status==='NOT_REQUIRED'?'ডেলিভারি নেই':'ডেলিভারি বাকি';
+const deliveryLabel=(status:TrackedOrderDto['deliveryStatus'],language:AppLanguage)=>
+  language==='en'
+    ?status==='DELIVERED'?'Delivered':status==='PARTIAL'?'Partially delivered':status==='NOT_REQUIRED'?'No delivery required':'Awaiting delivery'
+    :status==='DELIVERED'?'সম্পূর্ণ দেওয়া':status==='PARTIAL'?'আংশিক দেওয়া':status==='NOT_REQUIRED'?'ডেলিভারি নেই':'ডেলিভারি বাকি';
 const payLabel=(status:TrackedOrderDto['paymentStatus'])=>
   status==='PAID'?'পরিশোধিত':status==='PARTIAL'?'কিছু টাকা বাকি':'টাকা বাকি';
 const remaining=(l:TrackedOrderDto['lineItems'][number])=>{
@@ -32,6 +35,7 @@ const numberText=(v:number)=>v.toFixed(3).replace(/\.?0+$/,'')||'0';
 export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
   shopId:string;shopName:string;active:boolean;role?:'OWNER'|'CASHIER'
 }){
+  const {t,language,number}=useLanguage();
   const [list,setList]=useState<TrackedOrderListResponse|null>(null);
   const [summary,setSummary]=useState<TrackedOrderFinancialSummary|null>(null);
   const [query,setQuery]=useState(''),[searched,setSearched]=useState('');
@@ -190,67 +194,67 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
   if(role!=='OWNER')return null;
   return <>
     <section className="tracked-page">
-      <div className="tracked-page-heading"><div><small>OWNER · ORDER TRACKING</small><h1>বাকি টাকা ও ডেলিভারি</h1><p>স্বাভাবিক বিল আগের মতোই। শুধু বাকি বা পরে দেওয়ার মেমো এখানে আসবে।</p></div>
-        <button className="secondary" type="button" disabled={loading} onClick={()=>void refresh()}><RefreshCw size={16}/>রিফ্রেশ</button>
+      <div className="tracked-page-heading"><div><small>{t('orders.eyebrow')}</small><h1>{t('orders.title')}</h1><p>{t('orders.description')}</p></div>
+        <button className="secondary" type="button" disabled={loading} onClick={()=>void refresh()}><RefreshCw size={16}/>{t('common.refresh')}</button>
       </div>
 
-      <div className="tracked-kpis" aria-label="বকেয়া ও ডেলিভারির গুরুত্বপূর্ণ সূচক">
-        <div className="tracked-kpi"><small>মোট বাকি টাকা</small><strong>{summary?formatBDT(summary.outstandingMinor):'—'}</strong><span>এখনো আদায় হয়নি</span></div>
-        <div className="tracked-kpi"><small>মেয়াদ পেরানো বকেয়া</small><strong>{summary?formatBDT(summary.overdueOutstandingMinor):'—'}</strong><span>টাকা দেওয়ার তারিখ পেরিয়েছে</span></div>
-        <div className="tracked-kpi"><small>ডেলিভারি বাকি</small><strong>{summary?.awaitingDeliveryCount??'—'}</strong><span>পণ্য দেওয়ার কাজ বাকি</span></div>
-        <div className="tracked-kpi"><small>বিলম্বিত ডেলিভারি</small><strong>{summary?.overdueDeliveryCount??'—'}</strong><span>নির্ধারিত দিন পেরিয়েছে</span></div>
+      <div className="tracked-kpis" aria-label={t('orders.kpiLabel')}>
+        <div className="tracked-kpi"><small>{t('orders.totalDue')}</small><strong>{summary?formatBDT(summary.outstandingMinor):'—'}</strong><span>{t('orders.uncollected')}</span></div>
+        <div className="tracked-kpi"><small>{t('orders.overdueDue')}</small><strong>{summary?formatBDT(summary.overdueOutstandingMinor):'—'}</strong><span>{t('orders.overduePaymentDetail')}</span></div>
+        <div className="tracked-kpi"><small>{t('orders.awaitingDelivery')}</small><strong>{summary?.awaitingDeliveryCount??'—'}</strong><span>{t('orders.awaitingDeliveryDetail')}</span></div>
+        <div className="tracked-kpi"><small>{t('orders.overdueDelivery')}</small><strong>{summary?.overdueDeliveryCount??'—'}</strong><span>{t('orders.overdueDeliveryDetail')}</span></div>
       </div>
       <details className="tracked-extra-kpis">
-        <summary>এই মাসের অতিরিক্ত হিসাব দেখুন</summary>
-        <div><span>এই মাসে বিল ইস্যু <b>{summary?formatBDT(summary.invoicedMinor):'—'}</b></span>
-          <span>এই মাসে টাকা আদায় <b>{summary?formatBDT(summary.receivedMinor):'—'}</b></span>
-          <span>পণ্য দেওয়া, টাকা বাকি <b>{summary?.deliveredWithDueCount??'—'}</b></span></div>
-        <small>ইস্যু ও আদায়ের সময়সীমা মাসভিত্তিক; মোট বকেয়া বর্তমান অবস্থা।</small>
+        <summary>{t('orders.extraMonth')}</summary>
+        <div><span>{t('orders.monthIssued')} <b>{summary?formatBDT(summary.invoicedMinor):'—'}</b></span>
+          <span>{t('orders.monthCollected')} <b>{summary?formatBDT(summary.receivedMinor):'—'}</b></span>
+          <span>{t('orders.deliveredWithDue')} <b>{summary?.deliveredWithDueCount??'—'}</b></span></div>
+        <small>{t('orders.monthNote')}</small>
       </details>
-      <div className="tracked-quick-filters" role="group" aria-label="কাজ অনুযায়ী অর্ডার দেখুন">
+      <div className="tracked-quick-filters" role="group" aria-label={t('orders.filters')}>
         {([
-          ['ALL','সব অর্ডার'],
-          ['DUE','টাকা বাকি'],
-          ['DELIVERY','ডেলিভারি বাকি'],
-          ['OVERDUE','বিলম্বিত ডেলিভারি'],
-          ['COMPLETED','সম্পূর্ণ']
+          ['ALL','orders.filterAll'],
+          ['DUE','orders.filterDue'],
+          ['DELIVERY','orders.filterDelivery'],
+          ['OVERDUE','orders.filterOverdue'],
+          ['COMPLETED','orders.filterCompleted']
         ] as const).map(([filter,label])=><button type="button" key={filter} aria-pressed={attention===filter}
           className={attention===filter?'active':''} disabled={loading}
-          onClick={()=>{setAttention(filter);setPage(1);setSelected(null);void refresh(1,searched,filter);}}>{label}</button>)}
+          onClick={()=>{setAttention(filter);setPage(1);setSelected(null);void refresh(1,searched,filter);}}>{t(label)}</button>)}
       </div>
       <div className="tracked-toolbar">
         <form onSubmit={e=>{e.preventDefault();setPage(1);setSearched(query);void refresh(1,query);}}>
-          <label><Search size={17}/><input aria-label="অর্ডার খুঁজুন" value={query} onChange={e=>setQuery(e.target.value)} placeholder="গ্রাহক, ফোন, মেমো বা পণ্য খুঁজুন"/></label>
-          <button className="primary" type="submit" disabled={loading}>খুঁজুন</button>
+          <label><Search size={17}/><input aria-label={t('orders.search')} value={query} onChange={e=>setQuery(e.target.value)} placeholder={t('orders.searchPlaceholder')}/></label>
+          <button className="primary" type="submit" disabled={loading}>{t('orders.searchAction')}</button>
         </form>
         <a className="secondary tracked-download" href={'/api/shops/'+encodeURIComponent(shopId)+'/order-tracking/export.csv'}><Download size={16}/>CSV</a>
       </div>
       {error&&<div className="alert error" role="alert">{error}
-        {attempt.current&&<button type="button" disabled={busy} onClick={()=>void execute(attempt.current!.kind,attempt.current!.body)}>একই অনুরোধ রিট্রাই করুন</button>}
+        {attempt.current&&<button type="button" disabled={busy} onClick={()=>void execute(attempt.current!.kind,attempt.current!.body)}>{t('orders.retry')}</button>}
       </div>}
       {notice&&<div className="alert success" role="status">{notice}</div>}
       <div className="tracked-layout">
-        <section className="tracked-order-list" aria-label="অর্ডারের তালিকা">
-          {loading&&!list&&<p>লোড হচ্ছে…</p>}
-          {list?.items.length===0&&<p className="tracked-empty">এখন কোনো অর্ডার পাওয়া যায়নি।</p>}
+        <section className="tracked-order-list" aria-label={t('orders.listLabel')}>
+          {loading&&!list&&<p>{t('common.loading')}</p>}
+          {list?.items.length===0&&<p className="tracked-empty">{t('orders.none')}</p>}
           {list?.items.map(item=><button key={item.invoiceId} type="button" className={'tracked-list-item'+(order?.invoiceId===item.invoiceId?' selected':'')} onClick={()=>void selectOrder(item.invoiceId)} disabled={frozen}>
             <span className="tracked-list-heading"><b>#{item.invoiceNumber}</b><small>{item.createdAt.slice(0,10)}</small></span>
             <strong>{item.customerName}</strong><small>{item.customerPhone}</small>
-            <span className="tracked-list-bottom"><span className={item.status==='POSTED'&&item.dueMinor>0?'tracked-due':''}>{String(item.status)==='REFUNDED'?'ফেরত — বকেয়া নেই':item.status==='VOIDED'?'বাতিল — বকেয়া নেই':'বাকি '+formatBDT(item.dueMinor)}</span><span>{item.status!=='POSTED'?'ডেলিভারি বন্ধ':deliveryLabel(item.deliveryStatus)}</span></span>
+            <span className="tracked-list-bottom"><span className={item.status==='POSTED'&&item.dueMinor>0?'tracked-due':''}>{String(item.status)==='REFUNDED'?t('orders.refundedNoDue'):item.status==='VOIDED'?t('orders.voidedNoDue'):t('orders.due')+' '+formatBDT(item.dueMinor)}</span><span>{item.status!=='POSTED'?t('orders.deliveryStopped'):deliveryLabel(item.deliveryStatus,language)}</span></span>
           </button>)}
-          {list&&<div className="tracked-pagination"><small>{list.total}টি অর্ডার</small>
-            <button type="button" disabled={loading||page<=1} onClick={()=>{setPage(page-1);void refresh(page-1,searched,attention);}}>আগে</button>
-            <span>{page}</span><button type="button" disabled={loading||!list.hasNext} onClick={()=>{setPage(page+1);void refresh(page+1,searched,attention);}}>পরে</button>
+          {list&&<div className="tracked-pagination"><small>{number(list.total)} {t('orders.count')}</small>
+            <button type="button" disabled={loading||page<=1} onClick={()=>{setPage(page-1);void refresh(page-1,searched,attention);}}>{t('common.previous')}</button>
+            <span>{page}</span><button type="button" disabled={loading||!list.hasNext} onClick={()=>{setPage(page+1);void refresh(page+1,searched,attention);}}>{t('common.next')}</button>
           </div>}
         </section>
-        <section className="tracked-order-detail" aria-label="নির্বাচিত অর্ডার">
-          {!selected?<div className="tracked-empty"><ClipboardList size={28}/><p>মেমো নির্বাচন করলে টাকা আদায় ও পণ্য ডেলিভারির অপশন দেখবেন।</p></div>:<>
-            <div className="tracked-detail-heading"><div><small>মেমো #{order!.invoiceNumber}</small><h2>{order!.customerName}</h2><p>{order!.customerPhone}</p></div>
-              <div className="tracked-print-settings"><small>সেটিংসের কাগজ: {paper}</small>
-              <button type="button" className="secondary" onClick={()=>print('invoice')}><Printer size={15}/>{returned?'মূল মেমো':'মেমো'}</button></div></div>
+        <section className="tracked-order-detail" aria-label={t('orders.select')}>
+          {!selected?<div className="tracked-empty"><ClipboardList size={28}/><p>{t('orders.selectInstruction')}</p></div>:<>
+            <div className="tracked-detail-heading"><div><small>{t('orders.memo')} #{order!.invoiceNumber}</small><h2>{order!.customerName}</h2><p>{order!.customerPhone}</p></div>
+              <div className="tracked-print-settings"><small>{t('orders.paper')}: {paper}</small>
+              <button type="button" className="secondary" onClick={()=>print('invoice')}><Printer size={15}/>{t(returned?'orders.originalMemo':'orders.memo')}</button></div></div>
             <div className="tracked-summary-grid">
-              <span>{returned?'মূল বিল:':'মোট:'} <b>{formatBDT(order!.totalMinor)}</b></span><span>{returned?'মূল জমা:':'জমা:'} <b>{formatBDT(order!.receivedMinor)}</b></span>
-              <span>বাকি: <b>{formatBDT(order!.dueMinor)}</b></span><span>ডেলিভারি: <b>{returned?'ফেরত':order!.status==='VOIDED'?'বাতিল':deliveryLabel(order!.deliveryStatus)}</b></span>
+              <span>{t(returned?'orders.originalBill':'orders.total')}: <b>{formatBDT(order!.totalMinor)}</b></span><span>{t(returned?'orders.originalReceived':'orders.received')}: <b>{formatBDT(order!.receivedMinor)}</b></span>
+              <span>{t('orders.due')}: <b>{formatBDT(order!.dueMinor)}</b></span><span>{t('orders.delivery')}: <b>{returned?'ফেরত':order!.status==='VOIDED'?'বাতিল':deliveryLabel(order!.deliveryStatus,language)}</b></span>
             </div>
             {(returned||(order!.creditAdjustmentMinor??0)>0)&&<div className="tracked-summary-grid" aria-label="রিটার্নের রেকর্ড">
               <span>Credit সমন্বয়: <b>{returnedMoney(order!.creditAdjustmentMinor)}</b></span>
@@ -275,49 +279,49 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
             </div>
             {!returned&&<div className="tracked-progress-grid" aria-label="অর্ডারের অগ্রগতি">
               <div className="tracked-progress-card">
-                <div><span>টাকা আদায়ের অগ্রগতি</span><b>{paymentPercent}%</b></div>
-                <progress aria-label="টাকা আদায়ের অগ্রগতি" value={paymentPercent} max={100}/>
+                <div><span>{t('orders.collectedProgress')}</span><b>{paymentPercent}%</b></div>
+                <progress aria-label={t('orders.collectedProgress')} value={paymentPercent} max={100}/>
                 <small>{formatBDT(order!.receivedMinor)} আদায় · {formatBDT(order!.dueMinor)} বাকি</small>
               </div>
               {deliverable.length>0&&<div className="tracked-progress-card">
-                <div><span>পণ্য ডেলিভারি</span><b>{deliveryPercent}%</b></div>
-                <progress aria-label="পণ্য ডেলিভারির অগ্রগতি" value={deliveryPercent} max={100}/>
+                <div><span>{t('orders.handoverTitle')}</span><b>{deliveryPercent}%</b></div>
+                <progress aria-label={t('orders.deliveredProgress')} value={deliveryPercent} max={100}/>
                 <small>{numberText(deliveredQty)} / {numberText(totalQty)} পিস বা ইউনিট দেওয়া</small>
               </div>}
             </div>}
             <p className="tracked-dates">{order!.paymentDueOn?'টাকা দেওয়ার দিন: '+order!.paymentDueOn+' · ':''}{order!.expectedDeliveryOn?'পণ্য দেওয়ার দিন: '+order!.expectedDeliveryOn:''}</p>
-            {order!.status==='VOIDED'&&<p className="tracked-cancelled">এই অর্ডার বাতিল।</p>}
+            {order!.status==='VOIDED'&&<p className="tracked-cancelled">{t('orders.cancelled')}</p>}
             <div className="tracked-fields two tracked-action-panels">
               {order!.dueMinor>0&&editable&&<form className="tracked-action-panel" onSubmit={paymentSubmit}>
-                <h3><Wallet size={16}/>বাকি টাকা আদায়</h3>
-                <label>এখন কত টাকা পেলেন (৳)?<input type="number" min=".01" step=".01" required disabled={frozen} value={paymentAmount} placeholder={(order!.dueMinor/100).toFixed(2)} onChange={e=>setPaymentAmount(e.target.value)}/></label>
-                <label>পেমেন্ট পদ্ধতি<select disabled={frozen} value={paymentMethod} onChange={e=>setPaymentMethod(e.target.value as OrderPaymentMethod)}>
-                  <option value="CASH">নগদ</option><option value="MANUAL_MOBILE">মোবাইল ব্যাংকিং</option><option value="MANUAL_BANK">ব্যাংক</option></select></label>
-                <label>লেনদেন রেফারেন্স (ঐচ্ছিক)<input disabled={frozen} value={reference} onChange={e=>setReference(e.target.value)} maxLength={160}/></label>
-                <button className="primary" type="submit" disabled={busy}>{attempt.current?.kind==='payment'?'একই আদায় রিট্রাই':'টাকা জমা দিন'}</button>
+                <h3><Wallet size={16}/>{t('orders.collectTitle')}</h3>
+                <label>{t('orders.collectAmount')}<input type="number" min=".01" step=".01" required disabled={frozen} value={paymentAmount} placeholder={(order!.dueMinor/100).toFixed(2)} onChange={e=>setPaymentAmount(e.target.value)}/></label>
+                <label>{t('orders.paymentMethod')}<select disabled={frozen} value={paymentMethod} onChange={e=>setPaymentMethod(e.target.value as OrderPaymentMethod)}>
+                  <option value="CASH">{t('orders.cash')}</option><option value="MANUAL_MOBILE">{t('orders.mobileBank')}</option><option value="MANUAL_BANK">{t('orders.bank')}</option></select></label>
+                <label>{t('orders.reference')}<input disabled={frozen} value={reference} onChange={e=>setReference(e.target.value)} maxLength={160}/></label>
+                <button className="primary" type="submit" disabled={busy}>{t(attempt.current?.kind==='payment'?'orders.collectRetry':'orders.collect')}</button>
               </form>}
               {order!.lineItems.some(l=>l.requiresDelivery&&remaining(l)>0)&&editable&&<form className="tracked-action-panel" onSubmit={handoverSubmit}>
-                <h3><PackageCheck size={16}/>পণ্য ডেলিভারি</h3>
-                <p className="tracked-field-note">প্রতিটি পণ্যের এখন দেওয়া পরিমাণ লিখুন। স্টক হস্তান্তরের সময় কমবে।</p>
+                <h3><PackageCheck size={16}/>{t('orders.handoverTitle')}</h3>
+                <p className="tracked-field-note">{t('orders.handoverNote')}</p>
                 {order!.lineItems.filter(l=>l.requiresDelivery&&remaining(l)>0).map(l=><label key={l.id}>{l.description} (বাকি {numberText(remaining(l))})
                   <input type="number" min="0" max={remaining(l)} step={l.reservedPieces>0?'1':'0.001'} disabled={frozen} value={quantities[l.id]??numberText(remaining(l))} onChange={e=>setQuantities(v=>({...v,[l.id]:e.target.value}))}/></label>)}
-                <label>গ্রহণকারীর নাম<input disabled={frozen} value={recipient} onChange={e=>setRecipient(e.target.value)} maxLength={120}/></label>
-                <button className="primary" type="submit" disabled={busy}>{attempt.current?.kind==='handover'?'একই ডেলিভারি রিট্রাই':'পণ্য হস্তান্তর করুন'}</button>
-                {order!.deliveryStage==='PENDING'&&<button className="secondary" type="button" disabled={frozen} onClick={()=>void execute('ready',{})}><Check size={14}/>পণ্য প্রস্তুত</button>}
+                <label>{t('orders.recipient')}<input disabled={frozen} value={recipient} onChange={e=>setRecipient(e.target.value)} maxLength={120}/></label>
+                <button className="primary" type="submit" disabled={busy}>{t(attempt.current?.kind==='handover'?'orders.handoverRetry':'orders.handover')}</button>
+                {order!.deliveryStage==='PENDING'&&<button className="secondary" type="button" disabled={frozen} onClick={()=>void execute('ready',{})}><Check size={14}/>{t('orders.ready')}</button>}
               </form>}
             </div>
             {editable&&order!.receivedMinor===0&&order!.lineItems.every(l=>Number(l.deliveredQuantity)===0)&&
-              <button type="button" className="tracked-cancel-btn" disabled={frozen&&attempt.current?.kind!=='cancel'} onClick={cancel}>টাকা ও পণ্য দেওয়া হয়নি — অর্ডার বাতিল</button>}
+              <button type="button" className="tracked-cancel-btn" disabled={frozen&&attempt.current?.kind!=='cancel'} onClick={cancel}>{t('orders.cancelOrder')}</button>}
             <div className="tracked-history">
-              <h3>টাকা জমার ইতিহাস</h3>
-              {selected.payments.length===0&&<p>এখনও টাকা জমা হয়নি।</p>}
+              <h3>{t('orders.paymentHistory')}</h3>
+              {selected.payments.length===0&&<p>{t('orders.noPayments')}</p>}
               {selected.payments.map(p=><div className="tracked-history-row" key={p.id}>
-                <span>{p.receivedOn} · {p.method} <b>{formatBDT(p.amountMinor)}</b></span><button type="button" className="secondary" onClick={()=>print('payment',p.id)}><Printer size={14}/>রসিদ</button>
+                <span>{p.receivedOn} · {p.method} <b>{formatBDT(p.amountMinor)}</b></span><button type="button" className="secondary" onClick={()=>print('payment',p.id)}><Printer size={14}/>{t('orders.receipt')}</button>
               </div>)}
-              <h3>ডেলিভারি ইতিহাস</h3>
-              {selected.handovers.length===0&&<p>এখনও পণ্য দেওয়া হয়নি।</p>}
+              <h3>{t('orders.deliveryHistory')}</h3>
+              {selected.handovers.length===0&&<p>{t('orders.noHandovers')}</p>}
               {selected.handovers.map(h=><div className="tracked-history-row" key={h.id}>
-                <span>{h.handedOverOn} · {h.items.length}টি লাইন</span><button type="button" className="secondary" onClick={()=>print('handover',h.id)}><Printer size={14}/>চালান</button>
+                <span>{h.handedOverOn} · {h.items.length}টি লাইন</span><button type="button" className="secondary" onClick={()=>print('handover',h.id)}><Printer size={14}/>{t('orders.challan')}</button>
               </div>)}
             </div>
           </>}
