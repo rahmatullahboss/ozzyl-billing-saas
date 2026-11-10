@@ -281,6 +281,18 @@ try{
  assert.match(runtime.stdout??'',/CP81_ISOLATED_RUNTIME_QA_PASS/);
  console.log((runtime.stdout??'').trim());
  pass('real authenticated Fastify runtime with two-Dealer scope and revocation guards');
+ // Use the SAME disposable 49-migration PG18 database for the historical
+ // local stock 500 regression. Local Mailpit is synthetic and loopback-only.
+ const stock=spawnSync(process.execPath,[
+     '--import','tsx','--test','tests/stock.test.ts'
+   ],{cwd:root,env:{...runtimeEnv,APP_ORIGIN:'http://127.0.0.1:5175'},
+     encoding:'utf8',timeout:90000,maxBuffer:3*1024*1024});
+ if(stock.status!==0)console.error('[CP81 PG18] Stock smoke details: '+
+   (stock.stdout??'').slice(-3000));
+ assert.equal(stock.status,0,
+   'isolated POS stock smoke failed: '+(stock.stderr??stock.stdout??'').slice(-900));
+ assert.match(stock.stdout??'',/# pass 1/);
+ pass('real retail stock Fastify/PG18 E2E passes on fresh combined 49-migration schema');
  const finalFingerprint=await canaryHash(restored);
  const expectedFinal=await schemaDigest(restored);
  copyDB('posnext_restore_cp81','combined_restored_cp81','post-upgrade.dump');
