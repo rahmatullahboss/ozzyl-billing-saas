@@ -69,6 +69,7 @@ test('Owner end-to-end: partial-paid Supplier return, AP offset, credit note and
   await evidence.getByRole('button',{name:'ফেরত টাকা রেকর্ড করুন'}).click();
   await expect(page.getByRole('status').filter({hasText:'ম্যানুয়ালি রেকর্ড'})).toBeVisible();
   await expect(payable).toContainText('এখনো ফেরত বাকি:');
+  await expect(payable).toContainText('ব্যাংক বা ক্যাশ ড্রয়ারে স্বয়ংক্রিয়ভাবে যোগ হয় না');
   const dues=await page.request.get('/api/shops/'+shopId+'/purchases');
   expect(dues.ok()).toBeTruthy();
   const id=(await dues.json()).orders[0].id as string;
@@ -89,5 +90,21 @@ test('Owner end-to-end: partial-paid Supplier return, AP offset, credit note and
   await page.reload();
   await page.locator('.purchase-record-button').filter({hasText:'039 Vendor '+tag}).first().click();
   await expect(page.locator('.purchase-payment-record').first()).toContainText('সাপ্লায়ারের কাছে ফেরত পাওনা:');
+  // The authenticated purchase URL must retain the exact recorded-only claim across
+  // a real browser history transition (not only a local React component rerender).
+  await expect(page).toHaveURL(/\/app\/purchases$/);
+  await page.goto('/app/dashboard');
+  await expect(page).toHaveURL(/\/app\/dashboard$/);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/app\/purchases$/);
+  await page.locator('.purchase-record-button').filter({hasText:'039 Vendor '+tag}).first().click();
+  await expect(page.locator('.purchase-payment-record').first()).toContainText('এখনো ফেরত বাকি:');
+  await page.goForward();
+  await expect(page).toHaveURL(/\/app\/dashboard$/);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/app\/purchases$/);
+  const afterHistory=await page.request.get('/api/shops/'+shopId+'/purchases/'+id+'/payables');
+  expect(afterHistory.ok()).toBeTruthy();
+  expect((await afterHistory.json()).payables[0].refundDueMinor).toBe('6000');
   expect(errors).toEqual([]);
 });
