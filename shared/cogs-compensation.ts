@@ -53,6 +53,8 @@ export function planCogsCompensation(input:CogsCompensationInput){
       throw new RangeError('INCONSISTENT_UNKNOWN_SNAPSHOT');
     if(source.unknownCostReason===null&&source.costMinor===null)
       throw new RangeError('SOURCE_COST_MISSING');
+    if(source.costMinor!==null&&(source.sourceEvidence.length===0||source.costMethod!=='MOVING_WAC_V1'))
+      throw new RangeError('UNVERIFIED_ORIGINAL_COST_PROVENANCE');
     qty=cogsPositive(source.recognizedBaseUnits,'source recognized');
     if(prior>qty||received>qty-prior)throw new RangeError('COGS_DOUBLE_REVERSAL_OR_OVERRETURN');
     if(input.kind==='VOID'&&prior+received!==qty)
