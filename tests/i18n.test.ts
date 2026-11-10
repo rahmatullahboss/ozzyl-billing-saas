@@ -19,3 +19,22 @@ test('English navigation, account settings and customer due labels have no Bangl
   assert.equal(translate('customers.due','en'),'Current outstanding');
   assert.equal(translate('customers.due','bn'),'বর্তমান বাকি');
 });
+
+test('cash shift and supplier workflows have complete paired interface vocabulary',()=>{
+  const samples=[
+    'shift.title','shift.openButton','shift.closeButton','shift.variance',
+    'shift.movementButton','cashRefund.confirm','cashRefund.button',
+    'purchase.title','purchase.newSupplier','purchase.newDraft',
+    'purchase.goodsReceive','purchase.payable','purchase.paymentButton'
+  ] as const;
+  for(const key of samples){
+    const bn=translate(key,'bn');
+    const en=translate(key,'en');
+    assert.ok(bn.length>=3,key+' Bangla text too short');
+    assert.ok(en.length>=3,key+' English text too short');
+    assert.notEqual(bn,en,key+' language switch has no effect');
+    assert.doesNotMatch(en,/[ঀ-৿]/,key+' unexpected Bangla in English');
+  }
+  assert.equal(translate('shift.title','en'),'Cash Shift');
+  assert.equal(translate('purchase.title','en'),'Suppliers & purchases');
+});
