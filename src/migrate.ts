@@ -2,7 +2,7 @@ import {readFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import pg from 'pg';
 import {config} from './config.js';
-import {MIGRATION_FILES,legacyBaselineEnd,assertMigrationPrefix,MigrationHistoryError,type LegacyMarkers} from './migration-manifest.js';
+import {MIGRATION_FILES,legacyBaselineEnd,assertMigrationPrefix,assertMigrationNamespaceCompatible,MigrationHistoryError,type LegacyMarkers} from './migration-manifest.js';
 
 /**
  * Transactional, owner-only schema migration engine. Every file is identified by
@@ -39,6 +39,10 @@ export async function migrate():Promise<void>{
     }));
     const history=await client.query('SELECT filename,checksum FROM schema_migrations ORDER BY filename');
     const recorded=new Map<string,string>(history.rows.map(r=>[r.filename,r.checksum]));
+    // CP80: enforce pinned, immutable POSNEXT/Dealer version namespace
+    // *before any historical SQL baseline, checksum replay, or new DDL*.
+    // A Dealer-only 032 record cannot masquerade as POSNEXT 032.
+    assertMigrationNamespaceCompatible(MIGRATION_FILES,[...recorded.keys()]);
     for(const filename of recorded.keys()){
       if(!scripts.some(s=>s.filename===filename))
         throw new MigrationHistoryError('UNKNOWN_MIGRATION','Unexpected recorded migration '+filename);
