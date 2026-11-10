@@ -1779,6 +1779,14 @@ const messages = {
   'gcfg.reason': {bn:"পরিবর্তনের কারণ",en:"Change reason"},
   'gcfg.confirm': {bn:"আমি Google Cloud কনফিগারেশন যাচাই করেছি।",en:"I have verified Google Cloud configuration."},
   'gcfg.save': {bn:"সেভ করুন",en:"Save"},
+  'gcfg.placeholder': {bn:"Google Cloud থেকে পাওয়া Web Client ID",en:"Web Client ID from Google Cloud"},
+  'gcfg.validation': {bn:"সঠিক Web Client ID দিন; এটি apps.googleusercontent.com দিয়ে শেষ হবে।",en:"Enter a valid Web Client ID ending in apps.googleusercontent.com."},
+  'gcfg.originHelp': {bn:"Google Cloud Console → Google Auth Platform → Clients → Web application। Authorized JavaScript origins-এ নিচের সাইট যোগ করুন।",en:"In Google Cloud Console → Google Auth Platform → Clients → Web application, add this site to Authorized JavaScript origins."},
+  'gcfg.console': {bn:"Google Cloud Clients খুলুন",en:"Open Google Cloud Clients"},
+  'gcfg.reasonInput': {bn:"Google সেটিংস পরিবর্তনের কারণ",en:"Google configuration change reason"},
+  'gcfg.approve': {bn:"আমি এই Google Login কনফিগারেশন অনুমোদন করছি।",en:"I authorize this Google login configuration."},
+  'gcfg.saveLogin': {bn:"Google লগইন সেভ করুন",en:"Save Google login"},
+  'gcfg.legal': {bn:"Client ID কোনো গোপন কী নয়। সরিয়ে দিলে নতুন Google লগইন বন্ধ হবে; ইমেইল-পাসওয়ার্ড কাজ করবে।",en:"Client ID is not a secret key. Removing it disables new Google logins; email/password continues to work."},
 } as const;
 
 export type TranslationKey = keyof typeof messages;
