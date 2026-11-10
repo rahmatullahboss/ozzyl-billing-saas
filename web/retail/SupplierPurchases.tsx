@@ -4,6 +4,7 @@ import {formatBDT,takaToMinor} from '../../src/money.js';
 import {convertPurchasePack} from '../../shared/purchase-pack-conversion.js';
 import {UNIT_LABEL,quantityToBaseUnits,baseUnitsToQuantity,type UnitCode} from '../../shared/quantity-units.js';
 import './supplier-purchases.css';
+import {useLanguage} from '../i18n.js';
 
 type Supplier={id:string;name:string;phone:string|null;contact:string|null;address:string|null;active:boolean};
 type Product={id:string;name:string;sku:string;trackStock:boolean;active:boolean;unitCode?:UnitCode};
@@ -52,6 +53,7 @@ function amount(value:string){
 }
 function PurchaseLineEditor({line,update,remove,products}:{line:PurchaseLine;update:(l:PurchaseLine)=>void;
   remove:()=>void;products:Product[]}){
+  const {t}=useLanguage();
   const product=products.find(p=>p.id===line.productId);
   let preview='';
   try{
@@ -60,29 +62,30 @@ function PurchaseLineEditor({line,update,remove,products}:{line:PurchaseLine;upd
         contentQuantity:line.contentQuantity,packQuantity:line.packQuantity});
       preview=r.receivedSaleUnitQuantity+' '+UNIT_LABEL[product.unitCode??'PCS'];
     }
-  }catch{preview='পরিমাণ যাচাই করুন';}
+  }catch{preview=t('purchase.verifyQty');}
   return <div className="purchase-line">
-    <label>স্টক-ট্র্যাককৃত পণ্য
-      <select aria-label="ক্রয়ের পণ্য" required value={line.productId} onChange={e=>update({...line,productId:e.target.value})}>
-        <option value="">পণ্য নির্বাচন</option>
-        {products.filter(p=>p.active&&p.trackStock).map(p=><option key={p.id} value={p.id}>{p.name} · {p.sku||'SKU নেই'} · {UNIT_LABEL[p.unitCode??'PCS']}</option>)}
+    <label>{t('purchase.stockProduct')}
+      <select aria-label={t('purchase.chooseProduct')} required value={line.productId} onChange={e=>update({...line,productId:e.target.value})}>
+        <option value="">{t('purchase.chooseProduct')}</option>
+        {products.filter(p=>p.active&&p.trackStock).map(p=><option key={p.id} value={p.id}>{p.name} · {p.sku||t('purchase.noSku')} · {UNIT_LABEL[p.unitCode??'PCS']}</option>)}
       </select>
     </label>
-    <label>প্যাকেটের নাম<input aria-label="প্যাকেটের নাম" required maxLength={80}
+    <label>{t('purchase.packageName')}<input aria-label={t('purchase.packageName')} required maxLength={80}
       value={line.packageLabel} onChange={e=>update({...line,packageLabel:e.target.value})}/></label>
-    <label>প্যাকেট/কার্টন সংখ্যা<input aria-label="প্যাকেট সংখ্যা" type="number" min=".001" step=".001" required
+    <label>{t('purchase.packs')}<input aria-label={t('purchase.packs')} type="number" min=".001" step=".001" required
       value={line.packQuantity} onChange={e=>update({...line,packQuantity:e.target.value})}/></label>
-    <label>প্রতি প্যাকেটে বিক্রয়-একক ({UNIT_LABEL[product?.unitCode??'PCS']})
+    <label>{t('purchase.unitsPerPack')} ({UNIT_LABEL[product?.unitCode??'PCS']})
       <input aria-label="প্যাকেটের ভেতর পরিমাণ" type="number" min=".001" step=".001" required
         value={line.contentQuantity} onChange={e=>update({...line,contentQuantity:e.target.value})}/>
     </label>
-    <label>প্রতি প্যাকেট ক্রয়মূল্য (৳)<input aria-label="প্রতি প্যাকেট ক্রয়মূল্য" type="number" min="0" step=".01" required
+    <label>{t('purchase.unitCost')}<input aria-label="প্রতি প্যাকেট ক্রয়মূল্য" type="number" min="0" step=".01" required
       inputMode="decimal" value={line.unitCostText} onChange={e=>update({...line,unitCostText:e.target.value})}/></label>
-    <div className="purchase-line-bottom"><small>{preview?'ক্রয়ের মোট পরিমাণ: '+preview:'পণ্য নির্বাচন করুন'}</small>
-      <button type="button" className="secondary" onClick={remove}>লাইন বাদ</button></div>
+    <div className="purchase-line-bottom"><small>{preview?t('purchase.totalQty')+': '+preview:t('purchase.chooseProduct')}</small>
+      <button type="button" className="secondary" onClick={remove}>{t('purchase.removeLine')}</button></div>
   </div>;
 }
 export default function SupplierPurchases({shopId,active}:{shopId:string;active:boolean}){
+  const {t,number,language}=useLanguage();
   const base='/shops/'+shopId;
   const [tab,setTab]=useState<'suppliers'|'purchases'>('purchases');
   const [suppliers,setSuppliers]=useState<Supplier[]>([]),[orders,setOrders]=useState<Order[]>([]);
@@ -354,58 +357,58 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
   }
   return <section className="supplier-purchases">
     <div className="heading">
-      <div><div className="eyebrow">PROCUREMENT · OWNER ONLY</div><h1>Supplier ও Purchase</h1>
-        <p>Supplier, Purchase Order, Goods Receiving, Payable, ম্যানুয়াল পরিশোধ ও সাপ্লায়ার রিটার্ন।</p></div>
-      <button type="button" className="secondary" disabled={loading||busy} onClick={()=>void reload()}><RefreshCw size={16}/>রিফ্রেশ</button>
+      <div><div className="eyebrow">{t('purchase.eyebrow')}</div><h1>{t('purchase.title')}</h1>
+        <p>{t('purchase.description')}</p></div>
+      <button type="button" className="secondary" disabled={loading||busy} onClick={()=>void reload()}><RefreshCw size={16}/>{t('common.refresh')}</button>
     </div>
-    <nav className="purchase-tabs" aria-label="Supplier ও Purchase ট্যাব">
-      <button type="button" aria-current={tab==='purchases'?'page':undefined} onClick={()=>setTab('purchases')}><PackageCheck size={18}/>ক্রয়ের ড্রাফট</button>
-      <button type="button" aria-current={tab==='suppliers'?'page':undefined} onClick={()=>setTab('suppliers')}><Truck size={18}/>Supplier</button>
+    <nav className="purchase-tabs" aria-label={t('purchase.tabs')}>
+      <button type="button" aria-current={tab==='purchases'?'page':undefined} onClick={()=>setTab('purchases')}><PackageCheck size={18}/>{t('purchase.drafts')}</button>
+      <button type="button" aria-current={tab==='suppliers'?'page':undefined} onClick={()=>setTab('suppliers')}><Truck size={18}/>{t('purchase.suppliers')}</button>
     </nav>
-    {!active&&<p role="alert" className="alert error">সাবস্ক্রিপশন নিষ্ক্রিয়। বর্তমানে শুধু পূর্বের তথ্য দেখা যাবে।</p>}
+    {!active&&<p role="alert" className="alert error">{t('purchase.inactive')}</p>}
     {error&&<p role="alert" className="alert error">{error}</p>}
     {notice&&<p role="status" className="alert success"><CheckCircle2 size={16}/>{notice}</p>}
     {tab==='suppliers'&&<div className="purchase-columns">
       <form className="panel purchase-form" onSubmit={e=>void saveSupplier(e)}>
-        <h2>নতুন Supplier</h2>
-        <label>নাম<input aria-label="Supplier নাম" required minLength={2} maxLength={160}
+        <h2>{t('purchase.newSupplier')}</h2>
+        <label>{t('purchase.name')}<input aria-label={t('purchase.supplierName')} required minLength={2} maxLength={160}
           value={supplierName} onChange={e=>setSupplierName(e.target.value)}/></label>
-        <label>মোবাইল / ফোন (ঐচ্ছিক)<input aria-label="Supplier ফোন" type="tel" maxLength={45}
+        <label>{t('purchase.phone')}<input aria-label={t('purchase.phoneInput')} type="tel" maxLength={45}
           value={supplierPhone} onChange={e=>setSupplierPhone(e.target.value)}/></label>
-        <button className="primary" disabled={busy||!active}><Save size={16}/>Supplier সেভ করুন</button>
+        <button className="primary" disabled={busy||!active}><Save size={16}/>{t('purchase.saveSupplier')}</button>
       </form>
-      <div className="panel purchase-list"><h2>Supplier তালিকা ({suppliers.length})</h2>
+      <div className="panel purchase-list"><h2>{t('purchase.supplierList')} ({number(suppliers.length)})</h2>
         {suppliers.map(s=><div className="purchase-record" key={s.id}>
-          <div><strong>{s.name}</strong><small>{s.phone||'ফোন নেই'} · {s.active?'সক্রিয়':'নিষ্ক্রিয়'}</small></div>
+          <div><strong>{s.name}</strong><small>{s.phone||t('purchase.noPhone')} · {t(s.active?'purchase.active':'purchase.disabled')}</small></div>
           <button type="button" className="secondary" disabled={busy||!active}
-            onClick={()=>void changeSupplier(s)}>{s.active?'নিষ্ক্রিয় করুন':'সক্রিয় করুন'}</button>
+            onClick={()=>void changeSupplier(s)}>{t(s.active?'purchase.disable':'purchase.enable')}</button>
         </div>)}
-        {!suppliers.length&&<p>Supplier নেই। প্রথম Supplier তৈরি করুন।</p>}
+        {!suppliers.length&&<p>{t('purchase.noSuppliers')}</p>}
       </div>
     </div>}
     {tab==='purchases'&&<div className="purchase-columns">
       <form className="panel purchase-form" onSubmit={e=>void makeDraft(e)}>
-        <h2>Purchase Draft তৈরি</h2>
-        <p className="purchase-hint">ড্রাফট বা অর্ডার নিশ্চিত করলেই স্টক বাড়ে না। মাল এলে আলাদা Receiving করতে হবে।</p>
-        <label>Supplier নির্বাচন
+        <h2>{t('purchase.newDraft')}</h2>
+        <p className="purchase-hint">{t('purchase.draftHelp')}</p>
+        <label>{t('purchase.chooseSupplier')}
           <select aria-label="Purchase Supplier" required value={supplierId} disabled={editingLocked}
             onChange={e=>setSupplierId(e.target.value)}>
-            <option value="">Supplier নির্বাচন করুন</option>
+            <option value="">{t('purchase.chooseSupplier')}</option>
             {suppliers.filter(s=>s.active).map(s=><option value={s.id} key={s.id}>{s.name}</option>)}
           </select>
         </label>
-        <label>ক্রয় রেফারেন্স (ঐচ্ছিক)<input aria-label="Purchase Reference" maxLength={80} value={reference}
+        <label>{t('purchase.reference')}<input aria-label="Purchase Reference" maxLength={80} value={reference}
           disabled={editingLocked} onChange={e=>setReference(e.target.value)}/></label>
-        <label>পণ্য খুঁজুন<input aria-label="Purchase Product Search" maxLength={100}
-          value={search} onChange={e=>setSearch(e.target.value)} placeholder="নাম বা SKU দিয়ে খুঁজুন"/></label>
+        <label>{t('purchase.productSearch')}<input aria-label="Purchase Product Search" maxLength={100}
+          value={search} onChange={e=>setSearch(e.target.value)} placeholder={t('purchase.productPlaceholder')}/></label>
         {lines.map((line,i)=><PurchaseLineEditor key={i} line={line} products={products}
           update={next=>setLines(prev=>prev.map((x,j)=>j===i?next:x))}
           remove={()=>setLines(prev=>prev.filter((_,j)=>j!==i))}/>)}
         <div className="purchase-form-actions">
           <button type="button" className="secondary" disabled={editingLocked||lines.length>=50}
-            onClick={()=>setLines(prev=>[...prev,emptyLine()])}><Plus size={16}/>আরও পণ্য</button>
+            onClick={()=>setLines(prev=>[...prev,emptyLine()])}><Plus size={16}/>{t('purchase.moreProduct')}</button>
           <button className="primary" disabled={busy||!active||lines.length===0}>
-            <Save size={16}/>{retry.current?'একই অনুরোধ আবার চেষ্টা করুন':'Purchase Draft সেভ করুন'}</button>
+            <Save size={16}/>{t(retry.current?'purchase.retry':'purchase.saveDraft')}</button>
         </div>
       </form>
       <div className="panel purchase-list">
@@ -415,20 +418,20 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
           <span><strong>{order.supplierName}</strong><small>{order.reference||'রেফারেন্স নেই'} · {order.status}</small></span>
           <span>{amount(order.totalMinor)}</span>
         </button>)}
-        {!orders.length&&<p>এখনো কোনো Purchase Draft নেই।</p>}
+        {!orders.length&&<p>{t('purchase.noDrafts')}</p>}
         {details&&<div className="purchase-details">
           <h3>{details.supplierName} — {details.status}</h3>
-          <p>মোট ক্রয়মূল্য: <strong>{amount(details.totalMinor)}</strong></p>
+          <p>{t('purchase.orderTotal')}: <strong>{amount(details.totalMinor)}</strong></p>
           {details.lines.map(line=><p key={line.lineNo}>{line.lineNo}. {line.productName}: {line.packQuantity} × {line.packageLabel} ({line.orderedBaseUnits} মূল ইউনিট; গ্রহণ {line.receivedBaseUnits}; বাকি {(BigInt(line.orderedBaseUnits)-BigInt(line.receivedBaseUnits)).toString()}) — {amount(line.lineTotalMinor)}</p>)}
           {details.status==='DRAFT'&&<div className="purchase-form-actions">
             <button type="button" className="primary" disabled={busy||!active}
-              onClick={()=>void stateChange(details.id,'confirm')}><CheckCircle2 size={16}/>অর্ডার নিশ্চিত করুন</button>
+              onClick={()=>void stateChange(details.id,'confirm')}><CheckCircle2 size={16}/>{t('purchase.confirmOrder')}</button>
             <button type="button" className="secondary" disabled={busy||!active}
-              onClick={()=>void stateChange(details.id,'cancel')}><XCircle size={16}/>ড্রাফট বাতিল</button>
+              onClick={()=>void stateChange(details.id,'cancel')}><XCircle size={16}/>{t('purchase.cancelDraft')}</button>
           </div>}
           {['ORDERED','PART_RECEIVED'].includes(details.status)&&<form className="purchase-form" onSubmit={e=>void receiveOrder(e)}>
-            <h3>পণ্য গ্রহণ (Goods Receiving)</h3>
-            <p className="purchase-hint">শুধু বাস্তবে পাওয়া প্যাকেটের পরিমাণ লিখুন। জমা দেওয়ার পর স্টক বাড়বে; অর্ডারের বাকি অংশ পরেও গ্রহণ করা যাবে।</p>
+            <h3>{t('purchase.goodsReceive')}</h3>
+            <p className="purchase-hint">{t('purchase.goodsHelp')}</p>
             {details.lines.filter(line=>BigInt(line.receivedBaseUnits)<BigInt(line.orderedBaseUnits)).map(line=>
               <label key={line.purchaseOrderLineId}>{line.productName} · {line.packageLabel} (বাকি {(BigInt(line.orderedBaseUnits)-BigInt(line.receivedBaseUnits)).toString()} মূল ইউনিট)
                 <input type="number" aria-label={'প্রাপ্ত প্যাকেট '+line.lineNo} min=".001" step=".001"
@@ -441,14 +444,14 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
                 value={receiptReference} onChange={e=>setReceiptReference(e.target.value)}/>
             </label>
             <button type="submit" className="primary" disabled={busy||!active}>
-              <PackageCheck size={16}/>{receiptRetry.current?'একই Receipt request আবার চেষ্টা করুন':'প্রাপ্ত পণ্য স্টকে যোগ করুন'}
+              <PackageCheck size={16}/>{t(receiptRetry.current?'purchase.retry':'purchase.receiveStock')}
             </button>
-            <p className="purchase-hint">Goods Receiving-এর সঙ্গে Supplier Payable তৈরি হবে। Bank Book থেকে টাকা স্বয়ংক্রিয়ভাবে কাটবে না।</p>
+            <p className="purchase-hint">{t('purchase.receiveHelp')}</p>
           </form>}
           {details.status==='RECEIVED'&&<p role="status" className="purchase-hint">অর্ডারের সব পণ্য গ্রহণ সম্পন্ন। নিচে Supplier-এর বাকি পাওনা দেখুন।</p>}
           {payables.length>0&&<section className="purchase-payment-list" aria-label="Supplier Payables">
-            <h3>Supplier Payable ও ম্যানুয়াল পেমেন্ট</h3>
-            <p className="purchase-hint">রিসিভ করা পণ্যের পাওনা আলাদা থাকে; Management Expense-এ আবার যোগ হয় না। Bank/Mobile পেমেন্ট শুধু আপনার দেওয়া রেকর্ড—অটো ব্যাংক settlement নয়।</p>
+            <h3>{t('purchase.payable')}</h3>
+            <p className="purchase-hint">{t('purchase.payableHelp')}</p>
             {payables.map(payable=><div className="purchase-payment-record" key={payable.payableId}>
               <p>চালান: {amount(payable.originalMinor)} · পরিশোধ: {amount(payable.paidMinor)} ·
                 মোট শারীরিক রিটার্ন ক্রেডিট: {amount(payable.creditedMinor)} ·
@@ -459,17 +462,17 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
               <p className="purchase-hint">Credit Note পাওনা স্বীকারের দলিল; নগদ/ব্যাংক জমার প্রমাণ নয়।
                 রেকর্ড করা ফেরত টাকা ব্যাংক বা ক্যাশ ড্রয়ারে স্বয়ংক্রিয়ভাবে যোগ হয় না।</p>
               {BigInt(payable.dueMinor)>0n&&<form onSubmit={e=>void recordSupplierPayment(e,payable)}>
-                <label>পরিশোধের পরিমাণ (৳)
+                <label>{t('purchase.paidAmount')}
                   <input aria-label={'Supplier Payment Amount '+payable.payableId} type="number" min=".01" step=".01"
                     disabled={busy||!active||!!paymentRetry.current} required
                     value={paymentAmounts[payable.payableId]||''}
                     onChange={e=>setPaymentAmounts(prev=>({...prev,[payable.payableId]:e.target.value}))}/>
                 </label>
-                <label>পেমেন্ট পদ্ধতি
+                <label>{t('purchase.paymentMethod')}
                   <select aria-label="Supplier Payment Method" disabled={busy||!active||!!paymentRetry.current}
                     value={paymentMethod} onChange={e=>setPaymentMethod(e.target.value as typeof paymentMethod)}>
-                    <option value="CASH">Cash</option><option value="MANUAL_MOBILE">Mobile (ম্যানুয়াল)</option>
-                    <option value="MANUAL_BANK">Bank (ম্যানুয়াল)</option>
+                    <option value="CASH">{t('purchase.cash')}</option><option value="MANUAL_MOBILE">{t('purchase.manualMobile')}</option>
+                    <option value="MANUAL_BANK">{t('purchase.manualBank')}</option>
                   </select>
                 </label>
                 <label>রেফারেন্স (ঐচ্ছিক)
@@ -478,7 +481,7 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
                     value={paymentReference} onChange={e=>setPaymentReference(e.target.value)}/>
                 </label>
                 <button type="submit" className="primary" disabled={busy||!active}>
-                  {paymentRetry.current?'একই পেমেন্ট আবার চেষ্টা করুন':'পেমেন্ট রেকর্ড করুন'}
+                  {t(paymentRetry.current?'purchase.retry':'purchase.paymentButton')}
                 </button>
               </form>}
               {BigInt(payable.dueMinor)===0n&&<p role="status">এই চালানের পাওনা সমন্বয়/পরিশোধ হয়েছে।</p>}
