@@ -1,0 +1,286 @@
+/** CP80 — POSNEXT 039 -> immutable Dealer 040–053 forward-only PG18 rehearsal.
+ * This is an isolated, disposable Docker QA gate, not production migration.
+ *
+ * Usage:
+ * env -u CI -u GITHUB_ACTIONS -u NODE_ENV \
+ *  CP80_PG_QA_LOCAL_ONLY=YES CP80_EXPECTED_SHA=<exact HEAD> \
+ *  node --import tsx scripts/cp80-combined-migration-pg18-qa.mjs
+ */
+import assert from 'node:assert/strict';
+import {createHash,randomBytes,randomUUID} from 'node:crypto';
+import {spawnSync} from 'node:child_process';
+import {readFile,readdir} from 'node:fs/promises';
+import {dirname,join,resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import pg from 'pg';
+import {MIGRATION_FILES,assertMigrationNamespaceCompatible,
+  findMigrationNamespaceCollisions,MigrationHistoryError}
+ from '../src/migration-manifest.js';
+
+const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
+const pinnedMain='52a31637ff9aed4b4974c60ca84c8d6ada86f81d';
+const dealerSource='42aa7e61e1778aea7f5172ad49c5e5adf4a8c891';
+const container='ozzyl-cp80-combined-pg18-qa-20261110';
+const label='ozzyl.qa=cp80-combined-disposable';
+const expected=process.env.CP80_EXPECTED_SHA??'';
+const panic=(message)=>{throw new Error('[CP80 PG18] '+message)};
+function proc(exe,args,{env=process.env,timeout=30000,raw=false}={}){
+ const r=spawnSync(exe,args,{cwd:root,env,encoding:'utf8',timeout,maxBuffer:12*1024*1024});
+ if(r.error||r.status!==0)panic(exe+' '+args[0]+' FAILED: '+(r.stderr??r.error?.message??'').slice(-700));
+ return raw?r.stdout:r.stdout.trim();
+}
+const digest=s=>createHash('sha256').update(s).digest('hex');
+if(process.env.CP80_PG_QA_LOCAL_ONLY!=='YES'||
+ process.env.CI||process.env.GITHUB_ACTIONS||process.env.NODE_ENV==='production')
+ panic('local-only opt-in required; CI/production prohibited');
+if(!/^[a-f0-9]{40}$/.test(expected)||proc('git',['rev-parse','HEAD'])!==expected)
+ panic('exact reviewed SHA mismatch');
+if(proc('git',['status','--porcelain'])!=='')panic('working tree must be clean');
+for(const dir of [root,join(root,'web')]){
+ for(const file of await readdir(dir)){
+   if(file!=='.env.example'&&(file==='.env'||file.startsWith('.env.')))
+     panic('dotenv files forbidden for isolated CP80 QA');
+ }
+}
+for(const sha of [pinnedMain,dealerSource]){
+ if(proc('git',['cat-file','-t',sha])!=='commit')
+   panic('pinned git object not available locally '+sha);
+}
+function readGitText(sha,path){
+ return proc('git',['show',sha+':'+path],{raw:true});
+}
+function manifestAt(sha){
+ const text=readGitText(sha,'src/migration-manifest.ts');
+ const x=/export const MIGRATION_FILES=\[([\s\S]+?)\]\s*as const/.exec(text);
+ if(!x)panic('missing pinned source manifest '+sha);
+ return [...x[1].matchAll(/'([0-9]{3}_[a-z0-9_]+\.sql)'/g)].map(m=>m[1]);
+}
+const retail=manifestAt(pinnedMain);
+const dealer=manifestAt(dealerSource);
+assert.equal(retail.length,35);
+assert.equal(dealer.length,41);
+assert.equal(MIGRATION_FILES.length,49);
+assert.deepEqual(MIGRATION_FILES.slice(0,35),retail);
+const dealerTail=dealer.slice(27);
+assert.equal(dealerTail.length,14);
+const renamed=dealerTail.map((file,i)=>
+ String(i+40).padStart(3,'0')+'_'+file.slice(4));
+assert.deepEqual(MIGRATION_FILES.slice(35),renamed);
+assert.deepEqual(findMigrationNamespaceCollisions(MIGRATION_FILES,[]),[]);
+assert.deepEqual(findMigrationNamespaceCollisions(MIGRATION_FILES,dealer)
+ .map(x=>x.version),[32,33,34,35,36,37,38,39]);
+assert.throws(()=>assertMigrationNamespaceCompatible(MIGRATION_FILES,dealer),
+ err=>err instanceof MigrationHistoryError&&
+   err.reason==='MIGRATION_NAMESPACE_CONFLICT');
+assert.doesNotThrow(()=>assertMigrationNamespaceCompatible(MIGRATION_FILES,retail));
+const mergedSQL=new Map(await Promise.all(MIGRATION_FILES.map(async file=>
+ [file,await readFile(join(root,'sql',file),'utf8')])));
+const originalDealerSQL=new Map(dealer.map(file=>[
+ file,readGitText(dealerSource,'sql/'+file)
+]));
+for(let i=0;i<retail.length;i++){
+ assert.equal(digest(mergedSQL.get(retail[i])),
+   digest(readGitText(pinnedMain,'sql/'+retail[i])),
+   'POSNEXT applied migration was modified: '+retail[i]);
+}
+for(let i=0;i<renamed.length;i++){
+ assert.equal(digest(mergedSQL.get(renamed[i])),
+   digest(originalDealerSQL.get(dealerTail[i])),
+   'Dealer copy changed its SQL bytes: '+renamed[i]);
+}
+const password=randomBytes(24).toString('hex');
+const appPassword=randomBytes(24).toString('hex');
+let created=false,port=0,passCount=0;
+const clients=[];
+function pass(message){passCount++;console.log('[CP80 PG18] PASS '+message);}
+function docker(args){return proc('docker',args,{timeout:35000});}
+async function connect(db,user='postgres',secret=password){
+ const client=new pg.Client({
+   host:'127.0.0.1',port,database:db,user,password:secret,
+   ssl:false,connectionTimeoutMillis:2500
+ });
+ await client.connect();clients.push(client);return client;
+}
+function migrator(db){
+ const e={
+   PATH:process.env.PATH??'',HOME:process.env.HOME??'/tmp',
+   TMPDIR:process.env.TMPDIR??'/tmp',NODE_ENV:'test',
+   APP_ORIGIN:'http://127.0.0.1:5180',
+   EMAIL_PROVIDER:'smtp',
+   DATABASE_URL:'postgres://ozzyl_app:'+appPassword+
+     '@127.0.0.1:'+port+'/'+db,
+   DATABASE_OWNER_URL:'postgres://postgres:'+password+
+     '@127.0.0.1:'+port+'/'+db,
+   DATABASE_APP_PASSWORD:appPassword
+ };
+ return spawnSync(process.execPath,['--import','tsx','src/migrate.ts'],{
+   cwd:root,env:e,encoding:'utf8',timeout:40000,maxBuffer:2048*1024
+ });
+}
+async function createDB(db){docker(['exec',container,'createdb','-U','postgres',db]);}
+async function seedHistory(db,files,sql){
+ const conn=await connect(db);
+ await conn.query(`CREATE TABLE schema_migrations(
+ filename TEXT PRIMARY KEY,checksum TEXT NOT NULL,
+ applied_at TIMESTAMPTZ DEFAULT now())`);
+ await conn.query('BEGIN');
+ try{
+   for(const name of files){
+     const source=sql.get(name);
+     if(typeof source!=='string')panic('SQL source missing '+name);
+     await conn.query(source);
+     await conn.query('INSERT INTO schema_migrations(filename,checksum) VALUES($1,$2)',
+       [name,digest(source)]);
+   }
+   await conn.query('COMMIT');
+ }catch(err){await conn.query('ROLLBACK').catch(()=>{});throw err;}
+ await conn.query('CREATE TABLE cp80_restore_canary(id UUID PRIMARY KEY,tag TEXT NOT NULL)');
+ await conn.query('INSERT INTO cp80_restore_canary VALUES($1,$2)',
+   [randomUUID(),'SYNTHETIC_CP80_CANARY_'+db]);
+ return conn;
+}
+async function history(conn){
+ const v=await conn.query('SELECT filename,checksum FROM schema_migrations ORDER BY filename');
+ return v.rows;
+}
+async function canaryHash(conn){
+ const [a,b]=await Promise.all([
+   history(conn),
+   conn.query('SELECT id,tag FROM cp80_restore_canary ORDER BY id')
+ ]);
+ return digest(JSON.stringify({history:a,canary:b.rows}));
+}
+function copyDB(from,to,filename){
+ docker(['exec',container,'pg_dump','-U','postgres','--format=custom',
+   '--file','/tmp/'+filename,from]);
+ docker(['exec',container,'createdb','-U','postgres',to]);
+ docker(['exec',container,'pg_restore','-U','postgres','--exit-on-error',
+   '--dbname',to,'/tmp/'+filename]);
+}
+async function schemaDigest(conn){
+ const rel=await conn.query(`SELECT n.nspname,c.relname,c.relkind,c.relrowsecurity
+ FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+ WHERE n.nspname='public' AND c.relkind IN('r','p','v','m')
+ ORDER BY c.relkind,c.relname`);
+ const columns=await conn.query(`SELECT table_name,column_name,data_type,
+ is_nullable,COALESCE(column_default,'') AS default_value
+ FROM information_schema.columns WHERE table_schema='public'
+ ORDER BY table_name,ordinal_position`);
+ return digest(JSON.stringify({relations:rel.rows,columns:columns.rows}));
+}
+try{
+ docker(['run','--rm','-d','--pull=never','--name',container,
+   '--label',label,'--publish','127.0.0.1::5432',
+   '--tmpfs','/var/lib/postgresql:rw,size=1536m',
+   '--env','POSTGRES_DB=postgres','--env','POSTGRES_PASSWORD='+password,
+   'postgres:18-alpine']);
+ created=true;
+ const labels=JSON.parse(docker(['inspect','--format','{{json .Config.Labels}}',container]));
+ assert.equal(labels['ozzyl.qa'],'cp80-combined-disposable');
+ const portText=docker(['port',container,'5432/tcp']);
+ const match=/127\.0\.0\.1:(\d+)/.exec(portText);
+ if(!match)panic('container port must be bound to loopback only');
+ port=Number(match[1]);
+ let rootClient;
+ for(let i=0;i<60;i++){
+   try{rootClient=await connect('postgres');break;}
+   catch{await new Promise(done=>setTimeout(done,150));}
+ }
+ if(!rootClient)panic('fresh PostgreSQL unavailable');
+ const v=await rootClient.query('SHOW server_version_num');
+ assert.ok(Number(v.rows[0].server_version_num)>=180000);
+ await rootClient.query(`CREATE ROLE ozzyl_app LOGIN PASSWORD '${appPassword}'
+   NOSUPERUSER NOBYPASSRLS`);
+ pass('new isolated PostgreSQL 18, random password, ephemeral loopback only');
+ pass('POSNEXT original 35 + 14 SQL byte-perfect forward-only copies: 49 distinct versions');
+
+ await createDB('posnext_cp80');
+ const pos=await seedHistory('posnext_cp80',retail,mergedSQL);
+ const before=await canaryHash(pos);
+ assert.equal((await history(pos)).length,35);
+ copyDB('posnext_cp80','posnext_restore_cp80','pre-upgrade.dump');
+ const restored=await connect('posnext_restore_cp80');
+ assert.equal(await canaryHash(restored),before);
+ pass('existing POSNEXT 035 canonical files (through version 039) dump/restored unchanged');
+ const migration=migrator('posnext_restore_cp80');
+ assert.equal(migration.status,0,migration.stderr??migration.stdout);
+ assert.match(migration.stdout??'',/"applied":14/);
+ assert.match(migration.stdout??'',/"skipped":35/);
+ const migratedHistory=await history(restored);
+ assert.equal(migratedHistory.length,49);
+ assert.deepEqual(migratedHistory.slice(0,35),
+   await history(pos),'previous ledger checksum/filenames changed');
+ for(const file of renamed){
+   const found=migratedHistory.find(x=>x.filename===file);
+   assert.equal(found?.checksum,digest(mergedSQL.get(file)));
+ }
+ pass('actual migrate.ts upgrades restored POSNEXT 039 with exactly 14 Dealer 040–053');
+ const repeat=migrator('posnext_restore_cp80');
+ assert.equal(repeat.status,0,repeat.stderr??repeat.stdout);
+ assert.match(repeat.stdout??'',/"applied":0/);
+ assert.match(repeat.stdout??'',/"skipped":49/);
+ pass('actual migrator replay 0 applied / 49 skipped, original ledger preserved');
+ const app=await connect('posnext_restore_cp80','ozzyl_app',appPassword);
+ const privileges=await app.query(`SELECT
+ has_table_privilege(current_user,'public.purchase_receipts','SELECT') AS retail_read,
+ has_table_privilege(current_user,'public.dealers','SELECT') AS dealer_read,
+ has_table_privilege(current_user,'public.saas_settlement_evidence_submissions','UPDATE') AS evidence_edit,
+ has_table_privilege(current_user,'public.saas_settlement_evidence_review_actions','DELETE') AS review_delete`);
+ assert.equal(privileges.rows[0].retail_read,true);
+ assert.equal(privileges.rows[0].dealer_read,true);
+ assert.equal(privileges.rows[0].evidence_edit,false);
+ assert.equal(privileges.rows[0].review_delete,false);
+ pass('both POSNEXT purchase and Dealer tables coexist, least-privilege app role survives');
+ const finalFingerprint=await canaryHash(restored);
+ const expectedFinal=await schemaDigest(restored);
+ copyDB('posnext_restore_cp80','combined_restored_cp80','post-upgrade.dump');
+ const recovered=await connect('combined_restored_cp80');
+ assert.equal(await canaryHash(recovered),finalFingerprint);
+ assert.equal(await schemaDigest(recovered),expectedFinal);
+ pass('actual upgraded POSNEXT+Dealer pg_dump/restore preserves 49 ledger, rows, schema');
+
+ await createDB('fresh_combined_cp80');
+ const fresh=await seedHistory('fresh_combined_cp80',MIGRATION_FILES,mergedSQL);
+ assert.equal((await history(fresh)).length,49);
+ assert.equal(await schemaDigest(fresh),expectedFinal);
+ pass('fresh full 49-migration schema structurally matches 035+14 upgrade');
+
+ await createDB('legacy_dealer_cp80');
+ const legacy=await seedHistory('legacy_dealer_cp80',dealer,originalDealerSQL);
+ const legacyHash=await canaryHash(legacy);
+ const blocked=migrator('legacy_dealer_cp80');
+ assert.notEqual(blocked.status,0,'legacy Dealer-only lineage MUST be blocked');
+ assert.match(blocked.stderr??'',
+   /MIGRATION_NAMESPACE_CONFLICT|Incompatible migration 032/);
+ assert.equal(await canaryHash(legacy),legacyHash);
+ pass('actual migrator refuses old Dealer 032–045 ledger without any DDL or canary mutation');
+
+ const finalRole=await connect('combined_restored_cp80','ozzyl_app',appPassword);
+ const perms=await finalRole.query(`SELECT
+ has_table_privilege(current_user,'public.purchase_supplier_payments','SELECT') AS pos_payments_read,
+ has_table_privilege(current_user,'public.saas_manual_collection_receipts','SELECT') AS dealer_receipts_read,
+ has_table_privilege(current_user,'public.saas_provider_settlement_certificates','INSERT') AS forge_provider`);
+ assert.equal(perms.rows[0].pos_payments_read,true);
+ assert.equal(perms.rows[0].dealer_receipts_read,true);
+ assert.equal(perms.rows[0].forge_provider,false);
+ pass('restored combined SQL retains POSNEXT AP + Dealer finance source restrictions');
+ console.log(JSON.stringify({
+  status:'CP80_COMBINED_PG18_STAGED_PASS',
+  checks:passCount,pinnedMain,pinnedDealer:dealerSource,
+  posnextOriginalMigrations:35,dealerAppended:14,combinedTotal:49,
+  forwardOnly:true,retainedPOSLedger:true,existingDealerOnlyUpgradeBlocked:true,
+  upgradedPostgresRestore:true,freshSchemaParity:true,
+  realBankAuthenticated:false,earningsPosted:false,productionGO:false
+ }));
+}finally{
+ for(const client of clients.reverse())await client.end().catch(()=>{});
+ if(created){
+   const own=spawnSync('docker',['inspect','--format',
+     '{{index .Config.Labels "ozzyl.qa"}}',container],
+     {encoding:'utf8',timeout:7000});
+   if(own.status===0&&own.stdout.trim()==='cp80-combined-disposable')
+     spawnSync('docker',['rm','-f','-v',container],
+       {encoding:'utf8',timeout:20000});
+   else console.error('[CP80 PG18] manual label check required for cleanup');
+ }
+}
