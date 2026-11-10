@@ -8,8 +8,11 @@ const routes=readFileSync(new URL('../src/retail/cash-refund-payout-routes.ts',i
 const db=readFileSync(new URL('../src/db.ts',import.meta.url),'utf8');
 
 test('G03 038 adds after 037 without rewriting canonical 031',()=>{
-  assert.equal(MIGRATION_FILES.at(-1),'038_physical_cash_refund_evidence.sql');
-  assert.equal(MIGRATION_FILES.at(-2),'037_cash_drawer_source_guard.sql');
+  const cashRefundIndex=MIGRATION_FILES.indexOf('038_physical_cash_refund_evidence.sql');
+  assert.ok(cashRefundIndex>0,'038 migration must exist in the canonical manifest');
+  assert.equal(MIGRATION_FILES[cashRefundIndex-1],'037_cash_drawer_source_guard.sql');
+  assert.ok(MIGRATION_FILES.indexOf('039_supplier_paid_return_receivables.sql')>cashRefundIndex,
+    '039 must remain a forward-only migration after 038');
   assert.equal(MIGRATION_FILES.includes('031_label_print_preferences.sql'),true);
   assert.equal(new Set(MIGRATION_FILES.map(x=>x.slice(0,3))).size,MIGRATION_FILES.length);
 });
