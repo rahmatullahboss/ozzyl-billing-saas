@@ -1,19 +1,20 @@
 import React,{useEffect,useState} from 'react';
 import {CalendarClock,CheckCircle2,ChevronRight,Clock3,Mail,ShieldAlert} from 'lucide-react';
 import './subscription-notice.css';
+import {useLanguage} from './i18n.js';
 
 export type SubscribedShop={
   name:string;activeUntil:string;createdAt:string;trialDaysGranted:number;
   subscriptionMode:'FIXED'|'ONGOING';subscriptionKind:'TRIAL'|'MANAGED';
   subscriptionDisabledAt:string|null;
 };
-const bn=(n:number)=>new Intl.NumberFormat('bn-BD').format(n);
-const formatDate=(value:string)=>new Date(value).toLocaleDateString('bn-BD',{timeZone:'Asia/Dhaka',day:'numeric',month:'long',year:'numeric'});
+
 export function subscriptionCanBill(shop:SubscribedShop){
   return !shop.subscriptionDisabledAt&&(shop.subscriptionMode==='ONGOING'||new Date(shop.activeUntil).getTime()>Date.now());
 }
 /** A single-line dashboard shortcut; full details/actions live on the Settings screen. */
 export function SubscriptionStatusChip({shop,onOpenSettings}:{shop:SubscribedShop;onOpenSettings:()=>void}){
+  const {t,number}=useLanguage();
   const [clock,setClock]=useState(Date.now());
   useEffect(()=>{
     const timer=window.setInterval(()=>setClock(Date.now()),60000);
@@ -27,15 +28,17 @@ export function SubscriptionStatusChip({shop,onOpenSettings}:{shop:SubscribedSho
   const expired=!ongoing&&remaining===0;
   const warning=!disabled&&!expired&&!ongoing&&remaining<=7;
   const tone=disabled||expired?'expired':warning?'warning':'active';
-  const label=disabled?'অ্যাক্সেস বন্ধ':expired?'মেয়াদ শেষ':ongoing?'সাবস্ক্রিপশন চলমান':
-    shop.subscriptionKind==='TRIAL'?'ট্রায়াল: '+bn(remaining)+' দিন বাকি':'মেয়াদ: '+bn(remaining)+' দিন বাকি';
+  const label=disabled?t('subscription.disabled'):expired?t('subscription.expired'):ongoing?t('subscription.ongoing'):
+    t(shop.subscriptionKind==='TRIAL'?'subscription.trialRemaining':'subscription.termRemaining')+' '+number(remaining)+' '+t('subscription.daysLeft');
   const Icon=disabled||expired?ShieldAlert:warning?Clock3:CheckCircle2;
   return <button type="button" className={'dashboard-subscription-chip subscription-chip-'+tone}
-    aria-label={'সাবস্ক্রিপশন অবস্থা: '+label+'। বিস্তারিত সেটিংসে দেখুন'} onClick={onOpenSettings}>
+    aria-label={t('subscription.status')+': '+label+'. '+t('subscription.showDetails')} onClick={onOpenSettings}>
     <Icon size={16} aria-hidden="true"/><span>{label}</span><ChevronRight size={15} aria-hidden="true"/>
   </button>;
 }
 export function SubscriptionNotice({shop}:{shop:SubscribedShop}){
+  const {t,number,language}=useLanguage();
+  const formatDate=(value:string)=>new Date(value).toLocaleDateString(language==='bn'?'bn-BD':'en-BD',{timeZone:'Asia/Dhaka',day:'numeric',month:'long',year:'numeric'});
   const [clock,setClock]=useState(Date.now());
   const [contact,setContact]=useState('contact@ozzyl.com');
   useEffect(()=>{
@@ -58,26 +61,20 @@ export function SubscriptionNotice({shop}:{shop:SubscribedShop}){
   const expired=!ongoing&&until<=clock;
   const urgent=!disabled&&!ongoing&&!expired&&remaining<=7;
   const tone=(disabled||expired)?'expired':urgent?'warning':ongoing?'ongoing':'trial';
-  const title=disabled?'দোকানের অ্যাক্সেস সাময়িক বন্ধ':
-    ongoing?'আপনার সাবস্ক্রিপশন চলমান':
-    expired?(shop.subscriptionKind==='TRIAL'?'আপনার ফ্রি ট্রায়াল শেষ হয়েছে':'আপনার সাবস্ক্রিপশনের মেয়াদ শেষ হয়েছে'):
-    urgent?(shop.subscriptionKind==='TRIAL'?'ট্রায়াল শেষ হতে যাচ্ছে':'সাবস্ক্রিপশন শেষ হতে যাচ্ছে'):
-    shop.subscriptionKind==='TRIAL'?'ফ্রি ট্রায়াল চলছে':'সাবস্ক্রিপশন সক্রিয়';
-  const details=disabled?'Admin আবার চালু না করা পর্যন্ত নতুন বিল তৈরি করা যাবে না। পুরোনো তথ্য নিরাপদ আছে।':
-    ongoing?'Admin বন্ধ না করা পর্যন্ত বিলিং চালু থাকবে। এটি স্বয়ংক্রিয় পেমেন্ট কাটার ব্যবস্থা নয়।':
-    expired?'নতুন বিল তৈরি বন্ধ আছে। সাবস্ক্রিপশন চালু করতে পেমেন্ট/অনুমোদনের জন্য Admin-এর সঙ্গে যোগাযোগ করুন।':
-    `${bn(remaining)} দিন বাকি · শেষ হবে ${formatDate(shop.activeUntil)} · ব্যবহার করছেন ${bn(used)} দিন`;
+  const title=t(disabled?'subscription.titleDisabled':ongoing?'subscription.titleOngoing':expired?(shop.subscriptionKind==='TRIAL'?'subscription.titleTrialExpired':'subscription.titleExpired'):urgent?(shop.subscriptionKind==='TRIAL'?'subscription.titleTrialEnding':'subscription.titleEnding'):shop.subscriptionKind==='TRIAL'?'subscription.titleTrialActive':'subscription.titleActive');
+  const details=disabled?t('subscription.descDisabled'):ongoing?t('subscription.descOngoing'):expired?t('subscription.descExpired'):
+    `${number(remaining)} ${t('subscription.daysLeft')} · ${t('subscription.ends')} ${formatDate(shop.activeUntil)} · ${t('subscription.used')} ${number(used)} ${t('subscription.days')}`;
   const Icon=disabled||expired?ShieldAlert:ongoing?CheckCircle2:urgent?Clock3:CalendarClock;
-  return <section className={'subscription-notice subscription-'+tone} role={disabled||expired||urgent?'alert':'status'} aria-label="সাবস্ক্রিপশন অবস্থা">
+  return <section className={'subscription-notice subscription-'+tone} role={disabled||expired||urgent?'alert':'status'} aria-label={t('subscription.status')}>
     <span className="subscription-icon"><Icon size={23}/></span>
     <div className="subscription-copy"><strong>{title}</strong><p>{details}</p>
       {!disabled&&!ongoing&&!expired&&shop.subscriptionKind==='TRIAL'&&
-        <span className="subscription-progress" role="progressbar" aria-label="ট্রায়ালের ব্যবহৃত সময়" aria-valuenow={Math.min(100,Math.round((used/Math.max(1,shop.trialDaysGranted))*100))} aria-valuemin={0} aria-valuemax={100}>
+        <span className="subscription-progress" role="progressbar" aria-label={t('subscription.trialProgress')} aria-valuenow={Math.min(100,Math.round((used/Math.max(1,shop.trialDaysGranted))*100))} aria-valuemin={0} aria-valuemax={100}>
           <i style={{width:Math.min(100,Math.round((used/Math.max(1,shop.trialDaysGranted))*100))+'%'}}/>
         </span>}
     </div>
     {(disabled||expired||urgent)&&<a className="subscription-contact" href={'mailto:'+contact+'?subject='+encodeURIComponent('Ozzyl Billing subscription — '+shop.name)}>
-      <Mail size={17}/> Admin-এর সঙ্গে যোগাযোগ
+      <Mail size={17}/> {t('subscription.contact')}
     </a>}
   </section>;
 }
