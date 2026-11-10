@@ -8,7 +8,7 @@ export function PlatformOnlyApp({name,onLogout}:{name:string;onLogout:()=>void})
   const {t}=useLanguage();
   return <div className="app platform-only">
     <aside className="sidebar">
-      <div className="brand"><span className="brandmark">O</span><div><strong>OZZYL</strong><small>BILLING</small></div></div>
+      <div className="brand"><img className="ozzyl-brand-icon" src="/branding/ozzyl-icon.svg" width="42" height="42" alt="" /><div><strong>OZZYL</strong><small>BILLING</small></div></div>
       <div className="store-label">{t('platform.eyebrow')}</div>
       <nav><button className="active"><Shield size={18}/> {t('platform.title')}</button></nav>
       <div className="sidebar-bottom"><span><Shield size={15}/>PLATFORM ADMIN</span>
