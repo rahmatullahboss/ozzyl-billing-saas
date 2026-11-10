@@ -22,7 +22,7 @@
 | G08 | P1 | Product variants (size/color); stock by SKU variant; barcode and return support | OPEN | 8 |
 | G09 | P1 | Batch/lot, expiry/FEFO and expiration hold; pharmacy/food-specific fields and access | OPEN | 9 |
 | G10 | P1 | Actual item exchange, price difference and original-return snapshot, one atomic compensating transaction | OPEN | 10 |
-| G11 | P1 (M0/P0 preconditions) | Optional Customer Marketing & Loyalty: seasonal/new-product campaigns, official WhatsApp/SMS messaging with verified consent, coupon issuance/redemption, wholesale tiers, points/membership/referral, automation and outcome analytics; **15 tracked slices** | NOT LIVE: RI-03/RI-07 preparatory branches only; see 2026-11-10 G11 addendum | 11 |
+| G11 | P1 (M0/P0 preconditions) | Optional Customer Marketing & Loyalty: seasonal/new-product campaigns, official WhatsApp/SMS messaging with verified consent, coupon issuance/redemption, wholesale tiers, points/membership/referral, automation and outcome analytics; **15 tracked slices** | NOT LIVE: RI-03/RI-07 and G11-04 pure coupon quote branches; no campaign or redemption | 11 |
 | G12 | P1 | Persistent multi-device draft cart; expiration, ownership, price and stock revalidation; draft is NOT payment/reservation | OPEN | 12 |
 | G13 | P1 | Integrated payment settlement/import and payout reconciliation for supported providers; no false verification | OPEN | 13 |
 | G14 | P1 | Dashboard: fast/slow moving, dead stock, contribution margin, reorder suggestions; only evidence-backed unit-costs | PARTIAL (simple sales/stock analytics) | 14 |
@@ -89,9 +89,9 @@ The owner-requested capabilities now explicitly tracked:
 - **Customer segments/measurement:** repeat, one-time, top and inactive groups, send history/delivery/failed/provider cost and actual coupon conversion; no invented engagement (G11-01, 06, 14).
 - **Consent/privacy:** separate WhatsApp/SMS/EMAIL affirmative consent, revocation, unsubscribe/STOP, account-verified source, quiet hours, frequency/cost caps and audit (G11-02, 09).
 
-**Evidence at this addendum:** Existing customer CRUD + purchase history + manual billing discount are LIVE. RI-03 Customer Intelligence has an A00 QA candidate but is NOT live. RI-07 consent is developer-tested *unregistered core* with no SQL events or sender. Official WA/SMS gateway, coupon checkout, loyalty, customer membership, referral, automated campaigns and their delivery evidence have NOT been implemented/deployed.
+**Evidence at this addendum:** Existing customer CRUD + purchase history + manual billing discount are LIVE. RI-03 Customer Intelligence has an A00 QA candidate but is NOT live. RI-07 consent is developer-tested *unregistered core* with no SQL events or sender. G11-04 pure coupon quote is independently 16/16 tested at task/g11-coupon-quote-contract-20261110; NO schema/redemption/checkout. Official WA/SMS gateway, coupon checkout, loyalty, customer membership, referral, automated campaigns and their delivery evidence have NOT been implemented/deployed.
 
-**G11 count:** 0/15 live; 2/15 code/QA in progress; 13/15 not started. The P0 prerequisites are verified consent and customer segments; there is **no outbound message** before both sender compliance and recipient eligibility pass.
+**G11 count after 2026-11-10 coupon slice:** 0/15 live; **3/15 code/QA partially started** (RI-03, RI-07, quote-only G11-04); **12/15 not started**. Coupon *redemption* remains NOT started. The P0 prerequisites are verified consent and customer segments; there is **no outbound message** before both sender compliance and recipient eligibility pass.
 
 ## 9. Current full gap progress audit (2026-11-10)
 
@@ -101,7 +101,7 @@ The table in Section 1 is an **immutable 2026-11-09 baseline**, not a reliable c
 |---|---|---:|
 | Core software delivered in production; merchant device UAT separate | G01, G03, G04, G05 | **4** |
 | Partly live/software ready but broader acceptance open | G02, G14, G17, G20 | **4** |
-| Source branch/QA implementation started, **not live** | G06 (RI-05), G11 (RI-03/RI-07; campaign not built) | **2** |
+| Source branch/QA implementation started, **not live** | G06 (RI-05), G11 (RI-03/RI-07 and coupon quote only; campaign not built) | **2** |
 | Open or regulatory activation explicitly OFF | G07, G08, G09, G10, G12, G13, G15, G16, G18, G19 | **10** |
 | **Total** | G01–G20 | **20** |
 
