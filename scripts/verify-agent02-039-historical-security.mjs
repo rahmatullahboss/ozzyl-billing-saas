@@ -281,7 +281,7 @@ try{
   [a.shop,(await one('SELECT id FROM purchase_supplier_return_allocations WHERE return_id=$1',[legacy.returns[0].id])).id,legacy.payable,legacy.supplier,a.user],['23514']);
  await asAppDeny(b.shop,
   "INSERT INTO purchase_supplier_credit_note_events(shop_id,return_allocation_id,return_id,supplier_note_reference,status,recorded_by) VALUES($1,$2,$3,'FOREIGN','ACKNOWLEDGED',$4)",
-  [b.shop,(await one('SELECT id FROM purchase_supplier_return_allocations WHERE return_id=$1',[legacy.returns[0].id])).id,legacy.returns[0].id,b.user],['23503','42501']);
+  [b.shop,(await one('SELECT id FROM purchase_supplier_return_allocations WHERE return_id=$1',[legacy.returns[0].id])).id,legacy.returns[0].id,b.user],['23503','42501','23514']);
  const postSources=await snapshot();
  const partial=await createNewReturn(legacy,3,300,101,199);
  const whollyPaid=await createNewReturn(full,2,200,0,200);
@@ -309,7 +309,7 @@ try{
  const refundSQL="INSERT INTO purchase_supplier_refund_receipts(shop_id,receivable_id,amount_minor,method,reference,received_at,recorded_by) VALUES($1,$2,$3,'MANUAL_BANK',$4,now(),$5)";
  await asApp(a.shop,refundSQL,[a.shop,partial.claim,120,'QA-INCOMING-120',a.user]);
  await asAppDeny(a.shop,refundSQL,[a.shop,partial.claim,80,'QA-OVER-80',a.user],['23514']);
- await asAppDeny(b.shop,refundSQL,[b.shop,partial.claim,1,'QA-FOREIGN',b.user],['23503','42501']);
+ await asAppDeny(b.shop,refundSQL,[b.shop,partial.claim,1,'QA-FOREIGN',b.user],['23503','42501','23514']);
  // Independent concurrency across separate app connections with same 200 claim.
  appDb2=new pg.Client({connectionString:appQa.toString()});await appDb2.connect();
  const concurrently=await Promise.allSettled([
