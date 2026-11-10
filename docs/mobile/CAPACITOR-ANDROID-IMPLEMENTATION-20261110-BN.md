@@ -69,4 +69,12 @@ APK (local internal QA): `android/app/build/outputs/apk/debug/app-debug.apk`। 
 - Fastify/PostgreSQL 18-এ `OZZYL_A01_KIND=native OZZYL_A01_START=5 OZZYL_A01_END=5` disposable migration+auth/billing batch **৩/৩ PASS** এবং test database ও temporary login cleanup PASS। **এই server test এবং Android synthetic HTTPS test এখনো একই end-to-end authenticated flow নয়**।
 - TypeScript, native API/printer unit, Android debug APK compilation, mobile release preflight এবং npm production dependency audit PASS; live DB/server untouched।
 
-**বাকি:** একই isolated Fastify QA server থেকে Android app-এ সত্যিকারের verified user login/logout/restart, cashier billing/idempotency এবং cross-tenant checks চালানো; এরপর physically paired POS58/POS80/38mm hardware, private media/exports ও Play Store release governance।
+**বাকি:** Android UI-তে সম্পূর্ণ login→checkout interaction, physically paired POS58/POS80/38mm hardware, private media/exports, password-reset/deep links ও Play Store release governance।
+
+## Android P3 — আসল Fastify/PostgreSQL + Emulator Network E2E (১০ নভেম্বর)
+
+- নতুন `npm run mobile:android:qa:fastify` runner শুধুমাত্র local `127.0.0.1:55492/ozzyl_billing` QA PG18 endpoint অনুমোদন করে। প্রতি run-এ random disposable database, তিনটি Argon2 verified QA identity (দুই Owner, এক Cashier), দুইটি shop ও temporary 1-day TLS certificate তৈরি করে। Android emulator-এ `adb reverse` দিয়ে loopback-only HTTPS proxy-তে production `OzzylNativeHttpTransport` class চালানো হয়; test-only trust anchor APK-তে স্থায়ীভাবে যোগ করা হয় না।
+- Android instrumentation আসল Fastify API-তে verified login 200 → `/api/me` 200 → নতুন transport থেকে persisted session 200 → Owner bill 201 → একই key replay 200 (same invoice ID) → mismatch 409 → Owner receipt 200 → shop B access 403 → logout → 401 পরীক্ষা করেছে।
+- দ্বিতীয় Owner-এর cross-tenant receipt 403; Cashier অন্যের invoice 404, নিজস্ব invoice 201, replay 200, Owner-only report 403, own today report 200, logout-এর পর 401। সব HTTP calls Emulator-এর Android Java network/HttpOnly CookieManager দিয়ে সম্পন্ন; fake Fastify response নয়।
+- PG18-এ final assert: **দুইটি বাস্তব QA invoice**; replay-এর কারণে কোনো duplicate invoice হয়নি। `ANDROID_REAL_FASTIFY_QA_PASS` ১/১ এবং migrations PASS; `DROP_QA_DB` PASS, TLS key/certificate ও ADB reverse cleanup। Production PostgreSQL, website ও merchant account অপরিবর্তিত।
+- **সীমা:** এটি Android native transport ↔ আসল Fastify/PG18 E2E। Android-এর React screen থেকে login ও cashier checkout-এ tap/input দিয়ে পূর্ণ UI E2E নয়। বাস্তব Bluetooth printer, private media এবং Play Store signing আলাদা acceptance-এর বিষয়।
