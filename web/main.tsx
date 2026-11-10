@@ -205,6 +205,11 @@ function App(){
   },[shop?.id]);
   async function updateWalkInAllowed(enabled:boolean){
     if(!shop||!owner||busy||inFlight.current||walkInPolicySaving||walkInPolicyLoading)return;
+    const previousAllowed=walkInAllowed;
+    const previousSelection=walkIn;
+    // Give the owner immediate checkbox feedback while the shop-scoped API saves.
+    setWalkInAllowed(enabled);
+    if(!enabled)setWalkIn(false);
     setWalkInPolicySaving(true);
     try{
       const state=await api<{enabled:boolean}>('/shops/'+shop.id+'/walk-in-policy',{
@@ -214,8 +219,11 @@ function App(){
       if(!state.enabled)setWalkIn(false);
       setNotice(state.enabled?'Walk-in বিল চালু হয়েছে।':'Walk-in বিল বন্ধ হয়েছে।');
       setError('');
-    }catch(e){setError((e as Error).message);}
-    finally{setWalkInPolicySaving(false);}
+    }catch(e){
+      setWalkInAllowed(previousAllowed);
+      setWalkIn(previousSelection);
+      setError((e as Error).message);
+    }finally{setWalkInPolicySaving(false);}
   }
   useEffect(()=>{
     if(loading||!session)return;
