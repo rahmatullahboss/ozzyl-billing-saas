@@ -4,7 +4,8 @@ import type {AddressInfo} from 'node:net';
 
 let vite: ViteDevServer;
 let base = '';
-test.beforeAll(async () => {
+test.beforeAll(async ({},testInfo) => {
+  if(testInfo.project.name!=='ri07-isolated')return;
   // Isolated component harness: neither production app.ts nor shared UI is edited.
   // Optional path only for scratch QA without a node_modules link; canonical repo needs none.
   const qaDeps = process.env.RI07_QA_NODE_MODULES;
@@ -12,6 +13,7 @@ test.beforeAll(async () => {
     resolve: qaDeps ? {alias: [
       {find: 'react-dom/client', replacement: qaDeps + '/react-dom/client.js'},
       {find: 'react/jsx-runtime', replacement: qaDeps + '/react/jsx-runtime.js'},
+      {find: 'react/jsx-dev-runtime', replacement: qaDeps + '/react/jsx-dev-runtime.js'},
       {find: 'react', replacement: qaDeps + '/react/index.js'}
     ]} : undefined,
     server: {host: '127.0.0.1', port: 0, strictPort: false}});
@@ -22,6 +24,8 @@ test.beforeAll(async () => {
 test.afterAll(async () => { await vite?.close(); });
 
 test('RI07 390px consent UI defaults unchecked, responsive, no external send', async ({page}) => {
+  test.skip(test.info().project.name!=='ri07-isolated',
+    'Standalone component Vite harness uses ri07-consent-panel.config.ts');
   await page.setViewportSize({width: 390, height: 844});
   const external: string[] = [];
   page.on('request', request => {

@@ -82,6 +82,7 @@ export function registerMarketingConsentRoutes(
       } catch (error) { return safeError(reply, error); }
     });
   app.post('/api/shops/:shopId/customers/:customerId/marketing-consent',
+    {config:{rateLimit:{max:20,timeWindow:'1 hour'}}},
     async (request, reply) => {
       try {
         const p = params.parse(request.params);

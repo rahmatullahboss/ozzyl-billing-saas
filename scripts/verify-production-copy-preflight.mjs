@@ -104,6 +104,11 @@ try{
   // then restore ACLs rather than pretending a superuser restore tests app access.
   execute('docker',['exec',container,'psql','-U','ozzyl_owner','-d','ozzyl_billing',
     '-c',"CREATE ROLE ozzyl_app LOGIN PASSWORD '"+pwApp+"' NOSUPERUSER NOBYPASSRLS"]);
+  // Current production archive preserves ACLs for migration 038's NOLOGIN
+  // group executor. PostgreSQL pg_dump omits cluster-global role creation;
+  // recreate that restricted identity only inside the disposable restore.
+  execute('docker',['exec',container,'psql','-U','ozzyl_owner','-d','ozzyl_billing',
+    '-c','CREATE ROLE ozzyl_cash_refund_executor NOLOGIN NOSUPERUSER NOBYPASSRLS']);
   execute('docker',['exec','-i',container,'pg_restore','-U','ozzyl_owner','-d','ozzyl_billing',
     '--no-owner','--exit-on-error'],dump,undefined,90000);
   client=new pg.Client({connectionString:qaEnv.DATABASE_OWNER_URL});
@@ -141,6 +146,26 @@ try{
       'retail_suppliers','purchase_orders','purchase_order_lines')`);
   if(checked.rows[0].count!==23||checked.rows[0].forced!==23)
     throw Error('Production-copy Retail forced RLS incomplete');
+  // New 040–041 tables must retain independent tenant fencing in the
+  // historical restore, not merely pass greenfield empty-database migrations.
+  const addedRls=await client.query(`SELECT relname,relrowsecurity,relforcerowsecurity
+    FROM pg_class WHERE relkind='r' AND relname IN (
+    'marketing_consent_events','cogs_product_valuations',
+    'cogs_opening_evidence','cogs_stock_events') ORDER BY relname`);
+  if(addedRls.rowCount!==4||addedRls.rows.some(r=>!r.relrowsecurity||!r.relforcerowsecurity))
+    throw Error('New Consent/COGS FORCE RLS missing in restored upgrade');
+  const addedGrants=await client.query(`SELECT
+    has_table_privilege('ozzyl_app','marketing_consent_events','DELETE') AS consent_del,
+    has_table_privilege('ozzyl_app','marketing_consent_events','UPDATE') AS consent_upd,
+    has_table_privilege('ozzyl_app','cogs_stock_events','DELETE') AS cogs_del,
+    has_table_privilege('ozzyl_app','cogs_stock_events','UPDATE') AS cogs_upd,
+    has_table_privilege('ozzyl_app','cogs_opening_evidence','UPDATE') AS opening_upd,
+    has_table_privilege('ozzyl_app','marketing_consent_events','INSERT') AS consent_ins,
+    has_table_privilege('ozzyl_app','cogs_opening_evidence','INSERT') AS opening_ins`);
+  const ag=addedGrants.rows[0];
+  if(ag.consent_del||ag.consent_upd||ag.cogs_del||ag.cogs_upd||ag.opening_upd||
+    !ag.consent_ins||!ag.opening_ins)
+    throw Error('Unsafe runtime ACL on restored consent/cost evidence');
   const appRole=await client.query("SELECT rolcanlogin,rolsuper,rolbypassrls FROM pg_roles WHERE rolname='ozzyl_app'");
   if(appRole.rowCount!==1||!appRole.rows[0].rolcanlogin||appRole.rows[0].rolsuper||appRole.rows[0].rolbypassrls)
     throw Error('Unsafe app role on restored production copy');
@@ -201,7 +226,8 @@ try{
   console.log(JSON.stringify({
     status:'PASS',source:'fresh encrypted production backup, restored copy only',
     migrationAttempts:2,retainedBaselineMetrics:Object.keys(before).length,
-    forcedRlsTables:checked.rows[0].forced,appRoleLeastPrivilege:true,twoTenantRlsProbe:true,
+    forcedRlsTables:checked.rows[0].forced,addedConsentCogsForcedRls:addedRls.rowCount,
+    addedConsentCogsLeastPrivilege:true,appRoleLeastPrivilege:true,twoTenantRlsProbe:true,
     expenseBalanceIntegrity:true,financeIntegrity,
     originalInvoices:before.invoices?.split(':')[0]??'unknown',
     encryptedArchiveSha256:createHash('sha256').update(ciphertext).digest('hex'),
