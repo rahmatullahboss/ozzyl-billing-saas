@@ -62,6 +62,8 @@ export function HardwareSelfTest({paper}:{paper:PrintPaper}){
       add('h1','OZZYL BILLING');
       add('p',t('device.sampleNotSale'),'center bold');
       add('p',t('device.fontSample'));
+      // An intentional fixed Bengali font specimen is printed in either locale.
+      add('p','কাগজ, কলম, চা, বিস্কুট ১২৩৪৫৬৭৮৯০');
       const rule=()=>{const node=doc.createElement('div');node.className='rule';main.append(node);};
       const line=(name:string,amount:string)=>{const node=doc.createElement('div');node.className='line';
         const a=doc.createElement('span'),b=doc.createElement('span');a.textContent=name;b.textContent=amount;
