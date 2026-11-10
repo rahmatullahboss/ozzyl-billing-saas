@@ -84,7 +84,7 @@ export function renderLabel(item:LabelProduct,o:LabelOptions){
   const geometry=labelFit(item,o);
   if(!geometry.fits)throw Error(geometry.reason);
   const title=o.showTitle?`<div class="product-title">${escapeHtml(item.name)}</div>`:'';
-  const price=o.showPrice?`<div class="product-price">৳${(item.unitPriceMinor/100).toFixed(2)}${item.unitCode&&item.unitCode!=='PCS'?' / '+escapeHtml(UNIT_LABEL[item.unitCode]):''}</div>`:'';
+  const price=o.showPrice?`<div class="product-price">Tk ${(item.unitPriceMinor/100).toFixed(2)}${item.unitCode&&item.unitCode!=='PCS'?' / '+escapeHtml(UNIT_LABEL[item.unitCode]):''}</div>`:'';
   const sku=o.showSku&&item.sku?`<div class="product-sku">SKU: ${escapeHtml(item.sku)}</div>`:'';
   return `<div class="label">${title}<div class="symbol" style="height:${geometry.heightMm.toFixed(3)}mm;width:${geometry.widthMm.toFixed(3)}mm">${geometry.svg}</div><div class="human-code">${escapeHtml(item.barcodeCode)}</div>${sku}${price}</div>`;
 }
