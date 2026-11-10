@@ -16,7 +16,8 @@ function validProvenance(event: MarketingConsentEvent, scope: MarketingScope): b
     if (event.source !== 'VERIFIED_CUSTOMER_ACTION' ||
         !event.actor.verificationRef?.trim() || event.actor.id !== scope.customerId) return false;
   } else return false;
-  if (event.decision !== 'OPT_IN' && event.decision !== 'REVOKE') return false;
+  if (event.decision !== 'OPT_IN' && event.decision !== 'REVOKE' && event.decision !== 'UNSUBSCRIBE') return false;
+  if (event.decision === 'UNSUBSCRIBE' && event.actor.kind !== 'VERIFIED_CUSTOMER') return false;
   const notice = marketingNotice(scope.channel, scope.purpose);
   return event.noticeVersion === notice.version && event.noticeText === notice.text;
 }
@@ -32,7 +33,7 @@ export function evaluateMarketingConsent(timeline: MarketingConsentTimeline): Ma
   const notice = marketingNotice(timeline.scope.channel, timeline.scope.purpose);
   const base = {
     channel: timeline.scope.channel, purpose: timeline.scope.purpose,
-    revision: null, lastChangedAt: null, lastSource: null, lastActorKind: null,
+    revision: null, lastChangedAt: null, lastSource: null, lastDecision: null, lastActorKind: null,
     noticeVersion: notice.version, noticeText: notice.text
   } as const;
   if (!timeline.customerActive) return {...base, eligible: false, status: 'ARCHIVED'};
@@ -65,7 +66,7 @@ export function evaluateMarketingConsent(timeline: MarketingConsentTimeline): Ma
     eligible: last.decision === 'OPT_IN',
     status: last.decision === 'OPT_IN' ? 'OPTED_IN' : 'REVOKED',
     revision: last.revision, lastChangedAt: last.recordedAt,
-    lastSource: last.source, lastActorKind: last.actor.kind
+    lastSource: last.source, lastDecision: last.decision, lastActorKind: last.actor.kind
   };
 }
 
