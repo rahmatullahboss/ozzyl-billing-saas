@@ -41,9 +41,10 @@ test('A00 RI03 real PostgreSQL 18: adjusted customer spending, archived, zero, R
   await admin.query('CREATE DATABASE "'+name+'"');created=true;
   owner=new pg.Client({connectionString:qaOwner.toString()});await owner.connect();
   const {MIGRATION_FILES}=await import('../src/migration-manifest.js');
-  assert.equal(MIGRATION_FILES.length,37);
-  assert.equal(MIGRATION_FILES.at(-2),'040_marketing_consent_events.sql');
-  assert.equal(MIGRATION_FILES.at(-1),'041_cogs_evidence_sidecar.sql');
+  assert.equal(MIGRATION_FILES.length,51);
+  assert.equal(MIGRATION_FILES.at(-3),'053_saas_provider_auth_risk_readiness.sql');
+  assert.equal(MIGRATION_FILES.at(-2),'054_marketing_consent_events.sql');
+  assert.equal(MIGRATION_FILES.at(-1),'055_cogs_evidence_sidecar.sql');
   for(const f of MIGRATION_FILES)await owner.query(await readFile(new URL('../sql/'+f,import.meta.url),'utf8'));
   const [ownerA,ownerB,cashier,shopA,shopB,repeat,once,zero,archived,buyerB]=
     Array.from({length:10},()=>randomUUID());

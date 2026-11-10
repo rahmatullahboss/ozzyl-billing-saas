@@ -67,6 +67,7 @@ export function LandingPage() {
           <a href="#features">ফিচার</a>
           <a href="#how-it-works">যেভাবে কাজ করে</a>
           <a href="#faq">সাধারণ প্রশ্ন</a>
+          <a href="/dealers">ডিলার প্রোগ্রাম</a>
         </nav>
         <div className="lp-header-actions">
           <a className="lp-login" href="/login">লগইন</a>
@@ -85,6 +86,7 @@ export function LandingPage() {
             <div className="lp-hero-actions">
               <a href="/signup#signup" className="lp-button lp-button-solid lp-button-large">{trial} দিন ফ্রি শুরু করুন <ArrowRight size={19}/></a>
               <a href="/login" className="lp-button lp-button-outline lp-button-large">আমার অ্যাকাউন্টে লগইন</a>
+              <a href="/dealers" className="lp-button lp-button-outline lp-button-large">ডিলার প্রোগ্রাম জানুন</a>
             </div>
             <div className="lp-trust-line">
               <span><CheckCircle2 size={17}/> ইমেইল দিয়ে শুরু</span>
@@ -201,7 +203,7 @@ export function LandingPage() {
             <details><summary>ফ্রি ট্রায়াল কত দিন?</summary><p>নতুন দোকান রেজিস্ট্রেশন করলে {trial} দিনের ট্রায়াল পাবেন। ইমেইল যাচাই করে ব্যবহার শুরু করতে হবে।</p></details>
             <details><summary>মোবাইল থেকে বিল করা যাবে?</summary><p>হ্যাঁ। Ozzyl Billing-এর ওয়েব ইন্টারফেস মোবাইল ও কম্পিউটার থেকে ব্যবহার করার জন্য তৈরি।</p></details>
             <details><summary>ক্যাশিয়ার কি সব বিক্রির রিপোর্ট দেখতে পারবে?</summary><p>না। ক্যাশিয়ার শুধু নিজের অনুমোদিত বিল ও আজকের সীমিত হিসাব দেখতে পারবে। সম্পূর্ণ রিপোর্ট দোকানের মালিকের জন্য।</p></details>
-            <details><summary>এখানে স্টক ও অটোমেটিক পেমেন্ট আছে?</summary><p>বর্তমান সংস্করণটি বিলিং ও বিক্রির হিসাবের জন্য। স্টক ম্যানেজমেন্ট বা অনলাইন পেমেন্ট স্বয়ংক্রিয় যাচাই এখন অন্তর্ভুক্ত নয়।</p></details>
+            <details><summary>স্টক, বারকোড ও অটোমেটিক পেমেন্ট আছে?</summary><p>ঐচ্ছিক পিস-ভিত্তিক স্টক ট্র্যাকিং, বারকোড স্ক্যান ও Code 128/QR লেবেল প্রিন্টের ব্যবস্থা আছে। স্ক্যানার বা প্রিন্টার ছাড়াও হাতে পণ্য যোগ করে বিল করা যায়। অনলাইন পেমেন্টের স্বয়ংক্রিয় যাচাই এখনো চালু হয়নি।</p></details>
           </div>
         </div>
       </section>
@@ -218,7 +220,7 @@ export function LandingPage() {
       <div className="lp-container lp-footer-main">
         <a href="/" className="lp-logo" aria-label="Ozzyl Billing হোম"><span className="lp-logo-icon">O</span><span><strong>OZZYL</strong><small>BILLING</small></span></a>
         <p>দৈনন্দিন বিলিং ও বিক্রির হিসাবের সহজ সফটওয়্যার। সাধারণ রসিদকে NBR-অনুমোদিত VAT/EFD চালান হিসেবে বিবেচনা করবেন না।</p>
-        <div className="lp-footer-links"><a href="#features">ফিচার</a><a href="#faq">FAQ</a><a href="/login">লগইন</a></div>
+        <div className="lp-footer-links"><a href="#features">ফিচার</a><a href="#faq">FAQ</a><a href="/dealers">ডিলার প্রোগ্রাম</a><a href="/login">লগইন</a></div>
       </div>
       <div className="lp-container lp-footer-bottom"><span>© {new Date().getFullYear()} Ozzyl Billing. সর্বস্বত্ব সংরক্ষিত।</span><span>Made for everyday business</span></div>
     </footer>
