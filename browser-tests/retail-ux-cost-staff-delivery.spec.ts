@@ -36,6 +36,9 @@ test('owner: cost + stock same product save, compact staff, owner permissions in
   await page.getByLabel('প্রাথমিক স্টক').fill('24');
   await page.getByRole('button',{name:'পণ্য সেভ করুন'}).click();
   await expect(page.getByText('পণ্য সেভ হয়েছে; এখন বিলে ব্যবহার করা যাবে।')).toBeVisible();
+  await expect(page.locator('.pi-panel')).toBeVisible();
+  await expect(page.locator('.pi-panel')).toContainText('Retail Cost QA');
+  await expect(page.locator('.pi-panel')).toContainText('Reorder preview');
   const product=await page.evaluate(async()=>{
     const me=await fetch('/api/me').then(r=>r.json());
     const list=await fetch('/api/shops/'+me.shops[0].id+'/products').then(r=>r.json());

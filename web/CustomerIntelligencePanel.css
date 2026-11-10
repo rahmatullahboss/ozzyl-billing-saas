@@ -1,0 +1,40 @@
+/* RI-03: isolated Owner Customer Management embed; no global selector overrides. */
+.ci-panel{min-width:0;display:grid;gap:12px;margin-top:18px}
+.ci-panel h2{font-size:1.18rem;margin:0 0 4px}
+.ci-heading p,.ci-explanation,.ci-footer{margin:0;color:var(--muted,#64748b);font-size:.84rem;line-height:1.5}
+.ci-filters{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.ci-filter-group{display:flex;flex-wrap:wrap;gap:6px}
+.ci-filter-group button{background:transparent;border:1px solid #cbd5e1;border-radius:8px;padding:7px 10px;cursor:pointer;font:inherit;font-size:.82rem}
+.ci-filter-group button.ci-selected{background:#153b68;color:white;border-color:#153b68}
+.ci-filter-group button:focus-visible,.ci-pagination button:focus-visible,.ci-window select:focus-visible{outline:3px solid #38bdf8;outline-offset:2px}
+.ci-window{display:flex;align-items:center;gap:6px;font-size:.82rem}
+.ci-window select{min-height:36px;border:1px solid #cbd5e1;border-radius:8px;padding:4px}
+.ci-explanation{background:#f8fafc;padding:8px 10px;border-radius:8px}
+.ci-count{font-size:.8rem;font-weight:600}
+.ci-list{display:grid;gap:8px;min-width:0}
+.ci-customer{border:1px solid #e2e8f0;border-radius:10px;padding:10px;min-width:0}
+.ci-title{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.ci-title strong{overflow-wrap:anywhere}
+.ci-rank{font-size:.82rem;color:#475569;font-weight:650}
+.ci-archived{font-size:.72rem;border:1px solid #d97706;color:#92400e;border-radius:8px;padding:2px 6px}
+.ci-numbers{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:9px}
+.ci-numbers>span{font-size:.77rem;color:#64748b;min-width:0}
+.ci-numbers strong{display:block;font-size:.94rem;color:#0f172a;overflow-wrap:anywhere;margin-top:2px}
+.ci-dates{display:flex;gap:12px;flex-wrap:wrap;color:#64748b;font-size:.76rem;margin-top:7px}
+.ci-message{padding:10px;border:1px dashed #cbd5e1;border-radius:8px;font-size:.85rem;margin:0}
+.ci-warning{border-style:solid;border-color:#d97706;background:#fffbeb}
+.ci-error{border-color:#dc2626;color:#b91c1c}
+.ci-pagination{display:flex;justify-content:flex-end;gap:7px}
+.ci-pagination button{min-height:34px}
+.ci-footer{display:block}
+@media(max-width:430px){
+  .ci-panel{padding:10px;gap:10px}
+  .ci-filters{display:grid;gap:9px}
+  .ci-filter-group{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .ci-filter-group button{font-size:.78rem;min-width:0;padding:7px 3px}
+  .ci-window{justify-content:space-between}
+  .ci-numbers{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .ci-customer{padding:9px}
+  .ci-title{font-size:.9rem}
+  .ci-dates{gap:3px;flex-direction:column}
+}

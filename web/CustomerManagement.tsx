@@ -4,6 +4,7 @@ import {formatBDT} from '../src/money.js';
 import {createCustomer,editCustomer,emptyCustomer,findCustomers,fromCustomer,loadCustomer,validCustomer,
   type Customer,type CustomerDetail,type CustomerDraft} from './customer-api.js';
 import './customer-management.css';
+import {CustomerIntelligencePanel} from './CustomerIntelligencePanel.js';
 
 export function CustomerManagement({shopId,owner,onStartBill}:{shopId:string;owner:boolean;onStartBill?:(customer:Customer)=>void}){
   const [q,setQ]=useState('');
@@ -135,5 +136,6 @@ export function CustomerManagement({shopId,owner,onStartBill}:{shopId:string;own
         </div>}
       </div>
     </div>
+    {owner&&<CustomerIntelligencePanel shopId={shopId} owner={owner} revision={revision}/>}
   </section>;
 }
