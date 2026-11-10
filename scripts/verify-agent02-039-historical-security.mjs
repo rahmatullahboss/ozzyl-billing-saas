@@ -242,6 +242,15 @@ try{
  assert.equal(replay.success,true,replay.message);
  assert.deepEqual([replay.result.applied,replay.result.skipped,replay.result.ledgerEntries],[0,35,35]);
  assert.deepEqual(await snapshot(),before,'historical table changed after migration');
+ const appliedHistory=await db.query("SELECT filename,checksum FROM schema_migrations WHERE filename=ANY($1::text[])",[Object.keys(DIGEST)]);
+ assert.equal(appliedHistory.rowCount,3);
+ for(const r of appliedHistory.rows)assert.equal(r.checksum,DIGEST[r.filename],'migration ledger checksum '+r.filename);
+ await deny(db,'UPDATE purchase_supplier_return_allocations SET ap_offset_minor=0 WHERE return_id=$1',
+  [legacy.returns[0].id],['23514']);
+ await deny(db,'DELETE FROM purchase_supplier_return_allocations WHERE return_id=$1',
+  [legacy.returns[0].id],['23514']);
+ pass('039_historical_ledger_digests_and_owner_immutable_trigger_rejections',
+  {verifiedDigests:['031','038','039'],ownerUpdateDenied:'23514',ownerDeleteDenied:'23514'});
  const mapping=await db.query("SELECT a.return_id,a.ap_offset_minor::text AS ap,a.receivable_minor::text AS claim,r.credit_minor::text AS credit FROM purchase_supplier_return_allocations a JOIN purchase_supplier_returns r ON r.shop_id=a.shop_id AND r.id=a.return_id ORDER BY a.return_id");
  assert.equal(mapping.rowCount,2);
  for(const r of mapping.rows){assert.equal(r.ap,r.credit);assert.equal(r.claim,'0');}
@@ -308,6 +317,11 @@ try{
  const moneyBefore=await snapshot();
  const refundSQL="INSERT INTO purchase_supplier_refund_receipts(shop_id,receivable_id,amount_minor,method,reference,received_at,recorded_by) VALUES($1,$2,$3,'MANUAL_BANK',$4,now(),$5)";
  await asApp(a.shop,refundSQL,[a.shop,partial.claim,120,'QA-INCOMING-120',a.user]);
+ await deny(db,"UPDATE purchase_supplier_refund_receipts SET amount_minor=119 WHERE receivable_id=$1",
+  [partial.claim],['23514']);
+ await deny(db,"DELETE FROM purchase_supplier_refund_receipts WHERE receivable_id=$1",
+  [partial.claim],['23514']);
+
  await asAppDeny(a.shop,refundSQL,[a.shop,partial.claim,80,'QA-OVER-80',a.user],['23514']);
  await asAppDeny(b.shop,refundSQL,[b.shop,partial.claim,1,'QA-FOREIGN',b.user],['23503','42501','23514']);
  // Independent concurrency across separate app connections with same 200 claim.
