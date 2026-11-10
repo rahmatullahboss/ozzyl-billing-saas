@@ -243,6 +243,10 @@ function App(){
     if(loading||!session)return;
     const activeShop=session.shops.find(s=>s.id===shopId)??session.shops[0];
     if(!activeShop&&!session.isPlatformAdmin)return;
+    // /platform and /platform/dealers have their own authenticated shell.
+    // Never rewrite them to /app/billing or /app/platform after /me refresh.
+    if(session.isPlatformAdmin&&view==='platform'&&
+       /^\/platform(?:\/dealers)?\/?$/.test(window.location.pathname))return;
     const path=appPath(view);
     if(window.location.pathname!==path || window.location.search || window.location.hash){
       window.history.replaceState(null,'',path);

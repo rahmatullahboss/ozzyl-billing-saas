@@ -14,6 +14,15 @@ test('every authenticated view gets a stable same-origin app URL',()=>{
   }
 });
 
+test('dedicated platform routes preserve the platform view for mixed owner/admin',()=>{
+  assert.equal(appViewFromPath('/platform'),'platform');
+  assert.equal(appViewFromPath('/platform/dealers'),'platform');
+  assert.equal(appViewFromPath('/platform/dealers/'),'platform');
+  assert.equal(canOpenAppView(appViewFromPath('/platform')!,'OWNER',true),true);
+  assert.equal(canOpenAppView(appViewFromPath('/platform/dealers')!,'OWNER',false),false);
+  assert.equal(appViewFromPath('/platform/not-authorized'),null);
+});
+
 test('authenticated direct-link authorization respects staff, owner and platform roles',()=>{
   for(const view of ['billing','today','shifts','customers','settings'] as const){
     assert.equal(canOpenAppView(view,'CASHIER',false),true);
