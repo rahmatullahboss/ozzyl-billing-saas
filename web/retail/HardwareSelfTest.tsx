@@ -1,9 +1,11 @@
 import {useState,type KeyboardEvent} from 'react';
 import type {PrintPaper} from '../../shared/print-profile-contract.js';
 import './hardware-self-test.css';
+import {useLanguage} from '../i18n.js';
 
 /** This is intentionally a nonfinancial, browser-only hardware setup aid. */
 export function HardwareSelfTest({paper}:{paper:PrintPaper}){
+  const {t,number}=useLanguage();
   const [input,setInput]=useState('');
   const [counts,setCounts]=useState<number[]>([]);
   const [message,setMessage]=useState('');
@@ -14,12 +16,12 @@ export function HardwareSelfTest({paper}:{paper:PrintPaper}){
     event.preventDefault();
     const code=input.trim();
     if(!code){
-      setMessage('স্ক্যানার থেকে কোড এলে এখানে দেখা যাবে; শেষে Enter পাঠানোর সেটিং চালু করুন।');
+      setMessage(t('device.noCode'));
       return;
     }
     setCounts(prev=>[...prev.slice(-2),code.length]);
     setInput('');
-    setMessage('Enter-সহ একটি কোড ইনপুটে এসেছে। এটি ডিভাইস শনাক্তকরণ নয়—বাস্তব স্ক্যানার দিয়ে পুনরায় যাচাই করুন।');
+    setMessage(t('device.received'));
   }
 
   function printSample(){
@@ -27,13 +29,13 @@ export function HardwareSelfTest({paper}:{paper:PrintPaper}){
     // Open a fully synthetic, independent document. Nothing is fetched or posted.
     const popup=window.open('about:blank','_blank','width=520,height=760');
     if(!popup){
-      setPrinterMessage('ব্রাউজারের pop-up blocker বন্ধ করে আবার চেষ্টা করুন।');
+      setPrinterMessage(t('device.blocked'));
       return;
     }
     try{
       popup.opener=null;
       const doc=popup.document;
-      doc.title='Ozzyl Billing — নমুনা প্রিন্ট পরীক্ষা';
+      doc.title=t('device.sampleTitle');
       const width=paper==='POS58'?'58mm':paper==='POS80'?'80mm':paper==='A5'?'148mm':paper==='A4'?'210mm':'216mm';
       const printPage=paper==='POS58'?'58mm 150mm':paper==='POS80'?'80mm 150mm':paper==='A5'?'A5':paper==='A4'?'A4':'letter';
       const style=doc.createElement('style');
@@ -58,8 +60,8 @@ export function HardwareSelfTest({paper}:{paper:PrintPaper}){
         return node;
       };
       add('h1','OZZYL BILLING');
-      add('p','শুধু প্রিন্টার পরীক্ষা — এটি কোনো আসল বিল নয়','center bold');
-      add('p','বাংলা পরীক্ষা: কাগজ, কলম, চা, বিস্কুট ১২৩৪৫৬৭৮৯০');
+      add('p',t('device.sampleNotSale'),'center bold');
+      add('p',t('device.fontSample'));
       const rule=()=>{const node=doc.createElement('div');node.className='rule';main.append(node);};
       const line=(name:string,amount:string)=>{const node=doc.createElement('div');node.className='line';
         const a=doc.createElement('span'),b=doc.createElement('span');a.textContent=name;b.textContent=amount;
@@ -67,45 +69,45 @@ export function HardwareSelfTest({paper}:{paper:PrintPaper}){
       rule();line('TEST ITEM 1 × 2','৳ 20.00');line('TEST ITEM 2 × 1','৳ 5.00');rule();
       line('TOTAL — SAMPLE ONLY','৳ 25.00');
       add('p','Print width: '+paper+' · Sample / NOT A SALE','center');
-      add('p','✓ বাংলা অক্ষর, প্রান্ত, লেখা ও paper feed যাচাই করুন।','center');
+      add('p','✓ '+t('device.checkPrint'),'center');
       const actions=doc.createElement('div');actions.className='actions';
-      const button=doc.createElement('button');button.type='button';button.textContent='এই নমুনা প্রিন্ট করুন';
+      const button=doc.createElement('button');button.type='button';button.textContent=t('device.printButton');
       button.addEventListener('click',()=>popup.print());
-      const close=doc.createElement('button');close.type='button';close.textContent='বন্ধ করুন';
+      const close=doc.createElement('button');close.type='button';close.textContent=t('device.close');
       close.addEventListener('click',()=>popup.close());
       actions.append(button,close);
       doc.body.replaceChildren(actions,main);
-      setPrinterMessage('নমুনার আলাদা উইন্ডো খোলা হয়েছে। সেখান থেকে প্রিন্ট করুন। কাগজ, বাংলা লেখা ও cutter নিজে যাচাই করতে হবে।');
+      setPrinterMessage(t('device.printOpened'));
     }catch{
       popup.close();
-      setPrinterMessage('নমুনা খোলা যায়নি। ব্রাউজারের pop-up ও print permission পরীক্ষা করুন।');
+      setPrinterMessage(t('device.failed'));
     }
   }
 
-  return <section className="panel pos-device-qa" aria-label="প্রিন্টার ও স্ক্যানার পরীক্ষা">
-    <h2>প্রিন্টার ও বারকোড স্ক্যানার পরীক্ষা</h2>
-    <p>কোনো নতুন বিল, পেমেন্ট বা স্টক পরিবর্তন হবে না। এই পরীক্ষার ফল সার্ভারে সংরক্ষণ করা হয় না।</p>
+  return <section className="panel pos-device-qa" aria-label={t('device.title')}>
+    <h2>{t('device.title')}</h2>
+    <p>{t('device.safe')}</p>
     <div className="pos-device-qa-grid">
       <div className="pos-device-qa-part">
-        <h3>১. বারকোড স্ক্যানার</h3>
-        <p>ইনপুটে ক্লিক করে স্ক্যানার দিয়ে একটি পরীক্ষামূলক বারকোড স্ক্যান করুন। স্ক্যানারের suffix হিসেবে Enter সেট করুন।</p>
-        <label htmlFor="pos-device-scan-input">স্ক্যানারের ইনপুট</label>
+        <h3>{t('device.scanner')}</h3>
+        <p>{t('device.scannerHelp')}</p>
+        <label htmlFor="pos-device-scan-input">{t('device.input')}</label>
         <input id="pos-device-scan-input" autoComplete="off" maxLength={128}
-          placeholder="এখানে স্ক্যান করুন; শেষে Enter" value={input}
+          placeholder={t('device.placeholder')} value={input}
           onChange={event=>setInput(event.target.value)} onKeyDown={scan}/>
         <div className="pos-device-qa-actions">
-          <span role="status">প্রাপ্ত Enter-সহ ইনপুট: {counts.length}</span>
-          <button type="button" className="secondary" onClick={()=>{setCounts([]);setInput('');setMessage('');}}>পরিষ্কার করুন</button>
+          <span role="status">{t('device.scanned')}: {number(counts.length)}</span>
+          <button type="button" className="secondary" onClick={()=>{setCounts([]);setInput('');setMessage('');}}>{t('device.clear')}</button>
         </div>
-        {counts.length>0&&<small>সর্বশেষ ইনপুটের দৈর্ঘ্য: {counts[counts.length-1]} অক্ষর। কোডটি সংরক্ষিত হয়নি।</small>}
+        {counts.length>0&&<small>{t('device.latest')}: {number(counts[counts.length-1])} {t('device.characters')}</small>}
         {message&&<p className="pos-device-qa-status" role="status">{message}</p>}
       </div>
       <div className="pos-device-qa-part">
-        <h3>২. প্রিন্টার</h3>
-        <p>নির্বাচিত কাগজ: <strong>{paper}</strong>। শুধুই নমুনা বাংলা-ইংরেজি লেখা প্রিন্ট করুন; কোনো গ্রাহক বা বিলের তথ্য ব্যবহার হবে না।</p>
-        <button type="button" className="secondary" onClick={printSample}>নমুনা প্রিন্ট উইন্ডো খুলুন</button>
+        <h3>{t('device.printer')}</h3>
+        <p>{t('device.paper')}: <strong>{paper}</strong>. {t('device.printHelp')}</p>
+        <button type="button" className="secondary" onClick={printSample}>{t('device.openPrint')}</button>
         {printerMessage&&<p className="pos-device-qa-status" role="status">{printerMessage}</p>}
-        <small>পরীক্ষার পরে নিজে কাগজের মাপ, বাংলা ফন্ট, লাইন কাটছে কি না, paper feed ও cutter দেখুন। সফটওয়্যার স্বয়ংক্রিয়ভাবে hardware PASS ঘোষণা করে না।</small>
+        <small>{t('device.check')}</small>
       </div>
     </div>
   </section>;
