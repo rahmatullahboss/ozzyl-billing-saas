@@ -17,6 +17,7 @@ import {AccountSettings} from './AccountSettings.js';
 import {LandingPage} from './LandingPage.js';
 import type {ShopProduct,PrintPaper,ReceiptTemplate} from './StoreTools.js';
 const ProductCatalog=React.lazy(async()=>({default:(await import('./StoreTools.js')).ProductCatalog}));
+const ProductIntelligencePanel=React.lazy(async()=>({default:(await import('./retail/ProductIntelligencePanel.js')).ProductIntelligencePanel}));
 const BrandingSettings=React.lazy(async()=>({default:(await import('./StoreTools.js')).BrandingSettings}));
 import {CategoriesPanel} from './retail/CategoriesPanel.js';
 import {StockAlertsPanel} from './retail/StockAlertsPanel.js';
@@ -38,6 +39,7 @@ import type {ReportVisualData} from './ReportInsights.js';
 const ReportInsights=React.lazy(async()=>({default:(await import('./ReportInsights.js')).ReportInsights}));
 const OwnerDashboard=React.lazy(async()=>({default:(await import('./SaaSDashboard.js')).OwnerDashboard}));
 import {BillingWorkspace} from './BillingWorkspace.js';
+import {normalizeProductBarcode} from './retail/barcode-capture.js';
 import {appPath,appViewFromPath,canOpenAppView,type AppView} from './retail/app-location.js';
 // Load less-used modules only when their view is opened; ordinary cashier checkout stays eager.
 const ExpenseManagement=React.lazy(async()=>({default:(await import('./ExpenseManagement.js')).ExpenseManagement}));
@@ -110,12 +112,15 @@ function App(){
   const [discountValue,setDiscountValue]=useState('');
   const [customer,setCustomer]=useState<CustomerDraft>(emptyCustomer);
   const [walkInAllowed,setWalkInAllowed]=useState(false);
+  const [walkInPolicyLoading,setWalkInPolicyLoading]=useState(true);
+  const [walkInPolicySaving,setWalkInPolicySaving]=useState(false);
   const [walkIn,setWalkIn]=useState(false);
   const [advancedOpen,setAdvancedOpen]=useState(false);
   const [receipt,setReceipt]=useState<ReceiptData|null>(null);
   const [committedBill,setCommittedBill]=useState<{id:string;number:string;shopId:string}|null>(null);
   const [refundOpen,setRefundOpen]=useState(false);
   const [products,setProducts]=useState<ShopProduct[]>([]);
+  const [insightsRevision,setInsightsRevision]=useState(0);
   const [scanValue,setScanValue]=useState(''),[scanBusy,setScanBusy]=useState(false);
   const [printPaper,setPrintPaper]=useState<PrintPaper>('POS80');
   const [printTemplate,setPrintTemplate]=useState<ReceiptTemplate>('pos80_classic');
@@ -133,7 +138,6 @@ function App(){
   const inFlight=useRef<{key:string;body:unknown}|null>(null);
   const scanFlight=useRef(false);
   const pendingScans=useRef<string[]>([]);
-  const activeScanShopId=useRef<string|null>(null);
   const shop=session?.shops.find(x=>x.id===shopId)??session?.shops[0];
   activeScanShopId.current=shop?.id??null;
   const owner=shop?.role==='OWNER';
@@ -193,16 +197,23 @@ function App(){
     return ()=>{alive=false;window.clearInterval(timer);document.removeEventListener('visibilitychange',visible);};
   },[session?.user.id]);
   useEffect(()=>{
-    if(!shop||view!=='billing')return;
+    if(!shop)return;
     let live=true;
-    setWalkInAllowed(false);setWalkIn(false);
+    setWalkInAllowed(false);setWalkIn(false);setWalkInPolicyLoading(true);
     void api<{enabled:boolean}>('/shops/'+shop.id+'/walk-in-policy')
       .then(policy=>{if(live){setWalkInAllowed(policy.enabled);if(!policy.enabled)setWalkIn(false);}})
-      .catch(()=>{if(live){setWalkInAllowed(false);setWalkIn(false);}});
+      .catch(()=>{if(live){setWalkInAllowed(false);setWalkIn(false);setError('Walk-in সেটিংস লোড করা যায়নি। পুনরায় লগইন করে চেষ্টা করুন।');}})
+      .finally(()=>{if(live)setWalkInPolicyLoading(false);});
     return()=>{live=false;};
-  },[shop?.id,view]);
+  },[shop?.id]);
   async function updateWalkInAllowed(enabled:boolean){
-    if(!shop||!owner||busy||inFlight.current||committedBill)return;
+    if(!shop||!owner||busy||inFlight.current||walkInPolicySaving||walkInPolicyLoading)return;
+    const previousAllowed=walkInAllowed;
+    const previousSelection=walkIn;
+    // Give the owner immediate checkbox feedback while the shop-scoped API saves.
+    setWalkInAllowed(enabled);
+    if(!enabled)setWalkIn(false);
+    setWalkInPolicySaving(true);
     try{
       const state=await api<{enabled:boolean}>('/shops/'+shop.id+'/walk-in-policy',{
         method:'PUT',body:JSON.stringify({enabled})
@@ -211,7 +222,11 @@ function App(){
       if(!state.enabled)setWalkIn(false);
       setNotice(state.enabled?'Walk-in বিল চালু হয়েছে।':'Walk-in বিল বন্ধ হয়েছে।');
       setError('');
-    }catch(e){setError((e as Error).message);}
+    }catch(e){
+      setWalkInAllowed(previousAllowed);
+      setWalkIn(previousSelection);
+      setError((e as Error).message);
+    }finally{setWalkInPolicySaving(false);}
   }
   useEffect(()=>{
     if(loading||!session)return;
@@ -328,44 +343,41 @@ function App(){
     const product=products.find(p=>p.id===productId);
     if(product)quickAddResolvedProduct(product);
   }
-  async function scanProduct(scannedCode?:string){
+  async function scanProduct(inputCode?:string){
     if(!shop||inFlight.current||committedBill)return;
-    const code=(scannedCode??scanValue).trim().toUpperCase();
-    if(scannedCode===undefined)setScanValue('');
-    if(!code)return;
-    if(!/^O[0-9]{6,12}$/.test(code)){
-      setError('ইন্টারনাল বারকোড সঠিক নয়। আবার স্ক্যান করুন।');return;
-    }
-    // Queue rapid successive HID scans instead of dropping codes during API lookup.
-    if(pendingScans.current.length>=30){
-      setError('স্ক্যানের অনুরোধ বেশি জমেছে; একবারে কম পণ্য স্ক্যান করুন।');return;
-    }
+    const code=normalizeProductBarcode(inputCode??scanValue);
+    setScanValue('');
+    if(!code){setError('ইন্টারনাল বারকোড O-এর পরে ৬–১২টি সংখ্যা হতে হবে।');return;}
+    if(pendingScans.current.length>=30){setError('অনেকগুলো স্ক্যান অপেক্ষায় আছে; আগেরগুলো যোগ হওয়ার পরে আবার স্ক্যান করুন।');return;}
     pendingScans.current.push(code);
+    // Do not drop rapid back-to-back HID scans while a preceding API call is active.
     if(scanFlight.current)return;
     scanFlight.current=true;setScanBusy(true);setError('');
+    const shopId=shop.id;
     try{
       while(pendingScans.current.length){
-        if(inFlight.current||committedBill||activeScanShopId.current!==shop.id){pendingScans.current=[];break;}
-        const next=pendingScans.current.shift()!;
+        const nextCode=pendingScans.current.shift()!;
         try{
-          const result=await api<{product:ShopProduct}>('/shops/'+shop.id+'/products/scan/'+encodeURIComponent(next));
+          const result=await api<{product:ShopProduct}>('/shops/'+shopId+'/products/scan/'+encodeURIComponent(nextCode));
           const p=result.product;
-          if(inFlight.current||activeScanShopId.current!==shop.id){pendingScans.current=[];break;}
           setRows(current=>{
-            // Atomic with the latest cart: repeated scans increment quantity once.
-            if(!hasRoomForOne(current,p))return current;
+            // Functional state applies each queued scan to the latest cart; never lose increments.
+            if(!hasRoomForOne(current,p)){
+              setError(stockLimitError(p));return current;
+            }
             const prior=current.find(r=>r.productId===p.id);
             if(prior)return current.map(r=>r.id===prior.id?{...r,quantity:incrementProductQuantity(r.quantity,p)}:r);
             const empty=current.find(r=>!r.description.trim()&&!r.productId);
             if(empty)return current.map(r=>r.id===empty.id?{...r,productId:p.id,description:p.name,quantity:defaultCartQuantity(p.unitCode??'PCS'),price:(p.unitPriceMinor/100).toFixed(2)}:r);
             return [...current,{...mkRow(),productId:p.id,description:p.name,quantity:defaultCartQuantity(p.unitCode??'PCS'),price:(p.unitPriceMinor/100).toFixed(2)}];
           });
-        }catch(e){setError((e as Error).message)}
+        }catch(e){setError((e as Error).message);}
       }
     }finally{scanFlight.current=false;setScanBusy(false);}
   }
   async function submit(){
     if(!shop||busy||committedBill)return;
+    if(scanFlight.current){setError('স্ক্যান শেষ হওয়ার পরে বিল সেভ করুন।');return;}
     if(!subscriptionCanBill(shop)){setError('সাবস্ক্রিপশন বন্ধ বা মেয়াদ শেষ। নতুন বিলের জন্য Admin-এর সঙ্গে যোগাযোগ করুন।');return;}
     if(walkIn&&!walkInAllowed){setError('এই দোকানে Walk-in বিল অনুমোদিত নয়।');return;}
     if(!walkIn&&!validCustomer(customer)){setError('বিলের জন্য গ্রাহকের নাম ও সঠিক মোবাইল নম্বর দিন।');return;}
@@ -511,8 +523,7 @@ function App(){
         {view==='dashboard'&&owner&&<React.Suspense fallback={<p role="status">ড্যাশবোর্ড লোড হচ্ছে…</p>}><OwnerDashboard shopId={shop.id} shopName={shop.name} subscription={shop} report={report} loading={reportLoading} openBilling={()=>setView('billing')} openReports={()=>setView('reports')} openExpenses={()=>setView('expenses')} openSettings={()=>setView('branding')} openProducts={()=>setView('catalog')} openStaff={()=>setView('staff')} openAccountSettings={()=>setView('settings')} openBill={openBill}/></React.Suspense>}
         {view==='billing'&&<BillingWorkspace
           shopId={shop.id} customer={customer} onChangeCustomer={setCustomer}
-          owner={!!owner} walkInAllowed={walkInAllowed} walkIn={walkIn}
-          onChangeWalkIn={setWalkIn} onChangeWalkInAllowed={enabled=>{void updateWalkInAllowed(enabled);}}
+          walkInAllowed={walkInAllowed} walkIn={walkIn} onChangeWalkIn={setWalkIn}
           rows={rows} products={products} total={total} method={method} taxEnabled={taxEnabled}
           discountMode={discountMode} discountValue={discountValue} discountMinor={discount.summary?.discountMinor??0}
           netTotal={discount.summary?.netSubtotalMinor??null} discountError={discount.error} onDiscountMode={setDiscountMode} onDiscountValue={setDiscountValue}
@@ -558,11 +569,14 @@ function App(){
             <button type="button" className={catalogTab==='products'?'primary':'secondary'} aria-pressed={catalogTab==='products'} onClick={()=>setCatalogTab('products')}>পণ্য ও স্টক</button>
             <button type="button" className={catalogTab==='categories'?'primary':'secondary'} aria-pressed={catalogTab==='categories'} onClick={()=>setCatalogTab('categories')}>ক্যাটাগরি ও কস্ট প্রাইস</button>
           </div>
-          {catalogTab==='products'?<React.Suspense fallback={<p role="status">পণ্য তালিকা লোড হচ্ছে…</p>}><ProductCatalog shopId={shop.id} onSaved={()=>void loadProducts()} stockAdjustProductId={stockAdjustTarget} onStockAdjustmentOpened={()=>setStockAdjustTarget(null)}/></React.Suspense>:<CategoriesPanel shopId={shop.id} isOwner={owner} onChanged={()=>void loadProducts()}/>}</>}
+          {catalogTab==='products'?<><React.Suspense fallback={<p role="status">পণ্য তালিকা লোড হচ্ছে…</p>}><ProductCatalog shopId={shop.id} onSaved={()=>{void loadProducts();setInsightsRevision(v=>v+1);}} stockAdjustProductId={stockAdjustTarget} onStockAdjustmentOpened={()=>setStockAdjustTarget(null)}/></React.Suspense><React.Suspense fallback={<p role="status">পণ্য বিশ্লেষণ লোড হচ্ছে…</p>}><ProductIntelligencePanel key={shop.id+'-'+insightsRevision} shopId={shop.id}/></React.Suspense></>:<CategoriesPanel shopId={shop.id} isOwner={owner} onChanged={()=>void loadProducts()}/>}</>}
         {view==='stock'&&owner&&<StockAlertsPanel shopId={shop.id} onStockChange={()=>void loadProducts()} onOpenStockAdjustment={productId=>{setStockAdjustTarget(productId);setCatalogTab('products');setView('catalog');}}/>}
         {view==='audit'&&owner&&<AuditViewer shopId={shop.id}/>}
         {view==='branding'&&owner&&<><div className="heading"><div><div className="eyebrow">RECEIPT STUDIO</div><h1>দোকান ও বিল ডিজাইন</h1><p>লোগো, যোগাযোগ, বার্তা এবং প্রিন্টের আকার ঠিক করুন।</p></div></div><React.Suspense fallback={<p role="status">বিলের ডিজাইন লোড হচ্ছে…</p>}><BrandingSettings shopId={shop.id} onSaved={profile=>{setSession(current=>current?{...current,shops:current.shops.map(s=>s.id===shop.id?{...s,name:profile.name}:s)}:current);setPrintPaper(profile.defaultPaper);setPrintTemplate(resolvedTemplateForPaper(profile.defaultPaper,profile.defaultTemplate));}}/></React.Suspense><TaxSettings shopId={shop.id}/></>}
-        {view==='settings'&&<AccountSettings shop={shop} user={session.user} owner={!!owner} onIdentityChanged={async()=>{setSession(await api<Session>('/me'));}} onOpenInvoiceDesign={()=>setView('branding')}/>}
+        {view==='settings'&&<AccountSettings shop={shop} user={session.user} owner={!!owner}
+          walkInAllowed={walkInAllowed} walkInPolicyBusy={walkInPolicyLoading||walkInPolicySaving||busy||!!inFlight.current}
+          onChangeWalkInAllowed={enabled=>{void updateWalkInAllowed(enabled);}}
+          onIdentityChanged={async()=>{setSession(await api<Session>('/me'));}} onOpenInvoiceDesign={()=>setView('branding')}/>} 
         {view==='platform'&&session.isPlatformAdmin&&<PlatformSubscriptionDashboard/>}
       </div>
     </main>

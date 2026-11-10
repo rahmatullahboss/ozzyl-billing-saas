@@ -67,7 +67,7 @@ test('Desktop owner: 6-piece 38×25 labels, custom 50×30, batch, scanner and ex
   const box=await trueSize.evaluate(el=>({width:getComputedStyle(el).width,height:getComputedStyle(el).height,inlineWidth:(el as HTMLElement).style.width,inlineHeight:(el as HTMLElement).style.height}));
   expect(box.inlineWidth).toBe('38mm');expect(box.inlineHeight).toBe('25mm');
   const pop=page.waitForEvent('popup');
-  await modal.getByRole('button',{name:/প্রিন্ট \/ PDF/}).click();
+  await modal.getByRole('button',{name:'HTML প্রিন্ট (ফলোব্যাক)'}).click();
   const labelPage=await pop;
   await labelPage.waitForLoadState();
   expect(await labelPage.locator('.label').count()).toBe(6);
@@ -82,7 +82,7 @@ test('Desktop owner: 6-piece 38×25 labels, custom 50×30, batch, scanner and ex
   await modal.getByLabel('টেস্ট পানি ১ লিটার লেবেল সংখ্যা').fill('10');
   page.once('dialog',d=>d.accept());
   const customPopup=page.waitForEvent('popup');
-  await modal.getByRole('button',{name:/প্রিন্ট \/ PDF/}).click();
+  await modal.getByRole('button',{name:'HTML প্রিন্ট (ফলোব্যাক)'}).click();
   const custom=await customPopup;await custom.waitForLoadState();
   expect(await custom.locator('.label').count()).toBe(10);
   const boxes=getDimensions(await custom.pdf({preferCSSPageSize:true,printBackground:true}));
@@ -171,7 +171,7 @@ test('Desktop owner: 6-piece 38×25 labels, custom 50×30, batch, scanner and ex
     await modal.getByLabel('লেবেল প্রস্থ').fill('50');
     await modal.getByLabel('লেবেল উচ্চতা').fill('30');
     await expect(modal.getByText('আকার 50 × 30 মিমি')).toBeVisible();
-    await expect(modal.getByRole('button',{name:/প্রিন্ট \/ PDF/})).toBeEnabled();
+    await expect(modal.getByRole('button',{name:'HTML প্রিন্ট (ফলোব্যাক)'})).toBeEnabled();
   }finally{await mobile.close();}
 });
 

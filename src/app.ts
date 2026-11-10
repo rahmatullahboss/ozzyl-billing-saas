@@ -23,6 +23,8 @@ import {verifyGoogleIdToken,type GoogleIdentity} from './google-identity.js';
 import {registerGoogleAuthRoutes,GoogleAuthError} from './google-routes.js';
 import {registerExpenseRoutes} from './expense-routes.js';
 import {registerCustomerRoutes} from './customer-routes.js';
+import {registerCustomerIntelligenceRoutes} from './customer-intelligence-routes.js';
+import {registerProductIntelligenceRoutes} from './retail/product-intelligence-routes.js';
 import {checkoutCustomer} from './customer-schema.js';
 import {resolveCheckoutCustomer,CustomerError} from './customer-repository.js';
 import {registerRetailCatalogRoutes} from './retail/catalog-routes.js';
@@ -310,6 +312,8 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   registerSupplierPurchaseRoutes(app);
   registerCashShiftRoutes(app);
   registerCustomerRoutes(app,{requireShop,requireActive});
+  registerCustomerIntelligenceRoutes(app);
+  registerProductIntelligenceRoutes(app);
   app.get('/api/ready', async (_request,reply)=>{
     try {
       const schema=await pool.query("SELECT to_regclass('public.invoices') IS NOT NULL AS invoices, to_regclass('public.users') IS NOT NULL AS users, to_regclass('public.customers') IS NOT NULL AS customers");

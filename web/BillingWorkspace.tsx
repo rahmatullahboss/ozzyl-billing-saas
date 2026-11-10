@@ -5,6 +5,7 @@ import {formatStockQuantity,UNIT_LABEL,defaultCartQuantity,baseUnitsToQuantity,q
 import type {ShopProduct} from './StoreTools.js';
 import {usePosKeyboardShortcuts,PosShortcutHints,PosSearchFeedback} from './retail/PosEnhancements.js';
 import {ProductImageThumbnail} from './retail/ProductImageThumbnail.js';
+import {KeyboardBarcodeCollector} from './retail/barcode-capture.js';
 import './billing-workspace.css';
 import './billing-mobile.css';
 import './walkin-checkout.css';
@@ -18,11 +19,9 @@ export type BillingWorkspaceProps={
   shopId:string;
   customer:CustomerDraft;
   onChangeCustomer:(draft:CustomerDraft)=>void;
-  owner:boolean;
   walkInAllowed:boolean;
   walkIn:boolean;
   onChangeWalkIn:(checked:boolean)=>void;
-  onChangeWalkInAllowed:(enabled:boolean)=>void;
   rows:BillingRow[];
   products:ShopProduct[];
   total:number|null;
@@ -114,7 +113,7 @@ function BillingItem({row,index,count,locked,products,onChangeRow,onChooseProduc
 }
 
 export function BillingWorkspace({
-  shopId,customer,onChangeCustomer,owner,walkInAllowed,walkIn,onChangeWalkIn,onChangeWalkInAllowed,rows,products,total,netTotal,discountMode,discountValue,discountMinor,discountError,onDiscountMode,onDiscountValue,method,taxEnabled=false,scanValue,scanBusy,busy,locked:requestLocked,postedBillNumber,heldCarts=[],onHold,onResumeHeld,onDiscardHeld,subscriptionBlocked,onChangeRow,onChooseProduct,
+  shopId,customer,onChangeCustomer,walkInAllowed,walkIn,onChangeWalkIn,rows,products,total,netTotal,discountMode,discountValue,discountMinor,discountError,onDiscountMode,onDiscountValue,method,taxEnabled=false,scanValue,scanBusy,busy,locked:requestLocked,postedBillNumber,heldCarts=[],onHold,onResumeHeld,onDiscardHeld,subscriptionBlocked,onChangeRow,onChooseProduct,
   onAddRow,onRemoveRow,onQuickAdd,onQuickAddProduct,onChangeMethod,onChangeScan,onScan,onScanCode,onSubmit,onAdvanced,onReset
 }:BillingWorkspaceProps){
   const locked=requestLocked||subscriptionBlocked||!!postedBillNumber;
@@ -123,57 +122,44 @@ export function BillingWorkspace({
   const [mobileLookupMode,setMobileLookupMode]=useState<'search'|'scan'>('search');
   const scanFieldRef=useRef<HTMLInputElement>(null);
   const searchInputRef=useRef<HTMLInputElement>(null);
-  const scanFocusAfterSubmit=useRef(false);
-  const scannerBurst=useRef({text:'',first:0,last:0});
-  // HID keyboard-wedge scanners emit rapid characters followed by Enter.
-  // Only observe while a non-editable part of Billing has focus: scanner
-  // keystrokes must never overwrite customer details or other form controls.
+  const scanCodeCallback=useRef(onScanCode);
+  scanCodeCallback.current=onScanCode;
   useEffect(()=>{
-    if(locked){scannerBurst.current={text:'',first:0,last:0};return;}
-    const capture=(event:KeyboardEvent)=>{
-      if(event.defaultPrevented||event.repeat||event.isComposing||event.ctrlKey||event.altKey||event.metaKey)return;
-      if(event.target instanceof Element&&event.target.closest('input,textarea,select,[contenteditable],[role="textbox"]'))return;
-      if([...document.querySelectorAll<HTMLElement>('[role="dialog"],[aria-modal="true"],.modal-wrap,[data-pos-shortcut-block]')]
-        .some(element=>element.getClientRects().length>0&&getComputedStyle(element).visibility!=='hidden'))return;
-      const now=performance.now();
-      const burst=scannerBurst.current;
-      if(event.key==='Enter'){
-        const code=burst.text;
-        const duration=now-burst.first;
-        const recent=now-burst.last<=140;
-        scannerBurst.current={text:'',first:0,last:0};
-        if(/^O[0-9]{6,12}$/.test(code)&&duration<=1800&&recent){
-          event.preventDefault();
-          onScanCode(code);
-        }
+    if(locked)return;
+    const detector=new KeyboardBarcodeCollector();
+    const onScannerKey=(event:KeyboardEvent)=>{
+      if(event.defaultPrevented||event.isComposing||event.repeat||event.ctrlKey||event.altKey||event.metaKey||document.visibilityState==='hidden'){
+        detector.reset();return;
+      }
+      const modalOpen=[...document.querySelectorAll<HTMLElement>('[role="dialog"],[aria-modal="true"],.modal-wrap')]
+        .some(node=>node.getClientRects().length>0);
+      if(modalOpen){detector.reset();return;}
+      if(event.key==='F8'){
+        event.preventDefault();
+        detector.reset();
+        if(window.matchMedia('(max-width:680px)').matches)setMobileLookupMode('scan');
+        window.requestAnimationFrame(()=>scanFieldRef.current?.focus({preventScroll:true}));
         return;
       }
-      if(event.key.length!==1||!/[A-Za-z0-9]/.test(event.key)){
-        scannerBurst.current={text:'',first:0,last:0};return;
+      // Keyboard-wedge data must not leak into customer names, amounts or search fields.
+      // The dedicated barcode field already owns its Enter handler.
+      if(event.target instanceof Element && event.target.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"]')){
+        detector.reset();return;
       }
-      if(!burst.text||now-burst.last>140){
-        scannerBurst.current=event.key.toUpperCase()==='O'
-          ?{text:'O',first:now,last:now}:{text:'',first:0,last:0};
-        return;
+      const code=detector.feed(event.key,event.timeStamp);
+      if(code){
+        event.preventDefault();
+        scanCodeCallback.current(code);
+        scanFieldRef.current?.focus({preventScroll:true});
       }
-      if(burst.text.length>=13){scannerBurst.current={text:'',first:0,last:0};return;}
-      burst.text+=event.key.toUpperCase();
-      burst.last=now;
     };
-    document.addEventListener('keydown',capture,true);
-    return ()=>document.removeEventListener('keydown',capture,true);
-  },[locked,onScanCode]);
-  // The scanner input can lose focus during asynchronous product lookup.
-  // Restore it only when the cashier originally submitted from that field.
+    document.addEventListener('keydown',onScannerKey,true);
+    return ()=>document.removeEventListener('keydown',onScannerKey,true);
+  },[locked]);
   useEffect(()=>{
-    if(!scanBusy&&scanFocusAfterSubmit.current&&!locked){
-      scanFocusAfterSubmit.current=false;
-      requestAnimationFrame(()=>{
-        const active=document.activeElement;
-        if(active===document.body||active===scanFieldRef.current)scanFieldRef.current?.focus({preventScroll:true});
-      });
-    }
-  },[scanBusy,locked]);
+    if(!locked&&window.matchMedia('(min-width:681px)').matches&&document.activeElement===document.body)
+      scanFieldRef.current?.focus({preventScroll:true});
+  },[shopId,locked]);
   const searchText=query.trim();
   const searchKey=shopId+'|'+searchText.toLocaleLowerCase();
   const serverSearch=searchText.length>=2;
@@ -226,6 +212,11 @@ export function BillingWorkspace({
     <header className="pos-hero">
       <div className="pos-hero-title">
         <h1>নতুন বিল তৈরি করুন</h1>
+        {walkInAllowed&&<label className="pos-walkin-setting pos-walkin-title-toggle">
+          <input type="checkbox" aria-label="নাম ছাড়া Walk-in Customer" checked={walkIn}
+            disabled={locked} onChange={e=>onChangeWalkIn(e.target.checked)}/>
+          <span>নাম/নম্বর ছাড়া Walk-in Customer</span>
+        </label>}
       </div>
       <div className="pos-hero-meta">
         <span className="pos-live-date"><CalendarDays size={16}/>{dateLabel}</span>
@@ -237,18 +228,6 @@ export function BillingWorkspace({
       <div className="pos-left-col">
         <div className="pos-entry-row">
         <div className="panel pos-customer-panel">
-          <div className="pos-walkin-options">
-            {owner&&<label className="pos-walkin-setting">
-              <input type="checkbox" aria-label="Walk-in বিক্রি অনুমোদন" checked={walkInAllowed}
-                disabled={locked} onChange={e=>onChangeWalkInAllowed(e.target.checked)}/>
-              দোকানে Walk-in বিল চালু রাখুন
-            </label>}
-            {walkInAllowed&&<label className="pos-walkin-setting">
-              <input type="checkbox" aria-label="নাম ছাড়া Walk-in Customer" checked={walkIn}
-                disabled={locked} onChange={e=>onChangeWalkIn(e.target.checked)}/>
-              নাম/নম্বর ছাড়া Walk-in Customer
-            </label>}
-          </div>
           {walkIn&&walkInAllowed?<div role="status" className="pos-walkin-notice">
             <strong>Walk-in Customer</strong>
             <p>শুধু সম্পূর্ণ পরিশোধ ও তাৎক্ষণিক ডেলিভারির বিল। কোনো ভুয়া নাম বা নম্বর সেভ হবে না।
@@ -258,7 +237,7 @@ export function BillingWorkspace({
         <section className="panel pos-catalog-panel" aria-label="পণ্য খোঁজা ও বারকোড">
           <div className="pos-section-heading">
             <div className="pos-icon-tile"><ShoppingBag size={20}/></div>
-            <div><h2>পণ্য যোগ করুন</h2><p>পণ্য খুঁজুন অথবা বারকোড স্ক্যান করুন</p></div>
+            <div><h2>পণ্য যোগ করুন</h2><p>{locked?'পণ্য খুঁজুন অথবা বারকোড স্ক্যান করুন':'USB স্ক্যানার প্রস্তুত · F8 চাপলে স্ক্যান ফিল্ডে যাবেন'}</p></div>
           </div>
           <div className="pos-mobile-search-tabs" role="group" aria-label="পণ্য খোঁজার পদ্ধতি">
             <button type="button" className={mobileLookupMode==='search'?'selected':''} aria-pressed={mobileLookupMode==='search'} onClick={()=>setMobileLookupMode('search')}><Search size={17}/>পণ্য খুঁজুন</button>
@@ -273,8 +252,8 @@ export function BillingWorkspace({
               <Barcode size={19} aria-hidden="true"/>
               <input id="scan-product-code" ref={scanFieldRef} aria-label="বারকোড স্ক্যান" placeholder="বারকোড স্ক্যান / কোড লিখুন" value={scanValue}
                 disabled={locked} onChange={e=>onChangeScan(e.target.value)}
-                onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();if(scanValue.trim()){scanFocusAfterSubmit.current=true;onScan();}}}}/>
-              <button type="button" disabled={scanBusy||locked||!scanValue.trim()} onClick={()=>{scanFocusAfterSubmit.current=true;onScan();}}>যোগ করুন <ArrowRight size={14}/></button>
+                onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();onScan();}}}/>
+              <button type="button" disabled={scanBusy||locked||!scanValue.trim()} onClick={onScan}>যোগ করুন <ArrowRight size={14}/></button>
             </div>
           </div>
           <details className="pos-disclosure pos-shortcut-disclosure"><summary>কিবোর্ড শর্টকাট</summary><PosShortcutHints disabled={locked}/></details>

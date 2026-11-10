@@ -39,6 +39,11 @@ test('customer directory: add, search, pick for fast invoice, print and owner hi
   await receipt.getByRole('button',{name:'বন্ধ'}).click();
   await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'গ্রাহক ব্যবস্থাপনা'}).click();
+  await expect(page.locator('.ci-panel')).toBeVisible();
+  await expect(page.locator('.ci-panel')).toContainText('QA Buyer');
+  await expect(page.locator('.ci-panel')).toContainText('৳১৮০');
+  await page.locator('.ci-panel').getByRole('button',{name:'একবার কিনেছেন'}).click();
+  await expect(page.locator('.ci-panel')).toContainText('QA Buyer');
   await page.locator('.customer-row-info').filter({hasText:'QA Buyer'}).click();
   await expect(page.locator('.customer-statement')).toContainText('৳180.00');
   await expect(page.locator('.customer-statement')).toContainText('#000001');

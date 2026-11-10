@@ -6,6 +6,7 @@ import {
 } from '../src/labels.js';
 import './stock-labels.css';
 import {formatStockQuantity} from '../shared/quantity-units.js';
+import {createProductLabelsPdf} from '../src/label-pdf.js';
 
 type Item=LabelProduct&{active:boolean;unitCode?:string};
 type Preferences=LabelOptions;
@@ -48,7 +49,7 @@ export function StockLabels({shopId,products,onClose}:{shopId:string;products:It
       return '';
     return printJobHtml(queue,opts);
   };
-  function preview(){
+  function previewHtml(){
     if(jobSubmissionLock.current)return;
     jobSubmissionLock.current=true;
     setError('');setNotice('');
@@ -62,22 +63,45 @@ export function StockLabels({shopId,products,onClose}:{shopId:string;products:It
       target.document.open();target.document.write(html);target.document.close();
       target.focus();
       setTimeout(printOnce,350);
-      setNotice('প্রিন্টার ডায়ালগে নির্বাচিত মাপের কাগজ ব্যবহার করুন।');
+      setNotice('HTML ফলোব্যাক প্রিন্ট: কাগজের মাপ মিলিয়ে Scale 100% রাখুন।');
     }catch(e){setError((e as Error).message);}
     finally{setTimeout(()=>{jobSubmissionLock.current=false;},1100);}
   }
-  function download(){
+  async function previewPdf(){
     if(jobSubmissionLock.current)return;
     jobSubmissionLock.current=true;
-    setError('');
+    setBusy(true);setError('');setNotice('');
+    let target:Window|null=null;
     try{
-      const html=generate();if(!html)return;
-      const uri=URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'}));
+      if(!generate())return;
+      // Open synchronously on the click; otherwise browsers block a PDF tab
+      // after the asynchronous Bangla text rasterization completes.
+      target=window.open('','_blank');
+      if(!target)throw Error('ব্রাউজারে পপআপ ব্লক আছে; PDF ডাউনলোড ব্যবহার করুন');
+      const pdf=await createProductLabelsPdf(queue,opts);
+      const url=URL.createObjectURL(new Blob([Uint8Array.from(pdf).buffer],{type:'application/pdf'}));
+      target.location.href=url;
+      target.focus();
+      setTimeout(()=>URL.revokeObjectURL(url),120000);
+      setNotice('Vector PDF খুলেছে। Print-এ Actual Size / 100%, সঠিক স্টিকার সাইজ নির্বাচন করুন।');
+    }catch(e){
+      if(target&&!target.closed)target.close();
+      setError((e as Error).message);
+    }finally{setBusy(false);setTimeout(()=>{jobSubmissionLock.current=false;},1100);}
+  }
+  async function download(){
+    if(jobSubmissionLock.current)return;
+    jobSubmissionLock.current=true;
+    setBusy(true);setError('');
+    try{
+      if(!generate())return;
+      const pdf=await createProductLabelsPdf(queue,opts);
+      const url=URL.createObjectURL(new Blob([Uint8Array.from(pdf).buffer],{type:'application/pdf'}));
       const anchor=document.createElement('a');
-      anchor.href=uri;anchor.download='ozzyl-labels-'+count+'.html';anchor.click();
-      setTimeout(()=>URL.revokeObjectURL(uri),1000);
+      anchor.href=url;anchor.download='ozzyl-vector-labels-'+count+'.pdf';anchor.click();
+      setTimeout(()=>URL.revokeObjectURL(url),120000);
     }catch(e){setError((e as Error).message);}
-    finally{setTimeout(()=>{jobSubmissionLock.current=false;},1100);}
+    finally{setBusy(false);setTimeout(()=>{jobSubmissionLock.current=false;},1100);}
   }
   async function savePreference(){
     setError('');setNotice('');setBusy(true);
@@ -123,7 +147,7 @@ export function StockLabels({shopId,products,onClose}:{shopId:string;products:It
           <option value="CODE128">Code 128 — বারকোড (ডিফল্ট)</option><option value="QR">QR কোড — মোবাইল</option>
         </select></label>
         <label>প্রিন্টার রেজল্যুশন<select aria-label="প্রিন্টার DPI" value={opts.dpi} onChange={e=>change('dpi',Number(e.target.value) as 203|300)}>
-          <option value={203}>২০৩ DPI (২ ডট/বার)</option><option value={300}>৩০০ DPI (৩ ডট/বার)</option>
+          <option value={203}>২০৩ DPI (সরু বার ২ ডট)</option><option value={300}>৩০০ DPI (সরু বার ৩ ডট)</option>
         </select></label>
         <label>লেবেলের মাপ<select aria-label="লেবেলের মাপ" value={LABEL_PRESETS.some(p=>p.widthMm===opts.widthMm&&p.heightMm===opts.heightMm)?opts.widthMm+'x'+opts.heightMm:'CUSTOM'} onChange={e=>{
           const [w,h]=e.target.value.split('x').map(Number);if(w&&h)setOpts(p=>({...p,widthMm:w,heightMm:h}));
@@ -150,13 +174,19 @@ export function StockLabels({shopId,products,onClose}:{shopId:string;products:It
       </div>
       {invalid.map((s,i)=><p className="alert error" key={i}>{s.name}: {s.error??('fit' in s?s.fit?.reason:'')}</p>)}
       <p><strong>মোট {count}টি লেবেল</strong> · আকার {opts.widthMm} × {opts.heightMm} মিমি। ব্রাউজারের Print/PDF এবং প্রিন্টার ড্রাইভারে একই মাপ বেছে নিন; Scale 100% রাখুন।</p>
+      <details className="stock-print-guidance">
+        <summary>বারকোড স্ক্যান না হলে প্রিন্ট পরীক্ষা</summary>
+        <p>Print scale 100%, Fit-to-page বন্ধ, প্রিন্টার DPI ও স্টিকার মাপ একই রাখুন। থার্মাল darkness খুব বেশি বা কম নয়, print speed কমিয়ে পরীক্ষা করুন। বারকোডের দুই পাশে সাদা জায়গা রাখুন। ৩৮ মিমি ও ২০৩ DPI-তে Code 128-এর সরু বার ২ ডট; DPI বদলে ৩০০ লিখলেই ২০৩ DPI প্রিন্টার ভালো হবে না।</p>
+        <p>{opts.kind==='QR'?'QR পড়তে 2D ইমেজ স্ক্যানার দরকার; সাধারণ 1D লেজার স্ক্যানারে Code 128 বেছে নিন।':'Code 128-এর জন্য USB HID scanner ও Enter suffix ব্যবহার করুন; সাধারণ 1D স্ক্যানার QR পড়তে পারে না।'}</p>
+      </details>
       {showSettings&&first&&<div className="stock-preview-panel"><strong>প্রথম লেবেলের প্রকৃত মাপের প্রিভিউ</strong><div className="stock-true-size" style={{width:opts.widthMm+'mm',height:opts.heightMm+'mm',padding:opts.marginMm+'mm'}}>
         {previewSvg?<div className="stock-preview-content" dangerouslySetInnerHTML={{__html:previewSvg}}/>:<span>এই মাপে স্ক্যানযোগ্য কোড ফিট হচ্ছে না</span>}
       </div></div>}
       <div className="stock-modal-actions">
         {showSettings&&<button type="button" className="secondary" disabled={busy||!settingsLoaded} onClick={()=>void savePreference()}><Save size={16}/> দোকানের সেটিংস সেভ করুন</button>}
-        <button type="button" className="secondary" disabled={!settingsLoaded||busy||count<1||count>5000||!!invalid.length||countInvalid} onClick={download}>প্রিন্ট ফাইল ডাউনলোড</button>
-        <button type="button" className="primary" disabled={!settingsLoaded||busy||count<1||count>5000||!!invalid.length||countInvalid} onClick={preview}><Printer size={16}/> প্রিন্ট / PDF ({count})</button>
+        <button type="button" className="secondary" disabled={!settingsLoaded||busy||count<1||count>5000||!!invalid.length||countInvalid} onClick={previewHtml}>HTML প্রিন্ট (ফলোব্যাক)</button>
+        <button type="button" className="secondary" disabled={!settingsLoaded||busy||count<1||count>5000||!!invalid.length||countInvalid} onClick={()=>void download()}>PDF ডাউনলোড</button>
+        <button type="button" className="primary" disabled={!settingsLoaded||busy||count<1||count>5000||!!invalid.length||countInvalid} onClick={()=>void previewPdf()}><Printer size={16}/> Vector PDF প্রিন্ট ({count})</button>
       </div>
     </div>
   </div>;

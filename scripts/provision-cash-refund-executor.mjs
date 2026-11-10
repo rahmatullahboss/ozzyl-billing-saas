@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {readFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
+import {cashRefundExecutorProvisionAuthorization} from './executor-release-gate.mjs';
 const argv=process.argv.slice(2);
 const action=argv.includes('--apply')?'apply':'check';
 assert.ok(argv.every(x=>x==='--apply'||x==='--check'||x.startsWith('--qa-container=')),
@@ -79,8 +80,10 @@ assert.match(secret??'',/^[A-Za-z0-9_-]{40,128}$/,'unique base64url executor pas
 if(qa){
  assert.equal(process.env.OZZYL_CASH_REFUND_PROVISION,'APPLY_QA');
 }else{
- assert.equal(process.env.OZZYL_CASH_REFUND_PROVISION,'APPLY_AFTER_ALL_PRODUCTION_GATES_GO');
- assert.equal(process.env.OZZYL_A00_RELEASE_GATES_COMPLETE,'true');
+ // Hardware-specific UAT is owner-managed separately, not claimed as PASS.
+ const authorization=cashRefundExecutorProvisionAuthorization(process.env);
+ assert.equal(authorization.allowed,true,
+   'Software-only or full release authorization is missing');
 }
 const statements=[
  'BEGIN;',
