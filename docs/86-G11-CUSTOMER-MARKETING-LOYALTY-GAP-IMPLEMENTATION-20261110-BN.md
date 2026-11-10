@@ -20,7 +20,7 @@
 | G11-01 | P0 | Owner-only repeat, one-time, top spend, zero-purchase and optional 30/60/90-day customer groups; exclude archived/invalid financial events | RI-03 QA integration candidate; NOT LIVE |
 | G11-02 | P0 | Per-shop, customer + channel + purpose immutable positive consent, revocation/UNSUBSCRIBE; safe outbound eligibility, audit, WhatsApp scope | RI-07 SMS/EMAIL core implementation only; schema, WhatsApp & verification NOT DONE |
 | G11-03 | P0 | Promotion rules: product/category/season, expiry, min basket, single/stacking policy, margin-safe bounds, Owner permissions | NOT STARTED |
-| G11-04 | P0 | Coupon/offer code lifecycle: unique scope, one-time/usage limits, exact poisha discount, transactional checkout redemption, void/return reversal, concurrency, audit | NOT STARTED |
+| G11-04 | P0 | Coupon/offer code lifecycle: unique scope, one-time/usage limits, exact poisha discount, transactional checkout redemption, void/return reversal, concurrency, audit | Quote-only pricing helper coded/tested 16/16 on task/g11-coupon-quote-contract-20261110 (2ffb434); **redemption/schema/checkout NOT STARTED; NOT LIVE** |
 | G11-05 | P0 | Campaign composer: new product/image/detail/link, seasonal/birthday template, offer dates, language, test preview, draft/approval | NOT STARTED |
 | G11-06 | P0 | Frozen eligible audience snapshot and recipient preview; per-shop dedupe, consent re-check before sending; no raw customer export | NOT STARTED |
 | G11-07 | P0 | Official WhatsApp Business integration: authenticated shop/provider credentials, approved marketing templates, delivery status and suppression; no unofficial personal-account blast | NOT STARTED |
@@ -33,7 +33,7 @@
 | G11-14 | P1 | Campaign reporting: eligible/suppressed/delivered/failed, actual provider charge, coupon redemption and attributed invoices; no fabricated conversion | NOT STARTED |
 | G11-15 | P1 | Wholesale/customer-group price tiers, explicit precedence against coupons, cash price and existing bargaining discount | NOT STARTED |
 
-**G11 count:** 0/15 production-live; 2/15 have partial implementation/QA candidates (G11-01 and G11-02); remaining 13/15 have no feature-complete implementation. This is an *item count*, not a percentage of effort or completion time.
+**G11 count after first coding slice:** 0/15 production-live; **3/15 code/QA partially started** (G11-01 RI-03, G11-02 RI-07 and G11-04 quote-only pure helper), remaining **12/15 not started**. Coupon redemption, campaign sending, loyalty and membership remain unimplemented. Earlier audit before coupon coding recorded 2/15. This is an *item count*, not a percentage of effort or completion time.
 
 ## 3. Implementation sequence (independent release gates)
 
@@ -71,6 +71,6 @@
 
 ## 6. Next coding work (M0)
 
-**Next A00 task:** freeze latest main, review RI-03 read-only segmentation and RI-07 consent, reconcile migration numbering with Dealer candidate, then implement verified consent storage and permission boundary. **No campaign sender, coupon posting or migration number may be activated just because these planning documents are merged.** Keep G11 default OFF and all existing Billing/Stock/Refund flows independent.
+**Next A00 task:** freeze latest main, review RI-03 read-only segmentation and RI-07 consent, reconcile migration numbering with Dealer candidate, then implement verified consent storage and permission boundary. Separately review [G11 coupon quote code handoff](https://github.com/rahmatullahboss/ozzyl-billing-saas/blob/task/g11-coupon-quote-contract-20261110/docs/retail-intelligence-20261109/g11-coupon-quote-handoff-20261110.md); quoteOnly=true is not coupon redemption. **No campaign sender, coupon posting or migration number may be activated just because these planning documents are merged.** Keep G11 default OFF and all existing Billing/Stock/Refund flows independent.
 
 Reference: docs/73-UNIVERSAL-RETAIL-GAP-MASTER-20261109-BN.md (G11), docs/78-UNIVERSAL-RETAIL-GAP-CHECKPOINT-20261109-BN.md, RI-03 / RI-07 handoff branches.
