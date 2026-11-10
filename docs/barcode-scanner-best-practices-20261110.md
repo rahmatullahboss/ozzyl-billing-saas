@@ -26,3 +26,12 @@
 3. Billing E2E: on unfocused empty Billing area scan HID `O100001`+Enter; cart quantity +1; scan twice quickly -> quantity +2, no duplicates/loss; 404 and stock-out show error without checkout; customer name/phone typing and modals are not intercepted.
 4. Verify on physical scanner in USB HID keyboard emulation, Code128 enabled, Enter/CR suffix configured; if QR chosen, scanner 2D decoding must be enabled and verified.
 5. Full local `typecheck` / component tests / browser E2E from the **exact branch commit**, independent review, integrated candidate QA, production backup/restore preflight before any deploy.
+
+## Local checks conducted (same day, prior to branch integration)
+
+- Local browser/static **TypeScript compiler virtual overlay** of updated branch `web/BillingWorkspace.tsx` and `web/main.tsx` on the existing integration workspace: **0 diagnostics**. This is preliminary compatibility evidence, not full checkout of exact task SHA.
+- Existing label unit test in local QA workspace: `node --import tsx --test tests/labels.test.ts` → **6/6 PASS** (baseline label renderer).
+- Existing local Chrome raster-decoding test: `npx playwright test browser-tests/barcode-roundtrip.spec.ts --reporter=line` → **1/1 PASS** (Code128 203/300 and QR browser render roundtrip; baseline label renderer).
+- Isolated Chrome event test using the new task-branch keyboard handler: **2/2 rapid barcode bursts accepted, editable input and visible modal correctly bypassed**. This targeted simulation is not full Billing backend E2E.
+- Supplied photos decoded independently: HMS 2/2 Code128, Ozzyl 0/2; photo decode is not an ISO barcode verification grade.
+- **Outstanding**: exact SHA full integration browser tests, true HID hardware test, actual printer/driver calibration and printed-code scanner 10/10 test, independent review and production release safety gates.
