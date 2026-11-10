@@ -58,6 +58,7 @@ import {emptyCustomer,fromCustomer,validCustomer,type CustomerDraft} from './cus
 import {MobileAppNavigation} from './MobileAppNavigation.js';
 import './saas-refresh.css';
 import './brand-theme.css';
+import './brand-assets.css';
 import './mobile-experience.css';
 import './invoice-premium.css';
 import './invoice-studio-preview.css';
@@ -146,7 +147,10 @@ function App(){
   const inFlight=useRef<{key:string;body:unknown}|null>(null);
   const scanFlight=useRef(false);
   const pendingScans=useRef<string[]>([]);
+  // A delayed lookup from a previous shop must never enter the newly selected shop's cart.
+  const activeScanShopId=useRef<string|null>(null);
   const shop=session?.shops.find(x=>x.id===shopId)??session?.shops[0];
+  activeScanShopId.current=shop?.id??null;
   const owner=shop?.role==='OWNER';
   const total=useMemo(()=>{
     try{return calculateLines(rows.map(r=>({description:r.description,quantity:r.quantity,unitPriceMinor:takaToMinor(r.price)}))).totalMinor;}
@@ -359,7 +363,7 @@ function App(){
     if(product)quickAddResolvedProduct(product);
   }
   async function scanProduct(inputCode?:string){
-    if(!shop||inFlight.current||committedBill)return;
+    if(!shop||inFlight.current||committedBill||activeScanShopId.current!==shop.id)return;
     const code=normalizeProductBarcode(inputCode??scanValue);
     setScanValue('');
     if(!code){setError('ইন্টারনাল বারকোড O-এর পরে ৬–১২টি সংখ্যা হতে হবে।');return;}
@@ -371,11 +375,16 @@ function App(){
     const shopId=shop.id;
     try{
       while(pendingScans.current.length){
+        // Shop/session changes invalidate every outstanding lookup for the previous cart.
+        if(activeScanShopId.current!==shopId||inFlight.current||committedBill){pendingScans.current=[];break;}
         const nextCode=pendingScans.current.shift()!;
         try{
           const result=await api<{product:ShopProduct}>('/shops/'+shopId+'/products/scan/'+encodeURIComponent(nextCode));
+          if(activeScanShopId.current!==shopId||inFlight.current||committedBill){pendingScans.current=[];break;}
           const p=result.product;
           setRows(current=>{
+            // This is checked again when React applies a deferred functional state update.
+            if(activeScanShopId.current!==shopId)return current;
             // Functional state applies each queued scan to the latest cart; never lose increments.
             if(!hasRoomForOne(current,p)){
               setError(stockLimitError(p));return current;
@@ -386,7 +395,7 @@ function App(){
             if(empty)return current.map(r=>r.id===empty.id?{...r,productId:p.id,description:p.name,quantity:defaultCartQuantity(p.unitCode??'PCS'),price:(p.unitPriceMinor/100).toFixed(2)}:r);
             return [...current,{...mkRow(),productId:p.id,description:p.name,quantity:defaultCartQuantity(p.unitCode??'PCS'),price:(p.unitPriceMinor/100).toFixed(2)}];
           });
-        }catch(e){setError((e as Error).message);}
+        }catch(e){if(activeScanShopId.current===shopId)setError((e as Error).message);}
       }
     }finally{scanFlight.current=false;setScanBusy(false);}
   }
@@ -511,7 +520,7 @@ function App(){
   return <>
   <div className={'app'+(view==='billing'?' mobile-billing-active billing-fullscreen':'')}>
     <aside className="sidebar">
-      <div className="brand"><span className="brandmark">O</span><div><strong>OZZYL</strong><small>BILLING</small></div></div>
+      <div className="brand"><img className="ozzyl-brand-icon" src="/branding/ozzyl-icon.svg" width="42" height="42" alt="" /><div><strong>OZZYL</strong><small>BILLING</small></div></div>
       <div className="store-label">আপনার দোকান</div>
       <div className="store-switch"><ShoppingBag size={18}/><div><strong>{shop.name}</strong><small>{owner?'দোকানের মালিক':'ক্যাশিয়ার'}</small></div></div>
       <nav>
@@ -633,7 +642,7 @@ function ReceiptView({bill,template,paper}:{bill:ReceiptData;template:ReceiptTem
 }
 function Auth({done}:{done:()=>Promise<void>}){const [mode,setMode]=useState<'login'|'register'>('login'),[email,setEmail]=useState(''),[password,setPassword]=useState(''),[displayName,setName]=useState(''),[shopName,setShopName]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
   async function submit(e:React.FormEvent){e.preventDefault();setBusy(true);setError('');try{await post('/auth/'+(mode==='login'?'login':'register'),mode==='login'?{email,password}:{email,password,displayName,shopName});await done();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
-  return <div className="auth-page"><aside className="auth-side"><div className="auth-brand"><span className="brandmark">O</span> OZZYL BILLING</div><div><div className="eyebrow">SIMPLE · SMART · SECURE</div><h1>বিলিং এবার<br/>আরও <em>সহজ।</em></h1><p>দ্রুত বিল তৈরি করুন, বিক্রির হিসাব রাখুন, ব্যবসার নিয়ন্ত্রণ নিজের হাতে রাখুন।</p></div><div className="auth-footer">© Ozzyl · Local QA Pilot</div></aside><main className="auth-main"><div className="auth-box"><div className="auth-mobile-brand">OZZYL BILLING</div><div className="eyebrow">{mode==='login'?'WELCOME BACK':'LOCAL QA SIGNUP'}</div><h2>{mode==='login'?'লগইন করুন':'নতুন দোকান তৈরি করুন'}</h2><p>{mode==='login'?'আপনার দোকানের হিসাব শুরু করুন।':'শুধু লোকাল QA; ইমেইল যাচাই এখনও নেই।'}</p>{error&&<div role="alert" className="alert error">{error}</div>}<form onSubmit={submit}>{mode==='register'&&<><label>নাম<input required value={displayName} onChange={e=>setName(e.target.value)}/></label><label>দোকানের নাম<input required value={shopName} onChange={e=>setShopName(e.target.value)}/></label></>}<label>ইমেইল<input type="email" required value={email} onChange={e=>setEmail(e.target.value)}/></label><label>পাসওয়ার্ড<input type="password" minLength={8} required value={password} onChange={e=>setPassword(e.target.value)}/></label><button className="primary auth-submit" disabled={busy}>{busy?'অপেক্ষা করুন…':mode==='login'?'লগইন':'দোকান তৈরি করুন'} <ChevronRight size={17}/></button></form><button className="auth-toggle" onClick={()=>{setMode(mode==='login'?'register':'login');setError('')}}>{mode==='login'?'লোকাল টেস্টে নতুন দোকান খুলুন':'অ্যাকাউন্ট আছে? লগইন করুন'}</button><div className="auth-disclaimer">Local QA Only — Production চালু নয়</div></div></main></div>;
+  return <div className="auth-page"><aside className="auth-side"><div className="auth-brand"><img className="ozzyl-brand-icon" src="/branding/ozzyl-icon.svg" width="42" height="42" alt="" /> OZZYL BILLING</div><div><div className="eyebrow">SIMPLE · SMART · SECURE</div><h1>বিলিং এবার<br/>আরও <em>সহজ।</em></h1><p>দ্রুত বিল তৈরি করুন, বিক্রির হিসাব রাখুন, ব্যবসার নিয়ন্ত্রণ নিজের হাতে রাখুন।</p></div><div className="auth-footer">© Ozzyl · Local QA Pilot</div></aside><main className="auth-main"><div className="auth-box"><div className="auth-mobile-brand">OZZYL BILLING</div><div className="eyebrow">{mode==='login'?'WELCOME BACK':'LOCAL QA SIGNUP'}</div><h2>{mode==='login'?'লগইন করুন':'নতুন দোকান তৈরি করুন'}</h2><p>{mode==='login'?'আপনার দোকানের হিসাব শুরু করুন।':'শুধু লোকাল QA; ইমেইল যাচাই এখনও নেই।'}</p>{error&&<div role="alert" className="alert error">{error}</div>}<form onSubmit={submit}>{mode==='register'&&<><label>নাম<input required value={displayName} onChange={e=>setName(e.target.value)}/></label><label>দোকানের নাম<input required value={shopName} onChange={e=>setShopName(e.target.value)}/></label></>}<label>ইমেইল<input type="email" required value={email} onChange={e=>setEmail(e.target.value)}/></label><label>পাসওয়ার্ড<input type="password" minLength={8} required value={password} onChange={e=>setPassword(e.target.value)}/></label><button className="primary auth-submit" disabled={busy}>{busy?'অপেক্ষা করুন…':mode==='login'?'লগইন':'দোকান তৈরি করুন'} <ChevronRight size={17}/></button></form><button className="auth-toggle" onClick={()=>{setMode(mode==='login'?'register':'login');setError('')}}>{mode==='login'?'লোকাল টেস্টে নতুন দোকান খুলুন':'অ্যাকাউন্ট আছে? লগইন করুন'}</button><div className="auth-disclaimer">Local QA Only — Production চালু নয়</div></div></main></div>;
 }
 function AddStaff({shopId,close,done}:{shopId:string;close:()=>void;done:()=>void}){const [email,setEmail]=useState(''),[displayName,setName]=useState(''),[error,setError]=useState('');async function submit(e:React.FormEvent){e.preventDefault();try{await post('/shops/'+shopId+'/staff',{email,displayName});done();}catch(e){setError((e as Error).message);}}
   return <div className="modal-wrap"><div className="modal smallmodal"><div className="modalhead"><h2>নতুন ক্যাশিয়ার</h2><button className="icon-btn" onClick={close}><X/></button></div>{error&&<p className="alert error">{error}</p>}<form className="modalform" onSubmit={submit}><label>নাম<input required value={displayName} onChange={e=>setName(e.target.value)}/></label><label>ইমেইল<input required type="email" value={email} onChange={e=>setEmail(e.target.value)}/></label><p>কর্মচারী ইমেইলে আমন্ত্রণ পাবেন এবং নিজের পাসওয়ার্ড সেট করবেন। আমন্ত্রণ গ্রহণের আগে অ্যাক্সেস বন্ধ থাকবে।</p><button className="primary">যোগ করুন</button></form></div></div>;

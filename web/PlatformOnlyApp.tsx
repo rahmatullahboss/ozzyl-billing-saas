@@ -49,7 +49,7 @@ export function PlatformOnlyApp({
   }
   return <div className="app platform-only">
     <aside className="sidebar">
-      <div className="brand"><span className="brandmark">O</span><div><strong>OZZYL</strong><small>BILLING</small></div></div>
+      <div className="brand"><img className="ozzyl-brand-icon" src="/branding/ozzyl-icon.svg" width="42" height="42" alt="" /><div><strong>OZZYL</strong><small>BILLING</small></div></div>
       <div className="store-label">প্ল্যাটফর্ম পরিচালনা</div>
       <nav aria-label="প্ল্যাটফর্ম মেনু">
         <button type="button" className={page==='subscriptions'?'active':''} aria-current={page==='subscriptions'?'page':undefined}

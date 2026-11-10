@@ -18,6 +18,7 @@
 .lp-header { position:sticky; top:0; z-index:50; background:rgba(255,255,255,.94); backdrop-filter:blur(16px); border-bottom:1px solid #eaf1ee; }
 .lp-header-inner { min-height:78px; display:flex; align-items:center; justify-content:space-between; gap:30px; }
 .lp-logo { display:inline-flex; align-items:center; gap:10px; flex-shrink:0; }
+.lp-brand-image { display:block; width:200px; height:auto; max-width:100%; }
 .lp-logo-icon { background:#0c977d; color:white; border-radius:12px; width:43px; height:43px; display:grid; place-items:center; font:900 30px/1 'DM Sans',sans-serif; }
 .lp-logo strong,.lp-logo small { display:block; font-family:'DM Sans',sans-serif; }
 .lp-logo strong { font-size:18px; line-height:1.1; letter-spacing:.15em; font-weight:800; }
@@ -131,7 +132,7 @@
 .lp-bottom-inner p { color:#69838b; margin:0; }
 .lp-footer { background:#13333d; color:white; }
 .lp-footer-main { display:grid; grid-template-columns:1fr 1.3fr .7fr; gap:34px; align-items:start; padding:57px 0 44px; }
-.lp-footer .lp-logo-icon { background:#18b99b; color:#13333d; }
+.lp-footer .lp-brand-image { background:white; border-radius:10px; padding:6px 9px; }
 .lp-footer .lp-logo small { color:#6ad8bd; }
 .lp-footer-main p { color:#a7c0c4; line-height:1.85; font-size:13px; max-width:450px; margin:0; }
 .lp-footer-links { display:flex; flex-wrap:wrap; gap:22px; justify-content:flex-end; font-size:13px; color:#c4d9d8; }
@@ -160,7 +161,7 @@
 @media(max-width:580px){
   .lp-container { width:calc(100% - 34px); }
   .lp-header-inner { gap:10px; }
-  .lp-logo-icon { width:38px; height:38px; border-radius:10px; font-size:26px; }
+  .lp-brand-image { width:145px; }
   .lp-logo strong { font-size:15px; }
   .lp-logo small { font-size:8px; }
   .lp-header-actions { gap:10px; }

@@ -60,8 +60,7 @@ export function LandingPage() {
     <header className="lp-header">
       <div className="lp-container lp-header-inner">
         <a href="/" className="lp-logo" aria-label="Ozzyl Billing হোম">
-          <span className="lp-logo-icon">O</span>
-          <span><strong>OZZYL</strong><small>BILLING</small></span>
+          <img className="lp-brand-image" src="/branding/ozzyl-wordmark.svg" width="200" height="50" alt="Ozzyl Billing" />
         </a>
         <nav className="lp-nav" aria-label="প্রধান নেভিগেশন">
           <a href="#features">ফিচার</a>
@@ -218,7 +217,7 @@ export function LandingPage() {
 
     <footer className="lp-footer">
       <div className="lp-container lp-footer-main">
-        <a href="/" className="lp-logo" aria-label="Ozzyl Billing হোম"><span className="lp-logo-icon">O</span><span><strong>OZZYL</strong><small>BILLING</small></span></a>
+        <a href="/" className="lp-logo" aria-label="Ozzyl Billing হোম"><img className="lp-brand-image" src="/branding/ozzyl-wordmark.svg" width="200" height="50" alt="Ozzyl Billing" /></a>
         <p>দৈনন্দিন বিলিং ও বিক্রির হিসাবের সহজ সফটওয়্যার। সাধারণ রসিদকে NBR-অনুমোদিত VAT/EFD চালান হিসেবে বিবেচনা করবেন না।</p>
         <div className="lp-footer-links"><a href="#features">ফিচার</a><a href="#faq">FAQ</a><a href="/dealers">ডিলার প্রোগ্রাম</a><a href="/login">লগইন</a></div>
       </div>

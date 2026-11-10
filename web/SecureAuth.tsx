@@ -97,12 +97,12 @@ export function SecureAuth({done}:{done:()=>Promise<void>}){
     mode==='forgot'?'পাসওয়ার্ড পুনরুদ্ধার':mode==='pending'?'ইমেইল দেখুন':
     mode==='invite'?'কর্মচারীর আমন্ত্রণ':mode==='reset'?'পাসওয়ার্ড পরিবর্তন':'যাচাই হচ্ছে';
   return <div className="auth-page">
-    <aside className="auth-side"><div className="auth-brand"><span className="brandmark">O</span> OZZYL BILLING</div>
+    <aside className="auth-side"><div className="auth-brand"><img className="ozzyl-brand-icon" src="/branding/ozzyl-icon.svg" width="42" height="42" alt="" /> OZZYL BILLING</div>
       <div><div className="eyebrow">SIMPLE · SMART · SECURE</div><h1>বিলিং এবার<br/>আরও <em>সহজ।</em></h1>
         <p>দ্রুত বিল তৈরি করুন, বিক্রির হিসাব রাখুন, ব্যবসার নিয়ন্ত্রণ নিজের হাতে রাখুন।</p><p>{new Intl.NumberFormat('bn-BD').format(trialDays)} দিনের বিনামূল্যে ট্রায়াল · Owner ও Cashier আলাদা অ্যাক্সেস · কোনো Inventory জটিলতা নেই</p></div>
       <div className="auth-footer">© Ozzyl Billing</div></aside>
     <main className="auth-main"><div className="auth-box">
-      <div className="auth-mobile-brand">OZZYL BILLING</div><div className="eyebrow">SECURE ACCOUNT</div>
+      <div className="auth-mobile-brand"><img src="/branding/ozzyl-wordmark.svg" width="200" height="50" alt="Ozzyl Billing" /></div><div className="eyebrow">SECURE ACCOUNT</div>
       <h2>{title}</h2>
       <p>{pending?'ইমেইলে পাঠানো লিংকটি খুলুন।':tokenMode?'নতুন পাসওয়ার্ড নিজের হাতে সেট করুন।':mode==='google-shop'?'আপনার Google পরিচয় যাচাই হয়েছে। দোকান তৈরি করতে আর মাত্র একটি ধাপ বাকি।':'ইমেইল যাচাই করে আপনার দোকানের বিলিং শুরু করুন।'}</p>
       {error&&<div role="alert" className="alert error">{error}</div>}
