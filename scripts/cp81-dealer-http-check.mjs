@@ -105,7 +105,7 @@ try{
   const adminRead=await reviewApp.inject({
     method:'GET',url:'/api/platform/dealers',headers:header(0)});
   assert.equal(adminRead.statusCode,200,adminRead.body);
-  assert.equal(adminRead.json().items.length,2);
+  assert.equal(adminRead.json().dealers.length,2);
   pass('real app-role PG18 admin read requires authenticated Platform Admin');
 
   const qaDealerRead=async(i,url,extra={})=>reviewApp.inject({
@@ -121,10 +121,10 @@ try{
   const twoLeads=await qaDealerRead(2,'/api/dealer/leads?limit=20');
   assert.equal(oneLeads.statusCode,200,oneLeads.body);
   assert.equal(twoLeads.statusCode,200,twoLeads.body);
-  assert.equal(oneLeads.json().items.length,1);
-  assert.equal(twoLeads.json().items.length,1);
-  assert.equal(oneLeads.json().items[0].id,leadIds[0]);
-  assert.equal(twoLeads.json().items[0].id,leadIds[1]);
+  assert.equal(oneLeads.json().leads.length,1);
+  assert.equal(twoLeads.json().leads.length,1);
+  assert.equal(oneLeads.json().leads[0].id,leadIds[0]);
+  assert.equal(twoLeads.json().leads[0].id,leadIds[1]);
   assert.equal(oneLeads.body.includes('SYNTHETIC-PROSPECT-1'),false);
   assert.equal(twoLeads.body.includes('SYNTHETIC-PROSPECT-0'),false);
   pass('two real authenticated Dealer sessions cannot read each other’s synthetic lead IDs');
