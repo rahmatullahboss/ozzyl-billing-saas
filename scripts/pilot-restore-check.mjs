@@ -36,7 +36,48 @@ try{
     await new Promise(done=>setTimeout(done,300));
   }
   if(!ready)throw new Error('Disposable PostgreSQL did not become ready');
-  run(['exec','-i',name,'pg_restore','-U','ozzyl_owner','-d','ozzyl_billing','--no-owner','--no-acl','--exit-on-error'],sqlDump);
+  // pg_dump --no-owner still includes explicit merchant app grants. Restoring
+  // with --no-acl silently strips all runtime permissions while passing the
+  // old table-count-only check. Precreate cluster-scoped roles with THROWAWAY
+  // credentials, then restore the real role ACLs from the authenticated dump.
+  run(['exec',name,'psql','-U','ozzyl_owner','-d','ozzyl_billing',
+    '-v','ON_ERROR_STOP=1','-c',
+    "CREATE ROLE ozzyl_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS PASSWORD 'DISPOSABLE_RESTORE_QA_LOGIN_ONLY'"]);
+  run(['exec',name,'psql','-U','ozzyl_owner','-d','ozzyl_billing',
+    '-v','ON_ERROR_STOP=1','-c',
+    "CREATE ROLE ozzyl_cash_refund_executor NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS"]);
+  run(['exec','-i',name,'pg_restore','-U','ozzyl_owner','-d','ozzyl_billing','--no-owner','--exit-on-error'],sqlDump);
+  const roleAcl=run(['exec',name,'psql','-U','ozzyl_owner','-d','ozzyl_billing','-tA','-c',
+    "SELECT (has_table_privilege('ozzyl_app','public.invoices','SELECT') AND "+
+    "has_table_privilege('ozzyl_app','public.invoice_lines','SELECT') AND "+
+    "has_table_privilege('ozzyl_app','public.invoice_payments','SELECT') AND "+
+    "NOT (SELECT rolsuper OR rolbypassrls OR rolcreaterole FROM pg_roles WHERE rolname='ozzyl_app'))::text"]);
+  if(roleAcl!=='true'&&roleAcl!=='t')throw new Error('Restored app role grants or least-privilege attributes are invalid');
+  // Conditional forward-schema recovery checks: historical snapshots before
+  // 039 legitimately have no supplier receivable tables.
+  const supplierVersion=run(['exec',name,'psql','-U','ozzyl_owner','-d','ozzyl_billing','-tA','-c',
+    "SELECT to_regclass('public.purchase_supplier_return_allocations') IS NOT NULL"]);
+  if(supplierVersion==='t'){
+    const supplierAcl=run(['exec',name,'psql','-U','ozzyl_owner','-d','ozzyl_billing','-tA','-c',
+      "SELECT has_table_privilege('ozzyl_app','public.purchase_payables','SELECT') "+
+      "AND has_table_privilege('ozzyl_app','public.purchase_supplier_return_allocations','SELECT') "+
+      "AND has_table_privilege('ozzyl_app','public.purchase_supplier_refund_receivables','SELECT') "+
+      "AND has_table_privilege('ozzyl_app','public.purchase_supplier_credit_note_events','SELECT') "+
+      "AND has_table_privilege('ozzyl_app','public.purchase_supplier_refund_receipts','SELECT')"]);
+    if(supplierAcl!=='t')throw new Error('039 supplier read-only privileges were lost during recovery');
+    const supplierRls=run(['exec',name,'psql','-U','ozzyl_owner','-d','ozzyl_billing','-tA','-c',
+      "SELECT count(*)=4 AND bool_and(relrowsecurity AND relforcerowsecurity) "+
+      "FROM pg_class WHERE relkind='r' AND relname IN "+
+      "('purchase_supplier_return_allocations','purchase_supplier_refund_receivables',"+
+      "'purchase_supplier_credit_note_events','purchase_supplier_refund_receipts')"]);
+    if(supplierRls!=='t')throw new Error('039 FORCE RLS was lost during recovery');
+    const securityFunction=run(['exec',name,'psql','-U','ozzyl_owner','-d','ozzyl_billing','-tA','-c',
+      "SELECT count(*)=2 AND NOT bool_or(has_function_privilege('ozzyl_app',p.oid,'EXECUTE')) "+
+      "FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace "+
+      "WHERE n.nspname='public' AND p.proname IN "+
+      "('confirm_physical_cash_refund','assert_cash_refund_owner')"]);
+    if(securityFunction!=='t')throw new Error('038 cash-refund executor boundary was lost in recovery');
+  }
   const integrity=run(['exec',name,'psql','-U','ozzyl_owner','-d','ozzyl_billing','-tA','-c',
     "SELECT (SELECT count(*) FROM invoices)::text||' invoices; '||(SELECT count(*) FROM invoice_payments)::text||' payments; '||(SELECT count(*) FROM shops)::text||' shops'"]);
   const expenseTableCount=run(['exec',name,'psql','-U','ozzyl_owner','-d','ozzyl_billing','-tA','-c',
@@ -80,7 +121,7 @@ try{
       "SELECT NOT EXISTS(SELECT 1 FROM expenses e WHERE e.paid_minor<>(SELECT coalesce(sum(p.amount_minor),0) FROM expense_payments p WHERE p.shop_id=e.shop_id AND p.expense_id=e.id))"]);
     if(balanced!=='t')throw new Error('Restored expense and payment balances disagree');
   }
-  console.log('RESTORE PASS in fresh network-isolated PostgreSQL 18:',integrity,'RLS '+expectedRls+'/'+expectedRls,expenseIntegrity);
+  console.log('RESTORE PASS in fresh network-isolated PostgreSQL 18:',integrity,'RLS '+expectedRls+'/'+expectedRls,expenseIntegrity,'app-grants PASS');
 }finally{
   if(created){
     const stop=spawnSync('docker',['rm','-f',name],{encoding:'utf8',timeout:15000});

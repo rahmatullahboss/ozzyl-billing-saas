@@ -1,0 +1,10 @@
+# Add ONLY after migration 038 is applied and the restricted LOGIN is
+# provisioned/validated by scripts/provision-cash-refund-executor.mjs.
+# This overlay never changes the standard DATABASE_URL or the owner URL.
+# Use alongside compose.yml and compose.retail-media.yml for final release.
+services:
+  app:
+    environment:
+      # Password MUST be a unique base64url 40-128 character server-side
+      # secret, NOT the app/owner PostgreSQL password; supply via private env.
+      CASH_REFUND_DATABASE_URL: "postgres://ozzyl_cash_refund_login:${BILLING_CASH_REFUND_PASSWORD:?Missing restricted cash refund executor password}@postgres:5432/ozzyl_billing"
