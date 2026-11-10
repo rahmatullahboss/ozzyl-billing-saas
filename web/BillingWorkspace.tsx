@@ -270,7 +270,7 @@ export function BillingWorkspace({
               <Barcode size={19} aria-hidden="true"/>
               <input id="scan-product-code" ref={scanFieldRef} aria-label="বারকোড স্ক্যান" placeholder="বারকোড স্ক্যান / কোড লিখুন" value={scanValue}
                 disabled={locked} onChange={e=>onChangeScan(e.target.value)}
-                onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();if(!scanBusy){scanFocusAfterSubmit.current=true;onScan();}}}}/>
+                onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();if(scanValue.trim()){scanFocusAfterSubmit.current=true;onScan();}}}}/>
               <button type="button" disabled={scanBusy||locked||!scanValue.trim()} onClick={()=>{scanFocusAfterSubmit.current=true;onScan();}}>যোগ করুন <ArrowRight size={14}/></button>
             </div>
           </div>
