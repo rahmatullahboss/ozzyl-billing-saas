@@ -120,6 +120,23 @@ test('RI07 records immutable actor, notice and source; direct actor needs verifi
     {kind: 'VERIFIED_CUSTOMER', id: customerA, verificationRef: ''}), 'CONSENT_ACTOR_DENIED');
 });
 
+test('RI07 verified customer unsubscribe wins over old grant and cannot be forged by Owner', async () => {
+  const repo = new TestOnlyConsentRepository();
+  await commandMarketingConsent(repo, opt(scopeA, 55), actorA);
+  const unsubscribe: MarketingConsentCommand = {
+    scope: scopeA, commandId: uuid(56), decision: 'UNSUBSCRIBE'
+  };
+  await rejectsCode(commandMarketingConsent(repo, unsubscribe, actorA),
+    'UNSUBSCRIBE_REQUIRES_VERIFIED_CUSTOMER');
+  const direct = {kind: 'VERIFIED_CUSTOMER' as const, id: customerA,
+    verificationRef: 'proof-' + customerA};
+  const gone = await commandMarketingConsent(repo, unsubscribe, direct);
+  assert.equal(gone.eligible, false);
+  assert.equal(gone.lastDecision, 'UNSUBSCRIBE');
+  assert.equal((await commandMarketingConsent(repo, opt(scopeA, 55), actorA)).eligible, false);
+  assert.equal(repo.size(scopeA), 2);
+});
+
 test('RI07 concurrent/replayed identical opt-in and revocation are deterministic idempotent', async () => {
   const repo = new TestOnlyConsentRepository();
   const grant = opt(scopeA, 61);
