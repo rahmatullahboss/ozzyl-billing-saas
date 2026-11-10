@@ -1418,7 +1418,7 @@ const messages = {
   'device.blocked': {bn:"ব্রাউজারের pop-up blocker বন্ধ করে আবার চেষ্টা করুন।",en:"Disable the browser popup blocker and retry."},
   'device.sampleTitle': {bn:"Ozzyl Billing — নমুনা প্রিন্ট পরীক্ষা",en:"Ozzyl Billing — sample print test"},
   'device.sampleNotSale': {bn:"শুধু প্রিন্টার পরীক্ষা — এটি কোনো আসল বিল নয়",en:"Printer test only — NOT A REAL SALE"},
-  'device.fontSample': {bn:"বাংলা পরীক্ষা: কাগজ, কলম, চা, বিস্কুট ১২৩৪৫৬৭৮৯০",en:"Bangla font sample: কাগজ, কলম, চা, বিস্কুট ১২৩৪৫৬৭৮৯০"},
+  'device.fontSample': {bn:"বাংলা অক্ষরের নমুনা",en:"Bangla font specimen"},
   'device.checkPrint': {bn:"বাংলা অক্ষর, প্রান্ত, লেখা ও paper feed যাচাই করুন।",en:"Check Bangla glyphs, margins, text and paper feed."},
   'device.printButton': {bn:"এই নমুনা প্রিন্ট করুন",en:"Print this sample"},
   'device.close': {bn:"বন্ধ করুন",en:"Close"},
