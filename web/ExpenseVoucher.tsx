@@ -41,7 +41,7 @@ function VoucherSheet({detail,shopName}:{detail:ExpenseDetailResponse;shopName:s
     </section>
     <section className="expense-voucher-section">
       <h3>{t('expense.paymentHistory')}</h3>
-      <table><thead><tr><th>{t('app.date')}</th><th>{t('voucher.method')}</th><th>{t('voucher.reference')}</th><th className="amount">{t('bill.quantity')}</th></tr></thead>
+      <table><thead><tr><th>{t('app.date')}</th><th>{t('voucher.method')}</th><th>{t('voucher.reference')}</th><th className="amount">{t('expense.amount')}</th></tr></thead>
         <tbody>{payments.map(p=><tr key={p.id}><td>{dateLabel(p.paidOn)}</td><td>{t(p.method==='CASH'?'expense.payMethodCash':p.method==='MANUAL_MOBILE'?'expense.payMethodMobile':'expense.payMethodBank')}</td><td>{p.reference||'—'}</td><td className="amount">{formatBDT(p.amountMinor)}</td></tr>)}
           {!payments.length&&<tr><td colSpan={4}>{t('voucher.noPayments')}</td></tr>}
         </tbody></table>
