@@ -34,7 +34,7 @@ test('RI05 PCS/KG/ML/CM conversions preserve exact base units and reject incompa
   assert.equal(cogsQuantityBase('3','PCS'),3n);
   assert.equal(cogsQuantityBase('0.250','KG'),250n);
   assert.equal(cogsQuantityBase('7','ML'),7n);
-  assert.equal(cogsQuantityBase('2.35','CM'),235n===0n?0n:23n); // 23.5mm cannot be represented: checked below
+  assert.equal(cogsQuantityBase('2','CM'),20n);
 });
 test('RI05 strictly enforces centimeter/millimeter and fractional-precision exactness',()=>{
   assert.equal(cogsQuantityBase('2.3','CM'),23n);
