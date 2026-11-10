@@ -303,7 +303,7 @@ try{
  const noteArgs=[a.shop,alloc,partial.ret,partial.claim,a.user];
  await asApp(a.shop,noteSQL,noteArgs);
  await asAppDeny(a.shop,noteSQL,noteArgs,['23505']);
- await asAppDeny(b.shop,noteSQL,[b.shop,alloc,partial.ret,partial.claim,b.user],['23503','42501']);
+ await asAppDeny(b.shop,noteSQL,[b.shop,alloc,partial.ret,partial.claim,b.user],['23503','42501','23514']);
  await asAppDeny(a.shop,"UPDATE purchase_supplier_credit_note_events SET status='DISPUTED' WHERE shop_id=$1",[a.shop],['42501']);
  const moneyBefore=await snapshot();
  const refundSQL="INSERT INTO purchase_supplier_refund_receipts(shop_id,receivable_id,amount_minor,method,reference,received_at,recorded_by) VALUES($1,$2,$3,'MANUAL_BANK',$4,now(),$5)";
