@@ -46,10 +46,10 @@ Priority order after Phase II: G01 payable/settlement → G04 walk-in → G03 ca
 | G08 SKU variant | **OPEN** | Size/color variant stock and print |
 | G09 Batch/expiry/FEFO | **OPEN** | Batch ledger / vertical policy |
 | G10 Atomic exchange | **OPEN** | Original return + replacement / amount delta |
-| G11 Promotion / Loyalty / Wholesale | **FOUNDATION IN CODE ONLY / NOT LIVE** RI-03 segmentation candidate + RI-07 unregistered SMS/EMAIL consent core + G11-04 quote-only pure helper (not live) | G11-01–15: verified consent, coupon, official WA/SMS campaign queue, membership/loyalty, automation |
+| G11 Promotion / Loyalty / Wholesale | **PARTIAL LIVE:** RI-03 Owner-only read-only Customer Intelligence deployed; RI-07 core + unnumbered PG18 schema draft QA only; G11-04 coupon pure quote not live | G11-02–15: trusted consent repository, real opt-out/eligibility, coupon redemption, official WA/SMS campaign queue, membership/loyalty, automation |
 | G12 Durable multi-device cart | **OPEN** | Persistence/expiration/ownership |
 | G13 PSP reconciliation | **OPEN** | Authenticated provider settlement reconciliation |
-| G14 Product velocity/margin insights | **PARTIAL** existing simple analytics; RI-02 source QA candidate not live | Merge/ship RI-02; G06 historical cost for true profit |
+| G14 Product velocity/margin insights | **PARTIAL LIVE:** RI-02 Product Velocity, Fast/Slow/Unsold, Days of Cover and Reorder Preview now Owner-only production | G06 weighted historical COGS for true item profit, additional advanced margin insight |
 | G15 Offline transactions | **OPEN** | Durable conflict-safe queue and sync |
 | G16 Multi-branch/warehouse | **OPEN** | Branch movement and tenant policy |
 | G17 Hardware | **PARTIAL** barcode/thermal/label software; source scanner/price refinements | Real POS58/80, 38mm labels, scanning, drawer UAT by owner, Issue #11 |
@@ -60,17 +60,19 @@ Priority order after Phase II: G01 payable/settlement → G04 walk-in → G03 ca
 ### Quantified release coverage (20 parent gap families)
 
 - **4 core-software LIVE:** G01, G03, G04, G05.
-- **4 PARTIAL:** G02, G14, G17, G20.
-- **2 CODE/QA ONLY, no live feature:** G06 and G11.
+- **5 PARTIAL:** G02, G11, G14, G17, G20.
+- **1 CODE/QA ONLY, no live feature:** G06.
 - **10 OPEN/REGULATORY OFF:** G07, G08, G09, G10, G12, G13, G15, G16, G18, G19.
 - Total: **20/20 inventoried, only 4/20 fully deployed at the broad parent-gap core-software level**. This does *not* equal a percentage of the main POS product, hours, or effort completed. Device acceptance is a separate user-owned gate.
 
 ### G11 sub-gap truth
 
-Per [the new G11 contract](86-G11-CUSTOMER-MARKETING-LOYALTY-GAP-IMPLEMENTATION-20261110-BN.md): **0/15 live**, **3/15 partial branch implementations** (RI-03, RI-07 and G11-04 quote-only pricing; NOT redemption), **12/15 not started**. In particular, **bulk WhatsApp/SMS, approved marketing templates, promo/coupon redemption, loyalty points and membership do not exist as live features yet**. Main Customer Management collects phone/history; phone capture is NOT permission to send promotions.
+Per [the G11 contract](86-G11-CUSTOMER-MARKETING-LOYALTY-GAP-IMPLEMENTATION-20261110-BN.md): **1/15 read-only feature LIVE** (G11-01 RI-03 segmentation), **2/15 partial branch implementations NOT LIVE** (RI-07 consent and G11-04 quote-only pricing), **12/15 not started**. In particular, **bulk WhatsApp/SMS, approved marketing templates, promo/coupon redemption, loyalty points and membership do not exist as live features yet**. Main Customer Management collects phone/history; phone capture is NOT permission to send promotions.
 
-**A00 next work:** latest-main RI-03 independent read-only integration/review, then RI-07 verified consent storage and revoke; only after that G11 coupon/offer atomic engine, campaign draft/queue and verified official messaging. Keep marketing OFF so a provider/consent failure cannot break Billing. No new SQL migration number before collision/reconciliation with Dealer migration 040–053 candidate.
+**A00 next work:** RI-03/RI-02 are deployed; next implement RI-07 verified consent storage and revoke; only after that G11 coupon/offer atomic engine, campaign draft/queue and verified official messaging. Keep marketing OFF so a provider/consent failure cannot break Billing. No new SQL migration number before collision/reconciliation with Dealer migration 040–053 candidate.
 
 **Out-of-scope hardware:** user directly owns real scanner, label/thermal printing and cash drawer. Do not block optional marketing code planning on an incomplete device test, but do not claim physical UAT PASS.
 
 **Follow-up 2026-11-10 G11-M1 isolated progress:** [Coupon quote task branch](https://github.com/rahmatullahboss/ozzyl-billing-saas/tree/task/g11-coupon-quote-contract-20261110) now has 16/16 native tests PASS, TypeScript/build PASS; no invoice or database mutation and no main merge. This is *only* a preview calculator. Final promotion/coupon checkout acceptance, consent and all outbound marketing remain OPEN.
+
+**2026-11-10 post-deploy addendum:** RI-02 and RI-03 live image `ri02-ri03-e965e93`; healthy and Owner-only auth guard verified. Full current-main QA: Native 366 PASS / 7 SKIP, Browser 83 PASS / 1 SKIP, additional optional Chrome suites PASS; migrations 35 unchanged. Postdeploy encrypted R2 database + private-media backup isolated restore PASS (2026-11-10 11:22 UTC). RI-07 branch `integration/g11-ri07-consent-storage-20261110` includes unregistered consent core and unnumbered PostgreSQL 18 schema candidate: 15/15 scoped tests + 1 Chrome PASS; **not deployed, no send API, no customer phone backfill**. The 20-parent-gap count remains **4 software core live / 5 partially live / 1 code-only / 10 open**; this is not an estimate of total POS completion.
