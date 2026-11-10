@@ -46,8 +46,8 @@ try{
   await owner.query(`INSERT INTO memberships(shop_id,user_id,role,active)
     VALUES($1,$2,'CASHIER',true)`,[shopA,cashierA]);
   await owner.query(`INSERT INTO customers(id,shop_id,name,phone,active)
-    VALUES($1,$2,'RI-A Synthetic Buyer','01711110001',true),
-          ($3,$4,'RI-B Private Buyer','01711110002',true)`,
+    VALUES($1,$2,'RI-A Synthetic Buyer','+8801711110001',true),
+          ($3,$4,'RI-B Private Buyer','+8801711110002',true)`,
     [customerA,shopA,customerB,shopB]);
   for(const [product,shop,name,sku] of [
     [productA,shopA,'CP83 A unsold apples','CP83_A_APPLES'],
