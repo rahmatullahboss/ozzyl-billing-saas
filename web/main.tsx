@@ -51,6 +51,8 @@ const CashShifts=React.lazy(async()=>({default:(await import('./retail/CashShift
 import type {OrderPaymentMethod} from '../shared/order-delivery-contract.js';
 import {emptyCustomer,fromCustomer,validCustomer,type CustomerDraft} from './customer-api.js';
 import {MobileAppNavigation} from './MobileAppNavigation.js';
+import {LanguageProvider,useLanguage,type TranslationKey} from './i18n.js';
+import {LanguageSwitcher} from './LanguageSwitcher.js';
 import './saas-refresh.css';
 import './brand-theme.css';
 import './mobile-experience.css';
@@ -65,6 +67,11 @@ import './billing-compact.css';
 import './billing-speed.css';
 import './billing-entry-grid.css';
 
+const viewLabels:Record<AppView,TranslationKey>={dashboard:'nav.dashboard',billing:'nav.billing',
+  orders:'nav.orders',today:'nav.todayMine',shifts:'nav.shifts',reports:'nav.reports',
+  expenses:'nav.expenses',purchases:'nav.purchases',customers:'nav.customers',
+  staff:'nav.staff',catalog:'nav.catalog',stock:'nav.stock',audit:'nav.audit',
+  branding:'nav.branding',settings:'nav.settings',platform:'nav.platform'};
 type Shop=SubscribedShop & {id:string;role:'OWNER'|'CASHIER'};
 type Session={user:SecurityUser;shops:Shop[];isPlatformAdmin:boolean};
 type Bill={id:string;number:string;status:string;totalMinor:number;issuedAt:string;cashierName?:string};
@@ -90,6 +97,7 @@ async function api<T>(url:string,opts:RequestInit={}):Promise<T>{
 const post=<T,>(url:string,body:unknown,headers?:Record<string,string>)=>api<T>(url,{method:'POST',body:JSON.stringify(body),headers});
 
 function App(){
+  const {t,language}=useLanguage();
   const [session,setSession]=useState<Session|null>(null),[loading,setLoading]=useState(true);
   const [view,setViewState]=useState<AppView>('billing');
   // Keep the canonical signed-in URL contract, including the new /app/shifts page.
@@ -466,7 +474,7 @@ function App(){
     try{await post('/shops/'+shop.id+'/bills/'+receipt.id+'/void',{reason});setReceipt(null);setNotice('বিল বাতিল করা হয়েছে।');await refreshReport();}
     catch(e){setError((e as Error).message);}
   }
-  if(loading)return <div className="loading">Ozzyl Billing চালু হচ্ছে…</div>;
+  if(loading)return <div className="loading">Ozzyl Billing · {t('common.loading')}</div>;
   const reactivationHash=window.location.hash.startsWith('#reactivate=')?window.location.hash.slice('#reactivate='.length):'';
   if(reactivationHash)return <StaffReactivationAcceptance token={decodeURIComponent(reactivationHash)} onAccepted={()=>{setSession(null);window.history.replaceState(null,'','/login');}}/>;
   if(!session){
@@ -476,39 +484,39 @@ function App(){
     return authPath||authHash?<SecureAuth done={identify}/>:<LandingPage/>;
   }
   if(!shop&&session.isPlatformAdmin)return <PlatformOnlyApp name={session.user.name} onLogout={()=>{void post("/auth/logout",{}).then(()=>{window.history.replaceState(null,"","/login");setSession(null);}).catch(e=>setError((e as Error).message));}}/>;
-  if(!shop)return <div className="empty">দোকান পাওয়া যায়নি</div>;
+  if(!shop)return <div className="empty">{language==='bn'?'দোকান পাওয়া যায়নি':'Shop not found'}</div>;
   return <>
   <div className={'app'+(view==='billing'?' mobile-billing-active billing-fullscreen':'')}>
     <aside className="sidebar">
       <div className="brand"><span className="brandmark">O</span><div><strong>OZZYL</strong><small>BILLING</small></div></div>
-      <div className="store-label">আপনার দোকান</div>
-      <div className="store-switch"><ShoppingBag size={18}/><div><strong>{shop.name}</strong><small>{owner?'দোকানের মালিক':'ক্যাশিয়ার'}</small></div></div>
+      <div className="store-label">{t('common.yourShop')}</div>
+      <div className="store-switch"><ShoppingBag size={18}/><div><strong>{shop.name}</strong><small>{t(owner?'common.owner':'common.cashier')}</small></div></div>
       <nav>
-        {owner&&<button className={view==='dashboard'?'active':''} onClick={()=>setView('dashboard')}><LayoutDashboard size={18}/>ড্যাশবোর্ড</button>}
-        <button className={view==='billing'?'active':''} onClick={()=>setView('billing')}><Plus size={18}/>নতুন বিল</button>
-        <button className={view==='today'?'active':''} onClick={()=>setView('today')}><Receipt size={18}/>আমার আজকের হিসাব</button>
-        <button className={view==='shifts'?'active':''} onClick={()=>setView('shifts')}><Wallet size={18}/>Cash Shift</button>
-        <button className={view==='customers'?'active':''} onClick={()=>setView('customers')}><Users size={18}/>গ্রাহক ব্যবস্থাপনা</button>
-        {owner&&<button className={view==='orders'?'active':''} onClick={()=>setView('orders')}><Wallet size={18}/>বাকি ও ডেলিভারি</button>}
-        {owner&&<><button className={view==='reports'?'active':''} onClick={()=>setView('reports')}><BarChart3 size={18}/>সম্পূর্ণ রিপোর্ট</button>
-          <button className={view==='expenses'?'active':''} onClick={()=>setView('expenses')}><Wallet size={18}/>খরচ ব্যবস্থাপনা</button>
-          <button className={view==='purchases'?'active':''} onClick={()=>setView('purchases')}><Package size={18}/>Supplier ও Purchase</button>
-          <button className={view==='staff'?'active':''} onClick={()=>setView('staff')}><Users size={18}/>কর্মচারী</button>
-          <button className={view==='catalog'?'active':''} onClick={()=>setView('catalog')}><Package size={18}/>পণ্য তালিকা</button>
-          <button className={view==='stock'?'active':''} onClick={()=>setView('stock')}><Package size={18}/>স্টক সতর্কতা</button>
-          <button className={view==='audit'?'active':''} onClick={()=>setView('audit')}><Shield size={18}/>অডিট হিস্টরি</button>
-          <button className={view==='branding'?'active':''} onClick={()=>setView('branding')}><Settings2 size={18}/>দোকান ও বিল ডিজাইন</button></>}
-        <button className={view==='settings'?'active':''} onClick={()=>setView('settings')}><Shield size={18}/>সেটিংস</button>
-        {session.isPlatformAdmin&&<button className={view==='platform'?'active':''} onClick={()=>setView('platform')}><Shield size={18}/>প্ল্যাটফর্ম অ্যাডমিন</button>}
+        {owner&&<button className={view==='dashboard'?'active':''} onClick={()=>setView('dashboard')}><LayoutDashboard size={18}/>{t('nav.dashboard')}</button>}
+        <button className={view==='billing'?'active':''} onClick={()=>setView('billing')}><Plus size={18}/>{t('nav.billing')}</button>
+        <button className={view==='today'?'active':''} onClick={()=>setView('today')}><Receipt size={18}/>{t('nav.todayMine')}</button>
+        <button className={view==='shifts'?'active':''} onClick={()=>setView('shifts')}><Wallet size={18}/>{t('nav.shifts')}</button>
+        <button className={view==='customers'?'active':''} onClick={()=>setView('customers')}><Users size={18}/>{t('nav.customers')}</button>
+        {owner&&<button className={view==='orders'?'active':''} onClick={()=>setView('orders')}><Wallet size={18}/>{t('nav.orders')}</button>}
+        {owner&&<><button className={view==='reports'?'active':''} onClick={()=>setView('reports')}><BarChart3 size={18}/>{t('nav.reports')}</button>
+          <button className={view==='expenses'?'active':''} onClick={()=>setView('expenses')}><Wallet size={18}/>{t('nav.expenses')}</button>
+          <button className={view==='purchases'?'active':''} onClick={()=>setView('purchases')}><Package size={18}/>{t('nav.purchases')}</button>
+          <button className={view==='staff'?'active':''} onClick={()=>setView('staff')}><Users size={18}/>{t('nav.staff')}</button>
+          <button className={view==='catalog'?'active':''} onClick={()=>setView('catalog')}><Package size={18}/>{t('nav.catalog')}</button>
+          <button className={view==='stock'?'active':''} onClick={()=>setView('stock')}><Package size={18}/>{t('nav.stock')}</button>
+          <button className={view==='audit'?'active':''} onClick={()=>setView('audit')}><Shield size={18}/>{t('nav.audit')}</button>
+          <button className={view==='branding'?'active':''} onClick={()=>setView('branding')}><Settings2 size={18}/>{t('nav.branding')}</button></>}
+        <button className={view==='settings'?'active':''} onClick={()=>setView('settings')}><Shield size={18}/>{t('nav.settings')}</button>
+        {session.isPlatformAdmin&&<button className={view==='platform'?'active':''} onClick={()=>setView('platform')}><Shield size={18}/>{t('nav.platform')}</button>}
       </nav>
-      <div className="sidebar-bottom"><span><Shield size={15}/>{owner?'OWNER ACCESS':'CASHIER ACCESS'}</span><button onClick={()=>post('/auth/logout',{}).then(()=>{window.history.replaceState(null,'','/login');setSession(null);setReceipt(null);})}><LogOut size={18}/>লগআউট</button></div>
+      <div className="sidebar-bottom"><span><Shield size={15}/>{owner?'OWNER ACCESS':'CASHIER ACCESS'}</span><button onClick={()=>post('/auth/logout',{}).then(()=>{window.history.replaceState(null,'','/login');setSession(null);setReceipt(null);})}><LogOut size={18}/>{t('common.logout')}</button></div>
     </aside>
     <main className="content">
       <MobileAppNavigation view={view} owner={!!owner} admin={session.isPlatformAdmin}
         shopName={shop.name} userName={session.user.name}
         onNavigate={next=>{setView(next);window.scrollTo({top:0,behavior:'instant'});}}
         onLogout={()=>{void post('/auth/logout',{}).then(()=>{window.history.replaceState(null,'','/login');setSession(null);setReceipt(null);}).catch(e=>setError((e as Error).message));}}/>
-      <header className="topbar"><div className="location">{view==='billing'&&<button type="button" className="billing-back-button" onClick={()=>setView(owner?'dashboard':'today')}>{owner?'ড্যাশবোর্ডে ফিরুন':'আজকের হিসাবে ফিরুন'}</button>}দোকান <ChevronRight size={14}/> {view==='dashboard'?'ড্যাশবোর্ড':view==='billing'?'নতুন বিল':view==='today'?'আজকের হিসাব':view==='shifts'?'Cash Shift':view==='customers'?'গ্রাহক ব্যবস্থাপনা':view==='orders'?'বাকি ও ডেলিভারি':view==='reports'?'সম্পূর্ণ রিপোর্ট':view==='expenses'?'খরচ ব্যবস্থাপনা':view==='purchases'?'Supplier ও Purchase':view==='staff'?'কর্মচারী':view==='catalog'?'পণ্য তালিকা':view==='stock'?'স্টক সতর্কতা':view==='audit'?'অডিট হিস্টরি':view==='branding'?'দোকান ও বিল ডিজাইন':view==='settings'?'সেটিংস':'প্ল্যাটফর্ম অ্যাডমিন'}</div><ThemeToggle compact/>{view==='billing'&&<button type="button" className="billing-logout-button" onClick={()=>post('/auth/logout',{}).then(()=>{window.history.replaceState(null,'','/login');setSession(null);setReceipt(null);}).catch(e=>setError((e as Error).message))}><LogOut size={15}/>লগআউট</button>}<div className="profile"><span className="avatar">{session.user.name.slice(0,1)}</span><div><strong>{session.user.name}</strong><small>{owner?'Owner':'Cashier'}</small></div></div></header>
+      <header className="topbar"><div className="location">{view==='billing'&&<button type="button" className="billing-back-button" onClick={()=>setView(owner?'dashboard':'today')}>{owner?'ড্যাশবোর্ডে ফিরুন':'আজকের হিসাবে ফিরুন'}</button>}{t('common.shop')} <ChevronRight size={14}/> {t(viewLabels[view])}</div><ThemeToggle compact/><LanguageSwitcher compact/>{view==='billing'&&<button type="button" className="billing-logout-button" onClick={()=>post('/auth/logout',{}).then(()=>{window.history.replaceState(null,'','/login');setSession(null);setReceipt(null);}).catch(e=>setError((e as Error).message))}><LogOut size={15}/>{t('common.logout')}</button>}<div className="profile"><span className="avatar">{session.user.name.slice(0,1)}</span><div><strong>{session.user.name}</strong><small>{t(owner?'common.owner':'common.cashier')}</small></div></div></header>
       <div className="page">
         <RouteLoadingIndicator loading={busy||scanBusy||reportLoading} label="অনুরোধ যাচাই হচ্ছে"/>
         {view==='billing'&&!subscriptionCanBill(shop)&&<SubscriptionNotice shop={shop}/>}
@@ -606,4 +614,4 @@ function Auth({done}:{done:()=>Promise<void>}){const [mode,setMode]=useState<'lo
 function AddStaff({shopId,close,done}:{shopId:string;close:()=>void;done:()=>void}){const [email,setEmail]=useState(''),[displayName,setName]=useState(''),[error,setError]=useState('');async function submit(e:React.FormEvent){e.preventDefault();try{await post('/shops/'+shopId+'/staff',{email,displayName});done();}catch(e){setError((e as Error).message);}}
   return <div className="modal-wrap"><div className="modal smallmodal"><div className="modalhead"><h2>নতুন ক্যাশিয়ার</h2><button className="icon-btn" onClick={close}><X/></button></div>{error&&<p className="alert error">{error}</p>}<form className="modalform" onSubmit={submit}><label>নাম<input required value={displayName} onChange={e=>setName(e.target.value)}/></label><label>ইমেইল<input required type="email" value={email} onChange={e=>setEmail(e.target.value)}/></label><p>কর্মচারী ইমেইলে আমন্ত্রণ পাবেন এবং নিজের পাসওয়ার্ড সেট করবেন। আমন্ত্রণ গ্রহণের আগে অ্যাক্সেস বন্ধ থাকবে।</p><button className="primary">যোগ করুন</button></form></div></div>;
 }
-createRoot(document.getElementById('root')!).render(<App/>);
+createRoot(document.getElementById('root')!).render(<LanguageProvider><App/></LanguageProvider>);
