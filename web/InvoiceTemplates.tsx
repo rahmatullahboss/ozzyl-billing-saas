@@ -212,6 +212,7 @@ export function InvoicePaper({bill,template,paper}:{bill:PrintableInvoice;templa
   </article>;
 }
 function ThermalTemplateMiniature({id,paper}:{id:PrintTemplateId;paper:PrintPaper}){
+  const {t}=useLanguage();
   const is58=paper==='POS58';
   const brand=id==='pos80_brand';
   const dense=id==='pos58_dense'||id==='pos80_itemized';
@@ -236,18 +237,19 @@ function ThermalTemplateMiniature({id,paper}:{id:PrintTemplateId;paper:PrintPape
 export function InvoiceTemplateGallery({paper,selected,onSelect,defaultValue,compact=false}:{
  paper:PrintPaper;selected:ReceiptTemplate;onSelect:(value:PrintTemplateId)=>void;defaultValue?:ReceiptTemplate;compact?:boolean
 }){
+ const {t,language,number}=useLanguage();
  const styles=templatesForPaper(paper);
  const selectedId=resolvedTemplateForPaper(paper,selected);
  const defaultId=defaultValue?resolvedTemplateForPaper(paper,defaultValue):undefined;
- return <section className={'invoice-gallery'+(compact?' gallery-compact':'')} aria-label="ইনভয়েস টেমপ্লেট">
+ return <section className={'invoice-gallery'+(compact?' gallery-compact':'')} aria-label={t('receipt.template')}>
    <div className="gallery-heading"><div><span className="tool-eyebrow"><Palette size={16}/> SIZE-AWARE INVOICE STUDIO</span>
-      <h2>{paper} কাগজের জন্য ডিজাইন</h2>
-      <p className="tool-muted">এই কাগজে উপযুক্ত ডিজাইনগুলোই দেখানো হচ্ছে। পছন্দ বদলালে আগে প্রিভিউ দেখুন, সেভ করলে তবেই ডিফল্ট বদলাবে।</p>
-   </div><span className="gallery-count">{styles.length}টি ডিজাইন</span></div>
+      <h2>{paper} {t('receipt.designs')}</h2>
+      <p className="tool-muted">{t('receipt.designNote')}</p>
+   </div><span className="gallery-count">{number(styles.length)} {t('receipt.designCount')}</span></div>
    <div className="invoice-template-grid">
    {styles.map(item=><button key={item.id} type="button"
      className={'invoice-template-choice'+(selectedId===item.id?' selected':'')}
-     aria-pressed={selectedId===item.id} aria-label={item.name+' নির্বাচন করুন'}
+     aria-pressed={selectedId===item.id} aria-label={item.name+' '+t('receipt.choose')}
      onClick={()=>onSelect(item.id)}>
      {paper==='POS58'||paper==='POS80'?<ThermalTemplateMiniature id={item.id} paper={paper}/>:<div className={'template-mini template-'+item.id+' template-'+familyFor(item.id)} aria-hidden="true">
        <div className="mini-band"><span>SALES INVOICE</span><span>{paper}</span></div>
@@ -264,7 +266,7 @@ export function InvoiceTemplateGallery({paper,selected,onSelect,defaultValue,com
      <span className="template-choice-title"><strong>{item.name}</strong>{selectedId===item.id&&<Check size={16}/>}</span>
      <span className="template-choice-detail">{item.description}</span>
      <span className="template-choice-badges"><em>{item.inkMode==='MONO'?'Black & White':'Color'}</em>
-       {item.recommended&&<em>Recommended</em>}{defaultId===item.id&&<em>সেভ করা</em>}</span>
+       {item.recommended&&<em>Recommended</em>}{defaultId===item.id&&<em>{t('receipt.saved')}</em>}</span>
    </button>)}
    </div>
  </section>;
