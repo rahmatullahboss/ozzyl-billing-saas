@@ -28,6 +28,7 @@ import {resolveCheckoutCustomer,CustomerError} from './customer-repository.js';
 import {registerRetailCatalogRoutes} from './retail/catalog-routes.js';
 import {registerRetailCatalogImportRoutes} from './retail/catalog-import-routes.js';
 import {registerShopOnboardingRoutes} from './retail/onboarding-routes.js';
+import {registerDealerRoutes} from './dealer/dealer-routes.js';
 import {registerProductMediaRoutes} from './retail/media-routes.js';
 import {registerRetailStockAlertsRoutes} from './retail/stock-alert-routes.js';
 import {registerAuditRoutes} from './retail/audit-routes.js';
@@ -310,6 +311,9 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   registerSupplierPurchaseRoutes(app);
   registerCashShiftRoutes(app);
   registerCustomerRoutes(app,{requireShop,requireActive});
+  // CP81: Dealer runtime is wired but ALL public intake, finance, private
+  // Admin writes and payouts remain OFF. Feature approval is independent.
+  registerDealerRoutes(app,{});
   app.get('/api/ready', async (_request,reply)=>{
     try {
       const schema=await pool.query("SELECT to_regclass('public.invoices') IS NOT NULL AS invoices, to_regclass('public.users') IS NOT NULL AS users, to_regclass('public.customers') IS NOT NULL AS customers");
