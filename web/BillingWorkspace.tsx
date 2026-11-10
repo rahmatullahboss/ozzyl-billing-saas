@@ -109,7 +109,7 @@ function BillingItem({row,index,count,locked,products,onChangeRow,onChooseProduc
         onChange={e=>onChangeRow(row.id,'price',e.target.value)}/>
     </div>
     <strong className="pos-line-total">{lineTotal===null?'—':formatBDT(lineTotal)}</strong>
-    <button type="button" className="pos-remove" disabled={locked||count===1} aria-label={t('bill.item')+' '+(index+1)+' '+t('bill.removeItem')}
+    <button type="button" className="pos-remove" disabled={locked||count===1} aria-label={t('bill.item')+' '+(index+1)+' '+t('bill.removeVerb')}
       title={t('bill.removeItem')} onClick={()=>onRemoveRow(row.id)}><Trash2 size={16}/></button>
   </div>;
 }
