@@ -25,6 +25,7 @@ const messages = {
   'common.openMenu': {bn:'মেনু খুলুন', en:'Open menu'},
   'common.closeMenu': {bn:'মেনু বন্ধ করুন', en:'Close menu'},
   'common.mobileMenu': {bn:'মোবাইল মেনু', en:'Mobile menu'},
+  'common.mobileNavigation': {bn:'মোবাইল নেভিগেশন', en:'Mobile navigation'},
   'common.shopProfileMenu': {bn:'দোকান ও প্রোফাইল মেনু', en:'Shop and profile menu'},
   'common.shop': {bn:'দোকান', en:'Shop'},
   'common.yourShop': {bn:'আপনার দোকান', en:'Your shop'},
