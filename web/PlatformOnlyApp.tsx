@@ -5,7 +5,7 @@ import {PlatformSubscriptionDashboard} from './PlatformSubscriptionDashboard.js'
 export function PlatformOnlyApp({name,onLogout}:{name:string;onLogout:()=>void}){
   return <div className="app platform-only">
     <aside className="sidebar">
-      <div className="brand"><span className="brandmark">O</span><div><strong>OZZYL</strong><small>BILLING</small></div></div>
+      <div className="brand"><img className="ozzyl-brand-icon" src="/branding/ozzyl-icon.svg" width="42" height="42" alt="" /><div><strong>OZZYL</strong><small>BILLING</small></div></div>
       <div className="store-label">প্ল্যাটফর্ম পরিচালনা</div>
       <nav><button className="active"><Shield size={18}/> প্ল্যাটফর্ম অ্যাডমিন</button></nav>
       <div className="sidebar-bottom"><span><Shield size={15}/>PLATFORM ADMIN</span>

@@ -4,6 +4,8 @@ import type {PrintableInvoice} from './InvoiceTemplates.js';
 import type {PrintPaper,ReceiptTemplate} from './StoreTools.js';
 import {connectBlePrinter,disconnectBlePrinter,hasWebBluetooth,printBleReceipt,type PrinterConnection} from './bluetooth-printer.js';
 import './bluetooth-printer.css';
+import {hasNativeClassicPrinter} from './native-classic-printer.js';
+import {NativeClassicPrinterControls} from './NativeClassicPrinterControls.js';
 
 export function BluetoothPrinterControls({bill,paper,template,connection,onChangeConnection}:{
   bill:PrintableInvoice;paper:PrintPaper;template:ReceiptTemplate;
@@ -20,6 +22,7 @@ export function BluetoothPrinterControls({bill,paper,template,connection,onChang
   const thermal=paper==='POS58'||paper==='POS80';
   const connected=Boolean(connection?.device.gatt?.connected);
   if(!thermal)return null;
+  if(hasNativeClassicPrinter())return <NativeClassicPrinterControls bill={bill} paper={paper as 'POS58'|'POS80'} template={template}/>;
 
   function connect(){
     if(connecting||printing)return;

@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {Capacitor} from '@capacitor/core';
 import './google-auth.css';
 
 type GoogleCredential={credential:string};
@@ -32,7 +33,7 @@ export function GoogleIdentityButton({clientId,onCredential}:{clientId:string;on
   const [ready,setReady]=useState(false);
   callback.current=onCredential;
   useEffect(()=>{
-    if(!clientId)return;
+    if(!clientId||Capacitor.isNativePlatform())return;
     let active=true;
     const go=async()=>{
       try{
@@ -60,6 +61,7 @@ export function GoogleIdentityButton({clientId,onCredential}:{clientId:string;on
     return ()=>{active=false;};
   },[clientId]);
   if(!clientId)return null;
+  if(Capacitor.isNativePlatform())return <p className="google-auth-error" role="status">Android অ্যাপে এখন ইমেইল-পাসওয়ার্ড দিয়ে লগইন করুন। Google Login ওয়েবসাইটে পাওয়া যাবে।</p>;
   return <div className="google-auth-option" aria-label="Google দিয়ে সাইন ইন">
     <div className="google-auth-divider"><span>অথবা Google অ্যাকাউন্ট দিয়ে</span></div>
     <div ref={slot} className="google-auth-slot"/>
