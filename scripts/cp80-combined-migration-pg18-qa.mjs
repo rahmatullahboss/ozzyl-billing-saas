@@ -245,6 +245,31 @@ try{
  assert.equal(await schemaDigest(fresh),expectedFinal);
  pass('fresh full 49-migration schema structurally matches 035+14 upgrade');
 
+ // Historical POSNEXT `031` (27-file ledger) scenario: prior read-only
+ // release audits showed this as an important pending-upgrade starting state.
+ // The real installed production state is NOT queried or asserted here.
+ await createDB('posnext_031_cp80');
+ const historic=await seedHistory('posnext_031_cp80',retail.slice(0,27),mergedSQL);
+ const historicBefore=await history(historic);
+ const historicCanaryBefore=await historic.query(
+   'SELECT id,tag FROM cp80_restore_canary ORDER BY id');
+ const allUpgrade=migrator('posnext_031_cp80');
+ assert.equal(allUpgrade.status,0,allUpgrade.stderr??allUpgrade.stdout);
+ assert.match(allUpgrade.stdout??'',/"applied":22/);
+ assert.match(allUpgrade.stdout??'',/"skipped":27/);
+ const historicAfter=await history(historic);
+ assert.equal(historicAfter.length,49);
+ assert.deepEqual(historicAfter.slice(0,27),historicBefore);
+ assert.deepEqual((await historic.query(
+   'SELECT id,tag FROM cp80_restore_canary ORDER BY id')).rows,historicCanaryBefore.rows);
+ assert.equal(await schemaDigest(historic),expectedFinal);
+ pass('actual 27-applied POSNEXT 031 ledger -> 49 combined: 22 applied, 27 skipped, schema parity');
+ copyDB('posnext_031_cp80','posnext_031_restored_cp80','historic-upgrade.dump');
+ const historicRestored=await connect('posnext_031_restored_cp80');
+ assert.equal(await canaryHash(historicRestored),await canaryHash(historic));
+ assert.equal(await schemaDigest(historicRestored),expectedFinal);
+ pass('27-ledger historical upgrade: real pg_dump/pg_restore preserves 49 ledger and schema');
+
  await createDB('legacy_dealer_cp80');
  const legacy=await seedHistory('legacy_dealer_cp80',dealer,originalDealerSQL);
  const legacyHash=await canaryHash(legacy);
