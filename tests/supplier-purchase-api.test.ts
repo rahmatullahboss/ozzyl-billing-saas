@@ -227,9 +227,14 @@ test('Supplier/Purchase Draft: tenant isolation, owner security, idempotency and
       {amountMinor:490000,method:'CASH',reference:null},randomUUID());
     assert.equal(settleCartons.statusCode,201,settleCartons.body);
     assert.equal(settleCartons.json().remainingDueMinor,'0');
-    assert.equal((await send(oa,a,'POST','/purchase-payables/'+cartonsPayableId+'/returns',
-      {...returnBody,returnBaseUnits:'1'},randomUUID())).statusCode,409,
-      'supplier-refund-receivable process is mandatory if payable is fully paid');
+    // 039: paid Supplier return creates a claim, not negative AP or a fake bank refund.
+    const paidReturn=await send(oa,a,'POST','/purchase-payables/'+cartonsPayableId+'/returns',
+      {...returnBody,returnBaseUnits:'1'},randomUUID());
+    assert.equal(paidReturn.statusCode,201,paidReturn.body);
+    assert.equal(paidReturn.json().apOffsetMinor,'0');
+    assert.equal(paidReturn.json().refundReceivableMinor,'833');
+    assert.equal(paidReturn.json().remainingDueMinor,'0');
+    assert.equal(paidReturn.json().receivedMoney,false);
     const payableId=receiptPair[0].json().payableId as string;
     assert.equal((await send(cashier,a,'GET','/purchases/'+orderId+'/payables')).statusCode,403);
     assert.equal((await send(cashier,a,'POST','/purchase-payables/'+payableId+'/payments',{

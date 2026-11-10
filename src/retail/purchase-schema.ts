@@ -69,7 +69,7 @@ export const supplierPaymentInput=z.object({
   reference:z.string().trim().min(1).max(120).nullable().default(null)
 }).strict();
 
-/** Physical stock supplier return, restricted to still-unpaid purchase credit.
+/** Physical stock supplier return; paid portion creates an independent supplier refund claim.
  * Values are exact canonical base units (PCS/gram/ml/centimetre) as integers.
  */
 export const supplierReturnInput=z.object({
@@ -77,4 +77,18 @@ export const supplierReturnInput=z.object({
   returnBaseUnits:z.string().regex(/^[1-9][0-9]{0,9}$/),
   reason:z.string().trim().min(5).max(300),
   reference:z.string().trim().min(1).max(120).nullable().default(null)
+}).strict();
+
+/** Refund receipts are recording-only; decimal poisha strings, not JS floats. */
+export const supplierRefundReceiptInput=z.object({
+  amountMinor:z.string().regex(/^[1-9][0-9]{0,15}$/),
+  method:z.enum(['CASH','MANUAL_MOBILE','MANUAL_BANK']),
+  reference:z.string().trim().min(1).max(120),
+  receivedAt:z.string().datetime({offset:true})
+}).strict();
+export const supplierCreditNoteInput=z.object({
+  supplierNoteReference:z.string().trim().min(1).max(120),
+  status:z.enum(['ACKNOWLEDGED','DISPUTED','VOIDED']),
+  issuedOn:z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/).nullable().default(null),
+  detail:z.string().trim().min(1).max(300).nullable().default(null)
 }).strict();

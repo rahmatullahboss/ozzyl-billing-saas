@@ -22,10 +22,20 @@ type OrderDetails=Order&{note:string|null;lines:Array<{
 type ReceiptPayload={reference:string|null;lines:Array<{purchaseOrderLineId:string;receivePacks:string}>};
 type PayableLine={payableId:string;receiptLineId:string;productName:string;saleUnitCode:UnitCode;
   receivedBaseUnits:string;receivedCostMinor:string;returnedBaseUnits:string};
+type SupplierReturnEvidence={returnId:string;allocationId:string;creditMinor:string;
+  apOffsetMinor:string;refundReceivableMinor:string;receivableId:string|null;
+  refundReceivedMinor:string;refundDueMinor:string;creditNoteStatus:'AWAITING_NOTE'|'ACKNOWLEDGED'|'DISPUTED'|'VOIDED';
+  creditNoteReference:string|null;returnedAt:string};
 type Payable={payableId:string;receiptId:string;originalMinor:string;paidMinor:string;
-  creditedMinor:string;dueMinor:string;createdAt:string;lines:PayableLine[]};
+  creditedMinor:string;returnCreditMinor:string;apOffsetMinor:string;refundReceivableMinor:string;
+  refundReceivedMinor:string;refundDueMinor:string;dueMinor:string;createdAt:string;
+  lines:PayableLine[];returns:SupplierReturnEvidence[]};
 type SupplierPaymentPayload={amountMinor:number;method:'CASH'|'MANUAL_MOBILE'|'MANUAL_BANK';reference:string|null};
 type SupplierReturnPayload={purchaseReceiptLineId:string;returnBaseUnits:string;reason:string;reference:string|null};
+type SupplierRefundReceiptPayload={amountMinor:string;method:'CASH'|'MANUAL_MOBILE'|'MANUAL_BANK';
+  reference:string;receivedAt:string};
+type SupplierCreditNotePayload={supplierNoteReference:string;status:'ACKNOWLEDGED'|'DISPUTED'|'VOIDED';
+  issuedOn:null;detail:null};
 const emptyLine=():PurchaseLine=>({productId:'',packageLabel:'কার্টন',packQuantity:'1',
   contentQuantity:'12',unitCostText:''});
 async function request<T>(path:string,method='GET',payload?:unknown,key?:string):Promise<T>{
@@ -96,6 +106,13 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
   const [returnReason,setReturnReason]=useState<Record<string,string>>({});
   const [returnReference,setReturnReference]=useState<Record<string,string>>({});
   const returnRetry=useRef<{key:string;payableId:string;body:SupplierReturnPayload}|null>(null);
+  const [refundAmounts,setRefundAmounts]=useState<Record<string,string>>({});
+  const [refundReferences,setRefundReferences]=useState<Record<string,string>>({});
+  const [refundMethod,setRefundMethod]=useState<SupplierRefundReceiptPayload['method']>('CASH');
+  const refundRetry=useRef<{key:string;receivableId:string;body:SupplierRefundReceiptPayload}|null>(null);
+  const [noteReferences,setNoteReferences]=useState<Record<string,string>>({});
+  const [noteStatuses,setNoteStatuses]=useState<Record<string,SupplierCreditNotePayload['status']>>({});
+  const noteRetry=useRef<{key:string;returnId:string;body:SupplierCreditNotePayload}|null>(null);
   async function reload(){
     setLoading(true);
     try{
@@ -255,16 +272,82 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
       if(pending.payableId!==payable.payableId||pending.body.purchaseReceiptLineId!==line.receiptLineId)
         throw Error('আগের সাপ্লায়ার রিটার্ন সম্পন্ন করে নতুনটি করুন');
       try{
-        await request(base+'/purchase-payables/'+payable.payableId+'/returns','POST',pending.body,pending.key);
+        const saved=await request<{apOffsetMinor:string;refundReceivableMinor:string}>(
+          base+'/purchase-payables/'+payable.payableId+'/returns','POST',pending.body,pending.key);
         returnRetry.current=null;
         setReturnQuantity(previous=>({...previous,[line.receiptLineId]:''}));
         setReturnReason(previous=>({...previous,[line.receiptLineId]:''}));
         setReturnReference(previous=>({...previous,[line.receiptLineId]:''}));
         if(details)await openOrder(details.id);
-        setNotice('সাপ্লায়ারকে ফেরত দেওয়া পণ্য স্টক থেকে কমেছে এবং বকেয়া পাওনায় ক্রেডিট সমন্বয় হয়েছে। আগে পরিশোধিত টাকা স্বয়ংক্রিয়ভাবে ফেরত দেখানো হয়নি।');
+        setNotice('রিটার্ন সংরক্ষিত। পাওনা সমন্বয় '+amount(saved.apOffsetMinor)+
+          '; সাপ্লায়ারের কাছে ফেরত পাওনা '+amount(saved.refundReceivableMinor)+
+          '। ব্যাংক/ক্যাশ ড্রয়ারে কোনো টাকা যোগ হয়নি।');
       }catch(e){
         const status=(e as {status?:number}).status;
         if(status&&status>=400&&status<500&&status!==408&&status!==429)returnRetry.current=null;
+        throw e;
+      }
+    });
+  }
+  async function recordSupplierRefund(event:React.FormEvent,item:SupplierReturnEvidence){
+    event.preventDefault();
+    const claimId=item.receivableId;
+    if(!claimId)return;
+    await run(async()=>{
+      let pending=refundRetry.current;
+      if(!pending){
+        const entered=refundAmounts[claimId]?.trim()||'';
+        const reference=refundReferences[claimId]?.trim()||'';
+        if(!entered||!reference)throw Error('সাপ্লায়ারের ফেরত টাকার পরিমাণ ও প্রাপ্তির রেফারেন্স দিন');
+        const minor=String(takaToMinor(entered));
+        if(BigInt(minor)<=0n||BigInt(minor)>BigInt(item.refundDueMinor))
+          throw Error('রেকর্ডের পরিমাণ অবশিষ্ট ফেরত পাওনার মধ্যে হতে হবে');
+        pending={key:crypto.randomUUID(),receivableId:claimId,
+          body:{amountMinor:minor,method:refundMethod,reference,receivedAt:new Date().toISOString()}};
+        refundRetry.current=pending;
+      }
+      if(pending.receivableId!==claimId)
+        throw Error('আগের Supplier Refund request সম্পন্ন করে নতুনটি করুন');
+      try{
+        await request(base+'/supplier-refund-receivables/'+claimId+'/receipts',
+          'POST',pending.body,pending.key);
+        refundRetry.current=null;
+        setRefundAmounts(prev=>({...prev,[claimId]:''}));
+        setRefundReferences(prev=>({...prev,[claimId]:''}));
+        if(details)await openOrder(details.id);
+        setNotice('ফেরত টাকা শুধু ম্যানুয়ালি রেকর্ড হয়েছে। ব্যাংক ও ক্যাশ ড্রয়ারে কোনো স্বয়ংক্রিয় জমা হয়নি।');
+      }catch(e){
+        const status=(e as {status?:number}).status;
+        if(status&&status>=400&&status<500&&status!==408&&status!==429)refundRetry.current=null;
+        throw e;
+      }
+    });
+  }
+  async function recordSupplierCreditNote(event:React.FormEvent,item:SupplierReturnEvidence){
+    event.preventDefault();
+    await run(async()=>{
+      let pending=noteRetry.current;
+      if(!pending){
+        const supplierNoteReference=noteReferences[item.returnId]?.trim()||'';
+        if(!supplierNoteReference)throw Error('Supplier Credit Note রেফারেন্স লিখুন');
+        pending={key:crypto.randomUUID(),returnId:item.returnId,body:{
+          supplierNoteReference,status:noteStatuses[item.returnId]??'ACKNOWLEDGED',
+          issuedOn:null,detail:null
+        }};
+        noteRetry.current=pending;
+      }
+      if(pending.returnId!==item.returnId)
+        throw Error('আগের Credit Note request সম্পন্ন করে নতুনটি করুন');
+      try{
+        await request(base+'/purchase-supplier-returns/'+item.returnId+'/credit-notes',
+          'POST',pending.body,pending.key);
+        noteRetry.current=null;
+        setNoteReferences(prev=>({...prev,[item.returnId]:''}));
+        if(details)await openOrder(details.id);
+        setNotice('Supplier Credit Note-এর অবস্থা রেকর্ড হয়েছে; এটি টাকা প্রাপ্তির প্রমাণ নয়।');
+      }catch(e){
+        const status=(e as {status?:number}).status;
+        if(status&&status>=400&&status<500&&status!==408&&status!==429)noteRetry.current=null;
         throw e;
       }
     });
@@ -368,7 +451,13 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
             <p className="purchase-hint">রিসিভ করা পণ্যের পাওনা আলাদা থাকে; Management Expense-এ আবার যোগ হয় না। Bank/Mobile পেমেন্ট শুধু আপনার দেওয়া রেকর্ড—অটো ব্যাংক settlement নয়।</p>
             {payables.map(payable=><div className="purchase-payment-record" key={payable.payableId}>
               <p>চালান: {amount(payable.originalMinor)} · পরিশোধ: {amount(payable.paidMinor)} ·
-                রিটার্ন ক্রেডিট: {amount(payable.creditedMinor)} · <strong>বাকি: {amount(payable.dueMinor)}</strong></p>
+                মোট শারীরিক রিটার্ন ক্রেডিট: {amount(payable.creditedMinor)} ·
+                <strong> বাকি Supplier AP: {amount(payable.dueMinor)}</strong></p>
+              <p>পাওনা সমন্বয়: <strong>{amount(payable.apOffsetMinor)}</strong> ·
+                সাপ্লায়ারের কাছে ফেরত পাওনা: <strong>{amount(payable.refundDueMinor)}</strong> ·
+                ম্যানুয়ালি রেকর্ডকৃত ফেরত টাকা: {amount(payable.refundReceivedMinor)}</p>
+              <p className="purchase-hint">Credit Note পাওনা স্বীকারের দলিল; নগদ/ব্যাংক জমার প্রমাণ নয়।
+                রেকর্ড করা ফেরত টাকা ব্যাংক বা ক্যাশ ড্রয়ারে স্বয়ংক্রিয়ভাবে যোগ হয় না।</p>
               {BigInt(payable.dueMinor)>0n&&<form onSubmit={e=>void recordSupplierPayment(e,payable)}>
                 <label>পরিশোধের পরিমাণ (৳)
                   <input aria-label={'Supplier Payment Amount '+payable.payableId} type="number" min=".01" step=".01"
@@ -424,11 +513,72 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
                     <button type="submit" className="secondary" disabled={busy||!active}>
                       {returnRetry.current?'একই রিটার্ন আবার চেষ্টা করুন':'সাপ্লায়ার রিটার্ন রেকর্ড করুন'}
                     </button>
-                    <p className="purchase-hint">আগে টাকা পরিশোধ করা থাকলে এবং ক্রেডিট দেওয়ার মতো বাকি পাওনা না থাকলে এই কাজ বন্ধ থাকবে;
-                      সেক্ষেত্রে আলাদা Supplier Refund সমাধান প্রয়োজন।</p>
+                    <p className="purchase-hint">অপরিশোধিত অংশ Supplier AP থেকে সমন্বয় হবে; আগে পরিশোধিত অংশ আলাদা ফেরত পাওনা হিসেবে থাকবে।</p>
                   </form>:<p>এই রিসিভিং লাইনের সব পণ্য ফেরত হয়েছে।</p>}
                 </details>;
               })}
+              {payable.returns?.map(item=><details className="purchase-supplier-return supplier-credit-evidence" key={item.returnId}>
+                <summary>রিটার্ন #{item.returnId.slice(0,8)} · পাওনা সমন্বয় {amount(item.apOffsetMinor)} ·
+                  ফেরত দাবি {amount(item.refundReceivableMinor)}</summary>
+                <p className="purchase-hint">অপরিবর্তনীয় রিটার্ন ID: {item.returnId} ·
+                  রেকর্ড: {new Date(item.returnedAt).toLocaleString('bn-BD')}</p>
+                <p>Supplier Credit Note: <strong>{item.creditNoteStatus==='AWAITING_NOTE'?'অপেক্ষমাণ':
+                  item.creditNoteStatus==='ACKNOWLEDGED'?'নিশ্চিত':
+                  item.creditNoteStatus==='DISPUTED'?'বিরোধপূর্ণ':'বাতিল নথিভুক্ত'}</strong>
+                  {item.creditNoteReference?' · '+item.creditNoteReference:''}</p>
+                <form onSubmit={e=>void recordSupplierCreditNote(e,item)}>
+                  <label>Credit Note রেফারেন্স
+                    <input aria-label={'Supplier Credit Note Reference '+item.returnId} required maxLength={120}
+                      disabled={busy||!active||!!noteRetry.current} value={noteReferences[item.returnId]||''}
+                      onChange={e=>setNoteReferences(prev=>({...prev,[item.returnId]:e.target.value}))}/>
+                  </label>
+                  <label>Note অবস্থা
+                    <select aria-label={'Supplier Credit Note Status '+item.returnId}
+                      disabled={busy||!active||!!noteRetry.current}
+                      value={noteStatuses[item.returnId]??'ACKNOWLEDGED'}
+                      onChange={e=>setNoteStatuses(prev=>({...prev,[item.returnId]:e.target.value as SupplierCreditNotePayload['status']}))}>
+                      <option value="ACKNOWLEDGED">Supplier নিশ্চিত করেছে</option>
+                      <option value="DISPUTED">বিরোধপূর্ণ</option>
+                      <option value="VOIDED">নোট বাতিলের নথি</option>
+                    </select>
+                  </label>
+                  <button className="secondary" disabled={busy||!active}>
+                    {noteRetry.current?'একই Credit Note অনুরোধ আবার চেষ্টা করুন':'Credit Note অবস্থা রেকর্ড করুন'}
+                  </button>
+                </form>
+                {item.receivableId&&<div>
+                  <p>সাপ্লায়ারের কাছে ফেরত পাওনা: {amount(item.refundReceivableMinor)} ·
+                    ম্যানুয়ালি প্রাপ্ত: {amount(item.refundReceivedMinor)} ·
+                    <strong>এখনো ফেরত বাকি: {amount(item.refundDueMinor)}</strong></p>
+                  {BigInt(item.refundDueMinor)>0n&&<form onSubmit={e=>void recordSupplierRefund(e,item)}>
+                    <label>ফেরত পাওয়া টাকার পরিমাণ (৳)
+                      <input aria-label={'Supplier Refund Amount '+item.receivableId} type="number" min=".01" step=".01"
+                        required disabled={busy||!active||!!refundRetry.current}
+                        value={refundAmounts[item.receivableId]||''}
+                        onChange={e=>setRefundAmounts(prev=>({...prev,[item.receivableId!]:e.target.value}))}/>
+                    </label>
+                    <label>প্রাপ্তির পদ্ধতি
+                      <select aria-label={'Supplier Refund Method '+item.receivableId}
+                        value={refundMethod} disabled={busy||!active||!!refundRetry.current}
+                        onChange={e=>setRefundMethod(e.target.value as SupplierRefundReceiptPayload['method'])}>
+                        <option value="CASH">Cash (ম্যানুয়ালি রেকর্ড)</option>
+                        <option value="MANUAL_BANK">Bank (ম্যানুয়ালি রেকর্ড)</option>
+                        <option value="MANUAL_MOBILE">Mobile (ম্যানুয়ালি রেকর্ড)</option>
+                      </select>
+                    </label>
+                    <label>প্রাপ্তির রেফারেন্স (বাধ্যতামূলক)
+                      <input aria-label={'Supplier Refund Reference '+item.receivableId} required maxLength={120}
+                        disabled={busy||!active||!!refundRetry.current}
+                        value={refundReferences[item.receivableId]||''}
+                        onChange={e=>setRefundReferences(prev=>({...prev,[item.receivableId!]:e.target.value}))}/>
+                    </label>
+                    <button className="secondary" disabled={busy||!active}>
+                      {refundRetry.current?'একই Refund অনুরোধ আবার চেষ্টা করুন':'ফেরত টাকা রেকর্ড করুন'}
+                    </button>
+                    <p className="purchase-hint">শুধু ম্যানুয়াল প্রাপ্তির নথি; ব্যাংক জমা কিংবা physical cash drawer inflow নয়।</p>
+                  </form>}
+                </div>}
+              </details>)}
             </div>)}
           </section>}
         </div>}

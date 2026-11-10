@@ -19,7 +19,7 @@ test('Owner creates Supplier and confirms 2x25kg purchase draft without touching
   await page.getByLabel('SKU / কোড (ঐচ্ছিক)').fill('RICE-'+tag);
   await page.getByLabel('বিক্রয়ের ইউনিট').selectOption('KG');
   await page.getByLabel('বিক্রয় মূল্য (৳)').fill('85');
-  await page.getByLabel('ইউনিট অনুযায়ী স্টক ট্র্যাক করুন').check();
+  await page.getByRole('checkbox',{name:/স্টক ট্র্যাক করুন/}).check();
   await page.getByLabel('প্রাথমিক স্টক').fill('0');
   await page.getByRole('button',{name:'পণ্য সেভ করুন'}).click();
   await expect(page.locator('.catalog-item').filter({hasText:'খোলা চাল '+tag})).toContainText('স্টক 0 কেজি');
@@ -65,8 +65,8 @@ test('Owner creates Supplier and confirms 2x25kg purchase draft without touching
   await payable.locator('input[aria-label^="Supplier Return Quantity"]').first().fill('5');
   await payable.locator('input[aria-label^="Supplier Return Reason"]').first().fill('Five kilograms damaged during delivery');
   await payable.getByRole('button',{name:'সাপ্লায়ার রিটার্ন রেকর্ড করুন'}).click();
-  await expect(page.getByText(/সাপ্লায়ারকে ফেরত দেওয়া পণ্য স্টক থেকে কমেছে/)).toBeVisible();
-  await expect(payable).toContainText('রিটার্ন ক্রেডিট:');
+  await expect(page.locator('.alert.success').filter({hasText:'রিটার্ন সংরক্ষিত'})).toBeVisible();
+  await expect(payable).toContainText('মোট শারীরিক রিটার্ন ক্রেডিট:');
   await payable.locator('input[type=number]').first().fill('500');
   await payable.getByRole('button',{name:'পেমেন্ট রেকর্ড করুন'}).click();
   await expect(page.getByText(/Supplier-এর পেমেন্ট রেকর্ড হয়েছে/)).toBeVisible();
