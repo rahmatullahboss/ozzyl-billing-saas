@@ -1,4 +1,4 @@
--- 040: marketing consent events; append-only, per tenant/customer/channel/purpose.
+-- 054: marketing consent events; append-only, per tenant/customer/channel/purpose.
 -- A00 current-main slot reservation. Conflicting subscription feature branches
 -- must be rebased to later unused forward-only migrations before integration.
 -- NEVER infer grants from preexisting contacts.

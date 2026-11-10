@@ -1,4 +1,4 @@
--- 041: COGS sidecar evidence, never a prerequisite for a valid bill.
+-- 055: COGS sidecar evidence, never a prerequisite for a valid bill.
 -- No historical invoice is rewritten or backfilled with guessed catalog cost.
 -- A00 owns this forward-only slot; subscription branches must rebase.
 ALTER TABLE stock_movements ADD CONSTRAINT cogs_stock_movement_shop_identity

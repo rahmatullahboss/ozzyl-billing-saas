@@ -25,8 +25,8 @@ export const MIGRATION_FILES=[
   '039_supplier_paid_return_receivables.sql',
   // A00 reserved these canonical slots after 039; CP70/71 task migration
   // names currently conflict and must rebase before any shared integration.
-  '040_marketing_consent_events.sql',
-  '041_cogs_evidence_sidecar.sql'
+  '054_marketing_consent_events.sql',
+  '055_cogs_evidence_sidecar.sql'
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Guard against silently reapplying missing historical migrations out of order. */
