@@ -17,18 +17,20 @@ Updated: 10 November 2026. Source of truth is branch `task/ui-i18n-bn-en-2026111
 - Owner dashboard, sales chart and reporting KPIs, payment and employee breakdown, bill history and invoice preview main shell.
 - Expense overview, categories, period filters, expense creation and partial payment, settlement, correction, void, ledger, and A4/A5 expense voucher.
 - POS58/POS80 invoice labels and thermal raster receipt copy; A4/A5 invoice and related refund evidence; due-payment receipt and handover memo document.
-- Browser regression: `browser-tests/i18n.spec.ts` verifies English/Bangla switch, guest landing copy, reload persistence, login continuity and 390px mobile viewport.
+- Browser regression: `browser-tests/i18n.spec.ts` verifies English/Bangla switch, guest landing copy, reload persistence, login continuity, 390px mobile viewport and 320px mobile no-overflow/header control bounds.
+- Added product catalog primary labels and stock action translations; localized subscription expiry/trial notices and Shop Branding / printer profile editor.
+- Added `web/language-layout.css` for responsive picker widths, Bangla/English fonts, long button wrapping, and catalog action layout to address language-dependent UI presentation issues.
 
 ## Verified on actual QA task-branch source
 - `npm ci --prefer-offline` succeeded.
 - `npm run build`: TypeScript + Vite + API build PASS on exact QA branch commit `1ca3ac79d6d8bb5a4d8a0bd8affefbff79d9cf90`.
 - `node --import tsx --test tests/i18n.test.ts`: **2/2 PASS**.
-- `npx playwright test browser-tests/i18n.spec.ts`: **2/2 PASS** (after disambiguating duplicate Features navigation/footer links).
+- `npx playwright test browser-tests/i18n.spec.ts`: **3/3 PASS** (including 320px viewport no horizontal overflow).
 - Not yet run full end-to-end finance/inventory/RLS/restore production certification on the integration candidate. Browser localization smoke does **not** prove every screen is language-complete.
 - **Regression blocker discovered**: existing `browser-tests/billing.spec.ts --grep 'mobile viewport keeps cashier billing usable'` failed twice on the task branch. Checkout returns a generic server-error alert and an unresolved retry state; receipt dialog is absent (`.r-total` not found, expected ৳42.50). This must be diagnosed against the equivalent main/local DB baseline before release. The local QA schema preflight, `npm run qa:prepare`, also **FAILS**: migration 028 detects duplicate catalog SKU values and refuses upgrade pending owner-reviewed remediation (`SQLSTATE 23505`). This is a separate reproducible QA database blocker and a plausible cause of the billing API failure; causation not yet proven. Do not delete or remap SKU rows automatically. It is **not** permissible to claim mobile billing E2E PASS. New browser i18n tests 2/2 PASS independently.
 
 ## Remaining release blockers
-1. Complete unlocalized Shop Product/Stock & Branding screens (`StoreTools`, Product CSV, labels and hardware UI); Supplier Purchases and Cash Shifts.
+1. Finish remaining Shop Product/Stock & Branding secondary strings (`StoreTools`), Product CSV, labels and hardware UI; Supplier Purchases and Cash Shifts.
 2. Refund, partial return and customer intelligence/product intelligence screens, and any embedded secondary warning dialogs.
 3. Platform Admin, subscription controls/notices, Account Security, and other `web/retail` components.
 4. All frontend/API validation/error-code localization; today some backend response messages remain in Bangla in English UI.
@@ -43,3 +45,7 @@ Updated: 10 November 2026. Source of truth is branch `task/ui-i18n-bn-en-2026111
 
 ## Release state
 **PARTIAL IMPLEMENTATION IN REVIEW; MOBILE BILLING REGRESSION BLOCKER OPEN; NOT COMPLETE; NOT MERGED INTO MAIN; NOT DEPLOYED.**
+
+## Current branch validation update
+- Source branch latest changes included UI layout polish and primary catalog translations; `npm run build` and `tests/i18n.test.ts` **PASS** on `02cc257`; `browser-tests/i18n.spec.ts` **3/3 PASS** on `06a5775` (test-only follow-up).
+- Screenshot-specific visual parity remains unverified; no complete production browser billing regression certification. Release blocked.
