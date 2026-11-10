@@ -41,7 +41,7 @@
 | Playwright local Chrome | **2 PASS, 0 FAIL, 0 SKIP**: new 039 Owner claim lifecycle and existing Supplier purchase/receiving/return regression |
 | `npm run build` | **PASS** TypeScript, Vite/React client and Fastify API bundle (existing Vite 500KB bundle warning, non-blocking) |
 | Clean up | **PASS** disposable QA database and 038 executor login removed |
-| Migration 039 SQL SHA-256 | `5f1821fa9fb37c12ff3cf61e5831e0edac894582b208cfc2c9e6d86b74d3d781` |
+| Migration 039 SQL SHA-256 | `f665fd7d109bcaf35cdd756bbf0021a74a03c07e71f8983843cfe21708dbac55` |
 
 **Important:** earlier intermediate development runs failed while replacing obsolete 035 browser/spec contract assertions and while adding stricter SQL triggers. These were fixed and the last combined test run above is the recorded passing result. This is a development candidate; **NOT a production migration proof**. The clean-database test does not replace a realistic populated production-like 038→039 historical backfill rehearsal or A00 master review.
 
