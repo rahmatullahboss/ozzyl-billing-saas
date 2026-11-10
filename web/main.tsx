@@ -140,7 +140,10 @@ function App(){
   const inFlight=useRef<{key:string;body:unknown}|null>(null);
   const scanFlight=useRef(false);
   const pendingScans=useRef<string[]>([]);
+  // A delayed lookup from a previous shop must never enter the newly selected shop's cart.
+  const activeScanShopId=useRef<string|null>(null);
   const shop=session?.shops.find(x=>x.id===shopId)??session?.shops[0];
+  activeScanShopId.current=shop?.id??null;
   const owner=shop?.role==='OWNER';
   const total=useMemo(()=>{
     try{return calculateLines(rows.map(r=>({description:r.description,quantity:r.quantity,unitPriceMinor:takaToMinor(r.price)}))).totalMinor;}
@@ -345,7 +348,7 @@ function App(){
     if(product)quickAddResolvedProduct(product);
   }
   async function scanProduct(inputCode?:string){
-    if(!shop||inFlight.current||committedBill)return;
+    if(!shop||inFlight.current||committedBill||activeScanShopId.current!==shop.id)return;
     const code=normalizeProductBarcode(inputCode??scanValue);
     setScanValue('');
     if(!code){setError('ইন্টারনাল বারকোড O-এর পরে ৬–১২টি সংখ্যা হতে হবে।');return;}
@@ -357,11 +360,16 @@ function App(){
     const shopId=shop.id;
     try{
       while(pendingScans.current.length){
+        // Shop/session changes invalidate every outstanding lookup for the previous cart.
+        if(activeScanShopId.current!==shopId||inFlight.current||committedBill){pendingScans.current=[];break;}
         const nextCode=pendingScans.current.shift()!;
         try{
           const result=await api<{product:ShopProduct}>('/shops/'+shopId+'/products/scan/'+encodeURIComponent(nextCode));
+          if(activeScanShopId.current!==shopId||inFlight.current||committedBill){pendingScans.current=[];break;}
           const p=result.product;
           setRows(current=>{
+            // This is checked again when React applies a deferred functional state update.
+            if(activeScanShopId.current!==shopId)return current;
             // Functional state applies each queued scan to the latest cart; never lose increments.
             if(!hasRoomForOne(current,p)){
               setError(stockLimitError(p));return current;
@@ -372,7 +380,7 @@ function App(){
             if(empty)return current.map(r=>r.id===empty.id?{...r,productId:p.id,description:p.name,quantity:defaultCartQuantity(p.unitCode??'PCS'),price:(p.unitPriceMinor/100).toFixed(2)}:r);
             return [...current,{...mkRow(),productId:p.id,description:p.name,quantity:defaultCartQuantity(p.unitCode??'PCS'),price:(p.unitPriceMinor/100).toFixed(2)}];
           });
-        }catch(e){setError((e as Error).message);}
+        }catch(e){if(activeScanShopId.current===shopId)setError((e as Error).message);}
       }
     }finally{scanFlight.current=false;setScanBusy(false);}
   }

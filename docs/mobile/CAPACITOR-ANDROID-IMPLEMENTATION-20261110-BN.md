@@ -41,3 +41,11 @@ APK (local internal QA): `android/app/build/outputs/apk/debug/app-debug.apk`। 
 6. **Production governance:** Independent review, real device/UAT, debug/nondebug separation, Play Store signing/key management, privacy policy and final release certification।
 
 এই কাজটি **সক্রিয় Android implementation branch ও internal QA APK**, production-ready merchant release দাবি নয়। Repository-র live Fastify app এবং PostgreSQL schema এ পর্যায়ে পরিবর্তন করা হবে না।
+
+## ১০ নভেম্বর সন্ধ্যার পুনঃযাচাই — Teal Branding + Latest main reconciliation
+
+- Website branding (Deep Teal `#123944`, Primary Teal `#078875`, Mint `#18b99b`) আলাদাভাবে মূল `main` থেকে production deploy হয়েছে; Android branch-এ একই SVG/favicon/launcher/splash/PWA assets আছে।
+- সর্বশেষ `main`-এর barcode-vector/PDF-label কাজ সঙ্গে আনার সময় `package-lock.json` conflict হয়েছে; `main`-এর `pdf-lib` এবং Android-এর Capacitor দুটো dependency বজায় রেখে lockfile পুনর্গঠন ও `npm ci --ignore-scripts` PASS হয়েছে।
+- Combined TypeScript PASS; PDF label + native API + printer tests ১১/১১ PASS; branding/Android package tests ৭/৭ PASS; Capacitor sync PASS; Java 21/Gradle debug APK assemble PASS।
+- Android 15 emulator `emulator-5560`-এ নতুন debug APK install/launch PASS এবং process active। আগে unauthenticated API reachability (public-config 200, /me 401) যাচাই হয়েছে; **এই smoke test authenticated login/cookie persistence নয়**।
+- Production app/backend/DB-এ এই Android branch থেকে কিছু deploy করা হয়নি। Google native sign-in, private media/PDF export, offline bills এবং বাস্তব printer UAT এখনও blockers।
