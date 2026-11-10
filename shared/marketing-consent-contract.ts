@@ -6,7 +6,7 @@ export const MARKETING_CHANNELS = ['SMS', 'EMAIL'] as const;
 export type MarketingChannel = typeof MARKETING_CHANNELS[number];
 export const MARKETING_PURPOSES = ['PROMOTIONAL_OFFERS', 'LOYALTY_OFFERS'] as const;
 export type MarketingPurpose = typeof MARKETING_PURPOSES[number];
-export type MarketingDecision = 'OPT_IN' | 'REVOKE';
+export type MarketingDecision = 'OPT_IN' | 'REVOKE' | 'UNSUBSCRIBE';
 export type MarketingSource = 'OWNER_RECORDED_AFFIRMATION' | 'VERIFIED_CUSTOMER_ACTION';
 export type MarketingActor = Readonly<{
   kind: 'SHOP_OWNER' | 'VERIFIED_CUSTOMER';
@@ -74,6 +74,7 @@ export type MarketingConsentView = Readonly<{
   revision: string | null;
   lastChangedAt: string | null;
   lastSource: MarketingSource | null;
+  lastDecision: MarketingDecision | null;
   lastActorKind: MarketingActor['kind'] | null;
   noticeVersion: string;
   noticeText: string;
