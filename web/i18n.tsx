@@ -100,6 +100,27 @@ const messages = {
   'customers.confirmArchive': {bn:'-কে নিষ্ক্রিয় করবেন? পুরোনো বিল ও বাকি হিসাব থাকবে।', en:' will be deactivated. Old bills and dues remain. Continue?'},
   'customers.saving': {bn:'সেভ হচ্ছে…', en:'Saving…'},
   'customers.noLinked': {bn:'এখনো কোনো যুক্ত বিল নেই।', en:'No linked invoices yet.'},
+  'customers.archive': {bn:'গ্রাহক নিষ্ক্রিয় করুন', en:'Deactivate customer'},
+  'customers.restore': {bn:'আবার সক্রিয় করুন', en:'Reactivate customer'},
+  'customers.startBill': {bn:'এই গ্রাহকের নতুন বিল', en:'New bill for this customer'},
+  'customers.noEvents': {bn:'এখনো কোনো টাকা আদায়, রিফান্ড বা ক্রেডিট ইভেন্ট নেই।', en:'No collection, refund or credit events yet.'},
+  'customers.latestEvents': {bn:'সর্বশেষ ১০০টি ইভেন্ট দেখানো হয়েছে।', en:'Showing the latest 100 events.'},
+  'customers.latestBills': {bn:'সাম্প্রতিক ১০০টি বিল দেখানো হয়েছে।', en:'Showing the latest 100 bills.'},
+  'customers.netFlow': {bn:'আদায় − রিফান্ডের রেকর্ড', en:'Recorded collections minus refunds'},
+  'customers.unsettledNote': {bn:'ব্যাংক/মোবাইলের প্রকৃত সেটেলমেন্ট নিশ্চিত নয়।', en:'Bank/mobile settlement is not independently confirmed.'},
+  'customers.memo': {bn:'বাকি/ডেলিভারি মেমো', en:'Due/delivery memo'},
+  'customers.voided': {bn:'বাতিল · বাকি নেই', en:'Voided · no dues'},
+  'customers.refunded': {bn:'ফেরত/সমন্বয় · বাকি নেই', en:'Refunded/adjusted · no dues'},
+  'customers.duePrefix': {bn:'বাকি', en:'Due'},
+  'customers.refundRecord': {bn:'ফেরতের রেকর্ড', en:'Refund recorded'},
+  'customers.creditAdjusted': {bn:'ক্রেডিট সমন্বয়', en:'Credit adjustment'},
+  'customers.collectionEvent': {bn:'টাকা আদায়', en:'Collection'},
+  'customers.refundEvent': {bn:'রিফান্ড রেকর্ড', en:'Refund recorded'},
+  'customers.nonCashEvent': {bn:'ক্রেডিট সমন্বয় (নগদ নয়)', en:'Non-cash credit adjustment'},
+  'customers.nonCashSettlement': {bn:'বকেয়া সমন্বয়', en:'Due adjustment'},
+  'customers.notBankRefund': {bn:'স্বয়ংক্রিয় ব্যাংক ফেরত নয়', en:'Not an automatic bank refund'},
+  'customers.stillNoHistory': {bn:'এখনো কোনো বিল নেই', en:'No invoices yet'},
+
 } as const;
 
 export type TranslationKey = keyof typeof messages;
