@@ -168,7 +168,10 @@ export function BillingWorkspace({
   useEffect(()=>{
     if(!scanBusy&&scanFocusAfterSubmit.current&&!locked){
       scanFocusAfterSubmit.current=false;
-      requestAnimationFrame(()=>scanFieldRef.current?.focus({preventScroll:true}));
+      requestAnimationFrame(()=>{
+        const active=document.activeElement;
+        if(active===document.body||active===scanFieldRef.current)scanFieldRef.current?.focus({preventScroll:true});
+      });
     }
   },[scanBusy,locked]);
   const searchText=query.trim();
