@@ -21,7 +21,7 @@ Updated: 10 November 2026. Source of truth is branch `task/ui-i18n-bn-en-2026111
 
 ## Verified on actual QA task-branch source
 - `npm ci --prefer-offline` succeeded.
-- `npm run build`: TypeScript + Vite + API build PASS on source up through `1ac2c4e`; later test-only commits do not affect runtime.
+- `npm run build`: TypeScript + Vite + API build PASS on exact QA branch commit `1ca3ac79d6d8bb5a4d8a0bd8affefbff79d9cf90`.
 - `node --import tsx --test tests/i18n.test.ts`: **2/2 PASS**.
 - `npx playwright test browser-tests/i18n.spec.ts`: **2/2 PASS** (after disambiguating duplicate Features navigation/footer links).
 - Not yet run full end-to-end finance/inventory/RLS/restore production certification on the integration candidate. Browser localization smoke does **not** prove every screen is language-complete.
@@ -36,6 +36,10 @@ Updated: 10 November 2026. Source of truth is branch `task/ui-i18n-bn-en-2026111
 6. Print copy and headings in every remaining voucher, legacy or non-React PDF/CSV export path; mobile/Capacitor appearance and language.
 7. Full browser functional regression for both languages: signup, billing, barcode, customer ledger, partial collection, handover, returns/refunds, print, owner/cashier permissions and tenant isolation. Confirm numbers, dates, customer inputs and money remain consistent.
 8. Run established local release gates, encrypted backup + independent restore, conflict-safe main integration and production smoke before any merge/deploy.
+
+## Current repository integration status
+- The task branch and latest main have diverged: branch was 51 commits ahead and 11 commits behind at the last comparison. Do not force-merge, overwrite other agents' work, or promote this pre-reconciliation source.
+- Existing mobile billing regression fails twice with a server-error and missing receipt, while localization-only browser checks pass.
 
 ## Release state
 **PARTIAL IMPLEMENTATION IN REVIEW; MOBILE BILLING REGRESSION BLOCKER OPEN; NOT COMPLETE; NOT MERGED INTO MAIN; NOT DEPLOYED.**
