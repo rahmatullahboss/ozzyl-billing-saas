@@ -53,11 +53,12 @@ assert.ok(chosen.length>0,'empty batch');
 const tag=randomBytes(8).toString('hex');
 const dbName='ozzyl_r08_qa_'+tag;
 const nativeContainer='ozzyl-g11-node-'+tag;
+const mailpitContainer='ozzyl-g11-mailpit-'+tag;
 const container='ozzyl-g11-fullqa-'+tag;
 const pw=randomBytes(24).toString('hex');
 const appPw=randomBytes(24).toString('hex');
 const execPw=randomBytes(24).toString('hex');
-let started=false,client=null,clean=false,nativeStarted=false;
+let started=false,client=null,clean=false,nativeStarted=false,mailpitStarted=false;
 const startedAt=Date.now();
 function safe(command,args){
   const a=exec(command,args,{timeout:35000});
@@ -160,6 +161,18 @@ try{
       '--env','SMTP_FROM=QA <qa@example.invalid>',
       '--env','G11_QA_ISOLATED=YES',
       '--env','DEALER_PLATFORM_ENABLED=false'];
+    // Every native batch has an isolated SMTP + inbox in the SAME network
+    // namespace, so Mailpit-dependent staff/stock tests cannot accidentally
+    // read shared host QA mail.
+    safe('docker',['run','--rm','-d','--pull=never',
+      '--name',mailpitContainer,'--label','ozzyl.qa=g11-mailpit',
+      '--network','container:'+container,
+      '-e','MP_SMTP_BIND_ADDR=0.0.0.0:55494',
+      '-e','MP_UI_BIND_ADDR=0.0.0.0:55493',
+      'axllent/mailpit:v1.30.4']);
+    mailpitStarted=true;
+    assert.equal(safe('docker',['inspect','--format',
+      '{{index .Config.Labels "ozzyl.qa"}}',mailpitContainer]),'g11-mailpit');
     nativeStarted=true;
     result=exec('docker',['run','--rm','--pull=never',
       '--name',nativeContainer,'--label','ozzyl.qa=g11-native',
@@ -211,6 +224,14 @@ try{
         if(removed.status!==0){report.cleanupHold=true;process.exitCode=1;}
       }
     }
+  }
+  if(mailpitStarted){
+    const check=exec('docker',['inspect','--format',
+      '{{index .Config.Labels "ozzyl.qa"}}',mailpitContainer]);
+    if(check.status===0&&check.stdout.trim()==='g11-mailpit'){
+      const remove=exec('docker',['rm','-f',mailpitContainer]);
+      if(remove.status!==0){report.cleanupHold=true;process.exitCode=1;}
+    }else if(check.status===0){report.cleanupHold=true;process.exitCode=1;}
   }
   if(started){
     try{
