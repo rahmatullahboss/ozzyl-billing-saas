@@ -22,10 +22,11 @@ export function isIsolatedAuthControlWriter(
   cashRefundUrl?:string|null):boolean{
   try{
     const app=new URL(appUrl),owner=new URL(ownerUrl),control=new URL(controlUrl);
-    if(!sameTarget(app,control)||!sameTarget(owner,control)||
+    if(!sameTarget(app,control)||
       !control.username||!control.password||
       !app.username||!owner.username||
       control.username===app.username||control.username===owner.username||
+      control.username==='ozzyl_owner'||
       control.password===app.password||control.password===owner.password ||
       controlUrl===appUrl||controlUrl===ownerUrl)return false;
     for(const other of [sessionUrl,dealerUrl,cashRefundUrl]){
