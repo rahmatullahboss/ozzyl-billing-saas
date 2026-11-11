@@ -10,7 +10,7 @@
 | --- | --- |
 | Canonical remote `main` reviewed | `6755a5f5c69abedf57ed0bc0194e98a8e6f6e9df` |
 | Original Instant Print/Capacitor QA source | `e359664c70d798fcffee4f3df45f29874547da77` |
-| **Combined source tested in local QA** | **`cd3babd1e45854b097fb5b207aa4753bcef26e4a`** |
+| **Combined source tested in local QA** | **`7d5bc3a344673346808e77a60ff05687abb512eb`** |
 | Task branch | `task/agent10-instant-print-main-reconcile-20261111` |
 | Android app package | `com.ozzyl.billing`; versionCode `1`; versionName `1.0`; minSdk `24`; targetSdk `36` |
 
@@ -25,7 +25,7 @@ The old source and main diverged, so no force merge was used. A new task branch 
 5. **New minimal direct Android PrintManager:** `OzzylSystemPrintPlugin.java`, `OzzylSystemPrintPolicy.java`, `web/native-system-print.ts`; registered in `MainActivity.java`. Uses the **same private PDF cache** as Share Sheet; validates exact `ozzyl-ticket-<13-digit-timestamp>[-8-hex].pdf` basename, canonical parent folder, 12 MiB cap and PDF header. Rejects arbitrary paths/URLs, unsupported media labels and background printing. `PrintManager` opens only on an explicit click and reports **dialog opened**, never “printed successfully.” Android OS/print-service decides printer compatibility. No Bluetooth transport created.
 6. **Stock barcodes/scanner:** existing CameraX/ML Kit, `OzzylNativeScannerPlugin.java`, `web/retail/native-scanner-cart.ts` reused; real checkout remains server-authoritative after validation.
 
-## Fresh local QA at combined source `cd3babd...`
+## Fresh local QA at combined source `7d5bc3a...`
 
 | Gate | Verified result |
 | --- | --- |
@@ -49,9 +49,9 @@ The old source and main diverged, so no force merge was used. A new task branch 
 ### Exact local artifacts from combined source
 
 - Debug APK: `android/app/build/outputs/apk/debug/app-debug.apk`  
-  SHA-256 **`cb545b7a41ed9c4a6e4e00eabcdc3b645e92787b5857b305268dec09c45c0dbe`**. Internal debug signature only.
+  SHA-256 **`21ab0774880bc41a69a7e394169226baa02734c6bf12c50a5bdd6444759b24bc`**. Internal debug signature only.
 - Release bundle: `android/app/build/outputs/bundle/release/app-release.aab`  
-  SHA-256 **`ccfaab75f0c53fe50d93e0da9cec5e28e7fb3947bf77deba64d041c59b5d8a99`**. Bundle compiled but `jarsigner -verify` returned **`jar is unsigned`**. It cannot be submitted as a signed Play release.
+  SHA-256 **`1533e65b03e4ade6c6df45ed22003e5d76d6258a435e52b3e7e510d10b0a91d0`**. Bundle compiled but `jarsigner -verify` returned **`jar is unsigned`**. It cannot be submitted as a signed Play release.
 
 These artifacts exist in the designated local QA workspace, not a public downloadable store release. A source ref is not the same as an installed APK update.
 
@@ -95,5 +95,17 @@ These artifacts exist in the designated local QA workspace, not a public downloa
 - **Print job lifetime:** `OzzylSystemPrintPlugin.java` now owns the single-thread PDF spool executor at the `PrintDocumentAdapter`/job level, not the Capacitor plugin level. Android Activity recreation can no longer close the executor via plugin `onDestroy` during a pending print job. The adapter closes/flushes the PDF before reporting `onWriteFinished`, handles cancellation and rejected callbacks without marking print complete, and shuts down in adapter `onFinish`. Actual OS print-dialog cancellation with a physical phone remains a hardware UAT item.
 - **Separate feature availability:** `web/native-system-print-availability.ts` checks Android platform **and** `Capacitor.isPluginAvailable('OzzylSystemPrint')`, independently of the Bluetooth Classic plugin; no Android OS-print button in ordinary browser.
 - **Regression:** 33/33 native/PDF/scanner/security targeted tests PASS, `browser-tests/instant-print.spec.ts` 1/1 PASS, TypeScript PASS, Gradle `OzzylSystemPrintPolicyTest` PASS, Capacitor React/API build + sync PASS, emulator `ANDROID_QA_PASS`, disposable real Fastify/PG18 Android UI `ANDROID_REAL_FASTIFY_QA_PASS` (2/2), debug APK/AAB compile PASS.
-- **Final artifact checksums:** APK `cb545b7a41ed9c4a6e4e00eabcdc3b645e92787b5857b305268dec09c45c0dbe`; release AAB `ccfaab75f0c53fe50d93e0da9cec5e28e7fb3947bf77deba64d041c59b5d8a99`. `jarsigner -verify` still reports **jar is unsigned**. Not a Play-ready bundle.
+- **Final artifact checksums:** APK `21ab0774880bc41a69a7e394169226baa02734c6bf12c50a5bdd6444759b24bc`; release AAB `1533e65b03e4ade6c6df45ed22003e5d76d6258a435e52b3e7e510d10b0a91d0`. `jarsigner -verify` still reports **jar is unsigned**. Not a Play-ready bundle.
 - **Remaining gates:** No real printed paper, hardware permissions, specific printer compatibility or Release Signing/Data Safety owner approval. Issue #11 stays open. A00 must review Draft PR and recheck latest main before any merge. No production deploy or main merge was performed.
+
+## Agent 10 — final PrintDocumentAdapter cancellation / immutable-PDF gate (11 November 2026)
+
+- Exact verified source before documentation commit: `7d5bc3a344673346808e77a60ff05687abb512eb`.
+- Reviewed official <https://developer.android.com/reference/android/print/PrintDocumentAdapter> contract: output file descriptor must close and exactly one terminal callback must run after onWrite, including cancellation and I/O failure. Previous early cancellation could leave the descriptor open.
+- `OzzylSystemPrintPolicy.snapshotPdf` now verifies strict app-private ticket basename, canonical cache location, PDF header and 12 MiB cap, then snapshots exact bytes before opening Android's PrintManager. Replacing/removing the cache file after a dialog opens **cannot** change that job's PDF content. A later new job still rejects missing/invalid PDFs.
+- `OzzylPrintSpoolCopy` is a bounded 8192-byte writer that closes the destination stream before the Android callback and distinguishes `COMPLETED / CANCELLED / FAILED`. Plugin also closes the `ParcelFileDescriptor` on every path, including a rejected executor. A successful spool is only print-data delivery; paper output remains unverified.
+- New Android unit test `OzzylPrintSpoolCopyTest` exercises complete write, immediate cancellation, mid-packet cancellation, write error, close failure and invalid document. Expanded `OzzylSystemPrintPolicyTest` exercises immutable cache snapshots, stale/missing files, oversized and truncated input.
+- **Fresh gates:** targeted Android Gradle JUnit **PASS**; TypeScript **PASS**; native/PDF/label/scanner JS/TS **33/33 PASS**; Chromium Instant Print + hardware self-test **2/2 PASS**; React/Fastify build and Capacitor Android sync **PASS**; Android emulator **ANDROID_QA_PASS**; real disposable Fastify/PostgreSQL 18 Android E2E **2/2 PASS** (3 QA invoices, 2 shops, replay/RBAC verified); Debug APK and unsigned AAB **BUILD SUCCESSFUL**.
+- **Latest final artifacts from this exact source:** debug APK SHA256 `21ab0774880bc41a69a7e394169226baa02734c6bf12c50a5bdd6444759b24bc`, AAB SHA256 `1533e65b03e4ade6c6df45ed22003e5d76d6258a435e52b3e7e510d10b0a91d0`. `jarsigner -verify` still reports **jar is unsigned**. These are local QA build outputs, not downloadable release artifacts.
+- **Unchanged release gate:** physical Android PrintManager cancellation/preview/print-service destination, SPP/BLE printer output, 38-mm labels/scanning, signed AAB/Play Data Safety and witnessed Issue #11 acceptance remain **NOT TESTED / HOLD**. No `main` merge, production deployment, cloud mutation or Play publication.
+
