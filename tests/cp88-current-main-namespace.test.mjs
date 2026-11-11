@@ -7,15 +7,20 @@ import {
 
 const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
 const manifest=expectedManifestFiles(read('src/migration-manifest.ts'));
-test('CP88 authoritative latest main owns 054 Consent Events and 055 COGS evidence',()=>{
- assert.equal(manifest.length,55);
+test('CP88 latest main retains 054/055 provenance plus exact immutable 056–064 security suffix',()=>{
+ assert.equal(manifest.length,60);
  assert.equal(manifest[49],'054_marketing_consent_events.sql');
  assert.equal(manifest[50],'055_cogs_evidence_sidecar.sql');
  assert.deepEqual(manifest.slice(51),[
    '056_dealer_platform_acl_lockdown.sql',
    '057_dealer_platform_dedicated_role.sql',
    '058_dealer_verified_identity_lock.sql',
-   '059_marketing_consent_authority_row_locks.sql'
+   '059_marketing_consent_authority_row_locks.sql',
+   '060_marketing_consent_generic_writer_lockdown.sql',
+   '061_auth_session_writer_boundary.sql',
+   '062_auth_identity_control_acl_lockdown.sql',
+   '063_consent_authenticated_writer.sql',
+   '064_membership_row_lock_anchor.sql'
  ]);
  assert.equal(manifest.includes('054_marketing_consent_event_custody.sql'),false);
  assert.equal(manifest.includes('055_marketing_consent_authority_locks.sql'),false);
