@@ -12,6 +12,16 @@ const sessionWriterPool=config.authSessionDatabaseUrl
   ?new pg.Pool({connectionString:config.authSessionDatabaseUrl,max:2,
       idleTimeoutMillis:15_000,connectionTimeoutMillis:3_000})
   :null;
+// node-postgres emits an 'error' on a disconnected IDLE client. Without an
+// explicit listener this would crash the API process, even though the next
+// auth write already fails closed. Never expose DB error details to clients.
+sessionWriterPool?.on('error',()=>{});
+
+export async function closeAuthSessionWriterForLocalQa():Promise<void>{
+  if(process.env.AUTH061_LOCAL_ONLY!=='YES'||config.production)
+    throw new Error('LOCAL_AUTH061_QA_ONLY');
+  await sessionWriterPool?.end();
+}
 
 const unavailable=()=>new HttpError(503,'AUTH_SESSION_WRITER_NOT_READY',
   'নিরাপদ লগইন সেশন তৈরি সাময়িকভাবে বন্ধ');
