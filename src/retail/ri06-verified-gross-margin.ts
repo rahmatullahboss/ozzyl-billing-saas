@@ -37,7 +37,8 @@ export function verifiedGrossMargin(e:MarginInvoiceEvidence){
   const badTax=e.taxSnapshotTotalMinor!==null&&
     money(e.taxSnapshotTotalMinor)!==revenue;
   let coverage:GrossMarginCoverage='KNOWN';
-  if(badTax||tax>revenue||credit>revenue||refunded>credit||recovered>sale||
+  if(badTax||tax>revenue||credit>revenue||tax+credit>revenue||
+      refunded>credit||recovered>sale||
       e.overReturnedLineCount>0)
     coverage='INVALID_FINANCIAL_EVIDENCE';
   else if(e.status!=='POSTED')coverage='VOID_OR_REFUNDED';
