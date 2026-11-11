@@ -4,6 +4,7 @@ import type {CogsCostSnapshot,CogsSource,CogsUnknownReason} from '../../shared/c
 import {buildCogsCostPreview,type CogsPreviewLineRecord} from './cogs-preview-service.js';
 import {actorFromRequest,shopActor,activeSubscription} from '../auth.js';
 import {scopedTx} from '../db.js';
+import {loadVerifiedMarginPage} from './ri06-verified-margin-service.js';
 
 export class CogsHttpError extends Error{
   constructor(readonly statusCode:number,readonly code:string,message:string){
@@ -14,6 +15,11 @@ const params=z.strictObject({shopId:z.uuid()});
 const invoiceParams=params.extend({invoiceId:z.uuid()});
 const listQuery=z.strictObject({page:z.coerce.number().int().min(1).max(100000).default(1),
   limit:z.coerce.number().int().min(1).max(100).default(25)});
+const marginQuery=z.strictObject({
+  days:z.coerce.number().int().refine(v=>v===30||v===60||v===90).default(30),
+  page:z.coerce.number().int().min(1).max(10000).default(1),
+  limit:z.coerce.number().int().min(1).max(25).default(20)
+});
 const opening=z.strictObject({
   productId:z.uuid(),
   physicalBaseUnits:z.string().regex(/^[1-9][0-9]*$/)
@@ -86,6 +92,21 @@ function sourceSnapshot(shopId:string,invoiceId:string,evt:StockEvent):CogsCostS
 }
 
 export function registerCogsEvidenceRoutes(app:FastifyInstance):void{
+  app.get('/api/shops/:shopId/retail/cogs/verified-margin',async(request,reply)=>{
+    try{
+      const {shopId}=params.parse(request.params),actor=await owner(request,shopId);
+      const {days,page,limit}=marginQuery.parse(request.query);
+      return scopedTx(shopId,async tx=>{
+        await enforceOwnerInTx(tx,shopId,actor.id);
+        return loadVerifiedMarginPage(tx,shopId,days,page,limit);
+      },{isolation:'REPEATABLE READ',readOnly:true});
+    }catch(error){
+      if(error instanceof Error&&error.message.startsWith('RI06_'))
+        return reply.code(409).send({code:'RI06_UNVERIFIED_EVIDENCE',
+          message:'অসম্পূর্ণ বা অসংগত হিসাবের কারণে লাভ দেখানো যাচ্ছে না'});
+      return failure(reply,error);
+    }
+  });
   app.get('/api/shops/:shopId/retail/cogs/coverage',async(request,reply)=>{
     try{
       const {shopId}=params.parse(request.params);
