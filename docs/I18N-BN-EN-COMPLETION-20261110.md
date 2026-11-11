@@ -78,3 +78,32 @@ Updated: 10 November 2026. Source of truth is branch `task/ui-i18n-bn-en-2026111
 - Before release: resolve four overlaps while retaining latest SVG brand assets, new login behavior and both BN/EN labels; perform fresh integrated build, complete release regression, secure backup/restore, and production smoke. Do not force-push or auto-dedupe catalog rows.
 
 **Current status: tested translation task branch; isolated checkout and language smoke GREEN; cross-branch integration and full production release gate OPEN.**
+
+## 11 November 2026 — Latest-main merge candidate and RI07 consent
+
+### Safe source integration
+
+- Dedicated `task/ui-i18n-main-sync-20261111` combined the prior reviewed bilingual branch with the latest `main` containing dealer controls, consent, COGS and the full `055` schema.
+- Four content conflicts were resolved without removing main's route or authorization paths: `web/CustomerManagement.tsx` preserves MarketingConsentPanel; `web/LandingPage.tsx` retains dealer entry points and bilingual copy; `web/PlatformOnlyApp.tsx` preserves server capability-checked dealer authorization and translation controls; `web/main.tsx` preserves platform/dealer routes and COGS panel.
+- Do not treat a translation selector, URL, merchant session or localStorage as dealer authorization. Permission derives only from the latest server capability handshake, scoped to the authenticated principal.
+- The existing `ozzyl-consent-bn-v1` official marketing notice stays **verbatim Bangla** in either UI language until a separately approved/versioned English legal notice exists. Translation covers navigation, status, control labels, purpose and safe explanatory text only. No implicit opt-in or automated SMS/Email sending is introduced.
+
+### Executed QA — integration commit snapshot
+
+- `npm run typecheck` PASS and `npm run build` PASS on `7c7d1cdd7cc57acb0a9305a9eed7bb60633c2f94` merged-source snapshot (before the RI07 UI-only follow-up).
+- Unit translations `tests/i18n.test.ts` **3/3 PASS**; brand assets **3 PASS, 1 SKIP**.
+- Official local-only PostgreSQL migration regression for 51 migrations: **51 applied**, replay **51 skipped**, 51 checksum entries; randomly named QA DB and restricted executor both cleaned up.
+- Latest-main isolated browser (51 migrations): `browser-tests/i18n.spec.ts` **4/4 PASS**, `billing.spec.ts` **2/2 PASS**, `expense-live-integration.spec.ts` **1/1 PASS**, `retail-refund-integration.spec.ts` **1/1 PASS**, `customers.spec.ts` **1/1 PASS**.
+- Consent standalone browser with `LanguageProvider`: **2/2 PASS**, including 390px layout, English strings, approved Bangla notice unchanged, explicit opt-in, withdrawal and no external-send behavior.
+- Isolated PostgreSQL COGS and Consent native modules `tests/ri05-cogs-core.test.ts`, `ri07-consent-core.test.ts`, `ri07-consent-routes.test.ts`: **35/35 PASS** using the 51-migration runner.
+- Prior integrated source (35 migrations) passed 6/6 native shards (**343 PASS, 5 SKIP, 0 FAIL**) and 6/6 targeted browser batches (**17/17 PASS**). Those are historical evidence, **not** a substitute for the latest-main release gate.
+- New UI-only marketing-consent follow-up verified by TypeScript and isolated browser; full post-follow-up production release matrix not yet rerun.
+
+### Unfinished release criteria (not falsely marked complete)
+
+- The dealer-administration submodules, some newly added public/legal pages, and backend-generated dynamic error messages still require complete BN/EN coverage audit. Do not call every surface fully translated.
+- Current-main full native (115 file suite) and complete browser (49 spec files) acceptance, production-copy migration preflight, authorized deploy and live smoke are separate release steps.
+- Older shared local QA database still has duplicate SKU collision for migration 028; do **not** auto-deduplicate owner data. The fresh isolated 51-migration test passed. Real database migration requires an approved, read-only preflight and safe remediation.
+- Do **not** auto-merge a stale ref or deploy merely because a focused browser smoke passed. Check main/head divergence, code review and branch protection immediately before promotion.
+
+**Status:** translated and main-integrated candidate, with reviewed focused QA. Production deploy: **not performed**.
