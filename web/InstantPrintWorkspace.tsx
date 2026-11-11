@@ -194,7 +194,7 @@ export function InstantPrintWorkspace({shopId,shopName}:{shopId:string;shopName:
           {INSTANT_TICKET_KINDS.map(item=><option key={item} value={item}>{KIND_LABELS[item][language]}</option>)}
         </select>
       </label>
-      <label>{language==='bn'?'ভাষা':'Language'}<select aria-label={language==='bn'?'টিকিটের ভাষা':'Ticket language'} value={language} onChange={event=>setLanguage(event.target.value as TicketLanguage)}>
+      <label>{language==='bn'?'ভাষা':'Language'}<select aria-label={language==='bn'?'ভাষা':'Language'} value={language} onChange={event=>setLanguage(event.target.value as TicketLanguage)}>
         <option value="bn">বাংলা</option><option value="en">English</option></select></label>
       <label>{language==='bn'?'কাগজের মাপ':'Paper size'}<select value={paper} onChange={event=>setPaper(event.target.value as PrintPaper)}>
         {PRINT_PAPERS.map(p=><option value={p} key={p}>{PAPER_NAMES[p]}</option>)}</select></label>
