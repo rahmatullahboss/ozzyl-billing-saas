@@ -25,8 +25,10 @@ test('BN/EN dark/light fully loaded owner pages fit without clipping or recolori
   const id=randomUUID().slice(0,9);
   const email='ui-bilingual-'+id+'@example.invalid';
   await page.addInitScript(()=>{
-    localStorage.setItem('ozzyl.pos.theme.v1','dark');
-    localStorage.setItem('ozzyl.billing.ui.language','bn');
+    // addInitScript executes on every navigation; never reset deliberate
+    // language/theme switches done by the test later in the same session.
+    if(!localStorage.getItem('ozzyl.pos.theme.v1'))localStorage.setItem('ozzyl.pos.theme.v1','dark');
+    if(!localStorage.getItem('ozzyl.billing.ui.language'))localStorage.setItem('ozzyl.billing.ui.language','bn');
   });
   await page.setViewportSize({width:1024,height:768});
   await page.goto('/signup#signup');
