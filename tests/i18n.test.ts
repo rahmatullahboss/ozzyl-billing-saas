@@ -78,3 +78,22 @@ test('dealer commission eligibility preview has bilingual source integrity and n
   assert.match(translate('commissionPreview.notPayable','en'),/Payable: NO/);
   assert.match(translate('commissionPreview.immutable','en'),/cannot be changed/);
 });
+
+
+test('independent Finance attestation labels preserve separation of duties and no-posting warnings',()=>{
+  const keys=[
+    'financeAttest.denied','financeAttest.disclaimer','financeAttest.mismatch',
+    'financeAttest.pending','financeAttest.confirm','financeAttest.success',
+    'financeAttest.retry','financeAttest.submit'
+  ] as const;
+  for(const key of keys){
+    const bn=translate(key,'bn'),en=translate(key,'en');
+    assert.ok(bn&&en,key+' requires both translations');
+    assert.doesNotMatch(en,/[\u0980-\u09ff]/,key+' leaked Bangla');
+  }
+  assert.match(translate('financeAttest.disclaimer','en'),/separate from the claim maker and evidence checker/);
+  assert.match(translate('financeAttest.disclaimer','en'),/does not create an official collection ledger entry/);
+  assert.match(translate('financeAttest.confirm','en'),/not a collection posting/);
+  assert.match(translate('financeAttest.retry','en'),/same Finance request/);
+  assert.match(translate('financeAttest.mismatch','en'),/exact amount, SHA-256/);
+});
