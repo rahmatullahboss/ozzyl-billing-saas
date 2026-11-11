@@ -1,0 +1,72 @@
+/* Dark UI for dialogs rendered through a portal outside .app.
+   All printed invoice and physical barcode/label surfaces remain light. */
+html[data-ozzyl-theme="dark"] .stock-modal,
+html[data-ozzyl-theme="dark"] .modal-wrap .modal {
+  background:#193943!important;
+  color:#eaf8f4!important;
+  border:1px solid #496a70!important;
+  color-scheme:dark;
+}
+html[data-ozzyl-theme="dark"] .stock-modal :is(h2,h3,legend,label,.stock-modal-head,.stock-queue-line strong),
+html[data-ozzyl-theme="dark"] .modal-wrap .modal :is(.modalhead h2,.invoice-preview-info,.paper-picker label) {
+  color:#eaf8f4!important;
+}
+html[data-ozzyl-theme="dark"] .stock-modal :is(.stock-label-profile,.stock-queue,.stock-preview-panel,.stock-form-extra),
+html[data-ozzyl-theme="dark"] .modal-wrap .modal :is(.invoice-modal-gallery,.paper-picker,.receipt-preview) {
+  background:#21474f!important;
+  border-color:#496a70!important;
+  color:#eaf8f4!important;
+}
+html[data-ozzyl-theme="dark"] .stock-modal :is(.stock-label-profile small,.stock-queue-line small,.stock-product-meta,.stock-label-toggles,.stock-modal-head p),
+html[data-ozzyl-theme="dark"] .modal-wrap .modal :is(.invoice-preview-info span,.paper-picker small,.invoice-preview-hint) {
+  color:#bdd8d2!important;
+}
+html[data-ozzyl-theme="dark"] .stock-modal :is(input:not([type="checkbox"]):not([type="radio"]),select,textarea),
+html[data-ozzyl-theme="dark"] .modal-wrap .modal :is(input:not([type="checkbox"]):not([type="radio"]),select,textarea) {
+  background:#102d36!important;
+  border-color:#496a70!important;
+  color:#eaf8f4!important;
+  -webkit-text-fill-color:#eaf8f4;
+}
+html[data-ozzyl-theme="dark"] .stock-modal :is(.secondary,.stock-modal-actions button:not(.primary)),
+html[data-ozzyl-theme="dark"] .modal-wrap .modal :is(.secondary,.icon-btn) {
+  background:#28525a!important;
+  border-color:#537b7b!important;
+  color:#eaf8f4!important;
+}
+html[data-ozzyl-theme="dark"] .stock-modal :is(input,select,textarea,button):focus-visible,
+html[data-ozzyl-theme="dark"] .modal-wrap .modal :is(input,select,textarea,button):focus-visible {
+  outline:2px solid #7deacb!important;
+  outline-offset:2px;
+}
+html[data-ozzyl-theme="dark"] .stock-modal .primary:not(:disabled),
+html[data-ozzyl-theme="dark"] .modal-wrap .modal .primary:not(:disabled) {
+  background:#53dbb9!important;
+  color:#073b35!important;
+  border-color:#53dbb9!important;
+}
+html[data-ozzyl-theme="dark"] .stock-modal :is(.stock-queue-line,.stock-label-profile) {
+  border-color:#496a70!important;
+}
+/* The paper/sticker itself is not dark: printed output should remain legible. */
+html[data-ozzyl-theme="dark"] .stock-modal .stock-true-size,
+html[data-ozzyl-theme="dark"] .stock-modal .stock-preview-content,
+html[data-ozzyl-theme="dark"] .modal-wrap .modal .receipt-paper,
+html[data-ozzyl-theme="dark"] .modal-wrap .modal .invoice-premium {
+  background:#fff!important;
+  color:#182f36!important;
+  color-scheme:light!important;
+}
+html[data-ozzyl-theme="dark"] .stock-modal .stock-preview-content :is(.human-code,.product-title,.product-price,.product-sku) {
+  color:#000!important;
+}
+@media(max-width:680px){
+  html[data-ozzyl-theme="dark"] .stock-modal,
+  html[data-ozzyl-theme="dark"] .modal-wrap .modal {
+    max-width:100%;
+    min-width:0;
+  }
+  html[data-ozzyl-theme="dark"] .stock-modal-backdrop {
+    padding:8px;
+  }
+}
