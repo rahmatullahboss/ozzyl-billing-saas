@@ -2,6 +2,7 @@ import React, {useEffect, useRef, useState} from 'react';
 import {Camera, CheckCircle2, Image as ImageIcon, LoaderCircle, Trash2, UploadCloud, XCircle} from 'lucide-react';
 import './product-image.css';
 import {compressProductImage} from './client-image-compression.js';
+import {nativeMediaAvailable,nativeProductImageSrc,nativeUploadProductImage} from '../native-product-media.js';
 
 export type ProductImageMeta = {
   url: string;
@@ -48,7 +49,16 @@ export function ProductImageEditor({shopId,productId,readOnly=false,initialImage
   const removeRetry=useRef<string|null>(null);
   const selectionToken=useRef(0);
   const base = apiPath(shopId,productId);
-  const imageSrc = image ? base + '?v=' + encodeURIComponent(image.version) : '';
+  const [nativeImageSrc,setNativeImageSrc]=useState('');
+  const imageSrc = image ? (nativeMediaAvailable()?nativeImageSrc:base+'?v='+encodeURIComponent(image.version)) : '';
+  useEffect(()=>{
+    setNativeImageSrc('');
+    if(!image||!nativeMediaAvailable())return;
+    let active=true;
+    void nativeProductImageSrc(shopId,productId).then(src=>{if(active)setNativeImageSrc(src);})
+      .catch(()=>{if(active)setNativeImageSrc('');});
+    return ()=>{active=false;};
+  },[shopId,productId,image?.version]);
 
   useEffect(()=>{
     let cancelled=false;
@@ -95,7 +105,9 @@ export function ProductImageEditor({shopId,productId,readOnly=false,initialImage
     const requestKey=uploadRetry.current?.file===file?uploadRetry.current.key:crypto.randomUUID();
     uploadRetry.current={file,key:requestKey};
     try {
-      const response=await new Promise<{image:ProductImageMeta|null}>((resolve,reject)=>{
+      const response=nativeMediaAvailable()
+        ? await nativeUploadProductImage(shopId,productId,file,requestKey) as {image:ProductImageMeta|null}
+        : await new Promise<{image:ProductImageMeta|null}>((resolve,reject)=>{
         const req=new XMLHttpRequest();xhr.current=req;
         req.open('PUT',base);
         req.withCredentials=true;

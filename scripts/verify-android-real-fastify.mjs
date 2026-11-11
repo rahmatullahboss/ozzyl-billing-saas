@@ -14,6 +14,7 @@ import {request as httpRequest} from 'node:http';
 import {setTimeout as pause} from 'node:timers/promises';
 import pg from 'pg';
 import argon2 from 'argon2';
+import sharp from 'sharp';
 import {config} from '../src/config.js';
 
 const cwd=process.cwd();
@@ -42,7 +43,7 @@ const env={...process.env,NODE_ENV:'test',DATABASE_OWNER_URL:qaOwnerUrl.toString
   DATABASE_URL:qaAppUrl.toString(),ENABLE_LOCAL_SIGNUP:'false',
   OZZYL_INTEGRATION_QA:'1',API_HOST:'127.0.0.1',
   APP_ORIGIN:'http://127.0.0.1:5175'};
-let admin,qaOwner,api,proxy,certDir,proxyPort,reverseAdded=false,dbCreated=false;
+let admin,qaOwner,api,proxy,certDir,mediaDir,proxyPort,reverseAdded=false,dbCreated=false;
 function run(program,args,opts={}){
   const r=spawnSync(program,args,{cwd:opts.cwd??cwd,
     env:{...process.env,ANDROID_HOME:sdk,JAVA_HOME:process.env.JAVA_HOME??'/usr/lib/jvm/java-21-openjdk-amd64'},
@@ -116,6 +117,9 @@ try {
     await qaOwner.query("INSERT INTO memberships(shop_id,user_id,role) VALUES($1,$2,'OWNER')",[shops[i],ids[i]]);
   }
   await qaOwner.query("INSERT INTO memberships(shop_id,user_id,role) VALUES($1,$2,'CASHIER')",[shops[0],ids[2]]);
+  const product=(await qaOwner.query('INSERT INTO catalog_products(shop_id,name,sku,unit_price_minor) VALUES($1,$2,$3,1500) RETURNING id',
+    [shops[0],'Android QA Media Product','ANDROID-MEDIA-'+tag])).rows[0].id;
+  const image=await sharp({create:{width:20,height:20,channels:3,background:'#078875'}}).webp().toBuffer();
   console.log('PASS three verified QA identities, two isolated shops');
 
   // Allocate an ephemeral loopback-only port, without inspecting other services.
@@ -124,7 +128,8 @@ try {
     const s=createServer();s.once('error',reject);
     s.listen(0,'127.0.0.1',()=>{const port=s.address().port;s.close(()=>resolve(port));});
   });
-  const qaEnv={...env,API_PORT:String(apiPort)};
+  mediaDir=await mkdtemp(join(cwd,'.ozzyl-android-media-'));
+  const qaEnv={...env,API_PORT:String(apiPort),OZZYL_MEDIA_STORAGE:'local',OZZYL_MEDIA_DIR:mediaDir};
   api=spawn(process.execPath,['--import','tsx','src/server.ts'],{cwd,env:qaEnv,stdio:['ignore','pipe','pipe']});
   let apiError='';
   api.stderr.on('data',chunk=>{apiError=(apiError+chunk.toString()).slice(-1800);});
@@ -171,12 +176,16 @@ try {
     '-e','ownerBEmail',users[1],
     '-e','cashierAEmail',users[2],
     '-e','shopB',shops[1],
+    '-e','qaProductId',product,
+    '-e','qaWebp',image.toString('base64'),
     '-e','qaRunId',tag,
     'com.ozzyl.billing.test/androidx.test.runner.AndroidJUnitRunner'],85000);
   if(!/\bOK \(2 tests\)/.test(output)||/FAILURES!!!|There was [0-9]+ failure/.test(output))
     throw Error('Android genuine Fastify + React UI E2E rejected: '+output.slice(-3000));
   const count=await qaOwner.query('SELECT count(*)::int AS count FROM invoices WHERE shop_id=$1',[shops[0]]);
   assert.equal(count.rows[0].count,3,'Owner, cashier and React UI must each post one invoice despite replays');
+  const mediaCount=await qaOwner.query('SELECT count(*)::int AS count FROM product_media_events WHERE shop_id=$1',[shops[0]]);
+  assert.equal(mediaCount.rows[0].count,1,'Idempotent WebP upload must write exactly one media event');
   console.log(JSON.stringify({status:'ANDROID_REAL_FASTIFY_QA_PASS',androidInstrumented:'2/2',
     verifiedUsers:3,isolatedShops:2,postedInvoices:3,idempotency:'one invoice per owner/cashier/UI request',
     access:'cross-tenant+cashier denied',noProductionChanges:true}));
@@ -195,4 +204,5 @@ try {
     await admin.end().catch(()=>{});
   }
   if(certDir)await rm(certDir,{recursive:true,force:true});
+  if(mediaDir)await rm(mediaDir,{recursive:true,force:true});
 }

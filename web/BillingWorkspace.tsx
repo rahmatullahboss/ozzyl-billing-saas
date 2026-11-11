@@ -11,6 +11,7 @@ import './billing-mobile.css';
 import './walkin-checkout.css';
 import './pos-held-drafts.css';
 import {CustomerPicker} from './CustomerPicker.js';
+import {NativeCameraScanner} from './NativeCameraScanner.js';
 import type {CustomerDraft} from './customer-api.js';
 
 export type BillingRow={id:string;description:string;quantity:string;price:string;productId?:string};
@@ -254,6 +255,7 @@ export function BillingWorkspace({
                 disabled={locked} onChange={e=>onChangeScan(e.target.value)}
                 onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();onScan();}}}/>
               <button type="button" disabled={scanBusy||locked||!scanValue.trim()} onClick={onScan}>যোগ করুন <ArrowRight size={14}/></button>
+              <NativeCameraScanner disabled={scanBusy||locked} onScanned={onScanCode}/>
             </div>
           </div>
           <details className="pos-disclosure pos-shortcut-disclosure"><summary>কিবোর্ড শর্টকাট</summary><PosShortcutHints disabled={locked}/></details>

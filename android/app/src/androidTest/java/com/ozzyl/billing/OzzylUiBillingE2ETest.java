@@ -167,6 +167,8 @@ public final class OzzylUiBillingE2ETest {
                 "(function(){const b=document.querySelector('.auth-submit');if(!b)return false;b.click();return true;})()"));
             assertTrue("React billing workspace did not open after Fastify auth",eventually(scenario,
                 "!!document.querySelector('.pos-workspace')"));
+            assertTrue("Native camera scan button or BarcodeScanner plugin missing",eventually(scenario,
+                "!!document.querySelector('button[aria-label=\\\"ক্যামেরা দিয়ে বারকোড স্ক্যান\\\"]') && !!window.Capacitor?.isPluginAvailable?.('BarcodeScanner')"));
             type(scenario,"input[aria-label='গ্রাহকের মোবাইল নম্বর']","01723458961");
             type(scenario,"input[aria-label='গ্রাহকের নাম']","QA Android UI Customer");
             type(scenario,".pos-line input[aria-label='পণ্যের নাম']","Android UI Tea");

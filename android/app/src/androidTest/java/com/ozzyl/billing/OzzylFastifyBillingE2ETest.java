@@ -107,15 +107,41 @@ public final class OzzylFastifyBillingE2ETest {
             assertEquals(409,req("POST","/api/shops/"+a+"/bills",
                 bill.replace("\"CASH\"","\"MANUAL_BANK\""),key).status);
             assertEquals(200,req("GET","/api/shops/"+a+"/bills/"+id+"/receipt",null,null).status);
+            String csv="/api/shops/"+a+"/reports/export.csv?from=2026-01-01&to=2026-12-31";
+            OzzylNativeHttpTransport.Result reportCsv=req("GET",csv,null,null);
+            assertEquals(200,reportCsv.status);
+            assertTrue(reportCsv.contentType.startsWith("text/csv"));
+            assertTrue(reportCsv.data.contains("Invoice Number")&&reportCsv.data.contains("ISSUED_INVOICE"));
+            assertEquals(200,req("GET","/api/shops/"+a+
+                "/reports/events.csv?from=2026-01-01&to=2026-12-31",null,null).status);
             assertEquals(403,req("GET","/api/shops/"+b+"/products",null,null).status);
+            java.net.URI mediaUri=java.net.URI.create(root+"/api/shops/"+a+
+                "/products/"+requiredArg("qaProductId")+"/image");
+            byte[] input=android.util.Base64.decode(requiredArg("qaWebp"),android.util.Base64.DEFAULT);
+            OzzylNativeMediaTransport nativeMedia=new OzzylNativeMediaTransport(http);
+            String imageKey="android-image-"+requiredArg("qaRunId");
+            org.json.JSONObject upload=new org.json.JSONObject(nativeMedia.uploadImage(mediaUri,input,imageKey));
+            assertTrue(upload.getJSONObject("image").getInt("byteSize")>0);
+            assertEquals(true,new org.json.JSONObject(nativeMedia.uploadImage(mediaUri,input,imageKey)).getBoolean("replayed"));
+            byte[] retrieved=nativeMedia.readImage(mediaUri);
+            OzzylMediaPolicy.validateImage(retrieved);
+            assertTrue(retrieved.length<=512*1024);
             assertEquals(200,req("POST","/api/auth/logout","{}",null).status);
             assertEquals(401,req("GET","/api/me",null,null).status);
+            try{nativeMedia.readImage(mediaUri);fail("Image remained accessible after logout");}
+            catch(java.io.IOException expected){}
 
             login(requiredArg("ownerBEmail"));
             assertEquals(403,req("GET","/api/shops/"+a+"/bills/"+id+"/receipt",null,null).status);
+            try{nativeMedia.readImage(mediaUri);fail("Cross-tenant image access allowed");}
+            catch(java.io.IOException expected){}
             assertEquals(200,req("POST","/api/auth/logout","{}",null).status);
 
             login(requiredArg("cashierAEmail"));
+            assertTrue(nativeMedia.readImage(mediaUri).length>16);
+            try{nativeMedia.uploadImage(mediaUri,input,"cashier-image-"+requiredArg("qaRunId"));
+                fail("Cashier image upload was permitted");}
+            catch(java.io.IOException expected){}
             assertEquals(404,req("GET","/api/shops/"+a+"/bills/"+id,null,null).status);
             String cashierKey="android-qa-cashier-"+requiredArg("qaRunId");
             OzzylNativeHttpTransport.Result cashierBill=req("POST","/api/shops/"+a+"/bills",bill,cashierKey);
@@ -125,6 +151,8 @@ public final class OzzylFastifyBillingE2ETest {
             assertEquals(200,req("POST","/api/shops/"+a+"/bills",bill,cashierKey).status);
             assertEquals(403,req("GET","/api/shops/"+a+
                 "/reports?from=2026-01-01&to=2026-12-31",null,null).status);
+            assertEquals(403,req("GET","/api/shops/"+a+
+                "/reports/export.csv?from=2026-01-01&to=2026-12-31",null,null).status);
             OzzylNativeHttpTransport.Result today=req("GET","/api/shops/"+a+"/my/today",null,null);
             assertEquals(200,today.status);
             assertEquals(1,new JSONObject(today.data).getInt("count"));

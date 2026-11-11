@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {validateAndroidPackage} from '../scripts/mobile-release-preflight.mjs';
+import {validateAndroidPackage,validateAndroidFileProvider} from '../scripts/mobile-release-preflight.mjs';
 
 const safeManifest='<application android:allowBackup="false" android:usesCleartextTraffic="false">';
 const safeConfig={appId:'com.ozzyl.billing',loggingBehavior:'none',android:{webContentsDebuggingEnabled:false}};
@@ -16,6 +16,12 @@ test('Android store release refuses loose navigation, mixed content and cleartex
   assert.throws(()=>validateAndroidPackage({...safeConfig,android:{allowMixedContent:true}},safeManifest),/mixed content/);
   assert.throws(()=>validateAndroidPackage(safeConfig,'<application android:allowBackup="true" android:usesCleartextTraffic="false">'),/backup/);
   assert.throws(()=>validateAndroidPackage(safeConfig,'<application android:allowBackup="false" android:usesCleartextTraffic="true">'),/cleartext Android/);
+});
+test('Android file sharing cannot read broad external paths',()=>{
+  assert.equal(validateAndroidFileProvider('<paths><cache-path name="share" path="." /></paths>'),true);
+  assert.throws(()=>validateAndroidFileProvider('<paths><external-path name="all" path="." /></paths>'),/broad Android FileProvider/);
+  assert.throws(()=>validateAndroidFileProvider('<paths><root-path name="root" path="." /></paths>'),/broad Android FileProvider/);
+  assert.throws(()=>validateAndroidFileProvider('<paths/>'),/private PDF sharing cache/);
 });
 test('Android package suppresses payload logs and WebView remote debugging',()=>{
   assert.throws(()=>validateAndroidPackage({...safeConfig,loggingBehavior:'debug'},safeManifest),/native\/JavaScript logging/);

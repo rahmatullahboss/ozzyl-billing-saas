@@ -8,6 +8,8 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(OzzylClassicPrinterPlugin.class);
         registerPlugin(OzzylNativeApiPlugin.class);
+        registerPlugin(OzzylReportExportPlugin.class);
+        registerPlugin(OzzylNativeMediaPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }

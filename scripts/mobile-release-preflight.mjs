@@ -23,17 +23,27 @@ export function validateAndroidPackage(config,manifest){
   return true;
 }
 
+export function validateAndroidFileProvider(xml){
+  if(/<(?:external-path|external-files-path|root-path)\b/.test(xml))
+    throw Error('Release forbidden: broad Android FileProvider path');
+  if(!/<cache-path\b[^>]*path="\."/.test(xml))
+    throw Error('Release forbidden: private PDF sharing cache not configured');
+  return true;
+}
+
 export function releasePreflight(projectRoot){
   const configPath=resolve(projectRoot,'android/app/src/main/assets/capacitor.config.json');
   const manifestPath=resolve(projectRoot,'android/app/src/main/AndroidManifest.xml');
   const indexPath=resolve(projectRoot,'android/app/src/main/assets/public/index.html');
-  for(const path of [configPath,manifestPath,indexPath]){
+  const sharePaths=resolve(projectRoot,'android/app/src/main/res/xml/file_paths.xml');
+  for(const path of [configPath,manifestPath,indexPath,sharePaths]){
     if(!existsSync(path))throw Error('Release asset missing: '+path);
   }
   validateAndroidPackage(
     JSON.parse(readFileSync(configPath,'utf8')),
     readFileSync(manifestPath,'utf8')
   );
+  validateAndroidFileProvider(readFileSync(sharePaths,'utf8'));
   if(!readFileSync(indexPath,'utf8').includes('<div id="root"></div>')){
     throw Error('Release asset missing React root');
   }
