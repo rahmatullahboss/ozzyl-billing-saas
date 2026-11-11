@@ -1,0 +1,197 @@
+/* Screenshot follow-up, 2026-11-11: Catalog Product Intelligence and Cash Shift.
+   UI-only spacing. Never alter printed paper, bill data or financial behavior. */
+
+/* Product velocity + stock report lives inside Catalog and previously had zero
+   horizontal inset, leaving headings, filters and fine print on the panel edge. */
+.app .pi-panel{
+  box-sizing:border-box;
+  padding:clamp(16px,1.6vw,22px);
+  gap:16px;
+  border-radius:14px;
+}
+.app .pi-panel .pi-heading{
+  min-width:0;
+  gap:12px;
+  align-items:center;
+}
+.app .pi-panel .pi-heading h2{
+  margin:0 0 6px;
+  line-height:1.4;
+  overflow-wrap:anywhere;
+}
+.app .pi-panel :is(.pi-heading p,.pi-caption,.pi-muted,.pi-disclaimer){
+  line-height:1.65;
+  overflow-wrap:anywhere;
+}
+.app .pi-panel .pi-controls{
+  gap:12px;
+  align-items:flex-end;
+}
+.app .pi-panel .pi-controls label{
+  gap:7px;
+  line-height:1.45;
+  min-width:0;
+}
+.app .pi-panel .pi-controls form{min-width:min(100%,180px)}
+.app .pi-panel .pi-controls :is(select,input,button){
+  min-height:42px;
+  box-sizing:border-box;
+}
+.app .pi-panel .pi-empty{
+  padding:24px 20px;
+  line-height:1.6;
+  overflow-wrap:anywhere;
+}
+.app .pi-panel .pi-pages{
+  gap:10px;
+  padding-top:2px;
+  line-height:1.5;
+}
+.app .pi-panel .pi-pages button{
+  min-height:38px;
+  padding:7px 12px;
+}
+.app .pi-panel .pi-disclaimer{
+  margin:0;
+  border-top:1px solid var(--line,#496a70);
+  padding-top:14px;
+}
+/* Dark mode iconography and disabled action states should remain legible. */
+html[data-ozzyl-theme="dark"] .app .pi-panel{
+  background:#193943!important;
+  border-color:#496a70!important;
+  color:#eaf8f4!important;
+}
+html[data-ozzyl-theme="dark"] .app .pi-panel :is(.pi-heading h2,.pi-controls label,.pi-pages){
+  color:#eaf8f4!important;
+}
+html[data-ozzyl-theme="dark"] .app .pi-panel :is(.pi-heading p,.pi-caption,.pi-muted,.pi-disclaimer){
+  color:#bdd8d2!important;
+}
+html[data-ozzyl-theme="dark"] .app .pi-panel .pi-pages button:disabled{
+  background:#24434a!important;
+  color:#b9d2cd!important;
+  border-color:#41656c!important;
+  opacity:.8!important;
+}
+
+
+/* Adjacent Catalog COGS coverage panel had the same zero-inset problem.
+   It is read-only unless an owner independently approves documented costs. */
+.app .panel.cogs-coverage{
+  box-sizing:border-box;
+  padding:clamp(16px,1.6vw,22px);
+  display:grid;
+  gap:14px;
+  min-width:0;
+}
+.app .panel.cogs-coverage .cogs-coverage-heading{
+  align-items:center;
+  gap:14px;
+  flex-wrap:wrap;
+}
+.app .panel.cogs-coverage .cogs-coverage-heading h2{
+  line-height:1.4;
+  margin:0 0 7px;
+}
+.app .panel.cogs-coverage .cogs-coverage-heading p{
+  line-height:1.6;
+  margin:0;
+  overflow-wrap:anywhere;
+}
+.app .panel.cogs-coverage .cogs-coverage-list{gap:10px}
+.app .panel.cogs-coverage .cogs-coverage-list>p{
+  line-height:1.6;
+  margin:0;
+}
+.app .panel.cogs-coverage .cogs-coverage-item{
+  padding:13px 15px;
+  gap:12px;
+}
+.app .panel.cogs-coverage .cogs-coverage-pagination{
+  gap:10px;
+  margin:0;
+  line-height:1.5;
+}
+.app .panel.cogs-coverage .cogs-coverage-pagination button{
+  min-height:38px;
+  padding:7px 12px;
+}
+.app .panel.cogs-coverage>small{
+  line-height:1.6;
+  overflow-wrap:anywhere;
+}
+html[data-ozzyl-theme="dark"] .app .panel.cogs-coverage{
+  background:#193943!important;
+  border-color:#496a70!important;
+  color:#eaf8f4!important;
+}
+html[data-ozzyl-theme="dark"] .app .panel.cogs-coverage :is(h2,.cogs-coverage-heading,.cogs-coverage-pagination){
+  color:#eaf8f4!important;
+}
+html[data-ozzyl-theme="dark"] .app .panel.cogs-coverage :is(p,small){
+  color:#bdd8d2!important;
+}
+
+/* Cash Shift: both opening form and recent-shift panel were flush against
+   the outer border; apply consistent card inset only to the panel variants. */
+.app .cash-shifts>.panel{
+  box-sizing:border-box;
+  min-width:0;
+  padding:clamp(16px,1.65vw,22px);
+}
+.app .cash-shifts>.panel.cash-shift-form,
+.app .cash-shifts>.panel.cash-shift-history,
+.app .cash-shifts>.panel.cash-shift-details{
+  gap:14px;
+}
+.app .cash-shifts>.panel :is(h2,h3){
+  line-height:1.4;
+  overflow-wrap:anywhere;
+}
+.app .cash-shifts>.panel.cash-shift-form label{
+  gap:9px;
+  line-height:1.45;
+}
+.app .cash-shifts>.panel.cash-shift-form :is(input,select){
+  min-height:44px;
+  box-sizing:border-box;
+}
+.app .cash-shifts>.panel.cash-shift-form button{
+  min-height:44px;
+  padding:10px 14px;
+}
+.app .cash-shifts>.panel.cash-shift-history>p{
+  margin:0;
+  line-height:1.6;
+}
+.app .cash-shifts>.panel.cash-shift-history .cash-shift-history-row{
+  padding:13px 8px;
+  line-height:1.5;
+}
+.app .cash-shifts .cash-shift-note{
+  line-height:1.7;
+  overflow-wrap:anywhere;
+}
+html[data-ozzyl-theme="dark"] .app .cash-shifts>.panel{
+  background:#193943!important;
+  border-color:#496a70!important;
+  color:#eaf8f4!important;
+}
+html[data-ozzyl-theme="dark"] .app .cash-shifts>.panel.cash-shift-form label,
+html[data-ozzyl-theme="dark"] .app .cash-shifts>.panel :is(h2,h3){
+  color:#eaf8f4!important;
+}
+html[data-ozzyl-theme="dark"] .app .cash-shifts>.panel.cash-shift-history>p,
+html[data-ozzyl-theme="dark"] .app .cash-shifts .cash-shift-note{
+  color:#c0d9d3!important;
+}
+@media(max-width:680px){
+  .app .pi-panel{padding:14px;gap:13px}
+  .app .pi-panel .pi-empty{padding:18px 14px}
+  .app .pi-panel .pi-controls{gap:10px}
+  .app .cash-shifts>.panel{padding:15px}
+  .app .cash-shifts>.panel.cash-shift-history .cash-shift-history-row{
+    padding:12px 5px;
+  }
+}

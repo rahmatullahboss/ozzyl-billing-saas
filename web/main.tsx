@@ -80,6 +80,7 @@ import './retail/dark-operations.css';
 import './retail/dark-overlays.css';
 import './retail/dark-last-mile.css';
 import './retail/spacing-detail-polish.css';
+import './retail/dark-catalog-cash-spacing.css';
 
 type Shop=SubscribedShop & {id:string;role:'OWNER'|'CASHIER'};
 type Session={user:SecurityUser;shops:Shop[];isPlatformAdmin:boolean};
