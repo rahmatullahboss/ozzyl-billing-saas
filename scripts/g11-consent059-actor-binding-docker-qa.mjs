@@ -105,10 +105,13 @@ try{
   assert.equal(child.stdout.includes('QA_CONSENT_DATABASE_DROPPED'),true,
     'Synthetic 059 DB was not removed by child');
   if(evidence.status==='A00_CP86_CONSENT_059_ACTOR_BINDING_HOLD'&&
-     evidence.forgedOwnerConsentAcceptedWithoutSession===true&&child.exit===2){
+     evidence.forgedOwnerConsentAcceptedWithoutSession===true&&
+     evidence.crossShopConsentAcceptedWithoutSession===true&&
+     evidence.crossShopProbeTransactionRolledBack===true&&child.exit===2){
     Object.assign(report,{status:'G11_059_SQL_ROLE_ACTOR_FORGERY_REPRODUCED_HOLD',
       actorAuthenticated:false,syntheticWriteAccepted:true,
-      databaseDropped:true,other059TestsPassed:true});
+      crossShopForgeryAccepted:true,databaseDropped:true,
+      other059TestsPassed:true});
     process.exitCode=2;
   }else if(evidence.status==='A00_CP86_CONSENT_059_ACTOR_BINDING_PASS'&&
            evidence.forgedOwnerConsentAcceptedWithoutSession===false&&child.exit===0){
