@@ -10,12 +10,13 @@ const browser=await chromium.launch({channel:'chrome',headless:true});
 try{
   const page=await browser.newPage({viewport:{width:1366,height:900}});
   await page.setContent(`<!doctype html><html data-ozzyl-theme="dark"><head></head><body>
-    <div class="app billing-fullscreen"><main class="pos-workspace">
+    <div class="app billing-fullscreen"><header class="topbar"><button class="billing-back-button">ড্যাশবোর্ডে ফিরুন</button><button class="billing-logout-button">লগআউট</button></header><main class="pos-workspace">
       <section class="panel pos-customer-panel"><div class="customer-picker">
         <div class="customer-picker-heading"><strong>গ্রাহকের তথ্য</strong><small>নাম ও নম্বর</small></div>
         <div class="customer-picker-fields"><label>গ্রাহকের নাম<input placeholder="নাম লিখুন"></label></div>
         <p class="customer-hint">আগের গ্রাহক খুঁজুন</p>
       </div></section>
+      <div class="pos-barcode-box"><button disabled>যোগ করুন</button></div>
       <section class="panel pos-quick-panel">
         <div class="pos-products-heading"><span>দ্রুত যোগ করুন</span></div>
         <button class="pos-product-card"><span class="pos-product-detail"><strong>Product</strong><small>SKU</small></span></button>
@@ -53,6 +54,9 @@ try{
       ['Bill table header','.pos-line-head span','.pos-line-head',4.5],
       ['Disabled confirm','.pos-checkout-button','.pos-checkout-button',3],
       ['Disabled later delivery','.tracked-option-button','.tracked-option-button',3],
+      ['Back navigation','.billing-back-button','.billing-back-button',4.5],
+      ['Logout navigation','.billing-logout-button','.billing-logout-button',4.5],
+      ['Disabled barcode action','.pos-barcode-box button','.pos-barcode-box button',3],
       ['Printed receipt','.receipt-paper','.receipt-paper',4.5],
     ];
     const results=cases.map(([name,selector,surface,min])=>({name,foreground:color(selector),background:bg(surface),contrast:contrast(color(selector),bg(surface)),minimum:min}));
