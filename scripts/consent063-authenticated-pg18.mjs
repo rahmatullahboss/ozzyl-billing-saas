@@ -3,7 +3,10 @@
  * node --import tsx scripts/auth-session061-disposable-pg18.mjs
  */
 import assert from 'node:assert/strict';
-import {randomBytes,randomUUID} from 'node:crypto';
+import {randomBytes,randomUUID,createCipheriv} from 'node:crypto';
+import {mkdtemp,writeFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import pg from 'pg';
 import {MIGRATION_FILES} from '../src/migration-manifest.js';
@@ -388,6 +391,32 @@ try{
         .slice(-10).map(line=>line.slice(0,180))};
     if(browser.code!==0||browser.err)
       throw Error('AUTH063_BROWSER_REGRESSION_GATE_FAILED');
+  }
+  if(process.env.AUTH064_BACKUP_RESTORE_QA==='YES'){
+    stage='POST064_ENCRYPTED_DUMP_RESTORE_CHECK';
+    const dump=spawnSync('docker',['exec',docker,'pg_dump','-U','ozzyl_owner',
+      '-d',db,'-Fc','--no-owner'],{encoding:'buffer',timeout:45000,maxBuffer:32*1024*1024});
+    assert.equal(dump.status,0,'post-064 pg_dump failed');
+    assert.ok(Buffer.isBuffer(dump.stdout)&&dump.stdout.length>700);
+    const key=randomBytes(32),iv=randomBytes(12);
+    const cipher=createCipheriv('aes-256-gcm',key,iv);
+    const body=Buffer.concat([cipher.update(dump.stdout),cipher.final()]);
+    const tmp=await mkdtemp(join(tmpdir(),'ozzyl-auth064-restore-'));
+    try{
+      const filename=join(tmp,'synthetic-064.pgc.gcm');
+      await writeFile(filename,Buffer.concat([
+        Buffer.from('OZZYLB1!'),iv,body,cipher.getAuthTag()
+      ]),{mode:0o600});
+      const verify=cmd(process.execPath,
+        ['scripts/pilot-restore-check.mjs',filename],
+        {...env,BILLING_BACKUP_KEY_B64:key.toString('base64')},90000);
+      assert.equal(verify.code,0,'64-migration offsite restore checker failed');
+      assert.match(verify.stdout,/RESTORE PASS in fresh network-isolated PostgreSQL 18/);
+      report.post064EncryptedDbRestorePass=true;
+    }finally{
+      key.fill(0);
+      await rm(tmp,{recursive:true,force:true});
+    }
   }
   const residual=Object.values(extra).some(Boolean);
   report.status=residual?'CONSENT063_QA_FAILED':'CONSENT063_AUTHENTICATED_WRITER_QA_PASS';
