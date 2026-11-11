@@ -189,8 +189,9 @@ export function dealerService(flags:DealerFlags={}){
         const d=await getDealer(tx,id,true);
         if(d.status!=='PENDING')conflict('INVALID_STATE','শুধু অপেক্ষমাণ ডিলার অনুমোদন করা যাবে');
         const identity=await tx.query(
-          'SELECT id FROM users WHERE id=$1 AND email_verified_at IS NOT NULL FOR SHARE',[input.userId]);
-        if(!identity.rowCount)conflict('VERIFIED_IDENTITY_REQUIRED','যাচাইকৃত ব্যবহারকারী প্রয়োজন');
+          'SELECT public.dealer_lock_verified_user($1::uuid) AS verified',[input.userId]);
+        if(identity.rows[0]?.verified!==true)
+          conflict('VERIFIED_IDENTITY_REQUIRED','যাচাইকৃত ব্যবহারকারী প্রয়োজন');
         const m=await tx.query('SELECT status FROM dealer_memberships WHERE dealer_id=$1 AND user_id=$2 FOR UPDATE',
           [id,input.userId]);
         if(m.rowCount && m.rows[0].status!=='ACTIVE')
