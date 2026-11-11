@@ -49,6 +49,10 @@ services:
       NODE_ENV: production
       DATABASE_URL: postgres://ozzyl_app:${BILLING_DB_APP_PASSWORD:?Missing app password}@postgres:5432/ozzyl_billing
       DATABASE_APP_PASSWORD: ${BILLING_DB_APP_PASSWORD:?Missing app password}
+      # Three isolated server-only SQL writers; no owner DB credential in HTTP app.
+      AUTH_SESSION_DATABASE_URL: ${BILLING_AUTH_SESSION_DATABASE_URL:?Missing session writer credential}
+      AUTH_CONTROL_DATABASE_URL: ${BILLING_AUTH_CONTROL_DATABASE_URL:?Missing identity control credential}
+      CONSENT_WRITER_DATABASE_URL: ${BILLING_CONSENT_WRITER_DATABASE_URL:?Missing consent writer credential}
       APP_ORIGIN: ${BILLING_PUBLIC_ORIGIN:?Missing public HTTPS origin}
       EMAIL_PROVIDER: resend
       RESEND_API_KEY: ${RESEND_API_KEY:?Missing server-side Resend key}
