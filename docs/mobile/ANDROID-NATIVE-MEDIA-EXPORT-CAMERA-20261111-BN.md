@@ -1,5 +1,7 @@
 # Ozzyl Billing Android — Camera, PDF/CSV, Private Media Integration
 
+> **Historical camera implementation snapshot.** নিচে বর্ণিত WebView overlay camera scanner পরবর্তী সংস্করণে **native CameraX multi-product scanner** দিয়ে প্রতিস্থাপিত হয়েছে। বর্তমান code `web/NativeCameraScanner.tsx` + `android/.../OzzylCameraActivity.java`; বর্তমান [scanner report](ANDROID-MULTI-PRODUCT-CAMERA-SCANNER-20261111-BN.md) ও [canonical reuse/update runbook](WEB-ANDROID-SHARED-CODEBASE-UPDATE-REUSE-RUNBOOK-20261111-BN.md) দেখুন। PDF/CSV/private media-এর ঐতিহাসিক QA evidence এখানে বহাল।
+
 Date: 11 November 2026
 Branch: `task/capacitor-android-shell-20261110`
 

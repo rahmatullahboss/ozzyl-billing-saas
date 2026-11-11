@@ -1,5 +1,7 @@
 # Ozzyl Billing — Capacitor Android, প্রথম বাস্তব implementation
 
+> **Historical implementation notes (2026-11-10).** Existing Capacitor code subsequently merged into `main` at `1c9997e`. For current source/release rules and the mandatory **reuse existing code, do not rebuild** decision, read the [shared Web/Android runbook](WEB-ANDROID-SHARED-CODEBASE-UPDATE-REUSE-RUNBOOK-20261111-BN.md); old branch, blocker and deployment status in this record is historical.
+
 **তারিখ:** ১০ নভেম্বর ২০২৬। **Branch:** `task/capacitor-android-shell-20261110`। **Source base:** `a98c6d047c8b1a840453b12f6d828f587cad06c0`।
 
 ## কী তৈরি হয়েছে

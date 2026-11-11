@@ -1,4 +1,10 @@
-# Ozzyl Billing SaaS — Agent instructions (updated 2026-11-06)
+# Ozzyl Billing SaaS — Agent instructions (updated 2026-11-11)
+
+## Mandatory owner policy — reuse existing Web + Android implementation (2026-11-11)
+
+**Read [Shared Web/Capacitor Android Update & Reuse-First Runbook](docs/mobile/WEB-ANDROID-SHARED-CODEBASE-UPDATE-REUSE-RUNBOOK-20261111-BN.md) before ANY feature, mobile upgrade, agent handoff or release.** Android implementation is already merged into GitHub `main` (source integration `1c9997e`); older docs saying “unmerged” are historical. Ozzyl Billing is **one Fastify/PostgreSQL backend, one React/Vite frontend, one Capacitor Android shell**—not multiple applications.
+
+**Non-negotiable: discovery first, implementation second.** Search current `web/`, `src/`, `shared/`, `android/`, tests, existing migrations and docs for matching functionality. Identify the exact existing modules, APIs, and tests in the task handoff. **Reuse/extend/polish them; NEVER create duplicate checkout, scanner, customer, invoice renderer, auth system, finance logic, backend, database or parallel Android implementation.** For each module designate **one implementation agent/owner**; different modules may have different owners. Native code is only an adapter for Android-specific camera/permissions/printing/file-sharing needs, while billing/stock/financial authorization stays server-side. Every web change must assess bundled-Android compatibility; every Android-native/UI change requires release testing and a new APK/AAB version. Docs-only merges never deploy automatically.
 
 ## MANDATORY: Owner's GitHub-first editing, LOCAL-only testing policy (2026-11-08)
 

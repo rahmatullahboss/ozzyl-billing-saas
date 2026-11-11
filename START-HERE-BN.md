@@ -1,10 +1,10 @@
 # Ozzyl Billing SaaS — বাংলায় শুরু করুন
 
-**হালনাগাদ:** ৬ নভেম্বর ২০২৬। এটি Fastify + React/Vite + PostgreSQL-ভিত্তিক বিদ্যমান SaaS-এর নির্দেশিকা। পুরোনো planning document-এর “কোড এখনও শুরু হয়নি” বা “কোনো catalog/stock নয়” বক্তব্য বর্তমান scope নয়।
+**হালনাগাদ নির্দেশনা:** ১১ নভেম্বর ২০২৬। বিদ্যমান Fastify + React/Vite + PostgreSQL সিস্টেমে **Capacitor Android source-ও GitHub `main`-এ merge হয়েছে**। সব নতুন কাজের আগে [Shared Web/Android Reuse-First & Update Runbook](docs/mobile/WEB-ANDROID-SHARED-CODEBASE-UPDATE-REUSE-RUNBOOK-20261111-BN.md) পড়ুন। বিদ্যমান কোনো feature, screen, API, scanner, financial flow বা Android app পুনরায় তৈরি নয়; single module owner-এর অধীনে একই code reuse/polish করতে হবে। পুরোনো planning document-এর “Android unmerged”, “কোড এখনও শুরু হয়নি” বা “কোনো catalog/stock নয়” বক্তব্য ঐতিহাসিক।
 
 ## নতুন এজেন্টের প্রথম কাজ
 
-1. `AGENTS.md`, [README](README.md) এবং [Engineering guardrails](docs/50-ENGINEERING-GUARDRAILS-BN.md) পড়ুন।
+1. `AGENTS.md`, [README](README.md), [Shared Codebase & Reuse-First Runbook](docs/mobile/WEB-ANDROID-SHARED-CODEBASE-UPDATE-REUSE-RUNBOOK-20261111-BN.md) এবং [Engineering guardrails](docs/50-ENGINEERING-GUARDRAILS-BN.md) পড়ুন।
 2. Actual branch, clean/dirty status ও local main SHA যাচাই করুন। মূল folder পুরোনো archived branch-এ থাকতে পারে; অন্যের পরিবর্তন অক্ষত রাখুন।
 3. [বর্তমান architecture](docs/02-ARCHITECTURE-ADR.md), [data model](docs/03-DATABASE-TENANCY.md), [review snapshot](docs/49-ARCHITECTURE-DATABASE-REVIEW-BN.md) এবং feature contract পড়ুন।
 4. Guardrails-এর F1–F9-এর প্রযোজ্য কাজ ও acceptance checks চিহ্নিত করুন। সব finding এখনো OPEN; documentation merge মানে runtime fix নয়।
@@ -28,7 +28,7 @@ Money exact integer poisha; historical posted evidence বদলাবেন ন
 
 ## কাজ ও যাচাই
 
-- Local main থেকে task branch/isolated worktree; independent review; non-force local merge। GitHub private source backup; কোনো Actions/CI/PR workflow নয়।
+- নতুন কাজ: verified latest GitHub `main` থেকে isolated task branch; reuse map + এক module-এর এক owner; local-only QA; independent review; non-force integration। [GitHub-first policy](docs/GITHUB-FIRST-LOCAL-QA-AGENTS-20261108.md) প্রাধান্য পাবে। কোনো Actions/CI/routine PR workflow নয়।
 - Documentation-only কাজ: changed Markdown links, whitespace/diff, source consistency ও independent review। Runtime/SQL বদল না হলে production restart বা migration নয়।
 - Backend/schema change: উপযুক্ত unit + real disposable PostgreSQL, tenant/role, exact money, concurrency/idempotency ও সংশ্লিষ্ট browser tests। Schema upgrade-এ restored-copy rehearsal ও recovery gate প্রয়োজন।
 - Runtime release-এ `AGENTS.md`-এর standing authorization ও existing encrypted backup/restore/post-deploy gates মানুন। PASS/FAIL/SKIP এবং merge/push/deploy আলাদা রিপোর্ট করুন।

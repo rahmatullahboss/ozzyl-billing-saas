@@ -1,5 +1,7 @@
 # Ozzyl Billing Android — React WebView → Fastify/PG18 UI E2E
 
+> Historical QA snapshot. Android source is now in GitHub `main` (integration `1c9997e`); phrases below such as “the feature branch remains Internal QA” describe the test/publication status **at that point**, not the current merge status. See [canonical update/reuse runbook](WEB-ANDROID-SHARED-CODEBASE-UPDATE-REUSE-RUNBOOK-20261111-BN.md). Physical printer and signed Play release remain separate gates.
+
 Date: 11 November 2026 · Feature branch: `task/capacitor-android-shell-20261110`
 
 ## Scope and evidence
