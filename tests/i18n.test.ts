@@ -115,3 +115,23 @@ test('two-admin evidence review labels prohibit treating payment claims as recei
   assert.match(translate('evidence.reviewDisclaimer','en'),/cannot review your own claim/);
   assert.match(translate('evidence.reviewConfirm','en'),/not collection verification/);
 });
+
+
+test('manual clearing and owner-certified receipt labels remain bilingual and non-payable',()=>{
+  const keys=[
+    'clearing.disclaimer','clearing.immutable','clearing.confirm',
+    'clearing.notReceived','clearing.pending','clearing.saved',
+    'ownerReceipt.disclaimer','ownerReceipt.immutable','ownerReceipt.notEntitled',
+    'ownerReceipt.confirm','ownerReceipt.pending','ownerReceipt.saved'
+  ] as const;
+  for(const key of keys){
+    const bn=translate(key,'bn'),en=translate(key,'en');
+    assert.ok(bn.length>5&&en.length>5,key+' missing translation');
+    assert.doesNotMatch(en,/[\u0980-\u09ff]/,key+' leaks Bengali in English');
+  }
+  assert.match(translate('clearing.disclaimer','en'),/no PSP-verified payment/i);
+  assert.match(translate('clearing.notReceived','en'),/not payable/);
+  assert.match(translate('ownerReceipt.disclaimer','en'),/not API-verified payment/);
+  assert.match(translate('ownerReceipt.notEntitled','en'),/not active/);
+  assert.match(translate('ownerReceipt.immutable','en'),/separate approval/);
+});
