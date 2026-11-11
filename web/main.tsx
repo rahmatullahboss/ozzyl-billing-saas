@@ -37,6 +37,7 @@ import {RefundDialog,type RefundView} from './retail/RefundDialog.js';
 import {ThemeToggle} from './retail/ThemeToggle.js';
 import {RouteLoadingIndicator} from './retail/LoadingStates.js';
 import {InvoicePaper} from './InvoiceTemplates.js';
+const InstantPrintWorkspace=React.lazy(async()=>({default:(await import('./InstantPrintWorkspace.js')).InstantPrintWorkspace}));
 import {resolvedPreferences,resolvedTemplateForPaper,type PrinterType,type TemplatePreferences} from '../shared/print-profile-contract.js';
 import './print-profile.css';
 import {BluetoothPrinterControls} from './BluetoothPrinterControls.js';
@@ -86,7 +87,7 @@ import './retail/spacing-detail-polish.css';
 import './retail/dark-catalog-cash-spacing.css';
 
 const viewLabels:Record<AppView,TranslationKey>={dashboard:'nav.dashboard',billing:'nav.billing',
-  orders:'nav.orders',today:'nav.todayMine',shifts:'nav.shifts',reports:'nav.reports',
+  orders:'nav.orders',today:'nav.todayMine','instant-print':'nav.instantPrint',shifts:'nav.shifts',reports:'nav.reports',
   expenses:'nav.expenses',purchases:'nav.purchases',customers:'nav.customers',
   staff:'nav.staff',catalog:'nav.catalog',stock:'nav.stock',audit:'nav.audit',
   branding:'nav.branding',settings:'nav.settings',platform:'nav.platform'};
@@ -572,6 +573,7 @@ function App(){
         {owner&&<button className={view==='dashboard'?'active':''} onClick={()=>setView('dashboard')}><LayoutDashboard size={18}/>{t('nav.dashboard')}</button>}
         <button className={view==='billing'?'active':''} onClick={()=>setView('billing')}><Plus size={18}/>{t('nav.billing')}</button>
         <button className={view==='today'?'active':''} onClick={()=>setView('today')}><Receipt size={18}/>{t('nav.todayMine')}</button>
+        <button className={view==='instant-print'?'active':''} onClick={()=>setView('instant-print')}><Printer size={18}/>{t('nav.instantPrint')}</button>
         <button className={view==='shifts'?'active':''} onClick={()=>setView('shifts')}><Wallet size={18}/>{t('nav.shifts')}</button>
         <button className={view==='customers'?'active':''} onClick={()=>setView('customers')}><Users size={18}/>{t('nav.customers')}</button>
         {owner&&<button className={view==='orders'?'active':''} onClick={()=>setView('orders')}><Wallet size={18}/>{t('nav.orders')}</button>}
@@ -622,6 +624,7 @@ function App(){
           onChangeScan={setScanValue} onScan={()=>{void scanProduct();}} onScanCode={code=>{void scanProduct(code);}} onScanBatch={items=>{void addNativeScannerBatch(items);}}
           onSubmit={()=>{void submit();}} onAdvanced={()=>{if(walkIn){setError(t('app.walkinCreditError'));return;}if(!inFlight.current&&!committedBill&&discount.summary){setError('');setAdvancedOpen(true);}}} onReset={reset}
         />}
+        {view==='instant-print'&&<React.Suspense fallback={<p role="status">{t('common.loading')}</p>}><InstantPrintWorkspace key={shop.id} shopId={shop.id} shopName={shop.name}/></React.Suspense>}
         {view==='today'&&<><div className="heading"><div><div className="eyebrow">{t('app.myActivity')}</div><h1>{t('app.myActivity')}</h1><p>{t('app.myOnly')}</p></div><button className="secondary" onClick={()=>api<Today>('/shops/'+shop.id+'/my/today').then(setToday)}>{t('common.refresh')}</button></div>
           <div className="metrics"><Stat title={t('app.myBills')} value={String(today?.count??'—')}/><Stat title={t('app.mySales')} value={today?formatBDT(today.totalMinor):'—'}/></div><BillTable bills={today?.bills||[]} open={openBill}/></>}
         {view==='reports'&&owner&&<><div className="heading"><div><div className="eyebrow">{t('common.owner')}</div><h1>{t('app.shopReports')}</h1><p>{t('app.salesNotProfit')}</p></div></div>
