@@ -155,3 +155,12 @@ Updated: 10 November 2026. Source of truth is branch `task/ui-i18n-bn-en-2026111
 - Latest main's dark UI spacing fixes integrated without conflict at `0677452d7b5be8e93cd44e1a402959f512158ff3`; TypeScript and full frontend/API build PASS, dark contrast 17/17 PASS.
 - At same exact SHA `0677452d` isolated 51-migration Language Browser **6/6 PASS**, Billing Browser **2/2 PASS**; disposable QA PostgreSQL database and restricted executor removed.
 - No real clearing, posting, entitlement activation, commission or payout executed; PR #15 remains a Draft. Full native/browser and data-specific production backup/migration gates still open.
+
+## 11 November — CP69 SaaS Refund & CP70 paid entitlement
+
+- `ManualSaasRefundPanel.tsx`: 37 BN/EN keys for independent internal refund/chargeback records and net reconciliation. Explicitly no PSP refund dispatch, POS refund, subscription change, dealer earnings or payout.
+- `SaasEntitlementPanel.tsx`: 52 BN/EN keys for owner-approved paid period, unrefunded receipt requirements, refund-review-only queue, cursor pagination, immutable source data and no automatic cancellation of subscriber access.
+- All requests, status enumerations, idempotency request keys, exact monetary math and server permission gates remain unchanged. Translation-only modifications to those panels.
+- Added targeted key assertions; `tests/dealer-cp69-saas-refund.test.ts`, `tests/dealer-cp70-entitlement.test.ts` and `tests/i18n.test.ts` **24/24 PASS** at source SHA `099e019a8ba30164a2e0b42f8a4aa447956a1ed0`.
+- Same SHA: TypeScript, frontend/API build, billing dark contrast **17/17 PASS**; isolated PostgreSQL Browser language **6/6 PASS** and billing **2/2 PASS**, with disposable QA DB and executor cleaned.
+- At verification, PR branch contains latest `main` (`behind_by=0`), still a Draft; no production deployment or main-branch merge. Full release matrix, remaining settlement/review panels and freeform backend errors have not been certified.
