@@ -44,6 +44,18 @@ test('customer directory: add, search, pick for fast invoice, print and owner hi
   await expect(page.locator('.ci-panel')).toContainText('৳১৮০');
   await page.locator('.ci-panel').getByRole('button',{name:'একবার কিনেছেন'}).click();
   await expect(page.locator('.ci-panel')).toContainText('QA Buyer');
+  const draft=page.locator('.g11-customer-section');
+  await expect(draft).toBeVisible();
+  await expect(draft).not.toHaveAttribute('open', '');
+  await draft.locator('summary').click();
+  await expect(draft.locator('.g11-draft')).toBeVisible();
+  await expect(draft).toContainText('Sending OFF');
+  await draft.getByLabel('শিরোনাম').fill('QA নিরাপদ অফার');
+  await draft.getByLabel('বার্তার খসড়া').fill('শুধু পরিকল্পনার পরীক্ষা, কোনো বার্তা পাঠাবেন না।');
+  await draft.getByRole('button',{name:'নিরাপদ অডিয়েন্স প্রিভিউ'}).click();
+  await expect(draft.locator('.g11-results')).toBeVisible();
+  await expect(draft.locator('.g11-results')).toContainText('যাচাইকৃত যোগ্য');
+  await expect(draft.locator('.g11-results')).toContainText('0');
   await page.locator('.customer-row-info').filter({hasText:'QA Buyer'}).click();
   const consent=page.locator('.mc-panel');
   await expect(consent).toBeVisible();
