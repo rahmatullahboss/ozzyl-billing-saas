@@ -161,7 +161,7 @@ try{
             'ozzyl_auth_control_writer','ozzyl_consent_writer')
         )
       )::text`]);
-    if(acl!=='t')throw Error('064 restored auth/consent privilege integrity failed');
+    if(acl!=='t'&&acl!=='true')throw Error('064 restored auth/consent privilege integrity failed');
   }
   console.log('RESTORE PASS in fresh network-isolated PostgreSQL 18:',integrity,'RLS '+expectedRls+'/'+expectedRls,expenseIntegrity,'app-grants PASS');
 }finally{
