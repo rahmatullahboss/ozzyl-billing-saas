@@ -29,8 +29,10 @@ function exec(program,args,{env=process.env,timeout=100000}={}){
 const sha=exec('git',['rev-parse','HEAD']);
 assert.equal(sha.status,0);
 assert.equal(sha.stdout.trim(),expected);
-assert.equal(MIGRATION_FILES.length,54,'G11 056-058 54-file manifest only');
-assert.equal(MIGRATION_FILES.at(-1),'058_dealer_verified_identity_lock.sql');
+assert.equal(MIGRATION_FILES.length,55,'G11 056–058 plus canonical CP86 059 manifest');
+assert.deepEqual(MIGRATION_FILES.slice(-2),[
+  '058_dealer_verified_identity_lock.sql',
+  '059_marketing_consent_authority_row_locks.sql']);
 
 const select=(directory,regexp)=>readdirSync(directory,{recursive:true,withFileTypes:true})
   .filter(f=>f.isFile()&&regexp.test(f.name))
@@ -43,7 +45,7 @@ const mode=process.argv[2]??'list';
 const offset=Number(process.argv[3]??0),count=Number(process.argv[4]??5);
 assert.ok(['list','native','browser'].includes(mode));
 const report={sourceSha:expected,mode,offset,count,
-  totalNative:native.length,totalBrowser:browser.length,manifest:54,
+  totalNative:native.length,totalBrowser:browser.length,manifest:55,
   productionDatabaseMutated:false};
 if(mode==='list'){console.log(JSON.stringify({...report,status:'DISCOVERY',native,browser}));process.exit(0);}
 assert.ok(Number.isInteger(offset)&&offset>=0&&Number.isInteger(count)&&
@@ -124,18 +126,18 @@ try{
     SMTP_FROM:'QA <qa@example.invalid>',
     OZZYL_INTEGRATION_QA:'1',A00_RI_NO_PRODUCTION:'1',
     ORDER_AGENT01_QA_PORT:String(port)};
-  state='MIGRATE_54';
+  state='MIGRATE_55';
   const migration=exec(process.execPath,['--import','tsx','src/migrate.ts'],{env,timeout:75000});
-  if(migration.status!==0||!migration.stdout.includes('"applied":54'))
-    throw Error('MIGRATION_54_APPLY_FAILED:'+migration.status);
+  if(migration.status!==0||!migration.stdout.includes('"applied":55'))
+    throw Error('MIGRATION_55_APPLY_FAILED:'+migration.status);
   await client.query('CREATE ROLE "'+login+
     '" LOGIN INHERIT NOSUPERUSER NOBYPASSRLS PASSWORD \''
     +execPw+'\'');
   await client.query('GRANT ozzyl_cash_refund_executor TO "'+login+
     '" WITH INHERIT TRUE, SET FALSE');
   const replay=exec(process.execPath,['--import','tsx','src/migrate.ts'],{env,timeout:75000});
-  if(replay.status!==0||!replay.stdout.includes('"skipped":54'))
-    throw Error('MIGRATION_54_REPLAY_FAILED');
+  if(replay.status!==0||!replay.stdout.includes('"skipped":55'))
+    throw Error('MIGRATION_55_REPLAY_FAILED');
   state='TEST_'+mode;
   let result;
   if(mode==='native'){
