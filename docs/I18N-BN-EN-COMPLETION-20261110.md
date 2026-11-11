@@ -146,3 +146,12 @@ Updated: 10 November 2026. Source of truth is branch `task/ui-i18n-bn-en-2026111
 - `npm ci` after the native Capacitor dependency lock update; TypeScript and frontend/API build **PASS**. Native API + Finance + translations **23/23 PASS** at integration SHA `0193f8c`; dark Billing Counter contrast **17/17 PASS**. Scoped isolated PostgreSQL 51-migration browser language **6/6 PASS** and billing **2/2 PASS** at `0193f8c`; database and limited executor dropped after each batch.
 - Additional `main` CP88 local-only restore guard changes were integrated without conflict at merge `f6b4ef1`, with no change to live data or release mode.
 - No Android emulator or physical printer QA claimed from the web/native unit tests. Complete latest-main production-copy preflight, 115+ Native tests and the full Browser suite remain **not certified**; automatic PR merge/deployment is still blocked.
+
+## 11 November — CP67 clearing + CP68 owner receipts
+
+- Localized `ManualClearingCandidatePanel.tsx`: 32 paired BN/EN labels including independent role separation, approved masked account, immutable exact amount/reference, SHA-256 only, future-timestamp guard, and non-payable/non-PSP warnings. No money or authorization code changed.
+- Localized `ManualSaasReceiptPanel.tsx`: 27 paired labels covering owner certificate requirements, manually certified receipt status, explicit absence of automatic entitlement/commission/payout, immutable provider amounts and independent Finance operator check.
+- Added dictionary assertions in `tests/i18n.test.ts`; focused CP67, CP68 and translation tests **18/18 PASS**.
+- Latest main's dark UI spacing fixes integrated without conflict at `0677452d7b5be8e93cd44e1a402959f512158ff3`; TypeScript and full frontend/API build PASS, dark contrast 17/17 PASS.
+- At same exact SHA `0677452d` isolated 51-migration Language Browser **6/6 PASS**, Billing Browser **2/2 PASS**; disposable QA PostgreSQL database and restricted executor removed.
+- No real clearing, posting, entitlement activation, commission or payout executed; PR #15 remains a Draft. Full native/browser and data-specific production backup/migration gates still open.
