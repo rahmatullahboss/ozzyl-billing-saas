@@ -1,0 +1,62 @@
+/* Uses existing Ozzyl panels, navigation, print sizing and BLE ESC/POS transport. */
+.instant-print-workspace{max-width:1150px;margin:0 auto}
+.instant-print-intro{padding:13px 15px;border:1px solid #a9cfcb;background:#f0f8f6;color:#20534f;border-radius:12px;font-size:13px;line-height:1.6;margin-bottom:18px}
+.instant-print-toolbar{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:18px}
+.instant-print-toolbar label,.instant-print-fields label{display:flex;flex-direction:column;gap:7px;color:var(--text-primary,#29434d);font-size:13px;font-weight:600}
+.instant-print-toolbar select,.instant-print-fields input{height:43px;min-width:150px;border:1px solid #ccd9dd;background:var(--surface,#fff);color:var(--text-primary,#1e3945);border-radius:9px;padding:8px 10px;font:inherit}
+.instant-print-toolbar label:first-child{flex:1;min-width:190px}
+.instant-print-grid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(285px,.85fr);gap:18px;align-items:start}
+.instant-print-editor{display:grid;gap:16px}
+.instant-print-section{padding:20px}
+.instant-print-section h2,.instant-print-preview h2{font-size:17px;margin:0 0 15px;color:var(--text-primary,#183a45)}
+.instant-print-section-top{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:15px}
+.instant-print-section-top h2{margin:0}
+.instant-print-section-top .secondary{padding:8px 12px}
+.instant-print-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px}
+.instant-print-fields label{min-width:0}
+.instant-print-fields input{min-width:0;width:100%}
+.instant-print-fields .instant-full{grid-column:1/-1}
+.instant-print-preview{padding:18px;min-width:0}
+.quick-ticket-paper{font-family:'Hind Siliguri','Noto Sans Bengali',sans-serif;color:#111;background:#fff;border:1px solid #d5dfe0;border-radius:5px;max-width:100%;margin:0 auto;padding:15px;overflow-wrap:anywhere;text-align:center;box-shadow:0 5px 26px #00000009}
+.quick-ticket-pos58{width:222px;font-size:11px}
+.quick-ticket-pos80{width:304px;font-size:12px}
+.quick-ticket-a5{width:340px;font-size:13px}
+.quick-ticket-a4,.quick-ticket-letter{width:380px;font-size:13px}
+.quick-ticket-head{border-bottom:1px dashed #555;padding-bottom:10px}
+.quick-ticket-head strong{display:block;font-size:1.45em}
+.quick-ticket-head small{display:block;font-size:.8em;line-height:1.5}
+.quick-ticket-body{padding:14px 0}
+.quick-ticket-body h2{font-size:1.3em!important;color:#111!important;margin:0 0 7px}
+.quick-ticket-service{font-weight:700;margin:4px 0}
+.quick-ticket-kind{font-size:.85em;margin:8px 0}
+.quick-ticket-serial{margin:13px 0;padding:9px 4px;border-block:1px solid #777}
+.quick-ticket-serial small{display:block}
+.quick-ticket-serial strong{font-size:clamp(24px,3.6vw,35px);line-height:1.4;overflow-wrap:anywhere}
+.quick-ticket-body>p{margin:10px 0;line-height:1.5}
+.quick-ticket-dates{display:flex;flex-wrap:wrap;justify-content:center;gap:5px 12px;font-size:.9em}
+.quick-ticket-foot{border-top:1px dashed #555;padding-top:10px;display:grid;gap:6px}
+.quick-ticket-foot p{margin:0;font-weight:600}
+.quick-ticket-foot small{display:block;font-size:.7em;line-height:1.4}
+.instant-print-placeholder{background:var(--surface-muted,#f1f6f7);border:1px dashed #aac5c5;border-radius:9px;padding:42px 14px;text-align:center;font-size:13px;color:var(--text-secondary,#596e77)}
+.instant-print-placeholder small{display:block;margin-top:10px}
+.instant-print-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+.instant-print-actions .primary,.instant-print-actions .secondary{font-size:12px;padding:10px 12px}
+.instant-print-compat{display:flex;align-items:start;gap:7px;font-size:12px;line-height:1.6;color:var(--text-secondary,#668088);margin:12px 0 0}
+.instant-print-compat svg{flex:none;margin-top:2px}
+.instant-print-message{font-size:13px;color:var(--text-primary,#2a584d);background:var(--surface-muted,#f1f6f7);padding:10px;border-radius:8px;margin:12px 0 0}
+[data-ozzyl-theme="dark"] .instant-print-intro{background:#163b3d;border-color:#3c7874;color:#d0eae5}
+[data-ozzyl-theme="dark"] .instant-print-toolbar select,[data-ozzyl-theme="dark"] .instant-print-fields input{background:#1a313a;color:#f1f6f7;border-color:#547078}
+[data-ozzyl-theme="dark"] .instant-print-placeholder,[data-ozzyl-theme="dark"] .instant-print-message{background:#18343c;border-color:#446a6d;color:#d3e6ea}
+@media(max-width:900px){.instant-print-grid{grid-template-columns:1fr}.instant-print-preview{max-width:640px}}
+@media(max-width:550px){.instant-print-fields{grid-template-columns:1fr}.instant-print-section{padding:14px}.instant-print-preview{padding:12px}.instant-print-toolbar label{flex:1}.instant-print-toolbar label:first-child{flex:1 1 100%}}
+@media print{
+  html,body{width:auto!important;min-height:0!important;background:#fff!important}
+  .quick-ticket-output.print-only{display:block!important;position:static!important;background:#fff!important;margin:0!important;padding:0!important;width:auto!important}
+  .quick-ticket-output .quick-ticket-paper{box-shadow:none!important;border:0!important;border-radius:0!important;margin:0!important;max-width:none!important;overflow:visible!important;print-color-adjust:exact}
+  .quick-ticket-output.print-POS58 .quick-ticket-paper{width:58mm!important;padding:2mm!important;font-size:9pt!important}
+  .quick-ticket-output.print-POS80 .quick-ticket-paper{width:80mm!important;padding:3mm!important;font-size:10pt!important}
+  .quick-ticket-output.print-A5 .quick-ticket-paper{width:128mm!important;padding:7mm!important;font-size:11pt!important}
+  .quick-ticket-output.print-A4 .quick-ticket-paper{width:180mm!important;padding:9mm!important;font-size:12pt!important}
+  .quick-ticket-output.print-LETTER .quick-ticket-paper{width:180mm!important;padding:9mm!important;font-size:12pt!important}
+  .quick-ticket-output .quick-ticket-serial strong{font-size:30pt!important}
+}
