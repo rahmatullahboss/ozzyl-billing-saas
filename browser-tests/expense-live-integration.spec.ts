@@ -56,7 +56,7 @@ test('Owner real API: categories → 1000 expense + 300 paid → 200 due settlem
   await detail.getByRole('button',{name:'ভাউচার'}).click();
   const voucher=page.getByRole('dialog',{name:'খরচের ভাউচার'});
   await expect(voucher).toContainText('QA নভেম্বর দোকান ভাড়া');
-  await voucher.getByLabel('ভাউচার কাগজের মাপ').selectOption('A5');
+  await voucher.getByRole('combobox',{name:'কাগজের মাপ',exact:true}).selectOption('A5');
   await page.emulateMedia({media:'print'});
   await expect(page.locator('#expense-voucher-print')).toBeVisible();
   await page.emulateMedia({media:'screen'});
