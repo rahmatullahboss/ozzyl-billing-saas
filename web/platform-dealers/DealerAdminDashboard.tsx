@@ -695,60 +695,60 @@ function ScopedDealerAdminDashboard({
           disabled={!dealerPage.hasNext||dealerBusy||!dealerPage.nextCursor} onClick={nextDealerPage}>
           {t('dealerAdmin.next')} <ChevronRight size={16}/></button>
       </nav>}
-      {selectedId&&<section className="od-detail" aria-label="ডিলারের বিস্তারিত">
-        <div className="od-detail-title"><h3>ডিলার বিস্তারিত</h3>
-          <button className="od-icon" aria-label="বিস্তারিত বন্ধ করুন" onClick={()=>setSelectedId(null)}><X size={20}/></button></div>
-        {detailBusy&&<p role="status">ব্যক্তিগত তথ্য লোড হচ্ছে…</p>}
+      {selectedId&&<section className="od-detail" aria-label={t('dealerAdmin.detailRegion')}>
+        <div className="od-detail-title"><h3>{t('dealerAdmin.detailTitle')}</h3>
+          <button className="od-icon" aria-label={t('dealerAdmin.closeDetail')} onClick={()=>setSelectedId(null)}><X size={20}/></button></div>
+        {detailBusy&&<p role="status">{t('dealerAdmin.privateLoading')}</p>}
         {detailError&&<ErrorNotice message={detailError} onRetry={reload}/>}
         {detail&&<dl className="od-facts">
-          <div><dt>ডিলারের নাম</dt><dd>{detail.display_name}</dd></div>
-          <div><dt>আইনি নাম</dt><dd>{detail.legal_name}</dd></div>
-          <div><dt>অবস্থা</dt><dd><Status value={detail.status}/></dd></div>
+          <div><dt>{t('dealerAdmin.name')}</dt><dd>{detail.display_name}</dd></div>
+          <div><dt>{t('dealerAdmin.legalName')}</dt><dd>{detail.legal_name}</dd></div>
+          <div><dt>{t('dealerAdmin.statusFilter')}</dt><dd><Status value={detail.status}/></dd></div>
           <div><dt>{t('dealerAdmin.phone')}</dt><dd>{detail.phone}</dd></div>
-          <div><dt>{t('dealerAdmin.email')}</dt><dd>{detail.email??'দেওয়া হয়নি'}</dd></div>
-          <div><dt>তৈরির তারিখ</dt><dd>{date(detail.created_at)}</dd></div>
+          <div><dt>{t('dealerAdmin.email')}</dt><dd>{detail.email??t('dealerAdmin.notProvided')}</dd></div>
+          <div><dt>{t('dealerAdmin.created')}</dt><dd>{date(detail.created_at)}</dd></div>
         </dl>}
-        <Unavailable>Approval history / KYC reference / assigned shops-এর অনুমোদিত Admin read API এখনো নেই। Shop geography বা attribution এখনও যাচাইকৃত নয়।</Unavailable>
-        <section aria-label="ডিলারের অনুমোদিত এলাকা" className="od-private">
-          <h4><MapPinned size={17}/> ডিলারের এলাকা বরাদ্দ</h4>
+        <Unavailable>{t('dealerAdmin.readMissing')}</Unavailable>
+        <section aria-label={t('dealerAdmin.grantsRegion')} className="od-private">
+          <h4><MapPinned size={17}/> {t('dealerAdmin.grantsTitle')}</h4>
           {grantsError&&<ErrorNotice message={grantsError}/>}
-          {grantsBusy&&<p role="status">এলাকা বরাদ্দ লোড হচ্ছে…</p>}
-          {!grantsBusy&&grants.length===0&&!grantsError&&<Empty>এই ডিলারের কোনো এলাকা বরাদ্দ নেই।</Empty>}
+          {grantsBusy&&<p role="status">{t('dealerAdmin.grantsLoading')}</p>}
+          {!grantsBusy&&grants.length===0&&!grantsError&&<Empty>{t('dealerAdmin.grantsEmpty')}</Empty>}
           {grants.map(grant=><article key={grant.id} className="od-contract">
             <strong>{grant.display_name}</strong> <small>({grant.code})</small>
             <p>{date(grant.effective_from)} — {date(grant.effective_to)}
-              {' · '}{grant.exclusive?'একচেটিয়া':'শেয়ারযোগ্য'} · <Status value={grant.status}/></p>
+              {' · '}{t(grant.exclusive?'dealerAdmin.exclusive':'dealerAdmin.shared')} · <Status value={grant.status}/></p>
           </article>)}
           {grantsHasNext&&<button className="od-secondary" type="button"
-            disabled={grantsBusy} onClick={()=>void moreGrants()}>আরও এলাকা দেখুন</button>}
+            disabled={grantsBusy} onClick={()=>void moreGrants()}>{t('dealerAdmin.grantsMore')}</button>}
           {!contracts?.some(c=>c.status==='SIGNED')&&
-            <Unavailable>স্বাক্ষরিত বৈধ চুক্তি ছাড়া নতুন এলাকা বরাদ্দ করা যাবে না।</Unavailable>}
+            <Unavailable>{t('dealerAdmin.signedRequired')}</Unavailable>}
           <button type="button" className="od-primary"
             disabled={!enableWrites||unresolved||pendingBusy||detail?.status!=='ACTIVE'||
               !contracts?.some(c=>c.status==='SIGNED')||catalog.length===0}
-            onClick={showGrant}>নতুন এলাকা বরাদ্দ</button>
-          <Unavailable>এই বরাদ্দ দোকানের অবস্থান বা কমিশন পাওয়ার প্রমাণ নয়।</Unavailable>
+            onClick={showGrant}>{t('dealerAdmin.grantsNew')}</button>
+          <Unavailable>{t('dealerAdmin.grantsDisclaimer')}</Unavailable>
         </section>
-        <section className="od-private" aria-label="ব্যক্তিগত চুক্তি">
-          <h4><FileText size={17}/> ব্যক্তিগত চুক্তি</h4>
-          {!allowPrivateContracts&&<Unavailable>স্বতন্ত্র private-fee read permission ও A00 gate অনুমোদিত নয়। ফি তথ্য লোড করা হচ্ছে না।</Unavailable>}
+        <section className="od-private" aria-label={t('dealerAdmin.privateContracts')}>
+          <h4><FileText size={17}/> {t('dealerAdmin.privateContracts')}</h4>
+          {!allowPrivateContracts&&<Unavailable>{t('dealerAdmin.privateDenied')}</Unavailable>}
           {allowPrivateContracts&&contractError&&<ErrorNotice message={contractError}/>}
-          {allowPrivateContracts&&contracts===null&&!contractError&&<p role="status">চুক্তি লোড হচ্ছে…</p>}
-          {allowPrivateContracts&&contracts?.length===0&&<Empty>এই ডিলারের কোনো চুক্তি রেকর্ড নেই।</Empty>}
+          {allowPrivateContracts&&contracts===null&&!contractError&&<p role="status">{t('dealerAdmin.contractLoading')}</p>}
+          {allowPrivateContracts&&contracts?.length===0&&<Empty>{t('dealerAdmin.contractEmpty')}</Empty>}
           {allowPrivateContracts&&contracts?.map(c=><div key={c.id} className="od-contract">
-            <div><strong>চুক্তি সংস্করণ {bn(c.version)}</strong><Status value={c.status}/></div>
-            <p>মেয়াদ: {date(c.term_start)} — {date(c.term_end)}</p>
-            <p>ব্যক্তিগত উদ্ধৃত ফি: <strong>{formatPrivateFee(c.fee_quote_minor)}</strong></p>
+            <div><strong>{t('dealerAdmin.contractVersion')} {bn(c.version)}</strong><Status value={c.status}/></div>
+            <p>{t('dealerAdmin.contractTerm')}: {date(c.term_start)} — {date(c.term_end)}</p>
+            <p>{t('dealerAdmin.contractFee')}: <strong>{formatPrivateFee(c.fee_quote_minor)}</strong></p>
             <small>Contract ID: <code>{c.id}</code></small>
             <small>Terms SHA-256: <code>{c.terms_hash}</code></small>
           </div>)}
           {allowPrivateContracts&&contractHasNext&&<button type="button"
             className="od-secondary" disabled={contractPageBusy}
-            onClick={()=>void moreContracts()}>আরও চুক্তি দেখুন</button>}
+            onClick={()=>void moreContracts()}>{t('dealerAdmin.contractMore')}</button>}
           {allowPrivateContracts&&<button type="button" className="od-primary"
             disabled={!enableWrites||unresolved||pendingBusy||detail?.status==='SUSPENDED'}
-            onClick={showContractDraft}>নতুন চুক্তির খসড়া</button>}
-          <Unavailable>চুক্তির খসড়া তৈরি মানে স্বাক্ষর নয়। চুক্তির PDF সার্ভারে আপলোড হবে না; শুধু SHA-256 সংরক্ষিত হবে। SIGNED অনুমোদন ও fee payment এই ফর্ম থেকে করা যাবে না।</Unavailable>
+            onClick={showContractDraft}>{t('dealerAdmin.contractNew')}</button>}
+          <Unavailable>{t('dealerAdmin.contractDisclaimer')}</Unavailable>
         </section>
       </section>}
     </section>}
@@ -787,25 +787,25 @@ function ScopedDealerAdminDashboard({
       <Unavailable>{t('dealerAdmin.auditUnavailable')}</Unavailable>
     </section>}
 
-    {tab==='operations'&&<section aria-label="অন্যান্য ডিলার কার্যক্রম" className="od-section">
-      <div className="od-section-heading"><h2>এলাকা, অ্যাট্রিবিউশন ও অর্থ</h2>
-        <p>অপরীক্ষিত write operation ও ledger এখানে কোনো অর্থনৈতিক ফলাফল তৈরি করে না।</p></div>
+    {tab==='operations'&&<section aria-label={t('dealerAdmin.opsRegion')} className="od-section">
+      <div className="od-section-heading"><h2>{t('dealerAdmin.opsTitle')}</h2>
+        <p>{t('dealerAdmin.opsDisclaimer')}</p></div>
       <div className="od-operation-grid">
-        <article><MapPinned/><h3>এলাকা ও চুক্তির বরাদ্দ</h3>
-          <Unavailable>Admin territory catalog ও signed-contract-ভিত্তিক Grant প্রস্তুত। বাস্তব দোকানের canonical geography এখনও যাচাইকৃত নয়; এটি Shop attribution নয়।</Unavailable>
-          <button type="button" className="od-secondary" onClick={()=>setTab('dealers')}>ডিলার নির্বাচন করে এলাকা বরাদ্দ</button>
+        <article><MapPinned/><h3>{t('dealerAdmin.opsTerritory')}</h3>
+          <Unavailable>{t('dealerAdmin.opsTerritoryText')}</Unavailable>
+          <button type="button" className="od-secondary" onClick={()=>setTab('dealers')}>{t('dealerAdmin.opsPickDealer')}</button>
         </article>
-        <article><Users/><h3>লিড পর্যালোচনা</h3>
-          <Unavailable>B03: server-issued consent receipt অনুপস্থিত। Admin lead review API নেই; lead creation বন্ধ।</Unavailable>
-          <button disabled type="button">লিড অনুমোদন অনুপলব্ধ</button>
+        <article><Users/><h3>{t('dealerAdmin.opsLeads')}</h3>
+          <Unavailable>{t('dealerAdmin.opsLeadsText')}</Unavailable>
+          <button disabled type="button">{t('dealerAdmin.opsLeadBlocked')}</button>
         </article>
-        <article><Store/><h3>দোকান অ্যাট্রিবিউশন ও অডিট</h3>
-          <Unavailable>B02: দোকানের যাচাইকৃত এলাকা নেই। Transfer এবং attribution history read বন্ধ।</Unavailable>
-          <button disabled type="button">Transfer অনুপলব্ধ</button>
+        <article><Store/><h3>{t('dealerAdmin.opsAttribution')}</h3>
+          <Unavailable>{t('dealerAdmin.opsAttributionText')}</Unavailable>
+          <button disabled type="button">{t('dealerAdmin.opsTransferBlocked')}</button>
         </article>
-        <article><Wallet/><h3>কমিশন, সংগ্রহ ও পেআউট</h3>
-          <Unavailable>স্বাধীনভাবে যাচাইকৃত SaaS subscription receipt, finance ledger বা payout certification নেই।</Unavailable>
-          <button disabled type="button">Payout অনুমোদন বন্ধ</button>
+        <article><Wallet/><h3>{t('dealerAdmin.opsFinance')}</h3>
+          <Unavailable>{t('dealerAdmin.opsFinanceText')}</Unavailable>
+          <button disabled type="button">{t('dealerAdmin.opsPayoutBlocked')}</button>
         </article>
       </div>
       <React.Suspense fallback={<p role="status">ম্যানুয়াল payment evidence লোড হচ্ছে…</p>}>
