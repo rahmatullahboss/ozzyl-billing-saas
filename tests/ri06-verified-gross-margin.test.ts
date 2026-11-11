@@ -80,6 +80,14 @@ test('RI06 safe integer boundaries, no Number conversion',()=>{
  assert.throws(()=>verifiedGrossMargin({...baseline,originalBilledMinor:'9007199254740992'}),/RI06_MINOR_OVERFLOW/);
  assert.throws(()=>verifiedGrossMargin({...baseline,saleEventCount:0.5}),/RI06_INVALID_COVERAGE_COUNT/);
 });
+test('RI06 rejects tax plus credited returns greater than original invoice billed amount',()=>{
+  const r=verifiedGrossMargin({...baseline,originalBilledMinor:'1000',
+    taxMinor:'900',taxSnapshotTotalMinor:'1000',creditMinor:'200',
+    refundedMinor:'0'});
+  assert.equal(r.coverage,'INVALID_FINANCIAL_EVIDENCE');
+  assert.equal(r.netRevenueMinor,null);
+  assert.equal(r.grossMarginMinor,null);
+});
 test('RI06 over-returned physical quantity fails closed even with cost events',()=>{
   const r=verifiedGrossMargin({...baseline,overReturnedLineCount:1});
   assert.equal(r.coverage,'INVALID_FINANCIAL_EVIDENCE');
