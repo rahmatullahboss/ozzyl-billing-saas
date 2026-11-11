@@ -57,3 +57,34 @@ test('RI07 390px consent UI defaults unchecked, responsive, no external send', a
     exact: false
   }).count()).toBe(1);
 });
+
+
+test('RI07 English interface preserves the approved Bangla notice and explicit opt-in safety',async({page})=>{
+  test.skip(test.info().project.name!=='ri07-isolated',
+    'Standalone component harness uses ri07-consent-panel.config.ts');
+  await page.setViewportSize({width:390,height:844});
+  const external:string[]=[];
+  page.on('request',request=>{if(!request.url().startsWith(base))external.push(request.url());});
+  await page.goto(base+'/browser-tests/ri07-harness.html');
+  await page.evaluate(()=>localStorage.setItem('ozzyl.billing.ui.language','en'));
+  await page.reload();
+  await expect(page.getByRole('heading',{name:'Marketing message consent'})).toBeVisible();
+  await expect(page.getByRole('region',{name:'Customer marketing consent'})).toBeVisible();
+  await expect(page.getByText('Approved Bangla consent notice (legal text is not translated)')).toHaveCount(2);
+  await expect(page.getByText(/আমি এই দোকান থেকে/).first()).toBeVisible();
+  const toggles=page.getByRole('checkbox');
+  await expect(toggles).toHaveCount(2);
+  await expect(toggles.first()).not.toBeChecked();
+  await expect(toggles.last()).not.toBeChecked();
+  const optIn=page.getByRole('button',{name:'Record consent'}).first();
+  await expect(optIn).toBeDisabled();
+  await toggles.first().check();
+  await optIn.click();
+  await expect(page.getByText('Consent active')).toBeVisible();
+  await expect(toggles.first()).not.toBeChecked();
+  await page.getByRole('button',{name:'Withdraw consent'}).first().click();
+  await expect(page.getByText('Consent withdrawn')).toBeVisible();
+  await expect(toggles.first()).not.toBeChecked();
+  expect(external).toEqual([]);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+});
