@@ -128,3 +128,11 @@ Updated: 10 November 2026. Source of truth is branch `task/ui-i18n-bn-en-2026111
 - Same source SHA `75167ec5`: isolated PostgreSQL/browser `billing.spec.ts` **2/2 PASS** and `i18n.spec.ts` **6/6 PASS**, with disposable QA database and restricted executor cleaned. Dark Billing Counter contrast **17/17 PASS**.
 - Latest `main` updates only invoice-maker/Capacitor handoff documentation and README were integrated without conflicts; sync merge `54a292b`. No live deploy and no Android application implementation.
 - Still not certified fully bilingual: nested Dealer Admin finance/settlement panels, server-authored freeform error messages, and unapproved legal documents require separate coverage and review. Historical isolated 51-migration QA evidence is not sufficient for production migration authorization. Full current-main regression and release approvals remain open.
+
+## 11 November — nested Commission Preview / latest-main CP88 sync
+
+- Extended the nested `CommissionEligibilityPreviewPanel` with 47 paired BN/EN keys, preserving all read and mutation gating, payloads, idempotent retry and exact-money/half-paisa values. Warnings explicitly say that net readiness, preview and 50% provisional values are **not** independently verified receipts, earned commissions or payout.
+- Commit `3cdb119`: scoped `npm run typecheck`, `npm run build` PASS; `tests/dealer-cp66-commission-preview.test.ts` + `tests/i18n.test.ts` **9/9 PASS**. Added independent dictionary guard for commission preview, **10/10 PASS** at `cb6f731`.
+- Synced the then-latest `main` containing new CP88 backup/restore QA and dark-overlay CSS without conflicts; merge `c454a8b`. Integration `npm run typecheck`, build, and billing dark contrast 17/17 PASS.
+- On `c454a8b`, isolated 51-migration Browser language suite failed 1/6 on first run (landing heading not found), then **6/6 PASS** on rerun. Billing 1/2 on first run because the cashier invite form was not found before the 45s timeout, then **2/2 PASS** on rerun. These intermittent failures must remain documented as stability findings, NOT erased by reruns.
+- No changes to production databases, financial state or production deployment. Nested manual finance/evidence, SaaS refund/settlement and backend freeform errors remain untranslated in places; complete main suite and production-copy migration checks remain open.
