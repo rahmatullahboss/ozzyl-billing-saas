@@ -55,11 +55,17 @@ if(config.production||process.env.NODE_ENV==='production'||
     owner.pathname!=='/ozzyl_billing'||app.pathname!=='/ozzyl_billing'||
     owner.username!=='ozzyl_owner'||app.username!=='ozzyl_app')
   throw Error('REFUSE: only approved 127.0.0.1:55492 local QA source');
-assert.equal(MIGRATION_FILES.length,51,'A00 integrated 055 manifest must contain 51 files');
-assert.equal(MIGRATION_FILES.at(-3),'053_saas_provider_auth_risk_readiness.sql');
+assert.equal(MIGRATION_FILES.length,55,'G11 + CP86 059 immutable manifest must contain 55 files');
+assert.equal(MIGRATION_FILES[48],'053_saas_provider_auth_risk_readiness.sql');
 assert.equal(MIGRATION_FILES[34],'039_supplier_paid_return_receivables.sql');
-assert.equal(MIGRATION_FILES.at(-2),'054_marketing_consent_events.sql');
-assert.equal(MIGRATION_FILES.at(-1),'055_cogs_evidence_sidecar.sql');
+assert.equal(MIGRATION_FILES[49],'054_marketing_consent_events.sql');
+assert.equal(MIGRATION_FILES[50],'055_cogs_evidence_sidecar.sql');
+assert.deepEqual(MIGRATION_FILES.slice(51),[
+  '056_dealer_platform_acl_lockdown.sql',
+  '057_dealer_platform_dedicated_role.sql',
+  '058_dealer_verified_identity_lock.sql',
+  '059_marketing_consent_authority_row_locks.sql'
+]);
 const tag=randomBytes(8).toString('hex');
 const name='ozzyl_r08_qa_'+tag;
 const login='ozzyl_posnext01_'+tag;
@@ -99,7 +105,7 @@ async function verifyLedger(){
   await c.connect();
   try{
     const v=await c.query('SELECT filename,checksum FROM schema_migrations ORDER BY filename');
-    assert.equal(v.rows.length,51);
+    assert.equal(v.rows.length,55);
     for(const filename of MIGRATION_FILES){
       const got=v.rows.find(x=>x.filename===filename);
       assert.ok(got,'Missing ledger entry: '+filename);
@@ -117,21 +123,21 @@ async function verifyLedger(){
     assert.equal(rls.rows[0].relforcerowsecurity,true);
     const role=await c.query("SELECT rolcanlogin,rolsuper,rolbypassrls,rolcreaterole FROM pg_roles WHERE rolname='ozzyl_cash_refund_executor'");
     assert.deepEqual(role.rows[0],{rolcanlogin:false,rolsuper:false,rolbypassrls:false,rolcreaterole:false});
-    raw+='\nLEDGER_51_CHECKSUM_PASS 031_CANONICAL_PASS 038_GRANTED_ONLY_EXECUTOR FORCE_RLS_PASS';
+    raw+='\nLEDGER_55_CHECKSUM_PASS 031_CANONICAL_PASS 038_GRANTED_ONLY_EXECUTOR FORCE_RLS_PASS';
   }finally{await c.end();}
 }
 try{
   await admin.connect();
   await admin.query('CREATE DATABASE "'+name+'"');created=true;
   const first=run('npm',['run','db:migrate']);
-  assert.match(first,/"applied":51/);
+  assert.match(first,/"applied":55/);
   assert.match(first,/"skipped":0/);
   await admin.query('CREATE ROLE "'+login+'" LOGIN INHERIT NOSUPERUSER NOBYPASSRLS PASSWORD \''+password+'\'');
   createdLogin=true;
   await admin.query('GRANT ozzyl_cash_refund_executor TO "'+login+'"');
   const second=run('npm',['run','db:migrate']);
   assert.match(second,/"applied":0/);
-  assert.match(second,/"skipped":51/);
+  assert.match(second,/"skipped":55/);
   await verifyLedger();
 
   if(mode==='native'){
@@ -153,7 +159,7 @@ try{
     const skip=[...out.matchAll(/(\d+) skipped/g)].at(-1);
     summary={pass:pass?Number(pass[1]):0,fail:fail?Number(fail[1]):0,skipped:skip?Number(skip[1]):0};
     assert.ok(summary.pass+summary.fail+summary.skipped>0,'No browser cases counted');
-  }else summary={migrationsApplied:51,replaySkipped:51,checksumEntries:51};
+  }else summary={migrationsApplied:55,replaySkipped:55,checksumEntries:55};
   status='PASS';
 }catch(e){
   status='FAIL';execError=sanitize(e?.stack??String(e));
