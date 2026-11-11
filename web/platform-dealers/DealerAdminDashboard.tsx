@@ -864,121 +864,121 @@ function ScopedDealerAdminDashboard({
 
     {dialog&&<div className="od-overlay">
       <section ref={dialogElement} className="od-modal" role="dialog" aria-modal="true"
-        aria-label="সুরক্ষিত পরিবর্তন নিশ্চিতকরণ" aria-describedby="od-dialog-guidance"
+        aria-label={t('dealerAdmin.dialogRegion')} aria-describedby="od-dialog-guidance"
         tabIndex={-1} onKeyDown={containFocus}>
-        <div className="od-detail-title"><h2>পরিবর্তন নিশ্চিত করুন</h2>
-          <button type="button" className="od-icon" aria-label="বন্ধ" disabled={pendingBusy}
+        <div className="od-detail-title"><h2>{t('dealerAdmin.dialogTitle')}</h2>
+          <button type="button" className="od-icon" aria-label={t('dealerAdmin.dialogClose')} disabled={pendingBusy}
             onClick={dismissDialog}><X size={20}/></button></div>
-        <p id="od-dialog-guidance">বন্ধ করলে server-এর কাজ বাতিল হবে না। ফল অনিশ্চিত হলে মূল requestKey অক্ষত রেখে পরে Retry করা যাবে।</p>
-        <p><strong>{dialog.name}</strong> — {dialog.kind==='approve'?'ডিলার অনুমোদন':
-          dialog.kind==='suspend'?'ডিলার স্থগিত':
-          dialog.kind==='register'?'নতুন ডিলার নিবন্ধন':
-          dialog.kind==='territory-grant'?'এলাকা বরাদ্দ':
-          dialog.kind==='contract-draft'?'চুক্তির খসড়া':
-          dialog.kind==='application-approve'?'আবেদন গ্রহণ':'আবেদন প্রত্যাখ্যান'}</p>
+        <p id="od-dialog-guidance">{t('dealerAdmin.dialogGuidance')}</p>
+        <p><strong>{dialog.name}</strong> — {t(dialog.kind==='approve'?'dealerAdmin.actionApprove':
+          dialog.kind==='suspend'?'dealerAdmin.actionSuspend':
+          dialog.kind==='register'?'dealerAdmin.actionRegister':
+          dialog.kind==='territory-grant'?'dealerAdmin.actionGrant':
+          dialog.kind==='contract-draft'?'dealerAdmin.actionDraft':
+          dialog.kind==='application-approve'?'dealerAdmin.actionApplicationApprove':'dealerAdmin.actionApplicationReject')}</p>
         <form onSubmit={e=>void submitAction(e)} className="od-action-form">
           {dialog.kind==='register'&&<>
-            <label>ডিলারের নাম
+            <label>{t('dealerAdmin.name')}
               <input ref={registerNameFocus} required value={displayName} minLength={2} maxLength={120}
                 disabled={pendingBusy||!!recoveryRef.current?.guard.hasPending}
                 onChange={e=>setDisplayName(e.target.value)} autoComplete="off"/>
             </label>
-            <label>ডিলারের আইনি নাম
+            <label>{t('dealerAdmin.legalNameInput')}
               <input required value={legalName} minLength={2} maxLength={160}
                 disabled={pendingBusy||!!recoveryRef.current?.guard.hasPending}
                 onChange={e=>setLegalName(e.target.value)} autoComplete="off"/>
             </label>
-            <label>যোগাযোগ নম্বর (বাংলাদেশ)
+            <label>{t('dealerAdmin.contactNumber')}
               <input required value={phone} maxLength={14} inputMode="tel"
                 disabled={pendingBusy||!!recoveryRef.current?.guard.hasPending}
                 onChange={e=>setPhone(e.target.value)} placeholder="01XXXXXXXXX"/>
             </label>
-            <label>ইমেইল (ঐচ্ছিক)
+            <label>{t('dealerAdmin.emailOptional')}
               <input type="email" value={email} maxLength={254}
                 disabled={pendingBusy||!!recoveryRef.current?.guard.hasPending}
                 onChange={e=>setEmail(e.target.value)} autoComplete="off"/>
             </label>
           </>}
           {dialog.kind==='contract-draft'&&<>
-            <label>চুক্তির সংস্করণ
+            <label>{t('dealerAdmin.version')}
               <input type="number" inputMode="numeric" required min={1} max={999999}
                 value={draftVersion} disabled={pendingBusy||!!recoveryRef.current?.guard.hasPending}
                 onChange={e=>setDraftVersion(e.target.value)}/>
             </label>
-            <label>মেয়াদ শুরু (স্থানীয় সময়)
+            <label>{t('dealerAdmin.startLocal')}
               <input type="datetime-local" required value={draftFrom}
                 disabled={pendingBusy||!!recoveryRef.current?.guard.hasPending}
                 onChange={e=>setDraftFrom(e.target.value)}/>
             </label>
-            <label>মেয়াদ শেষ (স্থানীয় সময়)
+            <label>{t('dealerAdmin.endLocal')}
               <input type="datetime-local" required value={draftTo}
                 disabled={pendingBusy||!!recoveryRef.current?.guard.hasPending}
                 onChange={e=>setDraftTo(e.target.value)}/>
             </label>
-            <label>ডিলার ফি প্রস্তাব (৳; টাকা.পয়সা)
+            <label>{t('dealerAdmin.feeQuote')}
               <input type="text" inputMode="decimal" maxLength={18} required
                 placeholder="1000.00" value={draftQuoteTaka}
                 disabled={pendingBusy||!!recoveryRef.current?.guard.hasPending}
                 onChange={e=>setDraftQuoteTaka(e.target.value)}/>
             </label>
-            <label>আসল চুক্তি PDF (সর্বোচ্চ ৫ MB; শুধু SHA-256 যাবে)
+            <label>{t('dealerAdmin.pdf')}
               <input type="file" accept=".pdf,application/pdf"
                 disabled={pendingBusy||draftHashBusy||!!recoveryRef.current?.guard.hasPending}
                 onChange={e=>void onDraftPdf(e)}/>
             </label>
-            {draftHashBusy&&<p role="status">PDF-এর SHA-256 যাচাই হচ্ছে…</p>}
+            {draftHashBusy&&<p role="status">{t('dealerAdmin.pdfChecking')}</p>}
             {draftHashError&&<ErrorNotice message={draftHashError}/>}
-            {draftTermsHash&&<p>চুক্তির SHA-256: <code className="od-hash">{draftTermsHash}</code></p>}
-            <Unavailable>শুধু DRAFT তৈরি হবে। কমিশন হার ৫০%—কেবল পরবর্তীতে যাচাইকৃত SaaS subscription collection-এর জন্য। কোনো fee collection বা signed approval হবে না।</Unavailable>
+            {draftTermsHash&&<p>{t('dealerAdmin.contractHash')}: <code className="od-hash">{draftTermsHash}</code></p>}
+            <Unavailable>{t('dealerAdmin.draftWarning')}</Unavailable>
           </>}
           {dialog.kind==='territory-grant'&&<>
-            <label>অনুমোদিত এলাকা
+            <label>{t('dealerAdmin.selectTerritory')}
               <select value={territoryId} required
                 disabled={pendingBusy||!!recoveryRef.current?.guard.hasPending}
                 onChange={e=>setTerritoryId(e.target.value)}>
-                <option value="">এলাকা নির্বাচন করুন</option>
+                <option value="">{t('dealerAdmin.chooseTerritory')}</option>
                 {catalog.map(item=><option key={item.id} value={item.id}>{item.display_name} ({item.code})</option>)}
               </select>
             </label>
             {catalogError&&<ErrorNotice message={catalogError}/>}
             {catalogHasNext&&<button type="button" className="od-secondary"
-              disabled={pendingBusy||catalogBusy} onClick={()=>void moreCatalog()}>আরও এলাকা লোড করুন</button>}
-            <label>শুরু (স্থানীয় সময়)
+              disabled={pendingBusy||catalogBusy} onClick={()=>void moreCatalog()}>{t('dealerAdmin.moreTerritories')}</button>}
+            <label>{t('dealerAdmin.startLocalShort')}
               <input required type="datetime-local" value={grantFrom}
                 disabled={pendingBusy||!!recoveryRef.current?.guard.hasPending}
                 onChange={e=>setGrantFrom(e.target.value)}/>
             </label>
-            <label>শেষ (স্থানীয় সময়)
+            <label>{t('dealerAdmin.endLocalShort')}
               <input required type="datetime-local" value={grantTo}
                 disabled={pendingBusy||!!recoveryRef.current?.guard.hasPending}
                 onChange={e=>setGrantTo(e.target.value)}/>
             </label>
             <label className="od-confirm"><input type="checkbox" checked={grantExclusive}
               disabled={pendingBusy||!!recoveryRef.current?.guard.hasPending}
-              onChange={e=>setGrantExclusive(e.target.checked)}/> একচেটিয়া এলাকা বরাদ্দ</label>
-            <Unavailable>এই Grant দোকান attribution বা Subscription commission চালু করবে না।</Unavailable>
+              onChange={e=>setGrantExclusive(e.target.checked)}/> {t('dealerAdmin.exclusiveGrant')}</label>
+            <Unavailable>{t('dealerAdmin.grantWarning')}</Unavailable>
           </>}
-          {dialog.kind==='approve'&&<label>যাচাইকৃত ব্যবহারকারীর User UUID
+          {dialog.kind==='approve'&&<label>{t('dealerAdmin.verifiedUuid')}
             <input required value={userId} onChange={e=>setUserId(e.target.value)}
               disabled={pendingBusy||!!recoveryRef.current?.guard.hasPending}
               placeholder="Verified User UUID" autoComplete="off"/>
           </label>}
-          <label>সিদ্ধান্তের কারণ (৮–৫০০ অক্ষর)
+          <label>{t('dealerAdmin.reasonRequired')}
             <textarea ref={reasonFocus} required minLength={8} maxLength={500} rows={3} value={reason}
               disabled={pendingBusy||!!recoveryRef.current?.guard.hasPending}
-              onChange={e=>setReason(e.target.value)} placeholder="অডিটের জন্য সুনির্দিষ্ট কারণ লিখুন"/>
+              onChange={e=>setReason(e.target.value)} placeholder={t('dealerAdmin.reasonPlaceholder')}/>
           </label>
           <label className="od-confirm"><input type="checkbox" checked={confirmed}
             disabled={pendingBusy}
             onChange={e=>setConfirmed(e.target.checked)}/>
-            আমি সঠিক রেকর্ড ও অনুমোদিত সিদ্ধান্ত নিশ্চিত করেছি।</label>
+            {t('dealerAdmin.confirmRecords')}</label>
           {actionError&&<ErrorNotice message={actionError}/>}
           {recoveryRef.current?.guard.hasPending&&<p className="od-warning" role="status">
-            আগের ফল অনিশ্চিত হলে একই তথ্য ও requestKey দিয়ে Retry হবে; নতুন অনুরোধ তৈরি হবে না।
+            {t('dealerAdmin.retryWarning')}
           </p>}
           <div className="od-row-actions">
             <button type="button" className="od-secondary" disabled={pendingBusy}
-              onClick={dismissDialog}>{recoveryRef.current?.guard.hasPending?'পঠন-মাত্র তালিকায় ফিরুন':'বাতিল'}</button>
+              onClick={dismissDialog}>{t(recoveryRef.current?.guard.hasPending?'dealerAdmin.returnReadOnly':'dealerAdmin.cancel')}</button>
             <button type="submit" className="od-primary" disabled={pendingBusy||!enableWrites||
               !confirmed||reason.trim().length<8||reason.trim().length>500||
               (dialog.kind==='approve'&&!uuid.test(userId.trim()))||
@@ -996,7 +996,7 @@ function ScopedDealerAdminDashboard({
                 !uuid.test(territoryId)||!grantFrom||!grantTo||
                 !(Date.parse(grantFrom)>Date.now()-60000&&Date.parse(grantFrom)<Date.parse(grantTo))
               ))}>
-              {pendingBusy?'সার্ভারে যাচাই হচ্ছে…':recoveryRef.current?.guard.hasPending?'একই অনুরোধ Retry':'নিশ্চিত করে পাঠান'}
+              {t(pendingBusy?'dealerAdmin.busy':recoveryRef.current?.guard.hasPending?'dealerAdmin.retrySame':'dealerAdmin.submit')}
             </button>
           </div>
         </form>
