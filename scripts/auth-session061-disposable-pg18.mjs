@@ -33,6 +33,7 @@ const appPassword=randomBytes(20).toString('hex');
 const writerPassword=randomBytes(20).toString('hex');
 const writerRole='ozzyl_auth061_qa_'+tag;
 let containerStarted=false,owner,app,writer,removed=false,stage='START';
+let closeAuthPool=null;
 const report={status:'AUTH061_NOT_RUN',productionDatabaseMutated:false,
   sourceSha:process.env.AUTH061_EXPECTED_SHA,authorizationReleaseApproved:false};
 try{
@@ -140,7 +141,8 @@ try{
   process.env.DATABASE_APP_PASSWORD=appPassword;
   process.env.DEALER_DATABASE_URL='';
   process.env.CASH_REFUND_DATABASE_URL='';
-  const {insertAuthenticatedSession}=await import('../src/auth-session-writer.js');
+  const {insertAuthenticatedSession,closeAuthSessionWriterForLocalQa}=await import('../src/auth-session-writer.js');
+  closeAuthPool=closeAuthSessionWriterForLocalQa;
   const trusted=randomBytes(32).toString('hex');
   await insertAuthenticatedSession(trusted,user);
   const visible=await app.query('SELECT user_id FROM sessions WHERE token_hash=$1',[trusted]);
@@ -166,6 +168,10 @@ try{
   report.error=String(e?.message??e).slice(0,180);
   process.exitCode=1;
 }finally{
+  if(closeAuthPool){
+    try{await closeAuthPool();}
+    catch{report.authPoolCleanupHold=true;process.exitCode=1;}
+  }
   await writer?.end().catch(()=>undefined);
   await app?.end().catch(()=>undefined);
   await owner?.end().catch(()=>undefined);
