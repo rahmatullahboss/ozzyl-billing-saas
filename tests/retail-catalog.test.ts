@@ -8,7 +8,14 @@ import pg from 'pg';
 test('retail R01 on dedicated PostgreSQL: tenant, privacy and historical integrity', { timeout: 120_000 }, async t => {
   const { config } = await import('../src/config.js');
   const ownerAdmin=new URL(config.ownerUrl);
-  if (ownerAdmin.hostname!=='127.0.0.1'||ownerAdmin.port!=='55492'||ownerAdmin.username!=='ozzyl_owner') {
+  const disposable=process.env.AUTH063_FULL_REGRESSION==='YES'&&
+    process.env.CONSENT063_LOCAL_ONLY==='YES'&&
+    ownerAdmin.hostname==='127.0.0.1'&&
+    ownerAdmin.port!==''&&ownerAdmin.port!=='55492'&&
+    new URL(config.databaseUrl).port===ownerAdmin.port;
+  if (ownerAdmin.hostname!=='127.0.0.1'||
+      (ownerAdmin.port!=='55492'&&!disposable)||
+      ownerAdmin.username!=='ozzyl_owner') {
     throw Error('R01 QA blocked: requires the approved local-only PostgreSQL service');
   }
   const name='ozzyl_r01_qa_'+randomUUID().replaceAll('-','').slice(0,20);
