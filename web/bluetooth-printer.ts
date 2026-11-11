@@ -75,6 +75,16 @@ export async function printBleReceipt(
 ):Promise<void>{
   if(!connection.device.gatt?.connected)throw new Error('Bluetooth connection বিচ্ছিন্ন হয়েছে। আবার কানেক্ট করুন।');
   const canvas=await renderThermalReceipt(bill,paper,options.template);
+  return printBleCanvas(connection,canvas,options);
+}
+
+/** Shared transport for authenticated receipts and independent information tickets. */
+export async function printBleCanvas(
+  connection:PrinterConnection,
+  canvas:HTMLCanvasElement,
+  options:{chunkSize?:20|64|128;onProgress?:(done:number,total:number)=>void}={}
+):Promise<void>{
+  if(!connection.device.gatt?.connected)throw new Error('Bluetooth connection বিচ্ছিন্ন হয়েছে। আবার কানেক্ট করুন।');
   const commandCount=Math.ceil(canvas.height/48)+2;
   let done=0;
   const chunkSize=options.chunkSize??20;
@@ -87,7 +97,6 @@ export async function printBleReceipt(
         await characteristic.writeValueWithResponse(chunk);
       }else if(characteristic.properties.writeWithoutResponse&&characteristic.writeValueWithoutResponse){
         await characteristic.writeValueWithoutResponse(chunk);
-        // BLE without-response writes need pacing. No arbitrary job timeout.
         await new Promise<void>(resolve=>setTimeout(resolve,12));
       }else if(characteristic.writeValue){
         await characteristic.writeValue(chunk);

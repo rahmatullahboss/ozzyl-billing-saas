@@ -182,9 +182,32 @@ public final class OzzylUiBillingE2ETest {
                 "!!document.querySelector('.billing-committed-notice')"));
             assertTrue("Committed invoice missing after receipt UI",eval(scenario,
                 "!!document.querySelector('.billing-committed-notice strong')"));
+            // The same signed-in React bundle must expose the non-financial Instant Print
+            // workflow in the Capacitor Android WebView. No physical printer is invoked.
+            assertTrue("Instant Print navigation missing",eval(scenario,
+                "(function(){const b=[...document.querySelectorAll('.sidebar nav button')]"+
+                ".find(x=>x.textContent.includes('ইনস্ট্যান্ট প্রিন্ট'));if(!b)return false;b.click();return true;})()"));
+            assertTrue("Instant Print workspace did not open",eventually(scenario,
+                "!!document.querySelector('.instant-print-workspace')"));
+            type(scenario,"input[placeholder='001']","QA-101");
+            assertTrue("Native doctor ticket preview missing",eventually(scenario,
+                "!!document.querySelector('.quick-ticket-paper') && "+
+                "document.querySelector('.quick-ticket-paper').textContent.includes('QA-101')"));
+            assertTrue("Existing Android Classic printer adapter missing",eventually(scenario,
+                "!!document.querySelector('.instant-print-workspace .ble-receipt-panel') && "+
+                "!!window.Capacitor?.isPluginAvailable?.('OzzylClassicPrinter')"));
+            assertTrue("Native ticket PDF/share action missing",eval(scenario,
+                "!![...document.querySelectorAll('.instant-print-actions button')]"+
+                ".find(b=>b.textContent.includes('PDF সেভ'))"));
+            assertTrue("Native Android PrintManager dialog control or plugin missing",eventually(scenario,
+                "!![...document.querySelectorAll('.instant-print-actions button')]"+
+                ".find(b=>b.textContent.includes('Android সিস্টেম প্রিন্ট')) && "+
+                "!!window.Capacitor?.isPluginAvailable?.('OzzylSystemPrint')"));
+            // No ticket number should be committed into POS financial invoices.
+            // The earlier checkout count remains asserted by the disposable PG runner.
             // Explicitly use the UI logout button, then verify private checkout is removed.
             assertTrue("Logout click failed",eval(scenario,
-                "(function(){const b=document.querySelector('.billing-logout-button');if(!b)return false;b.click();return true;})()"));
+                "(function(){const b=document.querySelector('.sidebar-bottom button');if(!b)return false;b.click();return true;})()"));
             assertTrue("Logout did not return to authentication screen",eventually(scenario,
                 "!!document.querySelector('.auth-page input[type=password]') && !document.querySelector('.pos-workspace')"));
         }finally{

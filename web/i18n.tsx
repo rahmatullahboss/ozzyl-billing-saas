@@ -41,6 +41,7 @@ const messages = {
   'nav.billing': {bn:'নতুন বিল', en:'New bill'},
   'nav.today': {bn:'বিল হিসাব', en:'Bill history'},
   'nav.todayMine': {bn:'আমার আজকের হিসাব', en:'My activity today'},
+  'nav.instantPrint': {bn:'ইনস্ট্যান্ট প্রিন্ট', en:'Instant print'},
   'nav.shifts': {bn:'ক্যাশ শিফট', en:'Cash shifts'},
   'nav.customers': {bn:'গ্রাহক ব্যবস্থাপনা', en:'Customers'},
   'nav.orders': {bn:'বাকি ও ডেলিভারি', en:'Dues & delivery'},

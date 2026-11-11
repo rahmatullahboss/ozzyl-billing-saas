@@ -5,7 +5,7 @@
  */
 export const appViews=[
   'dashboard','billing','orders','today','shifts','reports','expenses','purchases',
-  'customers','staff','catalog','stock','audit','branding','settings','platform'
+  'customers','staff','catalog','stock','audit','branding','instant-print','settings','platform'
 ] as const;
 export type AppView=typeof appViews[number];
 

@@ -37,6 +37,14 @@ export async function printClassicReceipt(bill:PrintableInvoice,paper:'POS58'|'P
   options:{template?:ReceiptTemplate;onProgress?:(sent:number,total:number)=>void}={}):Promise<void>{
   if(!hasNativeClassicPrinter())throw new Error('Android app is required');
   const canvas=await renderThermalReceipt(bill,paper,options.template);
+  await printClassicCanvas(canvas,options);
+}
+/** Reuse the same bounded Classic SPP packets for non-financial ticket canvases. */
+export async function printClassicCanvas(
+  canvas:HTMLCanvasElement,
+  options:{onProgress?:(sent:number,total:number)=>void}={}
+):Promise<void>{
+  if(!hasNativeClassicPrinter())throw new Error('Android app is required');
   const commands=[...receiptEscPosCommands(canvas)];
   const chunks:Uint8Array[]=[];
   for(const command of commands){

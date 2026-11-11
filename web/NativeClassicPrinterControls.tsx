@@ -2,12 +2,15 @@ import React,{useRef,useState} from 'react';
 import {Bluetooth,CheckCircle2,Link2Off,Printer,ShieldCheck} from 'lucide-react';
 import type {PrintableInvoice} from './InvoiceTemplates.js';
 import type {ReceiptTemplate} from '../shared/print-profile-contract.js';
-import {connectClassicPrinter,disconnectClassicPrinter,listPairedClassicPrinters,printClassicReceipt,
+import {connectClassicPrinter,disconnectClassicPrinter,listPairedClassicPrinters,printClassicReceipt,printClassicCanvas,
   type PairedClassicPrinter} from './native-classic-printer.js';
 
-export function NativeClassicPrinterControls({bill,paper,template}:{
-  bill:PrintableInvoice;paper:'POS58'|'POS80';template?:ReceiptTemplate;
+export function NativeClassicPrinterControls({bill,paper,template,renderCanvas,language='bn'}:{
+  bill?:PrintableInvoice;paper:'POS58'|'POS80';template?:ReceiptTemplate;
+  renderCanvas?:()=>Promise<HTMLCanvasElement>;
+  language?:'bn'|'en';
 }){
+  const en=language==='en';
   const [printers,setPrinters]=useState<PairedClassicPrinter[]>([]);
   const [selected,setSelected]=useState('');
   const [connection,setConnection]=useState<PairedClassicPrinter|null>(null);
@@ -21,47 +24,52 @@ export function NativeClassicPrinterControls({bill,paper,template}:{
     if(inFlight.current)return;
     inFlight.current=true;setBusy(true);setStatus('');setError('');
     try{await task();}
-    catch(e){setError((e as Error).message||'Bluetooth printer ব্যর্থ');}
+    catch(e){setError((e as Error).message||(en?'Bluetooth printer failed':'Bluetooth printer ব্যর্থ'));}
     finally{inFlight.current=false;setBusy(false);}
   }
-  return <section className="ble-receipt-panel" aria-label="Android Bluetooth Classic POS প্রিন্টার">
-    <div className="ble-panel-heading"><Bluetooth size={19}/><div><strong>Android Bluetooth Classic প্রিন্টার</strong><small>Paired SPP / ESC-POS · {paper==='POS58'?'58mm':'80mm'}</small></div></div>
+  return <section className="ble-receipt-panel" aria-label={en?'Android Bluetooth Classic POS printer':'Android Bluetooth Classic POS প্রিন্টার'}>
+    <div className="ble-panel-heading"><Bluetooth size={19}/><div><strong>{en?'Android Bluetooth Classic printer':'Android Bluetooth Classic প্রিন্টার'}</strong><small>Paired SPP / ESC-POS · {paper==='POS58'?'58mm':'80mm'}</small></div></div>
     <div className="ble-panel-status">
-      <span className={connection?'ble-status online':'ble-status'}><span/>{connection?'কানেক্টেড: '+connection.name:'প্রিন্টার কানেক্ট করা নেই'}</span>
+      <span className={connection?'ble-status online':'ble-status'}><span/>{connection?(en?'Connected: ':'কানেক্টেড: ')+connection.name:en?'Printer not connected':'প্রিন্টার কানেক্ট করা নেই'}</span>
     </div>
     {!connection&&<div className="ble-controls">
       <button type="button" className="secondary" disabled={busy} onClick={()=>void action(async()=>{
         const devices=await listPairedClassicPrinters();setPrinters(devices.printers);
         setSelected(devices.printers[0]?.address??'');
-        if(!devices.printers.length)setError('আগে Android Bluetooth Settings থেকে ESC/POS প্রিন্টার Pair করুন।');
-      })}>Paired প্রিন্টার খুঁজুন</button>
+        if(!devices.printers.length)setError(en?'Pair an ESC/POS printer in Android Bluetooth Settings first.':'আগে Android Bluetooth Settings থেকে ESC/POS প্রিন্টার Pair করুন।');
+      })}>{en?'Find paired printers':'Paired প্রিন্টার খুঁজুন'}</button>
       {printers.length>0&&<>
         <select aria-label="Paired Bluetooth printer" value={selected} disabled={busy} onChange={e=>setSelected(e.target.value)}>
           {printers.map(device=><option key={device.address} value={device.address}>{device.name}</option>)}
         </select>
         <button type="button" className="secondary" disabled={busy||!selected} onClick={()=>void action(async()=>{
-          const device=await connectClassicPrinter(selected);setConnection(device);setStatus('প্রিন্টার কানেক্ট হয়েছে।');
-        })}>কানেক্ট করুন</button>
+          const device=await connectClassicPrinter(selected);setConnection(device);setStatus(en?'Printer connected.':'প্রিন্টার কানেক্ট হয়েছে।');
+        })}>{en?'Connect':'কানেক্ট করুন'}</button>
       </>}
     </div>}
     {connection&&<div className="ble-controls">
       <button type="button" className="primary" disabled={busy} onClick={()=>void action(async()=>{
         setProgress(0);
         try{
-          await printClassicReceipt(bill,paper,{template,onProgress:(n,total)=>setProgress(Math.round(n*100/total))});
-          setStatus('প্রিন্ট ডেটা পাঠানো হয়েছে। কাগজ বের হয়েছে কি না যাচাই করুন।');
+          const onProgress=(n:number,total:number)=>setProgress(Math.round(n*100/total));
+          if(renderCanvas){
+            await printClassicCanvas(await renderCanvas(),{onProgress});
+          }else if(bill){
+            await printClassicReceipt(bill,paper,{template,onProgress});
+          }else throw new Error('Print document is missing');
+          setStatus(en?'Print data sent. Check the paper before printing again.':'প্রিন্ট ডেটা পাঠানো হয়েছে। কাগজ বের হয়েছে কি না যাচাই করুন।');
         }catch(e){
           setConnection(null);
-          throw Error('আংশিক প্রিন্ট হতে পারে। কাগজ যাচাই করে তারপর পুনরায় চেষ্টা করুন। '+(e as Error).message);
+          throw Error((en?'The ticket may have printed partially. Check the paper before retrying. ':'আংশিক প্রিন্ট হতে পারে। কাগজ যাচাই করে তারপর পুনরায় চেষ্টা করুন। ')+(e as Error).message);
         }
-      })}><Printer size={16}/>{busy?'পাঠানো হচ্ছে…':'Android-এ প্রিন্ট করুন'}</button>
+      })}><Printer size={16}/>{busy?(en?'Sending…':'পাঠানো হচ্ছে…'):(en?'Print on Android':'Android-এ প্রিন্ট করুন')}</button>
       <button type="button" className="secondary" disabled={busy} onClick={()=>void action(async()=>{
         await disconnectClassicPrinter();setConnection(null);setProgress(0);
-      })}><Link2Off size={16}/>ডিসকানেক্ট</button>
+      })}><Link2Off size={16}/>{en?'Disconnect':'ডিসকানেক্ট'}</button>
     </div>}
-    {busy&&connection&&<div className="ble-progress" role="status">পাঠানো হচ্ছে: {progress}% <progress max={100} value={progress}/></div>}
+    {busy&&connection&&<div className="ble-progress" role="status">{en?'Sending: ':'পাঠানো হচ্ছে: '}{progress}% <progress max={100} value={progress}/></div>}
     {status&&<p className="ble-message" role="status"><CheckCircle2 size={15}/>{status}</p>}
     {error&&<p className="ble-error" role="alert">{error}</p>}
-    <p className="ble-instructions"><ShieldCheck size={14}/>শুধু আগে থেকে paired Bluetooth Classic SPP/ESC-POS প্রিন্টার। BLE, USB বা proprietary প্রিন্টারের জন্য এই adapter নয়। ব্যর্থ হলে স্বয়ংক্রিয়ভাবে পুনরায় পাঠানো হয় না।</p>
+    <p className="ble-instructions"><ShieldCheck size={14}/>{en?'Only previously paired Bluetooth Classic SPP/ESC-POS printers. Not for BLE, USB or proprietary printers. Failed jobs are never resent automatically.':'শুধু আগে থেকে paired Bluetooth Classic SPP/ESC-POS প্রিন্টার। BLE, USB বা proprietary প্রিন্টারের জন্য এই adapter নয়। ব্যর্থ হলে স্বয়ংক্রিয়ভাবে পুনরায় পাঠানো হয় না।'}</p>
   </section>;
 }
