@@ -176,17 +176,17 @@ try{
   const {authControlClient,scopedAuthControlTx,closeAuthControlPoolForLocalQa}=
     await import('../src/auth-control-db.js');
   closeControlPool=closeAuthControlPoolForLocalQa;
-  const trusted=await authControlClient();
+  const trustedControl=await authControlClient();
   try{
-    const updated=await trusted.query(
+    const updated=await trustedControl.query(
       'UPDATE users SET password_hash=$2 WHERE id=$1 RETURNING id',
       [syntheticUser,'test-hash-updated']);
     assert.equal(updated.rows[0]?.id,syntheticUser);
-    const inserted=await trusted.query(
+    const inserted=await trustedControl.query(
       "INSERT INTO memberships(shop_id,user_id,role,active) VALUES($1,$2,'OWNER',true) RETURNING user_id",
       [syntheticShop,syntheticUser]);
     assert.equal(inserted.rows[0]?.user_id,syntheticUser);
-  }finally{trusted.release();}
+  }finally{trustedControl.release();}
   const scoped=await scopedAuthControlTx(syntheticShop,tx=>
     tx.query('SELECT id FROM shops WHERE id=$1',[syntheticShop]));
   assert.equal(scoped.rows[0]?.id,syntheticShop);
