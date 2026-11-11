@@ -3,6 +3,7 @@ import type {PoolClient} from 'pg';
 import nodemailer from 'nodemailer';
 import {Resend} from 'resend';
 import {pool,scopedTx} from '../db.js';
+import {scopedAuthControlTx} from '../auth-control-db.js';
 import {config} from '../config.js';
 import {hashIdentityToken,issueIdentityToken,useIdentityToken} from '../identity.js';
 import {sendIdentityMail} from '../mail.js';
@@ -87,7 +88,7 @@ export async function listStaffLifecycle(shopId:string,ownerId:string):Promise<{
   });
 }
 export async function disableCashier(shopId:string,ownerId:string,userId:string,reason:string):Promise<LifecycleTransition>{
-  return scopedTx(shopId,async tx=>{
+  return scopedAuthControlTx(shopId,async tx=>{
     await assertOwner(tx,shopId,ownerId,true);
     const target=await lockTarget(tx,shopId,userId);
     const before=statusFor(target);
@@ -117,7 +118,7 @@ export async function disableCashier(shopId:string,ownerId:string,userId:string,
 // token cannot be accepted by the legacy invitation endpoint: revoked_at stays
 // non-NULL, and the existing user's verified password/Google identity is intact.
 export async function requestReactivation(shopId:string,ownerId:string,userId:string,reason:string):Promise<LifecycleTransition>{
-  const value=await scopedTx(shopId,async tx=>{
+  const value=await scopedAuthControlTx(shopId,async tx=>{
     const shopName=await assertOwner(tx,shopId,ownerId,true);
     const target=await lockTarget(tx,shopId,userId);
     if(target.active)fail(409,'ALREADY_ACTIVE','কর্মী ইতিমধ্যে সক্রিয় আছেন');
@@ -144,7 +145,7 @@ export async function requestReactivation(shopId:string,ownerId:string,userId:st
     try{await sendReactivationMail(value.email,value.token,value.shopName);}
     catch{
       // A failed mail send must not leave an apparently deliverable challenge.
-      await scopedTx(shopId,tx=>tx.query(
+      await scopedAuthControlTx(shopId,tx=>tx.query(
         "UPDATE identity_tokens SET used_at=now() WHERE token_hash=$1 AND used_at IS NULL",
         [hashIdentityToken(value.token)]));
       fail(503,'MAIL_UNAVAILABLE','পুনরায় সক্রিয়করণের ইমেইল পাঠানো যায়নি; আবার চেষ্টা করুন');
@@ -154,7 +155,7 @@ export async function requestReactivation(shopId:string,ownerId:string,userId:st
     emailSent:!value.replayed,requiresFreshLogin:true};
 }
 export async function reissueCashierInvitation(shopId:string,ownerId:string,userId:string,reason:string):Promise<LifecycleTransition>{
-  const value=await scopedTx(shopId,async tx=>{
+  const value=await scopedAuthControlTx(shopId,async tx=>{
     const shopName=await assertOwner(tx,shopId,ownerId,true);
     const target=await lockTarget(tx,shopId,userId);
     if(target.active||target.email_verified_at||target.password_hash!=='!INVITED!')
@@ -175,7 +176,7 @@ export async function reissueCashierInvitation(shopId:string,ownerId:string,user
   });
   try{await sendIdentityMail(value.email,value.token,'invite',value.shopName);}
   catch{
-    await scopedTx(shopId,tx=>tx.query(
+    await scopedAuthControlTx(shopId,tx=>tx.query(
       "UPDATE identity_tokens SET used_at=now() WHERE token_hash=$1 AND used_at IS NULL",
       [hashIdentityToken(value.token)]));
     fail(503,'MAIL_UNAVAILABLE','ইমেইল পাঠানো যায়নি; আবার চেষ্টা করুন');
@@ -190,7 +191,7 @@ export async function acceptCashierReactivation(token:string){
   const row=preview.rows[0];
   if(!row?.shop_id)fail(422,'INVALID_TOKEN','এই লিংকটি অবৈধ বা মেয়াদ শেষ');
   const shopId=row.shop_id as string,userId=row.user_id as string;
-  return scopedTx(shopId,async tx=>{
+  return scopedAuthControlTx(shopId,async tx=>{
     const member=await lockTarget(tx,shopId,userId);
     if(member.active||!member.invite_revoked_at||!member.email_verified_at||member.password_hash==='!INVITED!')
       fail(422,'INVALID_TOKEN','এই আমন্ত্রণটি আর কার্যকর নেই');
