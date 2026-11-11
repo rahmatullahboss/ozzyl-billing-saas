@@ -90,4 +90,13 @@
 }
 .platform-only-toolbar{display:none}
 @media(max-width:680px){.platform-only .sidebar{display:none}.platform-only .topbar{height:58px}.platform-only-toolbar{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px}}
+/* CP81: Platform Admin must retain usable section navigation at 360px
+   when the desktop sidebar is hidden; this is NOT an authorization gate. */
+.platform-mobile-tabs{display:none}
+@media(max-width:680px){
+ .platform-only .platform-mobile-tabs{display:flex;align-items:center;gap:8px;padding:10px 12px;flex-wrap:wrap;background:#fff;border-bottom:1px solid #e1eaeb}
+ .platform-mobile-tabs button,.platform-mobile-tabs a{display:inline-flex;align-items:center;gap:6px;min-height:42px;border-radius:10px;padding:9px 12px;font-size:13px;font-weight:700;background:#f1f6f7;color:#28505d;border:1px solid #d7e6e9;text-decoration:none}
+ .platform-mobile-tabs button.active{background:#e5f7f2;color:#0d816f;border-color:#99d8c9}
+ .platform-mobile-tabs button:focus-visible,.platform-mobile-tabs a:focus-visible{outline:3px solid #168e82;outline-offset:2px}
+}
 @media print{.platform-workspace{display:none!important}}

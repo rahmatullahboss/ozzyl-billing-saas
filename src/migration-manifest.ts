@@ -22,9 +22,77 @@ export const MIGRATION_FILES=[
   '036_cashier_drawer_shifts.sql',
   '037_cash_drawer_source_guard.sql',
   '038_physical_cash_refund_evidence.sql',
-  '039_supplier_paid_return_receivables.sql'
+  '039_supplier_paid_return_receivables.sql',
+  '040_dealer_control_plane.sql',
+  '041_manual_subscription_evidence.sql',
+  '042_manual_saas_finance_attestations.sql',
+  '043_manual_saas_subscription_allocation_candidates.sql',
+  '044_dealer_commission_eligibility_previews.sql',
+  '045_manual_saas_settlement_clearing_candidates.sql',
+  '046_owner_certified_manual_saas_receipts.sql',
+  '047_owner_certified_manual_saas_refunds.sql',
+  '048_owner_approved_saas_entitlements.sql',
+  '049_saas_refund_review_case_intake.sql',
+  '050_saas_settlement_proof_requests.sql',
+  '051_saas_settlement_evidence_intake.sql',
+  '052_saas_settlement_evidence_independent_review.sql',
+  '053_saas_provider_auth_risk_readiness.sql',
+  // A00 RI-07 and RI-05 additive migrations after Dealer's immutable 040–053.
+  '054_marketing_consent_events.sql',
+  '055_cogs_evidence_sidecar.sql'
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
+/** Validate irreversible numeric version namespaces before any SQL is applied.
+ * A POSNEXT 032_purchase_*.sql record is NOT Dealer 032_dealer_*.sql;
+ * they must never be treated as the same migration or silently renumbered.
+ * A future combined lineage needs a separately reviewed forward-only plan.
+ */
+export function migrationNumber(filename:string):number{
+  const match=/^([0-9]{3})_[a-z0-9_]+\.sql$/.exec(filename);
+  if(!match)throw new MigrationHistoryError('INVALID_MIGRATION_NAME',
+    'Unexpected SQL migration filename '+filename);
+  return Number(match[1]);
+}
+export type MigrationNamespaceCollision={
+  version:number;
+  expected:string;
+  conflicting:string;
+};
+export function findMigrationNamespaceCollisions(
+  manifest:ReadonlyArray<string>,other:ReadonlyArray<string>
+):MigrationNamespaceCollision[]{
+  const own=new Map<number,string>();
+  const conflicts:MigrationNamespaceCollision[]=[];
+  for(const filename of manifest){
+    const version=migrationNumber(filename);
+    const previous=own.get(version);
+    if(previous&&previous!==filename)
+      conflicts.push({version,expected:previous,conflicting:filename});
+    else if(previous)
+      conflicts.push({version,expected:previous,conflicting:filename});
+    else own.set(version,filename);
+  }
+  for(const filename of other){
+    const version=migrationNumber(filename);
+    const expected=own.get(version);
+    if(expected&&expected!==filename)
+      conflicts.push({version,expected,conflicting:filename});
+  }
+  return conflicts;
+}
+export function assertMigrationNamespaceCompatible(
+  manifest:ReadonlyArray<string>,recorded:ReadonlyArray<string>
+):void{
+  const conflicts=findMigrationNamespaceCollisions(manifest,recorded);
+  if(conflicts.length){
+    const first=conflicts[0];
+    throw new MigrationHistoryError('MIGRATION_NAMESPACE_CONFLICT',
+      'Incompatible migration '+String(first.version).padStart(3,'0')+
+      ': source '+first.expected+' vs database '+first.conflicting+
+      '. No SQL was applied; reconcile POSNEXT/Dealer lineages explicitly.');
+  }
+}
+
 /** Guard against silently reapplying missing historical migrations out of order. */
 export function assertMigrationPrefix(recorded:ReadonlySet<string>):void{
   let missingEarlier=false;

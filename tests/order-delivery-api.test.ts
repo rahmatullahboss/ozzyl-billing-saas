@@ -49,6 +49,12 @@ test('Order credit V1: isolated PostgreSQL 18 migration, payment/stock/delivery/
   const {actorFromRequest,shopActor,activeSubscription,sessionTokenHash}=await import('../src/auth.js');
   const {StockError}=await import('../src/stock.js');
   const shops:string[]=[],users:string[]=[],tokens:string[]=[];
+  // When the A00 full-suite harness owns an entire disposable database, its
+  // DROP DATABASE (FORCE) is the only safe teardown for immutable COGS history.
+  // Never punch holes in stock/COGS foreign keys just to DELETE audited rows.
+  const a00Disposable=process.env.OZZYL_INTEGRATION_QA==='1'&&
+    /^\/ozzyl_r08_qa_[0-9a-f]{16}$/.test(new URL(config.ownerUrl).pathname)&&
+    port==='55492';
   const tag=randomUUID().replaceAll('-','').slice(0,16);
   const app=Fastify();
   await app.register(cookie);
@@ -91,7 +97,7 @@ test('Order credit V1: isolated PostgreSQL 18 migration, payment/stock/delivery/
   await app.ready();
   t.after(async()=>{
     await app.close();
-    if(shops.length){
+    if(shops.length&&!a00Disposable){
       // Synthetic tenants ONLY, in the isolated QA container.
       for(const table of ['stock_movements','invoice_handover_lines','invoice_handovers','invoice_payments',
         'invoice_lines','invoices','invoice_sequences','catalog_products','audit_events','idempotency_keys','shop_tax_policies','customers']){
@@ -100,8 +106,10 @@ test('Order credit V1: isolated PostgreSQL 18 migration, payment/stock/delivery/
       await owner.query('DELETE FROM memberships WHERE shop_id=ANY($1::uuid[])',[shops]);
       await owner.query('DELETE FROM shops WHERE id=ANY($1::uuid[])',[shops]);
     }
-    if(tokens.length)await owner.query('DELETE FROM sessions WHERE token_hash=ANY($1::text[])',[tokens]);
-    if(users.length)await owner.query('DELETE FROM users WHERE id=ANY($1::uuid[])',[users]);
+    if(!a00Disposable){
+      if(tokens.length)await owner.query('DELETE FROM sessions WHERE token_hash=ANY($1::text[])',[tokens]);
+      if(users.length)await owner.query('DELETE FROM users WHERE id=ANY($1::uuid[])',[users]);
+    }
     await owner.end();
     await pool.end();
   });

@@ -23,13 +23,18 @@ import {verifyGoogleIdToken,type GoogleIdentity} from './google-identity.js';
 import {registerGoogleAuthRoutes,GoogleAuthError} from './google-routes.js';
 import {registerExpenseRoutes} from './expense-routes.js';
 import {registerCustomerRoutes} from './customer-routes.js';
+import {registerMarketingConsentRoutes} from './marketing-consent-routes.js';
+import {createPgMarketingConsentRepository} from './marketing-consent-pg-repository.js';
+import {MarketingConsentError} from '../shared/marketing-consent-contract.js';
 import {registerCustomerIntelligenceRoutes} from './customer-intelligence-routes.js';
 import {registerProductIntelligenceRoutes} from './retail/product-intelligence-routes.js';
+import {registerCogsEvidenceRoutes} from './retail/cogs-evidence-routes.js';
 import {checkoutCustomer} from './customer-schema.js';
 import {resolveCheckoutCustomer,CustomerError} from './customer-repository.js';
 import {registerRetailCatalogRoutes} from './retail/catalog-routes.js';
 import {registerRetailCatalogImportRoutes} from './retail/catalog-import-routes.js';
 import {registerShopOnboardingRoutes} from './retail/onboarding-routes.js';
+import {registerDealerRoutes} from './dealer/dealer-routes.js';
 import {registerProductMediaRoutes} from './retail/media-routes.js';
 import {registerRetailStockAlertsRoutes} from './retail/stock-alert-routes.js';
 import {registerAuditRoutes} from './retail/audit-routes.js';
@@ -312,8 +317,30 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   registerSupplierPurchaseRoutes(app);
   registerCashShiftRoutes(app);
   registerCustomerRoutes(app,{requireShop,requireActive});
+  registerMarketingConsentRoutes(app,{
+    repository:createPgMarketingConsentRepository(),
+    currentPrincipal:async request=>{
+      const shopId=(request.params as {shopId:string}).shopId;
+      const actor=await actorFromRequest(request);
+      if(!actor)return null;
+      const member=await shopActor(request,shopId);
+      if(!member||member.role!=='OWNER')
+        throw new MarketingConsentError(403,'OWNER_ONLY','শুধু দোকানের মালিক সম্মতি নথিভুক্ত করতে পারবেন');
+      return {kind:'OWNER',shopId,userId:actor.id};
+    },
+    assertMutationCsrf:async request=>{
+      // The application-wide onRequest hook is authoritative; recheck locally
+      // so a standalone route registration never downgrades mutation CSRF.
+      if(request.headers['x-ozzyl-client']!=='1'||
+        (request.headers.origin&&request.headers.origin!==config.appOrigin))
+        throw new MarketingConsentError(403,'CSRF_CHECK_FAILED','অনুরোধ যাচাই করা যায়নি');
+    }
+  });
   registerCustomerIntelligenceRoutes(app);
   registerProductIntelligenceRoutes(app);
+  registerCogsEvidenceRoutes(app);
+  // Dealer CP81/82 runtime remains deliberately default-OFF until separately approved.
+  registerDealerRoutes(app,{});
   app.get('/api/ready', async (_request,reply)=>{
     try {
       const schema=await pool.query("SELECT to_regclass('public.invoices') IS NOT NULL AS invoices, to_regclass('public.users') IS NOT NULL AS users, to_regclass('public.customers') IS NOT NULL AS customers");

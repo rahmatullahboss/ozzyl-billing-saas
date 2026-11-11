@@ -45,6 +45,11 @@ test('customer directory: add, search, pick for fast invoice, print and owner hi
   await page.locator('.ci-panel').getByRole('button',{name:'একবার কিনেছেন'}).click();
   await expect(page.locator('.ci-panel')).toContainText('QA Buyer');
   await page.locator('.customer-row-info').filter({hasText:'QA Buyer'}).click();
+  const consent=page.locator('.mc-panel');
+  await expect(consent).toBeVisible();
+  await expect(consent).toContainText('কোনো সম্মতি নেই');
+  await expect(consent.getByRole('checkbox')).toHaveCount(2);
+  await expect(consent.getByRole('checkbox').first()).not.toBeChecked();
   await expect(page.locator('.customer-statement')).toContainText('৳180.00');
   await expect(page.locator('.customer-statement')).toContainText('#000001');
   await page.setViewportSize({width:390,height:844});
