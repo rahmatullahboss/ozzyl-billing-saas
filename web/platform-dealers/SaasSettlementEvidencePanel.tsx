@@ -1,5 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {minorToTaka,takaToMinor} from './dealer-contract-draft.js';
+import {useLanguage} from '../i18n.js';
 import {
   digestLocalStatement,loadEvidenceQueue,submitEvidence,
   type EvidenceInput,type EvidenceQueue
@@ -8,6 +9,7 @@ import {
 export function SaasSettlementEvidencePanel({enabled,sessionScope}:{
   enabled:boolean;sessionScope:string
 }){
+ const {t}=useLanguage();
  const [page,setPage]=useState<EvidenceQueue|null>(null);
  const [selected,setSelected]=useState('');
  const [amount,setAmount]=useState('');
@@ -34,7 +36,7 @@ export function SaasSettlementEvidencePanel({enabled,sessionScope}:{
    if(!enabled)return ()=>{active=false;};
    void loadEvidenceQueue().then(data=>{
      if(active){setPage(data);setReady(true);}
-   }).catch(e=>{if(active)setError(e instanceof Error?e.message:'Evidence queue unavailable');});
+   }).catch(e=>{if(active)setError(e instanceof Error?e.message:t('settEvidence.queueError'));});
    return ()=>{active=false;};
  },[enabled,sessionScope]);
  useEffect(()=>{
@@ -48,18 +50,14 @@ export function SaasSettlementEvidencePanel({enabled,sessionScope}:{
    try{
      const result=await submitEvidence(command);
      pending.current=null;setRevision(x=>x+1);
-     setNotice(
-       'Metadata archived as UNVERIFIED. '+
-       (result.amountMatches&&result.channelMatches&&result.referenceMatches&&
-       result.settledAtMatches?'Four metadata fields match (NOT bank verification).':
-       'Metadata mismatch: independent investigation required.')+
-       ' কোনো Dealer payable বা customer access পরিবর্তন হয়নি।'
-     );
+     setNotice(t('settEvidence.saved')+' '+
+       t(result.amountMatches&&result.channelMatches&&result.referenceMatches&&result.settledAtMatches?'settEvidence.match':'settEvidence.mismatch')+
+       ' '+t('settEvidence.noEffect'));
      const updated=await loadEvidenceQueue();
      setPage(updated);setSelected('');setReason('');setFile(null);
      setAmount('');setReference('');setSettledAt('');setCustodyRef('');setChecked(false);
    }catch(e){
-     setError(e instanceof Error?e.message:'Uncertain result; original requestKey দিয়ে Retry করুন।');
+     setError(e instanceof Error?e.message:t('settEvidence.uncertain'));
    }finally{setBusy(false);}
  }
  async function submit(e:React.FormEvent){
@@ -85,51 +83,45 @@ export function SaasSettlementEvidencePanel({enabled,sessionScope}:{
      pending.current=command;setRevision(x=>x+1);
      await send(command);
    }catch(e){
-     setError(e instanceof Error?e.message:'Metadata invalid; no evidence submitted.');
+     setError(e instanceof Error?e.message:t('settEvidence.invalid'));
      setBusy(false);
    }
  }
  return <section className="od-private od-manual-evidence"
-   aria-label="CP76 unverified external evidence intake">
-   <h4>CP76 — Independent Statement Metadata Intake</h4>
-   <p className="od-unavailable">
-     এখানে PDF/CSV শুধু আপনার ব্রাউজারে SHA-256 hash করা হয়; মূল ফাইল
-     সার্ভারে upload বা সংরক্ষণ হয় না। প্রমাণটি আগে approved private custody-তে
-     রাখুন, তারপর তার reference দিন। Metadata মিলে গেলেও bank/PSP
-     verification, subscription change, Dealer earning এবং payout হবে না।
-   </p>
-   {!enabled&&<p role="status">CP76 evidence intake gate বন্ধ।</p>}
+   aria-label={t('settEvidence.section')}>
+   <h4>{t('settEvidence.title')}</h4>
+   <p className="od-unavailable">{t('settEvidence.disclaimer')}</p>
+   {!enabled&&<p role="status">{t('settEvidence.gateOff')}</p>}
    {error&&<p role="alert" className="od-error">{error}</p>}
    {notice&&<p role="status" className="od-success">{notice}</p>}
    {hasPending&&<div role="status" className="od-warning">
-     আগের submission-এর ফল অনিশ্চিত। একই key পুনরায় ব্যবহার করুন।
+     {t('settEvidence.pending')}
      <button type="button" className="od-secondary" disabled={busy||!ready}
        onClick={()=>pending.current&&void send(pending.current)}>
-       একই Evidence Retry
+       {t('settEvidence.retry')}
      </button>
    </div>}
    {ready&&<div className="od-manual-forms">
      <div className="od-contract">
-       <h4>Pending external proof requests</h4>
+       <h4>{t('settEvidence.queue')}</h4>
        <button type="button" className="od-secondary"
          disabled={busy||hasPending}
          onClick={()=>void loadEvidenceQueue().then(setPage).catch(e=>
-           setError(e instanceof Error?e.message:'Queue refresh failed'))}>
-         Evidence Queue Refresh
+           setError(e instanceof Error?e.message:t('settEvidence.refreshError')))}>
+         {t('settEvidence.refresh')}
        </button>
        {page?.items.map(item=><article className="od-contract" key={item.request_id}>
-         <strong>Proof request: {item.request_id}</strong>
-         <small>Receipt: {item.receipt_id} · Shop: {item.shop_id}</small>
-         <span>Internal original ৳{minorToTaka(item.original_received_minor)}</span>
-         <small>{item.submission_count} quarantined submissions,
-           {item.metadata_matches_count} metadata-only matches (UNVERIFIED)</small>
+         <strong>{t('settEvidence.proof')}: {item.request_id}</strong>
+         <small>{t('settEvidence.receipt')}: {item.receipt_id} · {t('settEvidence.shop')}: {item.shop_id}</small>
+         <span>{t('settEvidence.original')} ৳{minorToTaka(item.original_received_minor)}</span>
+         <small>{item.submission_count} {t('settEvidence.quarantined')}, {item.metadata_matches_count} {t('settEvidence.matches')}</small>
          <button type="button" className="od-secondary"
            disabled={busy||hasPending||item.submission_count>=10}
            onClick={()=>{setSelected(item.request_id);setReason('');setChecked(false);}}>
-           Evidence Metadata নির্বাচন
+           {t('settEvidence.choose')}
          </button>
        </article>)}
-       {!page?.items.length&&<p>কোনো independent proof request নেই।</p>}
+       {!page?.items.length&&<p>{t('settEvidence.empty')}</p>}
        {page?.hasNext&&<button type="button" className="od-secondary"
          disabled={busy||hasPending}
          onClick={()=>void(async()=>{
@@ -137,59 +129,58 @@ export function SaasSettlementEvidencePanel({enabled,sessionScope}:{
              const next=await loadEvidenceQueue(page.nextCursor??undefined);
              setPage(prev=>prev?{...next,items:[...prev.items,...next.items.filter(item=>
                !prev.items.some(old=>old.request_id===item.request_id))]}:next);
-           }catch(e){setError(e instanceof Error?e.message:'Pagination error');}
+           }catch(e){setError(e instanceof Error?e.message:t('settEvidence.pageError'));}
          })()}>
-         আরও request
+         {t('settEvidence.more')}
        </button>}
      </div>
      <form className="od-action-form od-contract" onSubmit={e=>void submit(e)}>
-       <h4>Metadata-only handoff</h4>
-       <label>Selected proof request ID
+       <h4>{t('settEvidence.handoff')}</h4>
+       <label>{t('settEvidence.selected')}
          <input readOnly required value={selected}
-           placeholder="বাম থেকে request নির্বাচন করুন"/>
+           placeholder={t('settEvidence.pick')}/>
        </label>
-       <label>Statement-এ দেখা Gross (৳)
+       <label>{t('settEvidence.gross')}
          <input required value={amount} onChange={e=>setAmount(e.target.value)}
            disabled={busy||hasPending} placeholder="123.45"/>
        </label>
-       <label>Payment channel
+       <label>{t('settEvidence.channel')}
          <select value={channel} disabled={busy||hasPending}
            onChange={e=>setChannel(e.target.value as typeof channel)}>
-           <option value="BANK_TRANSFER">Bank transfer</option>
+           <option value="BANK_TRANSFER">{t('settEvidence.bank')}</option>
            <option value="BKASH_MERCHANT">bKash Merchant</option>
          </select>
        </label>
-       <label>Statement external transaction reference
+       <label>{t('settEvidence.ref')}
          <input required value={reference} disabled={busy||hasPending}
            onChange={e=>setReference(e.target.value)} placeholder="BANKREF2026"/>
        </label>
-       <label>Statement observed settlement date/time
+       <label>{t('settEvidence.time')}
          <input required type="datetime-local" value={settledAt} disabled={busy||hasPending}
            onChange={e=>setSettledAt(e.target.value)}/>
        </label>
-       <label>Approved private archive custody ID (not URL, account number, filename)
+       <label>{t('settEvidence.custody')}
          <input required minLength={12} maxLength={80}
            value={custodyRef} disabled={busy||hasPending}
            onChange={e=>setCustodyRef(e.target.value)} placeholder="ARCHIVE_PROOF_2026"/>
        </label>
-       <label>Local statement PDF/CSV (hash only; no file upload)
+       <label>{t('settEvidence.file')}
          <input required type="file" accept=".pdf,.csv,application/pdf,text/csv"
            disabled={busy||hasPending}
            onChange={e=>setFile(e.target.files?.[0]??null)}/>
        </label>
-       <label>Independent Finance reason
+       <label>{t('settEvidence.reason')}
          <textarea required minLength={8} maxLength={500} value={reason}
            disabled={busy||hasPending} onChange={e=>setReason(e.target.value)}/>
        </label>
        <label className="od-confirm">
          <input type="checkbox" checked={checked} disabled={busy||hasPending}
            onChange={e=>setChecked(e.target.checked)}/>
-         আমি original proof requester, receipt poster বা owner certifier নই।
-         ফাইলটি আলাদা approved private custody-তে রাখা হয়েছে; এটি এখনও UNVERIFIED।
+         {t('settEvidence.confirm')}
        </label>
        <button type="submit" className="od-primary"
          disabled={busy||hasPending||!selected||!file||!checked}>
-         EVIDENCE_SUBMITTED_UNVERIFIED
+         {t('settEvidence.submit')}
        </button>
      </form>
    </div>}
