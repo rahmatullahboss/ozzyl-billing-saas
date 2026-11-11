@@ -25,8 +25,8 @@ function command(exe,args,options={}){
   return r.stdout.trim();
 }
 assert.equal(command('git',['rev-parse','HEAD']),expected,'exact SHA required');
-assert.equal(MIGRATION_FILES.length,52,'expected CP84 055 + forward-only 056 lockdown');
-assert.deepEqual(MIGRATION_FILES.slice(-2),['055_cogs_evidence_sidecar.sql','056_dealer_platform_acl_lockdown.sql']);
+assert.equal(MIGRATION_FILES.length,53,'expected CP84 055 + forward-only 056/057 security');
+assert.deepEqual(MIGRATION_FILES.slice(-3),['055_cogs_evidence_sidecar.sql','056_dealer_platform_acl_lockdown.sql','057_dealer_platform_dedicated_role.sql']);
 
 const files=MIGRATION_FILES.filter(x=>/^(?:04[0-9]|05[0-3])_/.test(x));
 assert.equal(files.length,14,'14 immutable Dealer schema files required');
@@ -80,15 +80,15 @@ try{
     DATABASE_APP_PASSWORD:appPw
   };
   const first=command(process.execPath,['--import','tsx','src/migrate.ts'],{env});
-  assert.match(first,/"applied":52/);
+  assert.match(first,/"applied":53/);
   const second=command(process.execPath,['--import','tsx','src/migrate.ts'],{env});
-  assert.match(second,/"skipped":52/);
+  assert.match(second,/"skipped":53/);
   const db=new pg.Client({host:'127.0.0.1',port,database:'ozzyl_billing',
     user:'postgres',password:pw});
   try{
     await db.connect();
     const ledger=await db.query('SELECT count(*)::int AS n FROM public.schema_migrations');
-    assert.equal(ledger.rows[0].n,52);
+    assert.equal(ledger.rows[0].n,53);
     const rows=await db.query(`
       SELECT c.relname AS table_name,c.relrowsecurity AS rls,
         c.relforcerowsecurity AS force_rls,
@@ -112,10 +112,34 @@ try{
     const appBilling=await db.query("SELECT has_table_privilege('ozzyl_app',"+
       "'public.invoices','SELECT') AS allowed");
     assert.equal(appBilling.rows[0].allowed,true);
+    const group=await db.query(`SELECT rolcanlogin,rolinherit,rolsuper,
+        rolbypassrls,rolcreaterole,rolcreatedb
+      FROM pg_roles WHERE rolname='ozzyl_dealer_platform'`);
+    const g=group.rows[0];
+    const policies=await db.query(`SELECT count(*)::int AS n FROM pg_policies
+      WHERE schemaname='public' AND policyname='cp84_platform_control_only'`);
+    const grants=await db.query(`SELECT
+      pg_has_role('ozzyl_app','ozzyl_dealer_platform','MEMBER') AS app_member,
+      has_table_privilege('ozzyl_dealer_platform','public.dealers','SELECT') AS dealer_read,
+      has_table_privilege('ozzyl_dealer_platform','public.invoices','SELECT') AS invoice_read,
+      has_column_privilege('ozzyl_dealer_platform','public.users','id','SELECT') AS identity_id_read,
+      has_column_privilege('ozzyl_dealer_platform','public.users','password_hash','SELECT') AS password_read,
+      has_table_privilege('ozzyl_dealer_platform','public.sessions','SELECT') AS session_read`);
+    const gp=grants.rows[0];
+    const platformSafe=!!g&&!g.rolcanlogin&&!g.rolsuper&&!g.rolbypassrls&&
+      !g.rolcreaterole&&!g.rolcreatedb&&!g.rolinherit&&
+      policies.rows[0].n===13&&!gp.app_member&&gp.dealer_read&&
+      !gp.invoice_read&&gp.identity_id_read&&!gp.password_read&&!gp.session_read;
     Object.assign(reports,{
-      status:exposed.length||shopMissing.length?
+      platformGroupSafe:platformSafe,platformPolicyCount:policies.rows[0].n,
+      appIsPlatformMember:gp.app_member,platformCanReadPOSInvoices:gp.invoice_read,
+      platformCanReadPasswordHash:gp.password_read,
+      platformCanReadSessions:gp.session_read
+    });
+    Object.assign(reports,{
+      status:exposed.length||shopMissing.length||!platformSafe?
         'G11_MAIN055_DB_ISOLATION_HOLD':'G11_MAIN055_DB_ISOLATION_PASS',
-      postgres18:true,immutableMigrationCount:52,replaySkipped:52,
+      postgres18:true,immutableMigrationCount:53,replaySkipped:53,
       dealerFiles:14,dealerTables:tableNames.length,
       dealerWithDirectPosGrant:exposed.map(x=>x.table_name),
       shopScopedTables:rows.rows.filter(x=>x.has_shop_id).length,
