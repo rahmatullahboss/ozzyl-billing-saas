@@ -11,6 +11,7 @@ import {
 } from './dealer-admin-api.js';
 import {takaToMinor,minorToTaka,pdfTermsDigest} from './dealer-contract-draft.js';
 import './dealer-admin.css';
+import {useLanguage,getStoredLanguage,translate,type TranslationKey} from '../i18n.js';
 const ManualEvidenceAdminPanel=React.lazy(async()=>({
   default:(await import('./ManualEvidenceAdminPanel.js')).ManualEvidenceAdminPanel
 }));
@@ -60,11 +61,11 @@ type MutationPayload={reason:string;userId?:string;displayName?:string;legalName
 type MutationResult={dealerId?:string;applicationId?:string;status?:string;userId?:string;
   grantId?:string;territoryId?:string;contractId?:string;version?:number};
 type Guard=ReturnType<typeof createCommandGuard<MutationPayload,MutationResult>>;
-const bn=(value:number)=>new Intl.NumberFormat('bn-BD').format(value);
+const bn=(value:number)=>new Intl.NumberFormat(getStoredLanguage()==='bn'?'bn-BD':'en-BD').format(value);
 const date=(value?:string|null)=>{
   if(!value)return '—';
   const dt=new Date(value);
-  return Number.isNaN(dt.getTime())?'—':dt.toLocaleDateString('bn-BD',
+  return Number.isNaN(dt.getTime())?'—':dt.toLocaleDateString(getStoredLanguage()==='bn'?'bn-BD':'en-BD',
     {timeZone:'Asia/Dhaka',day:'numeric',month:'short',year:'numeric'});
 };
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -74,31 +75,35 @@ const localDateInput=(iso:string)=>{
   return new Date(dateValue.getTime()-dateValue.getTimezoneOffset()*60000)
     .toISOString().slice(0,16);
 };
-const statusNames:Record<string,string>={
-  PENDING:'অপেক্ষমাণ',ACTIVE:'সক্রিয়',SUSPENDED:'স্থগিত',APPROVED:'অনুমোদিত',
-  REJECTED:'প্রত্যাখ্যাত',DRAFT:'খসড়া',SIGNED:'স্বাক্ষরিত'
+const statusKeys:Record<string,TranslationKey>={
+  PENDING:'dealerAdmin.pending',ACTIVE:'dealerAdmin.active',SUSPENDED:'dealerAdmin.suspended',APPROVED:'dealerAdmin.approved',
+  REJECTED:'dealerAdmin.rejected',DRAFT:'dealerAdmin.draft',SIGNED:'dealerAdmin.signed'
 };
 function Status({value}:{value:string}){
-  return <span className={'od-status od-status-'+value.toLowerCase()}>{statusNames[value]??'অজানা'}</span>;
+  const {t}=useLanguage();
+  return <span className={'od-status od-status-'+value.toLowerCase()}>{t(statusKeys[value]??'dealerAdmin.unknown')}</span>;
 }
 function Unavailable({children}:{children:React.ReactNode}){
   return <p className="od-unavailable"><ShieldAlert size={16} aria-hidden="true"/>{children}</p>;
 }
 function ErrorNotice({message,onRetry}:{message:string;onRetry?:()=>void}){
+  const {t}=useLanguage();
   return <div role="alert" className="od-error"><AlertCircle size={18} aria-hidden="true"/>
-    <span>{message}</span>{onRetry&&<button type="button" className="od-secondary" onClick={onRetry}>আবার চেষ্টা করুন</button>}</div>;
+    <span>{message}</span>{onRetry&&<button type="button" className="od-secondary" onClick={onRetry}>{t('dealerAdmin.retry')}</button>}</div>;
 }
 function Empty({children}:{children:React.ReactNode}){
   return <p className="od-empty">{children}</p>;
 }
 function Metric({label,value,source}:{label:string;value:number|null;source:string}){
+  const {t}=useLanguage();
   return <article className="od-metric">
-    <span>{label}</span><strong>{value===null?'তথ্য নেই':bn(value)}</strong><small>{source}</small>
+    <span>{label}</span><strong>{value===null?t('dealerAdmin.noData'):bn(value)}</strong><small>{source}</small>
   </article>;
 }
 type ActionDialog={kind:Operation;id:string;name:string};
 function tabLabel(tab:Tab){
-  return ({overview:'সারসংক্ষেপ',dealers:'ডিলার তালিকা',applications:'আবেদন',operations:'এলাকা ও হিসাব'})[tab];
+  const key=({overview:'dealerAdmin.overview',dealers:'dealerAdmin.dealers',applications:'dealerAdmin.applications',operations:'dealerAdmin.operations'} as const)[tab];
+  return translate(key,getStoredLanguage());
 }
 function getError(e:unknown){return e instanceof Error?e.message:'সার্ভারের উত্তর যাচাই করা যায়নি।';}
 
@@ -131,6 +136,7 @@ type DashboardProps={
 export function DealerAdminDashboard({
   authorized=false,sessionScope,enableWrites=false,allowPrivateContracts=false,onUnresolvedChange
 }:DashboardProps){
+  const {t}=useLanguage();
   const recoveryRef=useRef<RecoveryRecord|null>(null);
   const [,setRecoveryVersion]=useState(0);
   const notifyRecovery=()=>{
@@ -148,9 +154,9 @@ export function DealerAdminDashboard({
     return ()=>window.removeEventListener('beforeunload',warn);
   },[]);
   const verified=authorized&&typeof sessionScope==='string'&&sessionScope.trim().length>=12;
-  if(!verified)return <section className="od-root" aria-label="ডিলার পরিচালনা">
-    <ErrorNotice message="যাচাইকৃত Super Admin session scope নেই বা অনুমতি বাতিল হয়েছে। পুরোনো ডিলার তথ্য দেখানো হচ্ছে না।"/>
-    {recoveryRef.current&&<Unavailable>আগের পরিবর্তনের ফল অনিশ্চিত। পুনরায় অনুমতি পাওয়া পর্যন্ত নতুন পরিবর্তন করা যাবে না; reload করলে in-memory requestKey হারাবে।</Unavailable>}
+  if(!verified)return <section className="od-root" aria-label={t('dealerAdmin.title')}>
+    <ErrorNotice message={t('dealerAdmin.missingScope')}/>
+    {recoveryRef.current&&<Unavailable>{t('dealerAdmin.unresolvedScope')}</Unavailable>}
   </section>;
   return <ScopedDealerAdminDashboard
     key={JSON.stringify([sessionScope,enableWrites,allowPrivateContracts])}
@@ -165,6 +171,7 @@ function ScopedDealerAdminDashboard({
   sessionScope:string;recoveryRef:React.RefObject<RecoveryRecord|null>;
   notifyRecovery:()=>void;
 }){
+  const {t}=useLanguage();
   const [tab,setTab]=useState<Tab>('overview');
   const [refreshToken,setRefreshToken]=useState(0);
   const [denied,setDenied]=useState(false);
@@ -594,33 +601,32 @@ function ScopedDealerAdminDashboard({
     setSelectedId(id);setContracts(null);setContractHasNext(false);
   }
 
-  if(!authorized||denied)return <section className="od-root" aria-label="ডিলার পরিচালনা">
-    <ErrorNotice message={denied?'প্ল্যাটফর্ম অ্যাডমিন অনুমতি প্রত্যাখ্যাত বা সেশন বাতিল হয়েছে। নতুন লগইন প্রয়োজন।':
-      'বিদ্যমান Super Admin সেশন যাচাই ছাড়া ডিলার পরিচালনা দেখানো যাবে না।'}/>
+  if(!authorized||denied)return <section className="od-root" aria-label={t('dealerAdmin.title')}>
+    <ErrorNotice message={t(denied?'dealerAdmin.denied':'dealerAdmin.sessionUnverified')}/>
   </section>;
 
-  return <section className="od-root" aria-label="ডিলার পরিচালনা">
+  return <section className="od-root" aria-label={t('dealerAdmin.title')}>
     <header className="od-header">
       <div><div className="od-kicker"><Handshake size={17} aria-hidden="true"/> Ozzyl Billing · Platform Admin</div>
-        <h1>ডিলার পরিচালনা</h1>
-        <p>শুধু অনুমোদিত প্ল্যাটফর্ম ডিলার রেকর্ড; দোকানের POS বিক্রয় বা গ্রাহক তথ্য নয়।</p></div>
+        <h1>{t('dealerAdmin.title')}</h1>
+        <p>{t('dealerAdmin.desc')}</p></div>
       <button type="button" className="od-secondary" onClick={reload} disabled={pendingBusy}>
-        <RefreshCw size={16} aria-hidden="true"/> রিফ্রেশ</button>
+        <RefreshCw size={16} aria-hidden="true"/> {t('dealerAdmin.refresh')}</button>
     </header>
     {!enableWrites&&<div className="od-notice" role="status">
       <ShieldCheck size={18} aria-hidden="true"/>
-      নিরাপত্তা যাচাই ও A00 activation না হওয়া পর্যন্ত পরিবর্তনের সব বাটন নিষ্ক্রিয়।
+      {t('dealerAdmin.writesDisabled')}
     </div>}
     {notice&&<div role="status" className="od-success"><CheckCircle2 size={18}/>{notice}</div>}
     {unresolved&&<div role="alert" className="od-warning od-recovery">
       <ShieldAlert size={19} aria-hidden="true"/>
       <span>{scopedPending
-        ? 'আগের পরিবর্তনের ফল নিশ্চিত নয়। নতুন পরিবর্তন বন্ধ। একই requestKey স্মৃতিতে অক্ষত আছে; reload/নেভিগেশনের আগে মূল অবস্থা যাচাই করুন।'
-        : 'অন্য session বা permission revision-এ অনিশ্চিত পরিবর্তন আছে। পুরোনো requestKey নতুন অনুমতিতে চালানো যাবে না; মূল অবস্থা স্বাধীনভাবে যাচাই করতে হবে।'}</span>
+        ? t('dealerAdmin.unresolvedOwn')
+        : t('dealerAdmin.unresolvedOther')}</span>
       {scopedPending&&enableWrites&&!denied&&<button type="button" className="od-secondary"
-        onClick={reopenOriginal}>আগের অনুরোধ পুনরুদ্ধার</button>}
+        onClick={reopenOriginal}>{t('dealerAdmin.recover')}</button>}
     </div>}
-    <div className="od-tabs" role="group" aria-label="ডিলার মেনু">
+    <div className="od-tabs" role="group" aria-label={t('dealerAdmin.tabMenu')}>
       {(['overview','dealers','applications','operations'] as const).map(t=>
         <button type="button" key={t} className={tab===t?'od-tab od-tab-current':'od-tab'}
           aria-pressed={tab===t} onClick={()=>{setTab(t);setSelectedId(null);setNotice('');}}>
@@ -629,19 +635,19 @@ function ScopedDealerAdminDashboard({
           {tabLabel(t)}</button>)}
     </div>
 
-    {tab==='overview'&&<section aria-label="ডিলার সারসংক্ষেপ" className="od-section">
-      <div className="od-section-heading"><h2>বর্তমান রেকর্ড</h2><p>সার্ভারের Global dealer control-plane থেকে গণনা; live response না এলে সংখ্যা দেখানো হয় না।</p></div>
+    {tab==='overview'&&<section aria-label={t('dealerAdmin.summaryRegion')} className="od-section">
+      <div className="od-section-heading"><h2>{t('dealerAdmin.currentRecords')}</h2><p>{t('dealerAdmin.metricNote')}</p></div>
       {overviewError&&<ErrorNotice message={overviewError} onRetry={reload}/>}
-      {overviewBusy&&<p role="status">সারসংক্ষেপ লোড হচ্ছে…</p>}
+      {overviewBusy&&<p role="status">{t('dealerAdmin.loading')}</p>}
       <div className="od-metrics">
-        <Metric label="নিবন্ধিত ডিলার (মোট)" value={null} source="মোট গণনার API এখনো নেই"/>
-        <Metric label="সক্রিয় ডিলার" value={overview?.active_dealers??null} source="dealer-analytics · বর্তমান ACTIVE"/>
-        <Metric label="যুক্ত দোকান" value={overview?.attributed_shops??null} source="dealer-analytics · এই মুহূর্তে কার্যকর attribution"/>
-        <Metric label="জমা দেওয়া লিড" value={overview?.submitted_leads??null} source="dealer-analytics · সর্বকাল, conversion নয়"/>
-        <Metric label="মোট আবেদন" value={null} source="আবেদন তালিকায় মোট count API নেই"/>
-        <Metric label="যাচাইকৃত পেইড দোকান" value={null} source="স্বাধীন SaaS collection যাচাই হয়নি"/>
+        <Metric label={t('dealerAdmin.totalDealers')} value={null} source={t('dealerAdmin.totalNotAvailable')}/>
+        <Metric label={t('dealerAdmin.activeDealers')} value={overview?.active_dealers??null} source={t('dealerAdmin.activeSource')}/>
+        <Metric label={t('dealerAdmin.shops')} value={overview?.attributed_shops??null} source={t('dealerAdmin.shopsSource')}/>
+        <Metric label={t('dealerAdmin.leads')} value={overview?.submitted_leads??null} source={t('dealerAdmin.leadsSource')}/>
+        <Metric label={t('dealerAdmin.totalApplications')} value={null} source={t('dealerAdmin.applicationSource')}/>
+        <Metric label={t('dealerAdmin.paidShops')} value={null} source={t('dealerAdmin.paidSource')}/>
       </div>
-      <Unavailable>সংগ্রহ, কমিশন, বকেয়া বা payout-এর নির্ভরযোগ্য আর্থিক তথ্য নেই। শূন্য টাকা দেখানো অর্থ প্রমাণ নয়।</Unavailable>
+      <Unavailable>{t('dealerAdmin.financeUnavailable')}</Unavailable>
     </section>}
 
     {tab==='dealers'&&<section aria-label="ডিলার তালিকা" className="od-section">
