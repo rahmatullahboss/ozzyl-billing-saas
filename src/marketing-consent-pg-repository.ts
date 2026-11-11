@@ -1,4 +1,5 @@
 import {scopedTx} from './db.js';
+import {scopedAuthenticatedConsentTx} from './consent-writer-db.js';
 import {MarketingConsentError, type MarketingActor, type MarketingScope,
   type MarketingConsentEvent, type MarketingConsentTimeline} from
   '../shared/marketing-consent-contract.js';
@@ -29,28 +30,22 @@ function mapped(row:ConsentEventRow):MarketingConsentEvent{
 }
 const scopeParams=(scope:MarketingScope)=>
   [scope.shopId,scope.customerId,scope.channel,scope.purpose] as const;
-/** Candidate 060 containment. Keep this separate from the old write path
- * so the previously reviewed adapter type contract remains intact. */
-function rejectUnavailableConsentWriter(mode:'READ'|'SERIALIZED_WRITE'):void{
-  if(mode==='SERIALIZED_WRITE')
-    throw new MarketingConsentError(503,'CONSENT_WRITER_NOT_READY',
-      'সম্মতি সংরক্ষণ সাময়িকভাবে বন্ধ; নিরাপদ পরিচয় যাচাই চালু হয়নি');
-}
+/** 060 keeps the generic SQL role read-only; 063 is the separate
+ * session-bound credential for approved Owner-authenticated writes. */
 
 export function createPgMarketingConsentRepository():MarketingConsentRepository{
   return {
-    withScopeTransaction:async(scope,actor,mode,work)=>{
+    withScopeTransaction:async(scope,actor,mode,work,proof)=>{
       // Direct verified-customer authentication/unsubscribe transport is NOT
       // installed. Reject it until an independently verified identity route
       // is implemented; owner-recorded affirmative actions are supported.
       if(actor.kind!=='SHOP_OWNER')
         throw new MarketingConsentError(403,'CUSTOMER_VERIFICATION_NOT_READY',
           'গ্রাহকের সরাসরি পরিচয় যাচাই এখনো সক্রিয় নয়');
-      // 054/059 accept caller-forged Owner UUIDs under the shared SQL role.
-      // Until an independently privileged session-bound writer is certified,
-      // fail closed BEFORE any row lock/INSERT. Reads remain available.
-      rejectUnavailableConsentWriter(mode);
-      return scopedTx(scope.shopId,async(tx:PoolClient)=>{
+      if(mode==='SERIALIZED_WRITE'&&!proof?.sessionTokenHash)
+        throw new MarketingConsentError(503,'CONSENT_WRITER_NOT_READY',
+          'সম্মতি সংরক্ষণে যাচাইকৃত লগইন সেশন প্রয়োজন');
+      const run=async(tx:PoolClient)=>{
         const customer=await tx.query<{active:boolean}>(
           'SELECT active FROM customers WHERE shop_id=$1 AND id=$2'+
           (mode==='SERIALIZED_WRITE'?' FOR UPDATE':''),
@@ -134,7 +129,11 @@ export function createPgMarketingConsentRepository():MarketingConsentRepository{
           }
         };
         return work(adapter);
-      },mode==='READ'?{isolation:'REPEATABLE READ',readOnly:true}:{});
+      };
+      if(mode==='SERIALIZED_WRITE')
+        return scopedAuthenticatedConsentTx(scope.shopId,actor.id,
+          proof!.sessionTokenHash,run);
+      return scopedTx(scope.shopId,run,{isolation:'REPEATABLE READ',readOnly:true});
     }
   };
 }
