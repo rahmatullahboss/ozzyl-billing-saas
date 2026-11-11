@@ -1,0 +1,211 @@
+/**
+ * CP86 authority-row-lock port onto canonical 054 schema, PG18 only.
+ * Every test has a fresh loopback database. No production mutations.
+ * This verifies exact expected lock-denial, actual marketing consent adapter
+ * and direct-SQL trigger; DOES NOT activate an SMS/email sender.
+ */
+import {randomUUID,randomBytes} from 'node:crypto';
+import {spawnSync} from 'node:child_process';
+import pg from 'pg';
+import {config} from '../src/config.js';
+import {MIGRATION_FILES} from '../src/migration-manifest.js';
+const ownerUrl=new URL(config.ownerUrl),appUrl=new URL(config.databaseUrl);
+if(config.production||process.env.NODE_ENV==='production'||
+  ownerUrl.hostname!=='127.0.0.1'||appUrl.hostname!=='127.0.0.1'||
+  ownerUrl.port!=='55492'||appUrl.port!=='55492'||
+  ownerUrl.username!=='ozzyl_owner'||appUrl.username!=='ozzyl_app'||
+  ownerUrl.pathname!=='/ozzyl_billing'||appUrl.pathname!=='/ozzyl_billing'||
+  MIGRATION_FILES.length!==55||
+  MIGRATION_FILES.at(-1)!=='059_marketing_consent_authority_row_locks.sql')
+    throw Error('REFUSE_NON_DISPOSABLE_OR_STALE_CONSENT_MANIFEST');
+const suffix=randomBytes(8).toString('hex');
+const dbName='ozzyl_cp86_059_'+suffix,ownerId=randomUUID(),customerId=randomUUID();
+const shopId=randomUUID();
+const adminUrl=new URL(ownerUrl);adminUrl.pathname='/postgres';
+const testOwnerUrl=new URL(ownerUrl);testOwnerUrl.pathname='/'+dbName;
+const testAppUrl=new URL(appUrl);testAppUrl.pathname='/'+dbName;
+const env={...process.env,NODE_ENV:'test',
+  DATABASE_OWNER_URL:testOwnerUrl.toString(),
+  DATABASE_URL:testAppUrl.toString(),DATABASE_APP_PASSWORD:config.appPassword};
+const admin=new pg.Client({connectionString:adminUrl.toString()});
+let created=false,owner,appTx,appPool;
+const migrate=()=>{
+  const r=spawnSync('npm',['run','db:migrate'],{
+    cwd:process.cwd(),env,encoding:'utf8',timeout:120000,maxBuffer:3*1024*1024
+  });
+  if(r.error||r.status!==0)
+    throw Error('MIGRATION_FAIL '+String(r.error?.message||r.stderr).slice(-1800));
+  const match=String(r.stdout).match(/\{"status":"MIGRATION_PASS"[^\n]+/);
+  if(!match)throw Error('MIGRATION_PASS_MARKER_MISSING');
+  return JSON.parse(match[0]);
+};
+async function denied(action,code,label){
+  let received=null;
+  try{await action();}catch(e){received=e.code??e.statusCode;}
+  if(received!==code)
+    throw Error(label+'_EXPECTED_'+code+'_GOT_'+String(received));
+}
+const eventArgs=(decision,revision)=>[
+  shopId,customerId,'SMS','PROMOTIONAL_OFFERS',revision,
+  randomUUID(),'b'.repeat(64),decision,'SHOP_OWNER',ownerId,
+  'OWNER_RECORDED_AFFIRMATION','2026-11-01-v1',
+  'This is a synthetic QA consent notice for testing only.'
+];
+const directInsert=`
+  INSERT INTO marketing_consent_events
+  (shop_id,customer_id,channel,purpose,revision,command_id,
+   request_fingerprint,decision,actor_kind,actor_id,source,notice_version,notice_text)
+  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`;
+
+try{
+  await admin.connect();
+  await admin.query('CREATE DATABASE "'+dbName+'"');created=true;
+  owner=new pg.Client({connectionString:testOwnerUrl.toString()});
+  await owner.connect();
+  const ver=(await owner.query("SELECT current_setting('server_version_num')::int AS n")).rows[0].n;
+  if(ver<180000||ver>=190000)throw Error('POSTGRESQL_18_REQUIRED');
+  const first=migrate(),second=migrate();
+  if(first.applied!==55||second.applied!==0||second.skipped!==55)
+    throw Error('55_MIGRATION_REPLAY_MISMATCH');
+  const cols=(await owner.query(`
+    SELECT column_name FROM information_schema.columns
+    WHERE table_schema='public' AND table_name='marketing_consent_events'`))
+    .rows.map(v=>v.column_name);
+  if(!cols.includes('id')||!cols.includes('verification_ref')||
+     cols.includes('event_id')||cols.includes('verification_evidence_hash'))
+    throw Error('CANONICAL_054_SCHEMA_WAS_REPLACED');
+
+  await owner.query(`
+    INSERT INTO users(id,email,display_name,password_hash,email_verified_at)
+    VALUES ($1,$2,'Consent QA Owner','synthetic',now())`,
+    [ownerId,'cp86-lock-owner-'+suffix+'@example.invalid']);
+  await owner.query(`
+    INSERT INTO shops(id,slug,name,owner_user_id,active_until)
+    VALUES ($1,$2,'Consent QA',$3,now()+interval '90 days')`,
+    [shopId,'cp86-lock-'+suffix,ownerId]);
+  await owner.query(`
+    INSERT INTO memberships(shop_id,user_id,role,active)
+    VALUES ($1,$2,'OWNER',true)`,[shopId,ownerId]);
+  await owner.query(`
+    INSERT INTO customers(id,shop_id,name,phone,active)
+    VALUES ($1,$2,'Consent QA Customer','+8801712345678',true)`,
+    [customerId,shopId]);
+
+  // Exercise the actual PG repository and consent policy, not only a raw
+  // helper SQL function. Keep this source runtime import after retargeting.
+  config.ownerUrl=testOwnerUrl.toString();
+  config.databaseUrl=testAppUrl.toString();
+  const {createPgMarketingConsentRepository}=await import('../src/marketing-consent-pg-repository.js');
+  const {commandMarketingConsent}=await import('../src/marketing-consent-core.js');
+  const {MARKETING_NOTICE_VERSION}=await import('../shared/marketing-consent-contract.js');
+  appPool=(await import('../src/db.js')).pool;
+  const scope={shopId,customerId,channel:'SMS',purpose:'PROMOTIONAL_OFFERS'};
+  const actor={kind:'SHOP_OWNER',id:ownerId};
+  const added=await commandMarketingConsent(createPgMarketingConsentRepository(),{
+    scope,commandId:randomUUID(),decision:'OPT_IN',affirmative:true,
+    expectedRevision:null,noticeVersion:MARKETING_NOTICE_VERSION
+  },actor);
+  if(!added.eligible||added.revision!=='1')
+    throw Error('REAL_CONSENT_PG_ADAPTER_WRITE_FAILED');
+
+  appTx=new pg.Client({connectionString:testAppUrl.toString()});
+  await appTx.connect();
+  // Revoke cannot overtake a consent INSERT and commit out of order.
+  await appTx.query('BEGIN');
+  await appTx.query("SELECT set_config('app.shop_id',$1,true)",[shopId]);
+  await appTx.query(directInsert,eventArgs('REVOKE',2));
+  await owner.query('BEGIN');
+  await owner.query("SET LOCAL lock_timeout='220ms'");
+  await denied(()=>owner.query(
+    "UPDATE memberships SET active=false WHERE shop_id=$1 AND user_id=$2",
+    [shopId,ownerId]),'55P03','MEMBERSHIP_REVOKE_BLOCKED_BY_CONSENT');
+  await owner.query('ROLLBACK');
+  await appTx.query('COMMIT');
+  await owner.query("UPDATE memberships SET active=false WHERE shop_id=$1 AND user_id=$2",
+    [shopId,ownerId]);
+
+  await appTx.query('BEGIN');
+  await appTx.query("SELECT set_config('app.shop_id',$1,true)",[shopId]);
+  await denied(()=>appTx.query(directInsert,eventArgs('OPT_IN',3)),
+    '42501','REVOKED_OWNER_CANNOT_OPT_IN');
+  await appTx.query('ROLLBACK');
+  await owner.query(
+    "UPDATE memberships SET active=true WHERE shop_id=$1 AND user_id=$2",
+    [shopId,ownerId]);
+
+  // Archival likewise cannot overtake a current consent action.
+  await appTx.query('BEGIN');
+  await appTx.query("SELECT set_config('app.shop_id',$1,true)",[shopId]);
+  await appTx.query(directInsert,eventArgs('REVOKE',3));
+  await owner.query('BEGIN');
+  await owner.query("SET LOCAL lock_timeout='220ms'");
+  await denied(()=>owner.query(
+    "UPDATE customers SET active=false WHERE id=$1 AND shop_id=$2",
+    [customerId,shopId]),'55P03','ARCHIVE_BLOCKED_BY_CONSENT');
+  await owner.query('ROLLBACK');
+  await appTx.query('COMMIT');
+  await owner.query(
+    "UPDATE customers SET active=false WHERE id=$1 AND shop_id=$2",
+    [customerId,shopId]);
+
+  await appTx.query('BEGIN');
+  await appTx.query("SELECT set_config('app.shop_id',$1,true)",[shopId]);
+  await denied(()=>appTx.query(directInsert,eventArgs('OPT_IN',4)),
+    '23514','ARCHIVED_CUSTOMER_CANNOT_OPT_IN');
+  await appTx.query('ROLLBACK');
+
+  await appTx.query('BEGIN');
+  await appTx.query("SELECT set_config('app.shop_id',$1,true)",[shopId]);
+  await denied(()=>appTx.query(`
+    INSERT INTO marketing_consent_events (
+      shop_id,customer_id,channel,purpose,revision,command_id,
+      request_fingerprint,decision,actor_kind,actor_id,
+      verification_ref,source,notice_version,notice_text
+    ) VALUES ($1,$2,'SMS','PROMOTIONAL_OFFERS',4,$3,
+      $4,'UNSUBSCRIBE','VERIFIED_CUSTOMER',$2,$5,
+      'VERIFIED_CUSTOMER_ACTION','2026-11-01-v1',
+      'This is an untrusted synthetic verification claim.')`,
+      [shopId,customerId,randomUUID(),'f'.repeat(64),'fake-verification-reference']),
+    '42501','FORGED_VERIFIED_CUSTOMER_BLOCKED');
+  await appTx.query('ROLLBACK');
+
+  await appTx.query('BEGIN');
+  await appTx.query("SELECT set_config('app.shop_id',$1,true)",[shopId]);
+  await appTx.query(directInsert,eventArgs('REVOKE',4));
+  await appTx.query('COMMIT');
+
+  const count=await owner.query(
+    "SELECT count(*)::int AS n,max(revision)::int AS rev FROM marketing_consent_events");
+  if(count.rows[0].n!==4||count.rows[0].rev!==4)
+    throw Error('CONSENT_HISTORY_REWRITE_OR_GAP');
+  console.log(JSON.stringify({
+    status:'A00_CP86_CANONICAL_059_PG18_PASS',pg18:true,
+    migrationsApplied:55,migrationsReplayed:55,
+    canonicalIdAndVerificationRefPreserved:true,
+    realPgConsentOptInPassed:true,
+    membershipRevokeConcurrentBlocked:true,
+    archivedCustomerConcurrentBlocked:true,
+    revokedOwnerOptInDenied:true,archivedCustomerOptInDenied:true,
+    forgedVerifiedCustomerDenied:true,
+    immutableConsentEvents:4,
+    outboundMessages:0,productionDatabaseMutated:false
+  }));
+}catch(e){
+  console.error(JSON.stringify({
+    status:'A00_CP86_CANONICAL_059_PG18_FAIL',
+    error:String(e).slice(0,1450),productionDatabaseMutated:false
+  }));
+  process.exitCode=1;
+}finally{
+  if(appPool)await appPool.end().catch(e=>{
+    console.error('APP_POOL_CLEANUP_ERROR '+String(e));process.exitCode=1;
+  });
+  if(appTx)await appTx.end().catch(()=>undefined);
+  if(owner)await owner.end().catch(()=>undefined);
+  if(created){
+    try{await admin.query('DROP DATABASE "'+dbName+'" WITH (FORCE)');
+      console.log('QA_CONSENT_DATABASE_DROPPED');}
+    catch(e){console.error('QA_CONSENT_DB_CLEANUP_FAILED '+String(e));process.exitCode=1;}
+  }
+  await admin.end().catch(()=>undefined);
+}
