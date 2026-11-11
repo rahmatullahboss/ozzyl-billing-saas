@@ -8,6 +8,7 @@ import './stock-labels.css';
 import {formatStockQuantity} from '../shared/quantity-units.js';
 import {createProductLabelsPdf} from '../src/label-pdf.js';
 import {useLanguage} from './i18n.js';
+import {androidFileExportAvailable,shareAndroidLabelPdf} from './native-file-export.js';
 
 type Item=LabelProduct&{active:boolean;unitCode?:string};
 type Preferences=LabelOptions;
@@ -76,6 +77,11 @@ export function StockLabels({shopId,products,onClose}:{shopId:string;products:It
     let target:Window|null=null;
     try{
       if(!generate())return;
+      if(androidFileExportAvailable()){
+        await shareAndroidLabelPdf(await createProductLabelsPdf(queue,opts),count);
+        setNotice('Android PDF Share Menu খোলা হয়েছে। 38 mm কাগজের মাপ মিলিয়ে প্রিন্ট করুন।');
+        return;
+      }
       // Open synchronously on the click; otherwise browsers block a PDF tab
       // after the asynchronous Bangla text rasterization completes.
       target=window.open('','_blank');
@@ -98,6 +104,11 @@ export function StockLabels({shopId,products,onClose}:{shopId:string;products:It
     try{
       if(!generate())return;
       const pdf=await createProductLabelsPdf(queue,opts);
+      if(androidFileExportAvailable()){
+        await shareAndroidLabelPdf(Uint8Array.from(pdf),count);
+        setNotice('Android PDF Save/Share Menu খোলা হয়েছে।');
+        return;
+      }
       const url=URL.createObjectURL(new Blob([Uint8Array.from(pdf).buffer],{type:'application/pdf'}));
       const anchor=document.createElement('a');
       anchor.href=url;anchor.download='ozzyl-vector-labels-'+count+'.pdf';anchor.click();

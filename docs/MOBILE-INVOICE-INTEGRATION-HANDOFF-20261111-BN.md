@@ -1,5 +1,7 @@
 # A00 Handoff — One Ozzyl Billing Web + Android / Global Invoice Maker
-Date: 2026-11-11 | Status: **SPECIFICATION INTEGRATION ONLY**
+Date: 2026-11-11 | Status: **INVOICE MAKER SPECIFICATION ONLY; ANDROID ALREADY IN MAIN**
+
+> **Current-source correction:** The `20f8bcc` Android branch cited below is historical. Capacitor Android code and scanner were integrated into `main` at `1c9997e`; do **not** create or merge a second Android app. Follow the [reuse-first/update runbook](mobile/WEB-ANDROID-SHARED-CODEBASE-UPDATE-REUSE-RUNBOOK-20261111-BN.md) for all future modules. The standalone global Invoice Maker remains a separately scoped **proposal**, not evidence of implemented Free/Pro functionality. Existing A00/module ownership and non-duplication restrictions still apply.
 
 ## Current source identities (do not confuse)
 - Existing public app source: `main` in rahmatullahboss/ozzyl-billing-saas. Web is Fastify + React/Vite + PostgreSQL. No Flutter migration.

@@ -11,6 +11,8 @@ import './billing-mobile.css';
 import './walkin-checkout.css';
 import './pos-held-drafts.css';
 import {CustomerPicker} from './CustomerPicker.js';
+import {NativeCameraScanner,androidCameraScannerAvailable} from './NativeCameraScanner.js';
+import type {NativeSelection} from './retail/native-scanner-cart.js';
 import type {CustomerDraft} from './customer-api.js';
 import {useLanguage} from './i18n.js';
 
@@ -55,6 +57,7 @@ export type BillingWorkspaceProps={
   onChangeScan:(value:string)=>void;
   onScan:()=>void;
   onScanCode:(code:string)=>void;
+  onScanBatch:(items:NativeSelection[])=>void;
   onSubmit:()=>void;
   onAdvanced:()=>void;
   onReset:()=>void;
@@ -116,13 +119,15 @@ function BillingItem({row,index,count,locked,products,onChangeRow,onChooseProduc
 
 export function BillingWorkspace({
   shopId,customer,onChangeCustomer,walkInAllowed,walkIn,onChangeWalkIn,rows,products,total,netTotal,discountMode,discountValue,discountMinor,discountError,onDiscountMode,onDiscountValue,method,taxEnabled=false,scanValue,scanBusy,busy,locked:requestLocked,postedBillNumber,heldCarts=[],onHold,onResumeHeld,onDiscardHeld,subscriptionBlocked,onChangeRow,onChooseProduct,
-  onAddRow,onRemoveRow,onQuickAdd,onQuickAddProduct,onChangeMethod,onChangeScan,onScan,onScanCode,onSubmit,onAdvanced,onReset
+  onAddRow,onRemoveRow,onQuickAdd,onQuickAddProduct,onChangeMethod,onChangeScan,onScan,onScanCode,onScanBatch,onSubmit,onAdvanced,onReset
 }:BillingWorkspaceProps){
   const {t,language,number}=useLanguage();
   const locked=requestLocked||subscriptionBlocked||!!postedBillNumber;
   const [query,setQuery]=useState('');
   const [lookup,setLookup]=useState<{key:string;products:ShopProduct[];failed:boolean}|null>(null);
   const [mobileLookupMode,setMobileLookupMode]=useState<'search'|'scan'>('search');
+  const [nativeScanOpenSignal,setNativeScanOpenSignal]=useState(0);
+  const nativeCamera=androidCameraScannerAvailable();
   const scanFieldRef=useRef<HTMLInputElement>(null);
   const searchInputRef=useRef<HTMLInputElement>(null);
   const scanCodeCallback=useRef(onScanCode);
@@ -141,7 +146,8 @@ export function BillingWorkspace({
         event.preventDefault();
         detector.reset();
         if(window.matchMedia('(max-width:680px)').matches)setMobileLookupMode('scan');
-        window.requestAnimationFrame(()=>scanFieldRef.current?.focus({preventScroll:true}));
+        if(nativeCamera)setNativeScanOpenSignal(signal=>signal+1);
+        else window.requestAnimationFrame(()=>scanFieldRef.current?.focus({preventScroll:true}));
         return;
       }
       // Keyboard-wedge data must not leak into customer names, amounts or search fields.
@@ -153,7 +159,7 @@ export function BillingWorkspace({
       if(code){
         event.preventDefault();
         scanCodeCallback.current(code);
-        scanFieldRef.current?.focus({preventScroll:true});
+        if(!nativeCamera)scanFieldRef.current?.focus({preventScroll:true});
       }
     };
     document.addEventListener('keydown',onScannerKey,true);
@@ -166,7 +172,7 @@ export function BillingWorkspace({
   const searchText=query.trim();
   const searchKey=shopId+'|'+searchText.toLocaleLowerCase();
   const serverSearch=searchText.length>=2;
-  useEffect(()=>{if(mobileLookupMode==='scan'&&window.matchMedia('(max-width:680px)').matches)scanFieldRef.current?.focus();},[mobileLookupMode]);
+  useEffect(()=>{if(!nativeCamera&&mobileLookupMode==='scan'&&window.matchMedia('(max-width:680px)').matches)scanFieldRef.current?.focus();},[mobileLookupMode,nativeCamera]);
   useEffect(()=>{
     if(!serverSearch||locked){setLookup(null);return;}
     const controller=new AbortController();
@@ -244,7 +250,7 @@ export function BillingWorkspace({
           </div>
           <div className="pos-mobile-search-tabs" role="group" aria-label={t('bill.lookupMethod')}>
             <button type="button" className={mobileLookupMode==='search'?'selected':''} aria-pressed={mobileLookupMode==='search'} onClick={()=>setMobileLookupMode('search')}><Search size={17}/>{t('bill.searchProducts')}</button>
-            <button type="button" className={mobileLookupMode==='scan'?'selected':''} aria-pressed={mobileLookupMode==='scan'} onClick={()=>setMobileLookupMode('scan')}><Barcode size={17}/>{t('bill.scanBarcode')}</button>
+            <button type="button" className={mobileLookupMode==='scan'?'selected':''} aria-pressed={mobileLookupMode==='scan'} onClick={()=>{setMobileLookupMode('scan');if(nativeCamera)setNativeScanOpenSignal(signal=>signal+1);}}><Barcode size={17}/>{t('bill.scanBarcode')}</button>
           </div>
           <div className={'pos-search-grid mode-'+mobileLookupMode}>
             <label className="pos-search-box"><Search size={18} aria-hidden="true"/>
@@ -253,10 +259,14 @@ export function BillingWorkspace({
             </label>
             <div className="pos-barcode-box">
               <Barcode size={19} aria-hidden="true"/>
-              <input id="scan-product-code" ref={scanFieldRef} aria-label={t('bill.scanBarcode')} placeholder={t('bill.scanPlaceholder')} value={scanValue}
-                disabled={locked} onChange={e=>onChangeScan(e.target.value)}
-                onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();onScan();}}}/>
-              <button type="button" disabled={scanBusy||locked||!scanValue.trim()} onClick={onScan}>{t('bill.add')} <ArrowRight size={14}/></button>
+              {!nativeCamera&&<>
+                <input id="scan-product-code" ref={scanFieldRef} aria-label={t('bill.scanBarcode')} placeholder={t('bill.scanPlaceholder')} value={scanValue}
+                  disabled={locked} onChange={e=>onChangeScan(e.target.value)}
+                  onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();onScan();}}}/>
+                <button type="button" disabled={scanBusy||locked||!scanValue.trim()} onClick={onScan}>{t('bill.add')} <ArrowRight size={14}/></button>
+              </>}
+              {nativeCamera&&<NativeCameraScanner shopId={shopId} disabled={scanBusy||locked}
+                openSignal={nativeScanOpenSignal} onBatchScanned={onScanBatch}/>}
             </div>
           </div>
           <details className="pos-disclosure pos-shortcut-disclosure"><summary>{t('bill.shortcuts')}</summary><PosShortcutHints disabled={locked}/></details>

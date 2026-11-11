@@ -1,5 +1,7 @@
 # Ozzyl Billing — Capacitor Android / Google Play Release Contract
-Date: 2026-11-11 (Asia/Dhaka) | Status: **DOCUMENTED / NOT IMPLEMENTED OR STORE-APPROVED**
+Date: 2026-11-11 (Asia/Dhaka) | Status: **ANDROID SOURCE MERGED / PLAY RELEASE GATES STILL OPEN**
+
+> **Current-source correction (2026-11-11):** This document contains a historical pre-merge snapshot in §0 claiming `main` did not include Android. That claim is superseded: the existing Capacitor implementation, native scanner and QA were merged into GitHub `main` at integration `1c9997e`. **Do not create another Android app or repeat the integration.** See the [canonical shared codebase/reuse/update runbook](mobile/WEB-ANDROID-SHARED-CODEBASE-UPDATE-REUSE-RUNBOOK-20261111-BN.md). The remaining Google Play policy, release and physical hardware acceptance gates here remain mandatory.
 
 ## 0. Decisions and source-of-truth
 - One Ozzyl Billing product: **existing Fastify + PostgreSQL API and React/Vite web frontend**, packaged with Capacitor for Android; iOS is a future target. **Do not migrate to Flutter, create a second invoice application, or rewrite the POS.**

@@ -1,4 +1,6 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
+import {installNativeApiBridge,prepareNativeLaunchRoute} from './native-api-bridge.js';
+import {nativeReportExportAvailable,shareNativeReportCsv} from './native-report-export.js';
 import {createRoot} from 'react-dom/client';
 import {Plus, Receipt, Users, BarChart3, LogOut, Wallet, Printer, Trash2, Shield, ChevronRight, CalendarDays, ShoppingBag, X, RefreshCw, Package, Settings2, LayoutDashboard} from 'lucide-react';
 import {calculateLines,takaToMinor,formatBDT} from '../src/money.js';
@@ -45,6 +47,8 @@ const ReportInsights=React.lazy(async()=>({default:(await import('./ReportInsigh
 const OwnerDashboard=React.lazy(async()=>({default:(await import('./SaaSDashboard.js')).OwnerDashboard}));
 import {BillingWorkspace} from './BillingWorkspace.js';
 import {normalizeProductBarcode} from './retail/barcode-capture.js';
+import {checkNativeScanSelection,mergeNativeScanSelection} from './retail/native-scanner-cart.js';
+import type {NativeSelection,ResolvedSelection} from './retail/native-scanner-cart.js';
 import {appPath,appViewFromPath,canOpenAppView,type AppView} from './retail/app-location.js';
 // Load less-used modules only when their view is opened; ordinary cashier checkout stays eager.
 const ExpenseManagement=React.lazy(async()=>({default:(await import('./ExpenseManagement.js')).ExpenseManagement}));
@@ -161,6 +165,9 @@ function App(){
   const scanFlight=useRef(false);
   const pendingScans=useRef<string[]>([]);
   const shop=session?.shops.find(x=>x.id===shopId)??session?.shops[0];
+  // Guard pending native scanner API responses against shop/tenant switches.
+  const activeScanShopId=useRef<string>('');
+  activeScanShopId.current=shop?.id??'';
   const owner=shop?.role==='OWNER';
   const total=useMemo(()=>{
     try{return calculateLines(rows.map(r=>({description:r.description,quantity:r.quantity,unitPriceMinor:takaToMinor(r.price)}))).totalMinor;}
@@ -404,6 +411,36 @@ function App(){
       }
     }finally{scanFlight.current=false;setScanBusy(false);}
   }
+  async function addNativeScannerBatch(raw:NativeSelection[]){
+    if(!shop||busy||inFlight.current||committedBill||scanFlight.current)return;
+    const shopId=shop.id;
+    scanFlight.current=true;setScanBusy(true);setError('');
+    try{
+      const selections=checkNativeScanSelection(raw);
+      if(!selections.length)return;
+      const productsFromServer:ResolvedSelection[]=[];
+      for(const selection of selections){
+        // Re-fetch authoritative price, availability, tenant and active status.
+        const result=await api<{product:ShopProduct}>(
+          '/shops/'+shopId+'/products/scan/'+encodeURIComponent(selection.barcode));
+        if(activeScanShopId.current!==shopId||inFlight.current||committedBill)
+          throw Error('দোকান বা বিল বদলে গেছে। আবার স্ক্যান করুন।');
+        productsFromServer.push({selection,product:result.product});
+      }
+      // Validate against the newest cart using a single functional update.
+      // On any insufficient stock, the whole batch is kept out.
+      setRows(previous=>{
+        if(activeScanShopId.current!==shopId||inFlight.current||committedBill)return previous;
+        try{return mergeNativeScanSelection(previous,productsFromServer,()=>crypto.randomUUID());}
+        catch(e){setError((e as Error).message);return previous;}
+      });
+      setNotice('স্ক্যান করা পণ্যগুলো বিলে যোগ হয়েছে। পরিমাণ ও মোট টাকা দেখে বিল কনফার্ম করুন।');
+    }catch(e){
+      if(activeScanShopId.current===shopId)setError((e as Error).message);
+    }finally{
+      scanFlight.current=false;setScanBusy(false);
+    }
+  }
   async function submit(){
     if(!shop||busy||committedBill)return;
     if(scanFlight.current){setError(t('app.waitScan'));return;}
@@ -579,13 +616,13 @@ function App(){
           onAddRow={()=>setRows(x=>[...x,mkRow()])}
           onRemoveRow={rowId=>{if(!inFlight.current)setRows(x=>x.filter(z=>z.id!==rowId));}}
           onQuickAdd={quickAddProduct} onQuickAddProduct={quickAddResolvedProduct} onChangeMethod={setMethod}
-          onChangeScan={setScanValue} onScan={()=>{void scanProduct();}} onScanCode={code=>{void scanProduct(code);}}
+          onChangeScan={setScanValue} onScan={()=>{void scanProduct();}} onScanCode={code=>{void scanProduct(code);}} onScanBatch={items=>{void addNativeScannerBatch(items);}}
           onSubmit={()=>{void submit();}} onAdvanced={()=>{if(walkIn){setError(t('app.walkinCreditError'));return;}if(!inFlight.current&&!committedBill&&discount.summary){setError('');setAdvancedOpen(true);}}} onReset={reset}
         />}
         {view==='today'&&<><div className="heading"><div><div className="eyebrow">{t('app.myActivity')}</div><h1>{t('app.myActivity')}</h1><p>{t('app.myOnly')}</p></div><button className="secondary" onClick={()=>api<Today>('/shops/'+shop.id+'/my/today').then(setToday)}>{t('common.refresh')}</button></div>
           <div className="metrics"><Stat title={t('app.myBills')} value={String(today?.count??'—')}/><Stat title={t('app.mySales')} value={today?formatBDT(today.totalMinor):'—'}/></div><BillTable bills={today?.bills||[]} open={openBill}/></>}
         {view==='reports'&&owner&&<><div className="heading"><div><div className="eyebrow">{t('common.owner')}</div><h1>{t('app.shopReports')}</h1><p>{t('app.salesNotProfit')}</p></div></div>
-          <div className="filters"><label>{t('app.from')}<input type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label>{t('app.to')}<input type="date" value={to} onChange={e=>setTo(e.target.value)}/></label><button className="primary" disabled={reportLoading} onClick={()=>void refreshReport()}>{t('app.viewReports')}</button><button className="secondary" onClick={()=>{window.location.href="/api/shops/"+shop.id+"/reports/export.csv?from="+encodeURIComponent(report?.from??from)+"&to="+encodeURIComponent(report?.to??to);}}>{t('app.exportBills')}</button><button className="secondary" onClick={()=>{window.location.href="/api/shops/"+shop.id+"/reports/events.csv?from="+encodeURIComponent(report?.from??from)+"&to="+encodeURIComponent(report?.to??to);}}>{t('app.exportEvents')}</button></div>
+          <div className="filters"><label>{t('app.from')}<input type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label>{t('app.to')}<input type="date" value={to} onChange={e=>setTo(e.target.value)}/></label><button className="primary" disabled={reportLoading} onClick={()=>void refreshReport()}>{t('app.viewReports')}</button><button className="secondary" onClick={()=>{if(nativeReportExportAvailable())void shareNativeReportCsv(shop.id,"export",report?.from??from,report?.to??to).catch(e=>setError((e as Error).message));else window.location.href="/api/shops/"+shop.id+"/reports/export.csv?from="+encodeURIComponent(report?.from??from)+"&to="+encodeURIComponent(report?.to??to);}}>{t('app.exportBills')}</button><button className="secondary" onClick={()=>{if(nativeReportExportAvailable())void shareNativeReportCsv(shop.id,"events",report?.from??from,report?.to??to).catch(e=>setError((e as Error).message));else window.location.href="/api/shops/"+shop.id+"/reports/events.csv?from="+encodeURIComponent(report?.from??from)+"&to="+encodeURIComponent(report?.to??to);}}>{t('app.exportEvents')}</button></div>
           <div className="insight-shortcuts" aria-label={t('app.viewReports')}><button onClick={()=>quickReport(1)}>{t('app.today')}</button><button onClick={()=>quickReport(7)}>{t('app.last7')}</button><button onClick={()=>quickReport(30)}>{t('app.last30')}</button></div>
           {reportLoading&&<p className="insight-loading" role="status">{t('app.chartLoading')}</p>}
           <React.Suspense fallback={<p role="status">{t('app.loadingReports')}</p>}><ReportInsights report={report} loading={reportLoading}/></React.Suspense>
@@ -653,4 +690,6 @@ function Auth({done}:{done:()=>Promise<void>}){const [mode,setMode]=useState<'lo
 function AddStaff({shopId,close,done}:{shopId:string;close:()=>void;done:()=>void}){const {t}=useLanguage();const [email,setEmail]=useState(''),[displayName,setName]=useState(''),[error,setError]=useState('');async function submit(e:React.FormEvent){e.preventDefault();try{await post('/shops/'+shopId+'/staff',{email,displayName});done();}catch(e){setError((e as Error).message);}}
   return <div className="modal-wrap"><div className="modal smallmodal"><div className="modalhead"><h2>{t('app.addStaffTitle')}</h2><button className="icon-btn" onClick={close}><X/></button></div>{error&&<p className="alert error">{error}</p>}<form className="modalform" onSubmit={submit}><label>{t('common.name')}<input required value={displayName} onChange={e=>setName(e.target.value)}/></label><label>{t('common.email')}<input required type="email" value={email} onChange={e=>setEmail(e.target.value)}/></label><p>{t('app.addStaffHelp')}</p><button className="primary">{t('app.add')}</button></form></div></div>;
 }
+prepareNativeLaunchRoute();
+installNativeApiBridge();
 createRoot(document.getElementById('root')!).render(<LanguageProvider><App/></LanguageProvider>);

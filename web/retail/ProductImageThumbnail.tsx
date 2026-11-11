@@ -1,5 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {Package} from 'lucide-react';
+import {nativeMediaAvailable,nativeProductImageSrc} from '../native-product-media.js';
 
 /** Lazy, authenticated, shop-scoped thumbnail: never requests an image until visible. */
 export function ProductImageThumbnail({shopId,productId,alt='',size=38}:{shopId:string;productId:string;alt?:string;size?:number}){
@@ -23,7 +24,9 @@ export function ProductImageThumbnail({shopId,productId,alt='',size=38}:{shopId:
       .then(async response=>{
         if(!response.ok) return null;
         const payload=await response.json() as {image?:{version:string}|null};
-        return payload.image?base+'?v='+encodeURIComponent(payload.image.version):null;
+        if(!payload.image)return null;
+        return nativeMediaAvailable()?await nativeProductImageSrc(shopId,productId):
+          base+'?v='+encodeURIComponent(payload.image.version);
       })
       .then(next=>{if(!controller.signal.aborted)setUrl(next);})
       .catch(()=>{if(!controller.signal.aborted)setUrl(null);});

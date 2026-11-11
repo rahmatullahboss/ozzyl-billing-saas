@@ -29,10 +29,20 @@
     "qa:prepare": "tsx scripts/qa-schema-preflight.ts",
     "qa:retail:specialized": "node --import tsx scripts/verify-retail-specialized-qa.mjs",
     "verify:local": "npm run qa:prepare && npm run typecheck && npm test && npm run test:ops && npm run build && npm run test:e2e",
-    "start:api": "node --import tsx src/server.ts"
+    "start:api": "node --import tsx src/server.ts",
+    "mobile:android:sync": "npm run build && cap sync android",
+    "mobile:android:preview:sync": "npm run build && OZZYL_ANDROID_LIVE_PREVIEW=INTERNAL_ONLY cap sync android",
+    "mobile:android:doctor": "cap doctor android",
+    "mobile:android:release:preflight": "node scripts/mobile-release-preflight.mjs",
+    "mobile:android:qa": "node scripts/verify-android-emulator.mjs",
+    "mobile:android:qa:fastify": "node --import tsx scripts/verify-android-real-fastify.mjs"
   },
   "dependencies": {
     "@bwip-js/generic": "^4.11.4",
+    "@capacitor/android": "^8.6.0",
+    "@capacitor/core": "^8.6.0",
+    "@capacitor/filesystem": "^8.1.5",
+    "@capacitor/share": "^8.0.3",
     "@fastify/cookie": "^11.0.0",
     "@fastify/helmet": "^13.2.0",
     "@fastify/rate-limit": "^11.2.2",
@@ -54,6 +64,7 @@
     "zod": "^4.1.0"
   },
   "devDependencies": {
+    "@capacitor/cli": "^8.6.0",
     "@playwright/test": "^1.64.1",
     "@types/node": "^22.19.0",
     "@types/pg": "^8.15.0",

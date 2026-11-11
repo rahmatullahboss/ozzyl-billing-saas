@@ -1,0 +1,214 @@
+/**
+ * End-to-end Android native transport -> isolated local HTTPS -> real Fastify/PG18.
+ * Absolutely no production DB, merchant account, CI, or live billing writes.
+ * Always drops its per-run database and temporary TLS certificate/key.
+ */
+import assert from 'node:assert/strict';
+import {randomBytes} from 'node:crypto';
+import {spawn,spawnSync} from 'node:child_process';
+import {mkdtemp,readFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createServer as tlsServer} from 'node:https';
+import {request as httpRequest} from 'node:http';
+import {setTimeout as pause} from 'node:timers/promises';
+import pg from 'pg';
+import argon2 from 'argon2';
+import sharp from 'sharp';
+import {config} from '../src/config.js';
+
+const cwd=process.cwd();
+const device=process.env.OZZYL_ANDROID_QA_EMULATOR??'emulator-5560';
+assert.match(device,/^emulator-[0-9]{4}$/);
+assert.notEqual(process.env.NODE_ENV,'production');
+const owner=new URL(config.ownerUrl),app=new URL(config.databaseUrl);
+for(const u of [owner,app]){
+  assert.equal(u.hostname,'127.0.0.1');
+  assert.equal(u.port,'55492');
+  assert.equal(u.pathname,'/ozzyl_billing');
+}
+assert.equal(owner.username,'ozzyl_owner');
+assert.equal(app.username,'ozzyl_app');
+const sdk=process.env.ANDROID_HOME??'/opt/android-sdk';
+const adb=join(sdk,'platform-tools','adb');
+const tag=randomBytes(6).toString('hex');
+const dbName='ozzyl_android_e2e_'+tag;
+const qaPassword='Qa'+randomBytes(18).toString('base64url')+'9!';
+const email=n=>n+'-'+tag+'@example.invalid';
+const users=[email('owner-a'),email('owner-b'),email('cashier-a')];
+const adminUrl=new URL(owner);adminUrl.pathname='/postgres';
+const qaOwnerUrl=new URL(owner);qaOwnerUrl.pathname='/'+dbName;
+const qaAppUrl=new URL(app);qaAppUrl.pathname='/'+dbName;
+const env={...process.env,NODE_ENV:'test',DATABASE_OWNER_URL:qaOwnerUrl.toString(),
+  DATABASE_URL:qaAppUrl.toString(),ENABLE_LOCAL_SIGNUP:'false',
+  OZZYL_INTEGRATION_QA:'1',API_HOST:'127.0.0.1',
+  APP_ORIGIN:'http://127.0.0.1:5175'};
+let admin,qaOwner,api,proxy,certDir,mediaDir,proxyPort,reverseAdded=false,dbCreated=false;
+function run(program,args,opts={}){
+  const r=spawnSync(program,args,{cwd:opts.cwd??cwd,
+    env:{...process.env,ANDROID_HOME:sdk,JAVA_HOME:process.env.JAVA_HOME??'/usr/lib/jvm/java-21-openjdk-amd64'},
+    encoding:'utf8',timeout:opts.timeout??60000,maxBuffer:8*1024*1024});
+  if(r.error||r.status!==0)throw Error('Command failed: '+program+' '+args.slice(0,4).join(' ')+
+    ' '+String(r.stderr||'').slice(-1400));
+  return r.stdout??'';
+}
+// Keep the Node TLS reverse proxy responsive during Android instrumentation.
+async function runAsync(program,args,timeout=90000){
+  return await new Promise((resolve,reject)=>{
+    const child=spawn(program,args,{cwd,stdio:['ignore','pipe','pipe'],
+      env:{...process.env,ANDROID_HOME:sdk}});
+    let out='',err='';
+    child.stdout.on('data',chunk=>{out=(out+chunk.toString()).slice(-8000);});
+    child.stderr.on('data',chunk=>{err=(err+chunk.toString()).slice(-1200);});
+    const timer=setTimeout(()=>child.kill('SIGKILL'),timeout);
+    child.once('error',error=>{clearTimeout(timer);reject(error);});
+    child.once('exit',code=>{
+      clearTimeout(timer);
+      if(code!==0)reject(Error('Android instrumentation failed: '+err.slice(-800)));
+      else resolve(out);
+    });
+  });
+}
+async function ready(url,attempts=70) {
+  for(let i=0;i<attempts;i++){
+    try {const r=await fetch(url,{signal:AbortSignal.timeout(1200)});if(r.ok)return;}
+    catch {}
+    await pause(250);
+  }
+  throw Error('Isolated Fastify QA server did not become ready');
+}
+async function closeServer(server){
+  if(!server)return;
+  await new Promise(resolve=>server.close(()=>resolve()));
+}
+try {
+  const devices=run(adb,['devices','-l']);
+  assert.ok(devices.split('\n').some(line=>line.startsWith(device+' ')&&/\sdevice\s/.test(line)),
+    'Only an online local Android emulator is allowed');
+  admin=new pg.Client({connectionString:adminUrl.toString()});
+  await admin.connect();
+  const details=await admin.query('SELECT current_setting(\'server_version_num\')::int AS version,current_database() AS db,current_user AS actor');
+  assert.equal(details.rows[0].db,'postgres');
+  assert.equal(details.rows[0].actor,'ozzyl_owner');
+  assert.ok(details.rows[0].version>=180000&&details.rows[0].version<190000);
+  await admin.query('CREATE DATABASE "'+dbName+'"');
+  dbCreated=true;
+
+  const migrated=spawnSync(process.execPath,['--import','tsx','src/migrate.ts'],{
+    cwd,encoding:'utf8',env,timeout:45000,maxBuffer:4*1024*1024});
+  if(migrated.status!==0)throw Error('Disposable PostgreSQL migration failed: '+String(migrated.stderr||'').slice(-1200));
+  assert.match(migrated.stdout,/MIGRATION_PASS/);
+  console.log('PASS isolated PG18 migration');
+
+  qaOwner=new pg.Client({connectionString:qaOwnerUrl.toString()});
+  await qaOwner.connect();
+  const hashed=await argon2.hash(qaPassword,{type:argon2.argon2id});
+  const ids=[];
+  for(const [i,address] of users.entries()){
+    const r=await qaOwner.query('INSERT INTO users(email,display_name,password_hash,email_verified_at) VALUES($1,$2,$3,now()) RETURNING id',
+      [address,'QA Android User '+(i+1),hashed]);
+    ids.push(r.rows[0].id);
+  }
+  const shops=[];
+  for(let i=0;i<2;i++){
+    const r=await qaOwner.query("INSERT INTO shops(slug,name,owner_user_id,active_until) VALUES($1,$2,$3,now()+interval '14 days') RETURNING id",
+      ['qa-android-'+tag+'-'+i,'Android QA Shop '+(i+1),ids[i]]);
+    shops.push(r.rows[0].id);
+    await qaOwner.query("INSERT INTO memberships(shop_id,user_id,role) VALUES($1,$2,'OWNER')",[shops[i],ids[i]]);
+  }
+  await qaOwner.query("INSERT INTO memberships(shop_id,user_id,role) VALUES($1,$2,'CASHIER')",[shops[0],ids[2]]);
+  const productRow=(await qaOwner.query('INSERT INTO catalog_products(shop_id,name,sku,unit_price_minor) VALUES($1,$2,$3,1500) RETURNING id,barcode_code',
+    [shops[0],'Android QA Media Product','ANDROID-MEDIA-'+tag])).rows[0];
+  const product=productRow.id;
+  const image=await sharp({create:{width:20,height:20,channels:3,background:'#078875'}}).webp().toBuffer();
+  console.log('PASS three verified QA identities, two isolated shops');
+
+  // Allocate an ephemeral loopback-only port, without inspecting other services.
+  const {createServer}=await import('node:net');
+  const apiPort=await new Promise((resolve,reject)=>{
+    const s=createServer();s.once('error',reject);
+    s.listen(0,'127.0.0.1',()=>{const port=s.address().port;s.close(()=>resolve(port));});
+  });
+  mediaDir=await mkdtemp(join(cwd,'.ozzyl-android-media-'));
+  const qaEnv={...env,API_PORT:String(apiPort),OZZYL_MEDIA_STORAGE:'local',OZZYL_MEDIA_DIR:mediaDir};
+  api=spawn(process.execPath,['--import','tsx','src/server.ts'],{cwd,env:qaEnv,stdio:['ignore','pipe','pipe']});
+  let apiError='';
+  api.stderr.on('data',chunk=>{apiError=(apiError+chunk.toString()).slice(-1800);});
+  try{await ready('http://127.0.0.1:'+apiPort+'/api/ready');}
+  catch(error){
+    const safe=apiError.replace(/postgres[^\s]*/gi,'[REDACTED_DB_URL]');
+    throw Error('Fastify QA startup failed: '+safe.slice(-1500),{cause:error});
+  }
+  console.log('PASS isolated Fastify real HTTP ready');
+
+  certDir=await mkdtemp(join(tmpdir(),'ozzyl-android-tls-'));
+  const key=join(certDir,'qa.key'),cert=join(certDir,'qa.crt');
+  run('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-keyout',key,'-out',cert,
+    '-days','1','-subj','/CN=android-qa.test','-addext','subjectAltName=DNS:android-qa.test']);
+  const certificate=await readFile(cert),privateKey=await readFile(key);
+  proxy=tlsServer({key:privateKey,cert:certificate},(req,res)=>{
+    if(!req.url?.startsWith('/api/')||!['GET','POST','PUT','PATCH','DELETE'].includes(req.method)){
+      res.writeHead(403);res.end();return;
+    }
+    const h={...req.headers,host:'127.0.0.1:'+apiPort};
+    const upstream=httpRequest({hostname:'127.0.0.1',port:apiPort,path:req.url,
+      method:req.method,headers:h},response=>{
+      res.writeHead(response.statusCode??502,response.headers);
+      response.pipe(res);
+    });
+    upstream.on('error',()=>{if(!res.headersSent)res.writeHead(502);res.end();});
+    req.pipe(upstream);
+  });
+  await new Promise((resolve,reject)=>{proxy.once('error',reject);proxy.listen(0,'127.0.0.1',resolve);});
+  proxyPort=proxy.address().port;
+  run(adb,['-s',device,'reverse','tcp:'+proxyPort,'tcp:'+proxyPort]);
+  reverseAdded=true;
+  // Use raw cert bytes; openssl output is binary, not UTF-8.
+  const raw=spawnSync('openssl',['x509','-in',cert,'-outform','DER'],{encoding:null,timeout:12000});
+  if(raw.status!==0)throw Error('QA cert encoding failed');
+  const cert64=raw.stdout.toString('base64');
+  const gradle=process.platform==='win32'?'gradlew.bat':'./gradlew';
+  run(gradle,[':app:assembleDebug',':app:assembleDebugAndroidTest','--no-daemon'],
+    {cwd:join(cwd,'android'),timeout:120000});
+  run(adb,['-s',device,'install','-r',join(cwd,'android/app/build/outputs/apk/debug/app-debug.apk')],{timeout:45000});
+  run(adb,['-s',device,'install','-r',join(cwd,'android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk')],{timeout:45000});
+  const output=await runAsync(adb,['-s',device,'shell','am','instrument','-w',
+    '-e','class','com.ozzyl.billing.OzzylFastifyBillingE2ETest,com.ozzyl.billing.OzzylUiBillingE2ETest',
+    '-e','qaPort',String(proxyPort),
+    '-e','qaCert',cert64,
+    '-e','qaPassword',qaPassword,
+    '-e','ownerAEmail',users[0],
+    '-e','ownerBEmail',users[1],
+    '-e','cashierAEmail',users[2],
+    '-e','shopB',shops[1],
+    '-e','qaProductId',product,
+    '-e','qaBarcode',productRow.barcode_code,
+    '-e','qaWebp',image.toString('base64'),
+    '-e','qaRunId',tag,
+    'com.ozzyl.billing.test/androidx.test.runner.AndroidJUnitRunner'],85000);
+  if(!/\bOK \(2 tests\)/.test(output)||/FAILURES!!!|There was [0-9]+ failure/.test(output))
+    throw Error('Android genuine Fastify + React UI E2E rejected: '+output.slice(-3000));
+  const count=await qaOwner.query('SELECT count(*)::int AS count FROM invoices WHERE shop_id=$1',[shops[0]]);
+  assert.equal(count.rows[0].count,3,'Owner, cashier and React UI must each post one invoice despite replays');
+  const mediaCount=await qaOwner.query('SELECT count(*)::int AS count FROM product_media_events WHERE shop_id=$1',[shops[0]]);
+  assert.equal(mediaCount.rows[0].count,1,'Idempotent WebP upload must write exactly one media event');
+  console.log(JSON.stringify({status:'ANDROID_REAL_FASTIFY_QA_PASS',androidInstrumented:'2/2',
+    verifiedUsers:3,isolatedShops:2,postedInvoices:3,idempotency:'one invoice per owner/cashier/UI request',
+    access:'cross-tenant+cashier denied',noProductionChanges:true}));
+} finally {
+  if(reverseAdded)try{run(adb,['-s',device,'reverse','--remove','tcp:'+proxyPort],{timeout:10000});}catch{}
+  if(proxy)await closeServer(proxy).catch(()=>{});
+  if(api){api.kill('SIGTERM');await Promise.race([
+    new Promise(resolve=>api.once('exit',resolve)),pause(2000)
+  ]);if(api.exitCode===null)api.kill('SIGKILL');}
+  if(qaOwner)await qaOwner.end().catch(()=>{});
+  if(admin){
+    if(dbCreated){
+      try{await admin.query('DROP DATABASE "'+dbName+'" WITH (FORCE)');console.log('PASS disposed QA database');}
+      catch(e){console.error('QA database cleanup FAILED');process.exitCode=1;}
+    }
+    await admin.end().catch(()=>{});
+  }
+  if(certDir)await rm(certDir,{recursive:true,force:true});
+  if(mediaDir)await rm(mediaDir,{recursive:true,force:true});
+}
