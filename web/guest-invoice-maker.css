@@ -124,6 +124,7 @@
 .guest-template-minimal .guest-paper-band{border-bottom:2px solid #123944}
 .guest-print-actions{display:flex;gap:9px;margin-top:12px}
 .guest-print-actions .guest-primary{flex:1}
+.guest-share-instructions{font-size:.77rem;color:#5e787b;line-height:1.5;margin:10px 2px 0}
 .guest-history-item{display:flex;align-items:center;border-top:1px solid #e5eeea;padding:7px 0;gap:8px}
 .guest-history-item button:first-child{border:0;min-width:0;flex:1;text-align:left;display:flex;flex-direction:column;align-items:stretch;gap:3px}
 .guest-history-item button.selected{background:#edfaf4}
@@ -168,16 +169,22 @@
     max-width:none!important;max-height:none!important;overflow:visible!important;
     margin:0!important;padding:0!important;border:0!important;box-shadow:none!important
   }
-  body *{visibility:hidden!important;box-shadow:none!important}
-  .guest-paper,.guest-paper *{visibility:visible!important}
+  /* Keep the document in NORMAL FLOW. Absolute positioning clipped multi-page
+     invoices on Chrome/Android when a document reached page two. */
   .guest-paper{
-    position:absolute!important;left:0!important;top:0!important;
+    position:static!important;left:auto!important;top:auto!important;
     box-shadow:none!important;margin:0!important;padding:0!important;
     width:100%!important;max-width:none!important;min-height:auto!important;
+    height:auto!important;overflow:visible!important;
     color:#000!important;background:#fff!important;font-size:10pt!important;
   }
-  .guest-paper-scroll{overflow:visible!important;max-height:none!important}
-  .guest-paper-table tr,.guest-paper-totals,.guest-paper-customer,.guest-paper-top{
+  .guest-paper-scroll,.guest-paper-table-wrap{
+    overflow:visible!important;max-height:none!important;max-width:none!important;
+  }
+  .guest-paper-table{break-inside:auto!important;page-break-inside:auto!important}
+  .guest-paper-table thead{display:table-header-group}
+  .guest-paper-table tr{break-inside:avoid;page-break-inside:avoid}
+  .guest-paper-band,.guest-paper-totals,.guest-paper-customer,.guest-paper-top{
     break-inside:avoid;page-break-inside:avoid;
   }
   .guest-paper.paper-a5{max-width:128mm!important}

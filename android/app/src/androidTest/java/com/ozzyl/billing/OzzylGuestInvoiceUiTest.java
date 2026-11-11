@@ -1,6 +1,9 @@
 package com.ozzyl.billing;
 
 import android.webkit.WebView;
+import android.view.KeyEvent;
+import android.view.accessibility.AccessibilityNodeInfo;
+import androidx.test.platform.app.InstrumentationRegistry;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import java.util.concurrent.CountDownLatch;
@@ -36,6 +39,37 @@ public final class OzzylGuestInvoiceUiTest {
             Thread.sleep(300);
         }
         return false;
+    }
+
+    @Test public void savedPdfShareRequiresExplicitAndroidDocumentPicker() throws Exception {
+        try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(MainActivity.class)){
+            assertTrue("Native shell did not initialize",until(scenario,
+                "!!document.querySelector('.auth-page, .guest-invoice, .app')"));
+            assertTrue(eval(scenario,"(function(){window.location.assign('/invoice-maker');return true;})()"));
+            assertTrue("Guest React document did not render",until(scenario,
+                "!!document.querySelector('.guest-invoice h1')"));
+            assertTrue("Android Share Saved PDF button missing",eval(scenario,
+                "!![...document.querySelectorAll('button')].find(x=>x.textContent?.includes('সেভ করা PDF শেয়ার'))"));
+            // Android's SAF picker is the only place the user can choose an
+            // existing PDF. JavaScript must never provide a filesystem path.
+            assertTrue(eval(scenario,
+                "(function(){window.__guestPdfChosen='pending';"+
+                "window.Capacitor.Plugins.OzzylGuestInvoicePrint.shareSavedPdf()"+
+                ".then(x=>window.__guestPdfChosen=x.cancelled?'cancelled':'opened')"+
+                ".catch(()=>window.__guestPdfChosen='error');return true;})()"));
+            boolean picker=false;
+            for(int i=0;i<32;i++){
+                AccessibilityNodeInfo root=InstrumentationRegistry.getInstrumentation()
+                    .getUiAutomation().getRootInActiveWindow();
+                String pkg=root==null||root.getPackageName()==null?"":root.getPackageName().toString();
+                if(pkg.contains("documentsui")){picker=true;break;}
+                Thread.sleep(250);
+            }
+            assertTrue("Android system document picker did not open",picker);
+            InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
+            assertTrue("Android picker cancel was not returned to JavaScript",until(scenario,
+                "window.__guestPdfChosen==='cancelled'"));
+        }
     }
 
     @Test public void guestEditorDraftSurvivesWebviewRestartWithoutLogin() throws Exception {

@@ -1,5 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {ArrowLeft,Download,FilePlus2,History,Plus,Printer,Save,Trash2,UploadCloud} from 'lucide-react';
+import {ArrowLeft,Download,FilePlus2,History,Plus,Printer,Save,Share2,Trash2,UploadCloud} from 'lucide-react';
 import {Capacitor,registerPlugin} from '@capacitor/core';
 import {Directory,Encoding,Filesystem} from '@capacitor/filesystem';
 import {Share} from '@capacitor/share';
@@ -11,7 +11,10 @@ import {deleteGuestDraft,exportGuestBackup,importGuestBackup,listGuestDrafts,
   saveGuestDraft} from './guest-invoice-store.js';
 import './guest-invoice-maker.css';
 
-const nativePrint=registerPlugin<{print:(args:{paper:GuestInvoice['paper']})=>Promise<{opened:boolean}>}>('OzzylGuestInvoicePrint');
+const nativePrint=registerPlugin<{
+  print:(args:{paper:GuestInvoice['paper']})=>Promise<{opened:boolean}>;
+  shareSavedPdf:()=>Promise<{opened:boolean;cancelled?:boolean}>;
+}>('OzzylGuestInvoicePrint');
 const wording={
   bn:{
     title:'ফ্রি ইনভয়েস জেনারেটর',subtitle:'দোকানের বিক্রির হিসাব নয় — শুধু আপনার নিজের লোকাল ডকুমেন্ট',
@@ -22,7 +25,7 @@ const wording={
     currency:'মুদ্রা',paper:'কাগজের মাপ',template:'ডিজাইন',item:'পণ্য বা সেবা',description:'বিবরণ',
     unit:'একক',quantity:'পরিমাণ',price:'একক মূল্য',add:'আইটেম যোগ করুন',
     discount:'ডিসকাউন্ট (টাকা)',tax:'কর (%)',shipping:'পরিবহন / অতিরিক্ত খরচ',notes:'নোট',terms:'শর্তাবলি',
-    preview:'লাইভ প্রিভিউ',print:'প্রিন্ট / PDF সেভ',status:'অফলাইন লোকাল ড্রাফট',
+    preview:'লাইভ প্রিভিউ',print:'প্রিন্ট / PDF সেভ',share:'সেভ করা PDF শেয়ার',status:'অফলাইন লোকাল ড্রাফট',
     subtotal:'উপমোট',total:'সর্বমোট',invoice:'ইনভয়েস',billTo:'প্রাপক',amount:'মোট',
     noDraft:'এখনো কোনো ড্রাফট নেই',delete:'মুছে দিন',localNotice:'এই ড্রাফট শুধু এই ডিভাইসের IndexedDB-তে থাকে। অ্যাপ মুছলে বা browser data clear করলে হারাতে পারে। ব্যাকআপ রাখুন। এটি অফিসিয়াল/ট্যাক্স ইনভয়েস নয়।',
     printed:'Print / Save as PDF ডায়ালগ খুলেছে। কাগজের মাপ ঠিক করে Save as PDF বেছে নিন।',
@@ -39,7 +42,7 @@ const wording={
     currency:'Currency',paper:'Paper Size',template:'Design',item:'Products or Services',description:'Description',
     unit:'Unit',quantity:'Quantity',price:'Unit Price',add:'Add Item',
     discount:'Discount (currency)',tax:'Tax (%)',shipping:'Shipping / Extra',notes:'Notes',terms:'Terms',
-    preview:'Live Preview',print:'Print / Save as PDF',status:'Offline local draft',
+    preview:'Live Preview',print:'Print / Save as PDF',share:'Share Saved PDF',status:'Offline local draft',
     subtotal:'Subtotal',total:'Total',invoice:'Invoice',billTo:'Bill To',amount:'Amount',
     noDraft:'No saved drafts',delete:'Delete',localNotice:'Drafts stay in this device’s IndexedDB. Removing the app or clearing browser data may erase them. Keep a backup. This is not a certified tax/fiscal invoice.',
     printed:'Print / Save as PDF is open. Select your paper size and Save as PDF.',
@@ -117,6 +120,7 @@ export function GuestInvoiceMaker(){
   const [error,setError]=useState('');
   const [notice,setNotice]=useState('');
   const [saving,setSaving]=useState(false);
+  const [exporting,setExporting]=useState(false);
   const [initialized,setInitialized]=useState(false);
   const fileRef=useRef<HTMLInputElement>(null);
   const t=wording[invoice.language];
@@ -171,6 +175,24 @@ export function GuestInvoiceMaker(){
       setNotice(t.printed);
     }catch(e){setError((e as Error).message);}
   }
+  async function shareSavedPdf(){
+    if(exporting||saving)return;
+    setExporting(true);setError('');setNotice('');
+    try{
+      validateGuestInvoice(invoice);
+      await saveGuestDraft(invoice);
+      await refresh();
+      // Android's supported PrintManager generates the PDF first. The user
+      // explicitly chooses that saved file from Android Documents.
+      const result=await nativePrint.shareSavedPdf();
+      if(result.cancelled)return;
+      if(!result.opened)throw Error('Android PDF Share পাওয়া যায়নি');
+      setNotice(invoice.language==='bn'
+        ?'সংরক্ষিত PDF-টি Android শেয়ার মেনুতে পাঠানো হয়েছে।'
+        :'Saved PDF is ready in the Android sharing menu.');
+    }catch(e){setError((e as Error).message);}
+    finally{setExporting(false);}
+  }
   async function remove(id:string){
     if(!window.confirm(t.removeConfirm))return;
     try{
@@ -187,6 +209,9 @@ export function GuestInvoiceMaker(){
     }catch(e){setError((e as Error).message);}
   }
   return <main className="guest-invoice" data-guest-invoice>
+    {/* CSS paged-media size shares the same authoritative paper choice as
+        Android PrintManager. Let long documents flow onto subsequent pages. */}
+    <style media="print">{`@page { size: ${invoice.paper==='LETTER'?'letter':invoice.paper==='A5'?'A5':'A4'}; margin: 10mm; }`}</style>
     <header className="guest-header"><a href="/" className="guest-back"><ArrowLeft size={17}/> {t.back}</a>
       <div className="guest-brand"><img src="/branding/ozzyl-icon.svg" width="31" height="31" alt=""/>Ozzyl Billing</div>
       <a href="/login" className="guest-signin">{invoice.language==='bn'?'লগইন':'Sign in'}</a>
@@ -283,10 +308,18 @@ export function GuestInvoiceMaker(){
         <section className="guest-preview-panel"><div className="guest-panel-heading"><h2>{t.preview}</h2>
           <span>{invoice.paper} · {invoice.currency}</span></div>
           <div className="guest-paper-scroll"><GuestInvoicePaper invoice={invoice} totals={totals}/></div>
-          <div className="guest-print-actions"><button className="guest-primary" type="button" onClick={()=>void print()}>
+          <div className="guest-print-actions"><button className="guest-primary" type="button"
+              disabled={exporting} onClick={()=>void print()}>
             <Printer size={17}/>{t.print}</button>
+            {Capacitor.getPlatform()==='android'&&<button type="button" title="প্রথমে Print / Save as PDF দিয়ে সংরক্ষণ করুন; তারপর এই বাটনে সেই PDF নির্বাচন করুন।" disabled={exporting}
+              onClick={()=>void shareSavedPdf()}><Share2 size={16}/>{exporting?'PDF…':t.share}</button>}
             <button type="button" onClick={()=>void save()}><Save size={16}/>{t.saved}</button>
           </div>
+          {Capacitor.getPlatform()==='android'&&<p className="guest-share-instructions">
+            {invoice.language==='bn'
+              ?'প্রথমে Print / PDF সেভ থেকে “Save as PDF” বেছে ফাইল রাখুন। এরপর “সেভ করা PDF শেয়ার” চাপুন এবং সেই ফাইলটি নির্বাচন করুন।'
+              :'First choose “Save as PDF” from Print and save the file. Then select “Share Saved PDF” and pick that file.'}
+          </p>}
         </section>
         <section className="guest-history guest-panel"><div className="guest-panel-heading">
           <h2><History size={18}/>{t.history}</h2>

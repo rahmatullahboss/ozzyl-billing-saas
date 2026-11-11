@@ -114,7 +114,11 @@ export function validateGuestInvoice(invoice:GuestInvoice):void {
   calculateGuestInvoice(invoice);
 }
 export function newGuestInvoice():GuestInvoice{
-  const date=new Date(Date.now()+6*60*60*1000).toISOString().slice(0,10);
+  const now=new Date();
+  // Guest Invoice Maker is global: use the device's local calendar date,
+  // not the Bangladesh server's timezone.
+  const date=[now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),
+    String(now.getDate()).padStart(2,'0')].join('-');
   const id=crypto.randomUUID();
   return {schema:1,id,number:'LOCAL-'+id.slice(0,8).toUpperCase(),updatedAt:new Date().toISOString(),
     businessName:'',businessAddress:'',businessPhone:'',customerName:'',customerAddress:'',

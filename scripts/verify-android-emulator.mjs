@@ -55,6 +55,7 @@ checkedInstrumentation('OzzylNativeShareTest#privateCachePdfHasGrantableUri');
 checkedInstrumentation('OzzylCameraActivityTest#nativeCameraIsAboveProductListWithoutSoftwareKeyboard');
 checkedInstrumentation('OzzylStartupUiTest#renderedLoginScreenAndPublicApiAreUsable');
 checkedInstrumentation('OzzylGuestInvoiceUiTest#guestEditorDraftSurvivesWebviewRestartWithoutLogin');
+checkedInstrumentation('OzzylGuestInvoiceUiTest#savedPdfShareRequiresExplicitAndroidDocumentPicker');
 console.log(JSON.stringify({status:'ANDROID_QA_PASS',device,policy:'JVM policy PASS',
   cookie:'2/2 restart instrumentation PASS',syntheticLogin:'1/1 native HTTPS round-trip PASS',
   webview:'1/1 login screen + read-only API PASS',
