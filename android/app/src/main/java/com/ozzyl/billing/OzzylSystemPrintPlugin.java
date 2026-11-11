@@ -15,10 +15,8 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
-import java.io.File;
-import java.io.FileInputStream;
+import java.io.IOException;
 import java.io.FileOutputStream;
-import java.io.InterruptedIOException;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -32,14 +30,14 @@ import java.util.concurrent.Executors;
 public final class OzzylSystemPrintPlugin extends Plugin {
     @PluginMethod
     public void printCachedTicket(PluginCall call) {
-        final File file;
+        final byte[] document;
         final String paper = call.getString("paper");
         if (!OzzylSystemPrintPolicy.allowedPaper(paper)) {
             call.reject("Unsupported ticket paper");
             return;
         }
         try {
-            file = OzzylSystemPrintPolicy.verifiedPdf(
+            document = OzzylSystemPrintPolicy.snapshotPdf(
                 getContext().getCacheDir(), call.getString("fileName"));
         } catch (Exception ignored) {
             call.reject("Private ticket PDF unavailable");
@@ -82,31 +80,38 @@ public final class OzzylSystemPrintPlugin extends Plugin {
                             CancellationSignal cancellation, WriteResultCallback callback) {
                         try {
                             spool.execute(() -> {
-                                if (cancellation.isCanceled()) {
-                                    callback.onWriteCancelled();
-                                    return;
-                                }
-                                try {
-                                    // Close and flush the PDF before notifying Android's print spooler.
-                                    try (FileInputStream in = new FileInputStream(file);
-                                         FileOutputStream out = new FileOutputStream(destination.getFileDescriptor())) {
-                                        byte[] data = new byte[8192];
-                                        int n;
-                                        while ((n = in.read(data)) != -1) {
-                                            if (cancellation.isCanceled()) throw new InterruptedIOException("Cancelled");
-                                            out.write(data, 0, n);
+                                boolean cancelled = cancellation.isCanceled();
+                                boolean failed = false;
+                                // Always close the output descriptor, including an early
+                                // cancellation and a write error, BEFORE notifying Android.
+                                try (FileOutputStream out = new FileOutputStream(
+                                        destination.getFileDescriptor())) {
+                                    for (int offset = 0; offset < document.length && !cancelled;
+                                         offset += 8192) {
+                                        if (cancellation.isCanceled()) {
+                                            cancelled = true;
+                                            break;
                                         }
-                                        out.flush();
+                                        out.write(document, offset,
+                                            Math.min(8192, document.length - offset));
                                     }
-                                    if (cancellation.isCanceled()) callback.onWriteCancelled();
-                                    else callback.onWriteFinished(new PageRange[]{PageRange.ALL_PAGES});
-                                } catch (InterruptedIOException ignored) {
-                                    callback.onWriteCancelled();
+                                    if (!cancelled) out.flush();
                                 } catch (Exception ignored) {
+                                    failed = true;
+                                } finally {
+                                    try { destination.close(); } catch (IOException ignored) {}
+                                }
+                                if (cancellation.isCanceled() || cancelled) {
+                                    callback.onWriteCancelled();
+                                } else if (failed) {
                                     callback.onWriteFailed("Ticket PDF could not be sent to Android print");
+                                } else {
+                                    callback.onWriteFinished(new PageRange[]{PageRange.ALL_PAGES});
                                 }
                             });
                         } catch (RejectedExecutionException ignored) {
+                            // onFinish may have already shut down this document job.
+                            try { destination.close(); } catch (IOException ignoredClose) {}
                             callback.onWriteFailed("Ticket print session ended");
                         }
                     }
