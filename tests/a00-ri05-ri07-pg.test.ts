@@ -204,6 +204,9 @@ test('A00 RI05+RI07 real PG18: consent, cash isolation and immutable COGS stock 
        reason,invoice_line_id)
       VALUES($1,$2,$3,'SALE',-1,4,3,'Legacy unknown stock sale',$4)`,
       [shop,oldProduct,who,unknownLine]);
+    // Cash-counter immediate sale, not a pending tracked delivery.
+    await owner.query('UPDATE invoice_lines SET requires_delivery=false WHERE shop_id=$1 AND invoice_id=$2',
+      [shop,invoice]);
   });
   const cost=await tenant(shop,()=>owner.query(`
     SELECT cost_minor::text,unknown_reason,source_evidence
@@ -269,6 +272,55 @@ test('A00 RI05+RI07 real PG18: consent, cash isolation and immutable COGS stock 
     url:'/api/shops/'+shop+'/retail/cogs/invoices/'+invoice,
     headers:{cookie:signins.get('cashier')!}});
   assert.equal(cashierCost.statusCode,403);
+  // RI-06 source-backed gross margin: a verified one-item sale and a second
+  // invoice with an unknown COGS item must NOT be pooled into a fake shop profit.
+  const marginInvoice=uuid(),marginLine=uuid();
+  await tenant(shop,async()=>{
+    await owner.query(`INSERT INTO invoices
+      (id,shop_id,invoice_no,cashier_user_id,status,total_minor,paid_minor)
+      VALUES($1,$2,103,$3,'POSTED',7000,7000)`,[marginInvoice,shop,who]);
+    await owner.query(`INSERT INTO invoice_lines
+      (id,shop_id,invoice_id,line_no,description,quantity,unit_price_minor,total_minor,product_id,requires_delivery)
+      VALUES($1,$2,$3,1,'Verified RI06 sale',1,7000,7000,$4,false)`,
+      [marginLine,shop,marginInvoice,product]);
+    await owner.query('UPDATE catalog_products SET stock_on_hand=8 WHERE shop_id=$1 AND id=$2',
+      [shop,product]);
+    await owner.query(`INSERT INTO stock_movements
+      (shop_id,product_id,actor_user_id,kind,delta_pieces,before_pieces,after_pieces,
+       reason,invoice_line_id)
+      VALUES($1,$2,$3,'SALE',-1,9,8,'Verified RI06 physical sale',$4)`,
+      [shop,product,who,marginLine]);
+  });
+  const marginPath='/api/shops/'+shop+'/retail/cogs/verified-margin?days=30&page=1&limit=20';
+  async function marginFor(who:string,url=marginPath){
+    return app!.inject({method:'GET',url,
+      headers:{...(signins.has(who)?{cookie:signins.get(who)!}:{})}});
+  }
+  assert.equal((await marginFor('anonymous')).statusCode,401);
+  assert.equal((await marginFor('cashier')).statusCode,403);
+  assert.equal((await marginFor('other')).statusCode,403);
+  const margin=await marginFor('owner');
+  assert.equal(margin.statusCode,200,margin.body);
+  const marginResult=margin.json();
+  assert.equal(marginResult.auditedNetProfit,false);
+  assert.equal(marginResult.coverageBasis,'CURRENT_PAGE_ONLY');
+  const verifiedRow=marginResult.invoices.find((x:{invoiceId:string})=>x.invoiceId===marginInvoice);
+  const unknownRow=marginResult.invoices.find((x:{invoiceId:string})=>x.invoiceId===invoice);
+  assert.equal(verifiedRow?.coverage,'KNOWN');
+  assert.equal(verifiedRow?.netRevenueMinor,'7000');
+  assert.equal(verifiedRow?.netPhysicalCogsMinor,'100');
+  assert.equal(verifiedRow?.grossMarginMinor,'6900');
+  assert.equal(verifiedRow?.netProfitMinor,null);
+  assert.equal(unknownRow?.coverage,'MISSING_SALE_COGS');
+  assert.equal(unknownRow?.grossMarginMinor,null);
+  assert.equal(marginResult.verifiedInvoicesOnPage,1);
+  assert.ok(marginResult.unknownInvoicesOnPage>=1);
+  const marginForeign=await app.inject({method:'GET',
+    url:'/api/shops/'+shopB+'/retail/cogs/verified-margin?days=30',
+    headers:{cookie:signins.get('owner')!}});
+  assert.equal(marginForeign.statusCode,403);
+  assert.equal((await marginFor('owner',marginPath+'&oops=1')).statusCode,422);
+
   assert.equal((await scopedTx(shop,tx=>tx.query('SELECT id FROM cogs_stock_events WHERE shop_id=$1',
     [shopB]),{isolation:'REPEATABLE READ',readOnly:true})).rowCount,0);
   await assert.rejects(scopedTx(shop,tx=>tx.query(
@@ -315,7 +367,9 @@ test('A00 RI05+RI07 real PG18: consent, cash isolation and immutable COGS stock 
     SELECT stock_on_hand::text FROM catalog_products
     WHERE shop_id=$1 AND id=$2`,[shop,product]),
     {isolation:'REPEATABLE READ',readOnly:true});
-  assert.equal(validSale.rows[0]?.stock_on_hand,'8');
+  // RI-06's extra verified SALE has already moved stock 9 -> 8; the fail-open
+  // SALE must still decrement it once, to 7, even without a COGS sidecar write.
+  assert.equal(validSale.rows[0]?.stock_on_hand,'7');
   const missingCogs=await tenant(shop,()=>owner.query(`
     SELECT count(*)::int AS n FROM cogs_stock_events
     WHERE shop_id=$1 AND invoice_line_id=$2`,[shop,laterLine]));
