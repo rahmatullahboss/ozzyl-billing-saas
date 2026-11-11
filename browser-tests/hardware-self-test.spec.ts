@@ -25,11 +25,11 @@ test('owner hardware setup self-test runs entirely in browser without an invoice
   await expect(selfTest).toBeVisible();
   await selfTest.getByLabel('স্ক্যানারের ইনপুট').fill('O12345678');
   await selfTest.getByLabel('স্ক্যানারের ইনপুট').press('Enter');
-  await expect(selfTest.getByRole('status').first()).toContainText('প্রাপ্ত Enter-সহ ইনপুট: 1');
-  await expect(selfTest).toContainText('সর্বশেষ ইনপুটের দৈর্ঘ্য: 9 অক্ষর');
+  await expect(selfTest.getByRole('status').first()).toContainText('প্রাপ্ত Enter-সহ ইনপুট: ১');
+  await expect(selfTest).toContainText('সর্বশেষ ইনপুটের দৈর্ঘ্য: ৯ অক্ষর');
   await expect(selfTest.getByLabel('স্ক্যানারের ইনপুট')).toHaveValue('');
   await selfTest.getByRole('button',{name:'পরিষ্কার করুন'}).click();
-  await expect(selfTest.getByRole('status').first()).toContainText('প্রাপ্ত Enter-সহ ইনপুট: 0');
+  await expect(selfTest.getByRole('status').first()).toContainText('প্রাপ্ত Enter-সহ ইনপুট: ০');
 
   for (const [paper,cssSize] of [['POS80','80mm 150mm'],['POS58','58mm 150mm'],['A5','A5']] as const){
     if(paper==='A5')await page.getByLabel('প্রিন্টারের ধরন').selectOption('PAGE');
@@ -38,12 +38,12 @@ test('owner hardware setup self-test runs entirely in browser without an invoice
     await selfTest.getByRole('button',{name:'নমুনা প্রিন্ট উইন্ডো খুলুন'}).click();
     const popup=await popupPromise;
     await expect(popup.locator('main')).toContainText('এটি কোনো আসল বিল নয়');
-    await expect(popup.locator('main')).toContainText('বাংলা পরীক্ষা: কাগজ, কলম, চা');
+    await expect(popup.locator('main')).toContainText('কাগজ, কলম, চা');
     await expect(popup.locator('main')).toContainText('Sample / NOT A SALE');
     expect(await popup.locator('style').evaluate(element=>element.textContent)).toContain('size:'+cssSize);
     await expect(popup.getByRole('button',{name:'এই নমুনা প্রিন্ট করুন'})).toBeVisible();
     await popup.close();
   }
   expect(financialPosts).toBe(0);
-  await expect(selfTest).toContainText('কোনো নতুন বিল, পেমেন্ট বা স্টক পরিবর্তন হবে না');
+  await expect(selfTest).toContainText('কোনো বিল, পেমেন্ট বা স্টক পরিবর্তন হবে না');
 });
