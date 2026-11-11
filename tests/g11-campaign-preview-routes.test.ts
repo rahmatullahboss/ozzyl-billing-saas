@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import Fastify from 'fastify';
+import {buildApp} from '../src/app.js';
 import {registerG11CampaignPreviewRoutes} from '../src/g11-campaign-preview-routes.js';
 import type {G11CampaignDraftReview} from '../shared/g11-campaign-draft.js';
 import type {CampaignDraftPreview} from '../shared/g11-campaign-preview.js';
@@ -114,4 +115,20 @@ test('M2 server route: GET cannot be used as recipient export endpoint',async()=
     assert.equal(r.statusCode,404);
     assert.equal(f.getCalled(),0);
   }finally{await f.app.close();}
+});
+
+test('M2 is registered in the real Fastify app; no anonymous activation or GET export',async()=>{
+  const app=await buildApp();
+  const path='/api/shops/'+shopId+'/g11/campaigns/preview';
+  try{
+    const response=await app.inject({
+      method:'POST',url:path,
+      headers:{'x-ozzyl-client':'1'},payload:draft
+    });
+    assert.equal(response.statusCode,401,
+      'actual app must register route and reject anonymous preview');
+    assert.equal(response.json().code,'NOT_AUTHENTICATED');
+    const get=await app.inject({method:'GET',url:path});
+    assert.equal(get.statusCode,404,'GET must never expose recipient export');
+  }finally{await app.close();}
 });
