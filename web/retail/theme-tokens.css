@@ -129,3 +129,158 @@ html[data-ozzyl-theme="dark"] .modal-wrap button:not(.primary){color:inherit}
   /* Printable template descendants keep their own branded/monochrome ink rules. */
   html[data-ozzyl-theme="dark"] .print-only{color-scheme:light!important}
 }
+
+
+/* Billing Counter dark-mode contrast pass — visual-only, no printed receipt styling.
+   The compact customer, discount and cart styles use hard-coded light palette
+   values, so the generic theme rules above do not cover them. */
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen{
+  --billing-dark-ink:#eaf9f5;
+  --billing-dark-muted:#b6d1cc;
+  --billing-dark-field:#102f36;
+  --billing-dark-elevated:#224b50;
+  --billing-dark-border:#47676c;
+  --billing-dark-accent:#78efd0;
+  color-scheme:dark;
+}
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-customer-panel .customer-picker,
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-customer-panel .customer-picker-heading,
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-walkin-setting,
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-discount-heading strong,
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-products-heading span,
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-line-head,
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-discount-direct label,
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-total-block strong.grand-total{
+  color:var(--billing-dark-ink)!important;
+}
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-customer-panel .customer-picker{
+  background:transparent!important;border-color:transparent!important;
+}
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-customer-panel .customer-picker-fields label,
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-customer-panel .customer-picker-heading small,
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-customer-panel .customer-hint,
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-customer-panel .customer-address-details summary,
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-discount-heading small,
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-disclosure summary,
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-line-index,
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-items-footer>small,
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-total-block small,
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-method .manual-note,
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-scan-hint,
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-mobile-field-label{
+  color:var(--billing-dark-muted)!important;
+}
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-customer-panel .customer-picker-fields input,
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-customer-panel .customer-address-details input,
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-discount-direct input,
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-quick-unit{
+  background:var(--billing-dark-field)!important;
+  border-color:var(--billing-dark-border)!important;
+  color:var(--billing-dark-ink)!important;
+  -webkit-text-fill-color:var(--billing-dark-ink);
+}
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-customer-panel input::placeholder,
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-discount-direct input::placeholder,
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-line-name input::placeholder,
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-price input::placeholder{
+  color:#a9c6c2!important;opacity:1;
+}
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-customer-panel input:focus-visible,
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-discount-direct input:focus-visible,
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-line input:focus-visible,
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-quick-unit:focus-visible,
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-select-wrap select:focus-visible{
+  outline:2px solid var(--billing-dark-accent)!important;
+  outline-offset:2px;box-shadow:0 0 0 3px #78efd024!important;
+}
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-discount-direct label.is-active{
+  color:var(--billing-dark-accent)!important;
+}
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-discount-direct label.is-active input{
+  border-color:var(--billing-dark-accent)!important;
+  background:#16423f!important;
+}
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-discount,
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-customer-panel .customer-picker-suggestions button{
+  border-color:var(--billing-dark-border)!important;
+}
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-customer-panel .customer-picker-suggestions{
+  background:var(--brand-surface)!important;border-color:var(--billing-dark-border)!important;
+}
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-customer-panel .customer-picker-suggestions button{
+  color:var(--billing-dark-ink)!important;
+}
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-customer-panel .customer-picker-suggestions button:hover{
+  background:var(--billing-dark-elevated)!important;
+}
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-customer-panel .customer-picker-suggestions small{
+  color:var(--billing-dark-muted)!important;
+}
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-customer-panel .customer-picker b,
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-discount-error{
+  color:#ffb0b8!important;
+}
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-customer-panel .customer-match{
+  color:var(--billing-dark-accent)!important;
+}
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-line-head{
+  background:var(--billing-dark-elevated)!important;
+  border-color:var(--billing-dark-border)!important;
+}
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-hero .pos-live-date{
+  background:var(--brand-surface)!important;
+  border-color:var(--billing-dark-border)!important;
+  color:var(--billing-dark-ink)!important;
+}
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-icon-tile,
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-product-avatar,
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-product-price svg,
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-quantity button{
+  background:var(--billing-dark-elevated)!important;
+  color:var(--billing-dark-accent)!important;
+}
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-search-box:focus-within,
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-barcode-box:focus-within{
+  background:var(--billing-dark-field)!important;
+  border-color:var(--billing-dark-accent)!important;
+}
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-product-card:hover:not(:disabled){
+  background:#29545a!important;border-color:var(--billing-dark-accent)!important;
+}
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-quantity button:hover:not(:disabled){
+  background:#326363!important;
+}
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-remove:not(:disabled){
+  background:#4b303c!important;color:#ffb4b4!important;
+}
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-barcode-box button:disabled,
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-quantity button:disabled,
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-product-card:disabled{
+  opacity:.72!important;
+}
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-checkout-button:disabled{
+  background:#355d60!important;
+  border-color:#416b6c!important;
+  color:#d1e5e0!important;
+  box-shadow:none!important;opacity:1!important;
+}
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .tracked-option-button,
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-hold-button{
+  background:var(--billing-dark-elevated)!important;
+  border-color:var(--billing-dark-border)!important;
+  color:var(--billing-dark-ink)!important;
+}
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .tracked-option-button:disabled,
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-hold-button:disabled{
+  opacity:.68!important;
+}
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-reset{
+  color:var(--billing-dark-muted)!important;
+}
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-discount-saved strong,
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-total-block strong.grand-total{
+  color:var(--billing-dark-accent)!important;
+}
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-quick-panel .pos-product-detail small{
+  color:var(--billing-dark-muted)!important;
+}
