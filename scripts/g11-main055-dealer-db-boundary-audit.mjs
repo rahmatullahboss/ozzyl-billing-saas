@@ -26,7 +26,7 @@ function command(exe,args,options={}){
 }
 assert.equal(command('git',['rev-parse','HEAD']),expected,'exact SHA required');
 assert.equal(MIGRATION_FILES.length,52,'expected CP84 055 + forward-only 056 lockdown');
-assert.equal(MIGRATION_FILES.at(-1),'055_cogs_evidence_sidecar.sql');
+assert.deepEqual(MIGRATION_FILES.slice(-2),['055_cogs_evidence_sidecar.sql','056_dealer_platform_acl_lockdown.sql']);
 
 const files=MIGRATION_FILES.filter(x=>/^(?:04[0-9]|05[0-3])_/.test(x));
 assert.equal(files.length,14,'14 immutable Dealer schema files required');
