@@ -284,3 +284,27 @@ html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-total-block strong.gr
 html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-quick-panel .pos-product-detail small{
   color:var(--billing-dark-muted)!important;
 }
+
+/* Cashier topbar back/logout used a white background with the dark theme's
+   near-white --brand-ink, making both controls effectively invisible. */
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .billing-back-button,
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .billing-logout-button{
+  background:var(--billing-dark-elevated)!important;
+  color:var(--billing-dark-ink)!important;
+  border-color:var(--billing-dark-border)!important;
+}
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .billing-back-button:hover,
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .billing-logout-button:hover{
+  background:#2e5d60!important;
+  border-color:var(--billing-dark-accent)!important;
+}
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-search-box>svg,
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-barcode-box>svg,
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-products-heading span svg{
+  color:var(--billing-dark-accent)!important;
+}
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-barcode-box button:disabled{
+  background:var(--billing-dark-elevated)!important;
+  color:var(--billing-dark-ink)!important;
+  opacity:.75!important;
+}
