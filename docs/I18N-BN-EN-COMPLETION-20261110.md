@@ -164,3 +164,12 @@ Updated: 10 November 2026. Source of truth is branch `task/ui-i18n-bn-en-2026111
 - Added targeted key assertions; `tests/dealer-cp69-saas-refund.test.ts`, `tests/dealer-cp70-entitlement.test.ts` and `tests/i18n.test.ts` **24/24 PASS** at source SHA `099e019a8ba30164a2e0b42f8a4aa447956a1ed0`.
 - Same SHA: TypeScript, frontend/API build, billing dark contrast **17/17 PASS**; isolated PostgreSQL Browser language **6/6 PASS** and billing **2/2 PASS**, with disposable QA DB and executor cleaned.
 - At verification, PR branch contains latest `main` (`behind_by=0`), still a Draft; no production deployment or main-branch merge. Full release matrix, remaining settlement/review panels and freeform backend errors have not been certified.
+
+## 11 November — CP76 Settlement Evidence Intake + CP77 Independent Review
+
+- `SaasSettlementEvidencePanel.tsx`: 39 paired BN/EN keys for independently held PDF/CSV statement evidence, browser-only SHA-256, approved private custody reference, UNVERIFIED metadata matching and no payment/entitlement/commission/payout side effects.
+- `SaasEvidenceIndependentReviewPanel.tsx`: 36 paired BN/EN keys for independent HOLD/REJECT/REVOKE decisions, terminal outcome warnings, paginated review queue and unverified evidence. Canonical action enum values unchanged.
+- Added `tests/i18n.test.ts` regression asserting that English UI contains no Bengali glyphs and neither the CP76 match nor CP77 review is represented as bank verification.
+- Scoped `tests/dealer-cp76-evidence-intake.test.ts`, `tests/dealer-cp77-independent-evidence-review.test.ts` and `tests/i18n.test.ts` **24/24 PASS** at SHA `218875c623c016c4fc552b1cfeec3e386718df0f`; TypeScript + frontend/API build PASS.
+- At same SHA, 51-migration disposable PostgreSQL Browser language **6/6 PASS**, Billing **2/2 PASS**; QA database and restricted executor removed. Dark Billing contrast **17/17 PASS**.
+- Latest `main` was an ancestor at comparison (`behind_by=0`), though subsequent concurrent commits may require a new sync. No release, main merge or production write. Further SaaS proof request, provider-risk, settlement/readiness panels and server-authored freeform errors are outside this focused completion.
