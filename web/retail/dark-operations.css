@@ -1,0 +1,240 @@
+/* Remaining owner operations: stock, supplier, cash shifts, category, audit. */
+html[data-ozzyl-theme="dark"] .app :is(.cash-shifts,.supplier-purchases,.retail-category-workspace,.stock-intelligence){
+  --surface:#193943;--surface-soft:#21474f;
+  --line:#496a70;--text:#eaf8f4;--text-muted:#b6d1cc;
+  --retail-border:#496a70;--retail-muted:#b6d1cc;
+  color:#eaf8f4!important;
+}
+html[data-ozzyl-theme="dark"] .app :is(.cash-shift-metrics>div,.cash-shift-status,.cash-shift-actions form,.purchase-line,.purchase-tabs button,.retail-category-sidebar,.retail-product-panel,.retail-product,.retail-search,.stock-intelligence,.stock-intelligence-item,.stock-intelligence-form,.stock-intelligence-search,.oz-audit-filters,.oz-audit-scroll,.oz-audit tr){
+  background:#193943!important;color:#eaf8f4!important;border-color:#496a70!important;
+}
+html[data-ozzyl-theme="dark"] .app :is(.stock-intelligence-summary,.stock-intelligence-tabs button,.stock-intelligence button:not([aria-current="page"]),.oz-audit-refresh,.oz-audit-pagination button,.retail-category-actions button,.retail-secondary,.retail-category-options button.selected){
+  background:#21474f!important;color:#eaf8f4!important;border-color:#496a70!important;
+}
+html[data-ozzyl-theme="dark"] .app :is(.stock-intelligence-summary strong,.stock-intelligence-summary span,.stock-intelligence-numbers b,.stock-intelligence-item strong,.stock-intelligence-form label,.oz-audit-header h1,.oz-audit-toolbar,.oz-audit-toolbar label,.oz-audit-filters label,.oz-audit-filters label span,.retail-category-workspace,.retail-category-workspace h2,.retail-category-options>button,.retail-category-option>button,.retail-product-identity strong,.retail-category-form label,.purchase-form label,.cash-shift-form label,.cash-shift-metrics strong){
+  color:#eaf8f4!important;
+}
+html[data-ozzyl-theme="dark"] .app :is(.stock-intelligence-header p,.stock-intelligence-hint,.stock-intelligence-numbers,.stock-intelligence-summary small,.stock-intelligence-item small,.purchase-hint,.purchase-record small,.cash-shift-note,.cash-shift-head small,.cash-shift-metrics small,.cash-shift-event small,.retail-category-heading p,.retail-product-identity small,.retail-product-cost small,.retail-category-option small,.oz-audit-header p,.oz-audit-empty,.oz-audit td p){
+  color:#b6d1cc!important;
+}
+html[data-ozzyl-theme="dark"] .app :is(.purchase-tabs button[aria-current="page"],.stock-intelligence-tabs button[aria-current="page"]){
+  background:#196b63!important;color:#fff!important;border-color:#69c4ac!important;
+}
+html[data-ozzyl-theme="dark"] .app :is(.retail-search input,.stock-intelligence-search input){
+  background:transparent!important;color:#eaf8f4!important;
+}
+html[data-ozzyl-theme="dark"] .app :is(.oz-audit input,.oz-audit select,.stock-intelligence-form input:not([type="checkbox"]),.stock-intelligence-form select,.stock-intelligence-form textarea,.retail-category-form input,.retail-product-cost input,.retail-product-field select){
+  background:#102d36!important;color:#eaf8f4!important;border-color:#496a70!important;
+}
+html[data-ozzyl-theme="dark"] .app .oz-audit{
+  --audit-border:#496a70;--audit-ink:#eaf8f4;--audit-accent:#7deacb;
+  color:#eaf8f4!important;
+}
+html[data-ozzyl-theme="dark"] .app :is(.oz-audit th,.oz-audit td,.oz-audit td:before,.oz-audit-pagination,.oz-audit-action){
+  color:#eaf8f4!important;border-color:#496a70!important;
+}
+html[data-ozzyl-theme="dark"] .app :is(.oz-audit-action,.oz-audit tr:hover){background:#21474f!important;}
+/* Explicitly preserve high-contrast primary actions in the rest of the app. */
+html[data-ozzyl-theme="dark"] .app :is(.primary,.expense-primary,.stock-intelligence-actions button:first-child,.stock-intelligence-form button[type="submit"]):not(:disabled){
+  background:#53dbb9!important;color:#073b35!important;
+}
+html[data-ozzyl-theme="dark"] .app :is(.primary,.expense-primary,.stock-intelligence-actions button:first-child):disabled{
+  background:#355e60!important;color:#d9e9e4!important;opacity:1!important;
+}
+html[data-ozzyl-theme="dark"] .app :is(.status.posted,.expense-status-pill.paid){background:#1b594d!important;color:#acffdc!important;}
+html[data-ozzyl-theme="dark"] .app :is(.status.voided,.expense-status-pill.void){background:#57343d!important;color:#ffc4cb!important;}
+html[data-ozzyl-theme="dark"] .app :is(.expense-message.error,.oz-audit-error,.retail-error,.stock-intelligence-error){background:#52333c!important;color:#ffbfc8!important;border-color:#82545a!important;}
+html[data-ozzyl-theme="dark"] .app :is(.expense-message.success,.retail-success,.stock-intelligence-success){background:#214f43!important;color:#b3ffe1!important;border-color:#487e68!important;}
+
+/* Finishing pass from authenticated desktop/mobile visual audit (15 owner views). */
+html[data-ozzyl-theme="dark"] .app .profile small,
+html[data-ozzyl-theme="dark"] .app .shop-onboarding-heading p,
+html[data-ozzyl-theme="dark"] .app .shop-onboarding-step small,
+html[data-ozzyl-theme="dark"] .app .shop-onboarding-optional,
+html[data-ozzyl-theme="dark"] .app .shop-onboarding-manual,
+html[data-ozzyl-theme="dark"] .app .shop-onboarding-manual small,
+html[data-ozzyl-theme="dark"] .app .catalog-empty,
+html[data-ozzyl-theme="dark"] .app .catalog-empty strong,
+html[data-ozzyl-theme="dark"] .app .tool-muted,
+html[data-ozzyl-theme="dark"] .app .stock-intelligence-empty,
+html[data-ozzyl-theme="dark"] .app .account-security-help,
+html[data-ozzyl-theme="dark"] .app .tracked-extra-kpis>summary,
+html[data-ozzyl-theme="dark"] .app .tracked-page-heading small,
+html[data-ozzyl-theme="dark"] .app .retail-staff-head p,
+html[data-ozzyl-theme="dark"] .app .retail-staff-stats span,
+html[data-ozzyl-theme="dark"] .app .retail-staff-member small,
+html[data-ozzyl-theme="dark"] .app .retail-staff-meta,
+html[data-ozzyl-theme="dark"] .app .retail-staff-muted,
+html[data-ozzyl-theme="dark"] .app .store-tool-card .tool-fields label{
+  color:#c0d9d4!important;
+}
+html[data-ozzyl-theme="dark"] .app .retail-staff-row,
+html[data-ozzyl-theme="dark"] .app .retail-staff-stats>div,
+html[data-ozzyl-theme="dark"] .app .retail-staff-confirm,
+html[data-ozzyl-theme="dark"] .app .retail-staff-muted,
+html[data-ozzyl-theme="dark"] .app .retail-staff-filter select{
+  background:#193943!important;border-color:#496a70!important;
+  color:#eaf8f4!important;
+}
+html[data-ozzyl-theme="dark"] .app .retail-staff-row strong,
+html[data-ozzyl-theme="dark"] .app .retail-staff-stats strong,
+html[data-ozzyl-theme="dark"] .app .retail-staff-confirm h3{
+  color:#eaf8f4!important;
+}
+html[data-ozzyl-theme="dark"] .app .retail-staff-tabs button.selected{
+  background:#136b5b!important;color:#fff!important;border-color:#4cae99!important;
+}
+html[data-ozzyl-theme="dark"] .app .retail-staff-reload,
+html[data-ozzyl-theme="dark"] .app .retail-staff-actions button,
+html[data-ozzyl-theme="dark"] .app .retail-staff-confirm-actions button{
+  background:#21474f!important;border-color:#496a70!important;color:#eaf8f4!important;
+}
+html[data-ozzyl-theme="dark"] .app .retail-staff-status{
+  background:#21474f!important;color:#eaf8f4!important;
+}
+/* The intentionally white sample receipt is a paper preview, not a dark card.
+   Keep all its text readable without altering the real printed invoice. */
+html[data-ozzyl-theme="dark"] .app .brand-preview{
+  background:#fff!important;color:#172f36!important;
+  border-color:#dce8eb!important;color-scheme:light!important;
+}
+html[data-ozzyl-theme="dark"] .app .brand-preview h2,
+html[data-ozzyl-theme="dark"] .app .brand-preview strong{
+  color:#172f36!important;
+}
+html[data-ozzyl-theme="dark"] .app .brand-preview p{
+  color:#536974!important;
+}
+html[data-ozzyl-theme="dark"] .app .brand-preview-rule{
+  background:#d2dde0!important;
+}
+/* Keep the invoice template thumbnails on white paper too. */
+html[data-ozzyl-theme="dark"] .app .template-mini{
+  background:#fff!important;color:#1b2731!important;
+  color-scheme:light!important;
+}
+/* Audit filter is a primary pale mint button and requires dark ink. */
+html[data-ozzyl-theme="dark"] .app .oz-audit-filters>button{
+  background:#53dbb9!important;color:#073b35!important;
+  border-color:#53dbb9!important;
+}
+html[data-ozzyl-theme="dark"] .app .oz-audit-toolbar label,
+html[data-ozzyl-theme="dark"] .app .oz-audit-pagination{
+  color:#eaf8f4!important;
+}
+html[data-ozzyl-theme="dark"] .app .oz-audit-empty{
+  color:#b6d1cc!important;
+}
+
+/* Retail Insights and Product Intelligence cards are embedded below Dashboard/Catalog
+   and must not revert to hard-coded white surfaces in dark mode. */
+html[data-ozzyl-theme="dark"] .app :is(.retail-insights,.retail-insights-panel,.retail-insights-stats>div,.pi-panel,.pi-product,.pi-data>div,.pi-reorder,.pi-empty){
+  background:#193943!important;color:#eaf8f4!important;border-color:#496a70!important;
+}
+html[data-ozzyl-theme="dark"] .app :is(.retail-insights h2,.retail-insights h3,.retail-insights-title div,.retail-insights-bar-row b,.retail-insights-value,.pi-heading h2,.pi-product header strong,.pi-data dd,.pi-product details){
+  color:#eaf8f4!important;
+}
+html[data-ozzyl-theme="dark"] .app :is(.retail-insights p,.retail-insights small,.retail-insights-value-label,.retail-insights table caption,.pi-heading p,.pi-caption,.pi-muted,.pi-disclaimer,.pi-product header small,.pi-data dt,.pi-base,.pi-reorder small,.pi-empty){
+  color:#bbd6d0!important;
+}
+html[data-ozzyl-theme="dark"] .app :is(.retail-insights-refresh,.pi-panel button,.pi-panel select,.pi-panel input){
+  background:#21474f!important;color:#eaf8f4!important;border-color:#496a70!important;
+}
+html[data-ozzyl-theme="dark"] .app :is(.retail-insights-track,.retail-insights-complete,.retail-insights-missing){
+  background:#21474f!important;color:#bbefda!important;border-color:#496a70!important;
+}
+html[data-ozzyl-theme="dark"] .app :is(.retail-insights-title,.retail-insights-eyebrow,.pi-status-FAST){
+  color:#7deacb!important;
+}
+html[data-ozzyl-theme="dark"] .app .pi-status{
+  background:#21474f!important;color:#eaf8f4!important;
+}
+
+/* Last-mile issues found by the two-viewport authenticated screen audit. */
+html[data-ozzyl-theme="dark"] .app :is(.tracked-page-heading p,.tracked-extra-kpis>small,.tracked-detail-heading p){
+  color:#bed8d2!important;
+}
+html[data-ozzyl-theme="dark"] .app .pos-mobile-search-tabs button:not(.selected){
+  color:#c7e5de!important;
+}
+html[data-ozzyl-theme="dark"] .app .pos-mobile-search-tabs button.selected{
+  background:#0a7666!important;color:#fff!important;
+}
+@media(max-width:680px){
+  html[data-ozzyl-theme="dark"] .app .pos-line-total{
+    background:#214d48!important;color:#eaf8f4!important;
+    border:1px solid #466f69!important;
+  }
+  html[data-ozzyl-theme="dark"] .app .pos-line-total::before{
+    color:#c5dfd7!important;
+  }
+}
+html[data-ozzyl-theme="dark"] .app .invoice-settings-preview{
+  background:#193943!important;border-color:#496a70!important;
+}
+html[data-ozzyl-theme="dark"] .app .invoice-settings-preview .invoice-preview-toolbar h3{
+  color:#eaf8f4!important;
+}
+html[data-ozzyl-theme="dark"] .app .invoice-settings-preview :is(.invoice-preview-toolbar small,.invoice-preview-toolbar label,.invoice-preview-hint){
+  color:#bbd6d0!important;
+}
+html[data-ozzyl-theme="dark"] .app .invoice-settings-preview .invoice-preview-toolbar select{
+  background:#102d36!important;color:#eaf8f4!important;border-color:#496a70!important;
+}
+html[data-ozzyl-theme="dark"] .app :is(.print-profile-preview-size,.invoice-settings-actions small,.invoice-settings-actions p,.print-profile-control small,.print-profile-hint,.print-profile-helper,.thermal-pos-instructions small){
+  color:#bbd6d0!important;
+}
+html[data-ozzyl-theme="dark"] .app .account-security-methods span{
+  background:#21474f!important;color:#eaf8f4!important;border-color:#496a70!important;
+}
+html[data-ozzyl-theme="dark"] .app .account-settings-section :is(.account-security-methods span,.account-security-help){
+  color:#c2ddd6!important;
+}
+html[data-ozzyl-theme="dark"] .app .pos-device-qa>p,
+html[data-ozzyl-theme="dark"] .app .pos-device-qa-part small{
+  color:#bfdad4!important;
+}
+html[data-ozzyl-theme="dark"] .app .pos-device-qa-part{
+  background:#193943!important;border-color:#496a70!important;
+}
+html[data-ozzyl-theme="dark"] .app .pos-device-qa-status{
+  background:#21474f!important;color:#eaf8f4!important;
+}
+
+html[data-ozzyl-theme="dark"] .app :is(.insight-integrity,.insight-welcome,.pi-disclaimer,.retail-insights-disclaimer){
+  color:#bbd6d0!important;
+}
+/* Branding setup form, printer profile controls and paper preview toolbar. */
+html[data-ozzyl-theme="dark"] .app :is(.print-profile-selector label,.print-profile-selector>div,.print-profile-selector span,.paper-picker label,.invoice-settings-preview .invoice-preview-toolbar small){
+  color:#bbd6d0!important;
+}
+html[data-ozzyl-theme="dark"] .app :is(.invoice-settings-preview .invoice-preview-toolbar h3,.invoice-gallery .gallery-heading h2,.print-profile-selector h3,.invoice-settings-preview>h3){
+  color:#eaf8f4!important;
+}
+/* Keep sample miniatures white and readable, never change their printed colors. */
+html[data-ozzyl-theme="dark"] .app .invoice-template-choice{
+  background:#21474f!important;border-color:#496a70!important;color:#eaf8f4!important;
+}
+html[data-ozzyl-theme="dark"] .app .invoice-template-choice.selected{
+  background:#20584f!important;border-color:#7deacb!important;color:#fff!important;
+}
+html[data-ozzyl-theme="dark"] .app :is(.template-choice-title,.template-choice-detail,.template-choice-badges em){
+  color:#eaf8f4!important;
+}
+
+@media(max-width:680px){
+  html[data-ozzyl-theme="dark"] .mobile-bottom-nav button.selected{
+    background:#0c705f!important;color:#fff!important;
+  }
+  html[data-ozzyl-theme="dark"] .mobile-drawer{
+    background:#193943!important;color:#eaf8f4!important;
+  }
+  html[data-ozzyl-theme="dark"] .mobile-drawer-items button,
+  html[data-ozzyl-theme="dark"] .mobile-drawer-logout{
+    background:#21474f!important;color:#eaf8f4!important;
+    border-color:#496a70!important;
+  }
+  html[data-ozzyl-theme="dark"] .mobile-drawer-items button.active{
+    background:#1b6d60!important;color:#fff!important;
+  }
+}
