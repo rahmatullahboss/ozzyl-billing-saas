@@ -38,16 +38,20 @@ const oldDealer=[
 ] as const;
 const sql=(name:string)=>readFileSync(new URL('../sql/'+name,import.meta.url),'utf8');
 
-test('CP80 pinned POSNEXT 039 history is the immutable prefix of combined 51',()=>{
+test('CP80 pinned POSNEXT 039 history is the immutable prefix of combined 54',()=>{
  const index=MIGRATION_FILES.indexOf(posnextEnd);
  assert.equal(index,34);
- assert.equal(MIGRATION_FILES.length,51);
+ assert.equal(MIGRATION_FILES.length,54);
  assert.deepEqual(MIGRATION_FILES.slice(35,49),names);
-  assert.deepEqual(MIGRATION_FILES.slice(49),[
+  assert.deepEqual(MIGRATION_FILES.slice(49,51),[
    '054_marketing_consent_events.sql','055_cogs_evidence_sidecar.sql']);
+ assert.deepEqual(MIGRATION_FILES.slice(51),[
+   '056_dealer_platform_acl_lockdown.sql',
+   '057_dealer_platform_dedicated_role.sql',
+   '058_dealer_verified_identity_lock.sql']);
  assert.deepEqual(MIGRATION_FILES.map(migrationNumber),
   [...MIGRATION_FILES.map(migrationNumber)].sort((a,b)=>a-b));
- assert.equal(new Set(MIGRATION_FILES.map(migrationNumber)).size,51);
+ assert.equal(new Set(MIGRATION_FILES.map(migrationNumber)).size,54);
 });
 test('CP80 14 appended SQL files are present and none destructively overwrite POSNEXT history',()=>{
  for(const name of names){
