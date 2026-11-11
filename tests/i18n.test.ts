@@ -38,3 +38,24 @@ test('cash shift and supplier workflows have complete paired interface vocabular
   assert.equal(translate('shift.title','en'),'Cash Shift');
   assert.equal(translate('purchase.title','en'),'Suppliers & purchases');
 });
+
+
+test('dealer administration status, permissions and application lists are bilingual without changing safe defaults',()=>{
+  const keys=[
+    'dealerAdmin.title','dealerAdmin.overview','dealerAdmin.dealers',
+    'dealerAdmin.applications','dealerAdmin.pending','dealerAdmin.active',
+    'dealerAdmin.rejected','dealerAdmin.denied','dealerAdmin.sessionUnverified',
+    'dealerAdmin.writesDisabled','dealerAdmin.financeUnavailable',
+    'dealerAdmin.searchPlaceholder','dealerAdmin.appReview',
+    'dealerAdmin.appNoCount','dealerAdmin.auditUnavailable'
+  ] as const;
+  for(const key of keys){
+    assert.ok(translate(key,'bn').length>=3,key+' missing Bangla');
+    assert.ok(translate(key,'en').length>=3,key+' missing English');
+    assert.notEqual(translate(key,'bn'),translate(key,'en'),key+' should switch language');
+    assert.doesNotMatch(translate(key,'en'),/[\u0980-\u09ff]/,key+' leaked Bangla');
+  }
+  assert.equal(translate('dealerAdmin.pending','en'),'Pending');
+  assert.equal(translate('dealerAdmin.writesDisabled','bn'),'নিরাপত্তা যাচাই ও A00 activation না হওয়া পর্যন্ত পরিবর্তনের সব বাটন নিষ্ক্রিয়।');
+  assert.match(translate('dealerAdmin.financeUnavailable','en'),/Reliable collected/);
+});
