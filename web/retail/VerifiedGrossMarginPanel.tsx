@@ -109,4 +109,3 @@ export function VerifiedGrossMarginPanel({shopId}:{shopId:string}){
      ব্যাংক বা নগদ সংগ্রহ এই গ্রস মার্জিনের অন্তর্ভুক্ত নয়।</p>
  </section>;
 }
-

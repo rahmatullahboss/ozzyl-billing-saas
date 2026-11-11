@@ -101,4 +101,3 @@ test('RI06 zero revenue produces no misleading percentage',()=>{
  assert.equal(r.grossMarginMinor,'-1');
  assert.equal(r.grossMarginRateBps,null);
 });
-

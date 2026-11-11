@@ -74,4 +74,3 @@ export function verifiedGrossMargin(e:MarginInvoiceEvidence){
     auditedNetProfit:false as const
   };
 }
-
