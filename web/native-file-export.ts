@@ -61,17 +61,26 @@ export async function cleanupStaleTicketPdfs(now=Date.now()):Promise<void>{
     }
   }catch{/* Missing/unreadable cache must not stop user-requested sharing. */}
 }
-/** Share an information-only ticket PDF with the existing private-cache Android exporter. */
+/** Save one information-only ticket to the same existing private app cache.
+ * Returned filename is a strict Ozzyl allowlist basename for PrintManager.
+ */
+export async function saveAndroidTicketPdf(pdf:Uint8Array):Promise<{fileName:string;uri:string}>{
+  if(!androidFileExportAvailable())throw Error('Android অ্যাপ প্রয়োজন');
+  const base64=labelPdfBase64(pdf);
+  await cleanupStaleTicketPdfs();
+  const unique=globalThis.crypto?.randomUUID?.().replaceAll('-','').slice(0,8)??'';
+  const fileName='ozzyl-ticket-'+Date.now()+(unique?'-'+unique:'')+'.pdf';
+  const result=await Filesystem.writeFile({
+    path:fileName,data:base64,directory:Directory.Cache
+  });
+  return {fileName,uri:result.uri};
+}
+/** Share Sheet does not prove the PDF was saved or printed at its destination. */
 export async function shareAndroidTicketPdf(pdf:Uint8Array):Promise<void>{
   if(!androidFileExportAvailable())throw Error('Android অ্যাপ প্রয়োজন');
   const available=await Share.canShare();
   if(!available.value)throw Error('এই Android ডিভাইসে PDF share সুবিধা নেই');
-  await cleanupStaleTicketPdfs();
-  const unique=globalThis.crypto?.randomUUID?.().replaceAll('-','').slice(0,8)??'';
-  const result=await Filesystem.writeFile({
-    path:'ozzyl-ticket-'+Date.now()+(unique?'-'+unique:'')+'.pdf',
-    data:labelPdfBase64(pdf),directory:Directory.Cache
-  });
+  const result=await saveAndroidTicketPdf(pdf);
   await Share.share({
     title:'Ozzyl Billing Ticket',
     url:result.uri,dialogTitle:'টিকিট PDF সংরক্ষণ বা শেয়ার করুন'
