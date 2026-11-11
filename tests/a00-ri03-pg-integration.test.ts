@@ -41,7 +41,7 @@ test('A00 RI03 real PostgreSQL 18: adjusted customer spending, archived, zero, R
   await admin.query('CREATE DATABASE "'+name+'"');created=true;
   owner=new pg.Client({connectionString:qaOwner.toString()});await owner.connect();
   const {MIGRATION_FILES}=await import('../src/migration-manifest.js');
-  assert.equal(MIGRATION_FILES.length,54);
+  assert.equal(MIGRATION_FILES.length,55);
   assert.deepEqual(MIGRATION_FILES.slice(48,51),[
     '053_saas_provider_auth_risk_readiness.sql',
     '054_marketing_consent_events.sql',
@@ -49,7 +49,8 @@ test('A00 RI03 real PostgreSQL 18: adjusted customer spending, archived, zero, R
   assert.deepEqual(MIGRATION_FILES.slice(51),[
     '056_dealer_platform_acl_lockdown.sql',
     '057_dealer_platform_dedicated_role.sql',
-    '058_dealer_verified_identity_lock.sql']);
+    '058_dealer_verified_identity_lock.sql',
+     '059_marketing_consent_authority_row_locks.sql']);
   for(const f of MIGRATION_FILES)await owner.query(await readFile(new URL('../sql/'+f,import.meta.url),'utf8'));
   const [ownerA,ownerB,cashier,shopA,shopB,repeat,once,zero,archived,buyerB]=
     Array.from({length:10},()=>randomUUID());
