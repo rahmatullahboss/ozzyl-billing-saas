@@ -41,7 +41,7 @@ test('A00 RI03 real PostgreSQL 18: adjusted customer spending, archived, zero, R
   await admin.query('CREATE DATABASE "'+name+'"');created=true;
   owner=new pg.Client({connectionString:qaOwner.toString()});await owner.connect();
   const {MIGRATION_FILES}=await import('../src/migration-manifest.js');
-  assert.equal(MIGRATION_FILES.length,59,'current forward-only 059–063 security extensions');
+  assert.equal(MIGRATION_FILES.length,60,'current forward-only 059–063 security extensions');
   assert.deepEqual(MIGRATION_FILES.slice(48,51),[
     '053_saas_provider_auth_risk_readiness.sql',
     '054_marketing_consent_events.sql',
@@ -54,7 +54,8 @@ test('A00 RI03 real PostgreSQL 18: adjusted customer spending, archived, zero, R
     '060_marketing_consent_generic_writer_lockdown.sql',
     '061_auth_session_writer_boundary.sql',
     '062_auth_identity_control_acl_lockdown.sql',
-    '063_consent_authenticated_writer.sql']);
+    '063_consent_authenticated_writer.sql',
+    '064_membership_row_lock_anchor.sql']);
   for(const f of MIGRATION_FILES)await owner.query(await readFile(new URL('../sql/'+f,import.meta.url),'utf8'));
   const [ownerA,ownerB,cashier,shopA,shopB,repeat,once,zero,archived,buyerB]=
     Array.from({length:10},()=>randomUUID());
