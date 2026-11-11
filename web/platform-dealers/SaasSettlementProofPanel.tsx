@@ -33,7 +33,7 @@ export function SaasSettlementProofPanel({enabled,sessionScope}:{
    if(!enabled)return ()=>{active=false;};
    void loadSettlementProofSources().then(result=>{
      if(active){setPage(result);setReady(true);}
-   }).catch(e=>{if(active)setError(e instanceof Error?e.message:t('proofRequest.sourceError'));});
+   }).catch(e=>{if(active)setError(t('proofRequest.sourceError'));});
    return ()=>{active=false;};
  },[enabled,sessionScope]);
  useEffect(()=>{
@@ -55,7 +55,7 @@ export function SaasSettlementProofPanel({enabled,sessionScope}:{
        ...current.items,...next.items.filter(item=>
          !current.items.some(old=>old.receipt_id===item.receipt_id))
      ]}:next);
-   }catch(e){setError(e instanceof Error?e.message:t('proofRequest.moreError'));}
+   }catch(e){setError(t('proofRequest.moreError'));}
    finally{setLoading(false);}
  }
  async function send(command:SettlementProofInput){
@@ -66,7 +66,7 @@ export function SaasSettlementProofPanel({enabled,sessionScope}:{
      setSuccess(t('proofRequest.saved'));
      await refresh();
    }catch(e){
-     setError(e instanceof Error?e.message:t('proofRequest.uncertain'));
+     setError(t('proofRequest.uncertain'));
    }finally{setBusy(false);}
  }
  function submit(e:React.FormEvent){
