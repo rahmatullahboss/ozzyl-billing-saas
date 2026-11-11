@@ -50,7 +50,8 @@ export const MIGRATION_FILES=[
   // Provisional auth containment; A00 migration namespace/release HOLD.
   '061_auth_session_writer_boundary.sql',
   '062_auth_identity_control_acl_lockdown.sql',
-  '063_consent_authenticated_writer.sql'
+  '063_consent_authenticated_writer.sql',
+  '064_membership_row_lock_anchor.sql'
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.
