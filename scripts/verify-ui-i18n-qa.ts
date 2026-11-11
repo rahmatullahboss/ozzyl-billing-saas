@@ -80,7 +80,7 @@ async function main(){
     if(created){
       await client.query('SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=$1 AND pid<>pg_backend_pid()',[name]);
       await client.query('DROP DATABASE "'+name+'"');
-      console.log('UI_RESPONSIVE_QA temporary database removed');
+      console.log('UI_I18N_QA temporary database removed');
     }
     await client.end();
   }
