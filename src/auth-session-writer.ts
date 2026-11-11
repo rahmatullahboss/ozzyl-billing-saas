@@ -18,7 +18,8 @@ const sessionWriterPool=config.authSessionDatabaseUrl
 sessionWriterPool?.on('error',()=>{});
 
 export async function closeAuthSessionWriterForLocalQa():Promise<void>{
-  if(process.env.AUTH061_LOCAL_ONLY!=='YES'||config.production)
+  if((process.env.AUTH061_LOCAL_ONLY!=='YES'&&
+      process.env.AUTH062_LOCAL_ONLY!=='YES')||config.production)
     throw new Error('LOCAL_AUTH061_QA_ONLY');
   await sessionWriterPool?.end();
 }
