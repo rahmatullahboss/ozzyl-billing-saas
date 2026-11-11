@@ -1,17 +1,18 @@
 import React,{useState} from 'react';
 import {ThemeToggle} from './retail/ThemeToggle.js';
-import {BarChart3,ChevronRight,FileText,LayoutDashboard,LogOut,Menu,Package,Plus,Settings2,Shield,ShoppingBag,Users,Wallet,X} from 'lucide-react';
+import {BarChart3,ChevronRight,FileText,LayoutDashboard,LogOut,Menu,Package,Plus,Settings2,Shield,ShoppingBag,Users,Wallet,X,Printer} from 'lucide-react';
 import './mobile-experience.css';
 import {useLanguage, type TranslationKey} from './i18n.js';
 import {LanguageSwitcher} from './LanguageSwitcher.js';
 
-export type MobileView='dashboard'|'billing'|'orders'|'today'|'shifts'|'reports'|'expenses'|'purchases'|'customers'|'staff'|'catalog'|'stock'|'audit'|'branding'|'settings'|'platform';
+export type MobileView='dashboard'|'billing'|'orders'|'today'|'shifts'|'reports'|'expenses'|'purchases'|'customers'|'staff'|'catalog'|'stock'|'audit'|'branding'|'instant-print'|'settings'|'platform';
 
 type Item={id:MobileView;labelKey:TranslationKey;icon:React.ReactNode;ownerOnly?:boolean;adminOnly?:boolean};
 const items:Item[]=[
   {id:'dashboard',labelKey:'nav.dashboard',icon:<LayoutDashboard size={21}/>,ownerOnly:true},
   {id:'billing',labelKey:'nav.billing',icon:<Plus size={22}/>},
   {id:'today',labelKey:'nav.today',icon:<FileText size={21}/>},
+  {id:'instant-print',labelKey:'nav.instantPrint',icon:<Printer size={21}/>},
   {id:'shifts',labelKey:'nav.shifts',icon:<Wallet size={21}/>},
   {id:'customers',labelKey:'nav.customers',icon:<Users size={21}/>},
   {id:'orders',labelKey:'nav.orders',icon:<Wallet size={21}/>,ownerOnly:true},
