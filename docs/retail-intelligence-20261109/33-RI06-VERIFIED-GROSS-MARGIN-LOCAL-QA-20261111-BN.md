@@ -34,3 +34,17 @@ Direct `node --import tsx --test tests/a00-ri05-ri07-pg.test.ts` without the gua
 
 **Known reporting limitation:** partial return with tax cannot safely allocate return credit to tax/revenue in current evidence; report intentionally suppresses the margin until complete immutable allocation exists. Product catalog cost price is not a replacement for historical COGS.
 
+
+## Full-source exact-SHA regression certification (2026-11-11)
+
+**Runtime source SHA:** `ee1e4322f6119f820580f689c912e6f3df1d6552`. Tests used a dedicated local exact-SHA checkout with lockfile-clean `npm ci`; no shared or production PostgreSQL data. **The later documentation-only commits do not change runtime code.**
+
+- **Native:** 125 discovered test files, all 13 bounded `node --import tsx scripts/qa-a00-ri57-batch.mjs native <offset> <count>` batches (offsets 0,10,...,120; count 5 for final) **PASS**: 588 assertions/cases = **580 PASS, 8 SKIP, 0 FAIL**. All isolated PG18 51-checksum migrations and replay, FORCE RLS, disposable role/DB cleanup PASS. Native skip reasons are not counted as passing behavior.
+- **Browser:** 51 discovered spec files, all 26 bounded `node --import tsx scripts/qa-a00-ri57-batch.mjs browser <offset> <count>` batches (offsets 0,2,...,50; count 1 for final) **PASS**: 89 cases = **87 PASS, 2 SKIP, 0 FAIL**. Each batch recreated and removed its own isolated PG18 database and restricted role.
+- **Intentional browser skips covered separately:** `npx playwright test --config browser-tests/ri02-product-intelligence.config.ts` **1/1 PASS** and `npx playwright test --config browser-tests/ri07-consent-panel.config.ts` **1/1 PASS**. Those component harness cases are intentionally skipped in standard `local-chrome` project; they have distinct fixture configs.
+- **Focused RI-06:** `node --import tsx --test tests/ri06-verified-gross-margin.test.ts` **11/11 PASS**. `npm run typecheck`, `npm run build`, `node --import tsx scripts/verify-a00-ri05-ri07-qa.mjs` (51 migrations+replay, 35 core and 1 real PG) and isolated Browser batch 17 **PASS** at runtime SHA.
+- The legacy one-shot `npx tsx scripts/verify-retail-qa.ts` **did not finish** under its per-child 110-second timeout. Its secondary `database does not exist` exceptions resulted after clean disposable DB cleanup and do not establish an RI-06 regression; the above comprehensive bounded matrix is the verified alternative.
+
+**Web + Android reuse:** Reuses the existing React/Vite `web/main.tsx` Product/Stock route and existing COGS `src/retail/cogs-evidence-routes.ts` with Owner-only PostgreSQL read-only service; no parallel billing or mobile backend. The Capacitor shell bundles `dist/web` and will need updated Android build/sync/QA and native-app release/versioning to display the new UI; production web-only deployment does not update installed APKs. No Android native changes, migration, bill posting or refund posting in RI-06.
+
+**Release gate remains:** reconcile latest remote `main`, independently review combined diff, generate non-force merge-parent candidate, re-test exact merged SHA and applicable Android compatibility/preflight, and satisfy production encrypted DB+media backup and independent restore before live Docker deployment. No claimed merge or production deploy at this point.
