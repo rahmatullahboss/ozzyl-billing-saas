@@ -39,6 +39,12 @@ export function createPgMarketingConsentRepository():MarketingConsentRepository{
       if(actor.kind!=='SHOP_OWNER')
         throw new MarketingConsentError(403,'CUSTOMER_VERIFICATION_NOT_READY',
           'গ্রাহকের সরাসরি পরিচয় যাচাই এখনো সক্রিয় নয়');
+      // 054/059 accept caller-forged Owner UUIDs under the shared SQL role.
+      // Until an independently privileged session-bound writer is certified,
+      // fail closed BEFORE any row lock/INSERT. Reads remain available.
+      if(mode==='SERIALIZED_WRITE')
+        throw new MarketingConsentError(503,'CONSENT_WRITER_NOT_READY',
+          'সম্মতি সংরক্ষণ সাময়িকভাবে বন্ধ; নিরাপদ পরিচয় যাচাই চালু হয়নি');
       return scopedTx(scope.shopId,async(tx:PoolClient)=>{
         const customer=await tx.query<{active:boolean}>(
           'SELECT active FROM customers WHERE shop_id=$1 AND id=$2'+
