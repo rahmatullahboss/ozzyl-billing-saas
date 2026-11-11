@@ -61,3 +61,19 @@ On the authorized host, while preserving the current three-file Compose configur
 - **Fresh post-release backup:** 2026-11-11T04:18:04Z encrypted R2, download/checksum, PostgreSQL restore and media restore all PASS.
 - **Rollback:** Retag \`ozzyl-billing:rollback-before-dark-modal-20261111\` to \`ozzyl-billing:public\`; recreate **app only** with the same three existing Compose overlay files and \`--no-deps --no-build --force-recreate\`; verify local readiness, current schema and counts. Do not roll back data.
 - **Remaining UAT boundary:** Physical printer output, physical USB scanner and real mobile camera access were *not* certified. The deployed Billing Counter currently has barcode/HID input but no camera \`getUserMedia\` flow in this source; do not describe it as camera-scanning capable.
+
+
+## Mobile Billing and dark form polish — 2026-11-11
+
+**Scope:** last-mile screen-only Dark Mode polish. Fixed the white mobile Billing line-item card, blank mobile Quick Add stripe when the catalog is empty, enabled-looking disabled mobile Confirm button, white native logo/CSV/image upload controls, pale dashboard KPI corner and hard-to-read disabled Orders pagination. Printed paper, pricing, refund logic and stock calculations are unchanged.
+
+- **Main source:** \`65c8cc4\` UI patch plus \`f7ceb02\` isolated browser session-readiness test correction, non-force pushed to \`main\`.
+- **Production-compatible release:** \`release/dark-polish-live-20261111\`; source UI commit \`93ad248\`, test correction \`7100550\`, based on the previous live-compatible \`6617042\`. No migration, backend or finance change.
+- **New Docker image:** \`sha256:a2396b5f56fae4a4ea30f2efcd41104d75df8e07dd80e8a81795f55b38845c69\` tagged \`ozzyl-billing:dark-polish-93ad248\` and \`ozzyl-billing:public\`.
+- **Prior live image and rollback:** \`sha256:5beaaadf5c2a4a4ac1d64eeb4f1997878e873ff3b25b64cd1fcf6c12ae0c0c64\`, preserved as \`ozzyl-billing:rollback-before-polish-20261111\`. Rollback means retagging that compatible image to \`ozzyl-billing:public\`, recreating **app only** with the same three existing Compose configuration files, and verifying ready/schema/row counts. Never revert production data for a CSS-only patch.
+- **Local QA:** latest main isolated PostgreSQL migration and permissions PASS, typecheck/build PASS, Stock Guard 8/8 PASS, Operations 18/18 PASS, all-page Dark/Light and stock-label modal browser batch PASS. New isolated Chromium last-mile browser test initially caught the white mobile card and subsequently passed. Original Billing contrast harness 17/17 PASS; print-preview text remains dark on white paper. Production-compatible checkout's final modal + last-mile browser batch PASS after the existing modal test was stabilized to await successful signup/session.
+- **Pre-deploy encrypted backup:** \`2026-11-11T05:04:46Z\`, R2 read-back checksum and independently restored PostgreSQL/private media PASS.
+- **Deploy:** existing Docker Compose app-only recreation; no PostgreSQL or Cloudflare Tunnel restart. App returned to HEALTHY; \`/api/ready\` 200, public config 200. Served CSS \`index-DwqMlDpm.css\` was an exact SHA-256 match to the tested built CSS.
+- **Safety:** production remains 35 migrations through \`039_supplier_paid_return_receivables.sql\`; shops/invoices/invoice payments/catalog products unchanged at 4/12/12/7; checked FORCE RLS 10/10.
+- **Post-deploy encrypted backup:** \`2026-11-11T05:07:05Z\`, R2 read-back checksum, independent PostgreSQL restore and private-media restore PASS.
+- **Not certified:** physical printers, real scanner hardware and mobile camera flow. This is Dark Mode UI polish, not camera scanning implementation.
