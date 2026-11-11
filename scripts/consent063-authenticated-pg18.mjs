@@ -410,7 +410,7 @@ try{
       const verify=cmd(process.execPath,
         ['scripts/pilot-restore-check.mjs',filename],
         {...env,BILLING_BACKUP_KEY_B64:key.toString('base64')},90000);
-      assert.equal(verify.code,0,'64-migration offsite restore checker failed');
+      assert.equal(verify.code,0,'64-migration offsite restore checker failed: '+verify.stderr.slice(-950));
       assert.match(verify.stdout,/RESTORE PASS in fresh network-isolated PostgreSQL 18/);
       report.post064EncryptedDbRestorePass=true;
     }finally{
