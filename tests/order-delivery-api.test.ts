@@ -52,9 +52,15 @@ test('Order credit V1: isolated PostgreSQL 18 migration, payment/stock/delivery/
   // When the A00 full-suite harness owns an entire disposable database, its
   // DROP DATABASE (FORCE) is the only safe teardown for immutable COGS history.
   // Never punch holes in stock/COGS foreign keys just to DELETE audited rows.
-  const a00Disposable=process.env.OZZYL_INTEGRATION_QA==='1'&&
+  const cp88Disposable=process.env.CP88_ISOLATED_PG18==='1'&&
+    process.env.NODE_ENV==='test'&&
+    new URL(config.ownerUrl).hostname==='127.0.0.1'&&
+    new URL(config.ownerUrl).pathname==='/ozzyl_billing_cp88'&&
+    new URL(config.ownerUrl).port===port&&
+    port!=='55492';
+  const a00Disposable=(process.env.OZZYL_INTEGRATION_QA==='1'&&
     /^\/ozzyl_r08_qa_[0-9a-f]{16}$/.test(new URL(config.ownerUrl).pathname)&&
-    port==='55492';
+    port==='55492')||cp88Disposable;
   const tag=randomUUID().replaceAll('-','').slice(0,16);
   const app=Fastify();
   await app.register(cookie);

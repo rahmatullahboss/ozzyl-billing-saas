@@ -74,6 +74,9 @@ import './billing-fullscreen.css';
 import './billing-compact.css';
 import './billing-speed.css';
 import './billing-entry-grid.css';
+import './retail/dark-workspaces.css';
+import './retail/dark-operations.css';
+import './retail/dark-overlays.css';
 
 type Shop=SubscribedShop & {id:string;role:'OWNER'|'CASHIER'};
 type Session={user:SecurityUser;shops:Shop[];isPlatformAdmin:boolean};
