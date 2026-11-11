@@ -39,9 +39,12 @@ export function isIsolatedAuthSessionWriter(
 ):boolean {
   try{
     const app=new URL(appUrl),owner=new URL(ownerUrl),writer=new URL(writerUrl);
-    if(!targetMatches(app,writer)||!targetMatches(app,owner))return false;
+    // The production HTTP container deliberately has no owner DB credential;
+    // only the app and dedicated writer must point to the same database.
+    if(!targetMatches(app,writer))return false;
     if(!writer.username||!writer.password||!app.username||!owner.username ||
        writer.username===app.username||writer.username===owner.username||
+       writer.username==='ozzyl_owner'||
        writer.password===app.password||writer.password===owner.password ||
        writerUrl===appUrl||writerUrl===ownerUrl)return false;
     for(const other of otherPrivilegedUrls){
