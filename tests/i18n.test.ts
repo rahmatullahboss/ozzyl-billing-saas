@@ -175,3 +175,12 @@ test('CP76 and CP77 evidence text remains bilingual and fail-closed for bank ver
   assert.match(translate('indReview.terminal','en'),/no further changes/);
   assert.match(translate('indReview.confirm','en'),/not bank verification/);
 });
+
+
+test('CP74 CP75 CP78 have typed bilingual fail-closed messages',()=>{
+ const keys=['proofRequest.disclaimer','proofRequest.saved','proofRequest.confirm','providerRisk.disclaimer','providerRisk.verified','providerRisk.matched','refundCase.disclaimer','refundCase.saved','refundCase.confirm'] as const;
+ for(const key of keys){const bn=translate(key,'bn'),en=translate(key,'en');assert.ok(bn.trim()&&en.trim(),key);assert.doesNotMatch(en,/[\\u0980-\\u09ff]/,key);}
+ assert.match(translate('proofRequest.disclaimer','en'),/not bank\\/PSP API verified/);
+ assert.match(translate('providerRisk.verified','en'),/Dealer payable: No/);
+ assert.match(translate('refundCase.disclaimer','en'),/no provider API verification/);
+});
