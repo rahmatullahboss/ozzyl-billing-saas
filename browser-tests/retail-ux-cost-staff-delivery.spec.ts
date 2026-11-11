@@ -49,6 +49,12 @@ test('owner: cost + stock same product save, compact staff, owner permissions in
   await page.locator('.cogs-opening input[type=checkbox]').check();
   await page.locator('.cogs-opening').getByRole('button',{name:'প্রমাণ নথিভুক্ত করুন'}).click();
   await expect(cogs).toContainText('প্রমাণিত inventory asset');
+  const margin=page.locator('.ri06-margin');
+  await expect(margin).toBeVisible();
+  await expect(margin).toContainText('গ্রস মার্জিন যাচাই');
+  await expect(margin).toContainText('এটি নিট লাভ নয়');
+  await margin.getByLabel('সময়সীমা').selectOption('90');
+  await expect(margin).toContainText('শেষ ৯০');
   const product=await page.evaluate(async()=>{
     const me=await fetch('/api/me').then(r=>r.json());
     const list=await fetch('/api/shops/'+me.shops[0].id+'/products').then(r=>r.json());
