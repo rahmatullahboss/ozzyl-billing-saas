@@ -16,7 +16,7 @@ import {spawnSync} from 'node:child_process';
 import {mkdtemp,readFile,stat,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {MIGRATION_FILES,assertUniqueMigrationVersions} from '../src/migration-manifest.js';
+import {MIGRATION_FILES} from '../src/migration-manifest.js';
 
 const PRODUCTION='/data/pos/ozzyl-billing-production';
 const expectedCwd='/data/pos/ozzyl-billing-ri57-reconciled-qa-20261110';
@@ -37,7 +37,8 @@ try {
   assert.equal(process.env.OZZYL_G11_RESTORE_PREFLIGHT,'1','explicit dry-run mode only');
   assert.equal(process.env.BILLING_COMPOSE_PROJECT,'ozzyl-billing');
   assert.equal(process.cwd(),expectedCwd,'only the dedicated QA worktree');
-  assertUniqueMigrationVersions(MIGRATION_FILES);
+  assert.equal(new Set(MIGRATION_FILES.map(name=>Number(name.slice(0,3)))).size,
+    MIGRATION_FILES.length,'immutable migration numeric versions must be unique');
   assert.equal(MIGRATION_FILES.length,54,'expected canonical 001–055 + 056/057/058 security');
   assert.deepEqual(MIGRATION_FILES.slice(-2),
     ['057_dealer_platform_dedicated_role.sql','058_dealer_verified_identity_lock.sql']);
