@@ -13,6 +13,7 @@ test('dark-theme stock label modal and printer preview stay readable on desktop/
   await page.getByLabel('পাসওয়ার্ড').fill('ModalDark-QA-2026');
   await page.getByRole('button',{name:'দোকান তৈরি করুন'}).click();
   await page.goto(await mailLink('dark-modal-'+tag+'@example.invalid','verify'));
+  await expect(page.getByRole('heading',{name:'নতুন বিল তৈরি করুন'})).toBeVisible();
   await page.goto('/app/catalog');
   await page.getByLabel('পণ্যের নাম').fill('Sample QA Label Item');
   await page.getByLabel('SKU / কোড (ঐচ্ছিক)').fill('MDL-QA-001');
