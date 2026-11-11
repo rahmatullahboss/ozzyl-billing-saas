@@ -193,6 +193,56 @@ try{
   Object.assign(report,{genericIdentityForgedWritesDenied:forbidden.length,
     trustedControlWriterWorks:true});
 
+  stage='HTTP_PASSWORD_AND_GOOGLE_SESSION_FLOW';
+  const {passwordHash}=await import('../src/auth.js');
+  const password='Synthetic062-Secure-Password!';
+  const passwordDigest=await passwordHash(password);
+  await control.query('UPDATE users SET password_hash=$2 WHERE id=$1',
+    [syntheticUser,passwordDigest]);
+  const sampleGoogleId='google-test-'+tag;
+  const clientId='1234567890-auth062test.apps.googleusercontent.com';
+  await control.query(
+    'UPDATE platform_settings SET google_client_id=$1 WHERE singleton_id=1',[clientId]);
+  await control.query(
+    'INSERT INTO google_identities(google_sub,user_id,email_at_link) VALUES($1,$2,$3)',
+    [sampleGoogleId,syntheticUser,'control-'+tag+'@example.invalid']);
+  let nonceForVerifier='';
+  const {buildApp}=await import('../src/app.js');
+  const server=await buildApp({googleVerifier:async()=>{
+    return {sub:sampleGoogleId,email:'control-'+tag+'@example.invalid',
+      emailVerified:true,name:'Synthetic Owner',hostedDomain:null,
+      nonce:nonceForVerifier,authoritative:true};
+  }});
+  try{
+    const login=await server.inject({method:'POST',url:'/api/auth/login',
+      headers:{'x-ozzyl-client':'1'},
+      payload:{email:'control-'+tag+'@example.invalid',password}});
+    assert.equal(login.statusCode,200,'password login: '+login.body.slice(0,180));
+    const sessionCookie=login.cookies.find(x=>x.name==='ozzyl_session');
+    assert.ok(sessionCookie?.value,'password login session cookie');
+    const me=await server.inject({method:'GET',url:'/api/me',
+      headers:{cookie:'ozzyl_session='+sessionCookie.value}});
+    assert.equal(me.statusCode,200);
+    assert.equal(me.json().user.id,syntheticUser);
+
+    const nonceReply=await server.inject({method:'GET',url:'/api/auth/google/nonce'});
+    assert.equal(nonceReply.statusCode,200,'Google nonce: '+nonceReply.body.slice(0,180));
+    nonceForVerifier=nonceReply.json().nonce;
+    const nonceCookie=nonceReply.cookies.find(x=>x.name==='ozzyl_google_nonce');
+    assert.ok(nonceCookie?.value,'Google nonce cookie');
+    const google=await server.inject({method:'POST',url:'/api/auth/google',
+      headers:{'x-ozzyl-client':'1',
+        cookie:'ozzyl_google_nonce='+nonceCookie.value},
+      payload:{credential:'x'.repeat(140)}});
+    assert.equal(google.statusCode,200,
+      'mocked-GIS Google login: '+google.body.slice(0,180));
+    assert.ok(google.cookies.some(x=>x.name==='ozzyl_session'),
+      'Google login must mint trusted session');
+    Object.assign(report,{passwordLoginHttpPass:true,googleLinkedLoginHttpPass:true,
+      googleVerifierMode:'SYNTHETIC_STUB_NOT_REAL_GOOGLE_ID_TOKEN'});
+  }finally{await server.close();}
+
+
 
   stage='FORGED_SESSION_DENIAL';
   const user=randomUUID(),forged=randomBytes(32).toString('hex');
