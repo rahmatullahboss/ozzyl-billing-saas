@@ -47,6 +47,10 @@ export function registerDealerRoutes(app:FastifyInstance,flags:DealerFlags={}){
     try{return await fn();}
     catch(error){
       const code=(error as {code?:string})?.code;
+      if(code==='DEALER_PLATFORM_DB_UNAVAILABLE')
+        throw new HttpError(503,'DEALER_NOT_AVAILABLE','ডিলার সেবা এখন চালু নেই');
+      if(code==='DEALER_PLATFORM_AUTH_REVOKED')
+        throw new HttpError(403,'FORBIDDEN','এই তথ্য দেখার অনুমতি নেই');
       if(code==='23505'||code==='23P01'||code==='23514'||code==='23503')
         throw new HttpError(409,'CONFLICT','তথ্যের মধ্যে বিরোধ পাওয়া গেছে');
       if(code==='55P03'||code==='40P01'||code==='40001'||code==='57014')

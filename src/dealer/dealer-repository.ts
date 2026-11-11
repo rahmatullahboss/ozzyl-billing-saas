@@ -1,22 +1,20 @@
 import { createHmac, randomUUID } from 'node:crypto';
-import { pool } from '../db.js';
+import {withDealerAuthorityTx,type DealerAuthority} from './platform-db.js';
 import type { PoolClient } from 'pg';
 import { HttpError } from '../http-error.js';
 import { canonicalHash, type Application, type LeadInput } from './dealer-schema.js';
 
 /** Dealer control-plane tables are GLOBAL, not governed by shop RLS. No POS money tables. */
 export type ControlTx=PoolClient;
-export async function controlTx<T>(handler:(tx:ControlTx)=>Promise<T>):Promise<T>{
-  const tx=await pool.connect();
-  try {
-    await tx.query('BEGIN');
+/** No unauthenticated Dealer transaction; all reads and writes require locked authority. */
+export async function controlTx<T>(
+  evidence:DealerAuthority,handler:(tx:ControlTx)=>Promise<T>
+):Promise<T>{
+  return withDealerAuthorityTx(evidence,async tx=>{
     await tx.query("SET LOCAL lock_timeout='3s'");
-    await tx.query("SET LOCAL statement_timeout='12s'");
-    const result=await handler(tx);
-    await tx.query('COMMIT');
-    return result;
-  }catch(error){await tx.query('ROLLBACK').catch(()=>undefined);throw error;}
-  finally{tx.release();}
+    await tx.query("SET LOCAL statement_timeout='6s'");
+    return handler(tx);
+  });
 }
 const hmac=(secret:string,value:string)=>createHmac('sha256',secret).update(value).digest('hex');
 const missing=():never=>{throw new HttpError(404,'NOT_FOUND','তথ্য পাওয়া যায়নি');};
@@ -138,8 +136,8 @@ export async function getSignedContract(tx:ControlTx,dealerId:string){
   return {id:r.rows[0].contract_id as string,
     termStart:r.rows[0].term_start as Date,termEnd:r.rows[0].term_end as Date};
 }
-export async function listDealers(cursor:string|undefined,limit:number,status:string,tx?:ControlTx){
-  const r=await (tx??pool).query(
+export async function listDealers(cursor:string|undefined,limit:number,status:string,tx:ControlTx){
+  const r=await tx.query(
     'SELECT id,display_name,status,created_at FROM dealers WHERE ($1::uuid IS NULL OR id>$1::uuid) '+
     'AND ($2::text=$3 OR status=$2) ORDER BY id LIMIT $4',
     [cursor??null,status,'ALL',limit+1]);
@@ -149,8 +147,8 @@ export function page(rows:Record<string,unknown>[],limit:number,key:string){
   const hasNext=rows.length>limit,items=rows.slice(0,limit);
   return {[key]:items,hasNext,nextCursor:hasNext?items[items.length-1].id as string:null};
 }
-export async function listApplications(cursor:string|undefined,limit:number,tx?:ControlTx){
-  const r=await (tx??pool).query(
+export async function listApplications(cursor:string|undefined,limit:number,tx:ControlTx){
+  const r=await tx.query(
     "SELECT a.id,a.name,a.phone,a.email,a.preferred_area,a.business_name, "+
     "COALESCE(rc.privacy_version,a.privacy_version) AS privacy_version, "+
     "COALESCE(rc.marketing_consent,a.marketing_consent) AS marketing_consent, "+
@@ -179,16 +177,16 @@ export async function listAdminTerritoryGrants(dealerId:string,cursor:string|und
     [dealerId,cursor??null,limit+1]);
   return page(r.rows,limit,'grants');
 }
-export async function listTerritories(dealerId:string,cursor:string|undefined,limit:number,tx?:ControlTx){
-  const r=await (tx??pool).query(
+export async function listTerritories(dealerId:string,cursor:string|undefined,limit:number,tx:ControlTx){
+  const r=await tx.query(
     "SELECT g.id,t.code,t.display_name,g.effective_from,g.effective_to,g.exclusive "+
     'FROM dealer_territory_grants g JOIN dealer_territories t ON t.id=g.territory_id '+
     "WHERE g.dealer_id=$1 AND g.status='ACTIVE' AND ($2::uuid IS NULL OR g.id>$2::uuid) "+
     'ORDER BY g.id LIMIT $3',[dealerId,cursor??null,limit+1]);
   return page(r.rows,limit,'territories');
 }
-export async function listOwnShops(dealerId:string,cursor:string|undefined,limit:number,tx?:ControlTx){
-  const r=await (tx??pool).query(
+export async function listOwnShops(dealerId:string,cursor:string|undefined,limit:number,tx:ControlTx){
+  const r=await tx.query(
     "SELECT a.id,a.shop_id,s.name AS shop_name,a.effective_from, "+
     "CASE WHEN s.subscription_disabled_at IS NOT NULL THEN 'DISABLED' "+
     "WHEN s.subscription_mode='ONGOING' THEN 'ONGOING_UNVERIFIED' "+
@@ -200,23 +198,23 @@ export async function listOwnShops(dealerId:string,cursor:string|undefined,limit
     [dealerId,cursor??null,limit+1]);
   return page(r.rows,limit,'shops');
 }
-export async function listOwnLeads(dealerId:string,cursor:string|undefined,limit:number,tx?:ControlTx){
-  const r=await (tx??pool).query(
+export async function listOwnLeads(dealerId:string,cursor:string|undefined,limit:number,tx:ControlTx){
+  const r=await tx.query(
     'SELECT id,prospect_name,preferred_area,business_name,status,created_at FROM dealer_leads '+
     'WHERE dealer_id=$1 AND ($2::uuid IS NULL OR id>$2::uuid) ORDER BY id LIMIT $3',
     [dealerId,cursor??null,limit+1]);
   return page(r.rows,limit,'leads');
 }
-export async function listContracts(dealerId:string,cursor:string|undefined,limit:number,tx?:ControlTx){
-  const r=await (tx??pool).query(
+export async function listContracts(dealerId:string,cursor:string|undefined,limit:number,tx:ControlTx){
+  const r=await tx.query(
     'SELECT id,version,status,term_start,term_end,terms_hash,fee_quote_minor::text AS fee_quote_minor,'+
     'commission_bps,created_at FROM dealer_contracts '+
     'WHERE dealer_id=$1 AND ($2::uuid IS NULL OR id>$2::uuid) ORDER BY id LIMIT $3',
     [dealerId,cursor??null,limit+1]);
   return page(r.rows,limit,'contracts');
 }
-export async function dealerAnalytics(tx?:ControlTx){
-  const r=await (tx??pool).query(
+export async function dealerAnalytics(tx:ControlTx){
+  const r=await tx.query(
     "SELECT (SELECT count(*)::int FROM dealers WHERE status='ACTIVE') AS active_dealers,"+
     "(SELECT count(*)::int FROM dealer_shop_attributions WHERE effective_from<=now() "+
     "AND (effective_to IS NULL OR effective_to>now())) AS attributed_shops,"+
