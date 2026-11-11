@@ -10,6 +10,7 @@ import {spawnSync} from 'node:child_process';
 import {createServer} from 'node:net';
 import pg from 'pg';
 import {config} from '../src/config.js';
+import {MIGRATION_FILES} from '../src/migration-manifest.js';
 
 const kind=process.env.OZZYL_A01_KIND||'native';
 assert.ok(['native','browser','core'].includes(kind));
@@ -94,13 +95,14 @@ try{
  assert.equal(version.rows[0].actor,'ozzyl_owner');
  await admin.query('CREATE DATABASE "'+db+'"');created=true;
  const firstMigration=execute('migrate-apply','npm',['run','db:migrate']).output;
- assert.match(firstMigration,/"applied":35,"skipped":0,"ledgerEntries":35/);
+  const migrationCount=MIGRATION_FILES.length;
+  assert.match(firstMigration,new RegExp('"applied":'+migrationCount+',"skipped":0,"ledgerEntries":'+migrationCount));
  await admin.query('CREATE ROLE "'+login+'" LOGIN INHERIT NOSUPERUSER NOBYPASSRLS PASSWORD '+"'"+pw+"'");
  role=true;
  await admin.query('GRANT ozzyl_cash_refund_executor TO "'+login+'"');
  const replay=execute('migrate-replay','npm',['run','db:migrate']).output;
- assert.match(replay,/"applied":0,"skipped":35,"ledgerEntries":35/);
- console.log(JSON.stringify({gate:'PG18_MIGRATE_039',applied:35,replayedNoop:35,status:'PASS'}));
+  assert.match(replay,new RegExp('"applied":0,"skipped":'+migrationCount+',"ledgerEntries":'+migrationCount));
+ console.log(JSON.stringify({gate:'PG18_MIGRATE_MANIFEST',applied:MIGRATION_FILES.length,replayedNoop:MIGRATION_FILES.length,status:'PASS'}));
  if(kind==='core'){
    for(const [label,exe,args] of [
      ['typecheck','npm',['run','typecheck']],['build','npm',['run','build']],

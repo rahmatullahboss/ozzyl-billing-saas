@@ -127,6 +127,7 @@ export function SecureAuth({done}:{done:()=>Promise<void>}){
       {mode==='pending'&&pendingKind==='verify'&&<button className="secondary" onClick={resend} disabled={busy}>যাচাইয়ের ইমেইল আবার পাঠান</button>}
       <div className="auth-followups">{mode==='login'&&<>{canSignup&&<button className="auth-toggle" onClick={()=>go('register')}>নতুন দোকান খুলুন</button>}
         <button className="auth-toggle" onClick={()=>go('forgot')}>পাসওয়ার্ড ভুলে গেছেন?</button>
+        <a className="auth-toggle" href="/invoice-maker">লগইন ছাড়া ফ্রি Invoice Maker</a>
         <button className="auth-toggle" onClick={resend} disabled={busy||!email}>যাচাইয়ের ইমেইল আবার পাঠান</button></>}
       {mode!=='login'&&<button className="auth-toggle" onClick={()=>go('login')}>লগইন পেজে ফিরুন</button>}</div>
       <div className="auth-disclaimer">Ozzyl Billing · সহজ ও নিরাপদ বিলিং · <a href="/">হোমে ফিরুন</a></div>

@@ -67,6 +67,7 @@ export function LandingPage() {
           <a href="#how-it-works">যেভাবে কাজ করে</a>
           <a href="#faq">সাধারণ প্রশ্ন</a>
           <a href="/dealers">ডিলার প্রোগ্রাম</a>
+          <a href="/invoice-maker">ফ্রি ইনভয়েস</a>
         </nav>
         <div className="lp-header-actions">
           <a className="lp-login" href="/login">লগইন</a>
@@ -86,6 +87,7 @@ export function LandingPage() {
               <a href="/signup#signup" className="lp-button lp-button-solid lp-button-large">{trial} দিন ফ্রি শুরু করুন <ArrowRight size={19}/></a>
               <a href="/login" className="lp-button lp-button-outline lp-button-large">আমার অ্যাকাউন্টে লগইন</a>
               <a href="/dealers" className="lp-button lp-button-outline lp-button-large">ডিলার প্রোগ্রাম জানুন</a>
+              <a href="/invoice-maker" className="lp-button lp-button-outline lp-button-large">লগইন ছাড়া ইনভয়েস বানান</a>
             </div>
             <div className="lp-trust-line">
               <span><CheckCircle2 size={17}/> ইমেইল দিয়ে শুরু</span>

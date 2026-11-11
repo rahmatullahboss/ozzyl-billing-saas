@@ -14,6 +14,7 @@ import {PlatformSubscriptionDashboard} from './PlatformSubscriptionDashboard.js'
 import {PlatformOnlyApp} from './PlatformOnlyApp.js';
 import {dealerRouteKind} from './dealer-route-contract.js';
 const DealerPublicEntry=React.lazy(async()=>({default:(await import('./DealerPublicEntry.js')).DealerPublicEntry}));
+const GuestInvoiceMaker=React.lazy(async()=>({default:(await import('./GuestInvoiceMaker.js')).GuestInvoiceMaker}));
 const DealerLogin=React.lazy(async()=>({default:(await import('./dealer-portal/DealerDashboard.js')).DealerLogin}));
 const DealerPortalEntry=React.lazy(async()=>({default:(await import('./dealer-portal/DealerPortalEntry.js')).DealerPortalEntry}));
 import {SubscriptionNotice,subscriptionCanBill,type SubscribedShop} from './SubscriptionNotice.js';
@@ -529,6 +530,11 @@ function App(){
     try{await post('/shops/'+shop.id+'/bills/'+receipt.id+'/void',{reason});setReceipt(null);setNotice('বিল বাতিল করা হয়েছে।');await refreshReport();}
     catch(e){setError((e as Error).message);}
   }
+  // Public guest documents are device-local. Never wait for /api/me or require a shop.
+  // Verification/invitation tokens keep their existing SecureAuth priority.
+  const isAuthTokenHash=/^#(?:signup$|(?:verify|invite|reset)=|reactivate=)/.test(window.location.hash);
+  if(!isAuthTokenHash&&window.location.pathname.replace(/\/+$/,'')==='/invoice-maker')
+    return <React.Suspense fallback={<main role="status">Invoice Maker লোড হচ্ছে…</main>}><GuestInvoiceMaker/></React.Suspense>;
   if(loading)return <div className="loading">Ozzyl Billing চালু হচ্ছে…</div>;
   const reactivationHash=window.location.hash.startsWith('#reactivate=')?window.location.hash.slice('#reactivate='.length):'';
   if(reactivationHash)return <StaffReactivationAcceptance token={decodeURIComponent(reactivationHash)} onAccepted={()=>{setSession(null);window.history.replaceState(null,'','/login');}}/>;
