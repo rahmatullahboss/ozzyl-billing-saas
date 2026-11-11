@@ -67,6 +67,72 @@ try{
   const first=migrate(),second=migrate();
   if(first.applied!==55||second.applied!==0||second.skipped!==55)
     throw Error('55_MIGRATION_REPLAY_MISMATCH');
+
+  // G11's pre-existing 056/057 security must remain intact on the SAME
+  // 055-migration source; do not silently replace its dedicated platform
+  // group with the older, conflicting A00 056/057 implementations.
+  const dealerTables=["dealer_application_receipts","dealer_applications","dealer_command_requests","dealer_commission_eligibility_previews","dealer_contracts","dealer_events","dealer_lead_requests","dealer_leads","dealer_memberships","dealer_shop_attributions","dealer_territories","dealer_territory_grants","dealers","manual_saas_finance_approvers","manual_saas_finance_attestations","manual_saas_payment_claims","manual_saas_payment_reviews","manual_saas_receiving_accounts","manual_saas_settlement_clearing_candidates","manual_saas_subscription_allocation_candidates","saas_entitlement_charge_certificates","saas_manual_collection_receipts","saas_manual_receipt_refunds","saas_provider_refund_certificates","saas_provider_settlement_certificates","saas_refund_review_cases","saas_settlement_evidence_review_actions","saas_settlement_evidence_submissions","saas_settlement_proof_requests","saas_subscription_entitlement_activations"];
+  const dealerAcl=await owner.query(`
+    SELECT c.relname,c.relforcerowsecurity AS forced,
+      c.relrowsecurity AS rls,
+      (has_table_privilege('ozzyl_app',c.oid,'SELECT') OR
+       has_table_privilege('ozzyl_app',c.oid,'INSERT') OR
+       has_table_privilege('ozzyl_app',c.oid,'UPDATE') OR
+       has_table_privilege('ozzyl_app',c.oid,'DELETE') OR
+       has_any_column_privilege('ozzyl_app',c.oid,'SELECT,INSERT,UPDATE,REFERENCES'))
+        AS ordinary_app_grant
+    FROM pg_class c
+    WHERE c.relnamespace='public'::regnamespace AND c.relkind='r'
+      AND c.relname=ANY($1::text[])
+  `,[dealerTables]);
+  if(dealerAcl.rowCount!==30||
+     dealerAcl.rows.some(r=>r.ordinary_app_grant)||
+     dealerAcl.rows.filter(r=>r.rls&&r.forced).length!==13)
+    throw Error('G11_056_DEALER_TABLE_ACL_OR_FORCE_RLS_REGRESSED');
+
+  const views=[
+    'saas_entitlement_refund_review',
+    'saas_settlement_evidence_metadata_review',
+    'saas_settlement_evidence_independent_review',
+    'saas_settlement_provider_auth_readiness'
+  ];
+  const viewAcl=await owner.query(`
+    SELECT c.relname,
+      has_table_privilege('ozzyl_app',c.oid,'SELECT') AS app_read
+    FROM pg_class c
+    WHERE c.relnamespace='public'::regnamespace AND c.relkind='v'
+      AND c.relname=ANY($1::text[])
+  `,[views]);
+  if(viewAcl.rowCount!==4||viewAcl.rows.some(r=>r.app_read))
+    throw Error('G11_056_DEALER_VIEWS_LEAKED');
+
+  const guardNames=["dealer_enforce_territory_conflicts","dealer_lock_admin_authority","dealer_lock_member_authority","dealer_lock_signed_contract","dealer_lock_active_territory","manual_saas_distinct_reviewer","manual_saas_finance_attestation_guard","manual_saas_lock_finance_actor","manual_saas_allocation_candidate_guard","dealer_eligibility_preview_guard","manual_saas_clearing_candidate_guard","saas_manual_collection_receipt_guard","saas_manual_refund_guard","saas_subscription_entitlement_guard","saas_refund_review_case_guard","saas_settlement_proof_request_guard","saas_settlement_evidence_submission_guard","saas_settlement_evidence_review_guard"];
+  const guardAcl=await owner.query(`
+    SELECT p.proname,
+      has_function_privilege('ozzyl_app',p.oid,'EXECUTE') AS app_execute
+    FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+    WHERE n.nspname='public' AND p.proname=ANY($1::text[])
+  `,[guardNames]);
+  if(guardAcl.rowCount!==18||guardAcl.rows.some(r=>r.app_execute))
+    throw Error('G11_056_DEALER_HELPERS_LEAKED');
+
+  const platformRole=await owner.query(`
+    SELECT rolcanlogin,rolsuper,rolbypassrls,rolcreatedb,rolcreaterole,
+      pg_has_role('ozzyl_app','ozzyl_dealer_platform','MEMBER') AS app_member
+    FROM pg_roles WHERE rolname='ozzyl_dealer_platform'
+  `);
+  const role=platformRole.rows[0];
+  if(platformRole.rowCount!==1||role.rolcanlogin||role.rolsuper||
+      role.rolbypassrls||role.rolcreatedb||role.rolcreaterole||
+      role.app_member)
+    throw Error('G11_057_PLATFORM_NOLOGIN_BROKEN');
+  const merchant=await owner.query(`
+    SELECT has_table_privilege('ozzyl_app','public.invoices','SELECT') AS read,
+      has_table_privilege('ozzyl_app','public.invoices','INSERT') AS write
+  `);
+  if(!merchant.rows[0]?.read||!merchant.rows[0]?.write)
+    throw Error('POS_INVOICES_PRIVILEGE_REGRESSION');
+
   const cols=(await owner.query(`
     SELECT column_name FROM information_schema.columns
     WHERE table_schema='public' AND table_name='marketing_consent_events'`))
@@ -190,6 +256,9 @@ try{
   console.log(JSON.stringify({
     status:'A00_CP86_CANONICAL_059_PG18_PASS',pg18:true,
     migrationsApplied:55,migrationsReplayed:55,
+    dealerTablesQuarantined:30,shopDealerForceRls:13,
+    dealerViewsProtected:4,dealerHelpersProtected:18,
+    dedicatedPlatformRoleNoLogin:true,merchantInvoiceGrantsIntact:true,
     canonicalIdAndVerificationRefPreserved:true,
     realPgConsentOptInPassed:true,
     membershipRevokeConcurrentBlocked:true,
