@@ -11,6 +11,7 @@ import {fileURLToPath} from 'node:url';
 import {setTimeout as sleep} from 'node:timers/promises';
 import pg from 'pg';
 import {verifyRestoredFinanceIntegrity} from './verify-finance-integrity.mjs';
+import {MIGRATION_FILES} from '../src/migration-manifest.js';
 
 if(process.env.BILLING_COMPOSE_PROJECT!=='ozzyl-billing')throw Error('Production backup project guard failed');
 const base=resolve(process.env.BILLING_BACKUP_DIR||'backups/production');
@@ -166,6 +167,63 @@ try{
   if(ag.consent_del||ag.consent_upd||ag.cogs_del||ag.cogs_upd||ag.opening_upd||
     !ag.consent_ins||!ag.opening_ins)
     throw Error('Unsafe runtime ACL on restored consent/cost evidence');
+  // G11 canonical 055 + forward-only 056/057/058 Dealer safety contract:
+  // run on REAL restored historical data, never on the running DB.
+  if(MIGRATION_FILES.length!==54 ||
+    !MIGRATION_FILES.includes('058_dealer_verified_identity_lock.sql'))
+    throw Error('Unexpected 054-migration security source');
+  const dealerSqlFiles=MIGRATION_FILES.filter(name=>/^(?:04[0-9]|05[0-3])_/.test(name));
+  if(dealerSqlFiles.length!==14)throw Error('Dealer source scope mismatch');
+  const dealerSql=await Promise.all(dealerSqlFiles.map(name=>
+    readFile(resolve(candidateRoot,'sql',name),'utf8')));
+  const dealerNames=[...new Set(dealerSql.flatMap(sql=>
+    [...sql.matchAll(/\bCREATE TABLE\s+(?:IF NOT EXISTS\s+)?(?:public\.)?([a-z_][a-z0-9_]*)/gi)]
+      .map(match=>match[1])))];
+  if(dealerNames.length!==30)throw Error('Dealer table enumeration mismatch');
+  const dealer=await client.query(`SELECT c.relname,c.relrowsecurity,c.relforcerowsecurity,
+    a.attname IS NOT NULL AS has_shop_id,
+    has_table_privilege('ozzyl_app',c.oid,'SELECT') AS app_select,
+    has_table_privilege('ozzyl_app',c.oid,'INSERT') AS app_insert,
+    has_table_privilege('ozzyl_app',c.oid,'UPDATE') AS app_update,
+    has_table_privilege('ozzyl_app',c.oid,'DELETE') AS app_delete,
+    has_any_column_privilege('ozzyl_app',c.oid,
+      'SELECT,INSERT,UPDATE,REFERENCES') AS app_column
+    FROM pg_class c LEFT JOIN pg_attribute a ON a.attrelid=c.oid
+      AND a.attname='shop_id' AND a.attnum>0 AND NOT a.attisdropped
+    WHERE c.relnamespace='public'::regnamespace
+      AND c.relkind IN ('r','p') AND c.relname=ANY($1::text[])`,
+      [dealerNames]);
+  if(dealer.rowCount!==30||
+    dealer.rows.some(r=>r.app_select||r.app_insert||r.app_update||r.app_delete||r.app_column))
+    throw Error('Restored Dealer table exposed to POS DB role');
+  const scoped=dealer.rows.filter(r=>r.has_shop_id);
+  if(scoped.length!==13||scoped.some(r=>!r.relrowsecurity||!r.relforcerowsecurity))
+    throw Error('Restored Dealer FORCE RLS missing on shop tables');
+  const rp=await client.query(`SELECT count(*)::int AS total FROM pg_policies
+    WHERE schemaname='public' AND policyname='cp84_platform_control_only'`);
+  const group=await client.query(`SELECT rolcanlogin,rolsuper,rolbypassrls,
+    rolcreaterole,rolcreatedb FROM pg_roles WHERE rolname='ozzyl_dealer_platform'`);
+  const auth=await client.query(`SELECT
+    pg_has_role('ozzyl_app','ozzyl_dealer_platform','MEMBER') AS app_member,
+    has_table_privilege('ozzyl_dealer_platform','public.dealers','SELECT') AS dealer_read,
+    has_table_privilege('ozzyl_dealer_platform','public.invoices','SELECT') AS pos_money_read,
+    has_column_privilege('ozzyl_dealer_platform','public.users','password_hash','SELECT') AS password_read,
+    has_table_privilege('ozzyl_dealer_platform','public.sessions','SELECT') AS session_read,
+    has_function_privilege('ozzyl_app',
+      'public.dealer_lock_verified_user(uuid)','EXECUTE') AS app_identity_lock,
+    has_function_privilege('ozzyl_dealer_platform',
+      'public.dealer_lock_verified_user(uuid)','EXECUTE') AS platform_identity_lock`);
+  const gr=group.rows[0],a=auth.rows[0];
+  if(rp.rows[0].total!==13||!gr||gr.rolcanlogin||gr.rolsuper||
+    gr.rolbypassrls||gr.rolcreaterole||gr.rolcreatedb||a.app_member||
+    !a.dealer_read||a.pos_money_read||a.password_read||a.session_read||
+    a.app_identity_lock||!a.platform_identity_lock)
+    throw Error('Restored dedicated Dealer platform identity is unsafe');
+  const dealerSecurity={
+    tables:30,shopScopedForcedRls:13,appRoleRawAccess:false,
+    noLoginPlatformGroup:true,appNotPlatformMember:true,
+    noPOSMoneyOrPasswordRead:true,verifiedIdentityOnlyPlatform:true
+  };
   const appRole=await client.query("SELECT rolcanlogin,rolsuper,rolbypassrls FROM pg_roles WHERE rolname='ozzyl_app'");
   if(appRole.rowCount!==1||!appRole.rows[0].rolcanlogin||appRole.rows[0].rolsuper||appRole.rows[0].rolbypassrls)
     throw Error('Unsafe app role on restored production copy');
@@ -230,6 +288,7 @@ try{
     addedConsentCogsLeastPrivilege:true,appRoleLeastPrivilege:true,twoTenantRlsProbe:true,
     expenseBalanceIntegrity:true,financeIntegrity,
     originalInvoices:before.invoices?.split(':')[0]??'unknown',
+    dealerSecurity,
     encryptedArchiveSha256:createHash('sha256').update(ciphertext).digest('hex'),
     destination:'disposable loopback-only PostgreSQL',
     productionDatabaseMutated:false,mediaObjectBytesCertified:false
