@@ -1,0 +1,142 @@
+/* Ozzyl Billing: cross-page dark mode parity.
+   Screen UI only. No print/receipt/invoice-paper rules or business state changes. */
+html[data-ozzyl-theme="dark"] .app{
+  --surface:#193943;--text:#eaf8f4;--muted:#b6d1cc;--border:#47676c;
+  --ui-ink:#eaf8f4;--ui-muted:#b8d0cc;--ui-elevated:#21474f;
+  --ui-card:#193943;--ui-field:#102d36;--ui-border:#496a70;
+  --ui-accent:#7deacb;--ui-warn:#ffcf86;--ui-error:#ffabb4;
+  color-scheme:dark;
+}
+/* The old light dashboard cards used pale text on #fff in dark mode. */
+html[data-ozzyl-theme="dark"] .app :is(.saas-kpi,.catalog-overview-card,.insight-metric:not(.insight-sales),.insight-trend,.insight-panel,.insight-empty,.insight-category-number small,.account-settings-section,.account-security-settings,.account-security-body,.catalog-main-grid .store-tool-card,.dashboard-actions,.customer-summary span,.ci-explanation,.ci-customer,.tracked-kpis>div,.tracked-order-list,.tracked-order-detail,.tracked-order-mini,.tracked-summary-grid,.tracked-extra-kpis,.tracked-progress-card,.tracked-progress-grid>div,.retail-staff-tabs button:not(.selected),.expense-datebar,.expense-metric,.expense-card,.expense-snapshot,.expense-modal,.expense-drawer){
+  background:var(--ui-card)!important;
+  color:var(--ui-ink)!important;
+  border-color:var(--ui-border)!important;
+}
+html[data-ozzyl-theme="dark"] .app :is(.saas-kpi>strong,.saas-kpi-label,.catalog-overview-card strong,.catalog-heading-cluster h2,.catalog-product-name strong,.catalog-price strong,.catalog-results-count,.account-settings-section-head h2,.account-security-heading,.account-security-email,.insight-metric:not(.insight-sales) strong,.insight-section-heading h2,.insight-category,.insight-staff-details strong,.insight-staff-details span:last-child,.customer-summary strong,.ci-numbers strong,.tracked-kpi strong,.tracked-list-item strong,.tracked-detail-heading h2,.stat strong,.expense-metric>strong,.expense-card-heading h2,.expense-snapshot h2,.expense-breakdown-label>strong,.expense-breakdown-label>span,.expense-snapshot-line strong){
+  color:var(--ui-ink)!important;
+}
+html[data-ozzyl-theme="dark"] .app :is(.saas-kpi-label,.saas-kpi>small,.dashboard-actions>div span,.dashboard-disclaimer,.saas-recent-heading p,.catalog-overview-card small,.catalog-heading-description,.catalog-form-tip,.catalog-closed-hint,.catalog-product-name small,.catalog-price small,.catalog-filter-caption,.catalog-selection-count,.catalog-empty,.account-settings-section-head p,.account-settings-footnote,.account-walkin-note,.insight-metric:not(.insight-sales) small,.insight-section-heading p,.insight-chart-foot,.insight-interpretation,.insight-empty,.insight-staff-row>small,.customer-hint,.customer-match,.customer-row-info small,.customer-history-row small,.ci-heading p,.ci-explanation,.ci-footer,.ci-numbers>span,.ci-dates,.ci-rank,.tracked-kpis small,.tracked-kpi>span,.tracked-list-item small,.tracked-detail-heading p,.tracked-empty,.tracked-field-note,.expense-metric>small,.expense-card-heading p,.expense-overview-grid p,.expense-period-title small,.expense-snapshot-line,.expense-snapshot>p,.expense-disclaimer,.expense-empty-inline,.expense-table-empty,.expense-breakdown-row>small){
+  color:var(--ui-muted)!important;
+}
+html[data-ozzyl-theme="dark"] .app :is(.saas-kpi-icon,.catalog-overview-icon,.catalog-heading-icon,.catalog-product-icon,.expense-metric-icon,.expense-round-icon,.expense-category-avatar,.account-settings-icon,.insight-metric-icon,.retail-staff-avatar){
+  background:var(--ui-elevated)!important;color:var(--ui-accent)!important;
+}
+html[data-ozzyl-theme="dark"] .app :is(.saas-kpi::after){background:#28615a!important;}
+/* Navigation, button states and all ordinary input surfaces.
+   Exclude transparent search internals and native file/radio/checkbox controls. */
+html[data-ozzyl-theme="dark"] .app :is(.secondary,.dashboard-actions button:not(:first-of-type),.expense-outline,.expense-icon-button,.expense-pagination button,.catalog-form-toggle,.catalog-filter-row button:not(.active),.catalog-batch-print,.insight-shortcuts button,.retail-staff-tabs button:not(.selected),.tracked-quick-filters button:not(.active),.tracked-pagination button,.account-settings-link,.account-walkin-toggle,.shop-onboarding-actions button,.shop-onboarding-step button){
+  background:var(--ui-elevated)!important;
+  border-color:var(--ui-border)!important;
+  color:var(--ui-ink)!important;
+}
+html[data-ozzyl-theme="dark"] .app :is(.secondary,.dashboard-actions button:not(:first-of-type),.catalog-filter-row button:not(.active),.insight-shortcuts button,.expense-outline):hover:not(:disabled){
+  background:#2b5860!important;border-color:var(--ui-accent)!important;
+}
+html[data-ozzyl-theme="dark"] .app :is(input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),select,textarea){
+  background:var(--ui-field)!important;
+  color:var(--ui-ink)!important;
+  border-color:var(--ui-border)!important;
+  -webkit-text-fill-color:var(--ui-ink);
+}
+html[data-ozzyl-theme="dark"] .app :is(input,textarea)::placeholder{color:#afcbc6!important;opacity:1;}
+html[data-ozzyl-theme="dark"] .app :is(input,select,textarea,button):focus-visible{
+  outline:2px solid var(--ui-accent)!important;outline-offset:2px;
+}
+html[data-ozzyl-theme="dark"] .app :is(.catalog-search-field,.customer-search,.expense-search,.tracked-toolbar form label){
+  background:var(--ui-field)!important;border-color:var(--ui-border)!important;
+}
+html[data-ozzyl-theme="dark"] .app :is(.catalog-search-field input,.customer-search input,.expense-search input,.tracked-toolbar input,.pos-search-box input,.pos-barcode-box input){
+  background:transparent!important;color:var(--ui-ink)!important;
+}
+html[data-ozzyl-theme="dark"] .app :is(.filters label,.modalform label,.catalog-fields>label:not(.catalog-stock-option),.catalog-pricing-fields label,.customer-picker-fields label,.customer-editor label,.expense-dates label,.expense-field,.expense-field>span,.tracked-fields label,.tracked-action-panel label,.account-settings-section label){
+  color:var(--ui-ink)!important;
+}
+html[data-ozzyl-theme="dark"] .app :is(.catalog-search-field,.catalog-filter-row,.catalog-batch-toolbar,.catalog-item,.catalog-form-tip,.catalog-results-count,.catalog-stock-option,.catalog-margin-hint,.catalog-main-grid .store-tool-card,.expense-search,.expense-filters select,.expense-snapshot-number,.expense-detail-form,.account-security-settings,.account-security-body,.shop-onboarding-step,.tracked-progress-card,.tracked-order-list,.tracked-order-detail){
+  border-color:var(--ui-border)!important;
+}
+html[data-ozzyl-theme="dark"] .app :is(.catalog-stock-option,.catalog-margin-hint,.catalog-results-count,.catalog-status:not(.status-active),.catalog-stock-tag,.expense-snapshot-number,.tracked-choice-row label:not(.chosen),.customer-picker-suggestions,.account-walkin-toggle,.shop-onboarding-step){
+  background:var(--ui-elevated)!important;color:var(--ui-ink)!important;
+}
+html[data-ozzyl-theme="dark"] .app :is(.catalog-stock-option strong,.catalog-margin-hint strong,.catalog-stock-option small,.catalog-filter-caption,.catalog-price strong,.catalog-list-panel .stock-product-meta,.catalog-list-panel .catalog-product-name strong,.catalog-batch-toolbar button,.catalog-fields>label:not(.catalog-stock-option)){
+  color:var(--ui-ink)!important;
+}
+html[data-ozzyl-theme="dark"] .app :is(.catalog-price strong,.catalog-status.status-active,.expense-overline,.expense-quiet,.expense-text-button,.ci-selected,.text-btn){color:var(--ui-accent)!important;}
+html[data-ozzyl-theme="dark"] .app :is(.catalog-list-panel .catalog-actions .secondary,.catalog-list-panel .catalog-actions .catalog-action-primary){
+  background:var(--ui-elevated)!important;color:var(--ui-ink)!important;
+  border-color:var(--ui-border)!important;
+}
+html[data-ozzyl-theme="dark"] .app :is(.catalog-form-toggle,.catalog-search-field):focus-within{border-color:var(--ui-accent)!important;}
+/* Customer and consent intelligence: no light / dark mixtures. */
+html[data-ozzyl-theme="dark"] .app :is(.customer-picker-suggestions,.customer-picker-suggestions button,.customer-row-info,.customer-summary span,.ci-explanation,.ci-customer,.ci-filter-group button:not(.ci-selected),.ci-message,.customer-search){
+  background:var(--ui-card)!important;color:var(--ui-ink)!important;
+  border-color:var(--ui-border)!important;
+}
+html[data-ozzyl-theme="dark"] .app :is(.ci-filter-group button.ci-selected,.catalog-filter-row button.active,.tracked-quick-filters button.active){
+  background:#137a6d!important;color:#fff!important;border-color:#5aab95!important;
+}
+html[data-ozzyl-theme="dark"] .app :is(.ci-numbers>span,.ci-rank,.ci-dates,.customer-row-info small,.customer-picker-suggestions small){color:var(--ui-muted)!important;}
+html[data-ozzyl-theme="dark"] .app .customer-picker-suggestions button:hover{background:var(--ui-elevated)!important;}
+/* Reports and global tables. The white paper/printed templates remain out of scope. */
+html[data-ozzyl-theme="dark"] .app :is(th,.expense-table th){
+  background:var(--ui-elevated)!important;color:var(--ui-ink)!important;
+  border-color:var(--ui-border)!important;
+}
+html[data-ozzyl-theme="dark"] .app :is(td,.expense-table td,.break-row,.table-scroll){
+  border-color:var(--ui-border)!important;color:var(--ui-ink)!important;
+}
+html[data-ozzyl-theme="dark"] .app :is(.nothing,.insight-empty,.insight-interpretation,.insight-category-number small,.insight-period,.insight-chart-foot,.insight-category,.insight-rank){
+  color:var(--ui-muted)!important;
+}
+html[data-ozzyl-theme="dark"] .app :is(.insight-chart-wrap,.insight-empty,.insight-shortcuts button,.insight-category-number small){
+  background:var(--ui-elevated)!important;border-color:var(--ui-border)!important;
+}
+html[data-ozzyl-theme="dark"] .app .insight-sales :is(strong,small,.insight-metric-top){color:#effffb!important;}
+/* Expense workspace, including add/edit modal and payout history drawers. */
+html[data-ozzyl-theme="dark"] .expense-management{
+  --ex-ink:#eaf8f4;--ex-muted:#b6d1cc;--ex-deep:#eaf8f4;
+  --ex-border:#496a70;--ex-bg:#193943;--ex-green:#7deacb;
+  color:var(--ex-ink)!important;
+}
+html[data-ozzyl-theme="dark"] :is(.app .expense-metric,.app .expense-card,.app .expense-snapshot,.app .expense-datebar,.app .expense-tabs,.app .expense-table th,.app .expense-modal,.app .expense-drawer,.app .expense-payment-fields,.app .expense-choice-grid label,.app .expense-detail-form,.app .expense-search,.app .expense-tabs button.active){
+  background:#193943!important;color:#eaf8f4!important;border-color:#496a70!important;
+}
+html[data-ozzyl-theme="dark"] :is(.app .expense-snapshot-number,.app .expense-category-state,.app .expense-total-records,.app .expense-detail-actions button,.app .expense-snapshot-actions button,.app .expense-tabs button:not(.active)){
+  background:#21474f!important;color:#eaf8f4!important;border-color:#496a70!important;
+}
+html[data-ozzyl-theme="dark"] :is(.app .expense-datebar strong,.app .expense-metric strong,.app .expense-card h2,.app .expense-card strong,.app .expense-snapshot strong,.app .expense-table td,.app .expense-table td strong,.app .expense-table .expense-amount,.app .expense-pagination strong,.app .expense-category-name strong,.app .expense-field,.app .expense-field>span,.app .expense-detail-section :is(h3,dd,strong),.app .expense-modal-heading h2,.app .expense-drawer-top h2,.app .expense-choice-grid strong,.app .expense-payment-choice legend){
+  color:#eaf8f4!important;
+}
+html[data-ozzyl-theme="dark"] :is(.app .expense-period-title small,.app .expense-metric-top,.app .expense-metric>small,.app .expense-card-heading p,.app .expense-snapshot>p,.app .expense-snapshot-line,.app .expense-snapshot-number span,.app .expense-breakdown-row>small,.app .expense-table td,.app .expense-field>small,.app .expense-choice-grid small,.app .expense-empty-inline,.app .expense-disclaimer){
+  color:#b6d1cc!important;
+}
+html[data-ozzyl-theme="dark"] :is(.app .expense-field input,.app .expense-field select,.app .expense-field textarea,.app .expense-search input,.app .expense-filters select,.app .expense-dates input,.app .expense-category-form input){
+  background:#102d36!important;color:#eaf8f4!important;border-color:#496a70!important;
+}
+html[data-ozzyl-theme="dark"] .app .expense-table tbody tr:hover{background:#21474f!important;}
+html[data-ozzyl-theme="dark"] .app .expense-tabs button.active{color:#7deacb!important;border:1px solid #496a70!important;}
+/* Account, order and customer cards still had fixed light paint. */
+html[data-ozzyl-theme="dark"] .app :is(.account-security-settings .account-security-body,.account-settings-section,.tracked-kpis .tracked-kpi,.tracked-summary-grid,.tracked-extra-kpis,.tracked-extra-kpis>div span,.tracked-list-item.selected,.tracked-order-detail,.tracked-order-list,.customer-summary span,.customer-picker-suggestions button.active,.retail-staff-tabs button:not(.selected)){
+  background:var(--ui-card)!important;color:var(--ui-ink)!important;border-color:var(--ui-border)!important;
+}
+html[data-ozzyl-theme="dark"] .app :is(.tracked-choice-row label.chosen,.tracked-list-item:hover,.tracked-quick-filters button:not(.active):hover){
+  background:#255654!important;color:var(--ui-ink)!important;
+}
+html[data-ozzyl-theme="dark"] .app :is(.tracked-page .tracked-kpi strong,.tracked-extra-kpis b,.tracked-detail-heading h2,.tracked-fields label,.retail-staff-row strong,.account-permission-details>summary,.account-walkin-toggle){
+  color:var(--ui-ink)!important;
+}
+html[data-ozzyl-theme="dark"] .app :is(.tracked-footnote,.tracked-detail-heading p,.tracked-list-bottom,.tracked-list-item small,.tracked-field-note,.account-permission-details>summary span){
+  color:var(--ui-muted)!important;
+}
+html[data-ozzyl-theme="dark"] .app :is(.alert.success,.alert.error,.customer-existing-warning,.ci-warning){border-color:var(--ui-border)!important;}
+/* Responsive table containment; never expand the entire mobile page horizontally. */
+@media(max-width:680px){
+  html[data-ozzyl-theme="dark"] .app :is(.tablepanel,.table-scroll,.audit-table-wrapper,.audit-viewer,.tracked-page,.tracked-layout){
+    min-width:0;max-width:100%;overflow-x:auto;
+  }
+}
+@media print{
+  html[data-ozzyl-theme="dark"] .app .receipt-paper,
+  html[data-ozzyl-theme="dark"] .app .invoice-paper,
+  html[data-ozzyl-theme="dark"] .print-only{color-scheme:light!important;}
+}
