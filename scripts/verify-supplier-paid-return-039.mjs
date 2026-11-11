@@ -65,8 +65,16 @@ try{
       APP_ORIGIN:'http://127.0.0.1:'+webPort,
       OZZYL_QA_API_PORT:String(apiPort),OZZYL_QA_WEB_PORT:String(webPort),
       OZZYL_QA_APP_ORIGIN:'http://127.0.0.1:'+webPort});
+    // Run one independent browser contract per QA job when requested. Never
+    // accept a free-form test path from the environment.
+    const scope=process.env.POSNEXT04_BROWSER_SPEC??'all';
+    const browserFiles=scope==='paid'?['browser-tests/supplier-paid-return.spec.ts']:
+      scope==='purchases'?['browser-tests/supplier-purchases.spec.ts']:
+      scope==='all'?['browser-tests/supplier-paid-return.spec.ts',
+        'browser-tests/supplier-purchases.spec.ts']:null;
+    if(!browserFiles)throw Error('Unsupported POSNEXT04_BROWSER_SPEC');
     run('node',['node_modules/@playwright/test/cli.js','test',
-      'browser-tests/supplier-paid-return.spec.ts','browser-tests/supplier-purchases.spec.ts',
+      ...browserFiles,
       '--output','test-results/posnext04-'+tag]);
     console.log('POSNEXT04_039_BROWSER_PASS');
   }
