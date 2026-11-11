@@ -28,7 +28,7 @@ const env={...process.env,NODE_ENV:'test',
   DATABASE_OWNER_URL:testOwnerUrl.toString(),
   DATABASE_URL:testAppUrl.toString(),DATABASE_APP_PASSWORD:config.appPassword};
 const admin=new pg.Client({connectionString:adminUrl.toString()});
-let created=false,owner,appTx,appPool,forgedOwnerConsentAccepted=false;
+let created=false,owner,appTx,appPool,forgedOwnerConsentAccepted=false,crossShopForgedConsentAccepted=false;
 const migrate=()=>{
   const r=spawnSync('npm',['run','db:migrate'],{
     cwd:process.cwd(),env,encoding:'utf8',timeout:120000,maxBuffer:3*1024*1024
@@ -176,6 +176,42 @@ try{
 
   appTx=new pg.Client({connectionString:testAppUrl.toString()});
   await appTx.connect();
+  // A single shared app SQL credential can issue SET LOCAL app.shop_id for
+  // another tenant. Test whether it can also self-claim that tenant's valid
+  // Owner UUID with no HTTP session binding. Every probe is ROLLBACK-only.
+  const foreignShopId=randomUUID(),foreignOwnerId=randomUUID(),
+    foreignCustomerId=randomUUID();
+  await owner.query(
+    "INSERT INTO users(id,email,display_name,password_hash,email_verified_at) "+
+    "VALUES($1,$2,'Consent QA Foreign Owner','synthetic',now())",
+    [foreignOwnerId,'cp86-foreign-owner-'+suffix+'@example.invalid']);
+  await owner.query(
+    "INSERT INTO shops(id,slug,name,owner_user_id,active_until) "+
+    "VALUES($1,$2,'Consent QA Foreign Shop',$3,now()+interval '90 days')",
+    [foreignShopId,'cp86-foreign-'+suffix,foreignOwnerId]);
+  await owner.query(
+    "INSERT INTO memberships(shop_id,user_id,role,active) VALUES($1,$2,'OWNER',true)",
+    [foreignShopId,foreignOwnerId]);
+  await owner.query(
+    "INSERT INTO customers(id,shop_id,name,phone,active) "+
+    "VALUES($1,$2,'Consent QA Foreign Customer','+8801712345678',true)",
+    [foreignCustomerId,foreignShopId]);
+  await appTx.query('BEGIN');
+  try{
+    await appTx.query("SELECT set_config('app.shop_id',$1,true)",[foreignShopId]);
+    const foreignArgs=eventArgs('OPT_IN',1);
+    foreignArgs[0]=foreignShopId;foreignArgs[1]=foreignCustomerId;
+    foreignArgs[9]=foreignOwnerId;
+    try{
+      await appTx.query(directInsert,foreignArgs);
+      crossShopForgedConsentAccepted=true;
+    }catch(error){
+      if(!['42501','23514'].includes(error?.code))throw error;
+    }
+  }finally{
+    await appTx.query('ROLLBACK');
+  }
+
   // Red-team negative control: ordinary POS SQL role has no authenticated
   // user session, yet can claim the valid Owner UUID and write OPT_IN.
   // This is a *disposable transaction*, always rolled back, so it cannot
@@ -272,10 +308,12 @@ try{
   if(count.rows[0].n!==4||count.rows[0].rev!==4)
     throw Error('CONSENT_HISTORY_REWRITE_OR_GAP');
   console.log(JSON.stringify({
-    status:forgedOwnerConsentAccepted
+    status:forgedOwnerConsentAccepted||crossShopForgedConsentAccepted
       ?'A00_CP86_CONSENT_059_ACTOR_BINDING_HOLD'
       :'A00_CP86_CONSENT_059_ACTOR_BINDING_PASS',pg18:true,
     forgedOwnerConsentAcceptedWithoutSession:forgedOwnerConsentAccepted,
+    crossShopConsentAcceptedWithoutSession:crossShopForgedConsentAccepted,
+    crossShopProbeTransactionRolledBack:true,
     forgedProbeTransactionRolledBack:true,
     migrationsApplied:55,migrationsReplayed:55,
     dealerTablesQuarantined:30,shopDealerForceRls:13,
@@ -290,7 +328,7 @@ try{
     immutableConsentEvents:4,
     outboundMessages:0,productionDatabaseMutated:false
   }));
-  if(forgedOwnerConsentAccepted)process.exitCode=2;
+  if(forgedOwnerConsentAccepted||crossShopForgedConsentAccepted)process.exitCode=2;
 }catch(e){
   console.error(JSON.stringify({
     status:'A00_CP86_CANONICAL_059_PG18_FAIL',
