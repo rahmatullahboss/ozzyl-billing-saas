@@ -12,6 +12,7 @@ import {
 } from './bluetooth-printer.js';
 import {renderInstantTicketCanvas} from './instant-print-thermal.js';
 import {hasNativeClassicPrinter} from './native-classic-printer.js';
+import {androidSystemPrintAvailable} from './native-system-print-availability.js';
 import {NativeClassicPrinterControls} from './NativeClassicPrinterControls.js';
 import './instant-print.css';
 
@@ -148,7 +149,8 @@ export function InstantPrintWorkspace({shopId,shopName}:{shopId:string;shopName:
       .finally(()=>{connectInFlight.current=false;setConnecting(false);});
   }
   async function exportAndroidTicket(target:'share'|'system'){
-    if(!ticket||busy||printInFlight.current||!hasNativeClassicPrinter())return;
+    if(!ticket||busy||printInFlight.current||
+      (target==='system'?!androidSystemPrintAvailable():!hasNativeClassicPrinter()))return;
     printInFlight.current=true;setBusy(true);setMessage('');
     try{
       const {instantTicketPdf}=await import('./instant-ticket-pdf.js');
@@ -232,7 +234,7 @@ export function InstantPrintWorkspace({shopId,shopName}:{shopId:string;shopName:
         <div ref={previewRef}>{ticket?<TicketPaper ticket={ticket} paper={paper}/>:<div className="instant-print-placeholder" role="status">{language==='bn'?'প্রিন্টের আগে সঠিক সিরিয়াল/রেফারেন্স দিন।':'Enter a valid serial/reference to preview.'}<small>{language==='bn'?({'Enter a valid serial / reference':'সঠিক সিরিয়াল বা রেফারেন্স লিখুন','Enter a valid date':'সঠিক তারিখ লিখুন','Enter a valid 24-hour time':'সময় সঠিকভাবে লিখুন'} as Record<string,string>)[issue]??issue:issue}</small></div>}</div>
         <div className="instant-print-actions">
           <button type="button" className="primary" disabled={!ticket||busy} onClick={()=>void printPdf()}><Printer size={17}/>{hasNativeClassicPrinter()?(language==='bn'?'PDF সেভ / শেয়ার':'Save / Share PDF'):(language==='bn'?'প্রিন্ট / PDF':'Print / PDF')}</button>
-          {hasNativeClassicPrinter()&&<button type="button" className="secondary" disabled={!ticket||busy} onClick={()=>void exportAndroidTicket('system')}><Printer size={16}/>{language==='bn'?'Android সিস্টেম প্রিন্ট':'Android system print'}</button>}
+          {androidSystemPrintAvailable()&&<button type="button" className="secondary" disabled={!ticket||busy} onClick={()=>void exportAndroidTicket('system')}><Printer size={16}/>{language==='bn'?'Android সিস্টেম প্রিন্ট':'Android system print'}</button>}
           {thermal&&!hasNativeClassicPrinter()&&<><button type="button" className="secondary" disabled={!hasWebBluetooth()||busy||connecting||connected} onClick={connect}><Bluetooth size={16}/>{language==='bn'?(connected?'BLE সংযুক্ত':connecting?'সংযোগ হচ্ছে…':'BLE কানেক্ট করুন'):(connected?'BLE connected':connecting?'Connecting…':'Connect BLE')}</button>
             <button type="button" className="secondary" disabled={!ticket||!connected||busy||connecting} onClick={()=>void printBle()}><Printer size={16}/>{busy?(language==='bn'?'পাঠানো হচ্ছে ':'Sending ')+progress+'%':language==='bn'?'BLE POS প্রিন্ট':'BLE POS Print'}</button></>}
         </div>
