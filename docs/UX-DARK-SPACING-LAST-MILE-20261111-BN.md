@@ -18,8 +18,8 @@ Scope: visual readability and spacing only. Reuse the current Fastify + React/Vi
 - [x] Stock Guard, Operations, TypeScript, frontend and API build.
 - [x] Printed receipt/invoice styles unchanged (CSS scope excludes print templates; white-paper checks retained).
 - [x] Changed files only styling, import, tests and documentation.
-- [ ] Non-force Git main integration after QA.
-- [ ] Any production release: exact tested SHA, fresh encrypted backup with independent restore, schema/row invariants, app-only rollback image and live CSS checksum. Never migrate DB for spacing-only fix.
+- [x] Non-force Git main integration after QA (a9c458a).
+- [x] Production release certified: exact tested SHA, fresh encrypted backup with independent restore, schema/row invariants, app-only rollback image and live CSS checksum. No DB migration performed.
 
 ## Consistency specification
 
@@ -34,3 +34,16 @@ Implementation file: web/retail/spacing-detail-polish.css, imported from web/mai
 Browser QA: browser-tests/zzzz-ux-spacing-pass.spec.ts.
 
 This checklist does not certify physical printers, mobile cameras or real-user live authenticated flows.
+
+## Production certification (11 November 2026)
+
+- Main code commit: a9c458a1cde5f2b720624d133fe5cd485cdd1a75
+- Live compatible hotfix: release/dark-spacing-live-20261111, commit 5bb71197baed5444fcb2aa83c1d95c95af3af61e
+- Running Docker image SHA: sha256:1ee734d37434440f9a3fa59e1941bb5cad2a4d12823fe7da1366a417bfccec7f
+- Prior healthy image retained as rollback-before-spacing-20261111: sha256:a2396b5f56fae4a4ea30f2efcd41104d75df8e07dd80e8a81795f55b38845c69
+- Production app HEALTHY and /api/ready 200; served stylesheet index-BQdtd4CI.css exact SHA-256 match to tested build.
+- Data safety: 35 migrations through 039, Shop/Invoice/Invoice Payment/Product counts 4/12/12/7 unchanged, 10/10 FORCE RLS.
+- Before and after deploy: encrypted R2 backup, download checksum, independently restored PostgreSQL and private media PASS (08:26:35Z and 08:30:24Z).
+- Exact release changes: CSS, stylesheet import, browser QA and documentation. App-only Compose recreate; no PostgreSQL/Tunnel restart.
+- Rollback: retag rollback-before-spacing-20261111 to ozzyl-billing:public; recreate app only using existing three-file Compose configuration and no-deps/no-build; check readiness and schema. Do not roll back database data.
+- Remaining user acceptance: real-user authenticated visual walkthrough and hardware printer/scanner; not certified by isolated browser QA.
