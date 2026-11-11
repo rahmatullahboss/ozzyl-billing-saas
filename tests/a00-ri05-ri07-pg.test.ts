@@ -367,7 +367,9 @@ test('A00 RI05+RI07 real PG18: consent, cash isolation and immutable COGS stock 
     SELECT stock_on_hand::text FROM catalog_products
     WHERE shop_id=$1 AND id=$2`,[shop,product]),
     {isolation:'REPEATABLE READ',readOnly:true});
-  assert.equal(validSale.rows[0]?.stock_on_hand,'8');
+  // RI-06's extra verified SALE has already moved stock 9 -> 8; the fail-open
+  // SALE must still decrement it once, to 7, even without a COGS sidecar write.
+  assert.equal(validSale.rows[0]?.stock_on_hand,'7');
   const missingCogs=await tenant(shop,()=>owner.query(`
     SELECT count(*)::int AS n FROM cogs_stock_events
     WHERE shop_id=$1 AND invoice_line_id=$2`,[shop,laterLine]));
