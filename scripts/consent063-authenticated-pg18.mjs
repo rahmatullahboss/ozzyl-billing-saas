@@ -23,8 +23,8 @@ function must(bin,args,env=process.env){
   return r.stdout.trim();
 }
 assert.equal(must('git',['rev-parse','HEAD']),process.env.CONSENT063_EXPECTED_SHA);
-assert.equal(MIGRATION_FILES.length,59);
-assert.equal(MIGRATION_FILES.at(-1),'063_consent_authenticated_writer.sql');
+assert.equal(MIGRATION_FILES.length,60);
+assert.equal(MIGRATION_FILES.at(-1),'064_membership_row_lock_anchor.sql');
 
 const tag=randomBytes(6).toString('hex');
 const docker='ozzyl-auth062-'+tag;
@@ -85,10 +85,10 @@ try{
   }).find(x=>x?.status==='MIGRATION_PASS');
   const first=cmd(process.execPath,['--import','tsx','src/migrate.ts'],env);
   assert.equal(first.code,0,'migration apply failed');
-  assert.deepEqual([parse(first)?.applied,parse(first)?.ledgerEntries],[59,59]);
+  assert.deepEqual([parse(first)?.applied,parse(first)?.ledgerEntries],[60,60]);
   const replay=cmd(process.execPath,['--import','tsx','src/migrate.ts'],env);
   assert.equal(replay.code,0,'migration replay failed');
-  assert.deepEqual([parse(replay)?.applied,parse(replay)?.skipped],[0,59]);
+  assert.deepEqual([parse(replay)?.applied,parse(replay)?.skipped],[0,60]);
 
   stage='PROVISION_SYNTHETIC_WRITER';
   await owner.query('CREATE ROLE '+writerRole+
@@ -374,7 +374,7 @@ try{
   }
   const residual=Object.values(extra).some(Boolean);
   report.status=residual?'CONSENT063_QA_FAILED':'CONSENT063_AUTHENTICATED_WRITER_QA_PASS';
-  Object.assign(report,{migrationCount:59,replayedChecksums:59,
+  Object.assign(report,{migrationCount:60,replayedChecksums:60,
     genericSessionInsertDenied:true,authorizedSessionPersisted:true,
     authenticatedCookieRoundTrip:true,
     writerSessionReadDenied:true,genericSessionRevokeStillAllowed:true,
