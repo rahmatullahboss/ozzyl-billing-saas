@@ -17,14 +17,14 @@ test('Owner can open, reconcile and close cash shift without counting manual ban
   expect(me.ok()).toBeTruthy();
   const shopId=(await me.json()).shops[0].id as string;
   await exitBillingForNavigation(page);
-  await page.getByRole('button',{name:'Cash Shift'}).click();
-  await expect(page.getByRole('heading',{name:'Cash Shift'})).toBeVisible();
+  await page.getByRole('button',{name:/^(Cash Shift|ক্যাশ শিফট)$/}).click();
+  await expect(page.getByRole('heading',{name:/^(Cash Shift|ক্যাশ শিফট)$/})).toBeVisible();
   await expect(page).toHaveURL(/\/app\/shifts$/);
   await page.reload();
   await expect(page).toHaveURL(/\/app\/shifts$/);
-  await expect(page.getByRole('heading',{name:'Cash Shift'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:/^(Cash Shift|ক্যাশ শিফট)$/})).toBeVisible();
   await page.getByLabel('Shift Opening Float').fill('100');
-  await page.getByRole('button',{name:'Open Shift'}).click();
+  await page.getByRole('button',{name:/^(Open Shift|শিফট খুলুন)$/}).click();
   await expect(page.getByText(/আপনার ক্যাশ শিফট খোলা হয়েছে/)).toBeVisible();
   await expect(page.getByRole('heading',{name:'চলমান শিফট'})).toBeVisible();
 
@@ -39,7 +39,7 @@ test('Owner can open, reconcile and close cash shift without counting manual ban
   });
   expect(sale.status(),await sale.text()).toBe(201);
   await page.getByRole('button',{name:'রিফ্রেশ',exact:true}).click();
-  const expected=page.locator('.cash-shift-metrics > div').filter({hasText:'Expected Cash'});
+  const expected=page.locator('.cash-shift-metrics > div').filter({hasText:/Expected cash|প্রত্যাশিত নগদ/i});
   await expect(expected).toContainText(/125/);
   await expect(page.getByText('নগদ বিক্রয়',{exact:true}).first()).toBeVisible();
 
@@ -62,12 +62,12 @@ test('Owner can open, reconcile and close cash shift without counting manual ban
   expect(refund.status(),await refund.text()).toBe(201);
   await page.getByRole('button',{name:'রিফ্রেশ',exact:true}).click();
   await expect(expected).toContainText(/130/);
-  await page.getByRole('button',{name:'Refund list রিফ্রেশ'}).click();
+  await page.getByRole('button',{name:/^(Refund list রিফ্রেশ|রিফান্ড তালিকা রিফ্রেশ|Refresh refund list)$/}).click();
   await page.getByLabel('Physical Cash Refund Source').selectOption((await refund.json()).id);
   await page.getByLabel('Physical Refund Reason').fill('Cash physically returned to customer');
   await page.getByLabel('Confirm Physical Cash Handout').check();
-  await page.getByRole('button',{name:'CASH দেওয়া নিশ্চিত করুন'}).click();
-  await expect(page.getByText(/CASH প্রদান নিশ্চিত/)).toBeVisible();
+  await page.getByRole('button',{name:/^(CASH দেওয়া নিশ্চিত করুন|নগদ প্রদান নিশ্চিত করুন|Confirm cash payout)$/}).click();
+  await expect(page.getByText(/নগদ রিফান্ড প্রদান নিশ্চিত|Cash refund confirmed/)).toBeVisible();
   await expect(expected).toContainText(/95/);
   const status=await page.request.get('/api/shops/'+shopId+'/cash-refunds/physical-status');
   expect(status.status()).toBe(200);
@@ -77,7 +77,7 @@ test('Owner can open, reconcile and close cash shift without counting manual ban
 
   await page.getByLabel('Shift Counted Cash').fill('95');
   await page.getByLabel('Shift Close Note').fill('Merchant counted till and checked cash');
-  await page.getByRole('button',{name:'Save & Close Shift'}).click();
+  await page.getByRole('button',{name:/^(Save & Close Shift|সেভ ও শিফট বন্ধ করুন)$/}).click();
   await expect(page.getByRole('heading',{name:'বন্ধ শিফট'})).toBeVisible();
   const history=await page.request.get('/api/shops/'+shopId+'/cash-shifts');
   expect(history.ok()).toBeTruthy();
