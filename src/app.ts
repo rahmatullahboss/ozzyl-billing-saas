@@ -25,6 +25,7 @@ import {registerGoogleAuthRoutes,GoogleAuthError} from './google-routes.js';
 import {registerExpenseRoutes} from './expense-routes.js';
 import {registerCustomerRoutes} from './customer-routes.js';
 import {registerMarketingConsentRoutes} from './marketing-consent-routes.js';
+import {registerG11CampaignPreviewRoutes} from './g11-campaign-preview-routes.js';
 import {createPgMarketingConsentRepository} from './marketing-consent-pg-repository.js';
 import {MarketingConsentError} from '../shared/marketing-consent-contract.js';
 import {registerCustomerIntelligenceRoutes} from './customer-intelligence-routes.js';
@@ -340,6 +341,8 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
         throw new MarketingConsentError(403,'CSRF_CHECK_FAILED','অনুরোধ যাচাই করা যায়নি');
     }
   });
+  // G11-M2: read-only Owner draft count preview; never sends or persists a campaign.
+  registerG11CampaignPreviewRoutes(app);
   registerCustomerIntelligenceRoutes(app);
   registerProductIntelligenceRoutes(app);
   registerCogsEvidenceRoutes(app);
