@@ -1,0 +1,226 @@
+import React,{useEffect,useRef,useState} from 'react';
+import type {CustomerIntelligenceSegment,CustomerIntelligenceWindow} from '../shared/customer-intelligence-contract.js';
+import type {MarketingChannel,MarketingPurpose} from '../shared/marketing-consent-contract.js';
+import type {CampaignDraftPreview} from '../shared/g11-campaign-preview.js';
+import {
+  g11TakaToMinor,g11MinorToTaka,reviewG11CampaignDraft,
+  type CampaignDraftKind,type G11CampaignDraftInput,type G11CampaignDraftReview
+} from '../shared/g11-campaign-draft.js';
+import {ProductImageThumbnail} from './retail/ProductImageThumbnail.js';
+import {useLanguage} from './i18n.js';
+import './G11CampaignDraftPanel.css';
+
+export type G11CatalogChoice=Readonly<{id:string;name:string;active:boolean}>;
+/** Must be backed by authenticated shop/OWNER service; never trust UI props as authorization. */
+export type G11CampaignDraftPreviewTransport=Readonly<{
+  preview:(request:G11CampaignDraftReview,signal:AbortSignal)=>Promise<CampaignDraftPreview>;
+}>;
+export type G11CampaignDraftPanelProps=Readonly<{
+  shopId:string;
+  owner:boolean;
+  products:readonly G11CatalogChoice[];
+  previewTransport?:G11CampaignDraftPreviewTransport;
+}>;
+
+function dhakaInput(offsetDays:number):string{
+  const dt=new Date(Date.now()+6*3600_000+offsetDays*86400_000);
+  return dt.toISOString().slice(0,16);
+}
+function emptyDraft(shopId:string):G11CampaignDraftInput{
+  return {shopId,kind:'SEASONAL',channel:'SMS',purpose:'PROMOTIONAL_OFFERS',
+    segment:'repeat',windowDays:30,language:'bn',title:'',body:'',productId:null,
+    startsAt:dhakaInput(0)+':00+06:00',endsAt:dhakaInput(7)+':00+06:00',
+    estimatedUnitCostMinor:'50',budgetMinor:'50000'};
+}
+function timeInput(value:string):string{return value.slice(0,16);}
+function fromInput(value:string):string{return value+':00+06:00';}
+function checkedResult(r:CampaignDraftPreview):boolean{
+  return r.previewOnly===true&&
+    (r.source==='RI03_AND_RI07'||r.source==='RI03_ONLY_NO_VERIFIED_CONSENT')&&
+    (r.source!=='RI03_ONLY_NO_VERIFIED_CONSENT'||
+      (r.eligibleCount==='0'&&r.suppressedCount===r.selectedCount&&
+       r.estimatedCostMinor==='0'&&r.killSwitchEngaged===true))&&
+    r.sendingEnabled===false&&r.activationAllowed===false&&
+    r.deliveredCount===null&&r.actualProviderCostMinor===null&&
+    r.attributedConversionCount===null&&
+    /^(?:0|[1-9][0-9]*)$/.test(r.selectedCount)&&
+    /^(?:0|[1-9][0-9]*)$/.test(r.eligibleCount)&&
+    /^(?:0|[1-9][0-9]*)$/.test(r.suppressedCount)&&
+    BigInt(r.eligibleCount)+BigInt(r.suppressedCount)===BigInt(r.selectedCount)&&
+    /^(?:0|[1-9][0-9]*)$/.test(r.estimatedCostMinor);
+}
+const localized={
+  bn:{
+    title:'ক্যাম্পেইন ড্রাফট ও প্রিভিউ',intro:'এটি শুধু পরিকল্পনা। কোথাও বার্তা পাঠানো, অডিয়েন্স এক্সপোর্ট বা অনুমোদন করা যাবে না।',
+    kind:'অফারের ধরন',seasonal:'মৌসুমি অফার',newArrival:'নতুন পণ্য',birthday:'জন্মদিনের অফার',
+    product:'পণ্য ও ছবি (বিদ্যমান ক্যাটালগ থেকে)',noProduct:'পণ্য নির্বাচন করা হয়নি',optional:'ঐচ্ছিক',
+    channel:'মাধ্যম',purpose:'বার্তার উদ্দেশ্য',promo:'প্রচারমূলক অফার',loyalty:'নিয়মিত ক্রেতাদের অফার',
+    segment:'গ্রাহকের ধরন',top:'সেরা ক্রেতা',repeat:'বারবার কেনেন',oneTime:'একবার কিনেছেন',
+    zeroPurchase:'এখনও কেনেননি',window:'ক্রয়ের সময়সীমা',all:'সর্বকাল',
+    language:'বার্তার ভাষা',headline:'শিরোনাম',message:'বার্তার খসড়া',
+    start:'অফারের শুরু (ঢাকা সময়)',end:'অফারের শেষ (ঢাকা সময়)',
+    unitCost:'প্রতি বার্তার অনুমিত খরচ (৳)',budget:'সর্বোচ্চ পরিকল্পিত বাজেট (৳)',
+    costDisclaimer:'খরচটি আপনার অনুমান; এটি provider-এর যাচাইকৃত মূল্য নয়।',
+    preview:'নিরাপদ অডিয়েন্স প্রিভিউ',unavailable:'Server-side consent-verified preview এখনও যুক্ত হয়নি।',
+    requestFailed:'নিরাপদ প্রিভিউ পাওয়া যায়নি।',invalid:'ড্রাফটের তথ্য সঠিক করুন।',
+    selected:'মোট নির্বাচিত',eligible:'যাচাইকৃত যোগ্য',suppressed:'বাদ পড়েছে',
+    estimate:'মোট অনুমিত খরচ',overBudget:'অনুমিত খরচ বাজেটের বেশি',
+    sendingOff:'Sending OFF · Approval OFF · কোনো মেসেজ পাঠানো হয়নি',
+    notSaved:'এই খসড়া এই পেজে সাময়িকভাবে আছে; server-এ সেভ হয় না।'
+  },
+  en:{
+    title:'Campaign draft & preview',intro:'Planning only. This screen cannot send messages, export recipients or approve campaigns.',
+    kind:'Promotion type',seasonal:'Seasonal offer',newArrival:'New product',birthday:'Birthday offer',
+    product:'Product and photo (existing catalog)',noProduct:'No product selected',optional:'Optional',
+    channel:'Channel',purpose:'Message purpose',promo:'Promotional offers',loyalty:'Loyalty offers',
+    segment:'Customer segment',top:'Top spenders',repeat:'Repeat buyers',oneTime:'One-time buyers',
+    zeroPurchase:'No purchases',window:'Purchase window',all:'All time',
+    language:'Message language',headline:'Headline',message:'Message draft',
+    start:'Offer starts (Dhaka time)',end:'Offer ends (Dhaka time)',
+    unitCost:'Assumed cost per message (৳)',budget:'Planned maximum budget (৳)',
+    costDisclaimer:'Cost is your estimate, not a verified provider fee.',
+    preview:'Safe audience preview',unavailable:'Consent-verified server preview is not connected.',
+    requestFailed:'Safe preview could not be verified.',invalid:'Correct the draft fields.',
+    selected:'Selected',eligible:'Verified eligible',suppressed:'Suppressed',
+    estimate:'Estimated total',overBudget:'Estimate exceeds budget',
+    sendingOff:'Sending OFF · Approval OFF · No messages sent',
+    notSaved:'This draft stays on this page temporarily; it is not saved on the server.'
+  }
+} as const;
+
+export function G11CampaignDraftPanel({
+  shopId,owner,products,previewTransport
+}:G11CampaignDraftPanelProps){
+  const {language}=useLanguage();
+  const l=localized[language];
+  const [draft,setDraft]=useState<G11CampaignDraftInput>(()=>emptyDraft(shopId));
+  const [costText,setCostText]=useState('0.50');
+  const [budgetText,setBudgetText]=useState('500.00');
+  const [preview,setPreview]=useState<CampaignDraftPreview|null>(null);
+  const [error,setError]=useState('');
+  const [busy,setBusy]=useState(false);
+  const generation=useRef(0);
+  const controller=useRef<AbortController|null>(null);
+  useEffect(()=>{
+    generation.current++;
+    controller.current?.abort();
+    setDraft(emptyDraft(shopId));setCostText('0.50');setBudgetText('500.00');
+    setPreview(null);setError('');setBusy(false);
+  },[shopId,owner]);
+  useEffect(()=>()=>{generation.current++;controller.current?.abort();},[]);
+  const productsForShop=products.filter(p=>p.active);
+  const chosen=productsForShop.find(p=>p.id===draft.productId);
+  function update(patch:Partial<G11CampaignDraftInput>){
+    generation.current++;controller.current?.abort();
+    setPreview(null);setError('');setBusy(false);
+    setDraft(current=>({...current,...patch}));
+  }
+  function updateMoney(which:'cost'|'budget',value:string){
+    generation.current++;controller.current?.abort();
+    setPreview(null);setError('');setBusy(false);
+    if(which==='cost')setCostText(value);else setBudgetText(value);
+    try{
+      const minor=g11TakaToMinor(value);
+      setDraft(current=>({...current,[which==='cost'?'estimatedUnitCostMinor':'budgetMinor']:minor}));
+    }catch{
+      setDraft(current=>({...current,[which==='cost'?'estimatedUnitCostMinor':'budgetMinor']:'INVALID'}));
+    }
+  }
+  async function requestPreview(event:React.FormEvent){
+    event.preventDefault();if(!owner||busy||!previewTransport)return;
+    const run=++generation.current;
+    controller.current?.abort();
+    const abort=new AbortController();controller.current=abort;
+    setError('');setPreview(null);setBusy(true);
+    try{
+      const checked=reviewG11CampaignDraft(draft);
+      if(!productsForShop.some(p=>p.id===checked.productId)&&checked.productId!==null)
+        throw new Error('G11_PRODUCT_SCOPE_INVALID');
+      const result=await previewTransport.preview(checked,abort.signal);
+      if(run!==generation.current||abort.signal.aborted)return;
+      if(!checkedResult(result))throw new Error('G11_PREVIEW_INTEGRITY');
+      if(result.estimatedCostMinor!==(
+        BigInt(result.eligibleCount)*BigInt(checked.estimatedUnitCostMinor)).toString()||
+        result.budgetMinor!==checked.budgetMinor||
+        result.budgetExceeded!==(BigInt(result.estimatedCostMinor)>BigInt(checked.budgetMinor)))
+        throw new Error('G11_PREVIEW_BUDGET_INTEGRITY');
+      setPreview(result);
+    }catch{
+      if(run===generation.current&&!abort.signal.aborted)setError(l.requestFailed+' '+l.invalid);
+    }finally{if(run===generation.current)setBusy(false);}
+  }
+  if(!owner)return null;
+  return <section className="panel g11-draft" aria-label={l.title}>
+    <div className="g11-heading">
+      <div><h2>{l.title}</h2><p>{l.intro}</p></div>
+      <span className="g11-off">OFF</span>
+    </div>
+    <form onSubmit={e=>void requestPreview(e)}>
+      <div className="g11-grid">
+        <label>{l.kind}<select value={draft.kind} onChange={e=>update({kind:e.target.value as CampaignDraftKind})}>
+          <option value="SEASONAL">{l.seasonal}</option>
+          <option value="NEW_ARRIVAL">{l.newArrival}</option>
+          <option value="BIRTHDAY">{l.birthday}</option>
+        </select></label>
+        <label>{l.product} <small>{l.optional}</small>
+          <select value={draft.productId??''} onChange={e=>update({productId:e.target.value||null})}>
+            <option value="">{l.noProduct}</option>
+            {productsForShop.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+        </label>
+        <label>{l.channel}
+          <select value={draft.channel} onChange={e=>update({channel:e.target.value as MarketingChannel})}>
+            <option value="SMS">SMS</option><option value="EMAIL">Email</option>
+          </select></label>
+        <label>{l.purpose}
+          <select value={draft.purpose} onChange={e=>update({purpose:e.target.value as MarketingPurpose})}>
+            <option value="PROMOTIONAL_OFFERS">{l.promo}</option>
+            <option value="LOYALTY_OFFERS">{l.loyalty}</option>
+          </select></label>
+        <label>{l.segment}
+          <select value={draft.segment} onChange={e=>update({segment:e.target.value as CustomerIntelligenceSegment})}>
+            <option value="top">{l.top}</option><option value="repeat">{l.repeat}</option>
+            <option value="oneTime">{l.oneTime}</option><option value="zeroPurchase">{l.zeroPurchase}</option>
+          </select></label>
+        <label>{l.window}
+          <select value={draft.windowDays??''} onChange={e=>update({windowDays:e.target.value===''?null:Number(e.target.value) as CustomerIntelligenceWindow})}>
+            <option value="">{l.all}</option><option value="30">30</option>
+            <option value="60">60</option><option value="90">90</option>
+          </select></label>
+        <label>{l.language}<select value={draft.language} onChange={e=>update({language:e.target.value as 'bn'|'en'})}>
+          <option value="bn">বাংলা</option><option value="en">English</option>
+        </select></label>
+        <label>{l.headline}<input maxLength={100} value={draft.title} onChange={e=>update({title:e.target.value})}/></label>
+        <label className="g11-span">{l.message}
+          <textarea rows={3} maxLength={700} value={draft.body} onChange={e=>update({body:e.target.value})}/>
+        </label>
+        <label>{l.start}<input type="datetime-local" value={timeInput(draft.startsAt)}
+          onChange={e=>update({startsAt:fromInput(e.target.value)})}/></label>
+        <label>{l.end}<input type="datetime-local" value={timeInput(draft.endsAt)}
+          onChange={e=>update({endsAt:fromInput(e.target.value)})}/></label>
+        <label>{l.unitCost}<input inputMode="decimal" value={costText}
+          onChange={e=>updateMoney('cost',e.target.value)}/></label>
+        <label>{l.budget}<input inputMode="decimal" value={budgetText}
+          onChange={e=>updateMoney('budget',e.target.value)}/></label>
+      </div>
+      {chosen&&<div className="g11-product"><ProductImageThumbnail shopId={shopId} productId={chosen.id}
+        alt={chosen.name} size={56}/><span>{chosen.name}</span></div>}
+      <p className="g11-muted">{l.costDisclaimer}</p>
+      <div className="g11-actions"><button type="submit" disabled={!previewTransport||busy}>
+        {busy?'…':l.preview}</button>
+        {!previewTransport&&<span>{l.unavailable}</span>}</div>
+    </form>
+    {error&&<p role="alert" className="g11-error">{error}</p>}
+    {preview&&<div className="g11-results" role="status">
+      <strong>{l.preview}</strong>
+      <div className="g11-metrics">
+        <span>{l.selected}<b>{preview.selectedCount}</b></span>
+        <span>{l.eligible}<b>{preview.eligibleCount}</b></span>
+        <span>{l.suppressed}<b>{preview.suppressedCount}</b></span>
+        <span>{l.estimate}<b>৳{g11MinorToTaka(preview.estimatedCostMinor)}</b></span>
+      </div>
+      {preview.budgetExceeded&&<p className="g11-error">{l.overBudget}</p>}
+    </div>}
+    <p className="g11-foot" role="note">{l.sendingOff} · {l.notSaved}</p>
+  </section>;
+}
