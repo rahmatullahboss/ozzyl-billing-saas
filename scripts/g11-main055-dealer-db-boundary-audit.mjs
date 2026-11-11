@@ -25,7 +25,7 @@ function command(exe,args,options={}){
   return r.stdout.trim();
 }
 assert.equal(command('git',['rev-parse','HEAD']),expected,'exact SHA required');
-assert.equal(MIGRATION_FILES.length,51,'expected official CP84 055 manifest');
+assert.equal(MIGRATION_FILES.length,52,'expected CP84 055 + forward-only 056 lockdown');
 assert.equal(MIGRATION_FILES.at(-1),'055_cogs_evidence_sidecar.sql');
 
 const files=MIGRATION_FILES.filter(x=>/^(?:04[0-9]|05[0-3])_/.test(x));
@@ -68,6 +68,7 @@ try{
   const version=await owner.query("SELECT current_setting('server_version_num')::int AS v");
   assert.ok(version.rows[0].v>=180000&&version.rows[0].v<190000);
   await owner.query(`CREATE ROLE ozzyl_app LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${appPw}'`);
+  await owner.query('CREATE ROLE ozzyl_owner NOLOGIN NOSUPERUSER NOBYPASSRLS');
   await owner.query('CREATE DATABASE ozzyl_billing');
   const localBase='postgres://';
   const env={
@@ -79,15 +80,15 @@ try{
     DATABASE_APP_PASSWORD:appPw
   };
   const first=command(process.execPath,['--import','tsx','src/migrate.ts'],{env});
-  assert.match(first,/"applied":51/);
+  assert.match(first,/"applied":52/);
   const second=command(process.execPath,['--import','tsx','src/migrate.ts'],{env});
-  assert.match(second,/"skipped":51/);
+  assert.match(second,/"skipped":52/);
   const db=new pg.Client({host:'127.0.0.1',port,database:'ozzyl_billing',
     user:'postgres',password:pw});
   try{
     await db.connect();
     const ledger=await db.query('SELECT count(*)::int AS n FROM public.schema_migrations');
-    assert.equal(ledger.rows[0].n,51);
+    assert.equal(ledger.rows[0].n,52);
     const rows=await db.query(`
       SELECT c.relname AS table_name,c.relrowsecurity AS rls,
         c.relforcerowsecurity AS force_rls,
@@ -114,7 +115,7 @@ try{
     Object.assign(reports,{
       status:exposed.length||shopMissing.length?
         'G11_MAIN055_DB_ISOLATION_HOLD':'G11_MAIN055_DB_ISOLATION_PASS',
-      postgres18:true,immutableMigrationCount:51,replaySkipped:51,
+      postgres18:true,immutableMigrationCount:52,replaySkipped:52,
       dealerFiles:14,dealerTables:tableNames.length,
       dealerWithDirectPosGrant:exposed.map(x=>x.table_name),
       shopScopedTables:rows.rows.filter(x=>x.has_shop_id).length,
