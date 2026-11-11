@@ -26,13 +26,13 @@ export function ProviderAuthRiskReadinessPanel({enabled,sessionScope}:{
    if(!enabled)return ()=>{alive=false;};
    void loadProviderAuthRiskReadiness().then(data=>{
      if(alive)setPage(data);
-   }).catch(e=>{if(alive)setError(e instanceof Error?e.message:t('providerRisk.error'));});
+   }).catch(e=>{if(alive)setError(t('providerRisk.error'));});
    return ()=>{alive=false;};
  },[enabled,sessionScope]);
  async function refresh(){
    if(busy)return;setBusy(true);setError('');
    try{setPage(await loadProviderAuthRiskReadiness());}
-   catch(e){setError(e instanceof Error?e.message:t('providerRisk.error'));}
+   catch(e){setError(t('providerRisk.error'));}
    finally{setBusy(false);}
  }
  async function more(){
@@ -42,7 +42,7 @@ export function ProviderAuthRiskReadinessPanel({enabled,sessionScope}:{
      const next=await loadProviderAuthRiskReadiness(page.nextCursor);
      setPage(old=>old?{...next,items:[...old.items,...next.items.filter(n=>
        !old.items.some(v=>v.submission_id===n.submission_id))]}:next);
-   }catch(e){setError(e instanceof Error?e.message:t('providerRisk.pagination'));}
+   }catch(e){setError(t('providerRisk.pagination'));}
    finally{setBusy(false);}
  }
  return <section className="od-private od-manual-evidence"
