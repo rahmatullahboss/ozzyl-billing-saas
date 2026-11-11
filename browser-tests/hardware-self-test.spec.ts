@@ -21,7 +21,7 @@ test('owner hardware setup self-test runs entirely in browser without an invoice
   await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'দোকান ও বিল ডিজাইন'}).click();
 
-  const selfTest=page.getByRole('region',{name:'প্রিন্টার ও স্ক্যানার পরীক্ষা'});
+  const selfTest=page.getByRole('region',{name:'প্রিন্টার ও বারকোড স্ক্যানার পরীক্ষা'});
   await expect(selfTest).toBeVisible();
   await selfTest.getByLabel('স্ক্যানারের ইনপুট').fill('O12345678');
   await selfTest.getByLabel('স্ক্যানারের ইনপুট').press('Enter');
