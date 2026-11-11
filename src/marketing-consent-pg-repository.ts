@@ -48,6 +48,26 @@ export function createPgMarketingConsentRepository():MarketingConsentRepository{
           throw new MarketingConsentError(404,'CUSTOMER_NOT_FOUND',
             'এই দোকানে গ্রাহক পাওয়া যায়নি');
         const customerActive=customer.rows[0].active;
+        if(mode==='SERIALIZED_WRITE'){
+          // CP86: lock the same customer (already FOR UPDATE above), then
+          // the active Owner membership FOR SHARE through a restricted
+          // SECURITY DEFINER. Ordinary app SQL has no blanket UPDATE grant
+          // on memberships. Concurrent revoke/archive must wait until COMMIT.
+          try{
+            const authority=await tx.query<{active:boolean}>(
+              'SELECT public.marketing_consent_lock_authority('+
+              '$1::uuid,$2::uuid,$3::uuid) AS active',
+              [scope.shopId,scope.customerId,actor.id]);
+            if(authority.rowCount!==1||authority.rows[0].active!==customerActive)
+              throw new MarketingConsentError(409,'CONSENT_AUTHORITY_CHANGED',
+                'গ্রাহক বা মালিকের সম্মতির অনুমতি বদলেছে');
+          }catch(error){
+            if((error as {code?:string})?.code==='42501')
+              throw new MarketingConsentError(403,'OWNER_MEMBERSHIP_REVOKED',
+                'এখন এই দোকানের মালিকের অনুমতি নেই');
+            throw error;
+          }
+        }
         const adapter:MarketingConsentTransaction={
           async assertActorAuthorized(_scope,authorizedActor){
             if(authorizedActor.id!==actor.id||authorizedActor.kind!==actor.kind)
