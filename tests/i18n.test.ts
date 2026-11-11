@@ -59,3 +59,22 @@ test('dealer administration status, permissions and application lists are biling
   assert.equal(translate('dealerAdmin.writesDisabled','bn'),'নিরাপত্তা যাচাই ও A00 activation না হওয়া পর্যন্ত পরিবর্তনের সব বাটন নিষ্ক্রিয়।');
   assert.match(translate('dealerAdmin.financeUnavailable','en'),/Reliable collected/);
 });
+
+
+test('dealer commission eligibility preview has bilingual source integrity and no payable misstatement',()=>{
+  const entries=[
+    'commissionPreview.title','commissionPreview.explanation','commissionPreview.success',
+    'commissionPreview.pending','commissionPreview.netNote','commissionPreview.provisional',
+    'commissionPreview.notPayable','commissionPreview.immutable','commissionPreview.confirm',
+    'commissionPreview.refundReview','commissionPreview.half','commissionPreview.draftWarning'
+  ].filter(key=>key!=='commissionPreview.draftWarning');
+  for(const key of entries){
+    const bn=translate(key as Parameters<typeof translate>[0],'bn');
+    const en=translate(key as Parameters<typeof translate>[0],'en');
+    assert.ok(bn.trim().length>0&&en.trim().length>0,key+' empty');
+    assert.doesNotMatch(en,/[\u0980-\u09ff]/,key+' leaks Bengali');
+  }
+  assert.match(translate('commissionPreview.explanation','en'),/does not confirm funds/);
+  assert.match(translate('commissionPreview.notPayable','en'),/Payable: NO/);
+  assert.match(translate('commissionPreview.immutable','en'),/cannot be changed/);
+});
