@@ -74,3 +74,9 @@
 @media(prefers-reduced-motion:reduce) {
   .obp * {scroll-behavior:auto!important;transition:none!important}
 }
+
+/* Public information pages: readable brand and language toggle on narrow devices. */
+.obp-brand-image{display:block;width:158px;height:auto;max-height:42px;object-fit:contain}
+.obp-header-actions{display:flex;align-items:center;justify-content:flex-end;gap:10px;flex-wrap:wrap;min-width:0}
+@media(max-width:760px){.obp-header-actions{margin-left:auto}}
+@media(max-width:380px){.obp-brand-image{width:125px}.obp-header-actions{gap:6px}}
