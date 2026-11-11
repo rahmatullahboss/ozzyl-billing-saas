@@ -112,7 +112,7 @@ test('same POS app prints bilingual doctor tokens without posting a sale or pers
   const a4Width=a4Pdf.getPage(0).getWidth();
   expect(a4Width,'A4 print page width').toBeGreaterThan(590);
   expect(a4Width,'A4 print page width').toBeLessThan(600);
-  await page.getByLabel('ভাষা').selectOption('en');
+  await page.locator('.instant-print-workspace').getByLabel('ভাষা',{exact:true}).selectOption('en');
   await page.getByLabel('Ticket type').selectOption('PICKUP');
   await page.getByLabel('Order No.').fill('ORD-101');
   await page.getByLabel('Customer name').fill('Synthetic Customer');
