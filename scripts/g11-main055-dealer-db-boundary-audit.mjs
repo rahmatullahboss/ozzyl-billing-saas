@@ -135,14 +135,93 @@ try{
       policies.rows[0].n===13&&!gp.app_member&&gp.dealer_read&&
       !gp.invoice_read&&gp.identity_id_read&&!gp.password_read&&!gp.session_read&&
       gp.platform_verified_lock&&!gp.app_verified_lock;
+    // Actual authenticated Dealer pool path: one synthetic login, user and
+    // session inside disposable Docker only. Never provision a real login.
+    let dealerServiceE2E=false,syntheticPrivilegeDenials=false;
+    if(platformSafe&&exposed.length===0&&shopMissing.length===0){
+      const login='ozzyl_g11_platform_'+tag;
+      const loginPw=randomBytes(24).toString('hex');
+      assert.match(login,/^ozzyl_g11_platform_[a-f0-9]{14}$/);
+      await db.query('CREATE ROLE "'+login+
+        '" LOGIN INHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE PASSWORD \''
+        +loginPw+'\'');
+      await db.query('GRANT ozzyl_dealer_platform TO "'+login+
+        '" WITH INHERIT TRUE, SET FALSE');
+      const platformUrl=new URL(env.DATABASE_URL);
+      platformUrl.username=login;platformUrl.password=loginPw;
+      const limited=new pg.Client({connectionString:platformUrl.toString(),
+        connectionTimeoutMillis:2000});
+      try{
+        await limited.connect();
+        for(const sql of [
+          'SELECT id FROM public.dealers LIMIT 0',
+          'SELECT id FROM public.dealer_shop_attributions LIMIT 0',
+          'SELECT id,email FROM public.users LIMIT 0'
+        ])await limited.query(sql);
+        for(const forbidden of [
+          'SELECT id FROM public.invoices LIMIT 0',
+          'SELECT token_hash FROM public.sessions LIMIT 0',
+          'SELECT password_hash FROM public.users LIMIT 0',
+          'UPDATE public.shops SET active_until=now() WHERE false',
+          'SET ROLE ozzyl_owner','SET ROLE ozzyl_app',
+          'SET ROLE ozzyl_dealer_platform'
+        ]){
+          let denied=false;
+          try{await limited.query(forbidden);}catch(error){
+            denied=(error?.code==='42501');
+          }
+          if(!denied)throw Error('PLATFORM_ROLE_PRIVILEGE_ESCALATION');
+        }
+        syntheticPrivilegeDenials=true;
+      }finally{await limited.end().catch(()=>undefined);}
+      const synthToken=randomBytes(32).toString('base64url');
+      const synthHash=createHash('sha256').update(synthToken).digest('hex');
+      const synthUser=await db.query(`INSERT INTO public.users(
+        email,display_name,password_hash,email_verified_at)
+        VALUES($1,'G11 Synthetic Dealer QA','QA_ONLY_NONLOGIN_HASH',now())
+        RETURNING id`,['g11-'+tag+'@example.invalid']);
+      const actor=synthUser.rows[0].id;
+      await db.query(`INSERT INTO public.sessions(token_hash,user_id,expires_at)
+        VALUES($1,$2,now()+interval '1 hour')`,[synthHash,actor]);
+      await db.query(`INSERT INTO public.platform_admins(user_id,enabled,note)
+        VALUES($1,true,'G11 disposable Dealer security drill')`,[actor]);
+      const syntheticDealer=(await db.query('SELECT gen_random_uuid() AS id')).rows[0].id;
+      const childEnv={...env,DEALER_PLATFORM_ENABLED:'true',
+        DEALER_DATABASE_URL:platformUrl.toString(),
+        OZZYL_G11_SYNTH_ACTOR:actor,OZZYL_G11_SYNTH_TOKEN:synthToken,
+        OZZYL_G11_SYNTH_HASH:synthHash,OZZYL_G11_SYNTH_DEALER:syntheticDealer};
+      const authPath='scripts/g11-main055-platform-authority-test.mjs';
+      for(const mode of ['authorized','no-member','disabled-admin','expired-session']){
+        if(mode==='disabled-admin')
+          await db.query('UPDATE public.platform_admins SET enabled=false WHERE user_id=$1',[actor]);
+        if(mode==='expired-session'){
+          await db.query('UPDATE public.platform_admins SET enabled=true WHERE user_id=$1',[actor]);
+          await db.query(`UPDATE public.sessions SET expires_at=now()-interval '1 minute'
+            WHERE user_id=$1 AND token_hash=$2`,[actor,synthHash]);
+        }
+        const out=command(process.execPath,['--import','tsx',authPath,mode],
+          {env:childEnv,timeout:30000});
+        if(!out.includes('"status":"G11_PLATFORM_052_AUTHORITY_TEST_PASS"')||
+          !out.includes('"mode":"'+mode+'"'))throw Error('PLATFORM_AUTH_CASE_HOLD:'+mode);
+      }
+      await db.query('UPDATE public.platform_admins SET enabled=true WHERE user_id=$1',[actor]);
+      await db.query(`UPDATE public.sessions SET expires_at=now()+interval '1 hour'
+        WHERE user_id=$1 AND token_hash=$2`,[actor,synthHash]);
+      const e2e=command(process.execPath,['--import','tsx',
+        'scripts/g11-main055-dealer-service-e2e.mjs'],{env:childEnv,timeout:30000});
+      if(!e2e.includes('"status":"G11_CP71_DEALER_SERVICE_E2E_PASS"'))
+        throw Error('DEALER_SERVICE_E2E_HOLD');
+      dealerServiceE2E=true;
+    }
     Object.assign(reports,{
       platformGroupSafe:platformSafe,platformPolicyCount:policies.rows[0].n,
       appIsPlatformMember:gp.app_member,platformCanReadPOSInvoices:gp.invoice_read,
       platformCanReadPasswordHash:gp.password_read,
-      platformCanReadSessions:gp.session_read
+      platformCanReadSessions:gp.session_read,
+      syntheticPrivilegeDenials,dealerServiceE2E
     });
     Object.assign(reports,{
-      status:exposed.length||shopMissing.length||!platformSafe?
+      status:exposed.length||shopMissing.length||!platformSafe||!dealerServiceE2E?
         'G11_MAIN055_DB_ISOLATION_HOLD':'G11_MAIN055_DB_ISOLATION_PASS',
       postgres18:true,immutableMigrationCount:54,replaySkipped:54,
       dealerFiles:14,dealerTables:tableNames.length,
