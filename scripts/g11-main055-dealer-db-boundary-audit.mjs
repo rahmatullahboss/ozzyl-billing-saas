@@ -94,6 +94,8 @@ try{
     user:'postgres',password:pw});
   try{
     await db.connect();
+    if(process.env.G11_QA_INJECT_DANGEROUS_GRANT==='YES')
+      await db.query('GRANT SELECT ON public.dealers TO ozzyl_app');
     const ledger=await db.query('SELECT count(*)::int AS n FROM public.schema_migrations');
     assert.equal(ledger.rows[0].n,54);
     const rows=await db.query(`
@@ -116,6 +118,50 @@ try{
     const exposed=rows.rows.filter(x=>x.app_select||x.app_insert||x.app_update||
       x.app_delete||x.app_column);
     const shopMissing=rows.rows.filter(x=>x.has_shop_id&&!(x.rls&&x.force_rls));
+    // Separate view/function ACL coverage: no global Dealer SECURITY DEFINER
+    // helper or owner-defined view may remain executable/readable by POS or PUBLIC.
+    const lockedFns=[
+      'dealer_enforce_territory_conflicts','dealer_lock_admin_authority',
+      'dealer_lock_member_authority','dealer_lock_signed_contract',
+      'dealer_lock_active_territory','manual_saas_distinct_reviewer',
+      'manual_saas_finance_attestation_guard','manual_saas_lock_finance_actor',
+      'manual_saas_allocation_candidate_guard','dealer_eligibility_preview_guard',
+      'manual_saas_clearing_candidate_guard','saas_manual_collection_receipt_guard',
+      'saas_manual_refund_guard','saas_subscription_entitlement_guard',
+      'saas_refund_review_case_guard','saas_settlement_proof_request_guard',
+      'saas_settlement_evidence_submission_guard','saas_settlement_evidence_review_guard',
+      'dealer_lock_verified_user'
+    ];
+    const fnAcl=await db.query(`
+      SELECT p.oid::regprocedure::text AS name,
+        has_function_privilege('ozzyl_app',p.oid,'EXECUTE') AS app_exec,
+        EXISTS(SELECT 1 FROM aclexplode(
+          COALESCE(p.proacl,acldefault('f',p.proowner))) AS acl
+          WHERE acl.grantee=0 AND acl.privilege_type='EXECUTE') AS public_exec
+      FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+      WHERE n.nspname='public' AND p.proname=ANY($1::text[])`,
+      [lockedFns]);
+    const functionsUnsafe=fnAcl.rows.filter(r=>r.app_exec||r.public_exec);
+    const funcsCovered=fnAcl.rowCount===lockedFns.length;
+    const viewNames=[
+      'saas_entitlement_refund_review',
+      'saas_settlement_evidence_metadata_review',
+      'saas_settlement_evidence_independent_review',
+      'saas_settlement_provider_auth_readiness'
+    ];
+    const v=await db.query(`SELECT c.relname,
+      has_table_privilege('ozzyl_app',c.oid,'SELECT') AS app_select,
+      has_any_column_privilege('ozzyl_app',c.oid,'SELECT') AS app_column,
+      EXISTS(SELECT 1 FROM aclexplode(
+        COALESCE(c.relacl,acldefault('r',c.relowner))) a
+        WHERE a.grantee=0 AND a.privilege_type='SELECT') AS public_select
+      FROM pg_class c WHERE c.relnamespace='public'::regnamespace
+        AND c.relkind='v' AND c.relname=ANY($1::text[])`,
+      [viewNames]);
+    const viewsUnsafe=v.rows.filter(x=>x.app_select||x.app_column||x.public_select);
+    const viewsCovered=v.rowCount===viewNames.length;
+    const functionViewSafe=funcsCovered&&viewsCovered&&
+      functionsUnsafe.length===0&&viewsUnsafe.length===0;
     const appBilling=await db.query("SELECT has_table_privilege('ozzyl_app',"+
       "'public.invoices','SELECT') AS allowed");
     assert.equal(appBilling.rows[0].allowed,true);
@@ -229,10 +275,15 @@ try{
       appIsPlatformMember:gp.app_member,platformCanReadPOSInvoices:gp.invoice_read,
       platformCanReadPasswordHash:gp.password_read,
       platformCanReadSessions:gp.session_read,
-      syntheticPrivilegeDenials,dealerServiceE2E
+      syntheticPrivilegeDenials,dealerServiceE2E,
+      dealerFunctionCount:fnAcl.rowCount,dealerViewCount:v.rowCount,
+      forbiddenAppOrPublicFunctionExec:functionsUnsafe.map(x=>x.name),
+      forbiddenAppOrPublicViewRead:viewsUnsafe.map(x=>x.relname),
+      functionViewSafe
     });
     Object.assign(reports,{
-      status:exposed.length||shopMissing.length||!platformSafe||!dealerServiceE2E?
+      status:exposed.length||shopMissing.length||!platformSafe||
+        !dealerServiceE2E||!functionViewSafe?
         'G11_MAIN055_DB_ISOLATION_HOLD':'G11_MAIN055_DB_ISOLATION_PASS',
       postgres18:true,immutableMigrationCount:54,replaySkipped:54,
       dealerFiles:14,dealerTables:tableNames.length,
@@ -259,4 +310,5 @@ try{
   }
 }
 reports.disposableDockerRemoved=cleanup;
+if(reports.status!=='G11_MAIN055_DB_ISOLATION_PASS')process.exitCode=2;
 console.log(JSON.stringify(reports));
