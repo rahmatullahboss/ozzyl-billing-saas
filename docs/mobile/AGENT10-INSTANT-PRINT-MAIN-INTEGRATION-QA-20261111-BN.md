@@ -10,7 +10,7 @@
 | --- | --- |
 | Canonical remote `main` reviewed | `6755a5f5c69abedf57ed0bc0194e98a8e6f6e9df` |
 | Original Instant Print/Capacitor QA source | `e359664c70d798fcffee4f3df45f29874547da77` |
-| **Combined source tested in local QA** | **`619b61cba7e785a37a63fa048d11f1aa86033182`** |
+| **Combined source tested in local QA** | **`cd3babd1e45854b097fb5b207aa4753bcef26e4a`** |
 | Task branch | `task/agent10-instant-print-main-reconcile-20261111` |
 | Android app package | `com.ozzyl.billing`; versionCode `1`; versionName `1.0`; minSdk `24`; targetSdk `36` |
 
@@ -25,12 +25,12 @@ The old source and main diverged, so no force merge was used. A new task branch 
 5. **New minimal direct Android PrintManager:** `OzzylSystemPrintPlugin.java`, `OzzylSystemPrintPolicy.java`, `web/native-system-print.ts`; registered in `MainActivity.java`. Uses the **same private PDF cache** as Share Sheet; validates exact `ozzyl-ticket-<13-digit-timestamp>[-8-hex].pdf` basename, canonical parent folder, 12 MiB cap and PDF header. Rejects arbitrary paths/URLs, unsupported media labels and background printing. `PrintManager` opens only on an explicit click and reports **dialog opened**, never “printed successfully.” Android OS/print-service decides printer compatibility. No Bluetooth transport created.
 6. **Stock barcodes/scanner:** existing CameraX/ML Kit, `OzzylNativeScannerPlugin.java`, `web/retail/native-scanner-cart.ts` reused; real checkout remains server-authoritative after validation.
 
-## Fresh local QA at combined source `619b61c...`
+## Fresh local QA at combined source `cd3babd...`
 
 | Gate | Verified result |
 | --- | --- |
 | `npm run typecheck` | PASS |
-| Nine targeted TypeScript/JavaScript test files for ticket/PDF/raster/label/native Classic/file-export/scanner/release policy | **32/32 PASS, 0 FAIL** |
+| Nine targeted TypeScript/JavaScript test files for ticket/PDF/raster/label/native Classic/file-export/scanner/release policy | **33/33 PASS, 0 FAIL** |
 | `npm run mobile:android:sync` (includes React/Vite + Fastify build) | PASS; web assets bundled in Capacitor |
 | `npx playwright test browser-tests/instant-print.spec.ts` | **1/1 PASS**, Bengali/English, nonfinancial semantics, Print/PDF |
 | `npx playwright test browser-tests/hardware-self-test.spec.ts` | **1/1 PASS**, exact Bengali digits/accessibility labels |
@@ -49,9 +49,9 @@ The old source and main diverged, so no force merge was used. A new task branch 
 ### Exact local artifacts from combined source
 
 - Debug APK: `android/app/build/outputs/apk/debug/app-debug.apk`  
-  SHA-256 **`d8c8150e6f9000a988b9400a53d6ddbc7020d53bae363f5c8e9851fec003b838`**. Internal debug signature only.
+  SHA-256 **`cb545b7a41ed9c4a6e4e00eabcdc3b645e92787b5857b305268dec09c45c0dbe`**. Internal debug signature only.
 - Release bundle: `android/app/build/outputs/bundle/release/app-release.aab`  
-  SHA-256 **`d2e48009f9d41339a09cfbcea33109caf80f2f073cfd9d86bf9112826a916582`**. Bundle compiled but `jarsigner -verify` returned **`jar is unsigned`**. It cannot be submitted as a signed Play release.
+  SHA-256 **`ccfaab75f0c53fe50d93e0da9cec5e28e7fb3947bf77deba64d041c59b5d8a99`**. Bundle compiled but `jarsigner -verify` returned **`jar is unsigned`**. It cannot be submitted as a signed Play release.
 
 These artifacts exist in the designated local QA workspace, not a public downloadable store release. A source ref is not the same as an installed APK update.
 
@@ -87,3 +87,13 @@ These artifacts exist in the designated local QA workspace, not a public downloa
 6. The `PrintManager` adapter is a **small PDF/Android OS bridge only**; it does not duplicate Classic SPP or BLE code, implement merchant payment, official VAT/EFD invoice, patient appointment booking, remote media upload or an offline financial queue.
 
 **A00 decision:** Review this exact branch, maintain the separate Agent 03 Invoice Maker ownership, and adopt the shared native PDF system print/share interface rather than creating a second printer stack. Leave Issue #11 OPEN pending real witnessed evidence. No Play publication without separate approval.
+
+## Agent 10 follow-up security/reliability gate — 11 November 2026, 22:10+06:00
+
+**Tested source before this document update:** `cd3babd1e45854b097fb5b207aa4753bcef26e4a`.
+
+- **Print job lifetime:** `OzzylSystemPrintPlugin.java` now owns the single-thread PDF spool executor at the `PrintDocumentAdapter`/job level, not the Capacitor plugin level. Android Activity recreation can no longer close the executor via plugin `onDestroy` during a pending print job. The adapter closes/flushes the PDF before reporting `onWriteFinished`, handles cancellation and rejected callbacks without marking print complete, and shuts down in adapter `onFinish`. Actual OS print-dialog cancellation with a physical phone remains a hardware UAT item.
+- **Separate feature availability:** `web/native-system-print-availability.ts` checks Android platform **and** `Capacitor.isPluginAvailable('OzzylSystemPrint')`, independently of the Bluetooth Classic plugin; no Android OS-print button in ordinary browser.
+- **Regression:** 33/33 native/PDF/scanner/security targeted tests PASS, `browser-tests/instant-print.spec.ts` 1/1 PASS, TypeScript PASS, Gradle `OzzylSystemPrintPolicyTest` PASS, Capacitor React/API build + sync PASS, emulator `ANDROID_QA_PASS`, disposable real Fastify/PG18 Android UI `ANDROID_REAL_FASTIFY_QA_PASS` (2/2), debug APK/AAB compile PASS.
+- **Final artifact checksums:** APK `cb545b7a41ed9c4a6e4e00eabcdc3b645e92787b5857b305268dec09c45c0dbe`; release AAB `ccfaab75f0c53fe50d93e0da9cec5e28e7fb3947bf77deba64d041c59b5d8a99`. `jarsigner -verify` still reports **jar is unsigned**. Not a Play-ready bundle.
+- **Remaining gates:** No real printed paper, hardware permissions, specific printer compatibility or Release Signing/Data Safety owner approval. Issue #11 stays open. A00 must review Draft PR and recheck latest main before any merge. No production deploy or main merge was performed.
