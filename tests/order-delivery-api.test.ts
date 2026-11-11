@@ -58,9 +58,16 @@ test('Order credit V1: isolated PostgreSQL 18 migration, payment/stock/delivery/
     new URL(config.ownerUrl).pathname==='/ozzyl_billing_cp88'&&
     new URL(config.ownerUrl).port===port&&
     port!=='55492';
+  const auth063Disposable=process.env.AUTH063_FULL_REGRESSION==='YES'&&
+    process.env.CONSENT063_LOCAL_ONLY==='YES'&&
+    process.env.NODE_ENV==='test'&&
+    new URL(config.ownerUrl).hostname==='127.0.0.1'&&
+    new URL(config.ownerUrl).port===port&&
+    new URL(config.ownerUrl).pathname==='/ozzyl_billing'&&
+    port!=='55492';
   const a00Disposable=(process.env.OZZYL_INTEGRATION_QA==='1'&&
     /^\/ozzyl_r08_qa_[0-9a-f]{16}$/.test(new URL(config.ownerUrl).pathname)&&
-    port==='55492')||cp88Disposable;
+    port==='55492')||cp88Disposable||auth063Disposable;
   const tag=randomUUID().replaceAll('-','').slice(0,16);
   const app=Fastify();
   await app.register(cookie);
