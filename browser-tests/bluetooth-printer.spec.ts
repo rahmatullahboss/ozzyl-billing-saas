@@ -62,7 +62,13 @@ test('Android-style mocked BLE 58/80mm invoice transmission, manual retry, disco
   await expect(dialog.getByLabel('প্রিন্টের কাগজ')).toHaveCount(0);
   const connect=dialog.getByRole('button',{name:'Bluetooth প্রিন্টার কানেক্ট করুন'});
   await expect(connect).toBeEnabled();
-  await connect.click();
+  // Two clicks before React commits state must open only one chooser.
+  await page.evaluate(()=>{
+    const button=[...document.querySelectorAll<HTMLButtonElement>('.ble-controls button')]
+      .find(el=>el.textContent?.includes('Bluetooth প্রিন্টার কানেক্ট করুন'));
+    if(!button)throw Error('BLE connect button missing');
+    button.click();button.click();
+  });
   await expect(dialog.getByText('কানেক্টেড: Ozzyl QA BLE Printer')).toBeVisible();
   await dialog.getByRole('button',{name:'Bluetooth-এ প্রিন্ট করুন'}).click();
   await expect(dialog.getByText(/প্রিন্টের ডেটা Bluetooth-এ পাঠানো হয়েছে/)).toBeVisible();
@@ -89,6 +95,21 @@ test('Android-style mocked BLE 58/80mm invoice transmission, manual retry, disco
   expect(small.maxChunk).toBeLessThanOrEqual(20);
   expect(small.bytes).toBeGreaterThan(1500);
 
+  // Rapid print clicks must enqueue one more receipt, not two overlapping streams.
+  await page.evaluate(()=>{
+    const button=[...document.querySelectorAll<HTMLButtonElement>('.ble-controls button')]
+      .find(el=>el.textContent?.includes('Bluetooth-এ প্রিন্ট করুন'));
+    if(!button)throw Error('BLE receipt print button missing');
+    button.click();button.click();
+  });
+  const resetCount=()=>page.evaluate(()=>{
+    const state=(window as Window & {__bleQa?:{packets:number[][]}}).__bleQa!;
+    return state.packets.filter(packet=>packet.length===2&&packet[0]===0x1b&&packet[1]===0x40).length;
+  });
+  await expect.poll(resetCount).toBe(2); // first receipt + exactly one manual reprint
+  await expect(dialog.getByRole('button',{name:'Bluetooth-এ প্রিন্ট করুন'})).toBeEnabled();
+  expect(await resetCount()).toBe(2);
+
   await dialog.getByRole('button',{name:'বন্ধ'}).click();
   await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'দোকান ও বিল ডিজাইন'}).click();
@@ -108,6 +129,16 @@ test('Android-style mocked BLE 58/80mm invoice transmission, manual retry, disco
   const final=await measure();
   expect(final.disconnects).toBe(1);
   expect(final.connected).toBe(false);
+  // Reconnection and reprint are explicit; no job is sent automatically on reconnect.
+  const sentBeforeReconnect=await resetCount();
+  await dialog.getByRole('button',{name:'Bluetooth প্রিন্টার কানেক্ট করুন'}).click();
+  await expect(dialog.getByText('কানেক্টেড: Ozzyl QA BLE Printer')).toBeVisible();
+  expect(await resetCount()).toBe(sentBeforeReconnect);
+  await dialog.getByRole('button',{name:'Bluetooth-এ প্রিন্ট করুন'}).click();
+  await expect(dialog.getByText(/প্রিন্টের ডেটা Bluetooth-এ পাঠানো হয়েছে/)).toBeVisible();
+  await expect.poll(resetCount).toBe(sentBeforeReconnect+1);
+  const recovered=await measure();
+  expect(recovered.chooserCount).toBe(2); // original connect + explicit reconnect
 
   await dialog.getByRole('button',{name:'বন্ধ'}).click();
   await exitBillingForNavigation(page);

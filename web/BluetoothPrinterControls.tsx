@@ -1,4 +1,4 @@
-import React,{useState} from 'react';
+import React,{useRef,useState} from 'react';
 import {Bluetooth,CheckCircle2,Link2Off,Printer,ShieldCheck} from 'lucide-react';
 import type {PrintableInvoice} from './InvoiceTemplates.js';
 import type {PrintPaper,ReceiptTemplate} from './StoreTools.js';
@@ -18,6 +18,8 @@ export function BluetoothPrinterControls({bill,paper,template,connection,onChang
   const [error,setError]=useState('');
   const [progress,setProgress]=useState(0);
   const [chunkSize,setChunkSize]=useState<20|64|128>(20);
+  // Synchronous single-flight lock: React state alone cannot stop same-tick double clicks.
+  const inFlight=useRef(false);
   const supported=hasWebBluetooth();
   const thermal=paper==='POS58'||paper==='POS80';
   const connected=Boolean(connection?.device.gatt?.connected);
@@ -25,7 +27,8 @@ export function BluetoothPrinterControls({bill,paper,template,connection,onChang
   if(hasNativeClassicPrinter())return <NativeClassicPrinterControls bill={bill} paper={paper as 'POS58'|'POS80'} template={template}/>;
 
   function connect(){
-    if(connecting||printing)return;
+    if(inFlight.current||connecting||printing)return;
+    inFlight.current=true;
     setError('');setMessage('');setConnecting(true);
     // Invoke device chooser synchronously from click: required by Web Bluetooth user-activation rules.
     void connectBlePrinter().then(device=>{
@@ -33,10 +36,11 @@ export function BluetoothPrinterControls({bill,paper,template,connection,onChang
       setMessage('Bluetooth প্রিন্টার কানেক্ট হয়েছে। এখন প্রিন্ট করতে পারবেন।');
     }).catch((cause:unknown)=>{
       setError((cause as Error).name==='NotFoundError'?'প্রিন্টার নির্বাচন বাতিল হয়েছে।':(cause as Error).message||'Bluetooth কানেক্ট করা যায়নি।');
-    }).finally(()=>setConnecting(false));
+    }).finally(()=>{inFlight.current=false;setConnecting(false);});
   }
   async function print(){
-    if(!connection||printing||connecting||!thermal)return;
+    if(inFlight.current||!connection||printing||connecting||!thermal)return;
+    inFlight.current=true;
     setError('');setMessage('');setProgress(0);setPrinting(true);
     try{
       await printBleReceipt(connection,bill,paper,{chunkSize,template,onProgress:(sent,total)=>setProgress(Math.min(100,Math.round(sent/total*100)))});
@@ -44,9 +48,10 @@ export function BluetoothPrinterControls({bill,paper,template,connection,onChang
       setMessage('প্রিন্টের ডেটা Bluetooth-এ পাঠানো হয়েছে। প্রিন্টার থেকে কাগজ বের হয়েছে কি না দেখে নিন।');
     }catch(cause){
       setError('প্রিন্ট সম্পূর্ণ হয়েছে কি না নিশ্চিত নয়; আংশিক রসিদ বের হতে পারে। '+((cause as Error).message||'প্রিন্ট ব্যর্থ')+' আবার পাঠানোর আগে প্রিন্টারের কাগজ যাচাই করুন।');
-    }finally{setPrinting(false);}
+    }finally{inFlight.current=false;setPrinting(false);}
   }
   function disconnect(){
+    if(inFlight.current)return;
     disconnectBlePrinter(connection);onChangeConnection(null);setProgress(0);setMessage('Bluetooth প্রিন্টার বিচ্ছিন্ন করা হয়েছে।');
   }
   return <section className="ble-receipt-panel" aria-label="Bluetooth POS প্রিন্টার">
