@@ -28,7 +28,7 @@ const env={...process.env,NODE_ENV:'test',
   DATABASE_OWNER_URL:testOwnerUrl.toString(),
   DATABASE_URL:testAppUrl.toString(),DATABASE_APP_PASSWORD:config.appPassword};
 const admin=new pg.Client({connectionString:adminUrl.toString()});
-let created=false,owner,appTx,appPool;
+let created=false,owner,appTx,appPool,forgedOwnerConsentAccepted=false;
 const migrate=()=>{
   const r=spawnSync('npm',['run','db:migrate'],{
     cwd:process.cwd(),env,encoding:'utf8',timeout:120000,maxBuffer:3*1024*1024
@@ -176,6 +176,24 @@ try{
 
   appTx=new pg.Client({connectionString:testAppUrl.toString()});
   await appTx.connect();
+  // Red-team negative control: ordinary POS SQL role has no authenticated
+  // user session, yet can claim the valid Owner UUID and write OPT_IN.
+  // This is a *disposable transaction*, always rolled back, so it cannot
+  // affect other tests or real marketing permissions.
+  await appTx.query('BEGIN');
+  try{
+    await appTx.query("SELECT set_config('app.shop_id',$1,true)",[shopId]);
+    try{
+      await appTx.query(directInsert,eventArgs('OPT_IN',2));
+      forgedOwnerConsentAccepted=true;
+    }catch(error){
+      if(!['42501','23514'].includes(error?.code))
+        throw error;
+    }
+  }finally{
+    await appTx.query('ROLLBACK');
+  }
+
   // An ordinary shop-scoped consent operation must not lock or inspect a
   // different shop's customer/Owner evidence through the DEFINER helper.
   await appTx.query('BEGIN');
@@ -254,7 +272,11 @@ try{
   if(count.rows[0].n!==4||count.rows[0].rev!==4)
     throw Error('CONSENT_HISTORY_REWRITE_OR_GAP');
   console.log(JSON.stringify({
-    status:'A00_CP86_CANONICAL_059_PG18_PASS',pg18:true,
+    status:forgedOwnerConsentAccepted
+      ?'A00_CP86_CONSENT_059_ACTOR_BINDING_HOLD'
+      :'A00_CP86_CONSENT_059_ACTOR_BINDING_PASS',pg18:true,
+    forgedOwnerConsentAcceptedWithoutSession:forgedOwnerConsentAccepted,
+    forgedProbeTransactionRolledBack:true,
     migrationsApplied:55,migrationsReplayed:55,
     dealerTablesQuarantined:30,shopDealerForceRls:13,
     dealerViewsProtected:4,dealerHelpersProtected:18,
@@ -268,6 +290,7 @@ try{
     immutableConsentEvents:4,
     outboundMessages:0,productionDatabaseMutated:false
   }));
+  if(forgedOwnerConsentAccepted)process.exitCode=2;
 }catch(e){
   console.error(JSON.stringify({
     status:'A00_CP86_CANONICAL_059_PG18_FAIL',
