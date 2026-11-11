@@ -3,16 +3,18 @@ import {
   loadIndependentEvidenceReviews,recordIndependentEvidenceReview,
   type IndependentReviewCommand,type IndependentReviewPage
 } from './saas-evidence-independent-review-api.js';
+import {useLanguage} from '../i18n.js';
 
 type Action=IndependentReviewCommand['action'];
-const descriptions:Record<Action,string>={
- HOLD_FOR_PROVIDER_AUTHENTICATION:'Hold — provider authentication still needed',
- REJECT_EVIDENCE:'Reject — evidence unsuitable for verification',
- REVOKE_EVIDENCE:'Revoke — exclude untrusted evidence from future consideration'
+const actionLabels:Record<Action,'indReview.hold'|'indReview.reject'|'indReview.revoke'>={
+ HOLD_FOR_PROVIDER_AUTHENTICATION:'indReview.hold',
+ REJECT_EVIDENCE:'indReview.reject',
+ REVOKE_EVIDENCE:'indReview.revoke'
 };
 export function SaasEvidenceIndependentReviewPanel({enabled,sessionScope}:{
  enabled:boolean;sessionScope:string
 }){
+ const {t}=useLanguage();
  const [page,setPage]=useState<IndependentReviewPage|null>(null);
  const [selected,setSelected]=useState('');
  const [action,setAction]=useState<Action>('HOLD_FOR_PROVIDER_AUTHENTICATION');
@@ -33,7 +35,7 @@ export function SaasEvidenceIndependentReviewPanel({enabled,sessionScope}:{
    if(!enabled)return ()=>{alive=false;};
    void loadIndependentEvidenceReviews().then(result=>{
      if(alive){setPage(result);setReady(true);}
-   }).catch(e=>{if(alive)setError(e instanceof Error?e.message:'Evidence review unavailable');});
+   }).catch(e=>{if(alive)setError(e instanceof Error?e.message:t('indReview.loadError'));});
    return ()=>{alive=false;};
  },[enabled,sessionScope]);
  useEffect(()=>{
@@ -51,10 +53,9 @@ export function SaasEvidenceIndependentReviewPanel({enabled,sessionScope}:{
    try{
      const result=await recordIndependentEvidenceReview(command);
      pending.current=null;setRevision(n=>n+1);
-     setNotice(result.status+' recorded immutably. Evidence is still unverified; '+
-       'no merchant access, Dealer commission or payout change.');
+     setNotice(result.status+' — '+t('indReview.recorded'));
      await refresh();
-   }catch(e){setError(e instanceof Error?e.message:'Review result uncertain');}
+   }catch(e){setError(e instanceof Error?e.message:t('indReview.uncertain'));}
    finally{setBusy(false);}
  }
  function submit(e:React.FormEvent){
@@ -71,40 +72,32 @@ export function SaasEvidenceIndependentReviewPanel({enabled,sessionScope}:{
    void send(command);
  }
  return <section className="od-private od-manual-evidence"
-   aria-label="CP77 independent evidence reviewer">
-   <h4>CP77 — Independent Evidence Review / Hold, Reject, Revoke</h4>
-   <p className="od-unavailable">
-     এটি কেবল CP76-এর UNVERIFIED evidence-এর স্বাধীন যাচাই-পরবর্তী
-     Hold, Reject বা Revoke রেকর্ড করে। metadata match ব্যাংকের প্রকৃত প্রমাণ নয়।
-     এখানে evidence acceptance, verified settlement, commission, payout বা
-     Shop suspension বাটন নেই।
-   </p>
-   {!enabled&&<p role="status">Independent review gate বন্ধ।</p>}
+   aria-label={t('indReview.section')}>
+   <h4>{t('indReview.title')}</h4>
+   <p className="od-unavailable">{t('indReview.disclaimer')}</p>
+   {!enabled&&<p role="status">{t('indReview.gateOff')}</p>}
    {error&&<p role="alert" className="od-error">{error}</p>}
    {notice&&<p role="status" className="od-success">{notice}</p>}
    {hasPending&&<div className="od-warning" role="status">
-     Review ফল অনিশ্চিত; নতুন action বন্ধ। একই key দিয়ে retry করুন।
+     {t('indReview.pending')}
      <button type="button" className="od-secondary"
        disabled={busy||!ready} onClick={()=>pending.current&&void send(pending.current)}>
-       একই Review Retry
+       {t('indReview.retry')}
      </button>
    </div>}
    {ready&&<div className="od-manual-forms">
      <div className="od-contract">
-       <h4>Unverified evidence review queue</h4>
+       <h4>{t('indReview.queue')}</h4>
        <button type="button" className="od-secondary" disabled={busy||hasPending}
          onClick={()=>void loadIndependentEvidenceReviews()
-           .then(setPage).catch(e=>setError(e instanceof Error?e.message:'Refresh error'))}>
-         Review Queue Refresh
+           .then(setPage).catch(e=>setError(e instanceof Error?e.message:t('indReview.refreshError')))}>
+         {t('indReview.refresh')}
        </button>
        {page?.items.map(item=><article className="od-contract" key={item.submission_id}>
-         <strong>Evidence: {item.submission_id}</strong>
-         <small>Proof request: {item.proof_request_id} · Shop: {item.shop_id}</small>
-         <span>Status: {item.review_status}</span>
-         <small>Amount: {String(item.amount_matches)} · Channel: {String(item.channel_matches)}
-           · Reference: {String(item.reference_matches)} · Time: {String(item.settled_at_matches)}
-           (all metadata only; NOT verified)
-         </small>
+         <strong>{t('indReview.evidence')}: {item.submission_id}</strong>
+         <small>{t('indReview.request')}: {item.proof_request_id} · {t('indReview.shop')}: {item.shop_id}</small>
+         <span>{t('indReview.status')}: {item.review_status}</span>
+         <small>{t('indReview.amount')}: {String(item.amount_matches)} · {t('indReview.channel')}: {String(item.channel_matches)} · {t('indReview.reference')}: {String(item.reference_matches)} · {t('indReview.time')}: {String(item.settled_at_matches)} ({t('indReview.metaOnly')})</small>
          {item.review_status!=='REJECT_EVIDENCE'&&item.review_status!=='REVOKE_EVIDENCE'?
            <button type="button" className="od-secondary" disabled={busy||hasPending}
              onClick={()=>{
@@ -112,11 +105,11 @@ export function SaasEvidenceIndependentReviewPanel({enabled,sessionScope}:{
                setAction(item.review_status==='HOLD_FOR_PROVIDER_AUTHENTICATION'?
                  'REVOKE_EVIDENCE':'HOLD_FOR_PROVIDER_AUTHENTICATION');
              }}>
-             Independent Review নির্বাচন
+             {t('indReview.choose')}
            </button>:
-           <small>Terminal review closed — আর পরিবর্তন সম্ভব নয়</small>}
+           <small>{t('indReview.terminal')}</small>}
        </article>)}
-       {!page?.items.length&&<p>কোনো quarantined evidence নেই।</p>}
+       {!page?.items.length&&<p>{t('indReview.empty')}</p>}
        {page?.hasNext&&<button type="button" className="od-secondary"
          disabled={busy||hasPending} onClick={()=>void(async()=>{
            try{
@@ -125,30 +118,30 @@ export function SaasEvidenceIndependentReviewPanel({enabled,sessionScope}:{
                ...prev.items,...next.items.filter(item=>
                  !prev.items.some(old=>old.submission_id===item.submission_id))
              ]}:next);
-           }catch(e){setError(e instanceof Error?e.message:'Pagination error');}
+           }catch(e){setError(e instanceof Error?e.message:t('indReview.paginationError'));}
          })()}>
-         আরও Evidence
+         {t('indReview.more')}
        </button>}
      </div>
      <form className="od-action-form od-contract" onSubmit={submit}>
-       <h4>Independent Finance evidence disposition</h4>
-       <label>Selected CP76 Evidence UUID
+       <h4>{t('indReview.formTitle')}</h4>
+       <label>{t('indReview.selected')}
          <input required readOnly value={selected}
-           placeholder="Review queue থেকে evidence নির্বাচন করুন"/>
+           placeholder={t('indReview.pick')}/>
        </label>
-       <label>Action — verification/payout নয়
+       <label>{t('indReview.action')}
          <select required disabled={busy||hasPending} value={action}
            onChange={e=>setAction(e.target.value as Action)}>
-           {Object.entries(descriptions).map(([key,value])=>
+           {Object.entries(actionLabels).map(([key,label])=>
              <option key={key} value={key}
                disabled={page?.items.find(item=>item.submission_id===selected)
                   ?.review_status==='HOLD_FOR_PROVIDER_AUTHENTICATION'&&
                   key==='HOLD_FOR_PROVIDER_AUTHENTICATION'}>
-               {value}
+               {t(label)}
              </option>)}
          </select>
        </label>
-       <label>Independent reviewer-এর audit কারণ
+       <label>{t('indReview.reason')}
          <textarea required minLength={12} maxLength={500}
            disabled={busy||hasPending} value={reason}
            onChange={e=>setReason(e.target.value)}/>
@@ -156,13 +149,11 @@ export function SaasEvidenceIndependentReviewPanel({enabled,sessionScope}:{
        <label className="od-confirm"><input type="checkbox"
          checked={confirmed} disabled={busy||hasPending}
          onChange={e=>setConfirmed(e.target.checked)}/>
-         আমি evidence submitter, proof requester, receipt poster বা statement
-         certificate issuer নই। এই action কোনো bank verification,
-         Shop suspension, Dealer commission বা payout নয়।
+         {t('indReview.confirm')}
        </label>
        <button type="submit" className="od-primary"
          disabled={!selected||!confirmed||busy||hasPending}>
-         Independent Review Record
+         {t('indReview.submit')}
        </button>
      </form>
    </div>}
