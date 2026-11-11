@@ -133,7 +133,11 @@ try {
   api=spawn(process.execPath,['--import','tsx','src/server.ts'],{cwd,env:qaEnv,stdio:['ignore','pipe','pipe']});
   let apiError='';
   api.stderr.on('data',chunk=>{apiError=(apiError+chunk.toString()).slice(-1800);});
-  await ready('http://127.0.0.1:'+apiPort+'/api/ready');
+  try{await ready('http://127.0.0.1:'+apiPort+'/api/ready');}
+  catch(error){
+    const safe=apiError.replace(/postgres[^\s]*/gi,'[REDACTED_DB_URL]');
+    throw Error('Fastify QA startup failed: '+safe.slice(-1500),{cause:error});
+  }
   console.log('PASS isolated Fastify real HTTP ready');
 
   certDir=await mkdtemp(join(tmpdir(),'ozzyl-android-tls-'));
