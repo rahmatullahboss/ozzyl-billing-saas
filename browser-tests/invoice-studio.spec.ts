@@ -118,7 +118,7 @@ test('owner dashboard, invoice gallery and responsive visual evidence',async({pa
   await page.setViewportSize({width:390,height:844});
   await page.locator('.invoice-studio-settings').screenshot({path:'docs/visual-evidence/ozzyl-template-studio-mobile.png'});
   await page.reload();
-  await page.getByRole('button',{name:'আরও মেনু'}).click();
+  await page.getByRole('button',{name:'আরও মোবাইল মেনু'}).click();
   await exitBillingForNavigation(page);
   await page.getByRole('dialog',{name:'মোবাইল মেনু'}).getByRole('button',{name:'দোকান ও বিল ডিজাইন'}).click();
   await expect(page.getByLabel('কাগজের মাপ',{exact:true})).toHaveValue('POS80');
