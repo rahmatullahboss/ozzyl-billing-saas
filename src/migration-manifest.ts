@@ -42,7 +42,9 @@ export const MIGRATION_FILES=[
   '055_cogs_evidence_sidecar.sql',
   '056_dealer_platform_acl_lockdown.sql',
   '057_dealer_platform_dedicated_role.sql',
-  '058_dealer_verified_identity_lock.sql'
+  '058_dealer_verified_identity_lock.sql',
+  // Canonical CP86 consent authority row locks; 054 schema unchanged.
+  '059_marketing_consent_authority_row_locks.sql'
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.
