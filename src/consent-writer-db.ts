@@ -20,9 +20,10 @@ export function isolatedConsentCredential(
 ):boolean{
   try{
     const app=new URL(appUrl),owner=new URL(ownerUrl),consent=new URL(consentUrl);
-    if(!sameTarget(app,consent)||!sameTarget(owner,consent)||
+    if(!sameTarget(app,consent)||
        !consent.username||!consent.password||
        consent.username===app.username||consent.username===owner.username||
+       consent.username==='ozzyl_owner'||
        consent.password===app.password||consent.password===owner.password||
        consentUrl===appUrl||consentUrl===ownerUrl)return false;
     for(const other of excludedUrls){
