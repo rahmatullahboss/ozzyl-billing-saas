@@ -46,3 +46,18 @@ On the authorized host, while preserving the current three-file Compose configur
 - Post-deploy backup at 2026-11-11T03:34:09Z: R2 read-back checksum PASS, independent PostgreSQL restore PASS and media restore PASS.
 
 **Remaining manual UAT:** Some modals, camera/barcode scanners, physical printers and real-user workflow are not certified by synthetic browser QA. Full current-main backend through migration 055 remains undeployed.
+
+
+## Dark Modal overlay release — 2026-11-11
+
+- **Reason:** The authenticated Dark Mode page audit did not open portal dialogs. A new isolated Chromium test found the Product/Stock Barcode Label dialog still showed pale text on a white printer-profile card.
+- **Main source SHA:** \`ecd4ed6a660d77d4ee57b982a99e2ac87c349678\`, containing \`web/retail/dark-overlays.css\`, imported after the page theme, plus \`browser-tests/zzzz-dark-modal-qa.spec.ts\` and a route-ready stability fix in the all-pages audit.
+- **Live-only compatible release source:** \`release/dark-modal-live-20261111\`, SHA \`6617042\`, cherry-picked onto the previously deployed \`cd072f6\` source. Changes only CSS, import and isolated Playwright tests; no API, finance calculations, schema, RLS or production migration changes.
+- **Live image:** \`sha256:5beaaadf5c2a4a4ac1d64eeb4f1997878e873ff3b25b64cd1fcf6c12ae0c0c64\` (\`ozzyl-billing:dark-modal-6617042\`, tagged \`ozzyl-billing:public\`).
+- **Rollback image:** \`ozzyl-billing:rollback-before-dark-modal-20261111\`, immutable previous-image SHA \`sha256:315c42c574963c80620708df2c847be9f4dfbd803686af71b16d4393ca7a2b64\`.
+- **QA:** Latest-main integrated isolated PostgreSQL migration/permissions PASS, TypeScript/build PASS, stock guard 8/8, operations 18/18 and Playwright batch 25 (all-page Dark/Light plus new Product Label Portal Modal Desktop/Mobile) PASS. On the same source, printed label preview remains white with dark ink. No bill/payment submitted.
+- **Fresh pre-release backup:** 2026-11-11T04:15:06Z encrypted R2, download/checksum, independent PostgreSQL/media restore PASS. Only the \`app\` service was recreated; PostgreSQL and Tunnel stayed running.
+- **Post-release checks:** Docker app healthy, \`/api/ready\` HTTP 200, public-config HTTP 200. Served CSS SHA-256 identical to tested built CSS. Production schema ledger remained **35 migrations through 039**; Shops/Invoices/Invoice Payments/Catalog Products stayed **4/12/12/7**; checked FORCE RLS **10/10**.
+- **Fresh post-release backup:** 2026-11-11T04:18:04Z encrypted R2, download/checksum, PostgreSQL restore and media restore all PASS.
+- **Rollback:** Retag \`ozzyl-billing:rollback-before-dark-modal-20261111\` to \`ozzyl-billing:public\`; recreate **app only** with the same three existing Compose overlay files and \`--no-deps --no-build --force-recreate\`; verify local readiness, current schema and counts. Do not roll back data.
+- **Remaining UAT boundary:** Physical printer output, physical USB scanner and real mobile camera access were *not* certified. The deployed Billing Counter currently has barcode/HID input but no camera \`getUserMedia\` flow in this source; do not describe it as camera-scanning capable.
