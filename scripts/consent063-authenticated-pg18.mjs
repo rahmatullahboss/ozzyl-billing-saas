@@ -354,7 +354,7 @@ try{
     const qaEnv={...env,CI:'',AUTH062_LOCAL_ONLY:'YES',
       CONSENT063_LOCAL_ONLY:'YES',ORDER_AGENT01_QA_PORT:String(port),
       OZZYL_INTEGRATION_QA:'0',CP88_ISOLATED_PG18:'0'};
-    const suite=cmd('npm',['run','test:serial'],qaEnv,105000);
+    const suite=cmd('npm',['test'],qaEnv,105000);
     const lines=(suite.stdout+'\n'+suite.stderr).split('\n');
     const summary=Object.fromEntries(
       ['tests','pass','fail','skip','cancelled'].map(key=>{
