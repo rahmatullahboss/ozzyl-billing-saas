@@ -1,0 +1,41 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {
+  expectedManifestFiles,expectedMigrationChecksum
+} from '../scripts/cp87-backup-evidence.mjs';
+
+const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
+const manifest=expectedManifestFiles(read('src/migration-manifest.ts'));
+test('CP88 authoritative latest main owns 054 Consent Events and 055 COGS evidence',()=>{
+ assert.equal(manifest.length,51);
+ assert.equal(manifest[49],'054_marketing_consent_events.sql');
+ assert.equal(manifest[50],'055_cogs_evidence_sidecar.sql');
+ assert.equal(manifest.includes('054_marketing_consent_event_custody.sql'),false);
+ assert.equal(manifest.includes('055_marketing_consent_authority_locks.sql'),false);
+ assert.match(expectedMigrationChecksum(read('sql/054_marketing_consent_events.sql')),
+   /^[0-9a-f]{64}$/);
+ assert.match(expectedMigrationChecksum(read('sql/055_cogs_evidence_sidecar.sql')),
+   /^[0-9a-f]{64}$/);
+});
+test('CP88 restored-copy QA preserves current-main COGS + Consent RLS and grant checks',()=>{
+ const s=read('scripts/verify-production-copy-preflight.mjs');
+ for(const text of [
+   'addedConsentCogsForcedRls:addedRls.rowCount',
+   'addedConsentCogsLeastPrivilege:true',
+   "has_table_privilege('ozzyl_app','marketing_consent_events','INSERT')",
+   "has_table_privilege('ozzyl_app','cogs_opening_evidence','INSERT')",
+   'mediaBefore=await mediaReferenceDigest()',
+   'productMediaReferenceParityAfterMigration:true',
+   'verifyMigrationLedger(',
+   'cash_refund_executor NOLOGIN NOSUPERUSER'
+ ])assert.ok(s.includes(text),'missing current-main restore guard: '+text);
+ assert.ok(s.includes('/^[a-f0-9]{64}\\.webp$/'));
+});
+test('CP88 no old CP86 authorization SQL may be pulled into the main-based candidate',()=>{
+ const m=read('src/migration-manifest.ts');
+ assert.doesNotMatch(m,/055_marketing_consent_authority_locks/);
+ assert.doesNotMatch(m,/054_marketing_consent_event_custody/);
+ assert.match(read('src/app.ts'),/registerMarketingConsentRoutes\(app/);
+ assert.match(read('src/app.ts'),/registerCogsEvidenceRoutes\(app/);
+});

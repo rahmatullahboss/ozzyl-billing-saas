@@ -25,6 +25,7 @@ test('audit dark theme across all owner pages desktop and mobile without posting
     await page.setViewportSize({width,height:width===390?844:840});
     for(const view of views){
       await page.goto('/app/'+view);
+      await page.locator('.app').waitFor({state:'visible',timeout:7000}).catch(()=>{});
       const appCount=await page.locator('.app').count();
       if(!appCount){
         const issue={view,width,appMissing:true,url:page.url(),body:(await page.locator('body').innerText()).slice(0,200)};

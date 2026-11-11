@@ -1,0 +1,61 @@
+/* Ozzyl Billing last-mile dark-mode polish.
+   Limit changes to screen controls; invoice paper, thermal print and barcode
+   sticker rendering must remain unchanged. */
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-line{
+  background:#193943!important;
+  color:#eaf8f4!important;
+  border-color:#496a70!important;
+}
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-line :is(.pos-line-index,.pos-mobile-field-label){
+  color:#c3dfd7!important;
+}
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-mobile-confirm:disabled{
+  background:#355d60!important;
+  color:#d9ebe4!important;
+  box-shadow:none!important;
+  opacity:1!important;
+  cursor:not-allowed;
+}
+html[data-ozzyl-theme="dark"] .app .saas-kpi::after{
+  background:#27574f!important;
+}
+/* Native upload fields remained white while branding, CSV import and product
+   image forms had already adopted dark surrounding panels. */
+html[data-ozzyl-theme="dark"] .app input[type="file"]{
+  background:#102d36!important;
+  color:#eaf8f4!important;
+  border:1px solid #496a70!important;
+  border-radius:9px;
+  padding:5px!important;
+  color-scheme:dark;
+  max-width:100%;
+}
+html[data-ozzyl-theme="dark"] .app input[type="file"]::file-selector-button{
+  background:#21474f!important;
+  color:#eaf8f4!important;
+  border:1px solid #537b7b!important;
+  border-radius:7px;
+  padding:8px 12px;
+  margin-right:10px;
+  font:inherit;
+  font-weight:700;
+  cursor:pointer;
+}
+html[data-ozzyl-theme="dark"] .app input[type="file"]:focus-visible{
+  outline:2px solid #7deacb!important;
+  outline-offset:2px;
+}
+html[data-ozzyl-theme="dark"] .app .tracked-pagination button:disabled{
+  background:#203c44!important;
+  color:#b0cbc4!important;
+  border-color:#41626a!important;
+  opacity:.78!important;
+  box-shadow:none!important;
+}
+@media(max-width:680px){
+  /* The 'no saved product' message is intentionally hidden on mobile.
+     Don't leave its now-empty surrounding Quick Add card as a blank stripe. */
+  html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-quick-panel:has(.pos-empty-catalog):not(:has(.ozzyl-pos-search-feedback)){
+    display:none!important;
+  }
+}

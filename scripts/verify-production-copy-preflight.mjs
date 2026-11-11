@@ -11,6 +11,10 @@ import {fileURLToPath} from 'node:url';
 import {setTimeout as sleep} from 'node:timers/promises';
 import pg from 'pg';
 import {verifyRestoredFinanceIntegrity} from './verify-finance-integrity.mjs';
+import {
+  archiveSnapshotInfo,expectedManifestFiles,expectedMigrationChecksum,
+  verifyMigrationLedger,assertMigrationCommandResults
+} from './cp87-backup-evidence.mjs';
 
 if(process.env.BILLING_COMPOSE_PROJECT!=='ozzyl-billing')throw Error('Production backup project guard failed');
 const base=resolve(process.env.BILLING_BACKUP_DIR||'backups/production');
@@ -31,6 +35,13 @@ const dump=Buffer.concat([decipher.update(ciphertext.subarray(20,-16)),decipher.
 if(dump.length<700)throw Error('Too-small decrypted PostgreSQL dump');
 rawKey.fill(0);
 const candidateRoot=resolve(dirname(fileURLToPath(import.meta.url)),'..');
+const archiveInfo=archiveSnapshotInfo(filename);
+const candidateFiles=expectedManifestFiles(
+  await readFile(resolve(candidateRoot,'src/migration-manifest.ts'),'utf8'));
+const candidateChecksums=await Promise.all(candidateFiles.map(async name=>
+  expectedMigrationChecksum(
+    await readFile(resolve(candidateRoot,'sql',name),'utf8'))
+));
 const container='ozzyl-prodcopy-preflight-'+randomBytes(6).toString('hex');
 const pwOwner=randomBytes(30).toString('base64url');
 const pwApp=randomBytes(30).toString('base64url');
@@ -103,12 +114,12 @@ try{
   // The archive contains role grants; recreate a nonprivileged app role first,
   // then restore ACLs rather than pretending a superuser restore tests app access.
   execute('docker',['exec',container,'psql','-U','ozzyl_owner','-d','ozzyl_billing',
-    '-c',"CREATE ROLE ozzyl_app LOGIN PASSWORD '"+pwApp+"' NOSUPERUSER NOBYPASSRLS"]);
+    '-c',"CREATE ROLE ozzyl_app LOGIN PASSWORD '"+pwApp+"' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE"]);
   // Current production archive preserves ACLs for migration 038's NOLOGIN
   // group executor. PostgreSQL pg_dump omits cluster-global role creation;
   // recreate that restricted identity only inside the disposable restore.
   execute('docker',['exec',container,'psql','-U','ozzyl_owner','-d','ozzyl_billing',
-    '-c','CREATE ROLE ozzyl_cash_refund_executor NOLOGIN NOSUPERUSER NOBYPASSRLS']);
+    '-c','CREATE ROLE ozzyl_cash_refund_executor NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE']);
   execute('docker',['exec','-i',container,'pg_restore','-U','ozzyl_owner','-d','ozzyl_billing',
     '--no-owner','--exit-on-error'],dump,undefined,90000);
   client=new pg.Client({connectionString:qaEnv.DATABASE_OWNER_URL});
@@ -128,9 +139,39 @@ try{
     }
     return result;
   }
+  // CP88: independently restored DB metadata, not the running production DB.
+  // Only a canonical aggregate digest is emitted, never private object names.
+  async function mediaReferenceDigest(){
+    const rows=(await client.query(
+      'SELECT object_key,content_sha256,byte_size FROM product_media ORDER BY object_key'
+    )).rows;
+    const records=rows.map(r=>[r.object_key,r.content_sha256,Number(r.byte_size)]);
+    if(records.some(r=>!/^[a-f0-9]{64}\.webp$/.test(r[0])||
+       !/^[a-f0-9]{64}$/.test(r[1])||
+       !Number.isSafeInteger(r[2])||r[2]<1||r[2]>524288))
+      throw Error('Restored product-media metadata is unsafe');
+    return {count:records.length,hash:createHash('sha256')
+      .update(JSON.stringify(records),'utf8').digest('hex')};
+  }
+  const mediaBefore=await mediaReferenceDigest();
   const before=await fingerprint();
-  for(let n=0;n<2;n++)execute('npx',['tsx','src/migrate.ts'],undefined,qaEnv,90000);
+  const migrationRuns=[];
+  for(let n=0;n<2;n++){
+    const raw=execute('npx',['tsx','src/migrate.ts'],undefined,qaEnv,90000);
+    const last=raw.split(/\r?\n/).filter(Boolean).at(-1);
+    try{migrationRuns.push(JSON.parse(last));}
+    catch{throw Error('CP88 restored migration emitted no canonical JSON receipt');}
+  }
+  const migrationReplay=assertMigrationCommandResults(
+    migrationRuns,candidateFiles.length);
+  const ledger=(await client.query(
+    'SELECT filename,checksum FROM schema_migrations ORDER BY filename')).rows;
+  const migrationIntegrity=verifyMigrationLedger(
+    ledger,candidateFiles,candidateChecksums);
   const after=await fingerprint();
+  const mediaAfter=await mediaReferenceDigest();
+  if(mediaAfter.count!==mediaBefore.count||mediaAfter.hash!==mediaBefore.hash)
+    throw Error('Product-media object reference digest changed during migration');
   for(const [key,value] of Object.entries(before))if(after[key]!==value)throw Error('Production-copy invariant changed: '+key);
   for(const name of ['suppliers','purchaseOrders','purchaseOrderLines']){
     if(!(name in before)&&!after[name]?.startsWith('0:'))throw Error('New Purchase table has unexpected synthetic rows: '+name);
@@ -182,6 +223,27 @@ try{
   if(!g.invoice_read||g.invoice_delete||g.payment_mutation||g.counter_delete||g.migration_read||
     g.purchase_line_update||g.purchase_line_delete||!g.purchase_read)
     throw Error('Restored application role does not match least-privilege grants');
+  // Existing refund role in 038 must survive R2/pg_restore as NOLOGIN,
+  // and the generic app must not inherit or execute privileged refund funcs.
+  const executorRole=await client.query(`SELECT rolcanlogin,rolsuper,
+    rolbypassrls,rolcreatedb,rolcreaterole
+    FROM pg_roles WHERE rolname='ozzyl_cash_refund_executor'`);
+  if(executorRole.rowCount!==1||
+     Object.values(executorRole.rows[0]).some(Boolean))
+    throw Error('Restricted refund executor role ACL lost in restore');
+  const executorAccess=await client.query(`SELECT
+    pg_has_role('ozzyl_app','ozzyl_cash_refund_executor','MEMBER') AS app_member,
+    (SELECT count(*)::int FROM pg_proc p JOIN pg_namespace n
+      ON n.oid=p.pronamespace WHERE n.nspname='public' AND p.proname IN
+       ('confirm_physical_cash_refund','assert_cash_refund_owner')) AS function_count,
+    (SELECT coalesce(bool_or(has_function_privilege(
+       'ozzyl_app',p.oid,'EXECUTE')),false) FROM pg_proc p JOIN pg_namespace n
+       ON n.oid=p.pronamespace WHERE n.nspname='public' AND p.proname IN
+       ('confirm_physical_cash_refund','assert_cash_refund_owner')) AS app_can_execute`);
+  if(executorAccess.rows[0].app_member||
+     executorAccess.rows[0].function_count!==2||
+     executorAccess.rows[0].app_can_execute)
+    throw Error('Restored refund executor is accessible by normal app role');
   // Validate full money/stock handover invariants on a single read-only
   // snapshot of the actual restored dataset, before synthetic RLS probes.
   const financeIntegrity=await verifyRestoredFinanceIntegrity(client);
@@ -224,14 +286,21 @@ try{
       FROM expense_payments p WHERE p.shop_id=e.shop_id AND p.expense_id=e.id)) AS value`);
   if(!balanced.rows[0].value)throw Error('Production-copy expense balance mismatch');
   console.log(JSON.stringify({
-    status:'PASS',source:'fresh encrypted production backup, restored copy only',
+    status:'PASS',source:'local encrypted production backup, restored copy only',
+    ...archiveInfo,...migrationReplay,...migrationIntegrity,
+    originalSourceBackupFreshnessProven:false,
+    productionGo:false,
     migrationAttempts:2,retainedBaselineMetrics:Object.keys(before).length,
     forcedRlsTables:checked.rows[0].forced,addedConsentCogsForcedRls:addedRls.rowCount,
-    addedConsentCogsLeastPrivilege:true,appRoleLeastPrivilege:true,twoTenantRlsProbe:true,
+    addedConsentCogsLeastPrivilege:true,appRoleLeastPrivilege:true,
+    cashRefundExecutorAclRestored:true,twoTenantRlsProbe:true,
     expenseBalanceIntegrity:true,financeIntegrity,
     originalInvoices:before.invoices?.split(':')[0]??'unknown',
     encryptedArchiveSha256:createHash('sha256').update(ciphertext).digest('hex'),
     destination:'disposable loopback-only PostgreSQL',
+    productMediaReferenceCount:mediaBefore.count,
+    productMediaReferenceSha256:mediaBefore.hash,
+    productMediaReferenceParityAfterMigration:true,
     productionDatabaseMutated:false,mediaObjectBytesCertified:false
   }));
 }finally{

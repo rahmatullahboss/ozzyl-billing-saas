@@ -1,0 +1,31 @@
+name: CP88 restore QA
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/cp88-restore-qa.yml'
+      - 'scripts/cp87-backup-evidence.mjs'
+      - 'scripts/cp88-media-restore-evidence.mjs'
+      - 'scripts/cp88-r2-joined-media-restore-qa.mjs'
+      - 'scripts/verify-production-copy-preflight.mjs'
+      - 'tests/cp88-*.test.mjs'
+      - 'src/migration-manifest.ts'
+      - 'sql/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  independent-restore-source-and-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install exact dependencies
+        run: npm ci
+      - name: CP88 independent recovery guard tests (offline, no credentials)
+        run: node --test tests/cp88-current-main-namespace.test.mjs tests/cp88-media-restore-evidence.test.mjs
+      - name: Compile and bundle source
+        run: npm run build
