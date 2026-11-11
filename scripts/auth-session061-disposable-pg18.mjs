@@ -33,7 +33,7 @@ const appPassword=randomBytes(20).toString('hex');
 const writerPassword=randomBytes(20).toString('hex');
 const writerRole='ozzyl_auth061_qa_'+tag;
 let containerStarted=false,owner,app,writer,removed=false,stage='START';
-let closeAuthPool=null;
+let closeAuthPool=null,closeGenericPool=null;
 const report={status:'AUTH061_NOT_RUN',productionDatabaseMutated:false,
   sourceSha:process.env.AUTH061_EXPECTED_SHA,authorizationReleaseApproved:false};
 try{
@@ -151,12 +151,28 @@ try{
   try{await writer.query('SELECT user_id FROM sessions LIMIT 1');}
   catch(error){writerReadDenied=error.code??'';}
   assert.equal(writerReadDenied,'42501');
+  stage='AUTH_CREATE_SESSION_AND_COOKIE_ROUNDTRIP';
+  // Exercise the actual reusable HTTP identity path, not only the DB adapter.
+  const {pool:genericPool}=await import('../src/db.js');
+  closeGenericPool=()=>genericPool.end();
+  const {createSession,actorFromRequest,cookieName}=await import('../src/auth.js');
+  let issuedCookie=null;
+  await createSession(user,{
+    setCookie(name,token,options){issuedCookie={name,token,options};}
+  });
+  assert.equal(issuedCookie?.name,cookieName);
+  assert.equal(issuedCookie?.options?.httpOnly,true);
+  const roundTripActor=await actorFromRequest({
+    cookies:{[cookieName]:issuedCookie.token}
+  });
+  assert.equal(roundTripActor?.id,user);
   const residual=Boolean(acl.unsafe_password_update||acl.unsafe_membership_insert||
     acl.unsafe_google_binding);
   report.status=residual?'AUTH061_SESSION_CONTAINMENT_PASS_GLOBAL_AUTH_HOLD':
     'AUTH061_SESSION_CONTAINMENT_PASS_IDENTITY_REVIEW_REQUIRED';
   Object.assign(report,{migrationCount:57,replayedChecksums:57,
     genericSessionInsertDenied:true,authorizedSessionPersisted:true,
+    authenticatedCookieRoundTrip:true,
     writerSessionReadDenied:true,genericSessionRevokeStillAllowed:true,
     consentWriteStillFailClosed:true,
     residualCredentialUpdateGrant:acl.unsafe_password_update,
@@ -171,6 +187,10 @@ try{
   if(closeAuthPool){
     try{await closeAuthPool();}
     catch{report.authPoolCleanupHold=true;process.exitCode=1;}
+  }
+  if(closeGenericPool){
+    try{await closeGenericPool();}
+    catch{report.genericPoolCleanupHold=true;process.exitCode=1;}
   }
   await writer?.end().catch(()=>undefined);
   await app?.end().catch(()=>undefined);
