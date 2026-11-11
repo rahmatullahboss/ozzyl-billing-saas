@@ -104,7 +104,7 @@ test('dealer public pages switch both languages, preserve disclaimers and keep a
   await expect(page.getByRole('heading',{level:1})).toContainText('ডিলারশিপ নিন');
   const width=await page.evaluate(()=>({doc:document.documentElement.scrollWidth,viewport:document.documentElement.clientWidth}));
   expect(width.doc).toBeLessThanOrEqual(width.viewport+1);
-  await menu.getByRole('link',{name:'যোগাযোগ / আবেদন'}).click();
+  await page.locator('#dl-mobile-menu').getByRole('link',{name:'যোগাযোগ / আবেদন'}).click();
   await expect(page.getByRole('heading',{level:1,name:'অনলাইন আবেদন এখনো চালু হয়নি'})).toBeVisible();
   await expect(page.getByRole('textbox')).toHaveCount(0);
   await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content','noindex,nofollow');
