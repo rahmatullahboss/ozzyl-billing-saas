@@ -47,8 +47,8 @@ test('dashboard keeps only a compact subscription shortcut; account and subscrip
 
   await chip.click();
   await expect(page.getByRole('heading',{name:'সেটিংস',exact:true})).toBeVisible();
-  const subscription=page.getByRole('region',{name:'সাবস্ক্রিপশন বিস্তারিত'});
-  const login=page.getByRole('region',{name:'লগইন ও পাসওয়ার্ড সেটিংস'});
+  const subscription=page.getByRole('region',{name:'সাবস্ক্রিপশন',exact:true});
+  const login=page.getByRole('region',{name:'লগইন ও পাসওয়ার্ড',exact:true});
   await expect(subscription.locator('.subscription-notice')).toContainText('ফ্রি ট্রায়াল চলছে');
   await expect(login.getByText(email)).toBeVisible();
   await expect(login.getByText('পাসওয়ার্ড আছে')).toBeVisible();
@@ -62,7 +62,7 @@ test('dashboard keeps only a compact subscription shortcut; account and subscrip
 
   // Mobile drawer must also expose Settings (including for cashier accounts).
   await page.setViewportSize({width:390,height:844});
-  await page.getByRole('button',{name:'আরও মেনু'}).click();
+  await page.getByRole('button',{name:'আরও মোবাইল মেনু'}).click();
   const menu=page.getByRole('dialog',{name:'মোবাইল মেনু'});
   await expect(menu.getByRole('button',{name:'সেটিংস'})).toBeVisible();
   await menu.getByRole('button',{name:'সেটিংস'}).click();
