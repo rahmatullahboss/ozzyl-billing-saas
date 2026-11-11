@@ -151,7 +151,7 @@ test('mobile viewport keeps cashier billing usable',async({page})=>{
   await expect(page.getByRole('heading',{name:'ড্যাশবোর্ড'})).toBeVisible();
   await page.evaluate(()=>window.scrollTo(0,0));
   await page.screenshot({path:'docs/visual-evidence/mobile-dashboard-390.png'});
-  await page.getByRole('navigation',{name:'মোবাইল নেভিগেশন'}).getByRole('button',{name:'রিপোর্ট',exact:true}).click();
+  await page.getByRole('navigation',{name:'মোবাইল নেভিগেশন'}).getByRole('button',{name:'সম্পূর্ণ রিপোর্ট',exact:true}).click();
   await expect(page.getByRole('heading',{name:'দোকানের সম্পূর্ণ হিসাব'})).toBeVisible();
   await page.evaluate(()=>window.scrollTo(0,0));
   await page.screenshot({path:'docs/visual-evidence/mobile-reports-390.png'});
@@ -164,7 +164,7 @@ test('mobile viewport keeps cashier billing usable',async({page})=>{
     ['কর্মচারী','কর্মচারী','mobile-staff-390.png'],
     ['দোকান ও বিল ডিজাইন','দোকান ও বিল ডিজাইন','mobile-invoice-studio-390.png']
   ] as const){
-    await page.getByRole('button',{name:'আরও মেনু'}).click();
+    await page.getByRole('button',{name:'আরও মোবাইল মেনু'}).click();
     await page.getByRole('dialog',{name:'মোবাইল মেনু'}).getByRole('button',{name}).click();
     await expect(page.getByRole('heading',{level:1,name:heading})).toBeVisible();
     viewport=await withinScreen();expect(viewport.content).toBeLessThanOrEqual(viewport.screen+1);

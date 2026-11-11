@@ -8,6 +8,7 @@ import {DealerTermsPage} from './DealerTermsPage.js';
 import {LegalPrivacyPage} from './LegalPrivacyPage.js';
 import {LegalTermsPage} from './LegalTermsPage.js';
 import {LegalRefundPage} from './LegalRefundPage.js';
+import {useLanguage} from './i18n.js';
 
 // Fail-closed until A03 persistence, verified contact and legal release evidence exist.
 export const DEALER_APPLICATION_ENABLED=false;
@@ -17,8 +18,9 @@ export const DEALER_CONTACT_VERIFIED=false;
 type PausedKind='application'|'legal'|'contact';
 
 function PausedDealerPage({kind,path}:{kind:PausedKind;path:string}){
-  const title=kind==='application'?'অনলাইন আবেদন এখনো চালু হয়নি':
-    kind==='legal'?'অনুমোদিত নীতিমালা এখনো প্রকাশিত হয়নি':'যোগাযোগের তথ্য যাচাই চলছে';
+  const {t}=useLanguage();
+  const title=t(kind==='application'?'dealer.pausedApplication':
+    kind==='legal'?'dealer.pausedLegal':'dealer.pausedContact');
   useDealerPageMeta(title+' | Ozzyl Billing',title,path);
   useEffect(()=>{
     const prior=document.head.querySelector<HTMLMetaElement>('meta[name="robots"]');
@@ -29,19 +31,15 @@ function PausedDealerPage({kind,path}:{kind:PausedKind;path:string}){
     return ()=>{if(!prior)node.remove();else node.content=previous;};
   },[]);
   return <div className="dl">
-    <a className="dl-skip" href="#dl-paused-main">মূল বিষয়ে যান</a>
+    <a className="dl-skip" href="#dl-paused-main">{t('dealer.skip')}</a>
     <DealerSiteHeader/>
     <main className="dl-section" id="dl-paused-main">
       <div className="dl-container">
-        <p className="dl-kicker">Ozzyl Billing · ডিলার প্রোগ্রাম</p>
+        <p className="dl-kicker">Ozzyl Billing · {t('dealer.program')}</p>
         <h1>{title}</h1>
-        <p>{kind==='application'
-          ?'গোপনীয়তা নীতির অনুমোদন এবং সার্ভারে আবেদন নিরাপদে সংরক্ষণের ব্যবস্থা যাচাই না হওয়া পর্যন্ত কোনো আবেদন সংগ্রহ করা হচ্ছে না।'
-          :kind==='legal'
-          ?'এটি এখনো আইনি পর্যালোচনাধীন। অসম্পূর্ণ খসড়াকে কার্যকর শর্ত বা গোপনীয়তা নীতি হিসেবে প্রকাশ করা হচ্ছে না।'
-          :'ভুল যোগাযোগের ঠিকানা বা নম্বর দেওয়ার পরিবর্তে যাচাই শেষ না হওয়া পর্যন্ত এই তথ্য প্রকাশ করা হচ্ছে না।'}</p>
-        <p>কোনো ডিলার অ্যাকাউন্ট, কমিশন বা পেমেন্ট এই পৃষ্ঠার মাধ্যমে চালু করা হয়নি।</p>
-        <a className="dl-button dl-button-outline" href="/dealers">ডিলারশিপ সম্পর্কে জানুন</a>
+        <p>{t(kind==='application'?'dealer.pausedApplicationDesc':kind==='legal'?'dealer.pausedLegalDesc':'dealer.pausedContactDesc')}</p>
+        <p>{t('dealer.pausedNoAction')}</p>
+        <a className="dl-button dl-button-outline" href="/dealers">{t('dealer.pausedLearn')}</a>
       </div>
     </main>
     <DealerSiteFooter/>

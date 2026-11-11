@@ -14,6 +14,7 @@ import type {
 import {expenseApi,ExpenseHttpError,newExpenseIdempotencyKey} from './expense-api.js';
 import {ExpenseVoucher} from './ExpenseVoucher.js';
 import './expense-management.css';
+import {useLanguage,translate,getStoredLanguage} from './i18n.js';
 
 type Section='overview'|'history'|'categories';
 type PaymentChoice='full'|'partial'|'later';
@@ -49,7 +50,7 @@ function validRange(from:string,to:string){
     &&b.getTime()>=a.getTime()&&b.getTime()-a.getTime()<366*86400000;
 }
 function dayLabel(iso:string){
-  return iso?new Date(iso+'T00:00:00Z').toLocaleDateString('bn-BD',{timeZone:'UTC',day:'numeric',month:'short',year:'numeric'}):'—';
+  return iso?new Date(iso+'T00:00:00Z').toLocaleDateString(getStoredLanguage()==='bn'?'bn-BD':'en-BD',{timeZone:'UTC',day:'numeric',month:'short',year:'numeric'}):'—';
 }
 function asMoney(text:string){
   const minor=takaToMinor(text);
@@ -59,8 +60,9 @@ function asMoney(text:string){
 function getError(e:unknown){return e instanceof Error?e.message:'অনুরোধ সম্পন্ন করা যায়নি।';}
 
 function StatusPill({expense}:{expense:ExpenseDto}){
+  const {t}=useLanguage();
   return <span className={'expense-status-pill '+(expense.status==='VOIDED'?'void':expense.paymentStatus.toLowerCase())}>
-    <span aria-hidden="true"/>{expense.status==='VOIDED'?'বাতিল':PAYMENT_STATUS[expense.paymentStatus]}
+    <span aria-hidden="true"/>{t(expense.status==='VOIDED'?'expense.void':expense.paymentStatus==='PAID'?'expense.statusPaid':expense.paymentStatus==='PARTIAL'?'expense.statusPartial':'expense.unpaid')}
   </span>;
 }
 function MoneyField({label,value,onChange,disabled,placeholder,help}:{
@@ -84,6 +86,7 @@ function Metric({title,amount,caption,tone,icon}:{
 export type ExpenseManagementProps={shopId:string;active:boolean;shopName?:string};
 
 export function ExpenseManagement({shopId,active,shopName}:ExpenseManagementProps){
+  const {t,language,number}=useLanguage();
   const today=useMemo(localToday,[]);
   const [section,setSection]=useState<Section>('overview');
   const [from,setFrom]=useState(()=>shiftDate(localToday(),-29));
@@ -285,238 +288,238 @@ export function ExpenseManagement({shopId,active,shopName}:ExpenseManagementProp
   const featured=listItems.slice(0,5);
   const totalPages=list?Math.max(1,Math.ceil(list.total/list.limit)):1;
   const categoriesByName=useMemo(()=>{
-    return [...categories].sort((a,b)=>a.name.localeCompare(b.name,'bn'));
+    return [...categories].sort((a,b)=>a.name.localeCompare(b.name,language==='bn'?'bn':'en'));
   },[categories]);
 
-  return <section className="expense-management" aria-label="খরচ ব্যবস্থাপনা">
+  return <section className="expense-management" aria-label={t('expense.title')}>
     <header className="expense-header">
       <div className="expense-header-copy"><span className="expense-overline"><span/> OZZYL · FINANCE WORKSPACE</span>
-        <h1>খরচ ব্যবস্থাপনা</h1>
-        <p>দোকানের খরচ, পরিশোধ ও বকেয়া—সব হিসাব গুছিয়ে রাখুন।</p>
+        <h1>{t('expense.title')}</h1>
+        <p>{t('expense.intro')}</p>
       </div>
       <div className="expense-header-actions"><span className="expense-owner-tag"><ShieldCheck size={15}/> OWNER ACCESS</span>
-        <button className="expense-primary" type="button" onClick={()=>{setError('');setShowAdd(true);}} disabled={!canWrite}><Plus size={18}/> নতুন খরচ</button>
+        <button className="expense-primary" type="button" onClick={()=>{setError('');setShowAdd(true);}} disabled={!canWrite}><Plus size={18}/> {t('expense.new')}</button>
       </div>
     </header>
 
-    {!active&&<div className="expense-banner"><CircleAlert size={18}/> সাবস্ক্রিপশন নিষ্ক্রিয়। আগের খরচ ও রিপোর্ট দেখা যাবে, নতুন খরচ বা পেমেন্ট রেকর্ড করা যাবে না।</div>}
-    {error&&<div className="expense-message error" role="alert"><CircleAlert size={17}/><span>{error}</span><button type="button" aria-label="ত্রুটি বন্ধ করুন" onClick={()=>setError('')}><X size={16}/></button></div>}
-    {notice&&<div className="expense-message success" role="status"><Check size={17}/><span>{notice}</span><button type="button" aria-label="বার্তা বন্ধ করুন" onClick={()=>setNotice('')}><X size={16}/></button></div>}
-    {pendingLabel&&!busy&&<div className="expense-retry" role="status"><Clock3 size={18}/><span>“{pendingLabel}” অনুরোধটির ফল নিশ্চিত নয়। একই key দিয়ে পুনরায় চেষ্টা করুন।</span>
-      <button type="button" onClick={()=>void pending.current?.run()}>একই অনুরোধ পুনরায় পাঠান</button></div>}
+    {!active&&<div className="expense-banner"><CircleAlert size={18}/> {t('expense.inactive')}</div>}
+    {error&&<div className="expense-message error" role="alert"><CircleAlert size={17}/><span>{error}</span><button type="button" aria-label={t('common.close')} onClick={()=>setError('')}><X size={16}/></button></div>}
+    {notice&&<div className="expense-message success" role="status"><Check size={17}/><span>{notice}</span><button type="button" aria-label={t('common.close')} onClick={()=>setNotice('')}><X size={16}/></button></div>}
+    {pendingLabel&&!busy&&<div className="expense-retry" role="status"><Clock3 size={18}/><span>“{pendingLabel}” {t('expense.retryState')}</span>
+      <button type="button" onClick={()=>void pending.current?.run()}>{t('expense.retry')}</button></div>}
 
     <div className="expense-sectionbar">
-      <nav className="expense-tabs" aria-label="খরচের বিভাগ">
-        <button className={section==='overview'?'active':''} type="button" aria-current={section==='overview'?'page':undefined} onClick={()=>setSection('overview')}><Wallet size={17}/> ওভারভিউ</button>
-        <button className={section==='history'?'active':''} type="button" aria-current={section==='history'?'page':undefined} onClick={()=>setSection('history')}><History size={17}/> খরচের ইতিহাস</button>
-        <button className={section==='categories'?'active':''} type="button" aria-current={section==='categories'?'page':undefined} onClick={()=>setSection('categories')}><FolderPlus size={17}/> ক্যাটাগরি</button>
+      <nav className="expense-tabs" aria-label={t('expense.title')}>
+        <button className={section==='overview'?'active':''} type="button" aria-current={section==='overview'?'page':undefined} onClick={()=>setSection('overview')}><Wallet size={17}/> {t('expense.overview')}</button>
+        <button className={section==='history'?'active':''} type="button" aria-current={section==='history'?'page':undefined} onClick={()=>setSection('history')}><History size={17}/> {t('expense.history')}</button>
+        <button className={section==='categories'?'active':''} type="button" aria-current={section==='categories'?'page':undefined} onClick={()=>setSection('categories')}><FolderPlus size={17}/> {t('expense.categories')}</button>
       </nav>
-      <button className="expense-icon-button" type="button" onClick={refresh} aria-label="খরচের তথ্য রিফ্রেশ করুন" title="রিফ্রেশ করুন"><RefreshCw size={18}/></button>
+      <button className="expense-icon-button" type="button" onClick={refresh} aria-label={t('expense.refresh')} title={t('expense.refreshShort')}><RefreshCw size={18}/></button>
     </div>
 
-    {section!=='categories'&&<section className="expense-datebar" aria-label="তারিখের সময়সীমা">
-      <div className="expense-period-title"><CalendarDays size={18}/><div><strong>হিসাবের সময়সীমা</strong><small>খরচের তারিখ ও পেমেন্টের তারিখ আলাদাভাবে গণনা করা হয়</small></div></div>
+    {section!=='categories'&&<section className="expense-datebar" aria-label={t('expense.period')}>
+      <div className="expense-period-title"><CalendarDays size={18}/><div><strong>{t('expense.period')}</strong><small>{t('expense.dateNote')}</small></div></div>
       <div className="expense-dates">
-        <label>শুরু <input aria-label="শুরুর তারিখ" type="date" value={from} onChange={e=>{setFrom(e.target.value);setPage(1);}}/></label>
+        <label>{t('expense.from')} <input aria-label={t('expense.fromDate')} type="date" value={from} onChange={e=>{setFrom(e.target.value);setPage(1);}}/></label>
         <span aria-hidden="true">—</span>
-        <label>শেষ <input aria-label="শেষ তারিখ" type="date" value={to} onChange={e=>{setTo(e.target.value);setPage(1);}}/></label>
-        <button type="button" onClick={()=>{setFrom(shiftDate(localToday(),-29));setTo(localToday());setPage(1);}}>গত ৩০ দিন</button>
+        <label>{t('expense.to')} <input aria-label={t('expense.toDate')} type="date" value={to} onChange={e=>{setTo(e.target.value);setPage(1);}}/></label>
+        <button type="button" onClick={()=>{setFrom(shiftDate(localToday(),-29));setTo(localToday());setPage(1);}}>{t('expense.last30')}</button>
       </div>
-      {!dateOk&&<p className="expense-date-error" role="alert">সঠিক ১–৩৬৬ দিনের তারিখসীমা নির্বাচন করুন।</p>}
+      {!dateOk&&<p className="expense-date-error" role="alert">{t('expense.invalidPeriod')}</p>}
     </section>}
 
     {section==='overview'&&<>
       <div className="expense-metric-grid">
-        <Metric title="মোট খরচ (Incurred)" amount={report?.incurredMinor??null} caption="নির্বাচিত সময়ে হওয়া খরচ" tone="incurred" icon={<ReceiptText size={20}/>}/>
-        <Metric title="মোট পরিশোধ (Paid)" amount={report?.paidMinor??null} caption="নির্বাচিত সময়ে দেওয়া টাকা" tone="paid" icon={<ArrowDownLeft size={20}/>}/>
-        <Metric title="বকেয়া (Outstanding)" amount={report?.outstandingOnPeriodExpensesMinor??null} caption="এই সময়ের খরচের বর্তমান বাকি" tone="due" icon={<Clock3 size={20}/>}/>
+        <Metric title={t('expense.incurred')} amount={report?.incurredMinor??null} caption={t('expense.incurredCaption')} tone="incurred" icon={<ReceiptText size={20}/>}/>
+        <Metric title={t('expense.paid')} amount={report?.paidMinor??null} caption={t('expense.paidCaption')} tone="paid" icon={<ArrowDownLeft size={20}/>}/>
+        <Metric title={t('expense.outstanding')} amount={report?.outstandingOnPeriodExpensesMinor??null} caption={t('expense.outstandingCaption')} tone="due" icon={<Clock3 size={20}/>}/>
       </div>
-      {loadingReport&&<p className="expense-loading" role="status"><LoaderCircle size={16}/> হিসাব লোড হচ্ছে…</p>}
+      {loadingReport&&<p className="expense-loading" role="status"><LoaderCircle size={16}/> {t('expense.reportLoading')}</p>}
       <div className="expense-overview-grid">
         <section className="expense-card expense-breakdown">
-          <div className="expense-card-heading"><div><span className="expense-overline">CATEGORY BREAKDOWN</span><h2>কোন খাতে কত খরচ</h2><p>খরচের তারিখ অনুযায়ী, বাতিল বাদ দিয়ে</p></div><span className="expense-round-icon"><Filter size={18}/></span></div>
+          <div className="expense-card-heading"><div><span className="expense-overline">CATEGORY BREAKDOWN</span><h2>{t('expense.byCategory')}</h2><p>{t('expense.byDate')}</p></div><span className="expense-round-icon"><Filter size={18}/></span></div>
           {report&&report.byCategory.length>0?<div className="expense-breakdown-rows">
             {report.byCategory.slice(0,7).map(row=>{
               const rate=report.incurredMinor>0?Math.max(0,Math.min(100,row.incurredMinor/report.incurredMinor*100)):0;
               return <div className="expense-breakdown-row" key={row.key}>
                 <div className="expense-breakdown-label"><strong>{row.key}</strong><span>{formatBDT(row.incurredMinor)}</span></div>
                 <div className="expense-progress-track"><div style={{width:rate+'%'}}/></div>
-                <small>{row.count}টি খরচ</small>
+                <small>{number(row.count)} {t('expense.expenseCount')}</small>
               </div>;
             })}
-          </div>:!loadingReport&&<p className="expense-empty-inline">নির্বাচিত সময়ে কোনো খরচ পাওয়া যায়নি।</p>}
+          </div>:!loadingReport&&<p className="expense-empty-inline">{t('expense.emptyPeriod')}</p>}
         </section>
         <section className="expense-card expense-snapshot">
-          <span className="expense-overline">AT A GLANCE</span><h2>খরচের অবস্থান</h2>
-          <div className="expense-snapshot-number"><span>দোকানের সর্বমোট বর্তমান বকেয়া</span><strong>{report?formatBDT(report.outstandingAllTimeMinor):'—'}</strong></div>
-          <p>এখানে দোকানের সব সক্রিয় খরচের বর্তমান বাকি দেখানো হয়েছে। এটি নির্বাচিত সময়ের ঐতিহাসিক বকেয়া নয়।</p>
+          <span className="expense-overline">AT A GLANCE</span><h2>{t('expense.snapshot')}</h2>
+          <div className="expense-snapshot-number"><span>{t('expense.totalDue')}</span><strong>{report?formatBDT(report.outstandingAllTimeMinor):'—'}</strong></div>
+          <p>{t('expense.snapshotNote')}</p>
           <div className="expense-snapshot-separator"/>
-          <div className="expense-snapshot-line"><span>নির্বাচিত সময়ে খরচের সংখ্যা</span><strong>{report?.expenseCount??'—'}</strong></div>
-          <div className="expense-snapshot-line"><span>হিসাব তৈরি হয়েছে</span><strong>{report?new Date(report.generatedAt).toLocaleString('bn-BD',{timeZone:'Asia/Dhaka'}):'—'}</strong></div>
+          <div className="expense-snapshot-line"><span>{t('expense.periodCount')}</span><strong>{report?.expenseCount??'—'}</strong></div>
+          <div className="expense-snapshot-line"><span>{t('expense.generatedAt')}</span><strong>{report?new Date(report.generatedAt).toLocaleString(language==='bn'?'bn-BD':'en-BD',{timeZone:'Asia/Dhaka'}):'—'}</strong></div>
           <div className="expense-snapshot-actions">
-            <button type="button" onClick={()=>setSection('history')}>সব খরচ দেখুন <ArrowRight size={16}/></button>
+            <button type="button" onClick={()=>setSection('history')}>{t('expense.viewAll')} <ArrowRight size={16}/></button>
             <button type="button" onClick={()=>{void expenseApi.exportCsv(shopId,from,to).catch(e=>setError(getError(e)));}} disabled={!dateOk}><Download size={16}/> CSV</button>
           </div>
         </section>
       </div>
       <section className="expense-card expense-recent">
-        <div className="expense-card-heading"><div><span className="expense-overline">RECENT RECORDS</span><h2>সাম্প্রতিক খরচ</h2><p>খরচের তারিখ অনুযায়ী, বিস্তারিত দেখতে খুলুন</p></div>
-          <button className="expense-text-button" type="button" onClick={()=>setSection('history')}>সব দেখুন <ArrowRight size={16}/></button>
+        <div className="expense-card-heading"><div><span className="expense-overline">RECENT RECORDS</span><h2>{t('expense.recent')}</h2><p>{t('expense.recentDesc')}</p></div>
+          <button className="expense-text-button" type="button" onClick={()=>setSection('history')}>{t('expense.showAll')} <ArrowRight size={16}/></button>
         </div>
         <ExpenseRows rows={featured} loading={loadingList} onOpen={id=>void openDetail(id)}/>
       </section>
     </>}
 
     {section==='history'&&<section className="expense-card expense-history">
-      <div className="expense-card-heading"><div><span className="expense-overline">EXPENSE LEDGER</span><h2>খরচের ইতিহাস</h2><p>ফিল্টার করুন, খরচ খুলুন ও বকেয়া পরিশোধ করুন</p></div>
-        <span className="expense-total-records">{list?.total??0} টি রেকর্ড</span>
+      <div className="expense-card-heading"><div><span className="expense-overline">EXPENSE LEDGER</span><h2>{t('expense.history')}</h2><p>{t('expense.ledgerDesc')}</p></div>
+        <span className="expense-total-records">{number(list?.total??0)} {t('expense.records')}</span>
       </div>
       <div className="expense-filters">
         <form className="expense-search" onSubmit={e=>{e.preventDefault();setQuery(queryText.trim().slice(0,100));setPage(1);}}><Search size={17}/>
-          <input aria-label="খরচ খুঁজুন" placeholder="খরচ, প্রাপক বা নোট দিয়ে খুঁজুন" maxLength={100} value={queryText} onChange={e=>setQueryText(e.target.value)}/>
-          <button type="submit">খুঁজুন</button>
+          <input aria-label={t('expense.search')} placeholder={t('expense.searchPlaceholder')} maxLength={100} value={queryText} onChange={e=>setQueryText(e.target.value)}/>
+          <button type="submit">{t('expense.searchAction')}</button>
         </form>
-        <select aria-label="ক্যাটাগরি ফিল্টার" value={categoryId} onChange={e=>{setCategoryId(e.target.value);setPage(1);}}><option value="">সব ক্যাটাগরি</option>{categoriesByName.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select>
-        <select aria-label="পেমেন্ট অবস্থা ফিল্টার" value={paymentFilter} onChange={e=>{setPaymentFilter(e.target.value as ExpensePaymentStatus|'');setPage(1);}}>
-          <option value="">সব পেমেন্ট</option><option value="PAID">পরিশোধিত</option><option value="PARTIAL">আংশিক</option><option value="UNPAID">অপরিশোধিত</option>
+        <select aria-label={t('expense.categoryFilter')} value={categoryId} onChange={e=>{setCategoryId(e.target.value);setPage(1);}}><option value="">{t('expense.allCategories')}</option>{categoriesByName.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select>
+        <select aria-label={t('expense.paymentFilter')} value={paymentFilter} onChange={e=>{setPaymentFilter(e.target.value as ExpensePaymentStatus|'');setPage(1);}}>
+          <option value="">{t('expense.allPayments')}</option><option value="PAID">{t('expense.statusPaid')}</option><option value="PARTIAL">{t('expense.partial')}</option><option value="UNPAID">{t('expense.unpaid')}</option>
         </select>
-        <select aria-label="রেকর্ড অবস্থা ফিল্টার" value={lifecycle} onChange={e=>{setLifecycle(e.target.value as ExpenseLifecycle|'');setPage(1);}}>
-          <option value="ACTIVE">সক্রিয়</option><option value="VOIDED">বাতিল</option><option value="">সব রেকর্ড</option>
+        <select aria-label={t('expense.lifecycleFilter')} value={lifecycle} onChange={e=>{setLifecycle(e.target.value as ExpenseLifecycle|'');setPage(1);}}>
+          <option value="ACTIVE">{t('expense.active')}</option><option value="VOIDED">{t('expense.void')}</option><option value="">{t('expense.allRecords')}</option>
         </select>
       </div>
       <ExpenseRows rows={listItems} loading={loadingList} onOpen={id=>void openDetail(id)}/>
       <div className="expense-pagination"><span>{list?.total??0}টির মধ্যে {list?.total?((page-1)*25+1):0}–{Math.min(page*25,list?.total??0)}</span>
-        <div><button type="button" aria-label="আগের পৃষ্ঠা" disabled={page<=1||loadingList} onClick={()=>setPage(n=>Math.max(1,n-1))}><ChevronLeft size={18}/></button>
+        <div><button type="button" aria-label={t('expense.previousPage')} disabled={page<=1||loadingList} onClick={()=>setPage(n=>Math.max(1,n-1))}><ChevronLeft size={18}/></button>
           <strong>{page} / {totalPages}</strong>
-          <button type="button" aria-label="পরের পৃষ্ঠা" disabled={loadingList||!list?.hasNext} onClick={()=>setPage(n=>n+1)}><ChevronRight size={18}/></button>
+          <button type="button" aria-label={t('expense.nextPage')} disabled={loadingList||!list?.hasNext} onClick={()=>setPage(n=>n+1)}><ChevronRight size={18}/></button>
         </div>
       </div>
     </section>}
 
     {section==='categories'&&<section className="expense-card expense-categories">
-      <div className="expense-card-heading"><div><span className="expense-overline">SHOP CATEGORIES</span><h2>খরচের ক্যাটাগরি</h2><p>প্রতিটি দোকানের ক্যাটাগরি আলাদা। আর্কাইভ করলে পুরোনো হিসাব ঠিক থাকে।</p></div></div>
+      <div className="expense-card-heading"><div><span className="expense-overline">SHOP CATEGORIES</span><h2>{t('expense.categoryTitle')}</h2><p>{t('expense.categoryDesc')}</p></div></div>
       <form className="expense-category-form" onSubmit={saveCategory}>
-        <label>ক্যাটাগরির নাম <input maxLength={80} aria-label="নতুন ক্যাটাগরি" value={newCategory} disabled={!canWrite} onChange={e=>setNewCategory(e.target.value)} placeholder="যেমন: দোকান ভাড়া"/></label>
-        <button className="expense-primary" type="submit" disabled={!canWrite||!newCategory.trim()}><Plus size={17}/> ক্যাটাগরি যোগ করুন</button>
+        <label>{t('expense.categoryName')} <input maxLength={80} aria-label={t('expense.newCategory')} value={newCategory} disabled={!canWrite} onChange={e=>setNewCategory(e.target.value)} placeholder={t('expense.categoryExample')}/></label>
+        <button className="expense-primary" type="submit" disabled={!canWrite||!newCategory.trim()}><Plus size={17}/> {t('expense.addCategory')}</button>
       </form>
-      {categories.length===0?<div className="expense-empty-categories"><FolderPlus size={25}/><strong>এখনও ক্যাটাগরি তৈরি হয়নি</strong><p>দোকানের জন্য ডিফল্ট ক্যাটাগরি তৈরি করুন, অথবা নিজের ক্যাটাগরি যোগ করুন।</p>
+      {categories.length===0?<div className="expense-empty-categories"><FolderPlus size={25}/><strong>{t('expense.noCategories')}</strong><p>{t('expense.noCategoriesDesc')}</p>
         <button type="button" className="expense-outline" disabled={!canWrite} onClick={()=>mutation('ডিফল্ট ক্যাটাগরি',key=>expenseApi.initializeCategories(shopId,key),async()=>{await loadCategories();setNotice('ডিফল্ট ক্যাটাগরি তৈরি হয়েছে।');})}>ডিফল্ট ক্যাটাগরি তৈরি করুন</button>
       </div>:<div className="expense-category-list">
         {categoriesByName.map(c=><div className="expense-category-item" key={c.id}>
           <span className="expense-category-avatar"><FolderPlus size={18}/></span>
           {editingCategory===c.id?<form className="expense-rename" onSubmit={e=>{e.preventDefault();updateCategory(c,c.active,renamedCategory);}}>
-            <input aria-label="ক্যাটাগরির নতুন নাম" maxLength={80} value={renamedCategory} onChange={e=>setRenamedCategory(e.target.value)}/>
-            <button type="submit" disabled={!canWrite}>সেভ</button><button type="button" onClick={()=>setEditingCategory(null)}>বাদ দিন</button>
+            <input aria-label={t('expense.renameCategory')} maxLength={80} value={renamedCategory} onChange={e=>setRenamedCategory(e.target.value)}/>
+            <button type="submit" disabled={!canWrite}>{t('expense.save')}</button><button type="button" onClick={()=>setEditingCategory(null)}>{t('expense.dismiss')}</button>
           </form>:<>
-            <div className="expense-category-name"><strong>{c.name}</strong><small>{c.active?'সক্রিয় ক্যাটাগরি':'আর্কাইভ করা'}</small></div>
-            <span className={'expense-category-state '+(c.active?'live':'archived')}>{c.active?'সক্রিয়':'আর্কাইভ'}</span>
-            <button className="expense-outline" type="button" disabled={!canWrite} onClick={()=>{setEditingCategory(c.id);setRenamedCategory(c.name);}}>নাম বদলান</button>
-            <button className="expense-quiet" type="button" disabled={!canWrite} onClick={()=>updateCategory(c,!c.active,c.name)}>{c.active?'আর্কাইভ':'পুনরায় চালু'}</button>
+            <div className="expense-category-name"><strong>{c.name}</strong><small>{t(c.active?'expense.activeCategory':'expense.archivedCategory')}</small></div>
+            <span className={'expense-category-state '+(c.active?'live':'archived')}>{t(c.active?'expense.active':'expense.archive')}</span>
+            <button className="expense-outline" type="button" disabled={!canWrite} onClick={()=>{setEditingCategory(c.id);setRenamedCategory(c.name);}}>{t('expense.rename')}</button>
+            <button className="expense-quiet" type="button" disabled={!canWrite} onClick={()=>updateCategory(c,!c.active,c.name)}>{t(c.active?'expense.archive':'expense.restore')}</button>
           </>}
         </div>)}
       </div>}
     </section>}
 
-    <p className="expense-disclaimer"><ShieldCheck size={16}/> এটি খরচ ও পেমেন্টের রেকর্ড, পূর্ণাঙ্গ হিসাবরক্ষণ বা লাভ-ক্ষতির হিসাব নয়। ম্যানুয়াল ব্যাংক/মোবাইল পেমেন্ট স্বয়ংক্রিয় যাচাইকৃত নয়।</p>
+    <p className="expense-disclaimer"><ShieldCheck size={16}/> {t('expense.disclaimer')}</p>
 
     {showAdd&&<div className="expense-modal-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget&&!busy&&!pendingLabel)setShowAdd(false);}}>
       <section className="expense-modal expense-add-modal" role="dialog" aria-modal="true" aria-labelledby="expense-add-title" onKeyDown={e=>{if(e.key==='Escape'&&!busy&&!pendingLabel)setShowAdd(false);}}>
-        <div className="expense-modal-heading"><div><span className="expense-overline">NEW EXPENSE</span><h2 id="expense-add-title">নতুন খরচ যোগ করুন</h2><p>সঠিক খরচের তারিখ ও পরিশোধের তথ্য দিন।</p></div>
-          <button type="button" className="expense-close" aria-label="নতুন খরচ বন্ধ করুন" disabled={busy||!!pendingLabel} onClick={()=>setShowAdd(false)}><X size={20}/></button>
+        <div className="expense-modal-heading"><div><span className="expense-overline">NEW EXPENSE</span><h2 id="expense-add-title">{t('expense.newTitle')}</h2><p>{t('expense.newDesc')}</p></div>
+          <button type="button" className="expense-close" aria-label={t('expense.closeAdd')} disabled={busy||!!pendingLabel} onClick={()=>setShowAdd(false)}><X size={20}/></button>
         </div>
         <form onSubmit={submitExpense} className="expense-add-form">
-          {categoryChoices.length===0&&<div className="expense-banner" role="status">এখনও খরচের ক্যাটাগরি নেই। আগে ক্যাটাগরি তৈরি করুন। <button type="button" className="expense-outline" onClick={()=>{setShowAdd(false);setSection('categories');}}>ক্যাটাগরি সেটআপ করুন</button></div>}
+          {categoryChoices.length===0&&<div className="expense-banner" role="status">{t('expense.needsCategories')} <button type="button" className="expense-outline" onClick={()=>{setShowAdd(false);setSection('categories');}}>{t('expense.setCategories')}</button></div>}
           <div className="expense-form-grid">
-            <label className="expense-field"><span>ক্যাটাগরি *</span><select aria-label="খরচের ক্যাটাগরি" autoFocus required value={category} disabled={busy||!!pendingLabel} onChange={e=>setCategory(e.target.value)}>
-              <option value="">ক্যাটাগরি নির্বাচন করুন</option>{categoryChoices.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
+            <label className="expense-field"><span>{t('expense.category')} *</span><select aria-label={t('expense.categoryTitle')} autoFocus required value={category} disabled={busy||!!pendingLabel} onChange={e=>setCategory(e.target.value)}>
+              <option value="">{t('expense.selectCat')}</option>{categoryChoices.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
             </select></label>
-            <label className="expense-field"><span>খরচের তারিখ *</span><input type="date" aria-label="খরচের তারিখ" required value={spentOn} disabled={busy||!!pendingLabel} onChange={e=>setSpentOn(e.target.value)}/></label>
-            <label className="expense-field expense-span-two"><span>খরচের বিবরণ *</span><input maxLength={160} aria-label="খরচের নাম" placeholder="যেমন: নভেম্বরের দোকান ভাড়া" required value={title} disabled={busy||!!pendingLabel} onChange={e=>setTitle(e.target.value)}/></label>
-            <label className="expense-field"><span>টাকা যাকে দেওয়া হবে</span><input maxLength={160} aria-label="টাকা প্রাপক" placeholder="ব্যক্তি বা প্রতিষ্ঠানের নাম" value={payee} disabled={busy||!!pendingLabel} onChange={e=>setPayee(e.target.value)}/></label>
-            <MoneyField label="মোট খরচ *" value={amount} onChange={setAmount} disabled={busy||!!pendingLabel}/>
-            <label className="expense-field expense-span-two"><span>নোট (ঐচ্ছিক)</span><textarea maxLength={500} aria-label="খরচের নোট" rows={2} placeholder="প্রয়োজনীয় মন্তব্য" value={note} disabled={busy||!!pendingLabel} onChange={e=>setNote(e.target.value)}/></label>
+            <label className="expense-field"><span>{t('expense.expenseDate')} *</span><input type="date" aria-label={t('expense.expenseDate')} required value={spentOn} disabled={busy||!!pendingLabel} onChange={e=>setSpentOn(e.target.value)}/></label>
+            <label className="expense-field expense-span-two"><span>{t('expense.description')} *</span><input maxLength={160} aria-label={t('expense.expenseName')} placeholder={t('expense.exampleExpense')} required value={title} disabled={busy||!!pendingLabel} onChange={e=>setTitle(e.target.value)}/></label>
+            <label className="expense-field"><span>{t('expense.payee')}</span><input maxLength={160} aria-label={t('expense.payeeInput')} placeholder={t('expense.payeePlaceholder')} value={payee} disabled={busy||!!pendingLabel} onChange={e=>setPayee(e.target.value)}/></label>
+            <MoneyField label={t('expense.amount')+' *'} value={amount} onChange={setAmount} disabled={busy||!!pendingLabel}/>
+            <label className="expense-field expense-span-two"><span>{t('expense.optionalNote')}</span><textarea maxLength={500} aria-label={t('expense.noteInput')} rows={2} placeholder={t('expense.notePlaceholder')} value={note} disabled={busy||!!pendingLabel} onChange={e=>setNote(e.target.value)}/></label>
           </div>
           <fieldset className="expense-payment-choice" disabled={busy||!!pendingLabel}>
-            <legend>কখন টাকা পরিশোধ করবেন?</legend>
+            <legend>{t('expense.whenPay')}</legend>
             <div className="expense-choice-grid">
-              <label className={choice==='full'?'selected':''}><input type="radio" name="expense-payment-choice" value="full" checked={choice==='full'} onChange={()=>setChoice('full')}/><span className="expense-choice-icon"><Check size={18}/></span><strong>Paid Now</strong><small>পুরো টাকা দেওয়া হয়েছে</small></label>
-              <label className={choice==='partial'?'selected':''}><input type="radio" name="expense-payment-choice" value="partial" checked={choice==='partial'} onChange={()=>setChoice('partial')}/><span className="expense-choice-icon"><Wallet size={18}/></span><strong>Partial Payment</strong><small>কিছু টাকা বাকি থাকবে</small></label>
-              <label className={choice==='later'?'selected':''}><input type="radio" name="expense-payment-choice" value="later" checked={choice==='later'} onChange={()=>setChoice('later')}/><span className="expense-choice-icon"><Clock3 size={18}/></span><strong>Pay Later</strong><small>এখন কোনো টাকা নয়</small></label>
+              <label className={choice==='full'?'selected':''}><input type="radio" name="expense-payment-choice" value="full" checked={choice==='full'} onChange={()=>setChoice('full')}/><span className="expense-choice-icon"><Check size={18}/></span><strong>{t('expense.payNow')}</strong><small>{t('expense.fullDesc')}</small></label>
+              <label className={choice==='partial'?'selected':''}><input type="radio" name="expense-payment-choice" value="partial" checked={choice==='partial'} onChange={()=>setChoice('partial')}/><span className="expense-choice-icon"><Wallet size={18}/></span><strong>{t('expense.partialNow')}</strong><small>{t('expense.partialDesc')}</small></label>
+              <label className={choice==='later'?'selected':''}><input type="radio" name="expense-payment-choice" value="later" checked={choice==='later'} onChange={()=>setChoice('later')}/><span className="expense-choice-icon"><Clock3 size={18}/></span><strong>{t('expense.laterNow')}</strong><small>{t('expense.laterDesc')}</small></label>
             </div>
           </fieldset>
           {choice!=='later'&&<div className="expense-form-grid expense-payment-fields">
-            {choice==='partial'&&<MoneyField label="এখন কত টাকা দেওয়া হলো *" value={partial} onChange={setPartial} disabled={busy||!!pendingLabel}/>}
-            <label className="expense-field"><span>পেমেন্ট পদ্ধতি</span><select aria-label="নতুন খরচের পেমেন্ট পদ্ধতি" value={method} disabled={busy||!!pendingLabel} onChange={e=>setMethod(e.target.value as ExpensePaymentMethod)}>
-              {METHOD_OPTIONS.map(o=><option key={o.value} value={o.value}>{o.label}</option>)}
+            {choice==='partial'&&<MoneyField label={t('expense.partialAmount')+' *'} value={partial} onChange={setPartial} disabled={busy||!!pendingLabel}/>}
+            <label className="expense-field"><span>{t('expense.method')}</span><select aria-label={t('expense.methodNew')} value={method} disabled={busy||!!pendingLabel} onChange={e=>setMethod(e.target.value as ExpensePaymentMethod)}>
+              {METHOD_OPTIONS.map(o=><option key={o.value} value={o.value}>{t(o.value==='CASH'?'expense.cash':o.value==='MANUAL_MOBILE'?'expense.mobile':'expense.bank')}</option>)}
             </select></label>
-            <label className="expense-field"><span>পরিশোধের তারিখ</span><input aria-label="নতুন খরচের পরিশোধের তারিখ" type="date" value={paidOn} disabled={busy||!!pendingLabel} onChange={e=>setPaidOn(e.target.value)}/></label>
-            <label className="expense-field"><span>পেমেন্ট রেফারেন্স</span><input aria-label="পেমেন্ট রেফারেন্স" placeholder="ঐচ্ছিক" maxLength={160} value={reference} disabled={busy||!!pendingLabel} onChange={e=>setReference(e.target.value)}/></label>
-            {method!=='CASH'&&<p className="expense-manual-hint expense-span-two"><CircleAlert size={15}/> এটি ম্যানুয়াল রেকর্ড; ব্যাংক/মোবাইল লেনদেন নিশ্চিত করে না।</p>}
+            <label className="expense-field"><span>{t('expense.datePaid')}</span><input aria-label={t('expense.dateOfPayment')} type="date" value={paidOn} disabled={busy||!!pendingLabel} onChange={e=>setPaidOn(e.target.value)}/></label>
+            <label className="expense-field"><span>{t('expense.reference')}</span><input aria-label={t('expense.reference')} placeholder={t('expense.optional')} maxLength={160} value={reference} disabled={busy||!!pendingLabel} onChange={e=>setReference(e.target.value)}/></label>
+            {method!=='CASH'&&<p className="expense-manual-hint expense-span-two"><CircleAlert size={15}/> {t('expense.manualNote')}</p>}
           </div>}
-          <div className="expense-form-footer"><span><ShieldCheck size={16}/> একই অনুরোধে ডুপ্লিকেট খরচ রোধ করা হয়</span>
-            <div><button className="expense-outline" type="button" disabled={busy||!!pendingLabel} onClick={()=>setShowAdd(false)}>বাতিল</button>
-              <button className="expense-primary" type="submit" disabled={!canWrite||categoryChoices.length===0}><ReceiptText size={17}/>{busy?'সেভ হচ্ছে…':'খরচ সেভ করুন'}</button>
+          <div className="expense-form-footer"><span><ShieldCheck size={16}/> {t('expense.noDuplicate')}</span>
+            <div><button className="expense-outline" type="button" disabled={busy||!!pendingLabel} onClick={()=>setShowAdd(false)}>{t('common.cancel')}</button>
+              <button className="expense-primary" type="submit" disabled={!canWrite||categoryChoices.length===0}><ReceiptText size={17}/>{t(busy?'expense.saving':'expense.saveExpense')}</button>
             </div>
           </div>
-          {pendingLabel&&!busy&&<button className="expense-outline" type="button" onClick={()=>void pending.current?.run()}>একই অনুরোধ আবার পাঠান</button>}
+          {pendingLabel&&!busy&&<button className="expense-outline" type="button" onClick={()=>void pending.current?.run()}>{t('expense.retrySame')}</button>}
         </form>
       </section>
     </div>}
 
-    {detailLoading&&<div className="expense-drawer-backdrop"><div className="expense-drawer-loading" role="status"><LoaderCircle size={23}/> খরচের বিস্তারিত লোড হচ্ছে…</div></div>}
+    {detailLoading&&<div className="expense-drawer-backdrop"><div className="expense-drawer-loading" role="status"><LoaderCircle size={23}/> {t('expense.detailLoading')}</div></div>}
     {detail&&!showVoucher&&<div className="expense-drawer-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget&&!busy&&!pendingLabel)setDetail(null);}}>
       <aside className="expense-drawer" role="dialog" aria-modal="true" aria-labelledby="expense-detail-title" onKeyDown={e=>{if(e.key==='Escape'&&!busy&&!pendingLabel)setDetail(null);}}>
         <div className="expense-drawer-top"><div><span className="expense-overline">EXPENSE DETAILS</span><h2 id="expense-detail-title">{detail.expense.title}</h2><p>#{detail.expense.id.slice(0,8).toUpperCase()} · {dayLabel(detail.expense.spentOn)}</p></div>
-          <button type="button" autoFocus className="expense-close" aria-label="বিস্তারিত বন্ধ করুন" disabled={busy||!!pendingLabel} onClick={()=>setDetail(null)}><X size={20}/></button>
+          <button type="button" autoFocus className="expense-close" aria-label={t('expense.closeDetail')} disabled={busy||!!pendingLabel} onClick={()=>setDetail(null)}><X size={20}/></button>
         </div>
         <div className="expense-drawer-body">
           <div className="expense-detail-state"><StatusPill expense={detail.expense}/><span>{detail.expense.categoryName}</span></div>
-          <div className="expense-detail-total"><span>মোট খরচ</span><strong>{formatBDT(detail.expense.amountMinor)}</strong>
-            <div><span>পরিশোধ <b>{formatBDT(detail.expense.paidMinor)}</b></span><span>বকেয়া <b>{formatBDT(detail.expense.dueMinor)}</b></span></div>
+          <div className="expense-detail-total"><span>{t('expense.amount')}</span><strong>{formatBDT(detail.expense.amountMinor)}</strong>
+            <div><span>{t('expense.paidShort')} <b>{formatBDT(detail.expense.paidMinor)}</b></span><span>{t('expense.dueShort')} <b>{formatBDT(detail.expense.dueMinor)}</b></span></div>
           </div>
           <div className="expense-detail-actions">
-            <button type="button" disabled={!canWrite||detail.expense.status==='VOIDED'||detail.expense.dueMinor<=0} onClick={()=>selectAction('pay')}><Wallet size={16}/> বকেয়া পরিশোধ</button>
-            <button type="button" disabled={!canWrite||detail.expense.status==='VOIDED'} onClick={()=>selectAction('correct')}><FilePenLine size={16}/> সংশোধন</button>
-            <button type="button" onClick={()=>setShowVoucher(true)}><Printer size={16}/> ভাউচার</button>
+            <button type="button" disabled={!canWrite||detail.expense.status==='VOIDED'||detail.expense.dueMinor<=0} onClick={()=>selectAction('pay')}><Wallet size={16}/> {t('expense.payDue')}</button>
+            <button type="button" disabled={!canWrite||detail.expense.status==='VOIDED'} onClick={()=>selectAction('correct')}><FilePenLine size={16}/> {t('expense.correct')}</button>
+            <button type="button" onClick={()=>setShowVoucher(true)}><Printer size={16}/> {t('expense.voucher')}</button>
           </div>
-          {detailAction==='pay'&&<form className="expense-detail-form" onSubmit={submitPayment}><h3>বকেয়া পরিশোধ</h3>
-            <MoneyField label="পরিশোধের পরিমাণ" value={dueAmount} disabled={busy||!!pendingLabel} onChange={setDueAmount}/>
-            <label className="expense-field"><span>পদ্ধতি</span><select aria-label="বকেয়া পেমেন্ট পদ্ধতি" value={dueMethod} disabled={busy||!!pendingLabel} onChange={e=>setDueMethod(e.target.value as ExpensePaymentMethod)}>{METHOD_OPTIONS.map(o=><option key={o.value} value={o.value}>{o.label}</option>)}</select></label>
-            <label className="expense-field"><span>পরিশোধের তারিখ</span><input aria-label="বকেয়া পরিশোধের তারিখ" type="date" value={dueDate} disabled={busy||!!pendingLabel} onChange={e=>setDueDate(e.target.value)}/></label>
-            <label className="expense-field"><span>রেফারেন্স</span><input aria-label="বকেয়া পেমেন্ট রেফারেন্স" maxLength={160} value={dueReference} disabled={busy||!!pendingLabel} onChange={e=>setDueReference(e.target.value)}/></label>
-            {dueMethod!=='CASH'&&<small>ম্যানুয়াল রেকর্ড; অর্থপ্রাপ্তি স্বয়ংক্রিয়ভাবে যাচাই করা হয় না।</small>}
-            <div className="expense-detail-form-buttons"><button type="button" onClick={()=>setDetailAction(null)} disabled={busy||!!pendingLabel}>বাদ দিন</button><button type="submit" className="expense-primary" disabled={!canWrite}>পেমেন্ট সেভ করুন</button></div>
+          {detailAction==='pay'&&<form className="expense-detail-form" onSubmit={submitPayment}><h3>{t('expense.payDue')}</h3>
+            <MoneyField label={t('expense.payAmount')} value={dueAmount} disabled={busy||!!pendingLabel} onChange={setDueAmount}/>
+            <label className="expense-field"><span>{t('voucher.method')}</span><select aria-label={t('expense.correctPayment')} value={dueMethod} disabled={busy||!!pendingLabel} onChange={e=>setDueMethod(e.target.value as ExpensePaymentMethod)}>{METHOD_OPTIONS.map(o=><option key={o.value} value={o.value}>{t(o.value==='CASH'?'expense.cash':o.value==='MANUAL_MOBILE'?'expense.mobile':'expense.bank')}</option>)}</select></label>
+            <label className="expense-field"><span>{t('expense.datePaid')}</span><input aria-label={t('expense.correctPaymentDate')} type="date" value={dueDate} disabled={busy||!!pendingLabel} onChange={e=>setDueDate(e.target.value)}/></label>
+            <label className="expense-field"><span>{t('voucher.reference')}</span><input aria-label={t('expense.correctReference')} maxLength={160} value={dueReference} disabled={busy||!!pendingLabel} onChange={e=>setDueReference(e.target.value)}/></label>
+            {dueMethod!=='CASH'&&<small>{t('expense.noAutoVerify')}</small>}
+            <div className="expense-detail-form-buttons"><button type="button" onClick={()=>setDetailAction(null)} disabled={busy||!!pendingLabel}>{t('expense.dismiss')}</button><button type="submit" className="expense-primary" disabled={!canWrite}>{t('expense.savePayment')}</button></div>
           </form>}
-          {detailAction==='correct'&&<form className="expense-detail-form" onSubmit={submitCorrection}><h3>তথ্য সংশোধন</h3>
-            <p>টাকার পরিমাণ, খরচের তারিখ ও আগের পেমেন্ট পরিবর্তন করা যাবে না।</p>
-            <label className="expense-field"><span>খরচের নাম</span><input aria-label="সংশোধিত খরচের নাম" maxLength={160} value={editTitle} disabled={busy||!!pendingLabel} onChange={e=>setEditTitle(e.target.value)}/></label>
-            <label className="expense-field"><span>ক্যাটাগরি</span><select aria-label="সংশোধিত ক্যাটাগরি" value={editCategory} disabled={busy||!!pendingLabel} onChange={e=>setEditCategory(e.target.value)}>{categories.filter(c=>c.active||c.id===detail.expense.categoryId).map(c=><option value={c.id} key={c.id}>{c.name}</option>)}</select></label>
-            <label className="expense-field"><span>প্রাপক</span><input aria-label="সংশোধিত প্রাপক" maxLength={160} value={editPayee} disabled={busy||!!pendingLabel} onChange={e=>setEditPayee(e.target.value)}/></label>
-            <label className="expense-field"><span>নোট</span><textarea aria-label="সংশোধিত নোট" maxLength={500} value={editNote} disabled={busy||!!pendingLabel} onChange={e=>setEditNote(e.target.value)}/></label>
-            <label className="expense-field"><span>সংশোধনের কারণ (কমপক্ষে ৮ অক্ষর)</span><textarea required minLength={8} maxLength={300} aria-label="সংশোধনের কারণ" value={reason} disabled={busy||!!pendingLabel} onChange={e=>setReason(e.target.value)}/></label>
-            <div className="expense-detail-form-buttons"><button type="button" onClick={()=>setDetailAction(null)} disabled={busy||!!pendingLabel}>বাদ দিন</button><button className="expense-primary" type="submit" disabled={!canWrite}>সংশোধন সেভ</button></div>
+          {detailAction==='correct'&&<form className="expense-detail-form" onSubmit={submitCorrection}><h3>{t('expense.correction')}</h3>
+            <p>{t('expense.noFinancialEdit')}</p>
+            <label className="expense-field"><span>{t('expense.expenseName')}</span><input aria-label={t('expense.correctedName')} maxLength={160} value={editTitle} disabled={busy||!!pendingLabel} onChange={e=>setEditTitle(e.target.value)}/></label>
+            <label className="expense-field"><span>{t('expense.category')}</span><select aria-label={t('expense.correctedCategory')} value={editCategory} disabled={busy||!!pendingLabel} onChange={e=>setEditCategory(e.target.value)}>{categories.filter(c=>c.active||c.id===detail.expense.categoryId).map(c=><option value={c.id} key={c.id}>{c.name}</option>)}</select></label>
+            <label className="expense-field"><span>{t('expense.payeeShort')}</span><input aria-label={t('expense.correctedPayee')} maxLength={160} value={editPayee} disabled={busy||!!pendingLabel} onChange={e=>setEditPayee(e.target.value)}/></label>
+            <label className="expense-field"><span>{t('expense.note')}</span><textarea aria-label={t('expense.correctedNote')} maxLength={500} value={editNote} disabled={busy||!!pendingLabel} onChange={e=>setEditNote(e.target.value)}/></label>
+            <label className="expense-field"><span>{t('expense.correctionReason')}</span><textarea required minLength={8} maxLength={300} aria-label={t('expense.correctionReasonShort')} value={reason} disabled={busy||!!pendingLabel} onChange={e=>setReason(e.target.value)}/></label>
+            <div className="expense-detail-form-buttons"><button type="button" onClick={()=>setDetailAction(null)} disabled={busy||!!pendingLabel}>{t('expense.dismiss')}</button><button className="expense-primary" type="submit" disabled={!canWrite}>{t('expense.saveCorrection')}</button></div>
           </form>}
-          <section className="expense-detail-section"><h3>খরচের তথ্য</h3><dl>
-            <div><dt>প্রাপক</dt><dd>{detail.expense.paidTo||'—'}</dd></div>
-            <div><dt>নোট</dt><dd>{detail.expense.note||'—'}</dd></div>
-            <div><dt>রেকর্ড করেছেন</dt><dd>{detail.expense.createdByName}</dd></div>
+          <section className="expense-detail-section"><h3>{t('expense.details')}</h3><dl>
+            <div><dt>{t('expense.payeeShort')}</dt><dd>{detail.expense.paidTo||'—'}</dd></div>
+            <div><dt>{t('expense.note')}</dt><dd>{detail.expense.note||'—'}</dd></div>
+            <div><dt>{t('expense.createdBy')}</dt><dd>{detail.expense.createdByName}</dd></div>
           </dl></section>
-          <section className="expense-detail-section"><h3>পেমেন্ট ইতিহাস <span>{detail.payments.length}</span></h3>
-            {detail.payments.length?detail.payments.map(p=><div className="expense-payment-row" key={p.id}><span className="expense-payment-icon"><Check size={17}/></span><div><strong>{PAYMENT_NAMES[p.method]}</strong><small>{dayLabel(p.paidOn)} · {p.recordedByName}</small>{p.reference&&<small>রেফারেন্স: {p.reference}</small>}</div><b>{formatBDT(p.amountMinor)}</b></div>):<p className="expense-empty-inline">এখনও কোনো পেমেন্ট হয়নি।</p>}
+          <section className="expense-detail-section"><h3>{t('expense.paymentHistory')} <span>{detail.payments.length}</span></h3>
+            {detail.payments.length?detail.payments.map(p=><div className="expense-payment-row" key={p.id}><span className="expense-payment-icon"><Check size={17}/></span><div><strong>{t(p.method==='CASH'?'expense.payMethodCash':p.method==='MANUAL_MOBILE'?'expense.payMethodMobile':'expense.payMethodBank')}</strong><small>{dayLabel(p.paidOn)} · {p.recordedByName}</small>{p.reference&&<small>{t('voucher.reference')}: {p.reference}</small>}</div><b>{formatBDT(p.amountMinor)}</b></div>):<p className="expense-empty-inline">{t('expense.noPayment')}</p>}
           </section>
-          <section className="expense-detail-section"><h3>অডিট ইতিহাস <span>{detail.audit.length}</span></h3>
-            {detail.audit.map(item=><div className="expense-audit-item" key={item.id}><MoreHorizontal size={16}/><div><strong>{item.action}</strong><small>{new Date(item.createdAt).toLocaleString('bn-BD',{timeZone:'Asia/Dhaka'})}</small>{item.reason&&<p>{item.reason}</p>}</div></div>)}
-            {!detail.audit.length&&<p className="expense-empty-inline">অডিট রেকর্ড নেই।</p>}
+          <section className="expense-detail-section"><h3>{t('expense.auditHistory')} <span>{detail.audit.length}</span></h3>
+            {detail.audit.map(item=><div className="expense-audit-item" key={item.id}><MoreHorizontal size={16}/><div><strong>{item.action}</strong><small>{new Date(item.createdAt).toLocaleString(language==='bn'?'bn-BD':'en-BD',{timeZone:'Asia/Dhaka'})}</small>{item.reason&&<p>{item.reason}</p>}</div></div>)}
+            {!detail.audit.length&&<p className="expense-empty-inline">{t('expense.noAudit')}</p>}
           </section>
           {detail.expense.status==='ACTIVE'&&detail.expense.paidMinor===0&&<>
-            <button className="expense-void-trigger" type="button" disabled={!canWrite} onClick={()=>selectAction('void')}><Trash2 size={16}/> এই অপরিশোধিত খরচ বাতিল করুন</button>
+            <button className="expense-void-trigger" type="button" disabled={!canWrite} onClick={()=>selectAction('void')}><Trash2 size={16}/> {t('expense.cancelExpense')}</button>
             {detailAction==='void'&&<form className="expense-detail-form expense-void-form" onSubmit={submitVoid}>
-              <p>শুধু সম্পূর্ণ অপরিশোধিত খরচ বাতিল করা যায়। এটি টাকা ফেরতের রেকর্ড নয়।</p>
-              <label className="expense-field"><span>বাতিলের কারণ (কমপক্ষে ৮ অক্ষর)</span><textarea aria-label="বাতিলের কারণ" required minLength={8} maxLength={300} disabled={busy||!!pendingLabel} value={reason} onChange={e=>setReason(e.target.value)}/></label>
-              <div className="expense-detail-form-buttons"><button type="button" onClick={()=>setDetailAction(null)} disabled={busy||!!pendingLabel}>বাদ দিন</button><button type="submit" disabled={!canWrite}>খরচ বাতিল নিশ্চিত করুন</button></div>
+              <p>{t('expense.cancelNote')}</p>
+              <label className="expense-field"><span>{t('expense.voidReason')}</span><textarea aria-label={t('expense.voidReasonShort')} required minLength={8} maxLength={300} disabled={busy||!!pendingLabel} value={reason} onChange={e=>setReason(e.target.value)}/></label>
+              <div className="expense-detail-form-buttons"><button type="button" onClick={()=>setDetailAction(null)} disabled={busy||!!pendingLabel}>{t('expense.dismiss')}</button><button type="submit" disabled={!canWrite}>{t('expense.confirmVoid')}</button></div>
             </form>}
           </>}
-          {pendingLabel&&!busy&&<button type="button" className="expense-outline" onClick={()=>void pending.current?.run()}>একই অনুরোধ আবার পাঠান</button>}
+          {pendingLabel&&!busy&&<button type="button" className="expense-outline" onClick={()=>void pending.current?.run()}>{t('expense.retrySame')}</button>}
         </div>
       </aside>
     </div>}
@@ -525,18 +528,19 @@ export function ExpenseManagement({shopId,active,shopName}:ExpenseManagementProp
 }
 
 function ExpenseRows({rows,loading,onOpen}:{rows:ExpenseDto[];loading:boolean;onOpen:(id:string)=>void}){
+  const {t}=useLanguage();
   return <div className="expense-table-scroller">
-    <table className="expense-table"><thead><tr><th>খরচের বিবরণ</th><th>তারিখ</th><th>মোট খরচ</th><th>পরিশোধ</th><th>বকেয়া</th><th>অবস্থা</th><th aria-label="বিস্তারিত"/></tr></thead>
+    <table className="expense-table"><thead><tr><th>{t("expense.description")}</th><th>{t("app.date")}</th><th>{t("expense.amount")}</th><th>{t("expense.paidShort")}</th><th>{t("expense.dueShort")}</th><th>{t("app.status")}</th><th aria-label={t("expense.detailsLabel")}/></tr></thead>
       <tbody>{rows.map(row=><tr key={row.id}>
-        <td data-label="খরচ"><strong>{row.title}</strong><small>{row.categoryName}{row.paidTo?' · '+row.paidTo:''}</small></td>
-        <td data-label="তারিখ">{dayLabel(row.spentOn)}</td>
-        <td data-label="মোট খরচ" className="expense-amount">{formatBDT(row.amountMinor)}</td>
-        <td data-label="পরিশোধ" className="expense-amount">{formatBDT(row.paidMinor)}</td>
-        <td data-label="বকেয়া" className="expense-amount">{formatBDT(row.dueMinor)}</td>
-        <td data-label="অবস্থা"><StatusPill expense={row}/></td>
-        <td className="expense-row-action"><button type="button" aria-label={row.title+' বিস্তারিত দেখুন'} onClick={()=>onOpen(row.id)}><ChevronRight size={19}/></button></td>
+        <td data-label={t('expense.description')}><strong>{row.title}</strong><small>{row.categoryName}{row.paidTo?' · '+row.paidTo:''}</small></td>
+        <td data-label={t('app.date')}>{dayLabel(row.spentOn)}</td>
+        <td data-label={t('expense.amount')} className="expense-amount">{formatBDT(row.amountMinor)}</td>
+        <td data-label={t('expense.paidShort')} className="expense-amount">{formatBDT(row.paidMinor)}</td>
+        <td data-label={t('expense.dueShort')} className="expense-amount">{formatBDT(row.dueMinor)}</td>
+        <td data-label={t('app.status')}><StatusPill expense={row}/></td>
+        <td className="expense-row-action"><button type="button" aria-label={row.title+' '+t('expense.openDetail')} onClick={()=>onOpen(row.id)}><ChevronRight size={19}/></button></td>
       </tr>)}
-        {!rows.length&&<tr><td colSpan={7}><div className="expense-table-empty">{loading?<><LoaderCircle size={22}/> খরচের তালিকা লোড হচ্ছে…</>:<><ReceiptText size={25}/><strong>এখানে কোনো খরচ নেই</strong><span>নতুন খরচ যোগ করুন অথবা ফিল্টার পরিবর্তন করুন।</span></>}</div></td></tr>}
+        {!rows.length&&<tr><td colSpan={7}><div className="expense-table-empty">{loading?<><LoaderCircle size={22}/> {t('expense.noExpensesLoading')}</>:<><ReceiptText size={25}/><strong>{t('expense.empty')}</strong><span>{t('expense.emptyHelp')}</span></>}</div></td></tr>}
       </tbody>
     </table>
   </div>;

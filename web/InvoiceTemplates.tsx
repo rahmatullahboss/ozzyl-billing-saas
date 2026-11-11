@@ -1,4 +1,5 @@
 import React from 'react';
+import {useLanguage,translate,type AppLanguage} from './i18n.js';
 import {Check, FileText, Palette} from 'lucide-react';
 import {formatBDT} from '../src/money.js';
 import {formatSaleQuantity,UNIT_LABEL,type UnitCode} from '../shared/quantity-units.js';
@@ -50,48 +51,52 @@ const paperClass=(paper:PrintPaper,template:ReceiptTemplate)=>{
  const id=resolvedTemplateForPaper(paper,template);
  return 'template-'+id+' template-'+familyFor(id)+' paper-'+paper.toLowerCase();
 };
-const paidType=(s:string)=>s==='CASH'?'নগদ':s==='MANUAL_MOBILE'?'মোবাইল ব্যাংকিং':s==='BANK'?'ব্যাংক':s;
-const dateText=(value:string)=>new Date(value).toLocaleString('bn-BD',{timeZone:'Asia/Dhaka',day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit'});
+const paidType=(s:string,language:AppLanguage)=>s==='CASH'?translate('orders.cash',language):s==='MANUAL_MOBILE'?translate('orders.mobileBank',language):s==='BANK'||s==='MANUAL_BANK'?translate('orders.bank',language):s;
+const dateText=(value:string,language:AppLanguage)=>new Date(value).toLocaleString(language==='bn'?'bn-BD':'en-BD',{timeZone:'Asia/Dhaka',day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit'});
 const amountPaid=(bill:PrintableInvoice)=>Number(bill.payments.reduce((sum,p)=>sum+BigInt(p.amountMinor),0n));
 const receiptDue=(bill:PrintableInvoice)=>bill.dueMinor??Math.max(0,bill.totalMinor-amountPaid(bill));
 const receiptRefunds=(bill:PrintableInvoice)=>bill.refunds??(bill.refund?[{id:'legacy',...bill.refund}]:[]);
 function RefundEvidence({bill}:{bill:PrintableInvoice}){
+  const {t,language}=useLanguage();
   const refunds=receiptRefunds(bill);
   if(!refunds.length && !(bill.creditAdjustedMinor??0))return null;
   return <div className="receipt-refund-evidence">
-    {(bill.creditAdjustedMinor??0)>0&&<><strong>ক্রেডিট সমন্বয় (নগদ নয়): {formatBDT(bill.creditAdjustedMinor!)}</strong>
-      {(bill.creditEvents??[]).map((e,i)=><small key={i}>{dateText(e.recordedAt)} · {formatBDT(e.amountMinor)}{e.reason?' · '+e.reason:''}</small>)}</>}
-    {refunds.length>0&&<><strong>রিফান্ডের মোট রেকর্ড: {formatBDT(bill.refundRecordedMinor??refunds.reduce((n,e)=>n+e.amountMinor,0))}</strong>
-      {refunds.map(r=><small key={r.id}>{dateText(r.recordedAt)} · {paidType(r.method)} · {formatBDT(r.amountMinor)} · {r.reason}</small>)}
-      <small>শুধু রেকর্ড; ব্যাংক বা মোবাইল পেমেন্ট স্বয়ংক্রিয়ভাবে ফেরত যায়নি।</small></>}
+    {(bill.creditAdjustedMinor??0)>0&&<><strong>{t('receipt.creditEvidence')}: {formatBDT(bill.creditAdjustedMinor!)}</strong>
+      {(bill.creditEvents??[]).map((e,i)=><small key={i}>{dateText(e.recordedAt,language)} · {formatBDT(e.amountMinor)}{e.reason?' · '+e.reason:''}</small>)}</>}
+    {refunds.length>0&&<><strong>{t('receipt.refundEvidence')}: {formatBDT(bill.refundRecordedMinor??refunds.reduce((n,e)=>n+e.amountMinor,0))}</strong>
+      {refunds.map(r=><small key={r.id}>{dateText(r.recordedAt,language)} · {paidType(r.method,language)} · {formatBDT(r.amountMinor)} · {r.reason}</small>)}
+      <small>{t('receipt.refundNotice')}</small></>}
   </div>;
 }
-const invoiceStatus=(bill:PrintableInvoice)=>{
-  if(bill.status==='VOIDED')return 'বাতিল';
-  if(bill.status==='REFUNDED')return 'রিফান্ডকৃত';
-  return receiptDue(bill)===0?'পরিশোধিত':bill.trackedOrder?'বাকি আছে':'নথিভুক্ত';
+const invoiceStatus=(bill:PrintableInvoice,language:AppLanguage)=>{
+  if(bill.status==='VOIDED')return translate('receipt.statusVoided',language);
+  if(bill.status==='REFUNDED')return translate('receipt.statusRefunded',language);
+  return translate(receiptDue(bill)===0?'receipt.statusPaid':bill.trackedOrder?'receipt.statusDue':'receipt.statusRecorded',language);
 };
 function BrandIdentity({bill}:{bill:PrintableInvoice}){
+  const {t,language}=useLanguage();
   return <div className="invoice-brand-identity">
-    {bill.storeLogoDataUrl?<img className="receipt-logo" src={bill.storeLogoDataUrl} alt="দোকানের লোগো"/>:
+    {bill.storeLogoDataUrl?<img className="receipt-logo" src={bill.storeLogoDataUrl} alt={t('settings.invoiceDesign')}/>:
       <div className="invoice-brand-mark" aria-hidden="true">{bill.storeName.trim().charAt(0)||'O'}</div>}
     <div className="invoice-brand-copy">
       <strong>{bill.storeName}</strong>
       {bill.storeAddress&&<p>{bill.storeAddress}</p>}
-      {bill.storePhone&&<small>ফোন: {bill.storePhone}</small>}
+      {bill.storePhone&&<small>{t('receipt.phone')}: {bill.storePhone}</small>}
     </div>
   </div>;
 }
 function CustomerInvoiceInfo({bill}:{bill:PrintableInvoice}){
+  const {t,language}=useLanguage();
   if(!bill.customerName&&!bill.customerPhone)return null;
-  return <div className="invoice-customer-info"><span>গ্রাহক: <strong>{bill.customerName}</strong></span>
-    <span>মোবাইল: {bill.customerPhone}</span>{bill.customerAddress&&<span>ঠিকানা: {bill.customerAddress}</span>}</div>;
+  return <div className="invoice-customer-info"><span>{t('receipt.customer')}: <strong>{bill.customerName}</strong></span>
+    <span>{t('receipt.mobile')}: {bill.customerPhone}</span>{bill.customerAddress&&<span>{t('receipt.address')}: {bill.customerAddress}</span>}</div>;
 }
 function ItemLines({bill}:{bill:PrintableInvoice}){
-  return <div className="invoice-items" role="table" aria-label="বিক্রির পণ্য ও সেবার বিবরণ">
+  const {t,language}=useLanguage();
+  return <div className="invoice-items" role="table" aria-label={t('receipt.itemsDetail')}>
     <div className="r-th" role="row">
-      <span role="columnheader">পণ্য / সেবা</span><span role="columnheader">পরিমাণ</span>
-      <span role="columnheader">একক দর</span><span role="columnheader">মোট</span>
+      <span role="columnheader">{t('bill.productService')}</span><span role="columnheader">{t('bill.quantity')}</span>
+      <span role="columnheader">{t('receipt.unitPrice')}</span><span role="columnheader">{t('bill.total')}</span>
     </div>
     {bill.lines.map((line,i)=><div className="r-line" role="row" key={i}>
       <span role="cell"><strong><small className="invoice-line-index">{String(i+1).padStart(2,'0')}</small>{line.description}</strong></span>
@@ -101,25 +106,26 @@ function ItemLines({bill}:{bill:PrintableInvoice}){
   </div>;
 }
 function ThermalInvoice({bill,template,paper}:{bill:PrintableInvoice;template:ReceiptTemplate;paper:PrintPaper}){
+  const {t,language}=useLanguage();
   const paid=amountPaid(bill);
   const outstanding=receiptDue(bill);
   const resolved=resolvedTemplateForPaper(paper,template);
   const compact=paper==='POS58';
-  return <article className={'receipt-paper invoice-paper '+paperClass(paper,template)+' invoice-thermal thermal-redesign'} aria-label="থার্মাল বিক্রির রসিদ">
-    <div className="receipt-band"><span>{resolved.endsWith('modern')?'POS / RECEIPT':'SALES RECEIPT'}</span><span>#{bill.number}</span></div>
+  return <article className={'receipt-paper invoice-paper '+paperClass(paper,template)+' invoice-thermal thermal-redesign'} aria-label={t('receipt.receipt')}>
+    <div className="receipt-band"><span>{resolved.endsWith('modern')?'POS / RECEIPT':t('receipt.saleReceipt')}</span><span>#{bill.number}</span></div>
     <header className="r-header">
-      {bill.storeLogoDataUrl&&<img className="receipt-logo" src={bill.storeLogoDataUrl} alt="দোকানের লোগো"/>}
+      {bill.storeLogoDataUrl&&<img className="receipt-logo" src={bill.storeLogoDataUrl} alt={t('settings.invoiceDesign')}/>}
       <strong>{bill.storeName}</strong>
       {bill.storeAddress&&<p>{bill.storeAddress}</p>}
-      {bill.storePhone&&<small>ফোন: {bill.storePhone}</small>}
+      {bill.storePhone&&<small>{t('receipt.phone')}: {bill.storePhone}</small>}
     </header>
-    <div className="r-meta"><span><small>বিল নম্বর</small><b>#{bill.number}</b></span>
-      <span><small>তারিখ ও সময়</small><b>{dateText(bill.issuedAt)}</b></span></div>
+    <div className="r-meta"><span><small>{t('receipt.billNo')}</small><b>#{bill.number}</b></span>
+      <span><small>{t('receipt.issueDate')}</small><b>{dateText(bill.issuedAt,language)}</b></span></div>
     <CustomerInvoiceInfo bill={bill}/>
-    <div className="invoice-items thermal-items" role="table" aria-label="বিক্রির পণ্য ও সেবার বিবরণ">
+    <div className="invoice-items thermal-items" role="table" aria-label={t('receipt.itemsDetail')}>
       <div className="r-th" role="row">
-        <span role="columnheader">পণ্য / সেবা</span>
-        <span role="columnheader">মোট (৳)</span>
+        <span role="columnheader">{t('bill.productService')}</span>
+        <span role="columnheader">{t('bill.total')} (৳)</span>
       </div>
       {bill.lines.map((line,i)=><div className="r-line thermal-line" role="row" key={i}>
         <div className="thermal-line-main">
@@ -134,83 +140,85 @@ function ThermalInvoice({bill,template,paper}:{bill:PrintableInvoice;template:Re
         </div>
       </div>)}
     </div>
-    <section className="receipt-summary thermal-summary" aria-label="মোট ও পরিশোধের বিবরণ">
-      {!!bill.discountMinor&&<><div className="r-pay"><span>মূল মূল্য</span><strong>{formatBDT((bill.subtotalMinor??bill.totalMinor-(bill.taxMinor??0))+(bill.discountMinor??0))}</strong></div><div className="r-pay receipt-discount"><span>ডিসকাউন্ট{bill.discountMode==='PERCENT'?' ('+((bill.discountRateBps??0)/100).toFixed(2)+'%)':''}</span><strong>−{formatBDT(bill.discountMinor)}</strong></div></>}
-        {!!bill.taxMinor&&<div className="r-pay"><span>কর ({((bill.taxRateBps??0)/100).toFixed(2)}%)</span><strong>{formatBDT(bill.taxMinor)}</strong></div>}
-      <div className="r-total"><span>সর্বমোট</span><strong>{formatBDT(bill.totalMinor)}</strong></div>
-      {bill.payments.map((payment,i)=><div className="r-pay" key={i}><span>{paidType(payment.method)}</span><strong>{formatBDT(payment.amountMinor)}</strong></div>)}
-      <div className="r-pay thermal-paid"><span>মূল আদায়</span><strong>{formatBDT(paid)}</strong></div>
-      {(bill.creditAdjustedMinor??0)>0&&<div className="r-pay"><span>নগদ নয়, ক্রেডিট সমন্বয়</span><strong>{formatBDT(bill.creditAdjustedMinor!)}</strong></div>}
-      {(bill.refundRecordedMinor??0)>0&&<div className="r-pay"><span>রিফান্ডের রেকর্ড</span><strong>{formatBDT(bill.refundRecordedMinor!)}</strong></div>}
-      {(bill.creditAdjustedMinor??0)>0&&<div className="r-pay"><span>সমন্বিত বিল</span><strong>{formatBDT(bill.adjustedTotalMinor??bill.totalMinor)}</strong></div>}
-      {(bill.creditAdjustedMinor??0)>0&&<div className="r-pay"><span>রিফান্ড-পরবর্তী আদায়</span><strong>{formatBDT(bill.netReceivedMinor??paid)}</strong></div>}
+    <section className="receipt-summary thermal-summary" aria-label={t('receipt.paymentDetails')}>
+      {!!bill.discountMinor&&<><div className="r-pay"><span>{t('receipt.subtotal')}</span><strong>{formatBDT((bill.subtotalMinor??bill.totalMinor-(bill.taxMinor??0))+(bill.discountMinor??0))}</strong></div><div className="r-pay receipt-discount"><span>{t('bill.discount')}{bill.discountMode==='PERCENT'?' ('+((bill.discountRateBps??0)/100).toFixed(2)+'%)':''}</span><strong>−{formatBDT(bill.discountMinor)}</strong></div></>}
+        {!!bill.taxMinor&&<div className="r-pay"><span>{t('receipt.tax')} ({((bill.taxRateBps??0)/100).toFixed(2)}%)</span><strong>{formatBDT(bill.taxMinor)}</strong></div>}
+      <div className="r-total"><span>{t('receipt.total')}</span><strong>{formatBDT(bill.totalMinor)}</strong></div>
+      {bill.payments.map((payment,i)=><div className="r-pay" key={i}><span>{paidType(payment.method,language)}</span><strong>{formatBDT(payment.amountMinor)}</strong></div>)}
+      <div className="r-pay thermal-paid"><span>{t('receipt.originalPaid')}</span><strong>{formatBDT(paid)}</strong></div>
+      {(bill.creditAdjustedMinor??0)>0&&<div className="r-pay"><span>{t('receipt.nonCash')}</span><strong>{formatBDT(bill.creditAdjustedMinor!)}</strong></div>}
+      {(bill.refundRecordedMinor??0)>0&&<div className="r-pay"><span>{t('receipt.refunds')}</span><strong>{formatBDT(bill.refundRecordedMinor!)}</strong></div>}
+      {(bill.creditAdjustedMinor??0)>0&&<div className="r-pay"><span>{t('receipt.adjusted')}</span><strong>{formatBDT(bill.adjustedTotalMinor??bill.totalMinor)}</strong></div>}
+      {(bill.creditAdjustedMinor??0)>0&&<div className="r-pay"><span>{t('receipt.netReceived')}</span><strong>{formatBDT(bill.netReceivedMinor??paid)}</strong></div>}
       {bill.trackedOrder
-        ? <div className="r-pay thermal-due"><span>বাকি টাকা</span><strong>{formatBDT(outstanding)}</strong></div>
-        : outstanding>0&&<div className="r-pay thermal-due"><span>বাকি টাকা</span><strong>{formatBDT(outstanding)}</strong></div>}
-      {bill.trackedOrder&&bill.status==='POSTED'&&bill.deliveryStage!=='FULFILLED'&&<div className="r-pay"><span>পণ্য ডেলিভারি</span><strong>এখনও বাকি</strong></div>}
+        ? <div className="r-pay thermal-due"><span>{t('receipt.balance')}</span><strong>{formatBDT(outstanding)}</strong></div>
+        : outstanding>0&&<div className="r-pay thermal-due"><span>{t('receipt.balance')}</span><strong>{formatBDT(outstanding)}</strong></div>}
+      {bill.trackedOrder&&bill.status==='POSTED'&&bill.deliveryStage!=='FULFILLED'&&<div className="r-pay"><span>{t('receipt.delivery')}</span><strong>{t('receipt.deliveryPending')}</strong></div>}
     </section>
     <RefundEvidence bill={bill}/>
-    {bill.status==='VOIDED'&&<div className="voidstamp">বাতিল</div>}
-    <footer className="r-footer"><span>{bill.footer||'ধন্যবাদ, আবার আসবেন।'}</span>
+    {bill.status==='VOIDED'&&<div className="voidstamp">{t('receipt.statusVoided')}</div>}
+    <footer className="r-footer"><span>{bill.footer||t('receipt.thanks')}</span>
       <small>{compact?'OZZYL BILLING':'Powered by Ozzyl Billing'}</small></footer>
   </article>;
 }
 export function InvoicePaper({bill,template,paper}:{bill:PrintableInvoice;template:ReceiptTemplate;paper:PrintPaper}){
+  const {t,language,number}=useLanguage();
   if(paper==='POS58'||paper==='POS80')return <ThermalInvoice bill={bill} template={template} paper={paper}/>;
   const paid=amountPaid(bill);
   return <article className={'receipt-paper invoice-paper invoice-premium '+paperClass(paper,template)}
-    aria-label={(PRINT_TEMPLATES.find(x=>x.id===resolvedTemplateForPaper(paper,template))?.name||'Sales')+' ইনভয়েস'}>
-    <div className="receipt-band"><span>SALES DOCUMENT <span className="invoice-band-dot">/</span> OZZYL BILLING</span>
-      <span className={'invoice-status '+(bill.status==='VOIDED'?'invoice-status-void':bill.status==='REFUNDED'?'refunded':'')}>{invoiceStatus(bill)}</span></div>
+    aria-label={(PRINT_TEMPLATES.find(x=>x.id===resolvedTemplateForPaper(paper,template))?.name||'Sales')+' '+t('receipt.invoice')}>
+    <div className="receipt-band"><span>{t('receipt.salesDocument')} <span className="invoice-band-dot">/</span> OZZYL BILLING</span>
+      <span className={'invoice-status '+(bill.status==='VOIDED'?'invoice-status-void':bill.status==='REFUNDED'?'refunded':'')}>{invoiceStatus(bill,language)}</span></div>
     <div className="invoice-masthead">
       <header className="r-header"><BrandIdentity bill={bill}/></header>
-      <div className="invoice-document-title"><span>SALES INVOICE</span><strong>INVOICE</strong>
+      <div className="invoice-document-title"><span>{t('receipt.title')}</span><strong>{t('receipt.invoice')}</strong>
         <b>#{bill.number}</b></div>
     </div>
     <div className="r-meta">
-      <span><small>INVOICE NO. / বিল নম্বর</small><b>#{bill.number}</b></span>
-      <span><small>ISSUED ON / ইস্যুর সময়</small><b>{dateText(bill.issuedAt)}</b></span>
-      <span><small>PAYMENT STATUS / অবস্থা</small><b>{invoiceStatus(bill)}</b></span>
+      <span><small>{t('receipt.billNo')}</small><b>#{bill.number}</b></span>
+      <span><small>{t('receipt.issued')}</small><b>{dateText(bill.issuedAt,language)}</b></span>
+      <span><small>{t('receipt.paymentStatus')}</small><b>{invoiceStatus(bill,language)}</b></span>
     </div>
     <CustomerInvoiceInfo bill={bill}/>
-    <div className="invoice-section-title"><div><small>ITEMIZED STATEMENT</small><h3>পণ্য ও সেবার বিবরণ</h3></div>
-      <span>{bill.lines.length.toLocaleString('bn-BD')} টি আইটেম</span></div>
+    <div className="invoice-section-title"><div><small>{t('receipt.statement')}</small><h3>{t('receipt.itemsDetail')}</h3></div>
+      <span>{number(bill.lines.length)} {t('receipt.itemCount')}</span></div>
     <ItemLines bill={bill}/>
     <div className="invoice-settlement">
-      <section className="invoice-payment-panel" aria-label="পরিশোধের বিবরণ">
-        <small>PAYMENT DETAILS</small><h3>পরিশোধের তথ্য</h3>
+      <section className="invoice-payment-panel" aria-label={t('receipt.paymentDetails')}>
+        <small>{t('receipt.paymentDetails')}</small><h3>{t('receipt.paymentDetails')}</h3>
         {bill.payments.length?bill.payments.map((payment,i)=><div className="invoice-payment-row" key={i}>
-          <span>{paidType(payment.method)}</span><strong>{formatBDT(payment.amountMinor)}</strong></div>):
-          <p className="invoice-payment-unavailable">পেমেন্টের তথ্য নেই</p>}
+          <span>{paidType(payment.method,language)}</span><strong>{formatBDT(payment.amountMinor)}</strong></div>):
+          <p className="invoice-payment-unavailable">{t('receipt.noPayments')}</p>}
       </section>
-      <section className="receipt-summary" aria-label="বিলের সর্বমোট">
-        {!!bill.discountMinor&&<><div className="r-pay"><span>মূল মূল্য</span><strong>{formatBDT((bill.subtotalMinor??bill.totalMinor-(bill.taxMinor??0))+(bill.discountMinor??0))}</strong></div><div className="r-pay receipt-discount"><span>ডিসকাউন্ট{bill.discountMode==='PERCENT'?' ('+((bill.discountRateBps??0)/100).toFixed(2)+'%)':''}</span><strong>−{formatBDT(bill.discountMinor)}</strong></div></>}
-        {!!bill.taxMinor&&<div className="r-pay"><span>কর ({((bill.taxRateBps??0)/100).toFixed(2)}%)</span><strong>{formatBDT(bill.taxMinor)}</strong></div>}
-        <div className="r-total"><span>সর্বমোট <small>INVOICE TOTAL</small></span>
+      <section className="receipt-summary" aria-label={t('receipt.total')}>
+        {!!bill.discountMinor&&<><div className="r-pay"><span>{t('receipt.subtotal')}</span><strong>{formatBDT((bill.subtotalMinor??bill.totalMinor-(bill.taxMinor??0))+(bill.discountMinor??0))}</strong></div><div className="r-pay receipt-discount"><span>{t('bill.discount')}{bill.discountMode==='PERCENT'?' ('+((bill.discountRateBps??0)/100).toFixed(2)+'%)':''}</span><strong>−{formatBDT(bill.discountMinor)}</strong></div></>}
+        {!!bill.taxMinor&&<div className="r-pay"><span>{t('receipt.tax')} ({((bill.taxRateBps??0)/100).toFixed(2)}%)</span><strong>{formatBDT(bill.taxMinor)}</strong></div>}
+        <div className="r-total"><span>{t('receipt.total')} <small>{t('receipt.invoice')} {t('receipt.total')}</small></span>
           <strong>{formatBDT(bill.totalMinor)}</strong></div>
-        <div className="r-pay"><span>মূল আদায়</span><strong>{formatBDT(paid)}</strong></div>
-        {(bill.creditAdjustedMinor??0)>0&&<div className="r-pay"><span>ক্রেডিট সমন্বয় (নগদ নয়)</span><strong>{formatBDT(bill.creditAdjustedMinor!)}</strong></div>}
-        {(bill.creditAdjustedMinor??0)>0&&<div className="r-pay"><span>সমন্বিত বিল</span><strong>{formatBDT(bill.adjustedTotalMinor??bill.totalMinor)}</strong></div>}
-        {(bill.refundRecordedMinor??0)>0&&<div className="r-pay"><span>রিফান্ডের রেকর্ড</span><strong>{formatBDT(bill.refundRecordedMinor!)}</strong></div>}
-        {(bill.creditAdjustedMinor??0)>0&&<div className="r-pay"><span>রিফান্ড-পরবর্তী আদায়</span><strong>{formatBDT(bill.netReceivedMinor??paid)}</strong></div>}
-        {bill.trackedOrder&&<div className="r-pay"><span>বাকি টাকা</span><strong>{formatBDT(receiptDue(bill))}</strong></div>}
-        {bill.trackedOrder&&bill.status==='POSTED'&&bill.deliveryStage!=='FULFILLED'&&<div className="r-pay"><span>পণ্য ডেলিভারি</span><strong>এখনও বাকি</strong></div>}
+        <div className="r-pay"><span>{t('receipt.originalPaid')}</span><strong>{formatBDT(paid)}</strong></div>
+        {(bill.creditAdjustedMinor??0)>0&&<div className="r-pay"><span>{t('receipt.creditEvidence')}</span><strong>{formatBDT(bill.creditAdjustedMinor!)}</strong></div>}
+        {(bill.creditAdjustedMinor??0)>0&&<div className="r-pay"><span>{t('receipt.adjusted')}</span><strong>{formatBDT(bill.adjustedTotalMinor??bill.totalMinor)}</strong></div>}
+        {(bill.refundRecordedMinor??0)>0&&<div className="r-pay"><span>{t('receipt.refunds')}</span><strong>{formatBDT(bill.refundRecordedMinor!)}</strong></div>}
+        {(bill.creditAdjustedMinor??0)>0&&<div className="r-pay"><span>{t('receipt.netReceived')}</span><strong>{formatBDT(bill.netReceivedMinor??paid)}</strong></div>}
+        {bill.trackedOrder&&<div className="r-pay"><span>{t('receipt.balance')}</span><strong>{formatBDT(receiptDue(bill))}</strong></div>}
+        {bill.trackedOrder&&bill.status==='POSTED'&&bill.deliveryStage!=='FULFILLED'&&<div className="r-pay"><span>{t('receipt.delivery')}</span><strong>{t('receipt.deliveryPending')}</strong></div>}
       </section>
     </div>
     <RefundEvidence bill={bill}/>
-    {bill.status==='VOIDED'&&<div className="voidstamp">বাতিল</div>}
-    <footer className="r-footer"><div><span>{bill.footer||'ধন্যবাদ, আবার আসবেন।'}</span>
-      <small>আপনার ক্রয়টি আমাদের কাছে মূল্যবান।</small></div>
+    {bill.status==='VOIDED'&&<div className="voidstamp">{t('receipt.statusVoided')}</div>}
+    <footer className="r-footer"><div><span>{bill.footer||t('receipt.thanks')}</span>
+      <small>{t('receipt.purchaseNote')}</small></div>
       <small>Powered by Ozzyl Billing</small></footer>
   </article>;
 }
 function ThermalTemplateMiniature({id,paper}:{id:PrintTemplateId;paper:PrintPaper}){
+  const {t}=useLanguage();
   const is58=paper==='POS58';
   const brand=id==='pos80_brand';
   const dense=id==='pos58_dense'||id==='pos80_itemized';
   const bold=id==='pos58_bold'||id==='pos80_modern';
   return <div className={'template-mini thermal-mini template-'+id} aria-hidden="true">
-    <div className="mini-band"><span>{bold?'POS / RECEIPT':'SALES RECEIPT'}</span><span>#{'000125'}</span></div>
+    <div className="mini-band"><span>{bold?'POS / RECEIPT':t('receipt.saleReceipt')}</span><span>#{'000125'}</span></div>
     <div className="mini-hero">
       <div className="mini-brand"><b>{brand?'OZZYL STORE':is58?'MINI MART':'YOUR STORE'}</b>
         <small>{brand?'EST. 2026 • BANGLADESH':'Bangladesh · Store'}</small></div>
@@ -229,18 +237,19 @@ function ThermalTemplateMiniature({id,paper}:{id:PrintTemplateId;paper:PrintPape
 export function InvoiceTemplateGallery({paper,selected,onSelect,defaultValue,compact=false}:{
  paper:PrintPaper;selected:ReceiptTemplate;onSelect:(value:PrintTemplateId)=>void;defaultValue?:ReceiptTemplate;compact?:boolean
 }){
+ const {t,language,number}=useLanguage();
  const styles=templatesForPaper(paper);
  const selectedId=resolvedTemplateForPaper(paper,selected);
  const defaultId=defaultValue?resolvedTemplateForPaper(paper,defaultValue):undefined;
- return <section className={'invoice-gallery'+(compact?' gallery-compact':'')} aria-label="ইনভয়েস টেমপ্লেট">
+ return <section className={'invoice-gallery'+(compact?' gallery-compact':'')} aria-label={t('receipt.template')}>
    <div className="gallery-heading"><div><span className="tool-eyebrow"><Palette size={16}/> SIZE-AWARE INVOICE STUDIO</span>
-      <h2>{paper} কাগজের জন্য ডিজাইন</h2>
-      <p className="tool-muted">এই কাগজে উপযুক্ত ডিজাইনগুলোই দেখানো হচ্ছে। পছন্দ বদলালে আগে প্রিভিউ দেখুন, সেভ করলে তবেই ডিফল্ট বদলাবে।</p>
-   </div><span className="gallery-count">{styles.length}টি ডিজাইন</span></div>
+      <h2>{paper} {t('receipt.designs')}</h2>
+      <p className="tool-muted">{t('receipt.designNote')}</p>
+   </div><span className="gallery-count">{number(styles.length)} {t('receipt.designCount')}</span></div>
    <div className="invoice-template-grid">
    {styles.map(item=><button key={item.id} type="button"
      className={'invoice-template-choice'+(selectedId===item.id?' selected':'')}
-     aria-pressed={selectedId===item.id} aria-label={item.name+' নির্বাচন করুন'}
+     aria-pressed={selectedId===item.id} aria-label={item.name+' '+t('receipt.choose')}
      onClick={()=>onSelect(item.id)}>
      {paper==='POS58'||paper==='POS80'?<ThermalTemplateMiniature id={item.id} paper={paper}/>:<div className={'template-mini template-'+item.id+' template-'+familyFor(item.id)} aria-hidden="true">
        <div className="mini-band"><span>SALES INVOICE</span><span>{paper}</span></div>
@@ -257,7 +266,7 @@ export function InvoiceTemplateGallery({paper,selected,onSelect,defaultValue,com
      <span className="template-choice-title"><strong>{item.name}</strong>{selectedId===item.id&&<Check size={16}/>}</span>
      <span className="template-choice-detail">{item.description}</span>
      <span className="template-choice-badges"><em>{item.inkMode==='MONO'?'Black & White':'Color'}</em>
-       {item.recommended&&<em>Recommended</em>}{defaultId===item.id&&<em>সেভ করা</em>}</span>
+       {item.recommended&&<em>Recommended</em>}{defaultId===item.id&&<em>{t('receipt.saved')}</em>}</span>
    </button>)}
    </div>
  </section>;

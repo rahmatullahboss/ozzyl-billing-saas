@@ -69,8 +69,8 @@ test('owner dashboard, invoice gallery and responsive visual evidence',async({pa
   await expect(page.locator('.invoice-template-choice')).toHaveCount(4);
   let rendered=0;
   for(const paper of PRINT_PAPERS){
-    await page.getByLabel('প্রিন্টারের ধরন').selectOption(defaultPrinterForPaper(paper));
-    await page.getByLabel('কাগজের মাপ').selectOption(paper);
+    await page.getByLabel('প্রিন্টারের ধরন',{exact:true}).selectOption(defaultPrinterForPaper(paper));
+    await page.getByLabel('কাগজের মাপ',{exact:true}).selectOption(paper);
     const templates=templatesForPaper(paper);
     await expect(page.locator('.invoice-studio-settings .invoice-template-choice')).toHaveCount(templates.length);
     for(const template of templates){
@@ -80,8 +80,8 @@ test('owner dashboard, invoice gallery and responsive visual evidence',async({pa
     }
   }
   expect(rendered).toBe(19);
-  await page.getByLabel('প্রিন্টারের ধরন').selectOption('THERMAL');
-  await page.getByLabel('কাগজের মাপ').selectOption('POS80');
+  await page.getByLabel('প্রিন্টারের ধরন',{exact:true}).selectOption('THERMAL');
+  await page.getByLabel('কাগজের মাপ',{exact:true}).selectOption('POS80');
   await page.getByRole('button',{name:'Brand Signature নির্বাচন করুন'}).click();
   await expect(page.locator('.invoice-settings-preview .receipt-paper')).toHaveClass(/template-pos80_brand/);
   // Live preview is a draft only; no server save until the OWNER clicks Save.
@@ -99,12 +99,12 @@ test('owner dashboard, invoice gallery and responsive visual evidence',async({pa
   });
   expect(profileChecks).toEqual({before:'classic',after:'classic',printer:422,template:422,preference:422});
   // Save A4 first, then POS80: the other paper's saved selection must survive.
-  await page.getByLabel('প্রিন্টারের ধরন').selectOption('PAGE');
-  await page.getByLabel('কাগজের মাপ').selectOption('A4');
+  await page.getByLabel('প্রিন্টারের ধরন',{exact:true}).selectOption('PAGE');
+  await page.getByLabel('কাগজের মাপ',{exact:true}).selectOption('A4');
   await page.getByRole('button',{name:'A4 Emerald নির্বাচন করুন'}).click();
   await page.getByRole('button',{name:'ডিফল্ট হিসেবে সেভ করুন'}).click();
-  await page.getByLabel('প্রিন্টারের ধরন').selectOption('THERMAL');
-  await page.getByLabel('কাগজের মাপ').selectOption('POS80');
+  await page.getByLabel('প্রিন্টারের ধরন',{exact:true}).selectOption('THERMAL');
+  await page.getByLabel('কাগজের মাপ',{exact:true}).selectOption('POS80');
   await page.getByRole('button',{name:'Brand Signature নির্বাচন করুন'}).click();
   await page.getByRole('button',{name:'ডিফল্ট হিসেবে সেভ করুন'}).click();
   const savedProfiles=await page.evaluate(async()=>{
@@ -118,10 +118,10 @@ test('owner dashboard, invoice gallery and responsive visual evidence',async({pa
   await page.setViewportSize({width:390,height:844});
   await page.locator('.invoice-studio-settings').screenshot({path:'docs/visual-evidence/ozzyl-template-studio-mobile.png'});
   await page.reload();
-  await page.getByRole('button',{name:'আরও মেনু'}).click();
+  await page.getByRole('button',{name:'আরও মোবাইল মেনু'}).click();
   await exitBillingForNavigation(page);
   await page.getByRole('dialog',{name:'মোবাইল মেনু'}).getByRole('button',{name:'দোকান ও বিল ডিজাইন'}).click();
-  await expect(page.getByLabel('কাগজের মাপ')).toHaveValue('POS80');
+  await expect(page.getByLabel('কাগজের মাপ',{exact:true})).toHaveValue('POS80');
   await expect(page.locator('.invoice-studio-settings .invoice-template-choice.selected')).toContainText('Brand Signature');
 });
 
@@ -138,8 +138,8 @@ test('50-line Bengali invoice prints with Settings-saved A4, A5 and POS58 profil
   await expect(page.getByRole('heading',{name:'নতুন বিল তৈরি করুন'})).toBeVisible();
   await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'দোকান ও বিল ডিজাইন'}).click();
-  await page.getByLabel('প্রিন্টারের ধরন').selectOption('PAGE');
-  await page.getByLabel('কাগজের মাপ').selectOption('A4');
+  await page.getByLabel('প্রিন্টারের ধরন',{exact:true}).selectOption('PAGE');
+  await page.getByLabel('কাগজের মাপ',{exact:true}).selectOption('A4');
   await page.getByRole('button',{name:'A4 Ledger নির্বাচন করুন'}).click();
   await page.getByRole('button',{name:'ডিফল্ট হিসেবে সেভ করুন'}).click();
   await exitBillingForNavigation(page);
@@ -168,7 +168,7 @@ test('50-line Bengali invoice prints with Settings-saved A4, A5 and POS58 profil
   await dialog.getByRole('button',{name:'বন্ধ'}).click();
   await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'দোকান ও বিল ডিজাইন'}).click();
-  await page.getByLabel('কাগজের মাপ').selectOption('A5');
+  await page.getByLabel('কাগজের মাপ',{exact:true}).selectOption('A5');
   await page.getByRole('button',{name:'ডিফল্ট হিসেবে সেভ করুন'}).click();
   await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'আমার আজকের হিসাব'}).click();
@@ -181,8 +181,8 @@ test('50-line Bengali invoice prints with Settings-saved A4, A5 and POS58 profil
   await dialog.getByRole('button',{name:'বন্ধ'}).click();
   await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'দোকান ও বিল ডিজাইন'}).click();
-  await page.getByLabel('প্রিন্টারের ধরন').selectOption('THERMAL');
-  await page.getByLabel('কাগজের মাপ').selectOption('POS58');
+  await page.getByLabel('প্রিন্টারের ধরন',{exact:true}).selectOption('THERMAL');
+  await page.getByLabel('কাগজের মাপ',{exact:true}).selectOption('POS58');
   await page.getByRole('button',{name:'ডিফল্ট হিসেবে সেভ করুন'}).click();
   await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'আমার আজকের হিসাব'}).click();

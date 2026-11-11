@@ -6,6 +6,7 @@
  */
 import {spawnSync} from 'node:child_process';
 import {randomBytes} from 'node:crypto';
+import {readdirSync} from 'node:fs';
 import {createServer} from 'node:net';
 import {Client} from 'pg';
 import {config} from '../src/config.js';
@@ -30,38 +31,71 @@ async function main(){
     || app.username!=='ozzyl_app' || owner.username!=='ozzyl_owner'
     || app.pathname!=='/ozzyl_billing' || owner.pathname!=='/ozzyl_billing')
     throw new Error('REFUSE: local isolated QA requires approved localhost PostgreSQL config');
-  const name='ozzyl_r08_qa_'+randomBytes(8).toString('hex');
+  const tag=randomBytes(8).toString('hex');
+  const name='ozzyl_r08_qa_'+tag;
+  const login='ozzyl_refund_qa_'+tag;
+  const password=randomBytes(32).toString('hex');
   const adminUrl=new URL(owner);adminUrl.pathname='/postgres';
   const appUrl=new URL(app);appUrl.pathname='/'+name;
   const ownerUrl=new URL(owner);ownerUrl.pathname='/'+name;
+  const executorUrl=new URL(appUrl);executorUrl.username=login;executorUrl.password=password;
   const env={...process.env,
     NODE_ENV:'test',DATABASE_URL:appUrl.toString(),DATABASE_OWNER_URL:ownerUrl.toString(),
-    DATABASE_APP_PASSWORD:config.appPassword,
+    DATABASE_APP_PASSWORD:config.appPassword,CASH_REFUND_DATABASE_URL:executorUrl.toString(),
     OZZYL_REFUND_PG_TESTS:'1',OZZYL_INTEGRATION_QA:'1',OZZYL_R09_INTEGRATION:'1',
     ORDER_AGENT01_QA_PORT:'55492'
   };
   const admin=new Client({connectionString:adminUrl.toString()});
   await admin.connect();
-  let created=false;
+  let created=false,createdLogin=false;
   try{
     await admin.query('CREATE DATABASE "'+name+'"');
     created=true;
+    process.stdout.write('LOCAL QA disposable database '+name+' created (owner/app role only until migration)\n');
     // Focused product/UX browser smoke uses dedicated catalog DB assertions.
     // General and tracked release modes still run the complete backend suite.
-    const focusedUiQa=['product','ux','barcode'].includes(process.env.OZZYL_RETAIL_BROWSER_QA??'');
-    const commands:readonly (readonly string[])[]=focusedUiQa ? [
+    const focusedUiQa=['product','ux','barcode','i18n','browser'].includes(process.env.OZZYL_RETAIL_BROWSER_QA??'');
+    if(process.env.OZZYL_RETAIL_BROWSER_QA==='browser')
+      process.stdout.write('FOCUSED BROWSER QA: complete native tests must be certified separately; running catalog/restore checks only\n');
+    // Optional complete native QA sharding: exactly six disjoint test-file subsets,
+    // each running on its own isolated PostgreSQL database under the same RLS guards.
+    // Default runner behavior is unchanged. The six shards cover every *.test.ts.
+    const shardText=process.env.OZZYL_RETAIL_NATIVE_QA_SHARD;
+    let shardFiles:string[]|null=null;
+    if(shardText!==undefined){
+      const parsed=/^([1-6])\/6$/.exec(shardText);
+      if(!parsed||(process.env.OZZYL_RETAIL_BROWSER_QA && (process.env.OZZYL_RETAIL_BROWSER_QA!=='1'||!process.env.OZZYL_RETAIL_BATCH)))
+        throw Error('OZZYL_RETAIL_NATIVE_QA_SHARD requires 1/6..6/6; optional browser mode must be a single OZZYL_RETAIL_BROWSER_QA=1 batch');
+      const files=readdirSync('tests').filter(file=>file.endsWith('.test.ts')).sort();
+      shardFiles=files.filter((_,i)=>i%6===Number(parsed[1])-1).map(file=>'tests/'+file);
+      if(!shardFiles.length)throw Error('Native QA shard contains no test files');
+      process.stdout.write('NATIVE QA SHARD '+shardText+' — '+shardFiles.length+'/'+files.length+' test files; isolated DB\n');
+    }
+    const commands:readonly (readonly string[])[]=shardFiles ? [
+      ['npm','run','db:migrate'],['npm','run','db:migrate'],
+      ['node','--import','tsx','--test','--test-concurrency=1',...shardFiles],
+      ['npx','tsx','scripts/verify-retail-restore.ts']
+    ] : focusedUiQa ? [
       ['npm','run','db:migrate'],['npm','run','db:migrate'],
       ['npx','tsx','--test','tests/retail-catalog.test.ts'],
       ['npx','tsx','scripts/verify-retail-restore.ts']
     ] : [['npm','run','db:migrate'],['npm','run','db:migrate'],['npm','run','test:serial'],['npx','tsx','scripts/verify-retail-restore.ts']];
-    for(const command of commands){
+    for(const [index,command] of commands.entries()){
       const result=spawnSync(command[0],[...command.slice(1)],{
         env,cwd:process.cwd(),stdio:'inherit',timeout:110000
       });
       if(result.error)throw result.error;
       if(result.status!==0)throw Error('QA failed: '+command.join(' ')+' (status '+result.status+')');
+      // Migration 038 defines NOLOGIN executor role. Create a random short-lived
+      // restricted LOGIN only after migration and grant *only* that role; never
+      // turn the ordinary application user into a payout executor.
+      if(index===0){
+        await admin.query('CREATE ROLE "'+login+'" LOGIN INHERIT NOSUPERUSER NOBYPASSRLS PASSWORD $1'.replace('$1',"'"+password+"'"));
+        createdLogin=true;
+        await admin.query('GRANT ozzyl_cash_refund_executor TO "'+login+'"');
+      }
     }
-    if(['1','tracked','product','ux','barcode'].includes(process.env.OZZYL_RETAIL_BROWSER_QA??'')){
+    if(['1','tracked','product','ux','barcode','i18n','browser'].includes(process.env.OZZYL_RETAIL_BROWSER_QA??'')){
       const apiPort=await freeLocalPort(),webPort=await freeLocalPort();
       if(apiPort===webPort)throw Error('QA ports must be distinct');
       const browserEnv={...env,API_PORT:String(apiPort),WEB_PORT:String(webPort),
@@ -69,7 +103,10 @@ async function main(){
       // Keep production's strict six-signups-per-IP rate limit unchanged.
       // Each Playwright command starts a fresh isolated Fastify server, so a
       // sequential all-in-one synthetic signup batch cannot hit the limit.
-      const browserBatches=process.env.OZZYL_RETAIL_BROWSER_QA==='barcode' ? [
+      const browserBatches=process.env.OZZYL_RETAIL_BROWSER_QA==='i18n' ? [
+        ['browser-tests/billing.spec.ts','--grep','mobile viewport keeps cashier billing usable'],
+        ['browser-tests/i18n.spec.ts']
+      ] : process.env.OZZYL_RETAIL_BROWSER_QA==='barcode' ? [
         ['browser-tests/scan-listener.spec.ts','browser-tests/barcode-roundtrip.spec.ts','browser-tests/stock-labels.spec.ts']
       ] : process.env.OZZYL_RETAIL_BROWSER_QA==='product' ? [
         ['browser-tests/catalog-import.spec.ts','browser-tests/catalog-print.spec.ts']
@@ -93,8 +130,8 @@ async function main(){
       const selectedBatch=process.env.OZZYL_RETAIL_BATCH;
       const chosenBatches=selectedBatch ? (()=>{
         const number=Number(selectedBatch);
-        if(process.env.OZZYL_RETAIL_BROWSER_QA!=='1'||!Number.isInteger(number)||number<1||number>browserBatches.length)
-          throw Error('OZZYL_RETAIL_BATCH must be a valid 1-based browser batch in OZZYL_RETAIL_BROWSER_QA=1 mode');
+        if(!['1','browser'].includes(process.env.OZZYL_RETAIL_BROWSER_QA??'')||!Number.isInteger(number)||number<1||number>browserBatches.length)
+          throw Error('OZZYL_RETAIL_BATCH requires 1-based batch in OZZYL_RETAIL_BROWSER_QA=1 or browser mode');
         return [browserBatches[number-1]];
       })() : browserBatches;
       for(const files of chosenBatches){
@@ -107,8 +144,18 @@ async function main(){
     }
     process.stdout.write('ISOLATED RETAIL QA: PASS (migration twice, API and optional browser suites)\n');
   } finally{
-    if(created)await admin.query('DROP DATABASE "'+name+'" WITH (FORCE)');
-    await admin.end();
+    try{
+      if(created)await admin.query('DROP DATABASE "'+name+'" WITH (FORCE)');
+    } finally {
+      try{
+        if(createdLogin){
+          await admin.query('REVOKE ozzyl_cash_refund_executor FROM "'+login+'"');
+          await admin.query('DROP ROLE "'+login+'"');
+        }
+      } finally {
+        await admin.end();
+      }
+    }
   }
 }
 await main();

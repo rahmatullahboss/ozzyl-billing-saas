@@ -1,5 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {minorToTaka} from './dealer-contract-draft.js';
+import {useLanguage} from '../i18n.js';
 import {
   loadOwnerCertificates,loadManualSaasReceipts,postManualSaasReceipt,
   type OwnerCertificate,type ManualReceiptPage,type ManualReceiptInput
@@ -11,6 +12,7 @@ import {
 export function ManualSaasReceiptPanel({enabled,sessionScope}:{
   enabled:boolean;sessionScope:string
 }){
+  const {t}=useLanguage();
   const [ready,setReady]=useState(false);
   const [sources,setSources]=useState<OwnerCertificate[]>([]);
   const [receipts,setReceipts]=useState<ManualReceiptPage|null>(null);
@@ -32,7 +34,7 @@ export function ManualSaasReceiptPanel({enabled,sessionScope}:{
       .then(([cert,posted])=>{
         if(live){setSources(cert.items);setReceipts(posted);setReady(true);}
       }).catch(e=>{
-        if(live)setError(e instanceof Error?e.message:'Owner settlement permission যাচাই হয়নি');
+        if(live)setError(e instanceof Error?e.message:t('ownerReceipt.authError'));
       });
     return ()=>{live=false;};
   },[enabled,sessionScope]);
@@ -50,11 +52,11 @@ export function ManualSaasReceiptPanel({enabled,sessionScope}:{
     setBusy(true);setError('');setSuccess('');
     try{
       const result=await postManualSaasReceipt(body);
-      if(result.status!=='INTERNAL_MANUAL_SAAS_RECEIPT')throw new Error('Receipt status invalid');
+      if(result.status!=='INTERNAL_MANUAL_SAAS_RECEIPT')throw new Error(t('ownerReceipt.statusInvalid'));
       pending.current=null;setRevision(v=>v+1);
-      setSuccess('Owner-certified manual SaaS collection receipt সংরক্ষিত। Subscription renewal, dealer commission ও payout হয়নি।');
+      setSuccess(t('ownerReceipt.saved'));
       await refresh();
-    }catch(e){setError(e instanceof Error?e.message:'Receipt অনিশ্চিত—একই key দিয়ে Retry করুন');}
+    }catch(e){setError(e instanceof Error?e.message:t('ownerReceipt.uncertain'));}
     finally{setBusy(false);}
   }
   function submit(e:React.FormEvent){
@@ -62,7 +64,7 @@ export function ManualSaasReceiptPanel({enabled,sessionScope}:{
     if(!enabled||!ready||busy||pendingNow||!confirmed||reason.trim().length<8)return;
     const source=sources.find(x=>x.id===selected);
     if(!source||receipts?.items.some(x=>x.certificate_id===selected)){
-      setError('স্বাধীন owner-approved certificate পাওয়া যায়নি বা ইতিমধ্যে পোস্ট হয়েছে।');return;
+      setError(t('ownerReceipt.invalidSource'));return;
     }
     const body:ManualReceiptInput={
       certificateId:source.id,clearingCandidateId:source.clearing_candidate_id,
@@ -71,63 +73,58 @@ export function ManualSaasReceiptPanel({enabled,sessionScope}:{
     pending.current=body;setRevision(x=>x+1);
     void send(body);
   }
-  return <section className="od-private od-manual-evidence" aria-label="Owner-certified SaaS manual receipts">
-    <h4>Owner-certified SaaS Collection — Internal Receipt</h4>
-    <p className="od-unavailable">
-      Owner-প্রস্তুত মূল bank/bKash Merchant statement certificate ছাড়া এখানে কোনো receipt
-      তৈরি করা যাবে না। এটি হাতে যাচাই করা internal SaaS collection, gateway API-confirmed
-      payment নয়। এটি VAT/EFD invoice নয়। Subscription renewal, dealer earnings বা payout
-      এই form কখনো করবে না।
-    </p>
-    {!enabled&&<p role="status">Internal receipt permission gate বন্ধ।</p>}
+  return <section className="od-private od-manual-evidence" aria-label={t('ownerReceipt.section')}>
+    <h4>{t('ownerReceipt.title')}</h4>
+    <p className="od-unavailable">{t('ownerReceipt.disclaimer')}</p>
+    {!enabled&&<p role="status">{t('ownerReceipt.gateOff')}</p>}
     {error&&<p role="alert" className="od-error">{error}</p>}
     {success&&<p role="status" className="od-success">{success}</p>}
     {pendingNow&&<div className="od-warning" role="status">
-      আগের posting অনিশ্চিত। নতুন receipt নিষিদ্ধ; একই requestKey দিয়ে Retry করুন।
+      {t('ownerReceipt.pending')}
       <button type="button" className="od-secondary" disabled={busy||!ready}
-        onClick={()=>pending.current&&void send(pending.current)}>একই SaaS Receipt Retry</button>
+        onClick={()=>pending.current&&void send(pending.current)}>{t('ownerReceipt.retry')}</button>
     </div>}
     {ready&&<div className="od-manual-forms">
       <div className="od-contract">
-        <h4>Owner-approved provider statement certificates</h4>
+        <h4>{t('ownerReceipt.certificates')}</h4>
         {sources.map(s=><article className="od-contract" key={s.id}>
           <strong>{s.payment_channel} · {s.external_reference}</strong>
-          <small>Shop: {s.shop_id} · {s.receiving_account_label}</small>
-          <span>মূল statement থেকে owner নথিভুক্ত: ৳{minorToTaka(s.received_minor)}</span>
-          <small>Source settled time: {s.verified_settled_at}</small>
+          <small>{t('ownerReceipt.shop')}: {s.shop_id} · {s.receiving_account_label}</small>
+          <span>{t('ownerReceipt.amount')}: ৳{minorToTaka(s.received_minor)}</span>
+          <small>{t('ownerReceipt.settled')}: {s.verified_settled_at}</small>
           <button className="od-secondary" type="button"
             disabled={pendingNow||busy||receipts?.items.some(r=>r.certificate_id===s.id)}
             onClick={()=>{setSelected(s.id);setConfirmed(false);setReason('');setError('');}}>
-            Final independent Finance posting-এর জন্য নির্বাচন
+            {t('ownerReceipt.choose')}
           </button>
         </article>)}
-        {sources.length===0&&<p>Owner-certified external settlement certificate নেই—receipt posting অসম্ভব।</p>}
-        <h4>Posted internal manual SaaS receipts</h4>
+        {sources.length===0&&<p>{t('ownerReceipt.noCert')}</p>}
+        <h4>{t('ownerReceipt.posted')}</h4>
         {receipts?.items.map(r=><article className="od-contract" key={r.id}>
           <strong>{r.external_reference}</strong>
           <span>৳{minorToTaka(r.received_minor)}</span>
-          <small>Shop: {r.shop_id} · {r.subscription_from} — {r.subscription_to}</small>
-          <small>Subscription active নয়, commission/payout নয়।</small>
+          <small>{t('ownerReceipt.shop')}: {r.shop_id} · {r.subscription_from} — {r.subscription_to}</small>
+          <small>{t('ownerReceipt.notEntitled')}</small>
         </article>)}
-        {receipts?.items.length===0&&<p>কোনো internal receipt পোস্ট হয়নি।</p>}
+        {receipts?.items.length===0&&<p>{t('ownerReceipt.noReceipts')}</p>}
       </div>
       <form className="od-action-form od-contract" onSubmit={submit}>
-        <h4>স্বাধীন Final Finance posting</h4>
-        <label>নির্বাচিত Owner-certificate UUID
-          <input required readOnly value={selected} placeholder="বামের certificate নির্বাচন করুন"/>
+        <h4>{t('ownerReceipt.formTitle')}</h4>
+        <label>{t('ownerReceipt.selected')}
+          <input required readOnly value={selected} placeholder={t('ownerReceipt.pick')}/>
         </label>
-        <label>Original statement reconciliation ও audit কারণ
+        <label>{t('ownerReceipt.reason')}
           <textarea required value={reason} minLength={8} maxLength={500}
             disabled={busy||pendingNow} onChange={e=>setReason(e.target.value)}/>
         </label>
-        <p>Shop, receiving account, reference, verified amount ও service period এখানে পরিবর্তনযোগ্য নয়। Receipt পোস্ট হওয়ার পরও Shop entitlement আলাদাভাবে অনুমোদন করতে হবে।</p>
+        <p>{t('ownerReceipt.immutable')}</p>
         <label className="od-confirm"><input type="checkbox" checked={confirmed}
           disabled={busy||pendingNow} onChange={e=>setConfirmed(e.target.checked)}/>
-          আমি আগের maker, reviewer, Finance attester, allocation/clearing operator বা certificate issuer নই; আসল statement নিজে মিলিয়েছি।
+          {t('ownerReceipt.confirm')}
         </label>
         <button className="od-primary" type="submit"
           disabled={!selected||!confirmed||busy||pendingNow}>
-          শুধু Internal SaaS Receipt সংরক্ষণ
+          {t('ownerReceipt.submit')}
         </button>
       </form>
     </div>}

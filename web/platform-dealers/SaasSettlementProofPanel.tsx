@@ -1,3 +1,4 @@
+import {useLanguage} from '../i18n.js';
 import React,{useEffect,useRef,useState} from 'react';
 import {minorToTaka} from './dealer-contract-draft.js';
 import {
@@ -11,6 +12,7 @@ import {
 export function SaasSettlementProofPanel({enabled,sessionScope}:{
  enabled:boolean;sessionScope:string
 }){
+ const {t}=useLanguage();
  const [page,setPage]=useState<SettlementProofPage|null>(null);
  const [ready,setReady]=useState(false);
  const [loading,setLoading]=useState(false);
@@ -31,7 +33,7 @@ export function SaasSettlementProofPanel({enabled,sessionScope}:{
    if(!enabled)return ()=>{active=false;};
    void loadSettlementProofSources().then(result=>{
      if(active){setPage(result);setReady(true);}
-   }).catch(e=>{if(active)setError(e instanceof Error?e.message:'Proof source unavailable.');});
+   }).catch(e=>{if(active)setError(e instanceof Error?e.message:t('proofRequest.sourceError'));});
    return ()=>{active=false;};
  },[enabled,sessionScope]);
  useEffect(()=>{
@@ -53,7 +55,7 @@ export function SaasSettlementProofPanel({enabled,sessionScope}:{
        ...current.items,...next.items.filter(item=>
          !current.items.some(old=>old.receipt_id===item.receipt_id))
      ]}:next);
-   }catch(e){setError(e instanceof Error?e.message:'Cannot load additional sources.');}
+   }catch(e){setError(e instanceof Error?e.message:t('proofRequest.moreError'));}
    finally{setLoading(false);}
  }
  async function send(command:SettlementProofInput){
@@ -61,10 +63,10 @@ export function SaasSettlementProofPanel({enabled,sessionScope}:{
    try{
      await requestSettlementProof(command);
      pending.current=null;setRevision(x=>x+1);
-     setSuccess('External proof request সংরক্ষিত। Provider/bank verification, commission বা payout হয়নি।');
+     setSuccess(t('proofRequest.saved'));
      await refresh();
    }catch(e){
-     setError(e instanceof Error?e.message:'Outcome uncertain; use original request key.');
+     setError(e instanceof Error?e.message:t('proofRequest.uncertain'));
    }finally{setBusy(false);}
  }
  function submit(e:React.FormEvent){
@@ -79,60 +81,53 @@ export function SaasSettlementProofPanel({enabled,sessionScope}:{
  }
  return <section className="od-private od-manual-evidence"
    aria-label="CP75 independent settlement proof requests">
-   <h4>CP75 — External Settlement Proof Request</h4>
-   <p className="od-unavailable">
-     Owner-reviewed collection record এখনো bank/PSP API verified নয়।
-     এখানে শুধু স্বাধীন evidence সংগ্রহের অনুরোধ খোলা যায়।
-     কমিশন অর্জিত, settlement certified, refund decision এবং payout—সবই বন্ধ।
-   </p>
-   {!enabled&&<p role="status">Settlement proof request gate বন্ধ।</p>}
+   <h4>{t('proofRequest.title')}</h4>
+   <p className="od-unavailable">{t('proofRequest.disclaimer')}</p>
+   {!enabled&&<p role="status">{t('proofRequest.gate')}</p>}
    {error&&<p role="alert" className="od-error">{error}</p>}
    {success&&<p role="status" className="od-success">{success}</p>}
    {isPending&&<div role="status" className="od-warning">
-     আগের অনুরোধের ফল অনিশ্চিত। নতুন request বন্ধ; একই key দিয়ে Retry করুন।
+     {t('proofRequest.pending')}
      <button type="button" className="od-secondary"
        disabled={busy||!ready} onClick={()=>pending.current&&void send(pending.current)}>
-       একই Proof Request Retry
+       {t('proofRequest.retry')}
      </button>
    </div>}
    {ready&&<div className="od-manual-forms">
      <div className="od-contract">
-       <h4>Owner-reviewed receipt sources</h4>
+       <h4>{t('proofRequest.sources')}</h4>
        {page?.items.map(item=><article className="od-contract" key={item.receipt_id}>
-         <strong>Receipt: {item.receipt_id}</strong>
-         <small>Shop: {item.shop_id}</small>
-         <span>Internal source amount ৳{minorToTaka(item.received_minor)}</span>
-         {item.request_id?<small>AWAITING_EXTERNAL_PROOF · Request: {item.request_id}</small>:
+         <strong>{t('proofRequest.receipt')}: {item.receipt_id}</strong>
+         <small>{t('proofRequest.shop')}: {item.shop_id}</small>
+         <span>{t('proofRequest.amount')} ৳{minorToTaka(item.received_minor)}</span>
+         {item.request_id?<small>{t('proofRequest.awaiting')} · {t('proofRequest.request')}: {item.request_id}</small>:
            <button type="button" className="od-secondary"
              disabled={busy||loading||isPending}
              onClick={()=>{setSelected(item.receipt_id);setReason('');setConfirmed(false);}}>
-             স্বাধীন Evidence Request খুলুন
+             {t('proofRequest.open')}
            </button>}
        </article>)}
-       {!page?.items.length&&<p>কোনো posted SaaS receipt নেই।</p>}
+       {!page?.items.length&&<p>{t('proofRequest.empty')}</p>}
        {page?.hasNext&&<button type="button" className="od-secondary"
          disabled={busy||loading||isPending} onClick={()=>void loadMore()}>
-         {loading?'লোড হচ্ছে…':'আরও receipt দেখুন'}
+         {loading?t('proofRequest.loading'):t('proofRequest.more')}
        </button>}
      </div>
      <form className="od-action-form od-contract" onSubmit={submit}>
-       <h4>External proof collection request</h4>
-       <label>Selected original Receipt UUID
-         <input required readOnly value={selected} placeholder="বাম থেকে receipt নির্বাচন করুন"/>
+       <h4>{t('proofRequest.form')}</h4>
+       <label>{t('proofRequest.selected')}
+         <input required readOnly value={selected} placeholder={t('proofRequest.pick')}/>
        </label>
-       <label>Evidence custody / Finance review-এর কারণ
+       <label>{t('proofRequest.reason')}
          <textarea required minLength={8} maxLength={500}
            disabled={busy||isPending} value={reason}
            onChange={e=>setReason(e.target.value)}/>
        </label>
        <label className="od-confirm"><input type="checkbox" checked={confirmed}
-         disabled={busy||isPending} onChange={e=>setConfirmed(e.target.checked)}/>
-         আমি original receipt poster ও certifier নই এবং এই request
-         কোনো provider verification, Dealer payable বা Shop access পরিবর্তন নয়।
-       </label>
+         disabled={busy||isPending} onChange={e=>setConfirmed(e.target.checked)}/> {t('proofRequest.confirm')}</label>
        <button type="submit" className="od-primary"
          disabled={!selected||!confirmed||busy||loading||isPending}>
-         AWAITING_EXTERNAL_PROOF Request Open
+         {t('proofRequest.submit')}
        </button>
      </form>
    </div>}

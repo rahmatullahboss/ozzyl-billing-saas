@@ -56,7 +56,7 @@ test('POS 58/80: professional two-line item hierarchy and 8 visually distinct re
 
   const preview=page.locator('.invoice-settings-preview .thermal-redesign');
   const gallery=page.locator('.invoice-studio-settings .invoice-template-choice');
-  const printer=page.getByLabel('প্রিন্টারের ধরন'),paper=page.getByLabel('কাগজের মাপ');
+  const printer=page.getByLabel('প্রিন্টারের ধরন',{exact:true}),paper=page.getByLabel('কাগজের মাপ',{exact:true});
   await expect(printer).toHaveValue('THERMAL');
   await expect(paper).toHaveValue('POS80');
   await page.setViewportSize({width:1440,height:900});

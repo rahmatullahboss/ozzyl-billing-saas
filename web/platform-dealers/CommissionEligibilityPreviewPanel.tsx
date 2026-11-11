@@ -7,12 +7,14 @@ import {
   loadManualAllocationCandidates,type AllocationRow
 } from './manual-allocation-admin-api.js';
 import {minorToTaka} from './dealer-contract-draft.js';
+import {useLanguage} from '../i18n.js';
 import {loadNetCommissionReadiness,type NetCommissionReadinessPage}
   from './net-commission-readiness-api.js';
 
 export function CommissionEligibilityPreviewPanel({enabled,sessionScope}:{
   enabled:boolean;sessionScope:string;
 }){
+  const {t}=useLanguage();
   const [ready,setReady]=useState(false);
   const [sources,setSources]=useState<AllocationRow[]>([]);
   const [previews,setPreviews]=useState<CommissionPreviewPage|null>(null);
@@ -36,7 +38,7 @@ export function CommissionEligibilityPreviewPanel({enabled,sessionScope}:{
     void Promise.all([loadManualAllocationCandidates(),loadCommissionPreviews()])
       .then(([allocations,existing])=>{
         if(active){setSources(allocations.items);setPreviews(existing);setReady(true);}
-      }).catch(e=>{if(active)setError(e instanceof Error?e.message:'প্রিভিউ অনুমতি যাচাই হয়নি');});
+      }).catch(e=>{if(active)setError(e instanceof Error?e.message:t('commissionPreview.accessError'));});
     return ()=>{active=false;};
   },[enabled,sessionScope]);
   useEffect(()=>{
@@ -61,26 +63,26 @@ export function CommissionEligibilityPreviewPanel({enabled,sessionScope}:{
           !previous.items.some(old=>old.receiptId===row.receiptId))]
       }:result);
     }catch(e){
-      setError(e instanceof Error?e.message:'Net receipt readiness দেখা যাচ্ছে না');
+      setError(e instanceof Error?e.message:t('commissionPreview.netError'));
     }finally{setNetBusy(false);}
   }
   async function send(body:CommissionPreviewRequest){
     setBusy(true);setError('');setSuccess('');
     try{
       const response=await createCommissionPreview(body);
-      if(response.status!=='ELIGIBILITY_PREVIEW')throw new Error('Preview status invalid');
+      if(response.status!=='ELIGIBILITY_PREVIEW')throw new Error(t('commissionPreview.invalidStatus'));
       pending.current=null;setRevision(v=>v+1);
-      setSuccess('শুধু সম্ভাব্য ৫০% যোগ্যতা যাচাই হয়েছে—কোনো কমিশন অর্জিত বা payable হয়নি।');
+      setSuccess(t('commissionPreview.success'));
       await refresh();
     }catch(e){
-      setError(e instanceof Error?e.message:'প্রিভিউ অনিশ্চিত; একই requestKey দিয়ে Retry করুন');
+      setError(e instanceof Error?e.message:t('commissionPreview.uncertain'));
     }finally{setBusy(false);}
   }
   function submit(event:React.FormEvent){
     event.preventDefault();
     if(!ready||!enabled||busy||pendingNow||!confirm||reason.trim().length<8)return;
     if(!sources.find(a=>a.id===selected)){
-      setError('অনুমোদিত allocation candidate খুঁজে পাওয়া যায়নি।');return;
+      setError(t('commissionPreview.missingAllocation'));return;
     }
     const body:CommissionPreviewRequest={
       allocationCandidateId:selected,
@@ -91,99 +93,89 @@ export function CommissionEligibilityPreviewPanel({enabled,sessionScope}:{
   }
   return <section className="od-private od-manual-evidence"
     aria-label="Dealer commission eligibility preview">
-    <h4>Dealer কমিশন যোগ্যতা — শুধুমাত্র প্রিভিউ</h4>
-    <p className="od-unavailable">
-      এটি দাবিকৃত payment সময়ের SIGNED contract ও Shop attribution দেখে ৫০% gross সম্ভাব্য অঙ্ক দেখায়।
-      আসল টাকা পাওয়া, কর/withholding, refund, earned commission বা payout নিশ্চিত করে না।
-      অর্ধ পয়সা থাকলে তা আলাদাভাবে দেখাবে; rounding/payout policy অনুমোদিত নয়।
-    </p>
-    {!enabled&&<p role="status">কমিশন যোগ্যতা প্রিভিউর অনুমতি বন্ধ।</p>}
+    <h4>{t('commissionPreview.title')}</h4>
+    <p className="od-unavailable">{t('commissionPreview.explanation')}</p>
+    {!enabled&&<p role="status">{t('commissionPreview.disabled')}</p>}
     {error&&<p role="alert" className="od-error">{error}</p>}
     {success&&<p role="status" className="od-success">{success}</p>}
     {pendingNow&&<div className="od-warning" role="status">
-      আগের ফল অনিশ্চিত। নতুন আরেকটি প্রিভিউর আগে একই requestKey দিয়ে Retry করুন।
+      {t('commissionPreview.pending')}
       <button type="button" className="od-secondary" disabled={busy||!ready}
-        onClick={()=>pending.current&&void send(pending.current)}>একই Preview Retry</button>
+        onClick={()=>pending.current&&void send(pending.current)}>{t('commissionPreview.retry')}</button>
     </div>}
     {ready&&<div className="od-manual-forms">
       <div className="od-contract">
-        <h4>Finance allocation candidates</h4>
+        <h4>{t('commissionPreview.candidates')}</h4>
         {sources.map(a=><article className="od-contract" key={a.id}>
           <strong>{a.external_reference}</strong>
-          <small>Shop: {a.shop_id}</small>
-          <span>দাবিকৃত ৳{minorToTaka(a.amount_minor)}</span>
+          <small>{t('commissionPreview.shop')}: {a.shop_id}</small>
+          <span>{t('commissionPreview.claimed')} ৳{minorToTaka(a.amount_minor)}</span>
           <button type="button" className="od-secondary"
             disabled={busy||pendingNow||previews?.items.some(p=>p.allocation_candidate_id===a.id)}
             onClick={()=>{setSelected(a.id);setReason('');setConfirm(false);setError('');}}>
-            সম্ভাব্য Dealer যোগ্যতা নির্বাচন
+            {t('commissionPreview.choose')}
           </button>
         </article>)}
-        {sources.length===0&&<p>কোনো Finance allocation candidate নেই।</p>}
-        <h4>CP73 — Net collection source-readiness</h4>
-        <p className="od-unavailable">
-          শুধু owner-reviewed internal receipt ও posted refunds-এর ভিত্তিতে
-          প্রাথমিক reconciliation। Signed attribution পুনরায় settlement timestamp-এ
-          মিলানো হয়। এখানে দেখানো কোনো অঙ্কই externally verified collection,
-          earned Dealer commission বা payout নয়।
-        </p>
+        {sources.length===0&&<p>{t('commissionPreview.noCandidates')}</p>}
+        <h4>{t('commissionPreview.netHeading')}</h4>
+        <p className="od-unavailable">{t('commissionPreview.netNote')}</p>
         <button type="button" className="od-secondary"
           disabled={busy||pendingNow||netBusy}
           onClick={()=>void checkInternalNet()}>
-          {netBusy?'যাচাই চলছে…':'CP73 Net source যাচাই'}
+          {t(netBusy?'commissionPreview.checking':'commissionPreview.checkNet')}
         </button>
         {netPage&&<div role="region" aria-label="CP73 internal net readiness">
           {netPage.items.map(item=><article className="od-contract" key={item.receiptId}>
-            <strong>Receipt: {item.receiptId}</strong>
-            <small>Shop: {item.shopId} · Dealer: {item.dealerId??'Unknown'}</small>
+            <strong>{t('commissionPreview.receipt')}: {item.receiptId}</strong>
+            <small>{t('commissionPreview.shop')}: {item.shopId} · {t('commissionPreview.dealer')}: {item.dealerId??t('commissionPreview.unknown')}</small>
             <span>
-              Gross ৳{minorToTaka(item.grossMinor)} —
-              refund ৳{minorToTaka(item.refundedMinor)} =
-              internal net ৳{minorToTaka(item.netMinor)}
+              {t('commissionPreview.gross')} ৳{minorToTaka(item.grossMinor)} —
+              {t('commissionPreview.refund')} ৳{minorToTaka(item.refundedMinor)} =
+              {t('commissionPreview.internalNet')} ৳{minorToTaka(item.netMinor)}
             </span>
             <span>
-              Provisional 50% floor ৳{minorToTaka(item.provisionalHalfFloorMinor)}
-              {item.fractionalPaisaBps===5000?' + অর্ধ পয়সা (unrounded)':''}
+              {t('commissionPreview.provisional')} ৳{minorToTaka(item.provisionalHalfFloorMinor)}
+              {item.fractionalPaisaBps===5000?t('commissionPreview.half'):''}
             </span>
             <small>
-              {item.attributionAtSettlementMatches?'Settlement timestamp-এ attribution মেলে':
-                'Settlement timestamp-এ attribution নিশ্চিত নয়'}।
-              {item.refundReviewRequired?' Refund review প্রয়োজন।':''}
-              PSP verified: NO · Payable: NO
+              {t(item.attributionAtSettlementMatches?'commissionPreview.matched':'commissionPreview.unmatched')}।
+              {item.refundReviewRequired?t('commissionPreview.refundReview'):''}
+              {t('commissionPreview.notPayable')}
             </small>
           </article>)}
-          {netPage.items.length===0&&<p>কোনো owner-reviewed receipt পাওয়া যায়নি।</p>}
+          {netPage.items.length===0&&<p>{t('commissionPreview.noReceipts')}</p>}
           {netPage.hasNext&&netPage.nextCursor&&
             <button type="button" className="od-secondary"
               disabled={netBusy||busy||pendingNow}
               onClick={()=>void checkInternalNet(netPage.nextCursor!)}>
-              আরও CP73 source দেখুন
+              {t('commissionPreview.moreNet')}
             </button>}
         </div>}
-        <h4>পূর্বের সম্ভাব্য ৫০% হিসাব</h4>
+        <h4>{t('commissionPreview.past')}</h4>
         {previews?.items.map(p=><article className="od-contract" key={p.id}>
-          <strong>Dealer: {p.dealer_id}</strong>
-          <small>Shop: {p.shop_id}</small>
-          <span>দাবিকৃত ৳{minorToTaka(p.candidate_gross_minor)} থেকে পূর্ণ পয়সার অর্ধেক ৳{minorToTaka(p.gross_half_floor_minor)}</span>
-          <small>{p.fractional_paisa_bps===5000?'অবশিষ্ট অর্ধ পয়সা — rounding সিদ্ধান্ত হয়নি':'অতিরিক্ত ভগ্নাংশ নেই'}; অর্থপ্রাপ্তি বা payable নয়</small>
+          <strong>{t('commissionPreview.dealer')}: {p.dealer_id}</strong>
+          <small>{t('commissionPreview.shop')}: {p.shop_id}</small>
+          <span>{t('commissionPreview.claimed')} ৳{minorToTaka(p.candidate_gross_minor)} · {t('commissionPreview.halfFloor')} ৳{minorToTaka(p.gross_half_floor_minor)}</span>
+          <small>{t(p.fractional_paisa_bps===5000?'commissionPreview.leftHalf':'commissionPreview.noFraction')}; {t('commissionPreview.notEarned')}</small>
         </article>)}
-        {previews?.items.length===0&&<p>এখনো কোনো যোগ্যতা প্রিভিউ নেই।</p>}
+        {previews?.items.length===0&&<p>{t('commissionPreview.noPreviews')}</p>}
       </div>
       <form className="od-action-form od-contract" onSubmit={submit}>
-        <h4>SIGNED attribution যাচাই</h4>
-        <label>নির্বাচিত Allocation candidate UUID
-          <input readOnly required value={selected} placeholder="বামের allocation নির্বাচন করুন"/>
+        <h4>{t('commissionPreview.signed')}</h4>
+        <label>{t('commissionPreview.selected')}
+          <input readOnly required value={selected} placeholder={t('commissionPreview.chooseLeft')}/>
         </label>
-        <label>Audit কারণ
+        <label>{t('commissionPreview.reason')}
           <textarea required minLength={8} maxLength={500} value={reason}
             disabled={busy||pendingNow} onChange={e=>setReason(e.target.value)}/>
         </label>
-        <p>Dealer, Shop, payment amount, ৫০% হার ও তারিখ এই ফর্মে পরিবর্তন করা যায় না। Server ও PostgreSQL মূল প্রমাণ থেকে হিসাব করবে।</p>
+        <p>{t('commissionPreview.immutable')}</p>
         <label className="od-confirm"><input type="checkbox" checked={confirm}
           disabled={busy||pendingNow} onChange={e=>setConfirm(e.target.checked)}/>
-          এটি কেবল সম্ভাব্য হিসাব; প্রাপ্ত collection বা কমিশন payable নয়।
+          {t('commissionPreview.confirm')}
         </label>
         <button type="submit" className="od-primary"
-          disabled={!selected||!confirm||pendingNow||busy}>যোগ্যতার প্রিভিউ সংরক্ষণ</button>
+          disabled={!selected||!confirm||pendingNow||busy}>{t('commissionPreview.submit')}</button>
       </form>
     </div>}
   </section>;

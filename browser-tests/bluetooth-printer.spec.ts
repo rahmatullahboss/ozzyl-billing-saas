@@ -47,7 +47,7 @@ test('Android-style mocked BLE 58/80mm invoice transmission, manual retry, disco
   await page.goto(await mailLink(email,'verify'));
   await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'দোকান ও বিল ডিজাইন'}).click();
-  await page.getByLabel('কাগজের মাপ').selectOption('POS58');
+  await page.getByLabel('কাগজের মাপ',{exact:true}).selectOption('POS58');
   await page.getByRole('button',{name:'ডিফল্ট হিসেবে সেভ করুন'}).click();
   await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'নতুন বিল'}).click();
@@ -92,7 +92,7 @@ test('Android-style mocked BLE 58/80mm invoice transmission, manual retry, disco
   await dialog.getByRole('button',{name:'বন্ধ'}).click();
   await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'দোকান ও বিল ডিজাইন'}).click();
-  await page.getByLabel('কাগজের মাপ').selectOption('POS80');
+  await page.getByLabel('কাগজের মাপ',{exact:true}).selectOption('POS80');
   await page.getByRole('button',{name:'ডিফল্ট হিসেবে সেভ করুন'}).click();
   await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'আমার আজকের হিসাব'}).click();
@@ -112,8 +112,8 @@ test('Android-style mocked BLE 58/80mm invoice transmission, manual retry, disco
   await dialog.getByRole('button',{name:'বন্ধ'}).click();
   await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'দোকান ও বিল ডিজাইন'}).click();
-  await page.getByLabel('প্রিন্টারের ধরন').selectOption('PAGE');
-  await page.getByLabel('কাগজের মাপ').selectOption('A5');
+  await page.getByLabel('প্রিন্টারের ধরন',{exact:true}).selectOption('PAGE');
+  await page.getByLabel('কাগজের মাপ',{exact:true}).selectOption('A5');
   await page.getByRole('button',{name:'ডিফল্ট হিসেবে সেভ করুন'}).click();
   await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'আমার আজকের হিসাব'}).click();
@@ -149,7 +149,7 @@ test('mock Bluetooth packet failure stops sending and requires manual action',as
   await page.goto(await mailLink(email,'verify'));
   await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'দোকান ও বিল ডিজাইন'}).click();
-  await page.getByLabel('কাগজের মাপ').selectOption('POS58');
+  await page.getByLabel('কাগজের মাপ',{exact:true}).selectOption('POS58');
   await page.getByRole('button',{name:'ডিফল্ট হিসেবে সেভ করুন'}).click();
   await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'নতুন বিল'}).click();

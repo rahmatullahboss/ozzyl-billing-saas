@@ -10,7 +10,7 @@ function bdToday(){
 }
 
 test('Owner real API: categories → 1000 expense + 300 paid → 200 due settlement → CSV → mobile view',async({page})=>{
-  test.setTimeout(90_000);
+  test.setTimeout(55_000);
   const tag=randomUUID().replaceAll('-','').slice(0,12),email='expense-real-'+tag+'@example.invalid';
   await page.goto('/signup#signup');
   await page.getByLabel('নাম',{exact:true}).fill('Expense Real Owner');
@@ -41,7 +41,7 @@ test('Owner real API: categories → 1000 expense + 300 paid → 200 due settlem
   await add.getByLabel('খরচের ক্যাটাগরি').selectOption({label:'দোকান ভাড়া'});
   await add.getByLabel('খরচের নাম').fill('QA নভেম্বর দোকান ভাড়া');
   await add.getByLabel('মোট খরচ *').fill('1000');
-  await add.getByRole('radio',{name:/Partial Payment/}).check();
+  await add.locator('input[name="expense-payment-choice"][value="partial"]').check();
   await add.getByLabel('এখন কত টাকা দেওয়া হলো *').fill('300');
   await add.getByRole('button',{name:'খরচ সেভ করুন'}).click();
   const detail=page.getByRole('dialog',{name:'QA নভেম্বর দোকান ভাড়া'});
@@ -56,7 +56,7 @@ test('Owner real API: categories → 1000 expense + 300 paid → 200 due settlem
   await detail.getByRole('button',{name:'ভাউচার'}).click();
   const voucher=page.getByRole('dialog',{name:'খরচের ভাউচার'});
   await expect(voucher).toContainText('QA নভেম্বর দোকান ভাড়া');
-  await voucher.getByLabel('ভাউচার কাগজের মাপ').selectOption('A5');
+  await voucher.getByRole('combobox',{name:'কাগজের মাপ',exact:true}).selectOption('A5');
   await page.emulateMedia({media:'print'});
   await expect(page.locator('#expense-voucher-print')).toBeVisible();
   await page.emulateMedia({media:'screen'});
@@ -83,6 +83,6 @@ test('Owner real API: categories → 1000 expense + 300 paid → 200 due settlem
   const metrics=await page.evaluate(()=>({viewport:document.documentElement.clientWidth,content:document.documentElement.scrollWidth}));
   expect(metrics.content).toBeLessThanOrEqual(metrics.viewport+1);
   await page.screenshot({path:'test-results/expense-real-mobile-390.png'});
-  await page.getByRole('button',{name:'আরও মেনু'}).click();
+  await page.getByRole('button',{name:'আরও মোবাইল মেনু'}).click();
   await expect(page.getByRole('dialog',{name:'মোবাইল মেনু'}).getByRole('button',{name:'খরচ ব্যবস্থাপনা'})).toBeVisible();
 });

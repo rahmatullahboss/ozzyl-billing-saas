@@ -29,8 +29,15 @@ test('public dealer source avoids price, investment and guaranteed-earning conte
   const publicFiles = ['DealerLandingPage.tsx','DealerApplyPage.tsx','dealer-landing.css'].map(read).join('\n');
   const prohibited = [/৳\s*\d/, /\bBDT\s*\d/i, /\bfee_quote_minor\b/i, /\bfeePaidMinor\b/, /guaranteed income/i, /investment calculator/i, /application\/ld\+json/i];
   for (const rule of prohibited) assert.doesNotMatch(publicFiles, rule);
-  assert.match(publicFiles, /৫০%/);
-  assert.match(publicFiles, /কোনো নির্দিষ্ট আয় বা কমিশন পরিশোধের নিশ্চয়তা নেই/);
+  // UI literals moved to the shared typed language catalog; both variants must
+  // preserve the eligibility boundary and non-guaranteed commission disclaimer.
+  const catalog=read('i18n.tsx');
+  assert.match(publicFiles, /dealer\.commissionPercent/);
+  assert.match(publicFiles, /dealer\.commissionNoGuarantee/);
+  assert.match(catalog, /৫০% কমিশনের সুযোগ/);
+  assert.match(catalog, /Potential 50% commission/);
+  assert.match(catalog, /কোনো নির্দিষ্ট আয় বা কমিশন পরিশোধের নিশ্চয়তা নেই/);
+  assert.match(catalog, /No earnings or commission payout is guaranteed/);
 });
 test('form has semantic labels, direct privacy link and responsive rules', () => {
   const apply = read('DealerApplyPage.tsx');
@@ -44,15 +51,20 @@ test('form has semantic labels, direct privacy link and responsive rules', () =>
   assert.match(css, /@media\(max-width:560px\)/);
 });
 
-test('merchant landing FAQ accurately describes optional piece-stock, barcode labels and payment limits', () => {
-  const landing = read('LandingPage.tsx');
-  const faq = landing.match(/<details><summary>স্টক, বারকোড ও অটোমেটিক পেমেন্ট আছে\?<\/summary><p>(.*?)<\/p><\/details>/)?.[1];
-  assert.ok(faq, 'The stock/payment FAQ must exist');
-  assert.match(faq, /ঐচ্ছিক পিস-ভিত্তিক স্টক ট্র্যাকিং/);
-  assert.match(faq, /বারকোড স্ক্যান/);
-  assert.match(faq, /Code 128\/QR লেবেল/);
-  assert.match(faq, /অনলাইন পেমেন্টের স্বয়ংক্রিয় যাচাই এখনো চালু হয়নি/);
-  assert.doesNotMatch(faq, /স্টক ম্যানেজমেন্ট.*অন্তর্ভুক্ত নয়/);
+test('merchant landing FAQ truthfully describes optional stock, barcode labels and payment limits in both languages', () => {
+  const landing=read('LandingPage.tsx');
+  const catalog=read('i18n.tsx');
+  assert.match(landing, /t\('landing\.q4'\)/);
+  assert.match(landing, /t\('landing\.a4'\)/);
+  const bn=catalog.match(/'landing\.a4': \{bn:"([^"]+)",en:"([^"]+)"\}/);
+  assert.ok(bn, 'Paired BN/EN stock/payment FAQ must exist');
+  assert.match(bn[1], /ঐচ্ছিক স্টক ট্র্যাকিং/);
+  assert.match(bn[1], /বারকোড স্ক্যান/);
+  assert.match(bn[1], /Code 128\/QR লেবেল/);
+  assert.match(bn[1], /অনলাইন পেমেন্টের স্বয়ংক্রিয় যাচাই এখনো চালু হয়নি/);
+  assert.doesNotMatch(bn[1], /স্টক ম্যানেজমেন্ট.*অন্তর্ভুক্ত নয়/);
+  assert.match(bn[2], /Optional stock tracking/);
+  assert.match(bn[2], /Automatic online-payment verification is not enabled yet/);
 });
 test('A01 public-facing branding uses Ozzyl Billing without the SaaS suffix', () => {
   const publicPages = ['LandingPage.tsx', 'DealerLandingPage.tsx', 'DealerApplyPage.tsx'].map(read).join('\n');

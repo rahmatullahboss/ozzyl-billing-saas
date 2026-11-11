@@ -2,9 +2,11 @@ import React,{useEffect,useState} from 'react';
 import {ShieldCheck,KeyRound,Mail,CheckCircle2} from 'lucide-react';
 import {GoogleIdentityButton} from './GoogleIdentityButton.js';
 import './google-auth.css';
+import {useLanguage} from './i18n.js';
 
 export type SecurityUser={id:string;name:string;email:string;hasPassword:boolean;googleConnected:boolean};
 export function AccountSecurity({user,onChanged}:{user:SecurityUser;onChanged:()=>Promise<void>}){
+  const {t}=useLanguage();
   const [googleClientId,setGoogleClientId]=useState('');
   const [busy,setBusy]=useState(false);
   const [message,setMessage]=useState(''),[error,setError]=useState('');
@@ -25,8 +27,8 @@ export function AccountSecurity({user,onChanged}:{user:SecurityUser;onChanged:()
         body:JSON.stringify({email:user.email})
       });
       const result=await response.json();
-      if(!response.ok)throw Error(result.message||'ইমেইল পাঠানো যায়নি');
-      setMessage('আপনার ইমেইলে পাসওয়ার্ড সেট করার লিংক পাঠানো হয়েছে। সেটি দিয়ে নিজের পাসওয়ার্ড তৈরি করুন।');
+      if(!response.ok)throw Error(result.message||t('security.emailFailed'));
+      setMessage(t('security.resetRequested'));
     }catch(e){setError((e as Error).message);}
     finally{setBusy(false);}
   }
@@ -38,29 +40,29 @@ export function AccountSecurity({user,onChanged}:{user:SecurityUser;onChanged:()
         headers:{'content-type':'application/json','x-ozzyl-client':'1'},
         body:JSON.stringify({credential:assertion})});
       const result=await response.json();
-      if(!response.ok)throw Error(result.message||'Google account যুক্ত করা যায়নি');
-      setMessage('Google account যুক্ত হয়েছে। এখন Google অথবা ইমেইল-পাসওয়ার্ড দিয়ে লগইন করতে পারবেন।');
+      if(!response.ok)throw Error(result.message||t('security.linkFailed'));
+      setMessage(t('security.connected'));
       await onChanged();
     }catch(e){setError((e as Error).message);}
     finally{setBusy(false);}
   }
-  return <section className="account-security account-security-settings" aria-label="অ্যাকাউন্ট ও লগইন পদ্ধতি">
-    <h3 className="account-security-heading"><ShieldCheck size={18}/> অ্যাকাউন্ট ও লগইন পদ্ধতি</h3>
+  return <section className="account-security account-security-settings" aria-label={t('security.title')}>
+    <h3 className="account-security-heading"><ShieldCheck size={18}/> {t('security.title')}</h3>
     <div className="account-security-body">
       <p className="account-security-email">{user.email}</p>
       <div className="account-security-methods">
-        <span><KeyRound size={16}/>{user.hasPassword?'পাসওয়ার্ড আছে':'পাসওয়ার্ড সেট করা হয়নি'}</span>
-        <span><CheckCircle2 size={16}/>{user.googleConnected?'Google account যুক্ত':'Google যুক্ত নেই'}</span>
+        <span><KeyRound size={16}/>{t(user.hasPassword?'security.passwordYes':'security.passwordNo')}</span>
+        <span><CheckCircle2 size={16}/>{t(user.googleConnected?'security.googleYes':'security.googleNo')}</span>
       </div>
       {!user.hasPassword&&user.googleConnected&&<div className="account-security-action">
-        <p>Google ছাড়া লগইন করতে চাইলে নিজের ইমেইলে একটি নিরাপদ লিংক নিয়ে পাসওয়ার্ড তৈরি করুন।</p>
-        <button type="button" className="secondary" disabled={busy} onClick={()=>void requestPassword()}><Mail size={16}/> পাসওয়ার্ড যোগ করুন</button>
+        <p>{t('security.googleHelp')}</p>
+        <button type="button" className="secondary" disabled={busy} onClick={()=>void requestPassword()}><Mail size={16}/> {t('security.addPassword')}</button>
       </div>}
       {!user.googleConnected&&googleClientId&&<div className="account-security-action">
-        <p>আপনার বিদ্যমান অ্যাকাউন্টে একই ইমেইলের Google account যুক্ত করুন।</p>
+        <p>{t('security.connectHelp')}</p>
         <GoogleIdentityButton clientId={googleClientId} onCredential={value=>{void linkGoogle(value)}}/>
       </div>}
-      {user.hasPassword&&<p className="account-security-help">Google ব্যবহার করা না গেলে আপনার ইমেইল ও পাসওয়ার্ড দিয়ে লগইন করতে পারবেন।</p>}
+      {user.hasPassword&&<p className="account-security-help">{t('security.passwordHelp')}</p>}
       {message&&<p className="platform-success" role="status">{message}</p>}
       {error&&<p className="alert error" role="alert">{error}</p>}
     </div>

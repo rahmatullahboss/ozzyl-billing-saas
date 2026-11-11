@@ -1,5 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {minorToTaka} from './dealer-contract-draft.js';
+import {useLanguage} from '../i18n.js';
 import {getRefundReviewSnapshot} from './saas-entitlement-review.js';
 import {
  loadEntitlementPrices,loadPostedEntitlements,activateEntitlement,
@@ -12,6 +13,7 @@ import {
 export function SaasEntitlementPanel({enabled,sessionScope}:{
  enabled:boolean;sessionScope:string
 }){
+ const {t}=useLanguage();
  const [ready,setReady]=useState(false);
  const [sources,setSources]=useState<PriceCertificate[]>([]);
  const [history,setHistory]=useState<EntitlementPage|null>(null);
@@ -44,7 +46,7 @@ export function SaasEntitlementPanel({enabled,sessionScope}:{
          setReady(true);
        }
      }).catch(e=>{
-       if(active)setError(e instanceof Error?e.message:'Entitlement authority যাচাই হয়নি');
+       if(active)setError(e instanceof Error?e.message:t('entitlement.authError'));
      });
    return ()=>{active=false;};
  },[enabled,sessionScope]);
@@ -66,12 +68,12 @@ export function SaasEntitlementPanel({enabled,sessionScope}:{
    try{
      const next=await loadEntitlementPrices(priceCursor);
      if(next.hasNext&&next.nextCursor===priceCursor)
-       throw new Error('Price certificate pagination এগোয়নি।');
+       throw new Error(t('entitlement.priceCursorError'));
      setSources(previous=>[...previous,...next.items.filter(item=>
        !previous.some(existing=>existing.id===item.id))]);
      setPriceCursor(next.hasNext?next.nextCursor:null);
    }catch(e){
-     setError(e instanceof Error?e.message:'আরও অনুমোদিত price certificate আনা যায়নি।');
+     setError(e instanceof Error?e.message:t('entitlement.morePricesError'));
    }finally{setPageBusy(null);}
  }
  async function loadMoreHistory(){
@@ -80,14 +82,14 @@ export function SaasEntitlementPanel({enabled,sessionScope}:{
    try{
      const next=await loadPostedEntitlements(historyCursor);
      if(next.hasNext&&next.nextCursor===historyCursor)
-       throw new Error('Subscription history pagination এগোয়নি।');
+       throw new Error(t('entitlement.historyCursorError'));
      setHistory(previous=>previous?{...next,items:[
        ...previous.items,...next.items.filter(item=>
          !previous.items.some(existing=>existing.id===item.id))
      ]}:next);
      setHistoryCursor(next.hasNext?next.nextCursor:null);
    }catch(e){
-     setError(e instanceof Error?e.message:'আরও subscription history আনা যায়নি।');
+     setError(e instanceof Error?e.message:t('entitlement.moreHistoryError'));
    }finally{setPageBusy(null);}
  }
  async function reloadRefundReview(){
@@ -98,7 +100,7 @@ export function SaasEntitlementPanel({enabled,sessionScope}:{
      setHistory(next);
      setHistoryCursor(next.hasNext?next.nextCursor:null);
    }catch(e){
-     setError(e instanceof Error?e.message:'Refund review source আবার যাচাই করা যায়নি।');
+     setError(e instanceof Error?e.message:t('entitlement.refundSourceError'));
    }finally{setPageBusy(null);}
  }
  async function send(body:EntitlementCommand){
@@ -106,10 +108,10 @@ export function SaasEntitlementPanel({enabled,sessionScope}:{
    try{
      await activateEntitlement(body);
      pending.current=null;setRevision(n=>n+1);
-     setSuccess('Owner-approved paid period অনুযায়ী Shop entitlement সংরক্ষিত। Dealer commission/payout হয়নি।');
+     setSuccess(t('entitlement.saved'));
      await refresh();
    }catch(e){
-     setError(e instanceof Error?e.message:'Entitlement status অনিশ্চিত—একই key দিয়ে Retry করুন');
+     setError(e instanceof Error?e.message:t('entitlement.uncertain'));
    }finally{setBusy(false);}
  }
  function submit(e:React.FormEvent){
@@ -117,7 +119,7 @@ export function SaasEntitlementPanel({enabled,sessionScope}:{
    if(!enabled||!ready||busy||pendingNow||!confirmed||reason.trim().length<8)return;
    const cert=sources.find(s=>s.id===selected);
    if(!cert||history?.items.some(h=>h.price_certificate_id===cert.id)){
-     setError('Owner-approved price certificate নেই বা entitlement আগে চালু হয়েছে।');return;
+     setError(t('entitlement.priceMissing'));return;
    }
    const body:EntitlementCommand={
      receiptId:cert.receipt_id,priceCertificateId:cert.id,
@@ -127,111 +129,97 @@ export function SaasEntitlementPanel({enabled,sessionScope}:{
    void send(body);
  }
  return <section className="od-private od-manual-evidence"
-   aria-label="Owner-approved SaaS subscription entitlements">
-   <h4>Paid SaaS Subscription Entitlement</h4>
-   <p className="od-unavailable">
-     মূল bKash Merchant/ব্যাংকের owner-certified receipt, পূর্ণ unrefunded collection
-     এবং স্বাধীন owner-approved price ও নির্দিষ্ট service period মিললে তবেই
-     মেয়াদ বাড়তে পারে। পুরোনো trial/manual মেয়াদ কখনো কমানো যাবে না।
-     নতুন মেয়াদ শেষ হবে Bangladesh time অনুযায়ী নির্ধারিত period-এর শেষে।
-     এটি payment gateway verification নয়, Dealer commission বা payout-ও নয়।
-   </p>
-   {!enabled&&<p role="status">Subscription activation permission gate বন্ধ।</p>}
+   aria-label={t('entitlement.section')}>
+   <h4>{t('entitlement.title')}</h4>
+   <p className="od-unavailable">{t('entitlement.disclaimer')}</p>
+   {!enabled&&<p role="status">{t('entitlement.disabled')}</p>}
    {error&&<p role="alert" className="od-error">{error}</p>}
    {success&&<p role="status" className="od-success">{success}</p>}
    {pendingNow&&<div className="od-warning" role="status">
-     আগের activation result অনিশ্চিত। নতুন অনুরোধ বন্ধ; একই requestKey দিয়ে Retry করুন।
+     {t('entitlement.pending')}
      <button type="button" className="od-secondary" disabled={busy||!ready}
        onClick={()=>pending.current&&void send(pending.current)}>
-       একই Subscription Activation Retry
+       {t('entitlement.retry')}
      </button>
    </div>}
    {ready&&<div className="od-manual-forms">
      <div className="od-contract">
-       <h4>Owner-approved paid period ও charge</h4>
+       <h4>{t('entitlement.prices')}</h4>
        {sources.map(p=><article className="od-contract" key={p.id}>
-         <strong>Shop: {p.shop_id}</strong>
-         <small>Original receipt: {p.receipt_id}</small>
-         <span>Approved price ৳{minorToTaka(p.price_minor)}</span>
-         <small>Period: {p.subscription_from} — {p.subscription_to} (end exclusive)</small>
+         <strong>{t('entitlement.shop')}: {p.shop_id}</strong>
+         <small>{t('entitlement.originalReceipt')}: {p.receipt_id}</small>
+         <span>{t('entitlement.approvedPrice')} ৳{minorToTaka(p.price_minor)}</span>
+         <small>{t('entitlement.period')}: {p.subscription_from} — {p.subscription_to} ({t('entitlement.endExclusive')})</small>
          <button type="button" className="od-secondary"
            disabled={busy||pendingNow||history?.items.some(a=>a.receipt_id===p.receipt_id)}
            onClick={()=>{setSelected(p.id);setReason('');setConfirmed(false);setError('');}}>
-           স্বাধীন Paid Subscription activation-এর জন্য নির্বাচন
+           {t('entitlement.choose')}
          </button>
        </article>)}
-       {sources.length===0&&<p>Owner-approved subscription charge নেই—activation সম্ভব নয়।</p>}
+       {sources.length===0&&<p>{t('entitlement.noPrices')}</p>}
        {priceCursor&&<button type="button" className="od-secondary"
          disabled={pageBusy!==null||busy||pendingNow}
          onClick={()=>void loadMorePrices()}>
-         {pageBusy==='price'?'লোড হচ্ছে…':'আরও অনুমোদিত মূল্য দেখুন'}
+         {t(pageBusy==='price'?'entitlement.loading':'entitlement.morePrices')}
        </button>}
-       <h4>Activated subscription history</h4>
+       <h4>{t('entitlement.history')}</h4>
        <button type="button" className="od-secondary"
          disabled={pageBusy!==null||busy||pendingNow}
          onClick={()=>void reloadRefundReview()}>
-         {pageBusy==='history'?'রিফ্রেশ হচ্ছে…':'রিফান্ড স্ট্যাটাস রিফ্রেশ'}
+         {t(pageBusy==='history'?'entitlement.refreshing':'entitlement.refreshRefund')}
        </button>
-       <small>রিফ্রেশ করলে নতুন করে প্রথম ২০টি history record আসে।
-         আগের পৃষ্ঠা পুনরায় দেখতে Load More ব্যবহার করুন।</small>
+       <small>{t('entitlement.refreshNote')}</small>
        <label className="od-confirm">
          <input type="checkbox" checked={reviewOnly}
            onChange={e=>setReviewOnly(e.target.checked)}/>
-         শুধু Refund Review প্রয়োজন দেখুন
+         {t('entitlement.reviewOnly')}
        </label>
        <p role="status">
-         লোড হওয়া {review.loadedCount}টি activation-এর মধ্যে
-         Refund Review প্রয়োজন {review.reviewCount}টি;
-         refund ৳{minorToTaka(review.refundedMinor)},
-         অবশিষ্ট net receipt ৳{minorToTaka(review.remainingMinor)}।
-         এটি কেবল review queue—settlement verification,
-         Dealer commission বা payout নয়।
-         {historyCursor?' আরও history থাকতে পারে; এটি মোট সংখ্যার হিসাব নয়।':''}
+         {t('entitlement.loaded')}: {review.loadedCount}; {t('entitlement.reviewRequired')}: {review.reviewCount};
+         {t('entitlement.refunded')}: ৳{minorToTaka(review.refundedMinor)};
+         {t('entitlement.netReceipt')}: ৳{minorToTaka(review.remainingMinor)}. {t('entitlement.queueOnly')}
+         {historyCursor?' '+t('entitlement.moreMayExist'):''}
        </p>
        {review.rows.map(a=><article key={a.id} className="od-contract">
-         <strong>Shop: {a.shop_id}</strong>
-         <small>Receipt: {a.receipt_id}</small>
-         <span>৳{minorToTaka(a.paid_price_minor)} · Until {a.new_until}</span>
-         <small>আগের মেয়াদ: {a.old_until}</small>
+         <strong>{t('entitlement.shop')}: {a.shop_id}</strong>
+         <small>{t('entitlement.receipt')}: {a.receipt_id}</small>
+         <span>৳{minorToTaka(a.paid_price_minor)} · {t('entitlement.until')}: {a.new_until}</span>
+         <small>{t('entitlement.previousUntil')}: {a.old_until}</small>
          {a.review_status==='REFUND_REVIEW_REQUIRED'?
            <p role="status" className="od-warning">
-             Refund review প্রয়োজন: ৳{minorToTaka(a.refunded_minor)}।
-             Net after refund: ৳{minorToTaka(
+             {t('entitlement.reviewRequired')}: ৳{minorToTaka(a.refunded_minor)}.
+             {t('entitlement.netAfterRefund')}: ৳{minorToTaka(
                (BigInt(a.paid_price_minor)-BigInt(a.refunded_minor)).toString())}।
-             গ্রাহকের subscription স্বয়ংক্রিয়ভাবে বাতিল হয়নি।
+             {t('entitlement.notRevoked')}
            </p>:
-           <small>Unrefunded paid receipt — Dealer payable নয়</small>}
+           <small>{t('entitlement.unrefunded')}</small>}
        </article>)}
-       {history?.items.length===0&&<p>কোনো owner-priced subscription activation নেই।</p>}
+       {history?.items.length===0&&<p>{t('entitlement.noHistory')}</p>}
        {reviewOnly&&review.rows.length===0&&history?.items.length!==0&&
-         <p>লোড হওয়া activation-এ Refund Review নেই।
-           আরও history থাকলে নিচের বাটনে দেখুন।</p>}
+         <p>{t('entitlement.noReview')}</p>}
        {historyCursor&&<button type="button" className="od-secondary"
          disabled={pageBusy!==null||busy||pendingNow}
          onClick={()=>void loadMoreHistory()}>
-         {pageBusy==='history'?'লোড হচ্ছে…':'আরও activation history দেখুন'}
+         {t(pageBusy==='history'?'entitlement.loading':'entitlement.moreHistory')}
        </button>}
      </div>
      <form className="od-action-form od-contract" onSubmit={submit}>
-       <h4>স্বতন্ত্র Finance entitlement activation</h4>
-       <label>নির্বাচিত Owner-approved price UUID
-         <input required readOnly value={selected} placeholder="বামের price certificate নির্বাচন করুন"/>
+       <h4>{t('entitlement.formTitle')}</h4>
+       <label>{t('entitlement.selected')}
+         <input required readOnly value={selected} placeholder={t('entitlement.pick')}/>
        </label>
-       <label>Paid period/Shop যাচাই ও audit কারণ
+       <label>{t('entitlement.reason')}
          <textarea required minLength={8} maxLength={500} value={reason}
            disabled={busy||pendingNow} onChange={e=>setReason(e.target.value)}/>
        </label>
-       <p>Shop, price, original paid period, active_until ও refund status পরিবর্তন করা যায় না।
-         Server ও database source থেকে হিসাব করবে; refund থাকলে activation আটকে যাবে।
-       </p>
+       <p>{t('entitlement.immutable')}</p>
        <label className="od-confirm"><input type="checkbox" checked={confirmed}
          disabled={busy||pendingNow} onChange={e=>setConfirmed(e.target.checked)}/>
-         আমি আগের maker/reviewer/Finance/clearing/receipt operator বা price issuer নই।
-         এটি শুধু approved Shop subscription; Dealer earnings বা payout নয়।
+         {t('entitlement.confirm')}
        </label>
        <button type="submit" className="od-primary"
          disabled={!selected||!confirmed||busy||pendingNow}>
-         Approved Paid Subscription Activate
+         {t('entitlement.submit')}
        </button>
      </form>
    </div>}

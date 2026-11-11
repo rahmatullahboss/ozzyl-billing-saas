@@ -4,6 +4,7 @@ import {Check,ImagePlus,PackagePlus,Save,Search,RotateCcw,Palette,Barcode,Boxes,
 import {formatBDT,takaToMinor} from '../src/money.js';
 import {quantityToBaseUnits,formatStockQuantity,UNIT_LABEL,type UnitCode} from '../shared/quantity-units.js';
 import {InvoicePaper,InvoiceTemplateGallery,previewInvoice} from './InvoiceTemplates.js';
+import {useLanguage,translate,getStoredLanguage,type TranslationKey} from './i18n.js';
 import {ProductImageEditor} from './retail/ProductImageEditor.js';
 import {ProductImageThumbnail} from './retail/ProductImageThumbnail.js';
 import {defaultPrinterForPaper,papersForPrinter,resolvedPreferences,resolvedTemplateForPaper,type PrintTemplateId,type PrinterType,type TemplatePreferences} from '../shared/print-profile-contract.js';
@@ -50,9 +51,13 @@ export async function listCatalog(shopId:string):Promise<ShopProduct[]>{
   return result.products.filter(p=>p.active);
 }
 function priceText(n:number){return (n/100).toFixed(2);}
-const stockMovementName=(kind:string):string=>({INITIAL:'প্রাথমিক স্টক',IN:'স্টক যোগ',OUT:'স্টক বাদ',CORRECTION:'স্টক সংশোধন',SALE:'বিক্রি',VOID:'বিল বাতিলে স্টক ফেরত',DAMAGE:'ক্ষতিগ্রস্ত স্টক',REFUND:'রিফান্ডে স্টক ফেরত'} as Record<string,string>)[kind]??kind;
+const stockMovementName=(kind:string):string=>{
+  const keys:Record<string,TranslationKey>={INITIAL:'catalogEx.mInitial',IN:'catalogEx.mIn',OUT:'catalogEx.mOut',CORRECTION:'catalogEx.mCorrection',SALE:'catalogEx.mSale',VOID:'catalogEx.mVoid',DAMAGE:'catalogEx.mDamage',REFUND:'catalogEx.mRefund'};
+  return keys[kind]?translate(keys[kind],getStoredLanguage()):kind;
+};
 
 export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjustmentOpened}:{shopId:string;onSaved?:()=>void;stockAdjustProductId?:string|null;onStockAdjustmentOpened?:()=>void}){
+  const {t,number}=useLanguage();
   const [items,setItems]=useState<ShopProduct[]>([]);
   const [categories,setCategories]=useState<CatalogCategory[]>([]),[categoryId,setCategoryId]=useState('');
   const [name,setName]=useState(''),[sku,setSku]=useState(''),[price,setPrice]=useState(''),[costPrice,setCostPrice]=useState('');
@@ -125,18 +130,18 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
   const resumingStock=!!editingProduct&&!editingProduct.trackStock&&trackStock;
   async function submit(e:React.FormEvent){
     e.preventDefault();
-    if(resumingStock&&!confirmStockResume){setError('স্টক পুনরায় চালু করার আগে গণনার সতর্কবার্তাটি নিশ্চিত করুন');return;}
+    if(resumingStock&&!confirmStockResume){setError(t('catalogEx.resumeCheck'));return;}
     setBusy(true);setError('');setNotice('');
     try{
       const costPriceMinor=costPrice.trim()===''?null:takaToMinor(costPrice);
-      if(costPriceMinor!==null&&costPriceMinor>10_000_000_000)throw new Error('ক্রয়মূল্য সর্বোচ্চ ১০ কোটি টাকা হতে পারে।');
+      if(costPriceMinor!==null&&costPriceMinor>10_000_000_000)throw new Error(t('catalogEx.maxCost'));
       const initial=initialStock.trim()||'0';
       if(!editing&&trackStock)quantityToBaseUnits(initial,unitCode);
       const payload={name,sku,unitPriceMinor:takaToMinor(price),costPriceMinor,categoryId:categoryId||null,active:editing?(items.find(p=>p.id===editing)?.active??true):true,trackStock,unitCode,...(editing?{}:unitCode==='PCS'?{initialStockPieces:Number(initial)}:{initialStockQuantity:initial})};
       await storeFetch('/shops/'+shopId+'/products'+(editing?'/'+editing:''),editing?'PATCH':'POST',payload);
       await reload();onSaved?.();clear();
       if(window.matchMedia('(max-width:680px)').matches)setFormOpen(false);
-      setNotice(resumingStock?'স্টক ট্র্যাকিং চালু হয়েছে। আগের সংরক্ষিত স্টক বাস্তব মজুতের সঙ্গে না মিললে বিক্রির আগে “স্টক সমন্বয়” করুন।':editing?'পণ্য আপডেট হয়েছে।':'পণ্য সেভ হয়েছে; এখন বিলে ব্যবহার করা যাবে।');
+      setNotice(t(resumingStock?'catalogEx.resumed':editing?'catalogEx.updated':'catalogEx.saved'));
     }catch(e){setError((e as Error).message);}
     finally{setBusy(false);}
   }
@@ -163,16 +168,16 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
     e.preventDefault();if(!adjusting)return;
     let q:number;
     try{q=quantityToBaseUnits(movementQty.trim(),adjusting.unitCode??'PCS');}
-    catch{setError('স্টকের পরিমাণ নির্বাচিত ইউনিট অনুযায়ী দিন');return;}
+    catch{setError(t('catalogEx.stockInvalid'));return;}
     setBusy(true);setError('');
     try{
       const body={kind:movementKind,quantity:(adjusting.unitCode??'PCS')==='PCS'?q:movementQty.trim(),reason:movementReason};
       const pending=pendingAdjustment.current;
       if(!pending||pending.productId!==adjusting.id||JSON.stringify(pending.body)!==JSON.stringify(body))pendingAdjustment.current={productId:adjusting.id,key:crypto.randomUUID(),body};
       const res=await fetch('/api/shops/'+shopId+'/products/'+adjusting.id+'/stock',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json','x-ozzyl-client':'1','idempotency-key':pendingAdjustment.current!.key},body:JSON.stringify(body)});
-      const data=await res.json();if(!res.ok)throw Error(data.message||'স্টক পরিবর্তন ব্যর্থ');
+      const data=await res.json();if(!res.ok)throw Error(data.message||t('catalogEx.stockFailed'));
       pendingAdjustment.current=null;
-      setAdjusting(null);setMovementReason('');await reload();onSaved?.();setNotice('স্টক সমন্বয় ও অডিট হিস্টরি সেভ হয়েছে।');
+      setAdjusting(null);setMovementReason('');await reload();onSaved?.();setNotice(t('catalogEx.stockSaved'));
     }catch(err){setError((err as Error).message)}finally{setBusy(false)}
   }
   async function showHistory(p:ShopProduct){
@@ -181,15 +186,15 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
     catch(err){setError((err as Error).message)}
   }
   return <div className="catalog-workspace">
-    <div className="catalog-overview" aria-label="পণ্যের সংক্ষিপ্ত তথ্য">
-      <div className="catalog-overview-card"><span className="catalog-overview-icon"><Boxes size={20}/></span><div><small>মোট পণ্য</small><strong>{totalCount}</strong></div></div>
-      <div className="catalog-overview-card"><span className="catalog-overview-icon"><PackageCheck size={20}/></span><div><small>চালু পণ্য</small><strong>{activeCount}</strong></div></div>
-      <div className="catalog-overview-card"><span className="catalog-overview-icon"><Barcode size={20}/></span><div><small>স্টক ট্র্যাকিং</small><strong>{trackedCount}</strong></div></div>
+    <div className="catalog-overview" aria-label={t('catalogEx.overview')}>
+      <div className="catalog-overview-card"><span className="catalog-overview-icon"><Boxes size={20}/></span><div><small>{t('catalog.total')}</small><strong>{totalCount}</strong></div></div>
+      <div className="catalog-overview-card"><span className="catalog-overview-icon"><PackageCheck size={20}/></span><div><small>{t('catalog.active')}</small><strong>{activeCount}</strong></div></div>
+      <div className="catalog-overview-card"><span className="catalog-overview-icon"><Barcode size={20}/></span><div><small>{t('catalog.stockTracking')}</small><strong>{trackedCount}</strong></div></div>
     </div>
     <div className="catalog-import-toggle">
-      <button type="button" className="secondary" aria-expanded={csvOpen} onClick={()=>setCsvOpen(x=>!x)}>{csvOpen?'CSV আমদানি বন্ধ করুন':'CSV দিয়ে পণ্য আমদানি করুন'}</button>
+      <button type="button" className="secondary" aria-expanded={csvOpen} onClick={()=>setCsvOpen(x=>!x)}>{t(csvOpen?'catalog.closeCsv':'catalog.importCsv')}</button>
     </div>
-    {csvOpen&&<React.Suspense fallback={<p role="status">CSV আমদানির ফর্ম লোড হচ্ছে…</p>}>
+    {csvOpen&&<React.Suspense fallback={<p role="status">{t('catalog.csvLoading')}</p>}>
       <ProductCsvImport key={shopId} shopId={shopId} categories={categories}
         onImported={async()=>{await reload();onSaved?.();}}/>
     </React.Suspense>}
@@ -200,135 +205,135 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
           <div className="catalog-heading-cluster">
             <span className="catalog-heading-icon"><PackagePlus size={21}/></span>
             <div><div className="tool-eyebrow">{editing?'EDIT PRODUCT':'ADD NEW PRODUCT'}</div>
-              <h2>{editing?'পণ্য সম্পাদনা':'নতুন পণ্য যোগ করুন'}</h2>
-              <p className="catalog-heading-description">পণ্যের তথ্য একবার সেভ করুন, তারপর দ্রুত বিল তৈরি করুন।</p>
+              <h2>{t(editing?'catalog.editTitle':'catalog.addTitle')}</h2>
+              <p className="catalog-heading-description">{t('catalog.formHelp')}</p>
             </div>
           </div>
-          <button type="button" className="catalog-form-toggle" aria-label={formOpen?'ফর্ম বন্ধ করুন':'নতুন পণ্যের ফর্ম খুলুন'} aria-expanded={formOpen} onClick={()=>setFormOpen(v=>!v)}>
+          <button type="button" className="catalog-form-toggle" aria-label={t(formOpen?'catalog.closeForm':'catalog.openForm')} aria-expanded={formOpen} onClick={()=>setFormOpen(v=>!v)}>
             {formOpen?<ChevronUp size={18}/>:<Plus size={18}/>}
-            <span>{formOpen?'বন্ধ করুন':'ফর্ম খুলুন'}</span>
+            <span>{t(formOpen?'catalog.closeForm':'catalog.openForm')}</span>
           </button>
         </div>
         {formOpen&&<>
           <form className="tool-fields catalog-fields" onSubmit={submit}>
-            <label>পণ্যের নাম<input required maxLength={160} value={name} onChange={e=>setName(e.target.value)} placeholder="যেমন: মিনারেল ওয়াটার ১ লিটার"/></label>
-            <label>SKU / কোড (ঐচ্ছিক)<input maxLength={48} value={sku} onChange={e=>setSku(e.target.value)} placeholder="PRD-001"/></label>
-            <label>ক্যাটাগরি (ঐচ্ছিক)
-              <select aria-label="পণ্যের ক্যাটাগরি" value={categoryId} onChange={e=>setCategoryId(e.target.value)}>
-                <option value="">ক্যাটাগরি নেই</option>
+            <label>{t('catalog.productName')}<input required maxLength={160} value={name} onChange={e=>setName(e.target.value)} placeholder={t('catalog.productExample')}/></label>
+            <label>{t('catalog.sku')}<input maxLength={48} value={sku} onChange={e=>setSku(e.target.value)} placeholder="PRD-001"/></label>
+            <label>{t('catalog.category')}
+              <select aria-label={t('catalog.selectCategory')} value={categoryId} onChange={e=>setCategoryId(e.target.value)}>
+                <option value="">{t('catalog.noCategory')}</option>
                 {categories.filter(c=>!c.archivedAt).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
-                {categoryId&&!categories.some(c=>c.id===categoryId&&!c.archivedAt)&&<option value={categoryId}>পূর্বের / আর্কাইভ ক্যাটাগরি</option>}
+                {categoryId&&!categories.some(c=>c.id===categoryId&&!c.archivedAt)&&<option value={categoryId}>{t('catalog.archiveCategory')}</option>}
               </select>
             </label>
-            <label>বিক্রয়ের ইউনিট (পণ্য তৈরির পর পরিবর্তন করা যাবে না)
-              <select aria-label="বিক্রয়ের ইউনিট" value={unitCode} disabled={!!editing} onChange={e=>{setUnitCode(e.target.value as UnitCode);setInitialStock('0');}}>
-                <option value="PCS">পিস</option><option value="KG">কেজি (গ্রাম হিসেবে বিক্রি)</option>
-                <option value="G">গ্রাম</option><option value="L">লিটার (মিলিলিটার হিসেবে বিক্রি)</option>
-                <option value="ML">মিলিলিটার</option><option value="M">মিটার (সেন্টিমিটার/মিলিমিটার হিসেবে বিক্রি)</option>
-                <option value="CM">সেন্টিমিটার</option>
+            <label>{t('catalog.salesUnit')}
+              <select aria-label={t('catalogEx.salesUnit')} value={unitCode} disabled={!!editing} onChange={e=>{setUnitCode(e.target.value as UnitCode);setInitialStock('0');}}>
+                <option value="PCS">{t('catalogEx.pcs')}</option><option value="KG">{t('catalogEx.kg')}</option>
+                <option value="G">{t('catalogEx.g')}</option><option value="L">{t('catalogEx.l')}</option>
+                <option value="ML">{t('catalogEx.ml')}</option><option value="M">{t('catalogEx.m')}</option>
+                <option value="CM">{t('catalogEx.cm')}</option>
               </select>
             </label>
             <div className="catalog-pricing-fields">
-              <label>ক্রয় মূল্য (৳) — ঐচ্ছিক<input aria-label="ক্রয় মূল্য (৳)" inputMode="decimal" value={costPrice} onChange={e=>setCostPrice(e.target.value)} placeholder="অজানা"/><small className="tool-muted">শুধু মালিক দেখতে পারবেন।</small></label>
-              <label>বিক্রয় মূল্য (৳) / {UNIT_LABEL[unitCode]}<input required inputMode="decimal" value={price} onChange={e=>setPrice(e.target.value)} placeholder="0.00"/></label>
+              <label>{t('catalogEx.cost')}<input aria-label={t('catalogEx.cost')} inputMode="decimal" value={costPrice} onChange={e=>setCostPrice(e.target.value)} placeholder="অজানা"/><small className="tool-muted">{t('catalog.ownerOnly')}</small></label>
+              <label>{t('catalogEx.sale')} / {UNIT_LABEL[unitCode]}<input required inputMode="decimal" value={price} onChange={e=>setPrice(e.target.value)} placeholder="0.00"/></label>
             </div>
             {costPrice.trim()!==''&&Number(price)>0&&Number.isFinite(Number(costPrice))&&Number(costPrice)>=0&&
-              <p className="catalog-margin-hint" role="status">আনুমানিক প্রতি {UNIT_LABEL[unitCode]} গ্রস মার্জিন
+              <p className="catalog-margin-hint" role="status">{t('catalogEx.margin')} {UNIT_LABEL[unitCode]}
                 <strong>{(((Number(price)-Number(costPrice))/Number(price))*100).toFixed(1)}%</strong>
-                <small>এটি বর্তমান ক্রয়/বিক্রয়মূল্যের পার্থক্য; কর, ডিসকাউন্ট ও আগের বিক্রির প্রকৃত লাভ নয়।</small>
+                <small>{t('catalogEx.marginHelp')}</small>
               </p>}
-            <label className="stock-form-extra catalog-stock-option"><input type="checkbox" checked={trackStock} onChange={e=>{setTrackStock(e.target.checked);setConfirmStockResume(false);}}/> <span><strong>{unitCode==='PCS'?'পিস হিসেবে স্টক ট্র্যাক করুন':'ইউনিট অনুযায়ী স্টক ট্র্যাক করুন'}</strong><small>একটি মূল স্টক থেকেই গ্রাম/কেজি বা লিটার/মিলিলিটার বিক্রি হবে</small></span></label>
-            {resumingStock&&<div role="alert" className="alert"><p>স্টক আবার চালু করলে আগের সংরক্ষিত {formatStockQuantity(editingProduct!.stockOnHand,editingProduct!.unitCode??'PCS')} থেকেই বিক্রি গণনা শুরু হবে। OFF থাকা অবস্থার বিক্রি এই সংখ্যায় বাদ যায়নি।</p><label><input type="checkbox" checked={confirmStockResume} onChange={e=>setConfirmStockResume(e.target.checked)}/> বাস্তব স্টক মিলিয়েছি, অথবা নতুন বিক্রির আগে “স্টক সমন্বয়” করব।</label></div>}
-            {editingProduct?.trackStock&&!trackStock&&<p className="tool-muted">স্টক OFF করলে আগের {formatStockQuantity(editingProduct.stockOnHand,editingProduct.unitCode??'PCS')} সংরক্ষিত থাকবে, কিন্তু OFF থাকা অবস্থার বিক্রিতে স্টক কমবে না।</p>}
-            {!editing&&trackStock&&<label>প্রাথমিক স্টক ({UNIT_LABEL[unitCode]})<input aria-label="প্রাথমিক স্টক" inputMode="decimal" type="number" min="0" max="1000000" step={unitCode==='PCS'?'1':'0.001'} value={initialStock} onChange={e=>setInitialStock(e.target.value)}/><small>উদাহরণ: ৫ কেজি খেজুরের জন্য KG বেছে 5 লিখুন; বিক্রিতে ১০০ গ্রাম কমবে।</small></label>}
-            {editing&&<p className="tool-muted">বর্তমান স্টক পরিবর্তন করতে নিচে “স্টক সমন্বয়” ব্যবহার করুন।</p>}
-            <button className="primary catalog-save-btn" disabled={busy||(resumingStock&&!confirmStockResume)}><Save size={17}/>{busy?'সেভ হচ্ছে…':editing?'পরিবর্তন সেভ করুন':'পণ্য সেভ করুন'}</button>
-            {editing&&<button type="button" className="secondary catalog-cancel" onClick={clear}><RotateCcw size={16}/>বাতিল</button>}
+            <label className="stock-form-extra catalog-stock-option"><input type="checkbox" checked={trackStock} onChange={e=>{setTrackStock(e.target.checked);setConfirmStockResume(false);}}/> <span><strong>{t(unitCode==='PCS'?'catalogEx.trackPcs':'catalogEx.trackUnit')}</strong><small>{t('catalogEx.unitHint')}</small></span></label>
+            {resumingStock&&<div role="alert" className="alert"><p>{formatStockQuantity(editingProduct!.stockOnHand,editingProduct!.unitCode??'PCS')}. {t('catalogEx.resumeWarning')}</p><label><input type="checkbox" checked={confirmStockResume} onChange={e=>setConfirmStockResume(e.target.checked)}/> {t('catalogEx.resumeConfirm')}</label></div>}
+            {editingProduct?.trackStock&&!trackStock&&<p className="tool-muted">{formatStockQuantity(editingProduct.stockOnHand,editingProduct.unitCode??'PCS')}. {t('catalogEx.offWarning')}</p>}
+            {!editing&&trackStock&&<label>{t('catalogEx.initial')} ({UNIT_LABEL[unitCode]})<input aria-label={t('catalogEx.initial')} inputMode="decimal" type="number" min="0" max="1000000" step={unitCode==='PCS'?'1':'0.001'} value={initialStock} onChange={e=>setInitialStock(e.target.value)}/><small>{t('catalogEx.initialExample')}</small></label>}
+            {editing&&<p className="tool-muted">{t('catalogEx.adjustHint')}</p>}
+            <button className="primary catalog-save-btn" disabled={busy||(resumingStock&&!confirmStockResume)}><Save size={17}/>{t(busy?'bill.saving':editing?'catalog.saveChanges':'catalog.saveProduct')}</button>
+            {editing&&<button type="button" className="secondary catalog-cancel" onClick={clear}><RotateCcw size={16}/>{t('catalogEx.close')}</button>}
           </form>
-          <div className="catalog-form-tip"><Check size={15}/>স্টক ট্র্যাকিং ঐচ্ছিক। পুরোনো পণ্যের স্টক স্বয়ংক্রিয়ভাবে বদলাবে না।</div>
+          <div className="catalog-form-tip"><Check size={15}/>{t('catalogEx.trackingOptional')}</div>
         </>}
-        {!formOpen&&<p className="catalog-closed-hint">পণ্যের তথ্য যোগ বা সম্পাদনা করতে ফর্ম খুলুন।</p>}
+        {!formOpen&&<p className="catalog-closed-hint">{t('catalogEx.openForm')}</p>}
       </section>
       <section className="panel store-tool-card catalog-list-panel">
         <div className="catalog-list-header">
           <div className="catalog-heading-cluster">
             <span className="catalog-heading-icon"><Boxes size={21}/></span>
-            <div><div className="tool-eyebrow">PRODUCT CATALOG</div><h2>সেভ করা পণ্য</h2>
-              <p className="catalog-heading-description">পণ্য খুঁজুন, সম্পাদনা করুন বা বারকোড প্রিন্ট করুন।</p>
+            <div><div className="tool-eyebrow">PRODUCT CATALOG</div><h2>{t('catalog.searchHeading')}</h2>
+              <p className="catalog-heading-description">{t('catalog.searchHelp')}</p>
             </div>
           </div>
-          <span className="catalog-results-count">{filtered.length} / {listSummary?.matchingCount??filtered.length} টি দেখাচ্ছে</span>
+          <span className="catalog-results-count">{number(filtered.length)} / {number(listSummary?.matchingCount??filtered.length)} {t('catalog.results')}</span>
         </div>
-        {(!formOpen)&&<button type="button" className="catalog-new-mobile primary" onClick={()=>{setFormOpen(true);window.requestAnimationFrame(()=>formRef.current?.scrollIntoView({behavior:'smooth',block:'start'}));}}><Plus size={17}/>নতুন পণ্য যোগ করুন</button>}
-        <label className="catalog-search-field"><Search size={18}/><input className="catalog-search" aria-label="পণ্য খুঁজুন" placeholder="নাম, SKU বা বারকোড দিয়ে খুঁজুন…" value={filter} onChange={e=>setFilter(e.target.value)}/></label>
-        <div className="catalog-filter-row" role="group" aria-label="পণ্যের অবস্থা অনুযায়ী ফিল্টার">
-          <span className="catalog-filter-caption"><SlidersHorizontal size={15}/> ফিল্টার</span>
-          <button type="button" className={statusFilter==='all'?'active':''} aria-pressed={statusFilter==='all'} onClick={()=>setStatusFilter('all')}>সব ({totalCount})</button>
-          <button type="button" className={statusFilter==='active'?'active':''} aria-pressed={statusFilter==='active'} onClick={()=>setStatusFilter('active')}>চালু ({activeCount})</button>
-          <button type="button" className={statusFilter==='inactive'?'active':''} aria-pressed={statusFilter==='inactive'} onClick={()=>setStatusFilter('inactive')}>বন্ধ ({totalCount-activeCount})</button>
+        {(!formOpen)&&<button type="button" className="catalog-new-mobile primary" onClick={()=>{setFormOpen(true);window.requestAnimationFrame(()=>formRef.current?.scrollIntoView({behavior:'smooth',block:'start'}));}}><Plus size={17}/>{t('catalog.addTitle')}</button>}
+        <label className="catalog-search-field"><Search size={18}/><input className="catalog-search" aria-label={t('catalog.search')} placeholder={t('catalog.searchPlaceholder')} value={filter} onChange={e=>setFilter(e.target.value)}/></label>
+        <div className="catalog-filter-row" role="group" aria-label={t('catalogEx.filterAria')}>
+          <span className="catalog-filter-caption"><SlidersHorizontal size={15}/> {t('catalog.filter')}</span>
+          <button type="button" className={statusFilter==='all'?'active':''} aria-pressed={statusFilter==='all'} onClick={()=>setStatusFilter('all')}>{t('catalog.all')} ({number(totalCount)})</button>
+          <button type="button" className={statusFilter==='active'?'active':''} aria-pressed={statusFilter==='active'} onClick={()=>setStatusFilter('active')}>{t('catalog.enabled')} ({number(activeCount)})</button>
+          <button type="button" className={statusFilter==='inactive'?'active':''} aria-pressed={statusFilter==='inactive'} onClick={()=>setStatusFilter('inactive')}>{t('catalog.disabled')} ({number(totalCount-activeCount)})</button>
         </div>
         <div className="stock-batch-list catalog-batch-toolbar">
-          <span className="catalog-selection-count">{selected.length}টি নির্বাচিত</span>
-          <button type="button" className="secondary catalog-batch-print" disabled={!selected.length} onClick={()=>setPrintSelection(items.filter(p=>selected.includes(p.id)))}><Printer size={15}/>নির্বাচিত পণ্যের লেবেল ব্যাচ</button>
-          <button type="button" className="text-btn" onClick={()=>setSelected(v=>Array.from(new Set([...v,...filtered.map(p=>p.id)])))}>সব নির্বাচন</button>
-          <button type="button" className="text-btn" onClick={()=>setSelected([])}>নির্বাচন বাতিল</button>
+          <span className="catalog-selection-count">{number(selected.length)} {t('catalog.selected')}</span>
+          <button type="button" className="secondary catalog-batch-print" disabled={!selected.length} onClick={()=>setPrintSelection(items.filter(p=>selected.includes(p.id)))}><Printer size={15}/>{t('catalog.batchLabels')}</button>
+          <button type="button" className="text-btn" onClick={()=>setSelected(v=>Array.from(new Set([...v,...filtered.map(p=>p.id)])))}>{t('catalog.selectAll')}</button>
+          <button type="button" className="text-btn" onClick={()=>setSelected([])}>{t('catalog.deselect')}</button>
         </div>
-        <div className="catalog-list" aria-label="পণ্যের তালিকা">
+        <div className="catalog-list" aria-label={t('catalog.list')}>
           {filtered.map(p=><article className="catalog-item" key={p.id}>
             <div className="catalog-item-main">
               <div className="catalog-item-ident">
                 <label className="stock-product-actions catalog-product-title">
-                  <input aria-label={p.name+' নির্বাচন'} type="checkbox" checked={selected.includes(p.id)} onChange={e=>setSelected(v=>e.target.checked?[...v.filter(id=>id!==p.id),p.id]:v.filter(id=>id!==p.id))}/>
+                  <input aria-label={p.name+' '+t('catalogEx.selectItem')} type="checkbox" checked={selected.includes(p.id)} onChange={e=>setSelected(v=>e.target.checked?[...v.filter(id=>id!==p.id),p.id]:v.filter(id=>id!==p.id))}/>
                   <span className="catalog-product-icon"><ProductImageThumbnail key={p.id+'-'+imageRevision} shopId={shopId} productId={p.id}/></span>
-                  <span className="catalog-product-name"><strong>{p.name}</strong><small>{p.sku||'কোনো SKU নেই'}{p.categoryId?' · '+(categories.find(c=>c.id===p.categoryId)?.name??'আর্কাইভ ক্যাটাগরি'):''}</small></span>
+                  <span className="catalog-product-name"><strong>{p.name}</strong><small>{p.sku||t('catalog.noSku')}{p.categoryId?' · '+(categories.find(c=>c.id===p.categoryId)?.name??t('catalogEx.archived')):''}</small></span>
                 </label>
                 <div className="catalog-badges">
-                  <span className={'catalog-status '+(p.active?'status-active':'status-inactive')}>{p.active?'চালু':'বন্ধ'}</span>
-                  {p.trackStock&&<span className={'catalog-stock-tag'+((p.availablePieces??p.stockOnHand)<=0?' empty':'')}>{formatStockQuantity(p.stockOnHand,p.unitCode??'PCS')} মজুত · {formatStockQuantity(p.availablePieces??p.stockOnHand,p.unitCode??'PCS')} বিক্রয়যোগ্য</span>}
+                  <span className={'catalog-status '+(p.active?'status-active':'status-inactive')}>{t(p.active?'catalog.enabled':'catalog.disabled')}</span>
+                  {p.trackStock&&<span className={'catalog-stock-tag'+((p.availablePieces??p.stockOnHand)<=0?' empty':'')}>{formatStockQuantity(p.stockOnHand,p.unitCode??'PCS')} {t('catalogEx.inStock')} · {formatStockQuantity(p.availablePieces??p.stockOnHand,p.unitCode??'PCS')} {t('catalogEx.available')}</span>}
                 </div>
-                <span className="stock-product-meta"><Barcode size={14}/>{p.barcodeCode} · {p.trackStock?'স্টক '+formatStockQuantity(p.stockOnHand,p.unitCode??'PCS')+((p.reservedPieces??0)>0?' · রিজার্ভ '+formatStockQuantity(p.reservedPieces??0,p.unitCode??'PCS'):''):'স্টক ট্র্যাক হয় না'}</span>
+                <span className="stock-product-meta"><Barcode size={14}/>{p.barcodeCode} · {p.trackStock?t('catalogEx.stock')+' '+formatStockQuantity(p.stockOnHand,p.unitCode??'PCS')+((p.reservedPieces??0)>0?' · '+t('catalogEx.reserved')+' '+formatStockQuantity(p.reservedPieces??0,p.unitCode??'PCS'):''):t('catalogEx.untracked')}</span>
               </div>
-              <div className="catalog-price"><small>বিক্রয় মূল্য</small><strong>{formatBDT(p.unitPriceMinor)}</strong><small>ক্রয় মূল্য: {p.costPriceMinor==null?'অজানা':formatBDT(p.costPriceMinor)}</small></div>
+              <div className="catalog-price"><small>{t('catalog.salePrice')}</small><strong>{formatBDT(p.unitPriceMinor)}</strong><small>{t('catalog.costPrice')}: {p.costPriceMinor==null?t('catalog.unknown'):formatBDT(p.costPriceMinor)}</small></div>
             </div>
             <div className="catalog-actions">
-              <button type="button" className="catalog-action-primary" onClick={()=>beginEdit(p)} aria-label={p.name+' সম্পাদনা'}><Pencil size={15}/>সম্পাদনা</button>
-              <button type="button" className="secondary" onClick={()=>setImageProductId(p.id)} aria-label={p.name+' পণ্যের ছবি'}><ImagePlus size={15}/>ছবি</button>
-              <button type="button" className="secondary" onClick={()=>setPrintSelection([p])}><Printer size={15}/>বারকোড / লেবেল প্রিন্ট</button>
-              <button type="button" className="secondary" disabled={!p.trackStock} onClick={()=>{pendingAdjustment.current=null;setAdjusting(p);setMovementKind('IN');setMovementQty('1');setMovementReason('');}}><PackageCheck size={15}/>স্টক সমন্বয়</button>
-              <button type="button" className="text-btn" onClick={()=>void showHistory(p)}><History size={15}/>হিস্টরি</button>
-              <button type="button" className="text-btn" onClick={()=>void toggle(p)}>{p.active?<PackageX size={15}/>:<Check size={15}/>} {p.active?'বন্ধ':'চালু'}</button>
+              <button type="button" className="catalog-action-primary" onClick={()=>beginEdit(p)} aria-label={p.name+' '+t('catalogEx.edit')}><Pencil size={15}/>{t('catalog.edit')}</button>
+              <button type="button" className="secondary" onClick={()=>setImageProductId(p.id)} aria-label={p.name+' '+t('catalogEx.photo')}><ImagePlus size={15}/>{t('catalog.image')}</button>
+              <button type="button" className="secondary" onClick={()=>setPrintSelection([p])}><Printer size={15}/>{t('catalog.printLabel')}</button>
+              <button type="button" className="secondary" disabled={!p.trackStock} onClick={()=>{pendingAdjustment.current=null;setAdjusting(p);setMovementKind('IN');setMovementQty('1');setMovementReason('');}}><PackageCheck size={15}/>{t('catalog.stockAdjust')}</button>
+              <button type="button" className="text-btn" onClick={()=>void showHistory(p)}><History size={15}/>{t('catalog.history')}</button>
+              <button type="button" className="text-btn" onClick={()=>void toggle(p)}>{p.active?<PackageX size={15}/>:<Check size={15}/>} {t(p.active?'catalog.disabled':'catalog.enabled')}</button>
             </div>
           </article>)}
-          {pageBusy&&<p role="status">পণ্য তালিকা লোড হচ্ছে…</p>}
-          {!pageBusy&&filtered.length===0&&<div className="catalog-empty"><Boxes size={27}/><strong>{items.length===0?'এখনো কোনো পণ্য নেই':'কোনো পণ্য পাওয়া যায়নি'}</strong><p>{items.length===0?'নতুন পণ্য যোগ করলে এখানে দেখাবে।':'অন্য নাম বা ফিল্টার দিয়ে চেষ্টা করুন।'}</p></div>}
+          {pageBusy&&<p role="status">{t('catalogEx.loading')}</p>}
+          {!pageBusy&&filtered.length===0&&<div className="catalog-empty"><Boxes size={27}/><strong>{t(items.length===0?'catalog.none':'catalog.notFound')}</strong><p>{t(items.length===0?'catalogEx.emptyNew':'catalogEx.emptySearch')}</p></div>}
         </div>
         {hasMore&&<button type="button" className="secondary catalog-more" disabled={pageBusy}
-          onClick={()=>{void loadPage(true);}}>{pageBusy?'পণ্য লোড হচ্ছে…':'আরও পণ্য দেখুন'}</button>}
-        {!hasMore&&items.length>0&&<small className="catalog-results-count" role="status">এই অনুসন্ধানের সব পণ্য দেখানো হয়েছে।</small>}
+          onClick={()=>{void loadPage(true);}}>{t(pageBusy?'catalogEx.loadingMore':'catalogEx.more')}</button>}
+        {!hasMore&&items.length>0&&<small className="catalog-results-count" role="status">{t('catalog.loadedAll')}</small>}
       </section>
     </div>
     {imageProductId&&typeof document!=='undefined'&&createPortal(<div className="stock-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="product-image-dialog-title" onMouseDown={e=>{if(e.target===e.currentTarget)setImageProductId(null);}}>
       <div className="stock-modal product-image-modal">
         <div className="stock-modal-head">
-          <h2 id="product-image-dialog-title">{items.find(item=>item.id===imageProductId)?.name??'পণ্য'} — ছবি</h2>
-          <button type="button" className="secondary" autoFocus onClick={()=>setImageProductId(null)}>বন্ধ</button>
+          <h2 id="product-image-dialog-title">{items.find(item=>item.id===imageProductId)?.name??t('catalogEx.photo')} — {t('catalogEx.image')}</h2>
+          <button type="button" className="secondary" autoFocus onClick={()=>setImageProductId(null)}>{t('catalogEx.close')}</button>
         </div>
         <ProductImageEditor shopId={shopId} productId={imageProductId} onChange={()=>{setImageRevision(v=>v+1);void reload();onSaved?.();}}/>
       </div>
     </div>,document.body)}
-    {adjusting&&<div className="stock-modal-backdrop" role="dialog" aria-label="স্টক সমন্বয়"><div className="stock-modal"><h2>{adjusting.name} — স্টক সমন্বয়</h2><p>বর্তমান স্টক: {formatStockQuantity(adjusting.stockOnHand,adjusting.unitCode??'PCS')}</p><form className="tool-fields" onSubmit={e=>void adjustStock(e)}>
-      <label>পরিবর্তনের ধরন<select value={movementKind} onChange={e=>setMovementKind(e.target.value as 'IN'|'OUT'|'CORRECTION')}><option value="IN">স্টক যোগ করুন</option><option value="OUT">স্টক বাদ দিন</option><option value="CORRECTION">সঠিক মোট স্টক সেট করুন</option></select></label>
-      <label>{movementKind==='CORRECTION'?'সঠিক মোট স্টক':'পরিমাণ'} ({UNIT_LABEL[adjusting.unitCode??'PCS']})<input required aria-label="স্টক পিস সংখ্যা" type="number" min={movementKind==='CORRECTION'?'0':(adjusting.unitCode??'PCS')==='PCS'?'1':'0.001'} max="1000000" step={(adjusting.unitCode??'PCS')==='PCS'?'1':'0.001'} value={movementQty} onChange={e=>setMovementQty(e.target.value)}/></label>
-      <label>সমন্বয়ের কারণ<input required minLength={3} maxLength={300} value={movementReason} onChange={e=>setMovementReason(e.target.value)} placeholder="কেন স্টক পরিবর্তন হচ্ছে?"/></label>
-      <div className="stock-modal-actions"><button className="secondary" type="button" onClick={()=>{pendingAdjustment.current=null;setAdjusting(null);}}>বাতিল</button><button className="primary" disabled={busy}>স্টক সেভ</button></div>
+    {adjusting&&<div className="stock-modal-backdrop" role="dialog" aria-label={t('catalogEx.stockAdjustment')}><div className="stock-modal"><h2>{adjusting.name} — {t('catalogEx.stockAdjustment')}</h2><p>{t('catalogEx.current')}: {formatStockQuantity(adjusting.stockOnHand,adjusting.unitCode??'PCS')}</p><form className="tool-fields" onSubmit={e=>void adjustStock(e)}>
+      <label>{t('catalogEx.changeKind')}<select value={movementKind} onChange={e=>setMovementKind(e.target.value as 'IN'|'OUT'|'CORRECTION')}><option value="IN">{t('catalogEx.addStock')}</option><option value="OUT">{t('catalogEx.removeStock')}</option><option value="CORRECTION">{t('catalogEx.setStock')}</option></select></label>
+      <label>{t(movementKind==='CORRECTION'?'catalogEx.corrected':'catalogEx.quantity')} ({UNIT_LABEL[adjusting.unitCode??'PCS']})<input required aria-label={t('catalogEx.stockQty')} type="number" min={movementKind==='CORRECTION'?'0':(adjusting.unitCode??'PCS')==='PCS'?'1':'0.001'} max="1000000" step={(adjusting.unitCode??'PCS')==='PCS'?'1':'0.001'} value={movementQty} onChange={e=>setMovementQty(e.target.value)}/></label>
+      <label>{t('catalogEx.reason')}<input required minLength={3} maxLength={300} value={movementReason} onChange={e=>setMovementReason(e.target.value)} placeholder={t('catalogEx.reasonHint')}/></label>
+      <div className="stock-modal-actions"><button className="secondary" type="button" onClick={()=>{pendingAdjustment.current=null;setAdjusting(null);}}>{t('catalogEx.close')}</button><button className="primary" disabled={busy}>{t('catalogEx.saveStock')}</button></div>
     </form></div></div>}
-    {history&&<div className="stock-modal-backdrop" role="dialog" aria-label="স্টক হিস্টরি"><div className="stock-modal"><div className="stock-modal-head"><h2>{history.product.name} — অডিট হিস্টরি</h2><button className="secondary" onClick={()=>setHistory(null)}>বন্ধ</button></div>{history.rows.map((m,i)=><p key={i}>{new Date(m.createdAt).toLocaleString('bn-BD')} — {stockMovementName(m.kind)} {m.deltaPieces<0?'-':'+'}{formatStockQuantity(Math.abs(m.deltaPieces),history.product.unitCode??'PCS')} ({formatStockQuantity(m.beforePieces,history.product.unitCode??'PCS')}→{formatStockQuantity(m.afterPieces,history.product.unitCode??'PCS')}) — {m.reason}</p>)}{!history.rows.length&&<p>কোনো স্টক মুভমেন্ট নেই।</p>}</div></div>}
-    {printSelection.length>0&&<React.Suspense fallback={<p>লেবেল প্রিভিউ লোড হচ্ছে…</p>}><StockLabels shopId={shopId} products={printSelection} onClose={()=>setPrintSelection([])}/></React.Suspense>}
+    {history&&<div className="stock-modal-backdrop" role="dialog" aria-label={t('catalogEx.history')}><div className="stock-modal"><div className="stock-modal-head"><h2>{history.product.name} — {t('catalogEx.audit')}</h2><button className="secondary" onClick={()=>setHistory(null)}>{t('catalogEx.close')}</button></div>{history.rows.map((m,i)=><p key={i}>{new Date(m.createdAt).toLocaleString(getStoredLanguage()==='bn'?'bn-BD':'en-BD',{timeZone:'Asia/Dhaka'})} — {stockMovementName(m.kind)} {m.deltaPieces<0?'-':'+'}{formatStockQuantity(Math.abs(m.deltaPieces),history.product.unitCode??'PCS')} ({formatStockQuantity(m.beforePieces,history.product.unitCode??'PCS')}→{formatStockQuantity(m.afterPieces,history.product.unitCode??'PCS')}) — {m.reason}</p>)}{!history.rows.length&&<p>{t('catalogEx.noMovements')}</p>}</div></div>}
+    {printSelection.length>0&&<React.Suspense fallback={<p>{t('catalogEx.previewLoading')}</p>}><StockLabels shopId={shopId} products={printSelection} onClose={()=>setPrintSelection([])}/></React.Suspense>}
   </div>;
 }
 async function processLogo(file:File){
-  if(!['image/png','image/jpeg','image/webp'].includes(file.type))throw new Error('শুধু PNG, JPG বা WebP ছবি দিন');
-  if(file.size>4*1024*1024)throw new Error('ছবিটি ৪ এমবির বেশি; ছোট ফাইল নির্বাচন করুন');
+  if(!['image/png','image/jpeg','image/webp'].includes(file.type))throw new Error(translate('catalogEx.photoType',getStoredLanguage()));
+  if(file.size>4*1024*1024)throw new Error(translate('catalogEx.photoLarge',getStoredLanguage()));
   const bitmap=await createImageBitmap(file);
   try{
     const scale=Math.min(1,400/Math.max(bitmap.width,bitmap.height));
@@ -336,14 +341,15 @@ async function processLogo(file:File){
     canvas.width=Math.max(1,Math.round(bitmap.width*scale));
     canvas.height=Math.max(1,Math.round(bitmap.height*scale));
     const ctx=canvas.getContext('2d');
-    if(!ctx)throw new Error('ছবি প্রসেস করা যাচ্ছে না');
+    if(!ctx)throw new Error(translate('catalogEx.photoProcess',getStoredLanguage()));
     ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
     const encoded=canvas.toDataURL('image/webp',.74);
-    if(encoded.length>175000)throw new Error('লোগোটি আরও ছোট করে আপলোড করুন');
+    if(encoded.length>175000)throw new Error(translate('catalogEx.logoSmaller',getStoredLanguage()));
     return encoded;
   }finally{bitmap.close();}
 }
 export function BrandingSettings({shopId,onSaved}:{shopId:string;onSaved:(value:ShopBranding)=>void}){
+  const {t,language}=useLanguage();
   const [value,setValue]=useState<ShopBranding>({name:'',address:'',phone:'',footer:'ধন্যবাদ, আবার আসবেন।',logoDataUrl:null,defaultPaper:'POS80',defaultTemplate:'pos80_classic',
     printerType:'THERMAL',templatePreferences:{}});
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
@@ -380,57 +386,57 @@ export function BrandingSettings({shopId,onSaved}:{shopId:string;onSaved:(value:
         templatePreferences:{...value.templatePreferences,[value.defaultPaper]:template}};
       await storeFetch('/shops/'+shopId+'/receipt-settings','PUT',payload);
       setValue(payload);setSavedProfile({paper:payload.defaultPaper,template});
-      setNotice('দোকানের তথ্য ও প্রিন্ট সেটিংস সেভ হয়েছে।');onSaved(payload);
+      setNotice(t('branding.saved'));onSaved(payload);
     }catch(err){setError((err as Error).message);}
     finally{setBusy(false);}
   }
   async function submit(e:React.FormEvent){e.preventDefault();await saveSettings();}
   return <div className="store-tools-layout">
     <section className="panel store-tool-card">
-      <div className="tool-eyebrow"><ImagePlus size={17}/>দোকানের পরিচিতি ও বিল ডিজাইন</div>
-      <h2>দোকানের তথ্য</h2><p className="tool-muted">প্রিন্টের বিলের উপরে এগুলো দেখাবে।</p>
+      <div className="tool-eyebrow"><ImagePlus size={17}/>{t('branding.identity')}</div>
+      <h2>{t('branding.shopInfo')}</h2><p className="tool-muted">{t('branding.intro')}</p>
       {error&&<p role="alert" className="alert error">{error}</p>}
       {notice&&<p className="alert success">{notice}</p>}
       <form className="tool-fields" onSubmit={submit}>
-        <label>দোকানের নাম<input required maxLength={100} value={value.name} onChange={e=>change('name',e.target.value)}/></label>
-        <label>দোকানের ঠিকানা<textarea rows={2} maxLength={260} value={value.address} onChange={e=>change('address',e.target.value)} placeholder="রোড, এলাকা, জেলা"/></label>
-        <label>ফোন / যোগাযোগ<input maxLength={45} value={value.phone} onChange={e=>change('phone',e.target.value)} placeholder="+880…"/></label>
-        <label>বিলের শেষে বার্তা<input maxLength={160} value={value.footer} onChange={e=>change('footer',e.target.value)}/></label>
-        <label>দোকানের লোগো (PNG/JPG/WebP)<input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>void updateLogo(e)}/></label>
-        {value.logoDataUrl&&<div className="logo-control"><img src={value.logoDataUrl} alt="দোকানের লোগো"/><button type="button" className="secondary" onClick={()=>setValue(x=>({...x,logoDataUrl:null}))}>লোগো সরান</button></div>}
-        <button className="primary" disabled={busy}><Save size={17}/>{busy?'সেভ হচ্ছে…':'দোকানের তথ্য সেভ করুন'}</button>
+        <label>{t('branding.shopName')}<input required maxLength={100} value={value.name} onChange={e=>change('name',e.target.value)}/></label>
+        <label>{t('branding.address')}<textarea rows={2} maxLength={260} value={value.address} onChange={e=>change('address',e.target.value)} placeholder={t('branding.addressPlaceholder')}/></label>
+        <label>{t('branding.contact')}<input maxLength={45} value={value.phone} onChange={e=>change('phone',e.target.value)} placeholder="+880…"/></label>
+        <label>{t('branding.footer')}<input maxLength={160} value={value.footer} onChange={e=>change('footer',e.target.value)}/></label>
+        <label>{t('branding.logo')}<input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>void updateLogo(e)}/></label>
+        {value.logoDataUrl&&<div className="logo-control"><img src={value.logoDataUrl} alt={t('branding.logoAlt')}/><button type="button" className="secondary" onClick={()=>setValue(x=>({...x,logoDataUrl:null}))}>{t('branding.removeLogo')}</button></div>}
+        <button className="primary" disabled={busy}><Save size={17}/>{t(busy?'bill.saving':'branding.saveShop')}</button>
       </form>
     </section>
     <section className="panel store-tool-card">
-      <div className="tool-eyebrow"><Check size={17}/>বিলের হেডার প্রিভিউ</div>
+      <div className="tool-eyebrow"><Check size={17}/>{t('branding.preview')}</div>
       <div className="brand-preview">
-        {value.logoDataUrl?<img src={value.logoDataUrl} alt="লোগো প্রিভিউ"/>:<span className="brand-preview-placeholder">O</span>}
-        <h2>{value.name||'আপনার দোকান'}</h2>
+        {value.logoDataUrl?<img src={value.logoDataUrl} alt={t('branding.logoPreview')}/>:<span className="brand-preview-placeholder">O</span>}
+        <h2>{value.name||t('common.yourShop')}</h2>
         {value.address&&<p>{value.address}</p>}
-        {value.phone&&<p>ফোন: {value.phone}</p>}
+        {value.phone&&<p>{t('receipt.phone')}: {value.phone}</p>}
         <div className="brand-preview-rule"/>
         <p>INVOICE · #000001</p><strong>৳ 1,250.00</strong>
         <div className="brand-preview-rule"/><p>{value.footer}</p>
       </div>
-      <p className="tool-muted">রসিদের মূল ডিজাইন A4/A5/POS সাইজের সঙ্গে স্বয়ংক্রিয়ভাবে মানিয়ে নেবে। প্রিন্ট দেওয়ার সময় কাগজ নির্বাচন করতে পারবেন।</p>
+      <p className="tool-muted">{t('branding.previewDesc')}</p>
     </section>
     <section className="panel invoice-studio-settings">
-      <div className="print-profile-selector" aria-label="প্রিন্ট প্রোফাইল নির্বাচন">
-        <div><span className="tool-eyebrow"><Printer size={17}/> STEP 01 · PRINTER</span>
-          <h2>প্রিন্টারের ধরন নির্বাচন করুন</h2>
-          <p className="tool-muted">POS প্রিন্টার হলে শুধু ৫৮/৮০ মিমি ডিজাইন, সাধারণ প্রিন্টার হলে A5/A4/Letter ডিজাইন দেখাবে।</p>
+      <div className="print-profile-selector" aria-label={t('branding.printerSelect')}>
+        <div><span className="tool-eyebrow"><Printer size={17}/> {t('catalogEx.paperStep')}</span>
+          <h2>{t('branding.printerSelect')}</h2>
+          <p className="tool-muted">{t('branding.printerDesc')}</p>
         </div>
         <div className="print-profile-selectors">
-          <label>প্রিন্টারের ধরন
-            <select aria-label="প্রিন্টারের ধরন" value={value.printerType??defaultPrinterForPaper(value.defaultPaper)}
+          <label>{t('branding.printerType')}
+            <select aria-label={t('branding.printerType')} value={value.printerType??defaultPrinterForPaper(value.defaultPaper)}
               onChange={e=>choosePrinter(e.target.value as PrinterType)}>
-              <option value="THERMAL">POS / থার্মাল প্রিন্টার</option>
-              <option value="PAGE">Normal / ইঙ্কজেট / লেজার প্রিন্টার</option>
+              <option value="THERMAL">{t('branding.thermal')}</option>
+              <option value="PAGE">{t('branding.page')}</option>
             </select>
           </label>
-          <label>কাগজের মাপ
-            <select aria-label="কাগজের মাপ" value={value.defaultPaper} onChange={e=>choosePaper(e.target.value as PrintPaper)}>
-              {papersForPrinter(value.printerType??defaultPrinterForPaper(value.defaultPaper)).map(p=><option key={p} value={p}>{paperOptions.find(x=>x.value===p)?.label}</option>)}
+          <label>{t('branding.paper')}
+            <select aria-label={t('branding.paper')} value={value.defaultPaper} onChange={e=>choosePaper(e.target.value as PrintPaper)}>
+              {papersForPrinter(value.printerType??defaultPrinterForPaper(value.defaultPaper)).map(p=><option key={p} value={p}>{t(({POS80:'catalogEx.paper80',POS58:'catalogEx.paper58',A5:'catalogEx.paperA5',A4:'catalogEx.paperA4',LETTER:'catalogEx.paperLetter'} as const)[p])}</option>)}
             </select>
           </label>
         </div>
@@ -438,20 +444,20 @@ export function BrandingSettings({shopId,onSaved}:{shopId:string;onSaved:(value:
       <InvoiceTemplateGallery paper={value.defaultPaper} selected={value.defaultTemplate}
         defaultValue={savedProfile.paper===value.defaultPaper?savedProfile.template:undefined} onSelect={chooseTemplate}/>
       <div className={'invoice-settings-preview invoice-paper-preview-'+value.defaultPaper}>
-        <div className="invoice-preview-toolbar"><div><h3>লাইভ প্রিভিউ · {value.defaultPaper}</h3>
-          <small>উদাহরণস্বরূপ বিল — আসল বিক্রির তথ্য নয়</small></div>
-          <span className="print-profile-preview-size">STEP 03 · LIVE PREVIEW</span>
+        <div className="invoice-preview-toolbar"><div><h3>{t('branding.livePreview')} · {value.defaultPaper}</h3>
+          <small>{t('branding.sample')}</small></div>
+          <span className="print-profile-preview-size">{t('catalogEx.previewStep')}</span>
         </div>
         <div className={'invoice-studio-preview-surface format-'+value.defaultPaper}>
           <InvoicePaper bill={{...previewInvoice,storeName:value.name||previewInvoice.storeName,storeAddress:value.address,storePhone:value.phone,storeLogoDataUrl:value.logoDataUrl,footer:value.footer}}
             template={value.defaultTemplate} paper={value.defaultPaper}/>
         </div>
-        <p className="invoice-preview-hint">প্রিভিউ বদলালে ডাটাবেজ আপডেট হবে না। কেবল নিচের সেভ বাটন চাপলেই ডিফল্ট পরিবর্তন হবে।</p>
+        <p className="invoice-preview-hint">{t('branding.previewNote')}</p>
       </div>
-      <div className="invoice-settings-actions"><small>বর্তমানে সেভ করা: {savedProfile.paper} · {savedProfile.template}। অন্য কাগজের পছন্দ অক্ষত থাকবে।</small>
-        <button type="button" className="primary" disabled={busy} onClick={()=>void saveSettings()}><Save size={16}/>{busy?'সেভ হচ্ছে…':'ডিফল্ট হিসেবে সেভ করুন'}</button></div>
+      <div className="invoice-settings-actions"><small>{t('branding.current')} {savedProfile.paper} · {savedProfile.template}. {t('branding.preferences')}</small>
+        <button type="button" className="primary" disabled={busy} onClick={()=>void saveSettings()}><Save size={16}/>{t(busy?'bill.saving':'branding.saveDefault')}</button></div>
     </section>
-    <React.Suspense fallback={<p role="status">ডিভাইস পরীক্ষার নির্দেশনা লোড হচ্ছে…</p>}>
+    <React.Suspense fallback={<p role="status">{t('branding.hardwareLoading')}</p>}>
       <HardwareSelfTest paper={value.defaultPaper}/>
     </React.Suspense>
   </div>;

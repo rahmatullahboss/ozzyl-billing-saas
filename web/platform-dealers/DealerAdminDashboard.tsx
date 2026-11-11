@@ -11,6 +11,7 @@ import {
 } from './dealer-admin-api.js';
 import {takaToMinor,minorToTaka,pdfTermsDigest} from './dealer-contract-draft.js';
 import './dealer-admin.css';
+import {useLanguage,getStoredLanguage,translate,type TranslationKey} from '../i18n.js';
 const ManualEvidenceAdminPanel=React.lazy(async()=>({
   default:(await import('./ManualEvidenceAdminPanel.js')).ManualEvidenceAdminPanel
 }));
@@ -60,11 +61,11 @@ type MutationPayload={reason:string;userId?:string;displayName?:string;legalName
 type MutationResult={dealerId?:string;applicationId?:string;status?:string;userId?:string;
   grantId?:string;territoryId?:string;contractId?:string;version?:number};
 type Guard=ReturnType<typeof createCommandGuard<MutationPayload,MutationResult>>;
-const bn=(value:number)=>new Intl.NumberFormat('bn-BD').format(value);
+const bn=(value:number)=>new Intl.NumberFormat(getStoredLanguage()==='bn'?'bn-BD':'en-BD').format(value);
 const date=(value?:string|null)=>{
   if(!value)return '—';
   const dt=new Date(value);
-  return Number.isNaN(dt.getTime())?'—':dt.toLocaleDateString('bn-BD',
+  return Number.isNaN(dt.getTime())?'—':dt.toLocaleDateString(getStoredLanguage()==='bn'?'bn-BD':'en-BD',
     {timeZone:'Asia/Dhaka',day:'numeric',month:'short',year:'numeric'});
 };
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -74,31 +75,35 @@ const localDateInput=(iso:string)=>{
   return new Date(dateValue.getTime()-dateValue.getTimezoneOffset()*60000)
     .toISOString().slice(0,16);
 };
-const statusNames:Record<string,string>={
-  PENDING:'অপেক্ষমাণ',ACTIVE:'সক্রিয়',SUSPENDED:'স্থগিত',APPROVED:'অনুমোদিত',
-  REJECTED:'প্রত্যাখ্যাত',DRAFT:'খসড়া',SIGNED:'স্বাক্ষরিত'
+const statusKeys:Record<string,TranslationKey>={
+  PENDING:'dealerAdmin.pending',ACTIVE:'dealerAdmin.active',SUSPENDED:'dealerAdmin.suspended',APPROVED:'dealerAdmin.approved',
+  REJECTED:'dealerAdmin.rejected',DRAFT:'dealerAdmin.draft',SIGNED:'dealerAdmin.signed'
 };
 function Status({value}:{value:string}){
-  return <span className={'od-status od-status-'+value.toLowerCase()}>{statusNames[value]??'অজানা'}</span>;
+  const {t}=useLanguage();
+  return <span className={'od-status od-status-'+value.toLowerCase()}>{t(statusKeys[value]??'dealerAdmin.unknown')}</span>;
 }
 function Unavailable({children}:{children:React.ReactNode}){
   return <p className="od-unavailable"><ShieldAlert size={16} aria-hidden="true"/>{children}</p>;
 }
 function ErrorNotice({message,onRetry}:{message:string;onRetry?:()=>void}){
+  const {t}=useLanguage();
   return <div role="alert" className="od-error"><AlertCircle size={18} aria-hidden="true"/>
-    <span>{message}</span>{onRetry&&<button type="button" className="od-secondary" onClick={onRetry}>আবার চেষ্টা করুন</button>}</div>;
+    <span>{message}</span>{onRetry&&<button type="button" className="od-secondary" onClick={onRetry}>{t('dealerAdmin.retry')}</button>}</div>;
 }
 function Empty({children}:{children:React.ReactNode}){
   return <p className="od-empty">{children}</p>;
 }
 function Metric({label,value,source}:{label:string;value:number|null;source:string}){
+  const {t}=useLanguage();
   return <article className="od-metric">
-    <span>{label}</span><strong>{value===null?'তথ্য নেই':bn(value)}</strong><small>{source}</small>
+    <span>{label}</span><strong>{value===null?t('dealerAdmin.noData'):bn(value)}</strong><small>{source}</small>
   </article>;
 }
 type ActionDialog={kind:Operation;id:string;name:string};
 function tabLabel(tab:Tab){
-  return ({overview:'সারসংক্ষেপ',dealers:'ডিলার তালিকা',applications:'আবেদন',operations:'এলাকা ও হিসাব'})[tab];
+  const key=({overview:'dealerAdmin.overview',dealers:'dealerAdmin.dealers',applications:'dealerAdmin.applications',operations:'dealerAdmin.operations'} as const)[tab];
+  return translate(key,getStoredLanguage());
 }
 function getError(e:unknown){return e instanceof Error?e.message:'সার্ভারের উত্তর যাচাই করা যায়নি।';}
 
@@ -131,6 +136,7 @@ type DashboardProps={
 export function DealerAdminDashboard({
   authorized=false,sessionScope,enableWrites=false,allowPrivateContracts=false,onUnresolvedChange
 }:DashboardProps){
+  const {t}=useLanguage();
   const recoveryRef=useRef<RecoveryRecord|null>(null);
   const [,setRecoveryVersion]=useState(0);
   const notifyRecovery=()=>{
@@ -148,9 +154,9 @@ export function DealerAdminDashboard({
     return ()=>window.removeEventListener('beforeunload',warn);
   },[]);
   const verified=authorized&&typeof sessionScope==='string'&&sessionScope.trim().length>=12;
-  if(!verified)return <section className="od-root" aria-label="ডিলার পরিচালনা">
-    <ErrorNotice message="যাচাইকৃত Super Admin session scope নেই বা অনুমতি বাতিল হয়েছে। পুরোনো ডিলার তথ্য দেখানো হচ্ছে না।"/>
-    {recoveryRef.current&&<Unavailable>আগের পরিবর্তনের ফল অনিশ্চিত। পুনরায় অনুমতি পাওয়া পর্যন্ত নতুন পরিবর্তন করা যাবে না; reload করলে in-memory requestKey হারাবে।</Unavailable>}
+  if(!verified)return <section className="od-root" aria-label={t('dealerAdmin.title')}>
+    <ErrorNotice message={t('dealerAdmin.missingScope')}/>
+    {recoveryRef.current&&<Unavailable>{t('dealerAdmin.unresolvedScope')}</Unavailable>}
   </section>;
   return <ScopedDealerAdminDashboard
     key={JSON.stringify([sessionScope,enableWrites,allowPrivateContracts])}
@@ -165,6 +171,7 @@ function ScopedDealerAdminDashboard({
   sessionScope:string;recoveryRef:React.RefObject<RecoveryRecord|null>;
   notifyRecovery:()=>void;
 }){
+  const {t}=useLanguage();
   const [tab,setTab]=useState<Tab>('overview');
   const [refreshToken,setRefreshToken]=useState(0);
   const [denied,setDenied]=useState(false);
@@ -594,33 +601,32 @@ function ScopedDealerAdminDashboard({
     setSelectedId(id);setContracts(null);setContractHasNext(false);
   }
 
-  if(!authorized||denied)return <section className="od-root" aria-label="ডিলার পরিচালনা">
-    <ErrorNotice message={denied?'প্ল্যাটফর্ম অ্যাডমিন অনুমতি প্রত্যাখ্যাত বা সেশন বাতিল হয়েছে। নতুন লগইন প্রয়োজন।':
-      'বিদ্যমান Super Admin সেশন যাচাই ছাড়া ডিলার পরিচালনা দেখানো যাবে না।'}/>
+  if(!authorized||denied)return <section className="od-root" aria-label={t('dealerAdmin.title')}>
+    <ErrorNotice message={t(denied?'dealerAdmin.denied':'dealerAdmin.sessionUnverified')}/>
   </section>;
 
-  return <section className="od-root" aria-label="ডিলার পরিচালনা">
+  return <section className="od-root" aria-label={t('dealerAdmin.title')}>
     <header className="od-header">
       <div><div className="od-kicker"><Handshake size={17} aria-hidden="true"/> Ozzyl Billing · Platform Admin</div>
-        <h1>ডিলার পরিচালনা</h1>
-        <p>শুধু অনুমোদিত প্ল্যাটফর্ম ডিলার রেকর্ড; দোকানের POS বিক্রয় বা গ্রাহক তথ্য নয়।</p></div>
+        <h1>{t('dealerAdmin.title')}</h1>
+        <p>{t('dealerAdmin.desc')}</p></div>
       <button type="button" className="od-secondary" onClick={reload} disabled={pendingBusy}>
-        <RefreshCw size={16} aria-hidden="true"/> রিফ্রেশ</button>
+        <RefreshCw size={16} aria-hidden="true"/> {t('dealerAdmin.refresh')}</button>
     </header>
     {!enableWrites&&<div className="od-notice" role="status">
       <ShieldCheck size={18} aria-hidden="true"/>
-      নিরাপত্তা যাচাই ও A00 activation না হওয়া পর্যন্ত পরিবর্তনের সব বাটন নিষ্ক্রিয়।
+      {t('dealerAdmin.writesDisabled')}
     </div>}
     {notice&&<div role="status" className="od-success"><CheckCircle2 size={18}/>{notice}</div>}
     {unresolved&&<div role="alert" className="od-warning od-recovery">
       <ShieldAlert size={19} aria-hidden="true"/>
       <span>{scopedPending
-        ? 'আগের পরিবর্তনের ফল নিশ্চিত নয়। নতুন পরিবর্তন বন্ধ। একই requestKey স্মৃতিতে অক্ষত আছে; reload/নেভিগেশনের আগে মূল অবস্থা যাচাই করুন।'
-        : 'অন্য session বা permission revision-এ অনিশ্চিত পরিবর্তন আছে। পুরোনো requestKey নতুন অনুমতিতে চালানো যাবে না; মূল অবস্থা স্বাধীনভাবে যাচাই করতে হবে।'}</span>
+        ? t('dealerAdmin.unresolvedOwn')
+        : t('dealerAdmin.unresolvedOther')}</span>
       {scopedPending&&enableWrites&&!denied&&<button type="button" className="od-secondary"
-        onClick={reopenOriginal}>আগের অনুরোধ পুনরুদ্ধার</button>}
+        onClick={reopenOriginal}>{t('dealerAdmin.recover')}</button>}
     </div>}
-    <div className="od-tabs" role="group" aria-label="ডিলার মেনু">
+    <div className="od-tabs" role="group" aria-label={t('dealerAdmin.tabMenu')}>
       {(['overview','dealers','applications','operations'] as const).map(t=>
         <button type="button" key={t} className={tab===t?'od-tab od-tab-current':'od-tab'}
           aria-pressed={tab===t} onClick={()=>{setTab(t);setSelectedId(null);setNotice('');}}>
@@ -629,177 +635,177 @@ function ScopedDealerAdminDashboard({
           {tabLabel(t)}</button>)}
     </div>
 
-    {tab==='overview'&&<section aria-label="ডিলার সারসংক্ষেপ" className="od-section">
-      <div className="od-section-heading"><h2>বর্তমান রেকর্ড</h2><p>সার্ভারের Global dealer control-plane থেকে গণনা; live response না এলে সংখ্যা দেখানো হয় না।</p></div>
+    {tab==='overview'&&<section aria-label={t('dealerAdmin.summaryRegion')} className="od-section">
+      <div className="od-section-heading"><h2>{t('dealerAdmin.currentRecords')}</h2><p>{t('dealerAdmin.metricNote')}</p></div>
       {overviewError&&<ErrorNotice message={overviewError} onRetry={reload}/>}
-      {overviewBusy&&<p role="status">সারসংক্ষেপ লোড হচ্ছে…</p>}
+      {overviewBusy&&<p role="status">{t('dealerAdmin.loading')}</p>}
       <div className="od-metrics">
-        <Metric label="নিবন্ধিত ডিলার (মোট)" value={null} source="মোট গণনার API এখনো নেই"/>
-        <Metric label="সক্রিয় ডিলার" value={overview?.active_dealers??null} source="dealer-analytics · বর্তমান ACTIVE"/>
-        <Metric label="যুক্ত দোকান" value={overview?.attributed_shops??null} source="dealer-analytics · এই মুহূর্তে কার্যকর attribution"/>
-        <Metric label="জমা দেওয়া লিড" value={overview?.submitted_leads??null} source="dealer-analytics · সর্বকাল, conversion নয়"/>
-        <Metric label="মোট আবেদন" value={null} source="আবেদন তালিকায় মোট count API নেই"/>
-        <Metric label="যাচাইকৃত পেইড দোকান" value={null} source="স্বাধীন SaaS collection যাচাই হয়নি"/>
+        <Metric label={t('dealerAdmin.totalDealers')} value={null} source={t('dealerAdmin.totalNotAvailable')}/>
+        <Metric label={t('dealerAdmin.activeDealers')} value={overview?.active_dealers??null} source={t('dealerAdmin.activeSource')}/>
+        <Metric label={t('dealerAdmin.shops')} value={overview?.attributed_shops??null} source={t('dealerAdmin.shopsSource')}/>
+        <Metric label={t('dealerAdmin.leads')} value={overview?.submitted_leads??null} source={t('dealerAdmin.leadsSource')}/>
+        <Metric label={t('dealerAdmin.totalApplications')} value={null} source={t('dealerAdmin.applicationSource')}/>
+        <Metric label={t('dealerAdmin.paidShops')} value={null} source={t('dealerAdmin.paidSource')}/>
       </div>
-      <Unavailable>সংগ্রহ, কমিশন, বকেয়া বা payout-এর নির্ভরযোগ্য আর্থিক তথ্য নেই। শূন্য টাকা দেখানো অর্থ প্রমাণ নয়।</Unavailable>
+      <Unavailable>{t('dealerAdmin.financeUnavailable')}</Unavailable>
     </section>}
 
-    {tab==='dealers'&&<section aria-label="ডিলার তালিকা" className="od-section">
-      <div className="od-section-heading"><h2>ডিলার তালিকা</h2>
-        <p>সার্ভার status filter ও cursor pagination; অনুসন্ধান শুধু দৃশ্যমান পৃষ্ঠায়।</p>
+    {tab==='dealers'&&<section aria-label={t('dealerAdmin.dealers')} className="od-section">
+      <div className="od-section-heading"><h2>{t('dealerAdmin.dealers')}</h2>
+        <p>{t('dealerAdmin.listDescription')}</p>
         <button type="button" className="od-primary" disabled={!enableWrites||unresolved||pendingBusy}
-          onClick={showRegistration}>নতুন ডিলার নিবন্ধন</button>
+          onClick={showRegistration}>{t('dealerAdmin.newDealer')}</button>
       </div>
       <div className="od-toolbar">
         <label className="od-search"><Search size={17} aria-hidden="true"/>
-          <span className="od-visually-hidden">এই পৃষ্ঠায় নাম খুঁজুন</span>
+          <span className="od-visually-hidden">{t('dealerAdmin.searchLabel')}</span>
           <input value={search} onChange={e=>setSearch(e.target.value)} maxLength={120}
-            placeholder="এই পৃষ্ঠায় ডিলারের নাম খুঁজুন"/>
+            placeholder={t('dealerAdmin.searchPlaceholder')}/>
         </label>
-        <label className="od-filter">অবস্থা
+        <label className="od-filter">{t('dealerAdmin.statusFilter')}
           <select value={filter} onChange={e=>changeFilter(e.target.value as DealerFilter)}>
-            <option value="ALL">সব</option><option value="PENDING">অপেক্ষমাণ</option>
-            <option value="ACTIVE">সক্রিয়</option><option value="SUSPENDED">স্থগিত</option>
+            <option value="ALL">{t('dealerAdmin.all')}</option><option value="PENDING">{t('dealerAdmin.pending')}</option>
+            <option value="ACTIVE">{t('dealerAdmin.active')}</option><option value="SUSPENDED">{t('dealerAdmin.suspended')}</option>
           </select>
         </label>
       </div>
       {dealerError&&<ErrorNotice message={dealerError} onRetry={reload}/>}
-      {dealerBusy&&<p role="status">ডিলার তালিকা লোড হচ্ছে…</p>}
+      {dealerBusy&&<p role="status">{t('dealerAdmin.listLoading')}</p>}
       {!dealerBusy&&dealerPage&&<div className="od-list">
-        {visibleDealers.length===0&&<Empty>{search?'এই পৃষ্ঠায় কোনো নাম মেলেনি।':'এই পৃষ্ঠায় কোনো ডিলার নেই।'}</Empty>}
+        {visibleDealers.length===0&&<Empty>{t(search?'dealerAdmin.noName':'dealerAdmin.noDealers')}</Empty>}
         {visibleDealers.map(dealer=><article key={dealer.id} className="od-list-row">
           <div><strong>{dealer.display_name}</strong>
-            <small>নিবন্ধন: {date(dealer.created_at)}</small></div>
+            <small>{t('dealerAdmin.registered')}: {date(dealer.created_at)}</small></div>
           <Status value={dealer.status}/>
           <div className="od-row-actions">
-            <button type="button" className="od-secondary" onClick={()=>openDetail(dealer.id)}>বিস্তারিত</button>
+            <button type="button" className="od-secondary" onClick={()=>openDetail(dealer.id)}>{t('dealerAdmin.details')}</button>
             {dealer.status==='PENDING'&&<button type="button" className="od-primary"
-              disabled={!enableWrites||unresolved} onClick={()=>showAction('approve',dealer.id,dealer.display_name)}>অনুমোদন</button>}
+              disabled={!enableWrites||unresolved} onClick={()=>showAction('approve',dealer.id,dealer.display_name)}>{t('dealerAdmin.approve')}</button>}
             {dealer.status==='ACTIVE'&&<button type="button" className="od-danger"
-              disabled={!enableWrites||unresolved} onClick={()=>showAction('suspend',dealer.id,dealer.display_name)}>স্থগিত</button>}
+              disabled={!enableWrites||unresolved} onClick={()=>showAction('suspend',dealer.id,dealer.display_name)}>{t('dealerAdmin.suspend')}</button>}
           </div>
         </article>)}
       </div>}
-      {dealerPage&&<nav aria-label="ডিলার পৃষ্ঠা" className="od-pagination">
+      {dealerPage&&<nav aria-label={t('dealerAdmin.dealerPage')} className="od-pagination">
         <button type="button" className="od-secondary" disabled={dealerPageNumber===0||dealerBusy}
           onClick={()=>{setDealerPageNumber(p=>p-1);setSelectedId(null);}}>
-          <ChevronLeft size={16}/> আগের</button>
-        <span>পৃষ্ঠা {bn(dealerPageNumber+1)} · মোট সংখ্যা API-তে নেই</span>
+          <ChevronLeft size={16}/> {t('dealerAdmin.previous')}</button>
+        <span>{t('dealerAdmin.page')} {bn(dealerPageNumber+1)} · {t('dealerAdmin.noCount')}</span>
         <button type="button" className="od-secondary"
           disabled={!dealerPage.hasNext||dealerBusy||!dealerPage.nextCursor} onClick={nextDealerPage}>
-          পরের <ChevronRight size={16}/></button>
+          {t('dealerAdmin.next')} <ChevronRight size={16}/></button>
       </nav>}
-      {selectedId&&<section className="od-detail" aria-label="ডিলারের বিস্তারিত">
-        <div className="od-detail-title"><h3>ডিলার বিস্তারিত</h3>
-          <button className="od-icon" aria-label="বিস্তারিত বন্ধ করুন" onClick={()=>setSelectedId(null)}><X size={20}/></button></div>
-        {detailBusy&&<p role="status">ব্যক্তিগত তথ্য লোড হচ্ছে…</p>}
+      {selectedId&&<section className="od-detail" aria-label={t('dealerAdmin.detailRegion')}>
+        <div className="od-detail-title"><h3>{t('dealerAdmin.detailTitle')}</h3>
+          <button className="od-icon" aria-label={t('dealerAdmin.closeDetail')} onClick={()=>setSelectedId(null)}><X size={20}/></button></div>
+        {detailBusy&&<p role="status">{t('dealerAdmin.privateLoading')}</p>}
         {detailError&&<ErrorNotice message={detailError} onRetry={reload}/>}
         {detail&&<dl className="od-facts">
-          <div><dt>ডিলারের নাম</dt><dd>{detail.display_name}</dd></div>
-          <div><dt>আইনি নাম</dt><dd>{detail.legal_name}</dd></div>
-          <div><dt>অবস্থা</dt><dd><Status value={detail.status}/></dd></div>
-          <div><dt>ফোন</dt><dd>{detail.phone}</dd></div>
-          <div><dt>ইমেইল</dt><dd>{detail.email??'দেওয়া হয়নি'}</dd></div>
-          <div><dt>তৈরির তারিখ</dt><dd>{date(detail.created_at)}</dd></div>
+          <div><dt>{t('dealerAdmin.name')}</dt><dd>{detail.display_name}</dd></div>
+          <div><dt>{t('dealerAdmin.legalName')}</dt><dd>{detail.legal_name}</dd></div>
+          <div><dt>{t('dealerAdmin.statusFilter')}</dt><dd><Status value={detail.status}/></dd></div>
+          <div><dt>{t('dealerAdmin.phone')}</dt><dd>{detail.phone}</dd></div>
+          <div><dt>{t('dealerAdmin.email')}</dt><dd>{detail.email??t('dealerAdmin.notProvided')}</dd></div>
+          <div><dt>{t('dealerAdmin.created')}</dt><dd>{date(detail.created_at)}</dd></div>
         </dl>}
-        <Unavailable>Approval history / KYC reference / assigned shops-এর অনুমোদিত Admin read API এখনো নেই। Shop geography বা attribution এখনও যাচাইকৃত নয়।</Unavailable>
-        <section aria-label="ডিলারের অনুমোদিত এলাকা" className="od-private">
-          <h4><MapPinned size={17}/> ডিলারের এলাকা বরাদ্দ</h4>
+        <Unavailable>{t('dealerAdmin.readMissing')}</Unavailable>
+        <section aria-label={t('dealerAdmin.grantsRegion')} className="od-private">
+          <h4><MapPinned size={17}/> {t('dealerAdmin.grantsTitle')}</h4>
           {grantsError&&<ErrorNotice message={grantsError}/>}
-          {grantsBusy&&<p role="status">এলাকা বরাদ্দ লোড হচ্ছে…</p>}
-          {!grantsBusy&&grants.length===0&&!grantsError&&<Empty>এই ডিলারের কোনো এলাকা বরাদ্দ নেই।</Empty>}
+          {grantsBusy&&<p role="status">{t('dealerAdmin.grantsLoading')}</p>}
+          {!grantsBusy&&grants.length===0&&!grantsError&&<Empty>{t('dealerAdmin.grantsEmpty')}</Empty>}
           {grants.map(grant=><article key={grant.id} className="od-contract">
             <strong>{grant.display_name}</strong> <small>({grant.code})</small>
             <p>{date(grant.effective_from)} — {date(grant.effective_to)}
-              {' · '}{grant.exclusive?'একচেটিয়া':'শেয়ারযোগ্য'} · <Status value={grant.status}/></p>
+              {' · '}{t(grant.exclusive?'dealerAdmin.exclusive':'dealerAdmin.shared')} · <Status value={grant.status}/></p>
           </article>)}
           {grantsHasNext&&<button className="od-secondary" type="button"
-            disabled={grantsBusy} onClick={()=>void moreGrants()}>আরও এলাকা দেখুন</button>}
+            disabled={grantsBusy} onClick={()=>void moreGrants()}>{t('dealerAdmin.grantsMore')}</button>}
           {!contracts?.some(c=>c.status==='SIGNED')&&
-            <Unavailable>স্বাক্ষরিত বৈধ চুক্তি ছাড়া নতুন এলাকা বরাদ্দ করা যাবে না।</Unavailable>}
+            <Unavailable>{t('dealerAdmin.signedRequired')}</Unavailable>}
           <button type="button" className="od-primary"
             disabled={!enableWrites||unresolved||pendingBusy||detail?.status!=='ACTIVE'||
               !contracts?.some(c=>c.status==='SIGNED')||catalog.length===0}
-            onClick={showGrant}>নতুন এলাকা বরাদ্দ</button>
-          <Unavailable>এই বরাদ্দ দোকানের অবস্থান বা কমিশন পাওয়ার প্রমাণ নয়।</Unavailable>
+            onClick={showGrant}>{t('dealerAdmin.grantsNew')}</button>
+          <Unavailable>{t('dealerAdmin.grantsDisclaimer')}</Unavailable>
         </section>
-        <section className="od-private" aria-label="ব্যক্তিগত চুক্তি">
-          <h4><FileText size={17}/> ব্যক্তিগত চুক্তি</h4>
-          {!allowPrivateContracts&&<Unavailable>স্বতন্ত্র private-fee read permission ও A00 gate অনুমোদিত নয়। ফি তথ্য লোড করা হচ্ছে না।</Unavailable>}
+        <section className="od-private" aria-label={t('dealerAdmin.privateContracts')}>
+          <h4><FileText size={17}/> {t('dealerAdmin.privateContracts')}</h4>
+          {!allowPrivateContracts&&<Unavailable>{t('dealerAdmin.privateDenied')}</Unavailable>}
           {allowPrivateContracts&&contractError&&<ErrorNotice message={contractError}/>}
-          {allowPrivateContracts&&contracts===null&&!contractError&&<p role="status">চুক্তি লোড হচ্ছে…</p>}
-          {allowPrivateContracts&&contracts?.length===0&&<Empty>এই ডিলারের কোনো চুক্তি রেকর্ড নেই।</Empty>}
+          {allowPrivateContracts&&contracts===null&&!contractError&&<p role="status">{t('dealerAdmin.contractLoading')}</p>}
+          {allowPrivateContracts&&contracts?.length===0&&<Empty>{t('dealerAdmin.contractEmpty')}</Empty>}
           {allowPrivateContracts&&contracts?.map(c=><div key={c.id} className="od-contract">
-            <div><strong>চুক্তি সংস্করণ {bn(c.version)}</strong><Status value={c.status}/></div>
-            <p>মেয়াদ: {date(c.term_start)} — {date(c.term_end)}</p>
-            <p>ব্যক্তিগত উদ্ধৃত ফি: <strong>{formatPrivateFee(c.fee_quote_minor)}</strong></p>
+            <div><strong>{t('dealerAdmin.contractVersion')} {bn(c.version)}</strong><Status value={c.status}/></div>
+            <p>{t('dealerAdmin.contractTerm')}: {date(c.term_start)} — {date(c.term_end)}</p>
+            <p>{t('dealerAdmin.contractFee')}: <strong>{formatPrivateFee(c.fee_quote_minor)}</strong></p>
             <small>Contract ID: <code>{c.id}</code></small>
             <small>Terms SHA-256: <code>{c.terms_hash}</code></small>
           </div>)}
           {allowPrivateContracts&&contractHasNext&&<button type="button"
             className="od-secondary" disabled={contractPageBusy}
-            onClick={()=>void moreContracts()}>আরও চুক্তি দেখুন</button>}
+            onClick={()=>void moreContracts()}>{t('dealerAdmin.contractMore')}</button>}
           {allowPrivateContracts&&<button type="button" className="od-primary"
             disabled={!enableWrites||unresolved||pendingBusy||detail?.status==='SUSPENDED'}
-            onClick={showContractDraft}>নতুন চুক্তির খসড়া</button>}
-          <Unavailable>চুক্তির খসড়া তৈরি মানে স্বাক্ষর নয়। চুক্তির PDF সার্ভারে আপলোড হবে না; শুধু SHA-256 সংরক্ষিত হবে। SIGNED অনুমোদন ও fee payment এই ফর্ম থেকে করা যাবে না।</Unavailable>
+            onClick={showContractDraft}>{t('dealerAdmin.contractNew')}</button>}
+          <Unavailable>{t('dealerAdmin.contractDisclaimer')}</Unavailable>
         </section>
       </section>}
     </section>}
 
-    {tab==='applications'&&<section aria-label="আবেদন যাচাই" className="od-section">
-      <div className="od-section-heading"><h2>আবেদনসমূহ</h2>
-        <p>শুধু মেয়াদোত্তীর্ণ নয় এমন আবেদন; approved মানে স্বয়ংক্রিয়ভাবে dealer account তৈরি নয়।</p></div>
+    {tab==='applications'&&<section aria-label={t('dealerAdmin.appReview')} className="od-section">
+      <div className="od-section-heading"><h2>{t('dealerAdmin.appTitle')}</h2>
+        <p>{t('dealerAdmin.appDescription')}</p></div>
       {applicationError&&<ErrorNotice message={applicationError} onRetry={reload}/>}
-      {applicationBusy&&<p role="status">আবেদন লোড হচ্ছে…</p>}
+      {applicationBusy&&<p role="status">{t('dealerAdmin.appLoading')}</p>}
       {!applicationBusy&&applicationPage&&<div className="od-list">
-        {applicationPage.applications.length===0&&<Empty>এই পৃষ্ঠায় কোনো আবেদন নেই।</Empty>}
+        {applicationPage.applications.length===0&&<Empty>{t('dealerAdmin.noApplications')}</Empty>}
         {applicationPage.applications.map(app=><article key={app.id} className="od-application">
           <div><strong>{app.name}</strong><Status value={app.status}/></div>
-          <dl><div><dt>পছন্দের এলাকা</dt><dd>{app.preferred_area}</dd></div>
-            <div><dt>ফোন</dt><dd>{app.phone}</dd></div>
-            <div><dt>ইমেইল</dt><dd>{app.email??'দেওয়া হয়নি'}</dd></div>
-            <div><dt>আবেদন</dt><dd>{date(app.created_at)}</dd></div>
-            <div><dt>প্রাইভেসি সম্মতি সংস্করণ</dt><dd>{app.privacy_version}</dd></div>
+          <dl><div><dt>{t('dealerAdmin.area')}</dt><dd>{app.preferred_area}</dd></div>
+            <div><dt>{t('dealerAdmin.phone')}</dt><dd>{app.phone}</dd></div>
+            <div><dt>{t('dealerAdmin.email')}</dt><dd>{app.email??t('dealerAdmin.notProvided')}</dd></div>
+            <div><dt>{t('dealerAdmin.application')}</dt><dd>{date(app.created_at)}</dd></div>
+            <div><dt>{t('dealerAdmin.privacyVersion')}</dt><dd>{app.privacy_version}</dd></div>
           </dl>
           {app.status==='PENDING'&&<div className="od-row-actions">
             <button type="button" className="od-primary" disabled={!enableWrites||unresolved}
-              onClick={()=>showAction('application-approve',app.id,app.name)}>আবেদন গ্রহণ</button>
+              onClick={()=>showAction('application-approve',app.id,app.name)}>{t('dealerAdmin.acceptApplication')}</button>
             <button type="button" className="od-danger" disabled={!enableWrites||unresolved}
-              onClick={()=>showAction('application-reject',app.id,app.name)}>প্রত্যাখ্যান</button>
+              onClick={()=>showAction('application-reject',app.id,app.name)}>{t('dealerAdmin.reject')}</button>
           </div>}
         </article>)}
       </div>}
-      {applicationPage&&<nav aria-label="আবেদনের পৃষ্ঠা" className="od-pagination">
+      {applicationPage&&<nav aria-label={t('dealerAdmin.appPages')} className="od-pagination">
         <button type="button" className="od-secondary"
           disabled={applicationBusy||applicationPageNumber===0}
-          onClick={()=>setApplicationPageNumber(p=>p-1)}><ChevronLeft size={16}/> আগের</button>
-        <span>পৃষ্ঠা {bn(applicationPageNumber+1)} · মোট API count নেই</span>
+          onClick={()=>setApplicationPageNumber(p=>p-1)}><ChevronLeft size={16}/> {t('dealerAdmin.previous')}</button>
+        <span>{t('dealerAdmin.page')} {bn(applicationPageNumber+1)} · {t('dealerAdmin.appNoCount')}</span>
         <button type="button" className="od-secondary" disabled={applicationBusy||!applicationPage.hasNext||
-          !applicationPage.nextCursor} onClick={nextApplicationPage}>পরের <ChevronRight size={16}/></button>
+          !applicationPage.nextCursor} onClick={nextApplicationPage}>{t('dealerAdmin.next')} <ChevronRight size={16}/></button>
       </nav>}
-      <Unavailable>Applicant decision audit-এর আলাদা read endpoint নেই। UI শুধু server-confirmed সিদ্ধান্ত দেখাবে; কোনো synthetic ইতিহাস নয়।</Unavailable>
+      <Unavailable>{t('dealerAdmin.auditUnavailable')}</Unavailable>
     </section>}
 
-    {tab==='operations'&&<section aria-label="অন্যান্য ডিলার কার্যক্রম" className="od-section">
-      <div className="od-section-heading"><h2>এলাকা, অ্যাট্রিবিউশন ও অর্থ</h2>
-        <p>অপরীক্ষিত write operation ও ledger এখানে কোনো অর্থনৈতিক ফলাফল তৈরি করে না।</p></div>
+    {tab==='operations'&&<section aria-label={t('dealerAdmin.opsRegion')} className="od-section">
+      <div className="od-section-heading"><h2>{t('dealerAdmin.opsTitle')}</h2>
+        <p>{t('dealerAdmin.opsDisclaimer')}</p></div>
       <div className="od-operation-grid">
-        <article><MapPinned/><h3>এলাকা ও চুক্তির বরাদ্দ</h3>
-          <Unavailable>Admin territory catalog ও signed-contract-ভিত্তিক Grant প্রস্তুত। বাস্তব দোকানের canonical geography এখনও যাচাইকৃত নয়; এটি Shop attribution নয়।</Unavailable>
-          <button type="button" className="od-secondary" onClick={()=>setTab('dealers')}>ডিলার নির্বাচন করে এলাকা বরাদ্দ</button>
+        <article><MapPinned/><h3>{t('dealerAdmin.opsTerritory')}</h3>
+          <Unavailable>{t('dealerAdmin.opsTerritoryText')}</Unavailable>
+          <button type="button" className="od-secondary" onClick={()=>setTab('dealers')}>{t('dealerAdmin.opsPickDealer')}</button>
         </article>
-        <article><Users/><h3>লিড পর্যালোচনা</h3>
-          <Unavailable>B03: server-issued consent receipt অনুপস্থিত। Admin lead review API নেই; lead creation বন্ধ।</Unavailable>
-          <button disabled type="button">লিড অনুমোদন অনুপলব্ধ</button>
+        <article><Users/><h3>{t('dealerAdmin.opsLeads')}</h3>
+          <Unavailable>{t('dealerAdmin.opsLeadsText')}</Unavailable>
+          <button disabled type="button">{t('dealerAdmin.opsLeadBlocked')}</button>
         </article>
-        <article><Store/><h3>দোকান অ্যাট্রিবিউশন ও অডিট</h3>
-          <Unavailable>B02: দোকানের যাচাইকৃত এলাকা নেই। Transfer এবং attribution history read বন্ধ।</Unavailable>
-          <button disabled type="button">Transfer অনুপলব্ধ</button>
+        <article><Store/><h3>{t('dealerAdmin.opsAttribution')}</h3>
+          <Unavailable>{t('dealerAdmin.opsAttributionText')}</Unavailable>
+          <button disabled type="button">{t('dealerAdmin.opsTransferBlocked')}</button>
         </article>
-        <article><Wallet/><h3>কমিশন, সংগ্রহ ও পেআউট</h3>
-          <Unavailable>স্বাধীনভাবে যাচাইকৃত SaaS subscription receipt, finance ledger বা payout certification নেই।</Unavailable>
-          <button disabled type="button">Payout অনুমোদন বন্ধ</button>
+        <article><Wallet/><h3>{t('dealerAdmin.opsFinance')}</h3>
+          <Unavailable>{t('dealerAdmin.opsFinanceText')}</Unavailable>
+          <button disabled type="button">{t('dealerAdmin.opsPayoutBlocked')}</button>
         </article>
       </div>
       <React.Suspense fallback={<p role="status">ম্যানুয়াল payment evidence লোড হচ্ছে…</p>}>
@@ -858,121 +864,121 @@ function ScopedDealerAdminDashboard({
 
     {dialog&&<div className="od-overlay">
       <section ref={dialogElement} className="od-modal" role="dialog" aria-modal="true"
-        aria-label="সুরক্ষিত পরিবর্তন নিশ্চিতকরণ" aria-describedby="od-dialog-guidance"
+        aria-label={t('dealerAdmin.dialogRegion')} aria-describedby="od-dialog-guidance"
         tabIndex={-1} onKeyDown={containFocus}>
-        <div className="od-detail-title"><h2>পরিবর্তন নিশ্চিত করুন</h2>
-          <button type="button" className="od-icon" aria-label="বন্ধ" disabled={pendingBusy}
+        <div className="od-detail-title"><h2>{t('dealerAdmin.dialogTitle')}</h2>
+          <button type="button" className="od-icon" aria-label={t('dealerAdmin.dialogClose')} disabled={pendingBusy}
             onClick={dismissDialog}><X size={20}/></button></div>
-        <p id="od-dialog-guidance">বন্ধ করলে server-এর কাজ বাতিল হবে না। ফল অনিশ্চিত হলে মূল requestKey অক্ষত রেখে পরে Retry করা যাবে।</p>
-        <p><strong>{dialog.name}</strong> — {dialog.kind==='approve'?'ডিলার অনুমোদন':
-          dialog.kind==='suspend'?'ডিলার স্থগিত':
-          dialog.kind==='register'?'নতুন ডিলার নিবন্ধন':
-          dialog.kind==='territory-grant'?'এলাকা বরাদ্দ':
-          dialog.kind==='contract-draft'?'চুক্তির খসড়া':
-          dialog.kind==='application-approve'?'আবেদন গ্রহণ':'আবেদন প্রত্যাখ্যান'}</p>
+        <p id="od-dialog-guidance">{t('dealerAdmin.dialogGuidance')}</p>
+        <p><strong>{dialog.name}</strong> — {t(dialog.kind==='approve'?'dealerAdmin.actionApprove':
+          dialog.kind==='suspend'?'dealerAdmin.actionSuspend':
+          dialog.kind==='register'?'dealerAdmin.actionRegister':
+          dialog.kind==='territory-grant'?'dealerAdmin.actionGrant':
+          dialog.kind==='contract-draft'?'dealerAdmin.actionDraft':
+          dialog.kind==='application-approve'?'dealerAdmin.actionApplicationApprove':'dealerAdmin.actionApplicationReject')}</p>
         <form onSubmit={e=>void submitAction(e)} className="od-action-form">
           {dialog.kind==='register'&&<>
-            <label>ডিলারের নাম
+            <label>{t('dealerAdmin.name')}
               <input ref={registerNameFocus} required value={displayName} minLength={2} maxLength={120}
                 disabled={pendingBusy||!!recoveryRef.current?.guard.hasPending}
                 onChange={e=>setDisplayName(e.target.value)} autoComplete="off"/>
             </label>
-            <label>ডিলারের আইনি নাম
+            <label>{t('dealerAdmin.legalNameInput')}
               <input required value={legalName} minLength={2} maxLength={160}
                 disabled={pendingBusy||!!recoveryRef.current?.guard.hasPending}
                 onChange={e=>setLegalName(e.target.value)} autoComplete="off"/>
             </label>
-            <label>যোগাযোগ নম্বর (বাংলাদেশ)
+            <label>{t('dealerAdmin.contactNumber')}
               <input required value={phone} maxLength={14} inputMode="tel"
                 disabled={pendingBusy||!!recoveryRef.current?.guard.hasPending}
                 onChange={e=>setPhone(e.target.value)} placeholder="01XXXXXXXXX"/>
             </label>
-            <label>ইমেইল (ঐচ্ছিক)
+            <label>{t('dealerAdmin.emailOptional')}
               <input type="email" value={email} maxLength={254}
                 disabled={pendingBusy||!!recoveryRef.current?.guard.hasPending}
                 onChange={e=>setEmail(e.target.value)} autoComplete="off"/>
             </label>
           </>}
           {dialog.kind==='contract-draft'&&<>
-            <label>চুক্তির সংস্করণ
+            <label>{t('dealerAdmin.version')}
               <input type="number" inputMode="numeric" required min={1} max={999999}
                 value={draftVersion} disabled={pendingBusy||!!recoveryRef.current?.guard.hasPending}
                 onChange={e=>setDraftVersion(e.target.value)}/>
             </label>
-            <label>মেয়াদ শুরু (স্থানীয় সময়)
+            <label>{t('dealerAdmin.startLocal')}
               <input type="datetime-local" required value={draftFrom}
                 disabled={pendingBusy||!!recoveryRef.current?.guard.hasPending}
                 onChange={e=>setDraftFrom(e.target.value)}/>
             </label>
-            <label>মেয়াদ শেষ (স্থানীয় সময়)
+            <label>{t('dealerAdmin.endLocal')}
               <input type="datetime-local" required value={draftTo}
                 disabled={pendingBusy||!!recoveryRef.current?.guard.hasPending}
                 onChange={e=>setDraftTo(e.target.value)}/>
             </label>
-            <label>ডিলার ফি প্রস্তাব (৳; টাকা.পয়সা)
+            <label>{t('dealerAdmin.feeQuote')}
               <input type="text" inputMode="decimal" maxLength={18} required
                 placeholder="1000.00" value={draftQuoteTaka}
                 disabled={pendingBusy||!!recoveryRef.current?.guard.hasPending}
                 onChange={e=>setDraftQuoteTaka(e.target.value)}/>
             </label>
-            <label>আসল চুক্তি PDF (সর্বোচ্চ ৫ MB; শুধু SHA-256 যাবে)
+            <label>{t('dealerAdmin.pdf')}
               <input type="file" accept=".pdf,application/pdf"
                 disabled={pendingBusy||draftHashBusy||!!recoveryRef.current?.guard.hasPending}
                 onChange={e=>void onDraftPdf(e)}/>
             </label>
-            {draftHashBusy&&<p role="status">PDF-এর SHA-256 যাচাই হচ্ছে…</p>}
+            {draftHashBusy&&<p role="status">{t('dealerAdmin.pdfChecking')}</p>}
             {draftHashError&&<ErrorNotice message={draftHashError}/>}
-            {draftTermsHash&&<p>চুক্তির SHA-256: <code className="od-hash">{draftTermsHash}</code></p>}
-            <Unavailable>শুধু DRAFT তৈরি হবে। কমিশন হার ৫০%—কেবল পরবর্তীতে যাচাইকৃত SaaS subscription collection-এর জন্য। কোনো fee collection বা signed approval হবে না।</Unavailable>
+            {draftTermsHash&&<p>{t('dealerAdmin.contractHash')}: <code className="od-hash">{draftTermsHash}</code></p>}
+            <Unavailable>{t('dealerAdmin.draftWarning')}</Unavailable>
           </>}
           {dialog.kind==='territory-grant'&&<>
-            <label>অনুমোদিত এলাকা
+            <label>{t('dealerAdmin.selectTerritory')}
               <select value={territoryId} required
                 disabled={pendingBusy||!!recoveryRef.current?.guard.hasPending}
                 onChange={e=>setTerritoryId(e.target.value)}>
-                <option value="">এলাকা নির্বাচন করুন</option>
+                <option value="">{t('dealerAdmin.chooseTerritory')}</option>
                 {catalog.map(item=><option key={item.id} value={item.id}>{item.display_name} ({item.code})</option>)}
               </select>
             </label>
             {catalogError&&<ErrorNotice message={catalogError}/>}
             {catalogHasNext&&<button type="button" className="od-secondary"
-              disabled={pendingBusy||catalogBusy} onClick={()=>void moreCatalog()}>আরও এলাকা লোড করুন</button>}
-            <label>শুরু (স্থানীয় সময়)
+              disabled={pendingBusy||catalogBusy} onClick={()=>void moreCatalog()}>{t('dealerAdmin.moreTerritories')}</button>}
+            <label>{t('dealerAdmin.startLocalShort')}
               <input required type="datetime-local" value={grantFrom}
                 disabled={pendingBusy||!!recoveryRef.current?.guard.hasPending}
                 onChange={e=>setGrantFrom(e.target.value)}/>
             </label>
-            <label>শেষ (স্থানীয় সময়)
+            <label>{t('dealerAdmin.endLocalShort')}
               <input required type="datetime-local" value={grantTo}
                 disabled={pendingBusy||!!recoveryRef.current?.guard.hasPending}
                 onChange={e=>setGrantTo(e.target.value)}/>
             </label>
             <label className="od-confirm"><input type="checkbox" checked={grantExclusive}
               disabled={pendingBusy||!!recoveryRef.current?.guard.hasPending}
-              onChange={e=>setGrantExclusive(e.target.checked)}/> একচেটিয়া এলাকা বরাদ্দ</label>
-            <Unavailable>এই Grant দোকান attribution বা Subscription commission চালু করবে না।</Unavailable>
+              onChange={e=>setGrantExclusive(e.target.checked)}/> {t('dealerAdmin.exclusiveGrant')}</label>
+            <Unavailable>{t('dealerAdmin.grantWarning')}</Unavailable>
           </>}
-          {dialog.kind==='approve'&&<label>যাচাইকৃত ব্যবহারকারীর User UUID
+          {dialog.kind==='approve'&&<label>{t('dealerAdmin.verifiedUuid')}
             <input required value={userId} onChange={e=>setUserId(e.target.value)}
               disabled={pendingBusy||!!recoveryRef.current?.guard.hasPending}
               placeholder="Verified User UUID" autoComplete="off"/>
           </label>}
-          <label>সিদ্ধান্তের কারণ (৮–৫০০ অক্ষর)
+          <label>{t('dealerAdmin.reasonRequired')}
             <textarea ref={reasonFocus} required minLength={8} maxLength={500} rows={3} value={reason}
               disabled={pendingBusy||!!recoveryRef.current?.guard.hasPending}
-              onChange={e=>setReason(e.target.value)} placeholder="অডিটের জন্য সুনির্দিষ্ট কারণ লিখুন"/>
+              onChange={e=>setReason(e.target.value)} placeholder={t('dealerAdmin.reasonPlaceholder')}/>
           </label>
           <label className="od-confirm"><input type="checkbox" checked={confirmed}
             disabled={pendingBusy}
             onChange={e=>setConfirmed(e.target.checked)}/>
-            আমি সঠিক রেকর্ড ও অনুমোদিত সিদ্ধান্ত নিশ্চিত করেছি।</label>
+            {t('dealerAdmin.confirmRecords')}</label>
           {actionError&&<ErrorNotice message={actionError}/>}
           {recoveryRef.current?.guard.hasPending&&<p className="od-warning" role="status">
-            আগের ফল অনিশ্চিত হলে একই তথ্য ও requestKey দিয়ে Retry হবে; নতুন অনুরোধ তৈরি হবে না।
+            {t('dealerAdmin.retryWarning')}
           </p>}
           <div className="od-row-actions">
             <button type="button" className="od-secondary" disabled={pendingBusy}
-              onClick={dismissDialog}>{recoveryRef.current?.guard.hasPending?'পঠন-মাত্র তালিকায় ফিরুন':'বাতিল'}</button>
+              onClick={dismissDialog}>{t(recoveryRef.current?.guard.hasPending?'dealerAdmin.returnReadOnly':'dealerAdmin.cancel')}</button>
             <button type="submit" className="od-primary" disabled={pendingBusy||!enableWrites||
               !confirmed||reason.trim().length<8||reason.trim().length>500||
               (dialog.kind==='approve'&&!uuid.test(userId.trim()))||
@@ -990,7 +996,7 @@ function ScopedDealerAdminDashboard({
                 !uuid.test(territoryId)||!grantFrom||!grantTo||
                 !(Date.parse(grantFrom)>Date.now()-60000&&Date.parse(grantFrom)<Date.parse(grantTo))
               ))}>
-              {pendingBusy?'সার্ভারে যাচাই হচ্ছে…':recoveryRef.current?.guard.hasPending?'একই অনুরোধ Retry':'নিশ্চিত করে পাঠান'}
+              {t(pendingBusy?'dealerAdmin.busy':recoveryRef.current?.guard.hasPending?'dealerAdmin.retrySame':'dealerAdmin.submit')}
             </button>
           </div>
         </form>

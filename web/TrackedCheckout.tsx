@@ -9,6 +9,7 @@ import type {PrintPaper} from '../shared/print-profile-contract.js';
 import './tracked-orders.css';
 import {CustomerPicker} from './CustomerPicker.js';
 import type {CustomerDraft} from './customer-api.js';
+import {useLanguage} from './i18n.js';
 
 export type TrackedCheckoutRow={id:string;description:string;quantity:string;price:string;productId?:string};
 export function TrackedCheckout({shopId,shopName,rows,totalMinor,discount,method,onClose,onSaved,onViewOrders,owner,initialCustomer}:{
@@ -16,6 +17,7 @@ export function TrackedCheckout({shopId,shopName,rows,totalMinor,discount,method
   method:OrderPaymentMethod;owner:boolean;initialCustomer:CustomerDraft;
   onClose:()=>void;onSaved:()=>void;onViewOrders:()=>void
 }){
+  const {t}=useLanguage();
   const [customer,setCustomer]=useState<CustomerDraft>(initialCustomer);
   const [payment,setPayment]=useState<'FULL'|'PARTIAL'|'NONE'>('FULL');
   const [partial,setPartial]=useState('');
@@ -36,7 +38,7 @@ export function TrackedCheckout({shopId,shopName,rows,totalMinor,discount,method
   const locked=busy||!!attempt.current;
   const today=dhakaDate();
   const paidPreview=payment==='FULL'?totalMinor:payment==='NONE'?0:(()=>{try{return takaToMinor(partial)}catch{return 0}})();
-  const paymentNames={FULL:'পুরো টাকা',PARTIAL:'কিছু টাকা',NONE:'এখন টাকা নয়'};
+  const paymentNames={FULL:t('checkout.full'),PARTIAL:t('checkout.partial'),NONE:t('checkout.none')};
   async function submit(e:React.FormEvent){
     e.preventDefault();
     if(busy||created)return;
@@ -59,69 +61,69 @@ export function TrackedCheckout({shopId,shopName,rows,totalMinor,discount,method
       onSaved();
     }catch(e){
       if(e instanceof OrderRequestError&&e.status>=400&&e.status<500)attempt.current=null;
-      setError((e as Error).message+(attempt.current?' একই বিল আবার পোস্ট না করে নিচের একই অনুরোধ রিট্রাই করুন।':''));
+      setError((e as Error).message+(attempt.current?t('checkout.retryMessage'):''));
     }finally{setBusy(false);}
   }
   return <>
-    <div className="modal-wrap tracked-modal-wrap" role="dialog" aria-modal="true" aria-label="বাকি বা পরবর্তী ডেলিভারির বিল">
+    <div className="modal-wrap tracked-modal-wrap" role="dialog" aria-modal="true" aria-label={t('checkout.title')}>
       <section className="modal tracked-checkout-modal">
         <header className="tracked-header">
-          <div><small>OPTIONAL CHECKOUT</small><h2>{created?'বিল সফলভাবে তৈরি হয়েছে':'বাকি / পরে ডেলিভারির বিল'}</h2><p>সাধারণ বিক্রয়ের জন্য আগের দ্রুত বিলই ব্যবহার করুন।</p></div>
-          <button type="button" className="icon-btn" disabled={busy||Boolean(attempt.current&&!created)} aria-label="বন্ধ করুন" onClick={onClose}><X size={20}/></button>
+          <div><small>{t('checkout.eyebrow')}</small><h2>{t(created?'checkout.success':'checkout.title')}</h2><p>{t('checkout.description')}</p></div>
+          <button type="button" className="icon-btn" disabled={busy||Boolean(attempt.current&&!created)} aria-label={t('common.close')} onClick={onClose}><X size={20}/></button>
         </header>
         {created?<div className="tracked-complete">
           <CheckCircle2 size={44} color="#15803d"/>
-          <h3>মেমো নং {created.order.invoiceNumber}</h3>
+          <h3>{t('checkout.memoNo')} {created.order.invoiceNumber}</h3>
           <div className="tracked-summary-grid">
-            <span>মোট: <b>{formatBDT(created.order.totalMinor)}</b></span>
-            <span>পেয়েছেন: <b>{formatBDT(created.order.receivedMinor)}</b></span>
-            <span>বাকি: <b>{formatBDT(created.order.dueMinor)}</b></span>
-            <span>ডেলিভারি: <b>{created.order.deliveryStatus==='DELIVERED'?'দেওয়া হয়েছে':created.order.deliveryStatus==='NOT_REQUIRED'?'প্রয়োজন নেই':'বাকি'}</b></span>
+            <span>{t('orders.total')}: <b>{formatBDT(created.order.totalMinor)}</b></span>
+            <span>{t('checkout.received')}: <b>{formatBDT(created.order.receivedMinor)}</b></span>
+            <span>{t('orders.due')}: <b>{formatBDT(created.order.dueMinor)}</b></span>
+            <span>{t('orders.delivery')}: <b>{t(created.order.deliveryStatus==='DELIVERED'?'checkout.delivered':created.order.deliveryStatus==='NOT_REQUIRED'?'checkout.notRequired':'checkout.pending')}</b></span>
           </div>
           <div className="tracked-actions">
-            <span className="tracked-saved-print-profile">সেটিংসের কাগজ: {paper}</span>
-            <button type="button" className="primary" onClick={()=>window.print()}><Printer size={16}/>মেমো প্রিন্ট</button>
-            {owner&&<button type="button" className="secondary" onClick={()=>{onClose();onViewOrders();}}>বাকি / ডেলিভারি দেখুন</button>}
-            <button type="button" className="secondary" onClick={onClose}>পরের বিল</button>
+            <span className="tracked-saved-print-profile">{t('orders.paper')}: {paper}</span>
+            <button type="button" className="primary" onClick={()=>window.print()}><Printer size={16}/>{t('checkout.print')}</button>
+            {owner&&<button type="button" className="secondary" onClick={()=>{onClose();onViewOrders();}}>{t('checkout.viewOrders')}</button>}
+            <button type="button" className="secondary" onClick={onClose}>{t('common.next')}</button>
           </div>
         </div>:<form className="tracked-checkout-form" onSubmit={submit}>
-          <div className="tracked-order-mini"><span>পণ্য {rows.length}টি</span><strong>মোট {formatBDT(totalMinor)}</strong></div>
+          <div className="tracked-order-mini"><span>{t('checkout.productCount')} {rows.length}</span><strong>{t('orders.total')} {formatBDT(totalMinor)}</strong></div>
           <CustomerPicker shopId={shopId} value={customer} onChange={setCustomer} disabled={locked}/>
           <div className="tracked-fields two">
             <fieldset>
-              <legend>কত টাকা পেলেন?</legend>
+              <legend>{t('checkout.paymentQuestion')}</legend>
               <div className="tracked-choice-row">{(['FULL','PARTIAL','NONE'] as const).map(choice=>
                 <label key={choice} className={payment===choice?'chosen':''}><input type="radio" name="tracked-payment" disabled={locked} checked={payment===choice} onChange={()=>setPayment(choice)}/>{paymentNames[choice]}</label>)}</div>
-              {payment==='PARTIAL'&&<label className="tracked-extra-label">এখন গ্রহণ করা টাকা (৳)<input type="number" inputMode="decimal" min=".01" step=".01" required disabled={locked} placeholder="যেমন 3000" value={partial} onChange={e=>setPartial(e.target.value)}/></label>}
-              <div className="tracked-inline-total">এখন পাবেন <b>{formatBDT(paidPreview)}</b> · বাকি থাকবে <b>{formatBDT(Math.max(0,totalMinor-paidPreview))}</b></div>
+              {payment==='PARTIAL'&&<label className="tracked-extra-label">{t('checkout.partialAmount')}<input type="number" inputMode="decimal" min=".01" step=".01" required disabled={locked} placeholder={t('checkout.example')} value={partial} onChange={e=>setPartial(e.target.value)}/></label>}
+              <div className="tracked-inline-total">{t('checkout.receiving')} <b>{formatBDT(paidPreview)}</b> · {t('checkout.remaining')} <b>{formatBDT(Math.max(0,totalMinor-paidPreview))}</b></div>
             </fieldset>
             <fieldset>
-              <legend>পণ্য কখন দেবেন?</legend>
+              <legend>{t('checkout.deliveryQuestion')}</legend>
               <div className="tracked-choice-row">{[
-                {id:'TAKE_NOW',name:'এখনই'},
-                {id:'PICKUP_LATER',name:'পরে নেবে'},
-                {id:'SHIP_LATER',name:'পরে পাঠাব'}
+                {id:'TAKE_NOW',name:t('checkout.now')},
+                {id:'PICKUP_LATER',name:t('checkout.pickupLater')},
+                {id:'SHIP_LATER',name:t('checkout.shipLater')}
               ].map(choice=><label key={choice.id} className={delivery===choice.id?'chosen':''}><input type="radio" name="tracked-delivery" disabled={locked} checked={delivery===choice.id} onChange={()=>setDelivery(choice.id as OrderHandoverMethod)}/>{choice.name}</label>)}</div>
-              {delivery!=='TAKE_NOW'&&<label className="tracked-extra-label">পণ্য দেওয়ার তারিখ <b>*</b><input type="date" required min={today} disabled={locked} value={expectedDate} onChange={e=>setExpectedDate(e.target.value)}/></label>}
-              <p className="tracked-field-note">{delivery==='TAKE_NOW'?'পণ্য দেওয়ার সময় স্টক কমবে।':'পণ্য রিজার্ভ থাকবে; হস্তান্তরের সময় স্টক কমবে।'}</p>
+              {delivery!=='TAKE_NOW'&&<label className="tracked-extra-label" >{t('checkout.deliveryDate')} <b>*</b><input type="date" required min={today} disabled={locked} value={expectedDate} onChange={e=>setExpectedDate(e.target.value)}/></label>}
+              <p className="tracked-field-note">{t(delivery==='TAKE_NOW'?'checkout.stockNow':'checkout.stockLater')}</p>
             </fieldset>
           </div>
           <details className="tracked-optional">
-            <summary>আরও তথ্য (ঐচ্ছিক) <ChevronDown size={14}/></summary>
+            <summary>{t('checkout.optional')} <ChevronDown size={14}/></summary>
             <div className="tracked-fields two">
-              <label>বাকি টাকা দেওয়ার নির্ধারিত তারিখ<input disabled={locked} type="date" value={paymentDueDate} onChange={e=>setPaymentDueDate(e.target.value)}/></label>
-              <label>পণ্য ডেলিভারির নোট<input disabled={locked} maxLength={500} value={deliveryNote} onChange={e=>setDeliveryNote(e.target.value)}/></label>
+              <label>{t('checkout.paymentDue')}<input disabled={locked} type="date" value={paymentDueDate} onChange={e=>setPaymentDueDate(e.target.value)}/></label>
+              <label>{t('checkout.deliveryNote')}<input disabled={locked} maxLength={500} value={deliveryNote} onChange={e=>setDeliveryNote(e.target.value)}/></label>
             </div>
-            <div className="tracked-service-choice"><small>যদি কোনো লাইন শুধু সেবা হয়, ডেলিভারি লাগে না চিহ্নিত করুন:</small>
-              {rows.filter(r=>!r.productId).map(r=><label key={r.id}><input type="checkbox" disabled={locked} checked={serviceIds.has(r.id)} onChange={e=>setServiceIds(prev=>{const next=new Set(prev);if(e.target.checked)next.add(r.id);else next.delete(r.id);return next;})}/>{r.description} — সেবা (পণ্য নয়)</label>)}
+            <div className="tracked-service-choice"><small>{t('checkout.serviceNote')}</small>
+              {rows.filter(r=>!r.productId).map(r=><label key={r.id}><input type="checkbox" disabled={locked} checked={serviceIds.has(r.id)} onChange={e=>setServiceIds(prev=>{const next=new Set(prev);if(e.target.checked)next.add(r.id);else next.delete(r.id);return next;})}/>{r.description} — {t('checkout.service')}</label>)}
             </div>
           </details>
           {error&&<div role="alert" className="alert error">{error}</div>}
           <div className="tracked-form-footer">
-            <button type="button" className="secondary" disabled={locked} onClick={onClose}>ফিরে যান</button>
-            <button type="submit" className="primary" disabled={busy||totalMinor<=0}>{busy?'সেভ হচ্ছে…':attempt.current?'একই অনুরোধ রিট্রাই':'মেমো তৈরি করুন'}</button>
+            <button type="button" className="secondary" disabled={locked} onClick={onClose}>{t('checkout.back')}</button>
+            <button type="submit" className="primary" disabled={busy||totalMinor<=0}>{t(busy?'checkout.saving':attempt.current?'checkout.retry':'checkout.create')}</button>
           </div>
-          <p className="tracked-footnote">টাকা পরিশোধ ও পণ্য ডেলিভারি আলাদা হিসাব। অতিরিক্ত টাকা বা স্টকের বাইরে পণ্য দেওয়া যাবে না।</p>
+          <p className="tracked-footnote">{t('checkout.footnote')}</p>
         </form>}
       </section>
     </div>
