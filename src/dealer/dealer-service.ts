@@ -1,6 +1,6 @@
 import type { FastifyRequest } from 'fastify';
 import { HttpError } from '../http-error.js';
-import { requireDealer, requireDealerTx, requirePlatformAdmin, requirePlatformAdminTx } from './dealer-auth.js';
+import {requireDealer,dealerAuthorityForRequest,requirePlatformAdmin} from './dealer-auth.js';
 import {
   controlTx, adminCommand, audit, getDealer, getActiveDealer, getSignedContract,
   persistApplication, listDealers, listApplications, listContracts,
@@ -111,41 +111,27 @@ const secretFrom=(flags:DealerFlags)=>{
   return flags.fingerprintSecret!;
 };
 /** A00-provided flags are NOT legal proof; all independent release evidence is still required. */
-export function dealerIntakeReady(flags:DealerFlags={}):boolean{
-  return flags.applicationEnabled===true &&
-    flags.privacyLegalApproved===true &&
-    flags.abuseControlsVerified===true &&
-    flags.approvedPrivacyVersion==='dealer-inquiry-v1-2026-11-07' &&
-    typeof flags.fingerprintSecret==='string' && flags.fingerprintSecret.length>=32 &&
-    Number.isInteger(flags.applicationRetentionDays) &&
-    (flags.applicationRetentionDays??0)>=1 && (flags.applicationRetentionDays??0)<=365;
-}
+/** Unverified public Dealer PII intake remains disabled in this release. */
+export function dealerIntakeReady(_flags:DealerFlags={}):boolean{return false;}
 export function dealerService(flags:DealerFlags={}){
   async function adminWrite<T>(request:FastifyRequest,input:{requestKey:string},kind:string,
       execute:(tx:ControlTx,actorId:string)=>Promise<T>):Promise<T>{
     if(flags.adminEnabled!==true)unavailable();
     const actor=await requirePlatformAdmin(request);
-    return controlTx(async tx=>{
-      await requirePlatformAdminTx(tx,request,actor.id);
-      return adminCommand(tx,actor.id,kind,input,()=>execute(tx,actor.id));
-    });
+    return controlTx(dealerAuthorityForRequest(request,actor.id),async tx=>
+      adminCommand(tx,actor.id,kind,input,()=>execute(tx,actor.id)));
   }
   async function dealerRead<T>(request:FastifyRequest,
     read:(id:string,tx:ControlTx)=>Promise<T>):Promise<T>{
     if(!flags.portalEnabled)unavailable();
     const actor=await requireDealer(request);
-    return controlTx(async tx=>{
-      await requireDealerTx(tx,request,actor);
-      return read(actor.dealerId,tx);
-    });
+    return controlTx(dealerAuthorityForRequest(request,actor.id,actor.dealerId),
+      tx=>read(actor.dealerId,tx));
   }
   async function adminRead<T>(request:FastifyRequest,read:(tx:ControlTx)=>Promise<T>):Promise<T>{
     if(flags.adminEnabled!==true)unavailable();
     const actor=await requirePlatformAdmin(request);
-    return controlTx(async tx=>{
-      await requirePlatformAdminTx(tx,request,actor.id);
-      return read(tx);
-    });
+    return controlTx(dealerAuthorityForRequest(request,actor.id),tx=>read(tx));
   }
   return {
     getProgram(){
@@ -155,16 +141,16 @@ export function dealerService(flags:DealerFlags={}){
     },
     async submitApplication(input:Application){
       if(!dealerIntakeReady(flags))unavailable();
-      return controlTx(tx=>persistApplication(tx,input,secretFrom(flags),flags.applicationRetentionDays!));
+      // Public intake requires a separate restricted ingress identity and
+      // independently verified lawful consent; no unauthenticated platform TX.
+      unavailable();
     },
     async dealerMe(request:FastifyRequest){
       if(!flags.portalEnabled)unavailable();
       const actor=await requireDealer(request);
-      return controlTx(async tx=>{
-        await requireDealerTx(tx,request,actor);
-        return {dealerId:actor.dealerId,name:actor.dealerName,user:{id:actor.id,name:actor.name},
-          status:'ACTIVE' as const,revoked:false};
-      });
+      return controlTx(dealerAuthorityForRequest(request,actor.id,actor.dealerId),
+        async _tx=>({dealerId:actor.dealerId,name:actor.dealerName,
+          user:{id:actor.id,name:actor.name},status:'ACTIVE' as const,revoked:false}));
     },
     async territories(request:FastifyRequest,cursor:string|undefined,limit:number){
       return dealerRead(request,(id,tx)=>listTerritories(id,cursor,limit,tx));
@@ -203,8 +189,9 @@ export function dealerService(flags:DealerFlags={}){
         const d=await getDealer(tx,id,true);
         if(d.status!=='PENDING')conflict('INVALID_STATE','শুধু অপেক্ষমাণ ডিলার অনুমোদন করা যাবে');
         const identity=await tx.query(
-          'SELECT id FROM users WHERE id=$1 AND email_verified_at IS NOT NULL FOR SHARE',[input.userId]);
-        if(!identity.rowCount)conflict('VERIFIED_IDENTITY_REQUIRED','যাচাইকৃত ব্যবহারকারী প্রয়োজন');
+          'SELECT public.dealer_lock_verified_user($1::uuid) AS verified',[input.userId]);
+        if(identity.rows[0]?.verified!==true)
+          conflict('VERIFIED_IDENTITY_REQUIRED','যাচাইকৃত ব্যবহারকারী প্রয়োজন');
         const m=await tx.query('SELECT status FROM dealer_memberships WHERE dealer_id=$1 AND user_id=$2 FOR UPDATE',
           [id,input.userId]);
         if(m.rowCount && m.rows[0].status!=='ACTIVE')
