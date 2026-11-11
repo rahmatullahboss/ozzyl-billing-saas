@@ -1,0 +1,128 @@
+/* Targeted spacing and readability polish from owner screenshots (2026-11-11).
+   Keep the existing page hierarchy, layouts, billing code, and print paper unchanged. */
+
+/* Customer Intelligence: heading, filter chips and data cards must not touch a panel edge. */
+.app .ci-panel{
+  box-sizing:border-box;
+  padding:clamp(16px,1.7vw,22px);
+  gap:14px;
+  min-width:0;
+}
+.app .ci-panel .ci-heading{min-width:0;padding-block:2px}
+.app .ci-panel h2{line-height:1.4;margin:0 0 6px;overflow-wrap:anywhere}
+.app .ci-panel :is(.ci-heading p,.ci-count,.ci-footer){line-height:1.65}
+.app .ci-panel :is(.ci-explanation,.ci-message){
+  box-sizing:border-box;padding:12px 14px;line-height:1.65;
+  overflow-wrap:anywhere;
+}
+.app .ci-panel .ci-filter-group{gap:8px}
+.app .ci-panel .ci-filter-group button{
+  min-height:40px;padding:9px 12px;
+  line-height:1.35;white-space:normal;
+}
+.app .ci-panel .ci-window{gap:9px;line-height:1.45}
+.app .ci-panel .ci-window select{min-height:40px;padding:7px 10px}
+.app .ci-panel .ci-customer{padding:14px 16px;line-height:1.55}
+.app .ci-panel .ci-numbers{gap:12px;margin-top:12px}
+.app .ci-panel .ci-numbers strong{margin-top:5px;line-height:1.4}
+.app .ci-panel .ci-dates{gap:8px 16px;margin-top:10px;line-height:1.55}
+.app .ci-panel .ci-pagination{gap:8px;padding-top:4px}
+.app .ci-panel .ci-pagination button{min-height:40px;padding-inline:13px}
+
+/* Supplier Purchase: field labels, cards and panel titles need inner breathing room. */
+.app .supplier-purchases .panel.purchase-form,
+.app .supplier-purchases .panel.purchase-list{
+  box-sizing:border-box;padding:18px 20px;
+  gap:15px;min-width:0;
+}
+.app .supplier-purchases :is(.purchase-form h2,.purchase-list h2){
+  line-height:1.4;margin:0 0 2px;
+  overflow-wrap:anywhere;
+}
+.app .supplier-purchases .purchase-form label{
+  gap:8px;line-height:1.45;min-width:0;
+}
+.app .supplier-purchases .purchase-hint{line-height:1.7}
+.app .supplier-purchases .purchase-form :is(input,select){
+  box-sizing:border-box;min-height:44px;
+}
+.app .supplier-purchases .purchase-line{padding:14px;gap:12px}
+.app .supplier-purchases .purchase-form-actions{padding-top:4px}
+.app .supplier-purchases .purchase-record{line-height:1.5}
+
+/* Staff filter chips: maintain touch targets, keep counters centered and visible. */
+.app .retail-staff-tabs{gap:9px}
+.app .retail-staff-tabs button{
+  box-sizing:border-box;min-height:44px;
+  padding:8px 13px;gap:10px;
+  line-height:1.35;white-space:normal;
+}
+.app .retail-staff-tabs button b{
+  display:inline-flex;align-items:center;justify-content:center;
+  box-sizing:border-box;flex:0 0 auto;
+  min-width:26px;min-height:26px;
+  padding:3px 7px;line-height:1.2;
+  color:#173c40;background:#e2f3ec;
+  border-radius:999px;
+}
+.app .retail-staff-tabs button.selected b{color:#fff;background:#ffffff30}
+html[data-ozzyl-theme="dark"] .app .retail-staff-tabs button:not(.selected) b{
+  color:#eaf8f4!important;background:#2b5b60!important;
+}
+
+/* The printer/paper selector is a screen control, not printable invoice paper. */
+.app .print-profile-selector{box-sizing:border-box;gap:20px;align-items:center}
+.app .print-profile-selector h2{margin:6px 0 9px;line-height:1.4}
+.app .print-profile-selector .tool-muted{line-height:1.65;margin-top:6px}
+.app .print-profile-selectors label{line-height:1.4;gap:9px;min-width:0}
+.app .print-profile-selectors select{box-sizing:border-box;min-height:46px}
+html[data-ozzyl-theme="dark"] .app .print-profile-selector{
+  background:#21474f!important;
+  border-color:#496a70!important;
+  color:#eaf8f4!important;
+}
+html[data-ozzyl-theme="dark"] .app .print-profile-selector :is(h2,.tool-muted,label,.print-profile-heading){
+  color:#eaf8f4!important;
+}
+html[data-ozzyl-theme="dark"] .app .print-profile-selector .tool-muted{
+  color:#c1dcd4!important;
+}
+html[data-ozzyl-theme="dark"] .app .print-profile-selector select{
+  background:#102d36!important;
+  color:#eaf8f4!important;
+  border-color:#618087!important;
+}
+
+/* Billing title & walk-in option: avoid invisible text on a pale checkbox card. */
+.app.billing-fullscreen .pos-hero-title{
+  min-width:0;gap:12px;row-gap:8px;
+}
+.app.billing-fullscreen .pos-hero-title h1{line-height:1.35}
+.app.billing-fullscreen .pos-walkin-title-toggle{
+  display:inline-flex;gap:9px;
+  box-sizing:border-box;
+  min-height:42px;padding:8px 13px;
+  line-height:1.4;align-items:center;
+  max-width:100%;overflow-wrap:anywhere;
+}
+.app.billing-fullscreen .pos-walkin-title-toggle input{
+  flex:0 0 17px;width:17px;height:17px;margin:0;
+}
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-walkin-title-toggle{
+  background:#224c50!important;color:#eaf8f4!important;
+  border-color:#658482!important;
+}
+html[data-ozzyl-theme="dark"] .app.billing-fullscreen .pos-walkin-title-toggle input{
+  accent-color:#72ebc9!important;
+}
+
+/* Mobile: preserve original flow and give filters/cards room, without overflow. */
+@media(max-width:680px){
+  .app .ci-panel{padding:14px;gap:13px}
+  .app .ci-panel .ci-customer{padding:12px 13px}
+  .app .ci-panel .ci-filter-group button{padding:9px;min-height:42px}
+  .app .supplier-purchases .panel.purchase-form,
+  .app .supplier-purchases .panel.purchase-list{padding:15px;gap:13px}
+  .app .retail-staff-tabs button{min-height:42px;padding:8px 10px}
+  .app.billing-fullscreen .pos-walkin-title-toggle{padding:7px 10px;min-height:40px}
+}
