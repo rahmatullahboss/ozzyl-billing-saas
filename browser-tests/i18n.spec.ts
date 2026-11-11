@@ -112,3 +112,23 @@ test('dealer public pages switch both languages, preserve disclaimers and keep a
   await page.getByRole('navigation',{name:'মোবাইল ডিলারশিপ নেভিগেশন'}).getByRole('combobox',{name:'ভাষা'}).selectOption('en');
   await expect(page.getByRole('heading',{level:1,name:'Online applications are not available yet'})).toBeVisible();
 });
+
+
+test('About and Security information follows selected language without publishing legal drafts',async({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  await page.goto('/about');
+  await expect(page.getByRole('heading',{level:1,name:'দোকানের বিলিং, আরও সহজে'})).toBeVisible();
+  await page.locator('.obp-header-actions').getByRole('combobox',{name:'ভাষা'}).selectOption('en');
+  await expect(page.getByRole('heading',{level:1,name:'Simpler billing for your shop'})).toBeVisible();
+  await expect(page.getByRole('navigation',{name:'Site information & policies'})).toBeVisible();
+  await expect(page.getByText('Ordinary POS receipts are not substitutes for NBR-approved VAT/EFD invoices.',{exact:false})).toBeVisible();
+  await page.goto('/security');
+  await expect(page.getByRole('heading',{level:1,name:'Shop data within defined access boundaries'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'How access is controlled'})).toBeVisible();
+  await page.goto('/privacy');
+  await expect(page.getByRole('heading',{level:1,name:'Approved policies are not published yet'})).toBeVisible();
+  await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content','noindex,nofollow');
+  await expect(page.getByRole('textbox')).toHaveCount(0);
+  const w=await page.evaluate(()=>({doc:document.documentElement.scrollWidth,viewport:document.documentElement.clientWidth}));
+  expect(w.doc).toBeLessThanOrEqual(w.viewport+1);
+});
