@@ -8,6 +8,8 @@ export const config = {
   // Server-only, separately provisioned session INSERT credential. Never fall back
   // to ordinary POS SQL, Dealer, cash refund or migration owner credentials.
   authSessionDatabaseUrl: process.env.AUTH_SESSION_DATABASE_URL ?? null,
+  // Separate non-owner executor for identity, Google binding, and platform-control writes.
+  authControlDatabaseUrl: process.env.AUTH_CONTROL_DATABASE_URL ?? null,
   // Separate, non-superuser DB login explicitly granted the NOLOGIN payout executor role.
   // Never fall back to the generic app or schema-owner credentials.
   cashRefundDatabaseUrl: process.env.CASH_REFUND_DATABASE_URL ?? null,
