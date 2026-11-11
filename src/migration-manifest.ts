@@ -46,7 +46,9 @@ export const MIGRATION_FILES=[
   // Canonical CP86 consent authority row locks; 054 schema unchanged.
   '059_marketing_consent_authority_row_locks.sql',
   // Candidate G11 containment until authenticated consent writer is reviewed.
-  '060_marketing_consent_generic_writer_lockdown.sql'
+  '060_marketing_consent_generic_writer_lockdown.sql',
+  // Provisional auth containment; A00 migration namespace/release HOLD.
+  '061_auth_session_writer_boundary.sql'
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.
