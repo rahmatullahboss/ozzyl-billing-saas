@@ -39,7 +39,18 @@ export const MIGRATION_FILES=[
   '053_saas_provider_auth_risk_readiness.sql',
   // A00 RI-07 and RI-05 additive migrations after Dealer's immutable 040–053.
   '054_marketing_consent_events.sql',
-  '055_cogs_evidence_sidecar.sql'
+  '055_cogs_evidence_sidecar.sql',
+  '056_dealer_platform_acl_lockdown.sql',
+  '057_dealer_platform_dedicated_role.sql',
+  '058_dealer_verified_identity_lock.sql',
+  // Canonical CP86 consent authority row locks; 054 schema unchanged.
+  '059_marketing_consent_authority_row_locks.sql',
+  // Candidate G11 containment until authenticated consent writer is reviewed.
+  '060_marketing_consent_generic_writer_lockdown.sql',
+  // Provisional auth containment; A00 migration namespace/release HOLD.
+  '061_auth_session_writer_boundary.sql',
+  '062_auth_identity_control_acl_lockdown.sql',
+  '063_consent_authenticated_writer.sql'
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.

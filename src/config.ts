@@ -5,9 +5,19 @@ if (configuredProvider !== 'smtp' && configuredProvider !== 'resend') throw new 
 
 export const config = {
   databaseUrl: process.env.DATABASE_URL ?? 'postgres://ozzyl_app:ozzyl_local_app_pw@127.0.0.1:55492/ozzyl_billing',
+  // Server-only, separately provisioned session INSERT credential. Never fall back
+  // to ordinary POS SQL, Dealer, cash refund or migration owner credentials.
+  authSessionDatabaseUrl: process.env.AUTH_SESSION_DATABASE_URL ?? null,
+  // Separate non-owner executor for identity, Google binding, and platform-control writes.
+  authControlDatabaseUrl: process.env.AUTH_CONTROL_DATABASE_URL ?? null,
+  // Independent credential for session-authenticated consent writes only.
+  consentWriterDatabaseUrl: process.env.CONSENT_WRITER_DATABASE_URL ?? null,
   // Separate, non-superuser DB login explicitly granted the NOLOGIN payout executor role.
   // Never fall back to the generic app or schema-owner credentials.
   cashRefundDatabaseUrl: process.env.CASH_REFUND_DATABASE_URL ?? null,
+  // Explicit server-only Dealer platform pool, never a fallback to POS DB login.
+  dealerDatabaseUrl: process.env.DEALER_DATABASE_URL ?? null,
+  dealerPlatformEnabled: process.env.DEALER_PLATFORM_ENABLED === 'true',
   ownerUrl: process.env.DATABASE_OWNER_URL ?? 'postgres://ozzyl_owner:ozzyl_local_owner_pw@127.0.0.1:55492/ozzyl_billing',
   appPassword: process.env.DATABASE_APP_PASSWORD ?? 'ozzyl_local_app_pw',
   appOrigin: process.env.APP_ORIGIN ?? 'http://127.0.0.1:5175',

@@ -26,7 +26,7 @@ const consentBody = z.discriminatedUnion('decision', [
 
 /** Trusted server-side auth output, never deserialized from request body. */
 export type MarketingConsentPrincipal =
-  | Readonly<{kind: 'OWNER'; shopId: string; userId: string}>
+  | Readonly<{kind: 'OWNER'; shopId: string; userId: string; sessionTokenHash?:string}>
   | Readonly<{kind: 'VERIFIED_CUSTOMER'; shopId: string; customerId: string; verificationRef: string}>;
 
 export type MarketingConsentRouteDeps = Readonly<{
@@ -88,10 +88,13 @@ export function registerMarketingConsentRoutes(
         const p = params.parse(request.params);
         const body = consentBody.parse(request.body);
         const scope: MarketingScope = {...p, channel: body.channel, purpose: body.purpose};
-        const actor = authorizedActor(await deps.currentPrincipal(request), scope);
+        const principal=await deps.currentPrincipal(request);
+        const actor = authorizedActor(principal, scope);
         await deps.assertMutationCsrf(request);
+        const proof=principal?.kind==='OWNER'&&principal.sessionTokenHash
+          ?{sessionTokenHash:principal.sessionTokenHash}:undefined;
         const consent = await commandMarketingConsent(deps.repository,
-          {...body, scope}, actor);
+          {...body, scope}, actor,proof);
         return {consent};
       } catch (error) { return safeError(reply, error); }
     });

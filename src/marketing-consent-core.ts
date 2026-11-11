@@ -37,11 +37,13 @@ export interface MarketingConsentTransaction {
   findCommand(scope: MarketingScope, commandId: string): Promise<MarketingConsentReceipt | null>;
   appendEventAndReceipt(input: MarketingConsentAppend): Promise<MarketingConsentEvent>;
 }
+export type MarketingSessionProof = Readonly<{sessionTokenHash:string}>;
 export interface MarketingConsentRepository {
   withScopeTransaction<T>(
     scope: MarketingScope, actor: MarketingActor,
     mode: 'READ' | 'SERIALIZED_WRITE',
-    work: (tx: MarketingConsentTransaction) => Promise<T>
+    work: (tx: MarketingConsentTransaction) => Promise<T>,
+    proof?: MarketingSessionProof
   ): Promise<T>;
 }
 
@@ -91,7 +93,7 @@ export async function readMarketingConsent(
  */
 export async function commandMarketingConsent(
   repository: MarketingConsentRepository, command: MarketingConsentCommand,
-  actor: MarketingActor
+  actor: MarketingActor, proof?:MarketingSessionProof
 ): Promise<MarketingConsentView> {
   assertMarketingScope(command.scope);
   assertActor(actor, command.scope);
@@ -168,5 +170,5 @@ export async function commandMarketingConsent(
       throw new MarketingConsentError(409, 'CONSENT_WRITE_INTEGRITY', 'সম্মতির ইভেন্ট ও অবস্থা মিলেনি');
     }
     return next;
-  });
+  },proof);
 }

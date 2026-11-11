@@ -2,6 +2,7 @@ import type {FastifyInstance,FastifyRequest} from 'fastify';
 import {randomBytes,timingSafeEqual,randomUUID,createHash} from 'node:crypto';
 import {z} from 'zod';
 import {pool} from './db.js';
+import {authControlClient} from './auth-control-db.js';
 import {config} from './config.js';
 import {actorFromRequest,createSession} from './auth.js';
 import {issueIdentityToken} from './identity.js';
@@ -84,7 +85,7 @@ export async function registerGoogleAuthRoutes(app:FastifyInstance,verify:Check=
     if(current.rowCount)reject(409,'GOOGLE_LINK_REQUIRED','এই ইমেইলে অ্যাকাউন্ট আছে। আগে ইমেইল-পাসওয়ার্ড দিয়ে লগইন করে Google যুক্ত করুন');
     if(!input.shopName)reject(409,'SHOP_NAME_REQUIRED','নতুন দোকানের নাম দিন');
     await consumeNonce(request);
-    const client=await pool.connect();
+    const client=await authControlClient();
     let userId='';let verifyToken='';let requiresVerification=false;
     try{
       await client.query('BEGIN');
@@ -131,7 +132,7 @@ export async function registerGoogleAuthRoutes(app:FastifyInstance,verify:Check=
     const identity=await proof(request,input.credential);
     if(identity.email!==actor.email)reject(409,'GOOGLE_EMAIL_MISMATCH','আপনার বর্তমান ইমেইল ও Google ইমেইল একই হতে হবে');
     await consumeNonce(request);
-    const client=await pool.connect();
+    const client=await authControlClient();
     try{
       await client.query('BEGIN');
       const owner=await client.query('SELECT id FROM users WHERE id=$1 AND email_verified_at IS NOT NULL FOR UPDATE',[actor.id]);
@@ -172,7 +173,7 @@ export async function registerGoogleAuthRoutes(app:FastifyInstance,verify:Check=
     if(typeof key!=='string'||!/^[A-Za-z0-9_-]{16,100}$/.test(key))
       reject(422,'IDEMPOTENCY_REQUIRED','নিরাপদ রিকোয়েস্ট আইডি দিন');
     const hash=createHash('sha256').update(JSON.stringify(input)).digest('hex');
-    const client=await pool.connect();
+    const client=await authControlClient();
     try{
       await client.query('BEGIN');
       const old=await client.query('SELECT google_client_id FROM platform_settings WHERE singleton_id=1 FOR UPDATE');

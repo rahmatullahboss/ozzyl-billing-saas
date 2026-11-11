@@ -1,4 +1,5 @@
 import {scopedTx} from './db.js';
+import {scopedAuthenticatedConsentTx} from './consent-writer-db.js';
 import {MarketingConsentError, type MarketingActor, type MarketingScope,
   type MarketingConsentEvent, type MarketingConsentTimeline} from
   '../shared/marketing-consent-contract.js';
@@ -29,17 +30,22 @@ function mapped(row:ConsentEventRow):MarketingConsentEvent{
 }
 const scopeParams=(scope:MarketingScope)=>
   [scope.shopId,scope.customerId,scope.channel,scope.purpose] as const;
+/** 060 keeps the generic SQL role read-only; 063 is the separate
+ * session-bound credential for approved Owner-authenticated writes. */
 
 export function createPgMarketingConsentRepository():MarketingConsentRepository{
   return {
-    withScopeTransaction:async(scope,actor,mode,work)=>{
+    withScopeTransaction:async(scope,actor,mode,work,proof)=>{
       // Direct verified-customer authentication/unsubscribe transport is NOT
       // installed. Reject it until an independently verified identity route
       // is implemented; owner-recorded affirmative actions are supported.
       if(actor.kind!=='SHOP_OWNER')
         throw new MarketingConsentError(403,'CUSTOMER_VERIFICATION_NOT_READY',
           'গ্রাহকের সরাসরি পরিচয় যাচাই এখনো সক্রিয় নয়');
-      return scopedTx(scope.shopId,async(tx:PoolClient)=>{
+      if(mode==='SERIALIZED_WRITE'&&!proof?.sessionTokenHash)
+        throw new MarketingConsentError(503,'CONSENT_WRITER_NOT_READY',
+          'সম্মতি সংরক্ষণে যাচাইকৃত লগইন সেশন প্রয়োজন');
+      const run=async(tx:PoolClient)=>{
         const customer=await tx.query<{active:boolean}>(
           'SELECT active FROM customers WHERE shop_id=$1 AND id=$2'+
           (mode==='SERIALIZED_WRITE'?' FOR UPDATE':''),
@@ -48,6 +54,26 @@ export function createPgMarketingConsentRepository():MarketingConsentRepository{
           throw new MarketingConsentError(404,'CUSTOMER_NOT_FOUND',
             'এই দোকানে গ্রাহক পাওয়া যায়নি');
         const customerActive=customer.rows[0].active;
+        if(mode==='SERIALIZED_WRITE'){
+          // CP86: lock the same customer (already FOR UPDATE above), then
+          // the active Owner membership FOR SHARE through a restricted
+          // SECURITY DEFINER. Ordinary app SQL has no blanket UPDATE grant
+          // on memberships. Concurrent revoke/archive must wait until COMMIT.
+          try{
+            const authority=await tx.query<{active:boolean}>(
+              'SELECT public.marketing_consent_lock_authority('+
+              '$1::uuid,$2::uuid,$3::uuid) AS active',
+              [scope.shopId,scope.customerId,actor.id]);
+            if(authority.rowCount!==1||authority.rows[0].active!==customerActive)
+              throw new MarketingConsentError(409,'CONSENT_AUTHORITY_CHANGED',
+                'গ্রাহক বা মালিকের সম্মতির অনুমতি বদলেছে');
+          }catch(error){
+            if((error as {code?:string})?.code==='42501')
+              throw new MarketingConsentError(403,'OWNER_MEMBERSHIP_REVOKED',
+                'এখন এই দোকানের মালিকের অনুমতি নেই');
+            throw error;
+          }
+        }
         const adapter:MarketingConsentTransaction={
           async assertActorAuthorized(_scope,authorizedActor){
             if(authorizedActor.id!==actor.id||authorizedActor.kind!==actor.kind)
@@ -103,7 +129,11 @@ export function createPgMarketingConsentRepository():MarketingConsentRepository{
           }
         };
         return work(adapter);
-      },mode==='READ'?{isolation:'REPEATABLE READ',readOnly:true}:{});
+      };
+      if(mode==='SERIALIZED_WRITE')
+        return scopedAuthenticatedConsentTx(scope.shopId,actor.id,
+          proof!.sessionTokenHash,run);
+      return scopedTx(scope.shopId,run,{isolation:'REPEATABLE READ',readOnly:true});
     }
   };
 }

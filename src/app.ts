@@ -8,6 +8,7 @@ import {resolve} from 'node:path';
 import { z, ZodError } from 'zod';
 import { randomUUID, createHash } from 'node:crypto';
 import { pool, scopedTx } from './db.js';
+import {authControlClient} from './auth-control-db.js';
 import { config } from './config.js';
 import { passwordHash, passwordMatches, createSession, actorFromRequest, shopActor, activeSubscription, sessionTokenHash, cookieName, type ShopActor } from './auth.js';
 import { calculateLines, type BillLine } from './money.js';
@@ -326,7 +327,10 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       const member=await shopActor(request,shopId);
       if(!member||member.role!=='OWNER')
         throw new MarketingConsentError(403,'OWNER_ONLY','শুধু দোকানের মালিক সম্মতি নথিভুক্ত করতে পারবেন');
-      return {kind:'OWNER',shopId,userId:actor.id};
+      const token=request.cookies[cookieName];
+      if(!token)return null;
+      return {kind:'OWNER',shopId,userId:actor.id,
+        sessionTokenHash:sessionTokenHash(token)};
     },
     assertMutationCsrf:async request=>{
       // The application-wide onRequest hook is authoritative; recheck locally
@@ -354,7 +358,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     if (!config.signupEnabled) bad('SIGNUP_NOT_READY','নতুন দোকান নিবন্ধন এখন বন্ধ',403);
     const x=signupInput.parse(request.body);
     const password=await passwordHash(x.password);
-    const client=await pool.connect();
+    const client=await authControlClient();
     let userId='';
     let shopId='';
     let verificationToken='';
@@ -389,7 +393,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   });
   app.post('/api/auth/verify-email',{config:{rateLimit:{max:20,timeWindow:'1 hour'}}},async(request,reply)=>{
     const {token}=tokenInput.parse(request.body);
-    const client=await pool.connect();
+    const client=await authControlClient();
     let userId='';
     try{
       await client.query('BEGIN');
@@ -412,7 +416,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
         "SELECT 1 FROM identity_tokens WHERE user_id=$1 AND purpose='VERIFY_EMAIL' AND created_at>now()-interval '90 seconds' LIMIT 1",[row.rows[0].id]
       );
       if(!recent.rowCount){
-        const client=await pool.connect();let token='';
+        const client=await authControlClient();let token='';
         try{
           await client.query('BEGIN');
           token=await issueIdentityToken(client,row.rows[0].id,'VERIFY_EMAIL');
@@ -433,7 +437,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
         [found.rows[0].id]
       );
       if(!old.rowCount){
-        const client=await pool.connect();let token='';
+        const client=await authControlClient();let token='';
         try{
           await client.query('BEGIN');
           token=await issueIdentityToken(client,found.rows[0].id,'PASSWORD_RESET');
@@ -448,7 +452,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   app.post('/api/auth/password-reset/confirm',{config:{rateLimit:{max:12,timeWindow:'1 hour'}}},async(request)=>{
     const {token,password}=resetConfirmInput.parse(request.body);
     const passwordDigest=await passwordHash(password);
-    const client=await pool.connect();
+    const client=await authControlClient();
     try{
       await client.query('BEGIN');
       const consumed=await useIdentityToken(client,token,'PASSWORD_RESET');
@@ -465,7 +469,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   app.post('/api/auth/invitation/accept',{config:{rateLimit:{max:12,timeWindow:'1 hour'}}},async(request,reply)=>{
     const {token,password}=inviteAcceptInput.parse(request.body);
     const passwordDigest=await passwordHash(password);
-    const client=await pool.connect();
+    const client=await authControlClient();
     let userId='';
     try{
       await client.query('BEGIN');
@@ -526,7 +530,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     const requestKey=request.headers['idempotency-key'];
     if(typeof requestKey!=='string'||!/^[A-Za-z0-9_-]{16,100}$/.test(requestKey))bad('IDEMPOTENCY_REQUIRED','নিরাপদ রিকোয়েস্ট আইডি নেই',422);
     const hash=createHash('sha256').update(JSON.stringify(input)).digest('hex');
-    const client=await pool.connect();
+    const client=await authControlClient();
     try{
       await client.query('BEGIN');
       const old=await client.query('SELECT trial_days,billing_contact_email FROM platform_settings WHERE singleton_id=1 FOR UPDATE');
@@ -552,7 +556,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     const requestKey=request.headers['idempotency-key'];
     if(typeof requestKey!=='string'||!/^[A-Za-z0-9_-]{16,100}$/.test(requestKey))bad('IDEMPOTENCY_REQUIRED','নিরাপদ রিকোয়েস্ট আইডি নেই',422);
     const hash=createHash('sha256').update(JSON.stringify(input)).digest('hex');
-    const client=await pool.connect();
+    const client=await authControlClient();
     try{
       await client.query('BEGIN');
       const target=await client.query('SELECT subscription_mode,subscription_disabled_at FROM shops WHERE id=$1 FOR UPDATE',[shopId]);
@@ -654,7 +658,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     const requestKey=request.headers['idempotency-key'];
     if(typeof requestKey!=='string'||!/^[A-Za-z0-9_-]{16,100}$/.test(requestKey))bad('IDEMPOTENCY_REQUIRED','নিরাপদ রিকোয়েস্ট আইডি নেই',422);
     const hash=createHash('sha256').update(JSON.stringify({days,reason})).digest('hex');
-    const client=await pool.connect();
+    const client=await authControlClient();
     try{
       await client.query('BEGIN');
       // Row lock serializes renewals and replay within the same shop.
@@ -690,7 +694,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     const actor=await requireShop(request,shopId,true);
     requireActive(actor);
     const input=staffInput.parse(request.body);
-    const client=await pool.connect();
+    const client=await authControlClient();
     let invitedId='';
     let token='';
     try {
@@ -732,7 +736,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
         [p.userId,p.shopId]
       );
       if(recent.rowCount)bad('RETRY_TOO_SOON','এক মিনিট পরে আমন্ত্রণ আবার পাঠান',429);
-      const client=await pool.connect();let token='';
+      const client=await authControlClient();let token='';
       try{
         await client.query('BEGIN');
         const locked=await client.query(
@@ -757,7 +761,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     const p=idParams.extend({userId:uuid}).parse(request.params);
     const actor=await requireShop(request,p.shopId,true);
     if (p.userId===actor.id) bad('CANNOT_DISABLE_OWNER','নিজেকে বন্ধ করা যাবে না',409);
-    const client=await pool.connect();
+    const client=await authControlClient();
     try{
       await client.query('BEGIN');
       const disabled=await client.query(
