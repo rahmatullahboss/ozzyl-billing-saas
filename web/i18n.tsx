@@ -2079,6 +2079,17 @@ const messages = {
   'dealer.companyRole2': {bn:"সফটওয়্যার আপডেট, ব্যাকআপ ও প্রযুক্তিগত সহায়তা",en:"Provide software updates, backups and technical support"},
   'dealer.companyRole3': {bn:"দোকান ও ডিলার অনুমোদনের নিয়ম পরিচালনা",en:"Manage shop and dealer approval processes"},
   'dealer.companyRole4': {bn:"যোগ্য আদায় যাচাইয়ের ব্যবস্থা চালু হলে চুক্তিভিত্তিক কমিশন হিসাব",en:"Calculate contractual commissions when verified-receipt functionality is approved"},
+  'dealer.pausedApplication': {bn:"অনলাইন আবেদন এখনো চালু হয়নি",en:"Online applications are not available yet"},
+  'dealer.pausedLegal': {bn:"অনুমোদিত নীতিমালা এখনো প্রকাশিত হয়নি",en:"Approved policies are not published yet"},
+  'dealer.pausedContact': {bn:"যোগাযোগের তথ্য যাচাই চলছে",en:"Contact information is being verified"},
+  'dealer.program': {bn:"ডিলার প্রোগ্রাম",en:"Dealer program"},
+  'dealer.pausedApplicationDesc': {bn:"গোপনীয়তা নীতির অনুমোদন এবং সার্ভারে আবেদন নিরাপদে সংরক্ষণের ব্যবস্থা যাচাই না হওয়া পর্যন্ত কোনো আবেদন সংগ্রহ করা হচ্ছে না।",en:"Applications are not collected until the privacy policy is approved and secure server-side storage is verified."},
+  'dealer.pausedLegalDesc': {bn:"এটি এখনো আইনি পর্যালোচনাধীন। অসম্পূর্ণ খসড়াকে কার্যকর শর্ত বা গোপনীয়তা নীতি হিসেবে প্রকাশ করা হচ্ছে না।",en:"Legal review is pending. Incomplete drafts are not presented as binding terms or an approved privacy policy."},
+  'dealer.pausedContactDesc': {bn:"ভুল যোগাযোগের ঠিকানা বা নম্বর দেওয়ার পরিবর্তে যাচাই শেষ না হওয়া পর্যন্ত এই তথ্য প্রকাশ করা হচ্ছে না।",en:"Contact details are withheld until verified rather than publishing an unverified phone number or address."},
+  'dealer.pausedNoAction': {bn:"কোনো ডিলার অ্যাকাউন্ট, কমিশন বা পেমেন্ট এই পৃষ্ঠার মাধ্যমে চালু করা হয়নি।",en:"This page does not activate a dealer account, commission or payment."},
+  'dealer.pausedLearn': {bn:"ডিলারশিপ সম্পর্কে জানুন",en:"Learn about the dealer program"},
+  'dealer.notFound': {bn:"পৃষ্ঠাটি পাওয়া যায়নি",en:"Page not found"},
+  'dealer.goBack': {bn:"ডিলার প্রোগ্রামে ফিরুন",en:"Back to dealer program"},
 } as const;
 
 export type TranslationKey = keyof typeof messages;
