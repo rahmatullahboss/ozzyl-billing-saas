@@ -7,6 +7,7 @@
     import React from 'react';
     import {createRoot} from 'react-dom/client';
     import {MarketingConsentPanel} from '../web/MarketingConsentPanel.tsx';
+    import {LanguageProvider} from '../web/i18n.tsx';
     import {marketingNotice} from '../shared/marketing-consent-contract.ts';
     const shopId='00000000-0000-4000-8000-000000000101';
     const customerId='00000000-0000-4000-8000-000000000201';
@@ -39,7 +40,8 @@
       }
     };
     createRoot(document.querySelector('#root')).render(
-      React.createElement(MarketingConsentPanel,{shopId,customerId,owner:true,transport})
+      React.createElement(LanguageProvider,null,
+        React.createElement(MarketingConsentPanel,{shopId,customerId,owner:true,transport}))
     );
   </script>
 </body></html>
