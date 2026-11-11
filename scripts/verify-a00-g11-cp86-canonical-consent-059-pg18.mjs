@@ -110,6 +110,15 @@ try{
 
   appTx=new pg.Client({connectionString:testAppUrl.toString()});
   await appTx.connect();
+  // An ordinary shop-scoped consent operation must not lock or inspect a
+  // different shop's customer/Owner evidence through the DEFINER helper.
+  await appTx.query('BEGIN');
+  await appTx.query("SELECT set_config('app.shop_id',$1,true)",[shopId]);
+  await denied(()=>appTx.query(
+    'SELECT public.marketing_consent_lock_authority($1::uuid,$2::uuid,$3::uuid)',
+    [randomUUID(),customerId,ownerId]),
+    '42501','CROSS_SHOP_AUTHORITY_HELPER_DENIED');
+  await appTx.query('ROLLBACK');
   // Revoke cannot overtake a consent INSERT and commit out of order.
   await appTx.query('BEGIN');
   await appTx.query("SELECT set_config('app.shop_id',$1,true)",[shopId]);
@@ -186,7 +195,7 @@ try{
     membershipRevokeConcurrentBlocked:true,
     archivedCustomerConcurrentBlocked:true,
     revokedOwnerOptInDenied:true,archivedCustomerOptInDenied:true,
-    forgedVerifiedCustomerDenied:true,
+    forgedVerifiedCustomerDenied:true,crossShopAuthorityProbeDenied:true,
     immutableConsentEvents:4,
     outboundMessages:0,productionDatabaseMutated:false
   }));
