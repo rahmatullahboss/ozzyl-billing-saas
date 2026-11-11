@@ -41,7 +41,8 @@ export const MIGRATION_FILES=[
   '054_marketing_consent_events.sql',
   '055_cogs_evidence_sidecar.sql',
   '056_dealer_platform_acl_lockdown.sql',
-  '057_dealer_platform_dedicated_role.sql'
+  '057_dealer_platform_dedicated_role.sql',
+  '058_dealer_verified_identity_lock.sql'
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.
