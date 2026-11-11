@@ -20,8 +20,15 @@ function command(exe,args,options={}){
   const r=spawnSync(exe,args,{cwd:process.cwd(),encoding:'utf8',
     timeout:options.timeout??50000,maxBuffer:2*1024*1024,
     env:options.env??process.env});
-  if(r.error||r.status!==0)throw Error('G11_AUDIT_COMMAND_FAILED:'+exe+
-    ':'+(args[0]??'')+':'+String(r.error?.code??r.status));
+  if(r.error||r.status!==0){
+    // Only expose a whitelisted failure phase/code, never child stderr,
+    // database credentials or any synthetic record values.
+    const safe=(r.stderr??'').match(
+      /G11_SERVICE_TEST_FAILURE:[a-z-]+:[A-Z0-9_]+/)?.[0]??'';
+    throw Error('G11_AUDIT_COMMAND_FAILED:'+exe+
+      ':'+(args[0]??'')+':'+String(r.error?.code??r.status)+
+      (safe?':'+safe:''));
+  }
   return r.stdout.trim();
 }
 assert.equal(command('git',['rev-parse','HEAD']),expected,'exact SHA required');
