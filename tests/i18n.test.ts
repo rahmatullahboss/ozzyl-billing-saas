@@ -155,3 +155,23 @@ test('SaaS refund and entitlement labels are bilingual with immutable financial 
   assert.match(translate('entitlement.immutable','en'),/a refund blocks activation/);
   assert.match(translate('entitlement.notRevoked','en'),/not automatically revoked/);
 });
+
+
+test('CP76 and CP77 evidence text remains bilingual and fail-closed for bank verification',()=>{
+  const keys=[
+    'settEvidence.disclaimer','settEvidence.saved','settEvidence.match',
+    'settEvidence.mismatch','settEvidence.noEffect','settEvidence.confirm',
+    'indReview.disclaimer','indReview.recorded','indReview.terminal',
+    'indReview.hold','indReview.reject','indReview.revoke','indReview.confirm'
+  ] as const;
+  for(const key of keys){
+    const bn=translate(key,'bn'),en=translate(key,'en');
+    assert.ok(bn.trim()&&en.trim(),key+' missing locale');
+    assert.doesNotMatch(en,/[\u0980-\u09ff]/,key+' contains Bangla in English');
+  }
+  assert.match(translate('settEvidence.disclaimer','en'),/not uploaded or stored on the server/);
+  assert.match(translate('settEvidence.match','en'),/NOT bank verification/);
+  assert.match(translate('indReview.disclaimer','en'),/not bank verification/);
+  assert.match(translate('indReview.terminal','en'),/no further changes/);
+  assert.match(translate('indReview.confirm','en'),/not bank verification/);
+});
