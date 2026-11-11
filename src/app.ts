@@ -327,7 +327,10 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       const member=await shopActor(request,shopId);
       if(!member||member.role!=='OWNER')
         throw new MarketingConsentError(403,'OWNER_ONLY','শুধু দোকানের মালিক সম্মতি নথিভুক্ত করতে পারবেন');
-      return {kind:'OWNER',shopId,userId:actor.id};
+      const token=request.cookies[cookieName];
+      if(!token)return null;
+      return {kind:'OWNER',shopId,userId:actor.id,
+        sessionTokenHash:sessionTokenHash(token)};
     },
     assertMutationCsrf:async request=>{
       // The application-wide onRequest hook is authoritative; recheck locally
