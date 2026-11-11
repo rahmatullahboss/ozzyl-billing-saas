@@ -80,30 +80,19 @@ public final class OzzylSystemPrintPlugin extends Plugin {
                             CancellationSignal cancellation, WriteResultCallback callback) {
                         try {
                             spool.execute(() -> {
-                                boolean cancelled = cancellation.isCanceled();
-                                boolean failed = false;
-                                // Always close the output descriptor, including an early
-                                // cancellation and a write error, BEFORE notifying Android.
-                                try (FileOutputStream out = new FileOutputStream(
-                                        destination.getFileDescriptor())) {
-                                    for (int offset = 0; offset < document.length && !cancelled;
-                                         offset += 8192) {
-                                        if (cancellation.isCanceled()) {
-                                            cancelled = true;
-                                            break;
-                                        }
-                                        out.write(document, offset,
-                                            Math.min(8192, document.length - offset));
-                                    }
-                                    if (!cancelled) out.flush();
+                                OzzylPrintSpoolCopy.Outcome outcome;
+                                try {
+                                    outcome = OzzylPrintSpoolCopy.copy(
+                                        document, new FileOutputStream(destination.getFileDescriptor()),
+                                        cancellation::isCanceled);
                                 } catch (Exception ignored) {
-                                    failed = true;
+                                    outcome = OzzylPrintSpoolCopy.Outcome.FAILED;
                                 } finally {
                                     try { destination.close(); } catch (IOException ignored) {}
                                 }
-                                if (cancellation.isCanceled() || cancelled) {
+                                if (outcome == OzzylPrintSpoolCopy.Outcome.CANCELLED) {
                                     callback.onWriteCancelled();
-                                } else if (failed) {
+                                } else if (outcome == OzzylPrintSpoolCopy.Outcome.FAILED) {
                                     callback.onWriteFailed("Ticket PDF could not be sent to Android print");
                                 } else {
                                     callback.onWriteFinished(new PageRange[]{PageRange.ALL_PAGES});
