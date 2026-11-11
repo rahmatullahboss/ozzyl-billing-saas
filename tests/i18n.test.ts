@@ -97,3 +97,21 @@ test('independent Finance attestation labels preserve separation of duties and n
   assert.match(translate('financeAttest.retry','en'),/same Finance request/);
   assert.match(translate('financeAttest.mismatch','en'),/exact amount, SHA-256/);
 });
+
+
+test('two-admin evidence review labels prohibit treating payment claims as received funds',()=>{
+  const keys=[
+    'evidence.pendingStatus','evidence.checkedStatus','evidence.claimSaved',
+    'evidence.reviewSaved','evidence.disclaimer','evidence.reviewDisclaimer',
+    'evidence.claimConfirm','evidence.reviewConfirm','evidence.uncertain'
+  ] as const;
+  for(const key of keys){
+    const bn=translate(key,'bn'),en=translate(key,'en');
+    assert.ok(bn.length>5&&en.length>5,key+' missing localized warning');
+    assert.doesNotMatch(en,/[\u0980-\u09ff]/,key+' has Bangla glyphs in English');
+  }
+  assert.match(translate('evidence.disclaimer','en'),/not conclusive evidence of received funds/);
+  assert.match(translate('evidence.disclaimer','en'),/payout remain disabled/);
+  assert.match(translate('evidence.reviewDisclaimer','en'),/cannot review your own claim/);
+  assert.match(translate('evidence.reviewConfirm','en'),/not collection verification/);
+});
