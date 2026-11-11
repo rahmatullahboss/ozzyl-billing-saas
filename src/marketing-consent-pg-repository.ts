@@ -29,6 +29,13 @@ function mapped(row:ConsentEventRow):MarketingConsentEvent{
 }
 const scopeParams=(scope:MarketingScope)=>
   [scope.shopId,scope.customerId,scope.channel,scope.purpose] as const;
+/** Candidate 060 containment. Keep this separate from the old write path
+ * so the previously reviewed adapter type contract remains intact. */
+function rejectUnavailableConsentWriter(mode:'READ'|'SERIALIZED_WRITE'):void{
+  if(mode==='SERIALIZED_WRITE')
+    throw new MarketingConsentError(503,'CONSENT_WRITER_NOT_READY',
+      'সম্মতি সংরক্ষণ সাময়িকভাবে বন্ধ; নিরাপদ পরিচয় যাচাই চালু হয়নি');
+}
 
 export function createPgMarketingConsentRepository():MarketingConsentRepository{
   return {
@@ -42,9 +49,7 @@ export function createPgMarketingConsentRepository():MarketingConsentRepository{
       // 054/059 accept caller-forged Owner UUIDs under the shared SQL role.
       // Until an independently privileged session-bound writer is certified,
       // fail closed BEFORE any row lock/INSERT. Reads remain available.
-      if(mode==='SERIALIZED_WRITE')
-        throw new MarketingConsentError(503,'CONSENT_WRITER_NOT_READY',
-          'সম্মতি সংরক্ষণ সাময়িকভাবে বন্ধ; নিরাপদ পরিচয় যাচাই চালু হয়নি');
+      rejectUnavailableConsentWriter(mode);
       return scopedTx(scope.shopId,async(tx:PoolClient)=>{
         const customer=await tx.query<{active:boolean}>(
           'SELECT active FROM customers WHERE shop_id=$1 AND id=$2'+
