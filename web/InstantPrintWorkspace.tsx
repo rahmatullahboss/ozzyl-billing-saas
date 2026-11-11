@@ -147,24 +147,29 @@ export function InstantPrintWorkspace({shopId,shopName}:{shopId:string;shopName:
       .catch(e=>setMessage((e as Error).message||'Printer connection failed'))
       .finally(()=>{connectInFlight.current=false;setConnecting(false);});
   }
-  async function printPdf(){
-    if(!ticket||busy||printInFlight.current)return;
-    setMessage('');
-    if(!hasNativeClassicPrinter()){
-      window.print();return;
-    }
-    printInFlight.current=true;setBusy(true);
+  async function exportAndroidTicket(target:'share'|'system'){
+    if(!ticket||busy||printInFlight.current||!hasNativeClassicPrinter())return;
+    printInFlight.current=true;setBusy(true);setMessage('');
     try{
-      // Heavy PDF and native file plugins are only downloaded for an Android
-      // export, never for ordinary web ticket preview or POS checkout.
-      const [{instantTicketPdf},{shareAndroidTicketPdf}]=await Promise.all([
-        import('./instant-ticket-pdf.js'),import('./native-file-export.js')
-      ]);
+      const {instantTicketPdf}=await import('./instant-ticket-pdf.js');
       const canvas=await renderInstantTicketCanvas(ticket,paper==='POS58'?'POS58':'POS80');
-      await shareAndroidTicketPdf(await instantTicketPdf(canvas,paper));
-      setMessage(language==='bn'?'PDF Share Sheet বন্ধ হয়েছে। সংরক্ষণ/প্রিন্ট হয়েছে কি না গন্তব্যে যাচাই করুন।':'Share dialog closed. Verify the PDF was saved or printed at the destination.');
+      const pdf=await instantTicketPdf(canvas,paper);
+      if(target==='share'){
+        const {shareAndroidTicketPdf}=await import('./native-file-export.js');
+        await shareAndroidTicketPdf(pdf);
+        setMessage(language==='bn'?'PDF Share Sheet বন্ধ হয়েছে। সংরক্ষণ/প্রিন্ট হয়েছে কি না গন্তব্যে যাচাই করুন।':'Share dialog closed. Verify the PDF was saved or printed at the destination.');
+      }else{
+        const {printAndroidTicketPdf}=await import('./native-system-print.js');
+        await printAndroidTicketPdf(pdf,paper);
+        setMessage(language==='bn'?'Android Print dialog খোলা হয়েছে। প্রিন্ট সম্পন্ন হয়েছে কি না কাগজে যাচাই করুন।':'Android Print dialog opened. Check the physical paper before assuming printing succeeded.');
+      }
     }catch(e){setMessage((e as Error).message||'Ticket PDF export failed');}
     finally{printInFlight.current=false;setBusy(false);}
+  }
+  async function printPdf(){
+    if(!ticket||busy||printInFlight.current)return;
+    if(!hasNativeClassicPrinter()){window.print();return;}
+    await exportAndroidTicket('share');
   }
   async function printBle(){
     if(!thermal||!connection||!ticket||busy||printInFlight.current)return;
@@ -227,6 +232,7 @@ export function InstantPrintWorkspace({shopId,shopName}:{shopId:string;shopName:
         <div ref={previewRef}>{ticket?<TicketPaper ticket={ticket} paper={paper}/>:<div className="instant-print-placeholder" role="status">{language==='bn'?'প্রিন্টের আগে সঠিক সিরিয়াল/রেফারেন্স দিন।':'Enter a valid serial/reference to preview.'}<small>{language==='bn'?({'Enter a valid serial / reference':'সঠিক সিরিয়াল বা রেফারেন্স লিখুন','Enter a valid date':'সঠিক তারিখ লিখুন','Enter a valid 24-hour time':'সময় সঠিকভাবে লিখুন'} as Record<string,string>)[issue]??issue:issue}</small></div>}</div>
         <div className="instant-print-actions">
           <button type="button" className="primary" disabled={!ticket||busy} onClick={()=>void printPdf()}><Printer size={17}/>{hasNativeClassicPrinter()?(language==='bn'?'PDF সেভ / শেয়ার':'Save / Share PDF'):(language==='bn'?'প্রিন্ট / PDF':'Print / PDF')}</button>
+          {hasNativeClassicPrinter()&&<button type="button" className="secondary" disabled={!ticket||busy} onClick={()=>void exportAndroidTicket('system')}><Printer size={16}/>{language==='bn'?'Android সিস্টেম প্রিন্ট':'Android system print'}</button>}
           {thermal&&!hasNativeClassicPrinter()&&<><button type="button" className="secondary" disabled={!hasWebBluetooth()||busy||connecting||connected} onClick={connect}><Bluetooth size={16}/>{language==='bn'?(connected?'BLE সংযুক্ত':connecting?'সংযোগ হচ্ছে…':'BLE কানেক্ট করুন'):(connected?'BLE connected':connecting?'Connecting…':'Connect BLE')}</button>
             <button type="button" className="secondary" disabled={!ticket||!connected||busy||connecting} onClick={()=>void printBle()}><Printer size={16}/>{busy?(language==='bn'?'পাঠানো হচ্ছে ':'Sending ')+progress+'%':language==='bn'?'BLE POS প্রিন্ট':'BLE POS Print'}</button></>}
         </div>
