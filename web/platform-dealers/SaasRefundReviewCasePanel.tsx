@@ -1,3 +1,4 @@
+import {useLanguage} from '../i18n.js';
 import React,{useEffect,useRef,useState} from 'react';
 import {minorToTaka} from './dealer-contract-draft.js';
 import {
@@ -8,6 +9,7 @@ import {
 export function SaasRefundReviewCasePanel({enabled,sessionScope}:{
  enabled:boolean;sessionScope:string
 }){
+ const {t}=useLanguage();
  const [page,setPage]=useState<RefundCasePage|null>(null);
  const [ready,setReady]=useState(false);
  const [loading,setLoading]=useState(false);
@@ -79,26 +81,21 @@ export function SaasRefundReviewCasePanel({enabled,sessionScope}:{
  }
  return <section className="od-private od-manual-evidence"
    aria-label="Independent SaaS refund review case intake">
-   <h4>CP74 — Independent Finance Refund Case Intake</h4>
-   <p className="od-unavailable">
-     এটি শুধু posted refund থেকে একটি immutable case খোলে।
-     Owner-reviewed statement এখনও payment-provider API verification নয়।
-     Case status সবসময় AWAITING_POLICY; final decision, subscription বন্ধ,
-     ৫০% Dealer commission বা payout এখানে সম্ভব নয়।
-   </p>
-   {!enabled&&<p role="status">Refund case intake feature gate বন্ধ।</p>}
+   <h4>{t('refundCase.title')}</h4>
+   <p className="od-unavailable">{t('refundCase.disclaimer')}</p>
+   {!enabled&&<p role="status">{t('refundCase.gate')}</p>}
    {error&&<p role="alert" className="od-error">{error}</p>}
    {success&&<p role="status" className="od-success">{success}</p>}
    {isPending&&<div className="od-warning" role="status">
-     আগের case-opening result অনিশ্চিত। নতুন case বন্ধ; একই key দিয়ে Retry করুন।
+     {t('refundCase.pending')}
      <button type="button" className="od-secondary" disabled={busy||!ready}
        onClick={()=>pending.current&&void send(pending.current)}>
-       একই Refund Case Retry
+       {t('refundCase.retry')}
      </button>
    </div>}
    {ready&&<div className="od-manual-forms">
      <div className="od-contract">
-       <h4>Posted refund sources</h4>
+       <h4>{t('refundCase.sources')}</h4>
        {page?.items.map(item=><article className="od-contract" key={item.refund_id}>
          <strong>Refund: {item.refund_id}</strong>
          <small>Receipt: {item.receipt_id} · Shop: {item.shop_id}</small>
@@ -107,34 +104,31 @@ export function SaasRefundReviewCasePanel({enabled,sessionScope}:{
            <button type="button" className="od-secondary"
              disabled={busy||loading||isPending}
              onClick={()=>{setSelected(item.refund_id);setReason('');setConfirmed(false);}}>
-             স্বাধীন Finance Case খুলুন
+             {t('refundCase.open')}
            </button>}
        </article>)}
-       {!page?.items.length&&<p>কোনো activated subscription-এর posted refund নেই।</p>}
+       {!page?.items.length&&<p>{t('refundCase.empty')}</p>}
        {page?.hasNext&&<button type="button" className="od-secondary"
          disabled={loading||busy||isPending} onClick={()=>void loadMore()}>
-         {loading?'লোড হচ্ছে…':'আরও Refund দেখুন'}
+         {loading?'লোড হচ্ছে…':'t('refundCase.more')'}
        </button>}
      </div>
      <form className="od-action-form od-contract" onSubmit={submit}>
-       <h4>Independent case intake</h4>
-       <label>Selected posted Refund UUID
+       <h4>{t('refundCase.form')}</h4>
+       <label>{t('refundCase.selected')}
          <input required readOnly value={selected}
-           placeholder="বাম থেকে posted refund নির্বাচন করুন"/>
+           placeholder={t('refundCase.pick')}/>
        </label>
-       <label>Finance reviewer-এর audit কারণ
+       <label>{t('refundCase.reason')}
          <textarea required minLength={8} maxLength={500}
            value={reason} disabled={busy||isPending}
            onChange={e=>setReason(e.target.value)}/>
        </label>
        <label className="od-confirm"><input type="checkbox" checked={confirmed}
-         disabled={busy||isPending} onChange={e=>setConfirmed(e.target.checked)}/>
-         আমি সংশ্লিষ্ট refund poster, evidence issuer, original receipt poster,
-         price issuer বা subscription activator নই। এখানে কোনো refund decision হবে না।
-       </label>
+         disabled={busy||isPending} onChange={e=>setConfirmed(e.target.checked)}/> {t('refundCase.confirm')}</label>
        <button type="submit" className="od-primary"
          disabled={!selected||!confirmed||busy||loading||isPending}>
-         AWAITING_POLICY Case Open
+         {t('refundCase.submit')}
        </button>
      </form>
    </div>}

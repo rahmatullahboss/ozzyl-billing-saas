@@ -1,3 +1,4 @@
+import {useLanguage} from '../i18n.js';
 import React,{useEffect,useState} from 'react';
 import {
  loadProviderAuthRiskReadiness,type ProviderRiskPage
@@ -16,6 +17,7 @@ const descriptions:Record<string,string>={
 export function ProviderAuthRiskReadinessPanel({enabled,sessionScope}:{
  enabled:boolean;sessionScope:string
 }){
+ const {t}=useLanguage();
  const [page,setPage]=useState<ProviderRiskPage|null>(null);
  const [busy,setBusy]=useState(false);
  const [error,setError]=useState('');
@@ -45,27 +47,21 @@ export function ProviderAuthRiskReadinessPanel({enabled,sessionScope}:{
  }
  return <section className="od-private od-manual-evidence"
    aria-label="CP78 external provider authentication risk">
-   <h4>CP78 — Bank/PSP Authentication Risk & Custody Review</h4>
-   <p className="od-unavailable">
-     Bank transfer ও bKash Merchant-এর official authenticated provider
-     connection এখনও NOT_CONFIGURED। Metadata মিল, SHA-256 digest বা
-     স্বাধীন Finance Hold কোনোটা অর্থ প্রাপ্তির ব্যাংক-প্রমাণ নয়।
-     এই পেজ শুধু risk দেখায়। এখানে Verify, earning, payout বা Shop access
-     পরিবর্তনের কোনো ব্যবস্থা নেই।
-   </p>
-   {!enabled&&<p role="status">CP78 provider-auth risk feature gate বন্ধ।</p>}
+   <h4>{t('providerRisk.title')}</h4>
+   <p className="od-unavailable">{t('providerRisk.disclaimer')}</p>
+   {!enabled&&<p role="status">{t('providerRisk.gate')}</p>}
    {error&&<p role="alert" className="od-error">{error}</p>}
    {page&&<div className="od-manual-forms">
      <div className="od-contract">
-       <h4>Official provider connectors</h4>
+       <h4>{t('providerRisk.connectors')}</h4>
        <p>Bank transfer — {page.bankAdapter.adapterStatus}, external auth not performed</p>
        <p>bKash Merchant — {page.bkashMerchantAdapter.adapterStatus}, external auth not performed</p>
-       <p>Provider authenticated: No · Independent proof accepted: No · Dealer payable: No</p>
+       <p>{t('providerRisk.verified')}</p>
        <button type="button" className="od-secondary" disabled={busy}
-         onClick={()=>void refresh()}>Risk Queue Refresh</button>
+         onClick={()=>void refresh()}>{t('providerRisk.refresh')}</button>
      </div>
      <div className="od-contract">
-       <h4>Independent risk signals</h4>
+       <h4>{t('providerRisk.signals')}</h4>
        {page.items.map(item=><article className="od-contract" key={item.submission_id}>
          <strong>Evidence: {item.submission_id}</strong>
          <small>Proof request: {item.proof_request_id} · Shop: {item.shop_id}</small>
@@ -78,13 +74,13 @@ export function ProviderAuthRiskReadinessPanel({enabled,sessionScope}:{
             'One or more mismatch'}
          </small>
          {item.fingerprint_reused_across_requests&&
-           <p role="status">Cross-request fingerprint reuse — independent custody investigation required</p>}
+           <p role="status">{t('providerRisk.reused')}</p>}
          {item.awaiting_more_than_seven_days&&
-           <p>Statement still unauthenticated more than seven days after submission</p>}
+           <p>{t('providerRisk.stale')}</p>}
        </article>)}
-       {!page.items.length&&<p>No submitted evidence for provider-auth risk evaluation.</p>}
+       {!page.items.length&&<p>{t('providerRisk.empty')}</p>}
        {page.hasNext&&<button type="button" className="od-secondary"
-         disabled={busy} onClick={()=>void more()}>আরও risk দেখতে</button>}
+         disabled={busy} onClick={()=>void more()}>t('providerRisk.more')</button>}
      </div>
    </div>}
  </section>;
