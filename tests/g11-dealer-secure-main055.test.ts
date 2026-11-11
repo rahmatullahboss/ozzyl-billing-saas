@@ -50,8 +50,7 @@ test('default Dealer HTTP routes remain visible only as disabled public program'
 test('authenticated Dealer authority uses HttpOnly session cookie, not header actor',()=>{
   const token='synthetic-server-session-token';
   const request=({cookies:{[cookieName]:token},
-    headers:{'x-dealer-id':'forged-selector','x-user-id':'attacker'}})
-    as unknown as FastifyRequest;
+    headers:{'x-dealer-id':'forged-selector','x-user-id':'attacker'}}) as unknown as FastifyRequest;
   const actorId='8a772708-5c68-4fd2-95b4-7dd81017c70a';
   const dealerId='73ef85e1-e447-4bda-8aad-1253a36f83a9';
   assert.deepEqual(dealerAuthorityForRequest(request,actorId),
