@@ -23,8 +23,17 @@ At GitHub main `31a01facdf678a1c739bb9f36d711ab1b68f28f9`, the existing `Bluetoo
 
 **Source QA PASS is not a printer/paper sign-off.** Real POS58/80 connected device testing of Bangla font, cutter, paper and reconnect is still required for Issue #11 HW01/HW02/HW06. Cash and SEC01 owner-witnessed acceptance remains open. The owner already confirmed printed PDF barcode physical scan separately.
 
-Production Docker app currently runs from `/data/pos/ozzyl-billing-release-039-20261110` with PostgreSQL schema through migration 039, while canonical GitHub source has 51 migrations. An additive source merge here is **not** a Docker deploy. The CP89 full-release gate still requires fresh exact-SHA independent DB+media restore, 14-case merchant witnessed evidence, explicit signed rollback/release window and finance/provider controls. Do not deploy the 055 source to the 039 production database blindly; do not falsify hardware PASS.
+Production Docker app currently runs from `/data/pos/ozzyl-billing-release-039-20261110`, with the live PostgreSQL schema independently observed through migration 039. An additive source merge here is **not** a Docker deploy. The full release gate still requires exact-SHA independent DB+media recovery, witnessed physical acceptance, signed rollback/release window and finance/provider controls. Do not deploy a newer-source image against live 039 blindly; do not falsify hardware PASS.
+
+## Rebased source and security containment (12 November)
+
+- During integration, GitHub `main` advanced by 137 unrelated security/Dealer/auth commits to `c303fadfb975102104355c766d972f8db1c9517b`. The BLE fix was cleanly rebased as a single own-branch commit. The changed upstream files did **not** overlap the BLE controller or its original browser test.
+- Latest source disposable PostgreSQL applied **60** migration-manifest items, replay **0**. The repo's general `verify-retail-qa.ts` then failed in an independent Dealer privileges restore verification step involving `dealer_commission_eligibility_previews`; this is a **release HOLD**, not a printer PASS, and the restore/security gate was **not** skipped or reported as successful.
+- The older authenticated `bluetooth-printer.spec.ts` depends on public signup and a Mailpit verification message. Latest security containment disables account writes, so this test cannot reach receipt printing; no signup/auth protection was changed.
+- Instead, the isolated synthetic `browser-tests/ble-singleflight-public-harness.spec.ts` and `web/__qa__/ble-singleflight-harness.tsx` mount the **actual existing** BLE receipt controller on the public Vite page. No shop, signup, live customer, invoice write, API payment or real device is involved.
+- This actual latest-combined-source Chromium test **1/1 PASS** verifies same-tick double-connect and double-print, explicit reconnect and deliberate single reprint, as well as the simulated transport failure with **no automatic retry**. Latest code TypeScript and Vite/Fastify builds PASS; print-unit tests **10/10 PASS**. This is focused code verification only, not full release certification.
+- The public Vite-only QA fixture is not referenced by the production entrypoint and does not appear in the built web output.
 
 ## Test-specific notes
 
-This change adds a new same-tick double-click assertion to existing `browser-tests/bluetooth-printer.spec.ts` and a recovery test, rather than duplicating printer code. Only the browser print controller, focused browser test and this document are in scope.
+The change keeps the existing `browser-tests/bluetooth-printer.spec.ts` double-click/reconnect assertions for environments where authenticated QA is enabled, and adds the synthetic auth-independent test solely for security-containment periods. The production change remains limited to the one existing BLE component.
