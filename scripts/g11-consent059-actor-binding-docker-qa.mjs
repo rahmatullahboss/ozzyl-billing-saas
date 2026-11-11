@@ -53,7 +53,7 @@ try{
   assert.equal(safe('docker',['inspect','--format',
     '{{index .Config.Labels "ozzyl.qa"}}',pgName]),'g11-consent-059');
   const p=safe('docker',['port',pgName,'55492/tcp']);
-  const m=/127\\.0\\.0\\.1:(\\d+)/.exec(p);
+  const m=/127\.0\.0\.1:(\d+)/.exec(p);
   assert.ok(m,'PostgreSQL Docker port not loopback-only');
   port=Number(m[1]);
   stage='wait_for_pg18';
@@ -97,7 +97,7 @@ try{
     'node:22','node','--import','tsx',
     'scripts/verify-a00-g11-cp86-canonical-consent-059-pg18.mjs'],
     {timeout:105000});
-  const evidence=(child.stdout??'').split('\\n').map(line=>{
+  const evidence=(child.stdout??'').split('\n').map(line=>{
     try{return JSON.parse(line);}catch{return null;}
   }).filter(Boolean).find(x=>x.status?.includes('ACTOR_BINDING'));
   if(!evidence)
