@@ -47,6 +47,8 @@ const ReportInsights=React.lazy(async()=>({default:(await import('./ReportInsigh
 const OwnerDashboard=React.lazy(async()=>({default:(await import('./SaaSDashboard.js')).OwnerDashboard}));
 import {BillingWorkspace} from './BillingWorkspace.js';
 import {normalizeProductBarcode} from './retail/barcode-capture.js';
+import {checkNativeScanSelection,mergeNativeScanSelection} from './retail/native-scanner-cart.js';
+import type {NativeSelection,ResolvedSelection} from './retail/native-scanner-cart.js';
 import {appPath,appViewFromPath,canOpenAppView,type AppView} from './retail/app-location.js';
 // Load less-used modules only when their view is opened; ordinary cashier checkout stays eager.
 const ExpenseManagement=React.lazy(async()=>({default:(await import('./ExpenseManagement.js')).ExpenseManagement}));
@@ -401,6 +403,36 @@ function App(){
       }
     }finally{scanFlight.current=false;setScanBusy(false);}
   }
+  async function addNativeScannerBatch(raw:NativeSelection[]){
+    if(!shop||busy||inFlight.current||committedBill||scanFlight.current)return;
+    const shopId=shop.id;
+    scanFlight.current=true;setScanBusy(true);setError('');
+    try{
+      const selections=checkNativeScanSelection(raw);
+      if(!selections.length)return;
+      const productsFromServer:ResolvedSelection[]=[];
+      for(const selection of selections){
+        // Re-fetch authoritative price, availability, tenant and active status.
+        const result=await api<{product:ShopProduct}>(
+          '/shops/'+shopId+'/products/scan/'+encodeURIComponent(selection.barcode));
+        if(activeScanShopId.current!==shopId||inFlight.current||committedBill)
+          throw Error('দোকান বা বিল বদলে গেছে। আবার স্ক্যান করুন।');
+        productsFromServer.push({selection,product:result.product});
+      }
+      // Validate against the newest cart using a single functional update.
+      // On any insufficient stock, the whole batch is kept out.
+      setRows(previous=>{
+        if(activeScanShopId.current!==shopId||inFlight.current||committedBill)return previous;
+        try{return mergeNativeScanSelection(previous,productsFromServer,()=>crypto.randomUUID());}
+        catch(e){setError((e as Error).message);return previous;}
+      });
+      setNotice('স্ক্যান করা পণ্যগুলো বিলে যোগ হয়েছে। পরিমাণ ও মোট টাকা দেখে বিল কনফার্ম করুন।');
+    }catch(e){
+      if(activeScanShopId.current===shopId)setError((e as Error).message);
+    }finally{
+      scanFlight.current=false;setScanBusy(false);
+    }
+  }
   async function submit(){
     if(!shop||busy||committedBill)return;
     if(scanFlight.current){setError('স্ক্যান শেষ হওয়ার পরে বিল সেভ করুন।');return;}
@@ -576,7 +608,7 @@ function App(){
           onAddRow={()=>setRows(x=>[...x,mkRow()])}
           onRemoveRow={rowId=>{if(!inFlight.current)setRows(x=>x.filter(z=>z.id!==rowId));}}
           onQuickAdd={quickAddProduct} onQuickAddProduct={quickAddResolvedProduct} onChangeMethod={setMethod}
-          onChangeScan={setScanValue} onScan={()=>{void scanProduct();}} onScanCode={code=>{void scanProduct(code);}}
+          onChangeScan={setScanValue} onScan={()=>{void scanProduct();}} onScanCode={code=>{void scanProduct(code);}} onScanBatch={items=>{void addNativeScannerBatch(items);}}
           onSubmit={()=>{void submit();}} onAdvanced={()=>{if(walkIn){setError('বাকি বা পরে ডেলিভারির জন্য গ্রাহকের তথ্য আবশ্যক। Walk-in বন্ধ করুন।');return;}if(!inFlight.current&&!committedBill&&discount.summary){setError('');setAdvancedOpen(true);}}} onReset={reset}
         />}
         {view==='today'&&<><div className="heading"><div><div className="eyebrow">MY ACTIVITY</div><h1>আমার আজকের হিসাব</h1><p>শুধু আপনার নিজের বিলগুলো।</p></div><button className="secondary" onClick={()=>api<Today>('/shops/'+shop.id+'/my/today').then(setToday)}>রিফ্রেশ</button></div>

@@ -91,6 +91,11 @@ public final class OzzylFastifyBillingE2ETest {
             CookieManager.getInstance().flush();
             transport=new OzzylNativeHttpTransport(http);
             assertEquals(200,req("GET","/api/me",null,null).status);
+            OzzylNativeHttpTransport.Result scanned=req("GET","/api/shops/"+a+
+                "/products/scan/"+requiredArg("qaBarcode"),null,null);
+            assertEquals("Shop-scoped native camera product lookup failed",200,scanned.status);
+            assertEquals(requiredArg("qaProductId"),new JSONObject(scanned.data)
+                .getJSONObject("product").getString("id"));
 
             String bill="{\"customer\":{\"name\":\"Android QA Buyer\",\"phone\":\"01723458961\"},"+
                 "\"lines\":[{\"description\":\"QA Tea\",\"quantity\":\"2\",\"unitPriceMinor\":1500}]," +
@@ -132,6 +137,8 @@ public final class OzzylFastifyBillingE2ETest {
             catch(java.io.IOException expected){}
 
             login(requiredArg("ownerBEmail"));
+            assertEquals(403,req("GET","/api/shops/"+a+"/products/scan/"+
+                requiredArg("qaBarcode"),null,null).status);
             assertEquals(403,req("GET","/api/shops/"+a+"/bills/"+id+"/receipt",null,null).status);
             try{nativeMedia.readImage(mediaUri);fail("Cross-tenant image access allowed");}
             catch(java.io.IOException expected){}

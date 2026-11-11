@@ -117,8 +117,9 @@ try {
     await qaOwner.query("INSERT INTO memberships(shop_id,user_id,role) VALUES($1,$2,'OWNER')",[shops[i],ids[i]]);
   }
   await qaOwner.query("INSERT INTO memberships(shop_id,user_id,role) VALUES($1,$2,'CASHIER')",[shops[0],ids[2]]);
-  const product=(await qaOwner.query('INSERT INTO catalog_products(shop_id,name,sku,unit_price_minor) VALUES($1,$2,$3,1500) RETURNING id',
-    [shops[0],'Android QA Media Product','ANDROID-MEDIA-'+tag])).rows[0].id;
+  const productRow=(await qaOwner.query('INSERT INTO catalog_products(shop_id,name,sku,unit_price_minor) VALUES($1,$2,$3,1500) RETURNING id,barcode_code',
+    [shops[0],'Android QA Media Product','ANDROID-MEDIA-'+tag])).rows[0];
+  const product=productRow.id;
   const image=await sharp({create:{width:20,height:20,channels:3,background:'#078875'}}).webp().toBuffer();
   console.log('PASS three verified QA identities, two isolated shops');
 
@@ -181,6 +182,7 @@ try {
     '-e','cashierAEmail',users[2],
     '-e','shopB',shops[1],
     '-e','qaProductId',product,
+    '-e','qaBarcode',productRow.barcode_code,
     '-e','qaWebp',image.toString('base64'),
     '-e','qaRunId',tag,
     'com.ozzyl.billing.test/androidx.test.runner.AndroidJUnitRunner'],85000);
