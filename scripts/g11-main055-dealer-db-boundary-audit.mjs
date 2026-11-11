@@ -41,7 +41,7 @@ const container='ozzyl-g11-main055-audit-'+tag;
 const label='ozzyl.qa=g11-main055-audit';
 const pw=randomBytes(24).toString('hex');
 const appPw=randomBytes(24).toString('hex');
-let created=false,owner=null,port=null,cleanup=false;
+let created=false,owner=null,port=null,cleanup=false,activeStage='startup';
 const reports={status:'G11_MAIN055_AUDIT_NOT_RUN',sourceSha:expected,
   productionDatabaseMutated:false};
 try{
@@ -139,6 +139,7 @@ try{
     // session inside disposable Docker only. Never provision a real login.
     let dealerServiceE2E=false,syntheticPrivilegeDenials=false;
     if(platformSafe&&exposed.length===0&&shopMissing.length===0){
+      activeStage='synthetic-role';
       const login='ozzyl_g11_platform_'+tag;
       const loginPw=randomBytes(24).toString('hex');
       assert.match(login,/^ozzyl_g11_platform_[a-f0-9]{14}$/);
@@ -174,6 +175,7 @@ try{
         }
         syntheticPrivilegeDenials=true;
       }finally{await limited.end().catch(()=>undefined);}
+      activeStage='synthetic-identity';
       const synthToken=randomBytes(32).toString('base64url');
       const synthHash=createHash('sha256').update(synthToken).digest('hex');
       const synthUser=await db.query(`INSERT INTO public.users(
@@ -199,6 +201,7 @@ try{
           await db.query(`UPDATE public.sessions SET expires_at=now()-interval '1 minute'
             WHERE user_id=$1 AND token_hash=$2`,[actor,synthHash]);
         }
+        activeStage='platform-'+mode;
         const out=command(process.execPath,['--import','tsx',authPath,mode],
           {env:childEnv,timeout:30000});
         if(!out.includes('"status":"G11_PLATFORM_052_AUTHORITY_TEST_PASS"')||
@@ -207,6 +210,7 @@ try{
       await db.query('UPDATE public.platform_admins SET enabled=true WHERE user_id=$1',[actor]);
       await db.query(`UPDATE public.sessions SET expires_at=now()+interval '1 hour'
         WHERE user_id=$1 AND token_hash=$2`,[actor,synthHash]);
+      activeStage='dealer-service-e2e';
       const e2e=command(process.execPath,['--import','tsx',
         'scripts/g11-main055-dealer-service-e2e.mjs'],{env:childEnv,timeout:30000});
       if(!e2e.includes('"status":"G11_CP71_DEALER_SERVICE_E2E_PASS"'))
@@ -234,7 +238,7 @@ try{
   }finally{await db.end().catch(()=>undefined);}
 }catch(error){
   reports.status='G11_MAIN055_AUDIT_ERROR';
-  reports.errorCode=String(error?.message??error).slice(0,110);
+  reports.errorCode=activeStage+':'+String(error?.message??error).slice(0,110);
   process.exitCode=1;
 }finally{
   if(owner)await owner.end().catch(()=>undefined);
