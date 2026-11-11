@@ -32,8 +32,8 @@ function command(exe,args,options={}){
   return r.stdout.trim();
 }
 assert.equal(command('git',['rev-parse','HEAD']),expected,'exact SHA required');
-assert.equal(MIGRATION_FILES.length,54,'expected CP84 055 + 056/057/058 security');
-assert.deepEqual(MIGRATION_FILES.slice(-4),['055_cogs_evidence_sidecar.sql','056_dealer_platform_acl_lockdown.sql','057_dealer_platform_dedicated_role.sql','058_dealer_verified_identity_lock.sql']);
+assert.equal(MIGRATION_FILES.length,55,'expected CP84 055 + G11 056–058 and CP86 059');
+assert.deepEqual(MIGRATION_FILES.slice(-5),['055_cogs_evidence_sidecar.sql','056_dealer_platform_acl_lockdown.sql','057_dealer_platform_dedicated_role.sql','058_dealer_verified_identity_lock.sql','059_marketing_consent_authority_row_locks.sql']);
 
 const files=MIGRATION_FILES.filter(x=>/^(?:04[0-9]|05[0-3])_/.test(x));
 assert.equal(files.length,14,'14 immutable Dealer schema files required');
@@ -87,9 +87,9 @@ try{
     DATABASE_APP_PASSWORD:appPw
   };
   const first=command(process.execPath,['--import','tsx','src/migrate.ts'],{env});
-  assert.match(first,/"applied":54/);
+  assert.match(first,/"applied":55/);
   const second=command(process.execPath,['--import','tsx','src/migrate.ts'],{env});
-  assert.match(second,/"skipped":54/);
+  assert.match(second,/"skipped":55/);
   const db=new pg.Client({host:'127.0.0.1',port,database:'ozzyl_billing',
     user:'postgres',password:pw});
   try{
@@ -97,7 +97,7 @@ try{
     if(process.env.G11_QA_INJECT_DANGEROUS_GRANT==='YES')
       await db.query('GRANT SELECT ON public.dealers TO ozzyl_app');
     const ledger=await db.query('SELECT count(*)::int AS n FROM public.schema_migrations');
-    assert.equal(ledger.rows[0].n,54);
+    assert.equal(ledger.rows[0].n,55);
     const rows=await db.query(`
       SELECT c.relname AS table_name,c.relrowsecurity AS rls,
         c.relforcerowsecurity AS force_rls,
