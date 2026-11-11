@@ -40,6 +40,31 @@ const tenantTables=[
   'customers','invoice_handovers','invoice_handover_lines',
   'invoice_order_returns','invoice_order_return_lines'
 ] as const;
+/** pg_dump only contains database objects, not PostgreSQL cluster-wide roles.
+ * The restored RLS policies refer to these non-login groups. Their *safe*
+ * attributes are independently confirmed against the isolated source cluster,
+ * then recreated only inside the randomly named disposable restore container.
+ * This is schema/policy restore QA, NOT a substitute for full production ACL QA.
+ */
+const noLoginRestoreRoles=[
+  ['ozzyl_cash_refund_executor',true],
+  ['ozzyl_dealer_platform',false],
+  ['ozzyl_auth_session_writer',false],
+  ['ozzyl_auth_control_writer',false],
+  ['ozzyl_consent_writer',false]
+] as const;
+const roleNames=noLoginRestoreRoles.map(([name])=>name);
+const rolesSql=`SELECT coalesce(jsonb_agg(jsonb_build_object(
+ 'name',rolname,'inherit',rolinherit,'login',rolcanlogin,
+ 'super',rolsuper,'createdb',rolcreatedb,'createrole',rolcreaterole,
+ 'replication',rolreplication,'bypassrls',rolbypassrls
+ ) ORDER BY rolname),'[]'::jsonb) AS roles FROM pg_roles WHERE rolname IN
+ (${roleNames.map(name=>"'"+name+"'").join(',')})`;
+const policiesSql=`SELECT coalesce(jsonb_object_agg(
+ schemaname||'.'||tablename||'.'||policyname,
+ jsonb_build_object('permissive',permissive,'roles',roles,
+  'cmd',cmd,'qual',qual,'check',with_check)
+ ),'{}'::jsonb) AS policies FROM pg_policies WHERE schemaname='public'`;
 const fingerprintSql=`SELECT jsonb_object_agg(table_name,record) AS metrics FROM (
 ${tables.map(name=>`SELECT '${name}' AS table_name,jsonb_build_object(
 'count',count(*)::int,'fingerprint',md5(coalesce(string_agg(to_jsonb(t)::text,'|' ORDER BY to_jsonb(t)::text),'')))
@@ -70,6 +95,21 @@ try{
   const snapshot=String((await source.query('SELECT pg_export_snapshot() AS name')).rows[0].name);
   const sourceMetrics=(await source.query(fingerprintSql)).rows[0].metrics;
   const sourceRls=(await source.query(rlsSql)).rows[0].metrics;
+  const sourceRoles=(await source.query(rolesSql)).rows[0].roles as Array<{
+    name:string;inherit:boolean;login:boolean;super:boolean;
+    createdb:boolean;createrole:boolean;replication:boolean;bypassrls:boolean
+  }>;
+  const sourcePolicies=(await source.query(policiesSql)).rows[0].policies;
+  if(sourceRoles.length!==noLoginRestoreRoles.length||
+     noLoginRestoreRoles.some(([name,inherit])=>{
+       const role=sourceRoles.find(row=>row.name===name);
+       return !role||role.inherit!==inherit||role.login||role.super||
+         role.createdb||role.createrole||role.replication||role.bypassrls;
+     }))throw Error('Source NOLOGIN permission-group roles unsafe or missing');
+  const member=(await source.query(
+    'SELECT rolname FROM pg_roles WHERE rolname = ANY($1::text[]) AND pg_has_role($2,rolname,$3)',
+    [roleNames,'ozzyl_app','MEMBER'])).rows;
+  if(member.length)throw Error('Ordinary POS app is member of protected restore group');
   if(Object.keys(sourceMetrics??{}).length!==tables.length ||
     Object.keys(sourceRls??{}).length!==tenantTables.length||
     Object.values(sourceRls).some((v:any)=>!v.rls||!v.forced))throw Error('Source schema or forced RLS incomplete');
@@ -97,12 +137,27 @@ try{
   }
   if(!ready)throw Error('Local temporary PostgreSQL restore container not ready');
   await sleep(1200); // let initdb hand off to its final PostgreSQL process
+  // pg_dump cannot recreate cluster-global roles. Strictly restore only the
+  // known NOLOGIN groups required by recorded RLS policies; no passwords,
+  // no extra membership, and never on the running source PostgreSQL.
+  for(const [name,inherit] of noLoginRestoreRoles){
+    cmd('docker',['exec',targetContainer,'psql','-U','ozzyl_owner','-d',dbName,
+      '-v','ON_ERROR_STOP=1','-c',
+      'CREATE ROLE "'+name+'" NOLOGIN '+(inherit?'INHERIT':'NOINHERIT')+
+        ' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS']);
+  }
+  const targetRoles=psql(targetContainer,rolesSql);
+  if(JSON.stringify(targetRoles)!==JSON.stringify(sourceRoles))
+    throw Error('Disposable restore NOLOGIN role attributes mismatch');
   cmd('docker',['exec','-i',targetContainer,'pg_restore','-U','ozzyl_owner','-d',dbName,
     '--no-owner','--no-acl','--exit-on-error'],dump,90000);
   const targetMetrics=psql(targetContainer,fingerprintSql) as Record<string,unknown>;
   const targetRls=psql(targetContainer,rlsSql) as Record<string,unknown>;
+  const targetPolicies=psql(targetContainer,policiesSql);
   if(JSON.stringify(targetMetrics)!==JSON.stringify(sourceMetrics))throw Error('Restored Retail/Expense data fingerprint mismatch');
   if(JSON.stringify(targetRls)!==JSON.stringify(sourceRls))throw Error('Restored tenant RLS differs from original snapshot');
+  if(JSON.stringify(targetPolicies)!==JSON.stringify(sourcePolicies))
+    throw Error('Restored RLS policy definitions differ from source snapshot');
   const expenseIntegrity=psql(targetContainer,`SELECT to_jsonb(NOT EXISTS(
     SELECT 1 FROM expenses e WHERE e.paid_minor<>(SELECT coalesce(sum(p.amount_minor),0)
     FROM expense_payments p WHERE p.shop_id=e.shop_id AND p.expense_id=e.id)))`);
@@ -111,6 +166,8 @@ try{
     status:'PASS',scope:'disposable LOCAL QA snapshot',
     source:'single exported REPEATABLE READ snapshot',
     tablesVerified:tables.length,forcedRlsVerified:tenantTables.length,
+    noLoginPermissionRolesRecreated:noLoginRestoreRoles.length,
+    sourceAndRestoredRlsPolicyDefinitionsMatch:true,aclRestorationVerified:false,
     dumpBytes:dump.length,expenseBalanceIntegrity:true,
     retailMediaMetadataIncluded:true,mediaObjectBytesIncluded:false,
     offsiteBackup:false,productionCopy:false
