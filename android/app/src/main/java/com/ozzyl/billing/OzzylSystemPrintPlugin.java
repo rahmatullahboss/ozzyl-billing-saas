@@ -18,6 +18,8 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.InterruptedIOException;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -28,8 +30,6 @@ import java.util.concurrent.Executors;
  */
 @CapacitorPlugin(name="OzzylSystemPrint")
 public final class OzzylSystemPrintPlugin extends Plugin {
-    private final ExecutorService spool = Executors.newSingleThreadExecutor();
-
     @PluginMethod
     public void printCachedTicket(PluginCall call) {
         final File file;
@@ -61,6 +61,9 @@ public final class OzzylSystemPrintPlugin extends Plugin {
                 // For POS58/POS80 the embedded PDF size is authoritative; an
                 // actual thermal print service must support that media itself.
                 PrintDocumentAdapter adapter = new PrintDocumentAdapter() {
+                    // Android can keep the document adapter alive after Activity recreation.
+                    // Job scope must not be shut down by the Capacitor Plugin lifecycle.
+                    private final ExecutorService spool = Executors.newSingleThreadExecutor();
                     @Override
                     public void onLayout(PrintAttributes oldAttrs, PrintAttributes newAttrs,
                             CancellationSignal cancellation, LayoutResultCallback callback,
@@ -77,28 +80,43 @@ public final class OzzylSystemPrintPlugin extends Plugin {
                     @Override
                     public void onWrite(PageRange[] pages, ParcelFileDescriptor destination,
                             CancellationSignal cancellation, WriteResultCallback callback) {
-                        spool.execute(() -> {
-                            if (cancellation.isCanceled()) {
-                                callback.onWriteCancelled();
-                                return;
-                            }
-                            try (FileInputStream in = new FileInputStream(file);
-                                 FileOutputStream out = new FileOutputStream(destination.getFileDescriptor())) {
-                                byte[] data = new byte[8192];
-                                int n;
-                                while ((n = in.read(data)) != -1) {
-                                    if (cancellation.isCanceled()) {
-                                        callback.onWriteCancelled();
-                                        return;
-                                    }
-                                    out.write(data, 0, n);
+                        try {
+                            spool.execute(() -> {
+                                if (cancellation.isCanceled()) {
+                                    callback.onWriteCancelled();
+                                    return;
                                 }
-                                out.flush();
-                                callback.onWriteFinished(new PageRange[]{PageRange.ALL_PAGES});
-                            } catch (Exception ignored) {
-                                callback.onWriteFailed("Ticket PDF could not be sent to Android print");
-                            }
-                        });
+                                try {
+                                    // Close and flush the PDF before notifying Android's print spooler.
+                                    try (FileInputStream in = new FileInputStream(file);
+                                         FileOutputStream out = new FileOutputStream(destination.getFileDescriptor())) {
+                                        byte[] data = new byte[8192];
+                                        int n;
+                                        while ((n = in.read(data)) != -1) {
+                                            if (cancellation.isCanceled()) throw new InterruptedIOException("Cancelled");
+                                            out.write(data, 0, n);
+                                        }
+                                        out.flush();
+                                    }
+                                    if (cancellation.isCanceled()) callback.onWriteCancelled();
+                                    else callback.onWriteFinished(new PageRange[]{PageRange.ALL_PAGES});
+                                } catch (InterruptedIOException ignored) {
+                                    callback.onWriteCancelled();
+                                } catch (Exception ignored) {
+                                    callback.onWriteFailed("Ticket PDF could not be sent to Android print");
+                                }
+                            });
+                        } catch (RejectedExecutionException ignored) {
+                            callback.onWriteFailed("Ticket print session ended");
+                        }
+                    }
+
+                    @Override
+                    public void onFinish() {
+                        // The print service owns this callback; an Activity recreation must
+                        // not prematurely dispose of a still-spooling document.
+                        spool.shutdown();
+                        super.onFinish();
                     }
                 };
                 PrintJob job = manager.print("Ozzyl Billing information ticket", adapter, attrs.build());
@@ -113,9 +131,4 @@ public final class OzzylSystemPrintPlugin extends Plugin {
         });
     }
 
-    @Override
-    protected void handleOnDestroy() {
-        spool.shutdown();
-        super.handleOnDestroy();
-    }
 }
