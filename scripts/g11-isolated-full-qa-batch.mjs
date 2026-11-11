@@ -140,6 +140,10 @@ try{
       '--test-concurrency=1','--test-reporter=tap',...chosen],{env,timeout:102000});
     const lines=[...result.stdout.matchAll(/^# (tests|pass|fail|skipped|cancelled) (\d+)$/gm)];
     summary=Object.fromEntries(lines.map(v=>[v[1],Number(v[2])]));
+    report.failedNames=[...result.stdout.matchAll(/^not ok \d+ - (.+)$/gm)]
+      .map(x=>x[1].slice(0,160));
+    report.failureCategories=[...result.stdout.matchAll(/^\s*error: '([^'\\n]{0,100})'/gm)]
+      .map(x=>x[1]).slice(0,12);
   }else{
     result=exec(process.execPath,['node_modules/@playwright/test/cli.js','test',
       ...chosen,'--workers=1','--output','test-results/g11-'+tag],
