@@ -190,7 +190,7 @@ try{
       gp.platform_verified_lock&&!gp.app_verified_lock;
     // Actual authenticated Dealer pool path: one synthetic login, user and
     // session inside disposable Docker only. Never provision a real login.
-    let dealerServiceE2E=false,syntheticPrivilegeDenials=false;
+    let dealerServiceE2E=false,syntheticPrivilegeDenials=false,adminRevokeRace=false;
     if(platformSafe&&exposed.length===0&&shopMissing.length===0){
       activeStage='synthetic-role';
       const login='ozzyl_g11_platform_'+tag;
@@ -269,13 +269,21 @@ try{
       if(!e2e.includes('"status":"G11_CP71_DEALER_SERVICE_E2E_PASS"'))
         throw Error('DEALER_SERVICE_E2E_HOLD');
       dealerServiceE2E=true;
+      // A real owner revocation must block behind the current FOR SHARE
+      // authority lock, then prevent a fresh Platform Admin transaction.
+      activeStage='platform-admin-revoke-race';
+      const race=command(process.execPath,['--import','tsx',
+        'scripts/g11-admin-revoke-race-qa.mjs'],{env:childEnv,timeout:30000});
+      if(!race.includes('"status":"G11_PLATFORM_ADMIN_REVOKE_RACE_PASS"'))
+        throw Error('PLATFORM_ADMIN_REVOKE_RACE_HOLD');
+      adminRevokeRace=true;
     }
     Object.assign(reports,{
       platformGroupSafe:platformSafe,platformPolicyCount:policies.rows[0].n,
       appIsPlatformMember:gp.app_member,platformCanReadPOSInvoices:gp.invoice_read,
       platformCanReadPasswordHash:gp.password_read,
       platformCanReadSessions:gp.session_read,
-      syntheticPrivilegeDenials,dealerServiceE2E,
+      syntheticPrivilegeDenials,dealerServiceE2E,adminRevokeRace,
       dealerFunctionCount:fnAcl.rowCount,dealerViewCount:v.rowCount,
       forbiddenAppOrPublicFunctionExec:functionsUnsafe.map(x=>x.name),
       forbiddenAppOrPublicViewRead:viewsUnsafe.map(x=>x.relname),
@@ -283,7 +291,7 @@ try{
     });
     Object.assign(reports,{
       status:exposed.length||shopMissing.length||!platformSafe||
-        !dealerServiceE2E||!functionViewSafe?
+        !dealerServiceE2E||!adminRevokeRace||!functionViewSafe?
         'G11_MAIN055_DB_ISOLATION_HOLD':'G11_MAIN055_DB_ISOLATION_PASS',
       postgres18:true,immutableMigrationCount:54,replaySkipped:54,
       dealerFiles:14,dealerTables:tableNames.length,
