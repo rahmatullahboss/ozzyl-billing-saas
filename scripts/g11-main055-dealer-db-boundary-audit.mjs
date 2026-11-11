@@ -1,0 +1,142 @@
+/**
+ * G11 official main 055 Dealer DB privilege audit.
+ * Creates one isolated PostgreSQL 18 Docker cluster with random credentials.
+ * Reports exactly which Dealer tables ordinary POS app credentials can access
+ * and whether shop-scoped Dealer tables have enforced RLS. NEVER writes prod.
+ */
+import assert from 'node:assert/strict';
+import {randomBytes,createHash} from 'node:crypto';
+import {spawnSync} from 'node:child_process';
+import {readFileSync} from 'node:fs';
+import pg from 'pg';
+import {MIGRATION_FILES} from '../src/migration-manifest.js';
+
+const pass=process.env.G11_DEALER_AUDIT_LOCAL_ONLY==='YES';
+assert.ok(pass&&process.env.NODE_ENV!=='production'&&!process.env.CI&&
+  !process.env.GITHUB_ACTIONS,'REFUSE_NONLOCAL_OR_NONEXPLICIT_AUDIT');
+const expected=process.env.G11_AUDIT_EXPECTED_SHA??'';
+assert.match(expected,/^[a-f0-9]{40}$/);
+function command(exe,args,options={}){
+  const r=spawnSync(exe,args,{cwd:process.cwd(),encoding:'utf8',
+    timeout:options.timeout??50000,maxBuffer:2*1024*1024,
+    env:options.env??process.env});
+  if(r.error||r.status!==0)throw Error('G11_AUDIT_COMMAND_FAILED:'+exe+
+    ':'+(args[0]??'')+':'+String(r.error?.code??r.status));
+  return r.stdout.trim();
+}
+assert.equal(command('git',['rev-parse','HEAD']),expected,'exact SHA required');
+assert.equal(MIGRATION_FILES.length,51,'expected official CP84 055 manifest');
+assert.equal(MIGRATION_FILES.at(-1),'055_cogs_evidence_sidecar.sql');
+
+const files=MIGRATION_FILES.filter(x=>/^(?:04[0-9]|05[0-3])_/.test(x));
+assert.equal(files.length,14,'14 immutable Dealer schema files required');
+const tableNames=[...new Set(files.flatMap(file=>{
+  const sql=readFileSync('sql/'+file,'utf8');
+  return [...sql.matchAll(/\bCREATE TABLE\s+(?:IF NOT EXISTS\s+)?(?:public\.)?([a-z_][a-z0-9_]*)/gi)]
+    .map(x=>x[1]);
+}))];
+assert.ok(tableNames.length>=26,'unexpected Dealer table enumeration');
+const tag=randomBytes(7).toString('hex');
+const container='ozzyl-g11-main055-audit-'+tag;
+const label='ozzyl.qa=g11-main055-audit';
+const pw=randomBytes(24).toString('hex');
+const appPw=randomBytes(24).toString('hex');
+let created=false,owner=null,port=null,cleanup=false;
+const reports={status:'G11_MAIN055_AUDIT_NOT_RUN',sourceSha:expected,
+  productionDatabaseMutated:false};
+try{
+  command('docker',['run','--rm','-d','--pull=never','--name',container,
+    '--label',label,'--publish','127.0.0.1::5432',
+    '--tmpfs','/var/lib/postgresql:rw,size=1536m',
+    '--env','POSTGRES_DB=postgres','--env','POSTGRES_PASSWORD='+pw,
+    'postgres:18-alpine'],{timeout:40000});
+  created=true;
+  assert.equal(command('docker',['inspect','--format',
+    '{{index .Config.Labels "ozzyl.qa"}}',container]),'g11-main055-audit');
+  const p=command('docker',['port',container,'5432/tcp']);
+  const match=/127\.0\.0\.1:(\d+)/.exec(p);
+  assert.ok(match,'Docker must bind loopback only');port=Number(match[1]);
+  for(let n=0;n<55;n++){
+    try{
+      owner=new pg.Client({host:'127.0.0.1',port,database:'postgres',
+        user:'postgres',password:pw,connectionTimeoutMillis:1500});
+      await owner.connect();break;
+    }catch{await owner?.end().catch(()=>undefined);owner=null;
+      await new Promise(resolve=>setTimeout(resolve,160));}
+  }
+  assert.ok(owner,'disposable PostgreSQL 18 never became ready');
+  const version=await owner.query("SELECT current_setting('server_version_num')::int AS v");
+  assert.ok(version.rows[0].v>=180000&&version.rows[0].v<190000);
+  await owner.query(`CREATE ROLE ozzyl_app LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${appPw}'`);
+  await owner.query('CREATE DATABASE ozzyl_billing');
+  const localBase='postgres://';
+  const env={
+    PATH:process.env.PATH??'',HOME:process.env.HOME??'/tmp',
+    TMPDIR:process.env.TMPDIR??'/tmp',NODE_ENV:'test',
+    APP_ORIGIN:'http://127.0.0.1:5175',EMAIL_PROVIDER:'smtp',
+    DATABASE_OWNER_URL:localBase+'postgres:'+pw+'@127.0.0.1:'+port+'/ozzyl_billing',
+    DATABASE_URL:localBase+'ozzyl_app:'+appPw+'@127.0.0.1:'+port+'/ozzyl_billing',
+    DATABASE_APP_PASSWORD:appPw
+  };
+  const first=command(process.execPath,['--import','tsx','src/migrate.ts'],{env});
+  assert.match(first,/"applied":51/);
+  const second=command(process.execPath,['--import','tsx','src/migrate.ts'],{env});
+  assert.match(second,/"skipped":51/);
+  const db=new pg.Client({host:'127.0.0.1',port,database:'ozzyl_billing',
+    user:'postgres',password:pw});
+  try{
+    await db.connect();
+    const ledger=await db.query('SELECT count(*)::int AS n FROM public.schema_migrations');
+    assert.equal(ledger.rows[0].n,51);
+    const rows=await db.query(`
+      SELECT c.relname AS table_name,c.relrowsecurity AS rls,
+        c.relforcerowsecurity AS force_rls,
+        a.attname IS NOT NULL AS has_shop_id,
+        has_table_privilege('ozzyl_app',c.oid,'SELECT') AS app_select,
+        has_table_privilege('ozzyl_app',c.oid,'INSERT') AS app_insert,
+        has_table_privilege('ozzyl_app',c.oid,'UPDATE') AS app_update,
+        has_table_privilege('ozzyl_app',c.oid,'DELETE') AS app_delete,
+        has_any_column_privilege('ozzyl_app',c.oid,
+          'SELECT,INSERT,UPDATE,REFERENCES') AS app_column
+      FROM pg_class c
+      LEFT JOIN pg_attribute a ON a.attrelid=c.oid
+        AND a.attname='shop_id' AND a.attnum>0 AND NOT a.attisdropped
+      WHERE c.relnamespace='public'::regnamespace AND c.relkind IN ('r','p')
+        AND c.relname=ANY($1::text[])
+      ORDER BY c.relname`,[tableNames]);
+    assert.equal(rows.rowCount,tableNames.length,'Dealer table enumeration incomplete');
+    const exposed=rows.rows.filter(x=>x.app_select||x.app_insert||x.app_update||
+      x.app_delete||x.app_column);
+    const shopMissing=rows.rows.filter(x=>x.has_shop_id&&!(x.rls&&x.force_rls));
+    const appBilling=await db.query("SELECT has_table_privilege('ozzyl_app',"+
+      "'public.invoices','SELECT') AS allowed");
+    assert.equal(appBilling.rows[0].allowed,true);
+    Object.assign(reports,{
+      status:exposed.length||shopMissing.length?
+        'G11_MAIN055_DB_ISOLATION_HOLD':'G11_MAIN055_DB_ISOLATION_PASS',
+      postgres18:true,immutableMigrationCount:51,replaySkipped:51,
+      dealerFiles:14,dealerTables:tableNames.length,
+      dealerWithDirectPosGrant:exposed.map(x=>x.table_name),
+      shopScopedTables:rows.rows.filter(x=>x.has_shop_id).length,
+      shopTablesWithoutForcedRls:shopMissing.map(x=>x.table_name),
+      ordinaryBillingPrivilegesPreserved:true,
+      productionDatabaseMutated:false
+    });
+  }finally{await db.end().catch(()=>undefined);}
+}catch(error){
+  reports.status='G11_MAIN055_AUDIT_ERROR';
+  reports.errorCode=String(error?.message??error).slice(0,110);
+  process.exitCode=1;
+}finally{
+  if(owner)await owner.end().catch(()=>undefined);
+  if(created){
+    try{
+      const actual=command('docker',['inspect','--format',
+        '{{index .Config.Labels "ozzyl.qa"}}',container]);
+      if(actual!=='g11-main055-audit')throw Error('MISMATCH_CONTAINER_LABEL');
+      command('docker',['rm','-f',container]);cleanup=true;
+    }catch{reports.cleanupHold=true;process.exitCode=1;}
+  }
+}
+reports.disposableDockerRemoved=cleanup;
+console.log(JSON.stringify(reports));
