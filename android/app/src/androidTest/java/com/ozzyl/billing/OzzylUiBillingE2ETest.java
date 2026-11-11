@@ -199,6 +199,10 @@ public final class OzzylUiBillingE2ETest {
             assertTrue("Native ticket PDF/share action missing",eval(scenario,
                 "!![...document.querySelectorAll('.instant-print-actions button')]"+
                 ".find(b=>b.textContent.includes('PDF সেভ'))"));
+            assertTrue("Native Android PrintManager dialog control or plugin missing",eventually(scenario,
+                "!![...document.querySelectorAll('.instant-print-actions button')]"+
+                ".find(b=>b.textContent.includes('Android সিস্টেম প্রিন্ট')) && "+
+                "!!window.Capacitor?.isPluginAvailable?.('OzzylSystemPrint')"));
             // No ticket number should be committed into POS financial invoices.
             // The earlier checkout count remains asserted by the disposable PG runner.
             // Explicitly use the UI logout button, then verify private checkout is removed.
