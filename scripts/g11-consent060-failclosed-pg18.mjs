@@ -6,7 +6,7 @@
  * node --import tsx scripts/g11-consent060-failclosed-pg18.mjs
  */
 import assert from 'node:assert/strict';
-import {randomBytes,randomUUID} from 'node:crypto';
+import {randomBytes,randomUUID,createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import pg from 'pg';
 import {MIGRATION_FILES} from '../src/migration-manifest.js';
@@ -180,7 +180,34 @@ try{
     purpose:'PROMOTIONAL_OFFERS'
   },{kind:'SHOP_OWNER',id:shopA.user},'SERIALIZED_WRITE',async()=>null),
     error=>error?.code==='CONSENT_WRITER_NOT_READY'&&error?.statusCode===503);
-  report.status='G11_CONSENT060_FAIL_CLOSED_QA_PASS';
+  // A distinct issue beyond consent 054/059: legacy 001 grants session
+  // INSERT to the shared SQL role. When explicitly enabled, reproduce whether
+  // that role can synthesize a logged-in Owner, using ONLY a disposable user.
+  // The generated token is never printed or persisted outside this PG Docker.
+  if(process.env.G11_AUTH_SESSION_NEGATIVE_CONTROL==='YES'){
+    stage='LEGACY_SESSION_MINT_NEGATIVE_CONTROL';
+    const forgedToken=randomBytes(32).toString('base64url');
+    const digest=createHash('sha256').update(forgedToken).digest('hex');
+    await app.query(
+      "INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '1 day')",
+      [digest,shopA.user]);
+    const {actorFromRequest,shopActor,cookieName}=await import('../src/auth.js');
+    const request={cookies:{[cookieName]:forgedToken}};
+    const impersonated=await actorFromRequest(request);
+    const shopAccess=await shopActor(request,shopA.shop);
+    const syntheticOwnerAuthenticated=
+      impersonated?.id===shopA.user&&shopAccess?.role==='OWNER';
+    assert.equal(syntheticOwnerAuthenticated,true,
+      'expected legacy session spoofing evidence has changed');
+    report.status='G11_LEGACY_APP_ROLE_OWNER_SESSION_FORGERY_HOLD';
+    report.legacyOwnerSessionForgeryReproduced=true;
+    report.productionDatabaseMutated=false;
+    process.exitCode=2;
+    const db=await import('../src/db.js');
+    await db.pool.end();
+  }else{
+    report.status='G11_CONSENT060_FAIL_CLOSED_QA_PASS';
+  }
   Object.assign(report,{migrationCount:56,replayedChecksums:56,
     genericAppConsentInsert:false,genericAppColumnInsert:false,
     genericAppAuthorityHelper:false,
