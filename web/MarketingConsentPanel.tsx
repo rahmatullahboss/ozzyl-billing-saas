@@ -1,10 +1,11 @@
 import React, {useCallback, useEffect, useState} from 'react';
 import {
   MARKETING_CHANNELS, MARKETING_NOTICE_VERSION, MARKETING_PURPOSES,
-  MARKETING_PURPOSE_LABEL, MARKETING_CHANNEL_LABEL, marketingNotice,
+  marketingNotice,
   type MarketingChannel, type MarketingPurpose, type MarketingConsentView
 } from '../shared/marketing-consent-contract.js';
 import './MarketingConsentPanel.css';
+import {useLanguage,type TranslationKey} from './i18n.js';
 
 export type MarketingConsentPanelResponse = Readonly<{
   purpose: MarketingPurpose;
@@ -32,29 +33,30 @@ export type MarketingConsentPanelProps = Readonly<{
 }>;
 
 const off = (): Record<MarketingChannel, boolean> => ({SMS: false, EMAIL: false});
-const sourceLabel = (source: MarketingConsentView['lastSource']) =>
-  source === 'OWNER_RECORDED_AFFIRMATION' ? 'মালিক কর্তৃক নথিভুক্ত' :
-  source === 'VERIFIED_CUSTOMER_ACTION' ? 'যাচাইকৃত গ্রাহকের সরাসরি সম্মতি' : 'কোনো উৎস নেই';
-function statusLabel(view: MarketingConsentView): string {
+const sourceKey = (source: MarketingConsentView['lastSource']): TranslationKey =>
+  source === 'OWNER_RECORDED_AFFIRMATION' ? 'consent.sourceOwner' :
+  source === 'VERIFIED_CUSTOMER_ACTION' ? 'consent.sourceVerified' : 'consent.sourceNone';
+function statusKey(view: MarketingConsentView): TranslationKey {
   switch (view.status) {
-    case 'OPTED_IN': return 'সম্মতি সক্রিয়';
+    case 'OPTED_IN': return 'consent.statusActive';
     case 'REVOKED': return view.lastDecision === 'UNSUBSCRIBE' ?
-      'গ্রাহক আনসাবস্ক্রাইব করেছেন' : 'সম্মতি প্রত্যাহার করা হয়েছে';
-    case 'ARCHIVED': return 'গ্রাহক নিষ্ক্রিয় — প্রচার নিষিদ্ধ';
-    case 'INTEGRITY_BLOCKED': return 'রেকর্ড যাচাই করা যাচ্ছে না — প্রচার নিষিদ্ধ';
-    default: return 'কোনো সম্মতি নেই — প্রচার নিষিদ্ধ';
+      'consent.statusUnsub' : 'consent.statusRevoked';
+    case 'ARCHIVED': return 'consent.statusArchived';
+    case 'INTEGRITY_BLOCKED': return 'consent.statusBlocked';
+    default: return 'consent.statusNone';
   }
 }
-function readableDate(value: string | null): string {
+function readableDate(value: string | null, language: 'bn' | 'en'): string {
   if (!value) return '—';
   const date = new Date(value);
   return Number.isFinite(date.getTime())
-    ? date.toLocaleString('bn-BD', {timeZone: 'Asia/Dhaka'}) : '—';
+    ? date.toLocaleString(language === 'bn' ? 'bn-BD' : 'en-BD', {timeZone: 'Asia/Dhaka'}) : '—';
 }
 
 export function MarketingConsentPanel({
   shopId, customerId, owner, transport
 }: MarketingConsentPanelProps) {
+  const {t,language}=useLanguage();
   const [purpose, setPurpose] = useState<MarketingPurpose>('PROMOTIONAL_OFFERS');
   const [agreements, setAgreements] = useState(off);
   const [data, setData] = useState<MarketingConsentPanelResponse | null>(null);
@@ -80,13 +82,13 @@ export function MarketingConsentPanel({
               response.consents.EMAIL.channel !== 'EMAIL' ||
               response.consents.SMS.purpose !== purpose ||
               response.consents.EMAIL.purpose !== purpose)
-            throw new Error('সম্মতির তথ্য মেলেনি');
+            throw new Error(t('consent.mismatch'));
           setData(response);
         }
       }).catch(err => { if (!abort.signal.aborted) setError((err as Error).message); })
       .finally(() => { if (!abort.signal.aborted) setLoading(false); });
     return () => abort.abort();
-  }, [shopId, customerId, purpose, owner, transport, revision]);
+  }, [shopId, customerId, purpose, owner, transport, revision, language]);
 
   async function perform(channel: MarketingChannel, decision: 'OPT_IN' | 'REVOKE') {
     const view = data?.consents[channel];
@@ -103,33 +105,32 @@ export function MarketingConsentPanel({
         : {decision, channel, purpose, commandId};
       const result = await transport.command(shopId, customerId, body);
       if (result.consent.channel !== channel || result.consent.purpose !== purpose)
-        throw new Error('সম্মতির ফলাফল মেলেনি');
+        throw new Error(t('consent.resultMismatch'));
       setAgreements(off());
-      setMessage(decision === 'REVOKE' ? 'সম্মতি প্রত্যাহারের অনুরোধ নথিভুক্ত হয়েছে' :
-        'স্পষ্ট সম্মতি নথিভুক্ত হয়েছে');
+      setMessage(t(decision === 'REVOKE' ? 'consent.revSaved' : 'consent.optSaved'));
       refresh();
     } catch (err) {
       setAgreements(off()); // never retain an affirmative checkbox after an error
-      setError((err as Error).message || 'সম্মতি সংরক্ষণ করা যায়নি');
+      setError((err as Error).message || t('consent.saveFailed'));
     } finally { setBusy(false); }
   }
   if (!owner) return null;
-  return <section className="mc-panel" aria-label="গ্রাহকের বিপণন সম্মতি">
+  return <section className="mc-panel" aria-label={t('consent.panel')}>
     <div className="mc-header">
-      <div><h2>বিপণন বার্তার সম্মতি</h2>
-        <p>মোবাইল নম্বর, ইমেইল বা কেনাকাটা নিজে থেকে অনুমতি নয়। নতুন সম্মতি সবসময় বন্ধ থাকে।</p></div>
+      <div><h2>{t('consent.title')}</h2>
+        <p>{t('consent.intro')}</p></div>
       <button type="button" className="secondary" disabled={busy || loading} onClick={refresh}>
-        রিফ্রেশ</button>
+        {t('common.refresh')}</button>
     </div>
-    <label className="mc-purpose">কোন উদ্দেশ্যে বার্তা
+    <label className="mc-purpose">{t('consent.purpose')}
       <select value={purpose} disabled={busy} onChange={e => {
         setPurpose(e.target.value as MarketingPurpose); setAgreements(off()); setMessage('');
       }}>
         {MARKETING_PURPOSES.map(item => <option key={item} value={item}>
-          {MARKETING_PURPOSE_LABEL[item]}</option>)}
+          {t(item==='PROMOTIONAL_OFFERS'?'consent.promo':'consent.loyalty')}</option>)}
       </select>
     </label>
-    {loading && <p role="status">সম্মতির তথ্য যাচাই হচ্ছে…</p>}
+    {loading && <p role="status">{t('consent.checking')}</p>}
     {error && <p role="alert" className="mc-error">{error}</p>}
     {message && <p role="status" className="mc-success">{message}</p>}
     <div className="mc-grid">
@@ -138,29 +139,30 @@ export function MarketingConsentPanel({
         const notice = marketingNotice(channel, purpose);
         const blocked = !view || view.status === 'INTEGRITY_BLOCKED' || view.status === 'ARCHIVED';
         return <article className="mc-card" key={channel}>
-          <h3>{MARKETING_CHANNEL_LABEL[channel]}</h3>
-          <p className="mc-status" aria-live="polite">{view ? statusLabel(view) : 'সম্মতি বন্ধ'}</p>
+          <h3>{t(channel==='SMS'?'consent.channelSMS':'consent.channelEMAIL')}</h3>
+          <p className="mc-status" aria-live="polite">{t(view ? statusKey(view) : 'consent.statusOff')}</p>
           <p className="mc-notice">{notice.text}</p>
-          <small>নোটিশ: {notice.version}</small>
-          <small>সর্বশেষ উৎস: {sourceLabel(view?.lastSource ?? null)}</small>
-          <small>সর্বশেষ পরিবর্তন: {readableDate(view?.lastChangedAt ?? null)}</small>
+          <small>{t('consent.officialBangla')}</small>
+          <small>{t('consent.notice')}: {notice.version}</small>
+          <small>{t('consent.lastSource')}: {t(sourceKey(view?.lastSource ?? null))}</small>
+          <small>{t('consent.lastChange')}: {readableDate(view?.lastChangedAt ?? null,language)}</small>
           <label className="mc-check">
             <input type="checkbox" checked={agreements[channel]}
               disabled={busy || loading || blocked || view?.eligible === true}
               onChange={e => setAgreements(current => ({...current, [channel]: e.target.checked}))}/>
-            <span>গ্রাহককে এই নোটিশ দেখিয়ে তাঁর স্পষ্ট সম্মতি পেয়েছি</span>
+            <span>{t('consent.affirmative')}</span>
           </label>
           <div className="mc-actions">
             <button type="button" disabled={busy || loading || blocked ||
               view?.eligible === true || !agreements[channel]}
-              onClick={() => void perform(channel, 'OPT_IN')}>সম্মতি নথিভুক্ত</button>
+              onClick={() => void perform(channel, 'OPT_IN')}>{t('consent.optIn')}</button>
             <button type="button" className="secondary"
               disabled={busy || loading || !view || view.status === 'INTEGRITY_BLOCKED'}
-              onClick={() => void perform(channel, 'REVOKE')}>সম্মতি প্রত্যাহার</button>
+              onClick={() => void perform(channel, 'REVOKE')}>{t('consent.revoke')}</button>
           </div>
         </article>;
       })}
     </div>
-    <p className="mc-footnote">এই প্যানেল থেকে কোনো এসএমএস বা ইমেইল পাঠানো হয় না। গ্রাহকের তথ্য বা নম্বর তালিকা এক্সপোর্ট করা হয় না।</p>
+    <p className="mc-footnote">{t('consent.footnote')}</p>
   </section>;
 }
