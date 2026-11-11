@@ -40,7 +40,8 @@ export const MIGRATION_FILES=[
   // A00 RI-07 and RI-05 additive migrations after Dealer's immutable 040–053.
   '054_marketing_consent_events.sql',
   '055_cogs_evidence_sidecar.sql',
-  '056_dealer_platform_acl_lockdown.sql'
+  '056_dealer_platform_acl_lockdown.sql',
+  '057_dealer_platform_dedicated_role.sql'
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.
