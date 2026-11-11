@@ -119,3 +119,12 @@ Updated: 10 November 2026. Source of truth is branch `task/ui-i18n-bn-en-2026111
 - `npm run build`, `npm run typecheck` PASS. Fresh-build `node scripts/check-billing-dark-contrast.mjs` **17/17 PASS**. Brand asset unit tests **3 PASS / 1 SKIP**.
 - Merged latest `main` documentation-only dark-mode evidence without conflicts, then submitted [Draft PR #15](https://github.com/rahmatullahboss/ozzyl-billing-saas/pull/15). PR is a review candidate; no production deployment.
 - Remaining: some separately owned Dealer Admin and future live application/legal UI not fully localized; full new-main native/browser release matrix and real backup/production migration preflight are not certified. No auto-merge, real payments or catalog SKU deletion.
+
+## 11 November — Dealer Admin extended translation (continued)
+
+- Localized Dealer Admin read-only overview, statuses, denied-session states, dealer/application lists, filters, paging, detail records, territorial grants, private-contract read restrictions, and the Operations cards. Translated protected-action dialogs (PDF hash confirmation, user UUID, reason, retry/idempotency and safe-closure messaging) without changing API payloads, permissions, gates, or finance effects.
+- Paired dictionary entries added to `web/i18n.tsx`; English values contain no Bangla glyphs. Existing typed helper uses the chosen locale for metric numbers and timestamps. Human-entered dealer names and private contract data remain untouched.
+- Commit `75167ec5fa118ead84660ad1ebb9dbb10a323237`: `npm run typecheck` PASS, `npm run build` PASS. `tests/dealer-cp57-mounted-default-off.test.ts`, `tests/cp82-dealer-public-portal.test.ts`, `tests/i18n.test.ts` **11/11 PASS**. `tests/dealer-public-pages.test.ts` and `tests/i18n.test.ts` **10/10 PASS**.
+- Same source SHA `75167ec5`: isolated PostgreSQL/browser `billing.spec.ts` **2/2 PASS** and `i18n.spec.ts` **6/6 PASS**, with disposable QA database and restricted executor cleaned. Dark Billing Counter contrast **17/17 PASS**.
+- Latest `main` updates only invoice-maker/Capacitor handoff documentation and README were integrated without conflicts; sync merge `54a292b`. No live deploy and no Android application implementation.
+- Still not certified fully bilingual: nested Dealer Admin finance/settlement panels, server-authored freeform error messages, and unapproved legal documents require separate coverage and review. Historical isolated 51-migration QA evidence is not sufficient for production migration authorization. Full current-main regression and release approvals remain open.
