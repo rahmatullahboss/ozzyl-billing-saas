@@ -8,9 +8,14 @@ import {
 const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
 const manifest=expectedManifestFiles(read('src/migration-manifest.ts'));
 test('CP88 authoritative latest main owns 054 Consent Events and 055 COGS evidence',()=>{
- assert.equal(manifest.length,51);
+ assert.equal(manifest.length,54);
  assert.equal(manifest[49],'054_marketing_consent_events.sql');
  assert.equal(manifest[50],'055_cogs_evidence_sidecar.sql');
+ assert.deepEqual(manifest.slice(51),[
+   '056_dealer_platform_acl_lockdown.sql',
+   '057_dealer_platform_dedicated_role.sql',
+   '058_dealer_verified_identity_lock.sql'
+ ]);
  assert.equal(manifest.includes('054_marketing_consent_event_custody.sql'),false);
  assert.equal(manifest.includes('055_marketing_consent_authority_locks.sql'),false);
  assert.match(expectedMigrationChecksum(read('sql/054_marketing_consent_events.sql')),
