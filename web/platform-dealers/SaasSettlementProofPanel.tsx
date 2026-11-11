@@ -33,7 +33,7 @@ export function SaasSettlementProofPanel({enabled,sessionScope}:{
    if(!enabled)return ()=>{active=false;};
    void loadSettlementProofSources().then(result=>{
      if(active){setPage(result);setReady(true);}
-   }).catch(e=>{if(active)setError(e instanceof Error?e.message:'Proof source unavailable.');});
+   }).catch(e=>{if(active)setError(e instanceof Error?e.message:t('proofRequest.sourceError'));});
    return ()=>{active=false;};
  },[enabled,sessionScope]);
  useEffect(()=>{
@@ -55,7 +55,7 @@ export function SaasSettlementProofPanel({enabled,sessionScope}:{
        ...current.items,...next.items.filter(item=>
          !current.items.some(old=>old.receipt_id===item.receipt_id))
      ]}:next);
-   }catch(e){setError(e instanceof Error?e.message:'Cannot load additional sources.');}
+   }catch(e){setError(e instanceof Error?e.message:t('proofRequest.moreError'));}
    finally{setLoading(false);}
  }
  async function send(command:SettlementProofInput){
@@ -63,10 +63,10 @@ export function SaasSettlementProofPanel({enabled,sessionScope}:{
    try{
      await requestSettlementProof(command);
      pending.current=null;setRevision(x=>x+1);
-     setSuccess('External proof request সংরক্ষিত। Provider/bank verification, commission বা payout হয়নি।');
+     setSuccess(t('proofRequest.saved'));
      await refresh();
    }catch(e){
-     setError(e instanceof Error?e.message:'Outcome uncertain; use original request key.');
+     setError(e instanceof Error?e.message:t('proofRequest.uncertain'));
    }finally{setBusy(false);}
  }
  function submit(e:React.FormEvent){
@@ -97,10 +97,10 @@ export function SaasSettlementProofPanel({enabled,sessionScope}:{
      <div className="od-contract">
        <h4>{t('proofRequest.sources')}</h4>
        {page?.items.map(item=><article className="od-contract" key={item.receipt_id}>
-         <strong>Receipt: {item.receipt_id}</strong>
-         <small>Shop: {item.shop_id}</small>
-         <span>Internal source amount ৳{minorToTaka(item.received_minor)}</span>
-         {item.request_id?<small>AWAITING_EXTERNAL_PROOF · Request: {item.request_id}</small>:
+         <strong>{t('proofRequest.receipt')}: {item.receipt_id}</strong>
+         <small>{t('proofRequest.shop')}: {item.shop_id}</small>
+         <span>{t('proofRequest.amount')} ৳{minorToTaka(item.received_minor)}</span>
+         {item.request_id?<small>{t('proofRequest.awaiting')} · {t('proofRequest.request')}: {item.request_id}</small>:
            <button type="button" className="od-secondary"
              disabled={busy||loading||isPending}
              onClick={()=>{setSelected(item.receipt_id);setReason('');setConfirmed(false);}}>
@@ -110,7 +110,7 @@ export function SaasSettlementProofPanel({enabled,sessionScope}:{
        {!page?.items.length&&<p>{t('proofRequest.empty')}</p>}
        {page?.hasNext&&<button type="button" className="od-secondary"
          disabled={busy||loading||isPending} onClick={()=>void loadMore()}>
-         {loading?'লোড হচ্ছে…':'t('proofRequest.more')'}
+         {loading?t('proofRequest.loading'):t('proofRequest.more')}
        </button>}
      </div>
      <form className="od-action-form od-contract" onSubmit={submit}>

@@ -30,7 +30,7 @@ export function SaasRefundReviewCasePanel({enabled,sessionScope}:{
    if(!enabled)return ()=>{active=false;};
    void loadRefundCaseSources().then(result=>{
      if(active){setPage(result);setReady(true);}
-   }).catch(e=>{if(active)setError(e instanceof Error?e.message:'Review source unavailable.');});
+   }).catch(e=>{if(active)setError(e instanceof Error?e.message:t('refundCase.sourceError'));});
    return ()=>{active=false;};
  },[enabled,sessionScope]);
  useEffect(()=>{
@@ -52,7 +52,7 @@ export function SaasRefundReviewCasePanel({enabled,sessionScope}:{
        ...previous.items,...next.items.filter(item=>
          !previous.items.some(old=>old.refund_id===item.refund_id))
      ]}:next);
-   }catch(e){setError(e instanceof Error?e.message:'More refund cases unavailable.');}
+   }catch(e){setError(e instanceof Error?e.message:t('refundCase.moreError'));}
    finally{setLoading(false);}
  }
  async function send(body:RefundCaseCommand){
@@ -60,10 +60,10 @@ export function SaasRefundReviewCasePanel({enabled,sessionScope}:{
    try{
      await openRefundReviewCase(body);
      pending.current=null;setRevision(v=>v+1);
-     setSuccess('Refund review case খোলা হয়েছে। Policy decision, subscription suspension, commission বা payout হয়নি।');
+     setSuccess(t('refundCase.saved'));
      await reload();
    }catch(e){
-     setError(e instanceof Error?e.message:'Result uncertain; original requestKey পুনরায় দিন।');
+     setError(e instanceof Error?e.message:t('refundCase.uncertain'));
    }finally{setBusy(false);}
  }
  function submit(e:React.FormEvent){
@@ -72,7 +72,7 @@ export function SaasRefundReviewCasePanel({enabled,sessionScope}:{
       reason.trim().length<8)return;
    const source=page?.items.find(item=>item.refund_id===selected);
    if(!source||source.case_id!==null){
-     setError('সংশ্লিষ্ট posted refund পাওয়া যায়নি অথবা case আগে থেকেই আছে।');return;
+     setError(t('refundCase.missing'));return;
    }
    const command={refundId:selected,reason:reason.trim(),
      requestKey:crypto.randomUUID().replaceAll('-','')};
@@ -97,10 +97,10 @@ export function SaasRefundReviewCasePanel({enabled,sessionScope}:{
      <div className="od-contract">
        <h4>{t('refundCase.sources')}</h4>
        {page?.items.map(item=><article className="od-contract" key={item.refund_id}>
-         <strong>Refund: {item.refund_id}</strong>
-         <small>Receipt: {item.receipt_id} · Shop: {item.shop_id}</small>
-         <span>Refund ৳{minorToTaka(item.refund_minor)}</span>
-         {item.case_id?<small>AWAITING_POLICY · Case: {item.case_id}</small>:
+         <strong>{t('refundCase.refund')}: {item.refund_id}</strong>
+         <small>{t('refundCase.receipt')}: {item.receipt_id} · {t('refundCase.shop')}: {item.shop_id}</small>
+         <span>{t('refundCase.amount')} ৳{minorToTaka(item.refund_minor)}</span>
+         {item.case_id?<small>{t('refundCase.awaiting')} · {t('refundCase.case')}: {item.case_id}</small>:
            <button type="button" className="od-secondary"
              disabled={busy||loading||isPending}
              onClick={()=>{setSelected(item.refund_id);setReason('');setConfirmed(false);}}>
@@ -110,7 +110,7 @@ export function SaasRefundReviewCasePanel({enabled,sessionScope}:{
        {!page?.items.length&&<p>{t('refundCase.empty')}</p>}
        {page?.hasNext&&<button type="button" className="od-secondary"
          disabled={loading||busy||isPending} onClick={()=>void loadMore()}>
-         {loading?'লোড হচ্ছে…':'t('refundCase.more')'}
+         {loading?t('refundCase.loading'):t('refundCase.more')}
        </button>}
      </div>
      <form className="od-action-form od-contract" onSubmit={submit}>
