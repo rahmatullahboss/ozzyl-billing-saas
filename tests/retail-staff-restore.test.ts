@@ -29,14 +29,31 @@ test('R07: isolated PostgreSQL state transitions, session fencing, owner scoping
   const {config}=await import('../src/config.js');
   if(config.production)throw Error('Local QA only');
   const ownerBase=config.ownerUrl,appBase=config.databaseUrl;
+  const originalAuth={
+    session:config.authSessionDatabaseUrl,
+    control:config.authControlDatabaseUrl,
+    consent:config.consentWriterDatabaseUrl
+  };
   const ownerOrigin=new URL(ownerBase),appOrigin=new URL(appBase);
   assert.equal(ownerOrigin.hostname,'127.0.0.1');
   assert.equal(appOrigin.hostname,'127.0.0.1');
-  assert.equal(ownerOrigin.port,'55492');
-  assert.equal(appOrigin.port,'55492');
+  const isolated=process.env.AUTH063_FULL_REGRESSION==='YES'&&
+    process.env.CONSENT063_LOCAL_ONLY==='YES'&&
+    ownerOrigin.port!==''&&ownerOrigin.port!=='55492'&&
+    ownerOrigin.port===appOrigin.port&&ownerOrigin.username==='ozzyl_owner';
+  assert.ok((ownerOrigin.port==='55492'&&appOrigin.port==='55492')||isolated,
+    'R07 requires approved loopback QA or explicit disposable PG18');
   assert.equal(config.emailProvider,'smtp');
   config.ownerUrl=changeDb(ownerBase,qaName);
   config.databaseUrl=changeDb(appBase,qaName);
+  // Keep each trusted server-side writer scoped to this temporary database,
+  // never to an unrelated QA/production shop or another agent's database.
+  if(config.authSessionDatabaseUrl)
+    config.authSessionDatabaseUrl=changeDb(config.authSessionDatabaseUrl,qaName);
+  if(config.authControlDatabaseUrl)
+    config.authControlDatabaseUrl=changeDb(config.authControlDatabaseUrl,qaName);
+  if(config.consentWriterDatabaseUrl)
+    config.consentWriterDatabaseUrl=changeDb(config.consentWriterDatabaseUrl,qaName);
   config.smtpUrl='smtp://127.0.0.1:55494';
   config.appOrigin='http://127.0.0.1:5175';
   const admin=new pg.Client({connectionString:changeDb(ownerBase,'postgres')});
@@ -175,9 +192,21 @@ test('R07: isolated PostgreSQL state transitions, session fencing, owner scoping
     assert.equal(still.rows[0].password_hash,'!GOOGLE_ONLY!');
   }finally{
     if(app)await app.close().catch(()=>undefined);
+    if(process.env.AUTH063_FULL_REGRESSION==='YES'&&
+       process.env.CONSENT063_LOCAL_ONLY==='YES'){
+      const {closeAuthSessionWriterForLocalQa}=await import('../src/auth-session-writer.js');
+      const {closeAuthControlPoolForLocalQa}=await import('../src/auth-control-db.js');
+      await closeAuthSessionWriterForLocalQa().catch(()=>undefined);
+      await closeAuthControlPoolForLocalQa().catch(()=>undefined);
+    }
     if(pool)await pool.end().catch(()=>undefined);
     if(ownerDb)await ownerDb.end().catch(()=>undefined);
     if(created)await admin.query('DROP DATABASE "'+qaName+'" WITH (FORCE)').catch(()=>undefined);
     if(connected)await admin.end().catch(()=>undefined);
+    config.ownerUrl=ownerBase;
+    config.databaseUrl=appBase;
+    config.authSessionDatabaseUrl=originalAuth.session;
+    config.authControlDatabaseUrl=originalAuth.control;
+    config.consentWriterDatabaseUrl=originalAuth.consent;
   }
 });
