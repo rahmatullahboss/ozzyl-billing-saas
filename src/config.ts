@@ -10,6 +10,8 @@ export const config = {
   authSessionDatabaseUrl: process.env.AUTH_SESSION_DATABASE_URL ?? null,
   // Separate non-owner executor for identity, Google binding, and platform-control writes.
   authControlDatabaseUrl: process.env.AUTH_CONTROL_DATABASE_URL ?? null,
+  // Independent credential for session-authenticated consent writes only.
+  consentWriterDatabaseUrl: process.env.CONSENT_WRITER_DATABASE_URL ?? null,
   // Separate, non-superuser DB login explicitly granted the NOLOGIN payout executor role.
   // Never fall back to the generic app or schema-owner credentials.
   cashRefundDatabaseUrl: process.env.CASH_REFUND_DATABASE_URL ?? null,
