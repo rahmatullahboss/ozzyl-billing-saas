@@ -46,6 +46,21 @@ try{
   run(['exec',name,'psql','-U','ozzyl_owner','-d','ozzyl_billing',
     '-v','ON_ERROR_STOP=1','-c',
     "CREATE ROLE ozzyl_cash_refund_executor NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS"]);
+  // PostgreSQL roles are cluster-global and are not included in pg_dump.
+  // Recreate restricted, NOLOGIN placeholders so the actual 040–064 SQL
+  // policies and ACL grants can be restored without --no-acl or owner bypass.
+  // These are deliberately NOT usable login credentials.
+  for(const role of [
+    'ozzyl_dealer_platform','ozzyl_auth_session_writer',
+    'ozzyl_auth_control_writer','ozzyl_consent_writer',
+    'ozzyl_cash_refund_login','ozzyl_dealer_platform_login',
+    'ozzyl_auth_session_login','ozzyl_auth_control_login','ozzyl_consent_login'
+  ]){
+    run(['exec',name,'psql','-U','ozzyl_owner','-d','ozzyl_billing',
+      '-v','ON_ERROR_STOP=1','-c',
+      'CREATE ROLE '+role+' NOLOGIN NOINHERIT NOSUPERUSER '+
+      'NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS']);
+  }
   run(['exec','-i',name,'pg_restore','-U','ozzyl_owner','-d','ozzyl_billing','--no-owner','--exit-on-error'],sqlDump);
   const roleAcl=run(['exec',name,'psql','-U','ozzyl_owner','-d','ozzyl_billing','-tA','-c',
     "SELECT (has_table_privilege('ozzyl_app','public.invoices','SELECT') AND "+
@@ -120,6 +135,33 @@ try{
     const balanced=run(['exec',name,'psql','-U','ozzyl_owner','-d','ozzyl_billing','-tA','-c',
       "SELECT NOT EXISTS(SELECT 1 FROM expenses e WHERE e.paid_minor<>(SELECT coalesce(sum(p.amount_minor),0) FROM expense_payments p WHERE p.shop_id=e.shop_id AND p.expense_id=e.id))"]);
     if(balanced!=='t')throw new Error('Restored expense and payment balances disagree');
+  }
+  // Forward-only 064 backups must retain all three separated identity/consent
+  // privileges. The ordinary POS role remains unable to insert sessions,
+  // create an Owner membership or forge a consent event.
+  const auth064=run(['exec',name,'psql','-U','ozzyl_owner','-d','ozzyl_billing',
+    '-tA','-v','ON_ERROR_STOP=1','-c',
+    "SELECT count(*) FROM schema_migrations WHERE filename='064_membership_row_lock_anchor.sql'"]);
+  if(auth064==='1'){
+    const acl=run(['exec',name,'psql','-U','ozzyl_owner','-d','ozzyl_billing',
+      '-tA','-v','ON_ERROR_STOP=1','-c',`SELECT (
+        NOT has_any_column_privilege('ozzyl_app','public.sessions','INSERT')
+        AND NOT has_any_column_privilege('ozzyl_app','public.memberships','INSERT')
+        AND NOT has_column_privilege('ozzyl_app','public.memberships','active','UPDATE')
+        AND has_column_privilege('ozzyl_app','public.memberships','auth_lock_anchor','UPDATE')
+        AND NOT has_any_column_privilege('ozzyl_app','public.marketing_consent_events','INSERT')
+        AND NOT pg_has_role('ozzyl_app','ozzyl_auth_session_writer','MEMBER')
+        AND NOT pg_has_role('ozzyl_app','ozzyl_auth_control_writer','MEMBER')
+        AND NOT pg_has_role('ozzyl_app','ozzyl_consent_writer','MEMBER')
+        AND (
+          SELECT count(*)=4 AND bool_and(NOT rolcanlogin AND
+            NOT rolsuper AND NOT rolbypassrls AND NOT rolcreaterole)
+          FROM pg_roles WHERE rolname IN (
+            'ozzyl_dealer_platform','ozzyl_auth_session_writer',
+            'ozzyl_auth_control_writer','ozzyl_consent_writer')
+        )
+      )::text`]);
+    if(acl!=='t')throw Error('064 restored auth/consent privilege integrity failed');
   }
   console.log('RESTORE PASS in fresh network-isolated PostgreSQL 18:',integrity,'RLS '+expectedRls+'/'+expectedRls,expenseIntegrity,'app-grants PASS');
 }finally{
