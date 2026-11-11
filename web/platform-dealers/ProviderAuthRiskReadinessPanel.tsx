@@ -13,6 +13,12 @@ const riskDescriptions:Record<string,import('../i18n.js').TranslationKey>={
  STALE_UNAUTHENTICATED_EVIDENCE:'providerRisk.old',
  HELD_AWAITING_PROVIDER_AUTH:'providerRisk.held',
 };
+const reviewDescriptions:Record<string,import('../i18n.js').TranslationKey>={
+ PENDING_REVIEW:'providerRisk.reviewPending',
+ HOLD_FOR_PROVIDER_AUTHENTICATION:'providerRisk.reviewHeld',
+ REJECT_EVIDENCE:'providerRisk.reviewRejected',
+ REVOKE_EVIDENCE:'providerRisk.reviewRevoked',
+};
 /** Read-only risk triage; there is deliberately no "Verify" or "Pay" control. */
 export function ProviderAuthRiskReadinessPanel({enabled,sessionScope}:{
  enabled:boolean;sessionScope:string
@@ -54,8 +60,8 @@ export function ProviderAuthRiskReadinessPanel({enabled,sessionScope}:{
    {page&&<div className="od-manual-forms">
      <div className="od-contract">
        <h4>{t('providerRisk.connectors')}</h4>
-       <p>{t('providerRisk.bank')} — {page.bankAdapter.adapterStatus}, {t('providerRisk.noAuth')}</p>
-       <p>bKash Merchant — {page.bkashMerchantAdapter.adapterStatus}, {t('providerRisk.noAuth')}</p>
+       <p>{t('providerRisk.bank')} — {t('providerRisk.adapterNotConfigured')}, {t('providerRisk.noAuth')}</p>
+       <p>bKash Merchant — {t('providerRisk.adapterNotConfigured')}, {t('providerRisk.noAuth')}</p>
        <p>{t('providerRisk.verified')}</p>
        <button type="button" className="od-secondary" disabled={busy}
          onClick={()=>void refresh()}>{t('providerRisk.refresh')}</button>
@@ -65,9 +71,9 @@ export function ProviderAuthRiskReadinessPanel({enabled,sessionScope}:{
        {page.items.map(item=><article className="od-contract" key={item.submission_id}>
          <strong>{t('providerRisk.evidence')}: {item.submission_id}</strong>
          <small>{t('providerRisk.request')}: {item.proof_request_id} · {t('providerRisk.shop')}: {item.shop_id}</small>
-         <span>{t('providerRisk.risk')}: {item.risk_status}</span>
+         <span>{t('providerRisk.risk')}: {t(riskDescriptions[item.risk_status]??'providerRisk.unknown')}</span>
          <p>{t(riskDescriptions[item.risk_status]??'providerRisk.unknown')}</p>
-         <small>{t('providerRisk.finance')}: {item.review_status}</small>
+         <small>{t('providerRisk.finance')}: {t(reviewDescriptions[item.review_status]??'providerRisk.reviewUnknown')}</small>
          <small>{t('providerRisk.matching')}:
            {item.amount_matches&&item.channel_matches&&item.reference_matches&&
             item.settled_at_matches?t('providerRisk.matched'):
