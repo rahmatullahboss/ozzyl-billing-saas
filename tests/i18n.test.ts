@@ -178,9 +178,25 @@ test('CP76 and CP77 evidence text remains bilingual and fail-closed for bank ver
 
 
 test('CP74 CP75 CP78 have typed bilingual fail-closed messages',()=>{
- const keys=['proofRequest.disclaimer','proofRequest.saved','proofRequest.confirm','providerRisk.disclaimer','providerRisk.verified','providerRisk.matched','refundCase.disclaimer','refundCase.saved','refundCase.confirm'] as const;
+ const keys=['proofRequest.disclaimer','proofRequest.saved','proofRequest.confirm','providerRisk.disclaimer','providerRisk.verified','providerRisk.matched','providerRisk.reviewPending','providerRisk.reviewHeld','providerRisk.reviewRejected','providerRisk.reviewRevoked','providerRisk.reviewUnknown','providerRisk.adapterNotConfigured','refundCase.disclaimer','refundCase.saved','refundCase.confirm'] as const;
  for(const key of keys){const bn=translate(key,'bn'),en=translate(key,'en');assert.ok(bn.trim()&&en.trim(),key);assert.doesNotMatch(en,/[\u0980-\u09ff]/,key);}
  assert.match(translate('proofRequest.disclaimer','en'),/not bank\/PSP API verified/);
  assert.match(translate('providerRisk.verified','en'),/Dealer payable: No/);
  assert.match(translate('refundCase.disclaimer','en'),/no provider API verification/);
+});
+
+test('CP77 independent evidence review statuses and metadata flags render bilingually without verifying funds',()=>{
+  const keys=[
+    'indReview.pendingStatus','indReview.hold','indReview.reject',
+    'indReview.revoke','indReview.yes','indReview.no',
+    'indReview.uncertain','indReview.recorded'
+  ] as const;
+  for(const key of keys){
+    const bn=translate(key,'bn'),en=translate(key,'en');
+    assert.ok(bn.trim()&&en.trim(),key+' has empty text');
+    assert.doesNotMatch(en,/[\u0980-\u09ff]/,key+' contains Bangla in English UI');
+  }
+  assert.match(translate('indReview.pendingStatus','en'),/unverified/);
+  assert.match(translate('indReview.yes','en'),/metadata only/);
+  assert.match(translate('indReview.recorded','en'),/no merchant access, dealer commission or payout change/);
 });

@@ -1,11 +1,17 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {
   loadIndependentEvidenceReviews,recordIndependentEvidenceReview,
-  type IndependentReviewCommand,type IndependentReviewPage
+  type IndependentReviewCommand,type IndependentReviewPage,type IndependentReviewSource
 } from './saas-evidence-independent-review-api.js';
-import {useLanguage} from '../i18n.js';
+import {useLanguage,type TranslationKey} from '../i18n.js';
 
 type Action=IndependentReviewCommand['action'];
+const statusLabels:Record<IndependentReviewSource['review_status'],TranslationKey>={
+  PENDING_REVIEW:'indReview.pendingStatus',
+  HOLD_FOR_PROVIDER_AUTHENTICATION:'indReview.hold',
+  REJECT_EVIDENCE:'indReview.reject',
+  REVOKE_EVIDENCE:'indReview.revoke'
+};
 const actionLabels:Record<Action,'indReview.hold'|'indReview.reject'|'indReview.revoke'>={
  HOLD_FOR_PROVIDER_AUTHENTICATION:'indReview.hold',
  REJECT_EVIDENCE:'indReview.reject',
@@ -35,7 +41,7 @@ export function SaasEvidenceIndependentReviewPanel({enabled,sessionScope}:{
    if(!enabled)return ()=>{alive=false;};
    void loadIndependentEvidenceReviews().then(result=>{
      if(alive){setPage(result);setReady(true);}
-   }).catch(e=>{if(alive)setError(e instanceof Error?e.message:t('indReview.loadError'));});
+   }).catch(e=>{if(alive)setError(t('indReview.loadError'));});
    return ()=>{alive=false;};
  },[enabled,sessionScope]);
  useEffect(()=>{
@@ -53,9 +59,9 @@ export function SaasEvidenceIndependentReviewPanel({enabled,sessionScope}:{
    try{
      const result=await recordIndependentEvidenceReview(command);
      pending.current=null;setRevision(n=>n+1);
-     setNotice(result.status+' — '+t('indReview.recorded'));
+     setNotice(t(statusLabels[result.status])+' — '+t('indReview.recorded'));
      await refresh();
-   }catch(e){setError(e instanceof Error?e.message:t('indReview.uncertain'));}
+   }catch(e){setError(t('indReview.uncertain'));}
    finally{setBusy(false);}
  }
  function submit(e:React.FormEvent){
@@ -90,14 +96,14 @@ export function SaasEvidenceIndependentReviewPanel({enabled,sessionScope}:{
        <h4>{t('indReview.queue')}</h4>
        <button type="button" className="od-secondary" disabled={busy||hasPending}
          onClick={()=>void loadIndependentEvidenceReviews()
-           .then(setPage).catch(e=>setError(e instanceof Error?e.message:t('indReview.refreshError')))}>
+           .then(setPage).catch(e=>setError(t('indReview.refreshError')))}>
          {t('indReview.refresh')}
        </button>
        {page?.items.map(item=><article className="od-contract" key={item.submission_id}>
          <strong>{t('indReview.evidence')}: {item.submission_id}</strong>
          <small>{t('indReview.request')}: {item.proof_request_id} · {t('indReview.shop')}: {item.shop_id}</small>
-         <span>{t('indReview.status')}: {item.review_status}</span>
-         <small>{t('indReview.amount')}: {String(item.amount_matches)} · {t('indReview.channel')}: {String(item.channel_matches)} · {t('indReview.reference')}: {String(item.reference_matches)} · {t('indReview.time')}: {String(item.settled_at_matches)} ({t('indReview.metaOnly')})</small>
+         <span>{t('indReview.status')}: {t(statusLabels[item.review_status])}</span>
+         <small>{t('indReview.amount')}: {t(item.amount_matches?'indReview.yes':'indReview.no')} · {t('indReview.channel')}: {t(item.channel_matches?'indReview.yes':'indReview.no')} · {t('indReview.reference')}: {t(item.reference_matches?'indReview.yes':'indReview.no')} · {t('indReview.time')}: {t(item.settled_at_matches?'indReview.yes':'indReview.no')} ({t('indReview.metaOnly')})</small>
          {item.review_status!=='REJECT_EVIDENCE'&&item.review_status!=='REVOKE_EVIDENCE'?
            <button type="button" className="od-secondary" disabled={busy||hasPending}
              onClick={()=>{
@@ -118,7 +124,7 @@ export function SaasEvidenceIndependentReviewPanel({enabled,sessionScope}:{
                ...prev.items,...next.items.filter(item=>
                  !prev.items.some(old=>old.submission_id===item.submission_id))
              ]}:next);
-           }catch(e){setError(e instanceof Error?e.message:t('indReview.paginationError'));}
+           }catch(e){setError(t('indReview.paginationError'));}
          })()}>
          {t('indReview.more')}
        </button>}
