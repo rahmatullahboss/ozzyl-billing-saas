@@ -298,6 +298,132 @@ try{
       WHERE shop_id=$1 AND customer_id=$2 AND channel='SMS'
         AND purpose='PROMOTIONAL_OFFERS'`,[syntheticShop,customerId]);
     assert.equal(count.rows[0].n,2);
+    stage='AUTH064_EXPIRED_REVOKED_AND_CROSS_SHOP_DENIAL';
+    const {sessionTokenHash:hashSession}=await import('../src/auth.js');
+    const {scopedAuthenticatedConsentTx}=await import('../src/consent-writer-db.js');
+    const getExtraSession=async()=>{
+      const response=await server.inject({method:'POST',url:'/api/auth/login',
+        headers:{'x-ozzyl-client':'1'},payload:{
+          email:'control-'+tag+'@example.invalid',password}});
+      assert.equal(response.statusCode,200,'additional synthetic Owner login');
+      const cookie=response.cookies.find(x=>x.name==='ozzyl_session');
+      assert.ok(cookie?.value);
+      return cookie.value;
+    };
+    const deniedRevokeBody=()=>({channel:'SMS',purpose:'PROMOTIONAL_OFFERS',
+      commandId:randomUUID(),decision:'REVOKE'});
+    const expiredToken=await getExtraSession();
+    const expiredHash=hashSession(expiredToken);
+    await owner.query(`UPDATE sessions SET expires_at=now()-interval '60 seconds'
+      WHERE token_hash=$1`,[expiredHash]);
+    const expiredHttp=await server.inject({method:'POST',url:endpoint,
+      headers:{'x-ozzyl-client':'1',cookie:'ozzyl_session='+expiredToken},
+      payload:deniedRevokeBody()});
+    assert.equal(expiredHttp.statusCode,401,'expired Owner cookie rejected');
+    await assert.rejects(
+      scopedAuthenticatedConsentTx(syntheticShop,syntheticUser,expiredHash,
+        async()=>true),
+      e=>e?.statusCode===401&&e?.code==='CONSENT_SESSION_EXPIRED');
+
+    const revokedToken=await getExtraSession();
+    const revokedHash=hashSession(revokedToken);
+    await owner.query('DELETE FROM sessions WHERE token_hash=$1',[revokedHash]);
+    const revokedHttp=await server.inject({method:'POST',url:endpoint,
+      headers:{'x-ozzyl-client':'1',cookie:'ozzyl_session='+revokedToken},
+      payload:deniedRevokeBody()});
+    assert.equal(revokedHttp.statusCode,401,'revoked Owner cookie rejected');
+    await assert.rejects(
+      scopedAuthenticatedConsentTx(syntheticShop,syntheticUser,revokedHash,
+        async()=>true),
+      e=>e?.statusCode===401&&e?.code==='CONSENT_SESSION_EXPIRED');
+
+    const foreignUser=randomUUID(),foreignShop=randomUUID(),foreignCustomer=randomUUID();
+    await owner.query(`INSERT INTO users(id,email,display_name,password_hash,email_verified_at)
+      VALUES($1,$2,'Foreign Owner','synthetic',now())`,
+      [foreignUser,'foreign-'+tag+'@example.invalid']);
+    await owner.query(`INSERT INTO shops(id,slug,name,owner_user_id,active_until)
+      VALUES($1,$2,'Foreign synthetic shop',$3,now()+interval '60 days')`,
+      [foreignShop,'foreign-'+tag,foreignUser]);
+    await owner.query(`INSERT INTO memberships(shop_id,user_id,role,active)
+      VALUES($1,$2,'OWNER',true)`,[foreignShop,foreignUser]);
+    await owner.query(`INSERT INTO customers(id,shop_id,name,phone,active)
+      VALUES($1,$2,'Foreign Customer','+8801711111111',true)`,
+      [foreignCustomer,foreignShop]);
+    const foreignEndpoint='/api/shops/'+foreignShop+'/customers/'+foreignCustomer+
+      '/marketing-consent';
+    const foreignGet=await server.inject({method:'GET',
+      url:foreignEndpoint+'?purpose=PROMOTIONAL_OFFERS',
+      headers:{cookie:authCookie}});
+    assert.equal(foreignGet.statusCode,403,'foreign shop read denied');
+    const foreignPost=await server.inject({method:'POST',url:foreignEndpoint,
+      headers:consentHeaders,payload:deniedRevokeBody()});
+    assert.equal(foreignPost.statusCode,403,'foreign shop consent append denied');
+    const foreignCount=await owner.query(`SELECT count(*)::int AS n
+      FROM marketing_consent_events WHERE shop_id=$1`,[foreignShop]);
+    assert.equal(foreignCount.rows[0].n,0);
+
+    await owner.query(`UPDATE memberships SET active=false
+      WHERE shop_id=$1 AND user_id=$2`,[syntheticShop,syntheticUser]);
+    const membershipDenied=await server.inject({method:'POST',url:endpoint,
+      headers:consentHeaders,payload:deniedRevokeBody()});
+    assert.equal(membershipDenied.statusCode,403,'disabled membership denied');
+    await owner.query(`UPDATE memberships SET active=true
+      WHERE shop_id=$1 AND user_id=$2`,[syntheticShop,syntheticUser]);
+    await owner.query('UPDATE customers SET active=false WHERE id=$1',[customerId]);
+    const archiveOptin=await server.inject({method:'POST',url:endpoint,
+      headers:consentHeaders,payload:{channel:'SMS',purpose:'PROMOTIONAL_OFFERS',
+        commandId:randomUUID(),decision:'OPT_IN',affirmative:true,
+        expectedRevision:'2',noticeVersion:'ozzyl-consent-bn-v1'}});
+    assert.equal(archiveOptin.statusCode,409,'archived customer opt-in denied');
+    await owner.query('UPDATE customers SET active=true WHERE id=$1',[customerId]);
+    const finalCount=await owner.query(`SELECT count(*)::int AS n
+      FROM marketing_consent_events WHERE shop_id=$1 AND customer_id=$2`,
+      [syntheticShop,customerId]);
+    assert.equal(finalCount.rows[0].n,2,'negative probes cannot append events');
+
+    stage='AUTH064_CUSTOMER_AND_OWNER_ROW_LOCK_SERIALIZATION';
+    let signalEntered,releaseHeld;
+    const entered=new Promise(resolve=>{signalEntered=resolve;});
+    const held=new Promise(resolve=>{releaseHeld=resolve;});
+    const guarded=scopedAuthenticatedConsentTx(syntheticShop,syntheticUser,
+      hashSession(sessionCookie.value),async tx=>{
+        await tx.query('SELECT active FROM customers WHERE shop_id=$1 AND id=$2 FOR UPDATE',
+          [syntheticShop,customerId]);
+        const auth=await tx.query(
+          'SELECT public.marketing_consent_lock_authority($1::uuid,$2::uuid,$3::uuid) AS active',
+          [syntheticShop,customerId,syntheticUser]);
+        assert.equal(auth.rows[0]?.active,true);
+        signalEntered();
+        await held;
+        return true;
+      });
+    const contender=new pg.Client({connectionString:ownerUrl});
+    try{
+      await entered;
+      await contender.connect();
+      const conflicts=async(sql,args)=>{
+        await contender.query('BEGIN');
+        await contender.query("SET LOCAL lock_timeout='250ms'");
+        let code='';
+        try{await contender.query(sql,args);}catch(e){code=e.code??'';}
+        await contender.query('ROLLBACK');
+        assert.equal(code,'55P03','authority lock must serialize status updates');
+      };
+      await conflicts('UPDATE memberships SET active=false WHERE shop_id=$1 AND user_id=$2',
+        [syntheticShop,syntheticUser]);
+      await conflicts('UPDATE customers SET active=false WHERE shop_id=$1 AND id=$2',
+        [syntheticShop,customerId]);
+    }finally{
+      releaseHeld();
+      await contender.end().catch(()=>undefined);
+    }
+    assert.equal(await guarded,true);
+    Object.assign(report,{
+      expiredSessionHttpAndSqlDenied:true,revokedSessionHttpAndSqlDenied:true,
+      foreignShopReadWriteDenied:true,ownerMembershipRevokedDenied:true,
+      archivedCustomerOptinDenied:true,ownerAndCustomerRowLocksSerialized:true,
+      consentEventsAfterNegativeProbes:2
+    });
     const {closeConsentWriterForLocalQa}=await import('../src/consent-writer-db.js');
     closeConsentPool=closeConsentWriterForLocalQa;
     Object.assign(report,{consentOptinHttp:true,consentRevokeHttp:true,
