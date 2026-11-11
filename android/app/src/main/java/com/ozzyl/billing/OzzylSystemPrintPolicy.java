@@ -2,6 +2,7 @@ package com.ozzyl.billing;
 
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.DataInputStream;
 import java.io.IOException;
 
 /**
@@ -39,5 +40,28 @@ final class OzzylSystemPrintPolicy {
                 throw new IOException("Ticket is not PDF");
         }
         return file;
+    }
+
+    /**
+     * Freeze the exact PDF bytes when the user opens the system print dialog.
+     * A later cache cleanup, file replacement, or activity restart must never
+     * change the document being delivered by this print adapter.
+     * The strict size cap bounds each in-memory snapshot to 12 MiB.
+     */
+    static byte[] snapshotPdf(File cacheDir, String name) throws IOException {
+        File file = verifiedPdf(cacheDir, name);
+        long length = file.length();
+        if (length < 8 || length > MAX_PDF_BYTES)
+            throw new IOException("Invalid ticket PDF size");
+        byte[] document = new byte[(int)length];
+        try (DataInputStream in = new DataInputStream(new FileInputStream(file))) {
+            in.readFully(document);
+            if (in.read() != -1)
+                throw new IOException("Ticket PDF changed during snapshot");
+        }
+        if (document[0] != '%' || document[1] != 'P' ||
+            document[2] != 'D' || document[3] != 'F' || document[4] != '-')
+            throw new IOException("Ticket is not PDF");
+        return document;
     }
 }
