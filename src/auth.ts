@@ -3,6 +3,7 @@ import argon2 from 'argon2';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { pool } from './db.js';
 import { config } from './config.js';
+import {insertAuthenticatedSession} from './auth-session-writer.js';
 
 export type Actor = { id: string; name: string; email: string };
 export type ShopActor = Actor & { shopId: string; shopName: string; role: 'OWNER' | 'CASHIER'; activeUntil: Date; subscriptionMode:'FIXED'|'ONGOING'; subscriptionDisabledAt:Date|null };
@@ -13,7 +14,7 @@ export async function passwordHash(password: string) { return argon2.hash(passwo
 export async function passwordMatches(hash: string, password: string) { return argon2.verify(hash, password); }
 export async function createSession(userId: string, reply: FastifyReply) {
   const token = randomBytes(32).toString('base64url');
-  await pool.query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now() + interval '7 days')", [digest(token), userId]);
+  await insertAuthenticatedSession(digest(token),userId);
   await pool.query('UPDATE users SET last_login_at=now() WHERE id=$1',[userId]);
   reply.setCookie(cookieName, token, { path: '/', httpOnly: true, secure: config.production, sameSite: 'lax', maxAge: 7 * 86400 });
 }
