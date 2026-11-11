@@ -107,3 +107,15 @@ Updated: 10 November 2026. Source of truth is branch `task/ui-i18n-bn-en-2026111
 - Do **not** auto-merge a stale ref or deploy merely because a focused browser smoke passed. Check main/head divergence, code review and branch protection immediately before promotion.
 
 **Status:** translated and main-integrated candidate, with reviewed focused QA. Production deploy: **not performed**.
+
+## 11 November — Public Dealer / About / Security UI bilingual expansion and PR
+
+- Newly localized all visible landing Dealer program sections: desktop/mobile header and footer, 8 benefits, 5 process steps, 7 FAQs, eligibility, dealer vs Ozzyl duties, hypothetical 50% commission and non-guarantee, SEO titles/descriptions. Canonical SVG wordmark replaces legacy "O" brand.
+- Dealer application, contact and legal routes still fail closed. The paused routes and not-found page are localized in BN/EN. `DEALER_APPLICATION_ENABLED`, `DEALER_LEGAL_PUBLISHED`, `DEALER_CONTACT_VERIFIED` remain false; neither a live form nor private dealer access is enabled.
+- Informational About and Security pages plus shared public info layout are bilingual; ordinary POS invoice is still explicitly not an NBR-approved VAT/EFD receipt. The Draft legal policy UI clearly states that no English legal translation has been approved; binding legal content is not translated or published.
+- Desktop and 390px/320px mobile language pickers preserve selection; Dealer route and meta robots privacy gates were independently tested.
+- `node --import tsx --test tests/dealer-public-pages.test.ts tests/i18n.test.ts` **9/9 PASS**. Updated existing source-string tests to assert both catalog languages and business policy rather than old hardcoded Bengali literals.
+- `node --import tsx scripts/qa-a00-ri57-batch.mjs browser 17 1` from latest 51-migration isolated QA: **6/6 PASS**, including new Dealer/paused-route and About/Security EN layout checks, authenticated POS English invoice/receipt and language persistence; disposable database and restricted executor cleaned.
+- `npm run build`, `npm run typecheck` PASS. Fresh-build `node scripts/check-billing-dark-contrast.mjs` **17/17 PASS**. Brand asset unit tests **3 PASS / 1 SKIP**.
+- Merged latest `main` documentation-only dark-mode evidence without conflicts, then submitted [Draft PR #15](https://github.com/rahmatullahboss/ozzyl-billing-saas/pull/15). PR is a review candidate; no production deployment.
+- Remaining: some separately owned Dealer Admin and future live application/legal UI not fully localized; full new-main native/browser release matrix and real backup/production migration preflight are not certified. No auto-merge, real payments or catalog SKU deletion.
