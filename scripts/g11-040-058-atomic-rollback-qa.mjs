@@ -23,10 +23,11 @@ function run(program,args,{env=process.env,timeout=90000}={}){
 }
 const git=run('git',['rev-parse','HEAD']);
 assert.equal(git.exit,0);assert.equal(git.stdout.trim(),sha);
-assert.equal(MIGRATION_FILES.length,54);
+assert.equal(MIGRATION_FILES.length,55);
 assert.equal(MIGRATION_FILES[34],'039_supplier_paid_return_receivables.sql');
 assert.equal(MIGRATION_FILES[35],'040_dealer_control_plane.sql');
-assert.equal(MIGRATION_FILES.at(-1),'058_dealer_verified_identity_lock.sql');
+assert.deepEqual(MIGRATION_FILES.slice(-2),[
+  '058_dealer_verified_identity_lock.sql','059_marketing_consent_authority_row_locks.sql']);
 const rnd=randomBytes(8).toString('hex'),container='ozzyl-g11-cutover-rollback-'+rnd;
 const pass=randomBytes(24).toString('hex'),appPass=randomBytes(24).toString('hex');
 let started=false,client=null,removed=false,stage='PREPARE';
@@ -114,20 +115,20 @@ try{
   const appAfter=await client.query(
     "SELECT has_table_privilege('ozzyl_app','public.invoices','SELECT') AS select_ok");
   assert.equal(appAfter.rows[0].select_ok,true,'rollback broke POS invoice SELECT');
-  stage='RECOVER_AND_APPLY_ALL_19';
+  stage='RECOVER_AND_APPLY_ALL_20';
   await client.query('DROP FUNCTION public.dealer_lock_verified_user(uuid)');
   const recovered=run(process.execPath,['--import','tsx','src/migrate.ts'],{env});
   assert.equal(recovered.exit,0,'canonical migrator did not recover after clearing fault');
   const applied=recovered.stdout.trim().split('\n').map(x=>{try{return JSON.parse(x)}catch{return null}})
     .find(x=>x?.status==='MIGRATION_PASS');
   assert.ok(applied,'no migration success receipt');
-  assert.deepEqual([applied.applied,applied.skipped,applied.ledgerEntries],[19,35,54]);
+  assert.deepEqual([applied.applied,applied.skipped,applied.ledgerEntries],[20,35,55]);
   stage='REPLAY_AND_ROLE_VALIDATE';
   const replay=run(process.execPath,['--import','tsx','src/migrate.ts'],{env});
   assert.equal(replay.exit,0);
   const rp=replay.stdout.trim().split('\n').map(x=>{try{return JSON.parse(x)}catch{return null}})
     .find(x=>x?.status==='MIGRATION_PASS');
-  assert.deepEqual([rp.applied,rp.skipped,rp.ledgerEntries],[0,54,54]);
+  assert.deepEqual([rp.applied,rp.skipped,rp.ledgerEntries],[0,55,55]);
   const role=await client.query(`SELECT
     to_regclass('public.dealers') IS NOT NULL AS dealer_exists,
     EXISTS(SELECT 1 FROM pg_roles WHERE rolname='ozzyl_dealer_platform'
@@ -140,7 +141,7 @@ try{
     baselineRecorded:35,intentionallyFailedMigration:'058',
     afterFailureLedgerEntries:35,
     leakedDealerTables:false,leakedConsentTables:false,leakedPlatformRole:false,
-    ordinaryBillingRightsPreserved:true,recoveredApplied:19,replayedSkipped:54,
+    ordinaryBillingRightsPreserved:true,recoveredApplied:20,replayedSkipped:55,
     noLiveWrites:true});
 }catch(e){
   report.status='G11_CUTOVER_ATOMICITY_HOLD';
