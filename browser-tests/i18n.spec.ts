@@ -82,3 +82,33 @@ test('authenticated mobile owner bills and views receipt in English after switch
   await expect(page.getByRole('navigation',{name:'Mobile navigation'})).toBeVisible();
   expect((await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth))).toBeLessThanOrEqual(1);
 });
+
+
+test('dealer public pages switch both languages, preserve disclaimers and keep application fail-closed on mobile',async({page})=>{
+  await page.goto('/dealers');
+  await expect(page.getByRole('heading',{level:1})).toContainText('ডিলারশিপ নিন');
+  await page.getByRole('combobox',{name:'ভাষা'}).selectOption('en');
+  await expect(page.locator('html')).toHaveAttribute('lang','en');
+  await expect(page.getByRole('heading',{level:1})).toContainText('Become an Ozzyl Billing dealer');
+  await expect(page.getByRole('navigation',{name:'Dealership navigation'})).toBeVisible();
+  await expect(page.locator('.dl-benefit-grid .dl-card')).toHaveCount(8);
+  await expect(page.locator('.dl-faq-list details')).toHaveCount(7);
+  await expect(page.getByText('No earnings or commission payout is guaranteed.',{exact:false})).toBeVisible();
+  await page.setViewportSize({width:390,height:844});
+  await page.reload();
+  await expect(page.getByRole('heading',{level:1})).toContainText('Become an Ozzyl Billing dealer');
+  await page.getByRole('button',{name:'Open menu'}).click();
+  const menu=page.getByRole('navigation',{name:'Mobile dealership navigation'});
+  await expect(menu.getByRole('combobox',{name:'Language'})).toBeVisible();
+  await menu.getByRole('combobox',{name:'Language'}).selectOption('bn');
+  await expect(page.getByRole('heading',{level:1})).toContainText('ডিলারশিপ নিন');
+  const width=await page.evaluate(()=>({doc:document.documentElement.scrollWidth,viewport:document.documentElement.clientWidth}));
+  expect(width.doc).toBeLessThanOrEqual(width.viewport+1);
+  await menu.getByRole('link',{name:'যোগাযোগ / আবেদন'}).click();
+  await expect(page.getByRole('heading',{level:1,name:'অনলাইন আবেদন এখনো চালু হয়নি'})).toBeVisible();
+  await expect(page.getByRole('textbox')).toHaveCount(0);
+  await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content','noindex,nofollow');
+  await page.getByRole('button',{name:'মেনু খুলুন'}).click();
+  await page.getByRole('navigation',{name:'মোবাইল ডিলারশিপ নেভিগেশন'}).getByRole('combobox',{name:'ভাষা'}).selectOption('en');
+  await expect(page.getByRole('heading',{level:1,name:'Online applications are not available yet'})).toBeVisible();
+});
