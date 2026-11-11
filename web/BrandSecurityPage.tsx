@@ -1,32 +1,34 @@
 import {BrandPolicyLayout,BrandPageCard,BrandPageGrid,BrandPageSection} from './BrandPolicyLayout';
+import {useLanguage} from './i18n.js';
 
 export function BrandSecurityPage() {
+  const {t}=useLanguage();
   return <BrandPolicyLayout
-    eyebrow="নিরাপত্তা ও দায়িত্ব"
-    title="দোকানের তথ্য, নির্ধারিত অনুমতির মধ্যে"
-    summary="Ozzyl Billing-এ পরিচয় যাচাই, ভূমিকা অনুযায়ী অ্যাক্সেস এবং দোকানভিত্তিক তথ্য পৃথক রাখার ব্যবস্থা রয়েছে। কোনো ডিজিটাল সেবাই সম্পূর্ণ ঝুঁকিমুক্ত নয়।">
-    <BrandPageSection id="security-controls" title="যেভাবে অ্যাক্সেস নিয়ন্ত্রণ করা হয়">
+    eyebrow={t('securityPage.eyebrow')}
+    title={t('securityPage.title')}
+    summary={t('securityPage.summary')}>
+    <BrandPageSection id="security-controls" title={t('securityPage.controlsTitle')}>
       <BrandPageGrid>
-        <BrandPageCard title="যাচাইকৃত অ্যাকাউন্ট"><p>নতুন দোকানের নিবন্ধনে ইমেইল যাচাই এবং কর্মীর জন্য আমন্ত্রণভিত্তিক অ্যাক্সেসের ব্যবস্থা।</p></BrandPageCard>
-        <BrandPageCard title="ভূমিকাভিত্তিক অনুমতি"><p>মালিক ও ক্যাশিয়ারের ক্ষমতা আলাদা; কর্মী পূর্ণ মালিক-রিপোর্টে স্বয়ংক্রিয়ভাবে প্রবেশ করতে পারেন না।</p></BrandPageCard>
-        <BrandPageCard title="দোকানভিত্তিক সীমা"><p>API-তে দোকান ও ভূমিকার অনুমতি যাচাই এবং PostgreSQL row-level security-ভিত্তিক পৃথকীকরণ।</p></BrandPageCard>
-        <BrandPageCard title="লেনদেনের রেকর্ড"><p>বিলিংয়ের গুরুত্বপূর্ণ পরিবর্তন, অনুমোদন এবং পুনরায় অনুরোধ সামলানোর জন্য সার্ভার-নিয়ন্ত্রিত রেকর্ড ও যাচাই।</p></BrandPageCard>
+        <BrandPageCard title={t('securityPage.accountTitle')}><p>{t('securityPage.accountDesc')}</p></BrandPageCard>
+        <BrandPageCard title={t('securityPage.rolesTitle')}><p>{t('securityPage.rolesDesc')}</p></BrandPageCard>
+        <BrandPageCard title={t('securityPage.shopTitle')}><p>{t('securityPage.shopDesc')}</p></BrandPageCard>
+        <BrandPageCard title={t('securityPage.auditTitle')}><p>{t('securityPage.auditDesc')}</p></BrandPageCard>
       </BrandPageGrid>
     </BrandPageSection>
-    <BrandPageSection id="security-practices" title="পরিচালনাগত নিরাপত্তা">
-      <p>সেবার রক্ষণাবেক্ষণে ব্যাকআপ ও পুনরুদ্ধার যাচাইয়ের ব্যবস্থা ব্যবহৃত হয়। তবে নিরবচ্ছিন্ন সেবা, শূন্য তথ্যক্ষতি, নির্দিষ্ট পুনরুদ্ধারের সময় বা কোনো বাহ্যিক সনদের নিশ্চয়তা দেওয়া হচ্ছে না। প্রযোজ্য নিরাপত্তা ও পুনরুদ্ধার পদ্ধতি বাস্তব পরিবেশে নিয়মিত যাচাই করা দরকার।</p>
-      <p>তথ্য সংগ্রহ, প্রক্রিয়াকরণ, সংরক্ষণ এবং অন্য সেবাদাতার ভূমিকার বিস্তারিত <a href="/privacy">গোপনীয়তা নীতির খসড়ায়</a> আলাদা রাখা হয়েছে। অনুমোদিত নীতি প্রকাশের আগে ওই খসড়াকে চূড়ান্ত প্রতিশ্রুতি হিসেবে ব্যবহার করবেন না।</p>
+    <BrandPageSection id="security-practices" title={t('securityPage.operationsTitle')}>
+      <p>{t('securityPage.operationsDesc')}</p>
+      <p>{t('securityPage.privacyBefore')} <a href="/privacy">{t('securityPage.privacyLink')}</a>{t('securityPage.privacyAfter')}</p>
     </BrandPageSection>
-    <BrandPageSection id="security-owner" title="অ্যাকাউন্ট ব্যবহারকারীর করণীয়">
+    <BrandPageSection id="security-owner" title={t('securityPage.ownerTitle')}>
       <ul>
-        <li>শক্তিশালী, অন্য কোথাও ব্যবহার না-করা পাসওয়ার্ড রাখুন; OTP বা লগইন লিংক কাউকে দেবেন না।</li>
-        <li>কর্মীর কাজ অনুযায়ী সীমিত অনুমতি দিন এবং আর প্রয়োজন না হলে অ্যাক্সেস বন্ধ করুন।</li>
-        <li>ব্যবসার নিয়ম অনুসারে রসিদ, হিসাব ও প্রয়োজনীয় স্বাধীন রেকর্ড সংরক্ষণ করুন।</li>
-        <li>সন্দেহজনক বার্তা বা অনুরোধের ক্ষেত্রে প্রকাশিত যাচাইকৃত যোগাযোগ চ্যানেল নিশ্চিত না হওয়া পর্যন্ত গোপন তথ্য শেয়ার করবেন না।</li>
+        <li>{t('securityPage.owner1')}</li>
+        <li>{t('securityPage.owner2')}</li>
+        <li>{t('securityPage.owner3')}</li>
+        <li>{t('securityPage.owner4')}</li>
       </ul>
     </BrandPageSection>
-    <BrandPageSection id="security-claims" title="সনদ ও নিশ্চয়তা সম্পর্কে">
-      <p>এই পৃষ্ঠায় কোনো অযাচাইকৃত নিরাপত্তা সনদ, নিয়ন্ত্রক অনুমোদন, নির্দিষ্ট uptime প্রতিশ্রুতি বা তৃতীয় পক্ষের অডিট অর্জনের দাবি করা হচ্ছে না।</p>
+    <BrandPageSection id="security-claims" title={t('securityPage.claimsTitle')}>
+      <p>{t('securityPage.claimsDesc')}</p>
     </BrandPageSection>
   </BrandPolicyLayout>;
 }
