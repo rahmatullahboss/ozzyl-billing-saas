@@ -50,12 +50,14 @@ assert.ok(Number.isInteger(offset)&&offset>=0&&Number.isInteger(count)&&
   count>=1&&count<=10);
 const chosen=(mode==='native'?native:browser).slice(offset,offset+count);
 assert.ok(chosen.length>0,'empty batch');
-const tag=randomBytes(7).toString('hex');
+const tag=randomBytes(8).toString('hex');
+const dbName='ozzyl_r08_qa_'+tag;
+const nativeContainer='ozzyl-g11-node-'+tag;
 const container='ozzyl-g11-fullqa-'+tag;
 const pw=randomBytes(24).toString('hex');
 const appPw=randomBytes(24).toString('hex');
 const execPw=randomBytes(24).toString('hex');
-let started=false,client=null,clean=false;
+let started=false,client=null,clean=false,nativeStarted=false;
 const startedAt=Date.now();
 function safe(command,args){
   const a=exec(command,args,{timeout:35000});
@@ -78,21 +80,21 @@ try{
   state='DOCKER_START';
   safe('docker',['run','--rm','-d','--pull=never','--name',container,
     '--label','ozzyl.qa=g11-fullqa',
-    '--publish','127.0.0.1::5432',
+    '--publish','127.0.0.1::55492',
     '--tmpfs','/var/lib/postgresql:rw,size=1536m',
-    '-e','POSTGRES_DB=ozzyl_billing','-e','POSTGRES_USER=ozzyl_owner',
-    '-e','POSTGRES_PASSWORD='+pw,'postgres:18-alpine']);
+    '-e','POSTGRES_DB='+dbName,'-e','POSTGRES_USER=ozzyl_owner',
+    '-e','POSTGRES_PASSWORD='+pw,'postgres:18-alpine','-c','port=55492']);
   started=true;
   assert.equal(safe('docker',['inspect','--format',
     '{{index .Config.Labels "ozzyl.qa"}}',container]),'g11-fullqa');
-  const portText=safe('docker',['port',container,'5432/tcp']);
+  const portText=safe('docker',['port',container,'55492/tcp']);
   const match=/127\.0\.0\.1:(\d+)/.exec(portText);
   assert.ok(match,'QA Docker must bind loopback only');
   const port=Number(match[1]);
   for(let i=0;i<65;i++){
     try{
       client=new pg.Client({host:'127.0.0.1',port,
-        database:'ozzyl_billing',user:'ozzyl_owner',password:pw,
+        database:dbName,user:'ozzyl_owner',password:pw,
         connectionTimeoutMillis:1500});
       await client.connect();break;
     }catch{await client?.end().catch(()=>undefined);client=null;
@@ -102,10 +104,10 @@ try{
   const version=await client.query("SELECT current_setting('server_version_num')::int AS number");
   assert.ok(version.rows[0].number>=180000&&version.rows[0].number<190000);
   const base='postgres://';
-  const owner=base+'ozzyl_owner:'+pw+'@127.0.0.1:'+port+'/ozzyl_billing';
-  const app=base+'ozzyl_app:'+appPw+'@127.0.0.1:'+port+'/ozzyl_billing';
+  const owner=base+'ozzyl_owner:'+pw+'@127.0.0.1:'+port+'/'+dbName;
+  const app=base+'ozzyl_app:'+appPw+'@127.0.0.1:'+port+'/'+dbName;
   const login='ozzyl_g11_cash_'+tag;
-  const executor=base+login+':'+execPw+'@127.0.0.1:'+port+'/ozzyl_billing';
+  const executor=base+login+':'+execPw+'@127.0.0.1:'+port+'/'+dbName;
   const apiPort=await localPort(),webPort=await localPort();
   const env={...process.env,
     NODE_ENV:'test',DATABASE_OWNER_URL:owner,
@@ -136,8 +138,38 @@ try{
   state='TEST_'+mode;
   let result;
   if(mode==='native'){
-    result=exec(process.execPath,['--import','tsx','--test',
-      '--test-concurrency=1','--test-reporter=tap',...chosen],{env,timeout:102000});
+    // Native tests historically enforce fixed 127.0.0.1:55492 + an ephemeral
+    // ozzyl_r08_qa_<hex> DB. Preserve those guards WITHOUT exposing the host
+    // PG cluster: execute Node in a separate disposable container sharing only
+    // the ephemeral PostgreSQL Docker network namespace.
+    const inNet=(url)=>{const x=new URL(url);x.port='55492';return x.toString();};
+    const isolatedEnv={...env,DATABASE_URL:inNet(app),
+      DATABASE_OWNER_URL:inNet(owner),
+      CASH_REFUND_DATABASE_URL:inNet(executor),
+      ORDER_AGENT01_QA_PORT:'55492'};
+    const extra=[
+      '--env','NODE_ENV=test','--env','DATABASE_URL='+isolatedEnv.DATABASE_URL,
+      '--env','DATABASE_OWNER_URL='+isolatedEnv.DATABASE_OWNER_URL,
+      '--env','DATABASE_APP_PASSWORD='+appPw,
+      '--env','CASH_REFUND_DATABASE_URL='+isolatedEnv.CASH_REFUND_DATABASE_URL,
+      '--env','OZZYL_INTEGRATION_QA=1','--env','A00_RI_NO_PRODUCTION=1',
+      '--env','ORDER_AGENT01_QA_PORT=55492',
+      '--env','ENABLE_LOCAL_SIGNUP=true','--env','EMAIL_PROVIDER=smtp',
+      '--env','APP_ORIGIN=http://127.0.0.1:'+webPort,
+      '--env','SMTP_URL=smtp://127.0.0.1:55494',
+      '--env','SMTP_FROM=QA <qa@example.invalid>',
+      '--env','G11_QA_ISOLATED=YES',
+      '--env','DEALER_PLATFORM_ENABLED=false'];
+    nativeStarted=true;
+    result=exec('docker',['run','--rm','--pull=never',
+      '--name',nativeContainer,'--label','ozzyl.qa=g11-native',
+      '--network','container:'+container,
+      '--mount','type=bind,src='+process.cwd()+',dst='+process.cwd(),
+      '--workdir',process.cwd(),
+      '--user',String(process.getuid?.()??1000)+':'+String(process.getgid?.()??1000),
+      ...extra,'node:22','node','--import','tsx','--test',
+      '--test-concurrency=1','--test-reporter=tap',...chosen],
+      {env:process.env,timeout:102000});
     const lines=[...result.stdout.matchAll(/^# (tests|pass|fail|skipped|cancelled) (\d+)$/gm)];
     summary=Object.fromEntries(lines.map(v=>[v[1],Number(v[2])]));
     report.failedNames=[...result.stdout.matchAll(/^not ok \d+ - (.+)$/gm)]
@@ -167,6 +199,19 @@ try{
   process.exitCode=1;
 }finally{
   if(client)await client.end().catch(()=>undefined);
+  if(nativeStarted){
+    // --rm handles success; after timeout, remove only our labeled QA Node container.
+    const probe=exec('docker',['inspect','--format',
+      '{{index .Config.Labels "ozzyl.qa"}}',nativeContainer]);
+    if(probe.status===0){
+      if(probe.stdout.trim()!=='g11-native'){
+        report.cleanupHold=true;process.exitCode=1;
+      }else{
+        const removed=exec('docker',['rm','-f',nativeContainer]);
+        if(removed.status!==0){report.cleanupHold=true;process.exitCode=1;}
+      }
+    }
+  }
   if(started){
     try{
       if(safe('docker',['inspect','--format',
