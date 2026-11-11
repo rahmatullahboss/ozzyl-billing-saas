@@ -37,7 +37,7 @@ export function assess055Readiness({
     manifest[50]==='055_cogs_evidence_sidecar.sql'&&
     (manifest.length===51||
       JSON.stringify(manifest.slice(51))===JSON.stringify(securitySuffix))&&
-    manifest.every(x=>typeof x==='string'&&/^\\d{3}_[a-z0-9_]+\\.sql$/.test(x))&&
+    manifest.every(x=>typeof x==='string'&&/^\d{3}_[a-z0-9_]+\.sql$/.test(x))&&
     new Set(manifest.map(x=>x.slice(0,3))).size===manifest.length;
   const ledgerValid=canonical&&ledger?.status==='READ_ONLY_RUNNING_PRODUCTION_LEDGER_PASS'&&
     ledger?.manifest===manifest.length&&ledger?.unknown?.length===0&&
@@ -77,7 +77,8 @@ export function assess055Readiness({
     status:'HOLD_RELEASE_NOT_AUTHORIZED',
     sourceHead,trackedMain,remoteMain,
     sourceAligned,
-    productionSchemaStage:preMigration?'PRE_MIGRATION_039':postMigration?\n      (manifest.length===54?'ALREADY_058':'ALREADY_055'):'INVALID_OR_UNVERIFIED',
+    productionSchemaStage:preMigration?'PRE_MIGRATION_039':postMigration?
+      (manifest.length===54?'ALREADY_058':'ALREADY_055'):'INVALID_OR_UNVERIFIED',
     manifestCount:manifest?.length??null,
     liveLedgerCount:ledger?.recorded??null,
     pendingMigrations:preMigration?manifest.slice(35):[],
