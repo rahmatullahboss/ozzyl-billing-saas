@@ -349,6 +349,29 @@ try{
     cookies:{[cookieName]:issuedCookie.token}
   });
   assert.equal(roundTripActor?.id,user);
+  if(process.env.AUTH063_FULL_REGRESSION==='YES'){
+    stage='FULL_SERIAL_REGRESSION_DISPOSABLE_PG18';
+    const qaEnv={...env,CI:'',AUTH062_LOCAL_ONLY:'YES',
+      CONSENT063_LOCAL_ONLY:'YES',ORDER_AGENT01_QA_PORT:String(port),
+      OZZYL_INTEGRATION_QA:'0',CP88_ISOLATED_PG18:'0'};
+    const suite=cmd('npm',['run','test:serial'],qaEnv,105000);
+    const lines=(suite.stdout+'\n'+suite.stderr).split('\n');
+    const summary=Object.fromEntries(
+      ['tests','pass','fail','skip','cancelled'].map(key=>{
+        const line=lines.findLast(line=>line.startsWith('# '+key+' '));
+        return [key,line?Number(line.slice(('# '+key+' ').length)):null];
+      }));
+    const failures=lines.filter(line=>line.startsWith('not ok ')).slice(0,20);
+    report.fullSuite={...summary,exitCode:suite.code,timeout:suite.err??null,failures};
+    if(suite.code!==0||suite.err){
+      const details=[];
+      for(let i=0;i<lines.length;i++){
+        if(lines[i].startsWith('not ok '))details.push(lines.slice(i,i+13).join(' '));
+      }
+      report.fullSuite.failureDetails=details.slice(0,14);
+      throw Error('AUTH063_FULL_REGRESSION_GATE_FAILED');
+    }
+  }
   const residual=Object.values(extra).some(Boolean);
   report.status=residual?'CONSENT063_QA_FAILED':'CONSENT063_AUTHENTICATED_WRITER_QA_PASS';
   Object.assign(report,{migrationCount:59,replayedChecksums:59,
