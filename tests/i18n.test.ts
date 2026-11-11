@@ -135,3 +135,23 @@ test('manual clearing and owner-certified receipt labels remain bilingual and no
   assert.match(translate('ownerReceipt.notEntitled','en'),/not active/);
   assert.match(translate('ownerReceipt.immutable','en'),/separate approval/);
 });
+
+
+test('SaaS refund and entitlement labels are bilingual with immutable financial and non-payout semantics',()=>{
+  const keys=[
+    'saasRefund.disclaimer','saasRefund.saved','saasRefund.immutable',
+    'saasRefund.notPayable','saasRefund.pending','saasRefund.confirm',
+    'entitlement.disclaimer','entitlement.immutable','entitlement.saved',
+    'entitlement.notRevoked','entitlement.unrefunded','entitlement.queueOnly'
+  ] as const;
+  for(const key of keys){
+    const bn=translate(key,'bn'),en=translate(key,'en');
+    assert.ok(bn.trim()&&en.trim(),key+' missing translation');
+    assert.doesNotMatch(en,/[\u0980-\u09ff]/,key+' contains Bangla in English');
+  }
+  assert.match(translate('saasRefund.disclaimer','en'),/does not send money/);
+  assert.match(translate('saasRefund.immutable','en'),/cannot be modified/);
+  assert.match(translate('entitlement.disclaimer','en'),/fully unrefunded collection/);
+  assert.match(translate('entitlement.immutable','en'),/a refund blocks activation/);
+  assert.match(translate('entitlement.notRevoked','en'),/not automatically revoked/);
+});
