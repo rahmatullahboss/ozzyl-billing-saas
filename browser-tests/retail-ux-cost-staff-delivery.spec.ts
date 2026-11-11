@@ -39,6 +39,16 @@ test('owner: cost + stock same product save, compact staff, owner permissions in
   await expect(page.locator('.pi-panel')).toBeVisible();
   await expect(page.locator('.pi-panel')).toContainText('Retail Cost QA');
   await expect(page.locator('.pi-panel')).toContainText('Reorder preview');
+  const cogs=page.locator('.cogs-coverage');
+  await expect(cogs).toBeVisible();
+  await expect(cogs).toContainText('Retail Cost QA');
+  await expect(cogs).toContainText('UNKNOWN');
+  await cogs.getByRole('button',{name:'Opening cost অনুমোদন'}).click();
+  await page.locator('.cogs-opening input:not([type=checkbox])').nth(0).fill('1926.00');
+  await page.locator('.cogs-opening input:not([type=checkbox])').nth(1).fill('QA physical count receipt A00');
+  await page.locator('.cogs-opening input[type=checkbox]').check();
+  await page.locator('.cogs-opening').getByRole('button',{name:'প্রমাণ নথিভুক্ত করুন'}).click();
+  await expect(cogs).toContainText('প্রমাণিত inventory asset');
   const product=await page.evaluate(async()=>{
     const me=await fetch('/api/me').then(r=>r.json());
     const list=await fetch('/api/shops/'+me.shops[0].id+'/products').then(r=>r.json());

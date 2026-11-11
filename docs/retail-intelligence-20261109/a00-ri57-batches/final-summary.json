@@ -1,0 +1,31 @@
+{
+  "qaSourceSha": "26450babd5af8ad52fd55582967c04b6f5400671",
+  "native": {
+    "batches": 12,
+    "files": 92,
+    "pass": 401,
+    "fail": 0,
+    "skipped": 8,
+    "allCleanup": true
+  },
+  "browser": {
+    "batches": 10,
+    "files": 47,
+    "pass": 83,
+    "fail": 0,
+    "skipped": 2,
+    "allCleanup": true
+  },
+  "migrations": {
+    "freshApplied": 37,
+    "replaySkipped": 37,
+    "ledgerEntries": 37
+  },
+  "extra": {
+    "ri07IsolatedChromePass": 1,
+    "productionCopyPreflightPass": true,
+    "originalMetricsPreserved": 20,
+    "financeChecks": 7,
+    "newRlsTables": 4
+  }
+}

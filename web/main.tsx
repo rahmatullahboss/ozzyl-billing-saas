@@ -12,6 +12,10 @@ import './staff.css';
 import './platform.css';
 import {PlatformSubscriptionDashboard} from './PlatformSubscriptionDashboard.js';
 import {PlatformOnlyApp} from './PlatformOnlyApp.js';
+import {dealerRouteKind} from './dealer-route-contract.js';
+const DealerPublicEntry=React.lazy(async()=>({default:(await import('./DealerPublicEntry.js')).DealerPublicEntry}));
+const DealerLogin=React.lazy(async()=>({default:(await import('./dealer-portal/DealerDashboard.js')).DealerLogin}));
+const DealerPortalEntry=React.lazy(async()=>({default:(await import('./dealer-portal/DealerPortalEntry.js')).DealerPortalEntry}));
 import {SubscriptionNotice,subscriptionCanBill,type SubscribedShop} from './SubscriptionNotice.js';
 import {SecureAuth} from './SecureAuth.js';
 import type {SecurityUser} from './AccountSecurity.js';
@@ -20,6 +24,7 @@ import {LandingPage} from './LandingPage.js';
 import type {ShopProduct,PrintPaper,ReceiptTemplate} from './StoreTools.js';
 const ProductCatalog=React.lazy(async()=>({default:(await import('./StoreTools.js')).ProductCatalog}));
 const ProductIntelligencePanel=React.lazy(async()=>({default:(await import('./retail/ProductIntelligencePanel.js')).ProductIntelligencePanel}));
+const COGSCoveragePanel=React.lazy(async()=>({default:(await import('./retail/COGSCoveragePanel.js')).COGSCoveragePanel}));
 const BrandingSettings=React.lazy(async()=>({default:(await import('./StoreTools.js')).BrandingSettings}));
 import {CategoriesPanel} from './retail/CategoriesPanel.js';
 import {StockAlertsPanel} from './retail/StockAlertsPanel.js';
@@ -94,6 +99,9 @@ const post=<T,>(url:string,body:unknown,headers?:Record<string,string>)=>api<T>(
 
 function App(){
   const [session,setSession]=useState<Session|null>(null),[loading,setLoading]=useState(true);
+  // A non-secret UI cache revision. Server-authenticated capabilities,
+  // never this token, determine Dealer/Admin authority.
+  const [platformScope,setPlatformScope]=useState(()=>crypto.randomUUID());
   const [view,setViewState]=useState<AppView>('billing');
   // Keep the canonical signed-in URL contract, including the new /app/shifts page.
   function setView(next:AppView){
@@ -159,7 +167,7 @@ function App(){
       return {summary:calculateBillDiscount(total,selected),input:selected,error:''};
     }catch(e){return {summary:null,input:undefined,error:(e as Error).message};}
   },[total,discountMode,discountValue]);
-  async function identify(){try{const me=await api<Session>('/me');setSession(me);setShopId(me.shops[0]?.id||'');setViewState((()=>{
+  async function identify(){try{const me=await api<Session>('/me');setPlatformScope(crypto.randomUUID());setSession(me);setShopId(me.shops[0]?.id||'');setViewState((()=>{
     const defaultView:AppView=me.isPlatformAdmin&&!me.shops.length?'platform':'billing';
     const requested=appViewFromPath(window.location.pathname);
     return requested&&canOpenAppView(requested,me.shops[0]?.role??null,me.isPlatformAdmin)
@@ -175,9 +183,13 @@ function App(){
         if(!alive)return;
         const formerShop=session.shops.find(x=>x.id===shopId);
         const updatedShop=updated.shops.find(x=>x.id===shopId);
-        const authorityChanged=updated.user.id!==session.user.id||!updatedShop
-          ||updatedShop.role!==formerShop?.role;
+        const authorityChanged=updated.user.id!==session.user.id||
+          updated.isPlatformAdmin!==session.isPlatformAdmin||
+          Boolean(updatedShop)!==Boolean(formerShop)||
+          (Boolean(updatedShop&&formerShop)&&updatedShop?.role!==formerShop?.role);
         if(authorityChanged){
+          // A revoked/new platform grant must never reuse private Dealer UI state.
+          setPlatformScope(crypto.randomUUID());
           // Never let an incoming account or downgraded role inherit private cashier drafts.
           setHeldSales([]);setRows([mkRow()]);setCustomer(emptyCustomer());
           setReceipt(null);setCommittedBill(null);setReport(null);setToday(null);setProducts([]);setStaff([]);setNotice('');
@@ -192,7 +204,7 @@ function App(){
         if(alive){
           setHeldSales([]);setRows([mkRow()]);setCustomer(emptyCustomer());
           setReceipt(null);setCommittedBill(null);setProducts([]);setStaff([]);setReport(null);setToday(null);setNotice('');
-          inFlight.current=null;setSession(null);
+          inFlight.current=null;setPlatformScope(crypto.randomUUID());setSession(null);
         }
       }
     };
@@ -237,6 +249,10 @@ function App(){
     if(loading||!session)return;
     const activeShop=session.shops.find(s=>s.id===shopId)??session.shops[0];
     if(!activeShop&&!session.isPlatformAdmin)return;
+    // /platform and /platform/dealers have their own authenticated shell.
+    // Never rewrite them to /app/billing or /app/platform after /me refresh.
+    if(session.isPlatformAdmin&&view==='platform'&&
+       /^\/platform(?:\/dealers)?\/?$/.test(window.location.pathname))return;
     const path=appPath(view);
     if(window.location.pathname!==path || window.location.search || window.location.hash){
       window.history.replaceState(null,'',path);
@@ -480,13 +496,28 @@ function App(){
   if(loading)return <div className="loading">Ozzyl Billing চালু হচ্ছে…</div>;
   const reactivationHash=window.location.hash.startsWith('#reactivate=')?window.location.hash.slice('#reactivate='.length):'';
   if(reactivationHash)return <StaffReactivationAcceptance token={decodeURIComponent(reactivationHash)} onAccepted={()=>{setSession(null);window.history.replaceState(null,'','/login');}}/>;
+  // Identity-token auth takes precedence over public information pages.
+  const authHash=/^#(?:signup$|(?:verify|invite|reset)=)/.test(window.location.hash);
+  if(!session&&authHash)return <SecureAuth done={identify}/>;
+  const pathname=window.location.pathname.replace(/\/+$/,'')||'/';
+  const dealerRoute=dealerRouteKind(pathname);
+  if(dealerRoute==='public')return <React.Suspense fallback={<main role="status">তথ্য পৃষ্ঠা লোড হচ্ছে…</main>}>
+    <DealerPublicEntry pathname={pathname}/>
+  </React.Suspense>;
+  if(dealerRoute==='login')return <React.Suspense fallback={<main role="status">ডিলার প্রবেশ পৃষ্ঠা লোড হচ্ছে…</main>}>
+    <DealerLogin/>
+  </React.Suspense>;
+  // Shop Owner/Cashier and Platform Admin are never implicit Dealer identities.
+  // Only a live authenticated /api/dealer/me reply may render private records.
+  if(dealerRoute==='portal')return <React.Suspense fallback={<main role="status">ডিলার পরিচয় যাচাই হচ্ছে…</main>}>
+    <DealerPortalEntry key={(session?.user.id??'guest')+':'+platformScope}
+      sessionUserId={session?.user.id??null} sessionScope={platformScope}/>
+  </React.Suspense>;
   if(!session){
-    // Public homepage is separate from authenticated billing and token-based auth flows.
     const authPath=/^\/(login|signup)\/?$/.test(window.location.pathname) || /^\/app(?:\/|$)/.test(window.location.pathname);
-    const authHash=/^#(?:signup$|(?:verify|invite|reset)=)/.test(window.location.hash);
-    return authPath||authHash?<SecureAuth done={identify}/>:<LandingPage/>;
+    return authPath?<SecureAuth done={identify}/>:<LandingPage/>;
   }
-  if(!shop&&session.isPlatformAdmin)return <PlatformOnlyApp name={session.user.name} onLogout={()=>{void post("/auth/logout",{}).then(()=>{window.history.replaceState(null,"","/login");setSession(null);}).catch(e=>setError((e as Error).message));}}/>;
+  if(session.isPlatformAdmin&&(!shop||pathname==='/platform'||pathname==='/platform/dealers'))return <PlatformOnlyApp name={session.user.name} sessionScope={platformScope} hasShops={session.shops.length>0} onLogout={()=>{void post("/auth/logout",{}).then(()=>{setPlatformScope(crypto.randomUUID());window.history.replaceState(null,"","/login");setSession(null);}).catch(e=>setError((e as Error).message));}}/>;
   if(!shop)return <div className="empty">দোকান পাওয়া যায়নি</div>;
   return <>
   <div className={'app'+(view==='billing'?' mobile-billing-active billing-fullscreen':'')}>
@@ -510,7 +541,8 @@ function App(){
           <button className={view==='audit'?'active':''} onClick={()=>setView('audit')}><Shield size={18}/>অডিট হিস্টরি</button>
           <button className={view==='branding'?'active':''} onClick={()=>setView('branding')}><Settings2 size={18}/>দোকান ও বিল ডিজাইন</button></>}
         <button className={view==='settings'?'active':''} onClick={()=>setView('settings')}><Shield size={18}/>সেটিংস</button>
-        {session.isPlatformAdmin&&<button className={view==='platform'?'active':''} onClick={()=>setView('platform')}><Shield size={18}/>প্ল্যাটফর্ম অ্যাডমিন</button>}
+        {session.isPlatformAdmin&&<button className={view==='platform'?'active':''} onClick={()=>window.location.assign('/platform')}><Shield size={18}/>প্ল্যাটফর্ম অ্যাডমিন</button>}
+        {session.isPlatformAdmin&&<button type="button" onClick={()=>window.location.assign('/platform/dealers')}><Users size={18}/>ডিলার পরিচালনা</button>}
       </nav>
       <div className="sidebar-bottom"><span><Shield size={15}/>{owner?'OWNER ACCESS':'CASHIER ACCESS'}</span><button onClick={()=>post('/auth/logout',{}).then(()=>{window.history.replaceState(null,'','/login');setSession(null);setReceipt(null);})}><LogOut size={18}/>লগআউট</button></div>
     </aside>
@@ -579,14 +611,14 @@ function App(){
             <button type="button" className={catalogTab==='products'?'primary':'secondary'} aria-pressed={catalogTab==='products'} onClick={()=>setCatalogTab('products')}>পণ্য ও স্টক</button>
             <button type="button" className={catalogTab==='categories'?'primary':'secondary'} aria-pressed={catalogTab==='categories'} onClick={()=>setCatalogTab('categories')}>ক্যাটাগরি ও কস্ট প্রাইস</button>
           </div>
-          {catalogTab==='products'?<><React.Suspense fallback={<p role="status">পণ্য তালিকা লোড হচ্ছে…</p>}><ProductCatalog shopId={shop.id} onSaved={()=>{void loadProducts();setInsightsRevision(v=>v+1);}} stockAdjustProductId={stockAdjustTarget} onStockAdjustmentOpened={()=>setStockAdjustTarget(null)}/></React.Suspense><React.Suspense fallback={<p role="status">পণ্য বিশ্লেষণ লোড হচ্ছে…</p>}><ProductIntelligencePanel key={shop.id+'-'+insightsRevision} shopId={shop.id}/></React.Suspense></>:<CategoriesPanel shopId={shop.id} isOwner={owner} onChanged={()=>void loadProducts()}/>}</>}
+          {catalogTab==='products'?<><React.Suspense fallback={<p role="status">পণ্য তালিকা লোড হচ্ছে…</p>}><ProductCatalog shopId={shop.id} onSaved={()=>{void loadProducts();setInsightsRevision(v=>v+1);}} stockAdjustProductId={stockAdjustTarget} onStockAdjustmentOpened={()=>setStockAdjustTarget(null)}/></React.Suspense><React.Suspense fallback={<p role="status">পণ্য বিশ্লেষণ লোড হচ্ছে…</p>}><ProductIntelligencePanel key={shop.id+'-'+insightsRevision} shopId={shop.id}/></React.Suspense><React.Suspense fallback={<p role="status">স্টকের খরচ যাচাই লোড হচ্ছে…</p>}><COGSCoveragePanel key={'cost-'+shop.id+'-'+insightsRevision} shopId={shop.id}/></React.Suspense></>:<CategoriesPanel shopId={shop.id} isOwner={owner} onChanged={()=>void loadProducts()}/>}</>}
         {view==='stock'&&owner&&<StockAlertsPanel shopId={shop.id} onStockChange={()=>void loadProducts()} onOpenStockAdjustment={productId=>{setStockAdjustTarget(productId);setCatalogTab('products');setView('catalog');}}/>}
         {view==='audit'&&owner&&<AuditViewer shopId={shop.id}/>}
         {view==='branding'&&owner&&<><div className="heading"><div><div className="eyebrow">RECEIPT STUDIO</div><h1>দোকান ও বিল ডিজাইন</h1><p>লোগো, যোগাযোগ, বার্তা এবং প্রিন্টের আকার ঠিক করুন।</p></div></div><React.Suspense fallback={<p role="status">বিলের ডিজাইন লোড হচ্ছে…</p>}><BrandingSettings shopId={shop.id} onSaved={profile=>{setSession(current=>current?{...current,shops:current.shops.map(s=>s.id===shop.id?{...s,name:profile.name}:s)}:current);setPrintPaper(profile.defaultPaper);setPrintTemplate(resolvedTemplateForPaper(profile.defaultPaper,profile.defaultTemplate));}}/></React.Suspense><TaxSettings shopId={shop.id}/></>}
         {view==='settings'&&<AccountSettings shop={shop} user={session.user} owner={!!owner}
           walkInAllowed={walkInAllowed} walkInPolicyBusy={walkInPolicyLoading||walkInPolicySaving||busy||!!inFlight.current}
           onChangeWalkInAllowed={enabled=>{void updateWalkInAllowed(enabled);}}
-          onIdentityChanged={async()=>{setSession(await api<Session>('/me'));}} onOpenInvoiceDesign={()=>setView('branding')}/>} 
+          onIdentityChanged={async()=>{setSession(await api<Session>('/me'));}} onOpenInvoiceDesign={()=>setView('branding')}/>}
         {view==='platform'&&session.isPlatformAdmin&&<PlatformSubscriptionDashboard/>}
       </div>
     </main>

@@ -5,6 +5,8 @@ import {createCustomer,editCustomer,emptyCustomer,findCustomers,fromCustomer,loa
   type Customer,type CustomerDetail,type CustomerDraft} from './customer-api.js';
 import './customer-management.css';
 import {CustomerIntelligencePanel} from './CustomerIntelligencePanel.js';
+import {MarketingConsentPanel} from './MarketingConsentPanel.js';
+import {marketingConsentTransport} from './MarketingConsentApi.js';
 
 export function CustomerManagement({shopId,owner,onStartBill}:{shopId:string;owner:boolean;onStartBill?:(customer:Customer)=>void}){
   const [q,setQ]=useState('');
@@ -128,6 +130,8 @@ export function CustomerManagement({shopId,owner,onStartBill}:{shopId:string;own
           {!(detail.events??[]).length&&<p>এখনো কোনো টাকা আদায়, রিফান্ড বা ক্রেডিট ইভেন্ট নেই।</p>}
           {detail.eventsTruncated&&<small>সর্বশেষ ১০০টি ইভেন্ট দেখানো হয়েছে।</small>}
           {detail.invoices.length===detail.historyLimit&&<small>সাম্প্রতিক ১০০টি বিল দেখানো হয়েছে।</small>}
+          <MarketingConsentPanel key={shopId+'-'+detail.customer.id} shopId={shopId}
+            customerId={detail.customer.id} owner={owner} transport={marketingConsentTransport}/>
           {detail.customer.active&&onStartBill&&<button className="primary customer-start-bill" type="button" onClick={()=>onStartBill(detail.customer)}>এই গ্রাহকের নতুন বিল</button>}
           {detail.customer.active?<button className="secondary customer-archive" type="button"
             onClick={()=>void archive(detail.customer)}>গ্রাহক নিষ্ক্রিয় করুন</button>:
