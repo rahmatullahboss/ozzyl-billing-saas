@@ -1,0 +1,36 @@
+# RI-06 — Verified Gross Margin (local QA, ১১ নভেম্বর ২০২৬)
+
+## অবস্থা ও scope
+
+**Task branch/worktree:** `task/a00-ri06-verified-margin-20261111`. এটি **local, uncommitted candidate**; GitHub `main`, remote release বা Production deploy হিসেবে দাবি করা যাবে না। প্রথম যাচাইয়ে branch `origin/main` থেকে ৮ commit পিছিয়ে ছিল; merge বা release-এর আগে latest main rebase/merge-parent integration এবং independent review দরকার।
+
+RI-06 কেবল historical source-backed, **invoice-scoped gross margin preview**। কোনো net profit, shop-wide total, tax filing, payout, bank/cash balance বা accounting ledger নয়। এটি কোনো SQL migration, COGS historical backfill, stock/receipt mutation বা নতুন data source যোগ করে না।
+
+## Implementation boundary
+
+- `GET /api/shops/:shopId/retail/cogs/verified-margin?days=30|60|90&page=1&limit=20`: authenticated active **OWNER** membership, in-transaction owner recheck, tenant-specific `shop_id`, PostgreSQL forced RLS এবং `scopedTx(..., {isolation:'REPEATABLE READ',readOnly:true})`।
+- ২৫ invoice/page limit; lines এবং SALE/RETURN stock events bounded। Reporting period invoice creation date (Asia/Dhaka boundary); refund/return effects *বর্তমান snapshot* অনুযায়ী, refund-date cashflow নয়। `totalInvoices` period count, `verifiedInvoicesOnPage` কেবল বর্তমান page-এর known count; shop-wide verified profit aggregate দাবি নয়।
+- Gross margin = invoice billed amount (server-authoritative discounts already included) − immutable invoice tax snapshot − recorded return credit − original physical COGS + verified physical return COGS recovery।
+- COGS কেবল matching physical SALE/RETURN stock event, exact quantity (return quantity must not exceed original sale quantity) ও immutable nonblank source reference/version provenance (`APPROVED_OPENING`/`VERIFIED_RECEIPT`) থাকলে known। Pending delivery, service/untracked item, unknown or missing COGS, unmatched return, unverified tax+credit allocation, inconsistent totals হলে `grossMarginMinor=null`; zero/inferred COGS নয়। Negative gross margin অনুমোদিত, কিন্তু `netProfitMinor=null` এবং `auditedNetProfit=false` সবসময়।
+- UI: OWNER-এর পণ্য তালিকা → পণ্য ও স্টক tab-এ `VerifiedGrossMarginPanel`; ৩০/৬০/৯০ দিন, pagination, per-invoice coverage reason; মূল বিলিং UI বা stock posting অপরিবর্তিত।
+
+## Fresh local verification
+
+| Command | Evidence |
+|---|---|
+| `node --import tsx --test tests/ri06-verified-gross-margin.test.ts` | **10/10 PASS**, 0 skip |
+| `npm run typecheck` | **PASS** |
+| `node --import tsx scripts/verify-a00-ri05-ri07-qa.mjs` | disposable loopback **PostgreSQL 18**; fresh 51 migrations PASS, replay 51 skipped; core **35/35 PASS**, real DB integration **1/1 PASS**, 0 skipped; disposable database dropped |
+| `npm run build` | **PASS** (`tsc`, `vite`, `esbuild`), RI-06 UI chunk produced; unrelated bundle-size warnings |
+| `POS_RELEASE_STAGE=browser OZZYL_E2E_START_BATCH=17 OZZYL_E2E_END_BATCH=17 npx tsx scripts/verify-pos-isolated-release.ts` | **PASS**, 2 browser spec files, local disposable PG migration/RLS preflight PASS, QA database dropped |
+
+Direct `node --import tsx --test tests/a00-ri05-ri07-pg.test.ts` without the guarded disposable runner was **SKIPPED** by design and is **not** counted as a passing database test. Plain `node scripts/verify-a00-ri05-ri07-qa.mjs` was incorrect for the TypeScript-importing test runner; the successful execution used `node --import tsx`.
+
+## Release hold / next certification gates
+
+1. Focused Browser E2E has **PASS** in the older local worktree. It includes owner panel UI; API owner/cashier boundary was verified in a separate real PostgreSQL integration test. **The newly assembled remote candidate must still be fetched and retested exactly** before release.
+2. Check merged/current `main` and all other agents' changes; preserve unrelated uncommitted files. Perform non-force integration and full combined regression before release.
+3. Follow production encrypted backup and independent restore gate before any live deployment. **No production or shared DB mutation performed during this RI-06 review.**
+
+**Known reporting limitation:** partial return with tax cannot safely allocate return credit to tax/revenue in current evidence; report intentionally suppresses the margin until complete immutable allocation exists. Product catalog cost price is not a replacement for historical COGS.
+
