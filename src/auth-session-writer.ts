@@ -1,4 +1,4 @@
-import pg from 'pg';
+import pg, {type PoolClient} from 'pg';
 import {config} from './config.js';
 import {HttpError} from './http-error.js';
 
@@ -50,7 +50,7 @@ export async function insertAuthenticatedSession(
        config.databaseUrl,config.ownerUrl,config.authSessionDatabaseUrl,
        [config.dealerDatabaseUrl,config.cashRefundDatabaseUrl]))
     throw unavailable();
-  let client:pg.PoolClient|undefined;
+  let client:PoolClient|undefined;
   let begun=false;
   try{
     client=await sessionWriterPool.connect();
