@@ -81,6 +81,7 @@ import './retail/dark-workspaces.css';
 import './retail/dark-operations.css';
 import './retail/dark-overlays.css';
 import './retail/dark-last-mile.css';
+import './retail/spacing-detail-polish.css';
 
 const viewLabels:Record<AppView,TranslationKey>={dashboard:'nav.dashboard',billing:'nav.billing',
   orders:'nav.orders',today:'nav.todayMine',shifts:'nav.shifts',reports:'nav.reports',
