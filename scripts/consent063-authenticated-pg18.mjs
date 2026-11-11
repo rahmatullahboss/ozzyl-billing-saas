@@ -372,6 +372,23 @@ try{
       throw Error('AUTH063_FULL_REGRESSION_GATE_FAILED');
     }
   }
+  if(process.env.AUTH063_BROWSER_BATCH){
+    stage='ISOLATED_CHROMIUM_AUTH_UI_QA';
+    const requested=String(process.env.AUTH063_BROWSER_BATCH);
+    assert.match(requested,/^[1-9][0-9]?$/);
+    const browserEnv={...env,CI:'',AUTH062_LOCAL_ONLY:'YES',
+      CONSENT063_LOCAL_ONLY:'YES',OZZYL_E2E_START_BATCH:requested,
+      OZZYL_E2E_END_BATCH:requested};
+    const browser=cmd(process.execPath,['scripts/verify-browser.mjs'],
+      browserEnv,95000);
+    const lines=(browser.stdout+'\n'+browser.stderr).split('\n');
+    report.browserQA={batch:Number(requested),exitCode:browser.code,
+      timeout:browser.err??null,
+      summary:lines.filter(line=>/passed|failed|skipped|Completed/.test(line))
+        .slice(-10).map(line=>line.slice(0,180))};
+    if(browser.code!==0||browser.err)
+      throw Error('AUTH063_BROWSER_REGRESSION_GATE_FAILED');
+  }
   const residual=Object.values(extra).some(Boolean);
   report.status=residual?'CONSENT063_QA_FAILED':'CONSENT063_AUTHENTICATED_WRITER_QA_PASS';
   Object.assign(report,{migrationCount:60,replayedChecksums:60,
