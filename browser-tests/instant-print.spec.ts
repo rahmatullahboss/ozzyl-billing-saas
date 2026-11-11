@@ -53,6 +53,8 @@ test('same POS app prints bilingual doctor tokens without posting a sale or pers
   await page.getByLabel('রোগীর নাম').fill('Synthetic Patient QA');
   await page.getByLabel('কাগজের মাপ').selectOption('POS58');
   const preview=page.locator('.instant-print-preview');
+  // The Android OS print control is feature-detected, not exposed in browser BLE mode.
+  await expect(page.getByRole('button',{name:'Android সিস্টেম প্রিন্ট'})).toHaveCount(0);
   await expect(preview).toContainText('Synthetic Patient QA');
   await expect(preview).toContainText('A-101');
   await expect(preview).toContainText('Dr. Ticket QA');
