@@ -404,7 +404,8 @@ test('PostgreSQL: billing + cashier restrictions + owner reports + RLS + replay'
   assert.equal(history.json().events.length,1);
   const resumed=await send('POST','/api/shops/'+A.id+'/bills',bill,cashier2,{'idempotency-key':randomUUID()});
   assert.equal(resumed.statusCode,201,resumed.body);
-  await pool.query('UPDATE memberships SET active=false WHERE shop_id=$1 AND user_id=$2',[A.id,staff.json().id]);
+  // Synthetic QA revocation is a privileged fixture, never merchant SQL.
+  await ownerDb.query('UPDATE memberships SET active=false WHERE shop_id=$1 AND user_id=$2',[A.id,staff.json().id]);
   const disabled=await send('GET','/api/shops/'+A.id+'/my/today',undefined,cashier);
   assert.equal(disabled.statusCode,403);
   const csrf=await app.inject({method:'POST',url:'/api/auth/logout',headers:{cookie:A.cookie}});
