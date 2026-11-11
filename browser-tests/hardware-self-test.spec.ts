@@ -32,8 +32,8 @@ test('owner hardware setup self-test runs entirely in browser without an invoice
   await expect(selfTest.getByRole('status').first()).toContainText('প্রাপ্ত Enter-সহ ইনপুট: ০');
 
   for (const [paper,cssSize] of [['POS80','80mm 150mm'],['POS58','58mm 150mm'],['A5','A5']] as const){
-    if(paper==='A5')await page.getByLabel('প্রিন্টারের ধরন').selectOption('PAGE');
-    await page.getByLabel('কাগজের মাপ').selectOption(paper);
+    if(paper==='A5')await page.getByLabel('প্রিন্টারের ধরন',{exact:true}).selectOption('PAGE');
+    await page.getByLabel('কাগজের মাপ',{exact:true}).selectOption(paper);
     const popupPromise=page.waitForEvent('popup');
     await selfTest.getByRole('button',{name:'নমুনা প্রিন্ট উইন্ডো খুলুন'}).click();
     const popup=await popupPromise;
