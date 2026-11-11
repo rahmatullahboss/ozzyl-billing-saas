@@ -1,0 +1,1000 @@
+import React,{useEffect,useMemo,useRef,useState} from 'react';
+import {AlertCircle,CheckCircle2,ChevronLeft,ChevronRight,FileText,Handshake,
+  MapPinned,RefreshCw,Search,ShieldAlert,ShieldCheck,Store,Users,Wallet,X} from 'lucide-react';
+import {
+  createCommandGuard,canRetryDealerMutation,dealerAdminAccessKey,dealerAdminCommands,DealerAdminApiError,formatPrivateFee,
+  loadApplicationPage,loadDealerAnalytics,loadDealerContracts,loadDealerDetail,loadDealerPage,
+  loadTerritoryCatalog,loadDealerTerritoryGrants,
+  type ApplicationPage,type DealerAnalytics,type DealerApplication,type DealerContract,
+  type DealerDetail,type DealerFilter,type DealerPage,type DealerSummary,
+  type DealerTerritory,type DealerTerritoryGrant
+} from './dealer-admin-api.js';
+import {takaToMinor,minorToTaka,pdfTermsDigest} from './dealer-contract-draft.js';
+import './dealer-admin.css';
+const ManualEvidenceAdminPanel=React.lazy(async()=>({
+  default:(await import('./ManualEvidenceAdminPanel.js')).ManualEvidenceAdminPanel
+}));
+const ManualFinanceAttestationPanel=React.lazy(async()=>({
+  default:(await import('./ManualFinanceAttestationPanel.js')).ManualFinanceAttestationPanel
+}));
+const ManualAllocationCandidatePanel=React.lazy(async()=>({
+  default:(await import('./ManualAllocationCandidatePanel.js')).ManualAllocationCandidatePanel
+}));
+const CommissionEligibilityPreviewPanel=React.lazy(async()=>({
+  default:(await import('./CommissionEligibilityPreviewPanel.js')).CommissionEligibilityPreviewPanel
+}));
+const ManualClearingCandidatePanel=React.lazy(async()=>({
+  default:(await import('./ManualClearingCandidatePanel.js')).ManualClearingCandidatePanel
+}));
+const ManualSaasReceiptPanel=React.lazy(async()=>({
+  default:(await import('./ManualSaasReceiptPanel.js')).ManualSaasReceiptPanel
+}));
+const ManualSaasRefundPanel=React.lazy(async()=>({
+  default:(await import('./ManualSaasRefundPanel.js')).ManualSaasRefundPanel
+}));
+const SaasEntitlementPanel=React.lazy(async()=>({
+  default:(await import('./SaasEntitlementPanel.js')).SaasEntitlementPanel
+}));
+const SaasRefundReviewCasePanel=React.lazy(async()=>({
+  default:(await import('./SaasRefundReviewCasePanel.js')).SaasRefundReviewCasePanel
+}));
+const SaasSettlementProofPanel=React.lazy(async()=>({
+  default:(await import('./SaasSettlementProofPanel.js')).SaasSettlementProofPanel
+}));
+const SaasSettlementEvidencePanel=React.lazy(async()=>({
+  default:(await import('./SaasSettlementEvidencePanel.js')).SaasSettlementEvidencePanel
+}));
+const SaasEvidenceIndependentReviewPanel=React.lazy(async()=>({
+  default:(await import('./SaasEvidenceIndependentReviewPanel.js')).SaasEvidenceIndependentReviewPanel
+}));
+const ProviderAuthRiskReadinessPanel=React.lazy(async()=>({
+  default:(await import('./ProviderAuthRiskReadinessPanel.js')).ProviderAuthRiskReadinessPanel
+}));
+
+type Tab='overview'|'dealers'|'applications'|'operations';
+type Operation='register'|'approve'|'suspend'|'territory-grant'|'contract-draft'|'application-approve'|'application-reject';
+type MutationPayload={reason:string;userId?:string;displayName?:string;legalName?:string;
+  phone?:string;email?:string;territoryId?:string;effectiveFrom?:string;effectiveTo?:string;
+  exclusive?:boolean;version?:number;termStart?:string;termEnd?:string;
+  termsHash?:string;feeQuoteMinor?:string};
+type MutationResult={dealerId?:string;applicationId?:string;status?:string;userId?:string;
+  grantId?:string;territoryId?:string;contractId?:string;version?:number};
+type Guard=ReturnType<typeof createCommandGuard<MutationPayload,MutationResult>>;
+const bn=(value:number)=>new Intl.NumberFormat('bn-BD').format(value);
+const date=(value?:string|null)=>{
+  if(!value)return '—';
+  const dt=new Date(value);
+  return Number.isNaN(dt.getTime())?'—':dt.toLocaleDateString('bn-BD',
+    {timeZone:'Asia/Dhaka',day:'numeric',month:'short',year:'numeric'});
+};
+const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+/** Round-trip a DB UTC timestamp into the browser's local datetime input. */
+const localDateInput=(iso:string)=>{
+  const dateValue=new Date(iso);
+  return new Date(dateValue.getTime()-dateValue.getTimezoneOffset()*60000)
+    .toISOString().slice(0,16);
+};
+const statusNames:Record<string,string>={
+  PENDING:'অপেক্ষমাণ',ACTIVE:'সক্রিয়',SUSPENDED:'স্থগিত',APPROVED:'অনুমোদিত',
+  REJECTED:'প্রত্যাখ্যাত',DRAFT:'খসড়া',SIGNED:'স্বাক্ষরিত'
+};
+function Status({value}:{value:string}){
+  return <span className={'od-status od-status-'+value.toLowerCase()}>{statusNames[value]??'অজানা'}</span>;
+}
+function Unavailable({children}:{children:React.ReactNode}){
+  return <p className="od-unavailable"><ShieldAlert size={16} aria-hidden="true"/>{children}</p>;
+}
+function ErrorNotice({message,onRetry}:{message:string;onRetry?:()=>void}){
+  return <div role="alert" className="od-error"><AlertCircle size={18} aria-hidden="true"/>
+    <span>{message}</span>{onRetry&&<button type="button" className="od-secondary" onClick={onRetry}>আবার চেষ্টা করুন</button>}</div>;
+}
+function Empty({children}:{children:React.ReactNode}){
+  return <p className="od-empty">{children}</p>;
+}
+function Metric({label,value,source}:{label:string;value:number|null;source:string}){
+  return <article className="od-metric">
+    <span>{label}</span><strong>{value===null?'তথ্য নেই':bn(value)}</strong><small>{source}</small>
+  </article>;
+}
+type ActionDialog={kind:Operation;id:string;name:string};
+function tabLabel(tab:Tab){
+  return ({overview:'সারসংক্ষেপ',dealers:'ডিলার তালিকা',applications:'আবেদন',operations:'এলাকা ও হিসাব'})[tab];
+}
+function getError(e:unknown){return e instanceof Error?e.message:'সার্ভারের উত্তর যাচাই করা যায়নি।';}
+
+/**
+ * Parent MUST pass authorized=true only after its existing authenticated platform-only
+ * shell has established the session. This is not an auth check: every API rechecks on server.
+ * A00 must explicitly opt in to writes and private contract reads after independent gates.
+ * No public/merchant component imports this module.
+ */
+type RecoveryRecord={
+  scope:string;accessKey:string;action:ActionDialog;body:MutationPayload;guard:Guard
+};
+type DashboardProps={
+  authorized?:boolean;
+  /** An A00-issued, non-secret identity/revision key, rotated for EVERY login, logout,
+   * principal switch or effective permission revision. Never pass a session cookie. */
+  sessionScope?:string;
+  enableWrites?:boolean;
+  allowPrivateContracts?:boolean;
+  /** Optional A00 route guard hook: true means unresolved mutation; block SPA exit. */
+  onUnresolvedChange?:(unresolved:boolean)=>void;
+};
+
+/**
+ * Render-time security boundary: key changes destroy all old React private state,
+ * including PII, contract fees, pending responses and dialogs BEFORE the next paint.
+ * The guarded pending write is kept separately in memory for SAME-scope recovery;
+ * a different session cannot replay it or create a new mutation.
+ */
+export function DealerAdminDashboard({
+  authorized=false,sessionScope,enableWrites=false,allowPrivateContracts=false,onUnresolvedChange
+}:DashboardProps){
+  const recoveryRef=useRef<RecoveryRecord|null>(null);
+  const [,setRecoveryVersion]=useState(0);
+  const notifyRecovery=()=>{
+    setRecoveryVersion(n=>n+1);
+    onUnresolvedChange?.(recoveryRef.current!==null);
+  };
+  useEffect(()=>{
+    const warn=(event:BeforeUnloadEvent)=>{
+      if(recoveryRef.current){
+        event.preventDefault();
+        event.returnValue='';
+      }
+    };
+    window.addEventListener('beforeunload',warn);
+    return ()=>window.removeEventListener('beforeunload',warn);
+  },[]);
+  const verified=authorized&&typeof sessionScope==='string'&&sessionScope.trim().length>=12;
+  if(!verified)return <section className="od-root" aria-label="ডিলার পরিচালনা">
+    <ErrorNotice message="যাচাইকৃত Super Admin session scope নেই বা অনুমতি বাতিল হয়েছে। পুরোনো ডিলার তথ্য দেখানো হচ্ছে না।"/>
+    {recoveryRef.current&&<Unavailable>আগের পরিবর্তনের ফল অনিশ্চিত। পুনরায় অনুমতি পাওয়া পর্যন্ত নতুন পরিবর্তন করা যাবে না; reload করলে in-memory requestKey হারাবে।</Unavailable>}
+  </section>;
+  return <ScopedDealerAdminDashboard
+    key={JSON.stringify([sessionScope,enableWrites,allowPrivateContracts])}
+    sessionScope={sessionScope!} authorized={true} enableWrites={enableWrites}
+    allowPrivateContracts={allowPrivateContracts}
+    recoveryRef={recoveryRef} notifyRecovery={notifyRecovery}/>;
+}
+
+function ScopedDealerAdminDashboard({
+  authorized,sessionScope,enableWrites,allowPrivateContracts,recoveryRef,notifyRecovery
+}:Required<Pick<DashboardProps,'authorized'|'enableWrites'|'allowPrivateContracts'>> & {
+  sessionScope:string;recoveryRef:React.RefObject<RecoveryRecord|null>;
+  notifyRecovery:()=>void;
+}){
+  const [tab,setTab]=useState<Tab>('overview');
+  const [refreshToken,setRefreshToken]=useState(0);
+  const [denied,setDenied]=useState(false);
+  const [overview,setOverview]=useState<DealerAnalytics|null>(null);
+  const [overviewBusy,setOverviewBusy]=useState(false);
+  const [overviewError,setOverviewError]=useState('');
+  const [dealerPage,setDealerPage]=useState<DealerPage|null>(null);
+  const [dealerBusy,setDealerBusy]=useState(false);
+  const [dealerError,setDealerError]=useState('');
+  const [filter,setFilter]=useState<DealerFilter>('ALL');
+  const [search,setSearch]=useState('');
+  const [dealerCursors,setDealerCursors]=useState<(string|undefined)[]>([undefined]);
+  const [dealerPageNumber,setDealerPageNumber]=useState(0);
+  const [applicationPage,setApplicationPage]=useState<ApplicationPage|null>(null);
+  const [applicationBusy,setApplicationBusy]=useState(false);
+  const [applicationError,setApplicationError]=useState('');
+  const [applicationCursors,setApplicationCursors]=useState<(string|undefined)[]>([undefined]);
+  const [applicationPageNumber,setApplicationPageNumber]=useState(0);
+  const [selectedId,setSelectedId]=useState<string|null>(null);
+  const [detail,setDetail]=useState<DealerDetail|null>(null);
+  const [detailBusy,setDetailBusy]=useState(false);
+  const [detailError,setDetailError]=useState('');
+  const [contracts,setContracts]=useState<DealerContract[]|null>(null);
+  const [contractError,setContractError]=useState('');
+  const [contractHasNext,setContractHasNext]=useState(false);
+  const [contractCursor,setContractCursor]=useState<string|null>(null);
+  const [contractPageBusy,setContractPageBusy]=useState(false);
+  const [catalog,setCatalog]=useState<DealerTerritory[]>([]);
+  const [catalogCursor,setCatalogCursor]=useState<string|null>(null);
+  const [catalogHasNext,setCatalogHasNext]=useState(false);
+  const [catalogBusy,setCatalogBusy]=useState(false);
+  const [catalogError,setCatalogError]=useState('');
+  const [grants,setGrants]=useState<DealerTerritoryGrant[]>([]);
+  const [grantsCursor,setGrantsCursor]=useState<string|null>(null);
+  const [grantsHasNext,setGrantsHasNext]=useState(false);
+  const [grantsBusy,setGrantsBusy]=useState(false);
+  const [grantsError,setGrantsError]=useState('');
+  const [dialog,setDialog]=useState<ActionDialog|null>(null);
+  const [reason,setReason]=useState('');
+  const [userId,setUserId]=useState('');
+  const [displayName,setDisplayName]=useState('');
+  const [legalName,setLegalName]=useState('');
+  const [phone,setPhone]=useState('');
+  const [email,setEmail]=useState('');
+  const [territoryId,setTerritoryId]=useState('');
+  const [grantFrom,setGrantFrom]=useState('');
+  const [grantTo,setGrantTo]=useState('');
+  const [grantExclusive,setGrantExclusive]=useState(false);
+  const [draftVersion,setDraftVersion]=useState('1');
+  const [draftFrom,setDraftFrom]=useState('');
+  const [draftTo,setDraftTo]=useState('');
+  const [draftQuoteTaka,setDraftQuoteTaka]=useState('');
+  const [draftTermsHash,setDraftTermsHash]=useState('');
+  const [draftHashError,setDraftHashError]=useState('');
+  const [draftHashBusy,setDraftHashBusy]=useState(false);
+  const [confirmed,setConfirmed]=useState(false);
+  const [pendingBusy,setPendingBusy]=useState(false);
+  const [actionError,setActionError]=useState('');
+  const [notice,setNotice]=useState('');
+  const reasonFocus=useRef<HTMLTextAreaElement|null>(null);
+  const registerNameFocus=useRef<HTMLInputElement|null>(null);
+  const draftHashRevision=useRef(0);
+  const dialogElement=useRef<HTMLElement|null>(null);
+  const pending=recoveryRef.current;
+  const accessKey=dealerAdminAccessKey(enableWrites,allowPrivateContracts);
+  const scopedPending=canRetryDealerMutation(pending,{scope:sessionScope,accessKey,authorized:!denied});
+  const unresolved=!!pending;
+
+  useEffect(()=>{
+    if(!dialog)return;
+    const previous=document.activeElement instanceof HTMLElement?document.activeElement:null;
+    const container=dialogElement.current;
+    const first=container?.querySelector<HTMLElement>(
+      'button:not([disabled]),input:not([disabled]),textarea:not([disabled])'
+    );
+    if(dialog.kind==='register'&&registerNameFocus.current&&!registerNameFocus.current.disabled)
+      registerNameFocus.current.focus();
+    else if(reasonFocus.current&&!reasonFocus.current.disabled)reasonFocus.current.focus();
+    else first?.focus();
+    const keepInside=(event:FocusEvent)=>{
+      if(container&&event.target instanceof Node&&!container.contains(event.target)){
+        (container.querySelector<HTMLElement>(
+          'button:not([disabled]),input:not([disabled]),textarea:not([disabled])'
+        )??container).focus();
+      }
+    };
+    document.addEventListener('focusin',keepInside);
+    return ()=>{
+      document.removeEventListener('focusin',keepInside);
+      if(previous?.isConnected)previous.focus();
+    };
+  },[dialog]);
+
+  function containFocus(e:React.KeyboardEvent<HTMLElement>){
+    if(e.key==='Escape'){
+      if(!pendingBusy){e.preventDefault();dismissDialog();}
+      return;
+    }
+    if(e.key!=='Tab')return;
+    const host=dialogElement.current;
+    if(!host)return;
+    const focusable=Array.from(host.querySelectorAll<HTMLElement>(
+      'button:not([disabled]),input:not([disabled]),textarea:not([disabled]),select:not([disabled]),a[href],[tabindex]:not([tabindex="-1"])'
+    )).filter(el=>el.getClientRects().length>0&&el.tabIndex>=0);
+    if(!focusable.length){e.preventDefault();host.focus();return;}
+    const first=focusable[0],last=focusable[focusable.length-1],active=document.activeElement;
+    if(e.shiftKey&&(active===first||!host.contains(active))){e.preventDefault();last.focus();}
+    else if(!e.shiftKey&&(active===last||!host.contains(active))){e.preventDefault();first.focus();}
+  }
+
+  // Explicit auth-denial boundary clears all previously loaded private information.
+  function handleError(e:unknown,setMessage:(message:string)=>void){
+    if(e instanceof DealerAdminApiError&&(e.status===401||e.status===403)){
+      setDenied(true);setOverview(null);setDealerPage(null);setApplicationPage(null);
+      setDetail(null);setContracts(null);setSelectedId(null);setDialog(null);
+      // A rejected/revoked session cannot retry an unresolved mutation.
+      // Keep its original requestKey in the session-scoped recovery ref; never
+      // disclose the prior principal's mutation details in a later session.
+    }
+    setMessage(getError(e));
+  }
+  const reload=()=>{setNotice('');setRefreshToken(x=>x+1);};
+
+  useEffect(()=>{
+    if(!authorized||denied||tab!=='overview')return;
+    let live=true;setOverviewBusy(true);setOverviewError('');setOverview(null);
+    void loadDealerAnalytics().then(value=>{if(live)setOverview(value);})
+      .catch(e=>{if(live)handleError(e,setOverviewError);})
+      .finally(()=>{if(live)setOverviewBusy(false);});
+    return ()=>{live=false;};
+  },[authorized,denied,tab,refreshToken]);
+
+  useEffect(()=>{
+    if(!authorized||denied||tab!=='dealers')return;
+    let live=true;setDealerBusy(true);setDealerError('');setDealerPage(null);
+    void loadDealerPage(filter,dealerCursors[dealerPageNumber]).then(value=>{
+      if(live)setDealerPage(value);
+    }).catch(e=>{if(live)handleError(e,setDealerError);})
+      .finally(()=>{if(live)setDealerBusy(false);});
+    return ()=>{live=false;};
+  },[authorized,denied,tab,filter,dealerPageNumber,dealerCursors,refreshToken]);
+
+  useEffect(()=>{
+    if(!authorized||denied||tab!=='applications')return;
+    let live=true;setApplicationBusy(true);setApplicationError('');setApplicationPage(null);
+    void loadApplicationPage(applicationCursors[applicationPageNumber]).then(value=>{
+      if(live)setApplicationPage(value);
+    }).catch(e=>{if(live)handleError(e,setApplicationError);})
+      .finally(()=>{if(live)setApplicationBusy(false);});
+    return ()=>{live=false;};
+  },[authorized,denied,tab,applicationPageNumber,applicationCursors,refreshToken]);
+
+  useEffect(()=>{
+    if(!authorized||denied||!selectedId)return;
+    let live=true;setDetail(null);setContracts(null);setDetailBusy(true);setDetailError('');setContractError('');
+    void loadDealerDetail(selectedId).then(value=>{if(live)setDetail(value);})
+      .catch(e=>{if(live)handleError(e,setDetailError);})
+      .finally(()=>{if(live)setDetailBusy(false);});
+    return ()=>{live=false;};
+  },[authorized,denied,selectedId,refreshToken]);
+
+  useEffect(()=>{
+    if(!authorized||denied||!selectedId||!allowPrivateContracts)return;
+    let live=true;setContractError('');setContracts(null);
+    setContractCursor(null);setContractHasNext(false);setContractPageBusy(true);
+    void loadDealerContracts(selectedId).then(page=>{
+      if(live){
+        setContracts(page.contracts);
+        setContractHasNext(page.hasNext);
+        setContractCursor(page.nextCursor);
+      }
+    }).catch(e=>{if(live)handleError(e,setContractError);})
+      .finally(()=>{if(live)setContractPageBusy(false);});
+    return ()=>{live=false;};
+  },[authorized,denied,selectedId,allowPrivateContracts,refreshToken]);
+
+  useEffect(()=>{
+    if(!authorized||denied||!selectedId)return;
+    let live=true;
+    setCatalog([]);setCatalogCursor(null);setCatalogHasNext(false);
+    setGrants([]);setGrantsCursor(null);setGrantsHasNext(false);
+    setCatalogBusy(true);setGrantsBusy(true);setCatalogError('');setGrantsError('');
+    void loadTerritoryCatalog(undefined,50).then(page=>{
+      if(live){setCatalog(page.territories);setCatalogCursor(page.nextCursor);setCatalogHasNext(page.hasNext);}
+    }).catch(error=>{if(live)handleError(error,setCatalogError);})
+      .finally(()=>{if(live)setCatalogBusy(false);});
+    void loadDealerTerritoryGrants(selectedId,undefined,50).then(page=>{
+      if(live){setGrants(page.grants);setGrantsCursor(page.nextCursor);setGrantsHasNext(page.hasNext);}
+    }).catch(error=>{if(live)handleError(error,setGrantsError);})
+      .finally(()=>{if(live)setGrantsBusy(false);});
+    return ()=>{live=false;};
+  },[authorized,denied,selectedId,refreshToken]);
+  async function moreCatalog(){
+    if(!selectedId||!catalogHasNext||!catalogCursor||catalogBusy||denied)return;
+    setCatalogBusy(true);setCatalogError('');
+    try{
+      const page=await loadTerritoryCatalog(catalogCursor,50);
+      setCatalog(old=>[...old,...page.territories]);
+      setCatalogCursor(page.nextCursor);setCatalogHasNext(page.hasNext);
+    }catch(error){handleError(error,setCatalogError);}
+    finally{setCatalogBusy(false);}
+  }
+  async function moreGrants(){
+    if(!selectedId||!grantsHasNext||!grantsCursor||grantsBusy||denied)return;
+    const target=selectedId;setGrantsBusy(true);setGrantsError('');
+    try{
+      const page=await loadDealerTerritoryGrants(target,grantsCursor,50);
+      if(target===selectedId){setGrants(old=>[...old,...page.grants]);
+        setGrantsCursor(page.nextCursor);setGrantsHasNext(page.hasNext);}
+    }catch(error){if(target===selectedId)handleError(error,setGrantsError);}
+    finally{setGrantsBusy(false);}
+  }
+  const selectedDealerRef=useRef(selectedId);
+  selectedDealerRef.current=selectedId;
+  async function moreContracts(){
+    if(!authorized||denied||!allowPrivateContracts||!selectedId||
+      !contractHasNext||!contractCursor||contractPageBusy)return;
+    const dealerId=selectedId;
+    setContractPageBusy(true);setContractError('');
+    try{
+      const page=await loadDealerContracts(dealerId,contractCursor,50);
+      if(selectedDealerRef.current===dealerId){
+        setContracts(old=>[...(old??[]),...page.contracts]);
+        setContractHasNext(page.hasNext);setContractCursor(page.nextCursor);
+      }
+    }catch(e){
+      if(selectedDealerRef.current===dealerId)handleError(e,setContractError);
+    }finally{
+      if(selectedDealerRef.current===dealerId)setContractPageBusy(false);
+    }
+  }
+  async function onDraftPdf(event:React.ChangeEvent<HTMLInputElement>){
+    const file=event.target.files?.[0]??null;
+    const generation=++draftHashRevision.current;
+    setDraftTermsHash('');setDraftHashError('');
+    if(!file)return;
+    setDraftHashBusy(true);
+    try{
+      const hash=await pdfTermsDigest(file);
+      if(draftHashRevision.current===generation)setDraftTermsHash(hash);
+    }catch(e){
+      if(draftHashRevision.current===generation)setDraftHashError(getError(e));
+    }finally{
+      if(draftHashRevision.current===generation)setDraftHashBusy(false);
+    }
+  }
+  const visibleDealers=useMemo(()=>{
+    const q=search.trim().toLocaleLowerCase();
+    return (dealerPage?.dealers??[]).filter(d=>d.display_name.toLocaleLowerCase().includes(q));
+  },[dealerPage,search]);
+
+  function showRegistration(){
+    if(!authorized||denied||!enableWrites||unresolved)return;
+    setDialog({kind:'register',id:'new',name:'নতুন ডিলার'});
+    setDisplayName('');setLegalName('');setPhone('');setEmail('');
+    setReason('');setUserId('');setConfirmed(false);setActionError('');
+  }
+  function showContractDraft(){
+    if(!selectedId||!detail||detail.status==='SUSPENDED'||!authorized||denied||
+      !enableWrites||!allowPrivateContracts||unresolved)return;
+    ++draftHashRevision.current;
+    setDialog({kind:'contract-draft',id:selectedId,name:detail.display_name});
+    const suggested=(contracts??[]).reduce((max,c)=>Math.max(max,c.version),0)+1;
+    setDraftVersion(String(suggested));setDraftFrom('');setDraftTo('');
+    setDraftQuoteTaka('');setDraftTermsHash('');setDraftHashError('');setDraftHashBusy(false);
+    setReason('');setConfirmed(false);setActionError('');
+  }
+  function showGrant(){
+    if(!selectedId||!detail||detail.status!=='ACTIVE'||!authorized||denied||!enableWrites||
+      unresolved||!contracts?.some(c=>c.status==='SIGNED'))return;
+    setDialog({kind:'territory-grant',id:selectedId,name:detail.display_name});
+    setTerritoryId('');setGrantFrom('');setGrantTo('');setGrantExclusive(false);
+    setReason('');setConfirmed(false);setActionError('');
+  }
+  function showAction(kind:Operation,id:string,name:string){
+    if(!authorized||denied||!enableWrites||unresolved||!uuid.test(id))return;
+    setDialog({kind,id,name});setReason('');setUserId('');setConfirmed(false);
+    setActionError('');
+  }
+  function reopenOriginal(){
+    const original=recoveryRef.current;
+    if(!original||!canRetryDealerMutation(original,{scope:sessionScope,accessKey,authorized:!denied})||
+      !enableWrites)return;
+    setDialog(original.action);setReason(original.body.reason);
+    setUserId(original.body.userId??'');
+    setDisplayName(original.body.displayName??'');setLegalName(original.body.legalName??'');
+    setPhone(original.body.phone??'');setEmail(original.body.email??'');
+    setTerritoryId(original.body.territoryId??'');
+    setGrantFrom(original.body.effectiveFrom?localDateInput(original.body.effectiveFrom):'');
+    setGrantTo(original.body.effectiveTo?localDateInput(original.body.effectiveTo):'');
+    setGrantExclusive(original.body.exclusive??false);
+    ++draftHashRevision.current;
+    setDraftVersion(String(original.body.version??1));
+    setDraftFrom(original.body.termStart?localDateInput(original.body.termStart):'');
+    setDraftTo(original.body.termEnd?localDateInput(original.body.termEnd):'');
+    setDraftQuoteTaka(original.body.feeQuoteMinor?minorToTaka(original.body.feeQuoteMinor):'');
+    setDraftTermsHash(original.body.termsHash??'');
+    setDraftHashError('');setDraftHashBusy(false);
+    setConfirmed(false);setActionError('');
+  }
+  function dismissDialog(){
+    if(pendingBusy)return;
+    // Closing a dialog is NOT cancelling/rolling back the server operation.
+    // Retain original body + key and block new writes until resolved.
+    ++draftHashRevision.current;
+    setDialog(null);setActionError('');
+  }
+  async function submitAction(event:React.FormEvent){
+    event.preventDefault();
+    if(!authorized||denied||!enableWrites||!dialog||pendingBusy||!confirmed||reason.trim().length<8||
+        reason.trim().length>500)return;
+    if(dialog.kind==='approve'&&!uuid.test(userId.trim())){setActionError('সঠিক যাচাইকৃত User ID লিখুন।');return;}
+    if(dialog.kind==='register'&&(
+      displayName.trim().length<2||displayName.trim().length>120||
+      legalName.trim().length<2||legalName.trim().length>160||
+      !/^(?:01[3-9]\d{8}|\+8801[3-9]\d{8})$/.test(phone.trim())||
+      (email.trim().length>0&&(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())||email.trim().length>254))
+    )){setActionError('ডিলারের নাম, আইনি নাম, বৈধ বাংলাদেশি ফোন ও ইমেইল যাচাই করুন।');return;}
+    if(dialog.kind==='contract-draft'&&(!allowPrivateContracts||draftHashBusy||
+      !/^[1-9]\d{0,5}$/.test(draftVersion)||takaToMinor(draftQuoteTaka)===null||
+      !/^[a-f0-9]{64}$/.test(draftTermsHash)||
+      !draftFrom||!draftTo||!Number.isFinite(Date.parse(draftFrom))||
+      !Number.isFinite(Date.parse(draftTo))||Date.parse(draftFrom)>=Date.parse(draftTo))){
+      setActionError('চুক্তির সংস্করণ, মেয়াদ, প্রকৃত PDF SHA-256 ও টাকার অঙ্ক যাচাই করুন।');return;
+    }
+    if(dialog.kind==='territory-grant'&&(
+      !uuid.test(territoryId)||!grantFrom||!grantTo||
+      !Number.isFinite(Date.parse(grantFrom))||!Number.isFinite(Date.parse(grantTo))||
+      Date.parse(grantFrom)<Date.now()-60000||Date.parse(grantFrom)>=Date.parse(grantTo)
+    )){setActionError('সঠিক অনুমোদিত এলাকা ও বৈধ শুরু/শেষ সময় নির্বাচন করুন।');return;}
+    const current=dialog;
+    const original=recoveryRef.current;
+    if(original&&(!canRetryDealerMutation(original,{scope:sessionScope,accessKey,authorized:!denied})||
+      original.action.id!==current.id||original.action.kind!==current.kind)){
+      setActionError('অন্য সেশনের বা অন্য রেকর্ডের অনিশ্চিত অনুরোধ রয়েছে। নতুন পরিবর্তন বন্ধ।');
+      return;
+    }
+    if(!original){
+      const commandGuard=createCommandGuard<MutationPayload,MutationResult>(async body=>{
+        if(current.kind==='register')return dealerAdminCommands.register({
+          displayName:body.displayName??'',legalName:body.legalName??'',
+          phone:body.phone??'',...(body.email?{email:body.email}:{}),
+          reason:body.reason,requestKey:body.requestKey
+        });
+        if(current.kind==='contract-draft')return dealerAdminCommands.draftContract(current.id,{
+          version:body.version??0,termStart:body.termStart??'',termEnd:body.termEnd??'',
+          termsHash:body.termsHash??'',feeQuoteMinor:body.feeQuoteMinor??'',
+          commissionBps:5000,status:'DRAFT',
+          reason:body.reason,requestKey:body.requestKey
+        });
+        if(current.kind==='territory-grant')return dealerAdminCommands.grantTerritory(current.id,{
+          territoryId:body.territoryId??'',effectiveFrom:body.effectiveFrom??'',
+          effectiveTo:body.effectiveTo??'',exclusive:body.exclusive??false,
+          reason:body.reason,requestKey:body.requestKey
+        });
+        if(current.kind==='approve')return dealerAdminCommands.approve(current.id,{
+          reason:body.reason,userId:body.userId??'',requestKey:body.requestKey
+        });
+        if(current.kind==='suspend')return dealerAdminCommands.suspend(current.id,{
+          reason:body.reason,requestKey:body.requestKey
+        });
+        return dealerAdminCommands.decide(current.id,{
+          reason:body.reason,requestKey:body.requestKey,
+          decision:current.kind==='application-approve'?'APPROVE':'REJECT'
+        });
+      },result=>{
+        if(current.kind==='register')return result.status==='PENDING'&&
+          typeof result.dealerId==='string'&&uuid.test(result.dealerId);
+        if(current.kind==='contract-draft')return result.dealerId===current.id&&
+          result.status==='DRAFT'&&
+          typeof result.contractId==='string'&&uuid.test(result.contractId)&&
+          result.version===Number(draftVersion);
+        if(current.kind==='territory-grant')return result.dealerId===current.id&&
+          result.territoryId===territoryId&&
+          typeof result.grantId==='string'&&uuid.test(result.grantId);
+        if(current.kind==='approve')return result.dealerId===current.id&&result.status==='ACTIVE';
+        if(current.kind==='suspend')return result.dealerId===current.id&&result.status==='SUSPENDED';
+        return result.applicationId===current.id&&result.status===
+          (current.kind==='application-approve'?'APPROVED':'REJECTED');
+      });
+      recoveryRef.current={
+        scope:sessionScope,accessKey,action:current,
+        body:{reason:reason.trim(),...(current.kind==='approve'?{userId:userId.trim()}: {}),
+          ...(current.kind==='register'?{
+            displayName:displayName.trim(),legalName:legalName.trim(),phone:phone.trim(),
+            ...(email.trim()?{email:email.trim()}: {})
+          }: {}),
+          ...(current.kind==='contract-draft'?{
+            version:Number(draftVersion),termStart:new Date(draftFrom).toISOString(),
+            termEnd:new Date(draftTo).toISOString(),termsHash:draftTermsHash,
+            feeQuoteMinor:takaToMinor(draftQuoteTaka)!
+          }:{}),
+          ...(current.kind==='territory-grant'?{
+            territoryId,effectiveFrom:new Date(grantFrom).toISOString(),
+            effectiveTo:new Date(grantTo).toISOString(),exclusive:grantExclusive
+          }: {})},
+        guard:commandGuard
+      };
+      notifyRecovery();
+    }
+    const operation=recoveryRef.current!;
+    setPendingBusy(true);setActionError('');
+    try{
+      await operation.guard.execute(operation.body);
+      if(recoveryRef.current===operation){recoveryRef.current=null;notifyRecovery();}
+      setDialog(null);setSelectedId(null);reload();
+      setNotice('সার্ভার অনুরোধটি নিশ্চিত করেছে। তালিকা রিফ্রেশ করে পরিবর্তন দেখুন।');
+    }catch(e){handleError(e,setActionError);}
+    finally{setPendingBusy(false);}
+  }
+  function changeFilter(next:DealerFilter){
+    setFilter(next);setDealerPageNumber(0);setDealerCursors([undefined]);setSearch('');
+    setSelectedId(null);
+  }
+  function nextDealerPage(){
+    if(!dealerPage?.hasNext||!dealerPage.nextCursor||dealerBusy)return;
+    setDealerCursors(previous=>[...previous.slice(0,dealerPageNumber+1),dealerPage.nextCursor!]);
+    setDealerPageNumber(p=>p+1);setSelectedId(null);
+  }
+  function nextApplicationPage(){
+    if(!applicationPage?.hasNext||!applicationPage.nextCursor||applicationBusy)return;
+    setApplicationCursors(previous=>[...previous.slice(0,applicationPageNumber+1),applicationPage.nextCursor!]);
+    setApplicationPageNumber(p=>p+1);
+  }
+  function openDetail(id:string){
+    if(!uuid.test(id))return;
+    setSelectedId(id);setContracts(null);setContractHasNext(false);
+  }
+
+  if(!authorized||denied)return <section className="od-root" aria-label="ডিলার পরিচালনা">
+    <ErrorNotice message={denied?'প্ল্যাটফর্ম অ্যাডমিন অনুমতি প্রত্যাখ্যাত বা সেশন বাতিল হয়েছে। নতুন লগইন প্রয়োজন।':
+      'বিদ্যমান Super Admin সেশন যাচাই ছাড়া ডিলার পরিচালনা দেখানো যাবে না।'}/>
+  </section>;
+
+  return <section className="od-root" aria-label="ডিলার পরিচালনা">
+    <header className="od-header">
+      <div><div className="od-kicker"><Handshake size={17} aria-hidden="true"/> Ozzyl Billing · Platform Admin</div>
+        <h1>ডিলার পরিচালনা</h1>
+        <p>শুধু অনুমোদিত প্ল্যাটফর্ম ডিলার রেকর্ড; দোকানের POS বিক্রয় বা গ্রাহক তথ্য নয়।</p></div>
+      <button type="button" className="od-secondary" onClick={reload} disabled={pendingBusy}>
+        <RefreshCw size={16} aria-hidden="true"/> রিফ্রেশ</button>
+    </header>
+    {!enableWrites&&<div className="od-notice" role="status">
+      <ShieldCheck size={18} aria-hidden="true"/>
+      নিরাপত্তা যাচাই ও A00 activation না হওয়া পর্যন্ত পরিবর্তনের সব বাটন নিষ্ক্রিয়।
+    </div>}
+    {notice&&<div role="status" className="od-success"><CheckCircle2 size={18}/>{notice}</div>}
+    {unresolved&&<div role="alert" className="od-warning od-recovery">
+      <ShieldAlert size={19} aria-hidden="true"/>
+      <span>{scopedPending
+        ? 'আগের পরিবর্তনের ফল নিশ্চিত নয়। নতুন পরিবর্তন বন্ধ। একই requestKey স্মৃতিতে অক্ষত আছে; reload/নেভিগেশনের আগে মূল অবস্থা যাচাই করুন।'
+        : 'অন্য session বা permission revision-এ অনিশ্চিত পরিবর্তন আছে। পুরোনো requestKey নতুন অনুমতিতে চালানো যাবে না; মূল অবস্থা স্বাধীনভাবে যাচাই করতে হবে।'}</span>
+      {scopedPending&&enableWrites&&!denied&&<button type="button" className="od-secondary"
+        onClick={reopenOriginal}>আগের অনুরোধ পুনরুদ্ধার</button>}
+    </div>}
+    <div className="od-tabs" role="group" aria-label="ডিলার মেনু">
+      {(['overview','dealers','applications','operations'] as const).map(t=>
+        <button type="button" key={t} className={tab===t?'od-tab od-tab-current':'od-tab'}
+          aria-pressed={tab===t} onClick={()=>{setTab(t);setSelectedId(null);setNotice('');}}>
+          {t==='overview'?<Users size={16}/>:t==='dealers'?<Store size={16}/>:
+           t==='applications'?<FileText size={16}/>:<MapPinned size={16}/>}
+          {tabLabel(t)}</button>)}
+    </div>
+
+    {tab==='overview'&&<section aria-label="ডিলার সারসংক্ষেপ" className="od-section">
+      <div className="od-section-heading"><h2>বর্তমান রেকর্ড</h2><p>সার্ভারের Global dealer control-plane থেকে গণনা; live response না এলে সংখ্যা দেখানো হয় না।</p></div>
+      {overviewError&&<ErrorNotice message={overviewError} onRetry={reload}/>}
+      {overviewBusy&&<p role="status">সারসংক্ষেপ লোড হচ্ছে…</p>}
+      <div className="od-metrics">
+        <Metric label="নিবন্ধিত ডিলার (মোট)" value={null} source="মোট গণনার API এখনো নেই"/>
+        <Metric label="সক্রিয় ডিলার" value={overview?.active_dealers??null} source="dealer-analytics · বর্তমান ACTIVE"/>
+        <Metric label="যুক্ত দোকান" value={overview?.attributed_shops??null} source="dealer-analytics · এই মুহূর্তে কার্যকর attribution"/>
+        <Metric label="জমা দেওয়া লিড" value={overview?.submitted_leads??null} source="dealer-analytics · সর্বকাল, conversion নয়"/>
+        <Metric label="মোট আবেদন" value={null} source="আবেদন তালিকায় মোট count API নেই"/>
+        <Metric label="যাচাইকৃত পেইড দোকান" value={null} source="স্বাধীন SaaS collection যাচাই হয়নি"/>
+      </div>
+      <Unavailable>সংগ্রহ, কমিশন, বকেয়া বা payout-এর নির্ভরযোগ্য আর্থিক তথ্য নেই। শূন্য টাকা দেখানো অর্থ প্রমাণ নয়।</Unavailable>
+    </section>}
+
+    {tab==='dealers'&&<section aria-label="ডিলার তালিকা" className="od-section">
+      <div className="od-section-heading"><h2>ডিলার তালিকা</h2>
+        <p>সার্ভার status filter ও cursor pagination; অনুসন্ধান শুধু দৃশ্যমান পৃষ্ঠায়।</p>
+        <button type="button" className="od-primary" disabled={!enableWrites||unresolved||pendingBusy}
+          onClick={showRegistration}>নতুন ডিলার নিবন্ধন</button>
+      </div>
+      <div className="od-toolbar">
+        <label className="od-search"><Search size={17} aria-hidden="true"/>
+          <span className="od-visually-hidden">এই পৃষ্ঠায় নাম খুঁজুন</span>
+          <input value={search} onChange={e=>setSearch(e.target.value)} maxLength={120}
+            placeholder="এই পৃষ্ঠায় ডিলারের নাম খুঁজুন"/>
+        </label>
+        <label className="od-filter">অবস্থা
+          <select value={filter} onChange={e=>changeFilter(e.target.value as DealerFilter)}>
+            <option value="ALL">সব</option><option value="PENDING">অপেক্ষমাণ</option>
+            <option value="ACTIVE">সক্রিয়</option><option value="SUSPENDED">স্থগিত</option>
+          </select>
+        </label>
+      </div>
+      {dealerError&&<ErrorNotice message={dealerError} onRetry={reload}/>}
+      {dealerBusy&&<p role="status">ডিলার তালিকা লোড হচ্ছে…</p>}
+      {!dealerBusy&&dealerPage&&<div className="od-list">
+        {visibleDealers.length===0&&<Empty>{search?'এই পৃষ্ঠায় কোনো নাম মেলেনি।':'এই পৃষ্ঠায় কোনো ডিলার নেই।'}</Empty>}
+        {visibleDealers.map(dealer=><article key={dealer.id} className="od-list-row">
+          <div><strong>{dealer.display_name}</strong>
+            <small>নিবন্ধন: {date(dealer.created_at)}</small></div>
+          <Status value={dealer.status}/>
+          <div className="od-row-actions">
+            <button type="button" className="od-secondary" onClick={()=>openDetail(dealer.id)}>বিস্তারিত</button>
+            {dealer.status==='PENDING'&&<button type="button" className="od-primary"
+              disabled={!enableWrites||unresolved} onClick={()=>showAction('approve',dealer.id,dealer.display_name)}>অনুমোদন</button>}
+            {dealer.status==='ACTIVE'&&<button type="button" className="od-danger"
+              disabled={!enableWrites||unresolved} onClick={()=>showAction('suspend',dealer.id,dealer.display_name)}>স্থগিত</button>}
+          </div>
+        </article>)}
+      </div>}
+      {dealerPage&&<nav aria-label="ডিলার পৃষ্ঠা" className="od-pagination">
+        <button type="button" className="od-secondary" disabled={dealerPageNumber===0||dealerBusy}
+          onClick={()=>{setDealerPageNumber(p=>p-1);setSelectedId(null);}}>
+          <ChevronLeft size={16}/> আগের</button>
+        <span>পৃষ্ঠা {bn(dealerPageNumber+1)} · মোট সংখ্যা API-তে নেই</span>
+        <button type="button" className="od-secondary"
+          disabled={!dealerPage.hasNext||dealerBusy||!dealerPage.nextCursor} onClick={nextDealerPage}>
+          পরের <ChevronRight size={16}/></button>
+      </nav>}
+      {selectedId&&<section className="od-detail" aria-label="ডিলারের বিস্তারিত">
+        <div className="od-detail-title"><h3>ডিলার বিস্তারিত</h3>
+          <button className="od-icon" aria-label="বিস্তারিত বন্ধ করুন" onClick={()=>setSelectedId(null)}><X size={20}/></button></div>
+        {detailBusy&&<p role="status">ব্যক্তিগত তথ্য লোড হচ্ছে…</p>}
+        {detailError&&<ErrorNotice message={detailError} onRetry={reload}/>}
+        {detail&&<dl className="od-facts">
+          <div><dt>ডিলারের নাম</dt><dd>{detail.display_name}</dd></div>
+          <div><dt>আইনি নাম</dt><dd>{detail.legal_name}</dd></div>
+          <div><dt>অবস্থা</dt><dd><Status value={detail.status}/></dd></div>
+          <div><dt>ফোন</dt><dd>{detail.phone}</dd></div>
+          <div><dt>ইমেইল</dt><dd>{detail.email??'দেওয়া হয়নি'}</dd></div>
+          <div><dt>তৈরির তারিখ</dt><dd>{date(detail.created_at)}</dd></div>
+        </dl>}
+        <Unavailable>Approval history / KYC reference / assigned shops-এর অনুমোদিত Admin read API এখনো নেই। Shop geography বা attribution এখনও যাচাইকৃত নয়।</Unavailable>
+        <section aria-label="ডিলারের অনুমোদিত এলাকা" className="od-private">
+          <h4><MapPinned size={17}/> ডিলারের এলাকা বরাদ্দ</h4>
+          {grantsError&&<ErrorNotice message={grantsError}/>}
+          {grantsBusy&&<p role="status">এলাকা বরাদ্দ লোড হচ্ছে…</p>}
+          {!grantsBusy&&grants.length===0&&!grantsError&&<Empty>এই ডিলারের কোনো এলাকা বরাদ্দ নেই।</Empty>}
+          {grants.map(grant=><article key={grant.id} className="od-contract">
+            <strong>{grant.display_name}</strong> <small>({grant.code})</small>
+            <p>{date(grant.effective_from)} — {date(grant.effective_to)}
+              {' · '}{grant.exclusive?'একচেটিয়া':'শেয়ারযোগ্য'} · <Status value={grant.status}/></p>
+          </article>)}
+          {grantsHasNext&&<button className="od-secondary" type="button"
+            disabled={grantsBusy} onClick={()=>void moreGrants()}>আরও এলাকা দেখুন</button>}
+          {!contracts?.some(c=>c.status==='SIGNED')&&
+            <Unavailable>স্বাক্ষরিত বৈধ চুক্তি ছাড়া নতুন এলাকা বরাদ্দ করা যাবে না।</Unavailable>}
+          <button type="button" className="od-primary"
+            disabled={!enableWrites||unresolved||pendingBusy||detail?.status!=='ACTIVE'||
+              !contracts?.some(c=>c.status==='SIGNED')||catalog.length===0}
+            onClick={showGrant}>নতুন এলাকা বরাদ্দ</button>
+          <Unavailable>এই বরাদ্দ দোকানের অবস্থান বা কমিশন পাওয়ার প্রমাণ নয়।</Unavailable>
+        </section>
+        <section className="od-private" aria-label="ব্যক্তিগত চুক্তি">
+          <h4><FileText size={17}/> ব্যক্তিগত চুক্তি</h4>
+          {!allowPrivateContracts&&<Unavailable>স্বতন্ত্র private-fee read permission ও A00 gate অনুমোদিত নয়। ফি তথ্য লোড করা হচ্ছে না।</Unavailable>}
+          {allowPrivateContracts&&contractError&&<ErrorNotice message={contractError}/>}
+          {allowPrivateContracts&&contracts===null&&!contractError&&<p role="status">চুক্তি লোড হচ্ছে…</p>}
+          {allowPrivateContracts&&contracts?.length===0&&<Empty>এই ডিলারের কোনো চুক্তি রেকর্ড নেই।</Empty>}
+          {allowPrivateContracts&&contracts?.map(c=><div key={c.id} className="od-contract">
+            <div><strong>চুক্তি সংস্করণ {bn(c.version)}</strong><Status value={c.status}/></div>
+            <p>মেয়াদ: {date(c.term_start)} — {date(c.term_end)}</p>
+            <p>ব্যক্তিগত উদ্ধৃত ফি: <strong>{formatPrivateFee(c.fee_quote_minor)}</strong></p>
+            <small>Contract ID: <code>{c.id}</code></small>
+            <small>Terms SHA-256: <code>{c.terms_hash}</code></small>
+          </div>)}
+          {allowPrivateContracts&&contractHasNext&&<button type="button"
+            className="od-secondary" disabled={contractPageBusy}
+            onClick={()=>void moreContracts()}>আরও চুক্তি দেখুন</button>}
+          {allowPrivateContracts&&<button type="button" className="od-primary"
+            disabled={!enableWrites||unresolved||pendingBusy||detail?.status==='SUSPENDED'}
+            onClick={showContractDraft}>নতুন চুক্তির খসড়া</button>}
+          <Unavailable>চুক্তির খসড়া তৈরি মানে স্বাক্ষর নয়। চুক্তির PDF সার্ভারে আপলোড হবে না; শুধু SHA-256 সংরক্ষিত হবে। SIGNED অনুমোদন ও fee payment এই ফর্ম থেকে করা যাবে না।</Unavailable>
+        </section>
+      </section>}
+    </section>}
+
+    {tab==='applications'&&<section aria-label="আবেদন যাচাই" className="od-section">
+      <div className="od-section-heading"><h2>আবেদনসমূহ</h2>
+        <p>শুধু মেয়াদোত্তীর্ণ নয় এমন আবেদন; approved মানে স্বয়ংক্রিয়ভাবে dealer account তৈরি নয়।</p></div>
+      {applicationError&&<ErrorNotice message={applicationError} onRetry={reload}/>}
+      {applicationBusy&&<p role="status">আবেদন লোড হচ্ছে…</p>}
+      {!applicationBusy&&applicationPage&&<div className="od-list">
+        {applicationPage.applications.length===0&&<Empty>এই পৃষ্ঠায় কোনো আবেদন নেই।</Empty>}
+        {applicationPage.applications.map(app=><article key={app.id} className="od-application">
+          <div><strong>{app.name}</strong><Status value={app.status}/></div>
+          <dl><div><dt>পছন্দের এলাকা</dt><dd>{app.preferred_area}</dd></div>
+            <div><dt>ফোন</dt><dd>{app.phone}</dd></div>
+            <div><dt>ইমেইল</dt><dd>{app.email??'দেওয়া হয়নি'}</dd></div>
+            <div><dt>আবেদন</dt><dd>{date(app.created_at)}</dd></div>
+            <div><dt>প্রাইভেসি সম্মতি সংস্করণ</dt><dd>{app.privacy_version}</dd></div>
+          </dl>
+          {app.status==='PENDING'&&<div className="od-row-actions">
+            <button type="button" className="od-primary" disabled={!enableWrites||unresolved}
+              onClick={()=>showAction('application-approve',app.id,app.name)}>আবেদন গ্রহণ</button>
+            <button type="button" className="od-danger" disabled={!enableWrites||unresolved}
+              onClick={()=>showAction('application-reject',app.id,app.name)}>প্রত্যাখ্যান</button>
+          </div>}
+        </article>)}
+      </div>}
+      {applicationPage&&<nav aria-label="আবেদনের পৃষ্ঠা" className="od-pagination">
+        <button type="button" className="od-secondary"
+          disabled={applicationBusy||applicationPageNumber===0}
+          onClick={()=>setApplicationPageNumber(p=>p-1)}><ChevronLeft size={16}/> আগের</button>
+        <span>পৃষ্ঠা {bn(applicationPageNumber+1)} · মোট API count নেই</span>
+        <button type="button" className="od-secondary" disabled={applicationBusy||!applicationPage.hasNext||
+          !applicationPage.nextCursor} onClick={nextApplicationPage}>পরের <ChevronRight size={16}/></button>
+      </nav>}
+      <Unavailable>Applicant decision audit-এর আলাদা read endpoint নেই। UI শুধু server-confirmed সিদ্ধান্ত দেখাবে; কোনো synthetic ইতিহাস নয়।</Unavailable>
+    </section>}
+
+    {tab==='operations'&&<section aria-label="অন্যান্য ডিলার কার্যক্রম" className="od-section">
+      <div className="od-section-heading"><h2>এলাকা, অ্যাট্রিবিউশন ও অর্থ</h2>
+        <p>অপরীক্ষিত write operation ও ledger এখানে কোনো অর্থনৈতিক ফলাফল তৈরি করে না।</p></div>
+      <div className="od-operation-grid">
+        <article><MapPinned/><h3>এলাকা ও চুক্তির বরাদ্দ</h3>
+          <Unavailable>Admin territory catalog ও signed-contract-ভিত্তিক Grant প্রস্তুত। বাস্তব দোকানের canonical geography এখনও যাচাইকৃত নয়; এটি Shop attribution নয়।</Unavailable>
+          <button type="button" className="od-secondary" onClick={()=>setTab('dealers')}>ডিলার নির্বাচন করে এলাকা বরাদ্দ</button>
+        </article>
+        <article><Users/><h3>লিড পর্যালোচনা</h3>
+          <Unavailable>B03: server-issued consent receipt অনুপস্থিত। Admin lead review API নেই; lead creation বন্ধ।</Unavailable>
+          <button disabled type="button">লিড অনুমোদন অনুপলব্ধ</button>
+        </article>
+        <article><Store/><h3>দোকান অ্যাট্রিবিউশন ও অডিট</h3>
+          <Unavailable>B02: দোকানের যাচাইকৃত এলাকা নেই। Transfer এবং attribution history read বন্ধ।</Unavailable>
+          <button disabled type="button">Transfer অনুপলব্ধ</button>
+        </article>
+        <article><Wallet/><h3>কমিশন, সংগ্রহ ও পেআউট</h3>
+          <Unavailable>স্বাধীনভাবে যাচাইকৃত SaaS subscription receipt, finance ledger বা payout certification নেই।</Unavailable>
+          <button disabled type="button">Payout অনুমোদন বন্ধ</button>
+        </article>
+      </div>
+      <React.Suspense fallback={<p role="status">ম্যানুয়াল payment evidence লোড হচ্ছে…</p>}>
+        <ManualEvidenceAdminPanel key={sessionScope}
+          enabled={enableWrites&&!denied&&!unresolved} sessionScope={sessionScope}/>
+      </React.Suspense>
+      <React.Suspense fallback={<p role="status">Finance attestation permission যাচাই চলছে…</p>}>
+        <ManualFinanceAttestationPanel key={'finance-'+sessionScope}
+          enabled={enableWrites&&!denied&&!unresolved} sessionScope={sessionScope}/>
+      </React.Suspense>
+      <React.Suspense fallback={<p role="status">Allocation permission যাচাই চলছে…</p>}>
+        <ManualAllocationCandidatePanel key={'allocation-'+sessionScope}
+          enabled={enableWrites&&!denied&&!unresolved} sessionScope={sessionScope}/>
+      </React.Suspense>
+      <React.Suspense fallback={<p role="status">কমিশন প্রিভিউ অনুমতি যাচাই হচ্ছে…</p>}>
+        <CommissionEligibilityPreviewPanel key={'eligibility-'+sessionScope}
+          enabled={enableWrites&&!denied&&!unresolved} sessionScope={sessionScope}/>
+      </React.Suspense>
+      <React.Suspense fallback={<p role="status">Clearing permission যাচাই হচ্ছে…</p>}>
+        <ManualClearingCandidatePanel key={'clearing-'+sessionScope}
+          enabled={enableWrites&&!denied&&!unresolved} sessionScope={sessionScope}/>
+      </React.Suspense>
+      <React.Suspense fallback={<p role="status">Owner-certified receipt অনুমতি যাচাই হচ্ছে…</p>}>
+        <ManualSaasReceiptPanel key={'manual-receipt-'+sessionScope}
+          enabled={enableWrites&&!denied&&!unresolved} sessionScope={sessionScope}/>
+      </React.Suspense>
+      <React.Suspense fallback={<p role="status">Refund/Net reconciliation অনুমতি যাচাই হচ্ছে…</p>}>
+        <ManualSaasRefundPanel key={'manual-refund-'+sessionScope}
+          enabled={enableWrites&&!denied&&!unresolved} sessionScope={sessionScope}/>
+      </React.Suspense>
+      <React.Suspense fallback={<p role="status">Paid subscription entitlement অনুমতি যাচাই হচ্ছে…</p>}>
+        <SaasEntitlementPanel key={'saas-entitlement-'+sessionScope}
+          enabled={enableWrites&&!denied&&!unresolved} sessionScope={sessionScope}/>
+      </React.Suspense>
+      <React.Suspense fallback={<p role="status">Refund case permission যাচাই হচ্ছে…</p>}>
+        <SaasRefundReviewCasePanel key={'refund-case-'+sessionScope}
+          enabled={enableWrites&&!denied&&!unresolved} sessionScope={sessionScope}/>
+      </React.Suspense>
+      <React.Suspense fallback={<p role="status">Settlement proof permission যাচাই হচ্ছে…</p>}>
+        <SaasSettlementProofPanel key={'external-proof-'+sessionScope}
+          enabled={enableWrites&&!denied&&!unresolved} sessionScope={sessionScope}/>
+      </React.Suspense>
+      <React.Suspense fallback={<p role="status">Evidence metadata permission যাচাই হচ্ছে…</p>}>
+        <SaasSettlementEvidencePanel key={'evidence-metadata-'+sessionScope}
+          enabled={enableWrites&&!denied&&!unresolved} sessionScope={sessionScope}/>
+      </React.Suspense>
+      <React.Suspense fallback={<p role="status">Independent review permission যাচাই হচ্ছে…</p>}>
+        <SaasEvidenceIndependentReviewPanel key={'independent-review-'+sessionScope}
+          enabled={enableWrites&&!denied&&!unresolved} sessionScope={sessionScope}/>
+      </React.Suspense>
+      <React.Suspense fallback={<p role="status">Provider risk permission যাচাই হচ্ছে…</p>}>
+        <ProviderAuthRiskReadinessPanel key={'provider-auth-risk-'+sessionScope}
+          enabled={enableWrites&&!denied&&!unresolved} sessionScope={sessionScope}/>
+      </React.Suspense>
+    </section>}
+
+    {dialog&&<div className="od-overlay">
+      <section ref={dialogElement} className="od-modal" role="dialog" aria-modal="true"
+        aria-label="সুরক্ষিত পরিবর্তন নিশ্চিতকরণ" aria-describedby="od-dialog-guidance"
+        tabIndex={-1} onKeyDown={containFocus}>
+        <div className="od-detail-title"><h2>পরিবর্তন নিশ্চিত করুন</h2>
+          <button type="button" className="od-icon" aria-label="বন্ধ" disabled={pendingBusy}
+            onClick={dismissDialog}><X size={20}/></button></div>
+        <p id="od-dialog-guidance">বন্ধ করলে server-এর কাজ বাতিল হবে না। ফল অনিশ্চিত হলে মূল requestKey অক্ষত রেখে পরে Retry করা যাবে।</p>
+        <p><strong>{dialog.name}</strong> — {dialog.kind==='approve'?'ডিলার অনুমোদন':
+          dialog.kind==='suspend'?'ডিলার স্থগিত':
+          dialog.kind==='register'?'নতুন ডিলার নিবন্ধন':
+          dialog.kind==='territory-grant'?'এলাকা বরাদ্দ':
+          dialog.kind==='contract-draft'?'চুক্তির খসড়া':
+          dialog.kind==='application-approve'?'আবেদন গ্রহণ':'আবেদন প্রত্যাখ্যান'}</p>
+        <form onSubmit={e=>void submitAction(e)} className="od-action-form">
+          {dialog.kind==='register'&&<>
+            <label>ডিলারের নাম
+              <input ref={registerNameFocus} required value={displayName} minLength={2} maxLength={120}
+                disabled={pendingBusy||!!recoveryRef.current?.guard.hasPending}
+                onChange={e=>setDisplayName(e.target.value)} autoComplete="off"/>
+            </label>
+            <label>ডিলারের আইনি নাম
+              <input required value={legalName} minLength={2} maxLength={160}
+                disabled={pendingBusy||!!recoveryRef.current?.guard.hasPending}
+                onChange={e=>setLegalName(e.target.value)} autoComplete="off"/>
+            </label>
+            <label>যোগাযোগ নম্বর (বাংলাদেশ)
+              <input required value={phone} maxLength={14} inputMode="tel"
+                disabled={pendingBusy||!!recoveryRef.current?.guard.hasPending}
+                onChange={e=>setPhone(e.target.value)} placeholder="01XXXXXXXXX"/>
+            </label>
+            <label>ইমেইল (ঐচ্ছিক)
+              <input type="email" value={email} maxLength={254}
+                disabled={pendingBusy||!!recoveryRef.current?.guard.hasPending}
+                onChange={e=>setEmail(e.target.value)} autoComplete="off"/>
+            </label>
+          </>}
+          {dialog.kind==='contract-draft'&&<>
+            <label>চুক্তির সংস্করণ
+              <input type="number" inputMode="numeric" required min={1} max={999999}
+                value={draftVersion} disabled={pendingBusy||!!recoveryRef.current?.guard.hasPending}
+                onChange={e=>setDraftVersion(e.target.value)}/>
+            </label>
+            <label>মেয়াদ শুরু (স্থানীয় সময়)
+              <input type="datetime-local" required value={draftFrom}
+                disabled={pendingBusy||!!recoveryRef.current?.guard.hasPending}
+                onChange={e=>setDraftFrom(e.target.value)}/>
+            </label>
+            <label>মেয়াদ শেষ (স্থানীয় সময়)
+              <input type="datetime-local" required value={draftTo}
+                disabled={pendingBusy||!!recoveryRef.current?.guard.hasPending}
+                onChange={e=>setDraftTo(e.target.value)}/>
+            </label>
+            <label>ডিলার ফি প্রস্তাব (৳; টাকা.পয়সা)
+              <input type="text" inputMode="decimal" maxLength={18} required
+                placeholder="1000.00" value={draftQuoteTaka}
+                disabled={pendingBusy||!!recoveryRef.current?.guard.hasPending}
+                onChange={e=>setDraftQuoteTaka(e.target.value)}/>
+            </label>
+            <label>আসল চুক্তি PDF (সর্বোচ্চ ৫ MB; শুধু SHA-256 যাবে)
+              <input type="file" accept=".pdf,application/pdf"
+                disabled={pendingBusy||draftHashBusy||!!recoveryRef.current?.guard.hasPending}
+                onChange={e=>void onDraftPdf(e)}/>
+            </label>
+            {draftHashBusy&&<p role="status">PDF-এর SHA-256 যাচাই হচ্ছে…</p>}
+            {draftHashError&&<ErrorNotice message={draftHashError}/>}
+            {draftTermsHash&&<p>চুক্তির SHA-256: <code className="od-hash">{draftTermsHash}</code></p>}
+            <Unavailable>শুধু DRAFT তৈরি হবে। কমিশন হার ৫০%—কেবল পরবর্তীতে যাচাইকৃত SaaS subscription collection-এর জন্য। কোনো fee collection বা signed approval হবে না।</Unavailable>
+          </>}
+          {dialog.kind==='territory-grant'&&<>
+            <label>অনুমোদিত এলাকা
+              <select value={territoryId} required
+                disabled={pendingBusy||!!recoveryRef.current?.guard.hasPending}
+                onChange={e=>setTerritoryId(e.target.value)}>
+                <option value="">এলাকা নির্বাচন করুন</option>
+                {catalog.map(item=><option key={item.id} value={item.id}>{item.display_name} ({item.code})</option>)}
+              </select>
+            </label>
+            {catalogError&&<ErrorNotice message={catalogError}/>}
+            {catalogHasNext&&<button type="button" className="od-secondary"
+              disabled={pendingBusy||catalogBusy} onClick={()=>void moreCatalog()}>আরও এলাকা লোড করুন</button>}
+            <label>শুরু (স্থানীয় সময়)
+              <input required type="datetime-local" value={grantFrom}
+                disabled={pendingBusy||!!recoveryRef.current?.guard.hasPending}
+                onChange={e=>setGrantFrom(e.target.value)}/>
+            </label>
+            <label>শেষ (স্থানীয় সময়)
+              <input required type="datetime-local" value={grantTo}
+                disabled={pendingBusy||!!recoveryRef.current?.guard.hasPending}
+                onChange={e=>setGrantTo(e.target.value)}/>
+            </label>
+            <label className="od-confirm"><input type="checkbox" checked={grantExclusive}
+              disabled={pendingBusy||!!recoveryRef.current?.guard.hasPending}
+              onChange={e=>setGrantExclusive(e.target.checked)}/> একচেটিয়া এলাকা বরাদ্দ</label>
+            <Unavailable>এই Grant দোকান attribution বা Subscription commission চালু করবে না।</Unavailable>
+          </>}
+          {dialog.kind==='approve'&&<label>যাচাইকৃত ব্যবহারকারীর User UUID
+            <input required value={userId} onChange={e=>setUserId(e.target.value)}
+              disabled={pendingBusy||!!recoveryRef.current?.guard.hasPending}
+              placeholder="Verified User UUID" autoComplete="off"/>
+          </label>}
+          <label>সিদ্ধান্তের কারণ (৮–৫০০ অক্ষর)
+            <textarea ref={reasonFocus} required minLength={8} maxLength={500} rows={3} value={reason}
+              disabled={pendingBusy||!!recoveryRef.current?.guard.hasPending}
+              onChange={e=>setReason(e.target.value)} placeholder="অডিটের জন্য সুনির্দিষ্ট কারণ লিখুন"/>
+          </label>
+          <label className="od-confirm"><input type="checkbox" checked={confirmed}
+            disabled={pendingBusy}
+            onChange={e=>setConfirmed(e.target.checked)}/>
+            আমি সঠিক রেকর্ড ও অনুমোদিত সিদ্ধান্ত নিশ্চিত করেছি।</label>
+          {actionError&&<ErrorNotice message={actionError}/>}
+          {recoveryRef.current?.guard.hasPending&&<p className="od-warning" role="status">
+            আগের ফল অনিশ্চিত হলে একই তথ্য ও requestKey দিয়ে Retry হবে; নতুন অনুরোধ তৈরি হবে না।
+          </p>}
+          <div className="od-row-actions">
+            <button type="button" className="od-secondary" disabled={pendingBusy}
+              onClick={dismissDialog}>{recoveryRef.current?.guard.hasPending?'পঠন-মাত্র তালিকায় ফিরুন':'বাতিল'}</button>
+            <button type="submit" className="od-primary" disabled={pendingBusy||!enableWrites||
+              !confirmed||reason.trim().length<8||reason.trim().length>500||
+              (dialog.kind==='approve'&&!uuid.test(userId.trim()))||
+              (dialog.kind==='register'&&(
+                displayName.trim().length<2||legalName.trim().length<2||
+                !/^(?:01[3-9]\d{8}|\+8801[3-9]\d{8})$/.test(phone.trim())
+              ))||
+              (dialog.kind==='contract-draft'&&(
+                !allowPrivateContracts||draftHashBusy||
+                !/^[1-9]\d{0,5}$/.test(draftVersion)||
+                takaToMinor(draftQuoteTaka)===null||!/^[a-f0-9]{64}$/.test(draftTermsHash)||
+                !draftFrom||!draftTo||Date.parse(draftFrom)>=Date.parse(draftTo)
+              ))||
+              (dialog.kind==='territory-grant'&&(
+                !uuid.test(territoryId)||!grantFrom||!grantTo||
+                !(Date.parse(grantFrom)>Date.now()-60000&&Date.parse(grantFrom)<Date.parse(grantTo))
+              ))}>
+              {pendingBusy?'সার্ভারে যাচাই হচ্ছে…':recoveryRef.current?.guard.hasPending?'একই অনুরোধ Retry':'নিশ্চিত করে পাঠান'}
+            </button>
+          </div>
+        </form>
+      </section>
+    </div>}
+  </section>;
+}

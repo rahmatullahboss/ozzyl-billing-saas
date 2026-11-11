@@ -1,0 +1,65 @@
+{
+  "status": "DEVELOPMENT_QA_ACCEPTED_RELEASE_HOLD",
+  "testedSourceSha": "8153f5de14043995121fad93703011000e7a9aa9",
+  "utcDate": "2026-11-10",
+  "migrations": {
+    "canonicalOriginal": 35,
+    "dealer": 14,
+    "ri07Consent": 1,
+    "ri05Cogs": 1,
+    "total": 51,
+    "freshApplied": 51,
+    "replaySkipped": 51
+  },
+  "native": {
+    "distinctFiles": 114,
+    "pass": 529,
+    "fail": 0,
+    "gatedSkip": 9,
+    "batches": 15,
+    "allDisposableClean": true
+  },
+  "browser": {
+    "distinctSpecs": 48,
+    "pass": 84,
+    "fail": 0,
+    "isolatedHarnessSkip": 2,
+    "batches": 10,
+    "allDisposableClean": true
+  },
+  "separateBrowser": {
+    "ri02Chrome": 1,
+    "ri07Chrome": 1
+  },
+  "cp84": {
+    "checks": 17,
+    "result": "PASS",
+    "productionGo": false,
+    "flaggedDealerWritesEnabled": false
+  },
+  "restoreCopy": {
+    "status": "PASS",
+    "historicalMetricsPreserved": 20,
+    "financeChecks": 7,
+    "zeroDiff": true,
+    "originalInvoices": 12,
+    "oldForcedRlsTables": 23,
+    "newForcedRlsTables": 4,
+    "productionMutated": false,
+    "privateMediaBytesCertified": false
+  },
+  "liveReadOnly": {
+    "migrations": 35,
+    "last": "039_supplier_paid_return_receivables.sql",
+    "post039Applied": 0
+  },
+  "hardwareUat": {
+    "githubIssue": 11,
+    "state": "OPEN"
+  },
+  "release": {
+    "mainMerged": false,
+    "productionMigrationApplied": false,
+    "productionDeployed": false
+  }
+}

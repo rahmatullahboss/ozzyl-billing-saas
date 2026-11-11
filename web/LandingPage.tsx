@@ -69,6 +69,7 @@ export function LandingPage() {
           <a href="#features">{t('landing.features')}</a>
           <a href="#how-it-works">{t('landing.how')}</a>
           <a href="#faq">{t('landing.faq')}</a>
+          <a href="/dealers">{t('landing.dealerProgram')}</a>
         </nav>
         <div className="lp-header-actions"><LanguageSwitcher compact/>
           <a className="lp-login" href="/login">{t('landing.login')}</a>
@@ -87,6 +88,7 @@ export function LandingPage() {
             <div className="lp-hero-actions">
               <a href="/signup#signup" className="lp-button lp-button-solid lp-button-large">{trial} {t('landing.freeDays')} <ArrowRight size={19}/></a>
               <a href="/login" className="lp-button lp-button-outline lp-button-large">{t('landing.myAccount')}</a>
+              <a href="/dealers" className="lp-button lp-button-outline lp-button-large">{t('landing.learnDealer')}</a>
             </div>
             <div className="lp-trust-line">
               <span><CheckCircle2 size={17}/> {t('landing.emailStart')}</span>
@@ -220,7 +222,7 @@ export function LandingPage() {
       <div className="lp-container lp-footer-main">
         <a href="/" className="lp-logo" aria-label={t('landing.home')}><img className="lp-brand-image" src="/branding/ozzyl-wordmark.svg" width="200" height="50" alt="Ozzyl Billing" /></a>
         <p>{t('landing.footerDesc')}</p>
-        <div className="lp-footer-links"><a href="#features">{t('landing.features')}</a><a href="#faq">FAQ</a><a href="/login">{t('landing.login')}</a></div>
+        <div className="lp-footer-links"><a href="#features">{t('landing.features')}</a><a href="#faq">FAQ</a><a href="/dealers">{t('landing.dealerProgram')}</a><a href="/login">{t('landing.login')}</a></div>
       </div>
       <div className="lp-container lp-footer-bottom"><span>© {new Date().getFullYear()} Ozzyl Billing. {t('landing.rights')}</span><span>Made for everyday business</span></div>
     </footer>

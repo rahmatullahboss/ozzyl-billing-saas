@@ -6,6 +6,8 @@ import {createCustomer,editCustomer,emptyCustomer,findCustomers,fromCustomer,loa
 import './customer-management.css';
 import {CustomerIntelligencePanel} from './CustomerIntelligencePanel.js';
 import {useLanguage} from './i18n.js';
+import {MarketingConsentPanel} from './MarketingConsentPanel.js';
+import {marketingConsentTransport} from './MarketingConsentApi.js';
 
 export function CustomerManagement({shopId,owner,onStartBill}:{shopId:string;owner:boolean;onStartBill?:(customer:Customer)=>void}){
   const {t,language,number}=useLanguage();
@@ -130,6 +132,8 @@ export function CustomerManagement({shopId,owner,onStartBill}:{shopId:string;own
           {!(detail.events??[]).length&&<p>{t('customers.noEvents')}</p>}
           {detail.eventsTruncated&&<small>{t('customers.latestEvents')}</small>}
           {detail.invoices.length===detail.historyLimit&&<small>{t('customers.latestBills')}</small>}
+          <MarketingConsentPanel key={shopId+'-'+detail.customer.id} shopId={shopId}
+            customerId={detail.customer.id} owner={owner} transport={marketingConsentTransport}/>
           {detail.customer.active&&onStartBill&&<button className="primary customer-start-bill" type="button" onClick={()=>onStartBill(detail.customer)}>{t('customers.startBill')}</button>}
           {detail.customer.active?<button className="secondary customer-archive" type="button"
             onClick={()=>void archive(detail.customer)}>{t('customers.archive')}</button>:
