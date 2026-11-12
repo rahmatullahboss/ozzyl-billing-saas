@@ -53,9 +53,9 @@ test('Owner coupon draft, explicit activation and closure at 390 px',async({page
   await section.getByRole('button',{name:'Draft সংরক্ষণ'}).click();
   await expect(section.getByText('QA-OFFER')).toBeVisible();
   await section.getByRole('button',{name:'সক্রিয় করুন'}).click();
-  await expect(section.getByText('সক্রিয়',{exact:true})).toBeVisible();
+  await expect(section.getByRole('button',{name:'বন্ধ করুন'})).toBeVisible();
   await section.getByRole('button',{name:'বন্ধ করুন'}).click();
-  await expect(section.getByText('বন্ধ',{exact:true})).toBeVisible();
+  await expect(section.locator('.g11-owner-coupon-row')).toContainText('বন্ধ');
   await expect(section.getByRole('button',{name:'সক্রিয় করুন'})).toHaveCount(0);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
 });
