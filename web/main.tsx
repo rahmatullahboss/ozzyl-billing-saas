@@ -23,6 +23,7 @@ import {AccountSettings} from './AccountSettings.js';
 import {LandingPage} from './LandingPage.js';
 import type {ShopProduct,PrintPaper,ReceiptTemplate} from './StoreTools.js';
 const ProductCatalog=React.lazy(async()=>({default:(await import('./StoreTools.js')).ProductCatalog}));
+const MedicineMasterLookup=React.lazy(async()=>({default:(await import('./pharmacy/MedicineMasterLookup.js')).MedicineMasterLookup}));
 const ProductIntelligencePanel=React.lazy(async()=>({default:(await import('./retail/ProductIntelligencePanel.js')).ProductIntelligencePanel}));
 const COGSCoveragePanel=React.lazy(async()=>({default:(await import('./retail/COGSCoveragePanel.js')).COGSCoveragePanel}));
 const VerifiedGrossMarginPanel=React.lazy(async()=>({default:(await import('./retail/VerifiedGrossMarginPanel.js')).VerifiedGrossMarginPanel}));
@@ -133,7 +134,7 @@ function App(){
     setViewState(next);
   }
   const [shopId,setShopId]=useState('');
-  const [catalogTab,setCatalogTab]=useState<'products'|'categories'>('products');
+  const [catalogTab,setCatalogTab]=useState<'products'|'categories'|'medicines'>('products');
   const [stockAdjustTarget,setStockAdjustTarget]=useState<string|null>(null);
   const [taxEnabled,setTaxEnabled]=useState(false);
   const [rows,setRows]=useState<Row[]>([mkRow()]);
@@ -696,8 +697,9 @@ function App(){
           <div role="group" aria-label={t('app.catalogTabs')} style={{display:'flex',gap:8,flexWrap:'wrap',marginBottom:16}}>
             <button type="button" className={catalogTab==='products'?'primary':'secondary'} aria-pressed={catalogTab==='products'} onClick={()=>setCatalogTab('products')}>{t('app.productStock')}</button>
             <button type="button" className={catalogTab==='categories'?'primary':'secondary'} aria-pressed={catalogTab==='categories'} onClick={()=>setCatalogTab('categories')}>{t('app.categoryCost')}</button>
+            <button type="button" className={catalogTab==='medicines'?'primary':'secondary'} aria-pressed={catalogTab==='medicines'} onClick={()=>setCatalogTab('medicines')}>{language==='bn'?'ওষুধের ডাটাবেজ':'Medicine Master'}</button>
           </div>
-          {catalogTab==='products'?<><React.Suspense fallback={<p role="status">{t('app.catalogLoading')}</p>}><ProductCatalog shopId={shop.id} onSaved={()=>{void loadProducts();setInsightsRevision(v=>v+1);}} stockAdjustProductId={stockAdjustTarget} onStockAdjustmentOpened={()=>setStockAdjustTarget(null)}/></React.Suspense><React.Suspense fallback={<p role="status">{t('app.intelligenceLoading')}</p>}><ProductIntelligencePanel key={shop.id+'-'+insightsRevision} shopId={shop.id}/></React.Suspense><React.Suspense fallback={<p role="status">{t('app.cogsLoading')}</p>}><COGSCoveragePanel key={'cost-'+shop.id+'-'+insightsRevision} shopId={shop.id}/></React.Suspense><React.Suspense fallback={<p role="status">{t('app.marginLoading')}</p>}><VerifiedGrossMarginPanel key={'margin-'+shop.id+'-'+insightsRevision} shopId={shop.id}/></React.Suspense></>:<CategoriesPanel shopId={shop.id} isOwner={owner} onChanged={()=>void loadProducts()}/>}</>}
+          {catalogTab==='products'?<><React.Suspense fallback={<p role="status">{t('app.catalogLoading')}</p>}><ProductCatalog shopId={shop.id} onSaved={()=>{void loadProducts();setInsightsRevision(v=>v+1);}} stockAdjustProductId={stockAdjustTarget} onStockAdjustmentOpened={()=>setStockAdjustTarget(null)}/></React.Suspense><React.Suspense fallback={<p role="status">{t('app.intelligenceLoading')}</p>}><ProductIntelligencePanel key={shop.id+'-'+insightsRevision} shopId={shop.id}/></React.Suspense><React.Suspense fallback={<p role="status">{t('app.cogsLoading')}</p>}><COGSCoveragePanel key={'cost-'+shop.id+'-'+insightsRevision} shopId={shop.id}/></React.Suspense><React.Suspense fallback={<p role="status">{t('app.marginLoading')}</p>}><VerifiedGrossMarginPanel key={'margin-'+shop.id+'-'+insightsRevision} shopId={shop.id}/></React.Suspense></>:catalogTab==='categories'?<CategoriesPanel shopId={shop.id} isOwner={owner} onChanged={()=>void loadProducts()}/>:<React.Suspense fallback={<p role="status">{t('common.loading')}</p>}><MedicineMasterLookup key={shop.id} shopId={shop.id}/></React.Suspense>}</>}
         {view==='stock'&&owner&&<StockAlertsPanel shopId={shop.id} onStockChange={()=>void loadProducts()} onOpenStockAdjustment={productId=>{setStockAdjustTarget(productId);setCatalogTab('products');setView('catalog');}}/>}
         {view==='audit'&&owner&&<AuditViewer shopId={shop.id}/>}
         {view==='branding'&&owner&&<><div className="heading"><div><div className="eyebrow">RECEIPT STUDIO</div><h1>{t('nav.branding')}</h1><p>{t('app.brandingHelp')}</p></div></div><React.Suspense fallback={<p role="status">{t('app.loadingBranding')}</p>}><BrandingSettings shopId={shop.id} onSaved={profile=>{setSession(current=>current?{...current,shops:current.shops.map(s=>s.id===shop.id?{...s,name:profile.name}:s)}:current);setPrintPaper(profile.defaultPaper);setPrintTemplate(resolvedTemplateForPaper(profile.defaultPaper,profile.defaultTemplate));}}/></React.Suspense><TaxSettings shopId={shop.id}/></>}
