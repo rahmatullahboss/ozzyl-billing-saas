@@ -422,9 +422,9 @@ try{
   assert.equal(bill1.statusCode,201,'coupon bill: '+bill1.body.slice(0,450));
   const invoiceA=bill1.json().id;
   assert.equal(bill1.json().totalMinor,9000);
-  const replay=await request('POST',url,body,'g11_http_sale_once_001');
-  assert.equal(replay.statusCode,200,'coupon replay: '+replay.body.slice(0,450));
-  assert.equal(replay.json().id,invoiceA);
+  const httpReplay=await request('POST',url,body,'g11_http_sale_once_001');
+  assert.equal(httpReplay.statusCode,200,'coupon replay: '+httpReplay.body.slice(0,450));
+  assert.equal(httpReplay.json().id,invoiceA);
   const mismatch=await request('POST',url,
     {...body,payments:[{method:'MANUAL_MOBILE',amountMinor:9000}]},
     'g11_http_sale_once_001');
@@ -432,10 +432,10 @@ try{
   const firstReceipt=await owner.query(`SELECT count(*)::int AS n
     FROM g11_coupon_redemptions WHERE shop_id=$1 AND invoice_id=$2`,[shop,invoiceA]);
   assert.equal(firstReceipt.rows[0].n,1);
-  const refund=await request('POST',url+'/'+invoiceA+'/refund',
+  const httpRefund=await request('POST',url+'/'+invoiceA+'/refund',
     {confirmed:true,reason:'Synthetic full refund coupon',method:'MANUAL_BANK',
       expectedAmountMinor:9000},randomUUID());
-  assert.equal(refund.statusCode,201,'coupon refund: '+refund.body.slice(0,450));
+  assert.equal(httpRefund.statusCode,201,'coupon refund: '+httpRefund.body.slice(0,450));
   const refunded=await owner.query(`SELECT count(*)::int AS n FROM
     g11_coupon_reversals v JOIN g11_coupon_redemptions r ON
       r.shop_id=v.shop_id AND r.id=v.redemption_id
