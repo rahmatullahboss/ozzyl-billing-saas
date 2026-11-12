@@ -1,0 +1,262 @@
+import type {FastifyInstance,FastifyReply,FastifyRequest} from 'fastify';
+import type {PoolClient} from 'pg';
+import {z,ZodError} from 'zod';
+import {shopActor,type ShopActor} from './auth.js';
+import {scopedTx} from './db.js';
+import {
+  warrantyId,warrantyPolicyInput,warrantyClaimInput,warrantyStatusInput,
+  warrantySearchInput,warrantyClaimFilter,mayTransitionWarrantyClaim,
+  type WarrantyClaimStatus
+} from './warranty-contract.js';
+
+const shopParams=z.object({shopId:warrantyId});
+const productParams=shopParams.extend({productId:warrantyId});
+const claimParams=shopParams.extend({claimId:warrantyId});
+
+class WarrantyError extends Error{
+  constructor(readonly statusCode:number,readonly code:string,message:string){
+    super(message);
+  }
+}
+function fail(status:number,code:string,message:string):never{
+  throw new WarrantyError(status,code,message);
+}
+async function ownerFromRequest(request:FastifyRequest,shopId:string):Promise<ShopActor>{
+  const actor=await shopActor(request,shopId);
+  if(!actor)fail(403,'FORBIDDEN','এই দোকানে প্রবেশের অনুমতি নেই');
+  if(actor.role!=='OWNER')fail(403,'OWNER_REQUIRED','ওয়ারেন্টি ব্যবস্থাপনায় মালিকের অনুমতি প্রয়োজন');
+  return actor;
+}
+async function recheckWrite(tx:PoolClient,actor:ShopActor):Promise<void>{
+  const result=await tx.query(
+    'SELECT m.role,m.active,m.invite_revoked_at,s.active_until,s.subscription_mode,s.subscription_disabled_at '+
+    'FROM memberships m JOIN shops s ON s.id=m.shop_id '+
+    'WHERE m.shop_id=$1 AND m.user_id=$2 FOR SHARE',
+    [actor.shopId,actor.id]);
+  const m=result.rows[0];
+  if(!m||!m.active||m.invite_revoked_at||m.role!=='OWNER')
+    fail(403,'OWNER_REQUIRED','ওয়ারেন্টির অনুমতি পরিবর্তিত হয়েছে');
+  if(m.subscription_disabled_at||
+    (m.subscription_mode!=='ONGOING'&&new Date(m.active_until).getTime()<=Date.now()))
+    fail(403,'SUBSCRIPTION_EXPIRED','সাবস্ক্রিপশনের মেয়াদ শেষ হয়েছে');
+}
+async function audit(tx:PoolClient,actor:ShopActor,action:string,targetId:string,detail:object){
+  await tx.query(
+    'INSERT INTO audit_events(shop_id,user_id,action,target_id,detail) VALUES($1,$2,$3,$4,$5::jsonb)',
+    [actor.shopId,actor.id,action,targetId,JSON.stringify(detail)]
+  );
+}
+async function guarded(reply:FastifyReply,run:()=>Promise<unknown>){
+  try{return await run();}
+  catch(error){
+    if(error instanceof WarrantyError)
+      return reply.code(error.statusCode).send({code:error.code,message:error.message});
+    if(error instanceof ZodError)
+      return reply.code(422).send({code:'VALIDATION_ERROR',message:'ফর্মের তথ্য সঠিক নয়'});
+    if(error&&typeof error==='object'&&'code' in error&&error.code==='23505')
+      return reply.code(409).send({code:'WARRANTY_CLAIM_ALREADY_OPEN',message:'এই পণ্যের জন্য ইতিমধ্যে একটি খোলা ক্লেইম আছে'});
+    throw error;
+  }
+}
+const number=(value:unknown)=>String(value).padStart(6,'0');
+const iso=(value:unknown):string|null=>value==null?null:new Date(String(value)).toISOString();
+
+export async function registerWarrantyRoutes(app:FastifyInstance):Promise<void>{
+  // Owner-only: customer PII and all historical invoices must never leak to cashiers.
+  app.get('/api/shops/:shopId/warranty/policies',(request,reply)=>guarded(reply,async()=>{
+    const {shopId}=shopParams.parse(request.params);
+    await ownerFromRequest(request,shopId);
+    const {search}=warrantySearchInput.parse(request.query);
+    return scopedTx(shopId,async tx=>{
+      const result=await tx.query(
+        'SELECT p.id,p.name,p.sku,p.active,w.duration_months,w.provider,w.terms '+
+        'FROM catalog_products p LEFT JOIN warranty_product_policies w '+
+        'ON w.shop_id=p.shop_id AND w.product_id=p.id '+
+        "WHERE p.shop_id=$1 AND ($2::text='' OR p.name ILIKE '%'||$2||'%' "+
+        "OR COALESCE(p.sku,'') ILIKE '%'||$2||'%') "+
+        'ORDER BY p.active DESC,lower(p.name),p.id LIMIT 100',[shopId,search]);
+      return {policies:result.rows.map(r=>({
+        productId:r.id,productName:r.name,sku:r.sku??null,active:r.active,
+        durationMonths:Number(r.duration_months??0),provider:r.provider??'SHOP',terms:r.terms??''
+      }))};
+    },{readOnly:true});
+  }));
+
+  app.put('/api/shops/:shopId/warranty/policies/:productId',
+    {config:{rateLimit:{max:30,timeWindow:'1 minute'}}},
+    (request,reply)=>guarded(reply,async()=>{
+      const {shopId,productId}=productParams.parse(request.params);
+      const actor=await ownerFromRequest(request,shopId);
+      const body=warrantyPolicyInput.parse(request.body);
+      return scopedTx(shopId,async tx=>{
+        await recheckWrite(tx,actor);
+        const product=await tx.query(
+          'SELECT id,active,name FROM catalog_products WHERE shop_id=$1 AND id=$2 FOR SHARE',
+          [shopId,productId]);
+        if(!product.rowCount)fail(404,'PRODUCT_NOT_FOUND','পণ্যটি পাওয়া যায়নি');
+        if(body.durationMonths>0&&!product.rows[0].active)
+          fail(409,'PRODUCT_ARCHIVED','আর্কাইভ করা পণ্যে নতুন ওয়ারেন্টি চালু করা যাবে না');
+        const previous=await tx.query(
+          'SELECT duration_months,provider,terms FROM warranty_product_policies WHERE shop_id=$1 AND product_id=$2 FOR UPDATE',
+          [shopId,productId]);
+        await tx.query(
+          'INSERT INTO warranty_product_policies(shop_id,product_id,duration_months,provider,terms,updated_by) '+
+          'VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(shop_id,product_id) DO UPDATE SET '+
+          'duration_months=EXCLUDED.duration_months,provider=EXCLUDED.provider,terms=EXCLUDED.terms,'+
+          'updated_by=EXCLUDED.updated_by,updated_at=clock_timestamp()',
+          [shopId,productId,body.durationMonths,body.provider,body.terms,actor.id]);
+        await audit(tx,actor,'WARRANTY_POLICY_CHANGED',productId,{
+          before:previous.rows[0]??null,after:body
+        });
+        return {ok:true,productId,...body};
+      });
+    })
+  );
+
+  app.get('/api/shops/:shopId/warranty/coverages',(request,reply)=>guarded(reply,async()=>{
+    const {shopId}=shopParams.parse(request.params);
+    await ownerFromRequest(request,shopId);
+    const {search}=warrantySearchInput.parse(request.query);
+    return scopedTx(shopId,async tx=>{
+      const r=await tx.query(
+        'SELECT w.id,w.invoice_id,w.product_name,w.quantity,w.duration_months,w.provider,w.terms,'+
+        'w.started_at,w.expires_at,i.invoice_no,i.customer_name,i.customer_phone,i.status '+
+        'FROM warranty_coverages w JOIN invoices i ON i.shop_id=w.shop_id AND i.id=w.invoice_id '+
+        "WHERE w.shop_id=$1 AND ($2::text='' OR w.product_name ILIKE '%'||$2||'%' "+
+        "OR COALESCE(i.customer_name,'') ILIKE '%'||$2||'%' "+
+        "OR COALESCE(i.customer_phone,'') ILIKE '%'||$2||'%' "+
+        "OR i.invoice_no::text=$2 OR lpad(i.invoice_no::text,6,'0')=$2) "+
+        'ORDER BY w.recorded_at DESC,w.id LIMIT 100',
+        [shopId,search]);
+      return {coverages:r.rows.map(row=>({
+        id:row.id,invoiceId:row.invoice_id,invoiceNumber:number(row.invoice_no),
+        productName:row.product_name,customerName:row.customer_name,
+        customerPhone:row.customer_phone,invoiceStatus:row.status,
+        quantity:String(row.quantity),provider:row.provider,durationMonths:Number(row.duration_months),
+        terms:row.terms,startedAt:iso(row.started_at),expiresAt:iso(row.expires_at)
+      }))};
+    },{readOnly:true});
+  }));
+
+  app.get('/api/shops/:shopId/warranty/claims',(request,reply)=>guarded(reply,async()=>{
+    const {shopId}=shopParams.parse(request.params);
+    await ownerFromRequest(request,shopId);
+    const {status}=warrantyClaimFilter.parse(request.query);
+    return scopedTx(shopId,async tx=>{
+      const r=await tx.query(
+        'SELECT c.id,c.coverage_id,c.serial_number,c.complaint,c.status,c.created_at,c.updated_at,'+
+        'w.product_name,i.invoice_no,i.customer_name,i.customer_phone '+
+        'FROM warranty_claims c JOIN warranty_coverages w ON w.shop_id=c.shop_id AND w.id=c.coverage_id '+
+        'JOIN invoices i ON i.shop_id=w.shop_id AND i.id=w.invoice_id '+
+        'WHERE c.shop_id=$1 AND ($2::text IS NULL OR c.status=$2) '+
+        'ORDER BY c.updated_at DESC,c.id DESC LIMIT 100',[shopId,status??null]);
+      return {claims:r.rows.map(row=>({
+        id:row.id,coverageId:row.coverage_id,invoiceNumber:number(row.invoice_no),
+        productName:row.product_name,customerName:row.customer_name,customerPhone:row.customer_phone,
+        serialNumber:row.serial_number,complaint:row.complaint,status:row.status,
+        createdAt:iso(row.created_at),updatedAt:iso(row.updated_at)
+      }))};
+    },{readOnly:true});
+  }));
+
+  app.get('/api/shops/:shopId/warranty/claims/:claimId/events',
+    (request,reply)=>guarded(reply,async()=>{
+      const {shopId,claimId}=claimParams.parse(request.params);
+      await ownerFromRequest(request,shopId);
+      return scopedTx(shopId,async tx=>{
+        const exists=await tx.query('SELECT id FROM warranty_claims WHERE shop_id=$1 AND id=$2',[shopId,claimId]);
+        if(!exists.rowCount)fail(404,'CLAIM_NOT_FOUND','ক্লেইম পাওয়া যায়নি');
+        const r=await tx.query(
+          'SELECT id,status,note,recorded_at FROM warranty_claim_events '+
+          'WHERE shop_id=$1 AND claim_id=$2 ORDER BY recorded_at,id',[shopId,claimId]);
+        return {events:r.rows.map(row=>({
+          id:row.id,status:row.status,note:row.note,recordedAt:iso(row.recorded_at)
+        }))};
+      },{readOnly:true});
+    })
+  );
+
+  app.post('/api/shops/:shopId/warranty/claims',
+    {config:{rateLimit:{max:20,timeWindow:'1 minute'}}},
+    (request,reply)=>guarded(reply,async()=>{
+      const {shopId}=shopParams.parse(request.params);
+      const actor=await ownerFromRequest(request,shopId);
+      const body=warrantyClaimInput.parse(request.body);
+      const serial=body.serialNumber?.trim().toUpperCase()||null;
+      const response=await scopedTx(shopId,async tx=>{
+        await recheckWrite(tx,actor);
+        const coverage=await tx.query(
+          'SELECT w.id,w.invoice_id,w.invoice_line_id,w.started_at,w.expires_at,'+
+          'i.status AS invoice_status FROM warranty_coverages w '+
+          'JOIN invoices i ON i.shop_id=w.shop_id AND i.id=w.invoice_id '+
+          'WHERE w.shop_id=$1 AND w.id=$2 FOR SHARE OF i',
+          [shopId,body.coverageId]);
+        const c=coverage.rows[0];
+        if(!c)fail(404,'COVERAGE_NOT_FOUND','ওয়ারেন্টি রেকর্ড পাওয়া যায়নি');
+        if(c.invoice_status!=='POSTED')
+          fail(409,'INVOICE_CLOSED','বিল বাতিল বা রিফান্ড হয়েছে');
+        if(!c.started_at)fail(409,'HANDOVER_PENDING','পণ্য হস্তান্তরের পরে ওয়ারেন্টি শুরু হবে');
+        if(new Date(c.started_at).getTime()>Date.now()||
+          new Date(c.expires_at).getTime()<=Date.now())
+          fail(409,'WARRANTY_EXPIRED','ওয়ারেন্টির মেয়াদ শেষ অথবা এখনো শুরু হয়নি');
+        // Any refunded invoice needs explicit owner review before new service
+        // entitlement. Neither refunded cash nor stock is automatically reissued.
+        const refunded=await tx.query(
+          'SELECT 1 FROM refund_records WHERE shop_id=$1 AND invoice_id=$2 LIMIT 1',
+          [shopId,c.invoice_id]);
+        if(refunded.rowCount)
+          fail(409,'REFUND_REVIEW_REQUIRED','এই বিলে রিফান্ড আছে; ম্যানুয়াল পর্যালোচনা প্রয়োজন');
+        // A returned portion cannot be misrepresented as unreturned warranty
+        // entitlement. Partial return needs per-unit adjudication in a later phase.
+        const returned=await tx.query(
+          'SELECT 1 FROM invoice_order_return_lines WHERE shop_id=$1 AND invoice_line_id=$2 '+
+          'UNION ALL SELECT 1 FROM invoice_order_partial_return_lines '+
+          'WHERE shop_id=$1 AND invoice_line_id=$2 LIMIT 1',
+          [shopId,c.invoice_line_id]);
+        if(returned.rowCount)fail(409,'RETURN_REVIEW_REQUIRED','এই লাইনে রিটার্ন আছে; ম্যানুয়াল পর্যালোচনা প্রয়োজন');
+        const r=await tx.query(
+          'INSERT INTO warranty_claims(shop_id,coverage_id,serial_number,complaint,created_by) '+
+          'VALUES($1,$2,$3,$4,$5) RETURNING id,status',
+          [shopId,body.coverageId,serial,body.complaint,actor.id]);
+        await tx.query(
+          'INSERT INTO warranty_claim_events(shop_id,claim_id,status,note,actor_user_id) '+
+          "VALUES($1,$2,'OPEN',$3,$4)",[shopId,r.rows[0].id,body.complaint,actor.id]);
+        await audit(tx,actor,'WARRANTY_CLAIM_OPENED',r.rows[0].id,{
+          coverageId:body.coverageId,serialNumber:serial
+        });
+        return {id:r.rows[0].id,status:'OPEN'};
+      });
+      return reply.code(201).send(response);
+    })
+  );
+
+  app.post('/api/shops/:shopId/warranty/claims/:claimId/status',
+    {config:{rateLimit:{max:30,timeWindow:'1 minute'}}},
+    (request,reply)=>guarded(reply,async()=>{
+      const {shopId,claimId}=claimParams.parse(request.params);
+      const actor=await ownerFromRequest(request,shopId);
+      const body=warrantyStatusInput.parse(request.body);
+      return scopedTx(shopId,async tx=>{
+        await recheckWrite(tx,actor);
+        const c=await tx.query(
+          'SELECT status FROM warranty_claims WHERE shop_id=$1 AND id=$2 FOR UPDATE',
+          [shopId,claimId]);
+        if(!c.rowCount)fail(404,'CLAIM_NOT_FOUND','ক্লেইম পাওয়া যায়নি');
+        const old=c.rows[0].status as WarrantyClaimStatus;
+        if(!mayTransitionWarrantyClaim(old,body.status))
+          fail(409,'INVALID_CLAIM_TRANSITION','ক্লেইমের এই স্ট্যাটাস পরিবর্তন অনুমোদিত নয়');
+        await tx.query(
+          'UPDATE warranty_claims SET status=$3,updated_at=clock_timestamp() WHERE shop_id=$1 AND id=$2',
+          [shopId,claimId,body.status]);
+        await tx.query(
+          'INSERT INTO warranty_claim_events(shop_id,claim_id,status,note,actor_user_id) '+
+          'VALUES($1,$2,$3,$4,$5)',[shopId,claimId,body.status,body.note,actor.id]);
+        await audit(tx,actor,'WARRANTY_CLAIM_UPDATED',claimId,{
+          from:old,to:body.status,note:body.note
+        });
+        // No stock, refund, new invoice or customer payment is created here.
+        return {ok:true,id:claimId,status:body.status};
+      });
+    })
+  );
+}

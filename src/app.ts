@@ -32,6 +32,7 @@ import {MarketingConsentError} from '../shared/marketing-consent-contract.js';
 import {registerCustomerIntelligenceRoutes} from './customer-intelligence-routes.js';
 import {registerProductIntelligenceRoutes} from './retail/product-intelligence-routes.js';
 import {registerCogsEvidenceRoutes} from './retail/cogs-evidence-routes.js';
+import {registerWarrantyRoutes} from './warranty-routes.js';
 import {checkoutCustomer} from './customer-schema.js';
 import {resolveCheckoutCustomer,CustomerError} from './customer-repository.js';
 import {registerRetailCatalogRoutes} from './retail/catalog-routes.js';
@@ -378,6 +379,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   registerCustomerIntelligenceRoutes(app);
   registerProductIntelligenceRoutes(app);
   registerCogsEvidenceRoutes(app);
+  await registerWarrantyRoutes(app);
   // Dealer CP81/82 runtime remains deliberately default-OFF until separately approved.
   registerDealerRoutes(app,{});
   app.get('/api/ready', async (_request,reply)=>{

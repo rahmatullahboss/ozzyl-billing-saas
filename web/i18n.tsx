@@ -51,6 +51,7 @@ const messages = {
   'nav.staff': {bn:'কর্মচারী', en:'Staff'},
   'nav.catalog': {bn:'পণ্য তালিকা', en:'Products'},
   'nav.stock': {bn:'স্টক সতর্কতা', en:'Stock alerts'},
+  'nav.warranty': {bn:'ওয়ারেন্টি ও সার্ভিস', en:'Warranty & service'},
   'nav.audit': {bn:'অডিট ইতিহাস', en:'Audit history'},
   'nav.branding': {bn:'দোকান ও বিল ডিজাইন', en:'Shop & invoice design'},
   'nav.settings': {bn:'সেটিংস', en:'Settings'},
