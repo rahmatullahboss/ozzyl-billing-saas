@@ -127,6 +127,20 @@ try{
   // recreate that restricted identity only inside the disposable restore.
   execute('docker',['exec',container,'psql','-U','ozzyl_owner','-d','ozzyl_billing',
     '-c','CREATE ROLE ozzyl_cash_refund_executor NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE']);
+  // 056–064 runtime roles are cluster-global, absent from pg_dump but
+  // referenced by its ACL. Mirror the existing isolated pilot-restore-check
+  // placeholders: inert NOLOGIN identities, NEVER production credentials.
+  for(const role of [
+    'ozzyl_dealer_platform','ozzyl_auth_session_writer',
+    'ozzyl_auth_control_writer','ozzyl_consent_writer',
+    'ozzyl_cash_refund_login','ozzyl_dealer_platform_login',
+    'ozzyl_auth_session_login','ozzyl_auth_control_login','ozzyl_consent_login'
+  ]){
+    execute('docker',['exec',container,'psql','-U','ozzyl_owner','-d','ozzyl_billing',
+      '-v','ON_ERROR_STOP=1','-c',
+      'CREATE ROLE '+role+' NOLOGIN NOINHERIT NOSUPERUSER '+
+        'NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS']);
+  }
   execute('docker',['exec','-i',container,'pg_restore','-U','ozzyl_owner','-d','ozzyl_billing',
     '--no-owner','--exit-on-error'],dump,undefined,90000);
   if(process.env.G11_COUPON065_PRODCOPY_QA==='YES')
