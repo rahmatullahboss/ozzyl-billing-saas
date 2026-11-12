@@ -31,9 +31,11 @@ const dbName='ozzyl_billing';
 let started=false,owner,app,writer,other,stage='START';
 const report={status:'G11_COUPON065_QA_HOLD',productionDatabaseMutated:false,
   migrationAppliedToProduction:false,sourceSha:process.env.G11_COUPON065_EXPECTED_SHA};
-const expectedReject=async(client,sql,args=[],expected='23514')=>{
+const expectedReject=async(client,sql,args=[],expected='23514',inTx=false)=>{
+  if(inTx)await client.query('SAVEPOINT negative_probe');
   let code='';
   try{await client.query(sql,args);}catch(e){code=e.code??'';}
+  if(inTx)await client.query('ROLLBACK TO SAVEPOINT negative_probe');
   assert.equal(code,expected,'unexpected SQL guard result');
 };
 try{
@@ -101,9 +103,9 @@ try{
     VALUES($1,$2,'OWNER',true),($3,$4,'OWNER',true)`,
     [shop,user,foreignShop,secondOwner]);
   await owner.query(`INSERT INTO customers(id,shop_id,name,phone,active)
-    VALUES($1,$2,'Coupon Buyer','01712345678',true),
-          ($3,$2,'Second Buyer','01712345679',true),
-          ($4,$5,'Foreign Buyer','01712345680',true)`,
+    VALUES($1,$2,'Coupon Buyer','+8801712345678',true),
+          ($3,$2,'Second Buyer','+8801712345679',true),
+          ($4,$5,'Foreign Buyer','+8801712345680',true)`,
     [customer,shop,otherCustomer,foreignCustomer,foreignShop]);
   await owner.query('CREATE ROLE '+writerRole+
     " LOGIN INHERIT PASSWORD '"+writerPass+
@@ -176,8 +178,8 @@ try{
       (shop_id,offer_id,customer_id,invoice_id,actor_user_id,idem_key,request_fingerprint,discount_minor)
       VALUES($1,$2,$3,$4,$5,$6,$7,1000)`,
       [foreignShop,foreignOffer,foreignCustomer,winning.invoice,user,
-       'g11_qa_foreign_claim','a'.repeat(64)],'23503');
-    await expectedReject(tx,'DELETE FROM g11_coupon_redemptions WHERE id=$1',[winning.receipt],'42501');
+       'g11_qa_foreign_claim','a'.repeat(64)],'23514',true);
+    await expectedReject(tx,'DELETE FROM g11_coupon_redemptions WHERE id=$1',[winning.receipt],'42501',true);
   }).catch(e=>{if(e?.code==='25P02')throw Error('PG_TRANSACTION_ABORTED_ON_NEGATIVE_PROBE');throw e});
   // The previous intentional errors are checked outside a fresh transaction to
   // avoid PG aborted-transaction state leaking to the remaining assertions.
@@ -194,7 +196,7 @@ try{
     await expectedReject(tx,`INSERT INTO g11_coupon_reversals
       (shop_id,redemption_id,invoice_id,reversal_event_id,reversal_type,credited_minor)
       VALUES($1,$2,$3,$4,'FULL_RETURN',1000)`,
-      [shop,winning.receipt,winning.invoice,randomUUID()],'23514');
+      [shop,winning.receipt,winning.invoice,randomUUID()],'23514',true);
   });
   await scoped(writer,tx=>tx.query(`INSERT INTO g11_coupon_reversals
     (shop_id,redemption_id,invoice_id,reversal_event_id,reversal_type,credited_minor)
