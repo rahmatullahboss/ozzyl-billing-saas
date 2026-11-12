@@ -558,6 +558,25 @@ try{
   process.env.G11_COUPON_POSTING_ENABLED='false';
   const rejected=await request('POST',url,body,'g11_http_disabled_003');
   assert.equal(rejected.statusCode,409,'coupon posting must fail closed');
+  const statusDisabled=await request('GET',couponsUrl+'/status');
+  assert.equal(statusDisabled.statusCode,200);
+  assert.equal(statusDisabled.json().postingEnabled,false);
+  assert.equal(statusDisabled.json().managementEnabled,true);
+  const disabledQuote=await request('POST',couponsUrl+'/quote',{
+    customerId:customer,couponCode:'G11HTTP',
+    lines:[{description:'Synthetic item',quantity:'1',unitPriceMinor:10000}]
+  });
+  assert.equal(disabledQuote.statusCode,409,'quote must be disabled with posting');
+  process.env.G11_COUPON_MANAGEMENT_ENABLED='false';
+  const disabledManager=await request('GET',couponsUrl);
+  assert.equal(disabledManager.statusCode,200);
+  assert.deepEqual(disabledManager.json(),{available:false,offers:[]});
+  const disabledIssue=await request('POST',couponsUrl,newRule);
+  assert.equal(disabledIssue.statusCode,409,'Owner issuance must be disabled');
+  const oldReceiptStillReadable=await request('GET',url+'/'+invoiceA+'/receipt');
+  assert.equal(oldReceiptStillReadable.statusCode,200);
+  assert.equal(oldReceiptStillReadable.json().coupon?.code,'G11HTTP');
+  report.disabledManagementAndPostingFailClosed=true;
   const ordinary=await request('POST',url,
     {...body,couponCode:undefined,
       payments:[{method:'MANUAL_BANK',amountMinor:10000}]},
