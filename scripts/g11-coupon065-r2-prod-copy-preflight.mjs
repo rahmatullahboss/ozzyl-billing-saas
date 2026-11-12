@@ -30,10 +30,13 @@ let temporary=null,output=null;
 try{
   assert.equal(process.env.G11_COUPON065_PRODCOPY_QA,'YES','explicit opt-in only');
   assert.equal(process.env.BILLING_COMPOSE_PROJECT,'ozzyl-billing');
-  assert.equal(process.env.NODE_ENV!=='production',true,
-    'must run outside live server process');
+  // The encrypted backup key is loaded from .env.production, which may
+  // set NODE_ENV=production. The safety boundary is instead an isolated QA
+  // *source checkout* plus exact SHA and a fresh disposable PG18 container.
   assert.notEqual(resolve(process.cwd()),PRODUCTION,
     'do not use production checkout as independent QA source');
+  assert.ok(!resolve(process.cwd()).startsWith('/data/pos/ozzyl-billing-release-'),
+    'do not run the rehearsal from any live application release checkout');
   assert.equal(MIGRATION_FILES.length,60,'expected canonical 60');
   assert.equal(MIGRATION_FILES.at(-1),'064_membership_row_lock_anchor.sql');
   assert.equal(new Set(MIGRATION_FILES.map(x=>Number(x.slice(0,3)))).size,60);
