@@ -9,6 +9,7 @@ import {useLanguage} from './i18n.js';
 import {MarketingConsentPanel} from './MarketingConsentPanel.js';
 import {marketingConsentTransport} from './MarketingConsentApi.js';
 import {G11CustomerCampaignSection} from './G11CustomerCampaignSection.js';
+import {G11CouponManager} from './G11CouponManager.js';
 
 export function CustomerManagement({shopId,owner,onStartBill}:{shopId:string;owner:boolean;onStartBill?:(customer:Customer)=>void}){
   const {t,language,number}=useLanguage();
@@ -145,5 +146,6 @@ export function CustomerManagement({shopId,owner,onStartBill}:{shopId:string;own
     </div>
     {owner&&<CustomerIntelligencePanel shopId={shopId} owner={owner} revision={revision}/>}
     {owner&&<G11CustomerCampaignSection key={shopId+'-g11'} shopId={shopId} owner={owner}/>}
+    {owner&&<G11CouponManager key={shopId+'-coupons'} shopId={shopId} owner={owner}/>}
   </section>;
 }
