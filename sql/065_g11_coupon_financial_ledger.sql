@@ -90,7 +90,7 @@ END $coupon_rls$;
 -- used a coupon, so later void/refund operations can choose the dedicated
 -- coupon-capable PG connection. This is FORCE-RLS protected and never allows
 -- direct app-role redemption or reversal writes.
-GRANT SELECT ON g11_coupon_redemptions TO ozzyl_app;
+GRANT SELECT ON g11_coupon_redemptions,g11_coupon_reversals TO ozzyl_app;
 
 -- PostgreSQL SELECT FOR UPDATE needs UPDATE on at least one column.
 -- Only the independent NOLOGIN writer group receives this capability.
@@ -304,6 +304,43 @@ REVOKE ALL ON FUNCTION g11_coupon_assert_reversal() FROM PUBLIC,ozzyl_app;
 CREATE TRIGGER g11_coupon_reversal_guard
   BEFORE INSERT ON g11_coupon_reversals
   FOR EACH ROW EXECUTE FUNCTION g11_coupon_assert_reversal();
+
+-- Last-line fail-closed guard: if an operator accidentally disables the
+-- runtime coupon ledger feature flag after coupon sales have happened,
+-- a generic POS refund/void cannot commit a closed coupon invoice without
+-- its already-recorded, exact immutable coupon reversal evidence.
+-- DEFERRABLE permits the canonical refund/void to update invoice status,
+-- then insert coupon compensation in the SAME financial transaction.
+CREATE FUNCTION g11_coupon_closed_invoice_guard() RETURNS trigger
+LANGUAGE plpgsql AS $coupon_invoice_closed$
+DECLARE original_discount BIGINT;
+        credited_total BIGINT;
+BEGIN
+  IF NEW.status NOT IN ('VOIDED','REFUNDED') OR
+     NEW.status IS NOT DISTINCT FROM OLD.status THEN
+    RETURN NEW;
+  END IF;
+  SELECT discount_minor INTO original_discount
+    FROM g11_coupon_redemptions
+    WHERE shop_id=NEW.shop_id AND invoice_id=NEW.id;
+  IF original_discount IS NULL THEN RETURN NEW; END IF;
+  SELECT COALESCE(SUM(v.credited_minor),0) INTO credited_total
+    FROM g11_coupon_redemptions r JOIN g11_coupon_reversals v
+      ON v.shop_id=r.shop_id AND v.redemption_id=r.id
+    WHERE r.shop_id=NEW.shop_id AND r.invoice_id=NEW.id;
+  IF credited_total<>original_discount THEN
+    RAISE EXCEPTION 'G11_COUPON_CLOSED_WITHOUT_FULL_REVERSAL'
+      USING ERRCODE='23514';
+  END IF;
+  RETURN NEW;
+END $coupon_invoice_closed$;
+REVOKE ALL ON FUNCTION g11_coupon_closed_invoice_guard() FROM PUBLIC,ozzyl_app;
+CREATE CONSTRAINT TRIGGER g11_coupon_closed_invoice_requires_compensation
+  AFTER UPDATE OF status ON invoices
+  DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW WHEN (OLD.status IS DISTINCT FROM NEW.status AND
+    NEW.status IN ('VOIDED','REFUNDED'))
+  EXECUTE FUNCTION g11_coupon_closed_invoice_guard();
 
 -- App-role forged inserts must stay DENIED even if the app can read bills.
 -- No runtime LOGIN/secrets are created here; no feature is automatically ON.
