@@ -24,9 +24,21 @@ export function TaxSettings({shopId}:{shopId:string}){
   const [message,setMessage]=useState('');
   const [error,setError]=useState('');
   async function api(path:string,init?:RequestInit){
-    const response=await fetch('/api/shops/'+encodeURIComponent(shopId)+path,{credentials:'same-origin',headers,...init});
+    let response:Response;
+    try{
+      response=await fetch('/api/shops/'+encodeURIComponent(shopId)+path,
+        {credentials:'same-origin',headers,...init});
+    }catch{throw new Error(t('tax.requestFailed'));}
     const data=await response.json().catch(()=>({}));
-    if(!response.ok)throw new Error(data.message||t('tax.requestFailed'));
+    if(!response.ok){
+      // API-provided text may be English, Bengali or an internal diagnostic.
+      // Present only approved localized labels, never arbitrary data.message.
+      if(response.status===401||response.status===403)
+        throw new Error(t('tax.permissionError'));
+      if(response.status===409 && data?.code==='TAX_ACTIVATION_BLOCKED')
+        throw new Error(t('tax.activation'));
+      throw new Error(t('tax.requestFailed'));
+    }
     return data;
   }
   useEffect(()=>{
