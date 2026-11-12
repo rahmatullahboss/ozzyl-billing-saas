@@ -724,6 +724,73 @@ try{
   assert.equal(ordinaryTrackedRefund.statusCode,201,
     'ordinary tracked refund: '+ordinaryTrackedRefund.body.slice(0,450));
   assert.equal(ordinaryTrackedRefund.json().status,'REFUNDED');
+  stage='SUB_POISHA_COUPON_PARTIAL_RETURN_ZERO_CREDIT';
+  // A 1-poisha coupon on a 9,000-poisha net tracked invoice cannot allocate
+  // any coupon credit to a 1-poisha first return (integer-floor rounding).
+  // The first canonical return MUST commit with zero coupon reversal rows;
+  // the terminal return must credit exactly 1 and restore usage once.
+  const pennyRule={...rule,code:'G11PENNYQA',discountValue:'1',
+    campaignUseLimit:'1',customerUseLimit:'1'};
+  const pennyDraft=await scoped(writer,tx=>
+    repository.issueG11CouponOfferTx(tx,actor,pennyRule));
+  await scoped(writer,tx=>
+    repository.activateG11CouponOfferTx(tx,actor,pennyDraft.id));
+  const pennyInvoice=(await owner.query(`INSERT INTO invoices
+    (shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,customer_id,
+     customer_name,customer_phone,discount_minor,discount_mode,
+     discount_rate_bps,tracked_order,handover_method,delivery_stage)
+    VALUES($1,9001,$2,9000,9000,$3,'Coupon Buyer','+8801712345678',
+      1,'FIXED',0,TRUE,'PICKUP_LATER','PENDING')
+    RETURNING id`,[shop,user,customer])).rows[0].id;
+  await owner.query(`INSERT INTO invoice_lines
+    (shop_id,invoice_id,line_no,description,quantity,unit_price_minor,total_minor)
+    VALUES($1,$2,1,'One-poisha coupon rounding fixture',1,9001,9001)`,
+    [shop,pennyInvoice]);
+  const pennyReceipt=await scoped(writer,tx=>
+    repository.recordG11CouponRedemptionTx(tx,actor,{
+      shopId:shop,customerId:customer,code:pennyRule.code,
+      idempotencyKey:'g11_penny_coupon_claim_001'
+    },pennyDraft.id,pennyInvoice,'1'));
+  const {g11CompensateCouponTrackedReturnTx}=await import(
+    '../src/g11-coupon-aware-financial-tx.js');
+  const pennyReturn=async(credit,terminal)=>scoped(writer,async tx=>{
+    const item=await tx.query(`INSERT INTO invoice_order_partial_returns
+      (shop_id,invoice_id,actor_user_id,credit_minor,refund_minor,reason)
+      VALUES($1,$2,$3,$4,$4,'Synthetic sub-poisha coupon allocation')
+      RETURNING id`,[shop,pennyInvoice,user,credit]);
+    const refund=await tx.query(`INSERT INTO refund_records
+      (shop_id,invoice_id,actor_user_id,original_cashier_user_id,
+       partial_return_id,amount_minor,method,reason)
+      VALUES($1,$2,$3,$3,$4,$5,'CASH','Synthetic sub-poisha return')
+      RETURNING id`,[shop,pennyInvoice,user,item.rows[0].id,credit]);
+    if(terminal)await tx.query(
+      "UPDATE invoices SET status='REFUNDED' WHERE shop_id=$1 AND id=$2",
+      [shop,pennyInvoice]);
+    return g11CompensateCouponTrackedReturnTx(tx,{
+      id:user,shopId:shop,role:'OWNER'
+    },pennyInvoice,{
+      scope:'PARTIAL_ITEMS',returnId:item.rows[0].id,refundId:refund.rows[0].id,
+      status:terminal?'REFUNDED':'POSTED'
+    });
+  });
+  const tiny=await pennyReturn(1,false);
+  assert.equal(tiny.hasCoupon,true);
+  assert.equal(tiny.creditedMinor,'0');
+  const beforeLast=(await owner.query(`SELECT COUNT(*)::int AS n
+    FROM g11_coupon_reversals WHERE shop_id=$1 AND redemption_id=$2`,
+    [shop,pennyReceipt])).rows[0].n;
+  assert.equal(beforeLast,0,'rounded zero must not write a forged reversal');
+  const last=await pennyReturn(8999,true);
+  assert.equal(last.creditedMinor,'1');
+  const afterLast=await owner.query(`SELECT COUNT(*)::int AS entries,
+    COALESCE(SUM(credited_minor),0)::text AS total
+    FROM g11_coupon_reversals WHERE shop_id=$1 AND redemption_id=$2`,
+    [shop,pennyReceipt]);
+  assert.equal(afterLast.rows[0].entries,1);
+  assert.equal(afterLast.rows[0].total,'1');
+  report.zeroPoishaPartialCouponReversalPass=true;
+  report.terminalPennyCouponRestorePass=true;
+
   report.httpOrdinaryTrackedReturnUnchanged=true;
   report.httpLedgerFlagMisconfigurationPartialDenied=true;
 
