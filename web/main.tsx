@@ -48,6 +48,7 @@ import type {ReportVisualData} from './ReportInsights.js';
 const ReportInsights=React.lazy(async()=>({default:(await import('./ReportInsights.js')).ReportInsights}));
 const OwnerDashboard=React.lazy(async()=>({default:(await import('./SaaSDashboard.js')).OwnerDashboard}));
 import {BillingWorkspace} from './BillingWorkspace.js';
+import type {G11CheckoutQuote,G11CheckoutLine} from './G11CouponCheckoutField.js';
 import {normalizeProductBarcode} from './retail/barcode-capture.js';
 import {checkNativeScanSelection,mergeNativeScanSelection} from './retail/native-scanner-cart.js';
 import type {NativeSelection,ResolvedSelection} from './retail/native-scanner-cart.js';
@@ -140,6 +141,8 @@ function App(){
   const [method,setMethod]=useState('CASH');
   const [discountMode,setDiscountMode]=useState<'NONE'|'FIXED'|'PERCENT'>('NONE');
   const [discountValue,setDiscountValue]=useState('');
+  const [couponCode,setCouponCode]=useState('');
+  const [couponQuote,setCouponQuote]=useState<G11CheckoutQuote|null>(null);
   const [customer,setCustomer]=useState<CustomerDraft>(emptyCustomer);
   const [walkInAllowed,setWalkInAllowed]=useState(false);
   const [walkInPolicyLoading,setWalkInPolicyLoading]=useState(true);
@@ -177,6 +180,20 @@ function App(){
     try{return calculateLines(rows.map(r=>({description:r.description,quantity:r.quantity,unitPriceMinor:takaToMinor(r.price)}))).totalMinor;}
     catch{return null;}
   },[rows]);
+  const couponLines=useMemo<G11CheckoutLine[]>(()=>{
+    try{return rows.map(r=>({
+      description:r.description.trim(),quantity:r.quantity,
+      unitPriceMinor:takaToMinor(r.price),
+      ...(r.productId?{productId:r.productId}:{})
+    }));}catch{return [];}
+  },[rows]);
+  const couponSignature=JSON.stringify({
+    shopId:shop?.id??null,customerId:customer.id??null,
+    couponLines,discountMode,discountValue,walkIn,taxEnabled
+  });
+  const activeCoupon=Boolean(couponCode&&couponQuote&&
+    couponQuote.signature===couponSignature&&couponQuote.code===couponCode&&
+    discountMode==='NONE'&&!walkIn&&!taxEnabled&&customer.id);
   const discount=useMemo(()=>{
     try{
       if(total===null)return {summary:null,error:''};
@@ -186,7 +203,7 @@ function App(){
       return {summary:calculateBillDiscount(total,selected),input:selected,error:''};
     }catch(e){return {summary:null,input:undefined,error:(e as Error).message};}
   },[total,discountMode,discountValue]);
-  async function identify(){try{const me=await api<Session>('/me');setPlatformScope(crypto.randomUUID());setSession(me);setShopId(me.shops[0]?.id||'');setViewState((()=>{
+  async function identify(){setCouponCode('');setCouponQuote(null);try{const me=await api<Session>('/me');setPlatformScope(crypto.randomUUID());setSession(me);setShopId(me.shops[0]?.id||'');setViewState((()=>{
     const defaultView:AppView=me.isPlatformAdmin&&!me.shops.length?'platform':'billing';
     const requested=appViewFromPath(window.location.pathname);
     return requested&&canOpenAppView(requested,me.shops[0]?.role??null,me.isPlatformAdmin)
@@ -322,9 +339,10 @@ function App(){
   }
   async function refreshStaff(){if(!shop)return;try{const r=await api<{staff:typeof staff}>('/shops/'+shop.id+'/staff');setStaff(r.staff);}catch(e){setError((e as Error).message);}}
   function update(id:string,key:keyof Row,value:string){if(inFlight.current||committedBill)return;setRows(prev=>prev.map(r=>r.id===id?{...r,[key]:value,...(key==='description'?{productId:undefined}:{})}:r));}
-  function reset(){if(inFlight.current&&!committedBill){setError(t('app.unsafeReset'));return;}inFlight.current=null;setCommittedBill(null);setRows([mkRow()]);setMethod('CASH');setDiscountMode('NONE');setDiscountValue('');setCustomer(emptyCustomer());setWalkIn(false);setReceipt(null);setError('');setNotice('');}
+  function reset(){if(inFlight.current&&!committedBill){setError(t('app.unsafeReset'));return;}setCouponCode('');setCouponQuote(null);inFlight.current=null;setCommittedBill(null);setRows([mkRow()]);setMethod('CASH');setDiscountMode('NONE');setDiscountValue('');setCustomer(emptyCustomer());setWalkIn(false);setReceipt(null);setError('');setNotice('');}
   function holdCurrentSale(){
     if(!shop||busy||inFlight.current||committedBill)return;
+    if(couponCode){setError('কুপনযুক্ত বিল Hold করা যাবে না; আগে কুপন মুছুন।');return;}
     if(walkIn){setError(t('app.walkinNoHold'));return;}
     if(!rows.some(r=>r.description.trim())){
       setError(t('app.needItem'));return;
@@ -459,7 +477,13 @@ function App(){
         if(info.totalMinor<=0)throw Error(t('app.zeroBill'));
         if(!discount.summary)throw Error(discount.error||t('app.discountInvalid'));
         const applied=calculateBillDiscount(info.totalMinor,discount.input);
-        let payable=applied.netSubtotalMinor;
+        if(couponCode&&(!activeCoupon||!couponQuote||
+            couponQuote.subtotalMinor!==info.totalMinor))
+          throw Error('কুপন কোডটি বর্তমান বিলের জন্য আবার প্রয়োগ করুন।');
+        const usingCoupon=couponCode&&activeCoupon&&couponQuote;
+        if(usingCoupon&&taxEnabled)throw Error('Tax-ON বিলে কুপন এখনো চালু নয়।');
+        let payable=usingCoupon?
+          info.totalMinor-couponQuote!.discountMinor:applied.netSubtotalMinor;
         let taxConfirmation:Record<string,unknown>|undefined;
         if(taxEnabled){
           const quote=await post<{enabled:boolean;policyVersion:string;subtotalMinor:number;taxMinor:number;rateBps:number;totalMinor:number}>('/shops/'+shop.id+'/tax/preview',{lines,...(discount.input?{discount:discount.input}:{})});
@@ -469,7 +493,9 @@ function App(){
             taxConfirmation={policyVersion:quote.policyVersion,subtotalMinor:quote.subtotalMinor,rateBps:quote.rateBps,taxMinor:quote.taxMinor,totalMinor:quote.totalMinor};
           }
         }
-        inFlight.current={key:crypto.randomUUID(),body:{customer:walkIn?null:{...customer,name:customer.name.trim(),phone:customer.phone.trim(),address:customer.address.trim()||null},lines,payments:[{method,amountMinor:payable}],...(discount.input?{discount:discount.input}:{}),...(taxConfirmation?{taxConfirmation}:{})}};
+        inFlight.current={key:crypto.randomUUID(),body:{customer:walkIn?null:{...customer,name:customer.name.trim(),phone:customer.phone.trim(),address:customer.address.trim()||null},lines,payments:[{method,amountMinor:payable}],
+          ...(usingCoupon?{couponCode}:discount.input?{discount:discount.input}:{}),
+          ...(taxConfirmation?{taxConfirmation}:{})}};
       }
       const bill=await post<Bill>('/shops/'+shop.id+'/bills',inFlight.current.body,{'idempotency-key':inFlight.current.key});
       // The server has acknowledged a committed invoice. Never replay POST to recover its receipt.
@@ -612,8 +638,18 @@ function App(){
           shopId={shop.id} customer={customer} onChangeCustomer={setCustomer}
           walkInAllowed={walkInAllowed} walkIn={walkIn} onChangeWalkIn={setWalkIn}
           rows={rows} products={products} total={total} method={method} taxEnabled={taxEnabled}
-          discountMode={discountMode} discountValue={discountValue} discountMinor={discount.summary?.discountMinor??0}
-          netTotal={discount.summary?.netSubtotalMinor??null} discountError={discount.error} onDiscountMode={setDiscountMode} onDiscountValue={setDiscountValue}
+          discountMode={discountMode} discountValue={discountValue}
+          discountMinor={activeCoupon&&couponQuote?
+            couponQuote.discountMinor:discount.summary?.discountMinor??0}
+          netTotal={activeCoupon&&couponQuote&&total!==null?
+            total-couponQuote.discountMinor:discount.summary?.netSubtotalMinor??null}
+          discountError={discount.error} onDiscountMode={setDiscountMode} onDiscountValue={setDiscountValue}
+          couponCode={couponCode} couponQuote={activeCoupon?couponQuote:null}
+          couponSignature={couponSignature} couponLines={couponLines}
+          couponCustomerId={customer.id??null}
+          onCouponCode={value=>{setCouponQuote(null);setCouponCode(value);
+            if(value){setDiscountMode('NONE');setDiscountValue('');}}}
+          onCouponQuote={setCouponQuote}
           scanValue={scanValue} scanBusy={scanBusy} busy={busy} locked={busy||!!inFlight.current||!!committedBill} postedBillNumber={committedBill?.number}
           heldCarts={heldSales.filter(x=>x.shopId===shop.id).map(x=>({id:x.id,label:x.customer.name.trim()||t('app.unnamedDraft'),itemCount:x.rows.filter(r=>r.description.trim()).length,createdAt:x.createdAt}))}
           onHold={holdCurrentSale} onResumeHeld={resumeHeldSale} onDiscardHeld={discardHeldSale} subscriptionBlocked={!subscriptionCanBill(shop)}
@@ -622,7 +658,7 @@ function App(){
           onRemoveRow={rowId=>{if(!inFlight.current)setRows(x=>x.filter(z=>z.id!==rowId));}}
           onQuickAdd={quickAddProduct} onQuickAddProduct={quickAddResolvedProduct} onChangeMethod={setMethod}
           onChangeScan={setScanValue} onScan={()=>{void scanProduct();}} onScanCode={code=>{void scanProduct(code);}} onScanBatch={items=>{void addNativeScannerBatch(items);}}
-          onSubmit={()=>{void submit();}} onAdvanced={()=>{if(walkIn){setError(t('app.walkinCreditError'));return;}if(!inFlight.current&&!committedBill&&discount.summary){setError('');setAdvancedOpen(true);}}} onReset={reset}
+          onSubmit={()=>{void submit();}} onAdvanced={()=>{if(couponCode){setError('কুপনসহ Credit/Delivery অর্ডার এখনো চালু নয়।');return;}if(walkIn){setError(t('app.walkinCreditError'));return;}if(!inFlight.current&&!committedBill&&discount.summary){setError('');setAdvancedOpen(true);}}} onReset={reset}
         />}
         {view==='instant-print'&&<React.Suspense fallback={<p role="status">{t('common.loading')}</p>}><InstantPrintWorkspace key={shop.id} shopId={shop.id} shopName={shop.name}/></React.Suspense>}
         {view==='today'&&<><div className="heading"><div><div className="eyebrow">{t('app.myActivity')}</div><h1>{t('app.myActivity')}</h1><p>{t('app.myOnly')}</p></div><button className="secondary" onClick={()=>api<Today>('/shops/'+shop.id+'/my/today').then(setToday)}>{t('common.refresh')}</button></div>
