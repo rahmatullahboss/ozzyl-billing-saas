@@ -80,7 +80,7 @@ export function SaasSettlementProofPanel({enabled,sessionScope}:{
    void send(command);
  }
  return <section className="od-private od-manual-evidence"
-   aria-label="CP75 independent settlement proof requests">
+   aria-label={t('proofRequest.aria')}>
    <h4>{t('proofRequest.title')}</h4>
    <p className="od-unavailable">{t('proofRequest.disclaimer')}</p>
    {!enabled&&<p role="status">{t('proofRequest.gate')}</p>}
