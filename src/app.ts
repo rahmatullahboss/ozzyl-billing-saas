@@ -48,6 +48,7 @@ import {registerRetailRefundRoutes} from './retail/refund-routes.js';
 import {registerRetailAnalyticsRoutes} from './retail/analytics-routes.js';
 import {registerSupplierPurchaseRoutes} from './retail/purchase-routes.js';
 import {registerCashShiftRoutes} from './retail/cash-shift-routes.js';
+import {registerMedicineLookupRoutes} from './pharmacy/medicine-lookup-routes.js';
 import {attributePostedCashPayment} from './retail/cash-shift-repository.js';
 import {TaxConfirmationSchema} from './retail/tax-schema.js';
 import {calculateBillDiscount,DiscountError} from './bill-discount.js';
@@ -350,6 +351,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   registerRetailAnalyticsRoutes(app);
   registerSupplierPurchaseRoutes(app);
   registerCashShiftRoutes(app);
+  registerMedicineLookupRoutes(app); // Reference lookup only; Pharmacy dispensing remains OFF.
   registerCustomerRoutes(app,{requireShop,requireActive});
   registerMarketingConsentRoutes(app,{
     repository:createPgMarketingConsentRepository(),
