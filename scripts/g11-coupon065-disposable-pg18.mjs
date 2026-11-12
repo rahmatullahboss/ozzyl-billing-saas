@@ -128,16 +128,18 @@ try{
   const offerResult=await owner.query(`INSERT INTO g11_coupon_offers
     (shop_id,code,created_by,active,discount_mode,discount_value,
      starts_at,ends_at,campaign_use_limit,customer_use_limit)
-    VALUES($1,'G11QAONE',$2,true,'FIXED_MINOR',1000,
+    VALUES($1,'G11QAONE',$2,false,'FIXED_MINOR',1000,
       now()-interval '1 day',now()+interval '10 days',1,1)
     RETURNING id`,[shop,user]);
   const offerId=offerResult.rows[0].id;
   const foreignOffer=(await owner.query(`INSERT INTO g11_coupon_offers
     (shop_id,code,created_by,active,discount_mode,discount_value,
      starts_at,ends_at,campaign_use_limit,customer_use_limit)
-    VALUES($1,'G11FOREIGN',$2,true,'FIXED_MINOR',1000,
+    VALUES($1,'G11FOREIGN',$2,false,'FIXED_MINOR',1000,
       now()-interval '1 day',now()+interval '10 days',1,1)
     RETURNING id`,[foreignShop,secondOwner])).rows[0].id;
+  await owner.query('UPDATE g11_coupon_offers SET active=TRUE WHERE id=ANY($1::uuid[])',
+    [[offerId,foreignOffer]]);
   const makeInvoice=async(customerId,invoiceNo)=>{
     const r=await owner.query(`INSERT INTO invoices
       (shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,customer_id,
@@ -198,10 +200,13 @@ try{
       VALUES($1,$2,$3,$4,'FULL_RETURN',1000)`,
       [shop,winning.receipt,winning.invoice,randomUUID()],'23514',true);
   });
-  await scoped(writer,tx=>tx.query(`INSERT INTO g11_coupon_reversals
-    (shop_id,redemption_id,invoice_id,reversal_event_id,reversal_type,credited_minor)
-    VALUES($1,$2,$3,$4,'FULL_RETURN',1000)`,
-    [shop,winning.receipt,winning.invoice,refund]));
+  const repository=await import('../src/g11-coupon-pg-repository.js');
+  const actor={shopId:shop,userId:user,role:'OWNER'};
+  const verified=await scoped(writer,tx=>repository.recordG11CouponReversalTx(tx,
+    actor,{redemptionId:winning.receipt,invoiceId:winning.invoice,
+      reversalEventId:refund,kind:'FULL_RETURN'}));
+  assert.equal(verified.creditMinor,'1000');
+  assert.equal(verified.plan?.restoredUsage,true);
   await expectedReject(owner,`UPDATE g11_coupon_reversals SET credited_minor=1
     WHERE redemption_id=$1`,[winning.receipt]);
   const next=await makeInvoice(winning.who,3);
@@ -209,13 +214,51 @@ try{
   assert.equal(again.rowCount,1,'full refund frees exactly one coupon use');
   await expectedReject(owner,`UPDATE g11_coupon_offers SET discount_value=5
     WHERE id=$1`,[offerId]);
+  stage='REAL_REPOSITORY_DRAFT_AND_LOCKED_QUOTE';
+  const now=Date.now();
+  const rule={code:'G11REALREPO',discountMode:'FIXED_MINOR',discountValue:'1000',
+    minimumSubtotalMinor:'100',maximumCouponDiscountMinor:null,
+    startsAt:new Date(now-86400000).toISOString(),
+    endsAt:new Date(now+10*86400000).toISOString(),
+    campaignUseLimit:'2',customerUseLimit:'1'};
+  const draft=await scoped(writer,tx=>repository.issueG11CouponOfferTx(tx,actor,rule));
+  assert.equal(draft.active,false,'new draft must not be activated silently');
+  const pricing={code:rule.code,customerId:customer,
+    authoritativeSubtotalMinor:'10000',
+    authoritativeEligibleSubtotalMinor:'10000',
+    existingManualDiscountMinor:'0'};
+  await assert.rejects(
+    ()=>scoped(writer,tx=>repository.quoteG11CouponInCheckoutTx(tx,actor,pricing)),
+    /G11_COUPON_NOT_AVAILABLE/);
+  const enabled=await scoped(writer,tx=>repository.activateG11CouponOfferTx(tx,actor,draft.id));
+  assert.equal(enabled.active,true);
+  const preview=await scoped(writer,tx=>repository.quoteG11CouponInCheckoutTx(tx,actor,pricing));
+  assert.equal(preview.quote.eligible,true);
+  assert.equal(preview.quote.discountMinor,'1000');
+  assert.equal(preview.offer.code,rule.code);
+  const repoInvoice=await makeInvoice(customer,4);
+  const repoClaim=await scoped(writer,tx=>repository.recordG11CouponRedemptionTx(tx,
+    actor,{shopId:shop,customerId:customer,code:rule.code,
+      idempotencyKey:'g11_repo_same_invoice_001'},
+    draft.id,repoInvoice,preview.quote.discountMinor));
+  assert.match(repoClaim,/^[a-f0-9-]{36}$/i);
+  await scoped(writer,tx=>repository.closeG11CouponOfferTx(tx,actor,draft.id));
+  await assert.rejects(
+    ()=>scoped(writer,tx=>repository.activateG11CouponOfferTx(tx,actor,draft.id)),
+    /G11_COUPON_ACTIVATION_DENIED/);
+  await assert.rejects(
+    ()=>scoped(writer,tx=>repository.quoteG11CouponInCheckoutTx(tx,actor,pricing)),
+    /G11_COUPON_NOT_AVAILABLE/);
   report.status='G11_COUPON065_PG18_PASS';
   Object.assign(report,{canonicalApplied:60,canonicalReplay:60,
     candidateAppliedToDisposableDb:true,forcedRlsTables:3,
     appForgeDenied:true,writerOnly:true,crossShopDenied:true,
     appendOnlyReceipts:true,concurrentOneUseSerialized:true,
     forgedRefundEvidenceRejected:true,verifiedRefundRestoredUsage:true,
-    newRedemptionsAfterRefund:1});
+    newRedemptionsAfterRefund:1,
+    realRepoDraftFirst:true,oneTimeActivation:true,
+    realRepoLockedQuote:true,realRepoImmutableReceipt:true,
+    reopeningClosedOfferDenied:true});
 }catch(error){
   report.stage=stage;
   report.failureCode=error?.code??null;
