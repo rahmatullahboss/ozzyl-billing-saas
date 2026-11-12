@@ -1,6 +1,6 @@
 import {test,expect} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
-import {createDisposableOwnerBrowserSession} from './helpers/disposable-owner-session.js';
+import {createDisposableOwnerBrowserSession,createDisposableAccessTestSessions} from './helpers/disposable-owner-session.js';
 import {exitBillingForNavigation} from './helpers/billing-navigation.js';
 
 test('Owner can open, reconcile and close cash shift without counting manual bank sale',async({page})=>{
@@ -55,6 +55,42 @@ test('Owner can open, reconcile and close cash shift without counting manual ban
     data:{confirmed:true,reason:'Customer return confirmed',method:'CASH',expectedAmountMinor:3500}
   });
   expect(refund.status(),await refund.text()).toBe(201);
+
+  // SEC01: exercise real Fastify auth/cookies on the browser's own QA server,
+  // but never use production user accounts or any persistent database.
+  const {cashierCookie,foreignCookie,foreignShopId}=
+    await createDisposableAccessTestSessions(shopId);
+  const currentBeforePayout=await page.request.get(
+    '/api/shops/'+shopId+'/cash-shifts/current'
+  );
+  expect(currentBeforePayout.ok()).toBeTruthy();
+  const openShiftId=(await currentBeforePayout.json()).shift.id as string;
+  const refundRecordId=(await refund.json()).id as string;
+  const payoutPayload={
+    refundRecordId,amountMinor:'3500',confirmed:true,
+    reason:'Owner-only payout authorization QA',reference:'ISSUE11-SEC01'
+  };
+  const payoutRoute='/api/shops/'+shopId+'/cash-shifts/'+openShiftId+'/refund-payouts';
+  const ownerStatusRoute='/api/shops/'+shopId+'/cash-refunds/physical-status';
+  expect((await page.request.get(ownerStatusRoute,{headers:{cookie:cashierCookie}})).status()).toBe(403);
+  expect((await page.request.get(ownerStatusRoute,{headers:{cookie:foreignCookie}})).status()).toBe(403);
+  expect((await page.request.post(payoutRoute,{headers:{
+    cookie:cashierCookie,'x-ozzyl-client':'1','idempotency-key':randomUUID()
+  },data:payoutPayload})).status()).toBe(403);
+  expect((await page.request.post(payoutRoute,{headers:{
+    cookie:foreignCookie,'x-ozzyl-client':'1','idempotency-key':randomUUID()
+  },data:payoutPayload})).status()).toBe(403);
+  const foreignShift=await page.request.get(
+    '/api/shops/'+foreignShopId+'/cash-shifts/'+openShiftId,
+    {headers:{cookie:foreignCookie}}
+  );
+  expect(foreignShift.status()).toBe(404);
+  const ownerStatus=await page.request.get(ownerStatusRoute);
+  expect(ownerStatus.ok()).toBeTruthy();
+  expect((await ownerStatus.json()).refunds.find(
+    (r:{refundRecordId:string})=>r.refundRecordId===refundRecordId
+  ).cashPhysicallyDisbursed).toBe(false);
+
   await page.getByRole('button',{name:'রিফ্রেশ',exact:true}).click();
   await expect(expected).toContainText(/130/);
   await page.getByRole('button',{name:/^(Refund list রিফ্রেশ|রিফান্ড তালিকা রিফ্রেশ|Refresh refund list)$/}).click();

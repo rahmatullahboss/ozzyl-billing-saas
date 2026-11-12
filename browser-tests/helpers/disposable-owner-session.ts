@@ -61,3 +61,64 @@ export async function createDisposableOwnerBrowserSession(page:Page,label:string
   await page.goto('/app/billing');
   return {shopId};
 }
+
+/**
+ * Seed one Cashier of the synthetic owner shop and one unrelated Owner+shop.
+ * A real Browser's API request can then assert OWNER_ONLY / cross-shop denial.
+ * Deliberately uses only the disposable 127.0.0.1 PostgreSQL QA database.
+ */
+export async function createDisposableAccessTestSessions(shopId:string){
+  if(process.env.OZZYL_INTEGRATION_QA!=='1'||config.production||
+     process.env.NODE_ENV==='production')
+    throw Error('REFUSE_ACCESS_TEST_SEED_OUTSIDE_ISOLATED_QA');
+  const owner=new URL(config.ownerUrl),app=new URL(config.databaseUrl);
+  for(const url of [owner,app]){
+    if(url.hostname!=='127.0.0.1'||url.port!=='55492'||
+       !/^\/ozzyl_r08_qa_[a-f0-9]{16}$/.test(url.pathname))
+      throw Error('REFUSE_ACCESS_TEST_SEED_NON_DISPOSABLE_DATABASE');
+  }
+  if(owner.pathname!==app.pathname||owner.username!=='ozzyl_owner'||
+     app.username!=='ozzyl_app'||!/^[-0-9a-f]{36}$/.test(shopId))
+    throw Error('REFUSE_ACCESS_TEST_SEED_WRONG_AUTHORITY');
+  const db=new pg.Client({connectionString:owner.toString()});
+  await db.connect();
+  try{
+    await db.query('BEGIN');
+    const existing=await db.query('SELECT id FROM shops WHERE id=$1',[shopId]);
+    if(existing.rowCount!==1)throw Error('REFUSE_ACCESS_TEST_SEED_UNKNOWN_SHOP');
+    const tag=randomUUID().replaceAll('-','').slice(0,16);
+    const users=await Promise.all(['cashier','foreign'].map(async label=>{
+      const id=randomUUID(),token=randomUUID()+randomUUID();
+      await db.query(
+        "INSERT INTO users(id,email,display_name,password_hash,email_verified_at) VALUES($1,$2,$3,'!QA_ONLY!',now())",
+        [id,'issue11-'+label+'-'+tag+'@example.invalid','Issue11 '+label]
+      );
+      await db.query(
+        "INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '2 hours')",
+        [sessionTokenHash(token),id]
+      );
+      return {id,cookie:cookieName+'='+token};
+    }));
+    const [cashier,foreign]=users;
+    const foreignShopId=randomUUID();
+    await db.query(
+      "INSERT INTO shops(id,slug,name,owner_user_id,active_until) VALUES($1,$2,$3,$4,now()+interval '30 days')",
+      [foreignShopId,'issue11-foreign-'+tag,'Issue11 foreign',foreign.id]
+    );
+    await db.query(
+      "INSERT INTO memberships(shop_id,user_id,role,active) VALUES($1,$2,'CASHIER',true)",
+      [shopId,cashier.id]
+    );
+    await db.query(
+      "INSERT INTO memberships(shop_id,user_id,role,active) VALUES($1,$2,'OWNER',true)",
+      [foreignShopId,foreign.id]
+    );
+    await db.query('COMMIT');
+    return {cashierCookie:cashier.cookie,foreignCookie:foreign.cookie,foreignShopId};
+  }catch(error){
+    await db.query('ROLLBACK').catch(()=>undefined);
+    throw error;
+  }finally{
+    await db.end();
+  }
+}
