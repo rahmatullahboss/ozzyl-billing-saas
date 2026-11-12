@@ -342,6 +342,58 @@ CREATE CONSTRAINT TRIGGER g11_coupon_closed_invoice_requires_compensation
     NEW.status IN ('VOIDED','REFUNDED'))
   EXECUTE FUNCTION g11_coupon_closed_invoice_guard();
 
+-- A coupon-backed tracked order may remain POSTED during a PARTIAL_ITEMS
+-- return. Closing-invoice protection alone cannot catch a partial credit
+-- without coupon compensation. Enforce the exact cumulative allocation for
+-- EVERY partial event at COMMIT; zero-poisha coupon slices need no receipt.
+-- This stays dormant for all ordinary orders with no coupon redemption.
+CREATE FUNCTION g11_coupon_partial_event_guard() RETURNS trigger
+LANGUAGE plpgsql AS $coupon_partial_guard$
+DECLARE original_coupon BIGINT;
+        original_net BIGINT;
+        returned_so_far BIGINT;
+        credited_so_far BIGINT;
+        expected_coupon BIGINT;
+BEGIN
+  SELECT r.discount_minor,i.total_minor
+    INTO original_coupon,original_net
+    FROM g11_coupon_redemptions r
+    JOIN invoices i ON i.shop_id=r.shop_id AND i.id=r.invoice_id
+    WHERE r.shop_id=NEW.shop_id AND r.invoice_id=NEW.invoice_id;
+  IF original_coupon IS NULL THEN RETURN NEW; END IF;
+  IF original_net<=0 THEN
+    RAISE EXCEPTION 'G11_COUPON_PARTIAL_INVOICE_INVALID' USING ERRCODE='23514';
+  END IF;
+  SELECT COALESCE(SUM(p.credit_minor),0) INTO returned_so_far
+    FROM invoice_order_partial_returns p
+    WHERE p.shop_id=NEW.shop_id AND p.invoice_id=NEW.invoice_id
+      AND (p.recorded_at,p.id)<=(NEW.recorded_at,NEW.id);
+  IF returned_so_far<0 OR returned_so_far>original_net THEN
+    RAISE EXCEPTION 'G11_COUPON_PARTIAL_CREDIT_OVERFLOW' USING ERRCODE='23514';
+  END IF;
+  expected_coupon=FLOOR(
+    original_coupon::numeric*returned_so_far::numeric/original_net::numeric
+  )::bigint;
+  SELECT COALESCE(SUM(v.credited_minor),0) INTO credited_so_far
+    FROM g11_coupon_redemptions r
+    JOIN g11_coupon_reversals v ON v.shop_id=r.shop_id
+      AND v.redemption_id=r.id AND v.reversal_type='PARTIAL_RETURN'
+    JOIN invoice_order_partial_returns p ON p.shop_id=v.shop_id
+      AND p.id=v.reversal_event_id
+    WHERE r.shop_id=NEW.shop_id AND r.invoice_id=NEW.invoice_id
+      AND (p.recorded_at,p.id)<=(NEW.recorded_at,NEW.id);
+  IF credited_so_far<>expected_coupon THEN
+    RAISE EXCEPTION 'G11_COUPON_PARTIAL_WITHOUT_EXACT_REVERSAL'
+      USING ERRCODE='23514';
+  END IF;
+  RETURN NEW;
+END $coupon_partial_guard$;
+REVOKE ALL ON FUNCTION g11_coupon_partial_event_guard() FROM PUBLIC,ozzyl_app;
+CREATE CONSTRAINT TRIGGER g11_coupon_partial_event_requires_compensation
+  AFTER INSERT ON invoice_order_partial_returns
+  DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW EXECUTE FUNCTION g11_coupon_partial_event_guard();
+
 -- App-role forged inserts must stay DENIED even if the app can read bills.
 -- No runtime LOGIN/secrets are created here; no feature is automatically ON.
 DO $coupon_acl$
