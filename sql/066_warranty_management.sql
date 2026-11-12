@@ -161,5 +161,54 @@ CREATE TRIGGER warranty_coverage_immutable
   BEFORE DELETE ON warranty_coverages
   FOR EACH ROW EXECUTE FUNCTION warranty_reject_history_change();
 
+-- Defense in depth: an ordinary application connection must not bypass
+-- canonical service lifecycle by directly flipping a claim status. This
+-- preserves evidence even when the API transaction is bypassed or buggy.
+CREATE FUNCTION warranty_claim_transition_guard() RETURNS trigger
+LANGUAGE plpgsql AS $warranty_status$
+BEGIN
+  IF ROW(NEW.shop_id,NEW.id,NEW.coverage_id,NEW.serial_number,
+         NEW.complaint,NEW.created_by,NEW.created_at)
+      IS DISTINCT FROM
+     ROW(OLD.shop_id,OLD.id,OLD.coverage_id,OLD.serial_number,
+         OLD.complaint,OLD.created_by,OLD.created_at) THEN
+    RAISE EXCEPTION 'WARRANTY_CLAIM_IDENTITY_IMMUTABLE' USING ERRCODE='23514';
+  END IF;
+  IF NOT (
+    (OLD.status='OPEN' AND NEW.status IN ('IN_REPAIR','REPLACEMENT_APPROVED','REJECTED'))
+    OR (OLD.status='IN_REPAIR' AND NEW.status IN ('REPLACEMENT_APPROVED','RESOLVED','REJECTED'))
+    OR (OLD.status='REPLACEMENT_APPROVED' AND NEW.status IN ('RESOLVED','REJECTED'))
+  ) THEN
+    RAISE EXCEPTION 'WARRANTY_CLAIM_INVALID_TRANSITION' USING ERRCODE='23514';
+  END IF;
+  NEW.updated_at=clock_timestamp();
+  RETURN NEW;
+END $warranty_status$;
+REVOKE ALL ON FUNCTION warranty_claim_transition_guard() FROM PUBLIC,ozzyl_app;
+CREATE TRIGGER warranty_claim_transition_check
+  BEFORE UPDATE ON warranty_claims FOR EACH ROW
+  EXECUTE FUNCTION warranty_claim_transition_guard();
+
+-- Every creation and status transition requires a matching append-only
+-- service event in the SAME transaction. Deferred validation permits the
+-- API to update status and then insert its canonical audit note.
+CREATE FUNCTION warranty_claim_event_required() RETURNS trigger
+LANGUAGE plpgsql AS $warranty_event$
+BEGIN
+  IF NOT EXISTS(
+    SELECT 1 FROM warranty_claim_events e
+    WHERE e.shop_id=NEW.shop_id AND e.claim_id=NEW.id
+      AND e.status=NEW.status AND e.recorded_at>=NEW.updated_at
+  ) THEN
+    RAISE EXCEPTION 'WARRANTY_CLAIM_EVENT_REQUIRED' USING ERRCODE='23514';
+  END IF;
+  RETURN NULL;
+END $warranty_event$;
+REVOKE ALL ON FUNCTION warranty_claim_event_required() FROM PUBLIC,ozzyl_app;
+CREATE CONSTRAINT TRIGGER warranty_claim_has_event
+  AFTER INSERT OR UPDATE ON warranty_claims
+  DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW EXECUTE FUNCTION warranty_claim_event_required();
+
 -- No retroactive guessing: old invoices have no automatically generated coverages.
 -- No stock or financial mutation is implied by REPLACEMENT_APPROVED / RESOLVED.
