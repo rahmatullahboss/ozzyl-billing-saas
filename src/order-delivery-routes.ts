@@ -7,7 +7,8 @@ import {
   orderListQuery,orderReportQuery,validateOrderRange,orderReturnInput,partialReturnPreviewInput
 } from './order-delivery-schema.js';
 import {
-  orderFail,orderRead,orderWrite,orderIdempotent,createOrder,orderDetailForActor,
+  orderFail,orderRead,orderWrite,orderIdempotent,recheckOrderActor,
+  createOrder,orderDetailForActor,
   collectOrder,handoverOrder,markOrderReady,cancelOrder,listOrders,orderReport,exportOrders,
   type OrderStockPort
 } from './order-delivery-repository.js';
@@ -16,6 +17,9 @@ import {returnFullTrackedOrder} from './order-full-return-repository.js';
 import {returnPartialTrackedOrder} from './order-partial-return-repository.js';
 import {previewPartialTrackedReturn} from './order-partial-return-preview.js';
 import {scopedTx} from './db.js';
+import {
+  g11CouponAwareInvoiceTx,g11CompensateCouponTrackedReturnTx
+} from './g11-coupon-aware-financial-tx.js';
 
 export interface OrderRouteDeps {
   requireShop:(request:FastifyRequest,shopId:string,ownerOnly?:boolean)=>Promise<ShopActor>;
@@ -48,10 +52,23 @@ async function authenticate(req:FastifyRequest,id:string,deps:OrderRouteDeps,own
 }
 async function mutate<T extends object>(
   actor:ShopActor,key:string,operation:string,body:unknown,ownerOnly:boolean,
-  action:(tx:import('pg').PoolClient)=>Promise<T>
+  action:(tx:import('pg').PoolClient)=>Promise<T>,
+  couponAwareReturnInvoiceId?:string
 ):Promise<T&{replayed:boolean}>{
-  try{return await orderWrite(actor,ownerOnly,tx=>
-    orderIdempotent(tx,actor.shopId,actor.id,key,operation,body,()=>action(tx)));}
+  try{
+    // Only tracked RETURNS need coupon routing. Original tracked checkout,
+    // collections, handovers, cancellation and cash workflows stay unchanged.
+    if(couponAwareReturnInvoiceId){
+      return await g11CouponAwareInvoiceTx(actor.shopId,couponAwareReturnInvoiceId,
+        async tx=>{
+          await recheckOrderActor(tx,actor,true,ownerOnly);
+          return orderIdempotent(tx,actor.shopId,actor.id,key,operation,body,
+            ()=>action(tx));
+        });
+    }
+    return await orderWrite(actor,ownerOnly,tx=>
+      orderIdempotent(tx,actor.shopId,actor.id,key,operation,body,()=>action(tx)));
+  }
   catch(e){return databaseError(e);}
 }
 export function registerOrderDeliveryRoutes(app:FastifyInstance,deps:OrderRouteDeps):void{
@@ -72,11 +89,17 @@ export function registerOrderDeliveryRoutes(app:FastifyInstance,deps:OrderRouteD
       Awaited<ReturnType<typeof returnFullTrackedOrder>>|
       Awaited<ReturnType<typeof returnPartialTrackedOrder>>
     >(actor,key,'order_return:'+invoiceId,body,true,
-      tx=>body.scope==='FULL_UNDELIVERED'
-        ?returnUndeliveredOrder(tx,actor,invoiceId,body)
-        :body.scope==='FULL_RETURN'
-          ?returnFullTrackedOrder(tx,actor,invoiceId,body)
-          :returnPartialTrackedOrder(tx,actor,invoiceId,body));
+      async tx=>{
+        const result=body.scope==='FULL_UNDELIVERED'
+          ?await returnUndeliveredOrder(tx,actor,invoiceId,body)
+          :body.scope==='FULL_RETURN'
+            ?await returnFullTrackedOrder(tx,actor,invoiceId,body)
+            :await returnPartialTrackedOrder(tx,actor,invoiceId,body);
+        // Source-side future tracked-coupon reversal; runs AFTER canonical
+        // return/stock/refund event but BEFORE original transaction COMMIT.
+        await g11CompensateCouponTrackedReturnTx(tx,actor,invoiceId,result);
+        return result;
+      },invoiceId);
     return reply.code(result.replayed?200:201).send(result);
   });
   app.post('/api/shops/:shopId/orders',async(req,reply:FastifyReply)=>{
