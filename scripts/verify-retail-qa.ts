@@ -54,7 +54,7 @@ async function main(){
     process.stdout.write('LOCAL QA disposable database '+name+' created (owner/app role only until migration)\n');
     // Focused product/UX browser smoke uses dedicated catalog DB assertions.
     // General and tracked release modes still run the complete backend suite.
-    const focusedUiQa=['product','ux','barcode','i18n','browser','ble'].includes(process.env.OZZYL_RETAIL_BROWSER_QA??'');
+    const focusedUiQa=['product','ux','barcode','i18n','browser','ble','scan'].includes(process.env.OZZYL_RETAIL_BROWSER_QA??'');
     if(process.env.OZZYL_RETAIL_BROWSER_QA==='browser')
       process.stdout.write('FOCUSED BROWSER QA: complete native tests must be certified separately; running catalog/restore checks only\n');
     // Optional complete native QA sharding: exactly six disjoint test-file subsets,
@@ -95,15 +95,20 @@ async function main(){
         await admin.query('GRANT ozzyl_cash_refund_executor TO "'+login+'"');
       }
     }
-    if(['1','tracked','product','ux','barcode','i18n','browser','ble'].includes(process.env.OZZYL_RETAIL_BROWSER_QA??'')){
+    if(['1','tracked','product','ux','barcode','i18n','browser','ble','scan'].includes(process.env.OZZYL_RETAIL_BROWSER_QA??'')){
       const apiPort=await freeLocalPort(),webPort=await freeLocalPort();
       if(apiPort===webPort)throw Error('QA ports must be distinct');
       const browserEnv={...env,API_PORT:String(apiPort),WEB_PORT:String(webPort),
-        APP_ORIGIN:'http://127.0.0.1:'+String(webPort)};
+        APP_ORIGIN:'http://127.0.0.1:'+String(webPort),
+        OZZYL_QA_APP_ORIGIN:'http://127.0.0.1:'+String(webPort)};
       // Keep production's strict six-signups-per-IP rate limit unchanged.
       // Each Playwright command starts a fresh isolated Fastify server, so a
       // sequential all-in-one synthetic signup batch cannot hit the limit.
-      const browserBatches=process.env.OZZYL_RETAIL_BROWSER_QA==='ble' ? [
+      const browserBatches=process.env.OZZYL_RETAIL_BROWSER_QA==='scan' ? [
+        // Actual POS scanner → cart/quantity browser QA under a disposable
+        // Owner session. This must never reopen public signup in Auth064.
+        ['browser-tests/scan-listener.spec.ts']
+      ] : process.env.OZZYL_RETAIL_BROWSER_QA==='ble' ? [
         // Auth064 contains public signup writes. Exercise the *real* BLE controller
         // with a synthetic receipt instead of bypassing the fail-closed auth gate.
         ['browser-tests/ble-singleflight-public-harness.spec.ts']
