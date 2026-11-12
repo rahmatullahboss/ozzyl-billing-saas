@@ -57,5 +57,10 @@ test('warranty migration holds immutable invoice snapshot, RLS, no cash or stock
   assert.match(sql,/AFTER INSERT ON invoice_handover_lines/);
   assert.match(sql,/REVOKE ALL ON TABLE/);
   assert.match(sql,/GRANT SELECT ON warranty_coverages TO ozzyl_app/);
+  assert.match(sql,/CREATE TRIGGER warranty_claim_transition_check/);
+  assert.match(sql,/CREATE CONSTRAINT TRIGGER warranty_claim_has_event/);
+  assert.match(sql,/DEFERRABLE INITIALLY DEFERRED/);
+  assert.match(sql,/WARRANTY_CLAIM_INVALID_TRANSITION/);
+  assert.match(sql,/WARRANTY_CLAIM_EVENT_REQUIRED/);
   assert.doesNotMatch(sql,/\b(?:UPDATE|DELETE)\s+(?:invoice_payments|stock_movements|refund_records)\b/i);
 });
