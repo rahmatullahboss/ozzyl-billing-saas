@@ -496,6 +496,84 @@ try{
     'SELECT status FROM invoices WHERE shop_id=$1 AND id=$2',[shop,recoveredInvoice]);
   assert.equal(stillPosted.rows[0].status,'POSTED');
   report.sqlCouponClosedWithoutReversalDenied=true;
+  stage='TRACKED_RETURN_HTTP_COUPON_COMPENSATION';
+  const today=new Date(Date.now()+6*3600_000).toISOString().slice(0,10);
+  const tomorrow=new Date(Date.now()+30*3600_000).toISOString().slice(0,10);
+  const newTracked=await request('POST','/api/shops/'+shop+'/orders',{
+    customer:{id:customer,name:'Coupon Buyer',phone:'+8801712345678'},
+    lines:[{description:'Synthetic unhanded tracked goods',
+      quantity:'3',unitPriceMinor:3000,requiresDelivery:true}],
+    handoverMethod:'PICKUP_LATER',expectedDeliveryOn:tomorrow,
+    discount:{mode:'FIXED',amountMinor:1000},
+    initialPayments:[{amountMinor:8000,method:'MANUAL_BANK',receivedOn:today}]
+  },'g11_tracked_create_001');
+  assert.equal(newTracked.statusCode,201,
+    'tracked creation: '+newTracked.body.slice(0,500));
+  const trackedId=newTracked.json().invoiceId;
+  assert.ok(trackedId);
+  const trackedLine=(await owner.query(
+    'SELECT id FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2',
+    [shop,trackedId])).rows[0]?.id;
+  assert.ok(trackedLine,'tracked invoice line missing');
+  const trackedRule={...rule,code:'G11TRACKEDQA',campaignUseLimit:'1',
+    customerUseLimit:'1'};
+  const trackedDraft=await scoped(writer,tx=>repository.issueG11CouponOfferTx(
+    tx,actor,trackedRule));
+  await scoped(writer,tx=>repository.activateG11CouponOfferTx(tx,actor,trackedDraft.id));
+  const trackedClaim=await scoped(writer,tx=>repository.recordG11CouponRedemptionTx(
+    tx,actor,{shopId:shop,customerId:customer,code:trackedRule.code,
+      idempotencyKey:'g11_tracked_synthetic_claim_001'},
+    trackedDraft.id,trackedId,'1000'));
+  assert.ok(trackedClaim);
+  const trackedReturnUrl='/api/shops/'+shop+'/orders/'+trackedId+'/returns';
+  const firstPartial=await request('POST',trackedReturnUrl,{
+    scope:'PARTIAL_ITEMS',confirmed:true,reason:'Synthetic 1 of 3 returned',
+    expectedCreditMinor:2666,expectedCreditBeforeMinor:0,
+    refundAmountMinor:2666,method:'MANUAL_BANK',
+    items:[{invoiceLineId:trackedLine,quantity:'1',receivedQuantity:'0',
+      restockable:false}]
+  },'g11_tracked_partial_001');
+  assert.equal(firstPartial.statusCode,201,
+    'partial 1 HTTP: '+firstPartial.body.slice(0,500));
+  assert.equal(firstPartial.json().status,'POSTED');
+  const claimPartial1=await owner.query(`SELECT credited_minor::text AS amount
+    FROM g11_coupon_reversals WHERE shop_id=$1 AND
+      redemption_id=$2 AND reversal_event_id=$3`,
+    [shop,trackedClaim,firstPartial.json().returnId]);
+  assert.equal(claimPartial1.rows[0]?.amount,'333');
+
+  const secondPartial=await request('POST',trackedReturnUrl,{
+    scope:'PARTIAL_ITEMS',confirmed:true,reason:'Synthetic remaining 2 returned',
+    expectedCreditMinor:5334,expectedCreditBeforeMinor:2666,
+    refundAmountMinor:5334,method:'MANUAL_BANK',
+    items:[{invoiceLineId:trackedLine,quantity:'2',receivedQuantity:'0',
+      restockable:false}]
+  },'g11_tracked_partial_002');
+  assert.equal(secondPartial.statusCode,201,
+    'partial 2 HTTP: '+secondPartial.body.slice(0,500));
+  assert.equal(secondPartial.json().status,'REFUNDED');
+  const claimPartial2=await owner.query(`SELECT credited_minor::text AS amount
+    FROM g11_coupon_reversals WHERE shop_id=$1 AND
+      redemption_id=$2 AND reversal_event_id=$3`,
+    [shop,trackedClaim,secondPartial.json().returnId]);
+  assert.equal(claimPartial2.rows[0]?.amount,'667');
+  const trackedReplay=await request('POST',trackedReturnUrl,{
+    scope:'PARTIAL_ITEMS',confirmed:true,reason:'Synthetic remaining 2 returned',
+    expectedCreditMinor:5334,expectedCreditBeforeMinor:2666,
+    refundAmountMinor:5334,method:'MANUAL_BANK',
+    items:[{invoiceLineId:trackedLine,quantity:'2',receivedQuantity:'0',
+      restockable:false}]
+  },'g11_tracked_partial_002');
+  assert.equal(trackedReplay.statusCode,200);
+  const claimTotal=await owner.query(`SELECT COUNT(*)::int AS entries,
+    COALESCE(SUM(credited_minor),0)::text AS amount
+    FROM g11_coupon_reversals WHERE shop_id=$1 AND redemption_id=$2`,
+    [shop,trackedClaim]);
+  assert.equal(claimTotal.rows[0].entries,2);
+  assert.equal(claimTotal.rows[0].amount,'1000');
+  report.httpTrackedCouponPartialCredits=['333','667'];
+  report.httpTrackedCouponFinalRefundAndReplayPass=true;
+
   report.httpCouponBillReplayRefundVoidPass=true;
   report.httpDisabledCouponRejected=true;
   report.httpOrdinaryCheckoutRefundUnchanged=true;
