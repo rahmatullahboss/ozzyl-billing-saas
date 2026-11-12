@@ -223,6 +223,10 @@ CREATE FUNCTION g11_coupon_assert_reversal() RETURNS trigger
 LANGUAGE plpgsql AS $reverse_guard$
 DECLARE redemption RECORD;
         inv_status TEXT;
+        invoice_net BIGINT;
+        partial_recorded TIMESTAMPTZ;
+        cumulative_return BIGINT;
+        expected_partial_credit BIGINT;
         used BIGINT;
 BEGIN
   -- Consistent lock order: offer first, then redemption history.
@@ -234,8 +238,8 @@ BEGIN
   END IF;
   PERFORM 1 FROM g11_coupon_offers WHERE shop_id=NEW.shop_id
        AND id=redemption.offer_id FOR UPDATE;
-  SELECT status INTO inv_status FROM invoices WHERE shop_id=NEW.shop_id
-       AND id=NEW.invoice_id;
+  SELECT status,total_minor INTO inv_status,invoice_net FROM invoices
+    WHERE shop_id=NEW.shop_id AND id=NEW.invoice_id;
   IF NEW.reversal_type='VOID' THEN
     IF inv_status<>'VOIDED' OR NOT EXISTS(SELECT 1 FROM audit_events
           WHERE shop_id=NEW.shop_id AND id=NEW.reversal_event_id
@@ -248,13 +252,33 @@ BEGIN
             AND invoice_id=NEW.invoice_id) THEN
       RAISE EXCEPTION 'G11_COUPON_REFUND_EVIDENCE_MISSING' USING ERRCODE='23514';
     END IF;
-  ELSIF NOT EXISTS(SELECT 1 FROM invoice_order_partial_returns
-       WHERE shop_id=NEW.shop_id AND id=NEW.reversal_event_id
-         AND invoice_id=NEW.invoice_id) THEN
-    RAISE EXCEPTION 'G11_COUPON_PARTIAL_EVIDENCE_MISSING' USING ERRCODE='23514';
+  ELSE
+    SELECT recorded_at INTO partial_recorded FROM invoice_order_partial_returns
+      WHERE shop_id=NEW.shop_id AND id=NEW.reversal_event_id
+        AND invoice_id=NEW.invoice_id;
+    IF partial_recorded IS NULL THEN
+      RAISE EXCEPTION 'G11_COUPON_PARTIAL_EVIDENCE_MISSING' USING ERRCODE='23514';
+    END IF;
   END IF;
   SELECT COALESCE(sum(credited_minor),0) INTO used FROM g11_coupon_reversals
     WHERE shop_id=NEW.shop_id AND redemption_id=NEW.redemption_id;
+  IF NEW.reversal_type='PARTIAL_RETURN' THEN
+    SELECT COALESCE(SUM(credit_minor),0) INTO cumulative_return
+      FROM invoice_order_partial_returns
+      WHERE shop_id=NEW.shop_id AND invoice_id=NEW.invoice_id
+        AND (recorded_at,id)<=(partial_recorded,NEW.reversal_event_id);
+    IF invoice_net<=0 OR cumulative_return>invoice_net THEN
+      RAISE EXCEPTION 'G11_COUPON_PARTIAL_TOTAL_INVALID' USING ERRCODE='23514';
+    END IF;
+    -- Canonical order-return credit is the NET original invoice amount.
+    -- Integer-floor cumulative telescoping prevents rounding arbitrage.
+    expected_partial_credit=FLOOR(
+      redemption.discount_minor::numeric*cumulative_return::numeric/
+      invoice_net::numeric)::bigint-used;
+    IF expected_partial_credit<=0 OR NEW.credited_minor<>expected_partial_credit THEN
+      RAISE EXCEPTION 'G11_COUPON_PARTIAL_DISCOUNT_MISMATCH' USING ERRCODE='23514';
+    END IF;
+  END IF;
   IF used+NEW.credited_minor>redemption.discount_minor THEN
     RAISE EXCEPTION 'G11_COUPON_REVERSAL_OVER_CREDIT' USING ERRCODE='23514';
   END IF;
