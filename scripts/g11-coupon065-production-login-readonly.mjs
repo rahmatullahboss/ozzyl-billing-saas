@@ -7,6 +7,11 @@
  */
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
+import {dirname,resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {
+  expectedCouponLedger,auditCouponLedgerHistory,parseCouponLedgerProof
+} from './g11-coupon065-ledger-proof.mjs';
 
 const db='ozzyl-billing-postgres-1';
 function docker(args){
@@ -28,7 +33,9 @@ try{
     'Unexpected dedicated coupon login identifier');
   // The interpolated identifier is strict allowlisted and used as a SQL string
   // value only; no dynamic SQL identifier or secret is sent to PostgreSQL.
-  const sql=`BEGIN TRANSACTION READ ONLY;
+  const expectedHistory=await expectedCouponLedger(
+    resolve(dirname(fileURLToPath(import.meta.url)),'..'));
+  const sql=`BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;
   WITH login AS (
     SELECT oid,rolcanlogin,rolsuper,rolinherit,rolbypassrls,rolcreaterole,
       rolcreatedb,rolreplication
@@ -57,6 +64,8 @@ try{
        AND NOT rolsuper AND NOT rolbypassrls AND NOT rolcreaterole
        AND NOT rolcreatedb AND NOT rolreplication))::text,
     (SELECT total=2 AND allowed=2 FROM grants)::text;
+  SELECT 'G11_065_LEDGER|'||filename||'|'||checksum
+    FROM schema_migrations ORDER BY filename;
   ROLLBACK;`;
   const raw=docker(['exec',db,'psql','-X','-A','-t','-U','ozzyl_owner',
     '-d','ozzyl_billing','-v','ON_ERROR_STOP=1','-F','|','-c',sql]);
@@ -64,13 +73,21 @@ try{
   assert.ok(row,'Coupon audit result not parseable');
   const [ledger,tables,forced,migration,group,login,grants]=row.split('|');
   const yes=(value)=>value==='t'||value==='true';
+  const ledgerProof=auditCouponLedgerHistory(
+    parseCouponLedgerProof(raw),expectedHistory);
   const ready=ledger==='61'&&tables==='3'&&forced==='3'&&
+    ledgerProof.status==='G11_065_EXACT_LEDGER_INSTALLED'&&
     yes(migration)&&yes(group)&&yes(login)&&yes(grants);
   output={
     status:ready?'G11_COUPON065_LOGIN_SCHEMA_READY_FOR_RELEASE_SIGNOFF':
       'G11_COUPON065_LOGIN_SCHEMA_HOLD',
     canonicalMigrations:Number(ledger),
     couponTables:Number(tables),forceRlsTables:Number(forced),
+    migrationChecksumEvidence:ledgerProof.status,
+    allRecordedChecksumsMatch:ledgerProof.allRecordedChecksumsMatch,
+    historicalChecksumAndNamespaceErrors:ledgerProof.errors,
+    exact61MigrationHistory:ledgerProof.status==='G11_065_EXACT_LEDGER_INSTALLED',
+    candidate065Sha256:expectedHistory.candidateSha256,
     migration065Registered:yes(migration),
     writerGroupNoLogin:yes(group),
     dedicatedLoginLeastPrivilege:yes(login),
