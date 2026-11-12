@@ -8,7 +8,6 @@
  * Fail closed on lookup/credential errors; never silently skip its reversal.
  */
 import type {PoolClient} from 'pg';
-import type {ShopActor} from './auth.js';
 import {scopedTx} from './db.js';
 import {scopedG11CouponCheckoutTx} from './g11-coupon-checkout-db.js';
 import {recordG11CouponReversalTx} from './g11-coupon-pg-repository.js';
@@ -17,6 +16,7 @@ export const g11CouponLedgerPresent=()=>process.env.G11_COUPON_LEDGER_PRESENT===
 export const g11CouponPostingEnabled=()=>g11CouponLedgerPresent()&&
   process.env.G11_COUPON_POSTING_ENABLED==='true';
 type Reversal='VOID'|'FULL_RETURN'|'PARTIAL_RETURN';
+type G11InvoiceActor={id:string;shopId:string;role:'OWNER'|'CASHIER'};
 
 async function couponReceiptForInvoiceTx(tx:Pick<PoolClient,'query'>,shop:string,invoice:string){
   if(!g11CouponLedgerPresent())return null;
@@ -45,13 +45,13 @@ export async function g11CouponAwareInvoiceTx<T>(
  * The original invoice, payment and cash refund remain unchanged.
  */
 export async function g11CompensateCouponInvoiceTx(
-  tx:PoolClient,actor:ShopActor,invoice:string,
+  tx:PoolClient,actor:G11InvoiceActor,invoice:string,
   eventId:string,kind:Reversal
 ):Promise<{hasCoupon:boolean;creditedMinor:string}>{
   if(!g11CouponLedgerPresent())return {hasCoupon:false,creditedMinor:'0'};
   const receipt=await couponReceiptForInvoiceTx(tx,actor.shopId,invoice);
   if(!receipt)return {hasCoupon:false,creditedMinor:'0'};
-  const result=await recordG11CouponReversalTx(tx,actor,{
+  const result=await recordG11CouponReversalTx(tx,{userId:actor.id,shopId:actor.shopId,role:actor.role},{
     redemptionId:receipt,invoiceId:invoice,
     reversalEventId:eventId,kind
   });
