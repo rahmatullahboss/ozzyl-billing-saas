@@ -200,3 +200,13 @@ test('CP77 independent evidence review statuses and metadata flags render biling
   assert.match(translate('indReview.yes','en'),/metadata only/);
   assert.match(translate('indReview.recorded','en'),/no merchant access, dealer commission or payout change/);
 });
+
+
+test('CP75 and CP78 accessible region names respect both languages',()=>{
+ for(const key of ['proofRequest.aria','providerRisk.aria'] as const){
+  const bn=translate(key,'bn'),en=translate(key,'en');
+  assert.ok(bn.length>10&&en.length>10,key+' missing accessible name');
+  assert.notEqual(bn,en,key+' must be bilingual');
+  assert.doesNotMatch(en,/[\u0980-\u09ff]/,key+' Bengali leaked into English accessible name');
+ }
+});
