@@ -16,6 +16,7 @@ export type PrintableInvoice={
   refundRecordedMinor?:number;creditAdjustedMinor?:number;adjustedTotalMinor?:number;netReceivedMinor?:number;dueMinor?:number;
   subtotalMinor?:number;taxMinor?:number;taxRateBps?:number;
   discountMinor?:number;discountMode?:'NONE'|'FIXED'|'PERCENT';discountRateBps?:number;
+  coupon?:{code:string;appliedMinor:number;creditedMinor:number;remainingMinor:number;recordedAt:string}|null;
   storeName:string;storeAddress:string;storePhone:string;storeLogoDataUrl:string|null;footer:string;
   lines:{description:string;quantity:string;unitPriceMinor:number;lineTotalMinor:number;unitCode?:UnitCode}[];
   payments:{method:string;amountMinor:number}[];
@@ -142,6 +143,14 @@ function ThermalInvoice({bill,template,paper}:{bill:PrintableInvoice;template:Re
     </div>
     <section className="receipt-summary thermal-summary" aria-label={t('receipt.paymentDetails')}>
       {!!bill.discountMinor&&<><div className="r-pay"><span>{t('receipt.subtotal')}</span><strong>{formatBDT((bill.subtotalMinor??bill.totalMinor-(bill.taxMinor??0))+(bill.discountMinor??0))}</strong></div><div className="r-pay receipt-discount"><span>{t('bill.discount')}{bill.discountMode==='PERCENT'?' ('+((bill.discountRateBps??0)/100).toFixed(2)+'%)':''}</span><strong>−{formatBDT(bill.discountMinor)}</strong></div></>}
+        {bill.coupon&&<div className="r-pay receipt-coupon" data-testid="receipt-coupon">
+          <span>{language==='bn'?'কুপন':'Coupon'}: <b>{bill.coupon.code}</b></span>
+          <strong>−{formatBDT(bill.coupon.appliedMinor)}</strong>
+        </div>}
+        {bill.coupon&&bill.coupon.creditedMinor>0&&<div className="r-pay receipt-coupon-reversal">
+          <span>{language==='bn'?'কুপন ছাড় ফেরত':'Coupon discount reversed'}</span>
+          <strong>{formatBDT(bill.coupon.creditedMinor)}</strong>
+        </div>}
         {!!bill.taxMinor&&<div className="r-pay"><span>{t('receipt.tax')} ({((bill.taxRateBps??0)/100).toFixed(2)}%)</span><strong>{formatBDT(bill.taxMinor)}</strong></div>}
       <div className="r-total"><span>{t('receipt.total')}</span><strong>{formatBDT(bill.totalMinor)}</strong></div>
       {bill.payments.map((payment,i)=><div className="r-pay" key={i}><span>{paidType(payment.method,language)}</span><strong>{formatBDT(payment.amountMinor)}</strong></div>)}
@@ -192,6 +201,14 @@ export function InvoicePaper({bill,template,paper}:{bill:PrintableInvoice;templa
       </section>
       <section className="receipt-summary" aria-label={t('receipt.total')}>
         {!!bill.discountMinor&&<><div className="r-pay"><span>{t('receipt.subtotal')}</span><strong>{formatBDT((bill.subtotalMinor??bill.totalMinor-(bill.taxMinor??0))+(bill.discountMinor??0))}</strong></div><div className="r-pay receipt-discount"><span>{t('bill.discount')}{bill.discountMode==='PERCENT'?' ('+((bill.discountRateBps??0)/100).toFixed(2)+'%)':''}</span><strong>−{formatBDT(bill.discountMinor)}</strong></div></>}
+        {bill.coupon&&<div className="r-pay receipt-coupon" data-testid="receipt-coupon">
+          <span>{language==='bn'?'কুপন':'Coupon'}: <b>{bill.coupon.code}</b></span>
+          <strong>−{formatBDT(bill.coupon.appliedMinor)}</strong>
+        </div>}
+        {bill.coupon&&bill.coupon.creditedMinor>0&&<div className="r-pay receipt-coupon-reversal">
+          <span>{language==='bn'?'কুপন ছাড় ফেরত':'Coupon discount reversed'}</span>
+          <strong>{formatBDT(bill.coupon.creditedMinor)}</strong>
+        </div>}
         {!!bill.taxMinor&&<div className="r-pay"><span>{t('receipt.tax')} ({((bill.taxRateBps??0)/100).toFixed(2)}%)</span><strong>{formatBDT(bill.taxMinor)}</strong></div>}
         <div className="r-total"><span>{t('receipt.total')} <small>{t('receipt.invoice')} {t('receipt.total')}</small></span>
           <strong>{formatBDT(bill.totalMinor)}</strong></div>
