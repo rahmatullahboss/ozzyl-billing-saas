@@ -221,14 +221,13 @@ async function loadBill(member: ShopActor, billId: string) {
     // attached to THIS authorized invoice, never any other customer/offer.
     // Before 065 exists, do not even touch the candidate tables.
     const couponEvidence=g11CouponLedgerPresent()?await tx.query(`
-      SELECT o.code,r.discount_minor::text AS discount_minor,
+      SELECT r.code_snapshot AS code,r.discount_minor::text AS discount_minor,
         r.recorded_at,COALESCE(SUM(v.credited_minor),0)::text AS credited_minor
       FROM g11_coupon_redemptions r
-      JOIN g11_coupon_offers o ON o.shop_id=r.shop_id AND o.id=r.offer_id
       LEFT JOIN g11_coupon_reversals v ON v.shop_id=r.shop_id
         AND v.redemption_id=r.id
       WHERE r.shop_id=$1 AND r.invoice_id=$2
-      GROUP BY o.code,r.discount_minor,r.recorded_at`,
+      GROUP BY r.code_snapshot,r.discount_minor,r.recorded_at`,
       [member.shopId,billId]):null;
     const couponRow=couponEvidence?.rows[0]??null;
     const coupon=couponRow?{
