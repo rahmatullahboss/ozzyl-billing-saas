@@ -5,7 +5,7 @@
  * Candidate 065 is intentionally NOT in the current production manifest.
  */
 import assert from 'node:assert/strict';
-import {randomBytes,randomUUID} from 'node:crypto';
+import {randomBytes,randomUUID,createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {readFile} from 'node:fs/promises';
 import pg from 'pg';
@@ -28,7 +28,7 @@ const id=randomBytes(6).toString('hex'),container='ozzyl-g11-coupon065-'+id;
 const ownerPass=randomBytes(20).toString('hex'),appPass=randomBytes(20).toString('hex');
 const writerPass=randomBytes(20).toString('hex'),writerRole='ozzyl_coupon_qa_'+id;
 const dbName='ozzyl_billing';
-let started=false,owner,app,writer,other,stage='START',closeCouponPool=null;
+let started=false,owner,app,writer,other,httpApp=null,stage='START',closeCouponPool=null,closeGenericPool=null;
 const report={status:'G11_COUPON065_QA_HOLD',productionDatabaseMutated:false,
   migrationAppliedToProduction:false,sourceSha:process.env.G11_COUPON065_EXPECTED_SHA};
 const expectedReject=async(client,sql,args=[],expected='23514',inTx=false)=>{
@@ -391,6 +391,86 @@ try{
     report.candidateDumpRestorePass=true;
     report.restoredCouponEvidenceCounts=restoredCounts.rows[0];
   }finally{await restoredDb.end().catch(()=>undefined);}
+
+  stage='FASTIFY_HTTP_COUPON_BILL_REFUND_VOID';
+  process.env.G11_COUPON_LEDGER_PRESENT='true';
+  process.env.G11_COUPON_POSTING_ENABLED='true';
+  const sessionToken=randomBytes(32).toString('base64url');
+  await owner.query(`INSERT INTO sessions(token_hash,user_id,expires_at)
+    VALUES($1,$2,now()+interval '1 day')`,
+    [createHash('sha256').update(sessionToken).digest('hex'),user]);
+  const {buildApp}=await import('../src/app.js');
+  const {pool:genericPool}=await import('../src/db.js');
+  closeGenericPool=()=>genericPool.end();
+  httpApp=await buildApp();
+  const url='/api/shops/'+shop+'/bills';
+  const headers={'x-ozzyl-client':'1','content-type':'application/json',
+    cookie:'ozzyl_session='+sessionToken};
+  const body={customer:{id:customer,name:'Coupon Buyer',phone:'+8801712345678'},
+    lines:[{description:'Synthetic item',quantity:'1',unitPriceMinor:10000}],
+    payments:[{method:'MANUAL_BANK',amountMinor:9000}],couponCode:'G11HTTP'};
+  const httpRule={...rule,code:'G11HTTP',campaignUseLimit:'1',customerUseLimit:'1'};
+  const httpDraft=await scoped(writer,tx=>
+    repository.issueG11CouponOfferTx(tx,actor,httpRule));
+  await scoped(writer,tx=>repository.activateG11CouponOfferTx(tx,actor,httpDraft.id));
+  const request=async(method,path,payload,key=null)=>{
+    const reply=await httpApp.inject({method,url:path,payload,
+      headers:{...headers,...(key?{'idempotency-key':key}:{})}});
+    return reply;
+  };
+  const bill1=await request('POST',url,body,'g11_http_sale_once_001');
+  assert.equal(bill1.statusCode,201,'coupon bill: '+bill1.body.slice(0,450));
+  const invoiceA=bill1.json().id;
+  assert.equal(bill1.json().totalMinor,9000);
+  const replay=await request('POST',url,body,'g11_http_sale_once_001');
+  assert.equal(replay.statusCode,200,'coupon replay: '+replay.body.slice(0,450));
+  assert.equal(replay.json().id,invoiceA);
+  const mismatch=await request('POST',url,
+    {...body,payments:[{method:'MANUAL_MOBILE',amountMinor:9000}]},
+    'g11_http_sale_once_001');
+  assert.equal(mismatch.statusCode,409,'idempotency drift');
+  const firstReceipt=await owner.query(`SELECT count(*)::int AS n
+    FROM g11_coupon_redemptions WHERE shop_id=$1 AND invoice_id=$2`,[shop,invoiceA]);
+  assert.equal(firstReceipt.rows[0].n,1);
+  const refund=await request('POST',url+'/'+invoiceA+'/refund',
+    {confirmed:true,reason:'Synthetic full refund coupon',method:'MANUAL_BANK',
+      expectedAmountMinor:9000},randomUUID());
+  assert.equal(refund.statusCode,201,'coupon refund: '+refund.body.slice(0,450));
+  const refunded=await owner.query(`SELECT count(*)::int AS n FROM
+    g11_coupon_reversals v JOIN g11_coupon_redemptions r ON
+      r.shop_id=v.shop_id AND r.id=v.redemption_id
+    WHERE r.shop_id=$1 AND r.invoice_id=$2 AND v.credited_minor=1000`,
+    [shop,invoiceA]);
+  assert.equal(refunded.rows[0].n,1,'full refund must compensate coupon');
+  const bill2=await request('POST',url,body,'g11_http_sale_again_002');
+  assert.equal(bill2.statusCode,201,'post-refund coupon: '+bill2.body.slice(0,450));
+  const invoiceB=bill2.json().id;
+  const voided=await request('POST',url+'/'+invoiceB+'/void',
+    {reason:'Synthetic Owner coupon void'});
+  assert.equal(voided.statusCode,200,'coupon owner void: '+voided.body.slice(0,450));
+  const voidProof=await owner.query(`SELECT count(*)::int AS n FROM
+    g11_coupon_reversals v JOIN g11_coupon_redemptions r ON
+      r.shop_id=v.shop_id AND r.id=v.redemption_id
+    WHERE r.shop_id=$1 AND r.invoice_id=$2 AND v.reversal_type='VOID'`,
+    [shop,invoiceB]);
+  assert.equal(voidProof.rows[0].n,1);
+  process.env.G11_COUPON_POSTING_ENABLED='false';
+  const rejected=await request('POST',url,body,'g11_http_disabled_003');
+  assert.equal(rejected.statusCode,409,'coupon posting must fail closed');
+  const ordinary=await request('POST',url,
+    {...body,couponCode:undefined,
+      payments:[{method:'MANUAL_BANK',amountMinor:10000}]},
+    'g11_http_normal_bill_004');
+  assert.equal(ordinary.statusCode,201,
+    'ordinary checkout regression: '+ordinary.body.slice(0,450));
+  const ordinaryRefund=await request('POST',url+'/'+ordinary.json().id+'/refund',
+    {confirmed:true,reason:'Ordinary refund regression',
+      method:'MANUAL_BANK',expectedAmountMinor:10000},randomUUID());
+  assert.equal(ordinaryRefund.statusCode,201,
+    'ordinary refund regression: '+ordinaryRefund.body.slice(0,450));
+  report.httpCouponBillReplayRefundVoidPass=true;
+  report.httpDisabledCouponRejected=true;
+  report.httpOrdinaryCheckoutRefundUnchanged=true;
   report.status='G11_COUPON065_PG18_PASS';
   Object.assign(report,{canonicalApplied:60,canonicalReplay:60,
     candidateAppliedToDisposableDb:true,forcedRlsTables:3,
@@ -414,6 +494,8 @@ try{
   report.error=String(error?.message??error).slice(0,350);
   process.exitCode=1;
 }finally{
+  await httpApp?.close().catch(()=>undefined);
+  await closeGenericPool?.().catch(()=>undefined);
   await closeCouponPool?.().catch(()=>undefined);
   for(const client of [other,writer,app,owner])
     await client?.end().catch(()=>undefined);
