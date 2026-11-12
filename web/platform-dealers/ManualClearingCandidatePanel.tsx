@@ -2,6 +2,7 @@ import React,{useEffect,useRef,useState} from 'react';
 import {fingerprintEvidence} from './manual-evidence-admin-api.js';
 import {minorToTaka} from './dealer-contract-draft.js';
 import {useLanguage} from '../i18n.js';
+import {safeDealerDisplayError} from './dealer-display-error.js';
 import {
   loadManualAllocationCandidates,type AllocationRow
 } from './manual-allocation-admin-api.js';
@@ -44,7 +45,7 @@ export function ManualClearingCandidatePanel({enabled,sessionScope}:{
     ]).then(([source,approved,already])=>{
       if(alive){setAllocations(source.items);setAccounts(approved.items);
         setPrevious(already);setReady(true);}
-    }).catch(e=>{if(alive)setError(e instanceof Error?e.message:t('clearing.authorizationError'));});
+    }).catch(e=>{if(alive)setError(safeDealerDisplayError(e,t,'clearing.authorizationError'));});
     return ()=>{alive=false;};
   },[enabled,sessionScope]);
   useEffect(()=>{
@@ -65,7 +66,7 @@ export function ManualClearingCandidatePanel({enabled,sessionScope}:{
       if(revision===fileRevision.current)setStatementHash(digest);
     }catch(error){
       if(revision===fileRevision.current)setError(
-        error instanceof Error?error.message:t('clearing.statementError'));
+        safeDealerDisplayError(error,t,'clearing.statementError'));
     }finally{if(revision===fileRevision.current)setBusy(false);}
   }
   async function refresh(){
@@ -82,7 +83,7 @@ export function ManualClearingCandidatePanel({enabled,sessionScope}:{
       pending.current=null;setRevision(v=>v+1);
       setSuccess(t('clearing.saved'));
       await refresh();
-    }catch(e){setError(e instanceof Error?e.message:t('clearing.uncertain'));}
+    }catch(e){setError(safeDealerDisplayError(e,t,'clearing.uncertain'));}
     finally{setBusy(false);}
   }
   function submit(event:React.FormEvent){

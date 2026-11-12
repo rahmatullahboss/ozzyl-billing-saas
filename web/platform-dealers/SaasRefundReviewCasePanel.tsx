@@ -1,4 +1,5 @@
 import {useLanguage} from '../i18n.js';
+import {safeDealerDisplayError} from './dealer-display-error.js';
 import React,{useEffect,useRef,useState} from 'react';
 import {minorToTaka} from './dealer-contract-draft.js';
 import {
@@ -30,7 +31,7 @@ export function SaasRefundReviewCasePanel({enabled,sessionScope}:{
    if(!enabled)return ()=>{active=false;};
    void loadRefundCaseSources().then(result=>{
      if(active){setPage(result);setReady(true);}
-   }).catch(e=>{if(active)setError(e instanceof Error?e.message:t('refundCase.sourceError'));});
+   }).catch(e=>{if(active)setError(safeDealerDisplayError(e,t,'refundCase.sourceError'));});
    return ()=>{active=false;};
  },[enabled,sessionScope]);
  useEffect(()=>{
@@ -52,7 +53,7 @@ export function SaasRefundReviewCasePanel({enabled,sessionScope}:{
        ...previous.items,...next.items.filter(item=>
          !previous.items.some(old=>old.refund_id===item.refund_id))
      ]}:next);
-   }catch(e){setError(e instanceof Error?e.message:t('refundCase.moreError'));}
+   }catch(e){setError(safeDealerDisplayError(e,t,'refundCase.moreError'));}
    finally{setLoading(false);}
  }
  async function send(body:RefundCaseCommand){
@@ -63,7 +64,7 @@ export function SaasRefundReviewCasePanel({enabled,sessionScope}:{
      setSuccess(t('refundCase.saved'));
      await reload();
    }catch(e){
-     setError(e instanceof Error?e.message:t('refundCase.uncertain'));
+     setError(safeDealerDisplayError(e,t,'refundCase.uncertain'));
    }finally{setBusy(false);}
  }
  function submit(e:React.FormEvent){

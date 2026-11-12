@@ -1,6 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {minorToTaka} from './dealer-contract-draft.js';
 import {useLanguage} from '../i18n.js';
+import {safeDealerDisplayError} from './dealer-display-error.js';
 import {
   loadOwnerCertificates,loadManualSaasReceipts,postManualSaasReceipt,
   type OwnerCertificate,type ManualReceiptPage,type ManualReceiptInput
@@ -34,7 +35,7 @@ export function ManualSaasReceiptPanel({enabled,sessionScope}:{
       .then(([cert,posted])=>{
         if(live){setSources(cert.items);setReceipts(posted);setReady(true);}
       }).catch(e=>{
-        if(live)setError(e instanceof Error?e.message:t('ownerReceipt.authError'));
+        if(live)setError(safeDealerDisplayError(e,t,'ownerReceipt.authError'));
       });
     return ()=>{live=false;};
   },[enabled,sessionScope]);
@@ -56,7 +57,7 @@ export function ManualSaasReceiptPanel({enabled,sessionScope}:{
       pending.current=null;setRevision(v=>v+1);
       setSuccess(t('ownerReceipt.saved'));
       await refresh();
-    }catch(e){setError(e instanceof Error?e.message:t('ownerReceipt.uncertain'));}
+    }catch(e){setError(safeDealerDisplayError(e,t,'ownerReceipt.uncertain'));}
     finally{setBusy(false);}
   }
   function submit(e:React.FormEvent){

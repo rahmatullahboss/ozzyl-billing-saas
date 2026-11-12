@@ -4,6 +4,7 @@ import {
   type ManualClaimBody,type ManualReviewBody,type ManualClaimsPage
 } from './manual-evidence-admin-api.js';
 import {useLanguage,translate,getStoredLanguage,type TranslationKey} from '../i18n.js';
+import {safeDealerDisplayError} from './dealer-display-error.js';
 
 type Pending={
   kind:'claim'|'review';claimId?:string;body:ManualClaimBody|ManualReviewBody;
@@ -53,7 +54,7 @@ export function ManualEvidenceAdminPanel({enabled,sessionScope}:{
     if(!enabled)return ()=>{live=false;};
     void loadManualClaims().then(value=>{
       if(live){setReady(true);setPage(value);}
-    }).catch(e=>{if(live)setError(e instanceof Error?e.message:t('evidence.loadError'));});
+    }).catch(e=>{if(live)setError(safeDealerDisplayError(e,t,'evidence.loadError'));});
     return ()=>{live=false;};
   },[enabled,sessionScope]);
   useEffect(()=>{
@@ -71,13 +72,13 @@ export function ManualEvidenceAdminPanel({enabled,sessionScope}:{
         ...previous,items:[...previous.items,...next.items],
         hasNext:next.hasNext,nextCursor:next.nextCursor
       }:next);
-    }catch(e){setError(e instanceof Error?e.message:t('evidence.listError'));}
+    }catch(e){setError(safeDealerDisplayError(e,t,'evidence.listError'));}
     finally{setBusy(false);}
   }
   async function refresh(){
     setError('');
     try{const data=await loadManualClaims();setReady(true);setPage(data);}
-    catch(e){setReady(false);setError(e instanceof Error?e.message:t('evidence.listError'));}
+    catch(e){setReady(false);setError(safeDealerDisplayError(e,t,'evidence.listError'));}
   }
   async function hashFile(event:React.ChangeEvent<HTMLInputElement>,kind:'claim'|'review'){
     const file=event.target.files?.[0];const rev=++fileVersion.current;
@@ -89,7 +90,7 @@ export function ManualEvidenceAdminPanel({enabled,sessionScope}:{
       if(rev===fileVersion.current){
         if(kind==='claim')setClaimHash(fingerprint);else setReviewHash(fingerprint);
       }
-    }catch(e){if(rev===fileVersion.current)setError(e instanceof Error?e.message:t('evidence.fileError'));}
+    }catch(e){if(rev===fileVersion.current)setError(safeDealerDisplayError(e,t,'evidence.fileError'));}
     finally{if(rev===fileVersion.current)setBusy(false);}
   }
   async function run(operation:Pending){
@@ -107,7 +108,7 @@ export function ManualEvidenceAdminPanel({enabled,sessionScope}:{
       }
       pending.current=null;setPendingVersion(v=>v+1);
       await refresh();
-    }catch(e){setError(e instanceof Error?e.message:t('evidence.uncertain'));}
+    }catch(e){setError(safeDealerDisplayError(e,t,'evidence.uncertain'));}
     finally{setBusy(false);}
   }
   function capture(event:React.FormEvent){

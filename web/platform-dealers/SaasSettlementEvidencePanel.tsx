@@ -1,6 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {minorToTaka,takaToMinor} from './dealer-contract-draft.js';
 import {useLanguage} from '../i18n.js';
+import {safeDealerDisplayError} from './dealer-display-error.js';
 import {
   digestLocalStatement,loadEvidenceQueue,submitEvidence,
   type EvidenceInput,type EvidenceQueue
@@ -36,7 +37,7 @@ export function SaasSettlementEvidencePanel({enabled,sessionScope}:{
    if(!enabled)return ()=>{active=false;};
    void loadEvidenceQueue().then(data=>{
      if(active){setPage(data);setReady(true);}
-   }).catch(e=>{if(active)setError(e instanceof Error?e.message:t('settEvidence.queueError'));});
+   }).catch(e=>{if(active)setError(safeDealerDisplayError(e,t,'settEvidence.queueError'));});
    return ()=>{active=false;};
  },[enabled,sessionScope]);
  useEffect(()=>{
@@ -57,7 +58,7 @@ export function SaasSettlementEvidencePanel({enabled,sessionScope}:{
      setPage(updated);setSelected('');setReason('');setFile(null);
      setAmount('');setReference('');setSettledAt('');setCustodyRef('');setChecked(false);
    }catch(e){
-     setError(e instanceof Error?e.message:t('settEvidence.uncertain'));
+     setError(safeDealerDisplayError(e,t,'settEvidence.uncertain'));
    }finally{setBusy(false);}
  }
  async function submit(e:React.FormEvent){
@@ -83,7 +84,7 @@ export function SaasSettlementEvidencePanel({enabled,sessionScope}:{
      pending.current=command;setRevision(x=>x+1);
      await send(command);
    }catch(e){
-     setError(e instanceof Error?e.message:t('settEvidence.invalid'));
+     setError(safeDealerDisplayError(e,t,'settEvidence.invalid'));
      setBusy(false);
    }
  }
@@ -107,7 +108,7 @@ export function SaasSettlementEvidencePanel({enabled,sessionScope}:{
        <button type="button" className="od-secondary"
          disabled={busy||hasPending}
          onClick={()=>void loadEvidenceQueue().then(setPage).catch(e=>
-           setError(e instanceof Error?e.message:t('settEvidence.refreshError')))}>
+           setError(safeDealerDisplayError(e,t,'settEvidence.refreshError')))}>
          {t('settEvidence.refresh')}
        </button>
        {page?.items.map(item=><article className="od-contract" key={item.request_id}>
@@ -129,7 +130,7 @@ export function SaasSettlementEvidencePanel({enabled,sessionScope}:{
              const next=await loadEvidenceQueue(page.nextCursor??undefined);
              setPage(prev=>prev?{...next,items:[...prev.items,...next.items.filter(item=>
                !prev.items.some(old=>old.request_id===item.request_id))]}:next);
-           }catch(e){setError(e instanceof Error?e.message:t('settEvidence.pageError'));}
+           }catch(e){setError(safeDealerDisplayError(e,t,'settEvidence.pageError'));}
          })()}>
          {t('settEvidence.more')}
        </button>}

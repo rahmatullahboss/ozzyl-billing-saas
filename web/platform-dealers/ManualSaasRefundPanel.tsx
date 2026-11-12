@@ -1,6 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {minorToTaka} from './dealer-contract-draft.js';
 import {useLanguage} from '../i18n.js';
+import {safeDealerDisplayError} from './dealer-display-error.js';
 import {
   loadRefundCertificates,loadPostedRefunds,loadSaasNetReconciliation,
   postManualSaasRefund,type RefundCertificate,type PostedRefundPage,
@@ -37,7 +38,7 @@ export function ManualSaasRefundPanel({enabled,sessionScope}:{
     ]).then(([certs,refunds,reconciled])=>{
       if(live){setCertificates(certs.items);setHistory(refunds);setNet(reconciled);setReady(true);}
     }).catch(e=>{
-      if(live)setError(e instanceof Error?e.message:t('saasRefund.authError'));
+      if(live)setError(safeDealerDisplayError(e,t,'saasRefund.authError'));
     });
     return ()=>{live=false;};
   },[enabled,sessionScope]);
@@ -62,7 +63,7 @@ export function ManualSaasRefundPanel({enabled,sessionScope}:{
       setSuccess(t('saasRefund.saved'));
       await refresh();
     }catch(e){
-      setError(e instanceof Error?e.message:t('saasRefund.uncertain'));
+      setError(safeDealerDisplayError(e,t,'saasRefund.uncertain'));
     }finally{setBusy(false);}
   }
   function submit(e:React.FormEvent){

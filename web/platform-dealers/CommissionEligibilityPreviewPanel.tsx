@@ -8,6 +8,7 @@ import {
 } from './manual-allocation-admin-api.js';
 import {minorToTaka} from './dealer-contract-draft.js';
 import {useLanguage} from '../i18n.js';
+import {safeDealerDisplayError} from './dealer-display-error.js';
 import {loadNetCommissionReadiness,type NetCommissionReadinessPage}
   from './net-commission-readiness-api.js';
 
@@ -38,7 +39,7 @@ export function CommissionEligibilityPreviewPanel({enabled,sessionScope}:{
     void Promise.all([loadManualAllocationCandidates(),loadCommissionPreviews()])
       .then(([allocations,existing])=>{
         if(active){setSources(allocations.items);setPreviews(existing);setReady(true);}
-      }).catch(e=>{if(active)setError(e instanceof Error?e.message:t('commissionPreview.accessError'));});
+      }).catch(e=>{if(active)setError(safeDealerDisplayError(e,t,'commissionPreview.accessError'));});
     return ()=>{active=false;};
   },[enabled,sessionScope]);
   useEffect(()=>{
@@ -63,7 +64,7 @@ export function CommissionEligibilityPreviewPanel({enabled,sessionScope}:{
           !previous.items.some(old=>old.receiptId===row.receiptId))]
       }:result);
     }catch(e){
-      setError(e instanceof Error?e.message:t('commissionPreview.netError'));
+      setError(safeDealerDisplayError(e,t,'commissionPreview.netError'));
     }finally{setNetBusy(false);}
   }
   async function send(body:CommissionPreviewRequest){
@@ -75,7 +76,7 @@ export function CommissionEligibilityPreviewPanel({enabled,sessionScope}:{
       setSuccess(t('commissionPreview.success'));
       await refresh();
     }catch(e){
-      setError(e instanceof Error?e.message:t('commissionPreview.uncertain'));
+      setError(safeDealerDisplayError(e,t,'commissionPreview.uncertain'));
     }finally{setBusy(false);}
   }
   function submit(event:React.FormEvent){

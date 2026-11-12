@@ -1,6 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {minorToTaka} from './dealer-contract-draft.js';
 import {useLanguage} from '../i18n.js';
+import {safeDealerDisplayError} from './dealer-display-error.js';
 import {getRefundReviewSnapshot} from './saas-entitlement-review.js';
 import {
  loadEntitlementPrices,loadPostedEntitlements,activateEntitlement,
@@ -46,7 +47,7 @@ export function SaasEntitlementPanel({enabled,sessionScope}:{
          setReady(true);
        }
      }).catch(e=>{
-       if(active)setError(e instanceof Error?e.message:t('entitlement.authError'));
+       if(active)setError(safeDealerDisplayError(e,t,'entitlement.authError'));
      });
    return ()=>{active=false;};
  },[enabled,sessionScope]);
@@ -73,7 +74,7 @@ export function SaasEntitlementPanel({enabled,sessionScope}:{
        !previous.some(existing=>existing.id===item.id))]);
      setPriceCursor(next.hasNext?next.nextCursor:null);
    }catch(e){
-     setError(e instanceof Error?e.message:t('entitlement.morePricesError'));
+     setError(safeDealerDisplayError(e,t,'entitlement.morePricesError'));
    }finally{setPageBusy(null);}
  }
  async function loadMoreHistory(){
@@ -89,7 +90,7 @@ export function SaasEntitlementPanel({enabled,sessionScope}:{
      ]}:next);
      setHistoryCursor(next.hasNext?next.nextCursor:null);
    }catch(e){
-     setError(e instanceof Error?e.message:t('entitlement.moreHistoryError'));
+     setError(safeDealerDisplayError(e,t,'entitlement.moreHistoryError'));
    }finally{setPageBusy(null);}
  }
  async function reloadRefundReview(){
@@ -100,7 +101,7 @@ export function SaasEntitlementPanel({enabled,sessionScope}:{
      setHistory(next);
      setHistoryCursor(next.hasNext?next.nextCursor:null);
    }catch(e){
-     setError(e instanceof Error?e.message:t('entitlement.refundSourceError'));
+     setError(safeDealerDisplayError(e,t,'entitlement.refundSourceError'));
    }finally{setPageBusy(null);}
  }
  async function send(body:EntitlementCommand){
@@ -111,7 +112,7 @@ export function SaasEntitlementPanel({enabled,sessionScope}:{
      setSuccess(t('entitlement.saved'));
      await refresh();
    }catch(e){
-     setError(e instanceof Error?e.message:t('entitlement.uncertain'));
+     setError(safeDealerDisplayError(e,t,'entitlement.uncertain'));
    }finally{setBusy(false);}
  }
  function submit(e:React.FormEvent){

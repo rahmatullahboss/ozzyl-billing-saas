@@ -6,6 +6,7 @@ import {
 } from './manual-finance-admin-api.js';
 import {minorToTaka} from './dealer-contract-draft.js';
 import {useLanguage} from '../i18n.js';
+import {safeDealerDisplayError} from './dealer-display-error.js';
 
 type Pending={claimId:string;body:FinanceAttestationBody};
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -44,7 +45,7 @@ export function ManualFinanceAttestationPanel({enabled,sessionScope}:{
       }
       const [next,already]=await Promise.all([loadFinanceQueue(),loadFinanceAttestations()]);
       if(active){setEligible(true);setQueue(next);setHistory(already);}
-    }).catch(e=>{if(active)setError(e instanceof Error?e.message:t('financeAttest.permissionError'));})
+    }).catch(e=>{if(active)setError(safeDealerDisplayError(e,t,'financeAttest.permissionError'));})
       .finally(()=>{if(active)setLoading(false);});
     return ()=>{active=false;};
   },[enabled,sessionScope]);
@@ -67,7 +68,7 @@ export function ManualFinanceAttestationPanel({enabled,sessionScope}:{
     try{
       const hash=await fingerprintEvidence(file);
       if(rev===fileRevision.current)setStatementHash(hash);
-    }catch(e){if(rev===fileRevision.current)setError(e instanceof Error?e.message:t('financeAttest.fileError'));}
+    }catch(e){if(rev===fileRevision.current)setError(safeDealerDisplayError(e,t,'financeAttest.fileError'));}
     finally{if(rev===fileRevision.current)setBusy(false);}
   }
   async function send(original:Pending){
@@ -77,7 +78,7 @@ export function ManualFinanceAttestationPanel({enabled,sessionScope}:{
       pending.current=null;setVersion(v=>v+1);
       setSuccess(t('financeAttest.success'));
       await refresh();
-    }catch(e){setError(e instanceof Error?e.message:t('financeAttest.uncertain'));}
+    }catch(e){setError(safeDealerDisplayError(e,t,'financeAttest.uncertain'));}
     finally{setBusy(false);}
   }
   function submit(event:React.FormEvent){
@@ -133,7 +134,7 @@ export function ManualFinanceAttestationPanel({enabled,sessionScope}:{
           onClick={()=>void loadFinanceQueue(queue.nextCursor??undefined).then(next=>{
             setQueue(old=>old?{...old,items:[...old.items,...next.items],
               hasNext:next.hasNext,nextCursor:next.nextCursor}:next);
-          }).catch(e=>setError(e instanceof Error?e.message:t('financeAttest.queueError')))}>{t('financeAttest.more')}</button>}
+          }).catch(e=>setError(safeDealerDisplayError(e,t,'financeAttest.queueError')))}>{t('financeAttest.more')}</button>}
         <h4>{t('financeAttest.history')}</h4>
         {history?.items.map(x=><p key={x.id}>
           <strong>{x.settlement_reference}</strong> · ৳{minorToTaka(x.gross_received_minor)}
