@@ -1,4 +1,4 @@
-import {useState,type KeyboardEvent} from 'react';
+import {useRef,useState,type KeyboardEvent} from 'react';
 import type {PrintPaper} from '../../shared/print-profile-contract.js';
 import './hardware-self-test.css';
 import {useLanguage} from '../i18n.js';
@@ -7,19 +7,27 @@ import {useLanguage} from '../i18n.js';
 export function HardwareSelfTest({paper}:{paper:PrintPaper}){
   const {t,number}=useLanguage();
   const [input,setInput]=useState('');
-  const [counts,setCounts]=useState<number[]>([]);
+  const [scanCount,setScanCount]=useState(0);
+  const [lastLength,setLastLength]=useState<number|null>(null);
+  const [repeatCount,setRepeatCount]=useState(0);
+  // Only the immediately previous test input is kept in component memory.
+  // No scanner value is logged, persisted, sent to the server, or displayed.
+  const previousCode=useRef('');
   const [message,setMessage]=useState('');
   const [printerMessage,setPrinterMessage]=useState('');
 
   function scan(event:KeyboardEvent<HTMLInputElement>){
-    if(event.key!=='Enter')return;
+    if(event.key!=='Enter'&&event.key!=='Tab')return;
     event.preventDefault();
     const code=input.trim();
     if(!code){
       setMessage(t('device.noCode'));
       return;
     }
-    setCounts(prev=>[...prev.slice(-2),code.length]);
+    setScanCount(prev=>prev+1);
+    setLastLength(code.length);
+    if(previousCode.current===code)setRepeatCount(prev=>prev+1);
+    previousCode.current=code;
     setInput('');
     setMessage(t('device.received'));
   }
@@ -98,10 +106,11 @@ export function HardwareSelfTest({paper}:{paper:PrintPaper}){
           placeholder={t('device.placeholder')} value={input}
           onChange={event=>setInput(event.target.value)} onKeyDown={scan}/>
         <div className="pos-device-qa-actions">
-          <span role="status">{t('device.scanned')}: {number(counts.length)}</span>
-          <button type="button" className="secondary" onClick={()=>{setCounts([]);setInput('');setMessage('');}}>{t('device.clear')}</button>
+          <span role="status">{t('device.scanned')}: {number(scanCount)}</span>
+          <button type="button" className="secondary" onClick={()=>{setScanCount(0);setLastLength(null);setRepeatCount(0);previousCode.current='';setInput('');setMessage('');}}>{t('device.clear')}</button>
         </div>
-        {counts.length>0&&<small>{t('device.latest')}: {number(counts[counts.length-1])} {t('device.characters')}</small>}
+        {lastLength!==null&&<small>{t('device.latest')}: {number(lastLength)} {t('device.characters')}</small>}
+        <small role="status">{t('device.repeated')}: {number(repeatCount)}</small>
         {message&&<p className="pos-device-qa-status" role="status">{message}</p>}
       </div>
       <div className="pos-device-qa-part">
