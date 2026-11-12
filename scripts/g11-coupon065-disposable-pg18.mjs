@@ -509,7 +509,7 @@ try{
   },'g11_tracked_create_001');
   assert.equal(newTracked.statusCode,201,
     'tracked creation: '+newTracked.body.slice(0,500));
-  const trackedId=newTracked.json().invoiceId;
+  const trackedId=newTracked.json().order?.invoiceId;
   assert.ok(trackedId);
   const trackedLine=(await owner.query(
     'SELECT id FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2',
