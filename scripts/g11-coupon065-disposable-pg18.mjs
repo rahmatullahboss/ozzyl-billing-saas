@@ -188,23 +188,25 @@ try{
   await expectedReject(owner,'UPDATE g11_coupon_redemptions SET discount_minor=1 WHERE id=$1',
     [winning.receipt]);
   stage='VERIFIED_FULL_REFUND_RESTORE';
-  await owner.query("UPDATE invoices SET status='REFUNDED' WHERE id=$1",[winning.invoice]);
-  const refund=(await owner.query(`INSERT INTO refund_records
-    (shop_id,invoice_id,actor_user_id,original_cashier_user_id,
-     amount_minor,method,reason)
-    VALUES($1,$2,$3,$3,9000,'CASH','Synthetic full refund proof') RETURNING id`,
-    [shop,winning.invoice,user])).rows[0].id;
-  await scoped(writer,async tx=>{
+  const repository=await import('../src/g11-coupon-pg-repository.js');
+  const actor={shopId:shop,userId:user,role:'OWNER'};
+  const verified=await scoped(writer,async tx=>{
+    await tx.query("UPDATE invoices SET status='REFUNDED' WHERE shop_id=$1 AND id=$2",
+      [shop,winning.invoice]);
+    const refund=(await tx.query(`INSERT INTO refund_records
+      (shop_id,invoice_id,actor_user_id,original_cashier_user_id,
+       amount_minor,method,reason)
+      VALUES($1,$2,$3,$3,9000,'CASH','Synthetic full refund proof') RETURNING id`,
+      [shop,winning.invoice,user])).rows[0].id;
     await expectedReject(tx,`INSERT INTO g11_coupon_reversals
       (shop_id,redemption_id,invoice_id,reversal_event_id,reversal_type,credited_minor)
       VALUES($1,$2,$3,$4,'FULL_RETURN',1000)`,
       [shop,winning.receipt,winning.invoice,randomUUID()],'23514',true);
+    return repository.recordG11CouponReversalTx(tx,actor,{
+      redemptionId:winning.receipt,invoiceId:winning.invoice,
+      reversalEventId:refund,kind:'FULL_RETURN'
+    });
   });
-  const repository=await import('../src/g11-coupon-pg-repository.js');
-  const actor={shopId:shop,userId:user,role:'OWNER'};
-  const verified=await scoped(writer,tx=>repository.recordG11CouponReversalTx(tx,
-    actor,{redemptionId:winning.receipt,invoiceId:winning.invoice,
-      reversalEventId:refund,kind:'FULL_RETURN'}));
   assert.equal(verified.creditMinor,'1000');
   assert.equal(verified.plan?.restoredUsage,true);
   await expectedReject(owner,`UPDATE g11_coupon_reversals SET credited_minor=1
@@ -294,10 +296,14 @@ try{
   assert.equal(partial1.creditMinor,'333');
   assert.equal(partial1.plan?.restoredUsage,false);
   const part2=await makePartial(6000);
-  await owner.query("UPDATE invoices SET status='REFUNDED' WHERE id=$1",[tracked]);
-  const partial2=await scoped(writer,tx=>repository.recordG11CouponReversalTx(
-    tx,actor,{redemptionId:partClaim,invoiceId:tracked,
-      reversalEventId:part2,kind:'PARTIAL_RETURN'}));
+  const partial2=await scoped(writer,async tx=>{
+    await tx.query("UPDATE invoices SET status='REFUNDED' WHERE shop_id=$1 AND id=$2",
+      [shop,tracked]);
+    return repository.recordG11CouponReversalTx(tx,actor,{
+      redemptionId:partClaim,invoiceId:tracked,
+      reversalEventId:part2,kind:'PARTIAL_RETURN'
+    });
+  });
   assert.equal(partial2.creditMinor,'667');
   assert.equal(partial2.plan?.restoredUsage,true);
   const recoveredInvoice=await makeInvoice(customer,6);
