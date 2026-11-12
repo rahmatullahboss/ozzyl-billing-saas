@@ -72,6 +72,15 @@ try{
   const downloaded=await stat(local);
   assert.ok(downloaded.isFile()&&downloaded.size===size,
     'R2 download does not match independently recorded encrypted byte count');
+  // A separate network-isolated restore validates the actual daily backup
+  // restore checker, including the new 065 NOLOGIN placeholder role. This
+  // consumes the same encrypted R2 archive, but never touches live SQL.
+  const standaloneRestore=safeCommand(process.execPath,[
+    'scripts/pilot-restore-check.mjs',local
+  ],{cwd:process.cwd(),env:{...process.env,NODE_ENV:'test'},
+     timeout:120000,maxBuffer:1024*1024});
+  assert.ok(standaloneRestore.includes('RESTORE PASS'),
+    'independent daily backup checker failed on production archive');
   const env={...process.env,NODE_ENV:'test',
     BILLING_BACKUP_DIR:temporary,
     G11_COUPON065_PRODCOPY_QA:'YES',
@@ -115,6 +124,7 @@ try{
     authConsentDealerPrivilegesRetained:true,
     pairedEncryptedMediaBackupMarkerPresent:true,
     independentlyRestoredDBCopy:true,
+    independentDailyBackupRestoreWith065RolePlaceholderPass:true,
     independentlyRestoredMediaBytesInThisRun:false,
     historicalCouponUsageUat:false,
     signedReleaseWindowApproved:false,
