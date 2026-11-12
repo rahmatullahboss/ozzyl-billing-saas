@@ -393,6 +393,12 @@ try{
   }finally{await restoredDb.end().catch(()=>undefined);}
 
   stage='FASTIFY_HTTP_COUPON_BILL_REFUND_VOID';
+  // Earlier synthetic repository tests hand-insert invoice numbers 1..7.
+  // Align the QA-only canonical sequence before exercising the REAL route.
+  await owner.query(`INSERT INTO invoice_sequences(shop_id,last_number)
+    VALUES($1,7) ON CONFLICT(shop_id) DO UPDATE SET
+    last_number=GREATEST(invoice_sequences.last_number,EXCLUDED.last_number)`,
+    [shop]);
   process.env.G11_COUPON_LEDGER_PRESENT='true';
   process.env.G11_COUPON_POSTING_ENABLED='true';
   const sessionToken=randomBytes(32).toString('base64url');
