@@ -1,0 +1,99 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,mkdir,readFile,writeFile,rm} from 'node:fs/promises';
+import {join,resolve} from 'node:path';
+import {tmpdir} from 'node:os';
+import {
+  G11_COUPON_FILENAME,G11_COUPON_PINNED_SHA256,
+  expectedCouponLedger,auditCouponLedgerHistory,parseCouponLedgerProof
+} from '../scripts/g11-coupon065-ledger-proof.mjs';
+
+const root=resolve(import.meta.dirname,'..');
+const expected=await expectedCouponLedger(root);
+const baseline=expected.names.map(filename=>({
+  filename,checksum:expected.checksums.get(filename)
+}));
+const candidate={filename:G11_COUPON_FILENAME,checksum:G11_COUPON_PINNED_SHA256};
+const released={...expected,manifestCount:61,sourceCandidateRegistered:true};
+const check=rows=>auditCouponLedgerHistory(rows,expected);
+const installed=rows=>auditCouponLedgerHistory(rows,released);
+
+test('G11 exact 60 historical checksums and candidate source pin verified',()=>{
+  assert.equal(expected.canonicalCount,60);
+  assert.equal(expected.manifestCount,60);
+  assert.equal(expected.names.at(-1),'064_membership_row_lock_anchor.sql');
+  assert.equal(expected.candidateSha256,G11_COUPON_PINNED_SHA256);
+  assert.equal(expected.sourceCandidateRegistered,false);
+  assert.equal(new Set(expected.names.map(x=>x.slice(0,3))).size,60);
+});
+test('source-only 60 baseline PASS, 065 still HOLD before release',()=>{
+  const result=check(baseline);
+  assert.equal(result.status,'G11_065_EXACT_60_PREFIX_PREINSTALL');
+  assert.equal(result.candidateInstalled,false);
+  assert.equal(result.exactLedgerPass,true);
+  assert.equal(result.productionGo,false);
+});
+test('installed 61 includes exact 065 checksum and registered manifest',()=>{
+  const result=installed([...baseline,candidate]);
+  assert.equal(result.status,'G11_065_EXACT_LEDGER_INSTALLED');
+  assert.equal(result.canonicalHistoryLength,60);
+  assert.equal(result.recordedEntries,61);
+  assert.equal(result.productionGo,false);
+});
+test('filenames alone cannot certify stale historical SQL hash',()=>{
+  const rows=baseline.map((r,i)=>i===10?
+    {...r,checksum:'0'.repeat(64)}:r);
+  const result=installed([...rows,candidate]);
+  assert.equal(result.status,'G11_065_LEDGER_HOLD');
+  assert.ok(result.errors.includes('HISTORICAL_CHECKSUM_MISMATCH'));
+  assert.equal(result.allRecordedChecksumsMatch,false);
+});
+test('candidate 065 changed bytes fail even with all canonical migrations',()=>{
+  const result=installed([...baseline,
+    {...candidate,checksum:'f'.repeat(64)}]);
+  assert.equal(result.status,'G11_065_LEDGER_HOLD');
+  assert.ok(result.errors.includes('COUPON_065_CHECKSUM_MISMATCH'));
+});
+test('unknown namespace, missing 064, duplicate row and mixed 060 fail closed',()=>{
+  const unknown=installed([...baseline,{
+    filename:'065_other_agent_payments.sql',checksum:'a'.repeat(64)
+  }]);
+  assert.ok(unknown.errors.includes('UNKNOWN_MIGRATION'));
+  const absent=installed([...baseline.slice(0,-1),candidate]);
+  assert.ok(absent.errors.includes('COUPON_WITH_MISSING_PREVIOUS_MIGRATION'));
+  const duplicate=installed([...baseline,candidate,baseline[0]]);
+  assert.ok(duplicate.errors.includes('DUPLICATE_LEDGER_ROW'));
+  const conflict=installed([...baseline,{
+    filename:'060_g13_duplicate_settlement.sql',checksum:'a'.repeat(64)
+  },candidate]);
+  assert.ok(conflict.errors.includes('UNKNOWN_MIGRATION'));
+});
+test('candidate installed but unregistered and future manifest pending are HOLD',()=>{
+  assert.ok(check([...baseline,candidate]).errors.includes(
+    'CANDIDATE_INSTALLED_BUT_NOT_REGISTERED_IN_SOURCE_MANIFEST'));
+  assert.ok(installed(baseline).errors.includes(
+    'MANIFEST_065_PENDING_ON_PRODUCTION'));
+});
+test('strict read-only SQL ledger marker parser rejects malformed input',()=>{
+  const str='BEGIN\n60|0|0|false|false|false|false\n'+baseline.map(x=>
+    'G11_065_LEDGER|'+x.filename+'|'+x.checksum).join('\n')+'\nROLLBACK';
+  assert.deepEqual(parseCouponLedgerProof(str),baseline);
+  assert.throws(()=>parseCouponLedgerProof(
+    'G11_065_LEDGER|001_init.sql|0'.repeat(2)),/Invalid|match|field count/);
+  assert.throws(()=>parseCouponLedgerProof(
+    'G11_065_LEDGER|001_init.sql|'+baseline[0].checksum+'|EXTRA'),/field count/);
+});
+test('tampered source 065 is rejected before it can be compared to production',async()=>{
+  const temp=await mkdtemp(join(tmpdir(),'g11-065-pinned-source-test-'));
+  try{
+    await mkdir(join(temp,'src'));
+    await mkdir(join(temp,'sql'));
+    await writeFile(join(temp,'src/migration-manifest.ts'),
+      await readFile(join(root,'src/migration-manifest.ts')));
+    const real=await readFile(join(root,'sql',G11_COUPON_FILENAME));
+    await writeFile(join(temp,'sql',G11_COUPON_FILENAME),
+      Buffer.concat([real,Buffer.from('-- unauthorized change\n')]));
+    await assert.rejects(()=>expectedCouponLedger(temp),
+      /Candidate 065 SHA-256 changed/);
+  }finally{await rm(temp,{recursive:true,force:true});}
+});
