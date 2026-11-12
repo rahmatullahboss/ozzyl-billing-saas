@@ -17,6 +17,8 @@ import {
   verifyMigrationLedger,assertMigrationCommandResults
 } from './cp87-backup-evidence.mjs';
 
+if(process.env.G11_COUPON065_PRODCOPY_QA==='YES')
+  console.log('G11_065_STAGE:CHILD_START');
 if(process.env.BILLING_COMPOSE_PROJECT!=='ozzyl-billing')throw Error('Production backup project guard failed');
 const base=resolve(process.env.BILLING_BACKUP_DIR||'backups/production');
 const fileArg=process.argv[2];
@@ -33,6 +35,8 @@ if(ciphertext.subarray(0,8).toString('ascii')!=='OZZYLB1!'||ciphertext.length<42
 const decipher=createDecipheriv('aes-256-gcm',rawKey,ciphertext.subarray(8,20));
 decipher.setAuthTag(ciphertext.subarray(ciphertext.length-16));
 const dump=Buffer.concat([decipher.update(ciphertext.subarray(20,-16)),decipher.final()]);
+if(process.env.G11_COUPON065_PRODCOPY_QA==='YES')
+  console.log('G11_065_STAGE:ENCRYPTED_ARCHIVE_DECRYPTED');
 if(dump.length<700)throw Error('Too-small decrypted PostgreSQL dump');
 rawKey.fill(0);
 const candidateRoot=resolve(dirname(fileURLToPath(import.meta.url)),'..');
@@ -103,6 +107,8 @@ try{
     '-e','POSTGRES_USER=ozzyl_owner','-e','POSTGRES_PASSWORD='+pwOwner,
     'postgres:18'],undefined,undefined,35000);
   started=true;
+  if(process.env.G11_COUPON065_PRODCOPY_QA==='YES')
+    console.log('G11_065_STAGE:ISOLATED_DOCKER_STARTED');
   let ready=false;
   for(let i=0;i<60;i++){
     const a=spawnSync('docker',['exec',container,'psql','-U','ozzyl_owner','-d','ozzyl_billing',
@@ -123,6 +129,8 @@ try{
     '-c','CREATE ROLE ozzyl_cash_refund_executor NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE']);
   execute('docker',['exec','-i',container,'pg_restore','-U','ozzyl_owner','-d','ozzyl_billing',
     '--no-owner','--exit-on-error'],dump,undefined,90000);
+  if(process.env.G11_COUPON065_PRODCOPY_QA==='YES')
+    console.log('G11_065_STAGE:POSTGRES_ARCHIVE_RESTORED');
   client=new pg.Client({connectionString:qaEnv.DATABASE_OWNER_URL});
   await client.connect();
   async function fingerprint(){
