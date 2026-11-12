@@ -791,6 +791,46 @@ try{
   report.zeroPoishaPartialCouponReversalPass=true;
   report.terminalPennyCouponRestorePass=true;
 
+  stage='DEDICATED_COUPON_LOGIN_EXACT_ROLE_REVOCATION';
+  // This is an isolated PG18-only break-glass attack simulation.
+  // A login inheriting any third role, or allowed SET ROLE, must fail BEFORE
+  // reading/writing coupon evidence. A correct two-role login must recover.
+  process.env.G11_COUPON_POSTING_ENABLED='true';
+  process.env.G11_COUPON_MANAGEMENT_ENABLED='true';
+  const goodRoleList=await request('GET',couponsUrl);
+  assert.equal(goodRoleList.statusCode,200,'expected genuine coupon login accepted');
+  await owner.query('GRANT ozzyl_auth_control_writer TO '+writerRole+
+    ' WITH INHERIT TRUE, SET FALSE');
+  const extraRoleDenied=await request('GET',couponsUrl);
+  assert.equal(extraRoleDenied.statusCode,503,
+    'extra inherited privileged DB group must block coupon reader');
+  assert.equal(extraRoleDenied.json().code,'G11_COUPON_CHECKOUT_WRITER_NOT_READY');
+  await owner.query('REVOKE ozzyl_auth_control_writer FROM '+writerRole);
+  const roleRestored=await request('GET',couponsUrl);
+  assert.equal(roleRestored.statusCode,200,
+    'genuine exact-role credential must recover after revocation');
+  await owner.query('GRANT ozzyl_coupon_writer TO '+writerRole+
+    ' WITH INHERIT TRUE, SET TRUE');
+  const setRoleDenied=await request('GET',couponsUrl);
+  assert.equal(setRoleDenied.statusCode,503,
+    'SET ROLE=true must block coupon access');
+  await owner.query('GRANT ozzyl_coupon_writer TO '+writerRole+
+    ' WITH INHERIT TRUE, SET FALSE');
+  const noSetRoleRecovered=await request('GET',couponsUrl);
+  assert.equal(noSetRoleRecovered.statusCode,200);
+  await owner.query('GRANT ozzyl_app TO '+writerRole+
+    ' WITH INHERIT TRUE, SET FALSE, ADMIN TRUE');
+  const roleAdminDenied=await request('GET',couponsUrl);
+  assert.equal(roleAdminDenied.statusCode,503,'role ADMIN=true must be denied');
+  await owner.query('GRANT ozzyl_app TO '+writerRole+
+    ' WITH INHERIT TRUE, SET FALSE, ADMIN FALSE');
+  assert.equal((await request('GET',couponsUrl)).statusCode,200);
+  report.dedicatedTwoGroupStrictAclAndRecoveryPass=true;
+  report.couponRoleMisconfigurationReturns503=true;
+  // Preserve the existing global feature OFF contract at script completion.
+  process.env.G11_COUPON_POSTING_ENABLED='false';
+  process.env.G11_COUPON_MANAGEMENT_ENABLED='false';
+
   report.httpOrdinaryTrackedReturnUnchanged=true;
   report.httpLedgerFlagMisconfigurationPartialDenied=true;
 
