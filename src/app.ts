@@ -1420,7 +1420,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     const actor=await requireShop(request,shopId,true);
     requireActive(actor);
     const {reason}=voidInput.parse(request.body);
-    return scopedTx(shopId,async tx=>{
+    return g11CouponAwareInvoiceTx(shopId,billId,async tx=>{
       const inv=await tx.query('SELECT status,tracked_order FROM invoices WHERE shop_id=$1 AND id=$2 FOR UPDATE',[shopId,billId]);
       // Revalidate against current membership/subscription *after* waiting on
       // the invoice lock; FOR SHARE holds this authorization until commit.
@@ -1432,7 +1432,10 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       if(inv.rows[0].status!=='POSTED')bad('INVALID_INVOICE_STATUS','বিলের অবস্থা সঠিক নয়',409);
       await reverseInvoiceStock(tx,shopId,actor.id,billId);
       await tx.query("UPDATE invoices SET status='VOIDED',voided_at=now(),voided_by=$3,void_reason=$4 WHERE shop_id=$1 AND id=$2",[shopId,billId,actor.id,reason]);
-      await tx.query("INSERT INTO audit_events(shop_id,user_id,action,target_id,detail) VALUES($1,$2,'BILL_VOIDED',$3,$4)",[shopId,actor.id,billId,JSON.stringify({reason})]);
+      const event=await tx.query(
+        "INSERT INTO audit_events(shop_id,user_id,action,target_id,detail) VALUES($1,$2,'BILL_VOIDED',$3,$4) RETURNING id",
+        [shopId,actor.id,billId,JSON.stringify({reason})]);
+      await g11CompensateCouponInvoiceTx(tx,actor,billId,event.rows[0].id,'VOID');
       return {ok:true,alreadyVoided:false};
     });
   });
