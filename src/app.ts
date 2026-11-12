@@ -52,7 +52,7 @@ import {TaxConfirmationSchema} from './retail/tax-schema.js';
 import {calculateBillDiscount,DiscountError} from './bill-discount.js';
 import {scopedG11CouponCheckoutTx} from './g11-coupon-checkout-db.js';
 import {quoteG11CouponInCheckoutTx,recordG11CouponRedemptionTx} from './g11-coupon-pg-repository.js';
-import {g11CouponPostingEnabled,g11CouponAwareInvoiceTx,g11CompensateCouponInvoiceTx} from './g11-coupon-aware-financial-tx.js';
+import {g11CouponLedgerPresent,g11CouponPostingEnabled,g11CouponAwareInvoiceTx,g11CompensateCouponInvoiceTx} from './g11-coupon-aware-financial-tx.js';
 import {reportMinor} from './report-money.js';
 import {recordedFlowFromSnapshot} from './report-cashflow.js';
 import {financialEventsForExport} from './report-event-export.js';
@@ -217,6 +217,28 @@ async function loadBill(member: ShopActor, billId: string) {
     if (!invoice.rowCount) return null;
     const lines = await tx.query('SELECT description,quantity::text AS quantity,unit_price_minor,total_minor,unit_code FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2 ORDER BY line_no',[member.shopId,billId]);
     const payments = await tx.query('SELECT method, amount_minor FROM invoice_payments WHERE shop_id=$1 AND invoice_id=$2',[member.shopId,billId]);
+    // Same receipt snapshot, shop-scoped FORCE RLS: reveal only the coupon
+    // attached to THIS authorized invoice, never any other customer/offer.
+    // Before 065 exists, do not even touch the candidate tables.
+    const couponEvidence=g11CouponLedgerPresent()?await tx.query(`
+      SELECT o.code,r.discount_minor::text AS discount_minor,
+        r.recorded_at,COALESCE(SUM(v.credited_minor),0)::text AS credited_minor
+      FROM g11_coupon_redemptions r
+      JOIN g11_coupon_offers o ON o.shop_id=r.shop_id AND o.id=r.offer_id
+      LEFT JOIN g11_coupon_reversals v ON v.shop_id=r.shop_id
+        AND v.redemption_id=r.id
+      WHERE r.shop_id=$1 AND r.invoice_id=$2
+      GROUP BY o.code,r.discount_minor,r.recorded_at`,
+      [member.shopId,billId]):null;
+    const couponRow=couponEvidence?.rows[0]??null;
+    const coupon=couponRow?{
+      code:String(couponRow.code),
+      appliedMinor:reportMinor(couponRow.discount_minor),
+      creditedMinor:reportMinor(couponRow.credited_minor),
+      remainingMinor:reportMinor(
+        BigInt(couponRow.discount_minor)-BigInt(couponRow.credited_minor)),
+      recordedAt:couponRow.recorded_at
+    }:null;
     const taxSnapshot=taxQaActivationAvailable()?await readInvoiceTaxSnapshot(tx,member.shopId,billId):null;
     const branding=await tx.query('SELECT name,receipt_address,receipt_phone,receipt_footer,receipt_logo_data_url,default_paper,default_template,default_printer_type,paper_template_preferences,cashier_refunds_enabled FROM shops WHERE id=$1',[member.shopId]);
     // All immutable refund rows belong to the same receipt snapshot. Migration
@@ -256,6 +278,7 @@ async function loadBill(member: ShopActor, billId: string) {
       lines: lines.rows.map(x=>({description:x.description,quantity:x.quantity,unitCode:x.unit_code,unitPriceMinor:Number(x.unit_price_minor),lineTotalMinor:Number(x.total_minor)})),
       payments: payments.rows.map(x=>({method:x.method,amountMinor:Number(x.amount_minor)})),
       discountMinor:Number(invoice.rows[0].discount_minor),
+      coupon,
       discountMode:invoice.rows[0].discount_mode,
       discountRateBps:Number(invoice.rows[0].discount_rate_bps),
       refundAllowed:invoice.rows[0].status==='POSTED' && !invoice.rows[0].tracked_order && (member.role==='OWNER'||Boolean(profile?.cashier_refunds_enabled)),
