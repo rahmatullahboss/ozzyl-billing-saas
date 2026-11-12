@@ -417,6 +417,7 @@ try{
     [shop]);
   process.env.G11_COUPON_LEDGER_PRESENT='true';
   process.env.G11_COUPON_POSTING_ENABLED='true';
+  process.env.G11_COUPON_MANAGEMENT_ENABLED='true';
   const sessionToken=randomBytes(32).toString('base64url');
   await owner.query(`INSERT INTO sessions(token_hash,user_id,expires_at)
     VALUES($1,$2,now()+interval '1 day')`,
@@ -440,6 +441,74 @@ try{
       headers:{...headers,...(key?{'idempotency-key':key}:{})}});
     return reply;
   };
+  stage='OWNER_COUPON_MANAGEMENT_HTTP_AND_CASHIER_PREVIEW';
+  const couponsUrl='/api/shops/'+shop+'/g11/coupons';
+  const newRule={...rule,code:'G11OWNERAPI',campaignUseLimit:'3',
+    customerUseLimit:'2'};
+  const createdOffer=await request('POST',couponsUrl,newRule);
+  assert.equal(createdOffer.statusCode,201,
+    'owner coupon draft create: '+createdOffer.body.slice(0,450));
+  const ownerDraft=createdOffer.json().offer;
+  assert.equal(ownerDraft.active,false);
+  const foreignOwnerView=await request('GET',
+    '/api/shops/'+foreignShop+'/g11/coupons');
+  assert.equal(foreignOwnerView.statusCode,403,'other shop owner list denied');
+  const allOffers=await request('GET',couponsUrl);
+  assert.equal(allOffers.statusCode,200);
+  assert.equal(allOffers.json().available,true);
+  assert.ok(allOffers.json().offers.some(x=>x.code==='G11OWNERAPI'));
+  const ownerActivation=await request('POST',
+    couponsUrl+'/'+ownerDraft.id+'/activate',{});
+  assert.equal(ownerActivation.statusCode,200,
+    'owner activation: '+ownerActivation.body.slice(0,450));
+  assert.equal(ownerActivation.json().offer.active,true);
+  const draftQuote=await request('POST',couponsUrl+'/quote',{
+    customerId:customer,couponCode:'G11OWNERAPI',
+    lines:[{description:'Synthetic item',quantity:'1',unitPriceMinor:10000}]
+  });
+  assert.equal(draftQuote.statusCode,200,
+    'cashier quote: '+draftQuote.body.slice(0,450));
+  assert.equal(draftQuote.json().discountMinor,'1000');
+  assert.equal(draftQuote.json().subtotalMinor,10000);
+  assert.equal(draftQuote.json().notFinal,true);
+  const closeOffer=await request('POST',couponsUrl+'/'+ownerDraft.id+'/close',{});
+  assert.equal(closeOffer.statusCode,200);
+  const reopenOffer=await request('POST',
+    couponsUrl+'/'+ownerDraft.id+'/activate',{});
+  assert.equal(reopenOffer.statusCode,409,'closed coupon cannot reopen');
+  const cashierId=randomUUID();
+  const cashierToken=randomBytes(32).toString('base64url');
+  await owner.query(`INSERT INTO users(id,email,display_name,password_hash,email_verified_at)
+    VALUES($1,$2,'Coupon QA Cashier','synthetic',now())`,
+    [cashierId,'cashier-'+id+'@example.invalid']);
+  await owner.query(`INSERT INTO memberships(shop_id,user_id,role,active)
+    VALUES($1,$2,'CASHIER',true)`,[shop,cashierId]);
+  await owner.query(`INSERT INTO sessions(token_hash,user_id,expires_at)
+    VALUES($1,$2,now()+interval '1 day')`,
+    [createHash('sha256').update(cashierToken).digest('hex'),cashierId]);
+  const cashierHeaders={...headers,cookie:'ozzyl_session='+cashierToken};
+  const cashierDenied=await httpApp.inject({method:'POST',
+    url:couponsUrl,payload:newRule,headers:cashierHeaders});
+  assert.equal(cashierDenied.statusCode,403,'cashier cannot issue Owner offer');
+  const cashierList=await httpApp.inject({method:'GET',
+    url:couponsUrl,headers:cashierHeaders});
+  assert.equal(cashierList.statusCode,403,'cashier cannot see Owner offer list');
+  const cashierQuote=await httpApp.inject({method:'POST',
+    url:couponsUrl+'/quote',headers:cashierHeaders,payload:{
+      customerId:customer,couponCode:'G11HTTP',
+      lines:[{description:'Synthetic item',quantity:'1',unitPriceMinor:10000}]
+    }});
+  assert.equal(cashierQuote.statusCode,200,
+    'authorized cashier quote: '+cashierQuote.body.slice(0,450));
+  const missingId=await request('POST',couponsUrl+'/quote',{
+    customerId:foreignCustomer,couponCode:'G11HTTP',
+    lines:[{description:'Synthetic item',quantity:'1',unitPriceMinor:10000}]
+  });
+  assert.equal(missingId.statusCode,409,'cross-shop buyer quote denied');
+  report.ownerCouponCreateActivateListCloseHttpPass=true;
+  report.cashierOwnerMutationDenied=true;
+  report.cashierScopedQuotePass=true;
+
   const bill1=await request('POST',url,body,'g11_http_sale_once_001');
   assert.equal(bill1.statusCode,201,'coupon bill: '+bill1.body.slice(0,450));
   const invoiceA=bill1.json().id;
@@ -454,6 +523,11 @@ try{
   const firstReceipt=await owner.query(`SELECT count(*)::int AS n
     FROM g11_coupon_redemptions WHERE shop_id=$1 AND invoice_id=$2`,[shop,invoiceA]);
   assert.equal(firstReceipt.rows[0].n,1);
+  const activeReceipt=await request('GET',url+'/'+invoiceA+'/receipt');
+  assert.equal(activeReceipt.statusCode,200);
+  assert.equal(activeReceipt.json().coupon?.code,'G11HTTP');
+  assert.equal(activeReceipt.json().coupon?.appliedMinor,1000);
+  assert.equal(activeReceipt.json().coupon?.creditedMinor,0);
   const httpRefund=await request('POST',url+'/'+invoiceA+'/refund',
     {confirmed:true,reason:'Synthetic full refund coupon',method:'MANUAL_BANK',
       expectedAmountMinor:9000},randomUUID());
@@ -464,6 +538,11 @@ try{
     WHERE r.shop_id=$1 AND r.invoice_id=$2 AND v.credited_minor=1000`,
     [shop,invoiceA]);
   assert.equal(refunded.rows[0].n,1,'full refund must compensate coupon');
+  const refundedReceipt=await request('GET',url+'/'+invoiceA+'/receipt');
+  assert.equal(refundedReceipt.statusCode,200);
+  assert.equal(refundedReceipt.json().coupon?.creditedMinor,1000);
+  assert.equal(refundedReceipt.json().coupon?.remainingMinor,0);
+  report.receiptCouponReadbackAndRefundPass=true;
   const bill2=await request('POST',url,body,'g11_http_sale_again_002');
   assert.equal(bill2.statusCode,201,'post-refund coupon: '+bill2.body.slice(0,450));
   const invoiceB=bill2.json().id;
