@@ -52,7 +52,7 @@ export function ProviderAuthRiskReadinessPanel({enabled,sessionScope}:{
    finally{setBusy(false);}
  }
  return <section className="od-private od-manual-evidence"
-   aria-label="CP78 external provider authentication risk">
+   aria-label={t('providerRisk.aria')}>
    <h4>{t('providerRisk.title')}</h4>
    <p className="od-unavailable">{t('providerRisk.disclaimer')}</p>
    {!enabled&&<p role="status">{t('providerRisk.gate')}</p>}
