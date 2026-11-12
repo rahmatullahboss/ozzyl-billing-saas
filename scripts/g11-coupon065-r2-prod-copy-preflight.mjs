@@ -21,9 +21,14 @@ const archivePattern=/OFFSITE BACKUP PASS (ozzyl-billing-(\d{4}-\d{2}-\d{2}T\d{2
 function safeCommand(program,args,options={}){
   const r=spawnSync(program,args,{encoding:'utf8',timeout:110000,
     maxBuffer:3*1024*1024,...options});
-  if(r.status!==0||r.error)
+  if(r.status!==0||r.error){
+    // The child may print database/config details to stderr; NEVER pass them
+    // through. Keep only allowlisted stage labels from child stdout.
+    const phases=[...String(r.stdout??'').matchAll(/G11_065_STAGE:[A-Z_]+/g)]
+      .map(x=>x[0]).slice(-1);
     throw Error('G11_065_PREFLIGHT_COMMAND_FAILED:'+program+':'+
-      String(r.error?.code??r.status));
+      String(r.error?.code??r.status)+(phases.length?':'+phases[0]:''));
+  }
   return r.stdout.trim();
 }
 let temporary=null,output=null;
