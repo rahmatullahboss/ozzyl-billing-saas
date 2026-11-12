@@ -536,6 +536,30 @@ try{
     trackedDraft.id,trackedId,'1000'));
   assert.ok(trackedClaim);
   const trackedReturnUrl='/api/shops/'+shop+'/orders/'+trackedId+'/returns';
+  const firstPayload={
+    scope:'PARTIAL_ITEMS',confirmed:true,reason:'Synthetic 1 of 3 returned',
+    expectedCreditMinor:2666,expectedCreditBeforeMinor:0,
+    refundAmountMinor:2666,method:'MANUAL_BANK',
+    items:[{invoiceLineId:trackedLine,quantity:'1',receivedQuantity:'0',
+      restockable:false}]
+  };
+  // Simulate a badly configured release instance that temporarily thinks
+  // the ledger is absent. The deferred DB guard must reject return+money
+  // changes before COMMIT. The canonical event may then be safely retried.
+  process.env.G11_COUPON_LEDGER_PRESENT='false';
+  const misconfigured=await request('POST',trackedReturnUrl,
+    firstPayload,'g11_tracked_partial_misconfigured_000');
+  assert.equal(misconfigured.statusCode,422,
+    'coupon-backed partial return must fail closed if ledger flag is lost');
+  const untouched=await owner.query(`SELECT
+    (SELECT COUNT(*)::int FROM invoice_order_partial_returns
+      WHERE shop_id=$1 AND invoice_id=$2) AS returns,
+    (SELECT status FROM invoices WHERE shop_id=$1 AND id=$2) AS invoice_status`,
+    [shop,trackedId]);
+  assert.equal(untouched.rows[0].returns,0);
+  assert.equal(untouched.rows[0].invoice_status,'POSTED');
+  process.env.G11_COUPON_LEDGER_PRESENT='true';
+
   const firstPartial=await request('POST',trackedReturnUrl,{
     scope:'PARTIAL_ITEMS',confirmed:true,reason:'Synthetic 1 of 3 returned',
     expectedCreditMinor:2666,expectedCreditBeforeMinor:0,
@@ -581,6 +605,30 @@ try{
     [shop,trackedClaim]);
   assert.equal(claimTotal.rows[0].entries,2);
   assert.equal(claimTotal.rows[0].amount,'1000');
+  stage='TRACKED_NO_COUPON_RETURN_REGRESSION';
+  const ordinaryTracked=await request('POST','/api/shops/'+shop+'/orders',{
+    customer:{id:customer,name:'Coupon Buyer',phone:'+8801712345678'},
+    lines:[{description:'Ordinary unhanded tracked goods',
+      quantity:'2',unitPriceMinor:3000,requiresDelivery:true}],
+    handoverMethod:'PICKUP_LATER',expectedDeliveryOn:tomorrow,
+    initialPayments:[{amountMinor:6000,method:'MANUAL_BANK',receivedOn:today}]
+  },'g11_ordinary_tracked_create_001');
+  assert.equal(ordinaryTracked.statusCode,201,
+    'ordinary tracked create: '+ordinaryTracked.body.slice(0,450));
+  const ordinaryTrackedId=ordinaryTracked.json().order?.invoiceId;
+  assert.ok(ordinaryTrackedId);
+  const ordinaryTrackedRefund=await request('POST',
+    '/api/shops/'+shop+'/orders/'+ordinaryTrackedId+'/returns',{
+      scope:'FULL_UNDELIVERED',confirmed:true,
+      reason:'Ordinary untouched tracked return',
+      expectedCreditMinor:6000,refundAmountMinor:6000,method:'MANUAL_BANK'
+    },'g11_ordinary_tracked_return_001');
+  assert.equal(ordinaryTrackedRefund.statusCode,201,
+    'ordinary tracked refund: '+ordinaryTrackedRefund.body.slice(0,450));
+  assert.equal(ordinaryTrackedRefund.json().status,'REFUNDED');
+  report.httpOrdinaryTrackedReturnUnchanged=true;
+  report.httpLedgerFlagMisconfigurationPartialDenied=true;
+
   report.httpTrackedCouponPartialCredits=['333','667'];
   report.httpTrackedCouponFinalRefundAndReplayPass=true;
 
