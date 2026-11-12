@@ -86,6 +86,12 @@ BEGIN
     EXECUTE format('GRANT SELECT,INSERT ON TABLE %I TO ozzyl_coupon_writer',tbl);
   END LOOP;
 END $coupon_rls$;
+-- Generic POS needs shop-scoped *read-only* proof that a posted invoice
+-- used a coupon, so later void/refund operations can choose the dedicated
+-- coupon-capable PG connection. This is FORCE-RLS protected and never allows
+-- direct app-role redemption or reversal writes.
+GRANT SELECT ON g11_coupon_redemptions TO ozzyl_app;
+
 -- PostgreSQL SELECT FOR UPDATE needs UPDATE on at least one column.
 -- Only the independent NOLOGIN writer group receives this capability.
 GRANT UPDATE(active) ON g11_coupon_offers TO ozzyl_coupon_writer;
