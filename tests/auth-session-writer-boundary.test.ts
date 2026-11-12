@@ -26,4 +26,9 @@ test('auth writer must not reuse Dealer or physical cash refund SQL login',()=>{
   assert.equal(isIsolatedAuthSessionWriter(app,owner,writer,
     ['postgres://auth_login:different-secret@127.0.0.1:5555/ozzyl']),false);
   assert.equal(isIsolatedAuthSessionWriter(app,owner,writer,[writer]),false);
+  // Different LOGIN names with the same password are not independent writers.
+  assert.equal(isIsolatedAuthSessionWriter(app,owner,writer,
+    ['postgres://auth_control:writer-secret@127.0.0.1:5555/ozzyl']),false);
+  const control='postgres://auth_control:control-secret@127.0.0.1:5555/ozzyl';
+  assert.equal(isIsolatedAuthSessionWriter(app,owner,writer,[control]),true);
 });
