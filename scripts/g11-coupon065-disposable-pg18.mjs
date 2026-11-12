@@ -1,0 +1,231 @@
+/**
+ * G11-Coupon065 independent disposable PostgreSQL 18 acceptance.
+ * Run ONLY from an exact GitHub task SHA with G11_COUPON065_LOCAL_ONLY=YES.
+ * Uses a fresh Docker container/loopback port and synthetic shops/customers.
+ * Candidate 065 is intentionally NOT in the current production manifest.
+ */
+import assert from 'node:assert/strict';
+import {randomBytes,randomUUID} from 'node:crypto';
+import {spawnSync} from 'node:child_process';
+import {readFile} from 'node:fs/promises';
+import pg from 'pg';
+
+assert.equal(process.env.G11_COUPON065_LOCAL_ONLY,'YES');
+assert.ok(!process.env.CI&&!process.env.GITHUB_ACTIONS);
+assert.notEqual(process.env.NODE_ENV,'production');
+assert.match(process.env.G11_COUPON065_EXPECTED_SHA??'',/^[0-9a-f]{40}$/);
+function exec(bin,args,env=process.env,timeout=100000){
+  const x=spawnSync(bin,args,{encoding:'utf8',env,timeout,maxBuffer:3*1024*1024});
+  return {code:x.status,error:x.error?.code,stdout:x.stdout??'',stderr:x.stderr??''};
+}
+function required(bin,args,env=process.env){
+  const r=exec(bin,args,env,60000);
+  assert.equal(r.code,0,'LOCAL_COMMAND_FAILED: '+bin+' '+args[0]);
+  return r.stdout.trim();
+}
+assert.equal(required('git',['rev-parse','HEAD']),process.env.G11_COUPON065_EXPECTED_SHA);
+const id=randomBytes(6).toString('hex'),container='ozzyl-g11-coupon065-'+id;
+const ownerPass=randomBytes(20).toString('hex'),appPass=randomBytes(20).toString('hex');
+const writerPass=randomBytes(20).toString('hex'),writerRole='ozzyl_coupon_qa_'+id;
+const dbName='ozzyl_billing';
+let started=false,owner,app,writer,other,stage='START';
+const report={status:'G11_COUPON065_QA_HOLD',productionDatabaseMutated:false,
+  migrationAppliedToProduction:false,sourceSha:process.env.G11_COUPON065_EXPECTED_SHA};
+const expectedReject=async(client,sql,args=[],expected='23514')=>{
+  let code='';
+  try{await client.query(sql,args);}catch(e){code=e.code??'';}
+  assert.equal(code,expected,'unexpected SQL guard result');
+};
+try{
+  stage='DOCKER_CREATE';
+  required('docker',['run','-d','--rm','--pull=never','--name',container,
+    '--label','ozzyl.qa=g11_coupon065','--publish','127.0.0.1::5432',
+    '--tmpfs','/var/lib/postgresql:rw,size=1536m','-e','POSTGRES_USER=ozzyl_owner',
+    '-e','POSTGRES_DB='+dbName,'-e','POSTGRES_PASSWORD='+ownerPass,
+    'postgres:18-alpine']);
+  started=true;
+  const port=/127\.0\.0\.1:(\d+)/.exec(required('docker',['port',container,'5432/tcp']))?.[1];
+  assert.ok(port);
+  const base='127.0.0.1:'+port+'/'+dbName;
+  const ownerUrl='postgres://ozzyl_owner:'+ownerPass+'@'+base;
+  const appUrl='postgres://ozzyl_app:'+appPass+'@'+base;
+  const writerUrl='postgres://'+writerRole+':'+writerPass+'@'+base;
+  const env={...process.env,NODE_ENV:'test',DATABASE_OWNER_URL:ownerUrl,DATABASE_URL:appUrl,
+    DATABASE_APP_PASSWORD:appPass,AUTH_SESSION_DATABASE_URL:'',
+    AUTH_CONTROL_DATABASE_URL:'',CONSENT_WRITER_DATABASE_URL:'',
+    CASH_REFUND_DATABASE_URL:'',DEALER_PLATFORM_ENABLED:'false',DEALER_DATABASE_URL:''};
+  stage='PG18_STARTUP';
+  for(let i=0;i<80;i++){
+    try{owner=new pg.Client({connectionString:ownerUrl,connectionTimeoutMillis:1300});
+      await owner.connect();break;}
+    catch{await owner?.end().catch(()=>undefined);owner=null;
+      await new Promise(r=>setTimeout(r,150));}
+  }
+  assert.ok(owner,'local PG18 unavailable');
+  assert.ok(Number((await owner.query('SHOW server_version_num')).rows[0].server_version_num)>=180000);
+  stage='MIGRATE_CURRENT_60';
+  const extract=r=>r.stdout.split('\n').map(x=>{try{return JSON.parse(x);}catch{return null;}})
+    .find(x=>x?.status==='MIGRATION_PASS');
+  const first=exec(process.execPath,['--import','tsx','src/migrate.ts'],env);
+  assert.equal(first.code,0,'current 60 migration apply');
+  assert.equal(extract(first)?.ledgerEntries,60);
+  const replay=exec(process.execPath,['--import','tsx','src/migrate.ts'],env);
+  assert.equal(replay.code,0,'current 60 migration replay');
+  assert.equal(extract(replay)?.applied,0);
+  assert.equal(extract(replay)?.skipped,60);
+  stage='APPLY_CANDIDATE_065';
+  const sql=await readFile(new URL('../sql/065_g11_coupon_financial_ledger.sql',import.meta.url),'utf8');
+  await owner.query('BEGIN');
+  try{await owner.query(sql);await owner.query('COMMIT');}
+  catch(e){await owner.query('ROLLBACK');throw e;}
+  const permissions=await owner.query(`SELECT
+    (SELECT count(*) FROM pg_class c WHERE c.relname LIKE 'g11_coupon_%' AND
+       c.relkind='r' AND c.relrowsecurity AND c.relforcerowsecurity)::int AS forced,
+    has_any_column_privilege('ozzyl_app','g11_coupon_offers','INSERT') AS app_offers,
+    has_any_column_privilege('ozzyl_app','g11_coupon_redemptions','INSERT') AS app_claims,
+    has_any_column_privilege('ozzyl_app','g11_coupon_reversals','INSERT') AS app_reversals,
+    pg_has_role('ozzyl_app','ozzyl_coupon_writer','MEMBER') AS app_member,
+    has_any_column_privilege('ozzyl_coupon_writer','g11_coupon_redemptions','INSERT') AS writer_claims`);
+  assert.deepEqual(Object.values(permissions.rows[0]),[3,false,false,false,false,true]);
+  stage='SYNTHETIC_SHOPS';
+  const user=randomUUID(),secondOwner=randomUUID(),shop=randomUUID(),foreignShop=randomUUID(),
+    customer=randomUUID(),otherCustomer=randomUUID(),foreignCustomer=randomUUID();
+  await owner.query(`INSERT INTO users(id,email,display_name,password_hash,email_verified_at)
+    VALUES($1,$2,'Coupon QA Owner','synthetic',now()),($3,$4,'Foreign QA Owner','synthetic',now())`,
+    [user,'coupon-'+id+'@example.invalid',secondOwner,'foreign-'+id+'@example.invalid']);
+  await owner.query(`INSERT INTO shops(id,slug,name,owner_user_id,active_until)
+    VALUES($1,$2,'Coupon Shop',$3,now()+interval '90 days'),
+          ($4,$5,'Foreign Shop',$6,now()+interval '90 days')`,
+    [shop,'coupon-'+id,user,foreignShop,'foreign-'+id,secondOwner]);
+  await owner.query(`INSERT INTO memberships(shop_id,user_id,role,active)
+    VALUES($1,$2,'OWNER',true),($3,$4,'OWNER',true)`,
+    [shop,user,foreignShop,secondOwner]);
+  await owner.query(`INSERT INTO customers(id,shop_id,name,phone,active)
+    VALUES($1,$2,'Coupon Buyer','01712345678',true),
+          ($3,$2,'Second Buyer','01712345679',true),
+          ($4,$5,'Foreign Buyer','01712345680',true)`,
+    [customer,shop,otherCustomer,foreignCustomer,foreignShop]);
+  await owner.query('CREATE ROLE '+writerRole+
+    " LOGIN INHERIT PASSWORD '"+writerPass+
+    "' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS");
+  await owner.query('GRANT ozzyl_app TO '+writerRole+' WITH INHERIT TRUE, SET FALSE');
+  await owner.query('GRANT ozzyl_coupon_writer TO '+writerRole+' WITH INHERIT TRUE, SET FALSE');
+  app=new pg.Client({connectionString:appUrl});
+  writer=new pg.Client({connectionString:writerUrl});
+  other=new pg.Client({connectionString:writerUrl});
+  await app.connect();await writer.connect();await other.connect();
+  const owned=(await owner.query(`SELECT rolcanlogin,rolsuper,rolbypassrls FROM pg_roles
+    WHERE rolname='ozzyl_coupon_writer'`)).rows[0];
+  assert.deepEqual(Object.values(owned),[false,false,false]);
+  stage='GENERIC_APP_FORGERY';
+  await expectedReject(app,`INSERT INTO g11_coupon_offers(shop_id,code,created_by,active,
+    discount_mode,discount_value,starts_at,ends_at,campaign_use_limit,customer_use_limit)
+    VALUES($1,'FORGED_COUPON',$2,true,'FIXED_MINOR',1000,now(),now()+interval '10 days',1,1)`,
+    [shop,user],'42501');
+
+  const offerResult=await owner.query(`INSERT INTO g11_coupon_offers
+    (shop_id,code,created_by,active,discount_mode,discount_value,
+     starts_at,ends_at,campaign_use_limit,customer_use_limit)
+    VALUES($1,'G11QAONE',$2,true,'FIXED_MINOR',1000,
+      now()-interval '1 day',now()+interval '10 days',1,1)
+    RETURNING id`,[shop,user]);
+  const offerId=offerResult.rows[0].id;
+  const foreignOffer=(await owner.query(`INSERT INTO g11_coupon_offers
+    (shop_id,code,created_by,active,discount_mode,discount_value,
+     starts_at,ends_at,campaign_use_limit,customer_use_limit)
+    VALUES($1,'G11FOREIGN',$2,true,'FIXED_MINOR',1000,
+      now()-interval '1 day',now()+interval '10 days',1,1)
+    RETURNING id`,[foreignShop,secondOwner])).rows[0].id;
+  const makeInvoice=async(customerId,invoiceNo)=>{
+    const r=await owner.query(`INSERT INTO invoices
+      (shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,customer_id,
+       discount_minor,discount_mode,discount_rate_bps)
+      VALUES($1,$2,$3,9000,9000,$4,1000,'FIXED',0) RETURNING id`,
+      [shop,invoiceNo,user,customerId]);
+    return r.rows[0].id;
+  };
+  const invoice1=await makeInvoice(customer,1),invoice2=await makeInvoice(otherCustomer,2);
+  const insert=`INSERT INTO g11_coupon_redemptions
+      (shop_id,offer_id,customer_id,invoice_id,actor_user_id,idem_key,
+       request_fingerprint,discount_minor)
+      VALUES($1,$2,$3,$4,$5,$6,$7,1000) RETURNING id`;
+  const scoped=async(db,work)=>{
+    await db.query('BEGIN');
+    await db.query("SELECT set_config('app.shop_id',$1,true)",[shop]);
+    try{const v=await work(db);await db.query('COMMIT');return v;}
+    catch(e){await db.query('ROLLBACK');throw e;}
+  };
+  stage='ONE_USE_CONCURRENT_RACE';
+  const claim=(db,invoice,who,key)=>scoped(db,tx=>tx.query(insert,
+    [shop,offerId,who,invoice,user,key,'c'.repeat(64)]));
+  const claims=await Promise.allSettled([
+    claim(writer,invoice1,customer,'g11_qa_claim_one_a'),
+    claim(other,invoice2,otherCustomer,'g11_qa_claim_two_b')
+  ]);
+  assert.equal(claims.filter(x=>x.status==='fulfilled').length,1);
+  assert.equal(claims.filter(x=>x.status==='rejected').length,1);
+  assert.equal(claims.find(x=>x.status==='rejected')?.reason?.code,'23514');
+  const winning=claims[0].status==='fulfilled'
+    ?{invoice:invoice1,who:customer,receipt:claims[0].value.rows[0].id}
+    :{invoice:invoice2,who:otherCustomer,receipt:claims[1].value.rows[0].id};
+  assert.equal(Number((await owner.query('SELECT count(*)::int AS n FROM g11_coupon_redemptions')).rows[0].n),1);
+  stage='FORCE_RLS_AND_IMMUTABILITY';
+  await scoped(writer,async tx=>{
+    assert.equal((await tx.query('SELECT id FROM g11_coupon_offers WHERE id=$1',[foreignOffer])).rowCount,0);
+    await expectedReject(tx,`INSERT INTO g11_coupon_redemptions
+      (shop_id,offer_id,customer_id,invoice_id,actor_user_id,idem_key,request_fingerprint,discount_minor)
+      VALUES($1,$2,$3,$4,$5,$6,$7,1000)`,
+      [foreignShop,foreignOffer,foreignCustomer,winning.invoice,user,
+       'g11_qa_foreign_claim','a'.repeat(64)],'23503');
+    await expectedReject(tx,'DELETE FROM g11_coupon_redemptions WHERE id=$1',[winning.receipt],'42501');
+  }).catch(e=>{if(e?.code==='25P02')throw Error('PG_TRANSACTION_ABORTED_ON_NEGATIVE_PROBE');throw e});
+  // The previous intentional errors are checked outside a fresh transaction to
+  // avoid PG aborted-transaction state leaking to the remaining assertions.
+  await expectedReject(owner,'UPDATE g11_coupon_redemptions SET discount_minor=1 WHERE id=$1',
+    [winning.receipt]);
+  stage='VERIFIED_FULL_REFUND_RESTORE';
+  await owner.query("UPDATE invoices SET status='REFUNDED' WHERE id=$1",[winning.invoice]);
+  const refund=(await owner.query(`INSERT INTO refund_records
+    (shop_id,invoice_id,actor_user_id,original_cashier_user_id,
+     amount_minor,method,reason)
+    VALUES($1,$2,$3,$3,9000,'CASH','Synthetic full refund proof') RETURNING id`,
+    [shop,winning.invoice,user])).rows[0].id;
+  await scoped(writer,async tx=>{
+    await expectedReject(tx,`INSERT INTO g11_coupon_reversals
+      (shop_id,redemption_id,invoice_id,reversal_event_id,reversal_type,credited_minor)
+      VALUES($1,$2,$3,$4,'FULL_RETURN',1000)`,
+      [shop,winning.receipt,winning.invoice,randomUUID()],'23514');
+  });
+  await scoped(writer,tx=>tx.query(`INSERT INTO g11_coupon_reversals
+    (shop_id,redemption_id,invoice_id,reversal_event_id,reversal_type,credited_minor)
+    VALUES($1,$2,$3,$4,'FULL_RETURN',1000)`,
+    [shop,winning.receipt,winning.invoice,refund]));
+  await expectedReject(owner,`UPDATE g11_coupon_reversals SET credited_minor=1
+    WHERE redemption_id=$1`,[winning.receipt]);
+  const next=await makeInvoice(winning.who,3);
+  const again=await claim(writer,next,winning.who,'g11_qa_restored_one');
+  assert.equal(again.rowCount,1,'full refund frees exactly one coupon use');
+  await expectedReject(owner,`UPDATE g11_coupon_offers SET discount_value=5
+    WHERE id=$1`,[offerId]);
+  report.status='G11_COUPON065_PG18_PASS';
+  Object.assign(report,{canonicalApplied:60,canonicalReplay:60,
+    candidateAppliedToDisposableDb:true,forcedRlsTables:3,
+    appForgeDenied:true,writerOnly:true,crossShopDenied:true,
+    appendOnlyReceipts:true,concurrentOneUseSerialized:true,
+    forgedRefundEvidenceRejected:true,verifiedRefundRestoredUsage:true,
+    newRedemptionsAfterRefund:1});
+}catch(error){
+  report.stage=stage;
+  report.failureCode=error?.code??null;
+  report.error=String(error?.message??error).slice(0,350);
+  process.exitCode=1;
+}finally{
+  for(const client of [other,writer,app,owner])
+    await client?.end().catch(()=>undefined);
+  if(started){
+    const result=exec('docker',['rm','-f',container],process.env,15000);
+    report.disposableDockerRemoved=result.code===0;
+    if(result.code!==0)process.exitCode=1;
+  }
+  console.log(JSON.stringify(report));
+}
