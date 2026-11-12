@@ -156,6 +156,8 @@ try{
   }
   const mediaBefore=await mediaReferenceDigest();
   const before=await fingerprint();
+  if(process.env.G11_COUPON065_PRODCOPY_QA==='YES')
+    console.log('G11_065_STAGE:RESTORED_BASELINE_READY');
   const migrationRuns=[];
   for(let n=0;n<2;n++){
     const raw=execute('npx',['tsx','src/migrate.ts'],undefined,qaEnv,90000);
@@ -163,6 +165,8 @@ try{
     try{migrationRuns.push(JSON.parse(last));}
     catch{throw Error('CP88 restored migration emitted no canonical JSON receipt');}
   }
+  if(process.env.G11_COUPON065_PRODCOPY_QA==='YES')
+    console.log('G11_065_STAGE:CANONICAL_MIGRATIONS_REPLAYED');
   const migrationReplay=assertMigrationCommandResults(
     migrationRuns,candidateFiles.length);
   const ledger=(await client.query(
@@ -320,6 +324,8 @@ try{
   // Validate full money/stock handover invariants on a single read-only
   // snapshot of the actual restored dataset, before synthetic RLS probes.
   const financeIntegrity=await verifyRestoredFinanceIntegrity(client);
+  if(process.env.G11_COUPON065_PRODCOPY_QA==='YES')
+    console.log('G11_065_STAGE:FINANCIAL_BASELINE_VERIFIED');
   // Synthetic second tenant exists only inside this disposable restored DB.
   // Original fingerprints were already compared, and the container is destroyed.
   const evidence=await client.query('SELECT shop_id,cashier_user_id,id FROM invoices LIMIT 1');
@@ -396,6 +402,7 @@ try{
   // Keep canonical migration history at 60; do not register candidate 065.
   let coupon065RestoredCopy=null;
   if(process.env.G11_COUPON065_PRODCOPY_QA==='YES'){
+    console.log('G11_065_STAGE:COUPON_CANDIDATE_START');
     if(process.env.G11_COUPON065_EXPECTED_SHA!==execute('git',['rev-parse','HEAD']))
       throw Error('Coupon065 restored-copy source SHA mismatch');
     if(candidateFiles.length!==60||candidateFiles.at(-1)!=='064_membership_row_lock_anchor.sql')
@@ -456,6 +463,7 @@ try{
     const afterLedger=await client.query('SELECT count(*)::int AS n FROM schema_migrations');
     if(afterLedger.rows[0].n!==60)
       throw Error('Coupon065 rehearsal accidentally registered migration history');
+    console.log('G11_065_STAGE:COUPON_CANDIDATE_VERIFIED');
     coupon065RestoredCopy={
       appliedOnlyInDisposableRestore:true,sourceSha:process.env.G11_COUPON065_EXPECTED_SHA,
       candidateSha256:candidateHash,originalFinancialFingerprintsPreserved:true,
