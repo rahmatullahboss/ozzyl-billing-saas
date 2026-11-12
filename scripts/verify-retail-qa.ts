@@ -54,7 +54,7 @@ async function main(){
     process.stdout.write('LOCAL QA disposable database '+name+' created (owner/app role only until migration)\n');
     // Focused product/UX browser smoke uses dedicated catalog DB assertions.
     // General and tracked release modes still run the complete backend suite.
-    const focusedUiQa=['product','ux','barcode','i18n','browser','ble','scan'].includes(process.env.OZZYL_RETAIL_BROWSER_QA??'');
+    const focusedUiQa=['product','ux','barcode','i18n','browser','ble','scan','quick-save'].includes(process.env.OZZYL_RETAIL_BROWSER_QA??'');
     if(process.env.OZZYL_RETAIL_BROWSER_QA==='browser')
       process.stdout.write('FOCUSED BROWSER QA: complete native tests must be certified separately; running catalog/restore checks only\n');
     // Optional complete native QA sharding: exactly six disjoint test-file subsets,
@@ -77,7 +77,7 @@ async function main(){
       ['npx','tsx','scripts/verify-retail-restore.ts']
     ] : focusedUiQa ? [
       ['npm','run','db:migrate'],['npm','run','db:migrate'],
-      ['npx','tsx','--test','tests/retail-catalog.test.ts'],
+      ['npx','tsx','--test',...(process.env.OZZYL_RETAIL_BROWSER_QA==='quick-save'?['tests/quick-sale-catalog-api.test.ts']:['tests/retail-catalog.test.ts'])],
       ['npx','tsx','scripts/verify-retail-restore.ts']
     ] : [['npm','run','db:migrate'],['npm','run','db:migrate'],['npm','run','test:serial'],['npx','tsx','scripts/verify-retail-restore.ts']];
     for(const [index,command] of commands.entries()){

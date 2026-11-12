@@ -76,7 +76,9 @@ const billInput = z.object({
     description: z.string().trim().min(1).max(200),
     quantity: z.string(),
     unitPriceMinor: z.number().int().nonnegative().safe().max(10_000_000_000),
-    productId: z.string().uuid().optional()
+    productId: z.string().uuid().optional(),
+    // Owner opt-in: atomically remember a free-text sale as an untracked catalog item.
+    saveToCatalog: z.boolean().optional()
   })).min(1).max(50),
   payments: z.array(z.object({
     method: z.enum(['CASH','MANUAL_MOBILE','MANUAL_BANK']),
@@ -1156,6 +1158,11 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     const actor=await requireShop(request,shopId);
     requireActive(actor);
     const body=billInput.parse(request.body);
+    const saveRequested=body.lines.some(line=>line.saveToCatalog===true);
+    if(saveRequested&&actor.role!=='OWNER')
+      bad('CATALOG_SAVE_OWNER_ONLY','শুধু দোকানের মালিক বিলের সঙ্গে নতুন পণ্য সেভ করতে পারবেন',403);
+    if(body.lines.some(line=>line.saveToCatalog&&(line.productId||line.description.length>160)))
+      bad('INVALID_CATALOG_SAVE','সেভ করতে ১৬০ অক্ষরের মধ্যে নতুন পণ্যের নাম দিন',422);
     const computed=calculateLines(body.lines as BillLine[]);
     const discount=calculateBillDiscount(computed.totalMinor,body.discount);
     if(body.couponCode){
@@ -1168,14 +1175,16 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     const key=request.headers['idempotency-key'];
     if (typeof key!=='string' || !/^[A-Za-z0-9_-]{16,100}$/.test(key)) bad('IDEMPOTENCY_REQUIRED','বিলের নিরাপদ রিকোয়েস্ট আইডি নেই',422);
     const action='post_bill_'+actor.id;
-    const hash=createHash('sha256').update(JSON.stringify({lines:computed.lines.map((line,i)=>({...line,productId:body.lines[i].productId??null})),payments:body.payments,discount:body.discount??null,taxConfirmation:body.taxConfirmation,customer:body.customer,
+    const hash=createHash('sha256').update(JSON.stringify({lines:computed.lines.map((line,i)=>({...line,productId:body.lines[i].productId??null,saveToCatalog:body.lines[i].saveToCatalog===true})),payments:body.payments,discount:body.discount??null,taxConfirmation:body.taxConfirmation,customer:body.customer,
       ...(body.couponCode?{couponCode:body.couponCode}:{})})).digest('hex');
     const couponPostingTx=body.couponCode?scopedG11CouponCheckoutTx:scopedTx;
     const result=await couponPostingTx(shopId,async tx=>{
       // Revalidate membership and subscription while holding shop row lock.
       const lock=await tx.query('SELECT active_until,subscription_mode,subscription_disabled_at,walk_in_full_paid_enabled FROM shops WHERE id=$1 FOR SHARE',[shopId]);
-      const member=await tx.query('SELECT active FROM memberships WHERE shop_id=$1 AND user_id=$2 AND invite_revoked_at IS NULL',[shopId,actor.id]);
+      const member=await tx.query('SELECT active,role FROM memberships WHERE shop_id=$1 AND user_id=$2 AND invite_revoked_at IS NULL FOR SHARE',[shopId,actor.id]);
       if (!member.rowCount || !member.rows[0].active) bad('FORBIDDEN','অনুমতি বাতিল হয়েছে',403);
+      if(saveRequested&&member.rows[0].role!=='OWNER')
+        bad('CATALOG_SAVE_OWNER_ONLY','বিলের সঙ্গে পণ্য সেভ করার মালিকের অনুমতি বাতিল হয়েছে',403);
       if (!lock.rowCount || lock.rows[0].subscription_disabled_at ||
         (lock.rows[0].subscription_mode!=='ONGOING'&&lock.rows[0].active_until<=new Date()))
         bad('SUBSCRIPTION_EXPIRED','মেয়াদ শেষ হয়েছে',403);
@@ -1231,6 +1240,28 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
         stockLines.push({invoiceLineId:saved.rows[0].id,productId:body.lines[i].productId,description:line.description,quantity:line.quantity});
       }
       await applyReservationAwareImmediateSale(tx,shopId,actor.id,stockLines);
+      // Catalog inserts share the posted invoice transaction: either both commit or neither.
+      // An unlisted item never deducts stock; newly remembered products start untracked at zero.
+      // Concurrent same-name saves use the existing unique (shop_id,lower(name)) index.
+      let catalogSavedCount=0;
+      for(const [i,line] of computed.lines.entries()){
+        if(!body.lines[i].saveToCatalog)continue;
+        const inserted=await tx.query<{id:string}>(
+          'INSERT INTO catalog_products(shop_id,name,unit_price_minor,active,track_stock,stock_on_hand) VALUES($1,$2,$3,true,false,0) ON CONFLICT DO NOTHING RETURNING id',
+          [shopId,line.description,line.unitPriceMinor]
+        );
+        if(!inserted.rowCount){
+          const prior=await tx.query('SELECT id,active FROM catalog_products WHERE shop_id=$1 AND lower(name)=lower($2)',[shopId,line.description]);
+          if(!prior.rowCount||!prior.rows[0].active)
+            bad('CATALOG_SAVE_CONFLICT','পণ্যটি বন্ধ বা অন্যভাবে সংরক্ষিত; সেভ অপশন বাদ দিয়ে বিল করুন',409);
+          continue; // Reuse the existing active catalog item; never overwrite its selling price.
+        }
+        catalogSavedCount++;
+        await tx.query(
+          "INSERT INTO audit_events(shop_id,user_id,action,target_id,detail) VALUES($1,$2,'BILL_CATALOG_PRODUCT_SAVED',$3,$4::jsonb)",
+          [shopId,actor.id,inserted.rows[0].id,JSON.stringify({invoiceId:billId,lineNo:i+1})]
+        );
+      }
       if(taxQuote.enabled)await persistInvoiceTaxSnapshot(tx,shopId,billId,taxQuote);
       for (const payment of body.payments) {
         const saved=await tx.query(
@@ -1248,7 +1279,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
           shopId,customerId:customer.id,code:body.couponCode,idempotencyKey:key as string
         },couponClaim.offerId,billId,couponClaim.discountMinor);
       }
-      const output={id:billId,number:String(no).padStart(6,'0'),status:'POSTED',totalMinor:taxQuote.totalMinor,paidMinor:taxQuote.totalMinor,issuedAt:inv.rows[0].created_at};
+      const output={id:billId,number:String(no).padStart(6,'0'),status:'POSTED',totalMinor:taxQuote.totalMinor,paidMinor:taxQuote.totalMinor,issuedAt:inv.rows[0].created_at,catalogSavedCount};
       await tx.query('UPDATE idempotency_keys SET response_json=$1 WHERE shop_id=$2 AND action=$3 AND idem_key=$4',[JSON.stringify(output),shopId,action,key]);
       return output;
     });

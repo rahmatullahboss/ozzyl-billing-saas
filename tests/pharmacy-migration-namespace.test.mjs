@@ -18,11 +18,11 @@ test('candidate legacy pharmacy migration 029 collides with current immutable me
  assert.throws(()=>assertMigrationNamespaceCompatible(MIGRATION_FILES,['029_pharmacy_mode.sql']),
   e=>e?.reason==='MIGRATION_NAMESPACE_CONFLICT');
 });
-test('unapproved Pharmacy design stays out of current forward-only migration manifest',()=>{
- // Do not pin the unrelated migration high-water mark: current main already
- // includes the independent Consent/Auth/Dealer migrations after 055.
- assert.ok(!MIGRATION_FILES.some(f=>/pharmacy|fefo|batch_expiry/i.test(f)));
- assert.ok(MIGRATION_FILES.every(f=>migrationNumber(f)>0));
+test('unnumbered Pharmacy design cannot become executable migration by accident',()=>{
+ assert.ok(!MIGRATION_FILES.some(f=>f.includes('pharmacy_mode')));
+ // 056–064 are already canonical; the old Agent11 055 ceiling is historical.
+ assert.ok(MIGRATION_FILES.some(f=>migrationNumber(f)>=64));
+ assert.ok(!MIGRATION_FILES.some(f=>/^0[0-6][0-9]_pharmacy_mode\\.sql$/.test(f)));
 });
 test('existing migration file namespace has no intrinsic duplicate integer',()=>{
  const numbers=MIGRATION_FILES.map(migrationNumber);

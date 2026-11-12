@@ -1,0 +1,1 @@
+.pos-catalog-save-choice{display:flex;align-items:center;gap:6px;font-size:11px;line-height:1.3;cursor:pointer;color:var(--muted,#607086);margin-top:5px;max-width:100%}.pos-catalog-save-choice input{width:15px;height:15px;flex:none;accent-color:#087f8c}.pos-catalog-save-choice:has(input:disabled){opacity:.65}
