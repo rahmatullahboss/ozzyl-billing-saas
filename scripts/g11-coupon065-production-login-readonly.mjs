@@ -63,20 +63,32 @@ try{
     (SELECT EXISTS(SELECT 1 FROM login WHERE rolcanlogin AND rolinherit
        AND NOT rolsuper AND NOT rolbypassrls AND NOT rolcreaterole
        AND NOT rolcreatedb AND NOT rolreplication))::text,
-    (SELECT total=2 AND allowed=2 FROM grants)::text;
+    (SELECT total=2 AND allowed=2 FROM grants)::text,
+    (SELECT count(*)::int FROM pg_trigger
+      WHERE tgname IN (
+        'g11_coupon_closed_invoice_requires_compensation',
+        'g11_coupon_partial_event_requires_compensation')
+        AND tgdeferrable AND tginitdeferred AND tgenabled IN ('O','A'))::text,
+    (SELECT NOT EXISTS(
+      SELECT 1 FROM pg_auth_members m
+      JOIN pg_roles receiver ON receiver.oid=m.member
+      JOIN pg_roles granted ON granted.oid=m.roleid
+      WHERE receiver.rolname='ozzyl_app'
+        AND granted.rolname='ozzyl_coupon_writer'))::text;
   SELECT 'G11_065_LEDGER|'||filename||'|'||checksum
     FROM schema_migrations ORDER BY filename;
   ROLLBACK;`;
   const raw=docker(['exec',db,'psql','-X','-A','-t','-U','ozzyl_owner',
     '-d','ozzyl_billing','-v','ON_ERROR_STOP=1','-F','|','-c',sql]);
-  const row=raw.split(/\r?\n/).find(x=>/^\d+\|\d+\|\d+\|(?:t|f|true|false)\|(?:t|f|true|false)\|(?:t|f|true|false)\|(?:t|f|true|false)$/.test(x));
+  const row=raw.split(/\r?\n/).find(x=>/^\d+\|\d+\|\d+\|(?:t|f|true|false)\|(?:t|f|true|false)\|(?:t|f|true|false)\|(?:t|f|true|false)\|\d+\|(?:t|f|true|false)$/.test(x));
   assert.ok(row,'Coupon audit result not parseable');
-  const [ledger,tables,forced,migration,group,login,grants]=row.split('|');
+  const [ledger,tables,forced,migration,group,login,grants,guards,appNotWriter]=row.split('|');
   const yes=(value)=>value==='t'||value==='true';
   const ledgerProof=auditCouponLedgerHistory(
     parseCouponLedgerProof(raw),expectedHistory);
   const ready=ledger==='61'&&tables==='3'&&forced==='3'&&
     ledgerProof.status==='G11_065_EXACT_LEDGER_INSTALLED'&&
+    guards==='2'&&yes(appNotWriter)&&
     yes(migration)&&yes(group)&&yes(login)&&yes(grants);
   output={
     status:ready?'G11_COUPON065_LOGIN_SCHEMA_READY_FOR_RELEASE_SIGNOFF':
@@ -92,6 +104,8 @@ try{
     writerGroupNoLogin:yes(group),
     dedicatedLoginLeastPrivilege:yes(login),
     exactTwoInheritedNonSetNonAdminRoles:yes(grants),
+    activeDeferredFinancialGuards:Number(guards),
+    genericPosNotCouponWriter:yes(appNotWriter),
     writesPerformed:false,credentialsLogged:false,
     couponPostingAuthorized:false,productionGo:false
   };
