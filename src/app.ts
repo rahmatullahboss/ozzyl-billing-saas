@@ -49,6 +49,9 @@ import {registerCashShiftRoutes} from './retail/cash-shift-routes.js';
 import {attributePostedCashPayment} from './retail/cash-shift-repository.js';
 import {TaxConfirmationSchema} from './retail/tax-schema.js';
 import {calculateBillDiscount,DiscountError} from './bill-discount.js';
+import {scopedG11CouponCheckoutTx} from './g11-coupon-checkout-db.js';
+import {quoteG11CouponInCheckoutTx,recordG11CouponRedemptionTx} from './g11-coupon-pg-repository.js';
+import {g11CouponPostingEnabled,g11CouponAwareInvoiceTx,g11CompensateCouponInvoiceTx} from './g11-coupon-aware-financial-tx.js';
 import {reportMinor} from './report-money.js';
 import {recordedFlowFromSnapshot} from './report-cashflow.js';
 import {financialEventsForExport} from './report-event-export.js';
@@ -82,7 +85,10 @@ const billInput = z.object({
   discount:z.discriminatedUnion('mode',[
     z.object({mode:z.literal('FIXED'),amountMinor:z.number().int().nonnegative().safe()}),
     z.object({mode:z.literal('PERCENT'),rateBps:z.number().int().min(0).max(10000)})
-  ]).optional()
+  ]).optional(),
+  // Optional; no changed behavior for old billing clients. Coupon posting
+  // requires the isolated 065 ledger and dedicated financial writer.
+  couponCode:z.string().trim().regex(/^[A-Z0-9][A-Z0-9_-]{3,31}$/).optional()
 });
 const paperInput=z.enum(['POS58','POS80','A5','A4','LETTER']);
 const templateInput=z.enum([...LEGACY_TEMPLATE_IDS,...PRINT_TEMPLATES.map(t=>t.id)]);
@@ -1128,12 +1134,20 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     const body=billInput.parse(request.body);
     const computed=calculateLines(body.lines as BillLine[]);
     const discount=calculateBillDiscount(computed.totalMinor,body.discount);
+    if(body.couponCode){
+      if(!g11CouponPostingEnabled())
+        bad('G11_COUPON_POSTING_DISABLED','কুপন বিলিং এখনো চালু হয়নি',409);
+      if(body.discount)bad('G11_COUPON_CANNOT_STACK','ম্যানুয়াল ডিসকাউন্টের সঙ্গে কুপন একসঙ্গে ব্যবহার করা যাবে না',422);
+      if(body.customer===null)bad('G11_COUPON_REQUIRES_CUSTOMER','কুপন ব্যবহারের জন্য গ্রাহক নির্বাচন করুন',422);
+    }
     const paymentsTotal=body.payments.reduce((s,p)=>s+BigInt(p.amountMinor),0n);
     const key=request.headers['idempotency-key'];
     if (typeof key!=='string' || !/^[A-Za-z0-9_-]{16,100}$/.test(key)) bad('IDEMPOTENCY_REQUIRED','বিলের নিরাপদ রিকোয়েস্ট আইডি নেই',422);
     const action='post_bill_'+actor.id;
-    const hash=createHash('sha256').update(JSON.stringify({lines:computed.lines.map((line,i)=>({...line,productId:body.lines[i].productId??null})),payments:body.payments,discount:body.discount??null,taxConfirmation:body.taxConfirmation,customer:body.customer})).digest('hex');
-    const result=await scopedTx(shopId,async tx=>{
+    const hash=createHash('sha256').update(JSON.stringify({lines:computed.lines.map((line,i)=>({...line,productId:body.lines[i].productId??null})),payments:body.payments,discount:body.discount??null,taxConfirmation:body.taxConfirmation,customer:body.customer,
+      ...(body.couponCode?{couponCode:body.couponCode}:{})})).digest('hex');
+    const couponPostingTx=body.couponCode?scopedG11CouponCheckoutTx:scopedTx;
+    const result=await couponPostingTx(shopId,async tx=>{
       // Revalidate membership and subscription while holding shop row lock.
       const lock=await tx.query('SELECT active_until,subscription_mode,subscription_disabled_at,walk_in_full_paid_enabled FROM shops WHERE id=$1 FOR SHARE',[shopId]);
       const member=await tx.query('SELECT active FROM memberships WHERE shop_id=$1 AND user_id=$2 AND invite_revoked_at IS NULL',[shopId,actor.id]);
@@ -1145,21 +1159,44 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       const idem=await tx.query('SELECT request_hash,response_json FROM idempotency_keys WHERE shop_id=$1 AND action=$2 AND idem_key=$3 FOR UPDATE',[shopId,action,key]);
       if (idem.rows[0].request_hash!==hash) bad('IDEMPOTENCY_MISMATCH','একই রিকোয়েস্ট আইডিতে ভিন্ন বিল পাঠানো হয়েছে',409);
       if (idem.rows[0].response_json) return {...idem.rows[0].response_json,replayed:true};
-      // Tax is forcibly unavailable in production. QA uses the current locked
-      // shop policy and explicit server-issued confirmation before any invoice write.
-      const taxQuote=taxQaActivationAvailable()
-        ?await prepareTaxCheckout(tx,shopId,discount.netSubtotalMinor,body.taxConfirmation)
-        :quoteTax(discount.netSubtotalMinor,{enabled:false,rateBps:0,version:'0'});
-      if(!taxQaActivationAvailable())confirmTaxQuote(taxQuote,body.taxConfirmation);
-      if(paymentsTotal!==BigInt(taxQuote.totalMinor))bad('PAYMENT_MISMATCH','বিলের মোট ও পরিশোধের পরিমাণ সমান নয়',422);
-      // Anonymous walk-in is permitted only for THIS immediate paid-in-full bill,
-      // under the current shop policy. No fake profile/phone/directory row.
+      // Standard checkout preserves its existing transaction and pricing.
+      // Coupon checkout resolves a real active customer before locking its
+      // offer, then calculates the ONLY server-authoritative discount.
       if(body.customer===null&&!lock.rows[0].walk_in_full_paid_enabled)
         bad('WALKIN_DISABLED','এই দোকানে নাম ছাড়া Walk-in বিল অনুমোদিত নয়',403);
       const customer=body.customer===null?null:await resolveCheckoutCustomer(tx,shopId,body.customer);
+      let finalDiscount=discount;
+      let couponClaim:{offerId:string;discountMinor:string}|null=null;
+      if(body.couponCode){
+        if(!customer)bad('G11_COUPON_REQUIRES_CUSTOMER','গ্রাহকের পরিচয় নেই',422);
+        const quote=await quoteG11CouponInCheckoutTx(tx,{
+          userId:actor.id,shopId,role:actor.role
+        },{
+          customerId:customer.id,code:body.couponCode,
+          authoritativeSubtotalMinor:String(computed.totalMinor),
+          authoritativeEligibleSubtotalMinor:String(computed.totalMinor),
+          existingManualDiscountMinor:'0'
+        });
+        if(!quote.quote.eligible)
+          bad('G11_COUPON_'+quote.quote.reason,'এই কুপনটি বর্তমান বিলে প্রযোজ্য নয়',409);
+        const applied=Number(quote.quote.discountMinor);
+        finalDiscount={
+          subtotalMinor:computed.totalMinor,discountMinor:applied,
+          netSubtotalMinor:computed.totalMinor-applied,
+          discountMode:'FIXED' as const,discountRateBps:0
+        };
+        couponClaim={offerId:quote.offer.id,discountMinor:quote.quote.discountMinor};
+      }
+      // Tax is forcibly unavailable in production. QA uses the current locked
+      // shop policy and explicit server-issued confirmation before any invoice write.
+      const taxQuote=taxQaActivationAvailable()
+        ?await prepareTaxCheckout(tx,shopId,finalDiscount.netSubtotalMinor,body.taxConfirmation)
+        :quoteTax(finalDiscount.netSubtotalMinor,{enabled:false,rateBps:0,version:'0'});
+      if(!taxQaActivationAvailable())confirmTaxQuote(taxQuote,body.taxConfirmation);
+      if(paymentsTotal!==BigInt(taxQuote.totalMinor))bad('PAYMENT_MISMATCH','বিলের মোট ও পরিশোধের পরিমাণ সমান নয়',422);
       const seq=await tx.query('INSERT INTO invoice_sequences(shop_id,last_number) VALUES($1,1) ON CONFLICT(shop_id) DO UPDATE SET last_number=invoice_sequences.last_number+1 RETURNING last_number',[shopId]);
       const no=seq.rows[0].last_number;
-      const inv=await tx.query('INSERT INTO invoices(shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,discount_minor,discount_mode,discount_rate_bps,customer_id,customer_name,customer_phone,customer_address) VALUES($1,$2,$3,$4,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id,created_at',[shopId,no,actor.id,taxQuote.totalMinor,discount.discountMinor,discount.discountMode,discount.discountRateBps,customer?.id??null,customer?.name??null,customer?.phone??null,customer?.address??null]);
+      const inv=await tx.query('INSERT INTO invoices(shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,discount_minor,discount_mode,discount_rate_bps,customer_id,customer_name,customer_phone,customer_address) VALUES($1,$2,$3,$4,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id,created_at',[shopId,no,actor.id,taxQuote.totalMinor,finalDiscount.discountMinor,finalDiscount.discountMode,finalDiscount.discountRateBps,customer?.id??null,customer?.name??null,customer?.phone??null,customer?.address??null]);
       const billId=inv.rows[0].id;
       const stockLines=[];
       for (const [i,line] of computed.lines.entries()) {
@@ -1180,6 +1217,13 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
           await attributePostedCashPayment(tx,shopId,actor.id,saved.rows[0].id,payment.amountMinor,'CASH_SALE');
       }
       await tx.query("INSERT INTO audit_events(shop_id,user_id,action,target_id) VALUES($1,$2,'BILL_POSTED',$3)",[shopId,actor.id,billId]);
+      if(couponClaim&&body.couponCode&&customer){
+        await recordG11CouponRedemptionTx(tx,{
+          userId:actor.id,shopId,role:actor.role
+        },{
+          shopId,customerId:customer.id,code:body.couponCode,idempotencyKey:key
+        },couponClaim.offerId,billId,couponClaim.discountMinor);
+      }
       const output={id:billId,number:String(no).padStart(6,'0'),status:'POSTED',totalMinor:taxQuote.totalMinor,paidMinor:taxQuote.totalMinor,issuedAt:inv.rows[0].created_at};
       await tx.query('UPDATE idempotency_keys SET response_json=$1 WHERE shop_id=$2 AND action=$3 AND idem_key=$4',[JSON.stringify(output),shopId,action,key]);
       return output;
