@@ -1,23 +1,17 @@
 import {test,expect} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
-import {mailLink} from '../tests/mailpit.js';
+import {createDisposableOwnerBrowserSession} from './helpers/disposable-owner-session.js';
 import {exitBillingForNavigation} from './helpers/billing-navigation.js';
 
 test('Owner end-to-end: partial-paid Supplier return, AP offset, credit note and recorded-only refund',async({page})=>{
   test.setTimeout(60_000);
-  const tag=randomUUID().slice(0,9),email='spr039-'+tag+'@example.invalid';
+  const tag=randomUUID().slice(0,9);
   const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
-  await page.goto('/signup#signup');
-  await page.getByLabel('নাম',{exact:true}).fill('039 Supplier Owner');
-  await page.getByLabel('দোকানের নাম').fill('039 Supplier QA '+tag);
-  await page.getByLabel('ইমেইল').fill(email);
-  await page.getByLabel('পাসওয়ার্ড').fill('v'.repeat(16));
-  await page.getByRole('button',{name:'দোকান তৈরি করুন'}).click();
-  await page.goto(await mailLink(email,'verify'));
+  const {shopId}=await createDisposableOwnerBrowserSession(page,'039 Supplier Owner');
   await expect(page.getByRole('heading',{name:'নতুন বিল তৈরি করুন'})).toBeVisible();
   const me=await page.request.get('/api/me');
   expect(me.ok()).toBeTruthy();
-  const shopId=(await me.json()).shops[0].id as string;
+  expect((await me.json()).shops[0].id).toBe(shopId);
   await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'পণ্য তালিকা'}).click();
   await page.getByLabel('পণ্যের নাম').fill('039 Return Item '+tag);

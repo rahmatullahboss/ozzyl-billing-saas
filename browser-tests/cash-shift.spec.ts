@@ -1,21 +1,16 @@
 import {test,expect} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
-import {mailLink} from '../tests/mailpit.js';
+import {createDisposableOwnerBrowserSession} from './helpers/disposable-owner-session.js';
 import {exitBillingForNavigation} from './helpers/billing-navigation.js';
 
 test('Owner can open, reconcile and close cash shift without counting manual bank sale',async({page})=>{
-  const tag=randomUUID().slice(0,10),email='shift-'+tag+'@example.invalid';
-  await page.goto('/signup#signup');
-  await page.getByLabel('নাম',{exact:true}).fill('Shift QA Owner');
-  await page.getByLabel('দোকানের নাম').fill('Shift QA '+tag);
-  await page.getByLabel('ইমেইল').fill(email);
-  await page.getByLabel('পাসওয়ার্ড').fill('v'.repeat(16));
-  await page.getByRole('button',{name:'দোকান তৈরি করুন'}).click();
-  await page.goto(await mailLink(email,'verify'));
+  // Auth064 public signup remains fail-closed; authenticate with a disposable
+  // PostgreSQL QA Owner, never a real shop or a production session.
+  const {shopId}=await createDisposableOwnerBrowserSession(page,'Shift QA Owner');
   await expect(page.getByRole('heading',{name:'নতুন বিল তৈরি করুন'})).toBeVisible();
   const me=await page.request.get('/api/me');
   expect(me.ok()).toBeTruthy();
-  const shopId=(await me.json()).shops[0].id as string;
+  expect((await me.json()).shops[0].id).toBe(shopId);
   await exitBillingForNavigation(page);
   await page.getByRole('button',{name:/^(Cash Shift|ক্যাশ শিফট)$/}).click();
   await expect(page.getByRole('heading',{name:/^(Cash Shift|ক্যাশ শিফট)$/})).toBeVisible();
