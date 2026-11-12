@@ -96,6 +96,7 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
   const [lines,setLines]=useState<PurchaseLine[]>([emptyLine()]);
   const [details,setDetails]=useState<OrderDetails|null>(null);
   const [busy,setBusy]=useState(false),[loading,setLoading]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
+  const inFlight=useRef(false); // same-tick duplicate financial submits must not start
   const retry=useRef<{key:string;body:PurchaseDraft}|null>(null);
   const receiptRetry=useRef<{key:string;body:ReceiptPayload;orderId:string}|null>(null);
   const [receivePacks,setReceivePacks]=useState<Record<string,string>>({});
@@ -139,11 +140,12 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
     return()=>{cancelled=true;clearTimeout(timer);};
   },[shopId,search]);
   async function run(action:()=>Promise<void>){
-    if(busy)return;
+    if(inFlight.current)return;
+    inFlight.current=true;
     setBusy(true);setError('');setNotice('');
     try{await action();}
     catch(e){setError((e as Error).message);}
-    finally{setBusy(false);}
+    finally{inFlight.current=false;setBusy(false);}
   }
   const editingLocked=busy||!active||retry.current!==null;
   async function saveSupplier(event:React.FormEvent){

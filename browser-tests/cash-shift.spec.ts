@@ -19,8 +19,19 @@ test('Owner can open, reconcile and close cash shift without counting manual ban
   await expect(page).toHaveURL(/\/app\/shifts$/);
   await expect(page.getByRole('heading',{name:/^(Cash Shift|ক্যাশ শিফট)$/})).toBeVisible();
   await page.getByLabel('Shift Opening Float').fill('100');
-  await page.getByRole('button',{name:/^(Open Shift|শিফট খুলুন)$/}).click();
+  let openingRequests=0;
+  page.on('request',request=>{
+    if(request.method()==='POST'&&request.url().endsWith('/cash-shifts/open'))openingRequests++;
+  });
+  // Two submits in the same browser task must launch only one financial write.
+  await page.evaluate(()=>{
+    const button=[...document.querySelectorAll<HTMLButtonElement>('button')]
+      .find(x=>/^(Open Shift|শিফট খুলুন)$/.test(x.textContent?.trim()??''));
+    if(!button)throw Error('Open Shift submit button not found');
+    button.click();button.click();
+  });
   await expect(page.getByText(/আপনার ক্যাশ শিফট খোলা হয়েছে/)).toBeVisible();
+  expect(openingRequests).toBe(1);
   await expect(page.getByRole('heading',{name:'চলমান শিফট'})).toBeVisible();
 
   const policy=await page.request.put('/api/shops/'+shopId+'/walk-in-policy',{

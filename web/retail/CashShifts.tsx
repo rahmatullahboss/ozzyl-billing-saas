@@ -46,6 +46,8 @@ export default function CashShifts({shopId,active,owner}:{shopId:string;active:b
   const [movementReason,setMovementReason]=useState('');
   const [movementReference,setMovementReference]=useState('');
   const pending=useRef<Pending|null>(null);
+  // React busy state is not synchronous: guard same-tick duplicate submissions.
+  const inFlight=useRef(false);
   const reload=useCallback(async()=>{
     const [now,list]=await Promise.all([
       request<Detail>(base+'/current'),request<{shifts:ShiftRow[]}>(base)
@@ -61,10 +63,12 @@ export default function CashShifts({shopId,active,owner}:{shopId:string;active:b
     return()=>{activeEffect=false;pending.current=null;};
   },[reload]);
   async function run(operation:()=>Promise<void>){
+    if(inFlight.current)return;
+    inFlight.current=true;
     setBusy(true);setError('');setNotice('');
     try{await operation();}
     catch(e){setError((e as Error).message);}
-    finally{setBusy(false);}
+    finally{inFlight.current=false;setBusy(false);}
   }
   async function commit(tag:string,path:string,body:unknown):Promise<void>{
     const existing=pending.current;

@@ -60,8 +60,21 @@ test('Owner end-to-end: partial-paid Supplier return, AP offset, credit note and
   await expect(payable.locator('.supplier-credit-evidence')).toContainText('নিশ্চিত');
   await evidence.getByLabel(/Supplier Refund Amount/).fill('40');
   await evidence.getByLabel(/Supplier Refund Reference/).fill('MANUAL-REFUND-039');
-  await evidence.getByRole('button',{name:'ফেরত টাকা রেকর্ড করুন'}).click();
+  let receiptPosts=0;
+  page.on('request',request=>{
+    if(request.method()==='POST'&&
+      /\/supplier-refund-receivables\/[^/]+\/receipts$/.test(request.url()))
+      receiptPosts++;
+  });
+  // Same-tick double click must not send duplicate financial receipt requests.
+  await page.evaluate(()=>{
+    const button=[...document.querySelectorAll<HTMLButtonElement>('button')]
+      .find(x=>x.textContent?.trim()==='ফেরত টাকা রেকর্ড করুন');
+    if(!button)throw Error('Supplier refund submit button not found');
+    button.click();button.click();
+  });
   await expect(page.getByRole('status').filter({hasText:'ম্যানুয়ালি রেকর্ড'})).toBeVisible();
+  expect(receiptPosts).toBe(1);
   await expect(payable).toContainText('এখনো ফেরত বাকি:');
   await expect(payable).toContainText(/ব্যাংক বা ক্যাশ ড্রয়ারে স্বয়ংক্রিয়ভাবে যোগ হয় না|not automatically added to the bank or cash drawer/);
   const dues=await page.request.get('/api/shops/'+shopId+'/purchases');
