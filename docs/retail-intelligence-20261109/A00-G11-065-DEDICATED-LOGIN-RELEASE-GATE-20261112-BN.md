@@ -63,3 +63,24 @@ GRANT ozzyl_coupon_writer TO ozzyl_coupon_checkout
 **Remaining blockers:** migration authorization and its exact 61st-ledger checksum, real dedicated LOGIN/secret provisioning, signed release window, current-source independent physical merchant UAT, final rollout review. The completed combined encrypted DB+private-media restore drill is historical evidence for its tested SHA; source changes after that require a fresh exact-candidate check. Live Coupon remains OFF.
 
 **Testing/merging:** source-only security hardening is forward-compatible with shared React/Vite and Capacitor Android; no new app/native UI. Preserve latest agent branches through non-force `main` integration; run exact combined-SHA PostgreSQL 18, native, browser, build and recovery gates.
+
+
+## A00 Follow-up — Checksum-locked 60→61 migration readiness (12 Nov 2026)
+
+**Implementation:** `scripts/g11-coupon065-ledger-proof.mjs`, the existing read-only `scripts/g11-coupon065-production-login-readonly.mjs`, and `tests/g11-coupon065-ledger-proof.test.mjs`.
+
+Why: checking only migration **count 61**, filename `065_g11_coupon_financial_ledger.sql` and presence of three tables could incorrectly approve an incompatible historical SQL ledger or a modified candidate. A correctly named but modified financial migration is **not** acceptable.
+
+The revised read-only audit takes the PostgreSQL migration rows and role/trigger status within one `REPEATABLE READ, READ ONLY` transaction. It compares each of the original **60 filename+SHA-256 pairs** to the exact source SQL and pins candidate 065 SHA-256:
+
+`6eb09bfc6e04c4f671093dc115ab3ba78341c6f59f471288eb51d6b1a65048e6`
+
+The release history is valid only after 61 exact, unique entries, `065` at the end of the **registered source manifest** and no conflicting migration number. Additionally the audit requires all three FORCE RLS coupon tables, the dedicated login's exact two non-SET/non-ADMIN memberships, 2 **enabled, deferred** financial constraints and no coupon-writer inheritance by generic `ozzyl_app`. It never changes production schema, secrets, feature flags or user data.
+
+**Pre-migration expected result:** `G11_065_EXACT_60_PREFIX_PREINSTALL`, with 60/60 checksum matches and `G11_COUPON065_LOGIN_SCHEMA_HOLD`. A valid prefix is evidence of migration history integrity, **not a GO**.
+
+**Future installed expected result:** `G11_065_EXACT_LEDGER_INSTALLED`, all 61 checksums matched, manifest registered, role and deferred guards intact. Even then the script returns `productionGo:false`, because merchant/hardware UAT, signed release authorization and rollback gates are separate.
+
+**Negative testing:** 9/9 PASS — altered 065 SHA, historical checksum mismatch, wrong 060/065 owner, missing 064, duplicate rows, missing source manifest registration, pending installation and corrupted query output. Disposable PostgreSQL acceptance already covers the real 065 transaction, FORCE RLS, deferred triggers, refund/partial return and physical role privilege boundaries; no live DDL was executed.
+
+**Remaining release gates:** physical POS58/POS80 + scanner and merchant witness, exact migration acceptance, separately approved credential creation/secret storage and final controlled activation. No automatic migration was added to `src/migration-manifest.ts`.
