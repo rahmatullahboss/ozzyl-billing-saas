@@ -259,10 +259,15 @@ export async function recordG11CouponReversalTx(
       FROM invoice_order_partial_returns WHERE shop_id=$1 AND invoice_id=$2
         AND id=$3`,[actor.shopId,input.invoiceId,input.reversalEventId]);
     if(!e.rows[0])fail('G11_COUPON_PARTIAL_EVENT_NOT_FOUND');
+    // Preserve PostgreSQL's microsecond timestamps entirely inside SQL.
+    // Passing recorded_at through JavaScript Date truncates to milliseconds
+    // and may incorrectly exclude the very event being compensated.
     const cumulative=await tx.query(`SELECT COALESCE(SUM(credit_minor),0)::text AS value
       FROM invoice_order_partial_returns WHERE shop_id=$1 AND invoice_id=$2
-        AND (recorded_at,id)<=($3::timestamptz,$4::uuid)`,
-      [actor.shopId,input.invoiceId,e.rows[0].recorded_at,e.rows[0].id]);
+        AND (recorded_at,id)<=(SELECT recorded_at,id
+          FROM invoice_order_partial_returns
+          WHERE shop_id=$1 AND invoice_id=$2 AND id=$3)`,
+      [actor.shopId,input.invoiceId,input.reversalEventId]);
     const net=BigInt(redemption.total_minor);
     if(net<1n)fail('G11_COUPON_ZERO_NET_INVOICE');
     const cumulativeCredit=BigInt(cumulative.rows[0].value);
