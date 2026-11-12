@@ -54,6 +54,23 @@ These files may have changed on main concurrently; forward-port precisely, not l
 - Web UI light/dark, English/Bangla, desktop/mobile, Capacitor Android preflight and new APK/AAB package. Existing installed Android APK does not automatically inherit a new bundled Web screen.
 - Production only after exact combined SHA local regression, encrypted DB and private-media R2 backup, independent paired restore, RLS/migration preflight, approved release and health/tenant smoke. Existing auth/security release HOLD must not be bypassed.
 
+## 2026-11-12 follow-up: real isolated PostgreSQL 18 QA
+
+**Candidate verification source:** migration with status/evidence hardening committed at `9f5e914ee3c5aaea85dab7be442283ad13757d88` and later historical-test compatibility commits. Final source SHA must be read again before integration.
+
+- Disposable `postgres:18` Docker instance on **127.0.0.1:55688** with a fresh `ozzyl_warranty_qa` database. All canonical files `001–064` plus proposed `066_warranty_management.sql` applied in numeric order, **skipping unregistered coupon candidate `065`**: **PASS for SQL apply**, not an app migrator checksum/replay certificate.
+- `tests/fixtures/warranty-pg18-coverage-qa.sql`: mixed invoice (one covered + one uncovered product), 12-month warranty snapshot, 12→24-month policy change retains old invoice terms, tracked order pending coverage, first real handover activates it, second tenant's coverage, RLS shop A/B visibility and ordinary app-role UPDATE denial: **PASS**.
+- `tests/fixtures/warranty-pg18-claim-security-qa.sql`: duplicate open serial, immutable claim event, cross-shop scope and direct illegal OPEN→RESOLVED SQL update: **PASS after repair**. The earlier revision allowed a silent direct status jump; `066` now adds DB transition trigger and event evidence requirement.
+- `tests/fixtures/warranty-pg18-event-atomicity-qa.sql`: claim creation without immutable event **fails at deferred constraint**; valid create+OPEN event commits; transition without event fails; IN_REPAIR+matching event commits; both history events persist: **PASS**.
+- Historic `055` and `064` release-contract tests have been updated to pin *their historical 60-migration prefix*, not to pretend the new 61st candidate was part of those earlier releases. `tests/warranty-management.test.ts` includes static DB transition/evidence guard assertions.
+- Focused source test suite (Warranty + A00 055 + A00 064 + CP80) **PASS**; `npm run typecheck` **PASS**; `npm run build` **PASS**.
+- `npx cap sync android` and `npm run mobile:android:release:preflight` **PACKAGE_CONFIG_PASS**. This is not signed APK, native auth/printer E2E, or Play Store verification.
+- The full repository regression suite remains **not certified**: preexisting Auth Control Writer 503 and migration namespace 029 (measured-units versus pharmacy-mode) conflicts obstruct certain integration cases. Other tests may fail for independent release-certificate reasons. No HOLD has been waived.
+- **Unverified release gates**: real authenticated HTTP owner/cashier invoice+claim E2E, `src/migrate.ts` checksum+replay with real production-compatible restored ledger, two-shop negative API security, paired encrypted R2 DB/private-media independent restore for exact candidate SHA, production/Android merchant UAT.
+- No production mutation or `main` merge authorized from these partial results. A00 release authority remains in force.
+
+**QA fixture execution safety:** run the three SQL fixtures only inside a newly provisioned disposable database named exactly `ozzyl_warranty_qa`; they refuse other database names and intentionally insert synthetic fixed-ID users/shops/invoices. They are one-shot QA scripts, not migrations or production seeds.
+
 ## Remaining product scope
 - Warranty PDF/thermal certificate, public customer lookup, SMS reminders, supplier RMA automation, per-unit serial capture, multiple different handover dates per invoice line and a financial replacement stock movement workflow are **not** included in this candidate.
 - Historical invoices were deliberately not backfilled; manual historical registration requires separately approved evidence/authorization.
