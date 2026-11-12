@@ -60,7 +60,7 @@ export async function scopedG11CouponCheckoutTx<T>(
         AND NOT pg_has_role(session_user,'ozzyl_consent_writer','MEMBER')
         AND NOT pg_has_role(session_user,'ozzyl_auth_session_writer','MEMBER')
         AND NOT pg_has_role(session_user,'ozzyl_cash_refund_executor','MEMBER')
-        AND NOT pg_has_role(session_user,'ozzyl_dealer_platform_writer','MEMBER')
+        AND NOT pg_has_role(session_user,'ozzyl_dealer_platform','MEMBER')
         AND NOT rol.rolsuper AND NOT rol.rolcreaterole
         AND NOT rol.rolbypassrls AND NOT rol.rolcreatedb AS allowed
       FROM pg_roles rol WHERE rol.rolname=session_user`);
