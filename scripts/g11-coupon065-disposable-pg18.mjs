@@ -28,7 +28,7 @@ const id=randomBytes(6).toString('hex'),container='ozzyl-g11-coupon065-'+id;
 const ownerPass=randomBytes(20).toString('hex'),appPass=randomBytes(20).toString('hex');
 const writerPass=randomBytes(20).toString('hex'),writerRole='ozzyl_coupon_qa_'+id;
 const dbName='ozzyl_billing';
-let started=false,owner,app,writer,other,stage='START';
+let started=false,owner,app,writer,other,stage='START',closeCouponPool=null;
 const report={status:'G11_COUPON065_QA_HOLD',productionDatabaseMutated:false,
   migrationAppliedToProduction:false,sourceSha:process.env.G11_COUPON065_EXPECTED_SHA};
 const expectedReject=async(client,sql,args=[],expected='23514',inTx=false)=>{
@@ -305,6 +305,52 @@ try{
     tx,actor,{shopId:shop,customerId:customer,code:partialRule.code,
       idempotencyKey:'g11_partial_restored_002'},partialDraft.id,recoveredInvoice,'1000'));
   assert.match(recycled,/^[a-f0-9-]{36}$/i);
+  stage='ONE_POOL_ATOMIC_INVOICE_AND_COUPON_ROLLBACK';
+  process.env.G11_COUPON_CHECKOUT_DATABASE_URL=writerUrl;
+  process.env.DATABASE_URL=appUrl;
+  process.env.DATABASE_OWNER_URL=ownerUrl;
+  process.env.G11_COUPON065_LOCAL_ONLY='YES';
+  const {scopedG11CouponCheckoutTx,closeG11CouponPoolForLocalQa}=
+    await import('../src/g11-coupon-checkout-db.js');
+  closeCouponPool=closeG11CouponPoolForLocalQa;
+  const atomicRule={...rule,code:'G11ATOMIC',campaignUseLimit:'1',
+    customerUseLimit:'1'};
+  const atomicDraft=await scoped(writer,tx=>
+    repository.issueG11CouponOfferTx(tx,actor,atomicRule));
+  await scoped(writer,tx=>repository.activateG11CouponOfferTx(tx,actor,atomicDraft.id));
+  const atomicPost=async(forceRollback)=>{
+    return scopedG11CouponCheckoutTx(shop,async tx=>{
+      const quote=await repository.quoteG11CouponInCheckoutTx(tx,actor,{
+        code:atomicRule.code,customerId:customer,
+        authoritativeSubtotalMinor:'10000',
+        authoritativeEligibleSubtotalMinor:'10000',
+        existingManualDiscountMinor:'0'});
+      assert.equal(quote.quote.discountMinor,'1000');
+      const newInvoice=await tx.query(`INSERT INTO invoices
+        (shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,
+         customer_id,discount_minor,discount_mode)
+        VALUES($1,7,$2,9000,9000,$3,1000,'FIXED') RETURNING id`,
+        [shop,user,customer]);
+      const invoiceId=newInvoice.rows[0].id;
+      const receiptId=await repository.recordG11CouponRedemptionTx(tx,
+        actor,{shopId:shop,customerId:customer,code:atomicRule.code,
+          idempotencyKey:'g11_atomic_checkout_001'},atomicDraft.id,invoiceId,'1000');
+      assert.match(receiptId,/^[a-f0-9-]{36}$/i);
+      if(forceRollback)throw Error('G11_SYNTHETIC_ROLLBACK_AFTER_RECEIPT');
+      return {invoiceId,receiptId};
+    });
+  };
+  await assert.rejects(()=>atomicPost(true),/G11_SYNTHETIC_ROLLBACK_AFTER_RECEIPT/);
+  assert.equal((await owner.query(`SELECT COUNT(*)::int AS n FROM invoices
+    WHERE shop_id=$1 AND invoice_no=7`,[shop])).rows[0].n,0);
+  assert.equal((await owner.query(`SELECT COUNT(*)::int AS n FROM g11_coupon_redemptions
+    WHERE shop_id=$1 AND offer_id=$2`,[shop,atomicDraft.id])).rows[0].n,0);
+  const committed=await atomicPost(false);
+  assert.ok(committed.invoiceId&&committed.receiptId);
+  assert.equal((await owner.query(`SELECT COUNT(*)::int AS n FROM invoices
+    WHERE shop_id=$1 AND invoice_no=7`,[shop])).rows[0].n,1);
+  assert.equal((await owner.query(`SELECT COUNT(*)::int AS n FROM g11_coupon_redemptions
+    WHERE shop_id=$1 AND offer_id=$2`,[shop,atomicDraft.id])).rows[0].n,1);
   report.status='G11_COUPON065_PG18_PASS';
   Object.assign(report,{canonicalApplied:60,canonicalReplay:60,
     candidateAppliedToDisposableDb:true,forcedRlsTables:3,
@@ -318,13 +364,17 @@ try{
     partialReturnCanonicalProof:true,
     partialReturnForgedCreditDenied:true,
     proportionalCouponCredits:['333','667'],
-    partialReturnFullRefundRestoresUsage:true});
+    partialReturnFullRefundRestoresUsage:true,
+    dedicatedCouponCheckoutCredentialVerified:true,
+    sameConnectionInvoiceAndCouponRollback:true,
+    sameConnectionInvoiceAndCouponCommit:true});
 }catch(error){
   report.stage=stage;
   report.failureCode=error?.code??null;
   report.error=String(error?.message??error).slice(0,350);
   process.exitCode=1;
 }finally{
+  await closeCouponPool?.().catch(()=>undefined);
   for(const client of [other,writer,app,owner])
     await client?.end().catch(()=>undefined);
   if(started){
