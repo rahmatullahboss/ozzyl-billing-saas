@@ -15,6 +15,7 @@ import {NativeCameraScanner,androidCameraScannerAvailable} from './NativeCameraS
 import type {NativeSelection} from './retail/native-scanner-cart.js';
 import type {CustomerDraft} from './customer-api.js';
 import {useLanguage} from './i18n.js';
+import {G11CouponCheckoutField,type G11CheckoutLine,type G11CheckoutQuote} from './G11CouponCheckoutField.js';
 
 export type BillingRow={id:string;description:string;quantity:string;price:string;productId?:string};
 
@@ -33,6 +34,10 @@ export type BillingWorkspaceProps={
   discountValue:string;
   discountMinor:number;
   discountError:string;
+  couponCode:string;couponQuote:G11CheckoutQuote|null;couponSignature:string;
+  couponLines:G11CheckoutLine[];couponCustomerId:string|null;
+  onCouponCode:(value:string)=>void;
+  onCouponQuote:(value:G11CheckoutQuote|null)=>void;
   onDiscountMode:(mode:'NONE'|'FIXED'|'PERCENT')=>void;
   onDiscountValue:(value:string)=>void;
   method:string;
@@ -118,7 +123,7 @@ function BillingItem({row,index,count,locked,products,onChangeRow,onChooseProduc
 }
 
 export function BillingWorkspace({
-  shopId,customer,onChangeCustomer,walkInAllowed,walkIn,onChangeWalkIn,rows,products,total,netTotal,discountMode,discountValue,discountMinor,discountError,onDiscountMode,onDiscountValue,method,taxEnabled=false,scanValue,scanBusy,busy,locked:requestLocked,postedBillNumber,heldCarts=[],onHold,onResumeHeld,onDiscardHeld,subscriptionBlocked,onChangeRow,onChooseProduct,
+  shopId,customer,onChangeCustomer,walkInAllowed,walkIn,onChangeWalkIn,rows,products,total,netTotal,discountMode,discountValue,discountMinor,discountError,couponCode,couponQuote,couponSignature,couponLines,couponCustomerId,onCouponCode,onCouponQuote,onDiscountMode,onDiscountValue,method,taxEnabled=false,scanValue,scanBusy,busy,locked:requestLocked,postedBillNumber,heldCarts=[],onHold,onResumeHeld,onDiscardHeld,subscriptionBlocked,onChangeRow,onChooseProduct,
   onAddRow,onRemoveRow,onQuickAdd,onQuickAddProduct,onChangeMethod,onChangeScan,onScan,onScanCode,onScanBatch,onSubmit,onAdvanced,onReset
 }:BillingWorkspaceProps){
   const {t,language,number}=useLanguage();
@@ -326,16 +331,21 @@ export function BillingWorkspace({
             <div className="pos-discount-direct">
               <label className={discountMode==='PERCENT'?'is-active':''}>{t('bill.percent')}
                 <input aria-label={t('bill.discountPercent')} inputMode="decimal" placeholder="০"
-                  disabled={locked} value={discountMode==='PERCENT'?discountValue:''}
+                  disabled={locked||!!couponCode} value={discountMode==='PERCENT'?discountValue:''}
                   onChange={e=>changeDirectDiscount('PERCENT',e.target.value)}/>
               </label>
               <label className={discountMode==='FIXED'?'is-active':''}>{t('bill.fixed')}
                 <input aria-label={t('bill.discountAmount')} inputMode="decimal" placeholder="০.০০"
-                  disabled={locked} value={discountMode==='FIXED'?discountValue:''}
+                  disabled={locked||!!couponCode} value={discountMode==='FIXED'?discountValue:''}
                   onChange={e=>changeDirectDiscount('FIXED',e.target.value)}/>
               </label>
             </div>
             {discountError&&<small className="pos-discount-error" role="alert">{discountError}</small>}
+            <G11CouponCheckoutField shopId={shopId} customerId={couponCustomerId}
+              lines={couponLines} signature={couponSignature} subtotalMinor={total}
+              manualDiscountActive={discountMode!=='NONE'} taxEnabled={taxEnabled}
+              locked={locked} code={couponCode} onCode={onCouponCode}
+              quote={couponQuote} onQuote={onCouponQuote}/>
             {discountMode!=='NONE'&&<div className="pos-order-row pos-discount-saved"><span>{t('bill.discountGiven')}</span><strong>{netTotal===null?'—':'−'+formatBDT(discountMinor)}</strong></div>}
           </div>
           {taxEnabled&&<p role="status" className="manual-note">{t('bill.taxEnabled')}</p>}
