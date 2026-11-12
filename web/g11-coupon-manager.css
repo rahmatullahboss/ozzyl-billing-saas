@@ -1,0 +1,12 @@
+.g11-owner-coupons{margin-top:16px;border:1px solid var(--border,#cbd5e1);border-radius:12px;background:var(--surface,#fff);color:var(--text,#152835)}
+.g11-owner-coupons>summary{padding:14px 16px;font-weight:700;cursor:pointer}
+.g11-owner-coupons[open]>summary{border-bottom:1px solid var(--border,#cbd5e1)}
+.g11-owner-coupon-body{padding:14px}
+.g11-owner-coupon-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:12px 0}
+.g11-owner-coupon-form label{display:flex;flex-direction:column;gap:5px;font-size:13px;min-width:0}
+.g11-owner-coupon-form input,.g11-owner-coupon-form select{width:100%;min-width:0}
+.g11-owner-coupon-form button{align-self:end}
+.g11-owner-coupon-row{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;border-top:1px solid var(--border,#cbd5e1);padding:12px 0}
+.g11-owner-coupon-row small{display:block;margin-top:3px}
+.g11-owner-coupon-error{color:var(--danger,#b91c1c)}
+@media(max-width:390px){.g11-owner-coupon-body{padding:9px}.g11-owner-coupon-form{grid-template-columns:1fr 1fr}.g11-owner-coupon-form label:nth-child(n+8),.g11-owner-coupon-form button{grid-column:1/-1}}
