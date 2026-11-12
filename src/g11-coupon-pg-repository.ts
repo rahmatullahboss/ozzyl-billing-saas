@@ -104,6 +104,33 @@ export async function issueG11CouponOfferTx(
   const offer=r.rows[0];
   return mapOffer(offer);
 }
+/** Existing Owner transaction only: explicit one-time DRAFT -> ACTIVE.
+ * SQL forbids reactivation after even a single successful closure.
+ */
+export async function activateG11CouponOfferTx(
+  tx:Tx,actor:CouponActor,offerId:string
+):Promise<G11CouponOffer>{
+  await assertG11CouponActorTx(tx,actor,true);
+  if(!UUID.test(offerId))fail('G11_COUPON_OFFER_INVALID');
+  const row=await tx.query(`UPDATE g11_coupon_offers SET active=TRUE
+    WHERE shop_id=$1 AND id=$2 AND active=FALSE AND ever_activated=FALSE
+    RETURNING id,shop_id,code,active,discount_mode,discount_value::text,
+      minimum_subtotal_minor::text,maximum_discount_minor::text,
+      starts_at,ends_at,campaign_use_limit::text,customer_use_limit::text`,
+    [actor.shopId,offerId]);
+  if(row.rowCount!==1)fail('G11_COUPON_ACTIVATION_DENIED');
+  return mapOffer(row.rows[0]);
+}
+export async function closeG11CouponOfferTx(
+  tx:Tx,actor:CouponActor,offerId:string
+):Promise<void>{
+  await assertG11CouponActorTx(tx,actor,true);
+  if(!UUID.test(offerId))fail('G11_COUPON_OFFER_INVALID');
+  const r=await tx.query(`UPDATE g11_coupon_offers SET active=FALSE
+    WHERE shop_id=$1 AND id=$2 AND active=TRUE AND ever_activated=TRUE
+    RETURNING id`,[actor.shopId,offerId]);
+  if(r.rowCount!==1)fail('G11_COUPON_CLOSE_NOT_AVAILABLE');
+}
 function mapOffer(x:Record<string,unknown>):G11CouponOffer{
   return {id:String(x.id),shopId:String(x.shop_id),code:String(x.code),
     active:x.active===true,discountMode:x.discount_mode as CouponDiscountMode,
