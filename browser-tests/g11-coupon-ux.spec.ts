@@ -87,3 +87,9 @@ test('Thermal receipt shows immutable coupon code and returned discount',async({
   await expect(page.getByTestId('receipt-coupon')).toContainText('QA-SAVE');
   await expect(page.locator('.receipt-coupon-reversal')).toContainText('10.00');
 });
+
+test('A4 receipt also displays coupon code and exact reversal',async({page})=>{
+  await page.goto(pageUrl('?receipt=yes&paper=A4'));
+  await expect(page.getByTestId('receipt-coupon')).toContainText('QA-SAVE');
+  await expect(page.locator('.receipt-coupon-reversal')).toContainText('10.00');
+});
