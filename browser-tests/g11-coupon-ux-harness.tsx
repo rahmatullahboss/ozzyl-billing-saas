@@ -22,7 +22,8 @@ function Page(){
       <InvoicePaper bill={{...previewInvoice,coupon:{
         code:'QA-SAVE',appliedMinor:1000,creditedMinor:1000,
         remainingMinor:0,recordedAt:'2026-11-12T00:00:00Z'
-      },discountMinor:1000}} template="classic" paper="POS80"/>:
+      },discountMinor:1000}} template="classic"
+        paper={params.get('paper')==='A4'?'A4':'POS80'}/>:
       <>
         <G11CouponManager shopId={shop} owner={role==='owner'}/>
         <button type="button" onClick={()=>setQuantity('2')}>QA change cart</button>
