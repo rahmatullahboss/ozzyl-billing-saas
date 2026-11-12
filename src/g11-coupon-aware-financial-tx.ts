@@ -61,3 +61,45 @@ export async function g11CompensateCouponInvoiceTx(
     });
   return {hasCoupon:true,creditedMinor:result.creditMinor};
 }
+
+/**
+ * Tracked returns are currently coupon-INELIGIBLE at checkout. This adapter
+ * prepares future compatibility without enabling tracked coupon posting.
+ * Reuses the original order return transaction (stock, credit, optional
+ * cash-refund record and idempotency). Missing coupon receipt is a no-op.
+ *
+ * A terminal tracked return must have an actual refund_record id for the
+ * existing 065 FULL_RETURN SQL evidence rule. Never fabricate one, and
+ * never infer external payment settlement from a recorded manual refund.
+ */
+export async function g11CompensateCouponTrackedReturnTx(
+  tx:PoolClient,actor:G11InvoiceActor,invoiceId:string,
+  result:{
+    scope:'FULL_UNDELIVERED'|'FULL_RETURN'|'PARTIAL_ITEMS';
+    returnId:string;refundId:string|null;
+    status:'POSTED'|'REFUNDED';
+  }
+):Promise<{hasCoupon:boolean;creditedMinor:string}>{
+  if(!g11CouponLedgerPresent())return {hasCoupon:false,creditedMinor:'0'};
+  const receipt=await couponReceiptForInvoiceTx(tx,actor.shopId,invoiceId);
+  if(!receipt)return {hasCoupon:false,creditedMinor:'0'};
+  const partial=result.scope==='PARTIAL_ITEMS';
+  // The current 065 SQL contract identifies terminal refunds through the
+  // canonical refund_records entry. If a future coupon-backed tracked order
+  // has no such evidence, block its return instead of inventing money-out.
+  const eventId=partial?result.returnId:result.refundId;
+  if(!eventId)throw Object.assign(
+    new Error('Coupon tracked full return requires canonical refund evidence'),
+    {code:'G11_COUPON_TRACKED_REFUND_EVIDENCE_MISSING',statusCode:409}
+  );
+  const reversed=await recordG11CouponReversalTx(tx,{
+    userId:actor.id,shopId:actor.shopId,role:actor.role
+  },{
+    redemptionId:receipt,invoiceId,reversalEventId:eventId,
+    kind:partial?'PARTIAL_RETURN':'FULL_RETURN'
+  });
+  if(result.status==='REFUNDED'&&!reversed.plan?.restoredUsage)
+    throw Object.assign(new Error('Coupon terminal tracked reversal incomplete'),
+      {code:'G11_COUPON_TRACKED_REVERSAL_INCOMPLETE',statusCode:409});
+  return {hasCoupon:true,creditedMinor:reversed.creditMinor};
+}
