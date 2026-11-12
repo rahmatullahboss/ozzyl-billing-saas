@@ -1168,7 +1168,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       let finalDiscount=discount;
       let couponClaim:{offerId:string;discountMinor:string}|null=null;
       if(body.couponCode){
-        if(!customer)bad('G11_COUPON_REQUIRES_CUSTOMER','গ্রাহকের পরিচয় নেই',422);
+        if(customer===null)throw new HttpError(422,'G11_COUPON_REQUIRES_CUSTOMER','গ্রাহকের পরিচয় নেই');
         const quote=await quoteG11CouponInCheckoutTx(tx,{
           userId:actor.id,shopId,role:actor.role
         },{
@@ -1221,7 +1221,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
         await recordG11CouponRedemptionTx(tx,{
           userId:actor.id,shopId,role:actor.role
         },{
-          shopId,customerId:customer.id,code:body.couponCode,idempotencyKey:key
+          shopId,customerId:customer.id,code:body.couponCode,idempotencyKey:key as string
         },couponClaim.offerId,billId,couponClaim.discountMinor);
       }
       const output={id:billId,number:String(no).padStart(6,'0'),status:'POSTED',totalMinor:taxQuote.totalMinor,paidMinor:taxQuote.totalMinor,issuedAt:inv.rows[0].created_at};
