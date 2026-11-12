@@ -3,10 +3,12 @@ import assert from 'node:assert/strict';
 import {MIGRATION_FILES} from '../src/migration-manifest.js';
 import {assess064Readiness} from '../scripts/a00-064-release-readiness-readonly.mjs';
 
+// A 064 release certificate cannot be retroactively re-approved by future DDL.
+const canonical064=MIGRATION_FILES.filter(f=>Number(f.slice(0,3))<=64);
 const sha='a'.repeat(40);
 const base=Object.freeze({
   sourceHead:sha,trackedMain:sha,remoteMain:sha,
-  manifest:MIGRATION_FILES,
+  manifest:canonical064,
   ledger:{
     status:'READ_ONLY_RUNNING_PRODUCTION_LEDGER_PASS',
     manifest:60,recorded:60,pendingCount:0,pending:[],
@@ -25,7 +27,7 @@ const check=(changed={})=>assess064Readiness({...base,...changed});
 
 test('A00 064: recognizes exact running 60/60 ledger without claiming release GO',()=>{
   const r=check();
-  assert.equal(MIGRATION_FILES.length,60);
+  assert.equal(canonical064.length,60);
   assert.equal(r.manifestCanonical064,true);
   assert.equal(r.productionSchemaStage,'ALREADY_064');
   assert.equal(r.liveLedgerVerified,true);
@@ -59,9 +61,9 @@ test('A00 064: remote main changes and stale local refs fail closed',()=>{
 });
 test('A00 064: immutable 055 and 056-064 names or numeric lineage cannot drift',()=>{
   for(const manifest of [
-    MIGRATION_FILES.slice(0,55),
-    [...MIGRATION_FILES.slice(0,59),'064_forged.sql'],
-    [...MIGRATION_FILES.slice(0,57),'062_duplicate.sql',...MIGRATION_FILES.slice(58)]
+    canonical064.slice(0,55),
+    [...canonical064.slice(0,59),'064_forged.sql'],
+    [...canonical064.slice(0,57),'062_duplicate.sql',...canonical064.slice(58)]
   ]){
     const r=check({manifest});
     assert.equal(r.manifestCanonical064,false);
@@ -85,7 +87,7 @@ test('A00 064: forged checksum, unknown file, broken prefix and gaps block relea
   }
 });
 test('A00 064: exact pending post-039 suffix is observed but never migration authorized',()=>{
-  const r=check({ledger:{...base.ledger,recorded:35,pendingCount:25,pending:MIGRATION_FILES.slice(35)}});
+  const r=check({ledger:{...base.ledger,recorded:35,pendingCount:25,pending:canonical064.slice(35)}});
   assert.equal(r.productionSchemaStage,'PRE_MIGRATION_039');
   assert.equal(r.liveLedgerVerified,false);
   assert.equal(r.pendingMigrations.length,25);
