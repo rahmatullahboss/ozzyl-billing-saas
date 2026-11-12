@@ -90,7 +90,7 @@ export function registerG11CouponRoutes(app:FastifyInstance){
       const {shopId}=params.parse(request.params);
       await member(request,shopId,false);
       return {ledgerPresent:g11CouponLedgerPresent(),managementEnabled:manageEnabled(),
-        postingEnabled:g11CouponPostingEnabled()&&manageEnabled()};
+        postingEnabled:g11CouponPostingEnabled()};
     },reply)
   );
   app.get('/api/shops/:shopId/g11/coupons',async(request,reply)=>
