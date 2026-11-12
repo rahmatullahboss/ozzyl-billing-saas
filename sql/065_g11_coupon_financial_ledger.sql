@@ -1,0 +1,266 @@
+-- G11 065 CANDIDATE ONLY: not registered in the canonical manifest.
+-- An independent, trusted coupon-capable checkout LOGIN will later inherit
+-- ozzyl_app + ozzyl_coupon_writer in ONE PostgreSQL transaction. Generic
+-- ozzyl_app SQL may never mint or change coupon financial evidence.
+-- No existing invoice, payment, stock, discount, refund or tax row is altered.
+DO $coupon_role$
+BEGIN
+  IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='ozzyl_coupon_writer') THEN
+    CREATE ROLE ozzyl_coupon_writer NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB
+      NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+  END IF;
+END $coupon_role$;
+
+CREATE TABLE g11_coupon_offers (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  shop_id UUID NOT NULL REFERENCES shops(id),
+  code TEXT NOT NULL CHECK(code ~ '^[A-Z0-9][A-Z0-9_-]{3,31}$'),
+  created_by UUID NOT NULL REFERENCES users(id),
+  active BOOLEAN NOT NULL DEFAULT FALSE,
+  discount_mode TEXT NOT NULL CHECK(discount_mode IN ('FIXED_MINOR','PERCENT_BPS')),
+  discount_value BIGINT NOT NULL CHECK(discount_value>0 AND discount_value<=9007199254740991),
+  minimum_subtotal_minor BIGINT NOT NULL DEFAULT 0
+    CHECK(minimum_subtotal_minor BETWEEN 0 AND 9007199254740991),
+  maximum_discount_minor BIGINT
+    CHECK(maximum_discount_minor IS NULL OR maximum_discount_minor BETWEEN 1 AND 9007199254740991),
+  starts_at TIMESTAMPTZ NOT NULL,
+  ends_at TIMESTAMPTZ NOT NULL,
+  campaign_use_limit BIGINT NOT NULL CHECK(campaign_use_limit BETWEEN 1 AND 1000000000),
+  customer_use_limit BIGINT NOT NULL CHECK(customer_use_limit BETWEEN 1 AND 1000000000),
+  stacking_policy TEXT NOT NULL DEFAULT 'EXCLUSIVE' CHECK(stacking_policy='EXCLUSIVE'),
+  recorded_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+  CONSTRAINT g11_coupon_time_valid CHECK(starts_at<ends_at),
+  CONSTRAINT g11_coupon_percentage_valid CHECK(discount_mode<>'PERCENT_BPS' OR discount_value<=10000),
+  UNIQUE(shop_id,id), UNIQUE(shop_id,code)
+);
+CREATE INDEX g11_coupon_offer_ending ON g11_coupon_offers(shop_id,ends_at) WHERE active;
+
+CREATE TABLE g11_coupon_redemptions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  shop_id UUID NOT NULL,
+  offer_id UUID NOT NULL,
+  customer_id UUID NOT NULL,
+  invoice_id UUID NOT NULL,
+  actor_user_id UUID NOT NULL REFERENCES users(id),
+  idem_key TEXT NOT NULL CHECK(idem_key ~ '^[A-Za-z0-9_-]{16,100}$'),
+  request_fingerprint TEXT NOT NULL CHECK(request_fingerprint ~ '^[a-f0-9]{64}$'),
+  discount_minor BIGINT NOT NULL CHECK(discount_minor BETWEEN 1 AND 9007199254740991),
+  recorded_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+  FOREIGN KEY(shop_id,offer_id) REFERENCES g11_coupon_offers(shop_id,id),
+  FOREIGN KEY(shop_id,customer_id) REFERENCES customers(shop_id,id),
+  FOREIGN KEY(shop_id,invoice_id) REFERENCES invoices(shop_id,id),
+  UNIQUE(shop_id,id), UNIQUE(shop_id,invoice_id),
+  UNIQUE(shop_id,offer_id,idem_key)
+);
+CREATE INDEX g11_coupon_redemption_usage
+  ON g11_coupon_redemptions(shop_id,offer_id,customer_id,id);
+
+CREATE TABLE g11_coupon_reversals (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  shop_id UUID NOT NULL,
+  redemption_id UUID NOT NULL,
+  invoice_id UUID NOT NULL,
+  reversal_event_id UUID NOT NULL,
+  reversal_type TEXT NOT NULL CHECK(reversal_type IN ('VOID','FULL_RETURN','PARTIAL_RETURN')),
+  credited_minor BIGINT NOT NULL CHECK(credited_minor BETWEEN 1 AND 9007199254740991),
+  recorded_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+  FOREIGN KEY(shop_id,redemption_id) REFERENCES g11_coupon_redemptions(shop_id,id),
+  FOREIGN KEY(shop_id,invoice_id) REFERENCES invoices(shop_id,id),
+  UNIQUE(shop_id,id), UNIQUE(shop_id,reversal_type,reversal_event_id)
+);
+CREATE INDEX g11_coupon_reversal_redemption
+  ON g11_coupon_reversals(shop_id,redemption_id,id);
+
+DO $coupon_rls$
+DECLARE tbl TEXT;
+BEGIN
+  FOREACH tbl IN ARRAY ARRAY['g11_coupon_offers','g11_coupon_redemptions','g11_coupon_reversals'] LOOP
+    EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY',tbl);
+    EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY',tbl);
+    EXECUTE format(
+      'CREATE POLICY %I ON %I FOR ALL USING (shop_id=NULLIF(current_setting(''app.shop_id'',true),'''')::uuid) WITH CHECK (shop_id=NULLIF(current_setting(''app.shop_id'',true),'''')::uuid)',
+      tbl||'_shop',tbl);
+    EXECUTE format('REVOKE ALL ON TABLE %I FROM PUBLIC,ozzyl_app',tbl);
+    EXECUTE format('GRANT SELECT,INSERT ON TABLE %I TO ozzyl_coupon_writer',tbl);
+  END LOOP;
+END $coupon_rls$;
+-- PostgreSQL SELECT FOR UPDATE needs UPDATE on at least one column.
+-- Only the independent NOLOGIN writer group receives this capability.
+GRANT UPDATE(active) ON g11_coupon_offers TO ozzyl_coupon_writer;
+
+CREATE FUNCTION g11_coupon_immutable() RETURNS trigger
+LANGUAGE plpgsql AS $immutable$
+BEGIN
+  RAISE EXCEPTION 'G11_COUPON_EVIDENCE_IMMUTABLE' USING ERRCODE='23514';
+END $immutable$;
+REVOKE ALL ON FUNCTION g11_coupon_immutable() FROM PUBLIC,ozzyl_app;
+CREATE TRIGGER g11_coupon_redemption_immutable
+  BEFORE UPDATE OR DELETE ON g11_coupon_redemptions
+  FOR EACH ROW EXECUTE FUNCTION g11_coupon_immutable();
+CREATE TRIGGER g11_coupon_reversal_immutable
+  BEFORE UPDATE OR DELETE ON g11_coupon_reversals
+  FOR EACH ROW EXECUTE FUNCTION g11_coupon_immutable();
+-- Offer parameters are immutable after issuance: only 'active' may be
+-- turned OFF by an authenticated server writer. Re-enable is forbidden.
+CREATE FUNCTION g11_coupon_offer_update_guard() RETURNS trigger
+LANGUAGE plpgsql AS $offer_guard$
+BEGIN
+  IF TG_OP='DELETE' OR
+     (TG_OP='UPDATE' AND
+       (OLD.active=FALSE AND NEW.active=TRUE OR
+        ROW(OLD.shop_id,OLD.id,OLD.code,OLD.created_by,OLD.discount_mode,
+          OLD.discount_value,OLD.minimum_subtotal_minor,OLD.maximum_discount_minor,
+          OLD.starts_at,OLD.ends_at,OLD.campaign_use_limit,OLD.customer_use_limit,
+          OLD.stacking_policy,OLD.recorded_at) IS DISTINCT FROM
+        ROW(NEW.shop_id,NEW.id,NEW.code,NEW.created_by,NEW.discount_mode,
+          NEW.discount_value,NEW.minimum_subtotal_minor,NEW.maximum_discount_minor,
+          NEW.starts_at,NEW.ends_at,NEW.campaign_use_limit,NEW.customer_use_limit,
+          NEW.stacking_policy,NEW.recorded_at))) THEN
+    RAISE EXCEPTION 'G11_COUPON_OFFER_IMMUTABLE' USING ERRCODE='23514';
+  END IF;
+  RETURN NEW;
+END $offer_guard$;
+REVOKE ALL ON FUNCTION g11_coupon_offer_update_guard() FROM PUBLIC,ozzyl_app;
+CREATE TRIGGER g11_coupon_offer_guard
+  BEFORE UPDATE OR DELETE ON g11_coupon_offers
+  FOR EACH ROW EXECUTE FUNCTION g11_coupon_offer_update_guard();
+
+CREATE FUNCTION g11_coupon_assert_owner() RETURNS trigger
+LANGUAGE plpgsql AS $owner_guard$
+BEGIN
+  IF NOT EXISTS(SELECT 1 FROM memberships WHERE shop_id=NEW.shop_id
+       AND user_id=NEW.created_by AND role='OWNER' AND active
+       AND invite_revoked_at IS NULL)
+     OR NOT EXISTS(SELECT 1 FROM shops WHERE id=NEW.shop_id
+       AND subscription_disabled_at IS NULL AND
+       (subscription_mode='ONGOING' OR active_until>transaction_timestamp())) THEN
+    RAISE EXCEPTION 'G11_COUPON_OWNER_NOT_ACTIVE' USING ERRCODE='23514';
+  END IF;
+  NEW.id=gen_random_uuid();
+  NEW.recorded_at=clock_timestamp();
+  RETURN NEW;
+END $owner_guard$;
+REVOKE ALL ON FUNCTION g11_coupon_assert_owner() FROM PUBLIC,ozzyl_app;
+CREATE TRIGGER g11_coupon_offer_owner_guard
+  BEFORE INSERT ON g11_coupon_offers
+  FOR EACH ROW EXECUTE FUNCTION g11_coupon_assert_owner();
+
+CREATE FUNCTION g11_coupon_assert_redemption() RETURNS trigger
+LANGUAGE plpgsql AS $redeem_guard$
+DECLARE off g11_coupon_offers%ROWTYPE;
+        invoice_row RECORD;
+        campaign_uses BIGINT;
+        customer_uses BIGINT;
+BEGIN
+  -- Every active/redemption/reversal writer serializes on ONE offer row.
+  SELECT * INTO off FROM g11_coupon_offers
+   WHERE shop_id=NEW.shop_id AND id=NEW.offer_id FOR UPDATE;
+  IF off.id IS NULL OR NOT off.active OR transaction_timestamp()<off.starts_at
+     OR transaction_timestamp()>=off.ends_at THEN
+    RAISE EXCEPTION 'G11_COUPON_NOT_AVAILABLE' USING ERRCODE='23514';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM customers WHERE shop_id=NEW.shop_id
+       AND id=NEW.customer_id AND active=TRUE)
+     OR NOT EXISTS (SELECT 1 FROM memberships WHERE shop_id=NEW.shop_id
+       AND user_id=NEW.actor_user_id AND active=TRUE AND invite_revoked_at IS NULL
+       AND role IN ('OWNER','CASHIER')) THEN
+    RAISE EXCEPTION 'G11_COUPON_ACTOR_OR_CUSTOMER_INVALID' USING ERRCODE='23514';
+  END IF;
+  SELECT id,customer_id,discount_minor,discount_mode,status,tracked_order
+   INTO invoice_row FROM invoices WHERE shop_id=NEW.shop_id AND id=NEW.invoice_id;
+  IF invoice_row.id IS NULL OR invoice_row.customer_id IS DISTINCT FROM NEW.customer_id
+       OR invoice_row.discount_minor<>NEW.discount_minor OR
+       invoice_row.discount_mode<>'FIXED' OR invoice_row.status<>'POSTED' THEN
+    RAISE EXCEPTION 'G11_COUPON_INVOICE_MISMATCH' USING ERRCODE='23514';
+  END IF;
+  -- No independent coupon claim outside an actual committed-in-this-TX
+  -- invoice discount snapshot. Cancelled claims free a use only after
+  -- a verified complete refund/void compensation is recorded.
+  SELECT count(*)::bigint INTO campaign_uses FROM g11_coupon_redemptions r
+   WHERE r.shop_id=NEW.shop_id AND r.offer_id=NEW.offer_id
+     AND (SELECT COALESCE(sum(v.credited_minor),0) FROM g11_coupon_reversals v
+          WHERE v.shop_id=r.shop_id AND v.redemption_id=r.id)<r.discount_minor;
+  SELECT count(*)::bigint INTO customer_uses FROM g11_coupon_redemptions r
+   WHERE r.shop_id=NEW.shop_id AND r.offer_id=NEW.offer_id
+     AND r.customer_id=NEW.customer_id
+     AND (SELECT COALESCE(sum(v.credited_minor),0) FROM g11_coupon_reversals v
+          WHERE v.shop_id=r.shop_id AND v.redemption_id=r.id)<r.discount_minor;
+  IF campaign_uses>=off.campaign_use_limit OR customer_uses>=off.customer_use_limit THEN
+    RAISE EXCEPTION 'G11_COUPON_USE_LIMIT' USING ERRCODE='23514';
+  END IF;
+  NEW.id=gen_random_uuid();
+  NEW.recorded_at=clock_timestamp();
+  RETURN NEW;
+END $redeem_guard$;
+REVOKE ALL ON FUNCTION g11_coupon_assert_redemption() FROM PUBLIC,ozzyl_app;
+CREATE TRIGGER g11_coupon_redemption_guard
+  BEFORE INSERT ON g11_coupon_redemptions
+  FOR EACH ROW EXECUTE FUNCTION g11_coupon_assert_redemption();
+
+CREATE FUNCTION g11_coupon_assert_reversal() RETURNS trigger
+LANGUAGE plpgsql AS $reverse_guard$
+DECLARE redemption RECORD;
+        inv_status TEXT;
+        used BIGINT;
+BEGIN
+  -- Consistent lock order: offer first, then redemption history.
+  SELECT r.offer_id,r.invoice_id,r.discount_minor
+    INTO redemption FROM g11_coupon_redemptions r
+    WHERE r.shop_id=NEW.shop_id AND r.id=NEW.redemption_id;
+  IF redemption.offer_id IS NULL OR redemption.invoice_id<>NEW.invoice_id THEN
+    RAISE EXCEPTION 'G11_COUPON_REVERSAL_SCOPE' USING ERRCODE='23514';
+  END IF;
+  PERFORM 1 FROM g11_coupon_offers WHERE shop_id=NEW.shop_id
+       AND id=redemption.offer_id FOR UPDATE;
+  SELECT status INTO inv_status FROM invoices WHERE shop_id=NEW.shop_id
+       AND id=NEW.invoice_id;
+  IF NEW.reversal_type='VOID' THEN
+    IF inv_status<>'VOIDED' OR NOT EXISTS(SELECT 1 FROM audit_events
+          WHERE shop_id=NEW.shop_id AND id=NEW.reversal_event_id
+            AND target_id=NEW.invoice_id AND action='BILL_VOIDED') THEN
+      RAISE EXCEPTION 'G11_COUPON_VOID_EVIDENCE_MISSING' USING ERRCODE='23514';
+    END IF;
+  ELSIF NEW.reversal_type='FULL_RETURN' THEN
+    IF inv_status<>'REFUNDED' OR NOT EXISTS(SELECT 1 FROM refund_records
+          WHERE shop_id=NEW.shop_id AND id=NEW.reversal_event_id
+            AND invoice_id=NEW.invoice_id) THEN
+      RAISE EXCEPTION 'G11_COUPON_REFUND_EVIDENCE_MISSING' USING ERRCODE='23514';
+    END IF;
+  ELSIF NOT EXISTS(SELECT 1 FROM invoice_order_partial_returns
+       WHERE shop_id=NEW.shop_id AND id=NEW.reversal_event_id
+         AND invoice_id=NEW.invoice_id) THEN
+    RAISE EXCEPTION 'G11_COUPON_PARTIAL_EVIDENCE_MISSING' USING ERRCODE='23514';
+  END IF;
+  SELECT COALESCE(sum(credited_minor),0) INTO used FROM g11_coupon_reversals
+    WHERE shop_id=NEW.shop_id AND redemption_id=NEW.redemption_id;
+  IF used+NEW.credited_minor>redemption.discount_minor THEN
+    RAISE EXCEPTION 'G11_COUPON_REVERSAL_OVER_CREDIT' USING ERRCODE='23514';
+  END IF;
+  IF NEW.reversal_type IN ('VOID','FULL_RETURN') AND
+       used+NEW.credited_minor<>redemption.discount_minor THEN
+    RAISE EXCEPTION 'G11_COUPON_FULL_REVERSAL_INCOMPLETE' USING ERRCODE='23514';
+  END IF;
+  IF used+NEW.credited_minor=redemption.discount_minor AND
+       inv_status NOT IN ('VOIDED','REFUNDED') THEN
+    RAISE EXCEPTION 'G11_COUPON_PREMATURE_USAGE_RESTORE' USING ERRCODE='23514';
+  END IF;
+  NEW.id=gen_random_uuid();
+  NEW.recorded_at=clock_timestamp();
+  RETURN NEW;
+END $reverse_guard$;
+REVOKE ALL ON FUNCTION g11_coupon_assert_reversal() FROM PUBLIC,ozzyl_app;
+CREATE TRIGGER g11_coupon_reversal_guard
+  BEFORE INSERT ON g11_coupon_reversals
+  FOR EACH ROW EXECUTE FUNCTION g11_coupon_assert_reversal();
+
+-- App-role forged inserts must stay DENIED even if the app can read bills.
+-- No runtime LOGIN/secrets are created here; no feature is automatically ON.
+DO $coupon_acl$
+BEGIN
+  IF pg_has_role('ozzyl_app','ozzyl_coupon_writer','MEMBER')
+    OR has_any_column_privilege('ozzyl_app','g11_coupon_offers','INSERT')
+    OR has_any_column_privilege('ozzyl_app','g11_coupon_redemptions','INSERT')
+    OR has_any_column_privilege('ozzyl_app','g11_coupon_reversals','INSERT') THEN
+    RAISE EXCEPTION 'G11_COUPON_GENERIC_SQL_FORGERY_BOUNDARY' USING ERRCODE='42501';
+  END IF;
+END $coupon_acl$;
