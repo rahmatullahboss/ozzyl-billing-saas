@@ -41,12 +41,14 @@ test('A00 RI03 real PostgreSQL 18: adjusted customer spending, archived, zero, R
   await admin.query('CREATE DATABASE "'+name+'"');created=true;
   owner=new pg.Client({connectionString:qaOwner.toString()});await owner.connect();
   const {MIGRATION_FILES}=await import('../src/migration-manifest.js');
-  assert.equal(MIGRATION_FILES.length,60,'current forward-only 059–063 security extensions');
-  assert.deepEqual(MIGRATION_FILES.slice(48,51),[
+  // Historical RI03/064 evidence stays frozen; newer feature migrations are separate.
+  const canonical064=MIGRATION_FILES.filter(f=>Number(f.slice(0,3))<=64);
+  assert.equal(canonical064.length,60,'historical 064 prefix remains immutable');
+  assert.deepEqual(canonical064.slice(48,51),[
     '053_saas_provider_auth_risk_readiness.sql',
     '054_marketing_consent_events.sql',
     '055_cogs_evidence_sidecar.sql']);
-  assert.deepEqual(MIGRATION_FILES.slice(51),[
+  assert.deepEqual(canonical064.slice(51),[
     '056_dealer_platform_acl_lockdown.sql',
     '057_dealer_platform_dedicated_role.sql',
     '058_dealer_verified_identity_lock.sql',
@@ -56,7 +58,7 @@ test('A00 RI03 real PostgreSQL 18: adjusted customer spending, archived, zero, R
     '062_auth_identity_control_acl_lockdown.sql',
     '063_consent_authenticated_writer.sql',
     '064_membership_row_lock_anchor.sql']);
-  for(const f of MIGRATION_FILES)await owner.query(await readFile(new URL('../sql/'+f,import.meta.url),'utf8'));
+  for(const f of canonical064)await owner.query(await readFile(new URL('../sql/'+f,import.meta.url),'utf8'));
   const [ownerA,ownerB,cashier,shopA,shopB,repeat,once,zero,archived,buyerB]=
     Array.from({length:10},()=>randomUUID());
   const tag=randomUUID().slice(0,8),sessions=new Map<string,string>();
