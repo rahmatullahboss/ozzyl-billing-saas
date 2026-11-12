@@ -271,39 +271,49 @@ try{
   const partClaim=await scoped(writer,tx=>repository.recordG11CouponRedemptionTx(tx,
     actor,{shopId:shop,customerId:customer,code:partialRule.code,
       idempotencyKey:'g11_partial_claim_001'},partialDraft.id,tracked,'1000'));
-  const makePartial=async(credit)=>{
-    const p=await owner.query(`INSERT INTO invoice_order_partial_returns
+  const makePartial=async(credit,terminal=false,probe=false)=>
+    scoped(writer,async tx=>{
+      const p=await tx.query(`INSERT INTO invoice_order_partial_returns
+        (shop_id,invoice_id,actor_user_id,credit_minor,refund_minor,reason)
+        VALUES($1,$2,$3,$4,$4,'Synthetic inspected partial return')
+        RETURNING id`,[shop,tracked,user,credit]);
+      await tx.query(`INSERT INTO refund_records
+        (shop_id,invoice_id,actor_user_id,original_cashier_user_id,
+         partial_return_id,amount_minor,method,reason)
+        VALUES($1,$2,$3,$3,$4,$5,'CASH','Synthetic partial return refund')`,
+        [shop,tracked,user,p.rows[0].id,credit]);
+      if(terminal)await tx.query(
+        "UPDATE invoices SET status='REFUNDED' WHERE shop_id=$1 AND id=$2",
+        [shop,tracked]);
+      if(probe)await expectedReject(tx,`INSERT INTO g11_coupon_reversals
+        (shop_id,redemption_id,invoice_id,reversal_event_id,reversal_type,credited_minor)
+        VALUES($1,$2,$3,$4,'PARTIAL_RETURN',500)`,
+        [shop,partClaim,tracked,p.rows[0].id],'23514',true);
+      const result=await repository.recordG11CouponReversalTx(tx,actor,{
+        redemptionId:partClaim,invoiceId:tracked,
+        reversalEventId:p.rows[0].id,kind:'PARTIAL_RETURN'
+      });
+      return {id:p.rows[0].id,result};
+    });
+  // Direct app-role partial return without coupon compensation must fail at
+  // deferred COMMIT and leave original tracked invoice history untouched.
+  let rawPartialCode='';
+  try{
+    await scoped(app,tx=>tx.query(`INSERT INTO invoice_order_partial_returns
       (shop_id,invoice_id,actor_user_id,credit_minor,refund_minor,reason)
-      VALUES($1,$2,$3,$4,$4,'Synthetic inspected partial return')
-      RETURNING id`,[shop,tracked,user,credit]);
-    await owner.query(`INSERT INTO refund_records
-      (shop_id,invoice_id,actor_user_id,original_cashier_user_id,
-       partial_return_id,amount_minor,method,reason)
-      VALUES($1,$2,$3,$3,$4,$5,'CASH','Synthetic partial return refund')`,
-      [shop,tracked,user,p.rows[0].id,credit]);
-    return p.rows[0].id;
-  };
-  const part1=await makePartial(3000);
-  await scoped(writer,async tx=>{
-    await expectedReject(tx,`INSERT INTO g11_coupon_reversals
-      (shop_id,redemption_id,invoice_id,reversal_event_id,reversal_type,credited_minor)
-      VALUES($1,$2,$3,$4,'PARTIAL_RETURN',500)`,
-      [shop,partClaim,tracked,part1],'23514',true);
-  });
-  const partial1=await scoped(writer,tx=>repository.recordG11CouponReversalTx(
-    tx,actor,{redemptionId:partClaim,invoiceId:tracked,
-      reversalEventId:part1,kind:'PARTIAL_RETURN'}));
+      VALUES($1,$2,$3,3000,0,'Forged missing coupon reversal')`,
+      [shop,tracked,user]));
+  }catch(e){rawPartialCode=e?.code??'';}
+  assert.equal(rawPartialCode,'23514',
+    'partial return without coupon reversal must rollback at commit');
+  const countAfterDenied=await owner.query(`SELECT COUNT(*)::int AS n
+    FROM invoice_order_partial_returns WHERE shop_id=$1 AND invoice_id=$2`,
+    [shop,tracked]);
+  assert.equal(countAfterDenied.rows[0].n,0);
+  const {id:part1,result:partial1}=await makePartial(3000,false,true);
   assert.equal(partial1.creditMinor,'333');
   assert.equal(partial1.plan?.restoredUsage,false);
-  const part2=await makePartial(6000);
-  const partial2=await scoped(writer,async tx=>{
-    await tx.query("UPDATE invoices SET status='REFUNDED' WHERE shop_id=$1 AND id=$2",
-      [shop,tracked]);
-    return repository.recordG11CouponReversalTx(tx,actor,{
-      redemptionId:partClaim,invoiceId:tracked,
-      reversalEventId:part2,kind:'PARTIAL_RETURN'
-    });
-  });
+  const {id:part2,result:partial2}=await makePartial(6000,true);
   assert.equal(partial2.creditMinor,'667');
   assert.equal(partial2.plan?.restoredUsage,true);
   const recoveredInvoice=await makeInvoice(customer,6);
@@ -589,6 +599,7 @@ try{
     reopeningClosedOfferDenied:true,
     partialReturnCanonicalProof:true,
     partialReturnForgedCreditDenied:true,
+    directPartialReturnWithoutCouponEvidenceDenied:true,
     proportionalCouponCredits:['333','667'],
     partialReturnFullRefundRestoresUsage:true,
     dedicatedCouponCheckoutCredentialVerified:true,
