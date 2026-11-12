@@ -17,6 +17,8 @@ CREATE TABLE g11_coupon_offers (
   code TEXT NOT NULL CHECK(code ~ '^[A-Z0-9][A-Z0-9_-]{3,31}$'),
   created_by UUID NOT NULL REFERENCES users(id),
   active BOOLEAN NOT NULL DEFAULT FALSE,
+  ever_activated BOOLEAN NOT NULL DEFAULT FALSE,
+  CONSTRAINT g11_coupon_active_evidence CHECK(NOT active OR ever_activated),
   discount_mode TEXT NOT NULL CHECK(discount_mode IN ('FIXED_MINOR','PERCENT_BPS')),
   discount_value BIGINT NOT NULL CHECK(discount_value>0 AND discount_value<=9007199254740991),
   minimum_subtotal_minor BIGINT NOT NULL DEFAULT 0
@@ -105,18 +107,35 @@ CREATE TRIGGER g11_coupon_reversal_immutable
 CREATE FUNCTION g11_coupon_offer_update_guard() RETURNS trigger
 LANGUAGE plpgsql AS $offer_guard$
 BEGIN
-  IF TG_OP='DELETE' OR
-     (TG_OP='UPDATE' AND
-       (OLD.active=FALSE AND NEW.active=TRUE OR
-        ROW(OLD.shop_id,OLD.id,OLD.code,OLD.created_by,OLD.discount_mode,
-          OLD.discount_value,OLD.minimum_subtotal_minor,OLD.maximum_discount_minor,
-          OLD.starts_at,OLD.ends_at,OLD.campaign_use_limit,OLD.customer_use_limit,
-          OLD.stacking_policy,OLD.recorded_at) IS DISTINCT FROM
-        ROW(NEW.shop_id,NEW.id,NEW.code,NEW.created_by,NEW.discount_mode,
-          NEW.discount_value,NEW.minimum_subtotal_minor,NEW.maximum_discount_minor,
-          NEW.starts_at,NEW.ends_at,NEW.campaign_use_limit,NEW.customer_use_limit,
-          NEW.stacking_policy,NEW.recorded_at))) THEN
+  IF TG_OP='DELETE' THEN
     RAISE EXCEPTION 'G11_COUPON_OFFER_IMMUTABLE' USING ERRCODE='23514';
+  END IF;
+  IF ROW(OLD.shop_id,OLD.id,OLD.code,OLD.created_by,OLD.discount_mode,
+         OLD.discount_value,OLD.minimum_subtotal_minor,OLD.maximum_discount_minor,
+         OLD.starts_at,OLD.ends_at,OLD.campaign_use_limit,OLD.customer_use_limit,
+         OLD.stacking_policy,OLD.recorded_at) IS DISTINCT FROM
+     ROW(NEW.shop_id,NEW.id,NEW.code,NEW.created_by,NEW.discount_mode,
+         NEW.discount_value,NEW.minimum_subtotal_minor,NEW.maximum_discount_minor,
+         NEW.starts_at,NEW.ends_at,NEW.campaign_use_limit,NEW.customer_use_limit,
+         NEW.stacking_policy,NEW.recorded_at) THEN
+    RAISE EXCEPTION 'G11_COUPON_OFFER_IMMUTABLE' USING ERRCODE='23514';
+  END IF;
+  IF NOT OLD.active AND NEW.active THEN
+    -- Only one DRAFT -> ACTIVE transition. Once CLOSED, reopening needs a
+    -- separately authorized replacement offer with a new code/evidence.
+    IF OLD.ever_activated OR NOT EXISTS(
+       SELECT 1 FROM memberships WHERE shop_id=OLD.shop_id
+         AND user_id=OLD.created_by AND role='OWNER' AND active
+         AND invite_revoked_at IS NULL) OR NOT EXISTS(
+       SELECT 1 FROM shops WHERE id=OLD.shop_id
+         AND subscription_disabled_at IS NULL
+         AND (subscription_mode='ONGOING' OR active_until>transaction_timestamp()))
+    THEN
+      RAISE EXCEPTION 'G11_COUPON_REACTIVATION_DENIED' USING ERRCODE='23514';
+    END IF;
+    NEW.ever_activated=TRUE;
+  ELSE
+    NEW.ever_activated=OLD.ever_activated;
   END IF;
   RETURN NEW;
 END $offer_guard$;
@@ -128,6 +147,9 @@ CREATE TRIGGER g11_coupon_offer_guard
 CREATE FUNCTION g11_coupon_assert_owner() RETURNS trigger
 LANGUAGE plpgsql AS $owner_guard$
 BEGIN
+  IF NEW.active OR NEW.ever_activated THEN
+    RAISE EXCEPTION 'G11_COUPON_DRAFT_FIRST' USING ERRCODE='23514';
+  END IF;
   IF NOT EXISTS(SELECT 1 FROM memberships WHERE shop_id=NEW.shop_id
        AND user_id=NEW.created_by AND role='OWNER' AND active
        AND invite_revoked_at IS NULL)
