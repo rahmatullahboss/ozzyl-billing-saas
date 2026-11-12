@@ -474,6 +474,22 @@ try{
       method:'MANUAL_BANK',expectedAmountMinor:10000},randomUUID());
   assert.equal(ordinaryRefund.statusCode,201,
     'ordinary refund regression: '+ordinaryRefund.body.slice(0,450));
+  stage='SQL_FAIL_CLOSED_WITHOUT_COUPON_REVERSAL';
+  // An operator disabling the runtime coupon-ledger flag must not permit
+  // a generic SQL role to close an earlier coupon invoice without a matching
+  // immutable reversal. A deferred constraint checks at COMMIT.
+  let unbackedVoidCode='';
+  try{
+    await scoped(app,tx=>tx.query(
+      "UPDATE invoices SET status='VOIDED' WHERE shop_id=$1 AND id=$2",
+      [shop,recoveredInvoice]));
+  }catch(e){unbackedVoidCode=e?.code??'';}
+  assert.equal(unbackedVoidCode,'23514',
+    'database must reject coupon invoice closure without reversal');
+  const stillPosted=await owner.query(
+    'SELECT status FROM invoices WHERE shop_id=$1 AND id=$2',[shop,recoveredInvoice]);
+  assert.equal(stillPosted.rows[0].status,'POSTED');
+  report.sqlCouponClosedWithoutReversalDenied=true;
   report.httpCouponBillReplayRefundVoidPass=true;
   report.httpDisabledCouponRejected=true;
   report.httpOrdinaryCheckoutRefundUnchanged=true;
