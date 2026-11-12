@@ -249,6 +249,62 @@ try{
   await assert.rejects(
     ()=>scoped(writer,tx=>repository.quoteG11CouponInCheckoutTx(tx,actor,pricing)),
     /G11_COUPON_NOT_AVAILABLE/);
+  stage='CANONICAL_PARTIAL_RETURN_PROPORTIONAL_CREDITS';
+  const partialRule={...rule,code:'G11PARTIAL',campaignUseLimit:'1',
+    customerUseLimit:'1'};
+  const partialDraft=await scoped(writer,tx=>
+    repository.issueG11CouponOfferTx(tx,actor,partialRule));
+  await scoped(writer,tx=>repository.activateG11CouponOfferTx(
+    tx,actor,partialDraft.id));
+  const tracked=(await owner.query(`INSERT INTO invoices
+    (shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,customer_id,
+     customer_name,customer_phone,discount_minor,discount_mode,discount_rate_bps,
+     tracked_order,handover_method,delivery_stage)
+    VALUES($1,5,$2,9000,9000,$3,'Coupon Buyer','+8801712345678',
+      1000,'FIXED',0,TRUE,'PICKUP_LATER','PENDING') RETURNING id`,
+    [shop,user,customer])).rows[0].id;
+  await owner.query(`INSERT INTO invoice_lines
+    (shop_id,invoice_id,line_no,description,quantity,unit_price_minor,total_minor)
+    VALUES($1,$2,1,'Synthetic tracked item',1,10000,10000)`,[shop,tracked]);
+  const partClaim=await scoped(writer,tx=>repository.recordG11CouponRedemptionTx(tx,
+    actor,{shopId:shop,customerId:customer,code:partialRule.code,
+      idempotencyKey:'g11_partial_claim_001'},partialDraft.id,tracked,'1000'));
+  const makePartial=async(credit)=>{
+    const p=await owner.query(`INSERT INTO invoice_order_partial_returns
+      (shop_id,invoice_id,actor_user_id,credit_minor,refund_minor,reason)
+      VALUES($1,$2,$3,$4,$4,'Synthetic inspected partial return')
+      RETURNING id`,[shop,tracked,user,credit]);
+    await owner.query(`INSERT INTO refund_records
+      (shop_id,invoice_id,actor_user_id,original_cashier_user_id,
+       partial_return_id,amount_minor,method,reason)
+      VALUES($1,$2,$3,$3,$4,$5,'CASH','Synthetic partial return refund')`,
+      [shop,tracked,user,p.rows[0].id,credit]);
+    return p.rows[0].id;
+  };
+  const part1=await makePartial(3000);
+  await scoped(writer,async tx=>{
+    await expectedReject(tx,`INSERT INTO g11_coupon_reversals
+      (shop_id,redemption_id,invoice_id,reversal_event_id,reversal_type,credited_minor)
+      VALUES($1,$2,$3,$4,'PARTIAL_RETURN',500)`,
+      [shop,partClaim,tracked,part1],'23514',true);
+  });
+  const partial1=await scoped(writer,tx=>repository.recordG11CouponReversalTx(
+    tx,actor,{redemptionId:partClaim,invoiceId:tracked,
+      reversalEventId:part1,kind:'PARTIAL_RETURN'}));
+  assert.equal(partial1.creditMinor,'333');
+  assert.equal(partial1.plan?.restoredUsage,false);
+  const part2=await makePartial(6000);
+  await owner.query("UPDATE invoices SET status='REFUNDED' WHERE id=$1",[tracked]);
+  const partial2=await scoped(writer,tx=>repository.recordG11CouponReversalTx(
+    tx,actor,{redemptionId:partClaim,invoiceId:tracked,
+      reversalEventId:part2,kind:'PARTIAL_RETURN'}));
+  assert.equal(partial2.creditMinor,'667');
+  assert.equal(partial2.plan?.restoredUsage,true);
+  const recoveredInvoice=await makeInvoice(customer,6);
+  const recycled=await scoped(writer,tx=>repository.recordG11CouponRedemptionTx(
+    tx,actor,{shopId:shop,customerId:customer,code:partialRule.code,
+      idempotencyKey:'g11_partial_restored_002'},partialDraft.id,recoveredInvoice,'1000'));
+  assert.match(recycled,/^[a-f0-9-]{36}$/i);
   report.status='G11_COUPON065_PG18_PASS';
   Object.assign(report,{canonicalApplied:60,canonicalReplay:60,
     candidateAppliedToDisposableDb:true,forcedRlsTables:3,
@@ -258,7 +314,11 @@ try{
     newRedemptionsAfterRefund:1,
     realRepoDraftFirst:true,oneTimeActivation:true,
     realRepoLockedQuote:true,realRepoImmutableReceipt:true,
-    reopeningClosedOfferDenied:true});
+    reopeningClosedOfferDenied:true,
+    partialReturnCanonicalProof:true,
+    partialReturnForgedCreditDenied:true,
+    proportionalCouponCredits:['333','667'],
+    partialReturnFullRefundRestoresUsage:true});
 }catch(error){
   report.stage=stage;
   report.failureCode=error?.code??null;
