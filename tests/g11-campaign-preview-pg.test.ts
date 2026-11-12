@@ -54,9 +54,10 @@ test('G11 M2 real PG18: owner-only RI03 projection, two shops, FORCE RLS, incomp
     owner=new pg.Client({connectionString:ownerUrl.toString()});
     await owner.connect();
     const {MIGRATION_FILES}=await import('../src/migration-manifest.js');
-    assert.equal(MIGRATION_FILES.length,60);
-    assert.equal(MIGRATION_FILES.at(-1),'064_membership_row_lock_anchor.sql');
-    for(const file of MIGRATION_FILES)
+    const canonical064=MIGRATION_FILES.filter(f=>Number(f.slice(0,3))<=64);
+    assert.equal(canonical064.length,60);
+    assert.equal(canonical064.at(-1),'064_membership_row_lock_anchor.sql');
+    for(const file of canonical064)
       await owner.query(await readFile(new URL('../sql/'+file,import.meta.url),'utf8'));
 
     const [ownerA,ownerB,cashier,shopA,shopB,buyerA,archivedA,buyerB,
