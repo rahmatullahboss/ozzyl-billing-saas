@@ -60,20 +60,21 @@ try{
   ROLLBACK;`;
   const raw=docker(['exec',db,'psql','-X','-A','-t','-U','ozzyl_owner',
     '-d','ozzyl_billing','-v','ON_ERROR_STOP=1','-F','|','-c',sql]);
-  const row=raw.split(/\r?\n/).find(x=>/^\d+\|\d+\|\d+\|[tf]\|[tf]\|[tf]\|[tf]$/.test(x));
+  const row=raw.split(/\r?\n/).find(x=>/^\d+\|\d+\|\d+\|(?:t|f|true|false)\|(?:t|f|true|false)\|(?:t|f|true|false)\|(?:t|f|true|false)$/.test(x));
   assert.ok(row,'Coupon audit result not parseable');
   const [ledger,tables,forced,migration,group,login,grants]=row.split('|');
+  const yes=(value)=>value==='t'||value==='true';
   const ready=ledger==='61'&&tables==='3'&&forced==='3'&&
-    migration==='t'&&group==='t'&&login==='t'&&grants==='t';
+    yes(migration)&&yes(group)&&yes(login)&&yes(grants);
   output={
     status:ready?'G11_COUPON065_LOGIN_SCHEMA_READY_FOR_RELEASE_SIGNOFF':
       'G11_COUPON065_LOGIN_SCHEMA_HOLD',
     canonicalMigrations:Number(ledger),
     couponTables:Number(tables),forceRlsTables:Number(forced),
-    migration065Registered:migration==='t',
-    writerGroupNoLogin:group==='t',
-    dedicatedLoginLeastPrivilege:login==='t',
-    exactTwoInheritedNonSetNonAdminRoles:grants==='t',
+    migration065Registered:yes(migration),
+    writerGroupNoLogin:yes(group),
+    dedicatedLoginLeastPrivilege:yes(login),
+    exactTwoInheritedNonSetNonAdminRoles:yes(grants),
     writesPerformed:false,credentialsLogged:false,
     couponPostingAuthorized:false,productionGo:false
   };
