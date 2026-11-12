@@ -71,7 +71,8 @@ function cmd(program,args){
   const result=spawnSync(program,args,{encoding:'utf8',timeout:120000,maxBuffer:1024*1024});
   if(result.status!==0||result.error)throw Error(program+' private media R2 operation failed (exit '+result.status+')');
 }
-const id=new Date().toISOString().replaceAll(':','-');
+const archiveAt=new Date().toISOString();
+const id=archiveAt.replaceAll(':','-');
 const name='ozzyl-billing-media-'+id+'-'+randomBytes(4).toString('hex')+'.mb1.gcm';
 const day=id.slice(0,10);
 const bucket='ozzyl-billing-backups';
@@ -112,7 +113,8 @@ try{
     objects:checked,bytes:cursor,archiveBytes:encrypted.length,
     encryptedSha256:sha(encrypted),r2Checksum:'MATCH',
     isolatedFileRestore:'PASS',mediaMetadataReconciled:metadataReconciled,
-    activeMetadataReferences:metadataReferences,remoteIsPrivateBackup:true}));
+    activeMetadataReferences:metadataReferences,remoteIsPrivateBackup:true,
+    mediaR2Object:remote,mediaCreatedAt:archiveAt}));
 }finally{
   mediaKey.fill(0);
   await rm(tmp,{recursive:true,force:true});
