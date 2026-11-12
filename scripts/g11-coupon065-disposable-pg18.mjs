@@ -351,6 +351,46 @@ try{
     WHERE shop_id=$1 AND invoice_no=7`,[shop])).rows[0].n,1);
   assert.equal((await owner.query(`SELECT COUNT(*)::int AS n FROM g11_coupon_redemptions
     WHERE shop_id=$1 AND offer_id=$2`,[shop,atomicDraft.id])).rows[0].n,1);
+  stage='PG18_CANDIDATE_DB_DUMP_RESTORE';
+  const restoreName='ozzyl_g11_coupon_restore_'+id;
+  await owner.query('CREATE DATABASE "'+restoreName+'"');
+  const dumped=spawnSync('docker',['exec',container,
+    'pg_dump','-U','ozzyl_owner','-Fc','--no-acl',dbName],
+    {encoding:null,maxBuffer:12*1024*1024,timeout:30000});
+  assert.equal(dumped.status,0,'candidate PostgreSQL dump failed');
+  assert.ok(dumped.stdout?.length>200);
+  const restored=spawnSync('docker',['exec','-i',container,
+    'pg_restore','-U','ozzyl_owner','--no-owner','--no-acl',
+    '-d',restoreName],
+    {input:dumped.stdout,encoding:'utf8',maxBuffer:512*1024,timeout:45000});
+  assert.equal(restored.status,0,'candidate PostgreSQL restore failed');
+  const restoredOwnerUrl='postgres://ozzyl_owner:'+ownerPass+
+    '@127.0.0.1:'+port+'/'+restoreName;
+  const restoredDb=new pg.Client({connectionString:restoredOwnerUrl});
+  try{
+    await restoredDb.connect();
+    const baseline=await restoredDb.query(
+      'SELECT COUNT(*)::int AS n FROM schema_migrations');
+    assert.equal(baseline.rows[0].n,60);
+    const restoredCounts=await restoredDb.query(`SELECT
+      (SELECT COUNT(*)::int FROM g11_coupon_offers) AS offers,
+      (SELECT COUNT(*)::int FROM g11_coupon_redemptions) AS claims,
+      (SELECT COUNT(*)::int FROM g11_coupon_reversals) AS reversals,
+      (SELECT COUNT(*)::int FROM pg_class
+       WHERE relname IN ('g11_coupon_offers','g11_coupon_redemptions','g11_coupon_reversals')
+         AND relrowsecurity AND relforcerowsecurity) AS forced`);
+    const sourceCounts=await owner.query(`SELECT
+      (SELECT COUNT(*)::int FROM g11_coupon_offers) AS offers,
+      (SELECT COUNT(*)::int FROM g11_coupon_redemptions) AS claims,
+      (SELECT COUNT(*)::int FROM g11_coupon_reversals) AS reversals,
+      (SELECT COUNT(*)::int FROM pg_class
+       WHERE relname IN ('g11_coupon_offers','g11_coupon_redemptions','g11_coupon_reversals')
+         AND relrowsecurity AND relforcerowsecurity) AS forced`);
+    assert.deepEqual(restoredCounts.rows[0],sourceCounts.rows[0]);
+    assert.equal(restoredCounts.rows[0].forced,3);
+    report.candidateDumpRestorePass=true;
+    report.restoredCouponEvidenceCounts=restoredCounts.rows[0];
+  }finally{await restoredDb.end().catch(()=>undefined);}
   report.status='G11_COUPON065_PG18_PASS';
   Object.assign(report,{canonicalApplied:60,canonicalReplay:60,
     candidateAppliedToDisposableDb:true,forcedRlsTables:3,
