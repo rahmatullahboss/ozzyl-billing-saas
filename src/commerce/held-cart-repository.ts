@@ -1,0 +1,170 @@
+/**
+ * G12 review-only PostgreSQL repository candidate.
+ *
+ * NOT registered by src/app.ts. Table `commerce_held_carts` does not exist on
+ * main until A00 assigns and approves an additive schema migration.
+ * It never writes invoices, payments, reservations, stock or delivery.
+ * All methods require an already-open shop-scoped `scopedTx` transaction.
+ */
+import type {PoolClient} from 'pg';
+import {z} from 'zod';
+import type {ShopActor} from '../auth.js';
+import {recheckOrderActor} from '../order-delivery-repository.js';
+import {checkHeldDraftRevision} from './agent06-preflight.js';
+import {parseHeldCartEditor,type HeldCartEditor} from './held-cart-contract.js';
+
+type HeldCartTx=PoolClient;
+type HeldCartRow={
+  shop_id:string;id:string;owner_user_id:string;revision:number|string;
+  editor_json:unknown;created_at:Date|string;updated_at:Date|string;
+  expires_at:Date|string;db_now:Date|string;same_payload?:boolean
+};
+export type DurableHeldCart={
+  shopId:string;id:string;ownerUserId:string;revision:number;
+  editor:HeldCartEditor;createdAt:string;updatedAt:string;expiresAt:string;
+  financialState:'DRAFT_ONLY';postingAllowed:false
+};
+export class HeldCartError extends Error{
+  constructor(public readonly statusCode:number,public readonly code:string,message=code){
+    super(message);
+    this.name='HeldCartError';
+  }
+}
+const uuid=z.string().uuid();
+const safeRevision=(revision:number|string)=>{
+  const n=typeof revision==='number'?revision:Number(revision);
+  if(!Number.isSafeInteger(n)||n<1)
+    throw new HeldCartError(409,'DRAFT_VERSION_INVALID');
+  return n;
+};
+const asIso=(value:Date|string)=>new Date(value).toISOString();
+const fresh=(row:HeldCartRow)=>new Date(row.expires_at).getTime()>new Date(row.db_now).getTime();
+const toDto=(row:HeldCartRow):DurableHeldCart=>({
+  shopId:row.shop_id,id:row.id,ownerUserId:row.owner_user_id,
+  revision:safeRevision(row.revision),editor:parseHeldCartEditor(row.editor_json),
+  createdAt:asIso(row.created_at),updatedAt:asIso(row.updated_at),expiresAt:asIso(row.expires_at),
+  financialState:'DRAFT_ONLY',postingAllowed:false
+});
+const audit=async(tx:HeldCartTx,actor:ShopActor,action:string,draftId:string,revision:number)=>{
+  await tx.query(
+    'INSERT INTO audit_events(shop_id,user_id,action,target_id,detail) VALUES($1,$2,$3,$4,$5::jsonb)',
+    [actor.shopId,actor.id,action,draftId,JSON.stringify({revision,kind:'NON_FINANCIAL_DRAFT'})]);
+};
+async function roleInTx(tx:HeldCartTx,actor:ShopActor,write:boolean){
+  if(!uuid.safeParse(actor.shopId).success||!uuid.safeParse(actor.id).success)
+    throw new HeldCartError(403,'FORBIDDEN');
+  // Verify the current membership in the very same transaction as the data operation.
+  // The HTTP's original membership object alone is not authoritative.
+  const role=await recheckOrderActor(tx,actor,write,false);
+  if((role!=='OWNER'&&role!=='CASHIER')||role!==actor.role)
+    throw new HeldCartError(403,'FORBIDDEN');
+  return role;
+}
+async function rowForActor(tx:HeldCartTx,actor:ShopActor,id:string,role:'OWNER'|'CASHIER',writeLock:boolean){
+  const result=await tx.query<HeldCartRow>(
+    'SELECT shop_id,id,owner_user_id,revision,editor_json,created_at,updated_at,expires_at,clock_timestamp() AS db_now FROM commerce_held_carts WHERE shop_id=$1 AND id=$2'+(writeLock?' FOR UPDATE':''),
+    [actor.shopId,id]);
+  const row=result.rows[0];
+  // Cashier cannot enumerate another cashier's hidden cart ID.
+  if(!row||(role==='CASHIER'&&row.owner_user_id!==actor.id))
+    throw new HeldCartError(404,'DRAFT_NOT_FOUND');
+  return row;
+}
+function verifyRevision(row:HeldCartRow,actor:ShopActor,role:'OWNER'|'CASHIER',expectedRevision:number){
+  checkHeldDraftRevision({
+    actorShopId:actor.shopId,actorUserId:actor.id,actorRole:role,
+    draftShopId:row.shop_id,draftOwnerUserId:row.owner_user_id,
+    currentRevision:safeRevision(row.revision),expectedRevision,
+    expiresAt:asIso(row.expires_at),now:asIso(row.db_now)
+  });
+}
+export async function listDurableHeldCarts(tx:HeldCartTx,actor:ShopActor):Promise<DurableHeldCart[]>{
+  const role=await roleInTx(tx,actor,false);
+  const results=await tx.query<HeldCartRow>(
+    `SELECT shop_id,id,owner_user_id,revision,editor_json,created_at,updated_at,expires_at,
+      clock_timestamp() AS db_now FROM commerce_held_carts
+      WHERE shop_id=$1 AND expires_at>clock_timestamp()
+        AND ($2='OWNER' OR owner_user_id=$3)
+      ORDER BY updated_at DESC,id LIMIT 100`,
+    [actor.shopId,role,actor.id]);
+  return results.rows.map(toDto);
+}
+export async function readDurableHeldCart(tx:HeldCartTx,actor:ShopActor,id:string):Promise<DurableHeldCart>{
+  uuid.parse(id);
+  const role=await roleInTx(tx,actor,false);
+  const row=await rowForActor(tx,actor,id,role,false);
+  if(!fresh(row))throw new HeldCartError(404,'DRAFT_NOT_FOUND');
+  return toDto(row);
+}
+export async function createDurableHeldCart(
+  tx:HeldCartTx,actor:ShopActor,id:string,untrustedEditor:unknown
+):Promise<{draft:DurableHeldCart;replayed:boolean}>{
+  uuid.parse(id);
+  const editor=parseHeldCartEditor(untrustedEditor);
+  await roleInTx(tx,actor,true);
+  // Within the caller's scopedTx, serialize the cashier's two-device creates
+  // to enforce the 5-current-draft quota in the presence of concurrent requests.
+  await tx.query(
+    "SELECT pg_advisory_xact_lock(hashtextextended('g12:held-cart:'||$1||':'||$2,0))",
+    [actor.shopId,actor.id]);
+  const body=JSON.stringify(editor);
+  const prior=await tx.query<HeldCartRow>(
+    'SELECT shop_id,id,owner_user_id,revision,editor_json,created_at,updated_at,expires_at,clock_timestamp() AS db_now,editor_json=$3::jsonb AS same_payload FROM commerce_held_carts WHERE shop_id=$1 AND id=$2 FOR UPDATE',
+    [actor.shopId,id,body]);
+  if(prior.rowCount){
+    const row=prior.rows[0];
+    if(row.owner_user_id!==actor.id||!fresh(row)||row.same_payload!==true)
+      throw new HeldCartError(409,'DRAFT_ID_COLLISION');
+    return {draft:toDto(row),replayed:true};
+  }
+  const count=await tx.query<{active_count:string}>(
+    'SELECT count(*)::text AS active_count FROM commerce_held_carts WHERE shop_id=$1 AND owner_user_id=$2 AND expires_at>clock_timestamp()',
+    [actor.shopId,actor.id]);
+  if(Number(count.rows[0]?.active_count??0)>=5)
+    throw new HeldCartError(409,'DRAFT_LIMIT_REACHED');
+  const created=await tx.query<HeldCartRow>(
+    `INSERT INTO commerce_held_carts(shop_id,id,owner_user_id,revision,editor_json,expires_at)
+      VALUES($1,$2,$3,1,$4::jsonb,clock_timestamp()+interval '7 days')
+      ON CONFLICT(shop_id,id) DO NOTHING
+      RETURNING shop_id,id,owner_user_id,revision,editor_json,created_at,updated_at,expires_at,
+        clock_timestamp() AS db_now`,
+    [actor.shopId,id,actor.id,body]);
+  if(!created.rowCount)
+    throw new HeldCartError(409,'DRAFT_ID_COLLISION');
+  await audit(tx,actor,'HELD_CART_CREATED',id,1);
+  return {draft:toDto(created.rows[0]),replayed:false};
+}
+export async function updateDurableHeldCart(
+  tx:HeldCartTx,actor:ShopActor,id:string,expectedRevision:number,untrustedEditor:unknown
+):Promise<DurableHeldCart>{
+  uuid.parse(id);
+  const editor=parseHeldCartEditor(untrustedEditor);
+  const role=await roleInTx(tx,actor,true);
+  const row=await rowForActor(tx,actor,id,role,true);
+  verifyRevision(row,actor,role,expectedRevision);
+  const updated=await tx.query<HeldCartRow>(
+    `UPDATE commerce_held_carts
+      SET editor_json=$4::jsonb,revision=revision+1,updated_at=clock_timestamp()
+      WHERE shop_id=$1 AND id=$2 AND revision=$3 AND expires_at>clock_timestamp()
+      RETURNING shop_id,id,owner_user_id,revision,editor_json,created_at,updated_at,expires_at,
+        clock_timestamp() AS db_now`,
+    [actor.shopId,id,expectedRevision,JSON.stringify(editor)]);
+  if(!updated.rowCount)throw new HeldCartError(409,'DRAFT_STALE_VERSION');
+  const result=toDto(updated.rows[0]);
+  await audit(tx,actor,'HELD_CART_UPDATED',id,result.revision);
+  return result;
+}
+export async function discardDurableHeldCart(
+  tx:HeldCartTx,actor:ShopActor,id:string,expectedRevision:number
+):Promise<{discarded:true;draftId:string;revision:number}>{
+  uuid.parse(id);
+  const role=await roleInTx(tx,actor,true);
+  const row=await rowForActor(tx,actor,id,role,true);
+  verifyRevision(row,actor,role,expectedRevision);
+  const deleted=await tx.query(
+    'DELETE FROM commerce_held_carts WHERE shop_id=$1 AND id=$2 AND revision=$3 AND expires_at>clock_timestamp() RETURNING id',
+    [actor.shopId,id,expectedRevision]);
+  if(!deleted.rowCount)throw new HeldCartError(409,'DRAFT_STALE_VERSION');
+  await audit(tx,actor,'HELD_CART_DISCARDED',id,expectedRevision);
+  return {discarded:true,draftId:id,revision:expectedRevision};
+}

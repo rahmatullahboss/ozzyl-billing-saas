@@ -1,0 +1,94 @@
+/**
+ * G12 opt-in route module for A00 to review. NOT registered by src/app.ts.
+ * Do not deploy this without a real commerce_held_carts migration and PG RLS QA.
+ * Caller supplies an authenticated shop-scoped transaction runner (scopedTx).
+ */
+import type {FastifyInstance,FastifyRequest,FastifyReply} from 'fastify';
+import type {PoolClient} from 'pg';
+import {z,ZodError} from 'zod';
+import type {ShopActor} from '../auth.js';
+import {CommercePreflightError} from './agent06-preflight.js';
+import {HeldCartError,createDurableHeldCart,readDurableHeldCart,
+  listDurableHeldCarts,updateDurableHeldCart,discardDurableHeldCart} from './held-cart-repository.js';
+
+const uuid=z.string().uuid();
+const shopParams=z.strictObject({shopId:uuid});
+const draftParams=shopParams.extend({draftId:uuid});
+const createBody=z.strictObject({id:uuid,editor:z.unknown()});
+const writeBody=z.strictObject({expectedRevision:z.number().int().safe().min(1),editor:z.unknown()});
+const discardBody=z.strictObject({expectedRevision:z.number().int().safe().min(1)});
+
+export interface HeldCartRouteDeps{
+  requireShop:(req:FastifyRequest,shopId:string,ownerOnly?:boolean)=>Promise<ShopActor>;
+  requireActive:(actor:ShopActor)=>void;
+  /** Must call existing scopedTx(shopId, fn), not pool.query / a different shop. */
+  runShopTx:<T>(shopId:string,fn:(tx:PoolClient)=>Promise<T>)=>Promise<T>;
+}
+async function auth(req:FastifyRequest,shopId:string,deps:HeldCartRouteDeps,write:boolean){
+  const actor=await deps.requireShop(req,shopId,false);
+  if(!actor||actor.shopId!==shopId||
+    (actor.role!=='OWNER'&&actor.role!=='CASHIER'))
+    throw new HeldCartError(403,'FORBIDDEN');
+  if(write)deps.requireActive(actor);
+  return actor;
+}
+function apiError(error:unknown,reply:FastifyReply):FastifyReply{
+  if(error instanceof ZodError)
+    return reply.code(422).send({code:'INVALID_HELD_CART',message:'Invalid draft request'});
+  if(error instanceof HeldCartError)
+    return reply.code(error.statusCode).send({code:error.code,message:error.message});
+  if(error instanceof CommercePreflightError){
+    const status=error.code==='DRAFT_NOT_FOUND'?404:
+      error.code==='DRAFT_FORBIDDEN'?403:
+      error.code==='DRAFT_EXPIRED'?410:
+      error.code==='DRAFT_VERSION_INVALID'?422:409;
+    return reply.code(status).send({code:error.code,message:error.message});
+  }
+  throw error;
+}
+async function handle<T>(reply:FastifyReply,fn:()=>Promise<T>):Promise<T|FastifyReply>{
+  reply.header('cache-control','private, no-store');
+  try{return await fn();}
+  catch(error){return apiError(error,reply);}
+}
+/**
+ * A00 integration only:
+ * registerHeldCartRoutes(app,{requireShop,requireActive,
+ *   runShopTx:(shop,fn)=>scopedTx(shop,fn)});
+ *
+ * No endpoint consumes a draft as a sale. Resuming is a read; user must create
+ * a brand-new checkout request, quote and authorize it on the canonical path.
+ */
+export function registerHeldCartRoutes(app:FastifyInstance,deps:HeldCartRouteDeps):void{
+  app.get('/api/shops/:shopId/held-carts',async(req,reply)=>handle(reply,async()=>{
+    const {shopId}=shopParams.parse(req.params);
+    const actor=await auth(req,shopId,deps,false);
+    return {drafts:await deps.runShopTx(shopId,tx=>listDurableHeldCarts(tx,actor)),
+      financialState:'DRAFT_ONLY',postingAllowed:false};
+  }));
+  app.get('/api/shops/:shopId/held-carts/:draftId',async(req,reply)=>handle(reply,async()=>{
+    const {shopId,draftId}=draftParams.parse(req.params);
+    const actor=await auth(req,shopId,deps,false);
+    return {draft:await deps.runShopTx(shopId,tx=>readDurableHeldCart(tx,actor,draftId))};
+  }));
+  app.post('/api/shops/:shopId/held-carts',async(req,reply)=>handle(reply,async()=>{
+    const {shopId}=shopParams.parse(req.params);
+    const actor=await auth(req,shopId,deps,true);
+    const body=createBody.parse(req.body);
+    const result=await deps.runShopTx(shopId,tx=>createDurableHeldCart(tx,actor,body.id,body.editor));
+    return reply.code(result.replayed?200:201).send(result);
+  }));
+  app.put('/api/shops/:shopId/held-carts/:draftId',async(req,reply)=>handle(reply,async()=>{
+    const {shopId,draftId}=draftParams.parse(req.params);
+    const actor=await auth(req,shopId,deps,true);
+    const body=writeBody.parse(req.body);
+    return {draft:await deps.runShopTx(shopId,tx=>
+      updateDurableHeldCart(tx,actor,draftId,body.expectedRevision,body.editor))};
+  }));
+  app.delete('/api/shops/:shopId/held-carts/:draftId',async(req,reply)=>handle(reply,async()=>{
+    const {shopId,draftId}=draftParams.parse(req.params);
+    const actor=await auth(req,shopId,deps,true);
+    const body=discardBody.parse(req.body);
+    return deps.runShopTx(shopId,tx=>discardDurableHeldCart(tx,actor,draftId,body.expectedRevision));
+  }));
+}
