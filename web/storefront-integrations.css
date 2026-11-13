@@ -6,7 +6,7 @@
 .oz-integration-card h4{margin:0 0 11px;display:flex;gap:9px;align-items:center;font-size:16px}
 .oz-integration-card p{font-size:12px;line-height:1.7;color:#728692}
 .oz-integration-card label{display:flex;flex-direction:column;gap:6px;font-size:12px;font-weight:750;margin:12px 0}
-.oz-integration-card input:not([type=checkbox]){border:1px solid #d3e4e5;padding:10px 11px;background:#fff;color:#163a4a;border-radius:8px;width:100%;font:inherit;min-height:42px}
+.oz-integration-card input:not([type=checkbox]),.oz-integration-card select{border:1px solid #d3e4e5;padding:10px 11px;background:#fff;color:#163a4a;border-radius:8px;width:100%;font:inherit;min-height:42px}
 .oz-integration-card .oz-integration-check{display:flex;flex-direction:row;align-items:center;gap:8px;color:#08766c}
 .oz-integration-check input{width:18px;height:18px;accent-color:#08796f}
 .oz-integration-card button{border:0;background:#087c72;color:#fff;border-radius:8px;padding:10px 12px;font-weight:800;font-size:12px;display:inline-flex;align-items:center;gap:7px;cursor:pointer}
