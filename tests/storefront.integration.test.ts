@@ -57,8 +57,11 @@ test('PostgreSQL 18 isolated storefront: tenant, publication, idempotent request
   assert.equal(unavailable.statusCode,404,unavailable.body);
   const otherUpdate=await send('PUT',prefix+'/storefront/settings',{enabled:true,tagline:'Other owner'},cookieB);
   assert.equal(otherUpdate.statusCode,403,otherUpdate.body);
+  const categoryCreated=await send('POST',prefix+'/retail/categories',{name:'QA Grocery'},cookieA);
+  assert.equal(categoryCreated.statusCode,201,categoryCreated.body);
+  const categoryId=categoryCreated.json().category.id as string;
   const product=await send('POST',prefix+'/products',{
-    name:'Online QA tea',sku:'STORE-'+suffix,
+    name:'Online QA tea',sku:'STORE-'+suffix,categoryId,
     unitPriceMinor:1599,active:true,trackStock:true,initialStockPieces:4
   },cookieA);
   assert.equal(product.statusCode,201,product.body);
@@ -74,6 +77,14 @@ test('PostgreSQL 18 isolated storefront: tenant, publication, idempotent request
   assert.equal(listed.statusCode,200,listed.body);
   assert.equal(listed.json().products.length,1);
   assert.equal(listed.json().products[0].availablePieces,4);
+  assert.deepEqual(listed.json().categories,[{id:categoryId,name:'QA Grocery'}]);
+  const categoryListing=await send('GET',publicUrl+'?categoryId='+categoryId);
+  assert.equal(categoryListing.statusCode,200,categoryListing.body);
+  assert.equal(categoryListing.json().products.length,1);
+  const anotherCategoryListing=await send('GET',publicUrl+'?categoryId='+randomUUID());
+  assert.equal(anotherCategoryListing.statusCode,200,anotherCategoryListing.body);
+  assert.equal(anotherCategoryListing.json().products.length,0);
+  assert.equal(anotherCategoryListing.json().categories.length,1);
   assert.equal(JSON.stringify(listed.json()).includes('costPriceMinor'),false);
   const body={
     customer:{name:'QA Buyer',phone:'01712345678',address:'QA Barguna'},
