@@ -4,20 +4,28 @@ import {z} from 'zod';
 import {scopedTx} from './db.js';
 import {HttpError} from './http-error.js';
 import {steadfastAdapter} from './courier-providers/steadfast.js';
-import type {MerchantCourierCredentials,CourierBookingResult} from './courier-providers/contracts.js';
+import {pathaoAdapter,pathaoReady} from './courier-providers/pathao.js';
+import type {MerchantCourierCredentials,MerchantPathaoCredentials,CourierBookingResult} from './courier-providers/contracts.js';
 export {encodeTaka,steadfastPhone,steadfastTrackingLink} from './courier-providers/steadfast.js';
 
 export const courierCredentialsInput=z.strictObject({
   autoBook:z.boolean(),
+  provider:z.enum(['STEADFAST','PATHAO']).default('STEADFAST'),
   apiKey:z.string().trim().min(8).max(260).optional(),
   secretKey:z.string().trim().min(8).max(260).optional()
 }).superRefine((value,context)=>{
   if(Boolean(value.apiKey)!==Boolean(value.secretKey))
     context.addIssue({code:'custom',message:'Both courier API credentials are required'});
+  if(value.provider==='PATHAO'&&(value.apiKey||value.secretKey))
+    context.addIssue({code:'custom',message:'Configure Pathao in its own account settings'});
 });
 export type CourierCredentialsInput=z.infer<typeof courierCredentialsInput>;
 type CourierKeys=MerchantCourierCredentials;
-type Claim={id:string;shopId:string;invoiceId:string;bookingRef:string;name:string;phone:string;address:string;dueMinor:number;note:string|null;envelope:string};
+type Claim={
+  id:string;shopId:string;invoiceId:string;bookingRef:string;
+  name:string;phone:string;address:string;dueMinor:number;note:string|null;
+  envelope:string;provider:'STEADFAST'|'PATHAO';packageWeightKg:number|null;packageQuantity:number;
+};
 export type DispatchOutcome={status:'BOOKED'|'REJECTED'|'RECONCILE_REQUIRED'|'NOT_READY';trackingCode?:string|null;invoiceId:string};
 function encryptionKey():Buffer{
   const key=process.env.OZZYL_COURIER_CREDENTIAL_KEY_B64;
@@ -53,33 +61,113 @@ export function openCourierKeys(shopId:string,envelope:string):CourierKeys{
     throw new HttpError(503,'COURIER_KEYS_UNREADABLE','Courier credentials পুনরায় সেট করুন');
   }
 }
-export async function saveCourierSettings(tx:PoolClient,shopId:string,actorId:string,input:CourierCredentialsInput){
-  const saved=await tx.query(
-    'SELECT credential_envelope,auto_book_on_accept FROM shop_courier_settings WHERE shop_id=$1 FOR UPDATE',[shopId]);
-  const envelope=input.apiKey&&input.secretKey?sealCourierKeys(shopId,{apiKey:input.apiKey,secretKey:input.secretKey}):
-    saved.rows[0]?.credential_envelope??null;
-  if(input.autoBook&&!envelope)
-    throw new HttpError(422,'COURIER_NOT_CONFIGURED','প্রথমে courier API key ও secret key দিন');
-  if(input.autoBook)openCourierKeys(shopId,envelope);
+
+export const pathaoSettingsInput=z.strictObject({
+  clientId:z.string().trim().min(1).max(80),
+  clientSecret:z.string().trim().min(8).max(300),
+  username:z.string().trim().email().max(250),
+  password:z.string().min(8).max(300),
+  storeId:z.number().int().positive().safe(),
+  environment:z.enum(['SANDBOX','PRODUCTION'])
+});
+export type PathaoSettingsInput=z.infer<typeof pathaoSettingsInput>;
+function sealPathaoKeys(shopId:string,credentials:MerchantPathaoCredentials):string{
+  const nonce=randomBytes(12);
+  const cipher=createCipheriv('aes-256-gcm',encryptionKey(),nonce);
+  cipher.setAAD(Buffer.from('OZZYL:COURIER:PATHAO:'+shopId));
+  const bytes=Buffer.concat([cipher.update(JSON.stringify(credentials),'utf8'),cipher.final()]);
+  return 'v1.'+[nonce,bytes,cipher.getAuthTag()].map(x=>x.toString('base64url')).join('.');
+}
+function openPathaoKeys(shopId:string,envelope:string):MerchantPathaoCredentials{
+  try{
+    const segments=envelope.split('.');
+    if(segments.length!==4||segments[0]!=='v1')throw Error('VERSION');
+    const nonce=Buffer.from(segments[1],'base64url');
+    const tag=Buffer.from(segments[3],'base64url');
+    if(nonce.length!==12||tag.length!==16)throw Error('CIPHERTEXT');
+    const decipher=createDecipheriv('aes-256-gcm',encryptionKey(),nonce);
+    decipher.setAAD(Buffer.from('OZZYL:COURIER:PATHAO:'+shopId));
+    decipher.setAuthTag(tag);
+    const plaintext=Buffer.concat([
+      decipher.update(Buffer.from(segments[2],'base64url')),decipher.final()
+    ]);
+    return pathaoSettingsInput.parse(JSON.parse(plaintext.toString('utf8')));
+  }catch{
+    throw new HttpError(503,'PATHAO_KEYS_UNREADABLE','Pathao credentials পুনরায় সেট করুন');
+  }
+}
+export async function savePathaoSettings(tx:PoolClient,shopId:string,actorId:string,input:PathaoSettingsInput){
+  const envelope=sealPathaoKeys(shopId,input);
   await tx.query(
-    'INSERT INTO shop_courier_settings(shop_id,provider,credential_envelope,auto_book_on_accept,updated_by) VALUES($1,\'STEADFAST\',$2,$3,$4) ON CONFLICT(shop_id) DO UPDATE SET credential_envelope=excluded.credential_envelope,auto_book_on_accept=excluded.auto_book_on_accept,updated_by=excluded.updated_by,updated_at=clock_timestamp()',
-    [shopId,envelope,input.autoBook,actorId]);
+    "INSERT INTO shop_pathao_settings(shop_id,credential_envelope,store_id,environment,updated_by) VALUES($1,$2,$3,$4,$5) ON CONFLICT(shop_id) DO UPDATE SET credential_envelope=excluded.credential_envelope,store_id=excluded.store_id,environment=excluded.environment,updated_by=excluded.updated_by,updated_at=clock_timestamp()",
+    [shopId,envelope,input.storeId,input.environment,actorId]
+  );
+  await tx.query(
+    "INSERT INTO audit_events(shop_id,user_id,action,detail) VALUES($1,$2,'STOREFRONT_PATHAO_SETTINGS',$3::jsonb)",
+    [shopId,actorId,JSON.stringify({environment:input.environment,storeId:input.storeId})]
+  );
+  return {provider:'PATHAO',configured:true,environment:input.environment,storeId:input.storeId};
+}
+
+export async function saveCourierSettings(
+  tx:PoolClient,shopId:string,actorId:string,input:CourierCredentialsInput
+){
+  const [saved,pathao]=await Promise.all([
+    tx.query('SELECT credential_envelope FROM shop_courier_settings WHERE shop_id=$1 FOR UPDATE',[shopId]),
+    tx.query('SELECT credential_envelope FROM shop_pathao_settings WHERE shop_id=$1',[shopId])
+  ]);
+  const envelope=input.apiKey&&input.secretKey?
+    sealCourierKeys(shopId,{apiKey:input.apiKey,secretKey:input.secretKey}):
+    saved.rows[0]?.credential_envelope??null;
+  const pathaoConfigured=Boolean(pathao.rows[0]?.credential_envelope);
+  if(input.autoBook&&input.provider==='STEADFAST'&&!envelope)
+    throw new HttpError(422,'COURIER_NOT_CONFIGURED','Steadfast API key ও secret key দিন');
+  if(input.autoBook&&input.provider==='PATHAO'&&!pathaoConfigured)
+    throw new HttpError(422,'PATHAO_NOT_CONFIGURED','প্রথমে নিজের Pathao account সেট করুন');
+  if(input.autoBook&&input.provider==='STEADFAST'&&envelope)openCourierKeys(shopId,envelope);
+  if(input.autoBook&&input.provider==='PATHAO')
+    openPathaoKeys(shopId,pathao.rows[0].credential_envelope);
+  await tx.query(
+    'INSERT INTO shop_courier_settings(shop_id,provider,credential_envelope,auto_book_on_accept,updated_by) VALUES($1,$2,$3,$4,$5) ON CONFLICT(shop_id) DO UPDATE SET provider=excluded.provider,credential_envelope=excluded.credential_envelope,auto_book_on_accept=excluded.auto_book_on_accept,updated_by=excluded.updated_by,updated_at=clock_timestamp()',
+    [shopId,input.provider,envelope,input.autoBook,actorId]
+  );
   await tx.query(
     "INSERT INTO audit_events(shop_id,user_id,action,detail) VALUES($1,$2,'STOREFRONT_COURIER_SETTINGS',$3::jsonb)",
-    [shopId,actorId,JSON.stringify({autoBook:input.autoBook,credentialsRotated:Boolean(input.apiKey)})]);
-  return {provider:'STEADFAST',autoBook:input.autoBook,configured:Boolean(envelope)};
+    [shopId,actorId,JSON.stringify({provider:input.provider,autoBook:input.autoBook,credentialsRotated:Boolean(input.apiKey)})]
+  );
+  return {provider:input.provider,autoBook:input.autoBook,
+    configured:input.provider==='PATHAO'?pathaoConfigured:Boolean(envelope),
+    steadfastConfigured:Boolean(envelope),pathaoConfigured};
 }
-export async function queueCourierAfterAcceptance(tx:PoolClient,shopId:string,requestId:string,invoiceId:string):Promise<boolean>{
+export async function queueCourierAfterAcceptance(
+  tx:PoolClient,shopId:string,requestId:string,invoiceId:string,
+  input:{packageWeightKg?:number;packageQuantity:number;deliveryAddress:string}
+):Promise<boolean>{
   const row=await tx.query(
-    'SELECT auto_book_on_accept,credential_envelope FROM shop_courier_settings WHERE shop_id=$1 FOR SHARE',
-    [shopId]);
-  if(!row.rows[0]?.auto_book_on_accept||!row.rows[0]?.credential_envelope)return false;
+    'SELECT s.provider,s.auto_book_on_accept,s.credential_envelope AS steadfast_envelope,p.credential_envelope AS pathao_envelope FROM shop_courier_settings s LEFT JOIN shop_pathao_settings p ON p.shop_id=s.shop_id WHERE s.shop_id=$1 FOR SHARE OF s',[shopId]
+  );
+  const account=row.rows[0];
+  if(!account?.auto_book_on_accept)return false;
+  const provider=account.provider as 'STEADFAST'|'PATHAO';
+  if(provider==='STEADFAST'&&!account.steadfast_envelope)return false;
+  if(provider==='PATHAO'){
+    if(!account.pathao_envelope)
+      throw new HttpError(422,'PATHAO_NOT_CONFIGURED','Pathao account সেটআপ করুন');
+    if(!pathaoReady({bookingRef:'',name:'',phone:'',address:input.deliveryAddress,
+      dueMinor:0,note:null,packageQuantity:input.packageQuantity,
+      packageWeightKg:input.packageWeightKg}))
+      throw new HttpError(422,'PATHAO_PARCEL_DETAILS_REQUIRED',
+        'Pathao-তে booking এর আগে ০.৫–১০ কেজি প্রকৃত ওজন এবং বিস্তারিত ঠিকানা দিন');
+  }
   const bookingRef='OZZ-'+invoiceId;
   await tx.query(
-    "INSERT INTO storefront_courier_shipments(shop_id,request_id,invoice_id,booking_ref,provider,status) VALUES($1,$2,$3,$4,'STEADFAST','READY') ON CONFLICT (shop_id,invoice_id) DO NOTHING",
-    [shopId,requestId,invoiceId,bookingRef]);
+    "INSERT INTO storefront_courier_shipments(shop_id,request_id,invoice_id,booking_ref,provider,status,package_weight_kg,package_quantity) VALUES($1,$2,$3,$4,$5,'READY',$6,$7) ON CONFLICT(shop_id,invoice_id) DO NOTHING",
+    [shopId,requestId,invoiceId,bookingRef,provider,
+      provider==='PATHAO'?input.packageWeightKg:null,input.packageQuantity]
+  );
   return true;
 }
+
 async function claimShipment(shopId:string,invoiceId:string):Promise<Claim|null>{
   return scopedTx(shopId,async tx=>{
     const record=await tx.query(
