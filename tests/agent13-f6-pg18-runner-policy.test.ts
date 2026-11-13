@@ -1,0 +1,32 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {MIGRATION_FILES} from '../src/migration-manifest.js';
+
+test('A13 F6 disposable PostgreSQL QA runner is pinned to current 065 manifest, not retired 055',async()=>{
+  const runner=await readFile(new URL('../scripts/agent13-f6-pg18-qa.mjs',import.meta.url),'utf8');
+  assert.equal(MIGRATION_FILES.length,61,'review manifest drift and runner before an operator QA');
+  assert.equal(MIGRATION_FILES.at(-1),'065_g11_coupon_financial_ledger.sql');
+  assert.equal(new Set(MIGRATION_FILES).size,MIGRATION_FILES.length);
+  assert.match(runner,/assert\.equal\(MIGRATION_FILES\.at\(-1\),'065_g11_coupon_financial_ledger\.sql'/);
+  assert.match(runner,/assert\.equal\(initial\.applied,MIGRATION_FILES\.length\)/);
+  assert.match(runner,/assert\.equal\(replay\.skipped,MIGRATION_FILES\.length\)/);
+  assert.match(runner,/assert\.equal\(ledger\.rowCount,MIGRATION_FILES\.length\)/);
+  assert.doesNotMatch(runner,/assert\.equal\(initial\.applied,51\)|applied:51/);
+});
+
+test('A13 F6 real-DB QA runner fail-closed environmental guard and isolation exist',async()=>{
+  const runner=await readFile(new URL('../scripts/agent13-f6-pg18-qa.mjs',import.meta.url),'utf8');
+  for(const sourceGuard of [
+    'A13_F6_PG_QA_LOCAL_ONLY','A13_F6_EXPECTED_SHA','process.env.CI',
+    'process.env.GITHUB_ACTIONS',"process.env.NODE_ENV==='production'",
+    "proc('git',['rev-parse','HEAD'])","proc('git',['status','--porcelain'])"
+  ])assert.ok(runner.includes(sourceGuard),'missing source guard '+sourceGuard);
+  for(const isolation of [
+    "'postgres:18-alpine'","'127.0.0.1::5432'","'--pull=never'",
+    "'--tmpfs'","'--label',label","'--rm'","'agent13-f6-disposable'",
+    "docker(['rm','-f','-v',container])"
+  ])assert.ok(runner.includes(isolation),'missing disposable DB isolation '+isolation);
+  assert.match(runner,/A13_F6_DISPOSABLE_LOCAL_OPT_IN_REQUIRED/);
+  assert.match(runner,/unknownCommitNetworkFailureInjected:false,productionGO:false/);
+});

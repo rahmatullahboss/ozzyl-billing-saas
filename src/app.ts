@@ -8,6 +8,7 @@ import {resolve} from 'node:path';
 import { z, ZodError } from 'zod';
 import { randomUUID, createHash } from 'node:crypto';
 import { pool, scopedTx } from './db.js';
+import {resolveBillRecoveryEvidence} from './bill-recovery-policy.js';
 import {authControlClient} from './auth-control-db.js';
 import { config } from './config.js';
 import { passwordHash, passwordMatches, createSession, actorFromRequest, shopActor, activeSubscription, sessionTokenHash, cookieName, type ShopActor } from './auth.js';
@@ -325,6 +326,16 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     }
   });
   app.setErrorHandler((error,request,reply)=>{
+    if (error && typeof error==='object' && 'code' in error &&
+        error.code==='DB_COMMIT_OUTCOME_UNKNOWN') {
+      // A lost PostgreSQL COMMIT acknowledgement does not prove rollback.
+      // Never encourage a new key; only exact original request recovery is safe.
+      request.log.error({err:error},'Database COMMIT outcome unresolved');
+      return reply.header('Cache-Control','no-store').code(409).send({
+        code:'DB_COMMIT_OUTCOME_UNKNOWN',
+        message:'লেনদেন সম্পন্ন হয়েছে কি না নিশ্চিত নয়। আগের অনুরোধের অবস্থা যাচাই করুন; নতুন বিল পাঠাবেন না।'
+      });
+    }
     if (error instanceof ZodError) return reply.code(422).send({code:'VALIDATION_ERROR',message:'ফর্মের তথ্য সঠিক নয়'});
     if (error instanceof HttpError || error instanceof StockError || error instanceof GoogleAuthError || error instanceof TaxError || error instanceof CustomerError) return reply.code(error.statusCode).send({code:error.code,message:error.message});
     if (error && typeof error === 'object' && 'statusCode' in error && typeof error.statusCode === 'number' && error.statusCode < 500) return reply.code(error.statusCode).send({code:'INVALID_REQUEST',message:'অনুরোধ সঠিক নয়'});
@@ -1286,6 +1297,39 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       return output;
     });
     return reply.code(result.replayed?200:201).send(result);
+  });
+  // A13: read-only, actor- and shop-scoped receipt check after lost HTTP
+  // acknowledgement. NOT_OBSERVED is intentionally not called ROLLED_BACK.
+  // A retry is permitted only with the original key AND exact original body.
+  app.get('/api/shops/:shopId/bills/request-status/:requestKey',{
+    config:{rateLimit:{max:30,timeWindow:'1 minute'}}
+  },async(request,reply)=>{
+    const {shopId,requestKey}=z.object({
+      shopId:uuid,
+      requestKey:z.string().regex(/^[A-Za-z0-9_-]{16,100}$/)
+    }).parse(request.params);
+    const actor=await requireShop(request,shopId);
+    requireActive(actor);
+    const evidence=await scopedTx(shopId,async tx=>{
+      const member=await tx.query(
+        'SELECT 1 FROM memberships WHERE shop_id=$1 AND user_id=$2 AND active=true AND invite_revoked_at IS NULL',
+        [shopId,actor.id]);
+      if(!member.rowCount)bad('FORBIDDEN','অনুমতি বাতিল হয়েছে',403);
+      const proof=await tx.query(
+        'SELECT request_hash,response_json FROM idempotency_keys WHERE shop_id=$1 AND action=$2 AND idem_key=$3',
+        [shopId,'post_bill_'+actor.id,requestKey]);
+      const ledger=proof.rows[0]??null;
+      let bill=null;
+      if(ledger?.response_json && typeof ledger.response_json==='object' &&
+         typeof ledger.response_json.id==='string') {
+        const rows=await tx.query(
+          'SELECT id,status FROM invoices WHERE shop_id=$1 AND id=$2 AND cashier_user_id=$3',
+          [shopId,ledger.response_json.id,actor.id]);
+        bill=rows.rows[0]??null;
+      }
+      return resolveBillRecoveryEvidence(ledger,bill);
+    },{isolation:'REPEATABLE READ',readOnly:true});
+    return reply.header('Cache-Control','no-store').send(evidence);
   });
   app.get('/api/shops/:shopId/bills/:billId',async(request)=>{
     const p=billParams.parse(request.params);

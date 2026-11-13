@@ -1,22 +1,44 @@
 import pg, { type PoolClient } from 'pg';
 import { config } from './config.js';
+import {DB_TRANSACTION_LIMITS,isBrokenDatabaseConnection,isConfirmedCommitRejection,uncertainCommitError} from './db-transaction-policy.js';
 
-export const pool = new pg.Pool({ connectionString: config.databaseUrl, max: 8, idleTimeoutMillis: 15_000 });
+export const pool = new pg.Pool({ connectionString: config.databaseUrl, max: 8,
+  idleTimeoutMillis: 15_000,connectionTimeoutMillis:DB_TRANSACTION_LIMITS.poolAcquireMs });
 
 // A separate login with narrowly granted payout permissions is deliberately
 // required. A generic ozzyl_app SQL session must never be able to SET ROLE into
 // this executor or use the SECURITY DEFINER physical cash outflow function.
 const cashRefundPool = config.cashRefundDatabaseUrl
-  ? new pg.Pool({connectionString:config.cashRefundDatabaseUrl,max:2,idleTimeoutMillis:15_000})
+  ? new pg.Pool({connectionString:config.cashRefundDatabaseUrl,max:2,idleTimeoutMillis:15_000,
+    connectionTimeoutMillis:DB_TRANSACTION_LIMITS.poolAcquireMs})
   : null;
+// node-postgres emits errors for idle clients during network outages. Without
+// listeners, an idle socket failure can terminate the entire API process.
+// pg removes the broken client; the next request obtains a fresh connection.
+pool.on('error',()=>{/* no raw DB diagnostics or credentials in public logs */});
+cashRefundPool?.on('error',()=>{/* pool has already discarded the idle client */});
 
 type TxOptions={isolation?:'REPEATABLE READ';readOnly?:boolean};
 async function transaction<T>(connection:pg.Pool,shopId:string,
   handler:(tx:PoolClient)=>Promise<T>,options:TxOptions,refundExecutor:boolean):Promise<T>{
   const client=await connection.connect();
+  let commitInFlight=false;
+  let discardClient=false;
   try{
     const begin=options.isolation==='REPEATABLE READ'?'BEGIN ISOLATION LEVEL REPEATABLE READ':'BEGIN';
     await client.query(begin+(options.readOnly?' READ ONLY':''));
+    // F6: bound server work and lock waits inside THIS transaction only.
+    // Do not set session-level GUCs: a pooled client could leak settings to
+    // another tenant. Longer report statements use a separate bounded profile.
+    await client.query(
+      "SELECT set_config('statement_timeout',$1,true),"+
+      "set_config('lock_timeout',$2,true),"+
+      "set_config('idle_in_transaction_session_timeout',$3,true)",
+      [String(options.readOnly?DB_TRANSACTION_LIMITS.reportStatementMs:
+        DB_TRANSACTION_LIMITS.writeStatementMs)+'ms',
+       String(DB_TRANSACTION_LIMITS.lockMs)+'ms',
+       String(DB_TRANSACTION_LIMITS.idleInTransactionMs)+'ms']
+    );
     if(refundExecutor){
       // A role name or caller-written app.shop_id is not proof of the HTTP actor.
       // The *separate LOGIN credential* (held server-side, never by ozzyl_app)
@@ -33,12 +55,31 @@ async function transaction<T>(connection:pg.Pool,shopId:string,
     }
     await client.query("SELECT set_config('app.shop_id', $1, true)", [shopId]);
     const value=await handler(client);
+    commitInFlight=true;
     await client.query('COMMIT');
+    commitInFlight=false;
     return value;
   }catch(error){
-    await client.query('ROLLBACK').catch(()=>undefined);
+    // A connection failure during COMMIT is not proof of rollback. In
+    // particular, never replay a refund, collection or stock mutation here.
+    // The HTTP/domain caller must resolve persisted idempotency evidence.
+    // A broken transport cannot reliably execute ROLLBACK; discard the
+    // connection immediately rather than waiting indefinitely on another SQL.
+    if(commitInFlight && !isConfirmedCommitRejection(error)){
+      discardClient=true;
+      throw uncertainCommitError(error);
+    }
+    if(isBrokenDatabaseConnection(error)){
+      discardClient=true;
+      throw error;
+    }
+    try{await client.query('ROLLBACK');}
+    catch{discardClient=true;}
     throw error;
-  }finally{client.release();}
+  }finally{
+    if(discardClient)client.release(new Error('Discard unreliable PostgreSQL connection'));
+    else client.release();
+  }
 }
 
 export async function scopedTx<T>(shopId:string,handler:(tx:PoolClient)=>Promise<T>,
