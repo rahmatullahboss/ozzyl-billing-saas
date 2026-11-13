@@ -50,15 +50,15 @@ test('CP89: stale local main ref versus remote GitHub main blocks release',()=>{
   assert.ok(r.releaseBlockers.includes('LATEST_MAIN_NOT_RECONFIRMED'));
   assert.equal(r.productionGo,false);
 });
-test('CP89: current 060–064 source never passes the older 055-only release approval',()=>{
+test('CP89: current 060–065 source never passes the older 055-only release approval',()=>{
   const r=assess({
     manifest:MIGRATION_FILES,
     ledger:{...base.ledger,manifest:55,pendingCount:20,
       pending:MIGRATION_FILES.slice(35)}
   });
-  assert.equal(MIGRATION_FILES.length,60);
+  assert.equal(MIGRATION_FILES.length,61);
   assert.equal(r.productionSchemaStage,'INVALID_OR_UNVERIFIED');
-  assert.equal(r.manifestCount,60);
+  assert.equal(r.manifestCount,61);
   assert.ok(r.releaseBlockers.includes('MIGRATION_MANIFEST_NOT_CANONICAL_051'));
   assert.equal(r.productionGo,false);
   assert.equal(r.productionDataModified,false);
