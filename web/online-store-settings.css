@@ -61,3 +61,11 @@
 .oz-admin-online-notice{color:#137151;background:#e9f7ef;border:1px solid #b7dcca}
 @media(max-width:850px){.oz-admin-online-columns,.oz-admin-online-requests{grid-template-columns:1fr}}
 @media(max-width:520px){.oz-admin-online{padding:12px 0}.oz-admin-online-heading h2{font-size:20px}.oz-admin-online-heading{align-items:start}.oz-admin-online-card{padding:14px}.oz-admin-online-listhead{flex-direction:column;align-items:stretch}.oz-admin-online-listhead input{max-width:none}.oz-admin-online-tabs button{padding:10px;font-size:11px}.oz-admin-online-switch{flex-wrap:wrap;gap:10px}}
+
+.oz-admin-online-find{display:flex;align-items:center;gap:8px}
+.oz-admin-online-find input{width:220px}
+.oz-admin-online-find button,.oz-admin-online-pages button{border:1px solid #c6dbd6;background:#edf8f3;color:#08786e;font-size:12px;font-weight:800;border-radius:8px;padding:10px 12px;cursor:pointer}
+.oz-admin-online-pages{display:flex;justify-content:center;align-items:center;gap:15px;margin:17px 0}
+.oz-admin-online-pages span{font-size:12px;color:#758b95}
+.oz-admin-online-pages button:disabled{opacity:.45;cursor:not-allowed}
+@media(max-width:520px){.oz-admin-online-find{width:100%}.oz-admin-online-find input{flex:1;min-width:0;width:auto}}
