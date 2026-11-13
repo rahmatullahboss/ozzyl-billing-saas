@@ -310,11 +310,6 @@ test('PostgreSQL 18 isolated storefront: tenant, publication, idempotent request
   assert.equal(crossSettings.statusCode,403,'Merchant A may not inspect B courier settings');
   const crossShipments=await send('GET',prefixB+'/storefront/courier/shipments',undefined,cookieA);
   assert.equal(crossShipments.statusCode,403,'Merchant A may not inspect B shipments');
-  const merchantB=await send('PUT',prefixB+'/storefront/courier',{
-    autoBook:true,apiKey:'merchant-b-api-key',secretKey:'merchant-b-private-secret'
-  },cookieB);
-  assert.equal(merchantB.statusCode,200,merchantB.body);
-  assert.equal(merchantB.json().configured,true);
   const secondMerchantStore=await send('PUT',prefixB+'/storefront/settings',
     {enabled:true,tagline:'Independent courier account'},cookieB);
   assert.equal(secondMerchantStore.statusCode,200,secondMerchantStore.body);
@@ -326,6 +321,26 @@ test('PostgreSQL 18 isolated storefront: tenant, publication, idempotent request
   const publishedB=await send('PATCH',prefixB+'/storefront/products/'+productB.json().id,
     {published:true},cookieB);
   assert.equal(publishedB.statusCode,200,publishedB.body);
+  // Shop B already sells online but has NOT opted into courier. A configured
+  // merchant A must never create a global courier fallback for merchant B.
+  const noCourierB=await send('POST','/api/storefront/'+slugB+'/orders',{
+    customer:{name:'Buyer without courier',phone:'01912345678',address:'QA Kuakata'},
+    items:[{productId:productB.json().id,quantity:1}],note:null
+  },undefined,{'idempotency-key':'storefront-'+randomUUID()});
+  assert.equal(noCourierB.statusCode,202,noCourierB.body);
+  const noCourierAccepted=await send('POST',prefixB+'/storefront/requests/'+noCourierB.json().reference+'/accept',
+    acceptance,cookieB);
+  assert.equal(noCourierAccepted.statusCode,200,noCourierAccepted.body);
+  assert.equal(noCourierAccepted.json().courierQueued,false);
+  assert.equal(bookingCalls,attempts,'Merchant B had not opted in; NO courier API calls');
+  const noCourierRows=await db.query(
+    'SELECT count(*)::int AS n FROM storefront_courier_shipments WHERE shop_id=$1',[shopB]);
+  assert.equal(noCourierRows.rows[0].n,0,'Merchant B must not inherit merchant A shipping ledger');
+  const merchantB=await send('PUT',prefixB+'/storefront/courier',{
+    autoBook:true,apiKey:'merchant-b-api-key',secretKey:'merchant-b-private-secret'
+  },cookieB);
+  assert.equal(merchantB.statusCode,200,merchantB.body);
+  assert.equal(merchantB.json().configured,true);
   const orderB=await send('POST','/api/storefront/'+slugB+'/orders',{
     customer:{name:'QA Shop B buyer',phone:'01812345678',address:'QA Patuakhali'},
     items:[{productId:productB.json().id,quantity:1}],note:null
