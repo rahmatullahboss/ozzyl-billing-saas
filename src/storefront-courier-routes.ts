@@ -2,7 +2,7 @@ import type {FastifyInstance,FastifyRequest} from 'fastify';
 import {z} from 'zod';
 import type {ShopActor} from './auth.js';
 import {orderRead,orderWrite} from './order-delivery-repository.js';
-import {courierCredentialsInput,saveCourierSettings,dispatchQueuedCourier,steadfastTrackingLink,reconcileUncertainCourier} from './storefront-courier.js';
+import {courierCredentialsInput,saveCourierSettings,pathaoSettingsInput,savePathaoSettings,dispatchQueuedCourier,steadfastTrackingLink,reconcileUncertainCourier} from './storefront-courier.js';
 import {HttpError} from './http-error.js';
 
 const shopParams=z.strictObject({shopId:z.string().uuid()});
@@ -22,9 +22,19 @@ export function registerStorefrontCourierRoutes(app:FastifyInstance,deps:{
     const {shopId}=shopParams.parse(request.params);
     const actor=await owner(request,shopId,false);
     return orderRead(actor,async tx=>{
-      const row=await tx.query('SELECT provider,auto_book_on_accept,credential_envelope IS NOT NULL AS configured FROM shop_courier_settings WHERE shop_id=$1',[shopId]);
-      return {provider:'STEADFAST',autoBook:row.rows[0]?.auto_book_on_accept??false,
-        configured:row.rows[0]?.configured??false};
+      const row=await tx.query(
+        'SELECT s.provider,s.auto_book_on_accept,s.credential_envelope IS NOT NULL AS steadfast_configured,p.credential_envelope IS NOT NULL AS pathao_configured,p.store_id,p.environment FROM shop_courier_settings s LEFT JOIN shop_pathao_settings p ON p.shop_id=s.shop_id WHERE s.shop_id=$1',
+        [shopId]);
+      const account=row.rows[0];
+      return {
+        provider:account?.provider??'STEADFAST',autoBook:account?.auto_book_on_accept??false,
+        configured:account?.provider==='PATHAO'?Boolean(account.pathao_configured):Boolean(account?.steadfast_configured),
+        steadfastConfigured:Boolean(account?.steadfast_configured),
+        pathaoConfigured:Boolean(account?.pathao_configured),
+        pathaoStoreId:account?.store_id===undefined||account?.store_id===null?null:Number(account.store_id),
+        pathaoEnvironment:account?.environment??null,
+        pathaoLiveEnabled:process.env.OZZYL_PATHAO_LIVE_BOOKING_ENABLED==='true'
+      };
     });
   });
   app.put('/api/shops/:shopId/storefront/courier',async request=>{
@@ -32,6 +42,12 @@ export function registerStorefrontCourierRoutes(app:FastifyInstance,deps:{
     const actor=await owner(request,shopId,true);
     const input=courierCredentialsInput.parse(request.body);
     return orderWrite(actor,true,tx=>saveCourierSettings(tx,shopId,actor.id,input));
+  });
+  app.put('/api/shops/:shopId/storefront/courier/pathao',async request=>{
+    const {shopId}=shopParams.parse(request.params);
+    const actor=await owner(request,shopId,true);
+    const input=pathaoSettingsInput.parse(request.body);
+    return orderWrite(actor,true,tx=>savePathaoSettings(tx,shopId,actor.id,input));
   });
   app.get('/api/shops/:shopId/storefront/courier/shipments',async request=>{
     const {shopId}=shopParams.parse(request.params);
@@ -43,7 +59,7 @@ export function registerStorefrontCourierRoutes(app:FastifyInstance,deps:{
       return {shipments:rows.rows.map(r=>({
         invoiceId:r.invoice_id,provider:r.provider,bookingRef:r.booking_ref,
         status:r.status,trackingCode:r.tracking_code,
-        trackingUrl:steadfastTrackingLink(r.tracking_code),
+        trackingUrl:r.provider==='STEADFAST'?steadfastTrackingLink(r.tracking_code):null,
         errorCode:r.error_code,updatedAt:r.updated_at
       }))};
     });
