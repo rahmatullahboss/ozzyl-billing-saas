@@ -56,7 +56,25 @@ test('PostgreSQL 18 isolated storefront: tenant, publication, idempotent request
   const sentMerchantCredentials:Array<{apiKey:string|null;secretKey:string|null;invoice:string}>=[];
   let courierFails=false;
   let courierLookupStatus='in_review';
+  let pathaoTokenCalls=0,pathaoBookingCalls=0;
+  let pathaoWirePayload:Record<string,unknown>|null=null;
   globalThis.fetch=async(input,init)=>{
+    const url=String(input);
+    if(url==='https://courier-api-sandbox.pathao.com/aladdin/api/v1/issue-token'){
+      const body=JSON.parse(String(init?.body)) as Record<string,unknown>;
+      assert.equal(body.client_id,'synthetic-pathao-id');
+      assert.equal(body.client_secret,'synthetic-pathao-secret');
+      assert.equal(body.username,'merchant-b@example.invalid');
+      assert.equal(body.password,'synthetic-pathao-password');
+      pathaoTokenCalls++;
+      return new Response(JSON.stringify({access_token:'synthetic-pathao-access-token'}),{status:200});
+    }
+    if(url==='https://courier-api-sandbox.pathao.com/aladdin/api/v1/orders'){
+      pathaoBookingCalls++;
+      assert.equal(new Headers(init?.headers).get('authorization'),'Bearer synthetic-pathao-access-token');
+      pathaoWirePayload=JSON.parse(String(init?.body)) as Record<string,unknown>;
+      return new Response(JSON.stringify({code:200,data:{consignment_id:'PTH_QA_5001'}}),{status:200});
+    }
     if(String(input).startsWith('https://portal.packzy.com/api/v1/status_by_invoice/'))
       return new Response(JSON.stringify({status:200,delivery_status:courierLookupStatus}),{
         status:200,headers:{'content-type':'application/json'}});
@@ -382,4 +400,77 @@ test('PostgreSQL 18 isolated storefront: tenant, publication, idempotent request
     [bookedB.json().invoiceId]);
   assert.equal(bookedShipB.rows[0].shop_id,shopB);
   assert.equal(bookedShipB.rows[0].status,'BOOKED');
+
+  const pathaoDenied=await send('PUT',prefixB+'/storefront/courier/pathao',{
+    clientId:'synthetic-pathao-id',clientSecret:'synthetic-pathao-secret',
+    username:'merchant-b@example.invalid',password:'synthetic-pathao-password',
+    storeId:13455,environment:'SANDBOX'
+  },cookieA);
+  assert.equal(pathaoDenied.statusCode,403,'Merchant A cannot update B Pathao account');
+  const ownPathao=await send('PUT',prefixB+'/storefront/courier/pathao',{
+    clientId:'synthetic-pathao-id',clientSecret:'synthetic-pathao-secret',
+    username:'merchant-b@example.invalid',password:'synthetic-pathao-password',
+    storeId:13455,environment:'SANDBOX'
+  },cookieB);
+  assert.equal(ownPathao.statusCode,200,ownPathao.body);
+  const pathaoAuto=await send('PUT',prefixB+'/storefront/courier',{
+    provider:'PATHAO',autoBook:true
+  },cookieB);
+  assert.equal(pathaoAuto.statusCode,200,pathaoAuto.body);
+  assert.equal(pathaoAuto.json().configured,true);
+  const Baccount=await send('GET',prefixB+'/storefront/courier',undefined,cookieB);
+  assert.equal(Baccount.json().provider,'PATHAO');
+  assert.equal(Baccount.json().pathaoConfigured,true);
+  assert.equal(Baccount.json().steadfastConfigured,true,
+    'Switching provider must preserve B Steadfast credentials');
+  assert.ok(!Baccount.body.includes('synthetic-pathao-secret'));
+  const Aaccount=await send('GET',prefix+'/storefront/courier',undefined,cookieA);
+  assert.equal(Aaccount.json().provider,'STEADFAST','Other tenant provider remains unchanged');
+  const pathaoRequest=await send('POST','/api/storefront/'+slugB+'/orders',{
+    customer:{name:'Pathao buyer B',phone:'01712345678',
+      address:'House 4, Road 10, Patuakhali Sadar, Patuakhali District'},
+    items:[{productId:productB.json().id,quantity:1}],note:null
+  },undefined,{'idempotency-key':'storefront-'+randomUUID()});
+  assert.equal(pathaoRequest.statusCode,202,pathaoRequest.body);
+  const beforeWeight=await send('POST',prefixB+'/storefront/requests/'+pathaoRequest.json().reference+'/accept',
+    acceptance,cookieB);
+  assert.equal(beforeWeight.statusCode,422,beforeWeight.body);
+  assert.equal(pathaoTokenCalls,0,'Actual package weight is required before any Pathao network call');
+  const afterWeight=await send('POST',prefixB+'/storefront/requests/'+pathaoRequest.json().reference+'/accept',
+    {...acceptance,courierPackageWeightKg:0.75},cookieB);
+  assert.equal(afterWeight.statusCode,200,afterWeight.body);
+  assert.equal(afterWeight.json().courier.status,'BOOKED');
+  assert.equal(pathaoTokenCalls,1);
+  assert.equal(pathaoBookingCalls,1);
+  const pathaoPayload=pathaoWirePayload as Record<string,unknown>|null;
+  assert.ok(pathaoPayload);
+  assert.equal(pathaoPayload.store_id,13455);
+  assert.equal(pathaoPayload.item_weight,0.75);
+  assert.equal(pathaoPayload.item_quantity,1);
+  assert.equal(pathaoPayload.amount_to_collect,45);
+  assert.equal(pathaoPayload.merchant_order_id,'OZZ-'+afterWeight.json().invoiceId);
+  for(const field of ['recipient_city','recipient_zone','recipient_area','client_secret'])
+    assert.equal(Object.hasOwn(pathaoPayload,field),false);
+  const pathaoReplay=await send('POST',prefixB+'/storefront/requests/'+pathaoRequest.json().reference+'/accept',
+    {...acceptance,courierPackageWeightKg:0.75},cookieB);
+  assert.equal(pathaoReplay.statusCode,200,pathaoReplay.body);
+  assert.equal(pathaoReplay.json().replayed,true);
+  assert.equal(pathaoBookingCalls,1,'Pathao must never create a second consignment from replay');
+  const pathaoShipment=await db.query(
+    'SELECT provider,status,package_weight_kg,tracking_code FROM storefront_courier_shipments WHERE shop_id=$1 AND invoice_id=$2',
+    [shopB,afterWeight.json().invoiceId]);
+  assert.equal(pathaoShipment.rows[0].provider,'PATHAO');
+  assert.equal(pathaoShipment.rows[0].status,'BOOKED');
+  assert.equal(Number(pathaoShipment.rows[0].package_weight_kg),0.75);
+  const pathaoList=await send('GET',prefixB+'/storefront/courier/shipments',undefined,cookieB);
+  assert.equal(pathaoList.statusCode,200,pathaoList.body);
+  assert.equal(pathaoList.json().shipments.find((x:{invoiceId:string})=>
+    x.invoiceId===afterWeight.json().invoiceId).trackingUrl,null,
+    'Do not invent a Pathao tracking URL');
+  const switchingBack=await send('PUT',prefixB+'/storefront/courier',{
+    provider:'STEADFAST',autoBook:true
+  },cookieB);
+  assert.equal(switchingBack.statusCode,200,switchingBack.body);
+  assert.equal(switchingBack.json().configured,true,'Merchant B Steadfast keys preserved');
 });
+
