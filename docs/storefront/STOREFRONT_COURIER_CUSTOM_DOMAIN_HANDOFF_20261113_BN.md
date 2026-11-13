@@ -104,3 +104,9 @@ New strict disposable PostgreSQL 18 verification scripts prove the remaining fiv
 A renewed **legacy default `npm test` run** shows 730 total / 690 PASS / 5 FAIL / 35 SKIP. Those five are the exact same legacy shared-environment tests that now each pass in the independent fresh QA scripts above. **This does not certify the old all-in-one command or production readiness.**
 
 **Release status remains HOLD.** A00 must reconcile the pending 065 migration contract (production still has 60), exact runtime/secret injection, trusted courier credentials, custom hostname DNS/TLS and paired DB/media restore evidence before any production DDL or deployment. The PR stays draft.
+
+## 13 Nov 2026 — Expanded negative courier review and isolated 065 experiment
+
+- Steadfast `status_by_invoice` reconciliation now **refuses** `cancelled`, `cancelled_approval_pending` and `returned` as a green `BOOKED` state. A new disposable HTTP/PostgreSQL test confirms cancellation is held at `RECONCILE_REQUIRED`, produces zero duplicate `create_order` calls, and allows a later confirmed `in_review` status to resolve normally. `node --import tsx scripts/verify-storefront-disposable-qa.ts`: 5/5 PASS; TypeScript PASS. This does not automatically mark any invoice delivered/paid.
+- Independent **QA-only** branch: `qa-only/storefront-with-g11-065-20261113`. It registers the G11 065 SQL solely for a disposable integration experiment, **not** for production. Full synthetic PostgreSQL 18 migration chain `001–064,065,066,067,068` = **64/64 PASS** with Storefront 5/5 PASS, Billing 1/1, Stock 1/1, Staff 1/1 and Android Real Fastify 2/2 after Capacitor sync; no production or live courier/provider contact.
+- The main feature branch **does not** activate 065, and the draft PR remains `RELEASE HOLD`. Fresh-schema compatibility is useful but is not a populated production clone or a trusted G11 Finance activation review.
