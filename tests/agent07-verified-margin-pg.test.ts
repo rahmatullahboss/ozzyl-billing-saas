@@ -34,6 +34,7 @@ test('Agent07 PG18: 2-shop source COGS, refund-adjusted margin and Owner-only co
   const ownerA=uuid(),cashier=uuid(),ownerB=uuid(),shopA=uuid(),shopB=uuid();
   const productA=uuid(),productB=uuid(),invoiceA=uuid(),invoiceB=uuid();
   const lineA=uuid(),lineB=uuid(),partialReturnId=uuid();
+  let acceptedPurchase:{receiptId:string;receiptLineId:string;payableId:string}|null=null;
   const cookies=new Map<string,string>();
   for(const [id,role] of [[ownerA,'owner-a'],[cashier,'cashier'],[ownerB,'owner-b']] as const){
     const token=uuid()+uuid();
@@ -106,6 +107,12 @@ test('Agent07 PG18: 2-shop source COGS, refund-adjusted margin and Owner-only co
            received_pack_quantity,received_base_units,received_cost_minor,stock_before,stock_after)
           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,0,$10)`,
           [receiptLine,shop,receipt,order,orderLine,product,inventoryQty,inventoryQty,openingCost,inventoryQty]);
+        const payable=uuid();
+        await owner.query(`INSERT INTO purchase_payables
+          (id,shop_id,receipt_id,order_id,supplier_id,original_amount_minor)
+          VALUES($1,$2,$3,$4,$5,$6)`,
+          [payable,shop,receipt,order,supplier,openingCost]);
+        acceptedPurchase={receiptId:receipt,receiptLineId:receiptLine,payableId:payable};
         await owner.query(`UPDATE catalog_products SET stock_on_hand=$3
           WHERE shop_id=$1 AND id=$2`,[shop,product,inventoryQty]);
         await owner.query(`INSERT INTO stock_movements
@@ -154,6 +161,36 @@ test('Agent07 PG18: 2-shop source COGS, refund-adjusted margin and Owner-only co
        VALUES($1,$2,$3,'RETURN',1,1,2,'Inspected restockable partial return',$4,$5)`,
       [shopA,productA,ownerA,lineA,partialReturnId]);
   });
+  // Supplier credit/physical return is a new immutable event. It must
+  // never rewrite the OLD invoice's already recognized sale-time COGS.
+  assert.ok(acceptedPurchase);
+  const source=acceptedPurchase as {receiptId:string;receiptLineId:string;payableId:string};
+  await seededTenant(shopB,async()=>{
+    const returnId=uuid();
+    await owner.query(`INSERT INTO purchase_supplier_returns
+      (id,shop_id,payable_id,receipt_id,purchase_receipt_line_id,
+       product_id,returned_base_units,credit_minor,stock_before,stock_after,
+       reason,recorded_by)
+      VALUES($1,$2,$3,$4,$5,$6,1,1000,1,0,'Physical supplier adjustment', $7)`,
+      [returnId,shopB,source.payableId,source.receiptId,
+        source.receiptLineId,productB,ownerB]);
+    await owner.query(`UPDATE catalog_products SET stock_on_hand=0
+      WHERE shop_id=$1 AND id=$2`,[shopB,productB]);
+    await owner.query(`INSERT INTO stock_movements
+      (shop_id,product_id,actor_user_id,kind,delta_pieces,
+       before_pieces,after_pieces,reason,purchase_supplier_return_id)
+      VALUES($1,$2,$3,'SUPPLIER_RETURN',-1,1,0,
+       'Actual returned remaining stock to supplier',$4)`,
+      [shopB,productB,ownerB,returnId]);
+  });
+  const adjustment=await seededTenant(shopB,()=>owner.query<{
+    kind:string;cost_minor:string|null;unknown_reason:string|null
+  }>(`SELECT kind,cost_minor::text,unknown_reason FROM cogs_stock_events
+      WHERE shop_id=$1 AND product_id=$2 AND kind='SUPPLIER_RETURN'`,[shopB,productB]));
+  assert.equal(adjustment.rowCount,1);
+  assert.equal(adjustment.rows[0].cost_minor,null);
+  assert.equal(adjustment.rows[0].unknown_reason,'MISSING_COST_EVIDENCE');
+
   const readCosts=await seededTenant(shopA,()=>owner.query<{
     kind:string;cost_minor:string;unknown_reason:string|null
   }>(`SELECT kind,cost_minor::text,unknown_reason FROM cogs_stock_events
