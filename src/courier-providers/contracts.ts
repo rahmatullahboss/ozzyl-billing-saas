@@ -20,15 +20,15 @@ export type CourierLookupResult=
   | Readonly<{kind:'terminal';status:string}>
   | Readonly<{kind:'unknown'}>;
 
-export interface MerchantCourierProvider {
+export interface MerchantCourierProvider<Credentials=MerchantCourierCredentials> {
   readonly id:'STEADFAST'|'PATHAO';
   book(
-    credentials:MerchantCourierCredentials,
+    credentials:Credentials,
     request:CourierBookingInput,
     transport:typeof fetch
   ):Promise<CourierBookingResult>;
   lookupByInvoice(
-    credentials:MerchantCourierCredentials,
+    credentials:Credentials,
     bookingRef:string,
     transport:typeof fetch
   ):Promise<CourierLookupResult>;
