@@ -19,7 +19,7 @@ const writerSecret=randomBytes(24).toString('hex');
 const controlSecret=randomBytes(24).toString('hex');
 const sessionRole='ozzyl_session_qa_'+tag;
 const controlRole='ozzyl_control_qa_'+tag;
-let owner,app,writer,control,server,cleanupDb,cleanupSession,cleanupControl;
+let owner,app,writer,control,server,vite,browser,cleanupDb,cleanupSession,cleanupControl;
 let started=false,stage='START';
 const evidence={status:'NOT_RUN',productionDatabaseMutated:false,qaOnlyUnnumberedSql:true,canonicalMigrations:60};
 function command(bin,args,env=process.env){
@@ -112,6 +112,18 @@ try{
   }
   stage='TRUSTED_IDENTITY_HTTP';
   Object.assign(process.env,env);
+  let webPort=0;
+  if(process.env.AGENT12_RUN_BROWSER==='YES'){
+    const {createServer:createTcpServer}=await import('node:net');
+    const available=createTcpServer();
+    await new Promise((resolve,reject)=>{
+      available.once('error',reject);
+      available.listen(0,'127.0.0.1',resolve);
+    });
+    webPort=available.address().port;
+    await new Promise(resolve=>available.close(resolve));
+    process.env.APP_ORIGIN='http://127.0.0.1:'+webPort;
+  }
   const {passwordHash,actorFromRequest}=await import('../src/auth.js');
   const {buildApp}=await import('../src/app.js');
   const id=randomUUID(),shopId=randomUUID(),email='qa-'+tag+'@example.invalid';
@@ -145,6 +157,44 @@ try{
   const gone=await server.inject({method:'GET',url:'/api/me',
     headers:{cookie:'ozzyl_session='+cookie}});
   assert.equal(gone.statusCode,401,'logout must revoke the real session');
+  if(process.env.AGENT12_RUN_BROWSER==='YES'){
+    stage='CHROMIUM_REAL_PG18_AUTH_BROWSER';
+    const apiUrl=await server.listen({host:'127.0.0.1',port:0});
+    const {createServer:createVite}=await import('vite');
+    const {default:react}=await import('@vitejs/plugin-react');
+    vite=await createVite({configFile:false,root:'web',plugins:[react()],
+      server:{host:'127.0.0.1',port:webPort,strictPort:true,
+        proxy:{'/api':{target:apiUrl,changeOrigin:false}}}});
+    await vite.listen();
+    const {chromium}=await import('@playwright/test');
+    browser=await chromium.launch({headless:true,channel:'chrome',
+      args:['--no-sandbox']});
+    const page=await browser.newPage({viewport:{width:390,height:844}});
+    const base='http://127.0.0.1:'+webPort;
+    await page.goto(base+'/login',{waitUntil:'domcontentloaded'});
+    await page.locator('#account-password').waitFor({timeout:15000});
+    await page.locator('input[type=email]').fill(email);
+    await page.locator('#account-password').fill(password);
+    await page.locator('button.auth-submit').click();
+    await page.waitForURL(url=>url.pathname==='/app/billing', {timeout:20000});
+    await page.reload();
+    await page.waitForURL(url=>url.pathname==='/app/billing', {timeout:20000});
+    const current=await page.request.get(base+'/api/me');
+    assert.equal(current.status(),200,'browser session is actually authenticated');
+    await page.locator('.mobile-header-menu').click();
+    await page.locator('.mobile-drawer-logout').click();
+    await page.waitForURL(url=>url.pathname==='/login', {timeout:20000});
+    const after=await page.request.get(base+'/api/me');
+    assert.equal(after.status(),401,'revoked cookie denied from browser context');
+    const signup=await page.request.post(base+'/api/auth/register',{
+      headers:{'x-ozzyl-client':'1'},
+      data:{email:'not-enabled-'+tag+'@example.invalid',displayName:'QA',
+        shopName:'QA',password}});
+    assert.equal(signup.status(),403,'public signup remains denied');
+    evidence.browserChromiumAuthenticatedLoginLogout=true;
+    evidence.browserSignupGatePreserved=true;
+    await page.close();
+  }
   evidence.status='AGENT12_SESSION_DELETE_CANDIDATE_PG18_PASS';
   Object.assign(evidence,{genericSessionInsertDenied:true,genericSessionDeleteDenied:true,
     genericMembershipInsertDenied:true,restrictedSetRoleDenied:true,
@@ -156,6 +206,8 @@ try{
   evidence.failedStage=stage;evidence.error=String(e?.message??e).slice(0,170);
   process.exitCode=1;
 }finally{
+  await browser?.close().catch(()=>{});
+  await vite?.close().catch(()=>{});
   await server?.close().catch(()=>{});
   await Promise.allSettled([cleanupDb?.(),cleanupSession?.(),cleanupControl?.()]);
   await Promise.allSettled([app?.end(),writer?.end(),control?.end(),owner?.end()]);
