@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {pathaoAdapter,pathaoReady} from '../src/courier-providers/pathao.js';
+import {pathaoAdapter,pathaoReady,verifyPathaoMerchantStore} from '../src/courier-providers/pathao.js';
 import type {MerchantPathaoCredentials,CourierBookingInput} from '../src/courier-providers/contracts.js';
 
 const merchant:MerchantPathaoCredentials={
@@ -78,4 +78,49 @@ test('unknown create_order response never retries; Pathao cannot infer consignme
   assert.equal(orderCalls,1);
   assert.deepEqual(await pathaoAdapter.lookupByInvoice(merchant,request.bookingRef,transport),{kind:'unknown'});
   assert.equal(orderCalls,1);
+});
+
+test('Pathao merchant pickup verification uses read-only /stores and checks ACTIVE store ownership',async()=>{
+  const calls:string[]=[];
+  const transport:typeof fetch=async(input,init)=>{
+    const url=String(input);calls.push(url);
+    if(url.endsWith('/issue-token'))
+      return new Response(JSON.stringify({access_token:'test-token-pathao-not-live'}),{status:200});
+    assert.equal(url,'https://courier-api-sandbox.pathao.com/aladdin/api/v1/stores');
+    assert.equal(init?.method,'GET');
+    assert.equal(new Headers(init?.headers).get('authorization'),'Bearer test-token-pathao-not-live');
+    return new Response(JSON.stringify({code:200,data:{data:[
+      {store_id:12345,is_active:1},
+      {store_id:merchant.storeId,is_active:1}
+    ]}}),{status:200});
+  };
+  assert.equal(await verifyPathaoMerchantStore(merchant,transport),true);
+  assert.deepEqual(calls,[
+    'https://courier-api-sandbox.pathao.com/aladdin/api/v1/issue-token',
+    'https://courier-api-sandbox.pathao.com/aladdin/api/v1/stores'
+  ]);
+  assert.equal(await verifyPathaoMerchantStore({...merchant,storeId:98999},transport),false);
+  assert.equal(calls.filter(x=>x.endsWith('/orders')).length,0);
+});
+test('Pathao pickup verification rejects inactive/invalid store and failed login',async()=>{
+  let orders=0;
+  const token:typeof fetch=async(input)=>{
+    if(String(input).endsWith('/issue-token'))
+      return new Response(JSON.stringify({access_token:'test-token-pathao-not-live'}),{status:200});
+    orders++;
+    return new Response(JSON.stringify({code:200,data:{data:[
+      {store_id:merchant.storeId,is_active:0}
+    ]}}),{status:200});
+  };
+  assert.equal(await verifyPathaoMerchantStore(merchant,token),false);
+  assert.equal(orders,1,'Only read-only store lookup, never booking');
+  let authCalls=0;
+  const badLogin:typeof fetch=async()=>{
+    authCalls++;
+    return new Response(JSON.stringify({code:401}),{status:401});
+  };
+  assert.equal(await verifyPathaoMerchantStore(merchant,badLogin),false);
+  assert.equal(authCalls,1,'Failed auth cannot query store or create an order');
+  assert.equal(await verifyPathaoMerchantStore({...merchant,storeId:0},badLogin),false);
+  assert.equal(authCalls,1,'Invalid Store ID fails before any provider call');
 });
