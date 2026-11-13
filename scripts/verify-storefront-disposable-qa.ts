@@ -1,0 +1,52 @@
+/**
+ * One-shot, strictly local, disposable PostgreSQL 18 storefront integration QA.
+ *
+ * Creates a dedicated database, runs the canonical migrator, executes buyer +
+ * owner HTTP acceptance tests and ALWAYS drops only this newly created name.
+ * Never touches the shared billing DB, production DB or a persistent QA DB.
+ */
+import {randomUUID} from 'node:crypto';
+import {spawnSync} from 'node:child_process';
+import pg from 'pg';
+import {config} from '../src/config.js';
+
+const ownerService=new URL(config.ownerUrl);
+const appService=new URL(config.databaseUrl);
+if(process.env.NODE_ENV==='production'||
+  ownerService.protocol!=='postgres:'||
+  ownerService.hostname!=='127.0.0.1'||ownerService.port!=='55492'||
+  ownerService.username!=='ozzyl_owner'||
+  appService.hostname!==ownerService.hostname||appService.port!==ownerService.port||
+  appService.username!=='ozzyl_app'||
+  !ownerService.password||!appService.password)
+  throw Error('STOREFRONT_QA_LOCAL_ONLY_GUARD');
+
+const database='ozzyl_billing_storefront_'+randomUUID().replaceAll('-','').slice(0,24);
+const adminUrl=new URL(ownerService);adminUrl.pathname='/postgres';
+const isolatedOwner=new URL(ownerService);isolatedOwner.pathname='/'+database;
+const isolatedApp=new URL(appService);isolatedApp.pathname='/'+database;
+const admin=new pg.Client({connectionString:adminUrl.toString()});
+let created=false;
+try{
+  await admin.connect();
+  await admin.query('CREATE DATABASE "'+database+'"');
+  created=true;
+  config.ownerUrl=isolatedOwner.toString();
+  config.databaseUrl=isolatedApp.toString();
+  const {migrate}=await import('../src/migrate.js');
+  await migrate();
+  const result=spawnSync(process.execPath,
+    ['--import','tsx','--test','tests/storefront-policy.test.ts','tests/storefront.integration.test.ts'],
+    {cwd:process.cwd(),env:{...process.env,
+      DATABASE_URL:isolatedApp.toString(),DATABASE_OWNER_URL:isolatedOwner.toString(),
+      NODE_ENV:'test'},stdio:'inherit',timeout:100000});
+  if(result.error)throw result.error;
+  if(result.status!==0)throw Error('STOREFRONT_INTEGRATION_FAIL: exit '+result.status);
+  process.stdout.write('STOREFRONT_DISPOSABLE_PG_QA_PASS\n');
+}finally{
+  if(created)await admin.query('DROP DATABASE "'+database+'" WITH (FORCE)').catch(e=>{
+    process.stderr.write('CLEANUP_FAILED_FOR_DISPOSABLE_STOREFRONT_DB: '+String(e)+'\n');
+    process.exitCode=1;
+  });
+  await admin.end().catch(()=>undefined);
+}
