@@ -23,7 +23,8 @@ const publicParams=z.strictObject({slug:slugSchema});
 const publicImageParams=publicParams.extend({productId:uuid});
 const listInput=z.strictObject({
   search:z.string().trim().max(80).default(''),
-  page:z.coerce.number().int().min(1).max(1000).default(1)
+  page:z.coerce.number().int().min(1).max(1000).default(1),
+  categoryId:uuid.optional()
 });
 const publishInput=z.strictObject({published:z.boolean()});
 const settingsInput=z.strictObject({
@@ -130,14 +131,20 @@ export function registerStorefrontRoutes(app:FastifyInstance,deps:{
 }):void{
   app.get('/api/storefront/:slug',async(request,reply)=>{
     const {slug}=publicParams.parse(request.params);
-    const {search,page}=listInput.parse(request.query);
+    const {search,page,categoryId}=listInput.parse(request.query);
     const shopId=await publicShop(slug);
     const data=await scopedTx(shopId,async tx=>{
       const shop=await onlineShop(tx,shopId);
-      const rows=await tx.query(
-        "SELECT p.id,p.name,p.sku,p.unit_price_minor,p.track_stock,p.stock_on_hand,p.reserved_pieces, p.category_id,c.name AS category_name,(pm.object_key IS NOT NULL) AS has_image FROM catalog_products p LEFT JOIN catalog_categories c ON c.shop_id=p.shop_id AND c.id=p.category_id AND c.archived_at IS NULL LEFT JOIN product_media pm ON pm.shop_id=p.shop_id AND pm.product_id=p.id WHERE p.shop_id=$1 AND p.active=true AND p.storefront_published=true AND p.unit_code='PCS' AND ($2::text='' OR p.name ILIKE '%'||$2||'%' OR p.sku ILIKE '%'||$2||'%') ORDER BY p.name,p.id LIMIT 25 OFFSET $3",
-        [shopId,search,(page-1)*24]
-      );
+      const [rows,categoryRows]=await Promise.all([
+        tx.query(
+          "SELECT p.id,p.name,p.sku,p.unit_price_minor,p.track_stock,p.stock_on_hand,p.reserved_pieces, p.category_id,c.name AS category_name,(pm.object_key IS NOT NULL) AS has_image FROM catalog_products p LEFT JOIN catalog_categories c ON c.shop_id=p.shop_id AND c.id=p.category_id AND c.archived_at IS NULL LEFT JOIN product_media pm ON pm.shop_id=p.shop_id AND pm.product_id=p.id WHERE p.shop_id=$1 AND p.active=true AND p.storefront_published=true AND p.unit_code='PCS' AND ($2::text='' OR p.name ILIKE '%'||$2||'%' OR p.sku ILIKE '%'||$2||'%') AND ($4::uuid IS NULL OR p.category_id=$4) ORDER BY p.name,p.id LIMIT 25 OFFSET $3",
+          [shopId,search,(page-1)*24,categoryId??null]
+        ),
+        tx.query(
+          "SELECT c.id,c.name FROM catalog_categories c WHERE c.shop_id=$1 AND c.archived_at IS NULL AND EXISTS(SELECT 1 FROM catalog_products p WHERE p.shop_id=c.shop_id AND p.category_id=c.id AND p.active=true AND p.storefront_published=true AND p.unit_code='PCS') ORDER BY c.name,c.id LIMIT 100",
+          [shopId]
+        )
+      ]);
       const products=rows.rows.slice(0,24).map(p=>({
         id:p.id,name:p.name,sku:p.sku??'',
         unitPriceMinor:safeMinor(p.unit_price_minor),
@@ -147,7 +154,7 @@ export function registerStorefrontRoutes(app:FastifyInstance,deps:{
       }));
       return {shop:{id:shop.id,slug:shop.slug,name:shop.name,phone:shop.receipt_phone??'',
         tagline:shop.storefront_tagline??'',logoDataUrl:shop.receipt_logo_data_url??null},
-        products,hasMore:(rows.rowCount??0)>24,page};
+        products,categories:categoryRows.rows.map(c=>({id:c.id,name:c.name})),hasMore:(rows.rowCount??0)>24,page};
     },{isolation:'REPEATABLE READ',readOnly:true});
     return reply.header('cache-control','no-store').send(data);
   });
