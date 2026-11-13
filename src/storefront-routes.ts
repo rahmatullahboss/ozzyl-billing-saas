@@ -234,7 +234,7 @@ export function registerStorefrontRoutes(app:FastifyInstance,deps:{
         id:p.id,name:p.name,sku:p.sku??'',active:p.active,
         unitCode:p.unit_code,published:p.storefront_published,
         availablePieces:p.track_stock?Math.max(0,Number(p.stock_on_hand)-Number(p.reserved_pieces)):null
-      })),page:query.page,hasMore:rows.rowCount>60,
+      })),page:query.page,hasMore:rows.rows.length>60,
         totalCount:Number(totals.rows[0].total),publishedCount:Number(totals.rows[0].published)};
     });
   });
