@@ -73,7 +73,7 @@ export async function checkCnameDns(hostname:string,target:string):Promise<boole
     return records.some(v=>v.toLowerCase().replace(/\.$/,'')===target);
   }catch{return false;}
 }
-async function cloudflare(method:'POST'|'GET',path:string,payload?:unknown):Promise<Record<string,unknown>>{
+async function cloudflare(method:'POST'|'GET'|'DELETE',path:string,payload?:unknown):Promise<Record<string,unknown>>{
   const cfg=cloudflareConfiguration();
   const url='https://api.cloudflare.com/client/v4/zones/'+cfg.zone+'/custom_hostnames'+path;
   let response:Response;
@@ -230,6 +230,42 @@ export function registerStorefrontDomainRoutes(app:FastifyInstance,deps:{
         'UPDATE shops SET storefront_active_hostname=$2 WHERE id=$1',
         [shopId,live?row.hostname:null]);
       return view(r.rows[0]);
+    });
+  });
+  app.post('/api/shops/:shopId/storefront/domain/disable',async req=>{
+    const {shopId}=shopParams.parse(req.params);
+    const actor=await owner(req,shopId,true);
+    const row=await orderWrite(actor,true,async tx=>{
+      const current=await requiredDomain(tx,shopId,true);
+      if(current.status==='RECONCILE_REQUIRED')
+        throw new HttpError(409,'DOMAIN_RECONCILE_REQUIRED','আগের edge request সমন্বয় না করে domain বদলানো যাবে না');
+      // Stop serving the hostname BEFORE asking the external edge to delete it.
+      await tx.query('UPDATE shops SET storefront_active_hostname=NULL WHERE id=$1',[shopId]);
+      if(!current.cloudflare_hostname_id){
+        await tx.query("UPDATE storefront_custom_domains SET status='DISABLED',ssl_status='PENDING',updated_at=clock_timestamp() WHERE shop_id=$1",[shopId]);
+        return {...current,cloudflare_hostname_id:null};
+      }
+      await tx.query(
+        "UPDATE storefront_custom_domains SET status='RECONCILE_REQUIRED',updated_at=clock_timestamp() WHERE shop_id=$1",
+        [shopId]);
+      return current;
+    });
+    if(!row.cloudflare_hostname_id)return {status:'DISABLED'};
+    try{
+      await cloudflare('DELETE','/'+encodeURIComponent(row.cloudflare_hostname_id));
+    }catch{
+      throw new HttpError(503,'DOMAIN_OFFBOARD_RECONCILE_REQUIRED',
+        'Domain-এর Cloudflare deletion নিশ্চিত নয়। পুনরায় register করবেন না; edge audit দরকার।');
+    }
+    return orderWrite(actor,true,async tx=>{
+      const row=await tx.query(
+        "UPDATE storefront_custom_domains SET status='DISABLED',cloudflare_hostname_id=NULL,ssl_status='PENDING',activated_at=NULL,updated_at=clock_timestamp() WHERE shop_id=$1 AND cloudflare_hostname_id=$2 AND status='RECONCILE_REQUIRED' RETURNING id",
+        [shopId,row.cloudflare_hostname_id]);
+      if(!row.rowCount)throw new HttpError(409,'DOMAIN_STATE_CONFLICT','Domain state পরিবর্তিত হয়েছে');
+      await tx.query(
+        "INSERT INTO audit_events(shop_id,user_id,action,detail) VALUES($1,$2,'STOREFRONT_CUSTOM_DOMAIN_DISABLED',$3::jsonb)",
+        [shopId,actor.id,JSON.stringify({hostname:row.hostname})]);
+      return {status:'DISABLED'};
     });
   });
   app.get('/api/storefront/host',async(req,reply)=>{
