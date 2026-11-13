@@ -79,7 +79,7 @@ test('expiry unverified recall/quarantine status is NEVER treated as safe',()=>{
   {batchId:'unknown',expiresOn:'2027-01-01'},
   {batchId:'null',expiresOn:'2027-01-01',recalled:false,quarantined:null}
  ],date);
- assert.deepEqual(Object.fromEntries(alerts.map(x=>[x.batchId,x.status])),{null:'QUARANTINED',unknown:'RECALLED'});
+ assert.deepEqual(Object.fromEntries(alerts.map(x=>[x.batchId,x.status])),{null:'UNVERIFIED_HOLD',unknown:'UNVERIFIED_HOLD'});
 });
 test('quarantine transfers saleable stock but never increases physical stock',()=>{
  assert.deepEqual(planBatchQuarantine({batchId:'a',saleablePieces:6,quarantinedPieces:2},3),{
