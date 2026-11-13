@@ -83,7 +83,11 @@ test('PostgreSQL 18 isolated storefront: tenant, publication, idempotent request
   const cookieA='ozzyl_session='+tokenA,cookieB='ozzyl_session='+tokenB;
   const baseHeaders={'x-ozzyl-client':'1','content-type':'application/json'};
   const send=(method:'GET'|'POST'|'PATCH'|'PUT',url:string,payload?:object,cookie?:string,extra?:Record<string,string>)=>
-    app.inject({method,url,payload,headers:{...baseHeaders,...(cookie?{cookie}:{}),...extra}});
+    app.inject({method,url,payload,
+      // Independent merchant buyers do not share a physical source IP. Use
+      // Fastify's test-only remoteAddress, never an untrusted X-Forwarded-For.
+      remoteAddress:url.startsWith('/api/storefront/'+slugB+'/orders')?'198.51.100.44':'127.0.0.1',
+      headers:{...baseHeaders,...(cookie?{cookie}:{}),...extra}});
   const prefix='/api/shops/'+shopA;
   const publicUrl='/api/storefront/'+slugA;
   const unavailable=await send('GET',publicUrl);
