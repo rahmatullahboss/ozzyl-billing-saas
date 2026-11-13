@@ -2,7 +2,7 @@ import type {FastifyInstance,FastifyRequest} from 'fastify';
 import {z} from 'zod';
 import type {ShopActor} from './auth.js';
 import {orderRead,orderWrite} from './order-delivery-repository.js';
-import {courierCredentialsInput,saveCourierSettings,dispatchQueuedCourier,steadfastTrackingLink} from './storefront-courier.js';
+import {courierCredentialsInput,saveCourierSettings,dispatchQueuedCourier,steadfastTrackingLink,reconcileUncertainCourier} from './storefront-courier.js';
 import {HttpError} from './http-error.js';
 
 const shopParams=z.strictObject({shopId:z.string().uuid()});
@@ -47,6 +47,11 @@ export function registerStorefrontCourierRoutes(app:FastifyInstance,deps:{
         errorCode:r.error_code,updatedAt:r.updated_at
       }))};
     });
+  });
+  app.post('/api/shops/:shopId/storefront/courier/shipments/:invoiceId/reconcile',async request=>{
+    const {shopId,invoiceId}=shipmentParams.parse(request.params);
+    const actor=await owner(request,shopId,true);
+    return reconcileUncertainCourier(shopId,invoiceId,actor.id);
   });
   app.post('/api/shops/:shopId/storefront/courier/shipments/:invoiceId/retry',async request=>{
     const {shopId,invoiceId}=shipmentParams.parse(request.params);
