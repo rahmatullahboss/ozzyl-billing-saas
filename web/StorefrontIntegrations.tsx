@@ -75,10 +75,11 @@ export function StorefrontIntegrations({shopId}:{shopId:string}){
           {domain.status==='ACTIVE'&&<a href={'https://'+domain.hostname} target="_blank" rel="noreferrer"><ExternalLink size={15}/> Live Store খুলুন</a>}
         </div>}
         <div className="oz-integration-actions">
-          <button type="button" disabled={Boolean(busy)||Boolean(domain)&&domain?.hostname===hostname} onClick={()=>void run('domain',()=>api(path+'/domain','PUT',{hostname}))}>Domain সেট করুন</button>
+          <button type="button" disabled={Boolean(busy)||(Boolean(domain)&&domain?.hostname===hostname&&domain?.status!=='DISABLED')} onClick={()=>void run('domain',()=>api(path+'/domain','PUT',{hostname}))}>Domain সেট করুন</button>
           {domain&&domain.status==='PENDING'&&<button type="button" disabled={Boolean(busy)} onClick={()=>void run('verify',()=>api(path+'/domain/verify','POST',{}))}>DNS Verify</button>}
           {domain&&domain.status==='DNS_VERIFIED'&&<button type="button" disabled={Boolean(busy)||!domain.edgeConfigured} onClick={()=>void run('provision',()=>api(path+'/domain/provision','POST',{}))}>HTTPS Provision</button>}
           {domain&&domain.status==='PROVISIONING'&&<button type="button" disabled={Boolean(busy)} onClick={()=>void run('refresh',()=>api(path+'/domain/refresh','POST',{}))}><RefreshCw size={15}/> TLS Status</button>}
+          {domain&&['ACTIVE','PROVISIONING','DNS_VERIFIED','PENDING'].includes(domain.status)&&<button type="button" disabled={Boolean(busy)} onClick={()=>{if(window.confirm('এই domain বন্ধ করবেন? এর HTTPS connection আর কাজ করবে না।'))void run('disable',()=>api(path+'/domain/disable','POST',{}));}}>Domain বন্ধ করুন</button>}
         </div>
         {!domain?.edgeConfigured&&<small><AlertTriangle size={14}/> Live Custom Domain-এর জন্য Ozzyl Cloudflare SaaS zone, token এবং CNAME target আগে সেট করতে হবে।</small>}
       </section>
