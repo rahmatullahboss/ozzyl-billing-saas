@@ -60,7 +60,7 @@ test('PostgreSQL 18 isolated storefront: tenant, publication, idempotent request
         status:200,headers:{'content-type':'application/json'}});
     assert.equal(String(input),'https://portal.packzy.com/api/v1/create_order');
     bookingCalls++;
-    const payload=JSON.parse(String(init?.body)) as {cod_amount:string;invoice:string};
+    const payload=JSON.parse(String(init?.body)) as {cod_amount:number;invoice:string};
     outboundAmounts.push(payload.cod_amount);
     assert.match(payload.invoice,/^OZZ-[0-9a-f-]{36}$/);
     if(courierFails)throw Error('simulated uncertain courier network response');
@@ -152,7 +152,7 @@ test('PostgreSQL 18 isolated storefront: tenant, publication, idempotent request
   assert.equal(accepted.json().courierQueued,true);
   assert.equal(accepted.json().courier.status,'BOOKED');
   assert.equal(bookingCalls,1);
-  assert.deepEqual(outboundAmounts,['31.98']);
+  assert.deepEqual(outboundAmounts,[31.98]);
   const firstShip=await db.query(
     'SELECT status,tracking_code,attempt_count FROM storefront_courier_shipments WHERE shop_id=$1 AND invoice_id=$2',
     [shopA,accepted.json().invoiceId]);
@@ -192,7 +192,7 @@ test('PostgreSQL 18 isolated storefront: tenant, publication, idempotent request
   const finalInvoices=await db.query('SELECT count(*)::int AS count FROM invoices WHERE shop_id=$1 AND tracked_order=true',[shopA]);
   assert.equal(finalInvoices.rows[0].count,2);
   assert.equal(bookingCalls,2,'only successfully accepted orders create shipments');
-  assert.deepEqual(outboundAmounts,['31.98','31.98']);
+  assert.deepEqual(outboundAmounts,[31.98,31.98]);
   const totalShips=await db.query('SELECT count(*)::int AS n FROM storefront_courier_shipments WHERE shop_id=$1',[shopA]);
   assert.equal(totalShips.rows[0].n,2);
   // After an unknown response, an unconfirmed booking must NOT be retried by
