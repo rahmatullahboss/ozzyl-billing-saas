@@ -46,6 +46,8 @@ import {registerTaxRoutes} from './retail/tax-routes.js';
 import {registerRetailRefundRoutes} from './retail/refund-routes.js';
 import {registerRetailAnalyticsRoutes} from './retail/analytics-routes.js';
 import {registerSupplierPurchaseRoutes} from './retail/purchase-routes.js';
+import {registerStockCycleRoutes} from './retail/stock-cycle-routes.js';
+import {registerProductVariantRoutes} from './retail/product-variant-routes.js';
 import {registerCashShiftRoutes} from './retail/cash-shift-routes.js';
 import {registerMedicineLookupRoutes} from './pharmacy/medicine-lookup-routes.js';
 import {attributePostedCashPayment} from './retail/cash-shift-repository.js';
@@ -349,6 +351,9 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   registerRetailRefundRoutes(app);
   registerRetailAnalyticsRoutes(app);
   registerSupplierPurchaseRoutes(app);
+  // G07/G08 are dormant until A00 approves and applies their separate schemas.
+  if(process.env.ENABLE_G07_CYCLE_COUNT==='true')registerStockCycleRoutes(app);
+  if(process.env.ENABLE_G08_PRODUCT_VARIANTS==='true')registerProductVariantRoutes(app);
   registerCashShiftRoutes(app);
   registerMedicineLookupRoutes(app); // Reference lookup only; Pharmacy dispensing remains OFF.
   registerCustomerRoutes(app,{requireShop,requireActive});
@@ -943,6 +948,8 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
           bad('SKU_EXISTS','এই দোকানে একই SKU আগে থেকে রয়েছে',409);
         bad('PRODUCT_EXISTS','এই নামের পণ্য আগেই সেভ করা আছে',409);
       }
+      if((e as {code?:string}).code==='23514'&&process.env.ENABLE_G08_PRODUCT_VARIANTS==='true')
+        bad('VARIANT_IDENTITY_LOCKED','Variant-এর নাম/SKU অথবা Parent grouping পরিবর্তন করা যাবে না',409);
       throw e;
     }
   });
