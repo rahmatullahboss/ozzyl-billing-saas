@@ -113,6 +113,21 @@ test('PostgreSQL 18 isolated storefront: tenant, publication, idempotent request
   const unavailableStock=await send('POST',publicUrl+'/orders',
     {...body,items:[{productId,quantity:3}]},undefined,{'idempotency-key':'storefront-'+randomUUID()});
   assert.equal(unavailableStock.statusCode,409,unavailableStock.body);
+  // Two distinct buyer requests may both exist before stock reservation.
+  // Accepting both at the same instant must allow exactly one last-stock
+  // reservation. Neither the second invoice nor a partial stock mutation may survive.
+  const simultaneous=await Promise.all(['Buyer Two','Buyer Three'].map(name=>
+    send('POST',publicUrl+'/orders',{...body,customer:{...body.customer,name}},
+      undefined,{'idempotency-key':'storefront-'+randomUUID()})));
+  assert.deepEqual(simultaneous.map(r=>r.statusCode),[202,202],simultaneous.map(r=>r.body).join(' '));
+  const [acceptedTwo,acceptedThree]=await Promise.all(simultaneous.map(r=>
+    send('POST',prefix+'/storefront/requests/'+r.json().reference+'/accept',{},cookieA)));
+  assert.deepEqual([acceptedTwo.statusCode,acceptedThree.statusCode].sort((a,b)=>a-b),[200,409],
+    acceptedTwo.body+' | '+acceptedThree.body);
+  const finalStock=await db.query('SELECT reserved_pieces FROM catalog_products WHERE shop_id=$1 AND id=$2',[shopA,productId]);
+  assert.equal(Number(finalStock.rows[0].reserved_pieces),4);
+  const finalInvoices=await db.query('SELECT count(*)::int AS count FROM invoices WHERE shop_id=$1 AND tracked_order=true',[shopA]);
+  assert.equal(finalInvoices.rows[0].count,2);
   const outsideScope=await pool.query('SELECT id FROM storefront_order_requests WHERE shop_id=$1',[shopA]);
   assert.equal(outsideScope.rowCount,0,'Forced RLS must hide buyer requests outside scoped transaction');
   const otherShop=await send('GET','/api/storefront/'+slugB);
