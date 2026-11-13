@@ -164,6 +164,11 @@ export function registerStorefrontDomainRoutes(app:FastifyInstance,deps:{
       const current=await requiredDomain(tx,shopId,true);
       if(current.hostname!==row.hostname||current.verification_token!==row.verification_token)
         throw new HttpError(409,'DOMAIN_CHANGED','DNS verification চলার সময় domain বদলে গেছে');
+      // DNS lookup ran outside the transaction: another request may have
+      // started provisioning/offboarding during that lookup. A stale verify
+      // must never move that state backwards to DNS_VERIFIED.
+      if(current.status!=='PENDING'&&current.status!=='DNS_VERIFIED')
+        throw new HttpError(409,'DOMAIN_STATE_CONFLICT','DNS যাচাই চলার সময় domain-এর অবস্থা বদলে গেছে');
       const changed=await tx.query(
         "UPDATE storefront_custom_domains SET status='DNS_VERIFIED',verified_at=clock_timestamp(),updated_at=clock_timestamp() WHERE shop_id=$1 RETURNING *",[shopId]);
       return view(changed.rows[0]);
@@ -212,6 +217,8 @@ export function registerStorefrontDomainRoutes(app:FastifyInstance,deps:{
     const row=await orderRead(actor,tx=>requiredDomain(tx,shopId));
     if(!row.cloudflare_hostname_id)
       throw new HttpError(409,'DOMAIN_EDGE_NOT_LINKED','Edge hostname ID নেই; Cloudflare reconciliation প্রয়োজন');
+    if(row.status!=='PROVISIONING'&&row.status!=='ACTIVE')
+      throw new HttpError(409,'DOMAIN_STATE_CONFLICT','অপেক্ষমাণ বা নিষ্ক্রিয় domain refresh করা যাবে না');
     const cfg=cloudflareConfiguration();
     const [provider,cnameValid,txtValid]=await Promise.all([
       cloudflare('GET','/'+encodeURIComponent(row.cloudflare_hostname_id)),
@@ -227,6 +234,10 @@ export function registerStorefrontDomainRoutes(app:FastifyInstance,deps:{
       const current=await requiredDomain(tx,shopId,true);
       if(current.hostname!==row.hostname||current.cloudflare_hostname_id!==row.cloudflare_hostname_id)
         throw new HttpError(409,'DOMAIN_CHANGED','Domain refresh চলার সময় সেটিংস বদলে গেছে');
+      // Prevent a concurrent domain disable / reconciliation from being
+      // overturned after an external Cloudflare read returns.
+      if(current.status!=='PROVISIONING'&&current.status!=='ACTIVE')
+        throw new HttpError(409,'DOMAIN_STATE_CONFLICT','Domain refresh চলার সময় domain বন্ধ/পরিবর্তন হয়েছে');
       const r=await tx.query(
         'UPDATE storefront_custom_domains SET status=$2,ssl_status=$3,activated_at=CASE WHEN $4 THEN COALESCE(activated_at,clock_timestamp()) ELSE NULL END,updated_at=clock_timestamp() WHERE shop_id=$1 RETURNING *',
         [shopId,live?'ACTIVE':'PROVISIONING',ssl.status==='active'?'ACTIVE':'PENDING',live]);
