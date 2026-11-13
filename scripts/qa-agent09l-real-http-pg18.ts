@@ -180,6 +180,30 @@ try{
   assert.equal((await view(A,buyer)).balance.availablePoints,'100');
   pass('owner VOID atomically reverses EARN and restores redeemed points, replay safe');
 
+  // A00+Agent13: verify actual actor-scoped persisted receipt readback, not a
+  // mocked status handler. An original POST remains committed after its VOID.
+  const postedEvidence=must(await send('GET',
+    `/api/shops/${A.shopId}/bills/request-status/${earned.idempotencyKey}`,
+    undefined,A.cookie),200,'original paid receipt status');
+  assert.equal(postedEvidence.state,'COMMITTED');
+  assert.equal(postedEvidence.billId,data.id);
+  assert.equal(postedEvidence.retryPolicy,'NO_NEW_POST');
+  const voidEvidence=must(await send('GET',
+    `/api/shops/${A.shopId}/bills/request-status/${winner.idempotencyKey}`,
+    undefined,A.cookie),200,'original voided invoice receipt');
+  assert.equal(voidEvidence.state,'COMMITTED');
+  assert.equal(voidEvidence.currentBillStatus,'VOIDED');
+  const unknownEvidence=must(await send('GET',
+    `/api/shops/${A.shopId}/bills/request-status/${randomUUID()}`,
+    undefined,A.cookie),200,'unobserved receipt state');
+  assert.equal(unknownEvidence.state,'UNRESOLVED');
+  assert.equal(unknownEvidence.retryPolicy,'ORIGINAL_KEY_AND_IDENTICAL_BODY_ONLY');
+  const forbiddenStatus=await send('GET',
+    `/api/shops/${A.shopId}/bills/request-status/${earned.idempotencyKey}`,
+    undefined,B.cookie);
+  assert.equal(forbiddenStatus.status,403,'other shop cannot view request key');
+  pass('actual receipt GET: committed, voided, unresolved and foreign-shop denied');
+
   const refundBuyer=await createCustomer(A,3,'QA full refund buyer');
   await enroll(A,refundBuyer);
   const refundSale=must(await purchase(A,refundBuyer,3000),201,'full refund original sale');
