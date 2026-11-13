@@ -149,7 +149,7 @@ export async function queueCourierAfterAcceptance(
   input:{packageWeightKg?:number;packageQuantity:number;deliveryAddress:string}
 ):Promise<boolean>{
   const row=await tx.query(
-    'SELECT s.provider,s.auto_book_on_accept,s.credential_envelope AS steadfast_envelope,p.credential_envelope AS pathao_envelope FROM shop_courier_settings s LEFT JOIN shop_pathao_settings p ON p.shop_id=s.shop_id WHERE s.shop_id=$1 FOR SHARE OF s',[shopId]
+    'SELECT s.provider,s.auto_book_on_accept,s.credential_envelope AS steadfast_envelope,p.credential_envelope AS pathao_envelope,p.environment AS pathao_environment FROM shop_courier_settings s LEFT JOIN shop_pathao_settings p ON p.shop_id=s.shop_id WHERE s.shop_id=$1 FOR SHARE OF s',[shopId]
   );
   const account=row.rows[0];
   if(!account?.auto_book_on_accept)return false;
@@ -166,9 +166,10 @@ export async function queueCourierAfterAcceptance(
   }
   const bookingRef='OZZ-'+invoiceId;
   await tx.query(
-    "INSERT INTO storefront_courier_shipments(shop_id,request_id,invoice_id,booking_ref,provider,status,package_weight_kg,package_quantity) VALUES($1,$2,$3,$4,$5,'READY',$6,$7) ON CONFLICT(shop_id,invoice_id) DO NOTHING",
+    "INSERT INTO storefront_courier_shipments(shop_id,request_id,invoice_id,booking_ref,provider,status,package_weight_kg,package_quantity,provider_environment) VALUES($1,$2,$3,$4,$5,'READY',$6,$7,$8) ON CONFLICT(shop_id,invoice_id) DO NOTHING",
     [shopId,requestId,invoiceId,bookingRef,provider,
-      provider==='PATHAO'?input.packageWeightKg:null,input.packageQuantity]
+      provider==='PATHAO'?input.packageWeightKg:null,input.packageQuantity,
+      provider==='PATHAO'?account.pathao_environment:'PRODUCTION']
   );
   return true;
 }
@@ -176,12 +177,13 @@ export async function queueCourierAfterAcceptance(
 async function claimShipment(shopId:string,invoiceId:string):Promise<Claim|null>{
   return scopedTx(shopId,async tx=>{
     const record=await tx.query(
-      "SELECT c.id,c.booking_ref,c.provider,c.package_weight_kg,c.package_quantity,c.status,c.attempt_count,c.request_id,s.provider AS active_provider,s.credential_envelope AS steadfast_envelope,p.credential_envelope AS pathao_envelope,s.auto_book_on_accept,r.customer_name,r.customer_phone,r.customer_address,r.buyer_note,r.quoted_total_minor,i.status AS invoice_status,i.paid_minor,i.total_minor,i.delivery_stage FROM storefront_courier_shipments c JOIN shop_courier_settings s ON s.shop_id=c.shop_id LEFT JOIN shop_pathao_settings p ON p.shop_id=c.shop_id JOIN storefront_order_requests r ON r.shop_id=c.shop_id AND r.id=c.request_id JOIN invoices i ON i.shop_id=c.shop_id AND i.id=c.invoice_id WHERE c.shop_id=$1 AND c.invoice_id=$2 FOR UPDATE OF c",
+      "SELECT c.id,c.booking_ref,c.provider,c.provider_environment,c.package_weight_kg,c.package_quantity,c.status,c.attempt_count,c.request_id,s.provider AS active_provider,s.credential_envelope AS steadfast_envelope,p.credential_envelope AS pathao_envelope,p.environment AS pathao_environment,s.auto_book_on_accept,r.customer_name,r.customer_phone,r.customer_address,r.buyer_note,r.quoted_total_minor,i.status AS invoice_status,i.paid_minor,i.total_minor,i.delivery_stage FROM storefront_courier_shipments c JOIN shop_courier_settings s ON s.shop_id=c.shop_id LEFT JOIN shop_pathao_settings p ON p.shop_id=c.shop_id JOIN storefront_order_requests r ON r.shop_id=c.shop_id AND r.id=c.request_id JOIN invoices i ON i.shop_id=c.shop_id AND i.id=c.invoice_id WHERE c.shop_id=$1 AND c.invoice_id=$2 FOR UPDATE OF c",
       [shopId,invoiceId]);
     if(!record.rowCount||record.rows[0].status!=='READY')return null;
     const row=record.rows[0];
     const envelope=row.provider==='PATHAO'?row.pathao_envelope:row.steadfast_envelope;
-    const configured=Boolean(envelope&&row.active_provider===row.provider);
+    const configured=Boolean(envelope&&row.active_provider===row.provider&&
+      (row.provider!=='PATHAO'||row.pathao_environment===row.provider_environment));
     const valid=Boolean(row.auto_book_on_accept&&configured&&
        (row.provider!=='PATHAO'||pathaoReady({
          bookingRef:row.booking_ref,name:row.customer_name,phone:row.customer_phone,
