@@ -29,7 +29,7 @@ export function assessFinanceReadOnlyCounts(raw){
     raw.supplierReceivables+raw.supplierRefundReceipts>0);
   return {
     status:!valid?'READONLY_FINANCE_DATA_UNAVAILABLE':
-      raw.migrationCount!==60?'READONLY_FINANCE_SCHEMA_MISMATCH':
+      raw.migrationCount!==61?'READONLY_FINANCE_SCHEMA_MISMATCH':
         mismatch>0?'READONLY_FINANCE_INTEGRITY_HOLD':
           'READONLY_FINANCE_AGGREGATES_PASS',
     source:'running PostgreSQL aggregate SELECT, REPEATABLE READ READ ONLY',
