@@ -129,7 +129,7 @@ export function registerStorefrontDomainRoutes(app:FastifyInstance,deps:{
     const hostname=normalizedStorefrontHostname(input);
     return orderWrite(actor,true,async tx=>{
       const previous=await tx.query('SELECT hostname,status FROM storefront_custom_domains WHERE shop_id=$1 FOR UPDATE',[shopId]);
-      if(previous.rowCount&&previous.rows[0].hostname===hostname)
+      if(previous.rowCount&&previous.rows[0].hostname===hostname&&previous.rows[0].status!=='DISABLED')
         return view(await requiredDomain(tx,shopId));
       // Do not silently unbind live domains with an active certificate/traffic.
       if(previous.rows[0]?.status==='ACTIVE'||previous.rows[0]?.status==='PROVISIONING'||
