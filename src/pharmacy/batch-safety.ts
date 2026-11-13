@@ -68,7 +68,7 @@ export function batchExpiryAlerts(
   if(!b.batchId||seen.has(b.batchId))bad('DUPLICATE_BATCH_ID');
   seen.add(b.batchId);
   const daysLeft=dayNumber(b.expiresOn)-day;
-  const status=b.recalled!==false?'RECALLED':
+  const status:PharmacyBatchAlert['status']=b.recalled!==false?'RECALLED':
    b.quarantined!==false?'QUARANTINED':
    daysLeft<=0?'EXPIRED':daysLeft<=warningDays?'EXPIRING_SOON':'OK';
   return {batchId:b.batchId,expiresOn:b.expiresOn,status,daysLeft};
