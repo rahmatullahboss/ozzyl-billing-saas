@@ -1,3 +1,34 @@
+# Agent 06 owner-update addendum — 2026-11-13 (supersedes older G12 risk findings)
+
+**Do not treat this addendum as a release certificate.** Current branch: `task/agent06-g10-g12-20261113`; A00 retains main integration and migration authority. The text below supersedes any older reference to G12 being protected *only* by shop RLS.
+
+## G12 — security fix candidate implemented, OFF by default
+
+- New **provisional 070**: `sql/candidates/070_g12_held_carts.sql`. It is **NOT** under `sql/` numbered migration history and **NOT** in `src/migration-manifest.ts`. Earlier `sql/candidates/g12_held_carts_forward_only.sql` is retired as unsafe (shop-only RLS).
+- The new FORCE-RLS function validates the **actual raw HttpOnly session bearer** against the database's SHA-256 session hash, unexpired session, verified email and active unrevoked membership. Its caller cannot select a cashier through an easily forgeable `app.actor_user_id` or `app.actor_role` GUC.
+- `src/commerce/held-cart-routes.ts` binds the bearer as **transaction-local** `app.g12_bearer_token` via parameterized `set_config` inside the already existing `scopedTx`. `src/commerce/held-cart-repository.ts` also filters direct single-ID reads by actual cashier ownership or OWNER role, then revalidates in SQL.
+- Composite FK, immutable shop/id/owner, immutable original expiry, revision +1 trigger, exact seven-day retention/strict JSON size and least-privileged granted CRUD in candidate SQL. A session-holder whose membership was revoked cannot use an old cookie to read a draft, even if a stale HTTP actor object exists.
+- This protects Cashier A and Cashier B symmetrically **provided** Issue #23's generic session INSERT/grant forgery is contained. A generic DB credential that can mint a new session is a bypass of the cookie-proof mechanism. **Agent12/A00 must certify the session issuance boundary before activation.**
+- Existing 20-second focus/visibility refresh, strict revision CAS, expiry and read-only restore-review with exact referenced product IDs remain unchanged.
+
+### G12 QA evidence (source overlay, not exact branch candidate)
+
+- `node --import tsx scripts/agent06-g12-070-pg18.mjs --isolated-only 1f763487da20ff4d62e62eaa40c87232dc0c0f35`: **14/14 core G12 PostgreSQL 18 checks PASS**, plus two G10 *synthetic-writer* PostgreSQL checks. Disposable loopback-only Docker, 60 applied canonical migrations followed by candidate 070 SQL, actual restrictive `ozzyl_app` SQL role, session bearer proof, Cashier A/B symmetrical ownership, SQL actor-role spoof denial, HTTP injected privilege mismatch denial, CAS simultaneous updates, expiry, quota, bounded purge, actual current catalog price/stock/disable checks. No real production mutation and no invoice/refund/payment/stock events in test DB.
+- `node scripts/agent06-g12-two-device-browser.mjs`: **1/1 PASS** with two independent 390×844 Chromium cashier contexts + a second A device, controlled synthetic HTTP API. A/B list/detail denial, two-device CAS with one stale rejection, expiry denial, price/stock review, **zero invoice POSTs**. This is browser HTTP-client QA, **not** real logged-in production UI or Android APK hardware UAT.
+- `tests/agent06-durable-held-cart-client.test.ts` 18/18, `tests/agent06-held-cart-routes-mock.test.ts` 5/5 and earlier targeted G10/G12 75/75 passed in separate isolated source overlays. Do not sum overlapping test suites as a combined release count.
+- A00 still needs **exact latest combined SHA** TypeScript/build, PG18 actual registered migration, signed-in browser with real identity/SQL roles, Android compatibility, retention job permissions and release/restore gates. Old QA checkout cannot certify the newer main's pharmacy/BillingWorkspace imports.
+
+## G10 — transaction orchestration implemented; real exchange POSTING still BLOCKED
+
+- New `src/commerce/exchange-atomic-workflow.ts`: default-OFF `OZZYL_G10_EXCHANGE_ENABLED` guarded **one-`PoolClient`** owner-only orchestration. Reuses `recheckOrderActor` and `orderIdempotent`; validates locked original/stock evidence and tax/coupon policy; requires existing original-return, replacement-checkout and settlement writers as typed callbacks receiving that SAME transaction. It verifies return credit, replacement total, applied internal credit, partial collection/refund and event IDs, audits only after successful proof, and never opens its own transaction or creates a new ledger. No HTTP route is registered.
+- `tests/agent06-exchange-atomic-workflow.test.ts`: **9/9 PASS** for sequence, replay, different-payload conflict, partial collection, recorded refund due, coupon/tax rejection, stale price, overcollection, writer failure and mismatched financial evidence. Isolated local TypeScript typecheck of G10 overlays **PASS**.
+- Real PG18 synthetic stage tests: **PASS** for rollback of staged audit/idempotency when settlement throws; two concurrent same-key invocations produce one orchestration execution and one replay. These tests use *fake writer callbacks*, and **do NOT prove actual stock, invoice, refund or cash payment writer atomicity**.
+- **Functional blocker:** The existing tracked partial-return writer currently enforces an equal refund when an original invoice is fully paid; the replacement checkout permits only actual cash/mobile/bank payment events. There is **no certified internal exchange-credit offset event and corresponding report adjustment**. Simulating a credit as a cash refund/payment would falsely inflate cashflow and is prohibited. Ordinary-sale **partial quantity** exchange is also not supported by the existing full-refund writer; tracked-return and ordinary refund need one reviewed event/stock contract.
+- Required before G10 activation: A00/Finance certify a single internal-credit allocation contract through the existing checkout+return/refund writers, maintain immutable originals, handle coupon reversal through dedicated G11 transaction and reject/quote tax accurately, preserve later settlement events and cashflow reporting, provide a concrete `ExistingExchangeWriterPorts` implementation, then pass real PG18 financial/stock rollback and concurrent idempotency E2E. **The current G10 posting port is intentionally unbound; no user-visible exchange endpoint can post money or stock.**
+- No migration register, merge to `main`, production deploy, real provider reversal or merchant Human UAT occurred in this Agent06 branch.
+
+---
+
 # Ozzyl Billing — Agent 06 G10/G12 integration handoff (2026-11-13)
 
 **Repository:** `rahmatullahboss/ozzyl-billing-saas`  
