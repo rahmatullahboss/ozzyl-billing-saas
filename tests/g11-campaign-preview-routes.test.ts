@@ -82,12 +82,25 @@ test('M2 server route: additional customer list, send flag or provider auth deni
       {...draft,customers:[{phone:'01800000000'}]},
       {...draft,sendingEnabled:true},
       {...draft,providerCredential:'stolen'},
-      {...draft,channel:'WHATSAPP'},
+      {...draft,channel:'PERSONAL_WHATSAPP'},
       {...draft,activationAllowed:true}
     ]){
       assert.equal((await f.post(body)).statusCode,422);
     }
     assert.equal(f.getCalled(),0);
+  }finally{await f.app.close();}
+});
+test('M3 WhatsApp owner preview is zero eligible, no provider sending or contact export',async()=>{
+  const f=fixture();try{
+    const r=await f.post({...draft,channel:'WHATSAPP'});
+    assert.equal(r.statusCode,200);
+    const out=r.json() as CampaignDraftPreview;
+    assert.equal(out.eligibleCount,'0');
+    assert.equal(out.sendingEnabled,false);
+    assert.equal(out.activationAllowed,false);
+    assert.equal(out.killSwitchEngaged,true);
+    assert.equal(r.body.includes('phone'),false);
+    assert.equal(f.getCalled(),1);
   }finally{await f.app.close();}
 });
 test('M2 server route: invalid money/time and missing product refused',async()=>{

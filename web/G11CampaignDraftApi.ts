@@ -20,5 +20,36 @@ export const g11CampaignDraftTransport:G11CampaignDraftPreviewTransport={
       throw new Error(message);
     }
     return json as CampaignDraftPreview;
+  },
+  async save(draft:G11CampaignDraftReview,requestKey:string,signal:AbortSignal){
+    const response=await fetch('/api/shops/'+encodeURIComponent(draft.shopId)+
+      '/g11/campaigns/drafts',{
+      method:'POST',credentials:'same-origin',signal,
+      headers:{'content-type':'application/json','accept':'application/json','x-ozzyl-client':'1'},
+      body:JSON.stringify({requestKey,draft})
+    });
+    const data:unknown=await response.json().catch(()=>null);
+    if(!response.ok){
+      const message=data&&typeof data==='object'&&'message' in data&&
+        typeof data.message==='string'?data.message:'Campaign draft storage unavailable';
+      throw new Error(message);
+    }
+    if(!data||typeof data!=='object'||!('campaign' in data)||
+      !('sendingEnabled' in data)||!('providerConfigured' in data))
+      throw new Error('G11_DRAFT_SAVE_INTEGRITY');
+    return data as {campaign:{id:string;state:'DRAFT';killSwitch:true};
+      sendingEnabled:false;providerConfigured:false};
+  },
+  async list(shopId:string,signal:AbortSignal){
+    const response=await fetch('/api/shops/'+encodeURIComponent(shopId)+
+      '/g11/campaigns/drafts',{method:'GET',credentials:'same-origin',signal,
+        headers:{'accept':'application/json'}});
+    const data:unknown=await response.json().catch(()=>null);
+    if(!response.ok||!data||typeof data!=='object'||
+       !('campaigns' in data)||!('sendingEnabled' in data))
+      throw new Error('G11_DRAFT_LIST_UNAVAILABLE');
+    return data as {campaigns:readonly {
+      id:string;title:string;channel:string;state:string;startsAt:string
+    }[];sendingEnabled:false};
   }
 };

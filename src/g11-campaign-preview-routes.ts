@@ -21,7 +21,7 @@ const body=z.strictObject({
   previewOnly:z.literal(true),sendingEnabled:z.literal(false),
   approvalStatus:z.literal('NOT_REQUESTED'),
   shopId:uuid,kind:z.enum(['NEW_ARRIVAL','SEASONAL','BIRTHDAY']),
-  channel:z.enum(['SMS','EMAIL']),
+  channel:z.enum(['SMS','EMAIL','WHATSAPP']),
   purpose:z.enum(['PROMOTIONAL_OFFERS','LOYALTY_OFFERS']),
   segment:z.enum(['top','repeat','oneTime','zeroPurchase']),
   windowDays:z.union([z.literal(30),z.literal(60),z.literal(90),z.null()]),

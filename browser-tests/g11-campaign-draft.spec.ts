@@ -31,6 +31,23 @@ test('M2 390px owner draft previews aggregate only and never sends messages',asy
   await expect(page.getByText('Test-only product')).toHaveCount(1);
 });
 
+test('M3 390px owner saves synthetic draft; list is draft-only and never sends',async({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  const external:string[]=[];
+  page.on('request',r=>{if(!r.url().startsWith(base))external.push(r.url());});
+  await page.goto(base+'/browser-tests/g11-campaign-draft-harness.html');
+  await page.getByRole('textbox',{name:'শিরোনাম'}).fill('Synthetic Seasonal Offer');
+  await page.getByRole('textbox',{name:'বার্তার খসড়া'}).fill('This is a safe synthetic campaign only.');
+  await page.getByRole('button',{name:'নিরাপদ অডিয়েন্স প্রিভিউ'}).click();
+  await page.getByRole('button',{name:'সেভ ড্রাফট (Sending OFF)'}).click();
+  await expect(page.getByRole('button',{name:'ড্রাফট সেভ হয়েছে (Sending OFF)'})).toBeDisabled();
+  await page.getByRole('button',{name:'সেভ করা ড্রাফট দেখুন'}).click();
+  await expect(page.getByText('Synthetic Seasonal Offer',{exact:false})).toBeVisible();
+  await expect(page.getByText('DRAFT',{exact:false})).toBeVisible();
+  await expect(page.getByRole('note')).toContainText('কোনো মেসেজ পাঠানো হয়নি');
+  expect(external).toEqual([]);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+});
 test('M2 320px never exposes customer preview to cashier',async({page})=>{
   await page.setViewportSize({width:320,height:740});
   await page.goto(base+'/browser-tests/g11-campaign-draft-harness.html?role=cashier');

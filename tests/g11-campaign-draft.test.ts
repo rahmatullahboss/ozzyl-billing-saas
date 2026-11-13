@@ -31,8 +31,13 @@ test('M2: offers can be seasonal, birthday, or new product with explicit catalog
   assert.throws(()=>check({kind:'NEW_ARRIVAL',productId:null}),/PRODUCT_REQUIRED/);
   assert.throws(()=>check({productId:'injected other-shop product'}),/PRODUCT_INVALID/);
 });
-test('M2: SMS/Email only; WhatsApp cannot be smuggled into unapproved scope',()=>{
-  assert.throws(()=>check({channel:'WHATSAPP' as 'SMS'}),/SCOPE_INVALID/);
+test('M2: WhatsApp may be drafted but never sent without approved credentials',()=>{
+  const whatsapp=check({channel:'WHATSAPP'});
+  assert.equal(whatsapp.channel,'WHATSAPP');
+  assert.equal(whatsapp.previewOnly,true);
+  assert.equal(whatsapp.sendingEnabled,false);
+  assert.equal(whatsapp.approvalStatus,'NOT_REQUESTED');
+  assert.throws(()=>check({channel:'PERSONAL_WHATSAPP' as 'SMS'}),/SCOPE_INVALID/);
   assert.equal(check({channel:'EMAIL'}).channel,'EMAIL');
 });
 test('M2: scope must be structurally valid and cannot include forged segment',()=>{

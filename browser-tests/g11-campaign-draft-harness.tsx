@@ -5,6 +5,7 @@ import {LanguageProvider} from '../web/i18n.js';
 import type {G11CampaignDraftPreviewTransport} from '../web/G11CampaignDraftPanel.js';
 const id=(n:number)=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
 const shop=id(1);
+let saved:readonly {id:string;title:string;channel:string;state:string;startsAt:string}[]=[];
 const previewTransport:G11CampaignDraftPreviewTransport={
   preview:async(request,signal)=>{
     // TEST-ONLY synthetic aggregates; not a real recipient/provider and no network.
@@ -18,7 +19,17 @@ const previewTransport:G11CampaignDraftPreviewTransport={
       budgetExceeded:BigInt(estimatedCostMinor)>BigInt(request.budgetMinor),
       killSwitchEngaged:true,deliveredCount:null,actualProviderCostMinor:null,
       attributedConversionCount:null};
-  }
+  },
+  save:async(request,key)=>{
+    if(!/^[a-f0-9-]{36}$/i.test(key)||request.sendingEnabled!==false)
+      throw Error('G11_TEST_SAVE_INVALID');
+    // Synthetic-only memory; never authorizes any real provider call.
+    saved=[{id:id(3),title:request.title,channel:request.channel,
+      state:'DRAFT',startsAt:request.startsAt}];
+    return {campaign:{id:id(3),state:'DRAFT',killSwitch:true},
+      sendingEnabled:false,providerConfigured:false};
+  },
+  list:async()=>({campaigns:saved,sendingEnabled:false})
 };
 const params=new URLSearchParams(location.search);
 createRoot(document.getElementById('root')!).render(

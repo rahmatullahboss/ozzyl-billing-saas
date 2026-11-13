@@ -14,6 +14,13 @@ export type G11CatalogChoice=Readonly<{id:string;name:string;active:boolean}>;
 /** Must be backed by authenticated shop/OWNER service; never trust UI props as authorization. */
 export type G11CampaignDraftPreviewTransport=Readonly<{
   preview:(request:G11CampaignDraftReview,signal:AbortSignal)=>Promise<CampaignDraftPreview>;
+  /** Optional fail-closed persistence. Never a send or activation action. */
+  save?:(request:G11CampaignDraftReview,requestKey:string,signal:AbortSignal)=>
+    Promise<{campaign:{id:string;state:'DRAFT';killSwitch:true};sendingEnabled:false;providerConfigured:false}>;
+  list?:(shopId:string,signal:AbortSignal)=>Promise<{
+    campaigns:readonly {id:string;title:string;channel:string;state:string;startsAt:string}[];
+    sendingEnabled:false;
+  }>;
 }>;
 export type G11CampaignDraftPanelProps=Readonly<{
   shopId:string;
@@ -66,7 +73,9 @@ const localized={
     selected:'মোট নির্বাচিত',eligible:'যাচাইকৃত যোগ্য',suppressed:'বাদ পড়েছে',
     estimate:'মোট অনুমিত খরচ',overBudget:'অনুমিত খরচ বাজেটের বেশি',
     sendingOff:'Sending OFF · Approval OFF · কোনো মেসেজ পাঠানো হয়নি',
-    notSaved:'এই খসড়া এই পেজে সাময়িকভাবে আছে; server-এ সেভ হয় না।'
+    notSaved:'ড্রাফট সার্ভারে সেভ না হওয়া পর্যন্ত কোনো স্থায়ী রেকর্ড নেই।',
+    saveDraft:'সেভ ড্রাফট (Sending OFF)',saved:'ড্রাফট সেভ হয়েছে (Sending OFF)',saveFailed:'ড্রাফট সেভ হয়নি; Marketing schema বা নিরাপদ writer সক্রিয় নাও থাকতে পারে।',
+    listDrafts:'সেভ করা ড্রাফট দেখুন',listFailed:'সেভ করা ড্রাফট এখন লোড করা যাচ্ছে না।',noDrafts:'সেভ করা কোনো ড্রাফট নেই।'
   },
   en:{
     title:'Campaign draft & preview',intro:'Planning only. This screen cannot send messages, export recipients or approve campaigns.',
@@ -84,7 +93,9 @@ const localized={
     selected:'Selected',eligible:'Verified eligible',suppressed:'Suppressed',
     estimate:'Estimated total',overBudget:'Estimate exceeds budget',
     sendingOff:'Sending OFF · Approval OFF · No messages sent',
-    notSaved:'This draft stays on this page temporarily; it is not saved on the server.'
+    notSaved:'No persistent record exists until the server confirms a saved draft.',
+    saveDraft:'Save draft (Sending OFF)',saved:'Draft saved (Sending OFF)',saveFailed:'Draft not saved; marketing schema or isolated writer may not be available.',
+    listDrafts:'View saved drafts',listFailed:'Saved drafts cannot be loaded now.',noDrafts:'No saved drafts.'
   }
 } as const;
 
@@ -97,6 +108,14 @@ export function G11CampaignDraftPanel({
   const [costText,setCostText]=useState('0.50');
   const [budgetText,setBudgetText]=useState('500.00');
   const [preview,setPreview]=useState<CampaignDraftPreview|null>(null);
+  const [checkedDraft,setCheckedDraft]=useState<G11CampaignDraftReview|null>(null);
+  const [savedId,setSavedId]=useState<string|null>(null);
+  const [saving,setSaving]=useState(false);
+  const [saveError,setSaveError]=useState('');
+  const saveKey=useRef<string|null>(null);
+  const [draftsList,setDraftsList]=useState<null|readonly {id:string;title:string;channel:string;state:string;startsAt:string}[]>(null);
+  const [listBusy,setListBusy]=useState(false);
+  const [listError,setListError]=useState('');
   const [error,setError]=useState('');
   const [busy,setBusy]=useState(false);
   const generation=useRef(0);
@@ -105,19 +124,23 @@ export function G11CampaignDraftPanel({
     generation.current++;
     controller.current?.abort();
     setDraft(emptyDraft(shopId));setCostText('0.50');setBudgetText('500.00');
-    setPreview(null);setError('');setBusy(false);
+    setPreview(null);setCheckedDraft(null);setSavedId(null);setSaveError('');
+    saveKey.current=null;setSaving(false);setDraftsList(null);setListError('');
+    setListBusy(false);setError('');setBusy(false);
   },[shopId,owner]);
   useEffect(()=>()=>{generation.current++;controller.current?.abort();},[]);
   const productsForShop=products.filter(p=>p.active);
   const chosen=productsForShop.find(p=>p.id===draft.productId);
   function update(patch:Partial<G11CampaignDraftInput>){
     generation.current++;controller.current?.abort();
-    setPreview(null);setError('');setBusy(false);
+    setPreview(null);setCheckedDraft(null);setSavedId(null);setSaveError('');
+    saveKey.current=null;setSaving(false);setError('');setBusy(false);
     setDraft(current=>({...current,...patch}));
   }
   function updateMoney(which:'cost'|'budget',value:string){
     generation.current++;controller.current?.abort();
-    setPreview(null);setError('');setBusy(false);
+    setPreview(null);setCheckedDraft(null);setSavedId(null);setSaveError('');
+    saveKey.current=null;setSaving(false);setError('');setBusy(false);
     if(which==='cost')setCostText(value);else setBudgetText(value);
     try{
       const minor=g11TakaToMinor(value);
@@ -131,7 +154,7 @@ export function G11CampaignDraftPanel({
     const run=++generation.current;
     controller.current?.abort();
     const abort=new AbortController();controller.current=abort;
-    setError('');setPreview(null);setBusy(true);
+    setError('');setPreview(null);setCheckedDraft(null);setSavedId(null);setSaveError('');setBusy(true);
     try{
       const checked=reviewG11CampaignDraft(draft);
       if(!productsForShop.some(p=>p.id===checked.productId)&&checked.productId!==null)
@@ -144,10 +167,46 @@ export function G11CampaignDraftPanel({
         result.budgetMinor!==checked.budgetMinor||
         result.budgetExceeded!==(BigInt(result.estimatedCostMinor)>BigInt(checked.budgetMinor)))
         throw new Error('G11_PREVIEW_BUDGET_INTEGRITY');
-      setPreview(result);
+      setPreview(result);setCheckedDraft(checked);
     }catch{
       if(run===generation.current&&!abort.signal.aborted)setError(l.requestFailed+' '+l.invalid);
     }finally{if(run===generation.current)setBusy(false);}
+  }
+  async function saveDraft(){
+    if(!owner||saving||!preview||!checkedDraft||!previewTransport?.save||savedId||
+       checkedDraft.channel==='EMAIL')return;
+    const run=generation.current;
+    const checked=reviewG11CampaignDraft(draft);
+    if(JSON.stringify(checked)!==JSON.stringify(checkedDraft))return;
+    const requestKey=saveKey.current??crypto.randomUUID();
+    saveKey.current=requestKey;setSaving(true);setSaveError('');
+    const abort=new AbortController();
+    try{
+      const response=await previewTransport.save(checked,requestKey,abort.signal);
+      if(run!==generation.current)return;
+      if(response.campaign.state!=='DRAFT'||response.campaign.killSwitch!==true||
+         response.sendingEnabled!==false||response.providerConfigured!==false||
+         !/^[a-f0-9-]{36}$/i.test(response.campaign.id))
+        throw new Error('G11_DRAFT_RECEIPT_INVALID');
+      setSavedId(response.campaign.id);setDraftsList(null);
+    }catch{
+      if(run===generation.current)setSaveError(l.saveFailed);
+    }finally{if(run===generation.current)setSaving(false);}
+  }
+  async function loadDrafts(){
+    if(!owner||!previewTransport?.list||listBusy)return;
+    const abort=new AbortController();
+    const run=generation.current;
+    setListBusy(true);setListError('');
+    try{
+      const result=await previewTransport.list(shopId,abort.signal);
+      if(run!==generation.current)return;
+      if(result.sendingEnabled!==false||!Array.isArray(result.campaigns)||
+         result.campaigns.some(c=>typeof c.id!=='string'||typeof c.title!=='string'))
+        throw new Error('G11_DRAFT_LIST_INTEGRITY');
+      setDraftsList(result.campaigns);
+    }catch{if(run===generation.current){setListError(l.listFailed);setDraftsList(null);}}
+    finally{if(run===generation.current)setListBusy(false);}
   }
   if(!owner)return null;
   return <section className="panel g11-draft" aria-label={l.title}>
@@ -169,8 +228,8 @@ export function G11CampaignDraftPanel({
           </select>
         </label>
         <label>{l.channel}
-          <select value={draft.channel} onChange={e=>update({channel:e.target.value as MarketingChannel})}>
-            <option value="SMS">SMS</option><option value="EMAIL">Email</option>
+          <select value={draft.channel} onChange={e=>update({channel:e.target.value as G11CampaignDraftInput['channel']})}>
+            <option value="SMS">SMS</option><option value="WHATSAPP">WhatsApp Business</option><option value="EMAIL">Email (preview only)</option>
           </select></label>
         <label>{l.purpose}
           <select value={draft.purpose} onChange={e=>update({purpose:e.target.value as MarketingPurpose})}>
@@ -220,7 +279,26 @@ export function G11CampaignDraftPanel({
         <span>{l.estimate}<b>৳{g11MinorToTaka(preview.estimatedCostMinor)}</b></span>
       </div>
       {preview.budgetExceeded&&<p className="g11-error">{l.overBudget}</p>}
+      {checkedDraft&&previewTransport?.save&&checkedDraft.channel!=='EMAIL'&&
+        checkedDraft.kind!=='BIRTHDAY'&&<div className="g11-actions">
+        <button type="button" disabled={saving||!!savedId||busy}
+          onClick={()=>void saveDraft()}>{saving?'…':savedId?l.saved:l.saveDraft}</button>
+      </div>}
+      {savedId&&<p role="status">{l.saved} · {savedId}</p>}
+      {saveError&&<p role="alert" className="g11-error">{saveError}</p>}
     </div>}
-    <p className="g11-foot" role="note">{l.sendingOff} · {l.notSaved}</p>
+    {previewTransport?.list&&<div className="g11-results">
+      <button type="button" onClick={()=>void loadDrafts()} disabled={listBusy}>
+        {listBusy?'…':l.listDrafts}</button>
+      {listError&&<p role="alert" className="g11-error">{listError}</p>}
+      {draftsList&&<div role="status">
+        {draftsList.length===0?<p>{l.noDrafts}</p>:<ul>
+          {draftsList.map(item=><li key={item.id}>
+            <strong>{item.title}</strong> · {item.channel} · {item.state}
+          </li>)}
+        </ul>}
+      </div>}
+    </div>}
+    <p className="g11-foot" role="note">{l.sendingOff} · {!savedId&&l.notSaved}</p>
   </section>;
 }
