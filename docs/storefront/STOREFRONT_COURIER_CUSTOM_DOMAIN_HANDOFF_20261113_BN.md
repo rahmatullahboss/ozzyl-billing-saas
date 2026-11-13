@@ -66,3 +66,23 @@ A00 must:
 6. A web deploy is NOT an Android APK/AAB update. Use a new signed version and release acceptance for users' installed APKs.
 
 **Online payment gateway explicitly deferred.** Sales, stock, catalog and finance remain authoritative in Ozzyl.
+
+
+## Final source-candidate QA audit (2026-11-13)
+
+Verified candidate code SHA: `f9537e5ea544ef9ba7618c05e15131642fbc71f0`. Remote main reconciled to `6490524b777561e9dc6c11b12436cb9ae4eb29c4` without force push or touching main.
+
+- Web+API production build: PASS.
+- Disposable PostgreSQL 18 migrations: 63/63 applied cleanly; 5/5 Storefront tests PASS including courier real DB/mock provider, idempotency, last-stock and custom-host isolation.
+- Courier/Domain pure policy: 5/5 PASS, browser desktop/mobile: 2/2 PASS, Ops: 18/18 PASS.
+- Android sync and release package preflight PASS. Real Fastify+Android emulator 2/2 PASS with separate, least-privileged, **disposable** Auth Session and Auth Control writer role credentials. No merchant funds/data or real printer verification.
+- Full older `npm test` corpus: **730 total / 688 PASS / 7 FAIL / 35 SKIP**. Not a complete release pass. Breakdown:
+  1. RI03 and G11-M2 PG fixture tests still assert an old fixed `60` migration count; candidate manifest has `63`.
+  2. API, Staff Restore and Stock tests run with a local default QA DB/session lacking the Auth062 dedicated control writer login and fail `AUTH_CONTROL_WRITER_NOT_READY` (503). Do not relax the least-privilege guard.
+  3. Old Order Credit API fixture conflicts on migration 029 (`029_catalog_measured_units.sql` vs `029_pharmacy_mode.sql`) and stops before SQL mutation.
+  4. Customer API test uses an outdated local fixture missing canonical `walk_in_full_paid_enabled` column (migration 034); it fails HTTP 500 at legacy bill creation.
+- These are release-test fixture and migration lineage issues, **not PASS**. A00 must reconcile test fixture expectations, dedicated writer access and isolated schema before declaring full suite passed. The storefront-specific disposable QA succeeded without modifying any shared DB.
+- Provider calls are **mocked**, not actual Steadfast production bookings. Cloudflare DNS/TLS issuance is **not** verified on a merchant domain. External keys/domain and secure production Compose environment are required.
+- No production DB/image, R2 media, cloud DNS, courier account or live POS order was modified for this candidate.
+
+Status: `SOURCE_IMPLEMENTED_QA_FOCUSED_PASS / FULL_RELEASE_HOLD`.
