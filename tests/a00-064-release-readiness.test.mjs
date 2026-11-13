@@ -4,9 +4,11 @@ import {MIGRATION_FILES} from '../src/migration-manifest.js';
 import {assess064Readiness} from '../scripts/a00-064-release-readiness-readonly.mjs';
 
 const sha='a'.repeat(40);
+// Historic Auth064 readiness must use its immutable 60-file prefix even after 065 is registered.
+const canonical064=Object.freeze(MIGRATION_FILES.slice(0,60));
 const base=Object.freeze({
   sourceHead:sha,trackedMain:sha,remoteMain:sha,
-  manifest:MIGRATION_FILES,
+  manifest:canonical064,
   ledger:{
     status:'READ_ONLY_RUNNING_PRODUCTION_LEDGER_PASS',
     manifest:60,recorded:60,pendingCount:0,pending:[],
@@ -25,7 +27,8 @@ const check=(changed={})=>assess064Readiness({...base,...changed});
 
 test('A00 064: recognizes exact running 60/60 ledger without claiming release GO',()=>{
   const r=check();
-  assert.equal(MIGRATION_FILES.length,60);
+  assert.equal(canonical064.length,60);
+  assert.equal(MIGRATION_FILES[60],'065_g11_coupon_financial_ledger.sql');
   assert.equal(r.manifestCanonical064,true);
   assert.equal(r.productionSchemaStage,'ALREADY_064');
   assert.equal(r.liveLedgerVerified,true);
@@ -85,7 +88,7 @@ test('A00 064: forged checksum, unknown file, broken prefix and gaps block relea
   }
 });
 test('A00 064: exact pending post-039 suffix is observed but never migration authorized',()=>{
-  const r=check({ledger:{...base.ledger,recorded:35,pendingCount:25,pending:MIGRATION_FILES.slice(35)}});
+  const r=check({ledger:{...base.ledger,recorded:35,pendingCount:25,pending:canonical064.slice(35)}});
   assert.equal(r.productionSchemaStage,'PRE_MIGRATION_039');
   assert.equal(r.liveLedgerVerified,false);
   assert.equal(r.pendingMigrations.length,25);
