@@ -1,0 +1,32 @@
+# Ozzyl Merchant Courier Adapter Library
+
+**Provider adapters are reusable software, NOT shared courier accounts.**
+
+Current implementation:
+
+- `contracts.ts`: typed request, response and adapter contract
+- `steadfast.ts`: stateless Steadfast API client, phone/COD conversion, status lookup and tracking link
+- `../storefront-courier.ts`: merchant-scoped orchestration, AES-256-GCM credential storage, invoice/stock state checks, claim/reconciliation
+- `../storefront-courier-routes.ts`: owner-authenticated `/api/shops/:shopId/storefront/courier` settings and shipment management
+- `../../web/StorefrontIntegrations.tsx`: each merchant's self-service courier configuration
+
+## Strict account ownership rule
+
+1. **Each merchant supplies their OWN credentials** from their Steadfast account under **Online Store → আমার দোকানের Courier & Custom Domain**. There is no Ozzyl central courier account or environment-wide provider API key.
+2. `shop_courier_settings` is keyed by `shop_id` and uses PostgreSQL FORCE RLS; the authenticated actor must be that shop's OWNER. The provider adapter is passed only credentials retrieved from that shop through a scoped transaction.
+3. Credentials are stored encrypted (AES-256-GCM with shop ID authenticated as AAD) and never returned by GET settings, shipment APIs, receipts, log fields, or public storefront. Rotating Merchant B's keys cannot rewrite Merchant A's keys.
+4. A service-level `OZZYL_COURIER_CREDENTIAL_KEY_B64` is solely the *encryption-at-rest master key*. It does NOT represent an Ozzyl or Steadfast account and is never used to book a parcel.
+5. Storefront enabled does not imply courier enabled. A merchant must explicitly configure both credentials and switch `autoBook` ON; the default is OFF. If disabled/unconfigured, the order still follows the canonical POS COD workflow **without any courier API call**.
+6. Booking is unique by `shop_id` + `invoice_id` and never re-sent on ambiguous timeout. Provider reconciliation is read-only and terminal cancellation/return requires owner review.
+
+## Extending this library
+
+Implement a new stateless adapter with the same input/output concepts. Add an explicitly reviewed tenant-scoped configuration schema and owner settings UI for that provider; do not repurpose Steadfast's `apiKey`/`secretKey` for a different auth contract without validation. In particular, Pathao requires merchant OAuth credentials, its own merchant store identifier, and valid city/zone mapping—**it is not enabled by this Steadfast adapter**. Do not use Scalius' centrally controlled hub account or duplicate the POS billing/stock engine.
+
+## QA
+
+- `node --import tsx scripts/verify-storefront-disposable-qa.ts`: migrated isolated PG18, tested independent merchant A/B credentials on actual mocked outbound request headers, no cross-shop settings/shipments, default-OFF no auto-book, encrypted envelope separation, stock/idempotency/reconciliation, no real provider call
+- `node --import tsx --test tests/storefront-courier-domain-policy.test.ts`: authenticated tenant-bound credential encryption, currency, phone, host policy
+- `npm run typecheck`
+
+**Release caveat:** this source remains on a draft PR. Real merchant booking and production deployment require operator credentials, migration history/backups and live provider UAT.
