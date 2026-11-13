@@ -1,0 +1,68 @@
+# Ozzyl Billing — Storefront + Automatic Courier + Custom Domain (13 Nov 2026)
+
+## Implementation status
+
+Implemented on **feature branch** \`feat/storefront-courier-domains-20261113\`. This is **not** a production deploy, and the migration namespace still requires A00 coordinated integration with pending G11 065. The latest main was reconciled through non-force integration; all work and tests are local-only. Scalius was consulted as a flow/reference. **No Scalius AGPL source, credentials, production records, or marketplace/settlement engine has been copied.**
+
+## Current customer flow
+
+1. OWNER opens POS \`/app/online-store\`, enables storefront, publishes selected active PCS products.
+2. Public customer visits \`/store/<slug>\` or, after DNS/TLS activation, the configured HTTPS custom hostname.
+3. Customer checks out with name, valid Bangladesh phone, **delivery address**, items and optional note, Cash on Delivery. Server recomputes prices and available stock.
+4. The POST is a \`REQUESTED\` buyer **intent**. No payment or reservation until owner acceptance. Idempotency key protects network retries.
+5. OWNER chooses delivery date; accept creates exactly one **existing POS tracked order** and stock reservation in a tenant-scoped transaction. No separate invoice, customer/stock ledger or checkout writer.
+6. When merchant's Steadfast auto-book is ON and credentials configured, insert a unique courier intent within the same transaction. After invoice commit, send one \`create_order\`. Return receipt status \`BOOKED\`, \`REJECTED\` or \`RECONCILE_REQUIRED\`. Manual retry is possible only after definitive rejection, limited to 3.
+7. Courier tracking link appears on merchant screen after confirmed booking. An unknown/timeout result **never triggers auto retry**. Owner \`Courier-এ যাচাই করুন\` makes READ-ONLY \`status_by_invoice\` query to reconcile; it does not create another booking.
+8. Courier status **does not** mark a POS invoice paid/delivered. Cash from courier COD is not silently posted to bank/cash. The owner must record actual settlement and handover using existing canonical POS workflows.
+
+## Steadfast configuration
+
+- Each merchant needs their own active Steadfast merchant API key and secret. Enter both in \`Online Store → Courier & Custom Domain\`, then switch automatic booking ON. Default is **OFF**.
+- Deployment requires \`OZZYL_COURIER_CREDENTIAL_KEY_B64\`: a securely generated random 32-byte AES-256-GCM key encoded as canonical base64. Keep off source code and from logs; back it up in an approved secret store, because losing it makes stored credentials unreadable.
+- Hardcoded provider endpoint is \`https://portal.packzy.com/api/v1\`. No merchant-supplied base URL, avoiding SSRF. Provider communication uses per-call deadline, no blind retries and one booking reference per invoice (\`OZZ-<invoice-uuid>\`).
+- Do not enable production booking without sandbox/mock tests, actual merchant keys, trusted credentials, supported COD rules/fees and actual small-shipment UAT.
+- **Pathao is NOT enabled in this version**: Scalius' Pathao driver requires merchant OAuth credentials/store ID and exact provider city+zone (optional area) ID mapping, which Ozzyl's existing address form does not yet collect. Do not invent these mappings or send invalid Pathao orders.
+
+## Custom domain setup (subdomain v1)
+
+- Owner enters a **subdomain** such as \`shop.example.com\`; system returns a secret proof value: DNS \`TXT\` at \`_ozzyl-verify.shop.example.com\` with \`ozzyl-verification=<generated token>\`.
+- After TXT resolves, merchant selects DNS Verify; then point \`CNAME shop.example.com\` at the securely configured \`OZZYL_STOREFRONT_CNAME_TARGET\`, and choose HTTPS Provision.
+- Server environment must have \`OZZYL_CF_SAAS_ZONE_ID\`, \`OZZYL_CF_SAAS_API_TOKEN\`, and \`OZZYL_STOREFRONT_CNAME_TARGET\`, with Cloudflare for SaaS activated and fallback origin / reverse proxy preserving the verified public hostname. Dedicated API token permissions must only cover the intended zone's custom hostnames. DNS ownership and correct CNAME **alone are not enough**: mark ACTIVE only if Cloudflare custom hostname and certificate both report \`active\`.
+- \`/api/storefront/host\` is public only for active TLS-bound hosts; merchant-owned hostname may access its own storefront/own public COD order route and build assets, **never POS admin/auth endpoints or another shop**. Origin/CSRF still enforced for POST.
+- Lost/unclear Cloudflare create/delete result remains \`RECONCILE_REQUIRED\` to avoid double-provisioning; offboarding clears live shop binding first. Manually inspect Cloudflare before retrying an ambiguous operation.
+- Apex/root domain setup, arbitrary DNS providers, automatic certificate recovery and true third-party domain issuance have **not** been production-certified. v1 only advertises subdomains. No claim a customer's live domain is already registered or SSL-active.
+
+## Schema
+
+- \`066_storefront_requests.sql\` (existing candidate) – default-OFF publish flag, COD intent and FORCE-RLS.
+- \`067_storefront_courier.sql\` – encrypted merchant credentials and one shipment row/invoice.
+- \`068_storefront_custom_domains.sql\` – owner proof, SSL activation state and active-host binding.
+- These migration numbers are **candidate slots**, not permission to rewrite or skip pending **G11/065**. A00 must reconcile exact main, preserve checked historical migrations, run backup+restore and forward-only migration tests on a copied database BEFORE production DDL.
+
+## Local verification
+
+Executed on isolated local PostgreSQL 18 databases and Android emulator, not merchant or production data:
+
+- Exact task-candidate TypeScript \`npm run typecheck\`: PASS.
+- \`npm run build\`: PASS (existing Vite chunk warnings).
+- \`node --import tsx scripts/verify-storefront-disposable-qa.ts\`: PASS; 63 migration entries + 5/5 policy/HTTP-PG including 2 shops, idempotency, courier mock booking/replay, uncertain result/reconciliation, domain host isolation; **disposable DB deleted**.
+- \`node --import tsx --test tests/storefront-courier-domain-policy.test.ts\`: 5/5 PASS (credential encryption/AAD, exact currency, host policy).
+- \`npx playwright test --config browser-tests/storefront.mock.config.ts\`: 2/2 PASS (desktop and mobile checkout, mocked public API).
+- \`npm run test:ops\`: 18/18 PASS.
+- \`npm run mobile:android:sync\`: PASS; \`npm run mobile:android:release:preflight\`: PASS.
+- \`npm run mobile:android:qa\`: PASS emulator login/session read-only/Capacitor.
+- \`npm run mobile:android:qa:fastify\`: previously failed 503 because legacy QA harness lacked new dedicated identity executors. It now provisions **separate disposable role-backed AUTH_SESSION and AUTH_CONTROL writer credentials**, and **PASS 2/2** genuine Android login/billing/tenant/role/invoice E2E. Does not test real printer or a production-signed Play package.
+- Existing \`tests/stock.test.ts\` against a shared/non-disposable default DB still fails auth 503 without isolated writer credentials. Do **not** compensate by enabling generic \`ozzyl_app\` identity mutations.
+- Any full suite which has FAIL/SKIP requires explicit recording; it is not a substitute for exact-SHA production/certification gates.
+
+## Release HOLD
+
+A00 must:
+1. Reconcile the branch with the latest live \`main\`, pending 065 G11 lineage and other concurrent work. No silent reserved-migration renumbering, no dirty worktree/force pushes.
+2. Run exact merged SHA full regression on properly configured disposable PG18 with least-privilege roles, web browser, Android and negative courier/host tests.
+3. Take encrypted offsite **production PostgreSQL + private-media** paired backup and independently restore to a clean environment; verify fingerprints, migrations, RLS/roles, read/tenant isolation and rollback readiness.
+4. Configure server secrets, Steadfast merchant accounts and Cloudflare zone/CNAME/SSL. Ensure Cloudflare proxy routes verified custom Host to the same Ozzyl app, not an untrusted Host header.
+5. Deploy only with qualified rollback window, smoke health/sign-in/owner POS flow/tenant access, then use a separate merchant courier booking and custom-domain certificate UAT. Do not claim provider/TLS ACTIVE without real evidence.
+6. A web deploy is NOT an Android APK/AAB update. Use a new signed version and release acceptance for users' installed APKs.
+
+**Online payment gateway explicitly deferred.** Sales, stock, catalog and finance remain authoritative in Ozzyl.
