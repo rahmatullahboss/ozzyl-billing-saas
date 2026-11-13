@@ -57,7 +57,10 @@ export const MIGRATION_FILES=[
   // Optional storefront COD request ledger, OFF until owner enables per shop.
   '066_storefront_requests.sql',
   // Optional warranty coverage and append-only claim history.
-  '067_warranty_management.sql'
+  '067_warranty_management.sql',
+  // Agent05 G07/G08 optional inventory, both OFF until release approval.
+  '068_g07_cycle_count.sql',
+  '069_g08_product_variants.sql'
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.

@@ -22,8 +22,9 @@ const fullyInstalled=rows=>auditCouponLedgerHistory(rows,expected);
 
 test('G11 exact 60 historical checksums and candidate source pin verified',()=>{
   assert.equal(expected.canonicalCount,60);
-  assert.equal(expected.manifestCount,63);
-  assert.deepEqual(expected.futureNames,['066_storefront_requests.sql','067_warranty_management.sql']);
+  assert.equal(expected.manifestCount,65);
+  assert.deepEqual(expected.futureNames,['066_storefront_requests.sql','067_warranty_management.sql',
+    '068_g07_cycle_count.sql','069_g08_product_variants.sql']);
   assert.equal(expected.names.at(-1),'064_membership_row_lock_anchor.sql');
   assert.equal(expected.candidateSha256,G11_COUPON_PINNED_SHA256);
   assert.equal(expected.sourceCandidateRegistered,true);
@@ -43,7 +44,7 @@ test('installed 61 includes exact 065 checksum and registered manifest',()=>{
   assert.equal(result.recordedEntries,61);
   assert.equal(result.productionGo,false);
 });
-test('future 066 and 067 must be sequential and checksum-exact after 065',()=>{
+test('future 066-069 must be sequential and checksum-exact after 065',()=>{
   const future=expected.futureNames.map(filename=>({
     filename,checksum:expected.checksums.get(filename)
   }));

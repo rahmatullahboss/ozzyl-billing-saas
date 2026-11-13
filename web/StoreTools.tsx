@@ -15,6 +15,11 @@ import './stock-labels.css';
 const StockLabels=React.lazy(async()=>({default:(await import('./StockLabels.js')).StockLabels}));
 const ProductCsvImport=React.lazy(async()=>({default:(await import('./retail/ProductCsvImport.js')).ProductCsvImport}));
 const HardwareSelfTest=React.lazy(async()=>({default:(await import('./retail/HardwareSelfTest.js')).HardwareSelfTest}));
+const StockCycleCounts=React.lazy(async()=>({default:(await import('./retail/StockCycleCounts.js')).StockCycleCounts}));
+const ProductVariantManager=React.lazy(async()=>({default:(await import('./retail/ProductVariantManager.js')).ProductVariantManager}));
+// Schema-backed features remain hidden until A00 clears deployment gates.
+const g07CycleCountEnabled=import.meta.env.VITE_ENABLE_G07_CYCLE_COUNT==='true';
+const g08ProductVariantEnabled=import.meta.env.VITE_ENABLE_G08_PRODUCT_VARIANTS==='true';
 
 export const templateOptions:{value:ReceiptTemplate;label:string;detail:string;color:boolean}[]=[
   {value:'classic',label:'Timeless Classic',detail:'মার্জিত, কেন্দ্রিক ব্র্যান্ড হেডার',color:false},
@@ -57,7 +62,7 @@ const stockMovementName=(kind:string):string=>{
 };
 
 export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjustmentOpened}:{shopId:string;onSaved?:()=>void;stockAdjustProductId?:string|null;onStockAdjustmentOpened?:()=>void}){
-  const {t,number}=useLanguage();
+  const {t,number,language}=useLanguage();
   const [items,setItems]=useState<ShopProduct[]>([]);
   const [categories,setCategories]=useState<CatalogCategory[]>([]),[categoryId,setCategoryId]=useState('');
   const [name,setName]=useState(''),[sku,setSku]=useState(''),[price,setPrice]=useState(''),[costPrice,setCostPrice]=useState('');
@@ -67,6 +72,8 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
   const [confirmStockResume,setConfirmStockResume]=useState(false);
   const [selected,setSelected]=useState<string[]>([]),[printSelection,setPrintSelection]=useState<ShopProduct[]>([]);
   const [adjusting,setAdjusting]=useState<ShopProduct|null>(null);
+  const [counting,setCounting]=useState<ShopProduct|null>(null);
+  const [variantsOpen,setVariantsOpen]=useState(false);
   const [imageProductId,setImageProductId]=useState<string|null>(null);
   useEffect(()=>{
     if(!imageProductId)return;
@@ -193,6 +200,7 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
     </div>
     <div className="catalog-import-toggle">
       <button type="button" className="secondary" aria-expanded={csvOpen} onClick={()=>setCsvOpen(x=>!x)}>{t(csvOpen?'catalog.closeCsv':'catalog.importCsv')}</button>
+      {g08ProductVariantEnabled&&<button type="button" className="secondary" onClick={()=>setVariantsOpen(true)}>{language==='bn'?'সাইজ / রঙের ভ্যারিয়েন্ট':'Manage Size / Color Variants'}</button>}
     </div>
     {csvOpen&&<React.Suspense fallback={<p role="status">{t('catalog.csvLoading')}</p>}>
       <ProductCsvImport key={shopId} shopId={shopId} categories={categories}
@@ -300,6 +308,7 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
               <button type="button" className="secondary" onClick={()=>setImageProductId(p.id)} aria-label={p.name+' '+t('catalogEx.photo')}><ImagePlus size={15}/>{t('catalog.image')}</button>
               <button type="button" className="secondary" onClick={()=>setPrintSelection([p])}><Printer size={15}/>{t('catalog.printLabel')}</button>
               <button type="button" className="secondary" disabled={!p.trackStock} onClick={()=>{pendingAdjustment.current=null;setAdjusting(p);setMovementKind('IN');setMovementQty('1');setMovementReason('');}}><PackageCheck size={15}/>{t('catalog.stockAdjust')}</button>
+              {g07CycleCountEnabled&&<button type="button" className="secondary" disabled={!p.trackStock||!p.active} onClick={()=>setCounting(p)}><History size={15}/>{language==='bn'?'স্টক গণনা':'Cycle Count'}</button>}
               <button type="button" className="text-btn" onClick={()=>void showHistory(p)}><History size={15}/>{t('catalog.history')}</button>
               <button type="button" className="text-btn" onClick={()=>void toggle(p)}>{p.active?<PackageX size={15}/>:<Check size={15}/>} {t(p.active?'catalog.disabled':'catalog.enabled')}</button>
             </div>
@@ -321,6 +330,12 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
         <ProductImageEditor shopId={shopId} productId={imageProductId} onChange={()=>{setImageRevision(v=>v+1);void reload();onSaved?.();}}/>
       </div>
     </div>,document.body)}
+    {variantsOpen&&<React.Suspense fallback={<p role="status">{language==='bn'?'ভ্যারিয়েন্ট লোড হচ্ছে…':'Loading variants…'}</p>}>
+      <ProductVariantManager shopId={shopId} onClose={()=>setVariantsOpen(false)} onSaved={()=>{void reload();onSaved?.();}}/>
+    </React.Suspense>}
+    {counting&&<React.Suspense fallback={<p role="status">{language==='bn'?'স্টক গণনা লোড হচ্ছে…':'Loading stock count…'}</p>}>
+      <StockCycleCounts shopId={shopId} product={counting} onClose={()=>setCounting(null)} onCommitted={()=>{void reload();onSaved?.();}}/>
+    </React.Suspense>}
     {adjusting&&<div className="stock-modal-backdrop" role="dialog" aria-label={t('catalogEx.stockAdjustment')}><div className="stock-modal"><h2>{adjusting.name} — {t('catalogEx.stockAdjustment')}</h2><p>{t('catalogEx.current')}: {formatStockQuantity(adjusting.stockOnHand,adjusting.unitCode??'PCS')}</p><form className="tool-fields" onSubmit={e=>void adjustStock(e)}>
       <label>{t('catalogEx.changeKind')}<select value={movementKind} onChange={e=>setMovementKind(e.target.value as 'IN'|'OUT'|'CORRECTION')}><option value="IN">{t('catalogEx.addStock')}</option><option value="OUT">{t('catalogEx.removeStock')}</option><option value="CORRECTION">{t('catalogEx.setStock')}</option></select></label>
       <label>{t(movementKind==='CORRECTION'?'catalogEx.corrected':'catalogEx.quantity')} ({UNIT_LABEL[adjusting.unitCode??'PCS']})<input required aria-label={t('catalogEx.stockQty')} type="number" min={movementKind==='CORRECTION'?'0':(adjusting.unitCode??'PCS')==='PCS'?'1':'0.001'} max="1000000" step={(adjusting.unitCode??'PCS')==='PCS'?'1':'0.001'} value={movementQty} onChange={e=>setMovementQty(e.target.value)}/></label>
