@@ -72,7 +72,7 @@ export function batchExpiryAlerts(
    b.quarantined!==false?'QUARANTINED':
    daysLeft<=0?'EXPIRED':daysLeft<=warningDays?'EXPIRING_SOON':'OK';
   return {batchId:b.batchId,expiresOn:b.expiresOn,status,daysLeft};
- }).sort((a,b)=>a.daysLeft-b.daysLeft||a.batchId.localeCompare(b.batchId));
+ }).sort((a,b)=>a.daysLeft-b.daysLeft||(a.batchId<b.batchId?-1:a.batchId>b.batchId?1:0));
 }
 /**
  * Inspect all products before debiting any. This is only a plan over already
