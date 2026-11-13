@@ -18,6 +18,7 @@ export function receiptCutCommand(mode:ReceiptCutMode):Uint8Array|null{
 type DrawOp=
   |{kind:'text';text:string;x:number;y:number;size:number;weight:number;align:CanvasTextAlign}
   |{kind:'rule';y:number}
+  |{kind:'frame';y:number;height:number;thickness:number}
   |{kind:'shade';y:number;height:number};
 
 const FONT="'Hind Siliguri', 'Noto Sans Bengali', sans-serif";
@@ -104,54 +105,82 @@ export async function renderThermalReceipt(bill:PrintableInvoice,paper:Paper,tem
     const labels=photoClean?{customer:'Customer',mobile:'Mobile',receipt:'Invoice',date:'Date',cashier:'Cashier',total:'Grand Total',paid:'Paid',due:'Due',subtotal:'Subtotal',discount:'Discount',thanks:'Thank you for shopping!'}:
       photoBilingual?{customer:'গ্রাহক (Customer)',mobile:'মোবাইল (Phone)',receipt:'রসিদ নং (Receipt No)',date:'তারিখ (Date)',cashier:'ক্যাশিয়ার',total:'সর্বমোট (Total)',paid:'পরিশোধিত (Paid)',due:'বাকি (Due)',subtotal:'উপমোট',discount:'ছাড়',thanks:'ধন্যবাদ, আবার আসবেন!'}:
       {customer:'গ্রাহক',mobile:'মোবাইল',receipt:'বিল নং',date:'তারিখ',cashier:'ক্যাশিয়ার',total:'সর্বমোট',paid:'পরিশোধিত',due:'বাকি',subtotal:'উপমোট',discount:'ছাড়',thanks:'ধন্যবাদ, আবার আসবেন!'};
+    // A 203-DPI physical printer has 8 dots per millimetre. The old 15–19px
+    // canvas text was only ~2mm tall, much smaller than the HTML preview.
+    // Size by actual printer dots, not the phone viewport CSS pixels.
+    const is58=paper==='POS58';
+    const sz={brand:is58?31:41,info:is58?19:23,meta:is58?18:21,
+      heading:is58?20:24,item:is58?21:25,rate:is58?18:21,
+      total:is58?29:36,paid:is58?20:23,footer:is58?20:23,credit:is58?15:17};
+    function frame(content:()=>void,thickness=2){
+      const startIndex=operations.length,startY=y;
+      y+=12;
+      content();
+      y+=12;
+      // Insert before text: crisp ESC/POS-safe border remains visible after the
+      // monochrome threshold unlike the previous #ebebeb light gray shading.
+      operations.splice(startIndex,0,{kind:'frame',y:startY,height:y-startY,thickness});
+    }
     const section=(name:string)=>{
-      if(photoPremium){operations.push({kind:'shade',y,height:29});y+=3;put(name,18,850);y+=6;}
-      else{rule();put(name,17,750);}
+      y+=4;
+      if(photoPremium)frame(()=>put(name,sz.heading,850),2);
+      else {rule();put(name,sz.heading,800);y+=3;}
     };
-    const gap=paper==='POS58'?5:8;
-    put(bill.storeName||'OZZYL',paper==='POS58'?27:34,850,photoClean?'left':'center');
-    if(bill.storeAddress){y+=2;put(bill.storeAddress,16,550,photoClean?'left':'center');}
-    if(bill.storePhone)put(t('receipt.phone')+': '+bill.storePhone,16,600,photoClean?'left':'center');
+    const gap=is58?9:13;
+    put(bill.storeName||'OZZYL',sz.brand,850,photoClean?'left':'center');
+    if(bill.storeAddress){y+=4;put(bill.storeAddress,sz.info,650,photoClean?'left':'center');}
+    if(bill.storePhone)put(t('receipt.phone')+': '+bill.storePhone,sz.info,700,photoClean?'left':'center');
+    y+=6;
     rule();
-    if(photoBilingual)put('বিক্রয় রসিদ (Sales Receipt)',paper==='POS58'?20:24,850,'center');
-    if(photoPremium)section('গ্রাহক তথ্য  /  লেনদেন তথ্য');
-    if(bill.customerName)put(labels.customer+': '+bill.customerName,18,750);
-    if(bill.customerPhone)put(labels.mobile+': '+bill.customerPhone,17,600);
-    if(bill.customerAddress)put(t('receipt.address')+': '+bill.customerAddress,15,550);
-    pair(labels.receipt,'#'+bill.number,18,750);
+    if(photoBilingual){put('বিক্রয় রসিদ (Sales Receipt)',sz.heading+2,850,'center');y+=6;}
+    if(photoPremium)section('গ্রাহক তথ্য');
+    const customerBlock=()=>{
+      if(bill.customerName)put(labels.customer+': '+bill.customerName,sz.info,750);
+      if(bill.customerPhone)put(labels.mobile+': '+bill.customerPhone,sz.meta,700);
+      if(bill.customerAddress)put(t('receipt.address')+': '+bill.customerAddress,sz.meta,650);
+    };
+    if(photoPremium)frame(customerBlock,2);
+    else customerBlock();
+    y+=6;
+    if(photoPremium)section('লেনদেন তথ্য');
+    pair(labels.receipt,'#'+bill.number,sz.meta,800);
     const date=new Date(bill.issuedAt);
-    put(labels.date+': '+(Number.isNaN(date.getTime())?bill.issuedAt:date.toLocaleString(language==='bn'?'bn-BD':'en-BD',{timeZone:'Asia/Dhaka',day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit'})),15,600);
-    if(bill.cashierName)put(labels.cashier+': '+bill.cashierName,16,600);
-    if(bill.payments.length)put((photoClean?'Payment':'পেমেন্ট')+': '+bill.payments.map(p=>paymentName(p.method,language)).join(', '),16,600);
+    put(labels.date+': '+(Number.isNaN(date.getTime())?bill.issuedAt:date.toLocaleString(language==='bn'?'bn-BD':'en-BD',{timeZone:'Asia/Dhaka',day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit'})),sz.meta,700);
+    if(bill.cashierName)put(labels.cashier+': '+bill.cashierName,sz.meta,700);
+    if(bill.payments.length)put((photoClean?'Payment':'পেমেন্ট')+': '+bill.payments.map(p=>paymentName(p.method,language)).join(', '),sz.meta,700);
+    y+=4;
     if(bill.status==='VOIDED')put(t('thermal.voided'),20,850,'center');
-    section(photoClean?'ITEM  /  QTY  /  RATE  /  AMOUNT':photoBilingual?'পণ্যের নাম (Item) / পরিমাণ / মূল্য':'পণ্যের বিবরণ / পরিমাণ / মোট');
+    section(photoClean?'ITEM / QTY × RATE / TOTAL':photoBilingual?'পণ্যের নাম (Item) / পরিমাণ / মূল্য':'পণ্যের বিবরণ / পরিমাণ / মোট');
     for(const [i,line] of bill.lines.entries()){
-      pair((i+1)+'. '+line.description,formatBDT(line.lineTotalMinor),paper==='POS58'?17:19,800);
-      put(formatSaleQuantity(line.quantity,line.unitCode??'PCS')+' × '+formatBDT(line.unitPriceMinor)+(line.unitCode&&line.unitCode!=='PCS'?' / '+UNIT_LABEL[line.unitCode]:''),15,600);
+      pair((i+1)+'. '+line.description,formatBDT(line.lineTotalMinor),sz.item,850);
+      y+=3;
+      put(formatSaleQuantity(line.quantity,line.unitCode??'PCS')+' × '+formatBDT(line.unitPriceMinor)+(line.unitCode&&line.unitCode!=='PCS'?' / '+UNIT_LABEL[line.unitCode]:''),sz.rate,700);
       y+=gap;
     }
     rule();
     if(bill.discountMinor&&bill.discountMinor>0){
-      pair(labels.subtotal,formatBDT((bill.subtotalMinor??bill.totalMinor-(bill.taxMinor??0))+bill.discountMinor),16,650);
-      pair(labels.discount,'−'+formatBDT(bill.discountMinor),16,650);
+      pair(labels.subtotal,formatBDT((bill.subtotalMinor??bill.totalMinor-(bill.taxMinor??0))+bill.discountMinor),sz.meta,700);
+      pair(labels.discount,'−'+formatBDT(bill.discountMinor),sz.meta,700);
     }
-    if(bill.coupon?.appliedMinor)pair((photoClean?'Coupon':'কুপন')+': '+bill.coupon.code,'−'+formatBDT(bill.coupon.appliedMinor),16,650);
-    if(bill.taxMinor&&bill.taxMinor>0)pair(t('receipt.tax'),formatBDT(bill.taxMinor),16,650);
-    if(photoPremium||photoBilingual)operations.push({kind:'shade',y,height:37});
-    y+=4;
-    pair(labels.total,formatBDT(bill.totalMinor),paper==='POS58'?22:27,850);
-    y+=4;
+    if(bill.coupon?.appliedMinor)pair((photoClean?'Coupon':'কুপন')+': '+bill.coupon.code,'−'+formatBDT(bill.coupon.appliedMinor),sz.meta,700);
+    if(bill.taxMinor&&bill.taxMinor>0)pair(t('receipt.tax'),formatBDT(bill.taxMinor),sz.meta,700);
+    y+=6;
+    const mainTotal=()=>pair(labels.total,formatBDT(bill.totalMinor),sz.total,850);
+    if(photoPremium||photoBilingual)frame(mainTotal,photoBilingual?3:2);
+    else {rule();mainTotal();rule();}
+    y+=6;
     const paid=bill.payments.reduce((sum,p)=>sum+BigInt(p.amountMinor),0n);
-    pair(labels.paid,formatBDT(Number(paid)),17,750);
+    pair(labels.paid,formatBDT(Number(paid)),sz.paid,800);
     const outstanding=bill.dueMinor??Math.max(0,bill.totalMinor-Number(paid));
-    if(outstanding>0)pair(labels.due,formatBDT(outstanding),19,850);
-    if(bill.trackedOrder&&bill.status==='POSTED'&&bill.deliveryStage!=='FULFILLED')put(t('thermal.deliveryPending'),16,750);
-    if(bill.creditAdjustedMinor&&bill.creditAdjustedMinor>0)pair(t('receipt.nonCash'),formatBDT(bill.creditAdjustedMinor),16,650);
-    if(bill.refundRecordedMinor&&bill.refundRecordedMinor>0)pair(t('receipt.refunds'),formatBDT(bill.refundRecordedMinor),16,650);
+    if(outstanding>0)pair(labels.due,formatBDT(outstanding),sz.paid+1,850);
+    if(bill.trackedOrder&&bill.status==='POSTED'&&bill.deliveryStage!=='FULFILLED')put(t('thermal.deliveryPending'),sz.meta,750);
+    if(bill.creditAdjustedMinor&&bill.creditAdjustedMinor>0)pair(t('receipt.nonCash'),formatBDT(bill.creditAdjustedMinor),sz.meta,700);
+    if(bill.refundRecordedMinor&&bill.refundRecordedMinor>0)pair(t('receipt.refunds'),formatBDT(bill.refundRecordedMinor),sz.meta,700);
     rule();
-    put(bill.footer||labels.thanks,18,750,'center');
-    put('Powered by Ozzyl Billing',13,550,'center');
-    y+=17; // Modest paper clearance; transport sends cutter feed separately.
+    put(bill.footer||labels.thanks,sz.footer,800,'center');
+    y+=4;
+    put('Powered by Ozzyl Billing',sz.credit,650,'center');
+    y+=20; // A little paper clearance without a long blank tail.
   }else{
   if(brand)rule();
   put(bill.storeName||'OZZYL',paper==='POS58'?(bold?29:compact?23:26):(brand?34:bold?32:29),bold||brand?850:750,minimal||bold?'left':'center');
@@ -199,8 +228,12 @@ export async function renderThermalReceipt(bill:PrintableInvoice,paper:Paper,tem
   ctx.textBaseline='alphabetic';
   for(const op of operations){
     if(op.kind==='shade'){ctx.fillStyle='#ebebeb';ctx.fillRect(margin,op.y,usable,op.height);}
-    else if(op.kind==='rule'){ctx.fillStyle='#222';ctx.fillRect(margin,op.y,usable,2);}
-    else {ctx.fillStyle='#111';ctx.textAlign=op.align;ctx.font=font(op.weight,op.size);ctx.fillText(op.text,op.x,op.y);}
+    else if(op.kind==='frame'){
+      ctx.strokeStyle='#050505';ctx.lineWidth=op.thickness;
+      ctx.strokeRect(margin-8,op.y+1,usable+16,Math.max(4,op.height-2));
+    }
+    else if(op.kind==='rule'){ctx.fillStyle='#101010';ctx.fillRect(margin,op.y,usable,2);}
+    else {ctx.fillStyle='#050505';ctx.textAlign=op.align;ctx.font=font(op.weight,op.size);ctx.fillText(op.text,op.x,op.y);}
   }
   return canvas;
 }
