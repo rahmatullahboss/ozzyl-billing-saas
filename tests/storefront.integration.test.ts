@@ -52,7 +52,7 @@ test('PostgreSQL 18 isolated storefront: tenant, publication, idempotent request
   const oldFetch=globalThis.fetch;
   process.env.OZZYL_COURIER_CREDENTIAL_KEY_B64=randomBytes(32).toString('base64');
   let bookingCalls=0;
-  let outboundAmounts:string[]=[];
+  let outboundAmounts:number[]=[];
   let courierFails=false;
   globalThis.fetch=async(input,init)=>{
     if(String(input).startsWith('https://portal.packzy.com/api/v1/status_by_invoice/'))
