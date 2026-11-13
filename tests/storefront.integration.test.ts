@@ -55,6 +55,9 @@ test('PostgreSQL 18 isolated storefront: tenant, publication, idempotent request
   let outboundAmounts:string[]=[];
   let courierFails=false;
   globalThis.fetch=async(input,init)=>{
+    if(String(input).startsWith('https://portal.packzy.com/api/v1/status_by_invoice/'))
+      return new Response(JSON.stringify({status:200,delivery_status:'in_review'}),{
+        status:200,headers:{'content-type':'application/json'}});
     assert.equal(String(input),'https://portal.packzy.com/api/v1/create_order');
     bookingCalls++;
     const payload=JSON.parse(String(init?.body)) as {cod_amount:string;invoice:string};
@@ -217,6 +220,16 @@ test('PostgreSQL 18 isolated storefront: tenant, publication, idempotent request
   const replayAmbiguous=await send('POST',prefix+'/storefront/requests/'+uncertainRequest.json().reference+'/accept',acceptance,cookieA);
   assert.equal(replayAmbiguous.statusCode,200,replayAmbiguous.body);
   assert.equal(bookingCalls,attempts,'ambiguous courier result cannot rebook');
+  const reconciled=await send('POST',prefix+'/storefront/courier/shipments/'+ambiguousInvoice+'/reconcile',{},cookieA);
+  assert.equal(reconciled.statusCode,200,reconciled.body);
+  assert.equal(reconciled.json().status,'BOOKED');
+  assert.equal(bookingCalls,attempts,'reconciliation must GET status_by_invoice, never create_order');
+  const resolvedRecord=await db.query(
+    'SELECT status,external_id,tracking_code FROM storefront_courier_shipments WHERE shop_id=$1 AND invoice_id=$2',
+    [shopA,ambiguousInvoice]);
+  assert.equal(resolvedRecord.rows[0].status,'BOOKED');
+  assert.match(resolvedRecord.rows[0].external_id,/^BY_INVOICE:OZZ-/);
+  assert.equal(resolvedRecord.rows[0].tracking_code,null);
   const outsideScope=await pool.query('SELECT id FROM storefront_order_requests WHERE shop_id=$1',[shopA]);
   assert.equal(outsideScope.rowCount,0,'Forced RLS must hide buyer requests outside scoped transaction');
   const customHost='shop.qa-example-store.com';
