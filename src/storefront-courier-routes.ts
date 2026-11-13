@@ -2,7 +2,7 @@ import type {FastifyInstance,FastifyRequest} from 'fastify';
 import {z} from 'zod';
 import type {ShopActor} from './auth.js';
 import {orderRead,orderWrite} from './order-delivery-repository.js';
-import {courierCredentialsInput,saveCourierSettings,pathaoSettingsInput,savePathaoSettings,dispatchQueuedCourier,steadfastTrackingLink,reconcileUncertainCourier} from './storefront-courier.js';
+import {courierCredentialsInput,saveCourierSettings,pathaoSettingsInput,savePathaoSettings,dispatchQueuedCourier,steadfastTrackingLink,reconcileUncertainCourier,readPathaoShipmentStatus} from './storefront-courier.js';
 import {HttpError} from './http-error.js';
 
 const shopParams=z.strictObject({shopId:z.string().uuid()});
@@ -63,6 +63,11 @@ export function registerStorefrontCourierRoutes(app:FastifyInstance,deps:{
         errorCode:r.error_code,updatedAt:r.updated_at
       }))};
     });
+  });
+  app.get('/api/shops/:shopId/storefront/courier/shipments/:invoiceId/status',async request=>{
+    const {shopId,invoiceId}=shipmentParams.parse(request.params);
+    await owner(request,shopId,false);
+    return readPathaoShipmentStatus(shopId,invoiceId);
   });
   app.post('/api/shops/:shopId/storefront/courier/shipments/:invoiceId/dispatch',async request=>{
     const {shopId,invoiceId}=shipmentParams.parse(request.params);
