@@ -1,6 +1,7 @@
 /**
- * G12 opt-in route module for A00 to review. NOT registered by src/app.ts.
- * Do not deploy this without a real commerce_held_carts migration and PG RLS QA.
+ * G12 route module registered by src/app.ts only with the default-OFF
+ * OZZYL_G12_HOLD_ENABLED rollout flag. A00 must first apply the approved
+ * numbered migration, check PG RLS and app-role grants.
  * Caller supplies an authenticated shop-scoped transaction runner (scopedTx).
  */
 import type {FastifyInstance,FastifyRequest,FastifyReply} from 'fastify';
