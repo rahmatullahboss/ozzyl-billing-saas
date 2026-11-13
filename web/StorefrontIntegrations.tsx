@@ -91,7 +91,9 @@ export function StorefrontIntegrations({shopId}:{shopId:string}){
         <div><strong>Invoice {row.invoiceId.slice(0,8)}</strong><small>{row.bookingRef}</small></div>
         <span className={'oz-courier-'+row.status.toLowerCase()}>{row.status}</span>
         {row.trackingUrl&&<a href={row.trackingUrl} target="_blank" rel="noopener noreferrer"><ExternalLink size={14}/> Tracking</a>}
-        {row.status==='REJECTED'&&<button disabled={Boolean(busy)} onClick={()=>void run('retry',()=>api(path+'/courier/shipments/'+row.invoiceId+'/retry','POST',{}))}>আবার চেষ্টা</button>}
+        {row.status==='READY'&&<button disabled={Boolean(busy)} onClick={()=>void run('dispatch',()=>api(path+'/courier/shipments/'+row.invoiceId+'/dispatch','POST',{}))}>Booking পাঠান</button>}
+        {row.status==='DISPATCHING'&&<button disabled={Boolean(busy)} onClick={()=>void run('recover',()=>api(path+'/courier/shipments/'+row.invoiceId+'/recover','POST',{}))}>পুরোনো Booking যাচাইয়ে নিন</button>}
+        {row.status==='REJECTED'&&<button disabled={Boolean(busy)} onClick={()=>void run('retry',()=>api(path+'/courier/shipments/'+row.invoiceId+'/retry','POST',{}))}>আবার চেষ্টা</button>
         {row.status==='RECONCILE_REQUIRED'&&<><small>Provider-এর booking অনিশ্চিত—নতুন booking পাঠাবেন না।</small>
           <button disabled={Boolean(busy)} onClick={()=>void run('reconcile',()=>api(path+'/courier/shipments/'+row.invoiceId+'/reconcile','POST',{}))}>Courier-এ যাচাই করুন</button></>}
       </article>)}</div>}
