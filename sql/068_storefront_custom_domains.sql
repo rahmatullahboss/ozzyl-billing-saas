@@ -1,3 +1,8 @@
+-- Shops are the existing globally addressable public slug directory. Only an ACTIVE
+-- edge-verified hostname is mirrored here, for a no-RLS-bypass public host lookup.
+ALTER TABLE shops ADD COLUMN storefront_active_hostname TEXT UNIQUE;
+GRANT UPDATE(storefront_active_hostname) ON shops TO ozzyl_app;
+
 -- 068: One verified TLS-bound custom storefront domain per shop.
 -- DNS ownership is not sufficient for ACTIVE; edge custom hostname and SSL must both be active.
 CREATE TABLE storefront_custom_domains (
