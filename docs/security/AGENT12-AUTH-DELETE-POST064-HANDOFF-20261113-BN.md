@@ -18,7 +18,8 @@
 - `npm run typecheck`: PASS.
 - `npm run build`: PASS (Vite client + Fastify/esbuild API).
 - Focused Node tests including A00 064 readiness: 14/14 PASS.
-- **Not yet certified:** real Chrome/Capacitor browser auth E2E; real signed Google ID token; actual email delivery; public signup-to-verify; independent encrypted PG18 production-copy + R2 private-media paired restore; live post-change ACL; 61+ canonical migration ledger and exact integrated main SHA.
+- **Real Chromium + PG18 browser PASS:** `AGENT12_RUN_BROWSER=YES AUTH062_LOCAL_ONLY=YES node --import tsx scripts/agent12-session-delete-candidate-pg18.mjs`; 390px React/Vite + Fastify/PG18 password login, session persistence after refresh, mobile drawer logout, old cookie 401, signup 403. This is browser/HTTP authentication, not a stubbed login.
+- **Not yet certified:** comprehensive desktop/tablet/Android browser matrix; real signed Google ID token; actual transactional email delivery; public signup-to-verify; independent encrypted PG18 production-copy + R2 private-media paired restore; live post-change ACL; 61+ canonical migration ledger and exact integrated main SHA.
 
 ## Actual production ACL metadata (2026-11-13, read-only; no production writes)
 - Canonical `ozzyl-billing-postgres-1` Compose project verified; live ledger **60**.
