@@ -135,7 +135,14 @@ test('Agent07 PG18: 2-shop source COGS, refund-adjusted margin and Owner-only co
   });
   const margin=(shop:string)=>'/api/shops/'+shop+'/retail/cogs/verified-margin?days=30&page=1&limit=20';
   const compare=(shop:string)=>'/api/shops/'+shop+'/retail/cogs/verified-margin-comparison';
-  const call=(role:string,url:string)=>app!.inject({method:'GET',url,headers:headers(role)});
+  // Comparison is intentionally limited to 3 requests/IP/min. Simulate
+  // separate browser clients instead of exhausting one shared test IP.
+  const ipByRole:Record<string,string>={
+    anonymous:'10.18.70.1',cashier:'10.18.70.2',
+    'owner-a':'10.18.70.3','owner-b':'10.18.70.4'
+  };
+  const call=(role:string,url:string)=>app!.inject({method:'GET',url,
+    headers:headers(role),remoteAddress:ipByRole[role]});
 
   for(const url of [margin(shopA),compare(shopA)]){
     assert.equal((await call('anonymous',url)).statusCode,401);
