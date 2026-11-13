@@ -28,6 +28,27 @@ const cartList=z.strictObject({
   postingAllowed:z.literal(false)
 });
 const cartEnvelope=z.strictObject({draft:durableCart});
+const restoreProduct=z.strictObject({
+  shopId:uuid,id:uuid,name:z.string().max(200),active:z.boolean(),
+  unitCode:z.enum(['PCS','KG','G','L','ML','M','CM']),
+  unitPriceMinor:z.number().int().safe().nonnegative(),
+  trackStock:z.boolean(),stockOnHand:z.number().int().safe().nonnegative(),
+  reservedPieces:z.number().int().safe().nonnegative(),
+  availableBaseUnits:z.number().int().safe()
+});
+const restoreReview=z.strictObject({
+  postingAllowed:z.literal(false),requiresFreshCheckoutQuote:z.literal(true),
+  issues:z.array(z.strictObject({
+    code:z.enum(['PRODUCT_UNAVAILABLE','PRODUCT_INACTIVE','QUANTITY_INVALID',
+      'PRICE_REVALIDATION','PRICE_CHANGED','STOCK_SHORTAGE','CUSTOMER_RECHECK',
+      'MANUAL_LINE_REVIEW','LINE_INCOMPLETE','CHECKOUT_SERVER_QUOTE_REQUIRED']),
+    rowId:uuid.optional(),productId:uuid.optional()
+  })).max(100)
+});
+const restoreEnvelope=z.strictObject({
+  draft:durableCart,products:z.array(restoreProduct).max(50),review:restoreReview
+});
+
 const createEnvelope=z.strictObject({draft:durableCart,replayed:z.boolean()});
 const discardEnvelope=z.strictObject({
   discarded:z.literal(true),draftId:uuid,revision:z.number().int().safe().min(1)
@@ -132,6 +153,17 @@ export function createHeldCartClient(http:HttpFetch=fetch){
       const raw=await run(prefix(shop),'GET',undefined,options);
       const body=responseData(raw,cartList);
       return body.drafts.map(cart=>assertCart(cart,shop));
+    },
+    /** Exact referenced products, not the cashier's paginated catalog first 200. */
+    async restore(shopId:string,id:string,options:RequestOptions={}){
+      const shop=scopedShop(shopId),draftId=scopedDraft(id);
+      const raw=await run(endpoint(shop,draftId)+'/restore-review','GET',undefined,options);
+      const body=responseData(raw,restoreEnvelope);
+      assertCart(body.draft,shop,draftId);
+      if(body.products.some(p=>p.shopId!==shop))return fail('BAD_RESPONSE',null);
+      const requested=new Set(body.draft.editor.rows.flatMap(r=>r.productId?[r.productId]:[]));
+      if(body.products.some(p=>!requested.has(p.id)))return fail('BAD_RESPONSE',null);
+      return body;
     },
     async get(shopId:string,id:string,options:RequestOptions={}):Promise<DurableCartDto>{
       const shop=scopedShop(shopId),draftId=scopedDraft(id);
