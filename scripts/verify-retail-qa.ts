@@ -35,19 +35,34 @@ async function main(){
   const name='ozzyl_r08_qa_'+tag;
   const login='ozzyl_refund_qa_'+tag;
   const password=randomBytes(32).toString('hex');
+  // Distinct restricted identities for real signup/session tests in this disposable DB.
+  // Never grant the ordinary app credential identity/session write privileges.
+  const authControlLogin='ozzyl_authcontrol_qa_'+tag;
+  const authSessionLogin='ozzyl_authsession_qa_'+tag;
+  const authControlPassword=randomBytes(32).toString('hex');
+  const authSessionPassword=randomBytes(32).toString('hex');
   const adminUrl=new URL(owner);adminUrl.pathname='/postgres';
   const appUrl=new URL(app);appUrl.pathname='/'+name;
   const ownerUrl=new URL(owner);ownerUrl.pathname='/'+name;
   const executorUrl=new URL(appUrl);executorUrl.username=login;executorUrl.password=password;
+  const authControlUrl=new URL(appUrl);
+  authControlUrl.username=authControlLogin;
+  authControlUrl.password=authControlPassword;
+  const authSessionUrl=new URL(appUrl);
+  authSessionUrl.username=authSessionLogin;
+  authSessionUrl.password=authSessionPassword;
   const env={...process.env,
     NODE_ENV:'test',DATABASE_URL:appUrl.toString(),DATABASE_OWNER_URL:ownerUrl.toString(),
     DATABASE_APP_PASSWORD:config.appPassword,CASH_REFUND_DATABASE_URL:executorUrl.toString(),
+    AUTH_CONTROL_DATABASE_URL:authControlUrl.toString(),
+    AUTH_SESSION_DATABASE_URL:authSessionUrl.toString(),
     OZZYL_REFUND_PG_TESTS:'1',OZZYL_INTEGRATION_QA:'1',OZZYL_R09_INTEGRATION:'1',
     ORDER_AGENT01_QA_PORT:'55492'
   };
   const admin=new Client({connectionString:adminUrl.toString()});
   await admin.connect();
   let created=false,createdLogin=false;
+  let createdControlLogin=false,createdSessionLogin=false;
   try{
     await admin.query('CREATE DATABASE "'+name+'"');
     created=true;
@@ -93,6 +108,21 @@ async function main(){
         await admin.query('CREATE ROLE "'+login+'" LOGIN INHERIT NOSUPERUSER NOBYPASSRLS PASSWORD $1'.replace('$1',"'"+password+"'"));
         createdLogin=true;
         await admin.query('GRANT ozzyl_cash_refund_executor TO "'+login+'"');
+        // 061/062 create restricted NOLOGIN groups after the first canonical
+        // migration. Each QA LOGIN has exactly one privileged membership.
+        // No owner credentials are injected into the HTTP test process.
+        await admin.query('CREATE ROLE "'+authControlLogin+
+          '" LOGIN INHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD \''+
+          authControlPassword+'\'');
+        createdControlLogin=true;
+        await admin.query('GRANT ozzyl_auth_control_writer TO "'+authControlLogin+
+          '" WITH INHERIT TRUE, SET FALSE, ADMIN FALSE');
+        await admin.query('CREATE ROLE "'+authSessionLogin+
+          '" LOGIN INHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD \''+
+          authSessionPassword+'\'');
+        createdSessionLogin=true;
+        await admin.query('GRANT ozzyl_auth_session_writer TO "'+authSessionLogin+
+          '" WITH INHERIT TRUE, SET FALSE, ADMIN FALSE');
       }
     }
     if(['1','tracked','product','ux','barcode','i18n','browser','ble','scan'].includes(process.env.OZZYL_RETAIL_BROWSER_QA??'')){
@@ -157,12 +187,20 @@ async function main(){
       if(created)await admin.query('DROP DATABASE "'+name+'" WITH (FORCE)');
     } finally {
       try{
-        if(createdLogin){
-          await admin.query('REVOKE ozzyl_cash_refund_executor FROM "'+login+'"');
-          await admin.query('DROP ROLE "'+login+'"');
+        if(createdSessionLogin)await admin.query('DROP ROLE "'+authSessionLogin+'"');
+      }finally{
+        try{
+          if(createdControlLogin)await admin.query('DROP ROLE "'+authControlLogin+'"');
+        }finally{
+          try{
+            if(createdLogin){
+              await admin.query('REVOKE ozzyl_cash_refund_executor FROM "'+login+'"');
+              await admin.query('DROP ROLE "'+login+'"');
+            }
+          }finally{
+            await admin.end();
+          }
         }
-      } finally {
-        await admin.end();
       }
     }
   }
