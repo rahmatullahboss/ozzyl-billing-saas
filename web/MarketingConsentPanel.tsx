@@ -32,7 +32,7 @@ export type MarketingConsentPanelProps = Readonly<{
   transport: MarketingConsentTransport;
 }>;
 
-const off = (): Record<MarketingChannel, boolean> => ({SMS: false, EMAIL: false});
+const off = (): Record<MarketingChannel, boolean> => ({SMS: false, EMAIL: false, WHATSAPP: false});
 const sourceKey = (source: MarketingConsentView['lastSource']): TranslationKey =>
   source === 'OWNER_RECORDED_AFFIRMATION' ? 'consent.sourceOwner' :
   source === 'VERIFIED_CUSTOMER_ACTION' ? 'consent.sourceVerified' : 'consent.sourceNone';
@@ -139,7 +139,7 @@ export function MarketingConsentPanel({
         const notice = marketingNotice(channel, purpose);
         const blocked = !view || view.status === 'INTEGRITY_BLOCKED' || view.status === 'ARCHIVED';
         return <article className="mc-card" key={channel}>
-          <h3>{t(channel==='SMS'?'consent.channelSMS':'consent.channelEMAIL')}</h3>
+          <h3>{channel==='WHATSAPP'?'WhatsApp Business':t(channel==='SMS'?'consent.channelSMS':'consent.channelEMAIL')}</h3>
           <p className="mc-status" aria-live="polite">{t(view ? statusKey(view) : 'consent.statusOff')}</p>
           <p className="mc-notice">{notice.text}</p>
           <small>{t('consent.officialBangla')}</small>

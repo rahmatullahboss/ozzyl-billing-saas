@@ -40,6 +40,20 @@ export const g11CampaignDraftTransport:G11CampaignDraftPreviewTransport={
     return data as {campaign:{id:string;state:'DRAFT';killSwitch:true};
       sendingEnabled:false;providerConfigured:false};
   },
+  async schedule(shopId:string,campaignId:string,signal:AbortSignal){
+    const response=await fetch('/api/shops/'+encodeURIComponent(shopId)+
+      '/g11/campaigns/'+encodeURIComponent(campaignId)+'/schedule',{
+      method:'POST',credentials:'same-origin',signal,
+      headers:{'content-type':'application/json','accept':'application/json','x-ozzyl-client':'1'},
+      body:'{}'
+    });
+    const result:unknown=await response.json().catch(()=>null);
+    if(!response.ok||!result||typeof result!=='object'||
+       !('status' in result)||!('sendingEnabled' in result))
+      throw new Error('G11_SCHEDULE_UNAVAILABLE');
+    return result as {status:'SCHEDULED_SAFE_OFF'|'ALREADY_SCHEDULED';
+      queuedCount:number;suppressedCount:number;reservedMinor:string;sendingEnabled:false};
+  },
   async list(shopId:string,signal:AbortSignal){
     const response=await fetch('/api/shops/'+encodeURIComponent(shopId)+
       '/g11/campaigns/drafts',{method:'GET',credentials:'same-origin',signal,

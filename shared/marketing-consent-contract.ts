@@ -2,7 +2,7 @@
  * RI-07 code-only contract. This is NOT a live consent store or sender.
  * Unknown/missing history and legacy customer phones are never permission.
  */
-export const MARKETING_CHANNELS = ['SMS', 'EMAIL'] as const;
+export const MARKETING_CHANNELS = ['SMS', 'EMAIL', 'WHATSAPP'] as const;
 export type MarketingChannel = typeof MARKETING_CHANNELS[number];
 export const MARKETING_PURPOSES = ['PROMOTIONAL_OFFERS', 'LOYALTY_OFFERS'] as const;
 export type MarketingPurpose = typeof MARKETING_PURPOSES[number];
@@ -29,7 +29,8 @@ export const MARKETING_PURPOSE_LABEL: Readonly<Record<MarketingPurpose, string>>
 };
 export const MARKETING_CHANNEL_LABEL: Readonly<Record<MarketingChannel, string>> = {
   SMS: 'এসএমএস',
-  EMAIL: 'ইমেইল'
+  EMAIL: 'ইমেইল',
+  WHATSAPP: 'হোয়াটসঅ্যাপ বিজনেস'
 };
 
 /** Fixed server-owned notice; never accept user-supplied consent text. */
