@@ -53,7 +53,9 @@ export const MIGRATION_FILES=[
   '063_consent_authenticated_writer.sql',
   '064_membership_row_lock_anchor.sql',
   // Candidate only: A00 must reconcile 065 (G11) and reserve storefront 066 before release.
-  '066_storefront_requests.sql'
+  '066_storefront_requests.sql',
+  '067_storefront_courier.sql',
+  '068_storefront_custom_domains.sql'
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.
