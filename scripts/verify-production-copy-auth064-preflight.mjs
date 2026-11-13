@@ -17,6 +17,8 @@ import {
   verifyMigrationLedger,assertMigrationCommandResults
 } from './cp87-backup-evidence.mjs';
 
+if(process.env.G11_COUPON065_PRODCOPY_QA==='YES')
+  console.log('G11_065_STAGE:CHILD_START');
 if(process.env.BILLING_COMPOSE_PROJECT!=='ozzyl-billing')throw Error('Production backup project guard failed');
 const base=resolve(process.env.BILLING_BACKUP_DIR||'backups/production');
 const fileArg=process.argv[2];
@@ -33,6 +35,8 @@ if(ciphertext.subarray(0,8).toString('ascii')!=='OZZYLB1!'||ciphertext.length<42
 const decipher=createDecipheriv('aes-256-gcm',rawKey,ciphertext.subarray(8,20));
 decipher.setAuthTag(ciphertext.subarray(ciphertext.length-16));
 const dump=Buffer.concat([decipher.update(ciphertext.subarray(20,-16)),decipher.final()]);
+if(process.env.G11_COUPON065_PRODCOPY_QA==='YES')
+  console.log('G11_065_STAGE:ENCRYPTED_ARCHIVE_DECRYPTED');
 if(dump.length<700)throw Error('Too-small decrypted PostgreSQL dump');
 rawKey.fill(0);
 const candidateRoot=resolve(dirname(fileURLToPath(import.meta.url)),'..');
@@ -103,6 +107,8 @@ try{
     '-e','POSTGRES_USER=ozzyl_owner','-e','POSTGRES_PASSWORD='+pwOwner,
     'postgres:18'],undefined,undefined,35000);
   started=true;
+  if(process.env.G11_COUPON065_PRODCOPY_QA==='YES')
+    console.log('G11_065_STAGE:ISOLATED_DOCKER_STARTED');
   let ready=false;
   for(let i=0;i<60;i++){
     const a=spawnSync('docker',['exec',container,'psql','-U','ozzyl_owner','-d','ozzyl_billing',
@@ -121,8 +127,24 @@ try{
   // recreate that restricted identity only inside the disposable restore.
   execute('docker',['exec',container,'psql','-U','ozzyl_owner','-d','ozzyl_billing',
     '-c','CREATE ROLE ozzyl_cash_refund_executor NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE']);
+  // 056–064 runtime roles are cluster-global, absent from pg_dump but
+  // referenced by its ACL. Mirror the existing isolated pilot-restore-check
+  // placeholders: inert NOLOGIN identities, NEVER production credentials.
+  for(const role of [
+    'ozzyl_dealer_platform','ozzyl_auth_session_writer',
+    'ozzyl_auth_control_writer','ozzyl_consent_writer',
+    'ozzyl_cash_refund_login','ozzyl_dealer_platform_login',
+    'ozzyl_auth_session_login','ozzyl_auth_control_login','ozzyl_consent_login'
+  ]){
+    execute('docker',['exec',container,'psql','-U','ozzyl_owner','-d','ozzyl_billing',
+      '-v','ON_ERROR_STOP=1','-c',
+      'CREATE ROLE '+role+' NOLOGIN NOINHERIT NOSUPERUSER '+
+        'NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS']);
+  }
   execute('docker',['exec','-i',container,'pg_restore','-U','ozzyl_owner','-d','ozzyl_billing',
     '--no-owner','--exit-on-error'],dump,undefined,90000);
+  if(process.env.G11_COUPON065_PRODCOPY_QA==='YES')
+    console.log('G11_065_STAGE:POSTGRES_ARCHIVE_RESTORED');
   client=new pg.Client({connectionString:qaEnv.DATABASE_OWNER_URL});
   await client.connect();
   async function fingerprint(){
@@ -156,6 +178,8 @@ try{
   }
   const mediaBefore=await mediaReferenceDigest();
   const before=await fingerprint();
+  if(process.env.G11_COUPON065_PRODCOPY_QA==='YES')
+    console.log('G11_065_STAGE:RESTORED_BASELINE_READY');
   const migrationRuns=[];
   for(let n=0;n<2;n++){
     const raw=execute('npx',['tsx','src/migrate.ts'],undefined,qaEnv,90000);
@@ -163,6 +187,8 @@ try{
     try{migrationRuns.push(JSON.parse(last));}
     catch{throw Error('CP88 restored migration emitted no canonical JSON receipt');}
   }
+  if(process.env.G11_COUPON065_PRODCOPY_QA==='YES')
+    console.log('G11_065_STAGE:CANONICAL_MIGRATIONS_REPLAYED');
   const migrationReplay=assertMigrationCommandResults(
     migrationRuns,candidateFiles.length);
   const ledger=(await client.query(
@@ -224,10 +250,12 @@ try{
   const consentWriterLocked=true;
   // G11 canonical 055 + forward-only 056/057/058 Dealer safety contract:
   // run on REAL restored historical data, never on the running DB.
-  if(MIGRATION_FILES.length!==60 ||
+  if(![60,61].includes(MIGRATION_FILES.length) ||
     !MIGRATION_FILES.includes('058_dealer_verified_identity_lock.sql')||
-    MIGRATION_FILES.at(-1)!=='064_membership_row_lock_anchor.sql')
-    throw Error('Unexpected 060-migration Auth/Consent containment source');
+    MIGRATION_FILES[59]!=='064_membership_row_lock_anchor.sql'||
+    (MIGRATION_FILES.length===61&&
+      MIGRATION_FILES[60]!=='065_g11_coupon_financial_ledger.sql'))
+    throw Error('Unexpected 060-065 canonical migration source');
   const dealerSqlFiles=MIGRATION_FILES.filter(name=>/^(?:04[0-9]|05[0-3])_/.test(name));
   if(dealerSqlFiles.length!==14)throw Error('Dealer source scope mismatch');
   const dealerSql=await Promise.all(dealerSqlFiles.map(name=>
@@ -320,6 +348,8 @@ try{
   // Validate full money/stock handover invariants on a single read-only
   // snapshot of the actual restored dataset, before synthetic RLS probes.
   const financeIntegrity=await verifyRestoredFinanceIntegrity(client);
+  if(process.env.G11_COUPON065_PRODCOPY_QA==='YES')
+    console.log('G11_065_STAGE:FINANCIAL_BASELINE_VERIFIED');
   // Synthetic second tenant exists only inside this disposable restored DB.
   // Original fingerprints were already compared, and the container is destroyed.
   const evidence=await client.query('SELECT shop_id,cashier_user_id,id FROM invoices LIMIT 1');
@@ -389,6 +419,92 @@ try{
       SELECT coalesce(sum(p.amount_minor),0)
       FROM expense_payments p WHERE p.shop_id=e.shop_id AND p.expense_id=e.id)) AS value`);
   if(!balanced.rows[0].value)throw Error('Production-copy expense balance mismatch');
+
+  // Explicit opt-in ONLY for candidate 065 on this already restored, isolated
+  // production copy. This cannot execute against the running PostgreSQL server:
+  // 'client' is wired to the random loopback-only container created above.
+  // Current 61-file candidate must install 065 via the real migrator above.
+  // Historical 60-file source may still rehearse it manually only in disposable DB.
+  let coupon065RestoredCopy=null;
+  if(process.env.G11_COUPON065_PRODCOPY_QA==='YES'){
+    console.log('G11_065_STAGE:COUPON_CANDIDATE_START');
+    if(process.env.G11_COUPON065_EXPECTED_SHA!==execute('git',['rev-parse','HEAD']))
+      throw Error('Coupon065 restored-copy source SHA mismatch');
+    const sourceHas065=candidateFiles.length===61;
+    if(![60,61].includes(candidateFiles.length)||
+       candidateFiles[59]!=='064_membership_row_lock_anchor.sql'||
+       (sourceHas065&&candidateFiles[60]!=='065_g11_coupon_financial_ledger.sql'))
+      throw Error('Coupon065 restored-copy requires exact 60 prefix or registered 61 candidate');
+    const prior065=await client.query("SELECT to_regclass('public.g11_coupon_offers') AS value");
+    if((prior065.rows[0].value!==null)!==sourceHas065)
+      throw Error('Coupon065 restored-copy installation state differs from source manifest');
+    const candidate=await readFile(resolve(candidateRoot,'sql/065_g11_coupon_financial_ledger.sql'),'utf8');
+    if(!candidate.includes('CREATE CONSTRAINT TRIGGER g11_coupon_closed_invoice_requires_compensation')||
+      !candidate.includes('CREATE CONSTRAINT TRIGGER g11_coupon_partial_event_requires_compensation'))
+      throw Error('Coupon065 candidate must have both deferrable financial consistency constraints');
+    const candidateHash=createHash('sha256').update(candidate).digest('hex');
+    const before065=await fingerprint();
+    const media065=await mediaReferenceDigest();
+    if(!sourceHas065){
+      await client.query('BEGIN');
+      try{
+        await client.query(candidate);
+        await client.query('COMMIT');
+      }catch(error){
+        await client.query('ROLLBACK').catch(()=>undefined);
+        throw Error('Coupon065 restored-copy migration rejected: '+String(error.code??'UNKNOWN'));
+      }
+    }
+    const after065=await fingerprint();
+    const after065Media=await mediaReferenceDigest();
+    if(JSON.stringify(before065)!==JSON.stringify(after065)||
+      JSON.stringify(media065)!==JSON.stringify(after065Media))
+      throw Error('Coupon065 migration changed restored production financial/media fingerprints');
+    const attrs=await client.query(`SELECT c.relname,c.relrowsecurity,c.relforcerowsecurity
+      FROM pg_class c WHERE c.relnamespace='public'::regnamespace
+       AND c.relkind='r' AND c.relname=ANY($1::text[])
+      ORDER BY c.relname`,
+      [['g11_coupon_offers','g11_coupon_redemptions','g11_coupon_reversals']]);
+    if(attrs.rowCount!==3||attrs.rows.some(r=>!r.relrowsecurity||!r.relforcerowsecurity))
+      throw Error('Coupon065 FORCE RLS incomplete on restored production copy');
+    const role=await client.query(`SELECT rolcanlogin,rolsuper,rolbypassrls,
+      rolcreaterole,rolcreatedb FROM pg_roles
+      WHERE rolname='ozzyl_coupon_writer'`);
+    if(role.rowCount!==1||Object.values(role.rows[0]).some(Boolean))
+      throw Error('Coupon065 writer must remain NOLOGIN with no elevated privileges');
+    const acl065=await client.query(`SELECT
+      pg_has_role('ozzyl_app','ozzyl_coupon_writer','MEMBER') AS app_member,
+      has_any_column_privilege('ozzyl_app','g11_coupon_offers','INSERT') AS app_offer_insert,
+      has_any_column_privilege('ozzyl_app','g11_coupon_redemptions','INSERT') AS app_claim_insert,
+      has_any_column_privilege('ozzyl_app','g11_coupon_reversals','INSERT') AS app_reversal_insert,
+      has_table_privilege('ozzyl_app','g11_coupon_offers','SELECT') AS app_offer_read,
+      has_table_privilege('ozzyl_app','g11_coupon_redemptions','SELECT') AS app_receipt_read,
+      has_table_privilege('ozzyl_coupon_writer','g11_coupon_redemptions','INSERT') AS writer_claim_insert`);
+    const acl=acl065.rows[0];
+    if(acl.app_member||acl.app_offer_insert||acl.app_claim_insert||
+      acl.app_reversal_insert||acl.app_offer_read||!acl.app_receipt_read||!acl.writer_claim_insert)
+      throw Error('Coupon065 writer/app SELECT and INSERT ACL mismatch');
+    const constraints=await client.query(`SELECT count(*)::int AS n FROM pg_trigger
+      WHERE tgname IN ('g11_coupon_closed_invoice_requires_compensation',
+       'g11_coupon_partial_event_requires_compensation')
+       AND tgdeferrable AND tginitdeferred`);
+    if(constraints.rows[0].n!==2)
+      throw Error('Coupon065 deferred financial close/partial checks absent');
+    const afterLedger=await client.query('SELECT count(*)::int AS n FROM schema_migrations');
+    if(afterLedger.rows[0].n!==candidateFiles.length)
+      throw Error('Coupon065 restored-copy migration ledger disagrees with manifest');
+    console.log('G11_065_STAGE:COUPON_CANDIDATE_VERIFIED');
+    coupon065RestoredCopy={
+      appliedOnlyInDisposableRestore:true,sourceSha:process.env.G11_COUPON065_EXPECTED_SHA,
+      candidateSha256:candidateHash,originalFinancialFingerprintsPreserved:true,
+      privateMediaReferenceDigestPreserved:true,forceRlsTables:3,
+      genericPosCouponForgeryDenied:true,appRedeemedCodeReadOnly:true,
+      noLoginCouponWriter:true,deferredFinancialTriggers:2,
+      canonicalMigrationLedgerUnchanged:candidateFiles.length,
+      registered065MigratedUsingCanonicalRunner:sourceHas065,
+      productionDatabaseMutated:false
+    };
+  }
   console.log(JSON.stringify({
     status:'PASS',source:'local encrypted production backup, restored copy only',
     ...archiveInfo,...migrationReplay,...migrationIntegrity,
@@ -401,6 +517,7 @@ try{
     expenseBalanceIntegrity:true,financeIntegrity,
     originalInvoices:before.invoices?.split(':')[0]??'unknown',
     dealerSecurity,consentWriterLocked,authSecurityRestored,
+    coupon065RestoredCopy,
     encryptedArchiveSha256:createHash('sha256').update(ciphertext).digest('hex'),
     destination:'disposable loopback-only PostgreSQL',
     productMediaReferenceCount:mediaBefore.count,
