@@ -36,7 +36,7 @@ export type BatchBalancePlan=Readonly<{
 }>;
 export type PharmacyBatchAlert=Readonly<{
  batchId:string;expiresOn:string;
- status:'RECALLED'|'QUARANTINED'|'EXPIRED'|'EXPIRING_SOON'|'OK';
+ status:'RECALLED'|'QUARANTINED'|'UNVERIFIED_HOLD'|'EXPIRED'|'EXPIRING_SOON'|'OK';
  daysLeft:number;
 }>;
 export type ReceivingEvidence=Readonly<{
@@ -68,8 +68,9 @@ export function batchExpiryAlerts(
   if(!b.batchId||seen.has(b.batchId))bad('DUPLICATE_BATCH_ID');
   seen.add(b.batchId);
   const daysLeft=dayNumber(b.expiresOn)-day;
-  const status:PharmacyBatchAlert['status']=b.recalled!==false?'RECALLED':
-   b.quarantined!==false?'QUARANTINED':
+  const status:PharmacyBatchAlert['status']=b.recalled===true?'RECALLED':
+   b.quarantined===true?'QUARANTINED':
+   b.recalled!==false||b.quarantined!==false?'UNVERIFIED_HOLD':
    daysLeft<=0?'EXPIRED':daysLeft<=warningDays?'EXPIRING_SOON':'OK';
   return {batchId:b.batchId,expiresOn:b.expiresOn,status,daysLeft};
  }).sort((a,b)=>a.daysLeft-b.daysLeft||(a.batchId<b.batchId?-1:a.batchId>b.batchId?1:0));
