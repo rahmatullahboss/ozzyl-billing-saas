@@ -32,8 +32,15 @@
   border:0;border-bottom:1px solid #777;font-size:11px;
   color:#111!important;
 }
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_"] .invoice-customer-info{
+  min-width:0;max-width:100%;overflow-wrap:anywhere;
+}
 .invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_"] .invoice-customer-info span{
-  line-height:1.65;overflow-wrap:anywhere;
+  display:block!important;min-width:0;max-width:100%;
+  line-height:1.7;overflow-wrap:anywhere;word-break:normal;
+}
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_"] .invoice-customer-info strong{
+  overflow-wrap:anywhere;font-weight:800;
 }
 .invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_"] .photo-receipt-cashier{
   font-size:11px;font-weight:700;color:#111;
@@ -72,6 +79,10 @@
   font-size:9px;color:#222;
 }
 .invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_"] .thermal-summary{margin-top:15px!important}
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_"] .photo-item-grid strong,
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_"] .photo-item-grid span{
+  overflow-wrap:anywhere;
+}
 .invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_"] .thermal-summary .r-total{
   padding:12px 8px!important;background:#eee!important;
   border:2px solid #111!important;border-radius:4px;
@@ -98,11 +109,16 @@
   padding:8px!important;border-radius:4px;
 }
 .invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_premium"] .photo-receipt-information{
-  grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start;column-gap:12px;
+  grid-template-columns:minmax(0,1.12fr) minmax(0,1fr);align-items:start;
+  column-gap:10px;row-gap:7px;overflow-wrap:anywhere;
+}
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_premium"] .photo-receipt-information > *{
+  min-width:0;max-width:100%;
 }
 .invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_premium"] .invoice-customer-info{
   order:0;grid-column:1;grid-row:1;border-bottom:0;
-  border-right:1px solid #555;padding-right:7px;
+  border-right:1px solid #555;padding-right:10px;
+  white-space:normal;
 }
 .invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_premium"] .r-meta{
   grid-column:2;grid-row:1;display:grid!important;grid-template-columns:1fr!important;

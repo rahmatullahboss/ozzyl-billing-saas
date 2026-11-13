@@ -203,7 +203,7 @@ function dateWindow(from: string, to: string) {
 const formatInvoice = (r: Record<string,unknown>) => ({
   id: r.id, number: String(r.invoice_no).padStart(6,'0'),
   status: r.status, totalMinor: Number(r.total_minor), paidMinor: Number(r.paid_minor),
-  cashierId: r.cashier_user_id, issuedAt: r.created_at,
+  cashierId: r.cashier_user_id, cashierName:r.cashier_name??null, issuedAt: r.created_at,
   voidReason: r.void_reason ?? undefined,
   customerId:r.customer_id??null,customerName:r.customer_name??null,customerPhone:r.customer_phone??null,
   customerAddress:r.customer_address??null
@@ -213,8 +213,8 @@ async function loadBill(member: ShopActor, billId: string) {
     const {from,until} = shopToday();
     const invoice = await tx.query(
       member.role === 'OWNER'
-        ? 'SELECT * FROM invoices WHERE shop_id=$1 AND id=$2'
-        : 'SELECT * FROM invoices WHERE shop_id=$1 AND id=$2 AND cashier_user_id=$3 AND created_at >= $4 AND created_at < $5',
+        ? 'SELECT i.*,u.display_name AS cashier_name FROM invoices i LEFT JOIN users u ON u.id=i.cashier_user_id WHERE i.shop_id=$1 AND i.id=$2'
+        : 'SELECT i.*,u.display_name AS cashier_name FROM invoices i LEFT JOIN users u ON u.id=i.cashier_user_id WHERE i.shop_id=$1 AND i.id=$2 AND i.cashier_user_id=$3 AND i.created_at >= $4 AND i.created_at < $5',
       member.role==='OWNER'?[member.shopId,billId]:[member.shopId,billId,member.id,from,until]
     );
     if (!invoice.rowCount) return null;
