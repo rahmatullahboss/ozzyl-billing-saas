@@ -50,3 +50,30 @@ test('printer-specific cut preferences persist and unknown printers remain OFF',
     else Reflect.deleteProperty(globalThis,'localStorage');
   }
 });
+
+test('BLE transport sends selected cut command last and never cuts by default',async()=>{
+  const {printBleCanvas}=await import('../web/bluetooth-printer.js');
+  const writes:number[][]=[];
+  const connection={
+    device:{id:'bluetooth-printer-test',gatt:{connected:true}},
+    serviceUuid:'0000ffe0-test',
+    characteristic:{
+      uuid:'0000ffe1-test',properties:{write:true,writeWithoutResponse:false},
+      writeValueWithResponse:async(data:BufferSource)=>{
+        writes.push(Array.from(data as Uint8Array));
+      }
+    }
+  } as Parameters<typeof printBleCanvas>[0];
+  const progress:number[]=[];
+  await printBleCanvas(connection,tinyCanvas(),{
+    cutMode:'FULL',chunkSize:20,onProgress:(done,total)=>progress.push(done/total)
+  });
+  assert.deepEqual(writes.at(-1),[0x1d,0x56,0x00]);
+  assert.deepEqual(writes.at(-2),[0x0a,0x0a,0x0a]);
+  assert.equal(writes.filter(w=>w[0]===0x1d&&w[1]===0x56).length,1);
+  assert.equal(progress.at(-1),1);
+  writes.length=0;
+  await printBleCanvas(connection,tinyCanvas());
+  assert.deepEqual(writes.at(-1),[0x0a,0x0a,0x0a]);
+  assert.equal(writes.filter(w=>w[0]===0x1d&&w[1]===0x56).length,0);
+});
