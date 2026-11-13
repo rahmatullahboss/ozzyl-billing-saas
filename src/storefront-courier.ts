@@ -4,7 +4,7 @@ import {z} from 'zod';
 import {scopedTx} from './db.js';
 import {HttpError} from './http-error.js';
 import {steadfastAdapter} from './courier-providers/steadfast.js';
-import {pathaoAdapter,pathaoReady,lookupPathaoConsignment} from './courier-providers/pathao.js';
+import {pathaoAdapter,pathaoReady,lookupPathaoConsignment,verifyPathaoMerchantStore} from './courier-providers/pathao.js';
 import type {MerchantCourierCredentials,MerchantPathaoCredentials,CourierBookingResult} from './courier-providers/contracts.js';
 export {encodeTaka,steadfastPhone,steadfastTrackingLink} from './courier-providers/steadfast.js';
 
@@ -96,7 +96,32 @@ function openPathaoKeys(shopId:string,envelope:string):MerchantPathaoCredentials
     throw new HttpError(503,'PATHAO_KEYS_UNREADABLE','Pathao credentials পুনরায় সেট করুন');
   }
 }
+/** No secrets returned: read-only per-shop merchant pickup-store check. */
+export async function verifySavedPathaoStore(shopId:string,transport:typeof fetch=fetch){
+  const envelope=await scopedTx(shopId,async tx=>{
+    const r=await tx.query(
+      'SELECT credential_envelope FROM shop_pathao_settings WHERE shop_id=$1',
+      [shopId]);
+    if(!r.rowCount||!r.rows[0].credential_envelope)
+      throw new HttpError(409,'PATHAO_NOT_CONFIGURED',
+        'প্রথমে এই দোকানের নিজের Pathao account সেট করুন');
+    return String(r.rows[0].credential_envelope);
+  },{isolation:'REPEATABLE READ',readOnly:true});
+  const keys=openPathaoKeys(shopId,envelope);
+  const verified=await verifyPathaoMerchantStore(keys,transport);
+  return {provider:'PATHAO',storeVerified:verified,connected:verified,
+    environment:keys.environment};
+}
 export async function savePathaoSettings(tx:PoolClient,shopId:string,actorId:string,input:PathaoSettingsInput){
+  // Serializes with courier queueing (FOR SHARE OF s) and settings changes.
+  // Rotating a provider account with an ambiguous or queued order would lose
+  // the only keys needed to verify that previous booking.
+  await tx.query('SELECT provider FROM shop_courier_settings WHERE shop_id=$1 FOR UPDATE',[shopId]);
+  const pending=await tx.query(
+    "SELECT id FROM storefront_courier_shipments WHERE shop_id=$1 AND provider='PATHAO' AND status IN ('READY','DISPATCHING','RECONCILE_REQUIRED') LIMIT 1",[shopId]);
+  if(pending.rowCount)
+    throw new HttpError(409,'COURIER_UNRESOLVED_SHIPMENTS',
+      'Pathao booking pending বা অনিশ্চিত আছে; আগের account যাচাই ছাড়া credential পরিবর্তন বন্ধ');
   const envelope=sealPathaoKeys(shopId,input);
   await tx.query(
     "INSERT INTO shop_pathao_settings(shop_id,credential_envelope,store_id,environment,updated_by) VALUES($1,$2,$3,$4,$5) ON CONFLICT(shop_id) DO UPDATE SET credential_envelope=excluded.credential_envelope,store_id=excluded.store_id,environment=excluded.environment,updated_by=excluded.updated_by,updated_at=clock_timestamp()",
@@ -113,9 +138,19 @@ export async function saveCourierSettings(
   tx:PoolClient,shopId:string,actorId:string,input:CourierCredentialsInput
 ){
   const [saved,pathao]=await Promise.all([
-    tx.query('SELECT credential_envelope FROM shop_courier_settings WHERE shop_id=$1 FOR UPDATE',[shopId]),
+    tx.query('SELECT provider,credential_envelope FROM shop_courier_settings WHERE shop_id=$1 FOR UPDATE',[shopId]),
     tx.query('SELECT credential_envelope,environment FROM shop_pathao_settings WHERE shop_id=$1',[shopId])
   ]);
+  const providerChanged=Boolean(saved.rows[0]&&saved.rows[0].provider!==input.provider);
+  const rotatingSteadfast=Boolean(input.apiKey&&input.secretKey);
+  if(providerChanged||rotatingSteadfast){
+    const pending=await tx.query(
+      "SELECT id FROM storefront_courier_shipments WHERE shop_id=$1 AND status IN ('READY','DISPATCHING','RECONCILE_REQUIRED') LIMIT 1",
+      [shopId]);
+    if(pending.rowCount)
+      throw new HttpError(409,'COURIER_UNRESOLVED_SHIPMENTS',
+        'আগের courier booking pending বা অনিশ্চিত; provider/credentials বদলানো যাবে না');
+  }
   const envelope=input.apiKey&&input.secretKey?
     sealCourierKeys(shopId,{apiKey:input.apiKey,secretKey:input.secretKey}):
     saved.rows[0]?.credential_envelope??null;
