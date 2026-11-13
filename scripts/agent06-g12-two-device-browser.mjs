@@ -97,7 +97,7 @@ test('G12 two-device CAS, foreign cashier isolation, expiry and reprice never bi
     });
     await page.goto('http://127.0.0.1:'+webPort+'/g12-agent06-test');
     await page.evaluate(async()=>{
-      const {createHeldCartClient}=await import('/web/commerce/durable-held-cart-client.ts');
+      const {createHeldCartClient}=await import('/commerce/durable-held-cart-client.ts');
       window.held=createHeldCartClient();
     });
   };
