@@ -9,6 +9,7 @@ import {checkoutCustomer} from './customer-schema.js';
 import {orderRead,orderWrite,createOrder,type OrderStockPort} from './order-delivery-repository.js';
 import {configuredMediaStore} from './retail/media-store.js';
 import {binaryDigest} from './retail/media-schema.js';
+import {storefrontAvailability,storefrontQuoteMinor} from '../shared/storefront-policy.js';
 
 // Public routes disclose ONLY merchant-published items. POS catalog and
 // canonical tracked-order stock/payment services remain the single authority.
@@ -88,21 +89,26 @@ async function currentItems(tx:PoolClient,shopId:string,items:IntentInput['items
   );
   const byId=new Map<string,any>(result.rows.map(row=>[row.id,row]));
   const selected:StoredItem[]=[];
-  let total=0n;
   for(const item of items){
     const product=byId.get(item.productId);
-    if(!product||!product.active||!product.storefront_published||product.unit_code!=='PCS')
+    if(!product)fail(409,'PRODUCT_UNAVAILABLE','কার্টের একটি পণ্য আর অনলাইনে নেই');
+    const eligibility=storefrontAvailability({
+      active:product.active,published:product.storefront_published,
+      unitCode:product.unit_code,trackStock:product.track_stock,
+      stockOnHand:Number(product.stock_on_hand),reservedPieces:Number(product.reserved_pieces)
+    },item.quantity);
+    if(eligibility==='PRODUCT_UNAVAILABLE')
       fail(409,'PRODUCT_UNAVAILABLE','কার্টের একটি পণ্য আর অনলাইনে বিক্রির জন্য নেই');
-    const available=Number(product.stock_on_hand)-Number(product.reserved_pieces);
-    if(product.track_stock&&(!Number.isSafeInteger(available)||available<item.quantity))
+    if(eligibility==='INSUFFICIENT_STOCK')
       fail(409,'INSUFFICIENT_STOCK','কার্টের একটি পণ্যের যথেষ্ট স্টক নেই');
+    if(eligibility)fail(422,'INVALID_CART','কার্টের পরিমাণ সঠিক নয়');
     const unitPriceMinor=safeMinor(product.unit_price_minor);
-    total+=BigInt(unitPriceMinor)*BigInt(item.quantity);
     selected.push({productId:item.productId,name:product.name,quantity:item.quantity,unitPriceMinor});
   }
-  if(total<=0n||total>1000000000000n)
-    fail(422,'INVALID_TOTAL','অনলাইন অর্ডারের মোট মূল্য সঠিক নয়');
-  return {selected,totalMinor:Number(total)};
+  let totalMinor:number;
+  try{totalMinor=storefrontQuoteMinor(selected);}
+  catch{fail(422,'INVALID_TOTAL','অনলাইন অর্ডারের মোট মূল্য সঠিক নয়');}
+  return {selected,totalMinor};
 }
 function normalizedIntent(body:IntentInput){
   return {customer:body.customer,items:[...body.items].sort((a,b)=>a.productId.localeCompare(b.productId)),note:body.note??null};
