@@ -14,7 +14,7 @@ const evidence:MarginInvoiceEvidence={
   verifiedSaleCostEventCount:2,saleCostMinor:'3000',
   returnEventCount:1,returnCostEventCount:1,
   verifiedReturnCostEventCount:1,returnCostMinor:'500',
-  overReturnedLineCount:0
+  overReturnedLineCount:0,overRecoveredLineCount:0
 };
 const fixture=():ProductMarginInvoiceSource=>({
   invoiceTotalMinor:'9000',invoiceDiscountMinor:'1000',invoiceTaxMinor:'0',

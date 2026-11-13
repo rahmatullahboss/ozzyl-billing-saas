@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {verifiedGrossMargin,type MarginInvoiceEvidence} from '../src/retail/ri06-verified-gross-margin.js';
+import {verifiedGrossMargin,summarizeVerifiedMarginPage,type MarginInvoiceEvidence} from '../src/retail/ri06-verified-gross-margin.js';
 const baseline:MarginInvoiceEvidence={
   invoiceId:'invoice-1',invoiceNumber:'100001',issuedAt:'2026-11-11T01:00:00.000Z',
   status:'POSTED',originalBilledMinor:'10000',taxMinor:'0',
@@ -9,7 +9,8 @@ const baseline:MarginInvoiceEvidence={
   soldLineCount:2,saleEventCount:2,saleCostEventCount:2,
   verifiedSaleCostEventCount:2,saleCostMinor:'5000',
   returnEventCount:1,returnCostEventCount:1,
-  verifiedReturnCostEventCount:1,returnCostMinor:'500',overReturnedLineCount:0
+  verifiedReturnCostEventCount:1,returnCostMinor:'500',overReturnedLineCount:0,
+  overRecoveredLineCount:0
 };
 test('RI06 exact money: discounted invoice with partial physical cost recovery',()=>{
  const r=verifiedGrossMargin(baseline);
@@ -94,10 +95,57 @@ test('RI06 over-returned physical quantity fails closed even with cost events',(
   assert.equal(r.grossMarginMinor,null);
   assert.equal(r.netProfitMinor,null);
 });
+test('RI06 cross-line over-recovery fails closed even when invoice totals appear valid',()=>{
+  const r=verifiedGrossMargin({...baseline,overRecoveredLineCount:1});
+  assert.equal(r.coverage,'INVALID_FINANCIAL_EVIDENCE');
+  assert.equal(r.netRevenueMinor,null);
+  assert.equal(r.grossMarginMinor,null);
+  assert.throws(()=>verifiedGrossMargin({...baseline,overRecoveredLineCount:-1}),
+    /RI06_INVALID_COVERAGE_COUNT/);
+});
 test('RI06 zero revenue produces no misleading percentage',()=>{
  const r=verifiedGrossMargin({...baseline,originalBilledMinor:'0',creditMinor:'0',
    saleCostMinor:'1',returnCostMinor:'0'});
  assert.equal(r.coverage,'KNOWN');
  assert.equal(r.grossMarginMinor,'-1');
  assert.equal(r.grossMarginRateBps,null);
+});
+
+test('RI06 page reconciliation: exact BigInt totals beyond JS safe sum',()=>{
+  const e={...baseline,originalBilledMinor:'9007199254740990',creditMinor:'0',
+    saleCostMinor:'1',returnCostMinor:'0'};
+  const a=verifiedGrossMargin({...e,invoiceId:'large-a'});
+  const b=verifiedGrossMargin({...e,invoiceId:'large-b'});
+  const summary=summarizeVerifiedMarginPage([a,b]);
+  assert.equal(summary.verifiedInvoicesOnPage,2);
+  assert.equal(summary.unknownInvoicesOnPage,0);
+  assert.equal(summary.verifiedOnlyTotalsOnPage.netRevenueMinor,'18014398509481980');
+  assert.equal(summary.verifiedOnlyTotalsOnPage.netPhysicalCogsMinor,'2');
+  assert.equal(summary.verifiedOnlyTotalsOnPage.grossMarginMinor,'18014398509481978');
+  assert.equal(summary.fullPageGrossMarginMinor,'18014398509481978');
+  assert.equal(summary.auditedNetProfit,false);
+});
+test('RI06 page unknown: known-only subtotal is not full page/period profit',()=>{
+  const known=verifiedGrossMargin(baseline);
+  const missing=verifiedGrossMargin({...baseline,invoiceId:'legacy',
+    verifiedSaleCostEventCount:1});
+  const summary=summarizeVerifiedMarginPage([known,missing]);
+  assert.equal(summary.verifiedInvoicesOnPage,1);
+  assert.equal(summary.unknownInvoicesOnPage,1);
+  assert.equal(summary.unknownReasonsOnPage.MISSING_SALE_COGS,1);
+  assert.equal(summary.verifiedOnlyTotalsOnPage.grossMarginMinor,'4500');
+  assert.equal(summary.fullPageGrossMarginMinor,null);
+  assert.equal(summary.coverageBasis,'CURRENT_PAGE_ONLY');
+});
+test('RI06 page reconciliation rejects mutated/ambiguous totals',()=>{
+  const known=verifiedGrossMargin(baseline);
+  const unknown=verifiedGrossMargin({...baseline,soldLineCount:0});
+  assert.throws(()=>summarizeVerifiedMarginPage([{
+    ...known,grossMarginMinor:'4501'
+  }]),/RI06_MARGIN_SUM_MISMATCH/);
+  assert.throws(()=>summarizeVerifiedMarginPage([{
+    ...unknown,netRevenueMinor:'0'
+  }]),/RI06_UNKNOWN_WITH_MONETARY_TOTAL/);
+  assert.throws(()=>summarizeVerifiedMarginPage(Array(26).fill(known)),
+    /RI06_PAGE_TOO_LARGE/);
 });

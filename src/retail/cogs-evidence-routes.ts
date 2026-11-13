@@ -5,6 +5,7 @@ import {buildCogsCostPreview,type CogsPreviewLineRecord} from './cogs-preview-se
 import {actorFromRequest,shopActor,activeSubscription} from '../auth.js';
 import {scopedTx} from '../db.js';
 import {loadVerifiedMarginPage} from './ri06-verified-margin-service.js';
+import {loadVerifiedMarginComparisons} from './ri06-period-comparison.js';
 
 export class CogsHttpError extends Error{
   constructor(readonly statusCode:number,readonly code:string,message:string){
@@ -92,6 +93,21 @@ function sourceSnapshot(shopId:string,invoiceId:string,evt:StockEvent):CogsCostS
 }
 
 export function registerCogsEvidenceRoutes(app:FastifyInstance):void{
+  app.get('/api/shops/:shopId/retail/cogs/verified-margin-comparison',
+    {config:{rateLimit:{max:3,timeWindow:'1 minute'}}},async(request,reply)=>{
+    try{
+      const {shopId}=params.parse(request.params),actor=await owner(request,shopId);
+      return scopedTx(shopId,async tx=>{
+        await enforceOwnerInTx(tx,shopId,actor.id);
+        return loadVerifiedMarginComparisons(tx,shopId);
+      },{isolation:'REPEATABLE READ',readOnly:true});
+    }catch(error){
+      if(error instanceof Error&&error.message.startsWith('RI06_'))
+        return reply.code(409).send({code:'RI06_UNVERIFIED_EVIDENCE',
+          message:'অসম্পূর্ণ বা অসংগত হিসাবের কারণে তুলনা দেখানো যাচ্ছে না'});
+      return failure(reply,error);
+    }
+  });
   app.get('/api/shops/:shopId/retail/cogs/verified-margin',async(request,reply)=>{
     try{
       const {shopId}=params.parse(request.params),actor=await owner(request,shopId);

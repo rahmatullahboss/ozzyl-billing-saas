@@ -1,20 +1,28 @@
 import type {PoolClient} from 'pg';
-import {verifiedGrossMargin,type MarginInvoiceEvidence} from './ri06-verified-gross-margin.js';
+import {verifiedGrossMargin,summarizeVerifiedMarginPage,invalidateVerifiedMargin,type MarginInvoiceEvidence} from './ri06-verified-gross-margin.js';
+import {allocateVerifiedProductMargin,summarizeVerifiedProductsOnPage} from './ri06-product-margin.js';
 import {isUnitCode,quantityToBaseUnits} from '../../shared/quantity-units.js';
 
 const MAX_PAGE_ROWS=25;
 const MAX_JOIN_ROWS=5000;
 export type MarginWindowDays=30|60|90;
+type MarginSourceScanDays=MarginWindowDays|180;
+export type MarginScanCursor=Readonly<{issuedAt:string;invoiceId:string}>;
+/** Internal 180-day scan only; HTTP pagination still uses bounded page+offset. */
+export type MarginInternalScan=Readonly<{totalInvoices:string;cursor:MarginScanCursor|null}>;
 type InvoiceRow={
  id:string;invoice_no:string;created_at:Date|string;status:string;
- original_minor:string;tax_minor:string;tax_total_minor:string|null;credit_minor:string;refunded_minor:string;
+ original_minor:string;discount_minor:string;tax_minor:string;tax_total_minor:string|null;credit_minor:string;refunded_minor:string;
 };
-type LineRow={invoice_id:string;id:string;tracked:boolean;pending:boolean;quantity:string;unit_code:string};
+type LineRow={invoice_id:string;id:string;line_no:number;product_id:string|null;description:string;
+ tracked:boolean;pending:boolean;quantity:string;unit_code:string;
+ original_line_gross_minor:string;partial_credit_minor:string};
 type EventRow={id:string;invoice_line_id:string;kind:string;delta_pieces:string;
+ movement_product_id:string|null;evidence_product_id:string|null;evidence_line_id:string|null;
  evidence_id:string|null;cost_minor:string|null;unknown_reason:string|null;
  source_evidence:unknown};
-const mapDays=(days:number):MarginWindowDays=>{
- if(days!==30&&days!==60&&days!==90)throw Error('RI06_INVALID_WINDOW');
+const mapDays=(days:number):MarginSourceScanDays=>{
+ if(days!==30&&days!==60&&days!==90&&days!==180)throw Error('RI06_INVALID_WINDOW');
  return days;
 };
 
@@ -23,19 +31,29 @@ const mapDays=(days:number):MarginWindowDays=>{
  * A missing original physical cost or pending delivery never becomes zero cost.
  */
 export async function loadVerifiedMarginPage(
- tx:PoolClient,shopId:string,windowDays:number,page:number,limit:number){
+ tx:PoolClient,shopId:string,windowDays:number,page:number,limit:number,
+ scan?:MarginInternalScan){
  const days=mapDays(windowDays);
  if(!Number.isSafeInteger(page)||page<1||page>10000||
     !Number.isSafeInteger(limit)||limit<1||limit>MAX_PAGE_ROWS)
   throw Error('RI06_INVALID_PAGINATION');
  const cutoff="((transaction_timestamp() AT TIME ZONE 'Asia/Dhaka')::date" +
     " - ($2::int-1))::timestamp AT TIME ZONE 'Asia/Dhaka'";
+ const exclusiveUpper="(((transaction_timestamp() AT TIME ZONE 'Asia/Dhaka')::date + 1)"+
+    "::timestamp AT TIME ZONE 'Asia/Dhaka')";
  const scope=[shopId,days];
- const count=await tx.query<{n:string}>(
-   'SELECT count(*)::text n FROM invoices WHERE shop_id=$1 AND created_at>='+cutoff,scope);
+ if(scan){
+   if(days!==180||!/^(0|[1-9]\d*)$/.test(scan.totalInvoices)||
+      (scan.cursor!==null&&(!scan.cursor.invoiceId||
+       !Number.isFinite(new Date(scan.cursor.issuedAt).getTime()))))
+     throw Error('RI06_INVALID_SCAN_CURSOR');
+ }
+ const count=scan?{rows:[{n:scan.totalInvoices}]}:await tx.query<{n:string}>(
+   'SELECT count(*)::text n FROM invoices WHERE shop_id=$1 AND created_at>='+cutoff+
+   ' AND created_at<'+exclusiveUpper+' AND created_at<=transaction_timestamp()',scope);
  const q=await tx.query<InvoiceRow>(
    "SELECT i.id,i.invoice_no::text,i.created_at,i.status,"+
-   " i.total_minor::text AS original_minor,"+
+   " i.total_minor::text AS original_minor,i.discount_minor::text AS discount_minor,"+
    " COALESCE(t.tax_minor,0)::text AS tax_minor,"+
    " t.total_minor::text AS tax_total_minor,"+
    " (COALESCE((SELECT SUM(r.credit_minor::numeric) FROM invoice_order_returns r"+
@@ -47,27 +65,41 @@ export async function loadVerifiedMarginPage(
    " FROM invoices i"+
    " LEFT JOIN invoice_tax_snapshots t ON t.shop_id=i.shop_id AND t.invoice_id=i.id"+
    " WHERE i.shop_id=$1 AND i.created_at>="+cutoff+
-   " ORDER BY i.created_at DESC,i.id DESC LIMIT $3 OFFSET $4",
-   [...scope,limit,(page-1)*limit]);
+   " AND i.created_at<"+exclusiveUpper+
+   " AND i.created_at<=transaction_timestamp()"+
+   (scan?" AND ($3::timestamptz IS NULL OR (i.created_at,i.id)<($3::timestamptz,$4::uuid))":"")+
+   (scan?" ORDER BY i.created_at DESC,i.id DESC LIMIT $5":
+     " ORDER BY i.created_at DESC,i.id DESC LIMIT $3 OFFSET $4"),
+   scan?[...scope,scan.cursor?.issuedAt??null,scan.cursor?.invoiceId??null,limit]:
+     [...scope,limit,(page-1)*limit]);
  const ids=q.rows.map(r=>r.id);
  if(!ids.length)return {
    shopId,windowDays:days,page,limit,totalInvoices:count.rows[0].n,
-   verifiedInvoicesOnPage:0,unknownInvoicesOnPage:0,
-   invoices:[],auditedNetProfit:false as const,
-   coverageBasis:'CURRENT_PAGE_ONLY' as const
+   reportWindowBasis:'INVOICE_ISSUED_AT_DHAKA_DAY' as const,
+   returnBasis:'LIFETIME_RECORDED_AS_OF_SNAPSHOT' as const,
+   collectionIncluded:false as const,
+   ...summarizeVerifiedMarginPage([]),
+   ...summarizeVerifiedProductsOnPage([],{netRevenueMinor:'0',netPhysicalCogsMinor:'0',grossMarginMinor:'0'}),
+   ...(scan?{scanCursor:null}:{}),invoices:[]
  };
  const lines=await tx.query<LineRow>(
-   "SELECT l.invoice_id,l.id,(l.product_id IS NOT NULL AND p.track_stock=true) AS tracked,"+
+   "SELECT l.invoice_id,l.id,l.line_no,l.product_id,l.description,"+
+   " (l.product_id IS NOT NULL AND p.track_stock=true) AS tracked,"+
    " (l.requires_delivery=true AND l.delivered_quantity<l.quantity) AS pending,"+
-   " l.quantity::text,l.unit_code"+
+   " l.quantity::text,l.unit_code,l.total_minor::text AS original_line_gross_minor,"+
+   " COALESCE((SELECT SUM(prl.credit_minor::numeric) FROM invoice_order_partial_return_lines prl"+
+   " WHERE prl.shop_id=l.shop_id AND prl.invoice_id=l.invoice_id"+
+   " AND prl.invoice_line_id=l.id),0)::text AS partial_credit_minor"+
    " FROM invoice_lines l"+
    " LEFT JOIN catalog_products p ON p.shop_id=l.shop_id AND p.id=l.product_id"+
    " WHERE l.shop_id=$1 AND l.invoice_id=ANY($2::uuid[])"+
-   " ORDER BY l.invoice_id,l.id LIMIT $3",[shopId,ids,MAX_JOIN_ROWS+1]);
+   " ORDER BY l.invoice_id,l.line_no,l.id LIMIT $3",[shopId,ids,MAX_JOIN_ROWS+1]);
  if(lines.rowCount!==null&&lines.rowCount>MAX_JOIN_ROWS)
    throw Error('RI06_INCOMPLETE_LINE_SCAN');
  const events=await tx.query<EventRow>(
    "SELECT m.id,m.invoice_line_id,m.kind,m.delta_pieces::text,"+
+   " m.product_id AS movement_product_id,e.product_id AS evidence_product_id,"+
+   " e.invoice_line_id AS evidence_line_id,"+
    " e.id AS evidence_id,e.cost_minor::text,e.unknown_reason,e.source_evidence"+
    " FROM stock_movements m"+
    " JOIN invoice_lines l ON l.shop_id=m.shop_id AND l.id=m.invoice_line_id"+
@@ -84,6 +116,7 @@ export async function loadVerifiedMarginPage(
    const arr=linesByInvoice.get(row.invoice_id)??[];
    arr.push(row);linesByInvoice.set(row.invoice_id,arr);
  }
+ const lineById=new Map(lines.rows.map(row=>[row.id,row]));
  const eventsByInvoice=new Map<string,EventRow[]>();
  for(const evt of events.rows){
    const id=invoiceByLine.get(evt.invoice_line_id);
@@ -98,6 +131,8 @@ export async function loadVerifiedMarginPage(
     const returnedBase=new Map<string,bigint>();
    let saleEvents=0,saleCost=0,verifiedSale=0,saleMinor=0n;
    let returnEvents=0,returnCost=0,verifiedReturn=0,returnMinor=0n;
+   const saleCostByLine=new Map<string,bigint>();
+   const returnCostByLine=new Map<string,bigint>();
    for(const evt of invoiceEvents){
      const isSale=evt.kind==='SALE';
      if(isSale){
@@ -110,12 +145,23 @@ export async function loadVerifiedMarginPage(
         returnEvents++;
       }
      if(evt.evidence_id!==null && evt.cost_minor!==null){
-       if(isSale){saleCost++;saleMinor+=BigInt(evt.cost_minor);}
-       else {returnCost++;returnMinor+=BigInt(evt.cost_minor);}
+       const cost=BigInt(evt.cost_minor);
+       if(isSale){
+         saleCost++;saleMinor+=cost;
+         saleCostByLine.set(evt.invoice_line_id,(saleCostByLine.get(evt.invoice_line_id)??0n)+cost);
+       }else{
+         returnCost++;returnMinor+=cost;
+         returnCostByLine.set(evt.invoice_line_id,(returnCostByLine.get(evt.invoice_line_id)??0n)+cost);
+       }
        // A known cost must cite its original approved opening/receipt evidence,
        // and must have a valid physical stock direction and no unknown reason.
        const sources=evt.source_evidence;
-       const sourceBacked=evt.unknown_reason===null &&
+       const line=lineById.get(evt.invoice_line_id);
+       const provenanceMatchesLine=!!line&&line.product_id!==null&&
+         evt.movement_product_id===line.product_id&&
+         evt.evidence_product_id===line.product_id&&
+         evt.evidence_line_id===line.id;
+       const sourceBacked=provenanceMatchesLine&&evt.unknown_reason===null &&
          Array.isArray(sources)&&sources.length>0 &&
          sources.every(s=>s&&typeof s==='object'&&
            ['APPROVED_OPENING','VERIFIED_RECEIPT'].includes((s as {kind?:string}).kind??'')&&
@@ -139,6 +185,12 @@ export async function loadVerifiedMarginPage(
       const returned=returnedBase.get(line.id)??0n;
       return sold<0n||returned<0n||returned>sold;
     }).length;
+    // Invoice-level sum alone cannot detect cost recovered from the wrong
+    // line (e.g. line A over-recovered while line B has unused sale cost).
+    // Reject that inconsistency even if total recovered COGS <= total COGS.
+    const overRecoveredLineCount=invoiceLines.filter(line=>
+      (returnCostByLine.get(line.id)??0n)>(saleCostByLine.get(line.id)??0n)
+    ).length;
     const evidence:MarginInvoiceEvidence={
      invoiceId:invoice.id,invoiceNumber:invoice.invoice_no,
      issuedAt:new Date(invoice.created_at).toISOString(),status:invoice.status,
@@ -152,15 +204,36 @@ export async function loadVerifiedMarginPage(
      verifiedSaleCostEventCount:verifiedSale,saleCostMinor:saleMinor.toString(),
      returnEventCount:returnEvents,returnCostEventCount:returnCost,
      verifiedReturnCostEventCount:verifiedReturn,returnCostMinor:returnMinor.toString(),
-      overReturnedLineCount
+      overReturnedLineCount,overRecoveredLineCount
    };
-   return verifiedGrossMargin(evidence);
+   const invoiceMargin=verifiedGrossMargin(evidence);
+   if(invoiceMargin.coverage!=='KNOWN')return {invoice:invoiceMargin,products:[]};
+   const allocation=allocateVerifiedProductMargin({
+     invoiceTotalMinor:invoice.original_minor,invoiceDiscountMinor:invoice.discount_minor,
+     invoiceTaxMinor:invoice.tax_minor,invoiceReturnCreditMinor:invoice.credit_minor,
+     invoiceMargin,lines:invoiceLines.map(line=>({
+       invoiceLineId:line.id,lineNo:line.line_no,productId:line.product_id,
+       description:line.description,originalLineGrossMinor:line.original_line_gross_minor,
+       partialReturnCreditMinor:line.partial_credit_minor,
+       verifiedSaleCogsMinor:(saleCostByLine.get(line.id)??0n).toString(),
+       verifiedRecoveredCogsMinor:(returnCostByLine.get(line.id)??0n).toString()
+     }))
+   });
+   return allocation.coverage==='KNOWN'
+     ?{invoice:invoiceMargin,products:allocation.products}
+     :{invoice:invalidateVerifiedMargin(invoiceMargin),products:[]};
  });
- const known=previews.filter(x=>x.coverage==='KNOWN').length;
+ const summary=summarizeVerifiedMarginPage(previews.map(x=>x.invoice));
+ const products=summarizeVerifiedProductsOnPage(previews.map(x=>x.products),
+   summary.verifiedOnlyTotalsOnPage);
  return {
    shopId,windowDays:days,page,limit,totalInvoices:count.rows[0].n,
-   verifiedInvoicesOnPage:known,unknownInvoicesOnPage:previews.length-known,
-   invoices:previews,auditedNetProfit:false as const,
-   coverageBasis:'CURRENT_PAGE_ONLY' as const
+   reportWindowBasis:'INVOICE_ISSUED_AT_DHAKA_DAY' as const,
+   returnBasis:'LIFETIME_RECORDED_AS_OF_SNAPSHOT' as const,
+   collectionIncluded:false as const,
+   ...summary,...products,
+   ...(scan?{scanCursor:{issuedAt:new Date(q.rows[q.rows.length-1].created_at).toISOString(),
+     invoiceId:q.rows[q.rows.length-1].id}}:{}),
+   invoices:previews.map(x=>x.invoice)
  };
 }

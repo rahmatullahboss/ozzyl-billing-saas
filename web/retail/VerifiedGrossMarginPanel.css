@@ -14,3 +14,5 @@
 .ri06-margin-scroll td small{display:block;color:var(--muted,#64748b);font-size:.78rem}
 .ri06-margin-pages{margin:.8rem 0}
 @media(max-width:650px){.ri06-margin-head{flex-direction:column}.ri06-margin-actions{width:100%}.ri06-margin-scroll table{min-width:650px}}
+
+.ri06-margin-summary small{display:block;color:var(--muted,#64748b);font-size:.78rem;margin-top:.35rem}
