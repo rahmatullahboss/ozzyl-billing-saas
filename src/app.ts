@@ -26,6 +26,7 @@ import {registerExpenseRoutes} from './expense-routes.js';
 import {registerCustomerRoutes} from './customer-routes.js';
 import {registerMarketingConsentRoutes} from './marketing-consent-routes.js';
 import {registerG11CampaignPreviewRoutes} from './g11-campaign-preview-routes.js';
+import {registerG11CampaignDraftRoutes} from './g11-campaign-draft-routes.js';
 import {registerG11CouponRoutes} from './g11-coupon-routes.js';
 import {createPgMarketingConsentRepository} from './marketing-consent-pg-repository.js';
 import {MarketingConsentError} from '../shared/marketing-consent-contract.js';
@@ -376,6 +377,8 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   });
   // G11-M2: read-only Owner draft count preview; never sends or persists a campaign.
   registerG11CampaignPreviewRoutes(app);
+  // Optional Owner draft persistence fails closed until A00 registers its schema/writer.
+  registerG11CampaignDraftRoutes(app);
   registerG11CouponRoutes(app);
   registerCustomerIntelligenceRoutes(app);
   registerProductIntelligenceRoutes(app);

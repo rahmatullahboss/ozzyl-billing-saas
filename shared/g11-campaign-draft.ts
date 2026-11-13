@@ -15,7 +15,7 @@ export type CampaignDraftLanguage = 'bn' | 'en';
 export type G11CampaignDraftInput = Readonly<{
   shopId:string;
   kind:CampaignDraftKind;
-  channel:MarketingChannel;
+  channel:MarketingChannel|'WHATSAPP';
   purpose:MarketingPurpose;
   segment:CustomerIntelligenceSegment;
   windowDays:CustomerIntelligenceWindow;
@@ -37,7 +37,7 @@ export type G11CampaignDraftReview = Readonly<{
   approvalStatus:'NOT_REQUESTED';
   shopId:string;
   kind:CampaignDraftKind;
-  channel:MarketingChannel;
+  channel:MarketingChannel|'WHATSAPP';
   purpose:MarketingPurpose;
   segment:CustomerIntelligenceSegment;
   windowDays:CustomerIntelligenceWindow;
@@ -115,7 +115,7 @@ export function reviewG11CampaignDraft(input:G11CampaignDraftInput):G11CampaignD
   if(!input||!UUID.test(input.shopId))
     throw new G11CampaignDraftError('G11_SHOP_INVALID');
   if(!['NEW_ARRIVAL','SEASONAL','BIRTHDAY'].includes(input.kind)||
-     !['SMS','EMAIL'].includes(input.channel)||
+     !['SMS','EMAIL','WHATSAPP'].includes(input.channel)||
      !['PROMOTIONAL_OFFERS','LOYALTY_OFFERS'].includes(input.purpose)||
      !['top','repeat','oneTime','zeroPurchase'].includes(input.segment)||
      (input.windowDays!==null && ![30,60,90].includes(input.windowDays))||
