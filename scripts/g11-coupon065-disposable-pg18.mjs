@@ -2,12 +2,15 @@
  * G11-Coupon065 independent disposable PostgreSQL 18 acceptance.
  * Run ONLY from an exact GitHub task SHA with G11_COUPON065_LOCAL_ONLY=YES.
  * Uses a fresh Docker container/loopback port and synthetic shops/customers.
- * Candidate 065 is intentionally NOT in the current production manifest.
+ * Supports the 60-file historical source or the 61-file reviewed release candidate;
+ * never touches production.
  */
 import assert from 'node:assert/strict';
 import {randomBytes,randomUUID,createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {readFile} from 'node:fs/promises';
+import {fileURLToPath} from 'node:url';
+import {expectedCouponLedger} from './g11-coupon065-ledger-proof.mjs';
 import pg from 'pg';
 
 assert.equal(process.env.G11_COUPON065_LOCAL_ONLY,'YES');
@@ -24,6 +27,8 @@ function required(bin,args,env=process.env){
   return r.stdout.trim();
 }
 assert.equal(required('git',['rev-parse','HEAD']),process.env.G11_COUPON065_EXPECTED_SHA);
+const sourceProof=await expectedCouponLedger(fileURLToPath(new URL('..',import.meta.url)));
+const registered=sourceProof.sourceCandidateRegistered;
 const id=randomBytes(6).toString('hex'),container='ozzyl-g11-coupon065-'+id;
 const ownerPass=randomBytes(20).toString('hex'),appPass=randomBytes(20).toString('hex');
 const writerPass=randomBytes(20).toString('hex'),writerRole='ozzyl_coupon_qa_'+id;
@@ -65,21 +70,25 @@ try{
   }
   assert.ok(owner,'local PG18 unavailable');
   assert.ok(Number((await owner.query('SHOW server_version_num')).rows[0].server_version_num)>=180000);
-  stage='MIGRATE_CURRENT_60';
+  stage='MIGRATE_CANONICAL_SOURCE';
   const extract=r=>r.stdout.split('\n').map(x=>{try{return JSON.parse(x);}catch{return null;}})
     .find(x=>x?.status==='MIGRATION_PASS');
   const first=exec(process.execPath,['--import','tsx','src/migrate.ts'],env);
-  assert.equal(first.code,0,'current 60 migration apply');
-  assert.equal(extract(first)?.ledgerEntries,60);
+  assert.equal(first.code,0,'current canonical migration apply');
+  assert.equal(extract(first)?.ledgerEntries,sourceProof.manifestCount);
   const replay=exec(process.execPath,['--import','tsx','src/migrate.ts'],env);
-  assert.equal(replay.code,0,'current 60 migration replay');
+  assert.equal(replay.code,0,'current canonical migration replay');
   assert.equal(extract(replay)?.applied,0);
-  assert.equal(extract(replay)?.skipped,60);
+  assert.equal(extract(replay)?.skipped,sourceProof.manifestCount);
   stage='APPLY_CANDIDATE_065';
   const sql=await readFile(new URL('../sql/065_g11_coupon_financial_ledger.sql',import.meta.url),'utf8');
-  await owner.query('BEGIN');
-  try{await owner.query(sql);await owner.query('COMMIT');}
-  catch(e){await owner.query('ROLLBACK');throw e;}
+  // In the reviewed 61-file source, the actual canonical migrator already
+  // installed pinned 065. Historical 60-source QA still applies it here.
+  if(!registered){
+    await owner.query('BEGIN');
+    try{await owner.query(sql);await owner.query('COMMIT');}
+    catch(e){await owner.query('ROLLBACK');throw e;}
+  }
   const permissions=await owner.query(`SELECT
     (SELECT count(*) FROM pg_class c WHERE c.relname LIKE 'g11_coupon_%' AND
        c.relkind='r' AND c.relrowsecurity AND c.relforcerowsecurity)::int AS forced,
