@@ -14,6 +14,13 @@ type Response={
  shopId:string;windowDays:30|60|90;page:number;limit:number;
  totalInvoices:string;verifiedInvoicesOnPage:number;unknownInvoicesOnPage:number;
  invoices:Invoice[];auditedNetProfit:false;coverageBasis:'CURRENT_PAGE_ONLY';
+ unknownReasonsOnPage:Partial<Record<Coverage,number>>;
+ verifiedOnlyTotalsOnPage:{netRevenueMinor:string;netPhysicalCogsMinor:string;grossMarginMinor:string};
+ fullPageGrossMarginMinor:string|null;
+ productCountOnPage:number;productPreviewTruncated:boolean;
+ productCoverageBasis:'VERIFIED_INVOICES_CURRENT_PAGE_ONLY';
+ productMarginsOnPage:Array<{productId:string;historicalLineDescription:string;lineCount:number;
+  netRevenueMinor:string;netPhysicalCogsMinor:string;grossMarginMinor:string}>;
 };
 const explanations:Record<Coverage,string>={
  KNOWN:'প্রমাণিত',VOID_OR_REFUNDED:'বাতিল/ফেরত বিল',
@@ -94,6 +101,29 @@ export function VerifiedGrossMarginPanel({shopId}:{shopId:string}){
          </tr>)}</tbody>
        </table>
        {!data.invoices.length&&<p>এই সময়সীমায় কোনো বিল পাওয়া যায়নি।</p>}
+       {data.verifiedInvoicesOnPage>0&&<div aria-label="শুধু যাচাইকৃত বর্তমান পৃষ্ঠার হিসাব">
+         <h3>শুধু এই পৃষ্ঠার যাচাইকৃত বিলের যোগফল</h3>
+         <p>নিট বিক্রয়: {money(data.verifiedOnlyTotalsOnPage.netRevenueMinor)} ·
+           স্টক খরচ: {money(data.verifiedOnlyTotalsOnPage.netPhysicalCogsMinor)} ·
+           গ্রস মার্জিন: {money(data.verifiedOnlyTotalsOnPage.grossMarginMinor)}</p>
+         {data.fullPageGrossMarginMinor===null&&
+           <p role="note">এই পৃষ্ঠায় অসম্পূর্ণ বিল রয়েছে; সম্পূর্ণ পৃষ্ঠার মোট মার্জিন অজানা।</p>}
+       </div>}
+       {data.productMarginsOnPage.length>0&&<div aria-label="যাচাইকৃত পণ্যের মার্জিন">
+         <h3>পণ্যভিত্তিক যাচাইকৃত মার্জিন — বর্তমান পৃষ্ঠা</h3>
+         <table>
+           <thead><tr><th>পণ্য (বিলের বিবরণ)</th><th>নিট বিক্রয়</th>
+             <th>স্টক খরচ</th><th>গ্রস মার্জিন</th></tr></thead>
+           <tbody>{data.productMarginsOnPage.map(product=><tr key={product.productId}>
+             <td>{product.historicalLineDescription}<small>{product.lineCount}টি লাইন</small></td>
+             <td>{money(product.netRevenueMinor)}</td>
+             <td>{money(product.netPhysicalCogsMinor)}</td>
+             <td>{money(product.grossMarginMinor)}</td>
+           </tr>)}</tbody>
+         </table>
+         {data.productPreviewTruncated&&<p role="note">প্রথম ৫০টি পণ্য দেখানো হয়েছে;
+           সম্পূর্ণ তালিকা এই পৃষ্ঠার বাইরে গণনা করা হয়নি।</p>}
+       </div>}
      </div>
      <div className="ri06-margin-pages">
        <button type="button" className="secondary" disabled={page<=1}
@@ -104,7 +134,10 @@ export function VerifiedGrossMarginPanel({shopId}:{shopId:string}){
          onClick={()=>setPage(v=>v+1)}>পরের পৃষ্ঠা</button>
      </div>
    </>}
-   <p className="ri06-margin-note">অসম্পূর্ণ খরচ, অনির্ধারিত রিটার্ন বা বাকি ডেলিভারির ক্ষেত্রে লাভ দেখানো হয় না।
+   <p className="ri06-margin-note">এই হিসাব বিল তৈরির তারিখ অনুযায়ী নির্বাচিত সময়সীমার,
+     কিন্তু রিটার্ন ও ক্রেডিট দেখানো হয়েছে বর্তমান সার্ভার স্ন্যাপশট পর্যন্ত।
+     এটি ঐতিহাসিক মাসশেষের হিসাব নয়। পণ্য ও যোগফল শুধু বর্তমান পৃষ্ঠার যাচাইকৃত বিলের।
+     অসম্পূর্ণ খরচ, অনির্ধারিত রিটার্ন বা বাকি ডেলিভারির ক্ষেত্রে লাভ দেখানো হয় না।
      VAT/করসহ অসম্পূর্ণ রিটার্নেও মার্জিন দেখানো হয় না। কর্মচারী বেতন, ভাড়া, অন্যান্য ব্যয়,
      ব্যাংক বা নগদ সংগ্রহ এই গ্রস মার্জিনের অন্তর্ভুক্ত নয়।</p>
  </section>;
