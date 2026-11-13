@@ -6,6 +6,15 @@ import {resolvedTemplateForPaper,type ReceiptTemplate} from '../shared/print-pro
 import {THERMAL_DOTS,escPosRasterStrips} from './escpos-raster.js';
 
 type Paper='POS58'|'POS80';
+export type ReceiptCutMode='OFF'|'PARTIAL'|'FULL';
+
+/** Standard ESC/POS GS V: full cut (m=0), partial cut (m=1). */
+export function receiptCutCommand(mode:ReceiptCutMode):Uint8Array|null{
+  if(mode==='OFF')return null;
+  if(mode==='FULL')return Uint8Array.from([0x1d,0x56,0x00]);
+  if(mode==='PARTIAL')return Uint8Array.from([0x1d,0x56,0x01]);
+  throw new Error('Unsupported receipt cut mode');
+}
 type DrawOp=
   |{kind:'text';text:string;x:number;y:number;size:number;weight:number;align:CanvasTextAlign}
   |{kind:'rule';y:number};
@@ -134,10 +143,12 @@ export async function renderThermalReceipt(bill:PrintableInvoice,paper:Paper,tem
   return canvas;
 }
 
-export function* receiptEscPosCommands(canvas:HTMLCanvasElement):Generator<Uint8Array>{
+export function* receiptEscPosCommands(canvas:HTMLCanvasElement,cutMode:ReceiptCutMode='OFF'):Generator<Uint8Array>{
   const ctx=canvas.getContext('2d',{willReadFrequently:true});
   if(!ctx)throw new Error('Unable to read receipt bitmap');
   yield Uint8Array.from([0x1b,0x40]); // ESC @ init
   yield* escPosRasterStrips(ctx.getImageData(0,0,canvas.width,canvas.height),48);
-  yield Uint8Array.from([0x0a,0x0a,0x0a]); // Feed only; auto-cut cannot be assumed.
+  yield Uint8Array.from([0x0a,0x0a,0x0a]); // Move past the print head before the optional cutter.
+  const cutter=receiptCutCommand(cutMode);
+  if(cutter)yield cutter; // Never cut when disabled or when this printer lacks a cutter.
 }
