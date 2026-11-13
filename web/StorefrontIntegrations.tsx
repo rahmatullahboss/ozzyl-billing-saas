@@ -52,9 +52,10 @@ export function StorefrontIntegrations({shopId}:{shopId:string}){
     setHostname(domainResult?.hostname??'');
   },[path]);
   useEffect(()=>{void reload().catch(err=>setError(err.message));},[reload]);
-  async function run(action:string,perform:()=>Promise<unknown>){
+  async function run(action:string,perform:()=>Promise<unknown>,
+    successMessage='পরিবর্তন সংরক্ষিত হয়েছে'){
     setBusy(action);setError('');setSuccess('');
-    try{await perform();await reload();setSuccess('পরিবর্তন সংরক্ষিত হয়েছে');}
+    try{await perform();await reload();setSuccess(successMessage);}
     catch(err){setError((err as Error).message);}
     finally{setBusy('');}
   }
@@ -111,6 +112,17 @@ export function StorefrontIntegrations({shopId}:{shopId:string}){
             {busy==='pathao'?'সেভ হচ্ছে...':'আমার Pathao Account সেভ'}
           </button>
           {courier?.pathaoConfigured&&<small><ShieldCheck size={14}/> সংরক্ষিত: Store ID {courier.pathaoStoreId} · {courier.pathaoEnvironment}</small>}
+          {courier?.pathaoConfigured&&
+            <button type="button" className="oz-integration-refresh"
+              disabled={Boolean(busy)}
+              onClick={()=>void run('pathao-verify',async()=>{
+                const result=await api<{connected:boolean;storeVerified:boolean}>(
+                  path+'/courier/pathao/verify','POST',{});
+                if(!result.connected||!result.storeVerified)
+                  throw new Error('এই Pathao account-এ আপনার Store ID পাওয়া যায়নি অথবা store নিষ্ক্রিয়।');
+              },'আপনার Pathao Pickup Store ID যাচাই সফল হয়েছে')}>
+              <ShieldCheck size={15}/> Pathao Store ID যাচাই করুন
+            </button>}
           {pathaoEnvironment==='PRODUCTION'&&!courier?.pathaoLiveEnabled&&<small><AlertTriangle size={14}/> Live Pathao booking operator approval পর্যন্ত বন্ধ। Sandbox ব্যবহার করুন।</small>}
           <small>Pathao বুকিংয়ের সময় প্রতিটি প্যাকেটের প্রকৃত ওজন (০.৫–১০ কেজি) দিতে হবে। বিস্তারিত ঠিকানা থেকে Pathao ডেলিভারি এলাকা শনাক্ত করে।</small>
         </>}
