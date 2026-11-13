@@ -185,6 +185,16 @@ try{
   await fails(read(otherCashier,draftId),'DRAFT_NOT_FOUND');
   assert.equal((await list(otherCashier)).length,0);
   assert.equal((await list(shopOwner)).length,1);
+  // Symmetric same-shop confidentiality: both cashiers own independent carts.
+  const privateB=randomUUID();
+  await create(otherCashier,privateB,editor('Only cashier B'));
+  await fails(read(cashier,privateB),'DRAFT_NOT_FOUND');
+  await fails(update(cashier,privateB,1,editor('Stolen')),'DRAFT_NOT_FOUND');
+  await fails(discard(cashier,privateB,1),'DRAFT_NOT_FOUND');
+  assert.equal((await list(otherCashier)).length,1);
+  assert.equal((await list(cashier)).length,1);
+  assert.equal((await list(shopOwner)).length,2);
+
   const hidden=await scoped(foreignOwner,tx=>
     tx.query('SELECT id FROM commerce_held_carts WHERE id=$1',[draftId]));
   assert.equal(hidden.rowCount,0);
@@ -203,7 +213,7 @@ try{
     'SELECT count(*)::int AS n FROM commerce_held_carts WHERE shop_id=$1',
     [shopA]));
   assert.equal(own.rows[0].n,1);
-  assert.equal(other.rows[0].n,0);
+  assert.equal(other.rows[0].n,1);
   const noProof=await db.scopedTx(shopA,tx=>tx.query(
     'SELECT count(*)::int AS n FROM commerce_held_carts'));
   assert.equal(noProof.rows[0].n,0);
@@ -213,6 +223,9 @@ try{
     return tx.query('SELECT count(*)::int AS n FROM commerce_held_carts');
   });
   assert.equal(forgedGuc.rows[0].n,0);
+  const ownerBoth=await scoped(shopOwner,tx=>tx.query(
+    'SELECT count(*)::int AS n FROM commerce_held_carts WHERE shop_id=$1',[shopA]));
+  assert.equal(ownerBoth.rows[0].n,2);
   check('same-shop cashier A/B SQL FORCE RLS and bearer-less actor-GUC spoof DENIED');
   stage='CAS_RACE';
   const candidates=await Promise.allSettled([
