@@ -93,14 +93,17 @@ test('PostgreSQL 18 isolated storefront: tenant, publication, idempotent request
   assert.equal(mismatch.statusCode,409,mismatch.body);
   const before=await db.query('SELECT reserved_pieces FROM catalog_products WHERE shop_id=$1 AND id=$2',[shopA,productId]);
   assert.equal(Number(before.rows[0].reserved_pieces),0,'Buyer request must not reserve stock');
-  const foreignAccept=await send('POST',prefix+'/storefront/requests/'+requestId+'/accept',{},cookieB);
+  const acceptance={expectedDeliveryOn:new Date(Date.now()+21600000+86400000).toISOString().slice(0,10)};
+  const noDeliveryDate=await send('POST',prefix+'/storefront/requests/'+requestId+'/accept',{},cookieA);
+  assert.equal(noDeliveryDate.statusCode,422,'Owner must choose a delivery date');
+  const foreignAccept=await send('POST',prefix+'/storefront/requests/'+requestId+'/accept',acceptance,cookieB);
   assert.equal(foreignAccept.statusCode,403,foreignAccept.body);
-  const accepted=await send('POST',prefix+'/storefront/requests/'+requestId+'/accept',{},cookieA);
+  const accepted=await send('POST',prefix+'/storefront/requests/'+requestId+'/accept',acceptance,cookieA);
   assert.equal(accepted.statusCode,200,accepted.body);
   assert.equal(accepted.json().status,'ACCEPTED');
   const invoiceId=accepted.json().invoiceId as string;
   assert.ok(invoiceId);
-  const replayAcceptance=await send('POST',prefix+'/storefront/requests/'+requestId+'/accept',{},cookieA);
+  const replayAcceptance=await send('POST',prefix+'/storefront/requests/'+requestId+'/accept',acceptance,cookieA);
   assert.equal(replayAcceptance.statusCode,200,replayAcceptance.body);
   assert.equal(replayAcceptance.json().invoiceId,invoiceId);
   assert.equal(replayAcceptance.json().replayed,true);
@@ -123,7 +126,7 @@ test('PostgreSQL 18 isolated storefront: tenant, publication, idempotent request
       undefined,{'idempotency-key':'storefront-'+randomUUID()})));
   assert.deepEqual(simultaneous.map(r=>r.statusCode),[202,202],simultaneous.map(r=>r.body).join(' '));
   const [acceptedTwo,acceptedThree]=await Promise.all(simultaneous.map(r=>
-    send('POST',prefix+'/storefront/requests/'+r.json().reference+'/accept',{},cookieA)));
+    send('POST',prefix+'/storefront/requests/'+r.json().reference+'/accept',acceptance,cookieA)));
   assert.deepEqual([acceptedTwo.statusCode,acceptedThree.statusCode].sort((a,b)=>a-b),[200,409],
     acceptedTwo.body+' | '+acceptedThree.body);
   const finalStock=await db.query('SELECT reserved_pieces FROM catalog_products WHERE shop_id=$1 AND id=$2',[shopA,productId]);
