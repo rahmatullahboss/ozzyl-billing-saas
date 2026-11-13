@@ -54,8 +54,8 @@ test('G11 M2 real PG18: owner-only RI03 projection, two shops, FORCE RLS, incomp
     owner=new pg.Client({connectionString:ownerUrl.toString()});
     await owner.connect();
     const {MIGRATION_FILES}=await import('../src/migration-manifest.js');
-    assert.equal(MIGRATION_FILES.length,60);
-    assert.equal(MIGRATION_FILES.at(-1),'064_membership_row_lock_anchor.sql');
+    assert.ok(MIGRATION_FILES.length>=60,'historical 064 security prefix cannot disappear');
+    assert.equal(MIGRATION_FILES[59],'064_membership_row_lock_anchor.sql');
     for(const file of MIGRATION_FILES)
       await owner.query(await readFile(new URL('../sql/'+file,import.meta.url),'utf8'));
 
