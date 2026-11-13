@@ -358,6 +358,87 @@ try{
   const stillActive=await list(cashier);
   assert.equal(stillActive.length,4,'unexpired Hold rows must survive PII cleanup');
   check('real PG bounded SKIP LOCKED retention cleanup, two workers, tenant isolation');
+
+  stage='G10_PG18_TX_ORCHESTRATION';
+  // This test uses synthetic EXISTING-WRITER ports with audit stand-ins:
+  // certifies transaction rollback/replay, not actual refund/cash writer posting.
+  const {executeAtomicExchangeInTx}=await import('../src/commerce/exchange-atomic-workflow.js');
+  const oldInvoice=randomUUID(),oldLine=randomUUID(),newProduct=randomUUID();
+  const returnEvent=randomUUID(),newInvoice=randomUUID();
+  const g10Body={
+    intent:{originalInvoiceId:oldInvoice,originalInvoiceLineId:oldLine,
+      expectedReturnCreditBeforeMinor:'0',returnedQuantity:'2',
+      replacementProductId:newProduct,replacementQuantity:'1',
+      expectedReplacementUnitPriceMinor:6000,confirmed:true,
+      reason:'Synthetic inspected exchange'},
+    collectedNowMinor:'300',recordedManualRefundNowMinor:'0',
+    returnRestockable:true,originalReturnInspected:true
+  };
+  const postAudit=(tx,action)=>
+    tx.query('INSERT INTO audit_events(shop_id,user_id,action,target_id) VALUES($1,$2,$3,$4)',
+      [shopA,ownerA,action,oldInvoice]);
+  let refuseSettlement=true;
+  const writerPorts={
+    async readLockedEvidence(){
+      return {requestShopId:shopA,originalShopId:shopA,originalInvoiceId:oldInvoice,
+        originalInvoiceLineId:oldLine,originalStatus:'POSTED',originalPaidMinor:'10000',
+        originalTotalMinor:'10000',originalCreditBeforeMinor:'0',originalRefundBeforeMinor:'0',
+        originalUnitCode:'PCS',originalDeliveredBaseUnits:4,
+        originalPreviouslyReturnedBaseUnits:0,originalReturnable:true,
+        verifiedReturnedCreditMinor:'5000',replacementShopId:shopA,
+        replacementProductId:newProduct,replacementActive:true,
+        replacementUnitCode:'PCS',replacementUnitPriceMinor:6000,
+        replacementStockTracked:true,replacementAvailableBaseUnits:4,
+        originalInvoiceLocked:true,replacementStockLocked:true,
+        taxEnabled:false,replacementCouponUnsupported:true};
+    },
+    async postOriginalReturn(tx){
+      await postAudit(tx,'TEST_G10_RETURN_STAGE');
+      return {returnEventId:returnEvent,originalInvoiceId:oldInvoice,creditMinor:'5000'};
+    },
+    async createReplacement(tx){
+      await postAudit(tx,'TEST_G10_CHECKOUT_STAGE');
+      return {replacementInvoiceId:newInvoice,replacementTotalMinor:'6000'};
+    },
+    async settleThroughExistingWriters(tx,_actor,plan){
+      if(refuseSettlement)throw Error('SYNTHETIC_SETTLEMENT_ROLLBACK');
+      await postAudit(tx,'TEST_G10_SETTLEMENT_STAGE');
+      return {internalCreditAppliedMinor:plan.internalCreditMinor,
+        collectedNowMinor:plan.request.collectedNowMinor,
+        recordedManualRefundNowMinor:plan.request.recordedManualRefundNowMinor,
+        collectionEventIds:[],refundEventIds:[]};
+    }
+  };
+  const idemKey='agent06g10'+randomUUID().replace(/-/g,'');
+  const oldFlag=process.env.OZZYL_G10_EXCHANGE_ENABLED;
+  process.env.OZZYL_G10_EXCHANGE_ENABLED='true';
+  const invoke=()=>db.scopedTx(shopA,tx=>
+    executeAtomicExchangeInTx(tx,shopOwner,g10Body,idemKey,writerPorts));
+  await assert.rejects(invoke(),/SYNTHETIC_SETTLEMENT_ROLLBACK/);
+  const failed=await scoped(shopOwner,tx=>tx.query(
+    "SELECT count(*)::int AS n FROM audit_events WHERE action LIKE 'TEST_G10_%'"));
+  assert.equal(failed.rows[0].n,0);
+  const failedKey=await scoped(shopOwner,tx=>tx.query(
+    "SELECT count(*)::int AS n FROM idempotency_keys WHERE idem_key=$1",[idemKey]));
+  assert.equal(failedKey.rows[0].n,0);
+  console.log(JSON.stringify({kind:'AGENT06_G10_PG18',result:'PASS',
+    check:'real PostgreSQL rollback of staged writer events and idempotency'}));
+  refuseSettlement=false;
+  const concurrent=await Promise.all([invoke(),invoke()]);
+  assert.equal(concurrent.filter(x=>x.replayed===false).length,1);
+  assert.equal(concurrent.filter(x=>x.replayed===true).length,1);
+  assert.ok(concurrent.every(x=>x.remainingCollectionMinor==='700'));
+  const finalStages=await scoped(shopOwner,tx=>tx.query(
+    "SELECT count(*)::int AS n FROM audit_events WHERE action LIKE 'TEST_G10_%'"));
+  assert.equal(finalStages.rows[0].n,3);
+  const exactlyOne=await scoped(shopOwner,tx=>tx.query(
+    "SELECT count(*)::int AS n FROM audit_events WHERE action='EXCHANGE_ATOMIC_POSTED'"));
+  assert.equal(exactlyOne.rows[0].n,1);
+  console.log(JSON.stringify({kind:'AGENT06_G10_PG18',result:'PASS',
+    check:'two concurrent identical keys create one synthetic writer execution'}));
+  if(oldFlag===undefined)delete process.env.OZZYL_G10_EXCHANGE_ENABLED;
+  else process.env.OZZYL_G10_EXCHANGE_ENABLED=oldFlag;
+
   stage='FINANCIAL_ZERO';
   for(const table of ['invoices','invoice_payments','refund_records','stock_movements']){
     const r=await owner.query('SELECT count(*)::int AS rows FROM '+table);
