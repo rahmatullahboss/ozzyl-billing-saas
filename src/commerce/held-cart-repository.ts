@@ -63,8 +63,8 @@ async function roleInTx(tx:HeldCartTx,actor:ShopActor,write:boolean){
 }
 async function rowForActor(tx:HeldCartTx,actor:ShopActor,id:string,role:'OWNER'|'CASHIER',writeLock:boolean){
   const result=await tx.query<HeldCartRow>(
-    'SELECT shop_id,id,owner_user_id,revision,editor_json,created_at,updated_at,expires_at,clock_timestamp() AS db_now FROM commerce_held_carts WHERE shop_id=$1 AND id=$2'+(writeLock?' FOR UPDATE':''),
-    [actor.shopId,id]);
+    'SELECT shop_id,id,owner_user_id,revision,editor_json,created_at,updated_at,expires_at,clock_timestamp() AS db_now FROM commerce_held_carts WHERE shop_id=$1 AND id=$2 AND ($3=\'OWNER\' OR owner_user_id=$4)'+(writeLock?' FOR UPDATE':''),
+    [actor.shopId,id,role,actor.id]);
   const row=result.rows[0];
   // Cashier cannot enumerate another cashier's hidden cart ID.
   if(!row||(role==='CASHIER'&&row.owner_user_id!==actor.id))
