@@ -9,7 +9,7 @@ CREATE TABLE commerce_held_carts (
     CHECK (revision BETWEEN 1 AND 9007199254740991),
   editor_json JSONB NOT NULL
     CHECK (jsonb_typeof(editor_json) = 'object' AND
-           octet_length(editor_json::text) <= 16384),
+           octet_length(editor_json::text) <= 20000),
   created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
   expires_at TIMESTAMPTZ NOT NULL,
@@ -17,7 +17,7 @@ CREATE TABLE commerce_held_carts (
   FOREIGN KEY (shop_id,owner_user_id)
     REFERENCES memberships(shop_id,user_id),
   CHECK (expires_at > created_at AND
-         expires_at <= created_at + INTERVAL '7 days')
+         expires_at <= created_at + INTERVAL '7 days 1 minute')
 );
 CREATE INDEX commerce_held_carts_active_idx
   ON commerce_held_carts(shop_id,owner_user_id,expires_at,updated_at DESC);
