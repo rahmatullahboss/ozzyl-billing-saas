@@ -139,7 +139,7 @@ export function registerStorefrontRoutes(app:FastifyInstance,deps:{
       }));
       return {shop:{id:shop.id,slug:shop.slug,name:shop.name,phone:shop.receipt_phone??'',
         tagline:shop.storefront_tagline??'',logoDataUrl:shop.receipt_logo_data_url??null},
-        products,hasMore:rows.rowCount>24,page};
+        products,hasMore:(rows.rowCount??0)>24,page};
     },{isolation:'REPEATABLE READ',readOnly:true});
     return reply.header('cache-control','no-store').send(data);
   });
