@@ -16,11 +16,14 @@ const baseline=expected.names.map(filename=>({
 const candidate={filename:G11_COUPON_FILENAME,checksum:G11_COUPON_PINNED_SHA256};
 const prerelease={...expected,manifestCount:60,sourceCandidateRegistered:false};
 const check=rows=>auditCouponLedgerHistory(rows,prerelease);
-const installed=rows=>auditCouponLedgerHistory(rows,expected);
+const phase065={...expected,manifestCount:61,futureNames:[]};
+const installed=rows=>auditCouponLedgerHistory(rows,phase065);
+const fullyInstalled=rows=>auditCouponLedgerHistory(rows,expected);
 
 test('G11 exact 60 historical checksums and candidate source pin verified',()=>{
   assert.equal(expected.canonicalCount,60);
-  assert.equal(expected.manifestCount,61);
+  assert.equal(expected.manifestCount,62);
+  assert.deepEqual(expected.futureNames,['066_storefront_requests.sql']);
   assert.equal(expected.names.at(-1),'064_membership_row_lock_anchor.sql');
   assert.equal(expected.candidateSha256,G11_COUPON_PINNED_SHA256);
   assert.equal(expected.sourceCandidateRegistered,true);
@@ -39,6 +42,17 @@ test('installed 61 includes exact 065 checksum and registered manifest',()=>{
   assert.equal(result.canonicalHistoryLength,60);
   assert.equal(result.recordedEntries,61);
   assert.equal(result.productionGo,false);
+});
+test('future 066 must be installed and match its exact SQL checksum after 065',()=>{
+  const future=expected.futureNames[0];
+  const row={filename:future,checksum:expected.checksums.get(future)};
+  const pending=fullyInstalled([...baseline,candidate]);
+  assert.equal(pending.status,'G11_065_LEDGER_HOLD');
+  assert.ok(pending.errors.includes('SOURCE_MANIFEST_PENDING_ON_PRODUCTION'));
+  assert.equal(fullyInstalled([...baseline,candidate,row]).exactLedgerPass,true);
+  assert.ok(fullyInstalled([...baseline,candidate,{...row,checksum:'f'.repeat(64)}])
+    .errors.includes('FUTURE_MIGRATION_CHECKSUM_MISMATCH'));
+  assert.ok(fullyInstalled([...baseline,row]).errors.includes('FUTURE_MIGRATION_PREFIX_GAP'));
 });
 test('filenames alone cannot certify stale historical SQL hash',()=>{
   const rows=baseline.map((r,i)=>i===10?

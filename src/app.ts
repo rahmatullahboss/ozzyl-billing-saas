@@ -18,6 +18,7 @@ import { makeCsv } from './csv.js';
 import {reverseInvoiceStock,StockError,MAX_PIECES} from './stock.js';
 import {quantityToBaseUnits,type UnitCode} from '../shared/quantity-units.js';
 import {registerOrderDeliveryRoutes} from './order-delivery-routes.js';
+import {registerStorefrontRoutes} from './storefront-routes.js';
 import {recheckOrderActor} from './order-delivery-repository.js';
 import {reserveTrackedOrderStock,handoverTrackedOrderStock,releaseUnpaidUndeliveredOrderStock,applyReservationAwareImmediateSale,assertPhysicalStockAdjustmentAllowed} from './order-stock-engine.js';
 import {verifyGoogleIdToken,type GoogleIdentity} from './google-identity.js';
@@ -1498,6 +1499,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   });
   // Expense Management V1: owner-only, shop-scoped Fastify routes.
   registerOrderDeliveryRoutes(app,{requireShop,requireActive,stock:{reserveTrackedOrderStock,handoverTrackedOrderStock,releaseUnpaidUndeliveredOrderStock}});
+  registerStorefrontRoutes(app,{requireShop,requireActive,stock:{reserveTrackedOrderStock,handoverTrackedOrderStock,releaseUnpaidUndeliveredOrderStock}});
   registerExpenseRoutes(app,{requireShop,requireActive});
   // In a shop pilot the compiled React app and API share one HTTPS origin.
   if(config.production || process.env.SERVE_WEB==='true'){

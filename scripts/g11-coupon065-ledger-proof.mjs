@@ -14,8 +14,8 @@ const filePattern=/^[0-9]{3}_[a-z0-9_]+\.sql$/;
 const hexPattern=/^[a-f0-9]{64}$/;
 const sha=buffer=>createHash('sha256').update(buffer).digest('hex');
 
-/** Source can be unregistered (60 files) or future approved 61-file manifest.
- * Neither a false file name nor a historical namespace collision may pass.
+/** Source may append independently reserved migrations after 065.
+ * Keep the exact 60-file historical prefix and pinned 065 checksum immutable.
  */
 export async function expectedCouponLedger(sourceRoot){
   const manifest=await readFile(join(sourceRoot,'src/migration-manifest.ts'),'utf8');
@@ -23,15 +23,19 @@ export async function expectedCouponLedger(sourceRoot){
   assert.ok(literal,'Canonical source migration manifest unavailable');
   const body=literal[1].replace(/\/\*[\s\S]*?\*\//g,'').replace(/\/\/[^\r\n]*/g,'');
   const names=[...body.matchAll(/'([^']+)'/g)].map(m=>m[1]);
-  assert.ok(names.length===60||names.length===61,'Unexpected canonical history length');
+  assert.ok(names.length>=60&&names.length<=100,'Unexpected canonical history length');
   assert.equal(names[59],'064_membership_row_lock_anchor.sql',
     'Historical migration prefix changed');
   assert.equal(new Set(names).size,names.length,'Duplicate migration filename');
   assert.ok(names.every(x=>filePattern.test(x)),'Invalid migration filename');
   assert.equal(new Set(names.map(x=>x.slice(0,3))).size,names.length,
     'Number namespace conflict');
-  if(names.length===61)assert.equal(names[60],G11_COUPON_FILENAME,
+  if(names.length>=61)assert.equal(names[60],G11_COUPON_FILENAME,
     'Unexpected release number 065 owner');
+  const futureNames=names.slice(61);
+  for(const [i,name] of futureNames.entries())
+    assert.equal(Number(name.slice(0,3)),66+i,
+      'Future migration must be an ordered, forward-only suffix');
   assert.ok(!names.slice(0,60).includes(G11_COUPON_FILENAME),
     'Coupon candidate cannot precede 064');
   const candidateSql=await readFile(join(sourceRoot,'sql',G11_COUPON_FILENAME));
@@ -44,10 +48,14 @@ export async function expectedCouponLedger(sourceRoot){
     all.set(name,sha(sql));
   }
   all.set(G11_COUPON_FILENAME,candidateDigest);
+  for(const name of futureNames){
+    const sql=await readFile(join(sourceRoot,'sql',name));
+    all.set(name,sha(sql));
+  }
   return {canonicalCount:60,manifestCount:names.length,
-    names:names.slice(0,60),checksums:all,
+    names:names.slice(0,60),futureNames,checksums:all,
     candidateFilename:G11_COUPON_FILENAME,candidateSha256:candidateDigest,
-    sourceCandidateRegistered:names.length===61};
+    sourceCandidateRegistered:names.length>=61};
 }
 
 /** Compare every recorded filename and immutable SQL digest; never infer
@@ -56,7 +64,9 @@ export async function expectedCouponLedger(sourceRoot){
 export function auditCouponLedgerHistory(rows,expected){
   assert.ok(Array.isArray(rows)&&expected?.names?.length===60,
     'Missing independently sourced migration history');
+  const futureNames=Array.isArray(expected.futureNames)?expected.futureNames:[];
   const canonical=new Set(expected.names);
+  const future=new Set(futureNames);
   const seen=new Set();
   const errors=[];
   for(const item of rows){
@@ -67,24 +77,34 @@ export function auditCouponLedgerHistory(rows,expected){
     }
     if(seen.has(name))errors.push('DUPLICATE_LEDGER_ROW');
     seen.add(name);
-    if(!canonical.has(name)&&name!==G11_COUPON_FILENAME){
+    if(!canonical.has(name)&&name!==G11_COUPON_FILENAME&&!future.has(name)){
       errors.push('UNKNOWN_MIGRATION');continue;
     }
     const expectedHash=expected.checksums.get(name);
     if(expectedHash!==checksum)errors.push(name===G11_COUPON_FILENAME?
-      'COUPON_065_CHECKSUM_MISMATCH':'HISTORICAL_CHECKSUM_MISMATCH');
+      'COUPON_065_CHECKSUM_MISMATCH':future.has(name)?
+        'FUTURE_MIGRATION_CHECKSUM_MISMATCH':'HISTORICAL_CHECKSUM_MISMATCH');
   }
   const recordedCanonical=expected.names.filter(name=>seen.has(name));
   if(recordedCanonical.length!==60)errors.push('CANONICAL_PREFIX_INCOMPLETE');
   if(rows.length!==seen.size)errors.push('LEDGER_NOT_UNIQUE');
-  if(rows.length!==60&&rows.length!==61)errors.push('UNEXPECTED_LEDGER_LENGTH');
+  if(rows.length<60||rows.length>expected.manifestCount)
+    errors.push('UNEXPECTED_LEDGER_LENGTH');
   if(seen.has(G11_COUPON_FILENAME)&&recordedCanonical.length!==60)
     errors.push('COUPON_WITH_MISSING_PREVIOUS_MIGRATION');
   const installed=seen.has(G11_COUPON_FILENAME);
-  if(installed&&expected.manifestCount!==61)
+  let missingEarlier=!installed;
+  for(const name of futureNames){
+    if(seen.has(name)){
+      if(missingEarlier)errors.push('FUTURE_MIGRATION_PREFIX_GAP');
+    }else missingEarlier=true;
+  }
+  if(installed&&!expected.sourceCandidateRegistered)
     errors.push('CANDIDATE_INSTALLED_BUT_NOT_REGISTERED_IN_SOURCE_MANIFEST');
-  if(!installed&&expected.manifestCount===61)
+  if(!installed&&expected.sourceCandidateRegistered)
     errors.push('MANIFEST_065_PENDING_ON_PRODUCTION');
+  if(installed&&rows.length<expected.manifestCount)
+    errors.push('SOURCE_MANIFEST_PENDING_ON_PRODUCTION');
   const uniqueErrors=[...new Set(errors)];
   return {
     status:uniqueErrors.length===0?

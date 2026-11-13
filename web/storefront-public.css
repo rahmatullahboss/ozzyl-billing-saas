@@ -1,0 +1,120 @@
+/* Original Ozzyl storefront styling. Visual references only from Scalius;
+   no AGPL source or assets are transplanted. Scoped to public /store/* only. */
+.oz-store{--ink:#142b3f;--muted:#6b7f91;--edge:#e5ebef;--teal:#087c72;--bg:#f8fafb;background:var(--bg);min-height:100vh;color:var(--ink);font-family:system-ui,-apple-system,"Noto Sans Bengali",sans-serif}
+.oz-store *{box-sizing:border-box}
+.oz-store button,.oz-store input,.oz-store textarea{font:inherit}
+.oz-store a{text-decoration:none}
+.oz-store button{cursor:pointer}
+.oz-store button:disabled{opacity:.48;cursor:not-allowed}
+.oz-store-width{max-width:1260px;margin-inline:auto;padding-inline:20px}
+.oz-store-topbar{height:30px;background:#093749;color:#e6f7f2;display:flex;align-items:center;justify-content:space-around;font-size:11px;font-weight:650;letter-spacing:.02em}
+.oz-store-topbar span{display:flex;gap:7px;align-items:center}
+.oz-store-head{background:white;box-shadow:0 1px 0 #eff2f4;position:sticky;top:0;z-index:15}
+.oz-store-head-inner{max-width:1260px;margin:auto;padding:12px 20px;display:flex;gap:28px;align-items:center}
+.oz-store-brand{display:flex;align-items:center;gap:10px;color:var(--ink);min-width:190px}
+.oz-store-brandmark{width:43px;height:43px;border-radius:13px;background:#e7f5f2;color:#087c72;display:grid;place-items:center;overflow:hidden}
+.oz-store-brandmark img{width:100%;height:100%;object-fit:contain}
+.oz-store-brand strong,.oz-store-brand small{display:block}
+.oz-store-brand strong{font-size:17px;white-space:nowrap;max-width:220px;overflow:hidden;text-overflow:ellipsis;line-height:1.25}
+.oz-store-brand small{color:var(--muted);font-size:10px;margin-top:3px}
+.oz-store-search{flex:1;border:1px solid #dce6e5;border-radius:10px;display:flex;align-items:center;gap:10px;padding-left:14px;color:#6d838e;background:#f8fbfb;max-width:710px}
+.oz-store-search input{border:0;background:transparent;min-width:0;width:100%;outline:0;padding:12px 0;color:var(--ink);font-size:14px}
+.oz-store-search button{align-self:stretch;background:var(--teal);color:#fff;border:0;border-radius:0 9px 9px 0;padding:0 22px;font-weight:750}
+.oz-store-cart-launch{display:flex;align-items:center;gap:9px;background:white;border:0;font-size:14px;font-weight:750;position:relative;white-space:nowrap}
+.oz-store-cart-launch b{background:#f25c52;border-radius:50px;min-width:20px;padding:1px 5px;text-align:center;font-size:11px;color:white;position:absolute;top:-11px;left:14px}
+.oz-store-nav{background:white;border-top:1px solid #f3f5f6;border-bottom:1px solid var(--edge)}
+.oz-store-nav .oz-store-width{display:flex;align-items:center;gap:28px;min-height:40px;font-size:13px;font-weight:650}
+.oz-store-nav a{color:#344c5d}
+.oz-store-nav span{margin-left:auto;color:#8498a2;font-weight:500;font-size:12px}
+.oz-store-hero{margin-top:23px;margin-bottom:30px;display:grid;grid-template-columns:1.65fr 1fr;min-height:286px;padding-inline:20px}
+.oz-store-hero-copy{background:linear-gradient(110deg,#063f50 0%,#086f70 72%,#0a8e7e 100%);border-radius:18px 0 0 18px;padding:37px 52px;color:white;position:relative;overflow:hidden}
+.oz-store-overline{display:inline-block;letter-spacing:.04em;color:#b6f1d9;border:1px solid #b7e9d171;border-radius:40px;font-size:11px;padding:7px 12px;font-weight:800}
+.oz-store-hero h1{font-weight:850;letter-spacing:-.04em;line-height:1.22;font-size:clamp(30px,3.4vw,45px);max-width:550px;margin:17px 0 13px}
+.oz-store-hero h1 em{font-style:normal;color:#b4f3d7}
+.oz-store-hero p{font-size:14px;line-height:1.75;color:#e4fbf3;max-width:470px;margin-bottom:20px}
+.oz-store-hero-cta{display:inline-flex;align-items:center;gap:10px;background:white;color:#086c64;padding:12px 22px;border-radius:10px;font-size:14px;font-weight:800}
+.oz-store-hero-art{background:radial-gradient(circle at 20% 30%,#cee9d0,transparent 55%),linear-gradient(135deg,#d5efdf,#d6e6f2);border-radius:0 18px 18px 0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;color:#0d776f;overflow:hidden}
+.oz-store-hero-disc{width:170px;height:170px;border-radius:50%;background:#ffffff9c;box-shadow:0 18px 65px #124f6e18,0 0 0 18px #ffffff37;display:grid;place-items:center;transform:rotate(-9deg)}
+.oz-store-hero-art span{text-transform:uppercase;letter-spacing:.26em;font-size:12px;font-weight:900;color:#377f77}
+.oz-store-discovery{display:grid;grid-template-columns:210px minmax(0,1fr);gap:24px;align-items:start}
+.oz-store-sidebar{position:sticky;top:112px;background:white;border:1px solid var(--edge);border-radius:14px;padding:17px;box-shadow:0 5px 25px #213d5708}
+.oz-store-sidebar h3{font-size:16px;margin:0 0 12px;padding-bottom:14px;border-bottom:1px solid var(--edge)}
+.oz-store-sidebar>button{width:100%;padding:10px;border-radius:8px;background:none;border:0;display:flex;justify-content:space-between;text-align:left;color:#506273;font-size:13px}
+.oz-store-sidebar>button.is-selected,.oz-store-sidebar>button:hover{background:#eaf5f2;color:#096d66;font-weight:800}
+.oz-store-aside-help{margin-top:24px;background:#f2f8f6;border-radius:12px;padding:15px;display:flex;flex-direction:column;align-items:start;gap:8px;color:#21685f}
+.oz-store-aside-help strong{font-size:13px}
+.oz-store-aside-help span{font-size:12px;line-height:1.65;color:#608178}
+.oz-store-section-title{display:flex;align-items:end;justify-content:space-between;gap:10px;margin-bottom:18px}
+.oz-store-section-title h2{font-size:24px;letter-spacing:-.025em;margin:2px 0 0}
+.oz-store-section-title>span{font-size:12px;color:#778995;white-space:nowrap}
+.oz-store-eyebrow{font-size:11px;color:var(--teal);font-weight:800;text-transform:uppercase;letter-spacing:.12em}
+.oz-store-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+.oz-store-product{border:1px solid var(--edge);border-radius:13px;overflow:hidden;background:white;display:flex;flex-direction:column;min-width:0;transition:transform .2s,box-shadow .2s}
+.oz-store-product:hover{transform:translateY(-2px);box-shadow:0 14px 34px #173d5712}
+.oz-store-picture{height:195px;display:grid;place-items:center;background:linear-gradient(150deg,#edf3f6,#f8faf8);position:relative;overflow:hidden}
+.oz-store-picture img{height:100%;width:100%;object-fit:contain;mix-blend-mode:multiply;padding:14px}
+.oz-store-picture>span:not(.oz-store-out){font-size:76px;opacity:.7}
+.oz-store-out{position:absolute;top:9px;left:9px;background:#fce5e0;color:#b13c27;font-size:10px;font-weight:850;padding:5px 8px;border-radius:5px}
+.oz-store-product-info{padding:13px;display:flex;flex-direction:column;flex:1;gap:6px}
+.oz-store-product-info small{font-size:11px;color:#8195a4}
+.oz-store-product-info h3{font-size:14px;line-height:1.55;font-weight:750;margin:0;min-height:42px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.oz-store-price{font-size:18px;font-weight:900;color:#0a7169;margin:3px 0}
+.oz-store-low{font-size:11px;color:#b2672a}
+.oz-store-add{width:100%;border:1px solid #b9ded4;background:#eaf7f3;color:#086d65;padding:9px 5px;border-radius:8px;font-weight:800;font-size:12px;display:flex;align-items:center;justify-content:center;gap:7px;margin-top:auto}
+.oz-store-add:hover{background:#d6f0e7}
+.oz-store-qty{border:1px solid #b4ded4;border-radius:9px;display:flex;align-items:center;justify-content:space-between;height:37px;overflow:hidden;color:#096b63;margin-top:auto}
+.oz-store-qty button{background:#e6f4ef;border:0;display:grid;place-items:center;height:100%;width:39px;color:#096b63}
+.oz-store-qty span{font-size:14px;font-weight:900}
+.oz-store-pagination{display:flex;align-items:center;justify-content:center;gap:22px;padding:30px 0 42px}
+.oz-store-pagination button{display:flex;align-items:center;gap:7px;border:1px solid #dbe8e5;background:white;padding:10px 12px;border-radius:8px;color:#086d65;font-weight:750;font-size:12px}
+.oz-store-pagination span{font-size:12px;color:#738c96}
+.oz-store-error{padding:13px;border:1px solid #f3c9c0;background:#fff2ef;color:#a83d35;border-radius:9px;font-size:13px;margin:10px 0}
+.oz-store-empty{padding:60px 12px;text-align:center;color:#96a5b2;display:flex;flex-direction:column;gap:10px;align-items:center}
+.oz-store-empty h3{margin:0;color:#496170}
+.oz-store-empty p{margin:0}
+.oz-store-skeleton{height:350px;border-radius:13px;background:linear-gradient(110deg,#edf2f3,#f7fafb,#edf2f3);background-size:250% 100%;animation:oz-skeleton 1.8s infinite}
+@keyframes oz-skeleton{to{background-position-x:-250%}}
+.oz-store-footer{background:#092d3c;color:#d6e7e7;margin-top:35px;padding:42px 0}
+.oz-store-footer .oz-store-width{display:flex;flex-direction:column;gap:11px}
+.oz-store-footer strong{font-size:21px;color:white}
+.oz-store-footer span,.oz-store-footer p{font-size:13px;color:#a3c0c7}
+.oz-store-footer a{display:inline-flex;align-items:center;gap:7px;color:#b6e9d5;font-weight:750}
+.oz-store-footer p{max-width:580px;line-height:1.7}
+.oz-store-success{margin-top:18px;background:#e9f8ed;border:1px solid #bfe4ca;border-radius:10px;padding-top:14px;padding-bottom:14px;display:flex;gap:12px;color:#176845;align-items:start}
+.oz-store-success strong{font-size:16px}
+.oz-store-success p{font-size:12px;line-height:1.65;margin:6px 0}
+.oz-store-success button{border:0;background:none;margin-left:auto;color:#176845}
+.oz-store-sticky{display:none}
+.oz-store-overlay{position:fixed;inset:0;z-index:1000;background:#071c2a9c;display:flex;justify-content:flex-end;align-items:stretch}
+.oz-store-drawer,.oz-store-checkout{background:white;color:var(--ink);width:min(100%,440px);display:flex;flex-direction:column;box-shadow:-12px 0 45px #071c2a28}
+.oz-store-drawer>header,.oz-store-checkout>header{padding:22px 24px;border-bottom:1px solid var(--edge);display:flex;justify-content:space-between;align-items:center}
+.oz-store-drawer header h2,.oz-store-checkout header h2{font-size:22px;margin:4px 0 0}
+.oz-store-drawer header small,.oz-store-checkout header small{font-size:11px;text-transform:uppercase;color:#118477;letter-spacing:.1em;font-weight:800}
+.oz-store-drawer header button,.oz-store-checkout header button{border:0;background:#eff5f4;width:36px;height:36px;border-radius:50%;display:grid;place-items:center}
+.oz-store-basket{padding:20px 24px;flex:1;overflow:auto}
+.oz-store-basket-row{display:grid;grid-template-columns:74px 1fr;gap:13px;padding:13px 0;border-bottom:1px solid var(--edge)}
+.oz-store-basket-img{height:74px;width:74px;background:#f1f7f6;border-radius:9px;display:grid;place-items:center;overflow:hidden}
+.oz-store-basket-img img{height:100%;width:100%;object-fit:contain}
+.oz-store-basket-row strong,.oz-store-basket-row small{display:block}
+.oz-store-basket-row strong{font-size:13px;line-height:1.5;margin-bottom:4px}
+.oz-store-basket-row small{font-size:13px;color:#08796f;font-weight:800}
+.oz-store-basket-row .oz-store-qty{max-width:135px;height:31px;margin-top:10px}
+.oz-store-basket-row .oz-store-qty button{width:33px}
+.oz-store-drawer footer{border-top:1px solid var(--edge);padding:20px 24px}
+.oz-store-drawer footer>div,.oz-store-order-total{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;font-size:14px}
+.oz-store-drawer footer strong,.oz-store-order-total strong{font-size:23px;color:#086c64}
+.oz-store-primary{background:#08786e;color:white;border:0;border-radius:10px;min-height:48px;font-size:14px;font-weight:850;display:flex;align-items:center;justify-content:center;gap:10px;width:100%}
+.oz-store-primary:hover{background:#075e58}
+.oz-store-drawer footer p,.oz-store-checkout-note{font-size:11px;line-height:1.65;color:#7b8e9b;margin:10px 0 0;text-align:center}
+.oz-store-checkout{width:min(100%,480px)}
+.oz-store-checkout form{padding:25px;overflow:auto}
+.oz-store-checkout label{display:flex;flex-direction:column;gap:8px;font-size:13px;color:#3a5460;font-weight:750;margin-bottom:16px}
+.oz-store-checkout label svg{display:none}
+.oz-store-checkout input,.oz-store-checkout textarea{border:1px solid #dce7e7;border-radius:9px;padding:11px 12px;width:100%;outline:none;font-size:14px;color:var(--ink);background:white;resize:vertical}
+.oz-store-checkout input:focus,.oz-store-checkout textarea:focus{border-color:#098476;box-shadow:0 0 0 3px #09847619}
+.oz-store-order-total{padding:15px;border-radius:9px;background:#f0f9f5}
+.oz-store-spin{animation:oz-spin 1.4s linear infinite}
+@keyframes oz-spin{to{transform:rotate(360deg)}}
+@media(max-width:980px){.oz-store-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.oz-store-hero-copy{padding:28px 34px}.oz-store-discovery{grid-template-columns:175px minmax(0,1fr);gap:14px}.oz-store-sidebar{padding:11px}.oz-store-picture{height:175px}}
+@media(max-width:700px){.oz-store-topbar{font-size:10px}.oz-store-width{padding-inline:12px}.oz-store-head-inner{padding:10px 12px;gap:10px;flex-wrap:wrap}.oz-store-brand{min-width:0;flex:1}.oz-store-brand strong{max-width:225px;font-size:16px}.oz-store-search{order:3;flex:0 0 100%;max-width:none}.oz-store-search input{font-size:13px;padding:9px 0}.oz-store-search button{padding:0 15px}.oz-store-cart-launch span{display:none}.oz-store-nav{display:none}.oz-store-hero{grid-template-columns:1fr;padding:0 12px;margin-top:13px;margin-bottom:21px;min-height:0}.oz-store-hero-copy{border-radius:14px;padding:24px}.oz-store-hero h1{font-size:28px;letter-spacing:0;margin:14px 0 10px}.oz-store-hero p{font-size:12px}.oz-store-hero-art{display:none}.oz-store-discovery{display:block}.oz-store-sidebar{position:static;padding:0;background:none;box-shadow:none;border:0;display:flex;gap:7px;overflow-x:auto;margin-bottom:20px;scrollbar-width:none}.oz-store-sidebar h3,.oz-store-aside-help{display:none}.oz-store-sidebar>button{width:auto;flex:0 0 auto;border-radius:30px;background:white;padding:9px 12px;font-size:12px;border:1px solid #e2eae9;gap:10px}.oz-store-sidebar>button svg{display:none}.oz-store-section-title h2{font-size:19px}.oz-store-section-title>span{font-size:10px}.oz-store-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.oz-store-picture{height:155px}.oz-store-product-info{padding:10px}.oz-store-product-info h3{font-size:13px;min-height:38px}.oz-store-price{font-size:16px}.oz-store-sticky{display:block;position:fixed;bottom:0;left:0;right:0;background:white;padding:9px 12px calc(9px + env(safe-area-inset-bottom));border-top:1px solid var(--edge);z-index:25}.oz-store-sticky button{background:#08786e;border:0;border-radius:9px;color:white;width:100%;padding:13px 12px;display:flex;align-items:center;gap:9px;font-size:13px;font-weight:800}.oz-store-sticky button span{margin-left:auto;display:flex;align-items:center;gap:6px;font-size:11px}.oz-store-footer{padding-bottom:90px}.oz-store-drawer,.oz-store-checkout{width:100%}.oz-store-drawer>header,.oz-store-checkout>header{padding:17px}.oz-store-basket{padding:12px 17px}.oz-store-checkout form{padding:18px}}
+@media(prefers-reduced-motion:reduce){.oz-store-product,.oz-store-skeleton,.oz-store-spin{transition:none;animation:none}}

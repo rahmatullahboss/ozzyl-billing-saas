@@ -50,6 +50,7 @@ const messages = {
   'nav.purchases': {bn:'সরবরাহকারী ও ক্রয়', en:'Suppliers & purchases'},
   'nav.staff': {bn:'কর্মচারী', en:'Staff'},
   'nav.catalog': {bn:'পণ্য তালিকা', en:'Products'},
+  'nav.onlineStore': {bn:'অনলাইন স্টোর', en:'Online store'},
   'nav.stock': {bn:'স্টক সতর্কতা', en:'Stock alerts'},
   'nav.audit': {bn:'অডিট ইতিহাস', en:'Audit history'},
   'nav.branding': {bn:'দোকান ও বিল ডিজাইন', en:'Shop & invoice design'},

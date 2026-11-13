@@ -53,7 +53,9 @@ export const MIGRATION_FILES=[
   '063_consent_authenticated_writer.sql',
   '064_membership_row_lock_anchor.sql',
   // G11 Coupon financial evidence; forward-only release candidate, activation OFF by default.
-  '065_g11_coupon_financial_ledger.sql'
+  '065_g11_coupon_financial_ledger.sql',
+  // Optional storefront COD request ledger, OFF until owner enables per shop.
+  '066_storefront_requests.sql'
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.
