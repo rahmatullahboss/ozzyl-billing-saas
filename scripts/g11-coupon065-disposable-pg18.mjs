@@ -2,12 +2,15 @@
  * G11-Coupon065 independent disposable PostgreSQL 18 acceptance.
  * Run ONLY from an exact GitHub task SHA with G11_COUPON065_LOCAL_ONLY=YES.
  * Uses a fresh Docker container/loopback port and synthetic shops/customers.
- * Candidate 065 is intentionally NOT in the current production manifest.
+ * Supports the 60-file historical source or the 61-file reviewed release candidate;
+ * never touches production.
  */
 import assert from 'node:assert/strict';
 import {randomBytes,randomUUID,createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {readFile} from 'node:fs/promises';
+import {fileURLToPath} from 'node:url';
+import {expectedCouponLedger} from './g11-coupon065-ledger-proof.mjs';
 import pg from 'pg';
 
 assert.equal(process.env.G11_COUPON065_LOCAL_ONLY,'YES');
@@ -24,6 +27,8 @@ function required(bin,args,env=process.env){
   return r.stdout.trim();
 }
 assert.equal(required('git',['rev-parse','HEAD']),process.env.G11_COUPON065_EXPECTED_SHA);
+const sourceProof=await expectedCouponLedger(fileURLToPath(new URL('..',import.meta.url)));
+const registered=sourceProof.sourceCandidateRegistered;
 const id=randomBytes(6).toString('hex'),container='ozzyl-g11-coupon065-'+id;
 const ownerPass=randomBytes(20).toString('hex'),appPass=randomBytes(20).toString('hex');
 const writerPass=randomBytes(20).toString('hex'),writerRole='ozzyl_coupon_qa_'+id;
@@ -65,21 +70,25 @@ try{
   }
   assert.ok(owner,'local PG18 unavailable');
   assert.ok(Number((await owner.query('SHOW server_version_num')).rows[0].server_version_num)>=180000);
-  stage='MIGRATE_CURRENT_60';
+  stage='MIGRATE_CANONICAL_SOURCE';
   const extract=r=>r.stdout.split('\n').map(x=>{try{return JSON.parse(x);}catch{return null;}})
     .find(x=>x?.status==='MIGRATION_PASS');
   const first=exec(process.execPath,['--import','tsx','src/migrate.ts'],env);
-  assert.equal(first.code,0,'current 60 migration apply');
-  assert.equal(extract(first)?.ledgerEntries,60);
+  assert.equal(first.code,0,'current canonical migration apply');
+  assert.equal(extract(first)?.ledgerEntries,sourceProof.manifestCount);
   const replay=exec(process.execPath,['--import','tsx','src/migrate.ts'],env);
-  assert.equal(replay.code,0,'current 60 migration replay');
+  assert.equal(replay.code,0,'current canonical migration replay');
   assert.equal(extract(replay)?.applied,0);
-  assert.equal(extract(replay)?.skipped,60);
+  assert.equal(extract(replay)?.skipped,sourceProof.manifestCount);
   stage='APPLY_CANDIDATE_065';
   const sql=await readFile(new URL('../sql/065_g11_coupon_financial_ledger.sql',import.meta.url),'utf8');
-  await owner.query('BEGIN');
-  try{await owner.query(sql);await owner.query('COMMIT');}
-  catch(e){await owner.query('ROLLBACK');throw e;}
+  // In the reviewed 61-file source, the actual canonical migrator already
+  // installed pinned 065. Historical 60-source QA still applies it here.
+  if(!registered){
+    await owner.query('BEGIN');
+    try{await owner.query(sql);await owner.query('COMMIT');}
+    catch(e){await owner.query('ROLLBACK');throw e;}
+  }
   const permissions=await owner.query(`SELECT
     (SELECT count(*) FROM pg_class c WHERE c.relname LIKE 'g11_coupon_%' AND
        c.relkind='r' AND c.relrowsecurity AND c.relforcerowsecurity)::int AS forced,
@@ -387,7 +396,7 @@ try{
     await restoredDb.connect();
     const baseline=await restoredDb.query(
       'SELECT COUNT(*)::int AS n FROM schema_migrations');
-    assert.equal(baseline.rows[0].n,60);
+    assert.equal(baseline.rows[0].n,sourceProof.manifestCount);
     const restoredCounts=await restoredDb.query(`SELECT
       (SELECT COUNT(*)::int FROM g11_coupon_offers) AS offers,
       (SELECT COUNT(*)::int FROM g11_coupon_redemptions) AS claims,
@@ -409,6 +418,11 @@ try{
   }finally{await restoredDb.end().catch(()=>undefined);}
 
   stage='FASTIFY_HTTP_COUPON_BILL_REFUND_VOID';
+  // Exercise production HTTP topology: only the setup migrator ever needs
+  // DATABASE_OWNER_URL. A running Fastify application must NOT receive it.
+  delete process.env.DATABASE_OWNER_URL;
+  assert.equal(process.env.DATABASE_OWNER_URL,undefined);
+  report.ownerDbCredentialAbsentFromHttpRuntime=true;
   // Earlier synthetic repository tests hand-insert invoice numbers 1..7.
   // Align the QA-only canonical sequence before exercising the REAL route.
   await owner.query(`INSERT INTO invoice_sequences(shop_id,last_number)
@@ -724,6 +738,113 @@ try{
   assert.equal(ordinaryTrackedRefund.statusCode,201,
     'ordinary tracked refund: '+ordinaryTrackedRefund.body.slice(0,450));
   assert.equal(ordinaryTrackedRefund.json().status,'REFUNDED');
+  stage='SUB_POISHA_COUPON_PARTIAL_RETURN_ZERO_CREDIT';
+  // A 1-poisha coupon on a 9,000-poisha net tracked invoice cannot allocate
+  // any coupon credit to a 1-poisha first return (integer-floor rounding).
+  // The first canonical return MUST commit with zero coupon reversal rows;
+  // the terminal return must credit exactly 1 and restore usage once.
+  const pennyRule={...rule,code:'G11PENNYQA',discountValue:'1',
+    campaignUseLimit:'1',customerUseLimit:'1'};
+  const pennyDraft=await scoped(writer,tx=>
+    repository.issueG11CouponOfferTx(tx,actor,pennyRule));
+  await scoped(writer,tx=>
+    repository.activateG11CouponOfferTx(tx,actor,pennyDraft.id));
+  const pennyInvoice=(await owner.query(`INSERT INTO invoices
+    (shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,customer_id,
+     customer_name,customer_phone,discount_minor,discount_mode,
+     discount_rate_bps,tracked_order,handover_method,delivery_stage)
+    VALUES($1,9001,$2,9000,9000,$3,'Coupon Buyer','+8801712345678',
+      1,'FIXED',0,TRUE,'PICKUP_LATER','PENDING')
+    RETURNING id`,[shop,user,customer])).rows[0].id;
+  await owner.query(`INSERT INTO invoice_lines
+    (shop_id,invoice_id,line_no,description,quantity,unit_price_minor,total_minor)
+    VALUES($1,$2,1,'One-poisha coupon rounding fixture',1,9001,9001)`,
+    [shop,pennyInvoice]);
+  const pennyReceipt=await scoped(writer,tx=>
+    repository.recordG11CouponRedemptionTx(tx,actor,{
+      shopId:shop,customerId:customer,code:pennyRule.code,
+      idempotencyKey:'g11_penny_coupon_claim_001'
+    },pennyDraft.id,pennyInvoice,'1'));
+  const {g11CompensateCouponTrackedReturnTx}=await import(
+    '../src/g11-coupon-aware-financial-tx.js');
+  const pennyReturn=async(credit,terminal)=>scoped(writer,async tx=>{
+    const item=await tx.query(`INSERT INTO invoice_order_partial_returns
+      (shop_id,invoice_id,actor_user_id,credit_minor,refund_minor,reason)
+      VALUES($1,$2,$3,$4,$4,'Synthetic sub-poisha coupon allocation')
+      RETURNING id`,[shop,pennyInvoice,user,credit]);
+    const refund=await tx.query(`INSERT INTO refund_records
+      (shop_id,invoice_id,actor_user_id,original_cashier_user_id,
+       partial_return_id,amount_minor,method,reason)
+      VALUES($1,$2,$3,$3,$4,$5,'CASH','Synthetic sub-poisha return')
+      RETURNING id`,[shop,pennyInvoice,user,item.rows[0].id,credit]);
+    if(terminal)await tx.query(
+      "UPDATE invoices SET status='REFUNDED' WHERE shop_id=$1 AND id=$2",
+      [shop,pennyInvoice]);
+    return g11CompensateCouponTrackedReturnTx(tx,{
+      id:user,shopId:shop,role:'OWNER'
+    },pennyInvoice,{
+      scope:'PARTIAL_ITEMS',returnId:item.rows[0].id,refundId:refund.rows[0].id,
+      status:terminal?'REFUNDED':'POSTED'
+    });
+  });
+  const tiny=await pennyReturn(1,false);
+  assert.equal(tiny.hasCoupon,true);
+  assert.equal(tiny.creditedMinor,'0');
+  const beforeLast=(await owner.query(`SELECT COUNT(*)::int AS n
+    FROM g11_coupon_reversals WHERE shop_id=$1 AND redemption_id=$2`,
+    [shop,pennyReceipt])).rows[0].n;
+  assert.equal(beforeLast,0,'rounded zero must not write a forged reversal');
+  const last=await pennyReturn(8999,true);
+  assert.equal(last.creditedMinor,'1');
+  const afterLast=await owner.query(`SELECT COUNT(*)::int AS entries,
+    COALESCE(SUM(credited_minor),0)::text AS total
+    FROM g11_coupon_reversals WHERE shop_id=$1 AND redemption_id=$2`,
+    [shop,pennyReceipt]);
+  assert.equal(afterLast.rows[0].entries,1);
+  assert.equal(afterLast.rows[0].total,'1');
+  report.zeroPoishaPartialCouponReversalPass=true;
+  report.terminalPennyCouponRestorePass=true;
+
+  stage='DEDICATED_COUPON_LOGIN_EXACT_ROLE_REVOCATION';
+  // This is an isolated PG18-only break-glass attack simulation.
+  // A login inheriting any third role, or allowed SET ROLE, must fail BEFORE
+  // reading/writing coupon evidence. A correct two-role login must recover.
+  process.env.G11_COUPON_POSTING_ENABLED='true';
+  process.env.G11_COUPON_MANAGEMENT_ENABLED='true';
+  const goodRoleList=await request('GET',couponsUrl);
+  assert.equal(goodRoleList.statusCode,200,'expected genuine coupon login accepted');
+  await owner.query('GRANT ozzyl_auth_control_writer TO '+writerRole+
+    ' WITH INHERIT TRUE, SET FALSE');
+  const extraRoleDenied=await request('GET',couponsUrl);
+  assert.equal(extraRoleDenied.statusCode,503,
+    'extra inherited privileged DB group must block coupon reader');
+  assert.equal(extraRoleDenied.json().code,'G11_COUPON_CHECKOUT_WRITER_NOT_READY');
+  await owner.query('REVOKE ozzyl_auth_control_writer FROM '+writerRole);
+  const roleRestored=await request('GET',couponsUrl);
+  assert.equal(roleRestored.statusCode,200,
+    'genuine exact-role credential must recover after revocation');
+  await owner.query('GRANT ozzyl_coupon_writer TO '+writerRole+
+    ' WITH INHERIT TRUE, SET TRUE');
+  const setRoleDenied=await request('GET',couponsUrl);
+  assert.equal(setRoleDenied.statusCode,503,
+    'SET ROLE=true must block coupon access');
+  await owner.query('GRANT ozzyl_coupon_writer TO '+writerRole+
+    ' WITH INHERIT TRUE, SET FALSE');
+  const noSetRoleRecovered=await request('GET',couponsUrl);
+  assert.equal(noSetRoleRecovered.statusCode,200);
+  await owner.query('GRANT ozzyl_app TO '+writerRole+
+    ' WITH INHERIT TRUE, SET FALSE, ADMIN TRUE');
+  const roleAdminDenied=await request('GET',couponsUrl);
+  assert.equal(roleAdminDenied.statusCode,503,'role ADMIN=true must be denied');
+  await owner.query('GRANT ozzyl_app TO '+writerRole+
+    ' WITH INHERIT TRUE, SET FALSE, ADMIN FALSE');
+  assert.equal((await request('GET',couponsUrl)).statusCode,200);
+  report.dedicatedTwoGroupStrictAclAndRecoveryPass=true;
+  report.couponRoleMisconfigurationReturns503=true;
+  // Preserve the existing global feature OFF contract at script completion.
+  process.env.G11_COUPON_POSTING_ENABLED='false';
+  process.env.G11_COUPON_MANAGEMENT_ENABLED='false';
+
   report.httpOrdinaryTrackedReturnUnchanged=true;
   report.httpLedgerFlagMisconfigurationPartialDenied=true;
 
@@ -734,7 +855,8 @@ try{
   report.httpDisabledCouponRejected=true;
   report.httpOrdinaryCheckoutRefundUnchanged=true;
   report.status='G11_COUPON065_PG18_PASS';
-  Object.assign(report,{canonicalApplied:60,canonicalReplay:60,
+  Object.assign(report,{canonicalApplied:sourceProof.manifestCount,canonicalReplay:sourceProof.manifestCount,
+    sourceCandidateRegistered:registered,
     candidateAppliedToDisposableDb:true,forcedRlsTables:3,
     appForgeDenied:true,writerOnly:true,crossShopDenied:true,
     appendOnlyReceipts:true,concurrentOneUseSerialized:true,
