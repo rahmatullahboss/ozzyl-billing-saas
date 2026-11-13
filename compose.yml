@@ -53,6 +53,12 @@ services:
       AUTH_SESSION_DATABASE_URL: ${BILLING_AUTH_SESSION_DATABASE_URL:?Missing session writer credential}
       AUTH_CONTROL_DATABASE_URL: ${BILLING_AUTH_CONTROL_DATABASE_URL:?Missing identity control credential}
       CONSENT_WRITER_DATABASE_URL: ${BILLING_CONSENT_WRITER_DATABASE_URL:?Missing consent writer credential}
+      # Coupon 065 is a separately gated, ownerless financial writer. Default
+      # all Coupon capabilities OFF; ordinary checkout never depends on it.
+      G11_COUPON_CHECKOUT_DATABASE_URL: ${BILLING_G11_COUPON_CHECKOUT_DATABASE_URL:-}
+      G11_COUPON_LEDGER_PRESENT: ${BILLING_G11_COUPON_LEDGER_PRESENT:-false}
+      G11_COUPON_MANAGEMENT_ENABLED: ${BILLING_G11_COUPON_MANAGEMENT_ENABLED:-false}
+      G11_COUPON_POSTING_ENABLED: ${BILLING_G11_COUPON_POSTING_ENABLED:-false}
       APP_ORIGIN: ${BILLING_PUBLIC_ORIGIN:?Missing public HTTPS origin}
       EMAIL_PROVIDER: resend
       RESEND_API_KEY: ${RESEND_API_KEY:?Missing server-side Resend key}
