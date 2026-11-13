@@ -69,3 +69,7 @@
 .oz-admin-online-pages span{font-size:12px;color:#758b95}
 .oz-admin-online-pages button:disabled{opacity:.45;cursor:not-allowed}
 @media(max-width:520px){.oz-admin-online-find{width:100%}.oz-admin-online-find input{flex:1;min-width:0;width:auto}}
+
+.oz-admin-online-delivery-date{display:flex;align-items:center;gap:12px;justify-content:space-between;font-weight:750;font-size:12px;margin:8px 0 14px;color:#436b73}
+.oz-admin-online-delivery-date input{border:1px solid #c4ded8;border-radius:7px;padding:7px 9px;color:#08766b;font-size:13px;max-width:170px}
+@media(max-width:520px){.oz-admin-online-delivery-date{flex-direction:column;align-items:start}}
