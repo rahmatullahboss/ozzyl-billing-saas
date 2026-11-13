@@ -19,7 +19,7 @@ const sameTarget=(a:URL,b:URL)=>
 export function isIsolatedAuthControlWriter(
   appUrl:string,ownerUrl:string,controlUrl:string,
   sessionUrl?:string|null,dealerUrl?:string|null,
-  cashRefundUrl?:string|null):boolean{
+  cashRefundUrl?:string|null,consentUrl?:string|null):boolean{
   try{
     const app=new URL(appUrl),owner=new URL(ownerUrl),control=new URL(controlUrl);
     if(!sameTarget(app,control)||
@@ -29,7 +29,7 @@ export function isIsolatedAuthControlWriter(
       control.username==='ozzyl_owner'||
       control.password===app.password||control.password===owner.password ||
       controlUrl===appUrl||controlUrl===ownerUrl)return false;
-    for(const other of [sessionUrl,dealerUrl,cashRefundUrl]){
+    for(const other of [sessionUrl,dealerUrl,cashRefundUrl,consentUrl]){
       if(!other)continue;
       const url=new URL(other);
       if(controlUrl===other||control.username===url.username||
@@ -47,7 +47,8 @@ export async function authControlClient():Promise<PoolClient>{
   if(!controlPool||!config.authControlDatabaseUrl||
     !isIsolatedAuthControlWriter(config.databaseUrl,config.ownerUrl,
       config.authControlDatabaseUrl,config.authSessionDatabaseUrl,
-      config.dealerDatabaseUrl,config.cashRefundDatabaseUrl))
+      config.dealerDatabaseUrl,config.cashRefundDatabaseUrl,
+      config.consentWriterDatabaseUrl))
     throw unavailable();
   let client:PoolClient|undefined;
   try{
@@ -57,6 +58,9 @@ export async function authControlClient():Promise<PoolClient>{
         AND current_user=session_user
         AND pg_has_role(session_user,'ozzyl_auth_control_writer','USAGE')
         AND NOT pg_has_role('ozzyl_app','ozzyl_auth_control_writer','MEMBER')
+        AND NOT pg_has_role(session_user,'ozzyl_auth_session_writer','MEMBER')
+        AND NOT pg_has_role(session_user,'ozzyl_consent_writer','MEMBER')
+        AND NOT pg_has_role(session_user,'ozzyl_dealer_platform','MEMBER')
         AND r.rolcanlogin AND NOT r.rolsuper AND NOT r.rolbypassrls
         AND NOT r.rolcreaterole AND NOT r.rolcreatedb
         AND NOT r.rolreplication AS authorized
@@ -82,6 +86,18 @@ export async function scopedAuthControlTx<T>(
   }catch(error){
     await client.query('ROLLBACK').catch(()=>undefined);
     throw error;
+  }finally{client.release();}
+}
+
+/**
+ * Logout is a trusted identity mutation. The generic billing SQL role is
+ * strictly read-only for sessions after the forward-only ACL rollout.
+ * A missing/expired session is idempotently treated as already revoked.
+ */
+export async function revokeAuthenticatedSession(tokenHash:string):Promise<void>{
+  const client=await authControlClient();
+  try{
+    await client.query('DELETE FROM public.sessions WHERE token_hash=$1',[tokenHash]);
   }finally{client.release();}
 }
 
