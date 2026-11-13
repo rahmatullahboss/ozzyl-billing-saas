@@ -76,6 +76,12 @@ async function handle<T>(fn:()=>Promise<T>,reply:{code:(v:number)=>{send:(x:unkn
       return reply.code(409).send({code:error.code,message:'কুপন শর্ত বা অনুমতি যাচাই করা যায়নি'});
     if(error instanceof HttpError)
       return reply.code(error.statusCode).send({code:error.code,message:error.message});
+    // The independent coupon credential may be absent, revoked or unsafe.
+    // Report a stable 503 without leaking pool/PG identity, passwords or SQL.
+    // This must not affect ordinary POS billing while coupon is disabled.
+    if((error as {code?:string})?.code==='G11_COUPON_CHECKOUT_WRITER_NOT_READY')
+      return reply.code(503).send({code:'G11_COUPON_CHECKOUT_WRITER_NOT_READY',
+        message:'কুপন সেবা সাময়িকভাবে উপলব্ধ নয়'});
     const pg=error as {code?:string};
     if(pg?.code==='23505')
       return reply.code(409).send({code:'G11_COUPON_DUPLICATE_CODE',message:'এই কুপন কোড আগেই আছে'});
