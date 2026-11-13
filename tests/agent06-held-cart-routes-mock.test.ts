@@ -31,6 +31,7 @@ function harness(overrides:{
         subscription_mode:'ONGOING',subscription_disabled_at:null,active_until:new Date('2099-01-01')}]);
     }
     if(sql.includes('pg_advisory_xact_lock'))return ok([]);
+    if(sql.includes("set_config('app.g12_bearer_token'"))return ok([{set_config:''}]);
     if(sql.includes('FROM catalog_products')&&sql.includes('id=ANY')){
       return ok([{
         id:String((args[1] as string[])[0]),name:'Test hold',unit_code:'PCS',
