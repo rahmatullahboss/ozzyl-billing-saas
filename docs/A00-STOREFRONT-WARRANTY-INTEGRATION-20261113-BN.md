@@ -11,7 +11,7 @@
 ## Current isolated automated evidence
 - TypeScript and Vite/Fastify production build: **PASS**.
 - On disposable localhost PostgreSQL 18: **63/63 migration apply PASS**, re-run **0 applied/63 skipped PASS** (six native isolated shard preparations), actual Storefront API/PG tenant, COD request replay, concurrent stock reservation: **5/5 PASS**.
-- Warranty standalone combined-schema QA: all **three** synthetic PG18 SQL fixtures PASS (coverage historical snapshot/handover/tenant RLS; claim duplicate & forgery/security; matching immutable service-event lifecycle), using a newly created `ozzyl_warranty_qa` database, with checked cleanup and hard refusal when it already exists.
+- Warranty standalone combined-schema QA: all **three** synthetic PG18 SQL fixtures PASS (coverage historical snapshot/handover/tenant RLS; claim duplicate & forgery/security; matching immutable service-event lifecycle). Additional real Fastify HTTP injection using DB-owner-seeded **synthetic, disposable-only** sessions: Owner 200/claim 201, Cashier/foreign/anonymous denied, duplicate claim 409, two immutable status events read back PASS. This does not certify actual login/session issuance. All tests use a newly created `ozzyl_warranty_qa` database with checked cleanup and hard refusal when it already exists.
 - Focused Storefront/Warranty/CP80 **14/14 PASS**. G11 exact pinned Coupon 065 + 066/067 ordered/checksum proof **10/10 PASS**. Historical 055/064 release-readiness **22/22 PASS**.
 - Storefront actual desktop/mobile Playwright mocked external endpoints **2/2 PASS**. These are browser UX tests, not merchant physical printer tests.
 - After `npx cap sync android`, Android release package config **PACKAGE_CONFIG_PASS**. This does **not** certify APK/AAB, native OS behavior or real hardware.
@@ -34,7 +34,7 @@
 1. Agent12 real auth writer + rightful signup/staff/login positive tests and adversarial tenant/role review; 3 failed test cases must become green.
 2. A00 independent exact-source restored production-compatible PostgreSQL 18 with **private-media R2 byte-level paired restore** and failback rehearsal. Local synthetic restore is not the production backup gate.
 3. Production-safe dedicated Coupon 065 writer LOGIN/secret with verified restricted memberships, authenticated coupon Owner/Cashier HTTP tests and rollback plan, or keep Coupon service explicitly OFF.
-4. Full current-main native/browser integration across Owner/Cashier/two shops, including Warranty authenticated invoice/claim HTTP E2E and Android native sharing; refresh branch if agents advance main.
+4. Full current-main native/browser integration across Owner/Cashier/two shops, including **real login-issued** Warranty identity positive flows and Android native sharing; disposable DB-owner-seeded HTTP roles have passed. Refresh branch if agents advance main.
 5. After all software safety gates PASS, controlled production migration sequence 065 -> 066 -> 067, verified image deployment, ledger checksum readback and live health/401/403/financial smoke. Merchant human physical UAT follows software deploy; it is not an automated-test substitute.
 6. External courier/provider money, regulated pharmacy, tax/NBR, WhatsApp/SMS and customer outreach remain disabled absent independent credentials/consent/legal gates.
 
