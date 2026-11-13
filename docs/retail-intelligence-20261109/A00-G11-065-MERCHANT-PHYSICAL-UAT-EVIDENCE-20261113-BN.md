@@ -61,7 +61,7 @@ The tool validates **only manifest structure and digest notation**. It **does no
 
 - `node --test tests/g11-coupon-merchant-physical-uat.test.mjs` exercises empty/wrong source hash, incompatible SQL pin, missing printer/scanner/cutter, missing physical witness, incomplete/duplicate cases, timezone, evidence digest and optional Android real-device requirement. Synthetic fixtures are not physical evidence.
 - Historical `tests/a00-039-uat-contract.test.ts` and HardwareSelfTest browser tests must still pass.
-- G11 PHP? **No:** this is the existing Fastify/PostgreSQL/React app, not a new UAT server or marketing data store.
+- This is the existing Fastify/PostgreSQL/React app; no new UAT server or marketing data store is introduced.
 - No change to the Coupon ledger, Checkout, payment calculation, SQL migrations, R2 backup routines, Docker application or checkout UI.
 
 **Release remains HOLD** until physical merchant witness, independently authenticated evidence review, a controlled approved migration/credential/rollback window and actual schema/role readiness are certified. Existing POS Billing continues normally.
