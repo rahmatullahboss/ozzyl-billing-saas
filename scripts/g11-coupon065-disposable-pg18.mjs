@@ -409,6 +409,11 @@ try{
   }finally{await restoredDb.end().catch(()=>undefined);}
 
   stage='FASTIFY_HTTP_COUPON_BILL_REFUND_VOID';
+  // Exercise production HTTP topology: only the setup migrator ever needs
+  // DATABASE_OWNER_URL. A running Fastify application must NOT receive it.
+  delete process.env.DATABASE_OWNER_URL;
+  assert.equal(process.env.DATABASE_OWNER_URL,undefined);
+  report.ownerDbCredentialAbsentFromHttpRuntime=true;
   // Earlier synthetic repository tests hand-insert invoice numbers 1..7.
   // Align the QA-only canonical sequence before exercising the REAL route.
   await owner.query(`INSERT INTO invoice_sequences(shop_id,last_number)
