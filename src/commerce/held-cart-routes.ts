@@ -9,7 +9,8 @@ import {z,ZodError} from 'zod';
 import type {ShopActor} from '../auth.js';
 import {CommercePreflightError} from './agent06-preflight.js';
 import {HeldCartError,createDurableHeldCart,readDurableHeldCart,
-  listDurableHeldCarts,updateDurableHeldCart,discardDurableHeldCart} from './held-cart-repository.js';
+  listDurableHeldCarts,updateDurableHeldCart,discardDurableHeldCart,
+  readDurableHeldCartRestore} from './held-cart-repository.js';
 
 const uuid=z.string().uuid();
 const shopParams=z.strictObject({shopId:uuid});
@@ -66,6 +67,12 @@ export function registerHeldCartRoutes(app:FastifyInstance,deps:HeldCartRouteDep
     return {drafts:await deps.runShopTx(shopId,tx=>listDurableHeldCarts(tx,actor)),
       financialState:'DRAFT_ONLY',postingAllowed:false};
   }));
+  app.get('/api/shops/:shopId/held-carts/:draftId/restore-review',
+    async(req,reply)=>handle(reply,async()=>{
+      const {shopId,draftId}=draftParams.parse(req.params);
+      const actor=await auth(req,shopId,deps,false);
+      return deps.runShopTx(shopId,tx=>readDurableHeldCartRestore(tx,actor,draftId));
+    }));
   app.get('/api/shops/:shopId/held-carts/:draftId',async(req,reply)=>handle(reply,async()=>{
     const {shopId,draftId}=draftParams.parse(req.params);
     const actor=await auth(req,shopId,deps,false);
