@@ -2,7 +2,7 @@ import type {FastifyInstance,FastifyRequest} from 'fastify';
 import {z} from 'zod';
 import type {ShopActor} from './auth.js';
 import {orderRead,orderWrite} from './order-delivery-repository.js';
-import {courierCredentialsInput,saveCourierSettings,pathaoSettingsInput,savePathaoSettings,dispatchQueuedCourier,steadfastTrackingLink,reconcileUncertainCourier,readPathaoShipmentStatus} from './storefront-courier.js';
+import {courierCredentialsInput,saveCourierSettings,pathaoSettingsInput,savePathaoSettings,verifySavedPathaoStore,dispatchQueuedCourier,steadfastTrackingLink,reconcileUncertainCourier,readPathaoShipmentStatus} from './storefront-courier.js';
 import {HttpError} from './http-error.js';
 
 const shopParams=z.strictObject({shopId:z.string().uuid()});
@@ -49,6 +49,15 @@ export function registerStorefrontCourierRoutes(app:FastifyInstance,deps:{
     const input=pathaoSettingsInput.parse(request.body);
     return orderWrite(actor,true,tx=>savePathaoSettings(tx,shopId,actor.id,input));
   });
+  app.post('/api/shops/:shopId/storefront/courier/pathao/verify',
+    {config:{rateLimit:{max:4,timeWindow:'10 minutes'}}},
+    async request=>{
+      const {shopId}=shopParams.parse(request.params);
+      await owner(request,shopId,true);
+      // Pathao login + GET /stores only. No shipment, stock or payment write.
+      return verifySavedPathaoStore(shopId);
+    }
+  );
   app.get('/api/shops/:shopId/storefront/courier/shipments',async request=>{
     const {shopId}=shopParams.parse(request.params);
     const actor=await owner(request,shopId,false);
