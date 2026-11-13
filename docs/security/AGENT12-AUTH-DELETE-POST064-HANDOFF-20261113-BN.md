@@ -20,6 +20,14 @@
 - Focused Node tests including A00 064 readiness: 14/14 PASS.
 - **Not yet certified:** real Chrome/Capacitor browser auth E2E; real signed Google ID token; actual email delivery; public signup-to-verify; independent encrypted PG18 production-copy + R2 private-media paired restore; live post-change ACL; 61+ canonical migration ledger and exact integrated main SHA.
 
+## Actual production ACL metadata (2026-11-13, read-only; no production writes)
+- Canonical `ozzyl-billing-postgres-1` Compose project verified; live ledger **60**.
+- Generic `ozzyl_app`: sessions SELECT=true, INSERT=false (table+column), UPDATE=false (table+column), **DELETE=true**, TRUNCATE=false. Users INSERT=false, password/email verification UPDATE=false; memberships INSERT/role/active UPDATE=false; identity token and Google identity INSERT=false.
+- Trusted auth-control group sessions DELETE=true; session issuer INSERT=true / session SELECT=false. Generic app not a member of session/control/consent/dealer privilege groups, not superuser/BYPASSRLS.
+- Checked private Dealer/Consent functions: no generic-app nor PUBLIC EXECUTE.
+- Commands: `G11_LIVE_AUTH_ACL_READONLY=YES node scripts/g11-auth-role-live-readonly.mjs` and `AGENT12_LIVE_ACL_READONLY=YES node scripts/agent12-live-auth-acl-readonly.mjs`.
+- No user, session, customer rows or secrets selected. This proves **production lacks forgery INSERT privilege but still retains global DELETE privilege**. Proposed DELETE lockdown not deployed.
+
 ## A00 hard gates
 1. Review and non-force forward-port this patch onto latest main. Current branch diverged (33 main commits ahead of the older branch base in pre-handoff comparison); do not blindly overwrite main app.ts.
 2. Confirm numbering, migration checksum and deployed ledger. Ship runtime with trusted logout before/reconciled with DELETE revocation. Revoke generic session DELETE only after necessary trusted SQL credentials exist; no app credential may SET ROLE into control/issuer.
@@ -28,4 +36,3 @@
 5. Require successful encrypted DB + private-media backup/independent restore, signed security decision, migration deploy/failback and production smoke before any GO. This task does **not** authorize production mutation or close Issue #23.
 
 **Known residual threat:** Raw `app.shop_id` GUC can be changed by a holder of generic database credentials; FORCE RLS per-shop filtering does not by itself prove credential-compromise isolation. A00 must track this separately.
-
