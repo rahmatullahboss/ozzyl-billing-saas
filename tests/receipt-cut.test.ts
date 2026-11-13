@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {receiptCutCommand,receiptEscPosCommands} from '../web/thermal-receipt.js';
-import {storedReceiptCutMode,saveReceiptCutMode} from '../web/receipt-cut-settings.js';
+import {storedReceiptCutMode,saveReceiptCutMode,storedBlePacketSize,saveBlePacketSize} from '../web/receipt-cut-settings.js';
 
 function tinyCanvas():HTMLCanvasElement{
   const data=new Uint8ClampedArray(8*2*4).fill(255);
@@ -118,4 +118,27 @@ test('BLE offers bounded 188 and 256 byte writes without missing or duplicating 
   assert.equal(oneEightyEight.bytes,conservative.bytes);
   assert.deepEqual(fast.last,[0x1d,0x56,0x01]);
   await assert.rejects(()=>printBleCanvas(connection,canvas,{chunkSize:999 as never}),/Unsupported BLE packet size/);
+});
+
+test('BLE packet preference is per-device and invalid stored values fall back safely',()=>{
+  const store=new Map<string,string>();
+  const old=Object.getOwnPropertyDescriptor(globalThis,'localStorage');
+  Object.defineProperty(globalThis,'localStorage',{
+    configurable:true,
+    value:{getItem:(key:string)=>store.get(key)??null,
+      setItem:(key:string,value:string)=>{store.set(key,value);}}
+  });
+  try{
+    assert.equal(storedBlePacketSize('new-device'),20);
+    saveBlePacketSize('device-a',256);
+    saveBlePacketSize('device-b',188);
+    assert.equal(storedBlePacketSize('device-a'),256);
+    assert.equal(storedBlePacketSize('device-b'),188);
+    assert.equal(storedBlePacketSize('device-c'),20);
+    store.set('ozzyl:ble-packet:device-a','999');
+    assert.equal(storedBlePacketSize('device-a'),20);
+  }finally{
+    if(old)Object.defineProperty(globalThis,'localStorage',old);
+    else Reflect.deleteProperty(globalThis,'localStorage');
+  }
 });
