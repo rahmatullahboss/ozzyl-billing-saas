@@ -6,7 +6,7 @@ import {connectBlePrinter,disconnectBlePrinter,hasWebBluetooth,printBleReceipt,i
 import './bluetooth-printer.css';
 import {hasNativeClassicPrinter} from './native-classic-printer.js';
 import {NativeClassicPrinterControls} from './NativeClassicPrinterControls.js';
-import {storedReceiptCutMode,saveReceiptCutMode} from './receipt-cut-settings.js';
+import {storedReceiptCutMode,saveReceiptCutMode,storedBlePacketSize,saveBlePacketSize} from './receipt-cut-settings.js';
 import type {ReceiptCutMode} from './thermal-receipt.js';
 
 export function BluetoothPrinterControls({bill,paper,template,connection,onChangeConnection}:{
@@ -37,6 +37,7 @@ export function BluetoothPrinterControls({bill,paper,template,connection,onChang
     void connectBlePrinter().then(device=>{
       onChangeConnection(device);
       setCutMode(storedReceiptCutMode(device.device.id));
+      setChunkSize(storedBlePacketSize(device.device.id));
       setMessage('Bluetooth প্রিন্টার কানেক্ট হয়েছে। এখন প্রিন্ট করতে পারবেন।');
     }).catch((cause:unknown)=>{
       setError((cause as Error).name==='NotFoundError'?'প্রিন্টার নির্বাচন বাতিল হয়েছে।':(cause as Error).message||'Bluetooth কানেক্ট করা যায়নি।');
@@ -70,7 +71,13 @@ export function BluetoothPrinterControls({bill,paper,template,connection,onChang
         : <button type="button" className="secondary ble-connect" disabled={!supported||connecting} onClick={connect}><Bluetooth size={16}/>{connecting?'কানেক্ট হচ্ছে…':'Bluetooth প্রিন্টার কানেক্ট করুন'}</button>}
     </div>
     {connected&&<label className="ble-speed">প্রিন্ট ডেটা (BLE প্যাকেট)
-      <select aria-label="Bluetooth প্যাকেট সাইজ" value={chunkSize} disabled={printing} onChange={e=>{const size=Number(e.target.value);if(isBleChunkSize(size))setChunkSize(size);}}>
+      <select aria-label="Bluetooth প্যাকেট সাইজ" value={chunkSize} disabled={printing} onChange={e=>{
+        const size=Number(e.target.value);
+        if(isBleChunkSize(size)){
+          setChunkSize(size);
+          if(connection)saveBlePacketSize(connection.device.id,size);
+        }
+      }}>
         <option value={20}>20 byte · বেশি সামঞ্জস্যপূর্ণ</option>
         <option value={64}>64 byte · দ্রুত, যদি সমর্থিত হয়</option>
         <option value={128}>128 byte · দ্রুত, যদি সমর্থিত হয়</option>
