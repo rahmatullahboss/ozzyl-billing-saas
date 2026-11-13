@@ -33,3 +33,11 @@ The shared adapter contract is generic and does not store OAuth sessions or prov
 - `npm run typecheck`
 
 **Release caveat:** this source remains on a draft PR. Real merchant booking and production deployment require operator credentials, migration history/backups and live provider UAT.
+
+## 2026-11-13 review: store verification and account-rotation guard
+
+- Merchant Pathao pickup Store ID can be checked through the **owner-only**, rate-limited `POST /api/shops/:shopId/storefront/courier/pathao/verify` route. Backend reads only that shop's encrypted Pathao keys, issues an ephemeral token for the saved SANDBOX/PRODUCTION environment and calls `GET /aladdin/api/v1/stores`. Only an exact **active** Store ID match reports `storeVerified=true`; no store addresses, tokens, passwords or account list are returned. It never books shipments, marks POS invoices delivered or touches money.
+- Pathao settings replacement takes the same shop courier-settings row lock as dispatch queueing. A Pathao credential change refuses pending `READY`, `DISPATCHING` or `RECONCILE_REQUIRED` Pathao shipments with `409 COURIER_UNRESOLVED_SHIPMENTS`. Courier-provider switching or Steadfast credential rotation also refuses pending/unknown shipments from either provider. Turning auto-book OFF without changing credentials is still supported.
+- The UI provides **Pathao Store ID যাচাই করুন** after merchant self-configuration; this is a read-only check, **not** production approval and not proof that a real parcel has been booked. No live courier API requests were issued during automated tests.
+- The earlier experimental `feat/storefront-pathao-merchant-20261113` branch is an **incompatible alternative** with a *different* `069_storefront_merchant_pathao.sql`. DO NOT merge or replay it into the canonical `069_merchant_pathao_courier.sql` + `070_courier_environment_evidence.sql` lineage. This review branch was created FROM the canonical advanced source at commit `969d3c94107115e232fd9ef009d487f35a7ebd0d` to avoid migration namespace conflict.
+- Focused QA: isolated PostgreSQL 18 migration 65/65 and real Fastify request integration 5/5; Pathao/security unit 11/11; typecheck, build, browser responsive 2/2, Ops 18/18 PASS. Does **not** certify physical merchant provider UAT, production secrets, production migration or restore.
