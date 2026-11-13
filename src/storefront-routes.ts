@@ -43,7 +43,13 @@ const intentInput=z.strictObject({
     {message:'Cart contains too many items',path:['items']});
 type IntentInput=z.infer<typeof intentInput>;
 const rejectInput=z.strictObject({reason:z.string().trim().min(8).max(300)});
-const acceptInput=z.strictObject({expectedDeliveryOn:orderDate});
+const acceptInput=z.strictObject({
+  expectedDeliveryOn:orderDate,
+  // An owner must declare the ACTUAL packed weight for Pathao. Never guess
+  // parcel weight from POS item count or insert a misleading default.
+  courierPackageWeightKg:z.number().min(0.5).max(10)
+    .refine(n=>Math.abs(Math.round(n*100)-n*100)<1e-7).optional()
+});
 const storedItem=z.strictObject({
   productId:uuid,name:z.string().min(1).max(160),
   quantity:z.number().int().min(1).max(25),unitPriceMinor:z.number().int().min(0).safe()
@@ -346,7 +352,13 @@ export function registerStorefrontRoutes(app:FastifyInstance,deps:{
         "UPDATE storefront_order_requests SET status='ACCEPTED',invoice_id=$3,updated_at=clock_timestamp() WHERE shop_id=$1 AND id=$2",
         [shopId,requestId,order.order.invoiceId]
       );
-      const courierQueued=await queueCourierAfterAcceptance(tx,shopId,requestId,order.order.invoiceId);
+      const courierQueued=await queueCourierAfterAcceptance(
+        tx,shopId,requestId,order.order.invoiceId,{
+          packageWeightKg:input.courierPackageWeightKg,
+          packageQuantity:items.reduce((sum,item)=>sum+item.quantity,0),
+          deliveryAddress:row.customer_address??''
+        }
+      );
       await tx.query(
         "INSERT INTO audit_events(shop_id,user_id,action,target_id,detail) VALUES($1,$2,'STOREFRONT_REQUEST_ACCEPTED',$3,$4::jsonb)",
         [shopId,actor.id,order.order.invoiceId,JSON.stringify({requestId,channel:'ONLINE_STOREFRONT',courierQueued})]
