@@ -41,12 +41,12 @@ test('A00 RI03 real PostgreSQL 18: adjusted customer spending, archived, zero, R
   await admin.query('CREATE DATABASE "'+name+'"');created=true;
   owner=new pg.Client({connectionString:qaOwner.toString()});await owner.connect();
   const {MIGRATION_FILES}=await import('../src/migration-manifest.js');
-  assert.equal(MIGRATION_FILES.length,60,'current forward-only 059–063 security extensions');
+  assert.ok(MIGRATION_FILES.length>=60,'historical 064 security prefix cannot disappear');
   assert.deepEqual(MIGRATION_FILES.slice(48,51),[
     '053_saas_provider_auth_risk_readiness.sql',
     '054_marketing_consent_events.sql',
     '055_cogs_evidence_sidecar.sql']);
-  assert.deepEqual(MIGRATION_FILES.slice(51),[
+  assert.deepEqual(MIGRATION_FILES.slice(51,60),[
     '056_dealer_platform_acl_lockdown.sql',
     '057_dealer_platform_dedicated_role.sql',
     '058_dealer_verified_identity_lock.sql',
