@@ -53,6 +53,35 @@ async function issueToken(keys:MerchantPathaoCredentials,transport:typeof fetch)
     return null;
   }
 }
+/**
+ * Read-only check that the merchant's configured Pathao Store ID belongs
+ * to THEIR authenticated account and is active in the selected environment.
+ * No shared account, token cache, order POST, or DB side effects.
+ */
+export async function verifyPathaoMerchantStore(
+  keys:MerchantPathaoCredentials,transport:typeof fetch=fetch
+):Promise<boolean>{
+  if(!Number.isSafeInteger(keys.storeId)||keys.storeId<1)return false;
+  const token=await issueToken(keys,transport);
+  if(!token)return false;
+  try{
+    const response=await transport(base[keys.environment]+'/aladdin/api/v1/stores',{
+      method:'GET',redirect:'error',signal:AbortSignal.timeout(timeoutMs),
+      headers:{'authorization':'Bearer '+token,'accept':'application/json'}
+    });
+    const raw=await response.text();
+    if(!response.ok||raw.length>maxResponseBytes)return false;
+    const payload=JSON.parse(raw) as {code?:unknown;data?:{data?:unknown}};
+    if(payload.code!==200||!Array.isArray(payload.data?.data))return false;
+    return payload.data.data.some((candidate:unknown)=>{
+      if(!candidate||typeof candidate!=='object')return false;
+      const row=candidate as {store_id?:unknown;is_active?:unknown};
+      const matches=String(row.store_id)===String(keys.storeId);
+      const active=row.is_active===1||row.is_active==='1'||row.is_active===true;
+      return matches&&active;
+    });
+  }catch{return false;}
+}
 async function book(
   keys:MerchantPathaoCredentials,request:CourierBookingInput,
   transport:typeof fetch
