@@ -56,7 +56,7 @@ test('PostgreSQL 18 isolated storefront: tenant, publication, idempotent request
   const sentMerchantCredentials:Array<{apiKey:string|null;secretKey:string|null;invoice:string}>=[];
   let courierFails=false;
   let courierLookupStatus='in_review';
-  let pathaoTokenCalls=0,pathaoBookingCalls=0;
+  let pathaoTokenCalls=0,pathaoBookingCalls=0,pathaoStoreCalls=0;
   let pathaoWirePayload:Record<string,unknown>|null=null;
   globalThis.fetch=async(input,init)=>{
     const url=String(input);
@@ -68,6 +68,16 @@ test('PostgreSQL 18 isolated storefront: tenant, publication, idempotent request
       assert.equal(body.password,'synthetic-pathao-password');
       pathaoTokenCalls++;
       return new Response(JSON.stringify({access_token:'synthetic-pathao-access-token'}),{status:200});
+    }
+    if(url==='https://courier-api-sandbox.pathao.com/aladdin/api/v1/stores'){
+      pathaoStoreCalls++;
+      assert.equal(init?.method,'GET');
+      assert.equal(new Headers(init?.headers).get('authorization'),
+        'Bearer synthetic-pathao-access-token');
+      return new Response(JSON.stringify({code:200,data:{data:[
+        {store_id:13455,is_active:1},
+        {store_id:98765,is_active:0}
+      ]}}),{status:200});
     }
     if(url==='https://courier-api-sandbox.pathao.com/aladdin/api/v1/orders/PTH_QA_5001/info'){
       assert.equal(init?.method,'GET');
@@ -491,6 +501,19 @@ test('PostgreSQL 18 isolated storefront: tenant, publication, idempotent request
     [shopB,afterWeight.json().invoiceId]);
   assert.deepEqual(afterRead.rows,beforeRead.rows,
     'Pathao tracking lookup never modifies canonical POS finance/delivery');
+  const verifyB=await send('POST',prefixB+'/storefront/courier/pathao/verify',{},cookieB);
+  assert.equal(verifyB.statusCode,200,verifyB.body);
+  assert.equal(verifyB.json().storeVerified,true);
+  assert.equal(verifyB.json().environment,'SANDBOX');
+  assert.equal(pathaoStoreCalls,1);
+  assert.equal(pathaoBookingCalls,1,'Pickup store verification must NOT create an order');
+  const verifyForeign=await send('POST',prefixB+'/storefront/courier/pathao/verify',{},cookieA);
+  assert.equal(verifyForeign.statusCode,403,verifyForeign.body);
+  assert.equal(pathaoStoreCalls,1,'Cross-tenant verification cannot call Pathao');
+  const afterVerify=await db.query(
+    'SELECT status,paid_minor,delivery_stage FROM invoices WHERE shop_id=$1 AND id=$2',
+    [shopB,afterWeight.json().invoiceId]);
+  assert.deepEqual(afterVerify.rows,beforeRead.rows,'Store verification cannot change POS finance');
   const switchingBack=await send('PUT',prefixB+'/storefront/courier',{
     provider:'STEADFAST',autoBook:true
   },cookieB);
@@ -511,5 +534,31 @@ test('PostgreSQL 18 isolated storefront: tenant, publication, idempotent request
   assert.equal(pathaoBookingCalls,1);
   const unchanged=await send('GET',prefixB+'/storefront/courier',undefined,cookieB);
   assert.equal(unchanged.json().provider,'STEADFAST','Rejected live Pathao switch must not change provider');
+  // Simulate a still-unresolved original Pathao booking: new credentials or
+  // provider switch MUST NOT erase the only usable account for reconciliation.
+  await db.query(
+    "UPDATE storefront_courier_shipments SET status='RECONCILE_REQUIRED',external_id=NULL,tracking_code=NULL WHERE shop_id=$1 AND invoice_id=$2",
+    [shopB,afterWeight.json().invoiceId]);
+  const rotationBlocked=await send('PUT',prefixB+'/storefront/courier/pathao',{
+    clientId:'new-client-should-not-persist',clientSecret:'new-secret-should-not-persist',
+    username:'merchant-b@example.invalid',password:'new-private-password',
+    storeId:13455,environment:'SANDBOX'
+  },cookieB);
+  assert.equal(rotationBlocked.statusCode,409,rotationBlocked.body);
+  assert.equal(rotationBlocked.json().code,'COURIER_UNRESOLVED_SHIPMENTS');
+  const wrongSteadfastKeys=await send('PUT',prefixB+'/storefront/courier',{
+    provider:'STEADFAST',autoBook:true,
+    apiKey:'untrusted-new-steadfast-key',secretKey:'untrusted-new-steadfast-secret'
+  },cookieB);
+  assert.equal(wrongSteadfastKeys.statusCode,409,wrongSteadfastKeys.body);
+  assert.equal(wrongSteadfastKeys.json().code,'COURIER_UNRESOLVED_SHIPMENTS');
+  const blockedSwitch=await send('PUT',prefixB+'/storefront/courier',{
+    provider:'PATHAO',autoBook:false
+  },cookieB);
+  assert.equal(blockedSwitch.statusCode,409,blockedSwitch.body);
+  assert.equal(blockedSwitch.json().code,'COURIER_UNRESOLVED_SHIPMENTS');
+  const unchangedAfterHold=await send('GET',prefixB+'/storefront/courier',undefined,cookieB);
+  assert.equal(unchangedAfterHold.json().provider,'STEADFAST');
+  assert.equal(pathaoBookingCalls,1,'Account-rotation safety never rebooks');
 });
 
