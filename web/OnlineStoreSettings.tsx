@@ -5,6 +5,7 @@ type Settings={slug:string;enabled:boolean;tagline:string};
 type Product={id:string;name:string;sku:string;active:boolean;unitCode:string;published:boolean;availablePieces:number|null};
 type Request={id:string;customerName:string;customerPhone:string;customerAddress:string|null;note:string|null;items:Array<{productId:string;name:string;quantity:number;unitPriceMinor:number}>;totalMinor:number;status:'REQUESTED'|'ACCEPTED'|'REJECTED';invoiceId:string|null;createdAt:string};
 const money=(p:number)=>'৳'+(p/100).toLocaleString('bn-BD',{minimumFractionDigits:2,maximumFractionDigits:2});
+const todayDhaka=()=>new Date(Date.now()+21600000).toISOString().slice(0,10);
 async function api<T>(url:string,init:RequestInit={}):Promise<T>{
   const res=await fetch('/api'+url,{...init,credentials:'same-origin',headers:{'content-type':'application/json','x-ozzyl-client':'1',...(init.headers||{})}});
   const result=await res.json().catch(()=>null);
@@ -15,6 +16,7 @@ export function OnlineStoreSettings({shopId}:{shopId:string}){
   const [settings,setSettings]=useState<Settings|null>(null);
   const [products,setProducts]=useState<Product[]>([]);
   const [requests,setRequests]=useState<Request[]>([]);
+  const [deliveryDates,setDeliveryDates]=useState<Record<string,string>>({});
   const [loading,setLoading]=useState(true);
   const [busy,setBusy]=useState<string|null>(null);
   const [error,setError]=useState('');
@@ -72,11 +74,17 @@ export function OnlineStoreSettings({shopId}:{shopId:string}){
       if(answer===null)return;
       reason=answer.trim();
       if(reason.length<8){setError('বাতিলের কারণ অন্তত ৮ অক্ষরের হতে হবে');return;}
-    }else if(!window.confirm('অনুরোধ গ্রহণ করলে বর্তমান মূল্যে একটি Tracked Order তৈরি হবে এবং স্টক রিজার্ভ হবে। নিশ্চিত?'))return;
+    }else{
+      const selectedDate=deliveryDates[request.id];
+      if(!selectedDate||selectedDate<todayDhaka()){
+        setError('অর্ডার গ্রহণের আগে আজ বা পরের একটি ডেলিভারি তারিখ নির্বাচন করুন');return;
+      }
+      if(!window.confirm('নির্বাচিত ডেলিভারি তারিখ '+selectedDate+'-এ Tracked Order তৈরি ও স্টক রিজার্ভ করবেন?'))return;
+    }
     setBusy(request.id);setError('');setNotice('');
     try{
       await api('/shops/'+shopId+'/storefront/requests/'+request.id+'/'+action,{
-        method:'POST',body:JSON.stringify(action==='reject'?{reason}:{})
+        method:'POST',body:JSON.stringify(action==='reject'?{reason}:{expectedDeliveryOn:deliveryDates[request.id]})
       });
       setNotice(action==='accept'?'Order তৈরি ও স্টক রিজার্ভ হয়েছে':'অনুরোধ বাতিল হয়েছে');
       await load();
@@ -123,8 +131,9 @@ export function OnlineStoreSettings({shopId}:{shopId:string}){
           <div className="oz-admin-online-request-head"><div><strong>{r.customerName}</strong><span>{r.customerPhone} · {new Date(r.createdAt).toLocaleString('bn-BD')}</span></div><b className={'oz-admin-online-status status-'+r.status.toLowerCase()}>{r.status}</b></div>
           <p>{r.customerAddress||'ঠিকানা দেওয়া নেই'}</p>
           <ul>{r.items.map((i,index)=><li key={index}>{i.name} × {i.quantity} <b>{money(i.quantity*i.unitPriceMinor)}</b></li>)}</ul>
+          {r.status==='REQUESTED'&&<label className="oz-admin-online-delivery-date">প্রত্যাশিত ডেলিভারি তারিখ<input type="date" min={todayDhaka()} value={deliveryDates[r.id]??''} onChange={e=>setDeliveryDates(current=>({...current,[r.id]:e.target.value}))}/></label>}
           <div className="oz-admin-online-request-foot"><strong>মোট {money(r.totalMinor)}</strong>
-          {r.status==='REQUESTED'&&<div><button type="button" className="accept" disabled={Boolean(busy)} onClick={()=>void handle(r,'accept')}><CheckCircle2 size={15}/> গ্রহণ</button><button type="button" className="reject" disabled={Boolean(busy)} onClick={()=>void handle(r,'reject')}><XCircle size={15}/> বাতিল</button></div>}
+          {r.status==='REQUESTED'&&<div><button type="button" className="accept" disabled={Boolean(busy)||!deliveryDates[r.id]} onClick={()=>void handle(r,'accept')}><CheckCircle2 size={15}/> গ্রহণ</button><button type="button" className="reject" disabled={Boolean(busy)} onClick={()=>void handle(r,'reject')}><XCircle size={15}/> বাতিল</button></div>}
           {r.invoiceId&&<span>Invoice: {r.invoiceId}</span>}</div>
         </div>)}</div>}
       </article>}
