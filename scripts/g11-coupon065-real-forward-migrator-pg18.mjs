@@ -82,8 +82,10 @@ try{
   assert.equal(manifest.candidateSha256,G11_COUPON_PINNED_SHA256);
   const officialManifest=await readFile(join(root,'src/migration-manifest.ts'),'utf8');
   const anchor="'064_membership_row_lock_anchor.sql'\n";
-  assert.equal(officialManifest.split(anchor).length,2,
+  if(!sourceRegistered)assert.equal(officialManifest.split(anchor).length,2,
     'Cannot safely derive isolated 61 manifest');
+  else assert.ok(officialManifest.includes("'064_membership_row_lock_anchor.sql',"),
+    'Registered manifest must preserve 064 historical anchor');
   const qaManifest=sourceRegistered?officialManifest:officialManifest.replace(anchor,
     "'064_membership_row_lock_anchor.sql',\n  '"+
     G11_COUPON_FILENAME+"'\n");
