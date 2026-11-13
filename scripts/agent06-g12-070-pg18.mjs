@@ -152,6 +152,34 @@ try{
   assert.equal(retry.replayed,true);
   await fails(create(cashier,draftId,editor('different')),'DRAFT_ID_COLLISION');
   check('real PG create, exact ID replay and changed-payload collision');
+  stage='RESTORE_REVALIDATION';
+  // Catalog is authoritative for resume; no draft snapshot can become a sale.
+  await owner.query(
+    "INSERT INTO catalog_products(shop_id,id,name,unit_price_minor,active,track_stock,stock_on_hand) "+
+    "VALUES($1,$2,'QA item',1000,true,true,5)",
+    [shopA,payload.rows[0].productId]);
+  const reviewed=await scoped(cashier,tx=>repo.readDurableHeldCartRestore(tx,cashier,draftId));
+  assert.equal(reviewed.review.postingAllowed,false);
+  assert.equal(reviewed.review.requiresFreshCheckoutQuote,true);
+  assert.equal(reviewed.products[0].availableBaseUnits,5);
+  assert.ok(!reviewed.review.issues.some(x=>x.code==='PRICE_CHANGED'||x.code==='STOCK_SHORTAGE'));
+  await owner.query('UPDATE catalog_products SET unit_price_minor=1200 WHERE shop_id=$1 AND id=$2',
+    [shopA,payload.rows[0].productId]);
+  const repriced=await scoped(cashier,tx=>repo.readDurableHeldCartRestore(tx,cashier,draftId));
+  assert.ok(repriced.review.issues.some(x=>x.code==='PRICE_CHANGED'));
+  await owner.query('UPDATE catalog_products SET stock_on_hand=0 WHERE shop_id=$1 AND id=$2',
+    [shopA,payload.rows[0].productId]);
+  const outOfStock=await scoped(cashier,tx=>repo.readDurableHeldCartRestore(tx,cashier,draftId));
+  assert.ok(outOfStock.review.issues.some(x=>x.code==='STOCK_SHORTAGE'));
+  await owner.query('UPDATE catalog_products SET active=false WHERE shop_id=$1 AND id=$2',
+    [shopA,payload.rows[0].productId]);
+  const disabled=await scoped(cashier,tx=>repo.readDurableHeldCartRestore(tx,cashier,draftId));
+  assert.ok(disabled.review.issues.some(x=>x.code==='PRODUCT_INACTIVE'));
+  await owner.query(
+    'UPDATE catalog_products SET unit_price_minor=1000,stock_on_hand=5,active=true WHERE shop_id=$1 AND id=$2',
+    [shopA,payload.rows[0].productId]);
+  check('real PG18 restore/reprice/stock shortage/disabled product review; no checkout');
+
   stage='TENANT_RLS';
   await fails(read(foreignOwner,draftId),'DRAFT_NOT_FOUND');
   await fails(read(otherCashier,draftId),'DRAFT_NOT_FOUND');
