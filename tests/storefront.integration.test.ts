@@ -53,6 +53,7 @@ test('PostgreSQL 18 isolated storefront: tenant, publication, idempotent request
   process.env.OZZYL_COURIER_CREDENTIAL_KEY_B64=randomBytes(32).toString('base64');
   let bookingCalls=0;
   let outboundAmounts:number[]=[];
+  const sentMerchantCredentials:Array<{apiKey:string|null;secretKey:string|null;invoice:string}>=[];
   let courierFails=false;
   let courierLookupStatus='in_review';
   globalThis.fetch=async(input,init)=>{
@@ -64,6 +65,11 @@ test('PostgreSQL 18 isolated storefront: tenant, publication, idempotent request
     const payload=JSON.parse(String(init?.body)) as {cod_amount:number;invoice:string};
     outboundAmounts.push(payload.cod_amount);
     assert.match(payload.invoice,/^OZZ-[0-9a-f-]{36}$/);
+    const authorization=new Headers(init?.headers);
+    sentMerchantCredentials.push({
+      apiKey:authorization.get('api-key'),secretKey:authorization.get('secret-key'),
+      invoice:payload.invoice
+    });
     if(courierFails)throw Error('simulated uncertain courier network response');
     return new Response(JSON.stringify({
       status:200,consignment:{consignment_id:100000+bookingCalls,tracking_code:'QA_TRACK_'+bookingCalls}
@@ -293,4 +299,68 @@ test('PostgreSQL 18 isolated storefront: tenant, publication, idempotent request
   assert.equal(customManagement.statusCode,404,customManagement.body);
   const otherShop=await send('GET','/api/storefront/'+slugB);
   assert.equal(otherShop.statusCode,404,otherShop.body);
+
+  // Both merchants may independently enable courier with their OWN provider
+  // accounts. No global fallback credentials or shared transport identity.
+  const prefixB='/api/shops/'+shopB;
+  const beforeB=await send('GET',prefixB+'/storefront/courier',undefined,cookieB);
+  assert.equal(beforeB.statusCode,200,beforeB.body);
+  assert.equal(beforeB.json().configured,false,'Merchant B inherits no account from A');
+  const crossSettings=await send('GET',prefixB+'/storefront/courier',undefined,cookieA);
+  assert.equal(crossSettings.statusCode,403,'Merchant A may not inspect B courier settings');
+  const crossShipments=await send('GET',prefixB+'/storefront/courier/shipments',undefined,cookieA);
+  assert.equal(crossShipments.statusCode,403,'Merchant A may not inspect B shipments');
+  const merchantB=await send('PUT',prefixB+'/storefront/courier',{
+    autoBook:true,apiKey:'merchant-b-api-key',secretKey:'merchant-b-private-secret'
+  },cookieB);
+  assert.equal(merchantB.statusCode,200,merchantB.body);
+  assert.equal(merchantB.json().configured,true);
+  const secondMerchantStore=await send('PUT',prefixB+'/storefront/settings',
+    {enabled:true,tagline:'Independent courier account'},cookieB);
+  assert.equal(secondMerchantStore.statusCode,200,secondMerchantStore.body);
+  const productB=await send('POST',prefixB+'/products',{
+    name:'Separate tenant goods',sku:'OTHER-'+suffix,unitPriceMinor:4500,
+    active:true,trackStock:true,initialStockPieces:3
+  },cookieB);
+  assert.equal(productB.statusCode,201,productB.body);
+  const publishedB=await send('PATCH',prefixB+'/storefront/products/'+productB.json().id,
+    {published:true},cookieB);
+  assert.equal(publishedB.statusCode,200,publishedB.body);
+  const orderB=await send('POST','/api/storefront/'+slugB+'/orders',{
+    customer:{name:'QA Shop B buyer',phone:'01812345678',address:'QA Patuakhali'},
+    items:[{productId:productB.json().id,quantity:1}],note:null
+  },undefined,{'idempotency-key':'storefront-'+randomUUID()});
+  assert.equal(orderB.statusCode,202,orderB.body);
+  courierFails=false;
+  const bookedB=await send('POST',prefixB+'/storefront/requests/'+orderB.json().reference+'/accept',
+    acceptance,cookieB);
+  assert.equal(bookedB.statusCode,200,bookedB.body);
+  assert.equal(bookedB.json().courier.status,'BOOKED');
+  assert.equal(bookingCalls,attempts+1);
+  const firstMerchantRequests=sentMerchantCredentials.filter(k=>
+    k.apiKey==='example-api-key'&&k.secretKey==='example-secret-key');
+  const secondMerchantRequests=sentMerchantCredentials.filter(k=>
+    k.apiKey==='merchant-b-api-key'&&k.secretKey==='merchant-b-private-secret');
+  assert.equal(firstMerchantRequests.length,attempts,'All prior courier calls used merchant A own keys');
+  assert.equal(secondMerchantRequests.length,1,'Exactly one booking uses merchant B own account');
+  assert.equal(secondMerchantRequests[0].invoice,'OZZ-'+bookedB.json().invoiceId);
+  const settingsA=await send('GET',prefix+'/storefront/courier',undefined,cookieA);
+  assert.equal(settingsA.statusCode,200);
+  assert.equal(settingsA.json().configured,true,'Shop B setup does not overwrite A configuration');
+  const settingsB=await send('GET',prefixB+'/storefront/courier',undefined,cookieB);
+  assert.equal(settingsB.statusCode,200);
+  for(const r of [settingsA,settingsB]){
+    assert.ok(!r.body.includes('api-key'),'No plaintext provider credentials in settings responses');
+    assert.ok(!r.body.includes('credential_envelope'));
+  }
+  const dbAccounts=await db.query(
+    'SELECT shop_id,credential_envelope FROM shop_courier_settings WHERE shop_id=ANY($1::uuid[]) ORDER BY shop_id',
+    [[shopA,shopB]]);
+  assert.equal(dbAccounts.rowCount,2);
+  assert.notEqual(dbAccounts.rows[0].credential_envelope,dbAccounts.rows[1].credential_envelope);
+  const bookedShipB=await db.query(
+    'SELECT shop_id,status FROM storefront_courier_shipments WHERE invoice_id=$1',
+    [bookedB.json().invoiceId]);
+  assert.equal(bookedShipB.rows[0].shop_id,shopB);
+  assert.equal(bookedShipB.rows[0].status,'BOOKED');
 });
