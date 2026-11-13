@@ -36,8 +36,8 @@ export type LockedExchangeEvidence=VerifiedExchangeEvidence&{
   /** Locks held through the entire outer transaction. */
   originalInvoiceLocked:true;
   replacementStockLocked:true;
-  taxEnabled:false;
-  replacementCouponUnsupported:true;
+  taxEnabled:boolean;
+  replacementCouponUnsupported:boolean;
   actualOriginalCoupon?:boolean;
 };
 export type PostedOriginalReturn={
