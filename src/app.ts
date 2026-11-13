@@ -333,7 +333,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       request.log.error({err:error},'Database COMMIT outcome unresolved');
       return reply.header('Cache-Control','no-store').code(409).send({
         code:'DB_COMMIT_OUTCOME_UNKNOWN',
-        message:'লেনদেন সম্পন্ন হয়েছে কি না নিশ্চিত নয়। আগের অনুরোধের অবস্থা যাচাই করুন; নতুন বিল পাঠাবেন না।'
+        message:'লেনদেনটি সম্পন্ন হয়েছে কি না নিশ্চিত নয়। আগের অনুরোধের অবস্থা যাচাই করুন; নতুন করে জমা দেবেন না।'
       });
     }
     if (error instanceof ZodError) return reply.code(422).send({code:'VALIDATION_ERROR',message:'ফর্মের তথ্য সঠিক নয়'});
