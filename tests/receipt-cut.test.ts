@@ -77,3 +77,45 @@ test('BLE transport sends selected cut command last and never cuts by default',a
   assert.deepEqual(writes.at(-1),[0x0a,0x0a,0x0a]);
   assert.equal(writes.filter(w=>w[0]===0x1d&&w[1]===0x56).length,0);
 });
+
+test('BLE offers bounded 188 and 256 byte writes without missing or duplicating raster data',async()=>{
+  const {printBleCanvas,BLE_CHUNK_SIZES,isBleChunkSize}=await import('../web/bluetooth-printer.js');
+  assert.deepEqual([...BLE_CHUNK_SIZES],[20,64,128,188,256]);
+  assert.equal(isBleChunkSize(256),true);
+  assert.equal(isBleChunkSize(188),true);
+  assert.equal(isBleChunkSize(512),false);
+  const pixels=new Uint8ClampedArray(576*4*4).fill(255);
+  pixels.fill(0,0,576*4);
+  const canvas={
+    width:576,height:4,
+    getContext:()=>({getImageData:()=>({width:576,height:4,data:pixels})})
+  } as unknown as HTMLCanvasElement;
+  const packets:Uint8Array[]=[];
+  const connection={
+    device:{id:'test-printer',gatt:{connected:true}},
+    serviceUuid:'0000ffe0-test',
+    characteristic:{
+      uuid:'0000ffe1-test',properties:{write:true,writeWithoutResponse:false},
+      writeValueWithResponse:async(data:BufferSource)=>{
+        packets.push(new Uint8Array(data as Uint8Array));
+      }
+    }
+  } as Parameters<typeof printBleCanvas>[0];
+  const print=async(chunkSize:20|64|128|188|256)=>{
+    packets.length=0;
+    await printBleCanvas(connection,canvas,{chunkSize,cutMode:'PARTIAL'});
+    return {writes:packets.length,max:Math.max(...packets.map(p=>p.length)),
+      bytes:Buffer.concat(packets.map(p=>Buffer.from(p))).toString('hex'),
+      last:Array.from(packets.at(-1)!)};
+  };
+  const conservative=await print(20);
+  const oneEightyEight=await print(188);
+  const fast=await print(256);
+  assert.ok(conservative.writes>oneEightyEight.writes);
+  assert.ok(oneEightyEight.writes>=fast.writes);
+  assert.ok(fast.max<=256&&oneEightyEight.max<=188);
+  assert.equal(fast.bytes,conservative.bytes);
+  assert.equal(oneEightyEight.bytes,conservative.bytes);
+  assert.deepEqual(fast.last,[0x1d,0x56,0x01]);
+  await assert.rejects(()=>printBleCanvas(connection,canvas,{chunkSize:999 as never}),/Unsupported BLE packet size/);
+});
