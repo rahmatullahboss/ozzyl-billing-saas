@@ -237,6 +237,12 @@ export async function reconcileUncertainCourier(shopId:string,invoiceId:string,a
   if(!providerStatus)
     throw new HttpError(409,'COURIER_RECONCILIATION_NOT_PROVEN',
       'Courier-এ booking পাওয়া নিশ্চিত হয়নি; নতুন booking পাঠানো বন্ধ রাখুন');
+  // Terminal cancellation/return proves the provider saw the invoice, but
+  // does not prove a CURRENTLY BOOKED parcel. Never turn such cases into
+  // green BOOKED or allow a fresh booking automatically: manual review only.
+  if(new Set(['cancelled','cancelled_approval_pending','returned']).has(providerStatus))
+    throw new HttpError(409,'COURIER_TERMINAL_MANUAL_REVIEW',
+      'Courier-এ parcel বাতিল/ফেরত দেখাচ্ছে; নতুন booking নয়, operator review প্রয়োজন');
   await scopedTx(shopId,async tx=>{
     const changed=await tx.query(
       "UPDATE storefront_courier_shipments SET status='BOOKED',external_id=$3,error_code=NULL,updated_at=clock_timestamp() WHERE shop_id=$1 AND invoice_id=$2 AND status='RECONCILE_REQUIRED' RETURNING id",
