@@ -87,6 +87,13 @@ export function VerifiedGrossMarginPanel({shopId}:{shopId:string}){
        {' '}{data.unknownInvoicesOnPage}টি অসম্পূর্ণ ·
        সময়সীমায় মোট {data.totalInvoices}টি বিল।
      </p>
+     {data.unknownInvoicesOnPage>0&&<p role="note">
+       অসম্পূর্ণ খরচের কারণ (এই পৃষ্ঠা): {' '}
+       {Object.entries(data.unknownReasonsOnPage)
+         .filter(([,count])=>count>0)
+         .map(([reason,count])=>(explanations[reason as Coverage]??'অযাচাইকৃত')+
+           ' '+String(count)+'টি').join(' · ')}
+     </p>}
      <div className="ri06-margin-scroll">
        <table>
          <thead><tr><th>বিল</th><th>নিট বিক্রয়</th><th>নিট স্টক খরচ</th>
