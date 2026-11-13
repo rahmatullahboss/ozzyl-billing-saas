@@ -69,6 +69,10 @@ test('PostgreSQL 18 isolated storefront: tenant, publication, idempotent request
       pathaoTokenCalls++;
       return new Response(JSON.stringify({access_token:'synthetic-pathao-access-token'}),{status:200});
     }
+    if(url==='https://courier-api-sandbox.pathao.com/aladdin/api/v1/orders/PTH_QA_5001/info'){
+      assert.equal(init?.method,'GET');
+      return new Response(JSON.stringify({code:200,data:{order_status:'In Transit'}}),{status:200});
+    }
     if(url==='https://courier-api-sandbox.pathao.com/aladdin/api/v1/orders'){
       pathaoBookingCalls++;
       assert.equal(new Headers(init?.headers).get('authorization'),'Bearer synthetic-pathao-access-token');
@@ -471,6 +475,22 @@ test('PostgreSQL 18 isolated storefront: tenant, publication, idempotent request
   assert.equal(pathaoList.json().shipments.find((x:{invoiceId:string})=>
     x.invoiceId===afterWeight.json().invoiceId).environment,'SANDBOX',
     'Merchant UI must label this TEST booking, never live');
+  const deniedRead=await send('GET',prefixB+'/storefront/courier/shipments/'+afterWeight.json().invoiceId+'/status',undefined,cookieA);
+  assert.equal(deniedRead.statusCode,403,'Merchant A cannot inspect B Pathao status');
+  const beforeRead=await db.query(
+    'SELECT status,paid_minor,delivery_stage FROM invoices WHERE shop_id=$1 AND id=$2',
+    [shopB,afterWeight.json().invoiceId]);
+  const providerRead=await send('GET',prefixB+'/storefront/courier/shipments/'+afterWeight.json().invoiceId+'/status',
+    undefined,cookieB);
+  assert.equal(providerRead.statusCode,200,providerRead.body);
+  assert.equal(providerRead.json().status,'In Transit');
+  assert.equal(providerRead.json().environment,'SANDBOX');
+  assert.equal(pathaoBookingCalls,1,'Pathao status GET must not send another create_order');
+  const afterRead=await db.query(
+    'SELECT status,paid_minor,delivery_stage FROM invoices WHERE shop_id=$1 AND id=$2',
+    [shopB,afterWeight.json().invoiceId]);
+  assert.deepEqual(afterRead.rows,beforeRead.rows,
+    'Pathao tracking lookup never modifies canonical POS finance/delivery');
   const switchingBack=await send('PUT',prefixB+'/storefront/courier',{
     provider:'STEADFAST',autoBook:true
   },cookieB);
