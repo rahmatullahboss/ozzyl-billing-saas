@@ -114,7 +114,7 @@ export async function saveCourierSettings(
 ){
   const [saved,pathao]=await Promise.all([
     tx.query('SELECT credential_envelope FROM shop_courier_settings WHERE shop_id=$1 FOR UPDATE',[shopId]),
-    tx.query('SELECT credential_envelope FROM shop_pathao_settings WHERE shop_id=$1',[shopId])
+    tx.query('SELECT credential_envelope,environment FROM shop_pathao_settings WHERE shop_id=$1',[shopId])
   ]);
   const envelope=input.apiKey&&input.secretKey?
     sealCourierKeys(shopId,{apiKey:input.apiKey,secretKey:input.secretKey}):
@@ -125,8 +125,13 @@ export async function saveCourierSettings(
   if(input.autoBook&&input.provider==='PATHAO'&&!pathaoConfigured)
     throw new HttpError(422,'PATHAO_NOT_CONFIGURED','প্রথমে নিজের Pathao account সেট করুন');
   if(input.autoBook&&input.provider==='STEADFAST'&&envelope)openCourierKeys(shopId,envelope);
-  if(input.autoBook&&input.provider==='PATHAO')
+  if(input.autoBook&&input.provider==='PATHAO'){
     openPathaoKeys(shopId,pathao.rows[0].credential_envelope);
+    if(pathao.rows[0].environment==='PRODUCTION'&&
+       process.env.OZZYL_PATHAO_LIVE_BOOKING_ENABLED!=='true')
+      throw new HttpError(409,'PATHAO_LIVE_RELEASE_HOLD',
+        'Production Pathao booking এখনো operator approval পায়নি; Sandbox ব্যবহার করুন');
+  }
   await tx.query(
     'INSERT INTO shop_courier_settings(shop_id,provider,credential_envelope,auto_book_on_accept,updated_by) VALUES($1,$2,$3,$4,$5) ON CONFLICT(shop_id) DO UPDATE SET provider=excluded.provider,credential_envelope=excluded.credential_envelope,auto_book_on_accept=excluded.auto_book_on_accept,updated_by=excluded.updated_by,updated_at=clock_timestamp()',
     [shopId,input.provider,envelope,input.autoBook,actorId]
