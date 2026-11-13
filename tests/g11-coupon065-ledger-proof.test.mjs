@@ -14,16 +14,16 @@ const baseline=expected.names.map(filename=>({
   filename,checksum:expected.checksums.get(filename)
 }));
 const candidate={filename:G11_COUPON_FILENAME,checksum:G11_COUPON_PINNED_SHA256};
-const released={...expected,manifestCount:61,sourceCandidateRegistered:true};
-const check=rows=>auditCouponLedgerHistory(rows,expected);
-const installed=rows=>auditCouponLedgerHistory(rows,released);
+const prerelease={...expected,manifestCount:60,sourceCandidateRegistered:false};
+const check=rows=>auditCouponLedgerHistory(rows,prerelease);
+const installed=rows=>auditCouponLedgerHistory(rows,expected);
 
 test('G11 exact 60 historical checksums and candidate source pin verified',()=>{
   assert.equal(expected.canonicalCount,60);
-  assert.equal(expected.manifestCount,60);
+  assert.equal(expected.manifestCount,61);
   assert.equal(expected.names.at(-1),'064_membership_row_lock_anchor.sql');
   assert.equal(expected.candidateSha256,G11_COUPON_PINNED_SHA256);
-  assert.equal(expected.sourceCandidateRegistered,false);
+  assert.equal(expected.sourceCandidateRegistered,true);
   assert.equal(new Set(expected.names.map(x=>x.slice(0,3))).size,60);
 });
 test('source-only 60 baseline PASS, 065 still HOLD before release',()=>{
