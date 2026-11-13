@@ -171,18 +171,26 @@ export async function queueCourierAfterAcceptance(
 async function claimShipment(shopId:string,invoiceId:string):Promise<Claim|null>{
   return scopedTx(shopId,async tx=>{
     const record=await tx.query(
-      "SELECT c.id,c.booking_ref,c.status,c.attempt_count,c.request_id,s.credential_envelope,s.auto_book_on_accept,r.customer_name,r.customer_phone,r.customer_address,r.buyer_note,r.quoted_total_minor,i.status AS invoice_status,i.paid_minor,i.total_minor,i.delivery_stage FROM storefront_courier_shipments c JOIN shop_courier_settings s ON s.shop_id=c.shop_id JOIN storefront_order_requests r ON r.shop_id=c.shop_id AND r.id=c.request_id JOIN invoices i ON i.shop_id=c.shop_id AND i.id=c.invoice_id WHERE c.shop_id=$1 AND c.invoice_id=$2 FOR UPDATE OF c",
+      "SELECT c.id,c.booking_ref,c.provider,c.package_weight_kg,c.package_quantity,c.status,c.attempt_count,c.request_id,s.provider AS active_provider,s.credential_envelope AS steadfast_envelope,p.credential_envelope AS pathao_envelope,s.auto_book_on_accept,r.customer_name,r.customer_phone,r.customer_address,r.buyer_note,r.quoted_total_minor,i.status AS invoice_status,i.paid_minor,i.total_minor,i.delivery_stage FROM storefront_courier_shipments c JOIN shop_courier_settings s ON s.shop_id=c.shop_id LEFT JOIN shop_pathao_settings p ON p.shop_id=c.shop_id JOIN storefront_order_requests r ON r.shop_id=c.shop_id AND r.id=c.request_id JOIN invoices i ON i.shop_id=c.shop_id AND i.id=c.invoice_id WHERE c.shop_id=$1 AND c.invoice_id=$2 FOR UPDATE OF c",
       [shopId,invoiceId]);
     if(!record.rowCount||record.rows[0].status!=='READY')return null;
     const row=record.rows[0];
-    const valid=Boolean(row.auto_book_on_accept&&row.credential_envelope&&
-       row.invoice_status==='POSTED'&&row.delivery_stage==='PENDING'&&
+    const envelope=row.provider==='PATHAO'?row.pathao_envelope:row.steadfast_envelope;
+    const configured=Boolean(envelope&&row.active_provider===row.provider);
+    const valid=Boolean(row.auto_book_on_accept&&configured&&
+       (row.provider!=='PATHAO'||pathaoReady({
+         bookingRef:row.booking_ref,name:row.customer_name,phone:row.customer_phone,
+         address:row.customer_address??'',dueMinor:Number(row.quoted_total_minor),
+         note:row.buyer_note,packageWeightKg:Number(row.package_weight_kg),
+         packageQuantity:Number(row.package_quantity)
+       }))&&row.invoice_status==='POSTED'&&row.delivery_stage==='PENDING'&&
        Number(row.paid_minor)===0&&Number(row.total_minor)===Number(row.quoted_total_minor)&&
        row.customer_address&&row.attempt_count<3);
     if(!valid){
       await tx.query(
         "UPDATE storefront_courier_shipments SET status='REJECTED',error_code=$3,updated_at=clock_timestamp() WHERE shop_id=$1 AND invoice_id=$2",
-        [shopId,invoiceId,row.attempt_count>=3?'PROVIDER_BUSY':'FINANCIAL_STATE_CHANGED']);
+        [shopId,invoiceId,row.attempt_count>=3?'PROVIDER_BUSY':
+          !configured?'CONFIGURATION_CHANGED':'FINANCIAL_STATE_CHANGED']);
       return null;
     }
     await tx.query(
@@ -191,7 +199,8 @@ async function claimShipment(shopId:string,invoiceId:string):Promise<Claim|null>
     return {id:row.id,shopId,invoiceId,bookingRef:row.booking_ref,
       name:row.customer_name,phone:row.customer_phone,address:row.customer_address,
       dueMinor:Number(row.quoted_total_minor),note:row.buyer_note??null,
-      envelope:row.credential_envelope} as Claim;
+      provider:row.provider,packageWeightKg:row.package_weight_kg===null?null:Number(row.package_weight_kg),
+      packageQuantity:Number(row.package_quantity),envelope} as Claim;
   });
 }
 /** Executed after canonical order COMMIT, never from inside invoice transaction. */
@@ -200,10 +209,12 @@ export async function dispatchQueuedCourier(shopId:string,invoiceId:string,trans
   if(!claim)return {status:'NOT_READY',invoiceId};
   let result:CourierBookingResult|{kind:'rejected';code:'PROVIDER_NOT_CONFIGURED'};
   try{
-    result=await steadfastAdapter.book(
-      openCourierKeys(shopId,claim.envelope),
-      {bookingRef:claim.bookingRef,name:claim.name,phone:claim.phone,address:claim.address,
-       dueMinor:claim.dueMinor,note:claim.note},transport);
+    const parcel={bookingRef:claim.bookingRef,name:claim.name,phone:claim.phone,address:claim.address,
+      dueMinor:claim.dueMinor,note:claim.note,
+      packageWeightKg:claim.packageWeightKg,packageQuantity:claim.packageQuantity};
+    result=claim.provider==='PATHAO'?
+      await pathaoAdapter.book(openPathaoKeys(shopId,claim.envelope),parcel,transport):
+      await steadfastAdapter.book(openCourierKeys(shopId,claim.envelope),parcel,transport);
   }catch{
     result={kind:'rejected',code:'PROVIDER_NOT_CONFIGURED'};
   }
@@ -237,13 +248,18 @@ export async function reconcileUncertainCourier(shopId:string,invoiceId:string,a
   transport:typeof fetch=fetch):Promise<{status:'BOOKED';bookingRef:string}>{
   const source=await scopedTx(shopId,async tx=>{
     const result=await tx.query(
-      "SELECT c.booking_ref,c.status,s.credential_envelope FROM storefront_courier_shipments c JOIN shop_courier_settings s ON s.shop_id=c.shop_id WHERE c.shop_id=$1 AND c.invoice_id=$2",
+      "SELECT c.booking_ref,c.status,c.provider,s.credential_envelope AS steadfast_envelope,p.credential_envelope AS pathao_envelope FROM storefront_courier_shipments c JOIN shop_courier_settings s ON s.shop_id=c.shop_id LEFT JOIN shop_pathao_settings p ON p.shop_id=c.shop_id WHERE c.shop_id=$1 AND c.invoice_id=$2",
       [shopId,invoiceId]);
     if(!result.rowCount||result.rows[0].status!=='RECONCILE_REQUIRED')
       throw new HttpError(409,'COURIER_RECONCILE_NOT_REQUIRED','এই booking-এ reconciliation প্রয়োজন নেই');
-    if(!result.rows[0].credential_envelope)
+    const account=result.rows[0];
+    if(account.provider==='PATHAO')
+      throw new HttpError(409,'PATHAO_MANUAL_RECONCILIATION_REQUIRED',
+        'Pathao dashboard-এ merchant order reference দিয়ে যাচাই করুন; unknown booking পুনরায় পাঠাবেন না');
+    if(!account.steadfast_envelope)
       throw new HttpError(503,'COURIER_NOT_CONFIGURED','Courier API key নেই');
-    return result.rows[0] as {booking_ref:string;credential_envelope:string};
+    return {booking_ref:account.booking_ref,credential_envelope:account.steadfast_envelope} as
+      {booking_ref:string;credential_envelope:string};
   },{isolation:'REPEATABLE READ',readOnly:true});
   const keys=openCourierKeys(shopId,source.credential_envelope);
   const lookup=await steadfastAdapter.lookupByInvoice(keys,source.booking_ref,transport);
