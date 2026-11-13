@@ -24,6 +24,7 @@ import {verifyGoogleIdToken,type GoogleIdentity} from './google-identity.js';
 import {registerGoogleAuthRoutes,GoogleAuthError} from './google-routes.js';
 import {registerExpenseRoutes} from './expense-routes.js';
 import {registerCustomerRoutes} from './customer-routes.js';
+import {registerHeldCartRoutes} from './commerce/held-cart-routes.js';
 import {registerMarketingConsentRoutes} from './marketing-consent-routes.js';
 import {registerG11CampaignPreviewRoutes} from './g11-campaign-preview-routes.js';
 import {registerG11CouponRoutes} from './g11-coupon-routes.js';
@@ -352,6 +353,11 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   registerCashShiftRoutes(app);
   registerMedicineLookupRoutes(app); // Reference lookup only; Pharmacy dispensing remains OFF.
   registerCustomerRoutes(app,{requireShop,requireActive});
+  // A00-controlled rollout: route is inaccessible until numbered G12 migration,
+  // FORCE RLS and app-role grants have been certified. No financial writer here.
+  if(process.env.OZZYL_G12_HOLD_ENABLED==='true')
+    registerHeldCartRoutes(app,{requireShop,requireActive,
+      runShopTx:(shopId,fn)=>scopedTx(shopId,fn)});
   registerMarketingConsentRoutes(app,{
     repository:createPgMarketingConsentRepository(),
     currentPrincipal:async request=>{
