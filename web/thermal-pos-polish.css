@@ -344,3 +344,58 @@
   }
   .invoice-thermal.thermal-redesign::after{display:none!important}
 }
+
+/*
+ * Physical 203-DPI POS printers lose fine grey antialiasing: the desktop preview
+ * keeps its visual hierarchy, while printed POS58/POS80 receipts are high-ink
+ * monochrome. Never filter the whole receipt: grayscale() rasterizes the text
+ * without making grey pixels black.
+ */
+@media print {
+  .print-only:is(.print-POS58,.print-POS80) .invoice-paper.invoice-thermal.thermal-redesign {
+    color:#000!important;
+    background:#fff!important;
+    filter:none!important;
+    -webkit-filter:none!important;
+    print-color-adjust:exact;
+    -webkit-print-color-adjust:exact;
+  }
+  .print-only:is(.print-POS58,.print-POS80) .invoice-paper.invoice-thermal.thermal-redesign :not(img) {
+    color:#000!important;
+    opacity:1!important;
+    text-shadow:none!important;
+  }
+  .print-only:is(.print-POS58,.print-POS80) .invoice-paper.invoice-thermal.thermal-redesign :is(.receipt-band,.thermal-items .r-th,.thermal-summary .r-total) {
+    color:#000!important;
+    background:#fff!important;
+  }
+  .print-only:is(.print-POS58,.print-POS80) .invoice-paper.invoice-thermal.thermal-redesign .receipt-band {
+    font-size:11px!important;
+    font-weight:800!important;
+    letter-spacing:0!important;
+  }
+  .print-only:is(.print-POS58,.print-POS80) .invoice-paper.invoice-thermal.thermal-redesign :is(.r-header p,.r-header small,.r-meta small,.thermal-line-number,.thermal-line-sub,.r-footer small) {
+    font-size:11px!important;
+    font-weight:700!important;
+  }
+  .print-only:is(.print-POS58,.print-POS80) .invoice-paper.invoice-thermal.thermal-redesign :is(.r-meta b,.thermal-items .r-th,.thermal-summary .r-pay,.r-footer span) {
+    font-size:12px!important;
+    font-weight:750!important;
+  }
+  .print-only:is(.print-POS58,.print-POS80) .invoice-paper.invoice-thermal.thermal-redesign :is(.thermal-item-name strong,.thermal-line-amount) {
+    font-size:13px!important;
+    font-weight:800!important;
+  }
+  .print-only:is(.print-POS58,.print-POS80) .invoice-paper.invoice-thermal.thermal-redesign :is(.thermal-items .r-line,.thermal-summary .thermal-paid,.r-footer) {
+    border-color:#333!important;
+  }
+  .print-only.print-POS58 .invoice-paper.invoice-thermal.thermal-redesign .receipt-band {
+    font-size:10px!important;
+  }
+  .print-only.print-POS58 .invoice-paper.invoice-thermal.thermal-redesign :is(.thermal-item-name strong,.thermal-line-amount) {
+    font-size:12px!important;
+  }
+  .print-only.print-POS58 .invoice-paper.invoice-thermal.thermal-redesign :is(.thermal-line-sub,.r-meta small,.thermal-line-number) {
+    font-size:10px!important;
+  }
+}
