@@ -419,6 +419,36 @@ function App(){
     }
     const editor=currentHeldEditor();
     const scope=holdScope.current;
+    if(resumedHeld?.shopId===shop.id){
+      setBusy(true);setError('');
+      try{
+        const draft=await heldClient.current.update(
+          shop.id,resumedHeld.id,resumedHeld.revision,editor);
+        if(holdScope.current!==scope)return;
+        setDurableHeld(prev=>[draft,...prev.filter(x=>x.id!==draft.id)]);
+        setResumedHeld(null);
+        setRows([mkRow()]);setCustomer(emptyCustomer());setDiscountMode('NONE');setDiscountValue('');setMethod('CASH');
+        setNotice('পরিবর্তিত Hold সার্ভারে সংরক্ষিত হয়েছে; অন্য ডিভাইস থেকে Refresh করুন।');
+      }catch(e){
+        if(holdScope.current!==scope)return;
+        // Unknown network outcome: the server may have saved the CAS update.
+        // Never send a new revision blindly; read back and compare first.
+        try{
+          const latest=await heldClient.current.get(shop.id,resumedHeld.id);
+          if(holdScope.current!==scope)return;
+          if(latest.revision===resumedHeld.revision+1&&
+            JSON.stringify(latest.editor)===JSON.stringify(editor)){
+            setDurableHeld(prev=>[latest,...prev.filter(x=>x.id!==latest.id)]);
+            setResumedHeld(null);
+            setRows([mkRow()]);setCustomer(emptyCustomer());setDiscountMode('NONE');setDiscountValue('');setMethod('CASH');
+            setNotice('Hold আগের অনুরোধেই সার্ভারে সংরক্ষিত হয়েছিল।');
+            return;
+          }
+        }catch{/* Reconciliation read failed: preserve editor, never claim saved. */}
+        setError('Hold সেভ নিশ্চিত হয়নি বা অন্য ডিভাইসে বদলেছে। কার্ট অক্ষত আছে; নতুন করে যাচাই করুন।');
+      }finally{setBusy(false);}
+      return;
+    }
     const pending=heldSession.current.snapshot();
     if(pending.stage==='CONFLICT'){
       setError('Hold ID সংঘর্ষ হয়েছে; অন্য ডিভাইসের তথ্য যাচাই ছাড়া নতুন Hold করা যাবে না।');return;
@@ -468,7 +498,7 @@ function App(){
       const review=assessHeldCartRestore(candidate.editor,shop.id,fresh.map(p=>({
         shopId:shop.id,id:p.id,active:p.active,unitCode:p.unitCode??'PCS',
         unitPriceMinor:p.unitPriceMinor,trackStock:p.trackStock,
-        availableBaseUnits:p.availablePieces
+        availableBaseUnits:p.availablePieces??(p.stockOnHand-(p.reservedPieces??0))
       })));
       const conflicts=review.issues.filter(i=>![
         'CHECKOUT_SERVER_QUOTE_REQUIRED','CUSTOMER_RECHECK','MANUAL_LINE_REVIEW'
