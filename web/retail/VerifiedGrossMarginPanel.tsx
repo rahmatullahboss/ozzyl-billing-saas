@@ -162,7 +162,7 @@ export function VerifiedGrossMarginPanel({shopId}:{shopId:string}){
      {data.unknownInvoicesOnPage>0&&<p role="note">
        অসম্পূর্ণ প্রমাণের কারণ (এই পৃষ্ঠা): {' '}
        {Object.entries(data.unknownReasonsOnPage)
-         .filter(([,count])=>count>0)
+         .filter(([,count])=>typeof count==='number'&&count>0)
          .map(([reason,count])=>(explanations[reason as Coverage]??'অযাচাইকৃত')+
            ' '+String(count)+'টি').join(' · ')}
      </p>}
