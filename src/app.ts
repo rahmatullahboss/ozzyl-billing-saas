@@ -8,7 +8,7 @@ import {resolve} from 'node:path';
 import { z, ZodError } from 'zod';
 import { randomUUID, createHash } from 'node:crypto';
 import { pool, scopedTx } from './db.js';
-import {authControlClient} from './auth-control-db.js';
+import {authControlClient,revokeAuthenticatedSession} from './auth-control-db.js';
 import { config } from './config.js';
 import { passwordHash, passwordMatches, createSession, actorFromRequest, shopActor, activeSubscription, sessionTokenHash, cookieName, type ShopActor } from './auth.js';
 import { calculateLines, type BillLine } from './money.js';
@@ -538,7 +538,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   });
   app.post('/api/auth/logout', async (request,reply)=>{
     const token=request.cookies[cookieName];
-    if (token) await pool.query('DELETE FROM sessions WHERE token_hash=$1',[sessionTokenHash(token)]);
+    if (token) await revokeAuthenticatedSession(sessionTokenHash(token));
     reply.clearCookie(cookieName,{path:'/'});
     return {ok:true};
   });
