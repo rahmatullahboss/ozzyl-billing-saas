@@ -7,7 +7,7 @@ type CourierSettings={
   pathaoStoreId:number|null;pathaoEnvironment:'SANDBOX'|'PRODUCTION'|null;
   pathaoLiveEnabled:boolean;
 };
-type Shipment={invoiceId:string;status:string;bookingRef:string;trackingCode:string|null;trackingUrl:string|null;errorCode:string|null;updatedAt:string};
+type Shipment={invoiceId:string;provider:'STEADFAST'|'PATHAO';environment:'SANDBOX'|'PRODUCTION';status:string;bookingRef:string;trackingCode:string|null;trackingUrl:string|null;errorCode:string|null;updatedAt:string};
 type Domain={hostname:string;status:string;sslStatus:string;txtName:string;txtValue:string;cnameTarget:string|null;edgeConfigured:boolean};
 async function api<T>(url:string,method='GET',body?:object):Promise<T>{
   const r=await fetch('/api'+url,{method,credentials:'same-origin',headers:{
@@ -147,7 +147,8 @@ export function StorefrontIntegrations({shopId}:{shopId:string}){
       {shipments.length===0?<p>এখনো কোনো courier booking তৈরি হয়নি।</p>:
       <div className="oz-integration-shipments">{shipments.map(row=><article key={row.invoiceId}>
         <div><strong>Invoice {row.invoiceId.slice(0,8)}</strong><small>{row.bookingRef}</small></div>
-        <span className={'oz-courier-'+row.status.toLowerCase()}>{row.status}</span>
+        <span className={'oz-courier-'+row.status.toLowerCase()}>{row.environment==='SANDBOX'?'TEST '+row.status:row.status}</span>
+        <small>{row.provider}{row.environment==='SANDBOX'?' · Sandbox (আসল booking নয়)':''}</small>
         {row.trackingUrl&&<a href={row.trackingUrl} target="_blank" rel="noopener noreferrer"><ExternalLink size={14}/> Tracking</a>}
         {row.status==='READY'&&<button disabled={Boolean(busy)} onClick={()=>void run('dispatch',()=>api(path+'/courier/shipments/'+row.invoiceId+'/dispatch','POST',{}))}>Booking পাঠান</button>}
         {row.status==='DISPATCHING'&&<button disabled={Boolean(busy)} onClick={()=>void run('recover',()=>api(path+'/courier/shipments/'+row.invoiceId+'/recover','POST',{}))}>পুরোনো Booking যাচাইয়ে নিন</button>}
