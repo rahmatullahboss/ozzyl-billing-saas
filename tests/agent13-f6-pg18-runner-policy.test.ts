@@ -28,5 +28,5 @@ test('A13 F6 real-DB QA runner fail-closed environmental guard and isolation exi
     "docker(['rm','-f','-v',container])"
   ])assert.ok(runner.includes(isolation),'missing disposable DB isolation '+isolation);
   assert.match(runner,/A13_F6_DISPOSABLE_LOCAL_OPT_IN_REQUIRED/);
-  assert.match(runner,/unknownCommitNetworkFailureInjected:false,productionGO:false/);
+  assert.match(runner,/unknownCommitNetworkFailureInjected:false,postCommitAckLossInjected:true,productionGO:false/);
 });
