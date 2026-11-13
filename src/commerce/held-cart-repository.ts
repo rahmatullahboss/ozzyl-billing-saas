@@ -1,7 +1,8 @@
 /**
  * G12 review-only PostgreSQL repository candidate.
  *
- * NOT registered by src/app.ts. Table `commerce_held_carts` does not exist on
+ * Registered behind the default-OFF G12 rollout flag. Table `commerce_held_carts`
+ * does not exist on
  * main until A00 assigns and approves an additive schema migration.
  * It never writes invoices, payments, reservations, stock or delivery.
  * All methods require an already-open shop-scoped `scopedTx` transaction.
