@@ -63,7 +63,7 @@ export function G11LoyaltyPanel({shopId,customerId,owner}:{shopId:string;custome
     if(busy)return;
     setBusy(true);setError('');setNotice('');
     try{
-      await api(url,{method,body:body===undefined?undefined:JSON.stringify(body)});
+      await api(url,{method,body:JSON.stringify(body??{})});
       await refresh();
       setNotice(bn?'সংরক্ষণ হয়েছে':'Saved');
     }catch(e){setError((e as Error).message);}

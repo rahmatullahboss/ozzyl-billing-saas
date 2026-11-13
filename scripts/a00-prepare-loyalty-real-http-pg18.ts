@@ -1,0 +1,56 @@
+/**
+ * A00 QA-only setup for Agent09-L full real Fastify+PG18 workflow.
+ * DANGER: Only accepts a fresh, empty Docker localhost 55583 disposable DB.
+ * Never call on production, never create a second financial writer.
+ */
+import pg from 'pg';
+import {readFile} from 'node:fs/promises';
+import {MIGRATION_FILES} from '../src/migration-manifest.js';
+if(process.env.A00_G11L_REAL_HTTP_QA_PREP!=='YES'||process.env.NODE_ENV!=='test')
+  throw Error('A00_REAL_HTTP_EXPLICIT_OPT_IN_REQUIRED');
+const connectionString='postgresql://ozzyl_owner@127.0.0.1:55583/ozzyl_09l_realhttp_qa';
+const db=new pg.Client({connectionString,connectionTimeoutMillis:3500});
+try{
+  await db.connect();
+  const version=Number((await db.query('SHOW server_version_num')).rows[0].server_version_num);
+  if(version<180000||version>=190000)throw Error('A00_REAL_HTTP_PG18_REQUIRED');
+  const isEmpty=await db.query("SELECT count(*)::int AS n FROM pg_class WHERE relkind='r' AND relnamespace='public'::regnamespace");
+  if(isEmpty.rows[0].n!==0)throw Error('A00_REAL_HTTP_DB_NOT_EMPTY_ABORT');
+  await db.query('CREATE ROLE ozzyl_app LOGIN INHERIT NOSUPERUSER NOBYPASSRLS');
+  for(const file of MIGRATION_FILES){
+    try{await db.query(await readFile(new URL('../sql/'+file,import.meta.url),'utf8'));}
+    catch(error){throw Error('A00_REAL_HTTP_CANONICAL_'+file+': '+String(error));}
+  }
+  for(const file of [
+    'agent09l_rewards_unreserved.sql',
+    'agent09l_pricing_unreserved.sql'
+  ]){
+    try{await db.query(await readFile(new URL('../sql/candidates/'+file,import.meta.url),'utf8'));}
+    catch(error){throw Error('A00_REAL_HTTP_UNREGISTERED_CANDIDATE_'+file+': '+String(error));}
+  }
+  // Distinct ephemeral login principals, one NOLOGIN group each, no app grants.
+  for(const [login,group] of [
+    ['ozzyl_09l_control','ozzyl_auth_control_writer'],
+    ['ozzyl_09l_session','ozzyl_auth_session_writer']
+  ]){
+    await db.query('CREATE ROLE '+login+' LOGIN INHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION');
+    await db.query('GRANT '+group+' TO '+login+' WITH INHERIT TRUE, SET FALSE, ADMIN FALSE');
+  }
+  const audit=await db.query(`SELECT
+    pg_has_role('ozzyl_app','ozzyl_auth_control_writer','MEMBER') AS app_control,
+    pg_has_role('ozzyl_app','ozzyl_auth_session_writer','MEMBER') AS app_session,
+    pg_has_role('ozzyl_09l_control','ozzyl_auth_control_writer','USAGE') AS control,
+    pg_has_role('ozzyl_09l_session','ozzyl_auth_session_writer','USAGE') AS session`);
+  const a=audit.rows[0];
+  if(a.app_control||a.app_session||!a.control||!a.session)
+    throw Error('A00_REAL_HTTP_AUTH_ROLE_BOUNDARY_INVALID');
+  console.log(JSON.stringify({
+    status:'A00_REAL_HTTP_DISPOSABLE_SCHEMA_PASS',
+    canonicalMigrations:MIGRATION_FILES.length,
+    loyaltyCandidates:2,
+    controlRole:true,sessionRole:true,
+    appPrivilegeEscalation:false,productionMutated:false
+  }));
+}finally{
+  await db.end().catch(()=>undefined);
+}
