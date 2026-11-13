@@ -3,6 +3,7 @@
  * Starts only a local Vite dev server and mocks only the public store API.
  */
 import assert from 'node:assert/strict';
+import {existsSync} from 'node:fs';
 import {spawn} from 'node:child_process';
 import net from 'node:net';
 import {setTimeout as sleep} from 'node:timers/promises';
@@ -35,7 +36,8 @@ try{
     await sleep(125);
   }
   if(!ready)throw Error('LOCAL_VITE_NOT_READY: '+logs.slice(-900));
-  browser=await chromium.launch({headless:true});
+  const systemChrome=['/usr/bin/google-chrome','/usr/bin/chromium-browser','/opt/google/chrome/chrome'].find(existsSync);
+  browser=await chromium.launch({headless:true,...(systemChrome?{executablePath:systemChrome}:{})});
   const context=await browser.newContext({viewport:{width:390,height:844}});
   const page=await context.newPage();
   let submissions=0;
