@@ -118,7 +118,7 @@ test('G10 same-key exact replay skips all financial ports and duplicate audit',a
 
 test('G10 same-key changed amount fails without a second posting',async()=>{
   const h=harness();await run(h,raw());
-  await assert.rejects(run(h,raw({collected:'600'})),/IDEMPOTENCY_MISMATCH/);
+  await assert.rejects(run(h,raw({collected:'600'})),(e:unknown)=>(e as {code?:string})?.code==='IDEMPOTENCY_MISMATCH');
   assert.equal(h.steps.length,4);
 });
 
@@ -143,7 +143,7 @@ test('G10 stale stock/price and overcollection fail before return writer',async(
   await assert.rejects(run(h,raw()),/EXCHANGE_STALE_PRICE/);
   assert.deepEqual(h.steps,['LOCK']);
   const full=harness(6000);
-  await assert.rejects(run(full,raw({collected:'1001'})),/EXCHANGE_SETTLEMENT_MISMATCH/);
+  await assert.rejects(run(full,raw({collected:'1001'})),(e:unknown)=>(e as {code?:string})?.code==='EXCHANGE_SETTLEMENT_MISMATCH');
   assert.deepEqual(full.steps,['LOCK']);
 });
 
