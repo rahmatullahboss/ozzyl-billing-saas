@@ -171,13 +171,19 @@ export function registerStorefrontRoutes(app:FastifyInstance,deps:{
       if(!row.rowCount)fail(404,'IMAGE_NOT_FOUND','ছবি পাওয়া যায়নি');
       return row.rows[0] as {object_key:string;content_sha256:string};
     },{isolation:'REPEATABLE READ',readOnly:true});
+    // A published WebP can be cached briefly. ETag enables cheap conditional
+    // responses without reopening the media object; access scope is rechecked
+    // on every revalidation and unpublished products still return 404.
+    const etag='"'+info.content_sha256+'"';
+    reply.header('etag',etag).header('cache-control','public, max-age=60, must-revalidate')
+      .header('x-content-type-options','nosniff');
+    if(request.headers['if-none-match']===etag)return reply.code(304).send();
     let bytes:Buffer;
     try{bytes=await (await configuredMediaStore()).read(info.object_key);}
     catch{fail(503,'MEDIA_UNAVAILABLE','ছবিটি এখন পাওয়া যাচ্ছে না');}
     if(bytes.length<16||bytes.length>524288||binaryDigest(bytes)!==info.content_sha256)
       fail(503,'MEDIA_UNAVAILABLE','ছবিটি যাচাই করা যায়নি');
-    return reply.header('cache-control','no-store').header('x-content-type-options','nosniff')
-      .type('image/webp').send(bytes);
+    return reply.type('image/webp').send(bytes);
   });
 
   app.post('/api/storefront/:slug/orders',
