@@ -43,9 +43,11 @@ try{
     'do not use production checkout as independent QA source');
   assert.ok(!resolve(process.cwd()).startsWith('/data/pos/ozzyl-billing-release-'),
     'do not run the rehearsal from any live application release checkout');
-  assert.equal(MIGRATION_FILES.length,60,'expected canonical 60');
-  assert.equal(MIGRATION_FILES.at(-1),'064_membership_row_lock_anchor.sql');
-  assert.equal(new Set(MIGRATION_FILES.map(x=>Number(x.slice(0,3)))).size,60);
+  assert.ok([60,61].includes(MIGRATION_FILES.length),'expected canonical 60 or reviewed 61');
+  assert.equal(MIGRATION_FILES[59],'064_membership_row_lock_anchor.sql');
+  if(MIGRATION_FILES.length===61)
+    assert.equal(MIGRATION_FILES[60],'065_g11_coupon_financial_ledger.sql');
+  assert.equal(new Set(MIGRATION_FILES.map(x=>Number(x.slice(0,3)))).size,MIGRATION_FILES.length);
   assert.equal(Buffer.from(process.env.BILLING_BACKUP_KEY_B64??'','base64').length,
     32,'required authenticated backup recovery key missing');
   const sha=safeCommand('git',['rev-parse','HEAD']);
@@ -133,7 +135,9 @@ try{
   assert.equal(coupon.genericPosCouponForgeryDenied,true);
   assert.equal(coupon.noLoginCouponWriter,true);
   assert.equal(coupon.deferredFinancialTriggers,2);
-  assert.equal(coupon.canonicalMigrationLedgerUnchanged,60);
+  assert.equal(coupon.canonicalMigrationLedgerUnchanged,MIGRATION_FILES.length);
+  if(MIGRATION_FILES.length===61)
+    assert.equal(coupon.registered065MigratedUsingCanonicalRunner,true);
   assert.equal(result.productionDatabaseMutated,false);
   assert.equal(result.migrationAttempts,2);
   assert.equal(result.appRoleLeastPrivilege,true);
@@ -163,7 +167,7 @@ try{
     status:'G11_COUPON065_R2_RESTORED_PRODCOPY_PASS',
     sourceSha:sha,archiveDate:date,
     encryptedArchiveSha256:result.encryptedArchiveSha256,
-    canonicalMigrationCount:60,
+    canonicalMigrationCount:MIGRATION_FILES.length,
     financialFingerprintGroupsPreserved:result.retainedBaselineMetrics,
     originalInvoiceCount:result.originalInvoices,
     candidateMigrationAppliedOnlyToDisposableRestore:true,
