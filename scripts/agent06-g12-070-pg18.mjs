@@ -270,20 +270,21 @@ try{
     assert.equal(deleted.json().discarded,true);
     assert.equal((await http('GET',shopUrl+'/'+httpId,'qa-owner')).statusCode,404);
     check('real PG18 Fastify.inject CRUD, fake fixture actor, owner/cashier/tenant, stale CAS');
+    stage='SAME_SHOP_ROLE_FENCING';
+    const wrongBearer=await http('GET',shopUrl+'/'+draftId,'qa-cashier',undefined,bearer.get(cashierB));
+    assert.equal(wrongBearer.statusCode,404);
+    const spoofedOwner=await http('GET',shopUrl+'/'+draftId,'qa-owner',undefined,bearer.get(cashierB));
+    assert.equal(spoofedOwner.statusCode,404);
+    check('HTTP spoofed actor header cannot defeat DB bearer owner/cashier proof');
+  
   }finally{
     await app.close();
   }
-  stage='SAME_SHOP_ROLE_FENCING';
-  const wrongBearer=await http('GET',shopUrl+'/'+draftId,'qa-cashier',undefined,bearer.get(cashierB));
-  assert.equal(wrongBearer.statusCode,404);
-  const spoofedOwner=await http('GET',shopUrl+'/'+draftId,'qa-owner',undefined,bearer.get(cashierB));
-  assert.equal(spoofedOwner.statusCode,404);
-  check('HTTP spoofed actor header cannot defeat DB bearer owner/cashier proof');
   stage='EXPIRY';
   // Mutating the retention clock is test-only. Production identity trigger is immutable.
   await owner.query('ALTER TABLE commerce_held_carts DISABLE TRIGGER commerce_held_carts_immutable_identity');
   await owner.query(
-    "UPDATE commerce_held_carts SET expires_at=now()-interval '1 minute' WHERE shop_id=$1 AND id=$2",
+    "UPDATE commerce_held_carts SET created_at=now()-interval '8 days',expires_at=now()-interval '1 day' WHERE shop_id=$1 AND id=$2",
     [shopA,draftId]);
   await fails(read(cashier,draftId),'DRAFT_NOT_FOUND');
   await fails(update(cashier,draftId,2,editor()),'DRAFT_EXPIRED');
@@ -295,7 +296,7 @@ try{
   const foreignDraft=randomUUID();
   await create(foreignOwner,foreignDraft,editor('Foreign expired PII'));
   await owner.query(
-    "UPDATE commerce_held_carts SET expires_at=clock_timestamp()-interval '1 minute' WHERE shop_id=$1 AND id=$2",
+    "UPDATE commerce_held_carts SET created_at=now()-interval '8 days',expires_at=now()-interval '1 day' WHERE shop_id=$1 AND id=$2",
     [shopB,foreignDraft]);
   const ownExtraIds=[];
   for(let i=0;i<3;i++){
@@ -304,7 +305,7 @@ try{
     await create(shopOwner,nextId,editor('Synthetic expired PII '+i));
   }
   await owner.query(
-    "UPDATE commerce_held_carts SET expires_at=clock_timestamp()-interval '1 minute' WHERE shop_id=$1 AND id=ANY($2::uuid[])",
+    "UPDATE commerce_held_carts SET created_at=now()-interval '8 days',expires_at=now()-interval '1 day' WHERE shop_id=$1 AND id=ANY($2::uuid[])",
     [shopA,ownExtraIds]);
   await owner.query('ALTER TABLE commerce_held_carts ENABLE TRIGGER commerce_held_carts_immutable_identity');
   // Even though a backend role can pass an arbitrary shopId, FORCE RLS still
