@@ -95,8 +95,8 @@ test('Agent07 PG18: 2-shop source COGS, refund-adjusted margin and Owner-only co
           (id,shop_id,purchase_order_id,product_id,line_no,product_name,
            sale_unit_code,package_label,base_units_per_pack,pack_quantity,
            ordered_base_units,unit_cost_minor,line_total_minor)
-          VALUES($1,$2,$3,$4,1,'Verified purchased item','PCS','unit',1,$5,$5,$6,$7)`,
-          [orderLine,shop,order,product,inventoryQty,openingCost/inventoryQty,openingCost]);
+          VALUES($1,$2,$3,$4,1,'Verified purchased item','PCS','unit',1,$5,$6,$7,$8)`,
+          [orderLine,shop,order,product,inventoryQty,inventoryQty,openingCost/inventoryQty,openingCost]);
         await owner.query(`INSERT INTO purchase_receipts
           (id,shop_id,order_id,received_by,total_minor)
           VALUES($1,$2,$3,$4,$5)`,
@@ -104,8 +104,8 @@ test('Agent07 PG18: 2-shop source COGS, refund-adjusted margin and Owner-only co
         await owner.query(`INSERT INTO purchase_receipt_lines
           (id,shop_id,receipt_id,order_id,purchase_order_line_id,product_id,
            received_pack_quantity,received_base_units,received_cost_minor,stock_before,stock_after)
-          VALUES($1,$2,$3,$4,$5,$6,$7,$7,$8,0,$7)`,
-          [receiptLine,shop,receipt,order,orderLine,product,inventoryQty,openingCost]);
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,0,$10)`,
+          [receiptLine,shop,receipt,order,orderLine,product,inventoryQty,inventoryQty,openingCost,inventoryQty]);
         await owner.query(`UPDATE catalog_products SET stock_on_hand=$3
           WHERE shop_id=$1 AND id=$2`,[shop,product,inventoryQty]);
         await owner.query(`INSERT INTO stock_movements
