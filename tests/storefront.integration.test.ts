@@ -255,6 +255,18 @@ test('PostgreSQL 18 isolated storefront: tenant, publication, idempotent request
   assert.ok(domainSaved.json().txtValue.startsWith('ozzyl-verification='));
   const beforeActive=await send('GET','/api/storefront/host',undefined,undefined, {host:customHost});
   assert.equal(beforeActive.statusCode,404,beforeActive.body);
+  // Simulate a concurrent Cloudflare request with uncertain outcome.
+  // Neither stale DNS verification nor TLS refresh may reset it to ACTIVE.
+  await db.query(
+    "UPDATE storefront_custom_domains SET status='RECONCILE_REQUIRED',cloudflare_hostname_id='qa-edge-stale' WHERE shop_id=$1",
+    [shopA]);
+  const badVerify=await send('POST',prefix+'/storefront/domain/verify',{},cookieA);
+  assert.equal(badVerify.statusCode,409,badVerify.body);
+  const badRefresh=await send('POST',prefix+'/storefront/domain/refresh',{},cookieA);
+  assert.equal(badRefresh.statusCode,409,badRefresh.body);
+  const stillUncertain=await db.query(
+    'SELECT status FROM storefront_custom_domains WHERE shop_id=$1',[shopA]);
+  assert.equal(stillUncertain.rows[0].status,'RECONCILE_REQUIRED');
   // Test-only simulated Cloudflare edge activation: does not contact the API.
   await db.query(
     "UPDATE storefront_custom_domains SET status='ACTIVE',ssl_status='ACTIVE',verified_at=now(),cloudflare_hostname_id='qa-edge-only' WHERE shop_id=$1",
