@@ -27,6 +27,9 @@ import {registerCustomerRoutes} from './customer-routes.js';
 import {registerMarketingConsentRoutes} from './marketing-consent-routes.js';
 import {registerG11CampaignPreviewRoutes} from './g11-campaign-preview-routes.js';
 import {registerG11CampaignDraftRoutes} from './g11-campaign-draft-routes.js';
+import {registerG11MetaWebhookRoutes,isG11MetaCSRFExemptUrl} from './g11-meta-webhook-routes.js';
+import {registerG11MarketingScheduleRoutes} from './g11-marketing-schedule-routes.js';
+import {registerG11SmsWebhookRoutes,isG11SmsCSRFExemptUrl} from './g11-sms-webhook-routes.js';
 import {registerG11CouponRoutes} from './g11-coupon-routes.js';
 import {createPgMarketingConsentRepository} from './marketing-consent-pg-repository.js';
 import {MarketingConsentError} from '../shared/marketing-consent-contract.js';
@@ -318,7 +321,9 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     return request.ip;
   }});
   app.addHook('onRequest', async (request) => {
-    if (['POST','PUT','PATCH','DELETE'].includes(request.method)) {
+    if (['POST','PUT','PATCH','DELETE'].includes(request.method) &&
+        !(request.method==='POST'&&(isG11MetaCSRFExemptUrl(request.url)||
+          isG11SmsCSRFExemptUrl(request.url)))) {
       const origin = request.headers.origin;
       if (origin && origin !== config.appOrigin) bad('INVALID_ORIGIN','অবৈধ অনুরোধ',403);
       // Browser clients must provide a non-simple header, preventing cross-origin form CSRF.
@@ -379,6 +384,9 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   registerG11CampaignPreviewRoutes(app);
   // Optional Owner draft persistence fails closed until A00 registers its schema/writer.
   registerG11CampaignDraftRoutes(app);
+  registerG11MarketingScheduleRoutes(app);
+  await registerG11MetaWebhookRoutes(app);
+  await registerG11SmsWebhookRoutes(app);
   registerG11CouponRoutes(app);
   registerCustomerIntelligenceRoutes(app);
   registerProductIntelligenceRoutes(app);

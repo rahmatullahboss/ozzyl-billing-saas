@@ -9,6 +9,7 @@
  */
 import {scopedTx} from './db.js';
 import {CUSTOMER_INTELLIGENCE_SQL} from './customer-intelligence-service.js';
+import {g11RecipientIsVerified} from './g11-durable-schedule.js';
 import type {G11CampaignDraftReview} from '../shared/g11-campaign-draft.js';
 import type {CampaignDraftPreview} from '../shared/g11-campaign-preview.js';
 
@@ -93,6 +94,51 @@ export async function getG11ServerCampaignPreview(
     if(cohort.rowCount!==1)
       throw new G11PreviewError(503,'G11_RI03_NOT_READY',
         'গ্রাহক বিশ্লেষণের নির্ভরযোগ্য উৎস পাওয়া যায়নি');
-    return g11SuppressedAudiencePreview(draft,cohort.rows[0]);
+    const baseline=g11SuppressedAudiencePreview(draft,cohort.rows[0]);
+    // Production defaults to zero deliverable recipients. Do not confuse
+    // historical contacts/Owner checkbox with independently verified opt-in.
+    if(process.env.G11_PREVIEW_VERIFIED_ENABLED!=='YES'||
+       !process.env.G11_CONTACT_HMAC_KEY||
+       process.env.G11_CONTACT_HMAC_KEY.length<32||
+       draft.channel==='EMAIL'||BigInt(baseline.selectedCount)>100n)
+      return baseline;
+    const tables=await tx.query<{ready:boolean}>(`
+      SELECT to_regclass('public.g11_marketing_provider_accounts') IS NOT NULL
+        AND to_regclass('public.g11_marketing_verified_channel_events') IS NOT NULL
+        AS ready
+    `);
+    if(tables.rows[0]?.ready!==true)return baseline;
+    const provider=await tx.query<{provider_account_id:string}>(`
+      SELECT provider_account_id FROM g11_marketing_provider_accounts
+      WHERE shop_id=$1 AND channel=$2 AND active=true AND approved_at IS NOT NULL
+      ORDER BY approved_at DESC LIMIT 1
+    `,[shopId,draft.channel]);
+    const accountId=provider.rows[0]?.provider_account_id;
+    if(!accountId)return baseline;
+    const cohortFull=await tx.query<Record<string,unknown>>(
+      CUSTOMER_INTELLIGENCE_SQL,[shopId,draft.windowDays,draft.segment,100,0]);
+    const entire=cohortFull.rows[0];
+    if(!entire||String(entire.total)!==baseline.selectedCount||
+       !Array.isArray(entire.customers)||
+       BigInt(entire.customers.length)!==BigInt(baseline.selectedCount))
+      return baseline;
+    let eligible=0n;
+    for(const candidate of entire.customers as Record<string,unknown>[]){
+      if(candidate.active!==true||typeof candidate.id!=='string')continue;
+      const customer=await tx.query<{phone:string;active:boolean}>(`
+        SELECT phone,active FROM customers WHERE shop_id=$1 AND id=$2
+      `,[shopId,candidate.id]);
+      if(customer.rows[0]?.active&&await g11RecipientIsVerified(tx,shopId,
+        candidate.id,draft.channel,draft.purpose,accountId,customer.rows[0].phone))
+        eligible++;
+    }
+    const selected=BigInt(baseline.selectedCount);
+    const estimate=eligible*BigInt(draft.estimatedUnitCostMinor);
+    if(estimate>9_007_199_254_740_991n)
+      throw new G11PreviewError(409,'G11_PREVIEW_COST_OVERFLOW');
+    return {...baseline,source:'RI03_AND_RI07',
+      eligibleCount:eligible.toString(),suppressedCount:(selected-eligible).toString(),
+      estimatedCostMinor:estimate.toString(),
+      budgetExceeded:estimate>BigInt(draft.budgetMinor)};
   },{isolation:'REPEATABLE READ',readOnly:true});
 }

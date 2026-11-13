@@ -29,6 +29,10 @@ const previewTransport:G11CampaignDraftPreviewTransport={
     return {campaign:{id:id(3),state:'DRAFT',killSwitch:true},
       sendingEnabled:false,providerConfigured:false};
   },
+  schedule:async(_shop,_campaignId)=>({
+    status:'SCHEDULED_SAFE_OFF',queuedCount:1,suppressedCount:1,
+    reservedMinor:'50',sendingEnabled:false
+  }),
   list:async()=>({campaigns:saved,sendingEnabled:false})
 };
 const params=new URLSearchParams(location.search);

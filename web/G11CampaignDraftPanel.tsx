@@ -17,6 +17,10 @@ export type G11CampaignDraftPreviewTransport=Readonly<{
   /** Optional fail-closed persistence. Never a send or activation action. */
   save?:(request:G11CampaignDraftReview,requestKey:string,signal:AbortSignal)=>
     Promise<{campaign:{id:string;state:'DRAFT';killSwitch:true};sendingEnabled:false;providerConfigured:false}>;
+  schedule?:(shopId:string,campaignId:string,signal:AbortSignal)=>Promise<{
+    status:'SCHEDULED_SAFE_OFF'|'ALREADY_SCHEDULED';queuedCount:number;
+    suppressedCount:number;reservedMinor:string;sendingEnabled:false;
+  }>;
   list?:(shopId:string,signal:AbortSignal)=>Promise<{
     campaigns:readonly {id:string;title:string;channel:string;state:string;startsAt:string}[];
     sendingEnabled:false;
@@ -75,7 +79,9 @@ const localized={
     sendingOff:'Sending OFF · Approval OFF · কোনো মেসেজ পাঠানো হয়নি',
     notSaved:'ড্রাফট সার্ভারে সেভ না হওয়া পর্যন্ত কোনো স্থায়ী রেকর্ড নেই।',
     saveDraft:'সেভ ড্রাফট (Sending OFF)',saved:'ড্রাফট সেভ হয়েছে (Sending OFF)',saveFailed:'ড্রাফট সেভ হয়নি; Marketing schema বা নিরাপদ writer সক্রিয় নাও থাকতে পারে।',
-    listDrafts:'সেভ করা ড্রাফট দেখুন',listFailed:'সেভ করা ড্রাফট এখন লোড করা যাচ্ছে না।',noDrafts:'সেভ করা কোনো ড্রাফট নেই।'
+    listDrafts:'সেভ করা ড্রাফট দেখুন',listFailed:'সেভ করা ড্রাফট এখন লোড করা যাচ্ছে না।',noDrafts:'সেভ করা কোনো ড্রাফট নেই।',
+    schedule:'সময়সূচি ও কিউ প্রস্তুত (Sending OFF)',scheduleFailed:'যাচাইকৃত provider/consent ছাড়া কিউ প্রস্তুত করা যাচ্ছে না।',
+    scheduleSuccess:'সময়সূচি সংরক্ষিত, Sending OFF'
   },
   en:{
     title:'Campaign draft & preview',intro:'Planning only. This screen cannot send messages, export recipients or approve campaigns.',
@@ -95,7 +101,9 @@ const localized={
     sendingOff:'Sending OFF · Approval OFF · No messages sent',
     notSaved:'No persistent record exists until the server confirms a saved draft.',
     saveDraft:'Save draft (Sending OFF)',saved:'Draft saved (Sending OFF)',saveFailed:'Draft not saved; marketing schema or isolated writer may not be available.',
-    listDrafts:'View saved drafts',listFailed:'Saved drafts cannot be loaded now.',noDrafts:'No saved drafts.'
+    listDrafts:'View saved drafts',listFailed:'Saved drafts cannot be loaded now.',noDrafts:'No saved drafts.',
+    schedule:'Prepare schedule & queue (Sending OFF)',scheduleFailed:'A verified provider and consent are required to prepare this queue.',
+    scheduleSuccess:'Schedule saved, Sending OFF'
   }
 } as const;
 
@@ -112,6 +120,9 @@ export function G11CampaignDraftPanel({
   const [savedId,setSavedId]=useState<string|null>(null);
   const [saving,setSaving]=useState(false);
   const [saveError,setSaveError]=useState('');
+  const [scheduleBusy,setScheduleBusy]=useState(false);
+  const [scheduleError,setScheduleError]=useState('');
+  const [scheduleResult,setScheduleResult]=useState<null|{queuedCount:number;suppressedCount:number}>(null);
   const saveKey=useRef<string|null>(null);
   const [draftsList,setDraftsList]=useState<null|readonly {id:string;title:string;channel:string;state:string;startsAt:string}[]>(null);
   const [listBusy,setListBusy]=useState(false);
@@ -125,6 +136,7 @@ export function G11CampaignDraftPanel({
     controller.current?.abort();
     setDraft(emptyDraft(shopId));setCostText('0.50');setBudgetText('500.00');
     setPreview(null);setCheckedDraft(null);setSavedId(null);setSaveError('');
+    setScheduleResult(null);setScheduleError('');setScheduleBusy(false);
     saveKey.current=null;setSaving(false);setDraftsList(null);setListError('');
     setListBusy(false);setError('');setBusy(false);
   },[shopId,owner]);
@@ -134,12 +146,14 @@ export function G11CampaignDraftPanel({
   function update(patch:Partial<G11CampaignDraftInput>){
     generation.current++;controller.current?.abort();
     setPreview(null);setCheckedDraft(null);setSavedId(null);setSaveError('');
+    setScheduleResult(null);setScheduleError('');setScheduleBusy(false);
     saveKey.current=null;setSaving(false);setError('');setBusy(false);
     setDraft(current=>({...current,...patch}));
   }
   function updateMoney(which:'cost'|'budget',value:string){
     generation.current++;controller.current?.abort();
     setPreview(null);setCheckedDraft(null);setSavedId(null);setSaveError('');
+    setScheduleResult(null);setScheduleError('');setScheduleBusy(false);
     saveKey.current=null;setSaving(false);setError('');setBusy(false);
     if(which==='cost')setCostText(value);else setBudgetText(value);
     try{
@@ -192,6 +206,23 @@ export function G11CampaignDraftPanel({
     }catch{
       if(run===generation.current)setSaveError(l.saveFailed);
     }finally{if(run===generation.current)setSaving(false);}
+  }
+  async function prepareSchedule(){
+    if(!owner||!savedId||!previewTransport?.schedule||scheduleBusy||scheduleResult)return;
+    const run=generation.current;
+    const abort=new AbortController();setScheduleBusy(true);setScheduleError('');
+    try{
+      const result=await previewTransport.schedule(shopId,savedId,abort.signal);
+      if(run!==generation.current)return;
+      if(result.sendingEnabled!==false||
+         !['SCHEDULED_SAFE_OFF','ALREADY_SCHEDULED'].includes(result.status)||
+         !Number.isSafeInteger(result.queuedCount)||result.queuedCount<0||
+         !Number.isSafeInteger(result.suppressedCount)||result.suppressedCount<0)
+        throw new Error('G11_SCHEDULE_RECEIPT_INVALID');
+      setScheduleResult({queuedCount:result.queuedCount,
+        suppressedCount:result.suppressedCount});
+    }catch{if(run===generation.current)setScheduleError(l.scheduleFailed);}
+    finally{if(run===generation.current)setScheduleBusy(false);}
   }
   async function loadDrafts(){
     if(!owner||!previewTransport?.list||listBusy)return;
@@ -285,6 +316,13 @@ export function G11CampaignDraftPanel({
           onClick={()=>void saveDraft()}>{saving?'…':savedId?l.saved:l.saveDraft}</button>
       </div>}
       {savedId&&<p role="status">{l.saved} · {savedId}</p>}
+      {savedId&&previewTransport?.schedule&&<div className="g11-actions">
+        <button type="button" disabled={scheduleBusy||!!scheduleResult}
+          onClick={()=>void prepareSchedule()}>{scheduleBusy?'…':l.schedule}</button>
+      </div>}
+      {scheduleResult&&<p role="status">{l.scheduleSuccess} ·
+        {' '+scheduleResult.queuedCount} queued · {scheduleResult.suppressedCount} suppressed</p>}
+      {scheduleError&&<p role="alert" className="g11-error">{scheduleError}</p>}
       {saveError&&<p role="alert" className="g11-error">{saveError}</p>}
     </div>}
     {previewTransport?.list&&<div className="g11-results">

@@ -40,11 +40,20 @@ try{
     throw Error('G11M_SQL_'+e.code+'_POSITION_'+at+' '+
       (at?candidate.slice(Math.max(0,at-130),at+130):e.message));
   }
+  step='m4-candidate';
+  const m4=await readFile(new URL('../sql/candidates/agent09m_g11_verified_marketing_m4.sql',
+    import.meta.url),'utf8');
+  try{await owner.query(m4);}catch(e){
+    const at=Number(e.position??0);
+    throw Error('G11M_M4_SQL_'+e.code+'_POSITION_'+at+' '+
+      (at?m4.slice(Math.max(0,at-120),at+120):e.message));
+  }
   const rel=await owner.query(`
     SELECT relname,relrowsecurity,relforcerowsecurity FROM pg_class
     WHERE relname IN ('g11_campaigns','g11_campaign_jobs','g11_campaign_delivery_events',
-      'g11_campaign_suppressions','g11_campaign_webhook_receipts')`);
-  assert.equal(rel.rowCount,5);
+      'g11_campaign_suppressions','g11_campaign_webhook_receipts',
+      'g11_marketing_provider_accounts','g11_marketing_verified_channel_events')`);
+  assert.equal(rel.rowCount,7);
   assert.equal(rel.rows.every(r=>r.relrowsecurity&&r.relforcerowsecurity),true);
   const grant=await owner.query(`
     SELECT has_table_privilege('ozzyl_app','g11_campaigns','SELECT') AS appread,

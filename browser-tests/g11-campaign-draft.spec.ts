@@ -41,6 +41,8 @@ test('M3 390px owner saves synthetic draft; list is draft-only and never sends',
   await page.getByRole('button',{name:'নিরাপদ অডিয়েন্স প্রিভিউ'}).click();
   await page.getByRole('button',{name:'সেভ ড্রাফট (Sending OFF)'}).click();
   await expect(page.getByRole('button',{name:'ড্রাফট সেভ হয়েছে (Sending OFF)'})).toBeDisabled();
+  await page.getByRole('button',{name:'সময়সূচি ও কিউ প্রস্তুত (Sending OFF)'}).click();
+  await expect(page.getByText('সময়সূচি সংরক্ষিত, Sending OFF',{exact:false})).toBeVisible();
   await page.getByRole('button',{name:'সেভ করা ড্রাফট দেখুন'}).click();
   await expect(page.getByText('Synthetic Seasonal Offer',{exact:false})).toBeVisible();
   await expect(page.getByText('DRAFT',{exact:false})).toBeVisible();
