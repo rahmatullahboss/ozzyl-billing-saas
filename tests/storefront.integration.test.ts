@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID,createHash} from 'node:crypto';
+import {randomUUID,createHash,randomBytes} from 'node:crypto';
 import pg from 'pg';
 import {buildApp} from '../src/app.js';
 import {pool} from '../src/db.js';
@@ -47,6 +47,29 @@ test('PostgreSQL 18 isolated storefront: tenant, publication, idempotent request
       [digest,user]
     );
   }
+  // Simulated courier only: no live shipping requests or production keys.
+  const oldKey=process.env.OZZYL_COURIER_CREDENTIAL_KEY_B64;
+  const oldFetch=globalThis.fetch;
+  process.env.OZZYL_COURIER_CREDENTIAL_KEY_B64=randomBytes(32).toString('base64');
+  let bookingCalls=0;
+  let outboundAmounts:string[]=[];
+  let courierFails=false;
+  globalThis.fetch=async(input,init)=>{
+    assert.equal(String(input),'https://portal.packzy.com/api/v1/create_order');
+    bookingCalls++;
+    const payload=JSON.parse(String(init?.body)) as {cod_amount:string;invoice:string};
+    outboundAmounts.push(payload.cod_amount);
+    assert.match(payload.invoice,/^OZZ-[0-9a-f-]{36}$/);
+    if(courierFails)throw Error('simulated uncertain courier network response');
+    return new Response(JSON.stringify({
+      status:200,consignment:{consignment_id:100000+bookingCalls,tracking_code:'QA_TRACK_'+bookingCalls}
+    }),{status:200,headers:{'content-type':'application/json'}});
+  };
+  t.after(()=>{
+    globalThis.fetch=oldFetch;
+    if(oldKey===undefined)delete process.env.OZZYL_COURIER_CREDENTIAL_KEY_B64;
+    else process.env.OZZYL_COURIER_CREDENTIAL_KEY_B64=oldKey;
+  });
   const cookieA='ozzyl_session='+tokenA,cookieB='ozzyl_session='+tokenB;
   const baseHeaders={'x-ozzyl-client':'1','content-type':'application/json'};
   const send=(method:'GET'|'POST'|'PATCH'|'PUT',url:string,payload?:object,cookie?:string,extra?:Record<string,string>)=>
@@ -66,6 +89,17 @@ test('PostgreSQL 18 isolated storefront: tenant, publication, idempotent request
   },cookieA);
   assert.equal(product.statusCode,201,product.body);
   const productId=product.json().id as string;
+  const badCourier=await send('PUT',prefix+'/storefront/courier',
+    {autoBook:true,apiKey:'example-api-key',secretKey:'example-secret-key'},cookieB);
+  assert.equal(badCourier.statusCode,403,badCourier.body);
+  const configured=await send('PUT',prefix+'/storefront/courier',
+    {autoBook:true,apiKey:'example-api-key',secretKey:'example-secret-key'},cookieA);
+  assert.equal(configured.statusCode,200,configured.body);
+  assert.equal(configured.json().configured,true);
+  const safeConfig=await send('GET',prefix+'/storefront/courier',undefined,cookieA);
+  assert.equal(safeConfig.statusCode,200,safeConfig.body);
+  assert.ok(!safeConfig.body.includes('example-secret-key'));
+  assert.ok(!safeConfig.body.includes('credential_envelope'));
   const enable=await send('PUT',prefix+'/storefront/settings',{enabled:true,tagline:'Same local inventory'},cookieA);
   assert.equal(enable.statusCode,200,enable.body);
   const empty=await send('GET',publicUrl);
@@ -112,12 +146,22 @@ test('PostgreSQL 18 isolated storefront: tenant, publication, idempotent request
   const accepted=await send('POST',prefix+'/storefront/requests/'+requestId+'/accept',acceptance,cookieA);
   assert.equal(accepted.statusCode,200,accepted.body);
   assert.equal(accepted.json().status,'ACCEPTED');
+  assert.equal(accepted.json().courierQueued,true);
+  assert.equal(accepted.json().courier.status,'BOOKED');
+  assert.equal(bookingCalls,1);
+  assert.deepEqual(outboundAmounts,['31.98']);
+  const firstShip=await db.query(
+    'SELECT status,tracking_code,attempt_count FROM storefront_courier_shipments WHERE shop_id=$1 AND invoice_id=$2',
+    [shopA,accepted.json().invoiceId]);
+  assert.equal(firstShip.rows[0].status,'BOOKED');
+  assert.equal(Number(firstShip.rows[0].attempt_count),1);
   const invoiceId=accepted.json().invoiceId as string;
   assert.ok(invoiceId);
   const replayAcceptance=await send('POST',prefix+'/storefront/requests/'+requestId+'/accept',acceptance,cookieA);
   assert.equal(replayAcceptance.statusCode,200,replayAcceptance.body);
   assert.equal(replayAcceptance.json().invoiceId,invoiceId);
   assert.equal(replayAcceptance.json().replayed,true);
+  assert.equal(bookingCalls,1,'replayed acceptance never books twice');
   const inv=await db.query('SELECT total_minor,paid_minor,tracked_order,shop_id FROM invoices WHERE id=$1',[invoiceId]);
   assert.equal(Number(inv.rows[0].total_minor),3198);
   assert.equal(Number(inv.rows[0].paid_minor),0);
@@ -144,8 +188,58 @@ test('PostgreSQL 18 isolated storefront: tenant, publication, idempotent request
   assert.equal(Number(finalStock.rows[0].reserved_pieces),4);
   const finalInvoices=await db.query('SELECT count(*)::int AS count FROM invoices WHERE shop_id=$1 AND tracked_order=true',[shopA]);
   assert.equal(finalInvoices.rows[0].count,2);
+  assert.equal(bookingCalls,2,'only successfully accepted orders create shipments');
+  assert.deepEqual(outboundAmounts,['31.98','31.98']);
+  const totalShips=await db.query('SELECT count(*)::int AS n FROM storefront_courier_shipments WHERE shop_id=$1',[shopA]);
+  assert.equal(totalShips.rows[0].n,2);
+  // After an unknown response, an unconfirmed booking must NOT be retried by
+  // a replayed acceptance or by owner retry; human reconciliation is required.
+  const another=await send('POST',prefix+'/products',{
+    name:'Uncertain courier parcel',sku:'CUR-'+suffix,unitPriceMinor:10000,
+    active:true,trackStock:true,initialStockPieces:2
+  },cookieA);
+  assert.equal(another.statusCode,201,another.body);
+  const anotherId=another.json().id;
+  const pubAnother=await send('PATCH',prefix+'/storefront/products/'+anotherId,{published:true},cookieA);
+  assert.equal(pubAnother.statusCode,200,pubAnother.body);
+  const uncertainRequest=await send('POST',publicUrl+'/orders',
+    {...body,items:[{productId:anotherId,quantity:1}]},undefined,
+    {'idempotency-key':'storefront-'+randomUUID()});
+  assert.equal(uncertainRequest.statusCode,202,uncertainRequest.body);
+  courierFails=true;
+  const uncertainAcceptance=await send('POST',prefix+'/storefront/requests/'+uncertainRequest.json().reference+'/accept',acceptance,cookieA);
+  assert.equal(uncertainAcceptance.statusCode,200,uncertainAcceptance.body);
+  assert.equal(uncertainAcceptance.json().courier.status,'RECONCILE_REQUIRED');
+  const ambiguousInvoice=uncertainAcceptance.json().invoiceId;
+  const attempts=bookingCalls;
+  const forbiddenRetry=await send('POST',prefix+'/storefront/courier/shipments/'+ambiguousInvoice+'/retry',{},cookieA);
+  assert.equal(forbiddenRetry.statusCode,409,forbiddenRetry.body);
+  const replayAmbiguous=await send('POST',prefix+'/storefront/requests/'+uncertainRequest.json().reference+'/accept',acceptance,cookieA);
+  assert.equal(replayAmbiguous.statusCode,200,replayAmbiguous.body);
+  assert.equal(bookingCalls,attempts,'ambiguous courier result cannot rebook');
   const outsideScope=await pool.query('SELECT id FROM storefront_order_requests WHERE shop_id=$1',[shopA]);
   assert.equal(outsideScope.rowCount,0,'Forced RLS must hide buyer requests outside scoped transaction');
+  const customHost='shop.qa-example-store.com';
+  const domainSaved=await send('PUT',prefix+'/storefront/domain',{hostname:customHost},cookieA);
+  assert.equal(domainSaved.statusCode,200,domainSaved.body);
+  assert.equal(domainSaved.json().status,'PENDING');
+  assert.ok(domainSaved.json().txtValue.startsWith('ozzyl-verification='));
+  const beforeActive=await send('GET','/api/storefront/host',undefined,undefined, {host:customHost});
+  assert.equal(beforeActive.statusCode,404,beforeActive.body);
+  // Test-only simulated Cloudflare edge activation: does not contact the API.
+  await db.query(
+    "UPDATE storefront_custom_domains SET status='ACTIVE',ssl_status='ACTIVE',verified_at=now(),cloudflare_hostname_id='qa-edge-only' WHERE shop_id=$1",
+    [shopA]);
+  await db.query('UPDATE shops SET storefront_active_hostname=$2 WHERE id=$1',[shopA,customHost]);
+  const mapped=await send('GET','/api/storefront/host',undefined,undefined,{host:customHost});
+  assert.equal(mapped.statusCode,200,mapped.body);
+  assert.equal(mapped.json().slug,slugA);
+  const foreignProduct=await send('GET','/api/storefront/'+slugB,undefined,undefined,{host:customHost});
+  assert.equal(foreignProduct.statusCode,404,foreignProduct.body);
+  const customPublic=await send('GET',publicUrl,undefined,undefined,{host:customHost});
+  assert.equal(customPublic.statusCode,200,customPublic.body);
+  const customManagement=await send('GET',prefix+'/storefront/settings',undefined,cookieA,{host:customHost});
+  assert.equal(customManagement.statusCode,404,customManagement.body);
   const otherShop=await send('GET','/api/storefront/'+slugB);
   assert.equal(otherShop.statusCode,404,otherShop.body);
 });
