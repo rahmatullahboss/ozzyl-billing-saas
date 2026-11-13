@@ -1,0 +1,10 @@
+# G11 Coupon 065: production schema installed, feature activation intentionally OFF.
+# Safe only with canonical base Compose + existing auth/consent + media/refund overlays.
+# Future releases MUST retain G11_COUPON_LEDGER_PRESENT=true once coupon evidence exists.
+services:
+  app:
+    environment:
+      G11_COUPON_LEDGER_PRESENT: "true"
+      G11_COUPON_MANAGEMENT_ENABLED: "false"
+      G11_COUPON_POSTING_ENABLED: "false"
+      G11_COUPON_CHECKOUT_DATABASE_URL: ""
