@@ -1,6 +1,7 @@
 import React,{useCallback,useEffect,useState} from 'react';
 import {Store,ExternalLink,Copy,PackageCheck,Package,RefreshCw,CheckCircle2,XCircle,Globe,AlertCircle} from 'lucide-react';
 import './online-store-settings.css';
+import {StorefrontIntegrations} from './StorefrontIntegrations.js';
 type Settings={slug:string;enabled:boolean;tagline:string};
 type Product={id:string;name:string;sku:string;active:boolean;unitCode:string;published:boolean;availablePieces:number|null};
 type Request={id:string;customerName:string;customerPhone:string;customerAddress:string|null;note:string|null;items:Array<{productId:string;name:string;quantity:number;unitPriceMinor:number}>;totalMinor:number;status:'REQUESTED'|'ACCEPTED'|'REJECTED';invoiceId:string|null;createdAt:string};
@@ -138,5 +139,6 @@ export function OnlineStoreSettings({shopId}:{shopId:string}){
         </div>)}</div>}
       </article>}
     </>}
+    <StorefrontIntegrations shopId={shopId}/>
   </section>;
 }
