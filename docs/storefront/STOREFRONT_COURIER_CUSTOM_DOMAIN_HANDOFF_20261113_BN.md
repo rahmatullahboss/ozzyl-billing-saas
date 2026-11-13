@@ -12,14 +12,14 @@ Implemented on **feature branch** `feat/storefront-courier-domains-20261113`. Th
 4. The POST is a `REQUESTED` buyer **intent**. No payment or reservation until owner acceptance. Idempotency key protects network retries.
 5. OWNER chooses delivery date; accept creates exactly one **existing POS tracked order** and stock reservation in a tenant-scoped transaction. No separate invoice, customer/stock ledger or checkout writer.
 6. When merchant's Steadfast auto-book is ON and credentials configured, insert a unique courier intent within the same transaction. After invoice commit, send one `create_order`. Return receipt status `BOOKED`, `REJECTED` or `RECONCILE_REQUIRED`. Manual retry is possible only after definitive rejection, limited to 3.
-7. Courier tracking link appears on merchant screen after confirmed booking. An unknown/timeout result **never triggers auto retry**. Owner `Courier-এ যাচাই করুন` makes READ-ONLY `status_by_invoice` query to reconcile; it does not create another booking.
+7. Courier tracking link appears on merchant screen after confirmed booking. An unknown/timeout result **never triggers auto retry**. Owner `Courier-এ যাচাই করুন` makes READ-ONLY `status_by_invoice` query to reconcile; it does not create another booking. If the process stops after invoice commit but before courier HTTP, a `READY` row can be safely dispatched by the owner; a `DISPATCHING` row older than two minutes is first moved to `RECONCILE_REQUIRED`, never blindly resent.
 8. Courier status **does not** mark a POS invoice paid/delivered. Cash from courier COD is not silently posted to bank/cash. The owner must record actual settlement and handover using existing canonical POS workflows.
 
 ## Steadfast configuration
 
 - Each merchant needs their own active Steadfast merchant API key and secret. Enter both in `Online Store → Courier & Custom Domain`, then switch automatic booking ON. Default is **OFF**.
 - Deployment requires `OZZYL_COURIER_CREDENTIAL_KEY_B64`: a securely generated random 32-byte AES-256-GCM key encoded as canonical base64. Keep off source code and from logs; back it up in an approved secret store, because losing it makes stored credentials unreadable.
-- Hardcoded provider endpoint is `https://portal.packzy.com/api/v1`. No merchant-supplied base URL, avoiding SSRF. Provider communication uses per-call deadline, no blind retries and one booking reference per invoice (`OZZ-<invoice-uuid>`).
+- Hardcoded provider endpoint is `https://portal.packzy.com/api/v1`. No merchant-supplied base URL, avoiding SSRF. Provider request `cod_amount` is a BDT JSON **number** converted from the authoritative integer-poisha amount (the POS financial ledger remains integer). Provider communication uses per-call deadline, no blind retries and one booking reference per invoice (`OZZ-<invoice-uuid>`).
 - Do not enable production booking without sandbox/mock tests, actual merchant keys, trusted credentials, supported COD rules/fees and actual small-shipment UAT.
 - **Pathao is NOT enabled in this version**: Scalius' Pathao driver requires merchant OAuth credentials/store ID and exact provider city+zone (optional area) ID mapping, which Ozzyl's existing address form does not yet collect. Do not invent these mappings or send invalid Pathao orders.
 
