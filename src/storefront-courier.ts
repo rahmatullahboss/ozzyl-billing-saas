@@ -3,6 +3,9 @@ import type {PoolClient} from 'pg';
 import {z} from 'zod';
 import {scopedTx} from './db.js';
 import {HttpError} from './http-error.js';
+import {steadfastAdapter} from './courier-providers/steadfast.js';
+import type {MerchantCourierCredentials,CourierBookingResult} from './courier-providers/contracts.js';
+export {encodeTaka,steadfastPhone,steadfastTrackingLink} from './courier-providers/steadfast.js';
 
 export const courierCredentialsInput=z.strictObject({
   autoBook:z.boolean(),
@@ -13,22 +16,9 @@ export const courierCredentialsInput=z.strictObject({
     context.addIssue({code:'custom',message:'Both courier API credentials are required'});
 });
 export type CourierCredentialsInput=z.infer<typeof courierCredentialsInput>;
-type CourierKeys={apiKey:string;secretKey:string};
+type CourierKeys=MerchantCourierCredentials;
 type Claim={id:string;shopId:string;invoiceId:string;bookingRef:string;name:string;phone:string;address:string;dueMinor:number;note:string|null;envelope:string};
 export type DispatchOutcome={status:'BOOKED'|'REJECTED'|'RECONCILE_REQUIRED'|'NOT_READY';trackingCode?:string|null;invoiceId:string};
-const gateway='https://portal.packzy.com/api/v1';
-const timeoutMs=8000;
-const textLimit=16_384;
-const maxMoneyMinor=1_000_000_000_000;
-export function encodeTaka(minor:number):string{
-  if(!Number.isSafeInteger(minor)||minor<0||minor>maxMoneyMinor)throw new Error('INVALID_COURIER_AMOUNT');
-  return String(Math.trunc(minor/100))+'.'+String(minor%100).padStart(2,'0');
-}
-export function steadfastPhone(phone:string):string{
-  const normalized=phone.replace(/^\+88/,'');
-  if(!/^01[3-9]\d{8}$/.test(normalized))throw new Error('INVALID_COURIER_PHONE');
-  return normalized;
-}
 function encryptionKey():Buffer{
   const key=process.env.OZZYL_COURIER_CREDENTIAL_KEY_B64;
   if(!key)throw new HttpError(503,'COURIER_KEY_REQUIRED','Courier credential encryption key প্রস্তুত নেই');
@@ -90,58 +80,6 @@ export async function queueCourierAfterAcceptance(tx:PoolClient,shopId:string,re
     [shopId,requestId,invoiceId,bookingRef]);
   return true;
 }
-function providerResponse(payload:unknown):{id:string;tracking:string|null}|null{
-  if(!payload||typeof payload!=='object')return null;
-  const data=payload as Record<string,unknown>;
-  const row=data.consignment&&typeof data.consignment==='object'?data.consignment as Record<string,unknown>:null;
-  const id=row?.consignment_id;
-  const track=row?.tracking_code;
-  const validId=(typeof id==='number'&&Number.isSafeInteger(id)&&id>0)||
-    (typeof id==='string'&&/^[A-Za-z0-9_-]{1,160}$/.test(id));
-  if(!validId)return null;
-  const tracking=typeof track==='string'&&/^[A-Za-z0-9_-]{1,160}$/.test(track)?track:null;
-  return {id:String(id),tracking};
-}
-const definitiveRejection=(status:number)=>[400,401,403,404,413,415,422].includes(status);
-async function postCourier(keys:CourierKeys,claim:Claim,transport:typeof fetch):
-  Promise<{kind:'success';id:string;tracking:string|null}|
-  {kind:'rejected'|'ambiguous';code:string}>{
-  const payload={
-    invoice:claim.bookingRef,recipient_name:claim.name.slice(0,100),
-    recipient_phone:steadfastPhone(claim.phone),
-    recipient_address:claim.address.slice(0,250),
-    // Steadfast requires a JSON number (BDT); compute only from exact integer
-    // poisha, never from floating point financial arithmetic.
-    cod_amount:Number(encodeTaka(claim.dueMinor)),
-    delivery_type:0,
-    note:claim.note?.slice(0,250)||undefined
-  };
-  try{
-    const response=await transport(gateway+'/create_order',{
-      method:'POST',
-      headers:{'api-key':keys.apiKey,'secret-key':keys.secretKey,
-        'content-type':'application/json','accept':'application/json'},
-      body:JSON.stringify(payload),
-      signal:AbortSignal.timeout(timeoutMs),
-      redirect:'error'
-    });
-    const raw=await response.text();
-    if(raw.length>textLimit)return {kind:'ambiguous',code:'PROVIDER_RESPONSE_UNCLEAR'};
-    let json:unknown=null;
-    try{json=JSON.parse(raw);}catch{/* ambiguous response */}
-    if(response.ok){
-      const result=providerResponse(json);
-      return result?{kind:'success',id:result.id,tracking:result.tracking}:
-        {kind:'ambiguous',code:'PROVIDER_RESPONSE_UNCLEAR'};
-    }
-    return definitiveRejection(response.status)?
-      {kind:'rejected',code:'PROVIDER_REJECTED'}:
-      {kind:'ambiguous',code:'NETWORK_UNKNOWN'};
-  }catch{
-    // Timeout, reset, partial response, unknown result: NEVER automatically retry.
-    return {kind:'ambiguous',code:'NETWORK_UNKNOWN'};
-  }
-}
 async function claimShipment(shopId:string,invoiceId:string):Promise<Claim|null>{
   return scopedTx(shopId,async tx=>{
     const record=await tx.query(
@@ -172,9 +110,12 @@ async function claimShipment(shopId:string,invoiceId:string):Promise<Claim|null>
 export async function dispatchQueuedCourier(shopId:string,invoiceId:string,transport:typeof fetch=fetch):Promise<DispatchOutcome>{
   const claim=await claimShipment(shopId,invoiceId);
   if(!claim)return {status:'NOT_READY',invoiceId};
-  let result:Awaited<ReturnType<typeof postCourier>>;
+  let result:CourierBookingResult|{kind:'rejected';code:'PROVIDER_NOT_CONFIGURED'};
   try{
-    result=await postCourier(openCourierKeys(shopId,claim.envelope),claim,transport);
+    result=await steadfastAdapter.book(
+      openCourierKeys(shopId,claim.envelope),
+      {bookingRef:claim.bookingRef,name:claim.name,phone:claim.phone,address:claim.address,
+       dueMinor:claim.dueMinor,note:claim.note},transport);
   }catch{
     result={kind:'rejected',code:'PROVIDER_NOT_CONFIGURED'};
   }
@@ -217,30 +158,11 @@ export async function reconcileUncertainCourier(shopId:string,invoiceId:string,a
     return result.rows[0] as {booking_ref:string;credential_envelope:string};
   },{isolation:'REPEATABLE READ',readOnly:true});
   const keys=openCourierKeys(shopId,source.credential_envelope);
-  let providerStatus:string|null=null;
-  try{
-    const response=await transport(gateway+'/status_by_invoice/'+encodeURIComponent(source.booking_ref),{
-      method:'GET',
-      headers:{'api-key':keys.apiKey,'secret-key':keys.secretKey,'accept':'application/json'},
-      redirect:'error',signal:AbortSignal.timeout(timeoutMs)
-    });
-    const raw=await response.text();
-    if(response.ok&&raw.length<=textLimit){
-      const data=JSON.parse(raw) as {status?:unknown;delivery_status?:unknown};
-      const valid=new Set(['in_review','pending','pickup_assigned','picked_up','in_transit','out_for_delivery',
-        'delivered','partial_delivered','delivered_approval_pending','partial_delivered_approval_pending',
-        'hold','on_hold','returned','cancelled','cancelled_approval_pending']);
-      if(data.status===200&&typeof data.delivery_status==='string'&&
-        valid.has(data.delivery_status.toLowerCase()))providerStatus=data.delivery_status.toLowerCase();
-    }
-  }catch{/* not affirmative proof */}
-  if(!providerStatus)
+  const lookup=await steadfastAdapter.lookupByInvoice(keys,source.booking_ref,transport);
+  if(lookup.kind==='unknown')
     throw new HttpError(409,'COURIER_RECONCILIATION_NOT_PROVEN',
       'Courier-এ booking পাওয়া নিশ্চিত হয়নি; নতুন booking পাঠানো বন্ধ রাখুন');
-  // Terminal cancellation/return proves the provider saw the invoice, but
-  // does not prove a CURRENTLY BOOKED parcel. Never turn such cases into
-  // green BOOKED or allow a fresh booking automatically: manual review only.
-  if(new Set(['cancelled','cancelled_approval_pending','returned']).has(providerStatus))
+  if(lookup.kind==='terminal')
     throw new HttpError(409,'COURIER_TERMINAL_MANUAL_REVIEW',
       'Courier-এ parcel বাতিল/ফেরত দেখাচ্ছে; নতুন booking নয়, operator review প্রয়োজন');
   await scopedTx(shopId,async tx=>{
@@ -251,12 +173,7 @@ export async function reconcileUncertainCourier(shopId:string,invoiceId:string,a
       throw new HttpError(409,'COURIER_STATE_CHANGED','অন্য একটি reconciliation হয়ে গেছে');
     await tx.query(
       "INSERT INTO audit_events(shop_id,user_id,action,target_id,detail) VALUES($1,$2,'STOREFRONT_COURIER_RECONCILED',$3,$4::jsonb)",
-      [shopId,actorId,invoiceId,JSON.stringify({provider:'STEADFAST',bookingRef:source.booking_ref,providerStatus})]);
+      [shopId,actorId,invoiceId,JSON.stringify({provider:'STEADFAST',bookingRef:source.booking_ref,providerStatus:lookup.status})]);
   });
   return {status:'BOOKED',bookingRef:source.booking_ref};
-}
-
-export function steadfastTrackingLink(code:string|null):string|null{
-  return code&&/^[A-Za-z0-9_-]{1,160}$/.test(code)?
-    'https://steadfast.com.bd/t/'+encodeURIComponent(code):null;
 }
