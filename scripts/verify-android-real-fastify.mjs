@@ -38,14 +38,14 @@ const authSessionRole='ozzyl_android_sess_'+tag;
 const authControlRole='ozzyl_android_ctrl_'+tag;
 const sessionPass=randomBytes(24).toString('hex');
 const controlPass=randomBytes(24).toString('hex');
-const qaSessionUrl=new URL(qaOwnerUrl);qaSessionUrl.username=authSessionRole;qaSessionUrl.password=sessionPass;
-const qaControlUrl=new URL(qaOwnerUrl);qaControlUrl.username=authControlRole;qaControlUrl.password=controlPass;
 let localAuthRolesCreated=false;
 const email=n=>n+'-'+tag+'@example.invalid';
 const users=[email('owner-a'),email('owner-b'),email('cashier-a')];
 const adminUrl=new URL(owner);adminUrl.pathname='/postgres';
 const qaOwnerUrl=new URL(owner);qaOwnerUrl.pathname='/'+dbName;
 const qaAppUrl=new URL(app);qaAppUrl.pathname='/'+dbName;
+const qaSessionUrl=new URL(qaOwnerUrl);qaSessionUrl.username=authSessionRole;qaSessionUrl.password=sessionPass;
+const qaControlUrl=new URL(qaOwnerUrl);qaControlUrl.username=authControlRole;qaControlUrl.password=controlPass;
 const env={...process.env,NODE_ENV:'test',DATABASE_OWNER_URL:qaOwnerUrl.toString(),
   DATABASE_URL:qaAppUrl.toString(),ENABLE_LOCAL_SIGNUP:'false',
   OZZYL_INTEGRATION_QA:'1',API_HOST:'127.0.0.1',
