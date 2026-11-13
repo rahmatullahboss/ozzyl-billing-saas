@@ -15,12 +15,15 @@ export async function guardStorefrontHost(request:FastifyRequest,reply:FastifyRe
   if(isPrimaryStorefrontHost(request.headers.host))return {customOrigin:null,slug:null};
   const hostname=canonicalHost(request.headers.host);
   if(!hostname)throw new HttpError(404,'UNKNOWN_HOST','অজানা ওয়েব ঠিকানা');
-  const mapping=await findActiveCustomStore(request.headers.host);
-  if(!mapping)throw new HttpError(404,'CUSTOM_HOST_NOT_ACTIVE','এই ডোমেইনে স্টোর এখন চালু নয়');
   const path=storefrontPath(request.url);
-  const base='/api/storefront/'+mapping.slug;
   const staticAsset=path.startsWith('/assets/')||path.startsWith('/branding/')||
     path==='/favicon.ico'||path==='/robots.txt'||path==='/manifest.webmanifest';
+  // Static build assets contain no tenant data; serving them should not need a
+  // PostgreSQL lookup per JS/CSS request when using merchant domains.
+  if(staticAsset&&request.method==='GET')return {customOrigin:null,slug:null};
+  const mapping=await findActiveCustomStore(request.headers.host);
+  if(!mapping)throw new HttpError(404,'CUSTOM_HOST_NOT_ACTIVE','এই ডোমেইনে স্টোর এখন চালু নয়');
+  const base='/api/storefront/'+mapping.slug;
   const publicPath=path===base||path.startsWith(base+'/')||path==='/api/storefront/host';
   const shopPage=path==='/store/'+mapping.slug||path==='/store/'+mapping.slug+'/';
   if(path==='/'&&request.method==='GET'){
