@@ -90,6 +90,7 @@ async function cloudflare(method:'POST'|'GET'|'DELETE',path:string,payload?:unkn
   try{json=JSON.parse(raw) as Record<string,unknown>;}catch{/* malformed */}
   if(!response.ok||json?.success!==true)
     throw new HttpError(503,'EDGE_NOT_READY','Cloudflare custom hostname সক্রিয় করা যাচ্ছে না');
+  if(method==='DELETE'&&json.success===true)return {};
   const result=json.result;
   if(!result||typeof result!=='object')throw new HttpError(503,'EDGE_RESULT_UNKNOWN','Cloudflare উত্তর অসম্পূর্ণ');
   return result as Record<string,unknown>;
@@ -258,10 +259,10 @@ export function registerStorefrontDomainRoutes(app:FastifyInstance,deps:{
         'Domain-এর Cloudflare deletion নিশ্চিত নয়। পুনরায় register করবেন না; edge audit দরকার।');
     }
     return orderWrite(actor,true,async tx=>{
-      const row=await tx.query(
+      const removed=await tx.query(
         "UPDATE storefront_custom_domains SET status='DISABLED',cloudflare_hostname_id=NULL,ssl_status='PENDING',activated_at=NULL,updated_at=clock_timestamp() WHERE shop_id=$1 AND cloudflare_hostname_id=$2 AND status='RECONCILE_REQUIRED' RETURNING id",
         [shopId,row.cloudflare_hostname_id]);
-      if(!row.rowCount)throw new HttpError(409,'DOMAIN_STATE_CONFLICT','Domain state পরিবর্তিত হয়েছে');
+      if(!removed.rowCount)throw new HttpError(409,'DOMAIN_STATE_CONFLICT','Domain state পরিবর্তিত হয়েছে');
       await tx.query(
         "INSERT INTO audit_events(shop_id,user_id,action,detail) VALUES($1,$2,'STOREFRONT_CUSTOM_DOMAIN_DISABLED',$3::jsonb)",
         [shopId,actor.id,JSON.stringify({hostname:row.hostname})]);
