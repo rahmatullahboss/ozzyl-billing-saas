@@ -38,14 +38,14 @@ const oldDealer=[
 ] as const;
 const sql=(name:string)=>readFileSync(new URL('../sql/'+name,import.meta.url),'utf8');
 
-test('CP80 pinned POSNEXT 039 history is the immutable prefix of combined 60',()=>{
+test('CP80 pinned POSNEXT 039 history is the immutable prefix of combined 61',()=>{
  const index=MIGRATION_FILES.indexOf(posnextEnd);
  assert.equal(index,34);
- assert.equal(MIGRATION_FILES.length,60);
+ assert.equal(MIGRATION_FILES.length,61);
  assert.deepEqual(MIGRATION_FILES.slice(35,49),names);
   assert.deepEqual(MIGRATION_FILES.slice(49,51),[
    '054_marketing_consent_events.sql','055_cogs_evidence_sidecar.sql']);
- assert.deepEqual(MIGRATION_FILES.slice(51),[
+ assert.deepEqual(MIGRATION_FILES.slice(51,60),[
    '056_dealer_platform_acl_lockdown.sql',
    '057_dealer_platform_dedicated_role.sql',
    '058_dealer_verified_identity_lock.sql',
@@ -55,6 +55,7 @@ test('CP80 pinned POSNEXT 039 history is the immutable prefix of combined 60',()
     '062_auth_identity_control_acl_lockdown.sql',
     '063_consent_authenticated_writer.sql',
     '064_membership_row_lock_anchor.sql']);
+ assert.equal(MIGRATION_FILES[60],'065_g11_coupon_financial_ledger.sql');
  assert.deepEqual(MIGRATION_FILES.map(migrationNumber),
   [...MIGRATION_FILES.map(migrationNumber)].sort((a,b)=>a-b));
  assert.equal(new Set(MIGRATION_FILES.map(migrationNumber)).size,MIGRATION_FILES.length);
