@@ -54,10 +54,10 @@ export function registerStorefrontCourierRoutes(app:FastifyInstance,deps:{
     const actor=await owner(request,shopId,false);
     return orderRead(actor,async tx=>{
       const rows=await tx.query(
-        'SELECT invoice_id,provider,booking_ref,status,tracking_code,error_code,updated_at FROM storefront_courier_shipments WHERE shop_id=$1 ORDER BY created_at DESC,id DESC LIMIT 60',
+        'SELECT invoice_id,provider,provider_environment,booking_ref,status,tracking_code,error_code,updated_at FROM storefront_courier_shipments WHERE shop_id=$1 ORDER BY created_at DESC,id DESC LIMIT 60',
         [shopId]);
       return {shipments:rows.rows.map(r=>({
-        invoiceId:r.invoice_id,provider:r.provider,bookingRef:r.booking_ref,
+        invoiceId:r.invoice_id,provider:r.provider,environment:r.provider_environment,bookingRef:r.booking_ref,
         status:r.status,trackingCode:r.tracking_code,
         trackingUrl:r.provider==='STEADFAST'?steadfastTrackingLink(r.tracking_code):null,
         errorCode:r.error_code,updatedAt:r.updated_at
