@@ -89,6 +89,32 @@ test('G12 get rejects mismatched draft identity despite HTTP 200',async()=>{
   await expectKind(h.client.get(shop,draftId),'BAD_RESPONSE');
 });
 
+
+test('G12 restore-review accepts only server-scoped current product proof',async()=>{
+  const data=editor(),productId=data.rows[0].productId;
+  const products=[{shopId:shop,id:productId,name:'Catalogue item',active:true,
+    unitCode:'PCS',unitPriceMinor:12000,trackStock:true,stockOnHand:3,
+    reservedPieces:1,availableBaseUnits:2}];
+  const review={postingAllowed:false,requiresFreshCheckoutQuote:true,
+    issues:[{code:'CHECKOUT_SERVER_QUOTE_REQUIRED'}]};
+  const h=harness(()=>json({draft:serverDraft(data),products,review}));
+  const restored=await h.client.restore(shop,draftId);
+  assert.equal(restored.review.postingAllowed,false);
+  assert.equal(restored.products[0].availableBaseUnits,2);
+  assert.equal(h.sent[0].url,
+    '/api/shops/'+shop+'/held-carts/'+draftId+'/restore-review');
+  assert.equal(h.sent[0].init.cache,'no-store');
+  await expectKind(harness(()=>json({
+    draft:serverDraft(data),products:products.map(p=>({...p,shopId:secondShop})),review
+  })).client.restore(shop,draftId),'BAD_RESPONSE');
+  await expectKind(harness(()=>json({
+    draft:serverDraft(data),products:products.map(p=>({...p,id:randomUUID()})),review
+  })).client.restore(shop,draftId),'BAD_RESPONSE');
+  await expectKind(harness(()=>json({
+    draft:serverDraft(data),products,review:{...review,postingAllowed:true}
+  })).client.restore(shop,draftId),'BAD_RESPONSE');
+});
+
 test('G12 successful list reads only same-shop nonfinancial entries',async()=>{
   const h=harness(()=>json({
     drafts:[serverDraft(editor())],financialState:'DRAFT_ONLY',postingAllowed:false
