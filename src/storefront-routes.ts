@@ -6,6 +6,7 @@ import type {ShopActor} from './auth.js';
 import {scopedTx,pool} from './db.js';
 import {HttpError} from './http-error.js';
 import {checkoutCustomer} from './customer-schema.js';
+import {orderDate} from './order-delivery-schema.js';
 import {orderRead,orderWrite,createOrder,type OrderStockPort} from './order-delivery-repository.js';
 import {configuredMediaStore} from './retail/media-store.js';
 import {binaryDigest} from './retail/media-schema.js';
@@ -40,6 +41,7 @@ const intentInput=z.strictObject({
     {message:'Cart contains too many items',path:['items']});
 type IntentInput=z.infer<typeof intentInput>;
 const rejectInput=z.strictObject({reason:z.string().trim().min(8).max(300)});
+const acceptInput=z.strictObject({expectedDeliveryOn:orderDate});
 const storedItem=z.strictObject({
   productId:uuid,name:z.string().min(1).max(160),
   quantity:z.number().int().min(1).max(25),unitPriceMinor:z.number().int().min(0).safe()
@@ -60,8 +62,8 @@ const safeMinor=(value:unknown):number=>{
   if(!Number.isSafeInteger(n)||n<0)fail(409,'AMOUNT_OVERFLOW','মূল্য যাচাই করা যাচ্ছে না');
   return n;
 };
-function tomorrowDate():string{
-  return new Date(Date.now()+21600000+86400000).toISOString().slice(0,10);
+function dhakaDate():string{
+  return new Date(Date.now()+21600000).toISOString().slice(0,10);
 }
 async function publicShop(slug:string):Promise<string>{
   // shops.slug is a pre-existing globally UNIQUE public identifier. No new
@@ -295,6 +297,8 @@ export function registerStorefrontRoutes(app:FastifyInstance,deps:{
   app.post('/api/shops/:shopId/storefront/requests/:requestId/accept',async request=>{
     const {shopId,requestId}=requestParams.parse(request.params);
     const actor=await owner(request,shopId,deps.requireShop,deps.requireActive);
+    const input=acceptInput.parse(request.body);
+    if(input.expectedDeliveryOn<dhakaDate())fail(422,'DELIVERY_DATE_PAST','অতীতের ডেলিভারি তারিখ দেওয়া যাবে না');
     return orderWrite(actor,true,async tx=>{
       const existing=await tx.query(
         'SELECT * FROM storefront_order_requests WHERE shop_id=$1 AND id=$2 FOR UPDATE',[shopId,requestId]
@@ -321,7 +325,7 @@ export function registerStorefrontRoutes(app:FastifyInstance,deps:{
           address:row.customer_address??null,note:row.buyer_note??null},
         lines:items.map(i=>({description:i.name,quantity:String(i.quantity),
           unitPriceMinor:i.unitPriceMinor,productId:i.productId,requiresDelivery:true})),
-        handoverMethod:'SHIP_LATER',expectedDeliveryOn:tomorrowDate(),
+        handoverMethod:'SHIP_LATER',expectedDeliveryOn:input.expectedDeliveryOn,
         paymentDueOn:null,initialPayments:[],deliveryNote:'Online storefront — COD / pending fulfillment'
       },deps.stock);
       await tx.query(
