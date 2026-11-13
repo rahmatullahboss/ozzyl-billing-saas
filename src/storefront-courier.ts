@@ -196,6 +196,58 @@ export async function dispatchQueuedCourier(shopId:string,invoiceId:string,trans
   return {status:next,invoiceId,
     trackingCode:result.kind==='success'?result.tracking:null};
 }
+/**
+ * A timed-out create_order may already be accepted. This is a READ-ONLY courier
+ * lookup by the original invoice reference, never another create_order.
+ * Positive named provider status proves booking existence, even when the API
+ * does not return a tracking code. No delivery/stock/financial side effects.
+ */
+export async function reconcileUncertainCourier(shopId:string,invoiceId:string,actorId:string,
+  transport:typeof fetch=fetch):Promise<{status:'BOOKED';bookingRef:string}>{
+  const source=await scopedTx(shopId,async tx=>{
+    const result=await tx.query(
+      "SELECT c.booking_ref,c.status,s.credential_envelope FROM storefront_courier_shipments c JOIN shop_courier_settings s ON s.shop_id=c.shop_id WHERE c.shop_id=$1 AND c.invoice_id=$2",
+      [shopId,invoiceId]);
+    if(!result.rowCount||result.rows[0].status!=='RECONCILE_REQUIRED')
+      throw new HttpError(409,'COURIER_RECONCILE_NOT_REQUIRED','এই booking-এ reconciliation প্রয়োজন নেই');
+    if(!result.rows[0].credential_envelope)
+      throw new HttpError(503,'COURIER_NOT_CONFIGURED','Courier API key নেই');
+    return result.rows[0] as {booking_ref:string;credential_envelope:string};
+  },{isolation:'REPEATABLE READ',readOnly:true});
+  const keys=openCourierKeys(shopId,source.credential_envelope);
+  let providerStatus:string|null=null;
+  try{
+    const response=await transport(gateway+'/status_by_invoice/'+encodeURIComponent(source.booking_ref),{
+      method:'GET',
+      headers:{'api-key':keys.apiKey,'secret-key':keys.secretKey,'accept':'application/json'},
+      redirect:'error',signal:AbortSignal.timeout(timeoutMs)
+    });
+    const raw=await response.text();
+    if(response.ok&&raw.length<=textLimit){
+      const data=JSON.parse(raw) as {status?:unknown;delivery_status?:unknown};
+      const valid=new Set(['in_review','pending','pickup_assigned','picked_up','in_transit','out_for_delivery',
+        'delivered','partial_delivered','delivered_approval_pending','partial_delivered_approval_pending',
+        'hold','on_hold','returned','cancelled','cancelled_approval_pending']);
+      if(data.status===200&&typeof data.delivery_status==='string'&&
+        valid.has(data.delivery_status.toLowerCase()))providerStatus=data.delivery_status.toLowerCase();
+    }
+  }catch{/* not affirmative proof */}
+  if(!providerStatus)
+    throw new HttpError(409,'COURIER_RECONCILIATION_NOT_PROVEN',
+      'Courier-এ booking পাওয়া নিশ্চিত হয়নি; নতুন booking পাঠানো বন্ধ রাখুন');
+  await scopedTx(shopId,async tx=>{
+    const changed=await tx.query(
+      "UPDATE storefront_courier_shipments SET status='BOOKED',external_id=$3,error_code=NULL,updated_at=clock_timestamp() WHERE shop_id=$1 AND invoice_id=$2 AND status='RECONCILE_REQUIRED' RETURNING id",
+      [shopId,invoiceId,'BY_INVOICE:'+source.booking_ref]);
+    if(!changed.rowCount)
+      throw new HttpError(409,'COURIER_STATE_CHANGED','অন্য একটি reconciliation হয়ে গেছে');
+    await tx.query(
+      "INSERT INTO audit_events(shop_id,user_id,action,target_id,detail) VALUES($1,$2,'STOREFRONT_COURIER_RECONCILED',$3,$4::jsonb)",
+      [shopId,actorId,invoiceId,JSON.stringify({provider:'STEADFAST',bookingRef:source.booking_ref,providerStatus})]);
+  });
+  return {status:'BOOKED',bookingRef:source.booking_ref};
+}
+
 export function steadfastTrackingLink(code:string|null):string|null{
   return code&&/^[A-Za-z0-9_-]{1,160}$/.test(code)?
     'https://steadfast.com.bd/t/'+encodeURIComponent(code):null;
