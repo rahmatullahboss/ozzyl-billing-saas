@@ -45,14 +45,14 @@ export function StorefrontIntegrations({shopId}:{shopId:string}){
   }
   const courierReady=Boolean(courier?.configured||apiKey&&secretKey);
   return <div className="oz-integration-root">
-    <h3><Truck size={21}/> Courier & Custom Domain</h3>
-    <p>আপনার POS Order অপরিবর্তিত থাকে; অনলাইন COD অর্ডার গ্রহণের পরে courier booking করা হবে।</p>
+    <h3><Truck size={21}/> আমার দোকানের Courier & Custom Domain</h3>
+    <p>এই সেটিংস শুধু আপনার দোকানের জন্য। অনলাইন COD অর্ডার গ্রহণের পরে আপনার নিজের courier account দিয়ে booking হবে। অন্য দোকানের সেটিংস এখানে ব্যবহার করা হয় না।</p>
     {error&&<div role="alert" className="oz-integration-error">{error}</div>}
     {success&&<div role="status" className="oz-integration-success"><CheckCircle2 size={17}/>{success}</div>}
     <div className="oz-integration-grid">
       <section className="oz-integration-card">
-        <h4><Truck size={18}/> Steadfast Courier</h4>
-        <p>দোকানের নিজস্ব API Key ও Secret Key দিয়ে সরাসরি courier booking।</p>
+        <h4><Truck size={18}/> আমার Steadfast Account</h4>
+        <p>আপনার Steadfast Merchant Dashboard থেকে পাওয়া নিজের API Key ও Secret Key এখানে দিন। Ozzyl-এর কোনো shared courier account ব্যবহৃত হবে না।</p>
         <label>API Key <input type="password" autoComplete="off" placeholder={courier?.configured?'সেট করা আছে—বদলাতে হলে লিখুন':'Steadfast API Key'} value={apiKey} onChange={e=>setApiKey(e.target.value)}/></label>
         <label>Secret Key <input type="password" autoComplete="off" placeholder={courier?.configured?'গোপন রাখা হয়েছে':'Steadfast Secret Key'} value={secretKey} onChange={e=>setSecretKey(e.target.value)}/></label>
         <label className="oz-integration-check"><input type="checkbox" checked={autoBook} onChange={e=>setAutoBook(e.target.checked)}/> অর্ডার গ্রহণের পর স্বয়ংক্রিয় Courier Booking</label>
@@ -62,7 +62,7 @@ export function StorefrontIntegrations({shopId}:{shopId:string}){
           });
           setApiKey('');setSecretKey('');
         })}>{busy==='courier'?'সংরক্ষণ হচ্ছে...':'Courier সেটিংস সেভ'}</button>
-        <small><ShieldCheck size={14}/> Credentials encrypted; UI-তে আর ফেরত দেওয়া হয় না। Network error হলে অর্ডার আবার পাঠানো হবে না।</small>
+        <small><ShieldCheck size={14}/> এই দোকানের credential আলাদাভাবে encrypted থাকে এবং UI-তে ফেরত দেওয়া হয় না। নতুন credential দিলে শুধু এই দোকানেরটি বদলাবে। Network error হলে booking আবার পাঠানো হবে না।</small>
       </section>
       <section className="oz-integration-card">
         <h4><Globe size={18}/> Custom Domain</h4>
