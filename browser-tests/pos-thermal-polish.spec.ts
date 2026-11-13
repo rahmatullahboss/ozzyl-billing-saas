@@ -123,3 +123,46 @@ test('POS 58/80: professional two-line item hierarchy and 8 visually distinct re
   expect(existing.defaultPaper).toBe('POS80');
   expect(existing.defaultTemplate).toBe('classic');
 });
+
+
+test('print media gives grey POS labels solid black ink without grayscale filter',async({page})=>{
+  await page.goto('/login');
+  await page.emulateMedia({media:'print'});
+  const styles=await page.evaluate(()=>{
+    const output:Record<string,{filter:string;nameColor:string;subColor:string;subSize:number;metaColor:string;bandColor:string;bandBackground:string}>={};
+    for(const paper of ['POS58','POS80'] as const){
+      const wrap=document.createElement('section');
+      wrap.className='print-only print-'+paper;
+      wrap.innerHTML=`<article class="receipt-paper invoice-paper invoice-thermal thermal-redesign paper-${paper.toLowerCase()} template-${paper==='POS80'?'pos80_brand':'pos58_dense'}">
+        <div class="receipt-band">POS / RECEIPT</div>
+        <header class="r-header"><p>প্রধান সড়ক, বাংলাদেশ</p></header>
+        <div class="r-meta"><span><small>বিল নম্বর</small></span></div>
+        <div class="thermal-items"><div class="r-line"><span class="thermal-item-name"><strong>বিস্কুট</strong></span><span class="thermal-line-sub">2 x ৳133.00</span></div></div>
+        <footer class="r-footer"><small>ধন্যবাদ</small></footer>
+      </article>`;
+      document.body.append(wrap);
+      const paperNode=wrap.querySelector('.invoice-thermal')!;
+      const ink=(selector:string)=>getComputedStyle(wrap.querySelector(selector)!).color;
+      output[paper]={
+        filter:getComputedStyle(paperNode).filter,
+        nameColor:ink('.thermal-item-name strong'),
+        subColor:ink('.thermal-line-sub'),
+        subSize:Number.parseFloat(getComputedStyle(wrap.querySelector('.thermal-line-sub')!).fontSize),
+        metaColor:ink('.r-meta small'),
+        bandColor:ink('.receipt-band'),
+        bandBackground:getComputedStyle(wrap.querySelector('.receipt-band')!).backgroundColor
+      };
+      wrap.remove();
+    }
+    return output;
+  });
+  for(const result of Object.values(styles)){
+    expect(result.filter).toBe('none');
+    expect(result.nameColor).toBe('rgb(0, 0, 0)');
+    expect(result.subColor).toBe('rgb(0, 0, 0)');
+    expect(result.metaColor).toBe('rgb(0, 0, 0)');
+    expect(result.bandColor).toBe('rgb(0, 0, 0)');
+    expect(result.bandBackground).toBe('rgb(255, 255, 255)');
+    expect(result.subSize).toBeGreaterThanOrEqual(10);
+  }
+});
