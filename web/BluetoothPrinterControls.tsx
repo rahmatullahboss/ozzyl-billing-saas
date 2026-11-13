@@ -2,7 +2,7 @@ import React,{useRef,useState} from 'react';
 import {Bluetooth,CheckCircle2,Link2Off,Printer,ShieldCheck} from 'lucide-react';
 import type {PrintableInvoice} from './InvoiceTemplates.js';
 import type {PrintPaper,ReceiptTemplate} from './StoreTools.js';
-import {connectBlePrinter,disconnectBlePrinter,hasWebBluetooth,printBleReceipt,type PrinterConnection} from './bluetooth-printer.js';
+import {connectBlePrinter,disconnectBlePrinter,hasWebBluetooth,printBleReceipt,isBleChunkSize,type BleChunkSize,type PrinterConnection} from './bluetooth-printer.js';
 import './bluetooth-printer.css';
 import {hasNativeClassicPrinter} from './native-classic-printer.js';
 import {NativeClassicPrinterControls} from './NativeClassicPrinterControls.js';
@@ -19,7 +19,7 @@ export function BluetoothPrinterControls({bill,paper,template,connection,onChang
   const [message,setMessage]=useState('');
   const [error,setError]=useState('');
   const [progress,setProgress]=useState(0);
-  const [chunkSize,setChunkSize]=useState<20|64|128>(20);
+  const [chunkSize,setChunkSize]=useState<BleChunkSize>(20);
   const [cutMode,setCutMode]=useState<ReceiptCutMode>('OFF');
   // Synchronous single-flight lock: React state alone cannot stop same-tick double clicks.
   const inFlight=useRef(false);
@@ -70,12 +70,15 @@ export function BluetoothPrinterControls({bill,paper,template,connection,onChang
         : <button type="button" className="secondary ble-connect" disabled={!supported||connecting} onClick={connect}><Bluetooth size={16}/>{connecting?'কানেক্ট হচ্ছে…':'Bluetooth প্রিন্টার কানেক্ট করুন'}</button>}
     </div>
     {connected&&<label className="ble-speed">প্রিন্ট ডেটা (BLE প্যাকেট)
-      <select aria-label="Bluetooth প্যাকেট সাইজ" value={chunkSize} disabled={printing} onChange={e=>setChunkSize(Number(e.target.value) as 20|64|128)}>
+      <select aria-label="Bluetooth প্যাকেট সাইজ" value={chunkSize} disabled={printing} onChange={e=>{const size=Number(e.target.value);if(isBleChunkSize(size))setChunkSize(size);}}>
         <option value={20}>20 byte · বেশি সামঞ্জস্যপূর্ণ</option>
         <option value={64}>64 byte · দ্রুত, যদি সমর্থিত হয়</option>
         <option value={128}>128 byte · দ্রুত, যদি সমর্থিত হয়</option>
+        <option value={188}>188 byte · উচ্চ গতি (সমর্থিত হলে)</option>
+        <option value={256}>256 byte · পরীক্ষামূলক (MTU সমর্থন প্রয়োজন)</option>
       </select>
     </label>}
+    {connected&&chunkSize>=188&&<p className="ble-instructions" role="note">বড় BLE প্যাকেট সব প্রিন্টার সমর্থন করে না। প্রিন্ট অসম্পূর্ণ বা Bluetooth error হলে কাগজ দেখে 128/64/20 byte বেছে নিন; স্বয়ংক্রিয় পুনঃপ্রিন্ট হবে না।</p>}
     {connected&&<label className="ble-speed">অটো-কাট (cutter সমর্থিত প্রিন্টার)
       <select aria-label="Bluetooth অটো-কাট" value={cutMode} disabled={printing} onChange={e=>{
         const next=e.target.value as ReceiptCutMode;
