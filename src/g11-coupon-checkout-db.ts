@@ -11,10 +11,11 @@
  */
 import pg,{type PoolClient} from 'pg';
 import {config} from './config.js';
+import {DB_TRANSACTION_LIMITS,isBrokenDatabaseConnection,isConfirmedCommitRejection,uncertainCommitError} from './db-transaction-policy.js';
 
 const connection=process.env.G11_COUPON_CHECKOUT_DATABASE_URL??null;
 const couponPool=connection?
-  new pg.Pool({connectionString:connection,max:3,idleTimeoutMillis:15000}):null;
+  new pg.Pool({connectionString:connection,max:3,idleTimeoutMillis:15000,connectionTimeoutMillis:DB_TRANSACTION_LIMITS.poolAcquireMs}):null;
 if(couponPool)couponPool.on('error',()=>{/* Closed idle connection; next request fails closed. */});
 function sameTarget(x:URL,y:URL){
   return x.protocol===y.protocol&&x.hostname===y.hostname&&
@@ -58,8 +59,17 @@ export async function scopedG11CouponCheckoutTx<T>(
   if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(shopId))
     throw unavailable();
   const client=await couponPool!.connect().catch(()=>{throw unavailable();});
+  let commitInFlight=false;
+  let discardClient=false;
   try{
     await client.query('BEGIN');
+    await client.query(
+      "SELECT set_config('statement_timeout',$1,true),"+
+      "set_config('lock_timeout',$2,true),"+
+      "set_config('idle_in_transaction_session_timeout',$3,true)",
+      [String(DB_TRANSACTION_LIMITS.writeStatementMs)+'ms',
+       String(DB_TRANSACTION_LIMITS.lockMs)+'ms',
+       String(DB_TRANSACTION_LIMITS.idleInTransactionMs)+'ms']);
     const proof=await client.query<{allowed:boolean}>(`
       SELECT session_user=current_user
         AND session_user NOT IN ('ozzyl_app','ozzyl_owner')
@@ -89,12 +99,25 @@ export async function scopedG11CouponCheckoutTx<T>(
     if(proof.rows[0]?.allowed!==true)throw unavailable();
     await client.query("SELECT set_config('app.shop_id',$1,true)",[shopId]);
     const result=await action(client);
+    commitInFlight=true;
     await client.query('COMMIT');
+    commitInFlight=false;
     return result;
   }catch(error){
-    await client.query('ROLLBACK').catch(()=>undefined);
+    if(commitInFlight&&!isConfirmedCommitRejection(error)){
+      discardClient=true;
+      throw uncertainCommitError(error);
+    }
+    if(isBrokenDatabaseConnection(error)){
+      discardClient=true;
+      throw error;
+    }
+    try{await client.query('ROLLBACK');}catch{discardClient=true;}
     throw error;
-  }finally{client.release();}
+  }finally{
+    if(discardClient)client.release(new Error('Discard unreliable coupon checkout connection'));
+    else client.release();
+  }
 }
 /** Local synthetic QA teardown only; no production pool lifecycle side effect. */
 export async function closeG11CouponPoolForLocalQa(){
