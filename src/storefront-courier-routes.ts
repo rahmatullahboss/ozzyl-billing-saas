@@ -48,6 +48,38 @@ export function registerStorefrontCourierRoutes(app:FastifyInstance,deps:{
       }))};
     });
   });
+  app.post('/api/shops/:shopId/storefront/courier/shipments/:invoiceId/dispatch',async request=>{
+    const {shopId,invoiceId}=shipmentParams.parse(request.params);
+    const actor=await owner(request,shopId,true);
+    const ready=await orderRead(actor,async tx=>{
+      const r=await tx.query(
+        'SELECT status FROM storefront_courier_shipments WHERE shop_id=$1 AND invoice_id=$2',
+        [shopId,invoiceId]);
+      return r.rows[0]?.status??null;
+    });
+    if(ready!=='READY')
+      throw new HttpError(409,'COURIER_ALREADY_DISPATCHED',
+        'শুধু নতুন READY booking পাঠানো যাবে; অনিশ্চিত booking আবার পাঠাবেন না');
+    return dispatchQueuedCourier(shopId,invoiceId);
+  });
+  app.post('/api/shops/:shopId/storefront/courier/shipments/:invoiceId/recover',async request=>{
+    const {shopId,invoiceId}=shipmentParams.parse(request.params);
+    const actor=await owner(request,shopId,true);
+    return orderWrite(actor,true,async tx=>{
+      // A crashed dispatch may already have created a provider consignment.
+      // A stale row must become RECONCILE_REQUIRED, never READY/re-send.
+      const changed=await tx.query(
+        "UPDATE storefront_courier_shipments SET status='RECONCILE_REQUIRED',error_code='NETWORK_UNKNOWN',updated_at=clock_timestamp() WHERE shop_id=$1 AND invoice_id=$2 AND status='DISPATCHING' AND claimed_at<clock_timestamp()-interval '2 minutes' RETURNING id",
+        [shopId,invoiceId]);
+      if(!changed.rowCount)
+        throw new HttpError(409,'COURIER_RECOVERY_NOT_READY',
+          'এই courier dispatch এখনও চলতে পারে; পুরোনো হলেই যাচাই করা যাবে');
+      await tx.query(
+        "INSERT INTO audit_events(shop_id,user_id,action,target_id,detail) VALUES($1,$2,'STOREFRONT_COURIER_RECOVERY',$3,$4::jsonb)",
+        [shopId,actor.id,invoiceId,JSON.stringify({status:'RECONCILE_REQUIRED'})]);
+      return {status:'RECONCILE_REQUIRED',invoiceId};
+    });
+  });
   app.post('/api/shops/:shopId/storefront/courier/shipments/:invoiceId/reconcile',async request=>{
     const {shopId,invoiceId}=shipmentParams.parse(request.params);
     const actor=await owner(request,shopId,true);
