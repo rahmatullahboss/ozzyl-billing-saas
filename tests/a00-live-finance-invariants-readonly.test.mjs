@@ -5,7 +5,7 @@ import {assessFinanceReadOnlyCounts as check}
   from '../scripts/a00-live-finance-invariants-readonly.mjs';
 
 const zero={
-  migrationCount:60,cashShifts:0,cashOpenShifts:0,cashClosedShifts:0,
+  migrationCount:61,cashShifts:0,cashOpenShifts:0,cashClosedShifts:0,
   cashDrawerEvents:0,cashRefundPayouts:0,cashSnapshotMismatches:0,
   cashPayoutEventMismatches:0,cashRefundEventMismatches:0,
   supplierReturns:0,supplierAllocations:0,supplierReceivables:0,
@@ -48,7 +48,7 @@ test('missing, non-integer or negative counts and schema drift are HOLD',()=>{
     {...zero,supplierRefundReceipts:'0'}]){
     assert.equal(check(raw).status,'READONLY_FINANCE_DATA_UNAVAILABLE');
   }
-  assert.equal(check({...zero,migrationCount:61}).status,
+  for(const count of [60,62])assert.equal(check({...zero,migrationCount:count}).status,
     'READONLY_FINANCE_SCHEMA_MISMATCH');
 });
 test('CLI confines PostgreSQL to an explicit READ ONLY transaction',()=>{
