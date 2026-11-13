@@ -57,7 +57,7 @@ try {
     DEALER_DATABASE_URL:'',CONSENT_WRITER_DATABASE_URL:'',CASH_REFUND_DATABASE_URL:'',
     SMTP_URL:'smtp://127.0.0.1:55494',SMTP_FROM:'Ozzyl Local QA <qa@example.invalid>',
     EMAIL_PROVIDER:'smtp'};
-  const files=['tests/api.test.ts','tests/stock.test.ts'];
+  const files=['tests/api.test.ts','tests/stock.test.ts','tests/retail-staff-restore.test.ts'];
   for(const file of files) {
     const result=spawnSync(process.execPath,['--import','tsx','--test',file],
       {cwd:process.cwd(),env,encoding:'utf8',timeout:90_000,maxBuffer:8*1024*1024});
