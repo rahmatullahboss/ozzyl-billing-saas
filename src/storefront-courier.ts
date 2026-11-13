@@ -110,7 +110,9 @@ async function postCourier(keys:CourierKeys,claim:Claim,transport:typeof fetch):
     invoice:claim.bookingRef,recipient_name:claim.name.slice(0,100),
     recipient_phone:steadfastPhone(claim.phone),
     recipient_address:claim.address.slice(0,250),
-    cod_amount:encodeTaka(claim.dueMinor),
+    // Steadfast requires a JSON number (BDT); compute only from exact integer
+    // poisha, never from floating point financial arithmetic.
+    cod_amount:Number(encodeTaka(claim.dueMinor)),
     delivery_type:0,
     note:claim.note?.slice(0,250)||undefined
   };
