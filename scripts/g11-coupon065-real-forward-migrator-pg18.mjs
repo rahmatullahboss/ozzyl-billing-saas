@@ -3,8 +3,8 @@
  * including advisory-lock concurrency, in a disposable PostgreSQL 18.
  *
  * No production SQL/migration, credential, backup PUT, or feature activation.
- * The 61st manifest is generated only inside a temporary throwaway SOURCE
- * sandbox, never written to the Git worktree or original src/manifest.
+ * The 60/61 manifest variants are exercised only inside a temporary
+ * SOURCE sandbox, never written to the Git worktree or production schema.
  * All SQL dependencies are immutable source symlinks; candidate 065 is a
  * PRIVATE COPY and is deliberately tampered only inside the sandbox.
  */
@@ -76,16 +76,22 @@ try{
   assert.equal(checked('git',['rev-parse','HEAD']),
     process.env.G11_COUPON065_EXPECTED_SHA,'QA source SHA mismatch');
   const manifest=await expectedCouponLedger(root);
-  assert.equal(manifest.manifestCount,60,
-    'Production 065 manifest MUST remain unregistered for source-only QA');
+  assert.ok([60,61].includes(manifest.manifestCount),
+    'Only original 60 or reviewed 61-source release manifest allowed');
+  const sourceRegistered=manifest.manifestCount===61;
   assert.equal(manifest.candidateSha256,G11_COUPON_PINNED_SHA256);
   const officialManifest=await readFile(join(root,'src/migration-manifest.ts'),'utf8');
   const anchor="'064_membership_row_lock_anchor.sql'\n";
   assert.equal(officialManifest.split(anchor).length,2,
     'Cannot safely derive isolated 61 manifest');
-  const qaManifest=officialManifest.replace(anchor,
+  const qaManifest=sourceRegistered?officialManifest:officialManifest.replace(anchor,
     "'064_membership_row_lock_anchor.sql',\n  '"+
     G11_COUPON_FILENAME+"'\n");
+  const baselineManifest=sourceRegistered?
+    officialManifest.replace("  '"+G11_COUPON_FILENAME+"'\n",''):
+    officialManifest;
+  assert.notEqual(baselineManifest,qaManifest,
+    'Cannot derive 60-history and 61-release manifest pair');
   temp=await mkdtemp(join(tmpdir(),'g11-065-real-migrator-qa-'));
   const shadow=join(temp,'source');
   await mkdir(join(shadow,'src'),{recursive:true});
@@ -142,15 +148,17 @@ try{
     .rows[0].server_version_num)>=180000);
 
   stage='APPLY_REAL_CANONICAL_60';
-  const base=exec(process.execPath,['--import','tsx',
-    join(root,'src/migrate.ts')],{cwd:root,env});
+  await writeFile(join(shadow,'src/migration-manifest.ts'),baselineManifest);
+  const base=runner(shadow,env);
+  await writeFile(join(shadow,'src/migration-manifest.ts'),qaManifest);
   assert.equal(base.status,0,'Real 60 migration failed');
   assert.deepEqual([
     receipt(base.stdout).applied,receipt(base.stdout).ledgerEntries
   ],[60,60]);
   const baseline=await owner.query('SELECT filename,checksum FROM schema_migrations');
   assert.equal(baseline.rowCount,60);
-  const baselineProof=auditCouponLedgerHistory(baseline.rows,manifest);
+  const baselineProof=auditCouponLedgerHistory(baseline.rows,
+    {...manifest,manifestCount:60,sourceCandidateRegistered:false});
   assert.equal(baselineProof.status,'G11_065_EXACT_60_PREFIX_PREINSTALL');
 
   // Deliberately fail AFTER all 065 DDL, while the official migrator is in
@@ -257,7 +265,8 @@ try{
     verifiedForceRlsTables:3,verifiedDeferredFinanceTriggers:2,
     couponWriterNoLogin:true,
     candidateSqlSha256:G11_COUPON_PINNED_SHA256,
-    productionManifestStillUnregistered:true
+    sourceCandidateRegistered:sourceRegistered,
+    productionSchemaUntouched:true
   });
 }catch(error){
   process.exitCode=1;
