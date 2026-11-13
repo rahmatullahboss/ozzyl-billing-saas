@@ -54,9 +54,10 @@ test('PostgreSQL 18 isolated storefront: tenant, publication, idempotent request
   let bookingCalls=0;
   let outboundAmounts:number[]=[];
   let courierFails=false;
+  let courierLookupStatus='in_review';
   globalThis.fetch=async(input,init)=>{
     if(String(input).startsWith('https://portal.packzy.com/api/v1/status_by_invoice/'))
-      return new Response(JSON.stringify({status:200,delivery_status:'in_review'}),{
+      return new Response(JSON.stringify({status:200,delivery_status:courierLookupStatus}),{
         status:200,headers:{'content-type':'application/json'}});
     assert.equal(String(input),'https://portal.packzy.com/api/v1/create_order');
     bookingCalls++;
@@ -225,6 +226,15 @@ test('PostgreSQL 18 isolated storefront: tenant, publication, idempotent request
   const replayAmbiguous=await send('POST',prefix+'/storefront/requests/'+uncertainRequest.json().reference+'/accept',acceptance,cookieA);
   assert.equal(replayAmbiguous.statusCode,200,replayAmbiguous.body);
   assert.equal(bookingCalls,attempts,'ambiguous courier result cannot rebook');
+  courierLookupStatus='cancelled';
+  const cancelled=await send('POST',prefix+'/storefront/courier/shipments/'+ambiguousInvoice+'/reconcile',{},cookieA);
+  assert.equal(cancelled.statusCode,409,'Cancelled provider result requires operator review');
+  const stillUncertainCourier=await db.query(
+    'SELECT status FROM storefront_courier_shipments WHERE shop_id=$1 AND invoice_id=$2',
+    [shopA,ambiguousInvoice]);
+  assert.equal(stillUncertainCourier.rows[0].status,'RECONCILE_REQUIRED');
+  assert.equal(bookingCalls,attempts,'cancelled provider record must not create a new booking');
+  courierLookupStatus='in_review';
   const reconciled=await send('POST',prefix+'/storefront/courier/shipments/'+ambiguousInvoice+'/reconcile',{},cookieA);
   assert.equal(reconciled.statusCode,200,reconciled.body);
   assert.equal(reconciled.json().status,'BOOKED');
