@@ -56,7 +56,8 @@ export const MIGRATION_FILES=[
   '066_storefront_requests.sql',
   '067_storefront_courier.sql',
   '068_storefront_custom_domains.sql',
-  '069_merchant_pathao_courier.sql'
+  '069_merchant_pathao_courier.sql',
+  '070_courier_environment_evidence.sql'
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.
