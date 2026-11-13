@@ -457,9 +457,10 @@ test('PostgreSQL 18 isolated storefront: tenant, publication, idempotent request
   assert.equal(pathaoReplay.json().replayed,true);
   assert.equal(pathaoBookingCalls,1,'Pathao must never create a second consignment from replay');
   const pathaoShipment=await db.query(
-    'SELECT provider,status,package_weight_kg,tracking_code FROM storefront_courier_shipments WHERE shop_id=$1 AND invoice_id=$2',
+    'SELECT provider,provider_environment,status,package_weight_kg,tracking_code FROM storefront_courier_shipments WHERE shop_id=$1 AND invoice_id=$2',
     [shopB,afterWeight.json().invoiceId]);
   assert.equal(pathaoShipment.rows[0].provider,'PATHAO');
+  assert.equal(pathaoShipment.rows[0].provider_environment,'SANDBOX','No fake live parcel');
   assert.equal(pathaoShipment.rows[0].status,'BOOKED');
   assert.equal(Number(pathaoShipment.rows[0].package_weight_kg),0.75);
   const pathaoList=await send('GET',prefixB+'/storefront/courier/shipments',undefined,cookieB);
@@ -467,6 +468,9 @@ test('PostgreSQL 18 isolated storefront: tenant, publication, idempotent request
   assert.equal(pathaoList.json().shipments.find((x:{invoiceId:string})=>
     x.invoiceId===afterWeight.json().invoiceId).trackingUrl,null,
     'Do not invent a Pathao tracking URL');
+  assert.equal(pathaoList.json().shipments.find((x:{invoiceId:string})=>
+    x.invoiceId===afterWeight.json().invoiceId).environment,'SANDBOX',
+    'Merchant UI must label this TEST booking, never live');
   const switchingBack=await send('PUT',prefixB+'/storefront/courier',{
     provider:'STEADFAST',autoBook:true
   },cookieB);
