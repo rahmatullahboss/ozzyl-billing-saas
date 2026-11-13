@@ -1,8 +1,8 @@
 /**
  * G12 opt-in HTTP client for existing React/Vite web + Capacitor.
  *
- * NOT imported by main.tsx: A00 owns runtime integration and the backend
- * feature is OFF until migration/RLS release checks pass. This client NEVER
+ * Imported by the shared React/Capacitor Billing UI. The backend feature is
+ * default-OFF until A00 migration/RLS and security release checks pass. This client NEVER
  * posts sales, payments, stock, credit, refunds or delivery.
  *
  * The caller owns unsynced state. A network timeout does NOT prove a draft was
