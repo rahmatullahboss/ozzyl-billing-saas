@@ -334,6 +334,21 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   });
   app.setErrorHandler((error,request,reply)=>{
     if (error instanceof ZodError) return reply.code(422).send({code:'VALIDATION_ERROR',message:'ফর্মের তথ্য সঠিক নয়'});
+    if (error instanceof LoyaltyPolicyError)
+      return reply.code(409).send({code:error.code,message:'লয়্যালটি ব্যালেন্স, সদস্যপদ বা অফারের শর্ত পূরণ হয়নি'});
+    // G11 ledger guards fail closed at COMMIT, including concurrent redeem,
+    // claim replay and refund compensation. Return a safe client conflict;
+    // do not leak PostgreSQL detail or recast unrelated DB failures.
+    if(error&&typeof error==='object'&&
+       (error as {code?:string}).code==='23514'&&
+       /^G11_/.test((error as Error).message))
+      return reply.code(409).send({code:'G11_LOYALTY_LEDGER_CONFLICT',
+        message:'গ্রাহক পুরস্কার বা ছাড়ের লেনদেন যাচাই হয়নি'});
+    if(error&&typeof error==='object'&&
+       (error as {code?:string}).code==='23505'&&
+       /^g11_/.test(String((error as {constraint?:string}).constraint??'')))
+      return reply.code(409).send({code:'G11_LOYALTY_DUPLICATE',
+        message:'এই গ্রাহক পুরস্কার বা রেফারেল দাবি আগে নথিভুক্ত হয়েছে'});
     if (error instanceof HttpError || error instanceof StockError || error instanceof GoogleAuthError || error instanceof TaxError || error instanceof CustomerError) return reply.code(error.statusCode).send({code:error.code,message:error.message});
     if (error && typeof error === 'object' && 'statusCode' in error && typeof error.statusCode === 'number' && error.statusCode < 500) return reply.code(error.statusCode).send({code:'INVALID_REQUEST',message:'অনুরোধ সঠিক নয়'});
     request.log.error({err:error},'Request failed');

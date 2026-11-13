@@ -319,3 +319,41 @@ GRANT SELECT,INSERT ON g11_customer_membership_events,g11_points_accounts,
 -- nonfinancial timestamp column on an immutable lock anchor; trigger
 -- rejects actual changes. No UPDATE/DELETE on the financial events.
 GRANT UPDATE(created_at) ON g11_points_accounts TO ozzyl_app;
+
+-- Independent fail-closed protection: disabling the HTTP loyalty flag after
+-- selling rewards may never allow an ordinary refund/void to strand points.
+-- Deferral lets the existing financial transaction write its immutable
+-- compensation events before the invoice status change commits.
+CREATE FUNCTION g11_loyalty_closed_invoice_guard() RETURNS trigger
+LANGUAGE plpgsql AS $closed$
+BEGIN
+  IF NEW.status NOT IN ('VOIDED','REFUNDED') OR
+     NEW.status IS NOT DISTINCT FROM OLD.status THEN
+    RETURN NEW;
+  END IF;
+  IF EXISTS(
+    SELECT 1 FROM g11_points_events original
+     WHERE original.shop_id=NEW.shop_id AND original.source_invoice_id=NEW.id
+       AND original.kind IN ('EARN','REFERRAL','REDEEM')
+       AND NOT EXISTS(
+         SELECT 1 FROM g11_points_events reversal
+          WHERE reversal.shop_id=original.shop_id
+            AND reversal.customer_id=original.customer_id
+            AND reversal.source_invoice_id=NEW.id
+            AND reversal.source_event_id=original.id
+            AND reversal.kind=CASE WHEN original.kind='REDEEM'
+              THEN 'RESTORE_REDEEM' ELSE 'REVERSE_EARN' END
+       )
+  ) THEN
+    RAISE EXCEPTION 'G11_LOYALTY_CLOSED_WITHOUT_FULL_REVERSAL'
+      USING ERRCODE='23514';
+  END IF;
+  RETURN NEW;
+END $closed$;
+REVOKE ALL ON FUNCTION g11_loyalty_closed_invoice_guard() FROM PUBLIC,ozzyl_app;
+CREATE CONSTRAINT TRIGGER g11_loyalty_closed_invoice_requires_compensation
+  AFTER UPDATE OF status ON invoices
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+  WHEN (OLD.status IS DISTINCT FROM NEW.status AND
+        NEW.status IN ('VOIDED','REFUNDED'))
+  EXECUTE FUNCTION g11_loyalty_closed_invoice_guard();

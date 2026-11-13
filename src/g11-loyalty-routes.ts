@@ -137,6 +137,8 @@ export function registerG11LoyaltyRoutes(app:FastifyInstance,deps:Deps){
       const body=quote.parse(req.body);
       return {lines:await scopedTx(shopId,tx=>
         quoteLoyaltyProductPricesTx(tx,shopId,body.customerId,body.mode,body.productIds),
-        {isolation:'REPEATABLE READ',readOnly:true})};
+        // FOR SHARE price/catalog locks require a read-write transaction;
+        // this quote performs SELECT only, with no financial mutation.
+        {isolation:'REPEATABLE READ'})};
     }));
 }

@@ -15,11 +15,11 @@
 - These are **customer reward memberships**; never the `shops` Ozzyl Billing SaaS subscription.
 
 ## Schema & A00 migration reservation
-The branch deliberately contains **TWO UNNUMBERED, tenant-scoped, forward-only migration candidates**:
+The branch contains **TWO UNNUMBERED, tenant-scoped, forward-only migration candidates**. The owner refers to them as provisional **071–072**, which are **not yet final/pinned**:
 1. `sql/candidates/agent09l_rewards_unreserved.sql`: policies, memberships/history, account lock anchor, points history, referral codes/claims. Includes FORCE RLS on every table, composite tenant FKs, immutable ledger triggers, invoice/refund/void evidence guards and role grants. SQL enforces 1 earned lot per invoice, one reversal, unique referral claims, exact points and deferred matching to frozen invoice discount. `FOR UPDATE` on lock anchor uses narrowly granted `UPDATE(created_at)` permission with an immutable trigger; financial history has no UPDATE/DELETE.
 2. `sql/candidates/agent09l_pricing_unreserved.sql`: tier/wholesale product price rules, immutable price-rule event history and immutable invoice-line price snapshots with tenant FKs and FORCE RLS.
 
-**A00 must reserve fresh migration version numbers** after checking latest main and competing agents; do not rename to 066 blindly, replay old migrations or blindly merge old G11 SQL. Review checksum-locked `src/migration-manifest.ts` before registering. Both candidates applied in order to disposable PostgreSQL 18.6 after canonical SQL 001–065. They are intentionally **not in the migration manifest** and will not auto-deploy.
+**A00 must confirm or reassign provisional 071–072 after checking current main and other agents.** Do not rename to 066 blindly, replay old migrations, or merge without checksum locking in the canonical migration manifest. Both candidates applied in order to disposable PostgreSQL 18.6 after canonical SQL 001–065. They remain **unregistered** in this branch and will not auto-deploy.
 
 ## Feature flags — safe OFF by default
 All three are OFF by default:
@@ -55,14 +55,35 @@ Without flags the normal POS invoice, discount, stock, receipts, refunds and Saa
 - **7/7 Fastify subtests PASS** (8 including parent): RBAC for owner/cashier/anonymous, feature gates OFF, cross-tenant route guard, malformed IDs.
 - **Focused Coupon+Customer+Discount+Loyalty+Fastify route regression:** 60 PASS, 1 guarded integration test SKIPPED, 0 FAIL (61 total).
 - **TypeScript** `npm run typecheck` PASS; **Vite+API** `npm run build` PASS.
-- **Chromium actual browser, mocked isolated API** PASS: responsive widths 390, 768, 1280; owner Silver→Gold update, server quote request, 5 points→500 poisha discounted quote; disabling group mode for manual discount. Explicitly **NOT full-stack live API+PG browser UAT**.
+- **Chromium actual browser with mocked UI API** PASS: responsive widths 390, 768, 1280; owner Silver→Gold update, price quote, 5 points→500 poisha discount. **Separate from actual real HTTP+PG18 certification below.**
 
 ## A00 remaining gates / not yet claimed
 1. Reserve migration numbers; review grants/policies with current latest main and Agent 12 auth/security changes; register scripts in canonical migration manifest, checksum-lock and run fresh local SQL migration QA.
-2. Run **real authenticated API+PG18 checkout/void/full-refund E2E** with two independent owner/cashier sessions, cookie/CSRF and invoice idempotency. This branch's API tests use feature OFF, while PG18 tests use disposable direct SQL; **joint HTTP+PG18 flow not yet certified**.
+2. **Real authenticated owner API+PG18 checkout/void/full-refund E2E is now certified on this branch** (see below). A00 still needs a fresh combined-main SHA with Agent 12 auth changes, dedicated cashier permissions, and CSRF negative cases; branch-only proof does not certify production.
 3. Verify browser on real API 390/768/1280 with actual two shops, reset/price switching, user authorization; current browser QA uses mocked API and does not certify production.
 4. Verify physical POS58/POS80/scanner/real merchant acceptance separately when applicable. No physical hardware PASS is claimed.
 5. Review partial tracked-return loyalty clawback and credit/deferred-delivery eligibility before expansion; v1 loyalty supports **fully paid ordinary POS bills, full recorded refunds and voids only**. No active tax-ON/credit checkout UI for this feature.
 6. Run overall protected regressions and release backup/restore. Deploy **only from A00-approved main**; no production migration, flag activation, provider send, payout or subscription entitlement change by 09-L.
 
 **No credentials, marketing sends, customer phone consent assumptions or live money movement in this handoff.**
+
+## 2026-11-13 real HTTP + PG18 finishing and A00 handoff update
+
+**Result: 16/16 authenticated HTTP + PostgreSQL 18.6 scenarios PASS in a fresh disposable database.** This is no longer a direct-SQL-only claim.
+
+- The repeatable script is `scripts/qa-agent09l-real-http-pg18.ts`. It requires explicit `G11_AGENT09L_REAL_HTTP_QA=YES`; its target is the disposable localhost database `ozzyl_09l_realhttp_qa` on port 55583 and Fastify on 58757. Mailpit remains loopback SMTP 55494/API 55493. No real customers or production resources.
+- Real signup, Mailpit verification, Argon2 password login with dedicated restricted PostgreSQL session/control SQL LOGIN identities, HTTP session cookies, two shops, cross-shop rejection and committed sale/payment/points readback passed. The disposable PostgreSQL container uses localhost-only test `trust` host authentication; SQL role grants are enforced but this is **not a production password/TLS credential acceptance**.
+- 16 scenarios cover EARN, REDEEM, simultaneous 80+80 redemption (exactly one 201, one 409), idempotency replay, coupon/manual precedence, owner VOID including RESTORE_REDEEM, full refund and replay, runtime flag-OFF closed-invoice deferred guard, legitimate/duplicate/self/foreign referral, refund reversal of both the referred buyer and referrer bonus, SILVER/GOLD/VIP tiers, locked wholesale/tier quoted pricing and immutable invoice snapshots, expired lot denial/materialization, and refund-after-expiry without double debit.
+- The expiry scenario uses an intentionally controlled **disposable QA-only time-travel fixture**: a legally earned lot is aged by an owner SQL transaction with its immutable update trigger temporarily disabled and safely re-enabled, then the HTTP API must reject redemption and write the right compensation events. This is not a production data mutation path.
+- Fresh schema: canonical 001–065 plus candidate rewards and pricing SQL (provisional 071/072), both applied in order. The rewards candidate adds a DEFERRABLE closed-invoice compensation guard to reject a full refund/void when the Loyalty schema flag is mistakenly disabled, avoiding orphaned rewards.
+- Fixed actual HTTP defects: LoyaltyPolicyError and SQL G11 constraint conflicts previously surfaced as 500 instead of safe 409; PostgreSQL microsecond expiry truncation in JS Date prevented RESTORE_REDEEM on genuine void; tier/wholesale quote tried FOR SHARE inside a READ ONLY transaction; owner referral-code POST sent empty JSON content type; one scoped client used Promise.all queries and caused pg@9 deprecation warnings. All have source fixes.
+- Focused Coupon/Customer/Discount/Loyalty/Fastify tests: 60 PASS, one intentionally guarded integration SKIP, zero FAIL. `npm run build`: PASS. Chromium 390/768/1280 mocked UI browser: PASS. Distinguish browser-mock evidence from real Fastify+PG evidence.
+
+### Still required from A00 before deployment
+
+1. Reconfirm provisional 071–072 migration slots versus other agents; register finalized files in canonical immutable migration manifest without historical checksum changes.
+2. Bring changes forward to current origin/main (most recently observed `6810bb313fb2f8391eeaa70db01815dab6ee61c2`), reconcile Agent 12 authentication and shared billing/refund files; do not blindly merge.
+3. Run the same real HTTP+PG18 suite on the **exact integrated main SHA** and additional staff/cashier permission & CSRF negatives. Repeat full release regression, scoped grants, media+database restore, and UI smoke.
+4. Only then enable schema/management/posting flags under A00 release controls. No production migration, messaging, money transfer, provider activation, or live deployment was performed by Agent 09-L.
+
+**Status: branch task handoff ready; production activation is NOT certified.**

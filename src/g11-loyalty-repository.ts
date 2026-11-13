@@ -365,9 +365,9 @@ export async function compensateLoyaltyInvoiceTx(tx:Tx,actor:LoyaltyActor,invoic
   let reversed=0;
   for(const e of original.rows){
     const kind=e.kind==='REDEEM'?'RESTORE_REDEEM':'REVERSE_EARN';
-    const expiry=e.kind==='REDEEM'?await tx.query(
-      'SELECT expires_at FROM g11_points_events WHERE shop_id=$1 AND id=$2',
-      [actor.shopId,e.source_event_id]):null;
+    // Preserve original PostgreSQL microseconds. Sending TIMESTAMPTZ through
+    // JavaScript Date loses sub-millisecond precision, which fails the
+    // immutable RESTORE_REDEEM expiry-equality constraint on real HTTP void.
     // The expiry event already withdrew unused points. Reversing a later
     // refunded earn must NOT withdraw those expired points twice. Previously
     // redeemed benefits remain a negative carry-forward debt.
@@ -379,9 +379,16 @@ export async function compensateLoyaltyInvoiceTx(tx:Tx,actor:LoyaltyActor,invoic
     const row=await tx.query(`INSERT INTO g11_points_events
       (shop_id,customer_id,actor_user_id,kind,points_delta,
        source_invoice_id,source_event_id,expires_at)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING RETURNING id`,[
+      VALUES($1,$2,$3,$4,$5,$6,$7,
+        CASE WHEN $4='RESTORE_REDEEM' THEN (
+          SELECT lot.expires_at FROM g11_points_events redeemed
+          JOIN g11_points_events lot ON lot.shop_id=redeemed.shop_id
+            AND lot.id=redeemed.source_event_id
+          WHERE redeemed.shop_id=$1 AND redeemed.id=$7
+        ) ELSE NULL END)
+      ON CONFLICT DO NOTHING RETURNING id`,[
         actor.shopId,e.customer_id,actor.userId,kind,reversalDelta.toString(),
-        invoiceId,e.id,expiry?.rows[0]?.expires_at??null]);
+        invoiceId,e.id]);
     if(row.rowCount)reversed++;
   }
   return {reversed};
@@ -405,16 +412,17 @@ export async function issueLoyaltyReferralCodeTx(tx:Tx,actor:LoyaltyActor,custom
   return {code:output,replayed:!result.rowCount};
 }
 export async function loyaltyCustomerOverviewTx(tx:Tx,shopId:string,customerId:string){
-  const [membership,policy,balance,history,ref]=await Promise.all([
-    readLoyaltyMembershipTx(tx,shopId,customerId),
-    readLoyaltyPolicyTx(tx,shopId),
-    balanceLoyaltyPointsTx(tx,shopId,customerId),
-    tx.query(`SELECT kind,points_delta::text AS "pointsDelta",
-      source_invoice_id AS "invoiceId",expires_at AS "expiresAt",recorded_at AS "recordedAt"
-      FROM g11_points_events WHERE shop_id=$1 AND customer_id=$2
-      ORDER BY recorded_at DESC,id DESC LIMIT 100`,[shopId,customerId]),
-    tx.query('SELECT code FROM g11_referral_codes WHERE shop_id=$1 AND customer_id=$2',
-      [shopId,customerId])
-  ]);
+  // A scopedTx owns ONE PostgreSQL connection. Run commands sequentially;
+  // Promise.all(client.query(...)) triggers a pg@9 incompatibility warning and
+  // cannot provide parallel database execution over the same connection.
+  const membership=await readLoyaltyMembershipTx(tx,shopId,customerId);
+  const policy=await readLoyaltyPolicyTx(tx,shopId);
+  const balance=await balanceLoyaltyPointsTx(tx,shopId,customerId);
+  const history=await tx.query(`SELECT kind,points_delta::text AS "pointsDelta",
+    source_invoice_id AS "invoiceId",expires_at AS "expiresAt",recorded_at AS "recordedAt"
+    FROM g11_points_events WHERE shop_id=$1 AND customer_id=$2
+    ORDER BY recorded_at DESC,id DESC LIMIT 100`,[shopId,customerId]);
+  const ref=await tx.query('SELECT code FROM g11_referral_codes WHERE shop_id=$1 AND customer_id=$2',
+    [shopId,customerId]);
   return {membership,policy,balance,history:history.rows,referralCode:ref.rows[0]?.code??null};
 }
