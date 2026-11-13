@@ -1,0 +1,126 @@
+import React,{useCallback,useEffect,useState} from 'react';
+import {Store,ExternalLink,Copy,PackageCheck,Package,RefreshCw,CheckCircle2,XCircle,Globe,AlertCircle} from 'lucide-react';
+import './online-store-settings.css';
+type Settings={slug:string;enabled:boolean;tagline:string};
+type Product={id:string;name:string;sku:string;active:boolean;unitCode:string;published:boolean;availablePieces:number|null};
+type Request={id:string;customerName:string;customerPhone:string;customerAddress:string|null;note:string|null;items:Array<{productId:string;name:string;quantity:number;unitPriceMinor:number}>;totalMinor:number;status:'REQUESTED'|'ACCEPTED'|'REJECTED';invoiceId:string|null;createdAt:string};
+const money=(p:number)=>'৳'+(p/100).toLocaleString('bn-BD',{minimumFractionDigits:2,maximumFractionDigits:2});
+async function api<T>(url:string,init:RequestInit={}):Promise<T>{
+  const res=await fetch('/api'+url,{...init,credentials:'same-origin',headers:{'content-type':'application/json','x-ozzyl-client':'1',...(init.headers||{})}});
+  const result=await res.json().catch(()=>null);
+  if(!res.ok)throw new Error(result?.message||'অনুরোধটি সম্পন্ন করা যায়নি');
+  return result as T;
+}
+export function OnlineStoreSettings({shopId}:{shopId:string}){
+  const [settings,setSettings]=useState<Settings|null>(null);
+  const [products,setProducts]=useState<Product[]>([]);
+  const [requests,setRequests]=useState<Request[]>([]);
+  const [loading,setLoading]=useState(true);
+  const [busy,setBusy]=useState<string|null>(null);
+  const [error,setError]=useState('');
+  const [notice,setNotice]=useState('');
+  const [search,setSearch]=useState('');
+  const [tab,setTab]=useState<'products'|'requests'>('products');
+  const load=useCallback(async()=>{
+    setLoading(true);setError('');
+    try{
+      const prefix='/shops/'+shopId+'/storefront';
+      const [conf,catalog,orders]=await Promise.all([
+        api<Settings>(prefix+'/settings'),
+        api<{products:Product[]}>(prefix+'/products'),
+        api<{requests:Request[]}>(prefix+'/requests')
+      ]);
+      setSettings(conf);setProducts(catalog.products);setRequests(orders.requests);
+    }catch(e){setError((e as Error).message);}
+    finally{setLoading(false);}
+  },[shopId]);
+  useEffect(()=>{void load();},[load]);
+  async function save(){
+    if(!settings||busy)return;
+    setBusy('settings');setError('');setNotice('');
+    try{
+      const r=await api<Omit<Settings,'slug'>>('/shops/'+shopId+'/storefront/settings',{
+        method:'PUT',body:JSON.stringify({enabled:settings.enabled,tagline:settings.tagline})
+      });
+      setSettings({...settings,...r});setNotice('স্টোর সেটিংস সংরক্ষিত হয়েছে');
+    }catch(e){setError((e as Error).message);}
+    finally{setBusy(null);}
+  }
+  async function publish(product:Product){
+    if(busy)return;
+    setBusy(product.id);setError('');setNotice('');
+    try{
+      const r=await api<{published:boolean}>('/shops/'+shopId+'/storefront/products/'+product.id,{
+        method:'PATCH',body:JSON.stringify({published:!product.published})
+      });
+      setProducts(list=>list.map(x=>x.id===product.id?{...x,published:r.published}:x));
+    }catch(e){setError((e as Error).message);}
+    finally{setBusy(null);}
+  }
+  async function handle(request:Request,action:'accept'|'reject'){
+    if(busy)return;
+    let reason='';
+    if(action==='reject'){
+      const answer=window.prompt('অর্ডার বাতিলের কারণ (কমপক্ষে ৮ অক্ষর)', 'পণ্য এখন পাওয়া যাচ্ছে না');
+      if(answer===null)return;
+      reason=answer.trim();
+      if(reason.length<8){setError('বাতিলের কারণ অন্তত ৮ অক্ষরের হতে হবে');return;}
+    }else if(!window.confirm('অনুরোধ গ্রহণ করলে বর্তমান মূল্যে একটি Tracked Order তৈরি হবে এবং স্টক রিজার্ভ হবে। নিশ্চিত?'))return;
+    setBusy(request.id);setError('');setNotice('');
+    try{
+      await api('/shops/'+shopId+'/storefront/requests/'+request.id+'/'+action,{
+        method:'POST',body:JSON.stringify(action==='reject'?{reason}:{})
+      });
+      setNotice(action==='accept'?'Order তৈরি ও স্টক রিজার্ভ হয়েছে':'অনুরোধ বাতিল হয়েছে');
+      await load();
+    }catch(e){setError((e as Error).message);}
+    finally{setBusy(null);}
+  }
+  const publishedCount=products.filter(p=>p.published).length;
+  const waiting=requests.filter(o=>o.status==='REQUESTED').length;
+  const filtered=products.filter(p=>(p.name+' '+p.sku).toLowerCase().includes(search.trim().toLowerCase()));
+  const url=settings?window.location.origin+'/store/'+settings.slug:'';
+  return <section className="oz-admin-online">
+    <div className="oz-admin-online-heading"><div><span className="oz-admin-online-kicker"><Globe size={15}/> OZZYL ONLINE STORE</span><h2>আপনার দোকান, এখন অনলাইনেও</h2><p>POS-এর একই পণ্য, একই মূল্যে—আলাদা করে catalog লিখতে হবে না।</p></div><button type="button" className="oz-admin-online-refresh" onClick={()=>void load()} disabled={loading||Boolean(busy)}><RefreshCw size={16}/> রিফ্রেশ</button></div>
+    {error&&<div className="oz-admin-online-error" role="alert"><AlertCircle size={18}/>{error}</div>}
+    {notice&&<div className="oz-admin-online-notice" role="status"><CheckCircle2 size={18}/>{notice}</div>}
+    {loading&&!settings?<p>স্টোর সেটিংস লোড হচ্ছে...</p>:settings&&<>
+      <div className="oz-admin-online-columns">
+        <article className="oz-admin-online-card">
+          <h3><Store size={20}/> স্টোর চালু করুন</h3>
+          <div className="oz-admin-online-switch"><div><strong>Public Storefront</strong><span>ডিফল্টে বন্ধ; কেবল আপনার প্রকাশিত পণ্য দেখা যাবে</span></div><label><input type="checkbox" checked={settings.enabled} onChange={e=>setSettings(s=>s?{...s,enabled:e.target.checked}:s)}/><span>{settings.enabled?'চালু':'বন্ধ'}</span></label></div>
+          <label className="oz-admin-online-field">স্টোরের সংক্ষিপ্ত পরিচিতি<textarea rows={2} maxLength={220} value={settings.tagline} onChange={e=>setSettings(s=>s?{...s,tagline:e.target.value}:s)} placeholder="আপনার দোকানের বিশেষত্ব লিখুন"/></label>
+          <button type="button" className="oz-admin-online-primary" onClick={()=>void save()} disabled={Boolean(busy)}>{busy==='settings'?'সেভ হচ্ছে...':'সেটিংস সংরক্ষণ'}</button>
+        </article>
+        <article className="oz-admin-online-card">
+          <h3><Globe size={20}/> দোকানের লিংক</h3>
+          <div className="oz-admin-online-url">{url}</div>
+          <div className="oz-admin-online-actions"><button type="button" onClick={()=>{void navigator.clipboard.writeText(url).then(()=>setNotice('লিংক কপি হয়েছে')).catch(()=>setError('লিংক কপি করা যায়নি'));}}><Copy size={16}/> লিংক কপি</button>
+          <a href={'/store/'+settings.slug} target="_blank" rel="noopener noreferrer"><ExternalLink size={16}/> স্টোর দেখুন</a></div>
+          <div className="oz-admin-online-stats"><div><strong>{products.length}</strong><small>ক্যাটালগ পণ্য</small></div><div><strong>{publishedCount}</strong><small>অনলাইনে প্রকাশিত</small></div><div><strong>{waiting}</strong><small>Pending Request</small></div></div>
+        </article>
+      </div>
+      <div className="oz-admin-online-tabs">
+        <button type="button" className={tab==='products'?'selected':''} onClick={()=>setTab('products')}><Package size={17}/> প্রকাশিত পণ্য</button>
+        <button type="button" className={tab==='requests'?'selected':''} onClick={()=>setTab('requests')}><PackageCheck size={17}/> অনলাইন অর্ডার {waiting>0&&<b>{waiting}</b>}</button>
+      </div>
+      {tab==='products'&&<article className="oz-admin-online-card">
+        <div className="oz-admin-online-listhead"><div><h3>Online Product Publishing</h3><p>কোন পণ্য অনলাইনে দেখা যাবে, তা নির্বাচন করুন।</p></div><input placeholder="নাম বা SKU দিয়ে খুঁজুন" value={search} onChange={e=>setSearch(e.target.value)}/></div>
+        <div className="oz-admin-online-products">{filtered.map(p=><div className="oz-admin-online-product" key={p.id}><div><strong>{p.name}</strong><small>{p.sku||'SKU নেই'} · {p.availablePieces===null?'স্টক ট্র্যাকিং বন্ধ':'বিক্রয়যোগ্য '+p.availablePieces+'টি'}</small></div><label><input type="checkbox" checked={p.published} disabled={Boolean(busy)||!p.active||p.unitCode!=='PCS'} onChange={()=>void publish(p)}/><span>{p.published?'অনলাইনে আছে':'অপ্রকাশিত'}</span></label></div>)}
+          {filtered.length===0&&<p>এখানে কোনো পণ্য পাওয়া যায়নি।</p>}</div>
+        <p className="oz-admin-online-help">শুধু সক্রিয় PCS পণ্য প্রথম সংস্করণে অনলাইনে প্রকাশ করা যাবে। পণ্যের দাম, নাম ও স্টক POS Catalog থেকেই নিয়ন্ত্রিত হবে।</p>
+      </article>}
+      {tab==='requests'&&<article className="oz-admin-online-card">
+        <div className="oz-admin-online-listhead"><div><h3>অনলাইন অর্ডার অনুরোধ</h3><p>গ্রহণ করলে বিদ্যমান Tracked Order ও স্টক রিজার্ভেশন ব্যবহার হবে।</p></div></div>
+        {requests.length===0?<p>এখনো কোনো অনলাইন অর্ডার নেই।</p>:<div className="oz-admin-online-requests">{requests.map(r=><div className="oz-admin-online-request" key={r.id}>
+          <div className="oz-admin-online-request-head"><div><strong>{r.customerName}</strong><span>{r.customerPhone} · {new Date(r.createdAt).toLocaleString('bn-BD')}</span></div><b className={'oz-admin-online-status status-'+r.status.toLowerCase()}>{r.status}</b></div>
+          <p>{r.customerAddress||'ঠিকানা দেওয়া নেই'}</p>
+          <ul>{r.items.map((i,index)=><li key={index}>{i.name} × {i.quantity} <b>{money(i.quantity*i.unitPriceMinor)}</b></li>)}</ul>
+          <div className="oz-admin-online-request-foot"><strong>মোট {money(r.totalMinor)}</strong>
+          {r.status==='REQUESTED'&&<div><button type="button" className="accept" disabled={Boolean(busy)} onClick={()=>void handle(r,'accept')}><CheckCircle2 size={15}/> গ্রহণ</button><button type="button" className="reject" disabled={Boolean(busy)} onClick={()=>void handle(r,'reject')}><XCircle size={15}/> বাতিল</button></div>}
+          {r.invoiceId&&<span>Invoice: {r.invoiceId}</span>}</div>
+        </div>)}</div>}
+      </article>}
+    </>}
+  </section>;
+}
