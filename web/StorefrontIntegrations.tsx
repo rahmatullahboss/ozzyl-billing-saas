@@ -1,7 +1,12 @@
 import React,{useCallback,useEffect,useState} from 'react';
 import {Globe,Truck,ShieldCheck,CheckCircle2,Copy,RefreshCw,ExternalLink,AlertTriangle} from 'lucide-react';
 import './storefront-integrations.css';
-type CourierSettings={provider:'STEADFAST';autoBook:boolean;configured:boolean};
+type CourierSettings={
+  provider:'STEADFAST'|'PATHAO';autoBook:boolean;configured:boolean;
+  steadfastConfigured:boolean;pathaoConfigured:boolean;
+  pathaoStoreId:number|null;pathaoEnvironment:'SANDBOX'|'PRODUCTION'|null;
+  pathaoLiveEnabled:boolean;
+};
 type Shipment={invoiceId:string;status:string;bookingRef:string;trackingCode:string|null;trackingUrl:string|null;errorCode:string|null;updatedAt:string};
 type Domain={hostname:string;status:string;sslStatus:string;txtName:string;txtValue:string;cnameTarget:string|null;edgeConfigured:boolean};
 async function api<T>(url:string,method='GET',body?:object):Promise<T>{
@@ -22,6 +27,13 @@ export function StorefrontIntegrations({shopId}:{shopId:string}){
   const [apiKey,setApiKey]=useState('');
   const [secretKey,setSecretKey]=useState('');
   const [autoBook,setAutoBook]=useState(false);
+  const [provider,setProvider]=useState<'STEADFAST'|'PATHAO'>('STEADFAST');
+  const [pathaoClientId,setPathaoClientId]=useState('');
+  const [pathaoClientSecret,setPathaoClientSecret]=useState('');
+  const [pathaoUsername,setPathaoUsername]=useState('');
+  const [pathaoPassword,setPathaoPassword]=useState('');
+  const [pathaoStoreId,setPathaoStoreId]=useState('');
+  const [pathaoEnvironment,setPathaoEnvironment]=useState<'SANDBOX'|'PRODUCTION'>('SANDBOX');
   const [busy,setBusy]=useState('');
   const [error,setError]=useState('');
   const [success,setSuccess]=useState('');
@@ -31,7 +43,9 @@ export function StorefrontIntegrations({shopId}:{shopId:string}){
       api<{shipments:Shipment[]}>(path+'/courier/shipments'),
       api<Domain|null>(path+'/domain')
     ]);
-    setCourier(settings);setAutoBook(settings.autoBook);
+    setCourier(settings);setAutoBook(settings.autoBook);setProvider(settings.provider);
+    if(settings.pathaoStoreId)setPathaoStoreId(String(settings.pathaoStoreId));
+    if(settings.pathaoEnvironment)setPathaoEnvironment(settings.pathaoEnvironment);
     setShipments(shipmentsResult.shipments);
     setDomain(domainResult);
     setHostname(domainResult?.hostname??'');
@@ -43,7 +57,12 @@ export function StorefrontIntegrations({shopId}:{shopId:string}){
     catch(err){setError((err as Error).message);}
     finally{setBusy('');}
   }
-  const courierReady=Boolean(courier?.configured||apiKey&&secretKey);
+  const courierReady=provider==='PATHAO'?
+    Boolean(courier?.pathaoConfigured):Boolean(courier?.steadfastConfigured||apiKey&&secretKey);
+  const pathaoComplete=Boolean(
+    pathaoClientId&&pathaoClientSecret&&pathaoUsername&&pathaoPassword&&
+    /^[1-9][0-9]*$/.test(pathaoStoreId)&&Number.isSafeInteger(Number(pathaoStoreId))
+  );
   return <div className="oz-integration-root">
     <h3><Truck size={21}/> আমার দোকানের Courier & Custom Domain</h3>
     <p>এই সেটিংস শুধু আপনার দোকানের জন্য। অনলাইন COD অর্ডার গ্রহণের পরে আপনার নিজের courier account দিয়ে booking হবে। অন্য দোকানের সেটিংস এখানে ব্যবহার করা হয় না।</p>
@@ -51,18 +70,57 @@ export function StorefrontIntegrations({shopId}:{shopId:string}){
     {success&&<div role="status" className="oz-integration-success"><CheckCircle2 size={17}/>{success}</div>}
     <div className="oz-integration-grid">
       <section className="oz-integration-card">
-        <h4><Truck size={18}/> আমার Steadfast Account</h4>
-        <p>আপনার Steadfast Merchant Dashboard থেকে পাওয়া নিজের API Key ও Secret Key এখানে দিন। Ozzyl-এর কোনো shared courier account ব্যবহৃত হবে না।</p>
-        <label>API Key <input type="password" autoComplete="off" placeholder={courier?.configured?'সেট করা আছে—বদলাতে হলে লিখুন':'Steadfast API Key'} value={apiKey} onChange={e=>setApiKey(e.target.value)}/></label>
-        <label>Secret Key <input type="password" autoComplete="off" placeholder={courier?.configured?'গোপন রাখা হয়েছে':'Steadfast Secret Key'} value={secretKey} onChange={e=>setSecretKey(e.target.value)}/></label>
-        <label className="oz-integration-check"><input type="checkbox" checked={autoBook} onChange={e=>setAutoBook(e.target.checked)}/> অর্ডার গ্রহণের পর স্বয়ংক্রিয় Courier Booking</label>
-        <button type="button" disabled={Boolean(busy)||!courierReady&&autoBook} onClick={()=>void run('courier',async()=>{
+        <h4><Truck size={18}/> আমার Courier Account</h4>
+        <p>প্রত্যেক দোকান নিজের Courier Merchant Account সংযুক্ত করবে। Ozzyl-এর কোনো shared account ব্যবহার করা হবে না।</p>
+        <label>Courier Provider
+          <select value={provider} onChange={e=>{
+            setProvider(e.target.value as 'STEADFAST'|'PATHAO');
+            setAutoBook(false);
+          }}>
+            <option value="STEADFAST">Steadfast</option>
+            <option value="PATHAO">Pathao Courier</option>
+          </select>
+        </label>
+        {provider==='STEADFAST'?<>
+          <p>{courier?.steadfastConfigured?'Steadfast account সংযুক্ত আছে।':'নিজের Steadfast API credentials দিন।'}</p>
+          <label>API Key <input type="password" autoComplete="off" value={apiKey} onChange={e=>setApiKey(e.target.value)} placeholder={courier?.steadfastConfigured?'সেট করা আছে—বদলাতে হলে লিখুন':'Steadfast API Key'}/></label>
+          <label>Secret Key <input type="password" autoComplete="off" value={secretKey} onChange={e=>setSecretKey(e.target.value)} placeholder={courier?.steadfastConfigured?'গোপন রাখা হয়েছে':'Steadfast Secret Key'}/></label>
+        </>:<>
+          <p>Pathao merchant-এর Client ID, Client Secret, Email, Password ও Store ID দিন। এগুলো শুধু আপনার দোকানের জন্য।</p>
+          <label>Pathao Environment
+            <select value={pathaoEnvironment} onChange={e=>setPathaoEnvironment(e.target.value as 'SANDBOX'|'PRODUCTION')}>
+              <option value="SANDBOX">Sandbox / Test</option>
+              <option value="PRODUCTION">Production</option>
+            </select>
+          </label>
+          <label>Client ID<input value={pathaoClientId} maxLength={80} autoComplete="off" onChange={e=>setPathaoClientId(e.target.value)}/></label>
+          <label>Client Secret<input type="password" value={pathaoClientSecret} maxLength={300} autoComplete="off" onChange={e=>setPathaoClientSecret(e.target.value)}/></label>
+          <label>Merchant Email<input type="email" value={pathaoUsername} maxLength={250} autoComplete="off" onChange={e=>setPathaoUsername(e.target.value)}/></label>
+          <label>Merchant Password<input type="password" value={pathaoPassword} maxLength={300} autoComplete="new-password" onChange={e=>setPathaoPassword(e.target.value)}/></label>
+          <label>Pathao Store ID<input inputMode="numeric" value={pathaoStoreId} onChange={e=>setPathaoStoreId(e.target.value)}/></label>
+          <button type="button" disabled={Boolean(busy)||!pathaoComplete} onClick={()=>void run('pathao',async()=>{
+            await api(path+'/courier/pathao','PUT',{
+              clientId:pathaoClientId,clientSecret:pathaoClientSecret,
+              username:pathaoUsername,password:pathaoPassword,
+              storeId:Number(pathaoStoreId),environment:pathaoEnvironment
+            });
+            setPathaoClientId('');setPathaoClientSecret('');
+            setPathaoUsername('');setPathaoPassword('');
+          }).then(()=>setProvider('PATHAO'))}>
+            {busy==='pathao'?'সেভ হচ্ছে...':'আমার Pathao Account সেভ'}
+          </button>
+          {courier?.pathaoConfigured&&<small><ShieldCheck size={14}/> সংরক্ষিত: Store ID {courier.pathaoStoreId} · {courier.pathaoEnvironment}</small>}
+          {pathaoEnvironment==='PRODUCTION'&&!courier?.pathaoLiveEnabled&&<small><AlertTriangle size={14}/> Live Pathao booking operator approval পর্যন্ত বন্ধ। Sandbox ব্যবহার করুন।</small>}
+          <small>Pathao বুকিংয়ের সময় প্রতিটি প্যাকেটের প্রকৃত ওজন (০.৫–১০ কেজি) দিতে হবে। বিস্তারিত ঠিকানা থেকে Pathao ডেলিভারি এলাকা শনাক্ত করে।</small>
+        </>}
+        <label className="oz-integration-check"><input type="checkbox" checked={autoBook} onChange={e=>setAutoBook(e.target.checked)}/> অর্ডার গ্রহণের পর {provider} দিয়ে স্বয়ংক্রিয় Courier Booking</label>
+        <button type="button" disabled={Boolean(busy)||(!courierReady&&autoBook)} onClick={()=>void run('courier',async()=>{
           await api(path+'/courier','PUT',{
-            autoBook,...(apiKey||secretKey?{apiKey,secretKey}:{})
+            provider,autoBook,...(provider==='STEADFAST'&&(apiKey||secretKey)?{apiKey,secretKey}:{})
           });
           setApiKey('');setSecretKey('');
-        })}>{busy==='courier'?'সংরক্ষণ হচ্ছে...':'Courier সেটিংস সেভ'}</button>
-        <small><ShieldCheck size={14}/> এই দোকানের credential আলাদাভাবে encrypted থাকে এবং UI-তে ফেরত দেওয়া হয় না। নতুন credential দিলে শুধু এই দোকানেরটি বদলাবে। Network error হলে booking আবার পাঠানো হবে না।</small>
+        })}>{busy==='courier'?'সংরক্ষণ হচ্ছে...':'Courier নির্বাচন ও Auto-book সেভ'}</button>
+        <small><ShieldCheck size={14}/> প্রতিটি provider-এর credential এই দোকানের নামে encrypted থাকে। Courier API fail বা timeout হলে একই অর্ডার অন্ধভাবে আবার পাঠানো হয় না।</small>
       </section>
       <section className="oz-integration-card">
         <h4><Globe size={18}/> Custom Domain</h4>
