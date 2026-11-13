@@ -17,6 +17,7 @@ import type {NativeSelection} from './retail/native-scanner-cart.js';
 import type {CustomerDraft} from './customer-api.js';
 import {useLanguage} from './i18n.js';
 import {G11CouponCheckoutField,type G11CheckoutLine,type G11CheckoutQuote} from './G11CouponCheckoutField.js';
+import {G11LoyaltyCheckoutField} from './G11LoyaltyCheckoutField.js';
 
 export type BillingRow={id:string;description:string;quantity:string;price:string;productId?:string;saveToCatalog?:boolean};
 
@@ -37,6 +38,11 @@ export type BillingWorkspaceProps={
   discountError:string;
   couponCode:string;couponQuote:G11CheckoutQuote|null;couponSignature:string;
   couponLines:G11CheckoutLine[];couponCustomerId:string|null;
+  loyaltyMode:'STANDARD'|'TIER'|'WHOLESALE'|'POINTS';
+  loyaltyPoints:string;loyaltyReferralCode:string;
+  onLoyaltyMode:(mode:'STANDARD'|'TIER'|'WHOLESALE'|'POINTS')=>void;
+  onLoyaltyPoints:(points:string)=>void;onLoyaltyReferralCode:(code:string)=>void;
+  onLoyaltyPointDiscount:(discountMinor:number|null)=>void;
   onCouponCode:(value:string)=>void;
   onCouponQuote:(value:G11CheckoutQuote|null)=>void;
   onDiscountMode:(mode:'NONE'|'FIXED'|'PERCENT')=>void;
@@ -133,7 +139,7 @@ function BillingItem({row,index,count,locked,products,onChangeRow,onChooseProduc
 }
 
 export function BillingWorkspace({
-  shopId,customer,onChangeCustomer,walkInAllowed,walkIn,onChangeWalkIn,rows,products,total,netTotal,discountMode,discountValue,discountMinor,discountError,couponCode,couponQuote,couponSignature,couponLines,couponCustomerId,onCouponCode,onCouponQuote,onDiscountMode,onDiscountValue,method,taxEnabled=false,scanValue,scanBusy,busy,locked:requestLocked,postedBillNumber,heldCarts=[],onHold,onResumeHeld,onDiscardHeld,subscriptionBlocked,onChangeRow,onChooseProduct,
+  shopId,customer,onChangeCustomer,walkInAllowed,walkIn,onChangeWalkIn,rows,products,total,netTotal,discountMode,discountValue,discountMinor,discountError,couponCode,couponQuote,couponSignature,couponLines,couponCustomerId,onCouponCode,onCouponQuote,loyaltyMode,loyaltyPoints,loyaltyReferralCode,onLoyaltyMode,onLoyaltyPoints,onLoyaltyReferralCode,onLoyaltyPointDiscount,onDiscountMode,onDiscountValue,method,taxEnabled=false,scanValue,scanBusy,busy,locked:requestLocked,postedBillNumber,heldCarts=[],onHold,onResumeHeld,onDiscardHeld,subscriptionBlocked,onChangeRow,onChooseProduct,
   canSaveCatalog,onToggleCatalogSave,onAddRow,onRemoveRow,onQuickAdd,onQuickAddProduct,onChangeMethod,onChangeScan,onScan,onScanCode,onScanBatch,onSubmit,onAdvanced,onReset
 }:BillingWorkspaceProps){
   const {t,language,number}=useLanguage();
@@ -342,21 +348,35 @@ export function BillingWorkspace({
             <div className="pos-discount-direct">
               <label className={discountMode==='PERCENT'?'is-active':''}>{t('bill.percent')}
                 <input aria-label={t('bill.discountPercent')} inputMode="decimal" placeholder="০"
-                  disabled={locked||!!couponCode} value={discountMode==='PERCENT'?discountValue:''}
+                  disabled={locked||!!couponCode||loyaltyMode!=='STANDARD'} value={discountMode==='PERCENT'?discountValue:''}
                   onChange={e=>changeDirectDiscount('PERCENT',e.target.value)}/>
               </label>
               <label className={discountMode==='FIXED'?'is-active':''}>{t('bill.fixed')}
                 <input aria-label={t('bill.discountAmount')} inputMode="decimal" placeholder="০.০০"
-                  disabled={locked||!!couponCode} value={discountMode==='FIXED'?discountValue:''}
+                  disabled={locked||!!couponCode||loyaltyMode!=='STANDARD'} value={discountMode==='FIXED'?discountValue:''}
                   onChange={e=>changeDirectDiscount('FIXED',e.target.value)}/>
               </label>
             </div>
             {discountError&&<small className="pos-discount-error" role="alert">{discountError}</small>}
             <G11CouponCheckoutField shopId={shopId} customerId={couponCustomerId}
               lines={couponLines} signature={couponSignature} subtotalMinor={total}
-              manualDiscountActive={discountMode!=='NONE'} taxEnabled={taxEnabled}
+              manualDiscountActive={discountMode!=='NONE'||loyaltyMode!=='STANDARD'} taxEnabled={taxEnabled}
               locked={locked} code={couponCode} onCode={onCouponCode}
               quote={couponQuote} onQuote={onCouponQuote}/>
+            <G11LoyaltyCheckoutField shopId={shopId} customerId={couponCustomerId}
+              productIds={rows.filter(r=>r.productId).map(r=>r.productId!)}
+              subtotalMinor={total} mode={loyaltyMode} points={loyaltyPoints}
+              referralCode={loyaltyReferralCode} locked={locked}
+              manualDiscountActive={discountMode!=='NONE'} couponActive={!!couponCode}
+              taxEnabled={taxEnabled} onMode={onLoyaltyMode}
+              onPoints={onLoyaltyPoints} onReferralCode={onLoyaltyReferralCode}
+              onPointsQuote={onLoyaltyPointDiscount}
+              onApplyPrices={prices=>{
+                for(const row of rows){
+                  const match=prices.find(p=>p.productId===row.productId);
+                  if(match)onChangeRow(row.id,'price',(Number(match.appliedUnitPriceMinor)/100).toFixed(2));
+                }
+              }}/>
             {discountMode!=='NONE'&&<div className="pos-order-row pos-discount-saved"><span>{t('bill.discountGiven')}</span><strong>{netTotal===null?'—':'−'+formatBDT(discountMinor)}</strong></div>}
           </div>
           {taxEnabled&&<p role="status" className="manual-note">{t('bill.taxEnabled')}</p>}

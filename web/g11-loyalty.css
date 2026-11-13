@@ -1,0 +1,18 @@
+/* Same Customer Management React/Capacitor shell. No separate Android UI. */
+.g11-loyalty{display:grid;gap:12px;margin-top:14px}
+.g11-loyalty h2,.g11-loyalty h3{margin:0}
+.g11-loyalty-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:10px}
+.g11-loyalty-fields label{display:grid;gap:5px;font-size:.85rem;min-width:0}
+.g11-loyalty-fields input,.g11-loyalty-fields select{min-height:40px;max-width:100%;width:100%}
+.g11-loyalty-referral{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.g11-loyalty-history,.g11-loyalty-price-list{display:grid;gap:6px;max-height:255px;overflow:auto}
+.g11-loyalty-history>div,.g11-loyalty-price-list>div{display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:9px;padding:7px;border-bottom:1px solid var(--border,#ddd)}
+.g11-loyalty-enable{display:flex;gap:9px;align-items:center}
+.g11-loyalty-enable input{width:17px;height:17px}
+.g11-loyalty button{justify-self:start;min-height:38px}
+.g11-loyalty-checkout{display:grid;gap:8px;padding:9px;border:1px solid var(--border,#ddd);border-radius:9px;margin-top:8px}
+.g11-loyalty-checkout label{display:grid;gap:4px;font-size:.82rem}
+.g11-loyalty-checkout select,.g11-loyalty-checkout input{width:100%;min-height:36px}
+.g11-loyalty-checkout button{min-height:36px}
+.g11-loyalty-checkout small{font-size:.72rem;line-height:1.4}
+@media(max-width:540px){.g11-loyalty{padding:12px}.g11-loyalty-fields{grid-template-columns:1fr}.g11-loyalty button{width:100%}}
