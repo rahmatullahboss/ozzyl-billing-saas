@@ -13,8 +13,10 @@ test('PostgreSQL 18 isolated storefront: tenant, publication, idempotent request
   if(process.env.NODE_ENV==='production'||!dbName.startsWith('ozzyl_billing_storefront_')||
     appUrl.hostname!=='127.0.0.1'||appUrl.port!=='55492'||
     ownerUrl.hostname!=='127.0.0.1'||ownerUrl.port!=='55492'||
-    appUrl.pathname!==ownerUrl.pathname)
-    throw Error('SAFE_DISPOSABLE_STOREFRONT_DB_REQUIRED');
+    appUrl.pathname!==ownerUrl.pathname){
+    t.skip('Requires an explicitly provisioned disposable local storefront PostgreSQL database; shared and production DBs are prohibited');
+    return;
+  }
   const app=await buildApp();
   const db=new pg.Client({connectionString:config.ownerUrl});
   await db.connect();
