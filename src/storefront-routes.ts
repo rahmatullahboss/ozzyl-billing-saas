@@ -2,11 +2,11 @@ import {createHash} from 'node:crypto';
 import type {FastifyInstance,FastifyRequest} from 'fastify';
 import type {PoolClient} from 'pg';
 import {z} from 'zod';
-import {shopActor,type ShopActor} from './auth.js';
+import type {ShopActor} from './auth.js';
 import {scopedTx,pool} from './db.js';
 import {HttpError} from './http-error.js';
 import {checkoutCustomer} from './customer-schema.js';
-import {orderRead,orderWrite,createOrder,orderFail,type OrderStockPort} from './order-delivery-repository.js';
+import {orderRead,orderWrite,createOrder,type OrderStockPort} from './order-delivery-repository.js';
 import {configuredMediaStore} from './retail/media-store.js';
 import {binaryDigest} from './retail/media-schema.js';
 
@@ -59,7 +59,6 @@ const safeMinor=(value:unknown):number=>{
   if(!Number.isSafeInteger(n)||n<0)fail(409,'AMOUNT_OVERFLOW','মূল্য যাচাই করা যাচ্ছে না');
   return n;
 };
-const todaysDate=()=>new Date(Date.now()+21600000).toISOString().slice(0,10);
 function tomorrowDate():string{
   return new Date(Date.now()+21600000+86400000).toISOString().slice(0,10);
 }
@@ -190,10 +189,18 @@ export function registerStorefrontRoutes(app:FastifyInstance,deps:{
         await onlineShop(tx,shopId);
         const {selected,totalMinor}=await currentItems(tx,shopId,body.items);
         const inserted=await tx.query(
-          'INSERT INTO storefront_order_requests(shop_id,idem_key,request_hash,customer_name,customer_phone,customer_address,buyer_note,items,quoted_total_minor) VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9) RETURNING id,status',
+          'INSERT INTO storefront_order_requests(shop_id,idem_key,request_hash,customer_name,customer_phone,customer_address,buyer_note,items,quoted_total_minor) VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9) ON CONFLICT (shop_id,idem_key) DO NOTHING RETURNING id,status',
           [shopId,idemKey,hash,body.customer.name,body.customer.phone,
             body.customer.address??null,body.note??null,JSON.stringify(selected),totalMinor]
         );
+        if(!inserted.rowCount){
+          const replay=await tx.query(
+            'SELECT id,status,request_hash FROM storefront_order_requests WHERE shop_id=$1 AND idem_key=$2 FOR UPDATE',
+            [shopId,idemKey]);
+          if(!replay.rowCount||replay.rows[0].request_hash!==hash)
+            fail(409,'IDEMPOTENCY_MISMATCH','একই রিকোয়েস্ট আইডিতে আলাদা অর্ডার পাঠানো যাবে না');
+          return {reference:replay.rows[0].id,status:replay.rows[0].status,replayed:true};
+        }
         return {reference:inserted.rows[0].id,status:'REQUESTED' as const,replayed:false};
       });
       return reply.code(result.replayed?200:202).header('cache-control','no-store')
@@ -201,6 +208,21 @@ export function registerStorefrontRoutes(app:FastifyInstance,deps:{
     }
   );
 
+  app.get('/api/shops/:shopId/storefront/products',async request=>{
+    const {shopId}=shopParams.parse(request.params);
+    const actor=await owner(request,shopId,deps.requireShop);
+    return orderRead(actor,async tx=>{
+      const rows=await tx.query(
+        "SELECT id,name,sku,active,unit_code,storefront_published,track_stock,stock_on_hand,reserved_pieces FROM catalog_products WHERE shop_id=$1 ORDER BY name,id LIMIT 500",
+        [shopId]
+      );
+      return {products:rows.rows.map(p=>({
+        id:p.id,name:p.name,sku:p.sku??'',active:p.active,
+        unitCode:p.unit_code,published:p.storefront_published,
+        availablePieces:p.track_stock?Math.max(0,Number(p.stock_on_hand)-Number(p.reserved_pieces)):null
+      }))};
+    });
+  });
   app.get('/api/shops/:shopId/storefront/settings',async request=>{
     const {shopId}=shopParams.parse(request.params);
     const actor=await owner(request,shopId,deps.requireShop);
