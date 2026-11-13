@@ -29,7 +29,7 @@ const settingsInput=z.strictObject({
   enabled:z.boolean(),tagline:z.string().trim().max(220)
 });
 const intentInput=z.strictObject({
-  customer:checkoutCustomer.omit({id:true}),
+  customer:checkoutCustomer.omit({id:true}).extend({address:z.string().trim().min(8).max(260)}),
   items:z.array(z.strictObject({
     productId:uuid,quantity:z.number().int().min(1).max(25)
   })).min(1).max(20),
@@ -217,16 +217,25 @@ export function registerStorefrontRoutes(app:FastifyInstance,deps:{
   app.get('/api/shops/:shopId/storefront/products',async request=>{
     const {shopId}=shopParams.parse(request.params);
     const actor=await owner(request,shopId,deps.requireShop);
+    const query=z.strictObject({
+      search:z.string().trim().max(100).default(''),
+      page:z.coerce.number().int().min(1).max(100000).default(1)
+    }).parse(request.query);
     return orderRead(actor,async tx=>{
       const rows=await tx.query(
-        "SELECT id,name,sku,active,unit_code,storefront_published,track_stock,stock_on_hand,reserved_pieces FROM catalog_products WHERE shop_id=$1 ORDER BY name,id LIMIT 500",
+        "SELECT id,name,sku,active,unit_code,storefront_published,track_stock,stock_on_hand,reserved_pieces FROM catalog_products WHERE shop_id=$1 AND ($2::text='' OR name ILIKE '%'||$2||'%' OR sku ILIKE '%'||$2||'%') ORDER BY name,id LIMIT 61 OFFSET $3",
+        [shopId,query.search,(query.page-1)*60]
+      );
+      const totals=await tx.query(
+        "SELECT count(*)::int AS total, count(*) FILTER(WHERE storefront_published=true)::int AS published FROM catalog_products WHERE shop_id=$1",
         [shopId]
       );
-      return {products:rows.rows.map(p=>({
+      return {products:rows.rows.slice(0,60).map(p=>({
         id:p.id,name:p.name,sku:p.sku??'',active:p.active,
         unitCode:p.unit_code,published:p.storefront_published,
         availablePieces:p.track_stock?Math.max(0,Number(p.stock_on_hand)-Number(p.reserved_pieces)):null
-      }))};
+      })),page:query.page,hasMore:rows.rowCount>60,
+        totalCount:Number(totals.rows[0].total),publishedCount:Number(totals.rows[0].published)};
     });
   });
   app.get('/api/shops/:shopId/storefront/settings',async request=>{
