@@ -44,7 +44,7 @@ test('Hold and recall one draft without creating a bill or losing an unfinished 
     await page.locator('.pos-product-card').first().click();
     await page.getByLabel('গ্রাহকের নাম').fill('Held Customer');
     await page.getByRole('button',{name:'বিল হোল্ড করুন (সাময়িক)'}).click();
-    await page.getByText('হোল্ড করা বিল (1/৫)').waitFor();
+    await page.getByText('হোল্ড করা বিল (১/৫)').waitFor();
     assert.equal(await page.getByLabel('পণ্যের নাম').inputValue(),'');
     await page.getByLabel('পণ্যের নাম').fill('Current Sale');
     await page.getByRole('button',{name:'ফিরিয়ে আনুন'}).click();
@@ -58,7 +58,7 @@ test('Hold and recall one draft without creating a bill or losing an unfinished 
     assert.equal(posts,0,'holding a draft must never create a financial invoice');
     // A cashier handoff can happen in another tab; a new identity must not inherit held PII.
     await page.getByRole('button',{name:'বিল হোল্ড করুন (সাময়িক)'}).click();
-    await page.getByText('হোল্ড করা বিল (1/৫)').waitFor();
+    await page.getByText('হোল্ড করা বিল (১/৫)').waitFor();
     sessionUserId='00000000-0000-4000-8000-000000000005';
     await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
     await page.locator('.pos-held-item').waitFor({state:'detached',timeout:8000});

@@ -399,7 +399,7 @@ export function BillingWorkspace({
           <button className="clearbtn pos-reset" disabled={busy||(requestLocked&&!postedBillNumber)} onClick={onReset}><RefreshCw size={15}/>{t('bill.reset')}</button>
           {onHold&&<button type="button" className="secondary pos-hold-button" onClick={onHold} disabled={locked||busy}>{t('bill.hold')}</button>}
           {heldCarts.length>0&&<section className="pos-held-panel" aria-label={t('bill.held')}>
-            <strong>{t('bill.held')} ({number(heldCarts.length)}/5)</strong>
+            <strong>{t('bill.held')} ({number(heldCarts.length)}/{number(5)})</strong>
             {heldCarts.map(draft=><div className="pos-held-item" key={draft.id}>
               <span><b>{draft.label}</b><small>{number(draft.itemCount)} {t('bill.itemCount')} · {new Date(draft.createdAt).toLocaleTimeString(language==='bn'?'bn-BD':'en-BD',{timeZone:'Asia/Dhaka',hour:'numeric',minute:'2-digit'})}</small></span>
               <button type="button" className="secondary" disabled={locked||busy||!onResumeHeld} onClick={()=>onResumeHeld?.(draft.id)}>{t('bill.resume')}</button>
