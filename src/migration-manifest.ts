@@ -55,7 +55,9 @@ export const MIGRATION_FILES=[
   // G11 Coupon financial evidence; forward-only release candidate, activation OFF by default.
   '065_g11_coupon_financial_ledger.sql',
   // Optional storefront COD request ledger, OFF until owner enables per shop.
-  '066_storefront_requests.sql'
+  '066_storefront_requests.sql',
+  // Optional warranty coverage and append-only claim history.
+  '067_warranty_management.sql'
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.

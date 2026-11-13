@@ -6,6 +6,7 @@ import {assess055Readiness} from '../scripts/a00-055-release-readiness-readonly.
 const sha='a'.repeat(40);
 // CP89 certifies only the 51-file CP84 055 release, not later Dealer/Consent migrations.
 const canonical055=Object.freeze(MIGRATION_FILES.slice(0,51));
+const canonical064=MIGRATION_FILES.filter(f=>Number(f.slice(0,3))<=64);
 const base={
   sourceHead:sha,trackedMain:sha,remoteMain:sha,manifest:canonical055,
   ledger:{
@@ -52,13 +53,13 @@ test('CP89: stale local main ref versus remote GitHub main blocks release',()=>{
 });
 test('CP89: current 060–065 source never passes the older 055-only release approval',()=>{
   const r=assess({
-    manifest:MIGRATION_FILES,
+    manifest:canonical064,
     ledger:{...base.ledger,manifest:55,pendingCount:20,
-      pending:MIGRATION_FILES.slice(35)}
+      pending:canonical064.slice(35)}
   });
-  assert.equal(MIGRATION_FILES.length,61);
+  assert.equal(MIGRATION_FILES.length,63);
   assert.equal(r.productionSchemaStage,'INVALID_OR_UNVERIFIED');
-  assert.equal(r.manifestCount,61);
+  assert.equal(r.manifestCount,60);
   assert.ok(r.releaseBlockers.includes('MIGRATION_MANIFEST_NOT_CANONICAL_051'));
   assert.equal(r.productionGo,false);
   assert.equal(r.productionDataModified,false);

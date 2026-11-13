@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {MIGRATION_FILES} from '../src/migration-manifest.js';
 import {assess064Readiness} from '../scripts/a00-064-release-readiness-readonly.mjs';
 
+// A 064 release certificate cannot be retroactively re-approved by future DDL.
 const sha='a'.repeat(40);
 // Historic Auth064 readiness must use its immutable 60-file prefix even after 065 is registered.
 const canonical064=Object.freeze(MIGRATION_FILES.slice(0,60));
@@ -62,9 +63,9 @@ test('A00 064: remote main changes and stale local refs fail closed',()=>{
 });
 test('A00 064: immutable 055 and 056-064 names or numeric lineage cannot drift',()=>{
   for(const manifest of [
-    MIGRATION_FILES.slice(0,55),
-    [...MIGRATION_FILES.slice(0,59),'064_forged.sql'],
-    [...MIGRATION_FILES.slice(0,57),'062_duplicate.sql',...MIGRATION_FILES.slice(58)]
+    canonical064.slice(0,55),
+    [...canonical064.slice(0,59),'064_forged.sql'],
+    [...canonical064.slice(0,57),'062_duplicate.sql',...canonical064.slice(58)]
   ]){
     const r=check({manifest});
     assert.equal(r.manifestCanonical064,false);

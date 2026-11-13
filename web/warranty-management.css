@@ -1,0 +1,45 @@
+.warranty-workspace{display:grid;gap:16px;max-width:1180px;margin:0 auto;padding-bottom:36px}
+.warranty-workspace .heading{display:flex;justify-content:space-between;align-items:center;gap:20px}
+.warranty-tabs{display:flex;gap:8px;flex-wrap:wrap}
+.warranty-tabs button,.warranty-actions button,.warranty-search button{display:inline-flex;align-items:center;justify-content:center;gap:7px}
+.warranty-workspace .warranty-card{padding:18px;min-width:0}
+.warranty-workspace .warranty-card h2{margin:0 0 14px;font-size:1.15rem}
+.warranty-card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.warranty-card-head strong{font-size:1.05rem;overflow-wrap:anywhere}
+.warranty-card-head span{padding:4px 9px;border:1px solid currentColor;border-radius:999px;font-size:.78rem;white-space:nowrap}
+.warranty-card p{margin:8px 0;overflow-wrap:anywhere}
+.warranty-muted{opacity:.72}
+.warranty-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start}
+.warranty-form label,.warranty-claim-form label{display:grid;gap:6px;min-width:0}
+.warranty-form input,.warranty-form select,.warranty-form textarea,
+.warranty-search input,.warranty-claim-form input,.warranty-claim-form textarea{
+  width:100%;min-width:0;box-sizing:border-box;padding:11px 12px;border-radius:9px;
+  border:1px solid color-mix(in srgb,currentColor 22%,transparent);
+  background:var(--input-bg,var(--surface,#fff));color:inherit;font:inherit
+}
+.warranty-workspace textarea{resize:vertical}
+.warranty-form .warranty-wide{grid-column:1/-1}
+.warranty-form>button{justify-self:start}
+.warranty-search{display:flex;align-items:stretch;gap:8px}
+.warranty-search input{flex:1}
+.warranty-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:12px}
+.warranty-claim-form{display:grid;gap:12px}
+.warranty-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.warranty-history{margin:14px 0 0;padding-left:24px;border-top:1px solid color-mix(in srgb,currentColor 18%,transparent)}
+.warranty-history li{padding:10px 0}
+.warranty-inline{margin-top:16px;padding-top:12px;border-top:1px solid color-mix(in srgb,currentColor 18%,transparent)}
+.warranty-inline label,.warranty-inline .warranty-muted,.warranty-inline .warranty-actions{grid-column:1/-1}
+@media(max-width:680px){
+ .warranty-workspace{gap:12px}
+ .warranty-workspace .heading h1{font-size:1.5rem}
+ .warranty-workspace .heading>svg{display:none}
+ .warranty-tabs{display:grid;grid-template-columns:1fr;gap:7px}
+ .warranty-workspace .warranty-card{padding:14px}
+ .warranty-form{grid-template-columns:1fr}
+ .warranty-form .warranty-wide{grid-column:auto}
+ .warranty-search{flex-wrap:wrap}
+ .warranty-search input{flex-basis:100%}
+ .warranty-search button{flex:1}
+ .warranty-card-head{flex-wrap:wrap}
+ .warranty-card-head span{white-space:normal}
+}

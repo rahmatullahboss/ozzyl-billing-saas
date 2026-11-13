@@ -5,7 +5,7 @@ import './mobile-experience.css';
 import {useLanguage, type TranslationKey} from './i18n.js';
 import {LanguageSwitcher} from './LanguageSwitcher.js';
 
-export type MobileView='dashboard'|'billing'|'orders'|'today'|'shifts'|'reports'|'expenses'|'purchases'|'customers'|'staff'|'catalog'|'online-store'|'stock'|'audit'|'branding'|'instant-print'|'settings'|'platform';
+export type MobileView='dashboard'|'billing'|'orders'|'today'|'shifts'|'reports'|'expenses'|'purchases'|'customers'|'staff'|'catalog'|'online-store'|'warranty'|'stock'|'audit'|'branding'|'instant-print'|'settings'|'platform';
 
 type Item={id:MobileView;labelKey:TranslationKey;icon:React.ReactNode;ownerOnly?:boolean;adminOnly?:boolean};
 const items:Item[]=[
@@ -22,6 +22,7 @@ const items:Item[]=[
   {id:'catalog',labelKey:'nav.catalog',icon:<Package size={21}/>,ownerOnly:true},
   {id:'online-store',labelKey:'nav.onlineStore',icon:<ShoppingBag size={21}/>,ownerOnly:true},
   {id:'stock',labelKey:'nav.stock',icon:<Package size={21}/>,ownerOnly:true},
+  {id:'warranty',labelKey:'nav.warranty',icon:<Shield size={21}/>,ownerOnly:true},
   {id:'audit',labelKey:'nav.audit',icon:<Shield size={21}/>,ownerOnly:true},
   {id:'staff',labelKey:'nav.staff',icon:<Users size={21}/>,ownerOnly:true},
   {id:'branding',labelKey:'nav.branding',icon:<Settings2 size={21}/>,ownerOnly:true},

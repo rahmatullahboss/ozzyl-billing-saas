@@ -37,11 +37,14 @@ const oldDealer=[
  '045_saas_provider_auth_risk_readiness.sql'
 ] as const;
 const sql=(name:string)=>readFileSync(new URL('../sql/'+name,import.meta.url),'utf8');
+// Preserve the original CP80 064-era 60-migration prefix while allowing
+// new forward-only migrations to extend the manifest after those 60 files.
+const canonical064=MIGRATION_FILES.filter(f=>Number(f.slice(0,3))<=64);
 
-test('CP80 pinned POSNEXT 039 history is the immutable prefix of combined 62',()=>{
+test('CP80 pinned POSNEXT 039 history is the immutable prefix of combined 63',()=>{
  const index=MIGRATION_FILES.indexOf(posnextEnd);
  assert.equal(index,34);
- assert.equal(MIGRATION_FILES.length,62);
+ assert.equal(MIGRATION_FILES.length,63);
  assert.deepEqual(MIGRATION_FILES.slice(35,49),names);
   assert.deepEqual(MIGRATION_FILES.slice(49,51),[
    '054_marketing_consent_events.sql','055_cogs_evidence_sidecar.sql']);
@@ -57,6 +60,7 @@ test('CP80 pinned POSNEXT 039 history is the immutable prefix of combined 62',()
     '064_membership_row_lock_anchor.sql']);
  assert.equal(MIGRATION_FILES[60],'065_g11_coupon_financial_ledger.sql');
  assert.equal(MIGRATION_FILES[61],'066_storefront_requests.sql');
+ assert.equal(MIGRATION_FILES[62],'067_warranty_management.sql');
  assert.deepEqual(MIGRATION_FILES.map(migrationNumber),
   [...MIGRATION_FILES.map(migrationNumber)].sort((a,b)=>a-b));
  assert.equal(new Set(MIGRATION_FILES.map(migrationNumber)).size,MIGRATION_FILES.length);
