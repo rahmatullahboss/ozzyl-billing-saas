@@ -10,6 +10,7 @@ export type MerchantCourierCredentials=Readonly<{apiKey:string;secretKey:string}
 export type CourierBookingInput=Readonly<{
   bookingRef:string;name:string;phone:string;address:string;
   dueMinor:number;note:string|null;
+  packageWeightKg?:number|null;packageQuantity?:number;
 }>;
 export type CourierBookingResult=
   | Readonly<{kind:'success';id:string;tracking:string|null}>
@@ -20,7 +21,7 @@ export type CourierLookupResult=
   | Readonly<{kind:'unknown'}>;
 
 export interface MerchantCourierProvider {
-  readonly id:'STEADFAST';
+  readonly id:'STEADFAST'|'PATHAO';
   book(
     credentials:MerchantCourierCredentials,
     request:CourierBookingInput,
@@ -33,3 +34,8 @@ export interface MerchantCourierProvider {
   ):Promise<CourierLookupResult>;
   trackingLink(trackingCode:string|null):string|null;
 }
+
+export type MerchantPathaoCredentials=Readonly<{
+  clientId:string;clientSecret:string;username:string;password:string;
+  storeId:number;environment:'SANDBOX'|'PRODUCTION';
+}>;
