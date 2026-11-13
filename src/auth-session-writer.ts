@@ -5,7 +5,8 @@ import {HttpError} from './http-error.js';
 /**
  * Session minting is an identity-plane operation, not a tenant SQL operation.
  * A distinct LOGIN inheriting ONLY ozzyl_auth_session_writer may INSERT a
- * session; the generic ozzyl_app SQL credential may only read/revoke sessions.
+ * session; the generic ozzyl_app SQL credential may only read sessions.
+ * Logout/revocation must use the independent identity-control writer.
  * No credential fallback, SET ROLE, SECURITY DEFINER or client-supplied actor.
  */
 const sessionWriterPool=config.authSessionDatabaseUrl
