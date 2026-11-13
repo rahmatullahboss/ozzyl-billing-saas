@@ -41,11 +41,11 @@ const sql=(name:string)=>readFileSync(new URL('../sql/'+name,import.meta.url),'u
 test('CP80 pinned POSNEXT 039 history is the immutable prefix of combined 60',()=>{
  const index=MIGRATION_FILES.indexOf(posnextEnd);
  assert.equal(index,34);
- assert.equal(MIGRATION_FILES.length,60);
+ assert.ok(MIGRATION_FILES.length>=60,'The immutable 060/064 baseline must not be truncated');
  assert.deepEqual(MIGRATION_FILES.slice(35,49),names);
   assert.deepEqual(MIGRATION_FILES.slice(49,51),[
    '054_marketing_consent_events.sql','055_cogs_evidence_sidecar.sql']);
- assert.deepEqual(MIGRATION_FILES.slice(51),[
+ assert.deepEqual(MIGRATION_FILES.slice(51,60),[
    '056_dealer_platform_acl_lockdown.sql',
    '057_dealer_platform_dedicated_role.sql',
    '058_dealer_verified_identity_lock.sql',
