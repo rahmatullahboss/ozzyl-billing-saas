@@ -186,7 +186,7 @@ export function registerStorefrontDomainRoutes(app:FastifyInstance,deps:{
     });
     let cloudflareId:string;
     try{
-      const result=await cloudflare('POST','',{hostname:row.hostname,ssl:{method:'txt',type:'dv'}});
+      const result=await cloudflare('POST','',{hostname:row.hostname,ssl:{method:'http',type:'dv'}});
       if(typeof result.id!=='string'||result.id.length>150)
         throw new HttpError(503,'EDGE_RESULT_UNKNOWN','Cloudflare hostname ID পাওয়া যায়নি');
       cloudflareId=result.id;
