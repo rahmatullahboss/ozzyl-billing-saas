@@ -343,6 +343,14 @@ try{
     &&e.invoiceId===expirySale.id&&e.pointsDelta==='0').length,1);
   pass('real HTTP refund after expiry uses zero reversal without double debit');
 
+  // A00+Agent12: login's trusted session is revoked by the separate control
+  // writer even after generic app sessions DELETE has been withdrawn.
+  const logout=await send('POST','/api/auth/logout',{},A.cookie);
+  must(logout,200,'trusted session logout after ACL revoke');
+  const revoked=await send('GET','/api/me',undefined,A.cookie);
+  assert.equal(revoked.status,401,'revoked session must not authenticate');
+  pass('restricted Auth Control writer logout and old cookie denied');
+
   console.log(JSON.stringify({status:'AGENT09L_REAL_HTTP_PG18_FULL_PASS',
     tests:metrics.length,qaDb:database,production:false}));
 }finally{

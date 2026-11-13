@@ -5,7 +5,8 @@ import {HttpError} from './http-error.js';
 /**
  * Session minting is an identity-plane operation, not a tenant SQL operation.
  * A distinct LOGIN inheriting ONLY ozzyl_auth_session_writer may INSERT a
- * session; the generic ozzyl_app SQL credential may only read/revoke sessions.
+ * session; the generic ozzyl_app SQL credential may only read sessions.
+ * Logout/revocation must use the independent identity-control writer.
  * No credential fallback, SET ROLE, SECURITY DEFINER or client-supplied actor.
  */
 const sessionWriterPool=config.authSessionDatabaseUrl
@@ -50,7 +51,8 @@ export function isIsolatedAuthSessionWriter(
     for(const other of otherPrivilegedUrls){
       if(!other)continue;
       const parsed=new URL(other);
-      if(writer.username===parsed.username||writerUrl===other)return false;
+      if(writer.username===parsed.username||
+        writer.password===parsed.password||writerUrl===other)return false;
     }
     return true;
   }catch{return false;}
@@ -62,7 +64,8 @@ export async function insertAuthenticatedSession(
   if(!sessionWriterPool||!config.authSessionDatabaseUrl||
      !isIsolatedAuthSessionWriter(
        config.databaseUrl,config.ownerUrl,config.authSessionDatabaseUrl,
-       [config.dealerDatabaseUrl,config.cashRefundDatabaseUrl]))
+       [config.authControlDatabaseUrl,config.consentWriterDatabaseUrl,
+         config.dealerDatabaseUrl,config.cashRefundDatabaseUrl]))
     throw unavailable();
   let client:PoolClient|undefined;
   let begun=false;
@@ -76,6 +79,9 @@ export async function insertAuthenticatedSession(
          AND current_user = session_user
          AND pg_has_role(session_user,'ozzyl_auth_session_writer','USAGE')
          AND NOT pg_has_role('ozzyl_app','ozzyl_auth_session_writer','MEMBER')
+         AND NOT pg_has_role(session_user,'ozzyl_auth_control_writer','MEMBER')
+         AND NOT pg_has_role(session_user,'ozzyl_consent_writer','MEMBER')
+         AND NOT pg_has_role(session_user,'ozzyl_dealer_platform','MEMBER')
          AND r.rolcanlogin AND NOT r.rolsuper AND NOT r.rolbypassrls
          AND NOT r.rolcreaterole AND NOT r.rolcreatedb
          AND NOT r.rolreplication AS allowed

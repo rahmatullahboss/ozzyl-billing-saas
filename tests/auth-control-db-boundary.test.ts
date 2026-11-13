@@ -22,7 +22,12 @@ test('auth control writer is isolated from app, owner and session writer',()=>{
 test('auth control credential cannot reuse Dealer/finance writer',()=>{
   const dealer='postgres://dealer_user:dealer-secret@127.0.0.1:5555/ozzyl';
   const refund='postgres://refund_user:refund-secret@127.0.0.1:5555/ozzyl';
-  assert.equal(isIsolatedAuthControlWriter(app,owner,control,authSession,dealer,refund),true);
+  const consent='postgres://consent_user:consent-secret@127.0.0.1:5555/ozzyl';
+  assert.equal(isIsolatedAuthControlWriter(app,owner,control,authSession,dealer,refund,consent),true);
+  assert.equal(isIsolatedAuthControlWriter(app,owner,control,authSession,dealer,refund,
+    'postgres://auth_control:other-secret@127.0.0.1:5555/ozzyl'),false);
+  assert.equal(isIsolatedAuthControlWriter(app,owner,control,authSession,dealer,refund,
+    'postgres://consent_user:control-secret@127.0.0.1:5555/ozzyl'),false);
   assert.equal(isIsolatedAuthControlWriter(app,owner,control,authSession,
     'postgres://auth_control:diff@127.0.0.1:5555/ozzyl'),false);
 });

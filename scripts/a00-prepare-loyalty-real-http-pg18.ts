@@ -28,6 +28,17 @@ try{
     try{await db.query(await readFile(new URL('../sql/candidates/'+file,import.meta.url),'utf8'));}
     catch(error){throw Error('A00_REAL_HTTP_UNREGISTERED_CANDIDATE_'+file+': '+String(error));}
   }
+  // A12 candidate is applied only to this disposable PG18 database.
+  await db.query(await readFile(new URL(
+    '../docs/security/UNNUMBERED-auth-session-delete-lockdown.sql',
+    import.meta.url),'utf8'));
+  const genericAcl=await db.query(`SELECT
+    has_table_privilege('ozzyl_app','public.sessions','INSERT') AS app_insert,
+    has_table_privilege('ozzyl_app','public.sessions','DELETE') AS app_delete,
+    has_table_privilege('ozzyl_auth_control_writer','public.sessions','DELETE') AS trusted_delete`);
+  const acl=genericAcl.rows[0];
+  if(acl.app_insert||acl.app_delete||!acl.trusted_delete)
+    throw Error('A00_REAL_HTTP_SESSION_REVOKE_BOUNDARY_INVALID');
   // Distinct ephemeral login principals, one NOLOGIN group each, no app grants.
   for(const [login,group] of [
     ['ozzyl_09l_control','ozzyl_auth_control_writer'],
@@ -47,7 +58,9 @@ try{
   console.log(JSON.stringify({
     status:'A00_REAL_HTTP_DISPOSABLE_SCHEMA_PASS',
     canonicalMigrations:MIGRATION_FILES.length,
-    loyaltyCandidates:2,
+    loyaltyCandidates:2,unregisteredAuthDeleteCandidate:true,
+    genericSessionInsertDenied:true,genericSessionDeleteDenied:true,
+    trustedSessionDeletePreserved:true,
     controlRole:true,sessionRole:true,
     appPrivilegeEscalation:false,productionMutated:false
   }));
