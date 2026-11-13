@@ -1,4 +1,4 @@
-import React,{useEffect,useMemo,useRef,useState} from 'react';
+import React,{useEffect,useRef,useState} from 'react';
 import {Search,ShoppingBag,ShoppingCart,Minus,Plus,ArrowRight,ArrowLeft,Truck,ShieldCheck,Package,CheckCircle2,X,Store,MapPin,Phone,Loader2} from 'lucide-react';
 import './storefront-public.css';
 
@@ -7,7 +7,7 @@ type Product={
   categoryName:string|null;categoryId:string|null;imageUrl:string|null
 };
 type Shop={id:string;slug:string;name:string;phone:string;tagline:string;logoDataUrl:string|null};
-type Page={shop:Shop;products:Product[];hasMore:boolean;page:number};
+type Page={shop:Shop;products:Product[];categories:Array<{id:string;name:string}>;hasMore:boolean;page:number};
 type CartItem={product:Product;quantity:number};
 type Customer={name:string;phone:string;address:string;note:string};
 const amount=(minor:number)=>'৳'+new Intl.NumberFormat('bn-BD',{maximumFractionDigits:2,minimumFractionDigits:2}).format(minor/100);
@@ -39,7 +39,7 @@ export function PublicStorefront(){
     if(!slug){setError('দোকানের লিংক সঠিক নয়');setLoading(false);return;}
     const controller=new AbortController();
     setLoading(true);setError('');
-    fetch('/api/storefront/'+encodeURIComponent(slug)+'?page='+page+'&search='+encodeURIComponent(query),
+    fetch('/api/storefront/'+encodeURIComponent(slug)+'?page='+page+'&search='+encodeURIComponent(query)+(category==='all'?'':'&categoryId='+encodeURIComponent(category)),
       {signal:controller.signal,headers:{accept:'application/json'}})
       .then(async response=>{
         if(!response.ok)throw new Error(await errorText(response));
@@ -47,10 +47,10 @@ export function PublicStorefront(){
       }).then(data=>{setCatalog(data);setLoading(false);})
       .catch(err=>{if(!controller.signal.aborted){setError(err.message);setLoading(false);}});
     return()=>controller.abort();
-  },[slug,page,query]);
+  },[slug,page,query,category]);
   const products=catalog?.products??[];
-  const categories=useMemo(()=>Array.from(new Set(products.map(p=>p.categoryName).filter((x):x is string=>Boolean(x)))).sort(),[products]);
-  const shown=category==='all'?products:products.filter(p=>p.categoryName===category);
+  const categories=catalog?.categories??[];
+  const shown=products;
   const basket=Object.values(items).filter(i=>i.quantity>0);
   const count=basket.reduce((n,i)=>n+i.quantity,0);
   const total=basket.reduce((sum,i)=>sum+BigInt(i.product.unitPriceMinor)*BigInt(i.quantity),0n);
@@ -139,8 +139,8 @@ export function PublicStorefront(){
       </section>
       <div className="oz-store-width oz-store-discovery">
         <aside className="oz-store-sidebar" id="categories"><h3>ক্যাটাগরি</h3>
-          <button type="button" className={category==='all'?'is-selected':''} onClick={()=>setCategory('all')}>সব পণ্য <ArrowRight size={15}/></button>
-          {categories.map(c=><button type="button" key={c} className={category===c?'is-selected':''} onClick={()=>setCategory(c)}>{c}<ArrowRight size={15}/></button>)}
+          <button type="button" className={category==='all'?'is-selected':''} onClick={()=>{setCategory('all');setPage(1);}}>সব পণ্য <ArrowRight size={15}/></button>
+          {categories.map(c=><button type="button" key={c.id} className={category===c.id?'is-selected':''} onClick={()=>{setCategory(c.id);setPage(1);}}>{c.name}<ArrowRight size={15}/></button>)}
           <div className="oz-store-aside-help"><Truck size={22}/><strong>Delivery</strong><span>অর্ডার নিশ্চিত হওয়ার পর দোকানদার ডেলিভারির ব্যবস্থা করবেন।</span></div>
         </aside>
         <section className="oz-store-products" id="products">
