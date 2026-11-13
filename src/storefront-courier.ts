@@ -4,7 +4,7 @@ import {z} from 'zod';
 import {scopedTx} from './db.js';
 import {HttpError} from './http-error.js';
 import {steadfastAdapter} from './courier-providers/steadfast.js';
-import {pathaoAdapter,pathaoReady} from './courier-providers/pathao.js';
+import {pathaoAdapter,pathaoReady,lookupPathaoConsignment} from './courier-providers/pathao.js';
 import type {MerchantCourierCredentials,MerchantPathaoCredentials,CourierBookingResult} from './courier-providers/contracts.js';
 export {encodeTaka,steadfastPhone,steadfastTrackingLink} from './courier-providers/steadfast.js';
 
@@ -251,6 +251,33 @@ export async function dispatchQueuedCourier(shopId:string,invoiceId:string,trans
  * Positive named provider status proves booking existence, even when the API
  * does not return a tracking code. No delivery/stock/financial side effects.
  */
+/** Read-only Pathao tracking: no delivery or finance ledger side effects. */
+export async function readPathaoShipmentStatus(
+  shopId:string,invoiceId:string,transport:typeof fetch=fetch
+):Promise<{provider:'PATHAO';environment:'SANDBOX'|'PRODUCTION';status:string;consignmentId:string}>{
+  const row=await scopedTx(shopId,async tx=>{
+    const result=await tx.query(
+      "SELECT c.provider,c.provider_environment,c.status,c.external_id,p.environment AS account_environment,p.credential_envelope FROM storefront_courier_shipments c LEFT JOIN shop_pathao_settings p ON p.shop_id=c.shop_id WHERE c.shop_id=$1 AND c.invoice_id=$2",
+      [shopId,invoiceId]
+    );
+    if(!result.rowCount||result.rows[0].provider!=='PATHAO'||
+      result.rows[0].status!=='BOOKED'||!result.rows[0].external_id)
+      throw new HttpError(409,'PATHAO_CONSIGNMENT_NOT_READY','Pathao consignment ID নিশ্চিত নয়');
+    const record=result.rows[0];
+    if(!record.credential_envelope||
+      record.account_environment!==record.provider_environment)
+      throw new HttpError(409,'PATHAO_CREDENTIALS_CHANGED',
+        'আগের Pathao account/environment আলাদা—সঠিক account দিয়ে operator যাচাই করুন');
+    return record as {provider_environment:'SANDBOX'|'PRODUCTION';external_id:string;credential_envelope:string};
+  },{isolation:'REPEATABLE READ',readOnly:true});
+  const result=await lookupPathaoConsignment(
+    openPathaoKeys(shopId,row.credential_envelope),row.external_id,transport
+  );
+  if(!result)
+    throw new HttpError(409,'PATHAO_STATUS_UNVERIFIED','Pathao status নিশ্চিত করা যায়নি');
+  return {provider:'PATHAO',environment:row.provider_environment,...result};
+}
+
 export async function reconcileUncertainCourier(shopId:string,invoiceId:string,actorId:string,
   transport:typeof fetch=fetch):Promise<{status:'BOOKED';bookingRef:string}>{
   const source=await scopedTx(shopId,async tx=>{
