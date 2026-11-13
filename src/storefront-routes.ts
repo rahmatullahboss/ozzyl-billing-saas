@@ -84,7 +84,7 @@ async function onlineShop(tx:PoolClient,shopId:string){
 async function currentItems(tx:PoolClient,shopId:string,items:IntentInput['items']){
   const ids=items.map(i=>i.productId).sort();
   const result=await tx.query(
-    "SELECT id,name,unit_price_minor,unit_code,active,storefront_published,track_stock,stock_on_hand,reserved_pieces FROM catalog_products WHERE shop_id=$1 AND id=ANY($2::uuid[]) ORDER BY id FOR SHARE",
+    "SELECT id,name,unit_price_minor,unit_code,active,storefront_published,track_stock,stock_on_hand,reserved_pieces FROM catalog_products WHERE shop_id=$1 AND id=ANY($2::uuid[]) ORDER BY id FOR UPDATE",
     [shopId,ids]
   );
   const byId=new Map<string,any>(result.rows.map(row=>[row.id,row]));
@@ -295,6 +295,12 @@ export function registerStorefrontRoutes(app:FastifyInstance,deps:{
       if(row.status==='ACCEPTED')return {status:'ACCEPTED',invoiceId:row.invoice_id,replayed:true};
       if(row.status!=='REQUESTED')fail(409,'REQUEST_CLOSED','অর্ডার রিকোয়েস্ট ইতিমধ্যে বন্ধ হয়েছে');
       const items=z.array(storedItem).min(1).max(20).parse(row.items);
+      // Serialize same-shop/same-phone customer upserts before the canonical
+      // tracked-order writer to avoid concurrent unique-key insertion deadlocks.
+      await tx.query('SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))',
+        ['storefront-customer:'+shopId,row.customer_phone]);
+      // Lock catalog rows in a stable ID order before customer/stock/invoice
+      // writes. Two simultaneous last-stock accepts cannot both reserve stock.
       const {selected,totalMinor}=await currentItems(tx,shopId,items.map(i=>({
         productId:i.productId,quantity:i.quantity
       })));
