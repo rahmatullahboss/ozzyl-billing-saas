@@ -51,7 +51,6 @@ const OwnerDashboard=React.lazy(async()=>({default:(await import('./SaaSDashboar
 import {BillingWorkspace} from './BillingWorkspace.js';
 import {createHeldCartClient,HeldCartClientError,type DurableCartDto} from './commerce/durable-held-cart-client.js';
 import {HeldCartSessionCoordinator} from './commerce/durable-held-cart-session.js';
-import {assessHeldCartRestore} from '../src/commerce/held-cart-contract.js';
 import type {G11CheckoutQuote,G11CheckoutLine} from './G11CouponCheckoutField.js';
 import {normalizeProductBarcode} from './retail/barcode-capture.js';
 import {checkNativeScanSelection,mergeNativeScanSelection} from './retail/native-scanner-cart.js';
@@ -491,15 +490,11 @@ function App(){
     const scope=holdScope.current;
     setBusy(true);setError('');
     try{
-      const candidate=await heldClient.current.get(shop.id,id);
-      const response=await api<{products:ShopProduct[]}>('/shops/'+shop.id+'/products');
+      // This API reads exactly the referenced product IDs under the same shop
+      // scope. The paginated /products list could omit items beyond page 1.
+      const {draft:candidate,products:checked,review}=
+        await heldClient.current.restore(shop.id,id);
       if(holdScope.current!==scope)return;
-      const fresh=response.products;
-      const review=assessHeldCartRestore(candidate.editor,shop.id,fresh.map(p=>({
-        shopId:shop.id,id:p.id,active:p.active,unitCode:p.unitCode??'PCS',
-        unitPriceMinor:p.unitPriceMinor,trackStock:p.trackStock,
-        availableBaseUnits:p.availablePieces??(p.stockOnHand-(p.reservedPieces??0))
-      })));
       const conflicts=review.issues.filter(i=>![
         'CHECKOUT_SERVER_QUOTE_REQUIRED','CUSTOMER_RECHECK','MANUAL_LINE_REVIEW'
       ].includes(i.code));
@@ -509,7 +504,19 @@ function App(){
           ')। মূল কার্ট অক্ষত রয়েছে; নতুন করে যাচাই করুন।');
         return;
       }
-      setProducts(fresh.filter(x=>x.active));
+      setProducts(previous=>{
+        const byId=new Map(previous.map(p=>[p.id,p]));
+        for(const p of checked){
+          byId.set(p.id,{
+            id:p.id,name:p.name,sku:byId.get(p.id)?.sku??'',
+            barcodeCode:byId.get(p.id)?.barcodeCode??'',
+            unitPriceMinor:p.unitPriceMinor,active:p.active,trackStock:p.trackStock,
+            unitCode:p.unitCode,stockOnHand:p.stockOnHand,
+            reservedPieces:p.reservedPieces,availablePieces:p.availableBaseUnits
+          });
+        }
+        return [...byId.values()].filter(x=>x.active);
+      });
       setRows(candidate.editor.rows.map(r=>({...r,saveToCatalog:false})));
       setCustomer({...candidate.editor.customer});
       setDiscountMode(candidate.editor.discountMode);setDiscountValue(candidate.editor.discountValue);
