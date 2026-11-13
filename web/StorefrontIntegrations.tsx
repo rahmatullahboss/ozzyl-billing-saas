@@ -22,6 +22,7 @@ export function StorefrontIntegrations({shopId}:{shopId:string}){
   const path='/shops/'+shopId+'/storefront';
   const [courier,setCourier]=useState<CourierSettings|null>(null);
   const [shipments,setShipments]=useState<Shipment[]>([]);
+  const [pathaoStatuses,setPathaoStatuses]=useState<Record<string,string>>({});
   const [domain,setDomain]=useState<Domain|null>(null);
   const [hostname,setHostname]=useState('');
   const [apiKey,setApiKey]=useState('');
@@ -150,6 +151,17 @@ export function StorefrontIntegrations({shopId}:{shopId:string}){
         <span className={'oz-courier-'+row.status.toLowerCase()}>{row.environment==='SANDBOX'?'TEST '+row.status:row.status}</span>
         <small>{row.provider}{row.environment==='SANDBOX'?' · Sandbox (আসল booking নয়)':''}</small>
         {row.trackingUrl&&<a href={row.trackingUrl} target="_blank" rel="noopener noreferrer"><ExternalLink size={14}/> Tracking</a>}
+        {row.provider==='PATHAO'&&row.status==='BOOKED'&&<>
+          <button disabled={Boolean(busy)} onClick={()=>{
+            setBusy('status-'+row.invoiceId);setError('');
+            void api<{status:string;environment:string}>(
+              path+'/courier/shipments/'+row.invoiceId+'/status'
+            ).then(result=>{
+              setPathaoStatuses(curr=>({...curr,[row.invoiceId]:result.status}));
+            }).catch(err=>setError((err as Error).message)).finally(()=>setBusy(''));
+          }}>Pathao Status দেখুন</button>
+          {pathaoStatuses[row.invoiceId]&&<small>Pathao: {pathaoStatuses[row.invoiceId]} · শুধু provider status, POS delivery/payment নয়</small>}
+        </>}
         {row.status==='READY'&&<button disabled={Boolean(busy)} onClick={()=>void run('dispatch',()=>api(path+'/courier/shipments/'+row.invoiceId+'/dispatch','POST',{}))}>Booking পাঠান</button>}
         {row.status==='DISPATCHING'&&<button disabled={Boolean(busy)} onClick={()=>void run('recover',()=>api(path+'/courier/shipments/'+row.invoiceId+'/recover','POST',{}))}>পুরোনো Booking যাচাইয়ে নিন</button>}
         {row.status==='REJECTED'&&<button disabled={Boolean(busy)} onClick={()=>void run('retry',()=>api(path+'/courier/shipments/'+row.invoiceId+'/retry','POST',{}))}>আবার চেষ্টা</button>}
