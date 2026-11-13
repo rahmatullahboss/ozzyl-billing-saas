@@ -18,6 +18,8 @@ export function OnlineStoreSettings({shopId}:{shopId:string}){
   const [products,setProducts]=useState<Product[]>([]);
   const [requests,setRequests]=useState<Request[]>([]);
   const [deliveryDates,setDeliveryDates]=useState<Record<string,string>>({});
+  const [courierWeights,setCourierWeights]=useState<Record<string,string>>({});
+  const [pathaoAutoBook,setPathaoAutoBook]=useState(false);
   const [loading,setLoading]=useState(true);
   const [busy,setBusy]=useState<string|null>(null);
   const [error,setError]=useState('');
@@ -33,11 +35,13 @@ export function OnlineStoreSettings({shopId}:{shopId:string}){
     setLoading(true);setError('');
     try{
       const prefix='/shops/'+shopId+'/storefront';
-      const [conf,catalog,orders]=await Promise.all([
+      const [conf,catalog,orders,courier]=await Promise.all([
         api<Settings>(prefix+'/settings'),
         api<{products:Product[];hasMore:boolean;page:number;totalCount:number;publishedCount:number}>(prefix+'/products?page='+page+'&search='+encodeURIComponent(query)),
-        api<{requests:Request[]}>(prefix+'/requests')
+        api<{requests:Request[]}>(prefix+'/requests'),
+        api<{provider:'STEADFAST'|'PATHAO';autoBook:boolean}>(prefix+'/courier')
       ]);
+      setPathaoAutoBook(courier.provider==='PATHAO'&&courier.autoBook);
       setSettings(conf);setProducts(catalog.products);setRequests(orders.requests);
       setHasMore(catalog.hasMore);setTotalCount(catalog.totalCount);setPublishedCount(catalog.publishedCount);
     }catch(e){setError((e as Error).message);}
@@ -80,12 +84,28 @@ export function OnlineStoreSettings({shopId}:{shopId:string}){
       if(!selectedDate||selectedDate<todayDhaka()){
         setError('অর্ডার গ্রহণের আগে আজ বা পরের একটি ডেলিভারি তারিখ নির্বাচন করুন');return;
       }
+      if(pathaoAutoBook){
+        const raw=courierWeights[request.id];
+        const weight=Number(raw);
+        if(!raw||!Number.isFinite(weight)||weight<0.5||weight>10||
+          Math.abs(weight*100-Math.round(weight*100))>1e-7){
+          setError('Pathao booking-এর জন্য প্যাকেটের প্রকৃত মোট ওজন ০.৫০–১০ কেজি লিখুন');
+          return;
+        }
+        if(!request.customerAddress||request.customerAddress.trim().length<10){
+          setError('Pathao-এর জন্য ক্রেতার বিস্তারিত ঠিকানা অন্তত ১০ অক্ষর হতে হবে');
+          return;
+        }
+      }
       if(!window.confirm('নির্বাচিত ডেলিভারি তারিখ '+selectedDate+'-এ Tracked Order তৈরি ও স্টক রিজার্ভ করবেন?'))return;
     }
     setBusy(request.id);setError('');setNotice('');
     try{
       await api('/shops/'+shopId+'/storefront/requests/'+request.id+'/'+action,{
-        method:'POST',body:JSON.stringify(action==='reject'?{reason}:{expectedDeliveryOn:deliveryDates[request.id]})
+        method:'POST',body:JSON.stringify(action==='reject'?{reason}:{
+          expectedDeliveryOn:deliveryDates[request.id],
+          ...(pathaoAutoBook?{courierPackageWeightKg:Number(courierWeights[request.id])}:{})
+        })
       });
       setNotice(action==='accept'?'Order তৈরি ও স্টক রিজার্ভ হয়েছে':'অনুরোধ বাতিল হয়েছে');
       await load();
@@ -133,6 +153,7 @@ export function OnlineStoreSettings({shopId}:{shopId:string}){
           <p>{r.customerAddress||'ঠিকানা দেওয়া নেই'}</p>
           <ul>{r.items.map((i,index)=><li key={index}>{i.name} × {i.quantity} <b>{money(i.quantity*i.unitPriceMinor)}</b></li>)}</ul>
           {r.status==='REQUESTED'&&<label className="oz-admin-online-delivery-date">প্রত্যাশিত ডেলিভারি তারিখ<input type="date" min={todayDhaka()} value={deliveryDates[r.id]??''} onChange={e=>setDeliveryDates(current=>({...current,[r.id]:e.target.value}))}/></label>}
+          {r.status==='REQUESTED'&&pathaoAutoBook&&<label className="oz-admin-online-delivery-date">Pathao পার্সেলের প্রকৃত মোট ওজন (কেজি)<input type="number" inputMode="decimal" min="0.5" max="10" step="0.01" placeholder="প্যাকিংয়ের পরে প্রকৃত ওজন লিখুন" value={courierWeights[r.id]??''} onChange={e=>setCourierWeights(current=>({...current,[r.id]:e.target.value}))}/><small>০.৫০–১০ কেজি · ভুল ওজন দিয়ে courier পাঠাবেন না</small></label>}
           <div className="oz-admin-online-request-foot"><strong>মোট {money(r.totalMinor)}</strong>
           {r.status==='REQUESTED'&&<div><button type="button" className="accept" disabled={Boolean(busy)||!deliveryDates[r.id]} onClick={()=>void handle(r,'accept')}><CheckCircle2 size={15}/> গ্রহণ</button><button type="button" className="reject" disabled={Boolean(busy)} onClick={()=>void handle(r,'reject')}><XCircle size={15}/> বাতিল</button></div>}
           {r.invoiceId&&<span>Invoice: {r.invoiceId}</span>}</div>
