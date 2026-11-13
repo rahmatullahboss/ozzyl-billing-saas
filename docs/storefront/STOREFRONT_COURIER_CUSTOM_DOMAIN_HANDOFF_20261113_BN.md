@@ -1,5 +1,22 @@
 # Ozzyl Billing — Storefront + Automatic Courier + Custom Domain (13 Nov 2026)
 
+## Latest owner-approved scope — Merchant-controlled Steadfast + Pathao
+
+**Current source candidate includes both courier adapters.** Provider integration code is shared as a stateless library, but *each shop owns and enters its own credentials*. Steadfast and Pathao settings use shop-scoped FORCE RLS and separately encrypted account envelopes, never a system-wide courier account. The platform's single AES-256-GCM master key is for encryption at rest only. No production courier secrets are embedded in source.
+
+- **Steadfast:** merchant's own API Key + Secret; opt-in auto-book after canonical POS COD acceptance; explicit replay/reconciliation safety
+- **Pathao:** merchant's own Client ID, Client Secret, Email, Password, Store ID and SANDBOX/PRODUCTION mode. Owners explicitly select the provider and must enter the **actual 0.50–10 kg packed parcel weight** per accepted online order. City/zone/area IDs are *omitted* under Pathao's 23 July 2025 full-address auto-detection feature; addresses must be complete (street, upazila and district)
+- **Pathao operator gate:** `OZZYL_PATHAO_LIVE_BOOKING_ENABLED` defaults OFF; production mode cannot turn on auto-booking unless the service operator specifically enables it. SANDBOX consignments are durably identified as **TEST BOOKED**, not live. Provider status is read-only by known consignment ID, and does not create POS payment/delivery events. Ambiguous Pathao booking is never re-sent, as the documented API does not look up an unknown consignment by merchant reference
+- **Custom domain:** a shop's own verified subdomain, owner TXT challenge, CNAME, Cloudflare for SaaS TLS ACTIVE check and strict Host isolation. Edge/global DNS zone and TLS token are platform infrastructure, not a shared courier credential
+
+New candidate migrations are `066_storefront_requests.sql`, `067_storefront_courier.sql`, `068_storefront_custom_domains.sql`, `069_merchant_pathao_courier.sql`, `070_courier_environment_evidence.sql`. The separate **QA-only** G11 branch inserts the unapproved `065_g11_coupon_financial_ledger.sql` first; it is NOT inserted in the production feature branch.
+
+**Latest isolated evidence:** 65 migration records without 065, 66 when 065 is inserted in QA-only branch; Storefront/Courier/Host 5/5 PG18 integration, Pathao policies 4/4, Steadfast/Domain policies 5/5, browser 2/2, Auth/Android 2/2 (latest pre-070 candidate; full exact-candidate rerun follows), Ops 18/18 and latest shared-context `npm test` 734 total / 694 PASS / 5 FAIL / 35 SKIP. All five remaining legacy failures PASS in dedicated new disposable PostgreSQL 18 environment with appropriate restricted auth roles. **Never present the default full suite as green.**
+
+**Release remains DRAFT/HOLD:** no main merge, production schema change, live courier API call, custom domain TLS activation, provider billing/COD settlement, or signed Android package has been performed. Real-account booking, Cloudflare DNS/certificate, production PostgreSQL+private-media paired backup and independent restore, correct 065 lineage and operator approvals are still required.
+
+---
+
 ## Implementation status
 
 Implemented on **feature branch** `feat/storefront-courier-domains-20261113`. This is **not** a production deploy, and the migration namespace still requires A00 coordinated integration with pending G11 065. The latest main was reconciled through non-force integration; all work and tests are local-only. Scalius was consulted as a flow/reference. **No Scalius AGPL source, credentials, production records, or marketplace/settlement engine has been copied.**
