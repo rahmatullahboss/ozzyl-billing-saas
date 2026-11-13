@@ -21,8 +21,8 @@ test('Bluetooth raster renders each selected thermal design, with correct 58/80 
     };
     const checks=[];
     for(const [paper,templates] of [
-      ['POS58',['pos58_compact','pos58_minimal','pos58_dense','pos58_bold']],
-      ['POS80',['pos80_classic','pos80_brand','pos80_modern','pos80_itemized']]
+      ['POS58',['pos58_compact','pos58_minimal','pos58_dense','pos58_bold','pos58_photo_premium','pos58_photo_clean','pos58_photo_bilingual']],
+      ['POS80',['pos80_classic','pos80_brand','pos80_modern','pos80_itemized','pos80_photo_premium','pos80_photo_clean','pos80_photo_bilingual']]
     ] as const){
       for(const template of templates){
         const canvas=await renderThermalReceipt(bill,paper,template);
@@ -34,14 +34,14 @@ test('Bluetooth raster renders each selected thermal design, with correct 58/80 
     }
     return checks;
   });
-  expect(variants).toHaveLength(8);
+  expect(variants).toHaveLength(14);
   expect(variants.filter(x=>x.paper==='POS58').every(x=>x.width===384&&x.height>120)).toBe(true);
   expect(variants.filter(x=>x.paper==='POS80').every(x=>x.width===576&&x.height>120)).toBe(true);
-  expect(new Set(variants.filter(x=>x.paper==='POS58').map(x=>x.fingerprint)).size).toBe(4);
-  expect(new Set(variants.filter(x=>x.paper==='POS80').map(x=>x.fingerprint)).size).toBe(4);
+  expect(new Set(variants.filter(x=>x.paper==='POS58').map(x=>x.fingerprint)).size).toBe(7);
+  expect(new Set(variants.filter(x=>x.paper==='POS80').map(x=>x.fingerprint)).size).toBe(7);
 });
 
-test('POS 58/80: professional two-line item hierarchy and 8 visually distinct receipts',async({page})=>{
+test('POS 58/80: professional two-line item hierarchy and 14 visually distinct receipts',async({page})=>{
   const stamp=randomUUID().slice(0,10),email='pospolish-'+stamp+'@example.invalid';
   await page.goto('/signup#signup');
   await page.getByLabel('নাম',{exact:true}).fill('POS Polish QA');
@@ -79,8 +79,8 @@ test('POS 58/80: professional two-line item hierarchy and 8 visually distinct re
     ]]
   ] as const){
     await paper.selectOption(size);
-    await expect(gallery).toHaveCount(4);
-    await expect(page.locator('.invoice-template-choice .thermal-mini')).toHaveCount(4);
+    await expect(gallery).toHaveCount(7);
+    await expect(page.locator('.invoice-template-choice .thermal-mini')).toHaveCount(7);
     const signatures:string[]=[];
     for(const [id,label] of choices){
       await page.getByRole('button',{name:label+' নির্বাচন করুন'}).click();

@@ -1,0 +1,235 @@
+/* Photo-inspired thermal designs: all printed values come from the actual invoice.
+   Retain legacy templates, 203-DPI readable ink, and short footer clearance. */
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_"]{
+  font-family:'Hind Siliguri','DM Sans',sans-serif;
+  line-height:1.48;
+}
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_"] .receipt-band{
+  font-size:11px;letter-spacing:0;
+  padding:10px 0!important;border-bottom:2px solid #111!important;
+}
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_"] .r-header{
+  padding:13px 0 12px!important;
+}
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_"] .r-header strong{
+  font-size:25px;font-weight:850;
+}
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_"] .r-header :is(p,small){
+  font-size:11px;color:#111!important;font-weight:650;
+}
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_"] .photo-receipt-information{
+  display:grid;gap:5px;margin:6px 0 14px;
+}
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_"] .photo-receipt-information .r-meta{
+  margin:0!important;padding:8px 0!important;
+  border-top:1px solid #555;border-bottom:1px solid #555;
+}
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_"] .photo-receipt-information .r-meta :is(small,b){
+  color:#111!important;font-size:11px;font-weight:700;
+}
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_"] .invoice-customer-info{
+  order:-1;margin:0;padding:9px 0;
+  border:0;border-bottom:1px solid #777;font-size:11px;
+  color:#111!important;
+}
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_"] .invoice-customer-info{
+  min-width:0;max-width:100%;overflow-wrap:anywhere;
+}
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_"] .invoice-customer-info span{
+  display:block!important;min-width:0;max-width:100%;
+  line-height:1.7;overflow-wrap:anywhere;word-break:normal;
+}
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_"] .invoice-customer-info strong{
+  overflow-wrap:anywhere;font-weight:800;
+}
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_"] .photo-receipt-cashier{
+  font-size:11px;font-weight:700;color:#111;
+}
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_"] .thermal-items .r-th{
+  padding:8px 4px!important;background:#efefef!important;
+  border-top:1px solid #111!important;border-bottom:2px solid #111!important;
+  color:#000!important;font-weight:850;font-size:10px;
+}
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_"] .thermal-items .r-line{
+  border-bottom:1px solid #aaa!important;padding:10px 2px!important;
+}
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_"] .thermal-line-amount{
+  font-size:12px;font-weight:850;
+}
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_"] .thermal-line-sub{
+  color:#111!important;font-weight:650;padding-top:3px!important;
+}
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_"] .photo-item-grid{
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(34px,.34fr) minmax(52px,.5fr) minmax(65px,.6fr);
+  gap:5px;align-items:start;color:#000;font-size:10px;line-height:1.5;
+}
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_"] .thermal-items .r-th{
+  display:grid!important;grid-template-columns:minmax(0,1fr) minmax(34px,.34fr) minmax(52px,.5fr) minmax(65px,.6fr);
+  gap:5px;
+}
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_"] .thermal-items .r-th span:not(:first-child),
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_"] .photo-item-grid>span:not(:first-child),
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_"] .photo-item-grid>strong{
+  text-align:right;min-width:0;overflow-wrap:anywhere;
+}
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_"] .photo-item-name{
+  text-align:left!important;overflow-wrap:anywhere;
+}
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_"] .photo-item-name small{
+  font-size:9px;color:#222;
+}
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_"] .thermal-summary{margin-top:15px!important}
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_"] .photo-item-grid strong,
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_"] .photo-item-grid span{
+  overflow-wrap:anywhere;
+}
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_"] .thermal-summary .r-total{
+  padding:12px 8px!important;background:#eee!important;
+  border:2px solid #111!important;border-radius:4px;
+}
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_"] .thermal-summary .r-total strong{
+  font-size:21px;font-weight:900;
+}
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_"] .thermal-summary .r-pay{
+  color:#000!important;font-size:11px;font-weight:650;
+}
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_"] .r-footer{
+  margin-top:14px;padding:9px 0 0;
+  border-top:1px dashed #555;
+}
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_"] .r-footer span{
+  color:#000!important;font-weight:750;font-size:12px;
+}
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_"] .r-footer small{
+  margin-top:4px;color:#111!important;font-size:9px;
+}
+/* 1. Bengali premium: strong section dividers and customer/transaction panels. */
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_premium"] .receipt-band{
+  background:#ededed!important;border:2px solid #111!important;
+  padding:8px!important;border-radius:4px;
+}
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_premium"] .photo-receipt-information{
+  grid-template-columns:minmax(0,1.12fr) minmax(0,1fr);align-items:start;
+  column-gap:10px;row-gap:7px;overflow-wrap:anywhere;
+}
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_premium"] .photo-receipt-information > *{
+  min-width:0;max-width:100%;
+}
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_premium"] .invoice-customer-info{
+  order:0;grid-column:1;grid-row:1;border-bottom:0;
+  border-right:1px solid #555;padding-right:10px;
+  white-space:normal;
+}
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_premium"] .r-meta{
+  grid-column:2;grid-row:1;display:grid!important;grid-template-columns:1fr!important;
+  padding:7px 0!important;gap:5px;
+}
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_premium"] .r-meta span{
+  text-align:left!important;
+}
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_premium"] .photo-receipt-cashier{
+  grid-column:1/-1;
+}
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_premium"] .thermal-items .r-th{
+  background:#e4e4e4!important;border:2px solid #111!important;
+}
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_premium"] .thermal-summary .r-total{
+  background:#e9e9e9!important;border:2px solid #111!important;
+}
+/* 2. Clean retail: left branding, airy hierarchy and restrained ruled summary. */
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_clean"] .r-header{text-align:left!important}
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_clean"] .r-header .receipt-logo{margin-left:0}
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_clean"] .receipt-band{background:#fff!important}
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_clean"] .thermal-items .r-th{
+  background:#f1f1f1!important;border-top:1px solid #555!important;
+}
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_clean"] .thermal-summary .r-total{
+  border:0!important;border-top:2px solid #111!important;border-bottom:2px solid #111!important;
+  border-radius:0;background:#f3f3f3!important;
+}
+/* 3. Bilingual: centered retail identity, emphatic grand total. */
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_bilingual"] .r-header strong{
+  letter-spacing:-.02em;font-size:27px;
+}
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_bilingual"] .receipt-band{
+  text-transform:none;font-size:13px;border-top:3px solid #111!important;
+}
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_bilingual"] .thermal-summary .r-total{
+  background:#e5e5e5!important;border:0!important;border-top:3px solid #111!important;
+  border-bottom:2px solid #111!important;border-radius:0;
+}
+.invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_bilingual"] .thermal-summary .r-total span{
+  font-size:13px!important;
+}
+/* 58 mm is physically 384 dots; keep item quantity and rate below the name. */
+.invoice-paper.invoice-thermal.thermal-redesign.paper-pos58[class*="_photo_"] .photo-receipt-information{
+  grid-template-columns:1fr!important;
+}
+.invoice-paper.invoice-thermal.thermal-redesign.paper-pos58[class*="_photo_"] .r-meta,
+.invoice-paper.invoice-thermal.thermal-redesign.paper-pos58[class*="_photo_"] .invoice-customer-info,
+.invoice-paper.invoice-thermal.thermal-redesign.paper-pos58[class*="_photo_"] .photo-receipt-cashier{
+  grid-column:1/-1!important;grid-row:auto!important;
+  border-right:0!important;
+}
+.invoice-paper.invoice-thermal.thermal-redesign.paper-pos58[class*="_photo_"] .thermal-items .r-th{
+  display:flex!important;justify-content:space-between;
+}
+.invoice-paper.invoice-thermal.thermal-redesign.paper-pos58[class*="_photo_"] .thermal-items .r-th span:nth-child(2),
+.invoice-paper.invoice-thermal.thermal-redesign.paper-pos58[class*="_photo_"] .thermal-items .r-th span:nth-child(3){display:none}
+.invoice-paper.invoice-thermal.thermal-redesign.paper-pos58[class*="_photo_"] .r-header strong{font-size:21px}
+.invoice-paper.invoice-thermal.thermal-redesign.paper-pos58[class*="_photo_"] .thermal-summary .r-total strong{font-size:17px}
+/* Selector thumbnails: show photo-derived customer section and differentiated style. */
+.invoice-template-choice .thermal-mini[class*="_photo_"] .mini-customer{
+  display:grid;gap:1px;padding:4px 0;border-top:1px solid #888;
+  border-bottom:1px solid #888;color:#111;font-size:6px;text-align:left;
+}
+.invoice-template-choice .thermal-mini[class*="_photo_"] .mini-customer small{font-size:5px;color:#555}
+.invoice-template-choice .thermal-mini[class*="_photo_premium"] .mini-band{
+  border:2px solid #111!important;background:#eee!important;padding:4px!important;
+}
+.invoice-template-choice .thermal-mini[class*="_photo_premium"] .mini-total{border:2px solid #111!important;background:#eee!important;padding:4px!important}
+.invoice-template-choice .thermal-mini[class*="_photo_clean"] .mini-hero{text-align:left;justify-content:flex-start}
+.invoice-template-choice .thermal-mini[class*="_photo_clean"] .mini-total{border-top:2px solid #111!important;background:#f3f3f3!important}
+.invoice-template-choice .thermal-mini[class*="_photo_bilingual"] .mini-band{border-top:3px solid #111!important;font-weight:900}
+.invoice-template-choice .thermal-mini[class*="_photo_bilingual"] .mini-total{border-top:3px solid #111!important;background:#e7e7e7!important}
+/* Receipt quick-template selector works inside preview with either theme. */
+.receipt-modal .receipt-quick-template{
+  display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;
+  gap:8px;margin:9px 0 12px;color:inherit;font-size:12px;font-weight:750;
+}
+.receipt-modal .receipt-quick-template select{
+  flex:1 1 205px;min-width:0;padding:10px;border-radius:9px;
+  border:1px solid #91a6ab;background:#fff;color:#173746;font-size:12px;
+}
+html[data-ozzyl-theme="dark"] .modal-wrap .receipt-modal .receipt-quick-template select{
+  background:#102f38!important;color:#f1fffa!important;border-color:#83aaa6!important;
+}
+html[data-ozzyl-theme="dark"] .modal-wrap .receipt-modal .modal-actions .danger-btn{
+  background:#84303d!important;color:#fff!important;border:1px solid #ed8992!important;
+  -webkit-text-fill-color:#fff!important;
+}
+html[data-ozzyl-theme="dark"] .modal-wrap .receipt-modal .modal-actions .secondary{
+  background:#26515a!important;color:#fff!important;border:1px solid #739a9f!important;
+  -webkit-text-fill-color:#fff!important;
+}
+html[data-ozzyl-theme="dark"] .modal-wrap .receipt-modal .modal-actions .primary{
+  background:#54dfba!important;color:#073c35!important;
+  -webkit-text-fill-color:#073c35!important;
+}
+html[data-ozzyl-theme="dark"] .modal-wrap .receipt-modal .modal-actions button:disabled{
+  opacity:.62!important;
+}
+html[data-ozzyl-theme="dark"] .modal-wrap .receipt-modal .modal-actions button:focus-visible{
+  outline:3px solid #82f3d0;outline-offset:2px;
+}
+@media print{
+  .print-only.print-POS80 .invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_"]{
+    padding:3mm 3mm 1.8mm!important;
+  }
+  .print-only.print-POS58 .invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_"]{
+    padding:2.5mm 2.5mm 1.8mm!important;
+  }
+  .print-only .invoice-paper.invoice-thermal.thermal-redesign[class*="_photo_"] .r-footer{
+    padding-bottom:0!important;margin-bottom:0!important;
+  }
+}

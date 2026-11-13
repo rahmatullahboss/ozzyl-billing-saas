@@ -41,7 +41,7 @@ import {ThemeToggle} from './retail/ThemeToggle.js';
 import {RouteLoadingIndicator} from './retail/LoadingStates.js';
 import {InvoicePaper} from './InvoiceTemplates.js';
 const InstantPrintWorkspace=React.lazy(async()=>({default:(await import('./InstantPrintWorkspace.js')).InstantPrintWorkspace}));
-import {resolvedPreferences,resolvedTemplateForPaper,type PrinterType,type TemplatePreferences} from '../shared/print-profile-contract.js';
+import {resolvedPreferences,resolvedTemplateForPaper,templatesForPaper,type PrinterType,type TemplatePreferences} from '../shared/print-profile-contract.js';
 import './print-profile.css';
 import {BluetoothPrinterControls} from './BluetoothPrinterControls.js';
 import type {PrinterConnection} from './bluetooth-printer.js';
@@ -90,6 +90,7 @@ import './retail/dark-overlays.css';
 import './retail/dark-last-mile.css';
 import './retail/spacing-detail-polish.css';
 import './retail/dark-catalog-cash-spacing.css';
+import './photo-thermal-receipts.css';
 
 const viewLabels:Record<AppView,TranslationKey>={dashboard:'nav.dashboard',billing:'nav.billing',
   orders:'nav.orders',today:'nav.todayMine','instant-print':'nav.instantPrint',shifts:'nav.shifts',reports:'nav.reports',
@@ -767,6 +768,10 @@ function App(){
     onSaved={()=>{setRows([mkRow()]);setCustomer(emptyCustomer());setDiscountMode('NONE');setDiscountValue('');setReceipt(null);setNotice(t('app.saveMemo'));void loadProducts();}}
     onViewOrders={()=>setView('orders')}/></React.Suspense>}
   {receipt&&<div className="modal-wrap" role="dialog" aria-label={t('app.receipt')}><div className="modal receipt-modal invoice-studio-modal"><div className="modalhead"><h2>{t('app.preview')}</h2><button className="icon-btn" onClick={()=>setReceipt(null)}><X/></button></div>
+    {(printPaper==='POS58'||printPaper==='POS80')&&<label className="receipt-quick-template">{language==='bn'?'প্রিন্ট ডিজাইন নির্বাচন করুন':'Choose receipt template'}
+      <select aria-label="Receipt print template" value={resolvedTemplateForPaper(printPaper,printTemplate)} onChange={e=>setPrintTemplate(resolvedTemplateForPaper(printPaper,e.target.value))}>
+        {templatesForPaper(printPaper).map(item=><option key={item.id} value={item.id}>{item.name}</option>)}
+      </select></label>}
     <div className="invoice-preview-info"><span>{t('app.paperConfigured')}: <strong>{(language==='en'?({'POS80':'POS / Thermal 80 mm','POS58':'POS / Thermal 58 mm','A5':'A5 (148 × 210 mm)','A4':'A4 (210 × 297 mm)','LETTER':'Letter (8.5 × 11 in)'} as Record<PrintPaper,string>)[printPaper]:paperLabels[printPaper])??printPaper}</strong></span><span>{t('app.designChanged')}: {t('nav.settings')} → {t('nav.branding')}</span></div>
     <div className="invoice-preview-layout"><div className={'receipt-preview format-'+printPaper}><ReceiptView bill={receipt} template={printTemplate} paper={printPaper}/></div></div>
     <BluetoothPrinterControls bill={receipt} paper={printPaper} template={printTemplate} connection={bluetoothPrinter} onChangeConnection={setBluetoothPrinter}/>

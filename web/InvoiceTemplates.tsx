@@ -9,7 +9,7 @@ import {PRINT_TEMPLATES,templatesForPaper,resolvedTemplateForPaper,type PrintPap
 /** Presentation-only data from the authorised invoice API. Amounts are never recalculated for posting. */
 export type PrintableInvoice={
   number:string;issuedAt:string;status:string;totalMinor:number;
-  trackedOrder?:boolean;customerName?:string|null;customerPhone?:string|null;customerAddress?:string|null;deliveryStage?:string|null;
+  trackedOrder?:boolean;customerName?:string|null;customerPhone?:string|null;customerAddress?:string|null;cashierName?:string|null;deliveryStage?:string|null;
   refund?:{amountMinor:number;method:string;reason:string;reference:string|null;recordedAt:string;recordedOnly:true}|null;
   refunds?:Array<{id:string;amountMinor:number;method:string;reason:string;reference:string|null;recordedAt:string;recordedOnly:true}>;
   creditEvents?:Array<{amountMinor:number;recordedAt:string;reason:string|null;nonCash:true}>;
@@ -89,8 +89,8 @@ function BrandIdentity({bill}:{bill:PrintableInvoice}){
 function CustomerInvoiceInfo({bill}:{bill:PrintableInvoice}){
   const {t,language}=useLanguage();
   if(!bill.customerName&&!bill.customerPhone)return null;
-  return <div className="invoice-customer-info"><span>{t('receipt.customer')}: <strong>{bill.customerName}</strong></span>
-    <span>{t('receipt.mobile')}: {bill.customerPhone}</span>{bill.customerAddress&&<span>{t('receipt.address')}: {bill.customerAddress}</span>}</div>;
+  return <div className="invoice-customer-info">{bill.customerName&&<span>{t('receipt.customer')}: <strong>{bill.customerName}</strong></span>}
+    {bill.customerPhone&&<span>{t('receipt.mobile')}: {bill.customerPhone}</span>}{bill.customerAddress&&<span>{t('receipt.address')}: {bill.customerAddress}</span>}</div>;
 }
 function ItemLines({bill}:{bill:PrintableInvoice}){
   const {t,language}=useLanguage();
@@ -112,33 +112,40 @@ function ThermalInvoice({bill,template,paper}:{bill:PrintableInvoice;template:Re
   const outstanding=receiptDue(bill);
   const resolved=resolvedTemplateForPaper(paper,template);
   const compact=paper==='POS58';
+  const photo=resolved.includes('_photo_');
   return <article className={'receipt-paper invoice-paper '+paperClass(paper,template)+' invoice-thermal thermal-redesign'} aria-label={t('receipt.receipt')}>
-    <div className="receipt-band"><span>{resolved.endsWith('modern')?'POS / RECEIPT':t('receipt.saleReceipt')}</span><span>#{bill.number}</span></div>
+    <div className="receipt-band"><span>{photo?(language==='bn'?'বিক্রয় রসিদ':'Sales Receipt'):resolved.endsWith('modern')?'POS / RECEIPT':t('receipt.saleReceipt')}</span><span>#{bill.number}</span></div>
     <header className="r-header">
       {bill.storeLogoDataUrl&&<img className="receipt-logo" src={bill.storeLogoDataUrl} alt={t('settings.invoiceDesign')}/>}
       <strong>{bill.storeName}</strong>
       {bill.storeAddress&&<p>{bill.storeAddress}</p>}
       {bill.storePhone&&<small>{t('receipt.phone')}: {bill.storePhone}</small>}
     </header>
-    <div className="r-meta"><span><small>{t('receipt.billNo')}</small><b>#{bill.number}</b></span>
+    <div className={photo?'photo-receipt-information':''}><div className="r-meta"><span><small>{t('receipt.billNo')}</small><b>#{bill.number}</b></span>
       <span><small>{t('receipt.issueDate')}</small><b>{dateText(bill.issuedAt,language)}</b></span></div>
-    <CustomerInvoiceInfo bill={bill}/>
+    <CustomerInvoiceInfo bill={bill}/>{photo&&bill.cashierName&&<div className="photo-receipt-cashier">{language==='bn'?'ক্যাশিয়ার':'Cashier'}: <strong>{bill.cashierName}</strong></div>}</div>
     <div className="invoice-items thermal-items" role="table" aria-label={t('receipt.itemsDetail')}>
       <div className="r-th" role="row">
         <span role="columnheader">{t('bill.productService')}</span>
+        {photo&&!compact&&<><span role="columnheader">{t('bill.quantity')}</span><span role="columnheader">{t('receipt.unitPrice')}</span></>}
         <span role="columnheader">{t('bill.total')} (৳)</span>
       </div>
       {bill.lines.map((line,i)=><div className="r-line thermal-line" role="row" key={i}>
-        <div className="thermal-line-main">
+        {photo&&!compact?<div className="photo-item-grid">
+          <span className="photo-item-name"><small>{String(i+1).padStart(2,'0')}.</small> <strong>{line.description}</strong></span>
+          <span>{formatSaleQuantity(line.quantity,line.unitCode??'PCS')}</span>
+          <span>{formatBDT(line.unitPriceMinor)}</span>
+          <strong>{formatBDT(line.lineTotalMinor)}</strong>
+        </div>:<div className="thermal-line-main">
           <span className="thermal-item-name" role="cell">
             <small className="thermal-line-number" aria-hidden="true">{String(i+1).padStart(2,'0')}</small>
             <strong>{line.description}</strong>
           </span>
           <strong className="thermal-line-amount" role="cell">{formatBDT(line.lineTotalMinor)}</strong>
-        </div>
-        <div className="thermal-line-sub">
+        </div>}
+        {!photo||compact?<div className="thermal-line-sub">
           <span>{formatSaleQuantity(line.quantity,line.unitCode??'PCS')} × {formatBDT(line.unitPriceMinor)}{line.unitCode&&line.unitCode!=='PCS'?' / '+UNIT_LABEL[line.unitCode]:''}</span>
-        </div>
+        </div>:null}
       </div>)}
     </div>
     <section className="receipt-summary thermal-summary" aria-label={t('receipt.paymentDetails')}>
@@ -159,15 +166,13 @@ function ThermalInvoice({bill,template,paper}:{bill:PrintableInvoice;template:Re
       {(bill.refundRecordedMinor??0)>0&&<div className="r-pay"><span>{t('receipt.refunds')}</span><strong>{formatBDT(bill.refundRecordedMinor!)}</strong></div>}
       {(bill.creditAdjustedMinor??0)>0&&<div className="r-pay"><span>{t('receipt.adjusted')}</span><strong>{formatBDT(bill.adjustedTotalMinor??bill.totalMinor)}</strong></div>}
       {(bill.creditAdjustedMinor??0)>0&&<div className="r-pay"><span>{t('receipt.netReceived')}</span><strong>{formatBDT(bill.netReceivedMinor??paid)}</strong></div>}
-      {bill.trackedOrder
-        ? <div className="r-pay thermal-due"><span>{t('receipt.balance')}</span><strong>{formatBDT(outstanding)}</strong></div>
-        : outstanding>0&&<div className="r-pay thermal-due"><span>{t('receipt.balance')}</span><strong>{formatBDT(outstanding)}</strong></div>}
+      {outstanding>0&&<div className="r-pay thermal-due"><span>{t('receipt.balance')}</span><strong>{formatBDT(outstanding)}</strong></div>}
       {bill.trackedOrder&&bill.status==='POSTED'&&bill.deliveryStage!=='FULFILLED'&&<div className="r-pay"><span>{t('receipt.delivery')}</span><strong>{t('receipt.deliveryPending')}</strong></div>}
     </section>
     <RefundEvidence bill={bill}/>
     {bill.status==='VOIDED'&&<div className="voidstamp">{t('receipt.statusVoided')}</div>}
     <footer className="r-footer"><span>{bill.footer||t('receipt.thanks')}</span>
-      <small>{compact?'OZZYL BILLING':'Powered by Ozzyl Billing'}</small></footer>
+      <small>{photo?'Powered by Ozzyl Billing':compact?'OZZYL BILLING':'Powered by Ozzyl Billing'}</small></footer>
   </article>;
 }
 export function InvoicePaper({bill,template,paper}:{bill:PrintableInvoice;template:ReceiptTemplate;paper:PrintPaper}){
@@ -217,7 +222,7 @@ export function InvoicePaper({bill,template,paper}:{bill:PrintableInvoice;templa
         {(bill.creditAdjustedMinor??0)>0&&<div className="r-pay"><span>{t('receipt.adjusted')}</span><strong>{formatBDT(bill.adjustedTotalMinor??bill.totalMinor)}</strong></div>}
         {(bill.refundRecordedMinor??0)>0&&<div className="r-pay"><span>{t('receipt.refunds')}</span><strong>{formatBDT(bill.refundRecordedMinor!)}</strong></div>}
         {(bill.creditAdjustedMinor??0)>0&&<div className="r-pay"><span>{t('receipt.netReceived')}</span><strong>{formatBDT(bill.netReceivedMinor??paid)}</strong></div>}
-        {bill.trackedOrder&&<div className="r-pay"><span>{t('receipt.balance')}</span><strong>{formatBDT(receiptDue(bill))}</strong></div>}
+        {receiptDue(bill)>0&&<div className="r-pay"><span>{t('receipt.balance')}</span><strong>{formatBDT(receiptDue(bill))}</strong></div>}
         {bill.trackedOrder&&bill.status==='POSTED'&&bill.deliveryStage!=='FULFILLED'&&<div className="r-pay"><span>{t('receipt.delivery')}</span><strong>{t('receipt.deliveryPending')}</strong></div>}
       </section>
     </div>
@@ -234,6 +239,7 @@ function ThermalTemplateMiniature({id,paper}:{id:PrintTemplateId;paper:PrintPape
   const brand=id==='pos80_brand';
   const dense=id==='pos58_dense'||id==='pos80_itemized';
   const bold=id==='pos58_bold'||id==='pos80_modern';
+  const photo=id.includes('_photo_');
   return <div className={'template-mini thermal-mini template-'+id} aria-hidden="true">
     <div className="mini-band"><span>{bold?'POS / RECEIPT':t('receipt.saleReceipt')}</span><span>#{'000125'}</span></div>
     <div className="mini-hero">
@@ -242,13 +248,14 @@ function ThermalTemplateMiniature({id,paper}:{id:PrintTemplateId;paper:PrintPape
       {bold&&<div className="mini-title"><strong>RECEIPT</strong><span>05 NOV 2026</span></div>}
     </div>
     <div className="mini-caption">05 NOV 2026 &nbsp;•&nbsp; 10:24 AM</div>
+    {photo&&<div className="mini-customer">CUSTOMER <b>Rahim</b><small>01711••••44</small></div>}
     <div className="mini-table-head"><span>ITEM</span><span>AMOUNT</span></div>
     <div className="mini-line"><span>Premium Tea <small>2 × 280</small></span><b>560</b></div>
     <div className="mini-line"><span>Biscuits <small>3 × 45</small></span><b>135</b></div>
     <div className="mini-line"><span>Sugar <small>1 × 100</small></span><b>100</b></div>
     {dense&&<div className="mini-line"><span>Milk <small>1 × 60</small></span><b>60</b></div>}
     <div className="mini-total"><span>TOTAL</span><b>৳ 795</b></div>
-    <div className="mini-thanks">THANK YOU</div>
+    <div className="mini-thanks">{photo?'ধন্যবাদ, আবার আসবেন!':'THANK YOU'}</div>
   </div>;
 }
 export function InvoiceTemplateGallery({paper,selected,onSelect,defaultValue,compact=false}:{
