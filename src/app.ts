@@ -19,6 +19,9 @@ import {reverseInvoiceStock,StockError,MAX_PIECES} from './stock.js';
 import {quantityToBaseUnits,type UnitCode} from '../shared/quantity-units.js';
 import {registerOrderDeliveryRoutes} from './order-delivery-routes.js';
 import {registerStorefrontRoutes} from './storefront-routes.js';
+import {registerStorefrontCourierRoutes} from './storefront-courier-routes.js';
+import {registerStorefrontDomainRoutes} from './storefront-custom-domains.js';
+import {guardStorefrontHost,customHostAllowsMutation} from './storefront-host-guard.js';
 import {recheckOrderActor} from './order-delivery-repository.js';
 import {reserveTrackedOrderStock,handoverTrackedOrderStock,releaseUnpaidUndeliveredOrderStock,applyReservationAwareImmediateSale,assertPhysicalStockAdjustmentAllowed} from './order-stock-engine.js';
 import {verifyGoogleIdToken,type GoogleIdentity} from './google-identity.js';
@@ -317,10 +320,15 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     if(config.trustCloudflareTunnel&&typeof cf==='string'&&isIP(cf))return cf;
     return request.ip;
   }});
-  app.addHook('onRequest', async (request) => {
+  app.addHook('onRequest', async (request,reply) => {
+    const custom=await guardStorefrontHost(request,reply);
+    if(reply.sent)return;
     if (['POST','PUT','PATCH','DELETE'].includes(request.method)) {
       const origin = request.headers.origin;
-      if (origin && origin !== config.appOrigin) bad('INVALID_ORIGIN','অবৈধ অনুরোধ',403);
+      const allowedCustom=Boolean(custom.customOrigin&&origin===custom.customOrigin&&
+        customHostAllowsMutation(request.url,request.method,custom.slug));
+      if (origin && origin !== config.appOrigin&&!allowedCustom)
+        bad('INVALID_ORIGIN','অবৈধ অনুরোধ',403);
       // Browser clients must provide a non-simple header, preventing cross-origin form CSRF.
       if (request.headers['x-ozzyl-client'] !== '1') bad('CSRF_CHECK_FAILED','অনুরোধ যাচাই করা যায়নি',403);
     }
@@ -1500,6 +1508,8 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   // Expense Management V1: owner-only, shop-scoped Fastify routes.
   registerOrderDeliveryRoutes(app,{requireShop,requireActive,stock:{reserveTrackedOrderStock,handoverTrackedOrderStock,releaseUnpaidUndeliveredOrderStock}});
   registerStorefrontRoutes(app,{requireShop,requireActive,stock:{reserveTrackedOrderStock,handoverTrackedOrderStock,releaseUnpaidUndeliveredOrderStock}});
+  registerStorefrontCourierRoutes(app,{requireShop,requireActive});
+  registerStorefrontDomainRoutes(app,{requireShop,requireActive});
   registerExpenseRoutes(app,{requireShop,requireActive});
   // In a shop pilot the compiled React app and API share one HTTPS origin.
   if(config.production || process.env.SERVE_WEB==='true'){
