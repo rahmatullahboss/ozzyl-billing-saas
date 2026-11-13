@@ -67,16 +67,53 @@ test('Agent07 PG18: 2-shop source COGS, refund-adjusted margin and Owner-only co
 
   async function stockFixture(shop:string,product:string,actor:string,
     invoice:string,line:string,invoiceNo:number,qty:number,
-    inventoryQty:number,openingCost:number,saleTotal:number):Promise<void>{
+    inventoryQty:number,openingCost:number,saleTotal:number,
+    source:'APPROVED_OPENING'|'VERIFIED_RECEIPT'='APPROVED_OPENING'):Promise<void>{
     await seededTenant(shop,async()=>{
       await owner.query(`INSERT INTO catalog_products
         (id,shop_id,name,unit_price_minor,track_stock,stock_on_hand,unit_code)
         VALUES($1,$2,'Evidence-backed physical item',5000,true,$3,'PCS')`,
-        [product,shop,inventoryQty]);
-      await owner.query(`INSERT INTO cogs_opening_evidence
-        (shop_id,product_id,physical_base,approved_asset_minor,evidence_reference,approved_by)
-        VALUES($1,$2,$3,$4,'Agent07 verified physical inventory opening', $5)`,
-        [shop,product,inventoryQty,openingCost,actor]);
+        [product,shop,source==='VERIFIED_RECEIPT'?0:inventoryQty]);
+      if(source==='APPROVED_OPENING'){
+        await owner.query(`INSERT INTO cogs_opening_evidence
+          (shop_id,product_id,physical_base,approved_asset_minor,evidence_reference,approved_by)
+          VALUES($1,$2,$3,$4,'Agent07 verified physical inventory opening', $5)`,
+          [shop,product,inventoryQty,openingCost,actor]);
+      }else{
+        // Original purchase cost comes from a received and stock-posted
+        // supplier order, NOT the editable catalog purchase price.
+        const supplier=uuid(),order=uuid(),orderLine=uuid(),receipt=uuid(),receiptLine=uuid();
+        assert.equal(openingCost%inventoryQty,0);
+        await owner.query(`INSERT INTO retail_suppliers
+          (id,shop_id,name,created_by) VALUES($1,$2,'Source verified supplier',$3)`,
+          [supplier,shop,actor]);
+        await owner.query(`INSERT INTO purchase_orders
+          (id,shop_id,supplier_id,status,total_minor,created_by,confirmed_by,confirmed_at)
+          VALUES($1,$2,$3,'ORDERED',$4,$5,$5,now())`,
+          [order,shop,supplier,openingCost,actor]);
+        await owner.query(`INSERT INTO purchase_order_lines
+          (id,shop_id,purchase_order_id,product_id,line_no,product_name,
+           sale_unit_code,package_label,base_units_per_pack,pack_quantity,
+           ordered_base_units,unit_cost_minor,line_total_minor)
+          VALUES($1,$2,$3,$4,1,'Verified purchased item','PCS','unit',1,$5,$5,$6,$7)`,
+          [orderLine,shop,order,product,inventoryQty,openingCost/inventoryQty,openingCost]);
+        await owner.query(`INSERT INTO purchase_receipts
+          (id,shop_id,order_id,received_by,total_minor)
+          VALUES($1,$2,$3,$4,$5)`,
+          [receipt,shop,order,actor,openingCost]);
+        await owner.query(`INSERT INTO purchase_receipt_lines
+          (id,shop_id,receipt_id,order_id,purchase_order_line_id,product_id,
+           received_pack_quantity,received_base_units,received_cost_minor,stock_before,stock_after)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$7,$8,0,$7)`,
+          [receiptLine,shop,receipt,order,orderLine,product,inventoryQty,openingCost]);
+        await owner.query(`UPDATE catalog_products SET stock_on_hand=$3
+          WHERE shop_id=$1 AND id=$2`,[shop,product,inventoryQty]);
+        await owner.query(`INSERT INTO stock_movements
+          (shop_id,product_id,actor_user_id,kind,delta_pieces,before_pieces,
+           after_pieces,reason,purchase_receipt_line_id)
+          VALUES($1,$2,$3,'PURCHASE',$4,0,$4,'Original verified physical receipt',$5)`,
+          [shop,product,actor,inventoryQty,receiptLine]);
+      }
       await owner.query(`INSERT INTO invoices
         (id,shop_id,invoice_no,cashier_user_id,status,total_minor,paid_minor)
         VALUES($1,$2,$3,$4,'POSTED',$5,$5)`,
@@ -96,7 +133,7 @@ test('Agent07 PG18: 2-shop source COGS, refund-adjusted margin and Owner-only co
     });
   }
   await stockFixture(shopA,productA,ownerA,invoiceA,lineA,701,2,3,4500,10000);
-  await stockFixture(shopB,productB,ownerB,invoiceB,lineB,702,1,2,2000,7000);
+  await stockFixture(shopB,productB,ownerB,invoiceB,lineB,702,1,2,2000,7000,'VERIFIED_RECEIPT');
 
   await seededTenant(shopA,async()=>{
     await owner.query(`INSERT INTO invoice_order_partial_returns
@@ -183,6 +220,14 @@ test('Agent07 PG18: 2-shop source COGS, refund-adjusted margin and Owner-only co
   assert.equal(resultA.comparisons[0].previous.fullPeriodGrossMarginMinor,'0');
   assert.equal(resultA.comparisons[0].grossMarginChangeBps,null);
   assert.equal(resultA.auditedNetProfit,false);
+
+  const verifiedPurchase=await seededTenant(shopB,()=>owner.query<{
+    cost_minor:string;source_evidence:{kind:string;referenceId:string;sourceVersion:string}[]
+  }>(`SELECT cost_minor::text,source_evidence FROM cogs_stock_events
+      WHERE shop_id=$1 AND invoice_line_id=$2 AND kind='SALE'`,[shopB,lineB]));
+  assert.equal(verifiedPurchase.rows[0]?.cost_minor,'1000');
+  assert.ok(verifiedPurchase.rows[0]?.source_evidence.some(s=>
+    s.kind==='VERIFIED_RECEIPT'&&s.referenceId.length>0&&s.sourceVersion.length>0));
 
   const compareB=await call('owner-b',compare(shopB));
   assert.equal(compareB.statusCode,200,compareB.body);
