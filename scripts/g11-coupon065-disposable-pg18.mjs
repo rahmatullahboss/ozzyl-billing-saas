@@ -396,7 +396,7 @@ try{
     await restoredDb.connect();
     const baseline=await restoredDb.query(
       'SELECT COUNT(*)::int AS n FROM schema_migrations');
-    assert.equal(baseline.rows[0].n,60);
+    assert.equal(baseline.rows[0].n,sourceProof.manifestCount);
     const restoredCounts=await restoredDb.query(`SELECT
       (SELECT COUNT(*)::int FROM g11_coupon_offers) AS offers,
       (SELECT COUNT(*)::int FROM g11_coupon_redemptions) AS claims,
@@ -855,7 +855,8 @@ try{
   report.httpDisabledCouponRejected=true;
   report.httpOrdinaryCheckoutRefundUnchanged=true;
   report.status='G11_COUPON065_PG18_PASS';
-  Object.assign(report,{canonicalApplied:60,canonicalReplay:60,
+  Object.assign(report,{canonicalApplied:sourceProof.manifestCount,canonicalReplay:sourceProof.manifestCount,
+    sourceCandidateRegistered:registered,
     candidateAppliedToDisposableDb:true,forcedRlsTables:3,
     appForgeDenied:true,writerOnly:true,crossShopDenied:true,
     appendOnlyReceipts:true,concurrentOneUseSerialized:true,
