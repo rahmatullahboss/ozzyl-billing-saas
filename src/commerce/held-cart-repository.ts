@@ -1,7 +1,8 @@
 /**
  * G12 review-only PostgreSQL repository candidate.
  *
- * NOT registered by src/app.ts. Table `commerce_held_carts` does not exist on
+ * Registered behind the default-OFF G12 rollout flag. Table `commerce_held_carts`
+ * does not exist on
  * main until A00 assigns and approves an additive schema migration.
  * It never writes invoices, payments, reservations, stock or delivery.
  * All methods require an already-open shop-scoped `scopedTx` transaction.
@@ -11,7 +12,7 @@ import {z} from 'zod';
 import type {ShopActor} from '../auth.js';
 import {recheckOrderActor} from '../order-delivery-repository.js';
 import {checkHeldDraftRevision} from './agent06-preflight.js';
-import {parseHeldCartEditor,type HeldCartEditor} from './held-cart-contract.js';
+import {parseHeldCartEditor,assessHeldCartRestore,type HeldCartEditor} from './held-cart-contract.js';
 
 type HeldCartTx=PoolClient;
 type HeldCartRow={
@@ -62,8 +63,8 @@ async function roleInTx(tx:HeldCartTx,actor:ShopActor,write:boolean){
 }
 async function rowForActor(tx:HeldCartTx,actor:ShopActor,id:string,role:'OWNER'|'CASHIER',writeLock:boolean){
   const result=await tx.query<HeldCartRow>(
-    'SELECT shop_id,id,owner_user_id,revision,editor_json,created_at,updated_at,expires_at,clock_timestamp() AS db_now FROM commerce_held_carts WHERE shop_id=$1 AND id=$2'+(writeLock?' FOR UPDATE':''),
-    [actor.shopId,id]);
+    'SELECT shop_id,id,owner_user_id,revision,editor_json,created_at,updated_at,expires_at,clock_timestamp() AS db_now FROM commerce_held_carts WHERE shop_id=$1 AND id=$2 AND ($3=\'OWNER\' OR owner_user_id=$4)'+(writeLock?' FOR UPDATE':''),
+    [actor.shopId,id,role,actor.id]);
   const row=result.rows[0];
   // Cashier cannot enumerate another cashier's hidden cart ID.
   if(!row||(role==='CASHIER'&&row.owner_user_id!==actor.id))
@@ -96,6 +97,39 @@ export async function readDurableHeldCart(tx:HeldCartTx,actor:ShopActor,id:strin
   if(!fresh(row))throw new HeldCartError(404,'DRAFT_NOT_FOUND');
   return toDto(row);
 }
+/**
+ * Single-shop authoritative, bounded product lookup for Hold resume.
+ * Do not use paginated /products (cashiers can have thousands of items).
+ * This snapshot is advisory; final checkout must lock/reprice again.
+ */
+export async function readDurableHeldCartRestore(tx:HeldCartTx,actor:ShopActor,id:string){
+  const draft=await readDurableHeldCart(tx,actor,id);
+  const ids=[...new Set(draft.editor.rows.flatMap(row=>row.productId?[row.productId]:[]))].sort();
+  const result=ids.length?await tx.query<{
+    id:string;name:string;unit_code:string;unit_price_minor:string;
+    active:boolean;track_stock:boolean;stock_on_hand:string;reserved_pieces:string
+  }>(
+    `SELECT id,name,unit_code,unit_price_minor::text,active,track_stock,
+      stock_on_hand::text,reserved_pieces::text FROM catalog_products
+      WHERE shop_id=$1 AND id=ANY($2::uuid[]) ORDER BY id`,
+    [actor.shopId,ids]
+  ):{rows:[]};
+  const products=result.rows.map(row=>{
+    const price=Number(row.unit_price_minor),stock=Number(row.stock_on_hand),
+      reserved=Number(row.reserved_pieces);
+    if(!Number.isSafeInteger(price)||price<0||!Number.isSafeInteger(stock)||
+      !Number.isSafeInteger(reserved)||stock<0||reserved<0)
+      throw new HeldCartError(409,'PRODUCT_EVIDENCE_INVALID');
+    return {
+      shopId:actor.shopId,id:row.id,name:row.name,active:row.active,
+      unitCode:row.unit_code as import('../../shared/quantity-units.js').UnitCode,
+      unitPriceMinor:price,trackStock:row.track_stock,stockOnHand:stock,
+      reservedPieces:reserved,availableBaseUnits:stock-reserved
+    };
+  });
+  return {draft,products,review:assessHeldCartRestore(draft.editor,actor.shopId,products)};
+}
+
 export async function createDurableHeldCart(
   tx:HeldCartTx,actor:ShopActor,id:string,untrustedEditor:unknown
 ):Promise<{draft:DurableHeldCart;replayed:boolean}>{

@@ -15,7 +15,7 @@ export type ExchangeDifferenceQuote={
 export type CommercePreflightCode=
   'INVALID_MINOR_AMOUNT'|'EXCHANGE_CREDIT_REQUIRED'|'REPLACEMENT_REQUIRED'|
   'DRAFT_NOT_FOUND'|'DRAFT_FORBIDDEN'|'DRAFT_EXPIRED'|
-  'DRAFT_STALE_VERSION'|'DRAFT_VERSION_INVALID';
+  'DRAFT_STALE_VERSION'|'DRAFT_VERSION_INVALID'|'EXCHANGE_SETTLEMENT_MISMATCH';
 
 export class CommercePreflightError extends Error{
   constructor(public readonly code:CommercePreflightCode,message:string){
@@ -57,6 +57,39 @@ export function quoteExchangeDifference(input:{
     additionalCollectionMinor:(difference>0n?difference:0n).toString(),
     manualRefundDueMinor:(difference<0n?-difference:0n).toString(),
     action:difference>0n?'EXTRA_COLLECTION':difference<0n?'MANUAL_REFUND_DUE':'EVEN'
+  };
+}
+
+/**
+ * Read-only G10 partial settlement projection from authoritative event totals.
+ * The old invoice credit and current replacement price must be read under the
+ * original transaction; these numbers MUST NOT be trusted from client payloads.
+ * No payments, refunds, stock, cash ledger or PSP calls occur here.
+ */
+export function quotePartialExchangeSettlement(input:{
+  returnedCreditMinor:string;
+  replacementTotalMinor:string;
+  verifiedCollectedSoFarMinor:string;
+  verifiedRefundRecordedSoFarMinor:string;
+}){
+  const quoted=quoteExchangeDifference(input);
+  const collected=exactMinor(input.verifiedCollectedSoFarMinor);
+  const refunded=exactMinor(input.verifiedRefundRecordedSoFarMinor);
+  const collectDue=exactMinor(quoted.additionalCollectionMinor);
+  const refundDue=exactMinor(quoted.manualRefundDueMinor);
+  if(collected>collectDue||refunded>refundDue)
+    throw new CommercePreflightError('EXCHANGE_SETTLEMENT_MISMATCH',
+      'Exchange settlement exceeds the verified price difference');
+  return {
+    ...quoted,
+    collectedSoFarMinor:collected.toString(),
+    recordedRefundSoFarMinor:refunded.toString(),
+    remainingCollectionMinor:(collectDue-collected).toString(),
+    remainingRefundDueMinor:(refundDue-refunded).toString(),
+    settled:collected===collectDue&&refunded===refundDue,
+    recordedOnly:true as const,
+    postingAllowed:false as const,
+    atomicPostingRequired:true as const
   };
 }
 

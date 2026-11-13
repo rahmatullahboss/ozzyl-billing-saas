@@ -1,7 +1,8 @@
 /**
  * G12 session-local coordinator for the shared React/Capacitor Hold UI.
  *
- * Review-only: main.tsx does NOT import it. Server-side G12 is not enabled.
+ * The shared Billing UI imports this coordinator. Server-side G12 remains
+ * default-OFF until A00's numbered migration and security review.
  * This module does not use localStorage/IndexedDB: a network failure is an
  * UNSYNCED (uncertain) attempt, NOT a safely persisted offline draft.
  * A00 must decide PII-safe IndexedDB recovery in the unified Web/Android UI.

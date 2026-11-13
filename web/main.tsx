@@ -51,6 +51,8 @@ import type {ReportVisualData} from './ReportInsights.js';
 const ReportInsights=React.lazy(async()=>({default:(await import('./ReportInsights.js')).ReportInsights}));
 const OwnerDashboard=React.lazy(async()=>({default:(await import('./SaaSDashboard.js')).OwnerDashboard}));
 import {BillingWorkspace} from './BillingWorkspace.js';
+import {createHeldCartClient,HeldCartClientError,type DurableCartDto} from './commerce/durable-held-cart-client.js';
+import {HeldCartSessionCoordinator} from './commerce/durable-held-cart-session.js';
 import type {G11CheckoutQuote,G11CheckoutLine} from './G11CouponCheckoutField.js';
 import {normalizeProductBarcode} from './retail/barcode-capture.js';
 import {checkNativeScanSelection,mergeNativeScanSelection} from './retail/native-scanner-cart.js';
@@ -143,6 +145,12 @@ function App(){
   const [taxEnabled,setTaxEnabled]=useState(false);
   const [rows,setRows]=useState<Row[]>([mkRow()]);
   const [heldSales,setHeldSales]=useState<HeldSale[]>([]);
+  const [durableHeld,setDurableHeld]=useState<DurableCartDto[]>([]);
+  // Server G12 is opt-in. Keep existing tab-only Hold if its route is not enabled.
+  const [holdMode,setHoldMode]=useState<'CHECKING'|'LOCAL'|'REMOTE'|'ERROR'>('CHECKING');
+  const heldClient=useRef(createHeldCartClient());
+  const heldSession=useRef(new HeldCartSessionCoordinator(heldClient.current));
+  const [resumedHeld,setResumedHeld]=useState<{shopId:string;id:string;revision:number}|null>(null);
   const [method,setMethod]=useState('CASH');
   const [discountMode,setDiscountMode]=useState<'NONE'|'FIXED'|'PERCENT'>('NONE');
   const [discountValue,setDiscountValue]=useState('');
@@ -185,6 +193,43 @@ function App(){
   const activeScanShopId=useRef<string>('');
   activeScanShopId.current=shop?.id??'';
   const owner=shop?.role==='OWNER';
+  // Guard late two-device refreshes against an account or tenant switch.
+  const holdScope=useRef('');
+  holdScope.current=(session?.user.id??'')+':'+(shop?.id??'');
+  async function refreshRemoteHolds(targetShop:string,scope=holdScope.current){
+    try{
+      const drafts=await heldClient.current.list(targetShop);
+      if(holdScope.current!==scope)return;
+      setDurableHeld(drafts);
+      setHoldMode('REMOTE');
+    }catch(error){
+      if(holdScope.current!==scope)return;
+      // Missing route means A00 has not activated the numbered Hold schema.
+      if(error instanceof HeldCartClientError&&error.status===404){
+        setDurableHeld([]);setHoldMode('LOCAL');
+      }else{
+        // Never silently turn an existing remote draft into a local-only one on timeout.
+        setHoldMode(previous=>previous==='REMOTE'?'REMOTE':'ERROR');
+      }
+    }
+  }
+  useEffect(()=>{
+    heldSession.current.bind(shop?.id??null,session?.user.id??null);
+    setDurableHeld([]);setResumedHeld(null);
+    setHoldMode('CHECKING');
+    if(shop?.id)void refreshRemoteHolds(shop.id);
+  },[shop?.id,session?.user.id]);
+  useEffect(()=>{
+    if(view!=='billing'||!shop?.id||holdMode==='LOCAL')return;
+    const scope=holdScope.current;
+    const refresh=()=>{if(holdScope.current===scope)void refreshRemoteHolds(shop.id,scope);};
+    const timer=window.setInterval(refresh,20000);
+    const visible=()=>{if(document.visibilityState==='visible')refresh();};
+    window.addEventListener('focus',visible);
+    document.addEventListener('visibilitychange',visible);
+    return()=>{window.clearInterval(timer);window.removeEventListener('focus',visible);
+      document.removeEventListener('visibilitychange',visible);};
+  },[view,shop?.id,holdMode]);
   const total=useMemo(()=>{
     try{return calculateLines(rows.map(r=>({description:r.description,quantity:r.quantity,unitPriceMinor:takaToMinor(r.price)}))).totalMinor;}
     catch{return null;}
@@ -348,38 +393,176 @@ function App(){
   }
   async function refreshStaff(){if(!shop)return;try{const r=await api<{staff:typeof staff}>('/shops/'+shop.id+'/staff');setStaff(r.staff);}catch(e){setError((e as Error).message);}}
   function update(id:string,key:keyof Row,value:string){if(inFlight.current||committedBill)return;setRows(prev=>prev.map(r=>r.id===id?{...r,[key]:value,...(key==='description'?{productId:undefined}:{})}:r));}
-  function reset(){if(inFlight.current&&!committedBill){setError(t('app.unsafeReset'));return;}setCouponCode('');setCouponQuote(null);setLoyaltyMode('STANDARD');setLoyaltyPoints('');setLoyaltyPointDiscountMinor(null);setLoyaltyReferralCode('');inFlight.current=null;setCommittedBill(null);setRows([mkRow()]);setMethod('CASH');setDiscountMode('NONE');setDiscountValue('');setCustomer(emptyCustomer());setWalkIn(false);setReceipt(null);setError('');setNotice('');}
-  function holdCurrentSale(){
+  function reset(){
+    if(inFlight.current&&!committedBill){setError(t('app.unsafeReset'));return;}
+    setCouponCode('');setCouponQuote(null);
+    setLoyaltyMode('STANDARD');setLoyaltyPoints('');
+    setLoyaltyPointDiscountMinor(null);setLoyaltyReferralCode('');
+    inFlight.current=null;setCommittedBill(null);setResumedHeld(null);
+    setRows([mkRow()]);setMethod('CASH');setDiscountMode('NONE');setDiscountValue('');
+    setCustomer(emptyCustomer());setWalkIn(false);setReceipt(null);setError('');setNotice('');
+  }
+  function currentHeldEditor(){
+    return {
+      rows:rows.filter(r=>r.description.trim()||r.productId).map(r=>({
+        id:r.id,description:r.description,quantity:r.quantity,price:r.price,
+        ...(r.productId?{productId:r.productId}:{})
+      })),
+      customer:{...(customer.id?{id:customer.id}:{}),name:customer.name,
+        phone:customer.phone,address:customer.address},
+      discountMode,discountValue:discountMode==='NONE'?'':(discountValue||'0'),
+      method:method==='MANUAL_MOBILE'||method==='MANUAL_BANK'?method:'CASH'
+    } as const;
+  }
+  async function holdCurrentSale(){
     if(!shop||busy||inFlight.current||committedBill)return;
     if(couponCode||loyaltyMode!=='STANDARD'||loyaltyReferralCode){setError('কুপন/লয়্যালটি/রেফারেলযুক্ত বিল Hold করা যাবে না; আগে অফার বাদ দিন।');return;}
     if(walkIn){setError(t('app.walkinNoHold'));return;}
-    if(!rows.some(r=>r.description.trim())){
-      setError(t('app.needItem'));return;
+    if(!rows.some(r=>r.description.trim())){setError(t('app.needItem'));return;}
+    if(holdMode==='CHECKING'||holdMode==='ERROR'){
+      setError('Hold সার্ভারের অবস্থা যাচাই করা যাচ্ছে না; অনুগ্রহ করে সংযোগ পরীক্ষা করুন।');return;
     }
-    if(heldSales.filter(x=>x.shopId===shop.id).length>=5){
-      setError(t('app.holdLimit'));return;
+    if(holdMode==='LOCAL'){
+      if(heldSales.filter(x=>x.shopId===shop.id).length>=5){
+        setError(t('app.holdLimit'));return;
+      }
+      setHeldSales(prev=>[...prev,{id:crypto.randomUUID(),shopId:shop.id,createdAt:new Date().toISOString(),
+        rows:rows.map(r=>({...r})),customer:{...customer},discountMode,discountValue,method}]);
+      setRows([mkRow()]);setCustomer(emptyCustomer());setDiscountMode('NONE');setDiscountValue('');setMethod('CASH');
+      setError('');setNotice(t('app.holdSaved')+' — শুধু এই ডিভাইসে, সার্ভারে নয়।');
+      return;
     }
-    setHeldSales(prev=>[...prev,{id:crypto.randomUUID(),shopId:shop.id,createdAt:new Date().toISOString(),
-      rows:rows.map(r=>({...r})),customer:{...customer},discountMode,discountValue,method}]);
-    setRows([mkRow()]);setCustomer(emptyCustomer());setDiscountMode('NONE');setDiscountValue('');setMethod('CASH');
-    setError('');setNotice(t('app.holdSaved'));
+    const editor=currentHeldEditor();
+    const scope=holdScope.current;
+    if(resumedHeld?.shopId===shop.id){
+      setBusy(true);setError('');
+      try{
+        const draft=await heldClient.current.update(
+          shop.id,resumedHeld.id,resumedHeld.revision,editor);
+        if(holdScope.current!==scope)return;
+        setDurableHeld(prev=>[draft,...prev.filter(x=>x.id!==draft.id)]);
+        setResumedHeld(null);
+        setRows([mkRow()]);setCustomer(emptyCustomer());setDiscountMode('NONE');setDiscountValue('');setMethod('CASH');
+        setNotice('পরিবর্তিত Hold সার্ভারে সংরক্ষিত হয়েছে; অন্য ডিভাইস থেকে Refresh করুন।');
+      }catch(e){
+        if(holdScope.current!==scope)return;
+        // Unknown network outcome: the server may have saved the CAS update.
+        // Never send a new revision blindly; read back and compare first.
+        try{
+          const latest=await heldClient.current.get(shop.id,resumedHeld.id);
+          if(holdScope.current!==scope)return;
+          if(latest.revision===resumedHeld.revision+1&&
+            JSON.stringify(latest.editor)===JSON.stringify(editor)){
+            setDurableHeld(prev=>[latest,...prev.filter(x=>x.id!==latest.id)]);
+            setResumedHeld(null);
+            setRows([mkRow()]);setCustomer(emptyCustomer());setDiscountMode('NONE');setDiscountValue('');setMethod('CASH');
+            setNotice('Hold আগের অনুরোধেই সার্ভারে সংরক্ষিত হয়েছিল।');
+            return;
+          }
+        }catch{/* Reconciliation read failed: preserve editor, never claim saved. */}
+        setError('Hold সেভ নিশ্চিত হয়নি বা অন্য ডিভাইসে বদলেছে। কার্ট অক্ষত আছে; নতুন করে যাচাই করুন।');
+      }finally{setBusy(false);}
+      return;
+    }
+    const pending=heldSession.current.snapshot();
+    if(pending.stage==='CONFLICT'){
+      setError('Hold ID সংঘর্ষ হয়েছে; অন্য ডিভাইসের তথ্য যাচাই ছাড়া নতুন Hold করা যাবে না।');return;
+    }
+    if(pending.stage==='UNSYNCED'&&JSON.stringify(pending.editor)!==JSON.stringify(editor)){
+      setError('আগের Hold সংরক্ষণ নিশ্চিত হয়নি। একই কার্ট পুনরুদ্ধার করে আবার চেষ্টা করুন।');return;
+    }
+    setBusy(true);setError('');
+    try{
+      const outcome=pending.stage==='UNSYNCED'
+        ?await heldSession.current.retryUnconfirmed()
+        :await heldSession.current.startHold(crypto.randomUUID(),editor);
+      if(holdScope.current!==scope||outcome.outcome==='SESSION_CHANGED')return;
+      if(outcome.outcome!=='SAVED'){
+        setError(outcome.outcome==='CONFLICT'
+          ?'Hold ID সংঘর্ষ হয়েছে; কার্টের তথ্য যাচাই করুন।'
+          :'নেটওয়ার্কে Hold সংরক্ষণের নিশ্চয়তা মেলেনি। একই কার্টে আবার Hold চাপলে একই ID দিয়ে পরীক্ষা হবে।');
+        return;
+      }
+      heldSession.current.clearLocalView();
+      setDurableHeld(prev=>[outcome.draft,...prev.filter(x=>x.id!==outcome.draft.id)]);
+      setRows([mkRow()]);setCustomer(emptyCustomer());setDiscountMode('NONE');setDiscountValue('');setMethod('CASH');
+      setNotice('Hold সার্ভারে সংরক্ষিত হয়েছে। অন্য ডিভাইস থেকে Refresh করে পাওয়া যাবে।');
+    }catch(e){if(holdScope.current===scope)setError((e as Error).message);}
+    finally{setBusy(false);}
   }
-  function resumeHeldSale(id:string){
+  async function resumeHeldSale(id:string){
     if(!shop||busy||inFlight.current||committedBill)return;
-    const candidate=heldSales.find(x=>x.id===id&&x.shopId===shop.id);if(!candidate)return;
     const hasDraft=rows.some(r=>r.description.trim()||r.productId)||customer.name.trim()||customer.phone.trim()
       ||discountMode!=='NONE'||Boolean(discountValue.trim());
     if(hasDraft){setError(t('app.resumeBlock'));return;}
-    setRows(candidate.rows.map(r=>({...r,id:crypto.randomUUID()})));
-    setCustomer({...candidate.customer});setDiscountMode(candidate.discountMode);setDiscountValue(candidate.discountValue);setMethod(candidate.method);
-    setHeldSales(prev=>prev.filter(x=>x.id!==id));
-    setNotice(t('app.resumed'));setError('');
-    void loadProducts();
+    if(holdMode!=='REMOTE'){
+      const candidate=heldSales.find(x=>x.id===id&&x.shopId===shop.id);if(!candidate)return;
+      setRows(candidate.rows.map(r=>({...r,id:crypto.randomUUID()})));
+      setCustomer({...candidate.customer});setDiscountMode(candidate.discountMode);setDiscountValue(candidate.discountValue);setMethod(candidate.method);
+      setHeldSales(prev=>prev.filter(x=>x.id!==id));
+      setNotice(t('app.resumed'));setError('');void loadProducts();
+      return;
+    }
+    const scope=holdScope.current;
+    setBusy(true);setError('');
+    try{
+      // This API reads exactly the referenced product IDs under the same shop
+      // scope. The paginated /products list could omit items beyond page 1.
+      const {draft:candidate,products:checked,review}=
+        await heldClient.current.restore(shop.id,id);
+      if(holdScope.current!==scope)return;
+      const conflicts=review.issues.filter(i=>![
+        'CHECKOUT_SERVER_QUOTE_REQUIRED','CUSTOMER_RECHECK','MANUAL_LINE_REVIEW'
+      ].includes(i.code));
+      if(conflicts.length){
+        setError('Hold-এর পণ্য, দাম বা স্টক বদলেছে ('+
+          conflicts.map(x=>x.code).join(', ')+
+          ')। মূল কার্ট অক্ষত রয়েছে; নতুন করে যাচাই করুন।');
+        return;
+      }
+      setProducts(previous=>{
+        const byId=new Map(previous.map(p=>[p.id,p]));
+        for(const p of checked){
+          byId.set(p.id,{
+            id:p.id,name:p.name,sku:byId.get(p.id)?.sku??'',
+            barcodeCode:byId.get(p.id)?.barcodeCode??'',
+            unitPriceMinor:p.unitPriceMinor,active:p.active,trackStock:p.trackStock,
+            unitCode:p.unitCode,stockOnHand:p.stockOnHand,
+            reservedPieces:p.reservedPieces,availablePieces:p.availableBaseUnits
+          });
+        }
+        return [...byId.values()].filter(x=>x.active);
+      });
+      setRows(candidate.editor.rows.map(r=>({...r,saveToCatalog:false})));
+      setCustomer({...candidate.editor.customer});
+      setDiscountMode(candidate.editor.discountMode);setDiscountValue(candidate.editor.discountValue);
+      setMethod(candidate.editor.method);
+      setResumedHeld({shopId:shop.id,id,revision:candidate.revision});
+      setNotice('Hold পুনরুদ্ধার হয়েছে। Checkout-এ নতুন করে দাম, স্টক ও অনুমতি যাচাই হবে।');
+    }catch(e){if(holdScope.current===scope)setError((e as Error).message);}
+    finally{setBusy(false);}
   }
-  function discardHeldSale(id:string){
+  async function discardHeldSale(id:string){
     if(!shop||busy||inFlight.current||committedBill)return;
     if(!window.confirm(t('app.deleteHoldConfirm')))return;
-    setHeldSales(prev=>prev.filter(x=>!(x.id===id&&x.shopId===shop.id)));
+    if(holdMode!=='REMOTE'){
+      setHeldSales(prev=>prev.filter(x=>!(x.id===id&&x.shopId===shop.id)));return;
+    }
+    const scope=holdScope.current;
+    setBusy(true);setError('');
+    try{
+      const draft=await heldClient.current.get(shop.id,id);
+      if(holdScope.current!==scope)return;
+      await heldClient.current.discard(shop.id,id,draft.revision);
+      if(holdScope.current!==scope)return;
+      setDurableHeld(prev=>prev.filter(x=>x.id!==id));
+      if(resumedHeld?.id===id)setResumedHeld(null);
+      setNotice('Hold সার্ভার থেকে বাদ দেওয়া হয়েছে।');
+    }catch(e){if(holdScope.current===scope){
+      setError('Hold পরিবর্তিত হতে পারে; Refresh করে পুনরায় চেষ্টা করুন: '+(e as Error).message);
+      void refreshRemoteHolds(shop.id,scope);
+    }}
+    finally{setBusy(false);}
   }
   function incrementProductQuantity(current:string,product:ShopProduct):string{
     const unit=product.unitCode??'PCS';
@@ -522,6 +705,14 @@ function App(){
       // The server has acknowledged a committed invoice. Never replay POST to recover its receipt.
       inFlight.current=null;
       setCommittedBill({id:bill.id,number:bill.number,shopId:shop.id});
+      // Checkout is the sole financial writer. After acknowledged commit only,
+      // best-effort CAS discard the resumed *non-financial* Hold.
+      if(resumedHeld?.shopId===shop.id){
+        const old=resumedHeld;setResumedHeld(null);
+        void heldClient.current.discard(shop.id,old.id,old.revision)
+          .then(()=>refreshRemoteHolds(shop.id))
+          .catch(()=>setError('বিল সেভ হয়েছে, তবে পুরোনো Hold অন্য ডিভাইসে বদলেছে; তালিকা যাচাই করুন।'));
+      }
       if(owner)void loadProducts(); // Newly saved free-text products appear in the next bill.
       setCustomer(emptyCustomer());setWalkIn(false);setLoyaltyMode('STANDARD');setLoyaltyPoints('');setLoyaltyPointDiscountMinor(null);setLoyaltyReferralCode('');
       setNotice(t('app.billTitle')+' #'+bill.number+' '+t('app.savedSafely')+
@@ -704,7 +895,13 @@ function App(){
             }}}
           onCouponQuote={setCouponQuote}
           scanValue={scanValue} scanBusy={scanBusy} busy={busy} locked={busy||!!inFlight.current||!!committedBill} postedBillNumber={committedBill?.number}
-          heldCarts={heldSales.filter(x=>x.shopId===shop.id).map(x=>({id:x.id,label:x.customer.name.trim()||t('app.unnamedDraft'),itemCount:x.rows.filter(r=>r.description.trim()).length,createdAt:x.createdAt}))}
+          heldCarts={(holdMode==='REMOTE'
+            ?durableHeld.map(x=>({id:x.id,label:x.editor.customer.name.trim()||t('app.unnamedDraft'),
+              itemCount:x.editor.rows.filter(r=>r.description.trim()).length,createdAt:x.createdAt}))
+            :holdMode==='LOCAL'
+              ?heldSales.filter(x=>x.shopId===shop.id).map(x=>({id:x.id,label:x.customer.name.trim()||t('app.unnamedDraft'),
+                itemCount:x.rows.filter(r=>r.description.trim()).length,createdAt:x.createdAt}))
+              :[])}
           onHold={holdCurrentSale} onResumeHeld={resumeHeldSale} onDiscardHeld={discardHeldSale} subscriptionBlocked={!subscriptionCanBill(shop)}
           onChangeRow={update} onChooseProduct={chooseProduct}
           canSaveCatalog={!!owner}
@@ -715,6 +912,8 @@ function App(){
           onChangeScan={setScanValue} onScan={()=>{void scanProduct();}} onScanCode={code=>{void scanProduct(code);}} onScanBatch={items=>{void addNativeScannerBatch(items);}}
           onSubmit={()=>{void submit();}} onAdvanced={()=>{if(couponCode||loyaltyMode!=='STANDARD'||loyaltyReferralCode){setError('কুপন/লয়্যালটিসহ Credit/Delivery অর্ডার এখনো চালু নয়।');return;}if(walkIn){setError(t('app.walkinCreditError'));return;}if(!inFlight.current&&!committedBill&&discount.summary){setError('');setAdvancedOpen(true);}}} onReset={reset}
         />}
+        {view==='billing'&&holdMode==='LOCAL'&&<p className="tool-muted" role="status">Hold আপাতত শুধু এই ডিভাইসে থাকে; G12 সার্ভার মোড এখনো চালু হয়নি।</p>}
+        {view==='billing'&&holdMode==='ERROR'&&<button type="button" className="secondary" onClick={()=>void refreshRemoteHolds(shop.id)}>Hold সার্ভার পুনরায় যাচাই</button>}
         {view==='instant-print'&&<React.Suspense fallback={<p role="status">{t('common.loading')}</p>}><InstantPrintWorkspace key={shop.id} shopId={shop.id} shopName={shop.name}/></React.Suspense>}
         {view==='today'&&<><div className="heading"><div><div className="eyebrow">{t('app.myActivity')}</div><h1>{t('app.myActivity')}</h1><p>{t('app.myOnly')}</p></div><button className="secondary" onClick={()=>api<Today>('/shops/'+shop.id+'/my/today').then(setToday)}>{t('common.refresh')}</button></div>
           <div className="metrics"><Stat title={t('app.myBills')} value={String(today?.count??'—')}/><Stat title={t('app.mySales')} value={today?formatBDT(today.totalMinor):'—'}/></div><BillTable bills={today?.bills||[]} open={openBill}/></>}

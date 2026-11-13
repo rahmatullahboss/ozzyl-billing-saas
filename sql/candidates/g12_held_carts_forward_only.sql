@@ -1,0 +1,7 @@
+-- RETIRED — DO NOT APPLY.
+-- This earlier G12 draft contained shop-only RLS and did not protect
+-- Cashier A vs Cashier B from a direct same-shop app SQL read.
+-- The replacement provisional migration is:
+--   sql/candidates/070_g12_held_carts.sql
+-- Requires A00 reservation, auth Issue #23 closure, disposable PG18 and
+-- exact combined-SHA certification BEFORE it may enter migration-manifest.ts.

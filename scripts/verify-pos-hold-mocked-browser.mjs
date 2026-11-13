@@ -33,6 +33,8 @@ test('Hold and recall one draft without creating a bill or losing an unfinished 
           subscriptionKind:'MANAGED',subscriptionDisabledAt:null}],isPlatformAdmin:false}));
       if(path==='/api/shops/'+shopId+'/products')return route.fulfill(json(200,{products:[product]}));
       if(path==='/api/shops/'+shopId+'/tax-policy')return route.fulfill(json(200,{enabled:false}));
+      // G12 remains A00-gated in local fallback QA; absent route is an actual HTTP 404.
+      if(path==='/api/shops/'+shopId+'/held-carts')return route.fulfill(json(404,{code:'NOT_FOUND'}));
       if(path.includes('/customers'))return route.fulfill(json(200,{customers:[]}));
       if(path.endsWith('/bills')&&route.request().method()==='POST')posts++;
       return route.fulfill(json(200,{}));
