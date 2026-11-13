@@ -1,7 +1,7 @@
 import {Capacitor,registerPlugin} from '@capacitor/core';
 import type {PrintableInvoice} from './InvoiceTemplates.js';
 import type {ReceiptTemplate} from '../shared/print-profile-contract.js';
-import {renderThermalReceipt,receiptEscPosCommands} from './thermal-receipt.js';
+import {renderThermalReceipt,receiptEscPosCommands,type ReceiptCutMode} from './thermal-receipt.js';
 
 export type PairedClassicPrinter={name:string;address:string};
 type NativeClassicPrinterPlugin={
@@ -34,7 +34,7 @@ export async function disconnectClassicPrinter():Promise<void>{
 }
 /** Each packet is sent exactly once; never retry a failed receipt automatically. */
 export async function printClassicReceipt(bill:PrintableInvoice,paper:'POS58'|'POS80',
-  options:{template?:ReceiptTemplate;onProgress?:(sent:number,total:number)=>void}={}):Promise<void>{
+  options:{template?:ReceiptTemplate;cutMode?:ReceiptCutMode;onProgress?:(sent:number,total:number)=>void}={}):Promise<void>{
   if(!hasNativeClassicPrinter())throw new Error('Android app is required');
   const canvas=await renderThermalReceipt(bill,paper,options.template);
   await printClassicCanvas(canvas,options);
@@ -42,10 +42,10 @@ export async function printClassicReceipt(bill:PrintableInvoice,paper:'POS58'|'P
 /** Reuse the same bounded Classic SPP packets for non-financial ticket canvases. */
 export async function printClassicCanvas(
   canvas:HTMLCanvasElement,
-  options:{onProgress?:(sent:number,total:number)=>void}={}
+  options:{cutMode?:ReceiptCutMode;onProgress?:(sent:number,total:number)=>void}={}
 ):Promise<void>{
   if(!hasNativeClassicPrinter())throw new Error('Android app is required');
-  const commands=[...receiptEscPosCommands(canvas)];
+  const commands=[...receiptEscPosCommands(canvas,options.cutMode)];
   const chunks:Uint8Array[]=[];
   for(const command of commands){
     for(let offset=0;offset<command.length;offset+=4096){

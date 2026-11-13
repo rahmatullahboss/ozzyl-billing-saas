@@ -1,6 +1,6 @@
 import type {PrintableInvoice} from './InvoiceTemplates.js';
 import type {ReceiptTemplate} from '../shared/print-profile-contract.js';
-import {renderThermalReceipt,receiptEscPosCommands} from './thermal-receipt.js';
+import {renderThermalReceipt,receiptEscPosCommands,type ReceiptCutMode} from './thermal-receipt.js';
 
 const BASE='-0000-1000-8000-00805f9b34fb';
 /** Known BLE serial/printer services. An arbitrary writable GATT device is never used. */
@@ -14,6 +14,15 @@ export const BLE_PRINTER_SERVICES=[
   '49535343-fe7d-4ae5-8fa9-9fafd205e455'
 ] as const;
 
+/**
+ * BLE GATT write size depends on the negotiated MTU and printer firmware.
+ * 188/256 are manual high-throughput options, not a claimed safe universal MTU.
+ */
+export const BLE_CHUNK_SIZES=[20,64,128,188,256] as const;
+export type BleChunkSize=(typeof BLE_CHUNK_SIZES)[number];
+export function isBleChunkSize(value:number):value is BleChunkSize{
+  return BLE_CHUNK_SIZES.some(size=>size===value);
+}
 type WriteProperties={write:boolean;writeWithoutResponse:boolean};
 export type PrinterCharacteristic={
   uuid:string;properties:WriteProperties;
@@ -71,7 +80,7 @@ export async function printBleReceipt(
   connection:PrinterConnection,
   bill:PrintableInvoice,
   paper:'POS58'|'POS80',
-  options:{chunkSize?:20|64|128;template?:ReceiptTemplate;onProgress?:(done:number,total:number)=>void}={}
+  options:{chunkSize?:BleChunkSize;template?:ReceiptTemplate;cutMode?:ReceiptCutMode;onProgress?:(done:number,total:number)=>void}={}
 ):Promise<void>{
   if(!connection.device.gatt?.connected)throw new Error('Bluetooth connection বিচ্ছিন্ন হয়েছে। আবার কানেক্ট করুন।');
   const canvas=await renderThermalReceipt(bill,paper,options.template);
@@ -82,13 +91,14 @@ export async function printBleReceipt(
 export async function printBleCanvas(
   connection:PrinterConnection,
   canvas:HTMLCanvasElement,
-  options:{chunkSize?:20|64|128;onProgress?:(done:number,total:number)=>void}={}
+  options:{chunkSize?:BleChunkSize;cutMode?:ReceiptCutMode;onProgress?:(done:number,total:number)=>void}={}
 ):Promise<void>{
   if(!connection.device.gatt?.connected)throw new Error('Bluetooth connection বিচ্ছিন্ন হয়েছে। আবার কানেক্ট করুন।');
-  const commandCount=Math.ceil(canvas.height/48)+2;
+  const commandCount=Math.ceil(canvas.height/48)+2+(options.cutMode&&options.cutMode!=='OFF'?1:0);
   let done=0;
   const chunkSize=options.chunkSize??20;
-  for(const packet of receiptEscPosCommands(canvas)){
+  if(!isBleChunkSize(chunkSize))throw new Error('Unsupported BLE packet size');
+  for(const packet of receiptEscPosCommands(canvas,options.cutMode)){
     for(let start=0;start<packet.length;start+=chunkSize){
       if(!connection.device.gatt.connected)throw new Error('প্রিন্ট চলাকালে Bluetooth বিচ্ছিন্ন হয়েছে। আংশিক রসিদ বের হতে পারে।');
       const chunk=new Uint8Array(packet.subarray(start,start+chunkSize));

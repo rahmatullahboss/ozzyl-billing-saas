@@ -4,6 +4,8 @@ import type {PrintableInvoice} from './InvoiceTemplates.js';
 import type {ReceiptTemplate} from '../shared/print-profile-contract.js';
 import {connectClassicPrinter,disconnectClassicPrinter,listPairedClassicPrinters,printClassicReceipt,printClassicCanvas,
   type PairedClassicPrinter} from './native-classic-printer.js';
+import {storedReceiptCutMode,saveReceiptCutMode} from './receipt-cut-settings.js';
+import type {ReceiptCutMode} from './thermal-receipt.js';
 
 export function NativeClassicPrinterControls({bill,paper,template,renderCanvas,language='bn'}:{
   bill?:PrintableInvoice;paper:'POS58'|'POS80';template?:ReceiptTemplate;
@@ -18,6 +20,7 @@ export function NativeClassicPrinterControls({bill,paper,template,renderCanvas,l
   const [error,setError]=useState('');
   const [progress,setProgress]=useState(0);
   const [busy,setBusy]=useState(false);
+  const [cutMode,setCutMode]=useState<ReceiptCutMode>('OFF');
   // A synchronous guard prevents two clicks in the same React render tick from printing twice.
   const inFlight=useRef(false);
   async function action(task:()=>Promise<void>){
@@ -43,7 +46,7 @@ export function NativeClassicPrinterControls({bill,paper,template,renderCanvas,l
           {printers.map(device=><option key={device.address} value={device.address}>{device.name}</option>)}
         </select>
         <button type="button" className="secondary" disabled={busy||!selected} onClick={()=>void action(async()=>{
-          const device=await connectClassicPrinter(selected);setConnection(device);setStatus(en?'Printer connected.':'প্রিন্টার কানেক্ট হয়েছে।');
+          const device=await connectClassicPrinter(selected);setConnection(device);setCutMode(storedReceiptCutMode(device.address));setStatus(en?'Printer connected.':'প্রিন্টার কানেক্ট হয়েছে।');
         })}>{en?'Connect':'কানেক্ট করুন'}</button>
       </>}
     </div>}
@@ -53,9 +56,9 @@ export function NativeClassicPrinterControls({bill,paper,template,renderCanvas,l
         try{
           const onProgress=(n:number,total:number)=>setProgress(Math.round(n*100/total));
           if(renderCanvas){
-            await printClassicCanvas(await renderCanvas(),{onProgress});
+            await printClassicCanvas(await renderCanvas(),{cutMode,onProgress});
           }else if(bill){
-            await printClassicReceipt(bill,paper,{template,onProgress});
+            await printClassicReceipt(bill,paper,{template,cutMode,onProgress});
           }else throw new Error('Print document is missing');
           setStatus(en?'Print data sent. Check the paper before printing again.':'প্রিন্ট ডেটা পাঠানো হয়েছে। কাগজ বের হয়েছে কি না যাচাই করুন।');
         }catch(e){
@@ -67,6 +70,17 @@ export function NativeClassicPrinterControls({bill,paper,template,renderCanvas,l
         await disconnectClassicPrinter();setConnection(null);setProgress(0);
       })}><Link2Off size={16}/>{en?'Disconnect':'ডিসকানেক্ট'}</button>
     </div>}
+    {connection&&<label className="ble-speed">{en?'Auto cut (cutter-supported printers)':'অটো-কাট (cutter সমর্থিত প্রিন্টার)'}
+      <select aria-label="Bluetooth auto cut" value={cutMode} disabled={busy} onChange={e=>{
+        const next=e.target.value as ReceiptCutMode;
+        setCutMode(next);
+        saveReceiptCutMode(connection.address,next);
+      }}>
+        <option value="OFF">{en?'Off (safe default)':'বন্ধ (নিরাপদ ডিফল্ট)'}</option>
+        <option value="FULL">{en?'Full cut':'পূর্ণ কাট'}</option>
+        <option value="PARTIAL">{en?'Partial cut':'আংশিক কাট'}</option>
+      </select>
+    </label>}
     {busy&&connection&&<div className="ble-progress" role="status">{en?'Sending: ':'পাঠানো হচ্ছে: '}{progress}% <progress max={100} value={progress}/></div>}
     {status&&<p className="ble-message" role="status"><CheckCircle2 size={15}/>{status}</p>}
     {error&&<p className="ble-error" role="alert">{error}</p>}
