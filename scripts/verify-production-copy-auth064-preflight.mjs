@@ -250,10 +250,12 @@ try{
   const consentWriterLocked=true;
   // G11 canonical 055 + forward-only 056/057/058 Dealer safety contract:
   // run on REAL restored historical data, never on the running DB.
-  if(MIGRATION_FILES.length!==60 ||
+  if(![60,61].includes(MIGRATION_FILES.length) ||
     !MIGRATION_FILES.includes('058_dealer_verified_identity_lock.sql')||
-    MIGRATION_FILES.at(-1)!=='064_membership_row_lock_anchor.sql')
-    throw Error('Unexpected 060-migration Auth/Consent containment source');
+    MIGRATION_FILES[59]!=='064_membership_row_lock_anchor.sql'||
+    (MIGRATION_FILES.length===61&&
+      MIGRATION_FILES[60]!=='065_g11_coupon_financial_ledger.sql'))
+    throw Error('Unexpected 060-065 canonical migration source');
   const dealerSqlFiles=MIGRATION_FILES.filter(name=>/^(?:04[0-9]|05[0-3])_/.test(name));
   if(dealerSqlFiles.length!==14)throw Error('Dealer source scope mismatch');
   const dealerSql=await Promise.all(dealerSqlFiles.map(name=>
@@ -421,17 +423,21 @@ try{
   // Explicit opt-in ONLY for candidate 065 on this already restored, isolated
   // production copy. This cannot execute against the running PostgreSQL server:
   // 'client' is wired to the random loopback-only container created above.
-  // Keep canonical migration history at 60; do not register candidate 065.
+  // Current 61-file candidate must install 065 via the real migrator above.
+  // Historical 60-file source may still rehearse it manually only in disposable DB.
   let coupon065RestoredCopy=null;
   if(process.env.G11_COUPON065_PRODCOPY_QA==='YES'){
     console.log('G11_065_STAGE:COUPON_CANDIDATE_START');
     if(process.env.G11_COUPON065_EXPECTED_SHA!==execute('git',['rev-parse','HEAD']))
       throw Error('Coupon065 restored-copy source SHA mismatch');
-    if(candidateFiles.length!==60||candidateFiles.at(-1)!=='064_membership_row_lock_anchor.sql')
-      throw Error('Coupon065 restored-copy requires canonical 60 migration prefix');
+    const sourceHas065=candidateFiles.length===61;
+    if(![60,61].includes(candidateFiles.length)||
+       candidateFiles[59]!=='064_membership_row_lock_anchor.sql'||
+       (sourceHas065&&candidateFiles[60]!=='065_g11_coupon_financial_ledger.sql'))
+      throw Error('Coupon065 restored-copy requires exact 60 prefix or registered 61 candidate');
     const prior065=await client.query("SELECT to_regclass('public.g11_coupon_offers') AS value");
-    if(prior065.rows[0].value!==null)
-      throw Error('Coupon065 unexpectedly pre-existed on restored backup');
+    if((prior065.rows[0].value!==null)!==sourceHas065)
+      throw Error('Coupon065 restored-copy installation state differs from source manifest');
     const candidate=await readFile(resolve(candidateRoot,'sql/065_g11_coupon_financial_ledger.sql'),'utf8');
     if(!candidate.includes('CREATE CONSTRAINT TRIGGER g11_coupon_closed_invoice_requires_compensation')||
       !candidate.includes('CREATE CONSTRAINT TRIGGER g11_coupon_partial_event_requires_compensation'))
@@ -439,13 +445,15 @@ try{
     const candidateHash=createHash('sha256').update(candidate).digest('hex');
     const before065=await fingerprint();
     const media065=await mediaReferenceDigest();
-    await client.query('BEGIN');
-    try{
-      await client.query(candidate);
-      await client.query('COMMIT');
-    }catch(error){
-      await client.query('ROLLBACK').catch(()=>undefined);
-      throw Error('Coupon065 restored-copy migration rejected: '+String(error.code??'UNKNOWN'));
+    if(!sourceHas065){
+      await client.query('BEGIN');
+      try{
+        await client.query(candidate);
+        await client.query('COMMIT');
+      }catch(error){
+        await client.query('ROLLBACK').catch(()=>undefined);
+        throw Error('Coupon065 restored-copy migration rejected: '+String(error.code??'UNKNOWN'));
+      }
     }
     const after065=await fingerprint();
     const after065Media=await mediaReferenceDigest();
@@ -483,8 +491,8 @@ try{
     if(constraints.rows[0].n!==2)
       throw Error('Coupon065 deferred financial close/partial checks absent');
     const afterLedger=await client.query('SELECT count(*)::int AS n FROM schema_migrations');
-    if(afterLedger.rows[0].n!==60)
-      throw Error('Coupon065 rehearsal accidentally registered migration history');
+    if(afterLedger.rows[0].n!==candidateFiles.length)
+      throw Error('Coupon065 restored-copy migration ledger disagrees with manifest');
     console.log('G11_065_STAGE:COUPON_CANDIDATE_VERIFIED');
     coupon065RestoredCopy={
       appliedOnlyInDisposableRestore:true,sourceSha:process.env.G11_COUPON065_EXPECTED_SHA,
@@ -492,7 +500,9 @@ try{
       privateMediaReferenceDigestPreserved:true,forceRlsTables:3,
       genericPosCouponForgeryDenied:true,appRedeemedCodeReadOnly:true,
       noLoginCouponWriter:true,deferredFinancialTriggers:2,
-      canonicalMigrationLedgerUnchanged:60,productionDatabaseMutated:false
+      canonicalMigrationLedgerUnchanged:candidateFiles.length,
+      registered065MigratedUsingCanonicalRunner:sourceHas065,
+      productionDatabaseMutated:false
     };
   }
   console.log(JSON.stringify({
