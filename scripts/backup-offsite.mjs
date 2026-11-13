@@ -18,7 +18,8 @@ function run(command,args,timeout=180000){
   }
   return result.stdout.trim();
 }
-const output=run(process.execPath,['--env-file=.env.production','scripts/pilot-backup.mjs']);
+const envFile=process.env.BILLING_ENV_FILE||'.env.production';
+const output=run(process.execPath,['--env-file='+envFile,'scripts/pilot-backup.mjs']);
 const match=output.match(/Encrypted backup created:\s+(.+?)\s+bytes:\s+\d+/);
 if(!match)throw new Error('Local encrypted backup path not returned');
 const local=resolve(match[1]);
@@ -36,7 +37,7 @@ try{
   run('wrangler',['r2','object','get',remote,'--remote','--file',downloaded]);
   const [source,copy]=await Promise.all([readFile(local),readFile(downloaded)]);
   if(digest(source)!==digest(copy))throw new Error('R2 object checksum differs from local encrypted backup');
-  const result=run(process.execPath,['--env-file=.env.production','scripts/pilot-restore-check.mjs',downloaded]);
+  const result=run(process.execPath,['--env-file='+envFile,'scripts/pilot-restore-check.mjs',downloaded]);
   if(!result.includes('RESTORE PASS'))throw new Error('Offsite restored data failed integrity gate');
   if(process.env.BILLING_MEDIA_HOST_DIR){
     const mediaOutput=run(process.execPath,['scripts/backup-media-offsite.mjs'],180000);
@@ -46,9 +47,32 @@ try{
       media.mediaMetadataReconciled!==true){
       throw Error('Media backup/DB metadata reconciliation failed; combined release backup NOT certified');
     }
+    // Validate exact paired receipt BEFORE reporting successful offsite backup.
+    const parsedDb=filename.match(/^ozzyl-billing-(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.\d{3}Z)-[a-f0-9]{8}\.pgc\.gcm$/);
+    if(!parsedDb||
+      !/^ozzyl-billing-backups\/media\/\d{4}-\d{2}-\d{2}\/ozzyl-billing-media-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.\d{3}Z-[a-f0-9]{8}\.mb1\.gcm$/.test(media.mediaR2Object??'')||
+      !/^[a-f0-9]{64}$/.test(media.encryptedSha256??''))
+      throw Error('Paired R2 media receipt identity missing or invalid');
+    const dbAt=Date.parse(parsedDb[1].replace(/T(\d\d)-(\d\d)-(\d\d)\./,'T$1:$2:$3.'));
+    const mediaAt=Date.parse(media.mediaCreatedAt);
+    if(!Number.isFinite(dbAt)||!Number.isFinite(mediaAt)||
+      mediaAt-dbAt< -60_000||mediaAt-dbAt>20*60_000)
+      throw Error('Encrypted DB and media archives were not created in one bounded backup window');
     console.log('OFFSITE BACKUP PASS',filename,'bytes',source.length,
       'R2 download checksum MATCH; PostgreSQL RESTORE PASS; MEDIA RESTORE PASS;',
       'media objects',media.objects,'active metadata references',media.activeMetadataReferences);
+    // Separate V2 receipt preserves the historical daily backup log contract.
+    console.log('G11_PAIRED_R2_BACKUP_V2 '+JSON.stringify({
+      dbR2Object:remote,dbEncryptedSha256:digest(source),
+      dbBackupAt:parsedDb[1].replace(/T(\d\d)-(\d\d)-(\d\d)\./,'T$1:$2:$3.'),
+      mediaR2Object:media.mediaR2Object,
+      mediaEncryptedSha256:media.encryptedSha256,
+      mediaCreatedAt:media.mediaCreatedAt,
+      mediaArchiveBytes:media.archiveBytes,
+      mediaObjects:media.objects,
+      mediaMetadataReferences:media.activeMetadataReferences,
+      independentDbAndMediaRestorePass:true
+    }));
   }else{
     console.log('OFFSITE BACKUP PASS',filename,'bytes',source.length,
       'R2 download checksum MATCH; PostgreSQL RESTORE PASS; media not configured');
