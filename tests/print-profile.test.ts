@@ -6,11 +6,11 @@ import {
  isTemplateId,isLegacyTemplate,requiredTemplateForPaper,resolvedTemplateForPaper,resolvedPreferences
 } from '../shared/print-profile-contract.js';
 
-test('size-aware registry has exactly 19 distinct compatible render identities',()=>{
- assert.equal(PRINT_TEMPLATES.length,19);
- assert.equal(new Set(PRINT_TEMPLATES.map(x=>x.id)).size,19);
- assert.equal(new Set(PRINT_TEMPLATES.map(x=>x.previewIdentity)).size,19);
- const counts={POS58:4,POS80:4,A5:3,A4:5,LETTER:3};
+test('size-aware registry has exactly 25 distinct compatible render identities',()=>{
+ assert.equal(PRINT_TEMPLATES.length,25);
+ assert.equal(new Set(PRINT_TEMPLATES.map(x=>x.id)).size,25);
+ assert.equal(new Set(PRINT_TEMPLATES.map(x=>x.previewIdentity)).size,25);
+ const counts={POS58:7,POS80:7,A5:3,A4:5,LETTER:3};
  for(const paper of PRINT_PAPERS){
    const options=templatesForPaper(paper);
    assert.equal(options.length,counts[paper],paper);

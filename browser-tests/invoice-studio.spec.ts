@@ -66,7 +66,7 @@ test('owner dashboard, invoice gallery and responsive visual evidence',async({pa
 
   await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'দোকান ও বিল ডিজাইন'}).click();
-  await expect(page.locator('.invoice-template-choice')).toHaveCount(4);
+  await expect(page.locator('.invoice-template-choice')).toHaveCount(7);
   let rendered=0;
   for(const paper of PRINT_PAPERS){
     await page.getByLabel('প্রিন্টারের ধরন',{exact:true}).selectOption(defaultPrinterForPaper(paper));
@@ -79,7 +79,7 @@ test('owner dashboard, invoice gallery and responsive visual evidence',async({pa
       rendered++;
     }
   }
-  expect(rendered).toBe(19);
+  expect(rendered).toBe(25);
   await page.getByLabel('প্রিন্টারের ধরন',{exact:true}).selectOption('THERMAL');
   await page.getByLabel('কাগজের মাপ',{exact:true}).selectOption('POS80');
   await page.getByRole('button',{name:'Brand Signature নির্বাচন করুন'}).click();
