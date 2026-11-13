@@ -193,10 +193,95 @@ try{
   assert.equal(finance.allZero,true);
   pass('7/7 read-only F5 financial integrity checks on fresh schema');
 
+  // A13 deterministic failure injection: real PostgreSQL commits a durable
+  // shop-scoped idempotency receipt, but this driver loses its COMMIT reply.
+  // This is ACK-LOSS INJECTION, NOT a physical TCP socket-cut certificate.
+  // The probe table exists only inside this disposable, tmpfs-backed database.
+  await owner.query(`CREATE TABLE public.a13_replay_evidence (
+    shop_id uuid NOT NULL,request_key text NOT NULL,request_hash text NOT NULL,
+    response_json jsonb,PRIMARY KEY(shop_id,request_key))`);
+  await owner.query('ALTER TABLE public.a13_replay_evidence ENABLE ROW LEVEL SECURITY');
+  await owner.query('ALTER TABLE public.a13_replay_evidence FORCE ROW LEVEL SECURITY');
+  await owner.query(`CREATE POLICY a13_replay_shop ON public.a13_replay_evidence
+    USING(shop_id=current_setting('app.shop_id',true)::uuid)
+    WITH CHECK(shop_id=current_setting('app.shop_id',true)::uuid)`);
+  await owner.query('GRANT SELECT,INSERT,UPDATE ON public.a13_replay_evidence TO ozzyl_app');
+  const originalKey='a13_recovery_'+randomBytes(12).toString('hex');
+  const originalHash=createHash('sha256').update('exact-original-body').digest('hex');
+  let physicalPosts=0;
+  const syntheticPost=(shop,key,hash)=>scoped.scopedTx(shop,async tx=>{
+    await tx.query(`INSERT INTO public.a13_replay_evidence
+      (shop_id,request_key,request_hash) VALUES($1,$2,$3)
+      ON CONFLICT DO NOTHING`,[shop,key,hash]);
+    const locked=await tx.query(`SELECT request_hash,response_json
+      FROM public.a13_replay_evidence
+      WHERE shop_id=$1 AND request_key=$2 FOR UPDATE`,[shop,key]);
+    assert.equal(locked.rowCount,1);
+    if(locked.rows[0].request_hash!==hash)
+      throw Object.assign(new Error('changed request body'),{code:'IDEMPOTENCY_MISMATCH'});
+    if(locked.rows[0].response_json)return locked.rows[0].response_json;
+    physicalPosts++;
+    const result={id:randomUUID(),minor:'12345'};
+    await tx.query(`UPDATE public.a13_replay_evidence SET response_json=$3
+      WHERE shop_id=$1 AND request_key=$2`,[shop,key,JSON.stringify(result)]);
+    return result;
+  });
+  const rawConnect=pool.connect.bind(pool);
+  let intercepted=false;
+  pool.connect=async()=>{
+    const client=await rawConnect();
+    if(intercepted)return client;
+    intercepted=true;
+    const realQuery=client.query.bind(client);
+    client.query=async(...args)=>{
+      const result=await realQuery(...args);
+      if(args[0]==='COMMIT')
+        throw Object.assign(new Error('synthetic lost COMMIT acknowledgement'),{code:'EPIPE'});
+      return result;
+    };
+    return client;
+  };
+  try{
+    await assert.rejects(syntheticPost(shopA,originalKey,originalHash),
+      error=>error?.code==='DB_COMMIT_OUTCOME_UNKNOWN');
+  }finally{pool.connect=rawConnect;}
+  const results=await Promise.all([
+    syntheticPost(shopA,originalKey,originalHash),
+    syntheticPost(shopA,originalKey,originalHash)
+  ]);
+  assert.deepEqual(results[0],results[1]);
+  await assert.rejects(
+    syntheticPost(shopA,originalKey,createHash('sha256').update('changed-body').digest('hex')),
+    error=>error?.code==='IDEMPOTENCY_MISMATCH');
+  assert.equal(physicalPosts,1,'the original durable synthetic posting is exactly once');
+  const persisted=await owner.query(
+    'SELECT count(*)::int AS n FROM public.a13_replay_evidence WHERE shop_id=$1 AND request_key=$2',
+    [shopA,originalKey]);
+  assert.equal(persisted.rows[0].n,1);
+  const foreign=await scoped.scopedTx(shopB,tx=>tx.query(
+    'SELECT count(*)::int AS n FROM public.a13_replay_evidence WHERE shop_id=$1',
+    [shopA]),{readOnly:true});
+  assert.equal(foreign.rows[0].n,0,'other shop must not see original evidence');
+  pass('real PG durable ACK-loss injection, exact-key concurrent replay, mismatch and two-shop RLS');
+
+  // Saturate every physical app connection. The next scoped request must time
+  // out before entering its handler, never post a second financial write.
+  const held=await Promise.all(Array.from({length:pool.options.max},()=>rawConnect()));
+  let entered=false;
+  try{
+    await assert.rejects(scoped.scopedTx(shopA,async()=>{
+      entered=true;return true;
+    }));
+    assert.equal(entered,false);
+  }finally{for(const client of held)client.release();}
+  const available=await scoped.scopedTx(shopA,tx=>tx.query('SELECT 1::int AS alive'));
+  assert.equal(available.rows[0].alive,1);
+  pass('real pool exhaustion: no handler invocation, recover after release');
+
   console.log(JSON.stringify({status:'A13_F6_DISPOSABLE_PG18_QA_PASS',checks:passCount,
     sourceSha:expected,applied:MIGRATION_FILES.length,replayedApplied:0,forcedRlsTables:rls.rows[0].n,
     productionDatabaseChanged:false,productionR2Changed:false,
-    unknownCommitNetworkFailureInjected:false,productionGO:false}));
+    unknownCommitNetworkFailureInjected:false,postCommitAckLossInjected:true,productionGO:false}));
 }finally{
   if(pool)await pool.end().catch(()=>{});
   if(owner)await owner.end().catch(()=>{});
