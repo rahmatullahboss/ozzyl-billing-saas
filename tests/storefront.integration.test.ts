@@ -472,5 +472,20 @@ test('PostgreSQL 18 isolated storefront: tenant, publication, idempotent request
   },cookieB);
   assert.equal(switchingBack.statusCode,200,switchingBack.body);
   assert.equal(switchingBack.json().configured,true,'Merchant B Steadfast keys preserved');
+  // Even owner-supplied production credentials cannot start real Pathao traffic
+  // before the operator deliberately enables the production release gate.
+  const productionPathao=await send('PUT',prefixB+'/storefront/courier/pathao',{
+    clientId:'synthetic-pathao-id',clientSecret:'synthetic-pathao-secret',
+    username:'merchant-b@example.invalid',password:'synthetic-pathao-password',
+    storeId:13455,environment:'PRODUCTION'
+  },cookieB);
+  assert.equal(productionPathao.statusCode,200,productionPathao.body);
+  const liveGate=await send('PUT',prefixB+'/storefront/courier',{
+    provider:'PATHAO',autoBook:true
+  },cookieB);
+  assert.equal(liveGate.statusCode,409,liveGate.body);
+  assert.equal(pathaoBookingCalls,1);
+  const unchanged=await send('GET',prefixB+'/storefront/courier',undefined,cookieB);
+  assert.equal(unchanged.json().provider,'STEADFAST','Rejected live Pathao switch must not change provider');
 });
 
