@@ -86,3 +86,21 @@ Verified candidate code SHA: `f9537e5ea544ef9ba7618c05e15131642fbc71f0`. Remote 
 - No production DB/image, R2 media, cloud DNS, courier account or live POS order was modified for this candidate.
 
 Status: `SOURCE_IMPLEMENTED_QA_FOCUSED_PASS / FULL_RELEASE_HOLD`.
+
+
+## Follow-up integration verification — 2026-11-13 (branch after baseline SHA)
+
+The 7 legacy FAIL report above is retained as a historical **default shared-environment snapshot**, not the final result after repairs. Two tests were corrected to pin the immutable **first 60** migration names through 064 instead of assuming no future additive migrations. They now pass with the latest 63-file source manifest.
+
+New strict disposable PostgreSQL 18 verification scripts prove the remaining five legacy failing tests behave correctly in canonical clean environments. No shared or production database, courier, Cloudflare zone or funds were modified:
+
+- `node --import tsx scripts/verify-customer-disposable-qa.ts`: Customer Management API 1/1 PASS; old shared fixture was missing the `walk_in_full_paid_enabled` column.
+- `node --import tsx scripts/verify-pos-legacy-disposable-qa.ts`: Billing API 1/1, Stock API 1/1 and Staff Lifecycle/Restore 1/1 PASS using two **distinct, randomly credentialed, role-inherited but non-superuser Auth Session and Auth Control LOGINs**. Auth guards were not bypassed. Local Mailpit only.
+- `node --import tsx scripts/verify-order-credit-disposable-qa.ts`: Order Credit V1 1/1 PASS with 63 canonical migrations; never connected to the conflicting legacy QA port 55502.
+- `node --import tsx --test tests/a00-ri03-pg-integration.test.ts` and `node --import tsx --test tests/g11-campaign-preview-pg.test.ts`: 1/1 PASS each, checking immutable 064 prefix with additive 066/067/068.
+- `node --import tsx scripts/verify-storefront-disposable-qa.ts`: 5/5 PASS, including custom-domain state race protections (pending Cloudflare edge reconciliation rejects stale verify and refresh).
+- TypeScript check PASS after those changes.
+
+A renewed **legacy default `npm test` run** shows 730 total / 690 PASS / 5 FAIL / 35 SKIP. Those five are the exact same legacy shared-environment tests that now each pass in the independent fresh QA scripts above. **This does not certify the old all-in-one command or production readiness.**
+
+**Release status remains HOLD.** A00 must reconcile the pending 065 migration contract (production still has 60), exact runtime/secret injection, trusted courier credentials, custom hostname DNS/TLS and paired DB/media restore evidence before any production DDL or deployment. The PR stays draft.
