@@ -1,0 +1,167 @@
+/** Local-only candidate SQL proof for Issue #23. Never connects to production.
+ * Canonical migration ledger remains 60 entries. Proposed session DELETE revoke
+ * is applied ONLY to an ephemeral loopback PG18 Docker container.
+ */
+import assert from 'node:assert/strict';
+import {randomUUID,randomBytes,createHash} from 'node:crypto';
+import {readFileSync} from 'node:fs';
+import {spawnSync} from 'node:child_process';
+import pg from 'pg';
+
+assert.equal(process.env.AUTH062_LOCAL_ONLY,'YES');
+assert.notEqual(process.env.NODE_ENV,'production');
+assert.ok(!process.env.CI&&!process.env.GITHUB_ACTIONS);
+const tag=randomBytes(5).toString('hex');
+const name='ozzyl-auth-delete-'+tag;
+const ownerSecret=randomBytes(24).toString('hex');
+const appSecret=randomBytes(24).toString('hex');
+const writerSecret=randomBytes(24).toString('hex');
+const controlSecret=randomBytes(24).toString('hex');
+const sessionRole='ozzyl_session_qa_'+tag;
+const controlRole='ozzyl_control_qa_'+tag;
+let owner,app,writer,control,server,cleanupDb,cleanupSession,cleanupControl;
+let started=false,stage='START';
+const evidence={status:'NOT_RUN',productionDatabaseMutated:false,qaOnlyUnnumberedSql:true,canonicalMigrations:60};
+function command(bin,args,env=process.env){
+  const out=spawnSync(bin,args,{cwd:process.cwd(),env,encoding:'utf8',timeout:105000,maxBuffer:3*1024*1024});
+  if(out.error||out.status!==0)throw Error('LOCAL_QA_COMMAND_FAILED_'+bin+'_'+args[0]);
+  return out.stdout.trim();
+}
+const sha=createHash('sha256').update(readFileSync('docs/security/UNNUMBERED-auth-session-delete-lockdown.sql')).digest('hex');
+evidence.proposedSqlSha256=sha;
+try{
+  stage='DOCKER_START';
+  command('docker',['run','-d','--rm','--pull=never','--name',name,
+    '--label','ozzyl.qa=auth-delete','--publish','127.0.0.1::5432',
+    '--tmpfs','/var/lib/postgresql:rw,size=1536m','-e','POSTGRES_USER=ozzyl_owner',
+    '-e','POSTGRES_DB=ozzyl_billing','-e','POSTGRES_'+'PASSWORD='+ownerSecret,
+    'postgres:18-alpine']);
+  started=true;
+  assert.equal(command('docker',['inspect','--format','{{index .Config.Labels "ozzyl.qa"}}',name]),'auth-delete');
+  const port=/127\.0\.0\.1:(\d+)/.exec(command('docker',['port',name,'5432/tcp']))?.[1];
+  assert.ok(port);
+  const suffix='@127.0.0.1:'+port+'/ozzyl_billing';
+  const ownerUrl='postgres://ozzyl_owner:'+ownerSecret+suffix;
+  const appUrl='postgres://ozzyl_app:'+appSecret+suffix;
+  const sessionUrl='postgres://'+sessionRole+':'+writerSecret+suffix;
+  const controlUrl='postgres://'+controlRole+':'+controlSecret+suffix;
+  const env={...process.env,NODE_ENV:'test',DATABASE_OWNER_URL:ownerUrl,DATABASE_URL:appUrl,
+    DATABASE_APP_PASSWORD:appSecret,AUTH_SESSION_DATABASE_URL:sessionUrl,
+    AUTH_CONTROL_DATABASE_URL:controlUrl,CASH_REFUND_DATABASE_URL:'',
+    DEALER_DATABASE_URL:'',CONSENT_WRITER_DATABASE_URL:'',
+    ENABLE_LOCAL_SIGNUP:'false'};
+  stage='POSTGRES_18_CONNECT';
+  for(let i=0;i<75;i++){
+    try{owner=new pg.Client({connectionString:ownerUrl,connectionTimeoutMillis:800});
+      await owner.connect();break;}
+    catch{await owner?.end().catch(()=>{});owner=null;
+      await new Promise(r=>setTimeout(r,180));}
+  }
+  assert.ok(owner,'isolated PG18 not reachable');
+  const version=Number((await owner.query('SHOW server_version_num')).rows[0].server_version_num);
+  assert.ok(version>=180000&&version<190000);
+  stage='CANONICAL_MIGRATION_AND_CHECKSUM_REPLAY';
+  const parse=s=>s.split('\n').map(line=>{try{return JSON.parse(line);}catch{return null;}})
+    .find(x=>x?.status==='MIGRATION_PASS');
+  const applied=parse(command(process.execPath,['--import','tsx','src/migrate.ts'],env));
+  assert.equal(applied?.applied,60);assert.equal(applied?.ledgerEntries,60);
+  const replay=parse(command(process.execPath,['--import','tsx','src/migrate.ts'],env));
+  assert.equal(replay?.applied,0);assert.equal(replay?.skipped,60);
+  stage='QA_ONLY_FORWARD_DELTA';
+  await owner.query(readFileSync('docs/security/UNNUMBERED-auth-session-delete-lockdown.sql','utf8'));
+  for(const [role,secret,grant] of [
+    [sessionRole,writerSecret,'ozzyl_auth_session_writer'],
+    [controlRole,controlSecret,'ozzyl_auth_control_writer']]){
+    await owner.query('CREATE ROLE '+role+" LOGIN INHERIT PASSWORD '"+secret+
+      "' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS");
+    await owner.query('GRANT '+grant+' TO '+role+' WITH INHERIT TRUE, SET FALSE');
+  }
+  app=new pg.Client({connectionString:appUrl});
+  control=new pg.Client({connectionString:controlUrl});
+  writer=new pg.Client({connectionString:sessionUrl});
+  await app.connect();await control.connect();await writer.connect();
+  stage='ADVERSARIAL_ACL';
+  const a=(await owner.query(`SELECT
+    has_table_privilege('ozzyl_app','public.sessions','INSERT') AS session_insert,
+    has_any_column_privilege('ozzyl_app','public.sessions','INSERT') AS session_insert_col,
+    has_table_privilege('ozzyl_app','public.sessions','UPDATE') AS session_update,
+    has_any_column_privilege('ozzyl_app','public.sessions','UPDATE') AS session_update_col,
+    has_table_privilege('ozzyl_app','public.sessions','DELETE') AS session_delete,
+    has_table_privilege('ozzyl_app','public.sessions','TRUNCATE') AS session_truncate,
+    has_table_privilege('ozzyl_app','public.sessions','SELECT') AS session_read,
+    has_table_privilege('ozzyl_auth_control_writer','public.sessions','DELETE') AS control_delete,
+    pg_has_role('ozzyl_app','ozzyl_auth_control_writer','MEMBER') AS control_member,
+    pg_has_role('ozzyl_app','ozzyl_auth_session_writer','MEMBER') AS issuer_member`)).rows[0];
+  assert.deepEqual(a,{session_insert:false,session_insert_col:false,session_update:false,
+    session_update_col:false,session_delete:false,session_truncate:false,
+    session_read:true,control_delete:true,control_member:false,issuer_member:false});
+  for(const [label,sql,args] of [
+    ['delete',"DELETE FROM sessions WHERE token_hash=$1",['unknown']],
+    ['insert',"INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now())",
+      ['bad',randomUUID()]],
+    ['membership',"INSERT INTO memberships(shop_id,user_id,role) VALUES($1,$2,'OWNER')",
+      [randomUUID(),randomUUID()]]]){
+    let denied='';
+    try{await app.query(sql,args);}catch(e){denied=e.code??'';}
+    assert.equal(denied,'42501',label);
+  }
+  for(const role of ['ozzyl_auth_control_writer','ozzyl_auth_session_writer']){
+    let denied='';
+    try{await app.query('SET ROLE '+role);}catch(e){denied=e.code??'';}
+    assert.equal(denied,'42501');
+  }
+  stage='TRUSTED_IDENTITY_HTTP';
+  Object.assign(process.env,env);
+  const {passwordHash,actorFromRequest}=await import('../src/auth.js');
+  const {buildApp}=await import('../src/app.js');
+  const id=randomUUID(),shopId=randomUUID(),email='qa-'+tag+'@example.invalid';
+  const password='QA-' + randomBytes(14).toString('hex');
+  const digest=await passwordHash(password);
+  await control.query("INSERT INTO users(id,email,display_name,password_hash,email_verified_at) VALUES($1,$2,'QA Owner',$3,now())",
+    [id,email,digest]);
+  await control.query("INSERT INTO shops(id,slug,name,owner_user_id,active_until) VALUES($1,$2,'QA Shop',$3,now()+interval '1 day')",
+    [shopId,'qa-'+tag,id]);
+  await control.query("INSERT INTO memberships(shop_id,user_id,role) VALUES($1,$2,'OWNER')",[shopId,id]);
+  server=await buildApp();
+  const {pool:genericPool}=await import('../src/db.js');
+  const {closeAuthSessionWriterForLocalQa}=await import('../src/auth-session-writer.js');
+  const {closeAuthControlPoolForLocalQa}=await import('../src/auth-control-db.js');
+  cleanupDb=()=>genericPool.end();
+  cleanupSession=closeAuthSessionWriterForLocalQa;
+  cleanupControl=closeAuthControlPoolForLocalQa;
+  const req={method:'POST',headers:{'x-ozzyl-client':'1'}};
+  const login=await server.inject({...req,url:'/api/auth/login',
+    payload:{email,password}});
+  assert.equal(login.statusCode,200,'authorized password login');
+  const cookie=login.cookies.find(c=>c.name==='ozzyl_session')?.value;
+  assert.ok(cookie,'trusted session minted');
+  assert.equal((await actorFromRequest({cookies:{ozzyl_session:cookie}}))?.id,id);
+  const otherShop=randomUUID();
+  assert.equal(await (await import('../src/auth.js')).shopActor(
+    {cookies:{ozzyl_session:cookie}},otherShop),null);
+  const logout=await server.inject({...req,url:'/api/auth/logout',
+    headers:{...req.headers,cookie:'ozzyl_session='+cookie}});
+  assert.equal(logout.statusCode,200,'trusted logout must still work after revoke');
+  const gone=await server.inject({method:'GET',url:'/api/me',
+    headers:{cookie:'ozzyl_session='+cookie}});
+  assert.equal(gone.statusCode,401,'logout must revoke the real session');
+  evidence.status='AGENT12_SESSION_DELETE_CANDIDATE_PG18_PASS';
+  Object.assign(evidence,{genericSessionInsertDenied:true,genericSessionDeleteDenied:true,
+    genericMembershipInsertDenied:true,restrictedSetRoleDenied:true,
+    trustedPasswordLogin:true,trustedLogout:true,revokedCookieDenied:true,
+    crossShopDenied:true,canonicalReplaySkipped:60,realGoogleTokenCertified:false,
+    liveRoleGrantsCertified:false});
+}catch(e){
+  evidence.status='AGENT12_SESSION_DELETE_CANDIDATE_PG18_FAIL';
+  evidence.failedStage=stage;evidence.error=String(e?.message??e).slice(0,170);
+  process.exitCode=1;
+}finally{
+  await server?.close().catch(()=>{});
+  await Promise.allSettled([cleanupDb?.(),cleanupSession?.(),cleanupControl?.()]);
+  await Promise.allSettled([app?.end(),writer?.end(),control?.end(),owner?.end()]);
+  if(started){
+    try{command('docker',['rm','-f',name]);evidence.disposableDockerRemoved=true;}
+    catch{evidence.disposableDockerRemoved=false;process.exitCode=1;}
+  }
+  console.log(JSON.stringify(evidence));
+}
