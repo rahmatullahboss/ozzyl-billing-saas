@@ -158,6 +158,11 @@ test('PostgreSQL 18 isolated storefront: tenant, publication, idempotent request
     [shopA,accepted.json().invoiceId]);
   assert.equal(firstShip.rows[0].status,'BOOKED');
   assert.equal(Number(firstShip.rows[0].attempt_count),1);
+  const replayDispatch=await send('POST',prefix+'/storefront/courier/shipments/'+accepted.json().invoiceId+'/dispatch',{},cookieA);
+  assert.equal(replayDispatch.statusCode,409,'BOOKED invoices must not dispatch again');
+  const earlyRecovery=await send('POST',prefix+'/storefront/courier/shipments/'+accepted.json().invoiceId+'/recover',{},cookieA);
+  assert.equal(earlyRecovery.statusCode,409,'already-BOOKED shipment must not become unknown');
+  assert.equal(bookingCalls,1);
   const invoiceId=accepted.json().invoiceId as string;
   assert.ok(invoiceId);
   const replayAcceptance=await send('POST',prefix+'/storefront/requests/'+requestId+'/accept',acceptance,cookieA);
@@ -230,6 +235,17 @@ test('PostgreSQL 18 isolated storefront: tenant, publication, idempotent request
   assert.equal(resolvedRecord.rows[0].status,'BOOKED');
   assert.match(resolvedRecord.rows[0].external_id,/^BY_INVOICE:OZZ-/);
   assert.equal(resolvedRecord.rows[0].tracking_code,null);
+  // A simulated process crash after courier HTTP was sent leaves a stale
+  // DISPATCHING record; recovering it must NEVER perform another create_order.
+  await db.query(
+    "UPDATE storefront_courier_shipments SET status='DISPATCHING',claimed_at=clock_timestamp()-interval '3 minutes',tracking_code=NULL,external_id=NULL WHERE shop_id=$1 AND invoice_id=$2",
+    [shopA,ambiguousInvoice]);
+  const recovered=await send('POST',prefix+'/storefront/courier/shipments/'+ambiguousInvoice+'/recover',{},cookieA);
+  assert.equal(recovered.statusCode,200,recovered.body);
+  assert.equal(recovered.json().status,'RECONCILE_REQUIRED');
+  assert.equal(bookingCalls,attempts,'process-crash recovery cannot send create_order');
+  const accidentalSend=await send('POST',prefix+'/storefront/courier/shipments/'+ambiguousInvoice+'/dispatch',{},cookieA);
+  assert.equal(accidentalSend.statusCode,409,'recovered unknown shipment must stay non-dispatchable');
   const outsideScope=await pool.query('SELECT id FROM storefront_order_requests WHERE shop_id=$1',[shopA]);
   assert.equal(outsideScope.rowCount,0,'Forced RLS must hide buyer requests outside scoped transaction');
   const customHost='shop.qa-example-store.com';
