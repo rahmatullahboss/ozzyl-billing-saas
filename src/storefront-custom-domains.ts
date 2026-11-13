@@ -219,7 +219,10 @@ export function registerStorefrontDomainRoutes(app:FastifyInstance,deps:{
       checkOwnershipDns(row.hostname,row.verification_token)
     ]);
     const ssl=provider.ssl&&typeof provider.ssl==='object'?provider.ssl as Record<string,unknown>:{};
-    const live=provider.status==='active'&&ssl.status==='active'&&cnameValid&&txtValid;
+    // Cloudflare hostname ID must still resolve to exactly this tenant's
+    // configured hostname. Never activate on an unrelated ID's active cert.
+    const live=provider.hostname===row.hostname&&provider.status==='active'&&
+      ssl.status==='active'&&cnameValid&&txtValid;
     return orderWrite(actor,true,async tx=>{
       const current=await requiredDomain(tx,shopId,true);
       if(current.hostname!==row.hostname||current.cloudflare_hostname_id!==row.cloudflare_hostname_id)
