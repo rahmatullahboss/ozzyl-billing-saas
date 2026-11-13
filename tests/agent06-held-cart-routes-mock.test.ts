@@ -31,6 +31,13 @@ function harness(overrides:{
         subscription_mode:'ONGOING',subscription_disabled_at:null,active_until:new Date('2099-01-01')}]);
     }
     if(sql.includes('pg_advisory_xact_lock'))return ok([]);
+    if(sql.includes('FROM catalog_products')&&sql.includes('id=ANY')){
+      return ok([{
+        id:String((args[1] as string[])[0]),name:'Test hold',unit_code:'PCS',
+        unit_price_minor:'1200',active:true,track_stock:true,
+        stock_on_hand:'2',reserved_pieces:'1'
+      }]);
+    }
     if(sql.startsWith('SELECT count(*)::text'))return ok([{active_count:'0'}]);
     if(sql.startsWith('INSERT INTO audit_events'))return ok([]);
     if(sql.includes('editor_json=$3::jsonb AS same_payload'))return ok([]);
@@ -109,6 +116,31 @@ test('G12 API read/update/discard uses same shop-scoped transaction adapter',asy
     const missing=await h.app.inject({method:'GET',url:url+'/'+id});
     assert.equal(missing.statusCode,404);
     assert.equal(h.getRunCalls(),6);
+  }finally{await h.app.close();}
+});
+
+
+test('G12 restore-review targets selected product IDs beyond paginated cashier catalog',async()=>{
+  const h=harness(),id=randomUUID(),productId=randomUUID();
+  try{
+    const editor=draft();
+    editor.rows[0].productId=productId;
+    const created=await h.app.inject({method:'POST',url,payload:{id,editor}});
+    assert.equal(created.statusCode,201,created.body);
+    const review=await h.app.inject({method:'GET',url:url+'/'+id+'/restore-review'});
+    assert.equal(review.statusCode,200,review.body);
+    const body=review.json();
+    assert.equal(body.draft.id,id);
+    assert.equal(body.postingAllowed,undefined);
+    assert.equal(body.review.postingAllowed,false);
+    assert.equal(body.review.requiresFreshCheckoutQuote,true);
+    assert.equal(body.products.length,1);
+    assert.equal(body.products[0].id,productId);
+    assert.equal(body.products[0].availableBaseUnits,1);
+    assert.ok(body.review.issues.some((x:{code:string})=>x.code==='PRICE_CHANGED'));
+    assert.ok(h.calls.some(x=>x.sql.includes('FROM catalog_products')&&
+      JSON.stringify(x.args).includes(productId)));
+    assert.ok(h.calls.every(x=>!(/INSERT INTO (invoices|invoice_payments|stock_movements|refund_records)/.test(x.sql))));
   }finally{await h.app.close();}
 });
 
