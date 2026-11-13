@@ -1,6 +1,6 @@
 import type {PrintableInvoice} from './InvoiceTemplates.js';
 import type {ReceiptTemplate} from '../shared/print-profile-contract.js';
-import {renderThermalReceipt,receiptEscPosCommands} from './thermal-receipt.js';
+import {renderThermalReceipt,receiptEscPosCommands,type ReceiptCutMode} from './thermal-receipt.js';
 
 const BASE='-0000-1000-8000-00805f9b34fb';
 /** Known BLE serial/printer services. An arbitrary writable GATT device is never used. */
@@ -71,7 +71,7 @@ export async function printBleReceipt(
   connection:PrinterConnection,
   bill:PrintableInvoice,
   paper:'POS58'|'POS80',
-  options:{chunkSize?:20|64|128;template?:ReceiptTemplate;onProgress?:(done:number,total:number)=>void}={}
+  options:{chunkSize?:20|64|128;template?:ReceiptTemplate;cutMode?:ReceiptCutMode;onProgress?:(done:number,total:number)=>void}={}
 ):Promise<void>{
   if(!connection.device.gatt?.connected)throw new Error('Bluetooth connection বিচ্ছিন্ন হয়েছে। আবার কানেক্ট করুন।');
   const canvas=await renderThermalReceipt(bill,paper,options.template);
@@ -82,13 +82,13 @@ export async function printBleReceipt(
 export async function printBleCanvas(
   connection:PrinterConnection,
   canvas:HTMLCanvasElement,
-  options:{chunkSize?:20|64|128;onProgress?:(done:number,total:number)=>void}={}
+  options:{chunkSize?:20|64|128;cutMode?:ReceiptCutMode;onProgress?:(done:number,total:number)=>void}={}
 ):Promise<void>{
   if(!connection.device.gatt?.connected)throw new Error('Bluetooth connection বিচ্ছিন্ন হয়েছে। আবার কানেক্ট করুন।');
-  const commandCount=Math.ceil(canvas.height/48)+2;
+  const commandCount=Math.ceil(canvas.height/48)+2+(options.cutMode&&options.cutMode!=='OFF'?1:0);
   let done=0;
   const chunkSize=options.chunkSize??20;
-  for(const packet of receiptEscPosCommands(canvas)){
+  for(const packet of receiptEscPosCommands(canvas,options.cutMode)){
     for(let start=0;start<packet.length;start+=chunkSize){
       if(!connection.device.gatt.connected)throw new Error('প্রিন্ট চলাকালে Bluetooth বিচ্ছিন্ন হয়েছে। আংশিক রসিদ বের হতে পারে।');
       const chunk=new Uint8Array(packet.subarray(start,start+chunkSize));
