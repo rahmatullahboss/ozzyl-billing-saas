@@ -26,17 +26,24 @@ const unavailable=():Error&{statusCode:number;code:string}=>
 function safeCredential():void{
   if(!connection||!couponPool)throw unavailable();
   try{
-    const writer=new URL(connection),ordinary=new URL(config.databaseUrl),
-      owner=new URL(config.ownerUrl);
+    const writer=new URL(connection),ordinary=new URL(config.databaseUrl);
+    // The production HTTP container deliberately has NO migration-owner
+    // credential. The only authoritative live DB target is DATABASE_URL;
+    // compare the owner target only when explicitly provided (e.g. QA).
+    const configuredOwner=process.env.DATABASE_OWNER_URL?
+      new URL(process.env.DATABASE_OWNER_URL):null;
     const forbidden=[
       config.databaseUrl,config.ownerUrl,
       config.authSessionDatabaseUrl,config.authControlDatabaseUrl,
       config.consentWriterDatabaseUrl,config.cashRefundDatabaseUrl,
       config.dealerDatabaseUrl
     ];
-    if(!sameTarget(writer,ordinary)||!sameTarget(writer,owner)||
+    if(!sameTarget(writer,ordinary)||
+      (configuredOwner!==null&&!sameTarget(writer,configuredOwner))||
       !writer.username||writer.username===ordinary.username||
-      writer.username===owner.username||!writer.password||
+      writer.username==='ozzyl_owner'||
+      (configuredOwner!==null&&writer.username===configuredOwner.username)||
+      !writer.password||
       forbidden.some(v=>v!==null&&v===connection))
       throw unavailable();
   }catch{throw unavailable();}
