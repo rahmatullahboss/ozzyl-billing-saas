@@ -144,6 +144,10 @@ function App(){
   const [discountValue,setDiscountValue]=useState('');
   const [couponCode,setCouponCode]=useState('');
   const [couponQuote,setCouponQuote]=useState<G11CheckoutQuote|null>(null);
+  const [loyaltyMode,setLoyaltyMode]=useState<'STANDARD'|'TIER'|'WHOLESALE'|'POINTS'>('STANDARD');
+  const [loyaltyPoints,setLoyaltyPoints]=useState('');
+  const [loyaltyPointDiscountMinor,setLoyaltyPointDiscountMinor]=useState<number|null>(null);
+  const [loyaltyReferralCode,setLoyaltyReferralCode]=useState('');
   const [customer,setCustomer]=useState<CustomerDraft>(emptyCustomer);
   const [walkInAllowed,setWalkInAllowed]=useState(false);
   const [walkInPolicyLoading,setWalkInPolicyLoading]=useState(true);
@@ -340,10 +344,10 @@ function App(){
   }
   async function refreshStaff(){if(!shop)return;try{const r=await api<{staff:typeof staff}>('/shops/'+shop.id+'/staff');setStaff(r.staff);}catch(e){setError((e as Error).message);}}
   function update(id:string,key:keyof Row,value:string){if(inFlight.current||committedBill)return;setRows(prev=>prev.map(r=>r.id===id?{...r,[key]:value,...(key==='description'?{productId:undefined}:{})}:r));}
-  function reset(){if(inFlight.current&&!committedBill){setError(t('app.unsafeReset'));return;}setCouponCode('');setCouponQuote(null);inFlight.current=null;setCommittedBill(null);setRows([mkRow()]);setMethod('CASH');setDiscountMode('NONE');setDiscountValue('');setCustomer(emptyCustomer());setWalkIn(false);setReceipt(null);setError('');setNotice('');}
+  function reset(){if(inFlight.current&&!committedBill){setError(t('app.unsafeReset'));return;}setCouponCode('');setCouponQuote(null);setLoyaltyMode('STANDARD');setLoyaltyPoints('');setLoyaltyPointDiscountMinor(null);setLoyaltyReferralCode('');inFlight.current=null;setCommittedBill(null);setRows([mkRow()]);setMethod('CASH');setDiscountMode('NONE');setDiscountValue('');setCustomer(emptyCustomer());setWalkIn(false);setReceipt(null);setError('');setNotice('');}
   function holdCurrentSale(){
     if(!shop||busy||inFlight.current||committedBill)return;
-    if(couponCode){setError('কুপনযুক্ত বিল Hold করা যাবে না; আগে কুপন মুছুন।');return;}
+    if(couponCode||loyaltyMode!=='STANDARD'||loyaltyReferralCode){setError('কুপন/লয়্যালটি/রেফারেলযুক্ত বিল Hold করা যাবে না; আগে অফার বাদ দিন।');return;}
     if(walkIn){setError(t('app.walkinNoHold'));return;}
     if(!rows.some(r=>r.description.trim())){
       setError(t('app.needItem'));return;
@@ -482,9 +486,18 @@ function App(){
             couponQuote.subtotalMinor!==info.totalMinor))
           throw Error('কুপন কোডটি বর্তমান বিলের জন্য আবার প্রয়োগ করুন।');
         const usingCoupon=couponCode&&activeCoupon&&couponQuote;
+        if(loyaltyMode!=='STANDARD'&&(usingCoupon||discountMode!=='NONE'||taxEnabled))
+          throw Error('লয়্যালটির সঙ্গে কুপন, ম্যানুয়াল ছাড় বা Tax-ON দেওয়া যাবে না।');
+        if(loyaltyMode==='POINTS'&&(
+          loyaltyPointDiscountMinor===null||loyaltyPointDiscountMinor<=0||
+          loyaltyPointDiscountMinor>info.totalMinor))
+          throw Error('পয়েন্টের ছাড় আবার যাচাই করুন।');
+        if(loyaltyReferralCode&&(loyaltyMode!=='STANDARD'||usingCoupon))
+          throw Error('রেফারেল কোডটি সাধারণ বিলের সঙ্গে দিতে হবে।');
         if(usingCoupon&&taxEnabled)throw Error('Tax-ON বিলে কুপন এখনো চালু নয়।');
         let payable=usingCoupon?
-          info.totalMinor-couponQuote!.discountMinor:applied.netSubtotalMinor;
+          info.totalMinor-couponQuote!.discountMinor:loyaltyMode==='POINTS'
+            ?info.totalMinor-loyaltyPointDiscountMinor!:applied.netSubtotalMinor;
         let taxConfirmation:Record<string,unknown>|undefined;
         if(taxEnabled){
           const quote=await post<{enabled:boolean;policyVersion:string;subtotalMinor:number;taxMinor:number;rateBps:number;totalMinor:number}>('/shops/'+shop.id+'/tax/preview',{lines,...(discount.input?{discount:discount.input}:{})});
@@ -496,6 +509,9 @@ function App(){
         }
         inFlight.current={key:crypto.randomUUID(),body:{customer:walkIn?null:{...customer,name:customer.name.trim(),phone:customer.phone.trim(),address:customer.address.trim()||null},lines,payments:[{method,amountMinor:payable}],
           ...(usingCoupon?{couponCode}:discount.input?{discount:discount.input}:{}),
+          ...(loyaltyMode!=='STANDARD'?{loyaltyPricingMode:loyaltyMode,
+            ...(loyaltyMode==='POINTS'?{loyaltyRedeemPoints:loyaltyPoints}:{})}:{}),
+          ...(loyaltyReferralCode?{referralCode:loyaltyReferralCode}:{}),
           ...(taxConfirmation?{taxConfirmation}:{})}};
       }
       const bill=await post<Bill>('/shops/'+shop.id+'/bills',inFlight.current.body,{'idempotency-key':inFlight.current.key});
@@ -503,7 +519,7 @@ function App(){
       inFlight.current=null;
       setCommittedBill({id:bill.id,number:bill.number,shopId:shop.id});
       if(owner)void loadProducts(); // Newly saved free-text products appear in the next bill.
-      setCustomer(emptyCustomer());setWalkIn(false);
+      setCustomer(emptyCustomer());setWalkIn(false);setLoyaltyMode('STANDARD');setLoyaltyPoints('');setLoyaltyPointDiscountMinor(null);setLoyaltyReferralCode('');
       setNotice(t('app.billTitle')+' #'+bill.number+' '+t('app.savedSafely')+
         (bill.catalogSavedCount?(' · '+bill.catalogSavedCount+(language==='bn'?'টি পণ্য পরের বিলের জন্য সেভ হয়েছে':' item(s) saved for future bills')):''));
       try{
@@ -643,15 +659,43 @@ function App(){
           rows={rows} products={products} total={total} method={method} taxEnabled={taxEnabled}
           discountMode={discountMode} discountValue={discountValue}
           discountMinor={activeCoupon&&couponQuote?
-            couponQuote.discountMinor:discount.summary?.discountMinor??0}
+            couponQuote.discountMinor:loyaltyMode==='POINTS'?
+              loyaltyPointDiscountMinor??0:discount.summary?.discountMinor??0}
           netTotal={activeCoupon&&couponQuote&&total!==null?
-            total-couponQuote.discountMinor:discount.summary?.netSubtotalMinor??null}
+            total-couponQuote.discountMinor:loyaltyMode==='POINTS'?
+              loyaltyPointDiscountMinor!==null&&total!==null?
+                total-loyaltyPointDiscountMinor:null:discount.summary?.netSubtotalMinor??null}
           discountError={discount.error} onDiscountMode={setDiscountMode} onDiscountValue={setDiscountValue}
           couponCode={couponCode} couponQuote={activeCoupon?couponQuote:null}
           couponSignature={couponSignature} couponLines={couponLines}
           couponCustomerId={customer.id??null}
+          loyaltyMode={loyaltyMode} loyaltyPoints={loyaltyPoints}
+          loyaltyReferralCode={loyaltyReferralCode}
+          onLoyaltyMode={mode=>{
+            if(mode!==loyaltyMode&&(loyaltyMode==='TIER'||loyaltyMode==='WHOLESALE')){
+              setRows(previous=>previous.map(row=>{
+                const product=products.find(x=>x.id===row.productId);
+                return product?{...row,price:(product.unitPriceMinor/100).toFixed(2)}:row;
+              }));
+            }
+            if(mode!=='STANDARD'){setCouponCode('');setCouponQuote(null);setDiscountMode('NONE');setDiscountValue('');setLoyaltyReferralCode('');}
+            setLoyaltyMode(mode);setLoyaltyPointDiscountMinor(null);
+          }}
+          onLoyaltyPoints={setLoyaltyPoints}
+          onLoyaltyPointDiscount={setLoyaltyPointDiscountMinor}
+          onLoyaltyReferralCode={setLoyaltyReferralCode}
           onCouponCode={value=>{setCouponQuote(null);setCouponCode(value);
-            if(value){setDiscountMode('NONE');setDiscountValue('');}}}
+            if(value){
+              setDiscountMode('NONE');setDiscountValue('');
+              if(loyaltyMode==='TIER'||loyaltyMode==='WHOLESALE'){
+                setRows(previous=>previous.map(row=>{
+                  const product=products.find(x=>x.id===row.productId);
+                  return product?{...row,price:(product.unitPriceMinor/100).toFixed(2)}:row;
+                }));
+              }
+              setLoyaltyMode('STANDARD');setLoyaltyPoints('');
+              setLoyaltyPointDiscountMinor(null);setLoyaltyReferralCode('');
+            }}}
           onCouponQuote={setCouponQuote}
           scanValue={scanValue} scanBusy={scanBusy} busy={busy} locked={busy||!!inFlight.current||!!committedBill} postedBillNumber={committedBill?.number}
           heldCarts={heldSales.filter(x=>x.shopId===shop.id).map(x=>({id:x.id,label:x.customer.name.trim()||t('app.unnamedDraft'),itemCount:x.rows.filter(r=>r.description.trim()).length,createdAt:x.createdAt}))}
@@ -663,7 +707,7 @@ function App(){
           onRemoveRow={rowId=>{if(!inFlight.current)setRows(x=>x.filter(z=>z.id!==rowId));}}
           onQuickAdd={quickAddProduct} onQuickAddProduct={quickAddResolvedProduct} onChangeMethod={setMethod}
           onChangeScan={setScanValue} onScan={()=>{void scanProduct();}} onScanCode={code=>{void scanProduct(code);}} onScanBatch={items=>{void addNativeScannerBatch(items);}}
-          onSubmit={()=>{void submit();}} onAdvanced={()=>{if(couponCode){setError('কুপনসহ Credit/Delivery অর্ডার এখনো চালু নয়।');return;}if(walkIn){setError(t('app.walkinCreditError'));return;}if(!inFlight.current&&!committedBill&&discount.summary){setError('');setAdvancedOpen(true);}}} onReset={reset}
+          onSubmit={()=>{void submit();}} onAdvanced={()=>{if(couponCode||loyaltyMode!=='STANDARD'||loyaltyReferralCode){setError('কুপন/লয়্যালটিসহ Credit/Delivery অর্ডার এখনো চালু নয়।');return;}if(walkIn){setError(t('app.walkinCreditError'));return;}if(!inFlight.current&&!committedBill&&discount.summary){setError('');setAdvancedOpen(true);}}} onReset={reset}
         />}
         {view==='instant-print'&&<React.Suspense fallback={<p role="status">{t('common.loading')}</p>}><InstantPrintWorkspace key={shop.id} shopId={shop.id} shopName={shop.name}/></React.Suspense>}
         {view==='today'&&<><div className="heading"><div><div className="eyebrow">{t('app.myActivity')}</div><h1>{t('app.myActivity')}</h1><p>{t('app.myOnly')}</p></div><button className="secondary" onClick={()=>api<Today>('/shops/'+shop.id+'/my/today').then(setToday)}>{t('common.refresh')}</button></div>

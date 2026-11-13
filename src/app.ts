@@ -27,6 +27,11 @@ import {registerCustomerRoutes} from './customer-routes.js';
 import {registerMarketingConsentRoutes} from './marketing-consent-routes.js';
 import {registerG11CampaignPreviewRoutes} from './g11-campaign-preview-routes.js';
 import {registerG11CouponRoutes} from './g11-coupon-routes.js';
+import {registerG11LoyaltyRoutes} from './g11-loyalty-routes.js';
+import {assertLoyaltyPricingPrecedence,LoyaltyPolicyError} from '../shared/g11-loyalty-contract.js';
+import {loyaltyPostingEnabled,loyaltySchemaPresent,readLoyaltyPolicyTx,readLoyaltyMembershipTx,
+  quoteLoyaltyProductPricesTx,planLoyaltyRedemptionTx,recordLoyaltyCheckoutTx,compensateLoyaltyInvoiceTx,
+  type LoyaltyPriceLine,type LoyaltyRedemption} from './g11-loyalty-repository.js';
 import {createPgMarketingConsentRepository} from './marketing-consent-pg-repository.js';
 import {MarketingConsentError} from '../shared/marketing-consent-contract.js';
 import {registerCustomerIntelligenceRoutes} from './customer-intelligence-routes.js';
@@ -92,7 +97,10 @@ const billInput = z.object({
   ]).optional(),
   // Optional; no changed behavior for old billing clients. Coupon posting
   // requires the isolated 065 ledger and dedicated financial writer.
-  couponCode:z.string().trim().regex(/^[A-Z0-9][A-Z0-9_-]{3,31}$/).optional()
+  couponCode:z.string().trim().regex(/^[A-Z0-9][A-Z0-9_-]{3,31}$/).optional(),
+  loyaltyPricingMode:z.enum(['TIER','WHOLESALE','POINTS']).optional(),
+  loyaltyRedeemPoints:z.string().regex(/^[1-9][0-9]{0,11}$/).optional(),
+  referralCode:z.string().regex(/^[A-Z2-9]{10,18}$/).optional()
 });
 const paperInput=z.enum(['POS58','POS80','A5','A4','LETTER']);
 const templateInput=z.enum([...LEGACY_TEMPLATE_IDS,...PRINT_TEMPLATES.map(t=>t.id)]);
@@ -377,6 +385,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   // G11-M2: read-only Owner draft count preview; never sends or persists a campaign.
   registerG11CampaignPreviewRoutes(app);
   registerG11CouponRoutes(app);
+  registerG11LoyaltyRoutes(app,{requireShop,requireActive});
   registerCustomerIntelligenceRoutes(app);
   registerProductIntelligenceRoutes(app);
   registerCogsEvidenceRoutes(app);
@@ -1160,6 +1169,28 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     const actor=await requireShop(request,shopId);
     requireActive(actor);
     const body=billInput.parse(request.body);
+    const loyaltySelected=Boolean(body.loyaltyPricingMode||body.loyaltyRedeemPoints||body.referralCode);
+    if(loyaltySelected&&!loyaltyPostingEnabled())
+      bad('LOYALTY_NOT_ACTIVATED','লয়্যালটি পোস্টিং এখনো চালু হয়নি',409);
+    try{
+      assertLoyaltyPricingPrecedence({
+        pricingMode:body.loyaltyPricingMode??'STANDARD',
+        couponCode:body.couponCode,manualDiscount:body.discount!==undefined,
+        pointsToRedeem:body.loyaltyRedeemPoints
+      });
+    }catch(error){
+      if(error instanceof LoyaltyPolicyError)
+        bad(error.code,'একই বিলে কুপন, পয়েন্ট, সদস্য মূল্য ও দর-কষাকষির ছাড় একসঙ্গে প্রযোজ্য নয়',422);
+      throw error;
+    }
+    if((body.loyaltyPricingMode||body.referralCode)&&body.customer===null)
+      bad('LOYALTY_CUSTOMER_REQUIRED','লয়্যালটির জন্য গ্রাহক নির্বাচন করুন',422);
+    if(body.referralCode&&body.couponCode)
+      bad('LOYALTY_COUPON_REFERRAL_EXCLUSIVE','রেফারেল ও কুপন একই বিলে দেওয়া যাবে না',422);
+    if(body.loyaltyPricingMode==='POINTS'&&!body.loyaltyRedeemPoints)
+      bad('LOYALTY_POINTS_REQUIRED','কত পয়েন্ট ব্যবহার করবেন নির্ধারণ করুন',422);
+    if(body.loyaltyRedeemPoints&&body.loyaltyPricingMode!=='POINTS')
+      bad('LOYALTY_POINTS_MODE_REQUIRED','পয়েন্ট রিডিম মোড নির্বাচন করুন',422);
     const saveRequested=body.lines.some(line=>line.saveToCatalog===true);
     if(saveRequested&&actor.role!=='OWNER')
       bad('CATALOG_SAVE_OWNER_ONLY','শুধু দোকানের মালিক বিলের সঙ্গে নতুন পণ্য সেভ করতে পারবেন',403);
@@ -1178,7 +1209,9 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     if (typeof key!=='string' || !/^[A-Za-z0-9_-]{16,100}$/.test(key)) bad('IDEMPOTENCY_REQUIRED','বিলের নিরাপদ রিকোয়েস্ট আইডি নেই',422);
     const action='post_bill_'+actor.id;
     const hash=createHash('sha256').update(JSON.stringify({lines:computed.lines.map((line,i)=>({...line,productId:body.lines[i].productId??null,saveToCatalog:body.lines[i].saveToCatalog===true})),payments:body.payments,discount:body.discount??null,taxConfirmation:body.taxConfirmation,customer:body.customer,
-      ...(body.couponCode?{couponCode:body.couponCode}:{})})).digest('hex');
+      ...(body.couponCode?{couponCode:body.couponCode}:{}),
+      ...(loyaltySelected?{loyaltyPricingMode:body.loyaltyPricingMode??null,
+        loyaltyRedeemPoints:body.loyaltyRedeemPoints??null,referralCode:body.referralCode??null}:{})})).digest('hex');
     const couponPostingTx=body.couponCode?scopedG11CouponCheckoutTx:scopedTx;
     const result=await couponPostingTx(shopId,async tx=>{
       // Revalidate membership and subscription while holding shop row lock.
@@ -1201,6 +1234,39 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
         bad('WALKIN_DISABLED','এই দোকানে নাম ছাড়া Walk-in বিল অনুমোদিত নয়',403);
       const customer=body.customer===null?null:await resolveCheckoutCustomer(tx,shopId,body.customer);
       let finalDiscount=discount;
+      let loyaltyRedemption:LoyaltyRedemption|null=null;
+      let loyaltyPrices:LoyaltyPriceLine[]=[];
+      const loyaltyPolicy=customer&&loyaltyPostingEnabled()&&!body.couponCode
+        ?await readLoyaltyPolicyTx(tx,shopId):null;
+      const loyaltyMember=customer&&loyaltyPolicy?.enabled
+        ?await readLoyaltyMembershipTx(tx,shopId,customer.id):null;
+      if(loyaltySelected&&(!loyaltyPolicy?.enabled||!loyaltyMember))
+        bad('LOYALTY_MEMBERSHIP_REQUIRED','এই গ্রাহকের সক্রিয় লয়্যালটি সদস্যপদ নেই',409);
+      if((body.loyaltyPricingMode==='TIER'||body.loyaltyPricingMode==='WHOLESALE')&&customer){
+        if(body.lines.some(line=>!line.productId||line.saveToCatalog))
+          bad('LOYALTY_PRODUCT_REQUIRED','সদস্য মূল্যের জন্য ক্যাটালগের পণ্য বেছে নিন',422);
+        const ids=[...new Set(body.lines.map(line=>line.productId!))];
+        loyaltyPrices=await quoteLoyaltyProductPricesTx(
+          tx,shopId,customer.id,body.loyaltyPricingMode,ids);
+        for(const line of body.lines){
+          const price=loyaltyPrices.find(x=>x.productId===line.productId);
+          if(!price||BigInt(price.appliedUnitPriceMinor)!==BigInt(line.unitPriceMinor))
+            bad('LOYALTY_PRICE_STALE','সদস্য মূল্য বদলেছে; নতুন মূল্য নিয়ে আবার বিল দিন',409);
+        }
+      }
+      if(body.loyaltyPricingMode==='POINTS'&&customer){
+        loyaltyRedemption=await planLoyaltyRedemptionTx(
+          tx,{shopId,userId:actor.id,role:actor.role},customer.id,
+          body.loyaltyRedeemPoints!,String(computed.totalMinor));
+        const amount=Number(loyaltyRedemption.discountMinor);
+        if(!Number.isSafeInteger(amount))
+          bad('LOYALTY_AMOUNT_UNSAFE','পয়েন্টের ছাড় নিরাপদ সীমায় নেই',422);
+        finalDiscount={
+          subtotalMinor:computed.totalMinor,discountMinor:amount,
+          netSubtotalMinor:computed.totalMinor-amount,
+          discountMode:'FIXED' as const,discountRateBps:0
+        };
+      }
       let couponClaim:{offerId:string;discountMinor:string}|null=null;
       if(body.couponCode){
         if(customer===null)throw new HttpError(422,'G11_COUPON_REQUIRES_CUSTOMER','গ্রাহকের পরিচয় নেই');
@@ -1240,6 +1306,18 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
           [shopId,billId,i+1,line.description,line.quantity,line.unitPriceMinor,line.lineTotalMinor,body.lines[i].productId??null]
         );
         stockLines.push({invoiceLineId:saved.rows[0].id,productId:body.lines[i].productId,description:line.description,quantity:line.quantity});
+      }
+      if(loyaltyPrices.length&&customer){
+        for(const [index,line] of body.lines.entries()){
+          const price=loyaltyPrices.find(x=>x.productId===line.productId)!;
+          await tx.query(`INSERT INTO g11_invoice_price_snapshots(
+            shop_id,invoice_id,line_no,customer_id,product_id,pricing_mode,customer_tier,
+            customer_group,list_unit_price_minor,applied_unit_price_minor)
+            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,[
+              shopId,billId,index+1,customer.id,price.productId,
+              price.pricingMode,price.tier,price.customerGroup,
+              price.listUnitPriceMinor,price.appliedUnitPriceMinor]);
+        }
       }
       await applyReservationAwareImmediateSale(tx,shopId,actor.id,stockLines);
       // Catalog inserts share the posted invoice transaction: either both commit or neither.
@@ -1281,7 +1359,19 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
           shopId,customerId:customer.id,code:body.couponCode,idempotencyKey:key as string
         },couponClaim.offerId,billId,couponClaim.discountMinor);
       }
-      const output={id:billId,number:String(no).padStart(6,'0'),status:'POSTED',totalMinor:taxQuote.totalMinor,paidMinor:taxQuote.totalMinor,issuedAt:inv.rows[0].created_at,catalogSavedCount};
+      // No second bill/payment transaction: points and referral evidence commit
+      // with the original invoice+stock+payment+idempotency or all roll back.
+      let loyaltyEvidence:{pointsEarned:string;pointsRedeemed:string;referralRewarded:boolean}|null=null;
+      if(customer&&loyaltyMember&&loyaltyPolicy?.enabled&&!body.couponCode){
+        loyaltyEvidence=await recordLoyaltyCheckoutTx(tx,{
+          shopId,userId:actor.id,role:actor.role
+        },{
+          invoiceId:billId,customerId:customer.id,netPaidMinor:String(taxQuote.totalMinor),
+          redemption:loyaltyRedemption,referralCode:body.referralCode
+        });
+      }
+      const output={id:billId,number:String(no).padStart(6,'0'),status:'POSTED',totalMinor:taxQuote.totalMinor,paidMinor:taxQuote.totalMinor,issuedAt:inv.rows[0].created_at,catalogSavedCount,
+        ...(loyaltyEvidence?{loyalty:loyaltyEvidence}:{})};
       await tx.query('UPDATE idempotency_keys SET response_json=$1 WHERE shop_id=$2 AND action=$3 AND idem_key=$4',[JSON.stringify(output),shopId,action,key]);
       return output;
     });
@@ -1493,6 +1583,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
         "INSERT INTO audit_events(shop_id,user_id,action,target_id,detail) VALUES($1,$2,'BILL_VOIDED',$3,$4) RETURNING id",
         [shopId,actor.id,billId,JSON.stringify({reason})]);
       await g11CompensateCouponInvoiceTx(tx,actor,billId,event.rows[0].id,'VOID');
+      await compensateLoyaltyInvoiceTx(tx,{shopId,userId:actor.id,role:actor.role},billId);
       return {ok:true,alreadyVoided:false};
     });
   });

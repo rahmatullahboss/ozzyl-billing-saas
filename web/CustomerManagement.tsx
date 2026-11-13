@@ -10,6 +10,7 @@ import {MarketingConsentPanel} from './MarketingConsentPanel.js';
 import {marketingConsentTransport} from './MarketingConsentApi.js';
 import {G11CustomerCampaignSection} from './G11CustomerCampaignSection.js';
 import {G11CouponManager} from './G11CouponManager.js';
+import {G11LoyaltyPanel,G11LoyaltyPricingManager} from './G11LoyaltyPanel.js';
 
 export function CustomerManagement({shopId,owner,onStartBill}:{shopId:string;owner:boolean;onStartBill?:(customer:Customer)=>void}){
   const {t,language,number}=useLanguage();
@@ -134,6 +135,8 @@ export function CustomerManagement({shopId,owner,onStartBill}:{shopId:string;own
           {!(detail.events??[]).length&&<p>{t('customers.noEvents')}</p>}
           {detail.eventsTruncated&&<small>{t('customers.latestEvents')}</small>}
           {detail.invoices.length===detail.historyLimit&&<small>{t('customers.latestBills')}</small>}
+          <G11LoyaltyPanel key={shopId+'-loyalty-'+detail.customer.id}
+            shopId={shopId} customerId={detail.customer.id} owner={owner}/>
           <MarketingConsentPanel key={shopId+'-'+detail.customer.id} shopId={shopId}
             customerId={detail.customer.id} owner={owner} transport={marketingConsentTransport}/>
           {detail.customer.active&&onStartBill&&<button className="primary customer-start-bill" type="button" onClick={()=>onStartBill(detail.customer)}>{t('customers.startBill')}</button>}
@@ -147,5 +150,6 @@ export function CustomerManagement({shopId,owner,onStartBill}:{shopId:string;own
     {owner&&<CustomerIntelligencePanel shopId={shopId} owner={owner} revision={revision}/>}
     {owner&&<G11CustomerCampaignSection key={shopId+'-g11'} shopId={shopId} owner={owner}/>}
     {owner&&<G11CouponManager key={shopId+'-coupons'} shopId={shopId} owner={owner}/>}
+    {owner&&<G11LoyaltyPricingManager key={shopId+'-loyalty-price'} shopId={shopId} owner={owner}/>}
   </section>;
 }

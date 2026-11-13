@@ -2,6 +2,7 @@ import {createHash} from 'node:crypto';
 import type {PoolClient} from 'pg';
 import {scopedTx} from '../db.js';
 import {g11CouponAwareInvoiceTx,g11CompensateCouponInvoiceTx} from '../g11-coupon-aware-financial-tx.js';
+import {compensateLoyaltyInvoiceTx} from '../g11-loyalty-repository.js';
 import {MAX_PIECES} from '../stock.js';
 import {lockStockCount,saleMovementsForVoid,setStockPieces} from '../stock-repository.js';
 import {redactAuditText} from './audit-repository.js';
@@ -154,6 +155,7 @@ export async function performFullRefundTx(
     // If this invoice has coupon proof, the restricted writer records its
     // immutable full reversal BEFORE the original refund commits.
     await g11CompensateCouponInvoiceTx(tx,actor,invoiceId,record.rows[0].id,'FULL_RETURN');
+    await compensateLoyaltyInvoiceTx(tx,{shopId:actor.shopId,userId:actor.id,role:actor.role},invoiceId);
     await tx.query(
       'INSERT INTO audit_events(shop_id,user_id,action,target_id,detail,ip_address) VALUES($1,$2,$3,$4,$5,$6)',
       [actor.shopId,actor.id,'BILL_REFUNDED',invoiceId,JSON.stringify({
