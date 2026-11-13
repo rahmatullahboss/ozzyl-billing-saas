@@ -34,6 +34,13 @@ const adb=join(sdk,'platform-tools','adb');
 const tag=randomBytes(6).toString('hex');
 const dbName='ozzyl_android_e2e_'+tag;
 const qaPassword='Qa'+randomBytes(18).toString('base64url')+'9!';
+const authSessionRole='ozzyl_android_sess_'+tag;
+const authControlRole='ozzyl_android_ctrl_'+tag;
+const sessionPass=randomBytes(24).toString('hex');
+const controlPass=randomBytes(24).toString('hex');
+const qaSessionUrl=new URL(qaOwnerUrl);qaSessionUrl.username=authSessionRole;qaSessionUrl.password=sessionPass;
+const qaControlUrl=new URL(qaOwnerUrl);qaControlUrl.username=authControlRole;qaControlUrl.password=controlPass;
+let localAuthRolesCreated=false;
 const email=n=>n+'-'+tag+'@example.invalid';
 const users=[email('owner-a'),email('owner-b'),email('cashier-a')];
 const adminUrl=new URL(owner);adminUrl.pathname='/postgres';
@@ -102,6 +109,24 @@ try {
 
   qaOwner=new pg.Client({connectionString:qaOwnerUrl.toString()});
   await qaOwner.connect();
+  // The real Auth061/062 migrations revoke session/identity INSERT from
+  // ozzyl_app. Create two independent least-privilege LOGINs for THIS local
+  // disposable database instead of weakening production auth or using owner.
+  await qaOwner.query("CREATE ROLE "+authSessionRole+
+    " LOGIN INHERIT PASSWORD '"+sessionPass+
+    "' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS");
+  localAuthRolesCreated=true;
+  await qaOwner.query("GRANT ozzyl_auth_session_writer TO "+authSessionRole+
+    " WITH INHERIT TRUE, SET FALSE");
+  await qaOwner.query("CREATE ROLE "+authControlRole+
+    " LOGIN INHERIT PASSWORD '"+controlPass+
+    "' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS");
+  await qaOwner.query("GRANT ozzyl_auth_control_writer TO "+authControlRole+
+    " WITH INHERIT TRUE, SET FALSE");
+  env.AUTH_SESSION_DATABASE_URL=qaSessionUrl.toString();
+  env.AUTH_CONTROL_DATABASE_URL=qaControlUrl.toString();
+  console.log('PASS isolated least-privilege auth session/control executors');
+
   const hashed=await argon2.hash(qaPassword,{type:argon2.argon2id});
   const ids=[];
   for(const [i,address] of users.entries()){
@@ -206,6 +231,12 @@ try {
     if(dbCreated){
       try{await admin.query('DROP DATABASE "'+dbName+'" WITH (FORCE)');console.log('PASS disposed QA database');}
       catch(e){console.error('QA database cleanup FAILED');process.exitCode=1;}
+    }
+    if(localAuthRolesCreated){
+      for(const role of [authControlRole,authSessionRole]){
+        try{await admin.query('DROP ROLE IF EXISTS '+role);}
+        catch{console.error('Disposable QA auth role cleanup FAILED');process.exitCode=1;}
+      }
     }
     await admin.end().catch(()=>{});
   }
