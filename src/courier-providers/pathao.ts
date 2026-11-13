@@ -111,6 +111,29 @@ async function lookupByInvoice(
   // or create again to discover it; owner must reconcile in Pathao dashboard.
   return {kind:'unknown'};
 }
+/** Read-only provider status for a KNOWN successful consignment ID. */
+export async function lookupPathaoConsignment(
+  keys:MerchantPathaoCredentials,consignmentId:string,transport:typeof fetch=fetch
+):Promise<{status:string;consignmentId:string}|null>{
+  if(!/^[A-Za-z0-9_-]{1,160}$/.test(consignmentId))return null;
+  const token=await issueToken(keys,transport);
+  if(!token)return null;
+  try{
+    const response=await transport(
+      base[keys.environment]+'/aladdin/api/v1/orders/'+encodeURIComponent(consignmentId)+'/info',{
+        method:'GET',redirect:'error',signal:AbortSignal.timeout(timeoutMs),
+        headers:{'authorization':'Bearer '+token,'accept':'application/json'}
+      });
+    const raw=await response.text();
+    if(!response.ok||raw.length>maxResponseBytes)return null;
+    const json=JSON.parse(raw) as {code?:unknown;data?:{order_status?:unknown}};
+    const status=json.data?.order_status;
+    return json.code===200&&typeof status==='string'&&
+      status.length>=1&&status.length<=80&&/^[\w .-]+$/.test(status)?
+      {status,consignmentId}:null;
+  }catch{return null;}
+}
+
 export const pathaoAdapter:MerchantCourierProvider<MerchantPathaoCredentials>={
   id:'PATHAO',book,lookupByInvoice,trackingLink:(_code)=>null
 };
