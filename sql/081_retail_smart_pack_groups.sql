@@ -1,7 +1,7 @@
--- UNNUMBERED REVIEW CANDIDATE — DO NOT RUN ON PRODUCTION.
--- A00 must reserve a forward migration number and certify effective ozzyl_app grants.
--- Smart scan groups are catalog lookup shortcuts; they NEVER own physical stock,
--- price overrides, payment, invoice or cost postings.
+-- Smart Pack / Loose Selling: forward-only tenant-scoped selection groups.
+-- This migration adds NO stock, invoice, price, payment or accounting writer.
+-- Source release flag OZZYL_SMART_PACK_ENABLED defaults OFF until production acceptance.
+-- Migration 081 is reserved on the reviewed combined source branch; not a live migration.
 CREATE TABLE retail_scan_groups (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   shop_id UUID NOT NULL REFERENCES shops(id),
@@ -40,4 +40,4 @@ CREATE POLICY retail_scan_group_items_scope ON retail_scan_group_items FOR ALL
 REVOKE ALL ON retail_scan_groups,retail_scan_group_items FROM PUBLIC,ozzyl_app;
 GRANT SELECT,INSERT ON retail_scan_groups,retail_scan_group_items TO ozzyl_app;
 GRANT UPDATE(active,updated_at) ON retail_scan_groups TO ozzyl_app;
--- No UPDATE/DELETE on group contents, group codes, inventory or invoice tables.
+-- No runtime UPDATE/DELETE of group contents, group codes or financial evidence.

@@ -39,11 +39,24 @@ const users=[email('owner-a'),email('owner-b'),email('cashier-a')];
 const adminUrl=new URL(owner);adminUrl.pathname='/postgres';
 const qaOwnerUrl=new URL(owner);qaOwnerUrl.pathname='/'+dbName;
 const qaAppUrl=new URL(app);qaAppUrl.pathname='/'+dbName;
+// Dedicated, random, disposable auth writers. 061/062 explicitly deny generic
+// ozzyl_app login/session writes. Never bypass that security for an Android QA.
+const controlRole='ozzyl_android_authcontrol_'+tag;
+const sessionRole='ozzyl_android_authsession_'+tag;
+const controlPassword=randomBytes(32).toString('hex');
+const sessionPassword=randomBytes(32).toString('hex');
+const controlUrl=new URL(qaAppUrl);
+controlUrl.username=controlRole;controlUrl.password=controlPassword;
+const sessionUrl=new URL(qaAppUrl);
+sessionUrl.username=sessionRole;sessionUrl.password=sessionPassword;
 const env={...process.env,NODE_ENV:'test',DATABASE_OWNER_URL:qaOwnerUrl.toString(),
+  AUTH_CONTROL_DATABASE_URL:controlUrl.toString(),
+  AUTH_SESSION_DATABASE_URL:sessionUrl.toString(),
   DATABASE_URL:qaAppUrl.toString(),ENABLE_LOCAL_SIGNUP:'false',
   OZZYL_INTEGRATION_QA:'1',API_HOST:'127.0.0.1',
   APP_ORIGIN:'http://127.0.0.1:5175'};
 let admin,qaOwner,api,proxy,certDir,mediaDir,proxyPort,reverseAdded=false,dbCreated=false;
+let controlCreated=false,sessionCreated=false;
 function run(program,args,opts={}){
   const r=spawnSync(program,args,{cwd:opts.cwd??cwd,
     env:{...process.env,ANDROID_HOME:sdk,JAVA_HOME:process.env.JAVA_HOME??'/usr/lib/jvm/java-21-openjdk-amd64'},
@@ -98,7 +111,20 @@ try {
     cwd,encoding:'utf8',env,timeout:45000,maxBuffer:4*1024*1024});
   if(migrated.status!==0)throw Error('Disposable PostgreSQL migration failed: '+String(migrated.stderr||'').slice(-1200));
   assert.match(migrated.stdout,/MIGRATION_PASS/);
-  console.log('PASS isolated PG18 migration');
+  // Provision only the two required restricted logins, in disposable local PG18.
+  // Neither role may SET the protected NOLOGIN role or create additional roles.
+  for(const [role,password,group] of [
+    [controlRole,controlPassword,'ozzyl_auth_control_writer'],
+    [sessionRole,sessionPassword,'ozzyl_auth_session_writer']
+  ]){
+    assert.match(role,/^ozzyl_android_auth(?:control|session)_[a-f0-9]{12}$/);
+    assert.match(password,/^[a-f0-9]{64}$/);
+    await admin.query('CREATE ROLE "'+role+'" LOGIN INHERIT NOSUPERUSER NOBYPASSRLS '+
+      "NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD '"+password+"'");
+    if(role===controlRole)controlCreated=true;else sessionCreated=true;
+    await admin.query('GRANT '+group+' TO "'+role+'" WITH INHERIT TRUE, SET FALSE, ADMIN FALSE');
+  }
+  console.log('PASS isolated PG18 migration and two restricted auth writer logins');
 
   qaOwner=new pg.Client({connectionString:qaOwnerUrl.toString()});
   await qaOwner.connect();
@@ -206,6 +232,13 @@ try {
     if(dbCreated){
       try{await admin.query('DROP DATABASE "'+dbName+'" WITH (FORCE)');console.log('PASS disposed QA database');}
       catch(e){console.error('QA database cleanup FAILED');process.exitCode=1;}
+    }
+    // Cluster-global SQL roles are not dropped by DROP DATABASE.
+    // Always remove only the two randomly named test roles created above.
+    for(const [created,role] of [[sessionCreated,sessionRole],[controlCreated,controlRole]]){
+      if(!created)continue;
+      try{await admin.query('DROP ROLE "'+role+'"');}
+      catch{console.error('QA auth writer role cleanup FAILED');process.exitCode=1;}
     }
     await admin.end().catch(()=>{});
   }

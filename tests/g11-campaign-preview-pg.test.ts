@@ -54,9 +54,10 @@ test('G11 M2 real PG18: owner-only RI03 projection, two shops, FORCE RLS, incomp
     owner=new pg.Client({connectionString:ownerUrl.toString()});
     await owner.connect();
     const {MIGRATION_FILES}=await import('../src/migration-manifest.js');
-    assert.equal(MIGRATION_FILES.length,66);
+    assert.equal(MIGRATION_FILES.length,67);
     assert.equal(MIGRATION_FILES[64],'069_g08_product_variants.sql');
     assert.equal(MIGRATION_FILES[65],'080_product_manufacturer_barcode_aliases.sql');
+    assert.equal(MIGRATION_FILES[66],'081_retail_smart_pack_groups.sql');
     assert.equal(MIGRATION_FILES[59],'064_membership_row_lock_anchor.sql');
     assert.equal(MIGRATION_FILES[60],'065_g11_coupon_financial_ledger.sql');
     for(const file of MIGRATION_FILES)

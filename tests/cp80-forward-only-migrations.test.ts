@@ -41,10 +41,10 @@ const sql=(name:string)=>readFileSync(new URL('../sql/'+name,import.meta.url),'u
 // new forward-only migrations to extend the manifest after those 60 files.
 const canonical064=MIGRATION_FILES.filter(f=>Number(f.slice(0,3))<=64);
 
-test('CP80 pinned POSNEXT 039 history is the immutable prefix of combined 66',()=>{
+test('CP80 pinned POSNEXT 039 history is the immutable prefix of combined 67',()=>{
  const index=MIGRATION_FILES.indexOf(posnextEnd);
  assert.equal(index,34);
- assert.equal(MIGRATION_FILES.length,66);
+ assert.equal(MIGRATION_FILES.length,67);
  assert.deepEqual(MIGRATION_FILES.slice(35,49),names);
   assert.deepEqual(MIGRATION_FILES.slice(49,51),[
    '054_marketing_consent_events.sql','055_cogs_evidence_sidecar.sql']);
@@ -64,6 +64,7 @@ test('CP80 pinned POSNEXT 039 history is the immutable prefix of combined 66',()
  assert.equal(MIGRATION_FILES[63],'068_g07_cycle_count.sql');
  assert.equal(MIGRATION_FILES[64],'069_g08_product_variants.sql');
  assert.equal(MIGRATION_FILES[65],'080_product_manufacturer_barcode_aliases.sql');
+ assert.equal(MIGRATION_FILES[66],'081_retail_smart_pack_groups.sql');
  assert.deepEqual(MIGRATION_FILES.map(migrationNumber),
   [...MIGRATION_FILES.map(migrationNumber)].sort((a,b)=>a-b));
  assert.equal(new Set(MIGRATION_FILES.map(migrationNumber)).size,MIGRATION_FILES.length);

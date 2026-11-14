@@ -62,7 +62,9 @@ export const MIGRATION_FILES=[
   '068_g07_cycle_count.sql',
   '069_g08_product_variants.sql',
   // Manufacturer GTIN aliases from main: do not renumber historical migrations.
-  '080_product_manufacturer_barcode_aliases.sql'
+  '080_product_manufacturer_barcode_aliases.sql',
+  // Smart Pack selection groups, additive only; activation OFF until release acceptance.
+  '081_retail_smart_pack_groups.sql'
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.

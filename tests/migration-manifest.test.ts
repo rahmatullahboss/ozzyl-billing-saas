@@ -34,7 +34,9 @@ test('080-only main lineage cannot silently replay A00 provisional 066–069',()
     (error:unknown)=>error instanceof Error &&
       error.message.includes('080_product_manufacturer_barcode_aliases.sql'));
   assert.doesNotThrow(()=>assertMigrationPrefix(
-    new Set(MIGRATION_FILES.filter(f=>f!=='080_product_manufacturer_barcode_aliases.sql'))));
+    new Set(MIGRATION_FILES.filter(f=>Number(f.slice(0,3))<80))));
+  assert.throws(()=>assertMigrationPrefix(new Set(MIGRATION_FILES.filter(f=>f!=='080_product_manufacturer_barcode_aliases.sql'))),
+    /081_retail_smart_pack_groups\.sql/);
 });
 test('unsafe partial history cannot be guessed',()=>{
   assert.throws(()=>legacyBaselineEnd({...blank(),partialBase:true}));

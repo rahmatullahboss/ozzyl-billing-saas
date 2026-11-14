@@ -3,7 +3,6 @@
  */
 import {randomBytes} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
-import {readFileSync} from 'node:fs';
 import {Client} from 'pg';
 import {config} from '../src/config.js';
 
@@ -35,20 +34,22 @@ try{
   await admin.query('CREATE DATABASE "'+database+'"');
   created=true;
   run(['npm','run','db:migrate'],90000);
-  // Candidate is deliberately NOT part of the migration manifest. Apply it
-  // ONLY inside this disposable database, with the migration-owner credential.
-  const ddl=readFileSync('sql/candidates/retail-smart-pack-unnumbered.sql','utf8');
-  const candidateOwner=new Client({connectionString:db(owner,database)});
+  // The canonical runner now installs numbered 081; replay must be a no-op.
+  run(['npm','run','db:migrate'],90000);
+  const schemaOwner=new Client({connectionString:db(owner,database)});
   try{
-    await candidateOwner.connect();
-    await candidateOwner.query(ddl);
-    const policies=await candidateOwner.query(
+    await schemaOwner.connect();
+    const policies=await schemaOwner.query(
       "SELECT tablename,relrowsecurity,relforcerowsecurity FROM pg_tables t JOIN pg_class c ON c.relname=t.tablename "+
       "WHERE t.schemaname='public' AND t.tablename IN ('retail_scan_groups','retail_scan_group_items')"
     );
     if(policies.rowCount!==2||policies.rows.some(p=>!p.relrowsecurity||!p.relforcerowsecurity))
-      throw Error('Smart Pack candidate missing FORCE RLS');
-  }finally{await candidateOwner.end();}
+      throw Error('Registered Smart Pack 081 missing FORCE RLS');
+    const installed=await schemaOwner.query(
+      "SELECT filename FROM schema_migrations WHERE filename='081_retail_smart_pack_groups.sql'"
+    );
+    if(installed.rowCount!==1)throw Error('Smart Pack 081 not recorded in checksum ledger');
+  }finally{await schemaOwner.end();}
   run(['node','--import','tsx','--test','tests/smart-pack-api-pg.test.ts'],90000);
   process.stdout.write('[Smart Pack PG18] PASS; isolated database '+database+'; discarded after run\n');
 }finally{
