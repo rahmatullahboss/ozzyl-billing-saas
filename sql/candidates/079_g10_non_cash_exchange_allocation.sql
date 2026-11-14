@@ -47,7 +47,7 @@ CREATE TABLE public.g10_exchange_allocations (
     CHECK(allocated_minor BETWEEN 1 AND 9007199254740991),
   recorded_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
   FOREIGN KEY(shop_id,original_invoice_id) REFERENCES public.invoices(shop_id,id),
-  FOREIGN KEY(shop_id,original_return_id) REFERENCES public.invoice_order_partial_returns(shop_id,id),
+  FOREIGN KEY(shop_id,original_return_id,original_invoice_id) REFERENCES public.invoice_order_partial_returns(shop_id,id,invoice_id),
   FOREIGN KEY(shop_id,original_refund_id) REFERENCES public.refund_records(shop_id,id),
   FOREIGN KEY(shop_id,replacement_invoice_id) REFERENCES public.invoices(shop_id,id),
   FOREIGN KEY(shop_id,replacement_payment_id) REFERENCES public.invoice_payments(shop_id,id),
@@ -80,7 +80,7 @@ GRANT USAGE ON SCHEMA public TO ozzyl_exchange_writer;
 -- cannot manufacture internal money events through normal retail endpoints.
 -- Dedicated non-superuser executor identity MUST match session_user.
 CREATE FUNCTION public.g10_assert_exchange_writer()
-RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER
 SET search_path=pg_catalog,public AS $f$
 BEGIN
   IF NEW.method='EXCHANGE_CREDIT' AND NOT (
@@ -93,7 +93,7 @@ BEGIN
   END IF;
   RETURN NEW;
 END $f$;
-REVOKE ALL ON FUNCTION public.g10_assert_exchange_writer() FROM PUBLIC,ozzyl_app;
+-- Trigger invocation requires its function callable by the insert role.
 CREATE TRIGGER g10_guard_payment_method BEFORE INSERT ON public.invoice_payments
   FOR EACH ROW EXECUTE FUNCTION public.g10_assert_exchange_writer();
 CREATE TRIGGER g10_guard_refund_method BEFORE INSERT ON public.refund_records
@@ -103,7 +103,7 @@ CREATE TRIGGER g10_guard_refund_method BEFORE INSERT ON public.refund_records
 -- unless BOTH original/return and replacement are linked in the same tx.
 -- This intentionally rejects a half-completed exchange.
 CREATE FUNCTION public.g10_assert_exchange_allocation()
-RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER
 SET search_path=pg_catalog,public AS $f$
 DECLARE
   refund public.refund_records%ROWTYPE;
@@ -144,14 +144,14 @@ BEGIN
   THEN RAISE EXCEPTION 'G10_ALLOCATION_EVIDENCE_MISMATCH' USING ERRCODE='23514'; END IF;
   RETURN NEW;
 END $f$;
-REVOKE ALL ON FUNCTION public.g10_assert_exchange_allocation() FROM PUBLIC,ozzyl_app;
+-- INVOKER performs RLS-safe lookups under transaction app.shop_id.
 CREATE CONSTRAINT TRIGGER g10_allocation_consistency
   AFTER INSERT ON public.g10_exchange_allocations
   DEFERRABLE INITIALLY DEFERRED
   FOR EACH ROW EXECUTE FUNCTION public.g10_assert_exchange_allocation();
 
 CREATE FUNCTION public.g10_credit_pair_at_commit()
-RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER
 SET search_path=pg_catalog,public AS $f$
 BEGIN
   IF NEW.method<>'EXCHANGE_CREDIT' THEN RETURN NEW; END IF;
@@ -174,7 +174,7 @@ BEGIN
   END IF;
   RETURN NEW;
 END $f$;
-REVOKE ALL ON FUNCTION public.g10_credit_pair_at_commit() FROM PUBLIC,ozzyl_app;
+-- Invoker can only see their own RLS tenant; generic app cannot mint credit.
 CREATE CONSTRAINT TRIGGER g10_internal_payment_receipt
   AFTER INSERT ON public.invoice_payments
   DEFERRABLE INITIALLY DEFERRED
