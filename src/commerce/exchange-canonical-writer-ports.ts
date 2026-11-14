@@ -20,7 +20,7 @@ import {quantityToBaseUnits} from '../../shared/quantity-units.js';
 import {readTaxPolicy,readInvoiceTaxSnapshot} from '../retail/tax-service.js';
 import {g11CouponLedgerPresent} from '../g11-coupon-aware-financial-tx.js';
 import {returnPartialTrackedOrder} from '../order-partial-return-repository.js';
-import {createOrder,type OrderStockPort} from '../order-delivery-repository.js';
+import {createOrder,recheckOrderActor,type OrderStockPort} from '../order-delivery-repository.js';
 import {reserveTrackedOrderStock,handoverTrackedOrderStock,
   releaseUnpaidUndeliveredOrderStock} from '../order-stock-engine.js';
 import {calculateLines} from '../money.js';
@@ -305,6 +305,7 @@ export async function readCommittedG10ReceiptTx(
   tx:PoolClient,actor:ShopActor,originalInvoiceId:string,idempotencyKey:string
 ){
   if(actor.role!=='OWNER')throw new G10PortError('G10_OWNER_ONLY',403);
+  await recheckOrderActor(tx,actor,false,true);
   if(!/^[A-Za-z0-9_-]{16,100}$/.test(idempotencyKey))
     throw new G10PortError('G10_INVALID_RECEIPT_KEY',422);
   const idempotency=await tx.query<{response_json:unknown}>(`
