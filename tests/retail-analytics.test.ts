@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {createHash,randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import pg from 'pg';
+import {MIGRATION_FILES} from '../src/migration-manifest.js';
 
 test('R04: isolated PostgreSQL owner analytics, tenant boundaries, historical prices and valuation', {timeout:120_000},async t=>{
   const {config}=await import('../src/config.js');
@@ -35,14 +36,13 @@ test('R04: isolated PostgreSQL owner analytics, tenant boundaries, historical pr
   created=true;
   owner=new pg.Client({connectionString:dbOwnerUrl.toString()});
   await owner.connect();
-  for(const filename of [
-    '001_init.sql','002_platform.sql','003_identity.sql','005_catalog_receipts.sql',
-    '006_stock_barcodes.sql','007_invoice_templates.sql','008_subscription_control.sql',
-    '009_google_identity.sql','010_expense_management.sql','011_retail_catalog.sql',
-    '012_product_media.sql','013_stock_intelligence.sql','014_audit_ip.sql','015_refund_records.sql','016_tax_policy.sql'
-  ])await owner.query(await readFile(new URL('../sql/'+filename,import.meta.url),'utf8'));
-  // The isolated legacy fixture must include the forward measured-unit columns used by analytics.
-  await owner.query(await readFile(new URL('../sql/029_catalog_measured_units.sql',import.meta.url),'utf8'));
+  // Reuse the actual immutable canonical prefix, not the obsolete 001–016
+  // fixture with 029 cherry-picked. New analytics requires the canonical
+  // 027 tracked partial-return events and their FORCE RLS/ACL dependencies.
+  const analyticsBaseline=MIGRATION_FILES.slice(0,25);
+  assert.equal(analyticsBaseline.at(-1),'029_catalog_measured_units.sql');
+  for(const filename of analyticsBaseline)
+    await owner.query(await readFile(new URL('../sql/'+filename,import.meta.url),'utf8'));
 
   const ids={
     ownerA:randomUUID(),ownerB:randomUUID(),cashierA:randomUUID(),cashierA2:randomUUID(),
