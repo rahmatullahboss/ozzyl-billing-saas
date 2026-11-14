@@ -1,4 +1,3 @@
-import {MIGRATION_FILES} from '../src/migration-manifest.js';
 // Read-only production-backup preflight: decrypt one already-verified R2 archive,
 // restore to a random localhost-only disposable PostgreSQL container, run the
 // current candidate migrations twice and compare historical financial records.
@@ -219,14 +218,14 @@ try{
     has_table_privilege('ozzyl_app','cogs_opening_evidence','INSERT') AS opening_ins`);
   const ag=addedGrants.rows[0];
   if(ag.consent_del||ag.consent_upd||ag.cogs_del||ag.cogs_upd||ag.opening_upd||
-    !ag.consent_ins||!ag.opening_ins)
+    ag.consent_ins||!ag.opening_ins)
     throw Error('Unsafe runtime ACL on restored consent/cost evidence');
   // G11 canonical 055 + forward-only 056/057/058 Dealer safety contract:
   // run on REAL restored historical data, never on the running DB.
   // Preserve the entire 040–069 source lineage, not a retired 054 count.
   // Actual archive SHA256 prefix and candidate replay remain independently
   // checked by verifyMigrationLedger() above; this is only the source scope.
-  const dealerSqlFiles=assertDealerRecoveryLineage(MIGRATION_FILES);
+  const dealerSqlFiles=assertDealerRecoveryLineage(candidateFiles);
   const dealerSql=await Promise.all(dealerSqlFiles.map(name=>
     readFile(resolve(candidateRoot,'sql',name),'utf8')));
   const dealerNames=[...new Set(dealerSql.flatMap(sql=>
