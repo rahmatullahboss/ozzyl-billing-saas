@@ -1,7 +1,8 @@
 import {normalizeProductBarcode} from './barcode-capture.js';
 
-/** Accept only the shop's own printed O-prefixed Code128/QR stock labels.
- * Third-party URLs, EANs, contact QR codes and arbitrary values cannot create a bill.
+/** Accept internal Ozzyl Code128/QR labels and checksum-valid manufacturer EAN/UPC/GTIN.
+ * Third-party URLs, contact QR codes and arbitrary text are rejected; the signed-in
+ * shop's server-side product lookup remains authoritative before billing.
  */
 export function approvedCameraCode(values:readonly string[]):string|null {
   for(const value of values){
