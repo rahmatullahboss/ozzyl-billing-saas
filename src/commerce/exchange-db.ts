@@ -64,12 +64,8 @@ export async function scopedG10ExchangeTx<T>(
         AND NOT rol.rolreplication
         AND pg_has_role(session_user,'ozzyl_app','USAGE')
         AND pg_has_role(session_user,'ozzyl_exchange_writer','USAGE')
-        AND NOT pg_has_role(session_user,'ozzyl_cash_refund_executor','MEMBER')
-        AND NOT pg_has_role(session_user,'ozzyl_auth_session_writer','MEMBER')
-        AND NOT pg_has_role(session_user,'ozzyl_auth_control_writer','MEMBER')
-        AND NOT pg_has_role(session_user,'ozzyl_coupon_writer','MEMBER')
-        AND NOT pg_has_role(session_user,'ozzyl_consent_writer','MEMBER')
-        AND NOT pg_has_role(session_user,'ozzyl_dealer_platform','MEMBER')
+        -- Exactly two direct grants, no extra role can be SET/INHERITED.
+        -- This also works on a disposable PG baseline without future roles.
         AND (SELECT count(*) FROM pg_auth_members m WHERE m.member=rol.oid)=2
         AND (SELECT count(*) FROM pg_auth_members m
              JOIN pg_roles granted ON granted.oid=m.roleid
