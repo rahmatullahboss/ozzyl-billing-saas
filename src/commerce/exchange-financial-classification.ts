@@ -43,14 +43,14 @@ export function classifyG10FinancialEvents(
   }
   if(internalApplied!==internalReleased)
     throw new Error('G10_INTERNAL_CREDIT_RECONCILIATION_MISMATCH');
+  if(cashCollected>max||cashRefundRecorded>max||internalApplied>max||
+     internalReleased>max)throw new Error('G10_CLASSIFIER_OVERFLOW');
   const mapped=(m:Map<string,bigint>)=>[...m.entries()].sort(([a],[b])=>a.localeCompare(b))
     .map(([method,total])=>({method,totalMinor:safe(total)}));
   return {
     actualCollectedMinor:safe(cashCollected),
     actualRefundRecordedMinor:safe(cashRefundRecorded),
-    actualRecordedNetMinor:safe(cashCollected-cashRefundRecorded<0n?
-      cashRefundRecorded-cashCollected:cashCollected-cashRefundRecorded),
-    actualRecordedNetSign:cashCollected>cashRefundRecorded?1:cashCollected<cashRefundRecorded?-1:0,
+    actualRecordedNetMinor:(cashCollected-cashRefundRecorded).toString(),
     internalCreditAppliedMinor:safe(internalApplied),
     internalCreditReleasedMinor:safe(internalReleased),
     collectionsByMethod:mapped(paymentMethods),
