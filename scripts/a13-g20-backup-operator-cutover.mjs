@@ -72,11 +72,17 @@ const cron=run('crontab',['-l']);
 const plan=planG20BackupCron(cron,root);
 const envTarget=sameProductionLink('.env.production');
 const logDirectory=sameProductionLink('logs');
+// The scheduled job uses a relative backup destination. Moving only its
+// checkout path must never silently move the encrypted archive directory.
+const archiveDirectory=sameProductionLink('backups/production');
 const envReal=privateFile(envTarget);
 const logReal=privateFile(join(logDirectory,'offsite-backup.log'));
 const logStat=lstatSync(logDirectory);
 assert.ok(logStat.isDirectory()&&(logStat.mode&0o077)===0,
   'G20_RESTRICTED_BACKUP_LOG_DIRECTORY_UNSAFE');
+const archiveStat=lstatSync(archiveDirectory);
+assert.ok(archiveStat.isDirectory()&&(archiveStat.mode&0o077)===0,
+  'G20_BACKUP_ARCHIVE_DIRECTORY_UNSAFE');
 assert.ok(envReal.startsWith('/data/pos/ozzyl-billing-')&&
   logReal.startsWith('/data/pos/ozzyl-billing-'),
   'G20_OPERATOR_PATHS_UNEXPECTED');
@@ -145,7 +151,7 @@ if(!applied){
    sourceSha:checkedSha,schedule:plan.schedule,
    freshArchiveUtc:pair.archiveUtc,mediaObjects:pair.mediaObjects,
    independentR2DbAndMediaRestore:true,preexistingLiveHistory:62,
-   restoredCandidateLedger:66,cronChanged:true,unrelatedCronPreserved:true,
+   restoredCandidateLedger:67,cronChanged:true,unrelatedCronPreserved:true,
    appRestarted:false,productionDatabaseChanged:false,
    productionMediaModified:false,productionGO:false}));
 }
