@@ -1,15 +1,16 @@
-import {code128,drawingSVG} from '@bwip-js/generic';
+import {code128,ean8,ean13,upca,drawingSVG} from '@bwip-js/generic';
+import {INTERNAL_BARCODE,manufacturerBarcode} from '../shared/barcode-standards.js';
 import QRCode from 'qrcode';
 import {UNIT_LABEL} from '../shared/quantity-units.js';
 
-export type LabelKind='CODE128'|'QR';
+export type LabelKind='CODE128'|'QR'|'EAN8'|'EAN13'|'UPCA';
 export type LabelPageFormat='ROLL'|'A4'|'A5';
 export type LabelOptions={
   widthMm:number;heightMm:number;gapMm:number;marginMm:number;columns:number;
   pageFormat:LabelPageFormat;dpi:203|300;kind:LabelKind;
   showTitle:boolean;showPrice:boolean;showSku:boolean;
 };
-export type LabelProduct={id:string;name:string;sku:string;unitPriceMinor:number;barcodeCode:string;trackStock:boolean;stockOnHand:number;unitCode?:import('../shared/quantity-units.js').UnitCode};
+export type LabelProduct={id:string;name:string;sku:string;unitPriceMinor:number;barcodeCode:string;manufacturerBarcodes?:string[];trackStock:boolean;stockOnHand:number;unitCode?:import('../shared/quantity-units.js').UnitCode};
 export type LabelQueueItem={product:LabelProduct;copies:number};
 export const LABEL_PRESETS=[
   {widthMm:38,heightMm:25},{widthMm:40,heightMm:30},{widthMm:50,heightMm:25},
@@ -27,7 +28,7 @@ export function validateLabelOptions(o:LabelOptions){
   if(!Number.isInteger(o.columns)||o.columns<1||o.columns>8)throw Error('কলাম ১–৮ হতে হবে');
   if(!['ROLL','A4','A5'].includes(o.pageFormat))throw Error('কাগজের ধরন সঠিক নয়');
   if(o.dpi!==203&&o.dpi!==300)throw Error('২০৩ বা ৩০০ DPI নির্বাচন করুন');
-  if(!['CODE128','QR'].includes(o.kind))throw Error('কোডের ধরন সঠিক নয়');
+  if(!['CODE128','QR','EAN8','EAN13','UPCA'].includes(o.kind))throw Error('কোডের ধরন সঠিক নয়');
   if(o.pageFormat==='ROLL'&&o.columns!==1)throw Error('থার্মাল রোলের জন্য এক কলাম নির্বাচন করুন');
   const sheetW=o.pageFormat==='A4'?210:o.pageFormat==='A5'?148:0;
   if(sheetW>0&&o.columns*o.widthMm+(o.columns-1)*o.gapMm>sheetW-10)
@@ -40,15 +41,26 @@ function svgDimensions(svg:string){
   if(!r)throw Error('বারকোড তৈরি করা যায়নি');
   return {width:Number(r[1]),height:Number(r[2])};
 }
-const validCode=/^O[0-9]{6,12}$/;
+export function selectedLabelBarcode(item:LabelProduct,kind:LabelKind):string{
+  if(kind==='CODE128'||kind==='QR')return item.barcodeCode;
+  const code=item.manufacturerBarcodes?.find(raw=>manufacturerBarcode(raw)?.format===kind);
+  if(!code)throw Error('এই পণ্যে '+kind+' বারকোড নেই; Code 128 নির্বাচন করুন অথবা পণ্যের আসল কোড সেভ করুন');
+  return code;
+}
 export function labelSymbol(code:string,kind:LabelKind,dpi:203|300,barHeightMm=10){
-  if(!validCode.test(code))throw Error('ইন্টারনাল বারকোড সঠিক নয়');
-  if(kind==='CODE128'){
+  if(kind==='CODE128'||kind==='QR'){
+    if(!INTERNAL_BARCODE.test(code))throw Error('ইন্টারনাল বারকোড সঠিক নয়');
+  }else if(manufacturerBarcode(code)?.format!==kind){
+    throw Error('ম্যানুফ্যাকচারারের '+kind+' বারকোড বা চেক ডিজিট সঠিক নয়');
+  }
+  if(kind!=='QR'){
     // BWIPP/Code 128 determines the checksum. 10 narrow modules of padding on BOTH sides.
     // 203 dpi => 2 printer dots/module; 300 dpi => 3 printer dots/module.
     // Render at EXACT integer-dot scale. Never resample a 2-dot SVG to 1.5 dots.
     const moduleDots=dpi===203?2:3;
-    const raw=code128({bcid:'code128',text:code,scale:moduleDots,height:12,paddingwidth:10,includetext:false},drawingSVG());
+    const encoder=kind==='EAN8'?ean8:kind==='EAN13'?ean13:kind==='UPCA'?upca:code128;
+    const bcid=kind==='EAN8'?'ean8':kind==='EAN13'?'ean13':kind==='UPCA'?'upca':'code128';
+    const raw=encoder({bcid,text:code,scale:moduleDots,height:12,paddingwidth:10,includetext:false},drawingSVG());
     const dims=svgDimensions(raw);
     const moduleMm=(moduleDots/dpi)*25.4;
     const widthMm=(dims.width/moduleDots)*moduleMm;
@@ -70,9 +82,9 @@ export function labelFit(item:LabelProduct,o:LabelOptions){
   const usableW=o.widthMm-2*o.marginMm;
   const usableH=o.heightMm-2*o.marginMm;
   const barMaxHeight=usableH-(o.showTitle?3.2:0)-(o.showPrice?3.0:0)-(o.showSku&&item.sku?2.7:0)-4.0-1.4;
-  const barHeight=o.kind==='CODE128'?Math.min(13,barMaxHeight):undefined;
-  const symbol=labelSymbol(item.barcodeCode,o.kind,o.dpi,Math.max(1,barHeight??10));
-  const requiredH=o.kind==='CODE128'?9: symbol.heightMm;
+  const barHeight=o.kind==='QR'?undefined:Math.min(13,barMaxHeight);
+  const symbol=labelSymbol(selectedLabelBarcode(item,o.kind),o.kind,o.dpi,Math.max(1,barHeight??10));
+  const requiredH=o.kind==='QR'?symbol.heightMm:9;
   const fits=symbol.widthMm<=usableW+0.0001&&barMaxHeight>=requiredH;
   const reason=!fits?(symbol.widthMm>usableW
     ?`স্ক্যান-উপযোগী কোডের প্রস্থ ${symbol.widthMm.toFixed(1)} মিমি; ${usableW.toFixed(1)} মিমি জায়গায় ফিট হচ্ছে না। বড় লেবেল নিন।`
@@ -86,7 +98,7 @@ export function renderLabel(item:LabelProduct,o:LabelOptions){
   const title=o.showTitle?`<div class="product-title">${escapeHtml(item.name)}</div>`:'';
   const price=o.showPrice?`<div class="product-price">Tk ${(item.unitPriceMinor/100).toFixed(2)}${item.unitCode&&item.unitCode!=='PCS'?' / '+escapeHtml(UNIT_LABEL[item.unitCode]):''}</div>`:'';
   const sku=o.showSku&&item.sku?`<div class="product-sku">SKU: ${escapeHtml(item.sku)}</div>`:'';
-  return `<div class="label">${title}<div class="symbol" style="height:${geometry.heightMm.toFixed(3)}mm;width:${geometry.widthMm.toFixed(3)}mm">${geometry.svg}</div><div class="human-code">${escapeHtml(item.barcodeCode)}</div>${sku}${price}</div>`;
+  return `<div class="label">${title}<div class="symbol" style="height:${geometry.heightMm.toFixed(3)}mm;width:${geometry.widthMm.toFixed(3)}mm">${geometry.svg}</div><div class="human-code">${escapeHtml(selectedLabelBarcode(item,o.kind))}</div>${sku}${price}</div>`;
 }
 export function printJobHtml(items:LabelQueueItem[],o:LabelOptions){
   validateLabelOptions(o);

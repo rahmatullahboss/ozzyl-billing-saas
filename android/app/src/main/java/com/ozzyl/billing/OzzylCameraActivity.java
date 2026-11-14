@@ -186,7 +186,9 @@ public final class OzzylCameraActivity extends ComponentActivity {
         screen.addView(lower,new LinearLayout.LayoutParams(-1,0,10));
 
         BarcodeScannerOptions options=new BarcodeScannerOptions.Builder()
-            .setBarcodeFormats(Barcode.FORMAT_CODE_128,Barcode.FORMAT_CODE_39,Barcode.FORMAT_QR_CODE)
+            // Printed Ozzyl Code 128 / QR plus real-packaged EAN-8, EAN-13 and UPC-A.
+            .setBarcodeFormats(Barcode.FORMAT_CODE_128,Barcode.FORMAT_QR_CODE,
+                Barcode.FORMAT_EAN_8,Barcode.FORMAT_EAN_13,Barcode.FORMAT_UPC_A)
             .build();
         detector=BarcodeScanning.getClient(options);
         startCamera();
@@ -257,11 +259,14 @@ public final class OzzylCameraActivity extends ComponentActivity {
                 new OzzylNativeHttpTransport(http).execute(uri,"GET",null,headers);
             if(response.status!=200)throw new IllegalStateException("Product not found");
             JSONObject product=new JSONObject(response.data).getJSONObject("product");
-            if(!code.equals(product.getString("barcodeCode"))||
+            if(!code.equals(new JSONObject(response.data).getString("matchedCode"))||
+                !product.getString("barcodeCode").matches("^O[0-9]{6,12}$")||
                 !product.getBoolean("active")||
                 !product.getString("id").matches(OzzylMediaPolicy.UUID))
                 throw new IllegalStateException("Invalid product response");
-            item=new OzzylScannerCart.Product(product.getString("id"),code,
+            // Always use permanent internal identity in staged cart; two GTIN aliases
+            // for one item must not generate duplicate cart entries.
+            item=new OzzylScannerCart.Product(product.getString("id"),product.getString("barcodeCode"),
                 product.getString("name"),product.optString("unitCode","PCS"),
                 product.getLong("unitPriceMinor"),product.optBoolean("trackStock",false),
                 product.optLong("availablePieces",0));

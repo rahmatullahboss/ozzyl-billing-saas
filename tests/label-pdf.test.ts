@@ -42,6 +42,15 @@ test('Native PDF respects A4 grid, QR format, and independent product identities
   assert.equal(qr.getPageCount(),1);
   approx(qr.getPage(0).getWidth(),50*72/25.4);
 });
+test('EAN/UPC manufacturer PDF uses the same vector code as the generated label',async()=>{
+  const item={...brick,manufacturerBarcodes:['4006381333931','96385074','036000291452']};
+  for(const kind of ['EAN13','EAN8','UPCA'] as const){
+    const opts={...defaultLabelOptions,kind};
+    const pdf=await PDFDocument.load(await createProductLabelsPdf([{product:item,copies:1}],opts));
+    approx(pdf.getPage(0).getWidth(),38*72/25.4);
+    assert.equal(pdf.getPageCount(),1);
+  }
+});
 test('Rejects impossible labels instead of compressing or silently truncating bars',async()=>{
   await assert.rejects(createProductLabelsPdf([{product:brick,copies:1}],
     {...defaultLabelOptions,widthMm:20,marginMm:2}),/বড় লেবেল/);

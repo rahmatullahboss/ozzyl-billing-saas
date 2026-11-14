@@ -28,7 +28,8 @@ test('PostgreSQL: tracked stock, immutable history, cross-shop scanners, concurr
   }
   const a=await register('stocka'),b=await register('stockb');
   const path='/api/shops/'+a.id+'/products';
-  const productInput={name:'ট্র্যাকড পানি',sku:'WATER',unitPriceMinor:3000,active:true,trackStock:true,initialStockPieces:10};
+  const productInput={name:'ট্র্যাকড পানি',sku:'WATER',unitPriceMinor:3000,active:true,trackStock:true,initialStockPieces:10,
+    manufacturerBarcodes:['036000291452','96385074']};
   const created=await send('POST',path,productInput,a.cookie);
   assert.equal(created.statusCode,201,created.body);
   const pid=created.json().id;
@@ -39,6 +40,26 @@ test('PostgreSQL: tracked stock, immutable history, cross-shop scanners, concurr
   const original=list.json().products.find((p:{id:string})=>p.id===pid);
   assert.equal(original.stockOnHand,10);
   assert.equal(original.trackStock,true);
+  assert.deepEqual(original.manufacturerBarcodes,['036000291452','96385074'].sort());
+  assert.equal((await send('GET',path+'/scan/036000291452',undefined,a.cookie)).json().product.id,pid);
+  assert.equal((await send('GET',path+'/scan/0036000291452',undefined,a.cookie)).json().product.id,pid);
+  assert.equal((await send('GET',path+'/scan/96385074',undefined,a.cookie)).json().product.id,pid);
+  assert.equal((await send('GET',path+'/scan/036000291453',undefined,a.cookie)).statusCode,422);
+  assert.equal((await send('GET',path+'?search=036000291452',undefined,a.cookie)).json().products[0].id,pid);
+  const duplicateGtins=await send('POST',path,{name:'অন্য পণ্য',sku:'OTHER-ALIAS',unitPriceMinor:100,manufacturerBarcodes:['036000291452']},a.cookie);
+  assert.equal(duplicateGtins.statusCode,409,duplicateGtins.body);
+  assert.equal((await send('POST',path,{name:'খারাপ কোড',sku:'BAD-GTIN',unitPriceMinor:100,manufacturerBarcodes:['036000291453']},a.cookie)).statusCode,422);
+  // Alias edits are transactional, revocable and audited; stale labels must stop resolving.
+  const aliasMutable=await send('POST',path,{name:'পরিবর্তনযোগ্য বারকোড',sku:'ALIAS-MUTABLE',unitPriceMinor:100,active:true,manufacturerBarcodes:['4006381333931']},a.cookie);
+  assert.equal(aliasMutable.statusCode,201,aliasMutable.body);
+  const aliasPid=aliasMutable.json().id;
+  assert.equal((await send('GET',path+'/scan/4006381333931',undefined,a.cookie)).json().product.id,aliasPid);
+  const removedAlias=await send('PATCH',path+'/'+aliasPid,{name:'পরিবর্তনযোগ্য বারকোড',sku:'ALIAS-MUTABLE',unitPriceMinor:100,active:true,manufacturerBarcodes:[]},a.cookie);
+  assert.equal(removedAlias.statusCode,200,removedAlias.body);
+  assert.equal((await send('GET',path+'/scan/4006381333931',undefined,a.cookie)).statusCode,404);
+  const aliasAudits=await scopedTx(a.id,tx=>tx.query(
+    "SELECT action FROM audit_events WHERE shop_id=$1 AND target_id=$2 AND action='PRODUCT_MANUFACTURER_BARCODES_CHANGED'",[a.id,aliasPid]));
+  assert.equal(aliasAudits.rowCount,2);
   const untracked=list.json().products.find((p:{id:string})=>p.id===u.json().id);
   assert.equal(untracked.stockOnHand,0);
   assert.equal(untracked.trackStock,false);
@@ -49,7 +70,13 @@ test('PostgreSQL: tracked stock, immutable history, cross-shop scanners, concurr
   assert.equal((await send('GET',path+'/scan/'+original.barcodeCode,undefined,b.cookie)).statusCode,403);
   const foreign=await send('POST','/api/shops/'+b.id+'/products',{...productInput,name:'ভিন্ন দোকান'},b.cookie);
   assert.equal(foreign.statusCode,201,foreign.body);
+  assert.equal((await send('GET','/api/shops/'+b.id+'/products/scan/036000291452',undefined,b.cookie)).json().product.id,foreign.json().id);
   assert.equal((await send('GET',path+'/scan/'+foreign.json().barcodeCode,undefined,a.cookie)).statusCode,404);
+  assert.equal((await send('GET',path+'/scan/036000291452',undefined,b.cookie)).statusCode,403);
+  const noAliasesWithoutScope=await pool.query('SELECT product_id FROM product_barcode_aliases WHERE shop_id=$1',[a.id]);
+  assert.equal(noAliasesWithoutScope.rowCount,0);
+  const noAliasesOtherShop=await scopedTx(b.id,tx=>tx.query('SELECT product_id FROM product_barcode_aliases WHERE shop_id=$1',[a.id]));
+  assert.equal(noAliasesOtherShop.rowCount,0);
   const withoutScope=await pool.query('SELECT id FROM stock_movements WHERE shop_id=$1',[a.id]);
   assert.equal(withoutScope.rowCount,0);
   const otherScope=await scopedTx(b.id,async tx=>tx.query('SELECT id FROM stock_movements WHERE shop_id=$1',[a.id]));
@@ -62,6 +89,7 @@ test('PostgreSQL: tracked stock, immutable history, cross-shop scanners, concurr
   const joined=await send('POST','/api/auth/invitation/accept',{token:inviteToken,password:pass});
   assert.equal(joined.statusCode,200,joined.body);
   const cashier=String(joined.headers['set-cookie']).split(';')[0];
+  assert.equal((await send('PATCH',path+'/'+pid,{...productInput,initialStockPieces:undefined,manufacturerBarcodes:['96385074']},cashier)).statusCode,403);
   const adjust='/api/shops/'+a.id+'/products/'+pid+'/stock';
   assert.equal((await send('POST',adjust,{kind:'IN',quantity:3,reason:'প্রাপ্ত পণ্য'},cashier,randomUUID())).statusCode,403);
   assert.equal((await send('PATCH',path+'/'+pid,{...productInput,initialStockPieces:100},a.cookie)).statusCode,422);
@@ -171,7 +199,7 @@ test('PostgreSQL: tracked stock, immutable history, cross-shop scanners, concurr
   const oversell=await send('POST','/api/shops/'+a.id+'/bills',bill([{description:'ট্র্যাকড পানি (নতুন)',quantity:'20',unitPriceMinor:9000,productId:pid}]),cashier,randomUUID());
   assert.equal(oversell.statusCode,409,oversell.body);
   assert.match(oversell.json().message,/১৩|13/);
-  const competing=await send('POST',path,{...productInput,name:'সীমিত স্টক',sku:'WATER-LIMITED',initialStockPieces:10},a.cookie);
+  const competing=await send('POST',path,{...productInput,manufacturerBarcodes:[],name:'সীমিত স্টক',sku:'WATER-LIMITED',initialStockPieces:10},a.cookie);
   assert.equal(competing.statusCode,201,competing.body);
   const cpath='/api/shops/'+a.id+'/bills';
   const in1=bill([{description:'সীমিত স্টক',quantity:'7',unitPriceMinor:3000,productId:competing.json().id}]);
