@@ -5,7 +5,7 @@
  * No GitHub CI and absolutely no production credentials.
  */
 import assert from 'node:assert/strict';
-import {randomBytes,randomUUID} from 'node:crypto';
+import {randomBytes,randomUUID,createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import pg from 'pg';
@@ -24,7 +24,7 @@ assert.equal(must('git',['rev-parse','HEAD']),process.argv[3]);
 const token=randomBytes(5).toString('hex'),container='ozzyl-a06-g10-079-'+token;
 const password=randomBytes(20).toString('hex'),appPass=randomBytes(20).toString('hex');
 const execPass=randomBytes(20).toString('hex'),user='a06_exchange_'+token;
-let docker=false,owner=null,appPool=null,exchangePoolCloser=null;
+let docker=false,owner=null,appPool=null,exchangePoolCloser=null,reportApp=null,browser=null;
 const check=(label,details={})=>{console.log(JSON.stringify({kind:'AGENT06_G10_079_PG18',
   result:'PASS',check:label,...details}));};
 const sqlRead=path=>readFileSync(new URL(path,import.meta.url),'utf8');
@@ -192,6 +192,242 @@ try{
   assert.equal(deniedClassification.rows[0].n,0);
   check('real PG18 invoker-RLS read model separates physical collection from paired internal credit');
 
+  // All seven reporting consumers on one real-PG immutable-event snapshot.
+  // Do not substitute source-keyword auditing for actual financial totals.
+  const {orderReport}=await import('../src/order-delivery-repository.js');
+  const {financialEventsForExport}=await import('../src/report-event-export.js');
+  const {getRetailAnalytics}=await import('../src/retail/analytics-service.js');
+  const {loadVerifiedMarginPage}=await import('../src/retail/ri06-verified-margin-service.js');
+  const verifiedDay=(await db.scopedTx(shop,tx=>tx.query(
+    "SELECT to_char((now() AT TIME ZONE 'Asia/Dhaka')::date,'YYYY-MM-DD') AS day"))).rows[0].day;
+  const truth=await db.scopedTx(shop,async tx=>{
+    const payments=await tx.query(`
+      SELECT method,COALESCE(sum(amount_minor),0)::text AS amount
+      FROM invoice_payments WHERE shop_id=$1 GROUP BY method`,[shop]);
+    const refunds=await tx.query(`
+      SELECT method,COALESCE(sum(amount_minor),0)::text AS amount
+      FROM refund_records WHERE shop_id=$1 GROUP BY method`,[shop]);
+    const partials=await tx.query(`
+      SELECT sum(credit_minor)::text AS credit
+      FROM invoice_order_partial_returns WHERE shop_id=$1`,[shop]);
+    const originalDue=await tx.query(`
+      SELECT i.total_minor-i.paid_minor
+        -COALESCE((SELECT sum(credit_minor) FROM invoice_order_partial_returns
+          WHERE shop_id=i.shop_id AND invoice_id=i.id),0)
+        +COALESCE((SELECT sum(amount_minor) FROM refund_records
+          WHERE shop_id=i.shop_id AND invoice_id=i.id),0) AS due
+      FROM invoices i WHERE i.shop_id=$1 AND i.id=$2`,[shop,original]);
+    return {payments:payments.rows,refunds:refunds.rows,
+      returnCredit:partials.rows[0].credit,originalDue:originalDue.rows[0].due};
+  });
+  assert.equal(String(truth.originalDue),'0');
+  assert.equal(truth.returnCredit,'5000');
+  assert.deepEqual(Object.fromEntries(truth.payments.map(x=>[x.method,x.amount])),
+    {MANUAL_MOBILE:'11000',EXCHANGE_CREDIT:'5000'});
+  assert.deepEqual(Object.fromEntries(truth.refunds.map(x=>[x.method,x.amount])),
+    {EXCHANGE_CREDIT:'5000'});
+  const drawerEvents=await db.scopedTx(shop,tx=>tx.query(
+    'SELECT count(*)::int AS n FROM cash_drawer_events WHERE shop_id=$1',[shop]));
+  assert.equal(drawerEvents.rows[0].n,0,'Internal exchange must not create physical CASH drawer events');
+
+  const reconciliation=[];
+  const row=(surface,field,expected,actual)=>{
+    const a=String(actual),e=String(expected);
+    assert.equal(a,e,surface+' '+field+' expected '+e+' actual '+a);
+    reconciliation.push({surface,field,expected:e,actual:a,result:'PASS'});
+  };
+  const orders=await db.scopedTx(shop,tx=>orderReport(tx,shop,verifiedDay,verifiedDay),
+    {isolation:'REPEATABLE READ',readOnly:true});
+  for(const [field,expected] of Object.entries({
+    grossIssuedMinor:16000,receivedMinor:11000,creditAdjustedMinor:5000,
+    refundRecordedMinor:0,recordedNetFlowMinor:11000,
+    internalCreditAppliedMinor:5000,internalCreditReleasedMinor:5000,
+    outstandingMinor:0
+  }))row('src/order-delivery-repository.ts',field,expected,orders[field]);
+  const events=await db.scopedTx(shop,tx=>
+    financialEventsForExport(tx,shop,verifiedDay,verifiedDay,false),
+    {isolation:'REPEATABLE READ',readOnly:true});
+  const sum=(field)=>events.reduce((total,e)=>total+BigInt(e[field]),0n);
+  row('src/report-event-export.ts','collected',11000,sum('collection_minor'));
+  row('src/report-event-export.ts','refunded',0,sum('refund_minor'));
+  row('src/report-event-export.ts','return_credit_adjustment',5000,sum('credit_minor'));
+  row('src/report-event-export.ts','signed_internal_net',0,sum('internal_allocation_minor'));
+  row('src/report-event-export.ts','applied_kind',1,
+    events.filter(e=>e.kind==='EXCHANGE_CREDIT_APPLIED').length);
+  row('src/report-event-export.ts','released_kind',1,
+    events.filter(e=>e.kind==='EXCHANGE_CREDIT_RELEASED').length);
+  const analytics=await getRetailAnalytics(shop,ownerId,{from:verifiedDay,to:verifiedDay});
+  const perProduct=Object.fromEntries(analytics.topProducts.map(p=>[p.productId,p]));
+  row('src/retail/analytics-service.ts','original_remaining_quantity','1.000',
+    perProduct[oldProduct]?.quantitySold);
+  row('src/retail/analytics-service.ts','original_net_revenue',5000,
+    perProduct[oldProduct]?.salesMinor);
+  row('src/retail/analytics-service.ts','replacement_quantity','1.000',
+    perProduct[newProduct]?.quantitySold);
+  row('src/retail/analytics-service.ts','replacement_revenue',6000,
+    perProduct[newProduct]?.salesMinor);
+  row('src/retail/analytics-service.ts','total_net_revenue',11000,
+    analytics.dailySales.reduce((a,x)=>a+BigInt(x.salesMinor),0n));
+  const margin=await db.scopedTx(shop,tx=>
+    loadVerifiedMarginPage(tx,shop,30,1,25),{isolation:'REPEATABLE READ',readOnly:true});
+  const originalMargin=margin.invoices.find(x=>x.invoiceId===original);
+  assert.ok(originalMargin);
+  row('src/retail/ri06-verified-margin-service.ts','internal_refund_offset',5000,
+    originalMargin.internalCreditReleasedMinor);
+  row('src/retail/ri06-verified-margin-service.ts','actual_refund',0,
+    originalMargin.actualRefundRecordedMinor);
+  assert.equal(originalMargin.noncashExcludedFromMargin,true);
+  if(originalMargin.coverage!=='KNOWN'){
+    assert.equal(originalMargin.grossMarginMinor,null);
+    row('src/retail/ri06-verified-margin-service.ts','unknown_cost_not_fictitious_zero',
+      'UNKNOWN',originalMargin.grossMarginMinor===null?'UNKNOWN':'OVERSTATED');
+  }
+  check('real PostgreSQL report services reconcile original immutable events and zero noncash double-counting',
+    {matrixRows:reconciliation.length});
+
+  // Real Fastify buildApp uses real actorFromRequest()/shopActor(): no
+  // injected identity from an untrusted header, and RLS remains enabled.
+  const {buildApp}=await import('../src/app.js');
+  const ownerBearer=randomBytes(32).toString('base64url');
+  const cashierId=randomUUID(),cashierBearer=randomBytes(32).toString('base64url');
+  await owner.query(`INSERT INTO users(id,email,display_name,password_hash,email_verified_at)
+    VALUES($1,$2,'A06 private cashier','synthetic',now())`,
+    [cashierId,token+'-reportcashier@example.invalid']);
+  await owner.query(`INSERT INTO memberships(shop_id,user_id,role,active)
+    VALUES($1,$2,'CASHIER',true)`,[shop,cashierId]);
+  for(const [id,bearer] of [[ownerId,ownerBearer],[cashierId,cashierBearer]])
+    await owner.query(`INSERT INTO sessions(token_hash,user_id,expires_at)
+      VALUES($1,$2,now()+interval '1 day')`,
+      [createHash('sha256').update(bearer).digest('hex'),id]);
+  const customerId=(await db.scopedTx(shop,tx=>tx.query(
+    "SELECT id FROM customers WHERE shop_id=$1 AND phone='+8801712345678'",[shop])))
+    .rows[0].id;
+  reportApp=await buildApp();
+  const route='/api/shops/'+shop;
+  const inject=(path,bearer,method='GET')=>reportApp.inject({method,
+    url:path,headers:bearer?{cookie:'ozzyl_session='+bearer}:{}});
+  const reportResp=await inject(route+'/reports?from='+verifiedDay+'&to='+verifiedDay,ownerBearer);
+  assert.equal(reportResp.statusCode,200,reportResp.body);
+  const ownerReport=reportResp.json();
+  for(const [field,expected] of Object.entries({
+    grossIssuedMinor:16000,collectedMinor:11000,refundRecordedMinor:0,
+    internalCreditAppliedMinor:5000,internalCreditReleasedMinor:5000,
+    outstandingMinor:0,creditAdjustedMinor:5000
+  }))row('src/app.ts',field,expected,ownerReport[field]);
+  row('src/report-cashflow.ts','actual_net_minor',11000,ownerReport.recordedFlow.netMinor);
+  row('src/report-cashflow.ts','internal_applied',5000,
+    ownerReport.recordedFlow.internalCreditAppliedMinor);
+  row('src/report-cashflow.ts','internal_released',5000,
+    ownerReport.recordedFlow.internalCreditReleasedMinor);
+  row('src/report-cashflow.ts','physical_method_only','MANUAL_MOBILE',
+    ownerReport.byPayment[0]?.method);
+
+  const oldReceipt=await inject(route+'/bills/'+original,ownerBearer);
+  const newReceipt=await inject(route+'/bills/'+a.replacementInvoiceId,ownerBearer);
+  assert.equal(oldReceipt.statusCode,200,oldReceipt.body);
+  assert.equal(newReceipt.statusCode,200,newReceipt.body);
+  const oldBill=oldReceipt.json(),newBill=newReceipt.json();
+  for(const [field,expected] of Object.entries({
+    actualCollectedMinor:10000,refundRecordedMinor:0,
+    internalCreditReleasedMinor:5000,internalCreditAppliedMinor:0,
+    balanceRefundAllocatedMinor:5000,netReceivedMinor:5000,dueMinor:0
+  }))row('src/app.ts receipt original',field,expected,oldBill[field]);
+  for(const [field,expected] of Object.entries({
+    actualCollectedMinor:1000,refundRecordedMinor:0,
+    internalCreditReleasedMinor:0,internalCreditAppliedMinor:5000,
+    balanceRefundAllocatedMinor:0,netReceivedMinor:6000,dueMinor:0
+  }))row('src/app.ts receipt replacement',field,expected,newBill[field]);
+  row('src/app.ts receipt original','no_fake_refund',0,oldBill.refunds.length);
+  row('src/app.ts receipt replacement','only_actual_payment',1000,
+    newBill.payments.reduce((x,p)=>x+BigInt(p.amountMinor),0n));
+
+  const customerResp=await inject(route+'/customers/'+customerId,ownerBearer);
+  assert.equal(customerResp.statusCode,200,customerResp.body);
+  const statement=customerResp.json();
+  for(const [field,expected] of Object.entries({
+    collectedEventMinor:11000,refundedRecordedMinor:0,
+    internalCreditAppliedMinor:5000,internalCreditReleasedMinor:5000,
+    creditAdjustmentMinor:5000,recordedNetFlowMinor:11000,
+    dueMinor:0,adjustedActiveSalesMinor:11000
+  }))row('src/customer-routes.ts',field,expected,statement.summary[field]);
+  row('src/customer-routes.ts','applied_history',1,
+    statement.events.filter(e=>e.kind==='EXCHANGE_CREDIT_APPLIED'&&e.nonCash).length);
+  row('src/customer-routes.ts','released_history',1,
+    statement.events.filter(e=>e.kind==='EXCHANGE_CREDIT_RELEASED'&&e.nonCash).length);
+  const exported=await inject(route+'/reports/events.csv?from='+verifiedDay+
+    '&to='+verifiedDay,ownerBearer);
+  assert.equal(exported.statusCode,200,exported.body.slice(0,500));
+  assert.ok(exported.body.includes('EXCHANGE_CREDIT_APPLIED'));
+  assert.ok(exported.body.includes('EXCHANGE_CREDIT_RELEASED'));
+  const csv=await inject(route+'/reports/export.csv?from='+verifiedDay+
+    '&to='+verifiedDay,ownerBearer);
+  assert.equal(csv.statusCode,200,csv.body.slice(0,500));
+  assert.ok(csv.body.includes('Signed Internal Exchange Allocation'));
+  check('authenticated actual Fastify owner reports, customer, cashflow and both CSV exports',
+    {matrixRows:reconciliation.length});
+  // Negative: real cashier login cannot read owner finance, customer history,
+  // export or analytics; tenant B is inaccessible; expired owner cookie no access.
+  for(const suffix of ['/reports?from='+verifiedDay+'&to='+verifiedDay,
+    '/reports/events.csv?from='+verifiedDay+'&to='+verifiedDay,
+    '/reports/export.csv?from='+verifiedDay+'&to='+verifiedDay,
+    '/customers/'+customerId,
+    '/retail/analytics/insights?from='+verifiedDay+'&to='+verifiedDay]){
+    const unauthorized=await inject(route+suffix,cashierBearer);
+    assert.equal(unauthorized.statusCode,403,
+      'CASHIER_READ_LEAK '+suffix+' '+unauthorized.body.slice(0,180));
+  }
+  const cross=await inject('/api/shops/'+foreignShop+
+    '/reports?from='+verifiedDay+'&to='+verifiedDay,cashierBearer);
+  assert.equal(cross.statusCode,403);
+  const missing=await inject(route+'/reports?from='+verifiedDay+'&to='+verifiedDay,null);
+  assert.equal(missing.statusCode,401);
+  const hashedOwner=createHash('sha256').update(ownerBearer).digest('hex');
+  await owner.query("UPDATE sessions SET expires_at=now()-interval '1 second' WHERE token_hash=$1",
+    [hashedOwner]);
+  const expired=await inject(route+'/reports?from='+verifiedDay+'&to='+verifiedDay,ownerBearer);
+  assert.equal(expired.statusCode,401);
+  await owner.query("UPDATE sessions SET expires_at=now()+interval '1 day' WHERE token_hash=$1",
+    [hashedOwner]);
+  check('actual authenticated HTTP negative: cashier, wrong-shop, missing and stale session denied');
+
+  // Real Chromium mobile browser, REAL local Fastify+Postgres, not a mocked
+  // REST route. No real shop/account or production server is involved.
+  const {chromium}=await import('@playwright/test');
+  browser=await chromium.launch({channel:'chrome',headless:true});
+  const listener=await reportApp.listen({port:0,host:'127.0.0.1'});
+  const url=new URL(listener);
+  const ownerContext=await browser.newContext({viewport:{width:390,height:844}});
+  await ownerContext.addCookies([{name:'ozzyl_session',value:ownerBearer,
+    domain:'127.0.0.1',path:'/',httpOnly:true,sameSite:'Lax'}]);
+  const cashContext=await browser.newContext({viewport:{width:390,height:844}});
+  await cashContext.addCookies([{name:'ozzyl_session',value:cashierBearer,
+    domain:'127.0.0.1',path:'/',httpOnly:true,sameSite:'Lax'}]);
+  const ownerPage=await ownerContext.newPage(),cashPage=await cashContext.newPage();
+  await ownerPage.goto(listener+'/api/health');
+  await cashPage.goto(listener+'/api/health');
+  const browserFetch=async(page,path)=>page.evaluate(async path=>{
+    const r=await fetch(path,{credentials:'same-origin'});
+    return {status:r.status,body:await r.text()};
+  },path);
+  const browserOwner=await browserFetch(ownerPage,route+'/reports?from='+
+    verifiedDay+'&to='+verifiedDay);
+  assert.equal(browserOwner.status,200);
+  row('src/app.ts','mobile_browser_actual_collection',11000,
+    JSON.parse(browserOwner.body).collectedMinor);
+  const browserCash=await browserFetch(cashPage,route+'/reports?from='+
+    verifiedDay+'&to='+verifiedDay);
+  assert.equal(browserCash.status,403);
+  const browserCross=await browserFetch(cashPage,'/api/shops/'+foreignShop+
+    '/reports?from='+verifiedDay+'&to='+verifiedDay);
+  assert.equal(browserCross.status,403);
+  check('real 390x844 Chromium HTTP owner/cashier/tenant roles over local PG18',
+    {mockedApi:false,realCookieAuth:true,source:'local_disposable_pg18'});
+  console.log(JSON.stringify({kind:'AGENT06_G10_REPORT_RECONCILIATION',result:'PASS',
+    sourceSha:process.argv[3],day:verifiedDay,matrix:reconciliation,
+    expectedFrom:'canonical invoice_payments/refund_records/partial_returns',
+    unregistered079:true,productionDataMutated:false}));
+
+
   const readback=await db.scopedTx(shop,tx=>
     readCommittedG10ReceiptTx(tx,actor,original,key));
   assert.equal(readback.committed,true);
@@ -228,6 +464,88 @@ try{
   assert.equal(priceAware.remainingCollectionMinor,'0');
   check('exact integer-poisha discounted partial quantity credit, 1-poisha remainder preserved');
 
+  // Historic net sales excludes the fully returned original invoice, and
+  // records the discounted surviving piece at EXACT 5000 rather than 5001.
+  const soldAfterDiscount=await getRetailAnalytics(shop,ownerId,{
+    from:verifiedDay,to:verifiedDay
+  });
+  const breakdown=Object.fromEntries(soldAfterDiscount.topProducts.map(p=>[p.productId,p]));
+  assert.equal(breakdown[oldProduct]?.quantitySold,'2.000');
+  assert.equal(breakdown[oldProduct]?.salesMinor,'10000');
+  assert.equal(breakdown[newProduct]?.quantitySold,'4.000');
+  assert.equal(breakdown[newProduct]?.salesMinor,'24000');
+  check('discounted + fully returned exchange products: exact net-of-credit revenue and zero double counting');
+
+  // Fractional warehouse/measured inventory (kg base units): 1.5 KG sale,
+  // 0.5 KG physical return, 0.5 KG replacement with exact 2500 extra cash.
+  const kgOriginal=randomUUID(),kgReplacement=randomUUID();
+  for(const [id,name,unitPrice,stockBase] of [
+    [kgOriginal,'QA WEIGHT ORIGINAL',10000,3000],
+    [kgReplacement,'QA WEIGHT REPLACEMENT',15000,5000]
+  ]){
+    await owner.query(`INSERT INTO catalog_products(
+      shop_id,id,name,unit_price_minor,active,track_stock,stock_on_hand,unit_code)
+      VALUES($1,$2,$3,$4,true,true,$5,'KG')`,
+      [shop,id,name,unitPrice,stockBase]);
+  }
+  const fractionalOriginal=await db.scopedTx(shop,tx=>createOrder(tx,shop,ownerId,{
+    customer:{name:'Synthetic Customer',phone:'+8801712345678'},
+    lines:[{description:'QA WEIGHT ORIGINAL',quantity:'1.5',
+      unitPriceMinor:10000,productId:kgOriginal,requiresDelivery:true}],
+    handoverMethod:'TAKE_NOW',
+    initialPayments:[{amountMinor:15000,method:'MANUAL_BANK',receivedOn:verifiedDay}]
+  },stockPort));
+  const fractionalDraft={
+    intent:{originalInvoiceId:fractionalOriginal.order.invoiceId,
+      originalInvoiceLineId:fractionalOriginal.order.lineItems[0].id,
+      expectedReturnCreditBeforeMinor:'0',returnedQuantity:'0.5',
+      replacementProductId:kgReplacement,replacementQuantity:'0.5',
+      expectedReplacementUnitPriceMinor:15000,confirmed:true,
+      reason:'Physical fractional kilogram exchange inspected'},
+    collectedNowMinor:'2500',collectionMethod:'MANUAL_BANK',
+    recordedManualRefundNowMinor:'0',returnRestockable:true,
+    originalReturnInspected:true
+  };
+  const weightResult=await invoke(fractionalDraft,
+    'agent06G10'+randomUUID().replace(/-/g,''));
+  assert.equal(weightResult.internalCreditAppliedMinor,'5000');
+  assert.equal(weightResult.remainingCollectionMinor,'0');
+  const kgStocks=await db.scopedTx(shop,tx=>tx.query(
+    'SELECT id,stock_on_hand::text AS n FROM catalog_products WHERE shop_id=$1 AND id=ANY($2::uuid[])',
+    [shop,[kgOriginal,kgReplacement]]));
+  assert.equal(kgStocks.rows.find(r=>r.id===kgOriginal).n,'2000');
+  assert.equal(kgStocks.rows.find(r=>r.id===kgReplacement).n,'4500');
+  const measured=await getRetailAnalytics(shop,ownerId,{from:verifiedDay,to:verifiedDay});
+  const kgs=Object.fromEntries(measured.topProducts.map(p=>[p.productId,p]));
+  assert.equal(kgs[kgOriginal]?.quantitySold,'1.000');
+  assert.equal(kgs[kgOriginal]?.salesMinor,'10000');
+  assert.equal(kgs[kgReplacement]?.quantitySold,'0.500');
+  assert.equal(kgs[kgReplacement]?.salesMinor,'7500');
+  check('real KG fractional returned/restocked/sold base units and exact net sale in analytics');
+
+
+
+
+  const cheaperOriginal=await one();
+  const cheaperDraft=payload(cheaperOriginal.order.invoiceId,
+    cheaperOriginal.order.lineItems[0].id);
+  const cheaperRequest={...cheaperDraft,
+    intent:{...cheaperDraft.intent,returnedQuantity:'2'},
+    collectedNowMinor:'0',collectionMethod:undefined};
+  await failCode(invoke(cheaperRequest,'agent06G10'+randomUUID().replace(/-/g,'')),
+    'G10_SMALLER_REPLACEMENT_NEEDS_SPLIT_REFUND');
+  check('cheaper replacement fails closed rather than inventing external partial refund');
+
+  const untrackedSeq=await owner.query(`INSERT INTO invoice_sequences(shop_id,last_number)
+    VALUES($1,1) ON CONFLICT(shop_id) DO UPDATE
+    SET last_number=invoice_sequences.last_number+1 RETURNING last_number`,[shop]);
+  const untracked=await owner.query(`INSERT INTO invoices
+    (shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,tracked_order)
+    VALUES($1,$2,$3,1000,1000,false) RETURNING id`,
+    [shop,untrackedSeq.rows[0].last_number,ownerId]);
+  await failCode(invoke(payload(untracked.rows[0].id,randomUUID()),
+    'agent06G10'+randomUUID().replace(/-/g,'')),'G10_TRACKED_ORIGINAL_REQUIRED');
+  check('ordinary untracked retail invoice cannot use tracked G10 exchange writer');
 
   // Two DIFFERENT idempotency identities race the same original invoice.
   // Invoice FOR UPDATE and unique allocation together must allow one COMMIT.
@@ -308,6 +626,47 @@ try{
   assert.equal(afterStockFail.rows[0].n,0);
   check('insufficient replacement stock rejects before return/financial mutation');
   await owner.query('UPDATE catalog_products SET stock_on_hand=11 WHERE shop_id=$1 AND id=$2',[shop,newProduct]);
+
+  // A QA-only coupon ledger with an immutable redemption linked to a
+  // real tracked original must BLOCK exchange; no fake coupon reversal.
+  // 065 is applied ONLY inside disposable PG18 if not in A00 manifest.
+  const couponTable=await owner.query(
+    "SELECT to_regclass('public.g11_coupon_redemptions') AS present");
+  if(couponTable.rows[0].present===null)
+    await owner.query(sqlRead('../sql/065_g11_coupon_financial_ledger.sql'));
+  const couponInvoice=await one({discountMinor:1,paidMinor:9999});
+  const couponCustomer=(await owner.query(
+    "SELECT customer_id FROM invoices WHERE shop_id=$1 AND id=$2",
+    [shop,couponInvoice.order.invoiceId])).rows[0].customer_id;
+  const couponInserted=await owner.query(`INSERT INTO g11_coupon_offers
+    (shop_id,code,created_by,discount_mode,discount_value,
+      starts_at,ends_at,campaign_use_limit,customer_use_limit)
+    VALUES($1,'A06_COUPON',$2,'FIXED_MINOR',1,
+      now()-interval '1 day',now()+interval '1 day',100,10) RETURNING id`,
+    [shop,ownerId]);
+  const couponOffer=couponInserted.rows[0].id;
+  await owner.query("UPDATE g11_coupon_offers SET active=true WHERE shop_id=$1 AND id=$2",
+    [shop,couponOffer]);
+  await owner.query(`INSERT INTO g11_coupon_redemptions
+    (shop_id,offer_id,customer_id,invoice_id,actor_user_id,idem_key,
+      request_fingerprint,code_snapshot,discount_minor)
+    VALUES($1,$2,$3,$4,$5,$6,$7,'A06_COUPON',1)`,
+    [shop,couponOffer,couponCustomer,couponInvoice.order.invoiceId,
+      ownerId,'agent06G10'+randomUUID().replace(/-/g,''),
+      createHash('sha256').update('synthetic-coupon').digest('hex')]);
+  process.env.G11_COUPON_LEDGER_PRESENT='true';
+  try{
+    await failCode(invoke(payload(couponInvoice.order.invoiceId,
+      couponInvoice.order.lineItems[0].id),
+      'agent06G10'+randomUUID().replace(/-/g,'')),
+    'G10_COUPON_REVERSAL_NOT_CERTIFIED');
+  }finally{process.env.G11_COUPON_LEDGER_PRESENT='false';}
+  const couponReturn=await db.scopedTx(shop,tx=>tx.query(
+    'SELECT count(*)::int AS n FROM invoice_order_partial_returns WHERE shop_id=$1 AND invoice_id=$2',
+    [shop,couponInvoice.order.invoiceId]));
+  assert.equal(couponReturn.rows[0].n,0);
+  check('original coupon redemption fails closed with no return/payment/stock event');
+
   // Current tax-on blocks tracked replacements; this is NOT a tax calculation.
   await owner.query(`UPDATE shop_tax_policies SET enabled=true
     WHERE shop_id=$1`,[shop]);
@@ -343,6 +702,8 @@ try{
     code:error?.code??null,productionDatabaseMutated:false}));
   process.exitCode=1;
 }finally{
+  if(browser)await browser.close().catch(()=>undefined);
+  if(reportApp)await reportApp.close().catch(()=>undefined);
   if(exchangePoolCloser)await exchangePoolCloser().catch(()=>undefined);
   if(appPool)await appPool.end().catch(()=>undefined);
   if(owner)await owner.end().catch(()=>undefined);
