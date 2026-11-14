@@ -54,8 +54,9 @@ export function registerCustomerRoutes(app:FastifyInstance,deps:CustomerDeps){
     return scopedTx(shopId,async tx=>{
       const found=await tx.query('SELECT * FROM customers WHERE shop_id=$1 AND id=$2',[shopId,customerId]);
       if(!found.rowCount)throw new CustomerError(404,'CUSTOMER_NOT_FOUND','গ্রাহক পাওয়া যায়নি');
-      // One source snapshot: issued gross, active receivables, original receipts
-      // and refunded/credited amounts are intentionally distinct accounting views.
+      // One source snapshot: invoice paid/due includes the offsetting internal exchange
+      // entries, but cashflow and customer history classify EXCHANGE_CREDIT as
+      // NONCASH, not a second physical receipt/refund.
       const totals=await tx.query(`
         WITH balances AS (
           SELECT i.status,i.total_minor::numeric AS total_minor,i.paid_minor::numeric AS paid_minor,
@@ -82,10 +83,16 @@ export function registerCustomerRoutes(app:FastifyInstance,deps:CustomerDeps){
         SELECT
           COALESCE((SELECT SUM(p.amount_minor::numeric) FROM invoice_payments p
             JOIN invoices i ON i.shop_id=p.shop_id AND i.id=p.invoice_id
-            WHERE p.shop_id=$1 AND i.customer_id=$2),0)::text AS collected_minor,
+            WHERE p.shop_id=$1 AND i.customer_id=$2 AND p.method<>'EXCHANGE_CREDIT'),0)::text AS collected_minor,
           COALESCE((SELECT SUM(r.amount_minor::numeric) FROM refund_records r
             JOIN invoices i ON i.shop_id=r.shop_id AND i.id=r.invoice_id
-            WHERE r.shop_id=$1 AND i.customer_id=$2),0)::text AS refunded_minor,
+            WHERE r.shop_id=$1 AND i.customer_id=$2 AND r.method<>'EXCHANGE_CREDIT'),0)::text AS refunded_minor,
+          COALESCE((SELECT SUM(p.amount_minor::numeric) FROM invoice_payments p
+            JOIN invoices i ON i.shop_id=p.shop_id AND i.id=p.invoice_id
+            WHERE p.shop_id=$1 AND i.customer_id=$2 AND p.method='EXCHANGE_CREDIT'),0)::text AS internal_applied_minor,
+          COALESCE((SELECT SUM(r.amount_minor::numeric) FROM refund_records r
+            JOIN invoices i ON i.shop_id=r.shop_id AND i.id=r.invoice_id
+            WHERE r.shop_id=$1 AND i.customer_id=$2 AND r.method='EXCHANGE_CREDIT'),0)::text AS internal_released_minor,
           (COALESCE((SELECT SUM(r.credit_minor::numeric) FROM invoice_order_returns r
             JOIN invoices i ON i.shop_id=r.shop_id AND i.id=r.invoice_id
             WHERE r.shop_id=$1 AND i.customer_id=$2),0)
@@ -108,13 +115,14 @@ export function registerCustomerRoutes(app:FastifyInstance,deps:CustomerDeps){
           method,amount_minor,recorded_at,reason
         FROM (
           SELECT COALESCE(p.received_on,(i.created_at AT TIME ZONE 'Asia/Dhaka')::date) AS event_day,
-            'COLLECTION'::text AS kind,p.id::text AS source_id,i.invoice_no,
+            CASE WHEN p.method='EXCHANGE_CREDIT' THEN 'EXCHANGE_CREDIT_APPLIED' ELSE 'COLLECTION' END::text AS kind,p.id::text AS source_id,i.invoice_no,
             p.method::text AS method,p.amount_minor::text AS amount_minor,
             COALESCE(p.received_at,i.created_at) AS recorded_at,NULL::text AS reason
           FROM invoice_payments p JOIN invoices i ON i.shop_id=p.shop_id AND i.id=p.invoice_id
           WHERE p.shop_id=$1 AND i.customer_id=$2
           UNION ALL
-          SELECT (r.recorded_at AT TIME ZONE 'Asia/Dhaka')::date,'REFUND_RECORDED',
+          SELECT (r.recorded_at AT TIME ZONE 'Asia/Dhaka')::date,
+            CASE WHEN r.method='EXCHANGE_CREDIT' THEN 'EXCHANGE_CREDIT_RELEASED' ELSE 'REFUND_RECORDED' END,
             r.id::text,i.invoice_no,r.method::text,r.amount_minor::text,r.recorded_at,r.reason
           FROM refund_records r JOIN invoices i ON i.shop_id=r.shop_id AND i.id=r.invoice_id
           WHERE r.shop_id=$1 AND i.customer_id=$2
@@ -145,6 +153,8 @@ export function registerCustomerRoutes(app:FastifyInstance,deps:CustomerDeps){
           grossIssuedMinor:reportMinor(t.gross_issued_minor),dueMinor:due,
           collectedEventMinor:reportMinor(collected),refundedRecordedMinor:reportMinor(refunded),
           creditAdjustmentMinor:reportMinor(m.credited_minor),
+          internalCreditAppliedMinor:reportMinor(m.internal_applied_minor),
+          internalCreditReleasedMinor:reportMinor(m.internal_released_minor),
           recordedNetFlowMinor:reportMinor(collected-refunded),recordedOnly:true
         },
         invoices:invoices.rows.map(r=>{
@@ -161,7 +171,9 @@ export function registerCustomerRoutes(app:FastifyInstance,deps:CustomerDeps){
           id:e.source_id,invoiceNumber:String(e.invoice_no).padStart(6,'0'),
           kind:e.kind,day:e.event_day,recordedAt:e.recorded_at,
           amountMinor:reportMinor(e.amount_minor),method:e.method??null,reason:e.reason??null,
-          recordedOnly:e.kind==='REFUND_RECORDED',nonCash:e.kind==='CREDIT_ADJUSTMENT'
+          recordedOnly:e.kind==='REFUND_RECORDED',
+          nonCash:e.kind==='CREDIT_ADJUSTMENT'||e.kind==='EXCHANGE_CREDIT_APPLIED'||
+            e.kind==='EXCHANGE_CREDIT_RELEASED'
         })),
         eventsTruncated:events.rows.length>100};
     },{isolation:'REPEATABLE READ',readOnly:true});

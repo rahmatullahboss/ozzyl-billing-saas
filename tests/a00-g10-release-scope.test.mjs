@@ -11,15 +11,17 @@ async function sources(){
    path,await readFile(new URL('../'+path,import.meta.url),'utf8')
  ])));
 }
-test('G10 current integrated writer stays safe OFF while finance report/export coverage remains incomplete',async()=>{
+test('G10 report source coverage is complete but release remains HOLD until real acceptance',async()=>{
  const r=auditG10ReleaseScope(await sources());
  assert.equal(r.status,'G10_G12_RELEASE_HOLD');
  assert.equal(r.sourceOnly,true);
  assert.equal(r.productionGo,false);
  assert.equal(r.actualExchangeCreditPostingEnabled,false);
- assert.ok(r.missingFinancialClassifiers.includes('src/report-cashflow.ts'));
- assert.ok(r.missingFinancialClassifiers.includes('src/report-event-export.ts'));
- assert.ok(r.blockedConditions.includes('NONCASH_REPORT_EXPORT_CLASSIFICATION_INCOMPLETE'));
+ assert.deepEqual(r.missingFinancialClassifiers,[]);
+ assert.equal(r.blockedConditions.includes('NONCASH_REPORT_EXPORT_CLASSIFICATION_INCOMPLETE'),false);
+ assert.equal(r.financialReportSurfacesReviewed,7);
+ assert.equal(r.externalFinanceProviderCertified,false);
+ assert.equal(r.effectiveProductionPermissionsCertified,false);
  assert.equal(r.blockedConditions.includes('G10_POSTING_ROUTE_MOUNTED_BEFORE_FINANCIAL_CERTIFICATION'),false);
  assert.equal(r.blockedConditions.includes('G10_079_MIGRATION_REGISTERED_BEFORE_RELEASE_REVIEW'),false);
  assert.equal(r.blockedConditions.includes('G12_070_MIGRATION_REGISTERED_BEFORE_AUTH_REVIEW'),false);

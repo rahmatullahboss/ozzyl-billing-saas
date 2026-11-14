@@ -74,7 +74,7 @@ import {scopedG11CouponCheckoutTx} from './g11-coupon-checkout-db.js';
 import {quoteG11CouponInCheckoutTx,recordG11CouponRedemptionTx} from './g11-coupon-pg-repository.js';
 import {g11CouponLedgerPresent,g11CouponPostingEnabled,g11CouponAwareInvoiceTx,g11CompensateCouponInvoiceTx} from './g11-coupon-aware-financial-tx.js';
 import {reportMinor} from './report-money.js';
-import {recordedFlowFromSnapshot} from './report-cashflow.js';
+import {recordedFlowFromSnapshot,splitRecordedExchangeMethods} from './report-cashflow.js';
 import {financialEventsForExport} from './report-event-export.js';
 import {HttpError} from './http-error.js';
 export {HttpError} from './http-error.js';
@@ -283,11 +283,20 @@ async function loadBill(member: ShopActor, billId: string) {
       SELECT credit_minor::text,recorded_at,reason FROM invoice_order_partial_returns
         WHERE shop_id=$1 AND invoice_id=$2
       ORDER BY recorded_at`,[member.shopId,billId]);
-    const refunds=refund.rows.map(r=>({
+    // Invoice balances use both exchange-credit legs. Receipt cashflow must
+    // expose ONLY physical/manual methods as collections or refunds.
+    const refunds=refund.rows.filter(r=>r.method!=='EXCHANGE_CREDIT').map(r=>({
       id:r.id,amountMinor:reportMinor(r.amount_minor),method:r.method,reason:r.reason,
       reference:r.reference,recordedAt:r.recorded_at,recordedOnly:true as const
     }));
     const refundMinor=reportMinor(refund.rows.reduce((sum,r)=>sum+BigInt(r.amount_minor),0n));
+    const refundRealMinor=reportMinor(refund.rows.filter(r=>r.method!=='EXCHANGE_CREDIT')
+      .reduce((sum,r)=>sum+BigInt(r.amount_minor),0n));
+    const exchangeReleasedMinor=reportMinor(BigInt(refundMinor)-BigInt(refundRealMinor));
+    const exchangeAppliedMinor=reportMinor(payments.rows.filter(r=>r.method==='EXCHANGE_CREDIT')
+      .reduce((sum,r)=>sum+BigInt(r.amount_minor),0n));
+    const actualCollectedMinor=reportMinor(payments.rows.filter(r=>r.method!=='EXCHANGE_CREDIT')
+      .reduce((sum,r)=>sum+BigInt(r.amount_minor),0n));
     const creditMinor=reportMinor(credit.rows.reduce((sum,r)=>sum+BigInt(r.credit_minor),0n));
     const total=BigInt(reportMinor(invoice.rows[0].total_minor));
     const collected=payments.rows.reduce((sum,r)=>sum+BigInt(r.amount_minor),0n);
@@ -306,7 +315,11 @@ async function loadBill(member: ShopActor, billId: string) {
       defaultPaper:paper,defaultTemplate:profile?.default_template??'classic',
       printerType:defaultPrinterForPaper(paper),templatePreferences:preferences,
       lines: lines.rows.map(x=>({description:x.description,quantity:x.quantity,unitCode:x.unit_code,unitPriceMinor:Number(x.unit_price_minor),lineTotalMinor:Number(x.total_minor)})),
-      payments: payments.rows.map(x=>({method:x.method,amountMinor:Number(x.amount_minor)})),
+      payments: payments.rows.filter(x=>x.method!=='EXCHANGE_CREDIT')
+        .map(x=>({method:x.method,amountMinor:reportMinor(x.amount_minor)})),
+      actualCollectedMinor,internalCreditAppliedMinor:exchangeAppliedMinor,
+      internalCreditReleasedMinor:exchangeReleasedMinor,
+      balanceRefundAllocatedMinor:refundMinor,
       discountMinor:Number(invoice.rows[0].discount_minor),
       coupon,
       discountMode:invoice.rows[0].discount_mode,
@@ -315,7 +328,7 @@ async function loadBill(member: ShopActor, billId: string) {
       // Preserve the historical single-refund shape; never misrepresent the
       // first of several partial refunds as the total.
       refund:refunds.length===1?refunds[0]:null,refunds,
-      refundRecordedMinor:refundMinor,creditAdjustedMinor:creditMinor,
+      refundRecordedMinor:refundRealMinor,creditAdjustedMinor:creditMinor,
       adjustedTotalMinor:reportMinor(adjusted),netReceivedMinor:reportMinor(netReceived),
       dueMinor:reportMinor(due),
       creditEvents:credit.rows.map(r=>({amountMinor:reportMinor(r.credit_minor),
@@ -1552,7 +1565,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
         [shopId,range.begin,range.endExclusive]
       );
       const refundEvents=await tx.query(
-        "SELECT COUNT(*)::int AS count,COALESCE(SUM(amount_minor),0)::bigint AS total FROM refund_records WHERE shop_id=$1 AND recorded_at >= $2 AND recorded_at < $3",
+        "SELECT COUNT(*) FILTER(WHERE method<>'EXCHANGE_CREDIT')::int AS count,COALESCE(SUM(amount_minor) FILTER(WHERE method<>'EXCHANGE_CREDIT'),0)::bigint AS total FROM refund_records WHERE shop_id=$1 AND recorded_at >= $2 AND recorded_at < $3",
         [shopId,range.begin,range.endExclusive]
       );
       const byRefundMethod=await tx.query(
@@ -1580,9 +1593,12 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
         "SELECT to_char((created_at AT TIME ZONE 'Asia/Dhaka')::date,'YYYY-MM-DD') AS day,COUNT(*)::int AS count,COALESCE(SUM(total_minor),0)::bigint AS total FROM invoices WHERE shop_id=$1 AND status='POSTED' AND created_at >= $2 AND created_at < $3 GROUP BY 1 ORDER BY 1 ASC",
         [shopId,range.begin,range.endExclusive]
       );
-      const paymentMethods=byPayment.rows.map(x=>({method:x.method,totalMinor:reportMinor(x.total)}));
-      const refundMethods=byRefundMethod.rows.map(x=>({method:x.method,totalMinor:reportMinor(x.total)}));
-      const collectedMinor=reportMinor(byPayment.rows.reduce((sum,row)=>sum+BigInt(row.total),0n));
+      // Keep original invoice paid/due (including exchange offsets) intact; only
+      // actual money-flow fields exclude the paired noncash EXCHANGE_CREDIT legs.
+      const splitPayments=splitRecordedExchangeMethods(byPayment.rows.map(x=>({method:x.method,totalMinor:reportMinor(x.total)})));
+      const splitRefunds=splitRecordedExchangeMethods(byRefundMethod.rows.map(x=>({method:x.method,totalMinor:reportMinor(x.total)})));
+      const paymentMethods=splitPayments.actual,refundMethods=splitRefunds.actual;
+      const collectedMinor=reportMinor(paymentMethods.reduce((sum,row)=>sum+BigInt(row.totalMinor),0n));
       const refundRecordedMinor=reportMinor(refundEvents.rows[0].total);
       const outstandingMinor=reportMinor(outstanding.rows[0].due);
       if(outstandingMinor<0)bad('REPORT_DUE_INTEGRITY','বকেয়া হিসাব যাচাই করা যায়নি',409);
@@ -1600,7 +1616,10 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
         refundRecordedOnly:true,byRefundMethod:refundMethods,
         // The additive field is derived from the existing query results to
         // avoid a second DB read, extra latency or a different report snapshot.
-        recordedFlow:recordedFlowFromSnapshot(collectedMinor,refundRecordedMinor,paymentMethods,refundMethods),
+        recordedFlow:recordedFlowFromSnapshot(collectedMinor,refundRecordedMinor,paymentMethods,refundMethods,
+          splitPayments.internalMinor,splitRefunds.internalMinor),
+        internalCreditAppliedMinor:splitPayments.internalMinor,
+        internalCreditReleasedMinor:splitRefunds.internalMinor,
         byCashier:byCashier.rows.map(x=>({cashierId:x.cashier_user_id,name:x.display_name,count:x.count,totalMinor:reportMinor(x.total)})),
         byPayment:paymentMethods,
         byDay:byDay.rows.map(x=>({date:x.day,count:x.count,totalMinor:reportMinor(x.total)})),
@@ -1627,10 +1646,12 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     const csv=makeCsv([
       ['Event Date (Asia/Dhaka)','Event Type','Event ID','Invoice Number','Customer / Expense',
        'Method','Collected (poisha)','Refund Recorded (poisha)','Expense Paid (poisha)',
-       'Noncash Credit Adjustment (poisha)','Recorded At (UTC)','External Provider Reversal'],
+       'Noncash Credit Adjustment (poisha)','Recorded At (UTC)','External Provider Reversal',
+        'Signed Internal Exchange Allocation (poisha)'],
       ...events.map(e=>[e.event_day,e.kind,e.source_id,e.invoice_no??'',e.description??'',
         e.method??'',e.collection_minor,e.refund_minor,e.expense_minor,e.credit_minor,
-        new Date(e.recorded_at).toISOString(),e.kind==='REFUND_RECORDED'?'NOT_EXECUTED_BY_APP':'NOT_APPLICABLE'])
+        new Date(e.recorded_at).toISOString(),e.kind==='REFUND_RECORDED'?'NOT_EXECUTED_BY_APP':'NOT_APPLICABLE',
+        e.internal_allocation_minor])
     ]);
     return reply.header('content-type','text/csv; charset=utf-8')
       .header('content-disposition','attachment; filename="ozzyl-financial-events-'+from+'-to-'+to+'.csv"')
@@ -1649,7 +1670,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
         [shopId,member.id]);
       if(!allowed.rowCount)bad('FORBIDDEN','শুধু মালিক রিপোর্ট দেখতে পারবেন',403);
       const invoices=await tx.query(
-        "SELECT i.invoice_no,i.status,i.created_at,i.total_minor,i.paid_minor,u.display_name AS cashier_name,r.amount_minor AS recorded_refund_minor,r.method AS recorded_refund_method,r.recorded_at AS recorded_refund_at FROM invoices i JOIN users u ON u.id=i.cashier_user_id LEFT JOIN LATERAL (SELECT COALESCE(SUM(rr.amount_minor::numeric),0)::text AS amount_minor,(ARRAY_AGG(rr.method ORDER BY rr.recorded_at DESC,rr.id DESC))[1] AS method,MAX(rr.recorded_at) AS recorded_at FROM refund_records rr WHERE rr.shop_id=i.shop_id AND rr.invoice_id=i.id) r ON true WHERE i.shop_id=$1 AND i.created_at >= $2 AND i.created_at < $3 ORDER BY i.created_at DESC,i.invoice_no DESC LIMIT 10001",
+        "SELECT i.invoice_no,i.status,i.created_at,i.total_minor,i.paid_minor,u.display_name AS cashier_name,r.amount_minor AS recorded_refund_minor,r.method AS recorded_refund_method,r.recorded_at AS recorded_refund_at,p.actual_collection_minor,c.return_credit_minor FROM invoices i JOIN users u ON u.id=i.cashier_user_id LEFT JOIN LATERAL (SELECT COALESCE(SUM(rr.amount_minor::numeric),0)::text AS amount_minor,(ARRAY_AGG(rr.method ORDER BY rr.recorded_at DESC,rr.id DESC))[1] AS method,MAX(rr.recorded_at) AS recorded_at FROM refund_records rr WHERE rr.shop_id=i.shop_id AND rr.invoice_id=i.id AND rr.method<>'EXCHANGE_CREDIT') r ON true LEFT JOIN LATERAL (SELECT COALESCE(SUM(ip.amount_minor::numeric),0)::text AS actual_collection_minor FROM invoice_payments ip WHERE ip.shop_id=i.shop_id AND ip.invoice_id=i.id AND ip.method<>'EXCHANGE_CREDIT') p ON true LEFT JOIN LATERAL (SELECT (COALESCE((SELECT SUM(cr.credit_minor::numeric) FROM invoice_order_returns cr WHERE cr.shop_id=i.shop_id AND cr.invoice_id=i.id),0)+COALESCE((SELECT SUM(pr.credit_minor::numeric) FROM invoice_order_partial_returns pr WHERE pr.shop_id=i.shop_id AND pr.invoice_id=i.id),0))::text AS return_credit_minor) c ON true WHERE i.shop_id=$1 AND i.created_at >= $2 AND i.created_at < $3 ORDER BY i.created_at DESC,i.invoice_no DESC LIMIT 10001",
         [shopId,range.begin,range.endExclusive]);
       const movements=await financialEventsForExport(tx,shopId,from,to,false);
       return {invoices:invoices.rows,movements};
@@ -1665,18 +1686,20 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
         'Refund recorded at (UTC)','Recorded refund method (not automatic reversal)',
         'Row Type','Event Date (Asia/Dhaka)','Collection Event (poisha)',
         'Refund Recorded Event (poisha)','Noncash Credit Adjustment (poisha)',
-        'Event Method','Event ID'],
+        'Event Method','Event ID','Signed Internal Exchange Allocation (poisha)'],
       ...invoices.map(x=>[
         String(x.invoice_no).padStart(6,'0'),new Date(x.created_at).toISOString(),x.cashier_name,x.status,
-        x.total_minor,x.paid_minor,x.recorded_refund_minor??0,x.status==='POSTED'?x.total_minor:0,
+        x.total_minor,x.actual_collection_minor,x.recorded_refund_minor??0,
+        x.status==='POSTED'?(BigInt(x.total_minor)-BigInt(x.return_credit_minor)).toString():'0',
         x.recorded_refund_at?new Date(x.recorded_refund_at).toISOString():'',x.recorded_refund_method??'',
-        'ISSUED_INVOICE','','','','','',''
+        'ISSUED_INVOICE','','','','','','',''
       ]),
       ...movements.map(e=>[
         e.invoice_no?String(e.invoice_no).padStart(6,'0'):'','','','',
         '','','','',e.kind==='REFUND_RECORDED'?new Date(e.recorded_at).toISOString():'',
         e.kind==='REFUND_RECORDED'?(e.method??''):'',
-        e.kind,e.event_day,e.collection_minor,e.refund_minor,e.credit_minor,e.method??'',e.source_id
+        e.kind,e.event_day,e.collection_minor,e.refund_minor,e.credit_minor,e.method??'',e.source_id,
+        e.internal_allocation_minor
       ])
     ]);
     return reply.header('content-type','text/csv; charset=utf-8')

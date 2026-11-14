@@ -1,0 +1,120 @@
+{
+  "schema": "ozzyl-billing-a13-g20-recovery-hold-v2",
+  "status": "HOLD",
+  "productionGo": false,
+  "independentJoinedRestoreCertificateIssued": false,
+  "operatorObservedUtc": "2026-11-14T06:29:34.742Z",
+  "a00IntegratedBaselineSha": "62a78f9d446acce31659e363f24290884598d9e1",
+  "agent13SourceTestedSha": "3be1afd275130122d857be25bdf8f1e280732a62",
+  "scheduledCheckout": {
+    "label": "ozzyl-billing-release-auth064-20261112",
+    "exactGitSha": "e795f908943c0265c61003b20d0b810401b6083d",
+    "schedule": "03:25 UTC daily",
+    "staleVsA00": true,
+    "coupon065BootstrapPresent": false,
+    "pairedBackupV2ReceiptPresent": false,
+    "aclsStillRestoredWithExitOnError": true
+  },
+  "failure": {
+    "scheduledLastCompletedJoinedPassUtc": "2026-11-13T03:25:01.465Z",
+    "nextCycleUtc": "2026-11-14T03:25:00Z",
+    "stage": "POST_DB_R2_UPLOAD_DOWNLOAD_CHECKSUM__DISPOSABLE_PG18_RESTORE_CHECK",
+    "wrapperOrigin": "backup-offsite.mjs:39",
+    "process": "pilot-restore-check.mjs",
+    "exitCode": 1,
+    "subProcessStderrCaptured": false,
+    "deterministicCodeIncompatibilityConfirmed": true,
+    "codeIncompatibility": "cron restore bootstrap omitted ozzyl_coupon_writer; production migration 065 grants this role; A00 current restore source includes it",
+    "migration065AppliedUtc": "2026-11-13T09:58:46Z",
+    "exactPgRestoreErrorTextObserved": false,
+    "rootCauseQualification": "source-and-ledger proven ACL role bootstrap mismatch; direct database error text suppressed by legacy wrapper"
+  },
+  "localEncryptedDbArchive": {
+    "createdAtUtc": "2026-11-14T03:25:02.114Z",
+    "filePermissions": "0600",
+    "isRegularFile": true,
+    "ciphertextBytes": 665213,
+    "formatMagic": "OZZYLB1!",
+    "sha256Prefix": "6ce68afb510c",
+    "encryptedLocalFileBytesHashed": true,
+    "actualR2CiphertextReadbackThisSession": false,
+    "AESGCMDecryptionAttemptedThisSession": false,
+    "newPrivateMediaPairedReceiptObserved": false
+  },
+  "liveReadOnly": {
+    "postgresVersion": "18.6",
+    "migrationLedgerEntries": 61,
+    "migration065Applied": true,
+    "archiveMode": "off",
+    "archivedWalSegments": 0,
+    "replicationSlots": 0,
+    "pitrAvailable": false
+  },
+  "tests": {
+    "newAndF6CP88Focused": {
+      "pass": 42,
+      "fail": 0,
+      "skip": 0
+    },
+    "mockedBrowserIdempotency": {
+      "pass": 2,
+      "fail": 0,
+      "skip": 0
+    },
+    "operations": {
+      "pass": 18,
+      "fail": 0,
+      "skip": 0
+    },
+    "typescript": "PASS",
+    "webAndApiBuild": "PASS",
+    "readOnlyBackupLineageAudit": "EXPECTED_HOLD_EXIT_2",
+    "actualR2RestoreRunner": "BLOCKED_BY_EXISTING_NON_CI_GUARD_BEFORE_R2_GET",
+    "actualF6Pg18Runner": "BLOCKED_BY_EXISTING_NON_CI_GUARD_BEFORE_DB_CREATION"
+  },
+  "recoveryAcceptance": {
+    "pass": 0,
+    "fail": 3,
+    "skip": 6,
+    "failedGates": [
+      "scheduled backup release checkout stale/missing 065 ACL role bootstrap",
+      "no fresh successfully restored joined PostgreSQL+private-media R2 pair",
+      "continuous PITR unavailable with archive_mode off"
+    ],
+    "skippedGates": [
+      "authentic fresh R2 paired read-only GET/decrypt/independent PG18+media restore",
+      "actual restored pre-upgrade immutable 065 migration checksum and 069/65+0 replay",
+      "restored six roles/Owner-Cashier auth/RLS/financial/stock/WebP bytes",
+      "actual physical PostgreSQL COMMIT socket interruption and original-key exactly-once financial events",
+      "achieved RPO and full authenticated-application RTO measurement",
+      "safe app-only failback rehearsal retaining newer committed data"
+    ]
+  },
+  "recoveryMetrics": {
+    "backupMarkerAgeAtObservationSeconds": 97473,
+    "backupMarkerAgeAtObservationDisplay": "27h 4m 33s",
+    "achievedRpoSeconds": null,
+    "fullApplicationRtoMs": null,
+    "appOnlyFailbackMs": null,
+    "markerAgeIsNotAchievedRpo": true
+  },
+  "repairStatus": {
+    "a00CouponRoleFixAlreadyInSource": true,
+    "agent13ChangedExistingBackupComponent": "sanitized stage-specific backup failure diagnostics, no gates loosened",
+    "newReadOnlyCronAndSourcePreflight": true,
+    "scheduledProductionRunnerPromoted": false,
+    "freshOperationalBackupExecuted": false,
+    "independentRestoreExecuted": false
+  },
+  "productionMutationsThisSession": {
+    "postgresSqlWrites": false,
+    "postgresConfiguration": false,
+    "r2Put": false,
+    "r2Delete": false,
+    "productionMedia": false,
+    "cronChanges": false,
+    "backupCredentialsRead": false,
+    "productionAppRestart": false,
+    "productionFailback": false
+  }
+}

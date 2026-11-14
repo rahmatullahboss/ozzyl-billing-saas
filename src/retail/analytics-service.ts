@@ -33,39 +33,80 @@ export async function getRetailAnalytics(
     );
     if(!auth.rowCount)throw new RetailAnalyticsError(403,'FORBIDDEN','শুধু দোকানের মালিক এই রিপোর্ট দেখতে পারবেন');
 
+    // Every invoice line is allocated its ORIGINAL net-of-discount amount
+    // *before* category/product filters. The last line receives the integer-
+    // poisha rounding remainder, matching the canonical tracked return writer.
+    // Partial-return line credit/quantity are then subtracted ONCE; paired
+    // EXCHANGE_CREDIT invoice payment/refund events are deliberately never
+    // revenue events here. Thus exchanges cannot double-count sold units/revenue.
+    const netLinesSql=`
+      WITH invoice_lines_all AS (
+        SELECT i.id AS invoice_id,i.created_at,i.total_minor::numeric AS invoice_minor,
+          COALESCE(t.tax_minor,0)::numeric AS tax_minor,
+          l.id AS invoice_line_id,l.shop_id,l.product_id,l.line_no,
+          l.quantity::numeric AS sold_quantity,l.total_minor::numeric AS gross_line_minor,
+          SUM(l.total_minor::numeric) OVER(PARTITION BY i.shop_id,i.id) AS gross_invoice_minor,
+          ROW_NUMBER() OVER(PARTITION BY i.shop_id,i.id ORDER BY l.line_no DESC,l.id DESC) AS reverse_line_no
+        FROM invoices i JOIN invoice_lines l ON l.shop_id=i.shop_id AND l.invoice_id=i.id
+        LEFT JOIN invoice_tax_snapshots t ON t.shop_id=i.shop_id AND t.invoice_id=i.id
+        WHERE i.shop_id=$1 AND i.status='POSTED'
+          AND i.created_at >= $2 AND i.created_at < $3
+      ), floors AS (
+        SELECT x.*,
+          FLOOR(x.gross_line_minor*(x.invoice_minor-x.tax_minor)/
+            NULLIF(x.gross_invoice_minor,0)) AS floor_line_minor
+        FROM invoice_lines_all x
+      ), allocated AS (
+        SELECT f.*,
+          CASE WHEN f.reverse_line_no=1
+            THEN (f.invoice_minor-f.tax_minor)-
+              (SUM(f.floor_line_minor) OVER(PARTITION BY f.shop_id,f.invoice_id)-
+               f.floor_line_minor)
+            ELSE f.floor_line_minor END AS original_net_line_minor
+        FROM floors f
+      ), net_lines AS (
+        SELECT a.*,
+          a.sold_quantity-COALESCE(pr.returned_quantity,0) AS remaining_quantity,
+          a.original_net_line_minor-COALESCE(pr.return_credit_minor,0) AS net_revenue_minor
+        FROM allocated a
+        LEFT JOIN LATERAL (
+          SELECT COALESCE(SUM(prl.quantity),0)::numeric AS returned_quantity,
+            COALESCE(SUM(prl.credit_minor),0)::numeric AS return_credit_minor
+          FROM invoice_order_partial_return_lines prl
+          WHERE prl.shop_id=a.shop_id AND prl.invoice_id=a.invoice_id
+            AND prl.invoice_line_id=a.invoice_line_id
+        ) pr ON true
+      )
+    `;
     const conditions=`
-      i.shop_id=$1
-      AND i.status='POSTED'
-      AND i.created_at >= $2 AND i.created_at < $3
-      AND l.shop_id=i.shop_id AND l.invoice_id=i.id
-      AND l.product_id IS NOT NULL
-      AND p.shop_id=l.shop_id AND p.id=l.product_id
+      n.shop_id=$1
+      AND n.product_id IS NOT NULL
+      AND n.remaining_quantity>=0 AND n.net_revenue_minor>=0
+      AND p.shop_id=n.shop_id AND p.id=n.product_id
       AND ($4::uuid IS NULL OR p.category_id=$4::uuid)
       AND (NOT $5::boolean OR p.category_id IS NULL)`;
     const argumentsSql=[shopId,begin,endExclusive,
       categoryId==='uncategorized'?null:categoryId,
       categoryId==='uncategorized'];
-    // Invoice-line quantity, amount and product_id are historical posted-sale evidence.
-    // Live product name, SKU and category are descriptive catalog metadata only.
     const top=await tx.query<TopRow>(`
+      ${netLinesSql}
       SELECT p.id AS product_id,p.name,p.sku,p.category_id,c.name AS category_name,p.unit_code,
-        SUM(l.quantity)::text AS quantity_sold,
-        SUM(l.total_minor::numeric)::text AS sales_minor
-      FROM invoices i
-      JOIN invoice_lines l ON l.invoice_id=i.id AND l.shop_id=i.shop_id
-      JOIN catalog_products p ON p.id=l.product_id AND p.shop_id=l.shop_id
+        SUM(n.remaining_quantity)::text AS quantity_sold,
+        SUM(n.net_revenue_minor)::text AS sales_minor
+      FROM net_lines n
+      JOIN catalog_products p ON p.id=n.product_id AND p.shop_id=n.shop_id
       LEFT JOIN catalog_categories c ON c.id=p.category_id AND c.shop_id=p.shop_id
       WHERE ${conditions}
       GROUP BY p.id,p.name,p.sku,p.category_id,c.name,p.unit_code
-      ORDER BY SUM(l.total_minor::numeric) DESC, SUM(l.quantity) DESC, p.id
+      ORDER BY SUM(n.net_revenue_minor) DESC,SUM(n.remaining_quantity) DESC,p.id
       LIMIT 5`,argumentsSql);
     const byDay=await tx.query<DailyRow>(`
-      SELECT to_char((i.created_at AT TIME ZONE 'Asia/Dhaka')::date,'YYYY-MM-DD') AS day,
-        SUM(l.quantity)::text AS quantity_sold,
-        SUM(l.total_minor::numeric)::text AS sales_minor
-      FROM invoices i
-      JOIN invoice_lines l ON l.invoice_id=i.id AND l.shop_id=i.shop_id
-      JOIN catalog_products p ON p.id=l.product_id AND p.shop_id=l.shop_id
+      ${netLinesSql}
+      SELECT to_char((n.created_at AT TIME ZONE 'Asia/Dhaka')::date,'YYYY-MM-DD') AS day,
+        SUM(n.remaining_quantity)::text AS quantity_sold,
+        SUM(n.net_revenue_minor)::text AS sales_minor
+      FROM net_lines n
+      JOIN catalog_products p ON p.id=n.product_id AND p.shop_id=n.shop_id
       WHERE ${conditions}
       GROUP BY 1 ORDER BY 1 LIMIT 367`,argumentsSql);
     // Current valuation is intentionally independent of the sales date/category filter.
@@ -86,12 +127,19 @@ export async function getRetailAnalytics(
         COALESCE(SUM(base_quantity),0)::text AS tracked_pieces,
         COUNT(*) FILTER(WHERE unit_code<>'PCS')::int AS measured_products
       FROM tracked`,[shopId]);
+    const integrity=await tx.query<{bad:boolean}>(`
+      ${netLinesSql}
+      SELECT EXISTS(SELECT 1 FROM net_lines n
+        WHERE n.remaining_quantity<0 OR n.net_revenue_minor<0 OR
+          n.original_net_line_minor IS NULL) AS bad`,[shopId,begin,endExclusive]);
+    if(integrity.rows[0]?.bad)throw new RetailAnalyticsError(409,
+      'ANALYTICS_RETURN_EVIDENCE_INVALID','ফেরত ও মূল্যের ইতিহাস মেলেনি');
     const valuation=values.rows[0];
     const measuredSales=await tx.query<{has_measured_sales:boolean}>(`
-      SELECT EXISTS(SELECT 1 FROM invoices i
-      JOIN invoice_lines l ON l.invoice_id=i.id AND l.shop_id=i.shop_id
-      JOIN catalog_products p ON p.id=l.product_id AND p.shop_id=l.shop_id
-      WHERE ${conditions} AND l.unit_code<>'PCS') AS has_measured_sales`,argumentsSql);
+      ${netLinesSql}
+      SELECT EXISTS(SELECT 1 FROM net_lines n
+      JOIN catalog_products p ON p.id=n.product_id AND p.shop_id=n.shop_id
+      WHERE ${conditions} AND n.remaining_quantity>0 AND p.unit_code<>'PCS') AS has_measured_sales`,argumentsSql);
     return {
       from:filter.from,to:filter.to,timezone:'Asia/Dhaka',categoryId,
       topProducts:top.rows.map((r):TopRetailProduct=>({
