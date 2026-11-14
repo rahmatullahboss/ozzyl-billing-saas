@@ -41,7 +41,7 @@ test('A00 RI03 real PostgreSQL 18: adjusted customer spending, archived, zero, R
   await admin.query('CREATE DATABASE "'+name+'"');created=true;
   owner=new pg.Client({connectionString:qaOwner.toString()});await owner.connect();
   const {MIGRATION_FILES}=await import('../src/migration-manifest.js');
-  assert.equal(MIGRATION_FILES.length,61,'canonical 065 Coupon financial ledger appended after 064');
+  assert.equal(MIGRATION_FILES.length,62,'current canonical 064/065/080 migration namespace');
   assert.deepEqual(MIGRATION_FILES.slice(48,51),[
     '053_saas_provider_auth_risk_readiness.sql',
     '054_marketing_consent_events.sql',
@@ -56,7 +56,9 @@ test('A00 RI03 real PostgreSQL 18: adjusted customer spending, archived, zero, R
     '062_auth_identity_control_acl_lockdown.sql',
     '063_consent_authenticated_writer.sql',
     '064_membership_row_lock_anchor.sql']);
-  assert.equal(MIGRATION_FILES[60],'065_g11_coupon_financial_ledger.sql');
+  assert.deepEqual(MIGRATION_FILES.slice(60),[
+    '065_g11_coupon_financial_ledger.sql',
+    '080_product_manufacturer_barcode_aliases.sql']);
   for(const f of MIGRATION_FILES)await owner.query(await readFile(new URL('../sql/'+f,import.meta.url),'utf8'));
   const [ownerA,ownerB,cashier,shopA,shopB,repeat,once,zero,archived,buyerB]=
     Array.from({length:10},()=>randomUUID());

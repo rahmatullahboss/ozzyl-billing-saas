@@ -8,16 +8,19 @@ test('live camera accepts internal Ozzyl Code128 and QR product identifiers only
   assert.equal(approvedCameraCode(['https://evil.test/?code=O123456','O987654']), 'O987654');
   assert.equal(approvedCameraCode(['O123456789012']), 'O123456789012');
 });
-test('does not treat unrelated QR, contact, text or EAN as a POS product',()=>{
+test('does not treat unrelated QR, contact, text or invalid EAN as a POS product',()=>{
   for(const values of [
     ['https://billing.ozzyl.com/api/shops/1'],
-    ['0123456789012'],
+    ['0123456789013'],
     ['BEGIN:VCARD\nFN:Someone\nEND:VCARD'],
     ['javascript:alert(1)'],
     ['O123'], ['O1234567890123'],
     ['O123456\nO654321'], [''],
     ['O'.repeat(129)]
   ])assert.equal(approvedCameraCode(values),null,JSON.stringify(values));
+});
+test('accepts checksum-valid EAN as canonical shop-scoped GTIN14 identity',()=>{
+  assert.equal(approvedCameraCode(['0123456789012']),'00123456789012');
 });
 test('ignores invalid frames and picks first valid product when more than one is visible',()=>{
   assert.equal(approvedCameraCode(['NOT-A-PRODUCT','O333222','O444555']),'O333222');
