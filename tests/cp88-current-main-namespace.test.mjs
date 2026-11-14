@@ -46,7 +46,8 @@ test('CP88 restored-copy QA preserves current-main COGS + Consent RLS and grant 
    'mediaBefore=await mediaReferenceDigest()',
    'productMediaReferenceParityAfterMigration:true',
    'verifyMigrationLedger(',
-   'cash_refund_executor NOLOGIN NOSUPERUSER'
+   'restrictedRestoreRoleBootstrapSql()',
+   'verifyRestrictedRestoreRoleEvidence(client)'
  ])assert.ok(s.includes(text),'missing current-main restore guard: '+text);
  assert.ok(s.includes('/^[a-f0-9]{64}\\.webp$/'));
 });

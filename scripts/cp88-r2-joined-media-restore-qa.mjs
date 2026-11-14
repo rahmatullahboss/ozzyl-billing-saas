@@ -134,6 +134,11 @@ try{
      db.archiveSnapshotUtc!==backup.archiveSnapshotUtc||
      db.verifiedMigrationLedgerEntries!==51||
      db.verifiedMigrationSha256Parity!==true||
+     db.preUpgradeArchivePrefixSha256Parity!==true||
+     db.preUpgradeCoupon065Verified!==true||
+     db.sourceWasIndependentlyRestoredArchive!==true||
+     !Number.isSafeInteger(db.preUpgradeArchiveLedgerEntries)||
+     db.preUpgradeArchiveLedgerEntries<61||
      db.secondRunApplied!==0||db.secondRunSkipped!==51||
      !Number.isSafeInteger(db.productMediaReferenceCount)||
      db.productMediaReferenceCount!==backup.logReferences||

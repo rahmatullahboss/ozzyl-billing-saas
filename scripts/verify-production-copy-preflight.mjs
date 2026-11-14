@@ -12,6 +12,9 @@ import {fileURLToPath} from 'node:url';
 import {setTimeout as sleep} from 'node:timers/promises';
 import pg from 'pg';
 import {verifyRestoredFinanceIntegrity} from './verify-finance-integrity.mjs';
+import {restrictedRestoreRoleBootstrapSql,verifyRestrictedRestoreRoleEvidence} from './cp88-restored-role-bootstrap.mjs';
+import {assertDealerRecoveryLineage} from './cp88-candidate-recovery-lineage.mjs';
+import {verifyRestoredArchiveMigrationPrefix} from './cp88-archive-migration-prefix.mjs';
 import {
   archiveSnapshotInfo,expectedManifestFiles,expectedMigrationChecksum,
   verifyMigrationLedger,assertMigrationCommandResults
@@ -116,15 +119,19 @@ try{
   // then restore ACLs rather than pretending a superuser restore tests app access.
   execute('docker',['exec',container,'psql','-U','ozzyl_owner','-d','ozzyl_billing',
     '-c',"CREATE ROLE ozzyl_app LOGIN PASSWORD '"+pwApp+"' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE"]);
-  // Current production archive preserves ACLs for migration 038's NOLOGIN
-  // group executor. PostgreSQL pg_dump omits cluster-global role creation;
-  // recreate that restricted identity only inside the disposable restore.
+  // pg_dump intentionally omits PostgreSQL cluster-global role definitions.
+  // Pre-create only the six immutable, NOLOGIN/non-escalating roles in this
+  // random DISPOSABLE restore container, so pg_restore can faithfully replay
+  // historical GRANT/REVOKE and RLS role references. Never create a LOGIN.
   execute('docker',['exec',container,'psql','-U','ozzyl_owner','-d','ozzyl_billing',
-    '-c','CREATE ROLE ozzyl_cash_refund_executor NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE']);
+    '-v','ON_ERROR_STOP=1','-c',restrictedRestoreRoleBootstrapSql()]);
   execute('docker',['exec','-i',container,'pg_restore','-U','ozzyl_owner','-d','ozzyl_billing',
     '--no-owner','--exit-on-error'],dump,undefined,90000);
   client=new pg.Client({connectionString:qaEnv.DATABASE_OWNER_URL});
   await client.connect();
+  // Checked against actual restored DB: role attributes and membership must
+  // exactly match the restricted, immutable source; no privilege escalation.
+  const restoredGroups=await verifyRestrictedRestoreRoleEvidence(client);
   async function fingerprint(){
     const result={};
     for(const [name,sql] of Object.entries(financial))result[name]=String((await client.query(sql)).rows[0].value);
@@ -154,6 +161,12 @@ try{
     return {count:records.length,hash:createHash('sha256')
       .update(JSON.stringify(records),'utf8').digest('hex')};
   }
+  // Inspect ACTUAL restored archive rows before changing any schema. The
+  // historical 001–065 ledger must match the immutable source SHA256 prefix.
+  const archiveLedger=(await client.query(
+    'SELECT filename,checksum FROM schema_migrations ORDER BY filename')).rows;
+  const preUpgradeArchive=verifyRestoredArchiveMigrationPrefix(
+    archiveLedger,candidateFiles,candidateChecksums);
   const mediaBefore=await mediaReferenceDigest();
   const before=await fingerprint();
   const migrationRuns=[];
@@ -210,11 +223,10 @@ try{
     throw Error('Unsafe runtime ACL on restored consent/cost evidence');
   // G11 canonical 055 + forward-only 056/057/058 Dealer safety contract:
   // run on REAL restored historical data, never on the running DB.
-  if(MIGRATION_FILES.length!==54 ||
-    !MIGRATION_FILES.includes('058_dealer_verified_identity_lock.sql'))
-    throw Error('Unexpected 054-migration security source');
-  const dealerSqlFiles=MIGRATION_FILES.filter(name=>/^(?:04[0-9]|05[0-3])_/.test(name));
-  if(dealerSqlFiles.length!==14)throw Error('Dealer source scope mismatch');
+  // Preserve the entire 040–069 source lineage, not a retired 054 count.
+  // Actual archive SHA256 prefix and candidate replay remain independently
+  // checked by verifyMigrationLedger() above; this is only the source scope.
+  const dealerSqlFiles=assertDealerRecoveryLineage(MIGRATION_FILES);
   const dealerSql=await Promise.all(dealerSqlFiles.map(name=>
     readFile(resolve(candidateRoot,'sql',name),'utf8')));
   const dealerNames=[...new Set(dealerSql.flatMap(sql=>
@@ -345,13 +357,17 @@ try{
   if(!balanced.rows[0].value)throw Error('Production-copy expense balance mismatch');
   console.log(JSON.stringify({
     status:'PASS',source:'local encrypted production backup, restored copy only',
-    ...archiveInfo,...migrationReplay,...migrationIntegrity,
+    ...archiveInfo,...preUpgradeArchive,...migrationReplay,...migrationIntegrity,
     originalSourceBackupFreshnessProven:false,
     productionGo:false,
     migrationAttempts:2,retainedBaselineMetrics:Object.keys(before).length,
     forcedRlsTables:checked.rows[0].forced,addedConsentCogsForcedRls:addedRls.rowCount,
     addedConsentCogsLeastPrivilege:true,appRoleLeastPrivilege:true,
-    cashRefundExecutorAclRestored:true,twoTenantRlsProbe:true,
+    cashRefundExecutorAclRestored:true,
+    restoredRestrictedNoLoginGroups:restoredGroups.verifiedRestrictedNoLoginGroups,
+    restrictedRoleMembershipsRestored:restoredGroups.restrictedGroupMemberships,
+    restoredPrivilegedLoginsCertified:false,
+    twoTenantRlsProbe:true,
     expenseBalanceIntegrity:true,financeIntegrity,
     originalInvoices:before.invoices?.split(':')[0]??'unknown',
     dealerSecurity,

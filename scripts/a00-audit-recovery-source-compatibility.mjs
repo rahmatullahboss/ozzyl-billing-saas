@@ -5,6 +5,7 @@
  */
 import {readFile} from 'node:fs/promises';
 import {expectedManifestFiles} from './cp87-backup-evidence.mjs';
+import {restrictedRestoreRoleBootstrapSql} from './cp88-restored-role-bootstrap.mjs';
 
 export function auditRecoverySourceCompatibility(
   manifest,cp88,restoredCopy
@@ -23,7 +24,11 @@ export function auditRecoverySourceCompatibility(
     pending.push('CP88_STATIC_REPLAY_SKIP_MISMATCH');
   if(copyCount!==null&&copyCount!==files.length)
     pending.push('RESTORED_COPY_LEGACY_MANIFEST_GUARD');
+  if(!restoredCopy.includes('assertDealerRecoveryLineage(MIGRATION_FILES)'))
+    pending.push('RESTORED_COPY_LINEAGE_GUARD_MISSING');
   if(!cp88.includes('db.verifiedMigrationSha256Parity!==true')||
+     !cp88.includes('db.preUpgradeArchivePrefixSha256Parity!==true')||
+     !restoredCopy.includes('verifyRestoredArchiveMigrationPrefix(')||
      !restoredCopy.includes('verifyMigrationLedger(')||
      !restoredCopy.includes('assertMigrationCommandResults('))
     pending.push('RESTORE_CHECKSUM_OR_REPLAY_GUARD_MISSING');
@@ -38,9 +43,13 @@ export function auditRecoverySourceCompatibility(
   // Roles are cluster globals, so pg_dump cannot restore their CREATE ROLE
   // definitions. The recovery script must create *restricted* NOLOGIN groups
   // and independently audit effective grants before restoring the archive.
+  const hasGuardedBootstrap=restoredCopy.includes('restrictedRestoreRoleBootstrapSql()')&&
+    restoredCopy.includes('verifyRestrictedRestoreRoleEvidence(client)');
+  const bootstrapSql=hasGuardedBootstrap?restrictedRestoreRoleBootstrapSql():'';
   const missingRoles=requiredRoles.filter(role=>
-    !new RegExp('CREATE ROLE\\s+'+role+'\\s+NOLOGIN','i').test(restoredCopy));
-  if(missingRoles.length)pending.push('RESTORE_ROLE_BOOTSTRAP_INCOMPLETE');
+    !new RegExp('CREATE ROLE\\s+'+role+'\\s+NOLOGIN','i').test(bootstrapSql));
+  if(missingRoles.length||!hasGuardedBootstrap)
+    pending.push('RESTORE_ROLE_BOOTSTRAP_INCOMPLETE');
   // Snapshot / complete offline test environment and private R2 real media
   // verification are ALWAYS separate from source static checks.
   return {

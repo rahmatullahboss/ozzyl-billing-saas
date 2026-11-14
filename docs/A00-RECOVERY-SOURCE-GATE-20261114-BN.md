@@ -1,4 +1,6 @@
 # A00 — Recovery Source Compatibility Gate & Agent13 Handoff
+
+**Later A00 source-only update (2026-11-14):** the restore bootstrap of six restricted NOLOGIN groups, 040–069 source lineage, and actual pre-upgrade archive SHA256 prefix guard have since been implemented in the existing preflight; see `docs/A00-CP88-RESTORE-PREFLIGHT-HARDENING-20261114-BN.md`. The four blockers listed below are a historical finding, not the latest source status. The CP88 51-era outer counts and independent real R2/media restore remain release HOLD.
 **Date:** 2026-11-14. **Scope:** Ozzyl Billing A00 branch; no live restore, migration or R2 mutation.
 
 ## Current verified baseline
