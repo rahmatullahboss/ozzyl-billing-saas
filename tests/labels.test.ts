@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {defaultLabelOptions,labelFit,labelSymbol,printJobHtml,type LabelProduct} from '../src/labels.js';
+import {defaultLabelOptions,labelFit,labelSymbol,printJobHtml,renderLabel,type LabelProduct} from '../src/labels.js';
 const a:LabelProduct={id:'aaaa',name:'মিনারেল ওয়াটার',sku:'WATER1',unitPriceMinor:3500,barcodeCode:'O100001',trackStock:true,stockOnHand:6};
 const b:LabelProduct={...a,id:'bbbb',name:'বিস্কুট',barcodeCode:'O100002',stockOnHand:10};
 test('Code 128: stable data, vector modules, quiet zones, 203/300 DPI and strict internal identity',()=>{
@@ -60,6 +60,18 @@ test('Saved printer choices control displayed SKU, price and barcode without alt
   assert.equal((html.match(/O100001/g)||[]).length,2);
   assert.equal(a.stockOnHand,6);
   assert.ok(labelFit(a,{...options,kind:'QR',showPrice:false}).fits);
+});
+test('Native EAN/UPC label symbologies only encode real checksum-valid product codes',()=>{
+  const product={...a,manufacturerBarcodes:['4006381333931','96385074','036000291452']};
+  for(const [kind,code] of [['EAN13','4006381333931'],['EAN8','96385074'],['UPCA','036000291452']] as const){
+    const opts={...defaultLabelOptions,kind};
+    const symbol=labelSymbol(code,kind,203);
+    assert.equal(symbol.quietZoneModules,10);
+    assert.ok(labelFit(product,opts).fits);
+    assert.match(renderLabel(product,opts),new RegExp(code));
+  }
+  assert.throws(()=>labelFit(a,{...defaultLabelOptions,kind:'EAN13'}),/বারকোড নেই/);
+  assert.throws(()=>labelSymbol('4006381333932','EAN13',203),/চেক ডিজিট/);
 });
 test('No clipping or barcode squeezing: warns about impossible widths, validates grids',()=>{
   assert.ok(!labelFit(a,{...defaultLabelOptions,widthMm:20,marginMm:2}).fits);

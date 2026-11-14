@@ -18,6 +18,8 @@ import {sendIdentityMail} from './mail.js';
 import { makeCsv } from './csv.js';
 import {reverseInvoiceStock,StockError,MAX_PIECES} from './stock.js';
 import {quantityToBaseUnits,type UnitCode} from '../shared/quantity-units.js';
+import {normalizeRetailScan,validatedManufacturerBarcodes,type ManufacturerBarcode} from '../shared/barcode-standards.js';
+import {replaceManufacturerBarcodes} from './barcode-alias-repository.js';
 import {registerOrderDeliveryRoutes} from './order-delivery-routes.js';
 import {registerStorefrontRoutes} from './storefront-routes.js';
 import {recheckOrderActor} from './order-delivery-repository.js';
@@ -128,8 +130,14 @@ const catalogInput=z.object({
   trackStock:z.boolean().optional(),
   initialStockPieces:z.number().int().min(0).max(MAX_PIECES).optional(),
   unitCode:z.enum(['PCS','KG','G','L','ML','M','CM']).optional(),
-  initialStockQuantity:z.string().trim().min(1).max(20).optional()
+  initialStockQuantity:z.string().trim().min(1).max(20).optional(),
+  manufacturerBarcodes:z.array(z.string().trim().min(8).max(17)).max(5).optional()
 });
+function parseManufacturerAliases(input:readonly string[]|undefined):ManufacturerBarcode[]|undefined{
+  if(input===undefined)return undefined;
+  try{return validatedManufacturerBarcodes(input);}
+  catch(error){return bad('INVALID_MANUFACTURER_BARCODE',(error as Error).message,422);}
+}
 const stockInput=z.object({kind:z.enum(['IN','OUT','CORRECTION']),quantity:z.union([z.number().int().min(0).max(MAX_PIECES),z.string().trim().min(1).max(20)]),reason:z.string().trim().min(3).max(300)});
 function validatedStockQuantity(quantity:string,unit:UnitCode):number{
   try{return quantityToBaseUnits(quantity,unit);}
@@ -139,7 +147,7 @@ const labelPreferencesInput=z.object({
   widthMm:z.number().min(20).max(150),heightMm:z.number().min(15).max(150),
   gapMm:z.number().min(0).max(15),marginMm:z.number().min(0).max(12),
   columns:z.number().int().min(1).max(8),pageFormat:z.enum(['ROLL','A4','A5']),
-  kind:z.enum(['CODE128','QR']).default('CODE128'),
+  kind:z.enum(['CODE128','QR','EAN8','EAN13','UPCA']).default('CODE128'),
   dpi:z.union([z.literal(203),z.literal(300)]).default(203),
   showTitle:z.boolean().default(true),showPrice:z.boolean().default(true),showSku:z.boolean().default(false)
 }).refine(x=>x.pageFormat!=='ROLL'||x.columns===1,{message:'রোল লেবেলে এক কলাম হতে হবে'})
@@ -896,7 +904,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       const pageSize=Math.min(limit,owner?500:200);
       // Cashier access stays ACTIVE-only and at most 200 items per request.
       const productStatus=owner?status:'active';
-      const scope=" FROM catalog_products WHERE shop_id=$1 AND ($2::text='' OR name ILIKE '%'||$2||'%' OR sku ILIKE '%'||$2||'%' OR barcode_code ILIKE '%'||$2||'%')"+
+      const scope=" FROM catalog_products WHERE shop_id=$1 AND ($2::text='' OR name ILIKE '%'||$2||'%' OR sku ILIKE '%'||$2||'%' OR barcode_code ILIKE '%'||$2||'%' OR EXISTS (SELECT 1 FROM product_barcode_aliases b WHERE b.shop_id=catalog_products.shop_id AND b.product_id=catalog_products.id AND b.code ILIKE '%'||$2||'%'))"+
         " AND ($3::text='all' OR ($3::text='active' AND active=true) OR ($3::text='inactive' AND active=false))";
       const result=await tx.query(
         "SELECT id,name,sku,unit_price_minor,active,track_stock,stock_on_hand,reserved_pieces,barcode_code,category_id,unit_code"+(owner?',cost_price_minor':'')+
@@ -904,6 +912,15 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
         [shopId,search,productStatus,pageSize+1,offset]
       );
       const rows=result.rows.slice(0,pageSize);
+      const barcodeRows=rows.length?await tx.query(
+        'SELECT product_id,code FROM product_barcode_aliases WHERE shop_id=$1 AND product_id=ANY($2::uuid[]) ORDER BY code',
+        [shopId,rows.map(x=>x.id)]
+      ):{rows:[]};
+      const barcodeByProduct=new Map<string,string[]>();
+      for(const b of barcodeRows.rows){
+        const codes=barcodeByProduct.get(String(b.product_id))??[];
+        codes.push(String(b.code));barcodeByProduct.set(String(b.product_id),codes);
+      }
       const hasMore=result.rows.length>pageSize;
       let totals:{totalCount:number;activeCount:number;trackedCount:number;matchingCount:number}|undefined;
       if(owner&&summary==='1'){
@@ -914,7 +931,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
         totals={totalCount:Number(overview.rows[0].total),activeCount:Number(overview.rows[0].active),
           trackedCount:Number(overview.rows[0].tracked),matchingCount:Number(matching.rows[0].count)};
       }
-      return {products:rows.map(x=>({id:x.id,name:x.name,sku:x.sku??'',unitPriceMinor:Number(x.unit_price_minor),active:x.active,trackStock:x.track_stock,stockOnHand:Number(x.stock_on_hand),reservedPieces:Number(x.reserved_pieces),availablePieces:Number(x.stock_on_hand)-Number(x.reserved_pieces),barcodeCode:x.barcode_code,unitCode:x.unit_code,categoryId:x.category_id??null,
+      return {products:rows.map(x=>({id:x.id,name:x.name,sku:x.sku??'',unitPriceMinor:Number(x.unit_price_minor),active:x.active,trackStock:x.track_stock,stockOnHand:Number(x.stock_on_hand),reservedPieces:Number(x.reserved_pieces),availablePieces:Number(x.stock_on_hand)-Number(x.reserved_pieces),barcodeCode:x.barcode_code,manufacturerBarcodes:barcodeByProduct.get(x.id)??[],unitCode:x.unit_code,categoryId:x.category_id??null,
           ...(owner?{costPriceMinor:x.cost_price_minor===null?null:Number(x.cost_price_minor)}:{})})),
         hasMore,nextOffset:hasMore?offset+pageSize:null,...(totals??{})};
     });
@@ -924,6 +941,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     const owner=await requireShop(request,shopId,true);
     requireActive(owner);
     const input=catalogInput.parse(request.body);
+    const aliases=parseManufacturerAliases(input.manufacturerBarcodes);
     try{
       if(input.initialStockPieces!==undefined&&input.initialStockQuantity!==undefined)bad('STOCK_UNIT_AMBIGUOUS','প্রাথমিক স্টক একবারই দিন',422);
       const unit:UnitCode=input.unitCode??'PCS';
@@ -940,6 +958,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
           [shopId,input.name,input.sku||null,input.unitPriceMinor,input.active,input.trackStock??false,initial,input.costPriceMinor??null,input.categoryId??null,unit]
         );
         const id=saved.rows[0].id;
+        if(aliases?.length)await replaceManufacturerBarcodes(tx,shopId,id,aliases,owner.id);
         if(input.costPriceMinor!==undefined&&input.costPriceMinor!==null)await tx.query(
           "INSERT INTO audit_events(shop_id,user_id,action,target_id,detail) VALUES($1,$2,'RETAIL_PRODUCT_COST_CHANGED',$3,$4::jsonb)",
           [shopId,owner.id,id,JSON.stringify({from:null,to:input.costPriceMinor})]
@@ -955,6 +974,8 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       if((e as {code?:string}).code==='23505'){
         if((e as {constraint?:string}).constraint==='catalog_products_shop_sku_normalized_key')
           bad('SKU_EXISTS','এই দোকানে একই SKU আগে থেকে রয়েছে',409);
+        if((e as {constraint?:string}).constraint==='product_barcode_aliases_pkey')
+          bad('BARCODE_EXISTS','এই দোকানে বারকোডটি অন্য পণ্যে ব্যবহৃত হচ্ছে',409);
         bad('PRODUCT_EXISTS','এই নামের পণ্য আগেই সেভ করা আছে',409);
       }
       throw e;
@@ -965,6 +986,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     const owner=await requireShop(request,shopId,true);
     requireActive(owner);
     const input=catalogInput.parse(request.body);
+    const aliases=parseManufacturerAliases(input.manufacturerBarcodes);
     try{
       if(input.initialStockPieces!==undefined||input.initialStockQuantity!==undefined)bad('USE_STOCK_ADJUSTMENT','স্টক পরিবর্তনের জন্য স্টক ইন/সমন্বয় ব্যবহার করুন',422);
       const updated=await scopedTx(shopId,async tx=>{
@@ -994,10 +1016,12 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
             "INSERT INTO audit_events(shop_id,user_id,action,target_id,detail) VALUES($1,$2,'RETAIL_PRODUCT_COST_CHANGED',$3,$4::jsonb)",
             [shopId,owner.id,productId,JSON.stringify({from:previous.rows[0].cost_price_minor===null?null:Number(previous.rows[0].cost_price_minor),to:input.costPriceMinor})]
           );
-        return tx.query(
+        const saved=await tx.query(
           "UPDATE catalog_products SET name=$3,sku=$4,unit_price_minor=$5,active=$6,track_stock=COALESCE($7,track_stock),cost_price_minor=CASE WHEN $8::boolean THEN $9::bigint ELSE cost_price_minor END,category_id=CASE WHEN $10::boolean THEN $11::uuid ELSE category_id END,updated_at=now() WHERE shop_id=$1 AND id=$2 RETURNING id",
           [shopId,productId,input.name,input.sku||null,input.unitPriceMinor,input.active,input.trackStock??null,input.costPriceMinor!==undefined,input.costPriceMinor??null,input.categoryId!==undefined,input.categoryId??null]
         );
+        if(aliases)await replaceManufacturerBarcodes(tx,shopId,productId,aliases,owner.id);
+        return saved;
       });
       if(!updated.rowCount)bad('PRODUCT_NOT_FOUND','পণ্যটি পাওয়া যায়নি',404);
       return {ok:true};
@@ -1005,6 +1029,8 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       if((e as {code?:string}).code==='23505'){
         if((e as {constraint?:string}).constraint==='catalog_products_shop_sku_normalized_key')
           bad('SKU_EXISTS','এই দোকানে একই SKU আগে থেকে রয়েছে',409);
+        if((e as {constraint?:string}).constraint==='product_barcode_aliases_pkey')
+          bad('BARCODE_EXISTS','এই দোকানে বারকোডটি অন্য পণ্যে ব্যবহৃত হচ্ছে',409);
         bad('PRODUCT_EXISTS','এই নামের পণ্য আগেই সেভ করা আছে',409);
       }
       if((e as {code?:string}).code==='23514'&&process.env.ENABLE_G08_PRODUCT_VARIANTS==='true')
@@ -1012,21 +1038,23 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       throw e;
     }
   });
-  // Shop-scoped scanner lookup: internal Code 128 identifiers only, never a foreign-tenant match.
+  // Internal Code128 or verified manufacturer GTIN lookup; never cross a shop.
   app.get('/api/shops/:shopId/products/scan/:code',async request=>{
-    const {shopId,code}=idParams.extend({code:z.string().regex(/^(?:O[0-9]{6,12}|B[0-9A-F]{16})$/)}).parse(request.params);
+    const {shopId,code:rawCode}=idParams.extend({code:z.string().min(7).max(20)}).parse(request.params);
     const actor=await requireShop(request,shopId);
+    const code=normalizeRetailScan(rawCode);
+    if(code===null)return bad('INVALID_BARCODE','বারকোডের সংখ্যা বা চেক ডিজিট সঠিক নয়',422);
     if(SMART_SCAN_CODE.test(code)){
       if(process.env.OZZYL_SMART_PACK_ENABLED!=='true')bad('PRODUCT_NOT_FOUND','এই দোকানে কোডটি পাওয়া যায়নি',404);
       return resolveSmartScanCode(shopId,code,actor.id);
     }
     const result=await scopedTx(shopId,async tx=>tx.query(
-      'SELECT id,name,sku,unit_price_minor,active,track_stock,stock_on_hand,reserved_pieces,barcode_code,unit_code FROM catalog_products WHERE shop_id=$1 AND barcode_code=$2 AND active=true',
+      'SELECT p.id,p.name,p.sku,p.unit_price_minor,p.active,p.track_stock,p.stock_on_hand,p.reserved_pieces,p.barcode_code,p.unit_code FROM catalog_products p LEFT JOIN product_barcode_aliases b ON b.shop_id=p.shop_id AND b.product_id=p.id AND b.gtin14=$2 WHERE p.shop_id=$1 AND (p.barcode_code=$2 OR b.gtin14=$2) AND p.active=true LIMIT 1',
       [shopId,code]
     ));
     if(!result.rowCount)bad('PRODUCT_NOT_FOUND','এই দোকানে বারকোডটি পাওয়া যায়নি',404);
     const x=result.rows[0];
-    return {product:{id:x.id,name:x.name,sku:x.sku??'',unitPriceMinor:Number(x.unit_price_minor),
+    return {matchedCode:code,product:{id:x.id,name:x.name,sku:x.sku??'',unitPriceMinor:Number(x.unit_price_minor),
       active:x.active,trackStock:x.track_stock,stockOnHand:Number(x.stock_on_hand),reservedPieces:Number(x.reserved_pieces),availablePieces:Number(x.stock_on_hand)-Number(x.reserved_pieces),barcodeCode:x.barcode_code,unitCode:x.unit_code}};
   });
   app.get('/api/shops/:shopId/products/:productId/stock-history',async request=>{
@@ -1101,7 +1129,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     const extra=x.label_extra_preferences??{};
     return {widthMm:Number(x.label_width_mm),heightMm:Number(x.label_height_mm),gapMm:Number(x.label_gap_mm),
       marginMm:Number(x.label_margin_mm),columns:x.label_columns,pageFormat:x.label_page_format,
-      kind:extra.kind==='QR'?'QR':'CODE128',dpi:extra.dpi===300?300:203,
+      kind:['CODE128','QR','EAN8','EAN13','UPCA'].includes(extra.kind)?extra.kind:'CODE128',dpi:extra.dpi===300?300:203,
       showTitle:typeof extra.showTitle==='boolean'?extra.showTitle:true,
       showPrice:typeof extra.showPrice==='boolean'?extra.showPrice:true,
       showSku:typeof extra.showSku==='boolean'?extra.showSku:false};

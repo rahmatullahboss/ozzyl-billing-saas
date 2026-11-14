@@ -32,10 +32,23 @@ test('slow typing, incomplete IDs, ordinary keyboard shortcuts, stray suffix rej
   for(const key of ['/', 'F8','ArrowDown','Enter'])assert.equal(detector.feed(key,2500),null);
 });
 
+test('HID keeps box QR AIM and manufacturer UPC scans distinct',()=>{
+  const collector=new KeyboardBarcodeCollector();
+  for(const [i,key] of [...']Q3B0123456789ABCDEF'].entries())
+    assert.equal(collector.feed(key,100+i*10),null);
+  assert.equal(collector.feed('Enter',310),'B0123456789ABCDEF');
+  for(const [i,key] of [...'036000291452'].entries())
+    assert.equal(collector.feed(key,450+i*10),null);
+  assert.equal(collector.feed('Enter',585),'00036000291452');
+});
 test('internal scan normalization supports uppercase and an optional AIM Code128 prefix',()=>{
   assert.equal(normalizeProductBarcode(' o100001 '),'O100001');
   assert.equal(normalizeProductBarcode(']C0O100001'),'O100001');
-  assert.equal(normalizeProductBarcode(']C1O100001'),null);
+  assert.equal(normalizeProductBarcode(']C1O100001'),'O100001');
+  assert.equal(normalizeProductBarcode('036000291452'),'00036000291452');
+  assert.equal(normalizeProductBarcode(']E0036000291452'),'00036000291452');
+  assert.equal(normalizeProductBarcode(']C1B0123456789ABCDEF'),'B0123456789ABCDEF');
+  assert.equal(normalizeProductBarcode(']Q3B0123456789ABCDEF'),'B0123456789ABCDEF');
   assert.equal(normalizeProductBarcode('01234567'),null);
   assert.equal(normalizeProductBarcode('O100001extra'),null);
   assert.equal(normalizeProductBarcode('O1234567890123'),null);

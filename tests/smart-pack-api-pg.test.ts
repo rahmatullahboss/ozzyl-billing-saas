@@ -80,6 +80,23 @@ test('Smart Pack authenticated HTTP/PG18: two tenants, roles, idempotency, immut
     assert.equal((await send(aOwner,a,'GET','/scan-groups')).statusCode,200);
     assert.equal((await send(bOwner,b,'GET','/products/scan/'+g.code)).statusCode,404);
     assert.equal((await send(aOwner,b,'GET','/products/scan/'+g.code)).statusCode,403);
+    // Coexistence: manufacturer UPC scans the actual SKU; the same shop's
+    // B-prefixed box scan remains a separate explicit selection. Other shops
+    // may independently map the identical GTIN to their own catalog product.
+    const gtin14='00036000291452';
+    await ownerDB.query(
+      "INSERT INTO product_barcode_aliases(shop_id,product_id,code,gtin14) VALUES($1,$2,'036000291452',$3)",
+      [a,p1,gtin14]);
+    await ownerDB.query(
+      "INSERT INTO product_barcode_aliases(shop_id,product_id,code,gtin14) VALUES($1,$2,'036000291452',$3)",
+      [b,foreign,gtin14]);
+    const aUpc=await send(cashier,a,'GET','/products/scan/036000291452');
+    assert.equal(aUpc.statusCode,200,aUpc.body);
+    assert.equal(aUpc.json().matchedCode,gtin14);
+    assert.equal(aUpc.json().product.id,p1);
+    const bUpc=await send(bOwner,b,'GET','/products/scan/036000291452');
+    assert.equal(bUpc.statusCode,200,bUpc.body);
+    assert.equal(bUpc.json().product.id,foreign);
     const selected=await send(cashier,a,'GET','/products/scan/'+g.code);
     assert.equal(selected.statusCode,200,selected.body);
     assert.equal(selected.json().scanGroup.items.length,1);

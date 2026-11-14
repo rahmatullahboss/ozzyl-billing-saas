@@ -60,7 +60,9 @@ export const MIGRATION_FILES=[
   '067_warranty_management.sql',
   // Agent05 G07/G08 optional inventory, both OFF until release approval.
   '068_g07_cycle_count.sql',
-  '069_g08_product_variants.sql'
+  '069_g08_product_variants.sql',
+  // Manufacturer GTIN aliases from main: do not renumber historical migrations.
+  '080_product_manufacturer_barcode_aliases.sql'
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.

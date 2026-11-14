@@ -1,12 +1,9 @@
-/** USB HID keyboard-wedge scanners: O = product, B = Smart Pack/Shelf.
- * Only strict Ozzyl-issued internal identifiers are collected, never UPC/EAN.
+/** Fast USB HID scanners may send Ozzyl product, Smart Pack, or valid GTIN.
+ * The shop-authorized server remains the only product/group resolver.
  */
-export const INTERNAL_PRODUCT_BARCODE=/^(?:O[0-9]{6,12}|B[0-9A-F]{16})$/;
-
-export function normalizeProductBarcode(raw:string):string|null {
-  const text=raw.trim().toUpperCase().replace(/^\]C0/,'');
-  return INTERNAL_PRODUCT_BARCODE.test(text)?text:null;
-}
+import {normalizeRetailScan,SCANNABLE_INTERNAL_BARCODE} from '../../shared/barcode-standards.js';
+export const INTERNAL_PRODUCT_BARCODE=SCANNABLE_INTERNAL_BARCODE;
+export const normalizeProductBarcode=normalizeRetailScan;
 
 /** Isolated per-page collector for scans made while no editable field has focus.
  * A 100 ms inter-key budget tolerates common USB HID delays; Enter/Tab suffix
@@ -27,14 +24,10 @@ export class KeyboardBarcodeCollector {
     if(this.lastKeyAt!==null&&(at<this.lastKeyAt||at-this.lastKeyAt>100))this.reset();
     this.lastKeyAt=at;
     const char=key.toUpperCase();
-    if(!this.buffer){
-      if(char==='O'||char==='B')this.buffer=char;
-    }else if((this.buffer.startsWith('B')?/[0-9A-F]/:/[0-9]/).test(char)&&this.buffer.length<17){
-      this.buffer+=char;
-    }else{
-      this.reset();
-      if(char==='O'||char==='B'){this.buffer=char;this.lastKeyAt=at;}
-    }
+    // B-box, O-product and scanner AIM prefixes (plus verified GTIN digits).
+    // Only a complete, normalized value survives the final Enter/Tab.
+    if(/[A-Z0-9\]]/.test(char)&&this.buffer.length<20)this.buffer+=char;
+    else this.reset();
     return null;
   }
 }

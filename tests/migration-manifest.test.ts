@@ -27,6 +27,15 @@ test('migration history is a contiguous applied prefix; gaps fail closed',()=>{
     (e:unknown)=>e instanceof Error&&e.message.includes('later migration'));
   assert.throws(()=>assertMigrationPrefix(new Set([MIGRATION_FILES[18]])));
 });
+test('080-only main lineage cannot silently replay A00 provisional 066–069',()=>{
+  const mainHistory=new Set(MIGRATION_FILES.filter(f=>!/^06[6-9]_/.test(f)));
+  assert.ok(mainHistory.has('080_product_manufacturer_barcode_aliases.sql'));
+  assert.throws(()=>assertMigrationPrefix(mainHistory),
+    (error:unknown)=>error instanceof Error &&
+      error.message.includes('080_product_manufacturer_barcode_aliases.sql'));
+  assert.doesNotThrow(()=>assertMigrationPrefix(
+    new Set(MIGRATION_FILES.filter(f=>f!=='080_product_manufacturer_barcode_aliases.sql'))));
+});
 test('unsafe partial history cannot be guessed',()=>{
   assert.throws(()=>legacyBaselineEnd({...blank(),partialBase:true}));
   assert.throws(()=>legacyBaselineEnd({...blank(),productMedia:true}));

@@ -11,6 +11,11 @@
 .stock-form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin:16px 0}
 .stock-form-grid label{display:flex;flex-direction:column;gap:5px;font-size:.83rem;font-weight:600}
 .stock-form-grid input,.stock-form-grid select{width:100%;padding:9px;border:1px solid #b4becb;border-radius:7px;color:#182332;background:white}
+.stock-named-profiles{padding:12px;border:1px solid #d5deea;border-radius:9px;background:#f8fbfa;display:flex;flex-direction:column;gap:9px;margin-top:12px}
+.stock-named-profiles strong{font-size:.84rem}
+.stock-named-profile-controls{display:flex;flex-wrap:wrap;gap:7px}
+.stock-named-profile-controls select,.stock-named-profile-controls input{flex:1;min-width:145px;border:1px solid #b4becb;border-radius:7px;padding:8px;color:#182332;background:#fff}
+.stock-named-profile-controls button{flex-shrink:0}
 .stock-label-toggles{display:flex;flex-wrap:wrap;gap:16px;margin-bottom:15px}
 .stock-queue{border:1px solid #d5deea;border-radius:9px;padding:12px;max-height:180px;overflow:auto}
 .stock-queue-line{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 0;border-bottom:1px solid #edf1f5}
