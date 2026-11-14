@@ -41,7 +41,7 @@ test('A00 RI03 real PostgreSQL 18: adjusted customer spending, archived, zero, R
   await admin.query('CREATE DATABASE "'+name+'"');created=true;
   owner=new pg.Client({connectionString:qaOwner.toString()});await owner.connect();
   const {MIGRATION_FILES}=await import('../src/migration-manifest.js');
-  assert.equal(MIGRATION_FILES.length,67,'reviewed 065-069, 080 and 081 append without rewriting recorded SQL');
+  assert.equal(MIGRATION_FILES.length,71,'canonical 67-file prefix plus four new forward-only courier candidates');
   assert.equal(MIGRATION_FILES[64],'069_g08_product_variants.sql');
   assert.equal(MIGRATION_FILES[65],'080_product_manufacturer_barcode_aliases.sql');
   assert.equal(MIGRATION_FILES[66],'081_retail_smart_pack_groups.sql');
@@ -64,7 +64,9 @@ test('A00 RI03 real PostgreSQL 18: adjusted customer spending, archived, zero, R
     '066_storefront_requests.sql','067_warranty_management.sql',
     '068_g07_cycle_count.sql','069_g08_product_variants.sql',
     '080_product_manufacturer_barcode_aliases.sql',
-    '081_retail_smart_pack_groups.sql']);
+    '081_retail_smart_pack_groups.sql',
+    '082_storefront_courier.sql','083_storefront_custom_domains.sql',
+    '084_merchant_pathao_courier.sql','085_courier_environment_evidence.sql']);
   for(const f of MIGRATION_FILES)await owner.query(await readFile(new URL('../sql/'+f,import.meta.url),'utf8'));
   const [ownerA,ownerB,cashier,shopA,shopB,repeat,once,zero,archived,buyerB]=
     Array.from({length:10},()=>randomUUID());

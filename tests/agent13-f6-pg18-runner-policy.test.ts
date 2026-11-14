@@ -5,11 +5,14 @@ import {MIGRATION_FILES} from '../src/migration-manifest.js';
 
 test('A13 F6 disposable PG18 runner pins 065, 069, manufacturer 080 and Smart Pack 081 lineage',async()=>{
   const runner=await readFile(new URL('../scripts/agent13-f6-pg18-qa.mjs',import.meta.url),'utf8');
-  assert.equal(MIGRATION_FILES.length,67,'review manifest drift and runner before an operator QA');
+  assert.equal(MIGRATION_FILES.length,71,'the former 67-file operator runner is not approval for four courier candidates');
   assert.equal(MIGRATION_FILES[60],'065_g11_coupon_financial_ledger.sql');
   assert.equal(MIGRATION_FILES[64],'069_g08_product_variants.sql');
   assert.equal(MIGRATION_FILES[65],'080_product_manufacturer_barcode_aliases.sql');
-  assert.equal(MIGRATION_FILES.at(-1),'081_retail_smart_pack_groups.sql');
+  assert.equal(MIGRATION_FILES[66],'081_retail_smart_pack_groups.sql');
+  assert.deepEqual(MIGRATION_FILES.slice(67),['082_storefront_courier.sql',
+    '083_storefront_custom_domains.sql','084_merchant_pathao_courier.sql',
+    '085_courier_environment_evidence.sql']);
   assert.equal(new Set(MIGRATION_FILES).size,MIGRATION_FILES.length);
   assert.match(runner,/assert\.equal\(MIGRATION_FILES\[60\],'065_g11_coupon_financial_ledger\.sql'/);
   assert.match(runner,/assert\.equal\(MIGRATION_FILES\[64\],'069_g08_product_variants\.sql'/);

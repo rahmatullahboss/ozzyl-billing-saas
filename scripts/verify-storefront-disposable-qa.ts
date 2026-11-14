@@ -35,6 +35,8 @@ try{
   config.databaseUrl=isolatedApp.toString();
   const {migrate}=await import('../src/migrate.js');
   await migrate();
+  // Verify the same 71-file schema is a strict no-op on a second local run.
+  await migrate();
   const result=spawnSync(process.execPath,
     ['--import','tsx','--test','tests/storefront-policy.test.ts','tests/storefront.integration.test.ts'],
     {cwd:process.cwd(),env:{...process.env,

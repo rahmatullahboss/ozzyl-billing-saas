@@ -1,0 +1,32 @@
+.oz-integration-root{margin-top:20px;color:#183b49}
+.oz-integration-root>h3{display:flex;gap:8px;align-items:center;font-size:20px;margin:0 0 6px}
+.oz-integration-root>p{font-size:13px;color:#728692;margin:0 0 16px}
+.oz-integration-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.oz-integration-card{border:1px solid #e0e9eb;background:white;border-radius:13px;padding:20px;margin-bottom:14px;min-width:0}
+.oz-integration-card h4{margin:0 0 11px;display:flex;gap:9px;align-items:center;font-size:16px}
+.oz-integration-card p{font-size:12px;line-height:1.7;color:#728692}
+.oz-integration-card label{display:flex;flex-direction:column;gap:6px;font-size:12px;font-weight:750;margin:12px 0}
+.oz-integration-card input:not([type=checkbox]),.oz-integration-card select{border:1px solid #d3e4e5;padding:10px 11px;background:#fff;color:#163a4a;border-radius:8px;width:100%;font:inherit;min-height:42px}
+.oz-integration-card .oz-integration-check{display:flex;flex-direction:row;align-items:center;gap:8px;color:#08766c}
+.oz-integration-check input{width:18px;height:18px;accent-color:#08796f}
+.oz-integration-card button{border:0;background:#087c72;color:#fff;border-radius:8px;padding:10px 12px;font-weight:800;font-size:12px;display:inline-flex;align-items:center;gap:7px;cursor:pointer}
+.oz-integration-card button:disabled{opacity:.45;cursor:not-allowed}
+.oz-integration-card small{display:flex;gap:6px;align-items:start;font-size:11px;line-height:1.6;color:#8596a0;margin:11px 0}
+.oz-integration-dns{background:#f1f8f6;border:1px solid #d5e6e0;border-radius:8px;padding:12px;font-size:12px}
+.oz-integration-dns>strong{display:block;color:#08766c;font-size:12px}
+.oz-integration-dns p{margin:9px 0 4px}
+.oz-integration-dns code{display:block;overflow-wrap:anywhere;font-size:11px;color:#174a58;background:#fff;border-radius:6px;padding:7px}
+.oz-integration-dns a{font-size:12px;color:#0a8076;font-weight:750;display:inline-flex;align-items:center;gap:7px;margin-top:10px}
+.oz-integration-actions{display:flex;flex-wrap:wrap;gap:8px;margin:13px 0}
+.oz-integration-shipments{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.oz-integration-shipments article{border:1px solid #e4eaec;padding:11px;border-radius:9px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:space-between}
+.oz-integration-shipments strong{display:block;font-size:12px}
+.oz-integration-shipments small{display:block;font-size:10px;margin:2px 0}
+.oz-integration-shipments span{font-size:10px;font-weight:850;border-radius:10px;padding:5px 8px;background:#ecf5f4;color:#0e7068}
+.oz-integration-shipments .oz-courier-reconcile_required{color:#af4b14;background:#fff2d5}
+.oz-integration-shipments a{font-size:11px;display:flex;align-items:center;gap:4px;color:#08786e}
+.oz-integration-card .oz-integration-refresh{margin-top:14px;background:#eef6f4;color:#08776d}
+.oz-integration-error,.oz-integration-success{padding:11px;border-radius:8px;font-size:12px;margin:10px 0}
+.oz-integration-error{background:#fff0ed;color:#a73f30}
+.oz-integration-success{background:#e9f8ef;color:#0a7358;display:flex;gap:8px;align-items:center}
+@media(max-width:750px){.oz-integration-grid,.oz-integration-shipments{grid-template-columns:1fr}.oz-integration-card{padding:14px}}

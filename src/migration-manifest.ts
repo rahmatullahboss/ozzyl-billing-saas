@@ -52,19 +52,20 @@ export const MIGRATION_FILES=[
   '062_auth_identity_control_acl_lockdown.sql',
   '063_consent_authenticated_writer.sql',
   '064_membership_row_lock_anchor.sql',
-  // G11 Coupon financial evidence; forward-only release candidate, activation OFF by default.
+  // Historical canonical lineage: do not rewrite or reuse these file identities.
   '065_g11_coupon_financial_ledger.sql',
-  // Optional storefront COD request ledger, OFF until owner enables per shop.
   '066_storefront_requests.sql',
-  // Optional warranty coverage and append-only claim history.
   '067_warranty_management.sql',
-  // Agent05 G07/G08 optional inventory, both OFF until release approval.
   '068_g07_cycle_count.sql',
   '069_g08_product_variants.sql',
-  // Independent manufacturer GTIN aliases, with immutable internal Code128.
   '080_product_manufacturer_barcode_aliases.sql',
-  // Smart Pack selection groups, additive only; activation OFF until release acceptance.
-  '081_retail_smart_pack_groups.sql'
+  '081_retail_smart_pack_groups.sql',
+  // A00 RESERVATION PENDING: forward-only courier/domain SQL candidates after 081.
+  // Never apply to live PG until A00 approves 082–085 namespace and release gates.
+  '082_storefront_courier.sql',
+  '083_storefront_custom_domains.sql',
+  '084_merchant_pathao_courier.sql',
+  '085_courier_environment_evidence.sql'
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.
@@ -129,7 +130,7 @@ export function assertMigrationNamespaceCompatible(
  */
 export function assertMigrationPrefix(recorded:ReadonlySet<string>):void{
   const earlyBarcode080=
-    MIGRATION_FILES.length===67 &&
+    MIGRATION_FILES.length>=67 &&
     MIGRATION_FILES[60]==='065_g11_coupon_financial_ledger.sql' &&
     MIGRATION_FILES[61]==='066_storefront_requests.sql' &&
     MIGRATION_FILES[62]==='067_warranty_management.sql' &&
