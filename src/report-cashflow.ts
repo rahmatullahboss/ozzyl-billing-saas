@@ -24,14 +24,19 @@ export function splitRecordedExchangeMethods(methods:FlowMethod[]):{
   actual:FlowMethod[];internalMinor:number
 }{
   const actual:FlowMethod[]=[];
-  let internal=0n;
+  let internal=0n,physical=0n;
   for(const row of methods){
     if(!Number.isSafeInteger(row.totalMinor)||row.totalMinor<0)
       throw Error('REPORT_AMOUNT_INVALID');
     if(row.method==='EXCHANGE_CREDIT')internal+=BigInt(row.totalMinor);
-    else if(['CASH','MANUAL_MOBILE','MANUAL_BANK'].includes(row.method))actual.push(row);
+    else if(['CASH','MANUAL_MOBILE','MANUAL_BANK'].includes(row.method)){
+      physical+=BigInt(row.totalMinor);
+      actual.push(row);
+    }
     else throw Error('REPORT_UNKNOWN_FINANCIAL_METHOD');
   }
+  // Source rows are individually safe, but summed method groups can overflow.
+  reportMinor(physical);
   return {actual,internalMinor:reportMinor(internal)};
 }
 const safeTotal=(methods:FlowMethod[]):number=>
