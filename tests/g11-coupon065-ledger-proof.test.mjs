@@ -61,6 +61,22 @@ test('future 066-069 and 080 must be sequential and checksum-exact after 065',()
   assert.ok(fullyInstalled([...baseline,candidate,future[1]])
     .errors.includes('FUTURE_MIGRATION_PREFIX_GAP'));
 });
+test('live 065 then independently deployed 080 is checksum-exact but remains release HOLD',()=>{
+  const early=[...baseline,candidate,{
+    filename:'080_product_manufacturer_barcode_aliases.sql',
+    checksum:expected.checksums.get('080_product_manufacturer_barcode_aliases.sql')
+  }];
+  const result=fullyInstalled(early);
+  assert.equal(result.earlyBarcode080Verified,true);
+  assert.equal(result.recordedEntries,62);
+  assert.equal(result.productionGo,false);
+  assert.equal(result.errors.includes('FUTURE_MIGRATION_PREFIX_GAP'),false);
+  assert.ok(result.errors.includes('SOURCE_MANIFEST_PENDING_ON_PRODUCTION'));
+  const bad=fullyInstalled(early.map(row=>row.filename.startsWith('080_')?
+    {...row,checksum:'0'.repeat(64)}:row));
+  assert.equal(bad.earlyBarcode080Verified,false);
+  assert.ok(bad.errors.includes('FUTURE_MIGRATION_CHECKSUM_MISMATCH'));
+});
 test('filenames alone cannot certify stale historical SQL hash',()=>{
   const rows=baseline.map((r,i)=>i===10?
     {...r,checksum:'0'.repeat(64)}:r);

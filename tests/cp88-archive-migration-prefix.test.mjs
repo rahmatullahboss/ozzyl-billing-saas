@@ -17,7 +17,21 @@ test('CP88 restored archive has exact immutable 061-entry prefix through Coupon 
  const v=verifyRestoredArchiveMigrationPrefix(rows,files,checksums);
  assert.deepEqual(v,{preUpgradeArchiveLedgerEntries:61,
    preUpgradeArchivePrefixSha256Parity:true,
-   preUpgradeCoupon065Verified:true,sourceWasIndependentlyRestoredArchive:true});
+   preUpgradeCoupon065Verified:true,sourceWasIndependentlyRestoredArchive:true,
+    preUpgradeBarcode080EarlyVerified:false});
+});
+test('CP88 authentic archive can contain already-applied Barcode 080 after Coupon 065',async()=>{
+  const {files,checksums,rows}=await fixture();
+  const early=[...rows,{filename:files[65],checksum:checksums[65]}];
+  const accepted=verifyRestoredArchiveMigrationPrefix(early,files,checksums);
+  assert.equal(accepted.preUpgradeArchiveLedgerEntries,62);
+  assert.equal(accepted.preUpgradeBarcode080EarlyVerified,true);
+  assert.throws(()=>verifyRestoredArchiveMigrationPrefix(
+    [...rows,{...early[61],checksum:'f'.repeat(64)}],files,checksums),
+    /CP88_ARCHIVE_LEDGER_PREFIX_OR_SHA256_MISMATCH/);
+  assert.throws(()=>verifyRestoredArchiveMigrationPrefix(
+    [...rows,early[61],{filename:files[61],checksum:checksums[61]}],files,checksums),
+    /CP88_ARCHIVE_LEDGER_PREFIX_OR_SHA256_MISMATCH/);
 });
 test('CP88 rejects stale 51 archive and missing Coupon 065 before any upgrade',async()=>{
  const {files,checksums,rows}=await fixture();

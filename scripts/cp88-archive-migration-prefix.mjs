@@ -16,16 +16,22 @@ export function verifyRestoredArchiveMigrationPrefix(
    throw Error('CP88_ARCHIVE_SOURCE_MANIFEST_UNREVIEWED');
  if(rows.length<61||rows.length>candidateFiles.length)
    throw Error('CP88_ARCHIVE_LEDGER_TOO_OLD_OR_UNEXPECTED');
- for(let i=0;i<rows.length;i++){
-   if(rows[i]?.filename!==candidateFiles[i]||
+ // Only the exact 61-row Coupon065 prefix plus an independently installed
+  // Barcode 080 may precede A00 066–069; all other gaps fail closed.
+  const earlyBarcode080=rows.length===62&&
+    rows[61]?.filename==='080_product_manufacturer_barcode_aliases.sql';
+  for(let i=0;i<rows.length;i++){
+    const sourceIndex=earlyBarcode080&&i===61?65:i;
+   if(rows[i]?.filename!==candidateFiles[sourceIndex]||
      !SHA256.test(rows[i]?.checksum??'')||
-     rows[i].checksum!==candidateChecksums[i])
+     rows[i].checksum!==candidateChecksums[sourceIndex])
      throw Error('CP88_ARCHIVE_LEDGER_PREFIX_OR_SHA256_MISMATCH');
  }
  return Object.freeze({
    preUpgradeArchiveLedgerEntries:rows.length,
    preUpgradeArchivePrefixSha256Parity:true,
    preUpgradeCoupon065Verified:true,
-   sourceWasIndependentlyRestoredArchive:true
+   sourceWasIndependentlyRestoredArchive:true,
+    preUpgradeBarcode080EarlyVerified:earlyBarcode080
  });
 }

@@ -94,8 +94,18 @@ export async function migrate():Promise<void>{
       if(hasShops.rows[0].value)
         throw new MigrationHistoryError('EMPTY_HISTORY','Existing database has an empty migration ledger');
     }
-    // A later applied version without every earlier version is corruption,
-    // not a reason to replay an older historical DDL out of order.
+    // Authenticate every already-applied SQL SHA before considering the
+    // narrowly pinned 065→080 production history. A forged 080 checksum must
+    // never qualify for the known out-of-order adoption exception.
+    for(const script of scripts){
+      const checksum=recorded.get(script.filename);
+      if(checksum!==undefined&&checksum!==script.checksum)
+        throw new MigrationHistoryError('MIGRATION_CHECKSUM_MISMATCH',
+          'Previously recorded SQL was modified: '+script.filename);
+    }
+    // Other history gaps still fail closed. The only exception permits a
+    // verified, existing 080 after the immutable 065 prefix, then atomically
+    // applies the missing 066–069 without rerunning 080.
     assertMigrationPrefix(new Set(recorded.keys()));
     let applied=0,skipped=0;
     for(const script of scripts){

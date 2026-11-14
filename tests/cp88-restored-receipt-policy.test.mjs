@@ -13,6 +13,7 @@ async function fixture(){
    verifiedMigrationLedgerEntries:manifest.length,
    verifiedMigrationSha256Parity:true,
    preUpgradeArchivePrefixSha256Parity:true,preUpgradeCoupon065Verified:true,
+    preUpgradeBarcode080EarlyVerified:false,
    sourceWasIndependentlyRestoredArchive:true,
    preUpgradeArchiveLedgerEntries:61,
    firstRunApplied:manifest.length-61,
@@ -80,6 +81,15 @@ test('CP88 joined receipt denies source drift, missing prefix, rogue role and te
    /CP88_JOINED_SOURCE_MANIFEST_INVALID|CP88_RESTORED_DB_RECEIPT_INVALID/);
  assert.throws(()=>assertJoinedRestoredDbReceipt(db,backup,manifest.slice(0,60)),
    /CP88_JOINED_SOURCE_MANIFEST_INVALID/);
+});
+test('CP88 authentic 62-row live Barcode080 archive expects 4 forward migrations',async()=>{
+  const {manifest,backup,db}=await fixture();
+  const live={...db,preUpgradeArchiveLedgerEntries:62,
+    preUpgradeBarcode080EarlyVerified:true,firstRunApplied:4};
+  const result=assertJoinedRestoredDbReceipt(live,backup,manifest);
+  assert.equal(result.archiveEntriesVerified,62);
+  assert.equal(result.forwardMigrationsApplied,4);
+  assert.equal(result.replaySkipped,66);
 });
 test('CP88 joined receipt works on post-080 archive without assumed missing migrations',async()=>{
  const {manifest,backup,db}=await fixture();

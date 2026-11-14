@@ -99,6 +99,20 @@ test('CP80 missing historical POSNEXT entry cannot be masked by Dealer append',(
  assert.throws(()=>assertMigrationPrefix(fake),
   e=>e instanceof MigrationHistoryError&&e.reason==='MIGRATION_HISTORY_GAP');
 });
+test('CP80 live Coupon065→Barcode080 ledger is the one reviewed forward-only adoption exception',()=>{
+  const initial=new Set([...MIGRATION_FILES.slice(0,61),MIGRATION_FILES[65]]);
+  assert.equal(initial.size,62);
+  assert.doesNotThrow(()=>assertMigrationPrefix(initial));
+  // Never accept a non-080 gap, unknown migration, a missing historical row,
+  // or a partially installed 066–069 namespace ahead of the remaining gap.
+  for(const tampered of [
+    new Set([...MIGRATION_FILES.slice(0,60),MIGRATION_FILES[65]]),
+    new Set([...MIGRATION_FILES.slice(0,61),MIGRATION_FILES[64]]),
+    new Set([...initial,'079_unapproved.sql']),
+    new Set([...initial,MIGRATION_FILES[61]])
+  ])assert.throws(()=>assertMigrationPrefix(tampered),
+      e=>e instanceof MigrationHistoryError&&e.reason==='MIGRATION_HISTORY_GAP');
+});
 test('CP80 numeric reuse/unknown names are blocked before any schema operations',()=>{
  assert.throws(()=>assertMigrationNamespaceCompatible(
    [...MIGRATION_FILES,'040_shadow_feature.sql'],[]));
