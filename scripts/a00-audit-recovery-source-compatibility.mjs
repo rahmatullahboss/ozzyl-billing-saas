@@ -27,7 +27,7 @@ export function auditRecoverySourceCompatibility(
   if(!cp88.includes('assertJoinedRestoredDbReceipt(db,backup,candidateFiles)')||
      !cp88.includes('candidateFiles=expectedManifestFiles('))
     pending.push('RESTORED_JOINED_RECEIPT_POLICY_MISSING');
-  if(!restoredCopy.includes('assertDealerRecoveryLineage(MIGRATION_FILES)'))
+  if(!restoredCopy.includes('assertDealerRecoveryLineage(candidateFiles)'))
     pending.push('RESTORED_COPY_LINEAGE_GUARD_MISSING');
   if(!cp88.includes('assertJoinedRestoredDbReceipt(db,backup,candidateFiles)')||
      !restoredCopy.includes('verifyRestoredArchiveMigrationPrefix(')||

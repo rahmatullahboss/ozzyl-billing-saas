@@ -7,7 +7,7 @@ import {assertDealerRecoveryLineage} from '../scripts/cp88-candidate-recovery-li
 const candidate=()=>readFile(new URL('../src/migration-manifest.ts',import.meta.url),'utf8')
   .then(expectedManifestFiles);
 
-test('CP88 exact 71-file lineage preserves Dealer 040–053 and 054–085 security suffix',async()=>{
+test('CP88 exact 72-file lineage preserves Dealer 040–053 and 054–085 security suffix',async()=>{
  const source=await candidate();
  const dealer=assertDealerRecoveryLineage(source);
  assert.equal(dealer.length,14);
@@ -19,7 +19,8 @@ test('CP88 exact 71-file lineage preserves Dealer 040–053 and 054–085 securi
  assert.equal(source[66],'081_retail_smart_pack_groups.sql');
   assert.deepEqual(source.slice(67),[
     '082_storefront_courier.sql','083_storefront_custom_domains.sql',
-    '084_merchant_pathao_courier.sql','085_courier_environment_evidence.sql'
+    '084_merchant_pathao_courier.sql','085_courier_environment_evidence.sql',
+     '086_auth_session_delete_lockdown.sql'
   ]);
 });
 test('CP88 old 54 or 61-count source never passes current candidate',async()=>{
@@ -31,14 +32,14 @@ test('CP88 old 54 or 61-count source never passes current candidate',async()=>{
 });
 test('CP88 tampered 054, 055, 062, Coupon 065 or swapped Inventory versions fail closed',async()=>{
  const source=await candidate();
- for(const i of [49,50,57,60,63,64,65,66,67,68,69,70]){
+ for(const i of [49,50,57,60,63,64,65,66,67,68,69,70,71]){
    const changed=[...source];
    changed[i]='999_unapproved_sql.sql';
    assert.throws(()=>assertDealerRecoveryLineage(changed),
-     /RESTORE_CANONICAL_DEALER_SECURITY_SUFFIX_MISMATCH/);
+     /RESTORE_CANONICAL_DEALER_SECURITY_SUFFIX_MISMATCH|RESTORE_CANONICAL_MANIFEST_LENGTH_OR_DUPLICATE/);
  }
  const reorder=[...source];
  [reorder[63],reorder[64]]=[reorder[64],reorder[63]];
  assert.throws(()=>assertDealerRecoveryLineage(reorder),
-   /RESTORE_CANONICAL_DEALER_SECURITY_SUFFIX_MISMATCH/);
+   /RESTORE_CANONICAL_DEALER_SECURITY_SUFFIX_MISMATCH|RESTORE_CANONICAL_MANIFEST_LENGTH_OR_DUPLICATE/);
 });

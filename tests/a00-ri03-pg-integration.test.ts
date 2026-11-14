@@ -66,7 +66,7 @@ test('A00 RI03 real PostgreSQL 18: adjusted customer spending, archived, zero, R
     '080_product_manufacturer_barcode_aliases.sql',
     '081_retail_smart_pack_groups.sql',
     '082_storefront_courier.sql','083_storefront_custom_domains.sql',
-    '084_merchant_pathao_courier.sql','085_courier_environment_evidence.sql']);
+    '084_merchant_pathao_courier.sql','085_courier_environment_evidence.sql','086_auth_session_delete_lockdown.sql']);
   for(const f of MIGRATION_FILES)await owner.query(await readFile(new URL('../sql/'+f,import.meta.url),'utf8'));
   const [ownerA,ownerB,cashier,shopA,shopB,repeat,once,zero,archived,buyerB]=
     Array.from({length:10},()=>randomUUID());

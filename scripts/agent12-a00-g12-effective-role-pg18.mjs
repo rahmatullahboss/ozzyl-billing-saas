@@ -1,5 +1,5 @@
 /** Local-only candidate SQL proof for Issue #23. Never connects to production.
- * Reviewed candidate migration ledger contains 71 entries. Proposed session DELETE revoke
+ * Reviewed candidate migration ledger contains 72 entries. Canonical 086 session DELETE revoke
  * is applied ONLY to an ephemeral loopback PG18 Docker container.
  */
 import assert from 'node:assert/strict';
@@ -30,7 +30,7 @@ const sessionRole='ozzyl_session_qa_'+tag;
 const controlRole='ozzyl_control_qa_'+tag;
 let owner,app,writer,control,server,vite,browser,smtp,cleanupDb,cleanupSession,cleanupControl;
 let started=false,stage='START';
-const evidence={status:'NOT_RUN',sourceSha:actualSha,productionDatabaseMutated:false,qaOnlyUnnumberedSql:true,canonicalMigrations:71};
+const evidence={status:'NOT_RUN',sourceSha:actualSha,productionDatabaseMutated:false,qaOnlyUnnumberedSql:false,canonicalMigrations:72};
 function command(bin,args,env=process.env){
   const out=spawnSync(bin,args,{cwd:process.cwd(),env,encoding:'utf8',timeout:105000,maxBuffer:3*1024*1024});
   if(out.error||out.status!==0)throw Error('LOCAL_QA_COMMAND_FAILED_'+bin+'_'+args[0]);
@@ -76,13 +76,13 @@ try{
   const parse=s=>s.split('\n').map(line=>{try{return JSON.parse(line);}catch{return null;}})
     .find(x=>x?.status==='MIGRATION_PASS');
   const applied=parse(command(process.execPath,['--import','tsx','src/migrate.ts'],env));
-  assert.equal(applied?.applied,71);assert.equal(applied?.ledgerEntries,71);
+  assert.equal(applied?.applied,72);assert.equal(applied?.ledgerEntries,72);
   const replay=parse(command(process.execPath,['--import','tsx','src/migrate.ts'],env));
-  assert.equal(replay?.applied,0);assert.equal(replay?.skipped,71);
+  assert.equal(replay?.applied,0);assert.equal(replay?.skipped,72);
   stage='VERIFY_CANONICAL_PRIOR_PRIVILEGE';
   const genericBefore=(await owner.query("SELECT has_table_privilege('ozzyl_app','public.sessions','DELETE') AS allowed")).rows[0].allowed;
-  assert.equal(genericBefore,true,'canonical 065 still leaves generic session DELETE for staged migration');
-  evidence.canonicalGenericSessionDeleteAllowed=true;
+  assert.equal(genericBefore,false,'canonical 086 must revoke generic session DELETE');
+  evidence.canonicalGenericSessionDeleteAllowed=false;
   // Prove an already committed session row survives the forward-only ACL delta.
   const retainedUser=randomUUID();
   const retainedDigest=createHash('sha256').update(randomBytes(32)).digest('hex');
@@ -90,8 +90,7 @@ try{
     [retainedUser,'retained-'+tag+'@example.invalid']);
   await owner.query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '1 day')",
     [retainedDigest,retainedUser]);
-  stage='QA_ONLY_FORWARD_DELTA';
-  await owner.query(readFileSync('sql/candidates/UNNUMBERED_auth_p0_session_delete_lockdown.sql','utf8'));
+  stage='CANONICAL_086_SESSION_LOCKDOWN';
   assert.equal((await owner.query('SELECT count(*)::int AS n FROM sessions WHERE token_hash=$1',
     [retainedDigest])).rows[0].n,1,'forward ACL cannot delete or rewrite existing sessions');
   evidence.preExistingCommittedSessionPreserved=true;
@@ -276,7 +275,7 @@ try{
   Object.assign(evidence,{genericSessionInsertDenied:true,genericSessionDeleteDenied:true,
     genericMembershipInsertDenied:true,restrictedSetRoleDenied:true,
     trustedPasswordLogin:true,trustedLogout:true,revokedCookieDenied:true,
-    crossShopDenied:true,canonicalReplaySkipped:71,realGoogleTokenCertified:false,
+    crossShopDenied:true,canonicalReplaySkipped:72,realGoogleTokenCertified:false,
     liveRoleGrantsCertified:false});
 }catch(e){
   evidence.status='AGENT12_AUTH_P0_PROD_EQUIVALENT_PG18_FAIL';

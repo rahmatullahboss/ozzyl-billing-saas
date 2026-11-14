@@ -74,9 +74,9 @@ export function assertG20IndependentRestore(result,sha,archive){
   assert.equal(result.verifiedCodeSha,sha,'G20_RESTORED_SOURCE_SHA_MISMATCH');
   assert.equal(result.databaseArchiveUtc,archive.archiveUtc,'G20_RESTORED_ARCHIVE_MISMATCH');
   assert.equal(result.productionR2ObjectsRead,2,'G20_INDEPENDENT_OBJECT_COUNT_INVALID');
-  assert.equal(result.migrationLedgerVerified,71,'G20_RESTORED_LEDGER_INCOMPLETE');
+  assert.equal(result.migrationLedgerVerified,72,'G20_RESTORED_LEDGER_INCOMPLETE');
   assert.equal(result.archiveOriginalLedgerVerified,62,'G20_RESTORED_LIVE_HISTORY_MISMATCH');
-  assert.equal(result.firstMigrationRunApplied,9,'G20_RESTORED_FORWARD_COUNT_MISMATCH');
+  assert.equal(result.firstMigrationRunApplied,10,'G20_RESTORED_FORWARD_COUNT_MISMATCH');
   assert.equal(result.secondMigrationRunApplied,0,'G20_RESTORED_REPLAY_NOT_IDEMPOTENT');
   assert.equal(result.mediaObjectsRestored,archive.mediaObjects,
     'G20_MEDIA_RESTORE_OBJECT_COUNT_MISMATCH');

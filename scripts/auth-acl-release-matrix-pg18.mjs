@@ -5,7 +5,6 @@
  */
 import assert from 'node:assert/strict';
 import {randomBytes,randomUUID} from 'node:crypto';
-import {readFileSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import pg from 'pg';
 
@@ -21,7 +20,7 @@ const controlSecret=randomBytes(24).toString('hex');
 const sessionLogin='ozzyl_acl_session_'+tag;
 const controlLogin='ozzyl_acl_control_'+tag;
 let owner,app,session,control,started=false,stage='START';
-const report={status:'NOT_RUN',productionMutated:false,canonicalCount:71,
+const report={status:'NOT_RUN',productionMutated:false,canonicalCount:72,
   candidateAppliedOnlyInDisposableDb:true,positive:[],negative:[],roles:{},ownership:{}};
 const command=(bin,args,env=process.env)=>{
   const r=spawnSync(bin,args,{cwd:process.cwd(),env,encoding:'utf8',timeout:110000,maxBuffer:2*1024*1024});
@@ -72,13 +71,12 @@ try{
   const parsed=s=>s.split('\n').map(line=>{try{return JSON.parse(line);}catch{return null;}})
     .find(r=>r?.status==='MIGRATION_PASS');
   const migrate=parsed(command(process.execPath,['--import','tsx','src/migrate.ts'],env));
-  check(migrate?.applied===71&&migrate?.ledgerEntries===71,'71_checksum_migrations_apply','positive');
+  check(migrate?.applied===72&&migrate?.ledgerEntries===72,'72_checksum_migrations_apply','positive');
   const replay=parsed(command(process.execPath,['--import','tsx','src/migrate.ts'],env));
-  check(replay?.applied===0&&replay?.skipped===71,'71_checksum_migrations_idempotent','positive');
-  check((await row(owner,"SELECT has_table_privilege('ozzyl_app','public.sessions','DELETE') AS allowed")).allowed===true,
-    'canonical_prelockdown_session_delete_still_allowed','positive');
-  stage='CANDIDATE';
-  await owner.query(readFileSync('sql/candidates/UNNUMBERED_auth_p0_session_delete_lockdown.sql','utf8'));
+  check(replay?.applied===0&&replay?.skipped===72,'72_checksum_migrations_idempotent','positive');
+  check((await row(owner,"SELECT has_table_privilege('ozzyl_app','public.sessions','DELETE') AS allowed")).allowed===false,
+    'canonical_086_generic_session_delete_revoked','positive');
+  stage='POST_LOCKDOWN';
   for(const [role,secret,group] of [
     [sessionLogin,sessionSecret,'ozzyl_auth_session_writer'],
     [controlLogin,controlSecret,'ozzyl_auth_control_writer']]){
