@@ -66,6 +66,15 @@ test('CP88 joined receipt denies source drift, missing prefix, rogue role and te
    {...db,mediaObjectBytesCertified:true}
  ])assert.throws(()=>assertJoinedRestoredDbReceipt(modified,backup,manifest),
    /CP88_RESTORED_DB_RECEIPT_INVALID/);
+ const changedSuffix=[...manifest];
+ [changedSuffix[63],changedSuffix[64]]=[changedSuffix[64],changedSuffix[63]];
+ assert.throws(()=>assertJoinedRestoredDbReceipt(db,backup,changedSuffix),
+   /CP88_JOINED_SOURCE_MANIFEST_INVALID/);
+ assert.throws(()=>assertJoinedRestoredDbReceipt(db,backup,
+   [...manifest,'070_unapproved.sql']),/CP88_JOINED_SOURCE_MANIFEST_INVALID/);
+ const forged066=[...manifest];forged066[61]='066_duplicate_writer.sql';
+ assert.throws(()=>assertJoinedRestoredDbReceipt(db,backup,forged066),
+   /CP88_JOINED_SOURCE_MANIFEST_INVALID/);
  const reordered=[...manifest];[reordered[59],reordered[60]]=[reordered[60],reordered[59]];
  assert.throws(()=>assertJoinedRestoredDbReceipt(db,backup,reordered),
    /CP88_JOINED_SOURCE_MANIFEST_INVALID|CP88_RESTORED_DB_RECEIPT_INVALID/);

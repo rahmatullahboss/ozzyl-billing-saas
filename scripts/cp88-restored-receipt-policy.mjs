@@ -1,3 +1,5 @@
+import {assertDealerRecoveryLineage} from './cp88-candidate-recovery-lineage.mjs';
+
 /**
  * CP88 independent joined-restore policy for a verified disposable database
  * receipt. Source manifest is independently loaded from the exact Git SHA.
@@ -5,10 +7,10 @@
  */
 const isInt=(x)=>Number.isSafeInteger(x)&&x>=0;
 export function assertJoinedRestoredDbReceipt(db,backup,manifest){
-  if(!Array.isArray(manifest)||manifest.length<61||
-     manifest[60]!=='065_g11_coupon_financial_ledger.sql'||
-     new Set(manifest).size!==manifest.length)
-    throw Error('CP88_JOINED_SOURCE_MANIFEST_INVALID');
+  // The outer R2 acceptance boundary must independently reject a swapped or
+  // appended 066–069 migration, even when a forged receipt claims checksums.
+  try{assertDealerRecoveryLineage(manifest);}
+  catch{throw Error('CP88_JOINED_SOURCE_MANIFEST_INVALID');}
   const count=manifest.length;
   if(db?.status!=='PASS'||db.productionDatabaseMutated!==false||
      db.mediaObjectBytesCertified!==false||
