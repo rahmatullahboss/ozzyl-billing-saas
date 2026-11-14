@@ -1,0 +1,332 @@
+/**
+ * G10 canonical writer adapter — provisional 079 only, NEVER auto-mounted.
+ * No second invoice/refund/stock writer: use returnPartialTrackedOrder,
+ * createOrder and the existing tracked stock engine in the SAME PoolClient.
+ *
+ * The internal "EXCHANGE_CREDIT" payment/refund method is NONCASH. It is
+ * permitted only with A00-approved 079, a dedicated restricted exchange
+ * executor login, all reporting classified correctly, and the feature OFF
+ * until independent real-PG financial certification.
+ *
+ * V1 safe subset: original fully paid tracked order with one never-returned
+ * physical line, full or partial quantity, replacement TOTAL >= credit.
+ * Smaller replacements need a split cash refund + internal transfer that the
+ * canonical return writer cannot yet express; fail closed instead of lying.
+ */
+import type {PoolClient} from 'pg';
+import type {ShopActor} from '../auth.js';
+import type {UnitCode} from '../../shared/quantity-units.js';
+import {quantityToBaseUnits} from '../../shared/quantity-units.js';
+import {readTaxPolicy,readInvoiceTaxSnapshot} from '../retail/tax-service.js';
+import {g11CouponLedgerPresent} from '../g11-coupon-aware-financial-tx.js';
+import {returnPartialTrackedOrder} from '../order-partial-return-repository.js';
+import {createOrder,type OrderStockPort} from '../order-delivery-repository.js';
+import {reserveTrackedOrderStock,handoverTrackedOrderStock,
+  releaseUnpaidUndeliveredOrderStock} from '../order-stock-engine.js';
+import {calculateLines} from '../money.js';
+import type {OrderPaymentMethod} from '../../shared/order-delivery-contract.js';
+import type {ExistingExchangeWriterPorts,AtomicExchangeRequest,
+  LockedExchangeEvidence,ExchangeSettlement} from './exchange-atomic-workflow.js';
+
+const MAX=BigInt(Number.MAX_SAFE_INTEGER);
+const CREDIT='EXCHANGE_CREDIT' as OrderPaymentMethod; // provisional 079 DB-only method
+const price=(raw:unknown):bigint=>{
+  const value=String(raw);
+  if(!/^(0|[1-9][0-9]*)$/.test(value)||BigInt(value)>MAX)
+    throw new G10PortError('G10_MONETARY_EVIDENCE_INVALID');
+  return BigInt(value);
+};
+const n=(v:bigint)=>{
+  if(v<0n||v>MAX)throw new G10PortError('G10_AMOUNT_OUT_OF_RANGE');
+  return Number(v);
+};
+const mills=(raw:string)=>{
+  if(!/^(?:0|[1-9][0-9]{0,6})(?:\.[0-9]{1,3})?$/.test(raw))
+    throw new G10PortError('G10_QUANTITY_INVALID');
+  const [w,f='']=raw.split('.');
+  return BigInt(w)*1000n+BigInt(f.padEnd(3,'0'));
+};
+const today=()=>new Date(Date.now()+6*3600_000).toISOString().slice(0,10);
+export class G10PortError extends Error{
+  constructor(readonly code:string,readonly statusCode=409){super(code);}
+}
+type Original={
+  id:string;status:string;tracked_order:boolean;total_minor:string;
+  paid_minor:string;discount_minor:string;customer_name:string;
+  customer_phone:string;customer_address:string|null;
+};
+type Line={
+  id:string;product_id:string|null;quantity:string;
+  delivered_quantity:string;unit_code:UnitCode;total_minor:string;
+  requires_delivery:boolean;
+};
+type Product={
+  id:string;name:string;active:boolean;track_stock:boolean;
+  stock_on_hand:string;reserved_pieces:string;unit_code:UnitCode;
+  unit_price_minor:string;
+};
+type Context={original:Original;line:Line;replacement:Product;credit:bigint;
+  expectedNet:bigint;shopId:string;collected:bigint;collectionMethod:OrderPaymentMethod|null;
+  refundId?:string;returnId?:string;replacementId?:string;creditPaymentId?:string;
+  collectionPaymentIds?:string[]};
+
+/** Only trust the exact restricted LOGIN—not an HTTP body or app-role GUC. */
+export async function assertG10ExecutorTx(tx:PoolClient){
+  const identity=await tx.query<{allowed:boolean}>(`
+    SELECT session_user<>'ozzyl_app' AND current_user=session_user
+      AND NOT r.rolsuper AND NOT r.rolbypassrls AND NOT r.rolcreaterole
+      AND pg_has_role(session_user,'ozzyl_exchange_writer','USAGE') AS allowed
+    FROM pg_roles r WHERE r.rolname=session_user`);
+  if(identity.rows[0]?.allowed!==true)
+    throw new G10PortError('G10_DEDICATED_EXECUTOR_REQUIRED',503);
+}
+const stock:OrderStockPort={reserveTrackedOrderStock,handoverTrackedOrderStock,
+  releaseUnpaidUndeliveredOrderStock};
+
+export function createCanonicalExchangeWriterPorts():ExistingExchangeWriterPorts{
+  const byTx=new WeakMap<PoolClient,Context>();
+  const context=(tx:PoolClient,actor:ShopActor,body:AtomicExchangeRequest)=>{
+    const v=byTx.get(tx);
+    if(!v||v.shopId!==actor.shopId||v.original.id!==body.intent.originalInvoiceId)
+      throw new G10PortError('G10_LOCKED_CONTEXT_MISSING');
+    return v;
+  };
+  return {
+    async readLockedEvidence(tx,actor,body):Promise<LockedExchangeEvidence>{
+      await assertG10ExecutorTx(tx);
+      if(actor.role!=='OWNER')throw new G10PortError('G10_OWNER_ONLY',403);
+      if(price(body.recordedManualRefundNowMinor)>0n)
+        throw new G10PortError('G10_SPLIT_REFUND_WRITER_NOT_CERTIFIED');
+      // One original invoice lock is the serialization anchor for all
+      // concurrent requests with distinct idempotency keys.
+      const r=await tx.query<Original>(`SELECT id,status,tracked_order,
+        total_minor::text,paid_minor::text,discount_minor::text,
+        customer_name,customer_phone,customer_address
+        FROM invoices WHERE shop_id=$1 AND id=$2 FOR UPDATE`,
+        [actor.shopId,body.intent.originalInvoiceId]);
+      if(!r.rowCount)throw new G10PortError('G10_ORIGINAL_NOT_FOUND',404);
+      const original=r.rows[0];
+      if(original.status!=='POSTED'||!original.tracked_order)
+        throw new G10PortError('G10_TRACKED_ORIGINAL_REQUIRED');
+      const lines=await tx.query<Line>(`SELECT id,product_id,quantity::text,
+        delivered_quantity::text,unit_code,total_minor::text,requires_delivery
+        FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2
+        ORDER BY line_no,id`,[actor.shopId,original.id]);
+      const line=lines.rows.find(x=>x.id===body.intent.originalInvoiceLineId);
+      if(!line||!line.product_id||!line.requires_delivery||
+          !lines.rows.length||lines.rows.some(x=>!x.requires_delivery))
+        throw new G10PortError('G10_PHYSICAL_LINE_REQUIRED');
+      const gross=lines.rows.reduce((a,b)=>a+price(b.total_minor),0n);
+      const total=price(original.total_minor),paid=price(original.paid_minor);
+      if(gross<=0n||gross-price(original.discount_minor)!==total||
+        total===0n||paid!==total)throw new G10PortError('G10_ORIGINAL_FINANCIAL_UNSAFE');
+      let allocated=0n,net=0n;
+      for(let i=0;i<lines.rows.length;i++){
+        const l=lines.rows[i];
+        const share=i===lines.rows.length-1?total-allocated:
+          price(l.total_minor)*total/gross;
+        if(share<0n)throw new G10PortError('G10_DISCOUNT_INTEGRITY');
+        if(l.id===line.id)net=share;
+        allocated+=share;
+      }
+      const qty=mills(line.quantity),returned=mills(body.intent.returnedQuantity);
+      if(qty<=0n||returned<=0n||returned>qty)
+        throw new G10PortError('G10_RETURN_QUANTITY');
+      const credit=net*returned/qty;
+      if(credit<=0n)throw new G10PortError('G10_ZERO_CREDIT_UNSUPPORTED');
+      // Preflight + canonical partial writer both check cumulative returns.
+      const past=await tx.query<{qty:string;credit:string}>(`
+        SELECT COALESCE(SUM(l.quantity),0)::text AS qty,
+          COALESCE(SUM(l.credit_minor),0)::text AS credit
+        FROM invoice_order_partial_return_lines l
+        WHERE l.shop_id=$1 AND l.invoice_id=$2`,
+        [actor.shopId,original.id]);
+      const previous=await tx.query<{amount:string;refund:string}>(`
+        SELECT (SELECT COALESCE(SUM(credit_minor),0)::text
+          FROM invoice_order_partial_returns WHERE shop_id=$1
+          AND invoice_id=$2) AS amount,
+          (SELECT COALESCE(SUM(amount_minor),0)::text
+          FROM refund_records WHERE shop_id=$1
+          AND invoice_id=$2) AS refund`,[actor.shopId,original.id]);
+      const p=previous.rows[0];
+      if(price(p.amount)!==0n||price(p.refund)!==0n||
+         mills(past.rows[0].qty)!==0n||
+         price(past.rows[0].credit)!==0n)
+        throw new G10PortError('G10_ALREADY_EXCHANGED');
+      if((await readInvoiceTaxSnapshot(tx,actor.shopId,original.id))!==null)
+        throw new G10PortError('G10_ORIGINAL_TAX_NOT_SUPPORTED');
+      const tax=await readTaxPolicy(tx,actor.shopId,true);
+      if(tax.enabled)throw new G10PortError('G10_TAX_POLICY_NOT_SUPPORTED');
+      let hasCoupon=false;
+      if(g11CouponLedgerPresent()){
+        const coupons=await tx.query(`
+          SELECT 1 FROM g11_coupon_redemptions
+          WHERE shop_id=$1 AND invoice_id=$2 LIMIT 1`,[actor.shopId,original.id]);
+        hasCoupon=Boolean(coupons.rowCount);
+      }
+      if(hasCoupon)throw new G10PortError('G10_COUPON_REVERSAL_NOT_CERTIFIED');
+      // Stable lexicographic catalog row locking before either canonical writer.
+      const ids=[...new Set([line.product_id,body.intent.replacementProductId])].sort();
+      const products=new Map<string,Product>();
+      for(const id of ids){
+        const q=await tx.query<Product>(`SELECT id,name,active,track_stock,
+          stock_on_hand::text,reserved_pieces::text,unit_code,
+          unit_price_minor::text FROM catalog_products
+          WHERE shop_id=$1 AND id=$2 FOR UPDATE`,[actor.shopId,id]);
+        if(!q.rows[0])throw new G10PortError('G10_CATALOG_PRODUCT_NOT_FOUND');
+        products.set(id,q.rows[0]);
+      }
+      const product=products.get(body.intent.replacementProductId)!;
+      if(!product.active||!product.track_stock)
+        throw new G10PortError('G10_REPLACEMENT_NOT_TRACKED_ACTIVE');
+      const available=price(product.stock_on_hand)-price(product.reserved_pieces);
+      if(available<0n||available>MAX)
+        throw new G10PortError('G10_STOCK_INTEGRITY');
+      const replacementTotal=BigInt(calculateLines([{
+        description:product.name,quantity:body.intent.replacementQuantity,
+        unitPriceMinor:n(price(product.unit_price_minor))
+      }]).totalMinor);
+      if(replacementTotal<credit)
+        throw new G10PortError('G10_SMALLER_REPLACEMENT_NEEDS_SPLIT_REFUND');
+      const received=price(body.collectedNowMinor);
+      const method=(body as AtomicExchangeRequest&{collectionMethod?:OrderPaymentMethod}).collectionMethod??null;
+      if((received>0n&&!method)||(received===0n&&method))
+        throw new G10PortError('G10_PAYMENT_METHOD_REQUIRED',422);
+      if(method&& !['CASH','MANUAL_MOBILE','MANUAL_BANK'].includes(method))
+        throw new G10PortError('G10_PAYMENT_METHOD_INVALID',422);
+      if(received>replacementTotal-credit)
+        throw new G10PortError('G10_OVER_COLLECTION');
+      const originalDelivered=quantityToBaseUnits(line.delivered_quantity,line.unit_code);
+      const evidence:LockedExchangeEvidence={
+        requestShopId:actor.shopId,originalShopId:actor.shopId,
+        originalInvoiceId:original.id,originalInvoiceLineId:line.id,
+        originalStatus:original.status as 'POSTED',
+        originalPaidMinor:original.paid_minor,originalTotalMinor:original.total_minor,
+        originalCreditBeforeMinor:p.amount,originalRefundBeforeMinor:p.refund,
+        originalUnitCode:line.unit_code,originalDeliveredBaseUnits:originalDelivered,
+        originalPreviouslyReturnedBaseUnits:0,originalReturnable:true,
+        verifiedReturnedCreditMinor:credit.toString(),
+        replacementShopId:actor.shopId,replacementProductId:product.id,
+        replacementActive:product.active,replacementUnitCode:product.unit_code,
+        replacementUnitPriceMinor:n(price(product.unit_price_minor)),
+        replacementStockTracked:product.track_stock,
+        replacementAvailableBaseUnits:n(available),
+        originalInvoiceLocked:true,replacementStockLocked:true,
+        taxEnabled:false,replacementCouponUnsupported:true,actualOriginalCoupon:false
+      };
+      byTx.set(tx,{original,line,replacement:product,credit,expectedNet:replacementTotal,
+        shopId:actor.shopId,collected:received,collectionMethod:method});
+      return evidence;
+    },
+    async postOriginalReturn(tx,actor,body,creditMinor){
+      const ctx=context(tx,actor,body);
+      if(price(creditMinor)!==ctx.credit)
+        throw new G10PortError('G10_STALE_RETURN_QUOTE');
+      const raw={
+        scope:'PARTIAL_ITEMS',confirmed:true,reason:body.intent.reason,
+        expectedCreditBeforeMinor:0,
+        expectedCreditMinor:n(ctx.credit),refundAmountMinor:n(ctx.credit),
+        method:CREDIT,
+        items:[{invoiceLineId:ctx.line.id,quantity:body.intent.returnedQuantity,
+          receivedQuantity:body.intent.returnedQuantity,
+          inspected:body.originalReturnInspected,
+          restockable:body.returnRestockable}]
+      };
+      const result=await returnPartialTrackedOrder(tx,actor,ctx.original.id,
+        raw as unknown as Parameters<typeof returnPartialTrackedOrder>[3]);
+      if(!result.refundId||result.creditMinor!==n(ctx.credit)||
+         result.refundAmountMinor!==n(ctx.credit))
+        throw new G10PortError('G10_RETURN_WRITER_RECEIPT_MISMATCH');
+      ctx.returnId=result.returnId;ctx.refundId=result.refundId;
+      return {returnEventId:result.returnId,creditMinor:String(result.creditMinor),
+        originalInvoiceId:ctx.original.id};
+    },
+    async createReplacement(tx,actor,body,expectedTotal){
+      const ctx=context(tx,actor,body);
+      if(!ctx.returnId||!ctx.refundId||
+        price(expectedTotal)!==ctx.expectedNet)
+        throw new G10PortError('G10_RETURN_MUST_PRECEDE_CHECKOUT');
+      const paid=[{
+        amountMinor:n(ctx.credit),method:CREDIT,receivedOn:today(),
+        reference:'G10_NONCASH_INTERNAL_CREDIT'
+      }];
+      if(ctx.collected>0n&&ctx.collectionMethod)
+        paid.push({amountMinor:n(ctx.collected),method:ctx.collectionMethod,
+          receivedOn:today(),reference:'G10_ADDITIONAL_COLLECTION'});
+      const order=await createOrder(tx,actor.shopId,actor.id,{
+        customer:{name:ctx.original.customer_name,phone:ctx.original.customer_phone,
+          address:ctx.original.customer_address},
+        lines:[{description:ctx.replacement.name,
+          quantity:body.intent.replacementQuantity,
+          unitPriceMinor:n(price(ctx.replacement.unit_price_minor)),
+          productId:ctx.replacement.id,requiresDelivery:true}],
+        handoverMethod:'TAKE_NOW',initialPayments:paid,
+        deliveryNote:'Recorded exchange replacement'
+      },stock);
+      if(order.order.totalMinor!==n(ctx.expectedNet))
+        throw new G10PortError('G10_REPLACEMENT_PRICE_CHANGED');
+      const creditPay=order.payments.filter(p=>p.method==='EXCHANGE_CREDIT');
+      if(creditPay.length!==1||creditPay[0].amountMinor!==n(ctx.credit))
+        throw new G10PortError('G10_PAYMENT_WRITER_RECEIPT_MISMATCH');
+      ctx.replacementId=order.order.invoiceId;
+      ctx.creditPaymentId=creditPay[0].id;
+      ctx.collectionPaymentIds=order.payments.filter(p=>p.method!=='EXCHANGE_CREDIT').map(p=>p.id);
+      return {replacementInvoiceId:order.order.invoiceId,
+        replacementTotalMinor:String(order.order.totalMinor)};
+    },
+    async settleThroughExistingWriters(tx,actor,params):Promise<ExchangeSettlement>{
+      const ctx=context(tx,actor,params.request);
+      if(!ctx.returnId||!ctx.refundId||!ctx.replacementId||!ctx.creditPaymentId||
+        ctx.returnId!==params.postedReturn.returnEventId||
+        ctx.replacementId!==params.replacement.replacementInvoiceId||
+        price(params.internalCreditMinor)!==ctx.credit||
+        price(params.manualRefundDueMinor)!==0n||
+        price(params.additionalCollectionMinor)!==ctx.expectedNet-ctx.credit)
+        throw new G10PortError('G10_SETTLEMENT_EVIDENCE_INVALID');
+      const receipt=await tx.query<{id:string}>(`
+        INSERT INTO g10_exchange_allocations
+          (shop_id,original_invoice_id,original_return_id,original_refund_id,
+           replacement_invoice_id,replacement_payment_id,actor_user_id,allocated_minor)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
+        [actor.shopId,ctx.original.id,ctx.returnId,ctx.refundId,
+          ctx.replacementId,ctx.creditPaymentId,actor.id,ctx.credit.toString()]);
+      if(receipt.rowCount!==1)
+        throw new G10PortError('G10_ALLOCATION_NOT_PERSISTED');
+      return {internalCreditAppliedMinor:ctx.credit.toString(),
+        collectedNowMinor:ctx.collected.toString(),
+        recordedManualRefundNowMinor:'0',collectionEventIds:ctx.collectionPaymentIds??[],
+        refundEventIds:[]};
+    }
+  };
+}
+
+/** Read-only, committed-only receipt. Never replay when COMMIT outcome unknown. */
+export async function readCommittedG10ReceiptTx(
+  tx:PoolClient,actor:ShopActor,originalInvoiceId:string,idempotencyKey:string
+){
+  if(actor.role!=='OWNER')throw new G10PortError('G10_OWNER_ONLY',403);
+  if(!/^[A-Za-z0-9_-]{16,100}$/.test(idempotencyKey))
+    throw new G10PortError('G10_INVALID_RECEIPT_KEY',422);
+  const idempotency=await tx.query<{response_json:unknown}>(`
+    SELECT response_json FROM idempotency_keys
+    WHERE shop_id=$1 AND action='order_delivery_v1' AND idem_key=$2`,
+    [actor.shopId,idempotencyKey]);
+  if(!idempotency.rows[0]?.response_json)return {committed:false as const};
+  const response=idempotency.rows[0].response_json as {
+    originalInvoiceId?:string;originalReturnEventId?:string;
+    replacementInvoiceId?:string;internalCreditAppliedMinor?:string
+  };
+  if(response.originalInvoiceId!==originalInvoiceId||
+    !response.originalReturnEventId||!response.replacementInvoiceId)
+    throw new G10PortError('G10_RECEIPT_IDENTITY_MISMATCH');
+  const saved=await tx.query(`
+    SELECT id,allocated_minor::text FROM g10_exchange_allocations
+    WHERE shop_id=$1 AND original_invoice_id=$2 AND original_return_id=$3
+      AND replacement_invoice_id=$4`,
+    [actor.shopId,response.originalInvoiceId,
+      response.originalReturnEventId,response.replacementInvoiceId]);
+  if(saved.rowCount!==1||
+    saved.rows[0].allocated_minor!==response.internalCreditAppliedMinor)
+    throw new G10PortError('G10_RECEIPT_LEDGER_MISMATCH');
+  return {committed:true as const,receipt:response,allocationId:saved.rows[0].id};
+}
