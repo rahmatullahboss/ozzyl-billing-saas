@@ -1,6 +1,6 @@
 # Ozzyl Billing agents — GitHub-first editing / local-only QA (owner directive 2026-11-08)
 
-**This is the newer owner workflow.** It replaces prior default local-worktree and GitHub-code-backup-only **editing** guidance where contradictory. Do not weaken any existing security, tenant/RLS, financial, backup/restore, review, deployment, or release safeguard.
+**This is the GitHub-first editing workflow.** The newer 14-Nov owner testing override is [risk-based minimal QA and reuse of prior PASS evidence](QA-RISK-BASED-NO-DUPLICATE-TESTS-20261114-BN.md): no full repeated regression/backup drills for unrelated changes, while affected security/Finance/schema tests and real live-state recovery gates remain required. This workflow replaces prior default local-worktree and GitHub-code-backup-only **editing** guidance where contradictory. Do not weaken any existing security, tenant/RLS, financial, backup/restore, review, deployment, or release safeguard.
 
 1. **GitHub has branches, not hosted Git worktrees.** For routine tasks, agents create unique GitHub task branches from the latest verified remote main, and edit/commit their owned files through the GitHub connector/API. Do not create individual local worktrees merely for editing. Never edit remote main directly while coding.
 2. **Large or API-incompatible edits:** only if needed, use a bounded, temporary local checkout/workspace to build or edit. Record the reason. Commit/push the task branch non-force. Preserve every other agent's checkout, worktree, uncommitted files and branch.
