@@ -626,6 +626,45 @@ try{
   assert.equal(afterStockFail.rows[0].n,0);
   check('insufficient replacement stock rejects before return/financial mutation');
   await owner.query('UPDATE catalog_products SET stock_on_hand=11 WHERE shop_id=$1 AND id=$2',[shop,newProduct]);
+
+  // A QA-only coupon ledger with an immutable redemption linked to a
+  // real tracked original must BLOCK exchange; no fake coupon reversal.
+  // 065 is applied ONLY inside disposable PG18 if not in A00 manifest.
+  const couponTable=await owner.query(
+    "SELECT to_regclass('public.g11_coupon_redemptions') AS present");
+  if(couponTable.rows[0].present===null)
+    await owner.query(sqlRead('../sql/065_g11_coupon_financial_ledger.sql'));
+  const couponInvoice=await one();
+  const couponCustomer=(await owner.query(
+    "SELECT customer_id FROM invoices WHERE shop_id=$1 AND id=$2",
+    [shop,couponInvoice.order.invoiceId])).rows[0].customer_id;
+  const couponOffer=randomUUID();
+  await owner.query(`INSERT INTO g11_coupon_offers
+    (shop_id,id,code,created_by,discount_mode,discount_value,
+      starts_at,ends_at,campaign_use_limit,customer_use_limit)
+    VALUES($1,$2,'A06_COUPON',$3,'FIXED_MINOR',1,
+      now()-interval '1 day',now()+interval '1 day',100,10)`,
+    [shop,couponOffer,ownerId]);
+  await owner.query(`INSERT INTO g11_coupon_redemptions
+    (shop_id,offer_id,customer_id,invoice_id,actor_user_id,idem_key,
+      request_fingerprint,code_snapshot,discount_minor)
+    VALUES($1,$2,$3,$4,$5,$6,$7,'A06_COUPON',1)`,
+    [shop,couponOffer,couponCustomer,couponInvoice.order.invoiceId,
+      ownerId,'agent06G10'+randomUUID().replace(/-/g,''),
+      createHash('sha256').update('synthetic-coupon').digest('hex')]);
+  process.env.G11_COUPON_LEDGER_PRESENT='true';
+  try{
+    await failCode(invoke(payload(couponInvoice.order.invoiceId,
+      couponInvoice.order.lineItems[0].id),
+      'agent06G10'+randomUUID().replace(/-/g,'')),
+    'G10_COUPON_REVERSAL_NOT_CERTIFIED');
+  }finally{process.env.G11_COUPON_LEDGER_PRESENT='false';}
+  const couponReturn=await db.scopedTx(shop,tx=>tx.query(
+    'SELECT count(*)::int AS n FROM invoice_order_partial_returns WHERE shop_id=$1 AND invoice_id=$2',
+    [shop,couponInvoice.order.invoiceId]));
+  assert.equal(couponReturn.rows[0].n,0);
+  check('original coupon redemption fails closed with no return/payment/stock event');
+
   // Current tax-on blocks tracked replacements; this is NOT a tax calculation.
   await owner.query(`UPDATE shop_tax_policies SET enabled=true
     WHERE shop_id=$1`,[shop]);
