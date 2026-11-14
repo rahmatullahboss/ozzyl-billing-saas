@@ -59,7 +59,12 @@ test('G11 M2 real PG18: owner-only RI03 projection, two shops, FORCE RLS, incomp
     assert.equal(MIGRATION_FILES[65],'080_product_manufacturer_barcode_aliases.sql');
     assert.equal(MIGRATION_FILES[66],'081_retail_smart_pack_groups.sql');
     assert.equal(MIGRATION_FILES[59],'064_membership_row_lock_anchor.sql');
-    assert.equal(MIGRATION_FILES[60],'065_g11_coupon_financial_ledger.sql');
+    assert.deepEqual(MIGRATION_FILES.slice(60),[
+      '065_g11_coupon_financial_ledger.sql',
+      '066_storefront_requests.sql','067_warranty_management.sql',
+      '068_g07_cycle_count.sql','069_g08_product_variants.sql',
+      '080_product_manufacturer_barcode_aliases.sql',
+      '081_retail_smart_pack_groups.sql']);
     for(const file of MIGRATION_FILES)
       await owner.query(await readFile(new URL('../sql/'+file,import.meta.url),'utf8'));
 

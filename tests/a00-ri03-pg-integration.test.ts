@@ -41,7 +41,7 @@ test('A00 RI03 real PostgreSQL 18: adjusted customer spending, archived, zero, R
   await admin.query('CREATE DATABASE "'+name+'"');created=true;
   owner=new pg.Client({connectionString:qaOwner.toString()});await owner.connect();
   const {MIGRATION_FILES}=await import('../src/migration-manifest.js');
-  assert.equal(MIGRATION_FILES.length,67,'canonical 065-069, GTIN080 and Smart Pack081 append without changing history');
+  assert.equal(MIGRATION_FILES.length,67,'reviewed 065-069, 080 and 081 append without rewriting recorded SQL');
   assert.equal(MIGRATION_FILES[64],'069_g08_product_variants.sql');
   assert.equal(MIGRATION_FILES[65],'080_product_manufacturer_barcode_aliases.sql');
   assert.equal(MIGRATION_FILES[66],'081_retail_smart_pack_groups.sql');
@@ -59,7 +59,9 @@ test('A00 RI03 real PostgreSQL 18: adjusted customer spending, archived, zero, R
     '062_auth_identity_control_acl_lockdown.sql',
     '063_consent_authenticated_writer.sql',
     '064_membership_row_lock_anchor.sql']);
-  assert.equal(MIGRATION_FILES[60],'065_g11_coupon_financial_ledger.sql');
+  assert.deepEqual(MIGRATION_FILES.slice(60),[
+    '065_g11_coupon_financial_ledger.sql',
+    '080_product_manufacturer_barcode_aliases.sql']);
   for(const f of MIGRATION_FILES)await owner.query(await readFile(new URL('../sql/'+f,import.meta.url),'utf8'));
   const [ownerA,ownerB,cashier,shopA,shopB,repeat,once,zero,archived,buyerB]=
     Array.from({length:10},()=>randomUUID());
