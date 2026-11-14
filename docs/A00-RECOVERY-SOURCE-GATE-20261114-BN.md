@@ -1,5 +1,7 @@
 # A00 — Recovery Source Compatibility Gate & Agent13 Handoff
 
+**Latest 2026-11-14 update:** The last two obsolete 51-ledger checks have now been replaced in A00 source by `assertJoinedRestoredDbReceipt`, using the exact candidate manifest. All four historical static-source blockers below are resolved; `scripts/a00-audit-recovery-source-compatibility.mjs` still fails closed with `INDEPENDENT_R2_PRIVATE_MEDIA_RESTORE_NOT_PROVEN`. See the updated `docs/A00-CP88-RESTORE-PREFLIGHT-HARDENING-20261114-BN.md`. Nothing below should be interpreted as a completed independent R2 restore or production GO.
+
 **Later A00 source-only update (2026-11-14):** the restore bootstrap of six restricted NOLOGIN groups, 040–069 source lineage, and actual pre-upgrade archive SHA256 prefix guard have since been implemented in the existing preflight; see `docs/A00-CP88-RESTORE-PREFLIGHT-HARDENING-20261114-BN.md`. The four blockers listed below are a historical finding, not the latest source status. The CP88 51-era outer counts and independent real R2/media restore remain release HOLD.
 **Date:** 2026-11-14. **Scope:** Ozzyl Billing A00 branch; no live restore, migration or R2 mutation.
 

@@ -10,7 +10,7 @@ async function sources(){
     readFile(new URL('../scripts/verify-production-copy-preflight.mjs',import.meta.url),'utf8')
   ]);
 }
-test('A00 source audit retains 51 archive blockers, removes 54 source assumption',async()=>{
+test('A00 source-derived CP88 counts have no 51/54 literals yet remain R2 HOLD',async()=>{
   const report=auditRecoverySourceCompatibility(...await sources());
   assert.equal(report.status,'A00_RECOVERY_RELEASE_HOLD');
   assert.equal(report.canonicalCandidateMigrations,65);
@@ -21,8 +21,11 @@ test('A00 source audit retains 51 archive blockers, removes 54 source assumption
     '068_g07_cycle_count.sql',
     '069_g08_product_variants.sql'
   ]);
-  assert.equal(report.cp88HardcodedLedger,51);
-  assert.equal(report.cp88HardcodedReplay,51);
+  assert.equal(report.cp88HardcodedLedger,null);
+  assert.equal(report.cp88HardcodedReplay,null);
+  assert.ok(report.blockingChecks.includes('INDEPENDENT_R2_PRIVATE_MEDIA_RESTORE_NOT_PROVEN'));
+  assert.equal(report.blockingChecks.includes('CP88_STATIC_RESTORED_LEDGER_COUNT_MISMATCH'),false);
+  assert.equal(report.blockingChecks.includes('CP88_STATIC_REPLAY_SKIP_MISMATCH'),false);
   assert.equal(report.preflightHardcodedManifest,null);
   assert.equal(report.blockingChecks.includes('RESTORED_COPY_LINEAGE_GUARD_MISSING'),false);
   assert.equal(report.blockingChecks.includes('RESTORE_ROLE_BOOTSTRAP_INCOMPLETE'),false);
@@ -48,7 +51,7 @@ test('A00 missing exact Dealer lineage guard fails closed',async()=>{
 test('A00 requires archive prefix proof before any migration replay',async()=>{
   const [manifest,cp88,copy]=await sources();
   const r=auditRecoverySourceCompatibility(manifest,
-    cp88.replace('db.preUpgradeArchivePrefixSha256Parity!==true','notChecked'),
+    cp88,
     copy.replace('verifyRestoredArchiveMigrationPrefix(','omittedPrefix('));
   assert.ok(r.blockingChecks.includes('RESTORE_CHECKSUM_OR_REPLAY_GUARD_MISSING'));
   assert.equal(r.productionGo,false);
@@ -56,23 +59,24 @@ test('A00 requires archive prefix proof before any migration replay',async()=>{
 test('A00 checksum guard absence remains visible instead of green release',async()=>{
   const [manifest,cp88,copy]=await sources();
   const r=auditRecoverySourceCompatibility(
-    manifest,cp88.replace('db.verifiedMigrationSha256Parity!==true','// absent'),
-    copy.replace('verifyMigrationLedger(','// absent(')
+    manifest,cp88,
+    copy.replaceAll('verifyMigrationLedger(','// absent(')
   );
   assert.ok(r.blockingChecks.includes('RESTORE_CHECKSUM_OR_REPLAY_GUARD_MISSING'));
   assert.equal(r.productionGo,false);
 });
-test('A00 removing static count mismatch is never itself an R2 certificate',async()=>{
+test('A00 joined receipt policy absent fails closed, and source-only cannot approve R2',async()=>{
   const [manifest,cp88,copy]=await sources();
   const r=auditRecoverySourceCompatibility(
     manifest,
-    cp88.replace('db.verifiedMigrationLedgerEntries!==51',
-      'db.verifiedMigrationLedgerEntries!==65')
-      .replace('db.secondRunSkipped!==51','db.secondRunSkipped!==65'),
+    cp88.replace('assertJoinedRestoredDbReceipt(db,backup,candidateFiles)',
+      'missingJoinedReceiptPolicy'),
     copy
   );
   assert.equal(r.blockingChecks.includes('CP88_STATIC_RESTORED_LEDGER_COUNT_MISMATCH'),false);
   assert.equal(r.blockingChecks.includes('RESTORED_COPY_LEGACY_MANIFEST_GUARD'),false);
+  assert.ok(r.blockingChecks.includes('RESTORED_JOINED_RECEIPT_POLICY_MISSING'));
   assert.equal(r.productionGo,false);
   assert.equal(r.independentR2Read,false);
+  assert.ok(r.blockingChecks.includes('INDEPENDENT_R2_PRIVATE_MEDIA_RESTORE_NOT_PROVEN'));
 });

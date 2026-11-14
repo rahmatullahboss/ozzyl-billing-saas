@@ -1,0 +1,49 @@
+/**
+ * CP88 independent joined-restore policy for a verified disposable database
+ * receipt. Source manifest is independently loaded from the exact Git SHA.
+ * This is a structural acceptance policy only: never evidence of R2 access.
+ */
+const isInt=(x)=>Number.isSafeInteger(x)&&x>=0;
+export function assertJoinedRestoredDbReceipt(db,backup,manifest){
+  if(!Array.isArray(manifest)||manifest.length<61||
+     manifest[60]!=='065_g11_coupon_financial_ledger.sql'||
+     new Set(manifest).size!==manifest.length)
+    throw Error('CP88_JOINED_SOURCE_MANIFEST_INVALID');
+  const count=manifest.length;
+  if(db?.status!=='PASS'||db.productionDatabaseMutated!==false||
+     db.mediaObjectBytesCertified!==false||
+     db.archiveSnapshotUtc!==backup?.archiveSnapshotUtc||
+     db.verifiedMigrationLedgerEntries!==count||
+     db.verifiedMigrationSha256Parity!==true||
+     db.preUpgradeArchivePrefixSha256Parity!==true||
+     db.preUpgradeCoupon065Verified!==true||
+     db.sourceWasIndependentlyRestoredArchive!==true||
+     !isInt(db.preUpgradeArchiveLedgerEntries)||
+     db.preUpgradeArchiveLedgerEntries<61||
+     db.preUpgradeArchiveLedgerEntries>count||
+     !isInt(db.firstRunApplied)||
+     db.firstRunApplied!==count-db.preUpgradeArchiveLedgerEntries||
+     db.secondRunApplied!==0||
+     db.secondRunSkipped!==count||
+     db.restoredRestrictedNoLoginGroups!==6||
+     db.restrictedRoleMembershipsRestored!==0||
+     db.restoredPrivilegedLoginsCertified!==false||
+     !isInt(db.productMediaReferenceCount)||
+     !isInt(backup.logReferences)||
+     db.productMediaReferenceCount!==backup.logReferences||
+     db.productMediaReferenceParityAfterMigration!==true||
+     db.cashRefundExecutorAclRestored!==true||
+     db.financeIntegrity?.allZero!==true||
+     db.twoTenantRlsProbe!==true){
+    throw Error('CP88_RESTORED_DB_RECEIPT_INVALID');
+  }
+  return Object.freeze({
+    manifestEntriesVerified:count,
+    archiveEntriesVerified:db.preUpgradeArchiveLedgerEntries,
+    forwardMigrationsApplied:db.firstRunApplied,
+    replaySkipped:db.secondRunSkipped,
+    restrictedNoLoginGroupsVerified:6,
+    joinedArchiveMediaBytesCertified:false,
+    productionApproved:false
+  });
+}

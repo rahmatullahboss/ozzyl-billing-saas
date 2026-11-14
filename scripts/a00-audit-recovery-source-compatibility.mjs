@@ -24,10 +24,12 @@ export function auditRecoverySourceCompatibility(
     pending.push('CP88_STATIC_REPLAY_SKIP_MISMATCH');
   if(copyCount!==null&&copyCount!==files.length)
     pending.push('RESTORED_COPY_LEGACY_MANIFEST_GUARD');
+  if(!cp88.includes('assertJoinedRestoredDbReceipt(db,backup,candidateFiles)')||
+     !cp88.includes('candidateFiles=expectedManifestFiles('))
+    pending.push('RESTORED_JOINED_RECEIPT_POLICY_MISSING');
   if(!restoredCopy.includes('assertDealerRecoveryLineage(MIGRATION_FILES)'))
     pending.push('RESTORED_COPY_LINEAGE_GUARD_MISSING');
-  if(!cp88.includes('db.verifiedMigrationSha256Parity!==true')||
-     !cp88.includes('db.preUpgradeArchivePrefixSha256Parity!==true')||
+  if(!cp88.includes('assertJoinedRestoredDbReceipt(db,backup,candidateFiles)')||
      !restoredCopy.includes('verifyRestoredArchiveMigrationPrefix(')||
      !restoredCopy.includes('verifyMigrationLedger(')||
      !restoredCopy.includes('assertMigrationCommandResults('))
@@ -50,8 +52,9 @@ export function auditRecoverySourceCompatibility(
     !new RegExp('CREATE ROLE\\s+'+role+'\\s+NOLOGIN','i').test(bootstrapSql));
   if(missingRoles.length||!hasGuardedBootstrap)
     pending.push('RESTORE_ROLE_BOOTSTRAP_INCOMPLETE');
-  // Snapshot / complete offline test environment and private R2 real media
-  // verification are ALWAYS separate from source static checks.
+  // Source audit is never a live R2/media restore. Retain an explicit
+  // unresolved evidence gate even after all source drifts are fixed.
+  pending.push('INDEPENDENT_R2_PRIVATE_MEDIA_RESTORE_NOT_PROVEN');
   return {
     status:'A00_RECOVERY_RELEASE_HOLD',
     sourceOnly:true,independentR2Read:false,productionChanged:false,

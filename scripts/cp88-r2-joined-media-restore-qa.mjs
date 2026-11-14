@@ -16,7 +16,8 @@ import {mkdtemp,readFile,realpath,lstat,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {archiveSnapshotInfo} from './cp87-backup-evidence.mjs';
+import {archiveSnapshotInfo,expectedManifestFiles} from './cp87-backup-evidence.mjs';
+import {assertJoinedRestoredDbReceipt} from './cp88-restored-receipt-policy.mjs';
 import {restoreMediaArchive} from './cp88-media-restore-evidence.mjs';
 
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
@@ -42,6 +43,10 @@ function run(program,args,options={}){
 if(run('git',['rev-parse','HEAD'])!==expected||
    run('git',['status','--porcelain'])!=='')
   throw Error('CP88 source not exact clean tested SHA');
+// The exact clean Git SHA is the source of expected migration names/counts.
+// Never infer a post-upgrade ledger from the backup log's historic count.
+const candidateFiles=expectedManifestFiles(
+  await readFile(join(root,'src/migration-manifest.ts'),'utf8'));
 async function requireRealPrivate(path,maxBytes){
   const m=await lstat(path);
   if(!m.isFile()||m.isSymbolicLink()||
@@ -129,24 +134,10 @@ try{
   let db;
   try{db=JSON.parse(dbResult.split(/\r?\n/).filter(Boolean).at(-1));}
   catch{throw Error('CP88 database restore returned noncanonical evidence');}
-  if(db.status!=='PASS'||db.productionDatabaseMutated!==false||
-     db.mediaObjectBytesCertified!==false||
-     db.archiveSnapshotUtc!==backup.archiveSnapshotUtc||
-     db.verifiedMigrationLedgerEntries!==51||
-     db.verifiedMigrationSha256Parity!==true||
-     db.preUpgradeArchivePrefixSha256Parity!==true||
-     db.preUpgradeCoupon065Verified!==true||
-     db.sourceWasIndependentlyRestoredArchive!==true||
-     !Number.isSafeInteger(db.preUpgradeArchiveLedgerEntries)||
-     db.preUpgradeArchiveLedgerEntries<61||
-     db.secondRunApplied!==0||db.secondRunSkipped!==51||
-     !Number.isSafeInteger(db.productMediaReferenceCount)||
-     db.productMediaReferenceCount!==backup.logReferences||
-     db.productMediaReferenceParityAfterMigration!==true||
-     db.cashRefundExecutorAclRestored!==true||
-     db.financeIntegrity?.allZero!==true||
-     db.twoTenantRlsProbe!==true)
-    throw Error('CP88 restored database or source media metadata invalid');
+  // Independent receipt authority: actual restored archive's historical
+  // checksum prefix + source-derived post-upgrade count and replay. Abort
+  // before even reading/decrypting private media if this evidence is invalid.
+  const dbReceipt=assertJoinedRestoredDbReceipt(db,backup,candidateFiles);
   const cipher=await readFile(mediaFile);
   if(cipher.length>128*1024*1024+4*1024*1024)
     throw Error('CP88 encrypted media archive exceeds safe size');
@@ -167,8 +158,11 @@ try{
     archiveTimeGapSeconds:Math.round(
       (Date.parse(mediaTimestamp)-dbAt)/1000),
     productionR2ObjectsRead:2,
-    migrationLedgerVerified:db.verifiedMigrationLedgerEntries,
-    firstMigrationRunApplied:db.firstRunApplied,
+    migrationLedgerVerified:dbReceipt.manifestEntriesVerified,
+    archiveOriginalLedgerVerified:dbReceipt.archiveEntriesVerified,
+    originalArchiveCoupon065Verified:true,
+    restoredNoLoginGroupsVerified:dbReceipt.restrictedNoLoginGroupsVerified,
+    firstMigrationRunApplied:dbReceipt.forwardMigrationsApplied,
     secondMigrationRunApplied:db.secondRunApplied,
     historicalMetricsUnchanged:db.retainedBaselineMetrics,
     forcedRlsTables:db.forcedRlsTables,
