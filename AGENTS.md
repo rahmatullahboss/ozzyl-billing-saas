@@ -1,4 +1,15 @@
-# Ozzyl Billing SaaS — Agent instructions (updated 2026-11-11)
+# Ozzyl Billing — Agent instructions (updated 2026-11-14)
+
+## LATEST OWNER DIRECTIVE — risk-based, non-repetitive testing and prompt release (2026-11-14)
+
+**Mandatory for EVERY task, agent and A00 integration.** Read [Risk-Based QA / Release Rule](docs/QA-RISK-BASED-NO-DUPLICATE-TESTS-20261114-BN.md). This newer rule supersedes older instructions to run a full regression, restore rehearsal, entire build matrix or backup test **after every unrelated change**. It does **not** weaken transaction, tenant/RLS, payment, permission, recovery, or live-change safety controls.
+
+- **Only test what changed and what could break.** Compute the diff against the reviewed base SHA, classify its risk, choose the smallest affected unit/API/security/PG/browser/native tests and one required release smoke, and record chosen tests plus explicit reasons for any SKIP. Do not repeat all six PG shards, Android emulator, browser label rasterization, R2 restore, or backup tests just for docs/UI/unrelated modules.
+- **Reuse previous evidence** for unchanged code and assumptions (test command, commit/tree or relevant file SHA, environment and DB/migration schema). A full battery is justified only by relevant high-risk code changes, evidence invalidation, failure, or coordinated multi-module integration; do not rerun it just to increase test counts.
+- **Docs-only or test-only changes**: source consistency, link/reference checks and directly edited tests as needed; **no DB backup, restore, application rebuild, redeploy or service restart**. For narrow UI changes use focused component/browser coverage + typecheck where affected; for API/business changes focus on affected tests; for security, Finance, schema or stock changes include their specific negative, atomicity, tenancy and migration tests.
+- **Backup rules are event-triggered, not commit-triggered.** Do not run encrypted R2 backup/independent restore for ordinary commits. Before an actual **live database/schema/runtime mutation** or changing the **backup runner/cron**, the existing required current production DB+private-media encrypted backup and independently verified restore must be valid for the actual live state and recovery contract. A prior PASS can be reused only if still applicable to that same state; never pretend a stale/DB-only/synthetic restore proves current recovery. Do not rerun backup-drill tests if helper and contract are unchanged. Never bypass CI/non-CI guards or forge receipts.
+- **Finish and deploy qualified changes without unnecessary testing delays**, per standing owner authorization, after the **applicable** release gates pass; verify real live health/basic flows and record exact SHA. If a mandatory gate is unavailable or fails, **HOLD only that release** and report the precise blocker, rather than rerunning irrelevant tests or silently weakening a guard. Feature flags remain OFF unless the specific feature's release is certified.
+
 
 ## Latest owner override — UNLIMITED parallel agents (2026-11-11)
 
