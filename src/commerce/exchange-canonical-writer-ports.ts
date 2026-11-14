@@ -189,7 +189,7 @@ export function createCanonicalExchangeWriterPorts():ExistingExchangeWriterPorts
       if(replacementTotal<credit)
         throw new G10PortError('G10_SMALLER_REPLACEMENT_NEEDS_SPLIT_REFUND');
       const received=price(body.collectedNowMinor);
-      const method=(body as AtomicExchangeRequest&{collectionMethod?:OrderPaymentMethod}).collectionMethod??null;
+      const method=body.collectionMethod??null;
       if((received>0n&&!method)||(received===0n&&method))
         throw new G10PortError('G10_PAYMENT_METHOD_REQUIRED',422);
       if(method&& !['CASH','MANUAL_MOBILE','MANUAL_BANK'].includes(method))
@@ -265,12 +265,12 @@ export function createCanonicalExchangeWriterPorts():ExistingExchangeWriterPorts
       },stock);
       if(order.order.totalMinor!==n(ctx.expectedNet))
         throw new G10PortError('G10_REPLACEMENT_PRICE_CHANGED');
-      const creditPay=order.payments.filter(p=>p.method==='EXCHANGE_CREDIT');
+      const creditPay=order.payments.filter(p=>String(p.method)==='EXCHANGE_CREDIT');
       if(creditPay.length!==1||creditPay[0].amountMinor!==n(ctx.credit))
         throw new G10PortError('G10_PAYMENT_WRITER_RECEIPT_MISMATCH');
       ctx.replacementId=order.order.invoiceId;
       ctx.creditPaymentId=creditPay[0].id;
-      ctx.collectionPaymentIds=order.payments.filter(p=>p.method!=='EXCHANGE_CREDIT').map(p=>p.id);
+      ctx.collectionPaymentIds=order.payments.filter(p=>String(p.method)!=='EXCHANGE_CREDIT').map(p=>p.id);
       return {replacementInvoiceId:order.order.invoiceId,
         replacementTotalMinor:String(order.order.totalMinor)};
     },
