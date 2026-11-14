@@ -6,7 +6,7 @@
 import type {FastifyInstance,FastifyReply,FastifyRequest} from 'fastify';
 import type {PoolClient} from 'pg';
 import {z} from 'zod';
-import {cookieName,type ShopActor} from '../auth.js';
+import {cookieName,sessionTokenHash,type ShopActor} from '../auth.js';
 import {recheckOrderActor} from '../order-delivery-repository.js';
 import {purgeExpiredHeldCartsForShop} from './held-cart-expiry.js';
 
@@ -35,6 +35,14 @@ export function registerG12ExpiryRoutes(app:FastifyInstance,deps:G12ExpiryRouteD
       return reply.code(401).send({code:'NOT_AUTHENTICATED'});
     const result=await deps.runShopTx(shopId,async tx=>{
       await tx.query("SELECT set_config('app.g12_bearer_token',$1,true)",[bearer]);
+      // Never accept a trusted-owner HTTP actor paired with an unrelated
+      // still-active Cashier bearer (or a stale/revoked session).
+      const proof=await tx.query(
+        'SELECT 1 FROM sessions WHERE token_hash=$1 AND user_id=$2 AND expires_at>clock_timestamp()',
+        [sessionTokenHash(bearer),actor.id]);
+      if(proof.rowCount!==1)
+        throw Object.assign(new Error('G12 purge bearer does not match authorized owner'),
+          {statusCode:403,code:'G12_PURGE_SESSION_MISMATCH'});
       // Verify latest membership and tenant under the SAME transaction.
       await recheckOrderActor(tx,actor,false,true);
       const removed=await purgeExpiredHeldCartsForShop(tx,shopId,maxRows);
