@@ -254,11 +254,11 @@ try{
     events.filter(e=>e.kind==='EXCHANGE_CREDIT_RELEASED').length);
   const analytics=await getRetailAnalytics(shop,ownerId,{from:verifiedDay,to:verifiedDay});
   const perProduct=Object.fromEntries(analytics.topProducts.map(p=>[p.productId,p]));
-  row('src/retail/analytics-service.ts','original_remaining_quantity','1',
+  row('src/retail/analytics-service.ts','original_remaining_quantity','1.000',
     perProduct[oldProduct]?.quantitySold);
   row('src/retail/analytics-service.ts','original_net_revenue',5000,
     perProduct[oldProduct]?.salesMinor);
-  row('src/retail/analytics-service.ts','replacement_quantity','1',
+  row('src/retail/analytics-service.ts','replacement_quantity','1.000',
     perProduct[newProduct]?.quantitySold);
   row('src/retail/analytics-service.ts','replacement_revenue',6000,
     perProduct[newProduct]?.salesMinor);
