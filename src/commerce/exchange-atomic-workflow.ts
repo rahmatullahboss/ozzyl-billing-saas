@@ -23,6 +23,7 @@ const postingRequest=z.strictObject({
   intent:exchangeIntent,
   // Additional physical collection or recorded manual refund, NOT a transfer.
   collectedNowMinor:minor.default('0'),
+  collectionMethod:z.enum(['CASH','MANUAL_MOBILE','MANUAL_BANK']).optional(),
   recordedManualRefundNowMinor:minor.default('0'),
   returnRestockable:z.boolean(),
   originalReturnInspected:z.literal(true),
@@ -120,6 +121,7 @@ export async function executeAtomicExchangeInTx(
   await recheckOrderActor(tx,actor,true,true);
   const requestHashPayload={
     intent:body.intent,collectedNowMinor:body.collectedNowMinor,
+    collectionMethod:body.collectionMethod??null,
     recordedManualRefundNowMinor:body.recordedManualRefundNowMinor,
     returnRestockable:body.returnRestockable,
     originalReturnInspected:body.originalReturnInspected
