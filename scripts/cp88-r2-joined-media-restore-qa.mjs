@@ -12,6 +12,7 @@
  * are confined to a private directory and destroyed in finally.
  */
 import {spawnSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {mkdtemp,readFile,realpath,lstat,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve,dirname} from 'node:path';
@@ -19,11 +20,11 @@ import {fileURLToPath} from 'node:url';
 import {archiveSnapshotInfo,expectedManifestFiles} from './cp87-backup-evidence.mjs';
 import {assertJoinedRestoredDbReceipt} from './cp88-restored-receipt-policy.mjs';
 import {restoreMediaArchive} from './cp88-media-restore-evidence.mjs';
+import {selectCP88PairedR2Receipt} from './cp88-paired-archive-receipt.mjs';
 
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const logFile='/data/pos/ozzyl-billing-production/logs/offsite-backup.log';
 const configFile='/data/pos/ozzyl-billing-production/.env.production';
-const bucket='ozzyl-billing-backups';
 const expected=process.env.CP88_EXPECTED_SHA??'';
 const shaPattern=/^[0-9a-f]{40}$/;
 if(process.env.CP88_R2_QA_READONLY!=='YES'||process.env.CI||
@@ -59,12 +60,9 @@ const configResolved=await realpath(configFile);
 if(configResolved!=='/data/pos/ozzyl-billing-saas/.env.production')
   throw Error('CP88 protected config symlink points elsewhere');
 await requireRealPrivate(configResolved,16384);
-const account=process.env.CLOUDFLARE_ACCOUNT_ID;
-const token=process.env.CLOUDFLARE_API_TOKEN;
 const masterKey=Buffer.from(process.env.BILLING_BACKUP_KEY_B64??'','base64');
-if(!/^[0-9a-f]{32}$/i.test(account??'')||!token||masterKey.length!==32||
-   process.env.BILLING_COMPOSE_PROJECT!=='ozzyl-billing')
-  throw Error('CP88 approved R2 account or archive decryption unavailable');
+if(masterKey.length!==32||process.env.BILLING_COMPOSE_PROJECT!=='ozzyl-billing')
+  throw Error('CP88 authenticated archive decryption unavailable');
 
 const logBody=await readFile(logFile,'utf8');
 const pattern=/OFFSITE BACKUP PASS (ozzyl-billing-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.\d{3}Z-[a-f0-9]{8}\.pgc\.gcm) bytes \d+ R2 download checksum MATCH; (?:isolated )?PostgreSQL RESTORE PASS; MEDIA RESTORE PASS; media objects (\d+) active metadata references (\d+)/g;
@@ -76,45 +74,10 @@ const backup=backups[0];
 if(!backup||!backup.sourceBackupWithin48Hours||
    backup.logObjects<1||backup.logReferences<1)
   throw Error('CP88 no recent successful DB+media backup marker');
-const dbAt=Date.parse(backup.archiveSnapshotUtc);
-const day=backup.name.slice(14,24);
-const mediaPrefix='media/'+day+'/';
-const mediaPattern=/^media\/(\d{4}-\d{2}-\d{2})\/ozzyl-billing-media-(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.\d{3}Z)-[a-f0-9]{8}\.mb1\.gcm$/;
-const objects=[];
-let cursor;
-for(let page=0;page<10;page++){
-  const url=new URL('https://api.cloudflare.com/client/v4/accounts/'+account+
-    '/r2/buckets/'+bucket+'/objects');
-  url.searchParams.set('prefix',mediaPrefix);
-  url.searchParams.set('per_page','1000');
-  if(cursor)url.searchParams.set('cursor',cursor);
-  const response=await fetch(url,{
-    method:'GET',headers:{Authorization:'Bearer '+token},
-    signal:AbortSignal.timeout(12000)
-  });
-  const data=await response.json();
-  if(!response.ok||data.success!==true||!Array.isArray(data.result))
-    throw Error('CP88 R2 private archive list unavailable');
-  objects.push(...data.result);
-  if(objects.length>10000)
-    throw Error('CP88 R2 media archive list exceeds safe bound');
-  if(!data.result_info?.is_truncated){cursor=null;break;}
-  cursor=data.result_info.cursor;
-  if(!cursor||page===9)throw Error('CP88 incomplete paginated media archive list');
-}
-const candidates=objects.filter(x=>{
-  const match=mediaPattern.exec(x.key??'');
-  if(!match||match[1]!==day||!Number.isSafeInteger(Number(x.size))||
-     x.size<64||x.size>128*1024*1024)return false;
-  const timestamp=match[2].replace(/T(\d{2})-(\d{2})-(\d{2})\./,'T$1:$2:$3.');
-  const at=Date.parse(timestamp);
-  return Number.isFinite(at)&&at>=dbAt&&at-dbAt<=180000;
-});
-if(candidates.length!==1)
-  throw Error('CP88 cannot uniquely pair media archive to DB backup timestamp');
-const mediaKey=candidates[0].key;
-const mediaTimestamp=mediaPattern.exec(mediaKey)[2].replace(
-  /T(\d{2})-(\d{2})-(\d{2})\./,'T$1:$2:$3.');
+// The protected V2 paired receipt supplies both exact R2 object identities.
+// Independent authenticated GET + ciphertext SHA-256 checks make an extra
+// Cloudflare management API listing credential unnecessary.
+const pair=selectCP88PairedR2Receipt(logBody,backup);
 let dir;
 try{
   dir=await mkdtemp(join(tmpdir(),'ozzyl-cp88-join-'));
@@ -122,10 +85,14 @@ try{
   const mediaFile=join(dir,'private-media.mb1.gcm');
   // No PUT/DELETE/list export; downloads restricted to canonical backup paths.
   run('wrangler',['r2','object','get',
-    bucket+'/daily/'+day+'/'+backup.name,
+    pair.dbObject,
     '--remote','--file',dbFile],{timeout:50000,label:'DB R2 GET'});
-  run('wrangler',['r2','object','get',bucket+'/'+mediaKey,
+  run('wrangler',['r2','object','get',pair.mediaObject,
     '--remote','--file',mediaFile],{timeout:50000,label:'media R2 GET'});
+  const sha256=bytes=>createHash('sha256').update(bytes).digest('hex');
+  if(sha256(await readFile(dbFile))!==pair.dbCipherSha256||
+     sha256(await readFile(mediaFile))!==pair.mediaCipherSha256)
+    throw Error('CP88 paired R2 ciphertext digest mismatch');
   const dbResult=run(process.execPath,[
     'scripts/verify-production-copy-preflight.mjs',dbFile
   ],{timeout:120000,label:'isolated PostgreSQL restore',env:{
@@ -154,9 +121,8 @@ try{
     status:'CP88_INDEPENDENT_DB_MEDIA_R2_RESTORE_PASS',
     verifiedCodeSha:expected,
     databaseArchiveUtc:backup.archiveSnapshotUtc,
-    mediaArchiveUtc:new Date(Date.parse(mediaTimestamp)).toISOString(),
-    archiveTimeGapSeconds:Math.round(
-      (Date.parse(mediaTimestamp)-dbAt)/1000),
+    mediaArchiveUtc:pair.mediaArchiveUtc,
+    archiveTimeGapSeconds:pair.archiveTimeGapSeconds,
     productionR2ObjectsRead:2,
     migrationLedgerVerified:dbReceipt.manifestEntriesVerified,
     archiveOriginalLedgerVerified:dbReceipt.archiveEntriesVerified,
