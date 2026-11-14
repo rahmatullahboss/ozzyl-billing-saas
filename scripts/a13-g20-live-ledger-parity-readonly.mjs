@@ -6,7 +6,8 @@ import {spawnSync} from 'node:child_process';
 import {readFile} from 'node:fs/promises';
 import {resolve,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {expectedManifestFiles,expectedMigrationChecksum,verifyMigrationLedger} from './cp87-backup-evidence.mjs';
+import {expectedManifestFiles,expectedMigrationChecksum} from './cp87-backup-evidence.mjs';
+import {verifyRestoredArchiveMigrationPrefix} from './cp88-archive-migration-prefix.mjs';
 if(process.env.A13_G20_LEDGER_READONLY!=='YES')
   throw Error('A13_G20_LIVE_LEDGER_READONLY_OPT_IN_REQUIRED');
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
@@ -32,13 +33,17 @@ if(r.error||r.status!==0)throw Error('A13_G20_READ_ONLY_LIVE_POSTGRES_UNAVAILABL
 const lines=(r.stdout??'').trim().split(/\r?\n/).filter(line=>line.startsWith('['));
 if(lines.length!==1)throw Error('A13_G20_LIVE_LEDGER_RESPONSE_MISSING');
 const live=JSON.parse(lines[0]);
-if(!Array.isArray(live)||live.length!==61)
+if(!Array.isArray(live)||![61,62].includes(live.length))
  throw Error('A13_G20_LIVE_LEDGER_COUNT_OUTSIDE_CURRENT_065_BASELINE');
-verifyMigrationLedger(live,files.slice(0,61),checksums.slice(0,61));
+const {preUpgradeBarcode080EarlyVerified}=verifyRestoredArchiveMigrationPrefix(live,files,checksums);
+if(live.length===62&&!preUpgradeBarcode080EarlyVerified)
+ throw Error('A13_G20_LIVE_080_PREFIX_UNEXPECTED');
 console.log(JSON.stringify({
   status:'LIVE_READ_ONLY_HISTORICAL_SOURCE_SHA256_PARITY_PASS',
   observedAtUtc:new Date().toISOString(),
   liveHistoricalLedgerEntries:live.length,
+  independentBarcode080Recorded:preUpgradeBarcode080EarlyVerified,
+  liveLastLedgerFilename:live.at(-1)?.filename,
   liveLastHistoricalMigration:files[60],
   reviewedCandidateEntries:files.length,
   forwardMigrationGap:files.length-live.length,

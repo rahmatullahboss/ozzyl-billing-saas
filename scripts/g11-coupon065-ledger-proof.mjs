@@ -102,10 +102,25 @@ export function auditCouponLedgerHistory(rows,expected){
   if(seen.has(G11_COUPON_FILENAME)&&recordedCanonical.length!==60)
     errors.push('COUPON_WITH_MISSING_PREVIOUS_MIGRATION');
   const installed=seen.has(G11_COUPON_FILENAME);
+  // Barcode 080 was separately installed on live production after 065,
+  // before A00's 066–069 were deployed. Recognize only that exact checked
+  // ledger shape, never treat arbitrary future-number gaps as authorized.
+  const earlyBarcode080=installed&&recordedCanonical.length===60&&
+    errors.length===0&&rows.length===62&&
+    futureNames.length===6&&
+    futureNames[0]==='066_storefront_requests.sql'&&
+    futureNames[1]==='067_warranty_management.sql'&&
+    futureNames[2]==='068_g07_cycle_count.sql'&&
+    futureNames[3]==='069_g08_product_variants.sql'&&
+    futureNames[4]==='080_product_manufacturer_barcode_aliases.sql'&&
+    futureNames[5]==='081_retail_smart_pack_groups.sql'&&
+    futureNames.slice(0,4).every(name=>!seen.has(name))&&
+    seen.has('080_product_manufacturer_barcode_aliases.sql');
   let missingEarlier=!installed;
   for(const name of futureNames){
     if(seen.has(name)){
-      if(missingEarlier)errors.push('FUTURE_MIGRATION_PREFIX_GAP');
+      if(missingEarlier&&!(earlyBarcode080&&name==='080_product_manufacturer_barcode_aliases.sql'))
+        errors.push('FUTURE_MIGRATION_PREFIX_GAP');
     }else missingEarlier=true;
   }
   if(installed&&!expected.sourceCandidateRegistered)
@@ -126,6 +141,7 @@ export function auditCouponLedgerHistory(rows,expected){
     candidateRegistered:expected.sourceCandidateRegistered,
     allRecordedChecksumsMatch:!uniqueErrors.some(e=>e.includes('CHECKSUM_MISMATCH')),
     exactLedgerPass:uniqueErrors.length===0,
+    earlyBarcode080Verified:earlyBarcode080,
     productionGo:false
   };
 }

@@ -103,32 +103,33 @@ try{
   assert.equal(observed.status,'KNOWN_MAIN_080_OUT_OF_ORDER_HOLD');
   assert.equal(source.rowCount,62);
 
-  // Canonical migrator MUST refuse the out-of-order history; no partial DDL.
+  // A tampered already-applied GTIN080 checksum must fail BEFORE any later
+  // migration SQL is attempted. All edits occur ONLY in this disposable DB.
+  await db.query(
+    "UPDATE schema_migrations SET checksum=$1 WHERE filename='080_product_manufacturer_barcode_aliases.sql'",
+    ['0'.repeat(64)]);
   const rejected=runMigrator();
   assert.equal(rejected.error,undefined);
   assert.notEqual(rejected.status,0);
-  assert.match(rejected.output,/MIGRATION_HISTORY_GAP|A later migration is recorded without an earlier one/);
-  assert.deepEqual((await ledger()).rows,source.rows,
-    'failed canonical migration changed existing ledger');
+  assert.match(rejected.output,/MIGRATION_CHECKSUM_MISMATCH/);
+  assert.equal((await ledger()).rowCount,62,'failed canonical migrator applied partial DDL');
   assert.equal((await db.query("SELECT to_regclass('public.retail_scan_groups') IS NULL AS absent")).rows[0].absent,true);
   assert.deepEqual((await db.query('SELECT id,shop_id,unit_price_minor,stock_on_hand FROM catalog_products WHERE id=$1',[product])).rows[0],before);
+  await db.query(
+    "UPDATE schema_migrations SET checksum=$1 WHERE filename='080_product_manufacturer_barcode_aliases.sql'",
+    [scripts[65].checksum]);
+  assert.deepEqual((await ledger()).rows,source.rows,'restoring synthetic checksum changed history');
 
-  // POSITIVE structural rehearsal in the disposable DB only. Never import this
-  // path as a production migrator or backfill out-of-order history on live SQL.
-  await db.query('BEGIN');
-  try{
-    await db.query('SELECT pg_advisory_xact_lock(2026,1106)');
-    const locked=await db.query('SELECT filename,checksum,applied_at::text AS applied_at FROM schema_migrations ORDER BY filename FOR UPDATE');
-    assert.deepEqual(locked.rows,source.rows,'concurrent history drift during synthetic catch-up');
-    for(const index of [61,62,63,64,66]){
-      const script=scripts[index];
-      await db.query(script.sql);
-      await db.query('INSERT INTO schema_migrations(filename,checksum) VALUES($1,$2)',
-        [script.filename,script.checksum]);
-    }
-    await db.query('COMMIT');
-  }catch(error){await db.query('ROLLBACK');throw error;}
-
+  // The reviewed canonical migrator now recognizes exactly checksum-verified
+  // 065→080, atomically installs missing 066–069 and additive 081 on local PG18.
+  const forwarded=runMigrator();
+  assert.equal(forwarded.error,undefined);
+  assert.equal(forwarded.status,0,forwarded.output.slice(-1300));
+  const forwardReceipt=JSON.parse(forwarded.output.trim().split(/\r?\n/).at(-1)??'{}');
+  assert.deepEqual(
+    {applied:forwardReceipt.applied,skipped:forwardReceipt.skipped,ledgerEntries:forwardReceipt.ledgerEntries},
+    {applied:5,skipped:62,ledgerEntries:67}
+  );
   const after=await ledger();
   assert.equal(after.rowCount,67);
   for(const old of source.rows){
@@ -154,7 +155,8 @@ try{
   assert.equal(grants.rows[0].can_update,false);
   assert.equal(grants.rows[0].can_delete,false);
   console.log(JSON.stringify({status:'DISPOSABLE_065_080_LINEAGE_REHEARSAL_PASS',
-    originalLedger:62,canonicalMigrationInitiallyDenied:true,
+    originalLedger:62,tamperedChecksumMigrationDenied:true,
+    canonicalForwardApplied:5,
     catchUpAppliedOnlyInDisposable:['066','067','068','069','081'],
     originalChecksumAndDatesUnchanged:true,manufacturer080Preserved:true,
     replayApplied:0,finalLedger:67,syntheticStockUnchanged:true,

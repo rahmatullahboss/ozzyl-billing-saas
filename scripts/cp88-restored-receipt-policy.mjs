@@ -19,6 +19,8 @@ export function assertJoinedRestoredDbReceipt(db,backup,manifest){
      db.verifiedMigrationSha256Parity!==true||
      db.preUpgradeArchivePrefixSha256Parity!==true||
      db.preUpgradeCoupon065Verified!==true||
+      typeof db.preUpgradeBarcode080EarlyVerified!=='boolean'||
+      (db.preUpgradeBarcode080EarlyVerified&&db.preUpgradeArchiveLedgerEntries!==62)||
      db.sourceWasIndependentlyRestoredArchive!==true||
      !isInt(db.preUpgradeArchiveLedgerEntries)||
      db.preUpgradeArchiveLedgerEntries<61||

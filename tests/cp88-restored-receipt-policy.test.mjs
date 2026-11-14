@@ -13,6 +13,7 @@ async function fixture(){
    verifiedMigrationLedgerEntries:manifest.length,
    verifiedMigrationSha256Parity:true,
    preUpgradeArchivePrefixSha256Parity:true,preUpgradeCoupon065Verified:true,
+    preUpgradeBarcode080EarlyVerified:false,
    sourceWasIndependentlyRestoredArchive:true,
    preUpgradeArchiveLedgerEntries:61,
    firstRunApplied:manifest.length-61,
@@ -80,6 +81,23 @@ test('CP88 joined receipt denies source drift, missing prefix, rogue role and te
    /CP88_JOINED_SOURCE_MANIFEST_INVALID|CP88_RESTORED_DB_RECEIPT_INVALID/);
  assert.throws(()=>assertJoinedRestoredDbReceipt(db,backup,manifest.slice(0,60)),
    /CP88_JOINED_SOURCE_MANIFEST_INVALID/);
+});
+test('CP88 genuine 62-row 065→080 archive expects exactly five reviewed catch-up SQL files, never approves production',async()=>{
+  const {manifest,backup,db}=await fixture();
+  const early={...db,preUpgradeArchiveLedgerEntries:62,
+    preUpgradeBarcode080EarlyVerified:true,firstRunApplied:5};
+  const receipt=assertJoinedRestoredDbReceipt(early,backup,manifest);
+  assert.equal(receipt.archiveEntriesVerified,62);
+  assert.equal(receipt.forwardMigrationsApplied,5);
+  assert.equal(receipt.replaySkipped,67);
+  assert.equal(receipt.productionApproved,false);
+  assert.throws(()=>assertJoinedRestoredDbReceipt(
+    {...early,firstRunApplied:4},backup,manifest),/CP88_RESTORED_DB_RECEIPT_INVALID/);
+  // A 62-row archive with ordinary 066 as row 62 is also a valid prefix,
+  // but claiming early 080 on a 61-row archive must always be denied.
+  assert.throws(()=>assertJoinedRestoredDbReceipt(
+    {...db,preUpgradeArchiveLedgerEntries:61,preUpgradeBarcode080EarlyVerified:true},
+    backup,manifest),/CP88_RESTORED_DB_RECEIPT_INVALID/);
 });
 test('CP88 joined receipt works on complete post-081 archive without assumed missing migrations',async()=>{
  const {manifest,backup,db}=await fixture();
