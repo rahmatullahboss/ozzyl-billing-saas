@@ -317,6 +317,26 @@ try{
     ownerReport.recordedFlow.internalCreditReleasedMinor);
   row('src/report-cashflow.ts','physical_method_only','MANUAL_MOBILE',
     ownerReport.byPayment[0]?.method);
+
+  const oldReceipt=await inject(route+'/bills/'+original,ownerBearer);
+  const newReceipt=await inject(route+'/bills/'+a.replacementInvoiceId,ownerBearer);
+  assert.equal(oldReceipt.statusCode,200,oldReceipt.body);
+  assert.equal(newReceipt.statusCode,200,newReceipt.body);
+  const oldBill=oldReceipt.json(),newBill=newReceipt.json();
+  for(const [field,expected] of Object.entries({
+    actualCollectedMinor:10000,refundRecordedMinor:0,
+    internalCreditReleasedMinor:5000,internalCreditAppliedMinor:0,
+    balanceRefundAllocatedMinor:5000,netReceivedMinor:5000,dueMinor:0
+  }))row('src/app.ts receipt original',field,expected,oldBill[field]);
+  for(const [field,expected] of Object.entries({
+    actualCollectedMinor:1000,refundRecordedMinor:0,
+    internalCreditReleasedMinor:0,internalCreditAppliedMinor:5000,
+    balanceRefundAllocatedMinor:0,netReceivedMinor:6000,dueMinor:0
+  }))row('src/app.ts receipt replacement',field,expected,newBill[field]);
+  row('src/app.ts receipt original','no_fake_refund',0,oldBill.refunds.length);
+  row('src/app.ts receipt replacement','only_actual_payment',1000,
+    newBill.payments.reduce((x,p)=>x+BigInt(p.amountMinor),0n));
+
   const customerResp=await inject(route+'/customers/'+customerId,ownerBearer);
   assert.equal(customerResp.statusCode,200,customerResp.body);
   const statement=customerResp.json();
