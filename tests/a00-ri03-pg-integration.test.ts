@@ -41,7 +41,9 @@ test('A00 RI03 real PostgreSQL 18: adjusted customer spending, archived, zero, R
   await admin.query('CREATE DATABASE "'+name+'"');created=true;
   owner=new pg.Client({connectionString:qaOwner.toString()});await owner.connect();
   const {MIGRATION_FILES}=await import('../src/migration-manifest.js');
-  assert.equal(MIGRATION_FILES.length,65,'canonical 065-069 append after 064 without changing history');
+  assert.equal(MIGRATION_FILES.length,66,'canonical 065-069 and GTIN080 append after 064 without changing history');
+  assert.equal(MIGRATION_FILES[64],'069_g08_product_variants.sql');
+  assert.equal(MIGRATION_FILES[65],'080_product_manufacturer_barcode_aliases.sql');
   assert.deepEqual(MIGRATION_FILES.slice(48,51),[
     '053_saas_provider_auth_risk_readiness.sql',
     '054_marketing_consent_events.sql',

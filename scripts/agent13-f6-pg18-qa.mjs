@@ -38,11 +38,13 @@ function proc(bin,args,{env=process.env,timeout=35000}={}){
 }
 assert.equal(proc('git',['rev-parse','HEAD']),expected,'A13 exact source SHA mismatch');
 assert.equal(proc('git',['status','--porcelain']),'','A13 QA worktree must be clean');
-assert.equal(MIGRATION_FILES.length,65,'A00 candidate migration ledger must contain 65 canonical files');
+assert.equal(MIGRATION_FILES.length,66,'A00+GTIN080 candidate migration ledger must contain 66 canonical files');
 assert.equal(MIGRATION_FILES[60],'065_g11_coupon_financial_ledger.sql',
   'historical 065 Coupon migration position must remain pinned');
-assert.equal(MIGRATION_FILES.at(-1),'069_g08_product_variants.sql',
-  'A00 release candidate through 069 must be complete');
+assert.equal(MIGRATION_FILES[64],'069_g08_product_variants.sql',
+  'A00 release candidate through 069 must remain ordered and complete');
+assert.equal(MIGRATION_FILES.at(-1),'080_product_manufacturer_barcode_aliases.sql',
+  'new GTIN 080 must be the exact final additive migration');
 
 const nonce=randomBytes(4).toString('hex');
 const container='ozzyl-a13-f6-pg18-'+nonce;

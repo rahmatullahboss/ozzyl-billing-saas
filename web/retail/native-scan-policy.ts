@@ -1,7 +1,8 @@
 import {normalizeProductBarcode} from './barcode-capture.js';
 
-/** Accept only the shop's own printed O-prefixed Code128/QR stock labels.
- * Third-party URLs, EANs, contact QR codes and arbitrary values cannot create a bill.
+/** Accept only complete, normalized internal product/box labels or verified GTIN.
+ * Third-party URLs, contacts, bad check digits and arbitrary QR text are rejected.
+ * The server still authorizes the current shop and product for every scan.
  */
 export function approvedCameraCode(values:readonly string[]):string|null {
   for(const value of values){
