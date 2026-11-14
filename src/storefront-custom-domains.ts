@@ -9,7 +9,7 @@ import {HttpError} from './http-error.js';
 import type {ShopActor} from './auth.js';
 import {cookieName} from './auth.js';
 import {orderRead} from './order-delivery-repository.js';
-import {domainControlWrite} from './domain-control-db.js';
+import {domainControlWrite,type DomainCommand} from './domain-control-db.js';
 
 const shopParams=z.strictObject({shopId:z.string().uuid()});
 const domainInput=z.strictObject({hostname:z.string().trim().max(253)});
@@ -44,10 +44,12 @@ export function canonicalHost(header:unknown):string|null{
 export async function findActiveCustomStore(hostHeader:unknown):Promise<{shopId:string;slug:string;hostname:string}|null>{
   const host=canonicalHost(hostHeader);
   if(!host)return null;
+  // Never trust the mirror alone. The narrow SECURITY DEFINER read only
+  // discloses a PUBLIC slug after matching the canonical ACTIVE/TLS row.
   const rows=await pool.query(
-    "SELECT id,slug,storefront_active_hostname FROM shops WHERE storefront_active_hostname=$1 AND storefront_enabled=true AND subscription_disabled_at IS NULL AND (subscription_mode='ONGOING' OR active_until>clock_timestamp())",
+    'SELECT shop_id,slug FROM public.resolve_active_storefront_hostname($1)',
     [host]);
-  return rows.rows[0]?{shopId:rows.rows[0].id,slug:rows.rows[0].slug,hostname:host}:null;
+  return rows.rows[0]?{shopId:rows.rows[0].shop_id,slug:rows.rows[0].slug,hostname:host}:null;
 }
 export const isPrimaryStorefrontHost=(hostHeader:unknown):boolean=>{
   const host=canonicalHost(hostHeader);
@@ -116,7 +118,7 @@ export function registerStorefrontDomainRoutes(app:FastifyInstance,deps:{
     if(write)deps.requireActive(actor);
     return actor;
   };
-  const domainWrite=<T>(req:FastifyRequest,actor:ShopActor,fn:(tx:PoolClient)=>Promise<T>)=>{
+  const domainWrite=<T>(req:FastifyRequest,actor:ShopActor,fn:(run:DomainCommand)=>Promise<T>)=>{
     const session=req.cookies[cookieName];
     if(!session)throw new HttpError(401,'UNAUTHENTICATED','লগইন সেশন পাওয়া যায়নি');
     return domainControlWrite(actor.shopId,actor.id,createHash('sha256').update(session).digest('hex'),fn);
@@ -129,149 +131,101 @@ export function registerStorefrontDomainRoutes(app:FastifyInstance,deps:{
       return row.rowCount?view(row.rows[0]):null;
     });
   });
-  app.put('/api/shops/:shopId/storefront/domain',async req=>{
+  app.put('/api/shops/:shopId/storefront/domain',{config:{rateLimit:{max:6,timeWindow:'1 hour'}}},async req=>{
     const {shopId}=shopParams.parse(req.params);
     const actor=await owner(req,shopId,true);
     const {hostname:input}=domainInput.parse(req.body);
     const hostname=normalizedStorefrontHostname(input);
-    return domainWrite(req,actor,async tx=>{
-      const previous=await tx.query('SELECT hostname,status FROM storefront_custom_domains WHERE shop_id=$1 FOR UPDATE',[shopId]);
-      if(previous.rowCount&&previous.rows[0].hostname===hostname&&previous.rows[0].status!=='DISABLED')
-        return view(await requiredDomain(tx,shopId));
-      // Do not silently unbind live domains with an active certificate/traffic.
-      if(previous.rows[0]?.status==='ACTIVE'||previous.rows[0]?.status==='PROVISIONING'||
-         previous.rows[0]?.status==='RECONCILE_REQUIRED')
-        throw new HttpError(409,'DOMAIN_CHANGE_REQUIRES_OFFBOARD','সক্রিয়/অনিশ্চিত domain আগে নিরাপদভাবে অফবোর্ড করতে হবে');
+    return domainWrite(req,actor,async cmd=>{
+      // The SQL function checks the same Owner session, tenant, preexisting
+      // edge state, unique hostname, and immutable audit within one commit.
       const token=randomBytes(32).toString('hex');
-      try{
-        const r=await tx.query(
-          "INSERT INTO storefront_custom_domains(shop_id,hostname,verification_token,status) VALUES($1,$2,$3,'PENDING') ON CONFLICT(shop_id) DO UPDATE SET hostname=excluded.hostname,verification_token=excluded.verification_token,status='PENDING',ssl_status='PENDING',cloudflare_hostname_id=NULL,verified_at=NULL,activated_at=NULL,updated_at=clock_timestamp() RETURNING *",
-          [shopId,hostname,token]);
-        await tx.query(
-          "INSERT INTO audit_events(shop_id,user_id,action,detail) VALUES($1,$2,'STOREFRONT_CUSTOM_DOMAIN_REQUESTED',$3::jsonb)",
-          [shopId,actor.id,JSON.stringify({hostname})]);
-        return view(r.rows[0]);
-      }catch(e){
-        if((e as {code?:string}).code==='23505')
-          throw new HttpError(409,'DOMAIN_TAKEN','এই domain অন্য একটি দোকানে আগে থেকেই সেট করা আছে');
-        throw e;
-      }
+      return view(await cmd<DomainRow>('REQUEST',{hostname,token}));
     });
   });
-  app.post('/api/shops/:shopId/storefront/domain/verify',async req=>{
+  app.post('/api/shops/:shopId/storefront/domain/verify',{config:{rateLimit:{max:12,timeWindow:'10 minutes'}}},async req=>{
     const {shopId}=shopParams.parse(req.params);
     const actor=await owner(req,shopId,true);
     const row=await orderRead(actor,tx=>requiredDomain(tx,shopId));
     if(row.status==='ACTIVE')return view(row);
     if(row.status!=='PENDING'&&row.status!=='DNS_VERIFIED')
       throw new HttpError(409,'DOMAIN_STATE_CONFLICT','এই domain আগে যাচাই/সমন্বয় করতে হবে');
-    const owns=await checkOwnershipDns(row.hostname,row.verification_token);
-    if(!owns)throw new HttpError(409,'DNS_PROOF_MISSING','DNS TXT ownership record এখনও পাওয়া যায়নি');
-    return domainWrite(req,actor,async tx=>{
-      const current=await requiredDomain(tx,shopId,true);
-      if(current.hostname!==row.hostname||current.verification_token!==row.verification_token)
-        throw new HttpError(409,'DOMAIN_CHANGED','DNS verification চলার সময় domain বদলে গেছে');
-      // DNS lookup ran outside the transaction: another request may have
-      // started provisioning/offboarding during that lookup. A stale verify
-      // must never move that state backwards to DNS_VERIFIED.
-      if(current.status!=='PENDING'&&current.status!=='DNS_VERIFIED')
-        throw new HttpError(409,'DOMAIN_STATE_CONFLICT','DNS যাচাই চলার সময় domain-এর অবস্থা বদলে গেছে');
-      const changed=await tx.query(
-        "UPDATE storefront_custom_domains SET status='DNS_VERIFIED',verified_at=clock_timestamp(),updated_at=clock_timestamp() WHERE shop_id=$1 RETURNING *",[shopId]);
-      return view(changed.rows[0]);
-    });
+    if(!await checkOwnershipDns(row.hostname,row.verification_token))
+      throw new HttpError(409,'DNS_PROOF_MISSING','DNS TXT ownership record এখনও পাওয়া যায়নি');
+    return domainWrite(req,actor,async cmd=>view(
+      await cmd<DomainRow>('DNS_VERIFIED',{
+        hostname:row.hostname,token:row.verification_token
+      })));
   });
-  app.post('/api/shops/:shopId/storefront/domain/provision',async req=>{
+  app.post('/api/shops/:shopId/storefront/domain/provision',{config:{rateLimit:{max:3,timeWindow:'1 hour'}}},async req=>{
     const {shopId}=shopParams.parse(req.params);
     const actor=await owner(req,shopId,true);
     const cfg=cloudflareConfiguration();
     const row=await orderRead(actor,tx=>requiredDomain(tx,shopId));
     if(row.status!=='DNS_VERIFIED'||row.cloudflare_hostname_id)
-      throw new HttpError(409,'DOMAIN_NOT_PROVISIONABLE','DNS যাচাই ছাড়া বা আগের edge request থাকলে নতুন hostname তৈরি হবে না');
+      throw new HttpError(409,'DOMAIN_NOT_PROVISIONABLE',
+        'DNS যাচাই ছাড়া বা আগের edge request থাকলে নতুন hostname তৈরি হবে না');
     if(!await checkCnameDns(row.hostname,cfg.target))
-      throw new HttpError(409,'DOMAIN_CNAME_MISSING','দোকানের CNAME এখনো Ozzyl target-এ যায়নি');
-    await domainWrite(req,actor,async tx=>{
-      const current=await requiredDomain(tx,shopId,true);
-      if(current.status!=='DNS_VERIFIED'||current.verification_token!==row.verification_token)
-        throw new HttpError(409,'DOMAIN_STATE_CONFLICT','Domain state পরিবর্তিত হয়েছে');
-      await tx.query(
-        "UPDATE storefront_custom_domains SET status='PROVISIONING',updated_at=clock_timestamp() WHERE shop_id=$1",[shopId]);
-    });
+      throw new HttpError(409,'DOMAIN_CNAME_MISSING',
+        'দোকানের CNAME এখনো Ozzyl target-এ যায়নি');
+    await domainWrite(req,actor,cmd=>cmd('PROVISION_BEGIN',{
+      hostname:row.hostname,token:row.verification_token
+    }));
     let cloudflareId:string;
     try{
-      const result=await cloudflare('POST','',{hostname:row.hostname,ssl:{method:'http',type:'dv'}});
+      const result=await cloudflare('POST','',{
+        hostname:row.hostname,ssl:{method:'http',type:'dv'}
+      });
       if(typeof result.id!=='string'||result.id.length>150)
         throw new HttpError(503,'EDGE_RESULT_UNKNOWN','Cloudflare hostname ID পাওয়া যায়নি');
       cloudflareId=result.id;
     }catch{
-      await domainWrite(req,actor,async tx=>{
-        await tx.query("UPDATE storefront_custom_domains SET status='RECONCILE_REQUIRED',updated_at=clock_timestamp() WHERE shop_id=$1 AND status='PROVISIONING'",[shopId]);
-      });
+      // Unknown provider outcome is NEVER retried as another create request.
+      await domainWrite(req,actor,cmd=>cmd('MARK_RECONCILE',{
+        hostname:row.hostname
+      }));
       throw new HttpError(503,'DOMAIN_EDGE_RECONCILE_REQUIRED',
         'Edge registration-এর ফল নিশ্চিত নয়; Cloudflare থেকে যাচাই না করে নতুন request পাঠানো যাবে না');
     }
-    return domainWrite(req,actor,async tx=>{
-      const saved=await tx.query(
-        "UPDATE storefront_custom_domains SET cloudflare_hostname_id=$2,updated_at=clock_timestamp() WHERE shop_id=$1 AND status='PROVISIONING' AND hostname=$3 RETURNING *",
-        [shopId,cloudflareId,row.hostname]);
-      if(!saved.rowCount)throw new HttpError(409,'DOMAIN_STATE_CONFLICT','Edge state পরিবর্তিত হয়েছে');
-      return view(saved.rows[0]);
-    });
+    return domainWrite(req,actor,async cmd=>view(
+      await cmd<DomainRow>('SAVE_EDGE',{
+        hostname:row.hostname,edgeId:cloudflareId
+      })));
   });
-  app.post('/api/shops/:shopId/storefront/domain/refresh',async req=>{
+  app.post('/api/shops/:shopId/storefront/domain/refresh',{config:{rateLimit:{max:12,timeWindow:'10 minutes'}}},async req=>{
     const {shopId}=shopParams.parse(req.params);
     const actor=await owner(req,shopId,true);
     const row=await orderRead(actor,tx=>requiredDomain(tx,shopId));
     if(!row.cloudflare_hostname_id)
-      throw new HttpError(409,'DOMAIN_EDGE_NOT_LINKED','Edge hostname ID নেই; Cloudflare reconciliation প্রয়োজন');
+      throw new HttpError(409,'DOMAIN_EDGE_NOT_LINKED',
+        'Edge hostname ID নেই; Cloudflare reconciliation প্রয়োজন');
     if(row.status!=='PROVISIONING'&&row.status!=='ACTIVE')
-      throw new HttpError(409,'DOMAIN_STATE_CONFLICT','অপেক্ষমাণ বা নিষ্ক্রিয় domain refresh করা যাবে না');
+      throw new HttpError(409,'DOMAIN_STATE_CONFLICT',
+        'অপেক্ষমাণ বা নিষ্ক্রিয় domain refresh করা যাবে না');
     const cfg=cloudflareConfiguration();
     const [provider,cnameValid,txtValid]=await Promise.all([
       cloudflare('GET','/'+encodeURIComponent(row.cloudflare_hostname_id)),
       checkCnameDns(row.hostname,cfg.target),
       checkOwnershipDns(row.hostname,row.verification_token)
     ]);
-    const ssl=provider.ssl&&typeof provider.ssl==='object'?provider.ssl as Record<string,unknown>:{};
-    // Cloudflare hostname ID must still resolve to exactly this tenant's
-    // configured hostname. Never activate on an unrelated ID's active cert.
+    const ssl=provider.ssl&&typeof provider.ssl==='object'
+      ?provider.ssl as Record<string,unknown>:{};
+    // Edge DNS, TXT proof, actual hostname and active TLS must ALL agree.
     const live=provider.hostname===row.hostname&&provider.status==='active'&&
       ssl.status==='active'&&cnameValid&&txtValid;
-    return domainWrite(req,actor,async tx=>{
-      const current=await requiredDomain(tx,shopId,true);
-      if(current.hostname!==row.hostname||current.cloudflare_hostname_id!==row.cloudflare_hostname_id)
-        throw new HttpError(409,'DOMAIN_CHANGED','Domain refresh চলার সময় সেটিংস বদলে গেছে');
-      // Prevent a concurrent domain disable / reconciliation from being
-      // overturned after an external Cloudflare read returns.
-      if(current.status!=='PROVISIONING'&&current.status!=='ACTIVE')
-        throw new HttpError(409,'DOMAIN_STATE_CONFLICT','Domain refresh চলার সময় domain বন্ধ/পরিবর্তন হয়েছে');
-      const r=await tx.query(
-        'UPDATE storefront_custom_domains SET status=$2,ssl_status=$3,activated_at=CASE WHEN $4 THEN COALESCE(activated_at,clock_timestamp()) ELSE NULL END,updated_at=clock_timestamp() WHERE shop_id=$1 RETURNING *',
-        [shopId,live?'ACTIVE':'PROVISIONING',ssl.status==='active'?'ACTIVE':'PENDING',live]);
-      await tx.query(
-        'UPDATE shops SET storefront_active_hostname=$2 WHERE id=$1',
-        [shopId,live?row.hostname:null]);
-      return view(r.rows[0]);
-    });
+    return domainWrite(req,actor,async cmd=>view(
+      await cmd<DomainRow>('REFRESH',{
+        hostname:row.hostname,edgeId:row.cloudflare_hostname_id,
+        live,sslActive:ssl.status==='active'
+      })));
   });
-  app.post('/api/shops/:shopId/storefront/domain/disable',async req=>{
+  app.post('/api/shops/:shopId/storefront/domain/disable',{config:{rateLimit:{max:4,timeWindow:'1 hour'}}},async req=>{
     const {shopId}=shopParams.parse(req.params);
     const actor=await owner(req,shopId,true);
-    const row=await domainWrite(req,actor,async tx=>{
-      const current=await requiredDomain(tx,shopId,true);
-      if(current.status==='RECONCILE_REQUIRED')
-        throw new HttpError(409,'DOMAIN_RECONCILE_REQUIRED','আগের edge request সমন্বয় না করে domain বদলানো যাবে না');
-      // Stop serving the hostname BEFORE asking the external edge to delete it.
-      await tx.query('UPDATE shops SET storefront_active_hostname=NULL WHERE id=$1',[shopId]);
-      if(!current.cloudflare_hostname_id){
-        await tx.query("UPDATE storefront_custom_domains SET status='DISABLED',ssl_status='PENDING',updated_at=clock_timestamp() WHERE shop_id=$1",[shopId]);
-        return {...current,cloudflare_hostname_id:null};
-      }
-      await tx.query(
-        "UPDATE storefront_custom_domains SET status='RECONCILE_REQUIRED',updated_at=clock_timestamp() WHERE shop_id=$1",
-        [shopId]);
-      return current;
-    });
+    // Command atomically removes the public mirror BEFORE any provider DELETE.
+    // Unknown DELETE remains RECONCILE_REQUIRED, never silently reactivated.
+    const row=await domainWrite(req,actor,cmd=>
+      cmd<DomainRow>('DISABLE_BEGIN'));
     if(!row.cloudflare_hostname_id)return {status:'DISABLED'};
     try{
       await cloudflare('DELETE','/'+encodeURIComponent(row.cloudflare_hostname_id));
@@ -279,14 +233,8 @@ export function registerStorefrontDomainRoutes(app:FastifyInstance,deps:{
       throw new HttpError(503,'DOMAIN_OFFBOARD_RECONCILE_REQUIRED',
         'Domain-এর Cloudflare deletion নিশ্চিত নয়। পুনরায় register করবেন না; edge audit দরকার।');
     }
-    return domainWrite(req,actor,async tx=>{
-      const removed=await tx.query(
-        "UPDATE storefront_custom_domains SET status='DISABLED',cloudflare_hostname_id=NULL,ssl_status='PENDING',activated_at=NULL,updated_at=clock_timestamp() WHERE shop_id=$1 AND cloudflare_hostname_id=$2 AND status='RECONCILE_REQUIRED' RETURNING id",
-        [shopId,row.cloudflare_hostname_id]);
-      if(!removed.rowCount)throw new HttpError(409,'DOMAIN_STATE_CONFLICT','Domain state পরিবর্তিত হয়েছে');
-      await tx.query(
-        "INSERT INTO audit_events(shop_id,user_id,action,detail) VALUES($1,$2,'STOREFRONT_CUSTOM_DOMAIN_DISABLED',$3::jsonb)",
-        [shopId,actor.id,JSON.stringify({hostname:row.hostname})]);
+    return domainWrite(req,actor,async cmd=>{
+      await cmd<DomainRow>('DISABLE_FINISH',{edgeId:row.cloudflare_hostname_id});
       return {status:'DISABLED'};
     });
   });

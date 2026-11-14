@@ -1,5 +1,9 @@
 # Ozzyl Billing — Agent instructions (updated 2026-11-14)
 
+## Custom Domain / same-VPS security (2026-11-14)
+
+Before custom-domain, DNS/TLS, Cloudflare Custom Hostname, storefront host routing or Domain Control changes, read [Same-VPS Custom Domain Security & Release Runbook](docs/CUSTOM-DOMAIN-SAME-VPS-SECURITY-20261114-BN.md). Keep one existing Fastify/PostgreSQL backend on this VPS. Normal `ozzyl_app` and dedicated `ozzyl_domain_control_writer` must have **zero direct domain publication, state mutation or global mirror DML**. Only a narrowly scoped authenticated SECURITY DEFINER command and an independently privileged runtime login may mutate verified domain state. Real TXT/CNAME/TLS activation and per-shop Host routing remain separately release-gated; never invent Cloudflare credentials or claim that an unconfigured tunnel automatically provisions merchant TLS.
+
 ## LATEST OWNER DIRECTIVE — risk-based, non-repetitive testing and prompt release (2026-11-14)
 
 **Mandatory for EVERY task, agent and A00 integration.** Read [Risk-Based QA / Release Rule](docs/QA-RISK-BASED-NO-DUPLICATE-TESTS-20261114-BN.md). This newer rule supersedes older instructions to run a full regression, restore rehearsal, entire build matrix or backup test **after every unrelated change**. It does **not** weaken transaction, tenant/RLS, payment, permission, recovery, or live-change safety controls.

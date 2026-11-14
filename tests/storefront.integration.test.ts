@@ -317,6 +317,15 @@ test('PostgreSQL 18 isolated storefront: tenant, publication, idempotent request
   }
   const beforeActive=await send('GET','/api/storefront/host',undefined,undefined, {host:customHost});
   assert.equal(beforeActive.statusCode,404,beforeActive.body);
+  // Even an inconsistent/global mirror must never make an unverified
+  // merchant hostname routable: canonical ACTIVE and TLS rows are mandatory.
+  await db.query('UPDATE shops SET storefront_active_hostname=$2 WHERE id=$1',
+    [shopA,customHost]);
+  const staleMirror=await send('GET','/api/storefront/host',undefined,undefined,
+    {host:customHost});
+  assert.equal(staleMirror.statusCode,404,
+    'public Host lookup must fail when only the mirror is populated');
+  await db.query('UPDATE shops SET storefront_active_hostname=NULL WHERE id=$1',[shopA]);
   // Simulate a concurrent Cloudflare request with uncertain outcome.
   // Neither stale DNS verification nor TLS refresh may reset it to ACTIVE.
   await db.query(
@@ -340,10 +349,17 @@ test('PostgreSQL 18 isolated storefront: tenant, publication, idempotent request
     has_column_privilege('ozzyl_domain_control_writer','public.shops','storefront_active_hostname','UPDATE') AS writer_publish,
     has_any_column_privilege('ozzyl_domain_control_writer','public.storefront_custom_domains','INSERT') AS writer_insert,
     has_any_column_privilege('ozzyl_domain_control_writer','public.storefront_custom_domains','UPDATE') AS writer_update,
-    has_function_privilege('ozzyl_domain_control_writer','public.domain_control_assert_owner(uuid,uuid,text)','EXECUTE') AS writer_execute`)).rows[0];
-  for(const key of ['app_publish','app_insert','app_update','app_execute','app_member'])
+    has_function_privilege('ozzyl_domain_control_writer','public.domain_control_assert_owner(uuid,uuid,text)','EXECUTE') AS writer_execute,
+    has_function_privilege('ozzyl_domain_control_writer','public.domain_control_command(uuid,uuid,text,text,jsonb)','EXECUTE') AS writer_command,
+    has_function_privilege('ozzyl_app','public.domain_control_command(uuid,uuid,text,text,jsonb)','EXECUTE') AS app_command,
+    has_table_privilege('ozzyl_domain_control_writer','public.shops','SELECT') AS writer_shops_read,
+    has_table_privilege('ozzyl_domain_control_writer','public.storefront_custom_domains','SELECT') AS writer_domains_read,
+    has_table_privilege('ozzyl_domain_control_writer','public.audit_events','INSERT') AS writer_audit_insert`)).rows[0];
+  for(const key of ['app_publish','app_insert','app_update','app_execute','app_member',
+    'app_command','writer_publish','writer_insert','writer_update',
+    'writer_shops_read','writer_domains_read','writer_audit_insert'])
     assert.equal(domainAcl[key],false,key);
-  for(const key of ['writer_publish','writer_insert','writer_update','writer_execute'])
+  for(const key of ['writer_execute','writer_command'])
     assert.equal(domainAcl[key],true,key);
   const generic=await pool.connect();
   try{
@@ -381,8 +397,41 @@ test('PostgreSQL 18 isolated storefront: tenant, publication, idempotent request
       .then(()=>null,(e:any)=>e);
     assert.equal(wrongOwner?.code,'42501','cross-tenant Owner proof must be refused');
     await db.query('ROLLBACK TO SAVEPOINT wrong_owner');
-    await db.query("INSERT INTO storefront_custom_domains(shop_id,hostname,verification_token) VALUES($1,$2,$3)",
-      [shopB,'synthetic.qa-example-store.com',randomBytes(32).toString('hex')]);
+    // A compromised dedicated LOGIN can set arbitrary tenant GUCs, but it
+    // never obtains direct table DML, broad SELECT or publication privileges.
+    for(const [sql,params] of [
+      ['UPDATE shops SET storefront_active_hostname=$2 WHERE id=$1',
+        [shopA,'hijack.qa-example-store.com']],
+      ["UPDATE storefront_custom_domains SET status='ACTIVE' WHERE shop_id=$1",
+        [shopA]],
+      ["UPDATE storefront_custom_domains SET cloudflare_hostname_id='forged' WHERE shop_id=$1",
+        [shopB]],
+      ["SELECT * FROM storefront_custom_domains WHERE shop_id=$1",[shopA]],
+      ["INSERT INTO audit_events(shop_id,user_id,action,detail) VALUES($1,$2,'FORGED', '{}'::jsonb)",
+        [shopB,userB]]
+    ] as const){
+      await db.query('SAVEPOINT direct_writer_denied');
+      const forbidden=await db.query(sql,[...params]).then(()=>null,(e:any)=>e);
+      assert.equal(forbidden?.code,'42501','dedicated LOGIN direct SQL must be denied');
+      await db.query('ROLLBACK TO SAVEPOINT direct_writer_denied');
+    }
+    const directWrite=await db.query(
+      "INSERT INTO storefront_custom_domains(shop_id,hostname,verification_token) VALUES($1,$2,$3)",
+      [shopB,'forged.qa-example-store.com',randomBytes(32).toString('hex')])
+      .then(()=>null,(e:any)=>e);
+    assert.equal(directWrite?.code,'42501','dedicated role cannot insert directly');
+    await db.query('ROLLBACK TO SAVEPOINT wrong_owner');
+    const throughCommand=await db.query(
+      'SELECT public.domain_control_command($1,$2,$3,$4,$5::jsonb) AS result',
+      [shopB,userB,createHash('sha256').update(tokenB).digest('hex'),'REQUEST',
+        JSON.stringify({hostname:'synthetic.qa-example-store.com',
+          token:randomBytes(32).toString('hex')})]);
+    assert.equal(throughCommand.rows[0].result.status,'PENDING');
+    const wrongTenant=await db.query(
+      'SELECT public.domain_control_command($1,$2,$3,$4,$5::jsonb)',
+      [shopA,userB,createHash('sha256').update(tokenB).digest('hex'),'READ',JSON.stringify({})])
+      .then(()=>null,(e:any)=>e);
+    assert.equal(wrongTenant?.code,'42501','foreign session must not command another shop');
   }finally{await db.query('ROLLBACK');}
   const deniedOwnerState=async(label:string)=>{
     await db.query('BEGIN');

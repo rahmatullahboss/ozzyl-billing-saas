@@ -1,6 +1,6 @@
 # A00 G20 — Final production backup operator cutover (2026-11-14)
 
-**Status (14 Nov 2026):** Software implementation and previous synthetic/local verification PASS; Smart Pack 081 adds one migration to A00's reviewed recovery. **This combined review branch has no real paired production R2 recovery certificate or signed release GO; live release HOLD.**
+**Verified production operations (14 November 2026):** Authorized same-VPS systemd operator at **57645113** created a fresh encrypted PostgreSQL + private WebP R2 pair, passed independent CP88 R2 GET/decrypt/restore, and safely switched the **single 03:25 UTC** backup cron to the clean source-pinned checkout. Fresh archive UTC **2026-11-14T15:02:34.837Z**; real recovery demonstrated 62→66 (4 forward migrations), 0 replay, 1 private 44,198-byte WebP and unaffected production data. The ongoing A00 **71-migration application candidate has NOT been migrated or deployed**; domain ACL and other activation gates remain HOLD. The read-only CP88 fix reuses authenticated Wrangler R2 GET and validates both ciphertext SHA-256 digests against the protected exact paired V2 receipt; no extra Cloudflare management API token is needed.
 
 ## Scope
 
