@@ -70,6 +70,7 @@ export function recordedFlowFromSnapshot(
     collectedMinor,refundedMinor,
     netMinor:reportMinor(BigInt(collectedMinor)-BigInt(refundedMinor)),
     collectionsByMethod,refundsByMethod,
-    internalCreditAppliedMinor,internalCreditReleasedMinor
+    ...(internalCreditAppliedMinor>0||internalCreditReleasedMinor>0
+      ?{internalCreditAppliedMinor,internalCreditReleasedMinor}:{})
   };
 }
