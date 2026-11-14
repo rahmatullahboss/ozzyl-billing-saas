@@ -110,7 +110,7 @@ try{
     activeUntil:new Date('2099-01-01'),subscriptionMode:'ONGOING',
     subscriptionDisabledAt:null};
   const one=async()=>db.scopedTx(shop,tx=>createOrder(tx,shop,ownerId,{
-    customer:{name:'Synthetic Customer',phone:'01712345678'},
+    customer:{name:'Synthetic Customer',phone:'+8801712345678'},
     lines:[{description:'QA ORIGINAL',quantity:'2',unitPriceMinor:5000,
       productId:oldProduct,requiresDelivery:true}],
     handoverMethod:'TAKE_NOW',
