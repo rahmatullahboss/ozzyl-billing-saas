@@ -561,4 +561,3 @@ test('PostgreSQL 18 isolated storefront: tenant, publication, idempotent request
   assert.equal(unchangedAfterHold.json().provider,'STEADFAST');
   assert.equal(pathaoBookingCalls,1,'Account-rotation safety never rebooks');
 });
-

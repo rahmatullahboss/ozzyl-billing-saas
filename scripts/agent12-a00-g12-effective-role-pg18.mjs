@@ -1,5 +1,5 @@
 /** Local-only candidate SQL proof for Issue #23. Never connects to production.
- * Canonical migration ledger contains 67 entries. Proposed session DELETE revoke
+ * Reviewed candidate migration ledger contains 71 entries. Proposed session DELETE revoke
  * is applied ONLY to an ephemeral loopback PG18 Docker container.
  */
 import assert from 'node:assert/strict';
