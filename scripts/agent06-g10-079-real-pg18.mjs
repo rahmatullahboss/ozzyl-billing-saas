@@ -460,6 +460,66 @@ try{
   assert.equal(priceAware.remainingCollectionMinor,'0');
   check('exact integer-poisha discounted partial quantity credit, 1-poisha remainder preserved');
 
+  // Historic net sales excludes the fully returned original invoice, and
+  // records the discounted surviving piece at EXACT 5000 rather than 5001.
+  const soldAfterDiscount=await getRetailAnalytics(shop,ownerId,{
+    from:verifiedDay,to:verifiedDay
+  });
+  const breakdown=Object.fromEntries(soldAfterDiscount.topProducts.map(p=>[p.productId,p]));
+  assert.equal(breakdown[oldProduct]?.quantitySold,'2.000');
+  assert.equal(breakdown[oldProduct]?.salesMinor,'10000');
+  assert.equal(breakdown[newProduct]?.quantitySold,'4.000');
+  assert.equal(breakdown[newProduct]?.salesMinor,'24000');
+  check('discounted + fully returned exchange products: exact net-of-credit revenue and zero double counting');
+
+  // Fractional warehouse/measured inventory (kg base units): 1.5 KG sale,
+  // 0.5 KG physical return, 0.5 KG replacement with exact 2500 extra cash.
+  const kgOriginal=randomUUID(),kgReplacement=randomUUID();
+  for(const [id,name,unitPrice,stockBase] of [
+    [kgOriginal,'QA WEIGHT ORIGINAL',10000,3000],
+    [kgReplacement,'QA WEIGHT REPLACEMENT',15000,5000]
+  ]){
+    await owner.query(`INSERT INTO catalog_products(
+      shop_id,id,name,unit_price_minor,active,track_stock,stock_on_hand,unit_code)
+      VALUES($1,$2,$3,$4,true,true,$5,'KG')`,
+      [shop,id,name,unitPrice,stockBase]);
+  }
+  const fractionalOriginal=await db.scopedTx(shop,tx=>createOrder(tx,shop,ownerId,{
+    customer:{name:'Synthetic Customer',phone:'+8801712345678'},
+    lines:[{description:'QA WEIGHT ORIGINAL',quantity:'1.5',
+      unitPriceMinor:10000,productId:kgOriginal,requiresDelivery:true}],
+    handoverMethod:'TAKE_NOW',
+    initialPayments:[{amountMinor:15000,method:'MANUAL_BANK',receivedOn:verifiedDay}]
+  },stockPort));
+  const fractionalDraft={
+    intent:{originalInvoiceId:fractionalOriginal.order.invoiceId,
+      originalInvoiceLineId:fractionalOriginal.order.lineItems[0].id,
+      expectedReturnCreditBeforeMinor:'0',returnedQuantity:'0.5',
+      replacementProductId:kgReplacement,replacementQuantity:'0.5',
+      expectedReplacementUnitPriceMinor:15000,confirmed:true,
+      reason:'Physical fractional kilogram exchange inspected'},
+    collectedNowMinor:'2500',collectionMethod:'MANUAL_BANK',
+    recordedManualRefundNowMinor:'0',returnRestockable:true,
+    originalReturnInspected:true
+  };
+  const weightResult=await invoke(fractionalDraft,
+    'agent06G10'+randomUUID().replace(/-/g,''));
+  assert.equal(weightResult.internalCreditAppliedMinor,'5000');
+  assert.equal(weightResult.remainingCollectionMinor,'0');
+  const kgStocks=await db.scopedTx(shop,tx=>tx.query(
+    'SELECT id,stock_on_hand::text AS n FROM catalog_products WHERE shop_id=$1 AND id=ANY($2::uuid[])',
+    [shop,[kgOriginal,kgReplacement]]));
+  assert.equal(kgStocks.rows.find(r=>r.id===kgOriginal).n,'2000');
+  assert.equal(kgStocks.rows.find(r=>r.id===kgReplacement).n,'4500');
+  const measured=await getRetailAnalytics(shop,ownerId,{from:verifiedDay,to:verifiedDay});
+  const kgs=Object.fromEntries(measured.topProducts.map(p=>[p.productId,p]));
+  assert.equal(kgs[kgOriginal]?.quantitySold,'1.000');
+  assert.equal(kgs[kgOriginal]?.salesMinor,'10000');
+  assert.equal(kgs[kgReplacement]?.quantitySold,'0.500');
+  assert.equal(kgs[kgReplacement]?.salesMinor,'7500');
+  check('real KG fractional returned/restocked/sold base units and exact net sale in analytics');
+
+
 
   // Two DIFFERENT idempotency identities race the same original invoice.
   // Invoice FOR UPDATE and unique allocation together must allow one COMMIT.
