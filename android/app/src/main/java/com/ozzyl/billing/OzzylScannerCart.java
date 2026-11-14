@@ -45,6 +45,7 @@ final class OzzylScannerCart {
                 .divide(java.math.BigDecimal.valueOf(scale()),0,java.math.RoundingMode.HALF_UP).longValue();
         }
         boolean canIncrement(){
+            if(code.startsWith("B"))return false; // group quantity is chosen in shared React POS
             return steps<MAX_STEPS&&(!trackStock||(steps+1L)*stepBase()<=availablePieces);
         }
     }
@@ -59,6 +60,10 @@ final class OzzylScannerCart {
         return true;
     }
     Product get(String code){return products.get(code);}
+    boolean hasGroupSelection(){
+        for(Product p:products.values())if(p.code.startsWith("B"))return true;
+        return false;
+    }
     int size(){return products.size();}
     List<Product> items(){return new ArrayList<>(products.values());}
     boolean increment(String code){

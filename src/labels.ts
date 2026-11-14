@@ -40,7 +40,7 @@ function svgDimensions(svg:string){
   if(!r)throw Error('বারকোড তৈরি করা যায়নি');
   return {width:Number(r[1]),height:Number(r[2])};
 }
-const validCode=/^O[0-9]{6,12}$/;
+const validCode=/^(?:O[0-9]{6,12}|B[0-9A-F]{16})$/;
 export function labelSymbol(code:string,kind:LabelKind,dpi:203|300,barHeightMm=10){
   if(!validCode.test(code))throw Error('ইন্টারনাল বারকোড সঠিক নয়');
   if(kind==='CODE128'){

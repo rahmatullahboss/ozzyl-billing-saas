@@ -61,6 +61,8 @@ import {registerRetailAnalyticsRoutes} from './retail/analytics-routes.js';
 import {registerSupplierPurchaseRoutes} from './retail/purchase-routes.js';
 import {registerStockCycleRoutes} from './retail/stock-cycle-routes.js';
 import {registerProductVariantRoutes} from './retail/product-variant-routes.js';
+import {registerSmartScanRoutes,resolveSmartScanCode} from './retail/smart-scan-routes.js';
+import {SMART_SCAN_CODE} from '../shared/smart-pack-contract.js';
 import {registerCashShiftRoutes} from './retail/cash-shift-routes.js';
 import {registerMedicineLookupRoutes} from './pharmacy/medicine-lookup-routes.js';
 import {attributePostedCashPayment} from './retail/cash-shift-repository.js';
@@ -397,6 +399,8 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   // G07/G08 are dormant until A00 approves and applies their separate schemas.
   if(process.env.ENABLE_G07_CYCLE_COUNT==='true')registerStockCycleRoutes(app);
   if(process.env.ENABLE_G08_PRODUCT_VARIANTS==='true')registerProductVariantRoutes(app);
+  // Candidate schema required; feature is OFF until A00 signs off migration and PG role gates.
+  if(process.env.OZZYL_SMART_PACK_ENABLED==='true')registerSmartScanRoutes(app);
   registerCashShiftRoutes(app);
   registerMedicineLookupRoutes(app); // Reference lookup only; Pharmacy dispensing remains OFF.
   registerCustomerRoutes(app,{requireShop,requireActive});
@@ -1010,8 +1014,12 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   });
   // Shop-scoped scanner lookup: internal Code 128 identifiers only, never a foreign-tenant match.
   app.get('/api/shops/:shopId/products/scan/:code',async request=>{
-    const {shopId,code}=idParams.extend({code:z.string().regex(/^O[0-9]{6,12}$/)}).parse(request.params);
+    const {shopId,code}=idParams.extend({code:z.string().regex(/^(?:O[0-9]{6,12}|B[0-9A-F]{16})$/)}).parse(request.params);
     await requireShop(request,shopId);
+    if(SMART_SCAN_CODE.test(code)){
+      if(process.env.OZZYL_SMART_PACK_ENABLED!=='true')bad('PRODUCT_NOT_FOUND','এই দোকানে কোডটি পাওয়া যায়নি',404);
+      return resolveSmartScanCode(shopId,code);
+    }
     const result=await scopedTx(shopId,async tx=>tx.query(
       'SELECT id,name,sku,unit_price_minor,active,track_stock,stock_on_hand,reserved_pieces,barcode_code,unit_code FROM catalog_products WHERE shop_id=$1 AND barcode_code=$2 AND active=true',
       [shopId,code]

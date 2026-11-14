@@ -1,8 +1,7 @@
-/** USB HID keyboard-wedge scanners type much faster than humans and usually send Enter.
- * Capture only strict, shop-generated O-prefixed codes. Never route ordinary prose,
- * partial keystrokes, or unrelated UPC/EAN codes to the POS API.
+/** USB HID keyboard-wedge scanners: O = product, B = Smart Pack/Shelf.
+ * Only strict Ozzyl-issued internal identifiers are collected, never UPC/EAN.
  */
-export const INTERNAL_PRODUCT_BARCODE=/^O[0-9]{6,12}$/;
+export const INTERNAL_PRODUCT_BARCODE=/^(?:O[0-9]{6,12}|B[0-9A-F]{16})$/;
 
 export function normalizeProductBarcode(raw:string):string|null {
   const text=raw.trim().toUpperCase().replace(/^\]C0/,'');
@@ -29,12 +28,12 @@ export class KeyboardBarcodeCollector {
     this.lastKeyAt=at;
     const char=key.toUpperCase();
     if(!this.buffer){
-      if(char==='O')this.buffer='O';
-    }else if(/[0-9]/.test(char)&&this.buffer.length<13){
+      if(char==='O'||char==='B')this.buffer=char;
+    }else if((this.buffer.startsWith('B')?/[0-9A-F]/:/[0-9]/).test(char)&&this.buffer.length<17){
       this.buffer+=char;
     }else{
       this.reset();
-      if(char==='O'){this.buffer='O';this.lastKeyAt=at;}
+      if(char==='O'||char==='B'){this.buffer=char;this.lastKeyAt=at;}
     }
     return null;
   }
