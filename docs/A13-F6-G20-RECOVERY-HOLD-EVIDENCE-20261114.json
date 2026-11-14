@@ -1,0 +1,107 @@
+{
+  "schema": "ozzyl-a13-g20-redacted-recovery-evidence-v1",
+  "status": "HOLD",
+  "recoveryCertificateIssued": false,
+  "candidateSha": "c1325657a2c19eda6fd2d2e9543dfd5a701862fb",
+  "checkedUtc": "2026-11-14T04:02:34.294Z",
+  "sourceAudit": {
+    "historicalLiveLedgerEntries": 61,
+    "latestLiveMigration": "065_g11_coupon_financial_ledger.sql",
+    "candidateManifestEntries": 65,
+    "lastCandidateMigration": "069_g08_product_variants.sql",
+    "liveHistoricalChecksumParity": true,
+    "restoredArchiveLedgerVerified": false,
+    "zeroApplyReplayOnRestoredArchiveVerified": false
+  },
+  "backupEvidence": {
+    "origin": "production backup log marker only; no R2 archive downloaded in this QA session",
+    "latestSuccessfulPairedMarkerUtc": "2026-11-13T03:25:01.465Z",
+    "markerAgeAtSourceCheckSeconds": 88652,
+    "mediaObjectsReported": 1,
+    "mediaDbReferencesReported": 1,
+    "latestLogModifiedUtc": "2026-11-14T03:25:32.281Z",
+    "laterSuccessfulPairedMarkerObserved": false,
+    "latestBackupJobNonzeroExitSeen": true,
+    "secureOperatorRootCauseConfirmed": false,
+    "r2ObjectsDownloaded": 0,
+    "encryptedDbAuthenticatedByThisRun": false,
+    "privateMediaDiskBytesSha256VerifiedByThisRun": false,
+    "originalArchiveProvenanceAuthenticatedByThisRun": false
+  },
+  "postgresLiveReadOnly": {
+    "version": "18.6",
+    "walLevel": "replica",
+    "archiveMode": "off",
+    "archivedWalSegments": 0,
+    "replicationSlots": 0,
+    "restrictedRolesObserved": 6,
+    "restrictedRolesLoginDenied": 6,
+    "restrictedRolesAppMembershipDenied": 6,
+    "forcedRlsBaseTables": 23,
+    "forcedRlsBaseExpected": 23,
+    "genericAppUserSessionConsentCouponWritesDenied": true,
+    "provesRestoredArchiveRoleOrTenantSecurity": false
+  },
+  "qa": {
+    "focused": {
+      "pass": 34,
+      "fail": 0,
+      "skip": 0
+    },
+    "browserMocked": {
+      "pass": 2,
+      "fail": 0,
+      "skip": 0
+    },
+    "ops": {
+      "pass": 18,
+      "fail": 0,
+      "skip": 0
+    },
+    "typecheck": "PASS",
+    "webApiBuild": "PASS",
+    "guardedProductionDerivedRestoreAttempt": {
+      "attempted": true,
+      "result": "BLOCKED_BEFORE_NETWORK_OR_RESTORE",
+      "guard": "CP88 exact clean SHA + local-only R2 read opt-in required"
+    },
+    "guardedPg18SocketTestAttempt": {
+      "attempted": true,
+      "result": "BLOCKED_BEFORE_DB_CREATE",
+      "guard": "A13_F6_DISPOSABLE_LOCAL_OPT_IN_REQUIRED"
+    },
+    "r2ListGetCallsFromQaSession": 0,
+    "disposablePgRestoreRuns": 0,
+    "actualPg18TcpCommitCuts": 0
+  },
+  "recoveryMetrics": {
+    "backupMarkerAgeSeconds": 88652,
+    "measuredAchievedRpoSeconds": null,
+    "measuredEndToEndRtoMilliseconds": null,
+    "measuredFailbackMilliseconds": null,
+    "pitrAvailable": false,
+    "metricKind": "observed backup-marker age only, NOT achieved RPO"
+  },
+  "acceptanceGates": {
+    "pass": 0,
+    "fail": 1,
+    "skip": 6,
+    "pitrFailReason": "archive_mode=off; no archived WAL",
+    "skipped": [
+      "independent encrypted paired R2 GET and PG18/media restore",
+      "archived immutable prefix/candidate migration replay certificate",
+      "restored roles, FORCE RLS, Owner/Cashier authenticated readback and financial/stock fingerprints",
+      "physical PostgreSQL socket interruption and duplicate-money/stock proof",
+      "measured achieved RPO and end-to-end RTO",
+      "app-only failback drill with retention of newer commits"
+    ]
+  },
+  "productionMutations": {
+    "database": false,
+    "postgresConfiguration": false,
+    "r2": false,
+    "media": false,
+    "applicationDeployment": false,
+    "productionFailback": false
+  }
+}
