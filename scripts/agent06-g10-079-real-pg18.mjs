@@ -288,7 +288,7 @@ try{
   const cashierId=randomUUID(),cashierBearer=randomBytes(32).toString('base64url');
   await owner.query(`INSERT INTO users(id,email,display_name,password_hash,email_verified_at)
     VALUES($1,$2,'A06 private cashier','synthetic',now())`,
-    [cashierId,token+'-cashier@example.invalid']);
+    [cashierId,token+'-reportcashier@example.invalid']);
   await owner.query(`INSERT INTO memberships(shop_id,user_id,role,active)
     VALUES($1,$2,'CASHIER',true)`,[shop,cashierId]);
   for(const [id,bearer] of [[ownerId,ownerBearer],[cashierId,cashierBearer]])
