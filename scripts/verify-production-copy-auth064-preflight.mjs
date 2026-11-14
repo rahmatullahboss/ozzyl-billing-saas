@@ -132,7 +132,7 @@ try{
   // placeholders: inert NOLOGIN identities, NEVER production credentials.
   for(const role of [
     'ozzyl_dealer_platform','ozzyl_auth_session_writer',
-    'ozzyl_auth_control_writer','ozzyl_consent_writer',
+    'ozzyl_auth_control_writer','ozzyl_consent_writer','ozzyl_coupon_writer',
     'ozzyl_cash_refund_login','ozzyl_dealer_platform_login',
     'ozzyl_auth_session_login','ozzyl_auth_control_login','ozzyl_consent_login'
   ]){
@@ -195,6 +195,32 @@ try{
     'SELECT filename,checksum FROM schema_migrations ORDER BY filename')).rows;
   const migrationIntegrity=verifyMigrationLedger(
     ledger,candidateFiles,candidateChecksums);
+  // Barcode 080 is the sole additive schema in this scoped production hotfix.
+  // Validate its FORCED tenant RLS and least-privileged runtime ACL on the
+  // *restored real production copy*, never on the running merchant database.
+  let barcode080RestoredCopy=null;
+  if(MIGRATION_FILES.length===62){
+    if(migrationRuns[0]?.applied!==1||migrationRuns[1]?.applied!==0)
+      throw Error('Barcode 080 restored production copy expected 61->62 once, then zero-apply replay');
+    const barcodeAcl=await client.query(`SELECT
+      c.relrowsecurity AS rls,c.relforcerowsecurity AS forced,
+      has_table_privilege('ozzyl_app',c.oid,'SELECT') AS can_read,
+      has_table_privilege('ozzyl_app',c.oid,'INSERT') AS can_insert,
+      has_table_privilege('ozzyl_app',c.oid,'DELETE') AS can_delete,
+      has_table_privilege('ozzyl_app',c.oid,'UPDATE') AS can_update,
+      has_table_privilege('ozzyl_app','public.schema_migrations','SELECT') AS migration_read
+      FROM pg_class c WHERE c.oid=to_regclass('public.product_barcode_aliases')`);
+    const a=barcodeAcl.rows[0];
+    if(barcodeAcl.rowCount!==1||!a.rls||!a.forced||!a.can_read||
+       !a.can_insert||!a.can_delete||a.can_update||a.migration_read)
+      throw Error('Barcode 080 restored copy app privileges or FORCE RLS invalid');
+    const existingAliases=await client.query('SELECT count(*)::int AS total FROM product_barcode_aliases');
+    if(existingAliases.rows[0].total!==0)
+      throw Error('Barcode 080 migration synthesized manufacturer identity');
+    barcode080RestoredCopy={migrationAppliedOnRestoredProductionCopy:true,
+      expectedOriginalLedger:61,afterLedger:62,zeroApplyReplay:true,
+      forcedRls:true,leastPrivilege:true,syntheticBarcodeRows:0};
+  }
   const after=await fingerprint();
   const mediaAfter=await mediaReferenceDigest();
   if(mediaAfter.count!==mediaBefore.count||mediaAfter.hash!==mediaBefore.hash)
@@ -250,11 +276,13 @@ try{
   const consentWriterLocked=true;
   // G11 canonical 055 + forward-only 056/057/058 Dealer safety contract:
   // run on REAL restored historical data, never on the running DB.
-  if(![60,61].includes(MIGRATION_FILES.length) ||
+  if(![60,61,62].includes(MIGRATION_FILES.length) ||
     !MIGRATION_FILES.includes('058_dealer_verified_identity_lock.sql')||
     MIGRATION_FILES[59]!=='064_membership_row_lock_anchor.sql'||
-    (MIGRATION_FILES.length===61&&
-      MIGRATION_FILES[60]!=='065_g11_coupon_financial_ledger.sql'))
+    (MIGRATION_FILES.length>=61&&
+      MIGRATION_FILES[60]!=='065_g11_coupon_financial_ledger.sql')||
+    (MIGRATION_FILES.length===62&&
+      MIGRATION_FILES[61]!=='080_product_manufacturer_barcode_aliases.sql'))
     throw Error('Unexpected 060-065 canonical migration source');
   const dealerSqlFiles=MIGRATION_FILES.filter(name=>/^(?:04[0-9]|05[0-3])_/.test(name));
   if(dealerSqlFiles.length!==14)throw Error('Dealer source scope mismatch');
@@ -517,7 +545,7 @@ try{
     expenseBalanceIntegrity:true,financeIntegrity,
     originalInvoices:before.invoices?.split(':')[0]??'unknown',
     dealerSecurity,consentWriterLocked,authSecurityRestored,
-    coupon065RestoredCopy,
+    coupon065RestoredCopy,barcode080RestoredCopy,
     encryptedArchiveSha256:createHash('sha256').update(ciphertext).digest('hex'),
     destination:'disposable loopback-only PostgreSQL',
     productMediaReferenceCount:mediaBefore.count,
