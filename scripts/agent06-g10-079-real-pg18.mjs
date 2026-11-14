@@ -634,17 +634,19 @@ try{
     "SELECT to_regclass('public.g11_coupon_redemptions') AS present");
   if(couponTable.rows[0].present===null)
     await owner.query(sqlRead('../sql/065_g11_coupon_financial_ledger.sql'));
-  const couponInvoice=await one();
+  const couponInvoice=await one({discountMinor:1,paidMinor:9999});
   const couponCustomer=(await owner.query(
     "SELECT customer_id FROM invoices WHERE shop_id=$1 AND id=$2",
     [shop,couponInvoice.order.invoiceId])).rows[0].customer_id;
-  const couponOffer=randomUUID();
-  await owner.query(`INSERT INTO g11_coupon_offers
+  const couponInserted=await owner.query(`INSERT INTO g11_coupon_offers
     (shop_id,id,code,created_by,discount_mode,discount_value,
       starts_at,ends_at,campaign_use_limit,customer_use_limit)
-    VALUES($1,$2,'A06_COUPON',$3,'FIXED_MINOR',1,
-      now()-interval '1 day',now()+interval '1 day',100,10)`,
-    [shop,couponOffer,ownerId]);
+    VALUES($1,'A06_COUPON',$2,'FIXED_MINOR',1,
+      now()-interval '1 day',now()+interval '1 day',100,10) RETURNING id`,
+    [shop,ownerId]);
+  const couponOffer=couponInserted.rows[0].id;
+  await owner.query("UPDATE g11_coupon_offers SET active=true WHERE shop_id=$1 AND id=$2",
+    [shop,couponOffer]);
   await owner.query(`INSERT INTO g11_coupon_redemptions
     (shop_id,offer_id,customer_id,invoice_id,actor_user_id,idem_key,
       request_fingerprint,code_snapshot,discount_minor)
