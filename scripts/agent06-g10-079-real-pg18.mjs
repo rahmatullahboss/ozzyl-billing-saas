@@ -226,6 +226,10 @@ try{
     {MANUAL_MOBILE:'11000',EXCHANGE_CREDIT:'5000'});
   assert.deepEqual(Object.fromEntries(truth.refunds.map(x=>[x.method,x.amount])),
     {EXCHANGE_CREDIT:'5000'});
+  const drawerEvents=await db.scopedTx(shop,tx=>tx.query(
+    'SELECT count(*)::int AS n FROM cash_drawer_events WHERE shop_id=$1',[shop]));
+  assert.equal(drawerEvents.rows[0].n,0,'Internal exchange must not create physical CASH drawer events');
+
   const reconciliation=[];
   const row=(surface,field,expected,actual)=>{
     const a=String(actual),e=String(expected);
@@ -520,6 +524,28 @@ try{
   check('real KG fractional returned/restocked/sold base units and exact net sale in analytics');
 
 
+
+
+  const cheaperOriginal=await one();
+  const cheaperDraft=payload(cheaperOriginal.order.invoiceId,
+    cheaperOriginal.order.lineItems[0].id);
+  const cheaperRequest={...cheaperDraft,
+    intent:{...cheaperDraft.intent,returnedQuantity:'2'},
+    collectedNowMinor:'0',collectionMethod:undefined};
+  await failCode(invoke(cheaperRequest,'agent06G10'+randomUUID().replace(/-/g,'')),
+    'G10_SMALLER_REPLACEMENT_NEEDS_SPLIT_REFUND');
+  check('cheaper replacement fails closed rather than inventing external partial refund');
+
+  const untrackedSeq=await owner.query(`INSERT INTO invoice_sequences(shop_id,last_number)
+    VALUES($1,1) ON CONFLICT(shop_id) DO UPDATE
+    SET last_number=invoice_sequences.last_number+1 RETURNING last_number`,[shop]);
+  const untracked=await owner.query(`INSERT INTO invoices
+    (shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,tracked_order)
+    VALUES($1,$2,$3,1000,1000,false) RETURNING id`,
+    [shop,untrackedSeq.rows[0].last_number,ownerId]);
+  await failCode(invoke(payload(untracked.rows[0].id,randomUUID()),
+    'agent06G10'+randomUUID().replace(/-/g,'')),'G10_TRACKED_ORIGINAL_REQUIRED');
+  check('ordinary untracked retail invoice cannot use tracked G10 exchange writer');
 
   // Two DIFFERENT idempotency identities race the same original invoice.
   // Invoice FOR UPDATE and unique allocation together must allow one COMMIT.
