@@ -12,25 +12,25 @@ export function verifyRestoredArchiveMigrationPrefix(
 ){
  if(!Array.isArray(rows)||!Array.isArray(candidateFiles)||
     !Array.isArray(candidateChecksums)||
-    candidateFiles.length!==66||candidateChecksums.length!==candidateFiles.length||
+    candidateFiles.length!==67||candidateChecksums.length!==candidateFiles.length||
     candidateFiles[60]!=='065_g11_coupon_financial_ledger.sql'||
-     candidateFiles[65]!=='080_product_manufacturer_barcode_aliases.sql')
+    candidateFiles[64]!=='069_g08_product_variants.sql'||
+    candidateFiles[65]!=='080_product_manufacturer_barcode_aliases.sql'||
+    candidateFiles[66]!=='081_retail_smart_pack_groups.sql')
    throw Error('CP88_ARCHIVE_SOURCE_MANIFEST_UNREVIEWED');
- // Pin all reviewed 040–080 migrations before any restored-archive upgrade.
-  // An unapproved 066–069 name must never be executed even transiently.
+ // Pin every reviewed 040–081 migration before restored-archive upgrade.
   try{assertDealerRecoveryLineage(candidateFiles);}
   catch{throw Error('CP88_ARCHIVE_SOURCE_MANIFEST_UNREVIEWED');}
   if(rows.length<61||rows.length>candidateFiles.length)
    throw Error('CP88_ARCHIVE_LEDGER_TOO_OLD_OR_UNEXPECTED');
- // Only the exact 61-row Coupon065 prefix plus an independently installed
-  // Barcode 080 may precede A00 066–069; all other gaps fail closed.
+  // A separate source release applied GTIN 080 immediately after 065.
+  // This narrow read-only recognition never authorizes a live migration.
   const earlyBarcode080=rows.length===62&&
     rows[61]?.filename==='080_product_manufacturer_barcode_aliases.sql';
-  for(let i=0;i<rows.length;i++){
-    const sourceIndex=earlyBarcode080&&i===61?65:i;
-   if(rows[i]?.filename!==candidateFiles[sourceIndex]||
+ for(let i=0;i<rows.length;i++){
+   if(rows[i]?.filename!==candidateFiles[earlyBarcode080&&i===61?65:i]||
      !SHA256.test(rows[i]?.checksum??'')||
-     rows[i].checksum!==candidateChecksums[sourceIndex])
+     rows[i].checksum!==candidateChecksums[earlyBarcode080&&i===61?65:i])
      throw Error('CP88_ARCHIVE_LEDGER_PREFIX_OR_SHA256_MISMATCH');
  }
  return Object.freeze({
@@ -38,6 +38,6 @@ export function verifyRestoredArchiveMigrationPrefix(
    preUpgradeArchivePrefixSha256Parity:true,
    preUpgradeCoupon065Verified:true,
    sourceWasIndependentlyRestoredArchive:true,
-    preUpgradeBarcode080EarlyVerified:earlyBarcode080
+   preUpgradeBarcode080EarlyVerified:earlyBarcode080
  });
 }

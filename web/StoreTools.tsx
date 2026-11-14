@@ -17,9 +17,11 @@ const ProductCsvImport=React.lazy(async()=>({default:(await import('./retail/Pro
 const HardwareSelfTest=React.lazy(async()=>({default:(await import('./retail/HardwareSelfTest.js')).HardwareSelfTest}));
 const StockCycleCounts=React.lazy(async()=>({default:(await import('./retail/StockCycleCounts.js')).StockCycleCounts}));
 const ProductVariantManager=React.lazy(async()=>({default:(await import('./retail/ProductVariantManager.js')).ProductVariantManager}));
+const SmartPackManager=React.lazy(async()=>({default:(await import('./retail/SmartPackManager.js')).default}));
 // Schema-backed features remain hidden until A00 clears deployment gates.
 const g07CycleCountEnabled=import.meta.env.VITE_ENABLE_G07_CYCLE_COUNT==='true';
 const g08ProductVariantEnabled=import.meta.env.VITE_ENABLE_G08_PRODUCT_VARIANTS==='true';
+const smartPackEnabled=import.meta.env.VITE_OZZYL_SMART_PACK_ENABLED==='true';
 
 export const templateOptions:{value:ReceiptTemplate;label:string;detail:string;color:boolean}[]=[
   {value:'classic',label:'Timeless Classic',detail:'মার্জিত, কেন্দ্রিক ব্র্যান্ড হেডার',color:false},
@@ -76,6 +78,7 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
   const [counting,setCounting]=useState<ShopProduct|null>(null);
   const [variantsOpen,setVariantsOpen]=useState(false);
   const [imageProductId,setImageProductId]=useState<string|null>(null);
+  const [smartPackOpen,setSmartPackOpen]=useState(false);
   useEffect(()=>{
     if(!imageProductId)return;
     const onEscape=(event:KeyboardEvent)=>{if(event.key==='Escape')setImageProductId(null);};
@@ -203,6 +206,7 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
     <div className="catalog-import-toggle">
       <button type="button" className="secondary" aria-expanded={csvOpen} onClick={()=>setCsvOpen(x=>!x)}>{t(csvOpen?'catalog.closeCsv':'catalog.importCsv')}</button>
       {g08ProductVariantEnabled&&<button type="button" className="secondary" onClick={()=>setVariantsOpen(true)}>{language==='bn'?'সাইজ / রঙের ভ্যারিয়েন্ট':'Manage Size / Color Variants'}</button>}
+      {smartPackEnabled&&<button type="button" className="secondary" onClick={()=>setSmartPackOpen(true)}>{language==='bn'?'বক্স / শেলফ QR':'Smart Pack / Shelf QR'}</button>}
     </div>
     {csvOpen&&<React.Suspense fallback={<p role="status">{t('catalog.csvLoading')}</p>}>
       <ProductCsvImport key={shopId} shopId={shopId} categories={categories}
@@ -338,6 +342,9 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
         <ProductImageEditor shopId={shopId} productId={imageProductId} onChange={()=>{setImageRevision(v=>v+1);void reload();onSaved?.();}}/>
       </div>
     </div>,document.body)}
+    {smartPackOpen&&<React.Suspense fallback={<p role="status">Smart Pack লোড হচ্ছে…</p>}>
+      <SmartPackManager shopId={shopId} onClose={()=>setSmartPackOpen(false)}/>
+    </React.Suspense>}
     {variantsOpen&&<React.Suspense fallback={<p role="status">{language==='bn'?'ভ্যারিয়েন্ট লোড হচ্ছে…':'Loading variants…'}</p>}>
       <ProductVariantManager shopId={shopId} onClose={()=>setVariantsOpen(false)} onSaved={()=>{void reload();onSaved?.();}}/>
     </React.Suspense>}

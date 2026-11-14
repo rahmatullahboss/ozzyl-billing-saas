@@ -1,8 +1,9 @@
 import {normalizeProductBarcode} from './barcode-capture.js';
 
-/** Accept internal Ozzyl Code128/QR labels and checksum-valid manufacturer EAN/UPC/GTIN.
- * Third-party URLs, contact QR codes and arbitrary text are rejected; the signed-in
- * shop's server-side product lookup remains authoritative before billing.
+/** Normalize internal Code128/QR product and Smart Pack box labels, or
+ * checksum-valid manufacturer EAN/UPC/GTIN. Server lookup authorizes every
+ * resolved identity within the signed-in shop; untrusted URLs, arbitrary text,
+ * contact QR and bad check digits must never enter a bill.
  */
 export function approvedCameraCode(values:readonly string[]):string|null {
   for(const value of values){

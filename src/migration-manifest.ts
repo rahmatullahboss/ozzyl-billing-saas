@@ -62,7 +62,9 @@ export const MIGRATION_FILES=[
   '068_g07_cycle_count.sql',
   '069_g08_product_variants.sql',
   // Independent manufacturer GTIN aliases, with immutable internal Code128.
-  '080_product_manufacturer_barcode_aliases.sql'
+  '080_product_manufacturer_barcode_aliases.sql',
+  // Smart Pack selection groups, additive only; activation OFF until release acceptance.
+  '081_retail_smart_pack_groups.sql'
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.
@@ -122,16 +124,19 @@ export function assertMigrationNamespaceCompatible(
  * The migrator MUST authenticate every existing filename's SQL SHA256 before
  * calling this function. This exception permits exactly 61 original files +
  * the known 080, never another gap, privilege change, or alternate filename.
+ * 081 is additive and only applied after verified catch-up of 066–069 in the
+ * canonical single transaction; release GO still requires real R2 restore.
  */
 export function assertMigrationPrefix(recorded:ReadonlySet<string>):void{
   const earlyBarcode080=
-    MIGRATION_FILES.length===66 &&
+    MIGRATION_FILES.length===67 &&
     MIGRATION_FILES[60]==='065_g11_coupon_financial_ledger.sql' &&
     MIGRATION_FILES[61]==='066_storefront_requests.sql' &&
     MIGRATION_FILES[62]==='067_warranty_management.sql' &&
     MIGRATION_FILES[63]==='068_g07_cycle_count.sql' &&
     MIGRATION_FILES[64]==='069_g08_product_variants.sql' &&
     MIGRATION_FILES[65]==='080_product_manufacturer_barcode_aliases.sql' &&
+    MIGRATION_FILES[66]==='081_retail_smart_pack_groups.sql' &&
     recorded.size===62 &&
     MIGRATION_FILES.slice(0,61).every(name=>recorded.has(name)) &&
     MIGRATION_FILES.slice(61,65).every(name=>!recorded.has(name)) &&

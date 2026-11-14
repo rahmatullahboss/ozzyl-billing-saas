@@ -25,13 +25,13 @@ async function fixture(){
    twoTenantRlsProbe:true};
  return {manifest,backup,db};
 }
-test('CP88 joined receipt derives exact 66 count and 0/66 replay from immutable source',async()=>{
+test('CP88 joined receipt derives exact 67 count and 0/67 replay from immutable source',async()=>{
  const {manifest,backup,db}=await fixture();
  const result=assertJoinedRestoredDbReceipt(db,backup,manifest);
- assert.equal(result.manifestEntriesVerified,66);
+ assert.equal(result.manifestEntriesVerified,67);
  assert.equal(result.archiveEntriesVerified,61);
- assert.equal(result.forwardMigrationsApplied,5);
- assert.equal(result.replaySkipped,66);
+ assert.equal(result.forwardMigrationsApplied,6);
+ assert.equal(result.replaySkipped,67);
  assert.equal(result.productionApproved,false);
  assert.equal(result.joinedArchiveMediaBytesCertified,false);
 });
@@ -82,19 +82,27 @@ test('CP88 joined receipt denies source drift, missing prefix, rogue role and te
  assert.throws(()=>assertJoinedRestoredDbReceipt(db,backup,manifest.slice(0,60)),
    /CP88_JOINED_SOURCE_MANIFEST_INVALID/);
 });
-test('CP88 authentic 62-row live Barcode080 archive expects 4 forward migrations',async()=>{
+test('CP88 genuine 62-row 065→080 archive expects exactly five reviewed catch-up SQL files, never approves production',async()=>{
   const {manifest,backup,db}=await fixture();
-  const live={...db,preUpgradeArchiveLedgerEntries:62,
-    preUpgradeBarcode080EarlyVerified:true,firstRunApplied:4};
-  const result=assertJoinedRestoredDbReceipt(live,backup,manifest);
-  assert.equal(result.archiveEntriesVerified,62);
-  assert.equal(result.forwardMigrationsApplied,4);
-  assert.equal(result.replaySkipped,66);
+  const early={...db,preUpgradeArchiveLedgerEntries:62,
+    preUpgradeBarcode080EarlyVerified:true,firstRunApplied:5};
+  const receipt=assertJoinedRestoredDbReceipt(early,backup,manifest);
+  assert.equal(receipt.archiveEntriesVerified,62);
+  assert.equal(receipt.forwardMigrationsApplied,5);
+  assert.equal(receipt.replaySkipped,67);
+  assert.equal(receipt.productionApproved,false);
+  assert.throws(()=>assertJoinedRestoredDbReceipt(
+    {...early,firstRunApplied:4},backup,manifest),/CP88_RESTORED_DB_RECEIPT_INVALID/);
+  // A 62-row archive with ordinary 066 as row 62 is also a valid prefix,
+  // but claiming early 080 on a 61-row archive must always be denied.
+  assert.throws(()=>assertJoinedRestoredDbReceipt(
+    {...db,preUpgradeArchiveLedgerEntries:61,preUpgradeBarcode080EarlyVerified:true},
+    backup,manifest),/CP88_RESTORED_DB_RECEIPT_INVALID/);
 });
-test('CP88 joined receipt works on post-080 archive without assumed missing migrations',async()=>{
+test('CP88 joined receipt works on complete post-081 archive without assumed missing migrations',async()=>{
  const {manifest,backup,db}=await fixture();
- const alreadyUpdated={...db,preUpgradeArchiveLedgerEntries:66,firstRunApplied:0};
+ const alreadyUpdated={...db,preUpgradeArchiveLedgerEntries:67,firstRunApplied:0};
  const actual=assertJoinedRestoredDbReceipt(alreadyUpdated,backup,manifest);
  assert.equal(actual.forwardMigrationsApplied,0);
- assert.equal(actual.replaySkipped,66);
+ assert.equal(actual.replaySkipped,67);
 });

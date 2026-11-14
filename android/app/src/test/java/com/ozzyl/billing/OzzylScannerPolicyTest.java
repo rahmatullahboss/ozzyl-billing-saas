@@ -7,6 +7,9 @@ public final class OzzylScannerPolicyTest {
     @Test public void acceptsInternalAndCheckedManufacturerBarcodes(){
         assertEquals("O123456",OzzylScannerPolicy.normalize("o123456"));
         assertEquals("O987654321012",OzzylScannerPolicy.normalize(" ]C0o987654321012 "));
+        assertEquals("B0123456789ABCDEF",OzzylScannerPolicy.normalize("b0123456789abcdef"));
+        assertEquals("B0123456789ABCDEF",OzzylScannerPolicy.normalize("]C1B0123456789ABCDEF"));
+        assertEquals("B0123456789ABCDEF",OzzylScannerPolicy.normalize("]Q3B0123456789ABCDEF"));
         assertEquals("O123456",OzzylScannerPolicy.normalize("]C1O123456"));
         assertEquals("00036000291452",OzzylScannerPolicy.normalize("036000291452"));
         assertEquals("00036000291452",OzzylScannerPolicy.normalize("]E00036000291452"));

@@ -1,5 +1,5 @@
 /**
- * A00 CP88 source-only namespace guard for the current 66-file candidate.
+ * A00 CP88 source-only namespace guard for the current 67-file candidate.
  * This is a static lineage check, NOT an archive restore certificate.
  * The independent SQL-ledger SHA256 verifier still checks each restored
  * archive checksum before/after its forward-only upgrade.
@@ -35,12 +35,13 @@ const CANONICAL_040_080=Object.freeze([
  '067_warranty_management.sql',
  '068_g07_cycle_count.sql',
  '069_g08_product_variants.sql',
- '080_product_manufacturer_barcode_aliases.sql'
+ '080_product_manufacturer_barcode_aliases.sql',
+ '081_retail_smart_pack_groups.sql'
 ]);
 
 export function assertDealerRecoveryLineage(manifest){
- if(!Array.isArray(manifest)||manifest.length!==66||
-    CANONICAL_040_080.length!==31||
+ if(!Array.isArray(manifest)||manifest.length!==67||
+    CANONICAL_040_080.length!==32||
     new Set(manifest).size!==manifest.length)
    throw Error('RESTORE_CANONICAL_MANIFEST_LENGTH_OR_DUPLICATE');
  for(let i=0;i<CANONICAL_040_080.length;i++){

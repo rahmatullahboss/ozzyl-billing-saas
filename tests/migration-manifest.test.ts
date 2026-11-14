@@ -27,6 +27,31 @@ test('migration history is a contiguous applied prefix; gaps fail closed',()=>{
     (e:unknown)=>e instanceof Error&&e.message.includes('later migration'));
   assert.throws(()=>assertMigrationPrefix(new Set([MIGRATION_FILES[18]])));
 });
+test('080-only main lineage cannot silently replay A00 provisional 066–069',()=>{
+  const mainHistory=new Set(MIGRATION_FILES.filter(f=>!/^06[6-9]_/.test(f)));
+  assert.ok(mainHistory.has('080_product_manufacturer_barcode_aliases.sql'));
+  assert.throws(()=>assertMigrationPrefix(mainHistory),
+    (error:unknown)=>error instanceof Error &&
+      error.message.includes('080_product_manufacturer_barcode_aliases.sql'));
+  assert.doesNotThrow(()=>assertMigrationPrefix(
+    new Set(MIGRATION_FILES.filter(f=>Number(f.slice(0,3))<80))));
+  assert.throws(()=>assertMigrationPrefix(new Set(MIGRATION_FILES.filter(f=>f!=='080_product_manufacturer_barcode_aliases.sql'))),
+    /081_retail_smart_pack_groups\.sql/);
+});
+test('only the exact 61-through-065 plus early GTIN080 gap can be caught up by checksum-authenticated migrator',()=>{
+  const recorded=new Set([
+    ...MIGRATION_FILES.slice(0,61),'080_product_manufacturer_barcode_aliases.sql'
+  ]);
+  assert.equal(recorded.size,62);
+  assert.doesNotThrow(()=>assertMigrationPrefix(recorded));
+  for(const invalid of [
+    new Set([...recorded].filter(x=>x!=='065_g11_coupon_financial_ledger.sql')),
+    new Set([...recorded,'081_retail_smart_pack_groups.sql']),
+    new Set([...recorded,'066_storefront_requests.sql']),
+    new Set([...recorded].filter(x=>x!=='080_product_manufacturer_barcode_aliases.sql')
+      .concat('081_retail_smart_pack_groups.sql'))
+  ])assert.throws(()=>assertMigrationPrefix(invalid),/later migration/);
+});
 test('unsafe partial history cannot be guessed',()=>{
   assert.throws(()=>legacyBaselineEnd({...blank(),partialBase:true}));
   assert.throws(()=>legacyBaselineEnd({...blank(),productMedia:true}));

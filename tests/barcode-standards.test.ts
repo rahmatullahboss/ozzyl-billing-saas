@@ -9,6 +9,9 @@ test('Known GTIN checksum and leading-zero UPC/EAN canonical identity',()=>{
   assert.equal(manufacturerBarcode('96385074')?.format,'EAN8');
   assert.equal(normalizeRetailScan(']C0O100001'),'O100001');
   assert.equal(normalizeRetailScan(']C1O100001'),'O100001');
+  assert.equal(normalizeRetailScan('b0123456789abcdef'),'B0123456789ABCDEF');
+  assert.equal(normalizeRetailScan(']C1B0123456789ABCDEF'),'B0123456789ABCDEF');
+  assert.equal(normalizeRetailScan(']Q3B0123456789ABCDEF'),'B0123456789ABCDEF');
 });
 test('Rejects unverified numeric labels, random keystrokes, malformed AIM and bad checksums',()=>{
   for(const invalid of ['12345678','4006381333932','036000291453','123','TEST-001','https://evil.com','000123456789012345',' ]X0O100001','O1234']){

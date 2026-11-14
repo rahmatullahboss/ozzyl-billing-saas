@@ -35,12 +35,13 @@ const sourceSha=command('git',['rev-parse','HEAD']).stdout.trim();
 assert.equal(sourceSha,process.env.A00_BARCODE080_EXPECTED_SHA);
 assert.equal(command('git',['status','--porcelain']).stdout.trim(),'',
   'Exact source must be clean');
-assert.equal(MIGRATION_FILES.length,66);
+assert.equal(MIGRATION_FILES.length,67);
 assert.deepEqual(MIGRATION_FILES.slice(60),[
   '065_g11_coupon_financial_ledger.sql',
   '066_storefront_requests.sql','067_warranty_management.sql',
   '068_g07_cycle_count.sql','069_g08_product_variants.sql',
-  '080_product_manufacturer_barcode_aliases.sql'
+  '080_product_manufacturer_barcode_aliases.sql',
+  '081_retail_smart_pack_groups.sql'
 ]);
 const sql=await Promise.all(MIGRATION_FILES.map(async filename=>{
   const source=await readFile(new URL('../sql/'+filename,import.meta.url),'utf8');
@@ -126,14 +127,14 @@ try{
     .rows[0].n,62,'failed migration must not partially apply DDL');
   await owner.query("UPDATE schema_migrations SET checksum=$1 WHERE filename=$2",[
     sql[65].checksum,'080_product_manufacturer_barcode_aliases.sql']);
-  stage='TRUE_FORWARD_066_TO_069';
+  stage='TRUE_FORWARD_066_TO_069_AND_081';
   const first=parse(command(process.execPath,['--import','tsx','src/migrate.ts'],env).stdout);
   assert.deepEqual({applied:first?.applied,skipped:first?.skipped,entries:first?.ledgerEntries},
-    {applied:4,skipped:62,entries:66});
+    {applied:5,skipped:62,entries:67});
   stage='REPLAY_EXACT';
   const second=parse(command(process.execPath,['--import','tsx','src/migrate.ts'],env).stdout);
   assert.deepEqual({applied:second?.applied,skipped:second?.skipped,
-    entries:second?.ledgerEntries},{applied:0,skipped:66,entries:66});
+    entries:second?.ledgerEntries},{applied:0,skipped:67,entries:67});
   assertMigrationCommandResults([first,second],MIGRATION_FILES.length);
   const final=(await owner.query('SELECT filename,checksum FROM schema_migrations ORDER BY filename')).rows;
   verifyMigrationLedger(final,MIGRATION_FILES,sql.map(x=>x.checksum));
@@ -144,6 +145,7 @@ try{
   assert.equal(preserved.barcode,true);
   assert.equal(preserved.variants,true);
   assert.equal(preserved.cycles,true);
+  assert.equal((await owner.query("SELECT to_regclass('public.retail_scan_groups') IS NOT NULL AS installed")).rows[0].installed,true);
   const postRole=(await owner.query(`SELECT relrowsecurity AS rls,
     relforcerowsecurity AS forced FROM pg_class
     WHERE oid='public.product_barcode_aliases'::regclass`)).rows[0];
@@ -152,8 +154,8 @@ try{
     status:'A00_BARCODE080_LIVE_ORDER_FORWARD_PG18_PASS',sourceSha,
     originalHistoryEntries:62,originalCoupon065AndBarcode080Sha256Verified:true,
     checksumCorruptionDenied:true,failedAttemptLedgerUnchanged:true,
-    forwardApplied:4,forwardSkipped:62,
-    replayApplied:0,replaySkipped:66,finalLedgerEntries:66,
+    forwardApplied:5,forwardSkipped:62,
+    replayApplied:0,replaySkipped:67,finalLedgerEntries:67,
     barcodeForcedRlsPreserved:true,productionChanged:false,
     offsiteR2RestoreCertified:false,productionGo:false
   }));

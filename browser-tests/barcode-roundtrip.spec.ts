@@ -42,6 +42,19 @@ test('Vector labels survive Chrome rasterization and decode Code 128 at 203/300 
   }finally{await context.close();}
 });
 
+test('Smart Pack QR remains scan-decodable after Chrome rasterization at 203 and 300 DPI',async({browser})=>{
+  const context=await browser.newContext({deviceScaleFactor:3,viewport:{width:640,height:480}});
+  const page=await context.newPage();
+  const boxCode='B0123456789ABCDEF';
+  try{
+    for(const dpi of [203,300] as const){
+      const symbol=labelSymbol(boxCode,'QR',dpi);
+      await page.setContent(`<html><body style="margin:0;background:white"><div id="symbol" style="display:inline-block;padding:4mm;background:white">${symbol.svg}</div></body></html>`);
+      const png=await page.locator('#symbol').screenshot({scale:'device'});
+      expect(decodePng(png,BarcodeFormat.QR_CODE)).toBe(boxCode);
+    }
+  }finally{await context.close();}
+});
 test('Manufacturer EAN/UPC label prints decode from the same 203/300 DPI SVG as PDF',async({browser})=>{
   const context=await browser.newContext({deviceScaleFactor:203/96,viewport:{width:720,height:480}});
   const page=await context.newPage();

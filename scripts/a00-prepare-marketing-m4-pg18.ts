@@ -17,7 +17,7 @@ try{
   // The Agent09-M fixture applies both M3 and M4 in a single synthetic database
   // after raw canonical files; it has no schema_migrations evidence table.
   if(!baseline.rows[0].m3||!baseline.rows[0].m4||!baseline.rows[0].invoice_schema||
-     MIGRATION_FILES.length!==66)
+     MIGRATION_FILES.length!==67)
     throw Error('A00_MARKETING_M4_EXPECTS_CANONICAL_AND_BOTH_CANDIDATES');
   const privileges=await db.query(`SELECT
     has_table_privilege('ozzyl_app','g11_marketing_verified_channel_events','INSERT') AS app_insert,

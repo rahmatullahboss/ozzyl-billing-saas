@@ -39,7 +39,8 @@ export async function expectedCouponLedger(sourceRoot){
   const reviewedFuture=[
     '066_storefront_requests.sql','067_warranty_management.sql',
     '068_g07_cycle_count.sql','069_g08_product_variants.sql',
-    '080_product_manufacturer_barcode_aliases.sql'
+    '080_product_manufacturer_barcode_aliases.sql',
+    '081_retail_smart_pack_groups.sql'
   ];
   for(const [i,name] of futureNames.entries())
     assert.equal(name,reviewedFuture[i],
@@ -106,12 +107,13 @@ export function auditCouponLedgerHistory(rows,expected){
   // ledger shape, never treat arbitrary future-number gaps as authorized.
   const earlyBarcode080=installed&&recordedCanonical.length===60&&
     errors.length===0&&rows.length===62&&
-    futureNames.length===5&&
+    futureNames.length===6&&
     futureNames[0]==='066_storefront_requests.sql'&&
     futureNames[1]==='067_warranty_management.sql'&&
     futureNames[2]==='068_g07_cycle_count.sql'&&
     futureNames[3]==='069_g08_product_variants.sql'&&
     futureNames[4]==='080_product_manufacturer_barcode_aliases.sql'&&
+    futureNames[5]==='081_retail_smart_pack_groups.sql'&&
     futureNames.slice(0,4).every(name=>!seen.has(name))&&
     seen.has('080_product_manufacturer_barcode_aliases.sql');
   let missingEarlier=!installed;

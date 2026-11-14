@@ -4,12 +4,14 @@
  * All numeric identities compare as canonical GTIN-14, retaining leading zeroes.
  */
 export const INTERNAL_BARCODE=/^O[0-9]{6,12}$/;
+export const SMART_GROUP_BARCODE=/^B[0-9A-F]{16}$/;
+export const SCANNABLE_INTERNAL_BARCODE=/^(?:O[0-9]{6,12}|B[0-9A-F]{16})$/;
 export type ManufacturerBarcode={code:string;gtin14:string;format:'EAN8'|'UPCA'|'EAN13'|'GTIN14'};
 
 function stripScannerPrefix(raw:string):string {
   const text=raw.trim();
   // Common AIM symbology identifiers for Code 128/GS1-128 or EAN/UPC.
-  return /^\](?:C[01]|E[0-4]|A0)/i.test(text)?text.slice(3):text;
+  return /^\](?:C[01]|E[0-4]|A0|Q[0-4])/i.test(text)?text.slice(3):text;
 }
 
 export function gtinCheckDigit(body:string):number{
@@ -27,7 +29,7 @@ export function manufacturerBarcode(raw:string):ManufacturerBarcode|null{
 }
 export function normalizeRetailScan(raw:string):string|null{
   const text=stripScannerPrefix(raw).toUpperCase();
-  if(INTERNAL_BARCODE.test(text))return text;
+  if(SCANNABLE_INTERNAL_BARCODE.test(text))return text;
   return manufacturerBarcode(text)?.gtin14??null;
 }
 export function validatedManufacturerBarcodes(raw:readonly string[]):ManufacturerBarcode[]{

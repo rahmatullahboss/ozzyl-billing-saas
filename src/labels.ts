@@ -1,5 +1,5 @@
 import {code128,ean8,ean13,upca,drawingSVG} from '@bwip-js/generic';
-import {INTERNAL_BARCODE,manufacturerBarcode} from '../shared/barcode-standards.js';
+import {SCANNABLE_INTERNAL_BARCODE,manufacturerBarcode} from '../shared/barcode-standards.js';
 import QRCode from 'qrcode';
 import {UNIT_LABEL} from '../shared/quantity-units.js';
 
@@ -49,7 +49,7 @@ export function selectedLabelBarcode(item:LabelProduct,kind:LabelKind):string{
 }
 export function labelSymbol(code:string,kind:LabelKind,dpi:203|300,barHeightMm=10){
   if(kind==='CODE128'||kind==='QR'){
-    if(!INTERNAL_BARCODE.test(code))throw Error('ইন্টারনাল বারকোড সঠিক নয়');
+    if(!SCANNABLE_INTERNAL_BARCODE.test(code))throw Error('ইন্টারনাল বারকোড সঠিক নয়');
   }else if(manufacturerBarcode(code)?.format!==kind){
     throw Error('ম্যানুফ্যাকচারারের '+kind+' বারকোড বা চেক ডিজিট সঠিক নয়');
   }

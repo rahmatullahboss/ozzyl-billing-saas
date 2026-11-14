@@ -57,7 +57,11 @@ test('CP89: current 060–065 source never passes the older 055-only release app
     ledger:{...base.ledger,manifest:55,pendingCount:20,
       pending:canonical064.slice(35)}
   });
-  assert.equal(MIGRATION_FILES.length,66);
+  assert.equal(MIGRATION_FILES.length,67);
+  assert.equal(MIGRATION_FILES[60],'065_g11_coupon_financial_ledger.sql');
+  assert.equal(MIGRATION_FILES[64],'069_g08_product_variants.sql');
+  assert.equal(MIGRATION_FILES[65],'080_product_manufacturer_barcode_aliases.sql');
+  assert.equal(MIGRATION_FILES[66],'081_retail_smart_pack_groups.sql');
   assert.equal(r.productionSchemaStage,'INVALID_OR_UNVERIFIED');
   assert.equal(r.manifestCount,60);
   assert.ok(r.releaseBlockers.includes('MIGRATION_MANIFEST_NOT_CANONICAL_051'));

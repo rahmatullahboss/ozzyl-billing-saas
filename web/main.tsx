@@ -55,6 +55,8 @@ import {createHeldCartClient,HeldCartClientError,type DurableCartDto} from './co
 import {HeldCartSessionCoordinator} from './commerce/durable-held-cart-session.js';
 import type {G11CheckoutQuote,G11CheckoutLine} from './G11CouponCheckoutField.js';
 import {normalizeProductBarcode} from './retail/barcode-capture.js';
+import {addSmartScanQuantity} from '../shared/smart-pack-contract.js';
+import {SmartPackPicker,type SmartScanGroup} from './retail/SmartPackPicker.js';
 import {checkNativeScanSelection,mergeNativeScanSelection} from './retail/native-scanner-cart.js';
 import type {NativeSelection,ResolvedSelection} from './retail/native-scanner-cart.js';
 import {appPath,appViewFromPath,canOpenAppView,type AppView} from './retail/app-location.js';
@@ -172,6 +174,7 @@ function App(){
   const [products,setProducts]=useState<ShopProduct[]>([]);
   const [insightsRevision,setInsightsRevision]=useState(0);
   const [scanValue,setScanValue]=useState(''),[scanBusy,setScanBusy]=useState(false);
+  const [smartScanGroup,setSmartScanGroup]=useState<(SmartScanGroup&{shopId:string})|null>(null);
   const [printPaper,setPrintPaper]=useState<PrintPaper>('POS80');
   const [printTemplate,setPrintTemplate]=useState<ReceiptTemplate>('pos80_classic');
 
@@ -192,6 +195,8 @@ function App(){
   // Guard pending native scanner API responses against shop/tenant switches.
   const activeScanShopId=useRef<string>('');
   activeScanShopId.current=shop?.id??'';
+  // A box lookup belongs only to the shop in which it was scanned.
+  useEffect(()=>{setSmartScanGroup(null);pendingScans.current.length=0;},[shop?.id]);
   const owner=shop?.role==='OWNER';
   // Guard late two-device refreshes against an account or tenant switch.
   const holdScope=useRef('');
@@ -594,7 +599,7 @@ function App(){
     if(product)quickAddResolvedProduct(product);
   }
   async function scanProduct(inputCode?:string){
-    if(!shop||inFlight.current||committedBill)return;
+    if(!shop||inFlight.current||committedBill||smartScanGroup)return;
     const code=normalizeProductBarcode(inputCode??scanValue);
     setScanValue('');
     if(!code){setError(t('app.invalidBarcode'));return;}
@@ -608,8 +613,16 @@ function App(){
       while(pendingScans.current.length){
         const nextCode=pendingScans.current.shift()!;
         try{
-          const result=await api<{product:ShopProduct}>('/shops/'+shopId+'/products/scan/'+encodeURIComponent(nextCode));
+          const result=await api<{product?:ShopProduct;scanGroup?:SmartScanGroup}>('/shops/'+shopId+'/products/scan/'+encodeURIComponent(nextCode));
+          if(result.scanGroup){
+            // A container needs explicit product + quantity selection. Do not
+            // allow queued scans to overwrite its modal or partially post a bill.
+            pendingScans.current.length=0;
+            if(activeScanShopId.current===shopId)setSmartScanGroup({...result.scanGroup,shopId});
+            break;
+          }
           const p=result.product;
+          if(!p)throw Error('স্ক্যান করা পণ্য পাওয়া যায়নি');
           setRows(current=>{
             // Functional state applies each queued scan to the latest cart; never lose increments.
             if(!hasRoomForOne(current,p)){
@@ -635,10 +648,17 @@ function App(){
       const productsFromServer:ResolvedSelection[]=[];
       for(const selection of selections){
         // Re-fetch authoritative price, availability, tenant and active status.
-        const result=await api<{product:ShopProduct}>(
+        const result=await api<{product?:ShopProduct;scanGroup?:SmartScanGroup}>(
           '/shops/'+shopId+'/products/scan/'+encodeURIComponent(selection.barcode));
         if(activeScanShopId.current!==shopId||inFlight.current||committedBill)
           throw Error('দোকান বা বিল বদলে গেছে। আবার স্ক্যান করুন।');
+        if(result.scanGroup){
+          if(selections.length!==1||selection.steps!==1)
+            throw Error('বক্স/শেলফ কোড আলাদাভাবে স্ক্যান করে পণ্য ও পরিমাণ নির্বাচন করুন');
+          setSmartScanGroup({...result.scanGroup,shopId});
+          return;
+        }
+        if(!result.product)throw Error('স্ক্যান করা পণ্য পাওয়া যায়নি');
         productsFromServer.push({selection,product:result.product});
       }
       // Validate against the newest cart using a single functional update.
@@ -656,7 +676,7 @@ function App(){
     }
   }
   async function submit(){
-    if(!shop||busy||committedBill)return;
+    if(!shop||busy||committedBill||smartScanGroup)return;
     if(scanFlight.current){setError(t('app.waitScan'));return;}
     if(!subscriptionCanBill(shop)){setError(t('app.subscriptionBlocked'));return;}
     if(walkIn&&!walkInAllowed){setError(t('app.walkinUnauthorized'));return;}
@@ -912,6 +932,24 @@ function App(){
           onChangeScan={setScanValue} onScan={()=>{void scanProduct();}} onScanCode={code=>{void scanProduct(code);}} onScanBatch={items=>{void addNativeScannerBatch(items);}}
           onSubmit={()=>{void submit();}} onAdvanced={()=>{if(couponCode||loyaltyMode!=='STANDARD'||loyaltyReferralCode){setError('কুপন/লয়্যালটিসহ Credit/Delivery অর্ডার এখনো চালু নয়।');return;}if(walkIn){setError(t('app.walkinCreditError'));return;}if(!inFlight.current&&!committedBill&&discount.summary){setError('');setAdvancedOpen(true);}}} onReset={reset}
         />}
+        {view==='billing'&&smartScanGroup&&smartScanGroup.shopId===shop.id&&<SmartPackPicker group={smartScanGroup}
+          onClose={()=>setSmartScanGroup(null)} onChoose={async(product,baseUnits)=>{
+            // The printed box is a locator, never permission or a price cache.
+            // Re-resolve the actual SKU and stock immediately before cart entry.
+            if(activeScanShopId.current!==smartScanGroup.shopId||inFlight.current||committedBill)
+              throw Error('দোকান বা বিল বদলে গেছে। আবার স্ক্যান করুন।');
+            const fresh=await api<{scanGroup:SmartScanGroup}>(
+              '/shops/'+smartScanGroup.shopId+'/products/scan/'+encodeURIComponent(smartScanGroup.code));
+            if(activeScanShopId.current!==smartScanGroup.shopId||inFlight.current||committedBill)
+              throw Error('দোকান বা বিল বদলে গেছে। আবার স্ক্যান করুন।');
+            if(!fresh.scanGroup||fresh.scanGroup.id!==smartScanGroup.id)
+              throw Error('বক্সের তথ্য বদলেছে। আবার স্ক্যান করুন।');
+            const current=fresh.scanGroup.items.find(item=>item.product.id===product.id);
+            if(!current)throw Error('পণ্যটি বক্সে নেই। আবার স্ক্যান করুন।');
+            const next=addSmartScanQuantity(rows,current.product,baseUnits,()=>crypto.randomUUID());
+            setRows(next);setSmartScanGroup(null);setError('');
+            setNotice('পণ্য কার্টে যোগ হয়েছে; বিল কনফার্ম করার আগে মূল্য ও স্টক দেখুন।');
+          }}/>}
         {view==='billing'&&holdMode==='LOCAL'&&<p className="tool-muted" role="status">Hold আপাতত শুধু এই ডিভাইসে থাকে; G12 সার্ভার মোড এখনো চালু হয়নি।</p>}
         {view==='billing'&&holdMode==='ERROR'&&<button type="button" className="secondary" onClick={()=>void refreshRemoteHolds(shop.id)}>Hold সার্ভার পুনরায় যাচাই</button>}
         {view==='instant-print'&&<React.Suspense fallback={<p role="status">{t('common.loading')}</p>}><InstantPrintWorkspace key={shop.id} shopId={shop.id} shopName={shop.name}/></React.Suspense>}

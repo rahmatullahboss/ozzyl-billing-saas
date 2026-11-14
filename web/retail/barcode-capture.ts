@@ -1,8 +1,8 @@
-/** Fast USB HID scanners may send internal Code128 or valid manufacturer GTIN labels.
- * Full manufacturer lookup remains restricted to the signed-in shop by the API.
+/** Fast USB HID scanners may send Ozzyl product, Smart Pack, or valid GTIN.
+ * The shop-authorized server remains the only product/group resolver.
  */
-import {normalizeRetailScan,INTERNAL_BARCODE} from '../../shared/barcode-standards.js';
-export const INTERNAL_PRODUCT_BARCODE=INTERNAL_BARCODE;
+import {normalizeRetailScan,SCANNABLE_INTERNAL_BARCODE} from '../../shared/barcode-standards.js';
+export const INTERNAL_PRODUCT_BARCODE=SCANNABLE_INTERNAL_BARCODE;
 export const normalizeProductBarcode=normalizeRetailScan;
 
 /** Isolated per-page collector for scans made while no editable field has focus.
@@ -24,8 +24,9 @@ export class KeyboardBarcodeCollector {
     if(this.lastKeyAt!==null&&(at<this.lastKeyAt||at-this.lastKeyAt>100))this.reset();
     this.lastKeyAt=at;
     const char=key.toUpperCase();
-    // Collect scanner AIM prefixes and digits; only fully validated codes survive Enter/Tab.
-    if(/[A-Z0-9\]]/.test(char)&&this.buffer.length<18)this.buffer+=char;
+    // B-box, O-product and scanner AIM prefixes (plus verified GTIN digits).
+    // Only a complete, normalized value survives the final Enter/Tab.
+    if(/[A-Z0-9\]]/.test(char)&&this.buffer.length<20)this.buffer+=char;
     else this.reset();
     return null;
   }

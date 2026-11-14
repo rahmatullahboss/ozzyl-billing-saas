@@ -30,7 +30,9 @@ const tables=[
   'catalog_categories','product_media','product_media_events','refund_records',
   'shop_tax_policies','invoice_tax_snapshots','audit_events','invoice_sequences',
   'customers','invoice_handovers','invoice_handover_lines',
-  'invoice_order_returns','invoice_order_return_lines','schema_migrations'
+  'invoice_order_returns','invoice_order_return_lines',
+  'product_barcode_aliases','retail_scan_groups','retail_scan_group_items',
+  'schema_migrations'
 ] as const;
 const tenantTables=[
   'invoices','invoice_lines','invoice_payments','idempotency_keys','catalog_products',
@@ -38,7 +40,8 @@ const tenantTables=[
   'catalog_categories','product_media','product_media_events','refund_records',
   'shop_tax_policies','invoice_tax_snapshots','audit_events','invoice_sequences',
   'customers','invoice_handovers','invoice_handover_lines',
-  'invoice_order_returns','invoice_order_return_lines'
+  'invoice_order_returns','invoice_order_return_lines',
+  'product_barcode_aliases','retail_scan_groups','retail_scan_group_items'
 ] as const;
 /** pg_dump only contains database objects, not PostgreSQL cluster-wide roles.
  * The restored RLS policies refer to these non-login groups. Their *safe*
