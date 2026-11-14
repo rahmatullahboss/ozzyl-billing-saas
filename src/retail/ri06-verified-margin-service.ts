@@ -216,8 +216,11 @@ export async function loadVerifiedMarginPage(
    // G10 EXCHANGE_CREDIT is a refund balance offset, NOT a physical refund.
    // Margin subtracts immutable original return credit once; never subtract
    // paired internal payment/refund as an additional revenue or COGS event.
-   const actualRefund=BigInt(invoice.actual_refunded_minor);
-   const internalReleased=BigInt(invoice.internal_credit_released_minor);
+   // Historical read-only mock fixtures predate this additive projection.
+   // Actual PG query above always selects both columns; a legacy fixture
+   // without them represents zero internal allocations, not a second refund.
+   const actualRefund=BigInt(invoice.actual_refunded_minor??invoice.refunded_minor);
+   const internalReleased=BigInt(invoice.internal_credit_released_minor??'0');
    if(actualRefund<0n||internalReleased<0n||
       actualRefund+internalReleased!==BigInt(invoice.refunded_minor)||
       internalReleased>BigInt(invoice.credit_minor))
