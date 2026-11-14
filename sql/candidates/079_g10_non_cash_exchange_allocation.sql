@@ -183,6 +183,37 @@ CREATE CONSTRAINT TRIGGER g10_internal_refund_receipt
   AFTER INSERT ON public.refund_records
   DEFERRABLE INITIALLY DEFERRED
   FOR EACH ROW EXECUTE FUNCTION public.g10_credit_pair_at_commit();
+
+-- A00-friendly READ-ONLY event classification. Preserves the canonical
+-- existing invoice_payments and refund_records as the ONLY money/event sources.
+-- PG18 security_invoker=true is essential: do not read as schema owner or
+-- bypass either table's FORCE RLS. An internal offset is never an external flow.
+CREATE VIEW public.g10_classified_financial_events
+  WITH (security_invoker=true) AS
+SELECT p.shop_id,p.invoice_id,p.id AS source_id,'PAYMENT'::text AS event_kind,
+  p.method,
+  CASE WHEN p.method='EXCHANGE_CREDIT' THEN 0::bigint
+       ELSE p.amount_minor END AS actual_collection_minor,
+  0::bigint AS actual_refund_recorded_minor,
+  CASE WHEN p.method='EXCHANGE_CREDIT' THEN p.amount_minor
+       ELSE 0::bigint END AS internal_credit_applied_minor,
+  0::bigint AS internal_credit_released_minor,
+  COALESCE(p.received_at,i.created_at) AS recorded_at
+FROM public.invoice_payments p
+JOIN public.invoices i ON i.shop_id=p.shop_id AND i.id=p.invoice_id
+UNION ALL
+SELECT r.shop_id,r.invoice_id,r.id,'REFUND_RECORDED'::text,
+  r.method,0::bigint,
+  CASE WHEN r.method='EXCHANGE_CREDIT' THEN 0::bigint
+       ELSE r.amount_minor END,
+  0::bigint,
+  CASE WHEN r.method='EXCHANGE_CREDIT' THEN r.amount_minor
+       ELSE 0::bigint END,
+  r.recorded_at
+FROM public.refund_records r;
+REVOKE ALL ON public.g10_classified_financial_events FROM PUBLIC;
+GRANT SELECT ON public.g10_classified_financial_events TO ozzyl_app;
+
 -- Financial report/exports/cash drawers/analytics MUST classify this new
 -- method as NONCASH, exclude it from physical collection/refund totals and
 -- expose separate exchangeCreditMinor. A00 approval is HARD HOLD until then.
