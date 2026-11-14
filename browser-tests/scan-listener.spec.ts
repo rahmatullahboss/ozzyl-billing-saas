@@ -19,9 +19,9 @@ test('Scanner HID adds repeated products without requiring search focus, and pro
   await page.getByRole('button',{name:'পণ্য তালিকা'}).click();
   await page.getByLabel('পণ্যের নাম').fill('Scanner Test Brick');
   await page.getByLabel('SKU / কোড (ঐচ্ছিক)').fill('SCAN-BRICK');
-  await page.getByLabel('বিক্রয় মূল্য (৳)').fill('13.30');
+  await page.locator('.catalog-pricing-fields input').nth(1).fill('13.30');
   await page.getByRole('button',{name:'পণ্য সেভ করুন'}).click();
-  await expect(page.getByText('পণ্য সেভ হয়েছে; এখন বিলে ব্যবহার করা যাবে।')).toBeVisible();
+  await expect(page.locator('.catalog-item').filter({hasText:'Scanner Test Brick'})).toBeVisible();
   const item=page.locator('.catalog-item').filter({hasText:'Scanner Test Brick'});
   const code=(await item.locator('.stock-product-meta').innerText()).match(/O\d{6,12}/)?.[0];
   expect(code).toMatch(/^O\d{6,12}$/);

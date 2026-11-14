@@ -34,16 +34,27 @@ const adb=join(sdk,'platform-tools','adb');
 const tag=randomBytes(6).toString('hex');
 const dbName='ozzyl_android_e2e_'+tag;
 const qaPassword='Qa'+randomBytes(18).toString('base64url')+'9!';
+const authSessionLogin='ozzyl_android_session_'+tag;
+const authControlLogin='ozzyl_android_control_'+tag;
+const authSessionSecret=randomBytes(24).toString('base64url');
+const authControlSecret=randomBytes(24).toString('base64url');
 const email=n=>n+'-'+tag+'@example.invalid';
 const users=[email('owner-a'),email('owner-b'),email('cashier-a')];
 const adminUrl=new URL(owner);adminUrl.pathname='/postgres';
 const qaOwnerUrl=new URL(owner);qaOwnerUrl.pathname='/'+dbName;
 const qaAppUrl=new URL(app);qaAppUrl.pathname='/'+dbName;
+const sessionUrl=new URL(qaAppUrl);
+sessionUrl.username=authSessionLogin;sessionUrl.password=authSessionSecret;
+const controlUrl=new URL(qaAppUrl);
+controlUrl.username=authControlLogin;controlUrl.password=authControlSecret;
 const env={...process.env,NODE_ENV:'test',DATABASE_OWNER_URL:qaOwnerUrl.toString(),
   DATABASE_URL:qaAppUrl.toString(),ENABLE_LOCAL_SIGNUP:'false',
+  AUTH_SESSION_DATABASE_URL:sessionUrl.toString(),
+  AUTH_CONTROL_DATABASE_URL:controlUrl.toString(),
   OZZYL_INTEGRATION_QA:'1',API_HOST:'127.0.0.1',
   APP_ORIGIN:'http://127.0.0.1:5175'};
 let admin,qaOwner,api,proxy,certDir,mediaDir,proxyPort,reverseAdded=false,dbCreated=false;
+let createdSessionLogin=false,createdControlLogin=false;
 function run(program,args,opts={}){
   const r=spawnSync(program,args,{cwd:opts.cwd??cwd,
     env:{...process.env,ANDROID_HOME:sdk,JAVA_HOME:process.env.JAVA_HOME??'/usr/lib/jvm/java-21-openjdk-amd64'},
@@ -99,6 +110,22 @@ try {
   if(migrated.status!==0)throw Error('Disposable PostgreSQL migration failed: '+String(migrated.stderr||'').slice(-1200));
   assert.match(migrated.stdout,/MIGRATION_PASS/);
   console.log('PASS isolated PG18 migration');
+  // Restricted, ephemeral QA roles: do not relax the real Auth writer policy.
+  // Each LOGIN has one inherited NOLOGIN privilege group, without SET or ADMIN.
+  const escaped=x=>x.replaceAll("'","''");
+  await admin.query('CREATE ROLE "'+authControlLogin+
+    '" LOGIN INHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD \''+
+    escaped(authControlSecret)+'\'');
+  createdControlLogin=true;
+  await admin.query('GRANT ozzyl_auth_control_writer TO "'+authControlLogin+
+    '" WITH INHERIT TRUE, SET FALSE, ADMIN FALSE');
+  await admin.query('CREATE ROLE "'+authSessionLogin+
+    '" LOGIN INHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD \''+
+    escaped(authSessionSecret)+'\'');
+  createdSessionLogin=true;
+  await admin.query('GRANT ozzyl_auth_session_writer TO "'+authSessionLogin+
+    '" WITH INHERIT TRUE, SET FALSE, ADMIN FALSE');
+  console.log('PASS isolated restricted Auth writer roles');
 
   qaOwner=new pg.Client({connectionString:qaOwnerUrl.toString()});
   await qaOwner.connect();
@@ -131,6 +158,8 @@ try {
   });
   mediaDir=await mkdtemp(join(cwd,'.ozzyl-android-media-'));
   const qaEnv={...env,API_PORT:String(apiPort),OZZYL_MEDIA_STORAGE:'local',OZZYL_MEDIA_DIR:mediaDir};
+  // Production-equivalent: never provide the owner SQL credential to HTTP.
+  delete qaEnv.DATABASE_OWNER_URL;
   api=spawn(process.execPath,['--import','tsx','src/server.ts'],{cwd,env:qaEnv,stdio:['ignore','pipe','pipe']});
   let apiError='';
   api.stderr.on('data',chunk=>{apiError=(apiError+chunk.toString()).slice(-1800);});
@@ -206,6 +235,11 @@ try {
     if(dbCreated){
       try{await admin.query('DROP DATABASE "'+dbName+'" WITH (FORCE)');console.log('PASS disposed QA database');}
       catch(e){console.error('QA database cleanup FAILED');process.exitCode=1;}
+    }
+    // No disposable database identity may outlive this local Android run.
+    for(const [created,role] of [[createdSessionLogin,authSessionLogin],[createdControlLogin,authControlLogin]]){
+      if(created)try{await admin.query('DROP ROLE "'+role+'"');}
+      catch{console.error('QA restricted-login cleanup FAILED');process.exitCode=1;}
     }
     await admin.end().catch(()=>{});
   }

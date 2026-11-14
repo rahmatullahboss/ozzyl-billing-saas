@@ -7,8 +7,9 @@ android {
         applicationId "com.ozzyl.billing"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        // Barcode parity internal QA only; not a signed Play release.
+        versionCode 6
+        versionName "1.2.3-qa.20261114"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
