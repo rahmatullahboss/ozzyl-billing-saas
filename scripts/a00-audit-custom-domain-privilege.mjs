@@ -12,18 +12,23 @@ export function auditCustomDomainPrivilege(source){
   const privileged=['status','ssl_status','cloudflare_hostname_id','verified_at','activated_at'];
   const unsafeDomainColumns=privileged.filter(name=>mutable.has(name));
   const directWriterGlobalMirror=/GRANT\s+UPDATE\s*\(\s*storefront_active_hostname\s*\)\s+ON\s+(?:public\.)?shops\s+TO\s+ozzyl_domain_control_writer\s*;/i.test(sql);
+  const directWriterDomainDml=/GRANT\s+(?:SELECT|INSERT|UPDATE|DELETE)(?:\s*\([^;]*?\))?\s+ON\s+(?:public\.)?storefront_custom_domains\s+TO\s+ozzyl_domain_control_writer\s*;/i.test(sql);
+  const commandOnly=/CREATE FUNCTION public\.domain_control_command\s*\(/i.test(sql)&&
+    /GRANT EXECUTE ON FUNCTION public\.domain_control_command\(UUID,UUID,TEXT,TEXT,JSONB\)\s+TO ozzyl_domain_control_writer/i.test(sql);
   const reasons=[];
   if(directShopPublish)reasons.push('GENERIC_APP_CAN_UPDATE_PUBLIC_HOST_MIRROR');
   if(unsafeDomainColumns.length)reasons.push('GENERIC_APP_CAN_FORGE_DOMAIN_VERIFICATION_STATE');
   if(directWriterGlobalMirror)
     reasons.push('DEDICATED_WRITER_HAS_UNSCOPED_GLOBAL_HOST_PUBLISH_DML');
+  if(directWriterDomainDml)reasons.push('DEDICATED_WRITER_CAN_FORGE_DOMAIN_STATE');
+  if(!commandOnly)reasons.push('NO_AUTHENTICATED_DOMAIN_COMMAND_AUTHORITY');
   if(!sql.includes('FORCE ROW LEVEL SECURITY'))
     reasons.push('FORCED_TENANT_RLS_NOT_SOURCE_VERIFIED');
   if(!reasons.length)reasons.push('EFFECTIVE_ROLE_AND_EDGE_PROOF_NOT_INDEPENDENTLY_CERTIFIED');
   return Object.freeze({
     status:reasons.length===1&&reasons[0]==='EFFECTIVE_ROLE_AND_EDGE_PROOF_NOT_INDEPENDENTLY_CERTIFIED'
       ?'A00_CUSTOM_DOMAIN_PRIVILEGE_REVIEW_REQUIRED':'A00_CUSTOM_DOMAIN_PRIVILEGE_HOLD',
-    directShopPublish,directWriterGlobalMirror,unsafeDomainColumns,reasons,productionGO:false,
+    directShopPublish,directWriterGlobalMirror,directWriterDomainDml,commandOnly,unsafeDomainColumns,reasons,productionGO:false,
     databaseModified:false,independentEffectiveAclCertified:false
   });
 }

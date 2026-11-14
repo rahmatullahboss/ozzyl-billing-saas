@@ -3,13 +3,14 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {auditCustomDomainPrivilege} from '../scripts/a00-audit-custom-domain-privilege.mjs';
 
-test('A00 new SQL083 removes generic grants but still holds unscoped dedicated writer',async()=>{
+test('A00 SQL083 removes direct domain DML and requires independent dedicated-login verification',async()=>{
   const sql=await readFile(new URL('../sql/083_storefront_custom_domains.sql',import.meta.url),'utf8');
   const result=auditCustomDomainPrivilege(sql);
-  assert.equal(result.status,'A00_CUSTOM_DOMAIN_PRIVILEGE_HOLD');
+  assert.equal(result.status,'A00_CUSTOM_DOMAIN_PRIVILEGE_REVIEW_REQUIRED');
+  assert.equal(result.commandOnly,true);
   assert.equal(result.directShopPublish,false);
-  assert.equal(result.directWriterGlobalMirror,true);
-  assert.ok(result.reasons.includes('DEDICATED_WRITER_HAS_UNSCOPED_GLOBAL_HOST_PUBLISH_DML'));
+  assert.equal(result.directWriterGlobalMirror,false);
+  assert.equal(result.directWriterDomainDml,false);
   assert.deepEqual(result.unsafeDomainColumns,[]);
   assert.equal(result.independentEffectiveAclCertified,false);
   assert.equal(result.productionGO,false);
@@ -33,7 +34,8 @@ test('A00 detects original P0 direct generic hostname and edge state update gran
 test('removing direct grants never proves dedicated-login or DNS/TLS authority',()=>{
   const sql='CREATE TABLE storefront_custom_domains(shop_id uuid); ALTER TABLE storefront_custom_domains FORCE ROW LEVEL SECURITY;';
   const result=auditCustomDomainPrivilege(sql);
-  assert.equal(result.status,'A00_CUSTOM_DOMAIN_PRIVILEGE_REVIEW_REQUIRED');
+  assert.equal(result.status,'A00_CUSTOM_DOMAIN_PRIVILEGE_HOLD');
+  assert.ok(result.reasons.includes('NO_AUTHENTICATED_DOMAIN_COMMAND_AUTHORITY'));
   assert.equal(result.independentEffectiveAclCertified,false);
   assert.equal(result.productionGO,false);
 });

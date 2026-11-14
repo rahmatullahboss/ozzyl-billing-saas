@@ -33,8 +33,15 @@ export function isolatedDomainControlCredential(appUrl:string,ownerUrl:string,wr
   }catch{return false;}
 }
 
+export type DomainControlAction='READ'|'READ_OPTIONAL'|'REQUEST'|'DNS_VERIFIED'|
+  'PROVISION_BEGIN'|'MARK_RECONCILE'|'SAVE_EDGE'|'REFRESH'|
+  'DISABLE_BEGIN'|'DISABLE_FINISH';
+export type DomainCommand=<R>(action:DomainControlAction,
+  data?:Record<string,unknown>)=>Promise<R>;
+
+/** Only an authenticated, tenant-bound SECURITY DEFINER command may write. */
 export async function domainControlWrite<T>(shopId:string,actorId:string,sessionHash:string,
-  command:(tx:PoolClient)=>Promise<T>):Promise<T>{
+  command:(execute:DomainCommand)=>Promise<T>):Promise<T>{
   if(!controlPool||!config.domainControlDatabaseUrl||!/^[a-f0-9]{64}$/.test(sessionHash)||
     !isolatedDomainControlCredential(config.databaseUrl,config.ownerUrl,
       config.domainControlDatabaseUrl,[config.authSessionDatabaseUrl,
@@ -70,7 +77,14 @@ export async function domainControlWrite<T>(shopId:string,actorId:string,session
     // and serializes subscription revocation until the command commits.
     await tx.query('SELECT public.domain_control_assert_owner($1,$2,$3)',
       [shopId,actorId,sessionHash]);
-    const result=await command(tx);
+    const execute:DomainCommand=async <R>(action:DomainControlAction,
+      data:Record<string,unknown>={}):Promise<R>=>{
+      const reply=await tx.query<{result:R}>(`
+        SELECT public.domain_control_command($1,$2,$3,$4,$5::jsonb) AS result`,
+        [shopId,actorId,sessionHash,action,JSON.stringify(data)]);
+      return reply.rows[0]?.result as R;
+    };
+    const result=await command(execute);
     commitInFlight=true;
     await tx.query('COMMIT');
     commitInFlight=false;
@@ -88,9 +102,18 @@ export async function domainControlWrite<T>(shopId:string,actorId:string,session
       try{await tx.query('ROLLBACK');}
       catch{discard=true;}
     }
-    if((error as {code?:string}).code==='42501')
+    const code=(error as {code?:string}).code;
+    if(code==='42501')
       throw new HttpError(403,'DOMAIN_AUTHORIZATION_REVOKED',
         'মালিকের অনুমতি বা লগইন সেশন আর বৈধ নয়');
+    if(code==='23505')throw new HttpError(409,'DOMAIN_TAKEN',
+      'এই domain অন্য দোকানে আগে থেকেই ব্যবহৃত');
+    if(code==='23514')throw new HttpError(409,'DOMAIN_STATE_CONFLICT',
+      'Domain-এর অবস্থা পরিবর্তিত হয়েছে; আবার যাচাই করুন');
+    if(code==='P0002')throw new HttpError(404,'CUSTOM_DOMAIN_NOT_FOUND',
+      'Custom domain এখনও সেট করা হয়নি');
+    if(code==='22023')throw new HttpError(422,'DOMAIN_COMMAND_INVALID',
+      'অনুমোদিত domain command নয়');
     throw error;
   }finally{
     if(discard)tx.release(new Error('Discard uncertain domain-control connection'));
