@@ -302,9 +302,19 @@ test('PostgreSQL 18 isolated storefront: tenant, publication, idempotent request
   assert.equal(outsideScope.rowCount,0,'Forced RLS must hide buyer requests outside scoped transaction');
   const customHost='shop.qa-example-store.com';
   const domainSaved=await send('PUT',prefix+'/storefront/domain',{hostname:customHost},cookieA);
-  assert.equal(domainSaved.statusCode,200,domainSaved.body);
-  assert.equal(domainSaved.json().status,'PENDING');
-  assert.ok(domainSaved.json().txtValue.startsWith('ozzyl-verification='));
+  if(config.domainControlDatabaseUrl){
+    assert.equal(domainSaved.statusCode,200,domainSaved.body);
+    assert.equal(domainSaved.json().status,'PENDING');
+    assert.ok(domainSaved.json().txtValue.startsWith('ozzyl-verification='));
+  }else{
+    // Without an independent writer credential, domain mutation fails closed.
+    assert.equal(domainSaved.statusCode,503,domainSaved.body);
+    assert.equal(domainSaved.json().code,'DOMAIN_CONTROL_WRITER_NOT_READY');
+    // Synthetic fixture below isolates the unrelated public-host routing tests.
+    await db.query(
+      "INSERT INTO storefront_custom_domains(shop_id,hostname,verification_token) VALUES($1,$2,$3)",
+      [shopA,customHost,randomBytes(32).toString('hex')]);
+  }
   const beforeActive=await send('GET','/api/storefront/host',undefined,undefined, {host:customHost});
   assert.equal(beforeActive.statusCode,404,beforeActive.body);
   // Simulate a concurrent Cloudflare request with uncertain outcome.
@@ -319,6 +329,79 @@ test('PostgreSQL 18 isolated storefront: tenant, publication, idempotent request
   const stillUncertain=await db.query(
     'SELECT status FROM storefront_custom_domains WHERE shop_id=$1',[shopA]);
   assert.equal(stillUncertain.rows[0].status,'RECONCILE_REQUIRED');
+  // Effective privileges, not policy-source regex: generic app must be unable
+  // to forge domain evidence even after setting an arbitrary tenant GUC.
+  const domainAcl=(await db.query(`SELECT
+    has_column_privilege('ozzyl_app','public.shops','storefront_active_hostname','UPDATE') AS app_publish,
+    has_any_column_privilege('ozzyl_app','public.storefront_custom_domains','INSERT') AS app_insert,
+    has_any_column_privilege('ozzyl_app','public.storefront_custom_domains','UPDATE') AS app_update,
+    has_function_privilege('ozzyl_app','public.domain_control_assert_owner(uuid,uuid,text)','EXECUTE') AS app_execute,
+    pg_has_role('ozzyl_app','ozzyl_domain_control_writer','MEMBER') AS app_member,
+    has_column_privilege('ozzyl_domain_control_writer','public.shops','storefront_active_hostname','UPDATE') AS writer_publish,
+    has_any_column_privilege('ozzyl_domain_control_writer','public.storefront_custom_domains','INSERT') AS writer_insert,
+    has_any_column_privilege('ozzyl_domain_control_writer','public.storefront_custom_domains','UPDATE') AS writer_update,
+    has_function_privilege('ozzyl_domain_control_writer','public.domain_control_assert_owner(uuid,uuid,text)','EXECUTE') AS writer_execute`)).rows[0];
+  for(const key of ['app_publish','app_insert','app_update','app_execute','app_member'])
+    assert.equal(domainAcl[key],false,key);
+  for(const key of ['writer_publish','writer_insert','writer_update','writer_execute'])
+    assert.equal(domainAcl[key],true,key);
+  const generic=await pool.connect();
+  try{
+    for(const [sql,params] of [
+      ['UPDATE shops SET storefront_active_hostname=$2 WHERE id=$1',[shopA,customHost]],
+      ["UPDATE storefront_custom_domains SET status='ACTIVE' WHERE shop_id=$1",[shopA]],
+      ["INSERT INTO storefront_custom_domains(shop_id,hostname,verification_token) VALUES($1,$2,$3)",
+        [shopB,'fake.qa-example-store.com',randomBytes(32).toString('hex')]]
+    ] as const){
+      await generic.query('BEGIN');
+      try{
+        await generic.query("SELECT set_config('app.shop_id',$1,true)",[shopA]);
+        const denied=await generic.query(sql,[...params]).then(()=>null,(e:any)=>e);
+        assert.equal(denied?.code,'42501',sql);
+      }finally{await generic.query('ROLLBACK');}
+    }
+    const forbiddenRole=await generic.query('SET ROLE ozzyl_domain_control_writer')
+      .then(()=>null,(e:any)=>e);
+    assert.equal(forbiddenRole?.code,'42501','generic credential cannot become domain authority');
+  }finally{generic.release();}
+  // PostgreSQL executes allowed DML as the restricted NOLOGIN group in a
+  // rolled-back, superuser-owned synthetic transaction; no live provider or
+  // published hostname is created. A separate LOGIN runtime test remains gated.
+  await db.query('BEGIN');
+  try{
+    // The synthetic grant is rolled back with this disposable test transaction.
+    await db.query('GRANT ozzyl_domain_control_writer TO ozzyl_owner WITH INHERIT TRUE, SET FALSE');
+    await db.query('SET LOCAL ROLE ozzyl_domain_control_writer');
+    await db.query("SELECT set_config('app.shop_id',$1,true)",[shopB]);
+    await db.query('SELECT public.domain_control_assert_owner($1,$2,$3)',
+      [shopB,userB,createHash('sha256').update(tokenB).digest('hex')]);
+    await db.query('SAVEPOINT wrong_owner');
+    const wrongOwner=await db.query('SELECT public.domain_control_assert_owner($1,$2,$3)',
+      [shopB,userA,createHash('sha256').update(tokenA).digest('hex')])
+      .then(()=>null,(e:any)=>e);
+    assert.equal(wrongOwner?.code,'42501','cross-tenant Owner proof must be refused');
+    await db.query('ROLLBACK TO SAVEPOINT wrong_owner');
+    await db.query("INSERT INTO storefront_custom_domains(shop_id,hostname,verification_token) VALUES($1,$2,$3)",
+      [shopB,'synthetic.qa-example-store.com',randomBytes(32).toString('hex')]);
+  }finally{await db.query('ROLLBACK');}
+  const deniedOwnerState=async(label:string)=>{
+    await db.query('BEGIN');
+    try{
+      await db.query('GRANT ozzyl_domain_control_writer TO ozzyl_owner WITH INHERIT TRUE, SET FALSE');
+      await db.query('SET LOCAL ROLE ozzyl_domain_control_writer');
+      await db.query("SELECT set_config('app.shop_id',$1,true)",[shopB]);
+      const denied=await db.query('SELECT public.domain_control_assert_owner($1,$2,$3)',
+        [shopB,userB,createHash('sha256').update(tokenB).digest('hex')])
+        .then(()=>null,(e:any)=>e);
+      assert.equal(denied?.code,'42501',label);
+    }finally{await db.query('ROLLBACK');}
+  };
+  await db.query('UPDATE memberships SET active=false WHERE shop_id=$1 AND user_id=$2',[shopB,userB]);
+  await deniedOwnerState('revoked merchant membership denied');
+  await db.query('UPDATE memberships SET active=true WHERE shop_id=$1 AND user_id=$2',[shopB,userB]);
+  await db.query("UPDATE shops SET active_until=now()-interval '1 day' WHERE id=$1",[shopB]);
+  await deniedOwnerState('expired subscription denied');
+  await db.query("UPDATE shops SET active_until=now()+interval '30 days' WHERE id=$1",[shopB]);
   // Test-only simulated Cloudflare edge activation: does not contact the API.
   await db.query(
     "UPDATE storefront_custom_domains SET status='ACTIVE',ssl_status='ACTIVE',verified_at=now(),cloudflare_hostname_id='qa-edge-only' WHERE shop_id=$1",

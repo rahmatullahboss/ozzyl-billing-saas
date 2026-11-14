@@ -5,7 +5,7 @@
  * owner HTTP acceptance tests and ALWAYS drops only this newly created name.
  * Never touches the shared billing DB, production DB or a persistent QA DB.
  */
-import {randomUUID} from 'node:crypto';
+import {randomUUID,randomBytes} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import pg from 'pg';
 import {config} from '../src/config.js';
@@ -26,7 +26,9 @@ const adminUrl=new URL(ownerService);adminUrl.pathname='/postgres';
 const isolatedOwner=new URL(ownerService);isolatedOwner.pathname='/'+database;
 const isolatedApp=new URL(appService);isolatedApp.pathname='/'+database;
 const admin=new pg.Client({connectionString:adminUrl.toString()});
-let created=false;
+const controlLogin='ozzyl_domain_qa_'+randomBytes(5).toString('hex');
+const controlSecret=randomBytes(24).toString('hex');
+let created=false,controlLoginCreated=false;
 try{
   await admin.connect();
   await admin.query('CREATE DATABASE "'+database+'"');
@@ -37,10 +39,20 @@ try{
   await migrate();
   // Verify the same 71-file schema is a strict no-op on a second local run.
   await migrate();
+  // Real independent PG18 login, not the owner or generic app role. Both this
+  // role and its temporary database are deleted after the child process exits.
+  await admin.query(`CREATE ROLE "${controlLogin}" LOGIN INHERIT PASSWORD '${controlSecret}' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION`);
+  controlLoginCreated=true;
+  await admin.query('GRANT ozzyl_domain_control_writer TO "'+controlLogin+
+    '" WITH INHERIT TRUE, SET FALSE');
+  const isolatedControl=new URL(isolatedApp);
+  isolatedControl.username=controlLogin;
+  isolatedControl.password=controlSecret;
   const result=spawnSync(process.execPath,
     ['--import','tsx','--test','tests/storefront-policy.test.ts','tests/storefront.integration.test.ts'],
     {cwd:process.cwd(),env:{...process.env,
       DATABASE_URL:isolatedApp.toString(),DATABASE_OWNER_URL:isolatedOwner.toString(),
+      DOMAIN_CONTROL_DATABASE_URL:isolatedControl.toString(),DOMAIN_CONTROL_LOCAL_QA:'YES',
       NODE_ENV:'test'},stdio:'inherit',timeout:100000});
   if(result.error)throw result.error;
   if(result.status!==0)throw Error('STOREFRONT_INTEGRATION_FAIL: exit '+result.status);
@@ -48,6 +60,10 @@ try{
 }finally{
   if(created)await admin.query('DROP DATABASE "'+database+'" WITH (FORCE)').catch(e=>{
     process.stderr.write('CLEANUP_FAILED_FOR_DISPOSABLE_STOREFRONT_DB: '+String(e)+'\n');
+    process.exitCode=1;
+  });
+  if(controlLoginCreated)await admin.query('DROP ROLE "'+controlLogin+'"').catch(e=>{
+    process.stderr.write('CLEANUP_FAILED_FOR_DISPOSABLE_DOMAIN_LOGIN: '+String(e)+'\\n');
     process.exitCode=1;
   });
   await admin.end().catch(()=>undefined);

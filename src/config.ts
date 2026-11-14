@@ -12,6 +12,8 @@ export const config = {
   authControlDatabaseUrl: process.env.AUTH_CONTROL_DATABASE_URL ?? null,
   // Independent credential for session-authenticated consent writes only.
   consentWriterDatabaseUrl: process.env.CONSENT_WRITER_DATABASE_URL ?? null,
+  // Independent domain authority: no fallback to ordinary POS SQL or schema owner.
+  domainControlDatabaseUrl: process.env.DOMAIN_CONTROL_DATABASE_URL ?? null,
   // Separate, non-superuser DB login explicitly granted the NOLOGIN payout executor role.
   // Never fall back to the generic app or schema-owner credentials.
   cashRefundDatabaseUrl: process.env.CASH_REFUND_DATABASE_URL ?? null,

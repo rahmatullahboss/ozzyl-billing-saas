@@ -1,4 +1,4 @@
-import {randomBytes} from 'node:crypto';
+import {randomBytes,createHash} from 'node:crypto';
 import {resolveCname,resolveTxt} from 'node:dns/promises';
 import {domainToASCII} from 'node:url';
 import type {FastifyInstance,FastifyRequest} from 'fastify';
@@ -7,7 +7,9 @@ import {z} from 'zod';
 import {pool} from './db.js';
 import {HttpError} from './http-error.js';
 import type {ShopActor} from './auth.js';
-import {orderRead,orderWrite} from './order-delivery-repository.js';
+import {cookieName} from './auth.js';
+import {orderRead} from './order-delivery-repository.js';
+import {domainControlWrite} from './domain-control-db.js';
 
 const shopParams=z.strictObject({shopId:z.string().uuid()});
 const domainInput=z.strictObject({hostname:z.string().trim().max(253)});
@@ -114,6 +116,11 @@ export function registerStorefrontDomainRoutes(app:FastifyInstance,deps:{
     if(write)deps.requireActive(actor);
     return actor;
   };
+  const domainWrite=<T>(req:FastifyRequest,actor:ShopActor,fn:(tx:PoolClient)=>Promise<T>)=>{
+    const session=req.cookies[cookieName];
+    if(!session)throw new HttpError(401,'UNAUTHENTICATED','লগইন সেশন পাওয়া যায়নি');
+    return domainControlWrite(actor.shopId,actor.id,createHash('sha256').update(session).digest('hex'),fn);
+  };
   app.get('/api/shops/:shopId/storefront/domain',async req=>{
     const {shopId}=shopParams.parse(req.params);
     const actor=await owner(req,shopId,false);
@@ -127,7 +134,7 @@ export function registerStorefrontDomainRoutes(app:FastifyInstance,deps:{
     const actor=await owner(req,shopId,true);
     const {hostname:input}=domainInput.parse(req.body);
     const hostname=normalizedStorefrontHostname(input);
-    return orderWrite(actor,true,async tx=>{
+    return domainWrite(req,actor,async tx=>{
       const previous=await tx.query('SELECT hostname,status FROM storefront_custom_domains WHERE shop_id=$1 FOR UPDATE',[shopId]);
       if(previous.rowCount&&previous.rows[0].hostname===hostname&&previous.rows[0].status!=='DISABLED')
         return view(await requiredDomain(tx,shopId));
@@ -160,7 +167,7 @@ export function registerStorefrontDomainRoutes(app:FastifyInstance,deps:{
       throw new HttpError(409,'DOMAIN_STATE_CONFLICT','এই domain আগে যাচাই/সমন্বয় করতে হবে');
     const owns=await checkOwnershipDns(row.hostname,row.verification_token);
     if(!owns)throw new HttpError(409,'DNS_PROOF_MISSING','DNS TXT ownership record এখনও পাওয়া যায়নি');
-    return orderWrite(actor,true,async tx=>{
+    return domainWrite(req,actor,async tx=>{
       const current=await requiredDomain(tx,shopId,true);
       if(current.hostname!==row.hostname||current.verification_token!==row.verification_token)
         throw new HttpError(409,'DOMAIN_CHANGED','DNS verification চলার সময় domain বদলে গেছে');
@@ -183,7 +190,7 @@ export function registerStorefrontDomainRoutes(app:FastifyInstance,deps:{
       throw new HttpError(409,'DOMAIN_NOT_PROVISIONABLE','DNS যাচাই ছাড়া বা আগের edge request থাকলে নতুন hostname তৈরি হবে না');
     if(!await checkCnameDns(row.hostname,cfg.target))
       throw new HttpError(409,'DOMAIN_CNAME_MISSING','দোকানের CNAME এখনো Ozzyl target-এ যায়নি');
-    await orderWrite(actor,true,async tx=>{
+    await domainWrite(req,actor,async tx=>{
       const current=await requiredDomain(tx,shopId,true);
       if(current.status!=='DNS_VERIFIED'||current.verification_token!==row.verification_token)
         throw new HttpError(409,'DOMAIN_STATE_CONFLICT','Domain state পরিবর্তিত হয়েছে');
@@ -197,13 +204,13 @@ export function registerStorefrontDomainRoutes(app:FastifyInstance,deps:{
         throw new HttpError(503,'EDGE_RESULT_UNKNOWN','Cloudflare hostname ID পাওয়া যায়নি');
       cloudflareId=result.id;
     }catch{
-      await orderWrite(actor,true,async tx=>{
+      await domainWrite(req,actor,async tx=>{
         await tx.query("UPDATE storefront_custom_domains SET status='RECONCILE_REQUIRED',updated_at=clock_timestamp() WHERE shop_id=$1 AND status='PROVISIONING'",[shopId]);
       });
       throw new HttpError(503,'DOMAIN_EDGE_RECONCILE_REQUIRED',
         'Edge registration-এর ফল নিশ্চিত নয়; Cloudflare থেকে যাচাই না করে নতুন request পাঠানো যাবে না');
     }
-    return orderWrite(actor,true,async tx=>{
+    return domainWrite(req,actor,async tx=>{
       const saved=await tx.query(
         "UPDATE storefront_custom_domains SET cloudflare_hostname_id=$2,updated_at=clock_timestamp() WHERE shop_id=$1 AND status='PROVISIONING' AND hostname=$3 RETURNING *",
         [shopId,cloudflareId,row.hostname]);
@@ -230,7 +237,7 @@ export function registerStorefrontDomainRoutes(app:FastifyInstance,deps:{
     // configured hostname. Never activate on an unrelated ID's active cert.
     const live=provider.hostname===row.hostname&&provider.status==='active'&&
       ssl.status==='active'&&cnameValid&&txtValid;
-    return orderWrite(actor,true,async tx=>{
+    return domainWrite(req,actor,async tx=>{
       const current=await requiredDomain(tx,shopId,true);
       if(current.hostname!==row.hostname||current.cloudflare_hostname_id!==row.cloudflare_hostname_id)
         throw new HttpError(409,'DOMAIN_CHANGED','Domain refresh চলার সময় সেটিংস বদলে গেছে');
@@ -250,7 +257,7 @@ export function registerStorefrontDomainRoutes(app:FastifyInstance,deps:{
   app.post('/api/shops/:shopId/storefront/domain/disable',async req=>{
     const {shopId}=shopParams.parse(req.params);
     const actor=await owner(req,shopId,true);
-    const row=await orderWrite(actor,true,async tx=>{
+    const row=await domainWrite(req,actor,async tx=>{
       const current=await requiredDomain(tx,shopId,true);
       if(current.status==='RECONCILE_REQUIRED')
         throw new HttpError(409,'DOMAIN_RECONCILE_REQUIRED','আগের edge request সমন্বয় না করে domain বদলানো যাবে না');
@@ -272,7 +279,7 @@ export function registerStorefrontDomainRoutes(app:FastifyInstance,deps:{
       throw new HttpError(503,'DOMAIN_OFFBOARD_RECONCILE_REQUIRED',
         'Domain-এর Cloudflare deletion নিশ্চিত নয়। পুনরায় register করবেন না; edge audit দরকার।');
     }
-    return orderWrite(actor,true,async tx=>{
+    return domainWrite(req,actor,async tx=>{
       const removed=await tx.query(
         "UPDATE storefront_custom_domains SET status='DISABLED',cloudflare_hostname_id=NULL,ssl_status='PENDING',activated_at=NULL,updated_at=clock_timestamp() WHERE shop_id=$1 AND cloudflare_hostname_id=$2 AND status='RECONCILE_REQUIRED' RETURNING id",
         [shopId,row.cloudflare_hostname_id]);
