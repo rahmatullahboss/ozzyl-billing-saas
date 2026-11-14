@@ -1,9 +1,9 @@
 # A13 F6/G20 P0 — independent recovery certificate **HOLD**
-  
-**Observed:** 2026-11-14 04:02:34 UTC (10:02:34 Asia/Dhaka).  
-**A00 integrated baseline:** `c1325657a2c19eda6fd2d2e9543dfd5a701862fb`.  
-**Task branch:** `task/agent13-f6-g20-recovery-evidence-20261114`.  
-**Execution verdict:** **HOLD — no archive-based recovery certificate issued.**  
+
+**Observed:** 2026-11-14 04:02:34 UTC (10:02:34 Asia/Dhaka).
+**A00 integrated baseline:** `c1325657a2c19eda6fd2d2e9543dfd5a701862fb`.
+**Task branch:** `task/agent13-f6-g20-recovery-evidence-20261114`.
+**Execution verdict:** **HOLD — no archive-based recovery certificate issued.**
 This is a redacted operator evidence record, *not* a positive restore or production release certificate.
 
 ## Fresh checks performed
@@ -34,7 +34,7 @@ No environment variables, CI guard, production roles, PostgreSQL configuration, 
 | Safe app-only rollback/failback rehearsal without discarding newer financial entries | **SKIP** |
 | Continuous PITR availability | **FAIL: archive_mode=off, no archived WAL** |
 
-**Counts:** acceptance PASS **0**, FAIL **1**, SKIP **6**. Source-only tests PASS **54**, FAIL **0**, SKIP **0**.  
+**Counts:** acceptance PASS **0**, FAIL **1**, SKIP **6**. Source-only tests PASS **54**, FAIL **0**, SKIP **0**.
 **Measured achieved RPO:** **N/A**. **Measured end-to-end RTO:** **N/A**. **Measured failback duration:** **N/A**. Backup marker age is *not* an achieved RPO metric.
 
 ## A00 approved operator path
