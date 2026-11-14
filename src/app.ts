@@ -273,11 +273,20 @@ async function loadBill(member: ShopActor, billId: string) {
       SELECT credit_minor::text,recorded_at,reason FROM invoice_order_partial_returns
         WHERE shop_id=$1 AND invoice_id=$2
       ORDER BY recorded_at`,[member.shopId,billId]);
-    const refunds=refund.rows.map(r=>({
+    // Invoice balances use both exchange-credit legs. Receipt cashflow must
+    // expose ONLY physical/manual methods as collections or refunds.
+    const refunds=refund.rows.filter(r=>r.method!=='EXCHANGE_CREDIT').map(r=>({
       id:r.id,amountMinor:reportMinor(r.amount_minor),method:r.method,reason:r.reason,
       reference:r.reference,recordedAt:r.recorded_at,recordedOnly:true as const
     }));
     const refundMinor=reportMinor(refund.rows.reduce((sum,r)=>sum+BigInt(r.amount_minor),0n));
+    const refundRealMinor=reportMinor(refund.rows.filter(r=>r.method!=='EXCHANGE_CREDIT')
+      .reduce((sum,r)=>sum+BigInt(r.amount_minor),0n));
+    const exchangeReleasedMinor=reportMinor(BigInt(refundMinor)-BigInt(refundRealMinor));
+    const exchangeAppliedMinor=reportMinor(payments.rows.filter(r=>r.method==='EXCHANGE_CREDIT')
+      .reduce((sum,r)=>sum+BigInt(r.amount_minor),0n));
+    const actualCollectedMinor=reportMinor(payments.rows.filter(r=>r.method!=='EXCHANGE_CREDIT')
+      .reduce((sum,r)=>sum+BigInt(r.amount_minor),0n));
     const creditMinor=reportMinor(credit.rows.reduce((sum,r)=>sum+BigInt(r.credit_minor),0n));
     const total=BigInt(reportMinor(invoice.rows[0].total_minor));
     const collected=payments.rows.reduce((sum,r)=>sum+BigInt(r.amount_minor),0n);
@@ -296,7 +305,11 @@ async function loadBill(member: ShopActor, billId: string) {
       defaultPaper:paper,defaultTemplate:profile?.default_template??'classic',
       printerType:defaultPrinterForPaper(paper),templatePreferences:preferences,
       lines: lines.rows.map(x=>({description:x.description,quantity:x.quantity,unitCode:x.unit_code,unitPriceMinor:Number(x.unit_price_minor),lineTotalMinor:Number(x.total_minor)})),
-      payments: payments.rows.map(x=>({method:x.method,amountMinor:Number(x.amount_minor)})),
+      payments: payments.rows.filter(x=>x.method!=='EXCHANGE_CREDIT')
+        .map(x=>({method:x.method,amountMinor:reportMinor(x.amount_minor)})),
+      actualCollectedMinor,internalCreditAppliedMinor:exchangeAppliedMinor,
+      internalCreditReleasedMinor:exchangeReleasedMinor,
+      balanceRefundAllocatedMinor:refundMinor,
       discountMinor:Number(invoice.rows[0].discount_minor),
       coupon,
       discountMode:invoice.rows[0].discount_mode,
@@ -305,7 +318,7 @@ async function loadBill(member: ShopActor, billId: string) {
       // Preserve the historical single-refund shape; never misrepresent the
       // first of several partial refunds as the total.
       refund:refunds.length===1?refunds[0]:null,refunds,
-      refundRecordedMinor:refundMinor,creditAdjustedMinor:creditMinor,
+      refundRecordedMinor:refundRealMinor,creditAdjustedMinor:creditMinor,
       adjustedTotalMinor:reportMinor(adjusted),netReceivedMinor:reportMinor(netReceived),
       dueMinor:reportMinor(due),
       creditEvents:credit.rows.map(r=>({amountMinor:reportMinor(r.credit_minor),
