@@ -1,3 +1,5 @@
+import {assertDealerRecoveryLineage} from './cp88-candidate-recovery-lineage.mjs';
+
 /**
  * CP88 independent archive *pre-upgrade* ledger proof.
  * The first 61 names/checksums (through immutable 065) must come from the
@@ -14,7 +16,11 @@ export function verifyRestoredArchiveMigrationPrefix(
     candidateFiles[60]!=='065_g11_coupon_financial_ledger.sql'||
      candidateFiles[65]!=='080_product_manufacturer_barcode_aliases.sql')
    throw Error('CP88_ARCHIVE_SOURCE_MANIFEST_UNREVIEWED');
- if(rows.length<61||rows.length>candidateFiles.length)
+ // Pin all reviewed 040–080 migrations before any restored-archive upgrade.
+  // An unapproved 066–069 name must never be executed even transiently.
+  try{assertDealerRecoveryLineage(candidateFiles);}
+  catch{throw Error('CP88_ARCHIVE_SOURCE_MANIFEST_UNREVIEWED');}
+  if(rows.length<61||rows.length>candidateFiles.length)
    throw Error('CP88_ARCHIVE_LEDGER_TOO_OLD_OR_UNEXPECTED');
  // Only the exact 61-row Coupon065 prefix plus an independently installed
   // Barcode 080 may precede A00 066–069; all other gaps fail closed.

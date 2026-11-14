@@ -58,6 +58,12 @@ test('CP88 refuses unrelated or truncated candidate source manifest',async()=>{
  assert.throws(()=>verifyRestoredArchiveMigrationPrefix(rows,files.slice(0,61),
    checksums.slice(0,61)),/CP88_ARCHIVE_SOURCE_MANIFEST_UNREVIEWED/);
  const bad=[...files];bad[60]='065_rewritten.sql';
+  for(const index of [49,61,62,63,64,65]){
+    const rogue=[...files];rogue[index]='999_unapproved.sql';
+    assert.throws(()=>verifyRestoredArchiveMigrationPrefix(rows,rogue,checksums),
+      /CP88_ARCHIVE_SOURCE_MANIFEST_UNREVIEWED/,
+      'unreviewed migration index '+index+' must fail before apply');
+  }
  assert.throws(()=>verifyRestoredArchiveMigrationPrefix(rows,bad,checksums),
    /CP88_ARCHIVE_SOURCE_MANIFEST_UNREVIEWED/);
 });
