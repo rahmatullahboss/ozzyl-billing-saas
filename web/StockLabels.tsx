@@ -9,6 +9,7 @@ import {formatStockQuantity} from '../shared/quantity-units.js';
 import {createProductLabelsPdf} from '../src/label-pdf.js';
 import {useLanguage} from './i18n.js';
 import {androidFileExportAvailable,shareAndroidLabelPdf} from './native-file-export.js';
+import {readShopLabelProfiles,saveShopLabelProfiles,upsertLabelProfile,type NamedLabelProfile} from './retail/label-profiles.js';
 
 type Item=LabelProduct&{active:boolean;unitCode?:string};
 type Preferences=LabelOptions;
@@ -27,6 +28,9 @@ export function StockLabels({shopId,products,onClose}:{shopId:string;products:It
   })));
   const [error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false);
   const [showSettings,setShowSettings]=useState(false),[settingsLoaded,setSettingsLoaded]=useState(false);
+  const [profiles,setProfiles]=useState<NamedLabelProfile[]>([]);
+  const [profileName,setProfileName]=useState(''),[chosenProfile,setChosenProfile]=useState('');
+  useEffect(()=>{setProfiles(readShopLabelProfiles(shopId));setProfileName('');setChosenProfile('');},[shopId]);
   const jobSubmissionLock=useRef(false);
   // A changed print job is intentional, not a duplicate click on the preceding job.
   useEffect(()=>{jobSubmissionLock.current=false;},[opts,queue]);
@@ -79,7 +83,7 @@ export function StockLabels({shopId,products,onClose}:{shopId:string;products:It
       if(!generate())return;
       if(androidFileExportAvailable()){
         await shareAndroidLabelPdf(await createProductLabelsPdf(queue,opts),count);
-        setNotice('Android PDF Share Menu খোলা হয়েছে। 38 mm কাগজের মাপ মিলিয়ে প্রিন্ট করুন।');
+        setNotice('Android PDF Share Menu খোলা হয়েছে। '+opts.widthMm+' × '+opts.heightMm+' mm কাগজের মাপ মিলিয়ে প্রিন্ট করুন।');
         return;
       }
       // Open synchronously on the click; otherwise browsers block a PDF tab
@@ -128,6 +132,47 @@ export function StockLabels({shopId,products,onClose}:{shopId:string;products:It
     }catch(e){setError((e as Error).message);}
     finally{setBusy(false);}
   }
+  function saveNamedProfile(){
+    setError('');setNotice('');
+    try{
+      if(invalid.length)throw Error(t('labels.saveInvalid'));
+      const next=upsertLabelProfile(profiles,profileName,opts);
+      saveShopLabelProfiles(shopId,next);setProfiles(next);
+      setChosenProfile(next[next.length-1].name);setProfileName('');
+      setNotice('এই ডিভাইসে প্রিন্ট টেমপ্লেট সেভ হয়েছে। দোকানের ডিফল্ট সেটিংস বদলায়নি।');
+    }catch(e){setError((e as Error).message);}
+  }
+  function loadNamedProfile(){
+    const saved=profiles.find(p=>p.name===chosenProfile);
+    if(!saved)return;
+    setOpts({...saved.options});setError('');setNotice('টেমপ্লেট লোড হয়েছে। প্রিন্টের আগে প্রিভিউ যাচাই করুন।');
+  }
+  function deleteNamedProfile(){
+    const next=profiles.filter(p=>p.name!==chosenProfile);
+    try{saveShopLabelProfiles(shopId,next);setProfiles(next);setChosenProfile('');setNotice('এই ডিভাইস থেকে টেমপ্লেট মুছে গেছে।');}
+    catch(e){setError((e as Error).message);}
+  }
+  async function calibrationPrint(){
+    if(jobSubmissionLock.current||!first)return;
+    const single=[{product:first.product,copies:1}];
+    let target:Window|null=null;
+    jobSubmissionLock.current=true;setBusy(true);setError('');setNotice('');
+    try{
+      if(!labelFit(first.product,opts).fits)throw Error('বারকোডটি কাগজে ফিট হচ্ছে না; আগে মাপ ঠিক করুন');
+      if(!androidFileExportAvailable()){
+        target=window.open('','_blank');if(!target)throw Error(t('labels.pdfPopup'));
+      }
+      const pdf=await createProductLabelsPdf(single,opts);
+      if(androidFileExportAvailable())await shareAndroidLabelPdf(pdf,1);
+      else{
+        const url=URL.createObjectURL(new Blob([Uint8Array.from(pdf).buffer],{type:'application/pdf'}));
+        target!.location.href=url;target!.focus();
+        setTimeout(()=>URL.revokeObjectURL(url),120000);
+      }
+      setNotice('টেস্ট লেবেল: ১০০%/Actual Size-এ '+opts.widthMm+'×'+opts.heightMm+' mm প্রিন্ট করে বারকোড তিনবার স্ক্যান করুন। সঠিক পণ্য না এলে প্রিন্টার DPI, বারকোডের মাপ ও স্কেল যাচাই করুন।');
+    }catch(e){if(target&&!target.closed)target.close();setError((e as Error).message);}
+    finally{setBusy(false);setTimeout(()=>{jobSubmissionLock.current=false;},1100);}
+  }
   const first=queue[0];
   let previewSvg='';
   try{
@@ -147,7 +192,7 @@ export function StockLabels({shopId,products,onClose}:{shopId:string;products:It
       {error&&<p className="alert error" role="alert">{error}</p>}
       {notice&&<p className="alert success">{notice}</p>}
       <div className="stock-label-profile">
-        <div><strong>{settingsLoaded?`${opts.widthMm} × ${opts.heightMm} ${t('labels.mm')} · ${opts.kind==='CODE128'?'Code 128':'QR'}`:t('labels.loading')}</strong>
+        <div><strong>{settingsLoaded?`${opts.widthMm} × ${opts.heightMm} ${t('labels.mm')} · ${opts.kind==='CODE128'?'Code 128':opts.kind}`:t('labels.loading')}</strong>
           <small>{opts.pageFormat==='ROLL'?t('labels.roll'):opts.pageFormat+' '+t('labels.sheet')} · {opts.dpi} DPI · {t('labels.noStockDeduction')}</small></div>
         <button type="button" className="secondary" aria-expanded={showSettings} disabled={busy} onClick={()=>{if(showSettings)setOpts(savedOpts);setShowSettings(value=>!value);}}>
           <Settings2 size={16}/>{t(showSettings?'labels.settingsClose':'labels.settingsOpen')}
@@ -155,9 +200,25 @@ export function StockLabels({shopId,products,onClose}:{shopId:string;products:It
       </div>
       {showSettings&&<>
       <p>{t('labels.settingsHelp')}</p>
+      <div className="stock-named-profiles">
+        <strong>সংরক্ষিত প্রিন্টার টেমপ্লেট (শুধু এই ডিভাইস)</strong>
+        <div className="stock-named-profile-controls">
+          <select aria-label="সেভ করা প্রিন্ট টেমপ্লেট" value={chosenProfile} onChange={e=>setChosenProfile(e.target.value)}>
+            <option value="">টেমপ্লেট বেছে নিন</option>
+            {profiles.map(profile=><option key={profile.name} value={profile.name}>{profile.name}</option>)}
+          </select>
+          <button type="button" className="secondary" disabled={!chosenProfile||busy} onClick={loadNamedProfile}>লোড</button>
+          <button type="button" className="secondary" disabled={!chosenProfile||busy} onClick={deleteNamedProfile}>মুছুন</button>
+        </div>
+        <div className="stock-named-profile-controls">
+          <input aria-label="নতুন প্রিন্ট টেমপ্লেটের নাম" maxLength={40} placeholder="যেমন: 38mm Printer" value={profileName} onChange={e=>setProfileName(e.target.value)}/>
+          <button type="button" className="secondary" disabled={busy||!profileName.trim()} onClick={saveNamedProfile}>টেমপ্লেট সেভ</button>
+        </div>
+      </div>
       <div className="stock-form-grid">
         <label>{t('labels.kind')}<select aria-label={t('labels.kind')} value={opts.kind} onChange={e=>change('kind',e.target.value as LabelOptions['kind'])}>
           <option value="CODE128">{t('labels.code128')}</option><option value="QR">{t('labels.qr')}</option>
+          <option value="EAN13">EAN-13 (প্যাকেট)</option><option value="EAN8">EAN-8 (প্যাকেট)</option><option value="UPCA">UPC-A (প্যাকেট)</option>
         </select></label>
         <label>{t('labels.resolution')}<select aria-label="প্রিন্টার DPI" value={opts.dpi} onChange={e=>change('dpi',Number(e.target.value) as 203|300)}>
           <option value={203}>{t('labels.dpi203')}</option><option value={300}>{t('labels.dpi300')}</option>
@@ -192,7 +253,10 @@ export function StockLabels({shopId,products,onClose}:{shopId:string;products:It
         <p>{t('labels.scanningRules')}</p>
         <p>{t(opts.kind==='QR'?'labels.qrRules':'labels.barRules')}</p>
       </details>
-      {showSettings&&first&&<div className="stock-preview-panel"><strong>{t('labels.preview')}</strong><div className="stock-true-size" style={{width:opts.widthMm+'mm',height:opts.heightMm+'mm',padding:opts.marginMm+'mm'}}>
+      {showSettings&&first&&<div className="stock-preview-panel"><strong>{t('labels.preview')}</strong>
+        <p>প্রিন্টার ক্যালিব্রেশন: ড্রাইভারে একই মাপ নির্বাচন করুন, Scaling = 100% / Actual Size, কোনো Fit to Page নয়।</p>
+        <button type="button" className="secondary" disabled={busy||!settingsLoaded||invalid.length>0} onClick={()=>void calibrationPrint()}>১টি টেস্ট লেবেল প্রিন্ট / স্ক্যান চেক</button>
+        <div className="stock-true-size" style={{width:opts.widthMm+'mm',height:opts.heightMm+'mm',padding:opts.marginMm+'mm'}}>
         {previewSvg?<div className="stock-preview-content" dangerouslySetInnerHTML={{__html:previewSvg}}/>:<span>{t('labels.noFit')}</span>}
       </div></div>}
       <div className="stock-modal-actions">

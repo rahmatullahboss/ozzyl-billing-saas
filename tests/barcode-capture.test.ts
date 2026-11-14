@@ -35,7 +35,9 @@ test('slow typing, incomplete IDs, ordinary keyboard shortcuts, stray suffix rej
 test('internal scan normalization supports uppercase and an optional AIM Code128 prefix',()=>{
   assert.equal(normalizeProductBarcode(' o100001 '),'O100001');
   assert.equal(normalizeProductBarcode(']C0O100001'),'O100001');
-  assert.equal(normalizeProductBarcode(']C1O100001'),null);
+  assert.equal(normalizeProductBarcode(']C1O100001'),'O100001');
+  assert.equal(normalizeProductBarcode('036000291452'),'00036000291452');
+  assert.equal(normalizeProductBarcode(']E0036000291452'),'00036000291452');
   assert.equal(normalizeProductBarcode('01234567'),null);
   assert.equal(normalizeProductBarcode('O100001extra'),null);
   assert.equal(normalizeProductBarcode('O1234567890123'),null);

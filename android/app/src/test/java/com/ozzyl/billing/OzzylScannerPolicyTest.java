@@ -4,11 +4,15 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class OzzylScannerPolicyTest {
-    @Test public void acceptsShopLabelsOnly(){
+    @Test public void acceptsInternalAndCheckedManufacturerBarcodes(){
         assertEquals("O123456",OzzylScannerPolicy.normalize("o123456"));
         assertEquals("O987654321012",OzzylScannerPolicy.normalize(" ]C0o987654321012 "));
+        assertEquals("O123456",OzzylScannerPolicy.normalize("]C1O123456"));
+        assertEquals("00036000291452",OzzylScannerPolicy.normalize("036000291452"));
+        assertEquals("00036000291452",OzzylScannerPolicy.normalize("]E00036000291452"));
+        assertEquals("00000096385074",OzzylScannerPolicy.normalize("96385074"));
         for(String value:new String[]{
-            "0123456789012","https://example.invalid","O12345","O1234567890123",
+            "0123456789013","036000291453","https://example.invalid","O12345","O1234567890123",
             "BEGIN:VCARD","O123456\nO654321","javascript:alert(1)",null
         })assertNull(OzzylScannerPolicy.normalize(value));
     }

@@ -1,13 +1,9 @@
-/** USB HID keyboard-wedge scanners type much faster than humans and usually send Enter.
- * Capture only strict, shop-generated O-prefixed codes. Never route ordinary prose,
- * partial keystrokes, or unrelated UPC/EAN codes to the POS API.
+/** Fast USB HID scanners may send internal Code128 or valid manufacturer GTIN labels.
+ * Full manufacturer lookup remains restricted to the signed-in shop by the API.
  */
-export const INTERNAL_PRODUCT_BARCODE=/^O[0-9]{6,12}$/;
-
-export function normalizeProductBarcode(raw:string):string|null {
-  const text=raw.trim().toUpperCase().replace(/^\]C0/,'');
-  return INTERNAL_PRODUCT_BARCODE.test(text)?text:null;
-}
+import {normalizeRetailScan,INTERNAL_BARCODE} from '../../shared/barcode-standards.js';
+export const INTERNAL_PRODUCT_BARCODE=INTERNAL_BARCODE;
+export const normalizeProductBarcode=normalizeRetailScan;
 
 /** Isolated per-page collector for scans made while no editable field has focus.
  * A 100 ms inter-key budget tolerates common USB HID delays; Enter/Tab suffix
@@ -28,14 +24,9 @@ export class KeyboardBarcodeCollector {
     if(this.lastKeyAt!==null&&(at<this.lastKeyAt||at-this.lastKeyAt>100))this.reset();
     this.lastKeyAt=at;
     const char=key.toUpperCase();
-    if(!this.buffer){
-      if(char==='O')this.buffer='O';
-    }else if(/[0-9]/.test(char)&&this.buffer.length<13){
-      this.buffer+=char;
-    }else{
-      this.reset();
-      if(char==='O'){this.buffer='O';this.lastKeyAt=at;}
-    }
+    // Collect scanner AIM prefixes and digits; only fully validated codes survive Enter/Tab.
+    if(/[A-Z0-9\]]/.test(char)&&this.buffer.length<18)this.buffer+=char;
+    else this.reset();
     return null;
   }
 }
