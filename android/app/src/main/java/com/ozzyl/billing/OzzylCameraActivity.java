@@ -234,7 +234,10 @@ public final class OzzylCameraActivity extends ComponentActivity {
     private void acceptCode(String code){
         runOnUiThread(()->{
             if(finished||cart.get(code)!=null||pending.contains(code))return;
-            if((code.startsWith("B")&&cart.size()>0)||cart.hasGroupSelection()){
+            boolean groupPending=false;
+            for(String waiting:pending)if(waiting.startsWith("B")){groupPending=true;break;}
+            if((code.startsWith("B")&&(cart.size()>0||!pending.isEmpty()))||
+                cart.hasGroupSelection()||groupPending){
                 statusView.setText("বক্স/শেলফ QR আলাদা স্ক্যান করুন; আগে বিলে ফিরে নির্বাচিত পণ্য যোগ করুন।");
                 return;
             }

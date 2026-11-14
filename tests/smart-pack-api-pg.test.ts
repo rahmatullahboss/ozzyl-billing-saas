@@ -85,6 +85,8 @@ test('Smart Pack authenticated HTTP/PG18: two tenants, roles, idempotency, immut
     assert.equal(selected.json().scanGroup.items.length,1);
     assert.equal(selected.json().scanGroup.items[0].suggestedBaseUnits,12);
     assert.equal(selected.json().scanGroup.items[0].product.availablePieces,12);
+    assert.equal(JSON.stringify(selected.json()).includes('costPriceMinor'),false,
+      'cashier scan response must not expose owner-only purchase cost');
     // Group scan does not post sale, reserve, payment, receipt or any stock event.
     const stock=await ownerDB.query("SELECT stock_on_hand::int AS qty FROM catalog_products WHERE shop_id=$1 AND id=$2",[a,p1]);
     assert.equal(stock.rows[0].qty,12);
@@ -117,6 +119,10 @@ test('Smart Pack authenticated HTTP/PG18: two tenants, roles, idempotency, immut
       ]},randomUUID());
     assert.equal(mixed.statusCode,201,mixed.body);
     assert.equal((await send(cashier,a,'GET','/products/scan/'+mixed.json().group.code)).json().scanGroup.items.length,2);
+    await ownerDB.query('UPDATE catalog_products SET active=false WHERE shop_id=$1 AND id=$2',[a,p2]);
+    assert.equal((await send(cashier,a,'GET','/products/scan/'+mixed.json().group.code)).statusCode,409,
+      'disabled child SKU invalidates the mixed-box selection');
+    await ownerDB.query('UPDATE catalog_products SET active=true WHERE shop_id=$1 AND id=$2',[a,p2]);
     const shelf=await send(aOwner,a,'POST','/scan-groups',{
       kind:'SHELF_BIN',label:'Shelf A-1',items:[{productId:p1,suggestedBaseUnits:'1'}]
     },randomUUID());
@@ -131,6 +137,13 @@ test('Smart Pack authenticated HTTP/PG18: two tenants, roles, idempotency, immut
       assert.equal(other.rows[0].n,0);
       await assert.rejects(runtimeDB.query(
         "UPDATE retail_scan_group_items SET suggested_base_units=500 WHERE shop_id=$1",[b]),/permission denied/i);
+    }finally{await runtimeDB.query('ROLLBACK').catch(()=>undefined);}
+    await runtimeDB.query('BEGIN');
+    try{
+      await runtimeDB.query("SELECT set_config('app.shop_id',$1,true)",[a]);
+      await assert.rejects(runtimeDB.query(
+        'INSERT INTO retail_scan_group_items(shop_id,group_id,product_id,suggested_base_units) VALUES($1,$2,$3,1)',
+        [a,mixed.json().group.id,foreign]),/foreign key|violates|permission denied/i);
     }finally{await runtimeDB.query('ROLLBACK').catch(()=>undefined);}
     const disabled=await send(aOwner,a,'POST','/scan-groups/'+g.id+'/disable',{},randomUUID());
     assert.equal(disabled.statusCode,200,disabled.body);

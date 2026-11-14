@@ -174,7 +174,7 @@ function App(){
   const [products,setProducts]=useState<ShopProduct[]>([]);
   const [insightsRevision,setInsightsRevision]=useState(0);
   const [scanValue,setScanValue]=useState(''),[scanBusy,setScanBusy]=useState(false);
-  const [smartScanGroup,setSmartScanGroup]=useState<SmartScanGroup|null>(null);
+  const [smartScanGroup,setSmartScanGroup]=useState<(SmartScanGroup&{shopId:string})|null>(null);
   const [printPaper,setPrintPaper]=useState<PrintPaper>('POS80');
   const [printTemplate,setPrintTemplate]=useState<ReceiptTemplate>('pos80_classic');
 
@@ -618,7 +618,7 @@ function App(){
             // A container needs explicit product + quantity selection. Do not
             // allow queued scans to overwrite its modal or partially post a bill.
             pendingScans.current.length=0;
-            if(activeScanShopId.current===shopId)setSmartScanGroup(result.scanGroup);
+            if(activeScanShopId.current===shopId)setSmartScanGroup({...result.scanGroup,shopId});
             break;
           }
           const p=result.product;
@@ -655,7 +655,7 @@ function App(){
         if(result.scanGroup){
           if(selections.length!==1||selection.steps!==1)
             throw Error('বক্স/শেলফ কোড আলাদাভাবে স্ক্যান করে পণ্য ও পরিমাণ নির্বাচন করুন');
-          setSmartScanGroup(result.scanGroup);
+          setSmartScanGroup({...result.scanGroup,shopId});
           return;
         }
         if(!result.product)throw Error('স্ক্যান করা পণ্য পাওয়া যায়নি');
@@ -932,10 +932,12 @@ function App(){
           onChangeScan={setScanValue} onScan={()=>{void scanProduct();}} onScanCode={code=>{void scanProduct(code);}} onScanBatch={items=>{void addNativeScannerBatch(items);}}
           onSubmit={()=>{void submit();}} onAdvanced={()=>{if(couponCode||loyaltyMode!=='STANDARD'||loyaltyReferralCode){setError('কুপন/লয়্যালটিসহ Credit/Delivery অর্ডার এখনো চালু নয়।');return;}if(walkIn){setError(t('app.walkinCreditError'));return;}if(!inFlight.current&&!committedBill&&discount.summary){setError('');setAdvancedOpen(true);}}} onReset={reset}
         />}
-        {view==='billing'&&smartScanGroup&&<SmartPackPicker group={smartScanGroup}
+        {view==='billing'&&smartScanGroup&&smartScanGroup.shopId===shop.id&&<SmartPackPicker group={smartScanGroup}
           onClose={()=>setSmartScanGroup(null)} onChoose={(product,baseUnits)=>{
             // A cart validation error propagates to the picker itself so the
             // cashier sees it before dismissing the selection modal.
+            if(activeScanShopId.current!==smartScanGroup.shopId||inFlight.current||committedBill)
+              throw Error('দোকান বা বিল বদলে গেছে। আবার স্ক্যান করুন।');
             const next=addSmartScanQuantity(rows,product,baseUnits,()=>crypto.randomUUID());
             setRows(next);setSmartScanGroup(null);setError('');
             setNotice('পণ্য কার্টে যোগ হয়েছে; বিল কনফার্ম করার আগে মূল্য ও স্টক দেখুন।');
