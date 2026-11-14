@@ -13,6 +13,7 @@ export type MarginInternalScan=Readonly<{totalInvoices:string;cursor:MarginScanC
 type InvoiceRow={
  id:string;invoice_no:string;created_at:Date|string;status:string;
  original_minor:string;discount_minor:string;tax_minor:string;tax_total_minor:string|null;credit_minor:string;refunded_minor:string;
+ actual_refunded_minor:string;internal_credit_released_minor:string;
 };
 type LineRow={invoice_id:string;id:string;line_no:number;product_id:string|null;description:string;
  tracked:boolean;pending:boolean;quantity:string;unit_code:string;
@@ -61,7 +62,13 @@ export async function loadVerifiedMarginPage(
    " +COALESCE((SELECT SUM(p.credit_minor::numeric) FROM invoice_order_partial_returns p"+
    " WHERE p.shop_id=i.shop_id AND p.invoice_id=i.id),0))::text AS credit_minor,"+
    " COALESCE((SELECT SUM(f.amount_minor::numeric) FROM refund_records f"+
-   " WHERE f.shop_id=i.shop_id AND f.invoice_id=i.id),0)::text AS refunded_minor"+
+   " WHERE f.shop_id=i.shop_id AND f.invoice_id=i.id),0)::text AS refunded_minor,"+
+   " COALESCE((SELECT SUM(f.amount_minor::numeric) FROM refund_records f"+
+   " WHERE f.shop_id=i.shop_id AND f.invoice_id=i.id"+
+   " AND f.method<>'EXCHANGE_CREDIT'),0)::text AS actual_refunded_minor,"+
+   " COALESCE((SELECT SUM(f.amount_minor::numeric) FROM refund_records f"+
+   " WHERE f.shop_id=i.shop_id AND f.invoice_id=i.id"+
+   " AND f.method='EXCHANGE_CREDIT'),0)::text AS internal_credit_released_minor"+
    " FROM invoices i"+
    " LEFT JOIN invoice_tax_snapshots t ON t.shop_id=i.shop_id AND t.invoice_id=i.id"+
    " WHERE i.shop_id=$1 AND i.created_at>="+cutoff+
@@ -206,7 +213,19 @@ export async function loadVerifiedMarginPage(
      verifiedReturnCostEventCount:verifiedReturn,returnCostMinor:returnMinor.toString(),
       overReturnedLineCount,overRecoveredLineCount
    };
-   const invoiceMargin=verifiedGrossMargin(evidence);
+   // G10 EXCHANGE_CREDIT is a refund balance offset, NOT a physical refund.
+   // Margin subtracts immutable original return credit once; never subtract
+   // paired internal payment/refund as an additional revenue or COGS event.
+   const actualRefund=BigInt(invoice.actual_refunded_minor);
+   const internalReleased=BigInt(invoice.internal_credit_released_minor);
+   if(actualRefund<0n||internalReleased<0n||
+      actualRefund+internalReleased!==BigInt(invoice.refunded_minor)||
+      internalReleased>BigInt(invoice.credit_minor))
+     throw Error('RI06_EXCHANGE_RECONCILIATION_FAILED');
+   const invoiceMargin={...verifiedGrossMargin(evidence),
+     actualRefundRecordedMinor:actualRefund.toString(),
+     internalCreditReleasedMinor:internalReleased.toString(),
+     noncashExcludedFromMargin:true as const};
    if(invoiceMargin.coverage!=='KNOWN')return {invoice:invoiceMargin,products:[]};
    const allocation=allocateVerifiedProductMargin({
      invoiceTotalMinor:invoice.original_minor,invoiceDiscountMinor:invoice.discount_minor,
