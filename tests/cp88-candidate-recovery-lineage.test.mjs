@@ -7,14 +7,16 @@ import {assertDealerRecoveryLineage} from '../scripts/cp88-candidate-recovery-li
 const candidate=()=>readFile(new URL('../src/migration-manifest.ts',import.meta.url),'utf8')
   .then(expectedManifestFiles);
 
-test('CP88 exact 65-file lineage preserves Dealer 040–053 and 054–069 security suffix',async()=>{
+test('CP88 exact 67-file lineage preserves Dealer 040–053 and 054–080 security suffix',async()=>{
  const source=await candidate();
  const dealer=assertDealerRecoveryLineage(source);
  assert.equal(dealer.length,14);
  assert.equal(dealer[0],'040_dealer_control_plane.sql');
  assert.equal(dealer.at(-1),'053_saas_provider_auth_risk_readiness.sql');
  assert.equal(source[60],'065_g11_coupon_financial_ledger.sql');
- assert.equal(source.at(-1),'069_g08_product_variants.sql');
+ assert.equal(source[64],'069_g08_product_variants.sql');
+ assert.equal(source[65],'080_product_manufacturer_barcode_aliases.sql');
+ assert.equal(source.at(-1),'081_retail_smart_pack_groups.sql');
 });
 test('CP88 old 54 or 61-count source never passes current candidate',async()=>{
  const source=await candidate();
@@ -25,7 +27,7 @@ test('CP88 old 54 or 61-count source never passes current candidate',async()=>{
 });
 test('CP88 tampered 054, 055, 062, Coupon 065 or swapped Inventory versions fail closed',async()=>{
  const source=await candidate();
- for(const i of [49,50,57,60,63,64]){
+ for(const i of [49,50,57,60,63,64,65,66]){
    const changed=[...source];
    changed[i]='999_unapproved_sql.sql';
    assert.throws(()=>assertDealerRecoveryLineage(changed),

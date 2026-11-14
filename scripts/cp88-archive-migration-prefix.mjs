@@ -10,8 +10,11 @@ export function verifyRestoredArchiveMigrationPrefix(
 ){
  if(!Array.isArray(rows)||!Array.isArray(candidateFiles)||
     !Array.isArray(candidateChecksums)||
-    candidateFiles.length!==65||candidateChecksums.length!==candidateFiles.length||
-    candidateFiles[60]!=='065_g11_coupon_financial_ledger.sql')
+    candidateFiles.length!==67||candidateChecksums.length!==candidateFiles.length||
+    candidateFiles[60]!=='065_g11_coupon_financial_ledger.sql'||
+    candidateFiles[64]!=='069_g08_product_variants.sql'||
+    candidateFiles[65]!=='080_product_manufacturer_barcode_aliases.sql'||
+    candidateFiles[66]!=='081_retail_smart_pack_groups.sql')
    throw Error('CP88_ARCHIVE_SOURCE_MANIFEST_UNREVIEWED');
  if(rows.length<61||rows.length>candidateFiles.length)
    throw Error('CP88_ARCHIVE_LEDGER_TOO_OLD_OR_UNEXPECTED');

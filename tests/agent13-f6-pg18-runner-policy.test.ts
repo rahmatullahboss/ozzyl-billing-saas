@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {MIGRATION_FILES} from '../src/migration-manifest.js';
 
-test('A13 F6 disposable PG18 runner pins historical 065, 069 and main GTIN 080 lineage',async()=>{
+test('A13 F6 disposable PG18 runner pins 065, 069, manufacturer 080 and Smart Pack 081 lineage',async()=>{
   const runner=await readFile(new URL('../scripts/agent13-f6-pg18-qa.mjs',import.meta.url),'utf8');
   assert.equal(MIGRATION_FILES.length,67,'review manifest drift and runner before an operator QA');
   assert.equal(MIGRATION_FILES[60],'065_g11_coupon_financial_ledger.sql');

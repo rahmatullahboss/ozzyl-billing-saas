@@ -61,7 +61,7 @@ export const MIGRATION_FILES=[
   // Agent05 G07/G08 optional inventory, both OFF until release approval.
   '068_g07_cycle_count.sql',
   '069_g08_product_variants.sql',
-  // Manufacturer GTIN aliases from main: do not renumber historical migrations.
+  // Independent manufacturer GTIN aliases, with immutable internal Code128.
   '080_product_manufacturer_barcode_aliases.sql',
   // Smart Pack selection groups, additive only; activation OFF until release acceptance.
   '081_retail_smart_pack_groups.sql'

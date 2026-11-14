@@ -23,6 +23,10 @@ test('does not treat unrelated QR, contact, text or invalid EAN as a POS product
     ['O'.repeat(129)]
   ])assert.equal(approvedCameraCode(values),null,JSON.stringify(values));
 });
+test('camera normalizes checksum-valid EAN-13 to GTIN14 before shop-scoped lookup',()=>{
+  assert.equal(approvedCameraCode(['0123456789012']),'00123456789012');
+  assert.equal(approvedCameraCode([']E00123456789012']),'00123456789012');
+});
 test('ignores invalid frames and picks first valid product when more than one is visible',()=>{
   assert.equal(approvedCameraCode(['NOT-A-PRODUCT','O333222','O444555']),'O333222');
   assert.equal(approvedCameraCode([]),null);

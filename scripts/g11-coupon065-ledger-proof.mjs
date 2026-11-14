@@ -33,9 +33,18 @@ export async function expectedCouponLedger(sourceRoot){
   if(names.length>=61)assert.equal(names[60],G11_COUPON_FILENAME,
     'Unexpected release number 065 owner');
   const futureNames=names.slice(61);
+  // 080 was independently reserved for manufacturer GTIN aliases; 070–079
+  // remain unregistered candidates. Pin exact expected names/order rather
+  // than requiring consecutive version numbers or allowing arbitrary SQL.
+  const reviewedFuture=[
+    '066_storefront_requests.sql','067_warranty_management.sql',
+    '068_g07_cycle_count.sql','069_g08_product_variants.sql',
+    '080_product_manufacturer_barcode_aliases.sql',
+    '081_retail_smart_pack_groups.sql'
+  ];
   for(const [i,name] of futureNames.entries())
-    assert.equal(Number(name.slice(0,3)),66+i,
-      'Future migration must be an ordered, forward-only suffix');
+    assert.equal(name,reviewedFuture[i],
+      'Future migration must match the reviewed forward-only suffix');
   assert.ok(!names.slice(0,60).includes(G11_COUPON_FILENAME),
     'Coupon candidate cannot precede 064');
   const candidateSql=await readFile(join(sourceRoot,'sql',G11_COUPON_FILENAME));
