@@ -368,10 +368,10 @@ export async function listOrders(tx:OrderTx,shop:string,f:OrderFilters):Promise<
   }
   return {items:rows.rows.map(r=>orderDto(r,grouped.get(r.id)??[])),page:f.page,limit:f.limit,total,hasNext:f.page*f.limit<total};
 }
-export async function orderReport(tx:OrderTx,shop:string,from:string,to:string):Promise<TrackedOrderFinancialSummary&{grossIssuedMinor:number;creditAdjustedMinor:number;refundRecordedMinor:number;recordedNetFlowMinor:number;recordedOnly:true}>{
+export async function orderReport(tx:OrderTx,shop:string,from:string,to:string):Promise<TrackedOrderFinancialSummary&{grossIssuedMinor:number;creditAdjustedMinor:number;refundRecordedMinor:number;recordedNetFlowMinor:number;recordedOnly:true;internalCreditAppliedMinor:number;internalCreditReleasedMinor:number}>{
   const dateArgs=[shop,from,to];
   const issued=await tx.query("SELECT COALESCE(SUM(total_minor),0)::text AS minor FROM invoices WHERE shop_id=$1 AND status='POSTED' AND (created_at AT TIME ZONE 'Asia/Dhaka')::date BETWEEN $2::date AND $3::date",dateArgs);
-  const collected=await tx.query("SELECT COALESCE(SUM(p.amount_minor),0)::text AS minor FROM invoice_payments p JOIN invoices i ON i.shop_id=p.shop_id AND i.id=p.invoice_id WHERE p.shop_id=$1 AND i.status IN ('POSTED','REFUNDED') AND COALESCE(p.received_on,(i.created_at AT TIME ZONE 'Asia/Dhaka')::date) BETWEEN $2::date AND $3::date",dateArgs);
+  const collected=await tx.query("SELECT COALESCE(SUM(p.amount_minor) FILTER(WHERE p.method<>'EXCHANGE_CREDIT'),0)::text AS minor,COALESCE(SUM(p.amount_minor) FILTER(WHERE p.method='EXCHANGE_CREDIT'),0)::text AS internal_minor FROM invoice_payments p JOIN invoices i ON i.shop_id=p.shop_id AND i.id=p.invoice_id WHERE p.shop_id=$1 AND i.status IN ('POSTED','REFUNDED') AND COALESCE(p.received_on,(i.created_at AT TIME ZONE 'Asia/Dhaka')::date) BETWEEN $2::date AND $3::date",dateArgs);
   const gross=await tx.query("SELECT COALESCE(SUM(total_minor),0)::text AS minor FROM invoices WHERE shop_id=$1 AND status IN ('POSTED','REFUNDED') AND (created_at AT TIME ZONE 'Asia/Dhaka')::date BETWEEN $2::date AND $3::date",dateArgs);
   const credits=await tx.query(
     `SELECT COALESCE(SUM(credit_minor),0)::text AS minor FROM (
@@ -381,7 +381,8 @@ export async function orderReport(tx:OrderTx,shop:string,from:string,to:string):
        SELECT credit_minor FROM invoice_order_partial_returns
          WHERE shop_id=$1 AND (recorded_at AT TIME ZONE 'Asia/Dhaka')::date BETWEEN $2::date AND $3::date
      ) c`,dateArgs);
-  const refunds=await tx.query("SELECT COALESCE(SUM(amount_minor),0)::text AS minor FROM refund_records WHERE shop_id=$1 AND (recorded_at AT TIME ZONE 'Asia/Dhaka')::date BETWEEN $2::date AND $3::date",dateArgs);
+  const refunds=await tx.query("SELECT COALESCE(SUM(amount_minor) FILTER(WHERE method<>'EXCHANGE_CREDIT'),0)::text AS minor,COALESCE(SUM(amount_minor) FILTER(WHERE method='EXCHANGE_CREDIT'),0)::text AS internal_minor FROM refund_records WHERE shop_id=$1 AND (recorded_at AT TIME ZONE 'Asia/Dhaka')::date BETWEEN $2::date AND $3::date",dateArgs);
+  // EXCHANGE_CREDIT remains in paid/refund invoice balance below, never actual money flows.
   const received=n(collected.rows[0].minor),refunded=n(refunds.rows[0].minor);
   const net=BigInt(collected.rows[0].minor)-BigInt(refunds.rows[0].minor);
   if(net>BigInt(Number.MAX_SAFE_INTEGER)||net< -BigInt(Number.MAX_SAFE_INTEGER))orderFail('AMOUNT_OVERFLOW','টাকা নিরাপদ সীমার বাইরে',422);
@@ -405,7 +406,10 @@ export async function orderReport(tx:OrderTx,shop:string,from:string,to:string):
      ) sums`,[shop]);
   return {from,to,generatedAt:new Date().toISOString(),invoicedMinor:n(issued.rows[0].minor),
     receivedMinor:received,grossIssuedMinor:n(gross.rows[0].minor),creditAdjustedMinor:n(credits.rows[0].minor),
-    refundRecordedMinor:refunded,recordedNetFlowMinor:Number(net),recordedOnly:true,outstandingMinor:n(r.rows[0].due),
+    refundRecordedMinor:refunded,recordedNetFlowMinor:Number(net),recordedOnly:true,
+    internalCreditAppliedMinor:n(collected.rows[0].internal_minor),
+    internalCreditReleasedMinor:n(refunds.rows[0].internal_minor),
+    outstandingMinor:n(r.rows[0].due),
     overdueOutstandingMinor:n(r.rows[0].overdue_due),awaitingDeliveryCount:n(r.rows[0].waiting),
     overdueDeliveryCount:n(r.rows[0].overdue_delivery),partiallyDeliveredCount:n(r.rows[0].partial),
     deliveredWithDueCount:n(r.rows[0].delivered_due)};
