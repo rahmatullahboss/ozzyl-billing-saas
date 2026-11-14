@@ -228,6 +228,25 @@ try{
   assert.equal(priceAware.remainingCollectionMinor,'0');
   check('exact integer-poisha discounted partial quantity credit, 1-poisha remainder preserved');
 
+
+  // Two DIFFERENT idempotency identities race the same original invoice.
+  // Invoice FOR UPDATE and unique allocation together must allow one COMMIT.
+  const raced=await one(),racedId=raced.order.invoiceId,
+    racedLine=raced.order.lineItems[0].id;
+  const sameOriginal=payload(racedId,racedLine);
+  const keys=[randomUUID(),randomUUID()].map(id=>'agent06G10'+id.replace(/-/g,''));
+  const settled=await Promise.allSettled([
+    invoke(sameOriginal,keys[0]),invoke(sameOriginal,keys[1])
+  ]);
+  assert.equal(settled.filter(x=>x.status==='fulfilled').length,1);
+  assert.equal(settled.filter(x=>x.status==='rejected').length,1);
+  assert.equal(settled.find(x=>x.status==='rejected')?.reason?.code,'G10_ALREADY_EXCHANGED');
+  const raceReceipts=await db.scopedTx(shop,tx=>tx.query(
+    'SELECT count(*)::int AS n FROM g10_exchange_allocations WHERE shop_id=$1 AND original_invoice_id=$2',
+    [shop,racedId]));
+  assert.equal(raceReceipts.rows[0].n,1);
+  check('two concurrent distinct keys against same original: exactly one financial/stock commit');
+
   // Next invoice for testing compensation rollback under actual stock writer.
   const next=await one(),nextId=next.order.invoiceId,nextLine=next.order.lineItems[0].id;
   await owner.query(`CREATE FUNCTION a06_g10_reject_refund() RETURNS trigger
