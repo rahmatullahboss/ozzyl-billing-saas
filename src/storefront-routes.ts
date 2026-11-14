@@ -10,6 +10,7 @@ import {orderDate} from './order-delivery-schema.js';
 import {orderRead,orderWrite,createOrder,type OrderStockPort} from './order-delivery-repository.js';
 import {configuredMediaStore} from './retail/media-store.js';
 import {binaryDigest} from './retail/media-schema.js';
+import {queueCourierAfterAcceptance,dispatchQueuedCourier} from './storefront-courier.js';
 import {storefrontAvailability,storefrontQuoteMinor} from '../shared/storefront-policy.js';
 
 // Public routes disclose ONLY merchant-published items. POS catalog and
@@ -42,7 +43,13 @@ const intentInput=z.strictObject({
     {message:'Cart contains too many items',path:['items']});
 type IntentInput=z.infer<typeof intentInput>;
 const rejectInput=z.strictObject({reason:z.string().trim().min(8).max(300)});
-const acceptInput=z.strictObject({expectedDeliveryOn:orderDate});
+const acceptInput=z.strictObject({
+  expectedDeliveryOn:orderDate,
+  // An owner must declare the ACTUAL packed weight for Pathao. Never guess
+  // parcel weight from POS item count or insert a misleading default.
+  courierPackageWeightKg:z.number().min(0.5).max(10)
+    .refine(n=>Math.abs(Math.round(n*100)-n*100)<1e-7).optional()
+});
 const storedItem=z.strictObject({
   productId:uuid,name:z.string().min(1).max(160),
   quantity:z.number().int().min(1).max(25),unitPriceMinor:z.number().int().min(0).safe()
@@ -312,13 +319,13 @@ export function registerStorefrontRoutes(app:FastifyInstance,deps:{
     const actor=await owner(request,shopId,deps.requireShop,deps.requireActive);
     const input=acceptInput.parse(request.body);
     if(input.expectedDeliveryOn<dhakaDate())fail(422,'DELIVERY_DATE_PAST','অতীতের ডেলিভারি তারিখ দেওয়া যাবে না');
-    return orderWrite(actor,true,async tx=>{
+    const accepted=await orderWrite(actor,true,async tx=>{
       const existing=await tx.query(
         'SELECT * FROM storefront_order_requests WHERE shop_id=$1 AND id=$2 FOR UPDATE',[shopId,requestId]
       );
       if(!existing.rowCount)fail(404,'REQUEST_NOT_FOUND','অর্ডার রিকোয়েস্ট পাওয়া যায়নি');
       const row=existing.rows[0];
-      if(row.status==='ACCEPTED')return {status:'ACCEPTED',invoiceId:row.invoice_id,replayed:true};
+      if(row.status==='ACCEPTED')return {status:'ACCEPTED' as const,invoiceId:row.invoice_id,replayed:true,courierQueued:false};
       if(row.status!=='REQUESTED')fail(409,'REQUEST_CLOSED','অর্ডার রিকোয়েস্ট ইতিমধ্যে বন্ধ হয়েছে');
       const items=z.array(storedItem).min(1).max(20).parse(row.items);
       // Serialize same-shop/same-phone customer upserts before the canonical
@@ -345,13 +352,31 @@ export function registerStorefrontRoutes(app:FastifyInstance,deps:{
         "UPDATE storefront_order_requests SET status='ACCEPTED',invoice_id=$3,updated_at=clock_timestamp() WHERE shop_id=$1 AND id=$2",
         [shopId,requestId,order.order.invoiceId]
       );
+      const courierQueued=await queueCourierAfterAcceptance(
+        tx,shopId,requestId,order.order.invoiceId,{
+          packageWeightKg:input.courierPackageWeightKg,
+          packageQuantity:items.reduce((sum,item)=>sum+item.quantity,0),
+          deliveryAddress:row.customer_address??''
+        }
+      );
       await tx.query(
         "INSERT INTO audit_events(shop_id,user_id,action,target_id,detail) VALUES($1,$2,'STOREFRONT_REQUEST_ACCEPTED',$3,$4::jsonb)",
-        [shopId,actor.id,order.order.invoiceId,JSON.stringify({requestId,channel:'ONLINE_STOREFRONT'})]
+        [shopId,actor.id,order.order.invoiceId,JSON.stringify({requestId,channel:'ONLINE_STOREFRONT',courierQueued})]
       );
-      return {status:'ACCEPTED',invoiceId:order.order.invoiceId,
-        invoiceNumber:order.order.invoiceNumber,replayed:false};
+      return {status:'ACCEPTED' as const,invoiceId:order.order.invoiceId,
+        invoiceNumber:order.order.invoiceNumber,replayed:false,courierQueued};
     });
+    // Important: provider HTTP is NEVER called inside the financial/stock TX.
+    // Canonical invoice acceptance has committed even when courier fails.
+    if(accepted.courierQueued&&!accepted.replayed){
+      try{
+        const courier=await dispatchQueuedCourier(shopId,accepted.invoiceId);
+        return {...accepted,courier};
+      }catch{
+        return {...accepted,courier:{status:'RECONCILE_REQUIRED',invoiceId:accepted.invoiceId}};
+      }
+    }
+    return accepted;
   });
   app.post('/api/shops/:shopId/storefront/requests/:requestId/reject',async request=>{
     const {shopId,requestId}=requestParams.parse(request.params);

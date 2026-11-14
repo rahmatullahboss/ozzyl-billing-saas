@@ -35,13 +35,15 @@ const sourceSha=command('git',['rev-parse','HEAD']).stdout.trim();
 assert.equal(sourceSha,process.env.A00_BARCODE080_EXPECTED_SHA);
 assert.equal(command('git',['status','--porcelain']).stdout.trim(),'',
   'Exact source must be clean');
-assert.equal(MIGRATION_FILES.length,67);
+assert.equal(MIGRATION_FILES.length,71);
 assert.deepEqual(MIGRATION_FILES.slice(60),[
   '065_g11_coupon_financial_ledger.sql',
   '066_storefront_requests.sql','067_warranty_management.sql',
   '068_g07_cycle_count.sql','069_g08_product_variants.sql',
   '080_product_manufacturer_barcode_aliases.sql',
-  '081_retail_smart_pack_groups.sql'
+  '081_retail_smart_pack_groups.sql',
+  '082_storefront_courier.sql','083_storefront_custom_domains.sql',
+  '084_merchant_pathao_courier.sql','085_courier_environment_evidence.sql'
 ]);
 const sql=await Promise.all(MIGRATION_FILES.map(async filename=>{
   const source=await readFile(new URL('../sql/'+filename,import.meta.url),'utf8');
@@ -130,11 +132,11 @@ try{
   stage='TRUE_FORWARD_066_TO_069_AND_081';
   const first=parse(command(process.execPath,['--import','tsx','src/migrate.ts'],env).stdout);
   assert.deepEqual({applied:first?.applied,skipped:first?.skipped,entries:first?.ledgerEntries},
-    {applied:5,skipped:62,entries:67});
+    {applied:9,skipped:62,entries:71});
   stage='REPLAY_EXACT';
   const second=parse(command(process.execPath,['--import','tsx','src/migrate.ts'],env).stdout);
   assert.deepEqual({applied:second?.applied,skipped:second?.skipped,
-    entries:second?.ledgerEntries},{applied:0,skipped:67,entries:67});
+    entries:second?.ledgerEntries},{applied:0,skipped:71,entries:71});
   assertMigrationCommandResults([first,second],MIGRATION_FILES.length);
   const final=(await owner.query('SELECT filename,checksum FROM schema_migrations ORDER BY filename')).rows;
   verifyMigrationLedger(final,MIGRATION_FILES,sql.map(x=>x.checksum));
@@ -154,8 +156,8 @@ try{
     status:'A00_BARCODE080_LIVE_ORDER_FORWARD_PG18_PASS',sourceSha,
     originalHistoryEntries:62,originalCoupon065AndBarcode080Sha256Verified:true,
     checksumCorruptionDenied:true,failedAttemptLedgerUnchanged:true,
-    forwardApplied:5,forwardSkipped:62,
-    replayApplied:0,replaySkipped:67,finalLedgerEntries:67,
+    forwardApplied:9,forwardSkipped:62,
+    replayApplied:0,replaySkipped:71,finalLedgerEntries:71,
     barcodeForcedRlsPreserved:true,productionChanged:false,
     offsiteR2RestoreCertified:false,productionGo:false
   }));

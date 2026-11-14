@@ -22,13 +22,15 @@ const allowed=(url:URL,username:string)=>
 if(config.production||process.env.NODE_ENV==='production'||
    !allowed(app,'ozzyl_app')||!allowed(owner,'ozzyl_owner'))
   throw Error('REFUSED: 080 lineage rehearsal requires local disposable PG18 baseline');
-assert.equal(MIGRATION_FILES.length,67);
+assert.equal(MIGRATION_FILES.length,71);
 assert.equal(MIGRATION_FILES[60],'065_g11_coupon_financial_ledger.sql');
-assert.deepEqual(MIGRATION_FILES.slice(61,67),[
+assert.deepEqual(MIGRATION_FILES.slice(61,71),[
   '066_storefront_requests.sql','067_warranty_management.sql',
   '068_g07_cycle_count.sql','069_g08_product_variants.sql',
   '080_product_manufacturer_barcode_aliases.sql',
-  '081_retail_smart_pack_groups.sql'
+  '081_retail_smart_pack_groups.sql',
+  '082_storefront_courier.sql','083_storefront_custom_domains.sql',
+  '084_merchant_pathao_courier.sql','085_courier_environment_evidence.sql'
 ]);
 
 const name='ozzyl_r08_qa_'+randomBytes(8).toString('hex');
@@ -128,10 +130,10 @@ try{
   const forwardReceipt=JSON.parse(forwarded.output.trim().split(/\r?\n/).at(-1)??'{}');
   assert.deepEqual(
     {applied:forwardReceipt.applied,skipped:forwardReceipt.skipped,ledgerEntries:forwardReceipt.ledgerEntries},
-    {applied:5,skipped:62,ledgerEntries:67}
+    {applied:9,skipped:62,ledgerEntries:71}
   );
   const after=await ledger();
-  assert.equal(after.rowCount,67);
+  assert.equal(after.rowCount,71);
   for(const old of source.rows){
     const current=after.rows.find(x=>x.filename===old.filename);
     assert.deepEqual(current,old,'original installed migration checksum or applied date changed');
@@ -143,7 +145,7 @@ try{
   assert.equal(replay.error,undefined);
   assert.equal(replay.status,0,replay.output.slice(-1300));
   const receipt=JSON.parse(replay.output.trim().split(/\r?\n/).at(-1)??'{}');
-  assert.equal(receipt.applied,0);assert.equal(receipt.skipped,67);
+  assert.equal(receipt.applied,0);assert.equal(receipt.skipped,71);
   assert.deepEqual((await ledger()).rows,after.rows,'checksum replay changed original or reconciled history');
   assert.deepEqual((await db.query('SELECT id,shop_id,unit_price_minor,stock_on_hand FROM catalog_products WHERE id=$1',[product])).rows[0],before);
   const forced=await db.query(
@@ -156,10 +158,10 @@ try{
   assert.equal(grants.rows[0].can_delete,false);
   console.log(JSON.stringify({status:'DISPOSABLE_065_080_LINEAGE_REHEARSAL_PASS',
     originalLedger:62,tamperedChecksumMigrationDenied:true,
-    canonicalForwardApplied:5,
-    catchUpAppliedOnlyInDisposable:['066','067','068','069','081'],
+    canonicalForwardApplied:9,
+    catchUpAppliedOnlyInDisposable:['066','067','068','069','081','082','083','084','085'],
     originalChecksumAndDatesUnchanged:true,manufacturer080Preserved:true,
-    replayApplied:0,finalLedger:67,syntheticStockUnchanged:true,
+    replayApplied:0,finalLedger:71,syntheticStockUnchanged:true,
     forcedRlsTables:3,productionDatabaseModified:false,
     trueProductionRestoreTest:false,releaseAuthorized:false}));
 }finally{

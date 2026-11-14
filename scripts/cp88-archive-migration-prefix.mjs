@@ -12,13 +12,17 @@ export function verifyRestoredArchiveMigrationPrefix(
 ){
  if(!Array.isArray(rows)||!Array.isArray(candidateFiles)||
     !Array.isArray(candidateChecksums)||
-    candidateFiles.length!==67||candidateChecksums.length!==candidateFiles.length||
+    candidateFiles.length!==71||candidateChecksums.length!==candidateFiles.length||
     candidateFiles[60]!=='065_g11_coupon_financial_ledger.sql'||
     candidateFiles[64]!=='069_g08_product_variants.sql'||
     candidateFiles[65]!=='080_product_manufacturer_barcode_aliases.sql'||
-    candidateFiles[66]!=='081_retail_smart_pack_groups.sql')
+    candidateFiles[66]!=='081_retail_smart_pack_groups.sql'||
+     candidateFiles[67]!=='082_storefront_courier.sql'||
+     candidateFiles[68]!=='083_storefront_custom_domains.sql'||
+     candidateFiles[69]!=='084_merchant_pathao_courier.sql'||
+     candidateFiles[70]!=='085_courier_environment_evidence.sql')
    throw Error('CP88_ARCHIVE_SOURCE_MANIFEST_UNREVIEWED');
- // Pin every reviewed 040–081 migration before restored-archive upgrade.
+ // Pin every reviewed 040–085 migration before restored-archive upgrade.
   try{assertDealerRecoveryLineage(candidateFiles);}
   catch{throw Error('CP88_ARCHIVE_SOURCE_MANIFEST_UNREVIEWED');}
   if(rows.length<61||rows.length>candidateFiles.length)

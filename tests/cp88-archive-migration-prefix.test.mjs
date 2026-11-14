@@ -62,9 +62,9 @@ test('CP88 recognizes only checksum-exact 065 then early-080 in restored product
   );
 });
 
-test('CP88 rejects unreviewed 066–069 and Smart Pack 081 source before any archive upgrade',async()=>{
+test('CP88 rejects unreviewed 066–069, 080–081 and 082–085 courier source before any archive upgrade',async()=>{
   const {files,checksums,rows}=await fixture();
-  for(const index of [35,49,57,61,62,63,64,65,66]){
+  for(const index of [35,49,57,61,62,63,64,65,66,67,68,69,70]){
     const modified=[...files];
     modified[index]='999_unapproved_sql.sql';
     assert.throws(

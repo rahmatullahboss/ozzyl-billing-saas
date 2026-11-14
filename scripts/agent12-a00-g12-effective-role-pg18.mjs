@@ -30,7 +30,7 @@ const sessionRole='ozzyl_session_qa_'+tag;
 const controlRole='ozzyl_control_qa_'+tag;
 let owner,app,writer,control,server,vite,browser,smtp,cleanupDb,cleanupSession,cleanupControl;
 let started=false,stage='START';
-const evidence={status:'NOT_RUN',sourceSha:actualSha,productionDatabaseMutated:false,qaOnlyUnnumberedSql:true,canonicalMigrations:67};
+const evidence={status:'NOT_RUN',sourceSha:actualSha,productionDatabaseMutated:false,qaOnlyUnnumberedSql:true,canonicalMigrations:71};
 function command(bin,args,env=process.env){
   const out=spawnSync(bin,args,{cwd:process.cwd(),env,encoding:'utf8',timeout:105000,maxBuffer:3*1024*1024});
   if(out.error||out.status!==0)throw Error('LOCAL_QA_COMMAND_FAILED_'+bin+'_'+args[0]);
@@ -76,9 +76,9 @@ try{
   const parse=s=>s.split('\n').map(line=>{try{return JSON.parse(line);}catch{return null;}})
     .find(x=>x?.status==='MIGRATION_PASS');
   const applied=parse(command(process.execPath,['--import','tsx','src/migrate.ts'],env));
-  assert.equal(applied?.applied,67);assert.equal(applied?.ledgerEntries,67);
+  assert.equal(applied?.applied,71);assert.equal(applied?.ledgerEntries,71);
   const replay=parse(command(process.execPath,['--import','tsx','src/migrate.ts'],env));
-  assert.equal(replay?.applied,0);assert.equal(replay?.skipped,67);
+  assert.equal(replay?.applied,0);assert.equal(replay?.skipped,71);
   stage='VERIFY_CANONICAL_PRIOR_PRIVILEGE';
   const genericBefore=(await owner.query("SELECT has_table_privilege('ozzyl_app','public.sessions','DELETE') AS allowed")).rows[0].allowed;
   assert.equal(genericBefore,true,'canonical 065 still leaves generic session DELETE for staged migration');
@@ -276,7 +276,7 @@ try{
   Object.assign(evidence,{genericSessionInsertDenied:true,genericSessionDeleteDenied:true,
     genericMembershipInsertDenied:true,restrictedSetRoleDenied:true,
     trustedPasswordLogin:true,trustedLogout:true,revokedCookieDenied:true,
-    crossShopDenied:true,canonicalReplaySkipped:67,realGoogleTokenCertified:false,
+    crossShopDenied:true,canonicalReplaySkipped:71,realGoogleTokenCertified:false,
     liveRoleGrantsCertified:false});
 }catch(e){
   evidence.status='AGENT12_AUTH_P0_PROD_EQUIVALENT_PG18_FAIL';

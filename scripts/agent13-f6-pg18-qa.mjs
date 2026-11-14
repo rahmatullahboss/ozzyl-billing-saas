@@ -38,15 +38,17 @@ function proc(bin,args,{env=process.env,timeout=35000}={}){
 }
 assert.equal(proc('git',['rev-parse','HEAD']),expected,'A13 exact source SHA mismatch');
 assert.equal(proc('git',['status','--porcelain']),'','A13 QA worktree must be clean');
-assert.equal(MIGRATION_FILES.length,67,'A00+GTIN080+SmartPack081 migration ledger must contain 67 canonical files');
+assert.equal(MIGRATION_FILES.length,71,'A00+GTIN080+SmartPack081+Courier082-085 must contain 71 reviewed canonical files');
 assert.equal(MIGRATION_FILES[60],'065_g11_coupon_financial_ledger.sql',
   'historical 065 Coupon migration position must remain pinned');
 assert.equal(MIGRATION_FILES[64],'069_g08_product_variants.sql',
   'A00 release candidate through 069 must remain ordered and complete');
 assert.equal(MIGRATION_FILES[65],'080_product_manufacturer_barcode_aliases.sql',
   'GTIN 080 must retain its exact historical position');
-assert.equal(MIGRATION_FILES.at(-1),'081_retail_smart_pack_groups.sql',
-  'Smart Pack 081 must be the exact final additive migration');
+assert.equal(MIGRATION_FILES[66],'081_retail_smart_pack_groups.sql',
+  'Smart Pack 081 must retain its original position');
+assert.equal(MIGRATION_FILES.at(-1),'085_courier_environment_evidence.sql',
+  'Courier 082–085 must be the exact reviewed forward-only suffix');
 
 const nonce=randomBytes(4).toString('hex');
 const container='ozzyl-a13-f6-pg18-'+nonce;
