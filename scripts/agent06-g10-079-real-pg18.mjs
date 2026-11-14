@@ -109,14 +109,16 @@ try{
     email:token+'-owner@example.invalid',shopName:'Synthetic Shop',
     activeUntil:new Date('2099-01-01'),subscriptionMode:'ONGOING',
     subscriptionDisabledAt:null};
-  const one=async()=>db.scopedTx(shop,tx=>createOrder(tx,shop,ownerId,{
-    customer:{name:'Synthetic Customer',phone:'+8801712345678'},
-    lines:[{description:'QA ORIGINAL',quantity:'2',unitPriceMinor:5000,
-      productId:oldProduct,requiresDelivery:true}],
-    handoverMethod:'TAKE_NOW',
-    initialPayments:[{amountMinor:10000,method:'MANUAL_MOBILE',
-      receivedOn:'2026-11-14'}]
-  },stockPort));
+  const one=async ({discountMinor=0,paidMinor=10000}={})=>
+    db.scopedTx(shop,tx=>createOrder(tx,shop,ownerId,{
+      customer:{name:'Synthetic Customer',phone:'+8801712345678'},
+      lines:[{description:'QA ORIGINAL',quantity:'2',unitPriceMinor:5000,
+        productId:oldProduct,requiresDelivery:true}],
+      handoverMethod:'TAKE_NOW',
+      ...(discountMinor?{discount:{mode:'FIXED',amountMinor:discountMinor}}:{}),
+      initialPayments:[{amountMinor:paidMinor,method:'MANUAL_MOBILE',
+        receivedOn:'2026-11-14'}]
+    },stockPort));
   const invoice=await one(),original=invoice.order.invoiceId;
   const originalLine=invoice.order.lineItems[0].id;
   const payload=(id=original,line=originalLine)=>({
@@ -185,6 +187,30 @@ try{
   await failCode(invoke(payload(), 'agent06G10'+randomUUID().replace(/-/g,''),foreign),
     'G10_ORIGINAL_NOT_FOUND');
   check('cross-tenant exchange denied');
+  // Real FULL-quantity return, with 2x replacement stock debit and no actual
+  // refund: both canonical financial rows are explicitly EXCHANGE_CREDIT.
+  const full=await one(),fullId=full.order.invoiceId,fullLine=full.order.lineItems[0].id;
+  const fullDraft=payload(fullId,fullLine);
+  const fullBody={...fullDraft,
+    intent:{...fullDraft.intent,returnedQuantity:'2',replacementQuantity:'2'},
+    collectedNowMinor:'2000'};
+  const fullPosted=await invoke(fullBody,'agent06G10'+randomUUID().replace(/-/g,''));
+  const fullStatus=await db.scopedTx(shop,tx=>tx.query(
+    'SELECT status FROM invoices WHERE shop_id=$1 AND id=$2',[shop,fullId]));
+  assert.equal(fullStatus.rows[0].status,'REFUNDED');
+  assert.equal(fullPosted.internalCreditAppliedMinor,'10000');
+  assert.equal(fullPosted.remainingCollectionMinor,'0');
+  check('FULL quantity exchange: canonical terminal return and replacement; zero manufactured cash refund');
+  // One-poysha discount is allocated by FLOOR only: 9,999 / 2 => 4,999
+  // (not floating-point rounding to 5,000).
+  const discounted=await one({discountMinor:1,paidMinor:9999});
+  const dis=payload(discounted.order.invoiceId,discounted.order.lineItems[0].id);
+  const discountBody={...dis,collectedNowMinor:'1001'};
+  const priceAware=await invoke(discountBody,'agent06G10'+randomUUID().replace(/-/g,''));
+  assert.equal(priceAware.internalCreditAppliedMinor,'4999');
+  assert.equal(priceAware.remainingCollectionMinor,'0');
+  check('exact integer-poisha discounted partial quantity credit, 1-poisha remainder preserved');
+
   // Next invoice for testing compensation rollback under actual stock writer.
   const next=await one(),nextId=next.order.invoiceId,nextLine=next.order.lineItems[0].id;
   await owner.query(`CREATE FUNCTION a06_g10_reject_refund() RETURNS trigger
@@ -207,13 +233,36 @@ try{
   check('real refund failure rolls back return event and stock before checkout');
   await owner.query('DROP TRIGGER a06_g10_refund_failure ON refund_records');
   await owner.query('DROP FUNCTION a06_g10_reject_refund()');
-  // Fail in replacement writer AFTER stock returned: first stock restore must rollback too.
+  // Fail ACTUAL canonical replacement writer AFTER return and stock restore.
+  // The entire original refund, return quantity and restored stock must rollback.
   await owner.query(`CREATE FUNCTION a06_g10_reject_replacement() RETURNS trigger
-    LANGUAGE plpgsql AS $$
-    BEGIN IF NEW.tracked_order=true AND
-      NEW.customer_note='never-used-marker' THEN
-      RAISE EXCEPTION 'A06_NEW_CHECKOUT_FAIL' USING ERRCODE='23514'; END IF;
-      RETURN NEW; END $$`);
+    LANGUAGE plpgsql AS $
+    BEGIN IF NEW.tracked_order=true AND NEW.customer_id IS NOT NULL THEN
+      RAISE EXCEPTION 'A06_REPLACEMENT_INSERT_FAILED'
+        USING ERRCODE='23514'; END IF;
+      RETURN NEW; END $`);
+  await owner.query(`CREATE TRIGGER a06_g10_replacement_failure
+    BEFORE INSERT ON invoices
+    FOR EACH ROW EXECUTE FUNCTION a06_g10_reject_replacement()`);
+  const beforeRollback=await db.scopedTx(shop,tx=>tx.query(
+    'SELECT stock_on_hand::text AS stock FROM catalog_products WHERE shop_id=$1 AND id=$2',
+    [shop,oldProduct]));
+  await failCode(invoke(payload(nextId,nextLine),
+    'agent06G10'+randomUUID().replace(/-/g,'')),'23514');
+  const afterRollback=await db.scopedTx(shop,async tx=>{
+    const events=await tx.query(
+      'SELECT count(*)::int AS n FROM invoice_order_partial_returns WHERE shop_id=$1 AND invoice_id=$2',
+      [shop,nextId]);
+    const stock=await tx.query(
+      'SELECT stock_on_hand::text AS stock FROM catalog_products WHERE shop_id=$1 AND id=$2',
+      [shop,oldProduct]);
+    return {events:events.rows[0].n,stock:stock.rows[0].stock};
+  });
+  assert.equal(afterRollback.events,0);
+  assert.equal(afterRollback.stock,beforeRollback.rows[0].stock);
+  check('actual replacement INSERT failure rolls back already-staged original refund AND stock');
+  await owner.query('DROP TRIGGER a06_g10_replacement_failure ON invoices');
+  await owner.query('DROP FUNCTION a06_g10_reject_replacement()');
   // Explicit blocked stock path: no changed financial event before revalidation.
   await owner.query('UPDATE catalog_products SET stock_on_hand=0 WHERE shop_id=$1 AND id=$2',[shop,newProduct]);
   await failCode(invoke(payload(nextId,nextLine),
@@ -223,10 +272,32 @@ try{
   assert.equal(afterStockFail.rows[0].n,0);
   check('insufficient replacement stock rejects before return/financial mutation');
   await owner.query('UPDATE catalog_products SET stock_on_hand=11 WHERE shop_id=$1 AND id=$2',[shop,newProduct]);
+  // Current tax-on blocks tracked replacements; this is NOT a tax calculation.
+  await owner.query(`UPDATE shop_tax_policies SET enabled=true
+    WHERE shop_id=$1`,[shop]);
+  await failCode(invoke(payload(nextId,nextLine),
+    'agent06G10'+randomUUID().replace(/-/g,'')),'G10_TAX_POLICY_NOT_SUPPORTED');
+  await owner.query('UPDATE shop_tax_policies SET enabled=false WHERE shop_id=$1',[shop]);
+  check('tax-enabled shop fails closed before credit/refund/stock mutation');
+  const revokedCashier=randomUUID();
+  await owner.query(`INSERT INTO users(id,email,display_name,password_hash,email_verified_at)
+    VALUES($1,$2,'Revoked test cashier','synthetic',now())`,
+    [revokedCashier,token+'-cashier@example.invalid']);
+  await owner.query(`INSERT INTO memberships(shop_id,user_id,role,active)
+    VALUES($1,$2,'CASHIER',false)`,[shop,revokedCashier]);
+  await failCode(invoke(payload(nextId,nextLine),
+    'agent06G10'+randomUUID().replace(/-/g,''),{
+      ...actor,id:revokedCashier,role:'CASHIER'}),'FORBIDDEN');
+  check('inactive/revoked cashier actor cannot exchange even with stale cached shop');
+
   await owner.query('UPDATE memberships SET active=false WHERE shop_id=$1 AND user_id=$2',[shop,ownerId]);
   await failCode(invoke(payload(nextId,nextLine),
     'agent06G10'+randomUUID().replace(/-/g,'')),'FORBIDDEN');
   check('revoked owner session cannot execute G10 financial work');
+  await failCode(db.scopedTx(shop,tx=>
+    readCommittedG10ReceiptTx(tx,actor,original,key)),'FORBIDDEN');
+  check('revoked owner cannot read committed exchange receipt');
+
   console.log(JSON.stringify({kind:'AGENT06_G10_079_COMPLETE',
     result:'PASS',candidate:'079',realCanonicalWriters:true,
     unregistered:true,productionDatabaseMutated:false}));
