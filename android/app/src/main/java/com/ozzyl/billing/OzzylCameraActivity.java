@@ -234,6 +234,10 @@ public final class OzzylCameraActivity extends ComponentActivity {
     private void acceptCode(String code){
         runOnUiThread(()->{
             if(finished||cart.get(code)!=null||pending.contains(code))return;
+            if((code.startsWith("B")&&cart.size()>0)||cart.hasGroupSelection()){
+                statusView.setText("বক্স/শেলফ QR আলাদা স্ক্যান করুন; আগে বিলে ফিরে নির্বাচিত পণ্য যোগ করুন।");
+                return;
+            }
             long now=android.os.SystemClock.elapsedRealtime();
             if(now-lastSeen.getOrDefault(code,0L)<2000)return;
             if(cart.size()+pending.size()>=MAX_UI_ITEMS){
@@ -256,15 +260,28 @@ public final class OzzylCameraActivity extends ComponentActivity {
             OzzylNativeHttpTransport.Result response=
                 new OzzylNativeHttpTransport(http).execute(uri,"GET",null,headers);
             if(response.status!=200)throw new IllegalStateException("Product not found");
-            JSONObject product=new JSONObject(response.data).getJSONObject("product");
-            if(!code.equals(product.getString("barcodeCode"))||
-                !product.getBoolean("active")||
-                !product.getString("id").matches(OzzylMediaPolicy.UUID))
-                throw new IllegalStateException("Invalid product response");
-            item=new OzzylScannerCart.Product(product.getString("id"),code,
-                product.getString("name"),product.optString("unitCode","PCS"),
-                product.getLong("unitPriceMinor"),product.optBoolean("trackStock",false),
-                product.optLong("availablePieces",0));
+            JSONObject resolved=new JSONObject(response.data);
+            if(code.startsWith("B")){
+                // Container code does not identify a single sellable SKU. Stage
+                // a selection shortcut; React still resolves items and quantity.
+                JSONObject group=resolved.getJSONObject("scanGroup");
+                if(!code.equals(group.getString("code"))||
+                    !group.getString("id").matches(OzzylMediaPolicy.UUID)||
+                    group.getJSONArray("items").length()<1)
+                    throw new IllegalStateException("Invalid Smart Pack response");
+                item=new OzzylScannerCart.Product(group.getString("id"),code,
+                    group.getString("label")+" (বক্স/শেলফ)", "PCS",0,false,0);
+            }else{
+                JSONObject product=resolved.getJSONObject("product");
+                if(!code.equals(product.getString("barcodeCode"))||
+                    !product.getBoolean("active")||
+                    !product.getString("id").matches(OzzylMediaPolicy.UUID))
+                    throw new IllegalStateException("Invalid product response");
+                item=new OzzylScannerCart.Product(product.getString("id"),code,
+                    product.getString("name"),product.optString("unitCode","PCS"),
+                    product.getLong("unitPriceMinor"),product.optBoolean("trackStock",false),
+                    product.optLong("availablePieces",0));
+            }
         }catch(Exception ex){
             failure="পণ্য পাওয়া যায়নি বা নেটওয়ার্ক সমস্যা। আবার স্ক্যান করুন।";
         }
@@ -276,7 +293,9 @@ public final class OzzylCameraActivity extends ComponentActivity {
             if(found==null){statusView.setText(message);return;}
             try{
                 if(cart.add(found)){
-                    statusView.setText(found.name+" যোগ হয়েছে। আরও পণ্য স্ক্যান করুন।");
+                    statusView.setText(found.code.startsWith("B")
+                        ?"বক্স/শেলফ কোড পাওয়া গেছে। একা নির্বাচন করে বিলে ফিরে পণ্য ও পরিমাণ বাছুন।"
+                        :found.name+" যোগ হয়েছে। আরও পণ্য স্ক্যান করুন।");
                     renderList();
                     productScroll.post(()->productScroll.fullScroll(View.FOCUS_DOWN));
                 }
@@ -294,8 +313,10 @@ public final class OzzylCameraActivity extends ComponentActivity {
             LinearLayout info=new LinearLayout(this);
             info.setOrientation(LinearLayout.VERTICAL);
             info.addView(label(product.name,15,INK,true));
-            info.addView(label("৳ "+String.format(Locale.ROOT,"%.2f",product.unitPriceMinor/100.0)+
-                " / "+product.unit+" · "+product.code,12,INK,false));
+            info.addView(label(product.code.startsWith("B")?
+                "বিলে ফিরে পণ্য বাছুন · "+product.code:
+                "৳ "+String.format(Locale.ROOT,"%.2f",product.unitPriceMinor/100.0)+
+                    " / "+product.unit+" · "+product.code,12,INK,false));
             row.addView(info,new LinearLayout.LayoutParams(0,dp(63),1));
             Button minus=button("−");minus.setContentDescription(product.name+" পরিমাণ কমান");
             minus.setOnClickListener(view->{cart.decrement(product.code);renderList();});
@@ -304,7 +325,7 @@ public final class OzzylCameraActivity extends ComponentActivity {
             qty.setGravity(Gravity.CENTER);
             row.addView(qty,lp(dp(56),dp(44)));
             Button plus=button("+");plus.setContentDescription(product.name+" পরিমাণ বাড়ান");
-            plus.setEnabled(product.canIncrement());
+            plus.setEnabled(!product.code.startsWith("B")&&product.canIncrement());
             plus.setOnClickListener(view->{
                 if(!cart.increment(product.code))Toast.makeText(this,"স্টক বা পরিমাণের সীমা",Toast.LENGTH_SHORT).show();
                 renderList();
@@ -322,7 +343,8 @@ public final class OzzylCameraActivity extends ComponentActivity {
         int count=0;
         for(OzzylScannerCart.Product item:cart.items())count+=item.steps;
         countView.setText("পণ্য: "+cart.size()+" ধরন · পরিমাণ: "+count);
-        grandTotalView.setText("৳ "+String.format(Locale.ROOT,"%.2f",cart.estimatedTotalMinor()/100.0));
+        grandTotalView.setText(cart.hasGroupSelection()?"বক্স/শেলফ: বিলে ফিরে পণ্য ও পরিমাণ বাছুন":
+            "৳ "+String.format(Locale.ROOT,"%.2f",cart.estimatedTotalMinor()/100.0));
         productScroll.post(()->productScroll.scrollTo(0,scrollPosition));
     }
     private void toggleTorch(){

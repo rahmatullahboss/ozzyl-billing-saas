@@ -4,6 +4,18 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class OzzylScannerCartTest {
+    @Test public void smartPackIsASelectionOnlyNotNativeQuantityOrSale(){
+        OzzylScannerCart cart=new OzzylScannerCart();
+        OzzylScannerCart.Product group=new OzzylScannerCart.Product("11111111-1111-4111-8111-111111111111",
+            "B0123456789ABCDEF","Mixed carton","PCS",0,false,0);
+        assertTrue(cart.add(group));
+        assertFalse(group.canIncrement());
+        assertTrue(cart.hasGroupSelection());
+        assertFalse(cart.increment(group.code));
+        assertEquals(1,cart.size());
+        assertEquals("1",cart.get(group.code).quantity());
+        assertEquals(0,cart.estimatedTotalMinor());
+    }
     private OzzylScannerCart.Product product(String code,String unit,boolean tracked,long stock){
         return new OzzylScannerCart.Product("qa-id",code,"Test item",unit,12500,tracked,stock);
     }
