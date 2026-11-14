@@ -3,7 +3,7 @@ import {readFile,lstat,realpath} from 'node:fs/promises';
 import {spawnSync} from 'node:child_process';
 import {resolve,dirname,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {extractScheduledBackupRoot,inspectBackupExecutorLineage}
+import {extractScheduledBackupRoot,inspectBackupExecutorLineage,joinedBackupFreshness}
   from './a13-backup-executor-policy.mjs';
 
 if(process.env.A13_BACKUP_EXECUTOR_READONLY!=='YES')
@@ -50,8 +50,10 @@ const timestamp=last?.[1]?.replace(/T(\d{2})-(\d{2})-(\d{2})\./,'T$1:$2:$3.');
 const epoch=timestamp?Date.parse(timestamp):NaN;
 const stage=/at file:\/\/[^\n]+\/scripts\/backup-offsite\.mjs:39:16/.test(logText)
  ? 'POST_R2_DB_PILOT_RESTORE_CHECK_EXIT_NONZERO':'UNDETERMINED_BY_PROTECTED_LOG';
+const freshness=joinedBackupFreshness(Number.isFinite(epoch)?new Date(epoch).toISOString():null);
 const outcome={
- status:state.sourceDrift?'SCHEDULED_SOURCE_DRIFT_HOLD':'SCHEDULED_SOURCE_MATCH',
+ status:state.sourceDrift?'SCHEDULED_SOURCE_DRIFT_HOLD':
+    freshness.fresh?'SCHEDULED_SOURCE_MATCH':'SCHEDULED_BACKUP_STALE_HOLD',
  observedAtUtc:new Date().toISOString(),
  scheduledGitSha,
  inspectedCandidateGitSha:candidateGitSha,
@@ -60,6 +62,8 @@ const outcome={
  lastCompletedJoinedMarkerUtc:Number.isFinite(epoch)?new Date(epoch).toISOString():null,
  lastCompletedMarkerMediaObjects:last?Number(last[2]):null,
  lastCompletedMarkerDbReferences:last?Number(last[3]):null,
+  latestJoinedBackupFresh:freshness.fresh,
+  lastScheduledBackupDueSinceUtc:freshness.requiredSinceUtc,
  has14NovCompleteJoinedMarker:markers.some(m=>m[1].startsWith('2026-11-14')),
  failureStage:stage,
  deepestPgRestoreErrorTextUnavailable:true,
@@ -69,4 +73,4 @@ const outcome={
  activeCronModified:false,protectedCredentialsRead:false
 };
 console.log(JSON.stringify(outcome));
-if(state.sourceDrift||!outcome.has14NovCompleteJoinedMarker)process.exitCode=2;
+if(state.sourceDrift||!outcome.latestJoinedBackupFresh)process.exitCode=2;

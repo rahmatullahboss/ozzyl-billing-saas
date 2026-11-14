@@ -66,6 +66,21 @@ export function inspectBackupExecutorLineage({
     productionChanged:false
   };
 }
+
+/** Daily 03:25 UTC cadence; only a complete paired DB+private media marker
+ * after the most recently due run (+45m grace) counts as fresh.
+ */
+export function joinedBackupFreshness(markerUtc,now=Date.now()){
+  const instant=Date.parse(markerUtc??'');
+  if(!Number.isFinite(now)||!Number.isFinite(instant)||instant>now+5*60_000)
+    return Object.freeze({fresh:false,latestUtc:null,requiredSinceUtc:null});
+  const due=new Date(now);due.setUTCHours(3,25,0,0);
+  const required=now<due.getTime()+45*60_000?due.getTime()-86400_000:due.getTime();
+  return Object.freeze({fresh:instant>=required,
+    latestUtc:new Date(instant).toISOString(),
+    requiredSinceUtc:new Date(required).toISOString()});
+}
+
 /** Never leak protected stderr or command arguments. */
 export function safeBackupFailureCategory(stderr){
   const s=typeof stderr==='string'?stderr:'';
