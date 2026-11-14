@@ -639,7 +639,7 @@ try{
     "SELECT customer_id FROM invoices WHERE shop_id=$1 AND id=$2",
     [shop,couponInvoice.order.invoiceId])).rows[0].customer_id;
   const couponInserted=await owner.query(`INSERT INTO g11_coupon_offers
-    (shop_id,id,code,created_by,discount_mode,discount_value,
+    (shop_id,code,created_by,discount_mode,discount_value,
       starts_at,ends_at,campaign_use_limit,customer_use_limit)
     VALUES($1,'A06_COUPON',$2,'FIXED_MINOR',1,
       now()-interval '1 day',now()+interval '1 day',100,10) RETURNING id`,
