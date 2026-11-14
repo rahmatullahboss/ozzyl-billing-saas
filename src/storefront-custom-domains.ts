@@ -131,7 +131,7 @@ export function registerStorefrontDomainRoutes(app:FastifyInstance,deps:{
       return row.rowCount?view(row.rows[0]):null;
     });
   });
-  app.put('/api/shops/:shopId/storefront/domain',async req=>{
+  app.put('/api/shops/:shopId/storefront/domain',{config:{rateLimit:{max:6,timeWindow:'1 hour'}}},async req=>{
     const {shopId}=shopParams.parse(req.params);
     const actor=await owner(req,shopId,true);
     const {hostname:input}=domainInput.parse(req.body);
@@ -143,7 +143,7 @@ export function registerStorefrontDomainRoutes(app:FastifyInstance,deps:{
       return view(await cmd<DomainRow>('REQUEST',{hostname,token}));
     });
   });
-  app.post('/api/shops/:shopId/storefront/domain/verify',async req=>{
+  app.post('/api/shops/:shopId/storefront/domain/verify',{config:{rateLimit:{max:12,timeWindow:'10 minutes'}}},async req=>{
     const {shopId}=shopParams.parse(req.params);
     const actor=await owner(req,shopId,true);
     const row=await orderRead(actor,tx=>requiredDomain(tx,shopId));
@@ -157,7 +157,7 @@ export function registerStorefrontDomainRoutes(app:FastifyInstance,deps:{
         hostname:row.hostname,token:row.verification_token
       })));
   });
-  app.post('/api/shops/:shopId/storefront/domain/provision',async req=>{
+  app.post('/api/shops/:shopId/storefront/domain/provision',{config:{rateLimit:{max:3,timeWindow:'1 hour'}}},async req=>{
     const {shopId}=shopParams.parse(req.params);
     const actor=await owner(req,shopId,true);
     const cfg=cloudflareConfiguration();
@@ -192,7 +192,7 @@ export function registerStorefrontDomainRoutes(app:FastifyInstance,deps:{
         hostname:row.hostname,edgeId:cloudflareId
       })));
   });
-  app.post('/api/shops/:shopId/storefront/domain/refresh',async req=>{
+  app.post('/api/shops/:shopId/storefront/domain/refresh',{config:{rateLimit:{max:12,timeWindow:'10 minutes'}}},async req=>{
     const {shopId}=shopParams.parse(req.params);
     const actor=await owner(req,shopId,true);
     const row=await orderRead(actor,tx=>requiredDomain(tx,shopId));
@@ -219,7 +219,7 @@ export function registerStorefrontDomainRoutes(app:FastifyInstance,deps:{
         live,sslActive:ssl.status==='active'
       })));
   });
-  app.post('/api/shops/:shopId/storefront/domain/disable',async req=>{
+  app.post('/api/shops/:shopId/storefront/domain/disable',{config:{rateLimit:{max:4,timeWindow:'1 hour'}}},async req=>{
     const {shopId}=shopParams.parse(req.params);
     const actor=await owner(req,shopId,true);
     // Command atomically removes the public mirror BEFORE any provider DELETE.

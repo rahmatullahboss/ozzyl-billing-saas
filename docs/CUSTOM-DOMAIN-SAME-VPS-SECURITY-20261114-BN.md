@@ -2,6 +2,8 @@
 
 **তারিখ:** 14 November 2026. **Status:** নিরাপদ সোর্স ও isolated PostgreSQL QA প্রস্তুত; production activation ও প্রকৃত DNS/TLS provider evidence আলাদাভাবে প্রয়োজন। এই নথি production GO নয়।
 
+**Production read-only configuration check (14 November 2026):** বর্তমান Billing VPS-এর protected production environment-এ `DOMAIN_CONTROL_DATABASE_URL`, `OZZYL_CF_SAAS_ZONE_ID`, `OZZYL_CF_SAAS_API_TOKEN` এবং `OZZYL_STOREFRONT_CNAME_TARGET`—চারটিই configured নয়। তাই API fail-closed; কোনো বাস্তব custom domain/TLS activation দাবি করা যাবে না। Credential/zone/site validation ছাড়া কাল্পনিক value বসানো বা existing provider permissions বাড়ানো নিষিদ্ধ।
+
 ## Architecture: নতুন VPS নয়
 
 Ozzyl Billing-এর Fastify/React/PostgreSQL/Docker **বর্তমান একই VPS-এ** চলবে। দোকানদার তাদের নিজস্ব `shop.example.com` ব্যবহার করলে HTTP request প্রথমে **Cloudflare for SaaS (Custom Hostnames)**-এর DNS/TLS edge-এ পৌঁছাবে, তারপর বর্তমান Billing origin/tunnel-এ যাবে। একটি Verified hostname কেবল তার নিজের shop-এর public storefront দেখাবে; billing API, cashier/admin route, অন্য shop বা private API প্রকাশ করবে না। Database tenancy ও RLS অপরিবর্তিত।
@@ -25,6 +27,12 @@ Ozzyl Billing-এর Fastify/React/PostgreSQL/Docker **বর্তমান এ
 - Public `resolve_active_storefront_hostname(host)` returns only shop ID/slug, not private token or provider data; canonical `ACTIVE` + `ssl_status=ACTIVE` + verified Cloudflare registration and exact mirror must all match. Generic application role cannot query cross-tenant domain rows through FORCE RLS. A stale mirror, unknown hostname or disabled shop yields no result.
 - Dedicated credentials `DOMAIN_CONTROL_DATABASE_URL` must be stored only in protected server config, different from ordinary `DATABASE_URL`, DB owner, Auth, Finance, dealer and consent writer logins. App role never inherits Domain Control. Enforce least privilege and deny every new direct grant in migration guard.
 - SQL 083 **not applied in live production** as of previous 62-entry source audit. Editing it is only allowed while exact live migration-history readback proves 083 absent. If 083 becomes applied with a different checksum, **STOP** and create a separately numbered forward-only containment migration; never change a previously applied checksum.
+
+## Request throttling and edge readiness
+
+- `PUT /storefront/domain`: 6/hour; `verify`: 12/10 minutes; `provision`: 3/hour; `refresh`: 12/10 minutes; `disable`: 4/hour, under the existing trusted-ingress Fastify IP rate-limit policy. Provider API also has an 8-second bounded timeout and rejects redirects; failed/uncertain provisioning cannot silently retry POST.
+- Official Cloudflare edge readiness is `result.status=active` **and** `result.ssl.status=active` **and** DNS pointing at the real SaaS target; one without the others is not accepted. Cloudflare for SaaS fallback origin must already route to the same VPS app/tunnel through trusted HTTPS ingress.
+- References: https://developers.cloudflare.com/cloudflare-for-platforms/cloudflare-for-saas/start/getting-started/ and https://developers.cloudflare.com/cloudflare-for-platforms/cloudflare-for-saas/domain-support/hostname-validation/validation-status/ .
 
 ## Same-VPS production setup and certification
 
