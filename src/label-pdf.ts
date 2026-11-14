@@ -1,7 +1,7 @@
 import {PDFDocument,PrintScaling,rgb,type PDFImage,type PDFPage} from 'pdf-lib';
 import QRCode from 'qrcode';
 import {UNIT_LABEL} from '../shared/quantity-units.js';
-import {labelFit,labelSymbol,validateLabelOptions,type LabelOptions,type LabelProduct,type LabelQueueItem} from './labels.js';
+import {labelFit,labelSymbol,selectedLabelBarcode,validateLabelOptions,type LabelKind,type LabelOptions,type LabelProduct,type LabelQueueItem} from './labels.js';
 
 const pt=(mm:number)=>mm*72/25.4;
 const px=(mm:number)=>mm*400/25.4;
@@ -11,8 +11,8 @@ const ink=rgb(0,0,0);
  * SVG is the SAME pinned encoder used for the HTML fallback. Only the
  * bar geometry is consumed; unfamiliar future SVG markup fails closed.
  */
-export function code128VectorBars(code:string,dpi:203|300){
-  const symbol=labelSymbol(code,'CODE128',dpi,12);
+export function barcodeVectorBars(code:string,kind:Exclude<LabelKind,'QR'>,dpi:203|300){
+  const symbol=labelSymbol(code,kind,dpi,12);
   const view=/viewBox="0 0 (\d+) (\d+)"/.exec(symbol.svg);
   if(!view)throw Error('Code 128 vector viewBox unavailable');
   const viewW=Number(view[1]);
@@ -31,10 +31,11 @@ export function code128VectorBars(code:string,dpi:203|300){
   if(bars.length<10)throw Error('Incomplete Code 128 bars');
   return {bars,widthMm:symbol.widthMm,quietZoneMm:symbol.moduleMm*10};
 }
+export const code128VectorBars=(code:string,dpi:203|300)=>barcodeVectorBars(code,'CODE128',dpi);
 function labelTextLines(product:LabelProduct,opts:LabelOptions){
   const amount=(product.unitPriceMinor/100).toFixed(2);
   return {name:opts.showTitle?product.name:'',
-    code:product.barcodeCode,
+    code:selectedLabelBarcode(product,opts.kind),
     sku:opts.showSku&&product.sku?'SKU: '+product.sku:'',
     price:opts.showPrice?'Tk '+amount+(product.unitCode&&product.unitCode!=='PCS'?' / '+UNIT_LABEL[product.unitCode]:''):''};
 }
@@ -77,9 +78,9 @@ function drawVectorSymbol(page:PDFPage,product:LabelProduct,opts:LabelOptions,
   if(!geometry.fits)throw Error(geometry.reason);
   const symX=xMm+(opts.widthMm-geometry.widthMm)/2;
   const symY=yBottomMm+opts.heightMm-barTop-barHeight;
-  if(opts.kind==='CODE128'){
-    const {bars,widthMm}=code128VectorBars(product.barcodeCode,opts.dpi);
-    if(Math.abs(widthMm-geometry.widthMm)>0.001)throw Error('Code 128 geometry disagreement');
+  if(opts.kind!=='QR'){
+    const {bars,widthMm}=barcodeVectorBars(selectedLabelBarcode(product,opts.kind),opts.kind,opts.dpi);
+    if(Math.abs(widthMm-geometry.widthMm)>0.001)throw Error('Barcode geometry disagreement');
     for(const bar of bars){
       // HMS-tested heat-bleed compensation: 0.02 mm inset on each run edge.
       const width=bar.widthMm-0.04;

@@ -124,6 +124,9 @@ test('retail R01 on dedicated PostgreSQL: tenant, privacy and historical integri
   // Runtime catalog now reads an additive unit column; this legacy fixture remains
   // pre-Retail for its historical assertions but must satisfy the modern API schema.
   await owner.query(await readFile(new URL('../sql/029_catalog_measured_units.sql',import.meta.url),'utf8'));
+  // The current runtime reads manufacturer GTIN aliases. Layer only this new
+  // additive table AFTER verifying the original R01 legacy migration.
+  await owner.query(await readFile(new URL('../sql/080_product_manufacturer_barcode_aliases.sql',import.meta.url),'utf8'));
   config.databaseUrl=appUrl.toString();
   config.ownerUrl=ownUrl.toString();
   const [{buildApp},database]=await Promise.all([

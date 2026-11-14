@@ -17,7 +17,7 @@ try{
   // The Agent09-M fixture applies both M3 and M4 in a single synthetic database
   // after raw canonical files; it has no schema_migrations evidence table.
   if(!baseline.rows[0].m3||!baseline.rows[0].m4||!baseline.rows[0].invoice_schema||
-     MIGRATION_FILES.length!==65)
+     MIGRATION_FILES.length!==66)
     throw Error('A00_MARKETING_M4_EXPECTS_CANONICAL_AND_BOTH_CANDIDATES');
   const privileges=await db.query(`SELECT
     has_table_privilege('ozzyl_app','g11_marketing_verified_channel_events','INSERT') AS app_insert,
@@ -28,6 +28,6 @@ try{
   const r=privileges.rows[0];
   if(r.app_insert||!r.writer_insert||r.forced!==2)throw Error('A00_M4_RLS_GRANT_BOUNDARY_INVALID');
   console.log(JSON.stringify({status:'A00_MARKETING_M4_DISPOSABLE_READBACK_PASS',
-    canonicalMigrations:65,m3M4SqlUnregistered:true,forcedRls:r.forced,
+    canonicalMigrations:MIGRATION_FILES.length,m3M4SqlUnregistered:true,forcedRls:r.forced,
     appInsertDenied:true,productionMutated:false}));
 }finally{await db.end().catch(()=>undefined);}

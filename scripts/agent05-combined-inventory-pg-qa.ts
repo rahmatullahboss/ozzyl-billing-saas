@@ -34,8 +34,9 @@ try{
   await db.connect();connected=true;
   const version=(await db.query('SHOW server_version')).rows[0].server_version as string;
   if(!version.startsWith('18.'))throw Error('PG18 required');
-  if(MIGRATION_FILES.at(-2)!=='068_g07_cycle_count.sql'||
-    MIGRATION_FILES.at(-1)!=='069_g08_product_variants.sql')
+  if(MIGRATION_FILES[63]!=='068_g07_cycle_count.sql'||
+    MIGRATION_FILES[64]!=='069_g08_product_variants.sql'||
+    MIGRATION_FILES[65]!=='080_product_manufacturer_barcode_aliases.sql')
     throw Error('A00_G07_G08_MIGRATION_SEQUENCE_MISSING');
   const installed=await db.query(
     "SELECT filename FROM schema_migrations WHERE filename IN ('068_g07_cycle_count.sql','069_g08_product_variants.sql') ORDER BY filename");

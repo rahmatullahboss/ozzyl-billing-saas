@@ -13,13 +13,14 @@ async function sources(){
 test('A00 source-derived CP88 counts have no 51/54 literals yet remain R2 HOLD',async()=>{
   const report=auditRecoverySourceCompatibility(...await sources());
   assert.equal(report.status,'A00_RECOVERY_RELEASE_HOLD');
-  assert.equal(report.canonicalCandidateMigrations,65);
+  assert.equal(report.canonicalCandidateMigrations,66);
   assert.equal(report.historicalCoupon065Index,60);
   assert.deepEqual(report.candidateSuffix,[
     '066_storefront_requests.sql',
     '067_warranty_management.sql',
     '068_g07_cycle_count.sql',
-    '069_g08_product_variants.sql'
+    '069_g08_product_variants.sql',
+     '080_product_manufacturer_barcode_aliases.sql'
   ]);
   assert.equal(report.cp88HardcodedLedger,null);
   assert.equal(report.cp88HardcodedReplay,null);

@@ -8,7 +8,7 @@ import {assertDealerRecoveryLineage} from './cp88-candidate-recovery-lineage.mjs
 const isInt=(x)=>Number.isSafeInteger(x)&&x>=0;
 export function assertJoinedRestoredDbReceipt(db,backup,manifest){
   // The outer R2 acceptance boundary must independently reject a swapped or
-  // appended 066–069 migration, even when a forged receipt claims checksums.
+  // appended 066–069/080 migration, even when a forged receipt claims checksums.
   try{assertDealerRecoveryLineage(manifest);}
   catch{throw Error('CP88_JOINED_SOURCE_MANIFEST_INVALID');}
   const count=manifest.length;

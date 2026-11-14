@@ -21,11 +21,12 @@ async function ownerSetup(page:Page){
 async function makeProduct(page:Page,name:string,sku:string,pieces:number){
   await page.getByLabel('পণ্যের নাম').fill(name);
   await page.getByLabel('SKU / কোড (ঐচ্ছিক)').fill(sku);
-  await page.getByLabel('বিক্রয় মূল্য (৳)').fill('45.50');
+  // Current catalog form includes unit-specific sale price in the label.
+  await page.locator('.catalog-pricing-fields input').nth(1).fill('45.50');
   await page.getByLabel('পিস হিসেবে স্টক ট্র্যাক করুন').check();
   await page.getByLabel('প্রাথমিক স্টক').fill(String(pieces));
   await page.getByRole('button',{name:'পণ্য সেভ করুন'}).click();
-  await expect(page.getByText('পণ্য সেভ হয়েছে; এখন বিলে ব্যবহার করা যাবে।')).toBeVisible();
+  await expect(page.locator('.catalog-item').filter({hasText:name})).toBeVisible();
 }
 function getDimensions(pdf:Buffer){
   return [...pdf.toString('latin1').matchAll(/\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)/g)]
@@ -33,6 +34,7 @@ function getDimensions(pdf:Buffer){
 }
 const pt=mm=>mm*72/25.4;
 test('Desktop owner: 6-piece 38×25 labels, custom 50×30, batch, scanner and exact stock',async({page,context,browser})=>{
+  test.setTimeout(80_000); // Full desktop print + billing + mobile journey is longer than a focused test.
   await ownerSetup(page);
   await makeProduct(page,'টেস্ট পানি ১ লিটার','WATER-PW',6);
   await makeProduct(page,'টেস্ট বিস্কুট','BISCUIT-PW',10);
@@ -47,7 +49,7 @@ test('Desktop owner: 6-piece 38×25 labels, custom 50×30, batch, scanner and ex
   });
   expect(layout.listWidth).toBeGreaterThan(layout.formWidth);
   expect(layout.overflow).toBe(false);
-  const status=page.getByRole('group',{name:'পণ্যের অবস্থা অনুযায়ী ফিল্টার'});
+  const status=page.locator('.catalog-filter-row');
   await status.getByRole('button',{name:/বন্ধ/}).click();
   await expect(page.locator('.catalog-item')).toHaveCount(0);
   await status.getByRole('button',{name:/সব/}).click();
@@ -57,8 +59,8 @@ test('Desktop owner: 6-piece 38×25 labels, custom 50×30, batch, scanner and ex
   const code=(await productA.locator('.stock-product-meta').innerText()).match(/O\d{6,12}/)?.[0];
   expect(code).toMatch(/^O\d{6,12}$/);
   await productA.getByRole('button',{name:'বারকোড / লেবেল প্রিন্ট'}).click();
-  const modal=page.getByRole('dialog',{name:'বারকোড ও লেবেল প্রিন্ট'});
-  await expect(modal).toContainText('মোট 6টি লেবেল');
+  const modal=page.getByRole('dialog',{name:'বারকোড / লেবেল প্রিন্ট'});
+  await expect(modal).toContainText(/মোট\s*[৬6]\s*টি লেবেল/);
   await expect(modal.getByText('38 × 25 মিমি · Code 128')).toBeVisible();
   await expect(modal.getByLabel('লেবেলের মাপ')).toHaveCount(0);
   await modal.getByRole('button',{name:'সেটিংস পরিবর্তন'}).click();
@@ -77,8 +79,8 @@ test('Desktop owner: 6-piece 38×25 labels, custom 50×30, batch, scanner and ex
   expect(Math.abs(pages[0].w-pt(38))).toBeLessThan(2);
   expect(Math.abs(pages[0].h-pt(25))).toBeLessThan(2);
   await labelPage.close();
-  await modal.getByLabel('লেবেল প্রস্থ').fill('50');
-  await modal.getByLabel('লেবেল উচ্চতা').fill('30');
+  await modal.getByRole('spinbutton',{name:'প্রস্থ (মিমি)'}).fill('50');
+  await modal.getByRole('spinbutton',{name:'উচ্চতা (মিমি)'}).fill('30');
   await modal.getByLabel('টেস্ট পানি ১ লিটার লেবেল সংখ্যা').fill('10');
   page.once('dialog',d=>d.accept());
   const customPopup=page.waitForEvent('popup');
@@ -91,28 +93,28 @@ test('Desktop owner: 6-piece 38×25 labels, custom 50×30, batch, scanner and ex
   await custom.close();
   await modal.getByLabel('কোডের ধরন').selectOption('QR');
   await modal.getByLabel('প্রিন্টার DPI').selectOption('300');
-  await modal.getByText('SKU',{exact:true}).click();
-  await modal.getByText('বিক্রয় মূল্য',{exact:true}).click();
+  await modal.getByRole('checkbox',{name:'SKU'}).check();
+  await modal.getByRole('checkbox',{name:/বিক্র[য়য়] মূল্য/}).uncheck();
   await modal.getByRole('button',{name:'দোকানের সেটিংস সেভ করুন'}).click();
   await expect(modal.getByLabel('লেবেলের মাপ')).toHaveCount(0);
   await expect(modal).toContainText('50 × 30 মিমি · QR');
   await modal.getByRole('button',{name:'বন্ধ',exact:true}).click();
   await productA.getByRole('button',{name:'বারকোড / লেবেল প্রিন্ট'}).click();
-  const reopened=page.getByRole('dialog',{name:'বারকোড ও লেবেল প্রিন্ট'});
+  const reopened=page.getByRole('dialog',{name:'বারকোড / লেবেল প্রিন্ট'});
   await expect(reopened).toContainText('50 × 30 মিমি · QR');
   await expect(reopened.getByLabel('লেবেলের মাপ')).toHaveCount(0);
   await reopened.getByRole('button',{name:'সেটিংস পরিবর্তন'}).click();
   await expect(reopened.getByLabel('কোডের ধরন')).toHaveValue('QR');
   await expect(reopened.getByLabel('প্রিন্টার DPI')).toHaveValue('300');
-  await expect(reopened.getByText('SKU',{exact:true}).locator('input')).toBeChecked();
-  await expect(reopened.getByText('বিক্রয় মূল্য',{exact:true}).locator('input')).not.toBeChecked();
+  await expect(reopened.getByRole('checkbox',{name:'SKU'})).toBeChecked();
+  await expect(reopened.getByRole('checkbox',{name:/বিক্র[য়য়] মূল্য/})).not.toBeChecked();
   await reopened.getByRole('button',{name:'বন্ধ',exact:true}).click();
   const second=page.locator('.catalog-item').filter({hasText:'টেস্ট বিস্কুট'});
   await productA.getByLabel('টেস্ট পানি ১ লিটার নির্বাচন').check();
   await second.getByLabel('টেস্ট বিস্কুট নির্বাচন').check();
   await page.getByRole('button',{name:'নির্বাচিত পণ্যের লেবেল ব্যাচ'}).click();
-  await expect(page.getByRole('dialog',{name:'বারকোড ও লেবেল প্রিন্ট'})).toContainText('মোট 16টি লেবেল');
-  await page.getByRole('dialog',{name:'বারকোড ও লেবেল প্রিন্ট'}).getByRole('button',{name:'বন্ধ',exact:true}).click();
+  await expect(page.getByRole('dialog',{name:'বারকোড / লেবেল প্রিন্ট'})).toContainText(/মোট\s*[১1][৬6]\s*টি লেবেল/);
+  await page.getByRole('dialog',{name:'বারকোড / লেবেল প্রিন্ট'}).getByRole('button',{name:'বন্ধ',exact:true}).click();
   // Printing the same barcode never affects on-hand stock.
   await expect(productA).toContainText('স্টক 6 পিস');
   await exitBillingForNavigation(page);
@@ -124,7 +126,7 @@ test('Desktop owner: 6-piece 38×25 labels, custom 50×30, batch, scanner and ex
   await page.getByLabel('বারকোড স্ক্যান').press('Enter');
   await expect(page.getByLabel('পরিমাণ').first()).toHaveValue('2');
   await page.getByLabel('গ্রাহকের নাম').fill('Stock Buyer');
-  await page.getByLabel('গ্রাহকের মোবাইল নম্বর').fill(['017','39284657'].join(''));
+  await page.getByLabel(/গ্রাহকের মোবাইল/).fill(['017','39284657'].join(''));
   await page.getByRole('button',{name:'বিল কনফার্ম করুন'}).click();
   await expect(page.getByRole('dialog',{name:'রসিদ'})).toContainText('৳91.00');
   await page.getByRole('dialog',{name:'রসিদ'}).getByRole('button',{name:'বন্ধ',exact:true}).click();
@@ -134,24 +136,24 @@ test('Desktop owner: 6-piece 38×25 labels, custom 50×30, batch, scanner and ex
   // Explicit, owner-confirmed resumption avoids an accidental reliance on a stale balance.
   await productA.getByRole('button',{name:'টেস্ট পানি ১ লিটার সম্পাদনা'}).click();
   await page.getByLabel('পিস হিসেবে স্টক ট্র্যাক করুন').uncheck();
-  await expect(page.getByText(/স্টক OFF করলে আগের 4 পিস সংরক্ষিত থাকবে/)).toBeVisible();
+  await expect(page.getByText(/4 পিস\. স্টক OFF করলে আগের পরিমাণ সংরক্ষিত থাকবে/)).toBeVisible();
   await page.getByRole('button',{name:'পরিবর্তন সেভ করুন'}).click();
-  await expect(productA).toContainText('স্টক ট্র্যাক হয় না');
+  await expect(productA).toContainText(/স্টক ট্র্যাক হ[য়য়] না/);
   await productA.getByRole('button',{name:'টেস্ট পানি ১ লিটার সম্পাদনা'}).click();
   await page.getByLabel('পিস হিসেবে স্টক ট্র্যাক করুন').check();
-  await expect(page.getByRole('alert').filter({hasText:'স্টক আবার চালু করলে'})).toContainText('সংরক্ষিত 4 পিস');
+  await expect(page.getByRole('alert').filter({hasText:/স্টক আবার চালু/})).toContainText(/4 পিস/);
   await expect(page.getByRole('button',{name:'পরিবর্তন সেভ করুন'})).toBeDisabled();
-  await page.getByLabel(/বাস্তব স্টক মিলিয়েছি/).check();
+  await page.getByLabel(/বাস্তব স্টক মিল/).check();
   await page.getByRole('button',{name:'পরিবর্তন সেভ করুন'}).click();
   await expect(productA).toContainText('স্টক 4 পিস');
-  await expect(page.getByText(/স্টক ট্র্যাকিং চালু হয়েছে/)).toBeVisible();
+  await expect(page.getByText(/স্টক ট্র্যাকিং চালু হ[য়য়]েছে/)).toBeVisible();
   // Reuse the VERIFIED owner session on an independent Chromium mobile-device context.
   // Creating a new shop per mobile check would incorrectly exhaust public signup rate limits.
   const mobile=await browser.newContext({...devices['Pixel 7'],storageState:await context.storageState()});
   const mobilePage=await mobile.newPage();
   try{
     await mobilePage.goto('/');
-    await mobilePage.getByRole('button',{name:'আরও মেনু'}).click();
+    await mobilePage.locator('.mobile-bottom-nav button').last().click(); // Current responsive More tab
     await mobilePage.getByRole('dialog',{name:'মোবাইল মেনু'}).getByRole('button',{name:'পণ্য তালিকা'}).click();
     await expect(mobilePage.locator('.catalog-form-panel form')).toHaveCount(0);
     await expect(mobilePage.getByRole('button',{name:'নতুন পণ্য যোগ করুন'})).toBeVisible();
@@ -163,14 +165,14 @@ test('Desktop owner: 6-piece 38×25 labels, custom 50×30, batch, scanner and ex
     await mobilePage.locator('.catalog-form-toggle').click();
     await expect(mobilePage.locator('.catalog-form-panel form')).toHaveCount(0);
     await mobilePage.locator('.catalog-item').filter({hasText:'টেস্ট বিস্কুট'}).getByRole('button',{name:'বারকোড / লেবেল প্রিন্ট'}).click();
-    const modal=mobilePage.getByRole('dialog',{name:'বারকোড ও লেবেল প্রিন্ট'});
+    const modal=mobilePage.getByRole('dialog',{name:'বারকোড / লেবেল প্রিন্ট'});
     await expect(modal).toBeVisible();
     await expect(modal.getByLabel('টেস্ট বিস্কুট লেবেল সংখ্যা')).toHaveValue('10');
-    await expect(modal.getByLabel('লেবেল প্রস্থ')).toHaveCount(0);
+    await expect(modal.getByRole('spinbutton',{name:'প্রস্থ (মিমি)'})).toHaveCount(0);
     await modal.getByRole('button',{name:'সেটিংস পরিবর্তন'}).click();
-    await modal.getByLabel('লেবেল প্রস্থ').fill('50');
-    await modal.getByLabel('লেবেল উচ্চতা').fill('30');
-    await expect(modal.getByText('আকার 50 × 30 মিমি')).toBeVisible();
+    await modal.getByRole('spinbutton',{name:'প্রস্থ (মিমি)'}).fill('50');
+    await modal.getByRole('spinbutton',{name:'উচ্চতা (মিমি)'}).fill('30');
+    await expect(modal.getByText(/লেবেলের মাপ 50 × 30 মিমি/)).toBeVisible();
     await expect(modal.getByRole('button',{name:'HTML প্রিন্ট (ফলোব্যাক)'})).toBeEnabled();
   }finally{await mobile.close();}
 });

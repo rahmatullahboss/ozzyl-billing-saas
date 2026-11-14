@@ -57,7 +57,7 @@ test('CP89: current 060–065 source never passes the older 055-only release app
     ledger:{...base.ledger,manifest:55,pendingCount:20,
       pending:canonical064.slice(35)}
   });
-  assert.equal(MIGRATION_FILES.length,65);
+  assert.equal(MIGRATION_FILES.length,66);
   assert.equal(r.productionSchemaStage,'INVALID_OR_UNVERIFIED');
   assert.equal(r.manifestCount,60);
   assert.ok(r.releaseBlockers.includes('MIGRATION_MANIFEST_NOT_CANONICAL_051'));

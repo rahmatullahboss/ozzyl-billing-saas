@@ -42,6 +42,24 @@ test('Vector labels survive Chrome rasterization and decode Code 128 at 203/300 
   }finally{await context.close();}
 });
 
+test('Manufacturer EAN/UPC label prints decode from the same 203/300 DPI SVG as PDF',async({browser})=>{
+  const context=await browser.newContext({deviceScaleFactor:203/96,viewport:{width:720,height:480}});
+  const page=await context.newPage();
+  try{
+    for(const dpi of [203,300] as const){
+      for(const [kind,code,format] of [
+        ['EAN13','4006381333931',BarcodeFormat.EAN_13],
+        ['EAN8','96385074',BarcodeFormat.EAN_8],
+        ['UPCA','036000291452',BarcodeFormat.UPC_A]
+      ] as const){
+        const symbol=labelSymbol(code,kind,dpi,14);
+        await page.setContent(`<html><body style="margin:0;background:white"><div id="symbol" style="display:inline-block;padding:5mm;background:white">${symbol.svg}</div></body></html>`);
+        const actual=decodePng(await page.locator('#symbol').screenshot({scale:'device'}),format);
+        expect(actual).toBe(code);
+      }
+    }
+  }finally{await context.close();}
+});
 test('38x25 Code 128 is decodable from Chrome rasterization at 203 thermal-printer DPI',async({browser})=>{
   const context=await browser.newContext({deviceScaleFactor:203/96,viewport:{width:600,height:450}});
   const page=await context.newPage();

@@ -29,7 +29,7 @@ export const templateOptions:{value:ReceiptTemplate;label:string;detail:string;c
   {value:'blue',label:'Corporate Blue',detail:'ইন্টারন্যাশনাল ব্যবসায়িক ডিজাইন',color:true},
   {value:'emerald',label:'Emerald Signature',detail:'সফট সবুজ, আধুনিক ব্র্যান্ডিং',color:true}
 ];
-export type ShopProduct={id:string;name:string;sku:string;unitPriceMinor:number;costPriceMinor?:number|null;categoryId?:string|null;active:boolean;trackStock:boolean;stockOnHand:number;reservedPieces?:number;availablePieces?:number;barcodeCode:string;imageUrl?:string;unitCode?:UnitCode};
+export type ShopProduct={id:string;name:string;sku:string;unitPriceMinor:number;costPriceMinor?:number|null;categoryId?:string|null;active:boolean;trackStock:boolean;stockOnHand:number;reservedPieces?:number;availablePieces?:number;barcodeCode:string;manufacturerBarcodes?:string[];imageUrl?:string;unitCode?:UnitCode};
 type CatalogCategory={id:string;name:string;archivedAt:string|null};
 export type ShopBranding={
   name:string;address:string;phone:string;footer:string;
@@ -66,6 +66,7 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
   const [items,setItems]=useState<ShopProduct[]>([]);
   const [categories,setCategories]=useState<CatalogCategory[]>([]),[categoryId,setCategoryId]=useState('');
   const [name,setName]=useState(''),[sku,setSku]=useState(''),[price,setPrice]=useState(''),[costPrice,setCostPrice]=useState('');
+  const [manufacturerCodes,setManufacturerCodes]=useState('');
   const [editing,setEditing]=useState<string|null>(null);
   const [trackStock,setTrackStock]=useState(false),[initialStock,setInitialStock]=useState('0');
   const [unitCode,setUnitCode]=useState<UnitCode>('PCS');
@@ -132,7 +133,7 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
       .then(result=>setCategories(result.categories)).catch(e=>setError(e.message));
   },[shopId]);
   useEffect(()=>{if(!stockAdjustProductId)return;const target=items.find(p=>p.id===stockAdjustProductId);if(!target)return;setAdjusting(target);onStockAdjustmentOpened?.();},[stockAdjustProductId,items,onStockAdjustmentOpened]);
-  function clear(){setEditing(null);setName('');setSku('');setPrice('');setCostPrice('');setCategoryId('');setTrackStock(false);setInitialStock('0');setUnitCode('PCS');setConfirmStockResume(false);}
+  function clear(){setEditing(null);setName('');setSku('');setPrice('');setCostPrice('');setManufacturerCodes('');setCategoryId('');setTrackStock(false);setInitialStock('0');setUnitCode('PCS');setConfirmStockResume(false);}
   const editingProduct=items.find(p=>p.id===editing);
   const resumingStock=!!editingProduct&&!editingProduct.trackStock&&trackStock;
   async function submit(e:React.FormEvent){
@@ -144,7 +145,8 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
       if(costPriceMinor!==null&&costPriceMinor>10_000_000_000)throw new Error(t('catalogEx.maxCost'));
       const initial=initialStock.trim()||'0';
       if(!editing&&trackStock)quantityToBaseUnits(initial,unitCode);
-      const payload={name,sku,unitPriceMinor:takaToMinor(price),costPriceMinor,categoryId:categoryId||null,active:editing?(items.find(p=>p.id===editing)?.active??true):true,trackStock,unitCode,...(editing?{}:unitCode==='PCS'?{initialStockPieces:Number(initial)}:{initialStockQuantity:initial})};
+      const manufacturerBarcodes=manufacturerCodes.split(/[,\n\r]+/).map(s=>s.trim()).filter(Boolean);
+      const payload={name,sku,manufacturerBarcodes,unitPriceMinor:takaToMinor(price),costPriceMinor,categoryId:categoryId||null,active:editing?(items.find(p=>p.id===editing)?.active??true):true,trackStock,unitCode,...(editing?{}:unitCode==='PCS'?{initialStockPieces:Number(initial)}:{initialStockQuantity:initial})};
       await storeFetch('/shops/'+shopId+'/products'+(editing?'/'+editing:''),editing?'PATCH':'POST',payload);
       await reload();onSaved?.();clear();
       if(window.matchMedia('(max-width:680px)').matches)setFormOpen(false);
@@ -167,7 +169,7 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
   const trackedCount=listSummary?.trackedCount??items.filter(p=>p.trackStock).length;
   const totalCount=listSummary?.totalCount??items.length;
   function beginEdit(p:ShopProduct){
-    setEditing(p.id);setName(p.name);setSku(p.sku);setPrice(priceText(p.unitPriceMinor));setCostPrice(p.costPriceMinor==null?'':priceText(p.costPriceMinor));setCategoryId(p.categoryId??'');setTrackStock(p.trackStock);setUnitCode(p.unitCode??'PCS');
+    setEditing(p.id);setName(p.name);setSku(p.sku);setManufacturerCodes((p.manufacturerBarcodes??[]).join('\n'));setPrice(priceText(p.unitPriceMinor));setCostPrice(p.costPriceMinor==null?'':priceText(p.costPriceMinor));setCategoryId(p.categoryId??'');setTrackStock(p.trackStock);setUnitCode(p.unitCode??'PCS');
     setConfirmStockResume(false);setError('');setNotice('');setFormOpen(true);
     if(window.matchMedia('(max-width:680px)').matches)window.requestAnimationFrame(()=>formRef.current?.scrollIntoView({behavior:'smooth',block:'start'}));
   }
@@ -226,6 +228,12 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
           <form className="tool-fields catalog-fields" onSubmit={submit}>
             <label>{t('catalog.productName')}<input required maxLength={160} value={name} onChange={e=>setName(e.target.value)} placeholder={t('catalog.productExample')}/></label>
             <label>{t('catalog.sku')}<input maxLength={48} value={sku} onChange={e=>setSku(e.target.value)} placeholder="PRD-001"/></label>
+            <label>প্যাকেটের EAN/UPC/GTIN বারকোড (ঐচ্ছিক)
+              <textarea rows={2} value={manufacturerCodes} onChange={e=>setManufacturerCodes(e.target.value)}
+                placeholder="036000291452" aria-label="প্রস্তুতকারকের বারকোড"
+                title="সর্বোচ্চ ৫টি; প্রতিটি আলাদা লাইনে বা কমা দিয়ে লিখুন"/>
+              <small>প্যাকেটে থাকা আসল বারকোড স্ক্যান করে এখানে দিন। Check digit যাচাই হয়; নিজস্ব Ozzyl বারকোড অপরিবর্তিত থাকবে।</small>
+            </label>
             <label>{t('catalog.category')}
               <select aria-label={t('catalog.selectCategory')} value={categoryId} onChange={e=>setCategoryId(e.target.value)}>
                 <option value="">{t('catalog.noCategory')}</option>
@@ -299,7 +307,7 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
                   <span className={'catalog-status '+(p.active?'status-active':'status-inactive')}>{t(p.active?'catalog.enabled':'catalog.disabled')}</span>
                   {p.trackStock&&<span className={'catalog-stock-tag'+((p.availablePieces??p.stockOnHand)<=0?' empty':'')}>{formatStockQuantity(p.stockOnHand,p.unitCode??'PCS')} {t('catalogEx.inStock')} · {formatStockQuantity(p.availablePieces??p.stockOnHand,p.unitCode??'PCS')} {t('catalogEx.available')}</span>}
                 </div>
-                <span className="stock-product-meta"><Barcode size={14}/>{p.barcodeCode} · {p.trackStock?t('catalogEx.stock')+' '+formatStockQuantity(p.stockOnHand,p.unitCode??'PCS')+((p.reservedPieces??0)>0?' · '+t('catalogEx.reserved')+' '+formatStockQuantity(p.reservedPieces??0,p.unitCode??'PCS'):''):t('catalogEx.untracked')}</span>
+                <span className="stock-product-meta"><Barcode size={14}/>{p.barcodeCode}{p.manufacturerBarcodes?.length?' · EAN/UPC '+p.manufacturerBarcodes.join(', '):''} · {p.trackStock?t('catalogEx.stock')+' '+formatStockQuantity(p.stockOnHand,p.unitCode??'PCS')+((p.reservedPieces??0)>0?' · '+t('catalogEx.reserved')+' '+formatStockQuantity(p.reservedPieces??0,p.unitCode??'PCS'):''):t('catalogEx.untracked')}</span>
               </div>
               <div className="catalog-price"><small>{t('catalog.salePrice')}</small><strong>{formatBDT(p.unitPriceMinor)}</strong><small>{t('catalog.costPrice')}: {p.costPriceMinor==null?t('catalog.unknown'):formatBDT(p.costPriceMinor)}</small></div>
             </div>

@@ -1,10 +1,10 @@
 /**
- * A00 CP88 source-only namespace guard for the current 65-file candidate.
+ * A00 CP88 source-only namespace guard for the current 66-file candidate.
  * This is a static lineage check, NOT an archive restore certificate.
  * The independent SQL-ledger SHA256 verifier still checks each restored
  * archive checksum before/after its forward-only upgrade.
  */
-const CANONICAL_040_069=Object.freeze([
+const CANONICAL_040_080=Object.freeze([
  '040_dealer_control_plane.sql',
  '041_manual_subscription_evidence.sql',
  '042_manual_saas_finance_attestations.sql',
@@ -34,17 +34,18 @@ const CANONICAL_040_069=Object.freeze([
  '066_storefront_requests.sql',
  '067_warranty_management.sql',
  '068_g07_cycle_count.sql',
- '069_g08_product_variants.sql'
+ '069_g08_product_variants.sql',
+ '080_product_manufacturer_barcode_aliases.sql'
 ]);
 
 export function assertDealerRecoveryLineage(manifest){
- if(!Array.isArray(manifest)||manifest.length!==65||
-    CANONICAL_040_069.length!==30||
+ if(!Array.isArray(manifest)||manifest.length!==66||
+    CANONICAL_040_080.length!==31||
     new Set(manifest).size!==manifest.length)
    throw Error('RESTORE_CANONICAL_MANIFEST_LENGTH_OR_DUPLICATE');
- for(let i=0;i<CANONICAL_040_069.length;i++){
-   if(manifest[35+i]!==CANONICAL_040_069[i])
+ for(let i=0;i<CANONICAL_040_080.length;i++){
+   if(manifest[35+i]!==CANONICAL_040_080[i])
      throw Error('RESTORE_CANONICAL_DEALER_SECURITY_SUFFIX_MISMATCH');
  }
- return Object.freeze([...CANONICAL_040_069.slice(0,14)]);
+ return Object.freeze([...CANONICAL_040_080.slice(0,14)]);
 }
