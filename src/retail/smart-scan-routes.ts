@@ -69,9 +69,23 @@ async function audit(tx:PoolClient,shopId:string,userId:string,action:string,tar
 }
 
 /** Resolve a scan selection, not a sale. This method does not change stock. */
-export async function resolveSmartScanCode(shopId:string,rawCode:string){
+export async function resolveSmartScanCode(shopId:string,rawCode:string,actorUserId:string){
   const code=codeSchema.parse(rawCode);
   return scopedTx(shopId,async tx=>{
+    // Re-check authority in the same RLS transaction and hold the verified
+    // member/tenant scope through the read. Revoked or expired scanner access
+    // cannot race a stale pre-transaction HTTP authentication result.
+    const authority=await tx.query(
+      "SELECT m.role,m.active,m.invite_revoked_at,s.active_until,s.subscription_mode,s.subscription_disabled_at "+
+      "FROM memberships m JOIN shops s ON s.id=m.shop_id WHERE m.shop_id=$1 AND m.user_id=$2 FOR SHARE OF m,s",
+      [shopId,actorUserId]
+    );
+    const grant=authority.rows[0];
+    if(!grant||!grant.active||grant.invite_revoked_at||!['OWNER','CASHIER'].includes(grant.role))
+      fail(403,'FORBIDDEN','এই দোকানে স্ক্যান করার অনুমতি নেই');
+    if(grant.subscription_disabled_at||
+      (grant.subscription_mode!=='ONGOING'&&new Date(grant.active_until).getTime()<=Date.now()))
+      fail(403,'SUBSCRIPTION_EXPIRED','এই দোকানের মেয়াদ শেষ হয়েছে');
     const found=await tx.query(
       "SELECT id,label,kind,code FROM retail_scan_groups WHERE shop_id=$1 AND code=$2 AND active=true",
       [shopId,code]

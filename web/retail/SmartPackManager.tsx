@@ -1,6 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {quantityToBaseUnits,UNIT_LABEL,type UnitCode} from '../../shared/quantity-units.js';
-import {defaultLabelOptions,printJobHtml,type LabelProduct} from '../../src/labels.js';
+import {defaultLabelOptions,printJobHtml,labelFit,type LabelKind,type LabelProduct} from '../../src/labels.js';
 import {validateSmartScanDefinition,type SmartScanKind} from '../../shared/smart-pack-contract.js';
 import type {ShopProduct} from '../StoreTools.js';
 import './smart-pack.css';
@@ -8,6 +8,9 @@ import './smart-pack.css';
 type Group={id:string;code:string;kind:SmartScanKind;label:string;active:boolean;createdAt?:string;productCount?:number};
 type DraftItem={id:string;productId:string;quantity:string};
 const fresh=():DraftItem=>({id:crypto.randomUUID(),productId:'',quantity:'1'});
+const labelSizes=['38x38','40x40','50x50','60x40'] as const;
+type LabelSize=typeof labelSizes[number];
+const labelPreferenceKey=(shopId:string)=>'ozzyl-smart-pack-print:'+shopId;
 function localRequest<T>(shopId:string,path:string,method='GET',payload?:unknown,key?:string):Promise<T>{
   return fetch('/api/shops/'+shopId+path,{method,credentials:'same-origin',headers:{
     'content-type':'application/json','x-ozzyl-client':'1',...(key?{'idempotency-key':key}:{})
@@ -26,11 +29,26 @@ export default function SmartPackManager({shopId,onClose}:{
   const [search,setSearch]=useState('');
   const [catalog,setCatalog]=useState<ShopProduct[]>([]);
   const [groups,setGroups]=useState<Group[]>([]);
+  const [printSize,setPrintSize]=useState<LabelSize>('38x38');
+  const [printKind,setPrintKind]=useState<LabelKind>('QR');
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState(''),[notice,setNotice]=useState('');
   const pending=useRef<{serialized:string;key:string}|null>(null);
   const disableKeys=useRef<Record<string,string>>({});
+  useEffect(()=>{
+    try{
+      const saved=JSON.parse(localStorage.getItem(labelPreferenceKey(shopId))??'{}') as {size?:string;kind?:string};
+      setPrintSize(labelSizes.find(size=>size===saved.size)??'38x38');
+      setPrintKind(saved.kind==='CODE128'?'CODE128':'QR');
+    }catch{setPrintSize('38x38');setPrintKind('QR');}
+  },[shopId]);
+  function choosePrintProfile(size:LabelSize,kind:LabelKind){
+    setPrintSize(size);setPrintKind(kind);
+    try{localStorage.setItem(labelPreferenceKey(shopId),JSON.stringify({size,kind}));}catch{ /* Private-mode storage unavailable: keep in-memory choice. */ }
+  }
   useEffect(()=>{let cancelled=false;
+    setCatalog([]);setGroups([]);setSearch('');setDraft([fresh()]);
+    pending.current=null;disableKeys.current={};
     void Promise.all([
       localRequest<{products:ShopProduct[]}>(shopId,'/products?limit=100&status=active'),
       localRequest<{groups:Group[]}>(shopId,'/scan-groups')
@@ -89,9 +107,12 @@ export default function SmartPackManager({shopId,onClose}:{
     // The same established label encoder/quiet-zone pipeline, not a new QR implementation.
     const labelProduct:LabelProduct={id:group.id,name:group.label,sku:'',unitPriceMinor:0,
       barcodeCode:group.code,trackStock:false,stockOnHand:0};
-    const options={...defaultLabelOptions,kind:'QR' as const,widthMm:50,heightMm:50,
+    const [widthMm,heightMm]=printSize.split('x').map(Number);
+    const options={...defaultLabelOptions,kind:printKind,widthMm,heightMm,
       showTitle:true,showPrice:false,showSku:false};
     try{
+      const fit=labelFit(labelProduct,options);
+      if(!fit.fits)throw Error(fit.reason);
       const html=printJobHtml([{product:labelProduct,copies:1}],options);
       const popup=window.open('','_blank');
       if(!popup)throw Error('Print popup ব্লক হয়েছে; Browser print অনুমতি দিন');
@@ -137,6 +158,18 @@ export default function SmartPackManager({shopId,onClose}:{
         <button type="submit" className="primary" disabled={busy}>{busy?'সেভ হচ্ছে…':'Smart QR তৈরি'}</button>
       </form>
       <h3>সংরক্ষিত QR কোড</h3>
+      <div className="smart-pack-print-settings">
+        <label>লেবেল আকার<select aria-label="Smart Pack লেবেল আকার" value={printSize} onChange={e=>choosePrintProfile(e.target.value as LabelSize,printKind)}>
+          <option value="38x38">৩৮ × ৩৮ মিমি</option>
+          <option value="40x40">৪০ × ৪০ মিমি</option>
+          <option value="50x50">৫০ × ৫০ মিমি</option>
+          <option value="60x40">৬০ × ৪০ মিমি</option>
+        </select></label>
+        <label>কোড<select aria-label="Smart Pack কোডের ধরন" value={printKind} onChange={e=>choosePrintProfile(printSize,e.target.value as LabelKind)}>
+          <option value="QR">QR</option><option value="CODE128">Code 128</option>
+        </select></label>
+      </div>
+      <p className="smart-pack-note">স্ক্যানযোগ্য ডট ও সাদা মার্জিন অক্ষত থাকবে। কোনো আকারে কোড ফিট না হলে প্রিন্ট বন্ধ থাকবে।</p>
       <div className="smart-pack-groups">{groups.map(group=><div key={group.id} className="smart-pack-group-row">
         <div><strong>{group.label}</strong><small>{group.code} · {group.productCount??'—'} পণ্য · {group.active?'সক্রিয়':'বন্ধ'}</small></div>
         <div className="smart-pack-actions"><button type="button" className="secondary" onClick={()=>print(group)}>QR প্রিন্ট</button>

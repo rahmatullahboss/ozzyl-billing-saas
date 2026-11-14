@@ -85,6 +85,13 @@ test('Smart Pack authenticated HTTP/PG18: two tenants, roles, idempotency, immut
     assert.equal(selected.json().scanGroup.items.length,1);
     assert.equal(selected.json().scanGroup.items[0].suggestedBaseUnits,12);
     assert.equal(selected.json().scanGroup.items[0].product.availablePieces,12);
+    // The QR is a locator only: repeated read reflects authoritative live price,
+    // not a cached group price or a label-defined discount.
+    await ownerDB.query('UPDATE catalog_products SET unit_price_minor=6000 WHERE shop_id=$1 AND id=$2',[a,p1]);
+    const reprice=await send(cashier,a,'GET','/products/scan/'+g.code);
+    assert.equal(reprice.statusCode,200,reprice.body);
+    assert.equal(reprice.json().scanGroup.items[0].product.unitPriceMinor,6000);
+    await ownerDB.query('UPDATE catalog_products SET unit_price_minor=5500 WHERE shop_id=$1 AND id=$2',[a,p1]);
     assert.equal(JSON.stringify(selected.json()).includes('costPriceMinor'),false,
       'cashier scan response must not expose owner-only purchase cost');
     // Group scan does not post sale, reserve, payment, receipt or any stock event.
@@ -113,6 +120,29 @@ test('Smart Pack authenticated HTTP/PG18: two tenants, roles, idempotency, immut
     const postVoid=await ownerDB.query(
       "SELECT stock_on_hand::int AS qty FROM catalog_products WHERE shop_id=$1 AND id=$2",[a,p1]);
     assert.equal(postVoid.rows[0].qty,12,'canonical void restores two pieces once');
+    // Two concurrent independent bills cannot both consume the last 12 pieces.
+    const raceBody={customer:{name:'Smart Pack Race QA',phone:'01712345678'},
+      lines:[{description:'Socks Blue '+suffix,productId:p1,quantity:'8',unitPriceMinor:5500}],
+      payments:[{method:'CASH',amountMinor:44000}]};
+    const races=await Promise.all([
+      send(cashier,a,'POST','/bills',raceBody,randomUUID()),
+      send(cashier,a,'POST','/bills',raceBody,randomUUID())
+    ]);
+    assert.equal(races.filter(x=>x.statusCode===201).length,1,
+      'only one concurrent stock-depleting sale may post: '+races.map(x=>x.statusCode).join(','));
+    assert.equal(races.filter(x=>x.statusCode===409).length,1,
+      'other cashier request must fail closed for insufficient stock');
+    const raceStock=await ownerDB.query(
+      "SELECT stock_on_hand::int AS qty FROM catalog_products WHERE shop_id=$1 AND id=$2",[a,p1]);
+    assert.equal(raceStock.rows[0].qty,4,'only eight of twelve pieces were consumed');
+    const winning=races.find(x=>x.statusCode===201);
+    assert.ok(winning);
+    const raceVoid=await send(aOwner,a,'POST','/bills/'+winning.json().id+'/void',
+      {reason:'Synthetic concurrent box stock recovery'});
+    assert.equal(raceVoid.statusCode,200,raceVoid.body);
+    const raceRestored=await ownerDB.query(
+      "SELECT stock_on_hand::int AS qty FROM catalog_products WHERE shop_id=$1 AND id=$2",[a,p1]);
+    assert.equal(raceRestored.rows[0].qty,12,'concurrent sale restores exactly eight pieces');
     const mixed=await send(aOwner,a,'POST','/scan-groups',{
       kind:'MIXED_BOX',label:'Mixed baby socks',items:[
         {productId:p1,suggestedBaseUnits:'1'},{productId:p2,suggestedBaseUnits:'2'}
@@ -151,6 +181,10 @@ test('Smart Pack authenticated HTTP/PG18: two tenants, roles, idempotency, immut
     // Revocation is checked on each authenticated request, not cached in the QR.
     await ownerDB.query("UPDATE memberships SET active=false WHERE shop_id=$1 AND user_id=$2",[a,cashier.id]);
     assert.equal((await send(cashier,a,'GET','/products/scan/'+mixed.json().group.code)).statusCode,403);
+    await ownerDB.query("UPDATE memberships SET active=true WHERE shop_id=$1 AND user_id=$2",[a,cashier.id]);
+    await ownerDB.query("UPDATE shops SET active_until=now()-interval '1 day',subscription_mode='FIXED' WHERE id=$1",[a]);
+    assert.equal((await send(cashier,a,'GET','/products/scan/'+mixed.json().group.code)).statusCode,403,
+      'expired subscription denies active but unauthorized product scan');
   }finally{
     await app.close();await runtimeDB.end();await ownerDB.end();
   }

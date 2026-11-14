@@ -51,6 +51,14 @@ test('Smart QR label retains existing printer symbol and required white quiet zo
   assert.equal(symbol.quietZoneModules,4);
   assert.ok(labelFit(product,opts).fits);
   assert.match(printJobHtml([{product,copies:1}],opts),/B0123456789ABCDEF/);
+  // A 38 mm sticker width can support a properly sized QR when height permits.
+  const sticker={...opts,widthMm:38,heightMm:38};
+  assert.ok(labelFit(product,sticker).fits);
+  assert.match(printJobHtml([{product,copies:1}],sticker),/B0123456789ABCDEF/);
+  // Never shrink the symbol into a short 38x25 roll sticker.
+  const tooShort={...opts,widthMm:38,heightMm:25};
+  assert.equal(labelFit(product,tooShort).fits,false);
+  assert.throws(()=>printJobHtml([{product,copies:1}],tooShort));
 });
 
 test('Scanning one box can sell two pieces without creating twelve SKU records or consuming stock before checkout',()=>{

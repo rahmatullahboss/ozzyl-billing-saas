@@ -65,6 +65,22 @@ Native/USB/browser share code normalization. Multi-item native batches containin
 - [ ] Physical device/UAT: 203/300-DPI QR/Code128, USB HID, Android camera, mixed item carton, back-to-back scans and account switching.
 - [ ] A00 non-force integration, combined SHA acceptance, encrypted R2 + private media independent restore and final release/rollback/smoke authorization. No task branch is production.
 
+## Continued A00 combined-SHA review (2026-11-14)
+
+**Combined review branch:** `integration/ozzyl-smart-pack-a00-review-20261114`; incorporates existing A00 Finance G10 source without enabling its guarded non-cash writer. **This is not a merged or deployed `main`.**
+
+Changes after initial `dcbdd03` Smart Pack task commit:
+
+- On tenant change, discard old-shop list, pending create-idempotency data and QR selection. Native CameraX rejects a group scan mixed with queued individual product scans.
+- At **Add to cart**, the cashier UI makes a second authenticated, shop-scoped server lookup. A disabled code, stale membership/subscription, changed SKU, lower stock or changed unit price no longer depends on the initial QR-read snapshot. Standard checkout still locks and revalidates final bill/stock.
+- Shop/member/subscription eligibility is now rechecked and held **inside** the Smart Pack RLS read transaction, preventing a stale pre-transaction HTTP authorization result from bypassing revocation.
+- Shop-specific **local-device** print preferences now remember QR versus Code128 and label size (38×38, 40×40, 50×50, 60×40 mm). The existing validated printer SVG encoder must fit the chosen physical size. A 38×25 QR that cannot fit will fail visibly, not be rescaled; no claim about a specific real printer without a hardware scan.
+- Real PG18 synthetic test covers 12 → 10 for a two-piece sale; same request replay; canonical Void restores 12; **two simultaneous independent eight-piece bills on 12 remaining** yield one success, one insufficient-stock denial, and Void restores 12; live catalog price refresh; tenant isolation, wrong-tenant product, expired subscription, revoked cashier, inactive mixed-box item, immutable scan group and FORCE RLS.
+- Task baseline focused 30/30 PASS, extra Agent05 inventory/pack PG18 **37/37 PASS across 8 suites**, A00 G10 targeted finance/classification 7/7 PASS, TypeScript and Web/API build PASS, Android Gradle `:app:testDebugUnitTest` PASS.
+- Whole `npm test` run exceeded the bounded command window and is **not certified**; wider exact-SHA e2e/browser and full finance/refund regressions remain OPEN.
+
+**Migration owner gate:** There are 65 registered migrations through 069; A00 has separate provisional 070 and 079 SQL candidates. The Smart Pack SQL remains **unnumbered** and is executed solely in a disposable PG18 database by `scripts/smart-pack-disposable-pg-qa.ts`. A00 must reserve its own unused forward-only number after reviewing all concurrent namespaces, effective ACLs and the immutable checksum prefix. Neither the unnumbered SQL nor the two activation flags must be applied/enabled against production merely because this branch passes tests.
+
 ## Phase boundary
 
 Phase 1–2 code is additive **scan-group lookup + selection only** and creates no independent ledger. Future Phase 3: box-instance custody/remaining-container count, wholesale/pack price-book, audited repacking, serial/lot and cost allocation require separate owner-reviewed SQL and posting contracts. These are NOT activated merely by this documentation.

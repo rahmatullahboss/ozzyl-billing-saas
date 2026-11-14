@@ -933,12 +933,20 @@ function App(){
           onSubmit={()=>{void submit();}} onAdvanced={()=>{if(couponCode||loyaltyMode!=='STANDARD'||loyaltyReferralCode){setError('কুপন/লয়্যালটিসহ Credit/Delivery অর্ডার এখনো চালু নয়।');return;}if(walkIn){setError(t('app.walkinCreditError'));return;}if(!inFlight.current&&!committedBill&&discount.summary){setError('');setAdvancedOpen(true);}}} onReset={reset}
         />}
         {view==='billing'&&smartScanGroup&&smartScanGroup.shopId===shop.id&&<SmartPackPicker group={smartScanGroup}
-          onClose={()=>setSmartScanGroup(null)} onChoose={(product,baseUnits)=>{
-            // A cart validation error propagates to the picker itself so the
-            // cashier sees it before dismissing the selection modal.
+          onClose={()=>setSmartScanGroup(null)} onChoose={async(product,baseUnits)=>{
+            // The printed box is a locator, never permission or a price cache.
+            // Re-resolve the actual SKU and stock immediately before cart entry.
             if(activeScanShopId.current!==smartScanGroup.shopId||inFlight.current||committedBill)
               throw Error('দোকান বা বিল বদলে গেছে। আবার স্ক্যান করুন।');
-            const next=addSmartScanQuantity(rows,product,baseUnits,()=>crypto.randomUUID());
+            const fresh=await api<{scanGroup:SmartScanGroup}>(
+              '/shops/'+smartScanGroup.shopId+'/products/scan/'+encodeURIComponent(smartScanGroup.code));
+            if(activeScanShopId.current!==smartScanGroup.shopId||inFlight.current||committedBill)
+              throw Error('দোকান বা বিল বদলে গেছে। আবার স্ক্যান করুন।');
+            if(!fresh.scanGroup||fresh.scanGroup.id!==smartScanGroup.id)
+              throw Error('বক্সের তথ্য বদলেছে। আবার স্ক্যান করুন।');
+            const current=fresh.scanGroup.items.find(item=>item.product.id===product.id);
+            if(!current)throw Error('পণ্যটি বক্সে নেই। আবার স্ক্যান করুন।');
+            const next=addSmartScanQuantity(rows,current.product,baseUnits,()=>crypto.randomUUID());
             setRows(next);setSmartScanGroup(null);setError('');
             setNotice('পণ্য কার্টে যোগ হয়েছে; বিল কনফার্ম করার আগে মূল্য ও স্টক দেখুন।');
           }}/>}
