@@ -175,6 +175,23 @@ try{
   assert.equal(facts.stock.find(x=>x.id===oldProduct).stock_on_hand,'11');
   assert.equal(facts.stock.find(x=>x.id===newProduct).stock_on_hand,'11');
   check('ACTUAL original partial return + stock restore + replacement sale + noncash credit + manual mobile collection exactly once');
+
+  const readModel=await db.scopedTx(shop,tx=>tx.query(`
+    SELECT COALESCE(sum(actual_collection_minor),0)::text AS collected,
+      COALESCE(sum(actual_refund_recorded_minor),0)::text AS refunded,
+      COALESCE(sum(internal_credit_applied_minor),0)::text AS internal_applied,
+      COALESCE(sum(internal_credit_released_minor),0)::text AS internal_released
+    FROM g10_classified_financial_events WHERE shop_id=$1`,[shop]));
+  assert.deepEqual(readModel.rows[0],{
+    collected:'11000',refunded:'0',internal_applied:'5000',
+    internal_released:'5000'
+  });
+  const deniedClassification=await db.scopedTx(foreignShop,tx=>tx.query(`
+    SELECT count(*)::int AS n FROM g10_classified_financial_events
+    WHERE shop_id=$1`,[shop]));
+  assert.equal(deniedClassification.rows[0].n,0);
+  check('real PG18 invoker-RLS read model separates physical collection from paired internal credit');
+
   const readback=await db.scopedTx(shop,tx=>
     readCommittedG10ReceiptTx(tx,actor,original,key));
   assert.equal(readback.committed,true);
