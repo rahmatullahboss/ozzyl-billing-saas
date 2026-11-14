@@ -5,7 +5,7 @@ import {
 } from '../scripts/a13-backup-executor-policy.mjs';
 
 const cron='25 3 * * * cd /data/pos/ozzyl-billing-release-auth064-20261112 && /usr/bin/node --env-file=.env.production scripts/backup-offsite.mjs >> logs/offsite-backup.log 2>&1';
-const sourceRestore=String.raw`const role='ozzyl_coupon_writer';run(['exec','-i',name,'pg_restore','--no-owner','--exit-on-error']);`;
+const sourceRestore=String.raw`const role='ozzyl_coupon_writer';run(['exec','-i',name,'pg_restore','--no-owner','--exit-on-error']); /* Verified tenant and ACL restore post-condition must remain authoritative for all candidate migrations */`;
 const legacyRestore=sourceRestore.replace("'ozzyl_coupon_writer'","'ozzyl_auth_session_writer'");
 const sourceBackup=String.raw`run('wrangler',['r2','object','put',remote]);run('wrangler',['r2','object','get',remote]);if(mediaMetadataReconciled)console.log('G11_PAIRED_R2_BACKUP_V2 MEDIA RESTORE PASS')`;
 const legacyBackup=sourceBackup.replace('G11_PAIRED_R2_BACKUP_V2','LEGACY_DB_ONLY');
