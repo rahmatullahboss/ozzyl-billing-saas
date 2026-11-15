@@ -55,7 +55,8 @@ function Fixture(){
   const changeRow:BillingWorkspaceProps['onChangeRow']=(id,key,value)=>
     setRows(current=>current.map(row=>row.id===id?{...row,[key]:value}:row));
   const printed=labelProductForSellingUnit(product,profiles.find(p=>p.id===labelUnit)!);
-  const output=renderLabel(printed,{...defaultLabelOptions,kind:printKind});
+  const output=renderLabel(printed,{...defaultLabelOptions,kind:printKind,
+    widthMm:printKind==='QR'?50:38,heightMm:printKind==='QR'?40:25});
   return <div className="app">
     <div style={{padding:8,display:'flex',gap:12,flexWrap:'wrap'}}>
       <button type="button" data-testid="qa-quote" onClick={()=>setRows(current=>current.map(r=>
