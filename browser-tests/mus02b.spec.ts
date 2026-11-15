@@ -26,6 +26,12 @@ test('MUS-02B: manual box selection fails closed until authoritative quote, desk
   await expect(page.locator('.pos-checkout-button')).toBeEnabled();
   await expect(page.getByLabel('দাম').first()).toHaveValue('149.99');
   await expect(page.locator('.pos-selling-unit-stock')).toContainText('1 Box = 12 base');
+  await page.getByLabel('পরিমাণ',{exact:true}).first().fill('2');
+  await expect(unit).toHaveValue('unit-box');
+  await expect(page.locator('.pos-checkout-button')).toBeDisabled();
+  await page.getByTestId('qa-quote').click();
+  await expect(page.locator('.pos-checkout-button')).toBeEnabled();
+  await expect(page.locator('.pos-line-total').first()).toContainText('৳299.98');
   await page.setViewportSize({width:390,height:844});
   const overflow=await page.evaluate(()=>document.documentElement.scrollWidth-window.innerWidth);
   expect(overflow).toBeLessThanOrEqual(1);
