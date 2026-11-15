@@ -142,8 +142,151 @@ CREATE OR REPLACE FUNCTION mus01_unit_barcode_check() RETURNS trigger
 DECLARE canonical TEXT;
 BEGIN
   IF NEW.barcode_code IS NULL THEN RETURN NEW; END IF;
+  canonical:=CASE WHEN NEW.barcode_code ~ '^[0-9]{8}([0-9]{4}([0-9]{1,2})?)?
+  IF EXISTS(SELECT 1 FROM catalog_products p
+    WHERE p.shop_id=NEW.shop_id AND p.barcode_code=NEW.barcode_code) THEN
+    RAISE EXCEPTION 'MUS01_PRODUCT_BARCODE_COLLISION' USING ERRCODE='23505';
+  END IF;
+  canonical:=CASE WHEN NEW.barcode_code ~ '^[0-9]{8}([0-9]{4}([0-9]{1,2})?)?$'
+    THEN lpad(NEW.barcode_code,14,'0') ELSE NULL END;
+  IF EXISTS(SELECT 1 FROM product_barcode_aliases a WHERE a.shop_id=NEW.shop_id AND
+    (a.code=NEW.barcode_code OR (canonical IS NOT NULL AND a.gtin14=canonical))) THEN
+    RAISE EXCEPTION 'MUS01_ALIAS_BARCODE_COLLISION' USING ERRCODE='23505';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+DROP TRIGGER IF EXISTS mus01_unit_barcode_on_write ON product_selling_units;
+CREATE TRIGGER mus01_unit_barcode_on_write BEFORE INSERT OR UPDATE OF barcode_code
+  ON product_selling_units FOR EACH ROW EXECUTE FUNCTION mus01_unit_barcode_check();
+
+CREATE OR REPLACE FUNCTION mus01_alias_barcode_check() RETURNS trigger
+  LANGUAGE plpgsql AS $$
+BEGIN
   PERFORM pg_advisory_xact_lock(hashtextextended(
-    NEW.shop_id::text||':'||NEW.barcode_code, 31987));
+    NEW.shop_id::text||':'||NEW.gtin14,31987));
+  IF EXISTS(SELECT 1 FROM product_selling_units u WHERE u.shop_id=NEW.shop_id AND
+    (u.barcode_code=NEW.code OR
+     (u.barcode_code ~ '^[0-9]{8}([0-9]{4}([0-9]{1,2})?)?$'
+       AND lpad(u.barcode_code,14,'0')=NEW.gtin14))) THEN
+    RAISE EXCEPTION 'MUS01_ALIAS_UNIT_COLLISION' USING ERRCODE='23505';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+DROP TRIGGER IF EXISTS mus01_alias_barcode_on_write ON product_barcode_aliases;
+CREATE TRIGGER mus01_alias_barcode_on_write BEFORE INSERT OR UPDATE OF code,gtin14
+  ON product_barcode_aliases FOR EACH ROW EXECUTE FUNCTION mus01_alias_barcode_check();
+
+CREATE OR REPLACE FUNCTION mus01_record_unit_version() RETURNS trigger
+  LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_temp AS $$
+DECLARE before_row JSONB; actor_id UUID;
+BEGIN
+  before_row:=CASE WHEN TG_OP='INSERT' THEN NULL ELSE to_jsonb(OLD) END;
+  actor_id:=NULLIF(current_setting('app.actor_id',true),'')::uuid;
+  INSERT INTO product_selling_unit_versions
+    (shop_id,product_id,unit_id,version,previous_snapshot,new_snapshot,reason,actor_user_id)
+  VALUES(NEW.shop_id,NEW.product_id,NEW.id,NEW.version,before_row,to_jsonb(NEW),
+    NEW.change_reason,actor_id);
+  IF TG_OP='INSERT' OR OLD.retail_price_minor IS DISTINCT FROM NEW.retail_price_minor
+    OR OLD.wholesale_price_minor IS DISTINCT FROM NEW.wholesale_price_minor
+    OR OLD.wholesale_min_quantity IS DISTINCT FROM NEW.wholesale_min_quantity THEN
+    INSERT INTO product_selling_unit_price_events
+      (shop_id,product_id,unit_id,unit_version,old_retail_price_minor,
+       new_retail_price_minor,old_wholesale_price_minor,new_wholesale_price_minor,
+       old_min_quantity,new_min_quantity,actor_user_id)
+    VALUES(NEW.shop_id,NEW.product_id,NEW.id,NEW.version,
+      CASE WHEN TG_OP='INSERT' THEN NULL ELSE OLD.retail_price_minor END,
+      NEW.retail_price_minor,
+      CASE WHEN TG_OP='INSERT' THEN NULL ELSE OLD.wholesale_price_minor END,
+      NEW.wholesale_price_minor,
+      CASE WHEN TG_OP='INSERT' THEN NULL ELSE OLD.wholesale_min_quantity END,
+      NEW.wholesale_min_quantity,actor_id);
+  END IF;
+  RETURN NULL;
+END;
+$$;
+REVOKE ALL ON FUNCTION mus01_record_unit_version() FROM PUBLIC;
+DROP TRIGGER IF EXISTS mus01_record_unit_version_on_write ON product_selling_units;
+CREATE TRIGGER mus01_record_unit_version_on_write AFTER INSERT OR UPDATE
+  ON product_selling_units FOR EACH ROW EXECUTE FUNCTION mus01_record_unit_version();
+
+-- Populated-data backfill happens before FORCE RLS. Existing prices/stock are untouched.
+INSERT INTO product_selling_units
+  (shop_id,product_id,code,label,base_units_per_unit,retail_price_minor,
+   active,is_default,change_reason)
+SELECT p.shop_id,p.id,p.unit_code,p.unit_code,
+ CASE p.unit_code WHEN 'KG' THEN 1000 WHEN 'L' THEN 1000 WHEN 'M' THEN 1000
+  WHEN 'CM' THEN 10 ELSE 1 END,
+ p.unit_price_minor,(p.active AND NOT p.variant_parent),true,'LEGACY_BACKFILL'
+FROM catalog_products p
+ON CONFLICT (shop_id,product_id,code) DO NOTHING;
+
+CREATE OR REPLACE FUNCTION mus01_sync_legacy_product() RETURNS trigger
+  LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_temp AS $$
+DECLARE base_factor BIGINT;
+BEGIN
+  IF TG_OP='UPDATE' AND NEW.unit_code<>OLD.unit_code THEN
+    RAISE EXCEPTION 'MUS01_LEGACY_UNIT_CODE_LOCKED' USING ERRCODE='23514';
+  END IF;
+  base_factor:=CASE NEW.unit_code WHEN 'KG' THEN 1000 WHEN 'L' THEN 1000
+    WHEN 'M' THEN 1000 WHEN 'CM' THEN 10 ELSE 1 END;
+  INSERT INTO product_selling_units
+    (shop_id,product_id,code,label,base_units_per_unit,retail_price_minor,
+     active,is_default,change_reason)
+  VALUES(NEW.shop_id,NEW.id,NEW.unit_code,NEW.unit_code,base_factor,
+     NEW.unit_price_minor,(NEW.active AND NOT NEW.variant_parent),true,'LEGACY_PRODUCT_CREATED')
+  ON CONFLICT (shop_id,product_id,code) DO NOTHING;
+  IF TG_OP='UPDATE' THEN
+    UPDATE product_selling_units SET retail_price_minor=NEW.unit_price_minor,
+      active=(NEW.active AND NOT NEW.variant_parent),change_reason='LEGACY_PRODUCT_PRICE_SYNC'
+      WHERE shop_id=NEW.shop_id AND product_id=NEW.id AND is_default AND
+        (retail_price_minor IS DISTINCT FROM NEW.unit_price_minor OR
+         active IS DISTINCT FROM (NEW.active AND NOT NEW.variant_parent));
+  END IF;
+  RETURN NULL;
+END;
+$$;
+REVOKE ALL ON FUNCTION mus01_sync_legacy_product() FROM PUBLIC;
+DROP TRIGGER IF EXISTS mus01_product_legacy_sync ON catalog_products;
+CREATE TRIGGER mus01_product_legacy_sync
+  AFTER INSERT OR UPDATE OF unit_code,unit_price_minor,active,variant_parent
+  ON catalog_products FOR EACH ROW EXECUTE FUNCTION mus01_sync_legacy_product();
+
+-- Tenant-bound rows; their history remains immutable even if the product is archived.
+ALTER TABLE product_selling_units ENABLE ROW LEVEL SECURITY;
+ALTER TABLE product_selling_units FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS mus01_units_tenant ON product_selling_units;
+CREATE POLICY mus01_units_tenant ON product_selling_units FOR ALL
+  USING(shop_id=NULLIF(current_setting('app.shop_id',true),'')::uuid)
+  WITH CHECK(shop_id=NULLIF(current_setting('app.shop_id',true),'')::uuid);
+ALTER TABLE product_selling_unit_versions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE product_selling_unit_versions FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS mus01_versions_tenant ON product_selling_unit_versions;
+CREATE POLICY mus01_versions_tenant ON product_selling_unit_versions FOR ALL
+  USING(shop_id=NULLIF(current_setting('app.shop_id',true),'')::uuid)
+  WITH CHECK(shop_id=NULLIF(current_setting('app.shop_id',true),'')::uuid);
+ALTER TABLE product_selling_unit_price_events ENABLE ROW LEVEL SECURITY;
+ALTER TABLE product_selling_unit_price_events FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS mus01_prices_tenant ON product_selling_unit_price_events;
+CREATE POLICY mus01_prices_tenant ON product_selling_unit_price_events FOR ALL
+  USING(shop_id=NULLIF(current_setting('app.shop_id',true),'')::uuid)
+  WITH CHECK(shop_id=NULLIF(current_setting('app.shop_id',true),'')::uuid);
+
+-- Shared app credential can mutate catalog profiles only through authenticated
+-- owner routes. DB still enforces tenant RLS. Historical evidence is read-only.
+REVOKE ALL ON product_selling_units,product_selling_unit_versions,
+  product_selling_unit_price_events FROM PUBLIC,ozzyl_app;
+GRANT SELECT,INSERT ON product_selling_units TO ozzyl_app;
+GRANT UPDATE(label,base_units_per_unit,parent_unit_id,retail_price_minor,
+ wholesale_price_minor,wholesale_min_quantity,barcode_code,active,change_reason)
+ ON product_selling_units TO ozzyl_app;
+GRANT SELECT ON product_selling_unit_versions,product_selling_unit_price_events TO ozzyl_app;
+-- No direct DELETE of profile rows. Archive by active=false, preserve immutable versions.
+
+    THEN lpad(NEW.barcode_code,14,'0') ELSE NEW.barcode_code END;
+  PERFORM pg_advisory_xact_lock(hashtextextended(
+    NEW.shop_id::text||':'||canonical, 31987));
   IF EXISTS(SELECT 1 FROM catalog_products p
     WHERE p.shop_id=NEW.shop_id AND p.barcode_code=NEW.barcode_code) THEN
     RAISE EXCEPTION 'MUS01_PRODUCT_BARCODE_COLLISION' USING ERRCODE='23505';
@@ -257,16 +400,19 @@ CREATE TRIGGER mus01_product_legacy_sync
 -- Tenant-bound rows; their history remains immutable even if the product is archived.
 ALTER TABLE product_selling_units ENABLE ROW LEVEL SECURITY;
 ALTER TABLE product_selling_units FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS mus01_units_tenant ON product_selling_units;
 CREATE POLICY mus01_units_tenant ON product_selling_units FOR ALL
   USING(shop_id=NULLIF(current_setting('app.shop_id',true),'')::uuid)
   WITH CHECK(shop_id=NULLIF(current_setting('app.shop_id',true),'')::uuid);
 ALTER TABLE product_selling_unit_versions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE product_selling_unit_versions FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS mus01_versions_tenant ON product_selling_unit_versions;
 CREATE POLICY mus01_versions_tenant ON product_selling_unit_versions FOR ALL
   USING(shop_id=NULLIF(current_setting('app.shop_id',true),'')::uuid)
   WITH CHECK(shop_id=NULLIF(current_setting('app.shop_id',true),'')::uuid);
 ALTER TABLE product_selling_unit_price_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE product_selling_unit_price_events FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS mus01_prices_tenant ON product_selling_unit_price_events;
 CREATE POLICY mus01_prices_tenant ON product_selling_unit_price_events FOR ALL
   USING(shop_id=NULLIF(current_setting('app.shop_id',true),'')::uuid)
   WITH CHECK(shop_id=NULLIF(current_setting('app.shop_id',true),'')::uuid);
