@@ -1,0 +1,35 @@
+import React,{useState} from 'react';
+import {createRoot} from 'react-dom/client';
+import {G10ExchangeWorkspace} from '../web/commerce/G10ExchangeWorkspace.js';
+import type {G10ServerQuote} from '../web/commerce/g10-exchange-client.js';
+const id=(n:number)=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
+const p=new URLSearchParams(window.location.search);
+const role=p.get('cashier')==='1'?'CASHIER' as const:'OWNER' as const;
+const enabled=p.get('enabled')==='1';
+function Page(){
+  const [handoff,setHandoff]=useState(false);
+  return <div style={{maxWidth:620,margin:'auto',padding:12,fontFamily:'sans-serif'}}>
+    <G10ExchangeWorkspace shopId={id(1)} role={role} enabled={enabled}
+      originalInvoices={[{id:id(2),label:'QA Original invoice',lines:[{
+        id:id(3),label:'QA original piece',returnedBeforeMinor:'0'}]}]}
+      replacementProducts={[{id:id(4),label:'QA replacement box'}]}
+      quoteOnServer={async draft=>{
+        const cheaper=p.get('downgrade')==='1';
+        return {
+          verified:true,originalInvoiceId:draft.originalInvoiceId,
+          originalInvoiceLineId:draft.originalInvoiceLineId,
+          replacementProductId:draft.replacementProductId,
+          returnedQuantity:draft.returnedQuantity,
+          replacementQuantity:draft.replacementQuantity,
+          expectedReturnCreditBeforeMinor:'0',expectedReplacementUnitPriceMinor:cheaper?4000:6000,
+          returnedCreditMinor:'5000',replacementTotalMinor:cheaper?'4000':'6000',
+          additionalCollectionMinor:cheaper?'0':'1000',
+          manualRefundDueMinor:cheaper?'1000':'0',
+          downgradeRefundWriterCertified:false,postingAllowed:true
+        } satisfies G10ServerQuote;
+      }}
+      onCashierHandoff={()=>setHandoff(true)}/>
+    <output data-testid="cashier-handoff">{handoff?'PREPARED':'NONE'}</output>
+  </div>;
+}
+createRoot(document.getElementById('root')!).render(<Page/>);

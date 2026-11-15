@@ -1,0 +1,168 @@
+/**
+ * G10 owner/cashier Web + Capacitor exchange adapter.
+ * Server-side identity/quote/posting is always authoritative. No offline
+ * queue, synthetic PSP confirmation, automatic mutation retry or new ledger.
+ * A00 owns route registration and authenticated quote provisioning.
+ */
+export type G10ExchangeRole='OWNER'|'CASHIER';
+export type G10ExchangeDraft={
+  originalInvoiceId:string;
+  originalInvoiceLineId:string;
+  returnedQuantity:string;
+  replacementProductId:string;
+  replacementQuantity:string;
+  reason:string;
+  returnRestockable:boolean;
+  originalReturnInspected:boolean;
+  collectedNowMinor:string;
+  collectionMethod?:'CASH'|'MANUAL_MOBILE'|'MANUAL_BANK';
+};
+export type G10ServerQuote={
+  verified:true;
+  originalInvoiceId:string;
+  originalInvoiceLineId:string;
+  replacementProductId:string;
+  returnedQuantity:string;
+  replacementQuantity:string;
+  expectedReturnCreditBeforeMinor:string;
+  expectedReplacementUnitPriceMinor:number;
+  returnedCreditMinor:string;
+  replacementTotalMinor:string;
+  additionalCollectionMinor:string;
+  manualRefundDueMinor:string;
+  postingAllowed:boolean;
+  downgradeRefundWriterCertified:boolean;
+};
+export type G10CommitReceipt={
+  originalInvoiceId:string;
+  originalReturnEventId:string;
+  replacementInvoiceId:string;
+  internalCreditAppliedMinor:string;
+  remainingCollectionMinor:string;
+  remainingRefundDueMinor:string;
+  recordedOnly:true;
+  externalReversalExecuted:false;
+  replayed:boolean;
+};
+export type G10ReceiptLookup={committed:false}|{committed:true;receipt:G10CommitReceipt;allocationId:string};
+const money=/^(?:0|[1-9][0-9]{0,15})$/;
+const quantity=/^(?:0|[1-9][0-9]{0,6})(?:\.[0-9]{1,3})?$/;
+const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
+const validMinor=(v:string)=>money.test(v)&&BigInt(v)<=BigInt(Number.MAX_SAFE_INTEGER);
+const positiveQuantity=(v:string)=>quantity.test(v)&&Number(v)>0;
+const requestPath=(shopId:string)=>'/api/shops/'+encodeURIComponent(shopId)+'/exchanges';
+export class G10ClientError extends Error{
+  constructor(readonly code:string,readonly status=0){
+    super(code);this.name='G10ClientError';
+  }
+}
+export function g10DraftFingerprint(draft:G10ExchangeDraft):string{
+  // A changed form invalidates the server quote, even after switching shops.
+  return JSON.stringify([
+    draft.originalInvoiceId,draft.originalInvoiceLineId,
+    draft.returnedQuantity,draft.replacementProductId,
+    draft.replacementQuantity,draft.reason,
+    draft.returnRestockable,draft.originalReturnInspected
+  ]);
+}
+export function g10PostingBlocker(input:{
+  role:G10ExchangeRole;
+  enabled:boolean;
+  shopId:string;
+  draft:G10ExchangeDraft;
+  quote:G10ServerQuote|null;
+  quotedDraftFingerprint:string|null;
+}):string|null{
+  const {draft,quote}=input;
+  if(input.role!=='OWNER')return 'G10_OWNER_APPROVAL_REQUIRED';
+  if(!input.enabled)return 'G10_NOT_ACTIVE';
+  if(!uuid.test(input.shopId)||!uuid.test(draft.originalInvoiceId)||
+      !uuid.test(draft.originalInvoiceLineId)||!uuid.test(draft.replacementProductId))
+    return 'G10_INVALID_IDENTITY';
+  if(!positiveQuantity(draft.returnedQuantity)||
+     !positiveQuantity(draft.replacementQuantity)||
+     draft.reason.trim().length<8||draft.reason.trim().length>300||
+     draft.originalReturnInspected!==true)
+    return 'G10_RETURN_INSPECTION_REQUIRED';
+  if(!quote||quote.verified!==true||quote.postingAllowed!==true||
+     input.quotedDraftFingerprint!==g10DraftFingerprint(draft)||
+     quote.originalInvoiceId!==draft.originalInvoiceId||
+     quote.originalInvoiceLineId!==draft.originalInvoiceLineId||
+     quote.replacementProductId!==draft.replacementProductId||
+     quote.returnedQuantity!==draft.returnedQuantity||
+     quote.replacementQuantity!==draft.replacementQuantity)
+    return 'G10_REQUOTE_REQUIRED';
+  if(!validMinor(draft.collectedNowMinor)||!validMinor(quote.returnedCreditMinor)||
+     !validMinor(quote.replacementTotalMinor)||!validMinor(quote.additionalCollectionMinor)||
+     !validMinor(quote.manualRefundDueMinor)||!validMinor(quote.expectedReturnCreditBeforeMinor)||
+     !Number.isSafeInteger(quote.expectedReplacementUnitPriceMinor)||
+     quote.expectedReplacementUnitPriceMinor<0)
+    return 'G10_AMOUNT_INVALID';
+  if(BigInt(draft.collectedNowMinor)>BigInt(quote.additionalCollectionMinor))
+    return 'G10_OVER_COLLECTION';
+  if((BigInt(draft.collectedNowMinor)>0n)!==Boolean(draft.collectionMethod))
+    return 'G10_COLLECTION_METHOD_REQUIRED';
+  // A proof flag alone cannot authorize a split payout: the current canonical
+  // refund writer cannot persist both physical refund and internal credit.
+  // A00 must integrate a real payment-evidence-bearing split contract first.
+  if(BigInt(quote.manualRefundDueMinor)>0n)
+    return 'G10_SPLIT_REFUND_WRITER_NOT_CERTIFIED';
+  if(BigInt(quote.returnedCreditMinor)+BigInt(quote.additionalCollectionMinor)-
+     BigInt(quote.manualRefundDueMinor)!==BigInt(quote.replacementTotalMinor))
+    return 'G10_QUOTE_MISMATCH';
+  return null;
+}
+export function g10AtomicBody(draft:G10ExchangeDraft,quote:G10ServerQuote){
+  return {
+    intent:{
+      originalInvoiceId:draft.originalInvoiceId,
+      originalInvoiceLineId:draft.originalInvoiceLineId,
+      expectedReturnCreditBeforeMinor:quote.expectedReturnCreditBeforeMinor,
+      returnedQuantity:draft.returnedQuantity,
+      replacementProductId:draft.replacementProductId,
+      replacementQuantity:draft.replacementQuantity,
+      expectedReplacementUnitPriceMinor:quote.expectedReplacementUnitPriceMinor,
+      confirmed:true as const,reason:draft.reason.trim()
+    },
+    collectedNowMinor:draft.collectedNowMinor,
+    ...(draft.collectionMethod?{collectionMethod:draft.collectionMethod}:{}),
+    recordedManualRefundNowMinor:'0',
+    returnRestockable:draft.returnRestockable,
+    originalReturnInspected:true as const
+  };
+}
+async function parseResponse(r:Response){
+  const body:unknown=await r.json().catch(()=>null);
+  if(!r.ok){
+    const code=body&&typeof body==='object'&&'code'in body&&
+      typeof body.code==='string'?body.code:'G10_SERVER_REJECTED';
+    throw new G10ClientError(code,r.status);
+  }
+  return body;
+}
+export async function readG10CommittedReceipt(shopId:string,originalInvoiceId:string,key:string){
+  if(!uuid.test(shopId)||!uuid.test(originalInvoiceId)||
+     !/^[A-Za-z0-9_-]{16,100}$/.test(key))
+    throw new G10ClientError('G10_RECEIPT_REQUEST_INVALID');
+  const path=requestPath(shopId)+'/'+encodeURIComponent(originalInvoiceId)+
+    '/receipts/'+encodeURIComponent(key);
+  const r=await fetch(path,{method:'GET',credentials:'same-origin',cache:'no-store'});
+  if(r.status===404)return {committed:false} as const;
+  return await parseResponse(r) as G10ReceiptLookup;
+}
+/**
+ * A mutation is issued ONCE. On transport/unknown-commit failure, caller
+ * must invoke readG10CommittedReceipt; NEVER retry the POST automatically.
+ */
+export async function postG10AtomicExchange(
+  shopId:string,key:string,draft:G10ExchangeDraft,quote:G10ServerQuote
+):Promise<G10CommitReceipt>{
+  if(!/^[A-Za-z0-9_-]{16,100}$/.test(key))
+    throw new G10ClientError('G10_IDEMPOTENCY_KEY_INVALID');
+  const r=await fetch(requestPath(shopId),{
+    method:'POST',credentials:'same-origin',cache:'no-store',
+    headers:{'content-type':'application/json','idempotency-key':key},
+    body:JSON.stringify(g10AtomicBody(draft,quote))
+  });
+  return await parseResponse(r) as G10CommitReceipt;
+}

@@ -1,0 +1,215 @@
+import React,{useEffect,useRef,useState} from 'react';
+import {
+  g10DraftFingerprint,g10PostingBlocker,postG10AtomicExchange,
+  readG10CommittedReceipt,G10ClientError,
+  type G10CommitReceipt,type G10ExchangeDraft,type G10ExchangeRole,
+  type G10ServerQuote
+} from './g10-exchange-client.js';
+
+/**
+ * Shared React/Capacitor G10 candidate. A00 must supply authenticated,
+ * shop-bound original/replacement choices and a server-derived preview.
+ * This is intentionally NOT mounted in the global app before G10/079 signoff.
+ */
+export type G10ExchangeWorkspaceProps={
+  shopId:string;
+  role:G10ExchangeRole;
+  enabled?:boolean;
+  originalInvoices:readonly {id:string;label:string;lines:readonly {
+    id:string;label:string;returnedBeforeMinor:string;
+  }[]}[];
+  replacementProducts:readonly {id:string;label:string}[];
+  quoteOnServer:(draft:G10ExchangeDraft)=>Promise<G10ServerQuote>;
+  onCashierHandoff?:(draft:G10ExchangeDraft)=>void;
+};
+const initial=():G10ExchangeDraft=>({
+  originalInvoiceId:'',originalInvoiceLineId:'',returnedQuantity:'1',
+  replacementProductId:'',replacementQuantity:'1',reason:'',
+  returnRestockable:false,originalReturnInspected:false,
+  collectedNowMinor:'0'
+});
+const money=(raw:string)=>{
+  try{return '৳'+(BigInt(raw)/100n).toString()+'.'+
+    (BigInt(raw)%100n).toString().padStart(2,'0');}
+  catch{return '—';}
+};
+
+export function G10ExchangeWorkspace({
+  shopId,role,enabled=false,originalInvoices,replacementProducts,
+  quoteOnServer,onCashierHandoff
+}:G10ExchangeWorkspaceProps){
+  const [draft,setDraft]=useState<G10ExchangeDraft>(initial);
+  const [quoteState,setQuoteState]=useState<{
+    quote:G10ServerQuote;fingerprint:string;shopId:string
+  }|null>(null);
+  const [busy,setBusy]=useState(false);
+  const [problem,setProblem]=useState<string|null>(null);
+  const [receipt,setReceipt]=useState<G10CommitReceipt|null>(null);
+  const [uncertain,setUncertain]=useState<{key:string;originalId:string}|null>(null);
+  const singleFlight=useRef(false);
+  const invoice=originalInvoices.find(item=>item.id===draft.originalInvoiceId);
+  const line=invoice?.lines.find(item=>item.id===draft.originalInvoiceLineId);
+  const quote=quoteState?.shopId===shopId?quoteState.quote:null;
+  const fingerprint=quoteState?.shopId===shopId?quoteState.fingerprint:null;
+  const blocker=g10PostingBlocker({
+    role,enabled,shopId,draft,quote,
+    quotedDraftFingerprint:fingerprint
+  });
+  useEffect(()=>{
+    // Identity change invalidates any unposted financial evidence.
+    setDraft(initial());setQuoteState(null);setReceipt(null);
+    setUncertain(null);setProblem(null);
+  },[shopId,role]);
+  const patch=(fields:Partial<G10ExchangeDraft>)=>{
+    setDraft(previous=>({...previous,...fields}));
+    const quoteInputs=['originalInvoiceId','originalInvoiceLineId',
+      'returnedQuantity','replacementProductId','replacementQuantity',
+      'reason','returnRestockable','originalReturnInspected'];
+    if(quoteInputs.some(key=>key in fields))setQuoteState(null);
+    setProblem(null);
+  };
+  async function preview(){
+    if(singleFlight.current||uncertain)return;
+    singleFlight.current=true;setBusy(true);setProblem(null);setQuoteState(null);
+    const snapshot=g10DraftFingerprint(draft),sourceShop=shopId;
+    try{
+      const fresh=await quoteOnServer(draft);
+      if(snapshot!==g10DraftFingerprint(draft))return;
+      setQuoteState({quote:fresh,fingerprint:snapshot,shopId:sourceShop});
+    }catch(e){
+      setProblem(e instanceof Error?e.message:'G10_QUOTE_UNAVAILABLE');
+    }finally{singleFlight.current=false;setBusy(false);}
+  }
+  async function commit(){
+    if(blocker||singleFlight.current||!quote||uncertain||receipt)return;
+    singleFlight.current=true;setBusy(true);setProblem(null);
+    const key=crypto.randomUUID(),originalId=draft.originalInvoiceId;
+    try{
+      const committed=await postG10AtomicExchange(shopId,key,draft,quote);
+      setReceipt(committed);
+    }catch(e){
+      if(e instanceof G10ClientError&&e.status>=400&&e.status<500){
+        setProblem(e.code);setQuoteState(null);
+      }else{
+        // Lost ACK: READ ONLY lookup; do not replay a second POST.
+        setUncertain({key,originalId});
+        try{
+          const result=await readG10CommittedReceipt(shopId,originalId,key);
+          if(result.committed){setReceipt(result.receipt);setUncertain(null);}
+          else setProblem('G10_COMMIT_UNCERTAIN_CHECK_RECEIPT');
+        }catch{setProblem('G10_COMMIT_UNCERTAIN_CHECK_RECEIPT');}
+      }
+    }finally{singleFlight.current=false;setBusy(false);}
+  }
+  async function checkReceipt(){
+    if(!uncertain||singleFlight.current)return;
+    singleFlight.current=true;setBusy(true);
+    try{
+      const result=await readG10CommittedReceipt(shopId,uncertain.originalId,uncertain.key);
+      if(result.committed){setReceipt(result.receipt);setUncertain(null);setProblem(null);}
+      else setProblem('G10_COMMIT_STILL_UNCONFIRMED_DO_NOT_REPOST');
+    }catch{setProblem('G10_RECEIPT_READ_UNAVAILABLE_DO_NOT_REPOST');}
+    finally{singleFlight.current=false;setBusy(false);}
+  }
+  return <section className="g10-exchange-workspace" aria-label="Item exchange">
+    <header>
+      <h2>পণ্য এক্সচেঞ্জ</h2>
+      <p>মূল মেমো থেকে ফেরত ও প্রতিস্থাপন নির্বাচন। নতুন মেমো/স্টক/লেনদেন সার্ভার এক ট্রানজ্যাকশনে যাচাই করবে।</p>
+    </header>
+    {!enabled&&<p role="status">G10 চালু হয়নি—A00-এর migration ও আর্থিক যাচাই প্রয়োজন।</p>}
+    {role==='CASHIER'&&<p role="status">ক্যাশিয়ার অনুরোধ প্রস্তুত করতে পারবেন; টাকা ফেরত বা এক্সচেঞ্জ অনুমোদন করবেন মালিক।</p>}
+    <div className="g10-exchange-grid">
+      <label>মূল মেমো
+        <select value={draft.originalInvoiceId} disabled={busy||Boolean(uncertain)}
+          onChange={e=>patch({originalInvoiceId:e.target.value,originalInvoiceLineId:''})}>
+          <option value="">মেমো নির্বাচন</option>
+          {originalInvoices.map(x=><option key={x.id} value={x.id}>{x.label}</option>)}
+        </select>
+      </label>
+      <label>ফেরত দেওয়া পণ্য
+        <select value={draft.originalInvoiceLineId} disabled={busy||Boolean(uncertain)}
+          onChange={e=>patch({originalInvoiceLineId:e.target.value})}>
+          <option value="">লাইন নির্বাচন</option>
+          {invoice?.lines.map(x=><option key={x.id} value={x.id}>{x.label}</option>)}
+        </select>
+      </label>
+      <label>ফেরত পরিমাণ
+        <input value={draft.returnedQuantity} inputMode="decimal"
+          disabled={busy||Boolean(uncertain)}
+          onChange={e=>patch({returnedQuantity:e.target.value})}/>
+      </label>
+      <label>নতুন পণ্য
+        <select value={draft.replacementProductId} disabled={busy||Boolean(uncertain)}
+          onChange={e=>patch({replacementProductId:e.target.value})}>
+          <option value="">পণ্য নির্বাচন</option>
+          {replacementProducts.map(x=><option key={x.id} value={x.id}>{x.label}</option>)}
+        </select>
+      </label>
+      <label>নতুন পণ্যের পরিমাণ
+        <input value={draft.replacementQuantity} inputMode="decimal"
+          disabled={busy||Boolean(uncertain)}
+          onChange={e=>patch({replacementQuantity:e.target.value})}/>
+      </label>
+      <label>কারণ
+        <textarea value={draft.reason} maxLength={300}
+          disabled={busy||Boolean(uncertain)}
+          onChange={e=>patch({reason:e.target.value})}/>
+      </label>
+      <label><input type="checkbox" checked={draft.originalReturnInspected}
+        disabled={busy||Boolean(uncertain)}
+        onChange={e=>patch({originalReturnInspected:e.target.checked})}/>
+        পণ্য হাতে পেয়েছি ও পরীক্ষা করেছি
+      </label>
+      <label><input type="checkbox" checked={draft.returnRestockable}
+        disabled={busy||Boolean(uncertain)}
+        onChange={e=>patch({returnRestockable:e.target.checked})}/>
+        ফেরত পণ্য পুনরায় বিক্রয়যোগ্য
+      </label>
+    </div>
+    {line&&<p>মূল লাইনের পূর্ববর্তী credit: {money(line.returnedBeforeMinor)} (সার্ভার আবার যাচাই করবে)</p>}
+    <button type="button" disabled={busy||Boolean(uncertain)||!draft.originalInvoiceLineId||
+      !draft.replacementProductId||!draft.originalReturnInspected}
+      onClick={()=>void preview()}>মূল্য ও স্টক যাচাই</button>
+    {quote&&<div role="region" aria-label="Verified exchange quote">
+      <p>মূল ফেরত মূল্য: {money(quote.returnedCreditMinor)}; নতুন মূল্য: {money(quote.replacementTotalMinor)}</p>
+      <p>অতিরিক্ত আদায়যোগ্য: {money(quote.additionalCollectionMinor)};
+        ফেরত প্রদেয়: {money(quote.manualRefundDueMinor)}</p>
+      {quote.manualRefundDueMinor!=='0'&&!quote.downgradeRefundWriterCertified&&
+        <p role="alert">কম দামের এক্সচেঞ্জ: আলাদা refund evidence writer অনুমোদিত নয়। লেনদেন বন্ধ।</p>}
+      {role==='OWNER'&&<label>এখন নথিভুক্ত আদায় (পয়সায়, প্রকৃত আদায়ের ভিত্তিতে)
+        <input inputMode="numeric" value={draft.collectedNowMinor}
+          disabled={busy||Boolean(uncertain)}
+          onChange={e=>patch({collectedNowMinor:e.target.value})}/>
+      </label>}
+      {role==='OWNER'&&<label>আদায়ের মাধ্যম
+        <select value={draft.collectionMethod??''} disabled={busy||Boolean(uncertain)}
+          onChange={e=>patch({collectionMethod:e.target.value?
+            e.target.value as G10ExchangeDraft['collectionMethod']:undefined})}>
+          <option value="">কোনো নতুন আদায় নেই</option>
+          <option value="CASH">Cash</option>
+          <option value="MANUAL_MOBILE">Mobile — manual record</option>
+          <option value="MANUAL_BANK">Bank — manual record</option>
+        </select>
+      </label>}
+    </div>}
+    {role==='CASHIER'&&onCashierHandoff&&<button type="button"
+      disabled={busy||Boolean(uncertain)||!quote||!draft.originalReturnInspected}
+      onClick={()=>onCashierHandoff(draft)}>মালিকের রিভিউয়ের জন্য অনুরোধ প্রস্তুত</button>}
+    {role==='OWNER'&&<button type="button" onClick={()=>void commit()}
+      disabled={busy||Boolean(blocker)||Boolean(uncertain)||Boolean(receipt)}>
+      যাচাইকৃত এক্সচেঞ্জ সম্পন্ন করুন
+    </button>}
+    {role==='OWNER'&&blocker&&quote&&<p role="status">প্রকাশ/পোস্ট বন্ধ: {blocker}</p>}
+    {uncertain&&<div role="alert">
+      <p>পোস্টের ফল নিশ্চিত নয়। আবার এক্সচেঞ্জ সাবমিট করবেন না।</p>
+      <button type="button" disabled={busy} onClick={()=>void checkReceipt()}>
+        শুধু পূর্ববর্তী রসিদ যাচাই করুন
+      </button>
+    </div>}
+    {receipt&&<p role="status">সার্ভার নিশ্চিত করেছে।
+      মূল মেমো: {receipt.originalInvoiceId};
+      প্রতিস্থাপন মেমো: {receipt.replacementInvoiceId}।
+      Provider reversal কার্যকর হয়েছে এমন দাবি করা হচ্ছে না।</p>}
+    {problem&&<p role="alert">{problem}</p>}
+  </section>;
+}
