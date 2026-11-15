@@ -5,7 +5,7 @@ if(process.env.MUS_A00_PG18!=='1'||process.env.NODE_ENV==='production')
 const ownerUrl=new URL(process.env.DATABASE_OWNER_URL??'');
 const appUrl=new URL(process.env.DATABASE_URL??'');
 for(const uri of [ownerUrl,appUrl])
- if(uri.hostname!=='127.0.0.1'||uri.port!=='55520'||uri.pathname!=='/postgres'||
+ if(uri.hostname!=='127.0.0.1'||uri.port!=='55558'||uri.pathname!=='/postgres'||
     uri.password||uri.search||uri.hash)throw Error('MUS093_DISPOSABLE_PG18_ONLY');
 if(ownerUrl.username!=='ozzyl_owner'||appUrl.username!=='ozzyl_app')
  throw Error('MUS093_ROLE_INVALID');
@@ -56,6 +56,20 @@ try{
  await owner.query(
    "INSERT INTO pharmacy_operator_approvals(shop_id,user_id,verified_by,active) VALUES($1,$2,$2,true)",
    [a.shop,a.id]);
+  // Legacy batch receiving must never manufacture original GRN provenance.
+  const oldStockIn=await send(a,'POST','/pharmacy/products/'+medicine+'/batches/receive',{
+    batchNumber:'NO-SUPPLIER-GRN',expiresOn:dateFromNow(180),receivedPieces:9,
+    receiptEvidenceReference:'MERCHANT-NON-GRN-EVIDENCE',
+    reason:'Must require original supplier GRN'
+  },randomUUID());
+  ok(oldStockIn.statusCode===409&&oldStockIn.json().code==='PHARMACY_SUPPLIER_GRN_REQUIRED',
+    'standalone pharmacy stock-in rejected '+oldStockIn.statusCode+' '+oldStockIn.body);
+  const blockedLot=await owner.query(
+    'SELECT count(*)::int AS n FROM pharmacy_batches WHERE shop_id=$1 AND product_id=$2',
+    [a.shop,medicine]);
+  ok(blockedLot.rows[0].n===0,'unprovenanced original batch was not created');
+  pass('legacy_stock_in_does_not_bypass_supplier_grn');
+
  const supp=await send(a,'POST','/suppliers',{
   name:'Supplier '+rnd(),phone:'01712345678',contact:null,address:null});
  ok(supp.statusCode===201,'supplier registration '+supp.statusCode+' '+supp.body);

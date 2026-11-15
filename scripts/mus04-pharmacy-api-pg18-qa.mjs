@@ -5,7 +5,7 @@ if(process.env.MUS_A00_PG18!=='1'||process.env.NODE_ENV==='production')
 const ownerUrl=new URL(process.env.DATABASE_OWNER_URL??'');
 const appUrl=new URL(process.env.DATABASE_URL??'');
 for(const u of [ownerUrl,appUrl])
- if(u.hostname!=='127.0.0.1'||u.port!=='55519'||u.pathname!=='/mus04_pharm_cert_20261115'||
+ if(u.hostname!=='127.0.0.1'||u.port!=='55558'||u.pathname!=='/postgres'||
  u.password||u.search||u.hash)throw Error('MUS04_PHARMACY_API_DISPOSABLE_ONLY');
 if(ownerUrl.username!=='ozzyl_owner'||appUrl.username!=='ozzyl_app')
  throw Error('MUS04_QA_ROLES_INVALID');
@@ -78,65 +78,42 @@ try{
   },key);
  }
  const k='MUS4RECEIVE_'+rnd()+rnd();
- const oldEvidence='VERIFIED-SOURCE-QA-LOT-OLD-'+rnd();
- const old=await receive('LOT-OLD',future,12,k,oldEvidence);
- check(old.statusCode===201,'old lot receipt '+old.statusCode+' '+old.body);
- const oldReplay=await receive('LOT-OLD',future,12,k,oldEvidence);
- check(oldReplay.statusCode===200&&oldReplay.json().batchId===old.json().batchId,
-  'exact same batch receipt idempotent replay');
- const replay=await call('POST',base+'/products/'+product+'/batches/receive',a.cookie,{
-   batchNumber:'LOT-OLD',expiresOn:future,receivedPieces:12,
-   receiptEvidenceReference:'DUPLICATE-OTHER-EVIDENCE',reason:'New conflict'
- },k);
- check(replay.statusCode===409,'idempotency key tamper blocked');
- const newer=await receive('LOT-NEW',future2,6,'MUS4RECEIVE_'+rnd()+rnd());
- check(newer.statusCode===201,'new lot receipt '+newer.statusCode+' '+newer.body);
- check(await stock(a.shop,product)===18,'two original lots canonical increase');
+ const legacy=await receive('NO-GRN',future,12,k);
+ check(legacy.statusCode===409&&legacy.json().code==='PHARMACY_SUPPLIER_GRN_REQUIRED',
+   'legacy medicine stock-in must reject without source GRN '+legacy.statusCode+' '+legacy.body);
+ const legacyReplay=await receive('NO-GRN',future,12,k);
+ check(legacyReplay.statusCode===409,'repeated unprovenanced stock-in still rejected');
+ check(await stock(a.shop,product)===0,'legacy receive does not mutate canonical stock');
+ const lotCount=await owner.query(
+   'SELECT count(*)::int AS n FROM pharmacy_batches WHERE shop_id=$1 AND product_id=$2',
+   [a.shop,product]);
+ check(lotCount.rows[0].n===0,'legacy receive did not insert a batch');
+ pass('legacy_original_lot_receiving_requires_supplier_grn');
  const rows=await call('GET',base+'/batches?productId='+product,a.cookie);
- check(rows.statusCode===200&&rows.json().batches.length===2,'owner read two batches');
- const denied=await call('GET',base+'/batches',b.cookie);
- check(denied.statusCode===403,'other merchant denied');
- pass('authenticated_batch_receipt_and_owner_tenant_control');
- const billed=await call('POST','/api/shops/'+a.shop+'/bills',a.cookie,{
-  customer:null,lines:[{description:'QA Synthetic OTC Tablets',quantity:'15',
-    unitPriceMinor:300,productId:product}],
-  payments:[{method:'CASH',amountMinor:4500}]
- },'MUS4PHARMASALE_'+rnd()+rnd());
- check(billed.statusCode===201,'OTC sale '+billed.statusCode+' '+billed.body);
- check(await stock(a.shop,product)===3,'sale debits 15 original pieces');
- const snapshots=await owner.query(
-  `SELECT batch_number,saleable_pieces::int AS onhand
-   FROM pharmacy_batches WHERE shop_id=$1 AND product_id=$2 ORDER BY expires_on,id`,
-  [a.shop,product]);
- check(snapshots.rows[0].onhand===0&&snapshots.rows[1].onhand===3,
-  '12 old lot plus 3 new lot; no blending');
- pass('real_HTTP_invoice_transaction_FEFO_across_two_lots');
+ check(rows.statusCode===200,'pharmacy owner can read evidence '+rows.statusCode+' '+rows.body);
+ const productRow=rows.json().products.find(p=>p.id===product);
+ check(productRow?.provenanced_saleable_base==='0'&&
+   productRow?.physical_base==='0'&&rows.json().batches.length===0,
+   'custody reader distinguishes supplier-provenanced stock from zero lot count');
+ pass('pharmacy_owner_read_only_custody_summary');
+ const forbidden=await call('POST',base+'/products/'+product+'/batches/receive',b.cookie,{
+   batchNumber:'FOREIGN',expiresOn:future2,receivedPieces:10,
+   receiptEvidenceReference:'FOREIGN-SYNTHETIC-EVIDENCE',
+   reason:'Foreign shop may not mutate batch'
+ },'MUS4FOREIGN_'+rnd()+rnd());
+ check(forbidden.statusCode===403,'other merchant forbidden '+forbidden.statusCode+' '+forbidden.body);
+ pass('cross_shop_original_lot_stock_in_denied');
  const forged=await call('POST','/api/shops/'+a.shop+'/bills',a.cookie,{
-  customer:null,lines:[{description:'QA Unverified Medicine',quantity:'1',
-    unitPriceMinor:500,productId:unverified}],
-  payments:[{method:'CASH',amountMinor:500}]
+   customer:null,lines:[{description:'QA Unverified Medicine',quantity:'1',
+     unitPriceMinor:500,productId:unverified}],
+   payments:[{method:'CASH',amountMinor:500}]
  },'MUS4UNVERIFIED_'+rnd()+rnd());
  check(forged.statusCode===403&&forged.json().code==='PHARMACY_REGULATORY_APPROVAL_MISSING',
-  'unapproved medicine denied with accurate 403, not a server error');
+   'unapproved medicine denied with accurate 403, not a server error');
  check(await stock(a.shop,unverified)===5,'unapproved medicine no stock mutation');
  pass('unverified_medicine_standard_POS_checkout_fails_closed');
- const receipt=await call('POST','/api/shops/'+a.shop+'/bills/'+billed.json().id+
-   '/refund',a.cookie,{
-  confirmed:true,reason:'Inspected synthetic OTC return',
-  method:'CASH',expectedAmountMinor:4500
- },randomUUID());
- check(receipt.statusCode===201,'pharmacy full refund '+receipt.statusCode+' '+receipt.body);
- check(await stock(a.shop,product)===18,'return restores physical stock');
- const returned=await owner.query(
-  `SELECT saleable_pieces::int AS saleable,
-    quarantined_pieces::int AS quarantined
-   FROM pharmacy_batches WHERE shop_id=$1 AND product_id=$2 ORDER BY expires_on,id`,
-  [a.shop,product]);
- check(returned.rows[0].quarantined===12&&returned.rows[1].quarantined===3&&
-  returned.rows[1].saleable===3,'original lot source mapped into quarantine');
- pass('real_HTTP_refund_original_batch_quarantine_no_resell');
  console.log(JSON.stringify({status:'MUS04_PHARMACY_HTTP_PG18_PASS',checks:count}));
-}catch(e){
+ }catch(e){
  console.error('MUS04_PHARMACY_HTTP_PG18_FAIL',
   String(e.code??'ERROR'),String(e.message??e).slice(0,2300));process.exitCode=1;
 }finally{
