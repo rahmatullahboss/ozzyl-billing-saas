@@ -1,6 +1,6 @@
 import {formatBDT} from '../src/money.js';
 import {getStoredLanguage,translate,type AppLanguage} from './i18n.js';
-import {sellingQuantityLabel,sellingPriceSuffix} from './selling-unit-display.js';
+import {receiptUnitDisplay} from './commerce/selling-unit-presentation.js';
 import type {PrintableInvoice} from './InvoiceTemplates.js';
 import {resolvedTemplateForPaper,type ReceiptTemplate} from '../shared/print-profile-contract.js';
 import {THERMAL_DOTS,escPosRasterStrips} from './escpos-raster.js';
@@ -154,7 +154,7 @@ export async function renderThermalReceipt(bill:PrintableInvoice,paper:Paper,tem
     for(const [i,line] of bill.lines.entries()){
       pair((i+1)+'. '+line.description,formatBDT(line.lineTotalMinor),sz.item,850);
       y+=3;
-      put(sellingQuantityLabel(line)+' × '+formatBDT(line.unitPriceMinor)+(sellingPriceSuffix(line)),sz.rate,700);
+      put(receiptUnitDisplay(line).quantity+' × '+receiptUnitDisplay(line).price,sz.rate,700);
       y+=gap;
     }
     rule();
@@ -198,7 +198,7 @@ export async function renderThermalReceipt(bill:PrintableInvoice,paper:Paper,tem
   y+=compact?1:4;
   for(const [i,line] of bill.lines.entries()){
     put((i+1)+'. '+line.description,compact?17:19,700);
-    pair(sellingQuantityLabel(line)+' × '+formatBDT(line.unitPriceMinor)+(sellingPriceSuffix(line).trim()),formatBDT(line.lineTotalMinor),compact?15:17,700);
+    pair(receiptUnitDisplay(line).quantity+' × '+receiptUnitDisplay(line).price,formatBDT(line.lineTotalMinor),compact?15:17,700);
     y+=compact?3:8;
   }
   rule();

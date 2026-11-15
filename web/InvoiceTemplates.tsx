@@ -2,8 +2,7 @@ import React from 'react';
 import {useLanguage,translate,type AppLanguage} from './i18n.js';
 import {Check, FileText, Palette} from 'lucide-react';
 import {formatBDT} from '../src/money.js';
-import {type UnitCode} from '../shared/quantity-units.js';
-import {sellingQuantityLabel,sellingPriceSuffix} from './selling-unit-display.js';
+import {receiptUnitDisplay,type SellingUnitInvoiceSnapshot} from './commerce/selling-unit-presentation.js';
 import './retail/refund-receipt.css';
 import {PRINT_TEMPLATES,templatesForPaper,resolvedTemplateForPaper,type PrintPaper,type ReceiptTemplate,type PrintTemplateId,type LegacyReceiptTemplate} from '../shared/print-profile-contract.js';
 
@@ -19,9 +18,7 @@ export type PrintableInvoice={
   discountMinor?:number;discountMode?:'NONE'|'FIXED'|'PERCENT';discountRateBps?:number;
   coupon?:{code:string;appliedMinor:number;creditedMinor:number;remainingMinor:number;recordedAt:string}|null;
   storeName:string;storeAddress:string;storePhone:string;storeLogoDataUrl:string|null;footer:string;
-  lines:{description:string;quantity:string;unitPriceMinor:number;lineTotalMinor:number;unitCode?:UnitCode;
-     sellingUnitId?:string|null;sellingUnitCode?:string|null;sellingFactor?:string|null;
-     sellingUnitVersion?:number|null;sellingPriceTier?:'RETAIL'|'WHOLESALE'|null;baseStockUnits?:string|null}[];
+  lines:(SellingUnitInvoiceSnapshot&{description:string;lineTotalMinor:number})[];
   payments:{method:string;amountMinor:number}[];
 };
 export const invoiceStyles:{value:ReceiptTemplate;label:string;description:string;color:boolean}[]=[
@@ -104,7 +101,7 @@ function ItemLines({bill}:{bill:PrintableInvoice}){
     </div>
     {bill.lines.map((line,i)=><div className="r-line" role="row" key={i}>
       <span role="cell"><strong><small className="invoice-line-index">{String(i+1).padStart(2,'0')}</small>{line.description}</strong></span>
-      <span role="cell">{sellingQuantityLabel(line)}</span><span role="cell">{formatBDT(line.unitPriceMinor)}{sellingPriceSuffix(line)}</span>
+      <span role="cell">{receiptUnitDisplay(line).quantity}</span><span role="cell">{receiptUnitDisplay(line).price}</span>
       <b role="cell">{formatBDT(line.lineTotalMinor)}</b>
     </div>)}
   </div>;
@@ -136,8 +133,8 @@ function ThermalInvoice({bill,template,paper}:{bill:PrintableInvoice;template:Re
       {bill.lines.map((line,i)=><div className="r-line thermal-line" role="row" key={i}>
         {photo&&!compact?<div className="photo-item-grid">
           <span className="photo-item-name"><small>{String(i+1).padStart(2,'0')}.</small> <strong>{line.description}</strong></span>
-          <span>{sellingQuantityLabel(line)}</span>
-          <span>{formatBDT(line.unitPriceMinor)}</span>
+          <span>{receiptUnitDisplay(line).quantity}</span>
+          <span>{receiptUnitDisplay(line).price}</span>
           <strong>{formatBDT(line.lineTotalMinor)}</strong>
         </div>:<div className="thermal-line-main">
           <span className="thermal-item-name" role="cell">
@@ -147,7 +144,7 @@ function ThermalInvoice({bill,template,paper}:{bill:PrintableInvoice;template:Re
           <strong className="thermal-line-amount" role="cell">{formatBDT(line.lineTotalMinor)}</strong>
         </div>}
         {!photo||compact?<div className="thermal-line-sub">
-          <span>{sellingQuantityLabel(line)} × {formatBDT(line.unitPriceMinor)}{sellingPriceSuffix(line)}</span>
+          <span>{receiptUnitDisplay(line).quantity} × {receiptUnitDisplay(line).price}</span>
         </div>:null}
       </div>)}
     </div>

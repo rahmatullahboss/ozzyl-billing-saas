@@ -41,3 +41,7 @@
 .stock-form-extra input{max-width:125px}
 @media(max-width:650px){.stock-modal{padding:12px}.stock-form-grid{grid-template-columns:1fr 1fr}.stock-modal-actions{justify-content:stretch}.stock-modal-actions button{flex:1}.stock-label-profile{align-items:flex-start;flex-direction:column}}
 
+
+/* MUS-02B: package-specific label selection reuses existing shop print profiles. */
+.stock-queue-line select{display:block;max-width:100%;min-width:0;min-height:36px;margin-top:6px;padding:6px;border:1px solid var(--brand-border,#a3b1bd);border-radius:7px;background:var(--brand-surface,#fff);color:var(--brand-ink,#172b35);font-size:.8rem}
+html[data-ozzyl-theme="dark"] .stock-queue-line select{color:var(--brand-ink);background:var(--brand-surface);border-color:var(--brand-border)}
