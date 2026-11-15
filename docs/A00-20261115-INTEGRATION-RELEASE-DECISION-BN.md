@@ -2,6 +2,19 @@
 
 **Integration branch:** `integration/a00-feature-followup-review-20261114`. Changes include Courier/Domain command-only patch from `fix/ozzyl-custom-domain-command-only-20261114` and CP88/G20 paired R2 receipt source hardening from `integration/a00-g20-cp88-source-hardening-20261114`, merged without force. Only source code and a read-only metadata audit were changed here; no live provider, DB, backup or application mutation.
 
+## 15 November 2026 — latest 72-migration integration and deployment HOLD
+
+**This addendum supersedes the 71-migration counts below, which remain historical review evidence.**
+
+- **Exact runnable source SHA**: `e6ba1c08f44a21ae5a2bff144912487631a2abb3`, already pushed to `integration/a00-feature-followup-review-20261114`. Added forward-only `086_auth_session_delete_lockdown.sql` and kept historical 001–085 checksums and reserved 070/079 untouched.
+- **Confirmed live Postgres read-only:** 62 recorded migrations (Coupon 065 + separately installed Barcode 080), 10 candidate migrations pending, historical SHA-256 parity PASS. Generic `ozzyl_app` currently retains session DELETE, so **live security fix NOT deployed**. Production Auth Session, Auth Control and generic app are **three separate real login credentials** with correct inherited groups and no cross-role membership.
+- **Exact 72-source independent real R2 recovery PASS:** encrypted database and private media were independently downloaded/verified from the genuine 2026-11-14T15:02:34.837Z operational R2 backup; disposable PG18 applied **62→72 / 10 forward / 0 replay** and verified historic Finance metrics, RLS, restricted roles, 1 real WebP **44,198 bytes** + media SHA-256; no live data altered. Exact 72-source Auth PG18 privilege matrix **116/116 PASS** and TypeScript **0 errors**. Previously certified Domain Owner/tenancy SQL 5/5 evidence is unchanged and reused.
+- **Prepared immutable image:** `ozzyl-billing:candidate-e6ba1c08` built from exact source SHA, verified compiled API, Web and SQL083/086; previous active image is preserved under `ozzyl-billing:rollback-barcode-20261114-c13a1daa`. Image-only Compose overlay: `/data/pos/ozzyl-billing-production/compose.a00-e6ba1c08.yml`. Existing 21 app environment values match current running Compose; PostgreSQL persistent volume, private media bind and tunnel are unchanged. A disposable container using the release image connected to production PostgreSQL in **READ ONLY** and confirmed 62-row live history.
+- **Current service smoke:** existing old Billing image healthy; PostgreSQL healthy; `/api/health` returned **HTTP 200**. **New image has NOT been started, SQL 086 NOT applied, no live user/session changed.**
+- **Release STOP:** the required fresh immediately pre-mutation encrypted DB+private-media R2 backup operation was attempted, but the execution tool blocked the action at a safety check before execution. Never interpret existing 15:02 UTC archival evidence or this docs update as permission to bypass that block. Actual app deploy/migration must wait for a valid production operator checkpoint + release approval. No CI flag tampering, forged credentials, R2 marker, unsafe migration or proxy change.
+- **Independent feature holds:** currently deployed environment still lacks `DOMAIN_CONTROL_DATABASE_URL`, `OZZYL_CF_SAAS_ZONE_ID`, `OZZYL_CF_SAAS_API_TOKEN`, `OZZYL_STOREFRONT_CNAME_TARGET`. These need real Cloudflare for SaaS provider, DNS TXT/CNAME/TLS and scoped credential setup; no merchant domain activation or provider transactions should be claimed. Physical printer/scanner merchant UAT remains unverified.
+- Scope and rollback instructions: `docs/security/AUTH086-FORWARD-SESSION-DELETE-RELEASE-20261115.md` and `docs/CUSTOM-DOMAIN-SAME-VPS-SECURITY-20261114-BN.md`. **Recovery/source finishing READY; real production full release HOLD.**
+
 ## Verified on combined 71-migration source
 
 | Verification | Result |
