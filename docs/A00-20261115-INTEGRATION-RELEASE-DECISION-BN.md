@@ -2,6 +2,10 @@
 
 **Integration branch:** `integration/a00-feature-followup-review-20261114`. Changes include Courier/Domain command-only patch from `fix/ozzyl-custom-domain-command-only-20261114` and CP88/G20 paired R2 receipt source hardening from `integration/a00-g20-cp88-source-hardening-20261114`, merged without force. Only source code and a read-only metadata audit were changed here; no live provider, DB, backup or application mutation.
 
+## 15 November 2026 — OWNER UPDATE: no manual backup gate in development
+
+Existing automated encrypted DB+private-media R2 backup (**03:25 UTC daily**) and two-hour watchdog remain unchanged. **No development, integration, test, image build, merge or routine production release will demand another manual backup/restore run.** For a live cutover, use the existing scheduled backup and verified independent recovery evidence if still valid for current data and approved source; if failed/stale or mismatched, HOLD only that cutover and investigate the automatic job. This supersedes the earlier note that a **fresh manual pre-mutation G20 invocation** is itself mandatory. The previously tool-blocked operator action is historical and does not indicate the automatic cron is disabled. No existing backup receipt is fabricated or grandfathered as valid when the source/data state has changed. Custom Domain/provider activation remains separately gated by real credentials and DNS/TLS checks. No actual live deployment has occurred as of this policy change.
+
 ## 15 November 2026 — latest 72-migration integration and deployment HOLD
 
 **This addendum supersedes the 71-migration counts below, which remain historical review evidence.**

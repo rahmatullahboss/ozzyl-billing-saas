@@ -25,13 +25,13 @@
 | Android native or shared WebView changes | Affected native/WebView/smoke and release build only when Android deliverable changed | Full retail regression unless backend shared semantics changed |
 | Real live production release | Exact approved source, applicable smoke, health, tenancy/auth/critical path; rollback readiness | Irrelevant unrelated test shards |
 
-## ৩. Backup/recovery trigger — test নয়, release prerequisite আলাদা
+## ৩. Automatic backup — development থেকে সম্পূর্ণ আলাদা (Owner override: 15-Nov)
 
-- **Ordinary source edit, branch push, docs-only merge বা test change:** **কোনো নতুন production backup বা independent R2 restore চাইবে না**; শুধু existing proof reuse/check।
-- **Actual live schema/data migration, material production runtime replacement, sensitive Finance/Auth rollout, scheduled backup/cron change:** আগে real production-এর **current state-এর** উপযোগী encrypted PostgreSQL + private WebP R2 backup, exact checksums, এবং trusted independent restore/recovery proof থাকতে হবে। পূর্বের evidence যদি একই live state, digest, roles, media এবং approved freshness window মেটায়, নতুন করে backup করা লাগবে না। Live state বদলে গেলে বা receipt stale হলে সেই proof আর valid নয়।
-- **Repeated backup QA** নিষিদ্ধ, কিন্তু critical pre-release backup/restore gate বাদ দেওয়া যাবে না; এ দুটো ভিন্ন কাজ। Wrong SHA, missing Coupon065 restore role, DB-only backup, incomplete media, missing or forged receipts, modified 080/081 checksum, unreviewed cron, CI guard বা unknown PostgreSQL state => HOLD। CI=true থাকলে operator-only scripts চালাতে গিয়ে flag disable করো না।
-- **Partial release**: blocker যদি শুধু Smart Pack 081 production schema-তে থাকে, নিরাপদ docs/policy/source branch কাজ চালানো যাবে। কিন্তু unverified migration/app deploy production-এ push নয়। Feature-flag ON করা আলাদা authorization।
-- Backup issue যদি ইতিমধ্যে owner/agent fixed করে ও valid real recovery evidence থাকে, সেটি পুনর্ব্যবহার করবে; একই কাজ পুনরায় বাস্তবায়ন বা অপ্রয়োজনীয় synthetic QA চালাবে না।
+- **Development, tests, build, merge, push, QA:** **backup/restore gate নেই**। Automatic backup job-কে development agent চালাবে, পুনরায় trigger করবে বা PR merge-এর জন্য condition বানাবে না। R2-তে নতুন object/restore প্রতিটি commit-এর জন্য বাধ্যতামূলক নয়।
+- **Production operations:** বর্তমান VPS-এ daily **03:25 UTC** encrypted PostgreSQL + private WebP R2 backup এবং two-hour watchdog আগে থেকেই configured। Cron স্বয়ংক্রিয়ভাবে চলবে, development process-এর ওপর নির্ভর করবে না। Automated job-এর বাস্তব success, original DB+media receipt এবং restore health **read-only** যাচাই করবে। Existing valid, source-matched recovery evidence থাকলে **নতুন manual backup নয়**।
+- **Production live mutation safety:** schema/data/auth/finance/runtime cutover-এর আগে verified auto-backup-এর age, SQL ledger checksum, DB+media recovery contract এবং live-state applicability যাচাই করবে। Actual scheduled evidence expired, failed, DB-only, unpaired বা inconsistent হলে **শুধু live cutover HOLD**, development নয়। Scheduled failure হলে automatic backup operator/cron repair আলাদা incident task; কোনো fake marker, CI bypass বা silent override নয়।
+- **Backup source/cron পরিবর্তন**: শুধু তখন focused source tests এবং approved operator QA করবে; ordinary application development বা unrelated code change এই কাজ trigger করবে না।
+- **Feature activation**: Smart Pack, Courier, Domain, payments, providers ও printing/hardware আলাদা evidence অনুযায়ী চলবে। Required real provider credentials, permissions, migration checks বা safety acceptance না থাকলে ওই feature OFF/HOLD।
 
 ## ৪. প্রতিটি কাজের সংক্ষিপ্ত report format
 
@@ -42,4 +42,4 @@
 - GitHub push/merge ও live deploy আলাদা status; migration ledger/flags change হওয়ার প্রমাণ ছাড়া deploy দাবি করবে না।
 - কোনো safety gate ব্যর্থ হলে সেই নির্দিষ্ট release HOLD; একই ৯০০+ tests বারবার চালানো সমাধান নয়।
 
-**Rule precedence:** এই 14-Nov owner update পুরোনো “প্রতিটি commit-এ full release test/backup QA” নির্দেশনার ওপর প্রযোজ্য। কিন্তু অপরিবর্তনীয় tenant/financial integrity এবং **live-risk backup/restore** requirements বাতিল করছে না। প্রত্যেক agent প্রথমে `AGENTS.md` ও এই rule পড়বে।
+**Rule precedence:** 15-Nov owner override অনুযায়ী development/integration-এ কোনো manual backup বা restore gate নেই; পুরোনো “প্রতিটি commit/deploy-এ নতুন backup” নির্দেশনা বাতিল। Production-এ বিদ্যমান **automatic** backup ও independently verified recovery evidence প্রযোজ্য থাকলে তা reuse করবে; integrity/finance/tenancy ও real deployment safety guard অক্ষত। প্রত্যেক agent প্রথমে `AGENTS.md` ও এই rule পড়বে।
