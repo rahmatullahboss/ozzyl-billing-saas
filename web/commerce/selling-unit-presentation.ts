@@ -97,3 +97,22 @@ export function receiptUnitDisplay(line:SellingUnitInvoiceSnapshot):{
 export function sellingCartKey(productId:string,unitId?:string|null,tier:'RETAIL'|'WHOLESALE'='RETAIL'){
   return productId+'\u0000'+(unitId??'legacy')+'\u0000'+tier;
 }
+
+/** Materialize an explicitly selected unit into the EXISTING label renderer. */
+export function labelProductForSellingUnit<T extends {
+  id:string;name:string;barcodeCode:string;unitPriceMinor:number;
+  manufacturerBarcodes?:string[];unitCode?:UnitCode
+}>(product:T,unit:SellingUnitView):T{
+  if(!unit.barcodeCode||!unit.barcodeCode.trim())throw Error('A selling-unit barcode must be configured before printing its label');
+  if(unit.active===false||!VALID_FACTOR.test(unit.baseUnitsPerSellingUnit)||
+     !Number.isSafeInteger(unit.retailPriceMinor)||unit.retailPriceMinor<0)
+    throw Error('Invalid selling-unit label profile');
+  return {
+    ...product,
+    name:product.name+' ('+unit.label+')',
+    barcodeCode:unit.barcodeCode,
+    manufacturerBarcodes:[unit.barcodeCode],
+    unitPriceMinor:unit.retailPriceMinor,
+    unitCode:undefined
+  };
+}
