@@ -85,6 +85,8 @@ export const orderReturnInput=z.discriminatedUnion('scope',[
       invoiceLineId:orderUuid,
       quantity:orderQuantity,
       receivedQuantity:z.string().regex(/^(?:0|[1-9]\d{0,6})(?:\.\d{1,3})?$/),
+      // Pharmacy: exact original physical SALE/handover source (immutable).
+      originalSaleMovementId:orderUuid.optional(),
       inspected:z.boolean().optional(),
       restockable:z.boolean()
     })).min(1).max(50)
@@ -106,7 +108,8 @@ export const partialReturnPreviewInput=z.strictObject({
   items:z.array(z.strictObject({
     invoiceLineId:orderUuid,quantity:orderQuantity,
     receivedQuantity:z.string().regex(/^(?:0|[1-9]\d{0,6})(?:\.\d{1,3})?$/),
-    inspected:z.boolean(),restockable:z.boolean()
+    inspected:z.boolean(),restockable:z.boolean(),
+    originalSaleMovementId:orderUuid.optional()
   })).min(1).max(50)
 }).superRefine((v,ctx)=>{
   if(new Set(v.items.map(i=>i.invoiceLineId)).size!==v.items.length)

@@ -58,7 +58,14 @@ export const purchaseReceiptInput=z.object({
   reference:z.string().trim().min(1).max(100).nullable().default(null),
   lines:z.array(z.object({
     purchaseOrderLineId:z.string().uuid(),
-    receivePacks:packCount
+    receivePacks:packCount,
+    // Mandatory original lot identity for independently approved Pharmacy products;
+    // non-pharmacy products must not submit or silently ignore this evidence.
+    pharmacyBatch:z.strictObject({
+      batchNumber:z.string().trim().min(2).max(80),
+      expiresOn:z.iso.date(),
+      sourceReference:z.string().trim().min(8).max(160)
+    }).optional()
   }).strict()).min(1).max(50)
 }).strict();
 

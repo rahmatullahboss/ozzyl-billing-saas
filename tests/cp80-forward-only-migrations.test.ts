@@ -44,12 +44,13 @@ const canonical064=MIGRATION_FILES.filter(f=>Number(f.slice(0,3))<=64);
 test('CP80 pinned POSNEXT 039 history is the immutable prefix of combined 72',()=>{
  const index=MIGRATION_FILES.indexOf(posnextEnd);
  assert.equal(index,34);
- assert.equal(MIGRATION_FILES.length,78);
+ assert.equal(MIGRATION_FILES.length,80);
   assert.deepEqual(MIGRATION_FILES.slice(72),[
     '087_product_selling_unit_profiles.sql','088_invoice_selling_unit_snapshots.sql',
     '089_physical_pack_allocations.sql','090_mixed_bundle_invoice_snapshots.sql',
     '091_scale_plu_weight_checkout.sql',
-    '092_pharmacy_batch_custody.sql']);
+    '092_pharmacy_batch_custody.sql',
+    '093_pharmacy_supplier_grn_custody.sql','094_pharmacy_partial_original_return.sql']);
  assert.deepEqual(MIGRATION_FILES.slice(35,49),names);
   assert.deepEqual(MIGRATION_FILES.slice(49,51),[
    '054_marketing_consent_events.sql','055_cogs_evidence_sidecar.sql']);

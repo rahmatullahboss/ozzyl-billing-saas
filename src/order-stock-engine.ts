@@ -462,7 +462,8 @@ export async function releaseAndReceiveFullReturnedOrder(
 export async function applyPartialOrderReturnStock(
   tx:OrderStockTransaction,shopId:string,invoiceId:string,eventId:string,actorId:string,
   items:Array<{invoiceLineId:string;quantity:string;unhandedQuantity:string;
-    receivedQuantity:string;inspected:boolean;restockable:boolean;creditMinor:string}>
+    receivedQuantity:string;inspected:boolean;restockable:boolean;creditMinor:string;
+    originalSaleMovementId?:string}>
 ){
   const invoice=await lockInvoice(tx,shopId,invoiceId);
   assertPosted(invoice);
@@ -499,6 +500,23 @@ export async function applyPartialOrderReturnStock(
     const l=byId.get(item.invoiceLineId);
     return l?.product_id?[l.product_id]:[];
   }));
+  // Only enrolled pharmacy lines need exact source attribution. The generic
+  // checkout role can READ these controls; the DB return trigger validates
+  // immutable original SALE ownership and remaining batch quantity at commit.
+  const pharmacy=await tx.query<{product_id:string}>(
+    `SELECT product_id FROM pharmacy_product_controls WHERE shop_id=$1
+      AND product_id=ANY($2::uuid[])`,
+    [shopId,[...products.keys()]]);
+  const pharmacyProducts=new Set(pharmacy.rows.map(x=>x.product_id));
+  const originalMovements=pharmacyProducts.size?await tx.query<{
+    invoice_line_id:string;count:string
+  }>(`SELECT invoice_line_id,COUNT(*)::text AS count FROM stock_movements
+      WHERE shop_id=$1 AND kind='SALE'
+        AND invoice_line_id=ANY($2::uuid[])
+        AND product_id=ANY($3::uuid[])
+      GROUP BY invoice_line_id`,
+    [shopId,items.map(x=>x.invoiceLineId),[...pharmacyProducts]]):{rows:[]};
+  const originalCount=new Map(originalMovements.rows.map(x=>[x.invoice_line_id,Number(x.count)]));
   for(const item of [...items].sort((a,b)=>
     (byId.get(a.invoiceLineId)?.product_id??'').localeCompare(byId.get(b.invoiceLineId)?.product_id??'')
     ||a.invoiceLineId.localeCompare(b.invoiceLineId))){
@@ -520,6 +538,20 @@ export async function applyPartialOrderReturnStock(
       error('OVER_RETURN','অর্ডারে অবশিষ্ট পরিমাণের চেয়ে বেশি ফেরত',409);
     if(received>0n&&!item.inspected)
       error('INSPECTION_REQUIRED','প্রকৃত ফেরতের inspection নিশ্চিত করুন');
+    const isPharmacy=Boolean(line.product_id&&pharmacyProducts.has(line.product_id));
+    if(isPharmacy&&received>0n){
+      // In a pharmacy return, restockable means physically received into
+      // custody. The 094 trigger always quarantines it, never saleable.
+      if(!item.restockable)
+        error('PHARMACY_RETURN_CUSTODY_REQUIRED',
+          'ফেরত ওষুধকে quarantine custody-তে নিতে হবে; সরাসরি বিক্রয়যোগ্য নয়',422);
+      if((originalCount.get(line.id)??0)!==1&&!item.originalSaleMovementId)
+        error('PHARMACY_EXACT_HANDOVER_REQUIRED',
+          'একাধিক হ্যান্ডওভারের মধ্যে কোন SALE থেকে ওষুধ ফেরত এসেছে তা নির্বাচন করুন',422);
+    }else if(item.originalSaleMovementId){
+      error('PHARMACY_ORIGINAL_SOURCE_NOT_APPLICABLE',
+        'এই ফেরত লাইনে Pharmacy original SALE সূত্র দেওয়া যাবে না',422);
+    }
     const soldPieces=soldById.get(line.id)??0;
     const existingReserved=numericPieces(line.reserved_pieces,'line reserved');
     let release=0,restore=0;
@@ -577,10 +609,11 @@ export async function applyPartialOrderReturnStock(
       await tx.query(
         `INSERT INTO stock_movements
          (shop_id,product_id,actor_user_id,kind,delta_pieces,before_pieces,after_pieces,
-          reason,invoice_line_id,order_partial_return_id)
-         VALUES($1,$2,$3,'RETURN',$4,$5,$6,$7,$8,$9)`,
+          reason,invoice_line_id,order_partial_return_id,pharmacy_original_sale_movement_id)
+         VALUES($1,$2,$3,'RETURN',$4,$5,$6,$7,$8,$9,$10)`,
         [shopId,line.product_id,actorId,restore,after-restore,after,
-          'Partial return: physically received, inspected and restockable',line.id,eventId]);
+          'Partial return: physically received, inspected and restockable',line.id,eventId,
+           item.originalSaleMovementId??null]);
     }
     effects.push({invoiceLineId:line.id,releasedPieces:release,restockedPieces:restore,
       returnedQuantity:item.quantity,receivedQuantity:item.receivedQuantity,creditMinor:item.creditMinor});

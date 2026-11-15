@@ -78,7 +78,11 @@ export const MIGRATION_FILES=[
   // MUS-04 tenant-authenticated EAN13 weight labels and original sale evidence.
   '091_scale_plu_weight_checkout.sql',
   // MUS-04: opt-in, independently approved original-lot pharmacy stock custody.
-  '092_pharmacy_batch_custody.sql'
+  '092_pharmacy_batch_custody.sql',
+  // A00: supplier PO/GRN-bound pharmacy lot custody, additive to original 092.
+  '093_pharmacy_supplier_grn_custody.sql',
+  // A00: exact original SALE attribution in multi-handover pharmacy returns.
+  '094_pharmacy_partial_original_return.sql'
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.

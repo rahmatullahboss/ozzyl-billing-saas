@@ -46,7 +46,8 @@ export async function expectedCouponLedger(sourceRoot){
     '087_product_selling_unit_profiles.sql','088_invoice_selling_unit_snapshots.sql',
     '089_physical_pack_allocations.sql','090_mixed_bundle_invoice_snapshots.sql',
     '091_scale_plu_weight_checkout.sql',
-    '092_pharmacy_batch_custody.sql'
+    '092_pharmacy_batch_custody.sql',
+    '093_pharmacy_supplier_grn_custody.sql','094_pharmacy_partial_original_return.sql'
   ];
   for(const [i,name] of futureNames.entries())
     assert.equal(name,reviewedFuture[i],
@@ -113,7 +114,7 @@ export function auditCouponLedgerHistory(rows,expected){
   // ledger shape, never treat arbitrary future-number gaps as authorized.
   const earlyBarcode080=installed&&recordedCanonical.length===60&&
     errors.length===0&&rows.length===62&&
-    futureNames.length===17&&
+    futureNames.length===19&&
     futureNames[0]==='066_storefront_requests.sql'&&
     futureNames[1]==='067_warranty_management.sql'&&
     futureNames[2]==='068_g07_cycle_count.sql'&&

@@ -57,7 +57,7 @@ test('CP89: current 060–065 source never passes the older 055-only release app
     ledger:{...base.ledger,manifest:55,pendingCount:20,
       pending:canonical064.slice(35)}
   });
-  assert.equal(MIGRATION_FILES.length,78);
+  assert.equal(MIGRATION_FILES.length,80);
   assert.equal(MIGRATION_FILES[60],'065_g11_coupon_financial_ledger.sql');
   assert.equal(MIGRATION_FILES[64],'069_g08_product_variants.sql');
   assert.equal(MIGRATION_FILES[65],'080_product_manufacturer_barcode_aliases.sql');

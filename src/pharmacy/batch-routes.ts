@@ -178,4 +178,61 @@ export async function registerPharmacyBatchRoutes(app:FastifyInstance){
       reply.code(result.replayed?200:201);
       return result.response;
     });
+
+  // Explicit original physical handover sources for inspected pharmacy returns.
+  // The UI must select the exact source when an invoice line has multiple SALE
+  // movements. No guessing based on FEFO or invoice line totals.
+  app.get('/api/shops/:shopId/pharmacy/orders/:invoiceId/return-sources',async request=>{
+    const {shopId,invoiceId}=params.extend({invoiceId:uuid}).parse(request.params);
+    const actor=await authorize(request,shopId);
+    return scopedTx(shopId,async tx=>{
+      const member=await tx.query(
+        `SELECT 1 FROM memberships WHERE shop_id=$1 AND user_id=$2
+         AND active AND role='OWNER' AND invite_revoked_at IS NULL`,[shopId,actor.id]);
+      if(member.rowCount!==1)fail(403,'PHARMACY_OWNER_REVOKED');
+      const order=await tx.query(
+        `SELECT 1 FROM invoices WHERE shop_id=$1 AND id=$2
+          AND tracked_order AND status='POSTED'`,[shopId,invoiceId]);
+      if(order.rowCount!==1)fail(404,'PHARMACY_ORDER_NOT_FOUND');
+      const lines=await tx.query<{id:string}>(
+        `SELECT l.id FROM invoice_lines l JOIN pharmacy_product_controls c
+          ON c.shop_id=l.shop_id AND c.product_id=l.product_id
+         WHERE l.shop_id=$1 AND l.invoice_id=$2 ORDER BY l.line_no,l.id`,
+        [shopId,invoiceId]);
+      const sources=await tx.query<{
+        invoice_line_id:string;original_sale_movement_id:string;
+        handover_on:string|null;sold_base:string;returned_base:string
+      }>(
+        `SELECT m.invoice_line_id,m.id AS original_sale_movement_id,
+           h.handed_over_on::text AS handover_on,
+           (-m.delta_pieces)::text AS sold_base,
+           COALESCE((SELECT SUM(e.pieces) FROM pharmacy_batch_events e
+             WHERE e.shop_id=m.shop_id AND e.kind='QUARANTINE_RETURN'
+               AND e.original_sale_event_id IN (
+                 SELECT orig.id FROM pharmacy_batch_events orig
+                  WHERE orig.shop_id=m.shop_id AND orig.stock_movement_id=m.id
+                   AND orig.kind='SALE'
+               )),0)::text AS returned_base
+         FROM stock_movements m JOIN invoice_lines l ON
+           l.shop_id=m.shop_id AND l.id=m.invoice_line_id
+          JOIN pharmacy_product_controls c ON c.shop_id=l.shop_id
+           AND c.product_id=l.product_id
+          LEFT JOIN invoice_handover_lines hl ON hl.shop_id=m.shop_id
+            AND hl.id=m.handover_line_id
+          LEFT JOIN invoice_handovers h ON h.shop_id=hl.shop_id AND h.id=hl.handover_id
+         WHERE m.shop_id=$1 AND l.invoice_id=$2 AND m.kind='SALE'
+         ORDER BY m.invoice_line_id,h.handed_over_on,m.id LIMIT 201`,
+        [shopId,invoiceId]);
+      if(sources.rows.length>200)fail(409,'PHARMACY_SOURCE_HISTORY_TOO_LARGE');
+      return {invoiceId,pharmacyLineIds:lines.rows.map(x=>x.id),
+        sources:sources.rows.map(x=>{
+          const rest=BigInt(x.sold_base)-BigInt(x.returned_base);
+          if(rest<0n)fail(409,'PHARMACY_SOURCE_RETURN_HISTORY_DRIFT');
+          return {invoiceLineId:x.invoice_line_id,
+            originalSaleMovementId:x.original_sale_movement_id,
+            handoverOn:x.handover_on,soldBase:x.sold_base,
+            returnedBase:x.returned_base,remainingBase:rest.toString()};
+        })};
+    },{isolation:'REPEATABLE READ',readOnly:true});
+  });
 }

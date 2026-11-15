@@ -69,7 +69,10 @@ async function getOrder(tx:PoolClient,shopId:string,orderId:string){
     l.base_units_per_pack::text AS "baseUnitsPerPack",
     l.ordered_base_units::text AS "orderedBaseUnits",l.unit_cost_minor::text AS "unitCostMinor",
     l.line_total_minor::text AS "lineTotalMinor",
-    COALESCE(received.base_units,0)::text AS "receivedBaseUnits"
+    EXISTS(SELECT 1 FROM pharmacy_product_controls pc
+       WHERE pc.shop_id=l.shop_id AND pc.product_id=l.product_id)
+       AS "pharmacyBatchRequired",
+     COALESCE(received.base_units,0)::text AS "receivedBaseUnits"
     FROM purchase_order_lines l LEFT JOIN (
       SELECT purchase_order_line_id,SUM(received_base_units) AS base_units
       FROM purchase_receipt_lines WHERE shop_id=$1 AND order_id=$2 GROUP BY purchase_order_line_id
@@ -267,6 +270,55 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
           fail(422,'PURCHASE_PRODUCT_INACTIVE','শুধু সক্রিয় স্টক ট্র্যাককৃত পণ্য গ্রহণ করা যাবে');
         products.set(productId,r.rows[0]);
       }
+      // A single supplier receipt may carry multiple separate original lots of
+      // the same medicine. Cumulative stock is computed in receipt-line order,
+      // not repeatedly from the original locked product row.
+      const runningStock=new Map([...products].map(([id,p])=>[id,BigInt(p.stock_on_hand)]));
+      const pharmacyRows=await tx.query<{
+        product_id:string;enabled:boolean;legal_class:string;
+        regulatory_verified_at:Date|null;approved_at:Date|null
+      }>(
+        `SELECT product_id,enabled,legal_class,regulatory_verified_at,approved_at
+           FROM pharmacy_product_controls
+           WHERE shop_id=$1 AND product_id=ANY($2::uuid[])`,
+        [shopId,[...new Set(chosen.map(x=>x.line.product_id))]]);
+      const pharmacyByProduct=new Map(pharmacyRows.rows.map(x=>[x.product_id,x]));
+      const pharmacyNeeded=chosen.some(x=>pharmacyByProduct.has(x.line.product_id));
+      if(pharmacyNeeded&&process.env.NODE_ENV==='production'&&
+         process.env.ENABLE_MUS04_PHARMACY!=='true')
+        fail(403,'PHARMACY_NOT_ACTIVATED','Pharmacy supplier receiving অনুমোদিত নয়');
+      if(pharmacyNeeded){
+        const global=await tx.query<{approved:boolean}>(
+          'SELECT approved FROM pharmacy_global_authority WHERE singleton_id=1');
+        if(global.rows[0]?.approved!==true)
+          fail(403,'PHARMACY_INDEPENDENT_APPROVAL_REQUIRED','Pharmacy approval নেই');
+      }
+      const today=(await tx.query<{today:string}>(
+        "SELECT (transaction_timestamp() AT TIME ZONE 'Asia/Dhaka')::date::text AS today")).rows[0].today;
+      for(const {input,line} of chosen){
+        const ctrl=pharmacyByProduct.get(line.product_id);
+        if(!ctrl){
+          if(input.pharmacyBatch)fail(422,'PHARMACY_LOT_NON_MEDICINE',
+            'সাধারণ পণ্যে medicine batch evidence যুক্ত করা যাবে না');
+          continue;
+        }
+        if(!ctrl.enabled||ctrl.legal_class!=='OTC'||
+           !ctrl.regulatory_verified_at||!ctrl.approved_at)
+          fail(403,'PHARMACY_REGULATORY_APPROVAL_MISSING',
+            'Medicine supplier receiving-এর অনুমোদন নেই');
+        if(!input.pharmacyBatch)
+          fail(422,'PHARMACY_GRN_ORIGINAL_BATCH_REQUIRED',
+            'প্রতি ওষুধের Purchase Line-এ original lot, expiry এবং reference দিন');
+        if(line.sale_unit_code!=='PCS')
+          fail(422,'PHARMACY_GRN_ORIGINAL_BATCH_REQUIRED',
+            'Medicine purchase must be measured in whole tablet/base pieces');
+        const batchInput=input.pharmacyBatch!;
+        const d=new Date(batchInput.expiresOn+'T00:00:00Z');
+        if(!Number.isFinite(d.getTime())||
+           d.toISOString().slice(0,10)!==batchInput.expiresOn||
+           batchInput.expiresOn<=today)
+          fail(422,'PHARMACY_GRN_EXPIRED','মেয়াদোত্তীর্ণ ওষুধ গ্রহণ করা যাবে না');
+      }
       const plans=chosen.map(({input,line})=>{
         const product=products.get(line.product_id)!;
         if(line.sale_unit_code!==product.unit_code)
@@ -276,10 +328,11 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
           receivedBeforeBaseUnits:cumulative.get(line.id)??'0',receivePacks:input.receivePacks,
           costPerPackMinor:line.unit_cost_minor
         }));
-        const before=BigInt(product.stock_on_hand);
+        const before=runningStock.get(line.product_id)!;
         const after=before+BigInt(plan.receivedBaseUnits);
         if(after>1_000_000_000n)
           fail(422,'PURCHASE_STOCK_LIMIT','পণ্য স্টকের অনুমোদিত সীমা অতিক্রম করছে');
+        runningStock.set(line.product_id,after);
         return {line,input,plan,before:before.toString(),after:after.toString()};
       });
       const total=plans.reduce((sum,x)=>sum+BigInt(x.plan.receiptCostMinor),0n);
@@ -301,6 +354,18 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
           [shopId,receiptId,orderId,line.id,line.product_id,input.receivePacks,
             plan.receivedBaseUnits,plan.receiptCostMinor,before,after]);
+        if(input.pharmacyBatch){
+          const batch=await tx.query<{id:string}>(
+            `INSERT INTO pharmacy_batches
+              (shop_id,product_id,batch_number,expires_on,evidence_reference,
+               created_by,purchase_receipt_line_id)
+             VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
+            [shopId,line.product_id,input.pharmacyBatch.batchNumber,
+             input.pharmacyBatch.expiresOn,input.pharmacyBatch.sourceReference,
+             actor.id,received.rows[0].id]);
+          if(batch.rowCount!==1)fail(409,'PHARMACY_GRN_LOT_INSERT_FAILED',
+            'Supplier GRN থেকে medicine batch তৈরি হয়নি');
+        }
         const updated=await tx.query(`UPDATE catalog_products SET stock_on_hand=$3,updated_at=now()
           WHERE shop_id=$1 AND id=$2 AND stock_on_hand=$4 RETURNING id`,
           [shopId,line.product_id,after,before]);

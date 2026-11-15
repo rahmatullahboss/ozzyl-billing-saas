@@ -94,7 +94,8 @@ export async function returnPartialTrackedOrder(tx:OrderTx,actor:ShopActor,id:st
     orderFail('DUPLICATE_RETURN_LINE','একই পণ্য একাধিকবার দেওয়া হয়েছে',422);
   let credit=0n;
   const effects:Array<{invoiceLineId:string;quantity:string;unhandedQuantity:string;
-    receivedQuantity:string;inspected:boolean;restockable:boolean;creditMinor:string}>=[];
+    receivedQuantity:string;inspected:boolean;restockable:boolean;creditMinor:string;
+    originalSaleMovementId?:string}>=[];
   let allReturned=true;
   for(const l of original.rows){
     const old=pastById.get(l.id);
@@ -115,6 +116,7 @@ export async function returnPartialTrackedOrder(tx:OrderTx,actor:ShopActor,id:st
         unhandedQuantity:asQuantity(qty-received),
         receivedQuantity:chosen.receivedQuantity,
         inspected:chosen.inspected===true,restockable:chosen.restockable,
+        originalSaleMovementId:chosen.originalSaleMovementId,
         creditMinor:lineCredit.toString()});
       if(prevQty+qty<originalQty)allReturned=false;
     }else if(prevQty<originalQty)allReturned=false;
