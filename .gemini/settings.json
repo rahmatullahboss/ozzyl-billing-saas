@@ -3,8 +3,11 @@
     "rea": {
       "command": "npx",
       "args": [
-        "-y",
-        "rea-agents@6.9.0",
+        "--yes",
+        "--package=node@22.23.4",
+        "--package=rea-agents@6.9.0",
+        "--",
+        "rea",
         "mcp"
       ]
     }
