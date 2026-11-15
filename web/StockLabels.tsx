@@ -265,8 +265,8 @@ export function StockLabels({shopId,products,onClose}:{shopId:string;products:It
             {unitProfiles.length>1&&<select aria-label={q.product.name+' label selling unit'} value={unitByProduct[q.product.id]??''}
               onChange={e=>setLabelUnit(q.product.id,e.target.value)}>
               <option value="">Original product label</option>
-              {unitProfiles.map(profile=><option key={profile.id} value={profile.id} disabled={!profile.barcodeCode}>
-                {profile.label} · {profile.barcodeCode?'unit barcode':'barcode not configured'}
+              {unitProfiles.map(profile=><option key={profile.id} value={profile.id} disabled={!profile.barcode}>
+                {profile.label} · {profile.barcode?'unit barcode':'barcode not configured'}
               </option>)}
             </select>}
           </span>
