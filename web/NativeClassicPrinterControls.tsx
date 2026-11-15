@@ -3,7 +3,7 @@ import {Bluetooth,CheckCircle2,Link2Off,Printer,ShieldCheck} from 'lucide-react'
 import type {PrintableInvoice} from './InvoiceTemplates.js';
 import type {ReceiptTemplate} from '../shared/print-profile-contract.js';
 import {connectClassicPrinter,disconnectClassicPrinter,listPairedClassicPrinters,printClassicReceipt,printClassicCanvas,
-  type PairedClassicPrinter} from './native-classic-printer.js';
+  classicReceiptPrintKey,requiresClassicReprintConfirmation,type PairedClassicPrinter} from './native-classic-printer.js';
 import {storedReceiptCutMode,saveReceiptCutMode} from './receipt-cut-settings.js';
 import type {ReceiptCutMode} from './thermal-receipt.js';
 
@@ -21,6 +21,11 @@ export function NativeClassicPrinterControls({bill,paper,template,renderCanvas,l
   const [progress,setProgress]=useState(0);
   const [busy,setBusy]=useState(false);
   const [cutMode,setCutMode]=useState<ReceiptCutMode>('OFF');
+  const [confirmReprint,setConfirmReprint]=useState(false);
+  // A successful transport write is NOT proof of physical paper output. It is
+  // enough to require explicit consent before sending the same receipt again.
+  const lastSentReceipt=useRef<string|null>(null);
+  const receiptKey=classicReceiptPrintKey(bill,connection?.address??null);
   // A synchronous guard prevents two clicks in the same React render tick from printing twice.
   const inFlight=useRef(false);
   async function action(task:()=>Promise<void>){
@@ -29,6 +34,25 @@ export function NativeClassicPrinterControls({bill,paper,template,renderCanvas,l
     try{await task();}
     catch(e){setError((e as Error).message||(en?'Bluetooth printer failed':'Bluetooth printer ব্যর্থ'));}
     finally{inFlight.current=false;setBusy(false);}
+  }
+  function sendPrint(){
+    void action(async()=>{
+      setProgress(0);
+      try{
+        const onProgress=(n:number,total:number)=>setProgress(Math.round(n*100/total));
+        if(renderCanvas){
+          await printClassicCanvas(await renderCanvas(),{cutMode,onProgress});
+        }else if(bill){
+          await printClassicReceipt(bill,paper,{template,cutMode,onProgress});
+        }else throw new Error('Print document is missing');
+        lastSentReceipt.current=receiptKey;
+        setConfirmReprint(false);
+        setStatus(en?'Print data sent. Check the paper before printing again.':'প্রিন্ট ডেটা পাঠানো হয়েছে। কাগজ বের হয়েছে কি না যাচাই করুন।');
+      }catch(e){
+        setConnection(null);setConfirmReprint(false);
+        throw Error((en?'The ticket may have printed partially. Check the paper before retrying. ':'আংশিক প্রিন্ট হতে পারে। কাগজ যাচাই করে তারপর পুনরায় চেষ্টা করুন। ')+(e as Error).message);
+      }
+    });
   }
   return <section className="ble-receipt-panel" aria-label={en?'Android Bluetooth Classic POS printer':'Android Bluetooth Classic POS প্রিন্টার'}>
     <div className="ble-panel-heading"><Bluetooth size={19}/><div><strong>{en?'Android Bluetooth Classic printer':'Android Bluetooth Classic প্রিন্টার'}</strong><small>Paired SPP / ESC-POS · {paper==='POS58'?'58mm':'80mm'}</small></div></div>
@@ -46,29 +70,26 @@ export function NativeClassicPrinterControls({bill,paper,template,renderCanvas,l
           {printers.map(device=><option key={device.address} value={device.address}>{device.name}</option>)}
         </select>
         <button type="button" className="secondary" disabled={busy||!selected} onClick={()=>void action(async()=>{
-          const device=await connectClassicPrinter(selected);setConnection(device);setCutMode(storedReceiptCutMode(device.address));setStatus(en?'Printer connected.':'প্রিন্টার কানেক্ট হয়েছে।');
+          const device=await connectClassicPrinter(selected);setConnection(device);setCutMode(storedReceiptCutMode(device.address));setConfirmReprint(false);setStatus(en?'Printer connected.':'প্রিন্টার কানেক্ট হয়েছে।');
         })}>{en?'Connect':'কানেক্ট করুন'}</button>
       </>}
     </div>}
     {connection&&<div className="ble-controls">
-      <button type="button" className="primary" disabled={busy} onClick={()=>void action(async()=>{
-        setProgress(0);
-        try{
-          const onProgress=(n:number,total:number)=>setProgress(Math.round(n*100/total));
-          if(renderCanvas){
-            await printClassicCanvas(await renderCanvas(),{cutMode,onProgress});
-          }else if(bill){
-            await printClassicReceipt(bill,paper,{template,cutMode,onProgress});
-          }else throw new Error('Print document is missing');
-          setStatus(en?'Print data sent. Check the paper before printing again.':'প্রিন্ট ডেটা পাঠানো হয়েছে। কাগজ বের হয়েছে কি না যাচাই করুন।');
-        }catch(e){
-          setConnection(null);
-          throw Error((en?'The ticket may have printed partially. Check the paper before retrying. ':'আংশিক প্রিন্ট হতে পারে। কাগজ যাচাই করে তারপর পুনরায় চেষ্টা করুন। ')+(e as Error).message);
-        }
-      })}><Printer size={16}/>{busy?(en?'Sending…':'পাঠানো হচ্ছে…'):(en?'Print on Android':'Android-এ প্রিন্ট করুন')}</button>
+      <button type="button" className="primary" disabled={busy||confirmReprint} onClick={()=>{
+        if(inFlight.current)return;
+        if(requiresClassicReprintConfirmation(lastSentReceipt.current,receiptKey)){setConfirmReprint(true);return;}
+        sendPrint();
+      }}><Printer size={16}/>{busy?(en?'Sending…':'পাঠানো হচ্ছে…'):(en?'Print on Android':'Android-এ প্রিন্ট করুন')}</button>
       <button type="button" className="secondary" disabled={busy} onClick={()=>void action(async()=>{
-        await disconnectClassicPrinter();setConnection(null);setProgress(0);
+        await disconnectClassicPrinter();setConnection(null);setProgress(0);setConfirmReprint(false);
       })}><Link2Off size={16}/>{en?'Disconnect':'ডিসকানেক্ট'}</button>
+    </div>}
+    {connection&&confirmReprint&&<div className="ble-reprint-confirm" role="alert">
+      <p>{en?'This receipt was already sent to this printer. Check the paper. Send another copy only if needed.':'এই বিলটি এই প্রিন্টারে আগেই পাঠানো হয়েছে। আগে কাগজ যাচাই করুন। প্রয়োজন হলেই আরেক কপি পাঠান।'}</p>
+      <div className="ble-controls">
+        <button type="button" className="secondary" disabled={busy} onClick={()=>setConfirmReprint(false)}>{en?'Cancel':'বাতিল'}</button>
+        <button type="button" className="primary" disabled={busy} onClick={sendPrint}>{en?'Confirm reprint':'আবার প্রিন্ট নিশ্চিত করুন'}</button>
+      </div>
     </div>}
     {connection&&<label className="ble-speed">{en?'Auto cut (cutter-supported printers)':'অটো-কাট (cutter সমর্থিত প্রিন্টার)'}
       <select aria-label="Bluetooth auto cut" value={cutMode} disabled={busy} onChange={e=>{

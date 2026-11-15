@@ -102,6 +102,29 @@ test('receipt modal dark buttons are visible and selected template controls rema
   expect(styles.picker.foreground).toBe('rgb(234, 248, 244)');
 });
 
+test('light receipt modal danger labels remain legible, even when disabled',async({page})=>{
+  await page.goto('/login');
+  const result=await page.evaluate(()=>{
+    const old=document.documentElement.getAttribute('data-ozzyl-theme');
+    document.documentElement.setAttribute('data-ozzyl-theme','light');
+    const parent=document.createElement('div');parent.className='modal-wrap';
+    parent.innerHTML='<section class="modal receipt-modal"><div class="modal-actions"><button class="danger-btn">Void</button><button class="danger-btn" disabled>Refund</button></div></section>';
+    document.body.append(parent);
+    const controls=[...parent.querySelectorAll('button')].map(button=>{
+      const css=getComputedStyle(button);return {foreground:css.color,background:css.backgroundColor,opacity:Number(css.opacity)};
+    });
+    parent.remove();
+    if(old===null)document.documentElement.removeAttribute('data-ozzyl-theme');
+    else document.documentElement.setAttribute('data-ozzyl-theme',old);
+    return controls;
+  });
+  for(const control of result){
+    expect(control.foreground).toBe('rgb(255, 255, 255)');
+    expect(control.background).toBe('rgb(146, 50, 66)');
+    expect(control.opacity).toBeGreaterThanOrEqual(.8);
+  }
+});
+
 test('all six photo receipt DOM layouts show customer, preserve real total and hide zero due',async({page})=>{
   for(const paper of ['POS58','POS80'] as const){
     for(const kind of ['premium','clean','bilingual'] as const){

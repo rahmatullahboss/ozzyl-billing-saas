@@ -204,6 +204,12 @@
 html[data-ozzyl-theme="dark"] .modal-wrap .receipt-modal .receipt-quick-template select{
   background:#102f38!important;color:#f1fffa!important;border-color:#83aaa6!important;
 }
+/* A light or dark receipt modal must never render nearly-white labels on pale danger controls. */
+.receipt-modal .modal-actions .danger-btn{
+  background:#923242!important;color:#fff!important;-webkit-text-fill-color:#fff!important;
+  border:1px solid #bd5968!important;
+}
+.receipt-modal .modal-actions .danger-btn:disabled{opacity:.82!important}
 html[data-ozzyl-theme="dark"] .modal-wrap .receipt-modal .modal-actions .danger-btn{
   background:#84303d!important;color:#fff!important;border:1px solid #ed8992!important;
   -webkit-text-fill-color:#fff!important;
