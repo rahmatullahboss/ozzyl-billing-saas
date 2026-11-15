@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {formatBDT} from '../src/money.js';
+import {mergeNativeScanSelection} from '../web/retail/native-scanner-cart.js';
+import type {ShopProduct} from '../web/StoreTools.js';
 import {
   activeSellingUnits,availableInSellingUnit,receiptUnitDisplay,selectedSellingUnit,
   sellingCartKey,sellingUnitPriceHint,labelProductForSellingUnit,type SellingUnitView
@@ -94,4 +96,48 @@ test('MUS-02B: selected packaging label keeps its own scannable barcode and hist
   assert.throws(()=>labelProductForSellingUnit({
     id:'p1',name:'Soap',sku:'SO-001',barcodeCode:'OZ-PCS',unitPriceMinor:1500
   },{...box,barcodeCode:null}),/barcode/i);
+});
+
+test('MUS-02B: authenticated native unit scan keeps Piece and Box as distinct cart rows',()=>{
+  const scanned={...product,name:'Soap',active:true,unitPriceMinor:1500,barcodeCode:'OZ-PCS'} as ShopProduct;
+  const quote={sellingUnitId:box.id,sellingUnitPriceMinor:14999,
+    baseUnitsPerSellingUnit:'12',tier:'RETAIL' as const,authorized:true as const};
+  const first=mergeNativeScanSelection([],[
+    {selection:{barcode:'OZ-PCS',steps:2},product:scanned},
+    {selection:{barcode:'OZ-BOX',steps:1},product:scanned,sellingUnitQuote:quote}
+  ],()=>crypto.randomUUID());
+  assert.equal(first.length,2);
+  assert.equal(first[0].quantity,'2');
+  assert.equal(first[1].quantity,'1');
+  assert.equal(first[1].sellingUnitId,'box-v3');
+  assert.equal(first[1].price,'149.99');
+  const same=mergeNativeScanSelection(first,[
+    {selection:{barcode:'OZ-BOX',steps:2},product:scanned,sellingUnitQuote:quote}
+  ],()=>crypto.randomUUID());
+  assert.equal(same.length,2);
+  assert.equal(same[1].quantity,'3');
+  assert.equal(same[0].quantity,'2');
+});
+
+test('MUS-02B: simultaneous unit scans cannot exceed shared physical stock',()=>{
+  const scanned={...product,name:'Soap',active:true,unitPriceMinor:1500,
+    barcodeCode:'OZ-PCS',availablePieces:12} as ShopProduct;
+  const quote={sellingUnitId:box.id,sellingUnitPriceMinor:14999,
+    baseUnitsPerSellingUnit:'12',tier:'RETAIL' as const,authorized:true as const};
+  const original=[{id:'old',description:'',quantity:'1',price:'0'}];
+  assert.throws(()=>mergeNativeScanSelection(original,[
+    {selection:{barcode:'OZ-PCS',steps:1},product:scanned},
+    {selection:{barcode:'OZ-BOX',steps:1},product:scanned,sellingUnitQuote:quote}
+  ],()=>crypto.randomUUID()),/স্টক/);
+  assert.deepEqual(original,[{id:'old',description:'',quantity:'1',price:'0'}]);
+});
+
+test('MUS-02B: forged or mismatched unit quote cannot select a different barcode',()=>{
+  const scanned={...product,name:'Soap',active:true,unitPriceMinor:1500,barcodeCode:'OZ-PCS'} as ShopProduct;
+  assert.throws(()=>mergeNativeScanSelection([],[
+    {selection:{barcode:'OZ-PCS',steps:1},product:scanned,sellingUnitQuote:{
+      sellingUnitId:box.id,sellingUnitPriceMinor:14999,baseUnitsPerSellingUnit:'12',
+      tier:'RETAIL',authorized:true
+    }}
+  ],()=>crypto.randomUUID()),/barcode/i);
 });
