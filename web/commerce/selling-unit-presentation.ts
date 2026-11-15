@@ -10,6 +10,8 @@ export type SellingUnitView={
   retailPriceMinor:number;
   wholesalePriceMinor?:number|null;
   wholesaleMinQuantity?:string|null;
+  /** Display only with explicit server entitlement, never inferred from role. */
+  wholesaleAuthorized?:boolean;
   barcodeCode?:string|null;
   isDefault?:boolean;
   active?:boolean;
