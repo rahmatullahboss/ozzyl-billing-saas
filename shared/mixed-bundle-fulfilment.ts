@@ -5,9 +5,10 @@ import {
 
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MAX=1_000_000_000n;
-function nat(x:string,label:string,nonzero=false):bigint{
+const MAX_MONEY=10_000_000_000n;
+function nat(x:string,label:string,nonzero=false,limit=MAX):bigint{
   if(typeof x!=='string'||!/^(0|[1-9][0-9]*)$/.test(x))throw new RangeError(label+'_INVALID');
-  const n=BigInt(x);if(n>MAX)throw new RangeError(label+'_LIMIT');
+  const n=BigInt(x);if(n>limit)throw new RangeError(label+'_LIMIT');
   if(nonzero&&n===0n)throw new RangeError(label+'_ZERO');
   return n;
 }
@@ -49,14 +50,14 @@ export function snapshotAuthorizedBundle(input:{
   const plan=planMixedBundle(input);
   // Must be possible to hand over exactly ONE bundle even in a partial handover.
   const one=planMixedBundle({...input,bundleQuantity:'1'});
-  const price=nat(input.unitPriceMinor,'BUNDLE_PRICE');
+  const price=nat(input.unitPriceMinor,'BUNDLE_PRICE',false,MAX_MONEY);
   let assigned=0n;
   const components=plan.components.map((row,index)=>{
     const trusted=input.components[index];
     if(!UUID.test(trusted.sellingUnitId))
       throw new RangeError('BUNDLE_PROFILE_INVALID');
     nat(trusted.sellingUnitVersion,'BUNDLE_PROFILE_VERSION',true);
-    const allocation=nat(trusted.allocatedPriceMinorPerBundle,'BUNDLE_ALLOCATION');
+    const allocation=nat(trusted.allocatedPriceMinorPerBundle,'BUNDLE_ALLOCATION',false,MAX_MONEY);
     assigned+=allocation;
     if(assigned>price)throw new RangeError('BUNDLE_ALLOCATION_EXCEEDS_PRICE');
     return Object.freeze({
@@ -123,10 +124,10 @@ export function planBundleReceivedReturn(input:{
   const delivered=nat(input.deliveredBaseUnits,'BUNDLE_DELIVERED_BASE');
   const prior=nat(input.previouslyReturnedBaseUnits,'BUNDLE_RETURNED_BASE');
   const newly=nat(input.newReceivedBaseUnits,'BUNDLE_RETURN_BASE',true);
-  const priorCredit=nat(input.alreadyCreditedMinor,'BUNDLE_PRIOR_CREDIT');
+  const priorCredit=nat(input.alreadyCreditedMinor,'BUNDLE_PRIOR_CREDIT',false,MAX_MONEY);
   if(delivered>sold||prior>delivered||prior+newly>delivered)
     throw new RangeError('BUNDLE_RETURN_EXCEEDS_HANDOVER');
-  const allocated=nat(c.allocatedMinorTotal,'BUNDLE_ALLOCATED_MONEY');
+  const allocated=nat(c.allocatedMinorTotal,'BUNDLE_ALLOCATED_MONEY',false,MAX_MONEY);
   const expectedPrior=allocated*prior/sold;
   if(priorCredit!==expectedPrior)throw new RangeError('BUNDLE_RETURN_CREDIT_DRIFT');
   const newCredit=allocated*(prior+newly)/sold;
