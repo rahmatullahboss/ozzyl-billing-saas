@@ -7,10 +7,10 @@ import {connectClassicPrinter,disconnectClassicPrinter,listPairedClassicPrinters
 import {storedReceiptCutMode,saveReceiptCutMode} from './receipt-cut-settings.js';
 import type {ReceiptCutMode} from './thermal-receipt.js';
 
-export function NativeClassicPrinterControls({bill,paper,template,renderCanvas,language='bn'}:{
+export function NativeClassicPrinterControls({bill,paper,template,renderCanvas,language='bn',ready=true}:{
   bill?:PrintableInvoice;paper:'POS58'|'POS80';template?:ReceiptTemplate;
   renderCanvas?:()=>Promise<HTMLCanvasElement>;
-  language?:'bn'|'en';
+  language?:'bn'|'en';ready?:boolean;
 }){
   const en=language==='en';
   const [printers,setPrinters]=useState<PairedClassicPrinter[]>([]);
@@ -36,6 +36,7 @@ export function NativeClassicPrinterControls({bill,paper,template,renderCanvas,l
     finally{inFlight.current=false;setBusy(false);}
   }
   function sendPrint(){
+    if(!ready)return;
     void action(async()=>{
       setProgress(0);
       try{
@@ -75,7 +76,7 @@ export function NativeClassicPrinterControls({bill,paper,template,renderCanvas,l
       </>}
     </div>}
     {connection&&<div className="ble-controls">
-      <button type="button" className="primary" disabled={busy||confirmReprint} onClick={()=>{
+      <button type="button" className="primary" disabled={busy||confirmReprint||!ready} onClick={()=>{
         if(inFlight.current)return;
         if(requiresClassicReprintConfirmation(lastSentReceipt.current,receiptKey)){setConfirmReprint(true);return;}
         sendPrint();
@@ -88,7 +89,7 @@ export function NativeClassicPrinterControls({bill,paper,template,renderCanvas,l
       <p>{en?'This receipt was already sent to this printer. Check the paper. Send another copy only if needed.':'এই বিলটি এই প্রিন্টারে আগেই পাঠানো হয়েছে। আগে কাগজ যাচাই করুন। প্রয়োজন হলেই আরেক কপি পাঠান।'}</p>
       <div className="ble-controls">
         <button type="button" className="secondary" disabled={busy} onClick={()=>setConfirmReprint(false)}>{en?'Cancel':'বাতিল'}</button>
-        <button type="button" className="primary" disabled={busy} onClick={sendPrint}>{en?'Confirm reprint':'আবার প্রিন্ট নিশ্চিত করুন'}</button>
+        <button type="button" className="primary" disabled={busy||!ready} onClick={sendPrint}>{en?'Confirm reprint':'আবার প্রিন্ট নিশ্চিত করুন'}</button>
       </div>
     </div>}
     {connection&&<label className="ble-speed">{en?'Auto cut (cutter-supported printers)':'অটো-কাট (cutter সমর্থিত প্রিন্টার)'}
@@ -103,6 +104,7 @@ export function NativeClassicPrinterControls({bill,paper,template,renderCanvas,l
       </select>
     </label>}
     {busy&&connection&&<div className="ble-progress" role="status">{en?'Sending: ':'পাঠানো হচ্ছে: '}{progress}% <progress max={100} value={progress}/></div>}
+    {!ready&&<p className="ble-instructions" role="status">{en?'Rendering the exact receipt bitmap before printing…':'প্রিন্টের জন্য একই রসিদের ছবি তৈরি হচ্ছে…'}</p>}
     {status&&<p className="ble-message" role="status"><CheckCircle2 size={15}/>{status}</p>}
     {error&&<p className="ble-error" role="alert">{error}</p>}
     <p className="ble-instructions"><ShieldCheck size={14}/>{en?'Only previously paired Bluetooth Classic SPP/ESC-POS printers. Not for BLE, USB or proprietary printers. Failed jobs are never resent automatically.':'শুধু আগে থেকে paired Bluetooth Classic SPP/ESC-POS প্রিন্টার। BLE, USB বা proprietary প্রিন্টারের জন্য এই adapter নয়। ব্যর্থ হলে স্বয়ংক্রিয়ভাবে পুনরায় পাঠানো হয় না।'}</p>

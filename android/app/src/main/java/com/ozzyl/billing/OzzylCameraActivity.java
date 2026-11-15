@@ -155,7 +155,9 @@ public final class OzzylCameraActivity extends ComponentActivity {
         target.setBackground(border);
         FrameLayout.LayoutParams targetSize=new FrameLayout.LayoutParams(dp(280),dp(150),Gravity.CENTER);
         cameraFrame.addView(target,targetSize);
-        screen.addView(cameraFrame,new LinearLayout.LayoutParams(-1,0,11));
+        // Compact live view: reserve 60% of the remaining screen for the scanned cart.
+        // Camera view stays large enough for the 280×150 dp targeting rectangle.
+        screen.addView(cameraFrame,new LinearLayout.LayoutParams(-1,0,2));
 
         LinearLayout lower=new LinearLayout(this);
         lower.setOrientation(LinearLayout.VERTICAL);
@@ -163,7 +165,7 @@ public final class OzzylCameraActivity extends ComponentActivity {
         lower.setPadding(dp(13),dp(10),dp(13),dp(6));
         LinearLayout summary=new LinearLayout(this);
         summary.setGravity(Gravity.CENTER_VERTICAL);
-        countView=label("স্ক্যান: ০টি পণ্য",17,INK,true);
+        countView=label("কার্ট · স্ক্যান: ০টি পণ্য",17,INK,true);
         summary.addView(countView,new LinearLayout.LayoutParams(0,dp(36),1));
         grandTotalView=label("৳ ০.০০",16,TEAL,true);
         summary.addView(grandTotalView,lp(-2,dp(36)));
@@ -183,7 +185,7 @@ public final class OzzylCameraActivity extends ComponentActivity {
         listView.addView(empty,lp(-1,dp(100)));
         scroll.addView(listView,lp(-1,-2));
         lower.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        screen.addView(lower,new LinearLayout.LayoutParams(-1,0,10));
+        screen.addView(lower,new LinearLayout.LayoutParams(-1,0,3));
 
         BarcodeScannerOptions options=new BarcodeScannerOptions.Builder()
             // Printed Ozzyl Code 128 / QR plus real-packaged EAN-8, EAN-13 and UPC-A.
@@ -350,7 +352,7 @@ public final class OzzylCameraActivity extends ComponentActivity {
         }
         int count=0;
         for(OzzylScannerCart.Product item:cart.items())count+=item.steps;
-        countView.setText("পণ্য: "+cart.size()+" ধরন · পরিমাণ: "+count);
+        countView.setText("কার্ট · পণ্য: "+cart.size()+" ধরন · পরিমাণ: "+count);
         grandTotalView.setText(cart.hasGroupSelection()?"বক্স/শেলফ: বিলে ফিরে পণ্য ও পরিমাণ বাছুন":
             "৳ "+String.format(Locale.ROOT,"%.2f",cart.estimatedTotalMinor()/100.0));
         productScroll.post(()->productScroll.scrollTo(0,scrollPosition));
