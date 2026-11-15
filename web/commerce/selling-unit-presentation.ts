@@ -96,8 +96,9 @@ export function receiptUnitDisplay(line:SellingUnitInvoiceSnapshot):{
   quantity:string;price:string;conversion:string;newSnapshot:boolean;valid:boolean
 }{
   const newSnapshot=Boolean(
-    line.sellingUnitId||line.sellingUnitCode||line.sellingQuantity||
-    line.sellingFactor||line.sellingUnitPriceMinor!==undefined&&line.sellingUnitPriceMinor!==null);
+    line.sellingUnitId||line.sellingUnitVersion!=null||line.sellingUnitCode||
+    line.sellingUnitLabel||line.sellingQuantity||line.sellingFactor||
+    line.sellingUnitPriceMinor!=null||line.baseStockUnits||line.priceMode);
   if(!newSnapshot){
     const unit=line.unitCode??'PCS';
     return {
@@ -112,6 +113,13 @@ export function receiptUnitDisplay(line:SellingUnitInvoiceSnapshot):{
      !positiveFactor(line.sellingFactor)||
      !Number.isSafeInteger(line.sellingUnitVersion)||Number(line.sellingUnitVersion)<=0||
      !positiveFactor(line.baseStockUnits)){
+    return {quantity:'Unit snapshot unavailable',price:'—',conversion:'',newSnapshot:true,valid:false};
+  }
+  const [whole,fraction='']=line.sellingQuantity.split('.');
+  const scaledQuantity=BigInt(whole)*1000n+BigInt(fraction.padEnd(3,'0'));
+  const resultingMilli=scaledQuantity*BigInt(line.sellingFactor);
+  if(resultingMilli%1000n!==0n||
+     resultingMilli/1000n!==BigInt(line.baseStockUnits)){
     return {quantity:'Unit snapshot unavailable',price:'—',conversion:'',newSnapshot:true,valid:false};
   }
   return {
