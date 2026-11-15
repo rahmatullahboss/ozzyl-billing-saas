@@ -166,8 +166,10 @@
 
 /* MUS-02B: compact, accessible unit selection; existing full-screen POS remains intact. */
 .pos-selling-unit-choice{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;max-width:100%;padding:4px 0}
-.pos-selling-unit-choice label{display:flex;gap:5px;align-items:center;min-width:0;font-size:12px;color:var(--text-muted,var(--text,#475569))}
-.pos-selling-unit-choice select{max-width:190px;min-height:34px;border:1px solid var(--border,#94a3b8);border-radius:6px;background:var(--surface,#fff);color:var(--text,#0f172a);font-size:12px}
-.pos-selling-unit-choice small{font-size:11px;line-height:1.35;color:var(--text-muted,var(--text,#475569))}
+.pos-selling-unit-choice label{display:flex;gap:5px;align-items:center;min-width:0;font-size:12px;color:var(--brand-muted,#475569)}
+.pos-selling-unit-choice select{max-width:190px;min-height:34px;border:1px solid var(--brand-border,#94a3b8);border-radius:6px;background:var(--brand-surface,#fff);color:var(--brand-ink,#0f172a);font-size:12px}
+.pos-selling-unit-choice small{font-size:11px;line-height:1.35;color:var(--brand-muted,#475569)}
 .pos-selling-unit-warning{color:var(--danger,#b91c1c);font-size:12px}
 @media(max-width:680px){.pos-selling-unit-choice{flex-direction:column;align-items:stretch}.pos-selling-unit-choice select{max-width:100%;flex:1}}
+
+html[data-ozzyl-theme="dark"] .app .pos-selling-unit-warning{color:#ffa9a9}
