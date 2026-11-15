@@ -1,6 +1,6 @@
 # Ozzyl Billing — Auth P0 086 forward-only release evidence (2026-11-15)
 
-**Status:** Source implementation candidate; not applied to live PostgreSQL. No runtime restart, migration or customer/session edits in this activity.
+**Current production status (15 November 2026): APPLIED.** SQL086 ran successfully in the canonical 62→72 transactional migration on the same VPS; post-migration live read-only ACL found generic `ozzyl_app` sessions DELETE **false**, protected Auth Control sessions DELETE **true** and schema migration 086 recorded once. App-only Docker image `e6ba1c08` is healthy. See [actual production cutover evidence](../A00-20261115-PRODUCTION-CUTOVER-EVIDENCE-BN.md). Below are the historical pre-release design and checks.
 
 ## Why 086 exists
 

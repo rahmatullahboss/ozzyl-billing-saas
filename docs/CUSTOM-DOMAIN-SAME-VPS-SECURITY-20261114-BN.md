@@ -4,6 +4,8 @@
 
 **Production read-only configuration check (14 November 2026):** বর্তমান Billing VPS-এর protected production environment-এ `DOMAIN_CONTROL_DATABASE_URL`, `OZZYL_CF_SAAS_ZONE_ID`, `OZZYL_CF_SAAS_API_TOKEN` এবং `OZZYL_STOREFRONT_CNAME_TARGET`—চারটিই configured নয়। তাই API fail-closed; কোনো বাস্তব custom domain/TLS activation দাবি করা যাবে না। Credential/zone/site validation ছাড়া কাল্পনিক value বসানো বা existing provider permissions বাড়ানো নিষিদ্ধ।
 
+**Deployment update (15 November 2026):** SQL083 command-only security and verified-host resolver are now installed in production as part of the **72/72 migration**. The production `DOMAIN_CONTROL_DATABASE_URL` and independent Cloudflare for SaaS/DNS/TLS configuration remain unconfigured, so real merchant custom-domain activation is still **OFF/HOLD**. This is intentional fail-closed behavior; core Billing on the same VPS is live. See [A00 production cutover](A00-20261115-PRODUCTION-CUTOVER-EVIDENCE-BN.md).
+
 ## Architecture: নতুন VPS নয়
 
 Ozzyl Billing-এর Fastify/React/PostgreSQL/Docker **বর্তমান একই VPS-এ** চলবে। দোকানদার তাদের নিজস্ব `shop.example.com` ব্যবহার করলে HTTP request প্রথমে **Cloudflare for SaaS (Custom Hostnames)**-এর DNS/TLS edge-এ পৌঁছাবে, তারপর বর্তমান Billing origin/tunnel-এ যাবে। একটি Verified hostname কেবল তার নিজের shop-এর public storefront দেখাবে; billing API, cashier/admin route, অন্য shop বা private API প্রকাশ করবে না। Database tenancy ও RLS অপরিবর্তিত।
