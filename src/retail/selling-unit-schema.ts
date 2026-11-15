@@ -24,7 +24,7 @@ export const sellingUnitBody=z.object({
   if((value.wholesalePriceMinor===null)!==(value.wholesaleMinQuantity===null))
     ctx.addIssue({code:'custom',message:'Wholesale price and minimum quantity must be paired'});
 });
-export const sellingUnitUpdateBody=sellingUnitBody.extend({
+export const sellingUnitUpdateBody=sellingUnitBody.safeExtend({
   expectedVersion:z.number().int().min(1).max(2_147_483_646),
   reason:z.string().trim().min(3).max(240)
 }).strict();
