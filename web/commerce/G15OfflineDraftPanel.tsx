@@ -1,5 +1,5 @@
 import React,{useEffect,useState} from 'react';
-import type {G15Draft,G15Catalog} from './g15-offline-store.js';
+import type {G15Draft,G15Catalog,G15Identity} from './g15-offline-store.js';
 import {
   G15DraftSyncCoordinator,g15StatusText,type G15Review
 } from './g15-draft-sync.js';
@@ -12,15 +12,23 @@ import './g15-offline-panel.css';
  */
 export function G15OfflineDraftPanel(props:{
   coordinator:G15DraftSyncCoordinator;
+  /** Authenticated actor/shop scope; A00 must update on every session switch. */
+  identity:G15Identity|null;
   catalog:G15Catalog|null;
   catalogStale:boolean;
   online:boolean;
   language:'bn'|'en';
 }){
-  const {coordinator,catalog,catalogStale,online,language}=props;
+  const {coordinator,identity,catalog,catalogStale,online,language}=props;
   const bn=language==='bn';
-  const [drafts,setDrafts]=useState<G15Draft[]>([]);
-  const [review,setReview]=useState<G15Review|null>(null);
+  const scope=identity?identity.shopId+':'+identity.actorId:'';
+  const [draftSnapshot,setDraftSnapshot]=useState<{scope:string;items:G15Draft[]}>({scope:'',items:[]});
+  const [reviewSnapshot,setReviewSnapshot]=useState<{scope:string;item:G15Review|null}>({scope:'',item:null});
+  // These guards apply DURING render, before useEffect runs on an identity change.
+  const drafts=scope&&draftSnapshot.scope===scope?draftSnapshot.items:[];
+  const review=scope&&reviewSnapshot.scope===scope?reviewSnapshot.item:null;
+  const setDrafts=(items:G15Draft[])=>setDraftSnapshot({scope,items});
+  const setReview=(item:G15Review|null)=>setReviewSnapshot({scope,item});
   const [confirmed,setConfirmed]=useState(false);
   const [acceptedPrice,setAcceptedPrice]=useState(false);
   const [loading,setLoading]=useState(false);
@@ -32,10 +40,14 @@ export function G15OfflineDraftPanel(props:{
   };
   useEffect(()=>{
     let active=true;
-    void coordinator.list().then(rows=>{if(active)setDrafts(rows);})
-      .catch(()=>{if(active)setProblem(bn?'সংরক্ষিত খসড়া পড়া যায়নি।':'Stored drafts unavailable.');});
+    setDrafts([]);setReview(null);setConfirmed(false);setAcceptedPrice(false);
+    setProblem('');setLoading(false);
+    if(identity){
+      void coordinator.list().then(rows=>{if(active)setDrafts(rows);})
+        .catch(()=>{if(active)setProblem(bn?'সংরক্ষিত খসড়া পড়া যায়নি।':'Stored drafts unavailable.');});
+    }
     return ()=>{active=false;};
-  },[coordinator,bn]);
+  },[coordinator,scope,bn]);
   const call=async(action:()=>Promise<void>)=>{
     if(loading)return;
     setLoading(true);setProblem('');
@@ -44,7 +56,8 @@ export function G15OfflineDraftPanel(props:{
       'Request not confirmed. Review the original draft.');}
     finally{setLoading(false);}
   };
-  const names=new Map(catalog?.products.map(p=>[p.id,p.name])??[]);
+  const scopedCatalog=identity&&catalog?.shopId===identity.shopId?catalog:null;
+  const names=new Map(scopedCatalog?.products.map(p=>[p.id,p.name])??[]);
   return <section className="g15-offline-panel" aria-label={bn?'অফলাইন খসড়া':'Offline drafts'}>
     <header>
       <h3>{bn?'অফলাইন কার্ট খসড়া':'Offline cart drafts'}</h3>
