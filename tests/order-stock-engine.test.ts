@@ -246,3 +246,43 @@ test('tracking switched OFF after reservation still consumes physical pieces',as
   assert.equal(db.state.products.p.reserved_pieces,'3');
   assert.equal(db.state.movements.length,1);
 });
+
+test('MUS-02A carton+box+piece share exactly one stock balance through reservation and handover replay',async()=>{
+  const db=new FakeStockDb();db.invoice('mix');db.product('soap',240);
+  db.line('mix','carton','soap','1');
+  db.line('mix','box','soap','1');
+  db.line('mix','piece','soap','3');
+  Object.assign(db.state.lines.carton,{selling_factor:'120',selling_unit_id:'u-carton'});
+  Object.assign(db.state.lines.box,{selling_factor:'12',selling_unit_id:'u-box'});
+  Object.assign(db.state.lines.piece,{selling_factor:'1',selling_unit_id:'u-piece'});
+  const reserved=await db.tx(tx=>reserveTrackedOrderStock(tx,'shop','mix'));
+  assert.deepEqual(reserved.reservedByLine.map(x=>x.pieces).sort((a,b)=>a-b),[3,12,120]);
+  assert.equal(db.state.products.soap.stock_on_hand,'240');
+  assert.equal(db.state.products.soap.reserved_pieces,'135');
+  db.event('handover-carton','mix');
+  await db.tx(tx=>handoverTrackedOrderStock(tx,'shop','mix','handover-carton',
+    [{invoiceLineId:'carton',quantity:'1'}],'actor'));
+  assert.equal(db.state.products.soap.stock_on_hand,'120');
+  const replay=await db.tx(tx=>handoverTrackedOrderStock(tx,'shop','mix','handover-carton',
+    [{invoiceLineId:'carton',quantity:'1'}],'actor'));
+  assert.equal(replay.replayed,true);
+  db.event('handover-rest','mix');
+  await db.tx(tx=>handoverTrackedOrderStock(tx,'shop','mix','handover-rest',
+    [{invoiceLineId:'box',quantity:'1'},{invoiceLineId:'piece',quantity:'3'}],'actor'));
+  assert.equal(db.state.products.soap.stock_on_hand,'105');
+  assert.equal(db.state.products.soap.reserved_pieces,'0');
+  assert.deepEqual(db.state.movements.map(x=>x.delta_pieces).sort((a,b)=>a-b),[-120,-12,-3]);
+  assert.equal(db.state.movements.length,3);
+});
+
+test('MUS-02A same-product mixed-unit insufficient stock never writes partial movements',async()=>{
+  const db=new FakeStockDb();db.invoice('mix');db.product('soap',130);
+  db.line('mix','carton','soap','1');
+  db.line('mix','box','soap','1');
+  Object.assign(db.state.lines.carton,{selling_factor:'120',selling_unit_id:'carton'});
+  Object.assign(db.state.lines.box,{selling_factor:'12',selling_unit_id:'box'});
+  await assert.rejects(db.tx(tx=>reserveTrackedOrderStock(tx,'shop','mix')),/পর্যাপ্ত/);
+  assert.equal(db.state.products.soap.stock_on_hand,'130');
+  assert.equal(db.state.products.soap.reserved_pieces,'0');
+  assert.equal(db.state.movements.length,0);
+});
