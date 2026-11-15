@@ -171,7 +171,7 @@ try{
  pass('http_owner_cashier_history_barcode_wholesale_and_conversions');
  console.log(JSON.stringify({status:'MUS01_PG18_PASS',passed:passes.length,db:'disposable'}));
 }catch(e){
- console.error('MUS01_PG18_FAIL',e.code||e.name,String(e.message||e).slice(0,1300));process.exitCode=1;
+ console.error('MUS01_PG18_FAIL',e.code||e.name,String(e.message||e).slice(0,1300), 'position='+String(e.position??''),'internal='+String(e.internalQuery??'').slice(0,300));process.exitCode=1;
 }finally{
  await server?.close().catch(()=>{});
  await appDb?.end().catch(()=>{});
