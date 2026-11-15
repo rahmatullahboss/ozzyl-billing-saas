@@ -14,6 +14,7 @@ import {
 type Tx=Pick<PoolClient,'query'>;
 type RecipeRow={
   id:string;version:string;active:boolean;kind:string;unit_price_minor:string;
+  component_count:number;
 };
 type ComponentRow={
   product_id:string;selling_unit_id:string;selling_unit_version:string;
@@ -48,7 +49,7 @@ export async function lockAndQuoteBundle(
     (member.subscription_mode!=='ONGOING'&&new Date(member.active_until).getTime()<=Date.now()))
     fail('BUNDLE_SUBSCRIPTION_EXPIRED',403);
   const rec=await tx.query<RecipeRow>(
-    `SELECT id,version::text,active,kind,unit_price_minor::text
+    `SELECT id,version::text,active,kind,unit_price_minor::text,component_count
      FROM product_bundle_recipes WHERE shop_id=$1 AND id=$2 AND version=$3 FOR SHARE`,
     [shop,request.recipeId,request.recipeVersion]);
   const recipe=rec.rows[0];
@@ -66,6 +67,9 @@ export async function lockAndQuoteBundle(
        AND u.base_units_per_unit=c.base_units_per_selling_unit
      ORDER BY c.component_position,c.id FOR SHARE OF c,u`,
     [shop,recipe.id,recipe.version]);
+  if(!Number.isSafeInteger(recipe.component_count)||recipe.component_count<1||
+     recipe.component_count>50||rows.rows.length!==recipe.component_count)
+    fail('BUNDLE_RECIPE_COMPONENT_DRIFT');
   const components:AuthorizedRecipeComponent[]=rows.rows.map(c=>({
     productId:c.product_id,sellingUnitId:c.selling_unit_id,
     sellingUnitVersion:c.selling_unit_version,sellingUnitCode:c.selling_unit_code,
