@@ -1,0 +1,20 @@
+/* Disabled-by-default G15 panel. Reuses existing React/Capacitor typography. */
+.g15-offline-panel{border:1px solid var(--border,#b6c4c6);border-radius:12px;padding:14px;max-width:100%;color:var(--text,#223339);background:var(--surface,#fff)}
+.g15-offline-panel header{display:grid;gap:5px;margin-bottom:10px}
+.g15-offline-panel h3,.g15-offline-panel h4{margin:0;font-size:1rem}
+.g15-offline-panel p{margin:5px 0}
+.g15-offline-panel small{display:block;font-size:.75rem;overflow-wrap:anywhere}
+.g15-offline-panel .g15-warning{border:1px solid var(--border,#d2b37b);padding:9px;border-radius:8px}
+.g15-offline-list{display:grid;gap:10px}
+.g15-offline-list article{display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px;padding:12px;border:1px solid var(--border,#c5d2d2);border-radius:9px}
+.g15-offline-list strong{font-size:.84rem}
+.g15-offline-panel ul{padding-inline-start:20px;margin:6px 0}
+.g15-actions{display:flex;flex-wrap:wrap;align-content:flex-start;gap:7px}
+.g15-offline-panel button{padding:8px 10px;min-height:36px}
+.g15-offline-panel button:disabled{opacity:.45;cursor:not-allowed}
+.g15-review{border-top:1px solid var(--border,#c5d2d2);padding-top:12px;margin-top:15px;display:grid;gap:9px}
+.g15-review label{display:flex;gap:9px;align-items:flex-start}
+.g15-review input{margin-top:4px}
+.g15-problem{font-weight:600}
+@media(max-width:560px){.g15-offline-panel{padding:10px}.g15-offline-list article{display:block}.g15-actions{margin-top:10px}}
+@media print{.g15-offline-panel{display:none!important}}
