@@ -54,6 +54,33 @@ export const g11CampaignDraftTransport:G11CampaignDraftPreviewTransport={
     return result as {status:'SCHEDULED_SAFE_OFF'|'ALREADY_SCHEDULED';
       queuedCount:number;suppressedCount:number;reservedMinor:string;sendingEnabled:false};
   },
+  async cancel(shopId:string,campaignId:string,signal:AbortSignal){
+    const response=await fetch('/api/shops/'+encodeURIComponent(shopId)+
+      '/g11/campaigns/'+encodeURIComponent(campaignId)+'/cancel',{
+      method:'POST',credentials:'same-origin',signal,
+      headers:{'content-type':'application/json','accept':'application/json',
+        'x-ozzyl-client':'1'},body:'{}'
+    });
+    const result:unknown=await response.json().catch(()=>null);
+    if(!response.ok||!result||typeof result!=='object'||
+       !('status' in result)||!('sendingEnabled' in result))
+      throw new Error('G11_CANCEL_UNAVAILABLE');
+    return result as {status:'CANCELLED'|'ALREADY_CANCELLED';
+      suppressedQueuedCount:number;inFlightCount:number;sendingEnabled:false};
+  },
+  async evidence(shopId:string,campaignId:string,signal:AbortSignal){
+    const response=await fetch('/api/shops/'+encodeURIComponent(shopId)+
+      '/g11/campaigns/'+encodeURIComponent(campaignId)+'/delivery-evidence',{
+      credentials:'same-origin',signal,headers:{accept:'application/json'}
+    });
+    const data:unknown=await response.json().catch(()=>null);
+    if(!response.ok||!data||typeof data!=='object'||!('campaignId' in data))
+      throw new Error('G11_DELIVERY_EVIDENCE_UNAVAILABLE');
+    return data as {campaignId:string;providerDeliveredCount:string;queuedCount:string;
+      awaitingProviderCount:string;failedCount:string;suppressedCount:string;
+      actualProviderCostMinor:string|null;actualCostKnown:boolean;
+      attributedConversions:null};
+  },
   async list(shopId:string,signal:AbortSignal){
     const response=await fetch('/api/shops/'+encodeURIComponent(shopId)+
       '/g11/campaigns/drafts',{method:'GET',credentials:'same-origin',signal,

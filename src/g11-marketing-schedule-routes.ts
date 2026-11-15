@@ -6,13 +6,16 @@ import {z,ZodError} from 'zod';
 import {actorFromRequest,shopActor} from './auth.js';
 import {G11CampaignStoreError} from './g11-campaign-store.js';
 import {scheduleG11VerifiedCampaign} from './g11-durable-schedule.js';
+import {cancelG11Campaign} from './g11-campaign-control.js';
 import {scopedTx} from './db.js';
+import {registerG11ShopDispatchPolicyRoutes} from './g11-shop-dispatch-policy.js';
 
 const params=z.strictObject({shopId:z.uuid(),campaignId:z.uuid()});
 type Deps=Readonly<{
   principal:(r:FastifyRequest,shopId:string)=>Promise<string|null>;
   schedule:(shopId:string,owner:string,campaignId:string)=>
     ReturnType<typeof scheduleG11VerifiedCampaign>;
+  cancel?:(shopId:string,owner:string,campaignId:string)=>ReturnType<typeof cancelG11Campaign>;
 }>;
 const defaultDeps:Deps={
   principal:async (r,shopId)=>{
@@ -22,9 +25,11 @@ const defaultDeps:Deps={
     if(membership?.role!=='OWNER')throw new G11CampaignStoreError(403,'G11_OWNER_REQUIRED');
     return actor.id;
   },
-  schedule:scheduleG11VerifiedCampaign
+  schedule:scheduleG11VerifiedCampaign,
+  cancel:cancelG11Campaign
 };
 export function registerG11MarketingScheduleRoutes(app:FastifyInstance,deps:Deps=defaultDeps):void{
+  registerG11ShopDispatchPolicyRoutes(app);
   app.post('/api/shops/:shopId/g11/campaigns/:campaignId/schedule',
     {config:{rateLimit:{max:6,timeWindow:'1 hour'}}},async(request,reply)=>{
       reply.header('cache-control','private, no-store');
@@ -35,6 +40,24 @@ export function registerG11MarketingScheduleRoutes(app:FastifyInstance,deps:Deps
         const actor=await deps.principal(request,ids.shopId);
         if(!actor)return reply.code(401).send({code:'NOT_AUTHENTICATED'});
         return await deps.schedule(ids.shopId,actor,ids.campaignId);
+      }catch(error){
+        if(error instanceof G11CampaignStoreError)
+          return reply.code(error.statusCode).send({code:error.code});
+        if(error instanceof ZodError)return reply.code(422).send({code:'G11_INVALID_SCOPE'});
+        throw error;
+      }
+    });
+  app.post('/api/shops/:shopId/g11/campaigns/:campaignId/cancel',
+    {config:{rateLimit:{max:6,timeWindow:'1 hour'}}},async(request,reply)=>{
+      reply.header('cache-control','private, no-store');
+      try{
+        const ids=params.parse(request.params);
+        if(request.headers['x-ozzyl-client']!=='1')
+          throw new G11CampaignStoreError(403,'G11_CSRF_DENIED');
+        const actor=await deps.principal(request,ids.shopId);
+        if(!actor)return reply.code(401).send({code:'NOT_AUTHENTICATED'});
+        if(!deps.cancel)return reply.code(503).send({code:'G11_CANCEL_NOT_READY'});
+        return await deps.cancel(ids.shopId,actor,ids.campaignId);
       }catch(error){
         if(error instanceof G11CampaignStoreError)
           return reply.code(error.statusCode).send({code:error.code});

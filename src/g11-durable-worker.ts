@@ -9,6 +9,8 @@ import {g11RecipientIsVerified} from './g11-durable-schedule.js';
 import {g11ContactHash} from './g11-verified-inbound.js';
 import {G11CampaignStoreError} from './g11-campaign-store.js';
 import {G11TestAdapter} from '../shared/g11-campaign-operations.js';
+import {g11CheckDispatchPolicy} from '../shared/g11-dispatch-policy.js';
+import {sendG11OfficialWhatsApp,g11OfficialMetaReady,g11OfficialSmsOrEmailDisabled} from './g11-official-provider-adapters.js';
 
 type Lease=Readonly<{
   jobId:string;campaignId:string;shopId:string;leaseToken:string;
@@ -26,12 +28,7 @@ function safeTestMode():boolean{
     process.env.G11_REAL_MARKETING_SEND!=='true';
 }
 function liveGate():boolean{
-  return process.env.G11_REAL_MARKETING_SEND==='true'&&
-    process.env.NODE_ENV==='production'&&
-    typeof process.env.G11_WHATSAPP_ACCESS_TOKEN==='string'&&
-    process.env.G11_WHATSAPP_ACCESS_TOKEN.length>=32&&
-    typeof process.env.G11_WHATSAPP_APP_SECRET==='string'&&
-    process.env.G11_WHATSAPP_APP_SECRET.length>=32;
+  return g11OfficialMetaReady();
 }
 export function g11DispatchEnabled(mode:'TEST'|'OFFICIAL'):boolean{
   return mode==='TEST'?safeTestMode():liveGate();
@@ -70,10 +67,12 @@ export async function claimG11DueJob(
       contact_hmac:string;delivery_key:string;attempts:number;
       channel:'SMS'|'WHATSAPP';purpose:'PROMOTIONAL_OFFERS'|'LOYALTY_OFFERS';
       phone:string;locale:'bn'|'en';template_name:string;kill_switch:boolean;
+      reserved_minor:string;
     }>(`
       SELECT j.id,j.campaign_id,j.customer_id,j.provider_account_id,
         j.contact_hmac,j.delivery_key,j.attempts,c.channel,c.purpose,
-        u.phone,c.language AS locale,p.template_name,c.kill_switch
+        u.phone,c.language AS locale,p.template_name,c.kill_switch,
+        j.reserved_minor::text
       FROM g11_campaign_jobs j
       JOIN g11_campaigns c ON c.shop_id=j.shop_id AND c.id=j.campaign_id
       JOIN customers u ON u.shop_id=j.shop_id AND u.id=j.customer_id
@@ -91,6 +90,51 @@ export async function claimG11DueJob(
     `,[shopId,mode==='TEST']);
     const j=result.rows[0];
     if(!j)return null;
+    if(mode==='OFFICIAL'){
+      // All official sends require an explicit shop policy. Row locking is the
+      // per-shop serialisation point for rate/budget checks across workers.
+      const firstLease=await tx.query<{first_leased_at:Date|null}>(`
+        SELECT first_leased_at FROM g11_campaign_jobs
+        WHERE shop_id=$1 AND id=$2
+      `,[shopId,j.id]);
+      const policy=await tx.query<{
+        enabled:boolean;send_start_minute:number;send_end_minute:number;
+        max_attempts_per_minute:number;daily_budget_minor:string;
+      }>(`
+        SELECT enabled,send_start_minute,send_end_minute,
+          max_attempts_per_minute,daily_budget_minor::text
+        FROM g11_shop_dispatch_policy WHERE shop_id=$1 FOR UPDATE
+      `,[shopId]);
+      if(!policy.rows[0])return null;
+      const counts=await tx.query<{
+        recent:string;reserved:string;already_today:boolean
+      }>(`
+        SELECT
+          COUNT(*) FILTER(WHERE last_leased_at>
+            clock_timestamp()-interval '60 seconds')::text AS recent,
+          COALESCE(SUM(reserved_minor) FILTER(WHERE
+            (first_leased_at AT TIME ZONE 'Asia/Dhaka')::date=
+            (clock_timestamp() AT TIME ZONE 'Asia/Dhaka')::date),0)::text
+            AS reserved,
+          ($2::timestamptz IS NOT NULL AND
+            ($2::timestamptz AT TIME ZONE 'Asia/Dhaka')::date=
+            (clock_timestamp() AT TIME ZONE 'Asia/Dhaka')::date)
+            AS already_today
+        FROM g11_campaign_jobs WHERE shop_id=$1
+      `,[shopId,firstLease.rows[0]?.first_leased_at??null]);
+      const p=policy.rows[0],usage=counts.rows[0];
+      if(!usage)return null;
+      const decision=g11CheckDispatchPolicy({
+        policy:{enabled:p.enabled,sendStartMinute:p.send_start_minute,
+          sendEndMinute:p.send_end_minute,
+          maxAttemptsPerMinute:p.max_attempts_per_minute,
+          dailyBudgetMinor:String(p.daily_budget_minor)},
+        now:new Date(),attemptsLastMinute:Number(usage.recent),
+        reservedTodayMinor:String(usage.reserved),
+        nextReservationMinor:usage.already_today?'0':String(j.reserved_minor)
+      });
+      if(!decision.allowed)return null;
+    }
     // Stable lock order across channel-consent writer and dispatcher. No
     // external network call is performed while a DB transaction is open.
     await tx.query('SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))',
@@ -118,7 +162,13 @@ export async function claimG11DueJob(
       return null;
     }
     const leaseToken=randomUUID();
-    await tx.query(`
+    await tx.query(mode==='OFFICIAL'?`
+      UPDATE g11_campaign_jobs SET status='LEASED',lease_token=$3,
+        attempts=attempts+1,lease_until=clock_timestamp()+interval '120 seconds',
+        first_leased_at=COALESCE(first_leased_at,clock_timestamp()),
+        last_leased_at=clock_timestamp()
+      WHERE shop_id=$1 AND id=$2
+    `:`
       UPDATE g11_campaign_jobs SET status='LEASED',lease_token=$3,
         attempts=attempts+1,lease_until=clock_timestamp()+interval '120 seconds'
       WHERE shop_id=$1 AND id=$2
@@ -129,48 +179,68 @@ export async function claimG11DueJob(
       locale:j.locale,templateName:j.template_name,attempts:j.attempts+1};
   });
 }
+/**
+ * Narrow the cancellation / STOP race before crossing the external network
+ * boundary. An already started provider request cannot be recalled; such
+ * leases retain their evidence until a signed callback or operator review.
+ */
+export async function confirmG11OfficialLease(lease:Lease):Promise<boolean>{
+  return withG11MarketingWriteTx(lease.shopId,async tx=>{
+    const found=await tx.query<{
+      customer_id:string;phone:string;state:string;kill_switch:boolean;
+      status:string;channel:'SMS'|'WHATSAPP';
+      purpose:'PROMOTIONAL_OFFERS'|'LOYALTY_OFFERS';
+      provider_account_id:string;contact_hmac:string;
+      reserved_minor:string;
+    }>(`
+      SELECT j.customer_id,u.phone,j.status,c.state,c.kill_switch,
+        c.channel,c.purpose,j.provider_account_id,j.contact_hmac,
+        j.reserved_minor::text
+      FROM g11_campaign_jobs j
+      JOIN g11_campaigns c ON c.shop_id=j.shop_id AND c.id=j.campaign_id
+      JOIN customers u ON u.shop_id=j.shop_id AND u.id=j.customer_id
+      WHERE j.shop_id=$1 AND j.id=$2 AND j.lease_token=$3
+      FOR UPDATE OF j
+    `,[lease.shopId,lease.jobId,lease.leaseToken]);
+    const job=found.rows[0];
+    if(!job||job.status!=='LEASED')return false;
+    await tx.query('SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))',
+      [lease.shopId,job.customer_id]);
+    const allowed=job.state==='SCHEDULED'&&!job.kill_switch&&
+      job.contact_hmac===g11ContactHash(job.phone)&&
+      await g11RecipientIsVerified(tx,lease.shopId,job.customer_id,
+        job.channel,job.purpose,job.provider_account_id,job.phone);
+    if(allowed)return true;
+    await tx.query(`
+      UPDATE g11_campaign_jobs SET status='SUPPRESSED',
+        completed_at=clock_timestamp(),lease_token=NULL,lease_until=NULL,
+        last_error_code='FINAL_PRE_SEND_CHECK_FAILED'
+      WHERE shop_id=$1 AND id=$2 AND lease_token=$3
+    `,[lease.shopId,lease.jobId,lease.leaseToken]);
+    const updated=await tx.query(`
+      UPDATE g11_campaigns SET reserved_minor=reserved_minor-$3::bigint
+      WHERE shop_id=$1 AND id=$2 AND reserved_minor >= $3::bigint
+    `,[lease.shopId,lease.campaignId,job.reserved_minor]);
+    if(updated.rowCount!==1)
+      throw new G11CampaignStoreError(409,'G11_RESERVATION_INTEGRITY');
+    await tx.query(`
+      INSERT INTO g11_campaign_delivery_events
+        (shop_id,campaign_id,job_id,event_type,cost_minor,origin)
+      VALUES($1,$2,$3,'SUPPRESSED',0,'SYSTEM')
+    `,[lease.shopId,lease.campaignId,lease.jobId]);
+    return false;
+  });
+}
 type SendOutcome=
   |Readonly<{kind:'ACCEPTED';messageId:string;test:boolean}>
   |Readonly<{kind:'RETRYABLE_REJECTED';code:string}>
   |Readonly<{kind:'DEFINITIVE_REJECTED';code:string}>
-  |Readonly<{kind:'UNKNOWN_ACCEPTANCE';code:string}>;
-async function officialWhatsAppSend(j:Lease):Promise<SendOutcome>{
-  if(!liveGate()||j.channel!=='WHATSAPP')return {
-    kind:'UNKNOWN_ACCEPTANCE',code:'PROVIDER_NOT_ENABLED'};
-  const token=process.env.G11_WHATSAPP_ACCESS_TOKEN!;
-  const accounts=process.env.G11_WHATSAPP_ACCOUNT_BINDINGS??'[]';
-  let matches=false;
-  try{
-    const parsed=JSON.parse(accounts) as {shopId?:string;phoneNumberId?:string}[];
-    matches=Array.isArray(parsed)&&parsed.some(x=>
-      x.shopId===j.shopId&&x.phoneNumberId===j.accountId);
-  }catch{/* deny */}
-  if(!matches)return {kind:'UNKNOWN_ACCEPTANCE',code:'ACCOUNT_BINDING_MISSING'};
-  const endpoint='https://graph.facebook.com/v26.0/'+encodeURIComponent(j.accountId)+'/messages';
-  try{
-    const response=await fetch(endpoint,{
-      method:'POST',signal:AbortSignal.timeout(9000),
-      headers:{authorization:'Bearer '+token,'content-type':'application/json'},
-      body:JSON.stringify({
-        messaging_product:'whatsapp',recipient_type:'individual',
-        to:j.recipientPhone.replace(/^\+/,''),type:'template',
-        template:{name:j.templateName,language:{code:j.locale==='bn'?'bn':'en_US'}},
-        biz_opaque_callback_data:j.deliveryKey
-      })
-    });
-    if(!response.ok){
-      if([408,429].includes(response.status))return {
-        kind:'RETRYABLE_REJECTED',code:'HTTP_'+response.status};
-      if([400,401,403,404].includes(response.status))return {
-        kind:'DEFINITIVE_REJECTED',code:'HTTP_'+response.status};
-      return {kind:'UNKNOWN_ACCEPTANCE',code:'HTTP_UNKNOWN'};
-    }
-    const body=await response.json() as {messages?:{id?:string}[]};
-    const id=body.messages?.[0]?.id;
-    if(!id||!/^wamid\.[A-Za-z0-9._:-]{8,150}$/.test(id))
-      return {kind:'UNKNOWN_ACCEPTANCE',code:'PROVIDER_RECEIPT_INVALID'};
-    return {kind:'ACCEPTED',messageId:id,test:false};
-  }catch{return {kind:'UNKNOWN_ACCEPTANCE',code:'NETWORK_UNKNOWN'};}
+  |Readonly<{kind:'UNKNOWN_ACCEPTANCE';code:string}>;async function officialWhatsAppSend(j:Lease):Promise<SendOutcome>{
+  if(j.channel!=='WHATSAPP')return g11OfficialSmsOrEmailDisabled();
+  return sendG11OfficialWhatsApp({
+    shopId:j.shopId,accountId:j.accountId,recipientPhone:j.recipientPhone,
+    deliveryKey:j.deliveryKey,locale:j.locale,templateName:j.templateName
+  });
 }
 export async function finalizeG11Dispatch(
   lease:Lease,outcome:SendOutcome
@@ -240,6 +310,8 @@ export async function runG11DispatchOnce(
     claimed:false,status:'OFF',jobId:null,realDeliveryConfirmed:false};
   const lease=await claimG11DueJob(shopId,mode);
   if(!lease)return {claimed:false,status:'EMPTY',jobId:null,realDeliveryConfirmed:false};
+  if(mode==='OFFICIAL'&&!await confirmG11OfficialLease(lease))
+    return {claimed:true,status:'SUPPRESSED',jobId:lease.jobId,realDeliveryConfirmed:false};
   let outcome:SendOutcome;
   if(mode==='TEST'){
     const adapter=new G11TestAdapter(true);
