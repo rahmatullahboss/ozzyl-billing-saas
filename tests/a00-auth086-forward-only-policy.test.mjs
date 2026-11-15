@@ -3,26 +3,27 @@ import assert from 'node:assert/strict';
 import {readFileSync,readdirSync} from 'node:fs';
 
 const original=readFileSync('sql/candidates/UNNUMBERED_auth_p0_session_delete_lockdown.sql','utf8');
-const candidate=readFileSync('sql/candidates/086_auth_session_delete_lockdown.sql','utf8');
+const registeredSql=readFileSync('sql/086_auth_session_delete_lockdown.sql','utf8');
 const manifest=readFileSync('src/migration-manifest.ts','utf8');
-const canonicalSql=s=>s.slice(s.indexOf('DO $p0_preflight$')).trim();
+const executable=s=>s.slice(s.indexOf('DO $p0_preflight$')).trim();
 
-test('A00 reserved 086 Auth ACL candidate is executable-SQL-equivalent to independently tested P0 delta',()=>{
+test('A00 forward-only registered 086 executable SQL remains equivalent to reviewed Auth P0 delta',()=>{
   assert.ok(original.includes('DO $p0_preflight$'));
-  assert.ok(candidate.includes('DO $p0_preflight$'));
-  assert.equal(canonicalSql(candidate),canonicalSql(original),
-    '086 must not alter the tested session-delete lockdown SQL');
+  assert.ok(registeredSql.includes('DO $p0_preflight$'));
+  assert.equal(executable(registeredSql),executable(original),
+    '086 executable SQL must not silently diverge from Auth P0 reviewed candidate');
 });
 
-test('086 Auth ACL is collision-free and unregistered until restricted LOGIN and recovery gate',()=>{
+test('canonical Auth 086 appears exactly once, after 085; historical and reserved versions preserved',()=>{
   const entries=manifest.slice(manifest.indexOf('MIGRATION_FILES=['),manifest.indexOf('] as const;'));
-  const registered=[...entries.matchAll(/'([0-9]{3}_[a-z0-9_]+\.sql)'/g)].map(x=>x[1]);
-  const numbered=readdirSync('sql').filter(s=>/^086_/.test(s));
-  assert.deepEqual(numbered,[]);
-  assert.ok(!registered.some(s=>s.startsWith('086_')));
-  assert.equal(registered.filter(s=>s.match(/^0\d\d_/)).length,71);
-  assert.ok(!/CREATE\s+ROLE\s+\w+\s+LOGIN/i.test(candidate));
-  assert.ok(!/GRANT\s+DELETE\s+ON\s+(?:TABLE\s+)?(?:public\.)?sessions\s+TO\s+ozzyl_app/i.test(candidate));
-  assert.match(candidate,/REVOKE DELETE ON TABLE public\.sessions FROM PUBLIC, ozzyl_app;/);
-  assert.match(candidate,/AUTH_P0_EFFECTIVE_ACL_FAILED/);
+  const files=[...entries.matchAll(/'([0-9]{3}_[a-z0-9_]+\.sql)'/g)].map(x=>x[1]);
+  assert.equal(files.length,72);
+  assert.equal(files.at(-1),'086_auth_session_delete_lockdown.sql');
+  assert.equal(files.filter(f=>f.startsWith('086_')).length,1);
+  assert.equal(readdirSync('sql').filter(f=>/^086_/.test(f)).length,1);
+  assert.ok(!files.some(f=>f.startsWith('070_')||f.startsWith('079_')));
+  assert.ok(!/CREATE\s+ROLE\s+\w+\s+LOGIN/i.test(registeredSql));
+  assert.ok(!/GRANT\s+DELETE\s+ON\s+(?:TABLE\s+)?(?:public\.)?sessions\s+TO\s+ozzyl_app/i.test(registeredSql));
+  assert.match(registeredSql,/REVOKE DELETE ON TABLE public\.sessions FROM PUBLIC, ozzyl_app;/);
+  assert.match(registeredSql,/AUTH_P0_EFFECTIVE_ACL_FAILED/);
 });

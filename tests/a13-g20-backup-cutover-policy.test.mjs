@@ -59,13 +59,13 @@ test('G20 refuses DB-only, old timestamp, modified media metadata/hash, forged o
 });
 const sha='c'.repeat(40);
 const restore={status:'CP88_INDEPENDENT_DB_MEDIA_R2_RESTORE_PASS',verifiedCodeSha:sha,
- databaseArchiveUtc:at,productionR2ObjectsRead:2,migrationLedgerVerified:71,
- archiveOriginalLedgerVerified:62,firstMigrationRunApplied:9,
+ databaseArchiveUtc:at,productionR2ObjectsRead:2,migrationLedgerVerified:72,
+ archiveOriginalLedgerVerified:62,firstMigrationRunApplied:10,
  secondMigrationRunApplied:0,mediaObjectsRestored:1,actualWebpBytesRestored:50000,
  mediaObjectBytesCertified:true,independentMediaDiskByteSha256Pass:true,
  productMediaDbReferenceSha256Matched:true,productionDatabaseMutated:false,
  productionMediaModified:false,productionGO:false};
-test('G20 independent R2 restore requires original 62→71 migrations, real bytes and zero production writes',()=>{
+test('G20 independent R2 restore requires original 62→72 migrations, real bytes and zero production writes',()=>{
  const pair=parseG20PairedBackup(receipts(),now);
  assert.equal(assertG20IndependentRestore(restore,sha,pair).independentRestoreVerified,true);
  for(const change of [

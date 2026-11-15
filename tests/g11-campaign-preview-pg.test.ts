@@ -66,7 +66,7 @@ test('G11 M2 real PG18: owner-only RI03 projection, two shops, FORCE RLS, incomp
       '080_product_manufacturer_barcode_aliases.sql',
       '081_retail_smart_pack_groups.sql','082_storefront_courier.sql',
       '083_storefront_custom_domains.sql','084_merchant_pathao_courier.sql',
-      '085_courier_environment_evidence.sql']);
+      '085_courier_environment_evidence.sql','086_auth_session_delete_lockdown.sql']);
     for(const file of MIGRATION_FILES)
       await owner.query(await readFile(new URL('../sql/'+file,import.meta.url),'utf8'));
 

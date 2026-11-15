@@ -1,9 +1,11 @@
--- A00-reserved forward-only AUTH 086 candidate; NOT REGISTERED in MIGRATION_FILES.
--- This SQL is NOT authorized for live apply until independent Auth Session/Control
--- runtime LOGIN credentials, exact live ACL and current DB+private-media recovery
--- evidence are certified. Never weaken or bypass a non-CI operator approval.
--- Canonical 001–085 SQL identities remain immutable; keep G12 070/G10 079 separate.
--- Refer to docs/A00-AUTH-086-CANDIDATE-RELEASE-GATE-20261115-BN.md.
+-- 086: forward-only privileged Auth Control session DELETE containment.
+-- All existing 001–085 historical migration filenames and checksums unchanged.
+-- 070 and 079 remain reserved; never reuse or renumber them.
+-- Prerequisite: production Auth Session and Auth Control independent DB URLs
+-- plus real effective LOGIN separation have been verified before application.
+-- No authentication LOGIN, password, role membership, global token or session
+-- data mutation. Existing sessions are retained. No new feature activation.
+-- This migration must run atomically; any failed role/ACL guard rolls it back.
 
 DO $p0_preflight$
 DECLARE r record;
