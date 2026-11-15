@@ -10,6 +10,7 @@ G11 marketing SMS webhook expressly does not activate outbound SMS. No EMI due-s
 ## Implemented in task branch
 shared/showroom-emi-schedule.ts: read-only, zero-interest, exact-poisha schedule calculator, with WEEKLY/MONTHLY dates and chronological collection projection. No new payment writer.
 tests/showroom-emi-schedule.test.ts: local targeted 6/6 PASS and strict TypeScript PASS.
+src/customer-invoice-token.ts and tests/customer-invoice-token.test.ts: random 256-bit URL-safe token, SHA-256 storage hash and constant-time token comparison; isolated local runtime 2/2 PASS. Database expiry, revocation, route and PDF viewer remain NOT implemented.
 Not persisted, connected to checkout, sent by SMS or deployed.
 
 ## P0-A: EMI persistence and payment integration (A00 owns contested writes)
