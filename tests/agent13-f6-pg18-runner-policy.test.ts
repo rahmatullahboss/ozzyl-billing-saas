@@ -5,11 +5,12 @@ import {MIGRATION_FILES} from '../src/migration-manifest.js';
 
 test('A13 F6 disposable PG18 runner pins 065, 069, manufacturer 080 and Smart Pack 081 lineage',async()=>{
   const runner=await readFile(new URL('../scripts/agent13-f6-pg18-qa.mjs',import.meta.url),'utf8');
-  assert.equal(MIGRATION_FILES.length,77,'the independently reviewed 72-file prefix plus five MUS migrations must be explicit');
+  assert.equal(MIGRATION_FILES.length,78,'the independently reviewed 72-file prefix plus six MUS migrations must be explicit');
   assert.deepEqual(MIGRATION_FILES.slice(72),[
     '087_product_selling_unit_profiles.sql','088_invoice_selling_unit_snapshots.sql',
     '089_physical_pack_allocations.sql','090_mixed_bundle_invoice_snapshots.sql',
-    '091_scale_plu_weight_checkout.sql']);
+    '091_scale_plu_weight_checkout.sql',
+    '092_pharmacy_batch_custody.sql']);
   assert.equal(MIGRATION_FILES[60],'065_g11_coupon_financial_ledger.sql');
   assert.equal(MIGRATION_FILES[64],'069_g08_product_variants.sql');
   assert.equal(MIGRATION_FILES[65],'080_product_manufacturer_barcode_aliases.sql');

@@ -38,7 +38,7 @@ function proc(bin,args,{env=process.env,timeout=35000}={}){
 }
 assert.equal(proc('git',['rev-parse','HEAD']),expected,'A13 exact source SHA mismatch');
 assert.equal(proc('git',['status','--porcelain']),'','A13 QA worktree must be clean');
-assert.equal(MIGRATION_FILES.length,77,'the reviewed 72-file historical prefix and five MUS migrations must be pinned');
+assert.equal(MIGRATION_FILES.length,78,'the reviewed 72-file historical prefix and six MUS migrations must be pinned');
 assert.equal(MIGRATION_FILES[60],'065_g11_coupon_financial_ledger.sql',
   'historical 065 Coupon migration position must remain pinned');
 assert.equal(MIGRATION_FILES[64],'069_g08_product_variants.sql',

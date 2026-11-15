@@ -22,7 +22,7 @@ const fullyInstalled=rows=>auditCouponLedgerHistory(rows,expected);
 
 test('G11 exact 60 historical checksums and candidate source pin verified',()=>{
   assert.equal(expected.canonicalCount,60);
-  assert.equal(expected.manifestCount,77);
+  assert.equal(expected.manifestCount,78);
   assert.deepEqual(expected.futureNames,['066_storefront_requests.sql','067_warranty_management.sql',
     '068_g07_cycle_count.sql','069_g08_product_variants.sql',
      '080_product_manufacturer_barcode_aliases.sql',
@@ -31,7 +31,8 @@ test('G11 exact 60 historical checksums and candidate source pin verified',()=>{
     '084_merchant_pathao_courier.sql','085_courier_environment_evidence.sql','086_auth_session_delete_lockdown.sql',
      '087_product_selling_unit_profiles.sql','088_invoice_selling_unit_snapshots.sql',
      '089_physical_pack_allocations.sql','090_mixed_bundle_invoice_snapshots.sql',
-     '091_scale_plu_weight_checkout.sql']);
+     '091_scale_plu_weight_checkout.sql',
+    '092_pharmacy_batch_custody.sql']);
   assert.equal(expected.names.at(-1),'064_membership_row_lock_anchor.sql');
   assert.equal(expected.candidateSha256,G11_COUPON_PINNED_SHA256);
   assert.equal(expected.sourceCandidateRegistered,true);

@@ -36,6 +36,7 @@ import {registerHeldCartRoutes} from './commerce/held-cart-routes.js';
 import {registerPhysicalPackRoutes} from './commerce/mus03-pack-routes.js';
 import {registerMixedBundleRoutes} from './commerce/mus03-bundle-routes.js';
 import {registerScaleRoutes} from './commerce/mus04-scale-routes.js';
+import {registerPharmacyBatchRoutes} from './pharmacy/batch-routes.js';
 import {validateScaleInvoiceLineTx} from './commerce/mus04-scale-scan.js';
 import {expandMixedBundleCheckoutTx} from './commerce/mus03-bundle-expansion.js';
 import {registerMarketingConsentRoutes} from './marketing-consent-routes.js';
@@ -463,6 +464,26 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
        /^g11_/.test(String((error as {constraint?:string}).constraint??'')))
       return reply.code(409).send({code:'G11_LOYALTY_DUPLICATE',
         message:'এই গ্রাহক পুরস্কার বা রেফারেল দাবি আগে নথিভুক্ত হয়েছে'});
+    // PostgreSQL pharmacy custody is the last same-transaction authority for
+    // every bill writer. Convert only its known fail-closed violations to safe
+    // client-facing errors; never hide an unrelated SQL failure as validation.
+    if(error&&typeof error==='object'&&(error as {code?:string}).code==='23514'&&
+       /^PHARMACY_[A-Z_]+$/.test(String((error as Error).message))){
+      const blocked=String((error as Error).message);
+      const forbidden=blocked==='PHARMACY_REGULATORY_APPROVAL_MISSING'||
+        blocked==='PHARMACY_DISPENSER_NOT_AUTHORIZED'||
+        blocked==='PHARMACY_ACTIVATION_NOT_APPROVED';
+      return reply.code(forbidden?403:409).send({
+        code:blocked,
+        message:forbidden?'Pharmacy বিক্রি বা dispensing-এর অনুমোদন নেই':
+          'ওষুধের মূল ব্যাচ, মেয়াদ অথবা স্টকের নিরাপত্তা যাচাই হয়নি'
+      });
+    }
+    if(error&&typeof error==='object'&&(error as {code?:string}).code==='23505'&&
+       /^pharmacy_(batches|batch_events)_/.test(
+         String((error as {constraint?:string}).constraint??'')))
+      return reply.code(409).send({code:'PHARMACY_BATCH_DUPLICATE_EVIDENCE',
+        message:'একই batch receipt বা stock movement আগে নথিভুক্ত হয়েছে'});
     if (error instanceof HttpError || error instanceof StockError || error instanceof GoogleAuthError || error instanceof TaxError || error instanceof CustomerError) return reply.code(error.statusCode).send({code:error.code,message:error.message});
     if (error && typeof error === 'object' && 'statusCode' in error && typeof error.statusCode === 'number' && error.statusCode < 500) return reply.code(error.statusCode).send({code:'INVALID_REQUEST',message:'অনুরোধ সঠিক নয়'});
     request.log.error({err:error},'Request failed');
@@ -479,6 +500,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   await registerPhysicalPackRoutes(app);
   await registerMixedBundleRoutes(app);
   await registerScaleRoutes(app);
+  await registerPharmacyBatchRoutes(app);
   await registerRetailCatalogImportRoutes(app);
   registerShopOnboardingRoutes(app);
   await registerProductMediaRoutes(app);

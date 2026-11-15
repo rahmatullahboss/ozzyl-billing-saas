@@ -76,7 +76,9 @@ export const MIGRATION_FILES=[
   // MUS-03: frozen recipes and invoice-bound component consumption.
   '090_mixed_bundle_invoice_snapshots.sql',
   // MUS-04 tenant-authenticated EAN13 weight labels and original sale evidence.
-  '091_scale_plu_weight_checkout.sql'
+  '091_scale_plu_weight_checkout.sql',
+  // MUS-04: opt-in, independently approved original-lot pharmacy stock custody.
+  '092_pharmacy_batch_custody.sql'
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.
