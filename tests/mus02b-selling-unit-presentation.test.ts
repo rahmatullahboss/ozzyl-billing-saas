@@ -1,0 +1,83 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {formatBDT} from '../src/money.js';
+import {
+  activeSellingUnits,availableInSellingUnit,receiptUnitDisplay,selectedSellingUnit,
+  sellingCartKey,sellingUnitPriceHint,type SellingUnitView
+} from '../web/commerce/selling-unit-presentation.js';
+
+const piece:SellingUnitView={
+  id:'piece-v1',code:'PCS',label:'Piece',baseUnitsPerSellingUnit:'1',
+  retailPriceMinor:1500,barcodeCode:'OZ-PCS',isDefault:true,active:true
+};
+const box:SellingUnitView={
+  id:'box-v3',code:'BOX',label:'Box',baseUnitsPerSellingUnit:'12',
+  retailPriceMinor:14999,wholesalePriceMinor:12999,wholesaleMinQuantity:'5',
+  wholesaleAuthorized:false,barcodeCode:'OZ-BOX',active:true
+};
+const carton:SellingUnitView={
+  id:'carton-v1',code:'CARTON',label:'Carton',baseUnitsPerSellingUnit:'120',
+  retailPriceMinor:140000,active:true
+};
+const product={id:'p1',trackStock:true,stockOnHand:125,availablePieces:125,
+  unitCode:'PCS' as const,sellingUnits:[piece,box,carton]};
+
+test('MUS-02B: distinct barcodes on one product remain distinct selling-unit cart identities',()=>{
+  assert.equal(activeSellingUnits(product).length,3);
+  assert.equal(selectedSellingUnit(product)?.id,piece.id);
+  assert.equal(selectedSellingUnit(product,box.id)?.barcodeCode,'OZ-BOX');
+  assert.notEqual(sellingCartKey(product.id,piece.id),sellingCartKey(product.id,box.id));
+  assert.notEqual(sellingCartKey(product.id,box.id),sellingCartKey(product.id,box.id,'WHOLESALE'));
+});
+
+test('MUS-02B: availability is integer-base-derived, never independent box stock',()=>{
+  assert.equal(availableInSellingUnit(125,box),'10 + 5 base');
+  assert.equal(availableInSellingUnit(125,carton),'1 + 5 base');
+  assert.equal(availableInSellingUnit(0,box),'0');
+  assert.equal(availableInSellingUnit(125,{...box,baseUnitsPerSellingUnit:'0'}),null);
+  assert.equal(sellingUnitPriceHint(box),formatBDT(14999)+' / Box');
+});
+
+test('MUS-02B: invalid or inactive unit metadata is not offered',()=>{
+  const offered=activeSellingUnits({...product,sellingUnits:[
+    piece,{...box,active:false},{...carton,baseUnitsPerSellingUnit:'1.5'},
+    {...carton,retailPriceMinor:Infinity}
+  ]});
+  assert.deepEqual(offered.map(unit=>unit.id),['piece-v1']);
+  assert.equal(selectedSellingUnit(product,'unknown'),undefined);
+  assert.equal(box.wholesaleAuthorized,false);
+});
+
+test('MUS-02B: old posted invoices retain exactly the previous legacy formatting',()=>{
+  const oldPiece=receiptUnitDisplay({quantity:'2',unitPriceMinor:1500});
+  assert.deepEqual(oldPiece,{quantity:'2',price:formatBDT(1500),conversion:'',newSnapshot:false,valid:true});
+  const oldWeight=receiptUnitDisplay({quantity:'0.125',unitCode:'KG',unitPriceMinor:20000});
+  assert.equal(oldWeight.quantity,'125 গ্রাম');
+  assert.equal(oldWeight.price,formatBDT(20000)+' / কেজি');
+});
+
+test('MUS-02B: new receipt reprints original Box price, never a divided piece price',()=>{
+  const original=receiptUnitDisplay({
+    quantity:'12',unitCode:'PCS',unitPriceMinor:1500,
+    sellingUnitId:'box-v3',sellingUnitCode:'BOX',sellingUnitLabel:'Box',
+    sellingQuantity:'1',sellingFactor:'12',sellingUnitPriceMinor:14999
+  });
+  assert.deepEqual(original,{
+    quantity:'1 Box',price:formatBDT(14999)+' / Box',
+    conversion:'1 Box = 12 base',newSnapshot:true,valid:true
+  });
+  assert.notEqual(original.price,formatBDT(1500*12));
+});
+
+test('MUS-02B: partial snapshots fail visibly rather than printing fictional piece pricing',()=>{
+  const missingPrice=receiptUnitDisplay({
+    quantity:'12',unitCode:'PCS',unitPriceMinor:1500,
+    sellingUnitId:'box-v3',sellingQuantity:'1',sellingUnitCode:'BOX',
+    sellingFactor:'12'
+  });
+  assert.equal(missingPrice.valid,false);
+  assert.equal(missingPrice.price,'—');
+  assert.equal(missingPrice.quantity,'Unit snapshot unavailable');
+  assert.equal(receiptUnitDisplay({...box,quantity:'1',unitPriceMinor:14999,
+    sellingUnitId:'box-v3',sellingQuantity:'0.0001',sellingFactor:'12'}).valid,false);
+});
