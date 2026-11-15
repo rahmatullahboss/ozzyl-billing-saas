@@ -70,7 +70,13 @@ export const MIGRATION_FILES=[
   '086_auth_session_delete_lockdown.sql',
   // A00 MUS P0: tenant-safe versioned selling-unit catalog and immutable invoice snapshots.
   '087_product_selling_unit_profiles.sql',
-  '088_invoice_selling_unit_snapshots.sql'
+  '088_invoice_selling_unit_snapshots.sql',
+  // MUS-03 optional physical sealed/loose allocation and durable events.
+  '089_physical_pack_allocations.sql',
+  // MUS-03: frozen recipes and invoice-bound component consumption.
+  '090_mixed_bundle_invoice_snapshots.sql',
+  // MUS-04 tenant-authenticated EAN13 weight labels and original sale evidence.
+  '091_scale_plu_weight_checkout.sql'
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.

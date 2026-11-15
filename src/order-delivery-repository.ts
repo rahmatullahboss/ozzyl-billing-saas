@@ -5,6 +5,8 @@ import {resolveCheckoutCustomer} from './customer-repository.js';
 import {HttpError} from './http-error.js';
 import {calculateLines,quantityMills} from './money.js';
 import {resolveSellingUnitCheckoutLinesTx} from './selling-unit-checkout.js';
+import {expandMixedBundleCheckoutTx} from './commerce/mus03-bundle-expansion.js';
+import {validateScaleInvoiceLineTx} from './commerce/mus04-scale-scan.js';
 import {calculateBillDiscount} from './bill-discount.js';
 import {readTaxPolicy} from './retail/tax-service.js';
 import {attributePostedCashPayment} from './retail/cash-shift-repository.js';
@@ -151,7 +153,7 @@ async function invoiceLines(tx:OrderTx,shop:string,id:string){
     to_jsonb(l)->>'selling_unit_code' AS selling_unit_code,
     to_jsonb(l)->>'selling_quantity' AS selling_quantity,
     to_jsonb(l)->>'selling_unit_price_minor' AS selling_unit_price_minor,
-    to_jsonb(l)->>'selling_factor' AS selling_factor,
+    COALESCE(to_jsonb(l)->>'selling_factor',to_jsonb(l)->>'bundle_base_factor') AS selling_factor,
     to_jsonb(l)->>'selling_unit_version' AS selling_unit_version,
     to_jsonb(l)->>'selling_price_tier' AS selling_price_tier,
     to_jsonb(l)->>'base_stock_units' AS base_stock_units,
@@ -230,14 +232,23 @@ async function appendHandover(
   return handId;
 }
 export async function createOrder(tx:OrderTx,shop:string,actor:string,
-  body:CreateTrackedOrderInput&{paymentDueOn?:string|null},stock:OrderStockPort){
+  body:CreateTrackedOrderInput&{paymentDueOn?:string|null},stock:OrderStockPort,authenticated?:ShopActor){
   // Serialize tracked posting against tax policy edits. Tax-on tracked
   // receipts are not implemented; never silently post an untaxed credit.
   const policy=await readTaxPolicy(tx,shop,true);
   if(policy.enabled)
     orderFail('TRACKED_ORDER_TAX_UNSUPPORTED',
       'কর চালু থাকলে বাকি বা পরবর্তী ডেলিভারির মেমো তৈরি করা যাবে না',409);
-  const pricedLines=await resolveSellingUnitCheckoutLinesTx(tx,shop,actor,body.lines);
+  if(body.lines.some(line=>line.bundleRecipeId)&&body.discount)
+    orderFail('BUNDLE_DISCOUNT_CONFLICT','Bundle-এর সঙ্গে manual discount আপাতত অনুমোদিত নয়',422);
+  if(body.lines.some(line=>line.bundleRecipeId)&&!authenticated)
+    orderFail('BUNDLE_AUTH_REQUIRED','অর্ডারের সদস্য পরিচয় যাচাই হয়নি',403);
+  const expanded=await expandMixedBundleCheckoutTx(tx,authenticated??({
+    id:actor,shopId:shop
+  } as ShopActor),body.lines);
+  const effectiveLines=expanded.lines;
+  const scaleVerified=await Promise.all(effectiveLines.map(l=>validateScaleInvoiceLineTx(tx,shop,l)));
+  const pricedLines=await resolveSellingUnitCheckoutLinesTx(tx,shop,actor,effectiveLines);
   const computed=calculateLines(pricedLines);
   const discount=calculateBillDiscount(computed.totalMinor,body.discount);
   const received=body.initialPayments.reduce((sum,p)=>sum+BigInt(p.amountMinor),0n);
@@ -252,9 +263,18 @@ export async function createOrder(tx:OrderTx,shop:string,actor:string,
       body.deliveryNote??null,'PENDING',discount.discountMinor,discount.discountMode,discount.discountRateBps]
   );
   const id=inv.rows[0].id as string;
+  for(const bundle of expanded.groups)await tx.query(
+    `INSERT INTO bundle_invoice_groups
+      (id,shop_id,invoice_id,recipe_id,recipe_version,bundle_quantity,
+       bundle_unit_price_minor,bundle_total_minor,snapshot_json)
+     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb)`,
+    [bundle.groupId,shop,id,bundle.snapshot.recipeId,bundle.snapshot.recipeVersion,
+     bundle.snapshot.bundleQuantity,bundle.snapshot.unitPriceMinor,
+     bundle.snapshot.totalMinor,JSON.stringify(bundle.snapshot)]);
   const immediateLines:TrackedOrderHandoverInput['items']=[];
   for(let i=0;i<computed.lines.length;i++){
-    const l=computed.lines[i],input=body.lines[i],snapshot=pricedLines[i].sellingSnapshot;
+    const l=computed.lines[i],input=effectiveLines[i],snapshot=pricedLines[i].sellingSnapshot;
+    const bundle=input.bundleAuthority,scale=scaleVerified[i];
     const saved=snapshot?await tx.query(
       `INSERT INTO invoice_lines(shop_id,invoice_id,line_no,description,quantity,unit_price_minor,total_minor,
         product_id,requires_delivery,unit_code,selling_unit_id,selling_unit_code,selling_quantity,
@@ -262,14 +282,34 @@ export async function createOrder(tx:OrderTx,shop:string,actor:string,
        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,
          (SELECT unit_code FROM catalog_products WHERE shop_id=$1 AND id=$8),$10,$11,$12,$13,$14,$15,$16,$17)
        RETURNING id`,
-      [shop,id,i+1,l.description,l.quantity,l.unitPriceMinor,l.lineTotalMinor,input.productId,input.requiresDelivery,
+      [shop,id,i+1,l.description,l.quantity,l.unitPriceMinor,l.lineTotalMinor,input.productId,input.requiresDelivery??true,
        snapshot.sellingUnitId,snapshot.sellingUnitCode,snapshot.sellingQuantity,
        snapshot.sellingFactor,snapshot.sellingUnitPriceMinor,snapshot.sellingPriceTier,
        snapshot.sellingUnitVersion,snapshot.baseStockUnits]
+    ):bundle?await tx.query(
+      `INSERT INTO invoice_lines
+      (shop_id,invoice_id,line_no,description,quantity,unit_price_minor,total_minor,
+       product_id,requires_delivery,unit_code,bundle_group_id,bundle_component_index,
+       bundle_unit_id,bundle_base_factor,bundle_base_units)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,true,
+        (SELECT unit_code FROM catalog_products WHERE shop_id=$1 AND id=$8),$9,$10,$11,$12,$13) RETURNING id`,
+      [shop,id,i+1,l.description,l.quantity,l.unitPriceMinor,l.lineTotalMinor,
+       input.productId,bundle.groupId,bundle.componentIndex,bundle.sellingUnitId,
+       bundle.baseFactor,bundle.baseUnits]
+    ):scale?await tx.query(
+      `INSERT INTO invoice_lines
+      (shop_id,invoice_id,line_no,description,quantity,unit_price_minor,total_minor,
+       product_id,requires_delivery,unit_code,scale_barcode_hash,scale_format_prefix,
+       scale_plu,scale_base_units)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,true,
+        (SELECT unit_code FROM catalog_products WHERE shop_id=$1 AND id=$8),$9,$10,$11,$12)
+      RETURNING id`,
+      [shop,id,i+1,l.description,l.quantity,l.unitPriceMinor,l.lineTotalMinor,
+       input.productId,scale.barcodeHash,scale.formatPrefix,scale.plu,scale.baseUnits]
     ):await tx.query(
       'INSERT INTO invoice_lines(shop_id,invoice_id,line_no,description,quantity,unit_price_minor,total_minor,product_id,requires_delivery,unit_code) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,COALESCE((SELECT unit_code FROM catalog_products WHERE shop_id=$1 AND id=$8),\'PCS\')) RETURNING id',
-      [shop,id,i+1,l.description,l.quantity,l.unitPriceMinor,l.lineTotalMinor,input.productId??null,input.requiresDelivery]);
-    if(input.requiresDelivery) immediateLines.push({invoiceLineId:saved.rows[0].id,quantity:l.quantity});
+      [shop,id,i+1,l.description,l.quantity,l.unitPriceMinor,l.lineTotalMinor,input.productId??null,input.requiresDelivery??true]);
+    if(input.requiresDelivery||bundle||scale) immediateLines.push({invoiceLineId:saved.rows[0].id,quantity:l.quantity});
   }
   // Agent 02 alone writes catalog and invoice-line reservations, in this transaction.
   const reservation=await stock.reserveTrackedOrderStock(tx,shop,id);

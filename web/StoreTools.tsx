@@ -19,6 +19,8 @@ const HardwareSelfTest=React.lazy(async()=>({default:(await import('./retail/Har
 const StockCycleCounts=React.lazy(async()=>({default:(await import('./retail/StockCycleCounts.js')).StockCycleCounts}));
 const ProductVariantManager=React.lazy(async()=>({default:(await import('./retail/ProductVariantManager.js')).ProductVariantManager}));
 const SmartPackManager=React.lazy(async()=>({default:(await import('./retail/SmartPackManager.js')).default}));
+const MixedBundleManager=React.lazy(async()=>({default:(await import('./retail/MixedBundleManager.js')).MixedBundleManager}));
+const ScaleBarcodeSettings=React.lazy(async()=>({default:(await import('./retail/ScaleBarcodeSettings.js')).ScaleBarcodeSettings}));
 // Schema-backed features remain hidden until A00 clears deployment gates.
 const g07CycleCountEnabled=import.meta.env.VITE_ENABLE_G07_CYCLE_COUNT==='true';
 const g08ProductVariantEnabled=import.meta.env.VITE_ENABLE_G08_PRODUCT_VARIANTS==='true';
@@ -362,6 +364,12 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
       <div className="stock-modal-actions"><button className="secondary" type="button" onClick={()=>{pendingAdjustment.current=null;setAdjusting(null);}}>{t('catalogEx.close')}</button><button className="primary" disabled={busy}>{t('catalogEx.saveStock')}</button></div>
     </form></div></div>}
     {history&&<div className="stock-modal-backdrop" role="dialog" aria-label={t('catalogEx.history')}><div className="stock-modal"><div className="stock-modal-head"><h2>{history.product.name} — {t('catalogEx.audit')}</h2><button className="secondary" onClick={()=>setHistory(null)}>{t('catalogEx.close')}</button></div>{history.rows.map((m,i)=><p key={i}>{new Date(m.createdAt).toLocaleString(getStoredLanguage()==='bn'?'bn-BD':'en-BD',{timeZone:'Asia/Dhaka'})} — {stockMovementName(m.kind)} {m.deltaPieces<0?'-':'+'}{formatStockQuantity(Math.abs(m.deltaPieces),history.product.unitCode??'PCS')} ({formatStockQuantity(m.beforePieces,history.product.unitCode??'PCS')}→{formatStockQuantity(m.afterPieces,history.product.unitCode??'PCS')}) — {m.reason}</p>)}{!history.rows.length&&<p>{t('catalogEx.noMovements')}</p>}</div></div>}
+    {import.meta.env.VITE_ENABLE_MUS04_SCALE==='true'&&<React.Suspense fallback={<p role="status">Scale Setup লোড হচ্ছে…</p>}>
+      <ScaleBarcodeSettings shopId={shopId} products={items}/>
+    </React.Suspense>}
+    {import.meta.env.VITE_ENABLE_MUS03_MIXED_BUNDLES==='true'&&<React.Suspense fallback={<p role="status">Bundle লোড হচ্ছে…</p>}>
+      <MixedBundleManager shopId={shopId} products={items}/>
+    </React.Suspense>}
     {printSelection.length>0&&<React.Suspense fallback={<p>{t('catalogEx.previewLoading')}</p>}><StockLabels shopId={shopId} products={printSelection} onClose={()=>setPrintSelection([])}/></React.Suspense>}
   </div>;
 }

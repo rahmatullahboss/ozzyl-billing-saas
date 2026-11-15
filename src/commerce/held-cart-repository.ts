@@ -142,6 +142,18 @@ export async function readDurableHeldCartRestore(tx:HeldCartTx,actor:ShopActor,i
       }
     }
   }
+  const bundleRows=draft.editor.rows.filter(row=>row.bundleRecipeId);
+  if(bundleRows.length){
+    const ids=[...new Set(bundleRows.map(row=>row.bundleRecipeId!))].sort();
+    const found=await tx.query<{id:string;version:number;active:boolean}>(
+      `SELECT id,version,active FROM product_bundle_recipes
+       WHERE shop_id=$1 AND id=ANY($2::uuid[])`,[actor.shopId,ids]);
+    const known=new Map(found.rows.map(r=>[r.id+'|'+String(r.version),r]));
+    for(const row of bundleRows){
+      const recipe=known.get(row.bundleRecipeId+'|'+row.bundleRecipeVersion);
+      if(!recipe?.active)review.issues.push({code:'BUNDLE_UNAVAILABLE',rowId:row.id});
+    }
+  }
   return {draft,products,review};
 }
 

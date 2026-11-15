@@ -84,7 +84,7 @@ export async function executePhysicalPackCommand(
   };
   const hash=createHash('sha256').update(JSON.stringify({shop,actorId:actor.id,request})).digest('hex');
   const previous=await tx.query<SavedEvent>(
-    'SELECT id,request_hash,result_json FROM product_pack_events WHERE shop_id=$1 AND idempotency_key=$2 FOR UPDATE',
+    'SELECT id,request_hash,result_json FROM product_pack_events WHERE shop_id=$1 AND idempotency_key=$2',
     [shop,request.idempotencyKey]);
   if(previous.rows[0]){
     if(previous.rows[0].request_hash!==hash)fail('PACK_IDEMPOTENCY_MISMATCH');
@@ -94,13 +94,13 @@ export async function executePhysicalPackCommand(
   if(request.kind==='REVERSE'){
     const found=await tx.query<SavedEvent>(
       `SELECT id,kind,pack_count::text,before_state,after_state
-       FROM product_pack_events WHERE shop_id=$1 AND product_id=$2 AND id=$3 FOR UPDATE`,
+       FROM product_pack_events WHERE shop_id=$1 AND product_id=$2 AND id=$3`,
       [shop,request.productId,request.originalEventId]);
     const e=found.rows[0];
     if(!e||!(e.kind==='OPEN'||e.kind==='REPACK'))fail('PACK_REVERSAL_ORIGINAL_INVALID');
     const reversed=await tx.query<{id:string}>(
       `SELECT id FROM product_pack_events
-        WHERE shop_id=$1 AND reverses_event_id=$2 FOR UPDATE`,
+        WHERE shop_id=$1 AND reverses_event_id=$2`,
       [shop,e.id]);
     if(reversed.rowCount)fail('PACK_ALREADY_REVERSED');
     prior={kind:e.kind,packCount:e.pack_count,before:e.before_state,after:e.after_state};
@@ -133,13 +133,26 @@ export async function executePhysicalPackCommand(
     if(!movement.rows[0])fail('PACK_CANONICAL_MOVEMENT_MISMATCH');
     movementId=posted.movementId;
   }
-  const saved=await tx.query<{revision:string}>(
-    `UPDATE product_pack_allocations
-       SET sealed_pack_count=$3,loose_base_units=$4,revision=revision+1,updated_at=now()
-       WHERE shop_id=$1 AND product_id=$2 AND enabled=true AND revision=$5
-       RETURNING revision::text`,
-    [shop,request.productId,plan.after.sealedPackCount,plan.after.looseBaseUnits,allocation.revision]);
-  if(saved.rowCount!==1)fail('PACK_CONCURRENT_REVISION');
+  if(plan.requiresCanonicalLossWriter){
+    // The canonical stock UPDATE fired mus03_follow_stock in this SAME transaction.
+    // Double-writing sealed allocation here would damage reconciliation.
+    const actual=await tx.query<{sealed_pack_count:string;loose_base_units:string;revision:string}>(
+      `SELECT sealed_pack_count::text,loose_base_units::text,revision::text
+       FROM product_pack_allocations WHERE shop_id=$1 AND product_id=$2 FOR UPDATE`,
+      [shop,request.productId]);
+    if(!actual.rows[0]||actual.rows[0].sealed_pack_count!==plan.after.sealedPackCount||
+       actual.rows[0].loose_base_units!==plan.after.looseBaseUnits||
+       BigInt(actual.rows[0].revision)!==BigInt(allocation.revision)+1n)
+      fail('PACK_CANONICAL_ALLOCATION_DRIFT');
+  }else{
+    const saved=await tx.query<{revision:string}>(
+      `UPDATE product_pack_allocations
+         SET sealed_pack_count=$3,loose_base_units=$4,revision=revision+1,updated_at=now()
+         WHERE shop_id=$1 AND product_id=$2 AND enabled=true AND revision=$5
+         RETURNING revision::text`,
+      [shop,request.productId,plan.after.sealedPackCount,plan.after.looseBaseUnits,allocation.revision]);
+    if(saved.rowCount!==1)fail('PACK_CONCURRENT_REVISION');
+  }
   await tx.query(
     `INSERT INTO product_pack_events
       (id,shop_id,product_id,actor_id,idempotency_key,request_hash,kind,

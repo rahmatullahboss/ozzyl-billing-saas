@@ -106,7 +106,7 @@ export function registerOrderDeliveryRoutes(app:FastifyInstance,deps:OrderRouteD
     const {shopId}=params.parse(req.params);
     const actor=await authenticate(req,shopId,deps,false,true);
     const key=keyFrom(req),body=createOrderInput.parse(req.body);
-    const result=await mutate(actor,key,'order_create',body,false,tx=>createOrder(tx,shopId,actor.id,body,deps.stock));
+    const result=await mutate(actor,key,'order_create',body,false,tx=>createOrder(tx,shopId,actor.id,body,deps.stock,actor));
     return reply.code(result.replayed?200:201).send(result);
   });
   app.get('/api/shops/:shopId/orders',async req=>{

@@ -33,6 +33,11 @@ import {registerGoogleAuthRoutes,GoogleAuthError} from './google-routes.js';
 import {registerExpenseRoutes} from './expense-routes.js';
 import {registerCustomerRoutes} from './customer-routes.js';
 import {registerHeldCartRoutes} from './commerce/held-cart-routes.js';
+import {registerPhysicalPackRoutes} from './commerce/mus03-pack-routes.js';
+import {registerMixedBundleRoutes} from './commerce/mus03-bundle-routes.js';
+import {registerScaleRoutes} from './commerce/mus04-scale-routes.js';
+import {validateScaleInvoiceLineTx} from './commerce/mus04-scale-scan.js';
+import {expandMixedBundleCheckoutTx} from './commerce/mus03-bundle-expansion.js';
 import {registerMarketingConsentRoutes} from './marketing-consent-routes.js';
 import {registerG11CampaignPreviewRoutes} from './g11-campaign-preview-routes.js';
 import {registerG11CampaignDraftRoutes} from './g11-campaign-draft-routes.js';
@@ -103,6 +108,10 @@ const billInput = z.object({
     productId: z.string().uuid().optional(),
     sellingUnitId: z.string().uuid().optional(),
     sellingPriceMode: z.enum(['RETAIL','WHOLESALE']).optional(),
+    bundleRecipeId:z.string().uuid().optional(),
+    bundleRecipeVersion:z.string().regex(/^[1-9][0-9]{0,9}$/).optional(),
+    bundleQuantity:z.string().regex(/^[1-9][0-9]{0,5}$/).optional(),
+    scaleBarcode:z.string().regex(/^[0-9]{13}$/).optional(),
     // Owner opt-in: atomically remember a free-text sale as an untracked catalog item.
     saveToCatalog: z.boolean().optional()
   })).min(1).max(50),
@@ -260,8 +269,27 @@ async function loadBill(member: ShopActor, billId: string) {
       to_jsonb(invoice_lines)->>'selling_factor' AS selling_factor,
       to_jsonb(invoice_lines)->>'selling_unit_version' AS selling_unit_version,
       to_jsonb(invoice_lines)->>'selling_price_tier' AS selling_price_tier,
-      to_jsonb(invoice_lines)->>'base_stock_units' AS base_stock_units
+      to_jsonb(invoice_lines)->>'base_stock_units' AS base_stock_units,
+      to_jsonb(invoice_lines)->>'bundle_group_id' AS bundle_group_id,
+      to_jsonb(invoice_lines)->>'bundle_component_index' AS bundle_component_index,
+      to_jsonb(invoice_lines)->>'bundle_unit_id' AS bundle_unit_id,
+      to_jsonb(invoice_lines)->>'bundle_base_factor' AS bundle_base_factor,
+      to_jsonb(invoice_lines)->>'bundle_base_units' AS bundle_base_units,
+      to_jsonb(invoice_lines)->>'scale_barcode_hash' AS scale_barcode_hash,
+      to_jsonb(invoice_lines)->>'scale_format_prefix' AS scale_format_prefix,
+      to_jsonb(invoice_lines)->>'scale_plu' AS scale_plu,
+      to_jsonb(invoice_lines)->>'scale_base_units' AS scale_base_units
       FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2 ORDER BY line_no`,[member.shopId,billId]);
+    const bundleReady=await tx.query<{ready:boolean}>(
+      "SELECT to_regclass('public.bundle_invoice_groups') IS NOT NULL AS ready");
+    const bundleRows=bundleReady.rows[0]?.ready?await tx.query<{
+      id:string;name:string;snapshot_json:{components:Array<{componentIndex:number;sellingUnitCode:string}>}
+    }>(
+      `SELECT g.id,r.name,g.snapshot_json FROM bundle_invoice_groups g
+       JOIN product_bundle_recipes r ON r.shop_id=g.shop_id
+         AND r.id=g.recipe_id AND r.version=g.recipe_version
+       WHERE g.shop_id=$1 AND g.invoice_id=$2`,[member.shopId,billId]):null;
+    const bundled=new Map((bundleRows?.rows??[]).map(x=>[x.id,x]));
     const payments = await tx.query('SELECT method, amount_minor FROM invoice_payments WHERE shop_id=$1 AND invoice_id=$2',[member.shopId,billId]);
     // Same receipt snapshot, shop-scoped FORCE RLS: reveal only the coupon
     // attached to THIS authorized invoice, never any other customer/offer.
@@ -329,13 +357,28 @@ async function loadBill(member: ShopActor, billId: string) {
       storeLogoDataUrl:profile?.receipt_logo_data_url??null,footer:profile?.receipt_footer??'ধন্যবাদ, আবার আসবেন।',
       defaultPaper:paper,defaultTemplate:profile?.default_template??'classic',
       printerType:defaultPrinterForPaper(paper),templatePreferences:preferences,
-      lines: lines.rows.map(x=>({description:x.description,quantity:x.quantity,unitCode:x.unit_code,
-         sellingUnitId:x.selling_unit_id??null,sellingUnitCode:x.selling_unit_code??null,
-         sellingFactor:x.selling_factor??null,sellingUnitVersion:x.selling_unit_version?Number(x.selling_unit_version):null,
-         sellingPriceTier:x.selling_price_tier??null,priceMode:x.selling_price_tier??null,
-         sellingQuantity:x.selling_quantity??null,sellingUnitPriceMinor:x.selling_unit_price_minor??null,
-         baseStockUnits:x.base_stock_units??null,
-         unitPriceMinor:Number(x.unit_price_minor),lineTotalMinor:Number(x.total_minor)})),
+      lines: lines.rows.map(x=>{
+        const group=bundled.get(x.bundle_group_id??'');
+        const component=group?.snapshot_json?.components?.find(c=>
+          c.componentIndex===Number(x.bundle_component_index));
+        return {description:group?group.name+' / '+x.description:x.description,
+          bundleGroupId:x.bundle_group_id??null,
+          bundleComponentIndex:x.bundle_component_index==null?null:Number(x.bundle_component_index),
+          quantity:x.quantity,unitCode:x.unit_code,
+          sellingUnitId:x.selling_unit_id??x.bundle_unit_id??null,
+          sellingUnitCode:x.selling_unit_code??component?.sellingUnitCode??null,
+          sellingFactor:x.selling_factor??x.bundle_base_factor??null,
+          sellingUnitVersion:x.selling_unit_version?Number(x.selling_unit_version):null,
+          sellingPriceTier:x.selling_price_tier??null,priceMode:x.selling_price_tier??null,
+          sellingQuantity:x.selling_quantity??(group?x.quantity:null),
+          sellingUnitPriceMinor:x.selling_unit_price_minor??(group?String(x.unit_price_minor):null),
+          baseStockUnits:x.base_stock_units??x.bundle_base_units??x.scale_base_units??null,
+          scaleVerified:Boolean(x.scale_barcode_hash),
+          scaleFormatPrefix:x.scale_format_prefix??null,
+          scalePlu:x.scale_plu??null,
+          scaleBaseUnits:x.scale_base_units??null,
+          unitPriceMinor:Number(x.unit_price_minor),lineTotalMinor:Number(x.total_minor)};
+      }),
       payments: payments.rows.filter(x=>x.method!=='EXCHANGE_CREDIT')
         .map(x=>({method:x.method,amountMinor:reportMinor(x.amount_minor)})),
       actualCollectedMinor,internalCreditAppliedMinor:exchangeAppliedMinor,
@@ -433,6 +476,9 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   });
   await registerGoogleAuthRoutes(app,options?.googleVerifier??verifyGoogleIdToken);
   await registerRetailCatalogRoutes(app);
+  await registerPhysicalPackRoutes(app);
+  await registerMixedBundleRoutes(app);
+  await registerScaleRoutes(app);
   await registerRetailCatalogImportRoutes(app);
   registerShopOnboardingRoutes(app);
   await registerProductMediaRoutes(app);
@@ -1126,6 +1172,15 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       if(process.env.OZZYL_SMART_PACK_ENABLED!=='true')bad('PRODUCT_NOT_FOUND','এই দোকানে কোডটি পাওয়া যায়নি',404);
       return resolveSmartScanCode(shopId,code,actor.id);
     }
+    if(process.env.ENABLE_MUS04_SCALE==='true'&&/^[0-9]{13}$/.test(code)){
+      const scaleReserved=await scopedTx(shopId,async tx=>tx.query(
+        `SELECT 1 FROM shop_scale_barcode_formats
+         WHERE shop_id=$1 AND left($2,length(prefix))=prefix LIMIT 1`,
+        [shopId,code]));
+      if(scaleReserved.rowCount)
+        bad('SCALE_BARCODE_REQUIRES_SCALE_SCAN',
+          'Scale barcode-কে সাধারণ পণ্যের barcode হিসেবে বিক্রি করা যাবে না',409);
+    }
     const result=await scopedTx(shopId,async tx=>tx.query(
       'SELECT p.id,p.name,p.sku,p.unit_price_minor,p.active,p.track_stock,p.stock_on_hand,p.reserved_pieces,p.barcode_code,p.unit_code FROM catalog_products p LEFT JOIN product_barcode_aliases b ON b.shop_id=p.shop_id AND b.product_id=p.id AND b.gtin14=$2 WHERE p.shop_id=$1 AND (p.barcode_code=$2 OR b.gtin14=$2) AND p.active=true LIMIT 1',
       [shopId,code]
@@ -1358,6 +1413,9 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       bad('LOYALTY_POINTS_REQUIRED','কত পয়েন্ট ব্যবহার করবেন নির্ধারণ করুন',422);
     if(body.loyaltyRedeemPoints&&body.loyaltyPricingMode!=='POINTS')
       bad('LOYALTY_POINTS_MODE_REQUIRED','পয়েন্ট রিডিম মোড নির্বাচন করুন',422);
+    const bundleRequested=body.lines.some(line=>line.bundleRecipeId!==undefined);
+    if(bundleRequested&&(body.discount||body.couponCode||loyaltySelected))
+      bad('BUNDLE_PRICE_COMBINATION_PENDING','Bundle-এর সঙ্গে Coupon/Discount/Loyalty এখনও একসঙ্গে নয়',422);
     const saveRequested=body.lines.some(line=>line.saveToCatalog===true);
     if(body.lines.some(l=>l.sellingUnitId&&(l.saveToCatalog||!l.productId)))
       bad('SELLING_UNIT_PRODUCT_REQUIRED','বিক্রয় ইউনিটের জন্য ক্যাটালগ পণ্য প্রয়োজন',422);
@@ -1379,7 +1437,12 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     const key=request.headers['idempotency-key'];
     if (typeof key!=='string' || !/^[A-Za-z0-9_-]{16,100}$/.test(key)) bad('IDEMPOTENCY_REQUIRED','বিলের নিরাপদ রিকোয়েস্ট আইডি নেই',422);
     const action='post_bill_'+actor.id;
-    const hash=createHash('sha256').update(JSON.stringify({lines:computed.lines.map((line,i)=>({...line,productId:body.lines[i].productId??null,sellingUnitId:body.lines[i].sellingUnitId??null,sellingPriceMode:body.lines[i].sellingPriceMode??null,saveToCatalog:body.lines[i].saveToCatalog===true})),payments:body.payments,discount:body.discount??null,taxConfirmation:body.taxConfirmation,customer:body.customer,
+    const hash=createHash('sha256').update(JSON.stringify({lines:computed.lines.map((line,i)=>({...line,productId:body.lines[i].productId??null,sellingUnitId:body.lines[i].sellingUnitId??null,sellingPriceMode:body.lines[i].sellingPriceMode??null,
+         bundleRecipeId:body.lines[i].bundleRecipeId??null,
+         bundleRecipeVersion:body.lines[i].bundleRecipeVersion??null,
+         bundleQuantity:body.lines[i].bundleQuantity??null,
+         scaleBarcode:body.lines[i].scaleBarcode??null,
+         saveToCatalog:body.lines[i].saveToCatalog===true})),payments:body.payments,discount:body.discount??null,taxConfirmation:body.taxConfirmation,customer:body.customer,
       ...(body.couponCode?{couponCode:body.couponCode}:{}),
       ...(loyaltySelected?{loyaltyPricingMode:body.loyaltyPricingMode??null,
         loyaltyRedeemPoints:body.loyaltyRedeemPoints??null,referralCode:body.referralCode??null}:{})})).digest('hex');
@@ -1400,7 +1463,11 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       if (idem.rows[0].response_json) return {...idem.rows[0].response_json,replayed:true};
       // Resolve selected unit pricing under this SAME authorized posting transaction.
       // The browser's price is only a stale-quote check, never the charged authority.
-      const pricedLines=await resolveSellingUnitCheckoutLinesTx(tx,shopId,actor.id,body.lines);
+      const expansion=await expandMixedBundleCheckoutTx(tx,actor,body.lines);
+      const effectiveLines=expansion.lines;
+      const scaleVerified=await Promise.all(effectiveLines.map(line=>
+        validateScaleInvoiceLineTx(tx,shopId,line)));
+      const pricedLines=await resolveSellingUnitCheckoutLinesTx(tx,shopId,actor.id,effectiveLines);
       computed=calculateLines(pricedLines);
       discount=calculateBillDiscount(computed.totalMinor,body.discount);
       // Standard checkout preserves its existing transaction and pricing.
@@ -1475,9 +1542,21 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       const no=seq.rows[0].last_number;
       const inv=await tx.query('INSERT INTO invoices(shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,discount_minor,discount_mode,discount_rate_bps,customer_id,customer_name,customer_phone,customer_address) VALUES($1,$2,$3,$4,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id,created_at',[shopId,no,actor.id,taxQuote.totalMinor,finalDiscount.discountMinor,finalDiscount.discountMode,finalDiscount.discountRateBps,customer?.id??null,customer?.name??null,customer?.phone??null,customer?.address??null]);
       const billId=inv.rows[0].id;
+      for(const bundle of expansion.groups){
+        await tx.query(
+          `INSERT INTO bundle_invoice_groups
+            (id,shop_id,invoice_id,recipe_id,recipe_version,bundle_quantity,
+             bundle_unit_price_minor,bundle_total_minor,snapshot_json)
+           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb)`,
+          [bundle.groupId,shopId,billId,bundle.snapshot.recipeId,
+           bundle.snapshot.recipeVersion,bundle.snapshot.bundleQuantity,
+           bundle.snapshot.unitPriceMinor,bundle.snapshot.totalMinor,
+           JSON.stringify(bundle.snapshot)]);
+      }
       const stockLines=[];
       for (const [i,line] of computed.lines.entries()) {
         const snapshot=pricedLines[i].sellingSnapshot;
+        const bundle=effectiveLines[i].bundleAuthority;
         const saved=snapshot?await tx.query(
           `INSERT INTO invoice_lines(shop_id,invoice_id,line_no,description,quantity,unit_price_minor,total_minor,
             product_id,unit_code,selling_unit_id,selling_unit_code,selling_quantity,selling_factor,
@@ -1486,16 +1565,37 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
              (SELECT unit_code FROM catalog_products WHERE shop_id=$1 AND id=$8),$9,$10,$11,$12,$13,$14,$15,$16)
            RETURNING id`,
           [shopId,billId,i+1,line.description,line.quantity,line.unitPriceMinor,line.lineTotalMinor,
-           body.lines[i].productId,snapshot.sellingUnitId,snapshot.sellingUnitCode,snapshot.sellingQuantity,
+           effectiveLines[i].productId,snapshot.sellingUnitId,snapshot.sellingUnitCode,snapshot.sellingQuantity,
            snapshot.sellingFactor,snapshot.sellingUnitPriceMinor,snapshot!.sellingPriceTier,
            snapshot.sellingUnitVersion,snapshot.baseStockUnits]
+        ):bundle?await tx.query(
+          `INSERT INTO invoice_lines(
+            shop_id,invoice_id,line_no,description,quantity,unit_price_minor,total_minor,
+            product_id,unit_code,bundle_group_id,bundle_component_index,bundle_unit_id,
+            bundle_base_factor,bundle_base_units)
+           VALUES($1,$2,$3,$4,$5,$6,$7,$8,
+             (SELECT unit_code FROM catalog_products WHERE shop_id=$1 AND id=$8),
+             $9,$10,$11,$12,$13) RETURNING id`,
+          [shopId,billId,i+1,line.description,line.quantity,line.unitPriceMinor,line.lineTotalMinor,
+           effectiveLines[i].productId,bundle.groupId,bundle.componentIndex,bundle.sellingUnitId,
+           bundle.baseFactor,bundle.baseUnits]
+        ):scaleVerified[i]?await tx.query(
+          `INSERT INTO invoice_lines(
+             shop_id,invoice_id,line_no,description,quantity,unit_price_minor,total_minor,
+             product_id,unit_code,scale_barcode_hash,scale_format_prefix,scale_plu,scale_base_units)
+            VALUES($1,$2,$3,$4,$5,$6,$7,$8,
+              (SELECT unit_code FROM catalog_products WHERE shop_id=$1 AND id=$8),
+              $9,$10,$11,$12) RETURNING id`,
+          [shopId,billId,i+1,line.description,line.quantity,line.unitPriceMinor,line.lineTotalMinor,
+           effectiveLines[i].productId,scaleVerified[i]!.barcodeHash,
+           scaleVerified[i]!.formatPrefix,scaleVerified[i]!.plu,scaleVerified[i]!.baseUnits]
         ):await tx.query(
           'INSERT INTO invoice_lines(shop_id,invoice_id,line_no,description,quantity,unit_price_minor,total_minor,product_id,unit_code) VALUES($1,$2,$3,$4,$5,$6,$7,$8,COALESCE((SELECT unit_code FROM catalog_products WHERE shop_id=$1 AND id=$8),\'PCS\')) RETURNING id',
-          [shopId,billId,i+1,line.description,line.quantity,line.unitPriceMinor,line.lineTotalMinor,body.lines[i].productId??null]
+          [shopId,billId,i+1,line.description,line.quantity,line.unitPriceMinor,line.lineTotalMinor,effectiveLines[i].productId??null]
         );
-        stockLines.push({invoiceLineId:saved.rows[0].id,productId:body.lines[i].productId,
+        stockLines.push({invoiceLineId:saved.rows[0].id,productId:effectiveLines[i].productId,
           description:line.description,quantity:line.quantity,
-          sellingFactor:snapshot?.sellingFactor,sellingUnitId:snapshot?.sellingUnitId});
+          sellingFactor:snapshot?.sellingFactor??bundle?.baseFactor,sellingUnitId:snapshot?.sellingUnitId});
       }
       if(loyaltyPrices.length&&customer){
         for(const [index,line] of body.lines.entries()){
@@ -1515,7 +1615,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       // Concurrent same-name saves use the existing unique (shop_id,lower(name)) index.
       let catalogSavedCount=0;
       for(const [i,line] of computed.lines.entries()){
-        if(!body.lines[i].saveToCatalog)continue;
+        if(!effectiveLines[i].saveToCatalog)continue;
         const inserted=await tx.query<{id:string}>(
           'INSERT INTO catalog_products(shop_id,name,unit_price_minor,active,track_stock,stock_on_hand) VALUES($1,$2,$3,true,false,0) ON CONFLICT DO NOTHING RETURNING id',
           [shopId,line.description,line.unitPriceMinor]

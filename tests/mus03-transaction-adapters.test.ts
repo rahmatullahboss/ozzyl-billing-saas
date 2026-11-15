@@ -97,7 +97,10 @@ test('PostgreSQL adapter shape: loss posts via one canonical writer and captures
   },async(_db,loss)=>{
     assert.equal(loss.baseUnitsLost,'24');
     assert.equal(loss.expectedPhysicalBefore,'120');
+    // Simulate the AFTER UPDATE stock trigger: the canonical loss writer moves
+    // sealed allocation in the same transaction, then the adapter verifies it.
     tx.physical=loss.expectedPhysicalAfter;
+    tx.sealed=String(Number(tx.sealed)-2);tx.revision++;
     const movementId=randomUUID();
     tx.movement={id:movementId,productId:item,delta:'-24'};
     return {movementId};

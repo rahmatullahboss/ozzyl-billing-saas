@@ -60,7 +60,7 @@ export async function previewPartialTrackedReturn(tx:OrderTx,actor:ShopActor,id:
   const rows=await tx.query(
     `SELECT id,line_no,product_id,quantity::text,total_minor::text,
        delivered_quantity::text,reserved_pieces::text,requires_delivery,
-       to_jsonb(invoice_lines)->>'selling_factor' AS selling_factor,
+       COALESCE(to_jsonb(invoice_lines)->>'selling_factor',to_jsonb(invoice_lines)->>'bundle_base_factor') AS selling_factor,
        to_jsonb(invoice_lines)->>'selling_unit_id' AS selling_unit_id
      FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2 ORDER BY line_no,id`,
     [shop,id]);

@@ -29,6 +29,10 @@ export interface OrderLineInput {
   productId?:string;
   sellingUnitId?:string;
   sellingPriceMode?:'RETAIL'|'WHOLESALE';
+  bundleRecipeId?:string;
+  bundleRecipeVersion?:string;
+  bundleQuantity?:string;
+  scaleBarcode?:string;
   requiresDelivery:boolean; // false for services / no tangible handover
 }
 export interface OrderPaymentInput {

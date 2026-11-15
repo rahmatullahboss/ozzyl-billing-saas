@@ -20,7 +20,7 @@ import {useLanguage} from './i18n.js';
 import {G11CouponCheckoutField,type G11CheckoutLine,type G11CheckoutQuote} from './G11CouponCheckoutField.js';
 import {G11LoyaltyCheckoutField} from './G11LoyaltyCheckoutField.js';
 
-export type BillingRow={id:string;description:string;quantity:string;price:string;productId?:string;saveToCatalog?:boolean;sellingUnitId?:string;sellingUnitQuoteVerified?:boolean;priceTier?:'RETAIL'|'WHOLESALE'};
+export type BillingRow={id:string;description:string;quantity:string;price:string;productId?:string;saveToCatalog?:boolean;sellingUnitId?:string;sellingUnitQuoteVerified?:boolean;priceTier?:'RETAIL'|'WHOLESALE';bundleRecipeId?:string;bundleRecipeVersion?:string;bundleQuantity?:string;bundleQuoteVerified?:boolean;scaleBarcode?:string;scaleQuoteVerified?:boolean};
 
 export type BillingWorkspaceProps={
   shopId:string;
@@ -98,7 +98,11 @@ function BillingItem({row,index,count,locked,products,onChangeRow,onChooseProduc
   onToggleCatalogSave:BillingWorkspaceProps['onToggleCatalogSave'];
 }){
   const {t,language}=useLanguage();
-  const lineTotal=row.sellingUnitId&&row.sellingUnitQuoteVerified!==true?null:amountForRow(row);
+  const usingBundle=Boolean(row.bundleRecipeId);
+  const usingScale=Boolean(row.scaleBarcode);
+  const lineTotal=(row.sellingUnitId&&row.sellingUnitQuoteVerified!==true)||
+    (usingBundle&&row.bundleQuoteVerified!==true)||
+    (usingScale&&row.scaleQuoteVerified!==true)?null:amountForRow(row);
   const product=products.find(p=>p.id===row.productId);
   const unit=product?.unitCode??'PCS';
   const profileProduct=product as (ShopProduct&SellingUnitProduct)|undefined;
@@ -120,9 +124,9 @@ function BillingItem({row,index,count,locked,products,onChangeRow,onChooseProduc
   return <div className="pos-line" data-testid="billing-item-row">
     <span className="pos-line-index">{String(index+1).padStart(2,'0')}</span>
     <div className="pos-line-name">
-      <input aria-label={t('bill.name')} placeholder={t('bill.namePlaceholder')} value={row.description} disabled={locked}
+      <input aria-label={t('bill.name')} placeholder={t('bill.namePlaceholder')} value={row.description} disabled={locked||usingBundle||usingScale}
         onChange={e=>onChangeRow(row.id,'description',e.target.value)}/>
-      {products.length>0&&<select aria-label={t('bill.savedProduct')} value={row.productId||''} disabled={locked}
+      {products.length>0&&!usingBundle&&!usingScale&&<select aria-label={t('bill.savedProduct')} value={row.productId||''} disabled={locked}
         onChange={e=>onChooseProduct(row.id,e.target.value)}>
         <option value="">{t('bill.chooseProduct')}</option>
         {products.map(p=><option key={p.id} value={p.id}>{p.name} — {formatBDT(p.unitPriceMinor)}{p.trackStock?' ('+t('bill.stock')+' '+formatStockQuantity(p.stockOnHand,p.unitCode??'PCS')+')':''}</option>)}
@@ -147,24 +151,26 @@ function BillingItem({row,index,count,locked,products,onChangeRow,onChooseProduc
         </label>}
         {usingUnit&&row.sellingUnitQuoteVerified!==true&&<small role="status" className="pos-selling-unit-warning">Authoritative unit quote pending</small>}
       </div>}
-      {canSaveCatalog&&!row.productId&&<label className="pos-catalog-save-choice">
+      {usingBundle&&<small role="status">Mixed Bundle · মূল্য ও উপকরণ সার্ভারে যাচাইকৃত · পরিমাণ বদলাতে নতুন করে যোগ করুন</small>}
+      {usingScale&&<small role="status">Scale weight · scanned quantity fixed · পুনরায় ওজন করতে হলে লাইন বাদ দিয়ে স্ক্যান করুন</small>}
+      {canSaveCatalog&&!row.productId&&!usingBundle&&!usingScale&&<label className="pos-catalog-save-choice">
         <input type="checkbox" checked={row.saveToCatalog!==false} disabled={locked}
           onChange={e=>onToggleCatalogSave(row.id,e.target.checked)}/>
         {language==='bn'?'বিলের সঙ্গে পণ্য সেভ করুন (পরের বিলেও পাবেন)':'Save this item for future bills'}
       </label>}
     </div>
     <div className="pos-quantity-field"><div className="pos-quantity">
-      <button type="button" aria-label={t('bill.item')+' '+(index+1)+' '+t('bill.decrease')} disabled={locked||!Number.isFinite(Number(row.quantity))||Number(row.quantity)<=(usingUnit?1:Number(defaultCartQuantity(unit)))}
+      <button type="button" aria-label={t('bill.item')+' '+(index+1)+' '+t('bill.decrease')} disabled={locked||usingBundle||usingScale||!Number.isFinite(Number(row.quantity))||Number(row.quantity)<=(usingUnit?1:Number(defaultCartQuantity(unit)))}
         onClick={()=>changeByStep(-1)}>−</button>
-      <input aria-label={t('bill.quantity')} inputMode="decimal" value={row.quantity} disabled={locked} onChange={e=>onChangeRow(row.id,'quantity',e.target.value)} title={t('bill.quantity')+' ('+(usingUnit?selected?.label??'unit':UNIT_LABEL[unit])+')'}/>
-      <button type="button" aria-label={t('bill.item')+' '+(index+1)+' '+t('bill.increase')} disabled={locked||!Number.isFinite(Number(row.quantity))}
+      <input aria-label={t('bill.quantity')} inputMode="decimal" value={row.quantity} disabled={locked||usingBundle||usingScale} onChange={e=>onChangeRow(row.id,'quantity',e.target.value)} title={t('bill.quantity')+' ('+(usingUnit?selected?.label??'unit':UNIT_LABEL[unit])+')'}/>
+      <button type="button" aria-label={t('bill.item')+' '+(index+1)+' '+t('bill.increase')} disabled={locked||usingBundle||usingScale||!Number.isFinite(Number(row.quantity))}
         onClick={()=>changeByStep(1)}>+</button>
     </div>
     {product&&<small className="pos-quantity-unit">{usingUnit?selected?.label??'unit':UNIT_LABEL[unit]}</small>}
-    {!usingUnit&&quickPresets.length>0&&<select className="pos-quick-unit" aria-label={t('bill.quickQuantity')} value="" disabled={locked} onChange={e=>onChangeRow(row.id,'quantity',e.target.value)}><option value="">{t('bill.quickSize')}</option>{quickPresets.map(([value,label])=><option key={value} value={value}>{label}</option>)}</select>}
+    {!usingUnit&&!usingScale&&!usingBundle&&quickPresets.length>0&&<select className="pos-quick-unit" aria-label={t('bill.quickQuantity')} value="" disabled={locked} onChange={e=>onChangeRow(row.id,'quantity',e.target.value)}><option value="">{t('bill.quickSize')}</option>{quickPresets.map(([value,label])=><option key={value} value={value}>{label}</option>)}</select>}
     </div>
     <div className="pos-price"><span className="pos-mobile-field-label">{t('bill.unitPrice')} / {usingUnit?selected?.label??'unit':UNIT_LABEL[unit]}</span>
-      <input aria-label={t('bill.price')} inputMode="decimal" placeholder="0.00" value={usingUnit&&row.sellingUnitQuoteVerified!==true?'':row.price} disabled={locked||usingUnit&&row.sellingUnitQuoteVerified!==true} readOnly={usingUnit}
+      <input aria-label={t('bill.price')} inputMode="decimal" placeholder="0.00" value={usingUnit&&row.sellingUnitQuoteVerified!==true?'':row.price} disabled={locked||usingBundle||usingScale||usingUnit&&row.sellingUnitQuoteVerified!==true} readOnly={usingUnit||usingBundle||usingScale}
         onChange={e=>onChangeRow(row.id,'price',e.target.value)}/>
     </div>
     <strong className="pos-line-total">{lineTotal===null?'—':formatBDT(lineTotal)}</strong>

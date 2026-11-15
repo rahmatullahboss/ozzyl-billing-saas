@@ -8,7 +8,11 @@ import {
 const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
 const manifest=expectedManifestFiles(read('src/migration-manifest.ts'));
 test('CP88 candidate retains exact historical 054–065 prefix and ordered 066–069 suffix',()=>{
- assert.equal(manifest.length,72);
+ assert.equal(manifest.length,77);
+  assert.deepEqual(manifest.slice(72),[
+    '087_product_selling_unit_profiles.sql','088_invoice_selling_unit_snapshots.sql',
+    '089_physical_pack_allocations.sql','090_mixed_bundle_invoice_snapshots.sql',
+    '091_scale_plu_weight_checkout.sql']);
  assert.equal(manifest[49],'054_marketing_consent_events.sql');
  assert.equal(manifest[50],'055_cogs_evidence_sidecar.sql');
  assert.deepEqual(manifest.slice(51,60),[
@@ -23,7 +27,7 @@ test('CP88 candidate retains exact historical 054–065 prefix and ordered 066�
    '064_membership_row_lock_anchor.sql'
  ]);
  assert.equal(manifest[60],'065_g11_coupon_financial_ledger.sql');
- assert.deepEqual(manifest.slice(61),[
+ assert.deepEqual(manifest.slice(61,72),[
    '066_storefront_requests.sql',
    '067_warranty_management.sql',
    '068_g07_cycle_count.sql',

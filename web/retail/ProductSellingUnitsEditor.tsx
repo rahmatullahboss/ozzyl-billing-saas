@@ -1,6 +1,7 @@
 import React,{useCallback,useEffect,useMemo,useState} from 'react';
 import {formatBDT,takaToMinor} from '../../src/money.js';
 import './product-selling-units.css';
+import {PhysicalPackPanel} from './PhysicalPackPanel.js';
 
 type Unit={
  id:string;productId:string;code:string;label:string;baseUnitsPerUnit:string;
@@ -163,5 +164,7 @@ export function ProductSellingUnitsEditor({shopId,productId}:{
    <div className="mus01-form-actions"><button type="submit" className="primary" disabled={busy}>{busy?'সেভ হচ্ছে…':'সেভ করুন'}</button>
     <button type="button" className="secondary" onClick={()=>{setEditing(false);setError('');}} disabled={busy}>বাতিল</button></div>
   </form>}
+ {import.meta.env.VITE_ENABLE_MUS03_PHYSICAL_PACKS==='true'&&!loading&&
+   <PhysicalPackPanel shopId={shopId} productId={productId} units={units}/>}
  </section>;
 }

@@ -93,7 +93,7 @@ async function lockLines(tx:OrderStockTransaction,shopId:string,invoiceId:string
   );
   const r=await tx.query<LineRow>(
     `/*order-stock:lines*/ SELECT id,product_id,description,quantity::text,delivered_quantity::text,reserved_pieces::text,requires_delivery,
-       to_jsonb(invoice_lines)->>'selling_factor' AS selling_factor,
+       COALESCE(to_jsonb(invoice_lines)->>'selling_factor',to_jsonb(invoice_lines)->>'bundle_base_factor') AS selling_factor,
        to_jsonb(invoice_lines)->>'selling_unit_id' AS selling_unit_id
        FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2 ORDER BY id`,
     [shopId,invoiceId]

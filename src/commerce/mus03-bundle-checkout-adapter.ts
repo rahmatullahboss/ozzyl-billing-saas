@@ -65,7 +65,7 @@ export async function lockAndQuoteBundle(
      WHERE c.shop_id=$1 AND c.recipe_id=$2 AND c.recipe_version=$3
        AND u.active=true AND u.version=c.selling_unit_version
        AND u.base_units_per_unit=c.base_units_per_selling_unit
-     ORDER BY c.component_position,c.id FOR SHARE OF c,u`,
+     ORDER BY c.component_position,c.id FOR SHARE OF u`,
     [shop,recipe.id,recipe.version]);
   if(!Number.isSafeInteger(recipe.component_count)||recipe.component_count<1||
      recipe.component_count>50||rows.rows.length!==recipe.component_count)
