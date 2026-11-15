@@ -30,3 +30,12 @@ Inspect only licensed/owned POS58/80 print utilities, driver outputs, printer co
 - The GitHub audit cannot verify globally installed Gemini CLI configurations, local Node.js/npm runtime, active REA sessions, or the user machine's MCP precedence. Those remain **NOT VERIFIED** until the workstation checks above.
 
 Official source: https://github.com/morluto/rea and https://github.com/morluto/rea/blob/main/docs/getting-started/installation.md
+
+## Independent finish review (2026-11-15)
+- Upstream source checked: REA `rea-agents` package `6.9.0` with `rea` executable and `mcp` subcommand; the pinned launcher matches the maintained REA installation guide.
+- Gemini CLI documentation confirms project/user/system `mcpServers` are **merged by server name**, not replaced wholesale. Existing servers with different names remain; a same-name `rea` definition from a higher-precedence configuration can override this entry. Workspace trust and administrator allowlists remain effective.
+- Codex documentation confirms project `.codex/config.toml` applies only to trusted repositories.
+- The accessible HMS, POS and Scalius development hosts all reported `node v22.23.2` and `npm 10.9.8`; this Node version is **below** REA's `^22.23.4` minimum. None had a working `gemini` executable on PATH (`gemini --version` returned exit 127).
+- The linked desktops were offline at review time. Existing global Gemini/Codex configuration, real account policy, and live `tools/list` were **not** observable.
+- **Integration state:** project configuration and review document are safe to merge independently of production code; **REA runtime activation remains HOLD** on these hosts until a supported Node is selected and Gemini/Codex MCP sessions have been tested. No default Node upgrade, global config rewrite, app migration, deployment, or analysis-provider installation was performed.
+- Once the trusted development environment is available, install/activate with an officially supported Node version, review the existing Gemini user/system settings, restart the CLI and confirm `rea` in the actual MCP tool list with a synthetic read-only probe. Keep patient/customer data and credentials out of investigation inputs.
