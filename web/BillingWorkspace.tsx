@@ -138,7 +138,7 @@ function BillingItem({row,index,count,locked,products,onChangeRow,onChooseProduc
           {profileProduct?.trackStock?'Available '+(availableInSellingUnit(profileProduct.availablePieces??profileProduct.stockOnHand,selected)??'—')+' '+selected.label:'Stock untracked'}
           {' · '}1 {selected.label} = {selected.baseUnitsPerSellingUnit} base
         </small>}
-        {selected?.wholesalePriceMinor!=null&&onChooseUnitTier&&<label>Price tier
+        {selected?.wholesaleAuthorized===true&&selected.wholesalePriceMinor!=null&&onChooseUnitTier&&<label>Price tier
           <select aria-label="Selling unit price tier" value={row.priceTier??'RETAIL'} disabled={locked}
             onChange={e=>onChooseUnitTier(row.id,e.target.value as 'RETAIL'|'WHOLESALE')}>
             <option value="RETAIL">Retail</option>
