@@ -1,5 +1,5 @@
 [mcp_servers.rea]
 command = "npx"
-args = ["-y", "rea-agents@6.9.0", "mcp"]
-startup_timeout_sec = 30
+args = ["--yes", "--package=node@22.23.4", "--package=rea-agents@6.9.0", "--", "rea", "mcp"]
+startup_timeout_sec = 90
 tool_timeout_sec = 120
