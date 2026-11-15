@@ -13,6 +13,7 @@ import {authControlClient,revokeAuthenticatedSession} from './auth-control-db.js
 import { config } from './config.js';
 import { passwordHash, passwordMatches, createSession, actorFromRequest, shopActor, activeSubscription, sessionTokenHash, cookieName, type ShopActor } from './auth.js';
 import { calculateLines, type BillLine } from './money.js';
+import {resolveSellingUnitCheckoutLinesTx,resolveSellingUnitBarcodeTx} from './selling-unit-checkout.js';
 import {issueIdentityToken,useIdentityToken,hashIdentityToken} from './identity.js';
 import {sendIdentityMail} from './mail.js';
 import { makeCsv } from './csv.js';
@@ -100,6 +101,8 @@ const billInput = z.object({
     quantity: z.string(),
     unitPriceMinor: z.number().int().nonnegative().safe().max(10_000_000_000),
     productId: z.string().uuid().optional(),
+    sellingUnitId: z.string().uuid().optional(),
+    sellingPriceMode: z.enum(['RETAIL','WHOLESALE']).optional(),
     // Owner opt-in: atomically remember a free-text sale as an untracked catalog item.
     saveToCatalog: z.boolean().optional()
   })).min(1).max(50),
@@ -249,7 +252,14 @@ async function loadBill(member: ShopActor, billId: string) {
       member.role==='OWNER'?[member.shopId,billId]:[member.shopId,billId,member.id,from,until]
     );
     if (!invoice.rowCount) return null;
-    const lines = await tx.query('SELECT description,quantity::text AS quantity,unit_price_minor,total_minor,unit_code FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2 ORDER BY line_no',[member.shopId,billId]);
+    const lines = await tx.query(`SELECT description,quantity::text AS quantity,unit_price_minor,total_minor,unit_code,
+      to_jsonb(invoice_lines)->>'selling_unit_id' AS selling_unit_id,
+      to_jsonb(invoice_lines)->>'selling_unit_code' AS selling_unit_code,
+      to_jsonb(invoice_lines)->>'selling_factor' AS selling_factor,
+      to_jsonb(invoice_lines)->>'selling_unit_version' AS selling_unit_version,
+      to_jsonb(invoice_lines)->>'selling_price_tier' AS selling_price_tier,
+      to_jsonb(invoice_lines)->>'base_stock_units' AS base_stock_units
+      FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2 ORDER BY line_no`,[member.shopId,billId]);
     const payments = await tx.query('SELECT method, amount_minor FROM invoice_payments WHERE shop_id=$1 AND invoice_id=$2',[member.shopId,billId]);
     // Same receipt snapshot, shop-scoped FORCE RLS: reveal only the coupon
     // attached to THIS authorized invoice, never any other customer/offer.
@@ -317,7 +327,11 @@ async function loadBill(member: ShopActor, billId: string) {
       storeLogoDataUrl:profile?.receipt_logo_data_url??null,footer:profile?.receipt_footer??'ধন্যবাদ, আবার আসবেন।',
       defaultPaper:paper,defaultTemplate:profile?.default_template??'classic',
       printerType:defaultPrinterForPaper(paper),templatePreferences:preferences,
-      lines: lines.rows.map(x=>({description:x.description,quantity:x.quantity,unitCode:x.unit_code,unitPriceMinor:Number(x.unit_price_minor),lineTotalMinor:Number(x.total_minor)})),
+      lines: lines.rows.map(x=>({description:x.description,quantity:x.quantity,unitCode:x.unit_code,
+         sellingUnitId:x.selling_unit_id??null,sellingUnitCode:x.selling_unit_code??null,
+         sellingFactor:x.selling_factor??null,sellingUnitVersion:x.selling_unit_version?Number(x.selling_unit_version):null,
+         sellingPriceTier:x.selling_price_tier??null,baseStockUnits:x.base_stock_units??null,
+         unitPriceMinor:Number(x.unit_price_minor),lineTotalMinor:Number(x.total_minor)})),
       payments: payments.rows.filter(x=>x.method!=='EXCHANGE_CREDIT')
         .map(x=>({method:x.method,amountMinor:reportMinor(x.amount_minor)})),
       actualCollectedMinor,internalCreditAppliedMinor:exchangeAppliedMinor,
@@ -1059,6 +1073,16 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       throw e;
     }
   });
+  // MUS-02A opt-in scan contract. Legacy /products/scan never silently treats a box as a piece.
+  app.get('/api/shops/:shopId/selling-units/scan/:code',async request=>{
+    const {shopId,code}=idParams.extend({code:z.string().trim().min(1).max(128)}).parse(request.params);
+    await requireShop(request,shopId);
+    return scopedTx(shopId,async tx=>{
+      const match=await resolveSellingUnitBarcodeTx(tx,shopId,code);
+      if(!match)bad('SELLING_UNIT_BARCODE_NOT_FOUND','এই দোকানে বিক্রয় ইউনিটের বারকোড পাওয়া যায়নি',404);
+      return match;
+    },{isolation:'REPEATABLE READ',readOnly:true});
+  });
   // Internal Code128 or verified manufacturer GTIN lookup; never cross a shop.
   app.get('/api/shops/:shopId/products/scan/:code',async request=>{
     const {shopId,code:rawCode}=idParams.extend({code:z.string().min(7).max(20)}).parse(request.params);
@@ -1302,12 +1326,16 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     if(body.loyaltyRedeemPoints&&body.loyaltyPricingMode!=='POINTS')
       bad('LOYALTY_POINTS_MODE_REQUIRED','পয়েন্ট রিডিম মোড নির্বাচন করুন',422);
     const saveRequested=body.lines.some(line=>line.saveToCatalog===true);
+    if(body.lines.some(l=>l.sellingUnitId&&(l.saveToCatalog||!l.productId)))
+      bad('SELLING_UNIT_PRODUCT_REQUIRED','বিক্রয় ইউনিটের জন্য ক্যাটালগ পণ্য প্রয়োজন',422);
+    if(body.lines.some(l=>l.sellingUnitId)&&body.loyaltyPricingMode)
+      bad('SELLING_UNIT_LOYALTY_CONFLICT','সদস্য মূল্যের সঙ্গে প্যাকেজ মূল্য একসঙ্গে নয়',422);
     if(saveRequested&&actor.role!=='OWNER')
       bad('CATALOG_SAVE_OWNER_ONLY','শুধু দোকানের মালিক বিলের সঙ্গে নতুন পণ্য সেভ করতে পারবেন',403);
     if(body.lines.some(line=>line.saveToCatalog&&(line.productId||line.description.length>160)))
       bad('INVALID_CATALOG_SAVE','সেভ করতে ১৬০ অক্ষরের মধ্যে নতুন পণ্যের নাম দিন',422);
-    const computed=calculateLines(body.lines as BillLine[]);
-    const discount=calculateBillDiscount(computed.totalMinor,body.discount);
+    let computed=calculateLines(body.lines as BillLine[]);
+    let discount=calculateBillDiscount(computed.totalMinor,body.discount);
     if(body.couponCode){
       if(!g11CouponPostingEnabled())
         bad('G11_COUPON_POSTING_DISABLED','কুপন বিলিং এখনো চালু হয়নি',409);
@@ -1318,7 +1346,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     const key=request.headers['idempotency-key'];
     if (typeof key!=='string' || !/^[A-Za-z0-9_-]{16,100}$/.test(key)) bad('IDEMPOTENCY_REQUIRED','বিলের নিরাপদ রিকোয়েস্ট আইডি নেই',422);
     const action='post_bill_'+actor.id;
-    const hash=createHash('sha256').update(JSON.stringify({lines:computed.lines.map((line,i)=>({...line,productId:body.lines[i].productId??null,saveToCatalog:body.lines[i].saveToCatalog===true})),payments:body.payments,discount:body.discount??null,taxConfirmation:body.taxConfirmation,customer:body.customer,
+    const hash=createHash('sha256').update(JSON.stringify({lines:computed.lines.map((line,i)=>({...line,productId:body.lines[i].productId??null,sellingUnitId:body.lines[i].sellingUnitId??null,sellingPriceMode:body.lines[i].sellingPriceMode??null,saveToCatalog:body.lines[i].saveToCatalog===true})),payments:body.payments,discount:body.discount??null,taxConfirmation:body.taxConfirmation,customer:body.customer,
       ...(body.couponCode?{couponCode:body.couponCode}:{}),
       ...(loyaltySelected?{loyaltyPricingMode:body.loyaltyPricingMode??null,
         loyaltyRedeemPoints:body.loyaltyRedeemPoints??null,referralCode:body.referralCode??null}:{})})).digest('hex');
@@ -1337,6 +1365,11 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       const idem=await tx.query('SELECT request_hash,response_json FROM idempotency_keys WHERE shop_id=$1 AND action=$2 AND idem_key=$3 FOR UPDATE',[shopId,action,key]);
       if (idem.rows[0].request_hash!==hash) bad('IDEMPOTENCY_MISMATCH','একই রিকোয়েস্ট আইডিতে ভিন্ন বিল পাঠানো হয়েছে',409);
       if (idem.rows[0].response_json) return {...idem.rows[0].response_json,replayed:true};
+      // Resolve selected unit pricing under this SAME authorized posting transaction.
+      // The browser's price is only a stale-quote check, never the charged authority.
+      const pricedLines=await resolveSellingUnitCheckoutLinesTx(tx,shopId,actor.id,body.lines);
+      computed=calculateLines(pricedLines);
+      discount=calculateBillDiscount(computed.totalMinor,body.discount);
       // Standard checkout preserves its existing transaction and pricing.
       // Coupon checkout resolves a real active customer before locking its
       // offer, then calculates the ONLY server-authoritative discount.
@@ -1411,11 +1444,25 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       const billId=inv.rows[0].id;
       const stockLines=[];
       for (const [i,line] of computed.lines.entries()) {
-        const saved=await tx.query(
+        const snapshot=pricedLines[i].sellingSnapshot;
+        const saved=snapshot?await tx.query(
+          `INSERT INTO invoice_lines(shop_id,invoice_id,line_no,description,quantity,unit_price_minor,total_minor,
+            product_id,unit_code,selling_unit_id,selling_unit_code,selling_quantity,selling_factor,
+            selling_unit_price_minor,selling_price_tier,selling_unit_version,base_stock_units)
+           VALUES($1,$2,$3,$4,$5,$6,$7,$8,
+             (SELECT unit_code FROM catalog_products WHERE shop_id=$1 AND id=$8),$9,$10,$11,$12,$13,$14,$15,$16)
+           RETURNING id`,
+          [shopId,billId,i+1,line.description,line.quantity,line.unitPriceMinor,line.lineTotalMinor,
+           body.lines[i].productId,snapshot.sellingUnitId,snapshot.sellingUnitCode,snapshot.sellingQuantity,
+           snapshot.sellingFactor,snapshot.sellingUnitPriceMinor,snapshot.sellingPriceTier,
+           snapshot.sellingUnitVersion,snapshot.baseStockUnits]
+        ):await tx.query(
           'INSERT INTO invoice_lines(shop_id,invoice_id,line_no,description,quantity,unit_price_minor,total_minor,product_id,unit_code) VALUES($1,$2,$3,$4,$5,$6,$7,$8,COALESCE((SELECT unit_code FROM catalog_products WHERE shop_id=$1 AND id=$8),\'PCS\')) RETURNING id',
           [shopId,billId,i+1,line.description,line.quantity,line.unitPriceMinor,line.lineTotalMinor,body.lines[i].productId??null]
         );
-        stockLines.push({invoiceLineId:saved.rows[0].id,productId:body.lines[i].productId,description:line.description,quantity:line.quantity});
+        stockLines.push({invoiceLineId:saved.rows[0].id,productId:body.lines[i].productId,
+          description:line.description,quantity:line.quantity,
+          sellingFactor:snapshot?.sellingFactor,sellingUnitId:snapshot?.sellingUnitId});
       }
       if(loyaltyPrices.length&&customer){
         for(const [index,line] of body.lines.entries()){

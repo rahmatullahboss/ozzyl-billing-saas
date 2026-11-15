@@ -4,6 +4,7 @@ import {scopedTx} from './db.js';
 import {resolveCheckoutCustomer} from './customer-repository.js';
 import {HttpError} from './http-error.js';
 import {calculateLines,quantityMills} from './money.js';
+import {resolveSellingUnitCheckoutLinesTx} from './selling-unit-checkout.js';
 import {calculateBillDiscount} from './bill-discount.js';
 import {readTaxPolicy} from './retail/tax-service.js';
 import {attributePostedCashPayment} from './retail/cash-shift-repository.js';
@@ -72,7 +73,11 @@ function lineDto(r:any):ReturnedLine{
   const delivered=deliveredMills(String(r.delivered_quantity));
   if(returnedReceived>delivered||returnedUnhanded+delivered>quantityMills(String(r.quantity)))
     orderFail('RETURN_HISTORY_MISMATCH','মেমোর ফেরতের পরিমাণ মূল হস্তান্তরের সঙ্গে মেলেনি');
-  return {id:r.id,description:r.description,productId:r.product_id,unitCode:r.unit_code??'PCS',quantity:String(r.quantity),
+  return {id:r.id,description:r.description,productId:r.product_id,unitCode:r.unit_code??'PCS',
+    sellingUnitId:r.selling_unit_id??null,sellingUnitCode:r.selling_unit_code??null,
+    sellingFactor:r.selling_factor??null,sellingUnitVersion:r.selling_unit_version?Number(r.selling_unit_version):null,
+    sellingPriceTier:r.selling_price_tier??null,baseStockUnits:r.base_stock_units??null,
+    quantity:String(r.quantity),
     deliveredQuantity:String(r.delivered_quantity),reservedPieces:n(r.reserved_pieces),requiresDelivery:r.requires_delivery,
     unitPriceMinor:n(r.unit_price_minor),lineTotalMinor:n(r.total_minor),
     returnedQuantity:asQty(returnedUnhanded+returnedReceived),
@@ -141,6 +146,12 @@ async function invoiceLines(tx:OrderTx,shop:string,id:string){
   const r=await tx.query(`SELECT l.id,l.description,l.product_id,l.unit_code,l.quantity::text AS quantity,
     l.delivered_quantity::text AS delivered_quantity,l.requires_delivery,l.reserved_pieces,
     l.unit_price_minor,l.total_minor,
+    to_jsonb(l)->>'selling_unit_id' AS selling_unit_id,
+    to_jsonb(l)->>'selling_unit_code' AS selling_unit_code,
+    to_jsonb(l)->>'selling_factor' AS selling_factor,
+    to_jsonb(l)->>'selling_unit_version' AS selling_unit_version,
+    to_jsonb(l)->>'selling_price_tier' AS selling_price_tier,
+    to_jsonb(l)->>'base_stock_units' AS base_stock_units,
     (SELECT COALESCE(SUM(p.unhanded_quantity),0)::text
        FROM invoice_order_partial_return_lines p WHERE p.shop_id=l.shop_id
          AND p.invoice_id=l.invoice_id AND p.invoice_line_id=l.id) AS returned_unhanded_quantity,
@@ -223,7 +234,8 @@ export async function createOrder(tx:OrderTx,shop:string,actor:string,
   if(policy.enabled)
     orderFail('TRACKED_ORDER_TAX_UNSUPPORTED',
       'কর চালু থাকলে বাকি বা পরবর্তী ডেলিভারির মেমো তৈরি করা যাবে না',409);
-  const computed=calculateLines(body.lines);
+  const pricedLines=await resolveSellingUnitCheckoutLinesTx(tx,shop,actor,body.lines);
+  const computed=calculateLines(pricedLines);
   const discount=calculateBillDiscount(computed.totalMinor,body.discount);
   const received=body.initialPayments.reduce((sum,p)=>sum+BigInt(p.amountMinor),0n);
   if(received>BigInt(discount.netSubtotalMinor))orderFail('OVERPAYMENT','মোট বিলে বেশি টাকা গ্রহণ করা যাবে না',422);
@@ -239,8 +251,19 @@ export async function createOrder(tx:OrderTx,shop:string,actor:string,
   const id=inv.rows[0].id as string;
   const immediateLines:TrackedOrderHandoverInput['items']=[];
   for(let i=0;i<computed.lines.length;i++){
-    const l=computed.lines[i],input=body.lines[i];
-    const saved=await tx.query(
+    const l=computed.lines[i],input=body.lines[i],snapshot=pricedLines[i].sellingSnapshot;
+    const saved=snapshot?await tx.query(
+      `INSERT INTO invoice_lines(shop_id,invoice_id,line_no,description,quantity,unit_price_minor,total_minor,
+        product_id,requires_delivery,unit_code,selling_unit_id,selling_unit_code,selling_quantity,
+        selling_factor,selling_unit_price_minor,selling_price_tier,selling_unit_version,base_stock_units)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,
+         (SELECT unit_code FROM catalog_products WHERE shop_id=$1 AND id=$8),$10,$11,$12,$13,$14,$15,$16,$17)
+       RETURNING id`,
+      [shop,id,i+1,l.description,l.quantity,l.unitPriceMinor,l.lineTotalMinor,input.productId,input.requiresDelivery,
+       snapshot.sellingUnitId,snapshot.sellingUnitCode,snapshot.sellingQuantity,
+       snapshot.sellingFactor,snapshot.sellingUnitPriceMinor,snapshot.sellingPriceTier,
+       snapshot.sellingUnitVersion,snapshot.baseStockUnits]
+    ):await tx.query(
       'INSERT INTO invoice_lines(shop_id,invoice_id,line_no,description,quantity,unit_price_minor,total_minor,product_id,requires_delivery,unit_code) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,COALESCE((SELECT unit_code FROM catalog_products WHERE shop_id=$1 AND id=$8),\'PCS\')) RETURNING id',
       [shop,id,i+1,l.description,l.quantity,l.unitPriceMinor,l.lineTotalMinor,input.productId??null,input.requiresDelivery]);
     if(input.requiresDelivery) immediateLines.push({invoiceLineId:saved.rows[0].id,quantity:l.quantity});

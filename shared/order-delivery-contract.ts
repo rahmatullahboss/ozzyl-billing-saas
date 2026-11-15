@@ -27,6 +27,8 @@ export interface OrderLineInput {
   quantity:OrderLineQuantity;
   unitPriceMinor:number;
   productId?:string;
+  sellingUnitId?:string;
+  sellingPriceMode?:'RETAIL'|'WHOLESALE';
   requiresDelivery:boolean; // false for services / no tangible handover
 }
 export interface OrderPaymentInput {
@@ -52,6 +54,12 @@ export interface TrackedOrderLineDto {
   description:string;
   productId:string|null;
   unitCode?:import('./quantity-units.js').UnitCode;
+  sellingUnitId?:string|null;
+  sellingUnitCode?:string|null;
+  sellingFactor?:string|null;
+  sellingUnitVersion?:number|null;
+  sellingPriceTier?:'RETAIL'|'WHOLESALE'|null;
+  baseStockUnits?:string|null;
   quantity:OrderLineQuantity;
   deliveredQuantity:OrderLineQuantity;
   reservedPieces:number;

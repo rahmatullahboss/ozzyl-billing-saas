@@ -24,7 +24,8 @@ export function piecesFromQuantity(quantity:string,unit:UnitCode='PCS'):number{
     throw new StockError(code,unit==='PCS'?'স্টকযুক্ত পণ্যের পরিমাণ পূর্ণ পিস হতে হবে':'পরিমাণ নির্বাচিত ইউনিটের নির্ভুলতার সঙ্গে মেলেনি',422);
   }
 }
-export type InvoiceStockLine={productId?:string;description:string;quantity:string;invoiceLineId:string};
+export type InvoiceStockLine={productId?:string;description:string;quantity:string;invoiceLineId:string;
+  sellingFactor?:string|null;sellingUnitId?:string|null};
 
 // Canonical row lock order avoids A/B vs B/A cashier deadlocks.
 // Both successful debit and stock movement are atomic with invoice commit.

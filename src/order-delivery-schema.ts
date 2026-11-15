@@ -18,7 +18,8 @@ export const createOrderInput=z.strictObject({
   lines:z.array(z.strictObject({
     description:z.string().trim().min(1).max(200),
     quantity:orderQuantity,unitPriceMinor:orderNonnegativeMinor,
-    productId:orderUuid.optional(),requiresDelivery:z.boolean()
+    productId:orderUuid.optional(),requiresDelivery:z.boolean(),
+    sellingUnitId:orderUuid.optional(),sellingPriceMode:z.enum(['RETAIL','WHOLESALE']).optional()
   })).min(1).max(50),
   handoverMethod:z.enum(['TAKE_NOW','PICKUP_LATER','SHIP_LATER']),
   expectedDeliveryOn:orderDate.nullable().optional(),
