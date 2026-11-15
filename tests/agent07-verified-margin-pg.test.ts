@@ -313,6 +313,38 @@ test('Agent07 PG18: 2-shop source COGS, refund-adjusted margin and Owner-only co
     'Verified empty inventory is known zero, unlike missing cost');
   assert.equal(inventoryB.json().verifiedValuation.unknownProducts,0);
 
+  const buckets=(shop:string)=>
+    '/api/shops/'+shop+'/retail/cogs/verified-daily-monthly?days=90';
+  assert.equal((await call('cashier',buckets(shopA))).statusCode,403);
+  assert.equal((await call('owner-b',buckets(shopA))).statusCode,403);
+  assert.equal((await call('owner-a',buckets(shopB))).statusCode,403);
+  const historyA=await call('owner-a',buckets(shopA));
+  assert.equal(historyA.statusCode,200,historyA.body);
+  assert.equal(historyA.json().periodTotals.fullPeriodGrossMarginMinor,'3500');
+  assert.equal(historyA.json().periodTotals.fullPeriodNetPhysicalCogsMinor,'1500');
+  assert.equal(historyA.json().monthly.length,1);
+  assert.equal(historyA.json().daily.length,1);
+  assert.equal(historyA.json().monthly[0].fullPeriodGrossMarginMinor,'3500');
+  assert.equal(historyA.json().daily[0].fullPeriodGrossMarginMinor,'3500');
+  assert.equal(historyA.json().auditedNetProfit,false);
+  assert.equal(historyA.json().netProfitMinor,null);
+  assert.equal(historyA.json().collectionIncluded,false);
+  const historyB=await call('owner-b',buckets(shopB));
+  assert.equal(historyB.statusCode,200,historyB.body);
+  assert.equal(historyB.json().periodTotals.fullPeriodGrossMarginMinor,'6000',
+    'Shop B supplier adjustment cannot rewrite original sale-time COGS');
+  const csv=await call('owner-a',buckets(shopA)+'&format=monthly-csv');
+  assert.equal(csv.statusCode,200,csv.body);
+  assert.match(String(csv.headers['content-type']),/text\/csv/);
+  assert.match(csv.body,/period,invoice_count,verified_count/);
+  assert.match(csv.body,/,3500,3500\r?\n/);
+  assert.doesNotMatch(csv.body,/Customer|Mobile|Phone|CASH|EXCHANGE_CREDIT/i);
+  // An independent browser IP avoids the deliberate per-IP 3/min scan gate.
+  const invalidBucket=await app!.inject({method:'GET',
+    url:buckets(shopA)+'&format=raw-invoices',headers:headers('owner-a'),
+    remoteAddress:'10.18.70.95'});
+  assert.equal(invalidBucket.statusCode,422);
+
   const crossTenant=await scopedTx(shopA,tx=>tx.query(
     'SELECT id FROM cogs_stock_events WHERE shop_id=$1',[shopB]),
     {isolation:'REPEATABLE READ',readOnly:true});
