@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {formatBDT} from '../src/money.js';
 import {
   activeSellingUnits,availableInSellingUnit,receiptUnitDisplay,selectedSellingUnit,
-  sellingCartKey,sellingUnitPriceHint,type SellingUnitView
+  sellingCartKey,sellingUnitPriceHint,labelProductForSellingUnit,type SellingUnitView
 } from '../web/commerce/selling-unit-presentation.js';
 
 const piece:SellingUnitView={
@@ -80,4 +80,18 @@ test('MUS-02B: partial snapshots fail visibly rather than printing fictional pie
   assert.equal(missingPrice.quantity,'Unit snapshot unavailable');
   assert.equal(receiptUnitDisplay({...box,quantity:'1',unitPriceMinor:14999,
     sellingUnitId:'box-v3',sellingQuantity:'0.0001',sellingFactor:'12'}).valid,false);
+});
+
+test('MUS-02B: selected packaging label keeps its own scannable barcode and historical retail price',()=>{
+  const printed=labelProductForSellingUnit({
+    id:'p1',name:'Soap',sku:'SO-001',barcodeCode:'OZ-PCS',unitPriceMinor:1500,
+    manufacturerBarcodes:['8881234567890']
+  },box);
+  assert.equal(printed.barcodeCode,'OZ-BOX');
+  assert.equal(printed.unitPriceMinor,14999);
+  assert.equal(printed.name,'Soap (Box)');
+  assert.deepEqual(printed.manufacturerBarcodes,['OZ-BOX']);
+  assert.throws(()=>labelProductForSellingUnit({
+    id:'p1',name:'Soap',sku:'SO-001',barcodeCode:'OZ-PCS',unitPriceMinor:1500
+  },{...box,barcodeCode:null}),/barcode/i);
 });
