@@ -1,0 +1,24 @@
+# Ozzyl Billing — AUTH 086 forward-only candidate & protected release conditions
+
+**Date:** 2026-11-15. **A00 owner:** integration/security review, no live changes. **Production status: HOLD.**
+
+## Implemented in this handoff
+- Reserved `086_auth_session_delete_lockdown.sql` in `sql/candidates/`, **not** in the canonical `src/migration-manifest.ts` or `sql/`. Existing 001–085 files were not changed, and G12 070/G10 079 remain separate provisional reservations.
+- The new 086 candidate's executable SQL is **exactly equivalent** to the independently proven original `UNNUMBERED_auth_p0_session_delete_lockdown.sql`. Preflight demands correct restricted control-writer group, no generic membership or elevated role, live session SELECT and trusted control DELETE. The only permission modification is `REVOKE DELETE ON TABLE public.sessions FROM PUBLIC,ozzyl_app`, then exhaustive effective-privilege postconditions.
+- Repointed disposable `scripts/auth-acl-release-matrix-pg18.mjs` to the exact new 086 candidate. It applied the original 71 canonical SQL files, then the 086 candidate *only inside freshly created/removed Docker PostgreSQL 18*, with separate real session/control LOGINs and no live production access.
+- **QA:** 116/116 PG18 effective-role checks PASS (11 positive, 105 negative), temporary database removed, production unchanged. New SQL-parity and manifest-collision tests **2/2 PASS**. Previous isolated authenticated login/logout/CSRF/cross-tenant tests 52/52 PASS on the executable-equivalent original candidate, but were not redundantly rerun on this docs/namespace-only change.
+
+## Required gate before actual 086 registration and deployment
+1. Non-CI authorized operator independently inspects live PG18 table/column/PUBLIC/inherited grants and `ozzyl_app` role attributes; current ChatGPT project connector explicitly has `CI` and the protected live Auth audit refuses to run there. Do not unset that guard or use generic database owner as application credential.
+2. Provision and independently verify actual distinct `AUTH_SESSION_DATABASE_URL` and `AUTH_CONTROL_DATABASE_URL` non-owner LOGINs in protected production configuration; role membership restricted to their own NOLOGIN groups, credentials distinct from ordinary app, owner, domain, finance, Dealer, coupon and consent. Confirm the Fastify app can authenticate, create sessions and revoke only via trusted Control before removing generic DELETE.
+3. Exact live state: independently verified current production encrypted DB plus private-media R2 pair with original R2 GET/decrypt, restored WebP disk-byte SHA256 and full effective role/tenant/finance/stock/history checks on a disposable PG18 copy, with approved app-only failback. A fresh backup log line is not this certificate.
+4. Recheck current `main`, source/checksum namespace, final A00 branch and actual production `schema_migrations` before A00 moves the candidate **without changing executable bytes** to `sql/086_auth_session_delete_lockdown.sql` and registers it. The current live schema has 62 recorded historical SQL entries, while this branch has 71 registered. Resolve and certify the 9 pending 066–069/081–085 first; register 086 only as a separate approved release unit after the domain/backup gates.
+5. Re-run the minimal exact-SHA PG18 Auth-login/revoke/cross-tenant tests, verify existing sessions remain intact, and do a real protected production-safe owner/cashier login/logout, revoked cookie, two-shop and healthcheck smoke. Stop on any issuer/control failure and use app-only safe rollback; do **not** regrant generic DELETE.
+6. Keep G10, G12, live courier auto-booking, advertising/messages, financial features and all unrelated product toggles unchanged during Auth cutover.
+
+## Operations dependencies not resolvable by an isolated CI checkout
+- Latest production backup executor read-only metadata: `SCHEDULED_SOURCE_MATCH` at release checkout `57645113c744ac5e1064f43050fcb74363224ccb`, successful paired V2 marker from 2026-11-14 15:02:34.837 UTC; checked source compatibility, not independent current 71-source R2 restore.
+- The currently connected Remote Desktop Commander devices are offline, so there is no authorized non-CI interactive operator available through those connections during this session.
+- Live Domain Control URL, Cloudflare for SaaS zone/token and CNAME target remain unconfigured; do not fabricate secrets, create DNS/TLS evidence or add another VPS.
+
+**A00 verdict:** AUTH 086 source candidate and executable QA COMPLETE. Actual 086 manifest registration, protected 62→71→86 production migrations and runtime cutover remain HOLD until independently certified operator/backup/credentials conditions are satisfied. No production settings, tokens, R2 archives, cron, app or schema were modified during this work.

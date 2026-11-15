@@ -78,7 +78,7 @@ try{
   check((await row(owner,"SELECT has_table_privilege('ozzyl_app','public.sessions','DELETE') AS allowed")).allowed===true,
     'canonical_prelockdown_session_delete_still_allowed','positive');
   stage='CANDIDATE';
-  await owner.query(readFileSync('sql/candidates/UNNUMBERED_auth_p0_session_delete_lockdown.sql','utf8'));
+  await owner.query(readFileSync('sql/candidates/086_auth_session_delete_lockdown.sql','utf8'));
   for(const [role,secret,group] of [
     [sessionLogin,sessionSecret,'ozzyl_auth_session_writer'],
     [controlLogin,controlSecret,'ozzyl_auth_control_writer']]){
