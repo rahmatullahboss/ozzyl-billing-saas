@@ -110,7 +110,7 @@ try{
   'SELECT count(*)::int AS n FROM product_selling_units WHERE shop_id=$1 AND product_id=$2',[a.shopId,pa]);
  ok(afterReplay.rows[0].n===1,'replay default stable');
  pass('candidate_replay_idempotent');
- const rls=await owner.query("SELECT tablename,rowsecurity,forcerowsecurity FROM pg_tables WHERE tablename LIKE 'product_selling_unit%'");
+ const rls=await owner.query("SELECT c.relname AS tablename,c.relrowsecurity AS rowsecurity,c.relforcerowsecurity AS forcerowsecurity FROM pg_class c WHERE c.relname LIKE 'product_selling_unit%' AND c.relkind='r'");
  ok(rls.rowCount===3&&rls.rows.every(r=>r.rowsecurity&&r.forcerowsecurity),'FORCE RLS');
  const visible=await scope(appDb,a.shopId,()=>appDb.query('SELECT count(*)::int AS n FROM product_selling_units'));
  ok(visible.rows[0].n===1,'tenant A scope');
