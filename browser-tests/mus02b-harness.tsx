@@ -12,14 +12,17 @@ import '../web/style.css';
 import '../web/retail/theme-tokens.css';
 
 const shopId='00000000-0000-4000-8000-000000000102';
+const productId='00000000-0000-4000-8000-000000000201';
 const profiles=[
-  {id:'unit-piece',code:'PCS',label:'Piece',baseUnitsPerSellingUnit:'1',retailPriceMinor:1500,
-    barcodeCode:'O123456',isDefault:true,active:true},
-  {id:'unit-box',code:'BOX',label:'Box',baseUnitsPerSellingUnit:'12',retailPriceMinor:14999,
-    barcodeCode:'O654321',wholesalePriceMinor:12999,wholesaleAuthorized:false,active:true}
+  {id:'unit-piece',productId,code:'PCS',label:'Piece',baseUnitsPerUnit:'1',retailPriceMinor:'1500',
+    wholesalePriceMinor:null,wholesaleMinQuantity:null,parentUnitId:null,
+    barcode:'O123456',isDefault:true,active:true,version:1},
+  {id:'unit-box',productId,code:'BOX',label:'Box',baseUnitsPerUnit:'12',retailPriceMinor:'14999',
+    wholesalePriceMinor:'12999',wholesaleMinQuantity:'5',parentUnitId:'unit-piece',
+    barcode:'O654321',isDefault:false,active:true,version:3}
 ] as const;
-const product:ShopProduct&{sellingUnits:typeof profiles}={
-  id:'00000000-0000-4000-8000-000000000201',sku:'SOAP',name:'Test Soap',
+const product:ShopProduct&{sellingUnits:typeof profiles;wholesaleAuthorized:boolean}={
+  id:productId,sku:'SOAP',name:'Test Soap',wholesaleAuthorized:false,
   unitCode:'PCS',unitPriceMinor:1500,active:true,trackStock:true,
   barcodeCode:'O123456',stockOnHand:125,availablePieces:125,sellingUnits:profiles
 };
@@ -112,7 +115,8 @@ function Fixture(){
         ...previewInvoice,number:'MUS-QA',totalMinor:14999,
         lines:[{description:'Test Soap',quantity:'12',unitCode:'PCS',unitPriceMinor:1500,
           lineTotalMinor:14999,sellingUnitId:'unit-box',sellingUnitCode:'BOX',sellingUnitLabel:'Box',
-          sellingQuantity:'1',sellingFactor:'12',sellingUnitPriceMinor:14999}],
+          sellingQuantity:'1',sellingFactor:'12',sellingUnitPriceMinor:'14999',
+          sellingUnitVersion:3,baseStockUnits:'12',priceMode:'RETAIL'}],
         payments:[{method:'CASH',amountMinor:14999}]
       }} template="pos80_classic" paper="POS80"/>
     </section>
