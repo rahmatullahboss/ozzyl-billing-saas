@@ -8,7 +8,7 @@ export const productIntelligenceQuery=z.object({
   windowDays:z.coerce.number().int().refine(n=>[30,60,90].includes(n)).default(30),
   page:z.coerce.number().int().min(1).max(10000).default(1),
   pageSize:z.coerce.number().int().min(1).max(100).default(20),
-  view:z.enum(['ALL','FAST','SLOW','NORMAL','NEW','UNSOLD','ZERO_SALES','UNKNOWN']).default('ALL'),
+  view:z.enum(['ALL','FAST','SLOW','NORMAL','NEW','UNSOLD','DEAD_STOCK','ZERO_SALES','UNKNOWN']).default('ALL'),
   search:z.string().trim().max(80).default('')
 }).strict();
 

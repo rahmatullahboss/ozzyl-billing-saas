@@ -32,10 +32,19 @@ export type RetailValuation={
   trackedProducts:number;trackedPieces:string;hasMeasuredStock?:boolean;
   costBasis:'CURRENT_COST';asOf:string;
 };
+/** Immutable purchase/opening source-backed inventory coverage, separate from
+ * the legacy editable catalog-cost estimate and from historical sale COGS. */
+export type VerifiedInventoryValuation={
+  basis:'IMMUTABLE_OPENING_OR_ACCEPTED_RECEIPT';
+  verifiedOnlyAssetMinor:string;completeAssetMinor:string|null;
+  verifiedProducts:number;unknownProducts:number;unknownBaseUnits:string;
+  trackedProducts:number;complete:boolean;netProfitMinor:null;
+};
 export type RetailAnalyticsResponse={
   from:string;to:string;timezone:'Asia/Dhaka';categoryId:string|null;
   topProducts:TopRetailProduct[];dailySales:RetailDailySale[];hasMeasuredSales?:boolean;
   valuation:RetailValuation;
+  verifiedValuation?:VerifiedInventoryValuation;
   statusContract:'POSTED_ONLY';
   partialRefundSupport:'FULL_REFUNDS_EXCLUDED';
 };
