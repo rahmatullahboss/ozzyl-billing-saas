@@ -117,7 +117,9 @@ try{
       handoverMethod:'TAKE_NOW',
       ...(discountMinor?{discount:{mode:'FIXED',amountMinor:discountMinor}}:{}),
       initialPayments:[{amountMinor:paidMinor,method:'MANUAL_MOBILE',
-        receivedOn:'2026-11-14'}]
+        // Keep the original collection inside the tested reporting day.
+        // A hard-coded 2026-11-14 made this PG matrix fail after that date.
+        receivedOn:new Date(Date.now()+6*3600_000).toISOString().slice(0,10)}]
     },stockPort));
   const invoice=await one(),original=invoice.order.invoiceId;
   const originalLine=invoice.order.lineItems[0].id;
