@@ -32,11 +32,12 @@
 
 ## Results and interpretation
 
-- Pure quote + existing Agent06 focused tests: PASS (see exact terminal QA log).
-- Web/Android exchange client focused tests: PASS.
-- Isolated Chromium browser harness Owner/Cashier/mobile/unknown-ACK: PASS (mock quote and mock POST responses only).
-- App TypeScript: PASS.
-- **Real PostgreSQL 18 tests:** pending exact-committed-SHA replay via `scripts/agent06-g10-079-real-pg18.mjs --isolated-only <SHA>`; script uses disposable isolated Docker PG with provisional 079 applied **only in QA**, never production.
+- Focused new + existing G10/Agent06 Node tests: **41 PASS / 0 FAIL / 0 SKIP**.
+- Isolated Chromium browser harness Owner/Cashier 320/390px/unknown-ACK: **5 PASS / 0 FAIL / 0 SKIP** (mock preview and mock exchange POST only).
+- `npm run build`: **PASS** (TypeScript, production Vite/Web, Fastify API bundles); existing dependency annotation and chunk-size warnings only.
+- Disposable exact-SHA PostgreSQL 18 `node --import tsx scripts/agent06-g10-079-real-pg18.mjs --isolated-only 4b358dcdc16c45761cac85b0b9f5c0631b168787`: **PASS, 26 named PG/security/concurrency/stock/rollback/HTTP/browser checks and 60/60 financial reconciliations**. 72 source migrations and provisional unregistered 079 applied ONLY inside disposable test PostgreSQL. All test containers disposed. This covers the existing same-price/upgrade safe subset, **not MUS package posting or downgrade payouts**.
+- Preceding test failure was caused by fixture's fixed `receivedOn:2026-11-14` against dynamic Dhaka report day `2026-11-15`; fixed solely the test fixture; no production report logic changed.
+- `node scripts/a00-audit-g10-release-scope.mjs`: **expected HOLD / exit 2** (`missingFinancialClassifiers:[]`, `blockedConditions:[]`, `externalFinanceProviderCertified:false`, `actualExchangeCreditPostingEnabled:false`, `productionGo:false`). Not a test-suite regression and certainly not release GO.
 - Physical Android device, payment evidence/bank PSP, full MUS invoice, downgrade posting, tax-on/coupon, 2-shop end-to-end G10 UI: NOT CERTIFIED.
 
 **Release status: HOLD.** These new candidates are not a claim that the requested complete atomic G10 implementation is deployable. Preserve original financial evidence, leave features OFF, and require A00 to integrate migrations/routes under the established guarded process.
