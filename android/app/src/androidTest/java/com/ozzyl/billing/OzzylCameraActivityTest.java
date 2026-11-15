@@ -51,6 +51,12 @@ public final class OzzylCameraActivityTest {
                 assertEquals("Camera must be above the scanned products",3,screen.getChildCount());
                 assertTrue("Upper native camera frame missing",screen.getChildAt(1) instanceof android.widget.FrameLayout);
                 assertTrue("Lower product list container missing",screen.getChildAt(2) instanceof android.widget.LinearLayout);
+                android.widget.LinearLayout.LayoutParams cameraParams=
+                    (android.widget.LinearLayout.LayoutParams)screen.getChildAt(1).getLayoutParams();
+                android.widget.LinearLayout.LayoutParams cartParams=
+                    (android.widget.LinearLayout.LayoutParams)screen.getChildAt(2).getLayoutParams();
+                assertEquals("Camera should use 40% of flexible height",2f,cameraParams.weight,0f);
+                assertEquals("Product cart should use 60% of flexible height",3f,cartParams.weight,0f);
                 assertTrue("No product list is displayed beneath the camera",
                     containsDescription(root,"Scanned products and quantity controls"));
                 assertTrue("Close/finish button unavailable",

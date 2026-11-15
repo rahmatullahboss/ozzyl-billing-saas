@@ -2,17 +2,18 @@ import React,{useRef,useState} from 'react';
 import {Bluetooth,CheckCircle2,Link2Off,Printer,ShieldCheck} from 'lucide-react';
 import type {PrintableInvoice} from './InvoiceTemplates.js';
 import type {PrintPaper,ReceiptTemplate} from './StoreTools.js';
-import {connectBlePrinter,disconnectBlePrinter,hasWebBluetooth,printBleReceipt,isBleChunkSize,type BleChunkSize,type PrinterConnection} from './bluetooth-printer.js';
+import {connectBlePrinter,disconnectBlePrinter,hasWebBluetooth,printBleReceipt,printBleCanvas,isBleChunkSize,type BleChunkSize,type PrinterConnection} from './bluetooth-printer.js';
 import './bluetooth-printer.css';
 import {hasNativeClassicPrinter} from './native-classic-printer.js';
 import {NativeClassicPrinterControls} from './NativeClassicPrinterControls.js';
 import {storedReceiptCutMode,saveReceiptCutMode,storedBlePacketSize,saveBlePacketSize} from './receipt-cut-settings.js';
 import type {ReceiptCutMode} from './thermal-receipt.js';
 
-export function BluetoothPrinterControls({bill,paper,template,connection,onChangeConnection}:{
+export function BluetoothPrinterControls({bill,paper,template,connection,onChangeConnection,canvas,previewReady=true}:{
   bill:PrintableInvoice;paper:PrintPaper;template:ReceiptTemplate;
   connection:PrinterConnection|null;
   onChangeConnection:(connection:PrinterConnection|null)=>void;
+  canvas?:HTMLCanvasElement|null;previewReady?:boolean;
 }){
   const [connecting,setConnecting]=useState(false);
   const [printing,setPrinting]=useState(false);
@@ -27,7 +28,8 @@ export function BluetoothPrinterControls({bill,paper,template,connection,onChang
   const thermal=paper==='POS58'||paper==='POS80';
   const connected=Boolean(connection?.device.gatt?.connected);
   if(!thermal)return null;
-  if(hasNativeClassicPrinter())return <NativeClassicPrinterControls bill={bill} paper={paper as 'POS58'|'POS80'} template={template}/>;
+  if(hasNativeClassicPrinter())return <NativeClassicPrinterControls bill={bill} paper={paper as 'POS58'|'POS80'} template={template}
+    renderCanvas={canvas?async()=>canvas:undefined} ready={previewReady&&canvas!==null}/>;
 
   function connect(){
     if(inFlight.current||connecting||printing)return;
@@ -44,11 +46,13 @@ export function BluetoothPrinterControls({bill,paper,template,connection,onChang
     }).finally(()=>{inFlight.current=false;setConnecting(false);});
   }
   async function print(){
-    if(inFlight.current||!connection||printing||connecting||!thermal)return;
+    if(inFlight.current||!connection||printing||connecting||!thermal||!previewReady||canvas===null)return;
     inFlight.current=true;
     setError('');setMessage('');setProgress(0);setPrinting(true);
     try{
-      await printBleReceipt(connection,bill,paper,{chunkSize,template,cutMode,onProgress:(sent,total)=>setProgress(Math.min(100,Math.round(sent/total*100)))});
+      const opts={chunkSize,template,cutMode,onProgress:(sent:number,total:number)=>setProgress(Math.min(100,Math.round(sent/total*100)))};
+      if(canvas)await printBleCanvas(connection,canvas,opts);
+      else await printBleReceipt(connection,bill,paper,opts);
       setProgress(100);
       setMessage('প্রিন্টের ডেটা Bluetooth-এ পাঠানো হয়েছে। প্রিন্টার থেকে কাগজ বের হয়েছে কি না দেখে নিন।');
     }catch(cause){
@@ -66,7 +70,7 @@ export function BluetoothPrinterControls({bill,paper,template,connection,onChang
     </div>
     <div className="ble-controls">
       {connected
-        ? <><button type="button" className="primary" disabled={printing||connecting} onClick={()=>void print()}><Printer size={17}/>{printing?'প্রিন্ট পাঠানো হচ্ছে…':'Bluetooth-এ প্রিন্ট করুন'}</button>
+        ? <><button type="button" className="primary" disabled={printing||connecting||!previewReady||canvas===null} onClick={()=>void print()}><Printer size={17}/>{printing?'প্রিন্ট পাঠানো হচ্ছে…':'Bluetooth-এ প্রিন্ট করুন'}</button>
             <button type="button" className="secondary" disabled={printing||connecting} onClick={disconnect}><Link2Off size={16}/>ডিসকানেক্ট</button></>
         : <button type="button" className="secondary ble-connect" disabled={!supported||connecting} onClick={connect}><Bluetooth size={16}/>{connecting?'কানেক্ট হচ্ছে…':'Bluetooth প্রিন্টার কানেক্ট করুন'}</button>}
     </div>

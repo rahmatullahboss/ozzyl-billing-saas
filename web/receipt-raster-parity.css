@@ -1,0 +1,17 @@
+/* POS58/POS80 physical-paper preview: the PNG is the exact ESC/POS input bitmap. */
+.receipt-modal .thermal-raster-preview{display:block;width:100%;max-width:360px;height:auto;margin:0 auto;background:#fff;border:1px solid #bdcbd0;box-shadow:0 1px 7px #102a3330}
+.receipt-modal .receipt-preview.format-POS58 .thermal-raster-preview{max-width:255px}
+.receipt-modal .thermal-preview-status{color:#2c5c57;background:#f3faf8;border-radius:9px;padding:16px;text-align:center;font-size:12px;margin:0}
+html[data-ozzyl-theme="dark"] .receipt-modal .thermal-preview-status{background:#15343d;color:#dcf6eb}
+html[data-ozzyl-theme="dark"] .modal-wrap .receipt-modal .invoice-preview-info{background:#25474f!important;color:#e7f9f2!important;border-color:#60878a!important}
+html[data-ozzyl-theme="dark"] .modal-wrap .receipt-modal .invoice-preview-info strong{color:#fff!important}
+@media(max-width:680px){
+  .receipt-modal.invoice-studio-modal{padding:12px;max-height:calc(100dvh - 14px);overflow-y:auto}
+  .receipt-modal .invoice-preview-layout .receipt-preview{min-height:0!important;max-height:min(43dvh,390px)!important;overflow-y:auto;overscroll-behavior:contain}
+  .receipt-modal .modal-actions{position:sticky;bottom:-12px;padding:9px 0 12px;background:#f7f9fa;z-index:2;margin-top:9px}
+  html[data-ozzyl-theme="dark"] .receipt-modal .modal-actions{background:#1a3841}
+  .receipt-modal .modal-actions button{min-height:42px}
+}
+@media print{
+  .print-only .thermal-raster-paper{display:block;width:100%!important;height:auto!important;max-width:none!important;margin:0;padding:0;border:0;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+}

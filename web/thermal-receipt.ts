@@ -181,6 +181,71 @@ export async function renderThermalReceipt(bill:PrintableInvoice,paper:Paper,tem
     y+=4;
     put('Powered by Ozzyl Billing',sz.credit,650,'center');
     y+=20; // A little paper clearance without a long blank tail.
+  }else if(style==='pos80_modern'){
+    // The Modern POS screenshot used to be rendered by HTML only. Classic SPP
+    // silently printed a different 16px legacy layout without customer details.
+    // Render a high-contrast modern 203 DPI bitmap for BOTH preview and printer.
+    const heading=22,body=22;
+    pair('POS / RECEIPT','#'+bill.number,19,850);
+    rule();
+    y+=12;
+    put(bill.storeName||'OZZYL',43,850);
+    if(bill.storeAddress)put(bill.storeAddress,21,650);
+    if(bill.storePhone)put(t('receipt.phone')+': '+bill.storePhone,21,700);
+    y+=12;
+    rule();
+    pair(t('receipt.billNo'),'#'+bill.number,20,800);
+    const date=new Date(bill.issuedAt);
+    put(t('thermal.date')+': '+(Number.isNaN(date.getTime())?bill.issuedAt:date.toLocaleString(language==='bn'?'bn-BD':'en-BD',{timeZone:'Asia/Dhaka',day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit'})),20,650);
+    if(bill.cashierName)put('ক্যাশিয়ার: '+bill.cashierName,20,650);
+    if(bill.customerName||bill.customerPhone||bill.customerAddress){
+      y+=11;
+      rule();
+      if(bill.customerName)put(t('receipt.customer')+': '+bill.customerName,22,750);
+      if(bill.customerPhone)put('মোবাইল: '+bill.customerPhone,21,650);
+      if(bill.customerAddress)put(t('receipt.address')+': '+bill.customerAddress,20,600);
+    }
+    y+=10;
+    rule();
+    pair(t('bill.productService'),t('bill.total')+' (৳)',heading,850);
+    rule();
+    for(const [i,line] of bill.lines.entries()){
+      pair(String(i+1).padStart(2,'0')+'  '+line.description,formatBDT(line.lineTotalMinor),25,850);
+      y+=3;
+      const unitDisplay=receiptUnitDisplay(line);
+      put(unitDisplay.quantity+' × '+unitDisplay.price,20,650);
+      if(unitDisplay.conversion)put(unitDisplay.conversion,18,550);
+      y+=12;
+    }
+    if(bill.discountMinor&&bill.discountMinor>0){
+      rule();
+      pair(t('receipt.subtotal'),formatBDT((bill.subtotalMinor??bill.totalMinor-(bill.taxMinor??0))+bill.discountMinor),body,650);
+      pair(t('bill.discount'),'−'+formatBDT(bill.discountMinor),body,700);
+    }
+    if(bill.coupon?.appliedMinor)pair('কুপন: '+bill.coupon.code,'−'+formatBDT(bill.coupon.appliedMinor),body,700);
+    if(bill.taxMinor&&bill.taxMinor>0)pair(t('receipt.tax'),formatBDT(bill.taxMinor),body,650);
+    y+=8;
+    const top=y;
+    y+=15;
+    pair(t('receipt.total'),formatBDT(bill.totalMinor),37,850);
+    y+=16;
+    operations.push({kind:'frame',y:top,height:y-top,thickness:3});
+    y+=14;
+    for(const payment of bill.payments)pair(paymentName(payment.method,language),formatBDT(payment.amountMinor),23,750);
+    const paid=bill.payments.reduce((sum,p)=>sum+BigInt(p.amountMinor),0n);
+    pair(t('receipt.originalPaid'),formatBDT(Number(paid)),22,700);
+    const due=bill.dueMinor??Math.max(0,bill.totalMinor-Number(paid));
+    if(due>0)pair(t('receipt.balance'),formatBDT(due),23,800);
+    if(bill.creditAdjustedMinor&&bill.creditAdjustedMinor>0)pair(t('receipt.nonCash'),formatBDT(bill.creditAdjustedMinor),21,700);
+    if(bill.refundRecordedMinor&&bill.refundRecordedMinor>0)pair(t('receipt.refunds'),formatBDT(bill.refundRecordedMinor),21,700);
+    if(bill.trackedOrder&&bill.status==='POSTED'&&bill.deliveryStage!=='FULFILLED')put(t('thermal.deliveryPending'),21,750);
+    if(bill.status==='VOIDED')put(t('thermal.voided'),24,850,'center');
+    y+=12;
+    rule();
+    put(bill.footer||t('receipt.thanks'),22,700,'center');
+    y+=4;
+    put('Powered by Ozzyl Billing',17,600,'center');
+    y+=18;
   }else{
   if(brand)rule();
   put(bill.storeName||'OZZYL',paper==='POS58'?(bold?29:compact?23:26):(brand?34:bold?32:29),bold||brand?850:750,minimal||bold?'left':'center');

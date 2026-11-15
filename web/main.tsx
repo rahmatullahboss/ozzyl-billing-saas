@@ -44,6 +44,7 @@ const InstantPrintWorkspace=React.lazy(async()=>({default:(await import('./Insta
 import {resolvedPreferences,resolvedTemplateForPaper,templatesForPaper,type PrinterType,type TemplatePreferences} from '../shared/print-profile-contract.js';
 import './print-profile.css';
 import {BluetoothPrinterControls} from './BluetoothPrinterControls.js';
+import {useThermalReceiptRaster} from './useThermalReceiptRaster.js';
 import type {PrinterConnection} from './bluetooth-printer.js';
 import './receipt-enhancements.css';
 import './invoice-templates.css';
@@ -96,6 +97,7 @@ import './retail/dark-last-mile.css';
 import './retail/spacing-detail-polish.css';
 import './retail/dark-catalog-cash-spacing.css';
 import './photo-thermal-receipts.css';
+import './receipt-raster-parity.css';
 
 const viewLabels:Record<AppView,TranslationKey>={dashboard:'nav.dashboard',billing:'nav.billing',
   orders:'nav.orders',today:'nav.todayMine','instant-print':'nav.instantPrint',shifts:'nav.shifts',reports:'nav.reports',
@@ -187,6 +189,7 @@ function App(){
   const [smartScanGroup,setSmartScanGroup]=useState<(SmartScanGroup&{shopId:string})|null>(null);
   const [printPaper,setPrintPaper]=useState<PrintPaper>('POS80');
   const [printTemplate,setPrintTemplate]=useState<ReceiptTemplate>('pos80_classic');
+  const thermalReceipt=useThermalReceiptRaster(receipt,printPaper,printTemplate,language);
 
   const [bluetoothPrinter,setBluetoothPrinter]=useState<PrinterConnection|null>(null);
   const [today,setToday]=useState<Today|null>(null);
@@ -1361,12 +1364,18 @@ function App(){
         {templatesForPaper(printPaper).map(item=><option key={item.id} value={item.id}>{item.name}</option>)}
       </select></label>}
     <div className="invoice-preview-info"><span>{t('app.paperConfigured')}: <strong>{(language==='en'?({'POS80':'POS / Thermal 80 mm','POS58':'POS / Thermal 58 mm','A5':'A5 (148 × 210 mm)','A4':'A4 (210 × 297 mm)','LETTER':'Letter (8.5 × 11 in)'} as Record<PrintPaper,string>)[printPaper]:paperLabels[printPaper])??printPaper}</strong></span><span>{t('app.designChanged')}: {t('nav.settings')} → {t('nav.branding')}</span></div>
-    <div className="invoice-preview-layout"><div className={'receipt-preview format-'+printPaper}><ReceiptView bill={receipt} template={printTemplate} paper={printPaper}/></div></div>
-    <BluetoothPrinterControls bill={receipt} paper={printPaper} template={printTemplate} connection={bluetoothPrinter} onChangeConnection={setBluetoothPrinter}/>
-    <div className="modal-actions"><button className="secondary" onClick={()=>setReceipt(null)}>{t('common.close')}</button>{owner&&receipt.status==='POSTED'&&<button className="danger-btn" onClick={voidBill}>{t('app.void')}</button>}{receipt.refundAllowed&&subscriptionCanBill(shop)&&<button className="danger-btn" onClick={()=>setRefundOpen(true)}>{t('app.recordRefund')}</button>}<button className="primary" onClick={()=>window.print()}><Printer size={16}/>{t('app.print')}</button>{view==='billing'&&<button className="secondary" onClick={reset}>{t('app.nextBill')}</button>}</div></div></div>}
+    <div className="invoice-preview-layout"><div className={'receipt-preview format-'+printPaper}>{thermalReceipt.thermal
+      ?thermalReceipt.src?<img className="thermal-raster-preview" src={thermalReceipt.src} alt={language==='bn'?'প্রিন্টারে যা যাবে তার হুবহু প্রিভিউ':'Exact Bluetooth receipt bitmap preview'}/>
+      :<p role={thermalReceipt.error?'alert':'status'} className="thermal-preview-status">{thermalReceipt.error??(language==='bn'?'রসিদের প্রিন্ট ডিজাইন তৈরি হচ্ছে…':'Rendering the receipt preview…')}</p>
+      :<ReceiptView bill={receipt} template={printTemplate} paper={printPaper}/>}</div></div>
+    <BluetoothPrinterControls bill={receipt} paper={printPaper} template={printTemplate} connection={bluetoothPrinter} onChangeConnection={setBluetoothPrinter}
+      canvas={thermalReceipt.canvas} previewReady={!thermalReceipt.thermal||thermalReceipt.ready}/>
+    <div className="modal-actions"><button className="secondary" onClick={()=>setReceipt(null)}>{t('common.close')}</button>{owner&&receipt.status==='POSTED'&&<button className="danger-btn" onClick={voidBill}>{t('app.void')}</button>}{receipt.refundAllowed&&subscriptionCanBill(shop)&&<button className="danger-btn" onClick={()=>setRefundOpen(true)}>{t('app.recordRefund')}</button>}<button className="primary" disabled={thermalReceipt.thermal&&!thermalReceipt.ready} onClick={()=>window.print()}><Printer size={16}/>{t('app.print')}</button>{view==='billing'&&<button className="secondary" onClick={reset}>{t('app.nextBill')}</button>}</div></div></div>}
   {receipt&&<RefundDialog open={refundOpen} shopId={shop.id} invoiceId={receipt.id} invoiceNumber={receipt.number} status={receipt.status} totalMinor={receipt.totalMinor} role={owner?'OWNER':'CASHIER'} onClose={()=>setRefundOpen(false)} onRecorded={record=>{void onRefundRecorded(record);}}/>}
 
-  <div className={'print-only print-'+printPaper}>{receipt&&<ReceiptView bill={receipt} template={printTemplate} paper={printPaper}/>}</div>
+  <div className={'print-only print-'+printPaper}>{receipt&&(thermalReceipt.thermal
+    ?thermalReceipt.src&&<img className="thermal-raster-paper" src={thermalReceipt.src} alt=""/>
+    :<ReceiptView bill={receipt} template={printTemplate} paper={printPaper}/>)}</div>
   </>;
 }
 function Stat({title,value}:{title:string;value:string}){return <div className="stat"><div><span>{title}</span><strong>{value}</strong></div><div className="stat-icon"><Wallet size={23}/></div></div>;}
