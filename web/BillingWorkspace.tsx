@@ -3,7 +3,7 @@ import {ArrowRight,Barcode,CalendarDays,Check,ChevronDown,Keyboard,Package,Plus,
 import {calculateLines,formatBDT,takaToMinor} from '../src/money.js';
 import {formatStockQuantity,UNIT_LABEL,defaultCartQuantity,baseUnitsToQuantity,quantityToBaseUnits} from '../shared/quantity-units.js';
 import type {ShopProduct} from './StoreTools.js';
-import {activeSellingUnits,availableInSellingUnit,selectedSellingUnit,sellingUnitPriceHint,type SellingUnitProduct} from './commerce/selling-unit-presentation.js';
+import {activeSellingUnits,availableInSellingUnit,selectedSellingUnit,sellingUnitPriceHint,stepSellingQuantity,type SellingUnitProduct} from './commerce/selling-unit-presentation.js';
 import {usePosKeyboardShortcuts,PosShortcutHints,PosSearchFeedback} from './retail/PosEnhancements.js';
 import {ProductImageThumbnail} from './retail/ProductImageThumbnail.js';
 import {KeyboardBarcodeCollector} from './retail/barcode-capture.js';
@@ -108,8 +108,8 @@ function BillingItem({row,index,count,locked,products,onChangeRow,onChooseProduc
   const changeByStep=(delta:number)=>{
     try{
       if(usingUnit){
-        const next=Number(row.quantity)+delta;
-        if(Number.isSafeInteger(next)&&next>0&&next<=1_000_000)onChangeRow(row.id,'quantity',String(next));
+        const next=stepSellingQuantity(row.quantity,delta as -1|1);
+        if(next!==null)onChangeRow(row.id,'quantity',next);
         return;
       }
       const now=quantityToBaseUnits(row.quantity,unit),step=quantityToBaseUnits(defaultCartQuantity(unit),unit);
