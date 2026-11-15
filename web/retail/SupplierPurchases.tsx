@@ -20,7 +20,7 @@ type OrderDetails=Order&{note:string|null;lines:Array<{
   packageLabel:string;packQuantity:string;baseUnitsPerPack:string;
   orderedBaseUnits:string;receivedBaseUnits:string;lineTotalMinor:string
 }>};
-type ReceiptPayload={reference:string|null;lines:Array<{purchaseOrderLineId:string;receivePacks:string}>};
+type ReceiptPayload={reference:string|null;lines:Array<{purchaseOrderLineId:string;receivePacks:string;serialNumbers?:string[]}>};
 type PayableLine={payableId:string;receiptLineId:string;productName:string;saleUnitCode:UnitCode;
   receivedBaseUnits:string;receivedCostMinor:string;returnedBaseUnits:string};
 type SupplierReturnEvidence={returnId:string;allocationId:string;creditMinor:string;
@@ -100,6 +100,8 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
   const retry=useRef<{key:string;body:PurchaseDraft}|null>(null);
   const receiptRetry=useRef<{key:string;body:ReceiptPayload;orderId:string}|null>(null);
   const [receivePacks,setReceivePacks]=useState<Record<string,string>>({});
+  const [serialText,setSerialText]=useState<Record<string,string>>({});
+  const [serialCapability,setSerialCapability]=useState(false);
   const [receiptReference,setReceiptReference]=useState('');
   const [payables,setPayables]=useState<Payable[]>([]);
   const [paymentAmounts,setPaymentAmounts]=useState<Record<string,string>>({});
@@ -129,7 +131,13 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
     }catch(e){setError((e as Error).message);}
     finally{setLoading(false);}
   }
-  useEffect(()=>{setSuppliers([]);setOrders([]);setDetails(null);void reload();},[shopId]);
+  useEffect(()=>{
+    let cancelled=false;setSerialCapability(false);setSerialText({});
+    void request<{enabled:boolean}>(base+'/warranty/serial-capability')
+      .then(r=>{if(!cancelled)setSerialCapability(r.enabled);}).catch(()=>undefined);
+    setSuppliers([]);setOrders([]);setDetails(null);void reload();
+    return()=>{cancelled=true;};
+  },[shopId]);
   useEffect(()=>{
     let cancelled=false;
     const timer=setTimeout(()=>{
@@ -202,7 +210,9 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
       let pending=receiptRetry.current;
       if(!pending){
         const chosen=order.lines.filter(l=>receivePacks[l.purchaseOrderLineId]?.trim())
-          .map(l=>({purchaseOrderLineId:l.purchaseOrderLineId,receivePacks:receivePacks[l.purchaseOrderLineId].trim()}));
+          .map(l=>({purchaseOrderLineId:l.purchaseOrderLineId,receivePacks:receivePacks[l.purchaseOrderLineId].trim(),
+            ...(serialCapability?{serialNumbers:(serialText[l.purchaseOrderLineId]||'').split(/[\r\n,]+/)
+              .map(s=>s.trim()).filter(Boolean)}:{})}));
         if(!chosen.length)throw Error('যে পণ্য বাস্তবে পেয়েছেন তার প্যাকেট সংখ্যা লিখুন');
         pending={key:crypto.randomUUID(),orderId:order.id,body:{reference:receiptReference.trim()||null,lines:chosen}};
         receiptRetry.current=pending;
@@ -212,7 +222,7 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
         const result=await request<{status:string;receiptId:string;totalMinor:string}>(
           base+'/purchases/'+order.id+'/receipts','POST',pending.body,pending.key);
         receiptRetry.current=null;
-        setReceivePacks({});setReceiptReference('');
+        setReceivePacks({});setSerialText({});setReceiptReference('');
         await reload();await openOrder(order.id);
         setNotice('মাল গ্রহণ সংরক্ষিত হয়েছে ('+result.status+'); প্রাপ্ত পরিমাণ স্টকে যোগ হয়েছে এবং Supplier Payable তৈরি হয়েছে।');
       }catch(e){
@@ -435,12 +445,21 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
             <h3>{t('purchase.goodsReceive')}</h3>
             <p className="purchase-hint">{t('purchase.goodsHelp')}</p>
             {details.lines.filter(line=>BigInt(line.receivedBaseUnits)<BigInt(line.orderedBaseUnits)).map(line=>
-              <label key={line.purchaseOrderLineId}>{line.productName} · {line.packageLabel} ({t('purchase.due')} {(BigInt(line.orderedBaseUnits)-BigInt(line.receivedBaseUnits)).toString()} {t('purchase.baseUnit')})
-                <input type="number" aria-label={t('purchase.receivedPack')+' '+line.lineNo} min=".001" step=".001"
-                  disabled={busy||!active||!!receiptRetry.current} placeholder={t('purchase.packPlaceholder')}
-                  value={receivePacks[line.purchaseOrderLineId]||''}
-                  onChange={e=>setReceivePacks(prev=>({...prev,[line.purchaseOrderLineId]:e.target.value}))}/>
-              </label>)}
+              <div key={line.purchaseOrderLineId} className="purchase-line">
+                <label>{line.productName} · {line.packageLabel} ({t('purchase.due')} {(BigInt(line.orderedBaseUnits)-BigInt(line.receivedBaseUnits)).toString()} {t('purchase.baseUnit')})
+                  <input type="number" aria-label={t('purchase.receivedPack')+' '+line.lineNo} min=".001" step=".001"
+                    disabled={busy||!active||!!receiptRetry.current} placeholder={t('purchase.packPlaceholder')}
+                    value={receivePacks[line.purchaseOrderLineId]||''}
+                    onChange={e=>setReceivePacks(prev=>({...prev,[line.purchaseOrderLineId]:e.target.value}))}/>
+                </label>
+                {serialCapability&&<label>{language==='bn'?'সিরিয়াল / IMEI (সিরিয়াল-ট্র্যাকড পণ্যে প্রতিটি ইউনিটের জন্য একটি)':'Serial / IMEI (one per tracked physical unit)'}
+                  <textarea rows={3} maxLength={20000} aria-label={'GRN serials '+line.lineNo}
+                    placeholder={language==='bn'?'প্রতি লাইনে একটি সিরিয়াল':'One serial per line'}
+                    disabled={busy||!active||!!receiptRetry.current}
+                    value={serialText[line.purchaseOrderLineId]||''}
+                    onChange={e=>setSerialText(prev=>({...prev,[line.purchaseOrderLineId]:e.target.value}))}/>
+                </label>}
+              </div>)}
             <label>{t('purchase.receiptReference')}
               <input aria-label="Goods Receipt Reference" maxLength={100} disabled={busy||!active||!!receiptRetry.current}
                 value={receiptReference} onChange={e=>setReceiptReference(e.target.value)}/>

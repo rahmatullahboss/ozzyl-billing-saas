@@ -186,7 +186,7 @@ export async function registerWarrantyRoutes(app:FastifyInstance):Promise<void>{
       const response=await scopedTx(shopId,async tx=>{
         await recheckWrite(tx,actor);
         const coverage=await tx.query(
-          'SELECT w.id,w.invoice_id,w.invoice_line_id,w.started_at,w.expires_at,'+
+          'SELECT w.id,w.invoice_id,w.invoice_line_id,w.product_id,w.started_at,w.expires_at,'+
           'i.status AS invoice_status FROM warranty_coverages w '+
           'JOIN invoices i ON i.shop_id=w.shop_id AND i.id=w.invoice_id '+
           'WHERE w.shop_id=$1 AND w.id=$2 FOR SHARE OF i',
@@ -214,15 +214,48 @@ export async function registerWarrantyRoutes(app:FastifyInstance):Promise<void>{
           'WHERE shop_id=$1 AND invoice_line_id=$2 LIMIT 1',
           [shopId,c.invoice_line_id]);
         if(returned.rowCount)fail(409,'RETURN_REVIEW_REQUIRED','এই লাইনে রিটার্ন আছে; ম্যানুয়াল পর্যালোচনা প্রয়োজন');
+        let serialUnitId:string|null=null;
+        if(process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED==='1'){
+          const policy=await tx.query<{serial_tracking_enabled:boolean}>(
+            'SELECT serial_tracking_enabled FROM electronics_product_profiles WHERE shop_id=$1 AND product_id=$2',
+            [shopId,c.product_id]);
+          if(policy.rows[0]?.serial_tracking_enabled){
+            if(!serial)fail(422,'SERIAL_REQUIRED','Tracked electronics claims require the original sold serial');
+            const source=await tx.query<{id:string;started_at:string|null;
+              brand_expires_at:string|null;shop_expires_at:string|null}>(
+              `SELECT u.id,w.started_at,w.brand_expires_at,w.shop_expires_at
+               FROM electronics_serial_units u
+               JOIN electronics_serial_warranties w ON w.shop_id=u.shop_id
+                 AND w.unit_id=u.id AND w.invoice_line_id=$3
+               WHERE u.shop_id=$1 AND u.serial_key=$2 AND u.invoice_line_id=$3
+                 AND u.product_id=$4 AND u.state='DELIVERED' FOR SHARE OF u`,
+              [shopId,serial,c.invoice_line_id,c.product_id]);
+            const s=source.rows[0];
+            if(!s)fail(409,'SERIAL_NOT_SOLD_ON_INVOICE',
+              'Claim serial must match a delivered physical unit on this invoice');
+            const now=Date.now();
+            if(!s.started_at||new Date(s.started_at).getTime()>now||
+              ![s.brand_expires_at,s.shop_expires_at].some(expiry=>
+                expiry&&new Date(expiry).getTime()>now))
+              fail(409,'SERIAL_WARRANTY_EXPIRED','No active per-unit serial warranty');
+            serialUnitId=s.id;
+          }
+        }
+        const serialFeature=process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED==='1';
         const r=await tx.query(
-          'INSERT INTO warranty_claims(shop_id,coverage_id,serial_number,complaint,created_by) '+
-          'VALUES($1,$2,$3,$4,$5) RETURNING id,status',
-          [shopId,body.coverageId,serial,body.complaint,actor.id]);
+          serialFeature?
+            'INSERT INTO warranty_claims(shop_id,coverage_id,serial_number,complaint,created_by,serial_unit_id) '+
+            'VALUES($1,$2,$3,$4,$5,$6) RETURNING id,status':
+            'INSERT INTO warranty_claims(shop_id,coverage_id,serial_number,complaint,created_by) '+
+            'VALUES($1,$2,$3,$4,$5) RETURNING id,status',
+          serialFeature?
+            [shopId,body.coverageId,serial,body.complaint,actor.id,serialUnitId]:
+            [shopId,body.coverageId,serial,body.complaint,actor.id]);
         await tx.query(
           'INSERT INTO warranty_claim_events(shop_id,claim_id,status,note,actor_user_id) '+
           "VALUES($1,$2,'OPEN',$3,$4)",[shopId,r.rows[0].id,body.complaint,actor.id]);
         await audit(tx,actor,'WARRANTY_CLAIM_OPENED',r.rows[0].id,{
-          coverageId:body.coverageId,serialNumber:serial
+          coverageId:body.coverageId,serialNumber:serial,serialUnitId
         });
         return {id:r.rows[0].id,status:'OPEN'};
       });
