@@ -1,0 +1,30 @@
+.customer-public-invoice{max-width:940px;margin:0 auto;padding:16px 16px 38px;color:#17222c;background:#f2f5f7;min-height:100dvh;font:15px/1.5 system-ui,sans-serif}
+.customer-invoice-topbar{display:flex;align-items:center;justify-content:space-between;padding:10px 4px 18px}
+.customer-invoice-topbar strong{font-size:20px;color:#174b57}
+.customer-invoice-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 16px}
+.customer-invoice-actions h1{font-size:22px;margin:0}
+.customer-invoice-actions>div{display:flex;gap:8px;flex-wrap:wrap}
+.customer-invoice-actions button{border:1px solid #c2ced4;border-radius:8px;background:#fff;padding:10px 16px;color:#213d47;cursor:pointer}
+.customer-invoice-actions button:last-child{background:#155d6a;color:#fff;border-color:#155d6a}
+.customer-invoice-actions button:disabled{opacity:.6}
+.customer-invoice-paper{background:#fff;padding:16px;border-radius:12px;box-shadow:0 3px 16px #23323d12;overflow:auto}
+.customer-invoice-paper .invoice-paper{margin:auto;max-width:850px}
+.customer-invoice-status{margin-top:18px;padding:18px;background:#fff;border-radius:12px}
+.customer-invoice-status h2{font-size:17px;margin:0 0 12px}
+.customer-invoice-status dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 18px;margin:0}
+.customer-invoice-status dl>div{display:flex;justify-content:space-between;gap:12px;border-bottom:1px solid #e5e9ed;padding:9px 0}
+.customer-invoice-status dt{color:#506271}.customer-invoice-status dd{margin:0;text-align:right;font-weight:600}
+.customer-invoice-table-scroll{max-width:100%;overflow-x:auto}
+.customer-invoice-status table{border-collapse:collapse;width:100%;min-width:580px}
+.customer-invoice-status th,.customer-invoice-status td{padding:9px;border-bottom:1px solid #e5e9ed;text-align:left;white-space:nowrap}
+.customer-invoice-state{background:#fff;border-radius:10px;padding:36px;text-align:center}
+.customer-invoice-footer{color:#61727f;font-size:13px;text-align:center;padding:20px 0}
+@media(max-width:600px){.customer-public-invoice{padding:10px 8px}.customer-invoice-actions{align-items:stretch;flex-direction:column}
+.customer-invoice-actions>div{width:100%}.customer-invoice-actions button{flex:1}
+.customer-invoice-paper{padding:4px}.customer-invoice-status{padding:12px}
+.customer-invoice-status dl{grid-template-columns:1fr}.customer-invoice-paper .invoice-paper{box-shadow:none}}
+@media print{html,body{background:#fff!important}.customer-public-invoice{margin:0;padding:0;max-width:none;background:#fff}
+.customer-invoice-topbar,.customer-invoice-actions,.customer-invoice-footer,.customer-invoice-state{display:none!important}
+.customer-invoice-status{box-shadow:none;border-radius:0;break-inside:avoid;padding:8mm 0 0}
+.customer-invoice-paper{padding:0;box-shadow:none;overflow:visible}.customer-invoice-paper .invoice-paper{margin:0;max-width:none;break-inside:auto}
+@page{size:A4;margin:12mm}}
