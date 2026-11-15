@@ -10,6 +10,9 @@
  * zero INSERT grants on these tables. This code is not reachable from HTTP.
  */
 import {createHash} from 'node:crypto';
+import {G11CouponScopeError} from '../shared/g11-coupon-eligibility.js';
+import {readG11CouponScopeTx,authoritativeG11EligibleSubtotalTx,
+  type AuthoritativeCouponLine} from './g11-coupon-eligibility-repository.js';
 import type {PoolClient} from 'pg';
 import {
   quoteCouponDiscount,type CouponQuoteResult,type CouponDiscountMode
@@ -151,6 +154,8 @@ export async function quoteG11CouponInCheckoutTx(
     authoritativeSubtotalMinor:string;
     authoritativeEligibleSubtotalMinor:string;
     existingManualDiscountMinor:string;
+    /** A00 must supply these from canonical calculateLines + resolved product IDs. */
+    authoritativeLines?:readonly AuthoritativeCouponLine[];
   }>
 ):Promise<G11CouponQuote>{
   await assertG11CouponActorTx(tx,actor);
@@ -180,15 +185,33 @@ export async function quoteG11CouponInCheckoutTx(
           WHERE v.shop_id=r.shop_id AND v.redemption_id=r.id)<r.discount_minor`,
     [actor.shopId,offer.id,input.customerId]);
   const current=await tx.query('SELECT transaction_timestamp() AS at');
+  const asOf=new Date(current.rows[0].at).toISOString();
+  const scope=await readG11CouponScopeTx(tx,actor.shopId,offer.id);
+  let authoritativeEligibleSubtotalMinor=input.authoritativeEligibleSubtotalMinor;
+  if(scope.mode!=='ALL'||scope.seasonCode!==null){
+    // Fail CLOSED until the existing checkout supplies its verified line evidence.
+    // The old all-items coupons still use the unchanged 065 quote path.
+    const lines=input.authoritativeLines;
+    if(!lines)
+      throw new CouponPostingError('G11_COUPON_SCOPED_LINES_REQUIRED');
+    try{
+      authoritativeEligibleSubtotalMinor=await authoritativeG11EligibleSubtotalTx(
+        tx,actor.shopId,scope,lines,
+        input.authoritativeSubtotalMinor,asOf);
+    }catch(error){
+      if(error instanceof G11CouponScopeError)fail(error.code);
+      throw error;
+    }
+  }
   const quote=quoteCouponDiscount({
     subtotalMinor:input.authoritativeSubtotalMinor,
-    eligibleSubtotalMinor:input.authoritativeEligibleSubtotalMinor,
+    eligibleSubtotalMinor:authoritativeEligibleSubtotalMinor,
     existingManualDiscountMinor:input.existingManualDiscountMinor,
     mode:offer.discountMode,discountValue:offer.discountValue,
     minimumSubtotalMinor:offer.minimumSubtotalMinor,
     maximumCouponDiscountMinor:offer.maximumCouponDiscountMinor,
     startsAt:offer.startsAt,endsAt:offer.endsAt,
-    asOf:new Date(current.rows[0].at).toISOString(),
+    asOf,
     priorCampaignUses:String(usage.rows[0].campaign),
     priorCustomerUses:String(usage.rows[0].customer),
     campaignUseLimit:offer.campaignUseLimit,
