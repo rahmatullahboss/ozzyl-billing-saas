@@ -5,7 +5,7 @@ import {mergeNativeScanSelection,type ServerSellingUnitQuote} from '../web/retai
 import type {ShopProduct} from '../web/StoreTools.js';
 import {
   activeSellingUnits,availableInSellingUnit,receiptUnitDisplay,selectedSellingUnit,
-  sellingCartKey,sellingUnitPriceHint,labelProductForSellingUnit,type SellingUnitView
+  sellingCartKey,sellingUnitPriceHint,stepSellingQuantity,labelProductForSellingUnit,type SellingUnitView
 } from '../web/commerce/selling-unit-presentation.js';
 
 const piece:SellingUnitView={
@@ -163,4 +163,25 @@ test('MUS-02B: barcode scan alone never grants wholesale',()=>{
     {selection:{barcode:'OZ-BOX',steps:1},product:scanned(),
      sellingUnitQuote:{...serverQuote(),priceMode:'WHOLESALE'}}
   ],()=>crypto.randomUUID()),/quote/i);
+});
+
+test('MUS-02B: quantity +/- respects 0–3 decimal precision and exact canonical formatting',()=>{
+  assert.equal(stepSellingQuantity('0.5',1),'1.5');
+  assert.equal(stepSellingQuantity('1.500',-1),'0.5');
+  assert.equal(stepSellingQuantity('1',-1),null);
+  assert.equal(stepSellingQuantity('0.001',-1),null);
+  assert.equal(stepSellingQuantity('1.1234',1),null);
+  assert.equal(stepSellingQuantity('1e3',1),null);
+});
+
+test('MUS-02B: missing or mismatched canonical stock snapshot must never render a pack price',()=>{
+  const base={
+    quantity:'12',unitPriceMinor:1500,sellingUnitId:box.id,sellingUnitCode:'BOX',
+    sellingUnitVersion:3,sellingQuantity:'1',sellingFactor:'12',
+    baseStockUnits:'12',sellingUnitPriceMinor:'14999'
+  };
+  assert.equal(receiptUnitDisplay({...base,baseStockUnits:'13'}).valid,false);
+  assert.equal(receiptUnitDisplay({quantity:'12',unitPriceMinor:1500,
+    sellingUnitLabel:'Box'}).valid,false);
+  assert.equal(receiptUnitDisplay(base).valid,true);
 });
