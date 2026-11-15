@@ -1,4 +1,6 @@
-# Ozzyl Billing — A00 final integration review and production GO/HOLD (2026-11-15)
+# Ozzyl Billing — A00 historical 71-migration integration review (2026-11-15)
+
+> **Superseded by:** [current 72-migration Auth 086 release handoff](A00-20261115-72-MIGRATION-OPERATOR-HANDOFF-BN.md). Figures below refer to the earlier 71-file candidate only, not the later integrated Auth 086 source.
 
 **Integration branch:** `integration/a00-feature-followup-review-20261114`. Changes include Courier/Domain command-only patch from `fix/ozzyl-custom-domain-command-only-20261114` and CP88/G20 paired R2 receipt source hardening from `integration/a00-g20-cp88-source-hardening-20261114`, merged without force. Only source code and a read-only metadata audit were changed here; no live provider, DB, backup or application mutation.
 
