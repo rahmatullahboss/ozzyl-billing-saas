@@ -258,18 +258,21 @@ export function StockLabels({shopId,products,onClose}:{shopId:string;products:It
       </div>
       </>}
       <div className="stock-queue"><strong>{t('labels.batch')}</strong>
-        {queue.map(q=><label key={q.product.id} className="stock-queue-line"><span>{q.product.name}<small>{q.product.barcodeCode} · {q.product.trackStock?t('labels.stock')+' '+formatStockQuantity(q.product.stockOnHand,q.product.unitCode??'PCS'):t('labels.untracked')}</small>
-          {activeSellingUnits(products.find(p=>p.id===q.product.id)!).length>1&&<select aria-label={q.product.name+' label selling unit'} value={unitByProduct[q.product.id]??''}
-            onChange={e=>setLabelUnit(q.product.id,e.target.value)}>
-            <option value="">Original product label</option>
-            {activeSellingUnits(products.find(p=>p.id===q.product.id)!).map(profile=>
-              <option key={profile.id} value={profile.id} disabled={!profile.barcodeCode}>
+        {queue.map(q=>{
+          const source=products.find(p=>p.id===q.product.id);
+          const unitProfiles=source?activeSellingUnits(source):[];
+          return <div key={q.product.id} className="stock-queue-line"><span>{q.product.name}<small>{q.product.barcodeCode} · {q.product.trackStock?t('labels.stock')+' '+formatStockQuantity(q.product.stockOnHand,q.product.unitCode??'PCS'):t('labels.untracked')}</small>
+            {unitProfiles.length>1&&<select aria-label={q.product.name+' label selling unit'} value={unitByProduct[q.product.id]??''}
+              onChange={e=>setLabelUnit(q.product.id,e.target.value)}>
+              <option value="">Original product label</option>
+              {unitProfiles.map(profile=><option key={profile.id} value={profile.id} disabled={!profile.barcodeCode}>
                 {profile.label} · {profile.barcodeCode?'unit barcode':'barcode not configured'}
               </option>)}
-          </select>}
-        </span>
+            </select>}
+          </span>
           <input aria-label={q.product.name+' '+t('labels.copies')} type="number" min="0" max="5000" step="1" value={q.copies} onChange={e=>setCopies(q.product.id,Number(e.target.value))}/>
-        </label>)}
+          </div>;
+        })}
       </div>
       {invalid.map((s,i)=><p className="alert error" key={i}>{s.name}: {s.error??('fit' in s?s.fit?.reason:'')}</p>)}
       <p><strong>{t('labels.total')} {number(count)} {t('labels.count')}</strong> · {t('labels.size')} {opts.widthMm} × {opts.heightMm} {t('labels.mm')}. {t('labels.printHelp')}</p>
