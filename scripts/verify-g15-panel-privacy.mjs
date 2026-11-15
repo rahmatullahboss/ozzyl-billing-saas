@@ -21,19 +21,23 @@ const make=(who,identity)=>({
 const heldEditor={rows:[{id:'66666666-6666-4666-8666-666666666666',
  productId:'55555555-5555-4555-8555-555555555555',description:'Demo rice',quantity:'2',price:'125.00'}],
  customer:{name:'',phone:'',address:''},discountMode:'NONE',discountValue:'',method:'CASH'};
-let current='A',slowA=false;
+let current='A',slowA=false,slowReview=false,wrongListForA=false;
 const fake={
  list:()=>new Promise(resolve=>{
    const who=current,delay=who==='A'&&slowA?200:0;
-   setTimeout(()=>resolve([make(who,who==='A'?a:b)]),delay);
+   const actual=who==='A'&&wrongListForA?'B':who;
+   setTimeout(()=>resolve([make(actual,actual==='A'?a:b)]),delay);
  }),
- prepareReview:async id=>({
-   operationId:id,localRevision:1,reviewToken:'token',issues:[],blocking:false,
-   editor:heldEditor,postingAllowed:false,requiresFreshCheckoutQuote:true
- }),
+ prepareReview:async id=>{
+   if(slowReview)await new Promise(resolve=>setTimeout(resolve,200));
+   return {operationId:id,localRevision:1,reviewToken:'token',issues:[],blocking:false,
+     editor:heldEditor,postingAllowed:false,requiresFreshCheckoutQuote:true};
+ },
  discard:async()=>undefined
 };
 const root=createRoot(document.querySelector('#app'));
+window.__slowReview=flag=>{slowReview=flag;};
+window.__wrongListForA=flag=>{wrongListForA=flag;};
 window.__switchUser=(who,slow=false)=>{
  current=who;slowA=slow;
  root.render(<G15OfflineDraftPanel coordinator={fake}
@@ -71,7 +75,24 @@ try{
   await page.waitForTimeout(240);
   assert.equal(await page.getByText('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa').count(),0);
   assert.equal(await page.getByText('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb').count(),1);
-  console.log('G15 Chromium React account-switch/review-clear/stale-response privacy: 4/4 PASS');
+  // An A action finishing after A→B→A must never resurrect the old review.
+  await page.evaluate(()=>window.__switchUser('A'));
+  await page.getByText('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa').waitFor();
+  await page.evaluate(()=>window.__slowReview(true));
+  await page.getByRole('button',{name:'Review'}).click();
+  await page.evaluate(()=>window.__switchUser('B'));
+  await page.getByText('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb').waitFor();
+  await page.evaluate(()=>window.__switchUser('A'));
+  await page.waitForTimeout(240);
+  assert.equal(await page.locator('aside.g15-review').count(),0);
+  // Even a mistakenly bound coordinator returning B while A is selected cannot leak B.
+  await page.evaluate(()=>window.__wrongListForA(true));
+  await page.evaluate(()=>window.__switchUser('B'));
+  await page.getByText('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb').waitFor();
+  await page.evaluate(()=>window.__switchUser('A'));
+  await page.waitForTimeout(80);
+  assert.equal(await page.getByText('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb').count(),0);
+  console.log('G15 Chromium React account-switch/review-clear/stale-response/scope proof: 6/6 PASS');
 }finally{
   if(browser)await browser.close();
   await new Promise(resolve=>server.close(resolve));

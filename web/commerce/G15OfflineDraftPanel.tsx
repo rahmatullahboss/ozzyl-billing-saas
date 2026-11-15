@@ -1,4 +1,4 @@
-import React,{useEffect,useState} from 'react';
+import React,{useEffect,useRef,useState} from 'react';
 import type {G15Draft,G15Catalog,G15Identity} from './g15-offline-store.js';
 import {
   G15DraftSyncCoordinator,g15StatusText,type G15Review
@@ -24,37 +24,62 @@ export function G15OfflineDraftPanel(props:{
   const scope=identity?identity.shopId+':'+identity.actorId:'';
   const [draftSnapshot,setDraftSnapshot]=useState<{scope:string;items:G15Draft[]}>({scope:'',items:[]});
   const [reviewSnapshot,setReviewSnapshot]=useState<{scope:string;item:G15Review|null}>({scope:'',item:null});
-  // These guards apply DURING render, before useEffect runs on an identity change.
+  // Render-time fence stops A→B→A stale async completions, even before effects.
+  const session=useRef({scope,generation:0});
+  if(session.current.scope!==scope)
+    session.current={scope,generation:session.current.generation+1};
+  const generation=session.current.generation;
+  const isCurrent=()=>session.current.scope===scope&&
+    session.current.generation===generation;
   const drafts=scope&&draftSnapshot.scope===scope?draftSnapshot.items:[];
   const review=scope&&reviewSnapshot.scope===scope?reviewSnapshot.item:null;
-  const setDrafts=(items:G15Draft[])=>setDraftSnapshot({scope,items});
-  const setReview=(item:G15Review|null)=>setReviewSnapshot({scope,item});
   const [confirmed,setConfirmed]=useState(false);
   const [acceptedPrice,setAcceptedPrice]=useState(false);
   const [loading,setLoading]=useState(false);
   const [problem,setProblem]=useState('');
+  const setDrafts=(items:G15Draft[])=>{
+    if(!isCurrent())return;
+    if(items.some(item=>item.shopId!==identity?.shopId||item.actorId!==identity?.actorId)){
+      setDraftSnapshot({scope,items:[]});
+      setProblem(bn?'অন্য অ্যাকাউন্টের খসড়া প্রত্যাখ্যান করা হয়েছে।':
+        'Mismatched account drafts rejected.');
+      return;
+    }
+    setDraftSnapshot({scope,items});
+  };
+  const setReview=(item:G15Review|null)=>{
+    if(isCurrent())setReviewSnapshot({scope,item});
+  };
   const refresh=async()=>{
-    try{setDrafts(await coordinator.list());}
-    catch{setProblem(bn?'লোকাল খসড়া পড়া যায়নি; বিল তৈরি হয়নি।':
-      'Cannot read local drafts; no invoice was created.');}
+    if(!isCurrent())return;
+    try{
+      const rows=await coordinator.list();
+      if(isCurrent())setDrafts(rows);
+    }catch{
+      if(isCurrent())setProblem(bn?'লোকাল খসড়া পড়া যায়নি; বিল তৈরি হয়নি।':
+        'Cannot read local drafts; no invoice was created.');
+    }
   };
   useEffect(()=>{
     let active=true;
     setDrafts([]);setReview(null);setConfirmed(false);setAcceptedPrice(false);
     setProblem('');setLoading(false);
     if(identity){
-      void coordinator.list().then(rows=>{if(active)setDrafts(rows);})
-        .catch(()=>{if(active)setProblem(bn?'সংরক্ষিত খসড়া পড়া যায়নি।':'Stored drafts unavailable.');});
+      void coordinator.list().then(rows=>{if(active&&isCurrent())setDrafts(rows);})
+        .catch(()=>{if(active&&isCurrent())setProblem(bn?'সংরক্ষিত খসড়া পড়া যায়নি।':'Stored drafts unavailable.');});
     }
     return ()=>{active=false;};
   },[coordinator,scope,bn]);
   const call=async(action:()=>Promise<void>)=>{
-    if(loading)return;
+    if(loading||!isCurrent())return;
     setLoading(true);setProblem('');
-    try{await action();await refresh();}
-    catch{setProblem(bn?'অনুরোধ নিশ্চিত হয়নি। পুনরায় যাচাই করুন।':
-      'Request not confirmed. Review the original draft.');}
-    finally{setLoading(false);}
+    try{
+      await action();
+      if(isCurrent())await refresh();
+    }catch{
+      if(isCurrent())setProblem(bn?'অনুরোধ নিশ্চিত হয়নি। পুনরায় যাচাই করুন।':
+        'Request not confirmed. Review the original draft.');
+    }finally{if(isCurrent())setLoading(false);}
   };
   const scopedCatalog=identity&&catalog?.shopId===identity.shopId?catalog:null;
   const names=new Map(scopedCatalog?.products.map(p=>[p.id,p.name])??[]);
