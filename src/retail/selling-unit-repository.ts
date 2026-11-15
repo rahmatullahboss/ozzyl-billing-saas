@@ -115,7 +115,7 @@ export async function updateProductSellingUnit(owner:Owner,productId:string,unit
   if(!product.rowCount)fail(404,'PRODUCT_NOT_FOUND','পণ্য পাওয়া যায়নি');
   const rows=await rowsFor(tx,owner.shopId,productId,true);
   const old=rows.find(r=>r.id===unitId);
-  if(!old)fail(404,'SELLING_UNIT_NOT_FOUND','ইউনিট পাওয়া যায়নি');
+  if(!old)throw new RetailCatalogError(404,'SELLING_UNIT_NOT_FOUND','ইউনিট পাওয়া যায়নি');
   if(old.is_default)fail(409,'DEFAULT_UNIT_LOCKED','ডিফল্ট ইউনিটের মূল্য মূল পণ্য সম্পাদনা থেকে বদলান');
   if(old.version!==input.expectedVersion)
    fail(409,'SELLING_UNIT_VERSION_CONFLICT','ইউনিট ইতিমধ্যে পরিবর্তিত হয়েছে; রিফ্রেশ করুন');
