@@ -7,7 +7,6 @@
 import {createHash,randomBytes,timingSafeEqual} from 'node:crypto';
 
 const TOKEN_BYTES=32;
-const HASH_BYTES=32;
 const TOKEN_FORMAT=/^[A-Za-z0-9_-]{43}$/;
 const HASH_FORMAT=/^[0-9a-f]{64}$/;
 
