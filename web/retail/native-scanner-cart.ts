@@ -4,21 +4,28 @@ import {activeSellingUnits} from '../commerce/selling-unit-presentation.js';
 import type {ShopProduct} from '../StoreTools.js';
 
 export type NativeSelection={barcode:string;steps:number};
+/** Exact MUS A00 frozen v1 authoritative quote, provided by authenticated server only. */
 export type ServerSellingUnitQuote={
+  productId:string;
   sellingUnitId:string;
-  sellingUnitPriceMinor:number;
-  baseUnitsPerSellingUnit:string;
-  tier:'RETAIL'|'WHOLESALE';
-  authorized:true;
+  sellingUnitVersion:number;
+  sellingUnitCode:string;
+  sellingQuantity:string;
+  sellingFactor:string;
+  sellingUnitPriceMinor:string;
+  priceMode:'RETAIL'|'WHOLESALE';
+  baseStockUnits:string;
+  lineTotalMinor:string;
 };
 /** Only attach a sellingUnitQuote resolved by the authenticated server scanner/quote routes. */
 export type ResolvedSelection={selection:NativeSelection;product:ShopProduct;sellingUnitQuote?:ServerSellingUnitQuote};
 export type CartLine={
   id:string;description:string;quantity:string;price:string;productId?:string;
   sellingUnitId?:string;sellingUnitQuoteVerified?:boolean;
-  sellingFactor?:string;priceTier?:'RETAIL'|'WHOLESALE'
+  sellingFactor?:string;sellingUnitVersion?:number;priceTier?:'RETAIL'|'WHOLESALE'
 };
 const FACTOR=/^[1-9][0-9]{0,17}$/;
+const MINOR=/^(?:0|[1-9][0-9]{0,10})$/;
 const INTEGER_QUANTITY=/^[1-9][0-9]{0,8}$/;
 
 export function checkNativeScanSelection(input:unknown):NativeSelection[]{
@@ -60,22 +67,29 @@ export function mergeNativeScanSelection(
     if(!product.active)throw Error('স্ক্যান করা পণ্যটি এখন সক্রিয় নয়');
     if(quote){
       const unit=activeSellingUnits(product).find(item=>item.id===quote.sellingUnitId);
-      if(!unit||!unit.barcodeCode||unit.barcodeCode!==selection.barcode||
-        quote.authorized!==true||!FACTOR.test(quote.baseUnitsPerSellingUnit)||
-        unit.baseUnitsPerSellingUnit!==quote.baseUnitsPerSellingUnit||
-        !Number.isSafeInteger(quote.sellingUnitPriceMinor)||quote.sellingUnitPriceMinor<0||
-        !['RETAIL','WHOLESALE'].includes(quote.tier))
-        throw Error('Selling-unit barcode or authorized server quote is invalid');
+      // Scan cannot itself grant wholesale; the separate manual tier/quote path
+      // must be explicitly authorized. Never accept a browser-derived factor/price.
+      if(!unit||!unit.barcode||unit.barcode!==selection.barcode||
+        quote.productId!==product.id||quote.sellingUnitVersion!==unit.version||
+        quote.sellingUnitCode!==unit.code||quote.sellingFactor!==unit.baseUnitsPerUnit||
+        !FACTOR.test(quote.sellingFactor)||!MINOR.test(quote.sellingUnitPriceMinor)||
+        BigInt(quote.sellingUnitPriceMinor)>10_000_000_000n||
+        quote.priceMode!=='RETAIL'||
+        quote.sellingQuantity!==String(selection.steps)||
+        quote.baseStockUnits!==(BigInt(quote.sellingFactor)*BigInt(selection.steps)).toString()||
+        !MINOR.test(quote.lineTotalMinor))
+        throw Error('Selling-unit barcode or authoritative server quote is invalid');
       const matches=(line:CartLine)=>line.productId===product.id &&
-        line.sellingUnitId===unit.id&&(line.priceTier??'RETAIL')===quote.tier;
+        line.sellingUnitId===unit.id&&(line.priceTier??'RETAIL')===quote.priceMode;
       const existing=result.find(matches);
       const count=(existing?BigInt(existing.quantity):0n)+BigInt(selection.steps);
       if(count<=0n||count>1_000_000_000n)throw Error('স্ক্যানের পরিমাণ সীমার বাইরে');
       const updated:CartLine={
         id:existing?.id??nextId(),productId:product.id,description:product.name,
-        quantity:count.toString(),price:(quote.sellingUnitPriceMinor/100).toFixed(2),
-        sellingUnitId:unit.id,sellingFactor:unit.baseUnitsPerSellingUnit,
-        sellingUnitQuoteVerified:true,priceTier:quote.tier
+        quantity:count.toString(),price:(Number(quote.sellingUnitPriceMinor)/100).toFixed(2),
+        sellingUnitId:unit.id,sellingFactor:unit.baseUnitsPerUnit,
+        sellingUnitVersion:unit.version,
+        sellingUnitQuoteVerified:true,priceTier:quote.priceMode
       };
       if(existing)Object.assign(existing,updated);
       else {
