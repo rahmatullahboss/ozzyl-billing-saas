@@ -76,7 +76,8 @@ try{
    [shop.shopId,name,'MUS-'+name+'-'+id,price]);
   return out.rows[0].id;
  }
- const pa=await product(a,'A',1500),pb=await product(b,'B',1400);
+ const pa=await product(a,'A',1500),pa2=await product(a,'C',1600),pb=await product(b,'B',1400);
+ await owner.query("INSERT INTO product_barcode_aliases(shop_id,product_id,code,gtin14) VALUES($1,$2,'036000291452','00036000291452')",[a.shopId,pa2]);
  // A real posted historical invoice exists BEFORE candidate schema/backfill.
  await owner.query('INSERT INTO invoice_sequences(shop_id,last_number) VALUES($1,1) ON CONFLICT DO NOTHING',[a.shopId]);
  const invoice=await owner.query(
@@ -113,7 +114,7 @@ try{
  const rls=await owner.query("SELECT c.relname AS tablename,c.relrowsecurity AS rowsecurity,c.relforcerowsecurity AS forcerowsecurity FROM pg_class c WHERE c.relname LIKE 'product_selling_unit%' AND c.relkind='r'");
  ok(rls.rowCount===3&&rls.rows.every(r=>r.rowsecurity&&r.forcerowsecurity),'FORCE RLS');
  const visible=await scope(appDb,a.shopId,()=>appDb.query('SELECT count(*)::int AS n FROM product_selling_units'));
- ok(visible.rows[0].n===1,'tenant A scope');
+ ok(visible.rows[0].n===2,'tenant A scope');
  const hidden=await scope(appDb,b.shopId,()=>appDb.query('SELECT count(*)::int AS n FROM product_selling_units WHERE product_id=$1',[pa]));
  ok(hidden.rows[0].n===0,'tenant B cannot read A');
  await scope(appDb,a.shopId,()=>rejected(
@@ -156,6 +157,14 @@ try{
  const dup=await req('POST',baseRoute,ownerCookie,{...box,code:'DUP',label:'Duplicate',
   barcode:box.barcode,parentCode:'PCS'});
  ok(dup.statusCode===409,'reject duplicate barcode');
+ const sameShop=await req('POST',route(a.shopId,pa2),ownerCookie,{...box,code:'STRIP',label:'Strip',baseUnitsPerUnit:'10',barcode:box.barcode});
+ ok(sameShop.statusCode===409,'reject same-shop barcode across products');
+ const preexistingAlias=await req('POST',baseRoute,ownerCookie,{...box,code:'PAIR',label:'Pair',baseUnitsPerUnit:'2',barcode:'036000291452'});
+ ok(preexistingAlias.statusCode===409,'reject existing product GTIN alias');
+ const numeric=await req('POST',baseRoute,ownerCookie,{...box,code:'PACKET',label:'Packet',baseUnitsPerUnit:'6',barcode:'9780201379624'});
+ ok(numeric.statusCode===201,'numeric unit barcode');
+ const equivalent=await req('POST',route(a.shopId,pa2),ownerCookie,{...box,code:'CASE',label:'Case',baseUnitsPerUnit:'6',barcode:'09780201379624'});
+ ok(equivalent.statusCode===409,'reject canonical GTIN duplicate');
  const collision=await req('POST',route(b.shopId,pb),otherCookie,box);
  ok(collision.statusCode===201,'allow cross-tenant barcode identity');
  const patch=await req('PATCH',baseRoute+'/'+uid,ownerCookie,{...box,retailPriceMinor:'16000',
@@ -169,6 +178,18 @@ try{
   'create + update immutable price events');
  ok((await req('GET',baseRoute+'/'+uid+'/history',cashierCookie)).statusCode===403,'cashier history forbidden');
  pass('http_owner_cashier_history_barcode_wholesale_and_conversions');
+ // The existing product editor price must keep its legacy default profile in sync.
+ await owner.query('BEGIN');
+ try{
+  await owner.query("SELECT set_config('app.shop_id',$1,true)",[a.shopId]);
+  await owner.query('UPDATE catalog_products SET unit_price_minor=1700 WHERE shop_id=$1 AND id=$2',[a.shopId,pa]);
+  await owner.query('COMMIT');
+ }catch(e){await owner.query('ROLLBACK');throw e;}
+ const def=await owner.query("SELECT retail_price_minor::text AS price,version FROM product_selling_units WHERE shop_id=$1 AND product_id=$2 AND is_default",[a.shopId,pa]);
+ ok(def.rows[0].price==='1700'&&def.rows[0].version===2,'legacy price synchronization');
+ const savedLine=await owner.query("SELECT unit_price_minor::text AS price FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2",[a.shopId,invoice.rows[0].id]);
+ ok(savedLine.rows[0].price==='1500','historical posted line stays unchanged');
+ pass('legacy_default_sync_preserves_posted_invoice_price');
  console.log(JSON.stringify({status:'MUS01_PG18_PASS',passed:passes.length,db:'disposable'}));
 }catch(e){
  console.error('MUS01_PG18_FAIL',e.code||e.name,String(e.message||e).slice(0,1300), 'position='+String(e.position??''),'internal='+String(e.internalQuery??'').slice(0,300));process.exitCode=1;
