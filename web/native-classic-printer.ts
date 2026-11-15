@@ -4,6 +4,16 @@ import type {ReceiptTemplate} from '../shared/print-profile-contract.js';
 import {renderThermalReceipt,receiptEscPosCommands,type ReceiptCutMode} from './thermal-receipt.js';
 
 export type PairedClassicPrinter={name:string;address:string};
+
+/** In-session receipt identity for explicit reprint confirmation; no customer data. */
+export function classicReceiptPrintKey(bill:Pick<PrintableInvoice,'number'|'issuedAt'|'storeName'>|undefined,printerAddress:string|null):string|null{
+  if(!bill||!printerAddress)return null;
+  return JSON.stringify([printerAddress.toUpperCase(),bill.number,bill.issuedAt,bill.storeName]);
+}
+export function requiresClassicReprintConfirmation(lastSentKey:string|null,currentKey:string|null):boolean{
+  return Boolean(lastSentKey&&currentKey&&lastSentKey===currentKey);
+}
+
 type NativeClassicPrinterPlugin={
   listPaired:()=>Promise<{printers:PairedClassicPrinter[]}>;
   connect:(options:{address:string})=>Promise<PairedClassicPrinter>;
