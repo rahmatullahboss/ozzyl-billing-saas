@@ -123,7 +123,9 @@ export function receiptUnitDisplay(line:SellingUnitInvoiceSnapshot):{
     return {quantity:'Unit snapshot unavailable',price:'—',conversion:'',newSnapshot:true,valid:false};
   }
   return {
-    quantity:line.sellingQuantity+' '+label,
+    quantity:(line.sellingQuantity.includes('.')
+      ?line.sellingQuantity.replace(/0+$/,'').replace(/\.$/,'')
+      :line.sellingQuantity)+' '+label,
     price:formatBDT(Number(line.sellingUnitPriceMinor))+' / '+label,
     conversion:line.sellingFactor==='1'?'':'1 '+label+' = '+line.sellingFactor+' base',
     newSnapshot:true,valid:true

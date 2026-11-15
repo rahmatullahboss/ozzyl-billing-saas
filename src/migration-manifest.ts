@@ -67,7 +67,10 @@ export const MIGRATION_FILES=[
   '084_merchant_pathao_courier.sql',
   '085_courier_environment_evidence.sql',
   // 086: lock generic session DELETE; Auth Control remains the sole remover.
-  '086_auth_session_delete_lockdown.sql'
+  '086_auth_session_delete_lockdown.sql',
+  // A00 MUS P0: tenant-safe versioned selling-unit catalog and immutable invoice snapshots.
+  '087_product_selling_unit_profiles.sql',
+  '088_invoice_selling_unit_snapshots.sql'
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.

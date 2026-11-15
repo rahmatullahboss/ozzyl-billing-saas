@@ -190,7 +190,7 @@ export function BillingWorkspace({
   scanCodeCallback.current=onScanCode;
   useEffect(()=>{
     if(locked)return;
-    const detector=new KeyboardBarcodeCollector();
+    const detector=new KeyboardBarcodeCollector(import.meta.env.VITE_ENABLE_MUS01_SELLING_UNITS==='true');
     const onScannerKey=(event:KeyboardEvent)=>{
       if(event.defaultPrevented||event.isComposing||event.repeat||event.ctrlKey||event.altKey||event.metaKey||document.visibilityState==='hidden'){
         detector.reset();return;

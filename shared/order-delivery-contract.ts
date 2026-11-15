@@ -58,6 +58,8 @@ export interface TrackedOrderLineDto {
   sellingUnitCode?:string|null;
   sellingFactor?:string|null;
   sellingUnitVersion?:number|null;
+  sellingQuantity?:string|null;
+  sellingUnitPriceMinor?:string|null;
   sellingPriceTier?:'RETAIL'|'WHOLESALE'|null;
   baseStockUnits?:string|null;
   quantity:OrderLineQuantity;

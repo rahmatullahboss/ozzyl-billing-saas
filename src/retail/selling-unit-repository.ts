@@ -27,7 +27,7 @@ function view(row:DbUnit,owner:boolean):SellingUnitView{
   wholesalePriceMinor:owner?row.wholesale_price_minor:null,
   wholesaleMinQuantity:owner?row.wholesale_min_quantity:null,
   wholesaleAvailable:row.wholesale_price_minor!==null,
-  parentCode:row.parent_code,barcode:row.barcode_code,
+  parentCode:row.parent_code,parentUnitId:row.parent_unit_id,barcode:row.barcode_code,
   isDefault:row.is_default,active:row.active,version:row.version
  };
 }

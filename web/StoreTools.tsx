@@ -34,7 +34,7 @@ export const templateOptions:{value:ReceiptTemplate;label:string;detail:string;c
   {value:'blue',label:'Corporate Blue',detail:'ইন্টারন্যাশনাল ব্যবসায়িক ডিজাইন',color:true},
   {value:'emerald',label:'Emerald Signature',detail:'সফট সবুজ, আধুনিক ব্র্যান্ডিং',color:true}
 ];
-export type ShopProduct={id:string;name:string;sku:string;unitPriceMinor:number;costPriceMinor?:number|null;categoryId?:string|null;active:boolean;trackStock:boolean;stockOnHand:number;reservedPieces?:number;availablePieces?:number;barcodeCode:string;manufacturerBarcodes?:string[];imageUrl?:string;unitCode?:UnitCode};
+export type ShopProduct={id:string;name:string;sku:string;unitPriceMinor:number;costPriceMinor?:number|null;categoryId?:string|null;active:boolean;trackStock:boolean;stockOnHand:number;reservedPieces?:number;availablePieces?:number;barcodeCode:string;manufacturerBarcodes?:string[];imageUrl?:string;unitCode?:UnitCode;sellingUnits?:import('./commerce/selling-unit-presentation.js').SellingUnitView[];wholesaleAuthorized?:boolean};
 type CatalogCategory={id:string;name:string;archivedAt:string|null};
 export type ShopBranding={
   name:string;address:string;phone:string;footer:string;

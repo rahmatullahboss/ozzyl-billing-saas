@@ -255,6 +255,8 @@ async function loadBill(member: ShopActor, billId: string) {
     const lines = await tx.query(`SELECT description,quantity::text AS quantity,unit_price_minor,total_minor,unit_code,
       to_jsonb(invoice_lines)->>'selling_unit_id' AS selling_unit_id,
       to_jsonb(invoice_lines)->>'selling_unit_code' AS selling_unit_code,
+      to_jsonb(invoice_lines)->>'selling_quantity' AS selling_quantity,
+      to_jsonb(invoice_lines)->>'selling_unit_price_minor' AS selling_unit_price_minor,
       to_jsonb(invoice_lines)->>'selling_factor' AS selling_factor,
       to_jsonb(invoice_lines)->>'selling_unit_version' AS selling_unit_version,
       to_jsonb(invoice_lines)->>'selling_price_tier' AS selling_price_tier,
@@ -330,7 +332,9 @@ async function loadBill(member: ShopActor, billId: string) {
       lines: lines.rows.map(x=>({description:x.description,quantity:x.quantity,unitCode:x.unit_code,
          sellingUnitId:x.selling_unit_id??null,sellingUnitCode:x.selling_unit_code??null,
          sellingFactor:x.selling_factor??null,sellingUnitVersion:x.selling_unit_version?Number(x.selling_unit_version):null,
-         sellingPriceTier:x.selling_price_tier??null,baseStockUnits:x.base_stock_units??null,
+         sellingPriceTier:x.selling_price_tier??null,priceMode:x.selling_price_tier??null,
+         sellingQuantity:x.selling_quantity??null,sellingUnitPriceMinor:x.selling_unit_price_minor??null,
+         baseStockUnits:x.base_stock_units??null,
          unitPriceMinor:Number(x.unit_price_minor),lineTotalMinor:Number(x.total_minor)})),
       payments: payments.rows.filter(x=>x.method!=='EXCHANGE_CREDIT')
         .map(x=>({method:x.method,amountMinor:reportMinor(x.amount_minor)})),
@@ -1083,6 +1087,35 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       return match;
     },{isolation:'REPEATABLE READ',readOnly:true});
   });
+  // A00 MUS quote is presentation-only; every POST independently rechecks locked authority.
+  app.get('/api/shops/:shopId/selling-units/quote',async request=>{
+    const {shopId}=idParams.parse(request.params);
+    const actor=await requireShop(request,shopId);
+    requireActive(actor);
+    const q=z.object({productId:z.string().uuid(),unitId:z.string().uuid(),
+      quantity:z.string().regex(/^(?:0|[1-9][0-9]{0,6})(?:\.[0-9]{1,3})?$/),
+      priceMode:z.enum(['RETAIL','WHOLESALE']).default('RETAIL')}).parse(request.query);
+    return scopedTx(shopId,async tx=>{
+      const source=await tx.query<{name:string;retail_price_minor:string;wholesale_price_minor:string|null}>(
+        `SELECT p.name,u.retail_price_minor::text,u.wholesale_price_minor::text
+         FROM product_selling_units u JOIN catalog_products p
+           ON p.shop_id=u.shop_id AND p.id=u.product_id
+         WHERE u.shop_id=$1 AND u.product_id=$2 AND u.id=$3
+           AND u.active AND p.active`,[shopId,q.productId,q.unitId]);
+      if(!source.rowCount)bad('SELLING_UNIT_UNAVAILABLE','নির্বাচিত বিক্রয় ইউনিট পাওয়া যায়নি',404);
+      const row=source.rows[0];
+      const requested=q.priceMode==='WHOLESALE'?row.wholesale_price_minor:row.retail_price_minor;
+      if(requested===null)bad('WHOLESALE_UNAVAILABLE','এই ইউনিটে পাইকারি মূল্য নেই',422);
+      const priced=await resolveSellingUnitCheckoutLinesTx(tx,shopId,actor.id,[{
+        description:row.name,quantity:q.quantity,unitPriceMinor:Number(requested),
+        productId:q.productId,sellingUnitId:q.unitId,sellingPriceMode:q.priceMode
+      }]);
+      const snapshot=priced[0].sellingSnapshot;
+      if(!snapshot)bad('SELLING_UNIT_QUOTE_INVALID','ইউনিটের মূল্য নির্ধারণ করা যায়নি',409);
+      return {...snapshot,productId:q.productId,priceMode:snapshot!.sellingPriceTier,
+        lineTotalMinor:String(calculateLines(priced).totalMinor)};
+    });
+  });
   // Internal Code128 or verified manufacturer GTIN lookup; never cross a shop.
   app.get('/api/shops/:shopId/products/scan/:code',async request=>{
     const {shopId,code:rawCode}=idParams.extend({code:z.string().min(7).max(20)}).parse(request.params);
@@ -1454,7 +1487,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
            RETURNING id`,
           [shopId,billId,i+1,line.description,line.quantity,line.unitPriceMinor,line.lineTotalMinor,
            body.lines[i].productId,snapshot.sellingUnitId,snapshot.sellingUnitCode,snapshot.sellingQuantity,
-           snapshot.sellingFactor,snapshot.sellingUnitPriceMinor,snapshot.sellingPriceTier,
+           snapshot.sellingFactor,snapshot.sellingUnitPriceMinor,snapshot!.sellingPriceTier,
            snapshot.sellingUnitVersion,snapshot.baseStockUnits]
         ):await tx.query(
           'INSERT INTO invoice_lines(shop_id,invoice_id,line_no,description,quantity,unit_price_minor,total_minor,product_id,unit_code) VALUES($1,$2,$3,$4,$5,$6,$7,$8,COALESCE((SELECT unit_code FROM catalog_products WHERE shop_id=$1 AND id=$8),\'PCS\')) RETURNING id',

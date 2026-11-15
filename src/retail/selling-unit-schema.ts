@@ -40,6 +40,6 @@ export type SellingUnitView={
   id:string;productId:string;code:string;label:string;
   baseUnitsPerUnit:string;retailPriceMinor:string;
   wholesalePriceMinor:string|null;wholesaleMinQuantity:string|null;
-  wholesaleAvailable:boolean;parentCode:string|null;barcode:string|null;
+  wholesaleAvailable:boolean;parentCode:string|null;parentUnitId:string|null;barcode:string|null;
   active:boolean;isDefault:boolean;version:number;
 };
