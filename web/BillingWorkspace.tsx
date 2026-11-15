@@ -3,6 +3,7 @@ import {ArrowRight,Barcode,CalendarDays,Check,ChevronDown,Keyboard,Package,Plus,
 import {calculateLines,formatBDT,takaToMinor} from '../src/money.js';
 import {formatStockQuantity,UNIT_LABEL,defaultCartQuantity,baseUnitsToQuantity,quantityToBaseUnits} from '../shared/quantity-units.js';
 import type {ShopProduct} from './StoreTools.js';
+import {activeSellingUnits,availableInSellingUnit,selectedSellingUnit,sellingUnitPriceHint,type SellingUnitProduct} from './commerce/selling-unit-presentation.js';
 import {usePosKeyboardShortcuts,PosShortcutHints,PosSearchFeedback} from './retail/PosEnhancements.js';
 import {ProductImageThumbnail} from './retail/ProductImageThumbnail.js';
 import {KeyboardBarcodeCollector} from './retail/barcode-capture.js';
@@ -19,7 +20,7 @@ import {useLanguage} from './i18n.js';
 import {G11CouponCheckoutField,type G11CheckoutLine,type G11CheckoutQuote} from './G11CouponCheckoutField.js';
 import {G11LoyaltyCheckoutField} from './G11LoyaltyCheckoutField.js';
 
-export type BillingRow={id:string;description:string;quantity:string;price:string;productId?:string;saveToCatalog?:boolean};
+export type BillingRow={id:string;description:string;quantity:string;price:string;productId?:string;saveToCatalog?:boolean;sellingUnitId?:string;sellingUnitQuoteVerified?:boolean;priceTier?:'RETAIL'|'WHOLESALE'};
 
 export type BillingWorkspaceProps={
   shopId:string;
@@ -61,6 +62,9 @@ export type BillingWorkspaceProps={
   subscriptionBlocked:boolean;
   onChangeRow:(id:string,key:'description'|'quantity'|'price',value:string)=>void;
   onChooseProduct:(rowId:string,productId:string)=>void;
+  /** A00 wires this after server-authorized quote/checkout ships. */
+  onChooseSellingUnit?:(rowId:string,unitId:string)=>void;
+  onChooseUnitTier?:(rowId:string,tier:'RETAIL'|'WHOLESALE')=>void;
   canSaveCatalog:boolean;
   onToggleCatalogSave:(rowId:string,checked:boolean)=>void;
   onAddRow:()=>void;
@@ -83,20 +87,31 @@ function amountForRow(row:BillingRow):number|null{
   catch{return null;}
 }
 
-function BillingItem({row,index,count,locked,products,onChangeRow,onChooseProduct,onRemoveRow,canSaveCatalog,onToggleCatalogSave}:{
+function BillingItem({row,index,count,locked,products,onChangeRow,onChooseProduct,onChooseSellingUnit,onChooseUnitTier,onRemoveRow,canSaveCatalog,onToggleCatalogSave}:{
   row:BillingRow;index:number;count:number;locked:boolean;products:ShopProduct[];
   onChangeRow:BillingWorkspaceProps['onChangeRow'];
   onChooseProduct:BillingWorkspaceProps['onChooseProduct'];
+  onChooseSellingUnit:BillingWorkspaceProps['onChooseSellingUnit'];
+  onChooseUnitTier:BillingWorkspaceProps['onChooseUnitTier'];
   onRemoveRow:BillingWorkspaceProps['onRemoveRow'];
   canSaveCatalog:boolean;
   onToggleCatalogSave:BillingWorkspaceProps['onToggleCatalogSave'];
 }){
   const {t,language}=useLanguage();
-  const lineTotal=amountForRow(row);
+  const lineTotal=row.sellingUnitId&&row.sellingUnitQuoteVerified!==true?null:amountForRow(row);
   const product=products.find(p=>p.id===row.productId);
   const unit=product?.unitCode??'PCS';
+  const profileProduct=product as (ShopProduct&SellingUnitProduct)|undefined;
+  const units=profileProduct?activeSellingUnits(profileProduct):[];
+  const selected=profileProduct?selectedSellingUnit(profileProduct,row.sellingUnitId):undefined;
+  const usingUnit=Boolean(row.sellingUnitId);
   const changeByStep=(delta:number)=>{
     try{
+      if(usingUnit){
+        const next=Number(row.quantity)+delta;
+        if(Number.isSafeInteger(next)&&next>0&&next<=1_000_000)onChangeRow(row.id,'quantity',String(next));
+        return;
+      }
       const now=quantityToBaseUnits(row.quantity,unit),step=quantityToBaseUnits(defaultCartQuantity(unit),unit);
       if(now+delta*step>0)onChangeRow(row.id,'quantity',baseUnitsToQuantity(now+delta*step,unit));
     }catch{/* malformed quantity is corrected by user typing */}
@@ -112,6 +127,26 @@ function BillingItem({row,index,count,locked,products,onChangeRow,onChooseProduc
         <option value="">{t('bill.chooseProduct')}</option>
         {products.map(p=><option key={p.id} value={p.id}>{p.name} — {formatBDT(p.unitPriceMinor)}{p.trackStock?' ('+t('bill.stock')+' '+formatStockQuantity(p.stockOnHand,p.unitCode??'PCS')+')':''}</option>)}
       </select>}
+      {units.length>1&&onChooseSellingUnit&&<div className="pos-selling-unit-choice">
+        <label>বিক্রয়ের ইউনিট
+          <select aria-label="Selling unit" value={row.sellingUnitId??selected?.id??''} disabled={locked}
+            onChange={e=>onChooseSellingUnit(row.id,e.target.value)}>
+            {units.map(u=><option key={u.id} value={u.id}>{u.label} — {sellingUnitPriceHint(u)}</option>)}
+          </select>
+        </label>
+        {selected&&<small className="pos-selling-unit-stock">
+          {profileProduct?.trackStock?'Available '+(availableInSellingUnit(profileProduct.availablePieces??profileProduct.stockOnHand,selected)??'—')+' '+selected.label:'Stock untracked'}
+          {' · '}1 {selected.label} = {selected.baseUnitsPerSellingUnit} base
+        </small>}
+        {selected?.wholesaleAuthorized===true&&selected.wholesalePriceMinor!=null&&onChooseUnitTier&&<label>Price tier
+          <select aria-label="Selling unit price tier" value={row.priceTier??'RETAIL'} disabled={locked}
+            onChange={e=>onChooseUnitTier(row.id,e.target.value as 'RETAIL'|'WHOLESALE')}>
+            <option value="RETAIL">Retail</option>
+            <option value="WHOLESALE">Wholesale (requires server authorization)</option>
+          </select>
+        </label>}
+        {usingUnit&&row.sellingUnitQuoteVerified!==true&&<small role="status" className="pos-selling-unit-warning">Authoritative unit quote pending</small>}
+      </div>}
       {canSaveCatalog&&!row.productId&&<label className="pos-catalog-save-choice">
         <input type="checkbox" checked={row.saveToCatalog!==false} disabled={locked}
           onChange={e=>onToggleCatalogSave(row.id,e.target.checked)}/>
@@ -119,17 +154,17 @@ function BillingItem({row,index,count,locked,products,onChangeRow,onChooseProduc
       </label>}
     </div>
     <div className="pos-quantity-field"><div className="pos-quantity">
-      <button type="button" aria-label={t('bill.item')+' '+(index+1)+' '+t('bill.decrease')} disabled={locked||!Number.isFinite(Number(row.quantity))||Number(row.quantity)<=Number(defaultCartQuantity(unit))}
+      <button type="button" aria-label={t('bill.item')+' '+(index+1)+' '+t('bill.decrease')} disabled={locked||!Number.isFinite(Number(row.quantity))||Number(row.quantity)<=(usingUnit?1:Number(defaultCartQuantity(unit)))}
         onClick={()=>changeByStep(-1)}>−</button>
-      <input aria-label={t('bill.quantity')} inputMode="decimal" value={row.quantity} disabled={locked} onChange={e=>onChangeRow(row.id,'quantity',e.target.value)} title={t('bill.quantity')+' ('+UNIT_LABEL[unit]+')'}/>
+      <input aria-label={t('bill.quantity')} inputMode="decimal" value={row.quantity} disabled={locked} onChange={e=>onChangeRow(row.id,'quantity',e.target.value)} title={t('bill.quantity')+' ('+(usingUnit?selected?.label??'unit':UNIT_LABEL[unit])+')'}/>
       <button type="button" aria-label={t('bill.item')+' '+(index+1)+' '+t('bill.increase')} disabled={locked||!Number.isFinite(Number(row.quantity))}
         onClick={()=>changeByStep(1)}>+</button>
     </div>
-    {product&&<small className="pos-quantity-unit">{UNIT_LABEL[unit]}</small>}
-    {quickPresets.length>0&&<select className="pos-quick-unit" aria-label={t('bill.quickQuantity')} value="" disabled={locked} onChange={e=>onChangeRow(row.id,'quantity',e.target.value)}><option value="">{t('bill.quickSize')}</option>{quickPresets.map(([value,label])=><option key={value} value={value}>{label}</option>)}</select>}
+    {product&&<small className="pos-quantity-unit">{usingUnit?selected?.label??'unit':UNIT_LABEL[unit]}</small>}
+    {!usingUnit&&quickPresets.length>0&&<select className="pos-quick-unit" aria-label={t('bill.quickQuantity')} value="" disabled={locked} onChange={e=>onChangeRow(row.id,'quantity',e.target.value)}><option value="">{t('bill.quickSize')}</option>{quickPresets.map(([value,label])=><option key={value} value={value}>{label}</option>)}</select>}
     </div>
-    <div className="pos-price"><span className="pos-mobile-field-label">{t('bill.unitPrice')} / {UNIT_LABEL[unit]}</span>
-      <input aria-label={t('bill.price')} inputMode="decimal" placeholder="0.00" value={row.price} disabled={locked}
+    <div className="pos-price"><span className="pos-mobile-field-label">{t('bill.unitPrice')} / {usingUnit?selected?.label??'unit':UNIT_LABEL[unit]}</span>
+      <input aria-label={t('bill.price')} inputMode="decimal" placeholder="0.00" value={usingUnit&&row.sellingUnitQuoteVerified!==true?'':row.price} disabled={locked||usingUnit&&row.sellingUnitQuoteVerified!==true} readOnly={usingUnit}
         onChange={e=>onChangeRow(row.id,'price',e.target.value)}/>
     </div>
     <strong className="pos-line-total">{lineTotal===null?'—':formatBDT(lineTotal)}</strong>
@@ -140,7 +175,7 @@ function BillingItem({row,index,count,locked,products,onChangeRow,onChooseProduc
 
 export function BillingWorkspace({
   shopId,customer,onChangeCustomer,walkInAllowed,walkIn,onChangeWalkIn,rows,products,total,netTotal,discountMode,discountValue,discountMinor,discountError,couponCode,couponQuote,couponSignature,couponLines,couponCustomerId,onCouponCode,onCouponQuote,loyaltyMode,loyaltyPoints,loyaltyReferralCode,onLoyaltyMode,onLoyaltyPoints,onLoyaltyReferralCode,onLoyaltyPointDiscount,onDiscountMode,onDiscountValue,method,taxEnabled=false,scanValue,scanBusy,busy,locked:requestLocked,postedBillNumber,heldCarts=[],onHold,onResumeHeld,onDiscardHeld,subscriptionBlocked,onChangeRow,onChooseProduct,
-  canSaveCatalog,onToggleCatalogSave,onAddRow,onRemoveRow,onQuickAdd,onQuickAddProduct,onChangeMethod,onChangeScan,onScan,onScanCode,onScanBatch,onSubmit,onAdvanced,onReset
+  canSaveCatalog,onToggleCatalogSave,onAddRow,onRemoveRow,onQuickAdd,onQuickAddProduct,onChangeMethod,onChangeScan,onScan,onScanCode,onScanBatch,onSubmit,onAdvanced,onReset,onChooseSellingUnit,onChooseUnitTier
 }:BillingWorkspaceProps){
   const {t,language,number}=useLanguage();
   const locked=requestLocked||subscriptionBlocked||!!postedBillNumber;
@@ -227,6 +262,7 @@ export function BillingWorkspace({
     return searchableProducts.filter(p=>p.name.toLocaleLowerCase().includes(q)||p.sku.toLocaleLowerCase().includes(q)||p.barcodeCode.toLocaleLowerCase().includes(q)).slice(0,8);
   },[searchableProducts,query]);
   const visibleItemCount=rows.filter(r=>r.description.trim()).length;
+  const unquotedUnitRows=rows.some(r=>r.sellingUnitId&&r.sellingUnitQuoteVerified!==true);
   // Only one order-level discount can be active. Typing in the other box
   // atomically replaces the old mode/value; clearing the active box means no discount.
   function changeDirectDiscount(mode:'FIXED'|'PERCENT',value:string){
@@ -325,7 +361,7 @@ export function BillingWorkspace({
           <div className="pos-lines-scroll" role="region" aria-label={t('bill.items')} tabIndex={0}>
             <div className="pos-line-head"><span>#</span><span>{t('bill.productService')}</span><span>{t('bill.quantity')}</span><span>{t('bill.price')} (৳)</span><span>{t('bill.total')}</span><span/></div>
             {rows.map((row,i)=><BillingItem key={row.id} row={row} index={i} count={rows.length}
-              locked={locked} products={products} onChangeRow={onChangeRow} onChooseProduct={onChooseProduct} onRemoveRow={onRemoveRow}
+              locked={locked} products={products} onChangeRow={onChangeRow} onChooseProduct={onChooseProduct} onChooseSellingUnit={onChooseSellingUnit} onChooseUnitTier={onChooseUnitTier} onRemoveRow={onRemoveRow}
               canSaveCatalog={canSaveCatalog} onToggleCatalogSave={onToggleCatalogSave}/>)}
           </div>
           <div className="pos-items-footer">
@@ -392,10 +428,11 @@ export function BillingWorkspace({
             </select><ChevronDown size={16} aria-hidden="true"/></div>
             {method!=='CASH'&&<p className="manual-note">{t('bill.manualNote')}</p>}
           </div>
-          <button className="primary submit pos-checkout-button" disabled={busy||!!postedBillNumber||subscriptionBlocked||netTotal===null||total===null||total<=0} onClick={onSubmit}>
+          {unquotedUnitRows&&<p className="pos-selling-unit-warning" role="alert">Server unit quote is required before checkout.</p>}
+          <button className="primary submit pos-checkout-button" disabled={busy||!!postedBillNumber||subscriptionBlocked||unquotedUnitRows||netTotal===null||total===null||total<=0} onClick={onSubmit}>
             <Receipt size={19}/>{t(busy?'bill.saving':postedBillNumber?'bill.savedBill':subscriptionBlocked?'bill.subscriptionOff':requestLocked?'bill.retryPrevious':'bill.confirm')}<ArrowRight size={18}/>
           </button>
-          <button type="button" className="secondary tracked-option-button" disabled={busy||!!postedBillNumber||subscriptionBlocked||requestLocked||netTotal===null||total===null||total<=0} onClick={onAdvanced}><CalendarDays size={16}/>{t('bill.advanced')}</button>
+          <button type="button" className="secondary tracked-option-button" disabled={busy||!!postedBillNumber||subscriptionBlocked||requestLocked||unquotedUnitRows||netTotal===null||total===null||total<=0} onClick={onAdvanced}><CalendarDays size={16}/>{t('bill.advanced')}</button>
           <button className="clearbtn pos-reset" disabled={busy||(requestLocked&&!postedBillNumber)} onClick={onReset}><RefreshCw size={15}/>{t('bill.reset')}</button>
           {onHold&&<button type="button" className="secondary pos-hold-button" onClick={onHold} disabled={locked||busy}>{t('bill.hold')}</button>}
           {heldCarts.length>0&&<section className="pos-held-panel" aria-label={t('bill.held')}>
@@ -417,10 +454,10 @@ export function BillingWorkspace({
         <div className="pos-mobile-payment"><Wallet size={17}/><span><small>{t('bill.method')}</small><strong>{t(method==='CASH'?'bill.cash':method==='MANUAL_MOBILE'?'orders.mobileBank':'orders.bank')}</strong></span></div>
         <div className="pos-mobile-grand"><small>{t(taxEnabled?'bill.exclTax':'bill.grandShort')}</small><strong aria-live="polite">{netTotal===null?'—':formatBDT(netTotal)}</strong></div>
       </div>
-      <button type="button" className="pos-mobile-confirm" disabled={busy||!!postedBillNumber||subscriptionBlocked||netTotal===null||total===null||total<=0} onClick={onSubmit}>
+      <button type="button" className="pos-mobile-confirm" disabled={busy||!!postedBillNumber||subscriptionBlocked||unquotedUnitRows||netTotal===null||total===null||total<=0} onClick={onSubmit}>
         <Receipt size={19}/>{t(busy?'bill.saving':postedBillNumber?'bill.savedBill':subscriptionBlocked?'bill.subscriptionOff':requestLocked?'bill.retryPrevious':'bill.confirm')}<ArrowRight size={19}/>
       </button>
-      <button type="button" className="tracked-mobile-option" disabled={busy||!!postedBillNumber||subscriptionBlocked||requestLocked||netTotal===null||total===null||total<=0} onClick={onAdvanced}>{t('bill.advancedShort')}</button>
+      <button type="button" className="tracked-mobile-option" disabled={busy||!!postedBillNumber||subscriptionBlocked||requestLocked||unquotedUnitRows||netTotal===null||total===null||total<=0} onClick={onAdvanced}>{t('bill.advancedShort')}</button>
     </div>
   </div>;
 }
