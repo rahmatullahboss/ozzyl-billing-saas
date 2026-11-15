@@ -28,13 +28,17 @@ const FACTOR=/^[1-9][0-9]{0,17}$/;
 const MINOR=/^(?:0|[1-9][0-9]{0,10})$/;
 const INTEGER_QUANTITY=/^[1-9][0-9]{0,8}$/;
 
-export function checkNativeScanSelection(input:unknown):NativeSelection[]{
+export function checkNativeScanSelection(input:unknown,allowSellingUnits=false):NativeSelection[]{
   if(!Array.isArray(input)||input.length>60)throw Error('একবারে সর্বোচ্চ ৬০ ধরনের পণ্য স্ক্যান করুন');
   const seen=new Set<string>();
   return input.map((part:unknown)=>{
     if(!part||typeof part!=='object')throw Error('স্ক্যান তালিকা সঠিক নয়');
     const {barcode,steps}=part as {barcode:unknown;steps:unknown};
-    if(typeof barcode!=='string'||normalizeProductBarcode(barcode)!==barcode||
+    const canonical=typeof barcode==='string' &&
+      (normalizeProductBarcode(barcode)===barcode ||
+        (allowSellingUnits && barcode.length<=128 && barcode.length>=1 &&
+         barcode===barcode.trim() && /^[A-Za-z0-9_-]+$/.test(barcode)));
+    if(!canonical||
       typeof steps!=='number'||!Number.isSafeInteger(steps)||steps<1||steps>999||
       seen.has(barcode))throw Error('স্ক্যান তালিকার কোড বা পরিমাণ সঠিক নয়');
     seen.add(barcode);

@@ -5,7 +5,7 @@ import {checkNativeScanSelection} from './retail/native-scanner-cart.js';
 import type {NativeSelection} from './retail/native-scanner-cart.js';
 
 const scanner=registerPlugin<{
-  scan:(args:{shopId:string})=>Promise<{cancelled:boolean;items:NativeSelection[]}>
+  scan:(args:{shopId:string;allowSellingUnits?:boolean})=>Promise<{cancelled:boolean;items:NativeSelection[]}>
 }>('OzzylCameraScanner');
 
 export const androidCameraScannerAvailable=()=>Capacitor.getPlatform()==='android';
@@ -35,9 +35,9 @@ export function NativeCameraScanner({
     setBusy(true);setError('');
     if(document.activeElement instanceof HTMLElement)document.activeElement.blur();
     try{
-      const result=await scanner.scan({shopId});
+      const result=await scanner.scan({shopId,allowSellingUnits:import.meta.env.VITE_ENABLE_MUS01_SELLING_UNITS==='true'});
       if(!result.cancelled){
-        const valid=checkNativeScanSelection(result.items);
+        const valid=checkNativeScanSelection(result.items,import.meta.env.VITE_ENABLE_MUS01_SELLING_UNITS==='true');
         if(valid.length)latest.current(valid);
       }
     }catch(e){

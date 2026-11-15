@@ -786,7 +786,7 @@ function App(){
     const shopId=shop.id;
     scanFlight.current=true;setScanBusy(true);setError('');
     try{
-      const selections=checkNativeScanSelection(raw);
+      const selections=checkNativeScanSelection(raw,musEnabled);
       if(!selections.length)return;
       const productsFromServer:ResolvedSelection[]=[];
       for(const selection of selections){

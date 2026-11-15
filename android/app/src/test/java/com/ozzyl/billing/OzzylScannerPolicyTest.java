@@ -4,6 +4,14 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class OzzylScannerPolicyTest {
+    @Test public void selectedUnitBarcodeRequiresExplicitNativeRollout(){
+        assertNull(OzzylScannerPolicy.normalize("MUS_BOX_12"));
+        assertEquals("MUS_BOX_12",OzzylScannerPolicy.normalize("MUS_BOX_12",true));
+        assertEquals("MUS-Box_12",OzzylScannerPolicy.normalize("MUS-Box_12",true));
+        assertEquals("O123456",OzzylScannerPolicy.normalize("o123456",true));
+        assertNull(OzzylScannerPolicy.normalize("https://not-allowed",true));
+        assertNull(OzzylScannerPolicy.normalize("MUS_BOX_12\\nWRONG",true));
+    }
     @Test public void acceptsInternalAndCheckedManufacturerBarcodes(){
         assertEquals("O123456",OzzylScannerPolicy.normalize("o123456"));
         assertEquals("O987654321012",OzzylScannerPolicy.normalize(" ]C0o987654321012 "));

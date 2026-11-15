@@ -7,6 +7,15 @@ import java.util.Locale;
  */
 final class OzzylScannerPolicy {
     private OzzylScannerPolicy(){}
+    static String normalize(String raw,boolean allowSellingUnits){
+        String legacy=normalize(raw);
+        if(legacy!=null)return legacy;
+        if(!allowSellingUnits||raw==null||raw.length()>128)return null;
+        String code=raw.trim();
+        // Native scanner is a read-only locator; final server checkout authorizes
+        // selected unit, current price, conversion and physical stock.
+        return code.matches("^[A-Za-z0-9_-]{1,128}$")?code:null;
+    }
     static String normalize(String raw){
         if(raw==null||raw.length()>128)return null;
         String text=raw.trim().toUpperCase(Locale.ROOT);
