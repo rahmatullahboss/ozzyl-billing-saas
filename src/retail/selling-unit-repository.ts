@@ -64,7 +64,10 @@ function validState(product:Record<string,unknown>,rows:DbUnit[],change:{oldCode
   }
  }catch(error){
   if(error instanceof RetailCatalogError)throw error;
-  if(error instanceof RangeError)fail(422,error.message,'ইউনিট/দাম/পরিমাণ/রেশিও সঠিক নয়');
+  if(error instanceof RangeError){
+   const conflict=error.message==='SELLING_UNIT_BARCODE_DUPLICATE'||error.message==='SELLING_UNIT_DUPLICATE';
+   fail(conflict?409:422,error.message,conflict?'ইউনিট বা বারকোডটি আগে থেকেই ব্যবহৃত হচ্ছে':'ইউনিট/দাম/পরিমাণ/রেশিও সঠিক নয়');
+  }
   throw error;
  }
 }
