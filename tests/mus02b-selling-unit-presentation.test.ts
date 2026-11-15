@@ -21,7 +21,7 @@ const carton:SellingUnitView={
   id:'carton-v1',code:'CARTON',label:'Carton',baseUnitsPerSellingUnit:'120',
   retailPriceMinor:140000,active:true
 };
-const product={id:'p1',trackStock:true,stockOnHand:125,availablePieces:125,
+const product={id:'p1',sku:'SOAP',trackStock:true,stockOnHand:125,availablePieces:125,
   unitCode:'PCS' as const,sellingUnits:[piece,box,carton]};
 
 test('MUS-02B: distinct barcodes on one product remain distinct selling-unit cart identities',()=>{
