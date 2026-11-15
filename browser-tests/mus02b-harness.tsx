@@ -53,7 +53,10 @@ function Fixture(){
       {...r,sellingUnitId:id,sellingUnitQuoteVerified:false,quantity:'1',price:''}:r));
   };
   const changeRow:BillingWorkspaceProps['onChangeRow']=(id,key,value)=>
-    setRows(current=>current.map(row=>row.id===id?{...row,[key]:value}:row));
+    setRows(current=>current.map(row=>row.id===id?{
+      ...row,[key]:value,
+      ...(key==='quantity'&&row.sellingUnitId?{sellingUnitQuoteVerified:false}:{})
+    }:row));
   const printed=labelProductForSellingUnit(product,profiles.find(p=>p.id===labelUnit)!);
   const output=renderLabel(printed,{...defaultLabelOptions,kind:printKind,
     widthMm:printKind==='QR'?50:38,heightMm:printKind==='QR'?40:25});
