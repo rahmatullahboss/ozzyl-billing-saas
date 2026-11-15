@@ -6,6 +6,7 @@ import {quantityToBaseUnits,formatStockQuantity,UNIT_LABEL,type UnitCode} from '
 import {InvoicePaper,InvoiceTemplateGallery,previewInvoice} from './InvoiceTemplates.js';
 import {useLanguage,translate,getStoredLanguage,type TranslationKey} from './i18n.js';
 import {ProductImageEditor} from './retail/ProductImageEditor.js';
+import {ProductSellingUnitsEditor} from './retail/ProductSellingUnitsEditor.js';
 import {ProductImageThumbnail} from './retail/ProductImageThumbnail.js';
 import {defaultPrinterForPaper,papersForPrinter,resolvedPreferences,resolvedTemplateForPaper,type PrintTemplateId,type PrinterType,type TemplatePreferences} from '../shared/print-profile-contract.js';
 export type {PrintPaper,ReceiptTemplate} from '../shared/print-profile-contract.js';
@@ -22,6 +23,8 @@ const SmartPackManager=React.lazy(async()=>({default:(await import('./retail/Sma
 const g07CycleCountEnabled=import.meta.env.VITE_ENABLE_G07_CYCLE_COUNT==='true';
 const g08ProductVariantEnabled=import.meta.env.VITE_ENABLE_G08_PRODUCT_VARIANTS==='true';
 const smartPackEnabled=import.meta.env.VITE_OZZYL_SMART_PACK_ENABLED==='true';
+// A00 enables only after numbered migration, integrated checkout, and security acceptance.
+const sellingUnitsEnabled=import.meta.env.VITE_ENABLE_MUS01_SELLING_UNITS==='true';
 
 export const templateOptions:{value:ReceiptTemplate;label:string;detail:string;color:boolean}[]=[
   {value:'classic',label:'Timeless Classic',detail:'মার্জিত, কেন্দ্রিক ব্র্যান্ড হেডার',color:false},
@@ -271,6 +274,7 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
             {editing&&<button type="button" className="secondary catalog-cancel" onClick={clear}><RotateCcw size={16}/>{t('catalogEx.close')}</button>}
           </form>
           <div className="catalog-form-tip"><Check size={15}/>{t('catalogEx.trackingOptional')}</div>
+          {sellingUnitsEnabled&&editingProduct&&<ProductSellingUnitsEditor key={editingProduct.id} shopId={shopId} productId={editingProduct.id}/>}
         </>}
         {!formOpen&&<p className="catalog-closed-hint">{t('catalogEx.openForm')}</p>}
       </section>

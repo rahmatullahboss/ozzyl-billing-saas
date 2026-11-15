@@ -1,4 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import {sellingUnitBody,sellingUnitUpdateBody,sellingProductParams,sellingUnitParams} from './selling-unit-schema.js';
+import {createProductSellingUnit,listProductSellingUnits,updateProductSellingUnit,sellingUnitHistory} from './selling-unit-repository.js';
 import { ZodError, z } from 'zod';
 import { actorFromRequest, shopActor, type ShopActor } from '../auth.js';
 import {
@@ -30,7 +32,9 @@ async function guarded(reply: FastifyReply, run: () => Promise<unknown>) {
     if (e instanceof ZodError)
       return reply.code(422).send({code:'VALIDATION_ERROR',message:'ফর্মের তথ্য সঠিক নয়'});
     if (e && typeof e==='object' && 'code' in e && e.code==='23505')
-      return reply.code(409).send({code:'CATEGORY_EXISTS',message:'এই নামের ক্যাটাগরি আগেই আছে'});
+      return reply.code(409).send({code:'CATALOG_IDENTITY_CONFLICT',message:'ইউনিট কোড বা বারকোডটি ইতিমধ্যে ব্যবহার করা হয়েছে'});
+    if (e && typeof e==='object' && 'code' in e && e.code==='23514')
+      return reply.code(422).send({code:'SELLING_UNIT_CONSTRAINT',message:'ইউনিট, মূল্য বা প্যারেন্টের শর্ত পূরণ হয়নি'});
     if (e && typeof e==='object' && 'code' in e && e.code==='23503')
       return reply.code(422).send({code:'INVALID_CATEGORY',message:'ক্যাটাগরি সম্পর্ক সঠিক নয়'});
     throw e;
@@ -84,4 +88,28 @@ export async function registerRetailCatalogRoutes(app: FastifyInstance): Promise
     const input=productCostSchema.parse(request.body);
     return changeProductCost(owner,productId,input);
   }));
+  // MUS-01 catalog-only unit configuration; checkout/scan activation belongs to MUS-02/A00.
+  app.get('/api/shops/:shopId/retail/products/:productId/selling-units',(request,reply)=>guarded(reply,async()=>{
+    const {shopId,productId}=sellingProductParams.parse(request.params);
+    const actor=await requireRetailMember(request,shopId);
+    return listProductSellingUnits(shopId,productId,actor.role==='OWNER');
+  }));
+  app.post('/api/shops/:shopId/retail/products/:productId/selling-units',(request,reply)=>guarded(reply,async()=>{
+    const {shopId,productId}=sellingProductParams.parse(request.params);
+    const owner=await requireRetailMember(request,shopId,true);
+    const input=sellingUnitBody.parse(request.body);
+    return reply.code(201).send(await createProductSellingUnit(owner,productId,input));
+  }));
+  app.patch('/api/shops/:shopId/retail/products/:productId/selling-units/:unitId',(request,reply)=>guarded(reply,async()=>{
+    const {shopId,productId,unitId}=sellingUnitParams.parse(request.params);
+    const owner=await requireRetailMember(request,shopId,true);
+    const input=sellingUnitUpdateBody.parse(request.body);
+    return updateProductSellingUnit(owner,productId,unitId,input);
+  }));
+  app.get('/api/shops/:shopId/retail/products/:productId/selling-units/:unitId/history',(request,reply)=>guarded(reply,async()=>{
+    const {shopId,productId,unitId}=sellingUnitParams.parse(request.params);
+    const owner=await requireRetailMember(request,shopId,true);
+    return sellingUnitHistory(owner,productId,unitId);
+  }));
+
 }
