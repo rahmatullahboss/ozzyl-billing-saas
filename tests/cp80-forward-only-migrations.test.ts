@@ -41,10 +41,10 @@ const sql=(name:string)=>readFileSync(new URL('../sql/'+name,import.meta.url),'u
 // new forward-only migrations to extend the manifest after those 60 files.
 const canonical064=MIGRATION_FILES.filter(f=>Number(f.slice(0,3))<=64);
 
-test('CP80 pinned POSNEXT 039 history is the immutable prefix of combined 72',()=>{
+test('CP80 pinned POSNEXT 039 history is the immutable prefix of combined 73',()=>{
  const index=MIGRATION_FILES.indexOf(posnextEnd);
  assert.equal(index,34);
- assert.equal(MIGRATION_FILES.length,72);
+ assert.equal(MIGRATION_FILES.length,73);
  assert.deepEqual(MIGRATION_FILES.slice(35,49),names);
   assert.deepEqual(MIGRATION_FILES.slice(49,51),[
    '054_marketing_consent_events.sql','055_cogs_evidence_sidecar.sql']);
@@ -67,7 +67,7 @@ test('CP80 pinned POSNEXT 039 history is the immutable prefix of combined 72',()
  assert.equal(MIGRATION_FILES[66],'081_retail_smart_pack_groups.sql');
  assert.deepEqual(MIGRATION_FILES.slice(67),[
   '082_storefront_courier.sql','083_storefront_custom_domains.sql',
-  '084_merchant_pathao_courier.sql','085_courier_environment_evidence.sql','086_auth_session_delete_lockdown.sql']);
+  '084_merchant_pathao_courier.sql','085_courier_environment_evidence.sql','086_auth_session_delete_lockdown.sql','087_product_sale_units.sql']);
  assert.deepEqual(MIGRATION_FILES.map(migrationNumber),
   [...MIGRATION_FILES.map(migrationNumber)].sort((a,b)=>a-b));
  assert.equal(new Set(MIGRATION_FILES.map(migrationNumber)).size,MIGRATION_FILES.length);

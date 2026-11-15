@@ -42,7 +42,7 @@ export async function expectedCouponLedger(sourceRoot){
     '080_product_manufacturer_barcode_aliases.sql',
     '081_retail_smart_pack_groups.sql',
     '082_storefront_courier.sql','083_storefront_custom_domains.sql',
-    '084_merchant_pathao_courier.sql','085_courier_environment_evidence.sql','086_auth_session_delete_lockdown.sql'
+    '084_merchant_pathao_courier.sql','085_courier_environment_evidence.sql','086_auth_session_delete_lockdown.sql','087_product_sale_units.sql'
   ];
   for(const [i,name] of futureNames.entries())
     assert.equal(name,reviewedFuture[i],
@@ -109,7 +109,7 @@ export function auditCouponLedgerHistory(rows,expected){
   // ledger shape, never treat arbitrary future-number gaps as authorized.
   const earlyBarcode080=installed&&recordedCanonical.length===60&&
     errors.length===0&&rows.length===62&&
-    futureNames.length===11&&
+    futureNames.length===12&&
     futureNames[0]==='066_storefront_requests.sql'&&
     futureNames[1]==='067_warranty_management.sql'&&
     futureNames[2]==='068_g07_cycle_count.sql'&&

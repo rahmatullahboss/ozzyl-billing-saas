@@ -1,5 +1,5 @@
 /**
- * A00 CP88 source-only namespace guard for the reviewed 72-file candidate.
+ * A00 CP88 source-only namespace guard for the reviewed 73-file candidate.
  * This is a static lineage check, NOT an archive restore certificate.
  * The independent SQL-ledger SHA256 verifier still checks each restored
  * archive checksum before/after its forward-only upgrade.
@@ -44,9 +44,10 @@ const CANONICAL_040_085=Object.freeze([
 ]);
 
 export function assertDealerRecoveryLineage(manifest){
- if(!Array.isArray(manifest)||manifest.length!==72||
+ if(!Array.isArray(manifest)||manifest.length!==73||
     CANONICAL_040_085.length!==36||
     (manifest[71]!=='086_auth_session_delete_lockdown.sql')||
+    (manifest[72]!=='087_product_sale_units.sql')||
     new Set(manifest).size!==manifest.length)
    throw Error('RESTORE_CANONICAL_MANIFEST_LENGTH_OR_DUPLICATE');
  for(let i=0;i<CANONICAL_040_085.length;i++){

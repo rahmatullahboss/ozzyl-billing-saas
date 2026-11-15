@@ -30,7 +30,7 @@ assert.deepEqual(MIGRATION_FILES.slice(61,71),[
   '080_product_manufacturer_barcode_aliases.sql',
   '081_retail_smart_pack_groups.sql',
   '082_storefront_courier.sql','083_storefront_custom_domains.sql',
-  '084_merchant_pathao_courier.sql','085_courier_environment_evidence.sql','086_auth_session_delete_lockdown.sql'
+  '084_merchant_pathao_courier.sql','085_courier_environment_evidence.sql','086_auth_session_delete_lockdown.sql','087_product_sale_units.sql'
 ]);
 
 const name='ozzyl_r08_qa_'+randomBytes(8).toString('hex');

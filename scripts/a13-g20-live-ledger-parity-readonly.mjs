@@ -13,7 +13,7 @@ if(process.env.A13_G20_LEDGER_READONLY!=='YES')
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const source=await readFile(resolve(root,'src/migration-manifest.ts'),'utf8');
 const files=expectedManifestFiles(source);
-if(files.length!==72||files[60]!=='065_g11_coupon_financial_ledger.sql'||
+if(files.length!==73||files[60]!=='065_g11_coupon_financial_ledger.sql'||
    files[64]!=='069_g08_product_variants.sql'||
    files[65]!=='080_product_manufacturer_barcode_aliases.sql'||
    files[66]!=='081_retail_smart_pack_groups.sql'||
@@ -21,7 +21,8 @@ if(files.length!==72||files[60]!=='065_g11_coupon_financial_ledger.sql'||
     files[68]!=='083_storefront_custom_domains.sql'||
     files[69]!=='084_merchant_pathao_courier.sql'||
     files[70]!=='085_courier_environment_evidence.sql'||
-     files[71]!=='086_auth_session_delete_lockdown.sql')
+     files[71]!=='086_auth_session_delete_lockdown.sql'||
+     files[72]!=='087_product_sale_units.sql')
   throw Error('A13_G20_A00_CANDIDATE_MANIFEST_DRIFT');
 const checksums=await Promise.all(files.map(async name=>
   expectedMigrationChecksum(await readFile(resolve(root,'sql',name),'utf8'))));

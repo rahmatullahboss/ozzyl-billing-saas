@@ -16,7 +16,7 @@ type InvoiceRow={
  actual_refunded_minor:string;internal_credit_released_minor:string;
 };
 type LineRow={invoice_id:string;id:string;line_no:number;product_id:string|null;description:string;
- tracked:boolean;pending:boolean;quantity:string;unit_code:string;
+ tracked:boolean;pending:boolean;quantity:string;unit_code:string;sale_base_units:string|null;
  original_line_gross_minor:string;partial_credit_minor:string};
 type EventRow={id:string;invoice_line_id:string;kind:string;delta_pieces:string;
  movement_product_id:string|null;evidence_product_id:string|null;evidence_line_id:string|null;
@@ -93,7 +93,7 @@ export async function loadVerifiedMarginPage(
    "SELECT l.invoice_id,l.id,l.line_no,l.product_id,l.description,"+
    " (l.product_id IS NOT NULL AND p.track_stock=true) AS tracked,"+
    " (l.requires_delivery=true AND l.delivered_quantity<l.quantity) AS pending,"+
-   " l.quantity::text,l.unit_code,l.total_minor::text AS original_line_gross_minor,"+
+   " l.quantity::text,l.unit_code,l.sale_base_units::text,l.total_minor::text AS original_line_gross_minor,"+
    " COALESCE((SELECT SUM(prl.credit_minor::numeric) FROM invoice_order_partial_return_lines prl"+
    " WHERE prl.shop_id=l.shop_id AND prl.invoice_id=l.invoice_id"+
    " AND prl.invoice_line_id=l.id),0)::text AS partial_credit_minor"+
@@ -184,7 +184,7 @@ export async function loadVerifiedMarginPage(
    // accounted for. One incomplete handover or partial stock exit is UNKNOWN.
    const fullSoldLineCount=invoiceLines.filter(line=>{
      if(!isUnitCode(line.unit_code))return false;
-     try{return soldBase.get(line.id)===BigInt(quantityToBaseUnits(line.quantity,line.unit_code));}
+     try{return soldBase.get(line.id)===(line.sale_base_units===null?BigInt(quantityToBaseUnits(line.quantity,line.unit_code)):BigInt(line.sale_base_units));}
      catch{return false;}
    }).length;
    const overReturnedLineCount=invoiceLines.filter(line=>{

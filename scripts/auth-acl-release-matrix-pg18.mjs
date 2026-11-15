@@ -20,7 +20,7 @@ const controlSecret=randomBytes(24).toString('hex');
 const sessionLogin='ozzyl_acl_session_'+tag;
 const controlLogin='ozzyl_acl_control_'+tag;
 let owner,app,session,control,started=false,stage='START';
-const report={status:'NOT_RUN',productionMutated:false,canonicalCount:72,
+const report={status:'NOT_RUN',productionMutated:false,canonicalCount:73,
   candidateAppliedOnlyInDisposableDb:true,positive:[],negative:[],roles:{},ownership:{}};
 const command=(bin,args,env=process.env)=>{
   const r=spawnSync(bin,args,{cwd:process.cwd(),env,encoding:'utf8',timeout:110000,maxBuffer:2*1024*1024});
@@ -71,9 +71,9 @@ try{
   const parsed=s=>s.split('\n').map(line=>{try{return JSON.parse(line);}catch{return null;}})
     .find(r=>r?.status==='MIGRATION_PASS');
   const migrate=parsed(command(process.execPath,['--import','tsx','src/migrate.ts'],env));
-  check(migrate?.applied===72&&migrate?.ledgerEntries===72,'72_checksum_migrations_apply','positive');
+  check(migrate?.applied===73&&migrate?.ledgerEntries===73,'72_checksum_migrations_apply','positive');
   const replay=parsed(command(process.execPath,['--import','tsx','src/migrate.ts'],env));
-  check(replay?.applied===0&&replay?.skipped===72,'72_checksum_migrations_idempotent','positive');
+  check(replay?.applied===0&&replay?.skipped===73,'72_checksum_migrations_idempotent','positive');
   check((await row(owner,"SELECT has_table_privilege('ozzyl_app','public.sessions','DELETE') AS allowed")).allowed===false,
     'canonical_086_generic_session_delete_revoked','positive');
   stage='POST_LOCKDOWN';

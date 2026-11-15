@@ -67,6 +67,8 @@ import {registerSupplierPurchaseRoutes} from './retail/purchase-routes.js';
 import {registerStockCycleRoutes} from './retail/stock-cycle-routes.js';
 import {registerProductVariantRoutes} from './retail/product-variant-routes.js';
 import {registerSmartScanRoutes,resolveSmartScanCode} from './retail/smart-scan-routes.js';
+import {registerSaleUnitRoutes} from './retail/sale-unit-routes.js';
+import {packedSaleBaseQuantity} from '../shared/sale-unit-contract.js';
 import {SMART_SCAN_CODE} from '../shared/smart-pack-contract.js';
 import {registerCashShiftRoutes} from './retail/cash-shift-routes.js';
 import {registerMedicineLookupRoutes} from './pharmacy/medicine-lookup-routes.js';
@@ -100,6 +102,8 @@ const billInput = z.object({
     quantity: z.string(),
     unitPriceMinor: z.number().int().nonnegative().safe().max(10_000_000_000),
     productId: z.string().uuid().optional(),
+    saleUnitId: z.string().uuid().optional(),
+    saleUnitPriceMode:z.enum(['RETAIL','WHOLESALE']).optional(),
     // Owner opt-in: atomically remember a free-text sale as an untracked catalog item.
     saveToCatalog: z.boolean().optional()
   })).min(1).max(50),
@@ -249,7 +253,7 @@ async function loadBill(member: ShopActor, billId: string) {
       member.role==='OWNER'?[member.shopId,billId]:[member.shopId,billId,member.id,from,until]
     );
     if (!invoice.rowCount) return null;
-    const lines = await tx.query('SELECT description,quantity::text AS quantity,unit_price_minor,total_minor,unit_code FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2 ORDER BY line_no',[member.shopId,billId]);
+    const lines = await tx.query('SELECT description,quantity::text AS quantity,unit_price_minor,total_minor,unit_code,sale_unit_label,sale_unit_factor,sale_base_units,sale_unit_price_mode FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2 ORDER BY line_no',[member.shopId,billId]);
     const payments = await tx.query('SELECT method, amount_minor FROM invoice_payments WHERE shop_id=$1 AND invoice_id=$2',[member.shopId,billId]);
     // Same receipt snapshot, shop-scoped FORCE RLS: reveal only the coupon
     // attached to THIS authorized invoice, never any other customer/offer.
@@ -317,7 +321,7 @@ async function loadBill(member: ShopActor, billId: string) {
       storeLogoDataUrl:profile?.receipt_logo_data_url??null,footer:profile?.receipt_footer??'ধন্যবাদ, আবার আসবেন।',
       defaultPaper:paper,defaultTemplate:profile?.default_template??'classic',
       printerType:defaultPrinterForPaper(paper),templatePreferences:preferences,
-      lines: lines.rows.map(x=>({description:x.description,quantity:x.quantity,unitCode:x.unit_code,unitPriceMinor:Number(x.unit_price_minor),lineTotalMinor:Number(x.total_minor)})),
+      lines: lines.rows.map(x=>({description:x.description,quantity:x.quantity,unitCode:x.unit_code,unitPriceMinor:Number(x.unit_price_minor),lineTotalMinor:Number(x.total_minor),...(x.sale_unit_label?{saleUnitLabel:x.sale_unit_label,saleUnitFactor:Number(x.sale_unit_factor),saleBaseUnits:Number(x.sale_base_units),saleUnitPriceMode:x.sale_unit_price_mode}:{})})),
       payments: payments.rows.filter(x=>x.method!=='EXCHANGE_CREDIT')
         .map(x=>({method:x.method,amountMinor:reportMinor(x.amount_minor)})),
       actualCollectedMinor,internalCreditAppliedMinor:exchangeAppliedMinor,
@@ -425,6 +429,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   registerRetailRefundRoutes(app);
   registerRetailAnalyticsRoutes(app);
   registerSupplierPurchaseRoutes(app);
+  registerSaleUnitRoutes(app);
   // G07/G08 are dormant until A00 approves and applies their separate schemas.
   if(process.env.ENABLE_G07_CYCLE_COUNT==='true')registerStockCycleRoutes(app);
   if(process.env.ENABLE_G08_PRODUCT_VARIANTS==='true')registerProductVariantRoutes(app);
@@ -925,7 +930,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       const pageSize=Math.min(limit,owner?500:200);
       // Cashier access stays ACTIVE-only and at most 200 items per request.
       const productStatus=owner?status:'active';
-      const scope=" FROM catalog_products WHERE shop_id=$1 AND ($2::text='' OR name ILIKE '%'||$2||'%' OR sku ILIKE '%'||$2||'%' OR barcode_code ILIKE '%'||$2||'%' OR EXISTS (SELECT 1 FROM product_barcode_aliases b WHERE b.shop_id=catalog_products.shop_id AND b.product_id=catalog_products.id AND b.code ILIKE '%'||$2||'%'))"+
+      const scope=" FROM catalog_products WHERE shop_id=$1 AND ($2::text='' OR name ILIKE '%'||$2||'%' OR sku ILIKE '%'||$2||'%' OR barcode_code ILIKE '%'||$2||'%' OR EXISTS (SELECT 1 FROM product_barcode_aliases b WHERE b.shop_id=catalog_products.shop_id AND b.product_id=catalog_products.id AND b.code ILIKE '%'||$2||'%') OR EXISTS (SELECT 1 FROM product_sale_units u WHERE u.shop_id=catalog_products.shop_id AND u.product_id=catalog_products.id AND (u.label ILIKE '%'||$2||'%' OR u.barcode_code ILIKE '%'||$2||'%')))"+
         " AND ($3::text='all' OR ($3::text='active' AND active=true) OR ($3::text='inactive' AND active=false))";
       const result=await tx.query(
         "SELECT id,name,sku,unit_price_minor,active,track_stock,stock_on_hand,reserved_pieces,barcode_code,category_id,unit_code"+(owner?',cost_price_minor':'')+
@@ -942,6 +947,18 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
         const codes=barcodeByProduct.get(String(b.product_id))??[];
         codes.push(String(b.code));barcodeByProduct.set(String(b.product_id),codes);
       }
+      const saleUnitRows=rows.length?await tx.query(
+        'SELECT product_id,id,label,base_units_per_unit::text AS factor,unit_price_minor::text AS retail,wholesale_price_minor::text AS wholesale,barcode_code,active FROM product_sale_units WHERE shop_id=$1 AND product_id=ANY($2::uuid[]) AND ($3::boolean OR active=true) ORDER BY base_units_per_unit,label,id',
+        [shopId,rows.map(x=>x.id),owner]
+      ):{rows:[]};
+      const saleUnitsByProduct=new Map<string,Array<Record<string,unknown>>>();
+      for(const u of saleUnitRows.rows){
+        const units=saleUnitsByProduct.get(String(u.product_id))??[];
+        units.push({id:u.id,productId:u.product_id,label:u.label,baseUnitsPerUnit:Number(u.factor),
+          unitPriceMinor:Number(u.retail),barcodeCode:u.barcode_code,active:u.active,
+          ...(owner?{wholesalePriceMinor:u.wholesale===null?null:Number(u.wholesale)}:{})});
+        saleUnitsByProduct.set(String(u.product_id),units);
+      }
       const hasMore=result.rows.length>pageSize;
       let totals:{totalCount:number;activeCount:number;trackedCount:number;matchingCount:number}|undefined;
       if(owner&&summary==='1'){
@@ -952,7 +969,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
         totals={totalCount:Number(overview.rows[0].total),activeCount:Number(overview.rows[0].active),
           trackedCount:Number(overview.rows[0].tracked),matchingCount:Number(matching.rows[0].count)};
       }
-      return {products:rows.map(x=>({id:x.id,name:x.name,sku:x.sku??'',unitPriceMinor:Number(x.unit_price_minor),active:x.active,trackStock:x.track_stock,stockOnHand:Number(x.stock_on_hand),reservedPieces:Number(x.reserved_pieces),availablePieces:Number(x.stock_on_hand)-Number(x.reserved_pieces),barcodeCode:x.barcode_code,manufacturerBarcodes:barcodeByProduct.get(x.id)??[],unitCode:x.unit_code,categoryId:x.category_id??null,
+      return {products:rows.map(x=>({id:x.id,name:x.name,sku:x.sku??'',unitPriceMinor:Number(x.unit_price_minor),active:x.active,trackStock:x.track_stock,stockOnHand:Number(x.stock_on_hand),reservedPieces:Number(x.reserved_pieces),availablePieces:Number(x.stock_on_hand)-Number(x.reserved_pieces),barcodeCode:x.barcode_code,manufacturerBarcodes:barcodeByProduct.get(x.id)??[],saleUnits:saleUnitsByProduct.get(x.id)??[],unitCode:x.unit_code,categoryId:x.category_id??null,
           ...(owner?{costPriceMinor:x.cost_price_minor===null?null:Number(x.cost_price_minor)}:{})})),
         hasMore,nextOffset:hasMore?offset+pageSize:null,...(totals??{})};
     });
@@ -1065,6 +1082,23 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     const actor=await requireShop(request,shopId);
     const code=normalizeRetailScan(rawCode);
     if(code===null)return bad('INVALID_BARCODE','বারকোডের সংখ্যা বা চেক ডিজিট সঠিক নয়',422);
+    if(/^U[0-9A-F]{16}$/.test(code)){
+      const matched=await scopedTx(shopId,async tx=>tx.query(
+        'SELECT u.id AS unit_id,u.label,u.base_units_per_unit::text AS factor,u.unit_price_minor::text AS retail,u.wholesale_price_minor::text AS wholesale,p.id,p.name,p.sku,p.unit_price_minor,p.active,p.track_stock,p.stock_on_hand,p.reserved_pieces,p.barcode_code,p.unit_code FROM product_sale_units u JOIN catalog_products p ON p.shop_id=u.shop_id AND p.id=u.product_id WHERE u.shop_id=$1 AND u.barcode_code=$2 AND u.active=true AND p.active=true LIMIT 1',
+        [shopId,code]
+      ));
+      const x=matched.rows[0];
+      if(!x)bad('SALE_UNIT_NOT_FOUND','এই দোকানে প্যাক বারকোডটি সক্রিয় নয়',404);
+      return {matchedCode:code,product:{id:x.id,name:x.name,sku:x.sku??'',
+        unitPriceMinor:Number(x.unit_price_minor),active:x.active,trackStock:x.track_stock,
+        stockOnHand:Number(x.stock_on_hand),reservedPieces:Number(x.reserved_pieces),
+        availablePieces:Number(x.stock_on_hand)-Number(x.reserved_pieces),
+        barcodeCode:x.barcode_code,unitCode:x.unit_code},
+        saleUnit:{id:x.unit_id,productId:x.id,label:x.label,
+          baseUnitsPerUnit:Number(x.factor),unitPriceMinor:Number(x.retail),
+          barcodeCode:code,active:true,
+          ...(actor.role==='OWNER'?{wholesalePriceMinor:x.wholesale===null?null:Number(x.wholesale)}:{})}};
+    }
     if(SMART_SCAN_CODE.test(code)){
       if(process.env.OZZYL_SMART_PACK_ENABLED!=='true')bad('PRODUCT_NOT_FOUND','এই দোকানে কোডটি পাওয়া যায়নি',404);
       return resolveSmartScanCode(shopId,code,actor.id);
@@ -1318,7 +1352,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     const key=request.headers['idempotency-key'];
     if (typeof key!=='string' || !/^[A-Za-z0-9_-]{16,100}$/.test(key)) bad('IDEMPOTENCY_REQUIRED','বিলের নিরাপদ রিকোয়েস্ট আইডি নেই',422);
     const action='post_bill_'+actor.id;
-    const hash=createHash('sha256').update(JSON.stringify({lines:computed.lines.map((line,i)=>({...line,productId:body.lines[i].productId??null,saveToCatalog:body.lines[i].saveToCatalog===true})),payments:body.payments,discount:body.discount??null,taxConfirmation:body.taxConfirmation,customer:body.customer,
+    const hash=createHash('sha256').update(JSON.stringify({lines:computed.lines.map((line,i)=>({...line,productId:body.lines[i].productId??null,saleUnitId:body.lines[i].saleUnitId??null,saleUnitPriceMode:body.lines[i].saleUnitPriceMode??null,saveToCatalog:body.lines[i].saveToCatalog===true})),payments:body.payments,discount:body.discount??null,taxConfirmation:body.taxConfirmation,customer:body.customer,
       ...(body.couponCode?{couponCode:body.couponCode}:{}),
       ...(loyaltySelected?{loyaltyPricingMode:body.loyaltyPricingMode??null,
         loyaltyRedeemPoints:body.loyaltyRedeemPoints??null,referralCode:body.referralCode??null}:{})})).digest('hex');
@@ -1343,6 +1377,44 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       if(body.customer===null&&!lock.rows[0].walk_in_full_paid_enabled)
         bad('WALKIN_DISABLED','এই দোকানে নাম ছাড়া Walk-in বিল অনুমোদিত নয়',403);
       const customer=body.customer===null?null:await resolveCheckoutCustomer(tx,shopId,body.customer);
+      // A package sale carries immutable unit ID, factor, price and exact
+      // base quantity; no client-supplied factor or per-item stock is trusted.
+      const saleUnits=new Map<number,{id:string;label:string;factor:number;base:number;priceMode:'RETAIL'|'WHOLESALE'}>();
+      if(body.lines.some(l=>l.saleUnitId)&&
+        (body.loyaltyPricingMode==='TIER'||body.loyaltyPricingMode==='WHOLESALE'))
+        bad('SALE_UNIT_LOYALTY_PRICE_UNSUPPORTED',
+          'প্যাকের আলাদা দামের সঙ্গে সদস্য/হোলসেল মূল্য একসঙ্গে দেওয়া যাবে না',409);
+      for(const [index,line] of body.lines.entries()){
+        if(!line.saleUnitId){
+          if(line.saleUnitPriceMode)bad('SALE_UNIT_MODE_REQUIRES_PACK','প্যাক ছাড়া wholesale mode নির্বাচন করা যাবে না',422);
+          continue;
+        }
+        if(!line.productId||line.saveToCatalog)
+          bad('SALE_UNIT_PRODUCT_REQUIRED','বক্স বিক্রির জন্য ক্যাটালগ পণ্য প্রয়োজন',422);
+        const r=await tx.query(
+          "SELECT u.id,u.label,u.base_units_per_unit::text AS factor,u.unit_price_minor::text AS retail,u.wholesale_price_minor::text AS wholesale,"+
+          "p.name,p.active AS product_active,p.variant_parent FROM product_sale_units u "+
+          "JOIN catalog_products p ON p.shop_id=u.shop_id AND p.id=u.product_id "+
+          "WHERE u.shop_id=$1 AND u.product_id=$2 AND u.id=$3 AND u.active=true FOR SHARE OF u,p",
+          [shopId,line.productId,line.saleUnitId]);
+        const row=r.rows[0];
+        if(!row||!row.product_active||row.variant_parent||row.name!==line.description)
+          bad('SALE_UNIT_STALE','পণ্য বা প্যাকের তথ্য পরিবর্তিত হয়েছে, আবার স্ক্যান করুন',409);
+        const priceMode=line.saleUnitPriceMode??'RETAIL';
+        if(priceMode==='WHOLESALE' && member.rows[0].role!=='OWNER')
+          bad('SALE_UNIT_WHOLESALE_OWNER_ONLY','Wholesale প্যাক বিক্রি কেবল মালিক অনুমোদন করবেন',403);
+        if(priceMode==='WHOLESALE'&&(row.wholesale===null||
+          body.discount||body.couponCode||body.loyaltyPricingMode))
+          bad('SALE_UNIT_WHOLESALE_CONFLICT','প্যাক wholesale মূল্য অন্য ছাড়/অফারের সঙ্গে একত্র করা যাবে না',409);
+        const authoritativePrice=priceMode==='WHOLESALE'?Number(row.wholesale):Number(row.retail);
+        if(authoritativePrice!==line.unitPriceMinor)
+          bad('SALE_UNIT_PRICE_STALE','প্যাকের দাম পরিবর্তিত হয়েছে, আবার নির্বাচন করুন',409);
+        let base:number;
+        try{base=packedSaleBaseQuantity(line.quantity,Number(row.factor));}
+        catch{bad('SALE_UNIT_QUANTITY_INVALID','বক্স/প্যাক পূর্ণ সংখ্যায় বিক্রি করুন',422);}
+        saleUnits.set(index,{id:row.id,label:row.label,
+          factor:Number(row.factor),base:base!,priceMode});
+      }
       let finalDiscount=discount;
       let loyaltyRedemption:LoyaltyRedemption|null=null;
       let loyaltyPrices:LoyaltyPriceLine[]=[];
@@ -1412,10 +1484,11 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       const stockLines=[];
       for (const [i,line] of computed.lines.entries()) {
         const saved=await tx.query(
-          'INSERT INTO invoice_lines(shop_id,invoice_id,line_no,description,quantity,unit_price_minor,total_minor,product_id,unit_code) VALUES($1,$2,$3,$4,$5,$6,$7,$8,COALESCE((SELECT unit_code FROM catalog_products WHERE shop_id=$1 AND id=$8),\'PCS\')) RETURNING id',
-          [shopId,billId,i+1,line.description,line.quantity,line.unitPriceMinor,line.lineTotalMinor,body.lines[i].productId??null]
+          'INSERT INTO invoice_lines(shop_id,invoice_id,line_no,description,quantity,unit_price_minor,total_minor,product_id,unit_code,sale_unit_id,sale_unit_label,sale_unit_factor,sale_base_units,sale_unit_price_mode) VALUES($1,$2,$3,$4,$5,$6,$7,$8,COALESCE((SELECT unit_code FROM catalog_products WHERE shop_id=$1 AND id=$8),\'PCS\'),$9,$10,$11,$12,$13) RETURNING id',
+          [shopId,billId,i+1,line.description,line.quantity,line.unitPriceMinor,line.lineTotalMinor,body.lines[i].productId??null,
+            saleUnits.get(i)?.id??null,saleUnits.get(i)?.label??null,saleUnits.get(i)?.factor??null,saleUnits.get(i)?.base??null,saleUnits.get(i)?.priceMode??null]
         );
-        stockLines.push({invoiceLineId:saved.rows[0].id,productId:body.lines[i].productId,description:line.description,quantity:line.quantity});
+        stockLines.push({invoiceLineId:saved.rows[0].id,productId:body.lines[i].productId,description:line.description,quantity:line.quantity,...(saleUnits.get(i)?{baseUnits:saleUnits.get(i)!.base}:{})});
       }
       if(loyaltyPrices.length&&customer){
         for(const [index,line] of body.lines.entries()){

@@ -18,9 +18,10 @@ export type PrintableInvoice={
   discountMinor?:number;discountMode?:'NONE'|'FIXED'|'PERCENT';discountRateBps?:number;
   coupon?:{code:string;appliedMinor:number;creditedMinor:number;remainingMinor:number;recordedAt:string}|null;
   storeName:string;storeAddress:string;storePhone:string;storeLogoDataUrl:string|null;footer:string;
-  lines:{description:string;quantity:string;unitPriceMinor:number;lineTotalMinor:number;unitCode?:UnitCode}[];
+  lines:{description:string;quantity:string;unitPriceMinor:number;lineTotalMinor:number;unitCode?:UnitCode;saleUnitLabel?:string}[];
   payments:{method:string;amountMinor:number}[];
 };
+const printableQuantity=(line:PrintableInvoice['lines'][number])=>line.saleUnitLabel?line.quantity+' '+line.saleUnitLabel:formatSaleQuantity(line.quantity,line.unitCode??'PCS');
 export const invoiceStyles:{value:ReceiptTemplate;label:string;description:string;color:boolean}[]=[
   {value:'classic',label:'Timeless Classic',description:'মার্জিত, কেন্দ্রিক ব্র্যান্ড হেডার',color:false},
   {value:'minimal',label:'Nordic Minimal',description:'প্রচুর সাদা জায়গা, পরিষ্কার টাইপোগ্রাফি',color:false},
@@ -101,7 +102,7 @@ function ItemLines({bill}:{bill:PrintableInvoice}){
     </div>
     {bill.lines.map((line,i)=><div className="r-line" role="row" key={i}>
       <span role="cell"><strong><small className="invoice-line-index">{String(i+1).padStart(2,'0')}</small>{line.description}</strong></span>
-      <span role="cell">{formatSaleQuantity(line.quantity,line.unitCode??'PCS')}</span><span role="cell">{formatBDT(line.unitPriceMinor)}{line.unitCode&&line.unitCode!=='PCS'?' / '+UNIT_LABEL[line.unitCode]:''}</span>
+      <span role="cell">{printableQuantity(line)}</span><span role="cell">{formatBDT(line.unitPriceMinor)}{line.saleUnitLabel?' / '+line.saleUnitLabel:line.unitCode&&line.unitCode!=='PCS'?' / '+UNIT_LABEL[line.unitCode]:''}</span>
       <b role="cell">{formatBDT(line.lineTotalMinor)}</b>
     </div>)}
   </div>;
@@ -133,7 +134,7 @@ function ThermalInvoice({bill,template,paper}:{bill:PrintableInvoice;template:Re
       {bill.lines.map((line,i)=><div className="r-line thermal-line" role="row" key={i}>
         {photo&&!compact?<div className="photo-item-grid">
           <span className="photo-item-name"><small>{String(i+1).padStart(2,'0')}.</small> <strong>{line.description}</strong></span>
-          <span>{formatSaleQuantity(line.quantity,line.unitCode??'PCS')}</span>
+          <span>{printableQuantity(line)}</span>
           <span>{formatBDT(line.unitPriceMinor)}</span>
           <strong>{formatBDT(line.lineTotalMinor)}</strong>
         </div>:<div className="thermal-line-main">
@@ -144,7 +145,7 @@ function ThermalInvoice({bill,template,paper}:{bill:PrintableInvoice;template:Re
           <strong className="thermal-line-amount" role="cell">{formatBDT(line.lineTotalMinor)}</strong>
         </div>}
         {!photo||compact?<div className="thermal-line-sub">
-          <span>{formatSaleQuantity(line.quantity,line.unitCode??'PCS')} × {formatBDT(line.unitPriceMinor)}{line.unitCode&&line.unitCode!=='PCS'?' / '+UNIT_LABEL[line.unitCode]:''}</span>
+          <span>{printableQuantity(line)} × {formatBDT(line.unitPriceMinor)}{line.saleUnitLabel?' / '+line.saleUnitLabel:line.unitCode&&line.unitCode!=='PCS'?' / '+UNIT_LABEL[line.unitCode]:''}</span>
         </div>:null}
       </div>)}
     </div>

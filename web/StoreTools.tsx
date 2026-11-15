@@ -3,6 +3,7 @@ import {createPortal} from 'react-dom';
 import {Check,ImagePlus,PackagePlus,Save,Search,RotateCcw,Palette,Barcode,Boxes,PackageCheck,PackageX,Printer,Pencil,History,Plus,SlidersHorizontal,ChevronUp} from 'lucide-react';
 import {formatBDT,takaToMinor} from '../src/money.js';
 import {quantityToBaseUnits,formatStockQuantity,UNIT_LABEL,type UnitCode} from '../shared/quantity-units.js';
+import type {SellingUnit} from '../shared/sale-unit-contract.js';
 import {InvoicePaper,InvoiceTemplateGallery,previewInvoice} from './InvoiceTemplates.js';
 import {useLanguage,translate,getStoredLanguage,type TranslationKey} from './i18n.js';
 import {ProductImageEditor} from './retail/ProductImageEditor.js';
@@ -18,6 +19,7 @@ const HardwareSelfTest=React.lazy(async()=>({default:(await import('./retail/Har
 const StockCycleCounts=React.lazy(async()=>({default:(await import('./retail/StockCycleCounts.js')).StockCycleCounts}));
 const ProductVariantManager=React.lazy(async()=>({default:(await import('./retail/ProductVariantManager.js')).ProductVariantManager}));
 const SmartPackManager=React.lazy(async()=>({default:(await import('./retail/SmartPackManager.js')).default}));
+const SaleUnitManager=React.lazy(async()=>({default:(await import('./retail/SaleUnitManager.js')).default}));
 // Schema-backed features remain hidden until A00 clears deployment gates.
 const g07CycleCountEnabled=import.meta.env.VITE_ENABLE_G07_CYCLE_COUNT==='true';
 const g08ProductVariantEnabled=import.meta.env.VITE_ENABLE_G08_PRODUCT_VARIANTS==='true';
@@ -31,7 +33,7 @@ export const templateOptions:{value:ReceiptTemplate;label:string;detail:string;c
   {value:'blue',label:'Corporate Blue',detail:'ইন্টারন্যাশনাল ব্যবসায়িক ডিজাইন',color:true},
   {value:'emerald',label:'Emerald Signature',detail:'সফট সবুজ, আধুনিক ব্র্যান্ডিং',color:true}
 ];
-export type ShopProduct={id:string;name:string;sku:string;unitPriceMinor:number;costPriceMinor?:number|null;categoryId?:string|null;active:boolean;trackStock:boolean;stockOnHand:number;reservedPieces?:number;availablePieces?:number;barcodeCode:string;manufacturerBarcodes?:string[];imageUrl?:string;unitCode?:UnitCode};
+export type ShopProduct={id:string;name:string;sku:string;unitPriceMinor:number;costPriceMinor?:number|null;categoryId?:string|null;active:boolean;trackStock:boolean;stockOnHand:number;reservedPieces?:number;availablePieces?:number;barcodeCode:string;manufacturerBarcodes?:string[];imageUrl?:string;unitCode?:UnitCode;saleUnits?:SellingUnit[]};
 type CatalogCategory={id:string;name:string;archivedAt:string|null};
 export type ShopBranding={
   name:string;address:string;phone:string;footer:string;
@@ -79,6 +81,7 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
   const [variantsOpen,setVariantsOpen]=useState(false);
   const [imageProductId,setImageProductId]=useState<string|null>(null);
   const [smartPackOpen,setSmartPackOpen]=useState(false);
+  const [saleUnitProduct,setSaleUnitProduct]=useState<ShopProduct|null>(null);
   useEffect(()=>{
     if(!imageProductId)return;
     const onEscape=(event:KeyboardEvent)=>{if(event.key==='Escape')setImageProductId(null);};
@@ -319,6 +322,7 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
               <button type="button" className="catalog-action-primary" onClick={()=>beginEdit(p)} aria-label={p.name+' '+t('catalogEx.edit')}><Pencil size={15}/>{t('catalog.edit')}</button>
               <button type="button" className="secondary" onClick={()=>setImageProductId(p.id)} aria-label={p.name+' '+t('catalogEx.photo')}><ImagePlus size={15}/>{t('catalog.image')}</button>
               <button type="button" className="secondary" onClick={()=>setPrintSelection([p])}><Printer size={15}/>{t('catalog.printLabel')}</button>
+              <button type="button" className="secondary" onClick={()=>setSaleUnitProduct(p)}><Boxes size={15}/>Box / Unit</button>
               <button type="button" className="secondary" disabled={!p.trackStock} onClick={()=>{pendingAdjustment.current=null;setAdjusting(p);setMovementKind('IN');setMovementQty('1');setMovementReason('');}}><PackageCheck size={15}/>{t('catalog.stockAdjust')}</button>
               {g07CycleCountEnabled&&<button type="button" className="secondary" disabled={!p.trackStock||!p.active} onClick={()=>setCounting(p)}><History size={15}/>{language==='bn'?'স্টক গণনা':'Cycle Count'}</button>}
               <button type="button" className="text-btn" onClick={()=>void showHistory(p)}><History size={15}/>{t('catalog.history')}</button>
@@ -342,6 +346,10 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
         <ProductImageEditor shopId={shopId} productId={imageProductId} onChange={()=>{setImageRevision(v=>v+1);void reload();onSaved?.();}}/>
       </div>
     </div>,document.body)}
+    {saleUnitProduct&&<React.Suspense fallback={<p role="status">Selling Units লোড হচ্ছে…</p>}>
+      <SaleUnitManager shopId={shopId} product={saleUnitProduct} onClose={()=>setSaleUnitProduct(null)}
+        onChanged={()=>{void reload();onSaved?.();}}/>
+    </React.Suspense>}
     {smartPackOpen&&<React.Suspense fallback={<p role="status">Smart Pack লোড হচ্ছে…</p>}>
       <SmartPackManager shopId={shopId} onClose={()=>setSmartPackOpen(false)}/>
     </React.Suspense>}

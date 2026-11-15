@@ -19,7 +19,7 @@ import {useLanguage} from './i18n.js';
 import {G11CouponCheckoutField,type G11CheckoutLine,type G11CheckoutQuote} from './G11CouponCheckoutField.js';
 import {G11LoyaltyCheckoutField} from './G11LoyaltyCheckoutField.js';
 
-export type BillingRow={id:string;description:string;quantity:string;price:string;productId?:string;saveToCatalog?:boolean};
+export type BillingRow={id:string;description:string;quantity:string;price:string;productId?:string;saleUnitId?:string;saleUnitPriceMode?:'RETAIL'|'WHOLESALE';saveToCatalog?:boolean};
 
 export type BillingWorkspaceProps={
   shopId:string;
@@ -61,6 +61,8 @@ export type BillingWorkspaceProps={
   subscriptionBlocked:boolean;
   onChangeRow:(id:string,key:'description'|'quantity'|'price',value:string)=>void;
   onChooseProduct:(rowId:string,productId:string)=>void;
+  onChooseSaleUnit:(rowId:string,saleUnitId:string)=>void;
+  onChooseSalePriceMode:(rowId:string,priceMode:'RETAIL'|'WHOLESALE')=>void;
   canSaveCatalog:boolean;
   onToggleCatalogSave:(rowId:string,checked:boolean)=>void;
   onAddRow:()=>void;
@@ -83,10 +85,12 @@ function amountForRow(row:BillingRow):number|null{
   catch{return null;}
 }
 
-function BillingItem({row,index,count,locked,products,onChangeRow,onChooseProduct,onRemoveRow,canSaveCatalog,onToggleCatalogSave}:{
+function BillingItem({row,index,count,locked,products,onChangeRow,onChooseProduct,onChooseSaleUnit,onChooseSalePriceMode,onRemoveRow,canSaveCatalog,onToggleCatalogSave}:{
   row:BillingRow;index:number;count:number;locked:boolean;products:ShopProduct[];
   onChangeRow:BillingWorkspaceProps['onChangeRow'];
   onChooseProduct:BillingWorkspaceProps['onChooseProduct'];
+  onChooseSaleUnit:BillingWorkspaceProps['onChooseSaleUnit'];
+  onChooseSalePriceMode:BillingWorkspaceProps['onChooseSalePriceMode'];
   onRemoveRow:BillingWorkspaceProps['onRemoveRow'];
   canSaveCatalog:boolean;
   onToggleCatalogSave:BillingWorkspaceProps['onToggleCatalogSave'];
@@ -95,13 +99,15 @@ function BillingItem({row,index,count,locked,products,onChangeRow,onChooseProduc
   const lineTotal=amountForRow(row);
   const product=products.find(p=>p.id===row.productId);
   const unit=product?.unitCode??'PCS';
+  const saleUnit=product?.saleUnits?.find(x=>x.id===row.saleUnitId&&x.active);
   const changeByStep=(delta:number)=>{
     try{
+      if(saleUnit){const now=Number(row.quantity);if(Number.isSafeInteger(now)&&now+delta>0)onChangeRow(row.id,'quantity',String(now+delta));return;}
       const now=quantityToBaseUnits(row.quantity,unit),step=quantityToBaseUnits(defaultCartQuantity(unit),unit);
       if(now+delta*step>0)onChangeRow(row.id,'quantity',baseUnitsToQuantity(now+delta*step,unit));
     }catch{/* malformed quantity is corrected by user typing */}
   };
-  const quickPresets=unit==='KG'?[['0.100','১০০ গ্রাম'],['0.200','২০০ গ্রাম'],['0.250','২৫০ গ্রাম'],['0.500','৫০০ গ্রাম'],['1','১ কেজি']]:unit==='L'?[['0.100','১০০ মিলি'],['0.250','২৫০ মিলি'],['0.500','৫০০ মিলি'],['1','১ লিটার']]:unit==='M'?[['0.100','১০ সেমি'],['0.500','৫০ সেমি'],['1','১ মিটার']]:[];
+  const quickPresets=saleUnit?[]:unit==='KG'?[['0.100','১০০ গ্রাম'],['0.200','২০০ গ্রাম'],['0.250','২৫০ গ্রাম'],['0.500','৫০০ গ্রাম'],['1','১ কেজি']]:unit==='L'?[['0.100','১০০ মিলি'],['0.250','২৫০ মিলি'],['0.500','৫০০ মিলি'],['1','১ লিটার']]:unit==='M'?[['0.100','১০ সেমি'],['0.500','৫০ সেমি'],['1','১ মিটার']]:[];
   return <div className="pos-line" data-testid="billing-item-row">
     <span className="pos-line-index">{String(index+1).padStart(2,'0')}</span>
     <div className="pos-line-name">
@@ -112,6 +118,20 @@ function BillingItem({row,index,count,locked,products,onChangeRow,onChooseProduc
         <option value="">{t('bill.chooseProduct')}</option>
         {products.map(p=><option key={p.id} value={p.id}>{p.name} — {formatBDT(p.unitPriceMinor)}{p.trackStock?' ('+t('bill.stock')+' '+formatStockQuantity(p.stockOnHand,p.unitCode??'PCS')+')':''}</option>)}
       </select>}
+      {product&&!!product.saleUnits?.length&&<label className="pos-sale-unit-picker">
+        Unit / প্যাক<select aria-label="Selling Unit" value={row.saleUnitId??''} disabled={locked}
+          onChange={e=>onChooseSaleUnit(row.id,e.target.value)}>
+          <option value="">মূল ইউনিট ({UNIT_LABEL[unit]}) · {formatBDT(product.unitPriceMinor)}</option>
+          {product.saleUnits.filter(u=>u.active).map(u=><option key={u.id} value={u.id}>
+            {u.label} ({u.baseUnitsPerUnit} base) · {formatBDT(u.unitPriceMinor)}
+          </option>)}
+        </select></label>}
+      {canSaveCatalog&&saleUnit&&saleUnit.wholesalePriceMinor!=null&&<label className="pos-sale-price-mode">
+        মূল্য ধরন<select aria-label="Package Price Mode" value={row.saleUnitPriceMode??'RETAIL'} disabled={locked}
+          onChange={e=>onChooseSalePriceMode(row.id,e.target.value as 'RETAIL'|'WHOLESALE')}>
+          <option value="RETAIL">Retail · {formatBDT(saleUnit.unitPriceMinor)}</option>
+          <option value="WHOLESALE">Wholesale · {formatBDT(saleUnit.wholesalePriceMinor)}</option>
+        </select></label>}
       {canSaveCatalog&&!row.productId&&<label className="pos-catalog-save-choice">
         <input type="checkbox" checked={row.saveToCatalog!==false} disabled={locked}
           onChange={e=>onToggleCatalogSave(row.id,e.target.checked)}/>
@@ -119,17 +139,17 @@ function BillingItem({row,index,count,locked,products,onChangeRow,onChooseProduc
       </label>}
     </div>
     <div className="pos-quantity-field"><div className="pos-quantity">
-      <button type="button" aria-label={t('bill.item')+' '+(index+1)+' '+t('bill.decrease')} disabled={locked||!Number.isFinite(Number(row.quantity))||Number(row.quantity)<=Number(defaultCartQuantity(unit))}
+      <button type="button" aria-label={t('bill.item')+' '+(index+1)+' '+t('bill.decrease')} disabled={locked||!Number.isFinite(Number(row.quantity))||Number(row.quantity)<=(saleUnit?1:Number(defaultCartQuantity(unit)))}
         onClick={()=>changeByStep(-1)}>−</button>
-      <input aria-label={t('bill.quantity')} inputMode="decimal" value={row.quantity} disabled={locked} onChange={e=>onChangeRow(row.id,'quantity',e.target.value)} title={t('bill.quantity')+' ('+UNIT_LABEL[unit]+')'}/>
+      <input aria-label={t('bill.quantity')} inputMode="decimal" value={row.quantity} disabled={locked} onChange={e=>onChangeRow(row.id,'quantity',e.target.value)} title={t('bill.quantity')+' ('+(saleUnit?.label??UNIT_LABEL[unit])+')'}/>
       <button type="button" aria-label={t('bill.item')+' '+(index+1)+' '+t('bill.increase')} disabled={locked||!Number.isFinite(Number(row.quantity))}
         onClick={()=>changeByStep(1)}>+</button>
     </div>
-    {product&&<small className="pos-quantity-unit">{UNIT_LABEL[unit]}</small>}
+    {product&&<small className="pos-quantity-unit">{saleUnit?.label??UNIT_LABEL[unit]}</small>}
     {quickPresets.length>0&&<select className="pos-quick-unit" aria-label={t('bill.quickQuantity')} value="" disabled={locked} onChange={e=>onChangeRow(row.id,'quantity',e.target.value)}><option value="">{t('bill.quickSize')}</option>{quickPresets.map(([value,label])=><option key={value} value={value}>{label}</option>)}</select>}
     </div>
-    <div className="pos-price"><span className="pos-mobile-field-label">{t('bill.unitPrice')} / {UNIT_LABEL[unit]}</span>
-      <input aria-label={t('bill.price')} inputMode="decimal" placeholder="0.00" value={row.price} disabled={locked}
+    <div className="pos-price"><span className="pos-mobile-field-label">{t('bill.unitPrice')} / {saleUnit?.label??UNIT_LABEL[unit]}</span>
+      <input aria-label={t('bill.price')} inputMode="decimal" placeholder="0.00" value={row.price} disabled={locked||!!saleUnit}
         onChange={e=>onChangeRow(row.id,'price',e.target.value)}/>
     </div>
     <strong className="pos-line-total">{lineTotal===null?'—':formatBDT(lineTotal)}</strong>
@@ -139,7 +159,7 @@ function BillingItem({row,index,count,locked,products,onChangeRow,onChooseProduc
 }
 
 export function BillingWorkspace({
-  shopId,customer,onChangeCustomer,walkInAllowed,walkIn,onChangeWalkIn,rows,products,total,netTotal,discountMode,discountValue,discountMinor,discountError,couponCode,couponQuote,couponSignature,couponLines,couponCustomerId,onCouponCode,onCouponQuote,loyaltyMode,loyaltyPoints,loyaltyReferralCode,onLoyaltyMode,onLoyaltyPoints,onLoyaltyReferralCode,onLoyaltyPointDiscount,onDiscountMode,onDiscountValue,method,taxEnabled=false,scanValue,scanBusy,busy,locked:requestLocked,postedBillNumber,heldCarts=[],onHold,onResumeHeld,onDiscardHeld,subscriptionBlocked,onChangeRow,onChooseProduct,
+  shopId,customer,onChangeCustomer,walkInAllowed,walkIn,onChangeWalkIn,rows,products,total,netTotal,discountMode,discountValue,discountMinor,discountError,couponCode,couponQuote,couponSignature,couponLines,couponCustomerId,onCouponCode,onCouponQuote,loyaltyMode,loyaltyPoints,loyaltyReferralCode,onLoyaltyMode,onLoyaltyPoints,onLoyaltyReferralCode,onLoyaltyPointDiscount,onDiscountMode,onDiscountValue,method,taxEnabled=false,scanValue,scanBusy,busy,locked:requestLocked,postedBillNumber,heldCarts=[],onHold,onResumeHeld,onDiscardHeld,subscriptionBlocked,onChangeRow,onChooseProduct,onChooseSaleUnit,onChooseSalePriceMode,
   canSaveCatalog,onToggleCatalogSave,onAddRow,onRemoveRow,onQuickAdd,onQuickAddProduct,onChangeMethod,onChangeScan,onScan,onScanCode,onScanBatch,onSubmit,onAdvanced,onReset
 }:BillingWorkspaceProps){
   const {t,language,number}=useLanguage();
@@ -325,7 +345,7 @@ export function BillingWorkspace({
           <div className="pos-lines-scroll" role="region" aria-label={t('bill.items')} tabIndex={0}>
             <div className="pos-line-head"><span>#</span><span>{t('bill.productService')}</span><span>{t('bill.quantity')}</span><span>{t('bill.price')} (৳)</span><span>{t('bill.total')}</span><span/></div>
             {rows.map((row,i)=><BillingItem key={row.id} row={row} index={i} count={rows.length}
-              locked={locked} products={products} onChangeRow={onChangeRow} onChooseProduct={onChooseProduct} onRemoveRow={onRemoveRow}
+              locked={locked} products={products} onChangeRow={onChangeRow} onChooseProduct={onChooseProduct} onChooseSaleUnit={onChooseSaleUnit} onChooseSalePriceMode={onChooseSalePriceMode} onRemoveRow={onRemoveRow}
               canSaveCatalog={canSaveCatalog} onToggleCatalogSave={onToggleCatalogSave}/>)}
           </div>
           <div className="pos-items-footer">

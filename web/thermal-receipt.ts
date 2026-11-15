@@ -5,6 +5,7 @@ import type {PrintableInvoice} from './InvoiceTemplates.js';
 import {resolvedTemplateForPaper,type ReceiptTemplate} from '../shared/print-profile-contract.js';
 import {THERMAL_DOTS,escPosRasterStrips} from './escpos-raster.js';
 
+const printableQuantity=(line:PrintableInvoice['lines'][number])=>line.saleUnitLabel?line.quantity+' '+line.saleUnitLabel:formatSaleQuantity(line.quantity,line.unitCode??'PCS');
 type Paper='POS58'|'POS80';
 export type ReceiptCutMode='OFF'|'PARTIAL'|'FULL';
 
@@ -154,7 +155,7 @@ export async function renderThermalReceipt(bill:PrintableInvoice,paper:Paper,tem
     for(const [i,line] of bill.lines.entries()){
       pair((i+1)+'. '+line.description,formatBDT(line.lineTotalMinor),sz.item,850);
       y+=3;
-      put(formatSaleQuantity(line.quantity,line.unitCode??'PCS')+' × '+formatBDT(line.unitPriceMinor)+(line.unitCode&&line.unitCode!=='PCS'?' / '+UNIT_LABEL[line.unitCode]:''),sz.rate,700);
+      put(printableQuantity(line)+' × '+formatBDT(line.unitPriceMinor)+(!line.saleUnitLabel&&line.unitCode&&line.unitCode!=='PCS'?' / '+UNIT_LABEL[line.unitCode]:''),sz.rate,700);
       y+=gap;
     }
     rule();
@@ -198,7 +199,7 @@ export async function renderThermalReceipt(bill:PrintableInvoice,paper:Paper,tem
   y+=compact?1:4;
   for(const [i,line] of bill.lines.entries()){
     put((i+1)+'. '+line.description,compact?17:19,700);
-    pair(formatSaleQuantity(line.quantity,line.unitCode??'PCS')+' × '+formatBDT(line.unitPriceMinor)+(line.unitCode&&line.unitCode!=='PCS'?'/'+UNIT_LABEL[line.unitCode]:''),formatBDT(line.lineTotalMinor),compact?15:17,700);
+    pair(printableQuantity(line)+' × '+formatBDT(line.unitPriceMinor)+(!line.saleUnitLabel&&line.unitCode&&line.unitCode!=='PCS'?'/'+UNIT_LABEL[line.unitCode]:''),formatBDT(line.lineTotalMinor),compact?15:17,700);
     y+=compact?3:8;
   }
   rule();

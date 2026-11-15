@@ -151,7 +151,7 @@ if(!applied){
    sourceSha:checkedSha,schedule:plan.schedule,
    freshArchiveUtc:pair.archiveUtc,mediaObjects:pair.mediaObjects,
    independentR2DbAndMediaRestore:true,preexistingLiveHistory:62,
-   restoredCandidateLedger:72,cronChanged:true,unrelatedCronPreserved:true,
+   restoredCandidateLedger:73,cronChanged:true,unrelatedCronPreserved:true,
    appRestarted:false,productionDatabaseChanged:false,
    productionMediaModified:false,productionGO:false}));
 }

@@ -600,7 +600,9 @@ export async function applyReservationAwareImmediateSale(
     if(!p.active)error('PRODUCT_DISABLED','পণ্যটি বন্ধ আছে',422);
     if(line.description!==p.name)error('PRODUCT_IDENTITY_MISMATCH','পণ্যের নাম পরিবর্তিত হয়েছে',422);
     if(!p.track_stock)continue;
-    const qty=pieces(line.quantity,p.unit_code);
+    const qty=line.baseUnits??pieces(line.quantity,p.unit_code);
+    if(!Number.isSafeInteger(qty)||qty<1||qty>MAX_PIECES)
+      error('SALE_BASE_UNITS_INVALID','বিক্রির স্টক ইউনিট অবৈধ',422);
     aggregated.set(p.id,(aggregated.get(p.id)??0)+qty);
   }
   for(const [id,qty] of aggregated){
@@ -611,7 +613,7 @@ export async function applyReservationAwareImmediateSale(
     if(!line.productId)continue;
     const p=products.get(line.productId)!;
     if(!p.track_stock)continue;
-    const qty=pieces(line.quantity,p.unit_code),b=balance(p);
+    const qty=line.baseUnits??pieces(line.quantity,p.unit_code),b=balance(p);
     const changed=await tx.query(
       '/*order-stock:legacy-sale*/ UPDATE catalog_products SET stock_on_hand=stock_on_hand-$3,updated_at=now() WHERE shop_id=$1 AND id=$2 AND stock_on_hand-reserved_pieces >= $3 RETURNING id',
       [shopId,p.id,qty]

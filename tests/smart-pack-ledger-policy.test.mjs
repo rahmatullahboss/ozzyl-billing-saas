@@ -11,7 +11,7 @@ const main080=row('080_product_manufacturer_barcode_aliases.sql');
 test('canonical 61 prefix is read-only match; future 080-081 pending, never authorized GO',()=>{
   const result=assessSmartPackLedger(prefix61,MIGRATION_FILES,expected);
   assert.equal(result.status,'EXACT_CHECKSUM_PREFIX_READONLY');
-  assert.equal(result.pendingCount,11);
+  assert.equal(result.pendingCount,12);
   assert.equal(result.safelyMigratableByCanonicalRunner,true);
   assert.equal(result.releaseAuthorized,false);
 });
@@ -26,7 +26,7 @@ test('real 065 then 080-only lineage is an explicit read-only HOLD, not safe mig
   assert.deepEqual(result.pendingAfter080,[
     '081_retail_smart_pack_groups.sql','082_storefront_courier.sql',
     '083_storefront_custom_domains.sql','084_merchant_pathao_courier.sql',
-    '085_courier_environment_evidence.sql','086_auth_session_delete_lockdown.sql'
+    '085_courier_environment_evidence.sql','086_auth_session_delete_lockdown.sql','087_product_sale_units.sql'
   ]);
   assert.equal(result.historicalChecksumsMatch,true);
   assert.equal(result.safelyMigratableByCanonicalRunner,false);
@@ -50,11 +50,11 @@ test('unknown/tampered/partial 080/misordered ledger never qualifies as safe',()
   }
 });
 
-test('legitimate complete 72 history remains valid and replayable',()=>{
+test('legitimate complete 73 history remains valid and replayable',()=>{
   const rows=MIGRATION_FILES.map(row);
   const result=assessSmartPackLedger(rows,MIGRATION_FILES,expected);
   assert.equal(result.status,'EXACT_CHECKSUM_PREFIX_READONLY');
-  assert.equal(result.recorded,72);
+  assert.equal(result.recorded,73);
   assert.equal(result.pendingCount,0);
   assert.equal(result.releaseAuthorized,false);
 });

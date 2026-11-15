@@ -12,7 +12,7 @@ export function verifyRestoredArchiveMigrationPrefix(
 ){
  if(!Array.isArray(rows)||!Array.isArray(candidateFiles)||
     !Array.isArray(candidateChecksums)||
-    candidateFiles.length!==72||candidateChecksums.length!==candidateFiles.length||
+    candidateFiles.length!==73||candidateChecksums.length!==candidateFiles.length||
     candidateFiles[60]!=='065_g11_coupon_financial_ledger.sql'||
     candidateFiles[64]!=='069_g08_product_variants.sql'||
     candidateFiles[65]!=='080_product_manufacturer_barcode_aliases.sql'||
@@ -21,7 +21,8 @@ export function verifyRestoredArchiveMigrationPrefix(
      candidateFiles[68]!=='083_storefront_custom_domains.sql'||
      candidateFiles[69]!=='084_merchant_pathao_courier.sql'||
      candidateFiles[70]!=='085_courier_environment_evidence.sql'||
-     candidateFiles[71]!=='086_auth_session_delete_lockdown.sql')
+     candidateFiles[71]!=='086_auth_session_delete_lockdown.sql'||
+     candidateFiles[72]!=='087_product_sale_units.sql')
    throw Error('CP88_ARCHIVE_SOURCE_MANIFEST_UNREVIEWED');
  // Pin every reviewed 040–085 migration before restored-archive upgrade.
   try{assertDealerRecoveryLineage(candidateFiles);}

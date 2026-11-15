@@ -5,7 +5,7 @@
  */
 export const INTERNAL_BARCODE=/^O[0-9]{6,12}$/;
 export const SMART_GROUP_BARCODE=/^B[0-9A-F]{16}$/;
-export const SCANNABLE_INTERNAL_BARCODE=/^(?:O[0-9]{6,12}|B[0-9A-F]{16})$/;
+export const SCANNABLE_INTERNAL_BARCODE=/^(?:O[0-9]{6,12}|B[0-9A-F]{16}|U[0-9A-F]{16})$/;
 export type ManufacturerBarcode={code:string;gtin14:string;format:'EAN8'|'UPCA'|'EAN13'|'GTIN14'};
 
 function stripScannerPrefix(raw:string):string {

@@ -13,7 +13,7 @@ async function sources(){
 test('A00 source-derived CP88 counts have no 51/54 literals yet remain R2 HOLD',async()=>{
   const report=auditRecoverySourceCompatibility(...await sources());
   assert.equal(report.status,'A00_RECOVERY_RELEASE_HOLD');
-  assert.equal(report.canonicalCandidateMigrations,72);
+  assert.equal(report.canonicalCandidateMigrations,73);
   assert.equal(report.historicalCoupon065Index,60);
   assert.deepEqual(report.candidateSuffix,[
     '066_storefront_requests.sql',
@@ -25,7 +25,7 @@ test('A00 source-derived CP88 counts have no 51/54 literals yet remain R2 HOLD',
      '082_storefront_courier.sql',
      '083_storefront_custom_domains.sql',
      '084_merchant_pathao_courier.sql',
-     '085_courier_environment_evidence.sql','086_auth_session_delete_lockdown.sql'
+     '085_courier_environment_evidence.sql','086_auth_session_delete_lockdown.sql','087_product_sale_units.sql'
   ]);
   assert.equal(report.cp88HardcodedLedger,null);
   assert.equal(report.cp88HardcodedReplay,null);
