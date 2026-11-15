@@ -55,7 +55,7 @@ class FakePg{
     if(sql.startsWith('INSERT INTO commerce_held_carts')){
       const key=shop+':'+id;
       if(this.records.has(key))return ok([]);
-      const now=new Date(this.now),expires=new Date(now.getTime()+7*86_400_000);
+      const now=new Date(this.now),expires=new Date(now.getTime()+Number(args[4])*3_600_000);
       const r:Stored={shop_id:shop,id,owner_user_id:String(args[2]),
         revision:1,editor_json:JSON.parse(String(args[3])),created_at:now,
         updated_at:now,expires_at:expires,db_now:now};
@@ -154,7 +154,7 @@ test('G12 at exact 7-day expiry cannot read, edit, discard or list',async()=>{
   const pg=new FakePg(),a=actor(cashierA,'CASHIER'),id=randomUUID();
   await createDurableHeldCart(pg.tx(),a,id,editor());
   pg.now=new Date(pg.now.getTime()+7*86_400_000);
-  await rejects(readDurableHeldCart(pg.tx(),a,id),'DRAFT_NOT_FOUND');
+  await rejects(readDurableHeldCart(pg.tx(),a,id),'DRAFT_EXPIRED');
   await rejects(updateDurableHeldCart(pg.tx(),a,id,1,editor()),'DRAFT_EXPIRED');
   await rejects(discardDurableHeldCart(pg.tx(),actor(owner,'OWNER'),id,1),'DRAFT_EXPIRED');
   assert.equal((await listDurableHeldCarts(pg.tx(),a)).length,0);
