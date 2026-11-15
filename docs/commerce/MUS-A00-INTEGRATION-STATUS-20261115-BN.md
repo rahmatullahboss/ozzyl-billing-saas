@@ -9,7 +9,7 @@
 - Two-parent **actual merge** commit `3d6818f26f44a92a2a24f176244978d4b7752039`; parents latest `main` and foundation HEAD. Tree created on latest main tree with eight foundation-only files, no collision.
 - A00 freeze commit `e2c6bb20fd8948849755b756157a5644623e614d`.
 - `main..A00` ahead 10 / behind 0 before this status note; nine net new files: foundation 8 + `docs/commerce/MUS-A00-API-OWNERSHIP-MIGRATION-FREEZE-20261115.md`.
-- Foundation..A00 ahead 3? Review ancestry via GitHub at handoff; source has all three unchanged REA files in the integrated result, no unrelated file deletion.
+- Foundation..A00 ahead 4 / behind 0, verified by GitHub comparison at status-note commit; source retains all three unchanged REA files, with no unrelated file deletion.
 - No force push; `main`, live application and runtime feature flags unchanged.
 
 ## Coordination and exclusive ownership
