@@ -145,3 +145,15 @@ export function labelProductForSellingUnit<T extends {
     unitCode:undefined
   };
 }
+
+/** Exact one-unit +/- on 0–3 decimal-place selling quantity, display only. */
+export function stepSellingQuantity(raw:string,delta:-1|1):string|null{
+  if(!canonicalQuantity(raw))return null;
+  const [whole,fraction='']=raw.split('.');
+  const milli=BigInt(whole)*1000n+BigInt(fraction.padEnd(3,'0'));
+  const next=milli+BigInt(delta)*1000n;
+  if(next<=0n||next>1_000_000_000n)return null;
+  const integer=next/1000n,rest=next%1000n;
+  return rest===0n?integer.toString():
+    integer.toString()+'.'+rest.toString().padStart(3,'0').replace(/0+$/,'');
+}
