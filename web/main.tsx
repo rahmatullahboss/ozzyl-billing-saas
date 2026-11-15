@@ -487,7 +487,8 @@ function App(){
     return {
       rows:rows.filter(r=>r.description.trim()||r.productId).map(r=>({
         id:r.id,description:r.description,quantity:r.quantity,price:r.price,
-        ...(r.productId?{productId:r.productId}:{})
+        ...(r.productId?{productId:r.productId}:{}),
+        ...(r.sellingUnitId?{sellingUnitId:r.sellingUnitId,sellingPriceMode:r.priceTier??'RETAIL'}:{})
       })),
       customer:{...(customer.id?{id:customer.id}:{}),name:customer.name,
         phone:customer.phone,address:customer.address},
@@ -497,7 +498,6 @@ function App(){
   }
   async function holdCurrentSale(){
     if(!shop||busy||inFlight.current||committedBill)return;
-    if(rows.some(r=>r.sellingUnitId)){setError('ইউনিট-ভিত্তিক কার্ট Hold করতে হলে ইউনিট পরিচয় সংরক্ষণের সুবিধা প্রয়োজন; এখন বিল সম্পন্ন করুন।');return;}
     if(couponCode||loyaltyMode!=='STANDARD'||loyaltyReferralCode){setError('কুপন/লয়্যালটি/রেফারেলযুক্ত বিল Hold করা যাবে না; আগে অফার বাদ দিন।');return;}
     if(walkIn){setError(t('app.walkinNoHold'));return;}
     if(!rows.some(r=>r.description.trim())){setError(t('app.needItem'));return;}
@@ -579,7 +579,14 @@ function App(){
     if(hasDraft){setError(t('app.resumeBlock'));return;}
     if(holdMode!=='REMOTE'){
       const candidate=heldSales.find(x=>x.id===id&&x.shopId===shop.id);if(!candidate)return;
-      setRows(candidate.rows.map(r=>({...r,id:crypto.randomUUID()})));
+      const restored=candidate.rows.map(r=>({...r,id:crypto.randomUUID(),
+        sellingUnitQuoteVerified:false,...(r.sellingUnitId?{price:''}:{})}));
+      try{
+        for(const productId of [...new Set(restored.filter(r=>r.sellingUnitId).map(r=>r.productId!))])
+          await fetchSellingUnits(shop.id,productId);
+      }catch(e){setError('ইউনিটের বর্তমান তথ্য পাওয়া যায়নি: '+(e as Error).message);return;}
+      if(shop.id!==activeScanShopId.current)return;
+      setRows(restored);
       setCustomer({...candidate.customer});setDiscountMode(candidate.discountMode);setDiscountValue(candidate.discountValue);setMethod(candidate.method);
       setHeldSales(prev=>prev.filter(x=>x.id!==id));
       setNotice(t('app.resumed'));setError('');void loadProducts();
@@ -615,7 +622,18 @@ function App(){
         }
         return [...byId.values()].filter(x=>x.active);
       });
-      setRows(candidate.editor.rows.map(r=>({...r,saveToCatalog:false})));
+      const restored=candidate.editor.rows.map(r=>{
+        const {sellingPriceMode,...body}=r;
+        return {...body,saveToCatalog:false,
+          ...(r.sellingUnitId?{price:'',priceTier:sellingPriceMode??'RETAIL' as const}:{}),
+          sellingUnitQuoteVerified:false};
+      });
+      // Recheck each unit list for this shop before revealing a resumed cart.
+      // The original held price is presentation-only and never used for posting.
+      for(const productId of [...new Set(restored.filter(r=>r.sellingUnitId).map(r=>r.productId!))])
+        await fetchSellingUnits(shop.id,productId);
+      if(holdScope.current!==scope||shop.id!==activeScanShopId.current)return;
+      setRows(restored);
       setCustomer({...candidate.editor.customer});
       setDiscountMode(candidate.editor.discountMode);setDiscountValue(candidate.editor.discountValue);
       setMethod(candidate.editor.method);
@@ -1064,7 +1082,7 @@ function App(){
           onRemoveRow={rowId=>{if(!inFlight.current)setRows(x=>x.filter(z=>z.id!==rowId));}}
           onQuickAdd={quickAddProduct} onQuickAddProduct={quickAddResolvedProduct} onChangeMethod={setMethod}
           onChangeScan={setScanValue} onScan={()=>{void scanProduct();}} onScanCode={code=>{void scanProduct(code);}} onScanBatch={items=>{void addNativeScannerBatch(items);}}
-          onSubmit={()=>{void submit();}} onAdvanced={()=>{if(rows.some(r=>r.sellingUnitId)){setError('ইউনিট-ভিত্তিক Credit/Delivery এখনো সম্পূর্ণভাবে সংযুক্ত হয়নি; এই পথ আপাতত বন্ধ।');return;}if(couponCode||loyaltyMode!=='STANDARD'||loyaltyReferralCode){setError('কুপন/লয়্যালটিসহ Credit/Delivery অর্ডার এখনো চালু নয়।');return;}if(walkIn){setError(t('app.walkinCreditError'));return;}if(!inFlight.current&&!committedBill&&discount.summary){setError('');setAdvancedOpen(true);}}} onReset={reset}
+          onSubmit={()=>{void submit();}} onAdvanced={()=>{if(rows.some(r=>r.sellingUnitId&&r.sellingUnitQuoteVerified!==true)){setError('ইউনিটের বর্তমান দাম যাচাই না হওয়া পর্যন্ত Credit/Delivery করা যাবে না।');return;}if(couponCode||loyaltyMode!=='STANDARD'||loyaltyReferralCode){setError('কুপন/লয়্যালটিসহ Credit/Delivery অর্ডার এখনো চালু নয়।');return;}if(walkIn){setError(t('app.walkinCreditError'));return;}if(!inFlight.current&&!committedBill&&discount.summary){setError('');setAdvancedOpen(true);}}} onReset={reset}
         />}
         {view==='billing'&&smartScanGroup&&smartScanGroup.shopId===shop.id&&<SmartPackPicker group={smartScanGroup}
           onClose={()=>setSmartScanGroup(null)} onChoose={async(product,baseUnits)=>{

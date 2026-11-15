@@ -12,7 +12,9 @@ const draftRow=z.strictObject({
   description:z.string().trim().max(200),
   quantity:z.string().max(20).regex(/^(?:[0-9]{0,7})(?:\.[0-9]{0,3})?$/),
   price:z.string().max(20).regex(/^(?:[0-9]{0,9})(?:\.[0-9]{0,2})?$/),
-  productId:z.string().uuid().optional()
+  productId:z.string().uuid().optional(),
+  sellingUnitId:z.string().uuid().optional(),
+  sellingPriceMode:z.enum(['RETAIL','WHOLESALE']).optional()
 });
 const draftCustomer=z.strictObject({
   id:z.string().uuid().optional(),
@@ -58,7 +60,7 @@ export type AuthoritativeDraftProduct={
 export type DraftReviewCode=
   'PRODUCT_UNAVAILABLE'|'PRODUCT_INACTIVE'|'QUANTITY_INVALID'|'PRICE_REVALIDATION'|
   'PRICE_CHANGED'|'STOCK_SHORTAGE'|'CUSTOMER_RECHECK'|'MANUAL_LINE_REVIEW'|
-  'LINE_INCOMPLETE'|'CHECKOUT_SERVER_QUOTE_REQUIRED';
+  'LINE_INCOMPLETE'|'CHECKOUT_SERVER_QUOTE_REQUIRED'|'UNIT_UNAVAILABLE';
 export type DraftReviewIssue={code:DraftReviewCode;rowId?:string;productId?:string};
 
 /**
@@ -74,6 +76,16 @@ export function assessHeldCartRestore(
   const quantities=new Map<string,number>();
   const firstRowByProduct=new Map<string,string>();
   for(const row of draft.rows){
+    if(row.sellingUnitId){
+      if(!row.productId){issues.push({code:'PRODUCT_UNAVAILABLE',rowId:row.id});continue;}
+      // A saved selling unit's pack factor and price must NEVER be inferred from
+      // catalog base-unit fields. Resume is only an editor, always re-quote.
+      const source=validProducts.get(row.productId);
+      if(!source){issues.push({code:'PRODUCT_UNAVAILABLE',rowId:row.id});continue;}
+      if(!source.active){issues.push({code:'PRODUCT_INACTIVE',rowId:row.id});continue;}
+      issues.push({code:'CHECKOUT_SERVER_QUOTE_REQUIRED',rowId:row.id,productId:row.productId});
+      continue;
+    }
     if(!row.description&&!row.productId){issues.push({code:'LINE_INCOMPLETE',rowId:row.id});continue;}
     if(!row.productId){issues.push({code:'MANUAL_LINE_REVIEW',rowId:row.id});continue;}
     const product=validProducts.get(row.productId);

@@ -202,7 +202,7 @@ export function cancelTrackedOrder(shopId:string,id:string,reason:string,key:str
   return orderApi<CreateOrderReply>(shopId,'/orders/'+encodeURIComponent(id)+'/cancel',{method:'POST',body:{reason},key});
 }
 export type DraftChoice={
-  lines:Array<{description:string;quantity:string;unitPriceMinor:number;productId?:string;requiresDelivery:boolean}>;
+  lines:Array<{description:string;quantity:string;unitPriceMinor:number;productId?:string;requiresDelivery:boolean;sellingUnitId?:string;sellingPriceMode?:'RETAIL'|'WHOLESALE'}>;
   customerName:string;customerPhone:string;customerAddress?:string;customerId?:string;
   payment:'FULL'|'PARTIAL'|'NONE';partialMinor:number;method:OrderPaymentMethod;
   delivery:OrderHandoverMethod;expectedDate:string;paymentDueDate:string;deliveryNote:string;totalMinor:number;

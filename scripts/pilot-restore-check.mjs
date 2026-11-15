@@ -53,7 +53,7 @@ try{
   for(const role of [
     'ozzyl_dealer_platform','ozzyl_auth_session_writer',
     'ozzyl_auth_control_writer','ozzyl_consent_writer',
-    'ozzyl_coupon_writer',
+    'ozzyl_coupon_writer','ozzyl_domain_control_writer',
     'ozzyl_cash_refund_login','ozzyl_dealer_platform_login',
     'ozzyl_auth_session_login','ozzyl_auth_control_login','ozzyl_consent_login'
   ]){

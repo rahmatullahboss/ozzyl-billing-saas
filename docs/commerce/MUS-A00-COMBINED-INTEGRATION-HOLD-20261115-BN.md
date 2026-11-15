@@ -16,7 +16,7 @@ Non-force merged foundation and all supplied MUS-01/02A/02B/03/04/QA candidate b
 3. Reused MUS-02A authoritative selected-unit bill, tracked order, reserve, partial handover/returns, void, immutable receipt and idempotent stock writers. Kept one canonical physical balance and original finance/commission writers.
 4. Added authenticated `/api/shops/:shopId/selling-units/quote` that uses original locked checkout resolver, never trusts client factor/price/wholesale. Receipt and tracked-order DTOs preserve posted `sellingQuantity`, `sellingUnitPriceMinor`, base/factor/tier/version.
 5. Wired MUS-02B through the existing Web/Capacitor React Billing Counter controller: unit list, choice, server quote, price readonly, safe versioned cart line, user price-mode, selected-unit POST, browser/hardware keyboard and camera scan path, tenant/row-scoped stale response handling, historical receipt rendering, and opt-in HID custom unit barcode handling. Removed duplicate quote calls.
-6. Fail-closed UI: selected-unit Hold/Resume and advanced checkout remain blocked until their frontend serializers and native UAT are completed; direct authenticated tracked-order server path has PG evidence. Coupon/loyalty combinations with selected units remain blocked pending unchanged finance parity proof.
+6. Selected-unit Hold/Resume now preserves unit ID/tier in local or durable editor draft and requires fresh per-shop unit profile/authoritative quote on restore; advanced tracked checkout passes unit ID/tier to the existing secured server writer. The re-quote and strict DTO paths have 13/13 focused tests. Coupon/loyalty combinations remain blocked pending separate finance parity proof.
 7. Imported MUS-03 physical pack, multi-pack, bundle calculation/adapter candidates and MUS-04 scale, pharmacy, supplier-pack and alert planners unchanged, but **did not falsely activate** them without their missing canonical transaction joins.
 
 ## Local acceptance evidence (disposable or isolated; no live writes)
@@ -39,17 +39,17 @@ Non-force merged foundation and all supplied MUS-01/02A/02B/03/04/QA candidate b
   9. inspected partial received return restores exactly 12, replay no double restock;
   10. concurrent last-12 checkout permits one success only, stock cannot be negative;
   11. restricted app SQL cannot rewrite posted conversion.
-- Repeated `npm run typecheck` and `npm run build` successful for combined P0 source.
+- Repeated `npm run typecheck` and `npm run build` successful for combined P0 source. Held-unit draft and advanced builder tests **13/13 PASS**. Android packaging `VITE_ENABLE_MUS01_SELLING_UNITS=true npm run mobile:android:sync` PASS, `mobile:android:release:preflight` PASS, and Gradle offline `assembleDebug` PASS (internal QA only, native hardware not tested).
 
 All PG actions above target a dedicated ephemeral PG18 Docker container on loopback port 55499, with passwordless QA-only login, and scripts hard-reject other ports/roles/environment. Runtime flags in live production remain unchanged. No GitHub Actions/CI.
 
 ## Mandatory unresolved HOLD
 
-- **P0 UI hold/advanced + finance:** selected-unit Hold/Resume/advanced cart serialization and coupon/loyalty/discount/commission/tax combinations must be audited on original financial writer; selected-unit paths currently intentionally fail closed. Android/Capacitor physical scan, 203-DPI printer, QR quiet-zone and shop UAT unavailable.
+- **P0 remaining UI/finance:** selected-unit editor/advanced cart serialization now implemented; selected-unit browser Hold/Restore user journey and real-credit UI not yet certified end-to-end. Coupon/loyalty/tax/commission combinations require explicit writer parity; selected-unit coupon/loyalty still fail closed. Android/Capacitor physical scan, 203-DPI printer, QR quiet-zone and shop UAT unavailable. QA debug APK v1.2.4 (versionCode 7) packages shared Web source but does not certify real device or server deployment.
 - **P1 physical pack & mixed bundle:** MUS-03 pure and mocked adapters are imported but no final 089/090 numbered schema, event RLS/grants, multi-level physical allocation integration, stock-writer consistency across purchase/sales/reserve/return/adjustment, persisted versioned bundle component snapshots or actual bundle checkout/delivery/refund native PG18 proofs. Do NOT activate; `OZZYL_SMART_PACK_ENABLED` is unrelated.
 - **P2 advanced:** scale PLU, pharmacy FEFO, supplier pack and unit threshold planners are imported, not actually mounted on protected API/checkout/lot/GRN transactions, no 091 migration if required, no native scale/printer/DGDA evidence.
 - Independent QA must review **this exact combined implementation commit**, updated effective app-role grants, forward/replay with populated synthetic migrations, concurrent selected-unit credit/return and financial combinations, and production clone rehearsal.
-- Production migration/activation additionally requires read-only evidence of latest successful paired scheduled encrypted PostgreSQL + private-media R2 backup and prior independent restore. Not yet audited.
+- Production migration/activation additionally requires read-only evidence of latest successful paired scheduled encrypted PostgreSQL + private-media R2 backup and prior independent restore. A read-only release preflight found **15-Nov 03:25 UTC auto-backup FAILED at disposable restore missing role** (latest complete paired PASS was 14-Nov 15:02 UTC). The restore verifier source was fixed to instantiate existing `ozzyl_domain_control_writer` NOLOGIN placeholder; the **15-Nov encrypted DB archive independently restored into network-isolated PG18 PASS**. However no newer **paired DB+media R2 PASS receipt** exists yet; LIVE CUTOVER REMAINS HOLD.
 
 ## Release decision
 

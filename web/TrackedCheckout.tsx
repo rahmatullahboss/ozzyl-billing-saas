@@ -11,7 +11,7 @@ import {CustomerPicker} from './CustomerPicker.js';
 import type {CustomerDraft} from './customer-api.js';
 import {useLanguage} from './i18n.js';
 
-export type TrackedCheckoutRow={id:string;description:string;quantity:string;price:string;productId?:string};
+export type TrackedCheckoutRow={id:string;description:string;quantity:string;price:string;productId?:string;sellingUnitId?:string;priceTier?:'RETAIL'|'WHOLESALE';sellingUnitQuoteVerified?:boolean};
 export function TrackedCheckout({shopId,shopName,rows,totalMinor,discount,method,onClose,onSaved,onViewOrders,owner,initialCustomer}:{
   shopId:string;shopName:string;rows:TrackedCheckoutRow[];totalMinor:number;discount?:CreateTrackedOrderInput['discount'];
   method:OrderPaymentMethod;owner:boolean;initialCustomer:CustomerDraft;
@@ -45,9 +45,12 @@ export function TrackedCheckout({shopId,shopName,rows,totalMinor,discount,method
     setBusy(true);setError('');
     try{
       if(!attempt.current){
+        if(rows.some(row=>row.sellingUnitId&&row.sellingUnitQuoteVerified!==true))
+          throw Error('নির্বাচিত ইউনিটের দাম সার্ভারে পুনরায় যাচাই করুন।');
         const lines=rows.map(row=>({
           description:row.description.trim(),quantity:row.quantity,unitPriceMinor:takaToMinor(row.price),
           ...(row.productId?{productId:row.productId}:{}),
+          ...(row.sellingUnitId?{sellingUnitId:row.sellingUnitId,sellingPriceMode:row.priceTier??'RETAIL'}:{}),
           requiresDelivery:!serviceIds.has(row.id)
         }));
         const body=buildTrackedDraft({
