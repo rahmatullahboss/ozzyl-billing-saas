@@ -31,8 +31,14 @@ async function guarded(reply: FastifyReply, run: () => Promise<unknown>) {
       return reply.code(e.statusCode).send({code:e.code,message:e.message});
     if (e instanceof ZodError)
       return reply.code(422).send({code:'VALIDATION_ERROR',message:'ফর্মের তথ্য সঠিক নয়'});
-    if (e && typeof e==='object' && 'code' in e && e.code==='23505')
-      return reply.code(409).send({code:'CATALOG_IDENTITY_CONFLICT',message:'ইউনিট কোড বা বারকোডটি ইতিমধ্যে ব্যবহার করা হয়েছে'});
+    if (e && typeof e==='object' && 'code' in e && e.code==='23505') {
+      const conflict=e as {constraint?:string;message?:string};
+      const isUnit=String(conflict.constraint??'').startsWith('product_selling_unit')||
+        String(conflict.message??'').startsWith('MUS01_');
+      return reply.code(409).send(isUnit
+        ? {code:'SELLING_UNIT_IDENTITY_EXISTS',message:'ইউনিট কোড বা বারকোডটি ইতিমধ্যে ব্যবহার করা হয়েছে'}
+        : {code:'CATEGORY_EXISTS',message:'এই নামের ক্যাটাগরি আগেই আছে'});
+    }
     if (e && typeof e==='object' && 'code' in e && e.code==='23514')
       return reply.code(422).send({code:'SELLING_UNIT_CONSTRAINT',message:'ইউনিট, মূল্য বা প্যারেন্টের শর্ত পূরণ হয়নি'});
     if (e && typeof e==='object' && 'code' in e && e.code==='23503')
