@@ -69,6 +69,9 @@ const TrackedOrders=React.lazy(async()=>({default:(await import('./TrackedOrders
 const SupplierPurchases=React.lazy(async()=>({default:(await import('./retail/SupplierPurchases.js')).default}));
 const CashShifts=React.lazy(async()=>({default:(await import('./retail/CashShifts.js')).default}));
 const WarrantyManagement=React.lazy(async()=>({default:(await import('./WarrantyManagement.js')).WarrantyManagement}));
+const ShowroomEmiDashboard=React.lazy(async()=>({default:(await import('./ShowroomEmiDashboard.js')).ShowroomEmiDashboard}));
+const PublicCustomerInvoice=React.lazy(async()=>({default:(await import('./PublicCustomerInvoice.js')).PublicCustomerInvoice}));
+const SHOWROOM_EMI_UI_ENABLED=typeof import.meta.env!=='undefined'&&import.meta.env.VITE_SHOWROOM_EMI_ENABLED==='true';
 import type {OrderPaymentMethod} from '../shared/order-delivery-contract.js';
 import {emptyCustomer,fromCustomer,validCustomer,type CustomerDraft} from './customer-api.js';
 import {MobileAppNavigation} from './MobileAppNavigation.js';
@@ -101,7 +104,7 @@ import './receipt-raster-parity.css';
 const viewLabels:Record<AppView,TranslationKey>={dashboard:'nav.dashboard',billing:'nav.billing',
   orders:'nav.orders',today:'nav.todayMine','instant-print':'nav.instantPrint',shifts:'nav.shifts',reports:'nav.reports',
   expenses:'nav.expenses',purchases:'nav.purchases',customers:'nav.customers',
-  staff:'nav.staff',catalog:'nav.catalog','online-store':'nav.onlineStore',warranty:'nav.warranty',stock:'nav.stock',audit:'nav.audit',
+  staff:'nav.staff',catalog:'nav.catalog','online-store':'nav.onlineStore',warranty:'nav.warranty',emi:'nav.emi',stock:'nav.stock',audit:'nav.audit',
   branding:'nav.branding',settings:'nav.settings',platform:'nav.platform'};
 type Shop=SubscribedShop & {id:string;role:'OWNER'|'CASHIER'};
 type Session={user:SecurityUser;shops:Shop[];isPlatformAdmin:boolean};
@@ -848,6 +851,7 @@ function App(){
           <button className={view==='online-store'?'active':''} onClick={()=>setView('online-store')}><ShoppingBag size={18}/>{t('nav.onlineStore')}</button>
           <button className={view==='stock'?'active':''} onClick={()=>setView('stock')}><Package size={18}/>{t('nav.stock')}</button>
           <button className={view==='warranty'?'active':''} onClick={()=>setView('warranty')}><Shield size={18}/>{t('nav.warranty')}</button>
+          {SHOWROOM_EMI_UI_ENABLED&&<button className={view==='emi'?'active':''} onClick={()=>setView('emi')}><Wallet size={18}/>{t('nav.emi')}</button>}
           <button className={view==='audit'?'active':''} onClick={()=>setView('audit')}><Shield size={18}/>{t('nav.audit')}</button>
           <button className={view==='branding'?'active':''} onClick={()=>setView('branding')}><Settings2 size={18}/>{t('nav.branding')}</button></>}
         <button className={view==='settings'?'active':''} onClick={()=>setView('settings')}><Shield size={18}/>{t('nav.settings')}</button>
@@ -993,6 +997,7 @@ function App(){
         {view==='online-store'&&owner&&<React.Suspense fallback={<p role="status">লোড হচ্ছে...</p>}><OnlineStoreSettings key={shop.id} shopId={shop.id}/></React.Suspense>}
         {view==='stock'&&owner&&<StockAlertsPanel shopId={shop.id} onStockChange={()=>void loadProducts()} onOpenStockAdjustment={productId=>{setStockAdjustTarget(productId);setCatalogTab('products');setView('catalog');}}/>}
         {view==='warranty'&&owner&&<React.Suspense fallback={<p role="status">{t('common.loading')}</p>}><WarrantyManagement key={shop.id} shopId={shop.id}/></React.Suspense>}
+        {view==='emi'&&owner&&SHOWROOM_EMI_UI_ENABLED&&<React.Suspense fallback={<p role="status">{t('common.loading')}</p>}><ShowroomEmiDashboard key={shop.id} shopId={shop.id} shopName={shop.name} owner={true} active={subscriptionCanBill(shop)}/></React.Suspense>}
         {view==='audit'&&owner&&<AuditViewer shopId={shop.id}/>}
         {view==='branding'&&owner&&<><div className="heading"><div><div className="eyebrow">RECEIPT STUDIO</div><h1>{t('nav.branding')}</h1><p>{t('app.brandingHelp')}</p></div></div><React.Suspense fallback={<p role="status">{t('app.loadingBranding')}</p>}><BrandingSettings shopId={shop.id} onSaved={profile=>{setSession(current=>current?{...current,shops:current.shops.map(s=>s.id===shop.id?{...s,name:profile.name}:s)}:current);setPrintPaper(profile.defaultPaper);setPrintTemplate(resolvedTemplateForPaper(profile.defaultPaper,profile.defaultTemplate));}}/></React.Suspense><TaxSettings shopId={shop.id}/></>}
         {view==='settings'&&<AccountSettings shop={shop} user={session.user} owner={!!owner}
@@ -1004,7 +1009,7 @@ function App(){
     </main>
   </div>
   {advancedOpen&&<React.Suspense fallback={<p role="status">{t('app.loadingCredit')}</p>}><TrackedCheckout shopId={shop.id} shopName={shop.name} rows={rows} totalMinor={discount.summary?.netSubtotalMinor??0}
-    discount={discount.input} method={method as OrderPaymentMethod} owner={!!owner} initialCustomer={customer} onClose={()=>setAdvancedOpen(false)}
+    discount={discount.input} method={method as OrderPaymentMethod} owner={!!owner} emiEnabled={SHOWROOM_EMI_UI_ENABLED&&!!owner} initialCustomer={customer} onClose={()=>setAdvancedOpen(false)}
     onSaved={()=>{setRows([mkRow()]);setCustomer(emptyCustomer());setDiscountMode('NONE');setDiscountValue('');setReceipt(null);setNotice(t('app.saveMemo'));void loadProducts();}}
     onViewOrders={()=>setView('orders')}/></React.Suspense>}
   {receipt&&<div className="modal-wrap" role="dialog" aria-label={t('app.receipt')}><div className="modal receipt-modal invoice-studio-modal"><div className="modalhead"><h2>{t('app.preview')}</h2><button className="icon-btn" onClick={()=>setReceipt(null)}><X/></button></div>
@@ -1043,6 +1048,9 @@ function AddStaff({shopId,close,done}:{shopId:string;close:()=>void;done:()=>voi
 prepareNativeLaunchRoute();
 installNativeApiBridge();
 const isPublicStoreRoute=/^\/store\/[a-z0-9][a-z0-9-]{0,62}\/?$/.test(window.location.pathname);
+const isPublicInvoiceRoute=/^\/invoice\/[0-9a-f-]{36}\/?$/.test(window.location.pathname);
 createRoot(document.getElementById('root')!).render(isPublicStoreRoute?
   <React.Suspense fallback={<main style={{padding:'2rem',fontFamily:'system-ui'}}>স্টোর লোড হচ্ছে...</main>}><PublicStorefront/></React.Suspense>:
-  <LanguageProvider><App/></LanguageProvider>);
+  <LanguageProvider>{isPublicInvoiceRoute?
+    <React.Suspense fallback={<main role="status">Invoice loading…</main>}><PublicCustomerInvoice/></React.Suspense>:
+    <App/>}</LanguageProvider>);
