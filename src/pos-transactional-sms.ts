@@ -73,7 +73,7 @@ async function eligibleCustomer(tx:Tx,shopId:string,invoiceId:string){
     'COALESCE(p.suppressed,true) AS suppressed,'+
     'COALESCE(p.consent_granted,false) AS consent_granted '+
     'FROM invoices i JOIN customers c ON c.shop_id=i.shop_id AND c.id=i.customer_id '+
-    'JOIN shops s ON s.id=i.shop_id '+
+    'JOIN pos_sms_shop_identity s ON s.id=i.shop_id '+
     'LEFT JOIN pos_sms_suppressions p ON p.shop_id=i.shop_id AND p.customer_id=c.id '+
     'WHERE i.shop_id=$1 AND i.id=$2',[shopId,invoiceId]);
   return r.rows[0]??null;

@@ -105,6 +105,12 @@ Before any real adapter can be implemented and approved, A00/operator must colle
 - [ ] Run actual desktop/mobile Chromium and Capacitor Android SMS owner UI flows, use A00 combined exact SHA and independent QA.
 - [ ] Verify operator backup/recovery freshness and production schema history before any cutover; SMS stays OFF and A00 retains main merge/release authority.
 
+## A00 continuation: reviewed NOLOGIN role migration 092 (2026-11-16)
+
+The A00 release candidate now contains forward-only `092_pos_sms_restricted_roles.sql`, replacing the earlier **unapplied** unnumbered role candidate for release sequencing. The revised grant model denies raw global `shops`/`memberships` SELECT to SMS-only roles; `pos_sms_shop_identity` and `pos_sms_owner_membership` are security-barrier views restricted by `app.shop_id`. Dedicated roles are created NOLOGIN with no password and no provider account. Existing `ozzyl_app` billing and authentication grants are unchanged.
+
+Disposable PostgreSQL 18 exact-source verification: 78 migration bootstrap/replay and checksum PASS; role attributes and effective ACL denials PASS; real restricted-role shop A/B isolation PASS; 29 SMS/invoice contract tests and 23 migration/history tests PASS; POS-SMS real PG18 outbox/dedupe/reissue PASS. Source is a **candidate only**. An authorized operator must separately approve restricted LOGIN credentials, controlled provider activation and real gateway/physical-device acceptance; feature flags remain OFF. A successful role migration does not approve live SMS sending.
+
 ## No-go safeguards
 
 - No active fake or real SMS gateway in normal POS startup; no network send was made by this work.

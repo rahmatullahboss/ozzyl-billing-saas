@@ -41,10 +41,10 @@ const sql=(name:string)=>readFileSync(new URL('../sql/'+name,import.meta.url),'u
 // new forward-only migrations to extend the manifest after those 60 files.
 const canonical064=MIGRATION_FILES.filter(f=>Number(f.slice(0,3))<=64);
 
-test('CP80 pinned POSNEXT 039 history remains immutable before additive A00 087/088',()=>{
+test('CP80 pinned POSNEXT 039 history remains immutable before additive A00 087–092',()=>{
  const index=MIGRATION_FILES.indexOf(posnextEnd);
  assert.equal(index,34);
- assert.equal(MIGRATION_FILES.length,77);
+ assert.equal(MIGRATION_FILES.length,78);
  assert.equal(MIGRATION_FILES.slice(0,72).length,72); // original canonical prefix
  assert.deepEqual(MIGRATION_FILES.slice(35,49),names);
   assert.deepEqual(MIGRATION_FILES.slice(49,51),[
@@ -72,7 +72,7 @@ test('CP80 pinned POSNEXT 039 history remains immutable before additive A00 087/
  assert.deepEqual(MIGRATION_FILES.slice(72,74),['087_showroom_emi.sql','088_customer_invoice_shares.sql']);
  assert.deepEqual(MIGRATION_FILES.slice(74),[
   '089_electronics_serial.sql','090_customer_invoice_nonrevoking_links.sql',
-  '091_pos_transactional_sms.sql']);
+  '091_pos_transactional_sms.sql','092_pos_sms_restricted_roles.sql']);
  for(const name of MIGRATION_FILES.slice(72)){
   assert.ok(sql(name).length>100,name);
   assert.doesNotMatch(sql(name),/DROP\s+TABLE|TRUNCATE/i);
