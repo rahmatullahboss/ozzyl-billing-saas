@@ -4,6 +4,20 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class OzzylScannerCartTest {
+    @Test public void selectedBoxCountsPhysicalStockButNotTwelveTimesItsPrice(){
+        OzzylScannerCart cart=new OzzylScannerCart();
+        OzzylScannerCart.Product box=new OzzylScannerCart.Product(
+            "11111111-1111-4111-8111-111111111111","BOX-A00","Soap (Box)","BOX",
+            13000,true,24,12);
+        assertTrue(cart.add(box));
+        assertFalse(cart.hasGroupSelection());
+        assertEquals("1",box.quantity());
+        assertEquals(13000,cart.estimatedTotalMinor());
+        assertTrue(cart.increment(box.code));
+        assertEquals("2",box.quantity());
+        assertEquals(26000,cart.estimatedTotalMinor());
+        assertFalse(cart.increment(box.code));
+    }
     @Test public void smartPackIsASelectionOnlyNotNativeQuantityOrSale(){
         OzzylScannerCart cart=new OzzylScannerCart();
         OzzylScannerCart.Product group=new OzzylScannerCart.Product("11111111-1111-4111-8111-111111111111",

@@ -2,8 +2,9 @@ import type {z} from 'zod';
 import type {ShopActor} from './auth.js';
 import type {partialReturnPreviewInput} from './order-delivery-schema.js';
 import {orderFail,type OrderTx} from './order-delivery-repository.js';
-import {MAX_PIECES,piecesFromQuantity} from './stock.js';
-import {UNIT_SCALE,type UnitCode} from '../shared/quantity-units.js';
+import {MAX_PIECES} from './stock.js';
+import {type UnitCode} from '../shared/quantity-units.js';
+import {canonicalSellingBaseUnits} from './selling-unit-stock.js';
 
 type Draft=z.infer<typeof partialReturnPreviewInput>;
 const MAX=BigInt(Number.MAX_SAFE_INTEGER);
@@ -58,7 +59,9 @@ export async function previewPartialTrackedReturn(tx:OrderTx,actor:ShopActor,id:
 
   const rows=await tx.query(
     `SELECT id,line_no,product_id,quantity::text,total_minor::text,
-       delivered_quantity::text,reserved_pieces::text,requires_delivery
+       delivered_quantity::text,reserved_pieces::text,requires_delivery,
+       COALESCE(to_jsonb(invoice_lines)->>'selling_factor',to_jsonb(invoice_lines)->>'bundle_base_factor') AS selling_factor,
+       to_jsonb(invoice_lines)->>'selling_unit_id' AS selling_unit_id
      FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2 ORDER BY line_no,id`,
     [shop,id]);
   const lines=rows.rows;
@@ -151,7 +154,7 @@ export async function previewPartialTrackedReturn(tx:OrderTx,actor:ShopActor,id:
       (handed.get(line.id)??0n)!==delivered)
       orderFail('RETURN_HISTORY_MISMATCH','আগের return বা delivery ইতিহাস অবৈধ');
     const sold=soldById.get(line.id)??0;
-    if(sold>0&&BigInt(sold)*1000n!==delivered*BigInt(UNIT_SCALE[products.get(line.product_id!)!.unitCode]))
+    if(sold>0&&sold!==canonicalSellingBaseUnits(line.delivered_quantity,products.get(line.product_id!)!.unitCode,line.selling_factor,line.selling_unit_id))
       orderFail('STOCK_HISTORY_MISMATCH','স্টক বিক্রয় ও ডেলিভারি মেলেনি');
     const selected=requested.get(line.id);
     if(!selected){
@@ -169,16 +172,16 @@ export async function previewPartialTrackedReturn(tx:OrderTx,actor:ShopActor,id:
     const part=next-prevCredit;credit+=part;
     if(prevQty+qty<original)allReturned=false;
     const reserved=safeStock(line.reserved_pieces);
-    const release=reserved&&unhanded>0n?piecesFromQuantity(asQty(unhanded),products.get(line.product_id!)!.unitCode):0;
+    const release=reserved&&unhanded>0n?canonicalSellingBaseUnits(asQty(unhanded),products.get(line.product_id!)!.unitCode,line.selling_factor,line.selling_unit_id):0;
     if(release>reserved)
       orderFail('OVER_RETURN','রিজার্ভ স্টকের চেয়ে বেশি ফেরত',409);
     let restore=0;
     if(selected.restockable){
       if(received===0n||!line.product_id||sold===0)
         orderFail('PHYSICAL_RESTOCK_UNSUPPORTED','বিক্রিত স্টক বা inspection প্রমাণ নেই');
-      restore=piecesFromQuantity(asQty(received),products.get(line.product_id)!.unitCode);
+      restore=canonicalSellingBaseUnits(asQty(received),products.get(line.product_id)!.unitCode,line.selling_factor,line.selling_unit_id);
     }
-    if(sold>0&&(prevReceived+received)*BigInt(UNIT_SCALE[products.get(line.product_id!)!.unitCode])>BigInt(sold)*1000n)
+    if(sold>0&&(prevReceived+received)>0n&&BigInt(canonicalSellingBaseUnits(asQty(prevReceived+received),products.get(line.product_id!)!.unitCode,line.selling_factor,line.selling_unit_id))>BigInt(sold))
       orderFail('OVER_RESTOCK','মূল বিক্রয়ের চেয়ে বেশি ফেরত');
     if(release||restore){
       if(!line.product_id||!products.has(line.product_id))

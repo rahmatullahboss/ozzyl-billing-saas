@@ -127,7 +127,34 @@ export async function readDurableHeldCartRestore(tx:HeldCartTx,actor:ShopActor,i
       reservedPieces:reserved,availableBaseUnits:stock-reserved
     };
   });
-  return {draft,products,review:assessHeldCartRestore(draft.editor,actor.shopId,products)};
+  const review=assessHeldCartRestore(draft.editor,actor.shopId,products);
+  const unitRows=draft.editor.rows.filter(row=>row.sellingUnitId);
+  if(unitRows.length){
+    const keys=[...new Set(unitRows.map(row=>row.sellingUnitId!))].sort();
+    const records=await tx.query<{id:string;product_id:string;active:boolean}>(
+      'SELECT id,product_id,active FROM product_selling_units WHERE shop_id=$1 AND id=ANY($2::uuid[])',
+      [actor.shopId,keys]);
+    const known=new Map(records.rows.map(row=>[row.id,row]));
+    for(const row of unitRows){
+      const unit=known.get(row.sellingUnitId!);
+      if(!unit?.active||unit.product_id!==row.productId){
+        review.issues.push({code:'UNIT_UNAVAILABLE',rowId:row.id,productId:row.productId});
+      }
+    }
+  }
+  const bundleRows=draft.editor.rows.filter(row=>row.bundleRecipeId);
+  if(bundleRows.length){
+    const ids=[...new Set(bundleRows.map(row=>row.bundleRecipeId!))].sort();
+    const found=await tx.query<{id:string;version:number;active:boolean}>(
+      `SELECT id,version,active FROM product_bundle_recipes
+       WHERE shop_id=$1 AND id=ANY($2::uuid[])`,[actor.shopId,ids]);
+    const known=new Map(found.rows.map(r=>[r.id+'|'+String(r.version),r]));
+    for(const row of bundleRows){
+      const recipe=known.get(row.bundleRecipeId+'|'+row.bundleRecipeVersion);
+      if(!recipe?.active)review.issues.push({code:'BUNDLE_UNAVAILABLE',rowId:row.id});
+    }
+  }
+  return {draft,products,review};
 }
 
 export async function createDurableHeldCart(

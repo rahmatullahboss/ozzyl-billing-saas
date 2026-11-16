@@ -13,9 +13,22 @@ final class OzzylScannerCart {
         final long unitPriceMinor,availablePieces;
         final boolean trackStock;
         int steps=1;
+        final int selectedUnitBaseFactor;
+        final boolean group;
         Product(String id,String code,String name,String unit,long price,boolean tracked,long available){
             this.id=id;this.code=code;this.name=name;this.unit=unit;
             unitPriceMinor=price;trackStock=tracked;availablePieces=available;
+            this.selectedUnitBaseFactor=0;
+            this.group=code.matches("^B[0-9A-F]{16}$");
+        }
+        Product(String id,String code,String name,String unit,long price,boolean tracked,
+                long available,int baseFactor){
+            this.id=id;this.code=code;this.name=name;this.unit=unit;
+            this.unitPriceMinor=price;this.trackStock=tracked;this.availablePieces=available;
+            this.selectedUnitBaseFactor=baseFactor;
+            this.group=false;
+            if(baseFactor<1||baseFactor>1000000000)
+                throw new IllegalArgumentException("Invalid selected unit conversion");
         }
         int scale(){
             switch(unit){
@@ -25,6 +38,7 @@ final class OzzylScannerCart {
             }
         }
         int stepBase(){
+            if(selectedUnitBaseFactor>0)return selectedUnitBaseFactor;
             switch(unit){
                 case "KG":case "L":case "M":return 100;
                 case "CM":return 10;
@@ -32,6 +46,7 @@ final class OzzylScannerCart {
             }
         }
         String quantity(){
+            if(selectedUnitBaseFactor>0)return Integer.toString(steps);
             long base=(long)steps*stepBase();
             int scale=scale();
             if(scale==1)return Long.toString(base);
@@ -40,12 +55,13 @@ final class OzzylScannerCart {
                 .stripTrailingZeros().toPlainString();
         }
         long subtotalMinor(){
+            if(selectedUnitBaseFactor>0)return Math.multiplyExact(unitPriceMinor,(long)steps);
             return java.math.BigDecimal.valueOf(unitPriceMinor)
                 .multiply(java.math.BigDecimal.valueOf(steps*(long)stepBase()))
                 .divide(java.math.BigDecimal.valueOf(scale()),0,java.math.RoundingMode.HALF_UP).longValue();
         }
         boolean canIncrement(){
-            if(code.startsWith("B"))return false; // group quantity is chosen in shared React POS
+            if(group)return false; // group quantity is chosen in shared React POS
             return steps<MAX_STEPS&&(!trackStock||(steps+1L)*stepBase()<=availablePieces);
         }
     }
@@ -61,7 +77,7 @@ final class OzzylScannerCart {
     }
     Product get(String code){return products.get(code);}
     boolean hasGroupSelection(){
-        for(Product p:products.values())if(p.code.startsWith("B"))return true;
+        for(Product p:products.values())if(p.group)return true;
         return false;
     }
     int size(){return products.size();}

@@ -21,6 +21,15 @@ test('native scanner returns distinct barcode selection with quantity steps',()=
     new Array(61).fill({barcode:'O123456',steps:1})
   ])assert.throws(()=>checkNativeScanSelection(invalid));
 });
+
+test('MUS native camera accepts exact configured unit barcode only when rollout enabled',()=>{
+  const batch=[{barcode:'MUS-BOX_12',steps:2}];
+  assert.throws(()=>checkNativeScanSelection(batch));
+  assert.deepEqual(checkNativeScanSelection(batch,true),batch);
+  assert.throws(()=>checkNativeScanSelection([{barcode:'MUS-BOX_12/../../x',steps:1}],true));
+  assert.throws(()=>checkNativeScanSelection([{barcode:'MUS-BOX_12 ',steps:1}],true));
+  assert.throws(()=>checkNativeScanSelection([{barcode:'MUS-BOX_12',steps:0}],true));
+});
 test('two distinct products return as two billing rows; repeated selection merges quantity',()=>{
   let sequence=0;
   const a=product('O123456');

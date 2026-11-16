@@ -10,8 +10,9 @@ import {createProductLabelsPdf} from '../src/label-pdf.js';
 import {useLanguage} from './i18n.js';
 import {androidFileExportAvailable,shareAndroidLabelPdf} from './native-file-export.js';
 import {readShopLabelProfiles,saveShopLabelProfiles,upsertLabelProfile,type NamedLabelProfile} from './retail/label-profiles.js';
+import {activeSellingUnits,labelProductForSellingUnit,type SellingUnitView} from './commerce/selling-unit-presentation.js';
 
-type Item=LabelProduct&{active:boolean;unitCode?:string};
+type Item=LabelProduct&{active:boolean;sellingUnits?:SellingUnitView[]};
 type Preferences=LabelOptions;
 const request=async<T,>(shopId:string,method:string,path:string,body?:unknown):Promise<T>=>{
   const res=await fetch('/api/shops/'+shopId+path,{method,credentials:'same-origin',headers:{'content-type':'application/json','x-ozzyl-client':'1'},...(body===undefined?{}:{body:JSON.stringify(body)})});
@@ -26,6 +27,7 @@ export function StockLabels({shopId,products,onClose}:{shopId:string;products:It
   const [queue,setQueue]=useState<LabelQueueItem[]>(products.map(product=>({
     product,copies:product.trackStock&&(!product.unitCode||product.unitCode==='PCS')?product.stockOnHand:1
   })));
+  const [unitByProduct,setUnitByProduct]=useState<Record<string,string>>({});
   const [error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false);
   const [showSettings,setShowSettings]=useState(false),[settingsLoaded,setSettingsLoaded]=useState(false);
   const [profiles,setProfiles]=useState<NamedLabelProfile[]>([]);
@@ -49,6 +51,20 @@ export function StockLabels({shopId,products,onClose}:{shopId:string;products:It
   const invalid=status.filter(s=>s.error||('fit' in s&&s.fit&&!s.fit.fits));
   const countInvalid=queue.some(q=>!Number.isInteger(q.copies)||q.copies<0||q.copies>5000);
   const setCopies=(id:string,copies:number)=>setQueue(q=>q.map(x=>x.product.id===id?{...x,copies}:x));
+  const setLabelUnit=(productId:string,unitId:string)=>{
+    try{
+      const original=products.find(p=>p.id===productId);
+      if(!original)throw Error('Product is no longer available for label printing');
+      const profile=activeSellingUnits(original).find(unit=>unit.id===unitId);
+      if(unitId&&!profile)throw Error('Selected unit is unavailable');
+      const printable=profile?labelProductForSellingUnit(original,profile):original;
+      // One label per selected pack is the safe default. Printing never moves stock.
+      setQueue(current=>current.map(item=>item.product.id===productId?
+        {...item,product:printable,copies:unitId?1:item.copies}:item));
+      setUnitByProduct(current=>({...current,[productId]:unitId}));
+      setError('');
+    }catch(e){setError((e as Error).message);}
+  };
   const generate=()=>{
     if(invalid.length||countInvalid||count<1||count>5000)throw Error(t('labels.invalid'));
     const over=queue.filter(q=>q.product.trackStock&&(!q.product.unitCode||q.product.unitCode==='PCS')&&q.copies>q.product.stockOnHand);
@@ -242,9 +258,21 @@ export function StockLabels({shopId,products,onClose}:{shopId:string;products:It
       </div>
       </>}
       <div className="stock-queue"><strong>{t('labels.batch')}</strong>
-        {queue.map(q=><label key={q.product.id} className="stock-queue-line"><span>{q.product.name}<small>{q.product.barcodeCode} · {q.product.trackStock?t('labels.stock')+' '+formatStockQuantity(q.product.stockOnHand,q.product.unitCode??'PCS'):t('labels.untracked')}</small></span>
+        {queue.map(q=>{
+          const source=products.find(p=>p.id===q.product.id);
+          const unitProfiles=source?activeSellingUnits(source):[];
+          return <div key={q.product.id} className="stock-queue-line"><span>{q.product.name}<small>{q.product.barcodeCode} · {q.product.trackStock?t('labels.stock')+' '+formatStockQuantity(q.product.stockOnHand,q.product.unitCode??'PCS'):t('labels.untracked')}</small>
+            {unitProfiles.length>1&&<select aria-label={q.product.name+' label selling unit'} value={unitByProduct[q.product.id]??''}
+              onChange={e=>setLabelUnit(q.product.id,e.target.value)}>
+              <option value="">Original product label</option>
+              {unitProfiles.map(profile=><option key={profile.id} value={profile.id} disabled={!profile.barcode}>
+                {profile.label} · {profile.barcode?'unit barcode':'barcode not configured'}
+              </option>)}
+            </select>}
+          </span>
           <input aria-label={q.product.name+' '+t('labels.copies')} type="number" min="0" max="5000" step="1" value={q.copies} onChange={e=>setCopies(q.product.id,Number(e.target.value))}/>
-        </label>)}
+          </div>;
+        })}
       </div>
       {invalid.map((s,i)=><p className="alert error" key={i}>{s.name}: {s.error??('fit' in s?s.fit?.reason:'')}</p>)}
       <p><strong>{t('labels.total')} {number(count)} {t('labels.count')}</strong> · {t('labels.size')} {opts.widthMm} × {opts.heightMm} {t('labels.mm')}. {t('labels.printHelp')}</p>

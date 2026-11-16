@@ -20,6 +20,7 @@ export type {TrackedOrderListResponse, TrackedOrderFinancialSummary};
 export type TrackedPartialItem={
   invoiceLineId:string;quantity:string;receivedQuantity:string;
   inspected:boolean;restockable:boolean;
+  originalSaleMovementId?:string;
 };
 export type TrackedPartialReturnInput={
   confirmed:true;scope:'PARTIAL_ITEMS';reason:string;
@@ -184,6 +185,17 @@ export function listTrackedOrders(shopId:string,query:string,page=1,attention:Or
 export function getTrackedOrder(shopId:string,id:string){
   return orderApi<TrackedOrderDetailResponse>(shopId,'/orders/'+encodeURIComponent(id));
 }
+export type PharmacyReturnSources={
+  invoiceId:string;pharmacyLineIds:string[];
+  sources:Array<{
+    invoiceLineId:string;originalSaleMovementId:string;handoverOn:string|null;
+    soldBase:string;returnedBase:string;remainingBase:string
+  }>;
+};
+export function getPharmacyReturnSources(shopId:string,invoiceId:string){
+  return orderApi<PharmacyReturnSources>(shopId,
+    '/pharmacy/orders/'+encodeURIComponent(invoiceId)+'/return-sources');
+}
 export function getOrderSummary(shopId:string){
   return orderApi<TrackedOrderFinancialSummary>(shopId,'/order-tracking/summary');
 }
@@ -202,7 +214,7 @@ export function cancelTrackedOrder(shopId:string,id:string,reason:string,key:str
   return orderApi<CreateOrderReply>(shopId,'/orders/'+encodeURIComponent(id)+'/cancel',{method:'POST',body:{reason},key});
 }
 export type DraftChoice={
-  lines:Array<{description:string;quantity:string;unitPriceMinor:number;productId?:string;requiresDelivery:boolean}>;
+  lines:Array<{description:string;quantity:string;unitPriceMinor:number;productId?:string;requiresDelivery:boolean;sellingUnitId?:string;sellingPriceMode?:'RETAIL'|'WHOLESALE';bundleRecipeId?:string;bundleRecipeVersion?:string;bundleQuantity?:string;scaleBarcode?:string}>;
   customerName:string;customerPhone:string;customerAddress?:string;customerId?:string;
   payment:'FULL'|'PARTIAL'|'NONE';partialMinor:number;method:OrderPaymentMethod;
   delivery:OrderHandoverMethod;expectedDate:string;paymentDueDate:string;deliveryNote:string;totalMinor:number;
@@ -211,7 +223,7 @@ export type DraftChoice={
 export function buildTrackedDraft(draft:DraftChoice,today:string):CreateTrackedOrderInput{
   if(!draft.customerName.trim()||!draft.customerPhone.trim())throw Error('বাকি বা পরে ডেলিভারির জন্য গ্রাহকের নাম ও মোবাইল নম্বর দিন।');
   if(draft.lines.length===0||draft.totalMinor<=0)throw Error('আগে অন্তত একটি বৈধ পণ্য বা সেবা যোগ করুন।');
-  if(draft.lines.some(line=>line.productId&&!line.requiresDelivery))
+  if(draft.lines.some(line=>(line.productId||line.bundleRecipeId)&&!line.requiresDelivery))
     throw Error('সেভ করা পণ্যকে সেবা চিহ্নিত করে স্টক/ডেলিভারি এড়ানো যাবে না।');
   if(draft.delivery!=='TAKE_NOW'&&!draft.expectedDate)throw Error('পণ্য দেওয়ার তারিখ নির্বাচন করুন।');
   if(draft.payment==='PARTIAL'&&(draft.partialMinor<=0||draft.partialMinor>=draft.totalMinor))
@@ -403,7 +415,8 @@ export function acceptPartialQuote(detail:TrackedOrderDetailResponse,draft:Track
     if(!wanted||seen.has(item.invoiceLineId)||
       trackedQuantityMilli(item.quantity)!==trackedQuantityMilli(wanted.quantity)||
       trackedQuantityMilli(item.receivedQuantity)!==trackedQuantityMilli(wanted.receivedQuantity)||
-      item.inspected!==wanted.inspected||item.restockable!==wanted.restockable)return null;
+      item.inspected!==wanted.inspected||item.restockable!==wanted.restockable||
+       (item.originalSaleMovementId??null)!==(wanted.originalSaleMovementId??null))return null;
     seen.add(item.invoiceLineId);
     const effect=q.effects.find(e=>e.invoiceLineId===item.invoiceLineId);
     if(!effect||!safe(effect.releasedPieces)||!safe(effect.restockedPieces)||

@@ -6,6 +6,7 @@ import {quantityToBaseUnits,formatStockQuantity,UNIT_LABEL,type UnitCode} from '
 import {InvoicePaper,InvoiceTemplateGallery,previewInvoice} from './InvoiceTemplates.js';
 import {useLanguage,translate,getStoredLanguage,type TranslationKey} from './i18n.js';
 import {ProductImageEditor} from './retail/ProductImageEditor.js';
+import {ProductSellingUnitsEditor} from './retail/ProductSellingUnitsEditor.js';
 import {ProductImageThumbnail} from './retail/ProductImageThumbnail.js';
 import {defaultPrinterForPaper,papersForPrinter,resolvedPreferences,resolvedTemplateForPaper,type PrintTemplateId,type PrinterType,type TemplatePreferences} from '../shared/print-profile-contract.js';
 export type {PrintPaper,ReceiptTemplate} from '../shared/print-profile-contract.js';
@@ -18,10 +19,14 @@ const HardwareSelfTest=React.lazy(async()=>({default:(await import('./retail/Har
 const StockCycleCounts=React.lazy(async()=>({default:(await import('./retail/StockCycleCounts.js')).StockCycleCounts}));
 const ProductVariantManager=React.lazy(async()=>({default:(await import('./retail/ProductVariantManager.js')).ProductVariantManager}));
 const SmartPackManager=React.lazy(async()=>({default:(await import('./retail/SmartPackManager.js')).default}));
+const MixedBundleManager=React.lazy(async()=>({default:(await import('./retail/MixedBundleManager.js')).MixedBundleManager}));
+const ScaleBarcodeSettings=React.lazy(async()=>({default:(await import('./retail/ScaleBarcodeSettings.js')).ScaleBarcodeSettings}));
 // Schema-backed features remain hidden until A00 clears deployment gates.
 const g07CycleCountEnabled=import.meta.env.VITE_ENABLE_G07_CYCLE_COUNT==='true';
 const g08ProductVariantEnabled=import.meta.env.VITE_ENABLE_G08_PRODUCT_VARIANTS==='true';
 const smartPackEnabled=import.meta.env.VITE_OZZYL_SMART_PACK_ENABLED==='true';
+// A00 enables only after numbered migration, integrated checkout, and security acceptance.
+const sellingUnitsEnabled=import.meta.env.VITE_ENABLE_MUS01_SELLING_UNITS==='true';
 
 export const templateOptions:{value:ReceiptTemplate;label:string;detail:string;color:boolean}[]=[
   {value:'classic',label:'Timeless Classic',detail:'মার্জিত, কেন্দ্রিক ব্র্যান্ড হেডার',color:false},
@@ -31,7 +36,7 @@ export const templateOptions:{value:ReceiptTemplate;label:string;detail:string;c
   {value:'blue',label:'Corporate Blue',detail:'ইন্টারন্যাশনাল ব্যবসায়িক ডিজাইন',color:true},
   {value:'emerald',label:'Emerald Signature',detail:'সফট সবুজ, আধুনিক ব্র্যান্ডিং',color:true}
 ];
-export type ShopProduct={id:string;name:string;sku:string;unitPriceMinor:number;costPriceMinor?:number|null;categoryId?:string|null;active:boolean;trackStock:boolean;stockOnHand:number;reservedPieces?:number;availablePieces?:number;barcodeCode:string;manufacturerBarcodes?:string[];imageUrl?:string;unitCode?:UnitCode};
+export type ShopProduct={id:string;name:string;sku:string;unitPriceMinor:number;costPriceMinor?:number|null;categoryId?:string|null;active:boolean;trackStock:boolean;stockOnHand:number;reservedPieces?:number;availablePieces?:number;barcodeCode:string;manufacturerBarcodes?:string[];imageUrl?:string;unitCode?:UnitCode;sellingUnits?:import('./commerce/selling-unit-presentation.js').SellingUnitView[];wholesaleAuthorized?:boolean};
 type CatalogCategory={id:string;name:string;archivedAt:string|null};
 export type ShopBranding={
   name:string;address:string;phone:string;footer:string;
@@ -271,6 +276,7 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
             {editing&&<button type="button" className="secondary catalog-cancel" onClick={clear}><RotateCcw size={16}/>{t('catalogEx.close')}</button>}
           </form>
           <div className="catalog-form-tip"><Check size={15}/>{t('catalogEx.trackingOptional')}</div>
+          {sellingUnitsEnabled&&editingProduct&&<ProductSellingUnitsEditor key={editingProduct.id} shopId={shopId} productId={editingProduct.id}/>}
         </>}
         {!formOpen&&<p className="catalog-closed-hint">{t('catalogEx.openForm')}</p>}
       </section>
@@ -358,6 +364,12 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
       <div className="stock-modal-actions"><button className="secondary" type="button" onClick={()=>{pendingAdjustment.current=null;setAdjusting(null);}}>{t('catalogEx.close')}</button><button className="primary" disabled={busy}>{t('catalogEx.saveStock')}</button></div>
     </form></div></div>}
     {history&&<div className="stock-modal-backdrop" role="dialog" aria-label={t('catalogEx.history')}><div className="stock-modal"><div className="stock-modal-head"><h2>{history.product.name} — {t('catalogEx.audit')}</h2><button className="secondary" onClick={()=>setHistory(null)}>{t('catalogEx.close')}</button></div>{history.rows.map((m,i)=><p key={i}>{new Date(m.createdAt).toLocaleString(getStoredLanguage()==='bn'?'bn-BD':'en-BD',{timeZone:'Asia/Dhaka'})} — {stockMovementName(m.kind)} {m.deltaPieces<0?'-':'+'}{formatStockQuantity(Math.abs(m.deltaPieces),history.product.unitCode??'PCS')} ({formatStockQuantity(m.beforePieces,history.product.unitCode??'PCS')}→{formatStockQuantity(m.afterPieces,history.product.unitCode??'PCS')}) — {m.reason}</p>)}{!history.rows.length&&<p>{t('catalogEx.noMovements')}</p>}</div></div>}
+    {import.meta.env.VITE_ENABLE_MUS04_SCALE==='true'&&<React.Suspense fallback={<p role="status">Scale Setup লোড হচ্ছে…</p>}>
+      <ScaleBarcodeSettings shopId={shopId} products={items}/>
+    </React.Suspense>}
+    {import.meta.env.VITE_ENABLE_MUS03_MIXED_BUNDLES==='true'&&<React.Suspense fallback={<p role="status">Bundle লোড হচ্ছে…</p>}>
+      <MixedBundleManager shopId={shopId} products={items}/>
+    </React.Suspense>}
     {printSelection.length>0&&<React.Suspense fallback={<p>{t('catalogEx.previewLoading')}</p>}><StockLabels shopId={shopId} products={printSelection} onClose={()=>setPrintSelection([])}/></React.Suspense>}
   </div>;
 }
