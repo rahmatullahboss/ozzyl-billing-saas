@@ -133,7 +133,7 @@ test('POS-SMS-04: PG18 outbox, EMI due, dedupe, RLS and non-revoking links',
       [shopA,invoiceA]));
     assert.equal(active.rows[0].count,2,'Reissue must not revoke prior valid token');
 
-    const today=sms.dhakaDate(new Date());
+    const today=new Date(Date.now()+6*3_600_000).toISOString().slice(0,10);
     const plan=await scoped(shopA,tx=>emi.createEmiPlan(tx,shopA,invoiceA,userA,{
       frequency:'MONTHLY',firstDueOn:today,installmentCount:2,
       reason:'Disposable PG18 QA signed terms'}));
