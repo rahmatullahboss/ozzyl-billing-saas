@@ -148,6 +148,52 @@ test('POS-SMS-04: PG18 outbox, EMI due, dedupe, RLS and non-revoking links',
       "SELECT count(*)::int AS n FROM pos_sms_outbox WHERE shop_id=$1 AND event_type='EMI_DUE'",
       [shopA]));
     assert.equal(count.rows[0].n,1);
+    // Two concurrent real PostgreSQL schedulers may race for one NEW due.
+    // The unique transactional source identity must commit exactly one.
+    const invoiceConcurrent=randomUUID();
+    await owner!.query(
+      'INSERT INTO invoices(id,shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,'+
+      'tracked_order,customer_id,customer_name,customer_phone,delivery_stage) '+
+      "VALUES($1,$2,2,$3,50000,0,true,$4,'SMS Buyer','+8801712345678','PENDING')",
+      [invoiceConcurrent,shopA,userA,customerA]);
+    const planConcurrent=await scoped(shopA,tx=>emi.createEmiPlan(tx,shopA,
+      invoiceConcurrent,userA,{frequency:'MONTHLY',firstDueOn:today,
+        installmentCount:2,reason:'Concurrent disposable PG18 QA terms'}));
+    assert.ok(planConcurrent.planId);
+    const concurrent=await Promise.all([
+      scoped(shopA,tx=>sms.schedulePosEmiReminders(
+        tx,shopA,emi.readEmiPlan,new Date())),
+      scoped(shopA,tx=>sms.schedulePosEmiReminders(
+        tx,shopA,emi.readEmiPlan,new Date()))
+    ]);
+    assert.equal(concurrent.reduce((sum,n)=>sum+n,0),1,
+      'Two parallel schedules must insert exactly one newly-due job');
+    const competing=await scoped(shopA,tx=>tx.query(
+      "SELECT COUNT(*)::int AS n FROM pos_sms_outbox WHERE shop_id=$1 "+
+      "AND invoice_id=$2 AND event_type='EMI_DUE'",[shopA,invoiceConcurrent]));
+    assert.equal(competing.rows[0].n,1);
+    // Simulate power loss during provider POST: a stale lease is UNKNOWN,
+    // never silently rescheduled as a duplicate provider request.
+    const stale=(await owner!.query(
+      "SELECT id FROM pos_sms_outbox WHERE shop_id=$1 AND invoice_id=$2 "+
+      "AND event_type='EMI_DUE'",[shopA,invoiceConcurrent])).rows[0].id;
+    await owner!.query(
+      "UPDATE pos_sms_outbox SET state='LEASED',lease_token=$3,"+
+      "lease_until=clock_timestamp()-interval '3 minutes',attempts=1 "+
+      "WHERE shop_id=$1 AND id=$2",[shopA,stale,randomUUID()]);
+    await owner!.query('BEGIN');
+    await owner!.query("SELECT set_config('app.shop_id',$1,true)",[shopA]);
+    const recovered=await sms.reconcilePosSmsLeases(owner! as PoolClient,shopA);
+    await owner!.query('COMMIT');
+    assert.equal(recovered,1);
+    const quarantine=await scoped(shopA,tx=>tx.query(
+      'SELECT state,lease_token FROM pos_sms_outbox WHERE shop_id=$1 AND id=$2',
+      [shopA,stale]));
+    assert.equal(quarantine.rows[0].state,'UNKNOWN_ACCEPTANCE');
+    assert.equal(quarantine.rows[0].lease_token,null);
+    const afterRestart=await scoped(shopA,tx=>
+      sms.schedulePosEmiReminders(tx,shopA,emi.readEmiPlan,new Date()));
+    assert.equal(afterRestart,0,'Worker recovery must not create a fresh duplicate');
     const tamper=await scoped(shopA,tx=>
       tx.query("UPDATE pos_sms_outbox SET state='DELIVERED' WHERE shop_id=$1",[shopA])
         .then(()=>false).catch(()=>true));
