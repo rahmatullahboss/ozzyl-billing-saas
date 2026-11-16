@@ -9,7 +9,7 @@ const enabled=p.get('enabled')==='1';
 function Page(){
   const [handoff,setHandoff]=useState(false);
   return <div style={{maxWidth:620,margin:'auto',padding:12,fontFamily:'sans-serif'}}>
-    <G10ExchangeWorkspace shopId={id(1)} role={role} enabled={enabled}
+    <G10ExchangeWorkspace shopId={id(1)} actorUserId={id(p.get('otheruser')==='1'?9:8)} role={role} enabled={enabled}
       originalInvoices={[{id:id(2),label:'QA Original invoice',lines:[{
         id:id(3),label:'QA original piece',returnedBeforeMinor:'0'}]}]}
       replacementProducts={[{id:id(4),label:'QA replacement box'}]}

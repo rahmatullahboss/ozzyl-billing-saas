@@ -59,6 +59,8 @@ test('Owner upgrade: exact quote + recorded collection, one POST and single rece
   await x.getByRole('button',{name:'যাচাইকৃত এক্সচেঞ্জ সম্পন্ন করুন'}).click();
   await expect(x.getByText('সার্ভার নিশ্চিত করেছে', {exact:false})).toBeVisible();
   expect(requests).toEqual(['POST']);
+  expect(await page.evaluate(()=>Object.keys(localStorage).filter(
+    key=>key.startsWith('ozzyl.g10.pending-receipt.v1')).length)).toBe(0);
 });
 test('Owner downgrade remains blocked without real split refund writer',async({page})=>{
   await page.goto(url('?enabled=1&downgrade=1'));
@@ -81,4 +83,55 @@ test('Lost commit ACK: one POST, read-only GET, never duplicate exchange',async(
   await expect(x.getByText('পোস্টের ফল নিশ্চিত নয়',{exact:false})).toBeVisible();
   await x.getByRole('button',{name:'শুধু পূর্ববর্তী রসিদ যাচাই করুন'}).click();
   expect(requests).toEqual(['POST','GET','GET']);
+});
+
+test('Lost ACK recovery survives reload and remains isolated across logged-in users',async({page})=>{
+  await page.goto(url('?enabled=1'));
+  const methods:string[]=[];
+  await page.route('**/api/shops/**',route=>{
+    methods.push(route.request().method());
+    if(route.request().method()==='POST')return route.abort('failed');
+    return route.fulfill({status:404,contentType:'application/json',
+      body:'{"committed":false}'});
+  });
+  const x=await form(page);
+  await x.getByLabel('এখন নথিভুক্ত আদায়',{exact:false}).fill('1000');
+  await x.getByLabel('আদায়ের মাধ্যম').selectOption('MANUAL_MOBILE');
+  await x.getByRole('button',{name:'যাচাইকৃত এক্সচেঞ্জ সম্পন্ন করুন'}).click();
+  await expect(x.getByText('পোস্টের ফল নিশ্চিত নয়',{exact:false})).toBeVisible();
+  const before=await page.evaluate(()=>Object.keys(localStorage).filter(
+    key=>key.startsWith('ozzyl.g10.pending-receipt.v1')));
+  expect(before).toHaveLength(1);
+  await page.reload();
+  await expect(page.getByRole('button',{name:'শুধু পূর্ববর্তী রসিদ যাচাই করুন'})).toBeVisible();
+  await expect(page.getByRole('button',{name:'মূল্য ও স্টক যাচাই'})).toBeDisabled();
+  expect(methods).toEqual(['POST','GET']);
+  await page.goto(url('?enabled=1&otheruser=1'));
+  await expect(page.getByRole('button',{name:'শুধু পূর্ববর্তী রসিদ যাচাই করুন'})).toHaveCount(0);
+  await page.goto(url('?enabled=1'));
+  await expect(page.getByRole('button',{name:'শুধু পূর্ববর্তী রসিদ যাচাই করুন'})).toBeVisible();
+  await page.getByRole('button',{name:'শুধু পূর্ববর্তী রসিদ যাচাই করুন'}).click();
+  expect(methods).toEqual(['POST','GET','GET']);
+});
+test('Storage blocked: no exchange POST and clear fail-closed warning',async({page})=>{
+  await page.addInitScript(()=>{
+    const original=Storage.prototype.setItem;
+    Storage.prototype.setItem=function(key,value){
+      if(key.startsWith('ozzyl.g10.pending-receipt.v1'))
+        throw new DOMException('Storage rejected','QuotaExceededError');
+      return original.call(this,key,value);
+    };
+  });
+  let posts=0;
+  await page.route('**/api/shops/**',route=>{
+    if(route.request().method()==='POST')posts++;
+    return route.fulfill({status:404,body:'{}'});
+  });
+  await page.goto(url('?enabled=1'));
+  const x=await form(page);
+  await x.getByLabel('এখন নথিভুক্ত আদায়',{exact:false}).fill('1000');
+  await x.getByLabel('আদায়ের মাধ্যম').selectOption('MANUAL_MOBILE');
+  await x.getByRole('button',{name:'যাচাইকৃত এক্সচেঞ্জ সম্পন্ন করুন'}).click();
+  await expect(x.getByText('G10_RECOVERY_WRITE_FAILED')).toBeVisible();
+  expect(posts).toBe(0);
 });
