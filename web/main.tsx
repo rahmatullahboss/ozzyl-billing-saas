@@ -137,6 +137,8 @@ function App(){
   // never this token, determine Dealer/Admin authority.
   const [platformScope,setPlatformScope]=useState(()=>crypto.randomUUID());
   const [view,setViewState]=useState<AppView>('billing');
+  // A00-owned customer-to-EMI navigation; no invoice identifier in browser URL.
+  const [emiFocus,setEmiFocus]=useState<{shopId:string;invoiceId:string}|null>(null);
   // Keep the canonical signed-in URL contract, including the new /app/shifts page.
   function setView(next:AppView){
     const activeShop=session?.shops.find(s=>s.id===shopId)??session?.shops[0];
@@ -851,7 +853,7 @@ function App(){
           <button className={view==='online-store'?'active':''} onClick={()=>setView('online-store')}><ShoppingBag size={18}/>{t('nav.onlineStore')}</button>
           <button className={view==='stock'?'active':''} onClick={()=>setView('stock')}><Package size={18}/>{t('nav.stock')}</button>
           <button className={view==='warranty'?'active':''} onClick={()=>setView('warranty')}><Shield size={18}/>{t('nav.warranty')}</button>
-          {SHOWROOM_EMI_UI_ENABLED&&<button className={view==='emi'?'active':''} onClick={()=>setView('emi')}><Wallet size={18}/>{t('nav.emi')}</button>}
+          {SHOWROOM_EMI_UI_ENABLED&&<button className={view==='emi'?'active':''} onClick={()=>{setEmiFocus(null);setView('emi');}}><Wallet size={18}/>{t('nav.emi')}</button>}
           <button className={view==='audit'?'active':''} onClick={()=>setView('audit')}><Shield size={18}/>{t('nav.audit')}</button>
           <button className={view==='branding'?'active':''} onClick={()=>setView('branding')}><Settings2 size={18}/>{t('nav.branding')}</button></>}
         <button className={view==='settings'?'active':''} onClick={()=>setView('settings')}><Shield size={18}/>{t('nav.settings')}</button>
@@ -863,7 +865,7 @@ function App(){
     <main className="content">
       <MobileAppNavigation view={view} owner={!!owner} admin={session.isPlatformAdmin}
         shopName={shop.name} userName={session.user.name}
-        onNavigate={next=>{setView(next);window.scrollTo({top:0,behavior:'instant'});}}
+        onNavigate={next=>{if(next==='emi')setEmiFocus(null);setView(next);window.scrollTo({top:0,behavior:'instant'});}}
         onLogout={()=>{void post('/auth/logout',{}).then(()=>{window.history.replaceState(null,'','/login');setSession(null);setReceipt(null);}).catch(e=>setError((e as Error).message));}}/>
       <header className="topbar"><div className="location">{view==='billing'&&<button type="button" className="billing-back-button" onClick={()=>setView(owner?'dashboard':'today')}>{t(owner?'app.backDashboard':'app.backToday')}</button>}{t('common.shop')} <ChevronRight size={14}/> {t(viewLabels[view])}</div><ThemeToggle compact/><LanguageSwitcher compact/>{view==='billing'&&<button type="button" className="billing-logout-button" onClick={()=>post('/auth/logout',{}).then(()=>{window.history.replaceState(null,'','/login');setSession(null);setReceipt(null);}).catch(e=>setError((e as Error).message))}><LogOut size={15}/>{t('common.logout')}</button>}<div className="profile"><span className="avatar">{session.user.name.slice(0,1)}</span><div><strong>{session.user.name}</strong><small>{t(owner?'common.owner':'common.cashier')}</small></div></div></header>
       <div className="page">
@@ -979,7 +981,8 @@ function App(){
           <h2 className="sectiontitle">{t('app.bills')}</h2><BillTable bills={report?.bills||[]} open={openBill}/>{report?.truncated&&<p>{t('app.first500')}</p>}
         </>}
         {view==='shifts'&&<React.Suspense fallback={<p role="status">{t('app.cashShiftLoading')}</p>}><CashShifts key={shop.id} shopId={shop.id} active={subscriptionCanBill(shop)} owner={!!owner}/></React.Suspense>}
-        {view==='customers'&&<React.Suspense fallback={<p role="status">{t('app.loadingCustomers')}</p>}><CustomerManagement key={shop.id} shopId={shop.id} owner={!!owner} onStartBill={c=>{setRows([mkRow()]);setDiscountMode('NONE');setDiscountValue('');setCustomer(fromCustomer(c));setView('billing');}}/></React.Suspense>}
+        {view==='customers'&&<React.Suspense fallback={<p role="status">{t('app.loadingCustomers')}</p>}><CustomerManagement key={shop.id} shopId={shop.id} owner={!!owner} onStartBill={c=>{setRows([mkRow()]);setDiscountMode('NONE');setDiscountValue('');setCustomer(fromCustomer(c));setView('billing');}}
+          onOpenEmi={SHOWROOM_EMI_UI_ENABLED&&owner?(invoiceId)=>{setEmiFocus({shopId:shop.id,invoiceId});setView('emi');}:undefined}/></React.Suspense>}
         {view==='orders'&&owner&&<React.Suspense fallback={<p role="status">{t('app.loadingDues')}</p>}><TrackedOrders key={shop.id} shopId={shop.id} shopName={shop.name} active={subscriptionCanBill(shop)}/></React.Suspense>}
         {view==='expenses'&&owner&&<React.Suspense fallback={<p role="status">{t('app.loadingExpenses')}</p>}><ExpenseManagement key={shop.id} shopId={shop.id} active={subscriptionCanBill(shop)} shopName={shop.name}/></React.Suspense>}
         {view==='purchases'&&owner&&<React.Suspense fallback={<p role="status">{t('app.loadingPurchases')}</p>}><SupplierPurchases key={shop.id} shopId={shop.id} active={subscriptionCanBill(shop)}/></React.Suspense>}
@@ -997,7 +1000,8 @@ function App(){
         {view==='online-store'&&owner&&<React.Suspense fallback={<p role="status">লোড হচ্ছে...</p>}><OnlineStoreSettings key={shop.id} shopId={shop.id}/></React.Suspense>}
         {view==='stock'&&owner&&<StockAlertsPanel shopId={shop.id} onStockChange={()=>void loadProducts()} onOpenStockAdjustment={productId=>{setStockAdjustTarget(productId);setCatalogTab('products');setView('catalog');}}/>}
         {view==='warranty'&&owner&&<React.Suspense fallback={<p role="status">{t('common.loading')}</p>}><WarrantyManagement key={shop.id} shopId={shop.id}/></React.Suspense>}
-        {view==='emi'&&owner&&SHOWROOM_EMI_UI_ENABLED&&<React.Suspense fallback={<p role="status">{t('common.loading')}</p>}><ShowroomEmiDashboard key={shop.id} shopId={shop.id} shopName={shop.name} owner={true} active={subscriptionCanBill(shop)}/></React.Suspense>}
+        {view==='emi'&&owner&&SHOWROOM_EMI_UI_ENABLED&&<React.Suspense fallback={<p role="status">{t('common.loading')}</p>}><ShowroomEmiDashboard key={shop.id} shopId={shop.id} shopName={shop.name} owner={true}
+          active={subscriptionCanBill(shop)} focusInvoiceId={emiFocus?.shopId===shop.id?emiFocus.invoiceId:null}/></React.Suspense>}
         {view==='audit'&&owner&&<AuditViewer shopId={shop.id}/>}
         {view==='branding'&&owner&&<><div className="heading"><div><div className="eyebrow">RECEIPT STUDIO</div><h1>{t('nav.branding')}</h1><p>{t('app.brandingHelp')}</p></div></div><React.Suspense fallback={<p role="status">{t('app.loadingBranding')}</p>}><BrandingSettings shopId={shop.id} onSaved={profile=>{setSession(current=>current?{...current,shops:current.shops.map(s=>s.id===shop.id?{...s,name:profile.name}:s)}:current);setPrintPaper(profile.defaultPaper);setPrintTemplate(resolvedTemplateForPaper(profile.defaultPaper,profile.defaultTemplate));}}/></React.Suspense><TaxSettings shopId={shop.id}/></>}
         {view==='settings'&&<AccountSettings shop={shop} user={session.user} owner={!!owner}
