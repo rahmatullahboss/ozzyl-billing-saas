@@ -52,6 +52,67 @@ async function guard<T>(reply:{code:(status:number)=>{send:(body:unknown)=>unkno
  }
 }
 export function registerElectronicsSerialRoutes(app:FastifyInstance){
+ // Low-PII, tenant-bound exact-unit picker shared by Web and Capacitor.
+ // AVAILABLE is visible to active cashiers; an allocated invoice requires owner.
+ // Existing bill refund UI needs its original invoice-line IDs. Restrict
+ // ordinary cashiers to invoices actually issued by them TODAY.
+ app.get('/api/shops/:shopId/warranty/invoice-serial-lines',(req,reply)=>guard(reply,async()=>{
+   reply.header('cache-control','private, no-store');
+   const {shopId}=params.parse(req.params);
+   const actor=await shopActor(req,shopId);
+   if(!actor)throw new SerialApiError(403,'FORBIDDEN','Shop membership required');
+   const q=z.strictObject({invoiceId:electronicsUuid}).parse(req.query);
+   if(!ready())return {lines:[]};
+   if(!await schemaReady(shopId))fail(503,'SERIAL_SCHEMA_NOT_READY');
+   return scopedTx(shopId,async tx=>{
+     const permitted=await tx.query(`SELECT 1 FROM invoices
+       WHERE shop_id=$1 AND id=$2 AND
+        ($3::text='OWNER' OR (cashier_user_id=$4 AND
+          (created_at AT TIME ZONE 'Asia/Dhaka')::date=
+          (now() AT TIME ZONE 'Asia/Dhaka')::date))`,
+       [shopId,q.invoiceId,actor.role,actor.id]);
+     if(!permitted.rowCount)fail(404,'INVOICE_NOT_FOUND');
+     const r=await tx.query(`SELECT l.id AS "invoiceLineId",l.product_id AS "productId",
+       l.description,l.quantity::text AS quantity,COUNT(u.id)::int AS "serialCount"
+       FROM invoice_lines l JOIN electronics_product_profiles p
+         ON p.shop_id=l.shop_id AND p.product_id=l.product_id AND p.serial_tracking_enabled=true
+       LEFT JOIN electronics_serial_units u ON u.shop_id=l.shop_id
+         AND u.invoice_line_id=l.id AND u.state='DELIVERED'
+       WHERE l.shop_id=$1 AND l.invoice_id=$2
+       GROUP BY l.id,l.product_id,l.description,l.quantity,l.line_no
+       ORDER BY l.line_no LIMIT 50`,[shopId,q.invoiceId]);
+     return {lines:r.rows};
+   },{readOnly:true});
+ }));
+ app.get('/api/shops/:shopId/warranty/serial-options',(req,reply)=>guard(reply,async()=>{
+   reply.header('cache-control','private, no-store');
+   const {shopId}=params.parse(req.params);
+   const actor=await shopActor(req,shopId);
+   if(!actor)throw new SerialApiError(403,'FORBIDDEN','Shop membership required');
+   const q=z.strictObject({
+     productId:electronicsUuid,
+     state:z.enum(['AVAILABLE','ALLOCATED','DELIVERED']).default('AVAILABLE'),
+     invoiceLineId:electronicsUuid.optional()
+   }).parse(req.query);
+   if(q.state!=='AVAILABLE'&&actor.role!=='OWNER')fail(403,'OWNER_REQUIRED');
+   if(q.state!=='AVAILABLE'&&!q.invoiceLineId)fail(422,'INVOICE_LINE_REQUIRED');
+   if(!ready())return {tracked:false,units:[]};
+   if(!await schemaReady(shopId))fail(503,'SERIAL_SCHEMA_NOT_READY');
+   return scopedTx(shopId,async tx=>{
+     const cfg=await tx.query<{serial_tracking_enabled:boolean}>(`
+       SELECT serial_tracking_enabled FROM electronics_product_profiles
+       WHERE shop_id=$1 AND product_id=$2`,[shopId,q.productId]);
+     const tracking=cfg.rows[0]?.serial_tracking_enabled===true;
+     if(!tracking)return {tracked:false,units:[]};
+     const r=await tx.query<{id:string;serial_number:string}>(`
+       SELECT u.id,u.serial_number FROM electronics_serial_units u
+       WHERE u.shop_id=$1 AND u.product_id=$2 AND u.state=$3
+         AND ($4::uuid IS NULL OR u.invoice_line_id=$4)
+       ORDER BY u.serial_key,u.id LIMIT 500`,
+       [shopId,q.productId,q.state,q.state!=='AVAILABLE'?q.invoiceLineId:null]);
+     return {tracked:true,units:r.rows.map(x=>({id:x.id,serialNumber:x.serial_number}))};
+   },{readOnly:true});
+ }));
  app.get('/api/shops/:shopId/warranty/serial-capability',(req,reply)=>guard(reply,async()=>{
    const {shopId}=params.parse(req.params);await actorFor(req,shopId);
    return {enabled:ready()&&await schemaReady(shopId)};

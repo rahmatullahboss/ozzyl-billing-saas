@@ -3,6 +3,7 @@ import {ArrowRight,Barcode,CalendarDays,Check,ChevronDown,Keyboard,Package,Plus,
 import {calculateLines,formatBDT,takaToMinor} from '../src/money.js';
 import {formatStockQuantity,UNIT_LABEL,defaultCartQuantity,baseUnitsToQuantity,quantityToBaseUnits} from '../shared/quantity-units.js';
 import type {ShopProduct} from './StoreTools.js';
+import {SerialSelection} from './SerialSelection.js';
 import {usePosKeyboardShortcuts,PosShortcutHints,PosSearchFeedback} from './retail/PosEnhancements.js';
 import {ProductImageThumbnail} from './retail/ProductImageThumbnail.js';
 import {KeyboardBarcodeCollector} from './retail/barcode-capture.js';
@@ -19,7 +20,7 @@ import {useLanguage} from './i18n.js';
 import {G11CouponCheckoutField,type G11CheckoutLine,type G11CheckoutQuote} from './G11CouponCheckoutField.js';
 import {G11LoyaltyCheckoutField} from './G11LoyaltyCheckoutField.js';
 
-export type BillingRow={id:string;description:string;quantity:string;price:string;productId?:string;saveToCatalog?:boolean};
+export type BillingRow={id:string;description:string;quantity:string;price:string;productId?:string;saveToCatalog?:boolean;serialNumbers?:string[]};
 
 export type BillingWorkspaceProps={
   shopId:string;
@@ -61,6 +62,7 @@ export type BillingWorkspaceProps={
   subscriptionBlocked:boolean;
   onChangeRow:(id:string,key:'description'|'quantity'|'price',value:string)=>void;
   onChooseProduct:(rowId:string,productId:string)=>void;
+  onSerialNumbersChange:(rowId:string,serialNumbers:string[])=>void;
   canSaveCatalog:boolean;
   onToggleCatalogSave:(rowId:string,checked:boolean)=>void;
   onAddRow:()=>void;
@@ -83,8 +85,9 @@ function amountForRow(row:BillingRow):number|null{
   catch{return null;}
 }
 
-function BillingItem({row,index,count,locked,products,onChangeRow,onChooseProduct,onRemoveRow,canSaveCatalog,onToggleCatalogSave}:{
-  row:BillingRow;index:number;count:number;locked:boolean;products:ShopProduct[];
+function BillingItem({row,index,count,locked,products,shopId,onChangeRow,onChooseProduct,onSerialNumbersChange,onRemoveRow,canSaveCatalog,onToggleCatalogSave}:{
+  row:BillingRow;index:number;count:number;locked:boolean;products:ShopProduct[];shopId:string;
+  onSerialNumbersChange:BillingWorkspaceProps['onSerialNumbersChange'];
   onChangeRow:BillingWorkspaceProps['onChangeRow'];
   onChooseProduct:BillingWorkspaceProps['onChooseProduct'];
   onRemoveRow:BillingWorkspaceProps['onRemoveRow'];
@@ -135,11 +138,14 @@ function BillingItem({row,index,count,locked,products,onChangeRow,onChooseProduc
     <strong className="pos-line-total">{lineTotal===null?'—':formatBDT(lineTotal)}</strong>
     <button type="button" className="pos-remove" disabled={locked||count===1} aria-label={t('bill.item')+' '+(index+1)+' '+t('bill.removeVerb')}
       title={t('bill.removeItem')} onClick={()=>onRemoveRow(row.id)}><Trash2 size={16}/></button>
+    {row.productId&&<SerialSelection shopId={shopId} productId={row.productId}
+      quantity={row.quantity} value={row.serialNumbers??[]}
+      onChange={serials=>onSerialNumbersChange(row.id,serials)} disabled={locked}/>}
   </div>;
 }
 
 export function BillingWorkspace({
-  shopId,customer,onChangeCustomer,walkInAllowed,walkIn,onChangeWalkIn,rows,products,total,netTotal,discountMode,discountValue,discountMinor,discountError,couponCode,couponQuote,couponSignature,couponLines,couponCustomerId,onCouponCode,onCouponQuote,loyaltyMode,loyaltyPoints,loyaltyReferralCode,onLoyaltyMode,onLoyaltyPoints,onLoyaltyReferralCode,onLoyaltyPointDiscount,onDiscountMode,onDiscountValue,method,taxEnabled=false,scanValue,scanBusy,busy,locked:requestLocked,postedBillNumber,heldCarts=[],onHold,onResumeHeld,onDiscardHeld,subscriptionBlocked,onChangeRow,onChooseProduct,
+  shopId,customer,onChangeCustomer,walkInAllowed,walkIn,onChangeWalkIn,rows,products,total,netTotal,discountMode,discountValue,discountMinor,discountError,couponCode,couponQuote,couponSignature,couponLines,couponCustomerId,onCouponCode,onCouponQuote,loyaltyMode,loyaltyPoints,loyaltyReferralCode,onLoyaltyMode,onLoyaltyPoints,onLoyaltyReferralCode,onLoyaltyPointDiscount,onDiscountMode,onDiscountValue,method,taxEnabled=false,scanValue,scanBusy,busy,locked:requestLocked,postedBillNumber,heldCarts=[],onHold,onResumeHeld,onDiscardHeld,subscriptionBlocked,onChangeRow,onChooseProduct,onSerialNumbersChange,
   canSaveCatalog,onToggleCatalogSave,onAddRow,onRemoveRow,onQuickAdd,onQuickAddProduct,onChangeMethod,onChangeScan,onScan,onScanCode,onScanBatch,onSubmit,onAdvanced,onReset
 }:BillingWorkspaceProps){
   const {t,language,number}=useLanguage();
@@ -325,7 +331,8 @@ export function BillingWorkspace({
           <div className="pos-lines-scroll" role="region" aria-label={t('bill.items')} tabIndex={0}>
             <div className="pos-line-head"><span>#</span><span>{t('bill.productService')}</span><span>{t('bill.quantity')}</span><span>{t('bill.price')} (৳)</span><span>{t('bill.total')}</span><span/></div>
             {rows.map((row,i)=><BillingItem key={row.id} row={row} index={i} count={rows.length}
-              locked={locked} products={products} onChangeRow={onChangeRow} onChooseProduct={onChooseProduct} onRemoveRow={onRemoveRow}
+              locked={locked} products={products} shopId={shopId} onChangeRow={onChangeRow} onChooseProduct={onChooseProduct}
+              onSerialNumbersChange={onSerialNumbersChange} onRemoveRow={onRemoveRow}
               canSaveCatalog={canSaveCatalog} onToggleCatalogSave={onToggleCatalogSave}/>)}
           </div>
           <div className="pos-items-footer">

@@ -119,7 +119,7 @@ test('G10 exchange binds original returned serial and replacement sale in the ca
     if(sql.includes('FROM electronics_product_profiles'))return row(policy);
     if(sql.includes('FROM invoice_lines'))return row({id:LINE});
     if(sql.includes('UPDATE electronics_serial_units')){
-      called.push(String(sql.includes('state=$4')?values[2]:values[1]));
+      called.push(String(sql.includes("AND state='DELIVERED'")?values[1]:values[2]));
       return row({id:UNIT,handover_line_id:HANDOVER});
     }
     return row({});

@@ -4,6 +4,7 @@ import {scopedTx} from '../db.js';
 import {g11CouponAwareInvoiceTx,g11CompensateCouponInvoiceTx} from '../g11-coupon-aware-financial-tx.js';
 import {compensateLoyaltyInvoiceTx} from '../g11-loyalty-repository.js';
 import {MAX_PIECES} from '../stock.js';
+import {applyCanonicalFullReturnedSerials} from '../electronics-serial-canonical.js';
 import {lockStockCount,saleMovementsForVoid,setStockPieces} from '../stock-repository.js';
 import {redactAuditText} from './audit-repository.js';
 import {
@@ -147,6 +148,11 @@ export async function performFullRefundTx(
        RETURNING id,invoice_id,amount_minor::text,method,reason,reference,recorded_at`,
       [actor.shopId,invoiceId,actor.id,invoice.cashier_user_id,total,input.method,input.reason,input.reference??null]);
     const restoredLines=await restoreRefundStock(tx,actor.shopId,actor.id,invoiceId);
+    await applyCanonicalFullReturnedSerials(tx,actor.shopId,invoiceId,actor.id,
+      (input.receivedSerials??[]).map(item=>({
+        invoiceLineId:item.invoiceLineId,quantity:String(item.serialNumbers.length),
+        serialNumbers:item.serialNumbers
+      })));
     const updated=await tx.query(
       "UPDATE invoices SET status='REFUNDED' WHERE shop_id=$1 AND id=$2 AND status='POSTED'",
       [actor.shopId,invoiceId]);

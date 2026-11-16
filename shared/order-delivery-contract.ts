@@ -28,6 +28,7 @@ export interface OrderLineInput {
   unitPriceMinor:number;
   productId?:string;
   requiresDelivery:boolean; // false for services / no tangible handover
+  serialNumbers?:string[]; // exact physical units; server requires them only when tracking is ON
 }
 export interface OrderPaymentInput {
   amountMinor:number; // positive integer poisha
@@ -102,6 +103,7 @@ export interface TrackedOrderPaymentDto {
 export interface TrackedOrderHandoverLineInput {
   invoiceLineId:string;
   quantity:OrderLineQuantity;
+  serialNumbers?:string[];
 }
 export interface TrackedOrderHandoverInput {
   items:TrackedOrderHandoverLineInput[];

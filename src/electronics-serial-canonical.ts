@@ -1,0 +1,161 @@
+/**
+ * POS-ELEC-05 adapters ONLY. All calls take the caller's canonical invoice /
+ * handover / return PostgreSQL transaction. This module never changes money,
+ * physical stock, reservations or the original invoice.
+ */
+import type {PoolClient} from 'pg';
+import {allocateSaleSerials,handoverAllocatedSerials,releaseAllocatedSerials,
+  quarantineReturnedSerials,releaseInspectedReturnSerial,verifySerialBatch,
+  SerialIntegrityError} from './electronics-serial-domain.js';
+
+type Tx=Pick<PoolClient,'query'>;
+export type SerialLine={invoiceLineId:string;productId?:string|null;quantity:string;serialNumbers?:string[]};
+export type SerialHandover={invoiceLineId:string;quantity:string;serialNumbers?:string[];handoverLineId:string};
+export type SerialReturned={invoiceLineId:string;quantity:string;receivedQuantity:string;
+  serialNumbers?:string[];releaseSerialNumbers?:string[];restockable:boolean};
+const fail=(code:string):never=>{throw new SerialIntegrityError(code,code);};
+export const serialPostingEnabled=()=>process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED==='1';
+function rejectIfOff(lines:readonly {serialNumbers?:string[];releaseSerialNumbers?:string[]}[]){
+ if(lines.some(l=>l.serialNumbers?.length||l.releaseSerialNumbers?.length))
+   fail('SERIAL_FEATURE_DISABLED');
+}
+async function tracked(tx:Tx,shopId:string,productId:string|null|undefined){
+ if(!productId)return false;
+ const r=await tx.query<{serial_tracking_enabled:boolean}>(
+   'SELECT serial_tracking_enabled FROM electronics_product_profiles WHERE shop_id=$1 AND product_id=$2',
+   [shopId,productId]);
+ return r.rows[0]?.serial_tracking_enabled===true;
+}
+export async function allocateCanonicalInvoiceSerials(
+ tx:Tx,shopId:string,actorId:string,lines:SerialLine[],reservedUntilHandover:boolean,saleAt:Date
+){
+ if(!serialPostingEnabled()){rejectIfOff(lines);return;}
+ for(const line of lines){
+   if(!line.productId){
+     if(line.serialNumbers?.length)fail('SERIAL_PRODUCT_REQUIRED');
+     continue;
+   }
+   await allocateSaleSerials(tx,shopId,line.productId,line.invoiceLineId,line.quantity,
+     line.serialNumbers??[],actorId,reservedUntilHandover,saleAt);
+ }
+}
+/** Exact serial subset must match the canonical immutable handover quantity. */
+export async function handoverCanonicalSerials(
+ tx:Tx,shopId:string,invoiceId:string,actorId:string,
+ lines:SerialHandover[],handedOverOn:string
+){
+ if(!serialPostingEnabled()){rejectIfOff(lines);return;}
+ const when=new Date(handedOverOn+'T00:00:00+06:00');
+ if(!Number.isFinite(when.getTime()))fail('SERIAL_HANDOVER_DATE_INVALID');
+ for(const line of lines){
+   const r=await tx.query<{product_id:string|null}>(
+     'SELECT product_id FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2 AND id=$3',
+     [shopId,invoiceId,line.invoiceLineId]);
+   if(!r.rowCount)fail('SERIAL_INVOICE_LINE_MISMATCH');
+   const productId=r.rows[0].product_id;
+   if(!productId){
+     if(line.serialNumbers?.length)fail('SERIAL_PRODUCT_REQUIRED');
+     continue;
+   }
+   const enabled=await tracked(tx,shopId,productId);
+   if(!enabled){
+     if(line.serialNumbers?.length)fail('SERIAL_TRACKING_DISABLED');
+     continue;
+   }
+   const serials=verifySerialBatch(line.serialNumbers??[],line.quantity);
+   await handoverAllocatedSerials(tx,shopId,productId,line.invoiceLineId,
+     line.handoverLineId,when,serials,actorId);
+ }
+}
+/** Release all still-ALLOCATED units on a fully cancelled/refunded order.
+ * Call after the canonical reservation writer validated/released quantities.
+ */
+export async function releaseAllCanonicalInvoiceSerials(
+ tx:Tx,shopId:string,invoiceId:string,actorId:string
+){
+ if(!serialPostingEnabled())return;
+ const r=await tx.query<{invoice_line_id:string;serial_number:string}>(`
+   SELECT u.invoice_line_id,u.serial_number FROM electronics_serial_units u
+   JOIN invoice_lines l ON l.shop_id=u.shop_id AND l.id=u.invoice_line_id
+   WHERE u.shop_id=$1 AND l.invoice_id=$2 AND u.state='ALLOCATED'
+   ORDER BY u.invoice_line_id,u.serial_key FOR UPDATE OF u`,[shopId,invoiceId]);
+ const byLine=new Map<string,string[]>();
+ for(const v of r.rows)byLine.set(v.invoice_line_id,[...(byLine.get(v.invoice_line_id)??[]),v.serial_number]);
+ for(const [lineId,serials] of byLine)
+   await releaseAllocatedSerials(tx,shopId,lineId,serials,actorId);
+}
+/** Apply exact chosen returned units ONLY after the canonical return writer
+ * already checked physical receipt, history, credit and stock movements.
+ * One received serialized unit may not be accepted without its actual serial.
+ */
+export async function applyCanonicalReturnedSerials(
+ tx:Tx,shopId:string,invoiceId:string,actorId:string,items:SerialReturned[]
+){
+ if(!serialPostingEnabled()){rejectIfOff(items);return;}
+ for(const item of items){
+   const r=await tx.query<{product_id:string|null}>(`
+     SELECT product_id FROM invoice_lines
+     WHERE shop_id=$1 AND invoice_id=$2 AND id=$3`,
+     [shopId,invoiceId,item.invoiceLineId]);
+   if(!r.rowCount)fail('SERIAL_RETURN_LINE_MISMATCH');
+   if(!await tracked(tx,shopId,r.rows[0].product_id)){
+     if(item.serialNumbers?.length||item.releaseSerialNumbers?.length)
+       fail('SERIAL_TRACKING_DISABLED');
+     continue;
+   }
+   const received=verifySerialBatch(item.serialNumbers??[],item.receivedQuantity);
+   const unhanded=Number(item.quantity)-Number(item.receivedQuantity);
+   const released=verifySerialBatch(item.releaseSerialNumbers??[],unhanded);
+   if(new Set([...received,...released]).size!==received.length+released.length)
+     fail('SERIAL_DUPLICATE_IN_RETURN');
+   if(released.length)await releaseAllocatedSerials(tx,shopId,item.invoiceLineId,released,actorId);
+   if(received.length){
+     await quarantineReturnedSerials(tx,shopId,item.invoiceLineId,received,actorId,item.restockable);
+     if(item.restockable){
+       for(const serial of received)
+         await releaseInspectedReturnSerial(tx,shopId,serial,actorId,
+           'Inspected physical return and canonical stock movement recorded');
+     }
+   }
+ }
+}
+/** Returns are all-or-nothing on a complete order; all remaining ALLOCATED
+ * units are released, and every handed-over serial must be explicitly received.
+ */
+export async function applyCanonicalFullReturnedSerials(
+ tx:Tx,shopId:string,invoiceId:string,actorId:string,
+ received:Array<{invoiceLineId:string;quantity:string;serialNumbers?:string[]}>
+){
+ if(!serialPostingEnabled()){rejectIfOff(received);return;}
+ // Full return (including ordinary retail refund) must identify every
+ // previously delivered serialized physical unit, not just whichever ones
+ // the operator lists. Count is proved against the serial's original invoice.
+ const required=await tx.query<{invoice_line_id:string;units:string}>(`
+   SELECT u.invoice_line_id,COUNT(*)::text AS units
+   FROM electronics_serial_units u JOIN invoice_lines l
+     ON l.shop_id=u.shop_id AND l.id=u.invoice_line_id
+   WHERE u.shop_id=$1 AND l.invoice_id=$2 AND u.state='DELIVERED'
+   GROUP BY u.invoice_line_id`,[shopId,invoiceId]);
+ const proposed=new Map(received.map(item=>[item.invoiceLineId,item]));
+ if(proposed.size!==received.length)fail('SERIAL_DUPLICATE_RETURN_LINE');
+ for(const row of required.rows){
+   const chosen=proposed.get(row.invoice_line_id);
+   if(!chosen||chosen.serialNumbers?.length!==Number(row.units))
+     fail('SERIAL_FULL_RETURN_EVIDENCE_REQUIRED');
+ }
+ await releaseAllCanonicalInvoiceSerials(tx,shopId,invoiceId,actorId);
+ for(const item of received){
+   const product=await tx.query<{product_id:string|null}>(`
+     SELECT product_id FROM invoice_lines
+     WHERE shop_id=$1 AND invoice_id=$2 AND id=$3`,[shopId,invoiceId,item.invoiceLineId]);
+   if(!product.rowCount)fail('SERIAL_RETURN_LINE_MISMATCH');
+   if(!await tracked(tx,shopId,product.rows[0].product_id)){
+     if(item.serialNumbers?.length)fail('SERIAL_TRACKING_DISABLED');
+     continue;
+   }
+   const serials=verifySerialBatch(item.serialNumbers??[],item.quantity);
+   await quarantineReturnedSerials(tx,shopId,item.invoiceLineId,serials,actorId,true);
+   for(const serial of serials)await releaseInspectedReturnSerial(
+     tx,shopId,serial,actorId,'Inspected complete return and canonical stock movement recorded');
+ }
+}

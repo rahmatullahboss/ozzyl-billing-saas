@@ -17,6 +17,8 @@ import {issueIdentityToken,useIdentityToken,hashIdentityToken} from './identity.
 import {sendIdentityMail} from './mail.js';
 import { makeCsv } from './csv.js';
 import {reverseInvoiceStock,StockError,MAX_PIECES} from './stock.js';
+import {allocateCanonicalInvoiceSerials,serialPostingEnabled} from './electronics-serial-canonical.js';
+import {SerialIntegrityError} from './electronics-serial-domain.js';
 import {quantityToBaseUnits,type UnitCode} from '../shared/quantity-units.js';
 import {normalizeRetailScan,validatedManufacturerBarcodes,type ManufacturerBarcode} from '../shared/barcode-standards.js';
 import {replaceManufacturerBarcodes} from './barcode-alias-repository.js';
@@ -104,6 +106,7 @@ const billInput = z.object({
     quantity: z.string(),
     unitPriceMinor: z.number().int().nonnegative().safe().max(10_000_000_000),
     productId: z.string().uuid().optional(),
+    serialNumbers:z.array(z.string().trim().min(4).max(120)).max(50).optional(),
     // Owner opt-in: atomically remember a free-text sale as an untracked catalog item.
     saveToCatalog: z.boolean().optional()
   })).min(1).max(50),
@@ -406,7 +409,17 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
        /^g11_/.test(String((error as {constraint?:string}).constraint??'')))
       return reply.code(409).send({code:'G11_LOYALTY_DUPLICATE',
         message:'এই গ্রাহক পুরস্কার বা রেফারেল দাবি আগে নথিভুক্ত হয়েছে'});
-    if (error instanceof HttpError || error instanceof StockError || error instanceof GoogleAuthError || error instanceof TaxError || error instanceof CustomerError) return reply.code(error.statusCode).send({code:error.code,message:error.message});
+    if(error&&typeof error==='object'&&
+       (error as {code?:string}).code==='23514'&&
+       /^SERIAL_/.test((error as Error).message))
+      return reply.code(409).send({code:'SERIAL_STOCK_CONFLICT',
+        message:'Serial / IMEI এবং মূল স্টক হিসাব মিলছে না'});
+    if(error&&typeof error==='object'&&
+       (error as {code?:string}).code==='23505'&&
+       /^(electronics_serial|warranty_claim_serial)/.test(String((error as {constraint?:string}).constraint??'')))
+      return reply.code(409).send({code:'SERIAL_DUPLICATE',
+        message:'এই serial / IMEI আগে নথিভুক্ত হয়েছে'});
+    if (error instanceof HttpError || error instanceof StockError || error instanceof SerialIntegrityError || error instanceof GoogleAuthError || error instanceof TaxError || error instanceof CustomerError) return reply.code(error.statusCode).send({code:error.code,message:error.message});
     if (error && typeof error === 'object' && 'statusCode' in error && typeof error.statusCode === 'number' && error.statusCode < 500) return reply.code(error.statusCode).send({code:'INVALID_REQUEST',message:'অনুরোধ সঠিক নয়'});
     request.log.error({err:error},'Request failed');
     return reply.code(500).send({code:'INTERNAL_ERROR',message:'সার্ভারে সমস্যা হয়েছে'});
@@ -1347,7 +1360,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     const key=request.headers['idempotency-key'];
     if (typeof key!=='string' || !/^[A-Za-z0-9_-]{16,100}$/.test(key)) bad('IDEMPOTENCY_REQUIRED','বিলের নিরাপদ রিকোয়েস্ট আইডি নেই',422);
     const action='post_bill_'+actor.id;
-    const hash=createHash('sha256').update(JSON.stringify({lines:computed.lines.map((line,i)=>({...line,productId:body.lines[i].productId??null,saveToCatalog:body.lines[i].saveToCatalog===true})),payments:body.payments,discount:body.discount??null,taxConfirmation:body.taxConfirmation,customer:body.customer,
+    const hash=createHash('sha256').update(JSON.stringify({lines:computed.lines.map((line,i)=>({...line,productId:body.lines[i].productId??null,saveToCatalog:body.lines[i].saveToCatalog===true,serialNumbers:body.lines[i].serialNumbers??[]})),payments:body.payments,discount:body.discount??null,taxConfirmation:body.taxConfirmation,customer:body.customer,
       ...(body.couponCode?{couponCode:body.couponCode}:{}),
       ...(loyaltySelected?{loyaltyPricingMode:body.loyaltyPricingMode??null,
         loyaltyRedeemPoints:body.loyaltyRedeemPoints??null,referralCode:body.referralCode??null}:{})})).digest('hex');
@@ -1371,6 +1384,15 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       // offer, then calculates the ONLY server-authoritative discount.
       if(body.customer===null&&!lock.rows[0].walk_in_full_paid_enabled)
         bad('WALKIN_DISABLED','এই দোকানে নাম ছাড়া Walk-in বিল অনুমোদিত নয়',403);
+      if(serialPostingEnabled()){
+        const ids=[...new Set(body.lines.flatMap(line=>line.productId?[line.productId]:[]))].sort();
+        if(ids.length){
+          const scoped=await tx.query('SELECT id FROM catalog_products WHERE shop_id=$1 AND id=ANY($2::uuid[])',
+            [shopId,ids]);
+          if(scoped.rowCount!==ids.length)
+            bad('PRODUCT_NOT_FOUND_IN_SHOP','পণ্যটি এই দোকানের ক্যাটালগে নেই',422);
+        }
+      }
       const customer=body.customer===null?null:await resolveCheckoutCustomer(tx,shopId,body.customer);
       let finalDiscount=discount;
       let loyaltyRedemption:LoyaltyRedemption|null=null;
@@ -1444,7 +1466,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
           'INSERT INTO invoice_lines(shop_id,invoice_id,line_no,description,quantity,unit_price_minor,total_minor,product_id,unit_code) VALUES($1,$2,$3,$4,$5,$6,$7,$8,COALESCE((SELECT unit_code FROM catalog_products WHERE shop_id=$1 AND id=$8),\'PCS\')) RETURNING id',
           [shopId,billId,i+1,line.description,line.quantity,line.unitPriceMinor,line.lineTotalMinor,body.lines[i].productId??null]
         );
-        stockLines.push({invoiceLineId:saved.rows[0].id,productId:body.lines[i].productId,description:line.description,quantity:line.quantity});
+        stockLines.push({invoiceLineId:saved.rows[0].id,productId:body.lines[i].productId,description:line.description,quantity:line.quantity,serialNumbers:body.lines[i].serialNumbers});
       }
       if(loyaltyPrices.length&&customer){
         for(const [index,line] of body.lines.entries()){
@@ -1459,6 +1481,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
         }
       }
       await applyReservationAwareImmediateSale(tx,shopId,actor.id,stockLines);
+      await allocateCanonicalInvoiceSerials(tx,shopId,actor.id,stockLines,false,new Date(inv.rows[0].created_at));
       // Catalog inserts share the posted invoice transaction: either both commit or neither.
       // An unlisted item never deducts stock; newly remembered products start untracked at zero.
       // Concurrent same-name saves use the existing unique (shop_id,lower(name)) index.
@@ -1759,6 +1782,13 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
        if(inv.rows[0].status==='VOIDED') return {ok:true,alreadyVoided:true};
       if(inv.rows[0].status==='REFUNDED')bad('INVOICE_REFUNDED','রিফান্ড হওয়া বিল বাতিল করা যাবে না',409);
       if(inv.rows[0].status!=='POSTED')bad('INVALID_INVOICE_STATUS','বিলের অবস্থা সঠিক নয়',409);
+      if(serialPostingEnabled()){
+        const serials=await tx.query(`SELECT 1 FROM electronics_serial_units u
+          JOIN invoice_lines l ON l.shop_id=u.shop_id AND l.id=u.invoice_line_id
+          WHERE u.shop_id=$1 AND l.invoice_id=$2 LIMIT 1`,[shopId,billId]);
+        if(serials.rowCount)bad('SERIAL_VOID_REQUIRES_RETURN',
+          'বিক্রিত serial ফেরত নিয়ে inspection ও canonical refund করতে হবে',409);
+      }
       await reverseInvoiceStock(tx,shopId,actor.id,billId);
       await tx.query("UPDATE invoices SET status='VOIDED',voided_at=now(),voided_by=$3,void_reason=$4 WHERE shop_id=$1 AND id=$2",[shopId,billId,actor.id,reason]);
       const event=await tx.query(

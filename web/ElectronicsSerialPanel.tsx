@@ -28,6 +28,8 @@ export function ElectronicsSerialPanel({shopId}:{shopId:string}){
  const [history,setHistory]=useState<History|null>(null);
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const [edit,setEdit]=useState<ReturnType<typeof blank>|null>(null);
+ const [claimUnit,setClaimUnit]=useState<ElectronicsSerialRow|null>(null);
+ const [complaint,setComplaint]=useState('');
  const api=useCallback(async<T,>(path:string,method='GET',payload?:unknown):Promise<T>=>{
    const r=await fetch('/api/shops/'+encodeURIComponent(shopId)+'/warranty/'+path,{
      method,credentials:'same-origin',
@@ -68,6 +70,18 @@ export function ElectronicsSerialPanel({shopId}:{shopId:string}){
  }
  const fmt=(date:string|null)=>date?
    new Date(date).toLocaleDateString(bn?'bn-BD':'en-BD',{timeZone:'Asia/Dhaka'}):'—';
+ async function submitSerialClaim(e:React.FormEvent){
+   e.preventDefault();
+   if(!claimUnit||complaint.trim().length<5)return;
+   await run(async()=>{
+     await api('serial-claims','POST',{serialUnitId:claimUnit.id,complaint:complaint.trim()});
+     const id=claimUnit.id;
+     setClaimUnit(null);setComplaint('');
+     setHistory(await api<History>('serials/'+id+'/history'));
+     await loadUnits(search,status);
+     setNotice(bn?'Serial warranty claim সংরক্ষিত হয়েছে':'Serial warranty claim recorded');
+   });
+ }
  async function showHistory(id:string){
    await run(async()=>setHistory(await api<History>('serials/'+id+'/history')));
  }
@@ -106,7 +120,7 @@ export function ElectronicsSerialPanel({shopId}:{shopId:string}){
      <form className="electronics-tools" onSubmit={e=>{e.preventDefault();void run(()=>loadUnits(search,status));}}>
        <label>{txt.search}<input value={search} maxLength={120} onChange={e=>setSearch(e.target.value)}/></label>
        <label>{txt.status}<select value={status} onChange={e=>setStatus(e.target.value)}>
-         {['ALL','AVAILABLE','ALLOCATED','DELIVERED','RETURN_QUARANTINE','SUPPLIER_RETURNED'].map(s=>
+         {['ALL','AVAILABLE','ALLOCATED','DELIVERED','RETURN_QUARANTINE','RETURN_NONSTOCK','SUPPLIER_RETURNED'].map(s=>
            <option key={s} value={s}>{s==='ALL'?txt.all:s}</option>)}</select></label>
        <button type="submit" disabled={busy}><Search size={16}/>{txt.find}</button>
        <button type="button" className="secondary" disabled={busy} onClick={()=>void run(()=>loadUnits(search,status))}><RefreshCw size={16}/>{txt.refresh}</button>
@@ -123,9 +137,24 @@ export function ElectronicsSerialPanel({shopId}:{shopId:string}){
          <p>{txt.brandMonths}: {u.brandWarrantyMonths??'—'} · {txt.end}: {fmt(u.brandExpiresAt)}</p>
          <p>{txt.shopMonths}: {u.shopWarrantyMonths??'—'} · {txt.end}: {fmt(u.shopExpiresAt)}</p>
          <button type="button" className="secondary" onClick={()=>void showHistory(u.id)}>{txt.history}</button>
+         {u.state==='DELIVERED'&&[u.brandExpiresAt,u.shopExpiresAt].some(x=>x&&Date.parse(x)>Date.now())&&
+           <button type="button" className="secondary"
+             onClick={()=>{setClaimUnit(u);setComplaint('');}}>
+             {bn?'সার্ভিস ক্লেইম':'Open service claim'}</button>}
        </article>)}
      </div>
      {units.length===0&&<p role="status">{txt.empty}</p>}
+     {claimUnit&&<form className="panel warranty-card warranty-claim-form" onSubmit={e=>void submitSerialClaim(e)}>
+       <h3>{bn?'সিরিয়াল ওয়ারেন্টি ক্লেইম':'Serial warranty claim'} · {claimUnit.serialNumber}</h3>
+       <p>{claimUnit.brand} {claimUnit.model} · {txt.invoice} {claimUnit.invoiceNumber||'—'}</p>
+       <label>{bn?'সমস্যার বিবরণ':'Problem description'}
+         <textarea required minLength={5} maxLength={800} rows={3} value={complaint}
+           disabled={busy} onChange={e=>setComplaint(e.target.value)}/></label>
+       <div className="electronics-actions">
+         <button type="submit" disabled={busy||complaint.trim().length<5}>{txt.save}</button>
+         <button type="button" className="secondary" disabled={busy} onClick={()=>setClaimUnit(null)}>{txt.close}</button>
+       </div>
+     </form>}
      {history&&<div className="panel warranty-card electronics-history" role="region" aria-label={txt.history}>
        <div className="warranty-card-head"><h3>{history.unit.serial_number}</h3>
          <button type="button" className="secondary" onClick={()=>setHistory(null)}>{txt.close}</button></div>
