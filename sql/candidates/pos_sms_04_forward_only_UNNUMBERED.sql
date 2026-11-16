@@ -30,6 +30,12 @@ CREATE TABLE pos_sms_suppressions (
   shop_id uuid NOT NULL REFERENCES shops(id),
   customer_id uuid NOT NULL,
   suppressed boolean NOT NULL DEFAULT true,
+  consent_granted boolean NOT NULL DEFAULT false,
+  consent_evidence_ref text,
+  consent_recorded_at timestamptz,
+  CHECK (NOT consent_granted OR (NOT suppressed AND
+    length(btrim(consent_evidence_ref)) BETWEEN 8 AND 160 AND
+    consent_recorded_at IS NOT NULL)),
   reason text NOT NULL CHECK(length(reason) BETWEEN 3 AND 200),
   updated_at timestamptz NOT NULL DEFAULT now(),
   updated_by uuid REFERENCES users(id),
