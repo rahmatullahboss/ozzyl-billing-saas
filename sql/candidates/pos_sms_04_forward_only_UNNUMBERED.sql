@@ -26,6 +26,9 @@ CREATE TABLE pos_sms_settings (
      approved_provider_account IS NOT NULL AND provider_approved_at IS NOT NULL AND
      sender_approved_at IS NOT NULL AND shop_authorized_at IS NOT NULL))
 );
+CREATE UNIQUE INDEX pos_sms_provider_unique_shop_binding
+  ON pos_sms_settings(approved_provider,approved_provider_account)
+  WHERE approved_provider IS NOT NULL AND approved_provider_account IS NOT NULL;
 CREATE TABLE pos_sms_suppressions (
   shop_id uuid NOT NULL REFERENCES shops(id),
   customer_id uuid NOT NULL,

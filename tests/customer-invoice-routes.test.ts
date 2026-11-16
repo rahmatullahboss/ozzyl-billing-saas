@@ -18,8 +18,8 @@ async function setup(opts:{status?:string;expired?:boolean;tracked?:boolean;refu
  const rows=(a:Record<string,unknown>[])=>({rows:a,rowCount:a.length});
  const tx={async query(sql:string,p:unknown[]=[]){
   if(sql.startsWith('SELECT role FROM memberships'))return rows(opts.membership===false?[]:[{role:'OWNER'}]);
-  if(sql.includes('FROM invoices WHERE')&&sql.includes('FOR UPDATE'))return rows(
-    p[0]===SHOP&&p[1]===BILL?[{cashier_user_id:OWNER,status:opts.status??'POSTED',created_at:NOW}]:[]);
+  if(sql.includes('FROM invoices WHERE')&&(sql.includes('FOR UPDATE')||sql.includes('FOR SHARE')))return rows(
+    p[0]===SHOP&&p[1]===BILL?[{cashier_user_id:OWNER,customer_id:OWNER,status:opts.status??'POSTED',created_at:NOW}]:[]);
   if(sql.startsWith('UPDATE customer_invoice_shares SET revoked_at')){
    links.forEach(l=>{if(l.shop===p[0]&&l.invoice===p[1])l.revoked=true;});return rows([]);
   }
@@ -111,16 +111,17 @@ test('forged, malformed, cross-shop and expired access fails closed',async()=>{
   assert.equal(h.reads,0);
  }finally{await h.app.close();}
 });
-test('reissue makes prior link unusable, revoke closes replacement',async()=>{
+test('reissue preserves earlier valid link until explicit revoke or expiry',async()=>{
  const h=await setup();
  try{
   const issue=await h.issue();
   assert.equal(issue.statusCode,201,issue.body);
   const next=new URL(issue.json().url).hash.slice(1);
-  assert.equal(h.links[0].revoked,true);
-  assert.equal((await h.view(h.seed.token)).statusCode,404);
+  assert.equal(h.links[0].revoked,false);
+  assert.equal((await h.view(h.seed.token)).statusCode,200);
   assert.equal((await h.view(next)).statusCode,200);
   assert.equal((await h.revoke()).statusCode,200);
+  assert.equal((await h.view(h.seed.token)).statusCode,404);
   assert.equal((await h.view(next)).statusCode,404);
  }finally{await h.app.close();}
 });
