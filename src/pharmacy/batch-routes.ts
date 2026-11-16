@@ -42,7 +42,7 @@ function mutationKey(request:FastifyRequest):string{
     fail(422,'PHARMACY_IDEMPOTENCY_REQUIRED');
   return key as string;
 }
-async function assertOwnerTx(tx:PoolClient,shopId:string,userId:string){
+async function assertOwnerTx(tx:PoolClient,shopId:string,userId:string,lockForWrite=true){
   const actor=await tx.query<{
     role:string;active:boolean;invite_revoked_at:Date|null;
     active_until:Date;subscription_mode:string;subscription_disabled_at:Date|null
@@ -50,7 +50,7 @@ async function assertOwnerTx(tx:PoolClient,shopId:string,userId:string){
     'SELECT m.role,m.active,m.invite_revoked_at,s.active_until,'+
     's.subscription_mode,s.subscription_disabled_at FROM memberships m '+
     'JOIN shops s ON s.id=m.shop_id WHERE m.shop_id=$1 AND m.user_id=$2 '+
-    'FOR SHARE OF m,s',[shopId,userId]);
+    (lockForWrite?'FOR SHARE OF m,s':''),[shopId,userId]);
   const member=actor.rows[0];
   if(!member||member.role!=='OWNER'||!member.active||member.invite_revoked_at)
     fail(403,'PHARMACY_OWNER_REVOKED');
@@ -222,7 +222,7 @@ export async function registerPharmacyBatchRoutes(app:FastifyInstance){
     const {shopId,batchId}=batchParams.parse(request.params);
     const actor=await authorize(request,shopId);
     return scopedTx(shopId,async tx=>{
-      await assertOwnerTx(tx,shopId,actor.id);
+      await assertOwnerTx(tx,shopId,actor.id,false);
       await requireCustodyTable(tx,'pharmacy_lot_custody_actions');
       const r=await tx.query(
         'SELECT id,kind,pieces::text,saleable_delta::text,quarantine_delta::text,'+
@@ -286,7 +286,7 @@ export async function registerPharmacyBatchRoutes(app:FastifyInstance){
     const actor=await authorize(request,shopId);
     const {batchId}=z.strictObject({batchId:uuid.optional()}).parse(request.query);
     return scopedTx(shopId,async tx=>{
-      await assertOwnerTx(tx,shopId,actor.id);
+      await assertOwnerTx(tx,shopId,actor.id,false);
       await requireCustodyTable(tx,'pharmacy_supplier_lot_return_evidence');
       const r=await tx.query(
         'SELECT e.supplier_return_id,e.product_id,e.batch_id,'+
@@ -312,7 +312,7 @@ export async function registerPharmacyBatchRoutes(app:FastifyInstance){
     const {shopId}=params.parse(request.params);
     const actor=await authorize(request,shopId);
     return scopedTx(shopId,async tx=>{
-      await assertOwnerTx(tx,shopId,actor.id);
+      await assertOwnerTx(tx,shopId,actor.id,false);
       await requireCustodyTable(tx,'pharmacy_operator_verification_requests');
       const users=await tx.query(
         'SELECT m.user_id AS id,u.display_name AS name,m.role,'+
@@ -336,7 +336,7 @@ export async function registerPharmacyBatchRoutes(app:FastifyInstance){
     const {shopId}=params.parse(request.params);
     const actor=await authorize(request,shopId);
     return scopedTx(shopId,async tx=>{
-      await assertOwnerTx(tx,shopId,actor.id);
+      await assertOwnerTx(tx,shopId,actor.id,false);
       await requireCustodyTable(tx,'pharmacy_operator_verification_requests');
       const r=await tx.query(
         'SELECT v.id,v.operator_user_id,v.credential_reference,v.status,'+
@@ -359,7 +359,7 @@ export async function registerPharmacyBatchRoutes(app:FastifyInstance){
       const {shopId,requestId}=operatorRequestParams.parse(request.params);
       const actor=await authorize(request,shopId);
       return scopedTx(shopId,async tx=>{
-        await assertOwnerTx(tx,shopId,actor.id);
+        await assertOwnerTx(tx,shopId,actor.id,false);
         await requireCustodyTable(tx,'pharmacy_operator_verification_events');
         const events=await tx.query(
           'SELECT id,request_id,previous_status,new_status,authority_reference,'+
