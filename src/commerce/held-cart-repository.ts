@@ -102,10 +102,15 @@ export async function readDurableHeldCart(tx:HeldCartTx,actor:ShopActor,id:strin
  * Do not use paginated /products (cashiers can have thousands of items).
  * This snapshot is advisory; final checkout must lock/reprice again.
  */
-export async function readDurableHeldCartRestore(tx:HeldCartTx,actor:ShopActor,id:string){
-  const draft=await readDurableHeldCart(tx,actor,id);
-  const ids=[...new Set(draft.editor.rows.flatMap(row=>row.productId?[row.productId]:[]))].sort();
-  const result=ids.length?await tx.query<{
+export async function readG15ReconnectProducts(
+  tx:HeldCartTx,actor:ShopActor,untrustedIds:unknown
+){
+  // Source of truth is the same authenticated transaction and shop RLS as G12.
+  await roleInTx(tx,actor,false);
+  const ids=z.array(uuid).min(1).max(50).parse(untrustedIds);
+  if(new Set(ids).size!==ids.length)
+    throw new HeldCartError(422,'G15_DUPLICATE_PRODUCT_ID');
+  const result=await tx.query<{
     id:string;name:string;unit_code:string;unit_price_minor:string;
     active:boolean;track_stock:boolean;stock_on_hand:string;reserved_pieces:string
   }>(
@@ -113,7 +118,7 @@ export async function readDurableHeldCartRestore(tx:HeldCartTx,actor:ShopActor,i
       stock_on_hand::text,reserved_pieces::text FROM catalog_products
       WHERE shop_id=$1 AND id=ANY($2::uuid[]) ORDER BY id`,
     [actor.shopId,ids]
-  ):{rows:[]};
+  );
   const products=result.rows.map(row=>{
     const price=Number(row.unit_price_minor),stock=Number(row.stock_on_hand),
       reserved=Number(row.reserved_pieces);
@@ -127,6 +132,13 @@ export async function readDurableHeldCartRestore(tx:HeldCartTx,actor:ShopActor,i
       reservedPieces:reserved,availableBaseUnits:stock-reserved
     };
   });
+  return products;
+}
+
+export async function readDurableHeldCartRestore(tx:HeldCartTx,actor:ShopActor,id:string){
+  const draft=await readDurableHeldCart(tx,actor,id);
+  const ids=[...new Set(draft.editor.rows.flatMap(row=>row.productId?[row.productId]:[]))].sort();
+  const products=ids.length?await readG15ReconnectProducts(tx,actor,ids):[];
   return {draft,products,review:assessHeldCartRestore(draft.editor,actor.shopId,products)};
 }
 
@@ -151,6 +163,16 @@ export async function createDurableHeldCart(
       throw new HeldCartError(409,'DRAFT_ID_COLLISION');
     return {draft:toDto(row),replayed:true};
   }
+  // No live row: the original G12 create might have committed then been
+  // discarded OR deleted by authorized retention. Persistent, append-only
+  // shop-scoped audit events form a terminal same-UUID fence. Query AFTER the
+  // current-row replay check, under the same actor lock used by discard.
+  const tombstone=await tx.query<{action:string}>(
+    "SELECT action FROM audit_events WHERE shop_id=$1 AND target_id=$2 AND action IN ('HELD_CART_DISCARDED','HELD_CART_CREATED') ORDER BY CASE WHEN action='HELD_CART_DISCARDED' THEN 0 ELSE 1 END LIMIT 1",
+    [actor.shopId,id]);
+  if(tombstone.rowCount)
+    throw new HeldCartError(409,tombstone.rows[0].action==='HELD_CART_DISCARDED'
+      ?'DRAFT_ID_DISCARDED':'DRAFT_ID_RETIRED');
   const count=await tx.query<{active_count:string}>(
     'SELECT count(*)::text AS active_count FROM commerce_held_carts WHERE shop_id=$1 AND owner_user_id=$2 AND expires_at>clock_timestamp()',
     [actor.shopId,actor.id]);
@@ -193,6 +215,13 @@ export async function discardDurableHeldCart(
 ):Promise<{discarded:true;draftId:string;revision:number}>{
   uuid.parse(id);
   const role=await roleInTx(tx,actor,true);
+  // Determine actual draft owner without locking the row; OWNER may discard a
+  // cashier's Hold. Acquire the SAME owner advisory lock as create BEFORE row
+  // FOR UPDATE to avoid lock inversion/deadlock with concurrent create retries.
+  const visible=await rowForActor(tx,actor,id,role,false);
+  await tx.query(
+    "SELECT pg_advisory_xact_lock(hashtextextended('g12:held-cart:'||$1||':'||$2,0))",
+    [actor.shopId,visible.owner_user_id]);
   const row=await rowForActor(tx,actor,id,role,true);
   verifyRevision(row,actor,role,expectedRevision);
   const deleted=await tx.query(

@@ -21,7 +21,7 @@ const make=(who,identity)=>({
 const heldEditor={rows:[{id:'66666666-6666-4666-8666-666666666666',
  productId:'55555555-5555-4555-8555-555555555555',description:'Demo rice',quantity:'2',price:'125.00'}],
  customer:{name:'',phone:'',address:''},discountMode:'NONE',discountValue:'',method:'CASH'};
-let current='A',slowA=false,slowReview=false,wrongListForA=false;
+let current='A',slowA=false,slowReview=false,wrongListForA=false,revision=0;
 const fake={
  list:()=>new Promise(resolve=>{
    const who=current,delay=who==='A'&&slowA?200:0;
@@ -38,9 +38,10 @@ const fake={
 const root=createRoot(document.querySelector('#app'));
 window.__slowReview=flag=>{slowReview=flag;};
 window.__wrongListForA=flag=>{wrongListForA=flag;};
+window.__notifyDraftSaved=()=>{revision++;window.__switchUser(current);};
 window.__switchUser=(who,slow=false)=>{
  current=who;slowA=slow;
- root.render(<G15OfflineDraftPanel coordinator={fake}
+ root.render(<G15OfflineDraftPanel coordinator={fake} refreshRevision={revision}
     identity={who==='A'?a:b} catalog={null} catalogStale={true}
     online={true} language="en"/>);
 };
@@ -92,7 +93,10 @@ try{
   await page.evaluate(()=>window.__switchUser('A'));
   await page.waitForTimeout(80);
   assert.equal(await page.getByText('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb').count(),0);
-  console.log('G15 Chromium React account-switch/review-clear/stale-response/scope proof: 6/6 PASS');
+  await page.evaluate(()=>window.__wrongListForA(false));
+  await page.evaluate(()=>window.__notifyDraftSaved());
+  await page.getByText('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa').waitFor();
+  console.log('G15 Chromium React account-switch/review-clear/stale-response/scope and same-page refresh: 7/7 PASS');
 }finally{
   if(browser)await browser.close();
   await new Promise(resolve=>server.close(resolve));

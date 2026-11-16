@@ -10,7 +10,13 @@ const uuid=z.string().uuid();
 const unit=z.enum(['PCS','KG','G','L','ML','M','CM']);
 const lineSchema=z.strictObject({
   rowId:uuid,productId:uuid,quantity:z.string().regex(/^(?:[0-9]{1,7})(?:\.[0-9]{1,3})?$/).max(20),
-  unitCode:unit
+  unitCode:unit,
+  /** MUS identity is nonfinancial; never infer pack conversion from old price. */
+  sellingUnitId:uuid.optional(),
+  sellingUnitRevision:z.number().int().safe().positive().optional()
+}).superRefine((value,ctx)=>{
+  if(Boolean(value.sellingUnitId)!==Boolean(value.sellingUnitRevision))
+    ctx.addIssue({code:'custom',message:'G15_MUS_SELECTION_INCOMPLETE'});
 });
 const productSchema=z.strictObject({
   shopId:uuid,id:uuid,name:z.string().min(1).max(200),active:z.boolean(),
@@ -18,7 +24,7 @@ const productSchema=z.strictObject({
   trackStock:z.boolean(),availableBaseUnits:z.number().int().safe()
 });
 const stateSchema=z.enum(['UNSYNCED','REVIEW_REQUIRED','SYNC_OUTCOME_UNKNOWN',
-  'FAILED','CONFIRMED_SERVER_DRAFT']);
+  'FAILED','CONFIRMED_SERVER_DRAFT','TERMINALLY_RETIRED']);
 const draftSchema=z.strictObject({
   version:z.literal(1),operationId:uuid,shopId:uuid,actorId:uuid,
   revision:z.number().int().min(1),createdAt:z.string().datetime({offset:true}),
@@ -32,6 +38,7 @@ const catalogSchema=z.strictObject({
   products:z.array(productSchema).max(200)
 });
 export const parseG15Lines=(raw:unknown):G15Line[]=>z.array(lineSchema).min(1).max(50).parse(raw);
+export const parseG15Products=(raw:unknown):G15Product[]=>z.array(productSchema).max(200).parse(raw);
 export type G15Line=z.infer<typeof lineSchema>;
 export type G15Product=z.infer<typeof productSchema>;
 export type G15Draft=z.infer<typeof draftSchema>;
@@ -139,7 +146,7 @@ export class G15IndexedDbStore implements G15KeyValueStore{
       r.onsuccess=()=>{
         const current=r.result as {revision?:unknown;state?:unknown}|undefined;
         if(current?.revision!==expectedRevision||
-          !['UNSYNCED','REVIEW_REQUIRED','FAILED','CONFIRMED_SERVER_DRAFT'].includes(String(current?.state))){
+          !['UNSYNCED','REVIEW_REQUIRED','FAILED','CONFIRMED_SERVER_DRAFT','TERMINALLY_RETIRED'].includes(String(current?.state))){
           finish(false);return;
         }
         store.delete(key);finish(true);
@@ -167,7 +174,7 @@ export class G15MemoryStore implements G15KeyValueStore{
   async compareAndDeleteSafeLocal(key:string,expectedRevision:number){
     const current=this.map.get(key) as {revision?:unknown;state?:unknown}|undefined;
     if(current?.revision!==expectedRevision||
-      !['UNSYNCED','REVIEW_REQUIRED','FAILED','CONFIRMED_SERVER_DRAFT'].includes(String(current?.state)))return false;
+      !['UNSYNCED','REVIEW_REQUIRED','FAILED','CONFIRMED_SERVER_DRAFT','TERMINALLY_RETIRED'].includes(String(current?.state)))return false;
     this.map.delete(key);return true;
   }
 }

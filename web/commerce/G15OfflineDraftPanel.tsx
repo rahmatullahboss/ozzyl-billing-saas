@@ -12,6 +12,8 @@ import './g15-offline-panel.css';
  */
 export function G15OfflineDraftPanel(props:{
   coordinator:G15DraftSyncCoordinator;
+  /** Increment when parent saves a local draft in this authenticated scope. */
+  refreshRevision?:number;
   /** Authenticated actor/shop scope; A00 must update on every session switch. */
   identity:G15Identity|null;
   catalog:G15Catalog|null;
@@ -19,7 +21,7 @@ export function G15OfflineDraftPanel(props:{
   online:boolean;
   language:'bn'|'en';
 }){
-  const {coordinator,identity,catalog,catalogStale,online,language}=props;
+  const {coordinator,identity,catalog,catalogStale,online,language,refreshRevision=0}=props;
   const bn=language==='bn';
   const scope=identity?identity.shopId+':'+identity.actorId:'';
   const [draftSnapshot,setDraftSnapshot]=useState<{scope:string;items:G15Draft[]}>({scope:'',items:[]});
@@ -69,7 +71,7 @@ export function G15OfflineDraftPanel(props:{
         .catch(()=>{if(active&&isCurrent())setProblem(bn?'সংরক্ষিত খসড়া পড়া যায়নি।':'Stored drafts unavailable.');});
     }
     return ()=>{active=false;};
-  },[coordinator,scope,bn]);
+  },[coordinator,scope,bn,refreshRevision]);
   const call=async(action:()=>Promise<void>)=>{
     if(loading||!isCurrent())return;
     setLoading(true);setProblem('');
@@ -107,6 +109,7 @@ export function G15OfflineDraftPanel(props:{
           <ul>{draft.lines.map(line=><li key={line.rowId}>
             {names.get(line.productId)??(bn?'অজানা পণ্য':'Unknown product')}
             {' · '}{line.quantity} {line.unitCode}
+            {line.sellingUnitId&&<> · MUS {line.sellingUnitId} (v{line.sellingUnitRevision})</>}
           </li>)}</ul>
           <small>{bn?'লোকাল অপারেশন':'Local operation'}: {draft.operationId}</small>
         </div>
@@ -121,13 +124,25 @@ export function G15OfflineDraftPanel(props:{
               await coordinator.resolveUnknown(draft.operationId);
               setReview(null);
             })}>{bn?'একই অপারেশন যাচাই':'Reconcile original ID'}</button>}
+          {draft.state==='SYNC_OUTCOME_UNKNOWN'&&
+            <button type="button" disabled={!online||loading} onClick={()=>{
+              const approved=window.confirm(bn
+                ?'একই UUID ও অভিন্ন যাচাইকৃত কার্টে শুধু G12 Hold পুনরুদ্ধারের চেষ্টা করবেন? এতে কোনো বিল বা পেমেন্ট হবে না।'
+                :'Recover the original G12 Hold with the SAME UUID and exact verified editor? No invoice or payment will be created.');
+              if(approved)void call(async()=>{
+                await coordinator.recoverUnknownSameId(draft.operationId,true);
+                setReview(null);
+              });
+            }}>{bn?'একই ID-তে নিরাপদ পুনরুদ্ধার':'Recover same ID — Hold only'}</button>}
           {draft.state!=='SYNC_OUTCOME_UNKNOWN'&&
             <button type="button" disabled={loading} onClick={()=>void call(async()=>{
               await coordinator.discard(draft.operationId);
               setReview(null);
             })}>{draft.state==='CONFIRMED_SERVER_DRAFT'
               ?(bn?'শুধু লোকাল কপি সরান':'Clear local copy — server Hold remains')
-              :(bn?'খসড়া মুছুন':'Discard local draft')}</button>}
+              :draft.state==='TERMINALLY_RETIRED'
+                ?(bn?'বাতিল হওয়া Hold-এর লোকাল কপি সরান':'Clear discarded Hold local copy')
+                :(bn?'খসড়া মুছুন':'Discard local draft')}</button>}
         </div>
       </article>)}
     </div>

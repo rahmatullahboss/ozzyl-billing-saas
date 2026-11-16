@@ -437,6 +437,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   // FORCE RLS and app-role grants have been certified. No financial writer here.
   if(process.env.OZZYL_G12_HOLD_ENABLED==='true')
     registerHeldCartRoutes(app,{requireShop,requireActive,
+      enableG15ReconnectProducts:process.env.OZZYL_G15_OFFLINE_ENABLED==='true',
       runShopTx:(shopId,fn)=>scopedTx(shopId,fn)});
   registerMarketingConsentRoutes(app,{
     repository:createPgMarketingConsentRepository(),

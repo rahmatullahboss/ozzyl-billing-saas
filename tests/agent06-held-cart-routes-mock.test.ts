@@ -16,11 +16,14 @@ const draft=()=>({
   discountMode:'NONE',discountValue:'',method:'CASH'
 });
 function harness(overrides:{
-  authenticatedShop?:string;rejectedActive?:boolean;role?:'OWNER'|'CASHIER'
+  authenticatedShop?:string;rejectedActive?:boolean;role?:'OWNER'|'CASHIER';
+  enableG15?:boolean
 }={}){
   const app=Fastify();
   const calls:Array<{sql:string;args:unknown[]}>= [];
   const records=new Map<string,any>();
+  const discardedIds=new Set<string>();
+  const createdIds=new Set<string>();
   let runCalls=0;
   const now=new Date('2026-11-11T12:00:00Z');
   const tx={async query(sql:string,args:unknown[]=[]){
@@ -40,7 +43,14 @@ function harness(overrides:{
       }]);
     }
     if(sql.startsWith('SELECT count(*)::text'))return ok([{active_count:'0'}]);
-    if(sql.startsWith('INSERT INTO audit_events'))return ok([]);
+    if(sql.startsWith('INSERT INTO audit_events')){
+      if(args[2]==='HELD_CART_DISCARDED')discardedIds.add(String(args[3]));
+      if(args[2]==='HELD_CART_CREATED')createdIds.add(String(args[3]));
+      return ok([]);
+    }
+    if(sql.includes('FROM audit_events WHERE shop_id=$1 AND target_id=$2'))
+      return ok(discardedIds.has(String(args[1]))?[{action:'HELD_CART_DISCARDED'}]:
+        createdIds.has(String(args[1]))?[{action:'HELD_CART_CREATED'}]:[]);
     if(sql.includes('editor_json=$3::jsonb AS same_payload'))return ok([]);
     if(sql.startsWith('INSERT INTO commerce_held_carts')){
       const id=String(args[1]);
@@ -70,6 +80,7 @@ function harness(overrides:{
   registerHeldCartRoutes(app,{
     requireShop:async()=>({...actor,shopId:overrides.authenticatedShop??shop,role:overrides.role??'CASHIER'}),
     requireActive:()=>{if(overrides.rejectedActive)throw new HeldCartError(403,'SUBSCRIPTION_EXPIRED');},
+    enableG15ReconnectProducts:overrides.enableG15===true,
     runShopTx:async<T>(_shop:string,run:(tx:PoolClient)=>Promise<T>)=>{runCalls++;return run(tx);}
   });
   return {app,calls,records,getRunCalls:()=>runCalls};
@@ -176,4 +187,72 @@ test('G12 forged route shop identity and expired subscription cannot mutate',asy
     assert.equal(denied.statusCode,403);
     assert.equal(suspended.getRunCalls(),0);
   }finally{await suspended.app.close();}
+});
+
+
+test('G12 MUS identity and revision survive CAS; restore refuses legacy price conversion',async()=>{
+  const h=harness(),draftId=randomUUID(),productId=randomUUID(),
+    sellingUnitId=randomUUID(),input=draft();
+  try{
+    const first={...input,rows:[{...input.rows[0],productId,
+      sellingUnitId,sellingUnitRevision:2}]};
+    const created=await h.app.inject({method:'POST',url,payload:{id:draftId,editor:first}});
+    assert.equal(created.statusCode,201,created.body);
+    const review=await h.app.inject({method:'GET',url:url+'/'+draftId+'/restore-review'});
+    assert.equal(review.statusCode,200,review.body);
+    assert.ok(review.json().review.issues.some((i:{code:string})=>i.code==='MUS_UNIT_RECHECK'));
+    assert.equal(review.json().review.postingAllowed,false);
+    const updated={...first,rows:[{...first.rows[0],sellingUnitRevision:3}]};
+    const changed=await h.app.inject({method:'PUT',url:url+'/'+draftId,
+      payload:{expectedRevision:1,editor:updated}});
+    assert.equal(changed.statusCode,200,changed.body);
+    assert.equal(changed.json().draft.editor.rows[0].sellingUnitId,sellingUnitId);
+    assert.equal(changed.json().draft.editor.rows[0].sellingUnitRevision,3);
+    const conflict=await h.app.inject({method:'PUT',url:url+'/'+draftId,
+      payload:{expectedRevision:1,editor:first}});
+    assert.equal(conflict.statusCode,409,conflict.body);
+    const missingRevision=await h.app.inject({method:'POST',url,
+      payload:{id:randomUUID(),editor:{...first,
+        rows:[{...first.rows[0],sellingUnitRevision:undefined}]}}});
+    assert.equal(missingRevision.statusCode,422,missingRevision.body);
+  }finally{await h.app.close();}
+});
+
+test('G15 exact-product reconnect lookup stays OFF unless separately enabled',async()=>{
+  const off=harness();
+  try{
+    const response=await off.app.inject({method:'GET',
+      url:url+'/reconnect-products?ids='+randomUUID()});
+    assert.notEqual(response.statusCode,200);
+  }finally{await off.app.close();}
+});
+test('G15 reconnect product evidence is authenticated, scoped, read-only and unpaged',async()=>{
+  const h=harness({enableG15:true}),id=randomUUID();
+  try{
+    const found=await h.app.inject({method:'GET',url:url+'/reconnect-products?ids='+id});
+    assert.equal(found.statusCode,200,found.body);
+    assert.equal(found.json().products.length,1);
+    assert.equal(found.json().products[0].id,id);
+    assert.equal(found.json().products[0].shopId,shop);
+    assert.equal(found.json().products[0].availableBaseUnits,1);
+    assert.equal(found.json().postingAllowed,false);
+    assert.equal(found.json().requiresFreshCheckoutQuote,true);
+    assert.ok(h.calls.some(x=>x.sql.includes('JOIN memberships m')));
+    assert.ok(h.calls.some(x=>x.sql.includes("set_config('app.g12_bearer_token'")));
+    assert.equal(h.calls.some(x=>/INSERT INTO (invoices|invoice_payments|stock_movements)/.test(x.sql)),false);
+  }finally{await h.app.close();}
+});
+test('G15 reconnect rejects cross-tenant actor and duplicate product IDs',async()=>{
+  const denied=harness({enableG15:true,authenticatedShop:otherShop});
+  try{
+    const result=await denied.app.inject({method:'GET',
+      url:url+'/reconnect-products?ids='+randomUUID()});
+    assert.equal(result.statusCode,403);
+  }finally{await denied.app.close();}
+  const h=harness({enableG15:true}),id=randomUUID();
+  try{
+    const result=await h.app.inject({method:'GET',
+      url:url+'/reconnect-products?ids='+id+','+id});
+    assert.equal(result.statusCode,422,result.body);
+  }finally{await h.app.close();}
 });

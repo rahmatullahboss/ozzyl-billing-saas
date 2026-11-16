@@ -11,7 +11,7 @@ import {cookieName,type ShopActor} from '../auth.js';
 import {CommercePreflightError} from './agent06-preflight.js';
 import {HeldCartError,createDurableHeldCart,readDurableHeldCart,
   listDurableHeldCarts,updateDurableHeldCart,discardDurableHeldCart,
-  readDurableHeldCartRestore} from './held-cart-repository.js';
+  readDurableHeldCartRestore,readG15ReconnectProducts} from './held-cart-repository.js';
 
 const uuid=z.string().uuid();
 const shopParams=z.strictObject({shopId:uuid});
@@ -25,6 +25,8 @@ export interface HeldCartRouteDeps{
   requireActive:(actor:ShopActor)=>void;
   /** Must call existing scopedTx(shopId, fn), not pool.query / a different shop. */
   runShopTx:<T>(shopId:string,fn:(tx:PoolClient)=>Promise<T>)=>Promise<T>;
+  /** Independent flag. Only read-only G15 catalog evidence is exposed. */
+  enableG15ReconnectProducts?:boolean;
 }
 async function auth(req:FastifyRequest,shopId:string,deps:HeldCartRouteDeps,write:boolean){
   const actor=await deps.requireShop(req,shopId,false);
@@ -75,6 +77,18 @@ async function handle<T>(reply:FastifyReply,fn:()=>Promise<T>):Promise<T|Fastify
  * a brand-new checkout request, quote and authorize it on the canonical path.
  */
 export function registerHeldCartRoutes(app:FastifyInstance,deps:HeldCartRouteDeps):void{
+  if(deps.enableG15ReconnectProducts){
+    app.get('/api/shops/:shopId/held-carts/reconnect-products',
+      async(req,reply)=>handle(reply,async()=>{
+        const {shopId}=shopParams.parse(req.params);
+        const query=z.strictObject({ids:z.string().min(36).max(1849)}).parse(req.query);
+        const ids=z.array(uuid).min(1).max(50).parse(query.ids.split(','));
+        const actor=await auth(req,shopId,deps,false);
+        const products=await scopedHold(req,shopId,deps,
+          tx=>readG15ReconnectProducts(tx,actor,ids));
+        return {products,postingAllowed:false,requiresFreshCheckoutQuote:true};
+      }));
+  }
   app.get('/api/shops/:shopId/held-carts',async(req,reply)=>handle(reply,async()=>{
     const {shopId}=shopParams.parse(req.params);
     const actor=await auth(req,shopId,deps,false);

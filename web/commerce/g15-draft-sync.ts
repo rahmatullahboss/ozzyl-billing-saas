@@ -4,7 +4,7 @@
  */
 import {parseHeldCartEditor,type HeldCartEditor} from '../../src/commerce/held-cart-contract.js';
 import {quantityToBaseUnits} from '../../shared/quantity-units.js';
-import type {createHeldCartClient,DurableCartDto} from './durable-held-cart-client.js';
+import {HeldCartClientError,type createHeldCartClient,type DurableCartDto} from './durable-held-cart-client.js';
 import {
   G15LocalRepository,parseG15Lines,type G15Identity,type G15Draft,type G15Product,type G15Line
 } from './g15-offline-store.js';
@@ -19,7 +19,7 @@ export type G15Authority={
 };
 export type G15Issue='SESSION_RECHECK'|'PRODUCT_MISSING'|'PRODUCT_INACTIVE'|
   'UNIT_CHANGED'|'PRICE_CHANGED'|'STOCK_SHORTAGE'|'QUANTITY_INVALID'|
-  'CATALOG_CHANGED'|'EDITOR_INVALID'|'CUSTOMER_REENTRY'|'PRICE_REVIEW'|'SERVER_QUOTE_REQUIRED';
+  'CATALOG_CHANGED'|'EDITOR_INVALID'|'MUS_UNIT_UNSUPPORTED'|'CUSTOMER_REENTRY'|'PRICE_REVIEW'|'SERVER_QUOTE_REQUIRED';
 export type G15Review={
   operationId:string;localRevision:number;reviewToken:string;
   issues:G15Issue[];blocking:boolean;
@@ -29,11 +29,12 @@ export type G15Review={
 };
 export type G15SyncOutcome=
   | {status:'CONFIRMED_SERVER_DRAFT';draft:G15Draft;server:DurableCartDto}
-  | {status:'SYNC_OUTCOME_UNKNOWN'|'REVIEW_REQUIRED';draft:G15Draft}
+  | {status:'TERMINALLY_RETIRED';draft:G15Draft}
+  | {status:'SYNC_OUTCOME_UNKNOWN'|'REVIEW_REQUIRED';draft:G15Draft;reason?:'NOT_FOUND'|'UNAVAILABLE'}
   | {status:'SESSION_CHANGED'};
 const hardIssues=new Set<G15Issue>([
   'SESSION_RECHECK','PRODUCT_MISSING','PRODUCT_INACTIVE','UNIT_CHANGED',
-  'STOCK_SHORTAGE','QUANTITY_INVALID','CATALOG_CHANGED','EDITOR_INVALID'
+  'STOCK_SHORTAGE','QUANTITY_INVALID','CATALOG_CHANGED','EDITOR_INVALID','MUS_UNIT_UNSUPPORTED'
 ]);
 
 function signature(products:readonly G15Product[]):string{
@@ -51,6 +52,8 @@ function buildEditor(lines:readonly G15Line[],products:G15Product[]):HeldCartEdi
     const product=byId.get(item.productId);
     if(!product)throw Error('G15_PRODUCT_MISSING');
     return {id:item.rowId,productId:item.productId,
+      ...(item.sellingUnitId?{sellingUnitId:item.sellingUnitId,
+        sellingUnitRevision:item.sellingUnitRevision}:{}),
       description:product.name,quantity:item.quantity,
       price:(BigInt(product.unitPriceMinor)/100n).toString()+'.'+
         (BigInt(product.unitPriceMinor)%100n).toString().padStart(2,'0')};
@@ -66,6 +69,8 @@ function reviewIssues(lines:readonly G15Line[],fresh:G15Product[],
   const old=new Map(cached.map(p=>[p.id,p]));
   const totals=new Map<string,number>();
   for(const line of lines){
+    if(line.sellingUnitId||line.sellingUnitRevision)
+      issues.add('MUS_UNIT_UNSUPPORTED'); // full MUS master is not in reviewed main
     const product=current.get(line.productId);
     if(!product){issues.add('PRODUCT_MISSING');continue;}
     if(!product.active){issues.add('PRODUCT_INACTIVE');continue;}
@@ -122,7 +127,7 @@ export class G15DraftSyncCoordinator{
     const current=await this.local.get(identity,id);
     if(epoch!==this.epoch)throw Error('G15_SESSION_CHANGED');
     if(!current)throw Error('G15_DRAFT_NOT_FOUND');
-    if(current.state==='SYNC_OUTCOME_UNKNOWN'||current.state==='CONFIRMED_SERVER_DRAFT')
+    if(['SYNC_OUTCOME_UNKNOWN','CONFIRMED_SERVER_DRAFT','TERMINALLY_RETIRED'].includes(current.state))
       throw Error('G15_IMMUTABLE_ATTEMPT');
     if(current.revision!==expectedRevision)throw Error('G15_REVISION_CONFLICT');
     // Parse first so a failed update cannot poison the previous draft.
@@ -138,7 +143,7 @@ export class G15DraftSyncCoordinator{
     const identity=this.assertBound(),epoch=this.epoch;
     const draft=await this.local.get(identity,id);
     if(!draft)throw Error('G15_DRAFT_NOT_FOUND');
-    if(draft.state==='SYNC_OUTCOME_UNKNOWN'||draft.state==='CONFIRMED_SERVER_DRAFT')
+    if(['SYNC_OUTCOME_UNKNOWN','CONFIRMED_SERVER_DRAFT','TERMINALLY_RETIRED'].includes(draft.state))
       throw Error('G15_IMMUTABLE_ATTEMPT');
     if(this.local.isExpired(draft))throw Error('G15_DRAFT_EXPIRED');
     await this.assertFreshSession(identity);
@@ -240,7 +245,13 @@ export class G15DraftSyncCoordinator{
     try{
       let server:DurableCartDto;
       try{server=await this.client.get(identity.shopId,id);}
-      catch{return {status:'SYNC_OUTCOME_UNKNOWN',draft};}
+      catch(error){
+        if(error instanceof HeldCartClientError&&
+           (error.kind==='SESSION'||error.kind==='FORBIDDEN'))throw Error('G15_ACCESS_DENIED');
+        return {status:'SYNC_OUTCOME_UNKNOWN',draft,
+          reason:error instanceof HeldCartClientError&&error.kind==='NOT_FOUND'
+            ?'NOT_FOUND':'UNAVAILABLE'};
+      }
       if(epoch!==this.epoch)return {status:'SESSION_CHANGED'};
       if(server.id!==id||server.shopId!==identity.shopId||
          server.ownerUserId!==identity.actorId||
@@ -255,6 +266,75 @@ export class G15DraftSyncCoordinator{
       return {status:'CONFIRMED_SERVER_DRAFT',draft:confirmed,server};
     }finally{this.busy.delete(id);}
   }
+  /**
+   * G15 NONFINANCIAL recovery only. G12 create is idempotent for the same
+   * shop+actor+UUID+identical strict editor under a PG transaction/advisory lock.
+   * A 404 is NEVER interpreted as proof the original request did not commit.
+   * After a 404, reconstruct the exact original editor from CURRENT authorized
+   * catalog facts and require its digest to equal the durable pre-send digest.
+   * No mutable body and no second UUID can enter this path.
+   */
+  async recoverUnknownSameId(id:string,operatorConfirmed:boolean):Promise<G15SyncOutcome>{
+    if(!operatorConfirmed)throw Error('G15_CONFIRMATION_REQUIRED');
+    const identity=this.assertBound(),epoch=this.epoch;
+    if(this.busy.has(id))throw Error('G15_IN_FLIGHT');
+    // First do an authoritative read. A confirmed original needs no POST.
+    const resolved=await this.resolveUnknown(id);
+    if(resolved.status!=='SYNC_OUTCOME_UNKNOWN'||resolved.reason!=='NOT_FOUND')
+      return resolved;
+    if(epoch!==this.epoch)return {status:'SESSION_CHANGED'};
+    this.busy.add(id);
+    try{
+      const draft=await this.local.get(identity,id);
+      if(!draft||draft.state!=='SYNC_OUTCOME_UNKNOWN'||!draft.editorDigest)
+        throw Error('G15_NOT_UNRESOLVED');
+      // No replay after the original G12 seven-day Hold retention window.
+      if(this.local.isExpired(draft))throw Error('G15_REPLAY_WINDOW_EXPIRED');
+      if(draft.lines.some(line=>line.sellingUnitId||line.sellingUnitRevision))
+        throw Error('G15_MUS_UNIT_UNSUPPORTED');
+      await this.assertFreshSession(identity);
+      const ids=[...new Set(draft.lines.map(line=>line.productId))];
+      const products=await this.authority.loadProducts(identity.shopId,ids);
+      if(epoch!==this.epoch)return {status:'SESSION_CHANGED'};
+      if(products.some(p=>p.shopId!==identity.shopId)||
+         new Set(products.map(p=>p.id)).size!==products.length||
+         products.length!==ids.length)
+        throw Error('G15_REPLAY_CATALOG_UNAVAILABLE');
+      // Stock and active status may have changed after the attempt. Fail closed.
+      const review=reviewIssues(draft.lines,products,[]);
+      if(review.some(issue=>hardIssues.has(issue)))
+        throw Error('G15_REPLAY_PRODUCT_CONFLICT');
+      const editor=buildEditor(draft.lines,products);
+      if(await digest(editor)!==draft.editorDigest)
+        throw Error('G15_REPLAY_EDITOR_MISMATCH');
+      await this.assertFreshSession(identity);
+      if(epoch!==this.epoch)return {status:'SESSION_CHANGED'};
+      // ONLY G12 nonfinancial create, never canonical POST /bills.
+      // A delayed original and this exact replay serialize by G12 actor lock.
+      let saved:DurableCartDto;
+      try{
+        saved=(await this.client.create(identity.shopId,id,editor)).draft;
+      }catch(error){
+        if(error instanceof HeldCartClientError&&
+           ['DRAFT_ID_DISCARDED','DRAFT_ID_RETIRED'].includes(error.serverCode??'')){
+          if(epoch!==this.epoch)return {status:'SESSION_CHANGED'};
+          const terminal=await this.local.change(identity,draft,{state:'TERMINALLY_RETIRED'});
+          return {status:'TERMINALLY_RETIRED',draft:terminal};
+        }
+        return {status:'SYNC_OUTCOME_UNKNOWN',draft,reason:'UNAVAILABLE'};
+      }
+      if(epoch!==this.epoch)return {status:'SESSION_CHANGED'};
+      if(saved.id!==id||saved.shopId!==identity.shopId||
+         saved.ownerUserId!==identity.actorId||
+         saved.financialState!=='DRAFT_ONLY'||saved.postingAllowed!==false||
+         await digest(parseHeldCartEditor(saved.editor))!==draft.editorDigest)
+        throw Error('G15_SERVER_DRAFT_CONFLICT');
+      const confirmed=await this.local.change(identity,draft,{
+        state:'CONFIRMED_SERVER_DRAFT',serverRevision:saved.revision
+      });
+      return {status:'CONFIRMED_SERVER_DRAFT',draft:confirmed,server:saved};
+    }finally{this.busy.delete(id);}
+  }
   async discard(id:string):Promise<void>{
     const identity=this.assertBound();
     await this.local.discard(identity,id);
@@ -267,7 +347,8 @@ export function g15StatusText(state:G15Draft['state'],lang:'bn'|'en'='bn'):strin
     REVIEW_REQUIRED:['মূল্য/স্টক/অনুমতি পুনরায় যাচাই দরকার','Price, stock or access review required'],
     SYNC_OUTCOME_UNKNOWN:['সেভ অনিশ্চিত — একই ID যাচাই; না মিললে Owner-এর সহায়তা নিন','Save uncertain — reconcile original ID; contact Owner if unresolved'],
     FAILED:['স্থানীয় খসড়া ব্যর্থ — বিক্রি হয়নি','Local draft failed — no sale'],
-    CONFIRMED_SERVER_DRAFT:['সার্ভারে Hold সেভ হয়েছে — বিল হয়নি','Saved on server as Hold — not invoiced']
+    CONFIRMED_SERVER_DRAFT:['সার্ভারে Hold সেভ হয়েছে — বিল হয়নি','Saved on server as Hold — not invoiced'],
+    TERMINALLY_RETIRED:['আগের Hold ID বাতিল/মেয়াদোত্তীর্ণ — নতুন বিল হয়নি','Original Hold ID retired or discarded — no sale']
   } satisfies Record<G15Draft['state'],[string,string]>;
   return copy[state][lang==='bn'?0:1];
 }

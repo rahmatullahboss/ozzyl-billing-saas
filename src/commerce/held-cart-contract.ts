@@ -12,7 +12,13 @@ const draftRow=z.strictObject({
   description:z.string().trim().max(200),
   quantity:z.string().max(20).regex(/^(?:[0-9]{0,7})(?:\.[0-9]{0,3})?$/),
   price:z.string().max(20).regex(/^(?:[0-9]{0,9})(?:\.[0-9]{0,2})?$/),
-  productId:z.string().uuid().optional()
+  productId:z.string().uuid().optional(),
+  // Preserve MUS selection identity across G12 revisions; pricing remains server-owned.
+  sellingUnitId:z.string().uuid().optional(),
+  sellingUnitRevision:z.number().int().safe().positive().optional()
+}).superRefine((row,ctx)=>{
+  if(Boolean(row.sellingUnitId)!==Boolean(row.sellingUnitRevision))
+    ctx.addIssue({code:'custom',message:'MUS_UNIT_SELECTION_INCOMPLETE'});
 });
 const draftCustomer=z.strictObject({
   id:z.string().uuid().optional(),
@@ -58,7 +64,7 @@ export type AuthoritativeDraftProduct={
 export type DraftReviewCode=
   'PRODUCT_UNAVAILABLE'|'PRODUCT_INACTIVE'|'QUANTITY_INVALID'|'PRICE_REVALIDATION'|
   'PRICE_CHANGED'|'STOCK_SHORTAGE'|'CUSTOMER_RECHECK'|'MANUAL_LINE_REVIEW'|
-  'LINE_INCOMPLETE'|'CHECKOUT_SERVER_QUOTE_REQUIRED';
+  'LINE_INCOMPLETE'|'MUS_UNIT_RECHECK'|'CHECKOUT_SERVER_QUOTE_REQUIRED';
 export type DraftReviewIssue={code:DraftReviewCode;rowId?:string;productId?:string};
 
 /**
@@ -74,6 +80,8 @@ export function assessHeldCartRestore(
   const quantities=new Map<string,number>();
   const firstRowByProduct=new Map<string,string>();
   for(const row of draft.rows){
+    if(row.sellingUnitId||row.sellingUnitRevision)
+      issues.push({code:'MUS_UNIT_RECHECK',rowId:row.id,productId:row.productId});
     if(!row.description&&!row.productId){issues.push({code:'LINE_INCOMPLETE',rowId:row.id});continue;}
     if(!row.productId){issues.push({code:'MANUAL_LINE_REVIEW',rowId:row.id});continue;}
     const product=validProducts.get(row.productId);

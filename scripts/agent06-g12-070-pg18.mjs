@@ -239,6 +239,20 @@ try{
   assert.equal(final.revision,2);
   assert.ok(['Device one','Device two'].includes(final.editor.rows[0].description));
   check('actual two-connection revision compare-and-swap has one winner');
+  stage='DISCARD_CREATE_RACE';
+  const sameId=randomUUID(),sameBody=editor('Concurrent recovery fence');
+  await create(cashier,sameId,sameBody);
+  const raced=await Promise.allSettled([
+    discard(cashier,sameId,1),
+    create(cashier,sameId,sameBody)
+  ]);
+  assert.equal(raced[0].status,'fulfilled','discard must succeed');
+  if(raced[1].status==='rejected')
+    assert.equal(raced[1].reason.code,'DRAFT_ID_DISCARDED');
+  else assert.equal(raced[1].value.replayed,true);
+  await fails(read(cashier,sameId),'DRAFT_NOT_FOUND');
+  await fails(create(cashier,sameId,sameBody),'DRAFT_ID_DISCARDED');
+  check('actual PG18 concurrent discarded-versus-same-UUID replay cannot resurrect Hold');
   stage='QUOTA_RACE';
   const more=await Promise.allSettled(Array.from({length:5},(_,i)=>
     create(cashier,randomUUID(),editor('new '+i))));
@@ -270,6 +284,7 @@ try{
       return actor;
     },
     requireActive:()=>{},
+    enableG15ReconnectProducts:true, // isolated G15 read-only QA only, never app default
     runShopTx:(shop,fn)=>db.scopedTx(shop,fn)
   });
   const shopUrl='/api/shops/'+shopA+'/held-carts';
@@ -284,6 +299,19 @@ try{
     assert.equal(post.json().draft.financialState,'DRAFT_ONLY');
     assert.equal(post.json().draft.postingAllowed,false);
     assert.match(String(post.headers['cache-control']),/no-store/);
+    const reconnect=await http('GET',shopUrl+'/reconnect-products?ids='+payload.rows[0].productId,'qa-cashier');
+    assert.equal(reconnect.statusCode,200,reconnect.body);
+    assert.equal(reconnect.json().products.length,1);
+    assert.equal(reconnect.json().products[0].shopId,shopA);
+    assert.equal(reconnect.json().products[0].unitPriceMinor,1000);
+    assert.equal(reconnect.json().products[0].availableBaseUnits,5);
+    assert.equal(reconnect.json().postingAllowed,false);
+    const wrongReconnect=await http('GET',shopUrl+'/reconnect-products?ids='+payload.rows[0].productId,'qa-foreign');
+    assert.equal(wrongReconnect.statusCode,403,wrongReconnect.body);
+    const wrongTenantProduct=await http('GET','/api/shops/'+shopB+'/held-carts/reconnect-products?ids='+payload.rows[0].productId,'qa-foreign');
+    assert.equal(wrongTenantProduct.statusCode,200,wrongTenantProduct.body);
+    assert.equal(wrongTenantProduct.json().products.length,0);
+    check('real PG18 G15 exact product lookup scoped to actor/shop, read only, cross-tenant isolated');
     const detail=await http('GET',shopUrl+'/'+httpId,'qa-owner');
     assert.equal(detail.statusCode,200,detail.body);
     const cashierDenied=await http('GET',shopUrl+'/'+httpId,'qa-cashier');
@@ -310,6 +338,22 @@ try{
     assert.equal(deleted.statusCode,200,deleted.body);
     assert.equal(deleted.json().discarded,true);
     assert.equal((await http('GET',shopUrl+'/'+httpId,'qa-owner')).statusCode,404);
+    const fenced=await http('POST',shopUrl,'qa-owner',{id:httpId,editor:httpBody});
+    assert.equal(fenced.statusCode,409,fenced.body);
+    assert.equal(fenced.json().code,'DRAFT_ID_DISCARDED');
+    check('real PG18 discard audit terminal fence, same-ID replay denied');
+    // Synthetic retention removes a row but leaves its append-only CREATED audit.
+    // The retired id cannot be minted again even if a device clock is wrong.
+    const retiredId=randomUUID(),retiredBody=editor('retired audit');
+    assert.equal((await http('POST',shopUrl,'qa-owner',
+      {id:retiredId,editor:retiredBody})).statusCode,201);
+    await owner.query('DELETE FROM commerce_held_carts WHERE shop_id=$1 AND id=$2',
+      [shopA,retiredId]);
+    const retired=await http('POST',shopUrl,'qa-owner',
+      {id:retiredId,editor:retiredBody});
+    assert.equal(retired.statusCode,409,retired.body);
+    assert.equal(retired.json().code,'DRAFT_ID_RETIRED');
+    check('real PG18 prior CREATED audit fences retained expired/deleted UUID');
     check('real PG18 Fastify.inject CRUD, fake fixture actor, owner/cashier/tenant, stale CAS');
     stage='SAME_SHOP_ROLE_FENCING';
     const wrongBearer=await http('GET',shopUrl+'/'+draftId,'qa-cashier',undefined,bearer.get(cashierB));
