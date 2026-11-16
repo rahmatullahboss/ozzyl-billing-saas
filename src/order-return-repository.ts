@@ -3,6 +3,7 @@ import type {ShopActor} from './auth.js';
 import type {orderReturnInput} from './order-delivery-schema.js';
 import {orderFail,recheckOrderActor,type OrderTx} from './order-delivery-repository.js';
 import {releaseFullyPaidUndeliveredOrderStock} from './order-stock-engine.js';
+import {releaseAllCanonicalInvoiceSerials} from './electronics-serial-canonical.js';
 
 /** Full credit is exact even with bill discount: never allocate discounted partial lines.
  * Lock order: shop/member -> idempotency (route) -> invoice -> lines -> sorted products.
@@ -46,6 +47,7 @@ export async function returnUndeliveredOrder(
     orderFail('RETURN_HISTORY_MISMATCH','বিলের payment/stock/হস্তান্তরের ইতিহাস নিরাপদ রিটার্নের সঙ্গে মেলেনি');
 
   const released=await releaseFullyPaidUndeliveredOrderStock(tx,shop,invoiceId);
+  await releaseAllCanonicalInvoiceSerials(tx,shop,invoiceId,actor.id);
   const refund=await tx.query(
     `INSERT INTO refund_records(shop_id,invoice_id,actor_user_id,original_cashier_user_id,amount_minor,method,reason,reference)
      VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id,recorded_at`,

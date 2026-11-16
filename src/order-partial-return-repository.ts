@@ -3,6 +3,7 @@ import type {ShopActor} from './auth.js';
 import type {orderReturnInput} from './order-delivery-schema.js';
 import {orderFail,recheckOrderActor,type OrderTx} from './order-delivery-repository.js';
 import {applyPartialOrderReturnStock} from './order-stock-engine.js';
+import {applyCanonicalReturnedSerials} from './electronics-serial-canonical.js';
 
 type Input=Extract<z.infer<typeof orderReturnInput>,{scope:'PARTIAL_ITEMS'}>;
 const MAX=BigInt(Number.MAX_SAFE_INTEGER);
@@ -144,6 +145,11 @@ export async function returnPartialTrackedOrder(tx:OrderTx,actor:ShopActor,id:st
     [shop,id,actor.id,credit.toString(),refund.toString(),body.reason]);
   const returnId=event.rows[0].id as string;
   const stock=await applyPartialOrderReturnStock(tx,shop,id,returnId,actor.id,effects);
+  await applyCanonicalReturnedSerials(tx,shop,id,actor.id,body.items.map(item=>({
+    invoiceLineId:item.invoiceLineId,quantity:item.quantity,
+    receivedQuantity:item.receivedQuantity,serialNumbers:item.serialNumbers,
+    releaseSerialNumbers:item.releaseSerialNumbers,restockable:item.restockable
+  })));
   let refundId:string|null=null;
   if(refund>0n){
     const cash=await tx.query(

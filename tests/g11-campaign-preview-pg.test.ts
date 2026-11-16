@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
+import {assertA00HistoricalMigrationPrefix} from './helpers/a00-migration-lineage.js';
 import {readFile} from 'node:fs/promises';
 import pg from 'pg';
 import {reviewG11CampaignDraft} from '../shared/g11-campaign-draft.js';
@@ -54,12 +55,12 @@ test('G11 M2 real PG18: owner-only RI03 projection, two shops, FORCE RLS, incomp
     owner=new pg.Client({connectionString:ownerUrl.toString()});
     await owner.connect();
     const {MIGRATION_FILES}=await import('../src/migration-manifest.js');
-    assert.equal(MIGRATION_FILES.length,71);
+    assertA00HistoricalMigrationPrefix(MIGRATION_FILES);
     assert.equal(MIGRATION_FILES[64],'069_g08_product_variants.sql');
     assert.equal(MIGRATION_FILES[65],'080_product_manufacturer_barcode_aliases.sql');
     assert.equal(MIGRATION_FILES[66],'081_retail_smart_pack_groups.sql');
     assert.equal(MIGRATION_FILES[59],'064_membership_row_lock_anchor.sql');
-    assert.deepEqual(MIGRATION_FILES.slice(60),[
+    assert.deepEqual(MIGRATION_FILES.slice(60,72),[
       '065_g11_coupon_financial_ledger.sql',
       '066_storefront_requests.sql','067_warranty_management.sql',
       '068_g07_cycle_count.sql','069_g08_product_variants.sql',

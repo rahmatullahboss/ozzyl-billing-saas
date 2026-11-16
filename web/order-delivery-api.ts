@@ -20,6 +20,7 @@ export type {TrackedOrderListResponse, TrackedOrderFinancialSummary};
 export type TrackedPartialItem={
   invoiceLineId:string;quantity:string;receivedQuantity:string;
   inspected:boolean;restockable:boolean;
+  serialNumbers?:string[];releaseSerialNumbers?:string[];
 };
 export type TrackedPartialReturnInput={
   confirmed:true;scope:'PARTIAL_ITEMS';reason:string;
@@ -60,7 +61,7 @@ export type TrackedReturnInput={
 }|{
   confirmed:true;scope:'FULL_RETURN';reason:string;
   expectedCreditMinor:number;refundAmountMinor:number;method?:OrderPaymentMethod;reference?:string;
-  receivedItems:Array<{invoiceLineId:string;quantity:string;inspected:true}>;
+  receivedItems:Array<{invoiceLineId:string;quantity:string;inspected:true;serialNumbers?:string[]}>;
 }|TrackedPartialReturnInput;
 type ReturnResultBase={
   returnId:string;invoiceId:string;creditMinor:number;refundAmountMinor:number;
@@ -160,7 +161,7 @@ export class OrderRequestError extends Error{
   constructor(message:string,readonly status:number,readonly code?:string){super(message);this.name='OrderRequestError';}
 }
 
-export async function orderApi<T>(shopId:string,path:string,options:{method?:'GET'|'POST';body?:unknown;key?:string}={}):Promise<T>{
+export async function orderApi<T>(shopId:string,path:string,options:{method?:'GET'|'POST'|'PUT';body?:unknown;key?:string}={}):Promise<T>{
   const response=await fetch('/api/shops/'+encodeURIComponent(shopId)+path,{
     method:options.method??'GET',credentials:'same-origin',cache:'no-store',
     headers:{'content-type':'application/json','x-ozzyl-client':'1',...(options.key?{'idempotency-key':options.key}:{})},

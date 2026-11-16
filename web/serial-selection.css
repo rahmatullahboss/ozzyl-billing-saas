@@ -1,0 +1,13 @@
+.serial-picker{grid-column:1/-1;min-width:0;padding:10px;border:1px solid color-mix(in srgb,currentColor 20%,transparent);border-radius:8px;margin-top:8px}
+.serial-picker-head{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.serial-picker-head strong,.serial-picker-head button{display:inline-flex;align-items:center;gap:6px}
+.serial-picker-head button{padding:5px 8px}
+.serial-picker-status{font-size:.83rem;margin:8px 0;opacity:.85}
+.serial-picker-entry{display:flex;gap:8px;flex-wrap:wrap}
+.serial-picker-entry input{min-width:130px;flex:1 1 190px;padding:8px;border-radius:7px;border:1px solid color-mix(in srgb,currentColor 25%,transparent);background:var(--input-bg,var(--surface,#fff));color:inherit}
+.serial-picker-units{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;max-height:156px;overflow-y:auto}
+.serial-picker-units label{display:inline-flex;align-items:center;gap:6px;padding:6px 8px;border:1px solid color-mix(in srgb,currentColor 23%,transparent);border-radius:7px;overflow-wrap:anywhere;max-width:100%;cursor:pointer}
+.serial-picker-units code{font-size:.83em;overflow-wrap:anywhere}
+.serial-picker p[role=alert]{color:#b91c1c;font-size:.85rem;margin:6px 0}
+@media(max-width:600px){.serial-picker{padding:8px}.serial-picker-entry{display:grid;grid-template-columns:1fr auto}.serial-picker-entry input{width:100%;min-width:0;flex-basis:auto}.serial-picker-units{max-height:180px}}
+@media print{.serial-picker{display:none}}

@@ -11,6 +11,9 @@ export const RefundInput=z.strictObject({
   reason:z.string().trim().min(4).max(300),
   method:RefundMethod,
   expectedAmountMinor:z.number().int().safe().positive(),
+  receivedSerials:z.array(z.strictObject({invoiceLineId:z.string().uuid(),
+    serialNumbers:z.array(z.string().trim().min(4).max(120)).max(50),
+    inspected:z.literal(true)})).max(50).optional(),
   reference:z.string().trim().min(1).max(120).optional()
 });
 export type RefundRequest=z.infer<typeof RefundInput>;

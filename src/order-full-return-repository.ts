@@ -3,6 +3,7 @@ import type {ShopActor} from './auth.js';
 import type {orderReturnInput} from './order-delivery-schema.js';
 import {orderFail,recheckOrderActor,type OrderTx} from './order-delivery-repository.js';
 import {releaseAndReceiveFullReturnedOrder} from './order-stock-engine.js';
+import {applyCanonicalFullReturnedSerials} from './electronics-serial-canonical.js';
 
 type Input=Extract<z.infer<typeof orderReturnInput>,{scope:'FULL_RETURN'}>;
 
@@ -97,6 +98,7 @@ export async function returnFullTrackedOrder(tx:OrderTx,actor:ShopActor,id:strin
   const returnId=event.rows[0].id as string;
   const stock=await releaseAndReceiveFullReturnedOrder(
     tx,shop,id,returnId,actor.id,body.receivedItems);
+  await applyCanonicalFullReturnedSerials(tx,shop,id,actor.id,body.receivedItems);
   let refundId:string|null=null;
   if(paid>0n){
     const refund=await tx.query(

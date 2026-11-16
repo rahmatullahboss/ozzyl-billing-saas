@@ -6,8 +6,9 @@ import type {
 } from '../src/warranty-contract.js';
 import {mayTransitionWarrantyClaim} from '../src/warranty-contract.js';
 import './warranty-management.css';
+import {ElectronicsSerialPanel} from './ElectronicsSerialPanel.js';
 
-type Tab='policies'|'coverages'|'claims';
+type Tab='policies'|'coverages'|'claims'|'serials';
 type CoverageRow=WarrantyCoverage&{invoiceStatus:string};
 const allStatuses:WarrantyClaimStatus[]=['OPEN','IN_REPAIR','REPLACEMENT_APPROVED','RESOLVED','REJECTED'];
 const words={
@@ -67,6 +68,7 @@ async function warrantyApi<T>(shopId:string,path:string,method='GET',body?:unkno
 export function WarrantyManagement({shopId}:{shopId:string}){
   const {language}=useLanguage(),w=words[language];
   const [tab,setTab]=useState<Tab>('policies'),[policies,setPolicies]=useState<WarrantyPolicy[]>([]);
+  const [serialEnabled,setSerialEnabled]=useState(false);
   const [coverages,setCoverages]=useState<CoverageRow[]>([]),[claims,setClaims]=useState<WarrantyClaim[]>([]);
   const [search,setSearch]=useState(''),[policySearch,setPolicySearch]=useState(''),[selectedId,setSelectedId]=useState('');
   const [duration,setDuration]=useState('12'),[provider,setProvider]=useState<'SHOP'|'BRAND'>('SHOP');
@@ -100,7 +102,7 @@ export function WarrantyManagement({shopId}:{shopId:string}){
       }else if(kind==='coverages'){
         const r=await warrantyApi<{coverages:CoverageRow[]}>(shopId,'coverages?search='+encodeURIComponent(filter));
         if(serialNumber===requestSerial.current)setCoverages(r.coverages);
-      }else{
+      }else if(kind==='claims'){
         const r=await warrantyApi<{claims:WarrantyClaim[]}>(shopId,'claims');
         if(serialNumber===requestSerial.current)setClaims(r.claims);
       }
@@ -108,13 +110,17 @@ export function WarrantyManagement({shopId}:{shopId:string}){
     finally{if(serialNumber===requestSerial.current)setLoading(false);}
   }
   useEffect(()=>{
+    let current=true;
+    setSerialEnabled(false);
+    void warrantyApi<{enabled:boolean}>(shopId,'serial-capability')
+      .then(x=>{if(current)setSerialEnabled(x.enabled);}).catch(()=>undefined);
     ++requestSerial.current;
     setPolicies([]);setCoverages([]);setClaims([]);setSelectedId('');setClaimFor(null);
     setWorkingClaim(null);setHistoryId(null);setError('');setNotice('');
     void load(tab);
-    return ()=>{++requestSerial.current;};
+    return ()=>{current=false;++requestSerial.current;};
   },[shopId]);
-  useEffect(()=>{void load(tab,tab==='coverages'?search:'');},[tab]);
+  useEffect(()=>{if(tab!=='serials')void load(tab,tab==='coverages'?search:'');},[tab]);
 
   function selectProduct(id:string){
     setSelectedId(id);
@@ -165,13 +171,14 @@ export function WarrantyManagement({shopId}:{shopId:string}){
       <ShieldCheck size={32} aria-hidden="true"/>
     </div>
     <nav className="warranty-tabs" aria-label={w.title}>
-      {(['policies','coverages','claims'] as const).map((item,i)=>
+      {([...(['policies','coverages','claims'] as const),...(serialEnabled?(['serials'] as const):[])] as Tab[]).map((item,i)=>
         <button type="button" className={tab===item?'primary':'secondary'} aria-current={tab===item?'page':undefined}
           onClick={()=>{setTab(item);setClaimFor(null);setWorkingClaim(null);setNotice('');}} key={item}>
           {i===0?<PackageCheck size={17}/>:i===1?<ShieldCheck size={17}/>:<ClipboardList size={17}/>}
-          {w[item]}
+          {item==='serials'?(language==='bn'?'সিরিয়াল / IMEI':'Serial / IMEI'):w[item]}
         </button>)}
     </nav>
+    {tab==='serials'&&serialEnabled&&<ElectronicsSerialPanel shopId={shopId}/>}
     {error&&<div className="alert error" role="alert">{error}<button type="button" onClick={()=>setError('')}>×</button></div>}
     {notice&&<div className="alert success" role="status">{notice}</div>}
     {loading&&<p role="status">{language==='bn'?'লোড হচ্ছে…':'Loading…'}</p>}

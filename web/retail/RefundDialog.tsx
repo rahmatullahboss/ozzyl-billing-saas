@@ -2,6 +2,7 @@ import {useEffect,useRef,useState,type FormEvent} from 'react';
 import {OrderRequestError,returnTrackedOrder,trackedReturnAvailability,trackedQuantityMilli,newOrderKey,
   type TrackedOrderDetailResponse,type TrackedReturnInput,type TrackedReturnRecord} from '../order-delivery-api.js';
 import './refund-dialog.css';
+import {SerialSelection} from '../SerialSelection.js';
 import {formatReturnStockCounts} from './return-stock-summary.js';
 import {useLanguage,translate,getStoredLanguage} from '../i18n.js';
 
@@ -83,18 +84,34 @@ export function RefundDialog({open,shopId,invoiceId,invoiceNumber,status,totalMi
   const [confirmed,setConfirmed]=useState(false);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
+  const [serialLines,setSerialLines]=useState<Array<{invoiceLineId:string;productId:string;description:string;quantity:string;serialCount:number}>>([]);
+  const [serialByLine,setSerialByLine]=useState<Record<string,string[]>>({});
+  const [serialReady,setSerialReady]=useState(false);
   const key=useRef<string|null>(null);
   const sending=useRef(false);
   const locked=busy||Boolean(key.current);
   const dialog=useRefundFocus(open,locked,onClose);
-  useEffect(()=>{if(open){setReason('');setReference('');setMethod('CASH');
-    setConfirmed(false);setError('');key.current=null;}},[open,invoiceId]);
+  useEffect(()=>{
+    let active=true;
+    setSerialLines([]);setSerialByLine({});setSerialReady(false);
+    if(open){
+      setReason('');setReference('');setMethod('CASH');setConfirmed(false);setError('');key.current=null;
+      void api<{lines:typeof serialLines}>('/api/shops/'+encodeURIComponent(shopId)+
+        '/warranty/invoice-serial-lines?invoiceId='+encodeURIComponent(invoiceId))
+        .then(r=>{if(active){setSerialLines(r.lines);setSerialReady(true);}})
+        .catch(e=>{if(active)setError((e as Error).message);});
+    }
+    return()=>{active=false;};
+  },[open,shopId,invoiceId]);
   if(!open)return null;
   const eligible=status==='POSTED'&&Number.isSafeInteger(totalMinor)&&totalMinor>0;
   function resetKey(){key.current=null;setError('');}
   async function submit(event:FormEvent){
     event.preventDefault();
-    if((!key.current&&!eligible)||reason.trim().length<4||!confirmed||sending.current)return;
+    if((!key.current&&!eligible)||reason.trim().length<4||!confirmed||sending.current||!serialReady)return;
+    if(serialLines.some(l=>serialByLine[l.invoiceLineId]?.length!==l.serialCount)){
+      setError('Select every original sold serial before recording this refund.');return;
+    }
     sending.current=true;
     if(!key.current)key.current=crypto.randomUUID();
     setBusy(true);setError('');
@@ -103,7 +120,11 @@ export function RefundDialog({open,shopId,invoiceId,invoiceNumber,status,totalMi
       const result=await api<unknown>(`/api/shops/${encodeURIComponent(shopId)}/bills/${encodeURIComponent(invoiceId)}/refund`,{
         method:'POST',headers:{'idempotency-key':key.current},
         body:JSON.stringify({confirmed:true,reason:requested.reason,method,
-          expectedAmountMinor:totalMinor,...(requested.reference?{reference:requested.reference}:{})})
+          expectedAmountMinor:totalMinor,
+          ...(serialLines.length?{receivedSerials:serialLines.map(l=>({
+            invoiceLineId:l.invoiceLineId,serialNumbers:serialByLine[l.invoiceLineId]??[],inspected:true
+          }))}:{}),
+          ...(requested.reference?{reference:requested.reference}:{})})
       });
       if(!validRefundResponse(result,requested))
         throw new Error(t('refund.resultInvalid'));
@@ -142,6 +163,11 @@ export function RefundDialog({open,shopId,invoiceId,invoiceNumber,status,totalMi
             onChange={e=>{setReference(e.target.value);resetKey();}}
             placeholder={t('refund.referenceHint')}/>
         </label>
+        {serialLines.map(line=><SerialSelection key={line.invoiceLineId} shopId={shopId}
+          productId={line.productId} invoiceLineId={line.invoiceLineId} state="DELIVERED"
+          quantity={String(line.serialCount)} value={serialByLine[line.invoiceLineId]??[]}
+          disabled={locked} label={line.description+' · Return received serials'}
+          onChange={serials=>{setSerialByLine(prev=>({...prev,[line.invoiceLineId]:serials}));resetKey();}}/>)}
         <label className="retail-refund-check">
           <input type="checkbox" checked={confirmed} disabled={locked}
             onChange={e=>setConfirmed(e.target.checked)}/>
@@ -172,11 +198,12 @@ export function TrackedReturnDialog({open,shopId,detail,active,role,onClose,onRe
   const [inspected,setInspected]=useState<Record<string,boolean>>({});
   const [confirmed,setConfirmed]=useState(false),[busy,setBusy]=useState(false);
   const [blocked,setBlocked]=useState(false);
+  const [serialByLine,setSerialByLine]=useState<Record<string,string[]>>({});
   const [error,setError]=useState(''),[record,setRecord]=useState<TrackedReturnRecord|null>(null);
   const attempt=useRef<{key:string;body:TrackedReturnInput}|null>(null),sending=useRef(false);
   const locked=busy||Boolean(attempt.current);
   const dialog=useRefundFocus(open,locked,onClose);
-  useEffect(()=>{if(open){setReason('');setReference('');setMethod('CASH');setConfirmed(false);setInspected({});
+  useEffect(()=>{if(open){setReason('');setReference('');setMethod('CASH');setConfirmed(false);setInspected({});setSerialByLine({});
     setError('');setBlocked(false);setRecord(null);attempt.current=null;}},[open,detail.order.invoiceId]);
   useEffect(()=>{if(record)dialog.current?.querySelector<HTMLElement>('[role="status"]')?.focus();},[record]);
   if(!open||role!=='OWNER')return null;
@@ -199,7 +226,8 @@ export function TrackedReturnDialog({open,shopId,detail,active,role,onClose,onRe
       const body:TrackedReturnInput=fullReturn?{
         ...base,scope:'FULL_RETURN',...(paid>0?{method}:{}),
         ...(paid>0&&reference.trim()?{reference:reference.trim()}:{}),
-        receivedItems:receivedItems.map(l=>({invoiceLineId:l.id,quantity:l.deliveredQuantity,inspected:true as const}))
+        receivedItems:receivedItems.map(l=>({invoiceLineId:l.id,quantity:l.deliveredQuantity,inspected:true as const,
+          ...(serialByLine[l.id]?.length?{serialNumbers:serialByLine[l.id]}:{})}))
       }:{
         ...base,scope:'FULL_UNDELIVERED',method,
         ...(reference.trim()?{reference:reference.trim()}:{})
@@ -248,10 +276,18 @@ export function TrackedReturnDialog({open,shopId,detail,active,role,onClose,onRe
         </dl>
         {receivedItems.length>0&&<fieldset className="tracked-return-inspection" disabled={locked||!availability.enabled}>
           <legend>{t('refund.inspection')}</legend>
-          {receivedItems.map(l=><label className="retail-refund-check" key={l.id}>
-            <input type="checkbox" checked={Boolean(inspected[l.id])} onChange={e=>{setInspected(prev=>({...prev,[l.id]:e.target.checked}));setConfirmed(false);}}/>
-            {l.description} — {l.deliveredQuantity} {t('refund.receivedConfirm')}
-          </label>)}
+          {receivedItems.map(l=><div key={l.id}>
+            <label className="retail-refund-check">
+              <input type="checkbox" checked={Boolean(inspected[l.id])}
+                onChange={e=>{setInspected(prev=>({...prev,[l.id]:e.target.checked}));setConfirmed(false);}}/>
+              {l.description} — {l.deliveredQuantity} {t('refund.receivedConfirm')}
+            </label>
+            {l.productId&&<SerialSelection shopId={shopId} productId={l.productId}
+              invoiceLineId={l.id} state="DELIVERED" quantity={l.deliveredQuantity}
+              value={serialByLine[l.id]??[]} disabled={locked}
+              label={l.description+' · Returned serials'}
+              onChange={serials=>{setSerialByLine(prev=>({...prev,[l.id]:serials}));setConfirmed(false);}}/>}
+          </div>)}
           <p className="retail-refund-hint">{t('refund.stockHint')}</p>
         </fieldset>}
         {!availability.enabled&&<p role="alert">{availability.reason}</p>}
