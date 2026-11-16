@@ -32,6 +32,17 @@ export class HeldCartError extends Error{
   }
 }
 const uuid=z.string().uuid();
+/**
+ * Server-only retention policy. Never accept a TTL supplied in a browser draft.
+ * The provisional G12 schema caps expiry at seven days; deployments may shorten
+ * retention to 1-168 hours without a database migration.
+ */
+export function heldCartTtlHours(raw=process.env.OZZYL_G12_DRAFT_TTL_HOURS):number{
+  if(raw===undefined||raw==='')return 168;
+  if(!/^[1-9][0-9]{0,2}$/.test(raw)||Number(raw)>168)
+    throw new HeldCartError(503,'DRAFT_TTL_CONFIGURATION_INVALID');
+  return Number(raw);
+}
 const safeRevision=(revision:number|string)=>{
   const n=typeof revision==='number'?revision:Number(revision);
   if(!Number.isSafeInteger(n)||n<1)
@@ -94,7 +105,7 @@ export async function readDurableHeldCart(tx:HeldCartTx,actor:ShopActor,id:strin
   uuid.parse(id);
   const role=await roleInTx(tx,actor,false);
   const row=await rowForActor(tx,actor,id,role,false);
-  if(!fresh(row))throw new HeldCartError(404,'DRAFT_NOT_FOUND');
+  if(!fresh(row))throw new HeldCartError(410,'DRAFT_EXPIRED');
   return toDto(row);
 }
 /**
@@ -102,10 +113,15 @@ export async function readDurableHeldCart(tx:HeldCartTx,actor:ShopActor,id:strin
  * Do not use paginated /products (cashiers can have thousands of items).
  * This snapshot is advisory; final checkout must lock/reprice again.
  */
-export async function readDurableHeldCartRestore(tx:HeldCartTx,actor:ShopActor,id:string){
-  const draft=await readDurableHeldCart(tx,actor,id);
-  const ids=[...new Set(draft.editor.rows.flatMap(row=>row.productId?[row.productId]:[]))].sort();
-  const result=ids.length?await tx.query<{
+export async function readG15ReconnectProducts(
+  tx:HeldCartTx,actor:ShopActor,untrustedIds:unknown
+){
+  // Source of truth is the same authenticated transaction and shop RLS as G12.
+  await roleInTx(tx,actor,false);
+  const ids=z.array(uuid).min(1).max(50).parse(untrustedIds);
+  if(new Set(ids).size!==ids.length)
+    throw new HeldCartError(422,'G15_DUPLICATE_PRODUCT_ID');
+  const result=await tx.query<{
     id:string;name:string;unit_code:string;unit_price_minor:string;
     active:boolean;track_stock:boolean;stock_on_hand:string;reserved_pieces:string
   }>(
@@ -113,7 +129,7 @@ export async function readDurableHeldCartRestore(tx:HeldCartTx,actor:ShopActor,i
       stock_on_hand::text,reserved_pieces::text FROM catalog_products
       WHERE shop_id=$1 AND id=ANY($2::uuid[]) ORDER BY id`,
     [actor.shopId,ids]
-  ):{rows:[]};
+  );
   const products=result.rows.map(row=>{
     const price=Number(row.unit_price_minor),stock=Number(row.stock_on_hand),
       reserved=Number(row.reserved_pieces);
@@ -127,7 +143,52 @@ export async function readDurableHeldCartRestore(tx:HeldCartTx,actor:ShopActor,i
       reservedPieces:reserved,availableBaseUnits:stock-reserved
     };
   });
-  return {draft,products,review:assessHeldCartRestore(draft.editor,actor.shopId,products)};
+  return products;
+}
+
+export async function readDurableHeldCartRestore(tx:HeldCartTx,actor:ShopActor,id:string){
+  const draft=await readDurableHeldCart(tx,actor,id);
+  const ids=[...new Set(draft.editor.rows.flatMap(row=>row.productId?[row.productId]:[]))].sort();
+  const products=ids.length?await readG15ReconnectProducts(tx,actor,ids):[];
+  const review=assessHeldCartRestore(draft.editor,actor.shopId,products);
+  const unitRows=draft.editor.rows.filter(row=>row.sellingUnitId);
+  if(unitRows.length){
+    // MUS tables may not have been activated yet. Fail the advisory review
+    // closed instead of returning HTTP 500 for an otherwise valid old Hold.
+    const exists=await tx.query<{present:boolean}>(
+      "SELECT to_regclass('public.product_selling_units') IS NOT NULL AS present");
+    const known=new Map<string,{id:string;product_id:string;active:boolean}>();
+    if(exists.rows[0]?.present){
+      const keys=[...new Set(unitRows.map(row=>row.sellingUnitId!))].sort();
+      const records=await tx.query<{id:string;product_id:string;active:boolean}>(
+        'SELECT id,product_id,active FROM product_selling_units WHERE shop_id=$1 AND id=ANY($2::uuid[])',
+        [actor.shopId,keys]);
+      for(const row of records.rows)known.set(row.id,row);
+    }
+    for(const row of unitRows){
+      const unit=known.get(row.sellingUnitId!);
+      if(!unit?.active||unit.product_id!==row.productId)
+        review.issues.push({code:'UNIT_UNAVAILABLE',rowId:row.id,productId:row.productId});
+    }
+  }
+  const bundleRows=draft.editor.rows.filter(row=>row.bundleRecipeId);
+  if(bundleRows.length){
+    const exists=await tx.query<{present:boolean}>(
+      "SELECT to_regclass('public.product_bundle_recipes') IS NOT NULL AS present");
+    const known=new Map<string,{id:string;version:number;active:boolean}>();
+    if(exists.rows[0]?.present){
+      const ids=[...new Set(bundleRows.map(row=>row.bundleRecipeId!))].sort();
+      const found=await tx.query<{id:string;version:number;active:boolean}>(
+        `SELECT id,version,active FROM product_bundle_recipes
+         WHERE shop_id=$1 AND id=ANY($2::uuid[])`,[actor.shopId,ids]);
+      for(const row of found.rows)known.set(row.id+'|'+String(row.version),row);
+    }
+    for(const row of bundleRows){
+      const recipe=known.get(row.bundleRecipeId+'|'+row.bundleRecipeVersion);
+      if(!recipe?.active)review.issues.push({code:'BUNDLE_UNAVAILABLE',rowId:row.id});
+    }
+  }
+  return {draft,products,review};
 }
 
 export async function createDurableHeldCart(
@@ -135,6 +196,7 @@ export async function createDurableHeldCart(
 ):Promise<{draft:DurableHeldCart;replayed:boolean}>{
   uuid.parse(id);
   const editor=parseHeldCartEditor(untrustedEditor);
+  const ttlHours=heldCartTtlHours();
   await roleInTx(tx,actor,true);
   // Within the caller's scopedTx, serialize the cashier's two-device creates
   // to enforce the 5-current-draft quota in the presence of concurrent requests.
@@ -151,6 +213,16 @@ export async function createDurableHeldCart(
       throw new HeldCartError(409,'DRAFT_ID_COLLISION');
     return {draft:toDto(row),replayed:true};
   }
+  // No live row: the original G12 create might have committed then been
+  // discarded OR deleted by authorized retention. Persistent, append-only
+  // shop-scoped audit events form a terminal same-UUID fence. Query AFTER the
+  // current-row replay check, under the same actor lock used by discard.
+  const tombstone=await tx.query<{action:string}>(
+    "SELECT action FROM audit_events WHERE shop_id=$1 AND target_id=$2 AND action IN ('HELD_CART_DISCARDED','HELD_CART_CREATED') ORDER BY CASE WHEN action='HELD_CART_DISCARDED' THEN 0 ELSE 1 END LIMIT 1",
+    [actor.shopId,id]);
+  if(tombstone.rowCount)
+    throw new HeldCartError(409,tombstone.rows[0].action==='HELD_CART_DISCARDED'
+      ?'DRAFT_ID_DISCARDED':'DRAFT_ID_RETIRED');
   const count=await tx.query<{active_count:string}>(
     'SELECT count(*)::text AS active_count FROM commerce_held_carts WHERE shop_id=$1 AND owner_user_id=$2 AND expires_at>clock_timestamp()',
     [actor.shopId,actor.id]);
@@ -158,11 +230,11 @@ export async function createDurableHeldCart(
     throw new HeldCartError(409,'DRAFT_LIMIT_REACHED');
   const created=await tx.query<HeldCartRow>(
     `INSERT INTO commerce_held_carts(shop_id,id,owner_user_id,revision,editor_json,expires_at)
-      VALUES($1,$2,$3,1,$4::jsonb,clock_timestamp()+interval '7 days')
+      VALUES($1,$2,$3,1,$4::jsonb,clock_timestamp()+make_interval(hours => $5::int))
       ON CONFLICT(shop_id,id) DO NOTHING
       RETURNING shop_id,id,owner_user_id,revision,editor_json,created_at,updated_at,expires_at,
         clock_timestamp() AS db_now`,
-    [actor.shopId,id,actor.id,body]);
+    [actor.shopId,id,actor.id,body,ttlHours]);
   if(!created.rowCount)
     throw new HeldCartError(409,'DRAFT_ID_COLLISION');
   await audit(tx,actor,'HELD_CART_CREATED',id,1);
@@ -193,6 +265,13 @@ export async function discardDurableHeldCart(
 ):Promise<{discarded:true;draftId:string;revision:number}>{
   uuid.parse(id);
   const role=await roleInTx(tx,actor,true);
+  // Determine actual draft owner without locking the row; OWNER may discard a
+  // cashier's Hold. Acquire the SAME owner advisory lock as create BEFORE row
+  // FOR UPDATE to avoid lock inversion/deadlock with concurrent create retries.
+  const visible=await rowForActor(tx,actor,id,role,false);
+  await tx.query(
+    "SELECT pg_advisory_xact_lock(hashtextextended('g12:held-cart:'||$1||':'||$2,0))",
+    [actor.shopId,visible.owner_user_id]);
   const row=await rowForActor(tx,actor,id,role,true);
   verifyRevision(row,actor,role,expectedRevision);
   const deleted=await tx.query(

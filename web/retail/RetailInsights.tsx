@@ -125,7 +125,7 @@ export function RetailInsights({shopId}:{shopId:string}){
       <div className="retail-insights-panel retail-insights-valuation">
         <div className="retail-insights-title"><Boxes size={19}/><div><h3>বর্তমান স্টকের মূল্য</h3>
           <small>বিক্রির তারিখ ফিল্টার থেকে স্বতন্ত্র · বর্তমান ক্রয়মূল্যে</small></div></div>
-        <div className="retail-insights-value-label">যেসব পণ্যের খরচ জানা আছে</div>
+        <div className="retail-insights-value-label">ক্যাটালগ ক্রয়মূল্য দিয়ে আনুমানিক স্টক মূল্য</div>
         <strong className="retail-insights-value">{money(report.valuation.knownCostValueMinor)}</strong>
         <div className="retail-insights-stats">
           <div><small>স্টক ট্র্যাক করা পণ্য</small><strong>{digits.format(report.valuation.trackedProducts)}</strong></div>
@@ -134,8 +134,16 @@ export function RetailInsights({shopId}:{shopId:string}){
         {unknown>0?<div className="retail-insights-missing" role="note">
           <AlertTriangle size={18}/><p><strong>সম্পূর্ণ স্টক মূল্য জানা নেই</strong>
             <span>{digits.format(unknown)}টি পণ্যের খরচ অজানা; {report.valuation.hasMeasuredStock?'মিশ্র এককের স্টকের মূল্য অন্তর্ভুক্ত হয়নি।':quantity(report.valuation.unknownCostPieces)+' পিস স্টকের মূল্য অন্তর্ভুক্ত হয়নি।'}</span></p>
-        </div>:<p className="retail-insights-complete">সব ট্র্যাক করা পণ্যের ক্রয়মূল্য দেওয়া আছে।</p>}
-        <p className="retail-insights-disclaimer">এটি প্রতি পণ্যের নির্বাচিত ইউনিট অনুযায়ী বর্তমান খরচভিত্তিক স্টকের আনুমানিক মূল্য, যাচাইকৃত নেট প্রফিট নয়। বিক্রির পরিমাণ ঐতিহাসিক বিলের সংরক্ষিত মূল্য থেকে আসে। Refund/partial refund হিসাব R08 ইন্টিগ্রেশনের পর যাচাই করতে হবে।</p>
+        </div>:<p className="retail-insights-complete">সব পণ্যের ক্যাটালগ মূল্য দেওয়া আছে; উৎসপ্রমাণ আলাদা যাচাই করা হয়।</p>}
+        {report.verifiedValuation&&<div className="retail-insights-verified" role="note">
+          <div className="retail-insights-value-label">অপরিবর্তনীয় Purchase/Opening প্রমাণে যাচাইকৃত স্টক মূল্য</div>
+          <strong className="retail-insights-value">{report.verifiedValuation.completeAssetMinor===null
+            ?'অজানা (অসম্পূর্ণ প্রমাণ)':money(report.verifiedValuation.completeAssetMinor)}</strong>
+          <p>প্রমাণিত {digits.format(report.verifiedValuation.verifiedProducts)}/{digits.format(report.verifiedValuation.trackedProducts)} পণ্য।
+            {report.verifiedValuation.unknownProducts>0&&<> {digits.format(report.verifiedValuation.unknownProducts)} পণ্যের {report.valuation.hasMeasuredStock?'ভিন্ন এককে ':''}স্টক খরচের উৎস অযাচাইকৃত; শুধু প্রমাণিত অংশের মূল্য {money(report.verifiedValuation.verifiedOnlyAssetMinor)}।</>}</p>
+          <small>এটি বর্তমান stock asset-এর প্রমাণভিত্তিক snapshot; historical sale COGS, collected cash বা audited net profit নয়।</small>
+        </div>}
+        <p className="retail-insights-disclaimer">উপরের বর্তমান ক্যাটালগ-খরচভিত্তিক অনুমান historical cost-এর বিকল্প নয়। যাচাইকৃত খরচ শুধু immutable receipt/opening ও physical movement evidence থেকে গণ্য হবে। Refund, supplier credit এবং payment settlement পৃথক ঘটনা।</p>
       </div>
     </div>}
   </section>;

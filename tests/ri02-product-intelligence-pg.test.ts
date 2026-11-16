@@ -89,7 +89,7 @@ test('RI02 PostgreSQL 18: two-shop RLS, Owner/Cashier, delivery, return, void, p
       return {id,line};
     };
     const tracked=await invoice(shopA,cashierA,'POSTED','5',productA,true,'2');
-    await invoice(shopA,cashierA,'POSTED','2',productA,false);
+    const immediate=await invoice(shopA,cashierA,'POSTED','2',productA,false);
     await invoice(shopA,cashierA,'VOIDED','99',productA,false);
     await invoice(shopA,cashierA,'REFUNDED','98',productA,false);
     await invoice(shopB,ownerB,'POSTED','99',productOther,false);
@@ -103,6 +103,19 @@ test('RI02 PostgreSQL 18: two-shop RLS, Owner/Cashier, delivery, return, void, p
       'quantity,unhanded_quantity,received_quantity,released_pieces,restocked_pieces,credit_minor,inspected,restockable) '+
       'VALUES($1,$2,$3,$4,1,0,1,0,0,100,true,false)',
       [shopA,ret,tracked.id,tracked.line]);
+    // Real physical evidence: delayed handover, immediate sale and an
+    // inspected partial return. Invoice issuance alone is NOT demand.
+    for(const [line,kind,delta,before,after,partial] of [
+      [tracked.line,'SALE',-2,10,8,null],
+      [immediate.line,'SALE',-2,8,6,null],
+      [tracked.line,'RETURN',1,6,7,ret]
+    ] as const){
+      await owner.query(`INSERT INTO stock_movements
+        (shop_id,product_id,actor_user_id,kind,delta_pieces,
+         before_pieces,after_pieces,reason,invoice_line_id,order_partial_return_id)
+        VALUES($1,$2,$3,$4,$5,$6,$7,'RI02 actual physical stock event',$8,$9)`,
+        [shopA,productA,cashierA,kind,delta,before,after,line,partial]);
+    }
     config.databaseUrl=qaAppUrl.toString();config.ownerUrl=qaOwnerUrl.toString();
     const [{registerProductIntelligenceRoutes},database]=await Promise.all([
       import('../src/retail/product-intelligence-routes.js'),import('../src/db.js')
@@ -138,6 +151,47 @@ test('RI02 PostgreSQL 18: two-shop RLS, Owner/Cashier, delivery, return, void, p
     assert.equal(filtered.json().total,1);
     const invalid=await get(shopA,'owner','?windowDays=7');
     assert.equal(invalid.statusCode,422);
+    await owner.query('UPDATE invoice_lines SET delivered_quantity=3 WHERE shop_id=$1 AND id=$2',
+      [shopA,tracked.line]);
+    const mismatched=await get(shopA,'owner','?view=UNKNOWN');
+    assert.equal(mismatched.statusCode,200,mismatched.body);
+    assert.equal(mismatched.json().products[0].productId,productA);
+    assert.equal(mismatched.json().products[0].reorder,null,
+      'Partial physical sale evidence cannot trigger suggested reorder');
+    await owner.query('UPDATE invoice_lines SET delivered_quantity=2 WHERE shop_id=$1 AND id=$2',
+      [shopA,tracked.line]);
+    await owner.query(`UPDATE catalog_products SET created_at=now()-interval '120 days'
+      WHERE shop_id=$1 AND id=$2`,[shopA,productNoSale]);
+    const dead=await get(shopA,'owner','?windowDays=90&view=DEAD_STOCK');
+    assert.equal(dead.statusCode,200,dead.body);
+    assert.equal(dead.json().total,1);
+    assert.equal(dead.json().products[0].classification,'DEAD_STOCK');
+    const missing=await invoice(shopA,cashierA,'POSTED','1',productNoSale,false);
+    assert.ok(missing.line);
+    const gap=await get(shopA,'owner','?windowDays=90&view=UNKNOWN');
+    assert.equal(gap.statusCode,200,gap.body);
+    assert.equal(gap.json().products.some((x:{productId:string})=>x.productId===productNoSale),true,
+      'Legacy physical sale missing despite posted invoice must be UNKNOWN');
+    const massProduct=randomUUID();
+    await owner.query(`INSERT INTO catalog_products
+      (id,shop_id,name,sku,unit_price_minor,active,track_stock,stock_on_hand,unit_code,created_at)
+      VALUES($1,$2,'RI02 measured sale','MASS-UNIT-TEST',100,true,true,1000,'KG',
+        now()-interval '90 days')`,[massProduct,shopA]);
+    const massInvoice=await invoice(shopA,cashierA,'POSTED','0.250',massProduct,false);
+    await owner.query('UPDATE invoice_lines SET unit_code=\'KG\' WHERE shop_id=$1 AND id=$2',
+      [shopA,massInvoice.line]);
+    await owner.query(`INSERT INTO stock_movements
+      (shop_id,product_id,actor_user_id,kind,delta_pieces,before_pieces,after_pieces,
+        reason,invoice_line_id)
+      VALUES($1,$2,$3,'SALE',-250,1000,750,'Actual 250 gram measured stock exit',$4)`,
+      [shopA,massProduct,cashierA,massInvoice.line]);
+    const massReport=await get(shopA,'owner','?search=MASS-UNIT-TEST');
+    assert.equal(massReport.statusCode,200,massReport.body);
+    assert.equal(massReport.json().total,1);
+    assert.equal(massReport.json().products[0].netSoldBase,'250');
+    assert.equal(massReport.json().products[0].netSoldQuantity,'0.25',
+      'Physical 250 grams must display exactly as 0.25 KG without float drift');
+    assert.equal(massReport.json().products[0].classification,'SLOW');
     const other=await get(shopB,'other');
     assert.equal(other.statusCode,200,other.body);
     assert.equal(other.json().total,1);

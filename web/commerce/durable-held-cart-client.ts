@@ -41,9 +41,10 @@ const restoreReview=z.strictObject({
   issues:z.array(z.strictObject({
     code:z.enum(['PRODUCT_UNAVAILABLE','PRODUCT_INACTIVE','QUANTITY_INVALID',
       'PRICE_REVALIDATION','PRICE_CHANGED','STOCK_SHORTAGE','CUSTOMER_RECHECK',
-      'MANUAL_LINE_REVIEW','LINE_INCOMPLETE','CHECKOUT_SERVER_QUOTE_REQUIRED']),
+      'MANUAL_LINE_REVIEW','LINE_INCOMPLETE','MUS_UNIT_RECHECK',
+      'CHECKOUT_SERVER_QUOTE_REQUIRED','UNIT_UNAVAILABLE','BUNDLE_UNAVAILABLE']),
     rowId:uuid.optional(),productId:uuid.optional()
-  })).max(100)
+  })).max(500) // 50 MUS rows can each emit multiple advisory review issues.
 });
 const restoreEnvelope=z.strictObject({
   draft:durableCart,products:z.array(restoreProduct).max(50),review:restoreReview
@@ -57,10 +58,24 @@ type RequestOptions={signal?:AbortSignal};
 export type HeldCartClientErrorKind=
   'OFFLINE_OR_NETWORK'|'ABORTED'|'SESSION'|'FORBIDDEN'|'NOT_FOUND'|'EXPIRED'|
   'STALE_VERSION'|'CONFLICT'|'INVALID_INPUT'|'UNAVAILABLE'|'SERVER'|'BAD_RESPONSE';
+const heldCartErrorMessage:Record<HeldCartClientErrorKind,string>={
+  OFFLINE_OR_NETWORK:'নেটওয়ার্ক পাওয়া যাচ্ছে না। Hold সার্ভারে সেভ হয়েছে ধরে নেবেন না; একই অনুরোধ যাচাই করুন।',
+  ABORTED:'Hold অনুরোধ বাতিল হয়েছে; সার্ভারে সংরক্ষণ নিশ্চিত নয়।',
+  SESSION:'লগইন সেশনের মেয়াদ শেষ বা বাতিল হয়েছে। আবার লগইন করে Hold তালিকা Refresh করুন।',
+  FORBIDDEN:'এই Hold দেখার বা পরিবর্তনের অনুমতি নেই।',
+  NOT_FOUND:'এই Hold পাওয়া যায়নি বা অন্য ব্যবহারকারীর।',
+  EXPIRED:'এই Hold-এর মেয়াদ শেষ হয়েছে। পুরোনো কার্ট দিয়ে সরাসরি বিল করা যাবে না।',
+  STALE_VERSION:'Hold অন্য ডিভাইসে পরিবর্তিত হয়েছে। Refresh করে নতুন সংস্করণ পর্যালোচনা করুন।',
+  CONFLICT:'Hold সংস্করণ বা পরিচয়ে সংঘর্ষ হয়েছে। অন্য ডিভাইসের তথ্য যাচাই ছাড়া ওভাররাইট করবেন না।',
+  INVALID_INPUT:'Hold-এর কার্টের তথ্য বৈধ নয়।',
+  UNAVAILABLE:'Hold সার্ভার এখনো চালু নয় বা পাওয়া যাচ্ছে না।',
+  SERVER:'Hold সার্ভারে সমস্যা হয়েছে; সেভ নিশ্চিত নয়।',
+  BAD_RESPONSE:'Hold সার্ভারের উত্তর যাচাই করা যায়নি; সেভ নিশ্চিত নয়।'
+};
 export class HeldCartClientError extends Error{
   constructor(readonly kind:HeldCartClientErrorKind,readonly status:number|null,
     readonly serverCode:string|null=null){
-    super('HELD_CART_'+kind);
+    super(heldCartErrorMessage[kind]);
     this.name='HeldCartClientError';
   }
 }

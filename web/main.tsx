@@ -54,6 +54,9 @@ const OwnerDashboard=React.lazy(async()=>({default:(await import('./SaaSDashboar
 import {BillingWorkspace} from './BillingWorkspace.js';
 import {createHeldCartClient,HeldCartClientError,type DurableCartDto} from './commerce/durable-held-cart-client.js';
 import {HeldCartSessionCoordinator} from './commerce/durable-held-cart-session.js';
+// G15 is separately gated for Web and bundled Capacitor, no automatic sync.
+const G15_OFFLINE_ENABLED=import.meta.env.VITE_OZZYL_G15_OFFLINE_ENABLED==='true';
+const G15ConnectedOfflinePanel=React.lazy(async()=>({default:(await import('./commerce/G15ConnectedOfflinePanel.js')).G15ConnectedOfflinePanel}));
 import type {G11CheckoutQuote,G11CheckoutLine} from './G11CouponCheckoutField.js';
 import {normalizeProductBarcode} from './retail/barcode-capture.js';
 import {addSmartScanQuantity} from '../shared/smart-pack-contract.js';
@@ -69,6 +72,7 @@ const TrackedOrders=React.lazy(async()=>({default:(await import('./TrackedOrders
 const SupplierPurchases=React.lazy(async()=>({default:(await import('./retail/SupplierPurchases.js')).default}));
 const CashShifts=React.lazy(async()=>({default:(await import('./retail/CashShifts.js')).default}));
 const WarrantyManagement=React.lazy(async()=>({default:(await import('./WarrantyManagement.js')).WarrantyManagement}));
+const OwnerReconciliation=React.lazy(async()=>({default:(await import('./retail/OwnerReconciliation.js')).default}));
 import type {OrderPaymentMethod} from '../shared/order-delivery-contract.js';
 import {emptyCustomer,fromCustomer,validCustomer,type CustomerDraft} from './customer-api.js';
 import {MobileAppNavigation} from './MobileAppNavigation.js';
@@ -109,7 +113,8 @@ type Bill={id:string;number:string;status:string;totalMinor:number;issuedAt:stri
 type ReceiptData=Bill&{customerId?:string|null;customerName?:string|null;customerPhone?:string|null;customerAddress?:string|null;discountMinor?:number;discountMode?:'NONE'|'FIXED'|'PERCENT';discountRateBps?:number;coupon?:{code:string;appliedMinor:number;creditedMinor:number;remainingMinor:number;recordedAt:string}|null;subtotalMinor?:number;taxMinor?:number;taxRateBps?:number;refundAllowed?:boolean;refund?:{amountMinor:number;method:string;reason:string;reference:string|null;recordedAt:string;recordedOnly:true}|null;refunds?:Array<{id:string;amountMinor:number;method:string;reason:string;reference:string|null;recordedAt:string;recordedOnly:true}>;creditEvents?:Array<{amountMinor:number;recordedAt:string;reason:string|null;nonCash:true}>;refundRecordedMinor?:number;creditAdjustedMinor?:number;adjustedTotalMinor?:number;netReceivedMinor?:number;dueMinor?:number;storeName:string;storeAddress:string;storePhone:string;storeLogoDataUrl:string|null;footer:string;defaultPaper:PrintPaper;defaultTemplate?:ReceiptTemplate;printerType?:PrinterType;templatePreferences?:TemplatePreferences;lines:{description:string;quantity:string;unitPriceMinor:number;lineTotalMinor:number;unitCode?:UnitCode}[];payments:{method:string;amountMinor:number}[]};
 type Today={date:string;count:number;totalMinor:number;bills:Bill[]};
 type Report=ReportVisualData&{bills:Bill[];truncated:boolean};
-type Row={id:string;description:string;quantity:string;price:string;productId?:string;saveToCatalog?:boolean};
+type Row={id:string;description:string;quantity:string;price:string;productId?:string;
+  saveToCatalog?:boolean;sellingUnitId?:string;sellingUnitRevision?:number};
 type HeldSale={id:string;shopId:string;createdAt:string;rows:Row[];customer:CustomerDraft;
   discountMode:'NONE'|'FIXED'|'PERCENT';discountValue:string;method:string};
 const day=()=>new Date(Date.now()+21600000).toISOString().slice(0,10);
@@ -134,6 +139,7 @@ function App(){
   // never this token, determine Dealer/Admin authority.
   const [platformScope,setPlatformScope]=useState(()=>crypto.randomUUID());
   const [view,setViewState]=useState<AppView>('billing');
+  const [reconciliationExpanded,setReconciliationExpanded]=useState(false);
   // Keep the canonical signed-in URL contract, including the new /app/shifts page.
   function setView(next:AppView){
     const activeShop=session?.shops.find(s=>s.id===shopId)??session?.shops[0];
@@ -935,6 +941,14 @@ function App(){
           onChangeScan={setScanValue} onScan={()=>{void scanProduct();}} onScanCode={code=>{void scanProduct(code);}} onScanBatch={items=>{void addNativeScannerBatch(items);}}
           onSubmit={()=>{void submit();}} onAdvanced={()=>{if(couponCode||loyaltyMode!=='STANDARD'||loyaltyReferralCode){setError('কুপন/লয়্যালটিসহ Credit/Delivery অর্ডার এখনো চালু নয়।');return;}if(walkIn){setError(t('app.walkinCreditError'));return;}if(!inFlight.current&&!committedBill&&discount.summary){setError('');setAdvancedOpen(true);}}} onReset={reset}
         />}
+        {G15_OFFLINE_ENABLED&&view==='billing'&&
+          <React.Suspense fallback={<p role="status">Offline draft module loading…</p>}>
+            <G15ConnectedOfflinePanel
+              key={session.user.id+':'+shop.id+':'+shop.role}
+              identity={{shopId:shop.id,actorId:session.user.id}}
+              role={shop.role} rows={rows} products={products}
+              blocked={busy||!!inFlight.current||!!committedBill}/>
+          </React.Suspense>}
         {view==='billing'&&smartScanGroup&&smartScanGroup.shopId===shop.id&&<SmartPackPicker group={smartScanGroup}
           onClose={()=>setSmartScanGroup(null)} onChoose={async(product,baseUnits)=>{
             // The printed box is a locator, never permission or a price cache.
@@ -959,6 +973,20 @@ function App(){
         {view==='today'&&<><div className="heading"><div><div className="eyebrow">{t('app.myActivity')}</div><h1>{t('app.myActivity')}</h1><p>{t('app.myOnly')}</p></div><button className="secondary" onClick={()=>api<Today>('/shops/'+shop.id+'/my/today').then(setToday)}>{t('common.refresh')}</button></div>
           <div className="metrics"><Stat title={t('app.myBills')} value={String(today?.count??'—')}/><Stat title={t('app.mySales')} value={today?formatBDT(today.totalMinor):'—'}/></div><BillTable bills={today?.bills||[]} open={openBill}/></>}
         {view==='reports'&&owner&&<><div className="heading"><div><div className="eyebrow">{t('common.owner')}</div><h1>{t('app.shopReports')}</h1><p>{t('app.salesNotProfit')}</p></div></div>
+          {import.meta.env.VITE_G13_RECONCILIATION_ENABLED==='1'&&<>
+            <button type="button" className="secondary" aria-expanded={reconciliationExpanded}
+              aria-controls="owner-reconciliation-section"
+              onClick={()=>setReconciliationExpanded(x=>!x)}>
+              {reconciliationExpanded
+                ?(language==='bn'?'Reconciliation Review বন্ধ':'Close reconciliation review')
+                :(language==='bn'?'ব্যাংক / মোবাইল Reconciliation Review':'Bank / mobile reconciliation review')}
+            </button>
+            {reconciliationExpanded&&<div id="owner-reconciliation-section">
+              <React.Suspense fallback={<p role="status">{language==='bn'?'Reconciliation লোড হচ্ছে…':'Loading reconciliation…'}</p>}>
+                <OwnerReconciliation key={shop.id} shopId={shop.id} active={subscriptionCanBill(shop)}/>
+              </React.Suspense>
+            </div>}
+          </>}
           <div className="filters"><label>{t('app.from')}<input type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label>{t('app.to')}<input type="date" value={to} onChange={e=>setTo(e.target.value)}/></label><button className="primary" disabled={reportLoading} onClick={()=>void refreshReport()}>{t('app.viewReports')}</button><button className="secondary" onClick={()=>{if(nativeReportExportAvailable())void shareNativeReportCsv(shop.id,"export",report?.from??from,report?.to??to).catch(e=>setError((e as Error).message));else window.location.href="/api/shops/"+shop.id+"/reports/export.csv?from="+encodeURIComponent(report?.from??from)+"&to="+encodeURIComponent(report?.to??to);}}>{t('app.exportBills')}</button><button className="secondary" onClick={()=>{if(nativeReportExportAvailable())void shareNativeReportCsv(shop.id,"events",report?.from??from,report?.to??to).catch(e=>setError((e as Error).message));else window.location.href="/api/shops/"+shop.id+"/reports/events.csv?from="+encodeURIComponent(report?.from??from)+"&to="+encodeURIComponent(report?.to??to);}}>{t('app.exportEvents')}</button></div>
           <div className="insight-shortcuts" aria-label={t('app.viewReports')}><button onClick={()=>quickReport(1)}>{t('app.today')}</button><button onClick={()=>quickReport(7)}>{t('app.last7')}</button><button onClick={()=>quickReport(30)}>{t('app.last30')}</button></div>
           {reportLoading&&<p className="insight-loading" role="status">{t('app.chartLoading')}</p>}

@@ -86,6 +86,13 @@ test('unit mismatch, excess returns or corrupt reservation show UNKNOWN',()=>{
     assert.equal(result.dataQuality,'UNIT_OR_RETURN_MISMATCH');
   }
 });
+test('90-day dead stock requires aged on-hand inventory and no physical exits',()=>{
+  const stale=classifyProduct(row({age_days:120,gross_quantity:'0'}),90);
+  assert.equal(stale.classification,'DEAD_STOCK');
+  assert.equal(stale.reorder,null);
+  assert.equal(classifyProduct(row({age_days:120,gross_quantity:'0'}),30).classification,'UNSOLD');
+  assert.equal(classifyProduct(row({age_days:60,gross_quantity:'0'}),90).classification,'UNSOLD');
+});
 test('no available stock and zero demand => ZERO_SALES, not UNSOLD',()=>{
   assert.equal(classifyProduct(row({on_hand_base:'0',reserved_base:'0',
     available_base:'0',gross_quantity:'0'}),30).classification,'ZERO_SALES');

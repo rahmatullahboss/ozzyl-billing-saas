@@ -21,6 +21,18 @@ export type G11CampaignDraftPreviewTransport=Readonly<{
     status:'SCHEDULED_SAFE_OFF'|'ALREADY_SCHEDULED';queuedCount:number;
     suppressedCount:number;reservedMinor:string;sendingEnabled:false;
   }>;
+  cancel?:(shopId:string,campaignId:string,signal:AbortSignal)=>Promise<{
+    status:'CANCELLED'|'ALREADY_CANCELLED';suppressedQueuedCount:number;
+    inFlightCount:number;sendingEnabled:false;
+  }>;
+  evidence?:(shopId:string,campaignId:string,signal:AbortSignal)=>Promise<{
+    campaignId:string;providerDeliveredCount:string;queuedCount:string;
+    awaitingProviderCount:string;leasedCount:string;unknownAcceptanceCount:string;
+    verifiedProviderAttempts:string;verifiedDeliveryEvents:string;
+    failedCount:string;suppressedCount:string;
+    actualProviderCostMinor:string|null;actualCostKnown:boolean;
+    attributedConversions:null;
+  }>;
   list?:(shopId:string,signal:AbortSignal)=>Promise<{
     campaigns:readonly {id:string;title:string;channel:string;state:string;startsAt:string}[];
     sendingEnabled:false;
@@ -81,7 +93,11 @@ const localized={
     saveDraft:'সেভ ড্রাফট (Sending OFF)',saved:'ড্রাফট সেভ হয়েছে (Sending OFF)',saveFailed:'ড্রাফট সেভ হয়নি; Marketing schema বা নিরাপদ writer সক্রিয় নাও থাকতে পারে।',
     listDrafts:'সেভ করা ড্রাফট দেখুন',listFailed:'সেভ করা ড্রাফট এখন লোড করা যাচ্ছে না।',noDrafts:'সেভ করা কোনো ড্রাফট নেই।',
     schedule:'সময়সূচি ও কিউ প্রস্তুত (Sending OFF)',scheduleFailed:'যাচাইকৃত provider/consent ছাড়া কিউ প্রস্তুত করা যাচ্ছে না।',
-    scheduleSuccess:'সময়সূচি সংরক্ষিত, Sending OFF'
+    scheduleSuccess:'সময়সূচি সংরক্ষিত, Sending OFF',
+    cancel:'ক্যাম্পেইন বাতিল',report:'ডেলিভারি রিপোর্ট',
+    cancelled:'ক্যাম্পেইন বাতিল হয়েছে; চলমান provider request ফেরানো যায় না।',
+    actionError:'অপারেশনটি সম্পন্ন হয়নি।',
+    reportHeading:'যাচাইকৃত ডেলিভারি প্রমাণ',costUnknown:'প্রকৃত provider খরচ যাচাই হয়নি'
   },
   en:{
     title:'Campaign draft & preview',intro:'Planning only. This screen cannot send messages, export recipients or approve campaigns.',
@@ -103,7 +119,11 @@ const localized={
     saveDraft:'Save draft (Sending OFF)',saved:'Draft saved (Sending OFF)',saveFailed:'Draft not saved; marketing schema or isolated writer may not be available.',
     listDrafts:'View saved drafts',listFailed:'Saved drafts cannot be loaded now.',noDrafts:'No saved drafts.',
     schedule:'Prepare schedule & queue (Sending OFF)',scheduleFailed:'A verified provider and consent are required to prepare this queue.',
-    scheduleSuccess:'Schedule saved, Sending OFF'
+    scheduleSuccess:'Schedule saved, Sending OFF',
+    cancel:'Cancel campaign',report:'Delivery report',
+    cancelled:'Campaign cancelled; in-flight provider requests cannot be recalled.',
+    actionError:'Action could not be completed.',
+    reportHeading:'Verified delivery evidence',costUnknown:'Actual provider cost not verified'
   }
 } as const;
 
@@ -127,6 +147,16 @@ export function G11CampaignDraftPanel({
   const [draftsList,setDraftsList]=useState<null|readonly {id:string;title:string;channel:string;state:string;startsAt:string}[]>(null);
   const [listBusy,setListBusy]=useState(false);
   const [listError,setListError]=useState('');
+  const [actionId,setActionId]=useState<string|null>(null);
+  const [actionStatus,setActionStatus]=useState('');
+  const [evidence,setEvidence]=useState<null|{
+    campaignId:string;providerDeliveredCount:string;queuedCount:string;
+    awaitingProviderCount:string;leasedCount:string;unknownAcceptanceCount:string;
+    verifiedProviderAttempts:string;verifiedDeliveryEvents:string;
+    failedCount:string;suppressedCount:string;
+    actualProviderCostMinor:string|null;actualCostKnown:boolean;
+    attributedConversions:null;
+  }>(null);
   const [error,setError]=useState('');
   const [busy,setBusy]=useState(false);
   const generation=useRef(0);
@@ -139,6 +169,7 @@ export function G11CampaignDraftPanel({
     setScheduleResult(null);setScheduleError('');setScheduleBusy(false);
     saveKey.current=null;setSaving(false);setDraftsList(null);setListError('');
     setListBusy(false);setError('');setBusy(false);
+    setActionId(null);setActionStatus('');setEvidence(null);
   },[shopId,owner]);
   useEffect(()=>()=>{generation.current++;controller.current?.abort();},[]);
   const productsForShop=products.filter(p=>p.active);
@@ -239,6 +270,35 @@ export function G11CampaignDraftPanel({
     }catch{if(run===generation.current){setListError(l.listFailed);setDraftsList(null);}}
     finally{if(run===generation.current)setListBusy(false);}
   }
+  async function cancelListed(campaignId:string){
+    if(!owner||!previewTransport?.cancel||actionId)return;
+    const run=generation.current;
+    const abort=new AbortController();setActionId(campaignId);setActionStatus('');
+    try{
+      const result=await previewTransport.cancel(shopId,campaignId,abort.signal);
+      if(run!==generation.current)return;
+      if(result.sendingEnabled!==false||
+         !['CANCELLED','ALREADY_CANCELLED'].includes(result.status))
+        throw Error('G11_CANCEL_RECEIPT_INVALID');
+      setDraftsList(previous=>previous?.map(c=>
+        c.id===campaignId?{...c,state:'CANCELLED'}:c)??null);
+      if(savedId===campaignId)setScheduleResult(null);
+      setActionStatus(l.cancelled+' '+result.inFlightCount+' in-flight');
+    }catch{if(run===generation.current)setActionStatus(l.actionError);}
+    finally{if(run===generation.current)setActionId(null);}
+  }
+  async function showEvidence(campaignId:string){
+    if(!owner||!previewTransport?.evidence||actionId)return;
+    const run=generation.current;
+    const abort=new AbortController();setActionId(campaignId);setActionStatus('');
+    try{
+      const result=await previewTransport.evidence(shopId,campaignId,abort.signal);
+      if(run!==generation.current)return;
+      if(result.campaignId!==campaignId)throw Error('G11_EVIDENCE_SCOPE_INVALID');
+      setEvidence(result);
+    }catch{if(run===generation.current)setActionStatus(l.actionError);}
+    finally{if(run===generation.current)setActionId(null);}
+  }
   if(!owner)return null;
   return <section className="panel g11-draft" aria-label={l.title}>
     <div className="g11-heading">
@@ -333,9 +393,33 @@ export function G11CampaignDraftPanel({
         {draftsList.length===0?<p>{l.noDrafts}</p>:<ul>
           {draftsList.map(item=><li key={item.id}>
             <strong>{item.title}</strong> · {item.channel} · {item.state}
+            {previewTransport?.cancel&&['SCHEDULED','PAUSED'].includes(item.state)&&
+              <button type="button" disabled={!!actionId}
+                onClick={()=>void cancelListed(item.id)}>{l.cancel}</button>}
+            {previewTransport?.evidence&&
+              <button type="button" disabled={!!actionId}
+                onClick={()=>void showEvidence(item.id)}>{l.report}</button>}
           </li>)}
         </ul>}
       </div>}
+    </div>}
+    {actionStatus&&<p role="status">{actionStatus}</p>}
+    {evidence&&<div className="g11-results" role="status">
+      <strong>{l.reportHeading}</strong>
+      <p>{evidence.campaignId}</p>
+      <div className="g11-metrics">
+        <span>Queued <b>{evidence.queuedCount}</b></span>
+        <span>Awaiting <b>{evidence.awaitingProviderCount}</b></span>
+        <span>Leased <b>{evidence.leasedCount}</b></span>
+        <span>Unknown outcome <b>{evidence.unknownAcceptanceCount}</b></span>
+        <span>Provider attempts <b>{evidence.verifiedProviderAttempts}</b></span>
+        <span>Verified deliveries <b>{evidence.verifiedDeliveryEvents}</b></span>
+        <span>Delivered <b>{evidence.providerDeliveredCount}</b></span>
+        <span>Failed <b>{evidence.failedCount}</b></span>
+        <span>Suppressed <b>{evidence.suppressedCount}</b></span>
+      </div>
+      <p>{evidence.actualCostKnown&&evidence.actualProviderCostMinor!==null
+        ?'৳'+g11MinorToTaka(evidence.actualProviderCostMinor):l.costUnknown}</p>
     </div>}
     <p className="g11-foot" role="note">{l.sendingOff} · {!savedId&&l.notSaved}</p>
   </section>;

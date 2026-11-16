@@ -1,6 +1,7 @@
 import React,{useEffect,useState} from 'react';
 import {G11CampaignDraftPanel,type G11CatalogChoice} from './G11CampaignDraftPanel.js';
 import {g11CampaignDraftTransport} from './G11CampaignDraftApi.js';
+import {G11ShopDispatchPolicyPanel} from './G11ShopDispatchPolicyPanel.js';
 import {useLanguage} from './i18n.js';
 import './g11-customer-section.css';
 
@@ -64,6 +65,7 @@ export function G11CustomerCampaignSection({
       {error&&<p role="alert">{error}</p>}
       <G11CampaignDraftPanel shopId={shopId} owner={owner}
         products={products} previewTransport={g11CampaignDraftTransport}/>
+      <G11ShopDispatchPolicyPanel shopId={shopId} owner={owner}/>
     </div>}
   </details>;
 }

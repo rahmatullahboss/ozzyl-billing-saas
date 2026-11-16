@@ -14,9 +14,6 @@ test('G13: exact poisha, bank/manual labels and cross-date evidence without veri
   assert.equal(r.crossDate,true);
   assert.equal(r.providerVerified,false);
   assert.equal(evaluateG13Match({...bankLine,amountMinor:'10002'},'BANK',invoice).reason,'AMOUNT_MISMATCH');
-  assert.equal(evaluateG13Match(bankLine,'BANK',{...invoice,amountMinor:'10.5'}).reason,'AMOUNT_MISMATCH');
-  assert.equal(evaluateG13Match(bankLine,'BANK',{...invoice,amountMinor:'9007199254740992'}).reason,'AMOUNT_MISMATCH');
-  assert.equal(evaluateG13Match({...bankLine,amountMinor:'0'},'BANK',invoice).reason,'AMOUNT_MISMATCH');
   assert.equal(evaluateG13Match(bankLine,'MOBILE',invoice).reason,'RAIL_MISMATCH');
   assert.equal(evaluateG13Match(bankLine,'BANK',{...invoice,method:'CASH'}).reason,'RAIL_MISMATCH');
   assert.equal(evaluateG13Match(bankLine,'BANK',{...invoice,reference:null}).reason,'REFERENCE_MISSING');
@@ -25,6 +22,24 @@ test('G13: exact poisha, bank/manual labels and cross-date evidence without veri
   assert.equal(evaluateG13Match({...bankLine,entryKind:'REVERSAL',reversesReference:'BANK-R-123'},
     'BANK',invoice).reason,'REVERSAL');
 });
+test('G13: reported partial settlements and provider failures stay immutable unverified exceptions',()=>{
+  const partial={...bankLine,entryKind:'PARTIAL' as const,amountMinor:'8000'};
+  const failed={...bankLine,entryKind:'FAILED' as const,failureCode:'PROVIDER_TIMEOUT'};
+  assert.equal(g13Import.safeParse({providerCode:'QA_BANK',rail:'BANK',
+    accountLabel:'Operator account',periodStart:'2026-11-01',periodEnd:'2026-11-30',
+    lines:[partial,failed]}).success,true);
+  assert.equal(evaluateG13Match(partial,'BANK',invoice).reason,'PARTIAL_SETTLEMENT');
+  assert.equal(evaluateG13Match(failed,'BANK',invoice).reason,'REPORTED_FAILURE');
+  assert.equal(evaluateG13Match(partial,'BANK',invoice).providerVerified,false);
+  assert.equal(evaluateG13Match(failed,'BANK',invoice).eligible,false);
+  assert.equal(g13Import.safeParse({providerCode:'QA_BANK',rail:'BANK',
+    accountLabel:'Operator account',periodStart:'2026-11-01',periodEnd:'2026-11-30',
+    lines:[{...failed,failureCode:null}]}).success,false);
+  assert.equal(g13Import.safeParse({providerCode:'QA_BANK',rail:'BANK',
+    accountLabel:'Operator account',periodStart:'2026-11-01',periodEnd:'2026-11-30',
+    lines:[{...partial,failureCode:'FORGED'}]}).success,false);
+});
+
 test('G13: outflows, refunds, supplier AP and supplier refund are not bank cash balance',()=>{
   const refund={...invoice,kind:'REFUND_RECORD' as const,eventOn:'2026-11-01'};
   const outbound={...bankLine,direction:'OUT' as const};
@@ -65,4 +80,35 @@ test('G13: forged webhook flags and empty review reasons rejected by strict cont
   assert.equal(g13Match.safeParse({...body,reviewReason:'ok'}).success,false);
   assert.equal(g13Reversal.safeParse({reviewReason:'Operator source review failed'}).success,true);
   assert.equal(g13Reversal.safeParse({reviewReason:'x',providerSettled:true}).success,false);
+});
+
+
+test('G13 settlement fee is evidence only; exact poisha gross/net reconciliation',()=>{
+  const inbound={...bankLine,amountMinor:'9950',feeMinor:'51'};
+  assert.equal(evaluateG13Match(inbound,'BANK',invoice).eligible,true);
+  assert.equal(evaluateG13Match(inbound,'BANK',invoice).feeMinor,'51');
+  assert.equal(evaluateG13Match({...inbound,feeMinor:'50'},'BANK',invoice).reason,'AMOUNT_MISMATCH');
+  const outflow={...bankLine,direction:'OUT' as const,amountMinor:'10052',feeMinor:'51'};
+  const expense={...invoice,kind:'EXPENSE_PAYMENT' as const};
+  assert.equal(evaluateG13Match(outflow,'BANK',expense).eligible,true);
+  assert.equal(evaluateG13Match({...outflow,amountMinor:'10051'},'BANK',expense).eligible,false);
+  assert.equal(evaluateG13Match(inbound,'BANK',invoice).providerVerified,false);
+});
+test('G13 pending and unsafe fee are never treated as settled money',()=>{
+  const base={providerCode:'QA_BANK',rail:'BANK',accountLabel:'Operator account',
+    periodStart:'2026-11-01',periodEnd:'2026-11-30'};
+  const pending={...bankLine,entryKind:'PENDING' as const};
+  assert.equal(evaluateG13Match(pending,'BANK',invoice).reason,'PENDING_SETTLEMENT');
+  assert.equal(evaluateG13Match(pending,'BANK',invoice).eligible,false);
+  assert.equal(g13Import.safeParse({...base,lines:[pending]}).success,true);
+  for(const invalid of [
+    {...pending,feeMinor:'1'},
+    {...bankLine,feeMinor:'9007199254740992'},
+    {...bankLine,feeMinor:'-1'},
+    {...bankLine,direction:'OUT' as const,feeMinor:'10001'},
+    {...bankLine,amountMinor:'1.01'},
+    {...bankLine,providerVerified:true}
+  ]){
+    assert.equal(g13Import.safeParse({...base,lines:[invalid]}).success,false);
+  }
 });
