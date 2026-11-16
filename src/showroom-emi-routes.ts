@@ -4,6 +4,7 @@
  */
 import type {FastifyInstance,FastifyRequest} from 'fastify';
 import {z} from 'zod';
+import {enqueuePostCollectionNotifications} from './pos-transactional-sms.js';
 import type {ShopActor} from './auth.js';
 import {scopedTx} from './db.js';
 import {orderIdempotent,recheckOrderActor,collectOrder} from './order-delivery-repository.js';
@@ -130,6 +131,9 @@ export function registerShowroomEmiRoutes(app:FastifyInstance,deps:ShowroomEmiRo
       // Cancellation/reschedule also lock invoice first; check plan again after lock.
       await getEmiInvoiceId(tx,shopId,planId);
       const canonical=await collectOrder(tx,shopId,actor.id,invoiceId,data);
+      // Exactly once in the verified canonical collection transaction.
+      if(process.env.OZZYL_POS_SMS_OUTBOX_ENABLED==='true'&&canonical.newPaymentId)
+        await enqueuePostCollectionNotifications(tx,shopId,invoiceId,canonical.newPaymentId);
       const plan=await readEmiPlan(tx,shopId,planId);
       return {paymentId:canonical.newPaymentId,invoiceId,emi:plan};
     });
