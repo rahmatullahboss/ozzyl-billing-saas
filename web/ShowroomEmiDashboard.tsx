@@ -288,7 +288,7 @@ export function ShowroomEmiDashboard({shopId,shopName,owner,active,focusInvoiceI
               'এই EMI চুক্তি আর সক্রিয় নয়। মূল কিস্তি ও আদায়ের ইতিহাস সংরক্ষিত; নতুন আদায় এখানে সম্ভব নয়।',
               'This agreement is inactive. Original terms and recorded payments remain visible; no further collection is allowed here.')}</p>}
           <h3><CalendarDays size={17}/>{tr('শিডিউল','Schedule')}</h3>
-          <div className="emi-table-wrap"><table className="emi-table"><thead><tr>
+          <div className="emi-table-wrap"><table className="emi-table" data-testid="emi-active-schedule"><thead><tr>
             <th>#</th><th>{tr('তারিখ','Due')}</th><th>{tr('পরিমাণ','Amount')}</th>
             <th>{tr('বাকি','Remaining')}</th><th>{tr('অবস্থা','Status')}</th></tr></thead>
             <tbody>{selected.installments.map(p=><tr key={p.installmentNo}>

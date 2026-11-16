@@ -143,7 +143,7 @@ try{
    await expect(desktopPage.getByRole('heading',{name:/কিস্তি ব্যবস্থাপনা|Installment management/i})).toBeVisible({timeout:20000});
    await expect(desktopPage.locator('.emi-list-item').first()).toBeVisible();
    await desktopPage.locator('.emi-list-item').first().click();
-   await expect(desktopPage.locator('.emi-table tbody tr')).toHaveCount(4);
+   await expect(desktopPage.locator('[data-testid="emi-active-schedule"] tbody tr')).toHaveCount(4);
    metrics.desktopNavMs=Math.round(performance.now()-start);
  });
  await check('CHROMIUM_desktop_collection_and_authoritative_balance',async()=>{
@@ -163,7 +163,7 @@ try{
    await expect(mobilePage.getByRole('heading',{name:/কিস্তি ব্যবস্থাপনা|Installment management/i})).toBeVisible({timeout:20000});
    await expect(mobilePage.locator('.emi-list-item').first()).toBeVisible();
    await mobilePage.locator('.emi-list-item').first().click();
-   await expect(mobilePage.locator('.emi-table tbody tr')).toHaveCount(4);
+   await expect(mobilePage.locator('[data-testid="emi-active-schedule"] tbody tr')).toHaveCount(4);
    const dims=await mobilePage.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth}));
    assert.ok(dims.scroll<=dims.width+2,'390px horizontal document overflow '+JSON.stringify(dims));
  });
