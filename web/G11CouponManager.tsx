@@ -2,6 +2,7 @@ import React,{useEffect,useState} from 'react';
 import {formatBDT,takaToMinor} from '../src/money.js';
 import {useLanguage} from './i18n.js';
 import './g11-coupon-manager.css';
+import {G11CouponScopeEditor} from './G11CouponScopeEditor.js';
 
 type Offer=Readonly<{
  id:string;code:string;active:boolean;ever_activated:boolean;
@@ -10,7 +11,8 @@ type Offer=Readonly<{
  startsAt:string;endsAt:string;campaignUseLimit:string;
  customerUseLimit:string;claims:number;
 }>;
-type Capability={managementEnabled:boolean;postingEnabled:boolean};
+type Capability={managementEnabled:boolean;postingEnabled:boolean;
+  eligibilitySchemaPresent?:boolean};
 const path=(shop:string)=>'/api/shops/'+encodeURIComponent(shop)+'/g11/coupons';
 const localTime=(ms:number)=>{const d=new Date(ms);return new Date(ms-d.getTimezoneOffset()*60000).toISOString().slice(0,16);};
 async function request<T>(url:string,options:RequestInit={}):Promise<T>{
@@ -25,6 +27,7 @@ export function G11CouponManager({shopId,owner}:{shopId:string;owner:boolean}){
   const {language}=useLanguage(),bn=language==='bn';
   const [available,setAvailable]=useState(false);
   const [posting,setPosting]=useState(false);
+  const [scopeAvailable,setScopeAvailable]=useState(false);
   const [offers,setOffers]=useState<Offer[]>([]);
   const [open,setOpen]=useState(false);
   const [loading,setLoading]=useState(false);
@@ -42,12 +45,13 @@ export function G11CouponManager({shopId,owner}:{shopId:string;owner:boolean}){
   const refresh=async()=>{const r=await request<{available:boolean;offers:Offer[]}>(path(shopId));
     setOffers(r.offers);};
   useEffect(()=>{
-    setAvailable(false);setPosting(false);setOffers([]);setOpen(false);setError('');
+    setAvailable(false);setPosting(false);setScopeAvailable(false);setOffers([]);setOpen(false);setError('');
     if(!owner)return;
     const controller=new AbortController();
     void request<Capability>(path(shopId)+'/status',{signal:controller.signal})
       .then(data=>{if(!controller.signal.aborted){
         setAvailable(data.managementEnabled);setPosting(data.postingEnabled);
+        setScopeAvailable(data.eligibilitySchemaPresent===true);
       }}).catch(()=>{if(!controller.signal.aborted)setAvailable(false)});
     return()=>controller.abort();
   },[shopId,owner]);
@@ -145,6 +149,8 @@ export function G11CouponManager({shopId,owner}:{shopId:string;owner:boolean}){
               Number(o.discountValue)/100+'%'}
             {' · '}{bn?'ব্যবহৃত ':'Used '}{o.claims}
           </small></div>
+          {!o.ever_activated&&scopeAvailable&&<G11CouponScopeEditor
+            shopId={shopId} offerId={o.id}/>}
           {!o.ever_activated&&<button type="button" className="secondary"
             disabled={loading} onClick={()=>void change(o,'activate')}>{bn?'সক্রিয় করুন':'Activate'}</button>}
           {o.active&&<button type="button" className="secondary"

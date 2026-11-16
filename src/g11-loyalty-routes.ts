@@ -10,7 +10,8 @@ import {
   readLoyaltyPolicyTx,setLoyaltyPolicyTx,changeLoyaltyMembershipTx,
   upsertLoyaltyPriceRuleTx,listLoyaltyPriceRulesTx,
   quoteLoyaltyProductPricesTx,issueLoyaltyReferralCodeTx,
-  loyaltyCustomerOverviewTx,readLoyaltyMembershipTx,balanceLoyaltyPointsTx
+  loyaltyCustomerOverviewTx,loyaltyOwnerDashboardTx,
+  readLoyaltyMembershipTx,balanceLoyaltyPointsTx
 } from './g11-loyalty-repository.js';
 
 type Deps={requireShop:(req:FastifyRequest,shopId:string,ownerOnly?:boolean)=>Promise<ShopActor>;
@@ -85,6 +86,12 @@ export function registerG11LoyaltyRoutes(app:FastifyInstance,deps:Deps){
         },availablePoints:balance?.availablePoints??'0',debtPoints:balance?.debtPoints??'0'};
       },{isolation:'REPEATABLE READ',readOnly:true});
     }));
+  app.get('/api/shops/:shopId/g11/loyalty/dashboard',async(req,reply)=>respond(reply,async()=>{
+    const {shopId}=params.parse(req.params);
+    await deps.requireShop(req,shopId,true);assertEnabled();
+    return scopedTx(shopId,tx=>loyaltyOwnerDashboardTx(tx,shopId),{
+      isolation:'REPEATABLE READ',readOnly:true});
+  }));
   app.get('/api/shops/:shopId/g11/loyalty/policy',async(req,reply)=>respond(reply,async()=>{
     const {shopId}=params.parse(req.params);
     await deps.requireShop(req,shopId,true);assertEnabled();
