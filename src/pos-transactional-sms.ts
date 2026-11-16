@@ -4,7 +4,7 @@
  * A00 wires hooks into the canonical invoice/payment transaction and registers
  * the scheduler after POS-EMI-01 + POS-INVOICE-03 are merged.
  */
-import {createHash,randomUUID} from 'node:crypto';
+import {createHmac,randomUUID} from 'node:crypto';
 import type {PoolClient} from 'pg';
 import {
   calendarDaysBetween,dhakaDate,isTransactionalSmsEvent,normalizedBdPhone,
@@ -53,7 +53,9 @@ const HASH=/^[a-f0-9]{64}$/;
 function digestPhone(phone:string):string{
   const normal=normalizedBdPhone(phone);
   if(!normal)throw new Error('SMS_INVALID_PHONE');
-  return createHash('sha256').update(normal).digest('hex');
+  const secret=process.env.POS_SMS_PHONE_HMAC_KEY;
+  if(!secret||Buffer.byteLength(secret,'utf8')<32)throw new Error('SMS_PHONE_HMAC_NOT_CONFIGURED');
+  return createHmac('sha256',secret).update(normal).digest('hex');
 }
 function isApproved(s:SmsSettings|null|undefined):s is SmsSettings{
   return !!(s?.enabled&&s.sender_identity?.trim()&&s.approved_provider_account?.trim()&&
@@ -187,7 +189,8 @@ async function claim(tx:Tx,shopId:string,deps:SmsDependencies,now:Date):Promise<
   if(Number(usage.rows[0]?.hourly??0)>=cfg.max_per_hour||
     Number(usage.rows[0]?.daily??0)>=cfg.max_per_day)return null;
   const q=await tx.query(
-    'SELECT * FROM pos_sms_outbox WHERE shop_id=$1 AND state IN (\'QUEUED\',\'RETRY\') '+
+    'SELECT *,to_char(due_on,\'YYYY-MM-DD\') AS due_on FROM pos_sms_outbox '+
+    'WHERE shop_id=$1 AND state IN (\'QUEUED\',\'RETRY\') '+
     'AND attempts<5 AND next_attempt_at<=clock_timestamp() '+
     'ORDER BY next_attempt_at,id LIMIT 1 FOR UPDATE SKIP LOCKED',[shopId]);
   const job=q.rows[0] as Job|undefined;
@@ -269,8 +272,7 @@ export async function runPosSmsSandboxOnce(shopId:string,deps:SmsDependencies):P
       [shopId,lease.job.id,lease.token]);
     if(lock.rowCount!==1)throw new Error('SMS_LEASE_FENCING_FAILED');
     const attempts=Number(lock.rows[0].attempts);
-    const accepted=result.kind==='ACCEPTED';
-    if(accepted&&!result.providerMessageId.trim())
+    if(result.kind==='ACCEPTED'&&!result.providerMessageId.trim())
       result={kind:'UNKNOWN_ACCEPTANCE',code:'MISSING_PROVIDER_MESSAGE_ID'};
     const retry=result.kind==='RETRYABLE_REJECTED'&&attempts<5;
     const state=result.kind==='ACCEPTED'?'AWAITING_RECEIPT':
@@ -370,7 +372,7 @@ export async function manuallyRetryFailedSms(tx:Tx,shopId:string,jobId:string,
   if(!j||j.state!=='FAILED')return false;
   const fresh=await eligibleCustomer(tx,shopId,j.invoice_id);
   if(!fresh||fresh.status!=='POSTED'||fresh.suppressed||!fresh.active||
-    digestPhone(fresh.phone)!==j.phone_sha256)return false;
+    !normalizedBdPhone(fresh.phone)||digestPhone(fresh.phone)!==j.phone_sha256)return false;
   const copied=await tx.query(
     'INSERT INTO pos_sms_outbox(shop_id,invoice_id,customer_id,emi_plan_id,'+
     'schedule_revision,installment_no,due_on,event_type,source_key,dedupe_key,'+
