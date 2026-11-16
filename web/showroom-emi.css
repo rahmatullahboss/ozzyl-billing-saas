@@ -1,7 +1,7 @@
 /* POS-EMI-02: scoped styles. Ordinary full-screen billing keeps its existing layout. */
 .emi-page,.emi-setup{--emi-edge:var(--border, #d9e3e9);--emi-bg:var(--surface,#fff);
   --emi-ink:var(--text,#162c3a);--emi-muted:var(--muted,#64748b);color:var(--emi-ink)}
-.emi-page{width:100%;max-width:1400px;margin:0 auto;padding:20px 16px 34px}
+.emi-page{box-sizing:border-box;width:100%;max-width:1400px;margin:0 auto;padding:20px 16px 34px}
 .emi-page-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:18px}
 .emi-page-head h1{font-size:clamp(1.35rem,2.6vw,1.9rem);line-height:1.25;margin:4px 0}
 .emi-page-head small{letter-spacing:.09em;color:var(--emi-muted);font-weight:750}
