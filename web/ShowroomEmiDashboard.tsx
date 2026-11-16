@@ -2,12 +2,12 @@ import React,{useEffect,useRef,useState} from 'react';
 import {CalendarDays,Printer,RefreshCw,Search,Wallet} from 'lucide-react';
 import {formatBDT,takaToMinor} from '../src/money.js';
 import type {OrderPaymentMethod} from '../shared/order-delivery-contract.js';
-import {getSavedOrderPaper,getTrackedOrder,listTrackedOrders,dhakaDate,newOrderKey,
+import {getSavedOrderPaper,getTrackedOrder,dhakaDate,newOrderKey,
   OrderRequestError,type TrackedOrderDetailResponse} from './order-delivery-api.js';
 import {TrackedOrderPrint} from './TrackedOrderPrint.js';
 import type {PrintPaper} from '../shared/print-profile-contract.js';
-import {fetchEmiDetail,fetchEmiList,fetchEmiReport,collectEmi,rescheduleEmi,validateEmiTerms,
-  validateCollectionMinor,type EmiDetail,type EmiReport,type EmiTerms} from './showroom-emi-api.js';
+import {fetchEmiDetail,fetchInvoiceEmi,fetchEmiHistory,fetchEmiList,fetchEmiReport,collectEmi,rescheduleEmi,validateEmiTerms,
+  validateCollectionMinor,type EmiDetail,type EmiHistory,type EmiReport,type EmiTerms} from './showroom-emi-api.js';
 import {ShowroomEmiTermsFields} from './ShowroomEmiSetup.js';
 import {TransactionalSmsPanel} from './TransactionalSmsPanel.js';
 import {useLanguage} from './i18n.js';
@@ -39,7 +39,8 @@ export function ShowroomEmiDashboard({shopId,shopName,owner,active,focusInvoiceI
   const [order,setOrder]=useState<TrackedOrderDetailResponse|null>(null);
   const [paper,setPaper]=useState<PrintPaper>('POS80');
   const [filter,setFilter]=useState<Filter>('ALL');
-  const [search,setSearch]=useState(''),[searchIds,setSearchIds]=useState<Set<string>|null>(null);
+  const [search,setSearch]=useState(''),[appliedQuery,setAppliedQuery]=useState('');
+  const [history,setHistory]=useState<EmiHistory|null>(null);
   const [error,setError]=useState(''),[notice,setNotice]=useState('');
   const [loading,setLoading]=useState(false),[busy,setBusy]=useState(false);
   const [amount,setAmount]=useState(''),[method,setMethod]=useState<OrderPaymentMethod>('CASH');
@@ -51,30 +52,25 @@ export function ShowroomEmiDashboard({shopId,shopName,owner,active,focusInvoiceI
   const attempt=useRef<Attempt|null>(null);
   const shopEpoch=useRef(0);
 
-  async function loadPage(nextOffset=offset){
+  async function loadPage(nextOffset=offset,query=appliedQuery){
     if(!owner)return;
     const epoch=shopEpoch.current;
     setLoading(true);setError('');
     try{
-      const [list,summary]=await Promise.all([fetchEmiList(shopId,nextOffset,PAGE_SIZE),fetchEmiReport(shopId)]);
+      const [list,summary]=await Promise.all([fetchEmiList(shopId,nextOffset,PAGE_SIZE,query),fetchEmiReport(shopId)]);
       if(epoch!==shopEpoch.current)return;
-      setItems(list.items);setHasMore(list.items.length===PAGE_SIZE);setOffset(nextOffset);setReport(summary);
-      // Customer identity comes from the canonical tracked-order read, not from guessed invoice IDs.
-      const selectedItems=list.items.slice(0,8);
-      void Promise.all(selectedItems.map(async item=>{
-        try{
-          const d=await getTrackedOrder(shopId,item.invoiceId);
-          if(epoch===shopEpoch.current)setNames(n=>({...n,[item.invoiceId]:{
-            name:d.order.customerName,phone:d.order.customerPhone,number:d.order.invoiceNumber}}));
-        }catch{/* Identity is optional here; detail view still explains the error. */}
-      }));
+      setItems(list.items);setHasMore(list.hasNext);setOffset(nextOffset);setReport(summary);
+      setAppliedQuery(query);
+      setNames(previous=>({...previous,...Object.fromEntries(list.items.filter(i=>i.customer)
+        .map(i=>[i.invoiceId,{name:i.customer!.name,phone:i.customer!.phone,
+          number:i.customer!.invoiceNumber}]))}));
     }catch(e){if(epoch===shopEpoch.current)setError((e as Error).message);}
     finally{if(epoch===shopEpoch.current)setLoading(false);}
   }
   useEffect(()=>{
     shopEpoch.current++;
     setItems([]);setOffset(0);setReport(null);setNames({});setSelected(null);setOrder(null);
-    setError('');setNotice('');setSearch('');setSearchIds(null);setFilter('ALL');attempt.current=null;
+    setError('');setNotice('');setSearch('');setAppliedQuery('');setFilter('ALL');attempt.current=null;
     if(!owner)return;
     void loadPage(0);
     void getSavedOrderPaper(shopId).then(setPaper).catch(()=>{});
@@ -87,29 +83,30 @@ export function ShowroomEmiDashboard({shopId,shopName,owner,active,focusInvoiceI
       return;
     }
     setError('');setNotice('');setSelected(null);setOrder(null);
-    setReceipt(null);setReschedule(null);setAmount('');setReference('');
+    setReceipt(null);setReschedule(null);setHistory(null);setAmount('');setReference('');
     try{
-      const detail=await fetchEmiDetail(shopId,plan.planId);
-      setSelected(detail);
+      const [detail,hist]=await Promise.all([fetchEmiDetail(shopId,plan.planId),
+        fetchEmiHistory(shopId,plan.planId)]);
+      setSelected(detail);setHistory(hist);
       const d=await getTrackedOrder(shopId,detail.invoiceId);
       setOrder(d);setNames(old=>({...old,[detail.invoiceId]:{
         name:d.order.customerName,phone:d.order.customerPhone,number:d.order.invoiceNumber}}));
     }catch(e){setError((e as Error).message);}
   }
   useEffect(()=>{
-    if(!focusInvoiceId||!items.length||selected?.invoiceId===focusInvoiceId)return;
-    const item=items.find(p=>p.invoiceId===focusInvoiceId);
-    if(item)void openPlan(item);
-  },[focusInvoiceId,items]);
+    if(!focusInvoiceId||selected?.invoiceId===focusInvoiceId||!owner)return;
+    let active=true;
+    void fetchInvoiceEmi(shopId,focusInvoiceId).then(data=>{
+      if(!active)return;
+      if(data.items.length)void openPlan(data.items[0]);
+      else setNotice(tr('এই বিলের সঙ্গে কোনো EMI পরিকল্পনা নেই।',
+        'No EMI agreement exists for this invoice.'));
+    }).catch(e=>{if(active)setError((e as Error).message);});
+    return ()=>{active=false;};
+  },[shopId,focusInvoiceId,owner]);
   async function searchOrders(e:React.FormEvent){
     e.preventDefault();
-    if(!search.trim()){setSearchIds(null);return;}
-    setLoading(true);setError('');
-    try{
-      const result=await listTrackedOrders(shopId,search.trim(),1);
-      setSearchIds(new Set(result.items.map(x=>x.invoiceId)));
-    }catch(e){setError((e as Error).message);}
-    finally{setLoading(false);}
+    void loadPage(0,search.trim());
   }
   async function reloadCurrent(){
     if(!selected)return;
@@ -203,8 +200,6 @@ export function ShowroomEmiDashboard({shopId,shopName,owner,active,focusInvoiceI
     window.requestAnimationFrame(()=>window.print());
   }
   const visible=items.filter(p=>{
-    if(searchIds&&!searchIds.has(p.invoiceId)&&
-       !p.invoiceId.includes(search.trim())&&!p.planId.includes(search.trim()))return false;
     if(filter==='ALL')return true;
     return p.installments.some(i=>i.remainingMinor>0&&
       (filter==='TODAY'?i.status==='DUE_TODAY':filter==='OVERDUE'?i.status==='OVERDUE':i.status==='UPCOMING'));
@@ -239,7 +234,7 @@ export function ShowroomEmiDashboard({shopId,shopName,owner,active,focusInvoiceI
       <form onSubmit={searchOrders}><Search size={17}/>
         <input aria-label={tr('গ্রাহক, ফোন অথবা বিল খুঁজুন','Find customer, phone or invoice')}
           placeholder={tr('গ্রাহক, মোবাইল বা বিল নম্বর','Name, phone or invoice')}
-          value={search} onChange={e=>{setSearch(e.target.value);setSearchIds(null);}}/>
+          value={search} onChange={e=>setSearch(e.target.value)}/>
         <button type="submit" disabled={loading}>{tr('খুঁজুন','Search')}</button>
       </form>
       <div className="emi-tabs" role="group" aria-label={tr('ফিল্টার','Filters')}>
@@ -249,10 +244,12 @@ export function ShowroomEmiDashboard({shopId,shopName,owner,active,focusInvoiceI
             OVERDUE:tr('বাকি','Overdue')} as const)[key]}</button>)}
       </div>
     </div>
-    {searchIds&&<p className="emi-muted">{tr('সার্চের ফল বর্তমান পৃষ্ঠার EMI-গুলোর মধ্যে দেখানো হচ্ছে।',
-      'Search matches are limited to the currently loaded EMI page.')} </p>}
+    {appliedQuery&&<p className="emi-muted">{tr('সার্ভারে খোঁজা হয়েছে: ','Server search: ')}{appliedQuery}</p>}
     <div className="emi-layout">
       <div className="emi-list">
+        {filter!=='ALL'&&<small className="emi-muted">{tr(
+          'ফিল্টারটি বর্তমান সার্ভার পৃষ্ঠার কিস্তি দেখায়; সম্পূর্ণ দোকানের ফিল্টার নয়।',
+          'This filter applies to the current server page, not all shop plans.')}</small>}
         {loading&&!items.length&&<p>{tr('লোড হচ্ছে…','Loading…')}</p>}
         {!loading&&!visible.length&&<p className="emi-empty">{tr('কোনো কিস্তি পাওয়া যায়নি।','No installments found.')}</p>}
         {visible.map(item=><button key={item.planId} type="button"
@@ -285,6 +282,10 @@ export function ShowroomEmiDashboard({shopId,shopName,owner,active,focusInvoiceI
             <span>{tr('পরবর্তী কিস্তি','Next installment')} <b>{
               selected.installments.find(x=>x.remainingMinor>0)?.dueOn||'—'}</b></span></div>
           <small className="emi-muted">{tr('অবস্থা','Status')}: {selected.effectiveStatus} · {tr('সংশোধন','Revision')} {selected.revisionNo}</small>
+          {selected.effectiveStatus!=='ACTIVE'&&selected.effectiveStatus!=='SETTLED'&&
+            <p className="emi-warning" role="status">{tr(
+              'এই EMI চুক্তি আর সক্রিয় নয়। মূল কিস্তি ও আদায়ের ইতিহাস সংরক্ষিত; নতুন আদায় এখানে সম্ভব নয়।',
+              'This agreement is inactive. Original terms and recorded payments remain visible; no further collection is allowed here.')}</p>}
           <h3><CalendarDays size={17}/>{tr('শিডিউল','Schedule')}</h3>
           <div className="emi-table-wrap"><table className="emi-table"><thead><tr>
             <th>#</th><th>{tr('তারিখ','Due')}</th><th>{tr('পরিমাণ','Amount')}</th>
@@ -293,6 +294,24 @@ export function ShowroomEmiDashboard({shopId,shopName,owner,active,focusInvoiceI
               <td>{p.installmentNo}</td><td>{p.dueOn}</td><td>{formatBDT(p.dueMinor)}</td>
               <td>{formatBDT(p.remainingMinor)}</td><td>{statusLabel(p.status)}</td>
             </tr>)}</tbody></table></div>
+          {history&&<details className="emi-revisions">
+            <summary>{tr('মূল চুক্তি ও সংশোধনের পূর্ণ ইতিহাস','Original agreement and revision history')} ({history.revisions.length})</summary>
+            {history.revisions.map(rev=><section key={rev.revisionNo} className="emi-revision">
+              <h4>{tr('সংস্করণ','Revision')} {rev.revisionNo} {rev.revisionNo===1?'· '+tr('মূল','Original'):''}</h4>
+              <p>{rev.createdAt.slice(0,10)} · {rev.frequency} · {rev.firstDueOn}
+                · {rev.installmentCount} {tr('কিস্তি','installments')}</p>
+              <p>{tr('মূল টাকা','Principal')}: <b>{formatBDT(rev.principalMinor)}</b>
+                {' · '}{tr('আদায়ের ভিত্তি','Paid baseline')}: <b>{formatBDT(rev.paidBaselineMinor)}</b></p>
+              <p>{tr('কারণ','Reason')}: {rev.reason}</p>
+              <div className="emi-table-wrap"><table className="emi-table"><thead><tr>
+                <th>#</th><th>{tr('নির্ধারিত তারিখ','Scheduled due')}</th><th>{tr('মূল পরিমাণ','Original amount')}</th>
+              </tr></thead><tbody>{rev.installments.map(x=><tr key={x.installmentNo}>
+                <td>{x.installmentNo}</td><td>{x.dueOn}</td><td>{formatBDT(x.dueMinor)}</td></tr>)}
+              </tbody></table></div>
+            </section>)}
+            <h4>{tr('পরিবর্তন লগ','Agreement event history')}</h4>
+            {history.events.map((event,i)=><p key={i}>{event.createdAt.slice(0,10)} · {event.action} · {event.reason}</p>)}
+          </details>}
           {order&&<><h3>{tr('পেমেন্ট টাইমলাইন','Payment timeline')}</h3>
             <div className="emi-history">{order.payments.map(p=><div key={p.id}>
               <span>{p.receivedOn} · {p.method}<small>{p.id.slice(0,12)}</small></span>

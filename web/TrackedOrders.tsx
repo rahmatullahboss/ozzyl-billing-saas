@@ -10,6 +10,8 @@ import {
 } from './order-delivery-api.js';
 import {TrackedOrderPrint,type TrackedPrintMode} from './TrackedOrderPrint.js';
 import {SerialSelection} from './SerialSelection.js';
+import {CustomerInvoiceLinkControls} from './CustomerInvoiceLinkControls.js';
+const INVOICE_LINK_UI_ENABLED=import.meta.env.VITE_CUSTOMER_INVOICE_ENABLED==='true';
 
 import type {PrintPaper} from '../shared/print-profile-contract.js';
 import {TrackedReturnDialog} from './retail/RefundDialog.js';
@@ -260,6 +262,9 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
               <span>{t(returned?'orders.originalBill':'orders.total')}: <b>{formatBDT(order!.totalMinor)}</b></span><span>{t(returned?'orders.originalReceived':'orders.received')}: <b>{formatBDT(order!.receivedMinor)}</b></span>
               <span>{t('orders.due')}: <b>{formatBDT(order!.dueMinor)}</b></span><span>{t('orders.delivery')}: <b>{returned?'ফেরত':order!.status==='VOIDED'?'বাতিল':deliveryLabel(order!.deliveryStatus,language)}</b></span>
             </div>
+            {INVOICE_LINK_UI_ENABLED&&<CustomerInvoiceLinkControls key={shopId+'-'+order!.invoiceId}
+              shopId={shopId} invoiceId={order!.invoiceId} invoiceStatus={order!.status}
+              active={active}/>}
             {(returned||(order!.creditAdjustmentMinor??0)>0)&&<div className="tracked-summary-grid" aria-label="রিটার্নের রেকর্ড">
               <span>Credit সমন্বয়: <b>{returnedMoney(order!.creditAdjustmentMinor)}</b></span>
               <span>ম্যানুয়াল ফেরতের রেকর্ড: <b>{returnedMoney(order!.refundedMinor)}</b></span>

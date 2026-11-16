@@ -2,8 +2,8 @@ import React,{useEffect,useState} from 'react';
 import {InvoicePaper,type PrintableInvoice} from './InvoiceTemplates.js';
 import {useLanguage} from './i18n.js';
 import {LanguageSwitcher} from './LanguageSwitcher.js';
-import {renderThermalReceipt} from './thermal-receipt.js';
-import {instantTicketPdf} from './instant-ticket-pdf.js';
+import {createCustomerInvoicePdf} from './customer-invoice-pdf.js';
+import {androidFileExportAvailable,shareAndroidTicketPdf} from './native-file-export.js';
 import type {CustomerPublicInvoice} from '../src/customer-invoice-routes.js';
 import './customer-public-invoice.css';
 
@@ -29,6 +29,8 @@ export function PublicCustomerInvoice(){
     const parts=window.location.pathname.split('/');
     const shopId=parts.length===3&&parts[1]==='invoice'?parts[2]:'';
     const capability=window.location.hash.slice(1);
+    // Remove the sensitive bearer from visible browser history immediately.
+    if(capability&&window.history.replaceState)window.history.replaceState(null,'',window.location.pathname);
     if(!shopId||capability.length!==43){setFailed(true);return;}
     const controller=new AbortController();
     void fetch('/api/public/customer-invoices/'+encodeURIComponent(shopId)+'/view',{
@@ -45,15 +47,15 @@ export function PublicCustomerInvoice(){
   async function download(){
     if(!doc||busy)return;setBusy(true);setPdfError(false);
     try{
-      const bill={...doc.invoice,payments:doc.current.payments,
-        dueMinor:doc.current.outstandingMinor} as unknown as PrintableInvoice;
-      const canvas=await renderThermalReceipt(bill,'POS80','classic');
-      const raw=await instantTicketPdf(canvas,'POS80');
+      const raw=await createCustomerInvoicePdf(doc,language);
       const bytes=new Uint8Array(new ArrayBuffer(raw.byteLength));bytes.set(raw);
-      const url=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'}));
-      const a=document.createElement('a');a.href=url;a.download='invoice-'+doc.invoice.number+'.pdf';
-      document.body.append(a);a.click();a.remove();
-      window.setTimeout(()=>URL.revokeObjectURL(url),60000);
+      if(androidFileExportAvailable())await shareAndroidTicketPdf(bytes);
+      else{
+        const url=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'}));
+        const a=document.createElement('a');a.href=url;a.download='invoice-'+doc.invoice.number+'.pdf';
+        document.body.append(a);a.click();a.remove();
+        window.setTimeout(()=>URL.revokeObjectURL(url),60000);
+      }
     }catch{setPdfError(true);}finally{setBusy(false);}
   }
   return <main className="customer-public-invoice">
@@ -61,8 +63,10 @@ export function PublicCustomerInvoice(){
     {!doc?<section role={failed?'alert':'status'} className="customer-invoice-state">
       {failed?t.invalid:t.loading}</section>:<>
       <div className="customer-invoice-actions"><h1>{t.title}</h1>
-        <div><button onClick={()=>window.print()}>{t.print}</button>
-        <button disabled={busy} onClick={()=>void download()}>{busy?'…':t.pdf}</button></div>
+        <div><button disabled={busy} onClick={()=>{if(androidFileExportAvailable())void download();else window.print();}}>
+          {androidFileExportAvailable()?language==='bn'?'প্রিন্ট / PDF শেয়ার':'Print / share PDF':t.print}</button>
+        <button disabled={busy} onClick={()=>void download()}>{busy?'…':androidFileExportAvailable()?
+          language==='bn'?'PDF শেয়ার':'Share PDF':t.pdf}</button></div>
       </div>
       {pdfError&&<p role="alert">{t.error}</p>}
       <div className="customer-invoice-paper">
