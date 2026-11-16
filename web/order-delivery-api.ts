@@ -160,7 +160,7 @@ export class OrderRequestError extends Error{
   constructor(message:string,readonly status:number,readonly code?:string){super(message);this.name='OrderRequestError';}
 }
 
-export async function orderApi<T>(shopId:string,path:string,options:{method?:'GET'|'POST';body?:unknown;key?:string}={}):Promise<T>{
+export async function orderApi<T>(shopId:string,path:string,options:{method?:'GET'|'POST'|'PUT';body?:unknown;key?:string}={}):Promise<T>{
   const response=await fetch('/api/shops/'+encodeURIComponent(shopId)+path,{
     method:options.method??'GET',credentials:'same-origin',cache:'no-store',
     headers:{'content-type':'application/json','x-ozzyl-client':'1',...(options.key?{'idempotency-key':options.key}:{})},
