@@ -150,6 +150,13 @@ export function createCanonicalExchangeWriterPorts():ExistingExchangeWriterPorts
           FROM refund_records WHERE shop_id=$1
           AND invoice_id=$2) AS refund`,[actor.shopId,original.id]);
       const p=previous.rows[0];
+      // Already committed G10 exchange takes precedence over stale preview;
+      // one exchange per original is an immutable 079 allocation constraint.
+      const priorExchange=await tx.query(`
+        SELECT 1 FROM g10_exchange_allocations
+        WHERE shop_id=$1 AND original_invoice_id=$2 LIMIT 1`,
+        [actor.shopId,original.id]);
+      if(priorExchange.rowCount)throw new G10PortError('G10_ALREADY_EXCHANGED');
       const previousCredit=price(p.amount),previousRefund=price(p.refund);
       const previousQty=mills(past.rows[0].qty);
       const previousLineCredit=price(past.rows[0].credit);
@@ -166,11 +173,6 @@ export function createCanonicalExchangeWriterPorts():ExistingExchangeWriterPorts
         throw new G10PortError('G10_OVER_RETURN');
       const credit=net*(previousQty+returned)/qty-previousLineCredit;
       if(credit<=0n)throw new G10PortError('G10_ZERO_CREDIT_UNSUPPORTED');
-      const priorExchange=await tx.query(`
-        SELECT 1 FROM g10_exchange_allocations
-        WHERE shop_id=$1 AND original_invoice_id=$2 LIMIT 1`,
-        [actor.shopId,original.id]);
-      if(priorExchange.rowCount)throw new G10PortError('G10_ALREADY_EXCHANGED');
       if((await readInvoiceTaxSnapshot(tx,actor.shopId,original.id))!==null)
         throw new G10PortError('G10_ORIGINAL_TAX_NOT_SUPPORTED');
       const tax=await readTaxPolicy(tx,actor.shopId,true);
