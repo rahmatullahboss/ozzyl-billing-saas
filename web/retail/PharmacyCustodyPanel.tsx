@@ -1,0 +1,221 @@
+import React,{useCallback,useEffect,useRef,useState} from 'react';
+import './pharmacy-custody.css';
+
+type Product={id:string;name:string;legal_class:string;enabled:boolean;
+  physical_base:string;saleable_base:string;quarantine_base:string;
+  provenanced_saleable_base:string};
+type Lot={id:string;product_id:string;batch_number:string;expires_on:string;
+  purchase_receipt_line_id:string|null;custody_status:string;recalled:boolean;
+  saleable_pieces:string;quarantined_pieces:string;evidence_reference:string};
+type Operator={id:string;name:string;role:'OWNER'|'CASHIER';operator_approved:boolean};
+type Verification={id:string;operator_user_id:string;status:string;
+  credential_reference:string;authority_reference:string|null;dispensing_approved:boolean};
+type Action={id:string;kind:string;pieces:string;reason:string;recorded_at:string};
+type SupplierLotReturn={supplier_return_id:string;purchase_receipt_line_id:string;
+  batch_id:string;returned_pieces:string;credit_minor:string;ap_offset_minor:string;
+  receivable_minor:string;refund_recorded_minor:string};
+const held=['RECALLED','EXPIRED','QUARANTINED','NO_ORIGINAL_GRN'];
+async function api<T>(url:string,method='GET',payload?:unknown,key?:string):Promise<T>{
+  const response=await fetch(url,{
+    method,credentials:'same-origin',headers:{
+      'content-type':'application/json','x-ozzyl-client':'1',
+      ...(key?{'idempotency-key':key}:{})
+    },...(payload===undefined?{}:{body:JSON.stringify(payload)})
+  });
+  const data=await response.json().catch(()=>({code:'UNREADABLE_RESPONSE'}));
+  if(!response.ok){
+    const code=String(data.code||'PHARMACY_REQUEST_FAILED');
+    throw new Error(response.status===503?'Pharmacy custody migration approval pending':code);
+  }
+  return data as T;
+}
+function makeKey():string{
+  if(typeof crypto!=='undefined'&&typeof crypto.randomUUID==='function')
+    return crypto.randomUUID();
+  // Fail closed rather than submit a financial/stock operation without strong
+  // unique idempotency in older unsupported WebViews.
+  throw new Error('SECURE_IDEMPOTENCY_UNAVAILABLE');
+}
+export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>){
+  const root='/api/shops/'+encodeURIComponent(shopId)+'/pharmacy';
+  const [products,setProducts]=useState<Product[]>([]);
+  const [lots,setLots]=useState<Lot[]>([]);
+  const [operators,setOperators]=useState<Operator[]>([]);
+  const [verifications,setVerifications]=useState<Verification[]>([]);
+  const [supplierReturns,setSupplierReturns]=useState<SupplierLotReturn[]>([]);
+  const [actions,setActions]=useState<Action[]>([]);
+  const [batchId,setBatchId]=useState(''),[kind,setKind]=useState<'RECALL'|'QUARANTINE'|'EXPIRE_HOLD'>('RECALL');
+  const [reason,setReason]=useState(''),[evidenceReference,setEvidenceReference]=useState('');
+  const [disposePieces,setDisposePieces]=useState(''),[operatorId,setOperatorId]=useState('');
+  const [credentialReference,setCredentialReference]=useState('');
+  const [busy,setBusy]=useState(false),[loading,setLoading]=useState(true);
+  const [error,setError]=useState(''),[notice,setNotice]=useState('');
+  const [custodyReady,setCustodyReady]=useState(false);
+  const pending=useRef<{signature:string;key:string}|null>(null);
+  const submitting=useRef(false);
+  const refresh=useCallback(async()=>{
+    const basic=await api<{products:Product[];batches:Lot[]}>(root+'/batches');
+    setProducts(basic.products);setLots(basic.batches);
+    setBatchId(old=>basic.batches.some(l=>l.id===old)?old:(basic.batches[0]?.id??''));
+    const results=await Promise.allSettled([
+      api<{operators:Operator[]}>(root+'/operator-candidates'),
+      api<{requests:Verification[]}>(root+'/operator-verifications'),
+      api<{returns:SupplierLotReturn[]}>(root+'/supplier-lot-returns')
+    ]);
+    if(results[0].status==='fulfilled')setOperators(results[0].value.operators);
+    if(results[1].status==='fulfilled')setVerifications(results[1].value.requests);
+    if(results[2].status==='fulfilled')setSupplierReturns(results[2].value.returns);
+    setCustodyReady(results[1].status==='fulfilled'&&results[2].status==='fulfilled');
+  },[root]);
+  useEffect(()=>{
+    let active=true;
+    setLoading(true);setError('');setProducts([]);setLots([]);
+    void refresh().catch(e=>{if(active)setError((e as Error).message);})
+      .finally(()=>{if(active)setLoading(false);});
+    return ()=>{active=false;};
+  },[refresh]);
+  useEffect(()=>{
+    let active=true;setActions([]);
+    if(!batchId||!custodyReady)return;
+    void api<{actions:Action[]}>(root+'/lots/'+encodeURIComponent(batchId)+'/actions')
+      .then(data=>{if(active)setActions(data.actions);})
+      .catch(()=>{if(active)setActions([]);});
+    return ()=>{active=false;};
+  },[root,batchId,custodyReady]);
+  const chosen=lots.find(l=>l.id===batchId);
+  async function sendMutation(path:string,body:object,success:string){
+    if(submitting.current)return;
+    submitting.current=true;setBusy(true);setError('');setNotice('');
+    const signature=path+JSON.stringify(body);
+    try{
+      if(pending.current?.signature!==signature)
+        pending.current={signature,key:makeKey()};
+      await api(root+path,'POST',body,pending.current.key);
+      pending.current=null;setNotice(success);await refresh();
+      if(batchId){
+        const r=await api<{actions:Action[]}>(root+'/lots/'+encodeURIComponent(batchId)+'/actions');
+        setActions(r.actions);
+      }
+    }catch(e){setError((e as Error).message);}
+    finally{submitting.current=false;setBusy(false);}
+  }
+  function hold(event:React.FormEvent){
+    event.preventDefault();if(!chosen||!custodyReady)return;
+    void sendMutation('/lots/'+encodeURIComponent(chosen.id)+'/hold',
+      {kind,reason:reason.trim(),evidenceReference:evidenceReference.trim()},
+      'Lot restriction recorded; this does not create a sale or change physical stock.');
+  }
+  function dispose(event:React.FormEvent){
+    event.preventDefault();if(!chosen||!custodyReady)return;
+    void sendMutation('/lots/'+encodeURIComponent(chosen.id)+'/dispose',
+      {pieces:disposePieces,reason:reason.trim(),evidenceReference:evidenceReference.trim()},
+      'Disposal recorded against the original lot and canonical physical stock.');
+  }
+  function requestOperator(event:React.FormEvent){
+    event.preventDefault();if(!custodyReady||!operatorId)return;
+    void sendMutation('/operators/'+encodeURIComponent(operatorId)+'/verification-requests',
+      {credentialReference:credentialReference.trim()},
+      'Verification requested. No dispensing authority was granted.');
+  }
+  return <section className="panel pharmacy-custody" aria-label="Pharmacy batch custody">
+    <h3>Pharmacy — Batch Custody & Safety</h3>
+    <p className="pharmacy-warning" role="status">
+      Pharmacy selling is disabled pending independent legal/DGDA and operator verification.
+      Medicine master lookup, owner actions and a stock label are not sale approvals.
+      Prescription/restricted/unknown medicines remain blocked.
+    </p>
+    {loading&&<p role="status">Loading pharmacy custody…</p>}
+    {error&&<p role="alert" className="alert error">{error}</p>}
+    {notice&&<p role="status" className="alert success">{notice}</p>}
+    {!custodyReady&&<p className="pharmacy-warning" role="status">
+      Advanced custody/disposal and verification writes are unavailable until A00
+      approves the forward-only migration. Current balances are read-only.
+    </p>}
+    <div className="pharmacy-summary" role="list">
+      {products.map(p=><article key={p.id} role="listitem">
+        <strong>{p.name}</strong><small> {p.legal_class} · {p.enabled?'Control configured':'Held'}</small>
+        <p>Physical: {p.physical_base} · GRN-provenanced available: {p.provenanced_saleable_base}</p>
+        <p>Saleable lot quantity: {p.saleable_base} · Quarantine: {p.quarantine_base}</p>
+      </article>)}
+    </div>
+    <h4>Original supplier lots</h4>
+    <label>Select batch
+      <select value={batchId} onChange={e=>{setBatchId(e.target.value);pending.current=null;}}>
+        <option value="">Select original lot</option>
+        {lots.map(l=><option key={l.id} value={l.id}>
+          {l.batch_number} · {l.expires_on} · {l.custody_status}
+        </option>)}
+      </select>
+    </label>
+    {chosen&&<section className="pharmacy-lot-detail" aria-label="Selected lot status">
+      <p><strong>{chosen.batch_number}</strong> · Expiry: {chosen.expires_on} ·
+        Status: <strong>{chosen.custody_status}</strong></p>
+      <p>Saleable: {chosen.saleable_pieces} · Quarantined: {chosen.quarantined_pieces}</p>
+      <p>Original GRN: {chosen.purchase_receipt_line_id??'Missing — must remain on hold'}</p>
+      {held.includes(chosen.custody_status)&&<p>This lot is not eligible for new dispensing.</p>}
+    </section>}
+    <div className="pharmacy-forms">
+      <form onSubmit={hold}>
+        <h4>Recall / Quarantine / Expiry Hold</h4>
+        <label>Restriction<select value={kind} disabled={!custodyReady||busy}
+          onChange={e=>setKind(e.target.value as typeof kind)}>
+          <option value="RECALL">Recall — irreversible hold</option>
+          <option value="QUARANTINE">Quarantine</option>
+          <option value="EXPIRE_HOLD">Expired stock hold</option>
+        </select></label>
+        <label>Inspection / restriction reason
+          <textarea required minLength={8} maxLength={300} value={reason}
+            onChange={e=>setReason(e.target.value)}/></label>
+        <label>External evidence/reference (not patient details)
+          <input required minLength={8} maxLength={200} value={evidenceReference}
+            onChange={e=>setEvidenceReference(e.target.value)}/></label>
+        <button disabled={!custodyReady||!chosen||busy}>Record restriction</button>
+      </form>
+      <form onSubmit={dispose}>
+        <h4>Controlled physical disposal</h4>
+        <p>Only verified operators may dispose held, recalled or expired stock;
+          disposal reduces the existing physical stock once.</p>
+        <label>Exact pieces to dispose
+          <input required type="text" inputMode="numeric" pattern="[1-9][0-9]{0,9}"
+            value={disposePieces} onChange={e=>setDisposePieces(e.target.value)}/></label>
+        <button disabled={!custodyReady||!chosen||busy||!reason||!evidenceReference}>
+          Record verified disposal
+        </button>
+      </form>
+      <form onSubmit={requestOperator}>
+        <h4>Operator verification request</h4>
+        <label>Shop operator<select required value={operatorId} disabled={!custodyReady||busy}
+          onChange={e=>setOperatorId(e.target.value)}>
+          <option value="">Select Owner/Cashier</option>
+          {operators.map(o=><option key={o.id} value={o.id}>{o.name} · {o.role}</option>)}
+        </select></label>
+        <label>Credential verification reference (no password or ID scan)
+          <input required minLength={8} maxLength={180}
+            value={credentialReference} onChange={e=>setCredentialReference(e.target.value)}/></label>
+        <button disabled={!custodyReady||!operatorId||busy}>Submit for independent review</button>
+        <p>Merchants cannot approve, revoke or verify licences themselves.</p>
+      </form>
+    </div>
+    <h4>Operator verification statuses</h4>
+    <ul>{verifications.map(v=><li key={v.id}>
+      {operators.find(o=>o.id===v.operator_user_id)?.name??v.operator_user_id}:
+      {' '}{v.status} · Dispensing approval: {v.dispensing_approved?'recorded independently':'NO'}
+    </li>)}</ul>
+    <h4>Selected lot audit</h4>
+    <ul>{actions.map(a=><li key={a.id}>
+      {a.kind} · {a.pieces} pieces · {new Date(a.recorded_at).toLocaleString()} · {a.reason}
+    </li>)}</ul>
+    <h4>Supplier return reconciliation</h4>
+    <p>Original GRN supplier return/AP credit and refund receivable are recorded
+      by the existing Supplier Purchases module, not this dashboard.</p>
+    <ul>{supplierReturns.filter(r=>!batchId||r.batch_id===batchId).map(r=><li key={r.supplier_return_id}>
+      Original GRN {r.purchase_receipt_line_id} · Returned {r.returned_pieces} ·
+      Credit {r.credit_minor} minor units · AP offset {r.ap_offset_minor} ·
+      Refund receivable {r.receivable_minor} · Manual refund receipts recorded: {r.refund_recorded_minor}. This screen does not verify or capture money.
+    </li>)}</ul>
+    <button className="secondary" type="button" disabled={busy}
+      onClick={()=>void refresh().catch(e=>setError((e as Error).message))}>
+      Refresh custody evidence
+    </button>
+  </section>;
+}

@@ -1,11 +1,27 @@
 import type {FastifyInstance,FastifyRequest} from 'fastify';
 import {z} from 'zod';
+import {createHash} from 'node:crypto';
+import type {PoolClient} from 'pg';
 import {actorFromRequest,shopActor,activeSubscription,type ShopActor} from '../auth.js';
 import {scopedTx} from '../db.js';
 import {HttpError} from '../http-error.js';
 
 const uuid=z.string().uuid();
 const params=z.strictObject({shopId:uuid});
+const batchParams=params.extend({batchId:uuid});
+const operatorParams=params.extend({operatorId:uuid});
+const operatorRequestParams=params.extend({requestId:uuid});
+const evidence=z.string().trim().min(8).max(200);
+const holdBody=z.strictObject({
+  kind:z.enum(['RECALL','EXPIRE_HOLD','QUARANTINE']),
+  reason:z.string().trim().min(8).max(300),evidenceReference:evidence
+});
+const disposeBody=z.strictObject({
+  pieces:z.string().regex(/^[1-9][0-9]{0,9}$/),
+  reason:z.string().trim().min(8).max(300),evidenceReference:evidence
+});
+const operatorBody=z.strictObject({credentialReference:z.string().trim().min(8).max(180)});
+
 const fail=(status:number,code:string):never=>{throw new HttpError(status,code,code);};
 function available(){
   if(process.env.NODE_ENV==='production'&&process.env.ENABLE_MUS04_PHARMACY!=='true')
@@ -19,6 +35,63 @@ async function authorize(request:FastifyRequest,shop:string,owner=true):Promise<
   if(!activeSubscription(actor!))fail(403,'SUBSCRIPTION_EXPIRED');
   return actor!;
 }
+
+function mutationKey(request:FastifyRequest):string{
+  const key=request.headers['idempotency-key'];
+  if(typeof key!=='string'||!/^[A-Za-z0-9_-]{16,100}$/.test(key))
+    fail(422,'PHARMACY_IDEMPOTENCY_REQUIRED');
+  return key as string;
+}
+async function assertOwnerTx(tx:PoolClient,shopId:string,userId:string){
+  const actor=await tx.query<{
+    role:string;active:boolean;invite_revoked_at:Date|null;
+    active_until:Date;subscription_mode:string;subscription_disabled_at:Date|null
+  }>(
+    'SELECT m.role,m.active,m.invite_revoked_at,s.active_until,'+
+    's.subscription_mode,s.subscription_disabled_at FROM memberships m '+
+    'JOIN shops s ON s.id=m.shop_id WHERE m.shop_id=$1 AND m.user_id=$2 '+
+    'FOR SHARE OF m,s',[shopId,userId]);
+  const member=actor.rows[0];
+  if(!member||member.role!=='OWNER'||!member.active||member.invite_revoked_at)
+    fail(403,'PHARMACY_OWNER_REVOKED');
+  if(member.subscription_disabled_at||
+    member.subscription_mode!=='ONGOING'&&new Date(member.active_until).getTime()<=Date.now())
+    fail(403,'SUBSCRIPTION_EXPIRED');
+}
+async function requireCustodyTable(tx:PoolClient,table:string){
+  const exists=await tx.query<{ready:boolean}>('SELECT to_regclass($1) IS NOT NULL AS ready',
+    ['public.'+table]);
+  if(!exists.rows[0]?.ready)fail(503,'PHARMACY_CUSTODY_MIGRATION_NOT_INSTALLED');
+}
+async function requireCustodyFunction(tx:PoolClient,name:string,signature:string){
+  const exists=await tx.query<{ready:boolean}>('SELECT to_regprocedure($1) IS NOT NULL AS ready',
+    ['public.'+name+signature]);
+  if(!exists.rows[0]?.ready)fail(503,'PHARMACY_CUSTODY_MIGRATION_NOT_INSTALLED');
+}
+async function claimMutation(tx:PoolClient,shopId:string,action:string,key:string,body:unknown){
+  const digest=createHash('sha256').update(JSON.stringify(body)).digest('hex');
+  await tx.query(
+    'INSERT INTO idempotency_keys(shop_id,action,idem_key,request_hash) '+
+    'VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING',[shopId,action,key,digest]);
+  const previous=await tx.query<{request_hash:string;response_json:unknown}>(
+    'SELECT request_hash,response_json FROM idempotency_keys '+
+    'WHERE shop_id=$1 AND action=$2 AND idem_key=$3 FOR UPDATE',[shopId,action,key]);
+  if(previous.rows[0]?.request_hash!==digest)fail(409,'PHARMACY_IDEMPOTENCY_MISMATCH');
+  return previous.rows[0].response_json??null;
+}
+function custodyDbError(error:unknown):never{
+  const code=(error as {code?:string})?.code;
+  if(code==='42501')fail(403,'PHARMACY_AUTHORIZATION_DENIED');
+  if(code==='23514'||code==='23503'||code==='23505')
+    fail(409,'PHARMACY_CUSTODY_PRECONDITION_FAILED');
+  throw error;
+}
+async function finishMutation(tx:PoolClient,shopId:string,action:string,key:string,response:unknown){
+  await tx.query('UPDATE idempotency_keys SET response_json=$4::jsonb '+
+    'WHERE shop_id=$1 AND action=$2 AND idem_key=$3',
+  [shopId,action,key,JSON.stringify(response)]);
+}
+
 /**
  * Pharmacy remains independently approved and production-disabled. Read-only
  * custody evidence is owner-scoped; NEW medicine lots must be posted through
@@ -141,4 +214,189 @@ export async function registerPharmacyBatchRoutes(app:FastifyInstance){
         })};
     },{isolation:'REPEATABLE READ',readOnly:true});
   });
+
+  // Separate verified custody workflows. All mutations are unavailable until
+  // A00 has numbered and applied the reviewed post-094 forward-only migration.
+  // Production remains disabled independently by ENABLE_MUS04_PHARMACY.
+  app.get('/api/shops/:shopId/pharmacy/lots/:batchId/actions',async request=>{
+    const {shopId,batchId}=batchParams.parse(request.params);
+    const actor=await authorize(request,shopId);
+    return scopedTx(shopId,async tx=>{
+      await assertOwnerTx(tx,shopId,actor.id);
+      await requireCustodyTable(tx,'pharmacy_lot_custody_actions');
+      const r=await tx.query(
+        'SELECT id,kind,pieces::text,saleable_delta::text,quarantine_delta::text,'+
+        'physical_delta::text,stock_movement_id,reason,evidence_reference,'+
+        'actor_user_id,recorded_at FROM pharmacy_lot_custody_actions '+
+        'WHERE shop_id=$1 AND batch_id=$2 ORDER BY recorded_at DESC,id DESC LIMIT 100',
+        [shopId,batchId]);
+      return {batchId,actions:r.rows};
+    },{readOnly:true,isolation:'REPEATABLE READ'});
+  });
+
+  app.post('/api/shops/:shopId/pharmacy/lots/:batchId/hold',async(request,reply)=>{
+    const {shopId,batchId}=batchParams.parse(request.params);
+    const actor=await authorize(request,shopId);
+    const body=holdBody.parse(request.body),key=mutationKey(request);
+    const action='PHARMACY_LOT_HOLD_'+batchId;
+    const result=await scopedTx(shopId,async tx=>{
+      await assertOwnerTx(tx,shopId,actor.id);
+      await requireCustodyFunction(tx,'pharmacy_post094_hold_lot',
+        '(uuid,uuid,text,text,text,uuid)');
+      const existing=await claimMutation(tx,shopId,action,key,{batchId,...body});
+      if(existing)return {replayed:true,response:existing};
+      const r=await tx.query<{id:string}>(
+        'SELECT pharmacy_post094_hold_lot($1::uuid,$2::uuid,$3::text,'+
+        '$4::text,$5::text,$6::uuid) AS id',
+        [shopId,batchId,body.kind,body.reason,body.evidenceReference,actor.id]);
+      const response={actionId:r.rows[0].id,batchId,kind:body.kind,
+        physicalStockChanged:false,pharmacySellingEnabled:false};
+      await finishMutation(tx,shopId,action,key,response);
+      return {replayed:false,response};
+    }).catch(custodyDbError);
+    return reply.code(result.replayed?200:201).send(result.response);
+  });
+
+  app.post('/api/shops/:shopId/pharmacy/lots/:batchId/dispose',async(request,reply)=>{
+    const {shopId,batchId}=batchParams.parse(request.params);
+    const actor=await authorize(request,shopId);
+    const body=disposeBody.parse(request.body),key=mutationKey(request);
+    const action='PHARMACY_LOT_DISPOSE_'+batchId;
+    const result=await scopedTx(shopId,async tx=>{
+      await assertOwnerTx(tx,shopId,actor.id);
+      await requireCustodyFunction(tx,'pharmacy_post094_dispose_lot',
+        '(uuid,uuid,bigint,text,text,uuid)');
+      const existing=await claimMutation(tx,shopId,action,key,{batchId,...body});
+      if(existing)return {replayed:true,response:existing};
+      const r=await tx.query<{id:string}>(
+        'SELECT pharmacy_post094_dispose_lot($1::uuid,$2::uuid,$3::bigint,'+
+        '$4::text,$5::text,$6::uuid) AS id',
+        [shopId,batchId,body.pieces,body.reason,body.evidenceReference,actor.id]);
+      const response={actionId:r.rows[0].id,batchId,disposedPieces:body.pieces,
+        source:'ORIGINAL_BATCH',physicalStockChanged:true,
+        moneyReceived:false,pharmacySellingEnabled:false};
+      await finishMutation(tx,shopId,action,key,response);
+      return {replayed:false,response};
+    }).catch(custodyDbError);
+    return reply.code(result.replayed?200:201).send(result.response);
+  });
+
+  app.get('/api/shops/:shopId/pharmacy/supplier-lot-returns',async request=>{
+    const {shopId}=params.parse(request.params);
+    const actor=await authorize(request,shopId);
+    const {batchId}=z.strictObject({batchId:uuid.optional()}).parse(request.query);
+    return scopedTx(shopId,async tx=>{
+      await assertOwnerTx(tx,shopId,actor.id);
+      await requireCustodyTable(tx,'pharmacy_supplier_lot_return_evidence');
+      const r=await tx.query(
+        'SELECT e.supplier_return_id,e.product_id,e.batch_id,'+
+        'e.purchase_receipt_line_id,e.stock_movement_id,e.returned_pieces::text,'+
+        'e.from_saleable::text,e.from_quarantine::text,e.credit_minor::text,'+
+        'a.ap_offset_minor::text,a.receivable_minor::text,'+
+        'COALESCE((SELECT SUM(r.amount_minor) FROM purchase_supplier_refund_receipts r '+
+        'WHERE r.shop_id=e.shop_id AND r.receivable_id=c.id),0)::text '+
+        'AS refund_recorded_minor,'+
+        'e.recorded_at FROM pharmacy_supplier_lot_return_evidence e '+
+        'JOIN purchase_supplier_return_allocations a ON a.shop_id=e.shop_id '+
+        'AND a.return_id=e.supplier_return_id '+
+        'LEFT JOIN purchase_supplier_refund_receivables c ON c.shop_id=a.shop_id '+
+        'AND c.return_allocation_id=a.id '+
+        'WHERE e.shop_id=$1 AND ($2::uuid IS NULL OR e.batch_id=$2) '+
+        'ORDER BY e.recorded_at DESC,e.supplier_return_id DESC LIMIT 100',
+        [shopId,batchId??null]);
+      return {returns:r.rows,moneyReceivedByThisRoute:false};
+    },{readOnly:true,isolation:'REPEATABLE READ'});
+  });
+
+  app.get('/api/shops/:shopId/pharmacy/operator-candidates',async request=>{
+    const {shopId}=params.parse(request.params);
+    const actor=await authorize(request,shopId);
+    return scopedTx(shopId,async tx=>{
+      await assertOwnerTx(tx,shopId,actor.id);
+      await requireCustodyTable(tx,'pharmacy_operator_verification_requests');
+      const users=await tx.query(
+        'SELECT m.user_id AS id,u.display_name AS name,m.role,'+
+        "COALESCE(a.active,false) AND EXISTS(SELECT 1 FROM "+
+        "pharmacy_operator_verification_requests v WHERE v.shop_id=m.shop_id "+
+        "AND v.operator_user_id=m.user_id AND v.status='VERIFIED' "+
+        "AND NOT EXISTS(SELECT 1 FROM pharmacy_operator_verification_requests later "+
+        "WHERE later.shop_id=v.shop_id AND later.operator_user_id=v.operator_user_id "+
+        "AND (later.requested_at,later.id)>(v.requested_at,v.id))) "+
+        'AS operator_approved '+
+        'FROM memberships m JOIN users u ON u.id=m.user_id '+
+        'LEFT JOIN pharmacy_operator_approvals a ON a.shop_id=m.shop_id '+
+        'AND a.user_id=m.user_id WHERE m.shop_id=$1 AND m.active '+
+        "AND m.invite_revoked_at IS NULL AND m.role IN ('OWNER','CASHIER') "+
+        'ORDER BY u.display_name,m.user_id LIMIT 100',[shopId]);
+      return {operators:users.rows,merchantMayApprove:false};
+    },{readOnly:true,isolation:'REPEATABLE READ'});
+  });
+
+  app.get('/api/shops/:shopId/pharmacy/operator-verifications',async request=>{
+    const {shopId}=params.parse(request.params);
+    const actor=await authorize(request,shopId);
+    return scopedTx(shopId,async tx=>{
+      await assertOwnerTx(tx,shopId,actor.id);
+      await requireCustodyTable(tx,'pharmacy_operator_verification_requests');
+      const r=await tx.query(
+        'SELECT v.id,v.operator_user_id,v.credential_reference,v.status,'+
+        'v.authority_reference,v.verified_at,v.requested_at,'+
+        "COALESCE(a.active,false) AND v.status='VERIFIED' "+
+        "AND NOT EXISTS(SELECT 1 FROM pharmacy_operator_verification_requests later "+
+        "WHERE later.shop_id=v.shop_id AND later.operator_user_id=v.operator_user_id "+
+        "AND (later.requested_at,later.id)>(v.requested_at,v.id)) "+
+        'AS dispensing_approved '+
+        'FROM pharmacy_operator_verification_requests v '+
+        'LEFT JOIN pharmacy_operator_approvals a ON a.shop_id=v.shop_id '+
+        'AND a.user_id=v.operator_user_id '+
+        'WHERE v.shop_id=$1 ORDER BY v.requested_at DESC,v.id DESC LIMIT 100',[shopId]);
+      return {requests:r.rows,merchantMayApprove:false};
+    },{readOnly:true,isolation:'REPEATABLE READ'});
+  });
+
+  app.get('/api/shops/:shopId/pharmacy/operator-verifications/:requestId/events',
+    async request=>{
+      const {shopId,requestId}=operatorRequestParams.parse(request.params);
+      const actor=await authorize(request,shopId);
+      return scopedTx(shopId,async tx=>{
+        await assertOwnerTx(tx,shopId,actor.id);
+        await requireCustodyTable(tx,'pharmacy_operator_verification_events');
+        const events=await tx.query(
+          'SELECT id,request_id,previous_status,new_status,authority_reference,'+
+          'actor_user_id,recorded_at FROM pharmacy_operator_verification_events '+
+          'WHERE shop_id=$1 AND request_id=$2 ORDER BY recorded_at,id LIMIT 100',
+          [shopId,requestId]);
+        return {requestId,events:events.rows,merchantMayApprove:false};
+      },{readOnly:true,isolation:'REPEATABLE READ'});
+    });
+
+  app.post('/api/shops/:shopId/pharmacy/operators/:operatorId/verification-requests',
+    async(request,reply)=>{
+      const {shopId,operatorId}=operatorParams.parse(request.params);
+      const actor=await authorize(request,shopId);
+      const body=operatorBody.parse(request.body),key=mutationKey(request);
+      const action='PHARMACY_OPERATOR_VERIFICATION_'+operatorId;
+      const result=await scopedTx(shopId,async tx=>{
+        await assertOwnerTx(tx,shopId,actor.id);
+        await requireCustodyTable(tx,'pharmacy_operator_verification_requests');
+        const existing=await claimMutation(tx,shopId,action,key,{operatorId,...body});
+        if(existing)return {replayed:true,response:existing};
+        const saved=await tx.query<{id:string}>(
+          'INSERT INTO pharmacy_operator_verification_requests('+
+          'shop_id,operator_user_id,requested_by,credential_reference) '+
+          'VALUES($1,$2,$3,$4) RETURNING id',
+          [shopId,operatorId,actor.id,body.credentialReference]);
+        await tx.query(
+          'INSERT INTO audit_events(shop_id,user_id,action,target_id,detail) '+
+          "VALUES($1,$2,'PHARMACY_OPERATOR_VERIFICATION_REQUESTED',$3,$4::jsonb)",
+          [shopId,actor.id,operatorId,JSON.stringify({
+            requestId:saved.rows[0].id,approvalGranted:false})]);
+        const response={requestId:saved.rows[0].id,operatorId,
+          status:'PENDING',approvalGranted:false,merchantMayApprove:false};
+        await finishMutation(tx,shopId,action,key,response);
+        return {replayed:false,response};
+      }).catch(custodyDbError);
+      return reply.code(result.replayed?200:201).send(result.response);
+    });
+
 }

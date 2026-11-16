@@ -1,0 +1,14 @@
+.pharmacy-custody{display:grid;gap:1rem;max-width:100%;overflow-wrap:anywhere}
+.pharmacy-custody h3,.pharmacy-custody h4{margin:.25rem 0}
+.pharmacy-custody p{margin:.35rem 0;line-height:1.5}
+.pharmacy-custody .pharmacy-warning{padding:.7rem 1rem;border:1px solid var(--border-color,#a89464);border-radius:8px}
+.pharmacy-custody .pharmacy-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:.75rem}
+.pharmacy-custody .pharmacy-summary article,.pharmacy-custody .pharmacy-lot-detail{padding:.75rem;border:1px solid var(--border-color,#7774);border-radius:8px;min-width:0}
+.pharmacy-custody .pharmacy-forms{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:1rem;align-items:start}
+.pharmacy-custody form{display:grid;gap:.75rem;padding:.75rem;border:1px solid var(--border-color,#7774);border-radius:8px;min-width:0}
+.pharmacy-custody label{display:grid;gap:.35rem;font-weight:500;min-width:0}
+.pharmacy-custody input,.pharmacy-custody textarea,.pharmacy-custody select{width:100%;min-width:0;max-width:100%;box-sizing:border-box}
+.pharmacy-custody button{justify-self:start;max-width:100%;white-space:normal}
+.pharmacy-custody button:disabled{cursor:not-allowed;opacity:.65}
+.pharmacy-custody ul{margin:0;padding-inline-start:1.5rem;display:grid;gap:.3rem}
+@media(max-width:600px){.pharmacy-custody .pharmacy-forms{grid-template-columns:minmax(0,1fr)}.pharmacy-custody button{width:100%;justify-self:stretch}}
