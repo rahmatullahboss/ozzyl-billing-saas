@@ -79,6 +79,33 @@ export function customerInvoiceUrl(origin:string,shopId:string,token:string):str
   url.hash=token;
   return url.toString();
 }
+/**
+ * Generate an independent, short-lived viewer capability for a notification.
+ * MUST run inside the same shop-scoped transaction as SMS lease creation.
+ * Previously issued links remain valid until expiry or explicit revocation.
+ * A00 must apply the forward-only index change before enabling this code.
+ */
+export async function issueCustomerInvoiceNotificationLink(
+  tx:PoolClient,shopId:string,invoiceId:string,appOrigin:string,
+  issuedAt=new Date(),ttlDays=30
+):Promise<string>{
+  if(!Number.isInteger(ttlDays)||ttlDays<1||ttlDays>90)
+    throw new Error('CUSTOMER_SHARE_TTL_INVALID');
+  const r=await tx.query(
+    'SELECT status,cashier_user_id,customer_id FROM invoices '+
+    'WHERE shop_id=$1 AND id=$2 FOR SHARE',[shopId,invoiceId]);
+  const invoice=r.rows[0];
+  if(r.rowCount!==1||invoice.status!=='POSTED'||!invoice.customer_id)
+    throw new Error('CUSTOMER_SHARE_INVOICE_NOT_ELIGIBLE');
+  const expiry=new Date(issuedAt.getTime()+ttlDays*ONE_DAY);
+  const generated=createInvoiceShareToken();
+  await tx.query(
+    'INSERT INTO customer_invoice_shares '+
+    '(shop_id,invoice_id,token_hash,created_by,created_at,expires_at) '+
+    'VALUES($1,$2,$3,$4,$5,$6)',
+    [shopId,invoiceId,generated.tokenHashHex,invoice.cashier_user_id,issuedAt,expiry]);
+  return customerInvoiceUrl(appOrigin,shopId,generated.token);
+}
 export function customerInvoiceViewPath(pathname:string):string|null{
   const match=/^\/invoice\/([0-9a-f-]{36})\/?$/.exec(pathname);
   return match&&uuid.safeParse(match[1]).success?match[1]:null;
@@ -198,15 +225,9 @@ export function registerCustomerInvoiceRoutes(app:FastifyInstance,deps:CustomerI
       const created=now(),expiry=new Date(created.getTime()+(ttl.ttlDays??30)*ONE_DAY);
       const value=await deps.scopedTx(shopId,async tx=>{
         if(!await authorizeInvoice(deps,tx,actor,shopId,invoiceId,created))return null;
-        await tx.query(
-          'UPDATE customer_invoice_shares SET revoked_at=clock_timestamp(),revoked_by=$3 '+
-          'WHERE shop_id=$1 AND invoice_id=$2 AND revoked_at IS NULL',[shopId,invoiceId,actor.id]);
-        const generated=createInvoiceShareToken();
-        await tx.query('INSERT INTO customer_invoice_shares '+
-          '(shop_id,invoice_id,token_hash,created_by,created_at,expires_at) '+
-          'VALUES($1,$2,$3,$4,$5,$6)',
-          [shopId,invoiceId,generated.tokenHashHex,actor.id,created,expiry]);
-        return {url:customerInvoiceUrl(deps.appOrigin,shopId,generated.token),expiresAt:expiry.toISOString()};
+        const url=await issueCustomerInvoiceNotificationLink(
+          tx,shopId,invoiceId,deps.appOrigin,created,ttl.ttlDays??30);
+        return {url,expiresAt:expiry.toISOString()};
       });
       if(!value)return notFound(reply);
       publicHeaders(reply);
