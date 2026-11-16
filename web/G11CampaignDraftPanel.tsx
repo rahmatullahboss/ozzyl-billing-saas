@@ -27,7 +27,9 @@ export type G11CampaignDraftPreviewTransport=Readonly<{
   }>;
   evidence?:(shopId:string,campaignId:string,signal:AbortSignal)=>Promise<{
     campaignId:string;providerDeliveredCount:string;queuedCount:string;
-    awaitingProviderCount:string;failedCount:string;suppressedCount:string;
+    awaitingProviderCount:string;leasedCount:string;unknownAcceptanceCount:string;
+    verifiedProviderAttempts:string;verifiedDeliveryEvents:string;
+    failedCount:string;suppressedCount:string;
     actualProviderCostMinor:string|null;actualCostKnown:boolean;
     attributedConversions:null;
   }>;
@@ -149,7 +151,9 @@ export function G11CampaignDraftPanel({
   const [actionStatus,setActionStatus]=useState('');
   const [evidence,setEvidence]=useState<null|{
     campaignId:string;providerDeliveredCount:string;queuedCount:string;
-    awaitingProviderCount:string;failedCount:string;suppressedCount:string;
+    awaitingProviderCount:string;leasedCount:string;unknownAcceptanceCount:string;
+    verifiedProviderAttempts:string;verifiedDeliveryEvents:string;
+    failedCount:string;suppressedCount:string;
     actualProviderCostMinor:string|null;actualCostKnown:boolean;
     attributedConversions:null;
   }>(null);
@@ -406,6 +410,10 @@ export function G11CampaignDraftPanel({
       <div className="g11-metrics">
         <span>Queued <b>{evidence.queuedCount}</b></span>
         <span>Awaiting <b>{evidence.awaitingProviderCount}</b></span>
+        <span>Leased <b>{evidence.leasedCount}</b></span>
+        <span>Unknown outcome <b>{evidence.unknownAcceptanceCount}</b></span>
+        <span>Provider attempts <b>{evidence.verifiedProviderAttempts}</b></span>
+        <span>Verified deliveries <b>{evidence.verifiedDeliveryEvents}</b></span>
         <span>Delivered <b>{evidence.providerDeliveredCount}</b></span>
         <span>Failed <b>{evidence.failedCount}</b></span>
         <span>Suppressed <b>{evidence.suppressedCount}</b></span>

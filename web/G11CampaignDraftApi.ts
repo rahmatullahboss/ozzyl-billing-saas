@@ -77,7 +77,9 @@ export const g11CampaignDraftTransport:G11CampaignDraftPreviewTransport={
     if(!response.ok||!data||typeof data!=='object'||!('campaignId' in data))
       throw new Error('G11_DELIVERY_EVIDENCE_UNAVAILABLE');
     return data as {campaignId:string;providerDeliveredCount:string;queuedCount:string;
-      awaitingProviderCount:string;failedCount:string;suppressedCount:string;
+      awaitingProviderCount:string;leasedCount:string;unknownAcceptanceCount:string;
+      verifiedProviderAttempts:string;verifiedDeliveryEvents:string;
+      failedCount:string;suppressedCount:string;
       actualProviderCostMinor:string|null;actualCostKnown:boolean;
       attributedConversions:null};
   },

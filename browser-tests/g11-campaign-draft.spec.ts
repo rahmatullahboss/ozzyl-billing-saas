@@ -81,6 +81,27 @@ test('M2 changing draft before preview response invalidates stale aggregate',asy
   await expect(page.getByText('যাচাইকৃত যোগ্য')).toHaveCount(0);
 });
 
+test('M5 owner mobile report distinguishes UNKNOWN and cancel retains in-flight',async({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  const external:string[]=[];
+  page.on('request',r=>{if(!r.url().startsWith(base))external.push(r.url());});
+  await page.goto(base+'/browser-tests/g11-campaign-draft-harness.html?mode=report');
+  await page.getByRole('textbox',{name:'শিরোনাম'}).fill('Safe M5 Campaign');
+  await page.getByRole('textbox',{name:'বার্তার খসড়া'}).fill('Synthetic campaign report with ambiguous outcomes only.');
+  await page.getByRole('button',{name:'নিরাপদ অডিয়েন্স প্রিভিউ'}).click();
+  await page.getByRole('button',{name:'সেভ ড্রাফট (Sending OFF)'}).click();
+  await page.getByRole('button',{name:'সময়সূচি ও কিউ প্রস্তুত (Sending OFF)'}).click();
+  await page.getByRole('button',{name:'সেভ করা ড্রাফট দেখুন'}).click();
+  await page.getByRole('button',{name:'ডেলিভারি রিপোর্ট'}).click();
+  await expect(page.getByText('Unknown outcome')).toContainText('1');
+  await expect(page.getByText('প্রকৃত provider খরচ যাচাই হয়নি')).toBeVisible();
+  await page.getByRole('button',{name:'ক্যাম্পেইন বাতিল'}).click();
+  await expect(page.getByText('চলমান provider request ফেরানো যায় না।',{exact:false})).toBeVisible();
+  await expect(page.getByText('CANCELLED',{exact:false})).toBeVisible();
+  expect(external).toEqual([]);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+});
+
 test('M2 English UI keeps send OFF; small screen has no overflow',async({page})=>{
   await page.setViewportSize({width:320,height:700});
   await page.goto(base+'/browser-tests/g11-campaign-draft-harness.html');

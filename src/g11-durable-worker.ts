@@ -93,8 +93,8 @@ export async function claimG11DueJob(
     if(mode==='OFFICIAL'){
       // All official sends require an explicit shop policy. Row locking is the
       // per-shop serialisation point for rate/budget checks across workers.
-      const firstLease=await tx.query<{first_leased_at:Date|null}>(`
-        SELECT first_leased_at FROM g11_campaign_jobs
+      const recentLease=await tx.query<{last_leased_at:Date|null}>(`
+        SELECT last_leased_at FROM g11_campaign_jobs
         WHERE shop_id=$1 AND id=$2
       `,[shopId,j.id]);
       const policy=await tx.query<{
@@ -107,13 +107,13 @@ export async function claimG11DueJob(
       `,[shopId]);
       if(!policy.rows[0])return null;
       const counts=await tx.query<{
-        recent:string;reserved:string;already_today:boolean
+        recent:string;reserved:string;already_today:boolean;db_now:Date
       }>(`
-        SELECT
+        SELECT clock_timestamp() AS db_now,
           COUNT(*) FILTER(WHERE last_leased_at>
             clock_timestamp()-interval '60 seconds')::text AS recent,
           COALESCE(SUM(reserved_minor) FILTER(WHERE
-            (first_leased_at AT TIME ZONE 'Asia/Dhaka')::date=
+            (last_leased_at AT TIME ZONE 'Asia/Dhaka')::date=
             (clock_timestamp() AT TIME ZONE 'Asia/Dhaka')::date),0)::text
             AS reserved,
           ($2::timestamptz IS NOT NULL AND
@@ -121,7 +121,7 @@ export async function claimG11DueJob(
             (clock_timestamp() AT TIME ZONE 'Asia/Dhaka')::date)
             AS already_today
         FROM g11_campaign_jobs WHERE shop_id=$1
-      `,[shopId,firstLease.rows[0]?.first_leased_at??null]);
+      `,[shopId,recentLease.rows[0]?.last_leased_at??null]);
       const p=policy.rows[0],usage=counts.rows[0];
       if(!usage)return null;
       const decision=g11CheckDispatchPolicy({
@@ -129,7 +129,7 @@ export async function claimG11DueJob(
           sendEndMinute:p.send_end_minute,
           maxAttemptsPerMinute:p.max_attempts_per_minute,
           dailyBudgetMinor:String(p.daily_budget_minor)},
-        now:new Date(),attemptsLastMinute:Number(usage.recent),
+        now:new Date(usage.db_now),attemptsLastMinute:Number(usage.recent),
         reservedTodayMinor:String(usage.reserved),
         nextReservationMinor:usage.already_today?'0':String(j.reserved_minor)
       });
@@ -188,12 +188,12 @@ export async function confirmG11OfficialLease(lease:Lease):Promise<boolean>{
   return withG11MarketingWriteTx(lease.shopId,async tx=>{
     const found=await tx.query<{
       customer_id:string;phone:string;state:string;kill_switch:boolean;
-      status:string;channel:'SMS'|'WHATSAPP';
+      status:string;send_started_at:Date|null;channel:'SMS'|'WHATSAPP';
       purpose:'PROMOTIONAL_OFFERS'|'LOYALTY_OFFERS';
       provider_account_id:string;contact_hmac:string;
       reserved_minor:string;
     }>(`
-      SELECT j.customer_id,u.phone,j.status,c.state,c.kill_switch,
+      SELECT j.customer_id,u.phone,j.status,j.send_started_at,c.state,c.kill_switch,
         c.channel,c.purpose,j.provider_account_id,j.contact_hmac,
         j.reserved_minor::text
       FROM g11_campaign_jobs j
@@ -203,14 +203,25 @@ export async function confirmG11OfficialLease(lease:Lease):Promise<boolean>{
       FOR UPDATE OF j
     `,[lease.shopId,lease.jobId,lease.leaseToken]);
     const job=found.rows[0];
-    if(!job||job.status!=='LEASED')return false;
+    if(!job||job.status!=='LEASED'||job.send_started_at!==null)return false;
     await tx.query('SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))',
       [lease.shopId,job.customer_id]);
     const allowed=job.state==='SCHEDULED'&&!job.kill_switch&&
       job.contact_hmac===g11ContactHash(job.phone)&&
       await g11RecipientIsVerified(tx,lease.shopId,job.customer_id,
         job.channel,job.purpose,job.provider_account_id,job.phone);
-    if(allowed)return true;
+    if(allowed){
+      // Atomic one-way fence: a second verifier must never issue another
+      // external request for the same lease, including after worker replay.
+      const started=await tx.query(`
+        UPDATE g11_campaign_jobs SET send_started_at=clock_timestamp()
+        WHERE shop_id=$1 AND id=$2 AND lease_token=$3
+          AND status='LEASED' AND send_started_at IS NULL
+      `,[lease.shopId,lease.jobId,lease.leaseToken]);
+      if(started.rowCount!==1)
+        throw new G11CampaignStoreError(409,'G11_SEND_ALREADY_STARTED');
+      return true;
+    }
     await tx.query(`
       UPDATE g11_campaign_jobs SET status='SUPPRESSED',
         completed_at=clock_timestamp(),lease_token=NULL,lease_until=NULL,
@@ -246,8 +257,8 @@ export async function finalizeG11Dispatch(
   lease:Lease,outcome:SendOutcome
 ):Promise<G11DispatchResult>{
   return withG11MarketingWriteTx(lease.shopId,async tx=>{
-    const q=await tx.query<{status:string;attempts:number}>(`
-      SELECT status,attempts FROM g11_campaign_jobs
+    const q=await tx.query<{status:string;attempts:number;send_started_at:Date|null}>(`
+      SELECT status,attempts,send_started_at FROM g11_campaign_jobs
       WHERE shop_id=$1 AND id=$2 AND lease_token=$3 FOR UPDATE
     `,[lease.shopId,lease.jobId,lease.leaseToken]);
     const row=q.rows[0];
@@ -269,9 +280,13 @@ export async function finalizeG11Dispatch(
       return {claimed:true,status:outcome.test?'TEST_ACCEPTED':'ACCEPTED_PROVIDER',
         jobId:lease.jobId,realDeliveryConfirmed:false};
     }
-    const retryable=outcome.kind==='RETRYABLE_REJECTED'&&row.attempts<5;
-    const next=retryable?'QUEUED':outcome.kind==='UNKNOWN_ACCEPTANCE'?
-      'UNKNOWN_ACCEPTANCE':'FAILED';
+    // Once a provider boundary was crossed, even an apparently retryable
+    // reply must not allow an automatic second accepted provider request.
+    const retryable=outcome.kind==='RETRYABLE_REJECTED'&&
+      row.send_started_at===null&&row.attempts<5;
+    const ambiguous=outcome.kind==='UNKNOWN_ACCEPTANCE'||
+      (outcome.kind==='RETRYABLE_REJECTED'&&row.send_started_at!==null);
+    const next=retryable?'QUEUED':ambiguous?'UNKNOWN_ACCEPTANCE':'FAILED';
     const delay=Math.min(3600,60*2**row.attempts);
     await tx.query(`
       UPDATE g11_campaign_jobs SET status=$3,lease_token=NULL,lease_until=NULL,

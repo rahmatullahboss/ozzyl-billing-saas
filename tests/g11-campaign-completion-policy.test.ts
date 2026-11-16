@@ -94,6 +94,9 @@ test('Meta transport retry/replay semantics never auto retry uncertain acceptanc
   const retry=await sendG11OfficialWhatsApp(req,env,
     async()=>new Response('',{status:429}));
   assert.deepEqual(retry,{kind:'RETRYABLE_REJECTED',code:'HTTP_429'});
+  const ambiguous=await sendG11OfficialWhatsApp(req,env,
+    async()=>new Response('',{status:408}));
+  assert.deepEqual(ambiguous,{kind:'UNKNOWN_ACCEPTANCE',code:'HTTP_408_AMBIGUOUS'});
   const unknown=await sendG11OfficialWhatsApp(req,env,
     async()=>{throw Error('timeout with possibly accepted request');});
   assert.deepEqual(unknown,{kind:'UNKNOWN_ACCEPTANCE',code:'NETWORK_UNKNOWN'});

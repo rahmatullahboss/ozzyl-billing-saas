@@ -80,9 +80,12 @@ export function registerG11MarketingScheduleRoutes(app:FastifyInstance,deps:Deps
           if(!campaign.rowCount)
             throw new G11CampaignStoreError(404,'G11_CAMPAIGN_NOT_FOUND');
           const jobs=await tx.query<{
-            queued:string;awaiting:string;confirmed:string;failed:string;suppressed:string;
+            queued:string;leased:string;awaiting:string;unknown:string;
+            confirmed:string;failed:string;suppressed:string;
           }>(`
             SELECT COUNT(*) FILTER(WHERE status='QUEUED')::text AS queued,
+              COUNT(*) FILTER(WHERE status='LEASED')::text AS leased,
+              COUNT(*) FILTER(WHERE status='UNKNOWN_ACCEPTANCE')::text AS unknown,
               COUNT(*) FILTER(WHERE status='AWAITING_RECEIPT')::text AS awaiting,
               COUNT(*) FILTER(WHERE status='DONE')::text AS confirmed,
               COUNT(*) FILTER(WHERE status='FAILED')::text AS failed,
@@ -90,9 +93,12 @@ export function registerG11MarketingScheduleRoutes(app:FastifyInstance,deps:Deps
             FROM g11_campaign_jobs WHERE shop_id=$1 AND campaign_id=$2
           `,[ids.shopId,ids.campaignId]);
           const finance=await tx.query<{
-            billed_count:string;total_cost:string|null;missing_count:string
+            billed_count:string;total_cost:string|null;missing_count:string;
+            attempted_count:string;delivered_event_count:string
           }>(`
-            SELECT COUNT(*) FILTER(WHERE verified_cost_minor IS NOT NULL)::text AS billed_count,
+            SELECT COUNT(*) FILTER(WHERE event_type='ATTEMPTED')::text AS attempted_count,
+              COUNT(*) FILTER(WHERE event_type='DELIVERED')::text AS delivered_event_count,
+              COUNT(*) FILTER(WHERE verified_cost_minor IS NOT NULL)::text AS billed_count,
               SUM(verified_cost_minor)::text AS total_cost,
               COUNT(*) FILTER(WHERE event_type='DELIVERED' AND
                 verified_cost_minor IS NULL)::text AS missing_count
@@ -101,13 +107,19 @@ export function registerG11MarketingScheduleRoutes(app:FastifyInstance,deps:Deps
           `,[ids.shopId,ids.campaignId]);
           return {campaignId:ids.campaignId,providerDeliveredCount:jobs.rows[0]?.confirmed??'0',
             awaitingProviderCount:jobs.rows[0]?.awaiting??'0',
+            leasedCount:jobs.rows[0]?.leased??'0',
+            unknownAcceptanceCount:jobs.rows[0]?.unknown??'0',
+            verifiedProviderAttempts:finance.rows[0]?.attempted_count??'0',
+            verifiedDeliveryEvents:finance.rows[0]?.delivered_event_count??'0',
             queuedCount:jobs.rows[0]?.queued??'0',
             failedCount:jobs.rows[0]?.failed??'0',
             suppressedCount:jobs.rows[0]?.suppressed??'0',
             verifiedProviderBilledEvents:finance.rows[0]?.billed_count??'0',
-            actualProviderCostMinor:finance.rows[0]?.missing_count==='0'
-              ?(finance.rows[0]?.total_cost??'0'):null,
-            actualCostKnown:finance.rows[0]?.missing_count==='0',
+            // An empty ledger (or a delivery receipt without a provider bill) is
+            // never proof of zero provider charges. Billing reconciliation
+            // has no authoritative source in M3/M4/M5, so fail closed.
+            actualProviderCostMinor:null,
+            actualCostKnown:false,
             attributedConversions:null,
             testAdapterReceiptsExcluded:true};
         },{isolation:'REPEATABLE READ',readOnly:true});

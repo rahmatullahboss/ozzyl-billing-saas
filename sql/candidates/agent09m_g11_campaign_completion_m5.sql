@@ -26,12 +26,30 @@ GRANT UPDATE(updated_by,enabled,send_start_minute,send_end_minute,
   ON g11_shop_dispatch_policy TO ozzyl_marketing_writer;
 ALTER TABLE g11_campaign_jobs
   ADD COLUMN first_leased_at TIMESTAMPTZ,
-  ADD COLUMN last_leased_at TIMESTAMPTZ;
-GRANT UPDATE(first_leased_at,last_leased_at) ON g11_campaign_jobs
+  ADD COLUMN last_leased_at TIMESTAMPTZ,
+  ADD COLUMN send_started_at TIMESTAMPTZ;
+GRANT UPDATE(first_leased_at,last_leased_at,send_started_at) ON g11_campaign_jobs
   TO ozzyl_marketing_writer;
 CREATE INDEX g11_shop_dispatch_window
   ON g11_campaign_jobs(shop_id,last_leased_at)
   WHERE last_leased_at IS NOT NULL;
+-- Irreversible provider-boundary receipt. A recovered worker must never
+-- confirm (and post) the same leased provider request a second time.
+ALTER TABLE g11_campaign_jobs ADD CONSTRAINT g11_send_start_has_lease
+  CHECK(send_started_at IS NULL OR first_leased_at IS NOT NULL);
+CREATE FUNCTION g11_guard_send_started_at() RETURNS trigger
+  LANGUAGE plpgsql AS $g11_send_guard$
+BEGIN
+  IF OLD.send_started_at IS NOT NULL OR OLD.status<>'LEASED'
+      OR NEW.send_started_at IS NULL THEN
+    RAISE EXCEPTION 'G11_SEND_START_FENCE_IMMUTABLE' USING ERRCODE='23514';
+  END IF;
+  RETURN NEW;
+END $g11_send_guard$;
+REVOKE ALL ON FUNCTION g11_guard_send_started_at() FROM PUBLIC,ozzyl_app;
+CREATE TRIGGER g11_send_start_once BEFORE UPDATE OF send_started_at
+  ON g11_campaign_jobs FOR EACH ROW
+  EXECUTE FUNCTION g11_guard_send_started_at();
 -- Defense in depth: ordinary app role must not mutate the campaign policy.
 DO $g11_m5$
 BEGIN

@@ -62,3 +62,58 @@
 - M3/M4/M5 schema candidates are not canonical migrations; live DB will fail closed (503) until A00 migration and dedicated writer.
 - Conversions remain `null` without immutable attribution; provider charges remain unverified `null`.
 - Safe-off editing/preview/schedule/cancellation are implemented, but actual provider sending is separate and not activated. No live provider credential/token/user-contact evidence is fabricated.
+
+## 2026-11-16 continuation — security, race and Web acceptance
+
+**Scope:** continued the SAME isolated `task/g11-campaign-completion-20261115` branch; this is additive to the 2026-11-15 handoff, not a second campaign implementation. The existing RI07, RI03, scheduler/queue, signed inbound and owner editor remain canonical. No checkout, invoice, finance or inventory writer was changed.
+
+### New verified source changes
+
+1. M5 forward-only candidate now adds `g11_campaign_jobs.send_started_at`, a restricted marketing-writer UPDATE grant, a lease-only one-shot database trigger and a required `first_leased_at`. This prevents two confirmation attempts for the SAME lease from authorizing a second provider POST.
+2. `confirmG11OfficialLease` applies the final signed consent/STOP/cancel checks and persists the irreversible send boundary BEFORE network I/O; stale, already started or suppressed leases fail closed.
+3. The per-shop minute/daily-budget check now uses the **PostgreSQL clock**, and the local-day budget accounts by `last_leased_at`, including reattempts across Dhaka midnight, rather than losing their reservation after a prior day's first lease.
+4. Meta HTTP 408 is `UNKNOWN_ACCEPTANCE`, never auto-retry. Any apparently retryable reply **after** the irrevocable provider-boundary fence is also held as `UNKNOWN_ACCEPTANCE`, never queued for a second POST. Signed callbacks and synthetic receipts are still distinct from delivered proof.
+5. The OWNER delivery-evidence endpoint and Web panel now show `leasedCount`, `unknownAcceptanceCount`, provider attempt events and signed delivery events separately. `actualCostKnown=false` and `actualProviderCostMinor=null` until a separately certified provider-billing source exists; empty events no longer produce a false `0` cost. `attributedConversions=null` without immutable invoice-source evidence.
+6. New official provider onboarding decisions and production holds are in `docs/G11-CAMPAIGN-OFFICIAL-CHANNEL-ONBOARDING-20261116.md`.
+
+### Safe forward SQL handoff — A00 owns numbering
+
+The files are **not registered canonical migrations**. A00 must inspect active migration receipts, reserve *new, collision-free* migration IDs, and apply them in dependency order **M3 → M4 → M5**, each in its own verified transactional/forward-only migration:
+
+| Order | Candidate | Source SHA256 |
+| --- | --- | --- |
+| M3 | `sql/candidates/agent09m_g11_marketing_campaigns.sql` | `1602bc5d661f6a10317db9caca6acd2966fa0a4a664fd19f3813e8429c0961ce` |
+| M4 | `sql/candidates/agent09m_g11_verified_marketing_m4.sql` | `72ba5e36f01aa7c2dfbecfb07873374555b1feb10c4055b54d771d806803a027` |
+| M5 | `sql/candidates/agent09m_g11_campaign_completion_m5.sql` | `62830f6b231a4a4df8e929d57fbd165dc646a31c2c412ebc09e1e317217d1b0a` |
+
+Preconditions: canonical baseline and RI07 consent guard; `ozzyl_app`; genuine independent `ozzyl_marketing_writer` role; verified customer contacts and appropriate RLS. M3 creates the role and queue, M4 adds provider/consent proof, M5 adds dispatch policy/send fence. No legacy numbered migration was edited or reapplied on production. **STOP** if active receipts diverge, ACLs are broader than documented, or operator approval is missing. A00 must prove actual restricted app session, FORCE RLS, cross-shop deny, transaction rollback and offsite restore before registering/applying.
+
+### Isolated reproducible local QA
+
+Used a fresh disposable PostgreSQL 18 on **127.0.0.1:55679**, never the production database:
+
+```sh
+G11M_DISPOSABLE_PG18=YES NODE_ENV=test node --import tsx scripts/agent09m-pg-acceptance.mjs
+G11M_DISPOSABLE_PG18=YES NODE_ENV=test node --import tsx scripts/agent09m-pg-runtime-acceptance.mjs
+G11M_DISPOSABLE_PG18=YES NODE_ENV=test node --import tsx scripts/agent09m-pg-m4-runtime.mjs
+G11M_DISPOSABLE_PG18=YES NODE_ENV=test node --import tsx scripts/agent09m-pg-m5-runtime.mjs
+G11M_DISPOSABLE_PG18=YES NODE_ENV=test node --import tsx scripts/agent09m-pg-m5-races.mjs
+node --import tsx --test tests/g11-campaign-completion-policy.test.ts tests/g11-campaign-completion-routes.test.ts tests/g11-marketing-execution.test.ts tests/g11-synthetic-queue.test.ts tests/g11-provider-webhooks.test.ts tests/g11-m4-webhook-routes.test.ts
+npx playwright test --config browser-tests/g11-campaign-draft.config.ts
+npm run typecheck
+npm run build
+```
+
+- **PASS**: 72 canonical PG migrations, M3 and M4 candidate staging, M5 candidate staging; ordinary app denied independent marketing writes, 2-shop RLS isolation and independent role grants.
+- **PASS**: 41 real PG18 race assertions, including **20 parallel pre-send lease confirmations with exactly one authorized**, irreversible duplicate fence, cancel-before-send and cancel-vs-send, synthetic verified-inbound STOP-before-send and STOP-vs-send, UNKNOWN without replay, OWNER report with `null` unbilled cost/conversions and cross-shop denial. DB serialization conflicts are explicitly allowed/retried, not disguised as provider success.
+- **PASS**: focused unit/integration 40/40; Chromium 7/7 (mobile 320px/390px, owner/cashier, cancel/report, unknown and in-flight display); TypeScript; Vite and Fastify bundles; git whitespace check.
+- **SKIP / HOLD**: real provider sandbox contract, provider-billed costs, immutable invoice attribution, full canonical-main regression, actual Android emulator/device build and consent interactions, production migration runner/restore and owner-authorized activation. Web viewport tests verify the shared React UI, **not** native Android acceptance.
+- **No real network delivery, no live credentials, no customer data, no deploy, no production schema mutation.**
+
+### A00 acceptance and residual risk
+
+- Confirm proper queue handling under genuine 20+ concurrent **different-job** OFFICIAL policy leases and multi-process worker contention; the new 20-way same-lease CAS race does **not** substitute for that throughput/rate test.
+- Review the unavoidable network window between committed `send_started_at` and actual provider request. A concurrent STOP/cancel **after** that boundary cannot recall an accepted message; status must remain in-flight/UNKNOWN until signed provider reconciliation. Never auto-requeue it.
+- Current inbound webhook binding needs a legitimate channel-specific operator; the generic SMS webhook is **not** certified as any vendor contract. EMAIL remains preview-only. Verify Meta's current Graph version and approved template language/category before online sends.
+- Conversion attribution has no defensible immutable campaign-to-posted-invoice provenance in this branch; therefore the correct result is **null**, not an invented number. Implementation of attribution must depend on an A00-approved canonical invoice/coupon event identity, void/refund reversals and verified source linkage.
+- A00 must own the final source reconciliation, migrations, PR/merge, full regression, actual Android test, release and separate explicit channel activation. Do not enable `G11_REAL_MARKETING_SEND` because local PASS is not production certification.

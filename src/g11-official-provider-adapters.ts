@@ -70,7 +70,8 @@ export async function sendG11OfficialWhatsApp(
       })
     });
     if(!response.ok){
-      if([408,429].includes(response.status))return {
+      if(response.status===408)return {kind:'UNKNOWN_ACCEPTANCE',code:'HTTP_408_AMBIGUOUS'};
+       if(response.status===429)return {
         kind:'RETRYABLE_REJECTED',code:'HTTP_'+response.status};
       if([400,401,403,404,422].includes(response.status))return {
         kind:'DEFINITIVE_REJECTED',code:'HTTP_'+response.status};
