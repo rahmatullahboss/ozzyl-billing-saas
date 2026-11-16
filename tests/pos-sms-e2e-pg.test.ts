@@ -43,8 +43,12 @@ test('POS-SMS-04: PG18 outbox, EMI due, dedupe, RLS and non-revoking links',
     assert.equal(migrator.status,0,'Canonical PG18 migrations: '+String(migrator.stderr).slice(-1900));
     owner=new pg.Client({connectionString:ownerUrl.toString()});await owner.connect();
     const sql=(name:string)=>readFileSync(new URL('../sql/candidates/'+name,import.meta.url),'utf8');
-    await owner.query(sql('pos_sms_04_forward_only_UNNUMBERED.sql'));
-    await owner.query(sql('pos_sms_04_share_links_nonrevoking_UNNUMBERED.sql'));
+    assert.equal(sql('pos_sms_04_forward_only_UNNUMBERED.sql'),
+      readFileSync('sql/091_pos_transactional_sms.sql','utf8'));
+    assert.equal(sql('pos_sms_04_share_links_nonrevoking_UNNUMBERED.sql'),
+      readFileSync('sql/090_customer_invoice_nonrevoking_links.sql','utf8'));
+    const installed=await owner.query("SELECT filename FROM schema_migrations WHERE filename IN ('090_customer_invoice_nonrevoking_links.sql','091_pos_transactional_sms.sql')");
+    assert.equal(installed.rowCount,2,'Durable migrations must be installed by canonical migrator');
     // Never execute the role-creation candidate inside a disposable database.
     const smsTables=['pos_sms_settings','pos_sms_suppressions',
       'pos_sms_outbox','pos_sms_attempts','pos_sms_delivery_receipts'];

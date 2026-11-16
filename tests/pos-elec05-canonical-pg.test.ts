@@ -36,7 +36,8 @@ test('ELEC-05 complete migration candidate on isolated real PostgreSQL 18 with c
    const db=new pg.Client({connectionString:createdOwner.toString()});
    await db.connect();
    try{
-     await db.query(readFileSync('sql/candidates/pos-elec05-electronics-serial.sql','utf8'));
+     assert.equal(readFileSync('sql/candidates/pos-elec05-electronics-serial.sql','utf8'),
+        readFileSync('sql/089_electronics_serial.sql','utf8'),'Numbered migration must preserve reviewed serial candidate');
      const r=await db.query(`SELECT relname,relrowsecurity,relforcerowsecurity FROM pg_class
        WHERE relname=ANY($1)`,[[
          'electronics_serial_units','electronics_serial_events','electronics_serial_warranties',
@@ -45,7 +46,9 @@ test('ELEC-05 complete migration candidate on isolated real PostgreSQL 18 with c
      assert.equal(r.rowCount,4);
      assert.ok(r.rows.every(x=>x.relrowsecurity&&x.relforcerowsecurity));
      const rows=await db.query(`SELECT count(*)::int AS n FROM schema_migrations`);
-     assert.equal(rows.rows[0].n,applied.ledgerEntries,'Candidate stays OUT of actual migration ledger');
+     assert.equal(rows.rows[0].n,applied.ledgerEntries,'Serial migration recorded exactly once');
+      const serialRecorded=await db.query("SELECT COUNT(*)::int AS n FROM schema_migrations WHERE filename='089_electronics_serial.sql'");
+      assert.equal(serialRecorded.rows[0].n,1);
    }finally{await db.end();}
    const e2e=spawnSync(process.execPath,['--import','tsx','tests/pos-elec05-canonical-http-pg.ts'],
      {cwd:process.cwd(),env:{...env,OZZYL_ELEC05_HTTP_QA:'YES'},

@@ -68,10 +68,13 @@ export const MIGRATION_FILES=[
   '085_courier_environment_evidence.sql',
   // 086: lock generic session DELETE; Auth Control remains the sole remover.
   '086_auth_session_delete_lockdown.sql',
-  // A00 Electronics: forward-only, canonical EMI before invoice share projection.
-  // SMS and serial remain unnumbered candidates until their transaction boundaries pass.
+  // A00 Electronics: additive migrations, preserving 001–088 bytes and ledger history.
+  // Installed schema is not feature authorization: serial/SMS runtime flags remain OFF.
   '087_showroom_emi.sql',
-  '088_customer_invoice_shares.sql'
+  '088_customer_invoice_shares.sql',
+  '089_electronics_serial.sql',
+  '090_customer_invoice_nonrevoking_links.sql',
+  '091_pos_transactional_sms.sql'
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.

@@ -6,7 +6,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import pg from 'pg';
 
 /** A00 destructive SQL must only ever touch an independently created localhost QA DB. */
-test('A00 Electronics 087/088: full local PG18 bootstrap, checksum replay, tenant RLS and restricted grants',
+test('A00 Electronics 087–091: full local PG18 bootstrap, checksum replay, tenant RLS and restricted grants',
   {timeout:120_000},async t=>{
     if(process.env.OZZYL_A00_MIGRATION_QA!=='YES'){
       t.skip('Only run with explicit disposable PG18 opt-in');return;
@@ -42,15 +42,17 @@ test('A00 Electronics 087/088: full local PG18 bootstrap, checksum replay, tenan
         return JSON.parse(line) as {applied:number;skipped:number;ledgerEntries:number};
       }
       const first=migrate();
-      assert.equal(first.ledgerEntries,74);
-      assert.equal(first.applied,74);
+      assert.equal(first.ledgerEntries,77);
+      assert.equal(first.applied,77);
       const replay=migrate();
       assert.deepEqual({applied:replay.applied,skipped:replay.skipped,ledgerEntries:replay.ledgerEntries},
-        {applied:0,skipped:74,ledgerEntries:74});
+        {applied:0,skipped:77,ledgerEntries:77});
       const owner=new pg.Client({connectionString:dbOwnerUrl.toString()});
       await owner.connect();
       try {
-        const files=['087_showroom_emi.sql','088_customer_invoice_shares.sql'];
+        const files=['087_showroom_emi.sql','088_customer_invoice_shares.sql',
+          '089_electronics_serial.sql','090_customer_invoice_nonrevoking_links.sql',
+          '091_pos_transactional_sms.sql'];
         const history=await owner.query('SELECT filename,checksum FROM schema_migrations WHERE filename=ANY($1)',[files]);
         assert.equal(history.rowCount,files.length);
         for(const f of files){
@@ -58,9 +60,12 @@ test('A00 Electronics 087/088: full local PG18 bootstrap, checksum replay, tenan
           assert.equal(history.rows.find(r=>r.filename===f)?.checksum,sum,'Immutable SQL digest: '+f);
         }
         const tables=['showroom_emi_plans','showroom_emi_revisions','showroom_emi_installments',
-          'showroom_emi_events','customer_invoice_shares','customer_invoice_share_access'];
+          'showroom_emi_events','customer_invoice_shares','customer_invoice_share_access',
+          'electronics_product_profiles','electronics_serial_units','electronics_serial_events',
+          'electronics_serial_warranties','pos_sms_settings','pos_sms_suppressions','pos_sms_outbox',
+          'pos_sms_delivery_receipts','pos_sms_attempts'];
         const rls=await owner.query("SELECT relname,relrowsecurity,relforcerowsecurity FROM pg_class WHERE relname=ANY($1)",[tables]);
-        assert.equal(rls.rowCount,6);
+        assert.equal(rls.rowCount,tables.length);
         assert.ok(rls.rows.every(r=>r.relrowsecurity&&r.relforcerowsecurity),
           'Each A00 table must enforce RLS even for its owner');
         const grants=await owner.query(`SELECT
@@ -68,14 +73,18 @@ test('A00 Electronics 087/088: full local PG18 bootstrap, checksum replay, tenan
           has_table_privilege('ozzyl_app','showroom_emi_events','UPDATE') AS rewrite_events,
           has_column_privilege('ozzyl_app','showroom_emi_plans','original_total_minor','UPDATE') AS rewrite_original,
           has_table_privilege('ozzyl_app','customer_invoice_share_access','INSERT') AS access_audit,
-          to_regclass('public.pos_sms_outbox') IS NULL AS sms_still_uninstalled,
-          to_regclass('public.electronics_serial_units') IS NULL AS serial_still_uninstalled`);
+          has_column_privilege('ozzyl_app','pos_sms_outbox','state','UPDATE') AS forge_sms_status,
+          has_table_privilege('ozzyl_app','pos_sms_delivery_receipts','INSERT') AS forge_sms_receipts,
+          to_regclass('public.pos_sms_outbox') IS NOT NULL AS sms_schema_installed,
+          to_regclass('public.electronics_serial_units') IS NOT NULL AS serial_schema_installed`);
         assert.equal(grants.rows[0].rewrite_revisions,false);
         assert.equal(grants.rows[0].rewrite_events,false);
         assert.equal(grants.rows[0].rewrite_original,false);
         assert.equal(grants.rows[0].access_audit,true);
-        assert.equal(grants.rows[0].sms_still_uninstalled,true);
-        assert.equal(grants.rows[0].serial_still_uninstalled,true);
+        assert.equal(grants.rows[0].forge_sms_status,false);
+        assert.equal(grants.rows[0].forge_sms_receipts,false);
+        assert.equal(grants.rows[0].sms_schema_installed,true);
+        assert.equal(grants.rows[0].serial_schema_installed,true);
       }finally{await owner.end();}
       const http=spawnSync(process.execPath,['--import','tsx','tests/a00-electronics-http-pg-smoke.ts'],
         {cwd:process.cwd(),env:{...env,OZZYL_A00_HTTP_SMOKE:'YES',
@@ -84,7 +93,7 @@ test('A00 Electronics 087/088: full local PG18 bootstrap, checksum replay, tenan
       assert.equal(http.status,0,'Real Fastify/PG18 A00 acceptance failed: '+
         String(http.stderr||http.error||http.stdout).slice(-2100));
       assert.match(http.stdout,/A00_REAL_FASTIFY_PG18_EMI_PAYMENT_CONCURRENCY_INVOICE_PUBLIC_RLS_PASS/);
-      console.log('A00_PG18_MIGRATION_087_088_CHECKSUM_REPLAY_RLS_GRANTS_PASS');
+      console.log('A00_PG18_MIGRATION_087_091_CHECKSUM_REPLAY_RLS_GRANTS_PASS');
     }finally{
       if(created){
         await admin.query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=$1",[dbName]);
