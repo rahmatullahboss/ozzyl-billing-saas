@@ -5,6 +5,12 @@ import type {PoolClient} from 'pg';
 import {schedulePosEmiReminders} from '../src/pos-transactional-sms.js';
 import type {SmsDependencies} from '../src/pos-transactional-sms.js';
 
+const oldKey=process.env.POS_SMS_PHONE_HMAC_KEY;
+process.env.POS_SMS_PHONE_HMAC_KEY='isolated-scheduler-test-key-32-chars-minimum';
+process.on('exit',()=>{
+  if(oldKey===undefined)delete process.env.POS_SMS_PHONE_HMAC_KEY;
+  else process.env.POS_SMS_PHONE_HMAC_KEY=oldKey;
+});
 const shop=randomUUID(), invoice=randomUUID(), customer=randomUUID(), plan=randomUUID();
 const settings={enabled:true,language:'bn',sender_identity:'Sandbox',
   approved_provider_account:'sandbox-only',provider_approved_at:new Date(),
