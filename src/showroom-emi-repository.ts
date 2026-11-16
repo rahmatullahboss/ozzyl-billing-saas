@@ -9,6 +9,7 @@
 import type {PoolClient} from 'pg';
 import {reconcileShowroomEmi} from '../shared/showroom-emi-reconcile.js';
 import {HttpError} from './http-error.js';
+import {createEmiAgingAccumulator} from './showroom-emi-report.js';
 import {
   buildShowroomEmiSchedule,
   type ShowroomEmiFrequency,type ShowroomEmiPlan
@@ -260,32 +261,23 @@ export async function listEmiPlans(tx:EmiTx,shop:string,opts:{limit?:number;offs
   for(const p of r.rows)rows.push(await readEmiPlan(tx,shop,p.id,opts.asOf));
   return {items:rows,limit,offset};
 }
+/**
+ * Whole-shop report. Keyset pagination prevents the former first-100 clipping
+ * and avoids duplicate/skipped pages when new plans are inserted at the head.
+ * All calculated money still comes from readEmiPlan's canonical reconciliation.
+ */
 export async function emiAgingReport(tx:EmiTx,shop:string,asOf=dhakaToday()){
-  const count=await tx.query('SELECT COUNT(*)::text AS n FROM showroom_emi_plans WHERE shop_id=$1',[shop]);
-  const allPlans=minor(count.rows[0].n,'EMI plan count');
-  const list=await listEmiPlans(tx,shop,{limit:100,asOf});
-  let dueToday=0,overdue=0,receivable=0,upcoming30=0;
-  const aging={days1To7Minor:0,days8To30Minor:0,days31To60Minor:0,days61PlusMinor:0};
-  const today=Date.parse(asOf+'T00:00:00Z');
-  for(const p of list.items){
-    if(p.effectiveStatus!=='ACTIVE')continue;
-    receivable+=p.remainingMinor;
-    overdue+=p.overdueMinor;
-    for(const x of p.installments){
-      if(x.status==='DUE_TODAY')dueToday+=x.remainingMinor;
-      const delta=(Date.parse(x.dueOn+'T00:00:00Z')-today)/86_400_000;
-      if(delta>0&&delta<=30)upcoming30+=x.remainingMinor;
-      if(x.status==='OVERDUE'){
-        if(x.overdueDays<=7)aging.days1To7Minor+=x.remainingMinor;
-        else if(x.overdueDays<=30)aging.days8To30Minor+=x.remainingMinor;
-        else if(x.overdueDays<=60)aging.days31To60Minor+=x.remainingMinor;
-        else aging.days61PlusMinor+=x.remainingMinor;
-      }
-    }
+  const total=createEmiAgingAccumulator(asOf);
+  let cursorAt:Date|string|null=null,cursorId:string|null=null;
+  for(;;){
+    const page=await tx.query(`SELECT id,created_at FROM showroom_emi_plans WHERE shop_id=$1
+      AND ($2::timestamptz IS NULL OR (created_at,id)<($2::timestamptz,$3::uuid))
+      ORDER BY created_at DESC,id DESC LIMIT 100`,[shop,cursorAt,cursorId]);
+    if(!page.rows.length)break;
+    for(const p of page.rows)total.add(await readEmiPlan(tx,shop,p.id,asOf));
+    const last=page.rows[page.rows.length-1];
+    cursorAt=last.created_at;cursorId=last.id;
+    if(page.rows.length<100)break;
   }
-  // Explicit paging boundary: never claim that 100 plans are a shop total.
-  return {asOf,scope:allPlans<=100?'ALL_PLANS' as const:'FIRST_100_PLANS' as const,
-    totalPlans:allPlans,planCount:list.items.length,partial:allPlans>list.items.length,
-    dueTodayMinor:dueToday,overdueMinor:overdue,upcoming30Minor:upcoming30,
-    receivableMinor:receivable,aging};
+  return total.finish();
 }
