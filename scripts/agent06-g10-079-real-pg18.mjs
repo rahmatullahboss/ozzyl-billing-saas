@@ -774,32 +774,43 @@ try{
   check('insufficient replacement stock rejects before return/financial mutation');
   await owner.query('UPDATE catalog_products SET stock_on_hand=11 WHERE shop_id=$1 AND id=$2',[shop,newProduct]);
 
-  // Exchange the remaining piece after a DIFFERENT real partial-return event.
-  // Both return writers run against immutable original-line discounted credit.
+  // Two historical partial batches, each with original discounted credit.
+  // The third batch is the exchange, and must preserve both old refund events.
   const {returnPartialTrackedOrder}=await import('../src/order-partial-return-repository.js');
-  const historic=await one(),historicId=historic.order.invoiceId,
-    historicLine=historic.order.lineItems[0].id;
-  const firstBatch=await db.scopedTx(shop,tx=>returnPartialTrackedOrder(
-    tx,actor,historicId,{
-      scope:'PARTIAL_ITEMS',confirmed:true,reason:'Inspected prior genuine return',
-      expectedCreditBeforeMinor:0,expectedCreditMinor:5000,refundAmountMinor:5000,
-      method:'MANUAL_MOBILE',
-      items:[{invoiceLineId:historicLine,quantity:'1',receivedQuantity:'1',
-        inspected:true,restockable:true}]
-    }));
-  assert.equal(firstBatch.creditMinor,5000);
-  assert.equal(firstBatch.cumulativeCreditMinor,5000);
+  const historic=await db.scopedTx(shop,tx=>createOrder(tx,shop,ownerId,{
+    customer:{name:'Synthetic Customer',phone:'+8801712345678'},
+    lines:[{description:'QA ORIGINAL',quantity:'3',unitPriceMinor:5000,
+      productId:oldProduct,requiresDelivery:true}],
+    discount:{mode:'FIXED',amountMinor:1},
+    handoverMethod:'TAKE_NOW',
+    initialPayments:[{amountMinor:14999,method:'MANUAL_MOBILE',receivedOn:verifiedDay}]
+  },stockPort));
+  const historicId=historic.order.invoiceId,historicLine=historic.order.lineItems[0].id;
+  for(const [before,credit,expectedCumulative] of [
+    [0,4999,4999],[4999,5000,9999]
+  ]){
+    const batch=await db.scopedTx(shop,tx=>returnPartialTrackedOrder(
+      tx,actor,historicId,{
+        scope:'PARTIAL_ITEMS',confirmed:true,reason:'Inspected prior genuine return',
+        expectedCreditBeforeMinor:before,expectedCreditMinor:credit,refundAmountMinor:credit,
+        method:'MANUAL_MOBILE',
+        items:[{invoiceLineId:historicLine,quantity:'1',receivedQuantity:'1',
+          inspected:true,restockable:true}]
+      }));
+    assert.equal(batch.creditMinor,credit);
+    assert.equal(batch.cumulativeCreditMinor,expectedCumulative);
+  }
   const remaining=await db.scopedTx(shop,tx=>readG10ExchangeQuoteTx(
     tx,actor,quoteInput(historicId,historicLine)),
     {isolation:'REPEATABLE READ',readOnly:true});
-  assert.equal(remaining.expectedReturnCreditBeforeMinor,'5000');
+  assert.equal(remaining.expectedReturnCreditBeforeMinor,'9999');
   assert.equal(remaining.returnedCreditMinor,'5000');
   assert.equal(remaining.returnedBaseUnits,'1');
   const historyBody=payload(historicId,historicLine);
   await failCode(invoke(historyBody,'agent06G10'+randomUUID().replace(/-/g,'')),
     'G10_STALE_RETURN_VERSION');
   const afterHistory={...historyBody,intent:{
-    ...historyBody.intent,expectedReturnCreditBeforeMinor:'5000'}};
+    ...historyBody.intent,expectedReturnCreditBeforeMinor:'9999'}};
   const historicKey='agent06G10'+randomUUID().replace(/-/g,'');
   const settledHistory=await invoke(afterHistory,historicKey);
   assert.equal(settledHistory.internalCreditAppliedMinor,'5000');
@@ -808,6 +819,8 @@ try{
     SELECT i.status,
       (SELECT count(*)::int FROM invoice_order_partial_returns
         WHERE shop_id=$1 AND invoice_id=$2) AS batches,
+      (SELECT COALESCE(SUM(credit_minor),0)::text FROM invoice_order_partial_returns
+        WHERE shop_id=$1 AND invoice_id=$2) AS cumulative_credit,
       (SELECT count(*)::int FROM refund_records
         WHERE shop_id=$1 AND invoice_id=$2 AND method='MANUAL_MOBILE') AS prior_refunds,
       (SELECT count(*)::int FROM refund_records
@@ -816,9 +829,53 @@ try{
         WHERE shop_id=$1 AND original_invoice_id=$2) AS allocations
     FROM invoices i WHERE i.shop_id=$1 AND i.id=$2`,[shop,historicId]));
   assert.deepEqual(historicEvidence.rows[0],{
-    status:'REFUNDED',batches:2,prior_refunds:1,exchange_refunds:1,allocations:1});
-  check('real PG18: historic partial return, cumulative discount/stock, stale-key denial, exchange and replay in one original');
+    status:'REFUNDED',batches:3,cumulative_credit:'14999',
+    prior_refunds:2,exchange_refunds:1,allocations:1});
+  check('real PG18: TWO historical partial returns + discounted cumulative floor, stale-key denial, final exchange and replay');
   
+  // Same-value legacy exchange is an internal offset, not physical cash.
+  const equalSku=randomUUID();
+  await owner.query(`INSERT INTO catalog_products(
+    shop_id,id,name,unit_price_minor,active,track_stock,stock_on_hand,unit_code)
+    VALUES($1,$2,'G10 EQUAL PRICE QA',5000,true,true,8,'PCS')`,
+    [shop,equalSku]);
+  const equal=await one(),equalId=equal.order.invoiceId,
+    equalLine=equal.order.lineItems[0].id;
+  const equalDraft=payload(equalId,equalLine);
+  const sameValue={...equalDraft,intent:{...equalDraft.intent,
+    replacementProductId:equalSku,expectedReplacementUnitPriceMinor:5000},
+    collectedNowMinor:'0',collectionMethod:undefined};
+  const samePosted=await invoke(sameValue,'agent06G10'+randomUUID().replace(/-/g,''));
+  assert.equal(samePosted.internalCreditAppliedMinor,'5000');
+  assert.equal(samePosted.remainingCollectionMinor,'0');
+  assert.equal(samePosted.remainingRefundDueMinor,'0');
+  const equalMoney=await db.scopedTx(shop,tx=>tx.query(`
+    SELECT (SELECT COUNT(*)::int FROM refund_records
+       WHERE shop_id=$1 AND invoice_id=$2 AND method='EXCHANGE_CREDIT') AS internal_refund,
+      (SELECT COUNT(*)::int FROM refund_records
+       WHERE shop_id=$1 AND invoice_id=$2 AND method<>'EXCHANGE_CREDIT') AS cash_refund,
+      (SELECT COUNT(*)::int FROM invoice_payments
+       WHERE shop_id=$1 AND invoice_id=$3 AND method='EXCHANGE_CREDIT') AS internal_collection,
+      (SELECT COUNT(*)::int FROM invoice_payments
+       WHERE shop_id=$1 AND invoice_id=$3 AND method<>'EXCHANGE_CREDIT') AS cash_collection`,
+    [shop,equalId,samePosted.replacementInvoiceId]));
+  assert.deepEqual(equalMoney.rows[0],{
+    internal_refund:1,cash_refund:0,internal_collection:1,cash_collection:0});
+  check('real PG18 same-value exchange: paired noncash credit with ZERO fabricated collection/refund');
+
+  // Credit/due invoices are not certified for exchange posting; financial
+  // locks must reject before replacing stock, payment or return evidence.
+  const creditOriginal=await one({paidMinor:5000});
+  const creditId=creditOriginal.order.invoiceId,
+    creditLine=creditOriginal.order.lineItems[0].id;
+  await failCode(invoke(payload(creditId,creditLine),
+    'agent06G10'+randomUUID().replace(/-/g,'')),'G10_ORIGINAL_FINANCIAL_UNSAFE');
+  const creditEvents=await db.scopedTx(shop,tx=>tx.query(
+    'SELECT COUNT(*)::int AS n FROM invoice_order_partial_returns WHERE shop_id=$1 AND invoice_id=$2',
+    [shop,creditId]));
+  assert.equal(creditEvents.rows[0].n,0);
+  check('real PG18 partially-paid original cannot exchange until approved credit settlement');
+
   // A QA-only coupon ledger with an immutable redemption linked to a
   // real tracked original must BLOCK exchange; no fake coupon reversal.
   // 065 is applied ONLY inside disposable PG18 if not in A00 manifest.
