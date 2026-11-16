@@ -78,6 +78,7 @@ CREATE TABLE pos_sms_outbox (
   updated_at timestamptz NOT NULL DEFAULT now(),
   FOREIGN KEY(shop_id,invoice_id) REFERENCES invoices(shop_id,id),
   FOREIGN KEY(shop_id,customer_id) REFERENCES customers(shop_id,id),
+  FOREIGN KEY(shop_id,emi_plan_id) REFERENCES showroom_emi_plans(shop_id,id),
   UNIQUE(shop_id,id),
   UNIQUE(shop_id,dedupe_key),
   CHECK ((emi_plan_id IS NULL AND schedule_revision IS NULL AND installment_no IS NULL AND due_on IS NULL)
@@ -153,7 +154,10 @@ CREATE POLICY pos_sms_attempts_scope ON pos_sms_attempts FOR ALL
 REVOKE ALL ON pos_sms_settings,pos_sms_suppressions,pos_sms_outbox,
   pos_sms_delivery_receipts,pos_sms_attempts FROM PUBLIC,ozzyl_app;
 GRANT SELECT ON pos_sms_settings,pos_sms_suppressions TO ozzyl_app;
-GRANT SELECT,INSERT ON pos_sms_outbox TO ozzyl_app;
+GRANT SELECT ON pos_sms_outbox TO ozzyl_app;
+GRANT INSERT(shop_id,invoice_id,customer_id,emi_plan_id,
+  schedule_revision,installment_no,due_on,event_type,source_key,dedupe_key,
+  phone_sha256,language,amount_minor,invoice_no) ON pos_sms_outbox TO ozzyl_app;
 -- A00 MUST provision a separate restricted dispatcher login + grants for
 -- settings/update, claims, attempt recording and signed provider receipts.
 -- Do not grant broad UPDATE/receipt writes to ozzyl_app.
