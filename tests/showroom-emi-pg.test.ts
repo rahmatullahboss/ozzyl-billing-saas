@@ -1,0 +1,227 @@
+/**
+ * Isolated PostgreSQL 18 EMI domain test. ONLY runs with EMI_PG_TEST=1.
+ * Uses a fresh temporary schema; never touches original shop, invoice, payment
+ * or refund rows. Rejects non-loopback/non-QA DB targets before connecting.
+ */
+import {test,before,after} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {randomUUID} from 'node:crypto';
+import pg, {type PoolClient} from 'pg';
+import {config} from '../src/config.js';
+import {
+  createEmiPlan,readEmiPlan,rescheduleEmiPlan,cancelEmiPlan,invoiceEmiEvidence
+} from '../src/showroom-emi-repository.js';
+import {collectOrder,orderIdempotent} from '../src/order-delivery-repository.js';
+
+const active=process.env.EMI_PG_TEST==='1';
+const schema='emiqa_'+String(process.pid)+'_'+Math.floor(Math.random()*1000000000);
+const shopA=randomUUID(),shopB=randomUUID(),ownerId=randomUUID();
+const invoiceA=randomUUID(),invoiceB=randomUUID();
+const terms={frequency:'MONTHLY' as const,firstDueOn:'2027-01-31',installmentCount:4};
+let owner:pg.Client|null=null;
+let appPool:pg.Pool|null=null;
+let planId='';
+function localPg18Only(){
+  const ownerUrl=new URL(config.ownerUrl),appUrl=new URL(config.databaseUrl);
+  for(const url of [ownerUrl,appUrl]){
+    if(!['localhost','127.0.0.1'].includes(url.hostname)||
+      url.port!=='55492'||url.pathname!=='/ozzyl_billing')
+      throw new Error('EMI PG tests require explicitly isolated local QA connection');
+  }
+}
+async function withShop<T>(shop:string,fn:(tx:PoolClient)=>Promise<T>):Promise<T>{
+  const c=await appPool!.connect();
+  try{
+    await c.query('BEGIN');
+    await c.query(`SET LOCAL search_path TO "${schema}",public`);
+    await c.query("SELECT set_config('app.shop_id',$1,true)",[shop]);
+    const result=await fn(c);
+    await c.query('COMMIT');
+    return result;
+  }catch(e){await c.query('ROLLBACK');throw e;}
+  finally{c.release();}
+}
+async function seedInvoice(id:string,shop:string,amount:number,paid:number){
+  await owner!.query('INSERT INTO invoices(id,shop_id,invoice_no,total_minor,paid_minor,status,tracked_order,delivery_stage,customer_name,customer_phone,handover_method) VALUES($1,$2,1,$3,$4,\'POSTED\',true,\'PENDING\',\'Demo Buyer\',\'01700000000\',\'PICKUP_LATER\')',[id,shop,amount,paid]);
+  if(paid>0)await owner!.query('INSERT INTO invoice_payments(shop_id,invoice_id,amount_minor,method,received_on) VALUES($1,$2,$3,\'MANUAL_BANK\',\'2027-01-01\')',[shop,id,paid]);
+}
+async function getCount(sql:string,args:unknown[]=[],shop=shopA){
+  return withShop(shop,async tx=>Number((await tx.query(sql,args)).rows[0].n));
+}
+if(active){
+  before(async()=>{
+    localPg18Only();
+    owner=new pg.Client({connectionString:config.ownerUrl,connectionTimeoutMillis:2500});
+    await owner.connect();
+    const version=Number((await owner.query('SHOW server_version_num')).rows[0].server_version_num);
+    assert.ok(version>=180000&&version<190000,'PostgreSQL 18 required');
+    appPool=new pg.Pool({connectionString:config.databaseUrl,max:4,connectionTimeoutMillis:2500});
+    // Ensure test infrastructure is separate from all existing application data.
+    await owner.query(`CREATE SCHEMA "${schema}"`);
+    await owner.query(`SET search_path TO "${schema}",public`);
+    await owner.query(`
+      CREATE TABLE users (id uuid PRIMARY KEY);
+      CREATE TABLE shops (id uuid PRIMARY KEY, active_until timestamptz NOT NULL DEFAULT now()+interval '1 year',
+        subscription_mode text NOT NULL DEFAULT 'ONGOING', subscription_disabled_at timestamptz);
+      CREATE TABLE memberships(shop_id uuid NOT NULL,user_id uuid NOT NULL,role text NOT NULL,
+        active boolean NOT NULL DEFAULT true,invite_revoked_at timestamptz,
+        PRIMARY KEY(shop_id,user_id));
+      CREATE TABLE invoices(
+        id uuid PRIMARY KEY,shop_id uuid NOT NULL REFERENCES shops(id),invoice_no integer NOT NULL,
+        status text NOT NULL DEFAULT 'POSTED',
+        total_minor bigint NOT NULL,paid_minor bigint NOT NULL,
+        tracked_order boolean NOT NULL DEFAULT true,delivery_stage text NOT NULL DEFAULT 'PENDING',
+        created_at timestamptz NOT NULL DEFAULT now(),updated_at timestamptz NOT NULL DEFAULT now(),
+        customer_name text,customer_phone text,handover_method text,
+        discount_minor bigint NOT NULL DEFAULT 0,discount_mode text,discount_rate_bps bigint NOT NULL DEFAULT 0,
+        payment_due_on date,expected_delivery_on date,voided_at timestamptz, UNIQUE(shop_id,id));
+      CREATE TABLE invoice_payments (
+        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),shop_id uuid NOT NULL,invoice_id uuid NOT NULL,
+        amount_minor bigint NOT NULL,method text NOT NULL,
+        received_on date,received_at timestamptz NOT NULL DEFAULT now(),
+        received_by uuid,reference text,
+        FOREIGN KEY(shop_id,invoice_id) REFERENCES invoices(shop_id,id));
+      CREATE TABLE invoice_order_returns(shop_id uuid,invoice_id uuid,credit_minor bigint);
+      CREATE TABLE invoice_order_partial_returns(shop_id uuid,invoice_id uuid,credit_minor bigint);
+      CREATE TABLE refund_records(shop_id uuid,invoice_id uuid,amount_minor bigint);
+      CREATE TABLE invoice_lines(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),shop_id uuid,invoice_id uuid,
+        line_no integer NOT NULL DEFAULT 1,description text NOT NULL DEFAULT 'TV',
+        product_id uuid,unit_code text NOT NULL DEFAULT 'PCS',
+        quantity numeric(12,3) NOT NULL DEFAULT 1,delivered_quantity numeric(12,3) NOT NULL DEFAULT 0,
+        requires_delivery boolean NOT NULL DEFAULT true,reserved_pieces bigint NOT NULL DEFAULT 0,
+        unit_price_minor bigint NOT NULL DEFAULT 0,total_minor bigint NOT NULL DEFAULT 0);
+      CREATE TABLE invoice_handovers(
+        id uuid PRIMARY KEY,shop_id uuid,invoice_id uuid,handed_over_on date,
+        recorded_at timestamptz NOT NULL DEFAULT now(),actor_user_id uuid,
+        recipient_name text,note text);
+      CREATE TABLE invoice_handover_lines(shop_id uuid,invoice_id uuid,handover_id uuid,
+        invoice_line_id uuid,quantity numeric(12,3));
+      CREATE TABLE audit_events (
+        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),shop_id uuid NOT NULL,user_id uuid NOT NULL,
+        action text NOT NULL,target_id uuid,detail jsonb NOT NULL DEFAULT '{}'::jsonb,
+        created_at timestamptz NOT NULL DEFAULT now());
+      CREATE TABLE idempotency_keys(shop_id uuid NOT NULL,action text NOT NULL,idem_key text NOT NULL,
+        request_hash text NOT NULL,response_json jsonb,PRIMARY KEY(shop_id,action,idem_key));
+    `);
+    // Baseline invoice fixtures are writable by this QA-only app role. The EMI
+    // candidate executes LAST and then revokes its own broad grants.
+    await owner.query(`GRANT USAGE ON SCHEMA "${schema}" TO ozzyl_app`);
+    await owner.query(`GRANT SELECT,INSERT,UPDATE ON ALL TABLES IN SCHEMA "${schema}" TO ozzyl_app`);
+    const candidate=await readFile(new URL('../sql/candidates/pos_emi_01_forward_only_UNNUMBERED.sql',import.meta.url),'utf8');
+    await owner.query(candidate);
+    await owner.query('INSERT INTO users(id) VALUES($1)',[ownerId]);
+    await owner.query('INSERT INTO shops(id) VALUES($1),($2)',[shopA,shopB]);
+    await owner.query('INSERT INTO memberships(shop_id,user_id,role) VALUES($1,$3,\'OWNER\'),($2,$3,\'OWNER\')',
+      [shopA,shopB,ownerId]);
+    await seedInvoice(invoiceA,shopA,1000,200);
+    await seedInvoice(invoiceB,shopB,900,100);
+  });
+  after(async()=>{
+    if(owner){
+      try{await owner.query('RESET search_path');await owner.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);}
+      finally{await owner.end();}
+    }
+    if(appPool)await appPool.end();
+  });
+}
+test('PG18: same-invoice concurrent EMI create serialized; only one active plan', {skip:!active},async()=>{
+  const results=await Promise.allSettled([
+    withShop(shopA,tx=>createEmiPlan(tx,shopA,invoiceA,ownerId,terms)),
+    withShop(shopA,tx=>createEmiPlan(tx,shopA,invoiceA,ownerId,terms))
+  ]);
+  assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
+  assert.equal(results.filter(r=>r.status==='rejected').length,1);
+  planId=(results.find(r=>r.status==='fulfilled') as PromiseFulfilledResult<any>).value.planId;
+  assert.equal(await getCount('SELECT COUNT(*)::int AS n FROM showroom_emi_plans WHERE shop_id=$1',[shopA]),1);
+});
+test('PG18: exact canonical later collection, idempotent replay, no extra financial writer', {skip:!active},async()=>{
+  const payment={amountMinor:150,method:'MANUAL_BANK' as const,receivedOn:'2027-02-01',reference:'emi-qa'};
+  const collect=()=>withShop(shopA,async tx=>orderIdempotent(tx,shopA,ownerId,
+    'emi_qa_idempotent_001','showroom_emi:collect:'+planId,payment,
+    async()=>{
+      const result=await collectOrder(tx,shopA,ownerId,invoiceA,payment);
+      return {paymentId:result.newPaymentId};
+    }));
+  const first=await collect();
+  const second=await collect();
+  assert.equal(first.replayed,false);
+  assert.equal(second.replayed,true);
+  assert.equal(first.paymentId,second.paymentId);
+  assert.equal(await getCount('SELECT COUNT(*)::int AS n FROM invoice_payments WHERE shop_id=$1 AND invoice_id=$2',[shopA,invoiceA]),2);
+  const detail=await withShop(shopA,tx=>readEmiPlan(tx,shopA,planId,'2027-02-01'));
+  assert.equal(detail.finances.netPaidMinor,350);
+  assert.equal(detail.remainingMinor,650);
+  assert.equal(detail.installments[0].paymentState,'PARTIAL');
+});
+test('PG18: simultaneous different-key collections cannot overcollect', {skip:!active},async()=>{
+  const p={amountMinor:650,method:'MANUAL_BANK' as const,receivedOn:'2027-02-02',reference:'end'};
+  const promises=[1,2].map(i=>withShop(shopA,tx=>orderIdempotent(tx,shopA,ownerId,
+    'emi_overcollection_'+i,'showroom_emi:collect:'+planId,p,
+    async()=>{const result=await collectOrder(tx,shopA,ownerId,invoiceA,p);return {id:result.newPaymentId};})));
+  const r=await Promise.allSettled(promises);
+  assert.equal(r.filter(x=>x.status==='fulfilled').length,1);
+  assert.equal(r.filter(x=>x.status==='rejected').length,1);
+  const f=await withShop(shopA,tx=>invoiceEmiEvidence(tx,shopA,invoiceA));
+  assert.equal(f.remainingDueMinor,0);
+  assert.equal(f.netPaidMinor,1000);
+});
+test('PG18: shop RLS and composite cross-shop invoice FK fail closed', {skip:!active},async()=>{
+  const hidden=await getCount('SELECT COUNT(*)::int AS n FROM showroom_emi_plans',[],shopB);
+  assert.equal(hidden,0);
+  await assert.rejects(()=>withShop(shopB,tx=>readEmiPlan(tx,shopB,planId,'2027-04-01')));
+  await assert.rejects(()=>withShop(shopB,tx=>tx.query(`INSERT INTO showroom_emi_plans
+    (shop_id,invoice_id,original_total_minor,original_paid_minor,original_principal_minor,
+    original_frequency,original_first_due_on,original_installment_count,created_by)
+    VALUES($1,$2,1000,200,800,'MONTHLY','2027-02-01',4,$3)`,
+    [shopB,invoiceA,ownerId])));
+});
+test('PG18: owner revision keeps original and blocks edit of history', {skip:!active},async()=>{
+  // Invoice A is fully paid; reschedule a separate outstanding invoice in shop B.
+  const newPlan=await withShop(shopB,tx=>createEmiPlan(tx,shopB,invoiceB,ownerId,terms));
+  const updated=await withShop(shopB,tx=>rescheduleEmiPlan(tx,shopB,newPlan.planId,ownerId,{
+    frequency:'WEEKLY',firstDueOn:'2027-02-05',installmentCount:2,
+    reason:'Signed revised installment agreement'
+  }));
+  assert.equal(updated.revisionNo,2);
+  assert.equal(updated.original.terms.frequency,'MONTHLY');
+  assert.equal(updated.current.terms.frequency,'WEEKLY');
+  assert.equal(await getCount('SELECT COUNT(*)::int AS n FROM showroom_emi_revisions WHERE shop_id=$1 AND plan_id=$2',
+    [shopB,newPlan.planId],shopB),2);
+  await assert.rejects(()=>withShop(shopB,tx=>tx.query(
+    'UPDATE showroom_emi_installments SET due_minor=1 WHERE shop_id=$1 AND plan_id=$2',
+    [shopB,newPlan.planId])));
+  await assert.rejects(()=>withShop(shopB,tx=>tx.query(
+    'DELETE FROM showroom_emi_plans WHERE shop_id=$1 AND id=$2',[shopB,newPlan.planId])));
+  const cancelled=await withShop(shopB,tx=>cancelEmiPlan(tx,shopB,newPlan.planId,ownerId,
+    'Customer agreement terminated by owner'));
+  assert.equal(cancelled.effectiveStatus,'CANCELLED');
+  assert.equal(cancelled.finances.remainingDueMinor,800,'canonical invoice receivable remains');
+});
+test('PG18: return credit and refund reconcile without altering original agreement', {skip:!active},async()=>{
+  // Create a new partially paid invoice with an outstanding active EMI.
+  const id=randomUUID();
+  await seedInvoice(id,shopA,1000,200);
+  const plan=await withShop(shopA,tx=>createEmiPlan(tx,shopA,id,ownerId,terms));
+  await owner!.query('INSERT INTO invoice_order_partial_returns(shop_id,invoice_id,credit_minor) VALUES($1,$2,200)',[shopA,id]);
+  await owner!.query('INSERT INTO refund_records(shop_id,invoice_id,amount_minor) VALUES($1,$2,100)',[shopA,id]);
+  const detail=await withShop(shopA,tx=>readEmiPlan(tx,shopA,plan.planId,'2027-03-01'));
+  assert.equal(detail.original.financedMinor,800);
+  assert.equal(detail.remainingMinor,700);
+  assert.equal(detail.finances.returnCreditMinor,200);
+  assert.equal(detail.finances.refundMinor,100);
+  assert.equal(detail.installments.reduce((s,x)=>s+x.remainingMinor,0),700);
+});
+test('PG18: voided invoice has no active EMI reminder or collectible plan due', {skip:!active},async()=>{
+  const id=randomUUID();
+  await seedInvoice(id,shopA,1000,0);
+  const plan=await withShop(shopA,tx=>createEmiPlan(tx,shopA,id,ownerId,terms));
+  await owner!.query("UPDATE invoices SET status='VOIDED' WHERE id=$1",[id]);
+  const detail=await withShop(shopA,tx=>readEmiPlan(tx,shopA,plan.planId,'2027-08-01'));
+  assert.equal(detail.effectiveStatus,'VOIDED');
+  assert.equal(detail.reminderEligible,false);
+  assert.equal(detail.remainingMinor,0);
+  await assert.rejects(()=>withShop(shopA,tx=>collectOrder(tx,shopA,ownerId,id,{
+    amountMinor:100,method:'MANUAL_BANK',receivedOn:'2027-08-01'
+  })));
+});

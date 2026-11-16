@@ -67,7 +67,11 @@ export const MIGRATION_FILES=[
   '084_merchant_pathao_courier.sql',
   '085_courier_environment_evidence.sql',
   // 086: lock generic session DELETE; Auth Control remains the sole remover.
-  '086_auth_session_delete_lockdown.sql'
+  '086_auth_session_delete_lockdown.sql',
+  // A00 Electronics: forward-only, canonical EMI before invoice share projection.
+  // SMS and serial remain unnumbered candidates until their transaction boundaries pass.
+  '087_showroom_emi.sql',
+  '088_customer_invoice_shares.sql'
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.

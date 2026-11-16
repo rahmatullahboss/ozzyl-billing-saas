@@ -50,6 +50,10 @@ import {registerCustomerIntelligenceRoutes} from './customer-intelligence-routes
 import {registerProductIntelligenceRoutes} from './retail/product-intelligence-routes.js';
 import {registerCogsEvidenceRoutes} from './retail/cogs-evidence-routes.js';
 import {registerWarrantyRoutes} from './warranty-routes.js';
+import {registerElectronicsSerialRoutes} from './electronics-serial-routes.js';
+import {registerShowroomEmiRoutes} from './showroom-emi-routes.js';
+import {readEmiPlan} from './showroom-emi-repository.js';
+import {registerCustomerInvoiceRoutes} from './customer-invoice-routes.js';
 import {checkoutCustomer} from './customer-schema.js';
 import {resolveCheckoutCustomer,CustomerError} from './customer-repository.js';
 import {registerRetailCatalogRoutes} from './retail/catalog-routes.js';
@@ -433,6 +437,30 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   registerCashShiftRoutes(app);
   registerMedicineLookupRoutes(app); // Reference lookup only; Pharmacy dispensing remains OFF.
   registerCustomerRoutes(app,{requireShop,requireActive});
+  // A00 release gates: both modules default OFF until full migration/RLS
+  // certification on the target server. Never silently activate finance.
+  if(process.env.OZZYL_SHOWROOM_EMI_ENABLED==='true')
+    registerShowroomEmiRoutes(app,{requireShop,requireActive});
+  if(process.env.OZZYL_CUSTOMER_INVOICE_ENABLED==='true')
+    registerCustomerInvoiceRoutes(app,{
+      scopedTx,appOrigin:config.appOrigin,
+      authorize:async(request,shopId)=>{
+        const member=await requireShop(request,shopId);
+        requireActive(member);
+        return member;
+      },
+      schedule:async(tx,shopId,invoiceId)=>{
+        const plans=await tx.query(
+          "SELECT id FROM showroom_emi_plans WHERE shop_id=$1 AND invoice_id=$2 AND status='ACTIVE' ORDER BY created_at DESC LIMIT 1",
+          [shopId,invoiceId]);
+        if(!plans.rowCount)return [];
+        const detail=await readEmiPlan(tx,shopId,plans.rows[0].id);
+        return detail.installments.map(item=>({
+          number:item.installmentNo,dueOn:item.dueOn,amountMinor:item.dueMinor,
+          paidMinor:item.paidMinor,remainingMinor:item.remainingMinor,status:item.status
+        }));
+      }
+    });
   // A00-controlled rollout: route is inaccessible until numbered G12 migration,
   // FORCE RLS and app-role grants have been certified. No financial writer here.
   if(process.env.OZZYL_G12_HOLD_ENABLED==='true')
@@ -473,6 +501,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   registerProductIntelligenceRoutes(app);
   registerCogsEvidenceRoutes(app);
   await registerWarrantyRoutes(app);
+  registerElectronicsSerialRoutes(app);
   // Dealer CP81/82 runtime remains deliberately default-OFF until separately approved.
   registerDealerRoutes(app,{});
   app.get('/api/ready', async (_request,reply)=>{
@@ -1751,6 +1780,11 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     await app.register(fastifyStatic,{root:resolve(process.cwd(),'dist/web'),prefix:'/'});
     app.setNotFoundHandler((request,reply)=>{
       if(request.method==='GET' && !request.url.startsWith('/api/') && !request.url.split('?')[0].includes('.')){
+        if(/^\/invoice\/[0-9a-f-]{36}\/?(?:\?.*)?$/.test(request.url))
+          return reply.header('Cache-Control','private, no-store, max-age=0')
+            .header('Referrer-Policy','no-referrer')
+            .header('X-Robots-Tag','noindex, nofollow, noarchive')
+            .type('text/html').sendFile('index.html');
         return reply.header('cache-control','no-store').type('text/html').sendFile('index.html');
       }
       return reply.code(404).send({code:'NOT_FOUND'});

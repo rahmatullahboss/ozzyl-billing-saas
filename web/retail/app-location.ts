@@ -5,7 +5,7 @@
  */
 export const appViews=[
   'dashboard','billing','orders','today','shifts','reports','expenses','purchases',
-  'customers','staff','catalog','online-store','warranty','stock','audit','branding','instant-print','settings','platform'
+  'customers','staff','catalog','online-store','warranty','emi','stock','audit','branding','instant-print','settings','platform'
 ] as const;
 export type AppView=typeof appViews[number];
 
@@ -21,9 +21,10 @@ export function appViewFromPath(pathname:string):AppView|null{
 
 const ownerViews=new Set<AppView>([
   'dashboard','orders','reports','expenses','purchases','staff',
-  'catalog','online-store','warranty','stock','audit','branding'
+  'catalog','online-store','warranty','emi','stock','audit','branding'
 ]);
 export function canOpenAppView(view:AppView,role:'OWNER'|'CASHIER'|null,isPlatformAdmin:boolean):boolean{
+  if(view==='emi' && (typeof import.meta.env==='undefined'||import.meta.env.VITE_SHOWROOM_EMI_ENABLED!=='true'))return false;
   if(view==='platform')return isPlatformAdmin;
   if(!role)return false;
   if(ownerViews.has(view))return role==='OWNER';
