@@ -143,13 +143,27 @@ export async function registerWarrantyRoutes(app:FastifyInstance):Promise<void>{
     await ownerFromRequest(request,shopId);
     const {status}=warrantyClaimFilter.parse(request.query);
     return scopedTx(shopId,async tx=>{
+      const serialEnabled=process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED==='1';
       const r=await tx.query(
-        'SELECT c.id,c.coverage_id,c.serial_number,c.complaint,c.status,c.created_at,c.updated_at,'+
-        'w.product_name,i.invoice_no,i.customer_name,i.customer_phone '+
-        'FROM warranty_claims c JOIN warranty_coverages w ON w.shop_id=c.shop_id AND w.id=c.coverage_id '+
-        'JOIN invoices i ON i.shop_id=w.shop_id AND i.id=w.invoice_id '+
-        'WHERE c.shop_id=$1 AND ($2::text IS NULL OR c.status=$2) '+
-        'ORDER BY c.updated_at DESC,c.id DESC LIMIT 100',[shopId,status??null]);
+        serialEnabled?
+          `SELECT c.id,c.coverage_id,c.serial_number,c.complaint,c.status,c.created_at,c.updated_at,
+            COALESCE(w.product_name,p.name) AS product_name,
+            i.invoice_no,i.customer_name,i.customer_phone
+           FROM warranty_claims c LEFT JOIN warranty_coverages w
+             ON w.shop_id=c.shop_id AND w.id=c.coverage_id
+           LEFT JOIN electronics_serial_units u ON u.shop_id=c.shop_id AND u.id=c.serial_unit_id
+           LEFT JOIN catalog_products p ON p.shop_id=u.shop_id AND p.id=u.product_id
+           LEFT JOIN invoice_lines il ON il.shop_id=c.shop_id AND il.id=c.serial_invoice_line_id
+           JOIN invoices i ON i.shop_id=c.shop_id AND i.id=COALESCE(w.invoice_id,il.invoice_id)
+           WHERE c.shop_id=$1 AND ($2::text IS NULL OR c.status=$2)
+           ORDER BY c.updated_at DESC,c.id DESC LIMIT 100`:
+          'SELECT c.id,c.coverage_id,c.serial_number,c.complaint,c.status,c.created_at,c.updated_at,'+
+          'w.product_name,i.invoice_no,i.customer_name,i.customer_phone '+
+          'FROM warranty_claims c JOIN warranty_coverages w ON w.shop_id=c.shop_id AND w.id=c.coverage_id '+
+          'JOIN invoices i ON i.shop_id=w.shop_id AND i.id=w.invoice_id '+
+          'WHERE c.shop_id=$1 AND ($2::text IS NULL OR c.status=$2) '+
+          'ORDER BY c.updated_at DESC,c.id DESC LIMIT 100',
+        [shopId,status??null]);
       return {claims:r.rows.map(row=>({
         id:row.id,coverageId:row.coverage_id,invoiceNumber:number(row.invoice_no),
         productName:row.product_name,customerName:row.customer_name,customerPhone:row.customer_phone,
@@ -173,6 +187,60 @@ export async function registerWarrantyRoutes(app:FastifyInstance):Promise<void>{
           id:row.id,status:row.status,note:row.note,recordedAt:iso(row.recorded_at)
         }))};
       },{readOnly:true});
+    })
+  );
+
+  // Independent brand/showroom warranty service: no fabricated legacy
+  // coverage is required, but a physically delivered unit AND original
+  // immutable per-unit warranty must exist. This uses the same claim ledger.
+  app.post('/api/shops/:shopId/warranty/serial-claims',
+    {config:{rateLimit:{max:20,timeWindow:'1 minute'}}},
+    (request,reply)=>guarded(reply,async()=>{
+      const {shopId}=shopParams.parse(request.params);
+      const actor=await ownerFromRequest(request,shopId);
+      if(process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED!=='1')
+        fail(404,'FEATURE_DISABLED','Serial warranty is not active');
+      const body=z.strictObject({
+        serialUnitId:warrantyId,
+        complaint:z.string().trim().min(5).max(800)
+      }).parse(request.body);
+      return scopedTx(shopId,async tx=>{
+        await recheckWrite(tx,actor);
+        const r=await tx.query<{
+          id:string;serial_number:string;invoice_line_id:string;
+          started_at:string|null;brand_expires_at:string|null;shop_expires_at:string|null;
+          invoice_status:string;
+        }>(`SELECT u.id,u.serial_number,u.invoice_line_id,w.started_at,
+           w.brand_expires_at,w.shop_expires_at,i.status AS invoice_status
+          FROM electronics_serial_units u JOIN electronics_serial_warranties w
+           ON w.shop_id=u.shop_id AND w.unit_id=u.id AND w.invoice_line_id=u.invoice_line_id
+          JOIN invoice_lines il ON il.shop_id=u.shop_id AND il.id=u.invoice_line_id
+          JOIN invoices i ON i.shop_id=il.shop_id AND i.id=il.invoice_id
+          WHERE u.shop_id=$1 AND u.id=$2 AND u.state='DELIVERED'
+          FOR SHARE OF u,i`,[shopId,body.serialUnitId]);
+        const unit=r.rows[0];
+        if(!unit)fail(404,'SERIAL_NOT_DELIVERED','Serial unit is not currently delivered');
+        if(unit.invoice_status!=='POSTED')
+          fail(409,'INVOICE_CLOSED','The original invoice is no longer active');
+        const now=Date.now();
+        if(!unit.started_at||new Date(unit.started_at).getTime()>now||
+          ![unit.brand_expires_at,unit.shop_expires_at].some(date=>
+            date&&new Date(date).getTime()>now))
+          fail(409,'SERIAL_WARRANTY_EXPIRED','Brand and showroom warranties have expired');
+        const inserted=await tx.query<{id:string;status:string}>(`
+          INSERT INTO warranty_claims(shop_id,coverage_id,serial_unit_id,serial_invoice_line_id,serial_number,
+            complaint,created_by)
+          VALUES($1,NULL,$2,$3,$4,$5,$6) RETURNING id,status`,
+          [shopId,body.serialUnitId,unit.invoice_line_id,unit.serial_number,body.complaint,actor.id]);
+        await tx.query(`INSERT INTO warranty_claim_events
+          (shop_id,claim_id,status,note,actor_user_id)
+          VALUES($1,$2,'OPEN',$3,$4)`,
+          [shopId,inserted.rows[0].id,body.complaint,actor.id]);
+        await audit(tx,actor,'WARRANTY_SERIAL_CLAIM_OPENED',inserted.rows[0].id,
+          {serialUnitId:body.serialUnitId,invoiceLineId:unit.invoice_line_id});
+        return reply.code(201).send({id:inserted.rows[0].id,status:'OPEN',
+          serialUnitId:body.serialUnitId});
+      });
     })
   );
 
@@ -244,12 +312,12 @@ export async function registerWarrantyRoutes(app:FastifyInstance):Promise<void>{
         const serialFeature=process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED==='1';
         const r=await tx.query(
           serialFeature?
-            'INSERT INTO warranty_claims(shop_id,coverage_id,serial_number,complaint,created_by,serial_unit_id) '+
-            'VALUES($1,$2,$3,$4,$5,$6) RETURNING id,status':
+            'INSERT INTO warranty_claims(shop_id,coverage_id,serial_number,complaint,created_by,serial_unit_id,serial_invoice_line_id) '+
+            'VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id,status':
             'INSERT INTO warranty_claims(shop_id,coverage_id,serial_number,complaint,created_by) '+
             'VALUES($1,$2,$3,$4,$5) RETURNING id,status',
           serialFeature?
-            [shopId,body.coverageId,serial,body.complaint,actor.id,serialUnitId]:
+            [shopId,body.coverageId,serial,body.complaint,actor.id,serialUnitId,serialUnitId?c.invoice_line_id:null]:
             [shopId,body.coverageId,serial,body.complaint,actor.id]);
         await tx.query(
           'INSERT INTO warranty_claim_events(shop_id,claim_id,status,note,actor_user_id) '+

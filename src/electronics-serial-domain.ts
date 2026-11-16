@@ -9,6 +9,7 @@ import type {PoolClient} from 'pg';
 import {z} from 'zod';
 
 export class SerialIntegrityError extends Error {
+  readonly statusCode=409;
   constructor(public readonly code:string,message:string){super(message);}
 }
 const invalid=(code:string,message=code):never=>{throw new SerialIntegrityError(code,message);};
@@ -173,14 +174,15 @@ export async function releaseAllocatedSerials(
 
 /** Return is quarantined until canonical return, refund and inspection agree. */
 export async function quarantineReturnedSerials(
- tx:Tx,shopId:string,invoiceLineId:string,serials:readonly string[],actorId:string
+ tx:Tx,shopId:string,invoiceLineId:string,serials:readonly string[],actorId:string,
+ restockable=true
 ):Promise<void>{
  const list=verifySerialBatch(serials,serials.length);
  for(const serial of list){
    const r=await tx.query<{id:string;handover_line_id:string|null}>(`UPDATE electronics_serial_units
-      SET state='RETURN_QUARANTINE' WHERE shop_id=$1 AND serial_key=$2
+      SET state=$4 WHERE shop_id=$1 AND serial_key=$2
       AND state='DELIVERED' AND invoice_line_id=$3 RETURNING id,handover_line_id`,
-      [shopId,serial,invoiceLineId]);
+      [shopId,serial,invoiceLineId,restockable?'RETURN_QUARANTINE':'RETURN_NONSTOCK']);
    if(r.rowCount!==1)invalid('SERIAL_NOT_DELIVERED');
    await record(tx,shopId,r.rows[0].id,'RETURNED',actorId,invoiceLineId,r.rows[0].handover_line_id);
  }

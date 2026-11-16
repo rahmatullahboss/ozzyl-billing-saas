@@ -18,7 +18,8 @@ export const createOrderInput=z.strictObject({
   lines:z.array(z.strictObject({
     description:z.string().trim().min(1).max(200),
     quantity:orderQuantity,unitPriceMinor:orderNonnegativeMinor,
-    productId:orderUuid.optional(),requiresDelivery:z.boolean()
+    productId:orderUuid.optional(),requiresDelivery:z.boolean(),
+    serialNumbers:z.array(z.string().trim().min(4).max(120)).max(50).optional()
   })).min(1).max(50),
   handoverMethod:z.enum(['TAKE_NOW','PICKUP_LATER','SHIP_LATER']),
   expectedDeliveryOn:orderDate.nullable().optional(),
@@ -46,7 +47,8 @@ export const laterPaymentInput=z.strictObject({
   receivedOn:orderDate,reference:nullableText(160)
 });
 export const handoverInput=z.strictObject({
-  items:z.array(z.strictObject({invoiceLineId:orderUuid,quantity:orderQuantity})).min(1).max(50),
+  items:z.array(z.strictObject({invoiceLineId:orderUuid,quantity:orderQuantity,
+    serialNumbers:z.array(z.string().trim().min(4).max(120)).max(50).optional()})).min(1).max(50),
   handedOverOn:orderDate,
   recipientName:nullableText(120),recipientPhone:nullableText(24),note:nullableText(500)
 }).refine(x=>new Set(x.items.map(i=>i.invoiceLineId)).size===x.items.length,
@@ -71,7 +73,8 @@ export const orderReturnInput=z.discriminatedUnion('scope',[
     refundAmountMinor:z.number().int().safe().min(1)}),
   z.strictObject({...fullReturnBase,scope:z.literal('FULL_RETURN'),
     receivedItems:z.array(z.strictObject({
-      invoiceLineId:orderUuid,quantity:orderQuantity,inspected:z.literal(true)
+      invoiceLineId:orderUuid,quantity:orderQuantity,inspected:z.literal(true),
+      serialNumbers:z.array(z.string().trim().min(4).max(120)).max(50).optional()
     })).max(50)
   }).refine(x=>new Set(x.receivedItems.map(i=>i.invoiceLineId)).size===x.receivedItems.length,
     {message:'Duplicate received invoice line',path:['receivedItems']}),
@@ -82,7 +85,9 @@ export const orderReturnInput=z.discriminatedUnion('scope',[
       quantity:orderQuantity,
       receivedQuantity:z.string().regex(/^(?:0|[1-9]\d{0,6})(?:\.\d{1,3})?$/),
       inspected:z.boolean().optional(),
-      restockable:z.boolean()
+      restockable:z.boolean(),
+      serialNumbers:z.array(z.string().trim().min(4).max(120)).max(50).optional(),
+      releaseSerialNumbers:z.array(z.string().trim().min(4).max(120)).max(50).optional()
     })).min(1).max(50)
   }).superRefine((x,ctx)=>{
     if(new Set(x.items.map(i=>i.invoiceLineId)).size!==x.items.length)
@@ -102,7 +107,9 @@ export const partialReturnPreviewInput=z.strictObject({
   items:z.array(z.strictObject({
     invoiceLineId:orderUuid,quantity:orderQuantity,
     receivedQuantity:z.string().regex(/^(?:0|[1-9]\d{0,6})(?:\.\d{1,3})?$/),
-    inspected:z.boolean(),restockable:z.boolean()
+    inspected:z.boolean(),restockable:z.boolean(),
+    serialNumbers:z.array(z.string().trim().min(4).max(120)).max(50).optional(),
+    releaseSerialNumbers:z.array(z.string().trim().min(4).max(120)).max(50).optional()
   })).min(1).max(50)
 }).superRefine((v,ctx)=>{
   if(new Set(v.items.map(i=>i.invoiceLineId)).size!==v.items.length)

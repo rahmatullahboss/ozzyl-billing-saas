@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {allocateCanonicalInvoiceSerials,handoverCanonicalSerials,releaseAllCanonicalInvoiceSerials} from './electronics-serial-canonical.js';
 import type {PoolClient} from 'pg';
 import {scopedTx} from './db.js';
 import {resolveCheckoutCustomer} from './customer-repository.js';
@@ -209,6 +210,12 @@ async function appendHandover(
   // The stock engine alone inserts each handover line, updates quantities and
   // reservation counters, and records immutable stock movements by handover_line_id.
   const result=await stock.handoverTrackedOrderStock(tx,shop,invoiceId,handId,body.items,actor);
+  await handoverCanonicalSerials(tx,shop,invoiceId,actor,
+    result.items.map(record=>({
+      invoiceLineId:record.invoiceLineId,handoverLineId:record.handoverLineId,
+      quantity:record.quantity,
+      serialNumbers:body.items.find(item=>item.invoiceLineId===record.invoiceLineId)?.serialNumbers
+    })),body.handedOverOn);
   if(result.replayed||result.invoiceId!==invoiceId||result.handoverId!==handId||result.items.length!==body.items.length)
     orderFail('HANDOVER_INTEGRITY','হস্তান্তরের তথ্য মিলছে না',409);
   await updateStage(tx,shop,invoiceId);
@@ -238,16 +245,21 @@ export async function createOrder(tx:OrderTx,shop:string,actor:string,
   );
   const id=inv.rows[0].id as string;
   const immediateLines:TrackedOrderHandoverInput['items']=[];
+  const serialLines:Array<{invoiceLineId:string;productId?:string;quantity:string;serialNumbers?:string[]}>=[];
   for(let i=0;i<computed.lines.length;i++){
     const l=computed.lines[i],input=body.lines[i];
     const saved=await tx.query(
       'INSERT INTO invoice_lines(shop_id,invoice_id,line_no,description,quantity,unit_price_minor,total_minor,product_id,requires_delivery,unit_code) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,COALESCE((SELECT unit_code FROM catalog_products WHERE shop_id=$1 AND id=$8),\'PCS\')) RETURNING id',
       [shop,id,i+1,l.description,l.quantity,l.unitPriceMinor,l.lineTotalMinor,input.productId??null,input.requiresDelivery]);
-    if(input.requiresDelivery) immediateLines.push({invoiceLineId:saved.rows[0].id,quantity:l.quantity});
+    serialLines.push({invoiceLineId:saved.rows[0].id,productId:input.productId,
+      quantity:l.quantity,serialNumbers:input.serialNumbers});
+    if(input.requiresDelivery) immediateLines.push({invoiceLineId:saved.rows[0].id,
+      quantity:l.quantity,serialNumbers:input.serialNumbers});
   }
   // Agent 02 alone writes catalog and invoice-line reservations, in this transaction.
   const reservation=await stock.reserveTrackedOrderStock(tx,shop,id);
   if(reservation.invoiceId!==id)orderFail('STOCK_RESERVATION_MISMATCH','রিজার্ভ ইনভয়েস মিলছে না',409);
+  await allocateCanonicalInvoiceSerials(tx,shop,actor,serialLines,true,new Date());
   for(const pay of body.initialPayments)await appendPayment(tx,shop,id,actor,pay);
   if(body.handoverMethod==='TAKE_NOW'&&immediateLines.length){
     await appendHandover(tx,shop,actor,id,{
@@ -300,6 +312,7 @@ export async function cancelOrder(tx:OrderTx,shop:string,actor:string,id:string,
   // This engine call atomically releases catalog AND invoice-line reservations.
   const released=await stock.releaseUnpaidUndeliveredOrderStock(tx,shop,id);
   if(released.invoiceId!==id)orderFail('STOCK_RELEASE_MISMATCH','রিজার্ভ ছাড়ের ইনভয়েস মিলছে না',409);
+  await releaseAllCanonicalInvoiceSerials(tx,shop,id,actor);
   await tx.query("UPDATE invoices SET status='VOIDED',delivery_stage='CANCELLED',voided_at=now(),voided_by=$3,void_reason=$4,updated_at=now() WHERE shop_id=$1 AND id=$2",[shop,id,actor,reason]);
   await audit(tx,shop,actor,'ORDER_CANCELLED',id,{reason});
   return orderDetail(tx,shop,id);

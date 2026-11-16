@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>POS ELEC05 exact-unit selector QA</title>
+<style>body{font:15px system-ui;margin:0;padding:20px;background:#f8fafc;color:#111827}main{max-width:780px;margin:auto}button{cursor:pointer;border:1px solid #ccc;border-radius:7px;padding:8px;background:white}label{cursor:pointer}h1{font-size:20px}</style></head>
+<body><main><h1>Serial / IMEI selection QA</h1><div id="root"></div></main>
+<script type="module">
+import React,{useState} from 'react';
+import {createRoot} from 'react-dom/client';
+import {SerialSelection} from '../web/SerialSelection.tsx';
+const product='22222222-2222-4222-8222-222222222222';
+function Harness(){
+ const [selected,setSelected]=useState([]);
+ const [qty,setQty]=useState('2');
+ const [mode,setMode]=useState('AVAILABLE');
+ return React.createElement('section',null,
+  React.createElement('label',null,'Quantity',React.createElement('input',{
+   'aria-label':'Test quantity',value:qty,onChange:e=>setQty(e.target.value)})),
+  React.createElement('button',{onClick:()=>{setSelected([]);setMode(mode==='AVAILABLE'?'DELIVERED':'AVAILABLE');}},'Toggle state'),
+  React.createElement(SerialSelection,{shopId:'11111111-1111-4111-8111-111111111111',
+   productId:product,invoiceLineId:mode==='DELIVERED'?'33333333-3333-4333-8333-333333333333':undefined,
+   quantity:qty,state:mode,value:selected,onChange:setSelected,
+   label:'Television · Serial / IMEI'}),
+  React.createElement('output',{'data-testid':'selected-serials'},JSON.stringify(selected)));
+}
+createRoot(document.getElementById('root')).render(React.createElement(Harness));
+</script></body></html>

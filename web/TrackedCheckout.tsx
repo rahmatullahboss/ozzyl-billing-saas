@@ -4,6 +4,7 @@ import {formatBDT,takaToMinor} from '../src/money.js';
 import type {CreateTrackedOrderInput,OrderHandoverMethod,OrderPaymentMethod} from '../shared/order-delivery-contract.js';
 import {buildTrackedDraft,createTrackedOrder,dhakaDate,newOrderKey,getSavedOrderPaper,OrderRequestError,type CreateOrderReply} from './order-delivery-api.js';
 import {TrackedOrderPrint} from './TrackedOrderPrint.js';
+import {SerialSelection} from './SerialSelection.js';
 
 import type {PrintPaper} from '../shared/print-profile-contract.js';
 import './tracked-orders.css';
@@ -13,7 +14,7 @@ import {useLanguage} from './i18n.js';
 import {ShowroomEmiSetup,ShowroomEmiTermsFields} from './ShowroomEmiSetup.js';
 import {validateEmiTerms,type EmiTerms} from './showroom-emi-api.js';
 
-export type TrackedCheckoutRow={id:string;description:string;quantity:string;price:string;productId?:string};
+export type TrackedCheckoutRow={id:string;description:string;quantity:string;price:string;productId?:string;serialNumbers?:string[]};
 export function TrackedCheckout({shopId,shopName,rows,totalMinor,discount,method,onClose,onSaved,onViewOrders,owner,initialCustomer,emiEnabled=false}:{
   shopId:string;shopName:string;rows:TrackedCheckoutRow[];totalMinor:number;discount?:CreateTrackedOrderInput['discount'];
   method:OrderPaymentMethod;owner:boolean;initialCustomer:CustomerDraft;emiEnabled?:boolean;
@@ -29,6 +30,7 @@ export function TrackedCheckout({shopId,shopName,rows,totalMinor,discount,method
   const [paymentDueDate,setPaymentDueDate]=useState('');
   const [deliveryNote,setDeliveryNote]=useState('');
   const [serviceIds,setServiceIds]=useState<Set<string>>(()=>new Set());
+  const [serialByRow,setSerialByRow]=useState<Record<string,string[]>>(()=>Object.fromEntries(rows.map(row=>[row.id,row.serialNumbers??[]])));
   const [error,setError]=useState('');
   const [busy,setBusy]=useState(false);
   const [created,setCreated]=useState<CreateOrderReply|null>(null);
@@ -56,7 +58,7 @@ export function TrackedCheckout({shopId,shopName,rows,totalMinor,discount,method
         if(payment!=='FULL'&&downMinor>=totalMinor)throw Error(language==='bn'?'অগ্রিম অবশ্যই মোট বিলের চেয়ে কম হবে।':'Down payment must be less than the invoice total.');
         const lines=rows.map(row=>({
           description:row.description.trim(),quantity:row.quantity,unitPriceMinor:takaToMinor(row.price),
-          ...(row.productId?{productId:row.productId}:{}),
+          ...(row.productId?{productId:row.productId,...((serialByRow[row.id]?.length)?{serialNumbers:serialByRow[row.id]}:{})}:{}),
           requiresDelivery:!serviceIds.has(row.id)
         }));
         const body=buildTrackedDraft({
@@ -101,6 +103,11 @@ export function TrackedCheckout({shopId,shopName,rows,totalMinor,discount,method
         </div>:<form className="tracked-checkout-form" onSubmit={submit}>
           <div className="tracked-order-mini"><span>{t('checkout.productCount')} {rows.length}</span><strong>{t('orders.total')} {formatBDT(totalMinor)}</strong></div>
           <CustomerPicker shopId={shopId} value={customer} onChange={setCustomer} disabled={locked}/>
+          {rows.filter(row=>row.productId).map(row=><SerialSelection key={row.id}
+            shopId={shopId} productId={row.productId!} quantity={row.quantity}
+            value={serialByRow[row.id]??[]} disabled={locked}
+            label={row.description+' · Serial / IMEI'}
+            onChange={serials=>setSerialByRow(prev=>({...prev,[row.id]:serials}))}/>)}
           <div className="tracked-fields two">
             <fieldset>
               <legend>{t('checkout.paymentQuestion')}</legend>

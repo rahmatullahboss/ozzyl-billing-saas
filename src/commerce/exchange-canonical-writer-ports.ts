@@ -230,7 +230,8 @@ export function createCanonicalExchangeWriterPorts():ExistingExchangeWriterPorts
         items:[{invoiceLineId:ctx.line.id,quantity:body.intent.returnedQuantity,
           receivedQuantity:body.intent.returnedQuantity,
           inspected:body.originalReturnInspected,
-          restockable:body.returnRestockable}]
+          restockable:body.returnRestockable,
+          serialNumbers:body.intent.originalSerialNumbers}]
       };
       const result=await returnPartialTrackedOrder(tx,actor,ctx.original.id,
         raw as unknown as Parameters<typeof returnPartialTrackedOrder>[3]);
@@ -259,7 +260,8 @@ export function createCanonicalExchangeWriterPorts():ExistingExchangeWriterPorts
         lines:[{description:ctx.replacement.name,
           quantity:body.intent.replacementQuantity,
           unitPriceMinor:n(price(ctx.replacement.unit_price_minor)),
-          productId:ctx.replacement.id,requiresDelivery:true}],
+          productId:ctx.replacement.id,requiresDelivery:true,
+          serialNumbers:body.intent.replacementSerialNumbers}],
         handoverMethod:'TAKE_NOW',initialPayments:paid,
         deliveryNote:'Recorded exchange replacement'
       },stock);

@@ -9,6 +9,7 @@ import {
   trackedReturnAvailability,trackedPartialAvailability,trackedQuantityMilli,quantityFromMilli,type TrackedReturnRecord,type CreateOrderReply,type TrackedOrderDetailResponse,type TrackedOrderFinancialSummary,type TrackedOrderListResponse,type OrderAttentionFilter
 } from './order-delivery-api.js';
 import {TrackedOrderPrint,type TrackedPrintMode} from './TrackedOrderPrint.js';
+import {SerialSelection} from './SerialSelection.js';
 
 import type {PrintPaper} from '../shared/print-profile-contract.js';
 import {TrackedReturnDialog} from './retail/RefundDialog.js';
@@ -48,6 +49,7 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
   const [reference,setReference]=useState('');
   const [recipient,setRecipient]=useState('');
   const [quantities,setQuantities]=useState<Record<string,string>>({});
+  const [serialByLine,setSerialByLine]=useState<Record<string,string[]>>({});
   const [printTarget,setPrintTarget]=useState<PrintTarget|null>(null);
   const [paper,setPaper]=useState<PrintPaper>('POS80');
   const [returnOpen,setReturnOpen]=useState(false),[partialOpen,setPartialOpen]=useState(false),[returnedId,setReturnedId]=useState<string|null>(null);
@@ -76,6 +78,7 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
     try{
       const detail=await getTrackedOrder(shopId,id);
       setReturnBlockedId(null);setSelected(detail);setPaymentAmount('');setReference('');setRecipient(detail.order.customerName);
+      setSerialByLine({});
       setQuantities(Object.fromEntries(detail.order.lineItems.filter(l=>l.requiresDelivery).map(l=>[l.id,numberText(remaining(l))])));
     }catch(e){setError((e as Error).message);}
     finally{setLoading(false);}
@@ -132,7 +135,8 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
       if(!Number.isFinite(quantity)||quantity<0||quantity>remaining(line)||Math.round(quantity*1000)!==quantity*1000){
         setError('প্রতিটি পণ্যের ডেলিভারি সংখ্যা ০ থেকে অবশিষ্ট পরিমাণের মধ্যে দিন।');return;
       }
-      if(quantity>0)items.push({invoiceLineId:line.id,quantity:value});
+      if(quantity>0)items.push({invoiceLineId:line.id,quantity:value,
+        ...(serialByLine[line.id]?.length?{serialNumbers:serialByLine[line.id]}:{})});
     }
     if(!items.length){setError('ডেলিভারি দেওয়ার জন্য অন্তত একটি পণ্যের পরিমাণ লিখুন।');return;}
     void execute('handover',{items,handedOverOn:dhakaDate(),recipientName:recipient.trim()||selected.order.customerName});
@@ -303,8 +307,17 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
               {order!.lineItems.some(l=>l.requiresDelivery&&remaining(l)>0)&&editable&&<form className="tracked-action-panel" onSubmit={handoverSubmit}>
                 <h3><PackageCheck size={16}/>{t('orders.handoverTitle')}</h3>
                 <p className="tracked-field-note">{t('orders.handoverNote')}</p>
-                {order!.lineItems.filter(l=>l.requiresDelivery&&remaining(l)>0).map(l=><label key={l.id}>{l.description} (বাকি {numberText(remaining(l))})
-                  <input type="number" min="0" max={remaining(l)} step={l.reservedPieces>0?'1':'0.001'} disabled={frozen} value={quantities[l.id]??numberText(remaining(l))} onChange={e=>setQuantities(v=>({...v,[l.id]:e.target.value}))}/></label>)}
+                {order!.lineItems.filter(l=>l.requiresDelivery&&remaining(l)>0).map(l=><div key={l.id}>
+                  <label>{l.description} (বাকি {numberText(remaining(l))})
+                    <input type="number" min="0" max={remaining(l)} step={l.reservedPieces>0?'1':'0.001'}
+                      disabled={frozen} value={quantities[l.id]??numberText(remaining(l))}
+                      onChange={e=>setQuantities(v=>({...v,[l.id]:e.target.value,}))}/>
+                  </label>
+                  {l.productId&&<SerialSelection shopId={shopId} productId={l.productId}
+                    invoiceLineId={l.id} state="ALLOCATED" quantity={quantities[l.id]??numberText(remaining(l))}
+                    value={serialByLine[l.id]??[]} disabled={frozen} label={l.description+' · Handover serials'}
+                    onChange={serials=>setSerialByLine(v=>({...v,[l.id]:serials}))}/>}
+                </div>)}
                 <label>{t('orders.recipient')}<input disabled={frozen} value={recipient} onChange={e=>setRecipient(e.target.value)} maxLength={120}/></label>
                 <button className="primary" type="submit" disabled={busy}>{t(attempt.current?.kind==='handover'?'orders.handoverRetry':'orders.handover')}</button>
                 {order!.deliveryStage==='PENDING'&&<button className="secondary" type="button" disabled={frozen} onClick={()=>void execute('ready',{})}><Check size={14}/>{t('orders.ready')}</button>}

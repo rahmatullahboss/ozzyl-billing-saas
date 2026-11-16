@@ -29,7 +29,7 @@ CREATE TABLE electronics_serial_units (
   serial_number TEXT NOT NULL CHECK(length(btrim(serial_number)) BETWEEN 4 AND 120),
   serial_key TEXT GENERATED ALWAYS AS (upper(btrim(serial_number))) STORED,
   state TEXT NOT NULL DEFAULT 'AVAILABLE'
-    CHECK(state IN ('AVAILABLE','ALLOCATED','DELIVERED','RETURN_QUARANTINE','SUPPLIER_RETURNED')),
+    CHECK(state IN ('AVAILABLE','ALLOCATED','DELIVERED','RETURN_QUARANTINE','RETURN_NONSTOCK','SUPPLIER_RETURNED')),
   invoice_line_id UUID,
   handover_line_id UUID,
   acquired_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
@@ -38,7 +38,8 @@ CREATE TABLE electronics_serial_units (
     OR (state='SUPPLIER_RETURNED' AND invoice_line_id IS NULL)
     OR (state='ALLOCATED' AND invoice_line_id IS NOT NULL AND handover_line_id IS NULL)
     OR (state='DELIVERED' AND invoice_line_id IS NOT NULL)
-    OR (state='RETURN_QUARANTINE' AND invoice_line_id IS NOT NULL)),
+    OR (state='RETURN_QUARANTINE' AND invoice_line_id IS NOT NULL)
+    OR (state='RETURN_NONSTOCK' AND invoice_line_id IS NOT NULL)),
   UNIQUE(shop_id,id),
   UNIQUE(shop_id,serial_key),
   FOREIGN KEY(shop_id,product_id) REFERENCES catalog_products(shop_id,id),
@@ -101,6 +102,11 @@ CREATE INDEX electronics_serial_warranties_line
 
 -- Per-serial claims can be checked against the original invoice entitlement.
 ALTER TABLE warranty_claims ADD COLUMN serial_unit_id UUID;
+ALTER TABLE warranty_claims ADD COLUMN serial_invoice_line_id UUID;
+ALTER TABLE warranty_claims ADD CONSTRAINT warranty_claim_serial_line_scope_fk
+ FOREIGN KEY(shop_id,serial_invoice_line_id) REFERENCES invoice_lines(shop_id,id);
+ALTER TABLE warranty_claims ADD CONSTRAINT warranty_claim_serial_line_required
+ CHECK(serial_unit_id IS NULL OR serial_invoice_line_id IS NOT NULL);
 ALTER TABLE warranty_claims ADD CONSTRAINT warranty_claim_serial_unit_scope_fk
  FOREIGN KEY(shop_id,serial_unit_id) REFERENCES electronics_serial_units(shop_id,id);
 CREATE INDEX warranty_claim_serial_unit ON warranty_claims(shop_id,serial_unit_id)
@@ -138,7 +144,7 @@ LANGUAGE plpgsql AS $guard$ BEGIN
  IF NOT (
    (OLD.state='AVAILABLE' AND NEW.state IN ('ALLOCATED','DELIVERED','SUPPLIER_RETURNED'))
    OR (OLD.state='ALLOCATED' AND NEW.state IN ('AVAILABLE','DELIVERED'))
-   OR (OLD.state='DELIVERED' AND NEW.state='RETURN_QUARANTINE')
+   OR (OLD.state='DELIVERED' AND NEW.state IN('RETURN_QUARANTINE','RETURN_NONSTOCK'))
    OR (OLD.state='RETURN_QUARANTINE' AND NEW.state='AVAILABLE')
  ) THEN RAISE EXCEPTION 'SERIAL_INVALID_TRANSITION' USING ERRCODE='23514'; END IF;
  NEW.changed_at=clock_timestamp();
@@ -161,10 +167,60 @@ CREATE TRIGGER electronics_serial_warranties_no_delete
  BEFORE DELETE ON electronics_serial_warranties
  FOR EACH ROW EXECUTE FUNCTION electronics_serial_event_immutable();
 
+-- Warranty terms are immutable at original invoice allocation; activation
+-- is one-way and only permitted after THIS exact serial's physical delivery.
+CREATE FUNCTION electronics_serial_warranty_activation_guard() RETURNS trigger
+LANGUAGE plpgsql AS $warranty_guard$
+BEGIN
+ IF OLD.started_at IS NOT NULL OR NEW.started_at IS NULL THEN
+   RAISE EXCEPTION 'SERIAL_WARRANTY_ACTIVATION_ONCE' USING ERRCODE='23514';
+ END IF;
+ IF ROW(NEW.id,NEW.shop_id,NEW.unit_id,NEW.invoice_line_id,
+        NEW.brand,NEW.model,NEW.brand_warranty_months,NEW.shop_warranty_months,
+        NEW.brand_terms,NEW.shop_terms,NEW.recorded_at)
+   IS DISTINCT FROM
+   ROW(OLD.id,OLD.shop_id,OLD.unit_id,OLD.invoice_line_id,
+        OLD.brand,OLD.model,OLD.brand_warranty_months,OLD.shop_warranty_months,
+        OLD.brand_terms,OLD.shop_terms,OLD.recorded_at) THEN
+   RAISE EXCEPTION 'SERIAL_WARRANTY_SNAPSHOT_IMMUTABLE' USING ERRCODE='23514';
+ END IF;
+ IF (NEW.brand_warranty_months=0 AND NEW.brand_expires_at IS NOT NULL)
+    OR (NEW.brand_warranty_months>0 AND
+      NEW.brand_expires_at IS DISTINCT FROM
+        NEW.started_at+make_interval(months=>NEW.brand_warranty_months))
+    OR (NEW.shop_warranty_months=0 AND NEW.shop_expires_at IS NOT NULL)
+    OR (NEW.shop_warranty_months>0 AND
+      NEW.shop_expires_at IS DISTINCT FROM
+        NEW.started_at+make_interval(months=>NEW.shop_warranty_months)) THEN
+   RAISE EXCEPTION 'SERIAL_WARRANTY_EXPIRY_MISMATCH' USING ERRCODE='23514';
+ END IF;
+ IF NOT EXISTS(SELECT 1 FROM electronics_serial_units u WHERE
+   u.shop_id=NEW.shop_id AND u.id=NEW.unit_id
+   AND u.invoice_line_id=NEW.invoice_line_id AND u.state='DELIVERED') THEN
+   RAISE EXCEPTION 'SERIAL_WARRANTY_HANDOVER_REQUIRED' USING ERRCODE='23514';
+ END IF;
+ RETURN NEW;
+END $warranty_guard$;
+REVOKE ALL ON FUNCTION electronics_serial_warranty_activation_guard() FROM PUBLIC,ozzyl_app;
+CREATE TRIGGER electronics_serial_warranty_activate_once
+ BEFORE UPDATE ON electronics_serial_warranties
+ FOR EACH ROW EXECUTE FUNCTION electronics_serial_warranty_activation_guard();
+
 -- Enabling serial tracking for existing stocked goods is forbidden in the API.
 -- It may only be enabled with zero stock and zero reservation, then every new
 -- supplier GRN requires an exact physical-unit serial list. A00 must also
 -- enforce corresponding invoice/stock-movement hooks before live activation.
+
+-- Some serialized appliances have independent brand/showroom terms without
+-- the optional legacy invoice-line policy. Their claim must rely on a REAL
+-- delivered unit and an immutable serial warranty instead of fabricated
+-- warranty_coverages history. Existing legacy coverage FKs remain intact.
+ALTER TABLE warranty_claims ALTER COLUMN coverage_id DROP NOT NULL;
+ALTER TABLE warranty_claims ADD CONSTRAINT warranty_claim_serial_or_coverage
+ CHECK(coverage_id IS NOT NULL OR serial_unit_id IS NOT NULL);
+CREATE UNIQUE INDEX warranty_claims_one_open_per_real_serial
+ ON warranty_claims(shop_id,serial_unit_id)
+ WHERE serial_unit_id IS NOT NULL AND status IN('OPEN','IN_REPAIR','REPLACEMENT_APPROVED');
 
 -- Defense-in-depth: no direct SQL writer may enable serial tracking on
 -- inventory whose actual per-unit provenance is unknown. Product rows are
@@ -234,7 +290,8 @@ BEGIN
  WHERE shop_id=NEW.shop_id AND product_id=NEW.product_id;
  IF tracked THEN
    SELECT count(*) INTO count_units FROM electronics_serial_units
-   WHERE shop_id=NEW.shop_id AND invoice_line_id=NEW.id;
+   WHERE shop_id=NEW.shop_id AND invoice_line_id=NEW.id
+     AND product_id=NEW.product_id;
    IF NEW.quantity<>trunc(NEW.quantity) OR count_units<>NEW.quantity THEN
      RAISE EXCEPTION 'SERIAL_SALE_COUNT_MISMATCH' USING ERRCODE='23514';
    END IF;
@@ -248,16 +305,16 @@ CREATE CONSTRAINT TRIGGER electronics_invoice_serial_count
 
 CREATE FUNCTION electronics_handover_serial_count_guard() RETURNS trigger
 LANGUAGE plpgsql AS $handover_guard$
-DECLARE tracked BOOLEAN; product_id UUID; count_units BIGINT;
+DECLARE tracked BOOLEAN; line_product UUID; count_units BIGINT;
 BEGIN
- SELECT il.product_id INTO product_id FROM invoice_lines il
+ SELECT il.product_id INTO line_product FROM invoice_lines il
  WHERE il.shop_id=NEW.shop_id AND il.id=NEW.invoice_line_id;
  SELECT serial_tracking_enabled INTO tracked FROM electronics_product_profiles
- WHERE shop_id=NEW.shop_id AND product_id=product_id;
+ WHERE shop_id=NEW.shop_id AND product_id=line_product;
  IF tracked THEN
    SELECT count(*) INTO count_units FROM electronics_serial_units
    WHERE shop_id=NEW.shop_id AND invoice_line_id=NEW.invoice_line_id
-     AND handover_line_id=NEW.id AND state IN('DELIVERED','RETURN_QUARANTINE');
+     AND handover_line_id=NEW.id AND state IN('DELIVERED','RETURN_QUARANTINE','RETURN_NONSTOCK');
    IF NEW.quantity<>trunc(NEW.quantity) OR count_units<>NEW.quantity THEN
      RAISE EXCEPTION 'SERIAL_HANDOVER_COUNT_MISMATCH' USING ERRCODE='23514';
    END IF;
@@ -274,7 +331,7 @@ CREATE CONSTRAINT TRIGGER electronics_handover_serial_count
 -- existing catalog physical balance. No parallel inventory ledger is created.
 CREATE FUNCTION electronics_physical_serial_count_guard() RETURNS trigger
 LANGUAGE plpgsql AS $stock_guard$
-DECLARE tracked BOOLEAN; count_units BIGINT;
+DECLARE tracked BOOLEAN; count_units BIGINT; final_balance BIGINT;
 BEGIN
  SELECT serial_tracking_enabled INTO tracked FROM electronics_product_profiles
  WHERE shop_id=NEW.shop_id AND product_id=NEW.id;
@@ -282,7 +339,9 @@ BEGIN
    SELECT count(*) INTO count_units FROM electronics_serial_units
      WHERE shop_id=NEW.shop_id AND product_id=NEW.id
        AND state IN('AVAILABLE','ALLOCATED','RETURN_QUARANTINE');
-   IF count_units<>NEW.stock_on_hand THEN
+   SELECT stock_on_hand INTO final_balance FROM catalog_products
+     WHERE shop_id=NEW.shop_id AND id=NEW.id;
+   IF count_units<>final_balance THEN
      RAISE EXCEPTION 'SERIAL_PHYSICAL_STOCK_MISMATCH' USING ERRCODE='23514';
    END IF;
  END IF;
@@ -304,7 +363,7 @@ BEGIN
  ELSIF OLD.state='AVAILABLE' AND NEW.state='DELIVERED' THEN required_event:='DELIVERED';
  ELSIF OLD.state='ALLOCATED' AND NEW.state='DELIVERED' THEN required_event:='DELIVERED';
  ELSIF OLD.state='ALLOCATED' AND NEW.state='AVAILABLE' THEN required_event:='RELEASED';
- ELSIF OLD.state='DELIVERED' AND NEW.state='RETURN_QUARANTINE' THEN required_event:='RETURNED';
+ ELSIF OLD.state='DELIVERED' AND NEW.state IN('RETURN_QUARANTINE','RETURN_NONSTOCK') THEN required_event:='RETURNED';
  ELSIF OLD.state='RETURN_QUARANTINE' AND NEW.state='AVAILABLE' THEN required_event:='RESTOCKED';
  ELSIF NEW.state='SUPPLIER_RETURNED' THEN required_event:='SUPPLIER_RETURNED';
  ELSE RAISE EXCEPTION 'SERIAL_EVENT_INVALID_TRANSITION' USING ERRCODE='23514';
