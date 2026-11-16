@@ -58,7 +58,8 @@ export const purchaseReceiptInput=z.object({
   reference:z.string().trim().min(1).max(100).nullable().default(null),
   lines:z.array(z.object({
     purchaseOrderLineId:z.string().uuid(),
-    receivePacks:packCount
+    receivePacks:packCount,
+    serialNumbers:z.array(z.string().trim().min(4).max(120)).max(500).optional()
   }).strict()).min(1).max(50)
 }).strict();
 

@@ -50,6 +50,7 @@ import {registerCustomerIntelligenceRoutes} from './customer-intelligence-routes
 import {registerProductIntelligenceRoutes} from './retail/product-intelligence-routes.js';
 import {registerCogsEvidenceRoutes} from './retail/cogs-evidence-routes.js';
 import {registerWarrantyRoutes} from './warranty-routes.js';
+import {registerElectronicsSerialRoutes} from './electronics-serial-routes.js';
 import {checkoutCustomer} from './customer-schema.js';
 import {resolveCheckoutCustomer,CustomerError} from './customer-repository.js';
 import {registerRetailCatalogRoutes} from './retail/catalog-routes.js';
@@ -473,6 +474,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   registerProductIntelligenceRoutes(app);
   registerCogsEvidenceRoutes(app);
   await registerWarrantyRoutes(app);
+  registerElectronicsSerialRoutes(app);
   // Dealer CP81/82 runtime remains deliberately default-OFF until separately approved.
   registerDealerRoutes(app,{});
   app.get('/api/ready', async (_request,reply)=>{
