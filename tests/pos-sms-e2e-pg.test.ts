@@ -152,6 +152,18 @@ test('POS-SMS-04: PG18 outbox, EMI due, dedupe, RLS and non-revoking links',
       tx.query("UPDATE pos_sms_outbox SET state='DELIVERED' WHERE shop_id=$1",[shopA])
         .then(()=>false).catch(()=>true));
     assert.equal(tamper,true,'ozzyl_app cannot forge delivery');
+    const http=spawnSync(process.execPath,
+      ['--import','tsx','tests/pos-sms-e2e-http-pg-smoke.ts'],{
+        cwd:process.cwd(),encoding:'utf8',timeout:45_000,maxBuffer:2*1024*1024,
+        env:{...env,POS_SMS_HTTP_TEST:'YES',
+          OZZYL_POS_SMS_OUTBOX_ENABLED:'true',
+          OZZYL_SHOWROOM_EMI_ENABLED:'true',
+          OZZYL_CUSTOMER_INVOICE_ENABLED:'true',
+          POS_SMS_PHONE_HMAC_KEY:'fake-local-HMAC-secret-with-at-least-32-bytes'}
+      });
+    assert.equal(http.status,0,'Real Fastify SMS E2E: '+
+      String(http.stderr||http.error||http.stdout).slice(-2200));
+    assert.match(http.stdout,/POS_SMS_REAL_FASTIFY_CANONICAL_SALE_PAYMENT_EMI_COMPLETION_PASS/);
     console.log('POS_SMS_PG18_REAL_OUTBOX_RLS_REISSUE_EMI_DEDUPE_PASS');
   }finally{
     if(pool)await pool.end();
