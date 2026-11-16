@@ -1,7 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {
   g10DraftFingerprint,g10PostingBlocker,postG10AtomicExchange,
-  readG10CommittedReceipt,G10ClientError,
+  readG10CommittedReceipt,requestG10Quote,G10ClientError,
   type G10CommitReceipt,type G10ExchangeDraft,type G10ExchangeRole,
   type G10ServerQuote
 } from './g10-exchange-client.js';
@@ -24,8 +24,10 @@ export type G10ExchangeWorkspaceProps={
   originalInvoices:readonly {id:string;label:string;lines:readonly {
     id:string;label:string;returnedBeforeMinor:string;
   }[]}[];
-  replacementProducts:readonly {id:string;label:string}[];
-  quoteOnServer:(draft:G10ExchangeDraft)=>Promise<G10ServerQuote>;
+  replacementProducts:readonly {id:string;label:string;
+    units?:readonly {id:string;label:string;code:string}[]}[];
+  /** Defaults to the authenticated read-only server quote; no client price computation. */
+  quoteOnServer?:(draft:G10ExchangeDraft)=>Promise<G10ServerQuote>;
   onCashierHandoff?:(draft:G10ExchangeDraft)=>void;
 };
 const initial=():G10ExchangeDraft=>({
@@ -72,6 +74,7 @@ export function G10ExchangeWorkspace({
   const singleFlight=useRef(false);
   const invoice=originalInvoices.find(item=>item.id===draft.originalInvoiceId);
   const line=invoice?.lines.find(item=>item.id===draft.originalInvoiceLineId);
+  const selectedProduct=replacementProducts.find(item=>item.id===draft.replacementProductId);
   const quote=quoteState?.shopId===shopId?quoteState.quote:null;
   const fingerprint=quoteState?.shopId===shopId?quoteState.fingerprint:null;
   const blocker=g10PostingBlocker({
@@ -88,7 +91,8 @@ export function G10ExchangeWorkspace({
   const patch=(fields:Partial<G10ExchangeDraft>)=>{
     setDraft(previous=>({...previous,...fields}));
     const quoteInputs=['originalInvoiceId','originalInvoiceLineId',
-      'returnedQuantity','replacementProductId','replacementQuantity',
+      'returnedQuantity','replacementProductId','replacementSellingUnitId',
+      'replacementQuantity',
       'reason','returnRestockable','originalReturnInspected'];
     if(quoteInputs.some(key=>key in fields))setQuoteState(null);
     setProblem(null);
@@ -99,7 +103,7 @@ export function G10ExchangeWorkspace({
     const snapshot=g10DraftFingerprint(draft),sourceShop=shopId,
       sourceUiScope=uiScope;
     try{
-      const fresh=await quoteOnServer(draft);
+      const fresh=await (quoteOnServer??(d=>requestG10Quote(shopId,d)))(draft);
       if(activeScope.current!==sourceUiScope)return;
       setQuoteState({quote:fresh,fingerprint:snapshot,shopId:sourceShop});
     }catch(e){
@@ -217,11 +221,22 @@ export function G10ExchangeWorkspace({
       </label>
       <label>নতুন পণ্য
         <select value={draft.replacementProductId} disabled={busy||Boolean(uncertain)}
-          onChange={e=>patch({replacementProductId:e.target.value})}>
+          onChange={e=>patch({replacementProductId:e.target.value,
+            replacementSellingUnitId:undefined})}>
           <option value="">পণ্য নির্বাচন</option>
           {replacementProducts.map(x=><option key={x.id} value={x.id}>{x.label}</option>)}
         </select>
       </label>
+      {selectedProduct?.units&&selectedProduct.units.length>0&&
+        <label>বিক্রয় ইউনিট (Piece / Pack / Box / Carton)
+          <select value={draft.replacementSellingUnitId??''}
+            disabled={busy||Boolean(uncertain)}
+            onChange={e=>patch({replacementSellingUnitId:e.target.value||undefined})}>
+            <option value="">Default product unit</option>
+            {selectedProduct.units.map(unit=>
+              <option key={unit.id} value={unit.id}>{unit.label} ({unit.code})</option>)}
+          </select>
+        </label>}
       <label>নতুন পণ্যের পরিমাণ
         <input value={draft.replacementQuantity} inputMode="decimal"
           disabled={busy||Boolean(uncertain)}
@@ -251,6 +266,8 @@ export function G10ExchangeWorkspace({
       <p>মূল ফেরত মূল্য: {money(quote.returnedCreditMinor)}; নতুন মূল্য: {money(quote.replacementTotalMinor)}</p>
       <p>অতিরিক্ত আদায়যোগ্য: {money(quote.additionalCollectionMinor)};
         ফেরত প্রদেয়: {money(quote.manualRefundDueMinor)}</p>
+      {quote.reason==='G10_MUS_OR_SPLIT_WRITER_A00_PENDING'&&
+        <p role="status">MUS/ছোট-মূল্যের replacement quotation কেবল preview; A00-এর canonical writer signoff ছাড়া POST বন্ধ।</p>}
       {quote.manualRefundDueMinor!=='0'&&!quote.downgradeRefundWriterCertified&&
         <p role="alert">কম দামের এক্সচেঞ্জ: আলাদা refund evidence writer অনুমোদিত নয়। লেনদেন বন্ধ।</p>}
       {role==='OWNER'&&<label>এখন নথিভুক্ত আদায় (পয়সায়, প্রকৃত আদায়ের ভিত্তিতে)

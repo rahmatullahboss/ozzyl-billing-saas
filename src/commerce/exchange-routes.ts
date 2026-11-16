@@ -11,6 +11,7 @@ import {scopedG10ExchangeTx} from './exchange-db.js';
 import {createCanonicalExchangeWriterPorts,
   readCommittedG10ReceiptTx} from './exchange-canonical-writer-ports.js';
 import {executeAtomicExchangeInTx} from './exchange-atomic-workflow.js';
+import {readG10ExchangeQuoteTx} from './exchange-quote-repository.js';
 
 const uuid=z.string().uuid(),params=z.strictObject({shopId:uuid});
 const receiptParams=params.extend({originalInvoiceId:uuid,idempotencyKey:
@@ -28,6 +29,21 @@ function dispatchError(e:unknown,reply:FastifyReply){
   throw e;
 }
 export function registerG10AtomicExchangeRoutes(app:FastifyInstance,deps:G10ExchangeRouteDeps){
+  // Advisory only. An authenticated scoped server quote is never authority to
+  // bypass invoice/stock/profile locks during POST; default disabled on main.
+  app.post('/api/shops/:shopId/exchanges/quote',async(req,reply)=>{
+    reply.header('cache-control','private, no-store');
+    try{
+      const {shopId}=params.parse(req.params);
+      const actor=await deps.requireShop(req,shopId,false);
+      if(!actor||actor.shopId!==shopId||!['OWNER','CASHIER'].includes(actor.role))
+        return reply.code(403).send({code:'G10_SHOP_PERMISSION_DENIED'});
+      deps.requireActive(actor);
+      const quote=await scopedTx(shopId,tx=>readG10ExchangeQuoteTx(tx,actor,req.body),
+        {isolation:'REPEATABLE READ',readOnly:true});
+      return reply.code(200).send(quote);
+    }catch(e){return dispatchError(e,reply);}
+  });
   app.post('/api/shops/:shopId/exchanges',async(req,reply)=>{
     reply.header('cache-control','private, no-store');
     try{

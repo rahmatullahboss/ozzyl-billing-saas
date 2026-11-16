@@ -10,6 +10,8 @@ export type G10ExchangeDraft={
   originalInvoiceLineId:string;
   returnedQuantity:string;
   replacementProductId:string;
+  /** A00 MUS profile identity; selected unit price is NEVER client-authoritative. */
+  replacementSellingUnitId?:string;
   replacementQuantity:string;
   reason:string;
   returnRestockable:boolean;
@@ -22,6 +24,12 @@ export type G10ServerQuote={
   originalInvoiceId:string;
   originalInvoiceLineId:string;
   replacementProductId:string;
+  replacementSellingUnitId?:string|null;
+  replacementUnitVersion?:number|null;
+  replacementSellingUnitCode?:string;
+  originalCOGSMinor?:string|null;
+  reason?:string;
+  advisoryOnly?:true;
   returnedQuantity:string;
   replacementQuantity:string;
   expectedReturnCreditBeforeMinor:string;
@@ -61,6 +69,7 @@ export function g10DraftFingerprint(draft:G10ExchangeDraft):string{
   return JSON.stringify([
     draft.originalInvoiceId,draft.originalInvoiceLineId,
     draft.returnedQuantity,draft.replacementProductId,
+    draft.replacementSellingUnitId??null,
     draft.replacementQuantity,draft.reason,
     draft.returnRestockable,draft.originalReturnInspected
   ]);
@@ -89,6 +98,7 @@ export function g10PostingBlocker(input:{
      quote.originalInvoiceId!==draft.originalInvoiceId||
      quote.originalInvoiceLineId!==draft.originalInvoiceLineId||
      quote.replacementProductId!==draft.replacementProductId||
+     (quote.replacementSellingUnitId??null)!==(draft.replacementSellingUnitId??null)||
      quote.returnedQuantity!==draft.returnedQuantity||
      quote.replacementQuantity!==draft.replacementQuantity)
     return 'G10_REQUOTE_REQUIRED';
@@ -102,6 +112,9 @@ export function g10PostingBlocker(input:{
     return 'G10_OVER_COLLECTION';
   if((BigInt(draft.collectedNowMinor)>0n)!==Boolean(draft.collectionMethod))
     return 'G10_COLLECTION_METHOD_REQUIRED';
+  // The present canonical POST writer cannot encode a selected MUS profile.
+  if(draft.replacementSellingUnitId)
+    return 'G10_MUS_POST_WRITER_NOT_CERTIFIED';
   // A proof flag alone cannot authorize a split payout: the current canonical
   // refund writer cannot persist both physical refund and internal credit.
   // A00 must integrate a real payment-evidence-bearing split contract first.
@@ -165,4 +178,41 @@ export async function postG10AtomicExchange(
     body:JSON.stringify(g10AtomicBody(draft,quote))
   });
   return await parseResponse(r) as G10CommitReceipt;
+}
+
+/** Authenticated read-only quote routed through the existing Fastify session.
+ * The server owns price, tax, discount, COGS, unit factor and stock authority.
+ */
+export async function requestG10Quote(
+  shopId:string,draft:G10ExchangeDraft
+):Promise<G10ServerQuote>{
+  if(!uuid.test(shopId)||!uuid.test(draft.originalInvoiceId)||
+     !uuid.test(draft.originalInvoiceLineId)||
+     !uuid.test(draft.replacementProductId)||
+     (draft.replacementSellingUnitId!==undefined&&!uuid.test(draft.replacementSellingUnitId))||
+     !positiveQuantity(draft.returnedQuantity)||
+     !positiveQuantity(draft.replacementQuantity)||
+     draft.reason.trim().length<8||draft.reason.trim().length>300||
+     draft.originalReturnInspected!==true)
+    throw new G10ClientError('G10_QUOTE_INPUT_INVALID',422);
+  const r=await fetch(requestPath(shopId)+'/quote',{
+    method:'POST',credentials:'same-origin',cache:'no-store',
+    headers:{'content-type':'application/json'},
+    body:JSON.stringify({
+      originalInvoiceId:draft.originalInvoiceId,
+      originalInvoiceLineId:draft.originalInvoiceLineId,
+      returnedQuantity:draft.returnedQuantity,
+      replacementProductId:draft.replacementProductId,
+      ...(draft.replacementSellingUnitId?
+        {replacementSellingUnitId:draft.replacementSellingUnitId}:{}),
+      replacementQuantity:draft.replacementQuantity,
+      reason:draft.reason.trim(),
+      originalReturnInspected:true,
+      returnRestockable:draft.returnRestockable
+    })
+  });
+  const value=await parseResponse(r);
+  if(!value||typeof value!=='object'||(value as G10ServerQuote).verified!==true)
+    throw new G10ClientError('G10_UNVERIFIED_SERVER_QUOTE',502);
+  return value as G10ServerQuote;
 }

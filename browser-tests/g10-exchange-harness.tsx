@@ -14,7 +14,10 @@ function Page(){
     <G10ExchangeWorkspace shopId={id(1)} actorUserId={id(p.get('otheruser')==='1'?9:8)} role={currentRole} enabled={enabled}
       originalInvoices={[{id:id(2),label:'QA Original invoice',lines:[{
         id:id(3),label:'QA original piece',returnedBeforeMinor:'0'}]}]}
-      replacementProducts={[{id:id(4),label:'QA replacement box'}]}
+      replacementProducts={[{id:id(4),label:'QA replacement box',
+        units:[{id:id(10),label:'Box of 12',code:'BOX'},
+          {id:id(11),label:'Carton of 120',code:'CARTON'},
+          {id:id(12),label:'Pack of 6',code:'PACK'}]}]}
       quoteOnServer={async draft=>{
         if(p.get('slowQuote')==='1')
           await new Promise(resolve=>setTimeout(resolve,450));
@@ -23,13 +26,15 @@ function Page(){
           verified:true,originalInvoiceId:draft.originalInvoiceId,
           originalInvoiceLineId:draft.originalInvoiceLineId,
           replacementProductId:draft.replacementProductId,
+          replacementSellingUnitId:draft.replacementSellingUnitId??null,
+          reason:draft.replacementSellingUnitId?'G10_MUS_OR_SPLIT_WRITER_A00_PENDING':undefined,
           returnedQuantity:draft.returnedQuantity,
           replacementQuantity:draft.replacementQuantity,
           expectedReturnCreditBeforeMinor:'0',expectedReplacementUnitPriceMinor:cheaper?4000:6000,
           returnedCreditMinor:'5000',replacementTotalMinor:cheaper?'4000':'6000',
           additionalCollectionMinor:cheaper?'0':'1000',
           manualRefundDueMinor:cheaper?'1000':'0',
-          downgradeRefundWriterCertified:false,postingAllowed:true
+          downgradeRefundWriterCertified:false,postingAllowed:!Boolean(draft.replacementSellingUnitId)
         } satisfies G10ServerQuote;
       }}
       onCashierHandoff={()=>setHandoff(true)}/>

@@ -151,3 +151,24 @@ test('Owner permission revoke during delayed quote cannot leak an old quote or s
   await expect(x.getByRole('region',{name:'Verified exchange quote'})).toHaveCount(0);
   await expect(x.getByRole('button',{name:'যাচাইকৃত এক্সচেঞ্জ সম্পন্ন করুন'})).toHaveCount(0);
 });
+
+test('MUS Box/Pack/Carton quote changes invalidate price and never POST without A00 writer',async({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  const methods:string[]=[];
+  await page.route('**/api/shops/**',route=>{
+    methods.push(route.request().method());
+    return route.fulfill({status:404,body:'{}'});
+  });
+  await page.goto(url('?enabled=1'));
+  const x=await form(page);
+  for(const selected of [['BOX','00000000-0000-4000-8000-000000000010'],
+     ['PACK','00000000-0000-4000-8000-000000000012'],
+     ['CARTON','00000000-0000-4000-8000-000000000011']].map(x=>x[1])){
+    await x.getByLabel('বিক্রয় ইউনিট (Piece / Pack / Box / Carton)').selectOption(selected);
+    await expect(x.getByRole('region',{name:'Verified exchange quote'})).toHaveCount(0);
+    await x.getByRole('button',{name:'মূল্য ও স্টক যাচাই'}).click();
+    await expect(x.getByText('MUS/ছোট-মূল্যের replacement quotation',{exact:false})).toBeVisible();
+    await expect(x.getByRole('button',{name:'যাচাইকৃত এক্সচেঞ্জ সম্পন্ন করুন'})).toBeDisabled();
+  }
+  expect(methods).toEqual([]);
+});

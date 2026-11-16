@@ -105,6 +105,7 @@ try{
   const {createCanonicalExchangeWriterPorts,readCommittedG10ReceiptTx}=
     await import('../src/commerce/exchange-canonical-writer-ports.js');
   const ports=createCanonicalExchangeWriterPorts();
+  const {readG10ExchangeQuoteTx}=await import('../src/commerce/exchange-quote-repository.js');
   const actor={id:ownerId,shopId:shop,role:'OWNER',name:'Synthetic owner',
     email:token+'-owner@example.invalid',shopName:'Synthetic Shop',
     activeUntil:new Date('2099-01-01'),subscriptionMode:'ONGOING',
@@ -133,6 +134,24 @@ try{
     recordedManualRefundNowMinor:'0',returnRestockable:true,
     originalReturnInspected:true
   });
+  const quoteInput=(id=original,line=originalLine)=>({
+    originalInvoiceId:id,originalInvoiceLineId:line,returnedQuantity:'1',
+    replacementProductId:newProduct,replacementQuantity:'1',
+    reason:'Synthetic inspected physical exchange',
+    originalReturnInspected:true,returnRestockable:true
+  });
+  const quote=await db.scopedTx(shop,tx=>readG10ExchangeQuoteTx(tx,actor,quoteInput()),
+    {isolation:'REPEATABLE READ',readOnly:true});
+  assert.equal(quote.verified,true);
+  assert.equal(quote.returnedCreditMinor,'5000');
+  assert.equal(quote.replacementTotalMinor,'6000');
+  assert.equal(quote.additionalCollectionMinor,'1000');
+  assert.equal(quote.postingAllowed,true);
+  assert.equal(quote.originalCOGSMinor,null);
+  await failCode(db.scopedTx(foreignShop,tx=>readG10ExchangeQuoteTx(tx,
+    {...actor,shopId:foreignShop},quoteInput()),
+    {isolation:'REPEATABLE READ',readOnly:true}),'G10_ORIGINAL_NOT_ELIGIBLE');
+  check('real PG18 authenticated read-only legacy quote and cross-shop denial');
   const key='agent06G10'+randomUUID().replace(/-/g,'');
   const invoke=(body=payload(),k=key,who=actor)=>
     scopedG10ExchangeTx(who.shopId,tx=>executeAtomicExchangeInTx(tx,who,body,k,ports));
@@ -305,6 +324,22 @@ try{
     "SELECT id FROM customers WHERE shop_id=$1 AND phone='+8801712345678'",[shop])))
     .rows[0].id;
   reportApp=await buildApp();
+  // QA-only route registration: A00 owns actual src/app.ts integration.
+  const {registerG10AtomicExchangeRoutes}=await import('../src/commerce/exchange-routes.js');
+  const {shopActor,activeSubscription}=await import('../src/auth.js');
+  registerG10AtomicExchangeRoutes(reportApp,{
+    requireShop:async(req,requestedShop)=>{
+      const authenticated=await shopActor(req,requestedShop);
+      if(!authenticated)throw Object.assign(new Error('Session/shop required'),
+        {code:'G10_SHOP_PERMISSION_DENIED',statusCode:403});
+      return authenticated;
+    },
+    requireActive:authenticated=>{
+      if(!activeSubscription(authenticated))
+        throw Object.assign(new Error('Subscription required'),
+          {code:'G10_SUBSCRIPTION_INACTIVE',statusCode:403});
+    }
+  });
   const route='/api/shops/'+shop;
   const inject=(path,bearer,method='GET')=>reportApp.inject({method,
     url:path,headers:bearer?{cookie:'ozzyl_session='+bearer}:{}});
@@ -569,6 +604,31 @@ try{
 
   // Next invoice for testing compensation rollback under actual stock writer.
   const next=await one(),nextId=next.order.invoiceId,nextLine=next.order.lineItems[0].id;
+  const httpQuote=await reportApp.inject({
+    method:'POST',url:route+'/exchanges/quote',
+    headers:{cookie:'ozzyl_session='+ownerBearer},
+    payload:quoteInput(nextId,nextLine)});
+  assert.equal(httpQuote.statusCode,200,httpQuote.body);
+  assert.equal(httpQuote.json().returnedCreditMinor,'5000');
+  assert.equal(httpQuote.json().replacementTotalMinor,'6000');
+  const notAllowed=await reportApp.inject({
+    method:'POST',url:route+'/exchanges/quote',
+    headers:{cookie:'ozzyl_session='+cashierBearer},
+    payload:quoteInput(nextId,nextLine)});
+  assert.equal(notAllowed.statusCode,403,notAllowed.body);
+  const unknownShop=await reportApp.inject({
+    method:'POST',url:'/api/shops/'+foreignShop+'/exchanges/quote',
+    headers:{cookie:'ozzyl_session='+ownerBearer},
+    payload:quoteInput(nextId,nextLine)});
+  assert.equal(unknownShop.statusCode,404,unknownShop.body);
+  const anonQuote=await reportApp.inject({
+    method:'POST',url:route+'/exchanges/quote',
+    payload:quoteInput(nextId,nextLine)});
+  assert.equal(anonQuote.statusCode,403,anonQuote.body);
+  const realBrowserQuote=await browserFetch(ownerPage,route+'/exchanges/quote');
+  assert.equal(realBrowserQuote.status,404); // quote never reads from an anonymous GET
+  check('real cookie-authenticated Fastify G10 read-only quote: owner OK, cashier/cross-shop/anonymous denied');
+
   await owner.query(`CREATE FUNCTION a06_g10_reject_refund() RETURNS trigger
     LANGUAGE plpgsql AS $$
     BEGIN IF NEW.method='EXCHANGE_CREDIT' THEN
@@ -637,6 +697,11 @@ try{
   if(couponTable.rows[0].present===null)
     await owner.query(sqlRead('../sql/065_g11_coupon_financial_ledger.sql'));
   const couponInvoice=await one({discountMinor:1,paidMinor:9999});
+  const discountedQuote=await db.scopedTx(shop,tx=>readG10ExchangeQuoteTx(
+    tx,actor,quoteInput(couponInvoice.order.invoiceId,couponInvoice.order.lineItems[0].id)),
+    {isolation:'REPEATABLE READ',readOnly:true});
+  assert.equal(discountedQuote.returnedCreditMinor,'4999');
+  check('quote uses original immutable discounted line amount, not current product price');
   const couponCustomer=(await owner.query(
     "SELECT customer_id FROM invoices WHERE shop_id=$1 AND id=$2",
     [shop,couponInvoice.order.invoiceId])).rows[0].customer_id;
@@ -686,6 +751,51 @@ try{
     'agent06G10'+randomUUID().replace(/-/g,''),{
       ...actor,id:revokedCashier,role:'CASHIER'}),'FORBIDDEN');
   check('inactive/revoked cashier actor cannot exchange even with stale cached shop');
+
+  // A00 MUS087/088 are NOT on source main. Read and apply them ONLY inside
+  // this disposable PG18 to prove the quote's optional profile adapter.
+  // Never mount a G10 MUS POST writer until canonical MUS checkout integrates.
+  const musRef='origin/integration/a00-mus-release-review-20261115:sql/';
+  await owner.query(must('git',['show',musRef+'087_product_selling_unit_profiles.sql']));
+  await owner.query(must('git',['show',musRef+'088_invoice_selling_unit_snapshots.sql']));
+  const musReplacement=randomUUID();
+  await owner.query(`INSERT INTO catalog_products
+    (shop_id,id,name,unit_price_minor,active,track_stock,stock_on_hand,unit_code)
+    VALUES($1,$2,'G10 QA MUS PROFILE',900,true,true,240,'PCS')`,
+    [shop,musReplacement]);
+  for(const [code,factor,unitPrice] of [
+    ['PACK',6,3300],['BOX',12,6300],['CARTON',120,62000]
+  ]){
+    await owner.query(`INSERT INTO product_selling_units
+      (shop_id,product_id,code,label,base_units_per_unit,retail_price_minor)
+      VALUES($1,$2,$3,$3,$4,$5)`,
+      [shop,musReplacement,code,factor,unitPrice]);
+  }
+  for(const [code,expectedBase,expectedTotal] of [
+    ['PACK','6','3300'],['BOX','12','6300'],['CARTON','120','62000']
+  ]){
+    const fresh=await one(),originalId=fresh.order.invoiceId;
+    const lineId=fresh.order.lineItems[0].id;
+    const profile=(await db.scopedTx(shop,tx=>tx.query(`
+      SELECT id FROM product_selling_units
+      WHERE shop_id=$1 AND product_id=$2 AND code=$3`,
+      [shop,musReplacement,code]))).rows[0].id;
+    const selected=await db.scopedTx(shop,tx=>readG10ExchangeQuoteTx(
+      tx,actor,{...quoteInput(originalId,lineId),replacementProductId:musReplacement,
+        replacementSellingUnitId:profile}),
+      {isolation:'REPEATABLE READ',readOnly:true});
+    assert.equal(selected.replacementSellingUnitCode,code);
+    assert.equal(selected.replacementBaseUnits,expectedBase);
+    assert.equal(selected.replacementTotalMinor,expectedTotal);
+    assert.equal(selected.postingAllowed,false);
+    assert.equal(selected.reason,'G10_MUS_OR_SPLIT_WRITER_A00_PENDING');
+    await failCode(db.scopedTx(foreignShop,tx=>readG10ExchangeQuoteTx(tx,
+      {...actor,shopId:foreignShop},{
+        ...quoteInput(originalId,lineId),replacementProductId:musReplacement,
+        replacementSellingUnitId:profile
+      }),{isolation:'REPEATABLE READ',readOnly:true}),'G10_ORIGINAL_NOT_ELIGIBLE');
+  }
+  check('real PG18 optional A00 087/088 PACK BOX CARTON snapshot quote factors and cross-shop denial; posting blocked');
 
   await owner.query('UPDATE memberships SET active=false WHERE shop_id=$1 AND user_id=$2',[shop,ownerId]);
   await failCode(invoke(payload(nextId,nextLine),

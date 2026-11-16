@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   g10DraftFingerprint,g10PostingBlocker,g10AtomicBody,
-  postG10AtomicExchange,readG10CommittedReceipt,type G10ExchangeDraft,type G10ServerQuote
+  postG10AtomicExchange,readG10CommittedReceipt,requestG10Quote,
+  type G10ExchangeDraft,type G10ServerQuote
 } from '../web/commerce/g10-exchange-client.js';
 
 const id=(n:number)=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
@@ -81,4 +82,45 @@ test('G10 client posts one request with key; receipt recovery GET never mutates'
     assert.equal(requests[0].key,key);
     assert.equal(JSON.parse(requests[0].body!).intent.originalInvoiceId,originalId);
   }finally{globalThis.fetch=before;}
+});
+
+test('G10 MUS profile preview invalidates old quote and forbids unintegrated pack posting',()=>{
+  const sellingUnitId=id(10);
+  const selected={...draft,replacementSellingUnitId:sellingUnitId};
+  assert.notEqual(g10DraftFingerprint(selected),g10DraftFingerprint(draft));
+  assert.equal(blocker({draft:selected}),'G10_REQUOTE_REQUIRED');
+  assert.equal(blocker({draft:selected,
+    quotedDraftFingerprint:g10DraftFingerprint(selected),
+    quote:{...quote,replacementSellingUnitId:sellingUnitId,postingAllowed:true}}),
+    'G10_MUS_POST_WRITER_NOT_CERTIFIED');
+  assert.equal(blocker({quote:{...quote,replacementSellingUnitId:sellingUnitId}}),
+    'G10_REQUOTE_REQUIRED');
+});
+test('G10 quote transmits only authenticated IDs, quantities and inspection; never client money',async()=>{
+  const previous=globalThis.fetch;
+  const requests:Array<{url:string;method:string;body:string;credentials:string|undefined}>=[];
+  globalThis.fetch=(async(url:RequestInfo|URL,opts?:RequestInit)=>{
+    requests.push({url:String(url),method:String(opts?.method),
+      body:String(opts?.body),credentials:opts?.credentials});
+    return Response.json({...quote,replacementSellingUnitId:id(10),
+      postingAllowed:false,reason:'G10_MUS_OR_SPLIT_WRITER_A00_PENDING'});
+  }) as typeof fetch;
+  try{
+    const selected={...draft,replacementSellingUnitId:id(10)};
+    const actual=await requestG10Quote(shopId,selected);
+    assert.equal(actual.verified,true);
+    assert.equal(actual.postingAllowed,false);
+    assert.equal(requests[0].method,'POST');
+    assert.equal(requests[0].credentials,'same-origin');
+    assert.match(requests[0].url,/\/exchanges\/quote$/);
+    const body=JSON.parse(requests[0].body);
+    assert.equal(body.replacementSellingUnitId,id(10));
+    assert.equal(body.returnRestockable,true);
+    assert.equal(body.collectedNowMinor,undefined);
+    assert.equal(body.expectedReplacementUnitPriceMinor,undefined);
+    assert.equal(body.originalCOGSMinor,undefined);
+    await assert.rejects(()=>requestG10Quote(shopId,{...draft,
+      replacementSellingUnitId:'untrusted-unit'}),/G10_QUOTE_INPUT_INVALID/);
+    assert.equal(requests.length,1);
+  }finally{globalThis.fetch=previous;}
 });
