@@ -112,14 +112,13 @@ export function g16PlanReceipt(
   if(applied>pending)fail('G16_OVER_RECEIPT');
   const destinationPhysical=safeAdd(destination.physicalBase,amounts[0],'G16_DESTINATION_OVERFLOW');
   const quarantinePhysical=safeAdd(quarantine.physicalBase,amounts[1],'G16_QUARANTINE_OVERFLOW');
-  const next:Object=Object.freeze({
+  const newProgress:G16TransferProgress=Object.freeze({
     ...progress,
     acceptedBase:safeAdd(progress.acceptedBase,amounts[0],'G16_ACCEPTED_OVERFLOW'),
     quarantinedBase:safeAdd(progress.quarantinedBase,amounts[1],'G16_QUARANTINE_OVERFLOW'),
     lostBase:safeAdd(progress.lostBase,amounts[2],'G16_LOST_OVERFLOW'),
     returnedBase:safeAdd(progress.returnedBase,amounts[3],'G16_RETURN_OVERFLOW')
   });
-  const newProgress=next as G16TransferProgress;
   return {
     progress:newProgress,
     destinationAfter:Object.freeze({...destination,physicalBase:destinationPhysical}),
