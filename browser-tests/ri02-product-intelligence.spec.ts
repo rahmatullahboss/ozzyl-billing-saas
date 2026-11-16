@@ -3,6 +3,8 @@ import {test,expect} from '@playwright/test';
 test('RI02 owner panel: Dhaka 30/60/90, reorder, pagination and 390px width',async({page})=>{
   test.skip(test.info().project.name!=='ri02-chrome',
     'Run this isolated component harness with ri02-product-intelligence.config.ts');
+  page.on('pageerror',error=>console.error('RI02_CLIENT_EXCEPTION',error.stack));
+  page.on('console',message=>{if(message.type()==='error')console.error('RI02_CLIENT_CONSOLE',message.text());});
   await page.setViewportSize({width:390,height:844});
   const queries:string[]=[];
   await page.route('**/api/shops/*/retail/product-intelligence?**',async route=>{
@@ -23,7 +25,7 @@ test('RI02 owner panel: Dhaka 30/60/90, reorder, pagination and 390px width',asy
     const report={
       asOf:'2026-11-10T04:00:00Z',timezone:'Asia/Dhaka',from:'2026-10-12',to:'2026-11-10',
       windowDays:Number(qs.get('windowDays')||30),observedWindow:'CURRENT_DAY_INCLUSIVE',
-      demandBasis:'DELIVERED_NET_OF_RECEIVED_RETURNS',scope:'ACTIVE_TRACKED_ONLY',
+      demandBasis:'PHYSICAL_STOCK_MOVEMENTS_NET_OF_RESTOCK',scope:'ACTIVE_TRACKED_ONLY',
       page:Number(qs.get('page')||1),pageSize:20,total:21,pages:2,
       assumptions:{minimumHistoryDays:30,coverageDays:30,leadTimeDays:7,safetyDays:3,
         verifiedSupplierLeadTime:false},products:[unit]

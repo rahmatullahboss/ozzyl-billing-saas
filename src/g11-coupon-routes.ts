@@ -17,6 +17,9 @@ import {
 } from './g11-coupon-pg-repository.js';
 import {CouponPostingError} from './g11-coupon-checkout-contract.js';
 import {calculateLines} from './money.js';
+import {configureG11CouponScopeTx,readG11CouponScopeTx} from './g11-coupon-eligibility-repository.js';
+import {G11CouponScopeError} from '../shared/g11-coupon-eligibility.js';
+import {assertG11CouponActorTx} from './g11-coupon-pg-repository.js';
 const uuid=z.uuid();
 const params=z.strictObject({shopId:uuid});
 const offerParams=params.extend({offerId:uuid});
@@ -31,6 +34,13 @@ const draft=z.strictObject({
   endsAt:z.string().datetime({offset:true}),
   campaignUseLimit:z.string().regex(/^[1-9][0-9]{0,8}$/),
   customerUseLimit:z.string().regex(/^[1-9][0-9]{0,8}$/)
+});
+const scopeDraft=z.strictObject({
+  mode:z.enum(['ALL','PRODUCT','CATEGORY','PRODUCT_OR_CATEGORY']),
+  productIds:z.array(uuid).max(100),categoryIds:z.array(uuid).max(100),
+  seasonCode:z.string().regex(/^[A-Z0-9_-]{2,32}$/).nullable(),
+  seasonStartsAt:z.string().datetime({offset:true}).nullable(),
+  seasonEndsAt:z.string().datetime({offset:true}).nullable()
 });
 const preview=z.strictObject({
   customerId:uuid,
@@ -72,6 +82,8 @@ async function handle<T>(fn:()=>Promise<T>,reply:{code:(v:number)=>{send:(x:unkn
   catch(error){
     if(error instanceof ZodError)
       return reply.code(422).send({code:'G11_COUPON_SCHEMA_INVALID',message:'কুপন তথ্য সঠিক নয়'});
+    if(error instanceof G11CouponScopeError)
+      return reply.code(409).send({code:error.code,message:'কুপন পণ্য/ক্যাটাগরি/সিজন নিয়ম যাচাই হয়নি'});
     if(error instanceof CouponPostingError)
       return reply.code(409).send({code:error.code,message:'কুপন শর্ত বা অনুমতি যাচাই করা যায়নি'});
     if(error instanceof HttpError)
@@ -96,7 +108,8 @@ export function registerG11CouponRoutes(app:FastifyInstance){
       const {shopId}=params.parse(request.params);
       await member(request,shopId,false);
       return {ledgerPresent:g11CouponLedgerPresent(),managementEnabled:manageEnabled(),
-        postingEnabled:g11CouponPostingEnabled()};
+        postingEnabled:g11CouponPostingEnabled(),
+        eligibilitySchemaPresent:process.env.G11_COUPON_ELIGIBILITY_SCHEMA_PRESENT==='true'};
     },reply)
   );
   app.get('/api/shops/:shopId/g11/coupons',async(request,reply)=>
@@ -140,6 +153,37 @@ export function registerG11CouponRoutes(app:FastifyInstance){
       return reply.code(201).send({offer});
     },reply)
   );
+  // Draft eligibility is stored separately from the immutable 065 offer.
+  // The owner must configure all targets BEFORE the first activation.
+  app.get('/api/shops/:shopId/g11/coupons/:offerId/scope',async(request,reply)=>
+    handle(async()=>{
+      const {shopId,offerId}=offerParams.parse(request.params);
+      await member(request,shopId,true);requireManage();
+      if(process.env.G11_COUPON_ELIGIBILITY_SCHEMA_PRESENT!=='true')
+        throw new HttpError(409,'G11_SCOPE_NOT_ACTIVATED','কুপন স্কোপ মাইগ্রেশন সক্রিয় নয়');
+      return {scope:await scopedG11CouponCheckoutTx(shopId,tx=>
+        readG11CouponScopeTx(tx,shopId,offerId))};
+    },reply)
+  );
+  app.put('/api/shops/:shopId/g11/coupons/:offerId/scope',async(request,reply)=>
+    handle(async()=>{
+      const {shopId,offerId}=offerParams.parse(request.params);
+      csrf(request);
+      const m=await member(request,shopId,true);requireManage();
+      const body=scopeDraft.parse(request.body);
+      const scope=await scopedG11CouponCheckoutTx(shopId,async tx=>{
+        await assertG11CouponActorTx(tx,actor(m),true);
+        const saved=await configureG11CouponScopeTx(tx,shopId,offerId,body);
+        await tx.query(`INSERT INTO audit_events(shop_id,user_id,action,target_id,detail)
+          VALUES($1,$2,'G11_COUPON_SCOPE_CONFIGURED',$3,$4::jsonb)`,
+          [shopId,m.id,offerId,JSON.stringify({mode:saved.mode,
+            productCount:saved.productIds.length,categoryCount:saved.categoryIds.length,
+            seasonCode:saved.seasonCode})]);
+        return saved;
+      });
+      return {scope};
+    },reply)
+  );
   for(const action of ['activate','close'] as const){
     app.post('/api/shops/:shopId/g11/coupons/:offerId/'+action,
       {config:{rateLimit:{max:12,timeWindow:'1 hour'}}},
@@ -181,6 +225,9 @@ export function registerG11CouponRoutes(app:FastifyInstance){
           customerId:data.customerId,code:data.couponCode,
           authoritativeSubtotalMinor:String(computed.totalMinor),
           authoritativeEligibleSubtotalMinor:String(computed.totalMinor),
+          authoritativeLines:computed.lines.map((line,i)=>({
+            productId:data.lines[i].productId??null,lineTotalMinor:String(line.lineTotalMinor)
+          })),
           existingManualDiscountMinor:'0'
         }));
       reply.header('cache-control','private, no-store');

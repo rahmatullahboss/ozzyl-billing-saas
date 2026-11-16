@@ -1,4 +1,6 @@
 import {test,expect} from '@playwright/test';
+import {summarizeVerifiedDailyMonthly,serializeVerifiedMarginsCsv}
+  from '../src/retail/ri06-daily-monthly-service.js';
 
 const url='/browser-tests/ri06-verified-margin-harness.html';
 test.beforeEach(async({page})=>{
@@ -220,4 +222,61 @@ test('G14 contradictory comparison coverage is rejected before rendering money',
   await page.getByRole('button',{name:'৩০/৬০/৯০ দিনের তুলনা যাচাই করুন'}).click();
   await expect(page.locator('.ri06-margin-comparison').getByRole('alert')).toContainText('সময়সীমার তুলনার তথ্য মেলেনি');
   await expect(page.locator('.ri06-margin-comparison table')).toHaveCount(0);
+});
+
+test('RI06 Owner daily/monthly report is opt-in, rejects UNKNOWN as profit and exports CSV',async({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  const rows=[
+    {invoiceId:'a',issuedAt:'2026-11-15T08:00:00Z',coverage:'KNOWN' as const,
+      netRevenueMinor:'1000',netPhysicalCogsMinor:'400',grossMarginMinor:'600'},
+    {invoiceId:'b',issuedAt:'2026-10-31T17:59:59Z',coverage:'KNOWN' as const,
+      netRevenueMinor:'500',netPhysicalCogsMinor:'200',grossMarginMinor:'300'},
+    {invoiceId:'c',issuedAt:'2026-10-31T18:00:00Z',coverage:'MISSING_SALE_COGS' as const,
+      netRevenueMinor:null,netPhysicalCogsMinor:null,grossMarginMinor:null}
+  ];
+  const server={
+    ...summarizeVerifiedDailyMonthly(rows,'2026-11-15','2026-11-15T13:00:00.000Z',90),
+    totalInvoices:'3',scanLimit:1000,scannedInvoices:3,monetaryTotalsAvailable:true
+  };
+  let scans=0,csvCalls=0;
+  await page.route('**/api/shops/*/retail/cogs/verified-daily-monthly?**',async route=>{
+    const query=new URL(route.request().url()).searchParams;
+    if(query.get('format')==='monthly-csv'){
+      csvCalls++;
+      return route.fulfill({status:200,contentType:'text/csv',
+        body:serializeVerifiedMarginsCsv(server,'MONTHLY')});
+    }
+    scans++;
+    return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(server)});
+  });
+  await page.goto(url);
+  await expect(page.getByRole('heading',{name:'দিন ও মাসভিত্তিক প্রমাণিত গ্রস মার্জিন'})).toBeVisible();
+  expect(scans).toBe(0,'No 180-day scan without explicit Owner click');
+  await page.getByRole('button',{name:'দিন/মাস রিপোর্ট যাচাই করুন'}).click();
+  await expect(page.getByText('সম্পূর্ণ সময়ের গ্রস মার্জিন: UNKNOWN')).toBeVisible();
+  await expect(page.getByText('প্রমাণিত বিলের উপ-মোট: ৳৯.00')).toBeVisible();
+  await expect(page.getByText('মাসভিত্তিক',{exact:true})).toBeVisible();
+  expect(scans).toBe(1);
+  await page.getByRole('button',{name:'মাসভিত্তিক CSV'}).click();
+  await expect.poll(()=>csvCalls).toBe(1);
+  const width=await page.evaluate(()=>({
+    viewport:window.innerWidth,scroll:document.documentElement.scrollWidth
+  }));
+  expect(width.scroll).toBeLessThanOrEqual(width.viewport);
+});
+
+test('RI06 daily/monthly browser rejects contradictory bucket money and hides tables',async({page})=>{
+  const row={invoiceId:'x',issuedAt:'2026-11-15T08:00:00Z',coverage:'MISSING_SALE_COGS' as const,
+    netRevenueMinor:null,netPhysicalCogsMinor:null,grossMarginMinor:null};
+  const forged={
+    ...summarizeVerifiedDailyMonthly([row],'2026-11-15','2026-11-15T13:00:00.000Z',90),
+    totalInvoices:'1',scanLimit:1000,scannedInvoices:1,monetaryTotalsAvailable:true
+  };
+  forged.periodTotals.fullPeriodGrossMarginMinor='0';
+  await page.route('**/api/shops/*/retail/cogs/verified-daily-monthly?**',async route=>
+    route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(forged)}));
+  await page.goto(url);
+  await page.getByRole('button',{name:'দিন/মাস রিপোর্ট যাচাই করুন'}).click();
+  await expect(page.getByRole('alert')).toContainText('দিন, মাস ও সম্পূর্ণ সময়সীমার হিসাব মেলেনি');
+  await expect(page.locator('.ri06-calendar-panel table')).toHaveCount(0);
 });

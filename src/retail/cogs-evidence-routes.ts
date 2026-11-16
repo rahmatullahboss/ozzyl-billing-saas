@@ -6,6 +6,8 @@ import {actorFromRequest,shopActor,activeSubscription} from '../auth.js';
 import {scopedTx} from '../db.js';
 import {loadVerifiedMarginPage} from './ri06-verified-margin-service.js';
 import {loadVerifiedMarginComparisons} from './ri06-period-comparison.js';
+import {loadVerifiedDailyMonthlyMargins,serializeVerifiedMarginsCsv}
+  from './ri06-daily-monthly-service.js';
 
 export class CogsHttpError extends Error{
   constructor(readonly statusCode:number,readonly code:string,message:string){
@@ -20,6 +22,10 @@ const marginQuery=z.strictObject({
   days:z.coerce.number().int().refine(v=>v===30||v===60||v===90).default(30),
   page:z.coerce.number().int().min(1).max(10000).default(1),
   limit:z.coerce.number().int().min(1).max(25).default(20)
+});
+const dailyMonthlyQuery=z.strictObject({
+  days:z.coerce.number().int().refine(v=>[30,60,90,180].includes(v)).default(90),
+  format:z.enum(['json','daily-csv','monthly-csv']).default('json')
 });
 const opening=z.strictObject({
   productId:z.uuid(),
@@ -93,6 +99,35 @@ function sourceSnapshot(shopId:string,invoiceId:string,evt:StockEvent):CogsCostS
 }
 
 export function registerCogsEvidenceRoutes(app:FastifyInstance):void{
+  // Read-only, source-backed grouped margin. Existing stock/money writers remain
+  // authoritative. The scan is bounded to 1000 invoices / past 180 Dhaka days.
+  app.get('/api/shops/:shopId/retail/cogs/verified-daily-monthly',
+    {config:{rateLimit:{max:3,timeWindow:'1 minute'}}},async(request,reply)=>{
+    try{
+      const {shopId}=params.parse(request.params),actor=await owner(request,shopId);
+      const query=dailyMonthlyQuery.parse(request.query);
+      const report=await scopedTx(shopId,async tx=>{
+        await enforceOwnerInTx(tx,shopId,actor.id);
+        return loadVerifiedDailyMonthlyMargins(tx,shopId,query.days as 30|60|90|180);
+      },{isolation:'REPEATABLE READ',readOnly:true});
+      if(query.format==='json')return report;
+      if(report.reportState!=='COMPLETE_SCAN')
+        return reply.code(409).send({code:'RI06_SOURCE_SCAN_TOO_LARGE',
+          message:'নিরাপদ ১৮০ দিনের স্ক্যান সীমা অতিক্রম করেছে; সম্পূর্ণ রপ্তানি সম্ভব নয়'});
+      const granularity=query.format==='daily-csv'?'DAILY':'MONTHLY';
+      reply.header('Content-Type','text/csv; charset=utf-8');
+      reply.header('Content-Disposition',
+        'attachment; filename="verified-gross-margin-'+granularity.toLowerCase()+'-'+
+          report.asOfDhakaDate+'.csv"');
+      reply.header('Cache-Control','private, no-store');
+      return serializeVerifiedMarginsCsv(report,granularity);
+    }catch(error){
+      if(error instanceof Error&&error.message.startsWith('RI06_'))
+        return reply.code(409).send({code:'RI06_UNVERIFIED_EVIDENCE',
+          message:'অসম্পূর্ণ বা অসংগত মূল তথ্যের কারণে রিপোর্ট দেখানো যাচ্ছে না'});
+      return failure(reply,error);
+    }
+  });
   app.get('/api/shops/:shopId/retail/cogs/verified-margin-comparison',
     {config:{rateLimit:{max:3,timeWindow:'1 minute'}}},async(request,reply)=>{
     try{

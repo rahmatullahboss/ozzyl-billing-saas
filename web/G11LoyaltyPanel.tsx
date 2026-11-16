@@ -12,6 +12,9 @@ type Overview={membership:Member|null;policy:Policy;balance:{
 };history:Array<{kind:string;pointsDelta:string;invoiceId:string|null;
   recordedAt:string;expiresAt:string|null}>;referralCode:string|null};
 type Status={schemaPresent:boolean;managementEnabled:boolean;postingEnabled:boolean};
+type OwnerDashboard={members:{customers:string;silver:string;gold:string;vip:string;wholesale:string};
+  points:{available:string;debt:string;expiredPending:string;earned:string;
+    referralEarned:string;redeemed:string;expired:string};referrals:string};
 type PriceRule={productId:string;productName:string;ruleKind:'TIER'|'WHOLESALE';
   segment:string;unitPriceMinor:string;active:boolean};
 type Product={id:string;name:string;unitPriceMinor:number;active:boolean};
@@ -120,6 +123,7 @@ export function G11LoyaltyPricingManager({shopId,owner}:{shopId:string;owner:boo
   const {language}=useLanguage();const bn=language==='bn';
   const [status,setStatus]=useState<Status|null>(null),[policy,setPolicy]=useState<Policy|null>(null);
   const [rules,setRules]=useState<PriceRule[]>([]),[products,setProducts]=useState<Product[]>([]);
+  const [dashboard,setDashboard]=useState<OwnerDashboard|null>(null);
   const [productId,setProductId]=useState(''),[ruleKind,setRuleKind]=useState<'TIER'|'WHOLESALE'>('WHOLESALE');
   const [segment,setSegment]=useState('WHOLESALE'),[price,setPrice]=useState('');
   const [error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false);
@@ -127,9 +131,10 @@ export function G11LoyaltyPricingManager({shopId,owner}:{shopId:string;owner:boo
   async function refresh(){
     const s=await api<Status>(base+'/status');setStatus(s);
     if(!s.schemaPresent)return;
-    const [p,r]=await Promise.all([
-      api<{policy:Policy}>(base+'/policy'),api<{rules:PriceRule[]}>(base+'/prices')]);
-    setPolicy(p.policy);setRules(r.rules);
+    const [p,r,d]=await Promise.all([
+      api<{policy:Policy}>(base+'/policy'),api<{rules:PriceRule[]}>(base+'/prices'),
+      api<OwnerDashboard>(base+'/dashboard')]);
+    setPolicy(p.policy);setRules(r.rules);setDashboard(d);
   }
   useEffect(()=>{
     if(!owner)return;
@@ -152,6 +157,22 @@ export function G11LoyaltyPricingManager({shopId,owner}:{shopId:string;owner:boo
     {error&&<p className="alert error" role="alert">{error}</p>}
     {notice&&<p className="alert success" role="status">{notice}</p>}
     {!status?.schemaPresent&&<p>{bn?'মাইগ্রেশন রিজার্ভ ও অনুমোদন সাপেক্ষে সক্রিয় হবে।':'Pending schema migration and activation.'}</p>}
+    {dashboard&&<section aria-label="Loyalty owner dashboard" data-testid="g11-owner-dashboard">
+      <h3>{bn?'লয়্যালটি সারাংশ':'Loyalty overview'}</h3>
+      <p>{bn?'মোট সদস্য':'Members'}: {dashboard.members.customers}
+        {' · '}Silver: {dashboard.members.silver}
+        {' · '}Gold: {dashboard.members.gold}
+        {' · '}VIP: {dashboard.members.vip}
+        {' · '}{bn?'পাইকারি':'Wholesale'}: {dashboard.members.wholesale}</p>
+      <p>{bn?'ব্যবহারযোগ্য পয়েন্ট':'Redeemable points'}: {dashboard.points.available}
+        {' · '}{bn?'পয়েন্টের সমন্বয়':'Adjustment debt'}: {dashboard.points.debt}
+        {' · '}{bn?'মেয়াদোত্তীর্ণ (পোস্ট বাকি)':'Expired (pending)'}: {dashboard.points.expiredPending}</p>
+      <p>{bn?'মোট অর্জিত':'Earned'}: {dashboard.points.earned}
+        {' · '}{bn?'ব্যবহৃত':'Redeemed'}: {dashboard.points.redeemed}
+        {' · '}{bn?'রেফারেল বোনাস':'Referral points'}: {dashboard.points.referralEarned}
+        {' · '}{bn?'যোগ্য রেফারেল':'Qualified referrals'}: {dashboard.referrals}</p>
+      <small>{bn?'পয়েন্ট নগদ টাকা, বিক্রয় বা বকেয়া নয়।':'Points are not cash, revenue or receivables.'}</small>
+    </section>}
     {policy&&<><label className="g11-loyalty-enable">
       <input type="checkbox" disabled={busy||!status?.managementEnabled} checked={policy.enabled}
         onChange={e=>void save(base+'/policy',{...policy,enabled:e.target.checked})}/>
