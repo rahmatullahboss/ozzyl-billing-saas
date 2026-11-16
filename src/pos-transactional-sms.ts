@@ -69,7 +69,8 @@ async function eligibleCustomer(tx:Tx,shopId:string,invoiceId:string){
   const r=await tx.query(
     'SELECT i.id,i.status,i.customer_id,i.total_minor::text,i.invoice_no::text,'+
     'i.delivery_stage,i.tracked_order,c.phone,c.active,s.name AS shop_name,'+
-    'COALESCE(p.suppressed,false) AS suppressed '+
+    'COALESCE(p.suppressed,true) AS suppressed,'+
+    'COALESCE(p.consent_granted,false) AS consent_granted '+
     'FROM invoices i JOIN customers c ON c.shop_id=i.shop_id AND c.id=i.customer_id '+
     'JOIN shops s ON s.id=i.shop_id '+
     'LEFT JOIN pos_sms_suppressions p ON p.shop_id=i.shop_id AND p.customer_id=c.id '+
@@ -86,7 +87,8 @@ export async function enqueuePosSmsEvent(tx:Tx,input:Readonly<{
   if(!isApproved(cfg))return false;
   const i=await eligibleCustomer(tx,input.shopId,input.invoiceId);
   if(!i||i.status!=='POSTED'||i.delivery_stage==='CANCELLED'||
-    !i.active||i.suppressed||!normalizedBdPhone(i.phone))return false;
+    !i.active||i.suppressed||!i.consent_granted||
+    !normalizedBdPhone(i.phone))return false;
   const isEmi=input.event.startsWith('EMI_')&&input.event!=='EMI_COMPLETED';
   if(isEmi&&(!input.emiPlanId||!input.revision||!input.installmentNo||!input.dueOn))
     throw new Error('SMS_EMI_EVIDENCE_REQUIRED');
@@ -199,7 +201,7 @@ async function claim(tx:Tx,shopId:string,deps:SmsDependencies,now:Date):Promise<
   let reason:string|null=!i?'NO_CUSTOMER':
     i.status!=='POSTED'?'INVOICE_INACTIVE':
     i.delivery_stage==='CANCELLED'?'DELIVERY_CANCELLED':
-    !i.active||i.suppressed?'RECIPIENT_SUPPRESSED':
+    !i.active||i.suppressed||!i.consent_granted?'RECIPIENT_SUPPRESSED':
     !normalizedBdPhone(i.phone)||digestPhone(i.phone)!==job.phone_sha256?
       'PHONE_CHANGED':null;
   let amount=BigInt(job.amount_minor);
@@ -213,7 +215,7 @@ async function claim(tx:Tx,shopId:string,deps:SmsDependencies,now:Date):Promise<
       installmentRemainingMinor:part?.remainingMinor??0,
       invoiceRemainingMinor:d.finances.remainingDueMinor,
       hasReturnsOrRefunds:d.finances.returnCreditMinor>0||d.finances.refundMinor>0,
-      customerActive:i.active,transactionAllowed:!i.suppressed,
+      customerActive:i.active,transactionAllowed:!i.suppressed&&i.consent_granted,
       phoneAtSend:i.phone,phoneAtQueue:i.phone
     });
     if(!valid||part?.dueOn!==String(job.due_on).slice(0,10))
@@ -371,7 +373,8 @@ export async function manuallyRetryFailedSms(tx:Tx,shopId:string,jobId:string,
   const j=r.rows[0] as Job|undefined;
   if(!j||j.state!=='FAILED')return false;
   const fresh=await eligibleCustomer(tx,shopId,j.invoice_id);
-  if(!fresh||fresh.status!=='POSTED'||fresh.suppressed||!fresh.active||
+  if(!fresh||fresh.status!=='POSTED'||fresh.suppressed||
+    !fresh.consent_granted||!fresh.active||
     !normalizedBdPhone(fresh.phone)||digestPhone(fresh.phone)!==j.phone_sha256)return false;
   const copied=await tx.query(
     'INSERT INTO pos_sms_outbox(shop_id,invoice_id,customer_id,emi_plan_id,'+
