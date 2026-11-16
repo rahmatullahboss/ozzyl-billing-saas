@@ -174,7 +174,8 @@ export async function postG10AtomicExchange(
     throw new G10ClientError('G10_IDEMPOTENCY_KEY_INVALID');
   const r=await fetch(requestPath(shopId),{
     method:'POST',credentials:'same-origin',cache:'no-store',
-    headers:{'content-type':'application/json','idempotency-key':key},
+    headers:{'content-type':'application/json','idempotency-key':key,
+      'x-ozzyl-client':'1'},
     body:JSON.stringify(g10AtomicBody(draft,quote))
   });
   return await parseResponse(r) as G10CommitReceipt;
@@ -197,7 +198,7 @@ export async function requestG10Quote(
     throw new G10ClientError('G10_QUOTE_INPUT_INVALID',422);
   const r=await fetch(requestPath(shopId)+'/quote',{
     method:'POST',credentials:'same-origin',cache:'no-store',
-    headers:{'content-type':'application/json'},
+    headers:{'content-type':'application/json','x-ozzyl-client':'1'},
     body:JSON.stringify({
       originalInvoiceId:draft.originalInvoiceId,
       originalInvoiceLineId:draft.originalInvoiceLineId,

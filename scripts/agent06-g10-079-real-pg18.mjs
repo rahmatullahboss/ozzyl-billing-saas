@@ -606,23 +606,24 @@ try{
   const next=await one(),nextId=next.order.invoiceId,nextLine=next.order.lineItems[0].id;
   const httpQuote=await reportApp.inject({
     method:'POST',url:route+'/exchanges/quote',
-    headers:{cookie:'ozzyl_session='+ownerBearer},
+    headers:{cookie:'ozzyl_session='+ownerBearer,'x-ozzyl-client':'1'},
     payload:quoteInput(nextId,nextLine)});
   assert.equal(httpQuote.statusCode,200,httpQuote.body);
   assert.equal(httpQuote.json().returnedCreditMinor,'5000');
   assert.equal(httpQuote.json().replacementTotalMinor,'6000');
   const notAllowed=await reportApp.inject({
     method:'POST',url:route+'/exchanges/quote',
-    headers:{cookie:'ozzyl_session='+cashierBearer},
+    headers:{cookie:'ozzyl_session='+cashierBearer,'x-ozzyl-client':'1'},
     payload:quoteInput(nextId,nextLine)});
   assert.equal(notAllowed.statusCode,403,notAllowed.body);
   const unknownShop=await reportApp.inject({
     method:'POST',url:'/api/shops/'+foreignShop+'/exchanges/quote',
-    headers:{cookie:'ozzyl_session='+ownerBearer},
+    headers:{cookie:'ozzyl_session='+ownerBearer,'x-ozzyl-client':'1'},
     payload:quoteInput(nextId,nextLine)});
   assert.equal(unknownShop.statusCode,404,unknownShop.body);
   const anonQuote=await reportApp.inject({
     method:'POST',url:route+'/exchanges/quote',
+    headers:{'x-ozzyl-client':'1'},
     payload:quoteInput(nextId,nextLine)});
   assert.equal(anonQuote.statusCode,403,anonQuote.body);
   const realBrowserQuote=await browserFetch(ownerPage,route+'/exchanges/quote');
