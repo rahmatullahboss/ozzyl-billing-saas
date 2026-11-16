@@ -130,5 +130,30 @@ Source: `integration/a00-crossshop-capabilities-20261116@ed390e62`
   one final six-shard full-system/Android release SHA signoff remain pending.
   Do not deploy this manifest until A00 resolves the namespace.
 
+## After-merge exact-branch Android / browser follow-up
+
+- Head before this documentation-only update:
+  `d22c1380691190c645e2450d5f7549e75d625d14`.
+  Dedicated merged source QA: 78/78 schema/checksum RLS and NOLOGIN
+  role controls PASS in real disposable PostgreSQL 18; independent
+  Serial and SMS real PG18 PASS and E06 actual Chrome/PG18 **11/11 PASS**.
+- Browser harnesses on this merged branch: Serial **3/3**, EMI **3/3**,
+  Digital Invoice **3/3** PASS (nine exact UI tests).
+- `npm run mobile:android:sync`: PASS, no tracked file changes.
+  `npm run mobile:android:release:preflight`: PASS.
+  `npx cap doctor android`: PASS.
+  `ANDROID_HOME=/opt/android-sdk ./gradlew :app:assembleDebug --offline`:
+  **BUILD SUCCESSFUL**, 112 tasks, source-compiled debug APK only.
+  The first attempt without `ANDROID_HOME` was correctly reported as
+  missing local SDK path, **not a source failure**. No release signing or
+  real handheld/barcode/thermal printer device was certified.
+- `native-1` full-system QA retry was refused because another program
+  held 127.0.0.1:55492. Nothing was killed, reset or overwritten.
+- **A00 release still HOLD**: MUS source proposes conflicting 087–094,
+  G10 downgrade physical payout/credit is not qualified, persisted
+  per-shop capability enrollment requires its own schema/owner/RLS
+  authority, external SMS provider and dedicated LOGIN/consent contract
+  are unapproved, and full six-shard/actual device UAT is incomplete.
+
 **Verdict: tested source-review integration; release HOLD, no main merge,
 production DB migration or live provider activation.**
