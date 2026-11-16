@@ -327,7 +327,8 @@ try{
   await owner.query(
     "UPDATE commerce_held_carts SET created_at=now()-interval '8 days',expires_at=now()-interval '1 day' WHERE shop_id=$1 AND id=$2",
     [shopA,draftId]);
-  await fails(read(cashier,draftId),'DRAFT_NOT_FOUND');
+  // Own expired draft is distinguishable from a foreign-shop/membership-hidden draft.
+  await fails(read(cashier,draftId),'DRAFT_EXPIRED');
   await fails(update(cashier,draftId,2,editor()),'DRAFT_EXPIRED');
   await fails(discard(shopOwner,draftId,2),'DRAFT_EXPIRED');
   check('expired draft cannot be read, updated or discarded');
