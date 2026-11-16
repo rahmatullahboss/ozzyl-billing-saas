@@ -34,10 +34,14 @@ test('owner query uses explicit tenant, status, delivery, return and page eviden
   assert.equal((params?.[2] as Date).toISOString(),'2026-10-11T18:00:00.000Z');
   assert.match(sql,/i\.shop_id=\$1::uuid/);
   assert.match(sql,/l\.shop_id=i\.shop_id/);
-  assert.match(sql,/rl\.shop_id=l\.shop_id/);
+  assert.match(sql,/movement\.shop_id=l\.shop_id/);
   assert.match(sql,/i\.status='POSTED'/);
+  assert.match(sql,/movement\.invoice_line_id=l\.id/);
   assert.match(sql,/i\.tracked_order THEN l\.delivered_quantity ELSE l\.quantity/);
-  assert.match(sql,/SUM\(rl\.received_quantity\)/);
+  assert.match(sql,/stock_movements m/);
+  assert.match(sql,/m\.created_at >=\$3::timestamptz/);
+  assert.match(sql,/unbacked_lines/);
+  assert.match(sql,/m\.kind IN \('RETURN','REFUND','VOID'\)/);
   assert.match(sql,/p\.track_stock=true/);
   assert.match(sql,/p\.stock_on_hand-p\.reserved_pieces/);
   assert.match(sql,/LIMIT \$7::int OFFSET \$8::int/);

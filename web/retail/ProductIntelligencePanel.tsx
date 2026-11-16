@@ -7,7 +7,7 @@ import './ProductIntelligencePanel.css';
 import {useLanguage,getStoredLanguage,translate} from '../i18n.js';
 
 const labelKeys:Record<MovementFilter, 'pi.all'|'pi.fast'|'pi.slow'|'pi.normal'|'pi.new'|'pi.unsold'|'pi.zero'|'pi.unknown'>={
-  ALL:'pi.all',FAST:'pi.fast',SLOW:'pi.slow',NORMAL:'pi.normal',NEW:'pi.new',UNSOLD:'pi.unsold',ZERO_SALES:'pi.zero',UNKNOWN:'pi.unknown'
+  ALL:'pi.all',FAST:'pi.fast',SLOW:'pi.slow',NORMAL:'pi.normal',NEW:'pi.new',UNSOLD:'pi.unsold',DEAD_STOCK:'pi.unsold',ZERO_SALES:'pi.zero',UNKNOWN:'pi.unknown'
 };
 const baseLabel=(unit:UnitCode)=>translate(unit==='PCS'?'pi.pieces':unit==='KG'||unit==='G'?'pi.grams':unit==='L'||unit==='ML'?'pi.ml':'pi.mm',getStoredLanguage());
 function BaseQuantity({value,unit}:{value:string;unit:UnitCode}){
@@ -18,11 +18,11 @@ function BaseQuantity({value,unit}:{value:string;unit:UnitCode}){
   </span>;
 }
 function ProductCard({item,report}:{item:ProductVelocityRow;report:ProductIntelligenceResponse}){
-  const {t,number}=useLanguage();
+  const {t,number,language}=useLanguage();
   return <article className="pi-product">
     <header>
       <div><strong>{item.name}</strong><small>{item.sku||t('pi.skuNone')} · {UNIT_LABEL[item.unitCode]} · {t('pi.catalogDays')} {number(item.ageDays)} {t('pi.days')}</small></div>
-      <span className={'pi-status pi-status-'+item.classification}>{t(labelKeys[item.classification])}</span>
+      <span className={'pi-status pi-status-'+item.classification}>{item.classification==='DEAD_STOCK'?(language==='bn'?'ডেড স্টক (৯০ দিন)':'Dead stock (90 days)'):t(labelKeys[item.classification])}</span>
     </header>
     <dl className="pi-data">
       <div><dt>{t('pi.onHand')}</dt><dd><BaseQuantity value={item.onHandBase} unit={item.unitCode}/></dd></div>
@@ -86,7 +86,7 @@ export function ProductIntelligencePanel({shopId}:{shopId:string}){
       </label>
       <label>{t('pi.kind')}
         <select value={view} onChange={e=>{setView(e.target.value as MovementFilter);setPage(1);}}>
-          {Object.entries(labelKeys).map(([key,label])=><option value={key} key={key}>{t(label)}</option>)}
+          {Object.entries(labelKeys).map(([key,label])=><option value={key} key={key}>{key==='DEAD_STOCK'?(language==='bn'?'ডেড স্টক (৯০ দিন)':'Dead stock (90 days)'):t(label)}</option>)}
         </select>
       </label>
       <form onSubmit={e=>{e.preventDefault();setPage(1);setSearch(searchText.trim());}}>
@@ -98,7 +98,7 @@ export function ProductIntelligencePanel({shopId}:{shopId:string}){
     <div role="status" aria-live="polite">{loading?t('pi.loading'):error}</div>
     {!loading&&!error&&report&&<>
       <p className="pi-caption">{report.from} – {report.to}, {t('pi.dhaka')} · {t('pi.serverTime')} {new Date(report.asOf).toLocaleString(language==='bn'?'bn-BD':'en-BD',{timeZone:'Asia/Dhaka'})}</p>
-      <p className="pi-muted">{t('pi.explainer')}</p>
+      <p className="pi-muted">{t('pi.explainer')} {language==='bn'?'চাহিদা ও পুনরায় অর্ডার করার পরামর্শ প্রকৃত SALE/RETURN/REFUND/VOID স্টক মুভমেন্টের তারিখ অনুযায়ী; পুরোনো মুভমেন্ট প্রমাণ না থাকলে পরামর্শ বন্ধ।':'Demand and reorder suggestions use dated physical stock movements; missing historical movement evidence disables suggestions.'}</p>
       {report.products.length===0?<div className="pi-empty">{t('pi.empty')}</div>:
         <div className="pi-grid">{report.products.map(item=>
           <ProductCard key={item.productId} item={item} report={report}/>)}</div>}

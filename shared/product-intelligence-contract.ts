@@ -1,7 +1,7 @@
 import {UNIT_SCALE,type UnitCode} from './quantity-units.js';
 
 export type VelocityWindow=30|60|90;
-export type ProductMovement='FAST'|'SLOW'|'NORMAL'|'NEW'|'UNSOLD'|'ZERO_SALES'|'UNKNOWN';
+export type ProductMovement='FAST'|'SLOW'|'NORMAL'|'NEW'|'UNSOLD'|'DEAD_STOCK'|'ZERO_SALES'|'UNKNOWN';
 export type MovementFilter='ALL'|ProductMovement;
 export type ProductIntelligenceFilters={
   windowDays:VelocityWindow;page:number;pageSize:number;view:MovementFilter;search:string
@@ -16,7 +16,7 @@ export type ProductVelocityRow={
 };
 export type ProductIntelligenceResponse={
   asOf:string;timezone:'Asia/Dhaka';from:string;to:string;windowDays:VelocityWindow;
-  observedWindow:'CURRENT_DAY_INCLUSIVE';demandBasis:'DELIVERED_NET_OF_RECEIVED_RETURNS';
+  observedWindow:'CURRENT_DAY_INCLUSIVE';demandBasis:'PHYSICAL_STOCK_MOVEMENTS_NET_OF_RESTOCK';
   scope:'ACTIVE_TRACKED_ONLY';page:number;pageSize:number;total:number;pages:number;
   assumptions:{minimumHistoryDays:30;coverageDays:30;leadTimeDays:7;safetyDays:3;verifiedSupplierLeadTime:false};
   products:ProductVelocityRow[];
@@ -90,7 +90,7 @@ export function classifyProduct(raw:RawProductVelocity,windowDays:VelocityWindow
   // These cutoffs are per-product selling unit (not a rank across KG vs PCS):
   // FAST >= 1 unit / observed day; SLOW > 0 and <=2 units per 30 observed days.
   const classification:ProductMovement=!valid?'UNKNOWN':newItem?'NEW':
-    quantity===0n?(available>0n?'UNSOLD':'ZERO_SALES'):
+    quantity===0n?(available>0n?(ageDays>=90&&windowDays===90?'DEAD_STOCK':'UNSOLD'):'ZERO_SALES'):
     quantity>=BigInt(observedDays)*1000n?'FAST':
     quantity*30n<=BigInt(observedDays)*2000n?'SLOW':'NORMAL';
   const canPreview=valid && ageDays>=30 && observedDays>=30 &&

@@ -1,5 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {isVerifiedMarginComparisonSnapshot,type ComparisonSnapshot} from './ri06-comparison-integrity.js';
+import {VerifiedDailyMonthlyMarginPanel} from './VerifiedDailyMonthlyMarginPanel.js';
 import './VerifiedGrossMarginPanel.css';
 
 type Coverage='KNOWN'|'VOID_OR_REFUNDED'|'NO_LINES'|'UNTRACKED_ITEM'|
@@ -259,6 +260,7 @@ export function VerifiedGrossMarginPanel({shopId}:{shopId:string}){
      <p className="ri06-margin-note">বড় দোকানের পূর্ণ রিপোর্টের জন্য উৎস-প্রমাণিত scalable
        aggregation এখনো release gate-এর বাইরে। এখানে cash collection বা net profit তুলনা হয় না।</p>
    </section>
+   <VerifiedDailyMonthlyMarginPanel shopId={shopId}/>
    <p className="ri06-margin-note">অসম্পূর্ণ খরচ, অনির্ধারিত রিটার্ন বা বাকি ডেলিভারির ক্ষেত্রে লাভ দেখানো হয় না।
      VAT/করসহ অসম্পূর্ণ রিটার্নেও মার্জিন দেখানো হয় না। কর্মচারী বেতন, ভাড়া, অন্যান্য ব্যয়,
      ব্যাংক বা নগদ সংগ্রহ এই গ্রস মার্জিনের অন্তর্ভুক্ত নয়।</p>
