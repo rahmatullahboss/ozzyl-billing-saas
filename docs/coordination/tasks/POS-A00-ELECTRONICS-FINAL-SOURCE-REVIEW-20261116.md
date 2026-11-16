@@ -96,5 +96,39 @@ Source: `integration/a00-crossshop-capabilities-20261116@ed390e62`
    and hardware credentials, then human UAT.
 5. Only then consider main merge, production rollout and per-shop activation.
 
+## Continued A00 review — forward SMS authority candidate (2026-11-16 evening)
+
+- Brought in committed reviewed work from
+  `origin/integration/a00-electronics-release-20261116@12ad36b7`
+  to the current Draft PR #64 worktree without overwriting the parallel
+  release workspace. Resolved six source conflicts conservatively:
+  (a) preserve immutable historical migration checks and add 092 to the
+  explicit, allowlisted suffix; (b) preserve precise PostgreSQL microsecond
+  EMI cursor from the release branch; (c) keep E06's semantic current-schedule
+  selector rather than matching historical schedule rows.
+- New A00 candidate manifest is 78 SQL files: historical production 001–086
+  plus **087 showroom EMI, 088 customer invoice shares, 089 serial,
+  090 nonrevoking links, 091 SMS outbox, 092 restricted SMS roles**.
+  Migration 092 creates NOLOGIN/NOINHERIT role groups and tenant-bound
+  security-barrier control views; it does **not** create operator LOGIN
+  credentials, grant broad shops/memberships access or enable any send.
+- **Actual merged-tree real disposable PostgreSQL 18 tests**
+  (opt-in, no skips, disposable containers removed):
+  `migration` 1/1 PASS with 78 migrations and replay;
+  `serial` 1/1 PASS; `sms` 1/1 PASS;
+  `elec06` 11/11 PASS, including 1,002 EMI plans and secure
+  checkout/browser/shop isolation.
+  TypeScript PASS, full Web/API build PASS; 29 focused unit tests PASS
+  and 20 migration/prefix/readiness tests PASS.
+- `native-1` whole-system shard was **not run**: the local QA
+  port 55492 became occupied by another independent process. Safety
+  refusal was verified; no force kill, existing DB edits or synthetic PASS.
+- **Remaining release blockers:** MUS still proposes another 087–094 on
+  a separate unmerged branch, no shared approved registry; independent
+  SMS provider/LOGIN credential authorization, per-shop persisted capability
+  authority, serial-linked G10 physical exchange, real scanner/printer and
+  one final six-shard full-system/Android release SHA signoff remain pending.
+  Do not deploy this manifest until A00 resolves the namespace.
+
 **Verdict: tested source-review integration; release HOLD, no main merge,
 production DB migration or live provider activation.**

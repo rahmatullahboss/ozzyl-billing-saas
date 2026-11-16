@@ -270,13 +270,15 @@ export async function emiAgingReport(tx:EmiTx,shop:string,asOf=dhakaToday()){
   const total=createEmiAgingAccumulator(asOf);
   let cursorAt:string|null=null,cursorId:string|null=null;
   for(;;){
-    const page=await tx.query<{id:string;created_at:string}>(`SELECT id,created_at::text AS created_at FROM showroom_emi_plans WHERE shop_id=$1
+    // Keep PostgreSQL's full microsecond timestamp; JS Date rounds to milliseconds
+    // and can skip plans with the same transaction's created_at in keyset scans.
+    const page:{rows:Array<{id:string;created_at_cursor:string}>}=await tx.query(`SELECT id,created_at::text AS created_at_cursor FROM showroom_emi_plans WHERE shop_id=$1
       AND ($2::timestamptz IS NULL OR (created_at,id)<($2::timestamptz,$3::uuid))
       ORDER BY created_at DESC,id DESC LIMIT 100`,[shop,cursorAt,cursorId]);
     if(!page.rows.length)break;
     for(const p of page.rows)total.add(await readEmiPlan(tx,shop,p.id,asOf));
-    const last:{id:string;created_at:string}=page.rows[page.rows.length-1];
-    cursorAt=last.created_at;cursorId=last.id;
+    const last:{id:string;created_at_cursor:string}=page.rows[page.rows.length-1];
+    cursorAt=last.created_at_cursor;cursorId=last.id;
     if(page.rows.length<100)break;
   }
   return total.finish();
