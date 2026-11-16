@@ -432,6 +432,11 @@ try{
   const {chromium}=await import('@playwright/test');
   browser=await chromium.launch({channel:'chrome',headless:true});
   const listener=await reportApp.listen({port:0,host:'127.0.0.1'});
+  // The disposable browser origin must equal the actual random localhost API
+  // listener. Keep the production CSRF Origin rule unchanged.
+  const {config:qaOnlyConfig}=await import('../src/config.js');
+  assert.equal(qaOnlyConfig.production,false);
+  qaOnlyConfig.appOrigin=listener;
   const url=new URL(listener);
   const ownerContext=await browser.newContext({viewport:{width:390,height:844}});
   await ownerContext.addCookies([{name:'ozzyl_session',value:ownerBearer,
