@@ -214,6 +214,7 @@ async function claim(tx:Tx,shopId:string,deps:SmsDependencies,now:Date):Promise<
   const i=await eligibleCustomer(tx,shopId,job.invoice_id);
   let reason:string|null=!i?'NO_CUSTOMER':
     i.status!=='POSTED'?'INVOICE_INACTIVE':
+    i.customer_id!==job.customer_id?'CUSTOMER_REASSIGNED':
     i.delivery_stage==='CANCELLED'?'DELIVERY_CANCELLED':
     !i.active||i.suppressed||!i.consent_granted?'RECIPIENT_SUPPRESSED':
     !normalizedBdPhone(i.phone)||digestPhone(i.phone)!==job.phone_sha256?
@@ -387,7 +388,8 @@ export async function manuallyRetryFailedSms(tx:Tx,shopId:string,jobId:string,
   const j=r.rows[0] as Job|undefined;
   if(!j||j.state!=='FAILED')return false;
   const fresh=await eligibleCustomer(tx,shopId,j.invoice_id);
-  if(!fresh||fresh.status!=='POSTED'||fresh.suppressed||
+  if(!fresh||fresh.status!=='POSTED'||fresh.customer_id!==j.customer_id||
+    fresh.suppressed||
     !fresh.consent_granted||!fresh.active||
     !normalizedBdPhone(fresh.phone)||digestPhone(fresh.phone)!==j.phone_sha256)return false;
   const copied=await tx.query(
