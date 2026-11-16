@@ -22,6 +22,8 @@ import {normalizeRetailScan,validatedManufacturerBarcodes,type ManufacturerBarco
 import {replaceManufacturerBarcodes} from './barcode-alias-repository.js';
 import {registerOrderDeliveryRoutes} from './order-delivery-routes.js';
 import {enqueueSaleConfirmation} from './pos-transactional-sms.js';
+import {registerPosTransactionalSmsRoutes} from './pos-transactional-sms-routes.js';
+import {withPosSmsAdminTx} from './pos-sms-write-db.js';
 import {registerStorefrontRoutes} from './storefront-routes.js';
 import {registerStorefrontCourierRoutes} from './storefront-courier-routes.js';
 import {registerStorefrontDomainRoutes} from './storefront-custom-domains.js';
@@ -438,6 +440,17 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   registerCashShiftRoutes(app);
   registerMedicineLookupRoutes(app); // Reference lookup only; Pharmacy dispensing remains OFF.
   registerCustomerRoutes(app,{requireShop,requireActive});
+  // A00-only optional registration: never enables transport or a gateway.
+  // Dedicated SMS administration credential is independently verified per tx.
+  if(process.env.OZZYL_POS_SMS_ADMIN_API_ENABLED==='true')
+    registerPosTransactionalSmsRoutes(app,{
+      scopedTx,ownerWriteTx:withPosSmsAdminTx,
+      authorize:async(req,shopId)=>{
+        const actor=await requireShop(req,shopId,true);
+        requireActive(actor);
+        return {id:actor.id,role:actor.role};
+      }
+    });
   // A00 release gates: both modules default OFF until full migration/RLS
   // certification on the target server. Never silently activate finance.
   if(process.env.OZZYL_SHOWROOM_EMI_ENABLED==='true')
