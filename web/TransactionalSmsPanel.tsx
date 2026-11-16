@@ -6,9 +6,14 @@
 import React,{useEffect,useState} from 'react';
 import {RefreshCw,MessageSquareWarning} from 'lucide-react';
 import {orderApi} from './order-delivery-api.js';
-import {formatBDT} from '../src/money.js';
+
 import {useLanguage} from './i18n.js';
 
+function exactBDT(minor:string|bigint):string{
+  const n=BigInt(minor);
+  return '৳ '+(n/100n).toLocaleString('en-US')+'.'+
+    (n%100n).toString().padStart(2,'0');
+}
 type Settings={
   enabled:boolean;language:'bn'|'en';early_3_days:boolean;early_1_day:boolean;
   overdue_enabled:boolean;max_per_hour:number;max_per_day:number;
@@ -150,14 +155,14 @@ export function TransactionalSmsPanel({shopId,active,planId}:{
       </form>
     </>}
     <h3>{tr('ব্যবহারের অবস্থা','Usage and delivery')}</h3>
-    <p>{tr('যাচাইকৃত খরচ','Verified cost')}: {formatBDT(Number(cost))}
+    <p>{tr('যাচাইকৃত খরচ','Verified cost')}: {exactBDT(cost)}
       {unknown>0&&<> · {unknown} {tr('টি SMS-এর খরচ অজানা','SMS costs unknown')}</>}</p>
     <div className="emi-table-wrap"><table className="emi-table"><thead><tr>
       <th>{tr('অবস্থা','State')}</th><th>{tr('সংখ্যা','Count')}</th>
       <th>{tr('খরচ','Cost')}</th></tr></thead><tbody>
       {usage.map(u=><tr key={u.state}><td>{u.state}</td><td>{u.count}</td>
         <td>{u.verifiedCostMinor===null?tr('অজানা','Unknown'):
-          formatBDT(Number(u.verifiedCostMinor))}</td></tr>)}
+          exactBDT(u.verifiedCostMinor)}</td></tr>)}
       </tbody></table></div>
     <h3><MessageSquareWarning size={17}/>{tr('ব্যর্থ SMS ও যাচাই প্রয়োজন','Failed / pending investigation')}</h3>
     {failed.map(j=><div key={j.id} className="emi-list-item">
