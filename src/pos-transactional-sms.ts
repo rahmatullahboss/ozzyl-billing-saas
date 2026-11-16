@@ -408,12 +408,24 @@ export async function manuallyRetryFailedSms(tx:Tx,shopId:string,jobId:string,
 }
 export async function posSmsSummary(tx:Tx,shopId:string){
   const r=await tx.query('SELECT state,COUNT(*)::int AS count,'+
-    'COALESCE(SUM(actual_cost_minor),0)::text AS verified_cost_minor '+
+    'COUNT(*) FILTER (WHERE actual_cost_minor IS NULL AND '+
+    'state IN (\'AWAITING_RECEIPT\',\'DELIVERED\'))::int AS unpriced_count,'+
+    'CASE WHEN COUNT(*) FILTER (WHERE actual_cost_minor IS NULL AND '+
+    'state IN (\'AWAITING_RECEIPT\',\'DELIVERED\'))>0 THEN NULL ELSE '+
+    'COALESCE(SUM(actual_cost_minor),0)::text END AS verified_cost_minor '+
     'FROM pos_sms_outbox WHERE shop_id=$1 GROUP BY state',[shopId]);
   return {items:r.rows.map(x=>({
     state:String(x.state),count:Number(x.count),
-    verifiedCostMinor:String(x.verified_cost_minor)
+    unpricedCount:Number(x.unpriced_count),
+    verifiedCostMinor:x.verified_cost_minor===null?null:String(x.verified_cost_minor)
   }))};
+}
+export async function posSmsEmiHistory(tx:Tx,shopId:string,planId:string){
+  const q=await tx.query('SELECT id,invoice_id,event_type,state,created_at,'+
+    'accepted_at,delivered_at,attempts,last_error_code,actual_cost_minor::text '+
+    'FROM pos_sms_outbox WHERE shop_id=$1 AND emi_plan_id=$2 '+
+    'ORDER BY created_at DESC,id DESC LIMIT 100',[shopId,planId]);
+  return q.rows;
 }
 export async function posSmsHistory(tx:Tx,shopId:string,invoiceId:string){
   const q=await tx.query('SELECT id,event_type,state,created_at,accepted_at,'+
