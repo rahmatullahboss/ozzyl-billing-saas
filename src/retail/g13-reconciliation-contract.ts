@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 import {z} from 'zod';
 
-/** G13 evidence-only rail reconciliation. Not a PSP integration or a source of money. */
+/** G13 evidence-only reconciliation. Neither imports nor previews attest provider success. */
 export const G13_MAX_MINOR=9007199254740991n;
 const day=z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(x=>{
   const d=new Date(x+'T00:00:00Z');
@@ -9,16 +9,28 @@ const day=z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(x=>{
 },'Invalid calendar day');
 const amount=z.string().regex(/^[1-9][0-9]{0,15}$/)
   .refine(x=>/^[1-9][0-9]{0,15}$/.test(x)&&BigInt(x)<=G13_MAX_MINOR,'Amount exceeds exact poisha range');
+const fee=z.string().regex(/^(0|[1-9][0-9]{0,15})$/)
+  .refine(x=>/^(0|[1-9][0-9]{0,15})$/.test(x)&&BigInt(x)<=G13_MAX_MINOR,'Fee exceeds exact poisha range');
 const reference=z.string().trim().min(3).max(160);
 export const g13Line=z.strictObject({
   reference,
   direction:z.enum(['IN','OUT']),
-  entryKind:z.enum(['POSTED','REVERSAL']),
+  entryKind:z.enum(['POSTED','PENDING','PARTIAL','FAILED','REVERSAL']),
+  failureCode:z.string().trim().min(3).max(80).nullable().optional(),
   reversesReference:reference.nullable(),
+  // Statement booking amount. For incoming receipts, source gross = booked + fee;
+  // for outgoing payments, bank debit = source principal + fee. This is operator
+  // evidence only: no fee expense, invoice payment, refund or bank balance is posted.
   amountMinor:amount,
+  feeMinor:fee.default('0'),
   settledOn:day
 }).refine(x=>x.entryKind==='REVERSAL' ? x.reversesReference!==null : x.reversesReference===null,
-  'Reversal must name original provider reference');
+  'Reversal must name original provider reference')
+  .refine(x=>x.entryKind==='FAILED' ? Boolean(x.failureCode) : !x.failureCode,
+    'Only reported failures require a failure code')
+  .refine(x=>x.entryKind==='POSTED'||x.feeMinor==='0','Only posted rows may carry a fee')
+  .refine(x=>x.direction==='IN'||(fee.safeParse(x.feeMinor).success&&amount.safeParse(x.amountMinor).success&&BigInt(x.amountMinor)>BigInt(x.feeMinor)),
+    'Outgoing booked amount must exceed fee');
 export const g13Import=z.strictObject({
   providerCode:z.string().regex(/^[A-Z][A-Z0-9_]{1,31}$/),
   rail:z.enum(['BANK','MOBILE']),
@@ -44,25 +56,30 @@ export type G13Import=z.infer<typeof g13Import>;
 export type G13Match=z.infer<typeof g13Match>;
 export function canonicalReference(s:string):string{return s.trim().toUpperCase();}
 export function statementDigest(statement:G13Import):string{
-  // The digest fingerprints the imported JSON, not an authenticated bank file.
+  // SHA only fingerprints operator input, never proves provider authenticity.
   return createHash('sha256').update(JSON.stringify(statement)).digest('hex');
 }
 export type G13Source={kind:G13Match['sourceKind'];id:string;method:'MANUAL_BANK'|'MANUAL_MOBILE'|'CASH';
   amountMinor:string;reference:string|null;eventOn:string|null};
 export type G13MatchResult={
-  eligible:boolean;reason:'MATCH'|'REVERSAL'|'REFERENCE_MISSING'|'REFERENCE_MISMATCH'|
-    'RAIL_MISMATCH'|'DIRECTION_MISMATCH'|'AMOUNT_MISMATCH'|'DUPLICATE_REFERENCE';
-  crossDate:boolean;providerVerified:false;
+  eligible:boolean;reason:'MATCH'|'REVERSAL'|'PENDING_SETTLEMENT'|'REFERENCE_MISSING'|
+    'REFERENCE_MISMATCH'|'RAIL_MISMATCH'|'DIRECTION_MISMATCH'|'AMOUNT_MISMATCH'|
+    'DUPLICATE_REFERENCE'|'PARTIAL_SETTLEMENT'|'REPORTED_FAILURE';
+  crossDate:boolean;providerVerified:false;feeMinor:string;
 };
-/** Use for candidate preview ONLY. An owner-reviewed match must also pass SQL trigger validation. */
-export function evaluateG13Match(line:G13Line,rail:'BANK'|'MOBILE',
+/** Candidate preview only; database trigger independently validates matching. */
+export function evaluateG13Match(line:z.input<typeof g13Line>,rail:'BANK'|'MOBILE',
   source:G13Source,duplicateReference=false):G13MatchResult{
+  const feeMinor=line.feeMinor??'0';
   const answer=(reason:G13MatchResult['reason']):G13MatchResult=>({
     eligible:reason==='MATCH',reason,
     crossDate:source.eventOn!==null&&line.settledOn!==source.eventOn,
-    providerVerified:false
+    providerVerified:false,feeMinor
   });
-  if(line.entryKind!=='POSTED')return answer('REVERSAL');
+  if(line.entryKind==='REVERSAL')return answer('REVERSAL');
+  if(line.entryKind==='PENDING')return answer('PENDING_SETTLEMENT');
+  if(line.entryKind==='FAILED')return answer('REPORTED_FAILURE');
+  if(line.entryKind==='PARTIAL')return answer('PARTIAL_SETTLEMENT');
   if(duplicateReference)return answer('DUPLICATE_REFERENCE');
   if(!source.reference)return answer('REFERENCE_MISSING');
   if(canonicalReference(source.reference)!==canonicalReference(line.reference))
@@ -72,11 +89,10 @@ export function evaluateG13Match(line:G13Line,rail:'BANK'|'MOBILE',
     return answer('RAIL_MISMATCH');
   if((['INVOICE_PAYMENT','SUPPLIER_REFUND_RECEIPT'] as string[]).includes(source.kind)
     ? line.direction!=='IN' : line.direction!=='OUT')return answer('DIRECTION_MISMATCH');
-  // Reconciliation reads old manually recorded values as well as imported
-  // statement rows. Do not let a malformed/overflowing legacy amount throw
-  // or match: no money is verified by this preview.
-  if(!amount.safeParse(source.amountMinor).success||
-     !amount.safeParse(line.amountMinor).success||
-     BigInt(source.amountMinor)!==BigInt(line.amountMinor))return answer('AMOUNT_MISMATCH');
+  if(!amount.safeParse(source.amountMinor).success)return answer('AMOUNT_MISMATCH');
+  const booked=BigInt(line.amountMinor),chargedFee=BigInt(feeMinor);
+  const expected=line.direction==='IN'?booked+chargedFee:booked-chargedFee;
+  if(expected<1n||expected>G13_MAX_MINOR||BigInt(source.amountMinor)!==expected)
+    return answer('AMOUNT_MISMATCH');
   return answer('MATCH');
 }
