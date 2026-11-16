@@ -10,8 +10,9 @@ import {orderIdempotent,recheckOrderActor,collectOrder} from './order-delivery-r
 import {laterPaymentInput,orderDate} from './order-delivery-schema.js';
 import {
   previewEmiPlan,createEmiPlan,rescheduleEmiPlan,cancelEmiPlan,
-  readEmiPlan,listEmiPlans,emiAgingReport,getEmiInvoiceId,invoiceEmiEvidence,emiFail
+  readEmiPlan,emiAgingReport,getEmiInvoiceId,invoiceEmiEvidence,emiFail
 } from './showroom-emi-repository.js';
+import {findOwnerEmiPlans,findInvoiceEmiPlans,readOwnerEmiHistory} from './showroom-emi-customer-read.js';
 
 export interface ShowroomEmiRouteDeps {
   requireShop:(req:FastifyRequest,shopId:string,ownerOnly?:boolean)=>Promise<ShopActor>;
@@ -30,7 +31,7 @@ const create=terms.extend({reason:z.string().trim().min(8).max(300).optional()})
 const reschedule=terms.extend({reason:z.string().trim().min(8).max(300)});
 const cancel=z.strictObject({reason:z.string().trim().min(8).max(300)});
 const page=z.strictObject({limit:z.coerce.number().int().min(1).max(100).optional(),
-  offset:z.coerce.number().int().min(0).optional()});
+  offset:z.coerce.number().int().min(0).optional(),q:z.string().trim().max(120).optional()});
 const dateQuery=z.strictObject({asOf:orderDate.optional()});
 function idem(req:FastifyRequest):string {
   const value=req.headers['idempotency-key'];
@@ -87,7 +88,19 @@ export function registerShowroomEmiRoutes(app:FastifyInstance,deps:ShowroomEmiRo
     const actor=await auth(req,shopId,deps);
     const query=page.parse(req.query);
     return reply.header('cache-control','private, no-store').send(
-      await ownerRead(actor,tx=>listEmiPlans(tx,shopId,query)));
+      await ownerRead(actor,tx=>findOwnerEmiPlans(tx,shopId,query)));
+  });
+  app.get('/api/shops/:shopId/invoices/:invoiceId/showroom-emi',async(req,reply)=>{
+    const {shopId,invoiceId}=invoiceParams.parse(req.params);
+    const actor=await auth(req,shopId,deps);
+    return reply.header('cache-control','private, no-store').send(
+      await ownerRead(actor,tx=>findInvoiceEmiPlans(tx,shopId,invoiceId)));
+  });
+  app.get('/api/shops/:shopId/showroom-emi/:planId/history',async(req,reply)=>{
+    const {shopId,planId}=planParams.parse(req.params);
+    const actor=await auth(req,shopId,deps);
+    return reply.header('cache-control','private, no-store').send(
+      await ownerRead(actor,tx=>readOwnerEmiHistory(tx,shopId,planId)));
   });
   app.get('/api/shops/:shopId/showroom-emi/report',async(req,reply)=>{
     const {shopId}=shopParams.parse(req.params);

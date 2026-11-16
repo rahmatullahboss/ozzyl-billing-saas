@@ -20,8 +20,14 @@ export type EmiDetail={
     adjustedTotalMinor:number;netPaidMinor:number;remainingDueMinor:number;
   };
   installments:EmiInstallment[];overdueMinor:number;remainingMinor:number;reminderEligible:boolean;
+  customer?:{customerId:string|null;name:string;phone:string;invoiceNumber:string};
 };
-export type EmiList={items:EmiDetail[];limit:number;offset:number};
+export type EmiList={items:EmiDetail[];limit:number;offset:number;total:number;hasNext:boolean;query:string};
+export type EmiHistory={planId:string;revisions:Array<{
+  revisionNo:number;frequency:EmiFrequency;firstDueOn:string;installmentCount:number;
+  principalMinor:number;paidBaselineMinor:number;reason:string;createdAt:string;
+  installments:Array<{installmentNo:number;dueOn:string;dueMinor:number}>;
+}>;events:Array<{action:string;reason:string;createdAt:string}>};
 export type EmiReport={
   asOf:string;scope:'ALL_PLANS'|'FIRST_100_PLANS';totalPlans:number;planCount:number;partial:boolean;
   dueTodayMinor:number;overdueMinor:number;upcoming30Minor:number;receivableMinor:number;
@@ -34,8 +40,12 @@ export type EmiPreview={
     installments:Array<{installmentNo:number;dueOn:string;dueMinor:number}>};
 };
 const base='/showroom-emi';
-export const fetchEmiList=(shopId:string,offset=0,limit=25)=>
-  orderApi<EmiList>(shopId,base+'?limit='+limit+'&offset='+offset);
+export const fetchEmiList=(shopId:string,offset=0,limit=25,q='')=>
+  orderApi<EmiList>(shopId,base+'?limit='+limit+'&offset='+offset+'&q='+encodeURIComponent(q));
+export const fetchInvoiceEmi=(shopId:string,invoiceId:string)=>
+  orderApi<{items:EmiDetail[]}>(shopId,'/invoices/'+encodeURIComponent(invoiceId)+base);
+export const fetchEmiHistory=(shopId:string,planId:string)=>
+  orderApi<EmiHistory>(shopId,base+'/'+encodeURIComponent(planId)+'/history');
 export const fetchEmiReport=(shopId:string)=>
   orderApi<EmiReport>(shopId,base+'/report');
 export const fetchEmiDetail=(shopId:string,planId:string)=>
