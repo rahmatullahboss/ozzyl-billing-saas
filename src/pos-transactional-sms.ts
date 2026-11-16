@@ -6,6 +6,7 @@
  */
 import {createHmac,randomUUID} from 'node:crypto';
 import type {PoolClient} from 'pg';
+import {readEmiPlan} from './showroom-emi-repository.js';
 import {
   calendarDaysBetween,dhakaDate,isTransactionalSmsEvent,normalizedBdPhone,
   reminderStillEligible,renderTransactionalSms,retryDelaySeconds,smsDedupeKey,
@@ -119,10 +120,10 @@ export async function enqueueSaleConfirmation(tx:Tx,shopId:string,invoiceId:stri
 /** Invoke from canonical invoice_payments insert transaction, never from UI. */
 export async function enqueuePaymentReceipt(tx:Tx,shopId:string,
   invoiceId:string,paymentId:string){
-  const p=await tx.query('SELECT amount_minor::text FROM invoice_payments '+
+  const p=await tx.query('SELECT amount_minor::text,method FROM invoice_payments '+
     'WHERE shop_id=$1 AND invoice_id=$2 AND id=$3',
     [shopId,invoiceId,paymentId]);
-  if(!p.rowCount)return false;
+  if(!p.rowCount||p.rows[0].method==='EXCHANGE_CREDIT')return false;
   return enqueuePosSmsEvent(tx,{shopId,invoiceId,event:'PAYMENT_RECEIVED',
     sourceKey:'payment:'+paymentId,amountMinor:p.rows[0].amount_minor});
 }
@@ -132,6 +133,27 @@ export async function enqueueEmiCompletion(tx:Tx,shopId:string,invoiceId:string,
   if(!settled)return false;
   return enqueuePosSmsEvent(tx,{shopId,invoiceId,event:'EMI_COMPLETED',
     sourceKey:'settled:'+planId+':'+revision,amountMinor:0});
+}
+/** Called only by canonical collection routes, in the SAME payment transaction.
+ * No independent money writer or premature completion SMS.
+ */
+export async function enqueuePostCollectionNotifications(
+  tx:Tx,shopId:string,invoiceId:string,paymentId:string
+):Promise<{paymentQueued:boolean;completionQueued:boolean}>{
+  const paymentQueued=await enqueuePaymentReceipt(tx,shopId,invoiceId,paymentId);
+  const existing=await tx.query(
+    "SELECT id FROM showroom_emi_plans WHERE shop_id=$1 AND invoice_id=$2 AND status='ACTIVE' "+
+    "ORDER BY created_at DESC LIMIT 1",
+    [shopId,invoiceId]);
+  if(!existing.rowCount)return {paymentQueued,completionQueued:false};
+  const detail=await readEmiPlan(tx,shopId,existing.rows[0].id);
+  const eligible=detail.effectiveStatus==='SETTLED'&&
+    detail.planStatus==='ACTIVE'&&detail.finances.remainingDueMinor===0&&
+    detail.finances.invoiceStatus==='POSTED'&&
+    detail.finances.returnCreditMinor===0&&detail.finances.refundMinor===0;
+  const completionQueued=eligible?await enqueueEmiCompletion(
+    tx,shopId,invoiceId,detail.planId,detail.revisionNo,true):false;
+  return {paymentQueued,completionQueued};
 }
 /** Once per shop per Dhaka date; caller supplies a trusted tenant-scoped Tx.
  * The existing scheduler should call this, not a parallel always-on timer.
