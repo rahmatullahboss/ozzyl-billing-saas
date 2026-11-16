@@ -27,9 +27,13 @@
 - Run final **combined SHA** local disposable PG18 migrations, real session/RLS, signed-in two-shop/two-device browser + Capacitor Android restart/resume, negative logout/revoked-role/expiry, and verify final checkout still posts exactly once. A generic browser client test does not prove native hardware.
 - Keep `OZZYL_G12_HOLD_ENABLED` OFF until these gates PASS. **No independent deployment, production DML, checkout extraction, migration number assignment or main merge from this task.**
 
-## Focused QA
+## Local task-branch QA evidence (not A00 combined-source release certification)
 
-- Relevant G12 TypeScript tests include contract, repository, Fastify mock, HTTP client and retention/selling-unit tests; expected 46 tests.
-- Run real PG18 scripts with `--isolated-only` and exact git HEAD only on disposable loopback Docker; no production DB or GitHub Actions.
-- Browser client parity: `node scripts/agent06-g12-two-device-browser.mjs`; simulation must not be reported as a signed-in live Android UAT.
-- Final exact commit SHA and PASS/FAIL/SKIP evidence should be appended by A00 after integration. Historical Agent06 tests are not equivalent to final-source certification.
+- Focused G12 contract, repository, Fastify mock, HTTP client, session and retention/selling-unit suites: **61/61 PASS**.
+- G12 actual PostgreSQL 18 with disposable loopback Docker, canonical migrations and provisional 070 in QA only: **16/16 PASS**, including real FORCE RLS, two-shop/cashier access, concurrent CAS, bounded expiry purge and zero invoice/stock/payment writes.
+- Existing synthetic G12 two-device Chromium client acceptance: **1/1 PASS** at 390x844, zero checkout HTTP calls. This suite mocks the HTTP server and is not signed-in UAT.
+- Extended **actual signed-in React / Fastify / PostgreSQL 18 Chromium** acceptance using `scripts/agent12-a00-g12-effective-role-pg18.mjs`: **52/52 G12 authorization assertions PASS**, 20 positive / 32 negative; **9/9** SQL privilege-escalation denials. Holds shown in actual React BillingWorkspace survive `page.reload()` and fresh browser context with persisted authenticated cookie. Cookie revocation, login/logout and cross-shop rejection PASS. The script's account SMTP is loopback-only; Google verifier uses a synthetic signed-in QA proof. No production provider communication.
+- Task-branch `npm run typecheck` and `npm run build`: **PASS**.
+- Physical Android restart: **NOT RUN** — connected local workspace has no `adb` executable, no device/emulator certification; browser-context recreation is only a WebView-like simulation, not native hardware acceptance.
+- QA required 72 canonical migrations; G12 070 is applied **only** to the disposable database. No persistent live schema or flags changed. Synthetic Docker database removed after every run.
+- A00 still owns final combined-source SHA and MUS UI/canonical checkout integration, numbered 070 reservation, live effective-grant certification and a physical Android smoke before GO. Do not conflate this task's PASSES with full production acceptance.
