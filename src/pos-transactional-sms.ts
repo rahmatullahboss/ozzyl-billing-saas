@@ -190,6 +190,20 @@ async function claim(tx:Tx,shopId:string,deps:SmsDependencies,now:Date):Promise<
     'FROM pos_sms_outbox WHERE shop_id=$1',[shopId]);
   if(Number(usage.rows[0]?.hourly??0)>=cfg.max_per_hour||
     Number(usage.rows[0]?.daily??0)>=cfg.max_per_day)return null;
+  // Cost is only proven from signed provider evidence. A zero cap blocks sending.
+  // Actual billed rate/segments must be reconciled; unknown costs are NOT zero.
+  const cap=BigInt(cfg.monthly_cost_cap_minor);
+  if(cap<=0n)return null;
+  const period=dhakaDate(now).slice(0,7);
+  const charges=await tx.query(
+    'SELECT COALESCE(SUM(actual_cost_minor),0)::text AS cost,'+
+    'COUNT(*) FILTER (WHERE actual_cost_minor IS NULL AND '+
+    'state IN (\'AWAITING_RECEIPT\',\'DELIVERED\'))::int AS unpriced '+
+    'FROM pos_sms_outbox WHERE shop_id=$1 '+
+    'AND to_char(created_at AT TIME ZONE \'Asia/Dhaka\',\'YYYY-MM\')=$2',
+    [shopId,period]);
+  if(Number(charges.rows[0]?.unpriced??0)>0||
+    BigInt(charges.rows[0]?.cost??'0')>=cap)return null;
   const q=await tx.query(
     'SELECT *,to_char(due_on,\'YYYY-MM-DD\') AS due_on FROM pos_sms_outbox '+
     'WHERE shop_id=$1 AND state IN (\'QUEUED\',\'RETRY\') '+
