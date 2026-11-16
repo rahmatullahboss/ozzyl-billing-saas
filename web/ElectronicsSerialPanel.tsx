@@ -86,23 +86,23 @@ export function ElectronicsSerialPanel({shopId}:{shopId:string}){
    await run(async()=>setHistory(await api<History>('serials/'+id+'/history')));
  }
  const txt=bn?{
-   title:'ইলেকট্রনিক্স সিরিয়াল ও ওয়ারেন্টি',hint:'প্রতি ইউনিটের সিরিয়াল, মূল GRN, বিক্রয় ও ওয়ারেন্টি তথ্য',
+   title:'সিরিয়াল/IMEI ও ওয়ারেন্টি ব্যবস্থাপনা',hint:'প্রতি ইউনিটের সিরিয়াল, মূল GRN, বিক্রয় ও ওয়ারেন্টি তথ্য',
    inventory:'সিরিয়াল খোঁজ',products:'ব্র্যান্ড ও মডেল',search:'সিরিয়াল / ব্র্যান্ড / মডেল / ইনভয়েস',
    find:'খুঁজুন',status:'অবস্থা',all:'সব',refresh:'রিফ্রেশ',empty:'কোনো সিরিয়াল পাওয়া যায়নি',
    profile:'পণ্য খুঁজুন',choose:'সম্পাদনা',save:'সংরক্ষণ',manufacturer:'প্রস্তুতকারক',
    brand:'ব্র্যান্ড',model:'মডেল',tracking:'প্রতিটি পণ্যের সিরিয়াল বাধ্যতামূলক',
-   shopMonths:'শোরুম ওয়ারেন্টি (মাস)',brandMonths:'ব্র্যান্ড ওয়ারেন্টি (মাস)',
-   termsShop:'শোরুম শর্ত',termsBrand:'ব্র্যান্ড শর্ত',original:'সাপ্লায়ার GRN',
+   shopMonths:'দোকানের ওয়ারেন্টি (মাস)',brandMonths:'ব্র্যান্ড ওয়ারেন্টি (মাস)',
+   termsShop:'দোকানের ওয়ারেন্টির শর্ত',termsBrand:'ব্র্যান্ড শর্ত',original:'সাপ্লায়ার GRN',
    invoice:'বিল',start:'শুরু',end:'শেষ',history:'ইতিহাস',note:'বর্তমান স্টক থাকলে সিরিয়াল ট্র্যাকিং চালু করা যাবে না; আগে প্রকৃত উৎসের মাল গ্রহণ প্রয়োজন।',
    report:'প্রিন্ট / PDF',claims:'ক্লেইম',events:'ইভেন্ট',close:'বন্ধ'
  }:{
-   title:'Electronics serial & warranty',hint:'Physical unit serials, original GRN, sales and warranty',
+   title:'Serial / IMEI & warranty management',hint:'Physical unit serials, original GRN, sales and warranty',
    inventory:'Serial lookup',products:'Brand & model',search:'Serial / brand / model / invoice',
    find:'Search',status:'Status',all:'All',refresh:'Refresh',empty:'No serial units found',
    profile:'Find products',choose:'Edit',save:'Save',manufacturer:'Manufacturer',
    brand:'Brand',model:'Model',tracking:'Require serial for every physical unit',
-   shopMonths:'Showroom warranty (months)',brandMonths:'Brand warranty (months)',
-   termsShop:'Showroom terms',termsBrand:'Brand terms',original:'Supplier GRN',
+   shopMonths:'Store warranty (months)',brandMonths:'Brand warranty (months)',
+   termsShop:'Store warranty terms',termsBrand:'Brand terms',original:'Supplier GRN',
    invoice:'Invoice',start:'Start',end:'Expires',history:'History',note:'Serial tracking cannot be enabled on existing unprovenanced stock. New units must enter through an authentic supplier GRN.',
    report:'Print / PDF',claims:'Claims',events:'Events',close:'Close'
  };

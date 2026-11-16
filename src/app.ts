@@ -1,3 +1,4 @@
+import {commerceDeploymentEnabled} from '../shared/commerce-capability-policy.js';
 import Fastify, { type FastifyRequest } from 'fastify';
 import cookie from '@fastify/cookie';
 import rateLimit from '@fastify/rate-limit';
@@ -466,9 +467,9 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     });
   // A00 release gates: both modules default OFF until full migration/RLS
   // certification on the target server. Never silently activate finance.
-  if(process.env.OZZYL_SHOWROOM_EMI_ENABLED==='true')
+  if(commerceDeploymentEnabled('INSTALLMENTS','server',process.env))
     registerShowroomEmiRoutes(app,{requireShop,requireActive});
-  if(process.env.OZZYL_CUSTOMER_INVOICE_ENABLED==='true')
+  if(commerceDeploymentEnabled('DIGITAL_INVOICE','server',process.env))
     registerCustomerInvoiceRoutes(app,{
       scopedTx,appOrigin:config.appOrigin,
       authorize:async(request,shopId)=>{
@@ -1548,7 +1549,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       }
       // Transactional SMS is a separately reviewed, disabled-by-default outbox.
       // This enqueue shares the original invoice/payment/stock transaction.
-      if(process.env.OZZYL_POS_SMS_OUTBOX_ENABLED==='true')
+      if(commerceDeploymentEnabled('TRANSACTIONAL_SMS','server',process.env))
         await enqueueSaleConfirmation(tx,shopId,billId);
       const output={id:billId,number:String(no).padStart(6,'0'),status:'POSTED',totalMinor:taxQuote.totalMinor,paidMinor:taxQuote.totalMinor,issuedAt:inv.rows[0].created_at,catalogSavedCount,
         ...(loyaltyEvidence?{loyalty:loyaltyEvidence}:{})};

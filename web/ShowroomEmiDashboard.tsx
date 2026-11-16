@@ -1,3 +1,4 @@
+import {commerceDeploymentEnabled} from '../shared/commerce-capability-policy.js';
 import React,{useEffect,useRef,useState} from 'react';
 import {CalendarDays,Printer,RefreshCw,Search,Wallet} from 'lucide-react';
 import {formatBDT,takaToMinor} from '../src/money.js';
@@ -213,7 +214,7 @@ export function ShowroomEmiDashboard({shopId,shopName,owner,active,focusInvoiceI
         <RefreshCw size={16}/>{tr('রিফ্রেশ','Refresh')}</button></header>
     {error&&<p role="alert" className="alert error">{error}</p>}
     {notice&&<p role="status" className="alert success">{notice}</p>}
-    {import.meta.env.VITE_POS_SMS_ADMIN_UI_ENABLED==='true'&&
+    {commerceDeploymentEnabled('TRANSACTIONAL_SMS','web',import.meta.env)&&
       <details className="emi-sms-drawer">
         <summary>{tr('লেনদেনের SMS সেটিংস ও ইতিহাস','Transactional SMS settings and history')}</summary>
         <TransactionalSmsPanel shopId={shopId} active={active} planId={selected?.planId}/>

@@ -1,3 +1,4 @@
+import {commerceDeploymentEnabled} from '../../shared/commerce-capability-policy.js';
 /**
  * Browser URL contract for the authenticated billing app.
  * Keep these URLs client-side; Fastify serves the same SPA index for /app/*.
@@ -24,7 +25,7 @@ const ownerViews=new Set<AppView>([
   'catalog','online-store','warranty','emi','stock','audit','branding'
 ]);
 export function canOpenAppView(view:AppView,role:'OWNER'|'CASHIER'|null,isPlatformAdmin:boolean):boolean{
-  if(view==='emi' && (typeof import.meta.env==='undefined'||import.meta.env.VITE_SHOWROOM_EMI_ENABLED!=='true'))return false;
+  if(view==='emi'&&!commerceDeploymentEnabled('INSTALLMENTS','web',import.meta.env))return false;
   if(view==='platform')return isPlatformAdmin;
   if(!role)return false;
   if(ownerViews.has(view))return role==='OWNER';

@@ -1,3 +1,4 @@
+import {commerceDeploymentEnabled} from '../shared/commerce-capability-policy.js';
 import React,{useEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import {ArrowLeft,Check,ClipboardList,Download,PackageCheck,Printer,RefreshCw,Search,Wallet} from 'lucide-react';
@@ -11,7 +12,7 @@ import {
 import {TrackedOrderPrint,type TrackedPrintMode} from './TrackedOrderPrint.js';
 import {SerialSelection} from './SerialSelection.js';
 import {CustomerInvoiceLinkControls} from './CustomerInvoiceLinkControls.js';
-const INVOICE_LINK_UI_ENABLED=import.meta.env.VITE_CUSTOMER_INVOICE_ENABLED==='true';
+const INVOICE_LINK_UI_ENABLED=commerceDeploymentEnabled('DIGITAL_INVOICE','web',import.meta.env);
 
 import type {PrintPaper} from '../shared/print-profile-contract.js';
 import {TrackedReturnDialog} from './retail/RefundDialog.js';

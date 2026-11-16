@@ -3,6 +3,7 @@
  * handover / return PostgreSQL transaction. This module never changes money,
  * physical stock, reservations or the original invoice.
  */
+import {commerceDeploymentEnabled} from '../shared/commerce-capability-policy.js';
 import type {PoolClient} from 'pg';
 import {allocateSaleSerials,handoverAllocatedSerials,releaseAllocatedSerials,
   quarantineReturnedSerials,releaseInspectedReturnSerial,verifySerialBatch,
@@ -14,7 +15,7 @@ export type SerialHandover={invoiceLineId:string;quantity:string;serialNumbers?:
 export type SerialReturned={invoiceLineId:string;quantity:string;receivedQuantity:string;
   serialNumbers?:string[];releaseSerialNumbers?:string[];restockable:boolean};
 const fail=(code:string):never=>{throw new SerialIntegrityError(code,code);};
-export const serialPostingEnabled=()=>process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED==='1';
+export const serialPostingEnabled=()=>commerceDeploymentEnabled('SERIAL_TRACKING','server',process.env);
 function rejectIfOff(lines:readonly {serialNumbers?:string[];releaseSerialNumbers?:string[]}[]){
  if(lines.some(l=>l.serialNumbers?.length||l.releaseSerialNumbers?.length))
    fail('SERIAL_FEATURE_DISABLED');

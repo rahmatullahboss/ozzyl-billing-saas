@@ -1,3 +1,4 @@
+import {commerceDeploymentEnabled} from '../shared/commerce-capability-policy.js';
 import type {FastifyInstance,FastifyReply,FastifyRequest} from 'fastify';
 import {enqueueSaleConfirmation,enqueuePostCollectionNotifications} from './pos-transactional-sms.js';
 import {z} from 'zod';
@@ -110,7 +111,7 @@ export function registerOrderDeliveryRoutes(app:FastifyInstance,deps:OrderRouteD
     const result=await mutate(actor,key,'order_create',body,false,async tx=>{
       const created=await createOrder(tx,shopId,actor.id,body,deps.stock);
       // Same canonical invoice + stock + idempotency transaction; no second writer.
-      if(process.env.OZZYL_POS_SMS_OUTBOX_ENABLED==='true')
+      if(commerceDeploymentEnabled('TRANSACTIONAL_SMS','server',process.env))
         await enqueueSaleConfirmation(tx,shopId,created.order.invoiceId);
       return created;
     });
@@ -132,7 +133,7 @@ export function registerOrderDeliveryRoutes(app:FastifyInstance,deps:OrderRouteD
     const key=keyFrom(req),body=laterPaymentInput.parse(req.body);
     return mutate(actor,key,'order_payment:'+invoiceId,body,true,async tx=>{
       const collected=await collectOrder(tx,shopId,actor.id,invoiceId,body);
-      if(process.env.OZZYL_POS_SMS_OUTBOX_ENABLED==='true'&&collected.newPaymentId)
+      if(commerceDeploymentEnabled('TRANSACTIONAL_SMS','server',process.env)&&collected.newPaymentId)
         await enqueuePostCollectionNotifications(tx,shopId,invoiceId,collected.newPaymentId);
       return collected;
     });

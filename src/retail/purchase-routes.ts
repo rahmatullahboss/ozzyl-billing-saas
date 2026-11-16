@@ -1,3 +1,4 @@
+import {commerceDeploymentEnabled} from '../../shared/commerce-capability-policy.js';
 import type {FastifyInstance,FastifyRequest} from 'fastify';
 import type {PoolClient} from 'pg';
 import {createHash} from 'node:crypto';
@@ -222,7 +223,7 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
     const shopId=params(request.params),orderId=resource(request.params,'orderId');
     const actor=await ownerRequest(request,shopId,true);
     const body=purchaseReceiptInput.parse(request.body),key=methodKey(request);
-    const serialEnabled=process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED==='1';
+    const serialEnabled=commerceDeploymentEnabled('SERIAL_TRACKING','server',process.env);
     if(!serialEnabled&&body.lines.some(line=>line.serialNumbers?.length))
       fail(409,'SERIAL_FEATURE_DISABLED','Serial intake is not active');
     if(new Set(body.lines.map(x=>x.purchaseOrderLineId)).size!==body.lines.length)

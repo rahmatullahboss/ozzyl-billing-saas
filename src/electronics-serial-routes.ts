@@ -2,6 +2,7 @@
  * All physical serial mutations belong to the existing canonical GRN, invoice,
  * handover and return transactions, never an independent stock writer.
  */
+import {commerceDeploymentEnabled} from '../shared/commerce-capability-policy.js';
 import type {FastifyInstance,FastifyRequest} from 'fastify';
 import type {PoolClient} from 'pg';
 import {z,ZodError} from 'zod';
@@ -12,7 +13,7 @@ import {electronicsUuid,electronicsProfileInput,electronicsSerialSearch} from '.
 const params=z.object({shopId:electronicsUuid});
 const productParams=params.extend({productId:electronicsUuid});
 const unitParams=params.extend({unitId:electronicsUuid});
-const ready=()=>process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED==='1';
+const ready=()=>commerceDeploymentEnabled('SERIAL_TRACKING','server',process.env);
 class SerialApiError extends Error{
  constructor(readonly statusCode:number,readonly code:string,message:string){super(message);}
 }

@@ -1,3 +1,4 @@
+import {commerceDeploymentEnabled} from '../shared/commerce-capability-policy.js';
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {installNativeApiBridge,prepareNativeLaunchRoute} from './native-api-bridge.js';
 import {nativeReportExportAvailable,shareNativeReportCsv} from './native-report-export.js';
@@ -71,7 +72,7 @@ const CashShifts=React.lazy(async()=>({default:(await import('./retail/CashShift
 const WarrantyManagement=React.lazy(async()=>({default:(await import('./WarrantyManagement.js')).WarrantyManagement}));
 const ShowroomEmiDashboard=React.lazy(async()=>({default:(await import('./ShowroomEmiDashboard.js')).ShowroomEmiDashboard}));
 const PublicCustomerInvoice=React.lazy(async()=>({default:(await import('./PublicCustomerInvoice.js')).PublicCustomerInvoice}));
-const SHOWROOM_EMI_UI_ENABLED=typeof import.meta.env!=='undefined'&&import.meta.env.VITE_SHOWROOM_EMI_ENABLED==='true';
+const SHOWROOM_EMI_UI_ENABLED=commerceDeploymentEnabled('INSTALLMENTS','web',import.meta.env);
 import type {OrderPaymentMethod} from '../shared/order-delivery-contract.js';
 import {emptyCustomer,fromCustomer,validCustomer,type CustomerDraft} from './customer-api.js';
 import {MobileAppNavigation} from './MobileAppNavigation.js';

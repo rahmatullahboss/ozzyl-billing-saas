@@ -268,14 +268,14 @@ export async function listEmiPlans(tx:EmiTx,shop:string,opts:{limit?:number;offs
  */
 export async function emiAgingReport(tx:EmiTx,shop:string,asOf=dhakaToday()){
   const total=createEmiAgingAccumulator(asOf);
-  let cursorAt:Date|string|null=null,cursorId:string|null=null;
+  let cursorAt:string|null=null,cursorId:string|null=null;
   for(;;){
-    const page=await tx.query(`SELECT id,created_at FROM showroom_emi_plans WHERE shop_id=$1
+    const page=await tx.query<{id:string;created_at:string}>(`SELECT id,created_at::text AS created_at FROM showroom_emi_plans WHERE shop_id=$1
       AND ($2::timestamptz IS NULL OR (created_at,id)<($2::timestamptz,$3::uuid))
       ORDER BY created_at DESC,id DESC LIMIT 100`,[shop,cursorAt,cursorId]);
     if(!page.rows.length)break;
     for(const p of page.rows)total.add(await readEmiPlan(tx,shop,p.id,asOf));
-    const last=page.rows[page.rows.length-1];
+    const last:{id:string;created_at:string}=page.rows[page.rows.length-1];
     cursorAt=last.created_at;cursorId=last.id;
     if(page.rows.length<100)break;
   }

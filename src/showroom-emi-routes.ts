@@ -2,6 +2,7 @@
  * POS-EMI-01 route module, NOT registered by this task branch.
  * A00 owns src/app.ts registration and shared finance route integration.
  */
+import {commerceDeploymentEnabled} from '../shared/commerce-capability-policy.js';
 import type {FastifyInstance,FastifyRequest} from 'fastify';
 import {z} from 'zod';
 import {enqueuePostCollectionNotifications} from './pos-transactional-sms.js';
@@ -145,7 +146,7 @@ export function registerShowroomEmiRoutes(app:FastifyInstance,deps:ShowroomEmiRo
       await getEmiInvoiceId(tx,shopId,planId);
       const canonical=await collectOrder(tx,shopId,actor.id,invoiceId,data);
       // Exactly once in the verified canonical collection transaction.
-      if(process.env.OZZYL_POS_SMS_OUTBOX_ENABLED==='true'&&canonical.newPaymentId)
+      if(commerceDeploymentEnabled('TRANSACTIONAL_SMS','server',process.env)&&canonical.newPaymentId)
         await enqueuePostCollectionNotifications(tx,shopId,invoiceId,canonical.newPaymentId);
       const plan=await readEmiPlan(tx,shopId,planId);
       return {paymentId:canonical.newPaymentId,invoiceId,emi:plan};

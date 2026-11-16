@@ -1,3 +1,4 @@
+import {commerceDeploymentEnabled} from '../shared/commerce-capability-policy.js';
 import type {FastifyInstance,FastifyReply,FastifyRequest} from 'fastify';
 import type {PoolClient} from 'pg';
 import {z,ZodError} from 'zod';
@@ -143,7 +144,7 @@ export async function registerWarrantyRoutes(app:FastifyInstance):Promise<void>{
     await ownerFromRequest(request,shopId);
     const {status}=warrantyClaimFilter.parse(request.query);
     return scopedTx(shopId,async tx=>{
-      const serialEnabled=process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED==='1';
+      const serialEnabled=commerceDeploymentEnabled('SERIAL_TRACKING','server',process.env);
       const r=await tx.query(
         serialEnabled?
           `SELECT c.id,c.coverage_id,c.serial_number,c.complaint,c.status,c.created_at,c.updated_at,
@@ -198,7 +199,7 @@ export async function registerWarrantyRoutes(app:FastifyInstance):Promise<void>{
     (request,reply)=>guarded(reply,async()=>{
       const {shopId}=shopParams.parse(request.params);
       const actor=await ownerFromRequest(request,shopId);
-      if(process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED!=='1')
+      if(!commerceDeploymentEnabled('SERIAL_TRACKING','server',process.env))
         fail(404,'FEATURE_DISABLED','Serial warranty is not active');
       const body=z.strictObject({
         serialUnitId:warrantyId,
@@ -283,7 +284,7 @@ export async function registerWarrantyRoutes(app:FastifyInstance):Promise<void>{
           [shopId,c.invoice_line_id]);
         if(returned.rowCount)fail(409,'RETURN_REVIEW_REQUIRED','এই লাইনে রিটার্ন আছে; ম্যানুয়াল পর্যালোচনা প্রয়োজন');
         let serialUnitId:string|null=null;
-        if(process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED==='1'){
+        if(commerceDeploymentEnabled('SERIAL_TRACKING','server',process.env)){
           const policy=await tx.query<{serial_tracking_enabled:boolean}>(
             'SELECT serial_tracking_enabled FROM electronics_product_profiles WHERE shop_id=$1 AND product_id=$2',
             [shopId,c.product_id]);
@@ -309,7 +310,7 @@ export async function registerWarrantyRoutes(app:FastifyInstance):Promise<void>{
             serialUnitId=s.id;
           }
         }
-        const serialFeature=process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED==='1';
+        const serialFeature=commerceDeploymentEnabled('SERIAL_TRACKING','server',process.env);
         const r=await tx.query(
           serialFeature?
             'INSERT INTO warranty_claims(shop_id,coverage_id,serial_number,complaint,created_by,serial_unit_id,serial_invoice_line_id) '+
