@@ -8,7 +8,7 @@ import type {FastifyInstance,FastifyRequest} from 'fastify';
 import type {PoolClient} from 'pg';
 import {z} from 'zod';
 import {
-  manuallyRetryFailedSms,posSmsHistory,posSmsSummary
+  manuallyRetryFailedSms,posSmsEmiHistory,posSmsHistory,posSmsSummary
 } from './pos-transactional-sms.js';
 import {DEFAULT_SMS_TEMPLATES} from '../shared/pos-transactional-sms.js';
 
@@ -26,6 +26,7 @@ const shopParam=z.object({shopId:uuid});
 const invoiceParam=shopParam.extend({invoiceId:uuid});
 const jobParam=shopParam.extend({jobId:uuid});
 const customerParam=shopParam.extend({customerId:uuid});
+const planParam=shopParam.extend({planId:uuid});
 const limit={config:{rateLimit:{max:30,timeWindow:'1 minute'}},logLevel:'silent' as const};
 const templateKeys=new Set(
   (['bn','en'] as const).flatMap(lang=>
@@ -178,6 +179,14 @@ export function registerPosTransactionalSmsRoutes(app:FastifyInstance,deps:PosSm
     return deps.scopedTx(shopId,async tx=>{
       await verifyOwnerTx(tx,shopId,actor);
       return {items:await posSmsHistory(tx,shopId,invoiceId)};
+    });
+  });
+  app.get('/api/shops/:shopId/showroom-emi/:planId/transactional-sms',limit,async req=>{
+    const {shopId,planId}=planParam.parse(req.params);
+    const actor=await owner(deps,req,shopId);
+    return deps.scopedTx(shopId,async tx=>{
+      await verifyOwnerTx(tx,shopId,actor);
+      return {items:await posSmsEmiHistory(tx,shopId,planId)};
     });
   });
   app.post('/api/shops/:shopId/transactional-sms/:jobId/resend',limit,async req=>{
