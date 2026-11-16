@@ -62,8 +62,11 @@ export function G10ExchangeWorkspace({
   const [receipt,setReceipt]=useState<G10CommitReceipt|null>(null);
   const [recovery,setRecovery]=useState(()=>loadRecovery(shopId,actorUserId));
   const scope=recoveryScope(shopId,actorUserId);
-  const activeScope=useRef(scope);
-  activeScope.current=scope;
+  // Permission changes invalidate any in-flight UI callback, even for the
+  // same user/shop. Persisted recovery remains keyed by actor identity only.
+  const uiScope=scope+':'+role;
+  const activeScope=useRef(uiScope);
+  activeScope.current=uiScope;
   const recoveryReady=recovery.scope===scope&&!recovery.error;
   const uncertain=recoveryReady?recovery.pending:null;
   const singleFlight=useRef(false);
@@ -93,93 +96,95 @@ export function G10ExchangeWorkspace({
   async function preview(){
     if(singleFlight.current||uncertain)return;
     singleFlight.current=true;setBusy(true);setProblem(null);setQuoteState(null);
-    const snapshot=g10DraftFingerprint(draft),sourceShop=shopId,sourceScope=scope;
+    const snapshot=g10DraftFingerprint(draft),sourceShop=shopId,
+      sourceUiScope=uiScope;
     try{
       const fresh=await quoteOnServer(draft);
-      if(activeScope.current!==sourceScope)return;
+      if(activeScope.current!==sourceUiScope)return;
       setQuoteState({quote:fresh,fingerprint:snapshot,shopId:sourceShop});
     }catch(e){
-      if(activeScope.current===sourceScope)
+      if(activeScope.current===sourceUiScope)
         setProblem(e instanceof Error?e.message:'G10_QUOTE_UNAVAILABLE');
     }finally{
       singleFlight.current=false;
-      if(activeScope.current===sourceScope)setBusy(false);
+      if(activeScope.current===sourceUiScope)setBusy(false);
     }
   }
   async function commit(){
     if(blocker||singleFlight.current||!quote||!recoveryReady||uncertain||receipt)return;
     singleFlight.current=true;setBusy(true);setProblem(null);
-    const key=crypto.randomUUID(),originalId=draft.originalInvoiceId,sourceScope=scope;
+    const key=crypto.randomUUID(),originalId=draft.originalInvoiceId,
+      sourceScope=scope,sourceUiScope=uiScope;
     let pending:G10PendingReceipt;
     try{
       pending=g10RecoveryPointer({shopId,actorUserId,originalInvoiceId:originalId,
         idempotencyKey:key});
       // Save first; if browser storage cannot retain the key, do NOT POST.
       saveG10PendingReceipt(pending);
-      if(activeScope.current===sourceScope)
+      if(activeScope.current===sourceUiScope)
         setRecovery({scope:sourceScope,pending,error:null});
     }catch(e){
-      if(activeScope.current===sourceScope){
+      if(activeScope.current===sourceUiScope){
         setProblem(e instanceof Error?e.message:'G10_RECOVERY_WRITE_FAILED');
         setRecovery(loadRecovery(shopId,actorUserId));
       }
       singleFlight.current=false;
-      if(activeScope.current===sourceScope)setBusy(false);
+      if(activeScope.current===sourceUiScope)setBusy(false);
       return;
     }
     try{
       const committed=await postG10AtomicExchange(shopId,key,draft,quote);
       clearCommittedG10PendingReceipt(pending);
-      if(activeScope.current===sourceScope){
+      if(activeScope.current===sourceUiScope){
         setRecovery({scope:sourceScope,pending:null,error:null});
         setReceipt(committed);
       }
     }catch(e){
       // A 4xx is also fenced until a read-only receipt is reconciled.
       // Never silently issue a second exchange POST.
-      if(activeScope.current===sourceScope)
+      if(activeScope.current===sourceUiScope)
         setProblem(e instanceof G10ClientError?e.code:'G10_COMMIT_UNCERTAIN_CHECK_RECEIPT');
       try{
         const result=await readG10CommittedReceipt(shopId,originalId,key);
         if(result.committed){
           clearCommittedG10PendingReceipt(pending);
-          if(activeScope.current===sourceScope){
+          if(activeScope.current===sourceUiScope){
             setReceipt(result.receipt);
             setRecovery({scope:sourceScope,pending:null,error:null});
             setProblem(null);
           }
         }
       }catch{
-        if(activeScope.current===sourceScope)
+        if(activeScope.current===sourceUiScope)
           setProblem('G10_COMMIT_UNCERTAIN_CHECK_RECEIPT');
       }
     }finally{
       singleFlight.current=false;
-      if(activeScope.current===sourceScope)setBusy(false);
+      if(activeScope.current===sourceUiScope)setBusy(false);
     }
   }
   async function checkReceipt(){
     if(!uncertain||singleFlight.current)return;
     singleFlight.current=true;setBusy(true);
-    const sourceScope=scope;
+    const sourceScope=scope,sourceUiScope=uiScope;
     try{
       const result=await readG10CommittedReceipt(uncertain.shopId,
         uncertain.originalInvoiceId,uncertain.idempotencyKey);
       if(result.committed){
         clearCommittedG10PendingReceipt(uncertain);
-        if(activeScope.current===sourceScope){
+        if(activeScope.current===sourceUiScope){
           setReceipt(result.receipt);
           setRecovery({scope:sourceScope,pending:null,error:null});
           setProblem(null);
         }
-      }else if(activeScope.current===sourceScope)
+      }else if(activeScope.current===sourceUiScope)
         setProblem('G10_COMMIT_STILL_UNCONFIRMED_DO_NOT_REPOST');
     }catch{
-      if(activeScope.current===sourceScope)
+      if(activeScope.current===sourceUiScope)
         setProblem('G10_RECEIPT_READ_UNAVAILABLE_DO_NOT_REPOST');
     }finally{
       singleFlight.current=false;
-      if(activeScope.current===sourceScope)setBusy(false);
+      if(activeScope.current===sourceUiScope)setBusy(false);
     }
   }
   return <section className="g10-exchange-workspace" aria-label="Item exchange">

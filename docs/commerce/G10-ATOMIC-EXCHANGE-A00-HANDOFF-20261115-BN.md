@@ -34,7 +34,7 @@
 ## Results and interpretation
 
 - Previous G10/Agent06 Node tests **41 PASS** at `f4a56aa762c94452b96232b2b15f5c1c4aca0470` (unchanged backend contracts reused); incremental recovery store + Web client tests **8 PASS / 0 FAIL / 0 SKIP** on 2026-11-16.
-- Isolated Chromium browser harness Owner/Cashier 320/390px/unknown-ACK + reload/user-switch/storage denial: **7 PASS / 0 FAIL / 0 SKIP** on 2026-11-16 (mock preview and mock exchange POST only).
+- Isolated Chromium browser harness Owner/Cashier 320/390px/unknown-ACK + reload/user-switch/storage denial + in-flight Owner-role revocation: **8 PASS / 0 FAIL / 0 SKIP** on 2026-11-16 (mock preview and mock exchange POST only). The component invalidates a late owner quote when its actor role changes; backend authorization remains authoritative.
 - `npm run typecheck` **PASS** on 2026-11-16. The scoped changes are unmounted client-side code and tests; no need to repeat the exact previous source transaction, full app rebuild or R2 restore per risk-based QA policy.
 - `npm run build`: **PASS** (TypeScript, production Vite/Web, Fastify API bundles); existing dependency annotation and chunk-size warnings only.
 - Previously tested disposable exact-SHA PostgreSQL 18 at `f4a56aa762c94452b96232b2b15f5c1c4aca0470`: **26 PG/security/concurrency/stock/rollback/HTTP/browser checks and 60/60 financial reconciliations PASS**, reused since the backend/database/contracts are unchanged in the 2026-11-16 UI recovery slice. 72 source migrations and provisional unregistered 079 applied ONLY inside disposable test PostgreSQL. This covers the existing same-price/upgrade safe subset, **not MUS package posting or downgrade payouts**.

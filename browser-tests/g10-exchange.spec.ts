@@ -135,3 +135,19 @@ test('Storage blocked: no exchange POST and clear fail-closed warning',async({pa
   await expect(x.getByText('G10_RECOVERY_WRITE_FAILED')).toBeVisible();
   expect(posts).toBe(0);
 });
+
+test('Owner permission revoke during delayed quote cannot leak an old quote or submit',async({page})=>{
+  await page.goto(url('?enabled=1&slowQuote=1'));
+  const x=page.locator('.g10-exchange-workspace');
+  await x.getByLabel('মূল মেমো').selectOption('00000000-0000-4000-8000-000000000002');
+  await x.getByLabel('ফেরত দেওয়া পণ্য').selectOption('00000000-0000-4000-8000-000000000003');
+  await x.locator('select').nth(2).selectOption('00000000-0000-4000-8000-000000000004');
+  await x.getByLabel('কারণ').fill('Physically inspected return');
+  await x.getByLabel('পণ্য হাতে পেয়েছি ও পরীক্ষা করেছি').check();
+  await x.getByRole('button',{name:'মূল্য ও স্টক যাচাই'}).click();
+  await page.getByRole('button',{name:'QA revoke owner'}).click();
+  await expect(x.getByText('ক্যাশিয়ার অনুরোধ প্রস্তুত করতে পারবেন',{exact:false})).toBeVisible();
+  await page.waitForTimeout(550);
+  await expect(x.getByRole('region',{name:'Verified exchange quote'})).toHaveCount(0);
+  await expect(x.getByRole('button',{name:'যাচাইকৃত এক্সচেঞ্জ সম্পন্ন করুন'})).toHaveCount(0);
+});

@@ -8,12 +8,16 @@ const role=p.get('cashier')==='1'?'CASHIER' as const:'OWNER' as const;
 const enabled=p.get('enabled')==='1';
 function Page(){
   const [handoff,setHandoff]=useState(false);
+  const [currentRole,setCurrentRole]=useState(role);
   return <div style={{maxWidth:620,margin:'auto',padding:12,fontFamily:'sans-serif'}}>
-    <G10ExchangeWorkspace shopId={id(1)} actorUserId={id(p.get('otheruser')==='1'?9:8)} role={role} enabled={enabled}
+    <button type="button" onClick={()=>setCurrentRole('CASHIER')}>QA revoke owner</button>
+    <G10ExchangeWorkspace shopId={id(1)} actorUserId={id(p.get('otheruser')==='1'?9:8)} role={currentRole} enabled={enabled}
       originalInvoices={[{id:id(2),label:'QA Original invoice',lines:[{
         id:id(3),label:'QA original piece',returnedBeforeMinor:'0'}]}]}
       replacementProducts={[{id:id(4),label:'QA replacement box'}]}
       quoteOnServer={async draft=>{
+        if(p.get('slowQuote')==='1')
+          await new Promise(resolve=>setTimeout(resolve,450));
         const cheaper=p.get('downgrade')==='1';
         return {
           verified:true,originalInvoiceId:draft.originalInvoiceId,
