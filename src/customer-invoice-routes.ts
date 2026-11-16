@@ -87,7 +87,7 @@ function notFound(reply:{code:(status:number)=>{send:(data:unknown)=>unknown}}){
   return reply.code(404).send(BAD_LINK);
 }
 async function authorizeInvoice(deps:CustomerInvoiceRouteDeps,tx:PoolClient,
-  actor:Actor,shopId:string,invoiceId:string,now:Date){
+  actor:Actor,shopId:string,invoiceId:string,now:Date,allowHistorical=false){
   const membership=await tx.query(
     'SELECT role FROM memberships WHERE shop_id=$1 AND user_id=$2 AND active=true AND invite_revoked_at IS NULL',
     [shopId,actor.id]);
@@ -96,7 +96,9 @@ async function authorizeInvoice(deps:CustomerInvoiceRouteDeps,tx:PoolClient,
     'SELECT id,cashier_user_id,created_at,status FROM invoices WHERE shop_id=$1 AND id=$2 FOR UPDATE',
     [shopId,invoiceId]);
   const row=invoice.rows[0];
-  if(!row||row.status!=='POSTED'||!allowedIssue(actor,row,now))return null;
+  if(!row||(!allowHistorical&&row.status!=='POSTED')||
+    (allowHistorical&&!['POSTED','VOIDED','REFUNDED'].includes(row.status))||
+    !allowedIssue(actor,row,now))return null;
   return row;
 }
 async function publicProjection(tx:PoolClient,shopId:string,invoiceId:string,
@@ -218,7 +220,7 @@ export function registerCustomerInvoiceRoutes(app:FastifyInstance,deps:CustomerI
       const {shopId,invoiceId}=byInvoice.parse(request.params);
       const actor=await deps.authorize(request,shopId);
       const changed=await deps.scopedTx(shopId,async tx=>{
-        if(!await authorizeInvoice(deps,tx,actor,shopId,invoiceId,now()))return false;
+        if(!await authorizeInvoice(deps,tx,actor,shopId,invoiceId,now(),true))return false;
         await tx.query('UPDATE customer_invoice_shares SET revoked_at=clock_timestamp(),revoked_by=$3 '+
           'WHERE shop_id=$1 AND invoice_id=$2 AND revoked_at IS NULL',
           [shopId,invoiceId,actor.id]);
@@ -227,6 +229,33 @@ export function registerCustomerInvoiceRoutes(app:FastifyInstance,deps:CustomerI
       if(!changed)return notFound(reply);
       publicHeaders(reply);
       return reply.send({revoked:true});
+    });
+  app.get('/api/shops/:shopId/bills/:invoiceId/customer-link/status',
+    {config:{rateLimit:{max:30,timeWindow:'1 minute'}},logLevel:'silent'},
+    async(request,reply)=>{
+      const {shopId,invoiceId}=byInvoice.parse(request.params);
+      const actor=await deps.authorize(request,shopId);
+      const status=await deps.scopedTx(shopId,async tx=>{
+        const invoice=await authorizeInvoice(deps,tx,actor,shopId,invoiceId,now(),true);
+        if(!invoice)return null;
+        const shares=await tx.query(
+          'SELECT expires_at,revoked_at,created_at,last_accessed_at,access_count::text '+
+          'FROM customer_invoice_shares WHERE shop_id=$1 AND invoice_id=$2 '+
+          'ORDER BY created_at DESC,id DESC LIMIT 1',[shopId,invoiceId]);
+        const current=shares.rows[0];
+        const state=!current?'NONE':current.revoked_at?'REVOKED':
+          new Date(current.expires_at).getTime()<=now().getTime()?'EXPIRED':'ACTIVE';
+        return {status:state,invoiceStatus:invoice.status,
+          expiresAt:current?new Date(current.expires_at).toISOString():null,
+          issuedAt:current?new Date(current.created_at).toISOString():null,
+          lastAccessedAt:current?.last_accessed_at?new Date(current.last_accessed_at).toISOString():null,
+          accessCount:current?finiteMinor(current.access_count):0,
+          // Never return or reconstruct plaintext bearer links.
+          urlAvailable:false};
+      });
+      if(!status)return notFound(reply);
+      publicHeaders(reply);
+      return reply.send(status);
     });
   app.post('/api/public/customer-invoices/:shopId/view',limit,async(request,reply)=>{
     publicHeaders(reply);
