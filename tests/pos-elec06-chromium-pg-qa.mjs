@@ -117,6 +117,25 @@ try{
  assert.equal(share.statusCode,201,share.body);
  const url=share.json().url;
  const desktop=await cookieContext(actors.a,{width:1280,height:800},origin);
+ await check('CHROMIUM_desktop_full_payment_checkout_receipt',async()=>{
+   const posPage=await desktop.newPage();
+   try{
+     await posPage.goto(origin+'/app/billing');
+     await expect(posPage.getByRole('heading',{name:'নতুন বিল তৈরি করুন'})).toBeVisible({timeout:18000});
+     await posPage.getByLabel('পণ্যের নাম').first().fill('Synthetic GUI accessory');
+     await posPage.getByLabel('দাম').first().fill('1250');
+     await posPage.getByLabel('গ্রাহকের নাম').fill('Synthetic GUI Buyer');
+     await posPage.getByLabel('গ্রাহকের মোবাইল নম্বর').fill('01712345670');
+     await posPage.getByRole('button',{name:'বিল কনফার্ম করুন'}).click();
+     await expect(posPage.getByRole('dialog',{name:'রসিদ'})).toBeVisible({timeout:15000});
+     const image=posPage.locator('.receipt-preview img.thermal-raster-preview');
+     await expect(image).toBeVisible({timeout:15000});
+     await expect.poll(()=>image.evaluate(node=>node.complete&&node.naturalWidth>0)).toBe(true);
+     const cash=await owner.query("SELECT total_minor::text AS total,paid_minor::text AS paid FROM invoices WHERE shop_id=$1 AND customer_name='Synthetic GUI Buyer' ORDER BY created_at DESC LIMIT 1",[actors.a.shopId]);
+     assert.equal(Number(cash.rows[0]?.total),125000);
+     assert.equal(Number(cash.rows[0]?.paid),125000);
+   }finally{await posPage.close();}
+ });
  const desktopPage=await desktop.newPage();
  await check('CHROMIUM_desktop_owner_EMI_dashboard',async()=>{
    const start=performance.now();
