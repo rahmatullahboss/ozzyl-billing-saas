@@ -87,7 +87,7 @@ export function customerInvoiceUrl(origin:string,shopId:string,token:string):str
  */
 export async function issueCustomerInvoiceNotificationLink(
   tx:PoolClient,shopId:string,invoiceId:string,appOrigin:string,
-  issuedAt=new Date(),ttlDays=30
+  issuedAt=new Date(),ttlDays=30,issuedByUserId?:string
 ):Promise<string>{
   if(!Number.isInteger(ttlDays)||ttlDays<1||ttlDays>90)
     throw new Error('CUSTOMER_SHARE_TTL_INVALID');
@@ -103,7 +103,7 @@ export async function issueCustomerInvoiceNotificationLink(
     'INSERT INTO customer_invoice_shares '+
     '(shop_id,invoice_id,token_hash,created_by,created_at,expires_at) '+
     'VALUES($1,$2,$3,$4,$5,$6)',
-    [shopId,invoiceId,generated.tokenHashHex,invoice.cashier_user_id,issuedAt,expiry]);
+    [shopId,invoiceId,generated.tokenHashHex,issuedByUserId??invoice.cashier_user_id,issuedAt,expiry]);
   return customerInvoiceUrl(appOrigin,shopId,generated.token);
 }
 export function customerInvoiceViewPath(pathname:string):string|null{
@@ -226,7 +226,7 @@ export function registerCustomerInvoiceRoutes(app:FastifyInstance,deps:CustomerI
       const value=await deps.scopedTx(shopId,async tx=>{
         if(!await authorizeInvoice(deps,tx,actor,shopId,invoiceId,created))return null;
         const url=await issueCustomerInvoiceNotificationLink(
-          tx,shopId,invoiceId,deps.appOrigin,created,ttl.ttlDays??30);
+          tx,shopId,invoiceId,deps.appOrigin,created,ttl.ttlDays??30,actor.id);
         return {url,expiresAt:expiry.toISOString()};
       });
       if(!value)return notFound(reply);
