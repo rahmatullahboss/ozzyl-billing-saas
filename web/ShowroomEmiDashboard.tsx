@@ -207,7 +207,7 @@ export function ShowroomEmiDashboard({shopId,shopName,owner,active,focusInvoiceI
   });
   if(!owner)return null;
   return <section className="emi-page">
-    <header className="emi-page-head"><div><small>{tr('ইলেকট্রনিক্স শোরুম','ELECTRONICS SHOWROOM')}</small>
+    <header className="emi-page-head"><div><small>{tr('দোকানের কিস্তি বিক্রয়','SHOP INSTALLMENTS')}</small>
       <h1>{tr('কিস্তি ব্যবস্থাপনা','Installment management')}</h1>
       <p>{tr('সার্ভারের বকেয়া ও কিস্তির তথ্য।','Server-authoritative balances and schedule.')}</p></div>
       <button type="button" className="secondary" disabled={loading||busy} onClick={()=>void loadPage(0)}>
@@ -362,8 +362,9 @@ export function ShowroomEmiDashboard({shopId,shopName,owner,active,focusInvoiceI
           </div>}
           <div className="emi-actions"><button type="button" className="secondary" disabled={!order}
             onClick={printStatement}><Printer size={15}/>{tr('বিবরণী প্রিন্ট / PDF','Print / Save PDF statement')}</button></div>
-          <p className="emi-muted">{tr('SMS রিমাইন্ডারের অবস্থা: API এখনো সংযুক্ত নয়।',
-            'SMS reminder status: notification API not connected yet.')}</p>
+          {!commerceDeploymentEnabled('TRANSACTIONAL_SMS','web',import.meta.env)&&
+            <p className="emi-muted">{tr('এই ইনস্টলেশনে SMS রিমাইন্ডার চালু নেই।',
+              'SMS reminders are not enabled for this installation.')}</p>}
         </>}
       </div>
     </div>
