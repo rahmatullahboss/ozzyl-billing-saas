@@ -54,6 +54,9 @@ const OwnerDashboard=React.lazy(async()=>({default:(await import('./SaaSDashboar
 import {BillingWorkspace} from './BillingWorkspace.js';
 import {createHeldCartClient,HeldCartClientError,type DurableCartDto} from './commerce/durable-held-cart-client.js';
 import {HeldCartSessionCoordinator} from './commerce/durable-held-cart-session.js';
+// G15 is separately gated for Web and bundled Capacitor, no automatic sync.
+const G15_OFFLINE_ENABLED=import.meta.env.VITE_OZZYL_G15_OFFLINE_ENABLED==='true';
+const G15ConnectedOfflinePanel=React.lazy(async()=>({default:(await import('./commerce/G15ConnectedOfflinePanel.js')).G15ConnectedOfflinePanel}));
 import type {G11CheckoutQuote,G11CheckoutLine} from './G11CouponCheckoutField.js';
 import {normalizeProductBarcode} from './retail/barcode-capture.js';
 import {addSmartScanQuantity} from '../shared/smart-pack-contract.js';
@@ -110,7 +113,8 @@ type Bill={id:string;number:string;status:string;totalMinor:number;issuedAt:stri
 type ReceiptData=Bill&{customerId?:string|null;customerName?:string|null;customerPhone?:string|null;customerAddress?:string|null;discountMinor?:number;discountMode?:'NONE'|'FIXED'|'PERCENT';discountRateBps?:number;coupon?:{code:string;appliedMinor:number;creditedMinor:number;remainingMinor:number;recordedAt:string}|null;subtotalMinor?:number;taxMinor?:number;taxRateBps?:number;refundAllowed?:boolean;refund?:{amountMinor:number;method:string;reason:string;reference:string|null;recordedAt:string;recordedOnly:true}|null;refunds?:Array<{id:string;amountMinor:number;method:string;reason:string;reference:string|null;recordedAt:string;recordedOnly:true}>;creditEvents?:Array<{amountMinor:number;recordedAt:string;reason:string|null;nonCash:true}>;refundRecordedMinor?:number;creditAdjustedMinor?:number;adjustedTotalMinor?:number;netReceivedMinor?:number;dueMinor?:number;storeName:string;storeAddress:string;storePhone:string;storeLogoDataUrl:string|null;footer:string;defaultPaper:PrintPaper;defaultTemplate?:ReceiptTemplate;printerType?:PrinterType;templatePreferences?:TemplatePreferences;lines:{description:string;quantity:string;unitPriceMinor:number;lineTotalMinor:number;unitCode?:UnitCode}[];payments:{method:string;amountMinor:number}[]};
 type Today={date:string;count:number;totalMinor:number;bills:Bill[]};
 type Report=ReportVisualData&{bills:Bill[];truncated:boolean};
-type Row={id:string;description:string;quantity:string;price:string;productId?:string;saveToCatalog?:boolean};
+type Row={id:string;description:string;quantity:string;price:string;productId?:string;
+  saveToCatalog?:boolean;sellingUnitId?:string;sellingUnitRevision?:number};
 type HeldSale={id:string;shopId:string;createdAt:string;rows:Row[];customer:CustomerDraft;
   discountMode:'NONE'|'FIXED'|'PERCENT';discountValue:string;method:string};
 const day=()=>new Date(Date.now()+21600000).toISOString().slice(0,10);
@@ -937,6 +941,14 @@ function App(){
           onChangeScan={setScanValue} onScan={()=>{void scanProduct();}} onScanCode={code=>{void scanProduct(code);}} onScanBatch={items=>{void addNativeScannerBatch(items);}}
           onSubmit={()=>{void submit();}} onAdvanced={()=>{if(couponCode||loyaltyMode!=='STANDARD'||loyaltyReferralCode){setError('কুপন/লয়্যালটিসহ Credit/Delivery অর্ডার এখনো চালু নয়।');return;}if(walkIn){setError(t('app.walkinCreditError'));return;}if(!inFlight.current&&!committedBill&&discount.summary){setError('');setAdvancedOpen(true);}}} onReset={reset}
         />}
+        {G15_OFFLINE_ENABLED&&view==='billing'&&
+          <React.Suspense fallback={<p role="status">Offline draft module loading…</p>}>
+            <G15ConnectedOfflinePanel
+              key={session.user.id+':'+shop.id+':'+shop.role}
+              identity={{shopId:shop.id,actorId:session.user.id}}
+              role={shop.role} rows={rows} products={products}
+              blocked={busy||!!inFlight.current||!!committedBill}/>
+          </React.Suspense>}
         {view==='billing'&&smartScanGroup&&smartScanGroup.shopId===shop.id&&<SmartPackPicker group={smartScanGroup}
           onClose={()=>setSmartScanGroup(null)} onChoose={async(product,baseUnits)=>{
             // The printed box is a locator, never permission or a price cache.

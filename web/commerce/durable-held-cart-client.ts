@@ -41,10 +41,10 @@ const restoreReview=z.strictObject({
   issues:z.array(z.strictObject({
     code:z.enum(['PRODUCT_UNAVAILABLE','PRODUCT_INACTIVE','QUANTITY_INVALID',
       'PRICE_REVALIDATION','PRICE_CHANGED','STOCK_SHORTAGE','CUSTOMER_RECHECK',
-      'MANUAL_LINE_REVIEW','LINE_INCOMPLETE','CHECKOUT_SERVER_QUOTE_REQUIRED',
-      'UNIT_UNAVAILABLE','BUNDLE_UNAVAILABLE']),
+      'MANUAL_LINE_REVIEW','LINE_INCOMPLETE','MUS_UNIT_RECHECK',
+      'CHECKOUT_SERVER_QUOTE_REQUIRED','UNIT_UNAVAILABLE','BUNDLE_UNAVAILABLE']),
     rowId:uuid.optional(),productId:uuid.optional()
-  })).max(100)
+  })).max(500) // 50 MUS rows can each emit multiple advisory review issues.
 });
 const restoreEnvelope=z.strictObject({
   draft:durableCart,products:z.array(restoreProduct).max(50),review:restoreReview
