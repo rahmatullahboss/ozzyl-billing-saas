@@ -1,0 +1,162 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  classifyOriginalCogsEvidence,loadPhysicalCogsEvidence,
+  COGS_PHYSICAL_PROOF_SQL,hasExactReceiptPackEvidence
+} from '../src/retail/cogs-physical-evidence-audit.js';
+import type {PoolClient} from 'pg';
+
+const shop='10000000-0000-4000-8000-000000000001';
+const product='10000000-0000-4000-8000-000000000002';
+const receipt='10000000-0000-4000-8000-000000000003';
+const opening='10000000-0000-4000-8000-000000000004';
+const movement='10000000-0000-4000-8000-000000000005';
+const line='10000000-0000-4000-8000-000000000006';
+const when='2026-11-16T01:30:00.000Z';
+const sources=[
+  {id:receipt,kind:'VERIFIED_RECEIPT',product_id:product,version:'8'},
+  {id:opening,kind:'APPROVED_OPENING',product_id:product,
+    version:'2026-11-15 09:00:00+00'}
+];
+const sourceProofs=[
+  {kind:'VERIFIED_RECEIPT',referenceId:receipt,sourceVersion:'8'},
+  {kind:'APPROVED_OPENING',referenceId:opening,sourceVersion:'2026-11-15T09:00:00.000Z'}
+];
+const base=(change:Record<string,unknown>={})=>({
+  id:movement,shop_id:shop,product_id:product,kind:'SALE',delta_pieces:'-2',
+  invoice_line_id:line,purchase_receipt_line_id:null,
+  purchase_supplier_return_id:null,order_return_id:null,
+  order_partial_return_id:null,created_at:when,evidence_id:movement,
+  valuation_version:'9',cost_minor:'3000',unknown_reason:null,
+  source_evidence:sourceProofs,source_purchase_receipt_line_id:null,
+  receipt_id:null,receipt_base:null,receipt_cost_minor:null,
+  receipt_pack_quantity:null,receipt_base_per_pack:null,
+  supplier_source_receipt_line_id:null,source_base:null,source_cost_minor:null,
+  source_pack_quantity:null,source_base_per_pack:null,
+  ...change
+});
+test('Real original immutable receipt and opening reference both resolve, never exact-sale-lot claim',()=>{
+  const [row]=classifyOriginalCogsEvidence([base()],sources);
+  assert.equal(row.status,'POOLED_WAC_SOURCE_VERIFIED');
+  assert.equal(row.verifiedPhysicalCostMinor,'3000');
+  assert.equal(row.exactSaleLotAttributed,false);
+  assert.equal(row.providerSettlementIncluded,false);
+  assert.equal(row.netProfitMinor,null);
+  assert.equal(row.originalSources.length,2);
+});
+test('Original purchase receipt exactly matches its acquisition movement and cost',()=>{
+  const [row]=classifyOriginalCogsEvidence([
+    base({kind:'PURCHASE',delta_pieces:'10',invoice_line_id:null,
+      purchase_receipt_line_id:receipt,source_purchase_receipt_line_id:receipt,
+      receipt_id:receipt,receipt_base:'10',receipt_cost_minor:'2000',
+      receipt_pack_quantity:'2',receipt_base_per_pack:'5',
+      cost_minor:null,unknown_reason:'NON_SALE_PURCHASE_ASSET',source_evidence:[]})
+  ],sources);
+  assert.equal(row.status,'ORIGINAL_RECEIPT_VERIFIED');
+  assert.equal(row.originalReceiptCostMinor,'2000');
+  assert.equal(row.verifiedPhysicalCostMinor,null,
+    'Acquisition is not sale-recognized COGS');
+});
+test('Supplier return links exact original receipt, but credit and physical WAC remain UNKNOWN',()=>{
+  const [row]=classifyOriginalCogsEvidence([
+    base({kind:'SUPPLIER_RETURN',delta_pieces:'-2',invoice_line_id:null,
+      evidence_id:movement,cost_minor:null,unknown_reason:'MISSING_COST_EVIDENCE',
+      supplier_source_receipt_line_id:receipt,source_base:'10',
+      source_cost_minor:'2000',source_pack_quantity:'2',source_base_per_pack:'5',
+      source_evidence:[]})
+  ],sources);
+  assert.equal(row.status,'UNKNOWN_PHYSICAL_COST');
+  assert.equal(row.originalReceiptLineId,receipt);
+  assert.equal(row.originalReceiptCostMinor,'2000');
+  assert.equal(row.verifiedPhysicalCostMinor,null);
+  assert.equal(row.supplierCreditIsNotCost,true);
+});
+test('Inspected physical return recovers actual immutable sale cost; full REFUND with absent proof stays UNKNOWN',()=>{
+  const [inspected,fullRefund]=classifyOriginalCogsEvidence([
+    base({kind:'RETURN',delta_pieces:'1',order_partial_return_id:opening,
+      cost_minor:'1500',unknown_reason:null}),
+    base({kind:'REFUND',id:opening,delta_pieces:'1',cost_minor:null,
+      unknown_reason:'MISSING_COST_EVIDENCE',source_evidence:[]})
+  ],sources);
+  assert.equal(inspected.status,'INSPECTED_RETURN_COST_VERIFIED');
+  assert.equal(inspected.verifiedPhysicalCostMinor,'1500');
+  assert.equal(fullRefund.status,'UNKNOWN_PHYSICAL_COST');
+  assert.equal(fullRefund.verifiedPhysicalCostMinor,null);
+});
+test('Missing snapshots, forged receipt IDs, stale versions and sidecar holes always fail closed',()=>{
+  const rows=[
+    base({id:opening,evidence_id:null,cost_minor:null,unknown_reason:null}),
+    base({source_evidence:[{...sourceProofs[0],referenceId:opening}]}),
+    base({source_evidence:[{...sourceProofs[0],sourceVersion:'999'}]}),
+    base({source_evidence:[]}),
+    base({source_evidence:Array.from({length:501},()=>sourceProofs[0])})
+  ];
+  const results=classifyOriginalCogsEvidence(rows,sources);
+  assert.deepEqual(results.map(x=>x.status),[
+    'UNKNOWN_STOCK_MOVEMENT','UNKNOWN_SOURCE_LINK','UNKNOWN_SOURCE_LINK',
+    'UNKNOWN_SOURCE_LINK','UNKNOWN_SOURCE_COUNT'
+  ]);
+  assert.ok(results.every(x=>x.verifiedPhysicalCostMinor===null));
+});
+test('Invalid direction and missing original receipt do not become estimated costs',()=>{
+  const [invalid,missing]=classifyOriginalCogsEvidence([
+    base({delta_pieces:'2'}),
+    base({kind:'PURCHASE',delta_pieces:'5',purchase_receipt_line_id:receipt,
+      receipt_id:receipt,receipt_base:'10',receipt_cost_minor:'2000',
+      receipt_pack_quantity:'1',receipt_base_per_pack:'5',
+      source_purchase_receipt_line_id:receipt})
+  ],sources);
+  assert.equal(invalid.status,'UNKNOWN_COST_DIRECTION');
+  assert.equal(invalid.verifiedPhysicalCostMinor,null);
+  assert.equal(missing.status,'UNKNOWN_ORIGINAL_RECEIPT');
+  assert.equal(missing.verifiedPhysicalCostMinor,null);
+});
+test('Source RLS queries remain one-shop scoped and never query editable prices, payment or cost writer',async()=>{
+  assert.match(COGS_PHYSICAL_PROOF_SQL,/m.shop_id=\$1/);
+  assert.match(COGS_PHYSICAL_PROOF_SQL,/m.product_id=\$2/);
+  assert.doesNotMatch(COGS_PHYSICAL_PROOF_SQL,/cost_price_minor|invoice_payments|UPDATE|INSERT|DELETE/);
+  const calls:string[]=[];
+  const tx={query:async(sql:string,args:unknown[])=>{
+    calls.push(sql);
+    assert.equal(args[0],shop);
+    assert.equal(args[1],product);
+    if(calls.length===1)return {rows:[base()],rowCount:1};
+    assert.deepEqual(args[2],[receipt,opening]);
+    return {rows:sources,rowCount:sources.length};
+  }} as unknown as PoolClient;
+  const result=await loadPhysicalCogsEvidence(tx,shop,product,50);
+  assert.equal(result.events[0].status,'POOLED_WAC_SOURCE_VERIFIED');
+  assert.equal(result.exactSaleLotAttributionCertified,false);
+  assert.equal(result.costWriterChanged,false);
+  assert.equal(calls.length,2);
+});
+test('No physical movement history is reported as unverified, never a fictional zero-cost sale',async()=>{
+  const tx={query:async()=>({rows:[],rowCount:0})} as unknown as PoolClient;
+  const report=await loadPhysicalCogsEvidence(tx,shop,product,20);
+  assert.equal(report.events.length,0);
+  assert.equal(report.exactSaleLotAttributionCertified,false);
+  assert.equal(report.providerSettlementIncluded,false);
+  await assert.rejects(()=>loadPhysicalCogsEvidence(tx,shop,'invalid',20),
+    /COGS_INVALID_PROOF_QUERY/);
+});
+
+test('MUS original receipt pack conversion is exact and never creates bundle COGS',()=>{
+  assert.equal(hasExactReceiptPackEvidence('2','12','24'),true);
+  assert.equal(hasExactReceiptPackEvidence('0.500','12','6'),true);
+  assert.equal(hasExactReceiptPackEvidence('0.250','12','3'),true);
+  assert.equal(hasExactReceiptPackEvidence('0.125','12','1'),false);
+  assert.equal(hasExactReceiptPackEvidence('2','12','25'),false);
+  assert.equal(hasExactReceiptPackEvidence('1','0','0'),false);
+  assert.equal(hasExactReceiptPackEvidence('1.0001','12','12'),false);
+  assert.equal(hasExactReceiptPackEvidence('0.5','12','6'),true);
+  const impossible=classifyOriginalCogsEvidence([
+    base({kind:'PURCHASE',delta_pieces:'24',invoice_line_id:null,
+      purchase_receipt_line_id:receipt,source_purchase_receipt_line_id:receipt,
+      receipt_id:receipt,receipt_base:'24',receipt_cost_minor:'3000',
+      receipt_pack_quantity:'2',receipt_base_per_pack:'10',
+      cost_minor:null,unknown_reason:'NON_SALE_PURCHASE_ASSET',source_evidence:[]})
+  ],sources)[0];
+  assert.equal(impossible.status,'UNKNOWN_ORIGINAL_RECEIPT');
+  assert.equal(impossible.verifiedPhysicalCostMinor,null);
+  assert.equal(impossible.exactSaleLotAttributed,false);
+});
