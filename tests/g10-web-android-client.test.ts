@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   g10DraftFingerprint,g10PostingBlocker,g10AtomicBody,
   postG10AtomicExchange,readG10CommittedReceipt,requestG10Quote,
+  requestG10CashierHandoff,readG10OwnerHandoffs,g10DraftFromHandoff,
   type G10ExchangeDraft,type G10ServerQuote
 } from '../web/commerce/g10-exchange-client.js';
 
@@ -122,5 +123,56 @@ test('G10 quote transmits only authenticated IDs, quantities and inspection; nev
     await assert.rejects(()=>requestG10Quote(shopId,{...draft,
       replacementSellingUnitId:'untrusted-unit'}),/G10_QUOTE_INPUT_INVALID/);
     assert.equal(requests.length,1);
+  }finally{globalThis.fetch=previous;}
+});
+
+test('G10 cashier handoff is idempotent audit request, not an exchange approval',async()=>{
+  const previous=globalThis.fetch;
+  const events:Array<{url:string;method:string;body?:string;key?:string;csrf?:string}>=[];
+  globalThis.fetch=(async(url:RequestInfo|URL,opts?:RequestInit)=>{
+    events.push({url:String(url),method:opts?.method??'GET',
+      key:new Headers(opts?.headers).get('idempotency-key')??undefined,
+      csrf:new Headers(opts?.headers).get('x-ozzyl-client')??undefined,
+      body:typeof opts?.body==='string'?opts.body:undefined});
+    return Response.json({requestId:id(7),originalInvoiceId:originalId,
+      reviewState:'AWAITING_OWNER_REQUOTE',approvalGranted:false,
+      exchangePosted:false,replayed:false},{status:201});
+  }) as typeof fetch;
+  try{
+    const receipt=await requestG10CashierHandoff(shopId,
+      'cashier_g10_handoff_'+id(8).replaceAll('-',''),draft);
+    assert.equal(receipt.approvalGranted,false);
+    assert.equal(receipt.exchangePosted,false);
+    assert.equal(events[0].method,'POST');
+    assert.equal(events[0].csrf,'1');
+    assert.ok(events[0].key);
+    assert.match(events[0].url,/\/exchanges\/handoffs$/);
+    const posted=JSON.parse(events[0].body!);
+    assert.equal(posted.originalInvoiceId,originalId);
+    assert.equal(posted.collectedNowMinor,undefined);
+    assert.equal(posted.collectionMethod,undefined);
+    assert.equal(posted.originalReturnInspected,true);
+  }finally{globalThis.fetch=previous;}
+});
+test('G10 owner inbox is read-only; audit request can only prefill, must re-quote',async()=>{
+  const previous=globalThis.fetch;
+  const handoff={requestId:id(7),cashierUserId:id(8),originalInvoiceId:originalId,
+    submittedAt:'2026-11-16T04:00:00.000Z',
+    payload:{...draft,approval:'NONE',requiresFreshOwnerQuote:true},
+    approvalGranted:false as const,requiresFreshOwnerQuote:true as const};
+  globalThis.fetch=(async()=>{
+    return Response.json({requests:[handoff]});
+  }) as typeof fetch;
+  try{
+    const inbox=await readG10OwnerHandoffs(shopId);
+    assert.equal(inbox.length,1);
+    const loaded=g10DraftFromHandoff(inbox[0]);
+    assert.equal(loaded.originalInvoiceId,originalId);
+    assert.equal(loaded.collectedNowMinor,'0');
+    assert.equal(loaded.collectionMethod,undefined);
+    assert.equal(blocker({draft:loaded,quote:null}),'G10_REQUOTE_REQUIRED');
+    assert.throws(()=>g10DraftFromHandoff({...handoff,
+      payload:{...draft,originalInvoiceId:id(99)}}),
+      /G10_UNTRUSTED_HANDOFF/);
   }finally{globalThis.fetch=previous;}
 });

@@ -611,6 +611,27 @@ try{
   assert.equal(httpQuote.statusCode,200,httpQuote.body);
   assert.equal(httpQuote.json().returnedCreditMinor,'5000');
   assert.equal(httpQuote.json().replacementTotalMinor,'6000');
+  const chromeQuote=await ownerPage.evaluate(async input=>{
+    const result=await fetch('/api/shops/'+input.shopId+'/exchanges/quote',{
+      method:'POST',credentials:'same-origin',cache:'no-store',
+      headers:{'content-type':'application/json','x-ozzyl-client':'1'},
+      body:JSON.stringify(input.body)
+    });
+    return {status:result.status,body:await result.json()};
+  },{shopId:shop,body:quoteInput(nextId,nextLine)});
+  assert.equal(chromeQuote.status,200,JSON.stringify(chromeQuote.body));
+  assert.equal(chromeQuote.body.returnedCreditMinor,'5000');
+  const chromeCashierQuote=await cashPage.evaluate(async input=>{
+    const result=await fetch('/api/shops/'+input.shopId+'/exchanges/quote',{
+      method:'POST',credentials:'same-origin',
+      headers:{'content-type':'application/json','x-ozzyl-client':'1'},
+      body:JSON.stringify(input.body)
+    });
+    return {status:result.status,body:await result.json()};
+  },{shopId:shop,body:quoteInput(nextId,nextLine)});
+  assert.equal(chromeCashierQuote.status,403);
+  check('real mobile Chromium authenticated POST quote over live local Fastify and PG18; owner allowed, cashier denied');
+
   const notAllowed=await reportApp.inject({
     method:'POST',url:route+'/exchanges/quote',
     headers:{cookie:'ozzyl_session='+cashierBearer,'x-ozzyl-client':'1'},
@@ -629,6 +650,64 @@ try{
   const realBrowserQuote=await browserFetch(ownerPage,route+'/exchanges/quote');
   assert.equal(realBrowserQuote.status,404); // quote never reads from an anonymous GET
   check('real cookie-authenticated Fastify G10 read-only quote: owner OK, cashier/cross-shop/anonymous denied');
+
+  // Real cashier handoff is audit-only: no authorization to post money.
+  const handoffStock=randomUUID();
+  await owner.query(`INSERT INTO catalog_products
+    (shop_id,id,name,unit_price_minor,active,track_stock,stock_on_hand,unit_code)
+    VALUES($1,$2,'QA CASHIER HANDOFF',5000,true,true,20,'PCS')`,[shop,handoffStock]);
+  const cashierOrder=await db.scopedTx(shop,tx=>createOrder(tx,shop,cashierId,{
+    customer:{name:'Synthetic Customer',phone:'+8801712345678'},
+    lines:[{description:'QA CASHIER HANDOFF',quantity:'2',unitPriceMinor:5000,
+      productId:handoffStock,requiresDelivery:true}],
+    handoverMethod:'TAKE_NOW',
+    initialPayments:[{amountMinor:10000,method:'MANUAL_MOBILE',
+      receivedOn:new Date(Date.now()+6*3600_000).toISOString().slice(0,10)}]
+  },stockPort));
+  const cashierBody=quoteInput(cashierOrder.order.invoiceId,
+    cashierOrder.order.lineItems[0].id);
+  const handoffKey='g10_handoff_'+randomUUID().replace(/-/g,'');
+  const handoffSubmit=(bearer,key,body=cashierBody)=>reportApp.inject({
+    method:'POST',url:route+'/exchanges/handoffs',
+    headers:{cookie:'ozzyl_session='+bearer,
+      'idempotency-key':key,'x-ozzyl-client':'1'},
+    payload:body});
+  const handoffFirst=await handoffSubmit(cashierBearer,handoffKey);
+  assert.equal(handoffFirst.statusCode,201,handoffFirst.body);
+  assert.equal(handoffFirst.json().approvalGranted,false);
+  assert.equal(handoffFirst.json().exchangePosted,false);
+  const handoffReplay=await handoffSubmit(cashierBearer,handoffKey);
+  assert.equal(handoffReplay.statusCode,200,handoffReplay.body);
+  assert.equal(handoffReplay.json().replayed,true);
+  assert.equal(handoffReplay.json().requestId,handoffFirst.json().requestId);
+  const handoffChanged=await handoffSubmit(cashierBearer,handoffKey,{
+    ...cashierBody,replacementQuantity:'2'
+  });
+  assert.equal(handoffChanged.statusCode,409,handoffChanged.body);
+  const ownerHandoffs=await inject(route+'/exchanges/handoffs',ownerBearer);
+  assert.equal(ownerHandoffs.statusCode,200,ownerHandoffs.body);
+  assert.equal(ownerHandoffs.json().requests.length,1);
+  assert.equal(ownerHandoffs.json().requests[0].payload.approval,'NONE');
+  assert.equal(ownerHandoffs.json().requests[0].payload.requiresFreshOwnerQuote,true);
+  const cashierInbox=await inject(route+'/exchanges/handoffs',cashierBearer);
+  assert.equal(cashierInbox.statusCode,403,cashierInbox.body);
+  const ownerRequest=await handoffSubmit(ownerBearer,
+    'g10_handoff_'+randomUUID().replace(/-/g,''));
+  assert.equal(ownerRequest.statusCode,403,ownerRequest.body);
+  const auditCount=await db.scopedTx(shop,tx=>tx.query(`
+    SELECT count(*)::int AS n FROM audit_events WHERE shop_id=$1 AND
+      action='G10_CASHIER_HANDOFF_REQUESTED' AND target_id=$2`,
+    [shop,cashierOrder.order.invoiceId]));
+  assert.equal(auditCount.rows[0].n,1);
+  const noFinanceHandoff=await db.scopedTx(shop,tx=>tx.query(`
+    SELECT (SELECT count(*)::int FROM invoice_order_partial_returns
+      WHERE shop_id=$1 AND invoice_id=$2) AS returns,
+      (SELECT count(*)::int FROM refund_records
+      WHERE shop_id=$1 AND invoice_id=$2) AS refunds`,
+    [shop,cashierOrder.order.invoiceId]));
+  assert.equal(noFinanceHandoff.rows[0].returns,0);
+  assert.equal(noFinanceHandoff.rows[0].refunds,0);
+  check('real PG18 cashier handoff append-only audit + replay-safe request, owner-only inbox, zero financial writes');
 
   await owner.query(`CREATE FUNCTION a06_g10_reject_refund() RETURNS trigger
     LANGUAGE plpgsql AS $$

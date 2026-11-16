@@ -172,3 +172,35 @@ test('MUS Box/Pack/Carton quote changes invalidate price and never POST without 
   }
   expect(methods).toEqual([]);
 });
+
+test('Owner retrieves cashier handoff, pre-fills safely, and must fetch a fresh quote',async({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  await page.route('**/exchanges/handoffs',route=>route.fulfill({
+    status:200,contentType:'application/json',
+    body:JSON.stringify({requests:[{
+      requestId:'00000000-0000-4000-8000-000000000099',
+      cashierUserId:'00000000-0000-4000-8000-000000000008',
+      originalInvoiceId:'00000000-0000-4000-8000-000000000002',
+      submittedAt:'2026-11-16T03:00:00Z',
+      payload:{
+        originalInvoiceId:'00000000-0000-4000-8000-000000000002',
+        originalInvoiceLineId:'00000000-0000-4000-8000-000000000003',
+        returnedQuantity:'1',
+        replacementProductId:'00000000-0000-4000-8000-000000000004',
+        replacementQuantity:'1',reason:'Inspection completed',
+        returnRestockable:true,originalReturnInspected:true
+      },
+      approvalGranted:false,requiresFreshOwnerQuote:true
+    }]})
+  }));
+  await page.goto(url('?enabled=1'));
+  const x=page.locator('.g10-exchange-workspace');
+  await x.getByRole('button',{name:'ক্যাশিয়ারদের রিভিউ অনুরোধ দেখুন'}).click();
+  await expect(x.getByRole('region',{name:'Cashier exchange requests'})).toBeVisible();
+  await x.getByRole('button',{name:'ফর্মে আনুন এবং নতুন করে যাচাই করুন'}).click();
+  await expect(x.getByLabel('মূল মেমো')).toHaveValue('00000000-0000-4000-8000-000000000002');
+  await expect(x.getByRole('region',{name:'Verified exchange quote'})).toHaveCount(0);
+  await expect(x.getByRole('button',{name:'যাচাইকৃত এক্সচেঞ্জ সম্পন্ন করুন'})).toBeDisabled();
+  await x.getByRole('button',{name:'মূল্য ও স্টক যাচাই'}).click();
+  await expect(x.getByRole('region',{name:'Verified exchange quote'})).toBeVisible();
+});

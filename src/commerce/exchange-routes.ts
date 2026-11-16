@@ -12,6 +12,8 @@ import {createCanonicalExchangeWriterPorts,
   readCommittedG10ReceiptTx} from './exchange-canonical-writer-ports.js';
 import {executeAtomicExchangeInTx} from './exchange-atomic-workflow.js';
 import {readG10ExchangeQuoteTx} from './exchange-quote-repository.js';
+import {writeG10CashierHandoffTx,listG10OwnerHandoffsTx}
+  from './exchange-cashier-handoff.js';
 
 const uuid=z.string().uuid(),params=z.strictObject({shopId:uuid});
 const receiptParams=params.extend({originalInvoiceId:uuid,idempotencyKey:
@@ -42,6 +44,33 @@ export function registerG10AtomicExchangeRoutes(app:FastifyInstance,deps:G10Exch
       const quote=await scopedTx(shopId,tx=>readG10ExchangeQuoteTx(tx,actor,req.body),
         {isolation:'REPEATABLE READ',readOnly:true});
       return reply.code(200).send(quote);
+    }catch(e){return dispatchError(e,reply);}
+  });
+  app.post('/api/shops/:shopId/exchanges/handoffs',async(req,reply)=>{
+    reply.header('cache-control','private, no-store');
+    try{
+      const {shopId}=params.parse(req.params);
+      const actor=await deps.requireShop(req,shopId,false);
+      if(!actor||actor.shopId!==shopId||actor.role!=='CASHIER')
+        return reply.code(403).send({code:'G10_CASHIER_REQUEST_ONLY'});
+      deps.requireActive(actor);
+      const key=req.headers['idempotency-key'];
+      if(typeof key!=='string'||!/^[A-Za-z0-9_-]{16,100}$/.test(key))
+        return reply.code(422).send({code:'IDEMPOTENCY_REQUIRED'});
+      const result=await scopedTx(shopId,tx=>
+        writeG10CashierHandoffTx(tx,actor,req.body,key));
+      return reply.code(result.replayed?200:201).send(result);
+    }catch(e){return dispatchError(e,reply);}
+  });
+  app.get('/api/shops/:shopId/exchanges/handoffs',async(req,reply)=>{
+    reply.header('cache-control','private, no-store');
+    try{
+      const {shopId}=params.parse(req.params);
+      const actor=await deps.requireShop(req,shopId,true);
+      if(!actor||actor.shopId!==shopId||actor.role!=='OWNER')
+        return reply.code(403).send({code:'G10_OWNER_ONLY'});
+      deps.requireActive(actor);
+      return await scopedTx(shopId,tx=>listG10OwnerHandoffsTx(tx,actor));
     }catch(e){return dispatchError(e,reply);}
   });
   app.post('/api/shops/:shopId/exchanges',async(req,reply)=>{

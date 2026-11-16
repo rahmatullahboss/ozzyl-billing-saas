@@ -1,9 +1,10 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {
   g10DraftFingerprint,g10PostingBlocker,postG10AtomicExchange,
-  readG10CommittedReceipt,requestG10Quote,G10ClientError,
+  readG10CommittedReceipt,requestG10Quote,requestG10CashierHandoff,
+  readG10OwnerHandoffs,g10DraftFromHandoff,G10ClientError,
   type G10CommitReceipt,type G10ExchangeDraft,type G10ExchangeRole,
-  type G10ServerQuote
+  type G10ServerQuote,type G10OwnerHandoff
 } from './g10-exchange-client.js';
 import {
   g10RecoveryPointer,readG10PendingReceipt,saveG10PendingReceipt,
@@ -28,7 +29,7 @@ export type G10ExchangeWorkspaceProps={
     units?:readonly {id:string;label:string;code:string}[]}[];
   /** Defaults to the authenticated read-only server quote; no client price computation. */
   quoteOnServer?:(draft:G10ExchangeDraft)=>Promise<G10ServerQuote>;
-  onCashierHandoff?:(draft:G10ExchangeDraft)=>void;
+  onCashierHandoff?:(draft:G10ExchangeDraft)=>void|Promise<void>;
 };
 const initial=():G10ExchangeDraft=>({
   originalInvoiceId:'',originalInvoiceLineId:'',returnedQuantity:'1',
@@ -62,6 +63,8 @@ export function G10ExchangeWorkspace({
   const [busy,setBusy]=useState(false);
   const [problem,setProblem]=useState<string|null>(null);
   const [receipt,setReceipt]=useState<G10CommitReceipt|null>(null);
+  const [handoffConfirmed,setHandoffConfirmed]=useState(false);
+  const [ownerHandoffs,setOwnerHandoffs]=useState<G10OwnerHandoff[]|null>(null);
   const [recovery,setRecovery]=useState(()=>loadRecovery(shopId,actorUserId));
   const scope=recoveryScope(shopId,actorUserId);
   // Permission changes invalidate any in-flight UI callback, even for the
@@ -84,6 +87,7 @@ export function G10ExchangeWorkspace({
   useEffect(()=>{
     // Switching account/shop must not discard the previous pending key.
     setDraft(initial());setQuoteState(null);setReceipt(null);
+    setHandoffConfirmed(false);setOwnerHandoffs(null);
     setRecovery(loadRecovery(shopId,actorUserId));setProblem(null);
     // A previous identity's async completion must not leave this view busy.
     setBusy(false);
@@ -95,7 +99,7 @@ export function G10ExchangeWorkspace({
       'replacementQuantity',
       'reason','returnRestockable','originalReturnInspected'];
     if(quoteInputs.some(key=>key in fields))setQuoteState(null);
-    setProblem(null);
+    setProblem(null);setHandoffConfirmed(false);
   };
   async function preview(){
     if(singleFlight.current||uncertain)return;
@@ -167,6 +171,50 @@ export function G10ExchangeWorkspace({
       if(activeScope.current===sourceUiScope)setBusy(false);
     }
   }
+  async function requestOwnerReview(){
+    if(role!=='CASHIER'||!enabled||!quote||singleFlight.current||
+       uncertain||handoffConfirmed||!recoveryReady)return;
+    singleFlight.current=true;setBusy(true);setProblem(null);
+    const sourceUiScope=uiScope;
+    try{
+      if(onCashierHandoff)await onCashierHandoff(draft);
+      else{
+        const key='g10_handoff_'+crypto.randomUUID().replaceAll('-','');
+        await requestG10CashierHandoff(shopId,key,draft);
+      }
+      if(activeScope.current===sourceUiScope)setHandoffConfirmed(true);
+    }catch(e){
+      if(activeScope.current===sourceUiScope)
+        setProblem(e instanceof Error?e.message:'G10_HANDOFF_UNAVAILABLE');
+    }finally{
+      singleFlight.current=false;
+      if(activeScope.current===sourceUiScope)setBusy(false);
+    }
+  }
+  async function openOwnerHandoffs(){
+    if(role!=='OWNER'||singleFlight.current)return;
+    singleFlight.current=true;setBusy(true);setProblem(null);
+    const sourceUiScope=uiScope;
+    try{
+      const items=await readG10OwnerHandoffs(shopId);
+      if(activeScope.current===sourceUiScope)setOwnerHandoffs(items);
+    }catch(e){
+      if(activeScope.current===sourceUiScope)
+        setProblem(e instanceof Error?e.message:'G10_OWNER_INBOX_UNAVAILABLE');
+    }finally{
+      singleFlight.current=false;
+      if(activeScope.current===sourceUiScope)setBusy(false);
+    }
+  }
+  function useHandoff(handoff:G10OwnerHandoff){
+    try{
+      const staged=g10DraftFromHandoff(handoff);
+      // The audit handoff can NEVER set a posting quote or saved approval.
+      setDraft(staged);setQuoteState(null);setReceipt(null);setProblem(null);
+    }catch(e){
+      setProblem(e instanceof Error?e.message:'G10_UNTRUSTED_HANDOFF');
+    }
+  }
   async function checkReceipt(){
     if(!uncertain||singleFlight.current)return;
     singleFlight.current=true;setBusy(true);
@@ -199,6 +247,21 @@ export function G10ExchangeWorkspace({
     {!enabled&&<p role="status">G10 চালু হয়নি—A00-এর migration ও আর্থিক যাচাই প্রয়োজন।</p>}
     {!recoveryReady&&<p role="alert">পুরোনো এক্সচেঞ্জ যাচাইয়ের local recovery পাওয়া যাচ্ছে না। নতুন POST বন্ধ। {recovery.error??'G10_RECOVERY_CONTEXT_CHANGED'}</p>}
     {role==='CASHIER'&&<p role="status">ক্যাশিয়ার অনুরোধ প্রস্তুত করতে পারবেন; টাকা ফেরত বা এক্সচেঞ্জ অনুমোদন করবেন মালিক।</p>}
+    {role==='OWNER'&&<div>
+      <button type="button" disabled={busy} onClick={()=>void openOwnerHandoffs()}>
+        ক্যাশিয়ারদের রিভিউ অনুরোধ দেখুন
+      </button>
+      {ownerHandoffs&&<div role="region" aria-label="Cashier exchange requests">
+        {ownerHandoffs.length===0&&<p>এখন কোনো রিভিউ অনুরোধ নেই।</p>}
+        {ownerHandoffs.map(item=><div key={item.requestId}>
+          <span>মেমো {item.originalInvoiceId} — ক্যাশিয়ার {item.cashierUserId}</span>
+          <button type="button" disabled={busy} onClick={()=>useHandoff(item)}>
+            ফর্মে আনুন এবং নতুন করে যাচাই করুন
+          </button>
+        </div>)}
+        <p>এগুলো কেবল audit request; approval নয়। পোস্ট করার আগে নতুন quote বাধ্যতামূলক।</p>
+      </div>}
+    </div>}
     <div className="g10-exchange-grid">
       <label>মূল মেমো
         <select value={draft.originalInvoiceId} disabled={busy||Boolean(uncertain)}
@@ -286,9 +349,14 @@ export function G10ExchangeWorkspace({
         </select>
       </label>}
     </div>}
-    {role==='CASHIER'&&onCashierHandoff&&<button type="button"
-      disabled={busy||Boolean(uncertain)||!quote||!draft.originalReturnInspected}
-      onClick={()=>onCashierHandoff(draft)}>মালিকের রিভিউয়ের জন্য অনুরোধ প্রস্তুত</button>}
+    {role==='CASHIER'&&<button type="button"
+      disabled={busy||!enabled||!recoveryReady||Boolean(uncertain)||
+        !quote||handoffConfirmed||!draft.originalReturnInspected}
+      onClick={()=>void requestOwnerReview()}>মালিকের রিভিউয়ের জন্য অনুরোধ প্রস্তুত</button>}
+    {handoffConfirmed&&<p role="status">
+      {onCashierHandoff?'অনুরোধ প্রস্তুত হয়েছে।':'সার্ভারে রিভিউ অনুরোধ নথিভুক্ত হয়েছে।'}
+      এটি অনুমোদন বা এক্সচেঞ্জ পোস্ট নয়; মালিক নতুন quote যাচাই করবেন।
+    </p>}
     {role==='OWNER'&&<button type="button" onClick={()=>void commit()}
       disabled={busy||!recoveryReady||Boolean(blocker)||Boolean(uncertain)||Boolean(receipt)}>
       যাচাইকৃত এক্সচেঞ্জ সম্পন্ন করুন

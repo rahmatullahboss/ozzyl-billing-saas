@@ -184,6 +184,21 @@ export async function postG10AtomicExchange(
 /** Authenticated read-only quote routed through the existing Fastify session.
  * The server owns price, tax, discount, COGS, unit factor and stock authority.
  */
+export function g10QuoteRequestBody(draft:G10ExchangeDraft){
+  return {
+    originalInvoiceId:draft.originalInvoiceId,
+    originalInvoiceLineId:draft.originalInvoiceLineId,
+    returnedQuantity:draft.returnedQuantity,
+    replacementProductId:draft.replacementProductId,
+    ...(draft.replacementSellingUnitId?
+      {replacementSellingUnitId:draft.replacementSellingUnitId}:{}),
+    replacementQuantity:draft.replacementQuantity,
+    reason:draft.reason.trim(),
+    originalReturnInspected:true as const,
+    returnRestockable:draft.returnRestockable
+  };
+}
+
 export async function requestG10Quote(
   shopId:string,draft:G10ExchangeDraft
 ):Promise<G10ServerQuote>{
@@ -199,21 +214,105 @@ export async function requestG10Quote(
   const r=await fetch(requestPath(shopId)+'/quote',{
     method:'POST',credentials:'same-origin',cache:'no-store',
     headers:{'content-type':'application/json','x-ozzyl-client':'1'},
-    body:JSON.stringify({
-      originalInvoiceId:draft.originalInvoiceId,
-      originalInvoiceLineId:draft.originalInvoiceLineId,
-      returnedQuantity:draft.returnedQuantity,
-      replacementProductId:draft.replacementProductId,
-      ...(draft.replacementSellingUnitId?
-        {replacementSellingUnitId:draft.replacementSellingUnitId}:{}),
-      replacementQuantity:draft.replacementQuantity,
-      reason:draft.reason.trim(),
-      originalReturnInspected:true,
-      returnRestockable:draft.returnRestockable
-    })
+    body:JSON.stringify(g10QuoteRequestBody(draft))
   });
   const value=await parseResponse(r);
   if(!value||typeof value!=='object'||(value as G10ServerQuote).verified!==true)
     throw new G10ClientError('G10_UNVERIFIED_SERVER_QUOTE',502);
   return value as G10ServerQuote;
+}
+
+export type G10HandoffReceipt={
+  requestId:string;
+  originalInvoiceId:string;
+  reviewState:'AWAITING_OWNER_REQUOTE';
+  approvalGranted:false;
+  exchangePosted:false;
+  replayed:boolean;
+};
+/** Cashier request only; original owner session must independently re-quote.
+ * This call NEVER triggers an exchange, refund or permission escalation.
+ */
+export async function requestG10CashierHandoff(
+  shopId:string,key:string,draft:G10ExchangeDraft
+):Promise<G10HandoffReceipt>{
+  if(!uuid.test(shopId)||!/^[A-Za-z0-9_-]{16,100}$/.test(key)||
+     !uuid.test(draft.originalInvoiceId)||
+     !uuid.test(draft.originalInvoiceLineId)||
+     !uuid.test(draft.replacementProductId)||
+     (draft.replacementSellingUnitId!==undefined&&!uuid.test(draft.replacementSellingUnitId))||
+     !positiveQuantity(draft.returnedQuantity)||!positiveQuantity(draft.replacementQuantity)||
+     draft.reason.trim().length<8||draft.reason.trim().length>300||
+     draft.originalReturnInspected!==true)
+    throw new G10ClientError('G10_HANDOFF_INVALID',422);
+  const response=await fetch(requestPath(shopId)+'/handoffs',{
+    method:'POST',credentials:'same-origin',cache:'no-store',
+    headers:{'content-type':'application/json','idempotency-key':key,
+      'x-ozzyl-client':'1'},
+    body:JSON.stringify(g10QuoteRequestBody(draft))
+  });
+  const result=await parseResponse(response) as G10HandoffReceipt;
+  if(!result||!uuid.test(result.requestId)||
+     result.approvalGranted!==false||result.exchangePosted!==false||
+     result.reviewState!=='AWAITING_OWNER_REQUOTE')
+    throw new G10ClientError('G10_HANDOFF_RECEIPT_INVALID',502);
+  return result;
+}
+
+export type G10OwnerHandoff={
+  requestId:string;
+  cashierUserId:string;
+  originalInvoiceId:string;
+  submittedAt:string;
+  payload:unknown;
+  approvalGranted:false;
+  requiresFreshOwnerQuote:true;
+};
+export async function readG10OwnerHandoffs(shopId:string):Promise<G10OwnerHandoff[]>{
+  if(!uuid.test(shopId))throw new G10ClientError('G10_INVALID_IDENTITY',422);
+  const response=await fetch(requestPath(shopId)+'/handoffs',{
+    method:'GET',credentials:'same-origin',cache:'no-store'
+  });
+  const body=await parseResponse(response) as {requests?:unknown};
+  if(!body||!Array.isArray(body.requests)||body.requests.length>50)
+    throw new G10ClientError('G10_OWNER_INBOX_INVALID',502);
+  return body.requests.map((entry:unknown)=>{
+    if(!entry||typeof entry!=='object')
+      throw new G10ClientError('G10_OWNER_INBOX_INVALID',502);
+    const item=entry as G10OwnerHandoff;
+    if(!uuid.test(item.requestId)||!uuid.test(item.cashierUserId)||
+       !uuid.test(item.originalInvoiceId)||item.approvalGranted!==false||
+       item.requiresFreshOwnerQuote!==true)
+      throw new G10ClientError('G10_OWNER_INBOX_INVALID',502);
+    return item;
+  });
+}
+/** Audit detail is not an approval. Only prefill fields and force a fresh
+ * server-side quote and physical Owner inspection before any posting.
+ */
+export function g10DraftFromHandoff(handoff:G10OwnerHandoff):G10ExchangeDraft{
+  const p=handoff.payload as Record<string,unknown>|null;
+  if(!p||typeof p!=='object'||p.originalInvoiceId!==handoff.originalInvoiceId||
+     typeof p.originalInvoiceLineId!=='string'||!uuid.test(p.originalInvoiceLineId)||
+     typeof p.replacementProductId!=='string'||!uuid.test(p.replacementProductId)||
+     (p.replacementSellingUnitId!==undefined&&p.replacementSellingUnitId!==null&&
+       (typeof p.replacementSellingUnitId!=='string'||!uuid.test(p.replacementSellingUnitId)))||
+     typeof p.returnedQuantity!=='string'||!positiveQuantity(p.returnedQuantity)||
+     typeof p.replacementQuantity!=='string'||!positiveQuantity(p.replacementQuantity)||
+     typeof p.reason!=='string'||p.reason.trim().length<8||p.reason.trim().length>300||
+     p.originalReturnInspected!==true||typeof p.returnRestockable!=='boolean')
+    throw new G10ClientError('G10_UNTRUSTED_HANDOFF',422);
+  return {
+    originalInvoiceId:handoff.originalInvoiceId,
+    originalInvoiceLineId:p.originalInvoiceLineId,
+    returnedQuantity:p.returnedQuantity,
+    replacementProductId:p.replacementProductId,
+    ...(typeof p.replacementSellingUnitId==='string'?
+      {replacementSellingUnitId:p.replacementSellingUnitId}:{}),
+    replacementQuantity:p.replacementQuantity,
+    reason:p.reason.trim(),
+    originalReturnInspected:true,
+    returnRestockable:p.returnRestockable,
+    collectedNowMinor:'0'
+  };
 }
