@@ -772,10 +772,25 @@ try{
       VALUES($1,$2,$3,$3,$4,$5)`,
       [shop,musReplacement,code,factor,unitPrice]);
   }
+  // Dedicated MUS original stock: prior canonical exchange races consumed
+  // the legacy fixture and we must never bypass stock checks to fake a PASS.
+  const musOriginal=randomUUID();
+  await owner.query(`INSERT INTO catalog_products
+    (shop_id,id,name,unit_price_minor,active,track_stock,stock_on_hand,unit_code)
+    VALUES($1,$2,'G10 QA MUS ORIGINAL',5000,true,true,30,'PCS')`,
+    [shop,musOriginal]);
+  const oneMus=()=>db.scopedTx(shop,tx=>createOrder(tx,shop,ownerId,{
+    customer:{name:'Synthetic Customer',phone:'+8801712345678'},
+    lines:[{description:'G10 QA MUS ORIGINAL',quantity:'2',unitPriceMinor:5000,
+      productId:musOriginal,requiresDelivery:true}],
+    handoverMethod:'TAKE_NOW',
+    initialPayments:[{amountMinor:10000,method:'MANUAL_MOBILE',
+      receivedOn:new Date(Date.now()+6*3600_000).toISOString().slice(0,10)}]
+  },stockPort));
   for(const [code,expectedBase,expectedTotal] of [
     ['PACK','6','3300'],['BOX','12','6300'],['CARTON','120','62000']
   ]){
-    const fresh=await one(),originalId=fresh.order.invoiceId;
+    const fresh=await oneMus(),originalId=fresh.order.invoiceId;
     const lineId=fresh.order.lineItems[0].id;
     const profile=(await db.scopedTx(shop,tx=>tx.query(`
       SELECT id FROM product_selling_units
