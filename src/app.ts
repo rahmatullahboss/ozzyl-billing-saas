@@ -21,6 +21,7 @@ import {quantityToBaseUnits,type UnitCode} from '../shared/quantity-units.js';
 import {normalizeRetailScan,validatedManufacturerBarcodes,type ManufacturerBarcode} from '../shared/barcode-standards.js';
 import {replaceManufacturerBarcodes} from './barcode-alias-repository.js';
 import {registerOrderDeliveryRoutes} from './order-delivery-routes.js';
+import {enqueueSaleConfirmation} from './pos-transactional-sms.js';
 import {registerStorefrontRoutes} from './storefront-routes.js';
 import {registerStorefrontCourierRoutes} from './storefront-courier-routes.js';
 import {registerStorefrontDomainRoutes} from './storefront-custom-domains.js';
@@ -1509,6 +1510,10 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
           redemption:loyaltyRedemption,referralCode:body.referralCode
         });
       }
+      // Transactional SMS is a separately reviewed, disabled-by-default outbox.
+      // This enqueue shares the original invoice/payment/stock transaction.
+      if(process.env.OZZYL_POS_SMS_OUTBOX_ENABLED==='true')
+        await enqueueSaleConfirmation(tx,shopId,billId);
       const output={id:billId,number:String(no).padStart(6,'0'),status:'POSTED',totalMinor:taxQuote.totalMinor,paidMinor:taxQuote.totalMinor,issuedAt:inv.rows[0].created_at,catalogSavedCount,
         ...(loyaltyEvidence?{loyalty:loyaltyEvidence}:{})};
       await tx.query('UPDATE idempotency_keys SET response_json=$1 WHERE shop_id=$2 AND action=$3 AND idem_key=$4',[JSON.stringify(output),shopId,action,key]);
