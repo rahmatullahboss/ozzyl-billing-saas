@@ -9,6 +9,7 @@ import type {PrintPaper} from '../shared/print-profile-contract.js';
 import {fetchEmiDetail,fetchEmiList,fetchEmiReport,collectEmi,rescheduleEmi,validateEmiTerms,
   validateCollectionMinor,type EmiDetail,type EmiReport,type EmiTerms} from './showroom-emi-api.js';
 import {ShowroomEmiTermsFields} from './ShowroomEmiSetup.js';
+import {TransactionalSmsPanel} from './TransactionalSmsPanel.js';
 import {useLanguage} from './i18n.js';
 import './showroom-emi.css';
 
@@ -217,6 +218,11 @@ export function ShowroomEmiDashboard({shopId,shopName,owner,active,focusInvoiceI
         <RefreshCw size={16}/>{tr('রিফ্রেশ','Refresh')}</button></header>
     {error&&<p role="alert" className="alert error">{error}</p>}
     {notice&&<p role="status" className="alert success">{notice}</p>}
+    {import.meta.env.VITE_POS_SMS_ADMIN_UI_ENABLED==='true'&&
+      <details className="emi-sms-drawer">
+        <summary>{tr('লেনদেনের SMS সেটিংস ও ইতিহাস','Transactional SMS settings and history')}</summary>
+        <TransactionalSmsPanel shopId={shopId} active={active} planId={selected?.planId}/>
+      </details>}
     <div className="emi-kpis">
       {([
         [tr('আজ বাকি','Due today'),report?.dueTodayMinor],
