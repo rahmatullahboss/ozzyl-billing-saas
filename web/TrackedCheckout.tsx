@@ -10,17 +10,20 @@ import './tracked-orders.css';
 import {CustomerPicker} from './CustomerPicker.js';
 import type {CustomerDraft} from './customer-api.js';
 import {useLanguage} from './i18n.js';
+import {ShowroomEmiSetup,ShowroomEmiTermsFields} from './ShowroomEmiSetup.js';
+import {validateEmiTerms,type EmiTerms} from './showroom-emi-api.js';
 
 export type TrackedCheckoutRow={id:string;description:string;quantity:string;price:string;productId?:string};
-export function TrackedCheckout({shopId,shopName,rows,totalMinor,discount,method,onClose,onSaved,onViewOrders,owner,initialCustomer}:{
+export function TrackedCheckout({shopId,shopName,rows,totalMinor,discount,method,onClose,onSaved,onViewOrders,owner,initialCustomer,emiEnabled=false}:{
   shopId:string;shopName:string;rows:TrackedCheckoutRow[];totalMinor:number;discount?:CreateTrackedOrderInput['discount'];
-  method:OrderPaymentMethod;owner:boolean;initialCustomer:CustomerDraft;
+  method:OrderPaymentMethod;owner:boolean;initialCustomer:CustomerDraft;emiEnabled?:boolean;
   onClose:()=>void;onSaved:()=>void;onViewOrders:()=>void
 }){
-  const {t}=useLanguage();
+  const {t,language}=useLanguage();
   const [customer,setCustomer]=useState<CustomerDraft>(initialCustomer);
-  const [payment,setPayment]=useState<'FULL'|'PARTIAL'|'NONE'>('FULL');
+  const [payment,setPayment]=useState<'FULL'|'DUE'|'EMI'>('FULL');
   const [partial,setPartial]=useState('');
+  const [emiTerms,setEmiTerms]=useState<EmiTerms>({frequency:'MONTHLY',installmentCount:6,firstDueOn:''});
   const [delivery,setDelivery]=useState<OrderHandoverMethod>('TAKE_NOW');
   const [expectedDate,setExpectedDate]=useState('');
   const [paymentDueDate,setPaymentDueDate]=useState('');
@@ -37,21 +40,28 @@ export function TrackedCheckout({shopId,shopName,rows,totalMinor,discount,method
   const attempt=useRef<{key:string;body:CreateTrackedOrderInput}|null>(null);
   const locked=busy||!!attempt.current;
   const today=dhakaDate();
-  const paidPreview=payment==='FULL'?totalMinor:payment==='NONE'?0:(()=>{try{return takaToMinor(partial)}catch{return 0}})();
-  const paymentNames={FULL:t('checkout.full'),PARTIAL:t('checkout.partial'),NONE:t('checkout.none')};
+  const paidPreview=payment==='FULL'?totalMinor:(()=>{try{return partial.trim()?takaToMinor(partial):0;}catch{return 0;}})();
+  const paymentNames={FULL:t('checkout.full'),DUE:language==='bn'?'বাকি বিক্রি':'Due sale',
+    EMI:language==='bn'?'কিস্তিতে বিক্রি':'Installment sale'};
   async function submit(e:React.FormEvent){
     e.preventDefault();
     if(busy||created)return;
     setBusy(true);setError('');
     try{
       if(!attempt.current){
+        if(payment==='EMI'&&(!owner||!emiEnabled))throw Error('Installment setup is not enabled for this shop.');
+        if(payment==='EMI'&&validateEmiTerms(emiTerms))throw Error(language==='bn'?'কিস্তির সংখ্যা ও প্রথম তারিখ ঠিক করুন।':'Enter a valid count and first due date.');
+        const downMinor=payment==='FULL'?0:(partial.trim()?takaToMinor(partial):0);
+        if(!Number.isSafeInteger(downMinor)||downMinor<0)throw Error(language==='bn'?'অগ্রিমের পরিমাণ সঠিক নয়।':'Invalid down payment.');
+        if(payment!=='FULL'&&downMinor>=totalMinor)throw Error(language==='bn'?'অগ্রিম অবশ্যই মোট বিলের চেয়ে কম হবে।':'Down payment must be less than the invoice total.');
         const lines=rows.map(row=>({
           description:row.description.trim(),quantity:row.quantity,unitPriceMinor:takaToMinor(row.price),
           ...(row.productId?{productId:row.productId}:{}),
           requiresDelivery:!serviceIds.has(row.id)
         }));
         const body=buildTrackedDraft({
-          customerName:customer.name,customerPhone:customer.phone,customerAddress:customer.address,customerId:customer.id,lines,payment,partialMinor:payment==='PARTIAL'?takaToMinor(partial):0,
+          customerName:customer.name,customerPhone:customer.phone,customerAddress:customer.address,customerId:customer.id,lines,
+          payment:payment==='FULL'?'FULL':downMinor>0?'PARTIAL':'NONE',partialMinor:downMinor,
           method,delivery,expectedDate,paymentDueDate,deliveryNote,totalMinor,discount
         },today);
         attempt.current={key:newOrderKey(),body};
@@ -80,6 +90,8 @@ export function TrackedCheckout({shopId,shopName,rows,totalMinor,discount,method
             <span>{t('orders.due')}: <b>{formatBDT(created.order.dueMinor)}</b></span>
             <span>{t('orders.delivery')}: <b>{t(created.order.deliveryStatus==='DELIVERED'?'checkout.delivered':created.order.deliveryStatus==='NOT_REQUIRED'?'checkout.notRequired':'checkout.pending')}</b></span>
           </div>
+          {payment==='EMI'&&owner&&created.order.dueMinor>0&&
+            <ShowroomEmiSetup shopId={shopId} invoiceId={created.order.invoiceId} initialTerms={emiTerms}/>}
           <div className="tracked-actions">
             <span className="tracked-saved-print-profile">{t('orders.paper')}: {paper}</span>
             <button type="button" className="primary" onClick={()=>window.print()}><Printer size={16}/>{t('checkout.print')}</button>
@@ -92,9 +104,15 @@ export function TrackedCheckout({shopId,shopName,rows,totalMinor,discount,method
           <div className="tracked-fields two">
             <fieldset>
               <legend>{t('checkout.paymentQuestion')}</legend>
-              <div className="tracked-choice-row">{(['FULL','PARTIAL','NONE'] as const).map(choice=>
+              <div className="tracked-choice-row">{(['FULL','DUE',...(owner&&emiEnabled?['EMI'] as const:[])] as const).map(choice=>
                 <label key={choice} className={payment===choice?'chosen':''}><input type="radio" name="tracked-payment" disabled={locked} checked={payment===choice} onChange={()=>setPayment(choice)}/>{paymentNames[choice]}</label>)}</div>
-              {payment==='PARTIAL'&&<label className="tracked-extra-label">{t('checkout.partialAmount')}<input type="number" inputMode="decimal" min=".01" step=".01" required disabled={locked} placeholder={t('checkout.example')} value={partial} onChange={e=>setPartial(e.target.value)}/></label>}
+              {payment!=='FULL'&&<label className="tracked-extra-label">{language==='bn'?(payment==='EMI'?'অগ্রিম':'অগ্রিম (ঐচ্ছিক)'):(payment==='EMI'?'Down payment':'Advance (optional)')}<input type="number" inputMode="decimal" min="0" step=".01" disabled={locked} placeholder="0.00" value={partial} onChange={e=>setPartial(e.target.value)}/></label>}
+              {payment==='EMI'&&owner&&<>
+                <ShowroomEmiTermsFields value={emiTerms} onChange={setEmiTerms} disabled={locked}/>
+                <p className="tracked-field-note">{language==='bn'
+                  ?'বিল সেভ হলে সার্ভার থেকে শিডিউল প্রিভিউ করে EMI নিশ্চিত করুন। EMI নিশ্চিত না হলেও বিল ও বকেয়া সংরক্ষিত থাকবে।'
+                  :'After the invoice is saved, preview and confirm EMI from the server. If not confirmed, the invoice remains a due sale.'}</p>
+              </>}
               <div className="tracked-inline-total">{t('checkout.receiving')} <b>{formatBDT(paidPreview)}</b> · {t('checkout.remaining')} <b>{formatBDT(Math.max(0,totalMinor-paidPreview))}</b></div>
             </fieldset>
             <fieldset>
