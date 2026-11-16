@@ -87,17 +87,24 @@ export function previewVerifiedExchange(
   const paid=minor(evidence.originalPaidMinor),total=minor(evidence.originalTotalMinor);
   if(total<=0n||paid!==total)
     throw new ExchangePreflightError('EXCHANGE_ORIGINAL_NOT_SETTLED');
-  if(minor(evidence.originalCreditBeforeMinor)!==0n||
-     minor(evidence.originalRefundBeforeMinor)!==0n||
-     evidence.originalPreviouslyReturnedBaseUnits!==0)
+  // Previously completed partial returns are immutable historical events, not
+  // permission to reset the cumulative credit. Fully-paid originals must have
+  // refunded each prior credit before another exchange can proceed.
+  const priorCredit=minor(evidence.originalCreditBeforeMinor);
+  const priorRefund=minor(evidence.originalRefundBeforeMinor);
+  if(priorCredit>total||priorRefund>paid||priorRefund!==priorCredit||
+     !Number.isSafeInteger(evidence.originalPreviouslyReturnedBaseUnits)||
+     evidence.originalPreviouslyReturnedBaseUnits<0)
     throw new ExchangePreflightError('EXCHANGE_ALREADY_ADJUSTED');
-  if(minor(input.expectedReturnCreditBeforeMinor)!==minor(evidence.originalCreditBeforeMinor))
+  if(minor(input.expectedReturnCreditBeforeMinor)!==priorCredit)
     throw new ExchangePreflightError('EXCHANGE_STALE_RETURN');
   let returnedBase:number;
   try{returnedBase=quantityToBaseUnits(input.returnedQuantity,evidence.originalUnitCode);}
   catch{throw new ExchangePreflightError('EXCHANGE_RETURN_QUANTITY');}
   if(!Number.isSafeInteger(evidence.originalDeliveredBaseUnits)||
-     returnedBase<=0||returnedBase>evidence.originalDeliveredBaseUnits)
+     evidence.originalPreviouslyReturnedBaseUnits>evidence.originalDeliveredBaseUnits||
+     returnedBase<=0||
+     returnedBase>evidence.originalDeliveredBaseUnits-evidence.originalPreviouslyReturnedBaseUnits)
     throw new ExchangePreflightError('EXCHANGE_RETURN_QUANTITY');
   if(input.replacementProductId!==evidence.replacementProductId||!evidence.replacementActive)
     throw new ExchangePreflightError('EXCHANGE_REPLACEMENT_UNAVAILABLE');
