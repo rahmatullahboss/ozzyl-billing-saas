@@ -10,6 +10,30 @@ type CoverageItem={
 type CoverageResponse={
   page:number;limit:number;total:string;verifiedProfit:false;items:CoverageItem[];
 };
+type ProofEvent={
+  movementId:string;movementKind:string;movementBase:string;
+  recordedAt:string;status:string;originalReceiptLineId:string|null;
+  originalReceiptCostMinor:string|null;
+  originalReceiptPackQuantity:string|null;originalReceiptBasePerPack:string|null;
+  verifiedPhysicalCostMinor:string|null;
+  originalSources:{kind:string;referenceId:string;sourceVersion:string}[];
+  exactSaleLotAttributed:false;providerSettlementIncluded:false;
+};
+type ProofResponse={productId:string;events:ProofEvent[];
+  moreHistoricalMovementsAvailable:boolean;recordedEventPageExhausted:boolean;
+  exactSaleLotAttributionCertified:false;providerSettlementIncluded:false;netProfitMinor:null;};
+const statusLabel=(status:string)=>({
+  ORIGINAL_RECEIPT_VERIFIED:'মূল GRN/Receipt প্রমাণিত (পুরো চালানের খরচ)',
+  APPROVED_OPENING_SOURCE:'অনুমোদিত opening থেকে প্রমাণিত WAC',
+  POOLED_WAC_SOURCE_VERIFIED:'মূল receipt উৎস প্রমাণিত; exact sale lot নয়',
+  INSPECTED_RETURN_COST_VERIFIED:'মূল বিক্রির COGS থেকে যাচাইকৃত ফেরত',
+  UNKNOWN_ORIGINAL_RECEIPT:'মূল receipt অনুপস্থিত/অসঙ্গত',
+  UNKNOWN_SOURCE_LINK:'মূল receipt/opening প্রমাণ মেলে না',
+  UNKNOWN_PHYSICAL_COST:'Physical stock cost UNKNOWN',
+  UNKNOWN_STOCK_MOVEMENT:'COGS event snapshot অনুপস্থিত',
+  UNKNOWN_SOURCE_COUNT:'উৎসের সংখ্যা যাচাইসীমার বাইরে',
+  UNKNOWN_COST_DIRECTION:'অবৈধ stock movement'
+} as Record<string,string>)[status]??'খরচ যাচাই হয়নি';
 async function request<T>(url:string,options:RequestInit={}):Promise<T>{
   const r=await fetch(url,{...options,credentials:'same-origin',headers:{
     'content-type':'application/json','x-ozzyl-client':'1',...(options.headers??{})
@@ -46,6 +70,15 @@ export function COGSCoveragePanel({shopId}:{shopId:string}){
   const [error,setError]=useState('');
   const [notice,setNotice]=useState('');
   const [busy,setBusy]=useState(false);
+  const [proof,setProof]=useState<ProofResponse|null>(null);
+  const [proofLoading,setProofLoading]=useState(false);
+  const [proofError,setProofError]=useState('');
+  const proofAbort=React.useRef<AbortController|null>(null);
+  useEffect(()=>{
+    proofAbort.current?.abort();
+    setProof(null);setProofError('');setProofLoading(false);
+    return()=>proofAbort.current?.abort();
+  },[shopId]);
   const reload=useCallback(()=>setRevision(x=>x+1),[]);
   useEffect(()=>{
     let active=true;const controller=new AbortController();
@@ -56,6 +89,41 @@ export function COGSCoveragePanel({shopId}:{shopId:string}){
         setError((e as Error).message);});
     return ()=>{active=false;controller.abort();};
   },[shopId,page,revision]);
+  function loadProof(productId:string){
+    proofAbort.current?.abort();
+    const abort=new AbortController();proofAbort.current=abort;
+    setProof(null);setProofError('');setProofLoading(true);
+    void request<ProofResponse>(url(shopId)+'/physical-evidence?productId='+
+      encodeURIComponent(productId)+'&limit=50',{signal:abort.signal})
+      .then(result=>{
+        if(abort.signal.aborted)return;
+        if(result.productId!==productId||
+          typeof result.moreHistoricalMovementsAvailable!=='boolean'||
+          typeof result.recordedEventPageExhausted!=='boolean'||
+          result.recordedEventPageExhausted===result.moreHistoricalMovementsAvailable||
+          result.exactSaleLotAttributionCertified!==false||
+          result.providerSettlementIncluded!==false||result.netProfitMinor!==null||
+          !Array.isArray(result.events)||result.events.length>50||
+          result.events.some(event=>{
+            const known=['APPROVED_OPENING_SOURCE','POOLED_WAC_SOURCE_VERIFIED',
+              'INSPECTED_RETURN_COST_VERIFIED'].includes(event.status);
+            const cost=event.verifiedPhysicalCostMinor;
+            const receiptCost=event.originalReceiptCostMinor;
+            return event.exactSaleLotAttributed!==false||
+              event.providerSettlementIncluded!==false||
+              typeof event.status!=='string'||typeof event.movementKind!=='string'||
+              !Number.isFinite(Date.parse(event.recordedAt))||
+              !Array.isArray(event.originalSources)||
+              event.originalSources.length>500||
+              (cost!==null&&!/^(0|[1-9]\d*)$/.test(cost))||
+              (receiptCost!==null&&!/^(0|[1-9]\d*)$/.test(receiptCost))||
+              known!==(cost!==null);
+          }))
+          throw Error('Receipt/COGS প্রমাণের তথ্য অসংগত');
+        setProof(result);
+      }).catch(e=>{if(!abort.signal.aborted)setProofError((e as Error).message);})
+      .finally(()=>{if(!abort.signal.aborted)setProofLoading(false);});
+  }
   async function approve(event:React.FormEvent){
     event.preventDefault();
     if(!selected||busy||!confirmed)return;
@@ -86,6 +154,8 @@ export function COGSCoveragePanel({shopId}:{shopId:string}){
             <small>{item.coverage==='KNOWN'
               ?'প্রমাণিত inventory asset: '+minorToBDT(item.knownAssetMinor??'0')
               :'খরচের সম্পূর্ণ প্রমাণ নেই — UNKNOWN'}</small></div>
+          <button className="secondary" type="button" disabled={proofLoading}
+            onClick={()=>loadProof(item.productId)}>মূল Receipt/COGS প্রমাণ</button>
           {item.coverage!=='KNOWN'&&item.canApproveOpening&&BigInt(item.onHandBase)>0n&&
             <button className="secondary" type="button"
               onClick={()=>{
@@ -104,6 +174,39 @@ export function COGSCoveragePanel({shopId}:{shopId:string}){
           onClick={()=>setPage(p=>p+1)}>পরের</button>
       </div>
     </>}
+    {proofError&&<p role="alert" className="alert error">{proofError}</p>}
+    {proofLoading&&<p role="status">মূল receipt-এর প্রমাণ মিলিয়ে দেখা হচ্ছে…</p>}
+    {proof&&<section className="cogs-physical-proof" aria-label="মূল Receipt ও COGS audit">
+      <div className="cogs-coverage-heading">
+        <div><h3>মূল Receipt ও Physical COGS Audit</h3>
+          <p>এটি কেবল original receipt/opening ও stock event-এর প্রমাণ।
+            বিক্রির জন্য নির্দিষ্ট lot বরাদ্দ বা supplier-return cost অনুমান নয়।</p></div>
+        <button type="button" className="secondary" onClick={()=>setProof(null)}>বন্ধ করুন</button>
+      </div>
+      {proof.moreHistoricalMovementsAvailable&&<p role="note">সর্বশেষ ৫০টি movement দেখানো হচ্ছে;
+        এর আগের ইতিহাসও আছে। এই তালিকা সম্পূর্ণ historical cost certification নয়।</p>}
+      {!proof.events.length&&<p>এই পণ্যের নির্ভরযোগ্য historical physical stock movement পাওয়া যায়নি;
+        কোনো শূন্য-খরচ বা লাভ অনুমান করা হয়নি।</p>}
+      <div className="cogs-proof-list">{proof.events.map(event=>
+        <article key={event.movementId} className="cogs-proof-item">
+          <strong>{event.movementKind} · {event.movementBase} base unit</strong>
+          <small>{new Date(event.recordedAt).toLocaleString('bn-BD',{timeZone:'Asia/Dhaka'})}</small>
+          <div>{statusLabel(event.status)}</div>
+          <div>যাচাইকৃত physical COGS/recovered cost: {event.verifiedPhysicalCostMinor===null
+            ?'UNKNOWN':minorToBDT(event.verifiedPhysicalCostMinor)}</div>
+          {event.originalReceiptLineId&&<small>
+            Original receipt line: {event.originalReceiptLineId} ·
+            সম্পূর্ণ চালানের মূল cost: {event.originalReceiptCostMinor===null?'UNKNOWN':
+              minorToBDT(event.originalReceiptCostMinor)}
+            {event.originalReceiptPackQuantity&&event.originalReceiptBasePerPack&&<>
+              {' '}· {event.originalReceiptPackQuantity} pack × {event.originalReceiptBasePerPack} base unit
+            </>}
+            (supplier return-এর cost reversal নয়)
+          </small>}
+          {event.originalSources.length>0&&<small>উৎস: {event.originalSources.map(s=>
+            s.kind+' '+s.referenceId).join(' · ')}</small>}
+        </article>)}</div>
+    </section>}
     {selected&&<form className="cogs-opening" onSubmit={e=>void approve(e)}>
       <h3>{selected.name}: যাচাইকৃত opening cost</h3>
       <p>বর্তমান স্টক: <strong>{selected.onHandBase} base unit</strong>। এই ফর্ম কোনো পণ্য বা পরিমাণ স্টকে যোগ করবে না।</p>

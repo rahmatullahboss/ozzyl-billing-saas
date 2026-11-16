@@ -29,7 +29,7 @@ function command(label,executable,args){
     encoding:'utf8',maxBuffer:12*1024*1024});
   const output=(task.stdout??'')+'\n'+(task.stderr??'');
   console.log(JSON.stringify({label,exitCode:task.status,summary:output.split('\n')
-    .filter(line=>/MIGRATION_PASS|# tests |# pass |# fail |# skipped |not ok |AGENT07_REAL_PG18_/.test(line))
+    .filter(line=>/MIGRATION_PASS|# tests |# pass |# fail |# skipped |not ok |AGENT07_REAL_PG18_|RI06_DISPOSABLE_PG18_1200_PLUS_LIMIT/.test(line))
     .slice(-20),error:task.status!==0?output.slice(-2800):undefined}));
   if(task.error||task.status!==0)throw Error(label+'_FAILED');
   if(label==='REAL_PG18'&&(!/# pass 1\b/.test(output)||
