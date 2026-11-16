@@ -22,7 +22,7 @@ Neighbour branches inspected:
 - src/pos-transactional-sms.ts — transactional outbox enqueue hooks, bounded scheduled due scan, lease/fencing, per-shop rate/cost hold, sandbox-only provider dispatch, signed-receipt persistence service, replay checks, owner resend and history.
 - src/pos-transactional-sms-routes.ts — owner-scoped settings, explicit customer consent record, usage, failed/unknown queue, invoice and EMI histories, manual resend. Intentionally NOT registered with live Fastify.
 - sql/candidates/pos_sms_04_forward_only_UNNUMBERED.sql — settings, customer opt-in/suppression, PostgreSQL outbox, attempts, signed delivery evidence, RLS and composite FKs.
-- tests/pos-transactional-sms.test.ts and tests/pos-transactional-sms-worker.test.ts — pure and fake-provider safety tests.
+- tests/pos-transactional-sms.test.ts, tests/pos-transactional-sms-worker.test.ts and tests/pos-transactional-sms-scheduler.test.ts — pure, fake-provider and repeated-scheduler safety tests.
 
 ## Event transaction integration contract
 
@@ -65,6 +65,7 @@ Neighbour branches inspected:
 Code copied from the GitHub task branch to a separate, non-agent local QA scratch directory, using local installed repository dependencies. No GitHub Actions, CI or production data.
 - Pure policy test: 9/9 PASS (Asia/Dhaka date boundaries, phone, bilingual templates, minor units, dedupe, cancelled/paid/return/phone suppression).
 - Fake worker/provider tests: 7/7 PASS (acceptance versus delivery, repeated dispatch, duplicate/tampered callbacks, phone/consent suppression, retryable/definitive failures, unknown-acceptance and sandbox-disable).
+- Repeated Dhaka due-scheduler fake PostgreSQL test: 1/1 PASS (two executions create one deduped outbox entry).
 - Focused isolated TypeScript typecheck for shared/source/routes/tests: PASS.
 - PostgreSQL migration, real two-shop RLS, actual main invoice/EMI wiring, customer-link integration, end-to-end Fastify/React/Android: NOT RUN — blocked on A00 source integration and disposable PG fixture approval.
 - Real SMS, customer data, production deployment: NOT PERFORMED.
