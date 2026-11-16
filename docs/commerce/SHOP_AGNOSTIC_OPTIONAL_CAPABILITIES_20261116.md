@@ -103,5 +103,27 @@ release gates. A00 cannot declare GO until tested on one final exact SHA.
    rollback, operator approval and explicit release authorization. Keep all
    new financial/provider flags disabled until then.
 
+## Follow-up exact-source regression (A00 review)
+
+- New capability registry and associated EMI, serial, SMS, invoice focused tests:
+  50/50 PASS; Chromium Serial 3/3, EMI Customer 3/3, Digital Invoice 3/3 PASS.
+- Three obsolete migration-count failures were corrected without altering SQL:
+  source tests now pin the historical 72-file prefix, accept ONLY a named
+  reviewable 087–091 suffix, and reject any unknown/reordered migration.
+  F6 QA runner policy 2/2 PASS, real isolated RI03 PG18 1/1 PASS and
+  real isolated G11 M2 PG18 1/1 PASS. Old historical SQL stayed unchanged.
+- The default local full test suite still reports five environment/security
+  failures: Auth Control restricted writer not provisioned for 3 signup/
+  membership suites, a customer QA fixture lacks migration 034
+  `walk_in_full_paid_enabled`, and a legacy Order Credit suite assumes a
+  PostgreSQL process on localhost port 55502. **No security guard was
+  weakened and no test was converted to a false PASS**.
+- The existing isolated restricted-role QA runner completed native shard 1/6
+  on a fresh database: 236 PASS, 0 FAIL, 4 SKIP, migration replay and
+  read-only restore checks PASS. A second shard attempt ended with a tool
+  execution timeout; its PASS/FAIL and cleanup could not be independently
+  certified, so it is **UNVERIFIED**, not a GO claim. Rerun in a reliable
+  operator environment before release.
+
 **Current disposition: architecture source candidate only; NOT an
 authorization to deploy or turn on a provider.**

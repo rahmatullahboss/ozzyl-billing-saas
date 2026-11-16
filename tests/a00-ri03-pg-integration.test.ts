@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID,createHash} from 'node:crypto';
+import {assertA00HistoricalMigrationPrefix} from './helpers/a00-migration-lineage.js';
 import {readFile} from 'node:fs/promises';
 import Fastify from 'fastify';
 import cookie from '@fastify/cookie';
@@ -41,7 +42,7 @@ test('A00 RI03 real PostgreSQL 18: adjusted customer spending, archived, zero, R
   await admin.query('CREATE DATABASE "'+name+'"');created=true;
   owner=new pg.Client({connectionString:qaOwner.toString()});await owner.connect();
   const {MIGRATION_FILES}=await import('../src/migration-manifest.js');
-  assert.equal(MIGRATION_FILES.length,71,'canonical 67-file prefix plus four new forward-only courier candidates');
+  assertA00HistoricalMigrationPrefix(MIGRATION_FILES);
   assert.equal(MIGRATION_FILES[64],'069_g08_product_variants.sql');
   assert.equal(MIGRATION_FILES[65],'080_product_manufacturer_barcode_aliases.sql');
   assert.equal(MIGRATION_FILES[66],'081_retail_smart_pack_groups.sql');
@@ -59,7 +60,7 @@ test('A00 RI03 real PostgreSQL 18: adjusted customer spending, archived, zero, R
     '062_auth_identity_control_acl_lockdown.sql',
     '063_consent_authenticated_writer.sql',
     '064_membership_row_lock_anchor.sql']);
-  assert.deepEqual(MIGRATION_FILES.slice(60),[
+  assert.deepEqual(MIGRATION_FILES.slice(60,72),[
     '065_g11_coupon_financial_ledger.sql',
     '066_storefront_requests.sql','067_warranty_management.sql',
     '068_g07_cycle_count.sql','069_g08_product_variants.sql',
