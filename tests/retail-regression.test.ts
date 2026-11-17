@@ -3,6 +3,36 @@ import assert from 'node:assert/strict';
 import {createHash,randomUUID} from 'node:crypto';
 import pg from 'pg';
 
+// These optional R10 suites launch further disposable databases. The native
+// 1/6 runner always points tests at a random ozzyl_r08_qa_* DB, never the
+// Docker container's default ozzyl_billing DB. Verify the labeled source
+// container before any nested database is created; do not weaken this to an
+// arbitrary localhost endpoint or accept a production-looking DB name.
+async function requireR10NativeQaSource(){
+  const {config}=await import('../src/config.js');
+  const owner=new URL(config.ownerUrl),app=new URL(config.databaseUrl);
+  const container=process.env.OZZYL_QA_PG_SOURCE_CONTAINER??'';
+  const source=/^\/ozzyl_r08_qa_[a-f0-9]{16}$/.test(owner.pathname)&&
+    owner.pathname===app.pathname&&
+    owner.hostname==='127.0.0.1'&&app.hostname==='127.0.0.1'&&
+    owner.port==='55492'&&app.port==='55492'&&
+    owner.username==='ozzyl_owner'&&app.username==='ozzyl_app'&&
+    /^ozzyl-elec-pg18-[a-f0-9]{10}$/.test(container)&&
+    process.env.OZZYL_ELECTRONICS_DISPOSABLE_QA==='YES'&&
+    process.env.OZZYL_RETAIL_NATIVE_QA_SHARD==='1/6'&&
+    process.env.OZZYL_INTEGRATION_QA==='1'&&
+    process.env.NODE_ENV!=='production'&&!process.env.GITHUB_ACTIONS&&
+    !config.production;
+  if(!source)throw Error('R10_REQUIRES_LABELED_NATIVE_SHARD_DISPOSABLE_DB');
+  const {spawnSync}=await import('node:child_process');
+  const result=spawnSync('docker',
+    ['inspect','-f','{{index .Config.Labels "ozzyl.qa"}}',container],
+    {encoding:'utf8',timeout:5000});
+  if(result.status!==0||result.stdout.trim()!=='electronics-disposable')
+    throw Error('R10_QA_SOURCE_CONTAINER_NOT_LABELED');
+  return {config,owner,app};
+}
+
 test('R10 independent: concurrent stock, retries, recorded refund, tax default OFF and invoice snapshot',
   {timeout:50_000},async t=>{
     const {config}=await import('../src/config.js');
@@ -104,14 +134,7 @@ test('R10 Chrome matrix on independently disposable PostgreSQL', {timeout:120_00
   if(process.env.R10_BROWSER_QA!=='1'){
     t.skip('Enable only with R10_BROWSER_QA=1 from localhost QA base');return;
   }
-  const {config}=await import('../src/config.js');
-  const base=new URL(config.ownerUrl),appBase=new URL(config.databaseUrl);
-  if(config.production||base.hostname!=='127.0.0.1'||base.port!=='55492'||
-     base.username!=='ozzyl_owner'||base.pathname!=='/ozzyl_billing'||
-     appBase.hostname!=='127.0.0.1'||appBase.port!=='55492'||
-     appBase.username!=='ozzyl_app'||appBase.pathname!=='/ozzyl_billing'){
-    throw Error('R10 browser runner refuses non-local/non-QA database');
-  }
+  const {config,owner:base,app:appBase}=await requireR10NativeQaSource();
   const {spawnSync}=await import('node:child_process');
   const {createServer}=await import('node:net');
   const unusedPort=()=>new Promise<number>((resolve,reject)=>{
@@ -162,14 +185,7 @@ test('R10 specialized R02/R06/R09 isolated database gates', {timeout:120_000},as
   if(process.env.R10_SPECIALIZED_QA!=='1'){
     t.skip('Explicit R10_SPECIALIZED_QA=1 required');return;
   }
-  const {config}=await import('../src/config.js');
-  const ownBase=new URL(config.ownerUrl),appBase=new URL(config.databaseUrl);
-  if(config.production||ownBase.hostname!=='127.0.0.1'||ownBase.port!=='55492'||
-     ownBase.username!=='ozzyl_owner'||ownBase.pathname!=='/ozzyl_billing'||
-     appBase.hostname!=='127.0.0.1'||appBase.port!=='55492'||
-     appBase.username!=='ozzyl_app'||appBase.pathname!=='/ozzyl_billing'){
-    throw Error('R10 dedicated QA refuses non-local or non-default database');
-  }
+  const {config,owner:ownBase,app:appBase}=await requireR10NativeQaSource();
   const {spawnSync}=await import('node:child_process');
   const adminUrl=new URL(ownBase);adminUrl.pathname='/postgres';
   const admin=new pg.Client({connectionString:adminUrl.toString()});
