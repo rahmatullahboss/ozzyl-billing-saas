@@ -13,6 +13,7 @@
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {randomBytes} from 'node:crypto';
+import {existsSync} from 'node:fs';
 import {createServer} from 'node:net';
 import pg from 'pg';
 
@@ -37,6 +38,12 @@ if(!Object.hasOwn(suites,suite)&&!nativeShard){
 if(process.env.NODE_ENV==='production'||process.env.GITHUB_ACTIONS||
    process.env.OZZYL_ELECTRONICS_DISPOSABLE_QA!=='YES')
   throw Error('LOCAL_QA_EXPLICIT_OPT_IN_REQUIRED');
+// Android's Capacitor Gradle plugin bindings are generated locally, not present
+// in fresh Git worktrees. Fail BEFORE creating any disposable database instead
+// of misreporting the missing cordova.variables.gradle as an Android failure.
+if(suite==='android-real'&&!existsSync(
+  'android/capacitor-cordova-android-plugins/cordova.variables.gradle'))
+  throw Error('ANDROID_REAL_CAPACITOR_SYNC_REQUIRED: run npm run mobile:android:sync first');
 const label='ozzyl.qa=electronics-disposable';
 const name='ozzyl-elec-pg18-'+randomBytes(5).toString('hex');
 const qaMailName='ozzyl-elec-mail-'+randomBytes(5).toString('hex');
