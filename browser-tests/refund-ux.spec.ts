@@ -4,6 +4,11 @@ import {refundDetail,trackedReturnRecord,fullReturnDetail,fullReturnResponse,par
 
 async function fixture(page:Page,query=''){
   await page.route('https://fonts.googleapis.com/**',route=>route.abort());
+  // The canonical serial API remains mounted with tracking OFF; legacy
+  // invoices have no serial units. Mock its exact read-only response.
+  if(query.includes('ordinary'))
+    await page.route(/\/warranty\/invoice-serial-lines\?invoiceId=ordinary-invoice$/,
+      route=>route.fulfill({json:{lines:[]}}));
   const staticMode=process.env.A02_STATIC_FIXTURE==='1';
   const script=staticMode?`<script>${(await readFile('test-results/a02-refund-fixture.js','utf8')).replaceAll('</script','<\\/script')}</script>`:
     `<script type="module">import RefreshRuntime from '/@react-refresh';RefreshRuntime.injectIntoGlobalHook(window);window.$RefreshReg$=()=>{};window.$RefreshSig$=()=>type=>type;window.__vite_plugin_react_preamble_installed__=true;</script><script type="module" src="/@fs/${process.cwd()}/browser-tests/fixtures/refund-ui.tsx"></script>`;
@@ -35,7 +40,7 @@ test('ordinary full refund: unknown commit freezes payload/key; replay, double-c
   await expect(dialog.getByRole('alert')).toContainText('ফল অনিশ্চিত');
   await expect(dialog.getByLabel(/রিফান্ডের কারণ/)).toBeDisabled();
   await page.keyboard.press('Escape');await expect(dialog).toBeVisible();
-  const retry=dialog.getByRole('button',{name:'একই রিফান্ড রিট্রাই করুন'});
+  const retry=dialog.getByRole('button',{name:'একই রিফান্ড আবার চেষ্টা করুন'});
   await retry.focus();await page.keyboard.press('Tab');await expect(retry).toBeFocused();
   await retry.dblclick();
   await expect(dialog).toHaveCount(0);
@@ -54,11 +59,11 @@ test('ordinary inconsistent 2xx never claims financial success and replays the s
     const dialog=await ordinary(page);
     await dialog.getByRole('button',{name:'রিফান্ড রেকর্ড করুন',exact:true}).click();
     await expect(dialog.getByRole('alert')).toContainText('ফল অনিশ্চিত');
-    await expect(dialog.getByRole('alert')).toContainText('নিশ্চিত ফল পাওয়া যায়নি');
+    await expect(dialog.getByRole('alert')).toContainText('নিশ্চিত ফল পাওয়া যায়নি');
     await expect(dialog.getByLabel(/রিফান্ডের কারণ/)).toBeDisabled();
     await expect(dialog.getByRole('button',{name:'বন্ধ করুন'})).toBeDisabled();
     await expect(page.getByRole('status')).not.toContainText('refund-fixture');
-    await dialog.getByRole('button',{name:'একই রিফান্ড রিট্রাই করুন'}).dblclick();
+    await dialog.getByRole('button',{name:'একই রিফান্ড আবার চেষ্টা করুন'}).dblclick();
     await expect(dialog).toHaveCount(0);
     expect(calls).toHaveLength(2);
     expect(calls[0]).toEqual(calls[1]);
@@ -73,7 +78,7 @@ test('ordinary validation rejection permits correction with a new key; money and
   });
   const dialog=await ordinary(page);
   await expect(dialog.getByText('৳100.00',{exact:true})).toBeVisible();
-  await expect(dialog).toContainText('স্বয়ংক্রিয় রিভার্সাল হবে না');
+  await expect(dialog).toContainText('স্বয়ংক্রিয় টাকা ফেরত হবে না');
   await dialog.getByRole('button',{name:'রিফান্ড রেকর্ড করুন',exact:true}).click();
   await expect(dialog.getByLabel(/রিফান্ডের কারণ/)).toBeEnabled();
   await dialog.getByLabel(/রিফান্ডের কারণ/).fill('Corrected synthetic return reason');
@@ -193,7 +198,7 @@ test('FULL_RETURN part-paid partial handover: explicit inspection, stock & credi
   await dialog.getByRole('button',{name:'পুরো মেমো রিটার্ন রেকর্ড করুন'}).click();
   await expect(dialog.getByRole('alert')).toContainText('ফল অনিশ্চিত');
   await expect(dialog.locator('.tracked-return-inspection input[type=checkbox]')).toBeDisabled();
-  await dialog.getByRole('button',{name:'একই রিটার্ন রিট্রাই করুন'}).dblclick();
+  await dialog.getByRole('button',{name:'একই রিটার্ন আবার চেষ্টা করুন'}).dblclick();
   await expect(dialog.getByRole('status')).toContainText('স্টকে ফেরত 1 পিস');
   await expect(dialog.getByRole('status')).toContainText('রিজার্ভ মুক্ত 1 পিস');
   expect(calls).toHaveLength(2);expect(calls[0]).toEqual(calls[1]);
@@ -302,7 +307,7 @@ test('tracked network/5xx/malformed success: same payload/key replay and frozen 
     await expect(dialog.getByLabel('রিটার্নের কারণ *')).toBeDisabled();
     await expect(dialog.getByRole('button',{name:'বন্ধ করুন'})).toBeDisabled();
     await page.keyboard.press('Escape');await expect(dialog).toBeVisible();
-    await dialog.getByRole('button',{name:'একই রিটার্ন রিট্রাই করুন'}).click();
+    await dialog.getByRole('button',{name:'একই রিটার্ন আবার চেষ্টা করুন'}).click();
     await expect(dialog.getByRole('status')).toContainText('একই অনুরোধের ফল');expect(calls).toHaveLength(2);expect(calls[0]).toEqual(calls[1]);
     await dialog.getByRole('button',{name:'ফিরে যান'}).click();
     await page.unroute('**/api/shops/fixture-shop/orders/tracked-invoice/returns');
@@ -386,7 +391,7 @@ test('PARTIAL_ITEMS: server-verified quote, credit-only undelivered reservation 
   await expect(dialog.getByRole('alert')).toContainText('ফল অনিশ্চিত');
   await page.keyboard.press('Escape');await expect(dialog).toBeVisible();
   await expect(dialog.getByLabel('Synthetic reserved item রিজার্ভ বাতিল')).toBeDisabled();
-  await dialog.getByRole('button',{name:'একই রিটার্ন রিট্রাই করুন'}).dblclick();
+  await dialog.getByRole('button',{name:'একই রিটার্ন আবার চেষ্টা করুন'}).dblclick();
   await expect(dialog.getByRole('status')).toContainText('মেমো চালু আছে');
   await expect(dialog.getByRole('status')).toContainText('৳180.00');
   expect(calls).toHaveLength(2);expect(calls[0]).toEqual(calls[1]);
@@ -426,7 +431,7 @@ test('PARTIAL_ITEMS: synchronous lock rejects DOM double click BEFORE slow GET p
   await expect(dialog.getByRole('alert')).toContainText('ফল অনিশ্চিত');
   expect(preflightGets).toBe(1);
   expect(requests).toHaveLength(1);
-  await dialog.getByRole('button',{name:'একই রিটার্ন রিট্রাই করুন'}).click();
+  await dialog.getByRole('button',{name:'একই রিটার্ন আবার চেষ্টা করুন'}).click();
   await expect(dialog.getByRole('status')).toContainText('মেমো চালু আছে');
   expect(requests).toHaveLength(2);
   expect(requests[0].getsBeforePost).toBe(1);
