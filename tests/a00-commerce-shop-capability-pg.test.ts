@@ -160,6 +160,47 @@ test('A00 commerce 101: restricted owner-only, RLS, immutable audit, CAS and los
   assert.equal(history.json().events[0].version,'2');
   const evidence=(await owner.query('SELECT count(*)::int AS n FROM commerce_capability_events WHERE shop_id=$1',[shopA])).rows[0];
   assert.equal(evidence.n,2,'replay and failed commands must not double-audit');
+
+  // Real two-connection race: a lost acknowledgment or duplicate owner click
+  // cannot create more than one mutation, command or immutable audit event.
+  const concurrentKey='commerce-concurrent-same-key-00001';
+  const concurrentBody={enabled:true,expectedVersion:0,
+    reason:'Concurrent owner-approved invoice links'};
+  const sameKeyResults=await Promise.all([
+    request('PUT',url+'/DIGITAL_INVOICE','ownerA',concurrentBody,concurrentKey),
+    request('PUT',url+'/DIGITAL_INVOICE','ownerA',concurrentBody,concurrentKey)
+  ]);
+  assert.deepEqual(sameKeyResults.map(x=>x.statusCode).sort(),[200,200],
+    'duplicate pending commands must resolve to first commit and replay');
+  assert.deepEqual(sameKeyResults.map(x=>x.json().replayed).sort(),[false,true],
+    'exactly one request can create the change and the other must replay');
+  const once=await owner.query(`SELECT
+    (SELECT count(*)::int FROM commerce_capability_events
+      WHERE shop_id=$1 AND capability='DIGITAL_INVOICE') AS events,
+    (SELECT count(*)::int FROM commerce_capability_commands
+      WHERE shop_id=$1 AND idem_key=$2) AS commands`,[shopA,concurrentKey]);
+  assert.deepEqual(once.rows[0],{events:1,commands:1});
+
+  // Two distinct keys with the same expectedVersion compete on the same
+  // shop row lock. One must commit, one must fail stale; no lost update.
+  const competingBody={enabled:false,expectedVersion:1,
+    reason:'Two concurrent invoice disabling requests'};
+  const distinct=await Promise.all([
+    request('PUT',url+'/DIGITAL_INVOICE','ownerA',competingBody,
+      'commerce-distinct-version-key-A0001'),
+    request('PUT',url+'/DIGITAL_INVOICE','ownerA',competingBody,
+      'commerce-distinct-version-key-B0001')
+  ]);
+  assert.deepEqual(distinct.map(x=>x.statusCode).sort(),[200,409],
+    'CAS must reject exactly one concurrent competing version');
+  const onceAgain=await owner.query(`SELECT version::int,enabled FROM
+    commerce_shop_capabilities WHERE shop_id=$1 AND capability='DIGITAL_INVOICE'`,[shopA]);
+  assert.deepEqual(onceAgain.rows[0],{version:2,enabled:false});
+  const afterRace=await owner.query(`SELECT count(*)::int AS n
+    FROM commerce_capability_events WHERE shop_id=$1`,[shopA]);
+  assert.equal(afterRace.rows[0].n,4,
+    'two owner changes plus two invoice changes; no extra audit from retries');
+
   const appDb=new pg.Client({connectionString:appUrl.toString()});
   await appDb.connect();
   try{
@@ -176,11 +217,51 @@ test('A00 commerce 101: restricted owner-only, RLS, immutable audit, CAS and los
   }finally{await appDb.end();}
   await assert.rejects(owner.query('DELETE FROM commerce_capability_events WHERE shop_id=$1',[shopA]),
     (e:unknown)=>(e as {code?:string}).code==='23514');
-  await owner.query('UPDATE memberships SET active=false WHERE shop_id=$1 AND user_id=$2',[shopA,ownerA]);
+  // Keep the membership row UPDATE uncommitted while an authorized
+  // restricted DB writer tries to change the shop. Owner revocation must
+  // win; the DEFiner's FOR SHARE membership read must wait, then deny.
+  await owner.query('BEGIN');
+  let raceClient:pg.Client|undefined;
+  try{
+    await owner.query('UPDATE memberships SET active=false WHERE shop_id=$1 AND user_id=$2',
+      [shopA,ownerA]);
+    raceClient=new pg.Client({connectionString:executorUrl.toString()});
+    await raceClient.connect();
+    await raceClient.query('BEGIN');
+    await raceClient.query("SELECT set_config('app.shop_id',$1,true)",[shopA]);
+    const backend=(await raceClient.query('SELECT pg_backend_pid() AS pid')).rows[0].pid as number;
+    const waiting=raceClient.query(`SELECT commerce_set_shop_capability(
+      $1,$2,'DIGITAL_INVOICE',true,2,$3,$4)`,[
+        shopA,ownerA,'revocation-race-key-0000001',
+        'Concurrent owner revoked before new enrollment'
+      ]).then(()=>({code:'UNEXPECTED_ALLOW'})).catch(e=>({
+        code:(e as {code?:string}).code??'UNKNOWN'
+      }));
+    let locked=false;
+    for(let i=0;i<40;i++){
+      const activity=await admin.query(`SELECT wait_event_type FROM pg_stat_activity
+        WHERE pid=$1`,[backend]);
+      if(activity.rows[0]?.wait_event_type==='Lock'){locked=true;break;}
+      await new Promise(r=>setTimeout(r,25));
+    }
+    assert.equal(locked,true,'writer must be waiting on the pending revocation');
+    await owner.query('COMMIT');
+    const outcome=await waiting;
+    assert.equal(outcome.code,'42501',
+      'the post-wait membership check must deny revoked owner');
+    await raceClient.query('ROLLBACK');
+  }catch(e){
+    await owner.query('ROLLBACK').catch(()=>undefined);
+    await raceClient?.query('ROLLBACK').catch(()=>undefined);
+    throw e;
+  }finally{await raceClient?.end().catch(()=>undefined);}
+  const noRevokedAudit=await owner.query(`SELECT count(*)::int AS n FROM
+    commerce_capability_events WHERE shop_id=$1 AND capability='DIGITAL_INVOICE'`,[shopA]);
+  assert.equal(noRevokedAudit.rows[0].n,2,'rejected in-flight command must not audit or activate');
   const revoked=await request('PUT',url+'/WARRANTY','ownerA',
     {enabled:true,expectedVersion:0,reason:'Revoked owner must be rejected'},
     'revoked-owner-key-00001');
   assert.equal(revoked.statusCode,403,revoked.body);
   const total=await owner.query('SELECT count(*)::int AS n FROM commerce_shop_capabilities');
-  assert.equal(total.rows[0].n,1);
+  assert.equal(total.rows[0].n,2,'exactly two authorized capability rows exist');
 });

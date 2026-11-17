@@ -74,8 +74,22 @@
   migration/EMI smoke PASS after blocked Warranty activation and existing
   installment collection post-opt-out, serial PG18 PASS after profile opt-out
   guard, 24/0/1 focused DB/finance/refund PASS/FAIL/SKIP, and 10/10
-  digital-invoice contract PASS. **Full six-shard final SHA rerun remains
-  an independent release gate**, not claimed here.
+  digital-invoice contract PASS.
+- Additional **real two-connection PostgreSQL 18 concurrency and revocation**
+  tests PASS: simultaneous same-key owner PUTs produce exactly one committed
+  version/audit/command plus one replay; two distinct keys with the same
+  expected version produce 200 and 409 (no lost update); and a restricted
+  writer waiting on an uncommitted owner-membership revocation is rejected
+  with SQLSTATE 42501 *after* that revocation commits. No event is written
+  on the denied race. Owner lock/wait evidence was verified against
+  `pg_stat_activity`, not inferred from sequential calls.
+- Independent A00 running PostgreSQL read-only evidence reports **72/72**
+  existing 001–086 SQL filename/SHA256 records matched and **no 087+**
+  in the **single inspected running DB**. See independent agent's
+  `POS-A00-RUNNING-MIGRATION-LEDGER-SHA256-READONLY-20261117.md`.
+  **Other installed ledgers remain unverified.**
+  **Full six-shard final SHA rerun remains an independent release gate**,
+  not claimed here.
 
 ## Pending release requirements — do NOT bypass
 
