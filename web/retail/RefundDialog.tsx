@@ -178,7 +178,7 @@ export function RefundDialog({open,shopId,invoiceId,invoiceNumber,status,totalMi
         {error&&<p className="retail-refund-error" role="alert">{error}</p>}
         <footer className="retail-refund-actions">
           <button type="button" onClick={onClose} disabled={locked}>{t('refund.cancel')}</button>
-          <button type="submit" disabled={busy||(!key.current&&!eligible)||!confirmed||reason.trim().length<4}>
+          <button type="submit" disabled={busy||!serialReady||(!key.current&&!eligible)||!confirmed||reason.trim().length<4}>
             {t(busy?'refund.busy':key.current?'refund.retry':'refund.submit')}
           </button>
         </footer>
