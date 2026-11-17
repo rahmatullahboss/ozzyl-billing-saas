@@ -1,0 +1,11 @@
+/* Shared public entry only; does not alter shop routes or POS receipt styles. */
+.guest-auth-route-entry{
+  position:fixed;z-index:20;bottom:10px;left:50%;
+  transform:translateX(-50%);max-width:calc(100vw - 20px);
+  padding:9px 18px;border:1px solid #bbdcd4;border-radius:12px;
+  background:#fff;color:#086f60;text-decoration:none;
+  font-size:.9rem;font-weight:700;box-shadow:0 2px 14px #102b3318;
+  text-align:center;
+}
+.guest-auth-route-entry:focus-visible{outline:3px solid #16b99a;outline-offset:2px}
+@media(max-height:580px){.guest-auth-route-entry{position:static;display:block;transform:none;max-width:none;margin:8px auto 0}}

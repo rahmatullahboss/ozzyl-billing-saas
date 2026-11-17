@@ -89,6 +89,7 @@ export function LandingPage() {
               <a href="/signup#signup" className="lp-button lp-button-solid lp-button-large">{trial} {t('landing.freeDays')} <ArrowRight size={19}/></a>
               <a href="/login" className="lp-button lp-button-outline lp-button-large">{t('landing.myAccount')}</a>
               <a href="/dealers" className="lp-button lp-button-outline lp-button-large">{t('landing.learnDealer')}</a>
+              <a href="/invoice-maker" className="lp-button lp-button-outline lp-button-large">{language==='bn'?'লগইন ছাড়া ইনভয়েস বানান':'Create an invoice without login'}</a>
             </div>
             <div className="lp-trust-line">
               <span><CheckCircle2 size={17}/> {t('landing.emailStart')}</span>
