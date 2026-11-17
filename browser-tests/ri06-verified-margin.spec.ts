@@ -280,3 +280,52 @@ test('RI06 daily/monthly browser rejects contradictory bucket money and hides ta
   await expect(page.getByRole('alert')).toContainText('দিন, মাস ও সম্পূর্ণ সময়সীমার হিসাব মেলেনি');
   await expect(page.locator('.ri06-calendar-panel table')).toHaveCount(0);
 });
+
+
+test('RI06 owner exports only the displayed page; UNKNOWN and CSV injection remain explicit',async({page})=>{
+  await page.route('**/api/shops/*/retail/cogs/verified-margin?**',async route=>{
+    const known={
+      invoiceId:'invoice-csv-1',invoiceNumber:'=1+1',issuedAt:'2026-11-17T05:00:00Z',
+      status:'POSTED',coverage:'KNOWN',netRevenueMinor:'100',
+      netPhysicalCogsMinor:'300',grossMarginMinor:'-200',
+      grossMarginRateBps:'-20000',auditedNetProfit:false
+    };
+    const missing={
+      invoiceId:'invoice-csv-2',invoiceNumber:'+SUM(1)',issuedAt:'2026-11-17T06:00:00Z',
+      status:'POSTED',coverage:'MISSING_SALE_COGS',netRevenueMinor:null,
+      netPhysicalCogsMinor:null,grossMarginMinor:null,grossMarginRateBps:null,auditedNetProfit:false
+    };
+    await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({
+      shopId:'10000000-0000-4000-8000-000000000001',
+      reportWindowBasis:'INVOICE_ISSUED_AT_DHAKA_DAY',
+      returnBasis:'LIFETIME_RECORDED_AS_OF_SNAPSHOT',collectionIncluded:false,
+      windowDays:30,page:1,limit:20,totalInvoices:'10001',
+      verifiedInvoicesOnPage:1,unknownInvoicesOnPage:1,
+      unknownReasonsOnPage:{MISSING_SALE_COGS:1},
+      verifiedOnlyTotalsOnPage:{netRevenueMinor:'100',netPhysicalCogsMinor:'300',grossMarginMinor:'-200'},
+      fullPageGrossMarginMinor:null,
+      productCoverageBasis:'VERIFIED_INVOICES_CURRENT_PAGE_ONLY',productCountOnPage:1,
+      productPreviewTruncated:false,
+      productMarginsOnPage:[{productId:'product-csv-1',
+        historicalLineDescription:'At loss',lineCount:1,
+        netRevenueMinor:'100',netPhysicalCogsMinor:'300',grossMarginMinor:'-200'}],
+      invoices:[known,missing],auditedNetProfit:false,coverageBasis:'CURRENT_PAGE_ONLY'
+    })});
+  });
+  await page.goto(url);
+  const exportButton=page.getByRole('button',{name:'এই পৃষ্ঠা CSV (পূর্ণ দোকান নয়)'});
+  await expect(exportButton).toBeEnabled();
+  const [download]=await Promise.all([page.waitForEvent('download'),exportButton.click()]);
+  expect(download.suggestedFilename()).toBe('ozzyl-verified-margin-30d-page-1.csv');
+  const path=await download.path();
+  expect(path).not.toBeNull();
+  const csv=await (await import('node:fs/promises')).readFile(path!,'utf8');
+  expect(csv).toContain('CURRENT_PAGE_ONLY');
+  expect(csv).toContain('NOT_FULL_SHOP_OR_PERIOD');
+  expect(csv).toContain('10001');
+  expect(csv).toContain('UNKNOWN');
+  expect(csv).toMatch(/'=1\+1/);
+  expect(csv).toMatch(/'\+SUM\(1\)/);
+  expect(csv).toContain("'-200");
+  expect(csv).not.toContain('FULL_SHOP_COMPLETE');
+});

@@ -73,6 +73,17 @@ export async function expandMixedBundleCheckoutTx(
       if(!result.rows[0]?.active)reject('BUNDLE_COMPONENT_INACTIVE','Bundle-এর পণ্য বন্ধ');
       names.set(id,result.rows[0].name);
     }
+    // The canonical invoice stores a single integer unit price per expanded
+    // component. Silently truncating a non-divisible allocation would make
+    // invoice total, coupon eligibility and original bundle price disagree.
+    const bundleCount=BigInt(snapshot.bundleQuantity);
+    const allocatedTotal=snapshot.components.reduce(
+      (sum,c)=>sum+BigInt(c.allocatedMinorTotal),0n);
+    if(bundleCount<1n||allocatedTotal!==BigInt(snapshot.totalMinor)||
+       snapshot.components.some(c=>BigInt(c.allocatedMinorTotal)<0n||
+         BigInt(c.allocatedMinorTotal)%bundleCount!==0n))
+      reject('BUNDLE_ALLOCATION_NOT_EXACT',
+        'Bundle-এর লাইনভিত্তিক মূল্য মেলেনি; নতুন quote নিন',409);
     const groupId=randomUUID();
     for(const c of snapshot.components){
       const value=BigInt(c.allocatedMinorTotal)/BigInt(snapshot.bundleQuantity);

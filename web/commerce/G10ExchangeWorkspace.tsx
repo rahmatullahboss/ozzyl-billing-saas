@@ -27,6 +27,8 @@ export type G10ExchangeWorkspaceProps={
   }[]}[];
   replacementProducts:readonly {id:string;label:string;
     units?:readonly {id:string;label:string;code:string}[]}[];
+  /** A00 must supply owner-authorized OPEN shifts; never accept arbitrary shop shifts. */
+  availableCashShifts?:readonly {id:string;label:string}[];
   /** Defaults to the authenticated read-only server quote; no client price computation. */
   quoteOnServer?:(draft:G10ExchangeDraft)=>Promise<G10ServerQuote>;
   onCashierHandoff?:(draft:G10ExchangeDraft)=>void|Promise<void>;
@@ -54,7 +56,7 @@ function loadRecovery(shopId:string,actorUserId:string):RecoveryState{
 
 export function G10ExchangeWorkspace({
   shopId,actorUserId,role,enabled=false,originalInvoices,replacementProducts,
-  quoteOnServer,onCashierHandoff
+  availableCashShifts=[],quoteOnServer,onCashierHandoff
 }:G10ExchangeWorkspaceProps){
   const [draft,setDraft]=useState<G10ExchangeDraft>(initial);
   const [quoteState,setQuoteState]=useState<{
@@ -333,6 +335,37 @@ export function G10ExchangeWorkspace({
         <p role="status">MUS/ছোট-মূল্যের replacement quotation কেবল preview; A00-এর canonical writer signoff ছাড়া POST বন্ধ।</p>}
       {quote.manualRefundDueMinor!=='0'&&!quote.downgradeRefundWriterCertified&&
         <p role="alert">কম দামের এক্সচেঞ্জ: আলাদা refund evidence writer অনুমোদিত নয়। লেনদেন বন্ধ।</p>}
+      {role==='OWNER'&&quote.manualRefundDueMinor!=='0'&&
+        quote.downgradeRefundWriterCertified&&
+        <fieldset aria-label="Owner physical cash refund">
+          <legend>নগদ ফেরত — মালিকের শারীরিক হস্তান্তর নিশ্চিতকরণ</legend>
+          <p>প্রকৃত ক্যাশ ড্রয়ার থেকে {money(quote.manualRefundDueMinor)}
+            গ্রাহককে দেওয়ার আগে এটি নিশ্চিত করবেন না। ব্যাংক/মোবাইল ট্রান্সফার নয়।</p>
+          <label>OPEN ক্যাশ শিফট
+            <select value={draft.physicalCashShiftId??''}
+              disabled={busy||Boolean(uncertain)}
+              onChange={e=>patch({physicalCashShiftId:e.target.value||undefined,
+                ownerConfirmedPhysicalCashHandover:false})}>
+              <option value="">সক্রিয় ক্যাশ শিফট নির্বাচন</option>
+              {availableCashShifts.map(shift=>
+                <option key={shift.id} value={shift.id}>{shift.label}</option>)}
+            </select>
+          </label>
+          {availableCashShifts.length===0&&<p role="alert">
+            অনুমোদিত OPEN ক্যাশ শিফট পাওয়া যায়নি; পোস্ট বন্ধ।
+          </p>}
+          <label>ক্যাশ হস্তান্তরের রেফারেন্স
+            <input value={draft.physicalCashRefundReference??''} maxLength={120}
+              disabled={busy||Boolean(uncertain)}
+              onChange={e=>patch({physicalCashRefundReference:e.target.value})}/>
+          </label>
+          <label><input type="checkbox"
+            checked={draft.ownerConfirmedPhysicalCashHandover===true}
+            disabled={busy||Boolean(uncertain)}
+            onChange={e=>patch({ownerConfirmedPhysicalCashHandover:e.target.checked})}/>
+            আমি মালিক, নির্দিষ্ট টাকা বাস্তবে গ্রাহককে হাতে দিয়েছি
+          </label>
+        </fieldset>}
       {role==='OWNER'&&<label>এখন নথিভুক্ত আদায় (পয়সায়, প্রকৃত আদায়ের ভিত্তিতে)
         <input inputMode="numeric" value={draft.collectedNowMinor}
           disabled={busy||Boolean(uncertain)}
@@ -371,7 +404,10 @@ export function G10ExchangeWorkspace({
     {receipt&&<p role="status">সার্ভার নিশ্চিত করেছে।
       মূল মেমো: {receipt.originalInvoiceId};
       প্রতিস্থাপন মেমো: {receipt.replacementInvoiceId}।
-      Provider reversal কার্যকর হয়েছে এমন দাবি করা হচ্ছে না।</p>}
+      {receipt.physicalCashPayoutId?
+        `প্রকৃত ক্যাশ ফেরত: ${money(receipt.physicallyDisbursedCashMinor??'0')}
+          (পেআউট: ${receipt.physicalCashPayoutId})।`:
+        'Provider reversal কার্যকর হয়েছে এমন দাবি করা হচ্ছে না।'}</p>}
     {problem&&<p role="alert">{problem}</p>}
   </section>;
 }

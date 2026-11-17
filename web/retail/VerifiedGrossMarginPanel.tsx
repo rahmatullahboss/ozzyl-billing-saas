@@ -1,6 +1,10 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {isVerifiedMarginComparisonSnapshot,type ComparisonSnapshot} from './ri06-comparison-integrity.js';
 import {VerifiedDailyMonthlyMarginPanel} from './VerifiedDailyMonthlyMarginPanel.js';
+import {verifiedMarginPageCsv} from './ri06-margin-page-csv.js';
+import {Capacitor} from '@capacitor/core';
+import {Filesystem,Directory,Encoding} from '@capacitor/filesystem';
+import {Share} from '@capacitor/share';
 import './VerifiedGrossMarginPanel.css';
 
 type Coverage='KNOWN'|'VOID_OR_REFUNDED'|'NO_LINES'|'UNTRACKED_ITEM'|
@@ -117,6 +121,31 @@ export function VerifiedGrossMarginPanel({shopId}:{shopId:string}){
    setComparison(null);setCompareError('');setCompareLoading(false);
    return()=>compareAbort.current?.abort();
  },[shopId]);
+ const exportCurrentPage=async()=>{
+   if(!data)return;
+   try{
+     const csv=verifiedMarginPageCsv(data);
+     const filename='ozzyl-verified-margin-'+days+'d-page-'+page+'.csv';
+     if(Capacitor.getPlatform()==='android'){
+       const possible=await Share.canShare();
+       if(!possible.value)throw Error('Android Share unavailable');
+       const file=await Filesystem.writeFile({
+         path:filename,data:csv,encoding:Encoding.UTF8,directory:Directory.Cache
+       });
+       await Share.share({
+         title:'Ozzyl Billing — Verified Gross Margin (current page only)',
+         url:file.uri,dialogTitle:'শুধু এই পৃষ্ঠার CSV সংরক্ষণ বা শেয়ার করুন'
+       });
+       return;
+     }
+     const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));
+     try{
+       const link=document.createElement('a');
+       link.href=url;link.download=filename;
+       document.body.appendChild(link);link.click();link.remove();
+     }finally{setTimeout(()=>URL.revokeObjectURL(url),1000);}
+   }catch{setError('এই পৃষ্ঠার CSV তথ্য যাচাই বা শেয়ার করা যায়নি');}
+ };
  const requestComparison=()=>{
    compareAbort.current?.abort();
    const controller=new AbortController();
@@ -149,6 +178,9 @@ export function VerifiedGrossMarginPanel({shopId}:{shopId:string}){
            <option value={90}>শেষ ৯০ দিন</option>
          </select>
        </label>
+       <button type="button" className="secondary"
+         disabled={!data||data.invoices.length===0}
+         onClick={()=>{void exportCurrentPage();}}>এই পৃষ্ঠা CSV (পূর্ণ দোকান নয়)</button>
        <button type="button" className="secondary" onClick={()=>setReload(v=>v+1)}>রিফ্রেশ</button>
      </div>
    </header>

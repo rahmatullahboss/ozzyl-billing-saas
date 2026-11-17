@@ -157,11 +157,11 @@ export async function readDurableHeldCartRestore(tx:HeldCartTx,actor:ShopActor,i
     // closed instead of returning HTTP 500 for an otherwise valid old Hold.
     const exists=await tx.query<{present:boolean}>(
       "SELECT to_regclass('public.product_selling_units') IS NOT NULL AS present");
-    const known=new Map<string,{id:string;product_id:string;active:boolean}>();
+    const known=new Map<string,{id:string;product_id:string;active:boolean;version:number}>();
     if(exists.rows[0]?.present){
       const keys=[...new Set(unitRows.map(row=>row.sellingUnitId!))].sort();
-      const records=await tx.query<{id:string;product_id:string;active:boolean}>(
-        'SELECT id,product_id,active FROM product_selling_units WHERE shop_id=$1 AND id=ANY($2::uuid[])',
+      const records=await tx.query<{id:string;product_id:string;active:boolean;version:number}>(
+        'SELECT id,product_id,active,version FROM product_selling_units WHERE shop_id=$1 AND id=ANY($2::uuid[])',
         [actor.shopId,keys]);
       for(const row of records.rows)known.set(row.id,row);
     }
@@ -169,6 +169,8 @@ export async function readDurableHeldCartRestore(tx:HeldCartTx,actor:ShopActor,i
       const unit=known.get(row.sellingUnitId!);
       if(!unit?.active||unit.product_id!==row.productId)
         review.issues.push({code:'UNIT_UNAVAILABLE',rowId:row.id,productId:row.productId});
+      else if(row.sellingUnitRevision!==undefined&&unit.version!==row.sellingUnitRevision)
+        review.issues.push({code:'UNIT_VERSION_CHANGED',rowId:row.id,productId:row.productId});
     }
   }
   const bundleRows=draft.editor.rows.filter(row=>row.bundleRecipeId);

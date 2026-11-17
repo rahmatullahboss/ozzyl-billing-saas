@@ -5,6 +5,7 @@ import type {PoolClient} from 'pg';
 export type CostProofStatus=
   'ORIGINAL_RECEIPT_VERIFIED'|'APPROVED_OPENING_SOURCE'|
   'POOLED_WAC_SOURCE_VERIFIED'|'INSPECTED_RETURN_COST_VERIFIED'|
+  'ORIGINAL_SALE_REFUND_COST_VERIFIED'|
   'UNKNOWN_ORIGINAL_RECEIPT'|'UNKNOWN_SOURCE_LINK'|'UNKNOWN_PHYSICAL_COST'|
   'UNKNOWN_STOCK_MOVEMENT'|'UNKNOWN_SOURCE_COUNT'|'UNKNOWN_COST_DIRECTION';
 type MovementRow={
@@ -20,6 +21,10 @@ type MovementRow={
   supplier_source_receipt_line_id:string|null;source_base:string|null;
   source_cost_minor:string|null;source_pack_quantity:string|null;
   source_base_per_pack:string|null;
+  reverses_id:string|null;reversed_sale_movement_id:string|null;
+  reversed_sale_delta_pieces:string|null;reversed_sale_evidence_id:string|null;
+  reversed_sale_cost_minor:string|null;reversed_sale_unknown_reason:string|null;
+  reversed_sale_source_evidence:unknown;refund_reversal_count:string|null;
 };
 type VerifiedSourceRow={id:string;kind:string;product_id:string;version:string};
 type SourceRef={kind:'VERIFIED_RECEIPT'|'APPROVED_OPENING';referenceId:string;sourceVersion:string};
@@ -31,6 +36,8 @@ export type CogsPhysicalEvidenceEntry=Readonly<{
   originalReceiptCostMinor:string|null;
   originalReceiptPackQuantity:string|null;originalReceiptBasePerPack:string|null;
   verifiedPhysicalCostMinor:string|null;
+  /** Original SALE COGS reversal is distinct from restoring pooled inventory assets. */
+  inventoryAssetDeltaVerified:boolean;
   underlyingUnknownReason:string|null;
   originalSources:readonly SourceRef[];
   /** WAC can cite multiple true receipt sources yet cannot assign an exact lot. */
@@ -66,7 +73,7 @@ const identity=(s:unknown):s is SourceRef=>{
 const sourceKey=(kind:string,id:string)=>kind+':'+id.toLowerCase();
 
 export const COGS_PHYSICAL_PROOF_SQL=`
- SELECT m.id,m.shop_id,m.product_id,m.kind,m.delta_pieces::text,
+ SELECT m.id,m.shop_id,m.product_id,m.kind,m.delta_pieces::text,m.reverses_id,
   m.invoice_line_id,m.purchase_receipt_line_id,m.purchase_supplier_return_id,
   m.order_return_id,m.order_partial_return_id,m.created_at,
   e.id AS evidence_id,e.valuation_version::text,e.cost_minor::text,
@@ -75,6 +82,13 @@ export const COGS_PHYSICAL_PROOF_SQL=`
   pr.received_cost_minor::text AS receipt_cost_minor,
   pr.received_pack_quantity::text AS receipt_pack_quantity,
   pol.base_units_per_pack::text AS receipt_base_per_pack,
+  reversed.id AS reversed_sale_movement_id,
+  reversed.delta_pieces::text AS reversed_sale_delta_pieces,
+  original.id AS reversed_sale_evidence_id,
+  original.cost_minor::text AS reversed_sale_cost_minor,
+  original.unknown_reason AS reversed_sale_unknown_reason,
+  original.source_evidence AS reversed_sale_source_evidence,
+  duplicates.n AS refund_reversal_count,
   sr.purchase_receipt_line_id AS supplier_source_receipt_line_id,
   spr.received_base_units::text AS source_base,
   spr.received_cost_minor::text AS source_cost_minor,
@@ -83,10 +97,23 @@ export const COGS_PHYSICAL_PROOF_SQL=`
  FROM stock_movements m
  LEFT JOIN cogs_stock_events e ON e.shop_id=m.shop_id
    AND e.stock_movement_id=m.id AND e.product_id=m.product_id
+   AND e.kind=m.kind
+   AND e.invoice_line_id IS NOT DISTINCT FROM m.invoice_line_id
  LEFT JOIN purchase_receipt_lines pr ON pr.shop_id=m.shop_id
    AND pr.id=m.purchase_receipt_line_id AND pr.product_id=m.product_id
  LEFT JOIN purchase_order_lines pol ON pol.shop_id=pr.shop_id
    AND pol.id=pr.purchase_order_line_id AND pol.product_id=pr.product_id
+ LEFT JOIN stock_movements reversed ON reversed.shop_id=m.shop_id
+   AND reversed.id=m.reverses_id AND reversed.kind='SALE'
+   AND reversed.product_id=m.product_id AND reversed.invoice_line_id=m.invoice_line_id
+ LEFT JOIN cogs_stock_events original ON original.shop_id=reversed.shop_id
+   AND original.stock_movement_id=reversed.id AND original.kind='SALE'
+   AND original.product_id=reversed.product_id AND original.invoice_line_id=reversed.invoice_line_id
+ LEFT JOIN LATERAL (
+   SELECT COUNT(*)::text AS n FROM stock_movements d
+   WHERE m.kind='REFUND' AND d.shop_id=m.shop_id
+     AND d.kind='REFUND' AND d.reverses_id=m.reverses_id
+ ) duplicates ON TRUE
  LEFT JOIN purchase_supplier_returns sr ON sr.shop_id=m.shop_id
    AND sr.id=m.purchase_supplier_return_id AND sr.product_id=m.product_id
  LEFT JOIN purchase_receipt_lines spr ON spr.shop_id=sr.shop_id
@@ -96,8 +123,10 @@ export const COGS_PHYSICAL_PROOF_SQL=`
  WHERE m.shop_id=$1 AND m.product_id=$2
  ORDER BY m.created_at DESC,m.id DESC LIMIT $3`;
 
-/** The source version for a receipt is the actual immutable PURCHASE event
- * valuation_version. For approved opening it is the original recorded_at;
+/** SQL 055's PURCHASE row stores its movement ID for its own event, but
+ * SALE/RETURN source_evidence cites the original PURCHASE valuation_version.
+ * Compare against that exact immutable event version; opening cites recorded_at.
+ * A source/version mismatch must remain UNKNOWN.
  * no client or mutable catalog data participates. */
 const SOURCE_LOOKUP_SQL=`
  SELECT e.source_purchase_receipt_line_id AS id,
@@ -136,9 +165,12 @@ export function classifyOriginalCogsEvidence(
       BigInt(r.delta_pieces)!==0n&&
       ((r.kind==='SALE'||r.kind==='SUPPLIER_RETURN')
         ?BigInt(r.delta_pieces)<0n
-        :r.kind==='RETURN'||r.kind==='PURCHASE'
+        :r.kind==='RETURN'||r.kind==='REFUND'||r.kind==='PURCHASE'
           ?BigInt(r.delta_pieces)>0n:true);
-    const rawSources=r.source_evidence;
+    // Ordinary REFUND has no verified sidecar asset delta under SQL 055.
+    // The immutable SALE may prove original COGS only, never restored WAC.
+    const rawSources=r.kind==='REFUND'
+      ?r.reversed_sale_source_evidence:r.source_evidence;
     const validArray=Array.isArray(rawSources)&&rawSources.length>0&&
       rawSources.length<=maxSourceRefs&&rawSources.every(identity);
     const originalSources:SourceRef[]=validArray
@@ -179,6 +211,22 @@ export function classifyOriginalCogsEvidence(
       status=receiptLineId&&receiptBase&&receiptCost!==null&&
         hasExactReceiptPackEvidence(packQuantity,basePerPack,receiptBase)
         ?'UNKNOWN_PHYSICAL_COST':'UNKNOWN_ORIGINAL_RECEIPT';
+    }else if(r.kind==='REFUND'){
+      if(!hasValidDirection)status='UNKNOWN_COST_DIRECTION';
+      else if(!r.reverses_id||r.reverses_id!==r.reversed_sale_movement_id||
+        !r.invoice_line_id||r.refund_reversal_count!=='1'||
+        !signed.test(r.reversed_sale_delta_pieces??'')||
+        BigInt(r.reversed_sale_delta_pieces!)!==-BigInt(r.delta_pieces)||
+        !r.reversed_sale_evidence_id||
+        r.reversed_sale_unknown_reason!==null||
+        r.reversed_sale_cost_minor===null||
+        !unsigned.test(r.reversed_sale_cost_minor))
+        status='UNKNOWN_PHYSICAL_COST';
+      else if(!validArray||!provenanceVerified)status='UNKNOWN_SOURCE_LINK';
+      else{
+        status='ORIGINAL_SALE_REFUND_COST_VERIFIED';
+        provenCost=r.reversed_sale_cost_minor;
+      }
     }else if(!hasValidDirection)status='UNKNOWN_COST_DIRECTION';
     else if(r.evidence_id===null)status='UNKNOWN_STOCK_MOVEMENT';
     else if(r.cost_minor===null||!unsigned.test(r.cost_minor)||
@@ -202,7 +250,12 @@ export function classifyOriginalCogsEvidence(
       status,originalReceiptLineId:receiptLineId,originalReceiptBase:receiptBase,
       originalReceiptCostMinor:receiptCost,originalReceiptPackQuantity:packQuantity,
       originalReceiptBasePerPack:basePerPack,
-      verifiedPhysicalCostMinor:provenCost,underlyingUnknownReason:r.unknown_reason,
+      verifiedPhysicalCostMinor:provenCost,
+      inventoryAssetDeltaVerified:r.kind==='SALE'||r.kind==='RETURN'
+        ?status==='POOLED_WAC_SOURCE_VERIFIED'||
+          status==='APPROVED_OPENING_SOURCE'||status==='INSPECTED_RETURN_COST_VERIFIED'
+        :false,
+      underlyingUnknownReason:r.unknown_reason,
       originalSources:provenanceVerified?originalSources:[],
       exactSaleLotAttributed:false as const,
       supplierCreditIsNotCost:true as const,
@@ -220,8 +273,12 @@ export async function loadPhysicalCogsEvidence(tx:PoolClient,shopId:string,
   const result=await tx.query<MovementRow>(COGS_PHYSICAL_PROOF_SQL,[shopId,productId,limit+1]);
   const moreHistoricalMovementsAvailable=result.rows.length>limit;
   const limitedRows=result.rows.slice(0,limit);
-  const ids=[...new Set(limitedRows.flatMap(r=>Array.isArray(r.source_evidence)
-    ?r.source_evidence.filter(identity).map((s:SourceRef)=>s.referenceId):[]))];
+  const ids=[...new Set(limitedRows.flatMap(r=>{
+    const sources=r.kind==='REFUND'
+      ?r.reversed_sale_source_evidence:r.source_evidence;
+    return Array.isArray(sources)
+      ?sources.filter(identity).map((s:SourceRef)=>s.referenceId):[];
+  }))];
   const proof=ids.length>0?await tx.query<VerifiedSourceRow>(
     SOURCE_LOOKUP_SQL,[shopId,productId,ids]):{rows:[] as VerifiedSourceRow[]};
   const entries=classifyOriginalCogsEvidence(limitedRows,proof.rows);
