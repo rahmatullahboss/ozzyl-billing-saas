@@ -27,6 +27,39 @@ async function ordinary(page:Page){
 const recorded={id:'refund-fixture',invoiceId:'ordinary-invoice',status:'REFUNDED',amountMinor:10000,
   method:'CASH',reason:'Synthetic confirmed customer return',reference:null,recordedAt:'2026-11-07T01:00:00Z',
   recordedOnly:true,externalReversalExecuted:false};
+test('ordinary refund is disabled while serial evidence is pending and no financial POST is sent',async({page})=>{
+  await fixture(page,'?ordinary');
+  let release:()=>void=()=>{};
+  const gate=new Promise<void>(resolve=>{release=resolve;});
+  const posted:string[]=[];
+  page.on('request',request=>{if(request.method()==='POST')posted.push(request.url());});
+  await page.route(/\\/warranty\\/invoice-serial-lines\\?invoiceId=ordinary-invoice$/,
+    async route=>{await gate;await route.fulfill({json:{lines:[]}});});
+  await page.getByRole('button',{name:'পূর্ণ রিফান্ড খুলুন'}).click();
+  const dialog=page.getByRole('dialog',{name:'পূর্ণ বিক্রির রিফান্ড রেকর্ড'});
+  await dialog.getByLabel(/রিফান্ডের কারণ/).fill('Pending serial evidence QA');
+  await dialog.getByRole('checkbox').check();
+  const submit=dialog.getByRole('button',{name:'রিফান্ড রেকর্ড করুন',exact:true});
+  await expect(submit).toBeDisabled();
+  expect(posted).toEqual([]);
+  release();
+  await expect(submit).toBeEnabled();
+  expect(posted).toEqual([]);
+});
+test('ordinary refund fails closed if serial evidence lookup fails',async({page})=>{
+  await fixture(page,'?ordinary');
+  const posted:string[]=[];
+  page.on('request',request=>{if(request.method()==='POST')posted.push(request.url());});
+  await page.route(/\\/warranty\\/invoice-serial-lines\\?invoiceId=ordinary-invoice$/,
+    route=>route.fulfill({status:503,json:{message:'Serial evidence temporarily unavailable'}}));
+  await page.getByRole('button',{name:'পূর্ণ রিফান্ড খুলুন'}).click();
+  const dialog=page.getByRole('dialog',{name:'পূর্ণ বিক্রির রিফান্ড রেকর্ড'});
+  await dialog.getByLabel(/রিফান্ডের কারণ/).fill('Unavailable serial evidence QA');
+  await dialog.getByRole('checkbox').check();
+  await expect(dialog.getByRole('alert')).toContainText('Serial evidence temporarily unavailable');
+  await expect(dialog.getByRole('button',{name:'রিফান্ড রেকর্ড করুন',exact:true})).toBeDisabled();
+  expect(posted).toEqual([]);
+});
 test('ordinary full refund: unknown commit freezes payload/key; replay, double-click and focus',async({page})=>{
   const calls:Array<{key:string;body:unknown}>=[];
   await page.route('**/api/shops/fixture-shop/bills/ordinary-invoice/refund',async route=>{
