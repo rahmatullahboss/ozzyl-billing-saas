@@ -24,7 +24,8 @@ const raw=(p:{credit?:string;price?:number;collected?:string;refund?:string}={})
 });
 type StubRow={request_hash:string;response_json:unknown};
 function harness(price=6000,credit='5000',override:{
-  taxEnabled?:boolean;settlementCredit?:string;failAt?:'RETURN'|'CHECKOUT'|'SETTLE'
+  taxEnabled?:boolean;settlementCredit?:string;physicalPayout?:boolean;
+  failAt?:'RETURN'|'CHECKOUT'|'SETTLE'
 }={}){
   const idem=new Map<string,StubRow>(),steps:string[]=[],audits:unknown[]=[];
   let txWrites=0;
@@ -83,7 +84,10 @@ function harness(price=6000,credit='5000',override:{
         collectedNowMinor:params.request.collectedNowMinor,
         recordedManualRefundNowMinor:params.request.recordedManualRefundNowMinor,
         collectionEventIds:params.request.collectedNowMinor==='0'?[]:[randomUUID()],
-        refundEventIds:params.request.recordedManualRefundNowMinor==='0'?[]:[randomUUID()]
+        refundEventIds:params.request.recordedManualRefundNowMinor==='0'?[]:[randomUUID()],
+        physicalCashPayoutId:override.physicalPayout?randomUUID():undefined,
+        physicallyDisbursedCashMinor:override.physicalPayout?
+          params.request.recordedManualRefundNowMinor:undefined
       };
     }
   };
@@ -122,12 +126,28 @@ test('G10 same-key changed amount fails without a second posting',async()=>{
   assert.equal(h.steps.length,4);
 });
 
-test('G10 refund-due side permits partial manual record but cannot claim external transfer executed',async()=>{
+test('G10 refuses a recorded-only downgrade as physically disbursed',async()=>{
   const h=harness(4000,'5000');
-  const result=await run(h,raw({price:4000,collected:'0',refund:'250'}));
+  await assert.rejects(
+    run(h,raw({price:4000,collected:'0',refund:'250'})),
+    (e:unknown)=>(e as {code?:string})?.code==='EXCHANGE_SETTLEMENT_POST_MISMATCH'
+  );
+});
+
+test('G10 accepts only matching physical cash payout evidence for downgrade',async()=>{
+  const h=harness(4000,'5000',{physicalPayout:true});
+  const body={
+    ...raw({price:4000,collected:'0',refund:'1000'}),
+    physicalCashShiftId:randomUUID(),
+    ownerConfirmedPhysicalCashHandover:true,
+    physicalCashRefundReference:'Owner physically paid'
+  };
+  const result=await run(h,body);
   assert.equal(result.manualRefundDueMinor,'1000');
-  assert.equal(result.remainingRefundDueMinor,'750');
+  assert.equal(result.remainingRefundDueMinor,'0');
   assert.equal(result.internalCreditAppliedMinor,'4000');
+  assert.equal(result.physicallyDisbursedCashMinor,'1000');
+  assert.equal(result.recordedOnly,false);
   assert.equal(result.externalReversalExecuted,false);
 });
 
