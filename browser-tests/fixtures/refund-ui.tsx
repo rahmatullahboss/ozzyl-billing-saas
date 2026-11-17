@@ -2,6 +2,7 @@ import React,{useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {RefundDialog} from '../../web/retail/RefundDialog.js';
 import {TrackedOrders} from '../../web/TrackedOrders.js';
+import {LanguageProvider} from '../../web/i18n.js';
 import '../../web/brand-tokens.css';
 import '../../web/style.css';
 import '../../web/saas-refresh.css';
@@ -22,4 +23,4 @@ function Fixture(){
     </>:<TrackedOrders shopId="fixture-shop" shopName="Synthetic Return Shop" active={!query.has('expired')} role={query.has('cashier')?'CASHIER':'OWNER'}/>}
   </main>;
 }
-createRoot(document.getElementById('root')!).render(<Fixture/>);
+createRoot(document.getElementById('root')!).render(<LanguageProvider><Fixture/></LanguageProvider>);
