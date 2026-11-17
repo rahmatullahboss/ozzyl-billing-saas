@@ -65,6 +65,9 @@ try{
    active,track_stock,stock_on_hand,reserved_pieces,unit_code)
    VALUES($1,$2,$3,$4,50000,true,true,0,0,'PCS')`,
    [productId,owner.shopId,'ELEC05 Television','ELEC05-TV-QA']);
+ const capOn=await send('GET',base+'/warranty/serial-capability',owner);
+ assert.equal(capOn.statusCode,200);
+ assert.equal(capOn.json().enabled,true,'Enrolled serial shop exposes enabled status');
  // A verified owner still CANNOT start serial intake without an opt-in
  // preference, even when the global Serial deployment flag is enabled.
  await admin.query('BEGIN');
@@ -73,6 +76,9 @@ try{
    await admin.query("UPDATE commerce_shop_capabilities SET enabled=false WHERE shop_id=$1 AND capability='SERIAL_TRACKING'",[owner.shopId]);
    await admin.query('COMMIT');
  }catch(e){await admin.query('ROLLBACK');throw e;}
+ const capOff=await send('GET',base+'/warranty/serial-capability',owner);
+ assert.equal(capOff.statusCode,200);
+ assert.equal(capOff.json().enabled,false,'Opted-out serial shop cannot report enabled status');
  const offProfile=await send('PUT',base+'/warranty/serial-profiles/'+productId,owner,{
    manufacturer:'ACME Labs',brand:'ACME',model:'TV-X',serialTrackingEnabled:true,
    brandWarrantyMonths:24,shopWarrantyMonths:12,brandTerms:'Mfg defect',
@@ -85,6 +91,9 @@ try{
    await admin.query("UPDATE commerce_shop_capabilities SET enabled=true WHERE shop_id=$1 AND capability='SERIAL_TRACKING'",[owner.shopId]);
    await admin.query('COMMIT');
  }catch(e){await admin.query('ROLLBACK');throw e;}
+ const capRestored=await send('GET',base+'/warranty/serial-capability',owner);
+ assert.equal(capRestored.statusCode,200);
+ assert.equal(capRestored.json().enabled,true);
  // Only empty physical stock can opt-in.
  await check(send('PUT',base+'/warranty/serial-profiles/'+productId,owner,{
    manufacturer:'ACME Labs',brand:'ACME',model:'TV-X',serialTrackingEnabled:true,

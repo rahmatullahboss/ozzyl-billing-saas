@@ -57,7 +57,10 @@
   replay/mismatched replay denial, revoked membership, and blocked live SMS
   and uncertified optional warranty.
 - Real PG18 Serial/IMEI GRN/sale/handover/return — PASS including **new
-  profile denied while opted-out**, new profile allowed after opt-in.
+  profile denied while opted-out**, new profile allowed after opt-in. The
+  `/warranty/serial-capability` read endpoint now reports true/false from
+  the shop's actual persisted opt-in (not the global feature flag alone);
+  active → disabled → re-enabled status verified on the same synthetic shop.
 - Real PG18 + Chromium EMI/invoice — **11/11 PASS** with shop-scoped 1,002
   plan report, mobile 390 px, public link and cross-shop denial.
 - Earlier complete six-shard native baseline on this task branch (before

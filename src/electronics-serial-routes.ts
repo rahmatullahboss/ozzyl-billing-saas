@@ -116,8 +116,21 @@ export function registerElectronicsSerialRoutes(app:FastifyInstance){
    },{readOnly:true});
  }));
  app.get('/api/shops/:shopId/warranty/serial-capability',(req,reply)=>guard(reply,async()=>{
+   reply.header('cache-control','private, no-store');
    const {shopId}=params.parse(req.params);await actorFor(req,shopId);
-   return {enabled:ready()&&await schemaReady(shopId)};
+   if(!ready()||!await schemaReady(shopId))return {enabled:false};
+   // Read-only status: new serial admission is independently enforced under
+   // the original canonical writer transaction with a locking authority read.
+   // Do not show an opted-out shop as enabled solely due to a global flag.
+   return scopedTx(shopId,async tx=>{
+     const installed=await tx.query<{ready:boolean}>(`SELECT
+       to_regclass('public.commerce_shop_capabilities') IS NOT NULL AS ready`);
+     if(installed.rows[0]?.ready!==true)return {enabled:false};
+     const row=await tx.query<{enabled:boolean}>(`SELECT enabled
+       FROM commerce_shop_capabilities
+       WHERE shop_id=$1 AND capability='SERIAL_TRACKING'`,[shopId]);
+     return {enabled:row.rows[0]?.enabled===true};
+   },{readOnly:true});
  }));
  app.get('/api/shops/:shopId/warranty/serial-profiles',(req,reply)=>guard(reply,async()=>{
    const {shopId}=params.parse(req.params);await actorFor(req,shopId);
