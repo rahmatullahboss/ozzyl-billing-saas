@@ -64,15 +64,21 @@ export async function scopedG10ExchangeTx<T>(
         AND NOT rol.rolreplication
         AND pg_has_role(session_user,'ozzyl_app','USAGE')
         AND pg_has_role(session_user,'ozzyl_exchange_writer','USAGE')
-        -- Exactly two direct grants, no extra role can be SET/INHERITED.
-        -- This also works on a disposable PG baseline without future roles.
-        AND (SELECT count(*) FROM pg_auth_members m WHERE m.member=rol.oid)=2
+        -- Only the normal two restricted grants, or precisely a third
+        -- existing physical-cash-refund executor grant for G10 cash splits.
+        -- This must NOT permit unrelated role membership/SET/ADMIN.
+        AND (SELECT count(*) FROM pg_auth_members m WHERE m.member=rol.oid)
+          =(CASE WHEN pg_has_role(session_user,'ozzyl_cash_refund_executor','USAGE')
+              THEN 3 ELSE 2 END)
         AND (SELECT count(*) FROM pg_auth_members m
              JOIN pg_roles granted ON granted.oid=m.roleid
              WHERE m.member=rol.oid
-               AND granted.rolname IN ('ozzyl_app','ozzyl_exchange_writer')
+               AND granted.rolname IN ('ozzyl_app','ozzyl_exchange_writer',
+                 'ozzyl_cash_refund_executor')
                AND m.inherit_option AND NOT m.set_option
-               AND NOT m.admin_option)=2 AS allowed
+               AND NOT m.admin_option)
+          =(CASE WHEN pg_has_role(session_user,'ozzyl_cash_refund_executor','USAGE')
+              THEN 3 ELSE 2 END) AS allowed
       FROM pg_roles rol WHERE rol.rolname=session_user`);
     if(proof.rows[0]?.allowed!==true)throw notReady();
     await tx.query("SELECT set_config('app.shop_id',$1,true)",[shopId]);

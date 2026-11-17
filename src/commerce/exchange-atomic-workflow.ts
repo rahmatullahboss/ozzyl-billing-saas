@@ -25,6 +25,11 @@ const postingRequest=z.strictObject({
   collectedNowMinor:minor.default('0'),
   collectionMethod:z.enum(['CASH','MANUAL_MOBILE','MANUAL_BANK']).optional(),
   recordedManualRefundNowMinor:minor.default('0'),
+  // Physical CASH downgrade requires an OPEN drawer and Owner handover attestation.
+  // Actual payout still passes the restricted canonical 038 executor.
+  physicalCashShiftId:uuid.optional(),
+  ownerConfirmedPhysicalCashHandover:z.literal(true).optional(),
+  physicalCashRefundReference:z.string().trim().min(1).max(120).optional(),
   returnRestockable:z.boolean(),
   originalReturnInspected:z.literal(true),
   // Coupon on the replacement is NOT compatible with tracked checkout.
@@ -56,6 +61,9 @@ export type ExchangeSettlement={
   recordedManualRefundNowMinor:string;
   collectionEventIds:string[];
   refundEventIds:string[];
+  /** Exact evidence from cash_refund_payouts, not a recorded-only refund. */
+  physicalCashPayoutId?:string;
+  physicallyDisbursedCashMinor?:string;
 };
 /**
  * Adapter MUST be implemented by the existing writers, never a new cash/
@@ -123,6 +131,9 @@ export async function executeAtomicExchangeInTx(
     intent:body.intent,collectedNowMinor:body.collectedNowMinor,
     collectionMethod:body.collectionMethod??null,
     recordedManualRefundNowMinor:body.recordedManualRefundNowMinor,
+    physicalCashShiftId:body.physicalCashShiftId??null,
+    ownerConfirmedPhysicalCashHandover:body.ownerConfirmedPhysicalCashHandover??false,
+    physicalCashRefundReference:body.physicalCashRefundReference??null,
     returnRestockable:body.returnRestockable,
     originalReturnInspected:body.originalReturnInspected
   };
@@ -163,6 +174,9 @@ export async function executeAtomicExchangeInTx(
       if(exact(settled.internalCreditAppliedMinor)!==applied||
         exact(settled.collectedNowMinor)!==exact(body.collectedNowMinor)||
         exact(settled.recordedManualRefundNowMinor)!==exact(body.recordedManualRefundNowMinor)||
+         (exact(body.recordedManualRefundNowMinor)>0n&&
+           (!settled.physicalCashPayoutId||
+            exact(settled.physicallyDisbursedCashMinor??'0')!==exact(body.recordedManualRefundNowMinor)))||
         !Array.isArray(settled.collectionEventIds)||!Array.isArray(settled.refundEventIds)||
         settled.collectionEventIds.some(id=>!uuid.safeParse(id).success)||
         settled.refundEventIds.some(id=>!uuid.safeParse(id).success))
@@ -182,6 +196,8 @@ export async function executeAtomicExchangeInTx(
           remainingManualRefundDueMinor:partial.remainingRefundDueMinor,
           collectionEventIds:settled.collectionEventIds,
           refundEventIds:settled.refundEventIds,
+           physicalCashPayoutId:settled.physicalCashPayoutId??null,
+           physicallyDisbursedCashMinor:settled.physicallyDisbursedCashMinor??'0',
           financialWriter:'EXISTING_RETAIL_ORDER_REFUND_AND_CHECKOUT'
         })]
       );
@@ -191,7 +207,9 @@ export async function executeAtomicExchangeInTx(
         replacementInvoiceId:replacement.replacementInvoiceId,
         ...partial,
         internalCreditAppliedMinor:applied.toString(),
-        recordedOnly:true as const,externalReversalExecuted:false as const
+        recordedOnly:!settled.physicalCashPayoutId,externalReversalExecuted:false as const,
+         physicalCashPayoutId:settled.physicalCashPayoutId??null,
+         physicallyDisbursedCashMinor:settled.physicallyDisbursedCashMinor??'0'
       };
     });
 }
