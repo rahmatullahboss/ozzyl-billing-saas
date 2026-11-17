@@ -26,6 +26,8 @@ class FakePg{
   records=new Map<string,Stored>();
   calls:Array<{sql:string;args:unknown[]}>= [];
   auditActions:string[]=[];
+  discardedIds=new Set<string>();
+  createdIds=new Set<string>();
   shopRoles=new Map<string,'OWNER'|'CASHIER'>();
   constructor(){
     this.shopRoles.set(shopA+':'+cashierA,'CASHIER');
@@ -46,8 +48,14 @@ class FakePg{
     }
     if(sql.includes('pg_advisory_xact_lock'))return ok([{pg_advisory_xact_lock:null}]);
     if(sql.startsWith('INSERT INTO audit_events')){
-      this.auditActions.push(String(args[2]));return ok([]);
+      this.auditActions.push(String(args[2]));
+      if(args[2]==='HELD_CART_DISCARDED')this.discardedIds.add(shop+':'+String(args[3]));
+      if(args[2]==='HELD_CART_CREATED')this.createdIds.add(shop+':'+String(args[3]));
+      return ok([]);
     }
+    if(sql.includes('FROM audit_events WHERE shop_id=$1 AND target_id=$2'))
+      return ok(this.discardedIds.has(shop+':'+id)?[{action:'HELD_CART_DISCARDED'}]:
+        this.createdIds.has(shop+':'+id)?[{action:'HELD_CART_CREATED'}]:[]);
     if(sql.startsWith('SELECT count(*)::text')){
       return ok([{active_count:String([...this.records.values()].filter(row=>row.shop_id===shop&&
         row.owner_user_id===id&&row.expires_at>this.now).length)}]);
@@ -150,6 +158,22 @@ test('G12 discard is revision-protected and never writes a financial table',asyn
   assert.doesNotMatch(allSql,/\b(insert into|update|delete from)\s+(?:invoices|invoice_payments|stock_movements|refund_records|invoice_lines|catalog_products)\b/);
 });
 
+test('G15 terminal discard audit fences exact UUID replay after a lost ACK',async()=>{
+  const pg=new FakePg(),a=actor(cashierA,'CASHIER'),id=randomUUID(),body=editor();
+  await createDurableHeldCart(pg.tx(),a,id,body);
+  await discardDurableHeldCart(pg.tx(),actor(owner,'OWNER'),id,1);
+  await rejects(createDurableHeldCart(pg.tx(),a,id,body),'DRAFT_ID_DISCARDED');
+  assert.equal(pg.records.size,0);
+  assert.deepEqual(pg.auditActions,['HELD_CART_CREATED','HELD_CART_DISCARDED']);
+  assert.equal(pg.discardedIds.has(shopA+':'+id),true);
+});
+test('G15 created-audit terminal fence denies recycled UUID after retention removes row',async()=>{
+  const pg=new FakePg(),a=actor(cashierA,'CASHIER'),id=randomUUID(),body=editor();
+  await createDurableHeldCart(pg.tx(),a,id,body);
+  pg.records.delete(shopA+':'+id); // emulate authorized retention purge, not explicit discard
+  await rejects(createDurableHeldCart(pg.tx(),a,id,body),'DRAFT_ID_RETIRED');
+  assert.equal(pg.records.size,0);
+});
 test('G12 at exact 7-day expiry cannot read, edit, discard or list',async()=>{
   const pg=new FakePg(),a=actor(cashierA,'CASHIER'),id=randomUUID();
   await createDurableHeldCart(pg.tx(),a,id,editor());

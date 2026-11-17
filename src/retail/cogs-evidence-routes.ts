@@ -8,6 +8,7 @@ import {loadVerifiedMarginPage} from './ri06-verified-margin-service.js';
 import {loadVerifiedMarginComparisons} from './ri06-period-comparison.js';
 import {loadVerifiedDailyMonthlyMargins,serializeVerifiedMarginsCsv}
   from './ri06-daily-monthly-service.js';
+import {loadPhysicalCogsEvidence} from './cogs-physical-evidence-audit.js';
 
 export class CogsHttpError extends Error{
   constructor(readonly statusCode:number,readonly code:string,message:string){
@@ -16,6 +17,8 @@ export class CogsHttpError extends Error{
 }
 const params=z.strictObject({shopId:z.uuid()});
 const invoiceParams=params.extend({invoiceId:z.uuid()});
+const physicalProofQuery=z.strictObject({productId:z.uuid(),
+  limit:z.coerce.number().int().min(1).max(100).default(50)});
 const listQuery=z.strictObject({page:z.coerce.number().int().min(1).max(100000).default(1),
   limit:z.coerce.number().int().min(1).max(100).default(25)});
 const marginQuery=z.strictObject({
@@ -99,6 +102,19 @@ function sourceSnapshot(shopId:string,invoiceId:string,evt:StockEvent):CogsCostS
 }
 
 export function registerCogsEvidenceRoutes(app:FastifyInstance):void{
+  // Read-only source audit. An original receipt proves acquisition, but never
+  // silently certifies exact sale-lot attribution or supplier-return WAC.
+  app.get('/api/shops/:shopId/retail/cogs/physical-evidence',
+    {config:{rateLimit:{max:8,timeWindow:'1 minute'}}},async(request,reply)=>{
+    try{
+      const {shopId}=params.parse(request.params),actor=await owner(request,shopId);
+      const {productId,limit}=physicalProofQuery.parse(request.query);
+      return scopedTx(shopId,async tx=>{
+        await enforceOwnerInTx(tx,shopId,actor.id);
+        return loadPhysicalCogsEvidence(tx,shopId,productId,limit);
+      },{isolation:'REPEATABLE READ',readOnly:true});
+    }catch(error){return failure(reply,error);}
+  });
   // Read-only, source-backed grouped margin. Existing stock/money writers remain
   // authoritative. The scan is bounded to 1000 invoices / past 180 Dhaka days.
   app.get('/api/shops/:shopId/retail/cogs/verified-daily-monthly',

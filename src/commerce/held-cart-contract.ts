@@ -18,7 +18,13 @@ const draftRow=z.strictObject({
   bundleRecipeId:z.string().uuid().optional(),
   bundleRecipeVersion:z.string().regex(/^[1-9][0-9]{0,9}$/).optional(),
   bundleQuantity:z.string().regex(/^[1-9][0-9]{0,5}$/).optional(),
-  scaleBarcode:z.string().regex(/^[0-9]{13}$/).optional()
+  scaleBarcode:z.string().regex(/^[0-9]{13}$/).optional(),
+  sellingUnitRevision:z.number().int().safe().positive().optional()
+}).superRefine((row,ctx)=>{
+  // Accept older G12 draft unit IDs for safe review; G15 local synchronization
+  // requires both unit ID and revision before any server transfer.
+  if(row.sellingUnitRevision&&!row.sellingUnitId)
+    ctx.addIssue({code:'custom',message:'MUS_UNIT_SELECTION_INCOMPLETE'});
 });
 const draftCustomer=z.strictObject({
   id:z.string().uuid().optional(),
@@ -64,7 +70,7 @@ export type AuthoritativeDraftProduct={
 export type DraftReviewCode=
   'PRODUCT_UNAVAILABLE'|'PRODUCT_INACTIVE'|'QUANTITY_INVALID'|'PRICE_REVALIDATION'|
   'PRICE_CHANGED'|'STOCK_SHORTAGE'|'CUSTOMER_RECHECK'|'MANUAL_LINE_REVIEW'|
-  'LINE_INCOMPLETE'|'CHECKOUT_SERVER_QUOTE_REQUIRED'|'UNIT_UNAVAILABLE'|'BUNDLE_UNAVAILABLE';
+  'LINE_INCOMPLETE'|'MUS_UNIT_RECHECK'|'UNIT_UNAVAILABLE'|'BUNDLE_UNAVAILABLE'|'CHECKOUT_SERVER_QUOTE_REQUIRED';
 export type DraftReviewIssue={code:DraftReviewCode;rowId?:string;productId?:string};
 
 /**
@@ -98,6 +104,8 @@ export function assessHeldCartRestore(
       issues.push({code:'CHECKOUT_SERVER_QUOTE_REQUIRED',rowId:row.id});
       continue;
     }
+    if(row.sellingUnitId||row.sellingUnitRevision)
+      issues.push({code:'MUS_UNIT_RECHECK',rowId:row.id,productId:row.productId});
     if(row.sellingUnitId){
       if(!row.productId){issues.push({code:'PRODUCT_UNAVAILABLE',rowId:row.id});continue;}
       // A saved selling unit's pack factor and price must NEVER be inferred from

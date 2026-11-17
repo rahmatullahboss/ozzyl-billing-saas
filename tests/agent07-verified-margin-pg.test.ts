@@ -73,7 +73,7 @@ test('Agent07 PG18: 2-shop source COGS, refund-adjusted margin and Owner-only co
     await seededTenant(shop,async()=>{
       await owner.query(`INSERT INTO catalog_products
         (id,shop_id,name,unit_price_minor,track_stock,stock_on_hand,unit_code)
-        VALUES($1,$2,'Evidence-backed physical item',5000,true,$3,'PCS')`,
+        VALUES($1,$2,'Evidence-backed item '||substr($1::uuid::text,1,8),5000,true,$3,'PCS')`,
         [product,shop,source==='VERIFIED_RECEIPT'?0:inventoryQty]);
       if(source==='APPROVED_OPENING'){
         await owner.query(`INSERT INTO cogs_opening_evidence
@@ -96,8 +96,8 @@ test('Agent07 PG18: 2-shop source COGS, refund-adjusted margin and Owner-only co
           (id,shop_id,purchase_order_id,product_id,line_no,product_name,
            sale_unit_code,package_label,base_units_per_pack,pack_quantity,
            ordered_base_units,unit_cost_minor,line_total_minor)
-          VALUES($1,$2,$3,$4,1,'Verified purchased item','PCS','unit',1,$5,$6,$7,$8)`,
-          [orderLine,shop,order,product,inventoryQty,inventoryQty,openingCost/inventoryQty,openingCost]);
+          VALUES($1,$2,$3,$4,1,'Verified purchased item','PCS','box',$5,1,$6,$7,$8)`,
+          [orderLine,shop,order,product,inventoryQty,inventoryQty,openingCost,openingCost]);
         await owner.query(`INSERT INTO purchase_receipts
           (id,shop_id,order_id,received_by,total_minor)
           VALUES($1,$2,$3,$4,$5)`,
@@ -105,8 +105,8 @@ test('Agent07 PG18: 2-shop source COGS, refund-adjusted margin and Owner-only co
         await owner.query(`INSERT INTO purchase_receipt_lines
           (id,shop_id,receipt_id,order_id,purchase_order_line_id,product_id,
            received_pack_quantity,received_base_units,received_cost_minor,stock_before,stock_after)
-          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,0,$10)`,
-          [receiptLine,shop,receipt,order,orderLine,product,inventoryQty,inventoryQty,openingCost,inventoryQty]);
+          VALUES($1,$2,$3,$4,$5,$6,1,$7,$8,0,$9)`,
+          [receiptLine,shop,receipt,order,orderLine,product,inventoryQty,openingCost,inventoryQty]);
         const payable=uuid();
         await owner.query(`INSERT INTO purchase_payables
           (id,shop_id,receipt_id,order_id,supplier_id,original_amount_minor)
@@ -217,6 +217,45 @@ test('Agent07 PG18: 2-shop source COGS, refund-adjusted margin and Owner-only co
   };
   const call=(role:string,url:string)=>app!.inject({method:'GET',url,
     headers:headers(role),remoteAddress:ipByRole[role]});
+
+  const sourceProof=(shop:string,product:string)=>
+    '/api/shops/'+shop+'/retail/cogs/physical-evidence?productId='+product+'&limit=30';
+  assert.equal((await call('anonymous',sourceProof(shopA,productA))).statusCode,401);
+  assert.equal((await call('cashier',sourceProof(shopA,productA))).statusCode,403);
+  assert.equal((await call('owner-b',sourceProof(shopA,productA))).statusCode,403);
+  assert.equal((await call('owner-a',sourceProof(shopB,productB))).statusCode,403);
+  const originalA=await call('owner-a',sourceProof(shopA,productA));
+  assert.equal(originalA.statusCode,200,originalA.body);
+  const physicalA=originalA.json();
+  assert.equal(physicalA.exactSaleLotAttributionCertified,false);
+  const costSaleA=physicalA.events.find((e:{movementKind:string})=>e.movementKind==='SALE');
+  const costReturnA=physicalA.events.find((e:{movementKind:string})=>e.movementKind==='RETURN');
+  assert.equal(costSaleA?.status,'APPROVED_OPENING_SOURCE');
+  assert.equal(costSaleA?.verifiedPhysicalCostMinor,'3000');
+  assert.equal(costReturnA?.status,'INSPECTED_RETURN_COST_VERIFIED');
+  assert.equal(costReturnA?.verifiedPhysicalCostMinor,'1500');
+  assert.equal(costReturnA?.netProfitMinor,null);
+  const originalB=await call('owner-b',sourceProof(shopB,productB));
+  assert.equal(originalB.statusCode,200,originalB.body);
+  const physicalB=originalB.json();
+  const proofPurchase=physicalB.events.find((e:{movementKind:string})=>e.movementKind==='PURCHASE');
+  const proofSaleB=physicalB.events.find((e:{movementKind:string})=>e.movementKind==='SALE');
+  const proofReturnB=physicalB.events.find((e:{movementKind:string})=>e.movementKind==='SUPPLIER_RETURN');
+  assert.equal(proofPurchase?.status,'ORIGINAL_RECEIPT_VERIFIED');
+  assert.equal(proofPurchase?.originalReceiptLineId,source.receiptLineId);
+  assert.equal(proofPurchase?.originalReceiptCostMinor,'2000');
+  assert.equal(proofPurchase?.originalReceiptPackQuantity,'1.000');
+  assert.equal(proofPurchase?.originalReceiptBasePerPack,'2');
+  assert.equal(proofPurchase?.verifiedPhysicalCostMinor,null);
+  assert.equal(proofSaleB?.status,'POOLED_WAC_SOURCE_VERIFIED');
+  assert.equal(proofSaleB?.verifiedPhysicalCostMinor,'1000');
+  assert.equal(proofReturnB?.status,'UNKNOWN_PHYSICAL_COST');
+  assert.equal(proofReturnB?.originalReceiptLineId,source.receiptLineId);
+  assert.equal(proofReturnB?.originalReceiptCostMinor,'2000');
+  assert.equal(proofReturnB?.verifiedPhysicalCostMinor,null,
+    'Supplier credit is NOT verified inventory cost');
+  assert.equal(physicalB.providerSettlementIncluded,false);
+  assert.equal(physicalB.netProfitMinor,null);
 
   for(const url of [margin(shopA),compare(shopA)]){
     assert.equal((await call('anonymous',url)).statusCode,401);
@@ -349,5 +388,98 @@ test('Agent07 PG18: 2-shop source COGS, refund-adjusted margin and Owner-only co
     'SELECT id FROM cogs_stock_events WHERE shop_id=$1',[shopB]),
     {isolation:'REPEATABLE READ',readOnly:true});
   assert.equal(crossTenant.rowCount,0);
+  // Canonical FULL cash refund uses stock kind REFUND (not inspected RETURN).
+  // SQL 055 intentionally DOES NOT create its original-cost compensation:
+  // this is a documented A00-authorized forward-writer gap, not free profit.
+  const lossProduct=uuid(),lossInvoice=uuid(),lossLine=uuid();
+  await stockFixture(shopA,lossProduct,ownerA,lossInvoice,lossLine,703,
+    1,2,4000,1000);
+  const negativeBefore=await call('owner-a',margin(shopA));
+  assert.equal(negativeBefore.statusCode,200,negativeBefore.body);
+  const lossBefore=negativeBefore.json().invoices.find(
+    (row:{invoiceId:string})=>row.invoiceId===lossInvoice);
+  assert.equal(lossBefore?.coverage,'KNOWN');
+  assert.equal(lossBefore?.originalPhysicalCogsMinor,'2000');
+  assert.equal(lossBefore?.grossMarginMinor,'-1000',
+    'Real negative margin must never be clipped to zero');
+  await seededTenant(shopA,async()=>{
+    const sourceSale=await owner.query<{id:string}>(`
+      SELECT id FROM stock_movements
+      WHERE shop_id=$1 AND invoice_line_id=$2 AND kind='SALE'`,[shopA,lossLine]);
+    assert.equal(sourceSale.rowCount,1);
+    await owner.query(`INSERT INTO refund_records
+      (shop_id,invoice_id,actor_user_id,original_cashier_user_id,
+       amount_minor,method,reason)
+      VALUES($1,$2,$3,$3,1000,'CASH','Original full refund evidence')`,
+      [shopA,lossInvoice,ownerA]);
+    await owner.query(`UPDATE catalog_products SET stock_on_hand=2
+      WHERE shop_id=$1 AND id=$2`,[shopA,lossProduct]);
+    await owner.query(`INSERT INTO stock_movements
+      (shop_id,product_id,actor_user_id,kind,delta_pieces,
+       before_pieces,after_pieces,reason,invoice_line_id,reverses_id)
+      VALUES($1,$2,$3,'REFUND',1,1,2,'Canonical full physical refund',$4,$5)`,
+      [shopA,lossProduct,ownerA,lossLine,sourceSale.rows[0].id]);
+    await owner.query(`UPDATE invoices SET status='REFUNDED'
+      WHERE shop_id=$1 AND id=$2`,[shopA,lossInvoice]);
+  });
+  const refundProof=await call('owner-a',sourceProof(shopA,lossProduct));
+  assert.equal(refundProof.statusCode,200,refundProof.body);
+  const refundEvidence=refundProof.json().events.find(
+    (evt:{movementKind:string})=>evt.movementKind==='REFUND');
+  assert.equal(refundEvidence?.status,'UNKNOWN_PHYSICAL_COST');
+  assert.equal(refundEvidence?.verifiedPhysicalCostMinor,null);
+  assert.ok(refundEvidence?.underlyingUnknownReason,
+    'SQL 055 must not pretend full REFUND has original cost compensation');
+  const afterFullRefund=await call('owner-a',margin(shopA));
+  assert.equal(afterFullRefund.statusCode,200,afterFullRefund.body);
+  const refunded=afterFullRefund.json().invoices.find(
+    (row:{invoiceId:string})=>row.invoiceId===lossInvoice);
+  assert.equal(refunded?.coverage,'INVALID_FINANCIAL_EVIDENCE',
+    'Original full REFUND without reconciled return-credit evidence must fail closed');
+  assert.equal(refunded?.grossMarginMinor,null);
+  assert.equal(refunded?.netProfitMinor,null);
+
+  // A real 1,200-invoice fixture exceeds the 1,000 hard scan ceiling.
+  // Assess scoped count planning using native PostgreSQL 18, not simulated
+  // source pages, and never publish a partial gross-margin total.
+  await seededTenant(shopA,async()=>{
+    await owner.query(`INSERT INTO invoices
+      (shop_id,invoice_no,cashier_user_id,status,total_minor,paid_minor)
+      SELECT $1,10000+g,$2,'POSTED',1,0
+      FROM generate_series(1,1200) AS g`,[shopA,ownerA]);
+  });
+  const bulk=await call('owner-a',compare(shopA));
+  assert.equal(bulk.statusCode,200,bulk.body);
+  assert.equal(bulk.json().reportState,'TOO_LARGE');
+  assert.equal(bulk.json().monetaryTotalsAvailable,false);
+  assert.equal(bulk.json().comparisons,null);
+  const expandedHistory=await app!.inject({method:'GET',
+    url:buckets(shopA),headers:headers('owner-a'),
+    remoteAddress:'10.18.70.97'});
+  assert.equal(expandedHistory.statusCode,200,expandedHistory.body);
+  assert.equal(expandedHistory.json().reportState,'TOO_LARGE');
+  assert.equal(expandedHistory.json().periodTotals,null);
+  const plan=await scopedTx(shopA,tx=>tx.query(`
+    EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON)
+    SELECT count(*) FROM invoices i
+    WHERE i.shop_id=$1
+      AND i.created_at >= (((transaction_timestamp() AT TIME ZONE
+       'Asia/Dhaka')::date - 179)::timestamp AT TIME ZONE 'Asia/Dhaka')
+      AND i.created_at < (((transaction_timestamp() AT TIME ZONE
+       'Asia/Dhaka')::date + 1)::timestamp AT TIME ZONE 'Asia/Dhaka')
+      AND i.created_at<=transaction_timestamp()`,[shopA]),
+    {isolation:'REPEATABLE READ',readOnly:true});
+  const queryPlan=plan.rows[0]['QUERY PLAN'][0] as {
+    'Execution Time':number;'Planning Time':number;Plan:unknown
+  };
+  assert.ok(Number.isFinite(queryPlan['Execution Time']));
+  assert.ok(queryPlan['Execution Time']>=0);
+  console.log('RI06_DISPOSABLE_PG18_1200_PLUS_LIMIT',JSON.stringify({
+    fixtureInvoices:1200,periodScan:'TOO_LARGE',costClaimed:false,
+    // This is a one-shot isolated fixture timing, NOT production p95.
+    isolatedExplainMs:queryPlan['Execution Time'],
+    isolatedExplainPlan:queryPlan.Plan
+  }));
+
   console.log('AGENT07_REAL_PG18_OWNER_CASHIER_TWO_SHOP_COGS_MARGIN_PASS');
 });
