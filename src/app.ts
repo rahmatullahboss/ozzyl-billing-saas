@@ -70,6 +70,7 @@ import {registerProductVariantRoutes} from './retail/product-variant-routes.js';
 import {registerSmartScanRoutes,resolveSmartScanCode} from './retail/smart-scan-routes.js';
 import {SMART_SCAN_CODE} from '../shared/smart-pack-contract.js';
 import {registerCashShiftRoutes} from './retail/cash-shift-routes.js';
+import {registerG13ReconciliationRoutes} from './retail/g13-reconciliation-routes.js';
 import {registerMedicineLookupRoutes} from './pharmacy/medicine-lookup-routes.js';
 import {attributePostedCashPayment} from './retail/cash-shift-repository.js';
 import {TaxConfirmationSchema} from './retail/tax-schema.js';
@@ -432,6 +433,8 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   // Candidate schema required; feature is OFF until A00 signs off migration and PG role gates.
   if(process.env.OZZYL_SMART_PACK_ENABLED==='true')registerSmartScanRoutes(app);
   registerCashShiftRoutes(app);
+  // Preserve Wave-2's G13 evidence reader, fail-closed until A00 certifies its schema and app role.
+  if(process.env.OZZYL_G13_EVIDENCE_ENABLED==='1')registerG13ReconciliationRoutes(app);
   registerMedicineLookupRoutes(app); // Reference lookup only; Pharmacy dispensing remains OFF.
   registerCustomerRoutes(app,{requireShop,requireActive});
   // A00-controlled rollout: route is inaccessible until numbered G12 migration,
