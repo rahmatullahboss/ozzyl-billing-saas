@@ -1,0 +1,175 @@
+import type {FastifyInstance,FastifyRequest} from 'fastify';
+import {z} from 'zod';
+import {shopActor,actorFromRequest,cookieName,sessionTokenHash} from '../auth.js';
+import {HttpError} from '../http-error.js';
+import {scopedTx} from '../db.js';
+import {scopedG16Tx} from './g16-db.js';
+import {validKey,type G16Principal} from './g16-common.js';
+import {g16BranchesTx,g16CreateBranchTx,g16UpdateBranchTx,g16GrantTx,
+  g16ListLocationsTx,g16CreateLocationTx,g16StockByLocationTx,g16StageCutoverTx}
+  from './g16-authority.js';
+import {g16RequestTransferTx,g16ApproveTransferTx,g16DispatchTransferTx,
+  g16ReceiveTransferTx,g16ReceiveReturnAtOriginTx,g16CancelTransferTx,g16ReconcileShortageTx,g16TransferDetailTx,g16TransfersTx}
+  from './g16-transfers.js';
+import {g16BranchSummaryTx} from './g16-reports.js';
+import {g16PrincipalTx,g16BranchTx} from './g16-common.js';
+import type {G16CutoverEvidence} from '../../shared/g16-branch-warehouse-contract.js';
+
+const uuid=z.string().uuid();
+const base=z.number().int().min(1).max(1000000000);
+const nonnegative=z.number().int().min(0).max(1000000000);
+const revision=z.number().int().nonnegative();
+const bCode=z.string().trim().toUpperCase().regex(/^[A-Z0-9][A-Z0-9_-]{1,23}$/);
+const lCode=z.string().trim().toUpperCase().regex(/^[A-Z0-9][A-Z0-9_-]{1,31}$/);
+const shopId=z.object({shopId:uuid});
+const branchId=shopId.extend({branchId:uuid});
+const locationId=shopId.extend({locationId:uuid});
+const transferId=shopId.extend({transferId:uuid});
+const branchInput=z.strictObject({code:bCode,name:z.string().trim().min(2).max(120)});
+const branchPatch=z.strictObject({name:z.string().trim().min(2).max(120).optional(),
+  active:z.boolean().optional(),expectedRevision:revision});
+const grantInput=z.strictObject({active:z.boolean(),expectedRevision:revision});
+const locationInput=z.strictObject({code:lCode,name:z.string().trim().min(2).max(120),
+  kind:z.enum(['SALEABLE','WAREHOUSE','QUARANTINE']),branchId:uuid.nullable()});
+const requestInput=z.strictObject({sourceLocationId:uuid,destinationLocationId:uuid,
+  reason:z.string().trim().min(5).max(300),lines:z.array(z.strictObject({
+    productId:uuid,requestedBase:base
+  })).min(1).max(100)});
+const approvalInput=z.strictObject({expectedRevision:revision,
+  lines:z.array(z.strictObject({lineId:uuid,approvedBase:nonnegative})).min(1).max(100)});
+const dispatchInput=z.strictObject({expectedRevision:revision,
+  lines:z.array(z.strictObject({lineId:uuid,dispatchBase:base})).min(1).max(100)});
+const disposition=z.strictObject({lineId:uuid,acceptedBase:nonnegative,
+  quarantinedBase:nonnegative,lostBase:nonnegative,returnedBase:nonnegative});
+const receiptInput=z.strictObject({expectedRevision:revision,
+  lines:z.array(disposition).min(1).max(100),
+  quarantineLocationId:uuid.optional(),inspectionEvidence:z.string().trim().min(5).max(1000)});
+const returnReceiptInput=z.strictObject({expectedRevision:revision,
+  inspectionEvidence:z.string().trim().min(12).max(1000),
+  lines:z.array(z.strictObject({lineId:uuid,receivedBackBase:base})).min(1).max(100)});
+const cancelInput=z.strictObject({expectedRevision:revision,reason:z.string().trim().min(5).max(300)});
+const locationCount=z.strictObject({shopId:uuid,locationId:uuid,
+  kind:z.enum(['SALEABLE','WAREHOUSE','QUARANTINE']),
+  countedPhysicalBase:nonnegative,verified:z.boolean()});
+const reservation=z.strictObject({invoiceLineId:uuid,locationId:uuid,
+  reservedBase:base,originalSourceVerified:z.boolean()});
+const cutoverInput=z.strictObject({
+  shopId:uuid,writerFenceConfirmed:z.boolean(),authorityEpoch:revision,
+  sourceEventWatermark:z.string().trim().min(12).max(200),
+  physicalCountEvidenceDigest:z.string().trim().min(16).max(128),
+  products:z.array(z.strictObject({shopId:uuid,productId:uuid,tracked:z.boolean(),
+    legacyPhysicalBase:nonnegative,legacyReservedBase:nonnegative,
+    locationCounts:z.array(locationCount),openReservations:z.array(reservation)})).max(20000)
+});
+async function principal(request:FastifyRequest,id:string):Promise<G16Principal>{
+  const token=request.cookies[cookieName];
+  if(!token||!await actorFromRequest(request))
+    throw new HttpError(401,'G16_NOT_AUTHENTICATED','লগইন করুন');
+  const actor=await shopActor(request,id);
+  if(!actor)throw new HttpError(403,'G16_SHOP_FORBIDDEN','দোকানে প্রবেশের অনুমতি নেই');
+  return {actor,sessionHash:sessionTokenHash(token)};
+}
+export function registerG16BranchRoutes(app:FastifyInstance):void{
+  // Route registration itself is guarded at buildApp. No undeployed schema
+  // touched during ordinary single-branch/flag-OFF operation.
+  app.get('/api/shops/:shopId/branches',async request=>{
+    const {shopId:id}=shopId.parse(request.params),p=await principal(request,id);
+    return scopedTx(id,tx=>g16BranchesTx(tx,p));
+  });
+  app.post('/api/shops/:shopId/branches',async request=>{
+    const {shopId:id}=shopId.parse(request.params),p=await principal(request,id);
+    const body=branchInput.parse(request.body),key=validKey(request.headers['idempotency-key']);
+    return scopedG16Tx(id,tx=>g16CreateBranchTx(tx,p,key,body));
+  });
+  app.patch('/api/shops/:shopId/branches/:branchId',async request=>{
+    const {shopId:id,branchId:branch}=branchId.parse(request.params),p=await principal(request,id);
+    const body=branchPatch.parse(request.body),key=validKey(request.headers['idempotency-key']);
+    return scopedG16Tx(id,tx=>g16UpdateBranchTx(tx,p,key,branch,body));
+  });
+  app.get('/api/shops/:shopId/branches/:branchId/access',async request=>{
+    const {shopId:id,branchId:branch}=branchId.parse(request.params),p=await principal(request,id);
+    return scopedTx(id,async tx=>{
+      await g16PrincipalTx(tx,p);
+      const b=await g16BranchTx(tx,p,branch,'VIEW');
+      return {branchId:branch,allowed:true,revision:b.revision,
+        capabilities:p.actor.role==='OWNER'?
+          ['VIEW','SALE','TRANSFER_REQUEST','TRANSFER_APPROVE','TRANSFER_DISPATCH','TRANSFER_RECEIVE','ADMIN']:
+          ['VIEW','TRANSFER_REQUEST','TRANSFER_DISPATCH','TRANSFER_RECEIVE']};
+    });
+  });
+  app.put('/api/shops/:shopId/branches/:branchId/grants/:userId',async request=>{
+    const params=branchId.extend({userId:uuid}).parse(request.params);
+    const p=await principal(request,params.shopId);
+    const body=grantInput.parse(request.body),key=validKey(request.headers['idempotency-key']);
+    return scopedG16Tx(params.shopId,tx=>g16GrantTx(tx,p,key,{
+      branchId:params.branchId,userId:params.userId,...body
+    }));
+  });
+  app.get('/api/shops/:shopId/inventory-locations',async request=>{
+    const {shopId:id}=shopId.parse(request.params),p=await principal(request,id);
+    return scopedTx(id,tx=>g16ListLocationsTx(tx,p));
+  });
+  app.post('/api/shops/:shopId/inventory-locations',async request=>{
+    const {shopId:id}=shopId.parse(request.params),p=await principal(request,id);
+    const body=locationInput.parse(request.body),key=validKey(request.headers['idempotency-key']);
+    return scopedG16Tx(id,tx=>g16CreateLocationTx(tx,p,key,body));
+  });
+  app.get('/api/shops/:shopId/inventory-locations/:locationId/stock',async request=>{
+    const {shopId:id,locationId:loc}=locationId.parse(request.params),p=await principal(request,id);
+    return scopedTx(id,tx=>g16StockByLocationTx(tx,p,loc));
+  });
+  app.post('/api/shops/:shopId/inventory-cutover/shadow',async request=>{
+    const {shopId:id}=shopId.parse(request.params),p=await principal(request,id);
+    const body=cutoverInput.parse(request.body) as G16CutoverEvidence;
+    const key=validKey(request.headers['idempotency-key']);
+    return scopedG16Tx(id,tx=>g16StageCutoverTx(tx,p,key,body));
+  });
+  app.get('/api/shops/:shopId/inventory-transfers',async request=>{
+    const {shopId:id}=shopId.parse(request.params),p=await principal(request,id);
+    return scopedTx(id,tx=>g16TransfersTx(tx,p));
+  });
+  app.post('/api/shops/:shopId/inventory-transfers',async request=>{
+    const {shopId:id}=shopId.parse(request.params),p=await principal(request,id);
+    const body=requestInput.parse(request.body),key=validKey(request.headers['idempotency-key']);
+    return scopedG16Tx(id,tx=>g16RequestTransferTx(tx,p,key,body));
+  });
+  app.get('/api/shops/:shopId/inventory-transfers/:transferId',async request=>{
+    const {shopId:id,transferId:tr}=transferId.parse(request.params),p=await principal(request,id);
+    return scopedTx(id,tx=>g16TransferDetailTx(tx,p,tr));
+  });
+  app.post('/api/shops/:shopId/inventory-transfers/:transferId/approve',async request=>{
+    const {shopId:id,transferId:tr}=transferId.parse(request.params),p=await principal(request,id);
+    const body=approvalInput.parse(request.body),key=validKey(request.headers['idempotency-key']);
+    return scopedG16Tx(id,tx=>g16ApproveTransferTx(tx,p,key,tr,body));
+  });
+  app.post('/api/shops/:shopId/inventory-transfers/:transferId/dispatch',async request=>{
+    const {shopId:id,transferId:tr}=transferId.parse(request.params),p=await principal(request,id);
+    const body=dispatchInput.parse(request.body),key=validKey(request.headers['idempotency-key']);
+    return scopedG16Tx(id,tx=>g16DispatchTransferTx(tx,p,key,tr,body));
+  });
+  app.post('/api/shops/:shopId/inventory-transfers/:transferId/receipts',async request=>{
+    const {shopId:id,transferId:tr}=transferId.parse(request.params),p=await principal(request,id);
+    const body=receiptInput.parse(request.body),key=validKey(request.headers['idempotency-key']);
+    return scopedG16Tx(id,tx=>g16ReceiveTransferTx(tx,p,key,tr,body));
+  });
+  app.post('/api/shops/:shopId/inventory-transfers/:transferId/return-receipts',async request=>{
+    const {shopId:id,transferId:tr}=transferId.parse(request.params),p=await principal(request,id);
+    const body=returnReceiptInput.parse(request.body),key=validKey(request.headers['idempotency-key']);
+    return scopedG16Tx(id,tx=>g16ReceiveReturnAtOriginTx(tx,p,key,tr,body));
+  });
+  app.post('/api/shops/:shopId/inventory-transfers/:transferId/cancel',async request=>{
+    const {shopId:id,transferId:tr}=transferId.parse(request.params),p=await principal(request,id);
+    const body=cancelInput.parse(request.body),key=validKey(request.headers['idempotency-key']);
+    return scopedG16Tx(id,tx=>g16CancelTransferTx(tx,p,key,tr,body));
+  });
+  app.post('/api/shops/:shopId/inventory-transfers/:transferId/reconcile',async request=>{
+    const {shopId:id,transferId:tr}=transferId.parse(request.params),p=await principal(request,id);
+    const body=cancelInput.parse(request.body),key=validKey(request.headers['idempotency-key']);
+    return scopedG16Tx(id,tx=>g16ReconcileShortageTx(tx,p,key,tr,body));
+  });
+  app.get('/api/shops/:shopId/reports/branch-summary',async request=>{
+    const {shopId:id}=shopId.parse(request.params),p=await principal(request,id);
+    const {branchId:branch}=z.object({branchId:uuid}).parse(request.query);
+    return scopedTx(id,tx=>g16BranchSummaryTx(tx,p,branch));
+  });
+}

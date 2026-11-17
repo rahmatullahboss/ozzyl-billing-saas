@@ -56,3 +56,79 @@ export async function recordVoidStock(
     [shopId,productId,actorId,qty,before,after,'বাতিল বিলের স্টক ফেরত',lineId,saleMovementId]
   );
 }
+
+/**
+ * G16: canonical location posting extension to THIS repository, never a
+ * separate stock writer. Requires the same shop-scoped, authenticated,
+ * transaction-scoped SQL executor that owns the transfer/idempotency claim.
+ * A00 must approve the unnumbered schema and stock authority cutover.
+ */
+export type G16LocationMovementKind='CUTOVER'|'TRANSFER_DISPATCH'|'TRANSFER_ACCEPT'|
+  'TRANSFER_QUARANTINE'|'TRANSFER_RETURN'|'SALE'|'RESERVE'|'RELEASE'|
+  'HANDOVER'|'RETURN'|'ADJUST';
+const g16Bound=(value:bigint,code:string)=>{
+  if(value<0n||value>1000000000n)throw Object.assign(new Error(code),{code});
+  return value;
+};
+export async function postG16LocationMovementTx(
+  tx:StockTransaction,input:{
+    shopId:string;locationId:string;productId:string;actorId:string;
+    sourceKind:G16LocationMovementKind;sourceId:string;
+    physicalDelta:bigint;reservedDelta:bigint;
+  }
+):Promise<{physicalBase:string;reservedBase:string;revision:string}>{
+  if(input.physicalDelta===0n&&input.reservedDelta===0n)
+    throw Object.assign(new Error('G16_EMPTY_LOCATION_EVENT'),{code:'G16_EMPTY_LOCATION_EVENT'});
+  const result=await tx.query<{
+    physical_base:string;reserved_base:string;revision:string
+  }>(`SELECT physical_base::text,reserved_base::text,revision::text FROM location_stock
+    WHERE shop_id=$1 AND location_id=$2 AND product_id=$3 FOR UPDATE`,
+    [input.shopId,input.locationId,input.productId]);
+  const before=result.rows[0];
+  if(!before)throw Object.assign(new Error('G16_LOCATION_STOCK_UNPROVEN'),{code:'G16_LOCATION_STOCK_UNPROVEN'});
+  const p=g16Bound(BigInt(before.physical_base)+input.physicalDelta,'G16_LOCATION_PHYSICAL_BOUNDS');
+  const r=g16Bound(BigInt(before.reserved_base)+input.reservedDelta,'G16_LOCATION_RESERVED_BOUNDS');
+  if(r>p)throw Object.assign(new Error('G16_RESERVED_STOCK_PROTECTED'),{code:'G16_RESERVED_STOCK_PROTECTED'});
+  const next=await tx.query<{revision:string}>(`UPDATE location_stock
+    SET physical_base=$4,reserved_base=$5,revision=revision+1
+    WHERE shop_id=$1 AND location_id=$2 AND product_id=$3 AND revision=$6
+    RETURNING revision::text`,
+    [input.shopId,input.locationId,input.productId,p.toString(),r.toString(),before.revision]);
+  if(next.rowCount!==1)throw Object.assign(new Error('G16_STOCK_REVISION_CONFLICT'),{code:'G16_STOCK_REVISION_CONFLICT'});
+  await tx.query(`INSERT INTO location_stock_events(
+    shop_id,location_id,product_id,source_kind,source_id,
+    before_physical_base,delta_physical_base,after_physical_base,
+    before_reserved_base,delta_reserved_base,after_reserved_base,actor_user_id)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+    [input.shopId,input.locationId,input.productId,input.sourceKind,input.sourceId,
+      before.physical_base,input.physicalDelta.toString(),p.toString(),
+      before.reserved_base,input.reservedDelta.toString(),r.toString(),input.actorId]);
+  return {physicalBase:p.toString(),reservedBase:r.toString(),revision:next.rows[0].revision};
+}
+
+/**
+ * Explicitly owner-approved, evidenced in-transit LOSS only. Existing
+ * stock_movements is the physical reduction evidence and catalog row the
+ * compatibility projection; transfer movements must NOT independently alter
+ * this shop-wide balance.
+ */
+export async function postG16RecognizedLossTx(
+  tx:StockTransaction,input:{shopId:string;productId:string;actorId:string;quantity:bigint;transferEventId:string}
+):Promise<void>{
+  const qty=g16Bound(input.quantity,'G16_INVALID_LOSS_QUANTITY');
+  if(qty===0n)throw Object.assign(new Error('G16_EMPTY_LOSS'),{code:'G16_EMPTY_LOSS'});
+  const p=await tx.query<{stock_on_hand:string;reserved_pieces:string}>(`
+    SELECT stock_on_hand::text,reserved_pieces::text FROM catalog_products
+    WHERE shop_id=$1 AND id=$2 FOR UPDATE`,[input.shopId,input.productId]);
+  if(p.rowCount!==1)throw Object.assign(new Error('G16_PRODUCT_NOT_FOUND'),{code:'G16_PRODUCT_NOT_FOUND'});
+  const before=BigInt(p.rows[0].stock_on_hand),reserved=BigInt(p.rows[0].reserved_pieces);
+  const after=g16Bound(before-qty,'G16_SHOP_STOCK_INSUFFICIENT');
+  if(after<reserved)throw Object.assign(new Error('G16_GLOBAL_RESERVED_PROTECTED'),{code:'G16_GLOBAL_RESERVED_PROTECTED'});
+  await tx.query(`UPDATE catalog_products SET stock_on_hand=$3,updated_at=now()
+    WHERE shop_id=$1 AND id=$2`,[input.shopId,input.productId,after.toString()]);
+  await tx.query(`INSERT INTO stock_movements(
+    shop_id,product_id,actor_user_id,kind,delta_pieces,before_pieces,after_pieces,reason)
+    VALUES($1,$2,$3,'OUT',$4,$5,$6,$7)`,
+    [input.shopId,input.productId,input.actorId,(-qty).toString(),before.toString(),after.toString(),
+      'G16 approved transfer loss '+input.transferEventId]);
+}

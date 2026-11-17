@@ -5,7 +5,7 @@
  */
 export const appViews=[
   'dashboard','billing','orders','today','shifts','reports','expenses','purchases',
-  'customers','staff','catalog','online-store','warranty','stock','audit','branding','instant-print','settings','platform'
+  'customers','staff','catalog','online-store','warranty','stock','branches','audit','branding','instant-print','settings','platform'
 ] as const;
 export type AppView=typeof appViews[number];
 
@@ -25,6 +25,7 @@ const ownerViews=new Set<AppView>([
 ]);
 export function canOpenAppView(view:AppView,role:'OWNER'|'CASHIER'|null,isPlatformAdmin:boolean):boolean{
   if(view==='platform')return isPlatformAdmin;
+  if(view==='branches'&&import.meta.env.VITE_G16_BRANCH_UI_ENABLED!=='true')return false;
   if(!role)return false;
   if(ownerViews.has(view))return role==='OWNER';
   return true;
