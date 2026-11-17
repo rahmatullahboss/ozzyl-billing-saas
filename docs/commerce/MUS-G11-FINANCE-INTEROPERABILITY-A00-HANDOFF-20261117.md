@@ -26,6 +26,7 @@
 | `npm run typecheck` | PASS | 0 | 0 | TypeScript |
 | `npm run build` | PASS | 0 | 0 | Vite + Fastify bundle |
 | `npx cap sync android` | PASS | 0 | 0 | Shared Web assets synced locally only |
+| `ANDROID_HOME=/opt/android-sdk ANDROID_SDK_ROOT=/opt/android-sdk ./gradlew :app:testDebugUnitTest --offline --no-daemon` | 23 | 0 | 0 | 8 JUnit XML suites; existing scanner/native Android unit tests, **not** emulator/hardware UAT |
 | `npm run mobile:android:release:preflight` after sync | PASS | 0 | 0 | Package config only, **not** native/device certification |
 
 **Real PG18 execution restriction:** `G11_COUPON065_LOCAL_ONLY=YES G11_COUPON065_EXPECTED_SHA=eeab6013... node --import tsx scripts/g11-coupon065-disposable-pg18.mjs` exited with an environmental safety assertion **before any PG18 test or container started**: `assert.ok(!process.env.CI&&!process.env.GITHUB_ACTIONS)`. The present environment supplies a CI marker. This protection was **not** bypassed, cleared or masked. The failed attempt is an **environment/permission-blocked runner**, not a passing or failing finance assertion; no combined real PG18 acceptance is claimed.
