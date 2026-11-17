@@ -575,8 +575,194 @@ try{
     intent:{...cheaperDraft.intent,returnedQuantity:'2'},
     collectedNowMinor:'0',collectionMethod:undefined};
   await failCode(invoke(cheaperRequest,'agent06G10'+randomUUID().replace(/-/g,'')),
-    'G10_SMALLER_REPLACEMENT_NEEDS_SPLIT_REFUND');
+    'G10_CASH_REFUND_AMOUNT_MISMATCH');
   check('cheaper replacement fails closed rather than inventing external partial refund');
+
+  // A00 unnumbered migration QA ONLY: apply restricted split contract in the
+  // disposable PostgreSQL container. This never registers a production schema.
+  await owner.query(sqlRead(
+    '../docs/commerce/UNNUMBERED_G10_REAL_CASH_SPLIT_A00_PROPOSAL.sql'));
+  await owner.query('GRANT ozzyl_cash_refund_executor TO '+user+
+    ' WITH INHERIT TRUE, SET FALSE, ADMIN FALSE');
+  const cashShift=randomUUID();
+  await owner.query(`INSERT INTO cash_shifts
+    (id,shop_id,cashier_user_id,opened_by,opening_float_minor)
+    VALUES($1,$2,$3,$3,8000)`,[cashShift,shop,ownerId]);
+  const downgradeBody={...cheaperRequest,recordedManualRefundNowMinor:'4000',
+    physicalCashShiftId:cashShift,ownerConfirmedPhysicalCashHandover:true,
+    physicalCashRefundReference:'Owner inspected actual drawer payout'};
+  const downgradeKey='agent06G10'+randomUUID().replace(/-/g,'');
+  const down=await invoke(downgradeBody,downgradeKey);
+  assert.equal(down.internalCreditAppliedMinor,'6000');
+  assert.equal(down.physicallyDisbursedCashMinor,'4000');
+  assert.equal(down.remainingRefundDueMinor,'0');
+  assert.equal(down.recordedOnly,false);
+  assert.ok(down.physicalCashPayoutId);
+  const downReplay=await invoke(downgradeBody,downgradeKey);
+  assert.equal(downReplay.replayed,true);
+  await failCode(invoke({...downgradeBody,physicalCashRefundReference:'Forged later'},
+    downgradeKey),'IDEMPOTENCY_MISMATCH');
+  await failCode(invoke(downgradeBody,'agent06G10'+randomUUID().replace(/-/g,'')),
+    'G10_TRACKED_ORIGINAL_REQUIRED');
+  const downProof=await db.scopedTx(shop,tx=>tx.query(`
+    SELECT a.allocated_minor::text AS applied,
+      l.physically_disbursed_minor::text AS physical,
+      cr.amount_minor::text AS cash_refund,cp.amount_minor::text AS cash_payout,
+      e.amount_minor::text AS cash_drawer,pr.credit_minor::text AS original_credit,
+      pr.refund_minor::text AS original_refund
+    FROM g10_exchange_allocations a
+    JOIN g10_exchange_cash_refund_links l ON l.shop_id=a.shop_id
+      AND l.allocation_id=a.id
+    JOIN invoice_order_partial_returns pr ON pr.shop_id=a.shop_id
+      AND pr.id=a.original_return_id
+    JOIN refund_records cr ON cr.shop_id=l.shop_id AND cr.id=l.cash_refund_id
+    JOIN cash_refund_payouts cp ON cp.shop_id=l.shop_id AND cp.id=l.physical_payout_id
+    JOIN cash_drawer_events e ON e.shop_id=cp.shop_id AND e.id=cp.id
+      AND e.event_kind='CASH_REFUND'
+    WHERE a.shop_id=$1 AND a.original_invoice_id=$2`,
+    [shop,cheaperOriginal.order.invoiceId]));
+  assert.deepEqual(downProof.rows[0],{
+    applied:'6000',physical:'4000',cash_refund:'4000',cash_payout:'4000',
+    cash_drawer:'4000',original_credit:'10000',original_refund:'10000'
+  });
+  const otherShopProof=await db.scopedTx(foreignShop,tx=>tx.query(
+    'SELECT count(*)::int n FROM g10_exchange_cash_refund_links WHERE shop_id=$1',
+    [shop]));
+  assert.equal(otherShopProof.rows[0].n,0);
+  const shiftBalance=await db.scopedTx(shop,tx=>tx.query(`
+    SELECT opening_float_minor
+      -(SELECT COALESCE(SUM(amount_minor),0) FROM cash_drawer_events
+        WHERE shop_id=$1 AND shift_id=$2 AND event_kind='CASH_REFUND') AS balance
+    FROM cash_shifts WHERE shop_id=$1 AND id=$2`,[shop,cashShift]));
+  assert.equal(String(shiftBalance.rows[0].balance),'4000');
+  check('real PG18 physical CASH downgrade: 6000 internal + 4000 immutable drawer payout, replay, wrong-shop RLS');
+
+  const roleProof=await owner.query(`SELECT
+    relrowsecurity AND relforcerowsecurity AS forced
+    FROM pg_class WHERE oid='public.g10_exchange_cash_refund_links'::regclass`);
+  assert.equal(roleProof.rows[0].forced,true);
+  await failCode(db.scopedTx(shop,tx=>tx.query(
+    `INSERT INTO g10_exchange_cash_refund_links
+      (shop_id,allocation_id,original_return_id,cash_refund_id,
+       physical_payout_id,physically_disbursed_minor)
+      VALUES($1,$2,$3,$4,$5,4000)`,
+    [shop,randomUUID(),randomUUID(),randomUUID(),randomUUID()])),
+    '42501');
+  await failCode(owner.query(
+    'DELETE FROM g10_exchange_cash_refund_links WHERE shop_id=$1',
+    [shop]),'23514');
+  check('real PG18 FORCE RLS and immutable cash split receipt; generic SQL cannot mint settlement');
+
+  // A later malicious plain refund INSERT must not graft CASH onto an already
+  // committed same/upgrade internal-only exchange after its allocation trigger.
+  const paidInternalReturn=(await db.scopedTx(shop,tx=>tx.query(
+    'SELECT original_return_id FROM g10_exchange_allocations WHERE shop_id=$1 AND original_invoice_id=$2',
+    [shop,original]))).rows[0].original_return_id;
+  await failCode(db.scopedTx(shop,tx=>tx.query(`
+    INSERT INTO refund_records
+      (shop_id,invoice_id,actor_user_id,original_cashier_user_id,
+       partial_return_id,amount_minor,method,reason)
+    VALUES($1,$2,$3,$3,$4,1,'CASH','Forged later cash refund')`,
+    [shop,original,ownerId,paidInternalReturn])),'23514');
+  check('real PG18 deferred split guard denies a later unpaired CASH refund on an earlier exchange');
+
+
+  const downgradeFinance=await db.scopedTx(shop,tx=>tx.query(`
+    SELECT COALESCE(SUM(actual_collection_minor),0)::text AS collection,
+      COALESCE(SUM(actual_refund_recorded_minor),0)::text AS physical_recorded,
+      COALESCE(SUM(internal_credit_applied_minor),0)::text AS internal_applied,
+      COALESCE(SUM(internal_credit_released_minor),0)::text AS internal_released
+    FROM g10_classified_financial_events
+    WHERE shop_id=$1 AND invoice_id=ANY($2::uuid[])`,
+    [shop,[cheaperOriginal.order.invoiceId,down.replacementInvoiceId]]));
+  assert.deepEqual(downgradeFinance.rows[0],{
+    collection:'10000',physical_recorded:'4000',
+    internal_applied:'6000',internal_released:'6000'
+  });
+  const downgradeCSV=await db.scopedTx(shop,tx=>financialEventsForExport(
+    tx,shop,verifiedDay,verifiedDay,false),{isolation:'REPEATABLE READ',readOnly:true});
+  const downgradeOriginalNumber=(await db.scopedTx(shop,tx=>tx.query(
+    'SELECT invoice_no::text AS no FROM invoices WHERE shop_id=$1 AND id=$2',
+    [shop,cheaperOriginal.order.invoiceId]))).rows[0].no;
+  const physicalRows=downgradeCSV.filter(e=>e.invoice_no===String(downgradeOriginalNumber)
+    &&e.method==='CASH'&&e.kind==='REFUND_RECORDED');
+  const internalRows=downgradeCSV.filter(e=>e.invoice_no===String(downgradeOriginalNumber)
+    &&e.method==='EXCHANGE_CREDIT'&&e.kind==='EXCHANGE_CREDIT_RELEASED');
+  assert.equal(physicalRows.length,1);
+  assert.equal(physicalRows[0].refund_minor,'4000');
+  assert.equal(internalRows.length,1);
+  assert.equal(internalRows[0].internal_allocation_minor,'-6000');
+  check('real PG18 downgrade report / financial CSV classifies 4000 cash separately from 6000 internal credit');
+
+  // Rollback after the original RETURN+stock movement attempt: a missing
+  // physical shift is not payment and must never leave a refund or replacement.
+  const badShiftOriginal=await one();
+  const badShiftPayload={...payload(badShiftOriginal.order.invoiceId,
+    badShiftOriginal.order.lineItems[0].id),
+    intent:{...payload(badShiftOriginal.order.invoiceId,
+      badShiftOriginal.order.lineItems[0].id).intent,returnedQuantity:'2'},
+    collectedNowMinor:'0',collectionMethod:undefined,
+    recordedManualRefundNowMinor:'4000',
+    physicalCashShiftId:randomUUID(),
+    ownerConfirmedPhysicalCashHandover:true,
+    physicalCashRefundReference:'Owner rejected missing drawer'};
+  await failCode(invoke(badShiftPayload,'agent06G10'+randomUUID().replace(/-/g,'')),
+    '23514');
+  const aborted=await db.scopedTx(shop,tx=>tx.query(`
+    SELECT
+      (SELECT count(*)::int FROM invoice_order_partial_returns
+        WHERE shop_id=$1 AND invoice_id=$2) AS returns,
+      (SELECT count(*)::int FROM refund_records
+        WHERE shop_id=$1 AND invoice_id=$2) AS refunds,
+      (SELECT count(*)::int FROM g10_exchange_allocations
+        WHERE shop_id=$1 AND original_invoice_id=$2) AS allocations`,
+    [shop,badShiftOriginal.order.invoiceId]));
+  assert.deepEqual(aborted.rows[0],{returns:0,refunds:0,allocations:0});
+  check('real PG18 missing OPEN physical shift fails closed and rolls back return, refund and allocation');
+
+  const raceOriginal=await one();
+  const raceDraft={...payload(raceOriginal.order.invoiceId,
+    raceOriginal.order.lineItems[0].id),
+    intent:{...payload(raceOriginal.order.invoiceId,
+      raceOriginal.order.lineItems[0].id).intent,returnedQuantity:'2'},
+    collectedNowMinor:'0',collectionMethod:undefined,
+    recordedManualRefundNowMinor:'4000',
+    physicalCashShiftId:cashShift,
+    ownerConfirmedPhysicalCashHandover:true,
+    physicalCashRefundReference:'Second physically observed drawer refund'};
+  const cashRace=await Promise.allSettled([
+    invoke(raceDraft,'agent06G10'+randomUUID().replace(/-/g,'')),
+    invoke(raceDraft,'agent06G10'+randomUUID().replace(/-/g,''))
+  ]);
+  assert.equal(cashRace.filter(x=>x.status==='fulfilled').length,1);
+  assert.equal(cashRace.filter(x=>x.status==='rejected').length,1);
+  assert.equal(cashRace.find(x=>x.status==='rejected')?.reason?.code,
+    'G10_TRACKED_ORIGINAL_REQUIRED');
+  const racePayout=await db.scopedTx(shop,tx=>tx.query(`
+    SELECT
+      (SELECT count(*)::int FROM g10_exchange_allocations
+        WHERE shop_id=$1 AND original_invoice_id=$2) AS allocations,
+      (SELECT count(*)::int FROM g10_exchange_cash_refund_links l
+        JOIN g10_exchange_allocations a ON a.shop_id=l.shop_id
+          AND a.id=l.allocation_id
+        WHERE a.shop_id=$1 AND a.original_invoice_id=$2) AS payouts`,
+    [shop,raceOriginal.order.invoiceId]));
+  assert.deepEqual(racePayout.rows[0],{allocations:1,payouts:1});
+  check('real PG18 concurrent distinct-key downgrade commits exactly one cash payout and replacement');
+
+  const marginDown=await db.scopedTx(shop,tx=>loadVerifiedMarginPage(
+    tx,shop,30,1,25),{isolation:'REPEATABLE READ',readOnly:true});
+  const downMargin=marginDown.invoices.find(i=>
+    i.invoiceId===cheaperOriginal.order.invoiceId);
+  assert.ok(downMargin);
+  assert.equal(String(downMargin.actualRefundRecordedMinor),'4000');
+  assert.equal(String(downMargin.internalCreditReleasedMinor),'6000');
+  assert.equal(downMargin.noncashExcludedFromMargin,true);
+  if(downMargin.coverage!=='KNOWN')assert.equal(downMargin.grossMarginMinor,null);
+  check('real PG18 verified-margin distinguishes 4000 physical refund from 6000 noncash released credit');
+
+
+
 
   const untrackedSeq=await owner.query(`INSERT INTO invoice_sequences(shop_id,last_number)
     VALUES($1,1) ON CONFLICT(shop_id) DO UPDATE
@@ -1013,7 +1199,9 @@ try{
 } catch(error){
   console.error(JSON.stringify({kind:'AGENT06_G10_079_COMPLETE',result:'FAIL',
     message:String(error?.message??error).slice(0,1800),
-    code:error?.code??null,productionDatabaseMutated:false}));
+    code:error?.code??null,position:error?.position??null,
+    where:error?.where??null,internalQuery:error?.internalQuery??null,
+    productionDatabaseMutated:false}));
   process.exitCode=1;
 }finally{
   if(browser)await browser.close().catch(()=>undefined);

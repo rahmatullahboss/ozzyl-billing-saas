@@ -48,7 +48,20 @@ test('G10 no forged money, overcollection or false refund certification',()=>{
     'G10_SPLIT_REFUND_WRITER_NOT_CERTIFIED');
   assert.equal(blocker({quote:{...lower,downgradeRefundWriterCertified:true},
     draft:{...draft,collectedNowMinor:'0',collectionMethod:undefined}}),
-    'G10_SPLIT_REFUND_WRITER_NOT_CERTIFIED');
+    'G10_OWNER_PHYSICAL_CASH_HANDOVER_REQUIRED');
+  const cashDraft={...draft,collectedNowMinor:'0',collectionMethod:undefined,
+    physicalCashShiftId:id(11),physicalCashRefundReference:'Actual cash paid',
+    ownerConfirmedPhysicalCashHandover:true};
+  const certified={...lower,downgradeRefundWriterCertified:true,postingAllowed:true};
+  assert.equal(blocker({quote:certified,draft:cashDraft}),null);
+  const body=g10AtomicBody(cashDraft,certified);
+  assert.equal(body.recordedManualRefundNowMinor,'1000');
+  assert.equal(body.physicalCashShiftId,id(11));
+  assert.equal(body.ownerConfirmedPhysicalCashHandover,true);
+  assert.equal(body.physicalCashRefundReference,'Actual cash paid');
+  assert.equal(blocker({quote:certified,draft:{...cashDraft,
+    ownerConfirmedPhysicalCashHandover:false}}),
+    'G10_OWNER_PHYSICAL_CASH_HANDOVER_REQUIRED');
 });
 
 test('G10 mutation uses canonical payload and never injects purported executed refund',()=>{

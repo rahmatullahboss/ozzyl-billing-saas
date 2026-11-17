@@ -33,6 +33,10 @@ const base=(change:Record<string,unknown>={})=>({
   receipt_pack_quantity:null,receipt_base_per_pack:null,
   supplier_source_receipt_line_id:null,source_base:null,source_cost_minor:null,
   source_pack_quantity:null,source_base_per_pack:null,
+  reverses_id:null,reversed_sale_movement_id:null,
+  reversed_sale_delta_pieces:null,reversed_sale_evidence_id:null,
+  reversed_sale_cost_minor:null,reversed_sale_unknown_reason:null,
+  reversed_sale_source_evidence:null,refund_reversal_count:null,
   ...change
 });
 test('Real original immutable receipt and opening reference both resolve, never exact-sale-lot claim',()=>{
@@ -43,6 +47,13 @@ test('Real original immutable receipt and opening reference both resolve, never 
   assert.equal(row.providerSettlementIncluded,false);
   assert.equal(row.netProfitMinor,null);
   assert.equal(row.originalSources.length,2);
+});
+test('SQL 055 SALE reference cites original PURCHASE valuation_version, not movement identity',()=>{
+  const bad=classifyOriginalCogsEvidence([base({source_evidence:[
+    {...sourceProofs[0],sourceVersion:movement}
+  ]})],sources)[0];
+  assert.equal(bad.status,'UNKNOWN_SOURCE_LINK');
+  assert.equal(bad.verifiedPhysicalCostMinor,null);
 });
 test('Original purchase receipt exactly matches its acquisition movement and cost',()=>{
   const [row]=classifyOriginalCogsEvidence([
@@ -83,6 +94,31 @@ test('Inspected physical return recovers actual immutable sale cost; full REFUND
   assert.equal(fullRefund.status,'UNKNOWN_PHYSICAL_COST');
   assert.equal(fullRefund.verifiedPhysicalCostMinor,null);
 });
+test('Ordinary full refund reverses one original immutable SALE cost, without inventing asset valuation',()=>{
+  const fullRefund=base({kind:'REFUND',id:opening,delta_pieces:'2',
+    cost_minor:null,unknown_reason:'MISSING_COST_EVIDENCE',source_evidence:[],
+    reverses_id:movement,reversed_sale_movement_id:movement,
+    reversed_sale_delta_pieces:'-2',reversed_sale_evidence_id:movement,
+    reversed_sale_cost_minor:'3000',reversed_sale_unknown_reason:null,
+    reversed_sale_source_evidence:sourceProofs,refund_reversal_count:'1'});
+  const [verified]=classifyOriginalCogsEvidence([fullRefund],sources);
+  assert.equal(verified.status,'ORIGINAL_SALE_REFUND_COST_VERIFIED');
+  assert.equal(verified.verifiedPhysicalCostMinor,'3000');
+  assert.deepEqual(verified.originalSources,sourceProofs);
+  assert.equal(verified.inventoryAssetDeltaVerified,false);
+  assert.equal(verified.providerSettlementIncluded,false);
+  assert.equal(verified.netProfitMinor,null);
+  const [duplicate,mismatched,foreign,unknown]=classifyOriginalCogsEvidence([
+    {...fullRefund,refund_reversal_count:'2'},
+    {...fullRefund,reversed_sale_delta_pieces:'-1'},
+    {...fullRefund,reversed_sale_movement_id:receipt},
+    {...fullRefund,reversed_sale_source_evidence:[]}
+  ],sources);
+  assert.ok([duplicate,mismatched,foreign].every(x=>
+    x.status==='UNKNOWN_PHYSICAL_COST'&&x.verifiedPhysicalCostMinor===null));
+  assert.equal(unknown.status,'UNKNOWN_SOURCE_LINK');
+  assert.equal(unknown.verifiedPhysicalCostMinor,null);
+});
 test('Missing snapshots, forged receipt IDs, stale versions and sidecar holes always fail closed',()=>{
   const rows=[
     base({id:opening,evidence_id:null,cost_minor:null,unknown_reason:null}),
@@ -115,6 +151,10 @@ test('Source RLS queries remain one-shop scoped and never query editable prices,
   assert.match(COGS_PHYSICAL_PROOF_SQL,/m.shop_id=\$1/);
   assert.match(COGS_PHYSICAL_PROOF_SQL,/m.product_id=\$2/);
   assert.doesNotMatch(COGS_PHYSICAL_PROOF_SQL,/cost_price_minor|invoice_payments|UPDATE|INSERT|DELETE/);
+  assert.match(COGS_PHYSICAL_PROOF_SQL,/e\.kind=m\.kind/);
+  assert.match(COGS_PHYSICAL_PROOF_SQL,/e\.invoice_line_id IS NOT DISTINCT FROM m\.invoice_line_id/);
+  assert.match(COGS_PHYSICAL_PROOF_SQL,/reversed\.id=m\.reverses_id/);
+  assert.match(COGS_PHYSICAL_PROOF_SQL,/d\.reverses_id=m\.reverses_id/);
   const calls:string[]=[];
   const tx={query:async(sql:string,args:unknown[])=>{
     calls.push(sql);
@@ -126,8 +166,32 @@ test('Source RLS queries remain one-shop scoped and never query editable prices,
   }} as unknown as PoolClient;
   const result=await loadPhysicalCogsEvidence(tx,shop,product,50);
   assert.equal(result.events[0].status,'POOLED_WAC_SOURCE_VERIFIED');
+  assert.match(calls[1],/e\.valuation_version::text AS version/);
+  assert.doesNotMatch(calls[1],/m\.id::text AS version/);
   assert.equal(result.exactSaleLotAttributionCertified,false);
   assert.equal(result.costWriterChanged,false);
+  assert.equal(calls.length,2);
+});
+test('Actual refund reader resolves immutable original SALE sources, not empty REFUND sidecar',async()=>{
+  const calls:string[]=[];
+  const refundRow=base({kind:'REFUND',delta_pieces:'2',cost_minor:null,
+    source_evidence:[],unknown_reason:'MISSING_COST_EVIDENCE',
+    reverses_id:movement,reversed_sale_movement_id:movement,
+    reversed_sale_delta_pieces:'-2',reversed_sale_evidence_id:movement,
+    reversed_sale_cost_minor:'3000',reversed_sale_unknown_reason:null,
+    reversed_sale_source_evidence:sourceProofs,refund_reversal_count:'1'});
+  const tx={query:async(sql:string,args:unknown[])=>{
+    calls.push(sql);
+    assert.equal(args[0],shop);
+    assert.equal(args[1],product);
+    if(calls.length===1)return {rows:[refundRow],rowCount:1};
+    assert.deepEqual(args[2],[receipt,opening]);
+    return {rows:sources,rowCount:sources.length};
+  }} as unknown as PoolClient;
+  const result=await loadPhysicalCogsEvidence(tx,shop,product,10);
+  assert.equal(result.events[0].status,'ORIGINAL_SALE_REFUND_COST_VERIFIED');
+  assert.equal(result.events[0].verifiedPhysicalCostMinor,'3000');
+  assert.equal(result.events[0].inventoryAssetDeltaVerified,false);
   assert.equal(calls.length,2);
 });
 test('No physical movement history is reported as unverified, never a fictional zero-cost sale',async()=>{

@@ -18,6 +18,10 @@ export type G10ExchangeDraft={
   originalReturnInspected:boolean;
   collectedNowMinor:string;
   collectionMethod?:'CASH'|'MANUAL_MOBILE'|'MANUAL_BANK';
+  /** Owner-only physical drawer handover, never bank/provider reimbursement. */
+  physicalCashShiftId?:string;
+  ownerConfirmedPhysicalCashHandover?:boolean;
+  physicalCashRefundReference?:string;
 };
 export type G10ServerQuote={
   verified:true;
@@ -48,8 +52,10 @@ export type G10CommitReceipt={
   internalCreditAppliedMinor:string;
   remainingCollectionMinor:string;
   remainingRefundDueMinor:string;
-  recordedOnly:true;
+  recordedOnly:boolean;
   externalReversalExecuted:false;
+  physicalCashPayoutId?:string|null;
+  physicallyDisbursedCashMinor?:string;
   replayed:boolean;
 };
 export type G10ReceiptLookup={committed:false}|{committed:true;receipt:G10CommitReceipt;allocationId:string};
@@ -115,11 +121,24 @@ export function g10PostingBlocker(input:{
   // The present canonical POST writer cannot encode a selected MUS profile.
   if(draft.replacementSellingUnitId)
     return 'G10_MUS_POST_WRITER_NOT_CERTIFIED';
-  // A proof flag alone cannot authorize a split payout: the current canonical
-  // refund writer cannot persist both physical refund and internal credit.
-  // A00 must integrate a real payment-evidence-bearing split contract first.
-  if(BigInt(quote.manualRefundDueMinor)>0n)
-    return 'G10_SPLIT_REFUND_WRITER_NOT_CERTIFIED';
+  // The A00 quote flag is a UI prerequisite only. Real Owner authority,
+  // drawer balance, actual payout and locked stock are rechecked on the server.
+  const cashDue=BigInt(quote.manualRefundDueMinor);
+  if(cashDue>0n){
+    if(quote.downgradeRefundWriterCertified!==true)
+      return 'G10_SPLIT_REFUND_WRITER_NOT_CERTIFIED';
+    if(!uuid.test(draft.physicalCashShiftId??'')||
+       draft.ownerConfirmedPhysicalCashHandover!==true||
+       typeof draft.physicalCashRefundReference!=='string'||
+       draft.physicalCashRefundReference.trim().length<1||
+       draft.physicalCashRefundReference.trim().length>120)
+      return 'G10_OWNER_PHYSICAL_CASH_HANDOVER_REQUIRED';
+    if(BigInt(draft.collectedNowMinor)>0n||draft.collectionMethod)
+      return 'G10_DOWNGRADE_CANNOT_COLLECT';
+  }else if(draft.physicalCashShiftId||draft.ownerConfirmedPhysicalCashHandover||
+      draft.physicalCashRefundReference){
+    return 'G10_UNEXPECTED_PHYSICAL_CASH_REFUND';
+  }
   if(BigInt(quote.returnedCreditMinor)+BigInt(quote.additionalCollectionMinor)-
      BigInt(quote.manualRefundDueMinor)!==BigInt(quote.replacementTotalMinor))
     return 'G10_QUOTE_MISMATCH';
@@ -139,7 +158,12 @@ export function g10AtomicBody(draft:G10ExchangeDraft,quote:G10ServerQuote){
     },
     collectedNowMinor:draft.collectedNowMinor,
     ...(draft.collectionMethod?{collectionMethod:draft.collectionMethod}:{}),
-    recordedManualRefundNowMinor:'0',
+    recordedManualRefundNowMinor:quote.manualRefundDueMinor,
+    ...(BigInt(quote.manualRefundDueMinor)>0n?{
+      physicalCashShiftId:draft.physicalCashShiftId!,
+      ownerConfirmedPhysicalCashHandover:true as const,
+      physicalCashRefundReference:draft.physicalCashRefundReference!.trim()
+    }:{}),
     returnRestockable:draft.returnRestockable,
     originalReturnInspected:true as const
   };
