@@ -41,6 +41,8 @@ import {ThemeToggle} from './retail/ThemeToggle.js';
 import {RouteLoadingIndicator} from './retail/LoadingStates.js';
 import {InvoicePaper} from './InvoiceTemplates.js';
 const InstantPrintWorkspace=React.lazy(async()=>({default:(await import('./InstantPrintWorkspace.js')).InstantPrintWorkspace}));
+// Public guest documents remain outside canonical POS posting and receipt routes.
+const GuestInvoiceMaker=React.lazy(async()=>({default:(await import('./GuestInvoiceMaker.js')).GuestInvoiceMaker}));
 import {resolvedPreferences,resolvedTemplateForPaper,templatesForPaper,type PrinterType,type TemplatePreferences} from '../shared/print-profile-contract.js';
 import './print-profile.css';
 import {BluetoothPrinterControls} from './BluetoothPrinterControls.js';
@@ -79,6 +81,7 @@ import './brand-theme.css';
 import './brand-assets.css';
 import './mobile-experience.css';
 import './invoice-premium.css';
+import './guest-invoice-entry.css';
 import './invoice-studio-preview.css';
 import './thermal-pos-polish.css';
 import './account-settings.css';
@@ -800,6 +803,11 @@ function App(){
     try{await post('/shops/'+shop.id+'/bills/'+receipt.id+'/void',{reason});setReceipt(null);setNotice(t('app.voidDone'));await refreshReport();}
     catch(e){setError((e as Error).message);}
   }
+  // The free local editor must not depend on API availability. Identity links
+  // are always handled by the existing auth flow instead of the guest editor.
+  const guestHasAuthToken=/^#(?:signup$|(?:verify|invite|reset)=|reactivate=)/.test(window.location.hash);
+  if(!guestHasAuthToken&&window.location.pathname.replace(/\/+$/,'')==='/invoice-maker')
+    return <React.Suspense fallback={<main role="status">{language==='bn'?'ইনভয়েস লোড হচ্ছে…':'Loading Invoice Maker…'}</main>}><GuestInvoiceMaker/></React.Suspense>;
   if(loading)return <div className="loading">Ozzyl Billing · {t('common.loading')}</div>;
   const reactivationHash=window.location.hash.startsWith('#reactivate=')?window.location.hash.slice('#reactivate='.length):'';
   if(reactivationHash)return <StaffReactivationAcceptance token={decodeURIComponent(reactivationHash)} onAccepted={()=>{setSession(null);window.history.replaceState(null,'','/login');}}/>;
@@ -822,7 +830,7 @@ function App(){
   </React.Suspense>;
   if(!session){
     const authPath=/^\/(login|signup)\/?$/.test(window.location.pathname) || /^\/app(?:\/|$)/.test(window.location.pathname);
-    return authPath?<SecureAuth done={identify}/>:<LandingPage/>;
+    return authPath?<><SecureAuth done={identify}/><a className="guest-auth-route-entry" href="/invoice-maker">{language==='bn'?'লগইন ছাড়া ফ্রি Invoice Maker':'Free Invoice Maker without login'}</a></>:<LandingPage/>;
   }
   if(session.isPlatformAdmin&&(!shop||pathname==='/platform'||pathname==='/platform/dealers'))return <PlatformOnlyApp name={session.user.name} sessionScope={platformScope} hasShops={session.shops.length>0} onLogout={()=>{void post("/auth/logout",{}).then(()=>{setPlatformScope(crypto.randomUUID());window.history.replaceState(null,"","/login");setSession(null);}).catch(e=>setError((e as Error).message));}}/>;
   if(!shop)return <div className="empty">{language==='bn'?'দোকান পাওয়া যায়নি':'Shop not found'}</div>;

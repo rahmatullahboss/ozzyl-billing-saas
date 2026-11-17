@@ -12,6 +12,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(OzzylReportExportPlugin.class);
         registerPlugin(OzzylNativeMediaPlugin.class);
         registerPlugin(OzzylNativeScannerPlugin.class);
+        registerPlugin(OzzylGuestInvoicePrintPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }
