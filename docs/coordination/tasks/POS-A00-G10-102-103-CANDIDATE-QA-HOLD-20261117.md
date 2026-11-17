@@ -72,15 +72,21 @@ commit `cfbbeb0c2fd0a63368b62ece45e2615ca15ba5f6`:
 - Additional real-source G10/RI06 margin, daily/monthly, physical COGS
   source proof, historical revenue and CSV reports: **94 PASS / 0 FAIL /
   0 SKIP** across thirteen focused test files.
-- Native disposable QA on this source: shard 1 **239 PASS / 0 FAIL /
-  6 SKIP**, with snapshot/restore and cleanup verified. Subsequent shard
-  invocation did not start because another concurrently running A00 QA
-  container held the fixed, guarded `127.0.0.1:55492` port. The runner
-  correctly refused another process and did not touch it. **Do not claim
-  full six-shard exact-head certification** from shard 1 alone; the
-  upstream PR88 source previously reported six-shard **1313/0/30**.
-  This branch changes no application runtime code; only SQL candidates,
-  a pure gate, QA runner and documentation.
+- **Full six-shard native QA repeated on this exact tested source:**
+  **1,313 PASS / 0 FAIL / 30 SKIP** across eight deterministic,
+  non-overlapping executions (native-1, -2, -3, -4, -5a, -5b, -6a,
+  -6b). Individual `PASS/FAIL/SKIP` results:
+  `239/0/6`, `247/0/6`, `198/0/3`, `193/0/2`,
+  `149/0/1`, `91/0/2`, `88/0/2`, `108/0/8`.
+  Each execution **PASS** included independent synthetic PG18 source/
+  restored database fingerprint, restricted grant checks, Mailpit
+  cleanup and labeled temporary Docker cleanup. Two initial
+  invocations refused to start while another A00 QA container held
+  the fixed guarded `127.0.0.1:55492` port. No running agent DB was
+  interrupted; both affected shards were retried and subsequently
+  passed. **30 specialist skips remain skips, never passes.**
+  No production application runtime source changed in this branch;
+  only SQL source candidates, pure namespace gate, QA runner and docs.
 
 ### Release HOLD — cannot be approved from this branch
 
