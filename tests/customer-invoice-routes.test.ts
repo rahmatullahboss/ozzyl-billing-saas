@@ -6,18 +6,23 @@ import {randomUUID} from 'node:crypto';
 import type {PoolClient} from 'pg';
 import {createInvoiceShareToken} from '../src/customer-invoice-token.js';
 import {customerInvoiceUrl,registerCustomerInvoiceRoutes} from '../src/customer-invoice-routes.js';
+// This isolated route test models a certified global deployment. Actual
+// per-shop read authority is mocked below and independently PG18-tested.
+process.env.OZZYL_CUSTOMER_INVOICE_ENABLED='true';
 
 const SHOP=randomUUID(),OTHER=randomUUID(),BILL=randomUUID(),OWNER=randomUUID();
 const NOW=new Date('2026-11-15T09:00:00Z');
 type Link={id:string;shop:string;invoice:string;hash:string;expires:Date;revoked:boolean};
-async function setup(opts:{status?:string;expired?:boolean;tracked?:boolean;refund?:boolean;membership?:boolean;exchange?:boolean}={}){
+async function setup(opts:{status?:string;expired?:boolean;tracked?:boolean;refund?:boolean;membership?:boolean;exchange?:boolean;shopOptedIn?:boolean}={}){
  const seed=createInvoiceShareToken();
  const links:Link[]=[{id:randomUUID(),shop:SHOP,invoice:BILL,hash:seed.tokenHashHex,
   expires:new Date(NOW.getTime()+(opts.expired?-1000:60000)),revoked:false}];
  let reads=0;
  const rows=(a:Record<string,unknown>[])=>({rows:a,rowCount:a.length});
- const tx={async query(sql:string,p:unknown[]=[]){
-  if(sql.startsWith('SELECT role FROM memberships'))return rows(opts.membership===false?[]:[{role:'OWNER'}]);
+ const tx={async query(sql:string,p:unknown[]=[]) {
+  if(sql.includes("to_regclass('public.commerce_shop_capabilities')"))return rows([{ready:true}]);
+   if(sql.includes('commerce_shop_capability_active'))return rows([{active:opts.shopOptedIn!==false}]);
+   if(sql.startsWith('SELECT role FROM memberships'))return rows(opts.membership===false?[]:[{role:'OWNER'}]);
   if(sql.includes('FROM invoices WHERE')&&(sql.includes('FOR UPDATE')||sql.includes('FOR SHARE')))return rows(
     p[0]===SHOP&&p[1]===BILL?[{cashier_user_id:OWNER,customer_id:OWNER,status:opts.status??'POSTED',created_at:NOW}]:[]);
   if(sql.startsWith('UPDATE customer_invoice_shares SET revoked_at')){
@@ -124,6 +129,17 @@ test('reissue preserves earlier valid link until explicit revoke or expiry',asyn
   assert.equal((await h.view(h.seed.token)).statusCode,404);
   assert.equal((await h.view(next)).statusCode,404);
  }finally{await h.app.close();}
+});
+test('shop revocation blocks NEW digital-invoice links but preserves old public read and explicit revoke',async()=>{
+  const h=await setup({shopOptedIn:false});
+  try{
+    const forbidden=await h.issue();
+    assert.equal(forbidden.statusCode,403,forbidden.body);
+    assert.equal((await h.view(h.seed.token)).statusCode,200,
+      'existing released customer link remains readable');
+    assert.equal((await h.revoke()).statusCode,200,
+      'owner can revoke old links even after disabling new issuance');
+  }finally{await h.app.close();}
 });
 test('revoked membership and voided invoice cannot issue new link',async()=>{
  for(const opts of [{membership:false},{status:'VOIDED'}]){

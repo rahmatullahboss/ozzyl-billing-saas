@@ -30,7 +30,8 @@ const reviewedAdditions=[
   '097_electronics_serial.sql',
   '098_customer_invoice_nonrevoking_links.sql',
   '099_pos_transactional_sms.sql',
-  '100_pos_sms_restricted_roles.sql'
+  '100_pos_sms_restricted_roles.sql',
+  '101_commerce_shop_capability_authority.sql'
 ] as const;
 
 /**

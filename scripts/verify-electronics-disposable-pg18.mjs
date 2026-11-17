@@ -18,15 +18,17 @@ import pg from 'pg';
 
 const suite=process.argv[2];
 const nativeShard=/^native-([1-6])([ab])?$/.exec(suite??'');
-if(nativeShard?.[2]&&nativeShard[1]!=='5')throw Error('PARTITION_ONLY_SUPPORTED_FOR_SHARD_5');
+if(nativeShard?.[2]&&!['5','6'].includes(nativeShard[1]))
+  throw Error('PARTITION_ONLY_SUPPORTED_FOR_SHARD_5_OR_6');
 const suites=Object.freeze({
   migration:['OZZYL_A00_MIGRATION_QA','tests/a00-electronics-migration-pg.test.ts'],
+  capability:['OZZYL_A00_CAPABILITY_PG_QA','tests/a00-commerce-shop-capability-pg.test.ts'],
   serial:['OZZYL_ELEC05_PG_QA','tests/pos-elec05-canonical-pg.test.ts'],
   sms:['POS_SMS_PG_TEST','tests/pos-sms-e2e-pg.test.ts'],
   elec06:['OZZYL_ELEC06_QA_LOCAL_ONLY','tests/pos-elec06-chromium-pg-qa.mjs']
 });
 if(!Object.hasOwn(suites,suite)&&!nativeShard){
-  console.error('Use migration, serial, sms, elec06 or native-1..native-6');
+  console.error('Use migration, capability, serial, sms, elec06, native-1..6 or native-5a/5b/6a/6b');
   process.exit(2);
 }
 // Managed development terminals may set CI=1. A deliberate one-shot opt-in

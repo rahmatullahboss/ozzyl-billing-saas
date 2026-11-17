@@ -38,7 +38,7 @@ function proc(bin,args,{env=process.env,timeout=35000}={}){
 }
 assert.equal(proc('git',['rev-parse','HEAD']),expected,'A13 exact source SHA mismatch');
 assert.equal(proc('git',['status','--porcelain']),'','A13 QA worktree must be clean');
-assert.equal(MIGRATION_FILES.length,86,'the pinned historical prefix and 14 reviewed candidate additions must be present');
+assert.equal(MIGRATION_FILES.length,87,'the historical prefix and 15 reviewed candidate additions must be present');
 assert.equal(MIGRATION_FILES[60],'065_g11_coupon_financial_ledger.sql',
   'historical 065 Coupon migration position must remain pinned');
 assert.equal(MIGRATION_FILES[64],'069_g08_product_variants.sql',
@@ -59,7 +59,8 @@ const stagedCommerceMigrations=[
   '093_pharmacy_supplier_grn_custody.sql','094_pharmacy_partial_original_return.sql',
   '095_showroom_emi.sql','096_customer_invoice_shares.sql',
   '097_electronics_serial.sql','098_customer_invoice_nonrevoking_links.sql',
-  '099_pos_transactional_sms.sql','100_pos_sms_restricted_roles.sql'
+  '099_pos_transactional_sms.sql','100_pos_sms_restricted_roles.sql',
+  '101_commerce_shop_capability_authority.sql'
 ];
 assert.deepEqual(MIGRATION_FILES.slice(72),
   stagedCommerceMigrations.slice(0,MIGRATION_FILES.length-72),

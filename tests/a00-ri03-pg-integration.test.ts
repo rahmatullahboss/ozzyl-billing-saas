@@ -76,7 +76,8 @@ test('A00 RI03 real PostgreSQL 18: adjusted customer spending, archived, zero, R
     '093_pharmacy_supplier_grn_custody.sql','094_pharmacy_partial_original_return.sql',
     '095_showroom_emi.sql','096_customer_invoice_shares.sql',
     '097_electronics_serial.sql','098_customer_invoice_nonrevoking_links.sql',
-    '099_pos_transactional_sms.sql','100_pos_sms_restricted_roles.sql']);
+    '099_pos_transactional_sms.sql','100_pos_sms_restricted_roles.sql',
+    '101_commerce_shop_capability_authority.sql']);
   for(const f of MIGRATION_FILES)await owner.query(await readFile(new URL('../sql/'+f,import.meta.url),'utf8'));
   const [ownerA,ownerB,cashier,shopA,shopB,repeat,once,zero,archived,buyerB]=
     Array.from({length:10},()=>randomUUID());

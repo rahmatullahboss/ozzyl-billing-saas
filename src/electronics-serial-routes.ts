@@ -3,6 +3,7 @@
  * handover and return transactions, never an independent stock writer.
  */
 import {commerceDeploymentEnabled} from '../shared/commerce-capability-policy.js';
+import {requireShopCommerceCapability} from './commerce-shop-capability-authority.js';
 import type {FastifyInstance,FastifyRequest} from 'fastify';
 import type {PoolClient} from 'pg';
 import {z,ZodError} from 'zod';
@@ -152,6 +153,10 @@ export function registerElectronicsSerialRoutes(app:FastifyInstance){
      const input=electronicsProfileInput.parse(req.body);
      return scopedTx(shopId,async tx=>{
        await recheckOwner(tx,actor);
+       // Revocation blocks NEW serial tracking; disabling a previously
+       // enabled profile remains possible for safe clean-up.
+       if(input.serialTrackingEnabled)
+         await requireShopCommerceCapability(tx,shopId,'SERIAL_TRACKING');
        const r=await tx.query<{
           id:string;track_stock:boolean;unit_code:string;stock_on_hand:string;reserved_pieces:string
        }>(`SELECT id,track_stock,unit_code,stock_on_hand::text,reserved_pieces::text

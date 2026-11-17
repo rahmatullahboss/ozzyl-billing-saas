@@ -42,17 +42,18 @@ test('A00 Electronics 095–100 / MUS 087–094: full local PG18 bootstrap, chec
         return JSON.parse(line) as {applied:number;skipped:number;ledgerEntries:number};
       }
       const first=migrate();
-      assert.equal(first.ledgerEntries,86);
-      assert.equal(first.applied,86);
+      assert.equal(first.ledgerEntries,87);
+      assert.equal(first.applied,87);
       const replay=migrate();
       assert.deepEqual({applied:replay.applied,skipped:replay.skipped,ledgerEntries:replay.ledgerEntries},
-        {applied:0,skipped:86,ledgerEntries:86});
+        {applied:0,skipped:87,ledgerEntries:87});
       const owner=new pg.Client({connectionString:dbOwnerUrl.toString()});
       await owner.connect();
       try {
         const files=['095_showroom_emi.sql','096_customer_invoice_shares.sql',
           '097_electronics_serial.sql','098_customer_invoice_nonrevoking_links.sql',
-          '099_pos_transactional_sms.sql','100_pos_sms_restricted_roles.sql'];
+          '099_pos_transactional_sms.sql','100_pos_sms_restricted_roles.sql',
+          '101_commerce_shop_capability_authority.sql'];
         const history=await owner.query('SELECT filename,checksum FROM schema_migrations WHERE filename=ANY($1)',[files]);
         assert.equal(history.rowCount,files.length);
         for(const f of files){

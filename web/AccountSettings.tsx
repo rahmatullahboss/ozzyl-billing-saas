@@ -5,6 +5,7 @@ import {RefundPolicySettings} from './retail/RefundDialog.js';
 import {SubscriptionNotice,type SubscribedShop} from './SubscriptionNotice.js';
 import {useLanguage} from './i18n.js';
 import {LanguageSwitcher} from './LanguageSwitcher.js';
+import {CommerceCapabilitiesSettings} from './CommerceCapabilitiesSettings.js';
 
 export function AccountSettings({shop,user,owner,walkInAllowed,walkInPolicyBusy,onChangeWalkInAllowed,onIdentityChanged,onOpenInvoiceDesign}:{
   shop:SubscribedShop & {id:string};user:SecurityUser;owner:boolean;
@@ -51,6 +52,7 @@ export function AccountSettings({shop,user,owner,walkInAllowed,walkInPolicyBusy,
         </label>
         <p className="account-walkin-note">{t('settings.walkinNote')}</p>
       </section>}
+      {owner&&<CommerceCapabilitiesSettings shopId={shop.id}/>}
       {owner&&<section className="panel account-settings-section account-settings-permissions" aria-label={t('settings.permissions')}>
         <details className="account-permission-details">
           <summary><ShieldCheck size={18}/> {t('settings.permissions')} <span>{t('settings.permissionsDetail')}</span></summary>

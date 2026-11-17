@@ -40,7 +40,7 @@ test('R04: isolated PostgreSQL owner analytics, tenant boundaries, historical pr
   // limited to 001–029 cannot validate that canonical read contract; verify
   // against the exact full forward-only candidate lineage on disposable PG18.
   const analyticsBaseline=MIGRATION_FILES;
-  assert.equal(analyticsBaseline.at(-1),'100_pos_sms_restricted_roles.sql');
+  assert.equal(analyticsBaseline.at(-1),'101_commerce_shop_capability_authority.sql');
   for(const filename of analyticsBaseline)
     await owner.query(await readFile(new URL('../sql/'+filename,import.meta.url),'utf8'));
 

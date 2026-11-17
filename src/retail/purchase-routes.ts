@@ -1,4 +1,5 @@
 import {commerceDeploymentEnabled} from '../../shared/commerce-capability-policy.js';
+import {requireShopCommerceCapability} from '../commerce-shop-capability-authority.js';
 import type {FastifyInstance,FastifyRequest} from 'fastify';
 import type {PoolClient} from 'pg';
 import {createHash} from 'node:crypto';
@@ -242,7 +243,9 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
       if(!idem.rowCount||idem.rows[0].request_hash!==hash)
         fail(409,'IDEMPOTENCY_MISMATCH','একই receipt request ID-তে ভিন্ন তথ্য');
       if(idem.rows[0].response_json)return {...idem.rows[0].response_json,replayed:true};
-      const order=await tx.query('SELECT status,supplier_id FROM purchase_orders WHERE shop_id=$1 AND id=$2 FOR UPDATE',
+      if(serialEnabled&&body.lines.some(line=>line.serialNumbers?.length))
+         await requireShopCommerceCapability(tx,shopId,'SERIAL_TRACKING');
+       const order=await tx.query('SELECT status,supplier_id FROM purchase_orders WHERE shop_id=$1 AND id=$2 FOR UPDATE',
         [shopId,orderId]);
       if(!order.rowCount)fail(404,'PURCHASE_NOT_FOUND','Purchase Order পাওয়া যায়নি');
       if(!['ORDERED','PART_RECEIVED'].includes(order.rows[0].status))

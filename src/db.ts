@@ -8,6 +8,10 @@ export const pool = new pg.Pool({ connectionString: config.databaseUrl, max: 8,
 // A separate login with narrowly granted payout permissions is deliberately
 // required. A generic ozzyl_app SQL session must never be able to SET ROLE into
 // this executor or use the SECURITY DEFINER physical cash outflow function.
+const commerceCapabilityPool=config.commerceCapabilityDatabaseUrl
+  ? new pg.Pool({connectionString:config.commerceCapabilityDatabaseUrl,max:2,
+    idleTimeoutMillis:15_000,connectionTimeoutMillis:DB_TRANSACTION_LIMITS.poolAcquireMs})
+  : null;
 const cashRefundPool = config.cashRefundDatabaseUrl
   ? new pg.Pool({connectionString:config.cashRefundDatabaseUrl,max:2,idleTimeoutMillis:15_000,
     connectionTimeoutMillis:DB_TRANSACTION_LIMITS.poolAcquireMs})
@@ -17,10 +21,12 @@ const cashRefundPool = config.cashRefundDatabaseUrl
 // pg removes the broken client; the next request obtains a fresh connection.
 pool.on('error',()=>{/* no raw DB diagnostics or credentials in public logs */});
 cashRefundPool?.on('error',()=>{/* pool has already discarded the idle client */});
+commerceCapabilityPool?.on('error',()=>{/* pool has already discarded the idle client */});
 
 type TxOptions={isolation?:'REPEATABLE READ';readOnly?:boolean};
 async function transaction<T>(connection:pg.Pool,shopId:string,
-  handler:(tx:PoolClient)=>Promise<T>,options:TxOptions,refundExecutor:boolean):Promise<T>{
+  handler:(tx:PoolClient)=>Promise<T>,options:TxOptions,
+  executor:'refund'|'commerce'|null):Promise<T>{
   const client=await connection.connect();
   let commitInFlight=false;
   let discardClient=false;
@@ -39,19 +45,22 @@ async function transaction<T>(connection:pg.Pool,shopId:string,
        String(DB_TRANSACTION_LIMITS.lockMs)+'ms',
        String(DB_TRANSACTION_LIMITS.idleInTransactionMs)+'ms']
     );
-    if(refundExecutor){
+    if(executor){
       // A role name or caller-written app.shop_id is not proof of the HTTP actor.
       // The *separate LOGIN credential* (held server-side, never by ozzyl_app)
       // is the privilege boundary; this guard prevents accidental use of the
       // generic app credential, a superuser or the schema-owner connection.
+      const group=executor==='refund'?'ozzyl_cash_refund_executor':
+        'ozzyl_commerce_capability_writer';
       const role=await client.query<{allowed:boolean}>(
-        "SELECT session_user <> 'ozzyl_app' AND current_user = session_user "+
-        "AND pg_has_role(session_user,'ozzyl_cash_refund_executor','USAGE') "+
+        "SELECT session_user NOT IN ('ozzyl_app','ozzyl_owner') AND current_user = session_user "+
+        "AND pg_has_role(session_user,$1,'USAGE') "+
         "AND NOT r.rolsuper AND NOT r.rolbypassrls AND NOT r.rolcreaterole AS allowed "+
-        "FROM pg_roles r WHERE r.rolname=session_user");
+        "FROM pg_roles r WHERE r.rolname=session_user",[group]);
       if(role.rows[0]?.allowed!==true)
-        throw Object.assign(new Error('Cash refund executor identity unavailable'),
-          {code:'CASH_REFUND_EXECUTOR_UNAVAILABLE'});
+        throw Object.assign(new Error('Restricted commerce executor identity unavailable'),
+          {code:executor==='refund'?'CASH_REFUND_EXECUTOR_UNAVAILABLE':
+             'COMMERCE_CAPABILITY_EXECUTOR_UNAVAILABLE'});
     }
     await client.query("SELECT set_config('app.shop_id', $1, true)", [shopId]);
     const value=await handler(client);
@@ -84,7 +93,7 @@ async function transaction<T>(connection:pg.Pool,shopId:string,
 
 export async function scopedTx<T>(shopId:string,handler:(tx:PoolClient)=>Promise<T>,
   options:TxOptions={}):Promise<T>{
-  return transaction(pool,shopId,handler,options,false);
+  return transaction(pool,shopId,handler,options,null);
 }
 
 /** Owner-authenticated HTTP payout only: all writes are in one DB transaction. */
@@ -103,5 +112,23 @@ export async function scopedCashRefundTx<T>(shopId:string,handler:(tx:PoolClient
       config.cashRefundDatabaseUrl===config.ownerUrl)
     throw Object.assign(new Error('Cash refund executor target/role is not isolated'),
       {code:'CASH_REFUND_EXECUTOR_UNAVAILABLE'});
-  return transaction(cashRefundPool,shopId,handler,{},true);
+  return transaction(cashRefundPool,shopId,handler,{},'refund');
+}
+/** Opt-in settings command authority; no generic app, owner or refund executor fallback. */
+export async function scopedCommerceCapabilityTx<T>(
+  shopId:string,handler:(tx:PoolClient)=>Promise<T>):Promise<T>{
+  const configured=config.commerceCapabilityDatabaseUrl;
+  if(!commerceCapabilityPool||!configured)
+    throw Object.assign(new Error('Shop capability authority is not configured'),
+      {code:'COMMERCE_CAPABILITY_EXECUTOR_UNAVAILABLE'});
+  const app=new URL(config.databaseUrl),owner=new URL(config.ownerUrl),
+    writer=new URL(configured);
+  if(writer.protocol!==app.protocol||writer.hostname!==app.hostname||
+      writer.port!==app.port||writer.pathname!==app.pathname||
+      writer.username===app.username||writer.username===owner.username||
+      configured===config.databaseUrl||configured===config.ownerUrl||
+      configured===config.cashRefundDatabaseUrl)
+    throw Object.assign(new Error('Shop capability restricted DB login is unsafe'),
+      {code:'COMMERCE_CAPABILITY_EXECUTOR_UNAVAILABLE'});
+  return transaction(commerceCapabilityPool,shopId,handler,{},'commerce');
 }

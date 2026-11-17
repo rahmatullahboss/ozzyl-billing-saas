@@ -1,4 +1,6 @@
 import {commerceDeploymentEnabled} from '../shared/commerce-capability-policy.js';
+import {registerCommerceShopCapabilityRoutes} from './commerce-shop-capability-routes.js';
+import {shopCommerceCapabilityEnabled} from './commerce-shop-capability-authority.js';
 import Fastify, { type FastifyRequest } from 'fastify';
 import cookie from '@fastify/cookie';
 import rateLimit from '@fastify/rate-limit';
@@ -544,6 +546,9 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   if(process.env.OZZYL_G13_EVIDENCE_ENABLED==='1')registerG13ReconciliationRoutes(app);
   registerMedicineLookupRoutes(app); // Reference lookup only; Pharmacy dispensing remains OFF.
   registerCustomerRoutes(app,{requireShop,requireActive});
+  // Read-only status works while schema is not installed; writes need a
+  // dedicated restricted credential, owner authorization and 101 applied.
+  registerCommerceShopCapabilityRoutes(app);
   // A00-only optional registration: never enables transport or a gateway.
   // Dedicated SMS administration credential is independently verified per tx.
   if(process.env.OZZYL_POS_SMS_ADMIN_API_ENABLED==='true')
@@ -1767,7 +1772,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       }
       // Transactional SMS is a separately reviewed, disabled-by-default outbox.
       // This enqueue shares the original invoice/payment/stock transaction.
-      if(commerceDeploymentEnabled('TRANSACTIONAL_SMS','server',process.env))
+      if(await shopCommerceCapabilityEnabled(tx,shopId,'TRANSACTIONAL_SMS'))
         await enqueueSaleConfirmation(tx,shopId,billId);
       const output={id:billId,number:String(no).padStart(6,'0'),status:'POSTED',totalMinor:taxQuote.totalMinor,paidMinor:taxQuote.totalMinor,issuedAt:inv.rows[0].created_at,catalogSavedCount,
         ...(loyaltyEvidence?{loyalty:loyaltyEvidence}:{})};

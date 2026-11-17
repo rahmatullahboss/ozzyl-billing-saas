@@ -62,7 +62,8 @@ const noLoginRestoreRoles=[
   ['ozzyl_auth_control_writer',false],
   ['ozzyl_consent_writer',false],
   ['ozzyl_pos_sms_admin',false],
-  ['ozzyl_pos_sms_dispatcher',false]
+  ['ozzyl_pos_sms_dispatcher',false],
+  ['ozzyl_commerce_capability_writer',false]
 ] as const;
 const roleNames=noLoginRestoreRoles.map(([name])=>name);
 const rolesSql=`SELECT coalesce(jsonb_agg(jsonb_build_object(

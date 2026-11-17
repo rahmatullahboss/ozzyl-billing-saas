@@ -86,7 +86,10 @@ export const MIGRATION_FILES=[
   '097_electronics_serial.sql',
   '098_customer_invoice_nonrevoking_links.sql',
   '099_pos_transactional_sms.sql',
-  '100_pos_sms_restricted_roles.sql'
+  '100_pos_sms_restricted_roles.sql',
+  // A00 shop-authoritative, audited, default-off commerce module enrollment.
+  // Source candidate: requires installed-ledger reconciliation before rollout.
+  '101_commerce_shop_capability_authority.sql'
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.

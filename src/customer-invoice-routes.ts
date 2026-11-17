@@ -3,6 +3,7 @@
  * A00 owns route registration, numbered SQL, and post-sale/SMS orchestration.
  * Never log request bodies, tokens, hashes or returned URLs.
  */
+import {requireShopCommerceCapability} from './commerce-shop-capability-authority.js';
 import type {FastifyInstance,FastifyRequest} from 'fastify';
 import type {PoolClient} from 'pg';
 import {z} from 'zod';
@@ -227,6 +228,7 @@ export function registerCustomerInvoiceRoutes(app:FastifyInstance,deps:CustomerI
       const created=now(),expiry=new Date(created.getTime()+(ttl.ttlDays??30)*ONE_DAY);
       const value=await deps.scopedTx(shopId,async tx=>{
         if(!await authorizeInvoice(deps,tx,actor,shopId,invoiceId,created))return null;
+        await requireShopCommerceCapability(tx,shopId,'DIGITAL_INVOICE');
         const url=await issueCustomerInvoiceNotificationLink(
           tx,shopId,invoiceId,deps.appOrigin,created,ttl.ttlDays??30,actor.id);
         return {url,expiresAt:expiry.toISOString()};

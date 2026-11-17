@@ -13,9 +13,9 @@ const mus=[...historical,'087_unit.sql','088_snapshot.sql','090_pack.sql'];
 test('migration parser reads only the manifest, not unrelated filenames',()=>{
   const text=readFileSync(new URL('../src/migration-manifest.ts',import.meta.url),'utf8');
   const parsed=parseManifest(text);
-  assert.equal(parsed.length,86);
+  assert.equal(parsed.length,87);
   assert.equal(parsed[71],'086_auth_session_delete_lockdown.sql');
-  assert.equal(parsed.at(-1),'100_pos_sms_restricted_roles.sql');
+  assert.equal(parsed.at(-1),'101_commerce_shop_capability_authority.sql');
   assert.throws(()=>parseManifest('const migrations=[]'),/NOT_FOUND/);
 });
 

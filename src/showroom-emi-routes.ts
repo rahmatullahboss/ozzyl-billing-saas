@@ -3,6 +3,7 @@
  * A00 owns src/app.ts registration and shared finance route integration.
  */
 import {commerceDeploymentEnabled} from '../shared/commerce-capability-policy.js';
+import {requireShopCommerceCapability,shopCommerceCapabilityEnabled} from './commerce-shop-capability-authority.js';
 import type {FastifyInstance,FastifyRequest} from 'fastify';
 import {z} from 'zod';
 import {enqueuePostCollectionNotifications} from './pos-transactional-sms.js';
@@ -82,7 +83,10 @@ export function registerShowroomEmiRoutes(app:FastifyInstance,deps:ShowroomEmiRo
     const actor=await auth(req,shopId,deps,true);
     const data=create.parse(req.body);
     const result=await ownerWrite(actor,idem(req),'create:'+invoiceId,data,
-      tx=>createEmiPlan(tx,shopId,invoiceId,actor.id,data));
+      async tx=>{
+        await requireShopCommerceCapability(tx,shopId,'INSTALLMENTS');
+        return createEmiPlan(tx,shopId,invoiceId,actor.id,data);
+      });
     return reply.code(result.replayed?200:201).header('cache-control','private, no-store').send(result);
   });
   app.get('/api/shops/:shopId/showroom-emi',async(req,reply)=>{
@@ -146,7 +150,7 @@ export function registerShowroomEmiRoutes(app:FastifyInstance,deps:ShowroomEmiRo
       await getEmiInvoiceId(tx,shopId,planId);
       const canonical=await collectOrder(tx,shopId,actor.id,invoiceId,data);
       // Exactly once in the verified canonical collection transaction.
-      if(commerceDeploymentEnabled('TRANSACTIONAL_SMS','server',process.env)&&canonical.newPaymentId)
+      if(await shopCommerceCapabilityEnabled(tx,shopId,'TRANSACTIONAL_SMS')&&canonical.newPaymentId)
         await enqueuePostCollectionNotifications(tx,shopId,invoiceId,canonical.newPaymentId);
       const plan=await readEmiPlan(tx,shopId,planId);
       return {paymentId:canonical.newPaymentId,invoiceId,emi:plan};

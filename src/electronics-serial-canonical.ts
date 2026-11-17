@@ -4,6 +4,7 @@
  * physical stock, reservations or the original invoice.
  */
 import {commerceDeploymentEnabled} from '../shared/commerce-capability-policy.js';
+import {requireShopCommerceCapability} from './commerce-shop-capability-authority.js';
 import type {PoolClient} from 'pg';
 import {allocateSaleSerials,handoverAllocatedSerials,releaseAllocatedSerials,
   quarantineReturnedSerials,releaseInspectedReturnSerial,verifySerialBatch,
@@ -31,6 +32,10 @@ export async function allocateCanonicalInvoiceSerials(
  tx:Tx,shopId:string,actorId:string,lines:SerialLine[],reservedUntilHandover:boolean,saleAt:Date
 ){
  if(!serialPostingEnabled()){rejectIfOff(lines);return;}
+ // Fail closed for NEW allocations, including preexisting tracked product
+ // profiles; revocation must not erase pending historical return obligations.
+ if(lines.some(l=>l.serialNumbers?.length))
+   await requireShopCommerceCapability(tx,shopId,'SERIAL_TRACKING');
  for(const line of lines){
    if(!line.productId){
      if(line.serialNumbers?.length)fail('SERIAL_PRODUCT_REQUIRED');

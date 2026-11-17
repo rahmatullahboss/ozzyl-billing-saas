@@ -60,6 +60,25 @@ try {
   assert.equal(cashierAttempt.statusCode,403,'Cashier cannot create EMI');
   const crossShop=await send('POST','/api/shops/'+b.shopId+'/invoices/'+invoiceId+'/showroom-emi',b,terms,key());
   assert.ok([403,404].includes(crossShop.statusCode),'No cross-shop EMI');
+  const notEnrolled=await send('POST',emiRoute,a,terms,key());
+  assert.equal(notEnrolled.statusCode,403,
+    'Even the shop owner cannot create new EMI before shop opt-in: '+notEnrolled.body);
+  // Synthetic migration-owner fixture enrollment only in the disposable test.
+  // Restricted HTTP owner writer is certified separately by the 101 PG18 suite.
+  await admin.query('BEGIN');
+  try{
+    await admin.query("SELECT set_config('app.shop_id',$1,true)",[a.shopId]);
+    for(const cap of ['INSTALLMENTS','DIGITAL_INVOICE']){
+      const reason='Synthetic reviewed A00 ecommerce QA enrollment';
+      await admin.query(`INSERT INTO commerce_shop_capabilities
+        (shop_id,capability,enabled,version,changed_by,change_reason)
+        VALUES($1,$2,true,1,$3,$4)`,[a.shopId,cap,a.id,reason]);
+      await admin.query(`INSERT INTO commerce_capability_events
+        (shop_id,capability,version,enabled,actor_id,reason)
+        VALUES($1,$2,1,true,$3,$4)`,[a.shopId,cap,a.id,reason]);
+    }
+    await admin.query('COMMIT');
+  }catch(error){await admin.query('ROLLBACK');throw error;}
   const plan=await send('POST',emiRoute,a,terms,key());
   assert.equal(plan.statusCode,201,'EMI agreement: '+plan.body);
   assert.equal(plan.json().finances?.remainingDueMinor??plan.json().original?.financedMinor,400000);
@@ -68,6 +87,16 @@ try {
   const list=await send('GET',base+'/showroom-emi',a);
   assert.equal(list.statusCode,200,list.body);
   assert.equal(list.json().items.length,1);
+  // A shop can STOP creating new plans without escaping the obligation to
+  // collect/settle an existing financed invoice. Synthetic fixture only:
+  // the dedicated restricted command's audit/revocation is tested elsewhere.
+  await admin.query('BEGIN');
+  try{
+    await admin.query("SELECT set_config('app.shop_id',$1,true)",[a.shopId]);
+    await admin.query("UPDATE commerce_shop_capabilities SET enabled=false "+
+      "WHERE shop_id=$1 AND capability='INSTALLMENTS'",[a.shopId]);
+    await admin.query('COMMIT');
+  }catch(error){await admin.query('ROLLBACK');throw error;}
   const receipt=await send('POST',base+'/showroom-emi/'+planId+'/collections',a,
     {amountMinor:10000,method:'CASH',receivedOn:today},key());
   assert.equal(receipt.statusCode,200,'Canonical payment: '+receipt.body);

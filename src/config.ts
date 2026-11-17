@@ -17,6 +17,8 @@ export const config = {
   // Separate, non-superuser DB login explicitly granted the NOLOGIN payout executor role.
   // Never fall back to the generic app or schema-owner credentials.
   cashRefundDatabaseUrl: process.env.CASH_REFUND_DATABASE_URL ?? null,
+  // Separate restricted credential; never fall back to app, migration owner or refund executor.
+  commerceCapabilityDatabaseUrl: process.env.COMMERCE_CAPABILITY_DATABASE_URL ?? null,
   // Explicit server-only Dealer platform pool, never a fallback to POS DB login.
   dealerDatabaseUrl: process.env.DEALER_DATABASE_URL ?? null,
   dealerPlatformEnabled: process.env.DEALER_PLATFORM_ENABLED === 'true',

@@ -70,6 +70,22 @@ try{
  owner=new pg.Client({connectionString:ownerDb.toString()});await owner.connect();
  const actors={a:await seedActor('ownerA','OWNER'),b:await seedActor('ownerB','OWNER')};
  actors.cashier=await seedActor('cashierA','CASHIER',actors.a.shopId);
+  await owner.query('BEGIN');
+  try{
+    await owner.query("SELECT set_config('app.shop_id',$1,true)",[actors.a.shopId]);
+    for(const cap of ['INSTALLMENTS','DIGITAL_INVOICE']){
+      const reason='Synthetic optional commerce QA enrollment';
+      await owner.query(`INSERT INTO commerce_shop_capabilities
+        (shop_id,capability,enabled,version,changed_by,change_reason)
+        VALUES($1,$2,true,1,$3,$4)`,
+        [actors.a.shopId,cap,actors.a.id,reason]);
+      await owner.query(`INSERT INTO commerce_capability_events
+        (shop_id,capability,version,enabled,actor_id,reason)
+        VALUES($1,$2,1,true,$3,$4)`,
+        [actors.a.shopId,cap,actors.a.id,reason]);
+    }
+    await owner.query('COMMIT');
+  }catch(error){await owner.query('ROLLBACK');throw error;}
  const apiPort=await freePort(),webPort=await freePort();
  process.env.API_PORT=String(apiPort);process.env.WEB_PORT=String(webPort);
  const origin='http://127.0.0.1:'+webPort;

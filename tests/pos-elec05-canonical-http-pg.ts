@@ -31,6 +31,22 @@ try{
  const owner=await makeOwner('owner-A');
  const other=await makeOwner('owner-B');
  const cashier=await makeOwner('cashier-A',owner.shopId,'CASHIER');
+  // Synthetic, disposable owner enrollment. Restricted writer is tested
+  // independently in the capability authority HTTP/PG18 suite.
+  await admin.query('BEGIN');
+  try{
+    await admin.query("SELECT set_config('app.shop_id',$1,true)",[owner.shopId]);
+    const reason='Synthetic serial QA enrollment';
+    await admin.query("INSERT INTO commerce_shop_capabilities"+
+      "(shop_id,capability,enabled,version,changed_by,change_reason)"+
+      " VALUES($1,'SERIAL_TRACKING',true,1,$2,$3)",
+      [owner.shopId,owner.id,reason]);
+    await admin.query("INSERT INTO commerce_capability_events"+
+      "(shop_id,capability,version,enabled,actor_id,reason)"+
+      " VALUES($1,'SERIAL_TRACKING',1,true,$2,$3)",
+      [owner.shopId,owner.id,reason]);
+    await admin.query('COMMIT');
+  }catch(error){await admin.query('ROLLBACK');throw error;}
  const base='/api/shops/'+owner.shopId;
  const key=()=>randomUUID();
  const today=new Date(Date.now()+21600000).toISOString().slice(0,10);
@@ -49,6 +65,26 @@ try{
    active,track_stock,stock_on_hand,reserved_pieces,unit_code)
    VALUES($1,$2,$3,$4,50000,true,true,0,0,'PCS')`,
    [productId,owner.shopId,'ELEC05 Television','ELEC05-TV-QA']);
+ // A verified owner still CANNOT start serial intake without an opt-in
+ // preference, even when the global Serial deployment flag is enabled.
+ await admin.query('BEGIN');
+ try{
+   await admin.query("SELECT set_config('app.shop_id',$1,true)",[owner.shopId]);
+   await admin.query("UPDATE commerce_shop_capabilities SET enabled=false WHERE shop_id=$1 AND capability='SERIAL_TRACKING'",[owner.shopId]);
+   await admin.query('COMMIT');
+ }catch(e){await admin.query('ROLLBACK');throw e;}
+ const offProfile=await send('PUT',base+'/warranty/serial-profiles/'+productId,owner,{
+   manufacturer:'ACME Labs',brand:'ACME',model:'TV-X',serialTrackingEnabled:true,
+   brandWarrantyMonths:24,shopWarrantyMonths:12,brandTerms:'Mfg defect',
+   shopTerms:'Showroom service'
+ });
+ assert.equal(offProfile.statusCode,403,'Owner cannot enroll serial product while shop opt-out: '+offProfile.body);
+ await admin.query('BEGIN');
+ try{
+   await admin.query("SELECT set_config('app.shop_id',$1,true)",[owner.shopId]);
+   await admin.query("UPDATE commerce_shop_capabilities SET enabled=true WHERE shop_id=$1 AND capability='SERIAL_TRACKING'",[owner.shopId]);
+   await admin.query('COMMIT');
+ }catch(e){await admin.query('ROLLBACK');throw e;}
  // Only empty physical stock can opt-in.
  await check(send('PUT',base+'/warranty/serial-profiles/'+productId,owner,{
    manufacturer:'ACME Labs',brand:'ACME',model:'TV-X',serialTrackingEnabled:true,
