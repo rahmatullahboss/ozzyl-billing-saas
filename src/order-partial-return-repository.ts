@@ -5,6 +5,17 @@ import {orderFail,recheckOrderActor,type OrderTx} from './order-delivery-reposit
 import {applyPartialOrderReturnStock} from './order-stock-engine.js';
 
 type Input=Extract<z.infer<typeof orderReturnInput>,{scope:'PARTIAL_ITEMS'}>;
+
+/** Internal-only G10 split, NOT part of the public return API schema.
+ * A00 must certify the forward-only split migration and independent executor.
+ */
+export type G10RestrictedCashSplit={
+  internalCreditMinor:number;
+  physicallyDisbursedCashMinor:number;
+  cashShiftId:string;
+  ownerConfirmedPhysicalHandover:true;
+  cashReference:string;
+};
 const MAX=BigInt(Number.MAX_SAFE_INTEGER);
 function mills(value:string):bigint{
   if(!/^(?:0|[1-9]\d{0,8})(?:\.\d{1,3})?$/.test(value))
@@ -23,7 +34,7 @@ const asQuantity=(m:bigint)=>String(m/1000n)+(m%1000n===0n?'':'.'+String(m%1000n
  * Credit is allocated from the original discounted line totals, not arbitrary
  * operator-entered money. Optional manual refund is never a provider transfer.
  */
-export async function returnPartialTrackedOrder(tx:OrderTx,actor:ShopActor,id:string,body:Input){
+export async function returnPartialTrackedOrder(tx:OrderTx,actor:ShopActor,id:string,body:Input,g10Split?:G10RestrictedCashSplit){
   await recheckOrderActor(tx,actor,true,true);
   const shop=actor.shopId;
   const invoiceQuery=await tx.query(
@@ -132,6 +143,28 @@ export async function returnPartialTrackedOrder(tx:OrderTx,actor:ShopActor,id:st
     orderFail('OVER_REFUND','প্রকৃত পাওনা বা ফেরতের credit-এর বেশি টাকা দেওয়া যাবে না');
   if((refund>0n&&!body.method)||(refund===0n&&(body.method||body.reference)))
     orderFail('RETURN_REFUND_METHOD','টাকা ফেরত হলে manual method, credit-only হলে method নয়',422);
+  if(g10Split){
+    const internal=BigInt(g10Split.internalCreditMinor);
+    const cash=BigInt(g10Split.physicallyDisbursedCashMinor);
+    if(String(body.method)!=='EXCHANGE_CREDIT'||internal<=0n||cash<=0n||
+       internal+cash!==credit||refund!==credit||
+       !Number.isSafeInteger(g10Split.internalCreditMinor)||
+       !Number.isSafeInteger(g10Split.physicallyDisbursedCashMinor)||
+       g10Split.ownerConfirmedPhysicalHandover!==true||
+       !/^[0-9a-fA-F-]{36}$/.test(g10Split.cashShiftId)||
+       typeof g10Split.cashReference!=='string'||
+       g10Split.cashReference.trim().length<1||
+       g10Split.cashReference.trim().length>120)
+      orderFail('G10_CASH_SPLIT_INVALID','Exchange cash split evidence invalid',409);
+    const ident=await tx.query<{allowed:boolean}>(`SELECT
+      session_user<>'ozzyl_app' AND session_user=current_user
+      AND NOT r.rolsuper AND NOT r.rolbypassrls AND NOT r.rolcreaterole
+      AND pg_has_role(session_user,'ozzyl_exchange_writer','USAGE')
+      AND pg_has_role(session_user,'ozzyl_cash_refund_executor','USAGE')
+      AS allowed FROM pg_roles r WHERE r.rolname=session_user`);
+    if(ident.rows[0]?.allowed!==true)
+      orderFail('G10_SPLIT_EXECUTOR_REQUIRED','Dedicated restricted refund executor required',403);
+  }
   const adjusted=total-oldCredit-credit,netReceived=paid-oldRefund-refund;
   if(netReceived<0n||adjusted<netReceived)
     orderFail('NEGATIVE_DUE','অর্থ ফেরত ছাড়া credit দিলে গ্রাহকের অতিরিক্ত জমা তৈরি হবে; সমন্বয় করুন');
@@ -147,15 +180,39 @@ export async function returnPartialTrackedOrder(tx:OrderTx,actor:ShopActor,id:st
   const returnId=event.rows[0].id as string;
   const stock=await applyPartialOrderReturnStock(tx,shop,id,returnId,actor.id,effects);
   let refundId:string|null=null;
+  let physicalCashRefundId:string|null=null;
+  let physicalCashPayoutId:string|null=null;
   if(refund>0n){
     const cash=await tx.query(
       `INSERT INTO refund_records
        (shop_id,invoice_id,actor_user_id,original_cashier_user_id,
         partial_return_id,amount_minor,method,reason,reference)
        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
-      [shop,id,actor.id,inv.cashier_user_id,returnId,refund.toString(),
+      [shop,id,actor.id,inv.cashier_user_id,returnId,(g10Split?g10Split.internalCreditMinor:refund).toString(),
         body.method,body.reason,body.reference??null]);
     refundId=cash.rows[0].id;
+    if(g10Split){
+      const splitCash=await tx.query<{id:string}>(`INSERT INTO refund_records
+        (shop_id,invoice_id,actor_user_id,original_cashier_user_id,
+         partial_return_id,amount_minor,method,reason,reference)
+        VALUES($1,$2,$3,$4,$5,$6,'CASH',$7,$8) RETURNING id`,
+        [shop,id,actor.id,inv.cashier_user_id,returnId,
+          g10Split.physicallyDisbursedCashMinor,body.reason,
+          g10Split.cashReference.trim()]);
+      physicalCashRefundId=splitCash.rows[0]?.id??null;
+      if(!physicalCashRefundId)
+        orderFail('G10_CASH_REFUND_NOT_RECORDED','Physical cash refund source missing');
+      const payout=await tx.query<{payout_id:string;event_id:string}>(
+        `SELECT payout_id,event_id FROM confirm_physical_cash_refund(
+          $1,$2,$3,$4,$5,$6,$7)`,
+        [shop,physicalCashRefundId,g10Split.cashShiftId,actor.id,
+          g10Split.physicallyDisbursedCashMinor,body.reason,
+          g10Split.cashReference.trim()]);
+      if(payout.rowCount!==1||!payout.rows[0]?.payout_id||
+         payout.rows[0].payout_id!==payout.rows[0].event_id)
+        orderFail('G10_PHYSICAL_PAYOUT_MISMATCH','Cash drawer payout evidence missing');
+      physicalCashPayoutId=payout.rows[0].payout_id;
+    }
   }
   if(allReturned){
     const changed=await tx.query(
@@ -188,7 +245,9 @@ export async function returnPartialTrackedOrder(tx:OrderTx,actor:ShopActor,id:st
     adjustedTotalMinor:minor(adjusted),netReceivedMinor:minor(netReceived),
     dueMinor:minor(due),refundId,method:body.method??null,reference:body.reference??null,
     recordedAt:new Date(event.rows[0].recorded_at).toISOString(),
-    recordedOnly:refund>0n,externalReversalExecuted:false,
+    recordedOnly:refund>0n&&!g10Split,externalReversalExecuted:false,
+    physicalCashRefundId,physicalCashPayoutId,
+    physicallyDisbursedCashMinor:g10Split?.physicallyDisbursedCashMinor??0,
     effects:stock.effects,allReturned};
   await tx.query(
     'INSERT INTO audit_events(shop_id,user_id,action,target_id,detail) VALUES($1,$2,$3,$4,$5::jsonb)',

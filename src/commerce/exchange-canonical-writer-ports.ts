@@ -67,8 +67,10 @@ type Product={
   unit_price_minor:string;
 };
 type Context={original:Original;line:Line;replacement:Product;credit:bigint;
-  previousCredit:bigint;expectedNet:bigint;shopId:string;collected:bigint;collectionMethod:OrderPaymentMethod|null;
-  refundId?:string;returnId?:string;replacementId?:string;creditPaymentId?:string;
+  applied:bigint;physicalCashDue:bigint;previousCredit:bigint;expectedNet:bigint;
+  shopId:string;collected:bigint;collectionMethod:OrderPaymentMethod|null;
+  refundId?:string;physicalCashRefundId?:string;physicalCashPayoutId?:string;
+  returnId?:string;replacementId?:string;creditPaymentId?:string;
   collectionPaymentIds?:string[]};
 
 /** Only trust the exact restricted LOGIN—not an HTTP body or app-role GUC. */
@@ -96,8 +98,8 @@ export function createCanonicalExchangeWriterPorts():ExistingExchangeWriterPorts
     async readLockedEvidence(tx,actor,body):Promise<LockedExchangeEvidence>{
       await assertG10ExecutorTx(tx);
       if(actor.role!=='OWNER')throw new G10PortError('G10_OWNER_ONLY',403);
-      if(price(body.recordedManualRefundNowMinor)>0n)
-        throw new G10PortError('G10_SPLIT_REFUND_WRITER_NOT_CERTIFIED');
+      // The full physical CASH split is checked below against server-priced
+      // discounted return credit and actual canonical drawer evidence.
       // One original invoice lock is the serialization anchor for all
       // concurrent requests with distinct idempotency keys.
       const r=await tx.query<Original>(`SELECT id,status,tracked_order,
@@ -206,16 +208,31 @@ export function createCanonicalExchangeWriterPorts():ExistingExchangeWriterPorts
         description:product.name,quantity:body.intent.replacementQuantity,
         unitPriceMinor:n(price(product.unit_price_minor))
       }]).totalMinor);
-      if(replacementTotal<credit)
-        throw new G10PortError('G10_SMALLER_REPLACEMENT_NEEDS_SPLIT_REFUND');
+      const applied=replacementTotal<credit?replacementTotal:credit;
+      const physicalCashDue=credit-applied;
+      const proposedCash=price(body.recordedManualRefundNowMinor);
+      if(proposedCash!==physicalCashDue)
+        throw new G10PortError('G10_CASH_REFUND_AMOUNT_MISMATCH');
+      if(physicalCashDue>0n){
+        if(!body.physicalCashShiftId||
+           body.ownerConfirmedPhysicalCashHandover!==true||
+           !body.physicalCashRefundReference||
+           replacementTotal===0n)
+          throw new G10PortError('G10_OWNER_CASH_HANDOVER_REQUIRED',422);
+      }else if(body.physicalCashShiftId||
+          body.ownerConfirmedPhysicalCashHandover||
+          body.physicalCashRefundReference)
+        throw new G10PortError('G10_NO_CASH_REFUND_EXPECTED',422);
       const received=price(body.collectedNowMinor);
       const method=body.collectionMethod??null;
       if((received>0n&&!method)||(received===0n&&method))
         throw new G10PortError('G10_PAYMENT_METHOD_REQUIRED',422);
       if(method&& !['CASH','MANUAL_MOBILE','MANUAL_BANK'].includes(method))
         throw new G10PortError('G10_PAYMENT_METHOD_INVALID',422);
-      if(received>replacementTotal-credit)
+      if(received>replacementTotal-applied)
         throw new G10PortError('G10_OVER_COLLECTION');
+      if(physicalCashDue>0n&&(received!==0n||method))
+        throw new G10PortError('G10_DOWNGRADE_CANNOT_COLLECT',422);
       const originalDelivered=quantityToBaseUnits(line.delivered_quantity,line.unit_code);
       const previouslyReturnedBase=quantityToBaseUnits(decimalMills(previousQty),line.unit_code);
       const evidence:LockedExchangeEvidence={
@@ -235,7 +252,8 @@ export function createCanonicalExchangeWriterPorts():ExistingExchangeWriterPorts
         originalInvoiceLocked:true,replacementStockLocked:true,
         taxEnabled:false,replacementCouponUnsupported:true,actualOriginalCoupon:false
       };
-      byTx.set(tx,{original,line,replacement:product,credit,previousCredit,expectedNet:replacementTotal,
+      byTx.set(tx,{original,line,replacement:product,credit,applied,
+        physicalCashDue,previousCredit,expectedNet:replacementTotal,
         shopId:actor.shopId,collected:received,collectionMethod:method});
       return evidence;
     },
@@ -253,12 +271,26 @@ export function createCanonicalExchangeWriterPorts():ExistingExchangeWriterPorts
           inspected:body.originalReturnInspected,
           restockable:body.returnRestockable}]
       };
+      const split=ctx.physicalCashDue>0n?{
+        internalCreditMinor:n(ctx.applied),
+        physicallyDisbursedCashMinor:n(ctx.physicalCashDue),
+        cashShiftId:body.physicalCashShiftId!,
+        ownerConfirmedPhysicalHandover:true as const,
+        cashReference:body.physicalCashRefundReference!
+      }:undefined;
       const result=await returnPartialTrackedOrder(tx,actor,ctx.original.id,
-        raw as unknown as Parameters<typeof returnPartialTrackedOrder>[3]);
+        raw as unknown as Parameters<typeof returnPartialTrackedOrder>[3],split);
       if(!result.refundId||result.creditMinor!==n(ctx.credit)||
          result.refundAmountMinor!==n(ctx.credit))
         throw new G10PortError('G10_RETURN_WRITER_RECEIPT_MISMATCH');
       ctx.returnId=result.returnId;ctx.refundId=result.refundId;
+      if(split){
+        if(!result.physicalCashRefundId||!result.physicalCashPayoutId||
+           result.physicallyDisbursedCashMinor!==n(ctx.physicalCashDue))
+          throw new G10PortError('G10_PHYSICAL_CASH_EVIDENCE_MISSING');
+        ctx.physicalCashRefundId=result.physicalCashRefundId;
+        ctx.physicalCashPayoutId=result.physicalCashPayoutId;
+      }
       return {returnEventId:result.returnId,creditMinor:String(result.creditMinor),
         originalInvoiceId:ctx.original.id};
     },
@@ -268,7 +300,7 @@ export function createCanonicalExchangeWriterPorts():ExistingExchangeWriterPorts
         price(expectedTotal)!==ctx.expectedNet)
         throw new G10PortError('G10_RETURN_MUST_PRECEDE_CHECKOUT');
       const paid=[{
-        amountMinor:n(ctx.credit),method:CREDIT,receivedOn:today(),
+        amountMinor:n(ctx.applied),method:CREDIT,receivedOn:today(),
         reference:'G10_NONCASH_INTERNAL_CREDIT'
       }];
       if(ctx.collected>0n&&ctx.collectionMethod)
@@ -287,7 +319,7 @@ export function createCanonicalExchangeWriterPorts():ExistingExchangeWriterPorts
       if(order.order.totalMinor!==n(ctx.expectedNet))
         throw new G10PortError('G10_REPLACEMENT_PRICE_CHANGED');
       const creditPay=order.payments.filter(p=>String(p.method)==='EXCHANGE_CREDIT');
-      if(creditPay.length!==1||creditPay[0].amountMinor!==n(ctx.credit))
+      if(creditPay.length!==1||creditPay[0].amountMinor!==n(ctx.applied))
         throw new G10PortError('G10_PAYMENT_WRITER_RECEIPT_MISMATCH');
       ctx.replacementId=order.order.invoiceId;
       ctx.creditPaymentId=creditPay[0].id;
@@ -300,23 +332,60 @@ export function createCanonicalExchangeWriterPorts():ExistingExchangeWriterPorts
       if(!ctx.returnId||!ctx.refundId||!ctx.replacementId||!ctx.creditPaymentId||
         ctx.returnId!==params.postedReturn.returnEventId||
         ctx.replacementId!==params.replacement.replacementInvoiceId||
-        price(params.internalCreditMinor)!==ctx.credit||
-        price(params.manualRefundDueMinor)!==0n||
-        price(params.additionalCollectionMinor)!==ctx.expectedNet-ctx.credit)
+        price(params.internalCreditMinor)!==ctx.applied||
+        price(params.manualRefundDueMinor)!==ctx.physicalCashDue||
+        price(params.additionalCollectionMinor)!==ctx.expectedNet-ctx.applied)
         throw new G10PortError('G10_SETTLEMENT_EVIDENCE_INVALID');
+      if(ctx.physicalCashDue>0n){
+        if(!ctx.physicalCashRefundId||!ctx.physicalCashPayoutId)
+          throw new G10PortError('G10_PHYSICAL_CASH_EVIDENCE_MISSING');
+        const proof=await tx.query<{refund_minor:string;payout_minor:string;drawer_minor:string}>(`
+          SELECT r.amount_minor::text AS refund_minor,
+            p.amount_minor::text AS payout_minor,
+            d.amount_minor::text AS drawer_minor
+          FROM refund_records r
+          JOIN cash_refund_payouts p ON p.shop_id=r.shop_id
+            AND p.refund_record_id=r.id
+          JOIN cash_drawer_events d ON d.shop_id=p.shop_id AND d.id=p.id
+            AND d.event_kind='CASH_REFUND'
+          WHERE r.shop_id=$1 AND r.id=$2 AND r.invoice_id=$3
+            AND r.partial_return_id=$4 AND r.method='CASH'
+            AND p.id=$5`,
+          [actor.shopId,ctx.physicalCashRefundId,ctx.original.id,
+            ctx.returnId,ctx.physicalCashPayoutId]);
+        if(proof.rowCount!==1||
+           price(proof.rows[0].refund_minor)!==ctx.physicalCashDue||
+           price(proof.rows[0].payout_minor)!==ctx.physicalCashDue||
+           price(proof.rows[0].drawer_minor)!==ctx.physicalCashDue)
+          throw new G10PortError('G10_CASH_DRAWER_EVIDENCE_MISMATCH');
+      }
       const receipt=await tx.query<{id:string}>(`
         INSERT INTO g10_exchange_allocations
           (shop_id,original_invoice_id,original_return_id,original_refund_id,
            replacement_invoice_id,replacement_payment_id,actor_user_id,allocated_minor)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
         [actor.shopId,ctx.original.id,ctx.returnId,ctx.refundId,
-          ctx.replacementId,ctx.creditPaymentId,actor.id,ctx.credit.toString()]);
+          ctx.replacementId,ctx.creditPaymentId,actor.id,ctx.applied.toString()]);
       if(receipt.rowCount!==1)
         throw new G10PortError('G10_ALLOCATION_NOT_PERSISTED');
-      return {internalCreditAppliedMinor:ctx.credit.toString(),
+      if(ctx.physicalCashDue>0n){
+        const linked=await tx.query(`INSERT INTO g10_exchange_cash_refund_links
+          (shop_id,allocation_id,original_return_id,cash_refund_id,
+           physical_payout_id,physically_disbursed_minor)
+          VALUES($1,$2,$3,$4,$5,$6)`,
+          [actor.shopId,receipt.rows[0].id,ctx.returnId,
+            ctx.physicalCashRefundId,ctx.physicalCashPayoutId,
+            ctx.physicalCashDue.toString()]);
+        if(linked.rowCount!==1)
+          throw new G10PortError('G10_PHYSICAL_REFUND_LINK_MISSING');
+      }
+      return {internalCreditAppliedMinor:ctx.applied.toString(),
         collectedNowMinor:ctx.collected.toString(),
-        recordedManualRefundNowMinor:'0',collectionEventIds:ctx.collectionPaymentIds??[],
-        refundEventIds:[]};
+        recordedManualRefundNowMinor:ctx.physicalCashDue.toString(),
+        collectionEventIds:ctx.collectionPaymentIds??[],
+        refundEventIds:ctx.physicalCashRefundId?[ctx.physicalCashRefundId]:[],
+        physicalCashPayoutId:ctx.physicalCashPayoutId,
+        physicallyDisbursedCashMinor:ctx.physicalCashDue.toString()};
     }
   };
 }
