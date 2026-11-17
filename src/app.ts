@@ -40,6 +40,7 @@ import {registerScaleRoutes} from './commerce/mus04-scale-routes.js';
 import {registerPharmacyBatchRoutes} from './pharmacy/batch-routes.js';
 import {validateScaleInvoiceLineTx} from './commerce/mus04-scale-scan.js';
 import {expandMixedBundleCheckoutTx} from './commerce/mus03-bundle-expansion.js';
+import {couponLinesFromCanonicalCheckout,CouponCanonicalMoneyError} from './commerce/mus-g11-coupon-canonical-lines.js';
 import {registerMarketingConsentRoutes} from './marketing-consent-routes.js';
 import {registerG11CampaignPreviewRoutes} from './g11-campaign-preview-routes.js';
 import {registerG11CampaignDraftRoutes} from './g11-campaign-draft-routes.js';
@@ -1445,8 +1446,8 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     if(body.loyaltyRedeemPoints&&body.loyaltyPricingMode!=='POINTS')
       bad('LOYALTY_POINTS_MODE_REQUIRED','পয়েন্ট রিডিম মোড নির্বাচন করুন',422);
     const bundleRequested=body.lines.some(line=>line.bundleRecipeId!==undefined);
-    if(bundleRequested&&(body.discount||body.couponCode||loyaltySelected))
-      bad('BUNDLE_PRICE_COMBINATION_PENDING','Bundle-এর সঙ্গে Coupon/Discount/Loyalty এখনও একসঙ্গে নয়',422);
+    if(bundleRequested&&(body.discount||loyaltySelected))
+      bad('BUNDLE_PRICE_COMBINATION_PENDING','Bundle-এর সঙ্গে Manual Discount/Loyalty এখনও একসঙ্গে নয়',422);
     const saveRequested=body.lines.some(line=>line.saveToCatalog===true);
     if(body.lines.some(l=>l.sellingUnitId&&(l.saveToCatalog||!l.productId)))
       bad('SELLING_UNIT_PRODUCT_REQUIRED','বিক্রয় ইউনিটের জন্য ক্যাটালগ পণ্য প্রয়োজন',422);
@@ -1544,6 +1545,16 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       let couponClaim:{offerId:string;discountMinor:string}|null=null;
       if(body.couponCode){
         if(customer===null)throw new HttpError(422,'G11_COUPON_REQUIRES_CUSTOMER','গ্রাহকের পরিচয় নেই');
+        // Scoped coupon lines are server-expanded and server-priced: never use
+        // browser bundle placeholders or old cart amounts as eligibility facts.
+        let couponTargetLines;
+        try{
+          couponTargetLines=couponLinesFromCanonicalCheckout(effectiveLines,computed.lines,computed.totalMinor);
+        }catch(error){
+          if(error instanceof CouponCanonicalMoneyError)
+            bad(error.code,'বিলের লাইনের পরিমাণ ও কুপন হিসাব মিলছে না',409);
+          throw error;
+        }
         const quote=await quoteG11CouponInCheckoutTx(tx,{
           userId:actor.id,shopId,role:actor.role
         },{
@@ -1553,10 +1564,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
           // Resolve targeting from the already calculated canonical bill lines.
           // The coupon repository locks and validates category/product identity
           // inside this transaction; the browser never supplies eligible money.
-          authoritativeLines:computed.lines.map((line,i)=>({
-            productId:body.lines[i].productId??null,
-            lineTotalMinor:String(line.lineTotalMinor)
-          })),
+          authoritativeLines:couponTargetLines,
           existingManualDiscountMinor:'0'
         });
         if(!quote.quote.eligible)
