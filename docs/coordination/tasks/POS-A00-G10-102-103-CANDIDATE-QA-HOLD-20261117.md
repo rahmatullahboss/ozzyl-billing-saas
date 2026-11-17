@@ -69,6 +69,18 @@ commit `cfbbeb0c2fd0a63368b62ece45e2615ca15ba5f6`:
 - Latest combined Android emulator `android-real` PASS: **2/2** actual
   Fastify/HTTPS/PG18 instrumentations, three synthetic invoices, two shops,
   three users, cross-tenant and cashier denial; random PG18 cleanup PASS.
+- Additional real-source G10/RI06 margin, daily/monthly, physical COGS
+  source proof, historical revenue and CSV reports: **94 PASS / 0 FAIL /
+  0 SKIP** across thirteen focused test files.
+- Native disposable QA on this source: shard 1 **239 PASS / 0 FAIL /
+  6 SKIP**, with snapshot/restore and cleanup verified. Subsequent shard
+  invocation did not start because another concurrently running A00 QA
+  container held the fixed, guarded `127.0.0.1:55492` port. The runner
+  correctly refused another process and did not touch it. **Do not claim
+  full six-shard exact-head certification** from shard 1 alone; the
+  upstream PR88 source previously reported six-shard **1313/0/30**.
+  This branch changes no application runtime code; only SQL candidates,
+  a pure gate, QA runner and documentation.
 
 ### Release HOLD — cannot be approved from this branch
 
