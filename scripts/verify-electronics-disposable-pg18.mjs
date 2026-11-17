@@ -13,6 +13,7 @@
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {randomBytes} from 'node:crypto';
+import {existsSync} from 'node:fs';
 import {createServer} from 'node:net';
 import pg from 'pg';
 
@@ -25,10 +26,11 @@ const suites=Object.freeze({
   capability:['OZZYL_A00_CAPABILITY_PG_QA','tests/a00-commerce-shop-capability-pg.test.ts'],
   serial:['OZZYL_ELEC05_PG_QA','tests/pos-elec05-canonical-pg.test.ts'],
   sms:['POS_SMS_PG_TEST','tests/pos-sms-e2e-pg.test.ts'],
-  elec06:['OZZYL_ELEC06_QA_LOCAL_ONLY','tests/pos-elec06-chromium-pg-qa.mjs']
+  elec06:['OZZYL_ELEC06_QA_LOCAL_ONLY','tests/pos-elec06-chromium-pg-qa.mjs'],
+  'android-real':['OZZYL_A00_ANDROID_REAL_QA','scripts/verify-android-real-fastify.mjs']
 });
 if(!Object.hasOwn(suites,suite)&&!nativeShard){
-  console.error('Use migration, capability, serial, sms, elec06, native-1..6 or native-5a/5b/6a/6b');
+  console.error('Use migration, capability, serial, sms, elec06, android-real, native-1..6 or native-5a/5b/6a/6b');
   process.exit(2);
 }
 // Managed development terminals may set CI=1. A deliberate one-shot opt-in
@@ -36,6 +38,12 @@ if(!Object.hasOwn(suites,suite)&&!nativeShard){
 if(process.env.NODE_ENV==='production'||process.env.GITHUB_ACTIONS||
    process.env.OZZYL_ELECTRONICS_DISPOSABLE_QA!=='YES')
   throw Error('LOCAL_QA_EXPLICIT_OPT_IN_REQUIRED');
+// Android's Capacitor Gradle plugin bindings are generated locally, not present
+// in fresh Git worktrees. Fail BEFORE creating any disposable database instead
+// of misreporting the missing cordova.variables.gradle as an Android failure.
+if(suite==='android-real'&&!existsSync(
+  'android/capacitor-cordova-android-plugins/cordova.variables.gradle'))
+  throw Error('ANDROID_REAL_CAPACITOR_SYNC_REQUIRED: run npm run mobile:android:sync first');
 const label='ozzyl.qa=electronics-disposable';
 const name='ozzyl-elec-pg18-'+randomBytes(5).toString('hex');
 const qaMailName='ozzyl-elec-mail-'+randomBytes(5).toString('hex');
@@ -109,6 +117,8 @@ try{
     AUTH_CONTROL_DATABASE_URL:'',
     AUTH_SESSION_DATABASE_URL:'',
     CASH_REFUND_DATABASE_URL:'',
+    COMMERCE_CAPABILITY_DATABASE_URL:'',
+    G10_EXCHANGE_DATABASE_URL:'',
     CONSENT_WRITER_DATABASE_URL:'',
     DEALER_DATABASE_URL:'',
     OZZYL_SHOWROOM_EMI_ENABLED:'false',
@@ -121,9 +131,11 @@ try{
     ...(nativeShard?.[2]?{OZZYL_RETAIL_NATIVE_QA_PART:nativeShard[2].toUpperCase()}:{}),
     [flag]:nativeShard ? nativeShard[1]+'/6' : 'YES',
     ORDER_AGENT01_QA_PORT:'55492'};
-  const args=(suite==='elec06'||nativeShard)?['--import','tsx',path]:['--import','tsx','--test',path];
+  const args=(suite==='elec06'||suite==='android-real'||nativeShard)?
+     ['--import','tsx',path]:['--import','tsx','--test',path];
   const result=spawnSync(process.execPath,args,{
-    cwd:process.cwd(),env,encoding:'utf8',timeout:110000,maxBuffer:5*1024*1024
+    cwd:process.cwd(),env,encoding:'utf8',timeout:110000,
+    maxBuffer:5*1024*1024
   });
   const out=String(result.stdout??'');
   const summary=out.split('\n').filter(s=>/^(# pass|# fail|# skipped|not ok|ok [0-9]+|# Subtest:|ELEC06_(PASS|FAIL|SETUP_FAIL))/.test(s));
@@ -144,6 +156,21 @@ try{
       assert.match(out,/ISOLATED RETAIL QA: PASS/,'Full isolated QA shard must complete');
       assert.match(out,/# pass [1-9]/,'Full QA must execute real tests');
       assert.match(out,/# fail 0/,'Full QA shard must have no failure');
+    }else if(suite==='android-real'){
+      const resultLine=out.split('\n').find(line=>
+        line.includes('"status":"ANDROID_REAL_FASTIFY_QA_PASS"'));
+      assert.ok(resultLine,'Actual Android emulator HTTP + isolated Fastify/PG18 must pass');
+      const evidence=JSON.parse(resultLine);
+      assert.equal(evidence.androidInstrumented,'2/2',
+        'Both real native Android integration tests must execute');
+      assert.equal(evidence.postedInvoices,3,
+        'Owner, cashier and React Android UI must commit three exact invoices');
+      assert.equal(evidence.verifiedUsers,3);
+      assert.equal(evidence.isolatedShops,2);
+      assert.equal(evidence.noProductionChanges,true);
+      assert.match(out,/PASS disposed QA database/,
+        'Android real Fastify synthetic DB must be removed');
+      console.log('A00_ANDROID_REAL_FASTIFY_EVIDENCE '+JSON.stringify(evidence));
     }else if(suite==='elec06'){
       const accepted=out.match(/ELEC06_PASS /g)?.length??0;
       assert.ok(accepted>=10,'Chromium + PG18 must pass at least 10 real checks');

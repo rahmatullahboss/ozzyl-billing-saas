@@ -21,6 +21,10 @@ const cwd=process.cwd();
 const device=process.env.OZZYL_ANDROID_QA_EMULATOR??'emulator-5560';
 assert.match(device,/^emulator-[0-9]{4}$/);
 assert.notEqual(process.env.NODE_ENV,'production');
+assert.equal(process.env.OZZYL_A00_ANDROID_REAL_QA,'YES',
+  'Android real Fastify test requires explicit disposable-only opt-in');
+assert.equal(process.env.OZZYL_ELECTRONICS_DISPOSABLE_QA,'YES',
+  'Android billing test must use the labeled temporary PG18 wrapper');
 const owner=new URL(config.ownerUrl),app=new URL(config.databaseUrl);
 for(const u of [owner,app]){
   assert.equal(u.hostname,'127.0.0.1');
