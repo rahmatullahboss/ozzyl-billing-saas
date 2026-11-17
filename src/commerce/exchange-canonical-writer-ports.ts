@@ -47,6 +47,7 @@ const mills=(raw:string)=>{
   return BigInt(w)*1000n+BigInt(f.padEnd(3,'0'));
 };
 const today=()=>new Date(Date.now()+6*3600_000).toISOString().slice(0,10);
+const decimalMills=(m:bigint)=>String(m/1000n)+(m%1000n===0n?'':'.'+String(m%1000n).padStart(3,'0').replace(/0+$/,''));
 export class G10PortError extends Error{
   constructor(readonly code:string,readonly statusCode=409){super(code);}
 }
@@ -66,7 +67,7 @@ type Product={
   unit_price_minor:string;
 };
 type Context={original:Original;line:Line;replacement:Product;credit:bigint;
-  expectedNet:bigint;shopId:string;collected:bigint;collectionMethod:OrderPaymentMethod|null;
+  previousCredit:bigint;expectedNet:bigint;shopId:string;collected:bigint;collectionMethod:OrderPaymentMethod|null;
   refundId?:string;returnId?:string;replacementId?:string;creditPaymentId?:string;
   collectionPaymentIds?:string[]};
 
@@ -132,15 +133,15 @@ export function createCanonicalExchangeWriterPorts():ExistingExchangeWriterPorts
       const qty=mills(line.quantity),returned=mills(body.intent.returnedQuantity);
       if(qty<=0n||returned<=0n||returned>qty)
         throw new G10PortError('G10_RETURN_QUANTITY');
-      const credit=net*returned/qty;
-      if(credit<=0n)throw new G10PortError('G10_ZERO_CREDIT_UNSUPPORTED');
-      // Preflight + canonical partial writer both check cumulative returns.
-      const past=await tx.query<{qty:string;credit:string}>(`
+      // Aggregate only this sold line: prior return batches across OTHER lines
+      // must not steal its remaining physical quantity or discounted credit.
+      const past=await tx.query<{qty:string;credit:string;received:string}>(`
         SELECT COALESCE(SUM(l.quantity),0)::text AS qty,
-          COALESCE(SUM(l.credit_minor),0)::text AS credit
+          COALESCE(SUM(l.credit_minor),0)::text AS credit,
+          COALESCE(SUM(l.received_quantity),0)::text AS received
         FROM invoice_order_partial_return_lines l
-        WHERE l.shop_id=$1 AND l.invoice_id=$2`,
-        [actor.shopId,original.id]);
+        WHERE l.shop_id=$1 AND l.invoice_id=$2 AND l.invoice_line_id=$3`,
+        [actor.shopId,original.id,line.id]);
       const previous=await tx.query<{amount:string;refund:string}>(`
         SELECT (SELECT COALESCE(SUM(credit_minor),0)::text
           FROM invoice_order_partial_returns WHERE shop_id=$1
@@ -149,10 +150,29 @@ export function createCanonicalExchangeWriterPorts():ExistingExchangeWriterPorts
           FROM refund_records WHERE shop_id=$1
           AND invoice_id=$2) AS refund`,[actor.shopId,original.id]);
       const p=previous.rows[0];
-      if(price(p.amount)!==0n||price(p.refund)!==0n||
-         mills(past.rows[0].qty)!==0n||
-         price(past.rows[0].credit)!==0n)
-        throw new G10PortError('G10_ALREADY_EXCHANGED');
+      // Already committed G10 exchange takes precedence over stale preview;
+      // one exchange per original is an immutable 079 allocation constraint.
+      const priorExchange=await tx.query(`
+        SELECT 1 FROM g10_exchange_allocations
+        WHERE shop_id=$1 AND original_invoice_id=$2 LIMIT 1`,
+        [actor.shopId,original.id]);
+      if(priorExchange.rowCount)throw new G10PortError('G10_ALREADY_EXCHANGED');
+      const previousCredit=price(p.amount),previousRefund=price(p.refund);
+      const previousQty=mills(past.rows[0].qty);
+      const previousLineCredit=price(past.rows[0].credit);
+      // Past partial batches are allowed only when their exact cumulative
+      // discounted shares and previously recorded physical refunds reconcile.
+      // Unknown previous undelivered cancellations need a separate proof path.
+      if(previousQty>qty||previousLineCredit!==net*previousQty/qty||
+         mills(past.rows[0].received)!==previousQty||
+         previousCredit>total||previousRefund!==previousCredit)
+        throw new G10PortError('G10_PREVIOUS_RETURN_EVIDENCE_UNSAFE');
+      if(previousCredit!==price(body.intent.expectedReturnCreditBeforeMinor))
+        throw new G10PortError('G10_STALE_RETURN_VERSION');
+      if(previousQty+returned>qty)
+        throw new G10PortError('G10_OVER_RETURN');
+      const credit=net*(previousQty+returned)/qty-previousLineCredit;
+      if(credit<=0n)throw new G10PortError('G10_ZERO_CREDIT_UNSUPPORTED');
       if((await readInvoiceTaxSnapshot(tx,actor.shopId,original.id))!==null)
         throw new G10PortError('G10_ORIGINAL_TAX_NOT_SUPPORTED');
       const tax=await readTaxPolicy(tx,actor.shopId,true);
@@ -197,6 +217,7 @@ export function createCanonicalExchangeWriterPorts():ExistingExchangeWriterPorts
       if(received>replacementTotal-credit)
         throw new G10PortError('G10_OVER_COLLECTION');
       const originalDelivered=quantityToBaseUnits(line.delivered_quantity,line.unit_code);
+      const previouslyReturnedBase=quantityToBaseUnits(decimalMills(previousQty),line.unit_code);
       const evidence:LockedExchangeEvidence={
         requestShopId:actor.shopId,originalShopId:actor.shopId,
         originalInvoiceId:original.id,originalInvoiceLineId:line.id,
@@ -204,7 +225,7 @@ export function createCanonicalExchangeWriterPorts():ExistingExchangeWriterPorts
         originalPaidMinor:original.paid_minor,originalTotalMinor:original.total_minor,
         originalCreditBeforeMinor:p.amount,originalRefundBeforeMinor:p.refund,
         originalUnitCode:line.unit_code,originalDeliveredBaseUnits:originalDelivered,
-        originalPreviouslyReturnedBaseUnits:0,originalReturnable:true,
+        originalPreviouslyReturnedBaseUnits:previouslyReturnedBase,originalReturnable:true,
         verifiedReturnedCreditMinor:credit.toString(),
         replacementShopId:actor.shopId,replacementProductId:product.id,
         replacementActive:product.active,replacementUnitCode:product.unit_code,
@@ -214,7 +235,7 @@ export function createCanonicalExchangeWriterPorts():ExistingExchangeWriterPorts
         originalInvoiceLocked:true,replacementStockLocked:true,
         taxEnabled:false,replacementCouponUnsupported:true,actualOriginalCoupon:false
       };
-      byTx.set(tx,{original,line,replacement:product,credit,expectedNet:replacementTotal,
+      byTx.set(tx,{original,line,replacement:product,credit,previousCredit,expectedNet:replacementTotal,
         shopId:actor.shopId,collected:received,collectionMethod:method});
       return evidence;
     },
@@ -224,7 +245,7 @@ export function createCanonicalExchangeWriterPorts():ExistingExchangeWriterPorts
         throw new G10PortError('G10_STALE_RETURN_QUOTE');
       const raw={
         scope:'PARTIAL_ITEMS',confirmed:true,reason:body.intent.reason,
-        expectedCreditBeforeMinor:0,
+        expectedCreditBeforeMinor:n(ctx.previousCredit),
         expectedCreditMinor:n(ctx.credit),refundAmountMinor:n(ctx.credit),
         method:CREDIT,
         items:[{invoiceLineId:ctx.line.id,quantity:body.intent.returnedQuantity,

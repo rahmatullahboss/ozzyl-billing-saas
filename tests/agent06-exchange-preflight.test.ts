@@ -62,9 +62,23 @@ test('G10 blocks unpaid, partial-paid, previously refunded or already returned e
   reject('EXCHANGE_ORIGINAL_NOT_SETTLED',()=>previewVerifiedExchange(intent(),evidence({originalPaidMinor:'2000'})));
   reject('EXCHANGE_ALREADY_ADJUSTED',()=>previewVerifiedExchange(intent(),evidence({originalRefundBeforeMinor:'100'})));
   reject('EXCHANGE_ALREADY_ADJUSTED',()=>previewVerifiedExchange(intent(),evidence({originalCreditBeforeMinor:'1'})));
-  reject('EXCHANGE_ALREADY_ADJUSTED',()=>previewVerifiedExchange(intent(),evidence({originalPreviouslyReturnedBaseUnits:1})));
+  reject('EXCHANGE_RETURN_QUANTITY',()=>previewVerifiedExchange(intent(),evidence({originalPreviouslyReturnedBaseUnits:1})));
   reject('EXCHANGE_ORIGINAL_UNAVAILABLE',()=>previewVerifiedExchange(intent(),evidence({originalStatus:'REFUNDED'})));
   reject('EXCHANGE_ORIGINAL_UNAVAILABLE',()=>previewVerifiedExchange(intent(),evidence({originalReturnable:false})));
+});
+test('G10 reads prior fully refunded partial batches but rejects stale version and over-return',()=>{
+  const prior=evidence({originalDeliveredBaseUnits:3,
+    originalPreviouslyReturnedBaseUnits:2,
+    originalCreditBeforeMinor:'3000',originalRefundBeforeMinor:'3000',
+    verifiedReturnedCreditMinor:'2000'});
+  const request={...intent(),expectedReturnCreditBeforeMinor:'3000'};
+  const quote=previewVerifiedExchange(request,prior);
+  assert.equal(quote.returnedCreditMinor,'2000');
+  assert.equal(quote.difference.additionalCollectionMinor,'6000');
+  reject('EXCHANGE_STALE_RETURN',()=>previewVerifiedExchange(intent(),prior));
+  reject('EXCHANGE_RETURN_QUANTITY',()=>previewVerifiedExchange({...request,returnedQuantity:'2'},prior));
+  reject('EXCHANGE_ALREADY_ADJUSTED',()=>previewVerifiedExchange(request,
+    {...prior,originalRefundBeforeMinor:'2999'}));
 });
 test('G10 stale return version, price change and product disable are hard conflicts',()=>{
   reject('EXCHANGE_STALE_RETURN',()=>previewVerifiedExchange({...intent(),expectedReturnCreditBeforeMinor:'1'},evidence()));

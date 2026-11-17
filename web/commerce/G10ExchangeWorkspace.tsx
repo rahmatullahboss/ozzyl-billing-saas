@@ -1,0 +1,377 @@
+import React,{useEffect,useRef,useState} from 'react';
+import {
+  g10DraftFingerprint,g10PostingBlocker,postG10AtomicExchange,
+  readG10CommittedReceipt,requestG10Quote,requestG10CashierHandoff,
+  readG10OwnerHandoffs,g10DraftFromHandoff,G10ClientError,
+  type G10CommitReceipt,type G10ExchangeDraft,type G10ExchangeRole,
+  type G10ServerQuote,type G10OwnerHandoff
+} from './g10-exchange-client.js';
+import {
+  g10RecoveryPointer,readG10PendingReceipt,saveG10PendingReceipt,
+  clearCommittedG10PendingReceipt,type G10PendingReceipt
+} from './g10-pending-receipt-store.js';
+
+/**
+ * Shared React/Capacitor G10 candidate. A00 must supply authenticated,
+ * shop-bound original/replacement choices and a server-derived preview.
+ * This is intentionally NOT mounted in the global app before G10/079 signoff.
+ */
+export type G10ExchangeWorkspaceProps={
+  shopId:string;
+  /** Authenticated account identity; never a customer phone or device-generated ID. */
+  actorUserId:string;
+  role:G10ExchangeRole;
+  enabled?:boolean;
+  originalInvoices:readonly {id:string;label:string;lines:readonly {
+    id:string;label:string;returnedBeforeMinor:string;
+  }[]}[];
+  replacementProducts:readonly {id:string;label:string;
+    units?:readonly {id:string;label:string;code:string}[]}[];
+  /** Defaults to the authenticated read-only server quote; no client price computation. */
+  quoteOnServer?:(draft:G10ExchangeDraft)=>Promise<G10ServerQuote>;
+  onCashierHandoff?:(draft:G10ExchangeDraft)=>void|Promise<void>;
+};
+const initial=():G10ExchangeDraft=>({
+  originalInvoiceId:'',originalInvoiceLineId:'',returnedQuantity:'1',
+  replacementProductId:'',replacementQuantity:'1',reason:'',
+  returnRestockable:false,originalReturnInspected:false,
+  collectedNowMinor:'0'
+});
+const money=(raw:string)=>{
+  try{return '৳'+(BigInt(raw)/100n).toString()+'.'+
+    (BigInt(raw)%100n).toString().padStart(2,'0');}
+  catch{return '—';}
+};
+
+type RecoveryState={scope:string;pending:G10PendingReceipt|null;error:string|null};
+const recoveryScope=(shopId:string,actorUserId:string)=>shopId+':'+actorUserId;
+function loadRecovery(shopId:string,actorUserId:string):RecoveryState{
+  const scope=recoveryScope(shopId,actorUserId);
+  try{return {scope,pending:readG10PendingReceipt(shopId,actorUserId),error:null};}
+  catch(e){return {scope,pending:null,
+    error:e instanceof Error?e.message:'G10_RECOVERY_UNAVAILABLE'};}
+}
+
+export function G10ExchangeWorkspace({
+  shopId,actorUserId,role,enabled=false,originalInvoices,replacementProducts,
+  quoteOnServer,onCashierHandoff
+}:G10ExchangeWorkspaceProps){
+  const [draft,setDraft]=useState<G10ExchangeDraft>(initial);
+  const [quoteState,setQuoteState]=useState<{
+    quote:G10ServerQuote;fingerprint:string;shopId:string
+  }|null>(null);
+  const [busy,setBusy]=useState(false);
+  const [problem,setProblem]=useState<string|null>(null);
+  const [receipt,setReceipt]=useState<G10CommitReceipt|null>(null);
+  const [handoffConfirmed,setHandoffConfirmed]=useState(false);
+  const [ownerHandoffs,setOwnerHandoffs]=useState<G10OwnerHandoff[]|null>(null);
+  const [recovery,setRecovery]=useState(()=>loadRecovery(shopId,actorUserId));
+  const scope=recoveryScope(shopId,actorUserId);
+  // Permission changes invalidate any in-flight UI callback, even for the
+  // same user/shop. Persisted recovery remains keyed by actor identity only.
+  const uiScope=scope+':'+role;
+  const activeScope=useRef(uiScope);
+  activeScope.current=uiScope;
+  const recoveryReady=recovery.scope===scope&&!recovery.error;
+  const uncertain=recoveryReady?recovery.pending:null;
+  const singleFlight=useRef(false);
+  const invoice=originalInvoices.find(item=>item.id===draft.originalInvoiceId);
+  const line=invoice?.lines.find(item=>item.id===draft.originalInvoiceLineId);
+  const selectedProduct=replacementProducts.find(item=>item.id===draft.replacementProductId);
+  const quote=quoteState?.shopId===shopId?quoteState.quote:null;
+  const fingerprint=quoteState?.shopId===shopId?quoteState.fingerprint:null;
+  const blocker=g10PostingBlocker({
+    role,enabled,shopId,draft,quote,
+    quotedDraftFingerprint:fingerprint
+  });
+  useEffect(()=>{
+    // Switching account/shop must not discard the previous pending key.
+    setDraft(initial());setQuoteState(null);setReceipt(null);
+    setHandoffConfirmed(false);setOwnerHandoffs(null);
+    setRecovery(loadRecovery(shopId,actorUserId));setProblem(null);
+    // A previous identity's async completion must not leave this view busy.
+    setBusy(false);
+  },[shopId,actorUserId,role]);
+  const patch=(fields:Partial<G10ExchangeDraft>)=>{
+    setDraft(previous=>({...previous,...fields}));
+    const quoteInputs=['originalInvoiceId','originalInvoiceLineId',
+      'returnedQuantity','replacementProductId','replacementSellingUnitId',
+      'replacementQuantity',
+      'reason','returnRestockable','originalReturnInspected'];
+    if(quoteInputs.some(key=>key in fields))setQuoteState(null);
+    setProblem(null);setHandoffConfirmed(false);
+  };
+  async function preview(){
+    if(singleFlight.current||uncertain)return;
+    singleFlight.current=true;setBusy(true);setProblem(null);setQuoteState(null);
+    const snapshot=g10DraftFingerprint(draft),sourceShop=shopId,
+      sourceUiScope=uiScope;
+    try{
+      const fresh=await (quoteOnServer??(d=>requestG10Quote(shopId,d)))(draft);
+      if(activeScope.current!==sourceUiScope)return;
+      setQuoteState({quote:fresh,fingerprint:snapshot,shopId:sourceShop});
+    }catch(e){
+      if(activeScope.current===sourceUiScope)
+        setProblem(e instanceof Error?e.message:'G10_QUOTE_UNAVAILABLE');
+    }finally{
+      singleFlight.current=false;
+      if(activeScope.current===sourceUiScope)setBusy(false);
+    }
+  }
+  async function commit(){
+    if(blocker||singleFlight.current||!quote||!recoveryReady||uncertain||receipt)return;
+    singleFlight.current=true;setBusy(true);setProblem(null);
+    const key=crypto.randomUUID(),originalId=draft.originalInvoiceId,
+      sourceScope=scope,sourceUiScope=uiScope;
+    let pending:G10PendingReceipt;
+    try{
+      pending=g10RecoveryPointer({shopId,actorUserId,originalInvoiceId:originalId,
+        idempotencyKey:key});
+      // Save first; if browser storage cannot retain the key, do NOT POST.
+      saveG10PendingReceipt(pending);
+      if(activeScope.current===sourceUiScope)
+        setRecovery({scope:sourceScope,pending,error:null});
+    }catch(e){
+      if(activeScope.current===sourceUiScope){
+        setProblem(e instanceof Error?e.message:'G10_RECOVERY_WRITE_FAILED');
+        setRecovery(loadRecovery(shopId,actorUserId));
+      }
+      singleFlight.current=false;
+      if(activeScope.current===sourceUiScope)setBusy(false);
+      return;
+    }
+    try{
+      const committed=await postG10AtomicExchange(shopId,key,draft,quote);
+      clearCommittedG10PendingReceipt(pending);
+      if(activeScope.current===sourceUiScope){
+        setRecovery({scope:sourceScope,pending:null,error:null});
+        setReceipt(committed);
+      }
+    }catch(e){
+      // A 4xx is also fenced until a read-only receipt is reconciled.
+      // Never silently issue a second exchange POST.
+      if(activeScope.current===sourceUiScope)
+        setProblem(e instanceof G10ClientError?e.code:'G10_COMMIT_UNCERTAIN_CHECK_RECEIPT');
+      try{
+        const result=await readG10CommittedReceipt(shopId,originalId,key);
+        if(result.committed){
+          clearCommittedG10PendingReceipt(pending);
+          if(activeScope.current===sourceUiScope){
+            setReceipt(result.receipt);
+            setRecovery({scope:sourceScope,pending:null,error:null});
+            setProblem(null);
+          }
+        }
+      }catch{
+        if(activeScope.current===sourceUiScope)
+          setProblem('G10_COMMIT_UNCERTAIN_CHECK_RECEIPT');
+      }
+    }finally{
+      singleFlight.current=false;
+      if(activeScope.current===sourceUiScope)setBusy(false);
+    }
+  }
+  async function requestOwnerReview(){
+    if(role!=='CASHIER'||!enabled||!quote||singleFlight.current||
+       uncertain||handoffConfirmed||!recoveryReady)return;
+    singleFlight.current=true;setBusy(true);setProblem(null);
+    const sourceUiScope=uiScope;
+    try{
+      if(onCashierHandoff)await onCashierHandoff(draft);
+      else{
+        const key='g10_handoff_'+crypto.randomUUID().replaceAll('-','');
+        await requestG10CashierHandoff(shopId,key,draft);
+      }
+      if(activeScope.current===sourceUiScope)setHandoffConfirmed(true);
+    }catch(e){
+      if(activeScope.current===sourceUiScope)
+        setProblem(e instanceof Error?e.message:'G10_HANDOFF_UNAVAILABLE');
+    }finally{
+      singleFlight.current=false;
+      if(activeScope.current===sourceUiScope)setBusy(false);
+    }
+  }
+  async function openOwnerHandoffs(){
+    if(role!=='OWNER'||singleFlight.current)return;
+    singleFlight.current=true;setBusy(true);setProblem(null);
+    const sourceUiScope=uiScope;
+    try{
+      const items=await readG10OwnerHandoffs(shopId);
+      if(activeScope.current===sourceUiScope)setOwnerHandoffs(items);
+    }catch(e){
+      if(activeScope.current===sourceUiScope)
+        setProblem(e instanceof Error?e.message:'G10_OWNER_INBOX_UNAVAILABLE');
+    }finally{
+      singleFlight.current=false;
+      if(activeScope.current===sourceUiScope)setBusy(false);
+    }
+  }
+  function useHandoff(handoff:G10OwnerHandoff){
+    try{
+      const staged=g10DraftFromHandoff(handoff);
+      // The audit handoff can NEVER set a posting quote or saved approval.
+      setDraft(staged);setQuoteState(null);setReceipt(null);setProblem(null);
+    }catch(e){
+      setProblem(e instanceof Error?e.message:'G10_UNTRUSTED_HANDOFF');
+    }
+  }
+  async function checkReceipt(){
+    if(!uncertain||singleFlight.current)return;
+    singleFlight.current=true;setBusy(true);
+    const sourceScope=scope,sourceUiScope=uiScope;
+    try{
+      const result=await readG10CommittedReceipt(uncertain.shopId,
+        uncertain.originalInvoiceId,uncertain.idempotencyKey);
+      if(result.committed){
+        clearCommittedG10PendingReceipt(uncertain);
+        if(activeScope.current===sourceUiScope){
+          setReceipt(result.receipt);
+          setRecovery({scope:sourceScope,pending:null,error:null});
+          setProblem(null);
+        }
+      }else if(activeScope.current===sourceUiScope)
+        setProblem('G10_COMMIT_STILL_UNCONFIRMED_DO_NOT_REPOST');
+    }catch{
+      if(activeScope.current===sourceUiScope)
+        setProblem('G10_RECEIPT_READ_UNAVAILABLE_DO_NOT_REPOST');
+    }finally{
+      singleFlight.current=false;
+      if(activeScope.current===sourceUiScope)setBusy(false);
+    }
+  }
+  return <section className="g10-exchange-workspace" aria-label="Item exchange">
+    <header>
+      <h2>পণ্য এক্সচেঞ্জ</h2>
+      <p>মূল মেমো থেকে ফেরত ও প্রতিস্থাপন নির্বাচন। নতুন মেমো/স্টক/লেনদেন সার্ভার এক ট্রানজ্যাকশনে যাচাই করবে।</p>
+    </header>
+    {!enabled&&<p role="status">G10 চালু হয়নি—A00-এর migration ও আর্থিক যাচাই প্রয়োজন।</p>}
+    {!recoveryReady&&<p role="alert">পুরোনো এক্সচেঞ্জ যাচাইয়ের local recovery পাওয়া যাচ্ছে না। নতুন POST বন্ধ। {recovery.error??'G10_RECOVERY_CONTEXT_CHANGED'}</p>}
+    {role==='CASHIER'&&<p role="status">ক্যাশিয়ার অনুরোধ প্রস্তুত করতে পারবেন; টাকা ফেরত বা এক্সচেঞ্জ অনুমোদন করবেন মালিক।</p>}
+    {role==='OWNER'&&<div>
+      <button type="button" disabled={busy} onClick={()=>void openOwnerHandoffs()}>
+        ক্যাশিয়ারদের রিভিউ অনুরোধ দেখুন
+      </button>
+      {ownerHandoffs&&<div role="region" aria-label="Cashier exchange requests">
+        {ownerHandoffs.length===0&&<p>এখন কোনো রিভিউ অনুরোধ নেই।</p>}
+        {ownerHandoffs.map(item=><div key={item.requestId}>
+          <span>মেমো {item.originalInvoiceId} — ক্যাশিয়ার {item.cashierUserId}</span>
+          <button type="button" disabled={busy} onClick={()=>useHandoff(item)}>
+            ফর্মে আনুন এবং নতুন করে যাচাই করুন
+          </button>
+        </div>)}
+        <p>এগুলো কেবল audit request; approval নয়। পোস্ট করার আগে নতুন quote বাধ্যতামূলক।</p>
+      </div>}
+    </div>}
+    <div className="g10-exchange-grid">
+      <label>মূল মেমো
+        <select value={draft.originalInvoiceId} disabled={busy||Boolean(uncertain)}
+          onChange={e=>patch({originalInvoiceId:e.target.value,originalInvoiceLineId:''})}>
+          <option value="">মেমো নির্বাচন</option>
+          {originalInvoices.map(x=><option key={x.id} value={x.id}>{x.label}</option>)}
+        </select>
+      </label>
+      <label>ফেরত দেওয়া পণ্য
+        <select value={draft.originalInvoiceLineId} disabled={busy||Boolean(uncertain)}
+          onChange={e=>patch({originalInvoiceLineId:e.target.value})}>
+          <option value="">লাইন নির্বাচন</option>
+          {invoice?.lines.map(x=><option key={x.id} value={x.id}>{x.label}</option>)}
+        </select>
+      </label>
+      <label>ফেরত পরিমাণ
+        <input value={draft.returnedQuantity} inputMode="decimal"
+          disabled={busy||Boolean(uncertain)}
+          onChange={e=>patch({returnedQuantity:e.target.value})}/>
+      </label>
+      <label>নতুন পণ্য
+        <select value={draft.replacementProductId} disabled={busy||Boolean(uncertain)}
+          onChange={e=>patch({replacementProductId:e.target.value,
+            replacementSellingUnitId:undefined})}>
+          <option value="">পণ্য নির্বাচন</option>
+          {replacementProducts.map(x=><option key={x.id} value={x.id}>{x.label}</option>)}
+        </select>
+      </label>
+      {selectedProduct?.units&&selectedProduct.units.length>0&&
+        <label>বিক্রয় ইউনিট (Piece / Pack / Box / Carton)
+          <select value={draft.replacementSellingUnitId??''}
+            disabled={busy||Boolean(uncertain)}
+            onChange={e=>patch({replacementSellingUnitId:e.target.value||undefined})}>
+            <option value="">Default product unit</option>
+            {selectedProduct.units.map(unit=>
+              <option key={unit.id} value={unit.id}>{unit.label} ({unit.code})</option>)}
+          </select>
+        </label>}
+      <label>নতুন পণ্যের পরিমাণ
+        <input value={draft.replacementQuantity} inputMode="decimal"
+          disabled={busy||Boolean(uncertain)}
+          onChange={e=>patch({replacementQuantity:e.target.value})}/>
+      </label>
+      <label>কারণ
+        <textarea value={draft.reason} maxLength={300}
+          disabled={busy||Boolean(uncertain)}
+          onChange={e=>patch({reason:e.target.value})}/>
+      </label>
+      <label><input type="checkbox" checked={draft.originalReturnInspected}
+        disabled={busy||Boolean(uncertain)}
+        onChange={e=>patch({originalReturnInspected:e.target.checked})}/>
+        পণ্য হাতে পেয়েছি ও পরীক্ষা করেছি
+      </label>
+      <label><input type="checkbox" checked={draft.returnRestockable}
+        disabled={busy||Boolean(uncertain)}
+        onChange={e=>patch({returnRestockable:e.target.checked})}/>
+        ফেরত পণ্য পুনরায় বিক্রয়যোগ্য
+      </label>
+    </div>
+    {line&&<p>মূল লাইনের পূর্ববর্তী credit: {money(line.returnedBeforeMinor)} (সার্ভার আবার যাচাই করবে)</p>}
+    <button type="button" disabled={busy||!recoveryReady||Boolean(uncertain)||!draft.originalInvoiceLineId||
+      !draft.replacementProductId||!draft.originalReturnInspected}
+      onClick={()=>void preview()}>মূল্য ও স্টক যাচাই</button>
+    {quote&&<div role="region" aria-label="Verified exchange quote">
+      <p>মূল ফেরত মূল্য: {money(quote.returnedCreditMinor)}; নতুন মূল্য: {money(quote.replacementTotalMinor)}</p>
+      <p>অতিরিক্ত আদায়যোগ্য: {money(quote.additionalCollectionMinor)};
+        ফেরত প্রদেয়: {money(quote.manualRefundDueMinor)}</p>
+      {quote.reason==='G10_MUS_OR_SPLIT_WRITER_A00_PENDING'&&
+        <p role="status">MUS/ছোট-মূল্যের replacement quotation কেবল preview; A00-এর canonical writer signoff ছাড়া POST বন্ধ।</p>}
+      {quote.manualRefundDueMinor!=='0'&&!quote.downgradeRefundWriterCertified&&
+        <p role="alert">কম দামের এক্সচেঞ্জ: আলাদা refund evidence writer অনুমোদিত নয়। লেনদেন বন্ধ।</p>}
+      {role==='OWNER'&&<label>এখন নথিভুক্ত আদায় (পয়সায়, প্রকৃত আদায়ের ভিত্তিতে)
+        <input inputMode="numeric" value={draft.collectedNowMinor}
+          disabled={busy||Boolean(uncertain)}
+          onChange={e=>patch({collectedNowMinor:e.target.value})}/>
+      </label>}
+      {role==='OWNER'&&<label>আদায়ের মাধ্যম
+        <select value={draft.collectionMethod??''} disabled={busy||Boolean(uncertain)}
+          onChange={e=>patch({collectionMethod:e.target.value?
+            e.target.value as G10ExchangeDraft['collectionMethod']:undefined})}>
+          <option value="">কোনো নতুন আদায় নেই</option>
+          <option value="CASH">Cash</option>
+          <option value="MANUAL_MOBILE">Mobile — manual record</option>
+          <option value="MANUAL_BANK">Bank — manual record</option>
+        </select>
+      </label>}
+    </div>}
+    {role==='CASHIER'&&<button type="button"
+      disabled={busy||!enabled||!recoveryReady||Boolean(uncertain)||
+        !quote||handoffConfirmed||!draft.originalReturnInspected}
+      onClick={()=>void requestOwnerReview()}>মালিকের রিভিউয়ের জন্য অনুরোধ প্রস্তুত</button>}
+    {handoffConfirmed&&<p role="status">
+      {onCashierHandoff?'অনুরোধ প্রস্তুত হয়েছে।':'সার্ভারে রিভিউ অনুরোধ নথিভুক্ত হয়েছে।'}
+      এটি অনুমোদন বা এক্সচেঞ্জ পোস্ট নয়; মালিক নতুন quote যাচাই করবেন।
+    </p>}
+    {role==='OWNER'&&<button type="button" onClick={()=>void commit()}
+      disabled={busy||!recoveryReady||Boolean(blocker)||Boolean(uncertain)||Boolean(receipt)}>
+      যাচাইকৃত এক্সচেঞ্জ সম্পন্ন করুন
+    </button>}
+    {role==='OWNER'&&blocker&&quote&&<p role="status">প্রকাশ/পোস্ট বন্ধ: {blocker}</p>}
+    {uncertain&&<div role="alert">
+      <p>পোস্টের ফল নিশ্চিত নয়। আবার এক্সচেঞ্জ সাবমিট করবেন না।</p>
+      <button type="button" disabled={busy} onClick={()=>void checkReceipt()}>
+        শুধু পূর্ববর্তী রসিদ যাচাই করুন
+      </button>
+    </div>}
+    {receipt&&<p role="status">সার্ভার নিশ্চিত করেছে।
+      মূল মেমো: {receipt.originalInvoiceId};
+      প্রতিস্থাপন মেমো: {receipt.replacementInvoiceId}।
+      Provider reversal কার্যকর হয়েছে এমন দাবি করা হচ্ছে না।</p>}
+    {problem&&<p role="alert">{problem}</p>}
+  </section>;
+}
