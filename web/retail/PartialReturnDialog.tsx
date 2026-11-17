@@ -1,17 +1,19 @@
 import {useEffect,useRef,useState,type FormEvent} from 'react';
 import type {OrderPaymentMethod} from '../../shared/order-delivery-contract.js';
 import {
-  getTrackedOrder,newOrderKey,OrderRequestError,partialRefundMinor,quantityFromMilli,
+  getTrackedOrder,getPharmacyReturnSources,newOrderKey,OrderRequestError,partialRefundMinor,quantityFromMilli,
   requestPartialQuote,returnTrackedOrder,trackedPartialAvailability,trackedQuantityMilli,
   type TrackedOrderDetailResponse,type TrackedPartialItem,type TrackedPartialQuote,
-  type TrackedPartialQuoteDraft,type TrackedPartialReturnInput,type TrackedReturnRecord
+  type TrackedPartialQuoteDraft,type TrackedPartialReturnInput,type TrackedReturnRecord,
+  type PharmacyReturnSources
 } from '../order-delivery-api.js';
 import {useRefundFocus} from './RefundDialog.js';
 import './refund-dialog.css';
 import {formatReturnStockCounts} from './return-stock-summary.js';
 import {useLanguage,getStoredLanguage,translate} from '../i18n.js';
 
-type Choice={received:string;cancel:string;inspected:boolean;condition:'RESTOCKABLE'|'DAMAGED'};
+type Choice={received:string;cancel:string;inspected:boolean;condition:'RESTOCKABLE'|'DAMAGED';
+  originalSaleMovementId?:string};
 type Props={
   open:boolean;shopId:string;detail:TrackedOrderDetailResponse;active:boolean;role:'OWNER'|'CASHIER';
   onClose:()=>void;onRecorded:(result:TrackedReturnRecord)=>void;onUnavailable?:()=>void;
@@ -35,6 +37,8 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
   const [confirmed,setConfirmed]=useState(false),[loading,setLoading]=useState(false),[posting,setPosting]=useState(false);
   const [error,setError]=useState(''),[record,setRecord]=useState<TrackedReturnRecord|null>(null);
   const [blocked,setBlocked]=useState(false);
+  const [pharmacySources,setPharmacySources]=useState<PharmacyReturnSources|null>(null);
+  const [pharmacySourcesError,setPharmacySourcesError]=useState('');
   const attempt=useRef<{key:string;body:TrackedPartialReturnInput}|null>(null);
   const inFlight=useRef(false);
   const locked=loading||posting||Boolean(attempt.current);
@@ -44,8 +48,33 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
       setChoices({});setReason('');setReference('');setMoneyInput('0');setMethod('CASH');
       setQuoteBundle(null);setConfirmed(false);setLoading(false);setPosting(false);
       setError('');setRecord(null);setBlocked(false);attempt.current=null;
+      setPharmacySources(null);setPharmacySourcesError('');
     }
   },[open,order.invoiceId]);
+  useEffect(()=>{
+    if(!open||role!=='OWNER'||!active)return;
+    let alive=true;
+    void getPharmacyReturnSources(shopId,order.invoiceId)
+      .then(data=>{
+        if(!alive)return;
+        if(data.invoiceId!==order.invoiceId||!Array.isArray(data.pharmacyLineIds)||
+          !Array.isArray(data.sources))throw Error('Medicine source যাচাই অসম্পূর্ণ');
+        setPharmacySources(data);
+      })
+      .catch(e=>{
+        if(!alive)return;
+        if(e instanceof OrderRequestError&&e.status===404){
+          // Older production API / pharmacy globally disabled: regular POS
+          // returns still use their existing path. Pharmacy SALE posting is
+          // independently blocked by the server until approval.
+          setPharmacySources({invoiceId:order.invoiceId,pharmacyLineIds:[],sources:[]});
+        }else{
+          setPharmacySourcesError('Pharmacy source history যাচাই হয়নি: '+(e as Error).message);
+          setBlocked(true);
+        }
+      });
+    return()=>{alive=false;};
+  },[open,role,active,shopId,order.invoiceId]);
   useEffect(()=>{
     if(record)dialog.current?.querySelector<HTMLElement>('[role="status"]')?.focus();
   },[record]);
@@ -64,6 +93,7 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
   }
   function buildDraft():{draft:TrackedPartialQuoteDraft}|{error:string}{
     if(!canEdit)return {error:availability.reason||t('partial.disabled')};
+    if(!pharmacySources)return {error:'Medicine original sale যাচাই হচ্ছে; পুনরায় চেষ্টা করুন'};
     if(refundMinor===null||refundMinor>netCollected)
       return {error:t('partial.invalidRefund')};
     const items:TrackedPartialItem[]=[];
@@ -83,9 +113,25 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
       if(received+cancel===0n)continue;
       if(received>0n&&!selected.inspected)
         return {error:l.description+': '+t('partial.requireInspection')};
+      const isPharmacy=pharmacySources.pharmacyLineIds.includes(l.id);
+      let originalSaleMovementId:string|undefined;
+      if(isPharmacy&&received>0n){
+        const sources=pharmacySources.sources.filter(x=>
+          x.invoiceLineId===l.id&&BigInt(x.remainingBase)>0n);
+        const chosen=selected.originalSaleMovementId||
+          (sources.length===1?sources[0].originalSaleMovementId:'');
+        const source=sources.find(x=>x.originalSaleMovementId===chosen);
+        if(!source)return {error:l.description+': সঠিক মূল হ্যান্ডওভার নির্বাচন করুন'};
+        if(received%1000n!==0n||received/1000n>BigInt(source.remainingBase))
+          return {error:l.description+': মূল handover-এ এত ওষুধ ফেরত দেওয়ার অবশিষ্ট নেই'};
+        originalSaleMovementId=chosen;
+      }
       items.push({invoiceLineId:l.id,quantity:quantityFromMilli(received+cancel),
         receivedQuantity:quantityFromMilli(received),inspected:received>0n,
-        restockable:received>0n&&selected.condition==='RESTOCKABLE'});
+        // Pharmacy stock re-enters physical custody but never saleable;
+        // database triggers force original-lot QUARANTINE.
+        restockable:received>0n&&(isPharmacy||selected.condition==='RESTOCKABLE'),
+        ...(originalSaleMovementId?{originalSaleMovementId}:{})});
     }
     if(items.length===0)return {error:t('partial.requireItem')};
     return {draft:{scope:'PARTIAL_ITEMS',items,refundAmountMinor:refundMinor}};
@@ -204,6 +250,9 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
         <p>{t('partial.creditNow')} {money(record.creditMinor)} · {t('partial.refundManual')} {money(record.refundAmountMinor)} · {t('partial.dueNow')} {money(record.dueMinor)}</p>
         <p>{t('partial.cumulativeCredit')} {money(record.cumulativeCreditMinor)} · {t('partial.cumulativeRefund')} {money(record.cumulativeRefundMinor)}</p>
         <p>{t('partial.released')} {formatReturnStockCounts(record.effects.map(e=>({baseUnits:e.releasedPieces,unitCode:order.lineItems.find(l=>l.id===e.invoiceLineId)?.unitCode})))} · {t('partial.restock')} {formatReturnStockCounts(record.effects.map(e=>({baseUnits:e.restockedPieces,unitCode:order.lineItems.find(l=>l.id===e.invoiceLineId)?.unitCode})))}।</p>
+        {pharmacySources?.pharmacyLineIds.some(id=>record.effects.some(e=>
+          e.invoiceLineId===id&&e.restockedPieces>0))&&
+          <p role="status">ফেরত ওষুধের পরিমাণ Original Batch-এর Quarantine stock-এ গেছে; বিক্রয়যোগ্য stock-এ ফেরত আসেনি।</p>}
         <p>{t('partial.noAuto')}</p>
         <footer className="retail-refund-actions"><button type="button" data-autofocus onClick={onClose}>{t('partial.back')}</button></footer>
       </div>:<div className="retail-partial-body">
@@ -237,12 +286,29 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
                     checked={v.inspected} onChange={e=>changeChoice(l.id,{inspected:e.target.checked})}/>
                     {t('partial.inspected')} ({v.received})
                   </label>
-                  <label>{t('partial.condition')}
+                  {pharmacySources?.pharmacyLineIds.includes(l.id)?<>
+                    <p className="retail-refund-notice">Pharmacy return: শারীরিকভাবে গ্রহণ করা ওষুধ সবসময় আসল Batch-এর QUARANTINE-এ যাবে; সরাসরি বিক্রয়যোগ্য নয়।</p>
+                    {(()=>{
+                      const sources=(pharmacySources.sources.filter(s=>s.invoiceLineId===l.id&&
+                        BigInt(s.remainingBase)>0n));
+                      return sources.length>1?<label>ওষুধটি কোন Original Handover থেকে ফেরত এসেছে?
+                        <select required value={v.originalSaleMovementId??''}
+                          onChange={e=>changeChoice(l.id,{originalSaleMovementId:e.target.value})}>
+                          <option value="">মূল হ্যান্ডওভার নির্বাচন করুন</option>
+                          {sources.map(s=><option key={s.originalSaleMovementId} value={s.originalSaleMovementId}>
+                            {s.handoverOn??'Original Sale'} · অবশিষ্ট {s.remainingBase} পিস · {s.originalSaleMovementId.slice(0,8)}
+                          </option>)}
+                        </select>
+                      </label>:sources.length===1?
+                        <small>Original Handover: {sources[0].handoverOn??'Sale'} · অবশিষ্ট {sources[0].remainingBase} পিস</small>:
+                        <p role="alert">মূল হ্যান্ডওভারে ফেরত নেওয়ার মতো ওষুধ নেই</p>;
+                    })()}
+                  </>:<label>{t('partial.condition')}
                     <select value={v.condition} onChange={e=>changeChoice(l.id,{condition:e.target.value as Choice['condition']})}>
                       <option value="DAMAGED">{t('partial.damaged')}</option>
                       <option value="RESTOCKABLE">{t('partial.good')}</option>
                     </select>
-                  </label>
+                  </label>}
                 </>}
               </div>;
             })}
@@ -287,6 +353,7 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
           disabled={locked||!canEdit||!quoteBundle} checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>
           {t('partial.financeConfirm')}
         </label>
+        {pharmacySourcesError&&<p role="alert" className="retail-refund-error">{pharmacySourcesError}</p>}
         {error&&<p role="alert" className="retail-refund-error">{error}</p>}
         <form onSubmit={commit} className="retail-refund-actions">
           <button type="button" disabled={locked} onClick={onClose}>{t('partial.cancelAction')}</button>

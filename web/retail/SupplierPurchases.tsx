@@ -16,11 +16,14 @@ type Order={
   reference:string|null;totalMinor:string;createdAt:string
 };
 type OrderDetails=Order&{note:string|null;lines:Array<{
-  purchaseOrderLineId:string;lineNo:number;productName:string;saleUnitCode:UnitCode;
+  purchaseOrderLineId:string;productId:string;pharmacyBatchRequired:boolean;
+  lineNo:number;productName:string;saleUnitCode:UnitCode;
   packageLabel:string;packQuantity:string;baseUnitsPerPack:string;
   orderedBaseUnits:string;receivedBaseUnits:string;lineTotalMinor:string
 }>};
-type ReceiptPayload={reference:string|null;lines:Array<{purchaseOrderLineId:string;receivePacks:string}>};
+type PharmacyReceiptBatch={batchNumber:string;expiresOn:string;sourceReference:string};
+type ReceiptPayload={reference:string|null;lines:Array<{
+  purchaseOrderLineId:string;receivePacks:string;pharmacyBatch?:PharmacyReceiptBatch}>};
 type PayableLine={payableId:string;receiptLineId:string;productName:string;saleUnitCode:UnitCode;
   receivedBaseUnits:string;receivedCostMinor:string;returnedBaseUnits:string};
 type SupplierReturnEvidence={returnId:string;allocationId:string;creditMinor:string;
@@ -101,6 +104,7 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
   const receiptRetry=useRef<{key:string;body:ReceiptPayload;orderId:string}|null>(null);
   const [receivePacks,setReceivePacks]=useState<Record<string,string>>({});
   const [receiptReference,setReceiptReference]=useState('');
+  const [pharmacyReceipt,setPharmacyReceipt]=useState<Record<string,PharmacyReceiptBatch>>({});
   const [payables,setPayables]=useState<Payable[]>([]);
   const [paymentAmounts,setPaymentAmounts]=useState<Record<string,string>>({});
   const [paymentMethod,setPaymentMethod]=useState<'CASH'|'MANUAL_MOBILE'|'MANUAL_BANK'>('CASH');
@@ -191,7 +195,9 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
       request<{order:OrderDetails}>(base+'/purchases/'+id),
       request<{payables:Payable[]}>(base+'/purchases/'+id+'/payables')
     ]);
-    if(details?.id!==id&&!receiptRetry.current){setReceivePacks({});setReceiptReference('');}
+    if(details?.id!==id&&!receiptRetry.current){
+      setReceivePacks({});setReceiptReference('');setPharmacyReceipt({});
+    }
     setDetails(result.order);setPayables(dues.payables);
   }
   async function receiveOrder(event:React.FormEvent){
@@ -202,7 +208,21 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
       let pending=receiptRetry.current;
       if(!pending){
         const chosen=order.lines.filter(l=>receivePacks[l.purchaseOrderLineId]?.trim())
-          .map(l=>({purchaseOrderLineId:l.purchaseOrderLineId,receivePacks:receivePacks[l.purchaseOrderLineId].trim()}));
+          .map(l=>{
+            const pharmacy=l.pharmacyBatchRequired===true;
+            const batch=pharmacyReceipt[l.purchaseOrderLineId];
+            if(pharmacy&&(!batch||batch.batchNumber.trim().length<2||
+               batch.sourceReference.trim().length<8||!/^\\d{4}-\\d{2}-\\d{2}$/.test(batch.expiresOn)))
+              throw Error(l.productName+': Medicine Batch, Expiry ও Supplier Lot Reference বাধ্যতামূলক');
+            return {
+              purchaseOrderLineId:l.purchaseOrderLineId,
+              receivePacks:receivePacks[l.purchaseOrderLineId].trim(),
+              ...(pharmacy?{pharmacyBatch:{
+                batchNumber:batch.batchNumber.trim(),
+                expiresOn:batch.expiresOn,sourceReference:batch.sourceReference.trim()
+              }}:{})
+            };
+          });
         if(!chosen.length)throw Error('যে পণ্য বাস্তবে পেয়েছেন তার প্যাকেট সংখ্যা লিখুন');
         pending={key:crypto.randomUUID(),orderId:order.id,body:{reference:receiptReference.trim()||null,lines:chosen}};
         receiptRetry.current=pending;
@@ -212,7 +232,7 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
         const result=await request<{status:string;receiptId:string;totalMinor:string}>(
           base+'/purchases/'+order.id+'/receipts','POST',pending.body,pending.key);
         receiptRetry.current=null;
-        setReceivePacks({});setReceiptReference('');
+        setReceivePacks({});setReceiptReference('');setPharmacyReceipt({});
         await reload();await openOrder(order.id);
         setNotice('মাল গ্রহণ সংরক্ষিত হয়েছে ('+result.status+'); প্রাপ্ত পরিমাণ স্টকে যোগ হয়েছে এবং Supplier Payable তৈরি হয়েছে।');
       }catch(e){
@@ -435,12 +455,51 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
             <h3>{t('purchase.goodsReceive')}</h3>
             <p className="purchase-hint">{t('purchase.goodsHelp')}</p>
             {details.lines.filter(line=>BigInt(line.receivedBaseUnits)<BigInt(line.orderedBaseUnits)).map(line=>
-              <label key={line.purchaseOrderLineId}>{line.productName} · {line.packageLabel} ({t('purchase.due')} {(BigInt(line.orderedBaseUnits)-BigInt(line.receivedBaseUnits)).toString()} {t('purchase.baseUnit')})
-                <input type="number" aria-label={t('purchase.receivedPack')+' '+line.lineNo} min=".001" step=".001"
-                  disabled={busy||!active||!!receiptRetry.current} placeholder={t('purchase.packPlaceholder')}
-                  value={receivePacks[line.purchaseOrderLineId]||''}
-                  onChange={e=>setReceivePacks(prev=>({...prev,[line.purchaseOrderLineId]:e.target.value}))}/>
-              </label>)}
+              <div key={line.purchaseOrderLineId} className="purchase-line">
+                <label>{line.productName} · {line.packageLabel} ({t('purchase.due')} {(BigInt(line.orderedBaseUnits)-BigInt(line.receivedBaseUnits)).toString()} {t('purchase.baseUnit')})
+                  <input type="number" aria-label={t('purchase.receivedPack')+' '+line.lineNo} min=".001" step=".001"
+                    disabled={busy||!active||!!receiptRetry.current} placeholder={t('purchase.packPlaceholder')}
+                    value={receivePacks[line.purchaseOrderLineId]||''}
+                    onChange={e=>setReceivePacks(prev=>({...prev,[line.purchaseOrderLineId]:e.target.value}))}/>
+                </label>
+                {line.pharmacyBatchRequired===true&&<fieldset>
+                  <legend>Pharmacy: Supplier GRN-এর মূল Batch পরিচয়</legend>
+                  <p className="purchase-hint">মেয়াদোত্তীর্ণ বা Batch ছাড়া ওষুধের Stock Entry হবে না। এই তথ্য Original Lot হিসেবেই সংরক্ষিত হবে।</p>
+                  <label>Batch / Lot number
+                    <input maxLength={80} required
+                      disabled={busy||!active||!!receiptRetry.current}
+                      value={pharmacyReceipt[line.purchaseOrderLineId]?.batchNumber??''}
+                      onChange={e=>setPharmacyReceipt(prev=>({...prev,
+                        [line.purchaseOrderLineId]:{
+                          batchNumber:e.target.value,
+                          expiresOn:prev[line.purchaseOrderLineId]?.expiresOn??'',
+                          sourceReference:prev[line.purchaseOrderLineId]?.sourceReference??''
+                        }}))}/>
+                  </label>
+                  <label>Expiry date
+                    <input type="date" required
+                      disabled={busy||!active||!!receiptRetry.current}
+                      value={pharmacyReceipt[line.purchaseOrderLineId]?.expiresOn??''}
+                      onChange={e=>setPharmacyReceipt(prev=>({...prev,
+                        [line.purchaseOrderLineId]:{
+                          batchNumber:prev[line.purchaseOrderLineId]?.batchNumber??'',
+                          expiresOn:e.target.value,
+                          sourceReference:prev[line.purchaseOrderLineId]?.sourceReference??''
+                        }}))}/>
+                  </label>
+                  <label>Supplier Lot / Invoice Reference
+                    <input maxLength={160} minLength={8} required
+                      disabled={busy||!active||!!receiptRetry.current}
+                      value={pharmacyReceipt[line.purchaseOrderLineId]?.sourceReference??''}
+                      onChange={e=>setPharmacyReceipt(prev=>({...prev,
+                        [line.purchaseOrderLineId]:{
+                          batchNumber:prev[line.purchaseOrderLineId]?.batchNumber??'',
+                          expiresOn:prev[line.purchaseOrderLineId]?.expiresOn??'',
+                          sourceReference:e.target.value
+                        }}))}/>
+                  </label>
+                </fieldset>}
+              </div>)}
             <label>{t('purchase.receiptReference')}
               <input aria-label="Goods Receipt Reference" maxLength={100} disabled={busy||!active||!!receiptRetry.current}
                 value={receiptReference} onChange={e=>setReceiptReference(e.target.value)}/>

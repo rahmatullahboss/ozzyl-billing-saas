@@ -21,8 +21,7 @@ const draftRow=z.strictObject({
   scaleBarcode:z.string().regex(/^[0-9]{13}$/).optional(),
   sellingUnitRevision:z.number().int().safe().positive().optional()
 }).superRefine((row,ctx)=>{
-  // Accept older G12 draft unit IDs for safe review; G15 local synchronization
-  // requires both unit ID and revision before any server transfer.
+  // Older G12 units remain reviewable; G15 transfer requires ID and revision together.
   if(row.sellingUnitRevision&&!row.sellingUnitId)
     ctx.addIssue({code:'custom',message:'MUS_UNIT_SELECTION_INCOMPLETE'});
 });

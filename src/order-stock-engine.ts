@@ -20,9 +20,10 @@
  *
  * Never commit here; an error must roll back the whole outer transaction.
  */
-import {MAX_PIECES,piecesFromQuantity,StockError} from './stock.js';
+import {MAX_PIECES,StockError} from './stock.js';
 import {recordSaleStock} from './stock-repository.js';
-import {UNIT_SCALE,type UnitCode} from '../shared/quantity-units.js';
+import {type UnitCode} from '../shared/quantity-units.js';
+import {canonicalSellingBaseUnits} from './selling-unit-stock.js';
 import type {
   OrderStockTransaction,OrderStockBalance,ReservationResult,HandoverResult,
   CancellationStockResult,ImmediateStockLine,TrackedHandoverItem
@@ -31,7 +32,8 @@ import type {
 type InvoiceRow={id:string;status:string;tracked_order:boolean;paid_minor:string;delivery_stage:string|null};
 type LineRow={
   id:string;product_id:string|null;description:string;quantity:string;
-  delivered_quantity:string;reserved_pieces:string;requires_delivery:boolean
+  delivered_quantity:string;reserved_pieces:string;requires_delivery:boolean;
+  selling_factor?:string|null;selling_unit_id?:string|null
 };
 type ProductRow={
   id:string;name:string;active:boolean;track_stock:boolean;
@@ -40,9 +42,6 @@ type ProductRow={
 type RecordedHandoverLine={id:string;invoice_line_id:string;quantity:string};
 
 function error(code:string,message:string,status=409):never{throw new StockError(code,message,status);}
-function pieces(value:string,unit:UnitCode='PCS'):number{
-  return piecesFromQuantity(value,unit);
-}
 function numericPieces(value:string,field:string):number{
   if(!/^(0|[1-9][0-9]*)$/.test(value))error('STOCK_INTEGRITY',field+' অবৈধ');
   const n=Number(value);
@@ -56,6 +55,9 @@ function milli(value:string):bigint{
   const units=BigInt(whole)*1000n+BigInt(fraction.padEnd(3,'0'));
   if(units<=0n||units>999999999999n)error('INVALID_DELIVERY_QUANTITY','পরিমাণ সীমার বাইরে',422);
   return units;
+}
+function asQty(value:bigint):string{
+  return String(value/1000n)+(value%1000n===0n?'':'.'+String(value%1000n).padStart(3,'0').replace(/0+$/,''));
 }
 function qtyMilli(value:string):bigint{
   const [whole,fraction='']=value.split('.');
@@ -90,7 +92,10 @@ async function lockLines(tx:OrderStockTransaction,shopId:string,invoiceId:string
     [shopId,invoiceId]
   );
   const r=await tx.query<LineRow>(
-    '/*order-stock:lines*/ SELECT id,product_id,description,quantity::text,delivered_quantity::text,reserved_pieces::text,requires_delivery FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2 ORDER BY id',
+    `/*order-stock:lines*/ SELECT id,product_id,description,quantity::text,delivered_quantity::text,reserved_pieces::text,requires_delivery,
+       COALESCE(to_jsonb(invoice_lines)->>'selling_factor',to_jsonb(invoice_lines)->>'bundle_base_factor') AS selling_factor,
+       to_jsonb(invoice_lines)->>'selling_unit_id' AS selling_unit_id
+       FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2 ORDER BY id`,
     [shopId,invoiceId]
   );
   return r.rows;
@@ -154,7 +159,7 @@ export async function reserveTrackedOrderStock(
     checkLineProduct(line,product);
     if(!product.active)error('PRODUCT_DISABLED','পণ্যটি বন্ধ আছে',422);
     if(!product.track_stock)continue;
-    const count=pieces(line.quantity,product.unit_code);
+    const count=canonicalSellingBaseUnits(line.quantity,product.unit_code,line.selling_factor,line.selling_unit_id);
     needed.set(product.id,(needed.get(product.id)??0)+count);
     reservations.push({invoiceLineId:line.id,productId:product.id,pieces:count});
   }
@@ -241,7 +246,7 @@ export async function handoverTrackedOrderStock(
       error('STOCK_NOT_RESERVED','স্টকযুক্ত পণ্যের জন্য সক্রিয় রিজার্ভ পাওয়া যায়নি');
     let stockPieces=0;
     if(remaining>0){
-      stockPieces=pieces(req.quantity,products.get(line.product_id!)!.unit_code);
+      stockPieces=canonicalSellingBaseUnits(req.quantity,products.get(line.product_id!)!.unit_code,line.selling_factor,line.selling_unit_id);
       if(stockPieces>remaining)error('OVER_DELIVERY','রিজার্ভ করা পরিমাণের বেশি পণ্য দেওয়া যাবে না');
       if(!line.product_id)error('STOCK_INTEGRITY','রিজার্ভ লাইনে পণ্য আইডি নেই');
       if(!products.has(line.product_id))error('STOCK_INTEGRITY','পণ্যের লক নেই');
@@ -382,7 +387,7 @@ export async function releaseAndReceiveFullReturnedOrder(
       error('STOCK_HISTORY_MISMATCH','বিক্রয়ের স্টক মুভমেন্ট সঠিক নয়');
     const cumulative=(salePieces.get(line.id)??0)+piecesSold;
     if(!Number.isSafeInteger(cumulative)||cumulative>MAX_PIECES||
-       BigInt(cumulative)*1000n>qtyMilli(line.delivered_quantity)*BigInt(UNIT_SCALE[move.unit_code]))
+       BigInt(cumulative)>BigInt(canonicalSellingBaseUnits(line.delivered_quantity,move.unit_code,line.selling_factor,line.selling_unit_id)))
       error('STOCK_HISTORY_MISMATCH','ডেলিভারির চেয়ে বেশি স্টক বিক্রয় দেখানো হয়েছে');
     salePieces.set(line.id,cumulative);
   }
@@ -457,7 +462,8 @@ export async function releaseAndReceiveFullReturnedOrder(
 export async function applyPartialOrderReturnStock(
   tx:OrderStockTransaction,shopId:string,invoiceId:string,eventId:string,actorId:string,
   items:Array<{invoiceLineId:string;quantity:string;unhandedQuantity:string;
-    receivedQuantity:string;inspected:boolean;restockable:boolean;creditMinor:string}>
+    receivedQuantity:string;inspected:boolean;restockable:boolean;creditMinor:string;
+    originalSaleMovementId?:string}>
 ){
   const invoice=await lockInvoice(tx,shopId,invoiceId);
   assertPosted(invoice);
@@ -494,6 +500,23 @@ export async function applyPartialOrderReturnStock(
     const l=byId.get(item.invoiceLineId);
     return l?.product_id?[l.product_id]:[];
   }));
+  // Only enrolled pharmacy lines need exact source attribution. The generic
+  // checkout role can READ these controls; the DB return trigger validates
+  // immutable original SALE ownership and remaining batch quantity at commit.
+  const pharmacy=await tx.query<{product_id:string}>(
+    `SELECT product_id FROM pharmacy_product_controls WHERE shop_id=$1
+      AND product_id=ANY($2::uuid[])`,
+    [shopId,[...products.keys()]]);
+  const pharmacyProducts=new Set(pharmacy.rows.map(x=>x.product_id));
+  const originalMovements=pharmacyProducts.size?await tx.query<{
+    invoice_line_id:string;count:string
+  }>(`SELECT invoice_line_id,COUNT(*)::text AS count FROM stock_movements
+      WHERE shop_id=$1 AND kind='SALE'
+        AND invoice_line_id=ANY($2::uuid[])
+        AND product_id=ANY($3::uuid[])
+      GROUP BY invoice_line_id`,
+    [shopId,items.map(x=>x.invoiceLineId),[...pharmacyProducts]]):{rows:[]};
+  const originalCount=new Map(originalMovements.rows.map(x=>[x.invoice_line_id,Number(x.count)]));
   for(const item of [...items].sort((a,b)=>
     (byId.get(a.invoiceLineId)?.product_id??'').localeCompare(byId.get(b.invoiceLineId)?.product_id??'')
     ||a.invoiceLineId.localeCompare(b.invoiceLineId))){
@@ -515,23 +538,37 @@ export async function applyPartialOrderReturnStock(
       error('OVER_RETURN','অর্ডারে অবশিষ্ট পরিমাণের চেয়ে বেশি ফেরত',409);
     if(received>0n&&!item.inspected)
       error('INSPECTION_REQUIRED','প্রকৃত ফেরতের inspection নিশ্চিত করুন');
+    const isPharmacy=Boolean(line.product_id&&pharmacyProducts.has(line.product_id));
+    if(isPharmacy&&received>0n){
+      // In a pharmacy return, restockable means physically received into
+      // custody. The 094 trigger always quarantines it, never saleable.
+      if(!item.restockable)
+        error('PHARMACY_RETURN_CUSTODY_REQUIRED',
+          'ফেরত ওষুধকে quarantine custody-তে নিতে হবে; সরাসরি বিক্রয়যোগ্য নয়',422);
+      if((originalCount.get(line.id)??0)!==1&&!item.originalSaleMovementId)
+        error('PHARMACY_EXACT_HANDOVER_REQUIRED',
+          'একাধিক হ্যান্ডওভারের মধ্যে কোন SALE থেকে ওষুধ ফেরত এসেছে তা নির্বাচন করুন',422);
+    }else if(item.originalSaleMovementId){
+      error('PHARMACY_ORIGINAL_SOURCE_NOT_APPLICABLE',
+        'এই ফেরত লাইনে Pharmacy original SALE সূত্র দেওয়া যাবে না',422);
+    }
     const soldPieces=soldById.get(line.id)??0;
     const existingReserved=numericPieces(line.reserved_pieces,'line reserved');
     let release=0,restore=0;
     if(existingReserved){
       if(!line.product_id)error('STOCK_INTEGRITY','রিজার্ভ লাইনে পণ্য নেই');
-      release=unhanded>0n?pieces(item.unhandedQuantity,products.get(line.product_id!)!.unit_code):0;
+      release=unhanded>0n?canonicalSellingBaseUnits(item.unhandedQuantity,products.get(line.product_id!)!.unit_code,line.selling_factor,line.selling_unit_id):0;
       if(release>existingReserved)
         error('OVER_RETURN','রিজার্ভ পণ্যের চেয়ে বেশি ফেরত',409);
     }
     if(item.restockable){
       if(received===0n||!line.product_id||soldPieces===0)
         error('PHYSICAL_RESTOCK_UNSUPPORTED','বিক্রিত স্টক ও প্রকৃত ফেরতের প্রমাণ নেই');
-      restore=pieces(item.receivedQuantity,products.get(line.product_id)!.unit_code);
+      restore=canonicalSellingBaseUnits(item.receivedQuantity,products.get(line.product_id)!.unit_code,line.selling_factor,line.selling_unit_id);
     }
-    if(soldPieces>0&&BigInt(soldPieces)*1000n!==delivered*BigInt(UNIT_SCALE[products.get(line.product_id!)!.unit_code]))
+    if(soldPieces>0&&soldPieces!==canonicalSellingBaseUnits(line.delivered_quantity,products.get(line.product_id!)!.unit_code,line.selling_factor,line.selling_unit_id))
       error('STOCK_HISTORY_MISMATCH','বিক্রিত পণ্যের মূল পরিমাণ মেলেনি');
-    if(soldPieces>0&&(previousReceived+received)*BigInt(UNIT_SCALE[products.get(line.product_id!)!.unit_code])>BigInt(soldPieces)*1000n)
+    if(soldPieces>0&&previousReceived+received>0n&&BigInt(canonicalSellingBaseUnits(asQty(previousReceived+received),products.get(line.product_id!)!.unit_code,line.selling_factor,line.selling_unit_id))>BigInt(soldPieces))
       error('OVER_RESTOCK','বিক্রিত স্টকের চেয়ে বেশি ফেরত',409);
     if((release||restore)&&!line.product_id)
       error('STOCK_INTEGRITY','স্টক পণ্যের পরিচয় নেই');
@@ -572,10 +609,11 @@ export async function applyPartialOrderReturnStock(
       await tx.query(
         `INSERT INTO stock_movements
          (shop_id,product_id,actor_user_id,kind,delta_pieces,before_pieces,after_pieces,
-          reason,invoice_line_id,order_partial_return_id)
-         VALUES($1,$2,$3,'RETURN',$4,$5,$6,$7,$8,$9)`,
+          reason,invoice_line_id,order_partial_return_id,pharmacy_original_sale_movement_id)
+         VALUES($1,$2,$3,'RETURN',$4,$5,$6,$7,$8,$9,$10)`,
         [shopId,line.product_id,actorId,restore,after-restore,after,
-          'Partial return: physically received, inspected and restockable',line.id,eventId]);
+          'Partial return: physically received, inspected and restockable',line.id,eventId,
+           item.originalSaleMovementId??null]);
     }
     effects.push({invoiceLineId:line.id,releasedPieces:release,restockedPieces:restore,
       returnedQuantity:item.quantity,receivedQuantity:item.receivedQuantity,creditMinor:item.creditMinor});
@@ -600,7 +638,7 @@ export async function applyReservationAwareImmediateSale(
     if(!p.active)error('PRODUCT_DISABLED','পণ্যটি বন্ধ আছে',422);
     if(line.description!==p.name)error('PRODUCT_IDENTITY_MISMATCH','পণ্যের নাম পরিবর্তিত হয়েছে',422);
     if(!p.track_stock)continue;
-    const qty=pieces(line.quantity,p.unit_code);
+    const qty=canonicalSellingBaseUnits(line.quantity,p.unit_code,line.sellingFactor,line.sellingUnitId);
     aggregated.set(p.id,(aggregated.get(p.id)??0)+qty);
   }
   for(const [id,qty] of aggregated){
@@ -611,7 +649,7 @@ export async function applyReservationAwareImmediateSale(
     if(!line.productId)continue;
     const p=products.get(line.productId)!;
     if(!p.track_stock)continue;
-    const qty=pieces(line.quantity,p.unit_code),b=balance(p);
+    const qty=canonicalSellingBaseUnits(line.quantity,p.unit_code,line.sellingFactor,line.sellingUnitId),b=balance(p);
     const changed=await tx.query(
       '/*order-stock:legacy-sale*/ UPDATE catalog_products SET stock_on_hand=stock_on_hand-$3,updated_at=now() WHERE shop_id=$1 AND id=$2 AND stock_on_hand-reserved_pieces >= $3 RETURNING id',
       [shopId,p.id,qty]

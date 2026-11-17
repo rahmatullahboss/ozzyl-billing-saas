@@ -1,6 +1,6 @@
 import React from 'react';
 import {formatBDT} from '../src/money.js';
-import {formatSaleQuantity,quantityToBaseUnits,baseUnitsToQuantity} from '../shared/quantity-units.js';
+import {sellingQuantityLabel,remainingSellingQuantity} from './selling-unit-display.js';
 import type {TrackedOrderDetailResponse} from '../shared/order-delivery-contract.js';
 import {paymentReceiptAtEvent,handoverReceiptAtEvent} from '../shared/order-print-history.js';
 import type {PrintPaper} from '../shared/print-profile-contract.js';
@@ -43,13 +43,13 @@ export function TrackedOrderPrint({detail,mode='invoice',eventId,shopName,paper=
         <div className="tracked-voucher-line"><span>{t('voucher.handoverDate')}</span><span>{handover.handedOverOn}</span></div>
         <div className="tracked-voucher-line"><span>{t('voucher.recipient')}</span><span>{handover.recipientName||order.customerName}</span></div>
         <table><thead><tr><th>{t('voucher.product')}</th><th>{t('voucher.deliveredNow')}</th><th>{t('voucher.remainAfter')}</th></tr></thead><tbody>
-          {delivery!.items.map(item=>{const unit=order.lineItems.find(l=>l.id===item.invoiceLineId)?.unitCode??'PCS';return <tr key={item.invoiceLineId}><td>{item.description}</td><td>{formatSaleQuantity(item.quantity,unit)}</td><td>{formatSaleQuantity(item.remainingQuantity,unit)}</td></tr>;})}
+          {delivery!.items.map(item=>{const sold=order.lineItems.find(l=>l.id===item.invoiceLineId);return <tr key={item.invoiceLineId}><td>{item.description}</td><td>{sellingQuantityLabel({quantity:item.quantity,unitCode:sold?.unitCode,sellingUnitCode:sold?.sellingUnitCode})}</td><td>{sellingQuantityLabel({quantity:item.remainingQuantity,unitCode:sold?.unitCode,sellingUnitCode:sold?.sellingUnitCode})}</td></tr>;})}
         </tbody></table>
         {handover.note&&<p>{handover.note}</p>}
         <p>{t('voucher.deliveryDisclaimer')}</p>
       </React.Fragment>:<React.Fragment>
         <table><thead><tr><th>{t('bill.productService')}</th><th>{t('bill.quantity')}</th><th>{t('voucher.price')}</th></tr></thead><tbody>
-          {order.lineItems.map(l=><tr key={l.id}><td>{l.description}</td><td>{formatSaleQuantity(l.quantity,l.unitCode??'PCS')}</td><td>{formatBDT(l.lineTotalMinor)}</td></tr>)}
+          {order.lineItems.map(l=><tr key={l.id}><td>{l.description}</td><td>{sellingQuantityLabel(l)}</td><td>{formatBDT(l.lineTotalMinor)}</td></tr>)}
         </tbody></table>
         {order.discountMinor>0&&<><div className="tracked-voucher-line"><span>{t('receipt.subtotal')}</span><strong>{formatBDT(order.totalMinor+order.discountMinor)}</strong></div><div className="tracked-voucher-line"><span>{t('bill.discount')}{order.discountMode==='PERCENT'?' ('+(order.discountRateBps/100).toFixed(2)+'%)':''}</span><strong>−{formatBDT(order.discountMinor)}</strong></div></>}
         {order.status==='VOIDED'&&<p className="tracked-cancelled">{t('voucher.memoVoided')}</p>}
@@ -59,7 +59,7 @@ export function TrackedOrderPrint({detail,mode='invoice',eventId,shopName,paper=
         <div className="tracked-voucher-line"><span>{t('receipt.delivery')}</span><strong>{t(order.status==='VOIDED'?'receipt.statusVoided':order.deliveryStatus==='DELIVERED'?'voucher.completed':order.deliveryStatus==='PARTIAL'?'voucher.partial':order.deliveryStatus==='NOT_REQUIRED'?'voucher.notApplicable':'orders.due')}</strong></div>
         {order.expectedDeliveryOn&&<div className="tracked-voucher-line"><span>{t('voucher.expected')}</span><span>{order.expectedDeliveryOn}</span></div>}
         {order.lineItems.some(l=>l.requiresDelivery)&&<table><thead><tr><th>{t('voucher.product')}</th><th>{t('voucher.delivered')}</th><th>{t('orders.due')}</th></tr></thead><tbody>
-          {order.lineItems.filter(l=>l.requiresDelivery).map(l=>{const unit=l.unitCode??'PCS';const remaining=quantityToBaseUnits(l.quantity,unit)-quantityToBaseUnits(l.deliveredQuantity,unit);return <tr key={l.id}><td>{l.description}</td><td>{formatSaleQuantity(l.deliveredQuantity,unit)}</td><td>{formatSaleQuantity(baseUnitsToQuantity(Math.max(0,remaining),unit),unit)}</td></tr>;})}
+          {order.lineItems.filter(l=>l.requiresDelivery).map(l=>{const remaining=remainingSellingQuantity(l.quantity,l.deliveredQuantity);return <tr key={l.id}><td>{l.description}</td><td>{sellingQuantityLabel({...l,quantity:l.deliveredQuantity})}</td><td>{sellingQuantityLabel({...l,quantity:remaining})}</td></tr>;})}
         </tbody></table>}
       </React.Fragment>}
       <footer>Ozzyl Billing · {t('voucher.thanks')}</footer>

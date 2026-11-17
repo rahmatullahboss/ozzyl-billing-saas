@@ -52,6 +52,7 @@ import org.json.JSONObject;
 public final class OzzylCameraActivity extends ComponentActivity {
     static final String EXTRA_SHOP_ID="ozzylShopId";
     static final String EXTRA_SELECTED="ozzylSelectedItems";
+    static final String EXTRA_SELLING_UNITS="ozzylSellingUnitsEnabled";
     private static final int NAVY=Color.rgb(18,57,68);
     private static final int TEAL=Color.rgb(7,136,117);
     private static final int MINT=Color.rgb(24,185,155);
@@ -60,6 +61,7 @@ public final class OzzylCameraActivity extends ComponentActivity {
     private static final int MAX_UI_ITEMS=OzzylScannerCart.MAX_DISTINCT;
 
     private String shopId;
+    private boolean sellingUnitsEnabled;
     private PreviewView previewView;
     private LinearLayout listView;
     private ScrollView productScroll;
@@ -106,6 +108,7 @@ public final class OzzylCameraActivity extends ComponentActivity {
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
         shopId=getIntent().getStringExtra(EXTRA_SHOP_ID);
+        sellingUnitsEnabled=getIntent().getBooleanExtra(EXTRA_SELLING_UNITS,false);
         if(shopId==null||!shopId.matches(OzzylMediaPolicy.UUID)){
             setResult(Activity.RESULT_CANCELED);
             finish();return;
@@ -227,7 +230,7 @@ public final class OzzylCameraActivity extends ComponentActivity {
         detector.process(input)
             .addOnSuccessListener(barcodes->{
                 for(Barcode item:barcodes){
-                    String code=OzzylScannerPolicy.normalize(item.getRawValue());
+                    String code=OzzylScannerPolicy.normalize(item.getRawValue(),sellingUnitsEnabled);
                     if(code!=null){acceptCode(code);break;}
                 }
             }).addOnCompleteListener(task->{
@@ -239,8 +242,8 @@ public final class OzzylCameraActivity extends ComponentActivity {
         runOnUiThread(()->{
             if(finished||cart.get(code)!=null||pending.contains(code))return;
             boolean groupPending=false;
-            for(String waiting:pending)if(waiting.startsWith("B")){groupPending=true;break;}
-            if((code.startsWith("B")&&(cart.size()>0||!pending.isEmpty()))||
+            for(String waiting:pending)if(waiting.matches("^B[0-9A-F]{16}$")){groupPending=true;break;}
+            if((code.matches("^B[0-9A-F]{16}$")&&(cart.size()>0||!pending.isEmpty()))||
                 cart.hasGroupSelection()||groupPending){
                 statusView.setText("বক্স/শেলফ QR আলাদা স্ক্যান করুন; আগে বিলে ফিরে নির্বাচিত পণ্য যোগ করুন।");
                 return;
@@ -260,6 +263,40 @@ public final class OzzylCameraActivity extends ComponentActivity {
         OzzylScannerCart.Product item=null;
         String failure=null;
         try{
+            // A multi-unit Code128 is an exact, shop-scoped identity. Read it
+            // from the same authenticated backend before legacy product scan.
+            // No final money/stock authority lives on this Android screen.
+            if(sellingUnitsEnabled&&!code.matches("^B[0-9A-F]{16}$")){
+                String unitUrl=OzzylApiPolicy.ORIGIN+"/api/shops/"+shopId+"/selling-units/scan/"+code;
+                URI unitUri=OzzylApiPolicy.checkedUri(unitUrl);
+                JSObject unitHeaders=new JSObject();
+                unitHeaders.put("x-ozzyl-client","1");
+                OzzylNativeHttpTransport.Result unitResponse=
+                    new OzzylNativeHttpTransport(http).execute(unitUri,"GET",null,unitHeaders);
+                if(unitResponse.status==200){
+                    JSONObject u=new JSONObject(unitResponse.data);
+                    JSONObject p=u.getJSONObject("product");
+                    JSONObject selected=u.getJSONObject("sellingUnit");
+                    String factor=selected.getString("sellingFactor");
+                    String amount=selected.getString("sellingUnitPriceMinor");
+                    if(!code.equals(u.getString("matchedCode"))||
+                       !p.getBoolean("active")||
+                       !p.getString("id").matches(OzzylMediaPolicy.UUID)||
+                       !selected.getString("sellingUnitId").matches(OzzylMediaPolicy.UUID)||
+                       !factor.matches("^[1-9][0-9]{0,8}$")||
+                       !amount.matches("^(0|[1-9][0-9]{0,10})$")||
+                       Long.parseLong(amount)>10000000000L)
+                        throw new IllegalStateException("Invalid signed-in selling-unit identity");
+                    item=new OzzylScannerCart.Product(p.getString("id"),code,
+                        p.getString("name")+" ("+selected.getString("sellingUnitCode")+")",
+                        selected.getString("sellingUnitCode"),Long.parseLong(amount),
+                        p.optBoolean("trackStock",false),
+                        p.optLong("availablePieces",0),Integer.parseInt(factor));
+                }else if(unitResponse.status!=404){
+                    throw new IllegalStateException("Selling-unit barcode unavailable");
+                }
+            }
+            if(item==null){
             String path=OzzylApiPolicy.ORIGIN+"/api/shops/"+shopId+"/products/scan/"+code;
             URI uri=OzzylApiPolicy.checkedUri(path);
             JSObject headers=new JSObject();
@@ -292,6 +329,7 @@ public final class OzzylCameraActivity extends ComponentActivity {
                     product.optBoolean("trackStock",false),
                     product.optLong("availablePieces",0));
             }
+            }
         }catch(Exception ex){
             failure="পণ্য পাওয়া যায়নি বা নেটওয়ার্ক সমস্যা। আবার স্ক্যান করুন।";
         }
@@ -303,7 +341,7 @@ public final class OzzylCameraActivity extends ComponentActivity {
             if(found==null){statusView.setText(message);return;}
             try{
                 if(cart.add(found)){
-                    statusView.setText(found.code.startsWith("B")
+                    statusView.setText(found.group
                         ?"বক্স/শেলফ কোড পাওয়া গেছে। একা নির্বাচন করে বিলে ফিরে পণ্য ও পরিমাণ বাছুন।"
                         :found.name+" যোগ হয়েছে। আরও পণ্য স্ক্যান করুন।");
                     renderList();
@@ -323,7 +361,7 @@ public final class OzzylCameraActivity extends ComponentActivity {
             LinearLayout info=new LinearLayout(this);
             info.setOrientation(LinearLayout.VERTICAL);
             info.addView(label(product.name,15,INK,true));
-            info.addView(label(product.code.startsWith("B")?
+            info.addView(label(product.group?
                 "বিলে ফিরে পণ্য বাছুন · "+product.code:
                 "৳ "+String.format(Locale.ROOT,"%.2f",product.unitPriceMinor/100.0)+
                     " / "+product.unit+" · "+product.code,12,INK,false));
@@ -335,7 +373,7 @@ public final class OzzylCameraActivity extends ComponentActivity {
             qty.setGravity(Gravity.CENTER);
             row.addView(qty,lp(dp(56),dp(44)));
             Button plus=button("+");plus.setContentDescription(product.name+" পরিমাণ বাড়ান");
-            plus.setEnabled(!product.code.startsWith("B")&&product.canIncrement());
+            plus.setEnabled(!product.group&&product.canIncrement());
             plus.setOnClickListener(view->{
                 if(!cart.increment(product.code))Toast.makeText(this,"স্টক বা পরিমাণের সীমা",Toast.LENGTH_SHORT).show();
                 renderList();

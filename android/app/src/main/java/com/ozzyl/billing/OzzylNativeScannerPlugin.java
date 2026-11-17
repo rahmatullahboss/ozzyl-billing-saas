@@ -46,6 +46,7 @@ public final class OzzylNativeScannerPlugin extends Plugin {
         try{
             Intent intent=new Intent(getActivity(),OzzylCameraActivity.class);
             intent.putExtra(OzzylCameraActivity.EXTRA_SHOP_ID,call.getString("shopId"));
+            intent.putExtra(OzzylCameraActivity.EXTRA_SELLING_UNITS,Boolean.TRUE.equals(call.getBoolean("allowSellingUnits",false)));
             startActivityForResult(call,intent,"onResult");
         }catch(Exception ex){
             call.reject("Unable to open the native camera");

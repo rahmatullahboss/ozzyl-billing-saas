@@ -54,6 +54,7 @@ import type {ReportVisualData} from './ReportInsights.js';
 const ReportInsights=React.lazy(async()=>({default:(await import('./ReportInsights.js')).ReportInsights}));
 const OwnerDashboard=React.lazy(async()=>({default:(await import('./SaaSDashboard.js')).OwnerDashboard}));
 import {BillingWorkspace} from './BillingWorkspace.js';
+import {stepSellingQuantity,type SellingUnitView} from './commerce/selling-unit-presentation.js';
 import {createHeldCartClient,HeldCartClientError,type DurableCartDto} from './commerce/durable-held-cart-client.js';
 import {HeldCartSessionCoordinator} from './commerce/durable-held-cart-session.js';
 // G15 is separately gated for Web and bundled Capacitor, no automatic sync.
@@ -117,9 +118,17 @@ type ReceiptData=Bill&{customerId?:string|null;customerName?:string|null;custome
 type Today={date:string;count:number;totalMinor:number;bills:Bill[]};
 type Report=ReportVisualData&{bills:Bill[];truncated:boolean};
 type Row={id:string;description:string;quantity:string;price:string;productId?:string;
-  saveToCatalog?:boolean;sellingUnitId?:string;sellingUnitRevision?:number};
+  saveToCatalog?:boolean;sellingUnitId?:string;sellingUnitRevision?:number;
+  sellingUnitQuoteVerified?:boolean;priceTier?:'RETAIL'|'WHOLESALE';
+  bundleRecipeId?:string;bundleRecipeVersion?:string;bundleQuantity?:string;
+  bundleQuoteVerified?:boolean;scaleBarcode?:string;scaleQuoteVerified?:boolean};
 type HeldSale={id:string;shopId:string;createdAt:string;rows:Row[];customer:CustomerDraft;
   discountMode:'NONE'|'FIXED'|'PERCENT';discountValue:string;method:string};
+// MUS remains opt-in until authenticated PG checkout, cross-tenant and device release gates pass.
+const musEnabled=import.meta.env.VITE_ENABLE_MUS01_SELLING_UNITS==='true';
+const bundleEnabled=import.meta.env.VITE_ENABLE_MUS03_MIXED_BUNDLES==='true';
+const scaleEnabled=import.meta.env.VITE_ENABLE_MUS04_SCALE==='true';
+type BundleSummary={id:string;version:number;name:string;unit_price_minor:string;component_count:number;active:boolean};
 const day=()=>new Date(Date.now()+21600000).toISOString().slice(0,10);
 const dayOffset=(n:number)=>new Date(Date.now()+21600000-n*86400000).toISOString().slice(0,10);
 const mkRow=():Row=>({id:crypto.randomUUID(),description:'',quantity:'1',price:'',saveToCatalog:true});
@@ -157,6 +166,10 @@ function App(){
   const [stockAdjustTarget,setStockAdjustTarget]=useState<string|null>(null);
   const [taxEnabled,setTaxEnabled]=useState(false);
   const [rows,setRows]=useState<Row[]>([mkRow()]);
+  const [bundleRecipes,setBundleRecipes]=useState<BundleSummary[]>([]);
+  const [bundleSelected,setBundleSelected]=useState('');
+  const [bundleQuantity,setBundleQuantity]=useState('1');
+  const [bundleLoading,setBundleLoading]=useState(false);
   const [heldSales,setHeldSales]=useState<HeldSale[]>([]);
   const [durableHeld,setDurableHeld]=useState<DurableCartDto[]>([]);
   // Server G12 is opt-in. Keep existing tab-only Hold if its route is not enabled.
@@ -201,6 +214,8 @@ function App(){
   const [staffRefreshVersion,setStaffRefreshVersion]=useState(0);
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
   const inFlight=useRef<{key:string;body:unknown}|null>(null);
+  const unitQuoteNonce=useRef(new Map<string,number>());
+  const bundleQuoteNonce=useRef(new Map<string,number>());
   const scanFlight=useRef(false);
   const pendingScans=useRef<string[]>([]);
   const shop=session?.shops.find(x=>x.id===shopId)??session?.shops[0];
@@ -392,7 +407,11 @@ function App(){
   },[view,shop?.id]);
   async function loadProducts(){if(!shop)return;try{
     const result=await api<{products:ShopProduct[]}>('/shops/'+shop.id+'/products');
-    setProducts(result.products.filter(p=>p.active));
+    if(activeScanShopId.current!==shop.id)return;
+    setProducts(previous=>result.products.filter(p=>p.active).map(p=>({
+      ...p,sellingUnits:previous.find(x=>x.id===p.id)?.sellingUnits,
+      wholesaleAuthorized:shop.role==='OWNER'
+    })));
   }catch(e){setError((e as Error).message);}}
   async function refreshReport(start=from,end=to){
     if(!shop)return;
@@ -409,7 +428,189 @@ function App(){
     setFrom(start);setTo(end);void refreshReport(start,end);
   }
   async function refreshStaff(){if(!shop)return;try{const r=await api<{staff:typeof staff}>('/shops/'+shop.id+'/staff');setStaff(r.staff);}catch(e){setError((e as Error).message);}}
-  function update(id:string,key:keyof Row,value:string){if(inFlight.current||committedBill)return;setRows(prev=>prev.map(r=>r.id===id?{...r,[key]:value,...(key==='description'?{productId:undefined}:{})}:r));}
+  useEffect(()=>{
+    let active=true;
+    setBundleRecipes([]);setBundleSelected('');setBundleQuantity('1');
+    if(!bundleEnabled||!shop?.id)return ()=>{active=false;};
+    void api<{recipes:BundleSummary[]}>('/shops/'+shop.id+'/mixed-bundles')
+      .then(result=>{if(active)setBundleRecipes(result.recipes.filter(r=>r.active));})
+      .catch(e=>{if(active)setError('Bundle লোড হয়নি: '+(e as Error).message);});
+    return ()=>{active=false;};
+  },[shop?.id]);
+  async function addBundleToCart(){
+    if(!bundleEnabled||!shop||bundleLoading||inFlight.current||committedBill)return;
+    if(!/^[1-9][0-9]{0,5}$/.test(bundleQuantity)){setError('Bundle পরিমাণ সঠিক নয়');return;}
+    const selected=bundleRecipes.find(r=>r.id===bundleSelected&&r.active);
+    if(!selected){setError('একটি সক্রিয় Bundle নির্বাচন করুন');return;}
+    const targetShop=shop.id;
+    setBundleLoading(true);setError('');
+    try{
+      const query=new URLSearchParams({bundleQuantity,version:String(selected.version)});
+      const data=await api<{snapshot:{
+        recipeId:string;recipeVersion:string;bundleQuantity:string;
+        unitPriceMinor:string;totalMinor:string
+      }}>('/shops/'+targetShop+'/mixed-bundles/'+selected.id+'/quote?'+query);
+      if(activeScanShopId.current!==targetShop||inFlight.current||committedBill)return;
+      const snap=data.snapshot;
+      if(snap.recipeId!==selected.id||snap.recipeVersion!==String(selected.version)||
+        snap.bundleQuantity!==bundleQuantity||!/^\d+$/.test(snap.unitPriceMinor))
+        throw Error('Bundle-এর বর্তমান version ও দাম মিলেনি');
+      const minor=Number(snap.unitPriceMinor);
+      if(!Number.isSafeInteger(minor)||minor<0||minor>10_000_000_000)
+        throw Error('Bundle-এর দাম সঠিক নয়');
+      const line:Row={...mkRow(),description:selected.name,quantity:bundleQuantity,
+        price:(minor/100).toFixed(2),saveToCatalog:false,
+        bundleRecipeId:selected.id,bundleRecipeVersion:String(selected.version),
+        bundleQuantity,bundleQuoteVerified:true};
+      setRows(prev=>{
+        const firstEmpty=prev.find(r=>!r.description.trim()&&!r.productId);
+        return firstEmpty?prev.map(r=>r.id===firstEmpty.id?{...line,id:r.id}:r):
+          [...prev,line];
+      });
+      setBundleQuantity('1');
+    }catch(e){setError('Bundle stock/price যাচাই হয়নি: '+(e as Error).message);}
+    finally{setBundleLoading(false);}
+  }
+  async function refreshBundleRow(row:Row,targetShop:string):Promise<void>{
+    if(!bundleEnabled||!row.bundleRecipeId||!row.bundleRecipeVersion||!row.bundleQuantity)
+      return;
+    const nonce=(bundleQuoteNonce.current.get(row.id)??0)+1;
+    bundleQuoteNonce.current.set(row.id,nonce);
+    try{
+      const query=new URLSearchParams({
+        version:row.bundleRecipeVersion,bundleQuantity:row.bundleQuantity
+      });
+      const {snapshot}=await api<{snapshot:{
+        recipeId:string;recipeVersion:string;bundleQuantity:string;
+        unitPriceMinor:string;totalMinor:string
+      }}>('/shops/'+targetShop+'/mixed-bundles/'+row.bundleRecipeId+'/quote?'+query);
+      if(activeScanShopId.current!==targetShop||bundleQuoteNonce.current.get(row.id)!==nonce)return;
+      if(snapshot.recipeId!==row.bundleRecipeId||
+         snapshot.recipeVersion!==row.bundleRecipeVersion||
+         snapshot.bundleQuantity!==row.bundleQuantity)
+        throw Error('Bundle version/quantity mismatch');
+      const minor=Number(snapshot.unitPriceMinor);
+      if(!Number.isSafeInteger(minor)||minor<0||minor>10_000_000_000)
+        throw Error('Bundle-এর দাম সঠিক নয়');
+      setRows(previous=>previous.map(current=>current.id===row.id&&
+        current.bundleRecipeId===snapshot.recipeId&&
+        current.bundleRecipeVersion===snapshot.recipeVersion&&
+        current.bundleQuantity===snapshot.bundleQuantity
+        ?{...current,quantity:snapshot.bundleQuantity,price:(minor/100).toFixed(2),
+          bundleQuoteVerified:true}:current));
+    }catch(e){
+      if(activeScanShopId.current===targetShop&&bundleQuoteNonce.current.get(row.id)===nonce)
+        setError('Bundle-এর নতুন stock/price যাচাই হয়নি: '+(e as Error).message);
+    }
+  }
+  useEffect(()=>{
+    if(!bundleEnabled||!shop?.id)return;
+    for(const row of rows){
+      if(row.bundleRecipeId&&row.bundleQuoteVerified!==true&&row.price==='')
+        void refreshBundleRow(row,shop.id);
+    }
+  },[rows,shop?.id]);
+  async function refreshScaleRow(row:Row,targetShop:string){
+    if(!scaleEnabled||!row.scaleBarcode)return;
+    const nonce=(bundleQuoteNonce.current.get(row.id)??0)+1;
+    bundleQuoteNonce.current.set(row.id,nonce);
+    try{
+      const data=await api<{
+        product:ShopProduct;scale:{
+          barcode:string;quantity:string;unitPriceMinor:number;baseUnits:string;unitCode:UnitCode
+        }
+      }>('/shops/'+targetShop+'/scale/scan/'+row.scaleBarcode);
+      if(activeScanShopId.current!==targetShop||
+         bundleQuoteNonce.current.get(row.id)!==nonce)return;
+      if(data.product.id!==row.productId||data.scale.barcode!==row.scaleBarcode||
+         data.scale.unitCode!==data.product.unitCode||
+         quantityToBaseUnits(data.scale.quantity,data.scale.unitCode)!==Number(data.scale.baseUnits))
+        throw Error('ওজন বা পণ্য বদলেছে; আবার স্ক্যান করুন');
+      setRows(previous=>previous.map(current=>
+        current.id===row.id&&current.scaleBarcode===row.scaleBarcode
+          ?{...current,quantity:data.scale.quantity,
+            price:(data.scale.unitPriceMinor/100).toFixed(2),
+            scaleQuoteVerified:true}:current));
+    }catch(e){
+      if(activeScanShopId.current===targetShop&&bundleQuoteNonce.current.get(row.id)===nonce)
+        setError('Scale barcode আবার স্ক্যান/যাচাই করুন: '+(e as Error).message);
+    }
+  }
+  useEffect(()=>{
+    if(!scaleEnabled||!shop?.id)return;
+    for(const row of rows)
+      if(row.scaleBarcode&&row.scaleQuoteVerified!==true&&row.price==='')
+        void refreshScaleRow(row,shop.id);
+  },[rows,shop?.id]);
+  async function fetchSellingUnits(targetShop:string,productId:string):Promise<SellingUnitView[]>{
+    if(!musEnabled)return [];
+    const data=await api<{units:SellingUnitView[]}>(
+      '/shops/'+targetShop+'/retail/products/'+productId+'/selling-units');
+    if(activeScanShopId.current!==targetShop)throw Error('দোকান বদলে গেছে। আবার নির্বাচন করুন।');
+    setProducts(prev=>prev.map(item=>item.id===productId
+      ?{...item,sellingUnits:data.units,wholesaleAuthorized:shop?.id===targetShop&&shop.role==='OWNER'}
+      :item));
+    return data.units;
+  }
+  async function quoteSelectedUnit(row:Row,targetShop:string):Promise<void>{
+    if(!musEnabled||!row.productId||!row.sellingUnitId)return;
+    const nonce=(unitQuoteNonce.current.get(row.id)??0)+1;
+    unitQuoteNonce.current.set(row.id,nonce);
+    try{
+      const query=new URLSearchParams({productId:row.productId,unitId:row.sellingUnitId,
+        quantity:row.quantity,priceMode:row.priceTier??'RETAIL'});
+      const snapshot=await api<{sellingUnitId:string;sellingUnitPriceMinor:string;
+        sellingQuantity:string;sellingPriceTier:'RETAIL'|'WHOLESALE';sellingUnitVersion:number}>(
+          '/shops/'+targetShop+'/selling-units/quote?'+query);
+      if(activeScanShopId.current!==targetShop||unitQuoteNonce.current.get(row.id)!==nonce)return;
+      const minor=Number(snapshot.sellingUnitPriceMinor);
+      if(!Number.isSafeInteger(minor)||minor<0||minor>10_000_000_000)
+        throw Error('সার্ভারের ইউনিট মূল্য সঠিক নয়');
+      setRows(previous=>previous.map(current=>
+        current.id===row.id&&current.productId===row.productId&&
+        current.sellingUnitId===snapshot.sellingUnitId&&current.quantity===snapshot.sellingQuantity&&
+        (current.priceTier??'RETAIL')===snapshot.sellingPriceTier
+          ?{...current,price:(minor/100).toFixed(2),sellingUnitQuoteVerified:true}
+          :current));
+    }catch(error){
+      if(activeScanShopId.current===targetShop&&unitQuoteNonce.current.get(row.id)===nonce)
+        setError('ইউনিটের মূল্য যাচাই হয়নি: '+(error as Error).message);
+    }
+  }
+  function chooseSellingUnit(rowId:string,unitId:string){
+    if(!musEnabled||!shop||inFlight.current||committedBill)return;
+    const current=rows.find(r=>r.id===rowId);
+    if(!current?.productId)return;
+    const selected={...current,sellingUnitId:unitId||undefined,
+      priceTier:'RETAIL' as const,price:'',sellingUnitQuoteVerified:false};
+    unitQuoteNonce.current.set(rowId,(unitQuoteNonce.current.get(rowId)??0)+1);
+    setRows(previous=>previous.map(r=>r.id===rowId?selected:r));
+    // The rows effect starts exactly one authoritative quote for the new state.
+  }
+  function chooseSellingUnitTier(rowId:string,tier:'RETAIL'|'WHOLESALE'){
+    if(!musEnabled||!shop||inFlight.current||committedBill)return;
+    const current=rows.find(r=>r.id===rowId);
+    if(!current?.sellingUnitId||!current.productId)return;
+    const selected={...current,priceTier:tier,price:'',sellingUnitQuoteVerified:false};
+    unitQuoteNonce.current.set(rowId,(unitQuoteNonce.current.get(rowId)??0)+1);
+    setRows(previous=>previous.map(r=>r.id===rowId?selected:r));
+    // The rows effect quotes the selected price mode once.
+  }
+  function update(id:string,key:keyof Row,value:string){
+    if(inFlight.current||committedBill)return;
+    const previous=rows.find(r=>r.id===id);
+    if(previous?.sellingUnitId){
+      unitQuoteNonce.current.set(id,(unitQuoteNonce.current.get(id)??0)+1);
+      if(key==='price')return; // Server-authorized pack prices are not editable.
+    }
+    setRows(prev=>prev.map(r=>r.id===id?{
+      ...r,[key]:value,
+      ...(key==='description'?{productId:undefined,sellingUnitId:undefined,
+        sellingUnitQuoteVerified:false,priceTier:undefined}:{})
+      ,...(key==='quantity'&&r.sellingUnitId?{sellingUnitQuoteVerified:false,price:''}:{})
+    }:r));
+    // A quantity edit invalidates the cached amount; the rows effect re-quotes it.
+  }
   function reset(){
     if(inFlight.current&&!committedBill){setError(t('app.unsafeReset'));return;}
     setCouponCode('');setCouponQuote(null);
@@ -423,7 +624,11 @@ function App(){
     return {
       rows:rows.filter(r=>r.description.trim()||r.productId).map(r=>({
         id:r.id,description:r.description,quantity:r.quantity,price:r.price,
-        ...(r.productId?{productId:r.productId}:{})
+        ...(r.productId?{productId:r.productId}:{}),
+        ...(r.sellingUnitId?{sellingUnitId:r.sellingUnitId,sellingPriceMode:r.priceTier??'RETAIL'}:{}),
+        ...(r.bundleRecipeId?{bundleRecipeId:r.bundleRecipeId,
+          bundleRecipeVersion:r.bundleRecipeVersion,bundleQuantity:r.bundleQuantity}:{}),
+        ...(r.scaleBarcode?{scaleBarcode:r.scaleBarcode}:{})
       })),
       customer:{...(customer.id?{id:customer.id}:{}),name:customer.name,
         phone:customer.phone,address:customer.address},
@@ -514,7 +719,15 @@ function App(){
     if(hasDraft){setError(t('app.resumeBlock'));return;}
     if(holdMode!=='REMOTE'){
       const candidate=heldSales.find(x=>x.id===id&&x.shopId===shop.id);if(!candidate)return;
-      setRows(candidate.rows.map(r=>({...r,id:crypto.randomUUID()})));
+      const restored=candidate.rows.map(r=>({...r,id:crypto.randomUUID(),
+        sellingUnitQuoteVerified:false,bundleQuoteVerified:false,scaleQuoteVerified:false,
+        ...(r.sellingUnitId||r.bundleRecipeId||r.scaleBarcode?{price:''}:{})}));
+      try{
+        for(const productId of [...new Set(restored.filter(r=>r.sellingUnitId).map(r=>r.productId!))])
+          await fetchSellingUnits(shop.id,productId);
+      }catch(e){setError('ইউনিটের বর্তমান তথ্য পাওয়া যায়নি: '+(e as Error).message);return;}
+      if(shop.id!==activeScanShopId.current)return;
+      setRows(restored);
       setCustomer({...candidate.customer});setDiscountMode(candidate.discountMode);setDiscountValue(candidate.discountValue);setMethod(candidate.method);
       setHeldSales(prev=>prev.filter(x=>x.id!==id));
       setNotice(t('app.resumed'));setError('');void loadProducts();
@@ -550,7 +763,19 @@ function App(){
         }
         return [...byId.values()].filter(x=>x.active);
       });
-      setRows(candidate.editor.rows.map(r=>({...r,saveToCatalog:false})));
+      const restored=candidate.editor.rows.map(r=>{
+        const {sellingPriceMode,...body}=r;
+        return {...body,saveToCatalog:false,
+          ...(r.sellingUnitId?{price:'',priceTier:sellingPriceMode??'RETAIL' as const}:{}),
+          ...(r.bundleRecipeId||r.scaleBarcode?{price:''}:{}),
+          sellingUnitQuoteVerified:false,bundleQuoteVerified:false,scaleQuoteVerified:false};
+      });
+      // Recheck each unit list for this shop before revealing a resumed cart.
+      // The original held price is presentation-only and never used for posting.
+      for(const productId of [...new Set(restored.filter(r=>r.sellingUnitId).map(r=>r.productId!))])
+        await fetchSellingUnits(shop.id,productId);
+      if(holdScope.current!==scope||shop.id!==activeScanShopId.current)return;
+      setRows(restored);
       setCustomer({...candidate.editor.customer});
       setDiscountMode(candidate.editor.discountMode);setDiscountValue(candidate.editor.discountValue);
       setMethod(candidate.editor.method);
@@ -587,18 +812,21 @@ function App(){
   }
   function chooseProduct(rowId:string,productId:string){
     if(inFlight.current||committedBill)return;
-    if(!productId){setRows(prev=>prev.map(r=>r.id===rowId?{...r,productId:undefined}:r));return;}
+    unitQuoteNonce.current.set(rowId,(unitQuoteNonce.current.get(rowId)??0)+1);
+    if(!productId){setRows(prev=>prev.map(r=>r.id===rowId?{...r,productId:undefined,sellingUnitId:undefined,sellingUnitQuoteVerified:false,priceTier:undefined}:r));return;}
     const match=products.find(p=>p.id===productId);if(!match)return;
-    setRows(prev=>prev.map(r=>r.id===rowId?{...r,productId:match.id,description:match.name,quantity:defaultCartQuantity(match.unitCode??'PCS'),price:(match.unitPriceMinor/100).toFixed(2)}:r));
+    setRows(prev=>prev.map(r=>r.id===rowId?{...r,productId:match.id,description:match.name,quantity:defaultCartQuantity(match.unitCode??'PCS'),price:(match.unitPriceMinor/100).toFixed(2),sellingUnitId:undefined,sellingUnitQuoteVerified:false,priceTier:undefined}:r));
+    if(musEnabled&&shop&&!match.sellingUnits)void fetchSellingUnits(shop.id,match.id).catch(e=>setError((e as Error).message));
   }
   function quickAddResolvedProduct(product:ShopProduct){
     if(inFlight.current||committedBill||!product.active)return;
     if(!hasRoomForOne(rows,product)){setError(stockLimitError(product));return;}
     setError('');
+    if(musEnabled&&shop&&!product.sellingUnits)void fetchSellingUnits(shop.id,product.id).catch(e=>setError((e as Error).message));
     setRows(prev=>{
       // Recheck against latest cart state even when the item came from bounded server search.
       if(!hasRoomForOne(prev,product))return prev;
-      const prior=prev.find(r=>r.productId===product.id);
+      const prior=prev.find(r=>r.productId===product.id&&!r.sellingUnitId&&!r.scaleBarcode&&!r.bundleRecipeId);
       if(prior)return prev.map(r=>r.id===prior.id?{...r,quantity:incrementProductQuantity(r.quantity,product)}:r);
       const empty=prev.find(r=>!r.description.trim()&&!r.productId);
       const next={productId:product.id,description:product.name,quantity:defaultCartQuantity(product.unitCode??'PCS'),price:(product.unitPriceMinor/100).toFixed(2)};
@@ -610,9 +838,91 @@ function App(){
     const product=products.find(p=>p.id===productId);
     if(product)quickAddResolvedProduct(product);
   }
+  async function resolveScaleScan(targetShop:string,code:string,steps=1):Promise<boolean>{
+    if(!scaleEnabled||!/^[0-9]{13}$/.test(code))return false;
+    let result:{product:ShopProduct;scale:{
+      quantity:string;barcode:string;unitPriceMinor:number;baseUnits:string;unitCode:UnitCode
+    }};
+    try{
+      result=await api<typeof result>('/shops/'+targetShop+'/scale/scan/'+code);
+    }catch(error){
+      if((error as {code?:string}).code==='SCALE_PREFIX_NOT_CONFIGURED')return false;
+      throw error;
+    }
+    if(!Number.isSafeInteger(steps)||steps<1||steps>30)
+      throw Error('স্ক্যানের সংখ্যা অবৈধ');
+    if(activeScanShopId.current!==targetShop||inFlight.current||committedBill)
+      throw Error('দোকান বা বিল বদলে গেছে। আবার স্ক্যান করুন।');
+    const {product,scale}=result;
+    if(scale.barcode!==code||scale.unitCode!==product.unitCode||
+       !product.trackStock||!product.active||
+       !Number.isSafeInteger(scale.unitPriceMinor))
+      throw Error('Scale barcode-এর product/price evidence অসম্পূর্ণ');
+    if(rows.length+steps>50)throw Error('এক বিলে সর্বোচ্চ ৫০টি লাইন');
+    const base=quantityToBaseUnits(scale.quantity,scale.unitCode);
+    if(base!==Number(scale.baseUnits))throw Error('Scale barcode-এর পরিমাণ মিলছে না');
+    setProducts(prev=>prev.some(p=>p.id===product.id)?prev:[...prev,product]);
+    setRows(current=>{
+      if(activeScanShopId.current!==targetShop||inFlight.current||committedBill)return current;
+      const newLines:Array<Row>=Array.from({length:steps},()=>({
+        ...mkRow(),productId:product.id,description:product.name,quantity:scale.quantity,
+        price:(scale.unitPriceMinor/100).toFixed(2),saveToCatalog:false,
+        scaleBarcode:code,scaleQuoteVerified:true
+      }));
+      const blank=current.find(r=>!r.description.trim()&&!r.productId);
+      const result=blank?current.map(r=>r.id===blank.id?{...newLines.shift()!,id:r.id}:r):[...current];
+      if(result.length+newLines.length>50){setError('বিলের লাইনের সীমা শেষ');return current;}
+      return [...result,...newLines];
+    });
+    return true;
+  }
+  async function resolveUnitScan(targetShop:string,code:string,steps=1):Promise<boolean>{
+    if(!Number.isSafeInteger(steps)||steps<1||steps>30)throw Error('স্ক্যানের সংখ্যা অবৈধ');
+    if(!musEnabled)return false;
+    let found:{product:ShopProduct;sellingUnit:{sellingUnitId:string}};
+    try{
+      found=await api<typeof found>('/shops/'+targetShop+'/selling-units/scan/'+encodeURIComponent(code));
+    }catch(error){
+      if((error as {code?:string}).code==='SELLING_UNIT_BARCODE_NOT_FOUND')return false;
+      throw error; // Never reinterpret an ambiguous/inactive unit barcode as one piece.
+    }
+    if(activeScanShopId.current!==targetShop||inFlight.current||committedBill)
+      throw Error('দোকান বা বিল বদলে গেছে। আবার স্ক্যান করুন।');
+    const product=found.product,unitId=found.sellingUnit.sellingUnitId;
+    const profiles=await fetchSellingUnits(targetShop,product.id);
+    if(!profiles.some(p=>p.id===unitId&&p.active))throw Error('ইউনিটটি বন্ধ হয়েছে। আবার স্ক্যান করুন।');
+    setProducts(prev=>prev.some(p=>p.id===product.id)?prev:[...prev,{...product,sellingUnits:profiles}]);
+    setRows(previous=>{
+      const prior=previous.find(r=>r.productId===product.id&&r.sellingUnitId===unitId&&!r.scaleBarcode&&
+        (r.priceTier??'RETAIL')==='RETAIL');
+      if(prior){
+        let next:string|null=prior.quantity;
+        for(let i=0;i<steps&&next!==null;i++)next=stepSellingQuantity(next,1);
+        if(!next){setError('ইউনিটের পরিমাণ সীমা ছাড়িয়েছে');return previous;}
+        return previous.map(r=>r.id===prior.id
+          ?{...r,quantity:next,price:'',sellingUnitQuoteVerified:false}:r);
+      }
+      const newLine:Row={...mkRow(),productId:product.id,description:product.name,
+        quantity:String(steps),price:'',sellingUnitId:unitId,priceTier:'RETAIL',
+        sellingUnitQuoteVerified:false,saveToCatalog:false};
+      const empty=previous.find(r=>!r.productId&&!r.description.trim());
+      return empty?previous.map(r=>r.id===empty.id?{...newLine,id:r.id}:r):
+        [...previous,newLine];
+    });
+    return true;
+  }
+  // Quote the newly scanned unit or edited quantity; the server authorizes again at POST.
+  useEffect(()=>{
+    if(!musEnabled||!shop?.id)return;
+    for(const row of rows){
+      if(row.sellingUnitId&&row.productId&&row.sellingUnitQuoteVerified!==true&&row.price==='')
+        void quoteSelectedUnit(row,shop.id);
+    }
+  },[rows,shop?.id]);
   async function scanProduct(inputCode?:string){
     if(!shop||inFlight.current||committedBill||smartScanGroup)return;
-    const code=normalizeProductBarcode(inputCode??scanValue);
+    const raw=(inputCode??scanValue).trim();
+    const code=musEnabled&&/^[A-Za-z0-9_-]{1,128}$/.test(raw)?raw:normalizeProductBarcode(raw);
     setScanValue('');
     if(!code){setError(t('app.invalidBarcode'));return;}
     if(pendingScans.current.length>=30){setError(t('app.scanQueueFull'));return;}
@@ -625,6 +935,8 @@ function App(){
       while(pendingScans.current.length){
         const nextCode=pendingScans.current.shift()!;
         try{
+          if(await resolveUnitScan(shopId,nextCode))continue;
+           if(await resolveScaleScan(shopId,nextCode))continue;
           const result=await api<{product?:ShopProduct;scanGroup?:SmartScanGroup}>('/shops/'+shopId+'/products/scan/'+encodeURIComponent(nextCode));
           if(result.scanGroup){
             // A container needs explicit product + quantity selection. Do not
@@ -640,7 +952,7 @@ function App(){
             if(!hasRoomForOne(current,p)){
               setError(stockLimitError(p));return current;
             }
-            const prior=current.find(r=>r.productId===p.id);
+            const prior=current.find(r=>r.productId===p.id&&!r.sellingUnitId&&!r.scaleBarcode&&!r.bundleRecipeId);
             if(prior)return current.map(r=>r.id===prior.id?{...r,quantity:incrementProductQuantity(r.quantity,p)}:r);
             const empty=current.find(r=>!r.description.trim()&&!r.productId);
             if(empty)return current.map(r=>r.id===empty.id?{...r,productId:p.id,description:p.name,quantity:defaultCartQuantity(p.unitCode??'PCS'),price:(p.unitPriceMinor/100).toFixed(2)}:r);
@@ -655,11 +967,13 @@ function App(){
     const shopId=shop.id;
     scanFlight.current=true;setScanBusy(true);setError('');
     try{
-      const selections=checkNativeScanSelection(raw);
+      const selections=checkNativeScanSelection(raw,musEnabled);
       if(!selections.length)return;
       const productsFromServer:ResolvedSelection[]=[];
       for(const selection of selections){
         // Re-fetch authoritative price, availability, tenant and active status.
+        if(await resolveUnitScan(shopId,selection.barcode,selection.steps))continue;
+         if(await resolveScaleScan(shopId,selection.barcode,selection.steps))continue;
         const result=await api<{product?:ShopProduct;scanGroup?:SmartScanGroup}>(
           '/shops/'+shopId+'/products/scan/'+encodeURIComponent(selection.barcode));
         if(activeScanShopId.current!==shopId||inFlight.current||committedBill)
@@ -693,10 +1007,28 @@ function App(){
     if(!subscriptionCanBill(shop)){setError(t('app.subscriptionBlocked'));return;}
     if(walkIn&&!walkInAllowed){setError(t('app.walkinUnauthorized'));return;}
     if(!walkIn&&!validCustomer(customer)){setError(t('app.customerRequired'));return;}
+    if(rows.some(r=>r.sellingUnitId&&r.sellingUnitQuoteVerified!==true)){
+      setError('নির্বাচিত ইউনিটের মূল্য সার্ভার থেকে যাচাই করা হয়নি');return;
+    }
+    if(rows.some(r=>r.scaleBarcode&&r.scaleQuoteVerified!==true)){
+      setError('স্কেলের barcode-এর ওজন/দাম পুনরায় যাচাই করুন');return;
+    }
+    if(rows.some(r=>r.bundleRecipeId&&r.bundleQuoteVerified!==true)){
+      setError('Bundle-এর বর্তমান দাম ও stock আবার যাচাই করুন');return;
+    }
+    if(rows.some(r=>r.bundleRecipeId)&&(couponCode||loyaltyMode!=='STANDARD'||loyaltyReferralCode||discountMode!=='NONE')){
+      setError('Bundle-এর সঙ্গে Coupon, Loyalty বা manual discount এই মুহূর্তে অনুমোদিত নয়');return;
+    }
+    if(rows.some(r=>r.sellingUnitId)&&(couponCode||loyaltyMode!=='STANDARD'||loyaltyReferralCode)){
+      setError('ইউনিট-ভিত্তিক বিলের সঙ্গে Coupon/Loyalty এখনো অনুমোদিত নয়');return;
+    }
     setBusy(true);setError('');
     try{
       if(!inFlight.current){
-        const lines=rows.map(r=>({description:r.description.trim(),quantity:r.quantity,unitPriceMinor:takaToMinor(r.price),...(r.productId?{productId:r.productId}:owner&&r.saveToCatalog!==false?{saveToCatalog:true}:{})}));
+        const lines=rows.map(r=>({description:r.description.trim(),quantity:r.quantity,unitPriceMinor:takaToMinor(r.price),...(r.productId?{productId:r.productId}:owner&&r.saveToCatalog!==false?{saveToCatalog:true}:{}),...(r.sellingUnitId?{sellingUnitId:r.sellingUnitId,sellingPriceMode:r.priceTier??'RETAIL'}:{}),
+          ...(r.bundleRecipeId?{bundleRecipeId:r.bundleRecipeId,bundleRecipeVersion:r.bundleRecipeVersion,
+            bundleQuantity:r.bundleQuantity}:{}),
+          ...(r.scaleBarcode?{scaleBarcode:r.scaleBarcode}:{})}));
         const info=calculateLines(lines);
         if(info.totalMinor<=0)throw Error(t('app.zeroBill'));
         if(!discount.summary)throw Error(discount.error||t('app.discountInvalid'));
@@ -887,6 +1219,26 @@ function App(){
           <button type="button" className="secondary" disabled={busy} onClick={reset}>{t('app.nextBill')}</button>
         </div>}
         {view==='dashboard'&&owner&&<React.Suspense fallback={<p role="status">{t('app.loadingDashboard')}</p>}><OwnerDashboard shopId={shop.id} shopName={shop.name} subscription={shop} report={report} loading={reportLoading} openBilling={()=>setView('billing')} openReports={()=>setView('reports')} openExpenses={()=>setView('expenses')} openSettings={()=>setView('branding')} openProducts={()=>setView('catalog')} openStaff={()=>setView('staff')} openAccountSettings={()=>setView('settings')} openBill={openBill}/></React.Suspense>}
+        {view==='billing'&&bundleEnabled&&<section className="panel" aria-label="Mixed Bundle Quick Add" style={{marginBottom:12}}>
+          <strong>Mixed Bundle — দ্রুত বিল যোগ</strong>
+          <div style={{display:'flex',flexWrap:'wrap',gap:8,marginTop:8,alignItems:'center'}}>
+            <select aria-label="Mixed bundle" value={bundleSelected}
+              onChange={event=>setBundleSelected(event.target.value)}>
+              <option value="">Bundle নির্বাচন করুন</option>
+              {bundleRecipes.filter(x=>x.active).map(recipe=>
+                <option key={recipe.id} value={recipe.id}>{recipe.name} · ৳{(Number(recipe.unit_price_minor)/100).toFixed(2)}</option>)}
+            </select>
+            <label>Bundle সংখ্যা
+              <input aria-label="Bundle quantity" inputMode="numeric" value={bundleQuantity}
+                onChange={e=>setBundleQuantity(e.target.value)}/>
+            </label>
+            <button type="button" className="secondary" disabled={bundleLoading||!bundleSelected||busy||!!committedBill}
+              onClick={()=>void addBundleToCart()}>
+              {bundleLoading?'Stock যাচাই হচ্ছে…':'Bundle বিলে যোগ'}
+            </button>
+          </div>
+          {bundleRecipes.length===0&&<small>Owner → Product Catalog → Mixed Bundle Manager থেকে Bundle তৈরি করুন।</small>}
+        </section>}
         {view==='billing'&&<BillingWorkspace
           shopId={shop.id} customer={customer} onChangeCustomer={setCustomer}
           walkInAllowed={walkInAllowed} walkIn={walkIn} onChangeWalkIn={setWalkIn}
@@ -941,13 +1293,15 @@ function App(){
               :[])}
           onHold={holdCurrentSale} onResumeHeld={resumeHeldSale} onDiscardHeld={discardHeldSale} subscriptionBlocked={!subscriptionCanBill(shop)}
           onChangeRow={update} onChooseProduct={chooseProduct}
+          onChooseSellingUnit={musEnabled?chooseSellingUnit:undefined}
+          onChooseUnitTier={musEnabled?chooseSellingUnitTier:undefined}
           canSaveCatalog={!!owner}
           onToggleCatalogSave={(rowId,checked)=>setRows(prev=>prev.map(row=>row.id===rowId?{...row,saveToCatalog:checked}:row))}
           onAddRow={()=>setRows(x=>[...x,mkRow()])}
           onRemoveRow={rowId=>{if(!inFlight.current)setRows(x=>x.filter(z=>z.id!==rowId));}}
           onQuickAdd={quickAddProduct} onQuickAddProduct={quickAddResolvedProduct} onChangeMethod={setMethod}
           onChangeScan={setScanValue} onScan={()=>{void scanProduct();}} onScanCode={code=>{void scanProduct(code);}} onScanBatch={items=>{void addNativeScannerBatch(items);}}
-          onSubmit={()=>{void submit();}} onAdvanced={()=>{if(couponCode||loyaltyMode!=='STANDARD'||loyaltyReferralCode){setError('কুপন/লয়্যালটিসহ Credit/Delivery অর্ডার এখনো চালু নয়।');return;}if(walkIn){setError(t('app.walkinCreditError'));return;}if(!inFlight.current&&!committedBill&&discount.summary){setError('');setAdvancedOpen(true);}}} onReset={reset}
+          onSubmit={()=>{void submit();}} onAdvanced={()=>{if(rows.some(r=>r.scaleBarcode&&r.scaleQuoteVerified!==true)){setError('স্কেলের barcode পুনরায় যাচাই হয়নি');return;}if(rows.some(r=>r.bundleRecipeId&&r.bundleQuoteVerified!==true)){setError('Bundle-এর বর্তমান দাম যাচাই করে আবার চেষ্টা করুন।');return;}if(rows.some(r=>r.sellingUnitId&&r.sellingUnitQuoteVerified!==true)){setError('ইউনিটের বর্তমান দাম যাচাই না হওয়া পর্যন্ত Credit/Delivery করা যাবে না।');return;}if(couponCode||loyaltyMode!=='STANDARD'||loyaltyReferralCode){setError('কুপন/লয়্যালটিসহ Credit/Delivery অর্ডার এখনো চালু নয়।');return;}if(walkIn){setError(t('app.walkinCreditError'));return;}if(!inFlight.current&&!committedBill&&discount.summary){setError('');setAdvancedOpen(true);}}} onReset={reset}
         />}
         {G15_OFFLINE_ENABLED&&view==='billing'&&
           <React.Suspense fallback={<p role="status">Offline draft module loading…</p>}>

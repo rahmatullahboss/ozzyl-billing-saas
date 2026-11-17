@@ -18,7 +18,11 @@ export const createOrderInput=z.strictObject({
   lines:z.array(z.strictObject({
     description:z.string().trim().min(1).max(200),
     quantity:orderQuantity,unitPriceMinor:orderNonnegativeMinor,
-    productId:orderUuid.optional(),requiresDelivery:z.boolean()
+    productId:orderUuid.optional(),requiresDelivery:z.boolean(),
+    sellingUnitId:orderUuid.optional(),sellingPriceMode:z.enum(['RETAIL','WHOLESALE']).optional(),
+    bundleRecipeId:orderUuid.optional(),bundleRecipeVersion:z.string().regex(/^[1-9][0-9]{0,9}$/).optional(),
+    bundleQuantity:z.string().regex(/^[1-9][0-9]{0,5}$/).optional(),
+    scaleBarcode:z.string().regex(/^[0-9]{13}$/).optional()
   })).min(1).max(50),
   handoverMethod:z.enum(['TAKE_NOW','PICKUP_LATER','SHIP_LATER']),
   expectedDeliveryOn:orderDate.nullable().optional(),
@@ -34,7 +38,7 @@ export const createOrderInput=z.strictObject({
   deliveryNote:nullableText(500)
 }).superRefine((x,ctx)=>{
   for(const [index,line] of x.lines.entries())
-    if(line.productId&&!line.requiresDelivery)
+    if((line.productId||line.bundleRecipeId)&&!line.requiresDelivery)
       ctx.addIssue({code:'custom',path:['lines',index,'requiresDelivery'],message:'Catalog product must have physical delivery'});
   if(x.handoverMethod!=='TAKE_NOW'&&!x.expectedDeliveryOn)
     ctx.addIssue({code:'custom',path:['expectedDeliveryOn'],message:'Expected delivery date required'});
@@ -81,6 +85,8 @@ export const orderReturnInput=z.discriminatedUnion('scope',[
       invoiceLineId:orderUuid,
       quantity:orderQuantity,
       receivedQuantity:z.string().regex(/^(?:0|[1-9]\d{0,6})(?:\.\d{1,3})?$/),
+      // Pharmacy: exact original physical SALE/handover source (immutable).
+      originalSaleMovementId:orderUuid.optional(),
       inspected:z.boolean().optional(),
       restockable:z.boolean()
     })).min(1).max(50)
@@ -102,7 +108,8 @@ export const partialReturnPreviewInput=z.strictObject({
   items:z.array(z.strictObject({
     invoiceLineId:orderUuid,quantity:orderQuantity,
     receivedQuantity:z.string().regex(/^(?:0|[1-9]\d{0,6})(?:\.\d{1,3})?$/),
-    inspected:z.boolean(),restockable:z.boolean()
+    inspected:z.boolean(),restockable:z.boolean(),
+    originalSaleMovementId:orderUuid.optional()
   })).min(1).max(50)
 }).superRefine((v,ctx)=>{
   if(new Set(v.items.map(i=>i.invoiceLineId)).size!==v.items.length)
