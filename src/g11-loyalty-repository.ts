@@ -224,7 +224,8 @@ export async function quoteLoyaltyProductPricesTx(tx:Tx,shopId:string,
       tier:member.tier,customerGroup:member.customerGroup};
   });
 }
-type LotRow={id:string;remaining:string;expires_at:Date|string;points_delta:string};
+type LotRow={id:string;remaining:string;expires_at:Date|string;
+  expired:boolean;points_delta:string};
 async function lockAccountTx(tx:Tx,shopId:string,customerId:string){
   await tx.query(`INSERT INTO g11_points_accounts(shop_id,customer_id)
     SELECT $1,$2 WHERE EXISTS(SELECT 1 FROM g11_customer_memberships
@@ -235,6 +236,7 @@ async function lockAccountTx(tx:Tx,shopId:string,customerId:string){
 }
 async function lotsTx(tx:Tx,shopId:string,customerId:string):Promise<LotRow[]>{
   const result=await tx.query<LotRow>(`SELECT e.id,e.points_delta::text,e.expires_at,
+    (e.expires_at<=transaction_timestamp()) AS expired,
     (e.points_delta+COALESCE((
       SELECT sum(d.points_delta)::bigint FROM g11_points_events d
       WHERE d.shop_id=e.shop_id AND d.source_event_id=e.id
@@ -247,10 +249,8 @@ async function lotsTx(tx:Tx,shopId:string,customerId:string):Promise<LotRow[]>{
 }
 async function expireDueTx(tx:Tx,actor:LoyaltyActor,customerId:string){
   const lots=await lotsTx(tx,actor.shopId,customerId);
-  const now=Date.now();
   for(const lot of lots){
-    const expires=Date.parse(String(lot.expires_at));
-    if(expires>now||BigInt(lot.remaining)<=0n)continue;
+    if(!lot.expired||BigInt(lot.remaining)<=0n)continue;
     await tx.query(`INSERT INTO g11_points_events
       (shop_id,customer_id,actor_user_id,kind,points_delta,source_event_id)
       VALUES($1,$2,$3,'EXPIRE',$4,$5) ON CONFLICT DO NOTHING`,
@@ -259,17 +259,16 @@ async function expireDueTx(tx:Tx,actor:LoyaltyActor,customerId:string){
 }
 export async function balanceLoyaltyPointsTx(tx:Tx,shopId:string,customerId:string){
   const lots=await lotsTx(tx,shopId,customerId);
-  const now=Date.now();
   let raw=0n,expired=0n;
   for(const lot of lots){
     const remaining=BigInt(lot.remaining);
-    if(Date.parse(String(lot.expires_at))<=now){
+    if(lot.expired){
       if(remaining<0n)raw+=remaining;else expired+=remaining;
     }else raw+=remaining;
   }
   return {availablePoints:(raw>0n?raw:0n).toString(),
     debtPoints:(raw<0n?-raw:0n).toString(),expiredUnpostedPoints:expired.toString(),
-    lots:lots.filter(lot=>Date.parse(String(lot.expires_at))>now&&BigInt(lot.remaining)>0n)
+    lots:lots.filter(lot=>!lot.expired&&BigInt(lot.remaining)>0n)
       .map(lot=>({id:lot.id,remaining:lot.remaining,expiresAt:iso(lot.expires_at)}))};
 }
 /** Caller retains SAME existing POS transaction until after invoice and events. */
@@ -286,7 +285,11 @@ export async function planLoyaltyRedemptionTx(
   if(needed===0n||needed>BigInt(balance.availablePoints))
     invalid('LOYALTY_INSUFFICIENT_POINTS');
   const discount=pointsDiscount(redeemPoints,policy.redeemMinorPerPoint,subtotalMinor);
-  const allocation=allocateRedeemedPoints(balance.lots,redeemPoints,new Date());
+  // PostgreSQL's transaction timestamp, not a second device/browser clock,
+  // determines the exact expiry boundary for both balance and allocation.
+  const pgTime=await tx.query('SELECT transaction_timestamp() AS as_of');
+  const allocation=allocateRedeemedPoints(balance.lots,redeemPoints,
+    new Date(pgTime.rows[0].as_of));
   return {customerId,points:needed.toString(),discountMinor:discount,allocation};
 }
 /** Write receipt events after canonical POSTED invoice, before commit. */
@@ -295,7 +298,31 @@ export async function recordLoyaltyCheckoutTx(tx:Tx,actor:LoyaltyActor,
     redemption?:LoyaltyRedemption|null;referralCode?:string|null}
 ){
   await assertLoyaltyActorTx(tx,actor);
-  await lockAccountTx(tx,actor.shopId,input.customerId);
+  // Resolve immutable referral identity BEFORE acquiring customer account locks.
+  // Sorted locks prevent two simultaneous reciprocal referrals from deadlocking.
+  let referrer:string|null=null;
+  if(input.referralCode){
+    if(!CODE.test(input.referralCode))invalid('LOYALTY_REFERRAL_CODE_INVALID');
+    const ref=await tx.query(`SELECT customer_id FROM g11_referral_codes
+      WHERE shop_id=$1 AND code=$2`,[actor.shopId,input.referralCode]);
+    if(!ref.rows[0])invalid('LOYALTY_REFERRAL_CODE_INVALID');
+    referrer=String(ref.rows[0].customer_id);
+    if(referrer===input.customerId)invalid('LOYALTY_SELF_REFERRAL');
+  }
+  for(const id of [...new Set([input.customerId,...(referrer?[referrer]:[])])].sort())
+    await lockAccountTx(tx,actor.shopId,id);
+  // Revalidate the canonical posted invoice, not a caller's asserted amount.
+  // This is the SAME checkout PoolClient; no second payment/invoice writer.
+  const invoice=await tx.query(`SELECT customer_id,status,total_minor::text,paid_minor::text,
+    discount_minor::text,discount_mode FROM invoices WHERE shop_id=$1 AND id=$2`,
+    [actor.shopId,input.invoiceId]);
+  const posted=invoice.rows[0];
+  if(!posted||posted.customer_id!==input.customerId||posted.status!=='POSTED'||
+     posted.total_minor!==input.netPaidMinor||posted.paid_minor!==input.netPaidMinor)
+    invalid('LOYALTY_INVOICE_MISMATCH');
+  if(input.redemption&&(posted.discount_mode!=='FIXED'||
+      posted.discount_minor!==input.redemption.discountMinor))
+    invalid('LOYALTY_REDEMPTION_INVOICE_MISMATCH');
   const policy=await readLoyaltyPolicyTx(tx,actor.shopId);
   if(!policy.enabled)invalid('LOYALTY_DISABLED');
   const m=await readLoyaltyMembershipTx(tx,actor.shopId,input.customerId);
@@ -328,20 +355,13 @@ export async function recordLoyaltyCheckoutTx(tx:Tx,actor:LoyaltyActor,
           actor.shopId,input.customerId,actor.userId,earned,input.invoiceId,policy.expiryDays]);
   }
   let referralRewarded=false;
-  if(input.referralCode){
-    if(!CODE.test(input.referralCode))invalid('LOYALTY_REFERRAL_CODE_INVALID');
-    const ref=await tx.query(`SELECT customer_id FROM g11_referral_codes
-      WHERE shop_id=$1 AND code=$2`,[actor.shopId,input.referralCode]);
-    if(!ref.rows[0])invalid('LOYALTY_REFERRAL_CODE_INVALID');
-    const referrer=String(ref.rows[0].customer_id);
-    if(referrer===input.customerId)invalid('LOYALTY_SELF_REFERRAL');
+  if(input.referralCode&&referrer){
     const claim=await tx.query(`INSERT INTO g11_referral_claims
       (shop_id,referred_customer_id,referrer_customer_id,qualifying_invoice_id,
        referral_code,actor_user_id)
       VALUES($1,$2,$3,$4,$5,$6) RETURNING id`,[
         actor.shopId,input.customerId,referrer,input.invoiceId,input.referralCode,actor.userId]);
     if(claim.rowCount&&BigInt(policy.referralBonusPoints)>0n){
-      await lockAccountTx(tx,actor.shopId,referrer);
       await tx.query(`INSERT INTO g11_points_events
         (shop_id,customer_id,actor_user_id,kind,points_delta,source_invoice_id,expires_at)
         VALUES($1,$2,$3,'REFERRAL',$4,$5,
@@ -401,6 +421,8 @@ export async function issueLoyaltyReferralCodeTx(tx:Tx,actor:LoyaltyActor,custom
   const member=await tx.query(`SELECT active FROM customers
     WHERE shop_id=$1 AND id=$2 FOR SHARE`,[actor.shopId,customerId]);
   if(!member.rows[0]?.active)invalid('LOYALTY_CUSTOMER_INACTIVE');
+  if(!await readLoyaltyMembershipTx(tx,actor.shopId,customerId))
+    invalid('LOYALTY_MEMBERSHIP_REQUIRED');
   // Unpredictable, shop-local code. No mobile number in referral identity.
   const code=randomBytes(10).toString('hex').toUpperCase().replace(/[01]/g,'A').slice(0,16);
   const result=await tx.query(`INSERT INTO g11_referral_codes
@@ -411,6 +433,60 @@ export async function issueLoyaltyReferralCodeTx(tx:Tx,actor:LoyaltyActor,custom
     WHERE shop_id=$1 AND customer_id=$2`,[actor.shopId,customerId])).rows[0].code;
   return {code:output,replayed:!result.rowCount};
 }
+
+/** Owner-only, shop-isolated read model. Points are NOT cash or revenue.
+ * Snapshot must be read inside the caller's existing REPEATABLE READ scope.
+ */
+export async function loyaltyOwnerDashboardTx(tx:Tx,shopId:string){
+  assertUuid(shopId);
+  const tiers=await tx.query(`SELECT
+    count(*)::text AS customers,
+    count(*) FILTER (WHERE m.tier='SILVER')::text AS silver,
+    count(*) FILTER (WHERE m.tier='GOLD')::text AS gold,
+    count(*) FILTER (WHERE m.tier='VIP')::text AS vip,
+    count(*) FILTER (WHERE m.customer_group='WHOLESALE')::text AS wholesale
+    FROM g11_customer_memberships m
+    JOIN customers c ON c.shop_id=m.shop_id AND c.id=m.customer_id
+    WHERE m.shop_id=$1 AND c.active`,[shopId]);
+  const points=await tx.query(`WITH lots AS (
+    SELECT e.customer_id,e.expires_at,
+      e.points_delta::numeric+COALESCE((
+        SELECT sum(d.points_delta::numeric) FROM g11_points_events d
+        WHERE d.shop_id=e.shop_id AND d.source_event_id=e.id
+          AND d.kind IN ('REDEEM','EXPIRE','REVERSE_EARN')),0) AS remaining
+    FROM g11_points_events e WHERE e.shop_id=$1
+      AND e.kind IN ('EARN','REFERRAL','RESTORE_REDEEM')
+  ), per_customer AS (
+    SELECT customer_id,
+      SUM(remaining) FILTER (WHERE expires_at>transaction_timestamp()) AS active_points,
+      SUM(GREATEST(remaining,0)) FILTER
+        (WHERE expires_at<=transaction_timestamp()) AS expired_pending
+    FROM lots GROUP BY customer_id
+  ) SELECT
+    COALESCE(SUM(GREATEST(COALESCE(active_points,0),0)),0)::text AS available,
+    COALESCE(SUM(GREATEST(-COALESCE(active_points,0),0)),0)::text AS debt,
+    COALESCE(SUM(COALESCE(expired_pending,0)),0)::text AS expired_pending
+    FROM per_customer`,[shopId]);
+  const events=await tx.query(`SELECT
+    COALESCE(SUM(points_delta) FILTER (WHERE kind='EARN'),0)::text AS earned,
+    COALESCE(SUM(points_delta) FILTER (WHERE kind='REFERRAL'),0)::text AS referral_earned,
+    COALESCE(SUM(-points_delta) FILTER (WHERE kind='REDEEM'),0)::text AS redeemed,
+    COALESCE(SUM(-points_delta) FILTER (WHERE kind='EXPIRE'),0)::text AS expired
+    FROM g11_points_events WHERE shop_id=$1`,[shopId]);
+  const claims=await tx.query(`SELECT count(*)::text AS referrals
+    FROM g11_referral_claims WHERE shop_id=$1`,[shopId]);
+  return {
+    members:{customers:String(tiers.rows[0].customers),silver:String(tiers.rows[0].silver),
+      gold:String(tiers.rows[0].gold),vip:String(tiers.rows[0].vip),
+      wholesale:String(tiers.rows[0].wholesale)},
+    points:{available:String(points.rows[0].available),debt:String(points.rows[0].debt),
+      expiredPending:String(points.rows[0].expired_pending),
+      earned:String(events.rows[0].earned),referralEarned:String(events.rows[0].referral_earned),
+      redeemed:String(events.rows[0].redeemed),expired:String(events.rows[0].expired)},
+    referrals:String(claims.rows[0].referrals)
+  };
+}
+
 export async function loyaltyCustomerOverviewTx(tx:Tx,shopId:string,customerId:string){
   // A scopedTx owns ONE PostgreSQL connection. Run commands sequentially;
   // Promise.all(client.query(...)) triggers a pg@9 incompatibility warning and

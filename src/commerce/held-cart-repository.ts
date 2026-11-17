@@ -32,6 +32,17 @@ export class HeldCartError extends Error{
   }
 }
 const uuid=z.string().uuid();
+/**
+ * Server-only retention policy. Never accept a TTL supplied in a browser draft.
+ * The provisional G12 schema caps expiry at seven days; deployments may shorten
+ * retention to 1-168 hours without a database migration.
+ */
+export function heldCartTtlHours(raw=process.env.OZZYL_G12_DRAFT_TTL_HOURS):number{
+  if(raw===undefined||raw==='')return 168;
+  if(!/^[1-9][0-9]{0,2}$/.test(raw)||Number(raw)>168)
+    throw new HeldCartError(503,'DRAFT_TTL_CONFIGURATION_INVALID');
+  return Number(raw);
+}
 const safeRevision=(revision:number|string)=>{
   const n=typeof revision==='number'?revision:Number(revision);
   if(!Number.isSafeInteger(n)||n<1)
@@ -94,7 +105,7 @@ export async function readDurableHeldCart(tx:HeldCartTx,actor:ShopActor,id:strin
   uuid.parse(id);
   const role=await roleInTx(tx,actor,false);
   const row=await rowForActor(tx,actor,id,role,false);
-  if(!fresh(row))throw new HeldCartError(404,'DRAFT_NOT_FOUND');
+  if(!fresh(row))throw new HeldCartError(410,'DRAFT_EXPIRED');
   return toDto(row);
 }
 /**
@@ -127,7 +138,34 @@ export async function readDurableHeldCartRestore(tx:HeldCartTx,actor:ShopActor,i
       reservedPieces:reserved,availableBaseUnits:stock-reserved
     };
   });
-  return {draft,products,review:assessHeldCartRestore(draft.editor,actor.shopId,products)};
+  const review=assessHeldCartRestore(draft.editor,actor.shopId,products);
+  const unitRows=draft.editor.rows.filter(row=>row.sellingUnitId);
+  if(unitRows.length){
+    const keys=[...new Set(unitRows.map(row=>row.sellingUnitId!))].sort();
+    const records=await tx.query<{id:string;product_id:string;active:boolean}>(
+      'SELECT id,product_id,active FROM product_selling_units WHERE shop_id=$1 AND id=ANY($2::uuid[])',
+      [actor.shopId,keys]);
+    const known=new Map(records.rows.map(row=>[row.id,row]));
+    for(const row of unitRows){
+      const unit=known.get(row.sellingUnitId!);
+      if(!unit?.active||unit.product_id!==row.productId){
+        review.issues.push({code:'UNIT_UNAVAILABLE',rowId:row.id,productId:row.productId});
+      }
+    }
+  }
+  const bundleRows=draft.editor.rows.filter(row=>row.bundleRecipeId);
+  if(bundleRows.length){
+    const ids=[...new Set(bundleRows.map(row=>row.bundleRecipeId!))].sort();
+    const found=await tx.query<{id:string;version:number;active:boolean}>(
+      `SELECT id,version,active FROM product_bundle_recipes
+       WHERE shop_id=$1 AND id=ANY($2::uuid[])`,[actor.shopId,ids]);
+    const known=new Map(found.rows.map(r=>[r.id+'|'+String(r.version),r]));
+    for(const row of bundleRows){
+      const recipe=known.get(row.bundleRecipeId+'|'+row.bundleRecipeVersion);
+      if(!recipe?.active)review.issues.push({code:'BUNDLE_UNAVAILABLE',rowId:row.id});
+    }
+  }
+  return {draft,products,review};
 }
 
 export async function createDurableHeldCart(
@@ -135,6 +173,7 @@ export async function createDurableHeldCart(
 ):Promise<{draft:DurableHeldCart;replayed:boolean}>{
   uuid.parse(id);
   const editor=parseHeldCartEditor(untrustedEditor);
+  const ttlHours=heldCartTtlHours();
   await roleInTx(tx,actor,true);
   // Within the caller's scopedTx, serialize the cashier's two-device creates
   // to enforce the 5-current-draft quota in the presence of concurrent requests.
@@ -158,11 +197,11 @@ export async function createDurableHeldCart(
     throw new HeldCartError(409,'DRAFT_LIMIT_REACHED');
   const created=await tx.query<HeldCartRow>(
     `INSERT INTO commerce_held_carts(shop_id,id,owner_user_id,revision,editor_json,expires_at)
-      VALUES($1,$2,$3,1,$4::jsonb,clock_timestamp()+interval '7 days')
+      VALUES($1,$2,$3,1,$4::jsonb,clock_timestamp()+make_interval(hours => $5::int))
       ON CONFLICT(shop_id,id) DO NOTHING
       RETURNING shop_id,id,owner_user_id,revision,editor_json,created_at,updated_at,expires_at,
         clock_timestamp() AS db_now`,
-    [actor.shopId,id,actor.id,body]);
+    [actor.shopId,id,actor.id,body,ttlHours]);
   if(!created.rowCount)
     throw new HeldCartError(409,'DRAFT_ID_COLLISION');
   await audit(tx,actor,'HELD_CART_CREATED',id,1);

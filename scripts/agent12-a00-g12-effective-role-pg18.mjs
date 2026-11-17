@@ -212,7 +212,7 @@ try{
       server:{host:'127.0.0.1',port:webPort,strictPort:true,
         proxy:{'/api':{target:apiUrl,changeOrigin:false}}}});
     await vite.listen();
-    const {chromium}=await import('@playwright/test');
+    const {chromium,expect}=await import('@playwright/test');
     browser=await chromium.launch({headless:true,channel:'chrome',
       args:['--no-sandbox']});
     const page=await browser.newPage({viewport:{width:390,height:844}});
@@ -233,6 +233,53 @@ try{
     const g12Foreign=await page.request.get(base+'/api/shops/'+positive.shopB+'/held-carts');
     assert.equal(g12Foreign.status(),403,'real browser two-shop isolation');
     evidence.browserG12AuthenticatedRoute=true;
+    // Create an actual non-financial manual-line Hold through the authenticated
+    // Fastify API. Its product-less line can be resumed without catalog stock
+    // fixtures; checkout still requires the separate canonical sale transaction.
+    const resumeId=randomUUID();
+    const resumeEditor={rows:[{id:randomUUID(),description:'G12 Restart Manual Line',
+      quantity:'2',price:'30.00'}],
+      customer:{name:'G12 Restart Buyer',phone:'01712345678',address:''},
+      discountMode:'PERCENT',discountValue:'5',method:'CASH'};
+    const createdHold=await page.request.post(base+'/api/shops/'+positive.shopA+'/held-carts',{
+      headers:{'x-ozzyl-client':'1'},data:{id:resumeId,editor:resumeEditor}});
+    assert.equal(createdHold.status(),201,'real browser session must create resume fixture');
+    assert.equal((await createdHold.json()).draft.postingAllowed,false);
+    await page.reload({waitUntil:'domcontentloaded'});
+    await page.locator('.pos-held-item').filter({hasText:'G12 Restart Buyer'})
+      .waitFor({timeout:15000});
+    // Exercise the real React Hold UI across refresh and a recreated WebView-like
+    // page. The test reuses the genuine cookie from the browser context, not a
+    // synthetic header or fixture API. It is not a physical Android APK test.
+    const heldPanel=page.locator('.pos-held-panel .pos-held-item');
+    await heldPanel.first().waitFor({timeout:15000});
+    const heldCount=await heldPanel.count();
+    assert.ok(heldCount>=2,'Owner must see both original held drafts in React UI');
+    await page.reload({waitUntil:'domcontentloaded'});
+    await page.locator('.pos-held-panel .pos-held-item').first().waitFor({timeout:15000});
+    assert.equal(await page.locator('.pos-held-panel .pos-held-item').count(),heldCount,
+      'server-held drafts must survive a hard browser refresh');
+    // The first context is owned by browser.newPage(). A fresh context with
+    // the same authenticated cookie emulates persisted WebView cookie state.
+    const relaunchContext=await browser.newContext({viewport:{width:390,height:844}});
+    try{
+      await relaunchContext.addCookies(await page.context().cookies(base));
+      const relaunched=await relaunchContext.newPage();
+      await relaunched.goto(base+'/app/billing',{waitUntil:'domcontentloaded'});
+      await relaunched.locator('.pos-held-panel .pos-held-item').first().waitFor({timeout:15000});
+      assert.equal(await relaunched.locator('.pos-held-panel .pos-held-item').count(),heldCount,
+        'server-held drafts must survive page teardown and recreation');
+      evidence.browserG12HeldUiReloadAndRecreate=true;
+      const resumable=relaunched.locator('.pos-held-item').filter({hasText:'G12 Restart Buyer'});
+      await resumable.locator('button').first().click();
+      await expect(relaunched.locator('[data-testid="billing-item-row"] input').first())
+        .toHaveValue('G12 Restart Manual Line',{timeout:15000});
+      const restored=await relaunched.request.get(
+        base+'/api/shops/'+positive.shopA+'/held-carts/'+resumeId);
+      assert.equal(restored.status(),200,'Resume must not consume or post the draft');
+      assert.equal((await restored.json()).draft.postingAllowed,false);
+      evidence.browserG12ActualCrossContextResume=true;
+    }finally{await relaunchContext.close();}
     await page.locator('.mobile-header-menu').click();
     await page.locator('.mobile-drawer-logout').click();
     await page.waitForURL(url=>url.pathname==='/login', {timeout:20000});

@@ -3,6 +3,8 @@
 import React from 'react';
 import {createRoot} from 'react-dom/client';
 import {ProductIntelligencePanel} from '../web/retail/ProductIntelligencePanel.tsx';
+import {LanguageProvider} from '../web/i18n.tsx';
 createRoot(document.getElementById('root')).render(
- React.createElement(ProductIntelligencePanel,{shopId:'10000000-0000-4000-8000-000000000001'}));
+ React.createElement(LanguageProvider,null,
+  React.createElement(ProductIntelligencePanel,{shopId:'10000000-0000-4000-8000-000000000001'})));
 </script></body></html>

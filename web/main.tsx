@@ -71,6 +71,7 @@ const TrackedOrders=React.lazy(async()=>({default:(await import('./TrackedOrders
 const SupplierPurchases=React.lazy(async()=>({default:(await import('./retail/SupplierPurchases.js')).default}));
 const CashShifts=React.lazy(async()=>({default:(await import('./retail/CashShifts.js')).default}));
 const WarrantyManagement=React.lazy(async()=>({default:(await import('./WarrantyManagement.js')).WarrantyManagement}));
+const OwnerReconciliation=React.lazy(async()=>({default:(await import('./retail/OwnerReconciliation.js')).default}));
 import type {OrderPaymentMethod} from '../shared/order-delivery-contract.js';
 import {emptyCustomer,fromCustomer,validCustomer,type CustomerDraft} from './customer-api.js';
 import {MobileAppNavigation} from './MobileAppNavigation.js';
@@ -137,6 +138,7 @@ function App(){
   // never this token, determine Dealer/Admin authority.
   const [platformScope,setPlatformScope]=useState(()=>crypto.randomUUID());
   const [view,setViewState]=useState<AppView>('billing');
+  const [reconciliationExpanded,setReconciliationExpanded]=useState(false);
   // Keep the canonical signed-in URL contract, including the new /app/shifts page.
   function setView(next:AppView){
     const activeShop=session?.shops.find(s=>s.id===shopId)??session?.shops[0];
@@ -967,6 +969,20 @@ function App(){
         {view==='today'&&<><div className="heading"><div><div className="eyebrow">{t('app.myActivity')}</div><h1>{t('app.myActivity')}</h1><p>{t('app.myOnly')}</p></div><button className="secondary" onClick={()=>api<Today>('/shops/'+shop.id+'/my/today').then(setToday)}>{t('common.refresh')}</button></div>
           <div className="metrics"><Stat title={t('app.myBills')} value={String(today?.count??'—')}/><Stat title={t('app.mySales')} value={today?formatBDT(today.totalMinor):'—'}/></div><BillTable bills={today?.bills||[]} open={openBill}/></>}
         {view==='reports'&&owner&&<><div className="heading"><div><div className="eyebrow">{t('common.owner')}</div><h1>{t('app.shopReports')}</h1><p>{t('app.salesNotProfit')}</p></div></div>
+          {import.meta.env.VITE_G13_RECONCILIATION_ENABLED==='1'&&<>
+            <button type="button" className="secondary" aria-expanded={reconciliationExpanded}
+              aria-controls="owner-reconciliation-section"
+              onClick={()=>setReconciliationExpanded(x=>!x)}>
+              {reconciliationExpanded
+                ?(language==='bn'?'Reconciliation Review বন্ধ':'Close reconciliation review')
+                :(language==='bn'?'ব্যাংক / মোবাইল Reconciliation Review':'Bank / mobile reconciliation review')}
+            </button>
+            {reconciliationExpanded&&<div id="owner-reconciliation-section">
+              <React.Suspense fallback={<p role="status">{language==='bn'?'Reconciliation লোড হচ্ছে…':'Loading reconciliation…'}</p>}>
+                <OwnerReconciliation key={shop.id} shopId={shop.id} active={subscriptionCanBill(shop)}/>
+              </React.Suspense>
+            </div>}
+          </>}
           <div className="filters"><label>{t('app.from')}<input type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label>{t('app.to')}<input type="date" value={to} onChange={e=>setTo(e.target.value)}/></label><button className="primary" disabled={reportLoading} onClick={()=>void refreshReport()}>{t('app.viewReports')}</button><button className="secondary" onClick={()=>{if(nativeReportExportAvailable())void shareNativeReportCsv(shop.id,"export",report?.from??from,report?.to??to).catch(e=>setError((e as Error).message));else window.location.href="/api/shops/"+shop.id+"/reports/export.csv?from="+encodeURIComponent(report?.from??from)+"&to="+encodeURIComponent(report?.to??to);}}>{t('app.exportBills')}</button><button className="secondary" onClick={()=>{if(nativeReportExportAvailable())void shareNativeReportCsv(shop.id,"events",report?.from??from,report?.to??to).catch(e=>setError((e as Error).message));else window.location.href="/api/shops/"+shop.id+"/reports/events.csv?from="+encodeURIComponent(report?.from??from)+"&to="+encodeURIComponent(report?.to??to);}}>{t('app.exportEvents')}</button></div>
           <div className="insight-shortcuts" aria-label={t('app.viewReports')}><button onClick={()=>quickReport(1)}>{t('app.today')}</button><button onClick={()=>quickReport(7)}>{t('app.last7')}</button><button onClick={()=>quickReport(30)}>{t('app.last30')}</button></div>
           {reportLoading&&<p className="insight-loading" role="status">{t('app.chartLoading')}</p>}

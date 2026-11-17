@@ -24,30 +24,66 @@ WITH eligible AS MATERIALIZED (
    AND ($5::text='' OR p.name ILIKE ('%'||$5::text||'%')
         OR COALESCE(p.sku,'') ILIKE ('%'||$5::text||'%'))
 ),
+-- Physical demand is attributed to movement date, not invoice issue date.
+-- SALE, received RETURN, full REFUND and VOID are distinct from settlement.
 sale_evidence AS (
- SELECT l.product_id,
-  COALESCE(SUM(CASE WHEN i.tracked_order THEN l.delivered_quantity ELSE l.quantity END),0)::numeric AS gross_quantity,
-  COALESCE(SUM(COALESCE(ret.received_qty,0)),0)::numeric AS returned_quantity,
-  COUNT(*) FILTER(WHERE l.unit_code<>p.unit_code)::text AS unit_mismatch_count
+ SELECT p.id AS product_id,
+   COALESCE(SUM(-m.delta_pieces) FILTER(WHERE m.kind='SALE'),0)::numeric AS gross_base,
+   COALESCE(SUM(m.delta_pieces) FILTER(
+     WHERE m.kind IN ('RETURN','REFUND','VOID')),0)::numeric AS returned_base,
+   COUNT(m.id) FILTER(WHERE (m.kind='SALE' AND m.delta_pieces>=0)
+     OR (m.kind IN ('RETURN','REFUND','VOID') AND m.delta_pieces<=0))::numeric AS bad_direction
+ FROM eligible p
+ LEFT JOIN stock_movements m ON m.shop_id=$1::uuid AND m.product_id=p.id
+   AND m.kind IN ('SALE','RETURN','REFUND','VOID')
+   AND m.created_at >=$3::timestamptz AND m.created_at <=$4::timestamptz
+ GROUP BY p.id
+),
+-- Reconcile every issued/delivered line to the cumulative exact physical
+-- SALE quantity, including separate handovers. Missing, partial or wrong
+-- dimension movements remain UNKNOWN; do not invent demand/reorder history.
+unbacked_lines AS (
+ SELECT l.product_id,COUNT(*)::numeric AS gap_count
  FROM invoices i
  JOIN invoice_lines l ON l.shop_id=i.shop_id AND l.invoice_id=i.id
  JOIN eligible p ON p.id=l.product_id
  LEFT JOIN LATERAL (
-   SELECT COALESCE(SUM(rl.received_quantity),0)::numeric AS received_qty
-   FROM invoice_order_partial_return_lines rl
-   WHERE rl.shop_id=l.shop_id AND rl.invoice_id=l.invoice_id AND rl.invoice_line_id=l.id
- ) ret ON true
+   SELECT COALESCE(SUM(-movement.delta_pieces),0)::numeric AS sale_base
+   FROM stock_movements movement
+   WHERE movement.shop_id=l.shop_id AND movement.invoice_line_id=l.id
+     AND movement.kind='SALE'
+ ) m ON true
  WHERE i.shop_id=$1::uuid AND i.status='POSTED'
-   AND i.created_at >= $3::timestamptz AND i.created_at <= $4::timestamptz
+   AND i.created_at >=$3::timestamptz AND i.created_at <=$4::timestamptz
+   AND (CASE WHEN i.tracked_order THEN l.delivered_quantity ELSE l.quantity END)>0
+   AND (
+     (CASE WHEN i.tracked_order THEN l.delivered_quantity ELSE l.quantity END)::numeric
+       * (CASE l.unit_code WHEN 'KG' THEN 1000 WHEN 'L' THEN 1000
+          WHEN 'M' THEN 1000 WHEN 'CM' THEN 10 ELSE 1 END) <> m.sale_base
+     OR CASE WHEN l.unit_code IN ('KG','G') THEN 'MASS'
+       WHEN l.unit_code IN ('L','ML') THEN 'VOLUME'
+       WHEN l.unit_code IN ('M','CM') THEN 'LENGTH' ELSE 'COUNT' END
+       <> CASE WHEN p.unit_code IN ('KG','G') THEN 'MASS'
+         WHEN p.unit_code IN ('L','ML') THEN 'VOLUME'
+         WHEN p.unit_code IN ('M','CM') THEN 'LENGTH' ELSE 'COUNT' END
+   )
  GROUP BY l.product_id
 ),
 metrics AS (
- SELECT p.*,COALESCE(s.gross_quantity,0)::text AS gross_quantity,
-   COALESCE(s.returned_quantity,0)::text AS returned_quantity,
-   COALESCE(s.unit_mismatch_count,'0') AS unit_mismatch_count,
-   COALESCE(s.gross_quantity,0)-COALESCE(s.returned_quantity,0) AS net_quantity,
+ SELECT p.*,
+   TRUNC(s.gross_base / CASE p.unit_code
+     WHEN 'KG' THEN 1000 WHEN 'L' THEN 1000 WHEN 'M' THEN 1000
+     WHEN 'CM' THEN 10 ELSE 1 END,3)::numeric(20,3)::text AS gross_quantity,
+   TRUNC(s.returned_base / CASE p.unit_code
+     WHEN 'KG' THEN 1000 WHEN 'L' THEN 1000 WHEN 'M' THEN 1000
+     WHEN 'CM' THEN 10 ELSE 1 END,3)::numeric(20,3)::text AS returned_quantity,
+   (s.bad_direction+COALESCE(u.gap_count,0))::text AS unit_mismatch_count,
+   (s.gross_base-s.returned_base)/CASE p.unit_code
+     WHEN 'KG' THEN 1000 WHEN 'L' THEN 1000 WHEN 'M' THEN 1000
+     WHEN 'CM' THEN 10 ELSE 1 END AS net_quantity,
    LEAST($2::int,p.age_days) AS observed_days
- FROM eligible p LEFT JOIN sale_evidence s ON s.product_id=p.id
+ FROM eligible p JOIN sale_evidence s ON s.product_id=p.id
+ LEFT JOIN unbacked_lines u ON u.product_id=p.id
 ),
 classified AS (
  SELECT m.*,
@@ -55,6 +91,8 @@ classified AS (
    WHEN m.unit_mismatch_count::numeric>0 OR m.returned_quantity::numeric>m.gross_quantity::numeric
      OR m.available_base::numeric<0 THEN 'UNKNOWN'
    WHEN m.age_days<30 THEN 'NEW'
+   WHEN m.net_quantity=0 AND m.available_base::numeric>0 AND m.age_days>=90
+     AND $2::int=90 THEN 'DEAD_STOCK'
    WHEN m.net_quantity=0 AND m.available_base::numeric>0 THEN 'UNSOLD'
    WHEN m.net_quantity=0 THEN 'ZERO_SALES'
    WHEN m.net_quantity>=m.observed_days::numeric THEN 'FAST'
@@ -96,7 +134,7 @@ export async function productIntelligenceWithinTx(
   return {
     asOf:asOf.toISOString(),timezone:'Asia/Dhaka',from:window.from,to:window.to,
     windowDays:filter.windowDays,observedWindow:'CURRENT_DAY_INCLUSIVE',
-    demandBasis:'DELIVERED_NET_OF_RECEIVED_RETURNS',scope:'ACTIVE_TRACKED_ONLY',
+    demandBasis:'PHYSICAL_STOCK_MOVEMENTS_NET_OF_RESTOCK',scope:'ACTIVE_TRACKED_ONLY',
     page:filter.page,pageSize:filter.pageSize,total,pages:Math.ceil(total/filter.pageSize),
     assumptions:REORDER_ASSUMPTIONS,products
   };

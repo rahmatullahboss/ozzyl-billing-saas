@@ -18,6 +18,10 @@ type ValueRow={
   known_cost_value_minor:string;unknown_cost_products:number;unknown_cost_pieces:string;
   tracked_products:number;tracked_pieces:string;measured_products:number
 };
+type VerifiedInventoryRow={
+  asset_minor:string;verified_products:number;unknown_products:number;
+  unknown_base_units:string;tracked_products:number;
+};
 
 /** Read-only, tenant-scoped analytics. Never use current product price to reconstruct old revenue. */
 export async function getRetailAnalytics(
@@ -127,6 +131,39 @@ export async function getRetailAnalytics(
         COALESCE(SUM(base_quantity),0)::text AS tracked_pieces,
         COUNT(*) FILTER(WHERE unit_code<>'PCS')::int AS measured_products
       FROM tracked`,[shopId]);
+    // Unlike the editable current catalog estimate, this read model uses the
+    // immutable purchase/opening valuation sidecar. A missing, stale or mixed
+    // source never becomes a zero-cost inventory asset. No financial writes.
+    const verified=await tx.query<VerifiedInventoryRow>(`
+      WITH products AS (
+        SELECT p.id,p.stock_on_hand::numeric AS physical,
+          v.on_hand_base::numeric AS valued_physical,
+          v.unknown_base::numeric AS unknown,
+          v.known_asset_minor::numeric AS asset,
+          (EXISTS(SELECT 1 FROM cogs_opening_evidence o
+             WHERE o.shop_id=p.shop_id AND o.product_id=p.id)
+           OR EXISTS(SELECT 1 FROM cogs_stock_events e
+             WHERE e.shop_id=p.shop_id AND e.product_id=p.id
+               AND e.kind='PURCHASE'
+               AND e.source_purchase_receipt_line_id IS NOT NULL)) AS has_source
+        FROM catalog_products p
+        LEFT JOIN cogs_product_valuations v
+          ON v.shop_id=p.shop_id AND v.product_id=p.id
+        WHERE p.shop_id=$1 AND p.track_stock=true
+      ), coverage AS (
+        SELECT *, ((physical=0 AND (valued_physical IS NULL OR
+           (valued_physical=0 AND unknown=0 AND asset=0)))
+          OR (physical>0 AND valued_physical=physical
+            AND unknown=0 AND has_source)) AS verified FROM products
+      )
+      SELECT COALESCE(SUM(asset) FILTER(WHERE verified AND physical>0),0)::text
+          AS asset_minor,
+        COUNT(*) FILTER(WHERE verified)::int AS verified_products,
+        COUNT(*) FILTER(WHERE NOT verified)::int AS unknown_products,
+        COALESCE(SUM(physical) FILTER(WHERE NOT verified),0)::text
+          AS unknown_base_units,
+        COUNT(*)::int AS tracked_products
+      FROM coverage`,[shopId]);
     const integrity=await tx.query<{bad:boolean}>(`
       ${netLinesSql}
       SELECT EXISTS(SELECT 1 FROM net_lines n
@@ -135,6 +172,7 @@ export async function getRetailAnalytics(
     if(integrity.rows[0]?.bad)throw new RetailAnalyticsError(409,
       'ANALYTICS_RETURN_EVIDENCE_INVALID','ফেরত ও মূল্যের ইতিহাস মেলেনি');
     const valuation=values.rows[0];
+    const sourceCoverage=verified.rows[0];
     const measuredSales=await tx.query<{has_measured_sales:boolean}>(`
       ${netLinesSql}
       SELECT EXISTS(SELECT 1 FROM net_lines n
@@ -157,6 +195,18 @@ export async function getRetailAnalytics(
         trackedProducts:valuation.tracked_products,
         trackedPieces:valuation.tracked_pieces,hasMeasuredStock:valuation.measured_products>0,
         costBasis:'CURRENT_COST',asOf:new Date().toISOString()
+      },
+      verifiedValuation:{
+        basis:'IMMUTABLE_OPENING_OR_ACCEPTED_RECEIPT',
+        verifiedOnlyAssetMinor:sourceCoverage.asset_minor,
+        completeAssetMinor:sourceCoverage.unknown_products===0
+          ?sourceCoverage.asset_minor:null,
+        verifiedProducts:sourceCoverage.verified_products,
+        unknownProducts:sourceCoverage.unknown_products,
+        unknownBaseUnits:sourceCoverage.unknown_base_units,
+        trackedProducts:sourceCoverage.tracked_products,
+        complete:sourceCoverage.unknown_products===0,
+        netProfitMinor:null
       },
       statusContract:'POSTED_ONLY',partialRefundSupport:'FULL_REFUNDS_EXCLUDED'
     };

@@ -8,7 +8,7 @@ export const G14_MAX_180_DAY_INVOICES=RI06_COMPARISON_SCAN_LIMIT;
 const PAGE_SIZE=RI06_COMPARISON_PAGE_SIZE;
 type Margin=ReturnType<typeof verifiedGrossMargin>;
 export type MarginCompareDays=30|60|90;
-type ValidatedRow=Pick<Margin,'invoiceId'|'issuedAt'|'coverage'|
+export type ValidatedRow=Pick<Margin,'invoiceId'|'issuedAt'|'coverage'|
   'netRevenueMinor'|'netPhysicalCogsMinor'|'grossMarginMinor'>;
 const signed=/^(0|-[1-9]\d*|[1-9]\d*)$/;
 const unsigned=/^(0|[1-9]\d*)$/;
@@ -125,8 +125,10 @@ export function summarizeG14Compare180Days(
   };
 }
 
-/** Call only from OWNER-rechecked REPEATABLE READ READ ONLY scopedTx. */
-export async function loadVerifiedMarginComparisons(tx:PoolClient,shopId:string){
+/** Shared bounded immutable source scan. Caller must enforce OWNER inside a
+ * REPEATABLE READ READ ONLY tenant-scoped transaction. Never reuse its rows
+ * across requests or report them as a historical month-end snapshot. */
+export async function scanVerifiedMarginSourceRows(tx:PoolClient,shopId:string){
   const bound="((transaction_timestamp() AT TIME ZONE 'Asia/Dhaka')::date" +
     " - 179)::timestamp AT TIME ZONE 'Asia/Dhaka'";
   const upper="(((transaction_timestamp() AT TIME ZONE 'Asia/Dhaka')::date + 1)" +
@@ -147,8 +149,7 @@ export async function loadVerifiedMarginComparisons(tx:PoolClient,shopId:string)
     return {
       reportState:'TOO_LARGE' as const,asOf,asOfDhakaDate:meta.as_of_dhaka_date,
       totalInvoices:meta.total,scanLimit:G14_MAX_180_DAY_INVOICES,
-      comparisons:null,monetaryTotalsAvailable:false as const,
-      auditedNetProfit:false as const
+      rows:null as null
     };
   }
   const scanned:ValidatedRow[]=[];
@@ -177,6 +178,21 @@ export async function loadVerifiedMarginComparisons(tx:PoolClient,shopId:string)
     cursor=next;
   }
   if(scanned.length!==Number(total))throw Error('RI06_COMPARISON_INCOMPLETE_SCAN');
-  return {...summarizeG14Compare180Days(scanned,meta.as_of_dhaka_date,asOf),
-    totalInvoices:meta.total,monetaryTotalsAvailable:true as const};
+  return {
+    reportState:'COMPLETE_SCAN' as const,asOf,asOfDhakaDate:meta.as_of_dhaka_date,
+    totalInvoices:meta.total,scanLimit:G14_MAX_180_DAY_INVOICES,rows:scanned
+  };
+}
+
+/** Existing public comparison contract stays exactly stable across the scan reuse. */
+export async function loadVerifiedMarginComparisons(tx:PoolClient,shopId:string){
+  const result=await scanVerifiedMarginSourceRows(tx,shopId);
+  if(result.reportState==='TOO_LARGE'){
+    return {reportState:'TOO_LARGE' as const,asOf:result.asOf,
+      asOfDhakaDate:result.asOfDhakaDate,totalInvoices:result.totalInvoices,
+      scanLimit:result.scanLimit,comparisons:null,
+      monetaryTotalsAvailable:false as const,auditedNetProfit:false as const};
+  }
+  return {...summarizeG14Compare180Days(result.rows,result.asOfDhakaDate,result.asOf),
+    totalInvoices:result.totalInvoices,monetaryTotalsAvailable:true as const};
 }

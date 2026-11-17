@@ -32,6 +32,7 @@ import {registerGoogleAuthRoutes,GoogleAuthError} from './google-routes.js';
 import {registerExpenseRoutes} from './expense-routes.js';
 import {registerCustomerRoutes} from './customer-routes.js';
 import {registerHeldCartRoutes} from './commerce/held-cart-routes.js';
+import {registerG12ExpiryRoutes} from './commerce/held-cart-expiry-route.js';
 import {registerMarketingConsentRoutes} from './marketing-consent-routes.js';
 import {registerG11CampaignPreviewRoutes} from './g11-campaign-preview-routes.js';
 import {registerG11CampaignDraftRoutes} from './g11-campaign-draft-routes.js';
@@ -69,6 +70,7 @@ import {registerProductVariantRoutes} from './retail/product-variant-routes.js';
 import {registerSmartScanRoutes,resolveSmartScanCode} from './retail/smart-scan-routes.js';
 import {SMART_SCAN_CODE} from '../shared/smart-pack-contract.js';
 import {registerCashShiftRoutes} from './retail/cash-shift-routes.js';
+import {registerG13ReconciliationRoutes} from './retail/g13-reconciliation-routes.js';
 import {registerMedicineLookupRoutes} from './pharmacy/medicine-lookup-routes.js';
 import {attributePostedCashPayment} from './retail/cash-shift-repository.js';
 import {TaxConfirmationSchema} from './retail/tax-schema.js';
@@ -431,13 +433,19 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   // Candidate schema required; feature is OFF until A00 signs off migration and PG role gates.
   if(process.env.OZZYL_SMART_PACK_ENABLED==='true')registerSmartScanRoutes(app);
   registerCashShiftRoutes(app);
+  // Provisional G13 evidence API; default OFF until A00's 074 release approval.
+  if(process.env.OZZYL_G13_EVIDENCE_ENABLED==='1')registerG13ReconciliationRoutes(app);
   registerMedicineLookupRoutes(app); // Reference lookup only; Pharmacy dispensing remains OFF.
   registerCustomerRoutes(app,{requireShop,requireActive});
   // A00-controlled rollout: route is inaccessible until numbered G12 migration,
   // FORCE RLS and app-role grants have been certified. No financial writer here.
-  if(process.env.OZZYL_G12_HOLD_ENABLED==='true')
+  if(process.env.OZZYL_G12_HOLD_ENABLED==='true'){
     registerHeldCartRoutes(app,{requireShop,requireActive,
       runShopTx:(shopId,fn)=>scopedTx(shopId,fn)});
+    // Explicit Owner-only, bounded PII retention; no cron or global sweep.
+    registerG12ExpiryRoutes(app,{requireShop,
+      runShopTx:(shopId,fn)=>scopedTx(shopId,fn)});
+  }
   registerMarketingConsentRoutes(app,{
     repository:createPgMarketingConsentRepository(),
     currentPrincipal:async request=>{
@@ -1386,6 +1394,13 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
           customerId:customer.id,code:body.couponCode,
           authoritativeSubtotalMinor:String(computed.totalMinor),
           authoritativeEligibleSubtotalMinor:String(computed.totalMinor),
+          // Resolve targeting from the already calculated canonical bill lines.
+          // The coupon repository locks and validates category/product identity
+          // inside this transaction; the browser never supplies eligible money.
+          authoritativeLines:computed.lines.map((line,i)=>({
+            productId:body.lines[i].productId??null,
+            lineTotalMinor:String(line.lineTotalMinor)
+          })),
           existingManualDiscountMinor:'0'
         });
         if(!quote.quote.eligible)

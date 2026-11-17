@@ -19,7 +19,7 @@
 .pi-product header small{display:block;color:#667085;font-size:.75rem;margin-top:4px}
 .pi-status{padding:3px 7px;border-radius:999px;font-size:.73rem;background:#eef2f6;white-space:nowrap;color:#475467}
 .pi-status-FAST{background:#e1f6ea;color:#17653b}
-.pi-status-SLOW,.pi-status-UNSOLD{background:#fff3d6;color:#874d0b}
+.pi-status-SLOW,.pi-status-UNSOLD,.pi-status-DEAD_STOCK{background:#fff3d6;color:#874d0b}
 .pi-status-UNKNOWN{background:#fce8e7;color:#a12828}
 .pi-data{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:0}
 .pi-data>div{min-width:0;background:rgba(125,140,160,.08);padding:7px;border-radius:8px}
