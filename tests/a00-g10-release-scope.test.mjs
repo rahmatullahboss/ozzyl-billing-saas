@@ -25,6 +25,7 @@ test('G10 report source coverage is complete but release remains HOLD until real
  assert.equal(r.blockedConditions.includes('G10_POSTING_ROUTE_MOUNTED_BEFORE_FINANCIAL_CERTIFICATION'),false);
  assert.equal(r.blockedConditions.includes('G10_079_MIGRATION_REGISTERED_BEFORE_RELEASE_REVIEW'),false);
  assert.equal(r.blockedConditions.includes('G12_070_MIGRATION_REGISTERED_BEFORE_AUTH_REVIEW'),false);
+ assert.equal(r.blockedConditions.includes('G12_PURGE_ROUTE_MOUNTED_BEFORE_RETENTION_APPROVAL'),false);
 });
 test('G10 audit flags forbidden premature 070/079 registration and routes without permitting posting',async()=>{
  const s=await sources();

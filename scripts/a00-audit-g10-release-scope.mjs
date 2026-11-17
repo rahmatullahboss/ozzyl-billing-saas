@@ -24,7 +24,27 @@ export function auditG10ReleaseScope(sources){
   if(missingFinancialClassifiers.length)blockers.push('NONCASH_REPORT_EXPORT_CLASSIFICATION_INCOMPLETE');
   if(app.includes('registerG10AtomicExchangeRoutes('))
     blockers.push('G10_POSTING_ROUTE_MOUNTED_BEFORE_FINANCIAL_CERTIFICATION');
-  if(app.includes('registerG12ExpiryRoutes('))
+  // Static review: a single registration under the explicit default-OFF
+  // G12 HOLD flag is different from an unguarded production route.
+  // Fail closed for duplicate registrations or malformed/missing flag guards.
+  const g12Registrations=[...app.matchAll(/\bregisterG12ExpiryRoutes\s*\(\s*app\s*,/g)];
+  const g12Gates=[...app.matchAll(/\bif\s*\(\s*process\.env\.OZZYL_G12_HOLD_ENABLED\s*===\s*['"]true['"]\s*\)\s*\{/g)];
+  let g12Guarded=false;
+  if(g12Registrations.length===1&&g12Gates.length===1){
+    const open=app.indexOf('{',g12Gates[0].index);
+    let depth=0;
+    for(let i=open;i<app.length;i++){
+      if(app[i]==='{')depth++;
+      else if(app[i]==='}'){
+        depth--;
+        if(depth===0){
+          g12Guarded=g12Registrations[0].index>open&&g12Registrations[0].index<i;
+          break;
+        }
+      }
+    }
+  }
+  if(g12Registrations.length>0&&!g12Guarded)
     blockers.push('G12_PURGE_ROUTE_MOUNTED_BEFORE_RETENTION_APPROVAL');
   if(manifest.includes('079_g10_non_cash_exchange_allocation.sql'))
     blockers.push('G10_079_MIGRATION_REGISTERED_BEFORE_RELEASE_REVIEW');
