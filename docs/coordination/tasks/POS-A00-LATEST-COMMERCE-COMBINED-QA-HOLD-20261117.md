@@ -85,6 +85,28 @@ file partitions because the full one-shot QA process can exceed the
 110-second per-command limit. All 8 partition executions returned
 `A00_ELECTRONICS_DISPOSABLE_PASS`, with Docker/mail cleanup.
 
+### Android emulator build and native instrumentation
+
+On the **same tested A00 source** (after the docs-only evidence commit):
+- `npm run mobile:android:sync`: PASS, rebuilt Web/API and copied current
+  Capacitor assets with plugins.
+- `npm run mobile:android:release:preflight`: PACKAGE_CONFIG_PASS;
+  `npx cap doctor android`: PASS.
+- `ANDROID_HOME=/opt/android-sdk ./gradlew :app:assembleDebug --offline`:
+  **BUILD SUCCESSFUL, 112 tasks**. This is a synthetic debug APK,
+  **not** a signed production or Play Store artifact.
+- `npm run mobile:android:qa`: **9/9 native emulator instrumentations
+  PASS** against the dedicated `ozzyl_billing_cap8_qa` AVD,
+  `emulator-5560`. Tests cover two restart-cookie checks,
+  native session/auth-token handling, private PDF URI sharing, native
+  camera-above-product-list without forced keyboard, actual login WebView
+  and read-only API screen, guest invoice draft after WebView restart,
+  route-scoped print/share denial and user-picked PDF document sharing.
+  Emulator was already running; it was **not reset or uninstalled**.
+- These tests do **not** certify a real POS merchant billing write over
+  Android→Fastify/PG18, Bluetooth/USB cut/thermal printing, physical
+  barcode scanner, live provider/SMS or release signing.
+
 ### Independent production-read-only evidence
 
 Non-Electronics A00 independent read-only audit of the **one running**
