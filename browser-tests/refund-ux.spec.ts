@@ -33,7 +33,8 @@ test('ordinary refund is disabled while serial evidence is pending and no financ
   const gate=new Promise<void>(resolve=>{release=resolve;});
   const posted:string[]=[];
   page.on('request',request=>{if(request.method()==='POST')posted.push(request.url());});
-  await page.route(/\\/warranty\\/invoice-serial-lines\\?invoiceId=ordinary-invoice$/,
+  await page.route(url=>url.pathname==='/api/shops/fixture-shop/warranty/invoice-serial-lines'&&
+    url.searchParams.get('invoiceId')==='ordinary-invoice',
     async route=>{await gate;await route.fulfill({json:{lines:[]}});});
   await page.getByRole('button',{name:'পূর্ণ রিফান্ড খুলুন'}).click();
   const dialog=page.getByRole('dialog',{name:'পূর্ণ বিক্রির রিফান্ড রেকর্ড'});
@@ -50,7 +51,8 @@ test('ordinary refund fails closed if serial evidence lookup fails',async({page}
   await fixture(page,'?ordinary');
   const posted:string[]=[];
   page.on('request',request=>{if(request.method()==='POST')posted.push(request.url());});
-  await page.route(/\\/warranty\\/invoice-serial-lines\\?invoiceId=ordinary-invoice$/,
+  await page.route(url=>url.pathname==='/api/shops/fixture-shop/warranty/invoice-serial-lines'&&
+    url.searchParams.get('invoiceId')==='ordinary-invoice',
     route=>route.fulfill({status:503,json:{message:'Serial evidence temporarily unavailable'}}));
   await page.getByRole('button',{name:'পূর্ণ রিফান্ড খুলুন'}).click();
   const dialog=page.getByRole('dialog',{name:'পূর্ণ বিক্রির রিফান্ড রেকর্ড'});
