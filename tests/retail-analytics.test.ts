@@ -36,11 +36,11 @@ test('R04: isolated PostgreSQL owner analytics, tenant boundaries, historical pr
   created=true;
   owner=new pg.Client({connectionString:dbOwnerUrl.toString()});
   await owner.connect();
-  // Reuse the actual immutable canonical prefix, not the obsolete 001–016
-  // fixture with 029 cherry-picked. New analytics requires the canonical
-  // 027 tracked partial-return events and their FORCE RLS/ACL dependencies.
-  const analyticsBaseline=MIGRATION_FILES.slice(0,25);
-  assert.equal(analyticsBaseline.at(-1),'029_catalog_measured_units.sql');
+  // Analytics now consumes the immutable 055 COGS source sidecar. A fixture
+  // limited to 001–029 cannot validate that canonical read contract; verify
+  // against the exact full forward-only candidate lineage on disposable PG18.
+  const analyticsBaseline=MIGRATION_FILES;
+  assert.equal(analyticsBaseline.at(-1),'100_pos_sms_restricted_roles.sql');
   for(const filename of analyticsBaseline)
     await owner.query(await readFile(new URL('../sql/'+filename,import.meta.url),'utf8'));
 

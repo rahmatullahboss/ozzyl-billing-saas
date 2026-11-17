@@ -1,3 +1,4 @@
+import {commerceDeploymentEnabled} from '../shared/commerce-capability-policy.js';
 import React,{useState} from 'react';
 import {ThemeToggle} from './retail/ThemeToggle.js';
 import {BarChart3,ChevronRight,FileText,LayoutDashboard,LogOut,Menu,Package,Plus,Settings2,Shield,ShoppingBag,Users,Wallet,X,Printer} from 'lucide-react';
@@ -5,7 +6,7 @@ import './mobile-experience.css';
 import {useLanguage, type TranslationKey} from './i18n.js';
 import {LanguageSwitcher} from './LanguageSwitcher.js';
 
-export type MobileView='dashboard'|'billing'|'orders'|'today'|'shifts'|'reports'|'expenses'|'purchases'|'customers'|'staff'|'catalog'|'online-store'|'warranty'|'stock'|'audit'|'branding'|'instant-print'|'settings'|'platform';
+export type MobileView='dashboard'|'billing'|'orders'|'today'|'shifts'|'reports'|'expenses'|'purchases'|'customers'|'staff'|'catalog'|'online-store'|'warranty'|'emi'|'stock'|'audit'|'branding'|'instant-print'|'settings'|'platform';
 
 type Item={id:MobileView;labelKey:TranslationKey;icon:React.ReactNode;ownerOnly?:boolean;adminOnly?:boolean};
 const items:Item[]=[
@@ -23,6 +24,7 @@ const items:Item[]=[
   {id:'online-store',labelKey:'nav.onlineStore',icon:<ShoppingBag size={21}/>,ownerOnly:true},
   {id:'stock',labelKey:'nav.stock',icon:<Package size={21}/>,ownerOnly:true},
   {id:'warranty',labelKey:'nav.warranty',icon:<Shield size={21}/>,ownerOnly:true},
+  {id:'emi',labelKey:'nav.emi',icon:<Wallet size={21}/>,ownerOnly:true},
   {id:'audit',labelKey:'nav.audit',icon:<Shield size={21}/>,ownerOnly:true},
   {id:'staff',labelKey:'nav.staff',icon:<Users size={21}/>,ownerOnly:true},
   {id:'branding',labelKey:'nav.branding',icon:<Settings2 size={21}/>,ownerOnly:true},
@@ -35,7 +37,8 @@ export function MobileAppNavigation({view,shopName,userName,owner,admin,onNaviga
 }){
   const [open,setOpen]=useState(false);
   const {t}=useLanguage();
-  const available=items.filter(i=>(!i.ownerOnly||owner)&&(!i.adminOnly||admin));
+  const available=items.filter(i=>(!i.ownerOnly||owner)&&(!i.adminOnly||admin)&&
+    (i.id!=='emi'||commerceDeploymentEnabled('INSTALLMENTS','web',import.meta.env)));
   const showMore=!['dashboard','billing','today','reports'].includes(view);
   const openView=(v:MobileView)=>{setOpen(false);onNavigate(v);};
   const nav=[...(owner?[items[0]]:[]),items[1],items[2],...(owner?[items.find(i=>i.id==='reports')!]:[])];

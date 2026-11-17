@@ -12,6 +12,9 @@ export type BundleCheckoutRequest=SellingCheckoutLine&{
   bundleRecipeVersion?:string;
   bundleQuantity?:string;
   scaleBarcode?:string;
+  // Exact serial/IMEI selection is retained only on an ordinary product line.
+  // Mixed-bundle component expansion does not permit arbitrary serial binding.
+  serialNumbers?:string[];
 };
 export type BundleLineAuthority={
   groupId:string;recipeId:string;recipeVersion:string;componentIndex:number;
@@ -22,6 +25,7 @@ export type ExpandedCheckoutLine=SellingCheckoutLine&{
   bundleAuthority?:BundleLineAuthority;
   requiresDelivery?:boolean;
   scaleBarcode?:string;
+  serialNumbers?:string[];
 };
 export type BundleCheckoutGroup={
   groupId:string;snapshot:BundleSaleSnapshot;

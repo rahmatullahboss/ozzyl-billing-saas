@@ -65,7 +65,8 @@ export const purchaseReceiptInput=z.object({
       batchNumber:z.string().trim().min(2).max(80),
       expiresOn:z.iso.date(),
       sourceReference:z.string().trim().min(8).max(160)
-    }).optional()
+    }).optional(),
+    serialNumbers:z.array(z.string().trim().min(4).max(120)).max(500).optional()
   }).strict()).min(1).max(50)
 }).strict();
 

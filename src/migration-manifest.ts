@@ -68,21 +68,25 @@ export const MIGRATION_FILES=[
   '085_courier_environment_evidence.sql',
   // 086: lock generic session DELETE; Auth Control remains the sole remover.
   '086_auth_session_delete_lockdown.sql',
-  // A00 MUS P0: tenant-safe versioned selling-unit catalog and immutable invoice snapshots.
+  // 087–094: MUS, stock packs, scale and independently approved pharmacy custody.
   '087_product_selling_unit_profiles.sql',
   '088_invoice_selling_unit_snapshots.sql',
-  // MUS-03 optional physical sealed/loose allocation and durable events.
   '089_physical_pack_allocations.sql',
-  // MUS-03: frozen recipes and invoice-bound component consumption.
   '090_mixed_bundle_invoice_snapshots.sql',
-  // MUS-04 tenant-authenticated EAN13 weight labels and original sale evidence.
   '091_scale_plu_weight_checkout.sql',
-  // MUS-04: opt-in, independently approved original-lot pharmacy stock custody.
   '092_pharmacy_batch_custody.sql',
-  // A00: supplier PO/GRN-bound pharmacy lot custody, additive to original 092.
   '093_pharmacy_supplier_grn_custody.sql',
-  // A00: exact original SALE attribution in multi-handover pharmacy returns.
-  '094_pharmacy_partial_original_return.sql'
+  '094_pharmacy_partial_original_return.sql',
+  // A00 conditional-only source allocation: exact, byte-identical Electronics
+  // candidates formerly proposed at 087–092. Do not apply to ANY existing
+  // installation until its complete applied ledger proves this lineage safe.
+  // Runtime enrollment/provider flags remain OFF; registry is not authorization.
+  '095_showroom_emi.sql',
+  '096_customer_invoice_shares.sql',
+  '097_electronics_serial.sql',
+  '098_customer_invoice_nonrevoking_links.sql',
+  '099_pos_transactional_sms.sql',
+  '100_pos_sms_restricted_roles.sql'
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.

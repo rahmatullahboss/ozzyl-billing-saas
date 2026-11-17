@@ -1,0 +1,175 @@
+/**
+ * A00 Electronics isolated PG18 gate runner.
+ *
+ * Spins up a named, random-password PostgreSQL 18 container bound ONLY to the
+ * local dedicated QA port. Each test creates/drops its own fresh synthetic
+ * database. No live application data or provider traffic is touched.
+ *
+ * Usage:
+ *   node scripts/verify-electronics-disposable-pg18.mjs migration
+ *   node scripts/verify-electronics-disposable-pg18.mjs serial
+ *   node scripts/verify-electronics-disposable-pg18.mjs sms
+ */
+import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
+import {randomBytes} from 'node:crypto';
+import {createServer} from 'node:net';
+import pg from 'pg';
+
+const suite=process.argv[2];
+const nativeShard=/^native-([1-6])([ab])?$/.exec(suite??'');
+if(nativeShard?.[2]&&nativeShard[1]!=='5')throw Error('PARTITION_ONLY_SUPPORTED_FOR_SHARD_5');
+const suites=Object.freeze({
+  migration:['OZZYL_A00_MIGRATION_QA','tests/a00-electronics-migration-pg.test.ts'],
+  serial:['OZZYL_ELEC05_PG_QA','tests/pos-elec05-canonical-pg.test.ts'],
+  sms:['POS_SMS_PG_TEST','tests/pos-sms-e2e-pg.test.ts'],
+  elec06:['OZZYL_ELEC06_QA_LOCAL_ONLY','tests/pos-elec06-chromium-pg-qa.mjs']
+});
+if(!Object.hasOwn(suites,suite)&&!nativeShard){
+  console.error('Use migration, serial, sms, elec06 or native-1..native-6');
+  process.exit(2);
+}
+// Managed development terminals may set CI=1. A deliberate one-shot opt-in
+// is required even there; production and GitHub Actions always remain blocked.
+if(process.env.NODE_ENV==='production'||process.env.GITHUB_ACTIONS||
+   process.env.OZZYL_ELECTRONICS_DISPOSABLE_QA!=='YES')
+  throw Error('LOCAL_QA_EXPLICIT_OPT_IN_REQUIRED');
+const label='ozzyl.qa=electronics-disposable';
+const name='ozzyl-elec-pg18-'+randomBytes(5).toString('hex');
+const qaMailName='ozzyl-elec-mail-'+randomBytes(5).toString('hex');
+const ownerPassword=randomBytes(24).toString('hex');
+const appPassword=randomBytes(24).toString('hex');
+const port=55492;
+let started=false;
+let mailStarted=false;
+function exec(bin,args,timeout=35000){
+  const r=spawnSync(bin,args,{encoding:'utf8',timeout,maxBuffer:4*1024*1024});
+  if(r.error||r.status!==0)
+    throw Error('QA_PROCESS_FAILED: '+bin+' exit='+String(r.error?.code??r.status)+
+      ' stderr='+String(r.stderr??'').slice(-500));
+  return r.stdout.trim();
+}
+async function assertFreePort(checkPort=port){
+  const server=createServer();
+  await new Promise((resolve,reject)=>{
+    server.once('error',reject);
+    server.listen(checkPort,'127.0.0.1',resolve);
+  }).catch(()=>{throw Error('QA_PORT_'+checkPort+'_OCCUPIED: never touch existing services');});
+  await new Promise((resolve,reject)=>server.close(e=>e?reject(e):resolve()));
+}
+function docker(args){return exec('docker',args,35000);}
+async function connected(url){
+  for(let i=0;i<60;i++){
+    const c=new pg.Client({connectionString:url,connectionTimeoutMillis:750});
+    try{
+      await c.connect();
+      const r=await c.query('SHOW server_version_num');
+      assert.equal(Math.floor(Number(r.rows[0].server_version_num)/10000),18);
+      await c.end();
+      return;
+    }catch(e){await c.end().catch(()=>{});}
+    await new Promise(resolve=>setTimeout(resolve,200));
+  }
+  throw Error('DISPOSABLE_PG18_NOT_READY');
+}
+try{
+  await assertFreePort();
+  docker(['run','--detach','--rm','--pull=never',
+    '--name',name,'--label',label,
+    '--publish','127.0.0.1:'+port+':5432',
+    '--tmpfs','/var/lib/postgresql:rw,size=1536m',
+    '--env','POSTGRES_USER=ozzyl_owner',
+    '--env','POSTGRES_DB=ozzyl_billing',
+    '--env','POSTGRES_PASSWORD='+ownerPassword,
+    'postgres:18-alpine']);
+  started=true;
+  assert.equal(docker(['inspect','-f','{{index .Config.Labels "ozzyl.qa"}}',name]),'electronics-disposable');
+  const owner='postgres://ozzyl_owner:'+ownerPassword+'@127.0.0.1:'+port+'/ozzyl_billing';
+  const app='postgres://ozzyl_app:'+appPassword+'@127.0.0.1:'+port+'/ozzyl_billing';
+  await connected(owner);
+  if(nativeShard){
+    await assertFreePort(55493);
+    await assertFreePort(55494);
+    docker(['run','--detach','--rm','--pull=never','--name',qaMailName,
+      '--label',label,'--publish','127.0.0.1:55493:8025',
+      '--publish','127.0.0.1:55494:1025','--env','MP_MAX_MESSAGES=2500',
+      'axllent/mailpit:v1.30.4']);
+    mailStarted=true;
+    assert.equal(docker(['inspect','-f','{{index .Config.Labels "ozzyl.qa"}}',qaMailName]),'electronics-disposable');
+  }
+  const [flag,path]=nativeShard ?
+    ['OZZYL_RETAIL_NATIVE_QA_SHARD','scripts/verify-retail-qa.ts'] : suites[suite];
+  const env={...process.env,
+    NODE_ENV:'test',
+    DATABASE_OWNER_URL:owner,
+    DATABASE_URL:app,
+    DATABASE_APP_PASSWORD:appPassword,
+    AUTH_CONTROL_DATABASE_URL:'',
+    AUTH_SESSION_DATABASE_URL:'',
+    CASH_REFUND_DATABASE_URL:'',
+    CONSENT_WRITER_DATABASE_URL:'',
+    DEALER_DATABASE_URL:'',
+    OZZYL_SHOWROOM_EMI_ENABLED:'false',
+    OZZYL_ELECTRONICS_SERIAL_ENABLED:'0',
+    OZZYL_CUSTOMER_INVOICE_ENABLED:'false',
+    OZZYL_POS_SMS_OUTBOX_ENABLED:'false',
+    POS_SMS_LIVE_ENABLED:'false',
+    ...(nativeShard?{SMTP_URL:'smtp://127.0.0.1:55494',SMTP_FROM:'QA <qa@example.invalid>',EMAIL_PROVIDER:'smtp'}:{}),
+    ...(nativeShard?{OZZYL_QA_PG_SOURCE_CONTAINER:name}:{}),
+    ...(nativeShard?.[2]?{OZZYL_RETAIL_NATIVE_QA_PART:nativeShard[2].toUpperCase()}:{}),
+    [flag]:nativeShard ? nativeShard[1]+'/6' : 'YES',
+    ORDER_AGENT01_QA_PORT:'55492'};
+  const args=(suite==='elec06'||nativeShard)?['--import','tsx',path]:['--import','tsx','--test',path];
+  const result=spawnSync(process.execPath,args,{
+    cwd:process.cwd(),env,encoding:'utf8',timeout:110000,maxBuffer:5*1024*1024
+  });
+  const out=String(result.stdout??'');
+  const summary=out.split('\n').filter(s=>/^(# pass|# fail|# skipped|not ok|ok [0-9]+|# Subtest:|ELEC06_(PASS|FAIL|SETUP_FAIL))/.test(s));
+  for(const line of summary)console.log(line);
+  if(result.status!==0){
+    const combined=out+'\n'+String(result.stderr??'');
+    const lines=combined.split('\n');
+    const failures=lines.map((line,i)=>({line,i})).filter(x=>/^not ok\s+[0-9]+\s+-/.test(x.line.trim()));
+    for(const failed of failures)console.error('A00_NATIVE_FAILED_TEST '+lines.slice(failed.i,failed.i+37).join('\n').slice(0,6500));
+    const restoreFailures=lines.filter(s=>/verify-retail-restore|restore verification failed|Restored |restore container|pg_restore|Source NOLOGIN|missing role|fingerprint mismatch|Policy|Error:|error:|ERROR:/.test(s));
+    if(restoreFailures.length)console.error('A00_RESTORE_DIAGNOSTIC '+restoreFailures.slice(-55).join('\n').slice(-8500));
+    console.error('A00_ELECTRONICS_DISPOSABLE_FAILED suite='+suite+' status='+
+      String(result.status)+' details='+out.slice(-700)+
+      ' stderr='+String(result.stderr??'').slice(-400));
+    process.exitCode=1;
+  }else{
+    if(nativeShard){
+      assert.match(out,/ISOLATED RETAIL QA: PASS/,'Full isolated QA shard must complete');
+      assert.match(out,/# pass [1-9]/,'Full QA must execute real tests');
+      assert.match(out,/# fail 0/,'Full QA shard must have no failure');
+    }else if(suite==='elec06'){
+      const accepted=out.match(/ELEC06_PASS /g)?.length??0;
+      assert.ok(accepted>=10,'Chromium + PG18 must pass at least 10 real checks');
+      assert.doesNotMatch(out,/ELEC06_(FAIL|SETUP_FAIL)/,'No browser/PG failures allowed');
+    }else{
+      assert.match(out,/# pass [1-9]/,'Gated suite must execute at least one real test');
+      assert.match(out,/# fail 0/,'Gated suite must have zero failures');
+      assert.match(out,/# skipped 0/,'Gated suite must not skip any tests');
+    }
+    console.log('A00_ELECTRONICS_DISPOSABLE_PASS suite='+suite+' nativePG18=true');
+  }
+}finally{
+  if(mailStarted){
+    try{
+      assert.equal(docker(['inspect','-f','{{index .Config.Labels "ozzyl.qa"}}',qaMailName]),'electronics-disposable');
+      docker(['rm','-f','-v',qaMailName]);
+      console.log('A00_ELECTRONICS_MAIL_CLEANED suite='+suite);
+    }catch(e){console.error('A00_MAIL_CLEANUP_FAILED '+String(e));process.exitCode=1;}
+  }
+  if(started){
+    try{
+      const actual=docker(['inspect','-f','{{index .Config.Labels "ozzyl.qa"}}',name]);
+      assert.equal(actual,'electronics-disposable');
+      docker(['rm','-f','-v',name]);
+      console.log('A00_ELECTRONICS_DISPOSABLE_CLEANED suite='+suite);
+    }catch(e){
+      console.error('A00_ELECTRONICS_DISPOSABLE_CLEANUP_FAILED name='+name+' '+String(e));
+      process.exitCode=1;
+    }
+  }
+}

@@ -1,0 +1,116 @@
+/* POS-EMI-02: scoped styles. Ordinary full-screen billing keeps its existing layout. */
+.emi-page,.emi-setup{--emi-edge:var(--border, #d9e3e9);--emi-bg:var(--surface,#fff);
+  --emi-ink:var(--text,#162c3a);--emi-muted:var(--muted,#64748b);color:var(--emi-ink)}
+.emi-page{box-sizing:border-box;width:100%;max-width:1400px;margin:0 auto;padding:20px 16px 34px}
+.emi-page-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:18px}
+.emi-page-head h1{font-size:clamp(1.35rem,2.6vw,1.9rem);line-height:1.25;margin:4px 0}
+.emi-page-head small{letter-spacing:.09em;color:var(--emi-muted);font-weight:750}
+.emi-page-head p,.emi-muted{font-size:.85rem;color:var(--emi-muted);line-height:1.5}
+.emi-page button,.emi-setup button{min-height:38px;display:inline-flex;align-items:center;justify-content:center;gap:6px}
+.emi-page button:focus-visible,.emi-setup button:focus-visible,.emi-page input:focus-visible,
+.emi-page select:focus-visible,.emi-setup input:focus-visible,.emi-setup select:focus-visible{
+  outline:2px solid #2c947f;outline-offset:2px}
+.emi-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:18px}
+.emi-kpis>div{border:1px solid var(--emi-edge);background:var(--emi-bg);border-radius:13px;padding:15px;min-width:0}
+.emi-kpis small,.emi-kpis strong{display:block;overflow-wrap:anywhere}
+.emi-kpis small{color:var(--emi-muted);font-size:.77rem;margin-bottom:9px}
+.emi-kpis strong{font-size:clamp(.98rem,1.65vw,1.4rem);font-variant-numeric:tabular-nums}
+.emi-warning{border-left:3px solid #ba872e;padding:8px 12px;background:rgba(190,139,30,.1);
+  border-radius:4px;font-size:.85rem}
+.emi-toolbar{display:flex;gap:12px;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap}
+.emi-toolbar form{flex:1 1 280px;display:flex;align-items:center;gap:8px;border:1px solid var(--emi-edge);
+  padding:5px 7px 5px 12px;border-radius:11px;background:var(--emi-bg)}
+.emi-toolbar form input{flex:1;min-width:100px;min-height:34px;border:0;background:transparent;color:inherit}
+.emi-toolbar form button{border:0;border-radius:7px;padding:7px 12px;background:#176d62;color:#fff}
+.emi-tabs{display:flex;gap:5px;flex-wrap:wrap}
+.emi-tabs button{background:var(--emi-bg);color:inherit;border:1px solid var(--emi-edge);
+  padding:6px 11px;border-radius:10px;font-size:.8rem}
+.emi-tabs button.active{background:#196e62;color:#fff;border-color:#196e62}
+.emi-layout{display:grid;grid-template-columns:minmax(215px,330px) minmax(0,1fr);gap:16px}
+.emi-list,.emi-detail{min-width:0;background:var(--emi-bg);border:1px solid var(--emi-edge);border-radius:13px}
+.emi-list{display:flex;flex-direction:column;gap:3px;padding:8px;align-self:start}
+.emi-list-item{text-align:left!important;display:flex!important;align-items:center!important;
+  justify-content:space-between!important;gap:10px;padding:11px;border:1px solid transparent;
+  border-radius:9px;color:inherit;background:transparent;min-width:0}
+.emi-list-item:hover{background:rgba(38,127,113,.06)}
+.emi-list-item.selected{background:rgba(38,127,113,.11);border-color:#4c988c}
+.emi-list-item>span{display:flex;flex-direction:column;gap:4px;min-width:0}
+.emi-list-item>span:first-child{align-items:flex-start;text-align:left}
+.emi-list-item>span:last-child{align-items:flex-end;text-align:right}
+.emi-list-item strong,.emi-list-item b{font-size:.87rem;overflow-wrap:anywhere}
+.emi-list-item small{font-size:.71rem;color:var(--emi-muted);overflow-wrap:anywhere}
+.emi-pages{display:flex;gap:10px;align-items:center;justify-content:center;padding:11px}
+.emi-pages button{border:1px solid var(--emi-edge);background:transparent;color:inherit;border-radius:7px;padding:5px 9px}
+.emi-detail{padding:18px;align-self:start;min-height:320px}
+.emi-empty{text-align:center;padding:30px 10px;color:var(--emi-muted)}
+.emi-detail>header{display:flex;justify-content:space-between;gap:12px}
+.emi-detail h2{margin:4px 0;font-size:1.25rem;overflow-wrap:anywhere}
+.emi-detail h3,.emi-setup h3{display:flex;gap:8px;align-items:center;font-size:1.02rem;margin:20px 0 10px}
+.emi-detail>header p{font-size:.82rem;color:var(--emi-muted);margin:4px 0}
+.emi-detail>header small{font-size:.74rem;color:var(--emi-muted)}
+.emi-totals,.emi-total{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;
+  background:rgba(72,125,126,.07);border-radius:9px;margin:13px 0;padding:10px}
+.emi-totals span,.emi-total span{display:flex;flex-direction:column;gap:4px;font-size:.79rem;color:var(--emi-muted)}
+.emi-totals b,.emi-total b{font-size:.99rem;color:var(--emi-ink);font-variant-numeric:tabular-nums}
+.emi-table-wrap{width:100%;overflow:auto}
+.emi-table{width:100%;border-collapse:collapse;font-size:.79rem}
+.emi-table th,.emi-table td{padding:9px 7px;text-align:left;border-bottom:1px solid var(--emi-edge);white-space:nowrap}
+.emi-table th{font-weight:750;color:var(--emi-muted)}
+.emi-table td:nth-child(3),.emi-table td:nth-child(4){font-variant-numeric:tabular-nums}
+.emi-history{display:grid;gap:5px}
+.emi-history>div{border-bottom:1px solid var(--emi-edge);display:flex;gap:10px;align-items:center;justify-content:space-between;padding:8px 0}
+.emi-history>div span{display:flex;flex-direction:column;gap:3px;flex:1;font-size:.78rem}
+.emi-history>div small{color:var(--emi-muted)}
+.emi-history strong{font-size:.85rem;white-space:nowrap}
+.emi-history button{font-size:.75rem;padding:6px 9px!important}
+.emi-collect,.emi-reschedule form{padding:14px;margin-top:18px;border:1px solid var(--emi-edge);border-radius:11px}
+.emi-collect h3,.emi-reschedule h3{margin-top:0}
+.emi-terms{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.emi-terms label,.emi-reschedule label{display:flex;flex-direction:column;gap:6px;font-size:.77rem;font-weight:650}
+.emi-terms input,.emi-terms select,.emi-reschedule textarea{min-height:39px;max-width:100%;width:100%;
+  border:1px solid var(--emi-edge);border-radius:8px;padding:8px;background:var(--emi-bg);
+  color:var(--emi-ink);font:inherit;font-size:.9rem}
+.emi-reschedule textarea{min-height:68px}
+.emi-collect>button,.emi-reschedule form>button,.emi-preview>button{margin:12px 8px 0 0;padding:9px 14px}
+.emi-reschedule{margin-top:15px}
+.emi-actions{margin-top:18px;display:flex;gap:10px}
+.emi-setup{padding:16px;border:1px solid var(--emi-edge);border-radius:12px;background:var(--emi-bg);margin-top:14px}
+.emi-setup h3{margin:0 0 10px}
+.emi-setup>button{padding:9px 12px;margin-top:12px}
+.emi-preview{margin-top:13px}
+.emi-preview .emi-total{grid-template-columns:repeat(3,minmax(0,1fr))}
+.emi-installment-list{display:grid;max-height:190px;overflow:auto;border:1px solid var(--emi-edge);border-radius:9px}
+.emi-installment-list>div{display:flex;justify-content:space-between;gap:14px;padding:9px 12px;font-size:.8rem}
+.emi-installment-list>div+div{border-top:1px solid var(--emi-edge)}
+.emi-statement-print{font:12px/1.45 'Hind Siliguri',sans-serif}
+.emi-statement-print h2,.emi-statement-print h3{margin:7px 0}
+.emi-statement-print table{border-collapse:collapse;width:100%}
+.emi-statement-print th,.emi-statement-print td{padding:6px;border:1px solid #999;text-align:left}
+@media(max-width:850px){
+  .emi-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .emi-layout{grid-template-columns:minmax(180px,235px) minmax(0,1fr);gap:10px}
+  .emi-terms{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .emi-page{padding:12px 8px 20px}
+  .emi-detail{padding:12px}
+}
+@media(max-width:600px){
+  .emi-layout{grid-template-columns:1fr}
+  .emi-list{max-height:220px;overflow:auto}
+  .emi-page-head{align-items:center}
+  .emi-page-head p{display:none}
+  .emi-kpis{gap:7px}
+  .emi-kpis>div{padding:10px}
+  .emi-toolbar form{flex-basis:100%}
+  .emi-detail{min-height:200px}
+  .emi-table th,.emi-table td{padding:8px 6px}
+  .emi-terms{grid-template-columns:1fr}
+  .emi-preview .emi-total{grid-template-columns:1fr 1fr}
+  .emi-history>div{flex-wrap:wrap}
+}
+@media print{
+  .emi-page{display:none!important}
+  .print-only.emi-statement-print{display:block!important;background:white!important;color:black!important;
+    width:100%!important;max-width:190mm!important;margin:auto!important;padding:0!important}
+  .emi-statement-print th,.emi-statement-print td{color:black!important}
+  @page{size:A4;margin:12mm}
+}

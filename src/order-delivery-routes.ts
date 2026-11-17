@@ -1,4 +1,6 @@
+import {commerceDeploymentEnabled} from '../shared/commerce-capability-policy.js';
 import type {FastifyInstance,FastifyReply,FastifyRequest} from 'fastify';
+import {enqueueSaleConfirmation,enqueuePostCollectionNotifications} from './pos-transactional-sms.js';
 import {z} from 'zod';
 import type {ShopActor} from './auth.js';
 import {makeCsv} from './csv.js';
@@ -106,7 +108,13 @@ export function registerOrderDeliveryRoutes(app:FastifyInstance,deps:OrderRouteD
     const {shopId}=params.parse(req.params);
     const actor=await authenticate(req,shopId,deps,false,true);
     const key=keyFrom(req),body=createOrderInput.parse(req.body);
-    const result=await mutate(actor,key,'order_create',body,false,tx=>createOrder(tx,shopId,actor.id,body,deps.stock,actor));
+    const result=await mutate(actor,key,'order_create',body,false,async tx=>{
+      const created=await createOrder(tx,shopId,actor.id,body,deps.stock,actor);
+      // One existing invoice/stock/idempotency transaction owns SMS intent.
+      if(commerceDeploymentEnabled('TRANSACTIONAL_SMS','server',process.env))
+        await enqueueSaleConfirmation(tx,shopId,created.order.invoiceId);
+      return created;
+    });
     return reply.code(result.replayed?200:201).send(result);
   });
   app.get('/api/shops/:shopId/orders',async req=>{
@@ -123,7 +131,12 @@ export function registerOrderDeliveryRoutes(app:FastifyInstance,deps:OrderRouteD
     const {shopId,invoiceId}=invoiceParams.parse(req.params);
     const actor=await authenticate(req,shopId,deps,true,true);
     const key=keyFrom(req),body=laterPaymentInput.parse(req.body);
-    return mutate(actor,key,'order_payment:'+invoiceId,body,true,tx=>collectOrder(tx,shopId,actor.id,invoiceId,body));
+    return mutate(actor,key,'order_payment:'+invoiceId,body,true,async tx=>{
+      const collected=await collectOrder(tx,shopId,actor.id,invoiceId,body);
+      if(commerceDeploymentEnabled('TRANSACTIONAL_SMS','server',process.env)&&collected.newPaymentId)
+        await enqueuePostCollectionNotifications(tx,shopId,invoiceId,collected.newPaymentId);
+      return collected;
+    });
   });
   app.post('/api/shops/:shopId/orders/:invoiceId/handovers',async req=>{
     const {shopId,invoiceId}=invoiceParams.parse(req.params);

@@ -8,6 +8,7 @@ import {
   type PharmacyReturnSources
 } from '../order-delivery-api.js';
 import {useRefundFocus} from './RefundDialog.js';
+import {SerialSelection} from '../SerialSelection.js';
 import './refund-dialog.css';
 import {formatReturnStockCounts} from './return-stock-summary.js';
 import {useLanguage,getStoredLanguage,translate} from '../i18n.js';
@@ -31,6 +32,8 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
   const {t}=useLanguage();
   const order=detail.order;
   const [choices,setChoices]=useState<Record<string,Choice>>({});
+  const [receivedSerials,setReceivedSerials]=useState<Record<string,string[]>>({});
+  const [reservedSerials,setReservedSerials]=useState<Record<string,string[]>>({});
   const [reason,setReason]=useState(''),[reference,setReference]=useState('');
   const [moneyInput,setMoneyInput]=useState('0'),[method,setMethod]=useState<OrderPaymentMethod>('CASH');
   const [quoteBundle,setQuoteBundle]=useState<{quote:TrackedPartialQuote;draft:TrackedPartialQuoteDraft}|null>(null);
@@ -45,7 +48,7 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
   const dialog=useRefundFocus(open,locked,onClose);
   useEffect(()=>{
     if(open){
-      setChoices({});setReason('');setReference('');setMoneyInput('0');setMethod('CASH');
+      setChoices({});setReceivedSerials({});setReservedSerials({});setReason('');setReference('');setMoneyInput('0');setMethod('CASH');
       setQuoteBundle(null);setConfirmed(false);setLoading(false);setPosting(false);
       setError('');setRecord(null);setBlocked(false);attempt.current=null;
       setPharmacySources(null);setPharmacySourcesError('');
@@ -131,7 +134,9 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
         // Pharmacy stock re-enters physical custody but never saleable;
         // database triggers force original-lot QUARANTINE.
         restockable:received>0n&&(isPharmacy||selected.condition==='RESTOCKABLE'),
-        ...(originalSaleMovementId?{originalSaleMovementId}:{})});
+        ...(originalSaleMovementId?{originalSaleMovementId}:{}),
+        ...(receivedSerials[l.id]?.length?{serialNumbers:receivedSerials[l.id]}:{}),
+        ...(reservedSerials[l.id]?.length?{releaseSerialNumbers:reservedSerials[l.id]}:{})});
     }
     if(items.length===0)return {error:t('partial.requireItem')};
     return {draft:{scope:'PARTIAL_ITEMS',items,refundAmountMinor:refundMinor}};
@@ -281,6 +286,16 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
                       onChange={e=>changeChoice(l.id,{cancel:e.target.value})}
                       aria-label={l.description+' '+t('partial.cancelReserved')}/></label>
                 </div>
+                {l.productId&&mills(v.received)>0n&&<SerialSelection
+                  shopId={shopId} productId={l.productId} invoiceLineId={l.id}
+                  state="DELIVERED" quantity={v.received} value={receivedSerials[l.id]??[]}
+                  disabled={locked||!canEdit} label={l.description+' · Physically returned serials'}
+                  onChange={serials=>{setReceivedSerials(prev=>({...prev,[l.id]:serials}));resetQuote();}}/>}
+                {l.productId&&mills(v.cancel)>0n&&<SerialSelection
+                  shopId={shopId} productId={l.productId} invoiceLineId={l.id}
+                  state="ALLOCATED" quantity={v.cancel} value={reservedSerials[l.id]??[]}
+                  disabled={locked||!canEdit} label={l.description+' · Cancel reserved serials'}
+                  onChange={serials=>{setReservedSerials(prev=>({...prev,[l.id]:serials}));resetQuote();}}/>}
                 {mills(v.received)>0n&&<>
                   <label className="retail-refund-check"><input type="checkbox"
                     checked={v.inspected} onChange={e=>changeChoice(l.id,{inspected:e.target.checked})}/>

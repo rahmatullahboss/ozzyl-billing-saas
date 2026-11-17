@@ -1,3 +1,4 @@
+import {commerceDeploymentEnabled} from '../shared/commerce-capability-policy.js';
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {installNativeApiBridge,prepareNativeLaunchRoute} from './native-api-bridge.js';
 import {nativeReportExportAvailable,shareNativeReportCsv} from './native-report-export.js';
@@ -76,6 +77,9 @@ const SupplierPurchases=React.lazy(async()=>({default:(await import('./retail/Su
 const CashShifts=React.lazy(async()=>({default:(await import('./retail/CashShifts.js')).default}));
 const WarrantyManagement=React.lazy(async()=>({default:(await import('./WarrantyManagement.js')).WarrantyManagement}));
 const OwnerReconciliation=React.lazy(async()=>({default:(await import('./retail/OwnerReconciliation.js')).default}));
+const ShowroomEmiDashboard=React.lazy(async()=>({default:(await import('./ShowroomEmiDashboard.js')).ShowroomEmiDashboard}));
+const PublicCustomerInvoice=React.lazy(async()=>({default:(await import('./PublicCustomerInvoice.js')).PublicCustomerInvoice}));
+const SHOWROOM_EMI_UI_ENABLED=commerceDeploymentEnabled('INSTALLMENTS','web',import.meta.env);
 import type {OrderPaymentMethod} from '../shared/order-delivery-contract.js';
 import {emptyCustomer,fromCustomer,validCustomer,type CustomerDraft} from './customer-api.js';
 import {MobileAppNavigation} from './MobileAppNavigation.js';
@@ -109,7 +113,7 @@ import './receipt-raster-parity.css';
 const viewLabels:Record<AppView,TranslationKey>={dashboard:'nav.dashboard',billing:'nav.billing',
   orders:'nav.orders',today:'nav.todayMine','instant-print':'nav.instantPrint',shifts:'nav.shifts',reports:'nav.reports',
   expenses:'nav.expenses',purchases:'nav.purchases',customers:'nav.customers',
-  staff:'nav.staff',catalog:'nav.catalog','online-store':'nav.onlineStore',warranty:'nav.warranty',stock:'nav.stock',audit:'nav.audit',
+  staff:'nav.staff',catalog:'nav.catalog','online-store':'nav.onlineStore',warranty:'nav.warranty',emi:'nav.emi',stock:'nav.stock',audit:'nav.audit',
   branding:'nav.branding',settings:'nav.settings',platform:'nav.platform'};
 type Shop=SubscribedShop & {id:string;role:'OWNER'|'CASHIER'};
 type Session={user:SecurityUser;shops:Shop[];isPlatformAdmin:boolean};
@@ -121,7 +125,7 @@ type Row={id:string;description:string;quantity:string;price:string;productId?:s
   saveToCatalog?:boolean;sellingUnitId?:string;sellingUnitRevision?:number;
   sellingUnitQuoteVerified?:boolean;priceTier?:'RETAIL'|'WHOLESALE';
   bundleRecipeId?:string;bundleRecipeVersion?:string;bundleQuantity?:string;
-  bundleQuoteVerified?:boolean;scaleBarcode?:string;scaleQuoteVerified?:boolean};
+  bundleQuoteVerified?:boolean;scaleBarcode?:string;scaleQuoteVerified?:boolean;serialNumbers?:string[]};
 type HeldSale={id:string;shopId:string;createdAt:string;rows:Row[];customer:CustomerDraft;
   discountMode:'NONE'|'FIXED'|'PERCENT';discountValue:string;method:string};
 // MUS remains opt-in until authenticated PG checkout, cross-tenant and device release gates pass.
@@ -152,6 +156,8 @@ function App(){
   const [platformScope,setPlatformScope]=useState(()=>crypto.randomUUID());
   const [view,setViewState]=useState<AppView>('billing');
   const [reconciliationExpanded,setReconciliationExpanded]=useState(false);
+  // A00-owned customer-to-EMI navigation; no invoice identifier in browser URL.
+  const [emiFocus,setEmiFocus]=useState<{shopId:string;invoiceId:string}|null>(null);
   // Keep the canonical signed-in URL contract, including the new /app/shifts page.
   function setView(next:AppView){
     const activeShop=session?.shops.find(s=>s.id===shopId)??session?.shops[0];
@@ -605,7 +611,7 @@ function App(){
     }
     setRows(prev=>prev.map(r=>r.id===id?{
       ...r,[key]:value,
-      ...(key==='description'?{productId:undefined,sellingUnitId:undefined,
+      ...(key==='description'?{productId:undefined,serialNumbers:[],sellingUnitId:undefined,
         sellingUnitQuoteVerified:false,priceTier:undefined}:{})
       ,...(key==='quantity'&&r.sellingUnitId?{sellingUnitQuoteVerified:false,price:''}:{})
     }:r));
@@ -813,9 +819,9 @@ function App(){
   function chooseProduct(rowId:string,productId:string){
     if(inFlight.current||committedBill)return;
     unitQuoteNonce.current.set(rowId,(unitQuoteNonce.current.get(rowId)??0)+1);
-    if(!productId){setRows(prev=>prev.map(r=>r.id===rowId?{...r,productId:undefined,sellingUnitId:undefined,sellingUnitQuoteVerified:false,priceTier:undefined}:r));return;}
+    if(!productId){setRows(prev=>prev.map(r=>r.id===rowId?{...r,productId:undefined,serialNumbers:[],sellingUnitId:undefined,sellingUnitQuoteVerified:false,priceTier:undefined}:r));return;}
     const match=products.find(p=>p.id===productId);if(!match)return;
-    setRows(prev=>prev.map(r=>r.id===rowId?{...r,productId:match.id,description:match.name,quantity:defaultCartQuantity(match.unitCode??'PCS'),price:(match.unitPriceMinor/100).toFixed(2),sellingUnitId:undefined,sellingUnitQuoteVerified:false,priceTier:undefined}:r));
+    setRows(prev=>prev.map(r=>r.id===rowId?{...r,productId:match.id,serialNumbers:[],description:match.name,quantity:defaultCartQuantity(match.unitCode??'PCS'),price:(match.unitPriceMinor/100).toFixed(2),sellingUnitId:undefined,sellingUnitQuoteVerified:false,priceTier:undefined}:r));
     if(musEnabled&&shop&&!match.sellingUnits)void fetchSellingUnits(shop.id,match.id).catch(e=>setError((e as Error).message));
   }
   function quickAddResolvedProduct(product:ShopProduct){
@@ -1025,7 +1031,7 @@ function App(){
     setBusy(true);setError('');
     try{
       if(!inFlight.current){
-        const lines=rows.map(r=>({description:r.description.trim(),quantity:r.quantity,unitPriceMinor:takaToMinor(r.price),...(r.productId?{productId:r.productId}:owner&&r.saveToCatalog!==false?{saveToCatalog:true}:{}),...(r.sellingUnitId?{sellingUnitId:r.sellingUnitId,sellingPriceMode:r.priceTier??'RETAIL'}:{}),
+        const lines=rows.map(r=>({description:r.description.trim(),quantity:r.quantity,unitPriceMinor:takaToMinor(r.price),...(r.productId?{productId:r.productId,...(r.serialNumbers?.length?{serialNumbers:r.serialNumbers}:{})}:owner&&r.saveToCatalog!==false?{saveToCatalog:true}:{}),...(r.sellingUnitId?{sellingUnitId:r.sellingUnitId,sellingPriceMode:r.priceTier??'RETAIL'}:{}),
           ...(r.bundleRecipeId?{bundleRecipeId:r.bundleRecipeId,bundleRecipeVersion:r.bundleRecipeVersion,
             bundleQuantity:r.bundleQuantity}:{}),
           ...(r.scaleBarcode?{scaleBarcode:r.scaleBarcode}:{})}));
@@ -1194,6 +1200,7 @@ function App(){
           <button className={view==='online-store'?'active':''} onClick={()=>setView('online-store')}><ShoppingBag size={18}/>{t('nav.onlineStore')}</button>
           <button className={view==='stock'?'active':''} onClick={()=>setView('stock')}><Package size={18}/>{t('nav.stock')}</button>
           <button className={view==='warranty'?'active':''} onClick={()=>setView('warranty')}><Shield size={18}/>{t('nav.warranty')}</button>
+          {SHOWROOM_EMI_UI_ENABLED&&<button className={view==='emi'?'active':''} onClick={()=>{setEmiFocus(null);setView('emi');}}><Wallet size={18}/>{t('nav.emi')}</button>}
           <button className={view==='audit'?'active':''} onClick={()=>setView('audit')}><Shield size={18}/>{t('nav.audit')}</button>
           <button className={view==='branding'?'active':''} onClick={()=>setView('branding')}><Settings2 size={18}/>{t('nav.branding')}</button></>}
         <button className={view==='settings'?'active':''} onClick={()=>setView('settings')}><Shield size={18}/>{t('nav.settings')}</button>
@@ -1205,7 +1212,7 @@ function App(){
     <main className="content">
       <MobileAppNavigation view={view} owner={!!owner} admin={session.isPlatformAdmin}
         shopName={shop.name} userName={session.user.name}
-        onNavigate={next=>{setView(next);window.scrollTo({top:0,behavior:'instant'});}}
+        onNavigate={next=>{if(next==='emi')setEmiFocus(null);setView(next);window.scrollTo({top:0,behavior:'instant'});}}
         onLogout={()=>{void post('/auth/logout',{}).then(()=>{window.history.replaceState(null,'','/login');setSession(null);setReceipt(null);}).catch(e=>setError((e as Error).message));}}/>
       <header className="topbar"><div className="location">{view==='billing'&&<button type="button" className="billing-back-button" onClick={()=>setView(owner?'dashboard':'today')}>{t(owner?'app.backDashboard':'app.backToday')}</button>}{t('common.shop')} <ChevronRight size={14}/> {t(viewLabels[view])}</div><ThemeToggle compact/><LanguageSwitcher compact/>{view==='billing'&&<button type="button" className="billing-logout-button" onClick={()=>post('/auth/logout',{}).then(()=>{window.history.replaceState(null,'','/login');setSession(null);setReceipt(null);}).catch(e=>setError((e as Error).message))}><LogOut size={15}/>{t('common.logout')}</button>}<div className="profile"><span className="avatar">{session.user.name.slice(0,1)}</span><div><strong>{session.user.name}</strong><small>{t(owner?'common.owner':'common.cashier')}</small></div></div></header>
       <div className="page">
@@ -1295,6 +1302,7 @@ function App(){
           onChangeRow={update} onChooseProduct={chooseProduct}
           onChooseSellingUnit={musEnabled?chooseSellingUnit:undefined}
           onChooseUnitTier={musEnabled?chooseSellingUnitTier:undefined}
+          onSerialNumbersChange={(rowId,serials)=>{if(!inFlight.current&&!committedBill)setRows(prev=>prev.map(r=>r.id===rowId?{...r,serialNumbers:serials}:r));}}
           canSaveCatalog={!!owner}
           onToggleCatalogSave={(rowId,checked)=>setRows(prev=>prev.map(row=>row.id===rowId?{...row,saveToCatalog:checked}:row))}
           onAddRow={()=>setRows(x=>[...x,mkRow()])}
@@ -1365,7 +1373,8 @@ function App(){
           <h2 className="sectiontitle">{t('app.bills')}</h2><BillTable bills={report?.bills||[]} open={openBill}/>{report?.truncated&&<p>{t('app.first500')}</p>}
         </>}
         {view==='shifts'&&<React.Suspense fallback={<p role="status">{t('app.cashShiftLoading')}</p>}><CashShifts key={shop.id} shopId={shop.id} active={subscriptionCanBill(shop)} owner={!!owner}/></React.Suspense>}
-        {view==='customers'&&<React.Suspense fallback={<p role="status">{t('app.loadingCustomers')}</p>}><CustomerManagement key={shop.id} shopId={shop.id} owner={!!owner} onStartBill={c=>{setRows([mkRow()]);setDiscountMode('NONE');setDiscountValue('');setCustomer(fromCustomer(c));setView('billing');}}/></React.Suspense>}
+        {view==='customers'&&<React.Suspense fallback={<p role="status">{t('app.loadingCustomers')}</p>}><CustomerManagement key={shop.id} shopId={shop.id} owner={!!owner} onStartBill={c=>{setRows([mkRow()]);setDiscountMode('NONE');setDiscountValue('');setCustomer(fromCustomer(c));setView('billing');}}
+          onOpenEmi={SHOWROOM_EMI_UI_ENABLED&&owner?(invoiceId)=>{setEmiFocus({shopId:shop.id,invoiceId});setView('emi');}:undefined}/></React.Suspense>}
         {view==='orders'&&owner&&<React.Suspense fallback={<p role="status">{t('app.loadingDues')}</p>}><TrackedOrders key={shop.id} shopId={shop.id} shopName={shop.name} active={subscriptionCanBill(shop)}/></React.Suspense>}
         {view==='expenses'&&owner&&<React.Suspense fallback={<p role="status">{t('app.loadingExpenses')}</p>}><ExpenseManagement key={shop.id} shopId={shop.id} active={subscriptionCanBill(shop)} shopName={shop.name}/></React.Suspense>}
         {view==='purchases'&&owner&&<React.Suspense fallback={<p role="status">{t('app.loadingPurchases')}</p>}><SupplierPurchases key={shop.id} shopId={shop.id} active={subscriptionCanBill(shop)}/></React.Suspense>}
@@ -1383,6 +1392,8 @@ function App(){
         {view==='online-store'&&owner&&<React.Suspense fallback={<p role="status">লোড হচ্ছে...</p>}><OnlineStoreSettings key={shop.id} shopId={shop.id}/></React.Suspense>}
         {view==='stock'&&owner&&<StockAlertsPanel shopId={shop.id} onStockChange={()=>void loadProducts()} onOpenStockAdjustment={productId=>{setStockAdjustTarget(productId);setCatalogTab('products');setView('catalog');}}/>}
         {view==='warranty'&&owner&&<React.Suspense fallback={<p role="status">{t('common.loading')}</p>}><WarrantyManagement key={shop.id} shopId={shop.id}/></React.Suspense>}
+        {view==='emi'&&owner&&SHOWROOM_EMI_UI_ENABLED&&<React.Suspense fallback={<p role="status">{t('common.loading')}</p>}><ShowroomEmiDashboard key={shop.id} shopId={shop.id} shopName={shop.name} owner={true}
+          active={subscriptionCanBill(shop)} focusInvoiceId={emiFocus?.shopId===shop.id?emiFocus.invoiceId:null}/></React.Suspense>}
         {view==='audit'&&owner&&<AuditViewer shopId={shop.id}/>}
         {view==='branding'&&owner&&<><div className="heading"><div><div className="eyebrow">RECEIPT STUDIO</div><h1>{t('nav.branding')}</h1><p>{t('app.brandingHelp')}</p></div></div><React.Suspense fallback={<p role="status">{t('app.loadingBranding')}</p>}><BrandingSettings shopId={shop.id} onSaved={profile=>{setSession(current=>current?{...current,shops:current.shops.map(s=>s.id===shop.id?{...s,name:profile.name}:s)}:current);setPrintPaper(profile.defaultPaper);setPrintTemplate(resolvedTemplateForPaper(profile.defaultPaper,profile.defaultTemplate));}}/></React.Suspense><TaxSettings shopId={shop.id}/></>}
         {view==='settings'&&<AccountSettings shop={shop} user={session.user} owner={!!owner}
@@ -1394,7 +1405,7 @@ function App(){
     </main>
   </div>
   {advancedOpen&&<React.Suspense fallback={<p role="status">{t('app.loadingCredit')}</p>}><TrackedCheckout shopId={shop.id} shopName={shop.name} rows={rows} totalMinor={discount.summary?.netSubtotalMinor??0}
-    discount={discount.input} method={method as OrderPaymentMethod} owner={!!owner} initialCustomer={customer} onClose={()=>setAdvancedOpen(false)}
+    discount={discount.input} method={method as OrderPaymentMethod} owner={!!owner} emiEnabled={SHOWROOM_EMI_UI_ENABLED&&!!owner} initialCustomer={customer} onClose={()=>setAdvancedOpen(false)}
     onSaved={()=>{setRows([mkRow()]);setCustomer(emptyCustomer());setDiscountMode('NONE');setDiscountValue('');setReceipt(null);setNotice(t('app.saveMemo'));void loadProducts();}}
     onViewOrders={()=>setView('orders')}/></React.Suspense>}
   {receipt&&<div className="modal-wrap" role="dialog" aria-label={t('app.receipt')}><div className="modal receipt-modal invoice-studio-modal"><div className="modalhead"><h2>{t('app.preview')}</h2><button className="icon-btn" onClick={()=>setReceipt(null)}><X/></button></div>
@@ -1433,6 +1444,9 @@ function AddStaff({shopId,close,done}:{shopId:string;close:()=>void;done:()=>voi
 prepareNativeLaunchRoute();
 installNativeApiBridge();
 const isPublicStoreRoute=/^\/store\/[a-z0-9][a-z0-9-]{0,62}\/?$/.test(window.location.pathname);
+const isPublicInvoiceRoute=/^\/invoice\/[0-9a-f-]{36}\/?$/.test(window.location.pathname);
 createRoot(document.getElementById('root')!).render(isPublicStoreRoute?
   <React.Suspense fallback={<main style={{padding:'2rem',fontFamily:'system-ui'}}>স্টোর লোড হচ্ছে...</main>}><PublicStorefront/></React.Suspense>:
-  <LanguageProvider><App/></LanguageProvider>);
+  <LanguageProvider>{isPublicInvoiceRoute?
+    <React.Suspense fallback={<main role="status">Invoice loading…</main>}><PublicCustomerInvoice/></React.Suspense>:
+    <App/>}</LanguageProvider>);

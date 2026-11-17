@@ -4,7 +4,10 @@ import {randomUUID} from 'node:crypto';
 import pg from 'pg';
 
 test('G13 PG18 API: owner/two-shop RLS, manual import, exact match/reversal, forged event, dates and no ledger writes',{
-  skip:process.env.OZZYL_INTEGRATION_QA!=='1'
+  // The G13 074 candidate is deliberately UNREGISTERED in canonical migrations.
+  // Execute this API suite only when a dedicated disposable fixture has also
+  // installed that schema and explicitly enabled the default-OFF G13 routes.
+  skip:process.env.OZZYL_INTEGRATION_QA!=='1'||process.env.OZZYL_G13_EVIDENCE_ENABLED!=='1'
 },async()=>{
   const {config}=await import('../src/config.js');
   assert.equal(config.production,false);

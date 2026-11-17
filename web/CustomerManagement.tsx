@@ -12,7 +12,8 @@ import {G11CustomerCampaignSection} from './G11CustomerCampaignSection.js';
 import {G11CouponManager} from './G11CouponManager.js';
 import {G11LoyaltyPanel,G11LoyaltyPricingManager} from './G11LoyaltyPanel.js';
 
-export function CustomerManagement({shopId,owner,onStartBill}:{shopId:string;owner:boolean;onStartBill?:(customer:Customer)=>void}){
+export function CustomerManagement({shopId,owner,onStartBill,onOpenEmi}:{shopId:string;owner:boolean;
+   onStartBill?:(customer:Customer)=>void;onOpenEmi?:(invoiceId:string)=>void}){
   const {t,language,number}=useLanguage();
   const [q,setQ]=useState('');
   const [page,setPage]=useState(1);
@@ -124,6 +125,10 @@ export function CustomerManagement({shopId,owner,onStartBill}:{shopId:string;own
                 i.status==='REFUNDED'?t('customers.refunded'):t('customers.duePrefix')+' '+formatBDT(i.dueMinor)}</small>
               {i.refundedMinor>0&&<small>{t('customers.refundRecord')} {formatBDT(i.refundedMinor)}</small>}
               {i.creditAdjustedMinor>0&&<small>{t('customers.creditAdjusted')} {formatBDT(i.creditAdjustedMinor)}</small>}
+              {owner&&onOpenEmi&&i.trackedOrder&&i.status==='POSTED'&&i.dueMinor>0&&
+                <button type="button" className="secondary" onClick={()=>onOpenEmi(i.id)}>
+                  {language==='bn'?'কিস্তি / বকেয়া আদায়':'Installments / collect due'}
+                </button>}
             </span>
           </div>)}
           {!detail.invoices.length&&<p>{t('customers.noLinked')}</p>}

@@ -21,7 +21,13 @@ if(config.production||process.env.NODE_ENV==='production'||process.env.OZZYL_INT
   throw new Error('REFUSE: only an Agent00-created disposable localhost PostgreSQL QA database is permitted');
 }
 
-const sourceContainer='ozzyl-billing-local-postgres-1';
+// The canonical six-shard runner may run inside a fresh A00-labeled,
+ // random-name, tmpfs PostgreSQL 18 container. Never accept an unlabelled
+ // container name or point a restore test at production.
+const isolatedQaSource=process.env.OZZYL_QA_PG_SOURCE_CONTAINER??null;
+if(isolatedQaSource&&!/^ozzyl-elec-pg18-[0-9a-f]{10}$/.test(isolatedQaSource))
+  throw Error('RESTORE_QA_UNRECOGNIZED_SOURCE_CONTAINER');
+const sourceContainer=isolatedQaSource??'ozzyl-billing-local-postgres-1';
 const targetContainer='ozzyl-retail-restore-'+randomBytes(6).toString('hex');
 const tables=[
   'users','shops','memberships','sessions','identity_tokens','invoices',
@@ -54,7 +60,9 @@ const noLoginRestoreRoles=[
   ['ozzyl_dealer_platform',false],
   ['ozzyl_auth_session_writer',false],
   ['ozzyl_auth_control_writer',false],
-  ['ozzyl_consent_writer',false]
+  ['ozzyl_consent_writer',false],
+  ['ozzyl_pos_sms_admin',false],
+  ['ozzyl_pos_sms_dispatcher',false]
 ] as const;
 const roleNames=noLoginRestoreRoles.map(([name])=>name);
 const rolesSql=`SELECT coalesce(jsonb_agg(jsonb_build_object(
@@ -70,9 +78,14 @@ const policiesSql=`SELECT coalesce(jsonb_object_agg(
  ),'{}'::jsonb) AS policies FROM pg_policies WHERE schemaname='public'`;
 const fingerprintSql=`SELECT jsonb_object_agg(table_name,record) AS metrics FROM (
 ${tables.map(name=>`SELECT '${name}' AS table_name,jsonb_build_object(
-'count',count(*)::int,'fingerprint',md5(coalesce(string_agg(to_jsonb(t)::text,'|' ORDER BY to_jsonb(t)::text),'')))
+'count',count(*)::int,'fingerprint',md5(coalesce(string_agg(to_jsonb(t)::text,'|' ORDER BY to_jsonb(t)::text COLLATE "C"),'')))
 AS record FROM ${name} t`).join(' UNION ALL ')}
 ) source`;
+const idemCols=['shop_id','action','idem_key','request_hash','response_json','created_at'] as const;
+// Diagnostic only: field-level *hashes*, never plaintext key/response or PII.
+const idemHashSql=`SELECT jsonb_build_object(${idemCols.map(c=>
+  "'"+c+"',md5(coalesce(string_agg(coalesce(to_jsonb(t."+c+")::text,'null'),'|' ORDER BY t.shop_id,t.action COLLATE \"C\",t.idem_key COLLATE \"C\"),''))"
+).join(',')}) AS hashes FROM idempotency_keys t`;
 const rlsSql=`SELECT jsonb_object_agg(relname,jsonb_build_object(
 'rls',relrowsecurity,'forced',relforcerowsecurity)) AS metrics
 FROM pg_class WHERE relkind='r' AND relname IN
@@ -91,12 +104,16 @@ const source=new pg.Client({connectionString:config.ownerUrl});
 let restored=false,transaction=false;
 await source.connect();
 try{
-  const label=cmd('docker',['inspect','-f','{{ index .Config.Labels "com.docker.compose.project" }}',sourceContainer]).toString().trim();
-  if(label!=='ozzyl-billing-local')throw new Error('Refusing to inspect non-local Docker PostgreSQL');
+  const labelKey=isolatedQaSource?'ozzyl.qa':'com.docker.compose.project';
+  const expectedLabel=isolatedQaSource?'electronics-disposable':'ozzyl-billing-local';
+  const label=cmd('docker',['inspect','-f','{{ index .Config.Labels "'+labelKey+'" }}',sourceContainer]).toString().trim();
+  if(label!==expectedLabel)throw new Error('Refusing to inspect unapproved PostgreSQL source');
   await source.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
   transaction=true;
   const snapshot=String((await source.query('SELECT pg_export_snapshot() AS name')).rows[0].name);
   const sourceMetrics=(await source.query(fingerprintSql)).rows[0].metrics;
+  const sourceIdemHashes=(await source.query(idemHashSql)).rows[0].hashes as Record<string,string>;
+  const sourceTimeZone=(await source.query("SHOW TimeZone")).rows[0].TimeZone as string;
   const sourceRls=(await source.query(rlsSql)).rows[0].metrics;
   const sourceRoles=(await source.query(rolesSql)).rows[0].roles as Array<{
     name:string;inherit:boolean;login:boolean;super:boolean;
@@ -155,9 +172,23 @@ try{
   cmd('docker',['exec','-i',targetContainer,'pg_restore','-U','ozzyl_owner','-d',dbName,
     '--no-owner','--no-acl','--exit-on-error'],dump,90000);
   const targetMetrics=psql(targetContainer,fingerprintSql) as Record<string,unknown>;
+  const targetIdemHashes=psql(targetContainer,idemHashSql) as Record<string,string>;
+  const targetTimeZone=psql(targetContainer,"SELECT to_jsonb(current_setting('TimeZone'))") as string;
   const targetRls=psql(targetContainer,rlsSql) as Record<string,unknown>;
   const targetPolicies=psql(targetContainer,policiesSql);
-  if(JSON.stringify(targetMetrics)!==JSON.stringify(sourceMetrics))throw Error('Restored Retail/Expense data fingerprint mismatch');
+  if(JSON.stringify(targetMetrics)!==JSON.stringify(sourceMetrics)){
+    // Expose ONLY table names and counts for QA diagnosis, never row contents.
+    const mismatched=tables.filter(name=>
+      JSON.stringify((targetMetrics as Record<string,unknown>)[name])!==
+      JSON.stringify((sourceMetrics as Record<string,unknown>)[name]));
+    const counts=mismatched.map(name=>({
+      table:name,
+      sourceCount:(sourceMetrics as Record<string,{count:number}>)[name]?.count??null,
+      targetCount:(targetMetrics as Record<string,{count:number}>)[name]?.count??null
+    }));
+    const driftColumns=idemCols.filter(c=>sourceIdemHashes[c]!==targetIdemHashes[c]);
+    throw Error('Restored Retail/Expense data fingerprint mismatch '+JSON.stringify({counts,driftColumns,sourceTimeZone,targetTimeZone}));
+  }
   if(JSON.stringify(targetRls)!==JSON.stringify(sourceRls))throw Error('Restored tenant RLS differs from original snapshot');
   if(JSON.stringify(targetPolicies)!==JSON.stringify(sourcePolicies))
     throw Error('Restored RLS policy definitions differ from source snapshot');

@@ -1,3 +1,4 @@
+import {commerceDeploymentEnabled} from '../../shared/commerce-capability-policy.js';
 import type {FastifyInstance,FastifyRequest} from 'fastify';
 import type {PoolClient} from 'pg';
 import {createHash} from 'node:crypto';
@@ -11,6 +12,7 @@ import {
 } from './purchase-schema.js';
 import type {UnitCode} from '../../shared/quantity-units.js';
 import {planPurchaseReceiptQuantity} from '../../shared/purchase-receiving-quantity.js';
+import {captureSerialsInReceipt,SerialIntegrityError} from '../electronics-serial-domain.js';
 import {planSupplierReturnCredit} from '../../shared/supplier-return-credit.js';
 import {remainingSupplierRefund,checkedSupplierMoney} from '../../shared/supplier-paid-return.js';
 import {planSupplierPaidReturnAllocation} from '../../shared/supplier-paid-return-allocation.js';
@@ -224,6 +226,9 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
     const shopId=params(request.params),orderId=resource(request.params,'orderId');
     const actor=await ownerRequest(request,shopId,true);
     const body=purchaseReceiptInput.parse(request.body),key=methodKey(request);
+    const serialEnabled=commerceDeploymentEnabled('SERIAL_TRACKING','server',process.env);
+    if(!serialEnabled&&body.lines.some(line=>line.serialNumbers?.length))
+      fail(409,'SERIAL_FEATURE_DISABLED','Serial intake is not active');
     if(new Set(body.lines.map(x=>x.purchaseOrderLineId)).size!==body.lines.length)
       fail(422,'DUPLICATE_RECEIPT_LINE','একই Purchase Line একবারের বেশি দেওয়া যাবে না');
     const hash=createHash('sha256').update(JSON.stringify({orderId,body})).digest('hex');
@@ -376,6 +381,15 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
           VALUES($1,$2,$3,'PURCHASE',$4,$5,$6,$7,$8)`,
           [shopId,line.product_id,actor.id,plan.receivedBaseUnits,before,after,
             'সাপ্লায়ারের মাল গ্রহণ',received.rows[0].id]);
+        if(serialEnabled){
+          try{
+            await captureSerialsInReceipt(tx,shopId,line.product_id,received.rows[0].id,
+              plan.receivedBaseUnits,input.serialNumbers??[],actor.id);
+          }catch(e){
+            if(e instanceof SerialIntegrityError)fail(409,e.code,e.message);
+            throw e;
+          }
+        }
         cumulative.set(line.id,plan.cumulativeReceivedBaseUnits);
       }
       const complete=all.rows.every(line=>cumulative.get(line.id)===line.ordered_base_units);

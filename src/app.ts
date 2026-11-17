@@ -1,3 +1,4 @@
+import {commerceDeploymentEnabled} from '../shared/commerce-capability-policy.js';
 import Fastify, { type FastifyRequest } from 'fastify';
 import cookie from '@fastify/cookie';
 import rateLimit from '@fastify/rate-limit';
@@ -18,10 +19,15 @@ import {issueIdentityToken,useIdentityToken,hashIdentityToken} from './identity.
 import {sendIdentityMail} from './mail.js';
 import { makeCsv } from './csv.js';
 import {reverseInvoiceStock,StockError,MAX_PIECES} from './stock.js';
+import {allocateCanonicalInvoiceSerials,serialPostingEnabled} from './electronics-serial-canonical.js';
+import {SerialIntegrityError} from './electronics-serial-domain.js';
 import {quantityToBaseUnits,type UnitCode} from '../shared/quantity-units.js';
 import {normalizeRetailScan,validatedManufacturerBarcodes,type ManufacturerBarcode} from '../shared/barcode-standards.js';
 import {replaceManufacturerBarcodes} from './barcode-alias-repository.js';
 import {registerOrderDeliveryRoutes} from './order-delivery-routes.js';
+import {enqueueSaleConfirmation} from './pos-transactional-sms.js';
+import {registerPosTransactionalSmsRoutes} from './pos-transactional-sms-routes.js';
+import {withPosSmsAdminTx} from './pos-sms-write-db.js';
 import {registerStorefrontRoutes} from './storefront-routes.js';
 import {registerStorefrontCourierRoutes} from './storefront-courier-routes.js';
 import {registerStorefrontDomainRoutes} from './storefront-custom-domains.js';
@@ -58,6 +64,10 @@ import {registerCustomerIntelligenceRoutes} from './customer-intelligence-routes
 import {registerProductIntelligenceRoutes} from './retail/product-intelligence-routes.js';
 import {registerCogsEvidenceRoutes} from './retail/cogs-evidence-routes.js';
 import {registerWarrantyRoutes} from './warranty-routes.js';
+import {registerElectronicsSerialRoutes} from './electronics-serial-routes.js';
+import {registerShowroomEmiRoutes} from './showroom-emi-routes.js';
+import {readEmiPlan} from './showroom-emi-repository.js';
+import {registerCustomerInvoiceRoutes} from './customer-invoice-routes.js';
 import {checkoutCustomer} from './customer-schema.js';
 import {resolveCheckoutCustomer,CustomerError} from './customer-repository.js';
 import {registerRetailCatalogRoutes} from './retail/catalog-routes.js';
@@ -115,6 +125,7 @@ const billInput = z.object({
     bundleRecipeVersion:z.string().regex(/^[1-9][0-9]{0,9}$/).optional(),
     bundleQuantity:z.string().regex(/^[1-9][0-9]{0,5}$/).optional(),
     scaleBarcode:z.string().regex(/^[0-9]{13}$/).optional(),
+    serialNumbers:z.array(z.string().trim().min(4).max(120)).max(50).optional(),
     // Owner opt-in: atomically remember a free-text sale as an untracked catalog item.
     saveToCatalog: z.boolean().optional()
   })).min(1).max(50),
@@ -486,7 +497,17 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
          String((error as {constraint?:string}).constraint??'')))
       return reply.code(409).send({code:'PHARMACY_BATCH_DUPLICATE_EVIDENCE',
         message:'একই batch receipt বা stock movement আগে নথিভুক্ত হয়েছে'});
-    if (error instanceof HttpError || error instanceof StockError || error instanceof GoogleAuthError || error instanceof TaxError || error instanceof CustomerError) return reply.code(error.statusCode).send({code:error.code,message:error.message});
+    if(error&&typeof error==='object'&&
+       (error as {code?:string}).code==='23514'&&
+       /^SERIAL_/.test((error as Error).message))
+      return reply.code(409).send({code:'SERIAL_STOCK_CONFLICT',
+        message:'Serial / IMEI এবং মূল স্টক হিসাব মিলছে না'});
+    if(error&&typeof error==='object'&&
+       (error as {code?:string}).code==='23505'&&
+       /^(electronics_serial|warranty_claim_serial)/.test(String((error as {constraint?:string}).constraint??'')))
+      return reply.code(409).send({code:'SERIAL_DUPLICATE',
+        message:'এই serial / IMEI আগে নথিভুক্ত হয়েছে'});
+    if (error instanceof HttpError || error instanceof StockError || error instanceof SerialIntegrityError || error instanceof GoogleAuthError || error instanceof TaxError || error instanceof CustomerError) return reply.code(error.statusCode).send({code:error.code,message:error.message});
     if (error && typeof error === 'object' && 'statusCode' in error && typeof error.statusCode === 'number' && error.statusCode < 500) return reply.code(error.statusCode).send({code:'INVALID_REQUEST',message:'অনুরোধ সঠিক নয়'});
     request.log.error({err:error},'Request failed');
     return reply.code(500).send({code:'INTERNAL_ERROR',message:'সার্ভারে সমস্যা হয়েছে'});
@@ -523,6 +544,41 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   if(process.env.OZZYL_G13_EVIDENCE_ENABLED==='1')registerG13ReconciliationRoutes(app);
   registerMedicineLookupRoutes(app); // Reference lookup only; Pharmacy dispensing remains OFF.
   registerCustomerRoutes(app,{requireShop,requireActive});
+  // A00-only optional registration: never enables transport or a gateway.
+  // Dedicated SMS administration credential is independently verified per tx.
+  if(process.env.OZZYL_POS_SMS_ADMIN_API_ENABLED==='true')
+    registerPosTransactionalSmsRoutes(app,{
+      scopedTx,ownerWriteTx:withPosSmsAdminTx,
+      authorize:async(req,shopId)=>{
+        const actor=await requireShop(req,shopId,true);
+        requireActive(actor);
+        return {id:actor.id,role:actor.role};
+      }
+    });
+  // A00 release gates: both modules default OFF until full migration/RLS
+  // certification on the target server. Never silently activate finance.
+  if(commerceDeploymentEnabled('INSTALLMENTS','server',process.env))
+    registerShowroomEmiRoutes(app,{requireShop,requireActive});
+  if(commerceDeploymentEnabled('DIGITAL_INVOICE','server',process.env))
+    registerCustomerInvoiceRoutes(app,{
+      scopedTx,appOrigin:config.appOrigin,
+      authorize:async(request,shopId)=>{
+        const member=await requireShop(request,shopId);
+        requireActive(member);
+        return member;
+      },
+      schedule:async(tx,shopId,invoiceId)=>{
+        const plans=await tx.query(
+          "SELECT id FROM showroom_emi_plans WHERE shop_id=$1 AND invoice_id=$2 AND status='ACTIVE' ORDER BY created_at DESC LIMIT 1",
+          [shopId,invoiceId]);
+        if(!plans.rowCount)return [];
+        const detail=await readEmiPlan(tx,shopId,plans.rows[0].id);
+        return detail.installments.map(item=>({
+          number:item.installmentNo,dueOn:item.dueOn,amountMinor:item.dueMinor,
+          paidMinor:item.paidMinor,remainingMinor:item.remainingMinor,status:item.status
+        }));
+      }
+    });
   // A00-controlled rollout: route is inaccessible until numbered G12 migration,
   // FORCE RLS and app-role grants have been certified. No financial writer here.
   if(process.env.OZZYL_G12_HOLD_ENABLED==='true'){
@@ -568,6 +624,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   registerProductIntelligenceRoutes(app);
   registerCogsEvidenceRoutes(app);
   await registerWarrantyRoutes(app);
+  registerElectronicsSerialRoutes(app);
   // Dealer CP81/82 runtime remains deliberately default-OFF until separately approved.
   registerDealerRoutes(app,{});
   app.get('/api/ready', async (_request,reply)=>{
@@ -1473,7 +1530,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
          bundleRecipeVersion:body.lines[i].bundleRecipeVersion??null,
          bundleQuantity:body.lines[i].bundleQuantity??null,
          scaleBarcode:body.lines[i].scaleBarcode??null,
-         saveToCatalog:body.lines[i].saveToCatalog===true})),payments:body.payments,discount:body.discount??null,taxConfirmation:body.taxConfirmation,customer:body.customer,
+         serialNumbers:body.lines[i].serialNumbers??[],saveToCatalog:body.lines[i].saveToCatalog===true})),payments:body.payments,discount:body.discount??null,taxConfirmation:body.taxConfirmation,customer:body.customer,
       ...(body.couponCode?{couponCode:body.couponCode}:{}),
       ...(loyaltySelected?{loyaltyPricingMode:body.loyaltyPricingMode??null,
         loyaltyRedeemPoints:body.loyaltyRedeemPoints??null,referralCode:body.referralCode??null}:{})})).digest('hex');
@@ -1506,6 +1563,15 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       // offer, then calculates the ONLY server-authoritative discount.
       if(body.customer===null&&!lock.rows[0].walk_in_full_paid_enabled)
         bad('WALKIN_DISABLED','এই দোকানে নাম ছাড়া Walk-in বিল অনুমোদিত নয়',403);
+      if(serialPostingEnabled()){
+        const ids=[...new Set(body.lines.flatMap(line=>line.productId?[line.productId]:[]))].sort();
+        if(ids.length){
+          const scoped=await tx.query('SELECT id FROM catalog_products WHERE shop_id=$1 AND id=ANY($2::uuid[])',
+            [shopId,ids]);
+          if(scoped.rowCount!==ids.length)
+            bad('PRODUCT_NOT_FOUND_IN_SHOP','পণ্যটি এই দোকানের ক্যাটালগে নেই',422);
+        }
+      }
       const customer=body.customer===null?null:await resolveCheckoutCustomer(tx,shopId,body.customer);
       let finalDiscount=discount;
       let loyaltyRedemption:LoyaltyRedemption|null=null;
@@ -1633,7 +1699,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
         );
         stockLines.push({invoiceLineId:saved.rows[0].id,productId:effectiveLines[i].productId,
           description:line.description,quantity:line.quantity,
-          sellingFactor:snapshot?.sellingFactor??bundle?.baseFactor,sellingUnitId:snapshot?.sellingUnitId});
+          sellingFactor:snapshot?.sellingFactor??bundle?.baseFactor,sellingUnitId:snapshot?.sellingUnitId,serialNumbers:body.lines[i].serialNumbers});
       }
       if(loyaltyPrices.length&&customer){
         for(const [index,line] of body.lines.entries()){
@@ -1648,6 +1714,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
         }
       }
       await applyReservationAwareImmediateSale(tx,shopId,actor.id,stockLines);
+      await allocateCanonicalInvoiceSerials(tx,shopId,actor.id,stockLines,false,new Date(inv.rows[0].created_at));
       // Catalog inserts share the posted invoice transaction: either both commit or neither.
       // An unlisted item never deducts stock; newly remembered products start untracked at zero.
       // Concurrent same-name saves use the existing unique (shop_id,lower(name)) index.
@@ -1698,6 +1765,10 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
           redemption:loyaltyRedemption,referralCode:body.referralCode
         });
       }
+      // Transactional SMS is a separately reviewed, disabled-by-default outbox.
+      // This enqueue shares the original invoice/payment/stock transaction.
+      if(commerceDeploymentEnabled('TRANSACTIONAL_SMS','server',process.env))
+        await enqueueSaleConfirmation(tx,shopId,billId);
       const output={id:billId,number:String(no).padStart(6,'0'),status:'POSTED',totalMinor:taxQuote.totalMinor,paidMinor:taxQuote.totalMinor,issuedAt:inv.rows[0].created_at,catalogSavedCount,
         ...(loyaltyEvidence?{loyalty:loyaltyEvidence}:{})};
       await tx.query('UPDATE idempotency_keys SET response_json=$1 WHERE shop_id=$2 AND action=$3 AND idem_key=$4',[JSON.stringify(output),shopId,action,key]);
@@ -1948,6 +2019,13 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
        if(inv.rows[0].status==='VOIDED') return {ok:true,alreadyVoided:true};
       if(inv.rows[0].status==='REFUNDED')bad('INVOICE_REFUNDED','রিফান্ড হওয়া বিল বাতিল করা যাবে না',409);
       if(inv.rows[0].status!=='POSTED')bad('INVALID_INVOICE_STATUS','বিলের অবস্থা সঠিক নয়',409);
+      if(serialPostingEnabled()){
+        const serials=await tx.query(`SELECT 1 FROM electronics_serial_units u
+          JOIN invoice_lines l ON l.shop_id=u.shop_id AND l.id=u.invoice_line_id
+          WHERE u.shop_id=$1 AND l.invoice_id=$2 LIMIT 1`,[shopId,billId]);
+        if(serials.rowCount)bad('SERIAL_VOID_REQUIRES_RETURN',
+          'বিক্রিত serial ফেরত নিয়ে inspection ও canonical refund করতে হবে',409);
+      }
       await reverseInvoiceStock(tx,shopId,actor.id,billId);
       await tx.query("UPDATE invoices SET status='VOIDED',voided_at=now(),voided_by=$3,void_reason=$4 WHERE shop_id=$1 AND id=$2",[shopId,billId,actor.id,reason]);
       const event=await tx.query(
@@ -1969,6 +2047,11 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     await app.register(fastifyStatic,{root:resolve(process.cwd(),'dist/web'),prefix:'/'});
     app.setNotFoundHandler((request,reply)=>{
       if(request.method==='GET' && !request.url.startsWith('/api/') && !request.url.split('?')[0].includes('.')){
+        if(/^\/invoice\/[0-9a-f-]{36}\/?(?:\?.*)?$/.test(request.url))
+          return reply.header('Cache-Control','private, no-store, max-age=0')
+            .header('Referrer-Policy','no-referrer')
+            .header('X-Robots-Tag','noindex, nofollow, noarchive')
+            .type('text/html').sendFile('index.html');
         return reply.header('cache-control','no-store').type('text/html').sendFile('index.html');
       }
       return reply.code(404).send({code:'NOT_FOUND'});
