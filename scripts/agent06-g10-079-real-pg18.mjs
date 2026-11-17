@@ -1200,7 +1200,8 @@ try{
   check('revoked owner cannot read committed exchange receipt');
 
   console.log(JSON.stringify({kind:'AGENT06_G10_079_COMPLETE',
-    result:'PASS',candidate:'079',realCanonicalWriters:true,
+    result:'PASS',originalProposal:'079',stagedReviewCandidates:['102','103'],
+    realCanonicalWriters:true,
     unregistered:true,productionDatabaseMutated:false}));
 } catch(error){
   console.error(JSON.stringify({kind:'AGENT06_G10_079_COMPLETE',result:'FAIL',
