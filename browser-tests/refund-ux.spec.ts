@@ -4,6 +4,11 @@ import {refundDetail,trackedReturnRecord,fullReturnDetail,fullReturnResponse,par
 
 async function fixture(page:Page,query=''){
   await page.route('https://fonts.googleapis.com/**',route=>route.abort());
+  // The canonical serial API remains mounted with tracking OFF; legacy
+  // invoices have no serial units. Mock its exact read-only response.
+  if(query.includes('ordinary'))
+    await page.route(/\/warranty\/invoice-serial-lines\?invoiceId=ordinary-invoice$/,
+      route=>route.fulfill({json:{lines:[]}}));
   const staticMode=process.env.A02_STATIC_FIXTURE==='1';
   const script=staticMode?`<script>${(await readFile('test-results/a02-refund-fixture.js','utf8')).replaceAll('</script','<\\/script')}</script>`:
     `<script type="module">import RefreshRuntime from '/@react-refresh';RefreshRuntime.injectIntoGlobalHook(window);window.$RefreshReg$=()=>{};window.$RefreshSig$=()=>type=>type;window.__vite_plugin_react_preamble_installed__=true;</script><script type="module" src="/@fs/${process.cwd()}/browser-tests/fixtures/refund-ui.tsx"></script>`;
@@ -22,6 +27,41 @@ async function ordinary(page:Page){
 const recorded={id:'refund-fixture',invoiceId:'ordinary-invoice',status:'REFUNDED',amountMinor:10000,
   method:'CASH',reason:'Synthetic confirmed customer return',reference:null,recordedAt:'2026-11-07T01:00:00Z',
   recordedOnly:true,externalReversalExecuted:false};
+test('ordinary refund is disabled while serial evidence is pending and no financial POST is sent',async({page})=>{
+  await fixture(page,'?ordinary');
+  let release:()=>void=()=>{};
+  const gate=new Promise<void>(resolve=>{release=resolve;});
+  const posted:string[]=[];
+  page.on('request',request=>{if(request.method()==='POST')posted.push(request.url());});
+  await page.route(url=>url.pathname==='/api/shops/fixture-shop/warranty/invoice-serial-lines'&&
+    url.searchParams.get('invoiceId')==='ordinary-invoice',
+    async route=>{await gate;await route.fulfill({json:{lines:[]}});});
+  await page.getByRole('button',{name:'পূর্ণ রিফান্ড খুলুন'}).click();
+  const dialog=page.getByRole('dialog',{name:'পূর্ণ বিক্রির রিফান্ড রেকর্ড'});
+  await dialog.getByLabel(/রিফান্ডের কারণ/).fill('Pending serial evidence QA');
+  await dialog.getByRole('checkbox').check();
+  const submit=dialog.getByRole('button',{name:'রিফান্ড রেকর্ড করুন',exact:true});
+  await expect(submit).toBeDisabled();
+  expect(posted).toEqual([]);
+  release();
+  await expect(submit).toBeEnabled();
+  expect(posted).toEqual([]);
+});
+test('ordinary refund fails closed if serial evidence lookup fails',async({page})=>{
+  await fixture(page,'?ordinary');
+  const posted:string[]=[];
+  page.on('request',request=>{if(request.method()==='POST')posted.push(request.url());});
+  await page.route(url=>url.pathname==='/api/shops/fixture-shop/warranty/invoice-serial-lines'&&
+    url.searchParams.get('invoiceId')==='ordinary-invoice',
+    route=>route.fulfill({status:503,json:{message:'Serial evidence temporarily unavailable'}}));
+  await page.getByRole('button',{name:'পূর্ণ রিফান্ড খুলুন'}).click();
+  const dialog=page.getByRole('dialog',{name:'পূর্ণ বিক্রির রিফান্ড রেকর্ড'});
+  await dialog.getByLabel(/রিফান্ডের কারণ/).fill('Unavailable serial evidence QA');
+  await dialog.getByRole('checkbox').check();
+  await expect(dialog.getByRole('alert')).toContainText('Serial evidence temporarily unavailable');
+  await expect(dialog.getByRole('button',{name:'রিফান্ড রেকর্ড করুন',exact:true})).toBeDisabled();
+  expect(posted).toEqual([]);
+});
 test('ordinary full refund: unknown commit freezes payload/key; replay, double-click and focus',async({page})=>{
   const calls:Array<{key:string;body:unknown}>=[];
   await page.route('**/api/shops/fixture-shop/bills/ordinary-invoice/refund',async route=>{
@@ -32,10 +72,10 @@ test('ordinary full refund: unknown commit freezes payload/key; replay, double-c
   });
   const dialog=await ordinary(page);
   await dialog.getByRole('button',{name:'রিফান্ড রেকর্ড করুন',exact:true}).click();
-  await expect(dialog.getByRole('alert')).toContainText('ফল অনিশ্চিত');
+  await expect(dialog.getByRole('alert').filter({hasText:'ফল অনিশ্চিত'})).toContainText('ফল অনিশ্চিত');
   await expect(dialog.getByLabel(/রিফান্ডের কারণ/)).toBeDisabled();
   await page.keyboard.press('Escape');await expect(dialog).toBeVisible();
-  const retry=dialog.getByRole('button',{name:'একই রিফান্ড রিট্রাই করুন'});
+  const retry=dialog.getByRole('button',{name:'একই রিফান্ড আবার চেষ্টা করুন'});
   await retry.focus();await page.keyboard.press('Tab');await expect(retry).toBeFocused();
   await retry.dblclick();
   await expect(dialog).toHaveCount(0);
@@ -53,12 +93,12 @@ test('ordinary inconsistent 2xx never claims financial success and replays the s
     });
     const dialog=await ordinary(page);
     await dialog.getByRole('button',{name:'রিফান্ড রেকর্ড করুন',exact:true}).click();
-    await expect(dialog.getByRole('alert')).toContainText('ফল অনিশ্চিত');
-    await expect(dialog.getByRole('alert')).toContainText('নিশ্চিত ফল পাওয়া যায়নি');
+    await expect(dialog.getByRole('alert').filter({hasText:'ফল অনিশ্চিত'})).toContainText('ফল অনিশ্চিত');
+    await expect(dialog.getByRole('alert')).toContainText('নিশ্চিত ফল পাওয়া যায়নি');
     await expect(dialog.getByLabel(/রিফান্ডের কারণ/)).toBeDisabled();
-    await expect(dialog.getByRole('button',{name:'বন্ধ করুন'})).toBeDisabled();
+    await expect(dialog.getByRole('button',{name:'বন্ধ',exact:true})).toBeDisabled();
     await expect(page.getByRole('status')).not.toContainText('refund-fixture');
-    await dialog.getByRole('button',{name:'একই রিফান্ড রিট্রাই করুন'}).dblclick();
+    await dialog.getByRole('button',{name:'একই রিফান্ড আবার চেষ্টা করুন'}).dblclick();
     await expect(dialog).toHaveCount(0);
     expect(calls).toHaveLength(2);
     expect(calls[0]).toEqual(calls[1]);
@@ -73,7 +113,7 @@ test('ordinary validation rejection permits correction with a new key; money and
   });
   const dialog=await ordinary(page);
   await expect(dialog.getByText('৳100.00',{exact:true})).toBeVisible();
-  await expect(dialog).toContainText('স্বয়ংক্রিয় রিভার্সাল হবে না');
+  await expect(dialog).toContainText('স্বয়ংক্রিয় টাকা ফেরত হবে না');
   await dialog.getByRole('button',{name:'রিফান্ড রেকর্ড করুন',exact:true}).click();
   await expect(dialog.getByLabel(/রিফান্ডের কারণ/)).toBeEnabled();
   await dialog.getByLabel(/রিফান্ডের কারণ/).fill('Corrected synthetic return reason');
@@ -87,7 +127,7 @@ test('ordinary dialog at 320/390: no overflow, keyboard focus trap and Escape re
     const entry=page.getByRole('button',{name:'পূর্ণ রিফান্ড খুলুন'});await entry.click();
     const dialog=page.getByRole('dialog');
     await expect(dialog.getByLabel(/রিফান্ডের কারণ/)).toBeFocused();
-    const close=dialog.getByRole('button',{name:'বন্ধ করুন'});await close.focus();
+    const close=dialog.getByRole('button',{name:'বন্ধ',exact:true});await close.focus();
     await page.keyboard.press('Shift+Tab');await expect(dialog.getByRole('button',{name:'বাতিল',exact:true})).toBeFocused();
     const bounds=await dialog.boundingBox();expect(bounds!.x).toBeGreaterThanOrEqual(0);expect(bounds!.x+bounds!.width).toBeLessThanOrEqual(width);
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
@@ -162,7 +202,7 @@ test('FULL_RETURN part-paid undelivered: paid cash-out differs from credit, rese
   await expect(dialog).toContainText('৳30.00');
   await expect(dialog).toContainText('৳100.00');
   await expect(dialog).toContainText('৳70.00');
-  await expect(dialog).toContainText('একটি পণ্য রেখে বাকিটা ফেরত দেওয়া');
+  await expect(dialog).toContainText('নির্দিষ্ট পণ্য ফেরত দিতে পণ্যভিত্তিক Partial Return ব্যবহার করুন');
   await expect(dialog.locator('.tracked-return-inspection')).toHaveCount(0);
   await dialog.getByRole('button',{name:'পুরো মেমো রিটার্ন রেকর্ড করুন',exact:true}).click();
   await expect(dialog.getByRole('status')).toContainText('রিজার্ভ মুক্ত 2 পিস');
@@ -191,9 +231,9 @@ test('FULL_RETURN part-paid partial handover: explicit inspection, stock & credi
   await dialog.locator('.tracked-return-inspection input[type=checkbox]').check();
   await dialog.locator('form>label.retail-refund-check input[type=checkbox]').check();
   await dialog.getByRole('button',{name:'পুরো মেমো রিটার্ন রেকর্ড করুন'}).click();
-  await expect(dialog.getByRole('alert')).toContainText('ফল অনিশ্চিত');
+  await expect(dialog.getByRole('alert').filter({hasText:'ফল অনিশ্চিত'})).toContainText('ফল অনিশ্চিত');
   await expect(dialog.locator('.tracked-return-inspection input[type=checkbox]')).toBeDisabled();
-  await dialog.getByRole('button',{name:'একই রিটার্ন রিট্রাই করুন'}).dblclick();
+  await dialog.getByRole('button',{name:'একই রিটার্ন আবার চেষ্টা করুন'}).dblclick();
   await expect(dialog.getByRole('status')).toContainText('স্টকে ফেরত 1 পিস');
   await expect(dialog.getByRole('status')).toContainText('রিজার্ভ মুক্ত 1 পিস');
   expect(calls).toHaveLength(2);expect(calls[0]).toEqual(calls[1]);
@@ -271,7 +311,7 @@ test('tracked full undelivered return: exact endpoint/body, single submit, manua
   });
   const dialog=await returnForm(page);
   await expect(dialog.getByRole('definition')).toHaveCount(7);
-  await expect(dialog).toContainText('হাতে ফেরত নিয়ে যাচাই করতে হবে');
+  await expect(dialog).toContainText('হাতে ফেরত নিয়ে পরীক্ষা করতে হবে');
   await expect(dialog).toContainText('রিজার্ভ মুক্ত');
   await page.route('**/api/shops/fixture-shop/orders/tracked-invoice',route=>route.fulfill({status:503,json:{message:'Synthetic refresh failure'}}));
   await dialog.getByRole('button',{name:'পুরো মেমো রিটার্ন রেকর্ড করুন',exact:true}).dblclick();
@@ -298,11 +338,11 @@ test('tracked network/5xx/malformed success: same payload/key replay and frozen 
     });
     const dialog=await returnForm(page);
     await dialog.getByRole('button',{name:'পুরো মেমো রিটার্ন রেকর্ড করুন',exact:true}).click();
-    await expect(dialog.getByRole('alert')).toContainText('ফল অনিশ্চিত');
+    await expect(dialog.getByRole('alert').filter({hasText:'ফল অনিশ্চিত'})).toContainText('ফল অনিশ্চিত');
     await expect(dialog.getByLabel('রিটার্নের কারণ *')).toBeDisabled();
-    await expect(dialog.getByRole('button',{name:'বন্ধ করুন'})).toBeDisabled();
+    await expect(dialog.getByRole('button',{name:'বন্ধ',exact:true})).toBeDisabled();
     await page.keyboard.press('Escape');await expect(dialog).toBeVisible();
-    await dialog.getByRole('button',{name:'একই রিটার্ন রিট্রাই করুন'}).click();
+    await dialog.getByRole('button',{name:'একই রিটার্ন আবার চেষ্টা করুন'}).click();
     await expect(dialog.getByRole('status')).toContainText('একই অনুরোধের ফল');expect(calls).toHaveLength(2);expect(calls[0]).toEqual(calls[1]);
     await dialog.getByRole('button',{name:'ফিরে যান'}).click();
     await page.unroute('**/api/shops/fixture-shop/orders/tracked-invoice/returns');
@@ -316,7 +356,7 @@ test('tracked API missing or permission revoked: actionable disabled submit afte
     const dialog=await returnForm(page);
     await dialog.getByRole('button',{name:'পুরো মেমো রিটার্ন রেকর্ড করুন',exact:true}).click();
     await expect(dialog.getByRole('button',{name:'পুরো মেমো রিটার্ন রেকর্ড করুন',exact:true})).toBeDisabled();
-    await expect(dialog).toContainText('সহায়তায় যোগাযোগ');
+    await expect(dialog).toContainText('মেমো আবার খুলে যাচাই করুন');
     await dialog.getByRole('button',{name:'বাতিল',exact:true}).click();
     await expect(page.getByRole('button',{name:'পুরো মেমো রিটার্ন',exact:true})).toBeDisabled();
     await page.unroute('**/api/shops/fixture-shop/orders/tracked-invoice/returns');
@@ -350,7 +390,7 @@ async function partialComposer(page:Page,detail=partialItemsDetail()){
   await tracked(page,detail);
   await page.getByRole('button',{name:'পণ্যভিত্তিক আংশিক রিটার্ন',exact:true}).click();
   const dialog=page.getByRole('dialog',{name:'পণ্যভিত্তিক আংশিক রিটার্ন'});
-  await dialog.getByLabel('আংশিক রিটার্নের কারণ').fill('Customer returned inspected partial items');
+  await dialog.getByLabel('কারণ (কমপক্ষে ৮ অক্ষর)').fill('Customer returned inspected partial items');
   return dialog;
 }
 test('PARTIAL_ITEMS: missing preview endpoint blocks financial POST even after item selection',async({page})=>{
@@ -358,10 +398,10 @@ test('PARTIAL_ITEMS: missing preview endpoint blocks financial POST even after i
   const dialog=await partialComposer(page);
   await dialog.getByLabel('Synthetic reserved item রিজার্ভ বাতিল').fill('1');
   await dialog.getByRole('button',{name:'সার্ভার থেকে রিটার্ন হিসাব যাচাই করুন'}).click();
-  await expect(dialog.getByRole('alert')).toContainText('read-only Return Preview API এখনো নেই');
+  await expect(dialog.getByRole('alert').filter({hasText:'read-only Return Preview API'})).toContainText('read-only Return Preview API নেই');
   await expect(dialog.getByRole('button',{name:'নির্বাচিত পণ্য রিটার্ন রেকর্ড করুন'})).toBeDisabled();
-  await expect(dialog.getByLabel('চূড়ান্ত আর্থিক নিশ্চিতকরণ')).toBeDisabled();
-  await expect(dialog).toContainText('যাচাইকৃত quote নেই');
+  await expect(dialog.getByRole('checkbox',{name:/সার্ভারের ক্রেডিট/})).toBeDisabled();
+  await expect(dialog).toContainText('যাচাইকৃত হিসাব নেই');
   expect(writes).toEqual([]);
 });
 test('PARTIAL_ITEMS: server-verified quote, credit-only undelivered reservation release and same-key retry',async({page})=>{
@@ -381,12 +421,12 @@ test('PARTIAL_ITEMS: server-verified quote, credit-only undelivered reservation 
   await expect(dialog).toContainText('৳95.00');
   await expect(dialog).toContainText('৳180.00');
   await expect(dialog).toContainText('1 / 0 পিস');
-  await dialog.getByLabel('চূড়ান্ত আর্থিক নিশ্চিতকরণ').check();
+  await dialog.getByRole('checkbox',{name:/সার্ভারের ক্রেডিট/}).check();
   await dialog.getByRole('button',{name:'নির্বাচিত পণ্য রিটার্ন রেকর্ড করুন'}).dblclick();
-  await expect(dialog.getByRole('alert')).toContainText('ফল অনিশ্চিত');
+  await expect(dialog.getByRole('alert').filter({hasText:'ফল অনিশ্চিত'})).toContainText('ফল অনিশ্চিত');
   await page.keyboard.press('Escape');await expect(dialog).toBeVisible();
   await expect(dialog.getByLabel('Synthetic reserved item রিজার্ভ বাতিল')).toBeDisabled();
-  await dialog.getByRole('button',{name:'একই রিটার্ন রিট্রাই করুন'}).dblclick();
+  await dialog.getByRole('button',{name:'একই রিটার্ন আবার চেষ্টা করুন'}).dblclick();
   await expect(dialog.getByRole('status')).toContainText('মেমো চালু আছে');
   await expect(dialog.getByRole('status')).toContainText('৳180.00');
   expect(calls).toHaveLength(2);expect(calls[0]).toEqual(calls[1]);
@@ -415,7 +455,7 @@ test('PARTIAL_ITEMS: synchronous lock rejects DOM double click BEFORE slow GET p
   });
   await dialog.getByLabel('Synthetic reserved item রিজার্ভ বাতিল').fill('1');
   await dialog.getByRole('button',{name:'সার্ভার থেকে রিটার্ন হিসাব যাচাই করুন'}).click();
-  await dialog.getByLabel('চূড়ান্ত আর্থিক নিশ্চিতকরণ').check();
+  await dialog.getByRole('checkbox',{name:/সার্ভারের ক্রেডিট/}).check();
   await page.evaluate(()=>{
     const button=[...document.querySelectorAll<HTMLButtonElement>(
       '[role="dialog"][aria-labelledby="tracked-partial-title"] button')]
@@ -423,10 +463,10 @@ test('PARTIAL_ITEMS: synchronous lock rejects DOM double click BEFORE slow GET p
     if(!button)throw Error('Commit action missing');
     button.click();button.click();
   });
-  await expect(dialog.getByRole('alert')).toContainText('ফল অনিশ্চিত');
+  await expect(dialog.getByRole('alert').filter({hasText:'ফল অনিশ্চিত'})).toContainText('ফল অনিশ্চিত');
   expect(preflightGets).toBe(1);
   expect(requests).toHaveLength(1);
-  await dialog.getByRole('button',{name:'একই রিটার্ন রিট্রাই করুন'}).click();
+  await dialog.getByRole('button',{name:'একই রিটার্ন আবার চেষ্টা করুন'}).click();
   await expect(dialog.getByRole('status')).toContainText('মেমো চালু আছে');
   expect(requests).toHaveLength(2);
   expect(requests[0].getsBeforePost).toBe(1);
@@ -445,14 +485,14 @@ test('PARTIAL_ITEMS: repeated event uses updated credit version, manual refund, 
     const body=route.request().postDataJSON();calls.push(body);
     return route.fulfill({status:201,json:partialItemsResult(detail,{scope:'PARTIAL_ITEMS',items:body.items,refundAmountMinor:body.refundAmountMinor},9500,1,0)});
   });
-  await dialog.getByLabel('Synthetic reserved item হাতে ফেরত পাওয়া').fill('1');
-  await dialog.getByRole('checkbox',{name:/হাতে পেয়ে পরীক্ষা করেছি/}).check();
+  await dialog.getByLabel('Synthetic reserved item হাতে ফেরত পাওয়া').fill('1');
+  await dialog.getByRole('checkbox',{name:/হাতে পেয়ে পরীক্ষা করেছি/}).check();
   await dialog.getByLabel('ফেরত পণ্যের অবস্থা').selectOption('RESTOCKABLE');
-  await dialog.getByLabel('ম্যানুয়াল ফেরতের টাকা').fill('50.00');
+  await dialog.getByLabel(/ম্যানুয়াল টাকা ফেরত/).fill('50.00');
   await dialog.getByRole('button',{name:'সার্ভার থেকে রিটার্ন হিসাব যাচাই করুন'}).click();
   await expect(dialog).toContainText('৳135.00');
   await expect(dialog).toContainText('0 / 1 পিস');
-  await dialog.getByLabel('চূড়ান্ত আর্থিক নিশ্চিতকরণ').check();
+  await dialog.getByRole('checkbox',{name:/সার্ভারের ক্রেডিট/}).check();
   await dialog.getByRole('button',{name:'নির্বাচিত পণ্য রিটার্ন রেকর্ড করুন'}).click();
   await expect(dialog.getByRole('status')).toContainText('স্টকে যোগ 1 পিস');
   expect(calls).toHaveLength(1);
@@ -469,11 +509,11 @@ test('PARTIAL_ITEMS: damaged/nonrestockable actual receipt never increases stock
     const body=route.request().postDataJSON();writes.push(body);
     return route.fulfill({status:201,json:partialItemsResult(detail,{scope:'PARTIAL_ITEMS',items:body.items,refundAmountMinor:0},9500,0,0)});
   });
-  await dialog.getByLabel('Synthetic reserved item হাতে ফেরত পাওয়া').fill('1');
-  await dialog.getByRole('checkbox',{name:/হাতে পেয়ে পরীক্ষা করেছি/}).check();
+  await dialog.getByLabel('Synthetic reserved item হাতে ফেরত পাওয়া').fill('1');
+  await dialog.getByRole('checkbox',{name:/হাতে পেয়ে পরীক্ষা করেছি/}).check();
   await expect(dialog.getByLabel('ফেরত পণ্যের অবস্থা')).toHaveValue('DAMAGED');
   await dialog.getByRole('button',{name:'সার্ভার থেকে রিটার্ন হিসাব যাচাই করুন'}).click();
-  await dialog.getByLabel('চূড়ান্ত আর্থিক নিশ্চিতকরণ').check();
+  await dialog.getByRole('checkbox',{name:/সার্ভারের ক্রেডিট/}).check();
   await dialog.getByRole('button',{name:'নির্বাচিত পণ্য রিটার্ন রেকর্ড করুন'}).click();
   await expect(dialog.getByRole('status')).toContainText('স্টকে যোগ 0 পিস');
   expect(writes).toHaveLength(1);
@@ -484,7 +524,7 @@ test('PARTIAL_ITEMS: forged/wrong quote and stale memo snapshot always prevent w
     const detail=partialItemsDetail();await tracked(page,detail);
     await page.getByRole('button',{name:'পণ্যভিত্তিক আংশিক রিটার্ন'}).click();
     const dialog=page.getByRole('dialog',{name:'পণ্যভিত্তিক আংশিক রিটার্ন'});
-    await dialog.getByLabel('আংশিক রিটার্নের কারণ').fill('Synthetic missing quote safety');
+    await dialog.getByLabel('কারণ (কমপক্ষে ৮ অক্ষর)').fill('Synthetic missing quote safety');
     await dialog.getByLabel('Synthetic reserved item রিজার্ভ বাতিল').fill('1');
     await page.route('**/api/shops/fixture-shop/orders/tracked-invoice/returns/preview',route=>{
       const quote=partialItemsQuote(detail,route.request().postDataJSON());
@@ -497,7 +537,7 @@ test('PARTIAL_ITEMS: forged/wrong quote and stale memo snapshot always prevent w
     });
     const writes:string[]=[];page.on('request',r=>{if(r.method()==='POST'&&r.url().endsWith('/returns'))writes.push(r.url());});
     await dialog.getByRole('button',{name:'সার্ভার থেকে রিটার্ন হিসাব যাচাই করুন'}).click();
-    await expect(dialog.getByRole('alert')).toContainText('যাচাইকৃত রিটার্ন quote পাওয়া যায়নি');
+    await expect(dialog.getByRole('alert').filter({hasText:'যাচাইকৃত রিটার্ন quote'})).toContainText('যাচাইকৃত রিটার্ন quote পাওয়া যায়নি');
     await expect(dialog.getByRole('button',{name:'নির্বাচিত পণ্য রিটার্ন রেকর্ড করুন'})).toBeDisabled();
     expect(writes).toHaveLength(0);
     await page.unroute('**/api/shops/fixture-shop/orders/tracked-invoice/returns/preview');
@@ -509,7 +549,7 @@ test('PARTIAL_ITEMS: 320px/390px editable, accessible and never horizontally ove
     await page.setViewportSize({width,height:844});
     const dialog=await partialComposer(page);
     await dialog.getByLabel('Synthetic reserved item রিজার্ভ বাতিল').fill('1');
-    await expect(dialog.getByLabel('চূড়ান্ত আর্থিক নিশ্চিতকরণ')).toBeDisabled();
+    await expect(dialog.getByRole('checkbox',{name:/সার্ভারের ক্রেডিট/})).toBeDisabled();
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
     expect(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
     const box=await dialog.boundingBox();
