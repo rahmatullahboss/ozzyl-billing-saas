@@ -31,6 +31,8 @@ try{
  const owner=await makeOwner('owner-A');
  const other=await makeOwner('owner-B');
  const cashier=await makeOwner('cashier-A',owner.shopId,'CASHIER');
+  // Every owner fixture query must obey the tenant's FORCE RLS policy.
+  await admin.query("SELECT set_config('app.shop_id',$1,false)",[owner.shopId]);
   // Synthetic, disposable owner enrollment. Restricted writer is tested
   // independently in the capability authority HTTP/PG18 suite.
   await admin.query('BEGIN');

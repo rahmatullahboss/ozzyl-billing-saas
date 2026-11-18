@@ -247,6 +247,16 @@ try{
     const r=await admin.query('SELECT stock_on_hand FROM catalog_products WHERE id=$1',[productId]);
     assert.equal(Number(r.rows[0].stock_on_hand),100);
   });
+  await pass('MUS pack legacy adapter is fenced on ACTIVE stock authority (real PG18)',async()=>{
+    const {assertPhysicalPackWriterSafeTx}=await import('../src/commerce/mus03-pack-safety.js');
+    await assert.rejects(scopedApp(shopId,tx=>
+      assertPhysicalPackWriterSafeTx(tx,shopId,productId)),
+    hasCode('PACK_G16_LOCATION_WRITER_REQUIRED'));
+    const untouched=await admin.query(`SELECT stock_on_hand,reserved_pieces
+      FROM catalog_products WHERE shop_id=$1 AND id=$2`,[shopId,productId]);
+    assert.equal(String(untouched.rows[0].stock_on_hand),'100');
+    assert.equal(String(untouched.rows[0].reserved_pieces),'20');
+  });
   await pass('request, self-approval restriction, approved qty',async()=>{
     const r=await scopedG16Tx(shopId,tx=>transfers.g16RequestTransferTx(
       tx,cashier,testKey(),{sourceLocationId:source,destinationLocationId:destination,
@@ -440,6 +450,51 @@ try{
     assert.equal(physical+inTransit.rows[0].qty,60);
     assert.ok(quantities.rows.every(r=>r.physical_base>=r.reserved_base));
     assert.ok(quantities.rows.every(r=>Number(r.stock_on_hand)===60));
+  });
+  await pass('real legacy checkout stock engine racing warehouse dispatch is fenced and conserved',async()=>{
+    const {applyReservationAwareImmediateSale}=await import('../src/order-stock-engine.js');
+    const product=randomUUID(),invoiceLineId=randomUUID();
+    await scopedAdmin(shopId,async tx=>{
+      await tx.query(`INSERT INTO catalog_products(
+        shop_id,id,name,unit_price_minor,active,track_stock,stock_on_hand,reserved_pieces)
+        VALUES($1,$2,'Checkout Transfer Race SKU',100,true,true,50,0)`,[shopId,product]);
+      await tx.query(`INSERT INTO location_stock(
+        shop_id,location_id,product_id,physical_base,reserved_base)
+        VALUES($1,$2,$4,50,0),($1,$3,$4,0,0)`,[shopId,source,destination,product]);
+    });
+    const transfer=await scopedG16Tx(shopId,tx=>transfers.g16RequestTransferTx(
+      tx,cashier,testKey(),{sourceLocationId:source,destinationLocationId:destination,
+        reason:'Actual canonical checkout stock writer race',
+        lines:[{productId:product,requestedBase:30}]}));
+    const detail=await scopedApp(shopId,tx=>transfers.g16TransferDetailTx(
+      tx,cashier,transfer.transferId));
+    const approved=await scopedG16Tx(shopId,tx=>transfers.g16ApproveTransferTx(
+      tx,owner,testKey(),transfer.transferId,{expectedRevision:transfer.revision,
+        lines:[{lineId:detail.lines[0].id,approvedBase:30}]}));
+    const outcomes=await Promise.allSettled([
+      scopedApp(shopId,tx=>applyReservationAwareImmediateSale(tx,shopId,cashierId,[{
+        productId:product,description:'Checkout Transfer Race SKU',
+        quantity:'30',invoiceLineId
+      }])),
+      scopedG16Tx(shopId,tx=>transfers.g16DispatchTransferTx(
+        tx,cashier,testKey(),transfer.transferId,{expectedRevision:approved.revision,
+          lines:[{lineId:detail.lines[0].id,dispatchBase:30}]}))
+    ]);
+    assert.equal(outcomes[0].status,'rejected','ACTIVE checkout must not bypass location ledger');
+    assert.ok(hasCode('G16_LEGACY_STOCK_WRITER_FENCED')(
+      (outcomes[0] as PromiseRejectedResult).reason));
+    assert.equal(outcomes[1].status,'fulfilled','transfer remains independently available');
+    const counts=await admin.query(`SELECT
+      (SELECT stock_on_hand FROM catalog_products WHERE shop_id=$1 AND id=$2) AS shop_total,
+      (SELECT COALESCE(SUM(physical_base),0) FROM location_stock
+        WHERE shop_id=$1 AND product_id=$2) AS at_locations,
+      (SELECT COALESCE(SUM(dispatched_base-accepted_base-quarantined_base-lost_base-returned_base),0)
+        FROM branch_transfer_lines WHERE shop_id=$1 AND product_id=$2) AS in_transit,
+      (SELECT count(*) FROM stock_movements WHERE shop_id=$1 AND product_id=$2) AS movements`,
+      [shopId,product]);
+    assert.equal(String(counts.rows[0].shop_total),'50');
+    assert.equal(BigInt(counts.rows[0].at_locations)+BigInt(counts.rows[0].in_transit),50n);
+    assert.equal(String(counts.rows[0].movements),'0');
   });
   await pass('grant revocation serializes with an already-authorized read',async()=>{
     const reader=await app.connect();
