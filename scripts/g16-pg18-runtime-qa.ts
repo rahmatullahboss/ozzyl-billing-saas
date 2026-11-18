@@ -167,6 +167,24 @@ try{
       WHERE shop_id=$1 AND action='GRANT'`,[shopId]);
     assert.equal(audit.rows[0].count,3);
   });
+  await pass('owner-only revisioned grants read is tenant-scoped and revocation-safe',async()=>{
+    const sourceGrants=await scopedApp(shopId,tx=>authority.g16ListGrantsTx(
+      tx,owner,sourceBranch));
+    assert.equal(sourceGrants.branchId,sourceBranch);
+    assert.deepEqual(sourceGrants.grants,[{userId:cashierId,active:true,revision:'1'}]);
+    const destGrants=await scopedApp(shopId,tx=>authority.g16ListGrantsTx(
+      tx,owner,destBranch));
+    assert.deepEqual(destGrants.grants,[{userId:cashierId,active:true,revision:'3'}]);
+    await assert.rejects(scopedApp(shopId,tx=>authority.g16ListGrantsTx(
+      tx,cashier,sourceBranch)),hasCode('G16_OWNER_ONLY'));
+    await assert.rejects(scopedApp(shopB,tx=>authority.g16ListGrantsTx(
+      tx,other,sourceBranch)),hasCode('G16_BRANCH_GRANT_REQUIRED'));
+    await scopedApp(shopB,async tx=>{
+      const foreign=await tx.query('SELECT user_id FROM branch_memberships WHERE shop_id=$1',
+        [shopId]);
+      assert.equal(foreign.rowCount,0);
+    });
+  });
   await pass('unproven cutover and inactive transfer denied',async()=>{
     const unproven={shopId,writerFenceConfirmed:true,authorityEpoch:1,
       sourceEventWatermark:'synthetic-source-watermark-001',
