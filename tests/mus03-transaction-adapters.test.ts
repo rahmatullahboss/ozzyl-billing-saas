@@ -4,6 +4,7 @@ import {randomUUID} from 'node:crypto';
 import {
   executePhysicalPackCommand
 } from '../src/commerce/mus03-pack-transactions.js';
+import {assertPhysicalPackWriterSafeTx} from '../src/commerce/mus03-pack-safety.js';
 import {
   lockAndQuoteBundle
 } from '../src/commerce/mus03-bundle-checkout-adapter.js';
@@ -20,8 +21,19 @@ class PackFakeTx{
   member:Record<string,unknown>|null=member;
   physical='120';reserved='0';sealed='10';loose='0';revision=0;
   events:any[]=[];writes=0;movement:any=null;
+  serialSchema=true;serialSchemaPartial=false;serialTracked=false;serialUnits=false;
+  g16Schema=true;g16Active=false;
   async query(sql:string,params:any[]=[]):Promise<any>{
     const rows=(arr:any[])=>({rows:arr,rowCount:arr.length});
+    if(sql.includes("to_regclass('public.electronics_product_profiles')"))
+      return rows([{profiles:this.serialSchema,serialUnits:this.serialSchema&&!this.serialSchemaPartial,
+        authority:this.g16Schema}]);
+    if(sql.includes('FROM g16_shop_authority'))
+      return rows([{mode:this.g16Active?'ACTIVE':'LEGACY'}]);
+    if(sql.includes('FROM electronics_product_profiles'))
+      return rows([{serial_tracking_enabled:this.serialTracked}]);
+    if(sql.includes('FROM electronics_serial_units'))
+      return rows([{present:this.serialUnits}]);
     if(sql.includes('FROM memberships'))return rows(this.member?[this.member]:[]);
     if(sql.includes('FROM catalog_products')&&sql.includes('FOR UPDATE'))
       return rows([{id:item,track_stock:true,stock_on_hand:this.physical,reserved_pieces:this.reserved}]);
@@ -125,6 +137,43 @@ test('PostgreSQL adapter shape: authorized correction is append-only and disallo
     productId:item,kind:'REVERSE',packCount:'1',reason,
     idempotencyKey:'pack-reverse-0002',originalEventId:first.eventId
   }),/PACK_ALREADY_REVERSED/);
+});
+test('P0: serial-tracked pack opening cannot invent sealed or loose serial allocation',async()=>{
+  const tx=new PackFakeTx();tx.serialTracked=true;
+  await assert.rejects(executePhysicalPackCommand(tx as never,actor as never,{
+    productId:item,kind:'OPEN',packCount:'1',reason,
+    idempotencyKey:'p0-serial-open-reject-0001'
+  }),/PACK_SERIAL_UNIT_MAPPING_REQUIRED/);
+  assert.equal(tx.physical,'120');assert.equal(tx.sealed,'10');
+  assert.equal(tx.events.length,0);assert.equal(tx.writes,0);
+});
+test('P0: revoked serial tracking with existing units still blocks repack',async()=>{
+  const tx=new PackFakeTx();tx.serialTracked=false;tx.serialUnits=true;
+  await assert.rejects(executePhysicalPackCommand(tx as never,actor as never,{
+    productId:item,kind:'REPACK',packCount:'1',reason,
+    idempotencyKey:'p0-serial-repack-0001'
+  }),/PACK_SERIAL_UNIT_MAPPING_REQUIRED/);
+  assert.equal(tx.events.length,0);assert.equal(tx.writes,0);
+});
+test('P0: G16 ACTIVE and incomplete serial schema refuse the legacy pack writer',async()=>{
+  const active=new PackFakeTx();active.g16Active=true;
+  await assert.rejects(executePhysicalPackCommand(active as never,actor as never,{
+    productId:item,kind:'OPEN',packCount:'1',reason,
+    idempotencyKey:'p0-g16-pack-fence-0001'
+  }),/PACK_G16_LOCATION_WRITER_REQUIRED/);
+  assert.equal(active.events.length,0);
+  const broken=new PackFakeTx();broken.serialSchemaPartial=true;
+  await assert.rejects(assertPhysicalPackWriterSafeTx(broken as never,shop,item),
+    /PACK_SERIAL_SCHEMA_INCOMPLETE/);
+});
+test('P0: legacy single-shop pack remains usable without optional G16 or serial tables',async()=>{
+  const tx=new PackFakeTx();tx.serialSchema=false;tx.g16Schema=false;
+  const saved=await executePhysicalPackCommand(tx as never,actor as never,{
+    productId:item,kind:'OPEN',packCount:'1',reason,
+    idempotencyKey:'p0-legacy-pack-open-0001'
+  });
+  assert.equal(saved.plan.stockBaseDelta,'0');
+  assert.equal(tx.physical,'120');assert.equal(tx.sealed,'9');assert.equal(tx.loose,'12');
 });
 function bundleTx(overrides:{stock?:Record<string,string>;count?:number;active?:boolean;role?:string}={}){
  const logs:string[]=[];
