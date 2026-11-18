@@ -6,6 +6,7 @@ import {scopedTx} from '../db.js';
 import {HttpError} from '../http-error.js';
 import {executePhysicalPackCommand,PackCommandError,
   type CanonicalLossWriter} from './mus03-pack-transactions.js';
+import {assertPhysicalPackWriterSafeTx} from './mus03-pack-safety.js';
 
 const uuid=z.string().uuid();
 const params=z.strictObject({shopId:uuid,productId:uuid});
@@ -115,6 +116,7 @@ export async function registerPhysicalPackRoutes(app:FastifyInstance){
         fail(422,'PACK_STOCK_REQUIRED','এই পণ্যে tracking চালু করুন');
       if(p.rows[0].reserved_pieces!=='0')
         fail(409,'PACK_RESERVATION_ALLOCATION_REQUIRED','আগের reservation নিষ্পত্তি করুন');
+      await assertPhysicalPackWriterSafeTx(tx,x.shopId,x.productId);
       const u=await tx.query<{base_units_per_unit:string;active:boolean}>(
         `SELECT base_units_per_unit::text,active FROM product_selling_units
          WHERE shop_id=$1 AND product_id=$2 AND id=$3 FOR SHARE`,

@@ -12,6 +12,7 @@ import {
   type PriorPackEvent
 } from '../../shared/physical-pack-operations.js';
 import type {PackAllocationState} from '../../shared/physical-pack-allocations.js';
+import {assertPhysicalPackWriterSafeTx} from './mus03-pack-safety.js';
 
 type Tx=Pick<PoolClient,'query'>;
 type DbProduct={id:string;track_stock:boolean;stock_on_hand:string;reserved_pieces:string};
@@ -70,6 +71,7 @@ export async function executePhysicalPackCommand(
     [shop,request.productId]);
   const product=pr.rows[0];
   if(!product||!product.track_stock)fail('PACK_PRODUCT_NOT_TRACKED',422);
+  await assertPhysicalPackWriterSafeTx(tx,shop,request.productId);
   const ar=await tx.query<DbAllocation>(
     `SELECT sealed_pack_count::text,loose_base_units::text,
       base_units_per_sealed_pack::text,revision::text,enabled
