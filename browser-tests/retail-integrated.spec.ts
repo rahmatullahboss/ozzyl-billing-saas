@@ -41,9 +41,16 @@ test('R10 real browser: 320px and 390px checkout, accessible controls and receip
   await page.getByRole('button',{name:'বিল কনফার্ম করুন'}).click();
   const receipt=page.getByRole('dialog',{name:'রসিদ'});
   await expect(receipt).toBeVisible();
-  await expect(receipt.locator('.r-total')).toContainText('৳37.25');
+  // POS80 now renders the *actual* 203-dpi thermal bitmap, not receipt DOM
+  // rows. Preserve amount proof at checkout and verify print/preview parity.
+  const raster=receipt.locator('.thermal-raster-preview');
+  await expect(raster).toBeVisible();
+  await expect.poll(()=>raster.evaluate((img:HTMLImageElement)=>
+    img.complete&&img.naturalWidth>0&&img.src.startsWith('data:image/'))).toBe(true);
+  const previewSrc=await raster.getAttribute('src');
   await page.emulateMedia({media:'print'});
   await expect(page.locator('.print-only')).toBeVisible();
+  await expect(page.locator('.thermal-raster-paper')).toHaveAttribute('src',previewSrc!);
   await page.emulateMedia({media:'screen'});
   await expect(receipt.getByRole('button',{name:'বন্ধ'})).toBeVisible();
   expect(errors).toEqual([]);
@@ -61,7 +68,7 @@ test('R10 real browser: 320px and 390px checkout, accessible controls and receip
     ['A4','.invoice-settings-preview .invoice-premium'],
     ['A5','.invoice-settings-preview .invoice-premium']
   ] as const){
-    if(paper==='A4')await page.getByLabel('প্রিন্টারের ধরন').selectOption('PAGE');
+    if(paper==='A4')await page.getByLabel('প্রিন্টারের ধরন',{exact:true}).selectOption('PAGE');
     await selection.selectOption(paper);
     const preview=page.locator(selector);
     await expect(preview,paper+' preview should render').toBeVisible();
