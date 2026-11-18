@@ -67,7 +67,11 @@ try{
   const applied=migration.stdout.split('\n').map(v=>{try{return JSON.parse(v);}catch{return null;}})
     .find(v=>v?.status==='MIGRATION_PASS');
   assert.ok(applied?.applied>=55,JSON.stringify(applied));
-  await owner.query(sqlRead('../sql/candidates/079_g10_non_cash_exchange_allocation.sql'));
+  // A00 source-reserved 102 is byte-identical to historical 079 proposal.
+  // Still staged only inside isolated PG18; never auto-registered in manifest.
+  assert.equal(sqlRead('../sql/candidates/102_g10_non_cash_exchange_allocation.sql'),
+    sqlRead('../sql/candidates/079_g10_non_cash_exchange_allocation.sql'));
+  await owner.query(sqlRead('../sql/candidates/102_g10_non_cash_exchange_allocation.sql'));
   check('PostgreSQL18 canonical baseline + provisional unregistered 079 applied',
     {canonicalMigrations:applied.applied});
   await owner.query('CREATE ROLE '+user+" LOGIN INHERIT PASSWORD '"+execPass+"'");
@@ -580,8 +584,10 @@ try{
 
   // A00 unnumbered migration QA ONLY: apply restricted split contract in the
   // disposable PostgreSQL container. This never registers a production schema.
+  assert.equal(sqlRead('../sql/candidates/103_g10_physical_cash_split_evidence.sql'),
+    sqlRead('../docs/commerce/UNNUMBERED_G10_REAL_CASH_SPLIT_A00_PROPOSAL.sql'));
   await owner.query(sqlRead(
-    '../docs/commerce/UNNUMBERED_G10_REAL_CASH_SPLIT_A00_PROPOSAL.sql'));
+    '../sql/candidates/103_g10_physical_cash_split_evidence.sql'));
   await owner.query('GRANT ozzyl_cash_refund_executor TO '+user+
     ' WITH INHERIT TRUE, SET FALSE, ADMIN FALSE');
   const cashShift=randomUUID();
@@ -1194,7 +1200,8 @@ try{
   check('revoked owner cannot read committed exchange receipt');
 
   console.log(JSON.stringify({kind:'AGENT06_G10_079_COMPLETE',
-    result:'PASS',candidate:'079',realCanonicalWriters:true,
+    result:'PASS',originalProposal:'079',stagedReviewCandidates:['102','103'],
+    realCanonicalWriters:true,
     unregistered:true,productionDatabaseMutated:false}));
 } catch(error){
   console.error(JSON.stringify({kind:'AGENT06_G10_079_COMPLETE',result:'FAIL',
