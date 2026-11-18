@@ -15,7 +15,7 @@ const dhakaCalendar=new Intl.DateTimeFormat('en-GB',{
 });
 
 function parseDay(day:string):{year:number;month:number;date:number;epoch:number}{
-  if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(day))
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(day))
     throw Error('INVALID_DHAKA_CALENDAR_DATE');
   const year=Number(day.slice(0,4)),month=Number(day.slice(5,7)),
     date=Number(day.slice(8,10));
