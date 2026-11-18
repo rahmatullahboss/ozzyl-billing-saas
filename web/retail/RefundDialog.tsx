@@ -84,6 +84,7 @@ export function RefundDialog({open,shopId,invoiceId,invoiceNumber,status,totalMi
   const [confirmed,setConfirmed]=useState(false);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
+  const [serialError,setSerialError]=useState('');
   const [serialLines,setSerialLines]=useState<Array<{invoiceLineId:string;productId:string;description:string;quantity:string;serialCount:number}>>([]);
   const [serialByLine,setSerialByLine]=useState<Record<string,string[]>>({});
   const [serialReady,setSerialReady]=useState(false);
@@ -93,13 +94,13 @@ export function RefundDialog({open,shopId,invoiceId,invoiceNumber,status,totalMi
   const dialog=useRefundFocus(open,locked,onClose);
   useEffect(()=>{
     let active=true;
-    setSerialLines([]);setSerialByLine({});setSerialReady(false);
+    setSerialLines([]);setSerialByLine({});setSerialReady(false);setSerialError('');
     if(open){
       setReason('');setReference('');setMethod('CASH');setConfirmed(false);setError('');key.current=null;
       void api<{lines:typeof serialLines}>('/api/shops/'+encodeURIComponent(shopId)+
         '/warranty/invoice-serial-lines?invoiceId='+encodeURIComponent(invoiceId))
         .then(r=>{if(active){setSerialLines(r.lines);setSerialReady(true);}})
-        .catch(e=>{if(active)setError((e as Error).message);});
+        .catch(e=>{if(active)setSerialError((e as Error).message);});
     }
     return()=>{active=false;};
   },[open,shopId,invoiceId]);
@@ -175,6 +176,7 @@ export function RefundDialog({open,shopId,invoiceId,invoiceNumber,status,totalMi
         </label>
         {role==='CASHIER'&&<p className="retail-refund-hint">{t('refund.cashierHint')}</p>}
         {!eligible&&<p role="alert">{t('refund.ineligible')}</p>}
+        {serialError&&<p className="retail-refund-error" role="alert">{serialError}</p>}
         {error&&<p className="retail-refund-error" role="alert">{error}</p>}
         <footer className="retail-refund-actions">
           <button type="button" onClick={onClose} disabled={locked}>{t('refund.cancel')}</button>
