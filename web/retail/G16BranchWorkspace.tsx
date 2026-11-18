@@ -1,0 +1,352 @@
+import React,{useEffect,useState,useCallback} from 'react';
+import './g16-branch-workspace.css';
+
+type Branch={id:string;code:string;name:string;active:boolean;revision:string};
+type Location={id:string;branchId:string|null;code:string;name:string;kind:'SALEABLE'|'WAREHOUSE'|'QUARANTINE';active:boolean};
+type Transfer={id:string;status:string;revision:string;sourceCode:string;destinationCode:string;
+  inTransitBase:string;requestedAt:string};
+type Progress={requestedBase:number;approvedBase:number;dispatchedBase:number;
+  acceptedBase:number;quarantinedBase:number;lostBase:number;returnedBase:number;returnReceivedBase?:number};
+type Line={id:string;productId:string;unitCode:string;progress:Progress;
+  inTransitBase:number;forwardInTransitBase?:number;returnInTransitBase?:number};
+type TransferDetail={transfer:{id:string;status:string;revision:string;reason:string};
+  lines:Line[];events:{id:string;action:string;createdAt:string;detail:unknown}[]};
+type Stock={productId:string;productName:string;physicalBase:string;reservedBase:string;availableBase:string};
+type BranchReport={
+  authority:{mode:string;certified:boolean};stockByKind:{
+    kind:string;physicalBase:string;reservedBase:string;availableBase:string
+  }[];transfers:{openCount:string;outboundInTransitBase:string;inboundInTransitBase:string};
+  finance:{issuedMinor:string;collectedMinor:string;refundedMinor:string;cashDrawerCollectedMinor:string}|null;
+  unapportionedHistory?:{historicInvoices:string;historicCollections:string;historicRefunds:string};
+};
+type Cashier={id:string;display_name:string;role:string;active:boolean};
+type Grant={userId:string;active:boolean;revision:string};
+type Product={id:string;name:string};
+const number=(value:string)=>Number(value)||0;
+async function requestJson<T>(shopId:string,path:string,method='GET',body?:unknown):Promise<T>{
+  const headers:Record<string,string>={'content-type':'application/json','x-ozzyl-client':'1'};
+  if(method!=='GET')headers['idempotency-key']=crypto.randomUUID().replaceAll('-','');
+  const response=await fetch('/api/shops/'+encodeURIComponent(shopId)+path,{
+    method,credentials:'same-origin',headers,
+    ...(body===undefined?{}:{body:JSON.stringify(body)})
+  });
+  const data=await response.json().catch(()=>({}));
+  if(!response.ok)throw Error((data as {message?:string;code?:string}).code??'G16_NETWORK_ERROR');
+  return data as T;
+}
+export function G16BranchWorkspace({shopId,owner,products,staff}:{
+  shopId:string;owner:boolean;products:readonly Product[];staff:readonly Cashier[]
+}){
+  const [branches,setBranches]=useState<Branch[]>([]);
+  const [locations,setLocations]=useState<Location[]>([]);
+  const [transfers,setTransfers]=useState<Transfer[]>([]);
+  const [selectedBranch,setSelectedBranch]=useState('');
+  const [selectedLocation,setSelectedLocation]=useState('');
+  const [selectedTransfer,setSelectedTransfer]=useState('');
+  const [detail,setDetail]=useState<TransferDetail|null>(null);
+  const [stock,setStock]=useState<Stock[]>([]);
+  const [report,setReport]=useState<BranchReport|null>(null);
+  const [newBranch,setNewBranch]=useState({code:'',name:''});
+  const [newLocation,setNewLocation]=useState({code:'',name:'',kind:'SALEABLE' as Location['kind'],branchId:''});
+  const [grantUser,setGrantUser]=useState('');
+  const [grants,setGrants]=useState<Grant[]>([]);
+  const [grantsLoadedBranch,setGrantsLoadedBranch]=useState('');
+  const [grantsEpoch,setGrantsEpoch]=useState(0);
+  const [grantActive,setGrantActive]=useState(true);
+  const [sourceLocation,setSourceLocation]=useState('');
+  const [destinationLocation,setDestinationLocation]=useState('');
+  const [quarantineLocation,setQuarantineLocation]=useState('');
+  const [reason,setReason]=useState('');
+  const [productId,setProductId]=useState('');
+  const [requestedBase,setRequestedBase]=useState('1');
+  const [dispatchAmount,setDispatchAmount]=useState<Record<string,string>>({});
+  const [receiptAmount,setReceiptAmount]=useState<Record<string,{accepted:string;quarantine:string;lost:string;returned:string}>>({});
+  const [inspection,setInspection]=useState('');
+  const [originReturnAmounts,setOriginReturnAmounts]=useState<Record<string,string>>({});
+  const [pending,setPending]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
+  const refresh=useCallback(async()=>{
+    const [b,l,t]=await Promise.all([
+      requestJson<{branches:Branch[]}>(shopId,'/branches'),
+      requestJson<{locations:Location[]}>(shopId,'/inventory-locations'),
+      requestJson<{transfers:Transfer[]}>(shopId,'/inventory-transfers')
+    ]);
+    setBranches(b.branches);setLocations(l.locations);setTransfers(t.transfers);
+    setSelectedBranch(old=>b.branches.some(x=>x.id===old)?old:b.branches[0]?.id??'');
+    setSelectedLocation(old=>l.locations.some(x=>x.id===old)?old:l.locations[0]?.id??'');
+    setSourceLocation(old=>l.locations.some(x=>x.id===old)?old:l.locations.find(x=>x.kind!=='QUARANTINE')?.id??'');
+    setDestinationLocation(old=>l.locations.some(x=>x.id===old)?old:l.locations.find(x=>x.kind!=='QUARANTINE')?.id??'');
+    setSelectedTransfer(old=>t.transfers.some(x=>x.id===old)?old:t.transfers[0]?.id??'');
+  },[shopId]);
+  useEffect(()=>{let live=true;void refresh().catch(e=>{if(live)setError((e as Error).message);});
+    return()=>{live=false;};},[refresh]);
+  useEffect(()=>{let live=true;setDetail(null);
+    if(selectedTransfer)void requestJson<TransferDetail>(shopId,'/inventory-transfers/'+selectedTransfer)
+      .then(x=>{if(live){setDetail(x);setDispatchAmount(Object.fromEntries(
+        x.lines.map(l=>[l.id,String(Math.max(0,l.progress.approvedBase-l.progress.dispatchedBase))])));
+        setReceiptAmount(Object.fromEntries(x.lines.map(l=>[l.id,{
+          accepted:String(l.forwardInTransitBase??l.inTransitBase),quarantine:'0',lost:'0',returned:'0'
+        }])));
+        setOriginReturnAmounts(Object.fromEntries(x.lines.map(l=>[l.id,
+          String(l.returnInTransitBase??0)])));
+      }}).catch(e=>{if(live)setError((e as Error).message);});
+    return()=>{live=false;};},[shopId,selectedTransfer,transfers]);
+  useEffect(()=>{let live=true;setStock([]);
+    if(selectedLocation)void requestJson<{stock:Stock[]}>(shopId,
+      '/inventory-locations/'+selectedLocation+'/stock')
+      .then(x=>{if(live)setStock(x.stock);}).catch(e=>{if(live)setError((e as Error).message);});
+    return()=>{live=false;};},[shopId,selectedLocation,transfers]);
+  useEffect(()=>{let live=true;setReport(null);
+    if(selectedBranch)void requestJson<BranchReport>(shopId,
+      '/reports/branch-summary?branchId='+selectedBranch)
+      .then(x=>{if(live)setReport(x);}).catch(e=>{if(live)setError((e as Error).message);});
+    return()=>{live=false;};},[shopId,selectedBranch,transfers]);
+  useEffect(()=>{
+    let live=true;
+    setGrants([]);setGrantsLoadedBranch('');
+    if(owner&&selectedBranch)void requestJson<{grants:Grant[]}>(shopId,
+      '/branches/'+selectedBranch+'/grants')
+      .then(x=>{if(live){setGrants(x.grants);setGrantsLoadedBranch(selectedBranch);}})
+      .catch(e=>{if(live)setError((e as Error).message);});
+    return()=>{live=false;};
+  },[shopId,owner,selectedBranch,grantsEpoch]);
+  useEffect(()=>{
+    setGrantActive(grants.find(g=>g.userId===grantUser)?.active??true);
+  },[grants,grantUser]);
+  async function action(fn:()=>Promise<unknown>){
+    if(pending)return;
+    setPending(true);setError('');setNotice('');
+    try{await fn();setNotice('সার্ভারে লেনদেন নথিভুক্ত হয়েছে।');
+      await refresh();}catch(e){setError((e as Error).message);
+    }finally{setPending(false);}
+  }
+  const inputNumber=(raw:string)=>{
+    if(!/^(?:0|[1-9][0-9]*)$/.test(raw)||Number(raw)>1000000000)
+      throw Error('G16_INVALID_BASE_QUANTITY');
+    return Number(raw);
+  };
+  const name=(id:string)=>locations.find(l=>l.id===id)?.name??'Unknown';
+  const transferStatus=detail?.transfer.status??'';
+  const selectedGrant=grants.find(g=>g.userId===grantUser);
+  const grantsReady=!!selectedBranch&&grantsLoadedBranch===selectedBranch;
+  const reloading=()=>void action(async()=>{await refresh();});
+  const money=(minor:string)=>'৳'+(Number(minor)/100).toLocaleString('en-BD',{minimumFractionDigits:2,maximumFractionDigits:2});
+  return <section className="g16-workspace" aria-label="Multi-branch and warehouse management">
+    <div className="g16-head">
+      <div><h1>শাখা ও গুদাম ব্যবস্থাপনা</h1><p>Shop-level হিসাব অপরিবর্তিত রেখে শাখা, গুদাম, স্টক ও স্থানান্তর পর্যবেক্ষণ</p></div>
+      <button className="secondary" type="button" onClick={reloading} disabled={pending}>রিফ্রেশ</button>
+    </div>
+    {error&&<p role="alert" className="g16-error">{error}</p>}
+    {notice&&<p role="status" className="g16-notice">{notice}</p>}
+    {report&&!report.authority.certified&&<p role="status" className="g16-warning">
+      G16 location-ledger এখনো {report.authority.mode}। Physical count, A00 cutover ও সব writer certification ছাড়া transfer posting চালু নয়।
+    </p>}
+    <div className="g16-grid">
+      <section className="g16-panel">
+        <h2>শাখা</h2>
+        <label>শাখা নির্বাচন<select value={selectedBranch} onChange={e=>setSelectedBranch(e.target.value)}>
+          <option value="">শাখা নেই</option>{branches.map(b=><option key={b.id} value={b.id}>{b.name} · {b.active?'সক্রিয়':'বন্ধ'}</option>)}
+        </select></label>
+        {owner&&<form onSubmit={e=>{e.preventDefault();void action(()=>requestJson(
+          shopId,'/branches','POST',newBranch));}}>
+          <h3>নতুন শাখা</h3>
+          <label>কোড<input value={newBranch.code} maxLength={24} onChange={e=>setNewBranch(s=>({...s,code:e.target.value.toUpperCase()}))} required/></label>
+          <label>নাম<input value={newBranch.name} onChange={e=>setNewBranch(s=>({...s,name:e.target.value}))} required/></label>
+          <button className="primary" disabled={pending}>শাখা তৈরি</button>
+        </form>}
+        {owner&&selectedBranch&&<form onSubmit={e=>{e.preventDefault();void action(async()=>{
+          try{
+            await requestJson(shopId,'/branches/'+selectedBranch+'/grants/'+grantUser,'PUT',{
+              active:grantActive,expectedRevision:Number(selectedGrant?.revision??0)
+            });
+          }finally{setGrantsEpoch(epoch=>epoch+1);}
+        });}}>
+          <h3>ক্যাশিয়ার অ্যাক্সেস</h3>
+          <label>ক্যাশিয়ার<select value={grantUser} onChange={e=>setGrantUser(e.target.value)} required>
+            <option value="">নির্বাচন করুন</option>{staff.filter(s=>s.role==='CASHIER'&&s.active).map(s=>
+              <option key={s.id} value={s.id}>{s.display_name}</option>)}
+          </select></label>
+          <p className="g16-muted" aria-live="polite">Grant revision: {grantsReady?(selectedGrant?.revision??'0'):'লোড হচ্ছে'} (স্বয়ংক্রিয়)</p>
+          <label><input type="checkbox" checked={grantActive} onChange={e=>setGrantActive(e.target.checked)}/> অনুমতি সক্রিয়</label>
+          <button className="secondary" disabled={pending||!grantsReady||!grantUser||
+            selectedGrant?.active===grantActive||(!selectedGrant&&!grantActive)}>Grant / Revoke</button>
+          <p className="g16-muted">Revision পরিবর্তিত হলে stale action বাতিল হবে। প্রতিটি grant/revoke audit হয়।</p>
+        </form>}
+      </section>
+      <section className="g16-panel">
+        <h2>স্টক লোকেশন</h2>
+        <label>লোকেশন<select value={selectedLocation} onChange={e=>setSelectedLocation(e.target.value)}>
+          <option value="">লোকেশন নেই</option>{locations.map(l=><option key={l.id} value={l.id}>
+            {l.name} · {l.kind}</option>)}
+        </select></label>
+        <div className="g16-scroll"><table><thead><tr><th>পণ্য</th><th>মজুত</th><th>রিজার্ভ</th><th>বিক্রয়যোগ্য</th></tr></thead>
+          <tbody>{stock.map(s=><tr key={s.productId}><td>{s.productName}</td>
+            <td>{s.physicalBase}</td><td>{s.reservedBase}</td><td>{s.availableBase}</td></tr>)}
+          {!stock.length&&<tr><td colSpan={4}>এই লোকেশনে যাচাইকৃত স্টক নেই</td></tr>}</tbody></table></div>
+        {owner&&<form onSubmit={e=>{e.preventDefault();void action(()=>requestJson(
+          shopId,'/inventory-locations','POST',{
+            ...newLocation,branchId:newLocation.branchId||null
+          }));}}>
+          <h3>নতুন লোকেশন</h3>
+          <label>কোড<input value={newLocation.code} onChange={e=>setNewLocation(s=>({...s,code:e.target.value.toUpperCase()}))} required/></label>
+          <label>নাম<input value={newLocation.name} onChange={e=>setNewLocation(s=>({...s,name:e.target.value}))} required/></label>
+          <label>ধরন<select value={newLocation.kind} onChange={e=>setNewLocation(s=>({...s,kind:e.target.value as Location['kind']}))}>
+            <option value="SALEABLE">বিক্রয়যোগ্য</option><option value="WAREHOUSE">গুদাম</option>
+            <option value="QUARANTINE">কোয়ারেন্টাইন</option>
+          </select></label>
+          <label>শাখা<select value={newLocation.branchId} onChange={e=>setNewLocation(s=>({...s,branchId:e.target.value}))}>
+            <option value="">Shop-wide warehouse</option>
+            {branches.filter(b=>b.active).map(b=><option key={b.id} value={b.id}>{b.name}</option>)}
+          </select></label>
+          <button className="primary" disabled={pending}>লোকেশন তৈরি</button>
+        </form>}
+      </section>
+    </div>
+    <section className="g16-panel">
+      <h2>শাখা থেকে শাখায় স্টক স্থানান্তর</h2>
+      <form className="g16-request-form" onSubmit={e=>{e.preventDefault();void action(()=>requestJson(
+        shopId,'/inventory-transfers','POST',{
+          sourceLocationId:sourceLocation,destinationLocationId:destinationLocation,
+          reason,lines:[{productId,requestedBase:inputNumber(requestedBase)}]
+        }));}}>
+        <label>উৎস<select required value={sourceLocation} onChange={e=>setSourceLocation(e.target.value)}>
+          <option value="">নির্বাচন করুন</option>{locations.filter(l=>l.active&&l.kind!=='QUARANTINE').map(l=>
+            <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>
+        <label>গন্তব্য<select required value={destinationLocation} onChange={e=>setDestinationLocation(e.target.value)}>
+          <option value="">নির্বাচন করুন</option>{locations.filter(l=>l.active&&l.kind!=='QUARANTINE').map(l=>
+            <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>
+        <label>পণ্য<select required value={productId} onChange={e=>setProductId(e.target.value)}>
+          <option value="">নির্বাচন করুন</option>{products.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
+        </select></label>
+        <label>Base quantity<input inputMode="numeric" required value={requestedBase}
+          onChange={e=>setRequestedBase(e.target.value)}/></label>
+        <label className="g16-wide">কারণ<input value={reason} required minLength={5}
+          onChange={e=>setReason(e.target.value)}/></label>
+        <button className="primary" disabled={pending||!sourceLocation||sourceLocation===destinationLocation}>
+          Transfer request</button>
+      </form>
+      <div className="g16-scroll"><table><thead><tr><th>তারিখ</th><th>উৎস</th><th>গন্তব্য</th><th>অবস্থা</th><th>পথে</th><th>বিস্তারিত</th></tr></thead>
+        <tbody>{transfers.map(tr=><tr key={tr.id}>
+          <td>{new Date(tr.requestedAt).toLocaleDateString('bn-BD')}</td>
+          <td>{tr.sourceCode}</td><td>{tr.destinationCode}</td><td>{tr.status}</td>
+          <td>{tr.inTransitBase}</td><td><button type="button" className="secondary" onClick={()=>setSelectedTransfer(tr.id)}>খুলুন</button></td>
+        </tr>)}</tbody></table></div>
+      {detail&&<div className="g16-transfer-detail">
+        <h3>Transfer · {detail.transfer.status}</h3>
+        <p>Revision {detail.transfer.revision} · {detail.transfer.reason}</p>
+        <div className="g16-scroll"><table><thead><tr><th>SKU</th><th>অনুরোধ</th><th>অনুমোদিত</th><th>পাঠানো</th><th>গ্রহণ</th><th>ফেরত পথে</th><th>পথে</th></tr></thead>
+          <tbody>{detail.lines.map(l=><tr key={l.id}><td>{products.find(p=>p.id===l.productId)?.name??l.productId}</td>
+            <td>{l.progress.requestedBase}</td><td>{l.progress.approvedBase}</td>
+            <td>{l.progress.dispatchedBase}</td>
+            <td>{l.progress.acceptedBase} + Q {l.progress.quarantinedBase}</td>
+            <td>{l.returnInTransitBase??0}</td><td>{l.inTransitBase}</td></tr>)}</tbody></table></div>
+        {owner&&transferStatus==='REQUESTED'&&<button className="primary" disabled={pending} onClick={()=>
+          void action(()=>requestJson(shopId,'/inventory-transfers/'+selectedTransfer+'/approve','POST',{
+            expectedRevision:number(detail.transfer.revision),
+            lines:detail.lines.map(l=>({lineId:l.id,approvedBase:l.progress.requestedBase}))
+          }))}>অনুমোদন দিন</button>}
+        {['APPROVED','DISPATCHED','PARTIALLY_RECEIVED'].includes(transferStatus)&&<form onSubmit={e=>{e.preventDefault();
+          const lines=detail.lines.filter(l=>number(dispatchAmount[l.id]??'')>0).map(l=>({
+            lineId:l.id,dispatchBase:inputNumber(dispatchAmount[l.id])
+          }));
+          void action(()=>requestJson(shopId,'/inventory-transfers/'+selectedTransfer+'/dispatch','POST',{
+            expectedRevision:number(detail.transfer.revision),lines
+          }));}}>
+          <h3>Dispatch — রিজার্ভ স্টক পাঠানো যাবে না</h3>
+          {detail.lines.map(l=><label key={l.id}>{products.find(p=>p.id===l.productId)?.name??l.productId}
+            <input inputMode="numeric" value={dispatchAmount[l.id]??'0'}
+              onChange={e=>setDispatchAmount(s=>({...s,[l.id]:e.target.value}))}/></label>)}
+          <button className="secondary" disabled={pending||!detail.lines.some(l=>
+            number(dispatchAmount[l.id]??'')>0)}>Dispatch</button>
+        </form>}
+        {['DISPATCHED','PARTIALLY_RECEIVED'].includes(transferStatus)&&<form onSubmit={e=>{e.preventDefault();
+          const lines=detail.lines.map(l=>{
+            const amount=receiptAmount[l.id]??{accepted:'0',quarantine:'0',lost:'0',returned:'0'};
+            return {lineId:l.id,acceptedBase:inputNumber(amount.accepted),
+              quarantinedBase:inputNumber(amount.quarantine),
+              lostBase:inputNumber(amount.lost),returnedBase:inputNumber(amount.returned)};
+          }).filter(l=>l.acceptedBase+l.quarantinedBase+l.lostBase+l.returnedBase>0);
+          void action(()=>requestJson(shopId,'/inventory-transfers/'+selectedTransfer+'/receipts','POST',{
+            expectedRevision:number(detail.transfer.revision),lines,
+            ...(quarantineLocation?{quarantineLocationId:quarantineLocation}:{}),
+            inspectionEvidence:inspection.trim()||'Physical receipt inspected'
+          }));}}>
+          <h3>Receive — partial, damaged ও return-to-origin</h3>
+          <div className="g16-scroll"><table><thead><tr><th>SKU</th><th>গ্রহণ</th><th>Quarantine</th><th>Loss</th><th>উৎসে ফেরত</th></tr></thead><tbody>
+            {detail.lines.map(l=><tr key={l.id}><td>{products.find(p=>p.id===l.productId)?.name??l.productId}</td>
+              {(['accepted','quarantine','lost','returned'] as const).map(field=><td key={field}>
+                <input aria-label={field+' '+l.id} inputMode="numeric" value={receiptAmount[l.id]?.[field]??'0'}
+                  disabled={field==='lost'&&!owner}
+                  onChange={e=>setReceiptAmount(s=>({...s,[l.id]:{
+                    ...(s[l.id]??{accepted:'0',quarantine:'0',lost:'0',returned:'0'}),
+                    [field]:e.target.value
+                  }}))}/></td>)}</tr>)}
+          </tbody></table></div>
+          <label>কোয়ারেন্টাইন লোকেশন<select value={quarantineLocation}
+            onChange={e=>setQuarantineLocation(e.target.value)}>
+            <option value="">প্রযোজ্য নয়</option>{locations.filter(l=>l.kind==='QUARANTINE').map(l=>
+              <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>
+          <label>পরিদর্শন / ক্ষতি প্রমাণ<input value={inspection} onChange={e=>setInspection(e.target.value)}
+            placeholder="অনুমোদিত physical inspection evidence"/></label>
+          <button className="primary" disabled={pending}>Receive / Reconcile</button>
+        </form>}
+        {['DISPATCHED','PARTIALLY_RECEIVED'].includes(transferStatus)&&
+          detail.lines.some(l=>(l.returnInTransitBase??0)>0)&&<form onSubmit={e=>{e.preventDefault();
+            const lines=detail.lines.filter(l=>number(originReturnAmounts[l.id]??'0')>0).map(l=>({
+              lineId:l.id,receivedBackBase:inputNumber(originReturnAmounts[l.id]??'0')
+            }));
+            void action(()=>requestJson(shopId,
+              '/inventory-transfers/'+selectedTransfer+'/return-receipts','POST',{
+                expectedRevision:number(detail.transfer.revision),lines,
+                inspectionEvidence:inspection.trim()
+              }));}}>
+            <h3>উৎস শাখায় ফেরত মাল গ্রহণ — আলাদা নিশ্চিতকরণ</h3>
+            <p className="g16-muted">Destination-এর return ঘোষণা স্টক বাড়ায় না।
+              উৎস শাখায় পণ্য সরাসরি যাচাই করে তবেই নিচে গ্রহণ করুন।</p>
+            {detail.lines.filter(l=>(l.returnInTransitBase??0)>0).map(l=>
+              <label key={l.id}>ফেরত পথে {products.find(p=>p.id===l.productId)?.name??l.productId}:
+                {l.returnInTransitBase}
+                <input aria-label={'Origin receive '+l.id} inputMode="numeric"
+                  value={originReturnAmounts[l.id]??'0'}
+                  onChange={e=>setOriginReturnAmounts(s=>({...s,[l.id]:e.target.value}))}/>
+              </label>)}
+            <label>উৎসের প্রমাণ<input value={inspection} onChange={e=>setInspection(e.target.value)}
+              minLength={12} placeholder="Origin receiving physical count evidence" required/></label>
+            <button className="primary" disabled={pending||inspection.trim().length<12}>
+              Origin-confirmed return receipt</button>
+          </form>}
+        {owner&&['APPROVED','DISPATCHED','PARTIALLY_RECEIVED'].includes(transferStatus)&&
+          detail.lines.every(l=>l.inTransitBase===0)&&
+          detail.lines.some(l=>l.progress.approvedBase>l.progress.dispatchedBase)&&
+          <button className="secondary" disabled={pending||inspection.trim().length<12}
+            onClick={()=>void action(()=>requestJson(
+              shopId,'/inventory-transfers/'+selectedTransfer+'/reconcile','POST',{
+                expectedRevision:number(detail.transfer.revision),reason:inspection.trim()
+              }))}>অপূরণীয় approved ঘাটতি নথিভুক্ত করুন (reconciliation required)</button>}
+        {owner&&['REQUESTED','APPROVED'].includes(transferStatus)&&<button className="secondary"
+          onClick={()=>void action(()=>requestJson(shopId,'/inventory-transfers/'+selectedTransfer+'/cancel','POST',{
+            expectedRevision:number(detail.transfer.revision),reason:'Owner cancelled before dispatch'
+          }))} disabled={pending}>অনুরোধ বাতিল</button>}
+        <details><summary>অপরিবর্তনীয় event history</summary><ol>{detail.events.map(e=>
+          <li key={e.id}>{e.action} · {new Date(e.createdAt).toLocaleString('bn-BD')}</li>)}</ol></details>
+      </div>}
+    </section>
+    {report&&<section className="g16-panel">
+      <h2>শাখাভিত্তিক সারাংশ</h2>
+      <div className="g16-summary">{report.stockByKind.map(s=><div key={s.kind}><strong>{s.kind}</strong>
+        <span>মজুত {s.physicalBase} · Reserved {s.reservedBase} · বিক্রয়যোগ্য {s.availableBase}</span>
+      </div>)}
+      <div><strong>Transfer</strong><span>Open {report.transfers.openCount} · পথে outgoing {report.transfers.outboundInTransitBase} · incoming {report.transfers.inboundInTransitBase}</span></div></div>
+      {owner&&report.finance&&<div className="g16-summary">
+        <div><strong>বিল ইস্যু</strong><span>{money(report.finance.issuedMinor)}</span></div>
+        <div><strong>আদায়</strong><span>{money(report.finance.collectedMinor)}</span></div>
+        <div><strong>রিফান্ড রেকর্ড</strong><span>{money(report.finance.refundedMinor)}</span></div>
+        <div><strong>ফিজিক্যাল নগদ ড্রয়ার</strong><span>{money(report.finance.cashDrawerCollectedMinor)}</span></div>
+      </div>}
+      {owner&&report.unapportionedHistory&&<p className="g16-muted">
+        পূর্ববর্তী শাখা-অজ্ঞাত রেকর্ড: বিল {report.unapportionedHistory.historicInvoices},
+        আদায় {report.unapportionedHistory.historicCollections}, রিফান্ড {report.unapportionedHistory.historicRefunds}।
+        কোনো পুরোনো শাখা অনুমান করে বসানো হয়নি।
+      </p>}
+    </section>}
+  </section>;
+}

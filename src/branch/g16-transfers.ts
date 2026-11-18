@@ -1,0 +1,463 @@
+import type {G16Tx,G16Principal,G16Location} from './g16-common.js';
+import {g16PrincipalTx,g16LocationTx,g16AuthorityTx,g16Once,g16Fail,
+  g16Audit,positiveBase} from './g16-common.js';
+import {g16AssertTransferRoute,g16NextTransferStatus,
+  type G16TransferStatus} from '../../shared/g16-branch-warehouse-contract.js';
+import {g16PlanDispatch,g16PlanReceipt,g16AssertProgress,
+  type G16TransferProgress} from '../../shared/g16-location-transfer-guards.js';
+import {postG16LocationMovementTx,postG16RecognizedLossTx}
+  from '../stock-repository.js';
+
+export type G16TransferLine={id:string;product_id:string;unit_code_snapshot:string;
+  requested_base:string;approved_base:string;dispatched_base:string;
+  accepted_base:string;quarantined_base:string;lost_base:string;returned_base:string;
+  return_received_base:string};
+export type G16Transfer={id:string;shop_id:string;source_location_id:string;
+  destination_location_id:string;requested_by:string;approved_by:string|null;
+  status:G16TransferStatus;revision:string;reason:string;requested_at:string};
+export type G16ReceiptLine={lineId:string;acceptedBase:number;quarantinedBase:number;
+  lostBase:number;returnedBase:number};
+const n=(raw:string)=>Number(raw);
+const returnPending=(line:G16TransferLine)=>{
+  const value=n(line.returned_base)-n(line.return_received_base);
+  if(!Number.isSafeInteger(value)||value<0)g16Fail('G16_RETURN_RECEIPT_INCONSISTENT');
+  return value;
+};
+const totalTransit=(line:G16TransferLine)=>g16AssertProgress(progression(line))+returnPending(line);
+const progression=(line:G16TransferLine):G16TransferProgress=>({
+  requestedBase:n(line.requested_base),approvedBase:n(line.approved_base),
+  dispatchedBase:n(line.dispatched_base),acceptedBase:n(line.accepted_base),
+  quarantinedBase:n(line.quarantined_base),lostBase:n(line.lost_base),
+  returnedBase:n(line.returned_base)
+});
+function afterState(lines:G16TransferLine[],previous:G16TransferStatus):G16TransferStatus{
+  if(previous==='RECEIVED'||previous==='CANCELLED'||previous==='RECONCILIATION_REQUIRED')
+    g16Fail('G16_TERMINAL_TRANSFER');
+  const progress=lines.map(progression);
+  progress.forEach(p=>g16AssertProgress(p));
+  if(progress.every((p,i)=>p.approvedBase===p.dispatchedBase&&
+      p.dispatchedBase===p.acceptedBase+p.quarantinedBase+p.lostBase+p.returnedBase&&
+      returnPending(lines[i])===0))
+    return 'RECEIVED';
+  if(progress.some(p=>p.acceptedBase+p.quarantinedBase+p.lostBase+p.returnedBase>0))
+    return 'PARTIALLY_RECEIVED';
+  return progress.some(p=>p.dispatchedBase>0)?'DISPATCHED':'APPROVED';
+}
+async function transfer(tx:G16Tx,shopId:string,id:string,lock=true):Promise<{
+  header:G16Transfer;lines:G16TransferLine[]
+}>{
+  const h=await tx.query<G16Transfer>(`SELECT * FROM branch_transfers
+    WHERE shop_id=$1 AND id=$2`+(lock?' FOR UPDATE':''),
+    [shopId,id]);
+  if(!h.rows[0])g16Fail('G16_TRANSFER_NOT_FOUND',404);
+  const lines=await tx.query<G16TransferLine>(`SELECT * FROM branch_transfer_lines
+    WHERE shop_id=$1 AND transfer_id=$2 ORDER BY product_id`+(lock?' FOR UPDATE':''),
+    [shopId,id]);
+  return {header:h.rows[0],lines:lines.rows};
+}
+const mapLines=(lines:G16TransferLine[],input:{lineId:string}[]):Map<string,number>=>{
+  const index=new Map(lines.map((l,i)=>[l.id,i]));
+  if(input.length!==new Set(input.map(l=>l.lineId)).size)g16Fail('G16_DUPLICATE_TRANSFER_LINE');
+  for(const l of input)if(index.get(l.lineId)===undefined)g16Fail('G16_UNKNOWN_TRANSFER_LINE');
+  return index;
+};
+const verifyRevision=(head:G16Transfer,revision:number)=>{
+  if(Number(head.revision)!==revision)g16Fail('G16_STALE_TRANSFER_REVISION');
+};
+async function permittedLocations(tx:G16Tx,principal:G16Principal,head:G16Transfer,
+  side:'SOURCE'|'DESTINATION',action:'TRANSFER_REQUEST'|'TRANSFER_DISPATCH'|'TRANSFER_RECEIVE'){
+  const source=await g16LocationTx(tx,principal,head.source_location_id,
+    side==='SOURCE'?action:'VIEW');
+  const dest=await g16LocationTx(tx,principal,head.destination_location_id,
+    side==='DESTINATION'?action:'VIEW');
+  g16AssertTransferRoute({
+    shopId:principal.actor.shopId,sourceShopId:source.shop_id,destinationShopId:dest.shop_id,
+    sourceLocationId:source.id,destinationLocationId:dest.id,
+    sourceKind:source.kind,destinationKind:dest.kind,
+    sourceActive:source.active,destinationActive:dest.active
+  });
+  return {source,dest};
+}
+async function productLocks(tx:G16Tx,shopId:string,productIds:string[]){
+  for(const id of [...new Set(productIds)].sort()){
+    const r=await tx.query<{id:string;track_stock:boolean;active:boolean;unit_code:string}>(`
+      SELECT id,track_stock,active,unit_code FROM catalog_products
+      WHERE shop_id=$1 AND id=$2 FOR UPDATE`,[shopId,id]);
+    if(!r.rows[0]?.track_stock||!r.rows[0]?.active)
+      g16Fail('G16_TRACKED_ACTIVE_PRODUCT_REQUIRED');
+  }
+}
+async function locationLocks(tx:G16Tx,shopId:string,locations:{
+  productId:string;locationId:string;allowOpening:boolean
+}[]){
+  const keys=new Map<string,{productId:string;locationId:string;allowOpening:boolean}>();
+  for(const x of locations){
+    const k=x.productId+':'+x.locationId;
+    const old=keys.get(k);
+    keys.set(k,{...x,allowOpening:Boolean(old?.allowOpening||x.allowOpening)});
+  }
+  for(const x of [...keys.values()].sort((a,b)=>
+    (a.productId+':'+a.locationId).localeCompare(b.productId+':'+b.locationId))){
+    if(x.allowOpening)await tx.query(`INSERT INTO location_stock(shop_id,location_id,product_id)
+      VALUES($1,$2,$3) ON CONFLICT DO NOTHING`,[shopId,x.locationId,x.productId]);
+    const r=await tx.query(`SELECT 1 FROM location_stock
+      WHERE shop_id=$1 AND location_id=$2 AND product_id=$3 FOR UPDATE`,
+      [shopId,x.locationId,x.productId]);
+    if(r.rowCount!==1)g16Fail('G16_SOURCE_LOCATION_STOCK_UNPROVEN');
+  }
+}
+async function locationBalance(tx:G16Tx,shopId:string,locationId:string,productId:string){
+  const r=await tx.query<{physical_base:string;reserved_base:string}>(`
+    SELECT physical_base::text,reserved_base::text FROM location_stock
+    WHERE shop_id=$1 AND location_id=$2 AND product_id=$3`,[shopId,locationId,productId]);
+  if(!r.rows[0])g16Fail('G16_STOCK_ROW_NOT_FOUND');
+  return {physicalBase:n(r.rows[0].physical_base),reservedBase:n(r.rows[0].reserved_base)};
+}
+async function event(tx:G16Tx,principal:G16Principal,id:string,action:string,key:string,
+  detail:object):Promise<string>{
+  const e=await tx.query<{id:string}>(`INSERT INTO branch_transfer_events(
+    shop_id,transfer_id,actor_user_id,action,request_key,event_detail)
+    VALUES($1,$2,$3,$4,$5,$6::jsonb) RETURNING id`,
+    [principal.actor.shopId,id,principal.actor.id,action,key,JSON.stringify(detail)]);
+  return e.rows[0].id;
+}
+async function updateState(tx:G16Tx,shopId:string,id:string,fromRevision:number,
+  status:G16TransferStatus){
+  const u=await tx.query<{revision:string}>(`UPDATE branch_transfers
+    SET status=$4,revision=revision+1,updated_at=now()
+    WHERE shop_id=$1 AND id=$2 AND revision=$3 RETURNING revision::text`,
+    [shopId,id,fromRevision,status]);
+  if(u.rowCount!==1)g16Fail('G16_STALE_TRANSFER_REVISION');
+  return Number(u.rows[0].revision);
+}
+export async function g16RequestTransferTx(tx:G16Tx,principal:G16Principal,key:string,
+  body:{sourceLocationId:string;destinationLocationId:string;reason:string;
+    lines:{productId:string;requestedBase:number}[]}){
+  await g16PrincipalTx(tx,principal);
+  await g16AuthorityTx(tx,principal.actor.shopId,'ACTIVE');
+  const source=await g16LocationTx(tx,principal,body.sourceLocationId,'TRANSFER_REQUEST');
+  const dest=await g16LocationTx(tx,principal,body.destinationLocationId,'VIEW');
+  g16AssertTransferRoute({
+    shopId:principal.actor.shopId,sourceShopId:source.shop_id,destinationShopId:dest.shop_id,
+    sourceLocationId:source.id,destinationLocationId:dest.id,
+    sourceKind:source.kind,destinationKind:dest.kind,
+    sourceActive:source.active,destinationActive:dest.active
+  });
+  return g16Once(tx,principal,'G16_TRANSFER_REQUEST',key,body,async()=>{
+    const ids=body.lines.map(l=>l.productId);
+    if(new Set(ids).size!==ids.length)g16Fail('G16_DUPLICATE_PRODUCT');
+    await productLocks(tx,principal.actor.shopId,ids);
+    const header=await tx.query<{id:string}>(`INSERT INTO branch_transfers(
+      shop_id,source_location_id,destination_location_id,requested_by,reason)
+      VALUES($1,$2,$3,$4,$5) RETURNING id`,
+      [principal.actor.shopId,source.id,dest.id,principal.actor.id,body.reason]);
+    const id=header.rows[0].id;
+    for(const l of body.lines){
+      positiveBase(l.requestedBase);
+      await tx.query(`INSERT INTO branch_transfer_lines(
+        shop_id,transfer_id,product_id,unit_code_snapshot,requested_base)
+        SELECT $1,$2,id,unit_code,$4 FROM catalog_products
+        WHERE shop_id=$1 AND id=$3 AND active=true AND track_stock=true`,
+        [principal.actor.shopId,id,l.productId,l.requestedBase]);
+    }
+    await event(tx,principal,id,'REQUEST',key,{sourceLocationId:source.id,destinationLocationId:dest.id,
+      reason:body.reason,lines:body.lines});
+    await g16Audit(tx,principal,'G16_TRANSFER_REQUESTED',id,{lineCount:body.lines.length});
+    return {transferId:id,status:'REQUESTED' as const,revision:1};
+  });
+}
+export async function g16ApproveTransferTx(tx:G16Tx,principal:G16Principal,key:string,
+  id:string,body:{expectedRevision:number;lines:{lineId:string;approvedBase:number}[]}){
+  await g16PrincipalTx(tx,principal,true);
+  await g16AuthorityTx(tx,principal.actor.shopId,'ACTIVE');
+  return g16Once(tx,principal,'G16_TRANSFER_APPROVE',key,{id,...body},async()=>{
+    const {header,lines}=await transfer(tx,principal.actor.shopId,id);
+    verifyRevision(header,body.expectedRevision);
+    if(header.status!=='REQUESTED')g16Fail('G16_NOT_REQUESTED');
+    if(header.requested_by===principal.actor.id)g16Fail('G16_SELF_APPROVAL_DENIED',403);
+    mapLines(lines,body.lines);
+    if(lines.length!==body.lines.length)g16Fail('G16_INCOMPLETE_APPROVAL');
+    const values=new Map(body.lines.map(l=>[l.lineId,l.approvedBase]));
+    if(!body.lines.some(l=>l.approvedBase>0))g16Fail('G16_EMPTY_APPROVAL');
+    for(const line of lines){
+      const qty=values.get(line.id)!;
+      if(!Number.isSafeInteger(qty)||qty<0||qty>n(line.requested_base))
+        g16Fail('G16_INVALID_APPROVAL_QUANTITY',422);
+      await tx.query(`UPDATE branch_transfer_lines SET approved_base=$4
+        WHERE shop_id=$1 AND transfer_id=$2 AND id=$3`,
+        [principal.actor.shopId,id,line.id,qty]);
+    }
+    await tx.query(`UPDATE branch_transfers SET approved_by=$3,approved_at=now()
+      WHERE shop_id=$1 AND id=$2`,[principal.actor.shopId,id,principal.actor.id]);
+    const revision=await updateState(tx,principal.actor.shopId,id,body.expectedRevision,'APPROVED');
+    await event(tx,principal,id,'APPROVE',key,{lines:body.lines});
+    await g16Audit(tx,principal,'G16_TRANSFER_APPROVED',id,{revision});
+    return {transferId:id,status:'APPROVED' as const,revision};
+  });
+}
+export async function g16DispatchTransferTx(tx:G16Tx,principal:G16Principal,key:string,
+  id:string,body:{expectedRevision:number;lines:{lineId:string;dispatchBase:number}[]}){
+  await g16PrincipalTx(tx,principal);
+  await g16AuthorityTx(tx,principal.actor.shopId,'ACTIVE');
+  return g16Once(tx,principal,'G16_TRANSFER_DISPATCH',key,{id,...body},async()=>{
+    const {header,lines}=await transfer(tx,principal.actor.shopId,id);
+    verifyRevision(header,body.expectedRevision);
+    if(!['APPROVED','DISPATCHED','PARTIALLY_RECEIVED'].includes(header.status))
+      g16Fail('G16_TRANSFER_NOT_DISPATCHABLE');
+    await permittedLocations(tx,principal,header,'SOURCE','TRANSFER_DISPATCH');
+    if(header.requested_by===principal.actor.id&&principal.actor.role==='CASHIER'&&
+       header.approved_by===principal.actor.id)g16Fail('G16_APPROVER_DISPATCH_CONFLICT',403);
+    mapLines(lines,body.lines);
+    await productLocks(tx,principal.actor.shopId,body.lines.map(x=>lines.find(l=>l.id===x.lineId)!.product_id));
+    await locationLocks(tx,principal.actor.shopId,body.lines.map(x=>({
+      productId:lines.find(l=>l.id===x.lineId)!.product_id,
+      locationId:header.source_location_id,allowOpening:false
+    })));
+    const ev=await event(tx,principal,id,'DISPATCH',key,{lines:body.lines});
+    for(const lineRequest of body.lines){
+      const line=lines.find(l=>l.id===lineRequest.lineId)!;
+      const balance=await locationBalance(tx,principal.actor.shopId,header.source_location_id,line.product_id);
+      const plan=g16PlanDispatch(progression(line),balance,positiveBase(lineRequest.dispatchBase));
+      await postG16LocationMovementTx(tx,{
+        shopId:principal.actor.shopId,locationId:header.source_location_id,
+        productId:line.product_id,actorId:principal.actor.id,
+        sourceKind:'TRANSFER_DISPATCH',sourceId:ev,
+        physicalDelta:-BigInt(lineRequest.dispatchBase),reservedDelta:0n
+      });
+      line.dispatched_base=String(plan.progress.dispatchedBase);
+      await tx.query(`UPDATE branch_transfer_lines SET dispatched_base=$4
+        WHERE shop_id=$1 AND transfer_id=$2 AND id=$3`,
+        [principal.actor.shopId,id,line.id,line.dispatched_base]);
+    }
+    const status=afterState(lines,header.status);
+    const revision=await updateState(tx,principal.actor.shopId,id,body.expectedRevision,status);
+    await g16Audit(tx,principal,'G16_TRANSFER_DISPATCHED',id,{revision,lines:body.lines});
+    return {transferId:id,status,revision};
+  });
+}
+export async function g16ReceiveTransferTx(tx:G16Tx,principal:G16Principal,key:string,
+  id:string,body:{expectedRevision:number;lines:G16ReceiptLine[];
+    quarantineLocationId?:string;inspectionEvidence:string}){
+  await g16PrincipalTx(tx,principal);
+  await g16AuthorityTx(tx,principal.actor.shopId,'ACTIVE');
+  return g16Once(tx,principal,'G16_TRANSFER_RECEIVE',key,{id,...body},async()=>{
+    const {header,lines}=await transfer(tx,principal.actor.shopId,id);
+    verifyRevision(header,body.expectedRevision);
+    if(!['DISPATCHED','PARTIALLY_RECEIVED'].includes(header.status))
+      g16Fail('G16_NOT_DISPATCHED');
+    const {source,dest}=await permittedLocations(tx,principal,header,'DESTINATION','TRANSFER_RECEIVE');
+    // Returned items are still physically in reverse transit. They MUST NOT
+    // be credited to source location until separately origin-confirmed.
+    mapLines(lines,body.lines);
+    if(body.lines.some(l=>l.lostBase>0)&&principal.actor.role!=='OWNER')
+      g16Fail('G16_LOSS_REQUIRES_OWNER',403);
+    let quarantine:G16Location|null=null;
+    if(body.lines.some(l=>l.quarantinedBase>0)){
+      const quarantineId=body.quarantineLocationId;
+      if(!quarantineId)g16Fail('G16_QUARANTINE_LOCATION_REQUIRED',422);
+      quarantine=await g16LocationTx(tx,principal,quarantineId as string,'TRANSFER_RECEIVE');
+      if(quarantine.kind!=='QUARANTINE'||quarantine.id===source.id||quarantine.id===dest.id)
+        g16Fail('G16_INVALID_QUARANTINE_LOCATION');
+    }
+    const ids=body.lines.map(x=>lines.find(l=>l.id===x.lineId)!.product_id);
+    await productLocks(tx,principal.actor.shopId,ids);
+    const locKeys: {productId:string;locationId:string;allowOpening:boolean}[]=[];
+    for(const lineInput of body.lines){
+      const productId=lines.find(l=>l.id===lineInput.lineId)!.product_id;
+      if(lineInput.acceptedBase>0)locKeys.push({productId,locationId:dest.id,allowOpening:true});
+      if(lineInput.quarantinedBase>0)locKeys.push({productId,locationId:quarantine!.id,allowOpening:true});
+    }
+    await locationLocks(tx,principal.actor.shopId,locKeys);
+    const ev=await event(tx,principal,id,'RECEIVE',key,{lines:body.lines,
+      inspectionEvidence:body.inspectionEvidence,quarantineLocationId:quarantine?.id??null});
+    for(const item of body.lines){
+      const line=lines.find(l=>l.id===item.lineId)!;
+      for(const qty of [item.acceptedBase,item.quarantinedBase,item.lostBase,item.returnedBase])
+        if(!Number.isSafeInteger(qty)||qty<0||qty>1000000000)
+          g16Fail('G16_INVALID_DISPOSITION',422);
+      if(item.lostBase>0&&body.inspectionEvidence.trim().length<12)
+        g16Fail('G16_LOSS_REQUIRES_EVIDENCE',422);
+      const destinationBalance=item.acceptedBase>0
+        ?await locationBalance(tx,principal.actor.shopId,dest.id,line.product_id)
+        :{physicalBase:0,reservedBase:0};
+      const quarantineBalance=item.quarantinedBase>0
+        ?await locationBalance(tx,principal.actor.shopId,quarantine!.id,line.product_id)
+        :{physicalBase:0,reservedBase:0};
+      const plan=g16PlanReceipt(progression(line),{
+        acceptedBase:item.acceptedBase,quarantinedBase:item.quarantinedBase,
+        lostBase:item.lostBase,returnedBase:item.returnedBase
+      },destinationBalance,quarantineBalance);
+      const effects=[
+        {qty:item.acceptedBase,locationId:dest.id,kind:'TRANSFER_ACCEPT' as const},
+        {qty:item.quarantinedBase,locationId:quarantine?.id??'',kind:'TRANSFER_QUARANTINE' as const}
+      ];
+      for(const effect of effects)if(effect.qty>0)
+        await postG16LocationMovementTx(tx,{
+          shopId:principal.actor.shopId,locationId:effect.locationId,
+          productId:line.product_id,actorId:principal.actor.id,sourceId:ev,
+          sourceKind:effect.kind,physicalDelta:BigInt(effect.qty),reservedDelta:0n
+        });
+      if(item.lostBase>0)
+        await postG16RecognizedLossTx(tx,{
+          shopId:principal.actor.shopId,productId:line.product_id,
+          actorId:principal.actor.id,quantity:BigInt(item.lostBase),transferEventId:ev
+        });
+      line.accepted_base=String(plan.progress.acceptedBase);
+      line.quarantined_base=String(plan.progress.quarantinedBase);
+      line.lost_base=String(plan.progress.lostBase);
+      line.returned_base=String(plan.progress.returnedBase);
+      await tx.query(`UPDATE branch_transfer_lines SET
+        accepted_base=$4,quarantined_base=$5,lost_base=$6,returned_base=$7
+        WHERE shop_id=$1 AND transfer_id=$2 AND id=$3`,
+        [principal.actor.shopId,id,line.id,line.accepted_base,
+         line.quarantined_base,line.lost_base,line.returned_base]);
+    }
+    const status=afterState(lines,header.status);
+    const revision=await updateState(tx,principal.actor.shopId,id,body.expectedRevision,status);
+    await g16Audit(tx,principal,'G16_TRANSFER_RECEIVED',id,{revision,status,
+      lineCount:body.lines.length});
+    return {transferId:id,status,revision};
+  });
+}
+/**
+ * The destination's "return to origin" disposition only starts reverse transit.
+ * The original source custodian must independently receive the physical goods
+ * before location_stock is credited. This closes the double-sale window.
+ */
+export async function g16ReceiveReturnAtOriginTx(
+  tx:G16Tx,principal:G16Principal,key:string,id:string,
+  body:{expectedRevision:number;inspectionEvidence:string;
+    lines:{lineId:string;receivedBackBase:number}[]}
+){
+  await g16PrincipalTx(tx,principal);
+  await g16AuthorityTx(tx,principal.actor.shopId,'ACTIVE');
+  return g16Once(tx,principal,'G16_TRANSFER_RETURN_RECEIVE',key,{id,...body},async()=>{
+    const {header,lines}=await transfer(tx,principal.actor.shopId,id);
+    verifyRevision(header,body.expectedRevision);
+    if(!['DISPATCHED','PARTIALLY_RECEIVED'].includes(header.status))
+      g16Fail('G16_NO_OPEN_REVERSE_TRANSIT');
+    if(body.inspectionEvidence.trim().length<12)
+      g16Fail('G16_RETURN_ORIGIN_EVIDENCE_REQUIRED',422);
+    const src=await g16LocationTx(tx,principal,header.source_location_id,'TRANSFER_RECEIVE');
+    if(src.kind==='QUARANTINE')g16Fail('G16_RETURN_NOT_SALEABLE');
+    mapLines(lines,body.lines);
+    const qtyInputs=body.lines.map(item=>({
+      line:lines.find(l=>l.id===item.lineId)!,
+      qty:positiveBase(item.receivedBackBase)
+    }));
+    await productLocks(tx,principal.actor.shopId,qtyInputs.map(x=>x.line.product_id));
+    await locationLocks(tx,principal.actor.shopId,qtyInputs.map(x=>({
+      productId:x.line.product_id,locationId:src.id,allowOpening:false
+    })));
+    const ev=await event(tx,principal,id,'RETURN_RECEIVE',key,{
+      lines:body.lines,inspectionEvidence:body.inspectionEvidence,
+      sourceLocationId:src.id
+    });
+    for(const item of qtyInputs){
+      const pending=returnPending(item.line);
+      if(item.qty>pending)g16Fail('G16_OVER_RETURN_RECEIPT');
+      await postG16LocationMovementTx(tx,{
+        shopId:principal.actor.shopId,locationId:src.id,
+        productId:item.line.product_id,actorId:principal.actor.id,
+        sourceId:ev,sourceKind:'TRANSFER_RETURN',
+        physicalDelta:BigInt(item.qty),reservedDelta:0n
+      });
+      item.line.return_received_base=String(n(item.line.return_received_base)+item.qty);
+      await tx.query(`UPDATE branch_transfer_lines SET return_received_base=$4
+        WHERE shop_id=$1 AND transfer_id=$2 AND id=$3`,
+        [principal.actor.shopId,id,item.line.id,item.line.return_received_base]);
+    }
+    const status=afterState(lines,header.status);
+    const revision=await updateState(tx,principal.actor.shopId,id,body.expectedRevision,status);
+    await g16Audit(tx,principal,'G16_TRANSFER_RETURN_ORIGIN_RECEIVED',id,{
+      revision,status,sourceLocationId:src.id,lines:body.lines
+    });
+    return {transferId:id,status,revision};
+  });
+}
+export async function g16CancelTransferTx(tx:G16Tx,principal:G16Principal,key:string,
+  id:string,body:{expectedRevision:number;reason:string}){
+  await g16PrincipalTx(tx,principal,true);
+  await g16AuthorityTx(tx,principal.actor.shopId,'ACTIVE');
+  return g16Once(tx,principal,'G16_TRANSFER_CANCEL',key,{id,...body},async()=>{
+    const {header,lines}=await transfer(tx,principal.actor.shopId,id);
+    verifyRevision(header,body.expectedRevision);
+    if(!['REQUESTED','APPROVED'].includes(header.status)||
+      lines.some(l=>n(l.dispatched_base)>0))
+      g16Fail('G16_PHYSICAL_TRANSFER_REQUIRES_REVERSAL');
+    const revision=await updateState(tx,principal.actor.shopId,id,body.expectedRevision,'CANCELLED');
+    await event(tx,principal,id,'CANCEL',key,body);
+    await g16Audit(tx,principal,'G16_TRANSFER_CANCELLED',id,body);
+    return {transferId:id,status:'CANCELLED' as const,revision};
+  });
+}
+/**
+ * Owner can close an unfulfilled approval ONLY as RECONCILIATION_REQUIRED.
+ * Original requested/approved quantities and all physical events remain
+ * immutable; this is not a false RECEIVED/fully-accounted certification.
+ */
+export async function g16ReconcileShortageTx(tx:G16Tx,principal:G16Principal,key:string,
+  id:string,body:{expectedRevision:number;reason:string}){
+  await g16PrincipalTx(tx,principal,true);
+  await g16AuthorityTx(tx,principal.actor.shopId,'ACTIVE');
+  return g16Once(tx,principal,'G16_TRANSFER_RECONCILE',key,{id,...body},async()=>{
+    const {header,lines}=await transfer(tx,principal.actor.shopId,id);
+    verifyRevision(header,body.expectedRevision);
+    if(!['APPROVED','DISPATCHED','PARTIALLY_RECEIVED'].includes(header.status))
+      g16Fail('G16_TRANSFER_NOT_RECONCILABLE');
+    if(body.reason.trim().length<12)g16Fail('G16_SHORTAGE_EVIDENCE_REQUIRED',422);
+    let pendingApproved=0,pendingTransit=0;
+    for(const line of lines){
+      const p=progression(line);
+      pendingApproved+=p.approvedBase-p.dispatchedBase;
+      pendingTransit+=totalTransit(line);
+    }
+    if(pendingApproved<=0||pendingTransit!==0)g16Fail('G16_SHORTAGE_NOT_CLOSED');
+    const revision=await updateState(tx,principal.actor.shopId,id,body.expectedRevision,
+      'RECONCILIATION_REQUIRED');
+    await event(tx,principal,id,'RECONCILE',key,{reason:body.reason,pendingApproved,
+      pendingTransit,originalApprovedPreserved:true});
+    await g16Audit(tx,principal,'G16_TRANSFER_RECONCILIATION_REQUIRED',
+      id,{reason:body.reason,pendingApproved,revision});
+    return {transferId:id,status:'RECONCILIATION_REQUIRED' as const,
+      revision,undeliveredApprovedBase:pendingApproved};
+  });
+}
+export async function g16TransferDetailTx(tx:G16Tx,principal:G16Principal,id:string){
+  await g16PrincipalTx(tx,principal);
+  const info=await transfer(tx,principal.actor.shopId,id,false);
+  await permittedLocations(tx,principal,info.header,'SOURCE','TRANSFER_REQUEST');
+  const events=await tx.query(`SELECT id,action,actor_user_id AS "actorUserId",
+    created_at AS "createdAt",event_detail AS "detail"
+    FROM branch_transfer_events WHERE shop_id=$1 AND transfer_id=$2
+    ORDER BY created_at,id`,[principal.actor.shopId,id]);
+  return {transfer:info.header,
+    lines:info.lines.map(l=>({
+      id:l.id,productId:l.product_id,unitCode:l.unit_code_snapshot,
+      progress:{...progression(l),returnReceivedBase:n(l.return_received_base)},
+      forwardInTransitBase:g16AssertProgress(progression(l)),
+      returnInTransitBase:returnPending(l),inTransitBase:totalTransit(l)
+    })),events:events.rows};
+}
+export async function g16TransfersTx(tx:G16Tx,principal:G16Principal){
+  await g16PrincipalTx(tx,principal);
+  const r=await tx.query(`SELECT t.id,t.status,t.revision::text AS revision,
+      t.requested_at AS "requestedAt",
+      src.code AS "sourceCode",dst.code AS "destinationCode",
+      COALESCE(SUM(l.dispatched_base-l.accepted_base-l.quarantined_base-
+       l.lost_base-l.return_received_base),0)::text AS "inTransitBase"
+    FROM branch_transfers t
+    JOIN inventory_locations src ON src.shop_id=t.shop_id AND src.id=t.source_location_id
+    JOIN inventory_locations dst ON dst.shop_id=t.shop_id AND dst.id=t.destination_location_id
+    LEFT JOIN branch_transfer_lines l ON l.shop_id=t.shop_id AND l.transfer_id=t.id
+    WHERE t.shop_id=$1 AND ($3='OWNER' OR
+      (src.branch_id IS NOT NULL AND EXISTS(
+       SELECT 1 FROM branch_memberships m WHERE m.shop_id=t.shop_id
+        AND m.branch_id=src.branch_id AND m.user_id=$2 AND m.active=true)) OR
+      (dst.branch_id IS NOT NULL AND EXISTS(
+       SELECT 1 FROM branch_memberships m WHERE m.shop_id=t.shop_id
+        AND m.branch_id=dst.branch_id AND m.user_id=$2 AND m.active=true)))
+    GROUP BY t.id,src.code,dst.code ORDER BY t.requested_at DESC LIMIT 100`,
+    [principal.actor.shopId,principal.actor.id,principal.actor.role]);
+  return {transfers:r.rows};
+}
