@@ -5,7 +5,7 @@ import {HttpError} from '../http-error.js';
 import {scopedTx} from '../db.js';
 import {scopedG16Tx} from './g16-db.js';
 import {validKey,type G16Principal} from './g16-common.js';
-import {g16BranchesTx,g16CreateBranchTx,g16UpdateBranchTx,g16GrantTx,
+import {g16BranchesTx,g16CreateBranchTx,g16UpdateBranchTx,g16GrantTx,g16ListGrantsTx,
   g16ListLocationsTx,g16CreateLocationTx,g16StockByLocationTx,g16StageCutoverTx}
   from './g16-authority.js';
 import {g16RequestTransferTx,g16ApproveTransferTx,g16DispatchTransferTx,
@@ -96,6 +96,10 @@ export function registerG16BranchRoutes(app:FastifyInstance):void{
           ['VIEW','SALE','TRANSFER_REQUEST','TRANSFER_APPROVE','TRANSFER_DISPATCH','TRANSFER_RECEIVE','ADMIN']:
           ['VIEW','TRANSFER_REQUEST','TRANSFER_DISPATCH','TRANSFER_RECEIVE']};
     });
+  });
+  app.get('/api/shops/:shopId/branches/:branchId/grants',async request=>{
+    const {shopId:id,branchId:branch}=branchId.parse(request.params),p=await principal(request,id);
+    return scopedTx(id,tx=>g16ListGrantsTx(tx,p,branch));
   });
   app.put('/api/shops/:shopId/branches/:branchId/grants/:userId',async request=>{
     const params=branchId.extend({userId:uuid}).parse(request.params);

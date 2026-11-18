@@ -128,6 +128,15 @@ export async function g16GrantTx(tx:G16Tx,principal:G16Principal,key:string,body
     return {branchId:body.branchId,userId:body.userId,active:body.active,revision};
   });
 }
+export async function g16ListGrantsTx(tx:G16Tx,principal:G16Principal,branchId:string){
+  await g16PrincipalTx(tx,principal,true);
+  await g16BranchTx(tx,principal,branchId,'ADMIN');
+  const rows=await tx.query<{userId:string;active:boolean;revision:string}>(`
+    SELECT user_id AS "userId",active,grant_revision::text AS revision
+    FROM branch_memberships WHERE shop_id=$1 AND branch_id=$2
+    ORDER BY user_id LIMIT 500`,[principal.actor.shopId,branchId]);
+  return {branchId,grants:rows.rows};
+}
 export async function g16ListLocationsTx(tx:G16Tx,principal:G16Principal){
   await g16PrincipalTx(tx,principal);
   const rows=await tx.query(`SELECT l.id,l.branch_id AS "branchId",

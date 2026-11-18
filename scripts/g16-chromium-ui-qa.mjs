@@ -49,6 +49,8 @@ const returns={
       progress:{requestedBase:5,approvedBase:0,dispatchedBase:0,
         acceptedBase:0,quarantinedBase:0,lostBase:0,returnedBase:0}}],
     events:[]},
+  grants:{grants:[{userId:'cccccccc-cccc-4ccc-8ccc-cccccccccccc',active:true,revision:'4'}]},
+  emptyGrants:{grants:[]},
   stock:{stock:[{productId:product,productName:'Test product',
     physicalBase:'20',reservedBase:'2',availableBase:'18'}]},
   report:{authority:{mode:'SHADOW',certified:false},
@@ -82,6 +84,8 @@ async function makePage(role='owner',viewport={width:1280,height:800}){
       :path.endsWith('/inventory-locations')?returns.locations
       :path.endsWith('/inventory-transfers')?returns.transfers
       :path.endsWith('/inventory-transfers/'+transfer)?returns.detail
+      :path.endsWith('/branches/'+branchA+'/grants')?returns.grants
+      :path.endsWith('/branches/'+branchB+'/grants')?returns.emptyGrants
       :path.endsWith('/stock')?returns.stock
       :path.endsWith('/branch-summary')?returns.report:null;
     return route.fulfill({status:answer?200:404,
@@ -117,6 +121,18 @@ try{
     assert.ok(calls.some(call=>call.method==='POST'&&
       call.url.endsWith('/approve')&&call.payload?.expectedRevision===1
       &&call.payload?.lines?.[0]?.approvedBase===5));
+  });
+  await test('owner grant/revoke reads authoritative revision; never requires manual input',async()=>{
+    const form=owner.locator('form').filter({has:owner.getByRole('heading',{name:'ক্যাশিয়ার অ্যাক্সেস'})});
+    await form.getByRole('combobox',{name:'ক্যাশিয়ার'}).selectOption('cccccccc-cccc-4ccc-8ccc-cccccccccccc');
+    await form.getByText('Grant revision: 4 (স্বয়ংক্রিয়)').waitFor();
+    assert.equal(await form.getByRole('textbox',{name:'বর্তমান grant revision'}).count(),0);
+    await form.getByRole('checkbox',{name:'অনুমতি সক্রিয়'}).uncheck();
+    await form.getByRole('button',{name:'Grant / Revoke'}).click();
+    assert.ok(calls.some(call=>call.method==='PUT' &&
+      call.url.endsWith('/branches/'+branchA+'/grants/cccccccc-cccc-4ccc-8ccc-cccccccccccc') &&
+      call.payload?.expectedRevision===4 && call.payload?.active===false &&
+      /^[a-f0-9]{32}$/i.test(call.key??'')));
   });
   await owner.close();
   const cashier=await makePage('cashier');

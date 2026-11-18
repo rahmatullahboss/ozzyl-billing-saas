@@ -20,6 +20,7 @@ type BranchReport={
   unapportionedHistory?:{historicInvoices:string;historicCollections:string;historicRefunds:string};
 };
 type Cashier={id:string;display_name:string;role:string;active:boolean};
+type Grant={userId:string;active:boolean;revision:string};
 type Product={id:string;name:string};
 const number=(value:string)=>Number(value)||0;
 async function requestJson<T>(shopId:string,path:string,method='GET',body?:unknown):Promise<T>{
@@ -48,7 +49,9 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
   const [newBranch,setNewBranch]=useState({code:'',name:''});
   const [newLocation,setNewLocation]=useState({code:'',name:'',kind:'SALEABLE' as Location['kind'],branchId:''});
   const [grantUser,setGrantUser]=useState('');
-  const [grantRevision,setGrantRevision]=useState('0');
+  const [grants,setGrants]=useState<Grant[]>([]);
+  const [grantsLoadedBranch,setGrantsLoadedBranch]=useState('');
+  const [grantsEpoch,setGrantsEpoch]=useState(0);
   const [grantActive,setGrantActive]=useState(true);
   const [sourceLocation,setSourceLocation]=useState('');
   const [destinationLocation,setDestinationLocation]=useState('');
@@ -97,6 +100,18 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
       '/reports/branch-summary?branchId='+selectedBranch)
       .then(x=>{if(live)setReport(x);}).catch(e=>{if(live)setError((e as Error).message);});
     return()=>{live=false;};},[shopId,selectedBranch,transfers]);
+  useEffect(()=>{
+    let live=true;
+    setGrants([]);setGrantsLoadedBranch('');
+    if(owner&&selectedBranch)void requestJson<{grants:Grant[]}>(shopId,
+      '/branches/'+selectedBranch+'/grants')
+      .then(x=>{if(live){setGrants(x.grants);setGrantsLoadedBranch(selectedBranch);}})
+      .catch(e=>{if(live)setError((e as Error).message);});
+    return()=>{live=false;};
+  },[shopId,owner,selectedBranch,grantsEpoch]);
+  useEffect(()=>{
+    setGrantActive(grants.find(g=>g.userId===grantUser)?.active??true);
+  },[grants,grantUser]);
   async function action(fn:()=>Promise<unknown>){
     if(pending)return;
     setPending(true);setError('');setNotice('');
@@ -111,6 +126,8 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
   };
   const name=(id:string)=>locations.find(l=>l.id===id)?.name??'Unknown';
   const transferStatus=detail?.transfer.status??'';
+  const selectedGrant=grants.find(g=>g.userId===grantUser);
+  const grantsReady=!!selectedBranch&&grantsLoadedBranch===selectedBranch;
   const reloading=()=>void action(async()=>{await refresh();});
   const money=(minor:string)=>'৳'+(Number(minor)/100).toLocaleString('en-BD',{minimumFractionDigits:2,maximumFractionDigits:2});
   return <section className="g16-workspace" aria-label="Multi-branch and warehouse management">
@@ -136,18 +153,22 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
           <label>নাম<input value={newBranch.name} onChange={e=>setNewBranch(s=>({...s,name:e.target.value}))} required/></label>
           <button className="primary" disabled={pending}>শাখা তৈরি</button>
         </form>}
-        {owner&&selectedBranch&&<form onSubmit={e=>{e.preventDefault();void action(()=>requestJson(
-          shopId,'/branches/'+selectedBranch+'/grants/'+grantUser,'PUT',{
-            active:grantActive,expectedRevision:inputNumber(grantRevision)
-          }));}}>
+        {owner&&selectedBranch&&<form onSubmit={e=>{e.preventDefault();void action(async()=>{
+          try{
+            await requestJson(shopId,'/branches/'+selectedBranch+'/grants/'+grantUser,'PUT',{
+              active:grantActive,expectedRevision:Number(selectedGrant?.revision??0)
+            });
+          }finally{setGrantsEpoch(epoch=>epoch+1);}
+        });}}>
           <h3>ক্যাশিয়ার অ্যাক্সেস</h3>
           <label>ক্যাশিয়ার<select value={grantUser} onChange={e=>setGrantUser(e.target.value)} required>
             <option value="">নির্বাচন করুন</option>{staff.filter(s=>s.role==='CASHIER'&&s.active).map(s=>
               <option key={s.id} value={s.id}>{s.display_name}</option>)}
           </select></label>
-          <label>বর্তমান grant revision<input inputMode="numeric" value={grantRevision} onChange={e=>setGrantRevision(e.target.value)} required/></label>
+          <p className="g16-muted" aria-live="polite">Grant revision: {grantsReady?(selectedGrant?.revision??'0'):'লোড হচ্ছে'} (স্বয়ংক্রিয়)</p>
           <label><input type="checkbox" checked={grantActive} onChange={e=>setGrantActive(e.target.checked)}/> অনুমতি সক্রিয়</label>
-          <button className="secondary" disabled={pending||!grantUser}>Grant / Revoke</button>
+          <button className="secondary" disabled={pending||!grantsReady||!grantUser||
+            selectedGrant?.active===grantActive||(!selectedGrant&&!grantActive)}>Grant / Revoke</button>
           <p className="g16-muted">Revision পরিবর্তিত হলে stale action বাতিল হবে। প্রতিটি grant/revoke audit হয়।</p>
         </form>}
       </section>
