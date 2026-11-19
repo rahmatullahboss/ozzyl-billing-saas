@@ -34,7 +34,9 @@ GRANT UPDATE(physical_base,reserved_base,revision)
 GRANT INSERT ON public.location_stock_events TO ozzyl_g16_bill_poster;
 GRANT UPDATE(stock_on_hand,updated_at) ON public.catalog_products TO ozzyl_g16_bill_poster;
 GRANT INSERT ON public.stock_movements TO ozzyl_g16_bill_poster;
--- Only provenance columns. Explicitly no financial amount or status grants.
+-- Row-locking SELECT ... FOR SHARE OF invoices / invoice_payments needs
+-- narrow UPDATE privilege; the no-login poster never actually updates these
+-- provenance columns. Finance guards forbid immutable source rewrites.
 GRANT UPDATE(issue_branch_id) ON public.invoices TO ozzyl_g16_bill_poster;
 GRANT UPDATE(source_location_id) ON public.invoice_lines TO ozzyl_g16_bill_poster;
 GRANT UPDATE(collected_branch_id) ON public.invoice_payments TO ozzyl_g16_bill_poster;
@@ -198,9 +200,9 @@ BEGIN
   UPDATE public.invoice_lines SET source_location_id=p_location
     WHERE shop_id=p_shop AND id=p_line AND source_location_id IS NULL;
   IF NOT FOUND THEN RAISE EXCEPTION 'G16_BILL_LOCATION_BIND_RACE' USING ERRCODE='23514'; END IF;
-  UPDATE public.invoices SET issue_branch_id=v_branch
+  PERFORM 1 FROM public.invoices
     WHERE shop_id=p_shop AND id=v_line.invoice_id
-      AND (issue_branch_id IS NULL OR issue_branch_id=v_branch);
+      AND issue_branch_id=v_branch;
   IF NOT FOUND THEN RAISE EXCEPTION 'G16_BILL_BRANCH_MISMATCH' USING ERRCODE='23514'; END IF;
   RETURN v_pieces;
 END $g16post$;
@@ -239,13 +241,9 @@ BEGIN
   SELECT collected_branch_id,xmin::text AS payment_xid INTO v_payment
     FROM public.invoice_payments
     WHERE shop_id=p_shop AND id=p_payment AND invoice_id=p_invoice FOR SHARE;
-  IF NOT FOUND OR v_payment.collected_branch_id IS NOT NULL
+  IF NOT FOUND OR v_payment.collected_branch_id IS DISTINCT FROM v_branch
      OR v_payment.payment_xid<>pg_current_xact_id()::text
   THEN RAISE EXCEPTION 'G16_PAYMENT_SOURCE_MISMATCH' USING ERRCODE='23514'; END IF;
-  UPDATE public.invoice_payments SET collected_branch_id=v_branch
-    WHERE shop_id=p_shop AND id=p_payment AND invoice_id=p_invoice
-      AND collected_branch_id IS NULL;
-  IF NOT FOUND THEN RAISE EXCEPTION 'G16_PAYMENT_BIND_RACE' USING ERRCODE='23514'; END IF;
   RETURN v_branch;
 END $g16payment$;
 REVOKE ALL ON FUNCTION public.g16_stamp_canonical_invoice_payment(
