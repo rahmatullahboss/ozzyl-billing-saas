@@ -2,6 +2,7 @@ import type {G16Tx,G16Principal} from './g16-common.js';
 import {g16PrincipalTx,g16BranchTx,g16LocationTx,g16AuthorityTx,
   g16Fail,g16Once,g16Audit} from './g16-common.js';
 import {g16AssertCutoverEvidence,type G16CutoverEvidence} from '../../shared/g16-branch-warehouse-contract.js';
+import {g16CertifiedOpeningProofTx} from './g16-opening-certification.js';
 
 export async function g16BranchesTx(tx:G16Tx,principal:G16Principal){
   await g16PrincipalTx(tx,principal);
@@ -213,7 +214,7 @@ export async function g16StageCutoverTx(tx:G16Tx,principal:G16Principal,key:stri
         SELECT l.id,l.reserved_pieces::text FROM invoice_lines l
         JOIN invoices i ON i.shop_id=l.shop_id AND i.id=l.invoice_id
         WHERE l.shop_id=$1 AND l.product_id=$2 AND l.reserved_pieces>0
-          AND i.status='POSTED' ORDER BY l.id FOR UPDATE OF l`,
+          AND i.status='POSTED' ORDER BY l.id`,
         [principal.actor.shopId,product.productId]);
       if(open.rows.length!==product.openReservations.length)g16Fail('G16_RESERVATION_LINEAGE_MISSING');
       const byLine=new Map(product.openReservations.map(r=>[r.invoiceLineId,r]));
@@ -228,10 +229,18 @@ export async function g16StageCutoverTx(tx:G16Tx,principal:G16Principal,key:stri
         if(exists.rows[0]?.kind!==loc.kind)g16Fail('G16_UNVERIFIED_LOCATION');
       }
     }
+    // A browser checkbox and owner-supplied SHA are not independent evidence.
+    // Require a second, currently authorized physical witness and verify all
+    // original stock movements again under the locked canonical SKU rows.
+    const revised=Number(authority.rows[0]?.epoch??0)+1;
+    if(evidence.authorityEpoch!==revised)g16Fail('G16_OPENING_EPOCH_STALE');
+    const certified=await g16CertifiedOpeningProofTx(tx,principal.actor.shopId,revised,evidence);
+    if(certified.physicalCountEvidenceDigest!==evidence.physicalCountEvidenceDigest||
+       certified.sourceEventWatermark!==evidence.sourceEventWatermark)
+      g16Fail('G16_OPENING_SOURCE_ATTESTATION_MISMATCH');
     const id=principal.actor.shopId;
     // Evidence is recorded, but no location stock created and no writer
     // switched; a retry of legacy inventory after this stage remains legal.
-    const revised=Number(authority.rows[0]?.epoch??0)+1;
     await tx.query(`INSERT INTO g16_shop_authority(
       shop_id,mode,epoch,source_watermark,count_digest,approved_by,approved_at)
       VALUES($1,'SHADOW',$2,$3,$4,$5,now())

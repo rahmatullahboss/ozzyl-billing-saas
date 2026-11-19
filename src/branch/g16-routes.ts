@@ -13,6 +13,8 @@ import {g16RequestTransferTx,g16ApproveTransferTx,g16DispatchTransferTx,
   from './g16-transfers.js';
 import {g16BranchSummaryTx} from './g16-reports.js';
 import {g16PrincipalTx,g16BranchTx} from './g16-common.js';
+import {g16RecordOpeningCountTx,g16WitnessOpeningCountTx,g16OpeningPreviewTx}
+  from './g16-opening-certification.js';
 import type {G16CutoverEvidence} from '../../shared/g16-branch-warehouse-contract.js';
 
 const uuid=z.string().uuid();
@@ -25,6 +27,11 @@ const shopId=z.object({shopId:uuid});
 const branchId=shopId.extend({branchId:uuid});
 const locationId=shopId.extend({locationId:uuid});
 const transferId=shopId.extend({transferId:uuid});
+const countId=shopId.extend({countId:uuid});
+const sha256=z.string().regex(/^[a-f0-9]{64}$/);
+const openingCountInput=z.strictObject({productId:uuid,locationId:uuid,
+  countedBase:nonnegative,photoEvidenceDigest:sha256});
+const openingWitnessInput=z.strictObject({countedBase:nonnegative,evidenceDigest:sha256});
 const branchInput=z.strictObject({code:bCode,name:z.string().trim().min(2).max(120)});
 const branchPatch=z.strictObject({name:z.string().trim().min(2).max(120).optional(),
   active:z.boolean().optional(),expectedRevision:revision});
@@ -121,6 +128,24 @@ export function registerG16BranchRoutes(app:FastifyInstance):void{
   app.get('/api/shops/:shopId/inventory-locations/:locationId/stock',async request=>{
     const {shopId:id,locationId:loc}=locationId.parse(request.params),p=await principal(request,id);
     return scopedTx(id,tx=>g16StockByLocationTx(tx,p,loc));
+  });
+  // Append-only two-person physical count evidence; never moves inventory.
+  app.post('/api/shops/:shopId/inventory-cutover/opening-counts',async request=>{
+    const {shopId:id}=shopId.parse(request.params),p=await principal(request,id);
+    const body=openingCountInput.parse(request.body);
+    const key=validKey(request.headers['idempotency-key']);
+    return scopedG16Tx(id,tx=>g16RecordOpeningCountTx(tx,p,key,body));
+  });
+  app.post('/api/shops/:shopId/inventory-cutover/opening-counts/:countId/witness',async request=>{
+    const {shopId:id,countId:count}=countId.parse(request.params),p=await principal(request,id);
+    const body=openingWitnessInput.parse(request.body);
+    const key=validKey(request.headers['idempotency-key']);
+    return scopedG16Tx(id,tx=>g16WitnessOpeningCountTx(tx,p,key,count,body));
+  });
+  app.post('/api/shops/:shopId/inventory-cutover/opening-proof',async request=>{
+    const {shopId:id}=shopId.parse(request.params),p=await principal(request,id);
+    const body=cutoverInput.parse(request.body) as G16CutoverEvidence;
+    return scopedG16Tx(id,tx=>g16OpeningPreviewTx(tx,p,body));
   });
   app.post('/api/shops/:shopId/inventory-cutover/shadow',async request=>{
     const {shopId:id}=shopId.parse(request.params),p=await principal(request,id);
