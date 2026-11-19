@@ -139,12 +139,22 @@ export async function allocateSaleSerials(
  if(!parent.rowCount)invalid('SERIAL_INVOICE_LINE_MISMATCH');
  const physical=serialPhysicalPieceCount(parent.rows[0],quantity);
  const list=verifySerialBatch(serials,physical);
+  // Pack membership checks stay inside the original invoice transaction.
+  const packTable=await tx.query<{installed:boolean}>(`
+    SELECT to_regclass('public.electronics_serial_pack_memberships') IS NOT NULL AS installed`);
+  const packedPredicate=packTable.rows[0]?.installed===true
+    ? `AND NOT EXISTS(
+        SELECT 1 FROM electronics_serial_pack_memberships m
+        WHERE m.shop_id=electronics_serial_units.shop_id
+          AND m.unit_id=electronics_serial_units.id AND m.box_id IS NOT NULL)`
+    : '';
  const ids:string[]=[];
  for(const serial of list){
    const next=trackedDelivery?'ALLOCATED':'DELIVERED';
    const r=await tx.query<{id:string}>(`UPDATE electronics_serial_units
       SET state=$4,invoice_line_id=$5,changed_at=clock_timestamp()
       WHERE shop_id=$1 AND product_id=$2 AND serial_key=$3 AND state='AVAILABLE'
+         ${packedPredicate}
       RETURNING id`,[shopId,productId,serial,next,invoiceLineId]);
    if(r.rowCount!==1)invalid('SERIAL_UNAVAILABLE','Serial unavailable or already sold');
    const id=r.rows[0].id;

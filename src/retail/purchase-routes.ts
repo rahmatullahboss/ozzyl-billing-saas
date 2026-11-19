@@ -16,6 +16,7 @@ import {
 import type {UnitCode} from '../../shared/quantity-units.js';
 import {planPurchaseReceiptQuantity} from '../../shared/purchase-receiving-quantity.js';
 import {captureSerialsInReceipt,SerialIntegrityError} from '../electronics-serial-domain.js';
+import {capturePhysicalSerialPackReceiptTx} from '../commerce/serial-physical-pack-persistence.js';
 import {planSupplierReturnCredit} from '../../shared/supplier-return-credit.js';
 import {remainingSupplierRefund,checkedSupplierMoney} from '../../shared/supplier-paid-return.js';
 import {planSupplierPaidReturnAllocation} from '../../shared/supplier-paid-return-allocation.js';
@@ -230,7 +231,7 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
     const actor=await ownerRequest(request,shopId,true);
     const body=purchaseReceiptInput.parse(request.body),key=methodKey(request);
     const serialEnabled=commerceDeploymentEnabled('SERIAL_TRACKING','server',process.env);
-    if(!serialEnabled&&body.lines.some(line=>line.serialNumbers?.length))
+    if(!serialEnabled&&body.lines.some(line=>line.serialNumbers?.length||line.physicalPack))
       fail(409,'SERIAL_FEATURE_DISABLED','Serial intake is not active');
     if(new Set(body.lines.map(x=>x.purchaseOrderLineId)).size!==body.lines.length)
       fail(422,'DUPLICATE_RECEIPT_LINE','একই Purchase Line একবারের বেশি দেওয়া যাবে না');
@@ -246,9 +247,16 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
         fail(409,'IDEMPOTENCY_MISMATCH','একই receipt request ID-তে ভিন্ন তথ্য');
       if(idem.rows[0].response_json)return {...idem.rows[0].response_json,replayed:true};
       const g16=await resolveG16ReceivingTx(tx,shopId,body.destinationLocationId);
+      // Physical serial pack location must be bound to the original G16 GRN
+      // source, never inferred from user input or a default branch.
+      if(body.lines.some(line=>line.physicalPack)&&
+        (!g16||body.lines.some(line=>line.physicalPack&&
+          line.physicalPack.locationId!==g16.locationId)))
+        fail(409,'SERIAL_PACK_ORIGINAL_LOCATION_REQUIRED',
+          'Exact original GRN location source required for physical packs');
       const g16SessionHash=request.cookies[cookieName]
         ?sessionTokenHash(request.cookies[cookieName]!):null;
-      if(serialEnabled&&body.lines.some(line=>line.serialNumbers?.length))
+      if(serialEnabled&&body.lines.some(line=>line.serialNumbers?.length||line.physicalPack))
          await requireShopCommerceCapability(tx,shopId,'SERIAL_TRACKING');
        const order=await tx.query('SELECT status,supplier_id FROM purchase_orders WHERE shop_id=$1 AND id=$2 FOR UPDATE',
         [shopId,orderId]);
@@ -399,6 +407,11 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
           try{
             await captureSerialsInReceipt(tx,shopId,line.product_id,received.rows[0].id,
               plan.receivedBaseUnits,input.serialNumbers??[],actor.id);
+             if(input.physicalPack){
+               await capturePhysicalSerialPackReceiptTx(
+                 tx,shopId,line.product_id,received.rows[0].id,
+                 input.serialNumbers??[],input.physicalPack,actor.id);
+             }
           }catch(e){
             if(e instanceof SerialIntegrityError)fail(409,e.code,e.message);
             throw e;

@@ -7,6 +7,9 @@ import {HttpError} from '../http-error.js';
 import {executePhysicalPackCommand,PackCommandError,
   type CanonicalLossWriter} from './mus03-pack-transactions.js';
 import {assertPhysicalPackWriterSafeTx} from './mus03-pack-safety.js';
+import {executePersistedSerialPackOperationTx} from './serial-physical-pack-persistence.js';
+import {SerialIntegrityError} from '../electronics-serial-domain.js';
+import {SerialPackInvariantError} from '../../shared/serial-physical-pack-plan.js';
 
 const uuid=z.string().uuid();
 const params=z.strictObject({shopId:uuid,productId:uuid});
@@ -15,10 +18,19 @@ const setup=z.strictObject({
   sellingUnitId:uuid,sealedPackCount:z.string().regex(/^(0|[1-9][0-9]{0,9})$/),
   reason:z.string().trim().min(8).max(240)
 });
-const action=z.strictObject({
+const legacyPackAction=z.strictObject({
   kind:z.enum(['OPEN','REPACK','PACKAGING_DAMAGED','DAMAGE_STOCK','EXPIRE','REVERSE']),
   packCount:positive,reason:z.string().trim().min(8).max(240),originalEventId:uuid.optional()
 });
+const physicalPackBase={containerId:uuid,locationId:uuid,
+  reason:z.string().trim().min(8).max(240)};
+const physicalPackAction=z.discriminatedUnion('kind',[
+  z.strictObject({...physicalPackBase,kind:z.literal('OPEN_CARTON')}),
+  z.strictObject({...physicalPackBase,kind:z.literal('OPEN_BOX')}),
+  z.strictObject({...physicalPackBase,kind:z.literal('REPACK_BOX'),unitIds:z.array(uuid).min(1).max(500)}),
+  z.strictObject({...physicalPackBase,kind:z.literal('REPACK_CARTON'),boxIds:z.array(uuid).min(1).max(500)})
+]);
+const action=z.union([legacyPackAction,physicalPackAction]);
 const fail=(status:number,code:string,message:string):never=>{
   throw new HttpError(status,code,message);
 };
@@ -155,7 +167,32 @@ export async function registerPhysicalPackRoutes(app:FastifyInstance){
       const actor=await verifyOwner(request,x.shopId);
       const key=idempotency(request);
       try{
-        const saved=await scopedTx(x.shopId,async tx=>{
+        if(body.kind==='OPEN_CARTON'||body.kind==='OPEN_BOX'||
+             body.kind==='REPACK_BOX'||body.kind==='REPACK_CARTON'){
+             const operation=body.kind==='REPACK_BOX'
+               ? {kind:'REPACK_BOX' as const,containerId:body.containerId,unitIds:body.unitIds}
+               : body.kind==='REPACK_CARTON'
+                 ? {kind:'REPACK_CARTON' as const,containerId:body.containerId,boxIds:body.boxIds}
+                 : body.kind==='OPEN_CARTON'
+                   ? {kind:'OPEN_CARTON' as const,containerId:body.containerId}
+                   : {kind:'OPEN_BOX' as const,containerId:body.containerId};
+             const persisted=await scopedTx(x.shopId,async tx=>{
+               const outcome=await executePersistedSerialPackOperationTx(tx,actor,x.productId,{
+                 ...operation,locationId:body.locationId,idempotencyKey:key
+               });
+               if(!outcome.replayed)await tx.query(
+                 `INSERT INTO audit_events(shop_id,user_id,action,target_id,detail)
+                   VALUES($1,$2,'SERIAL_PHYSICAL_PACK_OPERATION',$3,$4::jsonb)`,
+                 [x.shopId,actor.id,x.productId,JSON.stringify({
+                   eventId:outcome.eventId,kind:body.kind,locationId:body.locationId,
+                   affectedUnitIds:outcome.plan.affectedUnitIds,reason:body.reason,
+                   stockBaseDelta:'0'
+                 })]);
+               return outcome;
+             });
+             reply.code(persisted.replayed?200:201);return persisted;
+           }
+           const saved=await scopedTx(x.shopId,async tx=>{
           const outcome=await executePhysicalPackCommand(tx,actor,{
             productId:x.productId,kind:body.kind,packCount:body.packCount,
             reason:body.reason,idempotencyKey:key,originalEventId:body.originalEventId
@@ -172,6 +209,8 @@ export async function registerPhysicalPackRoutes(app:FastifyInstance){
         reply.code(saved.replayed?200:201);return saved;
       }catch(error){
         if(error instanceof PackCommandError)throw new HttpError(error.statusCode,error.code,error.code);
+         if(error instanceof SerialIntegrityError)throw new HttpError(409,error.code,error.code);
+         if(error instanceof SerialPackInvariantError)throw new HttpError(409,error.code,error.code);
         if(error instanceof RangeError)throw new HttpError(422,error.message,error.message);
         throw error;
       }

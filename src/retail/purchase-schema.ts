@@ -53,6 +53,22 @@ export function purchaseLineAmounts(item:z.infer<typeof purchaseDraftLine>,unitC
   return {...converted,lineTotalMinor:Number(total)};
 }
 
+const physicalSerialBox=z.strictObject({
+  id:z.string().uuid(),
+  serialNumbers:z.array(z.string().trim().min(4).max(120)).min(1).max(500)
+});
+const explicitSerialPackReceipt=z.strictObject({
+  locationId:z.string().uuid(),
+  batchKey:z.string().trim().max(120).nullable().optional(),
+  expiryDate:z.iso.date().nullable().optional(),
+  cartons:z.array(z.strictObject({
+    id:z.string().uuid(),boxes:z.array(physicalSerialBox).min(1).max(500)
+  })).max(100),
+  boxes:z.array(physicalSerialBox).max(500),
+  looseSerialNumbers:z.array(z.string().trim().min(4).max(120)).max(500)
+});
+
+/** A physical pack map is admitted only with exact original serials on a GRN. */
 /** A goods receipt records ACTUAL packs arrived, not all ordered packs. */
 export const purchaseReceiptInput=z.object({
   reference:z.string().trim().min(1).max(100).nullable().default(null),
@@ -68,7 +84,8 @@ export const purchaseReceiptInput=z.object({
       expiresOn:z.iso.date(),
       sourceReference:z.string().trim().min(8).max(160)
     }).optional(),
-    serialNumbers:z.array(z.string().trim().min(4).max(120)).max(500).optional()
+    serialNumbers:z.array(z.string().trim().min(4).max(120)).max(500).optional(),
+    physicalPack:explicitSerialPackReceipt.optional()
   }).strict()).min(1).max(50)
 }).strict();
 
