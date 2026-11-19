@@ -78,14 +78,50 @@ async function permittedLocations(tx:G16Tx,principal:G16Principal,head:G16Transf
   });
   return {source,dest};
 }
+/**
+ * Every G16 movement must conserve the existing shop-wide canonical balance.
+ * Both the SKU row and transfer rows are read after acquiring the SKU lock.
+ * Other G16 stock writers take that same lock; legacy writers remain fenced
+ * while the shop authority is ACTIVE. No opening stock is inferred here.
+ */
+async function assertShopConservationTx(tx:G16Tx,shopId:string,productId:string){
+  const canonical=await tx.query<{stock_on_hand:string;reserved_pieces:string}>(`
+    SELECT stock_on_hand::text,reserved_pieces::text
+    FROM catalog_products WHERE shop_id=$1 AND id=$2`,[shopId,productId]);
+  if(canonical.rowCount!==1)g16Fail('G16_PRODUCT_NOT_FOUND');
+  const locations=await tx.query<{physical:string;reserved:string;rows:string}>(`
+    SELECT COALESCE(SUM(physical_base),0)::text AS physical,
+      COALESCE(SUM(reserved_base),0)::text AS reserved,
+      COUNT(*)::text AS rows FROM location_stock
+    WHERE shop_id=$1 AND product_id=$2`,[shopId,productId]);
+  const transit=await tx.query<{pending:string;rows:string}>(`
+    SELECT COALESCE(SUM(dispatched_base-accepted_base-quarantined_base-
+      lost_base-return_received_base),0)::text AS pending,
+      COUNT(*)::text AS rows FROM branch_transfer_lines
+    WHERE shop_id=$1 AND product_id=$2`,[shopId,productId]);
+  const loc=locations.rows[0],movement=transit.rows[0],shop=canonical.rows[0];
+  if(!loc||!movement||BigInt(loc.rows)===0n)
+    g16Fail('G16_OPENING_LOCATION_UNPROVEN');
+  const pending=BigInt(movement.pending);
+  if(pending<0n||BigInt(loc.reserved)>BigInt(loc.physical)||
+     BigInt(loc.reserved)!==BigInt(shop.reserved_pieces)||
+     BigInt(loc.physical)+pending!==BigInt(shop.stock_on_hand))
+    g16Fail('G16_SHOP_LOCATION_CONSERVATION_MISMATCH');
+}
 async function productLocks(tx:G16Tx,shopId:string,productIds:string[]){
-  for(const id of [...new Set(productIds)].sort()){
+  const sorted=[...new Set(productIds)].sort();
+  for(const id of sorted){
     const r=await tx.query<{id:string;track_stock:boolean;active:boolean;unit_code:string}>(`
       SELECT id,track_stock,active,unit_code FROM catalog_products
       WHERE shop_id=$1 AND id=$2 FOR UPDATE`,[shopId,id]);
     if(!r.rows[0]?.track_stock||!r.rows[0]?.active)
       g16Fail('G16_TRACKED_ACTIVE_PRODUCT_REQUIRED');
   }
+  for(const id of sorted)await assertShopConservationTx(tx,shopId,id);
+}
+async function assertProductsConservedTx(tx:G16Tx,shopId:string,productIds:string[]){
+  for(const id of [...new Set(productIds)].sort())
+    await assertShopConservationTx(tx,shopId,id);
 }
 async function locationLocks(tx:G16Tx,shopId:string,locations:{
   productId:string;locationId:string;allowOpening:boolean
@@ -229,6 +265,8 @@ export async function g16DispatchTransferTx(tx:G16Tx,principal:G16Principal,key:
         WHERE shop_id=$1 AND transfer_id=$2 AND id=$3`,
         [principal.actor.shopId,id,line.id,line.dispatched_base]);
     }
+    await assertProductsConservedTx(tx,principal.actor.shopId,
+      body.lines.map(x=>lines.find(l=>l.id===x.lineId)!.product_id));
     const status=afterState(lines,header.status);
     const revision=await updateState(tx,principal.actor.shopId,id,body.expectedRevision,status);
     await g16Audit(tx,principal,'G16_TRANSFER_DISPATCHED',id,{revision,lines:body.lines});
@@ -312,6 +350,7 @@ export async function g16ReceiveTransferTx(tx:G16Tx,principal:G16Principal,key:s
         [principal.actor.shopId,id,line.id,line.accepted_base,
          line.quarantined_base,line.lost_base,line.returned_base]);
     }
+    await assertProductsConservedTx(tx,principal.actor.shopId,ids);
     const status=afterState(lines,header.status);
     const revision=await updateState(tx,principal.actor.shopId,id,body.expectedRevision,status);
     await g16Audit(tx,principal,'G16_TRANSFER_RECEIVED',id,{revision,status,
@@ -367,6 +406,8 @@ export async function g16ReceiveReturnAtOriginTx(
         WHERE shop_id=$1 AND transfer_id=$2 AND id=$3`,
         [principal.actor.shopId,id,item.line.id,item.line.return_received_base]);
     }
+    await assertProductsConservedTx(tx,principal.actor.shopId,
+      qtyInputs.map(x=>x.line.product_id));
     const status=afterState(lines,header.status);
     const revision=await updateState(tx,principal.actor.shopId,id,body.expectedRevision,status);
     await g16Audit(tx,principal,'G16_TRANSFER_RETURN_ORIGIN_RECEIVED',id,{
