@@ -20,9 +20,9 @@
 - Shared Vite + Fastify build and `cap sync android`: PASS.
 - Static source contract checks for history scope, Google nonce and cookie path: 3/3 PASS.
 - Android release package configuration preflight: PASS; this does *not* certify login or device behavior.
-- Native Java compilation was attempted, but the isolated server workspace has no configured Android SDK. Android Java/Gradle compile and real-device Google account acceptance remain **UNVERIFIED**.
+- Initial attempt did not set `ANDROID_HOME` and therefore failed. Historical Android build environment uses `ANDROID_HOME=/opt/android-sdk`, `JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64`. With those explicitly set and Gradle dependency resolution online, `:app:compileDebugJavaWithJavac` PASS (68 tasks) and `:app:assembleDebug` PASS (112 tasks). Debug APK generated at `android/app/build/outputs/apk/debug/app-debug.apk`; SHA-256 `cd832bd81a19d808f413b12fb94de091bcf78316a7864c5ad9419b9b8c662f3a`. Real-device Google account acceptance remains **UNVERIFIED**.
 - PostgreSQL runtime cross-tenant/permission acceptance must run against a disposable, isolated PG instance before release. Do not aim QA tests at production.
-- **Release HOLD**: no production API or signed APK deployment until native compilation, isolated authenticated PG/API QA, Google account + OAuth cert fingerprint, and owner-relevant release acceptance pass.
+- **Release HOLD**: the debug APK is a developer build, not a signed production release. No production API or signed APK deployment until isolated authenticated PG/API QA, real-device Google sign-in + OAuth cert fingerprint, and owner-relevant release acceptance pass.
 
 ## Recommended independent acceptance
 
