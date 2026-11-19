@@ -19,11 +19,11 @@ if (process.env.NODE_ENV==='production' ||
   throw Error('SEC_P0_REFUSE_AMBIGUOUS_OR_PRODUCTION_DB');
 }
 const owner=new pg.Client({
-  connectionString:'postgres://postgres@127.0.0.1:55729/g16qa',
+  connectionString:'postgres://postgres@127.0.0.1:55718/g16qa',
   connectionTimeoutMillis:2500
 });
 const app=new pg.Client({
-  connectionString:'postgres://ozzyl_app@127.0.0.1:55729/g16qa',
+  connectionString:'postgres://ozzyl_app@127.0.0.1:55718/g16qa',
   connectionTimeoutMillis:2500
 });
 const tables=[
