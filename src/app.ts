@@ -92,7 +92,7 @@ import {SMART_SCAN_CODE} from '../shared/smart-pack-contract.js';
 import {registerCashShiftRoutes} from './retail/cash-shift-routes.js';
 import {registerG13ReconciliationRoutes} from './retail/g13-reconciliation-routes.js';
 import {registerG16BranchRoutes} from './branch/g16-routes.js';
-import {maybePostG16ImmediateSaleTx,stampG16OriginalPaymentTx} from './branch/g16-immediate-sale.js';
+import {maybePostG16ImmediateSaleTx,stampG16OriginalPaymentTx,prepareG16ImmediateFinanceSourceTx} from './branch/g16-immediate-sale.js';
 import {registerMedicineLookupRoutes} from './pharmacy/medicine-lookup-routes.js';
 import {attributePostedCashPayment} from './retail/cash-shift-repository.js';
 import {TaxConfirmationSchema} from './retail/tax-schema.js';
@@ -1663,9 +1663,16 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
         :quoteTax(finalDiscount.netSubtotalMinor,{enabled:false,rateBps:0,version:'0'});
       if(!taxQaActivationAvailable())confirmTaxQuote(taxQuote,body.taxConfirmation);
       if(paymentsTotal!==BigInt(taxQuote.totalMinor))bad('PAYMENT_MISMATCH','বিলের মোট ও পরিশোধের পরিমাণ সমান নয়',422);
+      const g16Source=await prepareG16ImmediateFinanceSourceTx(tx,shopId,actor,
+        request.cookies[cookieName]?sessionTokenHash(request.cookies[cookieName]!):null,
+        body.sourceLocationId);
       const seq=await tx.query('INSERT INTO invoice_sequences(shop_id,last_number) VALUES($1,1) ON CONFLICT(shop_id) DO UPDATE SET last_number=invoice_sequences.last_number+1 RETURNING last_number',[shopId]);
       const no=seq.rows[0].last_number;
-      const inv=await tx.query('INSERT INTO invoices(shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,discount_minor,discount_mode,discount_rate_bps,customer_id,customer_name,customer_phone,customer_address) VALUES($1,$2,$3,$4,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id,created_at',[shopId,no,actor.id,taxQuote.totalMinor,finalDiscount.discountMinor,finalDiscount.discountMode,finalDiscount.discountRateBps,customer?.id??null,customer?.name??null,customer?.phone??null,customer?.address??null]);
+      const invoiceValues=[shopId,no,actor.id,taxQuote.totalMinor,finalDiscount.discountMinor,finalDiscount.discountMode,finalDiscount.discountRateBps,customer?.id??null,customer?.name??null,customer?.phone??null,customer?.address??null];
+      const inv=await tx.query(g16Source
+        ?'INSERT INTO invoices(shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,discount_minor,discount_mode,discount_rate_bps,customer_id,customer_name,customer_phone,customer_address,issue_branch_id) VALUES($1,$2,$3,$4,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id,created_at'
+        :'INSERT INTO invoices(shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,discount_minor,discount_mode,discount_rate_bps,customer_id,customer_name,customer_phone,customer_address) VALUES($1,$2,$3,$4,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id,created_at',
+        g16Source?[...invoiceValues,g16Source.branchId]:invoiceValues);
       const billId=inv.rows[0].id;
       for(const bundle of expansion.groups){
         await tx.query(
@@ -1764,10 +1771,12 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       }
       if(taxQuote.enabled)await persistInvoiceTaxSnapshot(tx,shopId,billId,taxQuote);
       for (const payment of body.payments) {
+        const paymentValues=[shopId,billId,payment.method,payment.amountMinor];
         const saved=await tx.query(
-          'INSERT INTO invoice_payments(shop_id,invoice_id,method,amount_minor) VALUES($1,$2,$3,$4) RETURNING id',
-          [shopId,billId,payment.method,payment.amountMinor]
-        );
+          g16Source
+            ?'INSERT INTO invoice_payments(shop_id,invoice_id,method,amount_minor,collected_branch_id) VALUES($1,$2,$3,$4,$5) RETURNING id'
+            :'INSERT INTO invoice_payments(shop_id,invoice_id,method,amount_minor) VALUES($1,$2,$3,$4) RETURNING id',
+          g16Source?[...paymentValues,g16Source.branchId]:paymentValues);
         await stampG16OriginalPaymentTx(tx,shopId,saved.rows[0].id,g16Context);
         if(payment.method==='CASH'&&payment.amountMinor>0)
           await attributePostedCashPayment(tx,shopId,actor.id,saved.rows[0].id,payment.amountMinor,'CASH_SALE');

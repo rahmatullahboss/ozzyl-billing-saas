@@ -1,4 +1,6 @@
 import type {PoolClient} from 'pg';
+import {HttpError} from '../http-error.js';
+import {g16RuntimeEnabled} from '../branch/g16-immediate-sale.js';
 
 /**
  * This is called INSIDE the original invoice/payment transaction. It never
@@ -12,8 +14,19 @@ export async function attributePostedCashPayment(
   const amount=BigInt(amountMinor);
   if(amount<=0n)return {shiftId:null,unassigned:false};
   if(amount>BigInt(Number.MAX_SAFE_INTEGER))throw new RangeError('cash amount exceeds safe bounds');
-  const shift=await tx.query<{id:string}>(
-    "SELECT id FROM cash_shifts WHERE shop_id=$1 AND cashier_user_id=$2 AND status='OPEN' FOR UPDATE",
+  const active= g16RuntimeEnabled() && (await tx.query<{mode:string}>(
+    'SELECT mode FROM g16_shop_authority WHERE shop_id=$1',[shopId])).rows[0]?.mode==='ACTIVE';
+  // The original posted payment, not the UI or invoice issue branch, owns
+  // actual cash-collection attribution.
+  const eventBranch=active?(await tx.query<{collected_branch_id:string|null}>(`
+    SELECT collected_branch_id FROM invoice_payments
+    WHERE shop_id=$1 AND id=$2`,[shopId,paymentId])).rows[0]?.collected_branch_id:null;
+  if(active&&!eventBranch)throw new HttpError(409,'G16_CASH_PAYMENT_BRANCH_REQUIRED',
+    'G16: collected branch is required for cash drawer attribution');
+  const shift=await tx.query<{id:string;branch_id?:string|null}>(
+    active
+      ?"SELECT id,branch_id FROM cash_shifts WHERE shop_id=$1 AND cashier_user_id=$2 AND status='OPEN' FOR UPDATE"
+      :"SELECT id FROM cash_shifts WHERE shop_id=$1 AND cashier_user_id=$2 AND status='OPEN' FOR UPDATE",
     [shopId,cashierUserId]);
   if(!shift.rowCount){
     // Cash Shift is opt-in. No extra audit write for a cashier who has never
@@ -27,13 +40,20 @@ export async function attributePostedCashPayment(
     await tx.query(`INSERT INTO audit_events(shop_id,user_id,action,target_id,detail)
       VALUES($1,$2,'CASH_DRAWER_UNASSIGNED',$3,$4::jsonb)`,
       [shopId,cashierUserId,paymentId,JSON.stringify({kind,amountMinor:amount.toString(),
-        reason:'NO_OPEN_CASH_SHIFT',recordedOnly:true})]);
+        branchId:eventBranch??null,reason:'NO_OPEN_CASH_SHIFT',recordedOnly:true})]);
     return {shiftId:null,unassigned:true};
   }
   const shiftId=shift.rows[0].id;
-  await tx.query(`INSERT INTO cash_drawer_events(
-    shop_id,shift_id,cashier_user_id,actor_user_id,event_kind,amount_minor,invoice_payment_id)
-    VALUES($1,$2,$3,$3,$4,$5,$6)`,
-    [shopId,shiftId,cashierUserId,kind,amount.toString(),paymentId]);
+  if(active&&shift.rows[0].branch_id!==eventBranch)
+    throw new HttpError(409,'G16_CASH_SHIFT_BRANCH_MISMATCH',
+      'G16: collection branch and open cash drawer branch differ');
+  await tx.query(active?`INSERT INTO cash_drawer_events(
+    shop_id,shift_id,cashier_user_id,actor_user_id,event_kind,amount_minor,
+    invoice_payment_id,branch_id) VALUES($1,$2,$3,$3,$4,$5,$6,$7)`
+    :`INSERT INTO cash_drawer_events(
+    shop_id,shift_id,cashier_user_id,actor_user_id,event_kind,amount_minor,
+    invoice_payment_id) VALUES($1,$2,$3,$3,$4,$5,$6)`,
+    active?[shopId,shiftId,cashierUserId,kind,amount.toString(),paymentId,eventBranch]
+      :[shopId,shiftId,cashierUserId,kind,amount.toString(),paymentId]);
   return {shiftId,unassigned:false};
 }

@@ -2,7 +2,9 @@ import type {FastifyInstance,FastifyRequest} from 'fastify';
 import type {PoolClient} from 'pg';
 import {createHash} from 'node:crypto';
 import {z} from 'zod';
-import {actorFromRequest,shopActor,activeSubscription,type ShopActor} from '../auth.js';
+import {actorFromRequest,shopActor,activeSubscription,cookieName,sessionTokenHash,type ShopActor} from '../auth.js';
+import {g16RuntimeEnabled} from '../branch/g16-immediate-sale.js';
+import {g16PrincipalTx,g16BranchTx} from '../branch/g16-common.js';
 import {scopedTx} from '../db.js';
 import {HttpError} from '../http-error.js';
 import {calculateCashShiftReconciliation} from '../../shared/cash-shift-reconciliation.js';
@@ -14,7 +16,7 @@ const fail=(status:number,code:string,message:string):never=>{
 const amount=z.string().regex(/^(?:0|[1-9][0-9]*)$/)
   .refine(raw=>BigInt(raw)<=BigInt(Number.MAX_SAFE_INTEGER),'টাকার পরিমাণ সীমা ছাড়িয়েছে');
 const positiveAmount=amount.refine(raw=>BigInt(raw)>0n,'শূন্য টাকা নয়');
-const opening=z.strictObject({openingFloatMinor:amount});
+const opening=z.strictObject({openingFloatMinor:amount,branchId:z.string().uuid().optional()});
 const closing=z.strictObject({countedCashMinor:amount,closingNote:z.string().trim().min(5).max(300)});
 const adjustment=z.strictObject({
   kind:z.enum(['CASH_TOPUP','CASH_PAID_OUT']),
@@ -44,6 +46,26 @@ async function recheck(tx:PoolClient,actor:ShopActor,write:boolean){
   if(write&&(x.subscription_disabled_at||
       (x.subscription_mode!=='ONGOING'&&new Date(x.active_until).getTime()<=Date.now())))
     fail(403,'SUBSCRIPTION_EXPIRED','সাবস্ক্রিপশন শেষ');
+}
+async function resolveActiveShiftBranch(tx:PoolClient,request:FastifyRequest,
+  actor:ShopActor,branchId:string|undefined):Promise<string|null>{
+  if(!g16RuntimeEnabled()){
+    if(branchId)fail(403,'G16_BRANCH_RUNTIME_DISABLED','শাখা নির্বাচন এখন বন্ধ');
+    return null;
+  }
+  const authority=await tx.query<{mode:string}>('SELECT mode FROM g16_shop_authority WHERE shop_id=$1',
+    [actor.shopId]);
+  if(authority.rows[0]?.mode!=='ACTIVE'){
+    if(branchId)fail(409,'G16_BRANCH_NOT_ACTIVE','শাখার Cash Shift এখনও সক্রিয় নয়');
+    return null;
+  }
+  if(!branchId)fail(422,'G16_SHIFT_BRANCH_REQUIRED','ক্যাশ শিফটের শাখা নির্বাচন করুন');
+  const token=request.cookies[cookieName];
+  if(!token)fail(401,'NOT_AUTHENTICATED','লগইন করুন');
+  const principal={actor,sessionHash:sessionTokenHash(token!)};
+  await g16PrincipalTx(tx,principal);
+  await g16BranchTx(tx,principal,branchId!,'SALE');
+  return branchId!;
 }
 async function audit(tx:PoolClient,actor:ShopActor,action:string,id:string,detail:unknown){
   await tx.query(`INSERT INTO audit_events(shop_id,user_id,action,target_id,detail)
@@ -104,6 +126,7 @@ async function shiftDetail(tx:PoolClient,actor:ShopActor,id:string,lock=false){
     collected_cash_minor::text AS "collectedCashMinor",
     cash_refunds_minor::text AS "cashRefundsMinor",
     cash_paid_out_minor::text AS "cashPaidOutMinor",cash_topups_minor::text AS "cashTopupsMinor"
+    ${g16RuntimeEnabled()? ',branch_id AS "branchId"':''}
     FROM cash_shifts WHERE shop_id=$1 AND id=$2`+(lock?' FOR UPDATE':''),
     [actor.shopId,id]);
   if(!r.rowCount||(actor.role!=='OWNER'&&r.rows[0].cashierUserId!==actor.id))
@@ -151,6 +174,7 @@ export function registerCashShiftRoutes(app:FastifyInstance):void{
         counted_cash_minor::text AS "countedCashMinor",
         expected_cash_minor::text AS "expectedCashMinor",
         variance_minor::text AS "varianceMinor"
+        ${g16RuntimeEnabled()? ',branch_id AS "branchId"':''}
         FROM cash_shifts WHERE shop_id=$1 AND ($2::boolean OR cashier_user_id=$3)
         ORDER BY opened_at DESC,id DESC LIMIT 50`,
         [shopId,actor.role==='OWNER',actor.id]);
@@ -167,14 +191,21 @@ export function registerCashShiftRoutes(app:FastifyInstance):void{
           const open=await tx.query(`SELECT id FROM cash_shifts WHERE shop_id=$1
             AND cashier_user_id=$2 AND status='OPEN' FOR UPDATE`,[shopId,actor.id]);
           if(open.rowCount)fail(409,'SHIFT_ALREADY_OPEN','আপনার ক্যাশ শিফট আগে থেকেই খোলা আছে');
-          const r=await tx.query(`INSERT INTO cash_shifts(
-            shop_id,cashier_user_id,opened_by,opening_float_minor)
-            VALUES($1,$2,$2,$3) RETURNING id,opened_at`,
-            [shopId,actor.id,body.openingFloatMinor]);
+          const branch=await resolveActiveShiftBranch(tx,request,actor,body.branchId);
+          const r=await tx.query(branch
+            ?`INSERT INTO cash_shifts(
+              shop_id,cashier_user_id,opened_by,opening_float_minor,branch_id)
+              VALUES($1,$2,$2,$3,$4) RETURNING id,opened_at`
+            :`INSERT INTO cash_shifts(
+              shop_id,cashier_user_id,opened_by,opening_float_minor)
+              VALUES($1,$2,$2,$3) RETURNING id,opened_at`,
+            branch?[shopId,actor.id,body.openingFloatMinor,branch]
+              :[shopId,actor.id,body.openingFloatMinor]);
           await audit(tx,actor,'CASH_SHIFT_OPENED',r.rows[0].id,{
-            openingFloatMinor:body.openingFloatMinor,attribution:'OWN_DRAWER_ONLY'});
+            openingFloatMinor:body.openingFloatMinor,branchId:branch,
+            attribution:'OWN_DRAWER_ONLY'});
           return {shiftId:r.rows[0].id,openedAt:r.rows[0].opened_at,
-            openingFloatMinor:body.openingFloatMinor,status:'OPEN'};
+            branchId:branch,openingFloatMinor:body.openingFloatMinor,status:'OPEN'};
         });
       });
       return reply.code(result.replayed?200:201).send(result);
@@ -197,11 +228,20 @@ export function registerCashShiftRoutes(app:FastifyInstance):void{
         const expected=reconcile(shift.shift.openingFloatMinor,counts,'0').expectedCashMinor;
         if(body.kind==='CASH_PAID_OUT'&&BigInt(body.amountMinor)>BigInt(expected))
           fail(422,'DRAWER_CASH_SHORT','ড্রয়ারের হিসাবের চেয়ে বেশি নগদ খরচ করা যাবে না');
-        const r=await tx.query(`INSERT INTO cash_drawer_events(
-          shop_id,shift_id,cashier_user_id,actor_user_id,event_kind,
-          amount_minor,reason,reference) VALUES($1,$2,$3,$4,$5,$6,$7,$8)
-          RETURNING id,recorded_at`,[shopId,shiftId,shift.shift.cashierUserId,actor.id,
-          body.kind,body.amountMinor,body.reason,body.reference]);
+        const branch= g16RuntimeEnabled()?shift.shift.branchId as string|null:null;
+        const r=await tx.query(branch
+          ?`INSERT INTO cash_drawer_events(
+            shop_id,shift_id,cashier_user_id,actor_user_id,event_kind,
+            amount_minor,reason,reference,branch_id)
+            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id,recorded_at`
+          :`INSERT INTO cash_drawer_events(
+            shop_id,shift_id,cashier_user_id,actor_user_id,event_kind,
+            amount_minor,reason,reference)
+            VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id,recorded_at`,
+          branch?[shopId,shiftId,shift.shift.cashierUserId,actor.id,
+            body.kind,body.amountMinor,body.reason,body.reference,branch]
+            :[shopId,shiftId,shift.shift.cashierUserId,actor.id,
+            body.kind,body.amountMinor,body.reason,body.reference]);
         await audit(tx,actor,'CASH_DRAWER_MANUAL_ADJUSTMENT',r.rows[0].id,{
           shiftId,kind:body.kind,amountMinor:body.amountMinor,reason:body.reason,
           recordedOnly:true,bankEffect:false,expenseEffect:false});

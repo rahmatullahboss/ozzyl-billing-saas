@@ -35,6 +35,41 @@ function g16DatabaseError(error:unknown):never{
   throw error;
 }
 export const g16RuntimeEnabled=()=>process.env.OZZYL_G16_RUNTIME_ENABLED==='true';
+/**
+ * Resolve the original issuing/collection branch BEFORE the original invoice
+ * and payment INSERTs. Finance guards check both at BEFORE INSERT.
+ * The active-branch lock remains held by this canonical transaction.
+ */
+export async function prepareG16ImmediateFinanceSourceTx(
+  tx:Tx,shopId:string,actor:{id:string;role:'OWNER'|'CASHIER'},
+  sessionHash:string|null,sourceLocationId:string|undefined
+):Promise<{branchId:string;sourceLocationId:string}|null>{
+  if(!g16RuntimeEnabled()){
+    if(sourceLocationId)fail('G16_LOCATION_RUNTIME_DISABLED',403);
+    return null;
+  }
+  const authority=await tx.query<{mode:string}>(
+    'SELECT mode FROM g16_shop_authority WHERE shop_id=$1',[shopId]);
+  if(authority.rows[0]?.mode!=='ACTIVE'){
+    if(sourceLocationId)fail('G16_LOCATION_STOCK_NOT_ACTIVE');
+    return null;
+  }
+  if(!sourceLocationId||!sessionHash||sessionHash.length<16)
+    fail('G16_LOCATION_AND_SESSION_REQUIRED',403);
+  try{
+    await tx.query('SELECT public.g16_assert_actor($1,$2,$3,$4,false)',
+      [shopId,actor.id,sessionHash,actor.role]);
+    const location=await tx.query<{branch_id:string}>(`
+      SELECT branch_id FROM inventory_locations
+      WHERE shop_id=$1 AND id=$2 AND kind='SALEABLE'
+        AND active=true AND branch_id IS NOT NULL`,[shopId,sourceLocationId]);
+    if(!location.rows[0])fail('G16_BILL_SALEABLE_LOCATION_REQUIRED',403);
+    const branchId=location.rows[0].branch_id;
+    await tx.query('SELECT public.g16_lock_active_branch($1,$2,$3,$4)',
+      [shopId,branchId,actor.id,actor.role]);
+    return {branchId,sourceLocationId:sourceLocationId!};
+  }catch(error){return g16DatabaseError(error);}
+}
 export async function maybePostG16ImmediateSaleTx(
   tx:Tx,shopId:string,
   actor:{id:string;role:'OWNER'|'CASHIER'},sessionHash:string|null,
