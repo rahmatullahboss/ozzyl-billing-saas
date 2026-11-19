@@ -422,7 +422,7 @@ export async function markOrderReady(tx:OrderTx,shop:string,actor:string,id:stri
   return orderDetail(tx,shop,id);
 }
 export async function cancelOrder(tx:OrderTx,shop:string,actor:string,id:string,reason:string,
-  stock:OrderStockPort,g16?:G16OrderContext|null,principal?:G16Principal,branchId?:string){
+  stock:OrderStockPort,principal?:G16Principal,branchId?:string,g16?:G16OrderContext|null){
   const inv=await requiredInvoice(tx,shop,id,true);
   if(inv.status!=='POSTED')orderFail('ORDER_CANCELLED','অর্ডার আগেই বাতিল হয়েছে',409);
   const lines=await invoiceLines(tx,shop,id);

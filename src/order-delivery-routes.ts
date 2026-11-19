@@ -189,8 +189,8 @@ export function registerOrderDeliveryRoutes(app:FastifyInstance,deps:OrderRouteD
         [shopId,invoiceId]);
       const g16=physical.rowCount
         ?await resolveG16ExistingOrderTx(tx,shopId,actor,orderSessionHash(req),invoiceId):null;
-      return cancelOrder(tx,shopId,actor.id,invoiceId,body.reason,deps.stock,g16,
-        originalPrincipal(req,actor),body.branchId);
+      return cancelOrder(tx,shopId,actor.id,invoiceId,body.reason,deps.stock,
+        originalPrincipal(req,actor),body.branchId,g16);
     });
   });
   app.get('/api/shops/:shopId/order-tracking/summary',async req=>{

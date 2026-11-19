@@ -282,10 +282,10 @@ try{
           handoverMethod:'PICKUP_LATER',expectedDeliveryOn:'2026-11-20',
           initialPayments:[]}
       });
-      assert.equal(blockedOrder.statusCode,409,
-        'ACTIVE tracked order must not use the old unlocated reserve: '+blockedOrder.body);
+      assert.equal(blockedOrder.statusCode,422,
+        'ACTIVE tracked order must reject missing explicit source location: '+blockedOrder.body);
       assert.equal(blockedOrder.json().error?.code??blockedOrder.json().code,
-        'G16_TRACKED_ORDER_LOCATION_WRITER_REQUIRED');
+        'G16_ORDER_LOCATION_REQUIRED');
       const {assertG16OriginalStockFlowSupportedTx}=
         await import('../src/branch/g16-stock-compatibility.js');
       await assert.rejects(scoped(app,shop,tx=>
