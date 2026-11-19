@@ -85,6 +85,19 @@ test('sealed carton cannot be opened twice or bypass unopened carton',()=>{
   fail(()=>planSerialPackOperation(opened.after,{kind:'OPEN_CARTON',containerId:'carton-a'}),
     'SERIAL_PACK_CARTON_NOT_SEALED');
 });
+test('operation evidence is immutable, detached and contains no phantom stock',()=>{
+  const input=fixture();
+  const plan=planSerialPackOperation(input,{kind:'OPEN_CARTON',containerId:'carton-a'});
+  assert(Object.isFrozen(plan));
+  assert(Object.isFrozen(plan.before));
+  assert(Object.isFrozen(plan.after.containers));
+  assert(Object.isFrozen(plan.after.containers[0]));
+  assert.notEqual(plan.before.containers[0],input.containers[0]);
+  assert.equal(plan.before.containers[0].state,'SEALED');
+  assert.equal(plan.after.containers[0].state,'OPEN');
+  assert.equal(input.containers[0].state,'SEALED');
+  assert.equal(plan.before.pieces.length,plan.after.pieces.length);
+});
 test('unknown or cross-container pieces cannot be repacked',()=>{
   const a=planSerialPackOperation(fixture(),{kind:'OPEN_CARTON',containerId:'carton-a'});
   const b=planSerialPackOperation(a.after,{kind:'OPEN_BOX',containerId:'box-a'});
