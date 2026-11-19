@@ -1,8 +1,11 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {Capacitor} from '@capacitor/core';
+import {Capacitor,registerPlugin} from '@capacitor/core';
 import './google-auth.css';
 
 type GoogleCredential={credential:string};
+const nativeGoogle=registerPlugin<{
+  signIn:(args:{clientId:string;nonce:string})=>Promise<GoogleCredential>;
+}>('OzzylGoogleAuth');
 type GoogleInterface={
   accounts:{id:{
     initialize:(settings:{client_id:string;nonce:string;callback:(response:GoogleCredential)=>void;auto_select:boolean;ux_mode:'popup'})=>void;
@@ -31,6 +34,7 @@ export function GoogleIdentityButton({clientId,onCredential}:{clientId:string;on
   const callback=useRef(onCredential);
   const [error,setError]=useState('');
   const [ready,setReady]=useState(false);
+  const [busy,setBusy]=useState(false);
   callback.current=onCredential;
   useEffect(()=>{
     if(!clientId||Capacitor.isNativePlatform())return;
@@ -60,8 +64,29 @@ export function GoogleIdentityButton({clientId,onCredential}:{clientId:string;on
     void go();
     return ()=>{active=false;};
   },[clientId]);
+  async function signInNative(){
+    if(busy)return;
+    setBusy(true);setError('');
+    try{
+      // The native API bridge owns the HttpOnly nonce cookie; never read it in JS.
+      const response=await fetch('/api/auth/google/nonce',{credentials:'same-origin',cache:'no-store'});
+      if(!response.ok)throw new Error('Google verification session unavailable');
+      const value=await response.json() as {nonce:string};
+      if(!value.nonce)throw new Error('Google verification session unavailable');
+      const result=await nativeGoogle.signIn({clientId,nonce:value.nonce});
+      if(!result.credential)throw new Error('Google sign-in unavailable');
+      callback.current(result.credential);
+    }catch{
+      setError('Google লগইন সম্ভব হয়নি। আবার চেষ্টা করুন, অথবা ইমেইল-পাসওয়ার্ড দিয়ে লগইন করুন।');
+    }finally{setBusy(false);}
+  }
   if(!clientId)return null;
-  if(Capacitor.isNativePlatform())return <p className="google-auth-error" role="status">Android অ্যাপে এখন ইমেইল-পাসওয়ার্ড দিয়ে লগইন করুন। Google Login ওয়েবসাইটে পাওয়া যাবে।</p>;
+  if(Capacitor.isNativePlatform())return <div className="google-auth-option" aria-label="Google দিয়ে সাইন ইন">
+    <button type="button" className="google-auth-native-button" disabled={busy} onClick={()=>void signInNative()}>
+      {busy?'Google যাচাই হচ্ছে…':'Google দিয়ে চালিয়ে যান'}
+    </button>
+    {error&&<p className="google-auth-error" role="status">{error}</p>}
+  </div>;
   return <div className="google-auth-option" aria-label="Google দিয়ে সাইন ইন">
     <div className="google-auth-divider"><span>অথবা Google অ্যাকাউন্ট দিয়ে</span></div>
     <div ref={slot} className="google-auth-slot"/>

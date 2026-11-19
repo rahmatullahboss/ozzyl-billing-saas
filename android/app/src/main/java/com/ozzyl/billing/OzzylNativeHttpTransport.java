@@ -41,7 +41,6 @@ final class OzzylNativeHttpTransport {
 
     Result execute(URI uri, String method, String body, JSObject supplied) throws IOException {
         // The public PluginCall must validate this URI against OzzylApiPolicy before entry.
-        String cookieOrigin = uri.getScheme() + "://" + uri.getRawAuthority();
         CookieManager cookies = CookieManager.getInstance();
         Request.Builder builder = new Request.Builder().url(uri.toString());
         java.util.Iterator<String> keys = supplied.keys();
@@ -50,7 +49,8 @@ final class OzzylNativeHttpTransport {
             if (body == null && "content-type".equalsIgnoreCase(key)) continue;
             builder.header(key, supplied.getString(key));
         }
-        String cookie = cookies.getCookie(cookieOrigin);
+        // CookieManager enforces Path scoping; Google nonce is restricted to /api/auth/google.
+        String cookie = cookies.getCookie(uri.toString());
         if (cookie != null && !cookie.isEmpty()) builder.header("Cookie", cookie);
         RequestBody requestBody = body == null ? null :
             RequestBody.create(body, MediaType.parse("application/json; charset=utf-8"));
@@ -73,10 +73,12 @@ final class OzzylNativeHttpTransport {
                 throw new IOException("Native binary API response is not supported");
             }
             String data = readBounded(response.body());
-            // Only retain the session cookie, never hand its value or response header to JS.
+            // Only retain the authenticated session and one-time Google nonce.
+            // Neither HttpOnly cookie nor Set-Cookie is returned to the WebView.
             for (String setCookie : response.headers("Set-Cookie")) {
-                if (setCookie.regionMatches(true, 0, "ozzyl_session=", 0, 14)) {
-                    cookies.setCookie(cookieOrigin, setCookie);
+                if (setCookie.regionMatches(true, 0, "ozzyl_session=", 0, 14) ||
+                    setCookie.regionMatches(true, 0, "ozzyl_google_nonce=", 0, 19)) {
+                    cookies.setCookie(uri.toString(), setCookie);
                 }
             }
             cookies.flush();
