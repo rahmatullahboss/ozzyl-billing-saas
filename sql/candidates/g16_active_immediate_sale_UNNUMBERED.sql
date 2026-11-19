@@ -34,6 +34,16 @@ GRANT UPDATE(physical_base,reserved_base,revision)
 GRANT INSERT ON public.location_stock_events TO ozzyl_g16_bill_poster;
 GRANT UPDATE(stock_on_hand,updated_at) ON public.catalog_products TO ozzyl_g16_bill_poster;
 GRANT INSERT ON public.stock_movements TO ozzyl_g16_bill_poster;
+-- The original 055 COGS AFTER stock_movement trigger runs as the current
+-- SECURITY DEFINER poster, not as ozzyl_app. Without these tenant-scoped
+-- privileges the nonblocking sidecar catches SQLSTATE 42501 and silently
+-- loses the valuation/event snapshot for an otherwise valid ACTIVE sale.
+-- The poster is NOLOGIN/NOINHERIT; existing derived-valuation and append
+-- guards still reject direct top-level writes, and no DELETE is granted.
+GRANT SELECT,INSERT,UPDATE(version,on_hand_base,unknown_base,known_asset_minor,updated_at)
+  ON public.cogs_product_valuations TO ozzyl_g16_bill_poster;
+GRANT SELECT,INSERT ON public.cogs_stock_events TO ozzyl_g16_bill_poster;
+GRANT SELECT ON public.cogs_opening_evidence TO ozzyl_g16_bill_poster;
 -- Row-locking SELECT ... FOR SHARE OF invoices / invoice_payments needs
 -- narrow UPDATE privilege; the no-login poster never actually updates these
 -- provenance columns. Finance guards forbid immutable source rewrites.
