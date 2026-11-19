@@ -106,10 +106,17 @@ export function registerElectronicsSerialRoutes(app:FastifyInstance){
        WHERE shop_id=$1 AND product_id=$2`,[shopId,q.productId]);
      const tracking=cfg.rows[0]?.serial_tracking_enabled===true;
      if(!tracking)return {tracked:false,units:[]};
-     const r=await tx.query<{id:string;serial_number:string}>(`
+     const installed=await tx.query<{present:boolean}>(`
+        SELECT to_regclass('public.electronics_serial_pack_memberships') IS NOT NULL AS present`);
+      const looseOnly=installed.rows[0]?.present===true&&q.state==='AVAILABLE'
+        ? `AND NOT EXISTS(SELECT 1 FROM electronics_serial_pack_memberships m
+             WHERE m.shop_id=u.shop_id AND m.unit_id=u.id AND m.box_id IS NOT NULL)`
+        : '';
+      const r=await tx.query<{id:string;serial_number:string}>(`
        SELECT u.id,u.serial_number FROM electronics_serial_units u
        WHERE u.shop_id=$1 AND u.product_id=$2 AND u.state=$3
          AND ($4::uuid IS NULL OR u.invoice_line_id=$4)
+          ${looseOnly}
        ORDER BY u.serial_key,u.id LIMIT 500`,
        [shopId,q.productId,q.state,q.state!=='AVAILABLE'?q.invoiceLineId:null]);
      return {tracked:true,units:r.rows.map(x=>({id:x.id,serialNumber:x.serial_number}))};
