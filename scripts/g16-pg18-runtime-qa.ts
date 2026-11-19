@@ -5,14 +5,18 @@
  * Never invoke this script with an existing real DATABASE_URL.
  */
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
+import {randomUUID,createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import pg,{type PoolClient} from 'pg';
 
 if(process.env.NODE_ENV==='production'||process.env.DATABASE_URL||
    process.env.DATABASE_OWNER_URL||process.env.G16_DATABASE_URL)
   throw new Error('G16_QA_EXISTING_DB_ENV_DENIED');
-const target='127.0.0.1:55580/g16qa';
+// Dedicated loopback test port; this script never accepts an external DB URL.
+const qaPort=process.env.G16_QA_PORT??'55580';
+if(!/^[0-9]{4,5}$/.test(qaPort)||Number(qaPort)<1024||Number(qaPort)>65535)
+  throw new Error('G16_QA_INVALID_LOOPBACK_PORT');
+const target='127.0.0.1:'+qaPort+'/g16qa';
 const ownerUrl='postgres://postgres@'+target;
 const appUrl='postgres://ozzyl_app@'+target;
 const writerUrl='postgres://g16_writer@'+target;
@@ -272,6 +276,27 @@ try{
         lines:[{lineId,approvedBase:90}]}));
     revision=approved.revision;
   });
+  await pass('inconsistent location balance fails closed and rolls back transfer',async()=>{
+    const before=await admin.query<{count:string}>(`SELECT count(*)::text AS count
+      FROM location_stock_events WHERE shop_id=$1`,[shopId]);
+    await scopedAdmin(shopId,tx=>tx.query(`UPDATE location_stock
+      SET physical_base=physical_base-1 WHERE shop_id=$1 AND location_id=$2
+      AND product_id=$3`,[shopId,source,productId]));
+    try{
+      await assert.rejects(scopedG16Tx(shopId,tx=>transfers.g16DispatchTransferTx(
+        tx,cashier,testKey(),transferId,{expectedRevision:revision,
+          lines:[{lineId,dispatchBase:1}]})),
+        hasCode('G16_SHOP_LOCATION_CONSERVATION_MISMATCH'));
+      const events=await admin.query<{count:string}>(`SELECT count(*)::text AS count
+        FROM location_stock_events WHERE shop_id=$1`,[shopId]);
+      assert.equal(events.rows[0].count,before.rows[0].count,
+        'failed transfer must append no movement');
+    }finally{
+      await scopedAdmin(shopId,tx=>tx.query(`UPDATE location_stock
+        SET physical_base=physical_base+1 WHERE shop_id=$1 AND location_id=$2
+        AND product_id=$3`,[shopId,source,productId]));
+    }
+  });
   await pass('reserved inventory prevents over-dispatch and negative stock',async()=>{
     await assert.rejects(scopedG16Tx(shopId,tx=>transfers.g16DispatchTransferTx(
       tx,cashier,testKey(),transferId,{expectedRevision:revision,
@@ -528,6 +553,46 @@ try{
     const scope=await scopedApp(shopB,tx=>tx.query(
       'SELECT location_id FROM location_stock WHERE shop_id=$1',[shopId]));
     assert.equal(scope.rowCount,0);
+  });
+  await pass('real authenticated Fastify HTTP owner, tenant and revoked-grant access',async()=>{
+    // Exercise the actual route/auth/RLS stack over an ephemeral loopback socket,
+    // not synthetic mock responses or a production listener.
+    process.env.OZZYL_G16_RUNTIME_ENABLED='true';
+    const ownerToken='g16-http-'+randomUUID();
+    const cashierToken='g16-http-'+randomUUID();
+    await admin.query(`UPDATE users SET email_verified_at=now()
+      WHERE id=ANY($1::uuid[])`,[[ownerId,cashierId]]);
+    for(const [userId,token] of [[ownerId,ownerToken],[cashierId,cashierToken]]){
+      await admin.query(`INSERT INTO sessions(token_hash,user_id,expires_at)
+        VALUES($1,$2,now()+interval '1 hour')`,
+        [createHash('sha256').update(token).digest('hex'),userId]);
+    }
+    const {buildApp}=await import('../src/app.js');
+    const api=await buildApp();
+    try{
+      const root=await api.listen({host:'127.0.0.1',port:0});
+      const read=async(path:string,token?:string)=>fetch(root+path,{
+        headers:token?{cookie:'ozzyl_session='+token}:{}
+      });
+      const permitted=await read('/api/shops/'+shopId+'/branches',ownerToken);
+      assert.equal(permitted.status,200,'owner must read real branches');
+      const data=await permitted.json() as {branches:{id:string}[]};
+      assert.equal(data.branches.length,2);
+      assert.equal((await read('/api/shops/'+shopId+'/branches')).status,401);
+      assert.equal((await read('/api/shops/'+shopB+'/branches',ownerToken)).status,403);
+      const denied=await read('/api/shops/'+shopId+'/branches/'+destBranch+'/access',cashierToken);
+      assert.equal(denied.status,403,'revoked cashier grant must block branch');
+      const posted=await fetch(root+'/api/shops/'+shopId+'/inventory-transfers',{
+        method:'POST',headers:{cookie:'ozzyl_session='+ownerToken,
+          'x-ozzyl-client':'1','idempotency-key':testKey(),
+          'content-type':'application/json'},
+        body:JSON.stringify({sourceLocationId:source,destinationLocationId:destination,
+          reason:'Authenticated HTTP request only',
+          lines:[{productId,requestedBase:1}]})
+      });
+      assert.equal(posted.status,200,
+        'authenticated owner must create real transfer request');
+    }finally{await api.close();}
   });
   console.log('G16 PG18:',count,'/',count,'PASS');
 }finally{
