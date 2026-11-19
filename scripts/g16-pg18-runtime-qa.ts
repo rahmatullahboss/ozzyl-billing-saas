@@ -969,6 +969,76 @@ try{
     assert.deepEqual(after.rows[0],before.rows[0],
       'Rejected writers must add no invoice, payment, refund or shift');
   });
+  await pass('restricted original CASH refund payout binds its actual shift branch before guard; duplicate denied',async()=>{
+    // Exactly the original 038 financial authority; no surrogate drawer ledger.
+    const payoutRole='g16_fin_refund_qa';
+    await admin.query(`CREATE ROLE ${payoutRole} LOGIN INHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE`);
+    await admin.query(`GRANT ozzyl_cash_refund_executor TO ${payoutRole} WITH INHERIT TRUE`);
+    const sourceEvent=await scopedAdmin(shopId,async tx=>{
+      const invoice=await tx.query<{id:string}>(`INSERT INTO invoices(
+        shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,
+        issue_branch_id,status) VALUES($1,999762,$2,500,500,$3,'REFUNDED')
+        RETURNING id`,[shopId,cashierId,sourceBranch]);
+      const invoiceId=invoice.rows[0].id;
+      await tx.query(`INSERT INTO invoice_payments(
+        shop_id,invoice_id,method,amount_minor,collected_branch_id)
+        VALUES($1,$2,'CASH',500,$3)`,[shopId,invoiceId,sourceBranch]);
+      const refund=await tx.query<{id:string}>(`INSERT INTO refund_records(
+        shop_id,invoice_id,actor_user_id,original_cashier_user_id,
+        amount_minor,method,reason,refund_branch_id)
+        VALUES($1,$2,$3,$4,500,'CASH','Verified synthetic physical refund',$5)
+        RETURNING id`,[shopId,invoiceId,ownerId,cashierId,sourceBranch]);
+      const shift=await tx.query<{id:string}>(`INSERT INTO cash_shifts(
+        shop_id,cashier_user_id,opened_by,opening_float_minor,branch_id)
+        VALUES($1,$2,$2,700,$3) RETURNING id`,[shopId,ownerId,destBranch]);
+      return {invoiceId,refundId:refund.rows[0].id,shiftId:shift.rows[0].id};
+    });
+    const executor=new pg.Pool({connectionString:'postgres://'+payoutRole+'@'+target,max:1});
+    const doPayout=async()=>{
+      const c=await executor.connect();
+      try{
+        await c.query('BEGIN');
+        await c.query("SELECT set_config('app.shop_id',$1,true)",[shopId]);
+        const posted=await c.query<{payout_id:string}>(`
+          SELECT payout_id FROM confirm_physical_cash_refund(
+            $1,$2,$3,$4,$5::bigint,$6,$7)`,
+          [shopId,sourceEvent.refundId,sourceEvent.shiftId,ownerId,500,
+            'Physically returned from authorized branch drawer',null]);
+        await c.query('COMMIT');
+        return posted.rows[0].payout_id;
+      }catch(e){await c.query('ROLLBACK').catch(()=>undefined);throw e;}
+      finally{c.release();}
+    };
+    try{
+      await assert.rejects(scopedApp(shopId,tx=>tx.query(`
+        SELECT confirm_physical_cash_refund($1,$2,$3,$4,$5::bigint,$6,$7)`,
+        [shopId,sourceEvent.refundId,sourceEvent.shiftId,ownerId,500,
+          'Unauthorized generic app payout',null])),
+        (e:unknown)=>(e as {code?:string}).code==='42501');
+      const payoutId=await doPayout();
+      await assert.rejects(doPayout(),
+        (e:unknown)=>(e as {code?:string}).code==='23505');
+      const original=await scopedAdmin(shopId,async tx=>tx.query(`SELECT
+        i.issue_branch_id,r.refund_branch_id,s.branch_id AS shift_branch,
+        d.branch_id AS drawer_branch,d.amount_minor::text AS amount,
+        (SELECT count(*)::int FROM cash_drawer_events e
+          WHERE e.shop_id=$1 AND e.id=$5) AS events,
+        (SELECT count(*)::int FROM cash_refund_payouts p
+          WHERE p.shop_id=$1 AND p.refund_record_id=$2) AS payouts
+        FROM refund_records r
+        JOIN invoices i ON i.shop_id=r.shop_id AND i.id=r.invoice_id
+        JOIN cash_refund_payouts p ON p.shop_id=r.shop_id AND p.refund_record_id=r.id
+        JOIN cash_shifts s ON s.shop_id=p.shop_id AND s.id=p.shift_id
+        JOIN cash_drawer_events d ON d.shop_id=p.shop_id AND d.id=p.id
+        WHERE r.shop_id=$1 AND r.id=$2 AND s.id=$3 AND i.id=$4`,
+        [shopId,sourceEvent.refundId,sourceEvent.shiftId,sourceEvent.invoiceId,payoutId]));
+      assert.deepEqual(original.rows[0],{
+        issue_branch_id:sourceBranch,refund_branch_id:sourceBranch,
+        shift_branch:destBranch,drawer_branch:destBranch,amount:'500',
+        events:1,payouts:1
+      },'physical cash payout belongs to the shift branch, not the original invoice');
+    }finally{await executor.end();}
+  });
   await pass('grant revocation serializes with an already-authorized read',async()=>{
     const reader=await app.connect();
     let readerOpen=true;

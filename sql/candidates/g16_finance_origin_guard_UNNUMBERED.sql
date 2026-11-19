@@ -91,6 +91,22 @@ BEGIN
   END IF;
   SELECT s.branch_id INTO shift_branch
   FROM public.cash_shifts s WHERE s.shop_id=NEW.shop_id AND s.id=NEW.shift_id;
+  -- The ORIGINAL restricted 038 confirm_physical_cash_refund() inserts the
+  -- verified payout row first, then its same-ID cash drawer event. Its legacy
+  -- INSERT has no branch argument. Attribute ONLY this physically executed
+  -- event from that immutable payout's actual OPEN shift, not the invoice,
+  -- initiating cashier, assumed shop branch or a caller-supplied branch.
+  -- Other direct or unproven drawer inserts are NEVER auto-attributed.
+  IF NEW.event_kind='CASH_REFUND' AND NEW.branch_id IS NULL
+    AND EXISTS(SELECT 1 FROM public.cash_refund_payouts p
+      WHERE p.shop_id=NEW.shop_id AND p.id=NEW.id
+        AND p.shift_id=NEW.shift_id
+        AND p.cashier_user_id=NEW.cashier_user_id
+        AND p.owner_user_id=NEW.actor_user_id
+        AND p.amount_minor=NEW.amount_minor
+        AND p.physically_disbursed_at=NEW.recorded_at)
+  THEN NEW.branch_id:=shift_branch;
+  END IF;
   IF NEW.branch_id IS DISTINCT FROM shift_branch THEN
     RAISE EXCEPTION 'G16_FIN_DRAWER_SOURCE_MISMATCH' USING ERRCODE='23514';
   END IF;
