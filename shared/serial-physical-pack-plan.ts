@@ -51,6 +51,13 @@ function uniqueIds(ids:readonly string[],length:number,code:string){
   if(ids.length!==length||ids.some(id=>!id)||new Set(ids).size!==ids.length)deny(code);
 }
 function sorted(ids:readonly string[]):string[]{return [...ids].sort();}
+function immutableSnapshot(source:SerialPackSnapshot):SerialPackSnapshot{
+  return Object.freeze({
+    shopId:source.shopId,productId:source.productId,locationId:source.locationId,
+    containers:Object.freeze(source.containers.map(c=>Object.freeze({...c}))),
+    pieces:Object.freeze(source.pieces.map(p=>Object.freeze({...p})))
+  });
+}
 function verify(snapshot:SerialPackSnapshot):void{
   if(!snapshot.shopId||!snapshot.productId||!snapshot.locationId)
     deny('SERIAL_PACK_SCOPE_MISSING');
@@ -169,9 +176,10 @@ export function planSerialPackOperation(
   if(after.pieces.length!==source.pieces.length||
      sorted(after.pieces.map(x=>x.unitId)).join('|')!==sorted(source.pieces.map(x=>x.unitId)).join('|'))
     deny('SERIAL_PACK_STOCK_CONSERVATION');
-  return {
-    before:source,after,kind:operation.kind,containerId:container.id,
-    affectedContainerIds:sorted(affectedContainers),affectedUnitIds:sorted(affectedUnits),
-    canonicalStockDelta:'0'
-  };
+  return Object.freeze({
+    before:immutableSnapshot(source),after:immutableSnapshot(after),
+    kind:operation.kind,containerId:container.id,
+    affectedContainerIds:Object.freeze(sorted(affectedContainers)),
+    affectedUnitIds:Object.freeze(sorted(affectedUnits)),canonicalStockDelta:'0' as const
+  });
 }
