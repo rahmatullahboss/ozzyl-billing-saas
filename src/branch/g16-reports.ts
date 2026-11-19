@@ -1,5 +1,6 @@
 import type {G16Tx,G16Principal} from './g16-common.js';
-import {g16PrincipalTx,g16BranchTx,g16Fail} from './g16-common.js';
+import {g16PrincipalTx,g16BranchTx} from './g16-common.js';
+import {g16FinanceSummaryTx} from './g16-finance-report.js';
 
 /**
  * Event-aware branch report, not a redistribution of historic shop totals.
@@ -41,19 +42,7 @@ export async function g16BranchSummaryTx(tx:G16Tx,p:G16Principal,branchId:string
       certified:mode.rows[0]?.mode==='ACTIVE'},
     stockByKind:stock.rows,transfers:transfer.rows[0]??null};
   if(p.actor.role!=='OWNER')return {...basics,finance:null,financeVisibility:'OWNER_ONLY' as const};
-  const financial=await tx.query(`SELECT
-      (SELECT COALESCE(SUM(total_minor),0)::text
-       FROM invoices WHERE shop_id=$1 AND issue_branch_id=$2
-         AND status IN ('POSTED','REFUNDED')) AS "issuedMinor",
-      (SELECT COALESCE(SUM(p.amount_minor),0)::text
-       FROM invoice_payments p WHERE p.shop_id=$1 AND p.collected_branch_id=$2) AS "collectedMinor",
-      (SELECT COALESCE(SUM(r.amount_minor),0)::text
-       FROM refund_records r WHERE r.shop_id=$1 AND r.refund_branch_id=$2) AS "refundedMinor",
-      (SELECT COALESCE(SUM(e.amount_minor) FILTER (
-          WHERE e.event_kind IN('CASH_SALE','CASH_COLLECTION')),0)::text
-       FROM cash_drawer_events e WHERE e.shop_id=$1 AND e.branch_id=$2) AS "cashDrawerCollectedMinor",
-      (SELECT COUNT(*)::text FROM cash_shifts WHERE shop_id=$1 AND branch_id=$2)
-        AS "shiftCount"`,[shopId,branchId]);
+  const financial=await g16FinanceSummaryTx(tx,p,branchId);
   const unattributed=await tx.query(`SELECT
     (SELECT COUNT(*)::text FROM invoices WHERE shop_id=$1 AND issue_branch_id IS NULL)
       AS "historicInvoices",
@@ -66,7 +55,7 @@ export async function g16BranchSummaryTx(tx:G16Tx,p:G16Principal,branchId:string
     (SELECT COUNT(*)::text FROM cash_shifts
       WHERE shop_id=$1 AND branch_id IS NULL)
       AS "historicShifts"`,[shopId]);
-  return {...basics,finance:financial.rows[0],
+  return {...basics,finance:financial,
     unapportionedHistory:unattributed.rows[0],
     financeVisibility:'OWNER' as const,
     reportingNote:'Branch event dates are distinct; historical NULL branch is not estimated'};

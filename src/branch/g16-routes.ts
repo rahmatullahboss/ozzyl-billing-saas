@@ -174,6 +174,6 @@ export function registerG16BranchRoutes(app:FastifyInstance):void{
   app.get('/api/shops/:shopId/reports/branch-summary',async request=>{
     const {shopId:id}=shopId.parse(request.params),p=await principal(request,id);
     const {branchId:branch}=z.object({branchId:uuid}).parse(request.query);
-    return scopedTx(id,tx=>g16BranchSummaryTx(tx,p,branch));
+    return scopedTx(id,tx=>g16BranchSummaryTx(tx,p,branch),{isolation:'REPEATABLE READ'});
   });
 }
