@@ -2,6 +2,7 @@ package com.ozzyl.billing;
 
 import android.app.Activity;
 import android.os.CancellationSignal;
+import androidx.core.content.ContextCompat;
 import androidx.credentials.Credential;
 import androidx.credentials.CredentialManager;
 import androidx.credentials.CredentialManagerCallback;
@@ -36,7 +37,7 @@ public final class OzzylGoogleAuthPlugin extends Plugin {
             GetCredentialRequest request=new GetCredentialRequest.Builder()
                     .addCredentialOption(option).build();
             activity.runOnUiThread(()->CredentialManager.create(activity).getCredentialAsync(
-                activity,request,new CancellationSignal(),activity.getMainExecutor(),
+                activity,request,new CancellationSignal(),ContextCompat.getMainExecutor(activity),
                 new CredentialManagerCallback<GetCredentialResponse,GetCredentialException>(){
                     @Override public void onResult(GetCredentialResponse response){
                         Credential result=response.getCredential();
