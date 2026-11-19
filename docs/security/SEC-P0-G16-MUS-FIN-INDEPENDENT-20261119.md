@@ -97,7 +97,7 @@ DML or bypass the guard just to make tests pass.
 2. Recreate a new disposable PG18 DB and apply the reviewed candidates
    without enrolling them in `migration-manifest.ts`.
 3. Run `node scripts/sec-p0-pack-dml-pg18-qa.mjs` against loopback
-   `127.0.0.1:55729/g16qa`. Confirm three denied direct INSERTs, FORCE RLS,
+   `127.0.0.1:55718/g16qa`. Confirm three denied direct INSERTs, FORCE RLS,
    protected role identity and no app DML grant.
 4. Re-run authentic GRN, tracked-order, relevant stock/Finance
    concurrency, and serial pack **negative/positive original writer** tests.
