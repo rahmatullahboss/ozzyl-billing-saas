@@ -288,6 +288,7 @@ export function TrackedReturnDialog({open,shopId,detail,active,role,onClose,onRe
             </label>
             {l.productId&&<SerialSelection shopId={shopId} productId={l.productId}
               invoiceLineId={l.id} state="DELIVERED" quantity={l.deliveredQuantity}
+              sellingFactor={l.sellingUnitId?(l.sellingFactor??'0'):'1'}
               value={serialByLine[l.id]??[]} disabled={locked}
               label={l.description+' · Returned serials'}
               onChange={serials=>{setSerialByLine(prev=>({...prev,[l.id]:serials}));setConfirmed(false);}}/>}

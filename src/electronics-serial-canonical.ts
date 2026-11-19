@@ -8,7 +8,7 @@ import {requireShopCommerceCapability} from './commerce-shop-capability-authorit
 import type {PoolClient} from 'pg';
 import {allocateSaleSerials,handoverAllocatedSerials,releaseAllocatedSerials,
   quarantineReturnedSerials,releaseInspectedReturnSerial,verifySerialBatch,
-  SerialIntegrityError} from './electronics-serial-domain.js';
+  SerialIntegrityError,serialPhysicalPieceCount,type SerialPhysicalSnapshot} from './electronics-serial-domain.js';
 
 type Tx=Pick<PoolClient,'query'>;
 export type SerialLine={invoiceLineId:string;productId?:string|null;quantity:string;serialNumbers?:string[]};
@@ -54,8 +54,11 @@ export async function handoverCanonicalSerials(
  const when=new Date(handedOverOn+'T00:00:00+06:00');
  if(!Number.isFinite(when.getTime()))fail('SERIAL_HANDOVER_DATE_INVALID');
  for(const line of lines){
-   const r=await tx.query<{product_id:string|null}>(
-     'SELECT product_id FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2 AND id=$3',
+   const r=await tx.query<SerialPhysicalSnapshot&{product_id:string|null}>(`
+     SELECT product_id,quantity::text,unit_code,selling_unit_id,
+       selling_factor::text,base_stock_units::text,bundle_base_factor::text,
+       scale_base_units::text FROM invoice_lines
+     WHERE shop_id=$1 AND invoice_id=$2 AND id=$3`,
      [shopId,invoiceId,line.invoiceLineId]);
    if(!r.rowCount)fail('SERIAL_INVOICE_LINE_MISMATCH');
    const productId=r.rows[0].product_id;
@@ -68,7 +71,8 @@ export async function handoverCanonicalSerials(
      if(line.serialNumbers?.length)fail('SERIAL_TRACKING_DISABLED');
      continue;
    }
-   const serials=verifySerialBatch(line.serialNumbers??[],line.quantity);
+   const serials=verifySerialBatch(line.serialNumbers??[],
+     serialPhysicalPieceCount(r.rows[0],line.quantity));
    await handoverAllocatedSerials(tx,shopId,productId,line.invoiceLineId,
      line.handoverLineId,when,serials,actorId);
  }
@@ -99,8 +103,10 @@ export async function applyCanonicalReturnedSerials(
 ){
  if(!serialPostingEnabled()){rejectIfOff(items);return;}
  for(const item of items){
-   const r=await tx.query<{product_id:string|null}>(`
-     SELECT product_id FROM invoice_lines
+   const r=await tx.query<SerialPhysicalSnapshot&{product_id:string|null}>(`
+     SELECT product_id,quantity::text,unit_code,selling_unit_id,
+       selling_factor::text,base_stock_units::text,bundle_base_factor::text,
+       scale_base_units::text FROM invoice_lines
      WHERE shop_id=$1 AND invoice_id=$2 AND id=$3`,
      [shopId,invoiceId,item.invoiceLineId]);
    if(!r.rowCount)fail('SERIAL_RETURN_LINE_MISMATCH');
@@ -109,9 +115,12 @@ export async function applyCanonicalReturnedSerials(
        fail('SERIAL_TRACKING_DISABLED');
      continue;
    }
-   const received=verifySerialBatch(item.serialNumbers??[],item.receivedQuantity);
-   const unhanded=Number(item.quantity)-Number(item.receivedQuantity);
-   const released=verifySerialBatch(item.releaseSerialNumbers??[],unhanded);
+   const physicalTotal=serialPhysicalPieceCount(r.rows[0],item.quantity);
+   const physicalReceived=/^0(?:\.0{1,3})?$/.test(item.receivedQuantity)
+     ?0:serialPhysicalPieceCount(r.rows[0],item.receivedQuantity);
+   if(physicalReceived>physicalTotal)fail('SERIAL_RETURN_QUANTITY_MISMATCH');
+   const received=verifySerialBatch(item.serialNumbers??[],physicalReceived);
+   const released=verifySerialBatch(item.releaseSerialNumbers??[],physicalTotal-physicalReceived);
    if(new Set([...received,...released]).size!==received.length+released.length)
      fail('SERIAL_DUPLICATE_IN_RETURN');
    if(released.length)await releaseAllocatedSerials(tx,shopId,item.invoiceLineId,released,actorId);
@@ -151,15 +160,18 @@ export async function applyCanonicalFullReturnedSerials(
  }
  await releaseAllCanonicalInvoiceSerials(tx,shopId,invoiceId,actorId);
  for(const item of received){
-   const product=await tx.query<{product_id:string|null}>(`
-     SELECT product_id FROM invoice_lines
+   const product=await tx.query<SerialPhysicalSnapshot&{product_id:string|null}>(`
+     SELECT product_id,quantity::text,unit_code,selling_unit_id,
+       selling_factor::text,base_stock_units::text,bundle_base_factor::text,
+       scale_base_units::text FROM invoice_lines
      WHERE shop_id=$1 AND invoice_id=$2 AND id=$3`,[shopId,invoiceId,item.invoiceLineId]);
    if(!product.rowCount)fail('SERIAL_RETURN_LINE_MISMATCH');
    if(!await tracked(tx,shopId,product.rows[0].product_id)){
      if(item.serialNumbers?.length)fail('SERIAL_TRACKING_DISABLED');
      continue;
    }
-   const serials=verifySerialBatch(item.serialNumbers??[],item.quantity);
+   const serials=verifySerialBatch(item.serialNumbers??[],
+     serialPhysicalPieceCount(product.rows[0],item.quantity));
    await quarantineReturnedSerials(tx,shopId,item.invoiceLineId,serials,actorId,true);
    for(const serial of serials)await releaseInspectedReturnSerial(
      tx,shopId,serial,actorId,'Inspected complete return and canonical stock movement recorded');

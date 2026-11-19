@@ -28,6 +28,19 @@ test('serial exact-unit chooser Desktop: scanner input, checkbox, max quantity a
  await expect(picker).toContainText('does not belong to this shop');
  await expect(picker.getByRole('button',{name:'Add'})).toBeDisabled();
 });
+test('physical Carton / Box selling factors require exact IMEI count',async({page})=>{
+  await page.goto(path);
+  await page.getByLabel('Test quantity').fill('1');
+  await page.getByLabel('Test factor').fill('2');
+  const picker=page.getByTestId('serial-unit-selector');
+  await expect(picker).toContainText('0/2 selected');
+  await picker.getByRole('checkbox',{name:'TV-IMEI-0001'}).check();
+  await picker.getByRole('checkbox',{name:'TV-IMEI-0002'}).check();
+  await expect(picker.getByRole('checkbox',{name:'TV-IMEI-0003'})).toBeDisabled();
+  await page.getByLabel('Test factor').fill('0');
+  await expect(picker).toContainText('Exact physical piece count unavailable');
+  await expect(picker.getByLabel('Scan or type serial IMEI')).toBeDisabled();
+});
 test('serial chooser Mobile 390px: available and handed-over invoice-specific serials',async({page})=>{
  await page.setViewportSize({width:390,height:844});
  await page.goto(path);

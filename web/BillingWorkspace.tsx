@@ -182,7 +182,8 @@ function BillingItem({row,index,count,locked,products,shopId,onChangeRow,onChoos
     <button type="button" className="pos-remove" disabled={locked||count===1} aria-label={t('bill.item')+' '+(index+1)+' '+t('bill.removeVerb')}
       title={t('bill.removeItem')} onClick={()=>onRemoveRow(row.id)}><Trash2 size={16}/></button>
     {serialUiEnabled&&row.productId&&<SerialSelection shopId={shopId} productId={row.productId}
-      quantity={row.quantity} value={row.serialNumbers??[]}
+      quantity={row.quantity} sellingFactor={row.sellingUnitId?(selected?.baseUnitsPerUnit??'0'):'1'}
+      value={row.serialNumbers??[]}
       onChange={serials=>onSerialNumbersChange(row.id,serials)} disabled={locked}/>}
   </div>;
 }

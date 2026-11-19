@@ -5,7 +5,7 @@
  * Never invoke this script with an existing real DATABASE_URL.
  */
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
+import {randomUUID,createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import pg,{type PoolClient} from 'pg';
 
@@ -63,6 +63,37 @@ async function scopedAdmin<T>(shop:string,fn:(tx:PoolClient)=>Promise<T>):Promis
 }
 let sourceBranch='',destBranch='',source='',destination='',quarantine='';
 let transferId='',lineId='',revision=0;
+async function postActiveTestInvoice(
+  productId:string,name:string,quantity:number,invoiceNumber:number,
+  options:{location?:string|null;sessionHash?:string}|undefined=undefined
+):Promise<{invoiceId:string;lineId:string}>{
+  const {maybePostG16ImmediateSaleTx,stampG16OriginalPaymentTx}=
+    await import('../src/branch/g16-immediate-sale.js');
+  return scopedApp(shopId,async tx=>{
+    const total=quantity*100;
+    const inv=await tx.query<{id:string}>(`INSERT INTO invoices
+      (shop_id,invoice_no,cashier_user_id,total_minor,paid_minor)
+      VALUES($1,$2,$3,$4,$4) RETURNING id`,
+      [shopId,invoiceNumber,cashierId,total]);
+    const invoiceId=inv.rows[0].id;
+    const line=await tx.query<{id:string}>(`INSERT INTO invoice_lines(
+      shop_id,invoice_id,line_no,description,quantity,unit_price_minor,
+      total_minor,product_id,unit_code)
+      VALUES($1,$2,1,$3,$4,100,$5,$6,'PCS') RETURNING id`,
+      [shopId,invoiceId,name,quantity,total,productId]);
+    const lineId=line.rows[0].id;
+    const ctx=await maybePostG16ImmediateSaleTx(
+      tx,shopId,cashier.actor,options?.sessionHash??cashier.sessionHash,invoiceId,
+      options?.location===null?undefined:options?.location??source,
+      [{invoiceLineId:lineId,productId}]);
+    assert.ok(ctx,'Concurrently posted ACTIVE sale must require canonical G16 writer');
+    const payment=await tx.query<{id:string}>(`INSERT INTO invoice_payments
+      (shop_id,invoice_id,method,amount_minor)
+      VALUES($1,$2,'CASH',$3) RETURNING id`,[shopId,invoiceId,total]);
+    await stampG16OriginalPaymentTx(tx,shopId,payment.rows[0].id,ctx);
+    return {invoiceId,lineId};
+  });
+}
 async function main(){
 try{
   const proof=await admin.query('SELECT current_database() AS db,inet_server_port() AS port');
@@ -74,6 +105,8 @@ try{
     import.meta.url),'utf8');
   await scopedAdmin(shopId,async tx=>{
     await tx.query(sql);
+    await tx.query(await readFile(new URL(
+      '../sql/candidates/g16_active_immediate_sale_UNNUMBERED.sql',import.meta.url),'utf8'));
     await tx.query('CREATE ROLE g16_writer LOGIN INHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE');
     await tx.query('GRANT ozzyl_g16_executor TO g16_writer WITH INHERIT TRUE');
     await tx.query('GRANT USAGE ON SCHEMA public TO g16_writer');
@@ -495,6 +528,313 @@ try{
     assert.equal(String(counts.rows[0].shop_total),'50');
     assert.equal(BigInt(counts.rows[0].at_locations)+BigInt(counts.rows[0].in_transit),50n);
     assert.equal(String(counts.rows[0].movements),'0');
+  });
+  await pass('ACTIVE canonical immediate sale commits original invoice, branch, payment and location stock together',async()=>{
+    const {maybePostG16ImmediateSaleTx,stampG16OriginalPaymentTx}=
+      await import('../src/branch/g16-immediate-sale.js');
+    const product=randomUUID();
+    await scopedAdmin(shopId,async tx=>{
+      await tx.query(`INSERT INTO catalog_products(
+        shop_id,id,name,unit_price_minor,active,track_stock,stock_on_hand,reserved_pieces)
+        VALUES($1,$2,'G16 Authenticated PCS SKU',100,true,true,50,0)`,
+        [shopId,product]);
+      await tx.query(`INSERT INTO location_stock(
+        shop_id,location_id,product_id,physical_base,reserved_base)
+        VALUES($1,$2,$3,50,0),($1,$4,$3,0,0)`,
+        [shopId,source,product,destination]);
+    });
+    const former=process.env.OZZYL_G16_RUNTIME_ENABLED;
+    process.env.OZZYL_G16_RUNTIME_ENABLED='true';
+    try{
+      const result=await scopedApp(shopId,async tx=>{
+        const inv=await tx.query<{id:string}>(`INSERT INTO invoices
+          (shop_id,invoice_no,cashier_user_id,total_minor,paid_minor)
+          VALUES($1,987650,$2,1000,1000) RETURNING id`,[shopId,cashierId]);
+        const invoiceId=inv.rows[0].id;
+        const line=await tx.query<{id:string}>(`INSERT INTO invoice_lines(
+          shop_id,invoice_id,line_no,description,quantity,unit_price_minor,
+          total_minor,product_id,unit_code)
+          VALUES($1,$2,1,'G16 Authenticated PCS SKU',10,100,1000,$3,'PCS')
+          RETURNING id`,[shopId,invoiceId,product]);
+        const lineId=line.rows[0].id;
+        const ctx=await maybePostG16ImmediateSaleTx(tx,shopId,cashier.actor,
+          cashier.sessionHash,invoiceId,source,[{invoiceLineId:lineId,productId:product}]);
+        assert.ok(ctx,'ACTIVE shop must choose verified location stock writer');
+        const payment=await tx.query<{id:string}>(`INSERT INTO invoice_payments(
+          shop_id,invoice_id,method,amount_minor)
+          VALUES($1,$2,'CASH',1000) RETURNING id`,[shopId,invoiceId]);
+        await stampG16OriginalPaymentTx(tx,shopId,payment.rows[0].id,ctx);
+        return {invoiceId,lineId,paymentId:payment.rows[0].id};
+      });
+      const facts=await scopedAdmin(shopId,async tx=>{
+        const r=await tx.query(`SELECT i.issue_branch_id,
+          il.source_location_id,p.collected_branch_id,
+          i.total_minor::text AS total,p.amount_minor::text AS collected,
+          m.delta_pieces::text AS sold,m.location_id AS movement_location,
+          (SELECT physical_base::text FROM location_stock
+           WHERE shop_id=$1 AND location_id=$5 AND product_id=$4) AS physical,
+          (SELECT stock_on_hand::text FROM catalog_products
+           WHERE shop_id=$1 AND id=$4) AS global
+          FROM invoices i JOIN invoice_lines il ON il.shop_id=i.shop_id AND il.invoice_id=i.id
+          JOIN invoice_payments p ON p.shop_id=i.shop_id AND p.invoice_id=i.id
+          JOIN stock_movements m ON m.shop_id=il.shop_id AND m.invoice_line_id=il.id
+          WHERE i.shop_id=$1 AND i.id=$2 AND il.id=$3`,
+          [shopId,result.invoiceId,result.lineId,product,source]);
+        return r.rows[0];
+      });
+      assert.deepEqual([facts.issue_branch_id,facts.source_location_id,
+        facts.collected_branch_id,facts.total,facts.collected,facts.sold,
+        facts.movement_location,facts.physical,facts.global],
+        [sourceBranch,source,sourceBranch,'1000','1000','-10',source,'40','40']);
+      const event=await admin.query(`SELECT count(*)::int AS n FROM location_stock_events
+        WHERE shop_id=$1 AND source_kind='SALE' AND source_id=$2`,[shopId,result.lineId]);
+      assert.equal(event.rows[0].n,1);
+      await assert.rejects(scopedApp(shopId,tx=>tx.query(`UPDATE catalog_products
+        SET stock_on_hand=stock_on_hand-1 WHERE shop_id=$1 AND id=$2`,
+        [shopId,product])),hasCode('G16_LEGACY_STOCK_WRITER_FENCED'));
+      const policy=await admin.query(`SELECT
+        has_table_privilege('ozzyl_app','location_stock','UPDATE') AS app_loc,
+        has_table_privilege('ozzyl_app','invoice_payments','UPDATE') AS app_money,
+        has_column_privilege('ozzyl_g16_bill_poster','location_stock','physical_base','UPDATE') AS definer_loc`);
+      assert.deepEqual(policy.rows[0],{app_loc:false,app_money:false,definer_loc:true});
+    }finally{
+      if(former===undefined)delete process.env.OZZYL_G16_RUNTIME_ENABLED;
+      else process.env.OZZYL_G16_RUNTIME_ENABLED=former;
+    }
+  });
+  await pass('real concurrent SUCCESSFUL ACTIVE bill vs warehouse dispatch conserves source, in-transit and original money',async()=>{
+    const product=randomUUID(),name='G16 Successful Race PCS SKU';
+    await scopedAdmin(shopId,async tx=>{
+      await tx.query(`INSERT INTO catalog_products(shop_id,id,name,unit_price_minor,
+        active,track_stock,stock_on_hand,reserved_pieces)
+        VALUES($1,$2,$3,100,true,true,60,0)`,[shopId,product,name]);
+      await tx.query(`INSERT INTO location_stock(shop_id,location_id,product_id,
+        physical_base,reserved_base) VALUES($1,$2,$3,60,0),($1,$4,$3,0,0)`,
+        [shopId,source,product,destination]);
+    });
+    const requested=await scopedG16Tx(shopId,tx=>transfers.g16RequestTransferTx(
+      tx,cashier,testKey(),{sourceLocationId:source,destinationLocationId:destination,
+      reason:'True checkout and warehouse dispatch concurrent success',
+      lines:[{productId:product,requestedBase:30}]}));
+    const tDetail=await scopedApp(shopId,tx=>transfers.g16TransferDetailTx(
+      tx,cashier,requested.transferId));
+    const approved=await scopedG16Tx(shopId,tx=>transfers.g16ApproveTransferTx(
+      tx,owner,testKey(),requested.transferId,{expectedRevision:requested.revision,
+      lines:[{lineId:tDetail.lines[0].id,approvedBase:30}]}));
+    const former=process.env.OZZYL_G16_RUNTIME_ENABLED;
+    process.env.OZZYL_G16_RUNTIME_ENABLED='true';
+    try{
+      const outcomes=await Promise.allSettled([
+        postActiveTestInvoice(product,name,20,987651),
+        scopedG16Tx(shopId,tx=>transfers.g16DispatchTransferTx(tx,cashier,testKey(),
+          requested.transferId,{expectedRevision:approved.revision,
+          lines:[{lineId:tDetail.lines[0].id,dispatchBase:30}]}))
+      ]);
+      assert.equal(outcomes[0].status,'fulfilled',
+        'Canonical location-aware checkout must SUCCEED during real transfer');
+      assert.equal(outcomes[1].status,'fulfilled',
+        'Warehouse dispatch must SUCCEED when both transactions fit stock');
+      const evidence=await admin.query(`SELECT
+        (SELECT stock_on_hand::text FROM catalog_products WHERE shop_id=$1 AND id=$2) AS global,
+        (SELECT physical_base::text FROM location_stock
+          WHERE shop_id=$1 AND location_id=$3 AND product_id=$2) AS source,
+        (SELECT COALESCE(SUM(physical_base),0)::text FROM location_stock
+          WHERE shop_id=$1 AND product_id=$2) AS at_locations,
+        (SELECT COALESCE(SUM(dispatched_base-accepted_base-quarantined_base-
+          lost_base-return_received_base),0)::text FROM branch_transfer_lines
+          WHERE shop_id=$1 AND product_id=$2) AS transit,
+        (SELECT count(*)::int FROM stock_movements
+          WHERE shop_id=$1 AND product_id=$2 AND kind='SALE') AS sales,
+        (SELECT count(*)::int FROM location_stock_events
+          WHERE shop_id=$1 AND product_id=$2 AND source_kind='SALE') AS location_sales,
+        (SELECT count(*)::int FROM invoices
+          WHERE shop_id=$1 AND invoice_no=987651 AND issue_branch_id=$4) AS bills,
+        (SELECT COALESCE(SUM(p.amount_minor),0)::text FROM invoice_payments p
+          JOIN invoices i ON i.shop_id=p.shop_id AND i.id=p.invoice_id
+          WHERE i.shop_id=$1 AND i.invoice_no=987651 AND p.collected_branch_id=$4) AS paid`,
+        [shopId,product,source,sourceBranch]);
+      assert.deepEqual([evidence.rows[0].global,evidence.rows[0].source,
+        evidence.rows[0].at_locations,evidence.rows[0].transit,
+        evidence.rows[0].sales,evidence.rows[0].location_sales,
+        evidence.rows[0].bills,evidence.rows[0].paid],
+        ['40','10','10','30',1,1,1,'2000']);
+    }finally{
+      if(former===undefined)delete process.env.OZZYL_G16_RUNTIME_ENABLED;
+      else process.env.OZZYL_G16_RUNTIME_ENABLED=former;
+    }
+  });
+  await pass('real concurrent overdraw allows exactly one ACTIVE sale or transfer; never duplicates money or stock',async()=>{
+    const product=randomUUID(),name='G16 Exclusive Race PCS SKU';
+    await scopedAdmin(shopId,async tx=>{
+      await tx.query(`INSERT INTO catalog_products(shop_id,id,name,unit_price_minor,
+        active,track_stock,stock_on_hand,reserved_pieces)
+        VALUES($1,$2,$3,100,true,true,50,0)`,[shopId,product,name]);
+      await tx.query(`INSERT INTO location_stock(shop_id,location_id,product_id,
+        physical_base,reserved_base) VALUES($1,$2,$3,50,0),($1,$4,$3,0,0)`,
+        [shopId,source,product,destination]);
+    });
+    const req=await scopedG16Tx(shopId,tx=>transfers.g16RequestTransferTx(
+      tx,cashier,testKey(),{sourceLocationId:source,destinationLocationId:destination,
+      reason:'Exclusive financial and stock race',
+      lines:[{productId:product,requestedBase:30}]}));
+    const t=await scopedApp(shopId,tx=>transfers.g16TransferDetailTx(
+      tx,cashier,req.transferId));
+    const approved=await scopedG16Tx(shopId,tx=>transfers.g16ApproveTransferTx(
+      tx,owner,testKey(),req.transferId,{expectedRevision:req.revision,
+      lines:[{lineId:t.lines[0].id,approvedBase:30}]}));
+    const former=process.env.OZZYL_G16_RUNTIME_ENABLED;
+    process.env.OZZYL_G16_RUNTIME_ENABLED='true';
+    try{
+      const outcomes=await Promise.allSettled([
+        postActiveTestInvoice(product,name,30,987652),
+        scopedG16Tx(shopId,tx=>transfers.g16DispatchTransferTx(tx,cashier,testKey(),
+          req.transferId,{expectedRevision:approved.revision,
+          lines:[{lineId:t.lines[0].id,dispatchBase:30}]}))
+      ]);
+      assert.equal(outcomes.filter(x=>x.status==='fulfilled').length,1);
+      const sold=outcomes[0].status==='fulfilled';
+      const evidence=await admin.query(`SELECT
+        (SELECT stock_on_hand::bigint FROM catalog_products
+          WHERE shop_id=$1 AND id=$2) AS global,
+        (SELECT COALESCE(SUM(physical_base),0)::bigint FROM location_stock
+          WHERE shop_id=$1 AND product_id=$2) AS physical,
+        (SELECT COALESCE(SUM(dispatched_base-accepted_base-quarantined_base-
+          lost_base-return_received_base),0)::bigint FROM branch_transfer_lines
+          WHERE shop_id=$1 AND product_id=$2) AS transit,
+        (SELECT count(*)::int FROM stock_movements
+          WHERE shop_id=$1 AND product_id=$2 AND kind='SALE') AS sales,
+        (SELECT count(*)::int FROM invoices WHERE shop_id=$1
+          AND invoice_no=987652) AS bills,
+        (SELECT COALESCE(SUM(p.amount_minor),0)::bigint FROM invoice_payments p
+          JOIN invoices i ON i.shop_id=p.shop_id AND i.id=p.invoice_id
+          WHERE i.shop_id=$1 AND i.invoice_no=987652) AS cash`,
+        [shopId,product]);
+      const s=evidence.rows[0];
+      assert.equal(BigInt(s.global),BigInt(s.physical)+BigInt(s.transit),
+        'SUM(location stock + in transit) must exactly match shop stock');
+      assert.equal(String(s.global),sold?'20':'50');
+      assert.equal(s.sales,sold?1:0);
+      assert.equal(s.bills,sold?1:0);
+      assert.equal(String(s.cash),sold?'3000':'0');
+    }finally{
+      if(former===undefined)delete process.env.OZZYL_G16_RUNTIME_ENABLED;
+      else process.env.OZZYL_G16_RUNTIME_ENABLED=former;
+    }
+  });
+  await pass('ACTIVE sale rejects unproven reservations, invalid sessions, omitted location and quarantine; all original money rolls back',async()=>{
+    const product=randomUUID(),name='G16 Unproven Existing Reservation';
+    await scopedAdmin(shopId,async tx=>{
+      await tx.query(`INSERT INTO catalog_products(shop_id,id,name,unit_price_minor,
+        active,track_stock,stock_on_hand,reserved_pieces)
+        VALUES($1,$2,$3,100,true,true,40,5)`,[shopId,product,name]);
+      await tx.query(`INSERT INTO location_stock(shop_id,location_id,product_id,
+        physical_base,reserved_base) VALUES($1,$2,$3,40,5),($1,$4,$3,0,0),($1,$5,$3,0,0)`,
+        [shopId,source,product,destination,quarantine]);
+    });
+    const former=process.env.OZZYL_G16_RUNTIME_ENABLED;
+    process.env.OZZYL_G16_RUNTIME_ENABLED='true';
+    try{
+      await assert.rejects(postActiveTestInvoice(product,name,1,987653),
+        hasCode('G16_BILL_OPENING_STOCK_OR_RESERVATION_UNPROVEN'));
+      await assert.rejects(postActiveTestInvoice(product,name,1,987654,
+        {sessionHash:'made-up-unverified-session-123456789'}),
+        hasCode('G16_SESSION_REVOKED'));
+      await assert.rejects(postActiveTestInvoice(product,name,1,987655,
+        {location:null}),hasCode('G16_LOCATION_AND_SESSION_REQUIRED'));
+      await assert.rejects(postActiveTestInvoice(product,name,1,987656,
+        {location:quarantine}),
+        hasCode('G16_BILL_SALEABLE_LOCATION_REQUIRED'));
+      const untouched=await admin.query(`SELECT
+        (SELECT stock_on_hand::int FROM catalog_products
+          WHERE shop_id=$1 AND id=$2) AS physical,
+        (SELECT reserved_pieces::int FROM catalog_products
+          WHERE shop_id=$1 AND id=$2) AS reserved,
+        (SELECT count(*)::int FROM invoices
+          WHERE shop_id=$1 AND invoice_no BETWEEN 987653 AND 987656) AS invoices,
+        (SELECT count(*)::int FROM location_stock_events
+          WHERE shop_id=$1 AND product_id=$2 AND source_kind='SALE') AS sales`,
+        [shopId,product]);
+      assert.deepEqual(untouched.rows[0],
+        {physical:40,reserved:5,invoices:0,sales:0});
+    }finally{
+      if(former===undefined)delete process.env.OZZYL_G16_RUNTIME_ENABLED;
+      else process.env.OZZYL_G16_RUNTIME_ENABLED=former;
+    }
+  });
+  await pass('authenticated Fastify HTTP G16 ACTIVE checkout and idempotent replay keep source, invoice and cash branch atomic',async()=>{
+    const product=randomUUID(),name='G16 HTTP Authenticated Product';
+    const token=randomUUID()+randomUUID();
+    await scopedAdmin(shopId,async tx=>{
+      await tx.query(`UPDATE users SET email_verified_at=now() WHERE id=$1`,[cashierId]);
+      await tx.query(`INSERT INTO sessions(token_hash,user_id,expires_at)
+        VALUES($1,$2,now()+interval '1 day')`,
+        [createHash('sha256').update(token).digest('hex'),cashierId]);
+      await tx.query(`INSERT INTO catalog_products(shop_id,id,name,unit_price_minor,
+        active,track_stock,stock_on_hand,reserved_pieces)
+        VALUES($1,$2,$3,100,true,true,30,0)`,[shopId,product,name]);
+      await tx.query(`INSERT INTO location_stock(shop_id,location_id,product_id,
+        physical_base,reserved_base) VALUES($1,$2,$3,30,0),($1,$4,$3,0,0)`,
+        [shopId,source,product,destination]);
+    });
+    const former=process.env.OZZYL_G16_RUNTIME_ENABLED;
+    process.env.OZZYL_G16_RUNTIME_ENABLED='true';
+    const {buildApp}=await import('../src/app.js');
+    const fastify=await buildApp();
+    try{
+      await fastify.ready();
+      const body={sourceLocationId:source,
+        customer:{name:'Branch Checkout QA',phone:'01712345678'},
+        lines:[{description:name,quantity:'5',unitPriceMinor:100,productId:product}],
+        payments:[{method:'CASH',amountMinor:500}]};
+      const idem=testKey();
+      const post=(payload:object,key:string)=>fastify.inject({
+        method:'POST',url:'/api/shops/'+shopId+'/bills',
+        headers:{cookie:'ozzyl_session='+token,'x-ozzyl-client':'1',
+          'idempotency-key':key},payload
+      });
+      const original=await post(body,idem);
+      assert.equal(original.statusCode,201,'Original live Fastify checkout: '+original.body);
+      const originalId=original.json().id;
+      const retry=await post(body,idem);
+      assert.equal(retry.statusCode,200,'Original same-key request replay: '+retry.body);
+      assert.equal(retry.json().id,originalId);
+      const drift=await post({...body,sourceLocationId:destination},idem);
+      assert.equal(drift.statusCode,409,'Idempotency key must reject a changed source location');
+      const noLocation=await post({...body,sourceLocationId:undefined},testKey());
+      assert.equal(noLocation.statusCode,403,'ACTIVE bill must not fall back to LEGACY');
+      const invalid=await post({...body,sourceLocationId:quarantine},testKey());
+      assert.equal(invalid.statusCode,403,'Quarantine cannot be an active sale location');
+      const checked=await scopedAdmin(shopId,async tx=>{
+        const r=await tx.query(`SELECT i.total_minor::text AS total,
+          i.issue_branch_id,l.source_location_id,p.collected_branch_id,
+          p.amount_minor::text AS paid,m.delta_pieces::text AS movement,
+          m.location_id AS movement_location,
+          (SELECT physical_base::text FROM location_stock
+           WHERE shop_id=$1 AND location_id=$3 AND product_id=$4) AS at_source,
+          (SELECT stock_on_hand::text FROM catalog_products
+           WHERE shop_id=$1 AND id=$4) AS shop_stock,
+          (SELECT count(*)::int FROM location_stock_events
+           WHERE shop_id=$1 AND source_kind='SALE' AND product_id=$4) AS events,
+          (SELECT count(*)::int FROM invoices WHERE shop_id=$1
+           AND cashier_user_id=$5 AND created_at>=transaction_timestamp()-interval '5 minutes'
+           AND total_minor=500 AND issue_branch_id=$6) AS bills
+          FROM invoices i JOIN invoice_lines l ON l.shop_id=i.shop_id AND l.invoice_id=i.id
+          JOIN invoice_payments p ON p.shop_id=i.shop_id AND p.invoice_id=i.id
+          JOIN stock_movements m ON m.shop_id=l.shop_id AND m.invoice_line_id=l.id
+          WHERE i.shop_id=$1 AND i.id=$2`,
+          [shopId,originalId,source,product,cashierId,sourceBranch]);
+        return r.rows[0];
+      });
+      assert.deepEqual([checked.total,checked.paid,checked.issue_branch_id,
+        checked.source_location_id,checked.collected_branch_id,
+        checked.movement,checked.movement_location,checked.at_source,
+        checked.shop_stock,checked.events,checked.bills],
+        ['500','500',sourceBranch,source,sourceBranch,'-5',source,'25','25',1,1]);
+    }finally{
+      await fastify.close();
+      if(former===undefined)delete process.env.OZZYL_G16_RUNTIME_ENABLED;
+      else process.env.OZZYL_G16_RUNTIME_ENABLED=former;
+    }
   });
   await pass('grant revocation serializes with an already-authorized read',async()=>{
     const reader=await app.connect();

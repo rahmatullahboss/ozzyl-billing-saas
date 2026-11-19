@@ -5,6 +5,7 @@ import type {CreateTrackedOrderInput,OrderHandoverMethod,OrderPaymentMethod} fro
 import {buildTrackedDraft,createTrackedOrder,dhakaDate,newOrderKey,getSavedOrderPaper,OrderRequestError,type CreateOrderReply} from './order-delivery-api.js';
 import {TrackedOrderPrint} from './TrackedOrderPrint.js';
 import {SerialSelection} from './SerialSelection.js';
+import {selectedSellingUnit,type SellingUnitProduct} from './commerce/selling-unit-presentation.js';
 import {commerceDeploymentEnabled} from '../shared/commerce-capability-policy.js';
 const serialUiEnabled=commerceDeploymentEnabled('SERIAL_TRACKING','web',import.meta.env);
 
@@ -17,8 +18,13 @@ import {ShowroomEmiSetup,ShowroomEmiTermsFields} from './ShowroomEmiSetup.js';
 import {validateEmiTerms,type EmiTerms} from './showroom-emi-api.js';
 
 export type TrackedCheckoutRow={id:string;description:string;quantity:string;price:string;productId?:string;sellingUnitId?:string;priceTier?:'RETAIL'|'WHOLESALE';sellingUnitQuoteVerified?:boolean;bundleRecipeId?:string;bundleRecipeVersion?:string;bundleQuantity?:string;bundleQuoteVerified?:boolean;scaleBarcode?:string;scaleQuoteVerified?:boolean;serialNumbers?:string[]};
-export function TrackedCheckout({shopId,shopName,rows,totalMinor,discount,method,onClose,onSaved,onViewOrders,owner,initialCustomer,emiEnabled=false}:{
-  shopId:string;shopName:string;rows:TrackedCheckoutRow[];totalMinor:number;discount?:CreateTrackedOrderInput['discount'];
+function serialFactorForRow(row:TrackedCheckoutRow,products:SellingUnitProduct[]):string{
+  if(!row.sellingUnitId)return '1';
+  const product=products.find(p=>p.id===row.productId);
+  return product?(selectedSellingUnit(product,row.sellingUnitId)?.baseUnitsPerUnit??'0'):'0';
+}
+export function TrackedCheckout({shopId,shopName,rows,products,totalMinor,discount,method,onClose,onSaved,onViewOrders,owner,initialCustomer,emiEnabled=false}:{
+  shopId:string;shopName:string;rows:TrackedCheckoutRow[];products:SellingUnitProduct[];totalMinor:number;discount?:CreateTrackedOrderInput['discount'];
   method:OrderPaymentMethod;owner:boolean;initialCustomer:CustomerDraft;emiEnabled?:boolean;
   onClose:()=>void;onSaved:()=>void;onViewOrders:()=>void
 }){
@@ -118,7 +124,7 @@ export function TrackedCheckout({shopId,shopName,rows,totalMinor,discount,method
           <div className="tracked-order-mini"><span>{t('checkout.productCount')} {rows.length}</span><strong>{t('orders.total')} {formatBDT(totalMinor)}</strong></div>
           <CustomerPicker shopId={shopId} value={customer} onChange={setCustomer} disabled={locked}/>
           {serialUiEnabled&&rows.filter(row=>row.productId).map(row=><SerialSelection key={row.id}
-            shopId={shopId} productId={row.productId!} quantity={row.quantity}
+            shopId={shopId} productId={row.productId!} quantity={row.quantity} sellingFactor={serialFactorForRow(row,products)}
             value={serialByRow[row.id]??[]} disabled={locked}
             label={row.description+' · Serial / IMEI'}
             onChange={serials=>setSerialByRow(prev=>({...prev,[row.id]:serials}))}/>)}

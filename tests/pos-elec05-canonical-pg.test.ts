@@ -10,8 +10,9 @@ test('ELEC-05 complete migration candidate on isolated real PostgreSQL 18 with c
  if(process.env.OZZYL_ELEC05_PG_QA!=='YES'){t.skip('Requires explicit disposable local PG18');return;}
  const {config}=await import('../src/config.js');
  const owner=new URL(config.ownerUrl),app=new URL(config.databaseUrl);
+  const qaPort=process.env.OZZYL_ELEC05_QA_PORT==='55493'?'55493':'55492';
  if(process.env.NODE_ENV==='production'||config.production||owner.hostname!=='127.0.0.1'||
-   app.hostname!=='127.0.0.1'||owner.port!=='55492'||app.port!=='55492'||
+   app.hostname!=='127.0.0.1'||owner.port!==qaPort||app.port!==qaPort||
    owner.pathname!=='/ozzyl_billing'||app.pathname!=='/ozzyl_billing'||
    owner.username!=='ozzyl_owner'||app.username!=='ozzyl_app')
    throw Error('ELEC05 refuses any non-local or non-disposable PostgreSQL target');
@@ -49,12 +50,19 @@ test('ELEC-05 complete migration candidate on isolated real PostgreSQL 18 with c
      assert.equal(rows.rows[0].n,applied.ledgerEntries,'Serial migration recorded exactly once');
       const serialRecorded=await db.query("SELECT COUNT(*)::int AS n FROM schema_migrations WHERE filename='097_electronics_serial.sql'");
       assert.equal(serialRecorded.rows[0].n,1);
+       // Forward-only review SQL on the disposable database only.
+       await db.query(readFileSync(
+         'sql/candidates/a00_mus_serial_piece_counts_UNNUMBERED.sql','utf8'));
+       const provisional=await db.query(`SELECT COUNT(*)::int AS n
+         FROM schema_migrations WHERE filename LIKE '%mus_serial_piece%'`);
+       assert.equal(provisional.rows[0].n,0,'Unnumbered SQL is not an installed migration');
    }finally{await db.end();}
    const e2e=spawnSync(process.execPath,['--import','tsx','tests/pos-elec05-canonical-http-pg.ts'],
      {cwd:process.cwd(),env:{...env,OZZYL_ELEC05_HTTP_QA:'YES'},
        encoding:'utf8',timeout:75_000,maxBuffer:3*1024*1024});
    assert.equal(e2e.status,0,'Real canonical Fastify/PG18: '+String(e2e.stdout||'').slice(-3500)+'\nSTDERR '+String(e2e.stderr||e2e.error||'').slice(-2000));
    assert.match(e2e.stdout,/ELEC05_FULL_PG18_CANONICAL_GRN_SALES_HANDOVER_RETURN_RLS_PASS/);
+    assert.match(e2e.stdout,/ELEC05_MUS_CARTON_BOX_PIECE_SERIAL_PG18_PASS/);
    console.log('ELEC05_PG18_CANONICAL_FULL_SCHEMA_PROVENANCE_RLS_CONCURRENCY_PASS');
  }finally{
    if(created){
