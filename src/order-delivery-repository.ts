@@ -11,6 +11,7 @@ import {validateScaleInvoiceLineTx} from './commerce/mus04-scale-scan.js';
 import {calculateBillDiscount} from './bill-discount.js';
 import {readTaxPolicy} from './retail/tax-service.js';
 import {attributePostedCashPayment} from './retail/cash-shift-repository.js';
+import {prepareG16NewOrderTx,type G16OrderContext} from './branch/g16-tracked-order.js';
 import type {ShopActor} from './auth.js';
 import type {
   CreateTrackedOrderInput,OrderPaymentInput,TrackedOrderDto,TrackedOrderLineDto,
@@ -24,14 +25,14 @@ export type OrderTx=PoolClient;
  * Master 00 passes those three actual exports into this port in one scopedTx.
  */
 export interface OrderStockPort {
-  reserveTrackedOrderStock(tx:OrderTx,shopId:string,invoiceId:string):
+  reserveTrackedOrderStock(tx:OrderTx,shopId:string,invoiceId:string,ctx?:G16OrderContext|null):
     Promise<{invoiceId:string;reservedByLine:Array<{invoiceLineId:string;productId:string;pieces:number}>}>;
   handoverTrackedOrderStock(tx:OrderTx,shopId:string,invoiceId:string,handoverId:string,
-    items:TrackedOrderHandoverInput['items'],actorId:string):
+    items:TrackedOrderHandoverInput['items'],actorId:string,ctx?:G16OrderContext|null):
     Promise<{invoiceId:string;handoverId:string;replayed:boolean;items:Array<{
       invoiceLineId:string;handoverLineId:string;quantity:string;stockPieces:number
     }> }>;
-  releaseUnpaidUndeliveredOrderStock(tx:OrderTx,shopId:string,invoiceId:string):
+  releaseUnpaidUndeliveredOrderStock(tx:OrderTx,shopId:string,invoiceId:string,ctx?:G16OrderContext|null):
     Promise<{invoiceId:string;releasedByProduct:Array<{productId:string;pieces:number}>;alreadyReleased:boolean}>;
 }
 export function orderFail(code:string,message:string,status=409):never{throw new HttpError(status,code,message);}
@@ -216,16 +217,17 @@ async function updateStage(tx:OrderTx,shop:string,id:string){
   if(stage)await tx.query('UPDATE invoices SET delivery_stage=$3,updated_at=now() WHERE shop_id=$1 AND id=$2',[shop,id,stage]);
 }
 async function appendHandover(
-  tx:OrderTx,shop:string,actor:string,invoiceId:string,body:TrackedOrderHandoverInput,stock:OrderStockPort
+  tx:OrderTx,shop:string,actor:string,invoiceId:string,body:TrackedOrderHandoverInput,stock:OrderStockPort,
+  g16?:G16OrderContext|null
 ){
   const hand=await tx.query(
-    'INSERT INTO invoice_handovers(shop_id,invoice_id,handed_over_on,recorded_at,actor_user_id,recipient_name,recipient_phone,note) VALUES($1,$2,$3::date,clock_timestamp(),$4,$5,$6,$7) RETURNING id',
-    [shop,invoiceId,body.handedOverOn,actor,body.recipientName??null,body.recipientPhone??null,body.note??null]
+    `INSERT INTO invoice_handovers(shop_id,invoice_id,handed_over_on,recorded_at,actor_user_id,recipient_name,recipient_phone,note${g16?',handover_branch_id':''}) VALUES($1,$2,$3::date,clock_timestamp(),$4,$5,$6,$7${g16?',$8':''}) RETURNING id`,
+    [shop,invoiceId,body.handedOverOn,actor,body.recipientName??null,body.recipientPhone??null,body.note??null,...(g16?[g16.issueBranchId]:[])]
   );
   const handId=hand.rows[0].id as string;
   // The stock engine alone inserts each handover line, updates quantities and
   // reservation counters, and records immutable stock movements by handover_line_id.
-  const result=await stock.handoverTrackedOrderStock(tx,shop,invoiceId,handId,body.items,actor);
+  const result=await stock.handoverTrackedOrderStock(tx,shop,invoiceId,handId,body.items,actor,g16);
   await handoverCanonicalSerials(tx,shop,invoiceId,actor,
     result.items.map(record=>({
       invoiceLineId:record.invoiceLineId,handoverLineId:record.handoverLineId,
@@ -239,7 +241,12 @@ async function appendHandover(
   return handId;
 }
 export async function createOrder(tx:OrderTx,shop:string,actor:string,
-  body:CreateTrackedOrderInput&{paymentDueOn?:string|null},stock:OrderStockPort,authenticated?:ShopActor){
+  body:CreateTrackedOrderInput&{paymentDueOn?:string|null;sourceLocationId?:string},stock:OrderStockPort,
+  authenticated?:ShopActor,g16SessionHash?:string|null){
+  const g16=await prepareG16NewOrderTx(tx,shop,
+    authenticated??({id:actor,role:'CASHIER'} as ShopActor),
+    g16SessionHash,body.sourceLocationId,body.initialPayments.length);
+  if(g16&&!authenticated)orderFail('G16_ORDER_AUTHENTICATED_ACTOR_REQUIRED','সেশন যাচাই করা যায়নি',403);
   // Serialize tracked posting against tax policy edits. Tax-on tracked
   // receipts are not implemented; never silently post an untaxed credit.
   const policy=await readTaxPolicy(tx,shop,true);
@@ -264,10 +271,11 @@ export async function createOrder(tx:OrderTx,shop:string,actor:string,
   const seq=await tx.query('INSERT INTO invoice_sequences(shop_id,last_number) VALUES($1,1) ON CONFLICT(shop_id) DO UPDATE SET last_number=invoice_sequences.last_number+1 RETURNING last_number',[shop]);
   const num=seq.rows[0].last_number;
   const inv=await tx.query(
-    'INSERT INTO invoices(shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,tracked_order,customer_id,customer_name,customer_phone,customer_address,customer_note,handover_method,expected_delivery_on,payment_due_on,delivery_note,delivery_stage,discount_minor,discount_mode,discount_rate_bps) VALUES($1,$2,$3,$4,$5,true,$6,$7,$8,$9,$10,$11,$12::date,$13::date,$14,$15,$16,$17,$18) RETURNING id',
+    `INSERT INTO invoices(shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,tracked_order,customer_id,customer_name,customer_phone,customer_address,customer_note,handover_method,expected_delivery_on,payment_due_on,delivery_note,delivery_stage,discount_minor,discount_mode,discount_rate_bps${g16?',issue_branch_id':''}) VALUES($1,$2,$3,$4,$5,true,$6,$7,$8,$9,$10,$11,$12::date,$13::date,$14,$15,$16,$17,$18${g16?',$19':''}) RETURNING id`,
     [shop,num,actor,discount.netSubtotalMinor,received.toString(),customer.id,customer.name,customer.phone,
       customer.address,body.customer.note??null,body.handoverMethod,body.expectedDeliveryOn??null,body.paymentDueOn??null,
-      body.deliveryNote??null,'PENDING',discount.discountMinor,discount.discountMode,discount.discountRateBps]
+      body.deliveryNote??null,'PENDING',discount.discountMinor,discount.discountMode,discount.discountRateBps,
+       ...(g16?[g16.issueBranchId]:[])]
   );
   const id=inv.rows[0].id as string;
   for(const bundle of expanded.groups)await tx.query(
@@ -323,7 +331,7 @@ export async function createOrder(tx:OrderTx,shop:string,actor:string,
       quantity:l.quantity,serialNumbers:input.serialNumbers});
   }
   // Agent 02 alone writes catalog and invoice-line reservations, in this transaction.
-  const reservation=await stock.reserveTrackedOrderStock(tx,shop,id);
+  const reservation=await stock.reserveTrackedOrderStock(tx,shop,id,g16);
   if(reservation.invoiceId!==id)orderFail('STOCK_RESERVATION_MISMATCH','রিজার্ভ ইনভয়েস মিলছে না',409);
   await allocateCanonicalInvoiceSerials(tx,shop,actor,serialLines,true,new Date());
   for(const pay of body.initialPayments)await appendPayment(tx,shop,id,actor,pay);
@@ -331,7 +339,7 @@ export async function createOrder(tx:OrderTx,shop:string,actor:string,
     await appendHandover(tx,shop,actor,id,{
       items:immediateLines,handedOverOn:dhakaToday(),
       recipientName:customer.name,recipientPhone:customer.phone,note:null
-    },stock);
+    },stock,g16);
   }else await updateStage(tx,shop,id);
   await audit(tx,shop,actor,'ORDER_CREATED',id,{
     customerId:customer.id,lineCount:computed.lines.length,totalMinor:discount.netSubtotalMinor,discountMinor:discount.discountMinor
@@ -352,10 +360,10 @@ export async function collectOrder(tx:OrderTx,shop:string,actor:string,id:string
   await tx.query('UPDATE invoices SET paid_minor=paid_minor+$3,updated_at=now() WHERE shop_id=$1 AND id=$2',[shop,id,payment.amountMinor]);
   return {...await orderDetail(tx,shop,id),newPaymentId:paymentId};
 }
-export async function handoverOrder(tx:OrderTx,shop:string,actor:string,id:string,body:TrackedOrderHandoverInput,stock:OrderStockPort){
+export async function handoverOrder(tx:OrderTx,shop:string,actor:string,id:string,body:TrackedOrderHandoverInput,stock:OrderStockPort,g16?:G16OrderContext|null){
   const inv=await requiredInvoice(tx,shop,id,true);
   if(inv.status!=='POSTED')orderFail('ORDER_CANCELLED','বাতিল অর্ডারে ডেলিভারি নেই',409);
-  const handoverId=await appendHandover(tx,shop,actor,id,body,stock);
+  const handoverId=await appendHandover(tx,shop,actor,id,body,stock,g16);
   return {...await orderDetail(tx,shop,id),newHandoverId:handoverId};
 }
 export async function markOrderReady(tx:OrderTx,shop:string,actor:string,id:string){
@@ -369,17 +377,17 @@ export async function markOrderReady(tx:OrderTx,shop:string,actor:string,id:stri
   }
   return orderDetail(tx,shop,id);
 }
-export async function cancelOrder(tx:OrderTx,shop:string,actor:string,id:string,reason:string,stock:OrderStockPort){
+export async function cancelOrder(tx:OrderTx,shop:string,actor:string,id:string,reason:string,stock:OrderStockPort,g16?:G16OrderContext|null){
   const inv=await requiredInvoice(tx,shop,id,true);
   if(inv.status!=='POSTED')orderFail('ORDER_CANCELLED','অর্ডার আগেই বাতিল হয়েছে',409);
   const lines=await invoiceLines(tx,shop,id);
   if(n(inv.paid_minor)>0||lines.some(l=>deliveredMills(l.deliveredQuantity)>0n))
     orderFail('CANCEL_REQUIRES_REFUND','টাকা বা পণ্য দেওয়া হয়েছে; আলাদা রিফান্ড/রিটার্ন ছাড়া বাতিল অসম্ভব',409);
   // This engine call atomically releases catalog AND invoice-line reservations.
-  const released=await stock.releaseUnpaidUndeliveredOrderStock(tx,shop,id);
+  const released=await stock.releaseUnpaidUndeliveredOrderStock(tx,shop,id,g16);
   if(released.invoiceId!==id)orderFail('STOCK_RELEASE_MISMATCH','রিজার্ভ ছাড়ের ইনভয়েস মিলছে না',409);
   await releaseAllCanonicalInvoiceSerials(tx,shop,id,actor);
-  await tx.query("UPDATE invoices SET status='VOIDED',delivery_stage='CANCELLED',voided_at=now(),voided_by=$3,void_reason=$4,updated_at=now() WHERE shop_id=$1 AND id=$2",[shop,id,actor,reason]);
+  await tx.query(`UPDATE invoices SET status='VOIDED',delivery_stage='CANCELLED',voided_at=now(),voided_by=$3,void_reason=$4,updated_at=now()${g16?',void_branch_id=$5':''} WHERE shop_id=$1 AND id=$2`,[shop,id,actor,reason,...(g16?[g16.issueBranchId]:[])]);
   await audit(tx,shop,actor,'ORDER_CANCELLED',id,{reason});
   return orderDetail(tx,shop,id);
 }

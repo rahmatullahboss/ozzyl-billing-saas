@@ -24,6 +24,8 @@ import {MAX_PIECES,StockError} from './stock.js';
 import {recordSaleStock} from './stock-repository.js';
 import {type UnitCode} from '../shared/quantity-units.js';
 import {canonicalSellingBaseUnits} from './selling-unit-stock.js';
+import {reserveG16TrackedOrderTx,handoverG16TrackedOrderTx,releaseG16UndeliveredOrderTx,
+  type G16OrderContext} from './branch/g16-tracked-order.js';
 import type {
   OrderStockTransaction,OrderStockBalance,ReservationResult,HandoverResult,
   CancellationStockResult,ImmediateStockLine,TrackedHandoverItem
@@ -141,8 +143,9 @@ export async function assertPhysicalStockAdjustmentAllowed(
 }
 /** On order creation. Caller must insert invoice + all lines first in this SAME transaction. */
 export async function reserveTrackedOrderStock(
-  tx:OrderStockTransaction,shopId:string,invoiceId:string
+  tx:OrderStockTransaction,shopId:string,invoiceId:string,ctx?:G16OrderContext|null
 ):Promise<ReservationResult>{
+  if(ctx)return reserveG16TrackedOrderTx(tx,shopId,invoiceId,ctx);
   const invoice=await lockInvoice(tx,shopId,invoiceId);
   assertPosted(invoice);
   const lines=await lockLines(tx,shopId,invoiceId);
@@ -189,8 +192,12 @@ export async function reserveTrackedOrderStock(
  */
 export async function handoverTrackedOrderStock(
   tx:OrderStockTransaction,shopId:string,invoiceId:string,handoverId:string,
-  items:TrackedHandoverItem[],actorId:string
+  items:TrackedHandoverItem[],actorId:string,ctx?:G16OrderContext|null
 ):Promise<HandoverResult>{
+  if(ctx){
+    if(ctx.actorId!==actorId)error('G16_ORDER_ACTOR_MISMATCH','অর্ডারের কর্মী পরিচয় মেলেনি',403);
+    return handoverG16TrackedOrderTx(tx,shopId,invoiceId,handoverId,items,ctx);
+  }
   if(items.length===0||items.length>200||new Set(items.map(i=>i.invoiceLineId)).size!==items.length)
     error('INVALID_HANDOVER','হস্তান্তরের লাইন পুনরাবৃত্ত বা ফাঁকা',422);
   const requested=new Map<string,{quantity:string;units:bigint}>();
@@ -286,8 +293,9 @@ export async function handoverTrackedOrderStock(
 }
 /** Owner-only caller checks permission; this re-checks DB money, delivery and order. */
 export async function releaseUnpaidUndeliveredOrderStock(
-  tx:OrderStockTransaction,shopId:string,invoiceId:string
+  tx:OrderStockTransaction,shopId:string,invoiceId:string,ctx?:G16OrderContext|null
 ):Promise<CancellationStockResult>{
+  if(ctx)return releaseG16UndeliveredOrderTx(tx,shopId,invoiceId,ctx);
   return releaseUndeliveredStock(tx,shopId,invoiceId,false);
 }
 /** Only the owner return transaction may release a prepaid, wholly unhanded order. */
