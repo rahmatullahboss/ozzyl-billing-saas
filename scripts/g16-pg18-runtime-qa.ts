@@ -71,14 +71,20 @@ async function postActiveTestInvoice(
   productId:string,name:string,quantity:number,invoiceNumber:number,
   options:{location?:string|null;sessionHash?:string}|undefined=undefined
 ):Promise<{invoiceId:string;lineId:string}>{
-  const {maybePostG16ImmediateSaleTx,stampG16OriginalPaymentTx}=
+  const {maybePostG16ImmediateSaleTx,stampG16OriginalPaymentTx,
+    prepareG16ImmediateFinanceSourceTx}=
     await import('../src/branch/g16-immediate-sale.js');
   return scopedApp(shopId,async tx=>{
     const total=quantity*100;
+    const location=options?.location===null?undefined:options?.location??source;
+    const session=options?.sessionHash??cashier.sessionHash;
+    const finance=await prepareG16ImmediateFinanceSourceTx(
+      tx,shopId,cashier.actor,session,location);
+    assert.ok(finance,'ACTIVE checkout must resolve branch before invoice INSERT');
     const inv=await tx.query<{id:string}>(`INSERT INTO invoices
-      (shop_id,invoice_no,cashier_user_id,total_minor,paid_minor)
-      VALUES($1,$2,$3,$4,$4) RETURNING id`,
-      [shopId,invoiceNumber,cashierId,total]);
+      (shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,issue_branch_id)
+      VALUES($1,$2,$3,$4,$4,$5) RETURNING id`,
+      [shopId,invoiceNumber,cashierId,total,finance.branchId]);
     const invoiceId=inv.rows[0].id;
     const line=await tx.query<{id:string}>(`INSERT INTO invoice_lines(
       shop_id,invoice_id,line_no,description,quantity,unit_price_minor,
@@ -87,13 +93,12 @@ async function postActiveTestInvoice(
       [shopId,invoiceId,name,quantity,total,productId]);
     const lineId=line.rows[0].id;
     const ctx=await maybePostG16ImmediateSaleTx(
-      tx,shopId,cashier.actor,options?.sessionHash??cashier.sessionHash,invoiceId,
-      options?.location===null?undefined:options?.location??source,
+      tx,shopId,cashier.actor,session,invoiceId,location,
       [{invoiceLineId:lineId,productId}]);
     assert.ok(ctx,'Concurrently posted ACTIVE sale must require canonical G16 writer');
     const payment=await tx.query<{id:string}>(`INSERT INTO invoice_payments
-      (shop_id,invoice_id,method,amount_minor)
-      VALUES($1,$2,'CASH',$3) RETURNING id`,[shopId,invoiceId,total]);
+      (shop_id,invoice_id,method,amount_minor,collected_branch_id)
+      VALUES($1,$2,'CASH',$3,$4) RETURNING id`,[shopId,invoiceId,total,finance.branchId]);
     await stampG16OriginalPaymentTx(tx,shopId,payment.rows[0].id,ctx);
     return {invoiceId,lineId};
   });
@@ -111,6 +116,8 @@ try{
     await tx.query(sql);
     await tx.query(await readFile(new URL(
       '../sql/candidates/g16_active_immediate_sale_UNNUMBERED.sql',import.meta.url),'utf8'));
+    await tx.query(await readFile(new URL(
+      '../sql/candidates/g16_finance_origin_guard_UNNUMBERED.sql',import.meta.url),'utf8'));
     await tx.query('CREATE ROLE g16_writer LOGIN INHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE');
     await tx.query('GRANT ozzyl_g16_executor TO g16_writer WITH INHERIT TRUE');
     await tx.query('GRANT USAGE ON SCHEMA public TO g16_writer');
@@ -205,10 +212,10 @@ try{
     const ownerReport=await scopedApp(shopId,tx=>reports.g16BranchSummaryTx(
       tx,owner,sourceBranch));
     assert.equal(ownerReport.branch.id,sourceBranch);
-    assert.equal(ownerReport.financeVisibility,'PENDING_FINANCE_SCHEMA');
-    assert.equal(ownerReport.finance,null,'Unregistered finance must not imply attributed revenue');
-    assert.equal(ownerReport.authority.certified,false);
-    assert.match(ownerReport.reportingNote,/no branch money attribution/);
+    assert.equal(ownerReport.financeVisibility,'OWNER');
+    assert.ok(ownerReport.finance,'Combined candidate must expose source-attributed Finance');
+    assert.equal(ownerReport.authority.certified,false,'SHADOW must remain uncertified');
+    assert.match(ownerReport.reportingNote,/historical NULL branch/);
   });
   await pass('grant, revoke, immutable history and replay',async()=>{
     await assert.rejects(scopedApp(shopId,tx=>authority.g16StockByLocationTx(
@@ -556,7 +563,8 @@ try{
     assert.equal(String(counts.rows[0].movements),'0');
   });
   await pass('ACTIVE canonical immediate sale commits original invoice, branch, payment and location stock together',async()=>{
-    const {maybePostG16ImmediateSaleTx,stampG16OriginalPaymentTx}=
+    const {maybePostG16ImmediateSaleTx,stampG16OriginalPaymentTx,
+      prepareG16ImmediateFinanceSourceTx}=
       await import('../src/branch/g16-immediate-sale.js');
     const product=randomUUID();
     await scopedAdmin(shopId,async tx=>{
@@ -573,9 +581,12 @@ try{
     process.env.OZZYL_G16_RUNTIME_ENABLED='true';
     try{
       const result=await scopedApp(shopId,async tx=>{
+        const origin=await prepareG16ImmediateFinanceSourceTx(
+          tx,shopId,cashier.actor,cashier.sessionHash,source);
+        assert.equal(origin?.branchId,sourceBranch);
         const inv=await tx.query<{id:string}>(`INSERT INTO invoices
-          (shop_id,invoice_no,cashier_user_id,total_minor,paid_minor)
-          VALUES($1,987650,$2,1000,1000) RETURNING id`,[shopId,cashierId]);
+          (shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,issue_branch_id)
+          VALUES($1,987650,$2,1000,1000,$3) RETURNING id`,[shopId,cashierId,origin!.branchId]);
         const invoiceId=inv.rows[0].id;
         const line=await tx.query<{id:string}>(`INSERT INTO invoice_lines(
           shop_id,invoice_id,line_no,description,quantity,unit_price_minor,
@@ -587,8 +598,8 @@ try{
           cashier.sessionHash,invoiceId,source,[{invoiceLineId:lineId,productId:product}]);
         assert.ok(ctx,'ACTIVE shop must choose verified location stock writer');
         const payment=await tx.query<{id:string}>(`INSERT INTO invoice_payments(
-          shop_id,invoice_id,method,amount_minor)
-          VALUES($1,$2,'CASH',1000) RETURNING id`,[shopId,invoiceId]);
+          shop_id,invoice_id,method,amount_minor,collected_branch_id)
+          VALUES($1,$2,'CASH',1000,$3) RETURNING id`,[shopId,invoiceId,origin!.branchId]);
         await stampG16OriginalPaymentTx(tx,shopId,payment.rows[0].id,ctx);
         return {invoiceId,lineId,paymentId:payment.rows[0].id};
       });
@@ -808,6 +819,35 @@ try{
     const fastify=await buildApp();
     try{
       await fastify.ready();
+      const shiftKey=testKey();
+      const shiftPost=(payload:object,key:string)=>fastify.inject({
+        method:'POST',url:'/api/shops/'+shopId+'/cash-shifts/open',
+        headers:{cookie:'ozzyl_session='+token,'x-ozzyl-client':'1',
+          'idempotency-key':key},payload
+      });
+      const missing=await shiftPost({openingFloatMinor:'0'},testKey());
+      assert.equal(missing.statusCode,422,'ACTIVE shift cannot omit branch');
+      const unauthorized=await shiftPost({openingFloatMinor:'0',branchId:randomUUID()},testKey());
+      assert.equal(unauthorized.statusCode,403,'Unrelated branch must be denied');
+      const opened=await shiftPost({openingFloatMinor:'0',branchId:sourceBranch},shiftKey);
+      assert.equal(opened.statusCode,201,'G16 cash shift opening: '+opened.body);
+      const shiftId=opened.json().shiftId;
+      const shiftCurrent=await fastify.inject({
+        method:'GET',url:'/api/shops/'+shopId+'/cash-shifts/current',
+        headers:{cookie:'ozzyl_session='+token}
+      });
+      assert.equal(shiftCurrent.statusCode,200,'ACTIVE shift read: '+shiftCurrent.body);
+      assert.equal(shiftCurrent.json().g16Active,true,
+        'Branch-aware Web client must receive authoritative ACTIVE shop mode');
+      const shiftBranches=await fastify.inject({
+        method:'GET',url:'/api/shops/'+shopId+'/branches',
+        headers:{cookie:'ozzyl_session='+token}
+      });
+      assert.equal(shiftBranches.statusCode,200,'Branch picker access: '+shiftBranches.body);
+      assert.ok(shiftBranches.json().branches.some((b:{id:string})=>b.id===sourceBranch));
+      const replayedShift=await shiftPost({openingFloatMinor:'0',branchId:sourceBranch},shiftKey);
+      assert.equal(replayedShift.statusCode,200,'Open shift replay: '+replayedShift.body);
+      assert.equal(replayedShift.json().shiftId,shiftId);
       const body={sourceLocationId:source,
         customer:{name:'Branch Checkout QA',phone:'01712345678'},
         lines:[{description:name,quantity:'5',unitPriceMinor:100,productId:product}],
@@ -830,6 +870,27 @@ try{
       assert.equal(noLocation.statusCode,403,'ACTIVE bill must not fall back to LEGACY');
       const invalid=await post({...body,sourceLocationId:quarantine},testKey());
       assert.equal(invalid.statusCode,403,'Quarantine cannot be an active sale location');
+      const shiftFacts=await scopedAdmin(shopId,async tx=>(await tx.query(`SELECT
+        s.branch_id AS shift_branch,d.branch_id AS drawer_branch,
+        p.collected_branch_id AS payment_branch,d.amount_minor::text AS cash,
+        COUNT(*) OVER(PARTITION BY d.invoice_payment_id)::int AS event_count
+        FROM cash_drawer_events d JOIN cash_shifts s ON s.shop_id=d.shop_id AND s.id=d.shift_id
+        JOIN invoice_payments p ON p.shop_id=d.shop_id AND p.id=d.invoice_payment_id
+        WHERE d.shop_id=$1 AND d.shift_id=$2 AND p.invoice_id=$3`,
+        [shopId,shiftId,originalId])).rows[0]);
+      assert.deepEqual([shiftFacts.shift_branch,shiftFacts.drawer_branch,
+        shiftFacts.payment_branch,shiftFacts.cash,shiftFacts.event_count],
+        [sourceBranch,sourceBranch,sourceBranch,'500',1]);
+      const closeKey=testKey(),closeBody={countedCashMinor:'500',
+        closingNote:'G16 combined physical cash verification'};
+      const closeOnce=()=>fastify.inject({
+        method:'POST',url:'/api/shops/'+shopId+'/cash-shifts/'+shiftId+'/close',
+        headers:{cookie:'ozzyl_session='+token,'x-ozzyl-client':'1',
+          'idempotency-key':closeKey},payload:closeBody
+      });
+      const closePair=await Promise.all([closeOnce(),closeOnce()]);
+      assert.deepEqual(closePair.map(x=>x.statusCode).sort(),[200,201],
+        'Concurrent close must serialize idempotently');
       const checked=await scopedAdmin(shopId,async tx=>{
         const r=await tx.query(`SELECT i.total_minor::text AS total,
           i.issue_branch_id,l.source_location_id,p.collected_branch_id,
@@ -861,6 +922,41 @@ try{
       if(former===undefined)delete process.env.OZZYL_G16_RUNTIME_ENABLED;
       else process.env.OZZYL_G16_RUNTIME_ENABLED=former;
     }
+  });
+  await pass('combined ACTIVE Finance guards reject unstamped original money writers atomically',async()=>{
+    const existing=await scopedApp(shopId,async tx=>{
+      const r=await tx.query<{id:string}>(`SELECT id FROM invoices
+        WHERE shop_id=$1 AND issue_branch_id=$2 ORDER BY created_at DESC LIMIT 1`,
+        [shopId,sourceBranch]);
+      return r.rows[0].id;
+    });
+    const before=await scopedAdmin(shopId,tx=>tx.query(`SELECT
+      (SELECT COUNT(*)::int FROM invoices WHERE shop_id=$1) AS invoices,
+      (SELECT COUNT(*)::int FROM invoice_payments WHERE shop_id=$1) AS payments,
+      (SELECT COUNT(*)::int FROM refund_records WHERE shop_id=$1) AS refunds,
+      (SELECT COUNT(*)::int FROM cash_shifts WHERE shop_id=$1) AS shifts`,[shopId]));
+    await assert.rejects(scopedApp(shopId,tx=>tx.query(`INSERT INTO invoices(
+      shop_id,invoice_no,cashier_user_id,total_minor,paid_minor)
+      VALUES($1,999761,$2,100,0)`,[shopId,cashierId])),
+      hasCode('G16_FIN_ISSUE_BRANCH_REQUIRED'));
+    await assert.rejects(scopedApp(shopId,tx=>tx.query(`INSERT INTO invoice_payments(
+      shop_id,invoice_id,method,amount_minor) VALUES($1,$2,'CASH',1)`,
+      [shopId,existing])),hasCode('G16_FIN_MONEY_EVENT_BRANCH_REQUIRED'));
+    await assert.rejects(scopedApp(shopId,tx=>tx.query(`INSERT INTO refund_records(
+      shop_id,invoice_id,actor_user_id,original_cashier_user_id,amount_minor,method,reason)
+      VALUES($1,$2,$3,$3,1,'CASH','Unattributed refund rejected')`,
+      [shopId,existing,cashierId])),hasCode('G16_FIN_MONEY_EVENT_BRANCH_REQUIRED'));
+    await assert.rejects(scopedApp(shopId,tx=>tx.query(`INSERT INTO cash_shifts(
+      shop_id,cashier_user_id,opened_by,opening_float_minor)
+      VALUES($1,$2,$2,0)`,[shopId,cashierId])),
+      hasCode('G16_FIN_SHIFT_BRANCH_REQUIRED'));
+    const after=await scopedAdmin(shopId,tx=>tx.query(`SELECT
+      (SELECT COUNT(*)::int FROM invoices WHERE shop_id=$1) AS invoices,
+      (SELECT COUNT(*)::int FROM invoice_payments WHERE shop_id=$1) AS payments,
+      (SELECT COUNT(*)::int FROM refund_records WHERE shop_id=$1) AS refunds,
+      (SELECT COUNT(*)::int FROM cash_shifts WHERE shop_id=$1) AS shifts`,[shopId]));
+    assert.deepEqual(after.rows[0],before.rows[0],
+      'Rejected writers must add no invoice, payment, refund or shift');
   });
   await pass('grant revocation serializes with an already-authorized read',async()=>{
     const reader=await app.connect();

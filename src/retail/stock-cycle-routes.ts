@@ -4,6 +4,7 @@ import {createHash} from 'node:crypto';
 import {z} from 'zod';
 import {actorFromRequest,shopActor,activeSubscription,type ShopActor} from '../auth.js';
 import {scopedTx} from '../db.js';
+import {assertG16OriginalStockFlowSupportedTx} from '../branch/g16-stock-compatibility.js';
 import {HttpError} from '../http-error.js';
 import {planCycleCount} from '../../shared/stock-cycle-count.js';
 import {baseUnitsToQuantity,type UnitCode} from '../../shared/quantity-units.js';
@@ -116,6 +117,7 @@ export function registerStockCycleRoutes(app:FastifyInstance):void{
     const {shopId,productId}=productParams.parse(request.params);
     await owner(request,shopId);
     return scopedTx(shopId,async tx=>{
+      await assertG16OriginalStockFlowSupportedTx(tx,shopId,'STOCK_CYCLE_COUNT');
       const r=await tx.query<Product>("SELECT id,name,active,track_stock,unit_code,stock_on_hand::text,reserved_pieces::text,stock_revision::text FROM catalog_products WHERE shop_id=$1 AND id=$2",[shopId,productId]);
       if(!r.rowCount)fail(404,'PRODUCT_NOT_FOUND','এই দোকানে পণ্য নেই');
       const p=r.rows[0];
@@ -160,6 +162,7 @@ export function registerStockCycleRoutes(app:FastifyInstance):void{
       await lockOwner(tx,shopId,actor.id);
       const prior=await claim(tx,shopId,action,idemKey,body);
       if(prior)return {...prior,replayed:true};
+      await assertG16OriginalStockFlowSupportedTx(tx,shopId,'STOCK_CYCLE_COUNT');
       const product=await lockProduct(tx,shopId,body.productId);
       if(body.reservedBaseUnits!==product.reserved_pieces)
         fail(409,'COUNT_RESERVATION_STALE','গণনার সময় reservation বদলেছে');
@@ -189,6 +192,7 @@ export function registerStockCycleRoutes(app:FastifyInstance):void{
       const prior=await claim(tx,shopId,action,idemKey,{countId,decision:'APPROVE'});
       if(prior)return {...prior,replayed:true};
       const count=await lockCount(tx,shopId,countId);
+      await assertG16OriginalStockFlowSupportedTx(tx,shopId,'STOCK_CYCLE_COUNT');
       const product=await lockProduct(tx,shopId,count.product_id);
       if(count.unit_code!==product.unit_code)fail(409,'COUNT_UNIT_CHANGED','পণ্যের unit পরিবর্তিত');
       if(count.observed_reserved_base_units!==product.reserved_pieces)

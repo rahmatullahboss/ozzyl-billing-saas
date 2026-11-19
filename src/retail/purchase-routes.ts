@@ -3,7 +3,9 @@ import {requireShopCommerceCapability} from '../commerce-shop-capability-authori
 import type {FastifyInstance,FastifyRequest} from 'fastify';
 import type {PoolClient} from 'pg';
 import {createHash} from 'node:crypto';
-import {actorFromRequest,shopActor,activeSubscription,type ShopActor} from '../auth.js';
+import {actorFromRequest,shopActor,activeSubscription,cookieName,sessionTokenHash,type ShopActor} from '../auth.js';
+import {resolveG16ReceivingTx,postG16CanonicalReceiptLineTx} from '../branch/g16-receiving.js';
+import {assertG16OriginalStockFlowSupportedTx} from '../branch/g16-stock-compatibility.js';
 import {scopedTx} from '../db.js';
 import {HttpError} from '../http-error.js';
 import {
@@ -243,6 +245,9 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
       if(!idem.rowCount||idem.rows[0].request_hash!==hash)
         fail(409,'IDEMPOTENCY_MISMATCH','একই receipt request ID-তে ভিন্ন তথ্য');
       if(idem.rows[0].response_json)return {...idem.rows[0].response_json,replayed:true};
+      const g16=await resolveG16ReceivingTx(tx,shopId,body.destinationLocationId);
+      const g16SessionHash=request.cookies[cookieName]
+        ?sessionTokenHash(request.cookies[cookieName]!):null;
       if(serialEnabled&&body.lines.some(line=>line.serialNumbers?.length))
          await requireShopCommerceCapability(tx,shopId,'SERIAL_TRACKING');
        const order=await tx.query('SELECT status,supplier_id FROM purchase_orders WHERE shop_id=$1 AND id=$2 FOR UPDATE',
@@ -374,16 +379,22 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
           if(batch.rowCount!==1)fail(409,'PHARMACY_GRN_LOT_INSERT_FAILED',
             'Supplier GRN থেকে medicine batch তৈরি হয়নি');
         }
-        const updated=await tx.query(`UPDATE catalog_products SET stock_on_hand=$3,updated_at=now()
-          WHERE shop_id=$1 AND id=$2 AND stock_on_hand=$4 RETURNING id`,
-          [shopId,line.product_id,after,before]);
-        if(updated.rowCount!==1)fail(409,'STOCK_CHANGED','পণ্যের স্টক পরিবর্তিত হয়েছে, আবার চেষ্টা করুন');
-        await tx.query(`INSERT INTO stock_movements(
-          shop_id,product_id,actor_user_id,kind,delta_pieces,before_pieces,after_pieces,
-          reason,purchase_receipt_line_id)
-          VALUES($1,$2,$3,'PURCHASE',$4,$5,$6,$7,$8)`,
-          [shopId,line.product_id,actor.id,plan.receivedBaseUnits,before,after,
-            'সাপ্লায়ারের মাল গ্রহণ',received.rows[0].id]);
+        if(g16){
+          // Original GRN + global PURCHASE + location event post together.
+          await postG16CanonicalReceiptLineTx(tx,shopId,actor,g16SessionHash,
+            g16,received.rows[0].id);
+        }else{
+          const updated=await tx.query(`UPDATE catalog_products SET stock_on_hand=$3,updated_at=now()
+            WHERE shop_id=$1 AND id=$2 AND stock_on_hand=$4 RETURNING id`,
+            [shopId,line.product_id,after,before]);
+          if(updated.rowCount!==1)fail(409,'STOCK_CHANGED','পণ্যের স্টক পরিবর্তিত হয়েছে, আবার চেষ্টা করুন');
+          await tx.query(`INSERT INTO stock_movements(
+            shop_id,product_id,actor_user_id,kind,delta_pieces,before_pieces,after_pieces,
+            reason,purchase_receipt_line_id)
+            VALUES($1,$2,$3,'PURCHASE',$4,$5,$6,$7,$8)`,
+            [shopId,line.product_id,actor.id,plan.receivedBaseUnits,before,after,
+              'সাপ্লায়ারের মাল গ্রহণ',received.rows[0].id]);
+        }
         if(serialEnabled){
           try{
             await captureSerialsInReceipt(tx,shopId,line.product_id,received.rows[0].id,
@@ -558,6 +569,7 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
       if(!idem.rowCount||idem.rows[0].request_hash!==hash)
         fail(409,'IDEMPOTENCY_MISMATCH','একই রিটার্ন request ID-তে ভিন্ন তথ্য');
       if(idem.rows[0].response_json)return {...idem.rows[0].response_json,replayed:true};
+      await assertG16OriginalStockFlowSupportedTx(tx,shopId,'SUPPLIER_RETURN');
       const payable=await tx.query('SELECT id,receipt_id,order_id,supplier_id,original_amount_minor::text FROM purchase_payables WHERE shop_id=$1 AND id=$2',
         [shopId,payableId]);
       if(!payable.rowCount)fail(404,'PAYABLE_NOT_FOUND','সাপ্লায়ারের পাওনা পাওয়া যায়নি');

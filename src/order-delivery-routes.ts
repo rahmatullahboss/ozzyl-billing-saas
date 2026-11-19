@@ -20,6 +20,7 @@ import {returnFullTrackedOrder} from './order-full-return-repository.js';
 import {returnPartialTrackedOrder} from './order-partial-return-repository.js';
 import {previewPartialTrackedReturn} from './order-partial-return-preview.js';
 import {scopedTx} from './db.js';
+import {assertG16OriginalStockFlowSupportedTx} from './branch/g16-stock-compatibility.js';
 import {
   g11CouponAwareInvoiceTx,g11CompensateCouponTrackedReturnTx
 } from './g11-coupon-aware-financial-tx.js';
@@ -66,11 +67,17 @@ async function mutate<T extends object>(
         async tx=>{
           await recheckOrderActor(tx,actor,true,ownerOnly);
           return orderIdempotent(tx,actor.shopId,actor.id,key,operation,body,
-            ()=>action(tx));
+            async()=>{
+           await assertG16OriginalStockFlowSupportedTx(tx,actor.shopId,'TRACKED_ORDER');
+           return action(tx);
+         });
         });
     }
     return await orderWrite(actor,ownerOnly,tx=>
-      orderIdempotent(tx,actor.shopId,actor.id,key,operation,body,()=>action(tx)));
+      orderIdempotent(tx,actor.shopId,actor.id,key,operation,body,async()=>{
+           await assertG16OriginalStockFlowSupportedTx(tx,actor.shopId,'TRACKED_ORDER');
+           return action(tx);
+         }));
   }
   catch(e){return databaseError(e);}
 }

@@ -1,0 +1,37 @@
+# FIN-P0 — G16 original Finance writer pre-insert integration (2026-11-19)
+
+**Status: PARTIAL IMPLEMENTATION / RELEASE HOLD.** Never activate candidate SQL, G16 flags, merge `main`, or deploy on this handoff. This is not a full FIN-P0 closeout.
+
+## Source and ownership
+- Repository: `rahmatullahboss/ozzyl-billing-saas`.
+- Exact integration parent: PR #110 at `df71da64731c4aedb6f141a8087d70da9de07ca6`.
+- Finance owner source already in parent: PR #109 at `a8a7a95ffc11edfdc7c8920a62a09dc0a7b2dc19`.
+- Isolated branch: `task/fin-p0-g16-canonical-writers-20261119`, worktree `/data/pos/ozzyl-fin-p0-g16-20261119`.
+- Shared `src/app.ts` modification is *proposed* for exclusive A00 integration review. No changes were made to another agent worktree.
+
+## Implemented in original canonical transactions
+1. ACTIVE immediate checkout resolves actor/session, SALEABLE location, real branch grant and lock **before** the original invoice INSERT. It supplies `invoices.issue_branch_id` on INSERT; legacy runtime OFF retains its original column list.
+2. The original payment INSERT supplies `invoice_payments.collected_branch_id` before the Finance BEFORE INSERT guard. Same committed invoice/payment/stock/audit/idempotency transaction; no second ledger or checkout engine.
+3. Restricted G16 physical-stock SQL still performs physical source-line posting, but **verifies** immutable invoice branch and payment branch instead of stamping them later. Existing narrow UPDATE column privileges remain solely to support PostgreSQL `SELECT ... FOR SHARE` row locks; Finance immutable-source triggers remain unchanged.
+4. Original cashier-shift opening accepts authenticated, branch-authorized branchId for ACTIVE shops, stores it on INSERT, and returns it on read/list. The original cash-drawer payment event uses the **payment's collected branch** and checks it equals the OPEN shift branch before INSERT; mismatch rolls back the entire payment/stock transaction. Original owner manual drawer adjustments inherit the shift branch. Runtime OFF retains legacy SQL/behavior; unknown historic origins are not backfilled.
+5. A new combined PG18 guard assertion proves direct ACTIVE original invoices, payments, refunds and shifts lacking their required branch are rejected without phantom rows.
+
+## Fresh evidence (isolated disposable PostgreSQL 18 only)
+- `npm ci --no-audit --no-fund --prefer-offline` — PASS.
+- `npm run typecheck` — PASS.
+- `npm run build:api` — PASS.
+- `git diff --check` — PASS.
+- `node --import tsx --test tests/g16-branch-warehouse-contract.test.ts tests/g16-finance-origin.test.ts tests/g16-finance-report.test.ts tests/cash-shift-reconciliation.test.ts tests/cash-refund-payout-contract.test.ts` — **47 PASS / 0 FAIL**.
+- `G16_QA_PORT=55693 node --import tsx scripts/g16-pg18-runtime-qa.ts` — **34 PASS / 0 FAIL** using task-owned `127.0.0.1:55693/g16qa` with original 87 migrations + all THREE unnumbered location, active sale and Finance candidates.
+- Live-in-test authenticated Fastify `POST /bills` **201**, same-key replay **200**, changed-key-body **409**, missing/wrong branch denied; true concurrent stock/transfer race, monetary snapshot and payment/shift/drawer match validated. Cash shift `open` and concurrent `close` idempotency tested.
+- FORCE RLS, cross-shop isolation, role revocation, and restricted G16 executor probes passed within the same PG18 run.
+- These are **disposable synthetic QA** facts, not production certification.
+
+## Explicit P0 blockers — NOT COMPLETE
+1. Tracked order creation, location reservations, later collection and partial delivery still need the original G16 physical stock owner + A00 to supply authoritative **per-event** branch source. Do not guess it from invoice, cashier or first location.
+2. Full/partial refunds, void/cancel and exchange credit still need an original-writer branch argument and authorized atomic stock/financial reversal. Direct ACTIVE unstamped money writes correctly fail closed today, which is **not** workflow completion.
+3. The existing SQL `confirm_physical_cash_refund` (physical refund payout) writer requires its original-owner G16 drawer-branch integration; candidate guard currently rejects missing source.
+4. Branch-aware Cash Shift UI/caller needs to send branchId only when ACTIVE; current backend enforces it. Distinguish cashier collection from issue branch for cross-branch late payments.
+5. Full exact-SHA independent Finance/Security/Stock review, original ledger reconciliation across all writer classes, registered migration lineage and all-installation history audit, authenticated multi-branch browser, Android and deployment approval are pending.
+
+**A00 handoff:** Review shared app/checkout changes and coordinate order/refund writer ownership before any cherry-pick. The candidate remains OFF and unnumbered. Do not claim full release acceptance from this branch.
