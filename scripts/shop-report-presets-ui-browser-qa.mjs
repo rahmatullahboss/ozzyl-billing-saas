@@ -22,7 +22,7 @@ try{
     timezoneId:'America/Los_Angeles',viewport:{width:390,height:844}
   });
   const page=await context.newPage();
-  await page.clock.install({time:new Date('2026-11-18T19:00:00Z')});
+  await page.clock.setFixedTime(new Date('2026-11-18T19:00:00Z'));
   await page.setContent('<!doctype html><html><body><div id="root"></div></body></html>');
   await page.evaluate(()=>{
     window.__reportDateRequests=[];
