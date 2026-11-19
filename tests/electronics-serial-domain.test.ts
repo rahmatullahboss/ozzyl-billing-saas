@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {
   normalizeSerialNumber,verifySerialBatch,captureSerialsInReceipt,allocateSaleSerials,
   handoverAllocatedSerials,releaseAllocatedSerials,quarantineReturnedSerials,
-  releaseInspectedReturnSerial,bindExchangeSerialUnits,SerialIntegrityError
+  releaseInspectedReturnSerial,bindExchangeSerialUnits,SerialIntegrityError,
+  serialPhysicalPieceCount
 } from '../src/electronics-serial-domain.js';
 
 const SHOP='11111111-1111-4111-8111-111111111111';
@@ -38,6 +39,9 @@ function queryMock(run:(sql:string,values:unknown[])=>Response|Promise<Response>
  };
 }
 const row=(...rows:unknown[]):Response=>({rows,rowCount:rows.length});
+const legacySnapshot={quantity:'1',unit_code:'PCS',selling_unit_id:null,
+  selling_factor:null,base_stock_units:null,bundle_base_factor:null,
+  scale_base_units:null};
 const policy={
  serial_tracking_enabled:true,brand:'ACME',model:'Model X',
  brand_warranty_months:24,shop_warranty_months:12,
@@ -74,7 +78,7 @@ test('untracked product never accepts incidental serial values',async()=>{
 test('sale allocation is conditional on AVAILABLE serial and snapshots two warranty sources',async()=>{
  const m=queryMock((sql,values)=>{
   if(sql.includes('FROM electronics_product_profiles'))return row(policy);
-  if(sql.includes('FROM invoice_lines'))return row({id:LINE});
+  if(sql.includes('FROM invoice_lines'))return row({...legacySnapshot});
   if(sql.includes('UPDATE electronics_serial_units'))return row({id:UNIT});
   if(sql.includes('INSERT INTO electronics_serial_warranties')){
     assert.equal(values[3],'ACME');assert.equal(values[4],'Model X');
@@ -88,27 +92,58 @@ test('sale allocation is conditional on AVAILABLE serial and snapshots two warra
  assert.equal(update.values[3],'DELIVERED');
  assert.equal(m.calls.filter(c=>c.sql.includes('INSERT INTO electronics_serial_warranties')).length,1);
 });
-test('MUS pack, mixed bundle and scale cannot under-allocate physical serial units',async()=>{
-  for(const unusable of [
-    {selling_factor:'12',bundle_base_factor:null,scale_base_units:null},
-    {selling_factor:null,bundle_base_factor:'6',scale_base_units:null},
-    {selling_factor:null,bundle_base_factor:null,scale_base_units:'2'}
-  ]){
-    const m=queryMock(sql=>{
-      if(sql.includes('FROM electronics_product_profiles'))return row(policy);
-      if(sql.includes('FROM invoice_lines'))return row({id:LINE,...unusable});
-      throw Error('No mutation permitted for unproven physical serial quantity');
-    });
-    await assert.rejects(allocateSaleSerials(
-      m.tx as never,SHOP,PRODUCT,LINE,'1',['AB-1023'],ACTOR,false,new Date()),
-      e=>e instanceof SerialIntegrityError&&e.code==='SERIAL_PACK_BUNDLE_SCALE_UNSUPPORTED');
-    assert.equal(m.calls.some(c=>c.sql.includes('UPDATE electronics_serial_units')),false);
-  }
+test('MUS exact carton/box snapshots allocate one serial per physical piece',async()=>{
+ const box={...legacySnapshot,quantity:'2',selling_unit_id:UNIT,
+   selling_factor:'2',base_stock_units:'4'};
+ const carton={...legacySnapshot,quantity:'1',selling_unit_id:UNIT,
+   selling_factor:'12',base_stock_units:'12'};
+ assert.equal(serialPhysicalPieceCount(box,'1'),2);
+ assert.equal(serialPhysicalPieceCount(box,'2'),4);
+ assert.equal(serialPhysicalPieceCount(carton,'1'),12);
+ const serials=['A-1001','B-1001','C-1001','D-1001'];
+ const m=queryMock(sql=>{
+   if(sql.includes('FROM electronics_product_profiles'))return row(policy);
+   if(sql.includes('FROM invoice_lines'))return row(box);
+   if(sql.includes('UPDATE electronics_serial_units'))return row({id:UNIT});
+   return row({});
+ });
+ await allocateSaleSerials(m.tx as never,SHOP,PRODUCT,LINE,'2',serials,ACTOR,true,new Date());
+ assert.equal(m.calls.filter(c=>c.sql.includes('UPDATE electronics_serial_units')).length,4);
+ assert.equal(m.calls.filter(c=>c.sql.includes('INSERT INTO electronics_serial_warranties')).length,4);
+ const bad=queryMock(sql=>{
+   if(sql.includes('FROM electronics_product_profiles'))return row(policy);
+   if(sql.includes('FROM invoice_lines'))return row(box);
+   throw Error('Wrong amount cannot mutate physical units');
+ });
+ await assert.rejects(allocateSaleSerials(
+   bad.tx as never,SHOP,PRODUCT,LINE,'2',['A-1001','B-1001'],ACTOR,true,new Date()),
+   e=>e instanceof SerialIntegrityError&&e.code==='SERIAL_COUNT_MISMATCH');
+ assert.equal(bad.calls.some(c=>c.sql.includes('UPDATE electronics_serial_units')),false);
+});
+test('MUS/Serial missing snapshots and bundles/scale fail before any physical allocation',async()=>{
+ const wrong=[
+   {snap:{...legacySnapshot,selling_factor:'12'},code:'SERIAL_SELLING_SNAPSHOT_INCOMPLETE'},
+   {snap:{...legacySnapshot,selling_unit_id:UNIT,selling_factor:'12',base_stock_units:'11'},
+     code:'SERIAL_SELLING_SNAPSHOT_MISMATCH'},
+   {snap:{...legacySnapshot,bundle_base_factor:'6'},code:'SERIAL_PACK_BUNDLE_SCALE_UNSUPPORTED'},
+   {snap:{...legacySnapshot,scale_base_units:'2'},code:'SERIAL_PACK_BUNDLE_SCALE_UNSUPPORTED'}
+ ];
+ for(const {snap,code} of wrong){
+   const m=queryMock(sql=>{
+     if(sql.includes('FROM electronics_product_profiles'))return row(policy);
+     if(sql.includes('FROM invoice_lines'))return row(snap);
+     throw Error('No mutation permitted for unproven physical serial quantity');
+   });
+   await assert.rejects(allocateSaleSerials(
+     m.tx as never,SHOP,PRODUCT,LINE,'1',['AB-1023'],ACTOR,false,new Date()),
+     e=>e instanceof SerialIntegrityError&&e.code===code);
+   assert.equal(m.calls.some(c=>c.sql.includes('UPDATE electronics_serial_units')),false);
+ }
 });
 test('already sold/allocated serial cannot be sold again',async()=>{
  const m=queryMock(sql=>{
   if(sql.includes('FROM electronics_product_profiles'))return row(policy);
-  if(sql.includes('FROM invoice_lines'))return row({id:LINE});
+  if(sql.includes('FROM invoice_lines'))return row({...legacySnapshot});
   if(sql.includes('UPDATE electronics_serial_units'))return row();
   return row({});
  });
@@ -119,7 +154,7 @@ test('already sold/allocated serial cannot be sold again',async()=>{
 test('tracked allocation waits for exact physical-unit handover to start warranty',async()=>{
  const m=queryMock(sql=>{
   if(sql.includes('FROM electronics_product_profiles'))return row(policy);
-  if(sql.includes('FROM invoice_lines'))return row({id:LINE});
+  if(sql.includes('FROM invoice_lines'))return row({...legacySnapshot});
   if(sql.includes('UPDATE electronics_serial_units'))return row({id:UNIT});
   if(sql.includes('UPDATE electronics_serial_warranties'))return row({});
   return row({});
@@ -134,7 +169,7 @@ test('G10 exchange binds original returned serial and replacement sale in the ca
   const called:string[]=[];
   const m=queryMock((sql,values)=>{
     if(sql.includes('FROM electronics_product_profiles'))return row(policy);
-    if(sql.includes('FROM invoice_lines'))return row({id:LINE});
+    if(sql.includes('FROM invoice_lines'))return row({...legacySnapshot});
     if(sql.includes('UPDATE electronics_serial_units')){
       called.push(String(sql.includes("AND state='DELIVERED'")?values[1]:values[2]));
       return row({id:UNIT,handover_line_id:HANDOVER});

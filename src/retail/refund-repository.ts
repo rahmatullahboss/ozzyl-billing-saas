@@ -147,12 +147,23 @@ export async function performFullRefundTx(
        VALUES($1,$2,$3,$4,$5,$6,$7,$8)
        RETURNING id,invoice_id,amount_minor::text,method,reason,reference,recorded_at`,
       [actor.shopId,invoiceId,actor.id,invoice.cashier_user_id,total,input.method,input.reason,input.reference??null]);
-    const restoredLines=await restoreRefundStock(tx,actor.shopId,actor.id,invoiceId);
-    await applyCanonicalFullReturnedSerials(tx,actor.shopId,invoiceId,actor.id,
-      (input.receivedSerials??[]).map(item=>({
-        invoiceLineId:item.invoiceLineId,quantity:String(item.serialNumbers.length),
-        serialNumbers:item.serialNumbers
-      })));
+     // The refund UI submits exact physical serials; price/quantity are always
+     // reconstructed from the ORIGINAL immutable invoice, never serial count.
+     // For one CARTON, commercial quantity is 1 but physical serial count is 4.
+     const restoredLines=await restoreRefundStock(tx,actor.shopId,actor.id,invoiceId);
+     const chosen=input.receivedSerials??[];
+     const original=chosen.length?await tx.query<{id:string;quantity:string}>(`
+       SELECT id,quantity::text FROM invoice_lines
+       WHERE shop_id=$1 AND invoice_id=$2 AND id=ANY($3::uuid[])`,
+       [actor.shopId,invoiceId,chosen.map(item=>item.invoiceLineId)]):{rows:[]};
+     const quantities=new Map(original.rows.map(l=>[l.id,l.quantity]));
+     await applyCanonicalFullReturnedSerials(tx,actor.shopId,invoiceId,actor.id,
+       chosen.map(item=>{
+         const quantity=quantities.get(item.invoiceLineId);
+         if(quantity===undefined)
+           return fail(409,'SERIAL_RETURN_LINE_MISMATCH','অরিজিনাল ইনভয়েস লাইন পাওয়া যায়নি');
+         return {invoiceLineId:item.invoiceLineId,quantity,serialNumbers:item.serialNumbers};
+       }));
     const updated=await tx.query(
       "UPDATE invoices SET status='REFUNDED' WHERE shop_id=$1 AND id=$2 AND status='POSTED'",
       [actor.shopId,invoiceId]);

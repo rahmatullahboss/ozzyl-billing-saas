@@ -7,6 +7,7 @@
  */
 import type {PoolClient} from 'pg';
 import {z} from 'zod';
+import {canonicalSellingBaseUnits} from './selling-unit-stock.js';
 
 export class SerialIntegrityError extends Error {
   readonly statusCode=409;
@@ -26,6 +27,43 @@ export function verifySerialBatch(values:readonly string[],expected:string|numbe
   const sorted=values.map(normalizeSerialNumber).sort();
   if(new Set(sorted).size!==sorted.length)invalid('SERIAL_DUPLICATE_IN_REQUEST');
   return sorted;
+}
+/**
+ * Reconstruct physical serial quantity from the ORIGINAL immutable invoice
+ * selling-unit snapshot, never the mutable current catalog/pack price.
+ * A BOX/CARTON line stores commercial quantity but serials are physical PCS.
+ * A partial handover/return can use its own commercial quantity.
+ */
+export type SerialPhysicalSnapshot={
+  quantity:string;unit_code:string;
+  selling_unit_id:string|null;selling_factor:string|null;
+  base_stock_units:string|null;
+  bundle_base_factor:string|null;scale_base_units:string|null
+};
+export function serialPhysicalPieceCount(
+  snapshot:SerialPhysicalSnapshot,operationQuantity:string
+):number{
+  if(snapshot.unit_code!=='PCS')
+    invalid('SERIAL_REQUIRES_PIECES');
+  if(snapshot.bundle_base_factor!==null||snapshot.scale_base_units!==null)
+    invalid('SERIAL_PACK_BUNDLE_SCALE_UNSUPPORTED');
+  const hasSelling=snapshot.selling_unit_id!==null;
+  if(hasSelling!==(snapshot.selling_factor!==null)||
+     hasSelling!==(snapshot.base_stock_units!==null))
+    invalid('SERIAL_SELLING_SNAPSHOT_INCOMPLETE');
+  try{
+    const original=canonicalSellingBaseUnits(
+      snapshot.quantity,'PCS',snapshot.selling_factor,snapshot.selling_unit_id);
+    if(hasSelling&&BigInt(snapshot.base_stock_units!)!==BigInt(original))
+      invalid('SERIAL_SELLING_SNAPSHOT_MISMATCH');
+    const requested=canonicalSellingBaseUnits(
+      operationQuantity,'PCS',snapshot.selling_factor,snapshot.selling_unit_id);
+    if(requested>original)invalid('SERIAL_QUANTITY_EXCEEDS_ORIGINAL');
+    return requested;
+  }catch(error){
+    if(error instanceof SerialIntegrityError)throw error;
+    return invalid('SERIAL_PHYSICAL_QUANTITY_INVALID');
+  }
 }
 type Tx=Pick<PoolClient,'query'>;
 type ProductProfile={
@@ -92,22 +130,15 @@ export async function allocateSaleSerials(
    if(serials.length)invalid('SERIAL_TRACKING_DISABLED');
    return [];
  }
- const list=verifySerialBatch(serials,quantity);
- // MUS BOX/CARTON and bundle/scale selling quantity may represent multiple
- // physical pieces. Until handover and return adapters are fully unit-aware,
- // reject these forms before changing any serial; stock/invoice rolls back.
- const parent=await tx.query<{
-   id:string;selling_factor:string|null;bundle_base_factor:string|null;
-   scale_base_units:string|null
- }>(`SELECT id,selling_factor::text,bundle_base_factor::text,scale_base_units::text
-    FROM invoice_lines WHERE shop_id=$1 AND id=$2 AND product_id=$3`,
+ const parent=await tx.query<SerialPhysicalSnapshot>(`
+   SELECT quantity::text,unit_code,selling_unit_id,
+     selling_factor::text,base_stock_units::text,
+     bundle_base_factor::text,scale_base_units::text
+   FROM invoice_lines WHERE shop_id=$1 AND id=$2 AND product_id=$3`,
    [shopId,invoiceLineId,productId]);
  if(!parent.rowCount)invalid('SERIAL_INVOICE_LINE_MISMATCH');
- const inv=parent.rows[0];
- if((inv.selling_factor!=null&&inv.selling_factor!=='1')||
-    inv.bundle_base_factor!=null||inv.scale_base_units!=null)
-   invalid('SERIAL_PACK_BUNDLE_SCALE_UNSUPPORTED',
-     'Serial-tracked sales require exact physical piece quantities');
+ const physical=serialPhysicalPieceCount(parent.rows[0],quantity);
+ const list=verifySerialBatch(serials,physical);
  const ids:string[]=[];
  for(const serial of list){
    const next=trackedDelivery?'ALLOCATED':'DELIVERED';

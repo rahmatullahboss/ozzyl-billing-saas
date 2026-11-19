@@ -387,6 +387,131 @@ try{
    WHERE shop_id=$1 AND id=$2`,[owner.shopId,claim.id]))[0];
  assert.equal(originalLink.serial_invoice_line_id,originalFridgeLine,
    'Claim immutable original invoice line not current physical-unit holder');
+
+ {
+ // Snapshot-based Carton -> Box -> Piece serial custody (no alternate stock writer).
+ const packProduct=randomUUID();
+ await admin.query(`INSERT INTO catalog_products(id,shop_id,name,sku,unit_price_minor,
+   active,track_stock,stock_on_hand,reserved_pieces,unit_code)
+   VALUES($1,$2,'ELEC05 Unit Conversion TV','ELEC05-CONVERT-TV',50000,
+   true,true,0,0,'PCS')`,[packProduct,owner.shopId]);
+ await check(send('PUT',base+'/warranty/serial-profiles/'+packProduct,owner,{
+   manufacturer:'ACME',brand:'ACME',model:'Unit TV',serialTrackingEnabled:true,
+   brandWarrantyMonths:12,shopWarrantyMonths:6,
+   brandTerms:'Original parts',shopTerms:'Per serial'
+ }),200,'Enable original physical serial tracking');
+ const unit=async(code:string,factor:number,price:number,parent:string|null,def=false)=>{
+   const a=await db(`INSERT INTO product_selling_units
+     (shop_id,product_id,code,label,base_units_per_unit,parent_unit_id,
+      retail_price_minor,is_default,change_reason)
+     VALUES($1,$2,$3,$3,$4,$5,$6,$7,'SERIAL_QA_PHYSICAL') RETURNING id`,
+     [owner.shopId,packProduct,code,factor,parent,price,def]);
+   return a[0].id as string;
+ };
+ const defaultPiece=await db(`SELECT id FROM product_selling_units
+   WHERE shop_id=$1 AND product_id=$2 AND code='PCS' AND is_default=true`,
+   [owner.shopId,packProduct]);
+ assert.equal(defaultPiece.length,1,'Canonical catalog owns only one physical PCS default');
+ const piece=defaultPiece[0].id as string;
+ const box=await unit('BOX',2,100000,piece);
+ const carton=await unit('CARTON',4,200000,box);
+ const order=(await check(send('POST',base+'/purchases',owner,{
+   supplierId:supplier,reference:'UNIT-CONVERSION-PO',note:null,
+   lines:[{productId:packProduct,packageLabel:'Single device',
+     packQuantity:'8',contentQuantity:'1',unitCostMinor:30000}]
+ },key()),201,'Pack physical GRN purchase')).json();
+ const poline=(await check(send('GET',base+'/purchases/'+order.orderId,owner),
+   200,'Pack PO line')).json().order.lines[0].purchaseOrderLineId;
+ await check(send('POST',base+'/purchases/'+order.orderId+'/confirm',owner,{}),
+   200,'Confirm pack PO');
+ const packSerials=Array.from({length:8},(_,i)=>'PACK-TV-00'+(i+1));
+ await check(send('POST',base+'/purchases/'+order.orderId+'/receipts',owner,{
+   reference:'UNIT-CONVERSION-GRN',
+   lines:[{purchaseOrderLineId:poline,receivePacks:'8',serialNumbers:packSerials}]
+ },key()),201,'Eight real serials admitted against source GRN');
+ const boxOrder=(await check(send('POST',base+'/orders',owner,{
+   customer:{name:'Box Buyer',phone:'01712345678'},
+   lines:[{description:'ELEC05 Unit Conversion TV',quantity:'2',
+     unitPriceMinor:100000,productId:packProduct,sellingUnitId:box,
+     requiresDelivery:true,serialNumbers:packSerials.slice(0,4)}],
+   handoverMethod:'PICKUP_LATER',expectedDeliveryOn:future,initialPayments:[]
+ },key()),201,'2 BOX reserve 4 serials')).json();
+ const boxInvoice=boxOrder.order.invoiceId;
+ const boxLine=(await db(`SELECT id,quantity::text AS quantity,
+   selling_factor::text AS factor,base_stock_units::text AS base
+   FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2`,
+   [owner.shopId,boxInvoice]))[0];
+ assert.equal(boxLine.factor,'2');assert.equal(boxLine.base,'4');
+ await check(send('POST',base+'/orders/'+boxInvoice+'/handovers',owner,{
+   items:[{invoiceLineId:boxLine.id,quantity:'1',
+     serialNumbers:packSerials.slice(0,2)}],handedOverOn:today,
+   recipientName:'Box Buyer',recipientPhone:null,note:null
+ },key()),200,'One BOX hands over two exact serials');
+ const delivered=(await db(`SELECT count(*)::int AS n
+   FROM electronics_serial_units WHERE shop_id=$1 AND product_id=$2 AND state='DELIVERED'`,
+   [owner.shopId,packProduct]))[0].n;
+ const allocated=(await db(`SELECT count(*)::int AS n
+   FROM electronics_serial_units WHERE shop_id=$1 AND product_id=$2 AND state='ALLOCATED'`,
+   [owner.shopId,packProduct]))[0].n;
+ assert.equal(delivered,2);assert.equal(allocated,2);
+ const partial={scope:'PARTIAL_ITEMS' as const,refundAmountMinor:0,items:[{
+   invoiceLineId:boxLine.id,quantity:'2',receivedQuantity:'1',
+   inspected:true,restockable:true,serialNumbers:packSerials.slice(0,2),
+   releaseSerialNumbers:packSerials.slice(2,4)
+ }]};
+ const quote=(await check(send('POST',base+'/orders/'+boxInvoice+'/returns/preview',
+   owner,partial),200,'Return preview from immutable BOX price')).json();
+ assert.equal(quote.expectedCreditMinor,200000);
+ await check(send('POST',base+'/orders/'+boxInvoice+'/returns',owner,{
+   confirmed:true,scope:'PARTIAL_ITEMS',
+   reason:'Physical box received and undelivered box cancelled',
+   expectedCreditBeforeMinor:quote.expectedCreditBeforeMinor,
+   expectedCreditMinor:quote.expectedCreditMinor,refundAmountMinor:0,
+   items:partial.items
+ },key()),201,'Exact partial returned and unhanded serial released');
+ const cartonBody={customer:{name:'Carton Buyer',phone:'01712345678'},
+   lines:[{description:'ELEC05 Unit Conversion TV',quantity:'1',
+     unitPriceMinor:200000,productId:packProduct,sellingUnitId:carton,
+     serialNumbers:packSerials.slice(4,8)}],
+   payments:[{method:'CASH' as const,amountMinor:200000}]};
+ const cartonBill=(await check(send('POST',base+'/bills',owner,cartonBody,key()),
+   201,'One CARTON sells exactly four pieces')).json();
+ const cartonLine=(await db(`SELECT id,quantity::text AS quantity,
+   selling_factor::text AS factor,base_stock_units::text AS base
+   FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2`,
+   [owner.shopId,cartonBill.id]))[0];
+ assert.equal(cartonLine.factor,'4');assert.equal(cartonLine.base,'4');
+ const duplicate=await send('POST',base+'/bills',owner,cartonBody,key());
+ assert.equal(duplicate.statusCode,409,'Duplicate carton serial sale must not commit');
+ await check(send('POST',base+'/bills/'+cartonBill.id+'/refund',owner,{
+   confirmed:true,reason:'All four carton physical devices inspected',
+   method:'CASH',expectedAmountMinor:200000,
+   receivedSerials:[{invoiceLineId:cartonLine.id,
+     serialNumbers:packSerials.slice(4,8),inspected:true}]
+ },key()),201,'CARTON refund restocks all original serials');
+ const physical=(await db(`SELECT stock_on_hand::int AS physical,
+   reserved_pieces::int AS reserved FROM catalog_products
+   WHERE shop_id=$1 AND id=$2`,[owner.shopId,packProduct]))[0];
+ const available=(await db(`SELECT count(*)::int AS n FROM electronics_serial_units
+   WHERE shop_id=$1 AND product_id=$2 AND state='AVAILABLE'`,
+   [owner.shopId,packProduct]))[0].n;
+ assert.deepEqual([physical.physical,physical.reserved,available],[8,0,8]);
+  const attribution=(await db(`SELECT i.status,i.total_minor::text AS total,
+    i.paid_minor::text AS paid,
+    (SELECT COALESCE(SUM(r.amount_minor),0)::text FROM refund_records r
+     WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id) AS refunded,
+    (SELECT COUNT(*)::int FROM stock_movements m
+     WHERE m.shop_id=i.shop_id AND m.invoice_line_id=$3 AND m.kind='SALE') AS sales,
+    (SELECT COUNT(*)::int FROM stock_movements m
+     WHERE m.shop_id=i.shop_id AND m.invoice_line_id=$3 AND m.kind='REFUND') AS refunds
+    FROM invoices i WHERE i.shop_id=$1 AND i.id=$2`,
+    [owner.shopId,cartonBill.id,cartonLine.id]))[0];
+  assert.deepEqual([attribution.status,attribution.total,attribution.paid,
+    attribution.refunded,attribution.sales,attribution.refunds],
+    ['REFUNDED','200000','200000','200000',1,1],
+    'Original sale and one original refund remain immutable and balanced');
+ console.log('ELEC05_MUS_CARTON_BOX_PIECE_SERIAL_PG18_PASS');
+ }
  console.log('ELEC05_FULL_PG18_CANONICAL_GRN_SALES_HANDOVER_RETURN_RLS_PASS');
 }finally{
  await app.close();await admin.end();await pool.end();
