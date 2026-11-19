@@ -626,6 +626,30 @@ try{
       const event=await admin.query(`SELECT count(*)::int AS n FROM location_stock_events
         WHERE shop_id=$1 AND source_kind='SALE' AND source_id=$2`,[shopId,result.lineId]);
       assert.equal(event.rows[0].n,1);
+      // COGS is an original derived sidecar, not a second cash or profit
+      // writer. A valid sale must create exactly one event even where cost is
+      // UNKNOWN. This catches the hidden poster-role SQLSTATE 42501 regression.
+      const cogs=await admin.query(`SELECT e.unknown_reason,e.cost_minor,
+        e.on_hand_before::text AS before,e.on_hand_after::text AS after,
+        v.on_hand_base::text AS balance
+        FROM cogs_stock_events e
+        JOIN stock_movements m ON m.shop_id=e.shop_id
+          AND m.id=e.stock_movement_id
+        JOIN cogs_product_valuations v ON v.shop_id=e.shop_id
+          AND v.product_id=e.product_id
+        WHERE e.shop_id=$1 AND m.invoice_line_id=$2`,[shopId,result.lineId]);
+      assert.equal(cogs.rows.length,1,'one original sale must have one COGS event');
+      assert.equal(cogs.rows[0].cost_minor,null,'no fabricated cost for unknown opening');
+      assert.equal(cogs.rows[0].unknown_reason,'MIXED_UNKNOWN_STOCK');
+      assert.deepEqual([cogs.rows[0].before,cogs.rows[0].after,
+        cogs.rows[0].balance],['50','40','40']);
+      const cogsAcl=await admin.query(`SELECT
+        has_table_privilege('ozzyl_g16_bill_poster','cogs_product_valuations','SELECT') AS can_read,
+        has_table_privilege('ozzyl_g16_bill_poster','cogs_product_valuations','DELETE') AS can_delete,
+        has_table_privilege('ozzyl_g16_bill_poster','cogs_stock_events','INSERT') AS can_append,
+        has_table_privilege('ozzyl_g16_bill_poster','cogs_stock_events','UPDATE') AS can_rewrite`);
+      assert.deepEqual(cogsAcl.rows[0],
+        {can_read:true,can_delete:false,can_append:true,can_rewrite:false});
       await assert.rejects(scopedApp(shopId,tx=>tx.query(`UPDATE catalog_products
         SET stock_on_hand=stock_on_hand-1 WHERE shop_id=$1 AND id=$2`,
         [shopId,product])),hasCode('G16_LEGACY_STOCK_WRITER_FENCED'));

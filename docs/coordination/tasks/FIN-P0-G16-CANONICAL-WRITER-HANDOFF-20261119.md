@@ -27,6 +27,13 @@
 - FORCE RLS, cross-shop isolation, role revocation, and restricted G16 executor probes passed within the same PG18 run.
 - These are **disposable synthetic QA** facts, not production certification.
 
+## Follow-up: G16 COGS sidecar permission regression (isolated, 2026-11-19)
+- Root cause: original migration 055's `cogs_record_stock_movement()` executes under the `ozzyl_g16_bill_poster` SECURITY DEFINER context for an ACTIVE immediate sale. The no-login poster lacked the COGS tables' access, so the sidecar swallowed SQLSTATE `42501` as a nonblocking failure and no valuation event was recorded. **Do not alter the canonical 055 history.**
+- Narrow additive fix only in unnumbered `g16_active_immediate_sale_UNNUMBERED.sql`: poster receives COGS valuation `SELECT,INSERT` and only the same five valuation UPDATE columns available to the canonical app, COGS event `SELECT,INSERT`, and opening evidence `SELECT`. No COGS DELETE, history UPDATE, or new money writer. Original FORCE RLS and derived-write triggers still apply.
+- Fresh local TypeScript `npm run typecheck` **PASS**; `node --import tsx --test tests/g16-finance-origin.test.ts tests/g16-finance-report.test.ts tests/cash-shift-reconciliation.test.ts tests/cash-refund-payout-contract.test.ts` **19/19 PASS**.
+- Fresh disposable PostgreSQL 18 (private loopback port 55693, database `g16qa`): `G16_QA_PORT=55693 node --import tsx scripts/g16-pg18-runtime-qa.ts` **34/34 PASS**, including original 87 migrations plus the three unnumbered candidates, authenticated Fastify HTTP, concurrent stock/finance, tenant/RLS/revocation checks and the new assertion requiring exactly one original COGS event for a G16 sale with unknown cost. No fabricated profit/COGS or cash value.
+- This fixes the observed G16 poster-side permission path in the candidate, **not** the outstanding original tracked-order/refund/void/payout writer integration. It is not exact-final-release certification, a numbered migration, or a production change.
+
 ## Explicit P0 blockers — NOT COMPLETE
 1. Tracked order creation, location reservations, later collection and partial delivery still need the original G16 physical stock owner + A00 to supply authoritative **per-event** branch source. Do not guess it from invoice, cashier or first location.
 2. Full/partial refunds, void/cancel and exchange credit still need an original-writer branch argument and authorized atomic stock/financial reversal. Direct ACTIVE unstamped money writes correctly fail closed today, which is **not** workflow completion.
