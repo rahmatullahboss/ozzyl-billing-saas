@@ -92,6 +92,7 @@ import {SMART_SCAN_CODE} from '../shared/smart-pack-contract.js';
 import {registerCashShiftRoutes} from './retail/cash-shift-routes.js';
 import {registerG13ReconciliationRoutes} from './retail/g13-reconciliation-routes.js';
 import {registerG16BranchRoutes} from './branch/g16-routes.js';
+import {maybePostG16ImmediateSaleTx,stampG16OriginalPaymentTx} from './branch/g16-immediate-sale.js';
 import {registerMedicineLookupRoutes} from './pharmacy/medicine-lookup-routes.js';
 import {attributePostedCashPayment} from './retail/cash-shift-repository.js';
 import {TaxConfirmationSchema} from './retail/tax-schema.js';
@@ -118,6 +119,8 @@ const resetConfirmInput=inviteAcceptInput;
 const emailInput=z.object({email:z.email().max(254).transform(x=>x.trim().toLowerCase())});
 const billInput = z.object({
   customer:checkoutCustomer.nullable(),
+  // G16 ACTIVE only: explicit verified source SALEABLE location.
+  sourceLocationId:uuid.optional(),
   lines: z.array(z.object({
     description: z.string().trim().min(1).max(200),
     quantity: z.string(),
@@ -1542,6 +1545,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
          scaleBarcode:body.lines[i].scaleBarcode??null,
          serialNumbers:body.lines[i].serialNumbers??[],saveToCatalog:body.lines[i].saveToCatalog===true})),payments:body.payments,discount:body.discount??null,taxConfirmation:body.taxConfirmation,customer:body.customer,
       ...(body.couponCode?{couponCode:body.couponCode}:{}),
+      sourceLocationId:body.sourceLocationId??null,
       ...(loyaltySelected?{loyaltyPricingMode:body.loyaltyPricingMode??null,
         loyaltyRedeemPoints:body.loyaltyRedeemPoints??null,referralCode:body.referralCode??null}:{})})).digest('hex');
     const couponPostingTx=body.couponCode?scopedG11CouponCheckoutTx:scopedTx;
@@ -1730,7 +1734,11 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
               price.listUnitPriceMinor,price.appliedUnitPriceMinor]);
         }
       }
-      await applyReservationAwareImmediateSale(tx,shopId,actor.id,stockLines);
+      const g16Context=await maybePostG16ImmediateSaleTx(tx,shopId,actor,
+        request.cookies[cookieName]?sessionTokenHash(request.cookies[cookieName]!):null,
+        billId,body.sourceLocationId,stockLines);
+      if(!g16Context)
+        await applyReservationAwareImmediateSale(tx,shopId,actor.id,stockLines);
       await allocateCanonicalInvoiceSerials(tx,shopId,actor.id,stockLines,false,new Date(inv.rows[0].created_at));
       // Catalog inserts share the posted invoice transaction: either both commit or neither.
       // An unlisted item never deducts stock; newly remembered products start untracked at zero.
@@ -1760,6 +1768,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
           'INSERT INTO invoice_payments(shop_id,invoice_id,method,amount_minor) VALUES($1,$2,$3,$4) RETURNING id',
           [shopId,billId,payment.method,payment.amountMinor]
         );
+        await stampG16OriginalPaymentTx(tx,shopId,saved.rows[0].id,g16Context);
         if(payment.method==='CASH'&&payment.amountMinor>0)
           await attributePostedCashPayment(tx,shopId,actor.id,saved.rows[0].id,payment.amountMinor,'CASH_SALE');
       }

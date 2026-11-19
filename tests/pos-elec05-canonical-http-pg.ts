@@ -4,9 +4,10 @@ import pg from 'pg';
 
 const {config}=await import('../src/config.js');
 const ownerURL=new URL(config.ownerUrl),appURL=new URL(config.databaseUrl);
+const qaPort=process.env.OZZYL_ELEC05_QA_PORT==='55493'?'55493':'55492';
 if(config.production||process.env.NODE_ENV!=='test'||
  process.env.OZZYL_ELEC05_HTTP_QA!=='YES'||process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED!=='1'||
- ownerURL.hostname!=='127.0.0.1'||ownerURL.port!=='55492'||
+ ownerURL.hostname!=='127.0.0.1'||ownerURL.port!==qaPort||
  ownerURL.pathname!==appURL.pathname||
  !/^\/ozzyl_ele05_p0_[a-f0-9]{14}$/.test(ownerURL.pathname))
  throw Error('ELEC05 refuses non-disposable local PG18 HTTP tests');

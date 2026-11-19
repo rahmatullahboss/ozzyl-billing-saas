@@ -10,8 +10,9 @@ test('ELEC-05 complete migration candidate on isolated real PostgreSQL 18 with c
  if(process.env.OZZYL_ELEC05_PG_QA!=='YES'){t.skip('Requires explicit disposable local PG18');return;}
  const {config}=await import('../src/config.js');
  const owner=new URL(config.ownerUrl),app=new URL(config.databaseUrl);
+  const qaPort=process.env.OZZYL_ELEC05_QA_PORT==='55493'?'55493':'55492';
  if(process.env.NODE_ENV==='production'||config.production||owner.hostname!=='127.0.0.1'||
-   app.hostname!=='127.0.0.1'||owner.port!=='55492'||app.port!=='55492'||
+   app.hostname!=='127.0.0.1'||owner.port!==qaPort||app.port!==qaPort||
    owner.pathname!=='/ozzyl_billing'||app.pathname!=='/ozzyl_billing'||
    owner.username!=='ozzyl_owner'||app.username!=='ozzyl_app')
    throw Error('ELEC05 refuses any non-local or non-disposable PostgreSQL target');
