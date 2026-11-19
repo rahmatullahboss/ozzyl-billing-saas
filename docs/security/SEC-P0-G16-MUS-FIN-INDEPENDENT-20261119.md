@@ -1,8 +1,8 @@
 # SEC-P0 — Independent G16/MUS/Finance security review (2026-11-19)
 
-**Original A00 exact SHA:** `6c9c877fa85adcd5093d2cf6e31a2f2b905be22f` (draft PR #117).  
-**Scope:** candidate source only, no production SQL/deploy/activation.  
-**Independent verdict on original candidate:** **FAIL — SEC-P0-001 confirmed**.  
+**Original A00 exact SHA:** `6c9c877fa85adcd5093d2cf6e31a2f2b905be22f` (draft PR #117).
+**Scope:** candidate source only, no production SQL/deploy/activation.
+**Independent verdict on original candidate:** **FAIL — SEC-P0-001 confirmed**.
 **Disposition of this patch:** **DRAFT / HOLD**; no final combined-SHA signoff. This is a fail-closed source patch, not feature activation.
 
 ## SEC-P0-001 — forgeable serial pack GRN provenance (confirmed)
