@@ -287,11 +287,15 @@ DO $rls$ DECLARE t text; BEGIN
     EXECUTE format('REVOKE ALL ON public.%I FROM PUBLIC,ozzyl_app',t);
   END LOOP;
 END $rls$;
-GRANT SELECT,INSERT ON public.electronics_serial_pack_events TO ozzyl_app;
-GRANT SELECT,INSERT ON public.electronics_serial_pack_containers TO ozzyl_app;
-GRANT UPDATE(state,parent_carton_id,last_event_id)
-  ON public.electronics_serial_pack_containers TO ozzyl_app;
-GRANT SELECT,INSERT ON public.electronics_serial_pack_memberships TO ozzyl_app;
-GRANT UPDATE(box_id,last_event_id)
-  ON public.electronics_serial_pack_memberships TO ozzyl_app;
+-- SEC-P0 P0 HOLD: RLS enforces tenant scope but NOT business provenance.
+-- No application login may create, transition, or forge immutable physical-pack
+-- events, container membership or custody. The original app-role GRN and
+-- OPEN/REPACK adapters must fail closed until a separately authenticated
+-- least-privilege canonical executor performs source/session/GRN validation
+-- inside the one original transaction. No new stock or serial writer here.
+GRANT SELECT ON public.electronics_serial_pack_events,
+  public.electronics_serial_pack_containers,
+  public.electronics_serial_pack_memberships TO ozzyl_app;
+-- REVOKE ALL is applied to these three tables in the RLS loop above.
+-- Deliberately do not grant app INSERT, UPDATE or DELETE.
 -- Do not add this file to migration-manifest.ts; MIG-P0 and A00 approval required.
