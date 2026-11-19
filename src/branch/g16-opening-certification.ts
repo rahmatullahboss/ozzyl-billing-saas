@@ -190,7 +190,7 @@ export async function g16CertifiedOpeningProofTx(tx:G16Tx,shop:string,epoch:numb
       c.primary_actor_user_id===c.witness_actor_user_id)
       g16Fail('G16_OPENING_UNVERIFIED_COUNT');
     await currentWitness(tx,shop,c.primary_actor_user_id,c.location_id,true);
-    await currentWitness(tx,shop,c.witness_actor_user_id,c.location_id);
+    await currentWitness(tx,shop,c.witness_actor_user_id!,c.location_id);
     const p=await productSnapshot(tx,shop,c.product_id);
     if(p.stock_on_hand!==c.legacy_physical_base||
        p.reserved_pieces!==c.legacy_reserved_base||p.digest!==c.source_ledger_digest)

@@ -5,6 +5,7 @@ import {enqueueSaleConfirmation,enqueuePostCollectionNotifications} from './pos-
 import {z} from 'zod';
 import {cookieName,sessionTokenHash,type ShopActor} from './auth.js';
 import {resolveG16ExistingOrderTx} from './branch/g16-tracked-order.js';
+import type {G16Principal} from './branch/g16-common.js';
 import {makeCsv} from './csv.js';
 import {
   orderUuid,createOrderInput,laterPaymentInput,handoverInput,readyInput,cancelInput,
@@ -38,9 +39,13 @@ function orderSessionHash(req:FastifyRequest):string|null{
   const token=req.cookies?.[cookieName];
   return token?sessionTokenHash(token):null;
 }
+function originalPrincipal(req:FastifyRequest,actor:ShopActor):G16Principal|undefined{
+  const sessionHash=orderSessionHash(req);
+  return sessionHash?{actor,sessionHash}:undefined;
+}
 function integratedG16Operation(operation:string):boolean{
   return operation==='order_create'||operation.startsWith('order_handover:')||
-    operation.startsWith('order_cancel:');
+    operation.startsWith('order_cancel:')||operation.startsWith('order_payment:');
 }
 function keyFrom(req:FastifyRequest){
   const key=req.headers['idempotency-key'];
@@ -128,7 +133,8 @@ export function registerOrderDeliveryRoutes(app:FastifyInstance,deps:OrderRouteD
     const actor=await authenticate(req,shopId,deps,false,true);
     const key=keyFrom(req),body=createOrderInput.parse(req.body);
     const result=await mutate(actor,key,'order_create',body,false,async tx=>{
-      const created=await createOrder(tx,shopId,actor.id,body,deps.stock,actor,orderSessionHash(req));
+      const created=await createOrder(tx,shopId,actor.id,body,deps.stock,actor,
+        originalPrincipal(req,actor));
       // One existing invoice/stock/idempotency transaction owns SMS intent.
       if(await shopCommerceCapabilityEnabled(tx,shopId,'TRANSACTIONAL_SMS'))
         await enqueueSaleConfirmation(tx,shopId,created.order.invoiceId);
@@ -151,7 +157,8 @@ export function registerOrderDeliveryRoutes(app:FastifyInstance,deps:OrderRouteD
     const actor=await authenticate(req,shopId,deps,true,true);
     const key=keyFrom(req),body=laterPaymentInput.parse(req.body);
     return mutate(actor,key,'order_payment:'+invoiceId,body,true,async tx=>{
-      const collected=await collectOrder(tx,shopId,actor.id,invoiceId,body);
+      const collected=await collectOrder(tx,shopId,actor.id,invoiceId,body,
+        originalPrincipal(req,actor));
       if(collected.newPaymentId&&await shopCommerceCapabilityEnabled(tx,shopId,'TRANSACTIONAL_SMS'))
         await enqueuePostCollectionNotifications(tx,shopId,invoiceId,collected.newPaymentId);
       return collected;
@@ -177,8 +184,13 @@ export function registerOrderDeliveryRoutes(app:FastifyInstance,deps:OrderRouteD
     const actor=await authenticate(req,shopId,deps,true,true);
     const key=keyFrom(req),body=cancelInput.parse(req.body);
     return mutate(actor,key,'order_cancel:'+invoiceId,body,true,async tx=>{
-      const g16=await resolveG16ExistingOrderTx(tx,shopId,actor,orderSessionHash(req),invoiceId);
-      return cancelOrder(tx,shopId,actor.id,invoiceId,body.reason,deps.stock,g16);
+      const physical=await tx.query(
+        'SELECT 1 FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2 AND (product_id IS NOT NULL OR requires_delivery=true) LIMIT 1',
+        [shopId,invoiceId]);
+      const g16=physical.rowCount
+        ?await resolveG16ExistingOrderTx(tx,shopId,actor,orderSessionHash(req),invoiceId):null;
+      return cancelOrder(tx,shopId,actor.id,invoiceId,body.reason,deps.stock,g16,
+        originalPrincipal(req,actor),body.branchId);
     });
   });
   app.get('/api/shops/:shopId/order-tracking/summary',async req=>{

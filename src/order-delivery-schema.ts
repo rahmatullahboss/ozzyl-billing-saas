@@ -14,6 +14,7 @@ export const orderNonnegativeMinor=z.number().int().safe().min(0).max(10_000_000
 export const orderQuantity=z.string().regex(/^(?:0|[1-9]\d{0,6})(?:\.\d{1,3})?$/).refine(v=>Number(v)>0);
 const nullableText=(max:number)=>z.string().trim().max(max).nullable().optional().transform(x=>x||null);
 export const createOrderInput=z.strictObject({
+  branchId:orderUuid.optional(),
   customer:checkoutCustomer.extend({note:nullableText(500)}),
   lines:z.array(z.strictObject({
     description:z.string().trim().min(1).max(200),
@@ -35,7 +36,8 @@ export const createOrderInput=z.strictObject({
   ]).optional(),
   initialPayments:z.array(z.strictObject({
     amountMinor:orderMinor,method:z.enum(ORDER_PAYMENT_METHODS),
-    receivedOn:orderDate,reference:nullableText(160)
+    receivedOn:orderDate,reference:nullableText(160),
+    branchId:orderUuid.optional(),cashShiftId:orderUuid.optional()
   })).max(3),
   deliveryNote:nullableText(500)
 }).superRefine((x,ctx)=>{
@@ -49,7 +51,8 @@ export const createOrderInput=z.strictObject({
 });
 export const laterPaymentInput=z.strictObject({
   amountMinor:orderMinor,method:z.enum(ORDER_PAYMENT_METHODS),
-  receivedOn:orderDate,reference:nullableText(160)
+  receivedOn:orderDate,reference:nullableText(160),
+  branchId:orderUuid.optional(),cashShiftId:orderUuid.optional()
 });
 export const handoverInput=z.strictObject({
   items:z.array(z.strictObject({invoiceLineId:orderUuid,quantity:orderQuantity,
@@ -59,7 +62,8 @@ export const handoverInput=z.strictObject({
 }).refine(x=>new Set(x.items.map(i=>i.invoiceLineId)).size===x.items.length,
   {message:'Duplicate invoice line in handover'});
 export const readyInput=z.strictObject({});
-export const cancelInput=z.strictObject({reason:z.string().trim().min(8).max(300)});
+export const cancelInput=z.strictObject({reason:z.string().trim().min(8).max(300),
+  branchId:orderUuid.optional()});
 const fullReturnBase={
   confirmed:z.literal(true),
   reason:z.string().trim().min(8).max(300),
