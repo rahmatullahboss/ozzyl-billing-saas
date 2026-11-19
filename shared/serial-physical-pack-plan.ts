@@ -22,7 +22,8 @@ export type SerialPackSnapshot={
   containers:readonly PackContainer[];pieces:readonly PackPiece[];
 };
 export type SerialPackOperation=
-  |{kind:'OPEN_CARTON'|'OPEN_BOX';containerId:string}
+  |{kind:'OPEN_CARTON';containerId:string}
+  |{kind:'OPEN_BOX';containerId:string}
   |{kind:'REPACK_CARTON';containerId:string;boxIds:readonly string[]}
   |{kind:'REPACK_BOX';containerId:string;unitIds:readonly string[]};
 export type SerialPackPlan={
