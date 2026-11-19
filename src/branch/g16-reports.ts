@@ -42,6 +42,33 @@ export async function g16BranchSummaryTx(tx:G16Tx,p:G16Principal,branchId:string
       certified:mode.rows[0]?.mode==='ACTIVE'},
     stockByKind:stock.rows,transfers:transfer.rows[0]??null};
   if(p.actor.role!=='OWNER')return {...basics,finance:null,financeVisibility:'OWNER_ONLY' as const};
+  // Finance SQL remains an unregistered release candidate. Keep the original
+  // G16 stock report available without manufacturing money attribution.
+  const financeReadiness=await tx.query<{ready:boolean}>(`
+    SELECT
+      (SELECT COUNT(*)=6 FROM (
+        VALUES ('invoices','void_branch_id'),
+               ('invoices','issue_branch_id'),
+               ('invoice_payments','collected_branch_id'),
+               ('refund_records','refund_branch_id'),
+               ('cash_shifts','branch_id'),
+               ('cash_drawer_events','branch_id')
+      ) required(table_name,column_name)
+      WHERE EXISTS (
+        SELECT 1 FROM pg_attribute a
+        WHERE a.attrelid=to_regclass('public.'||required.table_name)
+          AND a.attname=required.column_name AND NOT a.attisdropped
+      ))
+      AND (SELECT COUNT(*)=5 FROM pg_trigger
+        WHERE tgname IN ('g16_fin_invoice_source_guard',
+          'g16_fin_payment_source_guard','g16_fin_refund_source_guard',
+          'g16_fin_shift_source_guard','g16_fin_drawer_source_guard')
+          AND NOT tgisinternal) AS ready`);
+  if(!financeReadiness.rows[0]?.ready)return {
+    ...basics,finance:null,
+    financeVisibility:'PENDING_FINANCE_SCHEMA' as const,
+    reportingNote:'Finance candidate schema/guards are absent or incomplete; no branch money attribution'
+  };
   const financial=await g16FinanceSummaryTx(tx,p,branchId);
   const unattributed=await tx.query(`SELECT
     (SELECT COUNT(*)::text FROM invoices WHERE shop_id=$1 AND issue_branch_id IS NULL)

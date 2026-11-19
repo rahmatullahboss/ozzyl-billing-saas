@@ -205,9 +205,10 @@ try{
     const ownerReport=await scopedApp(shopId,tx=>reports.g16BranchSummaryTx(
       tx,owner,sourceBranch));
     assert.equal(ownerReport.branch.id,sourceBranch);
-    assert.equal(ownerReport.financeVisibility,'OWNER');
+    assert.equal(ownerReport.financeVisibility,'PENDING_FINANCE_SCHEMA');
+    assert.equal(ownerReport.finance,null,'Unregistered finance must not imply attributed revenue');
     assert.equal(ownerReport.authority.certified,false);
-    assert.equal(ownerReport.unapportionedHistory?.historicInvoices,'0');
+    assert.match(ownerReport.reportingNote,/no branch money attribution/);
   });
   await pass('grant, revoke, immutable history and replay',async()=>{
     await assert.rejects(scopedApp(shopId,tx=>authority.g16StockByLocationTx(
