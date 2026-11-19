@@ -3,7 +3,8 @@ import {shopCommerceCapabilityEnabled} from './commerce-shop-capability-authorit
 import type {FastifyInstance,FastifyReply,FastifyRequest} from 'fastify';
 import {enqueueSaleConfirmation,enqueuePostCollectionNotifications} from './pos-transactional-sms.js';
 import {z} from 'zod';
-import type {ShopActor} from './auth.js';
+import {cookieName,sessionTokenHash,type ShopActor} from './auth.js';
+import {resolveG16ExistingOrderTx} from './branch/g16-tracked-order.js';
 import {makeCsv} from './csv.js';
 import {
   orderUuid,createOrderInput,laterPaymentInput,handoverInput,readyInput,cancelInput,
@@ -33,6 +34,14 @@ export interface OrderRouteDeps {
 const params=z.strictObject({shopId:orderUuid});
 const invoiceParams=params.extend({invoiceId:orderUuid});
 const todayDhaka=()=>new Date(Date.now()+6*3600_000).toISOString().slice(0,10);
+function orderSessionHash(req:FastifyRequest):string|null{
+  const token=req.cookies?.[cookieName];
+  return token?sessionTokenHash(token):null;
+}
+function integratedG16Operation(operation:string):boolean{
+  return operation==='order_create'||operation.startsWith('order_handover:')||
+    operation.startsWith('order_cancel:');
+}
 function keyFrom(req:FastifyRequest){
   const key=req.headers['idempotency-key'];
   if(typeof key!=='string'||!/^[A-Za-z0-9_-]{16,100}$/.test(key))
@@ -68,14 +77,16 @@ async function mutate<T extends object>(
           await recheckOrderActor(tx,actor,true,ownerOnly);
           return orderIdempotent(tx,actor.shopId,actor.id,key,operation,body,
             async()=>{
-           await assertG16OriginalStockFlowSupportedTx(tx,actor.shopId,'TRACKED_ORDER');
+           if(!integratedG16Operation(operation))
+              await assertG16OriginalStockFlowSupportedTx(tx,actor.shopId,'TRACKED_ORDER');
            return action(tx);
          });
         });
     }
     return await orderWrite(actor,ownerOnly,tx=>
       orderIdempotent(tx,actor.shopId,actor.id,key,operation,body,async()=>{
-           await assertG16OriginalStockFlowSupportedTx(tx,actor.shopId,'TRACKED_ORDER');
+           if(!integratedG16Operation(operation))
+              await assertG16OriginalStockFlowSupportedTx(tx,actor.shopId,'TRACKED_ORDER');
            return action(tx);
          }));
   }
@@ -117,7 +128,7 @@ export function registerOrderDeliveryRoutes(app:FastifyInstance,deps:OrderRouteD
     const actor=await authenticate(req,shopId,deps,false,true);
     const key=keyFrom(req),body=createOrderInput.parse(req.body);
     const result=await mutate(actor,key,'order_create',body,false,async tx=>{
-      const created=await createOrder(tx,shopId,actor.id,body,deps.stock,actor);
+      const created=await createOrder(tx,shopId,actor.id,body,deps.stock,actor,orderSessionHash(req));
       // One existing invoice/stock/idempotency transaction owns SMS intent.
       if(await shopCommerceCapabilityEnabled(tx,shopId,'TRANSACTIONAL_SMS'))
         await enqueueSaleConfirmation(tx,shopId,created.order.invoiceId);
@@ -150,8 +161,10 @@ export function registerOrderDeliveryRoutes(app:FastifyInstance,deps:OrderRouteD
     const {shopId,invoiceId}=invoiceParams.parse(req.params);
     const actor=await authenticate(req,shopId,deps,true,true);
     const key=keyFrom(req),body=handoverInput.parse(req.body);
-    return mutate(actor,key,'order_handover:'+invoiceId,body,true,tx=>
-      handoverOrder(tx,shopId,actor.id,invoiceId,body,deps.stock));
+    return mutate(actor,key,'order_handover:'+invoiceId,body,true,async tx=>{
+      const g16=await resolveG16ExistingOrderTx(tx,shopId,actor,orderSessionHash(req),invoiceId);
+      return handoverOrder(tx,shopId,actor.id,invoiceId,body,deps.stock,g16);
+    });
   });
   app.post('/api/shops/:shopId/orders/:invoiceId/ready',async req=>{
     const {shopId,invoiceId}=invoiceParams.parse(req.params);
@@ -163,7 +176,10 @@ export function registerOrderDeliveryRoutes(app:FastifyInstance,deps:OrderRouteD
     const {shopId,invoiceId}=invoiceParams.parse(req.params);
     const actor=await authenticate(req,shopId,deps,true,true);
     const key=keyFrom(req),body=cancelInput.parse(req.body);
-    return mutate(actor,key,'order_cancel:'+invoiceId,body,true,tx=>cancelOrder(tx,shopId,actor.id,invoiceId,body.reason,deps.stock));
+    return mutate(actor,key,'order_cancel:'+invoiceId,body,true,async tx=>{
+      const g16=await resolveG16ExistingOrderTx(tx,shopId,actor,orderSessionHash(req),invoiceId);
+      return cancelOrder(tx,shopId,actor.id,invoiceId,body.reason,deps.stock,g16);
+    });
   });
   app.get('/api/shops/:shopId/order-tracking/summary',async req=>{
     const {shopId}=params.parse(req.params),actor=await authenticate(req,shopId,deps);

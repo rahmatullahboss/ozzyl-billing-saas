@@ -25,6 +25,7 @@ export const createOrderInput=z.strictObject({
     scaleBarcode:z.string().regex(/^[0-9]{13}$/).optional(),
     serialNumbers:z.array(z.string().trim().min(4).max(120)).max(50).optional()
   })).min(1).max(50),
+  sourceLocationId:orderUuid.optional(), // G16 ACTIVE: original SALEABLE stock source, never inferred.
   handoverMethod:z.enum(['TAKE_NOW','PICKUP_LATER','SHIP_LATER']),
   expectedDeliveryOn:orderDate.nullable().optional(),
   paymentDueOn:orderDate.nullable().optional(), // Explicit receivable due date; NEVER inferred from delivery date.
