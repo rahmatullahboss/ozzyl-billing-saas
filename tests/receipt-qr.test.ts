@@ -34,3 +34,24 @@ test('QR payload removes embedded newlines from store name',()=>{
   assert.match(payload,/Store: Store Fake: broken/);
   assert.doesNotMatch(payload,/Store: Store\nFake:/);
 });
+
+test('203-DPI POS58/POS80 QR dots decode back to the identical Bengali invoice data',async()=>{
+  const {RGBLuminanceSource,BinaryBitmap,HybridBinarizer,QRCodeReader,DecodeHintType}=await import('@zxing/library');
+  const bill={...receipt,storeName:'আপনার দোকান'};
+  const {size,data}=receiptQrMatrix(bill);
+  for(const moduleDots of [4,5]){
+    const width=(size+8)*moduleDots;
+    const pixels=new Int32Array(width*width);
+    pixels.fill(255);
+    for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+      if(!data[y*size+x])continue;
+      for(let py=0;py<moduleDots;py++)for(let px=0;px<moduleDots;px++){
+        pixels[((y+4)*moduleDots+py)*width+((x+4)*moduleDots+px)]=0;
+      }
+    }
+    const source=new RGBLuminanceSource(pixels,width,width);
+    const bitmap=new BinaryBitmap(new HybridBinarizer(source));
+    const hints=new Map([[DecodeHintType.PURE_BARCODE,true]]);
+    assert.equal(new QRCodeReader().decode(bitmap,hints).getText(),receiptQrPayload(bill));
+  }
+});
