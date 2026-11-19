@@ -832,6 +832,19 @@ try{
       const opened=await shiftPost({openingFloatMinor:'0',branchId:sourceBranch},shiftKey);
       assert.equal(opened.statusCode,201,'G16 cash shift opening: '+opened.body);
       const shiftId=opened.json().shiftId;
+      const shiftCurrent=await fastify.inject({
+        method:'GET',url:'/api/shops/'+shopId+'/cash-shifts/current',
+        headers:{cookie:'ozzyl_session='+token}
+      });
+      assert.equal(shiftCurrent.statusCode,200,'ACTIVE shift read: '+shiftCurrent.body);
+      assert.equal(shiftCurrent.json().g16Active,true,
+        'Branch-aware Web client must receive authoritative ACTIVE shop mode');
+      const shiftBranches=await fastify.inject({
+        method:'GET',url:'/api/shops/'+shopId+'/branches',
+        headers:{cookie:'ozzyl_session='+token}
+      });
+      assert.equal(shiftBranches.statusCode,200,'Branch picker access: '+shiftBranches.body);
+      assert.ok(shiftBranches.json().branches.some((b:{id:string})=>b.id===sourceBranch));
       const replayedShift=await shiftPost({openingFloatMinor:'0',branchId:sourceBranch},shiftKey);
       assert.equal(replayedShift.statusCode,200,'Open shift replay: '+replayedShift.body);
       assert.equal(replayedShift.json().shiftId,shiftId);

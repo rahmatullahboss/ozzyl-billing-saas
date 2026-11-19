@@ -13,7 +13,8 @@ type Shift=ShiftRow&{collectedCashMinor:string;cashRefundsMinor:string;cashPaidO
   cashTopupsMinor:string;closingNote:string|null;eventCount:string};
 type Event={id:string;kind:string;amountMinor:string;recordedAt:string;reason:string|null;
   reference:string|null;actorUserId:string;invoicePaymentId:string|null};
-type Detail={shift:Shift|null;events:Event[]};
+type Detail={shift:Shift|null;events:Event[];g16Active?:boolean};
+type BranchOption={id:string;name:string;code:string;active:boolean};
 type Pending={path:string;body:unknown;key:string;tag:string};
 const money=(minor:string|null)=>formatBDT(Number(minor??'0'));
 const unit=(raw:string)=>String(takaToMinor(raw.trim()));
@@ -39,6 +40,8 @@ export default function CashShifts({shopId,active,owner}:{shopId:string;active:b
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState(''),[notice,setNotice]=useState('');
   const [openingFloat,setOpeningFloat]=useState('0');
+  const [openingBranch,setOpeningBranch]=useState('');
+  const [shiftBranches,setShiftBranches]=useState<BranchOption[]>([]);
   const [counted,setCounted]=useState('');
   const [closingNote,setClosingNote]=useState('');
   const [movementKind,setMovementKind]=useState<'CASH_TOPUP'|'CASH_PAID_OUT'>('CASH_TOPUP');
@@ -52,10 +55,18 @@ export default function CashShifts({shopId,active,owner}:{shopId:string;active:b
     const [now,list]=await Promise.all([
       request<Detail>(base+'/current'),request<{shifts:ShiftRow[]}>(base)
     ]);
+    // Authoritative ACTIVE mode is supplied by the original shift route.
+    // A configured branch does not imply that the shop is ACTIVE.
+    const availableBranches=now.g16Active
+      ?(await request<{branches:BranchOption[]}>('/shops/'+shopId+'/branches'))
+        .branches.filter(branch=>branch.active)
+      :[];
+    setShiftBranches(availableBranches);
+    setOpeningBranch(previous=>availableBranches.some(branch=>branch.id===previous)?previous:'');
     setCurrent(now);setHistory(list.shifts);
     // A selected historic row may have closed since last refresh; re-read it.
     setSelected(previous=>previous);
-  },[base]);
+  },[base,shopId]);
   useEffect(()=>{
     let activeEffect=true;
     setCurrent({shift:null,events:[]});setSelected(null);setHistory([]);
@@ -97,7 +108,9 @@ export default function CashShifts({shopId,active,owner}:{shopId:string;active:b
   function open(e:React.FormEvent){
     e.preventDefault();
     void run(async()=>{
-      await commit('OPEN',base+'/open',{openingFloatMinor:unit(openingFloat)});
+      if(current.g16Active&&!openingBranch)throw Error('G16_SHIFT_BRANCH_REQUIRED');
+      await commit('OPEN',base+'/open',{openingFloatMinor:unit(openingFloat),
+        ...(current.g16Active?{branchId:openingBranch}:{})});
       setOpeningFloat('0');
       setSelected(null);
       await afterSave(t('shift.opened'));
@@ -137,11 +150,19 @@ export default function CashShifts({shopId,active,owner}:{shopId:string;active:b
     <p className="cash-shift-note">{t('shift.policy')}</p>
     {!current.shift&&<form className="panel cash-shift-form" onSubmit={open}>
       <h2><UnlockKeyhole size={19}/>{t('shift.openTitle')}</h2>
+      {current.g16Active&&<label>শাখা (Branch)
+        <select aria-label="Shift branch" required value={openingBranch}
+          disabled={!active||busy||!!pending.current}
+          onChange={e=>setOpeningBranch(e.target.value)}>
+          <option value="">শাখা নির্বাচন করুন</option>
+          {shiftBranches.map(branch=><option key={branch.id} value={branch.id}>{branch.code} — {branch.name}</option>)}
+        </select>
+      </label>}
       <label>{t('shift.openFloat')}
         <input aria-label="Shift Opening Float" type="number" min="0" step=".01" required
           disabled={!active||busy||!!pending.current} value={openingFloat}
           onChange={e=>setOpeningFloat(e.target.value)}/></label>
-      <button className="primary" disabled={!active||busy}>{t('shift.openButton')}</button>
+      <button className="primary" disabled={!active||busy||(!!current.g16Active&&!openingBranch)}>{t('shift.openButton')}</button>
     </form>}
     {current.shift&&<p className="cash-shift-note">{t('shift.openInfo')}</p>}
     {detail.shift&&<div className="panel cash-shift-details">

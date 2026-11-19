@@ -154,7 +154,13 @@ export function registerCashShiftRoutes(app:FastifyInstance):void{
       await recheck(tx,actor,false);
       const r=await tx.query(`SELECT id FROM cash_shifts WHERE shop_id=$1 AND cashier_user_id=$2
         AND status='OPEN'`,[shopId,actor.id]);
-      return r.rowCount?shiftDetail(tx,actor,r.rows[0].id):{shift:null,events:[]};
+      // A00: expose authoritative ACTIVE mode without guessing from branch count.
+      // Runtime OFF must not query an unadmitted G16 schema for legacy shops.
+      const current=r.rowCount?await shiftDetail(tx,actor,r.rows[0].id):{shift:null,events:[]};
+      if(!g16RuntimeEnabled())return {...current,g16Active:false};
+      const authority=await tx.query<{mode:string}>(
+        'SELECT mode FROM g16_shop_authority WHERE shop_id=$1',[shopId]);
+      return {...current,g16Active:authority.rows[0]?.mode==='ACTIVE'};
     },{isolation:'REPEATABLE READ',readOnly:true});
   });
   app.get('/api/shops/:shopId/cash-shifts/:shiftId',async request=>{

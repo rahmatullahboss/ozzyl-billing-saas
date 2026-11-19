@@ -157,7 +157,7 @@ CREATE TABLE public.location_stock_events (
   id uuid NOT NULL DEFAULT gen_random_uuid(),
   location_id uuid NOT NULL,
   product_id uuid NOT NULL,
-  source_kind text NOT NULL CHECK(source_kind IN('CUTOVER','TRANSFER_DISPATCH','TRANSFER_ACCEPT','TRANSFER_QUARANTINE','TRANSFER_RETURN','SALE','RESERVE','RELEASE','HANDOVER','RETURN','ADJUST')),
+  source_kind text NOT NULL CHECK(source_kind IN('CUTOVER','TRANSFER_DISPATCH','TRANSFER_ACCEPT','TRANSFER_QUARANTINE','TRANSFER_RETURN','SALE','GRN','RESERVE','RELEASE','HANDOVER','RETURN','ADJUST')),
   source_id uuid NOT NULL,
   before_physical_base bigint NOT NULL CHECK(before_physical_base>=0),
   delta_physical_base bigint NOT NULL CHECK(delta_physical_base BETWEEN -1000000000 AND 1000000000),

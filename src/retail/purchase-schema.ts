@@ -56,6 +56,8 @@ export function purchaseLineAmounts(item:z.infer<typeof purchaseDraftLine>,unitC
 /** A goods receipt records ACTUAL packs arrived, not all ordered packs. */
 export const purchaseReceiptInput=z.object({
   reference:z.string().trim().min(1).max(100).nullable().default(null),
+  // Explicit source evidence: never guess a branch from a default warehouse.
+  destinationLocationId:z.string().uuid().optional(),
   lines:z.array(z.object({
     purchaseOrderLineId:z.string().uuid(),
     receivePacks:packCount,
