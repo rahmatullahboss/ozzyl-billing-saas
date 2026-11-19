@@ -27,7 +27,7 @@ try{
   await page.evaluate(()=>{
     window.__reportDateRequests=[];
     window.fetch=async(input)=>{
-      const url=new URL(String(input),location.href);
+      const url=new URL(String(input),'https://billing.example.invalid/');
       if(url.pathname.endsWith('/retail/categories'))
         return {ok:true,json:async()=>({categories:[]})};
       const dates={from:url.searchParams.get('from'),to:url.searchParams.get('to')};
