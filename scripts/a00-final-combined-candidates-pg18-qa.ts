@@ -1,7 +1,7 @@
 /**
  * A00-FINAL candidate DDL interoperability rehearsal. Disposable PG18 ONLY.
  * Prerequisite: g16-pg18-runtime-qa.ts and g16-tracked-order-pg18-qa.ts
- * on the same dedicated throwaway local database at 127.0.0.1:55718/g16qa.
+ * on the same dedicated throwaway local database at 127.0.0.1:G16_QA_PORT/g16qa.
  *
  * Deliberately NEVER edits schema_migrations, production, or another DB.
  * SQL is UNNUMBERED and requires separate Security/MIG-P0 admission.
@@ -15,7 +15,10 @@ if(process.env.NODE_ENV==='production'||process.env.DATABASE_URL||
    process.env.DATABASE_OWNER_URL||process.env.G16_DATABASE_URL||
    process.env.GITHUB_ACTIONS)
   throw Error('A00_COMBINED_EXISTING_DATABASE_OR_REMOTE_DENIED');
-const target='postgres://postgres@127.0.0.1:55718/g16qa';
+const qaPort=process.env.G16_QA_PORT??'55718';
+if(!/^[0-9]{4,5}$/.test(qaPort)||Number(qaPort)<1024||Number(qaPort)>65535)
+  throw Error('A00_COMBINED_INVALID_LOOPBACK_PORT');
+const target='postgres://postgres@127.0.0.1:'+qaPort+'/g16qa';
 const db=new pg.Client({connectionString:target,connectionTimeoutMillis:2500});
 const candidates=[
   'g16_original_grn_UNNUMBERED.sql',
@@ -66,12 +69,12 @@ try{
       has_table_privilege('ozzyl_app','public.electronics_serial_pack_memberships','DELETE') AS app_pack_delete,
       has_table_privilege('ozzyl_app','public.electronics_serial_pack_events','UPDATE') AS app_event_update,
       has_table_privilege('ozzyl_g16_bill_poster','public.invoice_payments','UPDATE') AS poster_money_writer`);
-  // Existing original GRN packs are inserted from the normal app transaction.
-  // Direct pack INSERT is an independent Security signoff gate, not silently PASS.
+  // SEC-P0-001 independent reproduction proved a forged original GRN pack.
+  // Fail closed until an authenticated narrow canonical writer is certified.
   assert.deepEqual(privileges.rows[0],
-    {app_stock_writer:false,app_opening_writer:false,app_pack_writer:true,
+    {app_stock_writer:false,app_opening_writer:false,app_pack_writer:false,
       app_pack_delete:false,app_event_update:false,poster_money_writer:false});
-  console.log('A00_COMBINED_SECURITY_HOLD app_direct_pack_insert=true source_auth_review_required=true');
+  console.log('A00_COMBINED_SECURITY_HOLD app_direct_pack_insert=false trusted_writer_missing=true');
   const sameLedger=await db.query('SELECT filename,checksum FROM schema_migrations ORDER BY filename');
   assert.deepEqual(sameLedger.rows,ledger.rows,'candidate SQL must not touch canonical manifest ledger');
   await db.query('COMMIT');
