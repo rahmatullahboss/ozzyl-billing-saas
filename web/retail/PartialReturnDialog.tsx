@@ -288,12 +288,14 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
                 </div>
                 {l.productId&&mills(v.received)>0n&&<SerialSelection
                   shopId={shopId} productId={l.productId} invoiceLineId={l.id}
-                  state="DELIVERED" quantity={v.received} value={receivedSerials[l.id]??[]}
+                  state="DELIVERED" quantity={v.received}
+                  sellingFactor={l.sellingUnitId?(l.sellingFactor??'0'):'1'} value={receivedSerials[l.id]??[]}
                   disabled={locked||!canEdit} label={l.description+' · Physically returned serials'}
                   onChange={serials=>{setReceivedSerials(prev=>({...prev,[l.id]:serials}));resetQuote();}}/>}
                 {l.productId&&mills(v.cancel)>0n&&<SerialSelection
                   shopId={shopId} productId={l.productId} invoiceLineId={l.id}
-                  state="ALLOCATED" quantity={v.cancel} value={reservedSerials[l.id]??[]}
+                  state="ALLOCATED" quantity={v.cancel}
+                  sellingFactor={l.sellingUnitId?(l.sellingFactor??'0'):'1'} value={reservedSerials[l.id]??[]}
                   disabled={locked||!canEdit} label={l.description+' · Cancel reserved serials'}
                   onChange={serials=>{setReservedSerials(prev=>({...prev,[l.id]:serials}));resetQuote();}}/>}
                 {mills(v.received)>0n&&<>

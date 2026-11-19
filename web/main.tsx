@@ -1407,7 +1407,7 @@ function App(){
       </div>
     </main>
   </div>
-  {advancedOpen&&<React.Suspense fallback={<p role="status">{t('app.loadingCredit')}</p>}><TrackedCheckout shopId={shop.id} shopName={shop.name} rows={rows} totalMinor={discount.summary?.netSubtotalMinor??0}
+  {advancedOpen&&<React.Suspense fallback={<p role="status">{t('app.loadingCredit')}</p>}><TrackedCheckout shopId={shop.id} shopName={shop.name} rows={rows} products={products} totalMinor={discount.summary?.netSubtotalMinor??0}
     discount={discount.input} method={method as OrderPaymentMethod} owner={!!owner} emiEnabled={SHOWROOM_EMI_UI_ENABLED&&!!owner} initialCustomer={customer} onClose={()=>setAdvancedOpen(false)}
     onSaved={()=>{setRows([mkRow()]);setCustomer(emptyCustomer());setDiscountMode('NONE');setDiscountValue('');setReceipt(null);setNotice(t('app.saveMemo'));void loadProducts();}}
     onViewOrders={()=>setView('orders')}/></React.Suspense>}

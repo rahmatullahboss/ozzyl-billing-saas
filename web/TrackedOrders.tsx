@@ -321,6 +321,7 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
                   </label>
                   {l.productId&&<SerialSelection shopId={shopId} productId={l.productId}
                     invoiceLineId={l.id} state="ALLOCATED" quantity={quantities[l.id]??numberText(remaining(l))}
+                    sellingFactor={l.sellingUnitId?(l.sellingFactor??'0'):'1'}
                     value={serialByLine[l.id]??[]} disabled={frozen} label={l.description+' · Handover serials'}
                     onChange={serials=>setSerialByLine(v=>({...v,[l.id]:serials}))}/>}
                 </div>)}

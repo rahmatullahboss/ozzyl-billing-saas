@@ -1,6 +1,7 @@
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {Barcode,RefreshCw} from 'lucide-react';
 import './serial-selection.css';
+import {serialPieceCountForUi} from './serial-physical-quantity.js';
 
 type SerialOption={id:string;serialNumber:string};
 type Reply={tracked:boolean;units:SerialOption[]};
@@ -9,10 +10,10 @@ type Reply={tracked:boolean;units:SerialOption[]};
  * Barcode/HID scanners may paste/type an actual serial into the field.
  */
 export function SerialSelection({shopId,productId,invoiceLineId,state='AVAILABLE',
-  quantity,value,onChange,disabled=false,label}:{
+  quantity,sellingFactor='1',value,onChange,disabled=false,label}:{
   shopId:string;productId:string;invoiceLineId?:string;
   state?:'AVAILABLE'|'ALLOCATED'|'DELIVERED';
-  quantity:string;value:string[];onChange:(serials:string[])=>void;
+  quantity:string;sellingFactor?:string;value:string[];onChange:(serials:string[])=>void;
   disabled?:boolean;label?:string
 }){
   const [tracked,setTracked]=useState(false);
@@ -42,8 +43,9 @@ export function SerialSelection({shopId,productId,invoiceLineId,state='AVAILABLE
     return()=>{++requestId.current;};
   },[endpoint]);
   if(!tracked&&!error&&!loading)return null;
-  const expected=Number(quantity);
-  const validQty=Number.isInteger(expected)&&expected>=1&&expected<=50;
+  const physicalCount=serialPieceCountForUi(quantity,sellingFactor);
+  const expected=physicalCount??0;
+  const validQty=physicalCount!==null;
   const selected=new Set(value.map(s=>s.toUpperCase().trim()));
   const found=(typed.trim()?units.find(u=>u.serialNumber.toUpperCase()===typed.trim().toUpperCase()):undefined);
   function add(serial:string){
@@ -61,7 +63,7 @@ export function SerialSelection({shopId,productId,invoiceLineId,state='AVAILABLE
     {tracked&&<>
       <p className="serial-picker-status" role="status">
         {value.length}/{validQty?expected:'?'} selected · {state==='AVAILABLE'?'Available':'Original invoice'} serials
-        {!validQty&&' · Whole pieces only'}
+        {!validQty&&' · Exact physical piece count unavailable'}
       </p>
       <div className="serial-picker-entry">
         <input type="text" autoComplete="off" spellCheck={false} inputMode="text"
