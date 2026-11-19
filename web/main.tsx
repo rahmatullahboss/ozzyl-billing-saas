@@ -75,6 +75,7 @@ const TrackedCheckout=React.lazy(async()=>({default:(await import('./TrackedChec
 const TrackedOrders=React.lazy(async()=>({default:(await import('./TrackedOrders.js')).TrackedOrders}));
 const SupplierPurchases=React.lazy(async()=>({default:(await import('./retail/SupplierPurchases.js')).default}));
 const CashShifts=React.lazy(async()=>({default:(await import('./retail/CashShifts.js')).default}));
+const G16BranchWorkspace=React.lazy(async()=>({default:(await import('./retail/G16BranchWorkspace.js')).G16BranchWorkspace}));
 const WarrantyManagement=React.lazy(async()=>({default:(await import('./WarrantyManagement.js')).WarrantyManagement}));
 const OwnerReconciliation=React.lazy(async()=>({default:(await import('./retail/OwnerReconciliation.js')).default}));
 const ShowroomEmiDashboard=React.lazy(async()=>({default:(await import('./ShowroomEmiDashboard.js')).ShowroomEmiDashboard}));
@@ -113,7 +114,7 @@ import './receipt-raster-parity.css';
 const viewLabels:Record<AppView,TranslationKey>={dashboard:'nav.dashboard',billing:'nav.billing',
   orders:'nav.orders',today:'nav.todayMine','instant-print':'nav.instantPrint',shifts:'nav.shifts',reports:'nav.reports',
   expenses:'nav.expenses',purchases:'nav.purchases',customers:'nav.customers',
-  staff:'nav.staff',catalog:'nav.catalog','online-store':'nav.onlineStore',warranty:'nav.warranty',emi:'nav.emi',stock:'nav.stock',audit:'nav.audit',
+  staff:'nav.staff',catalog:'nav.catalog','online-store':'nav.onlineStore',warranty:'nav.warranty',emi:'nav.emi',stock:'nav.stock',branches:'nav.branches',audit:'nav.audit',
   branding:'nav.branding',settings:'nav.settings',platform:'nav.platform'};
 type Shop=SubscribedShop & {id:string;role:'OWNER'|'CASHIER'};
 type Session={user:SecurityUser;shops:Shop[];isPlatformAdmin:boolean};
@@ -1190,6 +1191,7 @@ function App(){
         <button className={view==='today'?'active':''} onClick={()=>setView('today')}><Receipt size={18}/>{t('nav.todayMine')}</button>
         <button className={view==='instant-print'?'active':''} onClick={()=>setView('instant-print')}><Printer size={18}/>{t('nav.instantPrint')}</button>
         <button className={view==='shifts'?'active':''} onClick={()=>setView('shifts')}><Wallet size={18}/>{t('nav.shifts')}</button>
+        {import.meta.env.VITE_G16_BRANCH_UI_ENABLED==='true'&&<button className={view==='branches'?'active':''} onClick={()=>setView('branches')}><Package size={18}/>{t('nav.branches')}</button>}
         <button className={view==='customers'?'active':''} onClick={()=>setView('customers')}><Users size={18}/>{t('nav.customers')}</button>
         {owner&&<button className={view==='orders'?'active':''} onClick={()=>setView('orders')}><Wallet size={18}/>{t('nav.orders')}</button>}
         {owner&&<><button className={view==='reports'?'active':''} onClick={()=>setView('reports')}><BarChart3 size={18}/>{t('nav.reports')}</button>
@@ -1373,6 +1375,7 @@ function App(){
           <h2 className="sectiontitle">{t('app.bills')}</h2><BillTable bills={report?.bills||[]} open={openBill}/>{report?.truncated&&<p>{t('app.first500')}</p>}
         </>}
         {view==='shifts'&&<React.Suspense fallback={<p role="status">{t('app.cashShiftLoading')}</p>}><CashShifts key={shop.id} shopId={shop.id} active={subscriptionCanBill(shop)} owner={!!owner}/></React.Suspense>}
+        {view==='branches'&&import.meta.env.VITE_G16_BRANCH_UI_ENABLED==='true'&&<React.Suspense fallback={<p role="status">{t('common.loading')}</p>}><G16BranchWorkspace key={shop.id} shopId={shop.id} owner={!!owner} products={products} staff={staff}/></React.Suspense>}
         {view==='customers'&&<React.Suspense fallback={<p role="status">{t('app.loadingCustomers')}</p>}><CustomerManagement key={shop.id} shopId={shop.id} owner={!!owner} onStartBill={c=>{setRows([mkRow()]);setDiscountMode('NONE');setDiscountValue('');setCustomer(fromCustomer(c));setView('billing');}}
           onOpenEmi={SHOWROOM_EMI_UI_ENABLED&&owner?(invoiceId)=>{setEmiFocus({shopId:shop.id,invoiceId});setView('emi');}:undefined}/></React.Suspense>}
         {view==='orders'&&owner&&<React.Suspense fallback={<p role="status">{t('app.loadingDues')}</p>}><TrackedOrders key={shop.id} shopId={shop.id} shopName={shop.name} active={subscriptionCanBill(shop)}/></React.Suspense>}
