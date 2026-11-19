@@ -1,5 +1,7 @@
 # MIG-P0 — Independent G16 / MUS / Finance Migration Lineage Audit
 
+> **Latest integrated-source delta:** See [MIG-P0 A00 57430dc4 audit delta](MIG-P0-A00-57430DC4-DELTA-20261119.md) for recalculated G16/GRN SHA256, current original-writer status, and per-installation HOLD. This document retains its earlier PR #110 source snapshot as historical evidence.
+
 **Review date:** 2026-11-19 (Asia/Dhaka)  
 **Repository:** `rahmatullahboss/ozzyl-billing-saas`  
 **Audited exact code:** PR #110, `df71da64731c4aedb6f141a8087d70da9de07ca6` (draft, unmerged; base `529a6037c82ed8759b52d1bd364fe3d201ba20a9`)  
