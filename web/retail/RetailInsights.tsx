@@ -3,6 +3,7 @@ import {AlertTriangle,BarChart3,CalendarDays,PackageSearch,RefreshCcw,Boxes} fro
 import type {RetailAnalyticsResponse,TopRetailProduct} from '../../src/retail/analytics-schema.js';
 import './retail-insights.css';
 import {UNIT_LABEL} from '../../shared/quantity-units.js';
+import {reportPeriodWindowAtInstant,type ReportPeriodPreset} from '../../src/retail/report-period-presets.js';
 
 const digits=new Intl.NumberFormat('bn-BD',{maximumFractionDigits:0});
 const money=(minor:string):string=>{
@@ -26,6 +27,12 @@ function dhakaToday():string {return new Date(Date.now()+6*3_600_000).toISOStrin
 function daysAgo(today:string,n:number):string {
   return new Date(Date.parse(today+'T00:00:00Z')-n*86_400_000).toISOString().slice(0,10);
 }
+const reportPresets:ReadonlyArray<{key:ReportPeriodPreset;label:string}>=[
+  {key:'TODAY',label:'আজ'},
+  {key:'THIS_WEEK',label:'এই সপ্তাহ'},
+  {key:'THIS_MONTH',label:'এই মাস'},
+  {key:'THIS_YEAR',label:'এই বছর'}
+];
 const blankRange=()=>{
   const today=dhakaToday();return {from:daysAgo(today,6),to:today};
 };
@@ -40,6 +47,7 @@ function ProductBar({product,maxSales}:{product:TopRetailProduct;maxSales:string
 /** Insert this section into the existing OwnerDashboard; do not mount for cashiers. */
 export function RetailInsights({shopId}:{shopId:string}){
   const [range,setRange]=useState(blankRange);
+  const [selectedPreset,setSelectedPreset]=useState<ReportPeriodPreset|null>(null);
   const [categoryId,setCategoryId]=useState('');
   const [categories,setCategories]=useState<{id:string;name:string}[]>([]);
   const [report,setReport]=useState<RetailAnalyticsResponse|null>(null);
@@ -70,6 +78,12 @@ export function RetailInsights({shopId}:{shopId:string}){
     return ()=>abort.abort();
   },[shopId,range.from,range.to,categoryId,revision]);
 
+  // Date presets only select a range; the server retains report/financial authority.
+  const selectPreset=(preset:ReportPeriodPreset)=>{
+    const {from,to}=reportPeriodWindowAtInstant(preset,new Date());
+    setSelectedPreset(preset);
+    setRange({from,to});
+  };
   const maxSales=(report?.topProducts??[]).reduce((a,b)=>BigInt(b.salesMinor)>BigInt(a)?b.salesMinor:a,'0');
   const unknown=report?.valuation.unknownCostProducts??0;
   const displayDate=(s:string)=>new Date(s+'T00:00:00Z').toLocaleDateString('bn-BD',{day:'numeric',month:'short',timeZone:'UTC'});
@@ -81,11 +95,15 @@ export function RetailInsights({shopId}:{shopId:string}){
       <button className="retail-insights-refresh" type="button" onClick={()=>setRevision(x=>x+1)}
         aria-label="পণ্য রিপোর্ট আপডেট করুন"><RefreshCcw size={16}/> আপডেট</button>
     </div>
+    <div className="retail-insights-presets" role="group" aria-label="বাংলাদেশ সময় অনুযায়ী রিপোর্টের সময়কাল">
+      {reportPresets.map(({key,label})=><button key={key} type="button" aria-pressed={selectedPreset===key}
+        onClick={()=>selectPreset(key)}>{label}</button>)}
+    </div>
     <div className="retail-insights-filters" aria-label="পণ্য বিক্রির ফিল্টার">
       <label><CalendarDays size={15}/> শুরু
-        <input type="date" value={range.from} onChange={event=>setRange(r=>({...r,from:event.target.value}))}/></label>
+        <input type="date" value={range.from} onChange={event=>{setSelectedPreset(null);setRange(r=>({...r,from:event.target.value}));}}/></label>
       <label>শেষ
-        <input type="date" value={range.to} onChange={event=>setRange(r=>({...r,to:event.target.value}))}/></label>
+        <input type="date" value={range.to} onChange={event=>{setSelectedPreset(null);setRange(r=>({...r,to:event.target.value}));}}/></label>
       <label>ক্যাটাগরি
         <select value={categoryId} onChange={event=>setCategoryId(event.target.value)}>
           <option value="">সব ক্যাটাগরি</option><option value="uncategorized">ক্যাটাগরি ছাড়া</option>
