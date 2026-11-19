@@ -66,12 +66,12 @@ try{
       has_table_privilege('ozzyl_app','public.electronics_serial_pack_memberships','DELETE') AS app_pack_delete,
       has_table_privilege('ozzyl_app','public.electronics_serial_pack_events','UPDATE') AS app_event_update,
       has_table_privilege('ozzyl_g16_bill_poster','public.invoice_payments','UPDATE') AS poster_money_writer`);
-  // Existing original GRN packs are inserted from the normal app transaction.
-  // Direct pack INSERT is an independent Security signoff gate, not silently PASS.
+  // SEC-P0-001 independent reproduction proved a forged original GRN pack.
+  // Fail closed until an authenticated narrow canonical writer is certified.
   assert.deepEqual(privileges.rows[0],
-    {app_stock_writer:false,app_opening_writer:false,app_pack_writer:true,
+    {app_stock_writer:false,app_opening_writer:false,app_pack_writer:false,
       app_pack_delete:false,app_event_update:false,poster_money_writer:false});
-  console.log('A00_COMBINED_SECURITY_HOLD app_direct_pack_insert=true source_auth_review_required=true');
+  console.log('A00_COMBINED_SECURITY_HOLD app_direct_pack_insert=false trusted_writer_missing=true');
   const sameLedger=await db.query('SELECT filename,checksum FROM schema_migrations ORDER BY filename');
   assert.deepEqual(sameLedger.rows,ledger.rows,'candidate SQL must not touch canonical manifest ledger');
   await db.query('COMMIT');

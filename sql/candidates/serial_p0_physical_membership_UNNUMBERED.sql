@@ -287,11 +287,14 @@ DO $rls$ DECLARE t text; BEGIN
     EXECUTE format('REVOKE ALL ON public.%I FROM PUBLIC,ozzyl_app',t);
   END LOOP;
 END $rls$;
-GRANT SELECT,INSERT ON public.electronics_serial_pack_events TO ozzyl_app;
-GRANT SELECT,INSERT ON public.electronics_serial_pack_containers TO ozzyl_app;
-GRANT UPDATE(state,parent_carton_id,last_event_id)
-  ON public.electronics_serial_pack_containers TO ozzyl_app;
-GRANT SELECT,INSERT ON public.electronics_serial_pack_memberships TO ozzyl_app;
-GRANT UPDATE(box_id,last_event_id)
-  ON public.electronics_serial_pack_memberships TO ozzyl_app;
+-- SEC-P0-001: Generic app INSERT/UPDATE permitted a new fake GRN pack
+-- event and sealed an already received serial in a separate SQL transaction
+-- without authenticating an actor or proving original GRN transaction source.
+-- FORCE RLS is necessary for tenant scope but cannot authenticate provenance.
+-- Fail closed until an independently audited narrow original-transaction
+-- writer replaces the generic app grants. SERIAL-P0 must remain feature OFF.
+GRANT SELECT ON public.electronics_serial_pack_events,
+  public.electronics_serial_pack_containers,
+  public.electronics_serial_pack_memberships TO ozzyl_app;
+-- No direct INSERT, UPDATE or DELETE on pack metadata for ozzyl_app or PUBLIC.
 -- Do not add this file to migration-manifest.ts; MIG-P0 and A00 approval required.
