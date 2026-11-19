@@ -3,6 +3,7 @@ import {useLanguage,translate,type AppLanguage} from './i18n.js';
 import {Check, FileText, Palette} from 'lucide-react';
 import {formatBDT} from '../src/money.js';
 import {receiptUnitDisplay,type SellingUnitInvoiceSnapshot} from './commerce/selling-unit-presentation.js';
+import {receiptQrSvgPath} from './receipt-qr.js';
 import './retail/refund-receipt.css';
 import {PRINT_TEMPLATES,templatesForPaper,resolvedTemplateForPaper,type PrintPaper,type ReceiptTemplate,type PrintTemplateId,type LegacyReceiptTemplate} from '../shared/print-profile-contract.js';
 
@@ -74,6 +75,17 @@ const invoiceStatus=(bill:PrintableInvoice,language:AppLanguage)=>{
   if(bill.status==='REFUNDED')return translate('receipt.statusRefunded',language);
   return translate(receiptDue(bill)===0?'receipt.statusPaid':bill.trackedOrder?'receipt.statusDue':'receipt.statusRecorded',language);
 };
+function ReceiptQr({bill}:{bill:PrintableInvoice}){
+  const {viewSize,path}=receiptQrSvgPath(bill);
+  return <div className="receipt-qr" style={{display:'flex',alignItems:'center',flexDirection:'column',padding:'12px 0 6px',breakInside:'avoid',pageBreakInside:'avoid'}}>
+    <svg role="img" aria-label={'Invoice QR '+bill.number} viewBox={'0 0 '+viewSize+' '+viewSize}
+      style={{display:'block',width:'34mm',height:'34mm',background:'#fff',shapeRendering:'crispEdges'}}>
+      <rect width={viewSize} height={viewSize} fill="#fff"/>
+      <path d={path} fill="#000"/>
+    </svg>
+    <small style={{color:'#111',fontSize:'10px'}}>Invoice QR · #{bill.number}</small>
+  </div>;
+}
 function BrandIdentity({bill}:{bill:PrintableInvoice}){
   const {t,language}=useLanguage();
   return <div className="invoice-brand-identity">
@@ -171,6 +183,7 @@ function ThermalInvoice({bill,template,paper}:{bill:PrintableInvoice;template:Re
     </section>
     <RefundEvidence bill={bill}/>
     {bill.status==='VOIDED'&&<div className="voidstamp">{t('receipt.statusVoided')}</div>}
+    <ReceiptQr bill={bill}/>
     <footer className="r-footer"><span>{bill.footer||t('receipt.thanks')}</span>
       <small>{photo?'Powered by Ozzyl Billing':compact?'OZZYL BILLING':'Powered by Ozzyl Billing'}</small></footer>
   </article>;
@@ -228,6 +241,7 @@ export function InvoicePaper({bill,template,paper}:{bill:PrintableInvoice;templa
     </div>
     <RefundEvidence bill={bill}/>
     {bill.status==='VOIDED'&&<div className="voidstamp">{t('receipt.statusVoided')}</div>}
+    <ReceiptQr bill={bill}/>
     <footer className="r-footer"><div><span>{bill.footer||t('receipt.thanks')}</span>
       <small>{t('receipt.purchaseNote')}</small></div>
       <small>Powered by Ozzyl Billing</small></footer>

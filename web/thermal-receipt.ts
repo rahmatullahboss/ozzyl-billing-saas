@@ -4,6 +4,7 @@ import {receiptUnitDisplay} from './commerce/selling-unit-presentation.js';
 import type {PrintableInvoice} from './InvoiceTemplates.js';
 import {resolvedTemplateForPaper,type ReceiptTemplate} from '../shared/print-profile-contract.js';
 import {THERMAL_DOTS,escPosRasterStrips} from './escpos-raster.js';
+import {receiptQrMatrix} from './receipt-qr.js';
 
 type Paper='POS58'|'POS80';
 export type ReceiptCutMode='OFF'|'PARTIAL'|'FULL';
@@ -19,7 +20,8 @@ type DrawOp=
   |{kind:'text';text:string;x:number;y:number;size:number;weight:number;align:CanvasTextAlign}
   |{kind:'rule';y:number}
   |{kind:'frame';y:number;height:number;thickness:number}
-  |{kind:'shade';y:number;height:number};
+  |{kind:'shade';y:number;height:number}
+  |{kind:'qr';y:number;moduleDots:number;size:number;data:Uint8Array};
 
 const FONT="'Hind Siliguri', 'Noto Sans Bengali', sans-serif";
 const paymentName=(method:string,language:AppLanguage)=>method==='CASH'?translate('orders.cash',language):method==='MANUAL_MOBILE'?translate('orders.mobileBank',language):method==='MANUAL_BANK'?translate('orders.bank',language):translate('receipt.paymentDetails',language);
@@ -283,6 +285,17 @@ export async function renderThermalReceipt(bill:PrintableInvoice,paper:Paper,tem
   put('Powered by Ozzyl Billing',12,500,'center');
   y+=25;
   }
+  // Draw the same scannable QR in the preview, Web print, USB and Bluetooth
+  // ESC/POS raster; do not rely on model-specific native QR commands.
+  const qr=receiptQrMatrix(bill);
+  const moduleDots=paper==='POS58'?4:5;
+  const qrDots=(qr.size+8)*moduleDots; // Includes 4 white modules on each side.
+  if(qrDots>usable)throw new Error('Receipt QR exceeds printer width');
+  y+=12;
+  put(language==='bn'?'বিলের তথ্য স্ক্যান করুন':'Scan receipt details',paper==='POS58'?15:18,650,'center');
+  y+=8;
+  operations.push({kind:'qr',y,moduleDots,size:qr.size,data:qr.data});
+  y+=qrDots+14;
   if(y>30000)throw new Error('This receipt is too long for this Bluetooth printer. Use Print / PDF instead.');
 
   const canvas=document.createElement('canvas');
@@ -298,6 +311,15 @@ export async function renderThermalReceipt(bill:PrintableInvoice,paper:Paper,tem
       ctx.strokeRect(margin-8,op.y+1,usable+16,Math.max(4,op.height-2));
     }
     else if(op.kind==='rule'){ctx.fillStyle='#101010';ctx.fillRect(margin,op.y,usable,2);}
+    else if(op.kind==='qr'){
+      const qrDots=(op.size+8)*op.moduleDots;
+      const left=Math.floor((width-qrDots)/2)+4*op.moduleDots;
+      const top=op.y+4*op.moduleDots;
+      ctx.fillStyle='#000000';
+      for(let row=0;row<op.size;row++)for(let col=0;col<op.size;col++){
+        if(op.data[row*op.size+col])ctx.fillRect(left+col*op.moduleDots,top+row*op.moduleDots,op.moduleDots,op.moduleDots);
+      }
+    }
     else {ctx.fillStyle='#050505';ctx.textAlign=op.align;ctx.font=font(op.weight,op.size);ctx.fillText(op.text,op.x,op.y);}
   }
   return canvas;
