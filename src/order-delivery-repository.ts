@@ -12,6 +12,8 @@ import {calculateBillDiscount} from './bill-discount.js';
 import {readTaxPolicy} from './retail/tax-service.js';
 import {attributePostedCashPayment} from './retail/cash-shift-repository.js';
 import type {ShopActor} from './auth.js';
+import type {G16Principal} from './branch/g16-common.js';
+import {g16OriginalPostingBranchTx} from './branch/g16-finance-original-posting.js';
 import type {
   CreateTrackedOrderInput,OrderPaymentInput,TrackedOrderDto,TrackedOrderLineDto,
   TrackedOrderDetailResponse,TrackedOrderPaymentDto,TrackedOrderHandoverDto,
@@ -200,10 +202,20 @@ export async function orderDetailForActor(actor:ShopActor,id:string):Promise<Tra
     return orderDetail(tx,actor.shopId,id);
   });
 }
-async function appendPayment(tx:OrderTx,shop:string,invoice:string,actor:string,payment:OrderPaymentInput){
+async function appendPayment(tx:OrderTx,shop:string,invoice:string,actor:string,
+  payment:OrderPaymentInput,principal?:G16Principal){
+  if(payment.cashShiftId&&!payment.branchId)
+    orderFail('G16_FIN_BRANCH_REQUIRED','ক্যাশ শিফটের শাখা নির্বাচন করুন',422);
+  const branch=await g16OriginalPostingBranchTx(tx,shop,principal,payment.branchId?{
+    kind:'COLLECTION',branchId:payment.branchId,method:payment.method,
+    cashShiftId:payment.cashShiftId
+  }:undefined);
   const r=await tx.query(
-    'INSERT INTO invoice_payments(shop_id,invoice_id,amount_minor,method,received_on,received_at,received_by,reference) VALUES($1,$2,$3,$4,$5::date,clock_timestamp(),$6,$7) RETURNING id',
-    [shop,invoice,payment.amountMinor,payment.method,payment.receivedOn,actor,payment.reference??null]);
+    'INSERT INTO invoice_payments(shop_id,invoice_id,amount_minor,method,received_on,received_at,received_by,reference'+
+      (branch?',collected_branch_id':'')+
+      ') VALUES($1,$2,$3,$4,$5::date,clock_timestamp(),$6,$7'+(branch?',$8':'')+') RETURNING id',
+    [shop,invoice,payment.amountMinor,payment.method,payment.receivedOn,actor,
+      payment.reference??null,...(branch?[branch]:[])]);
   if(payment.method==='CASH'&&payment.amountMinor>0)
     await attributePostedCashPayment(tx,shop,actor,r.rows[0].id,payment.amountMinor,'CASH_COLLECTION');
   await audit(tx,shop,actor,'ORDER_PAYMENT_RECEIVED',invoice,{paymentId:r.rows[0].id,amountMinor:payment.amountMinor,method:payment.method});
@@ -239,7 +251,8 @@ async function appendHandover(
   return handId;
 }
 export async function createOrder(tx:OrderTx,shop:string,actor:string,
-  body:CreateTrackedOrderInput&{paymentDueOn?:string|null},stock:OrderStockPort,authenticated?:ShopActor){
+  body:CreateTrackedOrderInput&{paymentDueOn?:string|null},stock:OrderStockPort,
+  authenticated?:ShopActor,principal?:G16Principal){
   // Serialize tracked posting against tax policy edits. Tax-on tracked
   // receipts are not implemented; never silently post an untaxed credit.
   const policy=await readTaxPolicy(tx,shop,true);
@@ -260,14 +273,24 @@ export async function createOrder(tx:OrderTx,shop:string,actor:string,
   const discount=calculateBillDiscount(computed.totalMinor,body.discount);
   const received=body.initialPayments.reduce((sum,p)=>sum+BigInt(p.amountMinor),0n);
   if(received>BigInt(discount.netSubtotalMinor))orderFail('OVERPAYMENT','মোট বিলে বেশি টাকা গ্রহণ করা যাবে না',422);
+  // Original tracked physical reservation writer is being replaced by the
+  // separate G16 Stock owner. A live ACTIVE product order cannot guess its
+  // source location; nonstock/service invoices have an explicit issue branch.
+  const issueBranch=await g16OriginalPostingBranchTx(tx,shop,principal,
+    body.branchId?{kind:'INVOICE_ISSUE',branchId:body.branchId,
+      stockKind:effectiveLines.some(l=>Boolean(l.productId))?'STOCK_TRACKED':'NON_STOCK',
+      sourceLocationIds:[]} :undefined);
   const customer=await resolveCheckoutCustomer(tx,shop,body.customer);
   const seq=await tx.query('INSERT INTO invoice_sequences(shop_id,last_number) VALUES($1,1) ON CONFLICT(shop_id) DO UPDATE SET last_number=invoice_sequences.last_number+1 RETURNING last_number',[shop]);
   const num=seq.rows[0].last_number;
   const inv=await tx.query(
-    'INSERT INTO invoices(shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,tracked_order,customer_id,customer_name,customer_phone,customer_address,customer_note,handover_method,expected_delivery_on,payment_due_on,delivery_note,delivery_stage,discount_minor,discount_mode,discount_rate_bps) VALUES($1,$2,$3,$4,$5,true,$6,$7,$8,$9,$10,$11,$12::date,$13::date,$14,$15,$16,$17,$18) RETURNING id',
+    'INSERT INTO invoices(shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,tracked_order,customer_id,customer_name,customer_phone,customer_address,customer_note,handover_method,expected_delivery_on,payment_due_on,delivery_note,delivery_stage,discount_minor,discount_mode,discount_rate_bps'+
+    (issueBranch?',issue_branch_id':'')+') VALUES($1,$2,$3,$4,$5,true,$6,$7,$8,$9,$10,$11,$12::date,$13::date,$14,$15,$16,$17,$18'+
+    (issueBranch?',$19':'')+') RETURNING id',
     [shop,num,actor,discount.netSubtotalMinor,received.toString(),customer.id,customer.name,customer.phone,
       customer.address,body.customer.note??null,body.handoverMethod,body.expectedDeliveryOn??null,body.paymentDueOn??null,
-      body.deliveryNote??null,'PENDING',discount.discountMinor,discount.discountMode,discount.discountRateBps]
+      body.deliveryNote??null,'PENDING',discount.discountMinor,discount.discountMode,discount.discountRateBps,
+      ...(issueBranch?[issueBranch]:[])]
   );
   const id=inv.rows[0].id as string;
   for(const bundle of expanded.groups)await tx.query(
@@ -326,7 +349,7 @@ export async function createOrder(tx:OrderTx,shop:string,actor:string,
   const reservation=await stock.reserveTrackedOrderStock(tx,shop,id);
   if(reservation.invoiceId!==id)orderFail('STOCK_RESERVATION_MISMATCH','রিজার্ভ ইনভয়েস মিলছে না',409);
   await allocateCanonicalInvoiceSerials(tx,shop,actor,serialLines,true,new Date());
-  for(const pay of body.initialPayments)await appendPayment(tx,shop,id,actor,pay);
+  for(const pay of body.initialPayments)await appendPayment(tx,shop,id,actor,pay,principal);
   if(body.handoverMethod==='TAKE_NOW'&&immediateLines.length){
     await appendHandover(tx,shop,actor,id,{
       items:immediateLines,handedOverOn:dhakaToday(),
@@ -338,7 +361,8 @@ export async function createOrder(tx:OrderTx,shop:string,actor:string,
   });
   return orderDetail(tx,shop,id);
 }
-export async function collectOrder(tx:OrderTx,shop:string,actor:string,id:string,payment:OrderPaymentInput){
+export async function collectOrder(tx:OrderTx,shop:string,actor:string,id:string,
+  payment:OrderPaymentInput,principal?:G16Principal){
   const inv=await requiredInvoice(tx,shop,id,true);
   if(inv.status!=='POSTED')orderFail('ORDER_CANCELLED','বাতিল অর্ডারে টাকা জমা দেওয়া যাবে না',409);
   // A credit adjustment lowers the receivable; a manual refund lowers the
@@ -348,7 +372,7 @@ export async function collectOrder(tx:OrderTx,shop:string,actor:string,id:string
   if(balance<0n)orderFail('RETURN_FINANCIAL_DRIFT','বকেয়ার মূল হিসাব মেলেনি');
   if(BigInt(payment.amountMinor)>balance)
     orderFail('OVERPAYMENT','ক্রেডিট সমন্বয়ের পর বকেয়ার বেশি টাকা জমা নেওয়া যাবে না',409);
-  const paymentId=await appendPayment(tx,shop,id,actor,payment);
+  const paymentId=await appendPayment(tx,shop,id,actor,payment,principal);
   await tx.query('UPDATE invoices SET paid_minor=paid_minor+$3,updated_at=now() WHERE shop_id=$1 AND id=$2',[shop,id,payment.amountMinor]);
   return {...await orderDetail(tx,shop,id),newPaymentId:paymentId};
 }
@@ -369,17 +393,22 @@ export async function markOrderReady(tx:OrderTx,shop:string,actor:string,id:stri
   }
   return orderDetail(tx,shop,id);
 }
-export async function cancelOrder(tx:OrderTx,shop:string,actor:string,id:string,reason:string,stock:OrderStockPort){
+export async function cancelOrder(tx:OrderTx,shop:string,actor:string,id:string,reason:string,
+  stock:OrderStockPort,principal?:G16Principal,branchId?:string){
   const inv=await requiredInvoice(tx,shop,id,true);
   if(inv.status!=='POSTED')orderFail('ORDER_CANCELLED','অর্ডার আগেই বাতিল হয়েছে',409);
   const lines=await invoiceLines(tx,shop,id);
   if(n(inv.paid_minor)>0||lines.some(l=>deliveredMills(l.deliveredQuantity)>0n))
     orderFail('CANCEL_REQUIRES_REFUND','টাকা বা পণ্য দেওয়া হয়েছে; আলাদা রিফান্ড/রিটার্ন ছাড়া বাতিল অসম্ভব',409);
+  const voidBranch=await g16OriginalPostingBranchTx(tx,shop,principal,
+    branchId?{kind:'VOID',branchId}:undefined);
   // This engine call atomically releases catalog AND invoice-line reservations.
   const released=await stock.releaseUnpaidUndeliveredOrderStock(tx,shop,id);
   if(released.invoiceId!==id)orderFail('STOCK_RELEASE_MISMATCH','রিজার্ভ ছাড়ের ইনভয়েস মিলছে না',409);
   await releaseAllCanonicalInvoiceSerials(tx,shop,id,actor);
-  await tx.query("UPDATE invoices SET status='VOIDED',delivery_stage='CANCELLED',voided_at=now(),voided_by=$3,void_reason=$4,updated_at=now() WHERE shop_id=$1 AND id=$2",[shop,id,actor,reason]);
+  await tx.query("UPDATE invoices SET status='VOIDED',delivery_stage='CANCELLED',voided_at=now(),voided_by=$3,void_reason=$4,updated_at=now()"+
+    (voidBranch?',void_branch_id=$5':'')+' WHERE shop_id=$1 AND id=$2',
+    [shop,id,actor,reason,...(voidBranch?[voidBranch]:[])]);
   await audit(tx,shop,actor,'ORDER_CANCELLED',id,{reason});
   return orderDetail(tx,shop,id);
 }

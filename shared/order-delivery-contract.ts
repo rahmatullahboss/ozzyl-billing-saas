@@ -37,12 +37,18 @@ export interface OrderLineInput {
   serialNumbers?:string[]; // exact physical units; server requires them only when tracking is ON
 }
 export interface OrderPaymentInput {
+  /** Actual financial event branch; required only for G16 ACTIVE shops. */
+  branchId?:string;
+  /** Required only for an ACTIVE cash collection; the real OPEN drawer. */
+  cashShiftId?:string;
   amountMinor:number; // positive integer poisha
   method:OrderPaymentMethod;
   receivedOn:OrderIsoDate;
   reference?:string|null;
 }
 export interface CreateTrackedOrderInput {
+  /** Verified original issuing branch; never derived from a later collection. */
+  branchId?:string;
   customer:OrderCustomerInput;
   lines:OrderLineInput[];
   handoverMethod:OrderHandoverMethod;

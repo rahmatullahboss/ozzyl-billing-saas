@@ -1039,6 +1039,75 @@ try{
       },'physical cash payout belongs to the shift branch, not the original invoice');
     }finally{await executor.end();}
   });
+  await pass('original ACTIVE service issue, cross-branch cash collection and unpaid void carry actual event source',async()=>{
+    const former=process.env.OZZYL_G16_RUNTIME_ENABLED;
+    process.env.OZZYL_G16_RUNTIME_ENABLED='true';
+    const {createOrder,collectOrder,cancelOrder,orderIdempotent}=await import(
+      '../src/order-delivery-repository.js');
+    const stock=await import('../src/order-stock-engine.js');
+    const today=new Date(Date.now()+6*3600_000).toISOString().slice(0,10);
+    const shift=await scopedAdmin(shopId,tx=>tx.query<{id:string}>(`
+      SELECT id FROM cash_shifts WHERE shop_id=$1 AND cashier_user_id=$2
+        AND branch_id=$3 AND status='OPEN'`,[shopId,ownerId,destBranch]));
+    assert.equal(shift.rows.length,1,'must reference existing real physical payout shift');
+    const body={branchId:sourceBranch,
+      customer:{name:'Branch Service Credit QA',phone:'+8801712345678'},
+      lines:[{description:'Service without stock',quantity:'1',
+        unitPriceMinor:1000,requiresDelivery:false}],
+      handoverMethod:'TAKE_NOW' as const,
+      initialPayments:[{amountMinor:300,method:'MANUAL_BANK' as const,
+        receivedOn:today,branchId:destBranch}]};
+    try{
+      const created=await scopedApp(shopId,tx=>createOrder(
+        tx,shopId,ownerId,body,stock,owner.actor,owner));
+      const id=created.order.invoiceId;
+      assert.equal(created.order.dueMinor,700);
+      await assert.rejects(scopedApp(shopId,tx=>collectOrder(tx,shopId,ownerId,id,
+        {amountMinor:700,method:'CASH',receivedOn:today,branchId:sourceBranch,
+          cashShiftId:shift.rows[0].id},owner)),hasCode('G16_FIN_SHIFT_BRANCH_MISMATCH'));
+      const pay={amountMinor:700,method:'CASH' as const,receivedOn:today,
+        branchId:destBranch,cashShiftId:shift.rows[0].id};
+      const collectionKey=testKey();
+      const collected=await scopedApp(shopId,tx=>orderIdempotent(tx,shopId,
+        ownerId,collectionKey,'original_late_cash:'+id,pay,
+        ()=>collectOrder(tx,shopId,ownerId,id,pay,owner)));
+      const replay=await scopedApp(shopId,tx=>orderIdempotent(tx,shopId,
+        ownerId,collectionKey,'original_late_cash:'+id,pay,
+        ()=>collectOrder(tx,shopId,ownerId,id,pay,owner)));
+      assert.equal(collected.replayed,false);
+      assert.equal(replay.replayed,true);
+      assert.equal(collected.order.dueMinor,0);
+      const parity=await scopedAdmin(shopId,tx=>tx.query(`SELECT
+        i.issue_branch_id,i.paid_minor::text AS paid,
+        (SELECT count(*)::int FROM invoice_payments p
+          WHERE p.shop_id=i.shop_id AND p.invoice_id=i.id
+            AND p.collected_branch_id=$3) AS collected_at_dest,
+        (SELECT count(*)::int FROM cash_drawer_events d
+          JOIN invoice_payments p ON p.shop_id=d.shop_id AND p.id=d.invoice_payment_id
+          WHERE p.shop_id=i.shop_id AND p.invoice_id=i.id AND d.branch_id=$3
+            AND d.event_kind='CASH_COLLECTION') AS cash_events
+        FROM invoices i WHERE i.shop_id=$1 AND i.id=$2`,[shopId,id,destBranch]));
+      assert.deepEqual(parity.rows[0],{
+        issue_branch_id:sourceBranch,paid:'1000',collected_at_dest:2,cash_events:1});
+      const unpaid=await scopedApp(shopId,tx=>createOrder(
+        tx,shopId,ownerId,{...body,initialPayments:[]},stock,owner.actor,owner));
+      const cancelled=await scopedApp(shopId,tx=>cancelOrder(
+        tx,shopId,ownerId,unpaid.order.invoiceId,
+        'Unpaid original branch service cancellation',stock,owner,destBranch));
+      assert.equal(cancelled.order.status,'VOIDED');
+      const voidSource=await scopedAdmin(shopId,tx=>tx.query(`SELECT
+        issue_branch_id,void_branch_id FROM invoices WHERE shop_id=$1 AND id=$2`,
+        [shopId,unpaid.order.invoiceId]));
+      assert.deepEqual(voidSource.rows[0],
+        {issue_branch_id:sourceBranch,void_branch_id:destBranch});
+      await assert.rejects(scopedApp(shopId,tx=>createOrder(
+        tx,shopId,ownerId,{...body,branchId:undefined},
+        stock,owner.actor,owner)),hasCode('G16_FIN_EVENT_BRANCH_REQUIRED'));
+    }finally{
+      if(former===undefined)delete process.env.OZZYL_G16_RUNTIME_ENABLED;
+      else process.env.OZZYL_G16_RUNTIME_ENABLED=former;
+    }
+  });
   await pass('grant revocation serializes with an already-authorized read',async()=>{
     const reader=await app.connect();
     let readerOpen=true;
@@ -1110,6 +1179,28 @@ try{
       });
       assert.equal(posted.status,200,
         'authenticated owner must create real transfer request');
+      const day=new Date(Date.now()+6*3600_000).toISOString().slice(0,10);
+      const orderHeaders=()=>({cookie:'ozzyl_session='+ownerToken,
+        'x-ozzyl-client':'1','idempotency-key':testKey(),
+        'content-type':'application/json'});
+      const service=await fetch(root+'/api/shops/'+shopId+'/orders',{
+        method:'POST',headers:orderHeaders(),
+        body:JSON.stringify({branchId:sourceBranch,
+          customer:{name:'Authenticated Finance Service',phone:'01712345678'},
+          lines:[{description:'No-stock branch service',quantity:'1',
+            unitPriceMinor:1200,requiresDelivery:false}],
+          handoverMethod:'TAKE_NOW',initialPayments:[]})
+      });
+      assert.equal(service.status,201,'ACTIVE service source must be HTTP-accepted: '+await service.clone().text());
+      const id=(await service.json() as {order:{invoiceId:string}}).order.invoiceId;
+      const collection=await fetch(root+'/api/shops/'+shopId+'/orders/'+id+'/payments',{
+        method:'POST',headers:orderHeaders(),
+        body:JSON.stringify({amountMinor:1200,method:'MANUAL_BANK',receivedOn:day,
+          branchId:destBranch})
+      });
+      assert.equal(collection.status,200,'cross-branch original collection via HTTP: '+await collection.clone().text());
+      const result=await collection.json() as {order:{dueMinor:number}};
+      assert.equal(result.order.dueMinor,0);
     }finally{await api.close();}
   });
   console.log('G16 PG18:',count,'/',count,'PASS');
