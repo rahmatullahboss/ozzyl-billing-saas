@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {buildCollectionPayment,collectTrackedPayment,handoverTrackedOrder,getCollectionContext,type CollectionContext} from '../web/order-delivery-api.js';
+import {buildCollectionPayment,collectTrackedPayment,handoverTrackedOrder,getCollectionContext,type CollectionContext,buildOrderCancelDraft,cancelTrackedOrder} from '../web/order-delivery-api.js';
 const branch={id:'actual-branch',name:'Actual',code:'B',active:true};
 const context:CollectionContext={active:true,branches:[branch],shift:{id:'shift',branchId:branch.id}};
 test('legacy body contains no G16 fields',()=>{
@@ -35,6 +35,21 @@ test('frozen payment replay and combined handover preserve precise branch, date,
     assert.equal(requests[2].key,'atomic-key');
     assert.deepEqual(JSON.parse(requests[2].body).payment,payment);
     assert.deepEqual(JSON.parse(requests[2].body).items[0].serialNumbers,['IMEI-1']);
+  }finally{globalThis.fetch=old;}
+});
+test('unpaid service void requires actual authorized branch; physical and legacy void preserve original semantics',async()=>{
+  const reason='  Synthetic cancellation  ';
+  assert.deepEqual(buildOrderCancelDraft(reason,true,context,'other'),{reason:'Synthetic cancellation'});
+  assert.deepEqual(buildOrderCancelDraft(reason,false,null,'other'),{reason:'Synthetic cancellation'});
+  assert.throws(()=>buildOrderCancelDraft(reason,false,context,'other'));
+  const body=buildOrderCancelDraft(reason,false,context,branch.id);
+  assert.deepEqual(body,{reason:'Synthetic cancellation',branchId:branch.id});
+  const old=globalThis.fetch;const sent:string[]=[];
+  globalThis.fetch=async(_url,init)=>{sent.push(JSON.stringify([init?.body,new Headers(init?.headers).get('idempotency-key')]));return new Response('{}',{status:200});};
+  try{
+    await cancelTrackedOrder('shop','invoice',body,'void-key');
+    await cancelTrackedOrder('shop','invoice',body,'void-key');
+    assert.equal(sent[0],sent[1]);
   }finally{globalThis.fetch=old;}
 });
 test('context reads authoritative active mode and filters inactive branches; unknown mode denied',async()=>{

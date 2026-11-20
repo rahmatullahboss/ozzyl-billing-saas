@@ -1,7 +1,8 @@
 import {test,expect,type Page} from '@playwright/test';
 import {fullReturnDetail} from './fixtures/refund-responses.js';
-async function open(page:Page,shift=true){
+async function open(page:Page,shift=true,service=false){
  const detail=fullReturnDetail('PARTIAL_UNDELIVERED');
+ if(service){Object.assign(detail.order,{paymentStatus:'UNPAID',receivedMinor:0,netReceivedMinor:0,dueMinor:10000,deliveryStatus:'NOT_REQUIRED',deliveryStage:'FULFILLED'});Object.assign(detail.order.lineItems[0],{productId:null,requiresDelivery:false,reservedPieces:0});detail.payments=[];}
  const calls:Array<{key:string;body:any;path:string}>=[];
  await page.route('**/api/shops/fixture-shop/**',route=>{
   const path=new URL(route.request().url()).pathname;
@@ -12,10 +13,10 @@ async function open(page:Page,shift=true){
   if(path.endsWith('/orders'))return route.fulfill({json:{items:[detail.order],page:1,limit:25,total:1,hasNext:false}});
   if(path.endsWith('/orders/tracked-invoice'))return route.fulfill({json:detail});
   if(path.endsWith('/serial-options'))return route.fulfill({json:{tracked:false,units:[]}});
-  if(path.endsWith('/payments')||path.endsWith('/handovers')){
+  if(path.endsWith('/payments')||path.endsWith('/handovers')||path.endsWith('/cancel')){
     calls.push({key:route.request().headers()['idempotency-key'],body:route.request().postDataJSON(),path});
     if(calls.length===1)return route.fulfill({status:503,json:{message:'Synthetic unknown outcome'}});
-    return route.fulfill({json:{...detail,replayed:true}});
+    return route.fulfill({json: path.endsWith('/cancel')?{...detail,order:{...detail.order,status:'VOIDED',deliveryStage:'CANCELLED'},replayed:true}:{...detail,replayed:true}});
   }
   return route.fulfill({status:404,json:{message:'Unknown synthetic route'}});
  });
@@ -56,4 +57,19 @@ test('mobile handover uses selected actual noncash branch and one atomic request
  expect(calls[0].body.payment).toMatchObject({amountMinor:1500,branchId:'branch-a',method:'MANUAL_BANK'});
  expect(calls[0].body.payment.cashShiftId).toBeUndefined();
  expect(calls[0].body.items[0]).toMatchObject({invoiceLineId:'line-1'});
+});
+test('unpaid service cancellation requires explicit actual branch and replays the same body',async({page})=>{
+ const calls=await open(page,false,true);
+ const cancel=page.locator('.tracked-cancel-btn');
+ page.on('dialog',dialog=>dialog.accept('Synthetic service cancellation'));
+ await cancel.click();
+ await expect(page.getByText(/Select the actual cancellation branch/)).toBeVisible();
+ expect(calls).toHaveLength(0);
+ await page.getByLabel('Cancellation branch').selectOption('branch-b');
+ await cancel.click();
+ await expect(page.getByText(/Synthetic unknown outcome/)).toBeVisible();
+ await cancel.click();
+ await expect.poll(()=>calls.length).toBe(2);
+ expect(calls[0]).toEqual(calls[1]);
+ expect(calls[0].body).toEqual({reason:'Synthetic service cancellation',branchId:'branch-b'});
 });

@@ -6,7 +6,7 @@ import {formatBDT,takaToMinor} from '../src/money.js';
 import type {OrderPaymentMethod,OrderPaymentInput,TrackedOrderDto,TrackedOrderHandoverInput} from '../shared/order-delivery-contract.js';
 import {
   cancelTrackedOrder,collectTrackedPayment,dhakaDate,getOrderSummary,getTrackedOrder,
-  buildCollectionPayment,getCollectionContext,type CollectionContext,
+  buildCollectionPayment,getCollectionContext,type CollectionContext,buildOrderCancelDraft,type OrderCancelDraft,
   handoverTrackedOrder,listTrackedOrders,newOrderKey,getSavedOrderPaper,OrderRequestError,readyTrackedOrder,
   trackedReturnAvailability,trackedPartialAvailability,trackedQuantityMilli,quantityFromMilli,type TrackedReturnRecord,type CreateOrderReply,type TrackedOrderDetailResponse,type TrackedOrderFinancialSummary,type TrackedOrderListResponse,type OrderAttentionFilter
 } from './order-delivery-api.js';
@@ -54,10 +54,11 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
   const [handoverPayment,setHandoverPayment]=useState('');
   const [collection,setCollection]=useState<CollectionContext|null>(null);
   const [collectionBranch,setCollectionBranch]=useState('');
+  const [cancelBranch,setCancelBranch]=useState('');
   const [collectionError,setCollectionError]=useState(''),[collectionRefresh,setCollectionRefresh]=useState(0);
   const g16Ui=import.meta.env.VITE_G16_BRANCH_UI_ENABLED==='true';
   useEffect(()=>{
-    setCollection(null);setCollectionBranch('');setCollectionError('');
+    setCollection(null);setCollectionBranch('');setCancelBranch('');setCollectionError('');
     if(!g16Ui||role!=='OWNER')return;
     let cancelled=false;
     void getCollectionContext(shopId).then(value=>{if(!cancelled)setCollection(value);})
@@ -78,6 +79,7 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
   },[shopId,role]);
   const partialEntryRef=useRef<HTMLButtonElement|null>(null);
   const attempt=useRef<Operation|null>(null);
+  const posting=useRef(false);
   const frozen=busy||Boolean(attempt.current)||returnOpen||partialOpen;
   async function refresh(p=page,q=searched,f=attention){
     if(role!=='OWNER')return;
@@ -101,10 +103,11 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
     finally{setLoading(false);}
   }
   async function execute(kind:Operation['kind'],body:unknown){
-    if(!selected||busy)return;
+    if(!selected||busy||posting.current)return;
     if(attempt.current&&attempt.current.kind!==kind){setError('আগের অনুরোধটি আগে একই কী দিয়ে রিট্রাই করুন।');return;}
     if(!attempt.current)attempt.current={kind,body,key:newOrderKey(),orderId:selected.order.invoiceId};
     const pending=attempt.current;
+    posting.current=true;
     setBusy(true);setError('');setNotice('');
     try{
       let detail:CreateOrderReply;
@@ -115,7 +118,7 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
       }else if(pending.kind==='ready'){
         detail=await readyTrackedOrder(shopId,pending.orderId,pending.key);
       }else{
-        detail=await cancelTrackedOrder(shopId,pending.orderId,(pending.body as {reason:string}).reason,pending.key);
+        detail=await cancelTrackedOrder(shopId,pending.orderId,pending.body as OrderCancelDraft,pending.key);
       }
       setSelected(detail);
       setPaymentAmount('');setReference('');setHandoverPayment('');setSerialByLine({});
@@ -131,7 +134,7 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
     }catch(e){
       if(e instanceof OrderRequestError&&e.status>=400&&e.status<500&&e.status!==408&&e.status!==429)attempt.current=null;
       setError((e as Error).message+(attempt.current?' — একই অনুরোধ রিট্রাই করুন; নতুন আরেকটি রেকর্ড তৈরি করবেন না।':''));
-    }finally{setBusy(false);}
+    }finally{posting.current=false;setBusy(false);}
   }
   function paymentBody(raw:string):OrderPaymentInput{
     if(!selected)throw Error('Select an order.');
@@ -169,10 +172,15 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
   }
   function cancel(){
     if(!selected)return;
-    const reason=attempt.current?.kind==='cancel'?(attempt.current.body as {reason:string}).reason:window.prompt('অর্ডার বাতিলের কারণ (কমপক্ষে ৮ অক্ষর) লিখুন:');
+    if(attempt.current?.kind==='cancel'){void execute('cancel',attempt.current.body);return;}
+    const reason=window.prompt('অর্ডার বাতিলের কারণ (কমপক্ষে ৮ অক্ষর) লিখুন:');
     if(!reason)return;
-    if(reason.trim().length<8){setError('বাতিলের কারণ কমপক্ষে ৮ অক্ষর হতে হবে।');return;}
-    void execute('cancel',{reason:reason.trim()});
+    try{
+      if(g16Ui&&!collection)throw Error(language==='bn'?'বাতিলের শাখা যাচাই করুন।':'Verify cancellation branch.');
+      const physical=selected.order.lineItems.some(l=>!!l.productId||l.requiresDelivery);
+      const body=buildOrderCancelDraft(reason,physical,g16Ui?collection:null,cancelBranch);
+      void execute('cancel',body);
+    }catch(e){setError((e as Error).message);}
   }
   function print(mode:TrackedPrintMode,eventId?:string){
     if(!selected)return;
@@ -364,7 +372,10 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
               </form>}
             </div>
             {editable&&order!.receivedMinor===0&&order!.lineItems.every(l=>Number(l.deliveredQuantity)===0)&&
-              <button type="button" className="tracked-cancel-btn" disabled={frozen&&attempt.current?.kind!=='cancel'} onClick={cancel}>{t('orders.cancelOrder')}</button>}
+              <div>
+                {g16Ui&&collection?.active&&!order!.lineItems.some(l=>!!l.productId||l.requiresDelivery)&&<label>{language==='bn'?'বাতিলের শাখা':'Cancellation branch'}<select aria-label="Cancellation branch" disabled={frozen} value={cancelBranch} onChange={e=>setCancelBranch(e.target.value)}><option value="">{language==='bn'?'নির্বাচন করুন':'Select branch'}</option>{collection.branches.map(b=><option key={b.id} value={b.id}>{b.code} — {b.name}</option>)}</select></label>}
+                <button type="button" className="tracked-cancel-btn" disabled={busy||(frozen&&attempt.current?.kind!=='cancel')} onClick={cancel}>{t('orders.cancelOrder')}</button>
+              </div>}
             <div className="tracked-history">
               <h3>{t('orders.paymentHistory')}</h3>
               {selected.payments.length===0&&<p>{t('orders.noPayments')}</p>}

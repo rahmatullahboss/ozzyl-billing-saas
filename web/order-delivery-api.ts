@@ -237,8 +237,18 @@ export function handoverTrackedOrder(shopId:string,id:string,body:TrackedOrderHa
 export function readyTrackedOrder(shopId:string,id:string,key:string){
   return orderApi<CreateOrderReply>(shopId,'/orders/'+encodeURIComponent(id)+'/ready',{method:'POST',body:{},key});
 }
-export function cancelTrackedOrder(shopId:string,id:string,reason:string,key:string){
-  return orderApi<CreateOrderReply>(shopId,'/orders/'+encodeURIComponent(id)+'/cancel',{method:'POST',body:{reason},key});
+export type OrderCancelDraft={reason:string;branchId?:string};
+export function buildOrderCancelDraft(reason:string,physical:boolean,context:CollectionContext|null,branchId:string):OrderCancelDraft{
+  const clean=reason.trim();
+  if(clean.length<8||clean.length>300)throw Error('বাতিলের কারণ ৮ থেকে ৩০০ অক্ষর হতে হবে।');
+  // The original physical order supplies the issue branch on the server.
+  // A service-only void must identify the actual authorized branch explicitly.
+  if(!context?.active||physical)return {reason:clean};
+  if(!context.branches.some(b=>b.id===branchId))throw Error('Select the actual cancellation branch.');
+  return {reason:clean,branchId};
+}
+export function cancelTrackedOrder(shopId:string,id:string,body:OrderCancelDraft,key:string){
+  return orderApi<CreateOrderReply>(shopId,'/orders/'+encodeURIComponent(id)+'/cancel',{method:'POST',body,key});
 }
 export type DraftChoice={
   lines:Array<{description:string;quantity:string;unitPriceMinor:number;productId?:string;requiresDelivery:boolean;sellingUnitId?:string;sellingPriceMode?:'RETAIL'|'WHOLESALE';bundleRecipeId?:string;bundleRecipeVersion?:string;bundleQuantity?:string;scaleBarcode?:string}>;
