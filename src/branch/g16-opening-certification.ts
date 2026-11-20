@@ -13,13 +13,20 @@ type Count={id:string;shop_id:string;product_id:string;location_id:string;
   legacy_physical_base:string;legacy_reserved_base:string;
   source_ledger_digest:string;photo_evidence_digest:string;
   primary_actor_user_id:string;witness_actor_user_id:string|null;
-  witness_evidence_digest:string|null;};
+  witness_evidence_digest:string|null;witness_counted_base:string|null;};
 const hash=(s:string)=>createHash('sha256').update(s).digest('hex');
 const hex=(s:string)=>/^[a-f0-9]{64}$/.test(s);
 function qty(n:number){if(!Number.isSafeInteger(n)||n<0||n>1000000000)g16Fail('G16_COUNT_INVALID',422);return n;}
 const canonical=(s:string)=>{if(!/^(0|[1-9][0-9]*)$/.test(s))g16Fail('G16_STOCK_INVALID');return BigInt(s);};
 
+// Serialize even the first opening epoch (when no authority row exists).
+// The actor check already holds a shared shop lock; upgrading it requires
+// shop UPDATE privilege and deadlocks competing authenticated operators.
+export async function g16OpeningEpochLockTx(tx:G16Tx,shop:string):Promise<void>{
+  await tx.query("SELECT pg_advisory_xact_lock(hashtextextended('g16-opening:'||$1::uuid::text,0))",[shop]);
+}
 async function nextEpoch(tx:G16Tx,shop:string):Promise<number>{
+  await g16OpeningEpochLockTx(tx,shop);
   const a=await tx.query<{mode:string;epoch:string}>(`SELECT mode,epoch::text FROM g16_shop_authority
     WHERE shop_id=$1 FOR UPDATE`,[shop]);
   if(a.rows[0]?.mode==='ACTIVE')g16Fail('G16_OPENING_ACTIVE_FORBIDDEN');
@@ -72,8 +79,7 @@ export async function g16RecordOpeningCountTx(tx:G16Tx,p:G16Principal,key:string
   if(!hex(body.photoEvidenceDigest))g16Fail('G16_PHYSICAL_EVIDENCE_DIGEST_REQUIRED',422);
   await g16PrincipalTx(tx,p,true);
   return g16Once(tx,p,'G16_OPENING_COUNT',key,body,async()=>{
-    // Serializes epoch assignment with SHADOW stage and another count submission.
-    await tx.query('SELECT id FROM shops WHERE id=$1 FOR UPDATE',[p.actor.shopId]);
+    // nextEpoch serializes all count, witness, preview and SHADOW operations.
     const epoch=await nextEpoch(tx,p.actor.shopId);
     const {location,product}=await authorizableCount(tx,p,body.locationId,body.productId);
     const saved=await tx.query<{id:string}>(`INSERT INTO g16_opening_counts(
@@ -142,7 +148,8 @@ export async function g16OpeningPreviewTx(tx:G16Tx,p:G16Principal,evidence:G16Cu
 }
 export async function g16CertifiedOpeningProofTx(tx:G16Tx,shop:string,epoch:number,
   evidence:G16CutoverEvidence){
-  const r=await tx.query<Count>(`SELECT c.*,w.witness_actor_user_id,w.evidence_digest AS witness_evidence_digest
+  const r=await tx.query<Count>(`SELECT c.*,w.witness_actor_user_id,w.evidence_digest AS witness_evidence_digest,
+       w.counted_base::text AS witness_counted_base
     FROM g16_opening_counts c
     LEFT JOIN g16_opening_witnesses w ON w.shop_id=c.shop_id AND w.count_id=c.id
     WHERE c.shop_id=$1 AND c.authority_epoch=$2 ORDER BY c.product_id,c.location_id`,
@@ -154,19 +161,56 @@ export async function g16CertifiedOpeningProofTx(tx:G16Tx,shop:string,epoch:numb
   // Historical outstanding reservations require durable ORIGINAL invoice-line
   // linkage. A browser-supplied originalSourceVerified=true is never proof.
   for(const sku of evidence.products){
-    if(!sku.openReservations.length)continue;
+    if(!sku.tracked)continue;
+    // Start from ORIGINAL outstanding invoice lines, not the optional claim
+    // cache: a missing historical claim must be visible even in preview.
+    // Reconstruct the original reservation from the immutable RESERVE event
+    // and original SALE/HANDOVER pairs; a string digest alone is not custody.
     const originals=await tx.query<{
-      invoice_line_id:string;source_location_id:string;
-      reserved_base:string;source_reserved:string;provenance_digest:string
-    }>(`SELECT r.invoice_line_id,r.source_location_id,
-        r.reserved_base::text, l.reserved_pieces::text AS source_reserved,
-        r.provenance_digest
-      FROM line_location_reservations r
-      JOIN invoice_lines l ON l.shop_id=r.shop_id AND l.id=r.invoice_line_id
-        AND l.invoice_id=r.invoice_id AND l.product_id=r.product_id
+      invoice_line_id:string;invoice_id:string;source_location_id:string|null;
+      line_location_id:string|null;reserved_base:string|null;source_reserved:string;
+      provenance_digest:string|null;branch_matches:boolean;
+      reserve_events:string;reserve_base:string;reserve_source_valid:boolean;
+      release_events:string;handed_base:string;handover_source_valid:boolean;
+    }>(`SELECT l.id AS invoice_line_id,l.invoice_id,r.source_location_id,
+        l.source_location_id AS line_location_id,r.reserved_base::text,
+        l.reserved_pieces::text AS source_reserved,r.provenance_digest,
+        COALESCE(loc.active AND loc.kind='SALEABLE'
+          AND loc.branch_id=i.issue_branch_id,false) AS branch_matches,
+        re.events::text AS reserve_events,re.base::text AS reserve_base,
+        re.valid AS reserve_source_valid,
+        (SELECT count(*) FROM location_stock_events e
+          WHERE e.shop_id=l.shop_id AND e.product_id=l.product_id
+            AND e.source_kind='RELEASE' AND e.source_id=l.id)::text AS release_events,
+        ho.base::text AS handed_base,ho.valid AS handover_source_valid
+      FROM invoice_lines l
       JOIN invoices i ON i.shop_id=l.shop_id AND i.id=l.invoice_id
-      WHERE r.shop_id=$1 AND r.product_id=$2 AND i.status='POSTED'
-        AND l.reserved_pieces>0 ORDER BY r.invoice_line_id`,
+      LEFT JOIN line_location_reservations r ON r.shop_id=l.shop_id
+        AND r.invoice_line_id=l.id AND r.invoice_id=l.invoice_id AND r.product_id=l.product_id
+      LEFT JOIN inventory_locations loc ON loc.shop_id=r.shop_id AND loc.id=r.source_location_id
+      CROSS JOIN LATERAL (
+        SELECT count(*) AS events,COALESCE(sum(e.delta_reserved_base),0) AS base,
+          COALESCE(bool_and(e.location_id IS NOT DISTINCT FROM r.source_location_id
+            AND e.delta_reserved_base>0 AND e.delta_physical_base=0),false) AS valid
+        FROM location_stock_events e
+        WHERE e.shop_id=l.shop_id AND e.product_id=l.product_id
+          AND e.source_kind='RESERVE' AND e.source_id=l.id
+      ) re
+      CROSS JOIN LATERAL (
+        SELECT COALESCE(sum(-m.delta_pieces),0) AS base,
+          COALESCE(bool_and(m.delta_pieces<0 AND m.handover_line_id IS NOT NULL
+            AND m.location_id IS NOT DISTINCT FROM r.source_location_id
+            AND EXISTS(SELECT 1 FROM location_stock_events e
+              WHERE e.shop_id=m.shop_id AND e.product_id=m.product_id
+                AND e.source_kind='HANDOVER' AND e.source_id=m.handover_line_id
+                AND e.location_id=m.location_id AND e.delta_physical_base=m.delta_pieces
+                AND e.delta_reserved_base=m.delta_pieces)),true) AS valid
+        FROM stock_movements m
+        WHERE m.shop_id=l.shop_id AND m.product_id=l.product_id
+          AND m.invoice_line_id=l.id AND m.kind='SALE'
+      ) ho
+      WHERE l.shop_id=$1 AND l.product_id=$2 AND i.status='POSTED'
+        AND l.reserved_pieces>0 ORDER BY l.id`,
       [shop,sku.productId]);
     if(originals.rows.length!==sku.openReservations.length)
       g16Fail('G16_OPENING_ORIGINAL_RESERVATION_MISSING');
@@ -174,9 +218,17 @@ export async function g16CertifiedOpeningProofTx(tx:G16Tx,shop:string,epoch:numb
     for(const row of originals.rows){
       const want=expected.get(row.invoice_line_id);
       if(!want||want.locationId!==row.source_location_id||
+         row.line_location_id!==row.source_location_id||!row.branch_matches||
+         row.reserved_base===null||
          BigInt(row.reserved_base)!==BigInt(want.reservedBase)||
          BigInt(row.source_reserved)!==BigInt(want.reservedBase)||
-         !row.provenance_digest||row.provenance_digest.length<16)
+         row.reserve_events!=='1'||!row.reserve_source_valid||
+         row.release_events!=='0'||!row.handover_source_valid||
+         BigInt(row.reserve_base)-BigInt(row.handed_base)!==BigInt(want.reservedBase))
+        g16Fail('G16_OPENING_ORIGINAL_RESERVATION_MISMATCH');
+      const originalDigest=createHash('md5').update(
+        [shop,row.invoice_id,row.invoice_line_id,row.source_location_id,row.reserve_base].join(':')).digest('hex');
+      if(row.provenance_digest!==originalDigest)
         g16Fail('G16_OPENING_ORIGINAL_RESERVATION_MISMATCH');
     }
   }
@@ -187,6 +239,7 @@ export async function g16CertifiedOpeningProofTx(tx:G16Tx,shop:string,epoch:numb
     if(!expected||Number(c.counted_base)!==expected.base||
       c.location_kind!==expected.kind||
       !c.witness_actor_user_id||!c.witness_evidence_digest||
+      c.witness_counted_base!==c.counted_base||
       c.primary_actor_user_id===c.witness_actor_user_id)
       g16Fail('G16_OPENING_UNVERIFIED_COUNT');
     await currentWitness(tx,shop,c.primary_actor_user_id,c.location_id,true);

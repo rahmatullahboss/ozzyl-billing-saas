@@ -2,7 +2,7 @@ import type {G16Tx,G16Principal} from './g16-common.js';
 import {g16PrincipalTx,g16BranchTx,g16LocationTx,g16AuthorityTx,
   g16Fail,g16Once,g16Audit} from './g16-common.js';
 import {g16AssertCutoverEvidence,type G16CutoverEvidence} from '../../shared/g16-branch-warehouse-contract.js';
-import {g16CertifiedOpeningProofTx} from './g16-opening-certification.js';
+import {g16CertifiedOpeningProofTx,g16OpeningEpochLockTx} from './g16-opening-certification.js';
 
 export async function g16BranchesTx(tx:G16Tx,principal:G16Principal){
   await g16PrincipalTx(tx,principal);
@@ -190,6 +190,7 @@ export async function g16StageCutoverTx(tx:G16Tx,principal:G16Principal,key:stri
   return g16Once(tx,principal,'G16_SHADOW_COUNT',key,evidence,async()=>{
     if(evidence.shopId!==principal.actor.shopId)g16Fail('G16_CROSS_SHOP_CUTOVER');
     const verified=g16AssertCutoverEvidence(evidence);
+    await g16OpeningEpochLockTx(tx,principal.actor.shopId);
     const authority=await tx.query<{mode:string;epoch:string}>(`
       SELECT mode,epoch::text FROM g16_shop_authority WHERE shop_id=$1 FOR UPDATE`,
       [principal.actor.shopId]);
