@@ -19,6 +19,8 @@ export type G16FinanceTotals=Readonly<{
   internalCreditReleasedMinor:string;
   originalSaleRefundsMinor:string;originalSaleReturnCreditsMinor:string;
   cashDrawerCollectedMinor:string;shiftCount:string;
+  cashRefundRecordedMinor:string;cashRefundPayableMinor:string;
+  cashRefundDisbursedMinor:string;
   issuedCount:string;voidedCount:string;voidsProcessedCount:string;
   financeVerification:'SOURCE_EVENT_PARITY'|'INCOMPLETE';
   verificationNote:string;
@@ -35,7 +37,8 @@ export function g16CheckFinanceTotals(row:Record<string,unknown>):G16FinanceTota
     'netSalesMinor','collectedMinor','refundedMinor',
     'internalCreditAppliedMinor','internalCreditReleasedMinor',
     'originalSaleRefundsMinor','originalSaleReturnCreditsMinor',
-    'cashDrawerCollectedMinor','shiftCount','issuedCount','voidedCount',
+    'cashDrawerCollectedMinor','shiftCount','cashRefundRecordedMinor',
+    'cashRefundPayableMinor','cashRefundDisbursedMinor','issuedCount','voidedCount',
     'voidsProcessedCount'] as const;
   const amounts=Object.fromEntries(keys.map(k=>[k,nonnegative(row[k]).toString()])) as
     Record<typeof keys[number],string>;
@@ -45,7 +48,8 @@ export function g16CheckFinanceTotals(row:Record<string,unknown>):G16FinanceTota
   // refund_records are money-out and must not be subtracted a second time.
   if(BigInt(amounts.grossBeforeDiscountMinor)!==
      BigInt(amounts.issuedMinor)+BigInt(amounts.discountMinor)||
-     BigInt(amounts.netSalesMinor)>BigInt(amounts.issuedMinor))
+     BigInt(amounts.netSalesMinor)>BigInt(amounts.issuedMinor)||
+     BigInt(amounts.cashRefundPayableMinor)>BigInt(amounts.cashRefundRecordedMinor))
     g16Fail('G16_FIN_REPORT_RECONCILIATION_FAILED');
   return {
     ...amounts,
@@ -115,6 +119,17 @@ export async function g16FinanceSummaryTx(
         COALESCE(SUM(amount_minor::numeric) FILTER(WHERE method='EXCHANGE_CREDIT'),0) AS internal
       FROM refund_records
       WHERE shop_id=$1 AND refund_branch_id=$2
+    ), refund_cash_obligations AS (
+      SELECT COALESCE(SUM(r.amount_minor::numeric),0) AS recorded,
+        COALESCE(SUM(r.amount_minor::numeric) FILTER(WHERE p.id IS NULL),0) AS payable
+      FROM refund_records r LEFT JOIN cash_refund_payouts p
+        ON p.shop_id=r.shop_id AND p.refund_record_id=r.id
+      WHERE r.shop_id=$1 AND r.refund_branch_id=$2 AND r.method='CASH'
+    ), refund_cash_disbursements AS (
+      SELECT COALESCE(SUM(p.amount_minor::numeric),0) AS disbursed
+      FROM cash_refund_payouts p JOIN cash_drawer_events d
+        ON d.shop_id=p.shop_id AND d.id=p.id AND d.shift_id=p.shift_id
+      WHERE p.shop_id=$1 AND d.branch_id=$2 AND d.event_kind='CASH_REFUND'
     ), original_sale_refunds AS (
       SELECT COALESCE(SUM(r.amount_minor::numeric)
         FILTER(WHERE r.method<>'EXCHANGE_CREDIT'),0) AS actual
@@ -145,6 +160,9 @@ export async function g16FinanceSummaryTx(
       s.credits::text AS "originalSaleReturnCreditsMinor",
       d.actual::text AS "cashDrawerCollectedMinor",
       sh.total::text AS "shiftCount",
+      ro.recorded::text AS "cashRefundRecordedMinor",
+      ro.payable::text AS "cashRefundPayableMinor",
+      rd.disbursed::text AS "cashRefundDisbursedMinor",
       s.issued_count::text AS "issuedCount",
       s.voided_count::text AS "voidedCount",
       ve.total::text AS "voidsProcessedCount",
@@ -152,6 +170,7 @@ export async function g16FinanceSummaryTx(
     FROM sales s CROSS JOIN collection_events c CROSS JOIN refund_events r
       CROSS JOIN original_sale_refunds sr CROSS JOIN drawer d CROSS JOIN shifts sh
       CROSS JOIN void_events ve
+      CROSS JOIN refund_cash_obligations ro CROSS JOIN refund_cash_disbursements rd
   `,[p.actor.shopId,branchId]);
   if(rows.length!==1)g16Fail('G16_FIN_REPORT_MISSING');
   return g16CheckFinanceTotals(rows[0]);

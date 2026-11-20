@@ -21,6 +21,13 @@ Fresh isolated PostgreSQL 18 container `ozzyl-agent-c-fin-qa-20261120` at `127.0
 - `G16_QA_PORT=55871 node --import tsx scripts/g16-tracked-order-pg18-qa.ts` 13/13 PASS, expanded authenticated Fastify test: advance and full payment, partial handover, cross-branch collection, concurrent overpayment one winner, original money and stock parity, handover+cash replay, overpayment and wrong-shift rollback, actual owner/branch/shift attribution, late cash, concurrent same-key close, zero drawer variance, invalid initial collection branch rollback. Existing unpaid cancellation, tenant, reservation and handover concurrency cases preserved.
 - Prior GRN/serial/ACL evidence is not counted as newly run. Existing SQL guards and migration history untouched.
 
+## Follow-up — actual CASH refund reporting
+
+- Existing owner branch report now exposes `cashRefundRecordedMinor`, `cashRefundPayableMinor` (original recorded CASH refunds with no restricted payout), and `cashRefundDisbursedMinor` (original payout + same-ID drawer evidence at actual disbursement branch). Source/issue branch is not substituted for drawer branch. No history backfill, new ledger or money writer.
+- Existing branch workspace exposes due and the three cash-refund metrics with integer minor-unit formatting. Unverified/missing data is not formatted as zero.
+- Focused finance/origin/shift/payout contract tests: 19/19 PASS. New fresh disposable PG18 G16 runtime run 36/36 PASS: tested actual restricted 500-minor CASH payout across branches, outstanding before payout and cleared afterward, actual disbursement only on the destination branch. The prior tracked-order 13/13 remains applicable because tracked transaction source/tests are unchanged in this follow-up.
+- `npm run typecheck` and `npm run build` PASS. Full browser/Capacitor operational acceptance not run. No production changes.
+
 ## Integration limits
 
 Certified only for original STOCK-02 supported PCS physical orders and existing service path. Actual ACTIVE Web/Capacitor tracked order branch/shift selectors and receipts, all location/serial/batch return and paid cancellation branches, supplier returns/settlement, exchange/refund payable, cashier handover, report/COGS/historical reconciliation and independent combined release certification remain open. The partial/full tracked return endpoint and supplier stock return retain fail-closed compatibility guards pending Agent D/B restricted original stock/serial boundaries. No parallel ledger or bypass. A00 to sequence shared source edits; no main merge, production migration, feature activation or deployment.
