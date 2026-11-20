@@ -6,7 +6,7 @@
  * This test NEVER installs SQL, inserts fixtures in production, or accepts an
  * arbitrary connection string. The fixed target is local loopback g16qa.
  *
- * Example: node scripts/sec-p0-pack-dml-pg18-qa.mjs
+ * Example: G16_QA_PORT=55888 node scripts/sec-p0-pack-dml-pg18-qa.mjs
  */
 import assert from 'node:assert/strict';
 import {randomUUID,createHash} from 'node:crypto';
@@ -18,12 +18,15 @@ if (process.env.NODE_ENV==='production' ||
     process.env.PGPORT || process.env.PGDATABASE) {
   throw Error('SEC_P0_REFUSE_AMBIGUOUS_OR_PRODUCTION_DB');
 }
+const qaPort=process.env.G16_QA_PORT??'55718';
+if(!/^55\d{3}$/.test(qaPort))
+  throw Error('SEC_P0_INVALID_LOOPBACK_PORT');
 const owner=new pg.Client({
-  connectionString:'postgres://postgres@127.0.0.1:55718/g16qa',
+  connectionString:'postgres://postgres@127.0.0.1:'+qaPort+'/g16qa',
   connectionTimeoutMillis:2500
 });
 const app=new pg.Client({
-  connectionString:'postgres://ozzyl_app@127.0.0.1:55718/g16qa',
+  connectionString:'postgres://ozzyl_app@127.0.0.1:'+qaPort+'/g16qa',
   connectionTimeoutMillis:2500
 });
 const tables=[

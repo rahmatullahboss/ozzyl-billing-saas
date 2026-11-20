@@ -1,7 +1,7 @@
 /**
  * A00-FINAL candidate DDL interoperability rehearsal. Disposable PG18 ONLY.
  * Prerequisite: g16-pg18-runtime-qa.ts and g16-tracked-order-pg18-qa.ts
- * on the same dedicated throwaway local database at 127.0.0.1:55718/g16qa.
+ * on the same dedicated throwaway local database at 127.0.0.1:G16_QA_PORT/g16qa.
  *
  * Deliberately NEVER edits schema_migrations, production, or another DB.
  * SQL is UNNUMBERED and requires separate Security/MIG-P0 admission.
@@ -15,7 +15,10 @@ if(process.env.NODE_ENV==='production'||process.env.DATABASE_URL||
    process.env.DATABASE_OWNER_URL||process.env.G16_DATABASE_URL||
    process.env.GITHUB_ACTIONS)
   throw Error('A00_COMBINED_EXISTING_DATABASE_OR_REMOTE_DENIED');
-const target='postgres://postgres@127.0.0.1:55718/g16qa';
+const qaPort=process.env.G16_QA_PORT??'55718';
+if(!/^55\d{3}$/.test(qaPort))
+  throw Error('A00_COMBINED_INVALID_LOOPBACK_PORT');
+const target='postgres://postgres@127.0.0.1:'+qaPort+'/g16qa';
 const db=new pg.Client({connectionString:target,connectionTimeoutMillis:2500});
 const candidates=[
   'g16_original_grn_UNNUMBERED.sql',
