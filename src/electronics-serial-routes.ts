@@ -7,7 +7,8 @@ import {requireShopCommerceCapability} from './commerce-shop-capability-authorit
 import type {FastifyInstance,FastifyRequest} from 'fastify';
 import type {PoolClient} from 'pg';
 import {z,ZodError} from 'zod';
-import {shopActor,activeSubscription,type ShopActor} from './auth.js';
+import {shopActor,activeSubscription,cookieName,sessionTokenHash,type ShopActor} from './auth.js';
+import {g16RuntimeEnabled,prepareG16ImmediateFinanceSourceTx} from './branch/g16-immediate-sale.js';
 import {scopedTx} from './db.js';
 import {electronicsUuid,electronicsProfileInput,electronicsSerialSearch} from './electronics-serial-contract.js';
 
@@ -94,7 +95,8 @@ export function registerElectronicsSerialRoutes(app:FastifyInstance){
    const q=z.strictObject({
      productId:electronicsUuid,
      state:z.enum(['AVAILABLE','ALLOCATED','DELIVERED']).default('AVAILABLE'),
-     invoiceLineId:electronicsUuid.optional()
+     invoiceLineId:electronicsUuid.optional(),
+     sourceLocationId:electronicsUuid.optional()
    }).parse(req.query);
    if(q.state!=='AVAILABLE'&&actor.role!=='OWNER')fail(403,'OWNER_REQUIRED');
    if(q.state!=='AVAILABLE'&&!q.invoiceLineId)fail(422,'INVOICE_LINE_REQUIRED');
@@ -106,6 +108,23 @@ export function registerElectronicsSerialRoutes(app:FastifyInstance){
        WHERE shop_id=$1 AND product_id=$2`,[shopId,q.productId]);
      const tracking=cfg.rows[0]?.serial_tracking_enabled===true;
      if(!tracking)return {tracked:false,units:[]};
+     let exactSource:string|null=null;
+     if(g16RuntimeEnabled()&&q.state==='AVAILABLE'){
+       const authority=await tx.query<{mode:string}>(
+         'SELECT mode FROM g16_shop_authority WHERE shop_id=$1',[shopId]);
+       if(authority.rows[0]?.mode==='ACTIVE'){
+         const guard=await tx.query<{ready:boolean}>(`SELECT
+           to_regprocedure('public.g16_serial_unit_custody_guard()') IS NOT NULL AND
+           to_regprocedure('public.g16_serial_verify_location_event()') IS NOT NULL AS ready`);
+         if(!guard.rows[0]?.ready)fail(409,'G16_SERIAL_LOCATION_SCHEMA_PENDING');
+         if(!q.sourceLocationId)fail(422,'G16_SERIAL_SOURCE_LOCATION_REQUIRED');
+         const token=req.cookies[cookieName];
+         const source=await prepareG16ImmediateFinanceSourceTx(tx,shopId,actor,
+           token?sessionTokenHash(token):null,q.sourceLocationId);
+         if(!source)fail(409,'G16_SERIAL_SOURCE_LOCATION_REQUIRED');
+         exactSource=source!.sourceLocationId;
+       }else if(q.sourceLocationId)fail(409,'G16_LOCATION_STOCK_NOT_ACTIVE');
+     }else if(q.sourceLocationId)fail(409,'G16_SERIAL_LOCATION_NOT_SUPPORTED');
      const installed=await tx.query<{present:boolean}>(`
         SELECT to_regclass('public.electronics_serial_pack_memberships') IS NOT NULL AS present`);
       const looseOnly=installed.rows[0]?.present===true&&q.state==='AVAILABLE'
@@ -117,10 +136,14 @@ export function registerElectronicsSerialRoutes(app:FastifyInstance){
        WHERE u.shop_id=$1 AND u.product_id=$2 AND u.state=$3
          AND ($4::uuid IS NULL OR u.invoice_line_id=$4)
           ${looseOnly}
+          ${exactSource?`AND EXISTS(SELECT 1 FROM electronics_serial_pack_memberships m
+               WHERE m.shop_id=u.shop_id AND m.unit_id=u.id AND m.product_id=u.product_id
+                 AND m.receipt_line_id=u.receipt_line_id AND m.location_id=$5 AND m.box_id IS NULL)`:''}
        ORDER BY u.serial_key,u.id LIMIT 500`,
-       [shopId,q.productId,q.state,q.state!=='AVAILABLE'?q.invoiceLineId:null]);
+       [shopId,q.productId,q.state,q.state!=='AVAILABLE'?q.invoiceLineId:null,
+        ...(exactSource?[exactSource]:[])]);
      return {tracked:true,units:r.rows.map(x=>({id:x.id,serialNumber:x.serial_number}))};
-   },{readOnly:true});
+   },{readOnly:!g16RuntimeEnabled()});
  }));
  app.get('/api/shops/:shopId/warranty/serial-capability',(req,reply)=>guard(reply,async()=>{
    reply.header('cache-control','private, no-store');

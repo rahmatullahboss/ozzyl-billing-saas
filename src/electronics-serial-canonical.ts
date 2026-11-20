@@ -31,6 +31,24 @@ async function tracked(tx:Tx,shopId:string,productId:string|null|undefined){
 export async function allocateCanonicalInvoiceSerials(
  tx:Tx,shopId:string,actorId:string,lines:SerialLine[],reservedUntilHandover:boolean,saleAt:Date
 ){
+ // Active G16 must not silently fall back to shop-wide serial allocation.
+ if(process.env.OZZYL_G16_RUNTIME_ENABLED==='true'){
+   const authority=await tx.query<{mode:string}>(
+     'SELECT mode FROM g16_shop_authority WHERE shop_id=$1',[shopId]);
+   if(authority.rows[0]?.mode==='ACTIVE'){
+     const serialProducts=await tx.query(`SELECT 1 FROM electronics_product_profiles
+       WHERE shop_id=$1 AND product_id=ANY($2::uuid[]) AND serial_tracking_enabled LIMIT 1`,
+       [shopId,lines.flatMap(l=>l.productId?[l.productId]:[])]);
+     if(serialProducts.rowCount){
+       if(!serialPostingEnabled() )
+         fail('G16_SERIAL_CUSTODY_NOT_CERTIFIED');
+       const guard=await tx.query<{ready:boolean}>(`SELECT
+         to_regprocedure('public.g16_serial_unit_custody_guard()') IS NOT NULL AND
+         to_regprocedure('public.g16_serial_verify_location_event()') IS NOT NULL AS ready`);
+       if(!guard.rows[0]?.ready)fail('G16_SERIAL_LOCATION_SCHEMA_PENDING');
+     }
+   }
+ }
  if(!serialPostingEnabled()){rejectIfOff(lines);return;}
  // Fail closed for NEW allocations, including preexisting tracked product
  // profiles; revocation must not erase pending historical return obligations.
@@ -41,8 +59,15 @@ export async function allocateCanonicalInvoiceSerials(
      if(line.serialNumbers?.length)fail('SERIAL_PRODUCT_REQUIRED');
      continue;
    }
-   await allocateSaleSerials(tx,shopId,line.productId,line.invoiceLineId,line.quantity,
-     line.serialNumbers??[],actorId,reservedUntilHandover,saleAt);
+   try{
+     await allocateSaleSerials(tx,shopId,line.productId,line.invoiceLineId,line.quantity,
+       line.serialNumbers??[],actorId,reservedUntilHandover,saleAt);
+   }catch(error){
+     const e=error as {code?:string;message?:string};
+     if(e.code==='23514'&&e.message&&/^G16_SERIAL_[A-Z0-9_]+$/.test(e.message))
+       fail(e.message);
+     throw error;
+   }
  }
 }
 /** Exact serial subset must match the canonical immutable handover quantity. */
