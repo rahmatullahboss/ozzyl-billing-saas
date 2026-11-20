@@ -3,12 +3,13 @@
  * Explicit opt-in ONLY; never contacts any existing installed database.
  */
 import assert from 'node:assert/strict';
-import {spawnSync} from 'node:child_process';
+import {spawnSync,execFileSync} from 'node:child_process';
 import {createHash,randomBytes} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {createServer} from 'node:net';
 import pg from 'pg';
 import {MIGRATION_FILES} from '../src/migration-manifest.js';
+import {candidateOrder,prepareAtomic103} from './mig-p0-candidate-admission.mjs';
 
 if(process.env.MIG_P0_DISPOSABLE_QA!=='YES' || process.env.NODE_ENV==='production' || process.env.GITHUB_ACTIONS)
   throw Error('DISPOSABLE_PG18_EXPLICIT_OPT_IN_REQUIRED');
@@ -71,6 +72,16 @@ async function fingerprint(db){
       const sql="SELECT count(*)::int AS n, md5(coalesce(string_agg(to_jsonb(t)::text,'|' ORDER BY to_jsonb(t)::text),'')) AS hash FROM "+table+" t";
       out[table]=(await c.query(sql)).rows[0];
     }
+    for(const [table,columns] of Object.entries({
+      invoices:'id,shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,status',
+      invoice_lines:'id,shop_id,invoice_id,line_no,product_id,quantity,unit_price_minor,total_minor',
+      invoice_payments:'id,shop_id,invoice_id,method,amount_minor',
+      catalog_products:'id,shop_id,track_stock,stock_on_hand,reserved_pieces,unit_price_minor',
+      stock_movements:'id,shop_id,product_id,kind,delta_pieces,before_pieces,after_pieces,invoice_line_id'
+    })){
+      const sql="SELECT count(*)::int AS n, md5(coalesce(string_agg(to_jsonb(t)::text,'|' ORDER BY to_jsonb(t)::text),'')) AS hash FROM (SELECT "+columns+" FROM "+table+") t";
+      out[table]=(await c.query(sql)).rows[0];
+    }
     return out;
   });
 }
@@ -99,6 +110,14 @@ async function seed72(){
       const a=(await c.query("INSERT INTO shops(slug,name,owner_user_id,active_until) VALUES('migp0-a','Synthetic Shop A',$1,now()+interval '10 days') RETURNING id",[user])).rows[0].id;
       const b=(await c.query("INSERT INTO shops(slug,name,owner_user_id,active_until) VALUES('migp0-b','Synthetic Shop B',$1,now()+interval '10 days') RETURNING id",[other])).rows[0].id;
       await c.query("INSERT INTO memberships(shop_id,user_id,role) VALUES($1,$2,'OWNER'),($3,$4,'OWNER')",[a,user,b,other]);
+      for(const [shop,actor] of [[a,user],[b,other]]){
+        const product=(await c.query("INSERT INTO catalog_products(shop_id,name,unit_price_minor,active,track_stock,stock_on_hand,reserved_pieces) VALUES($1,'Historical SKU',125,true,true,8,0) RETURNING id",[shop])).rows[0].id;
+        await c.query("INSERT INTO stock_movements(shop_id,product_id,actor_user_id,kind,delta_pieces,before_pieces,after_pieces,reason) VALUES($1,$2,$3,'INITIAL',10,0,10,'Legacy fixture')",[shop,product,actor]);
+        const inv=(await c.query("INSERT INTO invoices(shop_id,invoice_no,cashier_user_id,total_minor,paid_minor) VALUES($1,1,$2,250,250) RETURNING id",[shop,actor])).rows[0].id;
+        const line=(await c.query("INSERT INTO invoice_lines(shop_id,invoice_id,line_no,description,quantity,unit_price_minor,total_minor,product_id) VALUES($1,$2,1,'Historical SKU',2,125,250,$3) RETURNING id",[shop,inv,product])).rows[0].id;
+        await c.query("INSERT INTO invoice_payments(shop_id,invoice_id,method,amount_minor) VALUES($1,$2,'CASH',250)",[shop,inv]);
+        await c.query("INSERT INTO stock_movements(shop_id,product_id,actor_user_id,kind,delta_pieces,before_pieces,after_pieces,reason,invoice_line_id) VALUES($1,$2,$3,'SALE',-2,10,8,'Legacy fixture',$4)",[shop,product,actor,line]);
+      }
       await c.query('COMMIT');
     }catch(err){await c.query('ROLLBACK').catch(()=>{});throw err;}
   });
@@ -116,6 +135,8 @@ try{
   const old=await ledger('migp0_source'),before=await fingerprint('migp0_source');
   assert.equal(old.length,72);assert.equal(before.users.n,2);
   assert.equal(before.shops.n,2);assert.equal(before.memberships.n,2);
+  for(const table of ['invoices','invoice_lines','invoice_payments','catalog_products'])assert.equal(before[table].n,2);
+  assert.equal(before.stock_movements.n,4);
   const backup72=backup('migp0_source');
   console.log('PASS MIG_P0_POPULATED_PREFIX_72 backup_sha256='+sha(backup72));
   const first=migrate('migp0_source');
@@ -159,6 +180,137 @@ try{
   assert.equal(migrate('migp0_fail72').applied,15);
   assert.deepEqual(await fingerprint('migp0_fail72'),before);
   console.log('PASS MIG_P0_FAILURE_RECOVERY_FORWARD_RETRY');
+
+  // Recreate genuine historical alternate Electronics SQL from immutable Git
+  // objects, not fictitious ledger rows. The fixture is not an actual site.
+  await restore('migp0_divergent72',backup72);
+  const legacyRef='4239a025faa9e9e6818e90a3f25969558723cbcf';
+  const legacyNames=['087_showroom_emi.sql','088_customer_invoice_shares.sql',
+    '089_electronics_serial.sql','090_customer_invoice_nonrevoking_links.sql',
+    '091_pos_transactional_sms.sql','092_pos_sms_restricted_roles.sql'];
+  await using('migp0_divergent72',async c=>{
+    await c.query('BEGIN');
+    for(const name of legacyNames){
+      const sql=execFileSync('git',['show',legacyRef+':sql/'+name]);
+      await c.query(sql.toString('utf8'));
+      await c.query('INSERT INTO schema_migrations(filename,checksum) VALUES($1,$2)',[name,sha(sql)]);
+    }
+    await c.query('COMMIT');
+  });
+  const divergent=await ledger('migp0_divergent72');
+  assert.equal(divergent.length,78);
+  migrate('migp0_divergent72',false);
+  assert.deepEqual(await ledger('migp0_divergent72'),divergent);
+  assert.deepEqual(await fingerprint('migp0_divergent72'),before);
+  await using('migp0_divergent72',async c=>{
+    const r=(await c.query("SELECT to_regclass('public.electronics_serial_units') AS original, to_regclass('public.product_selling_units') AS conflicting")).rows[0];
+    assert.ok(r.original);assert.equal(r.conflicting,null);
+  });
+  console.log('PASS MIG_P0_REAL_LEGACY_ELECTRONICS_087_092_FAIL_CLOSED ledger=78 unchanged=true bridge_approved=false');
+
+  // Demonstrate why the unpublished G10 103 cannot be enrolled byte-for-byte:
+  // an embedded COMMIT ends the outer migration transaction and releases its
+  // transaction-scoped advisory lock before the migrator records the filename.
+  await using('migp0_restored87',async c=>{
+    await c.query('BEGIN');
+    await c.query('CREATE TABLE migp0_outer_tx_probe(id integer)');
+    await c.query('BEGIN; COMMIT;');
+    await c.query('ROLLBACK');
+    assert.ok((await c.query("SELECT to_regclass('public.migp0_outer_tx_probe') AS relation")).rows[0].relation);
+    await c.query('DROP TABLE migp0_outer_tx_probe');
+    const sql=await readFile(new URL('../sql/candidates/103_g10_physical_cash_split_evidence.sql',import.meta.url),'utf8');
+    assert.match(sql,/^BEGIN;$/m);assert.match(sql,/^COMMIT;$/m);
+  });
+  console.log('PASS MIG_P0_G10_103_OUTER_TRANSACTION_ESCAPE_REPRODUCED admission=HOLD');
+
+  // Rehearse the A00 dependency order without creating numbered ledger entries.
+  // Only the explicitly pinned 103 derivative is substituted, for QA only.
+  const applyCandidates=async c=>{
+    for(const [filename] of candidateOrder){
+      const original=await readFile(new URL('../sql/candidates/'+filename,import.meta.url));
+      const bytes=filename.startsWith('103_')?prepareAtomic103(original):original;
+      try{await c.query(bytes.toString('utf8'));}
+      catch(err){throw Error(filename+' '+err.code+' '+err.message);}
+      console.log('MIG_P0_CANDIDATE_DDL '+filename+' sha256='+sha(bytes));
+    }
+  };
+  // Seed original serial custody with an actual receipt FK and event before
+  // additive physical-pack DDL. This is synthetic historical fixture data.
+  await using('migp0_restored87',async c=>{
+    await c.query('BEGIN');
+    const {id:shop,owner_user_id:actor}=(await c.query("SELECT id,owner_user_id FROM shops WHERE slug='migp0-a'")).rows[0];
+    const product=(await c.query("INSERT INTO catalog_products(shop_id,name,unit_price_minor,active,track_stock,stock_on_hand,reserved_pieces,unit_code) VALUES($1,'Historical serial SKU',100,true,true,0,0,'PCS') RETURNING id",[shop])).rows[0].id;
+    const supplier=(await c.query("INSERT INTO retail_suppliers(shop_id,name,created_by) VALUES($1,'Historical supplier',$2) RETURNING id",[shop,actor])).rows[0].id;
+    const order=(await c.query("INSERT INTO purchase_orders(shop_id,supplier_id,status,total_minor,created_by,confirmed_by,confirmed_at) VALUES($1,$2,'ORDERED',100,$3,$3,now()) RETURNING id",[shop,supplier,actor])).rows[0].id;
+    const poLine=(await c.query("INSERT INTO purchase_order_lines(shop_id,purchase_order_id,product_id,line_no,product_name,sale_unit_code,package_label,base_units_per_pack,pack_quantity,ordered_base_units,unit_cost_minor,line_total_minor) VALUES($1,$2,$3,1,'Historical serial SKU','PCS','Piece',1,1,1,100,100) RETURNING id",[shop,order,product])).rows[0].id;
+    const receipt=(await c.query("INSERT INTO purchase_receipts(shop_id,order_id,received_by,total_minor) VALUES($1,$2,$3,100) RETURNING id",[shop,order,actor])).rows[0].id;
+    const line=(await c.query("INSERT INTO purchase_receipt_lines(shop_id,receipt_id,order_id,purchase_order_line_id,product_id,received_pack_quantity,received_base_units,received_cost_minor,stock_before,stock_after) VALUES($1,$2,$3,$4,$5,1,1,100,0,1) RETURNING id",[shop,receipt,order,poLine,product])).rows[0].id;
+    await c.query("INSERT INTO electronics_product_profiles(shop_id,product_id,serial_tracking_enabled,updated_by) VALUES($1,$2,true,$3)",[shop,product,actor]);
+    await c.query("UPDATE catalog_products SET stock_on_hand=1 WHERE shop_id=$1 AND id=$2",[shop,product]);
+    await c.query("INSERT INTO stock_movements(shop_id,product_id,actor_user_id,kind,delta_pieces,before_pieces,after_pieces,reason,purchase_receipt_line_id) VALUES($1,$2,$3,'PURCHASE',1,0,1,'Synthetic historical receipt',$4)",[shop,product,actor,line]);
+    const unit=(await c.query("INSERT INTO electronics_serial_units(shop_id,product_id,receipt_line_id,serial_number) VALUES($1,$2,$3,'MIGP0-HISTORIC-SERIAL-001') RETURNING id",[shop,product,line])).rows[0].id;
+    await c.query("INSERT INTO electronics_serial_events(shop_id,unit_id,event_type,actor_user_id) VALUES($1,$2,'RECEIVED',$3)",[shop,unit,actor]);
+    await c.query('COMMIT');
+  });
+  const priorCandidates=await fingerprint('migp0_restored87');
+  const serialFingerprint=()=>using('migp0_restored87',async c=>{
+    const out={};
+    for(const table of ['electronics_serial_units','electronics_serial_events','purchase_receipt_lines']){
+      out[table]=(await c.query("SELECT count(*)::int AS n, md5(coalesce(string_agg(to_jsonb(t)::text,'|' ORDER BY to_jsonb(t)::text),'')) AS hash FROM "+table+" t")).rows[0];
+      assert.equal(out[table].n,1);
+    }
+    return out;
+  });
+  const priorSerial=await serialFingerprint();
+
+  await using('migp0_restored87',async c=>{
+    await c.query('BEGIN');
+    await c.query('SELECT pg_advisory_xact_lock(2026,1106)');
+    await applyCandidates(c);
+    const r=(await c.query("SELECT count(*)::int AS n FROM pg_locks WHERE pid=pg_backend_pid() AND locktype='advisory' AND granted")).rows[0];
+    assert.equal(r.n,1,'candidate SQL released migration transaction lock');
+    await c.query('ROLLBACK');
+    assert.equal((await c.query("SELECT to_regclass('public.g10_exchange_allocations') AS relation")).rows[0].relation,null);
+    assert.equal((await c.query("SELECT to_regclass('public.electronics_serial_pack_events') AS relation")).rows[0].relation,null);
+  });
+  assert.deepEqual(await ledger('migp0_restored87'),up);
+  assert.deepEqual(await fingerprint('migp0_restored87'),priorCandidates);
+  assert.deepEqual(await serialFingerprint(),priorSerial);
+  console.log('PASS MIG_P0_ALL_CANDIDATE_DDL_ROLLBACK_AND_ADVISORY_LOCK');
+
+  await using('migp0_restored87',async c=>{
+    await c.query('BEGIN');
+    await applyCandidates(c);
+    const tables=['g10_exchange_allocations','g16_opening_counts','g16_opening_witnesses',
+      'electronics_serial_pack_events','electronics_serial_pack_containers','electronics_serial_pack_memberships','location_stock'];
+    const protection=(await c.query("SELECT relrowsecurity,relforcerowsecurity FROM pg_class WHERE relnamespace='public'::regnamespace AND relname=ANY($1::text[])",[tables])).rows;
+    assert.equal(protection.length,tables.length);
+    assert.ok(protection.every(x=>x.relrowsecurity&&x.relforcerowsecurity));
+    const roles=(await c.query("SELECT rolname,rolcanlogin,rolsuper,rolbypassrls,rolcreaterole,rolcreatedb FROM pg_roles WHERE rolname=ANY($1::text[])",[['ozzyl_exchange_writer','ozzyl_g16_executor','ozzyl_g16_bill_poster']])).rows;
+    assert.equal(roles.length,3);
+    assert.ok(roles.every(x=>!x.rolcanlogin&&!x.rolsuper&&!x.rolbypassrls&&!x.rolcreaterole&&!x.rolcreatedb));
+    const acl=(await c.query(`SELECT has_table_privilege('ozzyl_app','public.electronics_serial_pack_memberships','INSERT') AS pack_insert,
+      has_table_privilege('ozzyl_app','public.electronics_serial_pack_events','UPDATE') AS event_update,
+      has_table_privilege('ozzyl_app','public.location_stock','UPDATE') AS stock_update,
+      has_table_privilege('ozzyl_app','public.g10_exchange_allocations','INSERT') AS exchange_insert`)).rows[0];
+    assert.deepEqual(acl,{pack_insert:false,event_update:false,stock_update:false,exchange_insert:false});
+    await c.query('COMMIT');
+  });
+  assert.deepEqual(await ledger('migp0_restored87'),up);
+  assert.deepEqual(await fingerprint('migp0_restored87'),priorCandidates);
+  assert.deepEqual(await serialFingerprint(),priorSerial);
+  console.log('PASS MIG_P0_ALL_CANDIDATE_DDL_COMMIT_RLS_NOLOGIN_ACL ledger_unchanged=87 derivative_not_admitted=true');
+  console.log('PASS MIG_P0_POPULATED_INVOICE_MONEY_STOCK_AND_ORIGINAL_SERIAL_PARITY');
+  await createDb('migp0_fresh87');
+  assert.equal(migrate('migp0_fresh87').applied,87);
+  assert.equal(migrate('migp0_fresh87').applied,0);
+  await using('migp0_fresh87',async c=>{
+    await c.query('BEGIN');
+    await applyCandidates(c);
+    await c.query('COMMIT');
+  });
+  assert.deepEqual(await ledger('migp0_fresh87'),up);
+  console.log('PASS MIG_P0_FRESH_87_AND_ALL_CANDIDATE_DDL ledger_unchanged=87');
   console.log('MIG_P0_DISPOSABLE_PG18_REHEARSAL_PASS unapproved_sql_enrolled=false live_write=false');
 }catch(err){
   console.error('MIG_P0_DISPOSABLE_QA_FAILED '+String(err.message||'UNKNOWN').slice(0,220));
