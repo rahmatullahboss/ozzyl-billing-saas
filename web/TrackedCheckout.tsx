@@ -23,9 +23,10 @@ function serialFactorForRow(row:TrackedCheckoutRow,products:SellingUnitProduct[]
   const product=products.find(p=>p.id===row.productId);
   return product?(selectedSellingUnit(product,row.sellingUnitId)?.baseUnitsPerUnit??'0'):'0';
 }
-export function TrackedCheckout({shopId,shopName,rows,products,totalMinor,discount,method,onClose,onSaved,onViewOrders,owner,initialCustomer,emiEnabled=false}:{
+export function TrackedCheckout({shopId,shopName,rows,products,totalMinor,discount,method,onClose,onSaved,onViewOrders,owner,initialCustomer,emiEnabled=false,g16Source}:{
   shopId:string;shopName:string;rows:TrackedCheckoutRow[];products:SellingUnitProduct[];totalMinor:number;discount?:CreateTrackedOrderInput['discount'];
   method:OrderPaymentMethod;owner:boolean;initialCustomer:CustomerDraft;emiEnabled?:boolean;
+  g16Source?:{sourceLocationId:string;branchId:string;shift?:{id:string;branchId:string}|null};
   onClose:()=>void;onSaved:()=>void;onViewOrders:()=>void
 }){
   const {t,language}=useLanguage();
@@ -84,7 +85,7 @@ export function TrackedCheckout({shopId,shopName,rows,products,totalMinor,discou
         const body=buildTrackedDraft({
           customerName:customer.name,customerPhone:customer.phone,customerAddress:customer.address,customerId:customer.id,lines,
           payment:payment==='FULL'?'FULL':downMinor>0?'PARTIAL':'NONE',partialMinor:downMinor,
-          method,delivery,expectedDate,paymentDueDate,deliveryNote,totalMinor,discount
+          method,delivery,expectedDate,paymentDueDate,deliveryNote,totalMinor,discount,g16Source
         },today);
         attempt.current={key:newOrderKey(),body};
       }
@@ -124,7 +125,7 @@ export function TrackedCheckout({shopId,shopName,rows,products,totalMinor,discou
           <div className="tracked-order-mini"><span>{t('checkout.productCount')} {rows.length}</span><strong>{t('orders.total')} {formatBDT(totalMinor)}</strong></div>
           <CustomerPicker shopId={shopId} value={customer} onChange={setCustomer} disabled={locked}/>
           {serialUiEnabled&&rows.filter(row=>row.productId).map(row=><SerialSelection key={row.id}
-            shopId={shopId} productId={row.productId!} quantity={row.quantity} sellingFactor={serialFactorForRow(row,products)}
+            shopId={shopId} productId={row.productId!} sourceLocationId={g16Source?.sourceLocationId} quantity={row.quantity} sellingFactor={serialFactorForRow(row,products)}
             value={serialByRow[row.id]??[]} disabled={locked}
             label={row.description+' · Serial / IMEI'}
             onChange={serials=>setSerialByRow(prev=>({...prev,[row.id]:serials}))}/>)}

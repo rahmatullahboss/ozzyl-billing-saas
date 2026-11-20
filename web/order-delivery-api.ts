@@ -220,6 +220,7 @@ export type DraftChoice={
   payment:'FULL'|'PARTIAL'|'NONE';partialMinor:number;method:OrderPaymentMethod;
   delivery:OrderHandoverMethod;expectedDate:string;paymentDueDate:string;deliveryNote:string;totalMinor:number;
   discount?:CreateTrackedOrderInput['discount'];
+  g16Source?:{sourceLocationId:string;branchId:string;shift?:{id:string;branchId:string}|null};
 };
 export function buildTrackedDraft(draft:DraftChoice,today:string):CreateTrackedOrderInput{
   if(!draft.customerName.trim()||!draft.customerPhone.trim())throw Error('বাকি বা পরে ডেলিভারির জন্য গ্রাহকের নাম ও মোবাইল নম্বর দিন।');
@@ -230,7 +231,13 @@ export function buildTrackedDraft(draft:DraftChoice,today:string):CreateTrackedO
   if(draft.payment==='PARTIAL'&&(draft.partialMinor<=0||draft.partialMinor>=draft.totalMinor))
     throw Error('আংশিক পেমেন্ট শূন্যের বেশি এবং মোট বিলের কম হতে হবে।');
   const paid=draft.payment==='FULL'?draft.totalMinor:draft.payment==='NONE'?0:draft.partialMinor;
+  if(draft.g16Source&&paid>0&&draft.method==='CASH'&&!draft.g16Source.shift)
+    throw Error('An open branch cash shift is required.');
+  const paymentSource=draft.g16Source?(draft.method==='CASH'&&draft.g16Source.shift
+    ?{branchId:draft.g16Source.shift.branchId,cashShiftId:draft.g16Source.shift.id}
+    :{branchId:draft.g16Source.branchId}):{};
   return {
+    ...(draft.g16Source?{sourceLocationId:draft.g16Source.sourceLocationId,branchId:draft.g16Source.branchId}:{}),
     customer:{...(draft.customerId?{id:draft.customerId}:{}),name:draft.customerName.trim(),phone:draft.customerPhone.trim(),address:draft.customerAddress?.trim()||null},
     lines:draft.lines,
     ...(draft.discount?{discount:draft.discount}:{}),
@@ -238,7 +245,7 @@ export function buildTrackedDraft(draft:DraftChoice,today:string):CreateTrackedO
     ...(draft.delivery==='TAKE_NOW'?{}:{expectedDeliveryOn:draft.expectedDate}),
     ...(draft.paymentDueDate?{paymentDueOn:draft.paymentDueDate}:{}),
     ...(draft.deliveryNote.trim()?{deliveryNote:draft.deliveryNote.trim()}:{}),
-    initialPayments:paid>0?[{amountMinor:paid,method:draft.method,receivedOn:today}]:[]
+    initialPayments:paid>0?[{amountMinor:paid,method:draft.method,receivedOn:today,...paymentSource}]:[]
   };
 }
 

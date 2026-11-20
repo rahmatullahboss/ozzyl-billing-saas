@@ -27,6 +27,7 @@ export type BillingRow={id:string;description:string;quantity:string;price:strin
 
 export type BillingWorkspaceProps={
   shopId:string;
+  sourceLocationId?:string;
   customer:CustomerDraft;
   onChangeCustomer:(draft:CustomerDraft)=>void;
   walkInAllowed:boolean;
@@ -91,8 +92,8 @@ function amountForRow(row:BillingRow):number|null{
   catch{return null;}
 }
 
-function BillingItem({row,index,count,locked,products,shopId,onChangeRow,onChooseProduct,onSerialNumbersChange,onChooseSellingUnit,onChooseUnitTier,onRemoveRow,canSaveCatalog,onToggleCatalogSave}:{
-  row:BillingRow;index:number;count:number;locked:boolean;products:ShopProduct[];shopId:string;
+function BillingItem({row,index,count,locked,products,shopId,sourceLocationId,onChangeRow,onChooseProduct,onSerialNumbersChange,onChooseSellingUnit,onChooseUnitTier,onRemoveRow,canSaveCatalog,onToggleCatalogSave}:{
+  row:BillingRow;index:number;count:number;locked:boolean;products:ShopProduct[];shopId:string;sourceLocationId?:string;
   onSerialNumbersChange:BillingWorkspaceProps['onSerialNumbersChange'];
   onChangeRow:BillingWorkspaceProps['onChangeRow'];
   onChooseProduct:BillingWorkspaceProps['onChooseProduct'];
@@ -181,7 +182,7 @@ function BillingItem({row,index,count,locked,products,shopId,onChangeRow,onChoos
     <strong className="pos-line-total">{lineTotal===null?'—':formatBDT(lineTotal)}</strong>
     <button type="button" className="pos-remove" disabled={locked||count===1} aria-label={t('bill.item')+' '+(index+1)+' '+t('bill.removeVerb')}
       title={t('bill.removeItem')} onClick={()=>onRemoveRow(row.id)}><Trash2 size={16}/></button>
-    {serialUiEnabled&&row.productId&&<SerialSelection shopId={shopId} productId={row.productId}
+    {serialUiEnabled&&row.productId&&<SerialSelection shopId={shopId} productId={row.productId} sourceLocationId={sourceLocationId}
       quantity={row.quantity} sellingFactor={row.sellingUnitId?(selected?.baseUnitsPerUnit??'0'):'1'}
       value={row.serialNumbers??[]}
       onChange={serials=>onSerialNumbersChange(row.id,serials)} disabled={locked}/>}
@@ -189,7 +190,7 @@ function BillingItem({row,index,count,locked,products,shopId,onChangeRow,onChoos
 }
 
 export function BillingWorkspace({
-  shopId,customer,onChangeCustomer,walkInAllowed,walkIn,onChangeWalkIn,rows,products,total,netTotal,discountMode,discountValue,discountMinor,discountError,couponCode,couponQuote,couponSignature,couponLines,couponCustomerId,onCouponCode,onCouponQuote,loyaltyMode,loyaltyPoints,loyaltyReferralCode,onLoyaltyMode,onLoyaltyPoints,onLoyaltyReferralCode,onLoyaltyPointDiscount,onDiscountMode,onDiscountValue,method,taxEnabled=false,scanValue,scanBusy,busy,locked:requestLocked,postedBillNumber,heldCarts=[],onHold,onResumeHeld,onDiscardHeld,subscriptionBlocked,onChangeRow,onChooseProduct,
+  shopId,sourceLocationId,customer,onChangeCustomer,walkInAllowed,walkIn,onChangeWalkIn,rows,products,total,netTotal,discountMode,discountValue,discountMinor,discountError,couponCode,couponQuote,couponSignature,couponLines,couponCustomerId,onCouponCode,onCouponQuote,loyaltyMode,loyaltyPoints,loyaltyReferralCode,onLoyaltyMode,onLoyaltyPoints,onLoyaltyReferralCode,onLoyaltyPointDiscount,onDiscountMode,onDiscountValue,method,taxEnabled=false,scanValue,scanBusy,busy,locked:requestLocked,postedBillNumber,heldCarts=[],onHold,onResumeHeld,onDiscardHeld,subscriptionBlocked,onChangeRow,onChooseProduct,
   canSaveCatalog,onToggleCatalogSave,onAddRow,onRemoveRow,onQuickAdd,onQuickAddProduct,onChangeMethod,onChangeScan,onScan,onScanCode,onScanBatch,onSubmit,onAdvanced,onReset,onChooseSellingUnit,onChooseUnitTier,onSerialNumbersChange
 }:BillingWorkspaceProps){
   const {t,language,number}=useLanguage();
@@ -376,7 +377,7 @@ export function BillingWorkspace({
           <div className="pos-lines-scroll" role="region" aria-label={t('bill.items')} tabIndex={0}>
             <div className="pos-line-head"><span>#</span><span>{t('bill.productService')}</span><span>{t('bill.quantity')}</span><span>{t('bill.price')} (৳)</span><span>{t('bill.total')}</span><span/></div>
             {rows.map((row,i)=><BillingItem key={row.id} row={row} index={i} count={rows.length}
-              locked={locked} products={products} shopId={shopId} onSerialNumbersChange={onSerialNumbersChange} onChangeRow={onChangeRow} onChooseProduct={onChooseProduct} onChooseSellingUnit={onChooseSellingUnit} onChooseUnitTier={onChooseUnitTier} onRemoveRow={onRemoveRow}
+              locked={locked} products={products} shopId={shopId} sourceLocationId={sourceLocationId} onSerialNumbersChange={onSerialNumbersChange} onChangeRow={onChangeRow} onChooseProduct={onChooseProduct} onChooseSellingUnit={onChooseSellingUnit} onChooseUnitTier={onChooseUnitTier} onRemoveRow={onRemoveRow}
               canSaveCatalog={canSaveCatalog} onToggleCatalogSave={onToggleCatalogSave}/>)}
           </div>
           <div className="pos-items-footer">

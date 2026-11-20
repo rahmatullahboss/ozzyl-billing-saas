@@ -226,6 +226,43 @@ function App(){
   const scanFlight=useRef(false);
   const pendingScans=useRef<string[]>([]);
   const shop=session?.shops.find(x=>x.id===shopId)??session?.shops[0];
+  // G16 checkout shares one explicit, authorized source across POS and tracked orders.
+  // Flag-OFF bundles do not query any new endpoints or alter legacy requests.
+  const g16Ui=import.meta.env.VITE_G16_BRANCH_UI_ENABLED==='true';
+  type G16LocationOption={id:string;branchId:string;code:string;name:string;kind:string;active:boolean};
+  type G16ShiftOption={id:string;branchId:string};
+  const g16Scope=(session?.user.id??'')+':'+(shop?.id??'');
+  const [g16Checkout,setG16Checkout]=useState<{scope:string;active:boolean;locations:G16LocationOption[];shift:G16ShiftOption|null}|null>(null);
+  const [g16SourceLocation,setG16SourceLocation]=useState('');
+  const [g16CheckoutError,setG16CheckoutError]=useState('');
+  const [g16Refresh,setG16Refresh]=useState(0);
+  useEffect(()=>{
+    if(!g16Ui||!shop?.id||view!=='billing')return;
+    let cancelled=false;
+    const target=shop.id;
+    setG16Checkout(null);setG16CheckoutError('');setG16SourceLocation('');
+    void (async()=>{
+      try{
+        const current=await api<{g16Active?:boolean;shift:G16ShiftOption|null}>('/shops/'+target+'/cash-shifts/current');
+        const locations=current.g16Active===true
+          ?(await api<{locations:G16LocationOption[]}>('/shops/'+target+'/inventory-locations')).locations
+            .filter(l=>l.active&&l.kind==='SALEABLE'&&!!l.branchId):[];
+        if(!cancelled){
+          if(current.g16Active===true)setRows(previous=>previous.map(row=>row.serialNumbers?.length?{...row,serialNumbers:[]}:row));
+          setG16Checkout({scope:g16Scope,active:current.g16Active===true,locations,
+            shift:current.shift?.id&&current.shift?.branchId?current.shift:null});
+        }
+      }catch{
+        if(!cancelled)setG16CheckoutError('G16 checkout source could not be verified.');
+      }
+    })();
+    return()=>{cancelled=true;};
+  },[g16Ui,g16Scope,view,g16Refresh]);
+  const g16Current=g16Checkout?.scope===g16Scope?g16Checkout:null;
+  const g16Location=g16Current?.active?g16Current.locations.find(l=>l.id===g16SourceLocation):undefined;
+  const g16OrderSource=g16Location?{sourceLocationId:g16Location.id,branchId:g16Location.branchId,
+    shift:g16Current?.shift??null}:undefined;
+  const g16CheckoutReady=!g16Ui||!!g16Current&&(!g16Current.active||!!g16Location);
   // Guard pending native scanner API responses against shop/tenant switches.
   const activeScanShopId=useRef<string>('');
   activeScanShopId.current=shop?.id??'';
@@ -1010,6 +1047,7 @@ function App(){
   }
   async function submit(){
     if(!shop||busy||committedBill||smartScanGroup)return;
+    if(!inFlight.current&&!g16CheckoutReady){setError(language==='bn'?'অনুমোদিত বিক্রয় লোকেশন নির্বাচন করুন।':'Select a verified sale location.');return;}
     if(scanFlight.current){setError(t('app.waitScan'));return;}
     if(!subscriptionCanBill(shop)){setError(t('app.subscriptionBlocked'));return;}
     if(walkIn&&!walkInAllowed){setError(t('app.walkinUnauthorized'));return;}
@@ -1065,7 +1103,7 @@ function App(){
             taxConfirmation={policyVersion:quote.policyVersion,subtotalMinor:quote.subtotalMinor,rateBps:quote.rateBps,taxMinor:quote.taxMinor,totalMinor:quote.totalMinor};
           }
         }
-        inFlight.current={key:crypto.randomUUID(),body:{customer:walkIn?null:{...customer,name:customer.name.trim(),phone:customer.phone.trim(),address:customer.address.trim()||null},lines,payments:[{method,amountMinor:payable}],
+        inFlight.current={key:crypto.randomUUID(),body:{...(g16OrderSource?{sourceLocationId:g16OrderSource.sourceLocationId}:{}),customer:walkIn?null:{...customer,name:customer.name.trim(),phone:customer.phone.trim(),address:customer.address.trim()||null},lines,payments:[{method,amountMinor:payable}],
           ...(usingCoupon?{couponCode}:discount.input?{discount:discount.input}:{}),
           ...(loyaltyMode!=='STANDARD'?{loyaltyPricingMode:loyaltyMode,
             ...(loyaltyMode==='POINTS'?{loyaltyRedeemPoints:loyaltyPoints}:{})}:{}),
@@ -1248,8 +1286,24 @@ function App(){
           </div>
           {bundleRecipes.length===0&&<small>Owner → Product Catalog → Mixed Bundle Manager থেকে Bundle তৈরি করুন।</small>}
         </section>}
+        {view==='billing'&&g16Ui&&(!g16Current||g16Current.active)&&<section className="pos-card" aria-label="G16 checkout source">
+          <label>{language==='bn'?'বিক্রয় লোকেশন':'Sale location'}
+            <select aria-label="Sale location" disabled={!g16Current||busy||!!inFlight.current||!!committedBill||advancedOpen}
+              value={g16Location?.id??''} onChange={e=>{
+                setG16SourceLocation(e.target.value);
+                setRows(previous=>previous.map(row=>row.serialNumbers?.length?{...row,serialNumbers:[]}:row));
+              }}>
+              <option value="">{language==='bn'?'নির্বাচন করুন':'Select location'}</option>
+              {g16Current?.locations.map(l=><option key={l.id} value={l.id}>{l.code} — {l.name}</option>)}
+            </select>
+          </label>
+          <button type="button" className="secondary" disabled={busy||!!inFlight.current||!!committedBill||advancedOpen}
+            onClick={()=>setG16Refresh(v=>v+1)}>{language==='bn'?'লোকেশন রিফ্রেশ':'Refresh source'}</button>
+          {g16CheckoutError&&<p role="alert">{g16CheckoutError}</p>}
+          {g16Current?.active&&!g16Current.shift&&<small>{language==='bn'?'কোনো খোলা ক্যাশ শিফট পাওয়া যায়নি।':'No open cash shift found.'}</small>}
+        </section>}
         {view==='billing'&&<BillingWorkspace
-          shopId={shop.id} customer={customer} onChangeCustomer={setCustomer}
+          shopId={shop.id} sourceLocationId={g16OrderSource?.sourceLocationId} customer={customer} onChangeCustomer={setCustomer}
           walkInAllowed={walkInAllowed} walkIn={walkIn} onChangeWalkIn={setWalkIn}
           rows={rows} products={products} total={total} method={method} taxEnabled={taxEnabled}
           discountMode={discountMode} discountValue={discountValue}
@@ -1311,7 +1365,7 @@ function App(){
           onRemoveRow={rowId=>{if(!inFlight.current)setRows(x=>x.filter(z=>z.id!==rowId));}}
           onQuickAdd={quickAddProduct} onQuickAddProduct={quickAddResolvedProduct} onChangeMethod={setMethod}
           onChangeScan={setScanValue} onScan={()=>{void scanProduct();}} onScanCode={code=>{void scanProduct(code);}} onScanBatch={items=>{void addNativeScannerBatch(items);}}
-          onSubmit={()=>{void submit();}} onAdvanced={()=>{if(rows.some(r=>r.scaleBarcode&&r.scaleQuoteVerified!==true)){setError('স্কেলের barcode পুনরায় যাচাই হয়নি');return;}if(rows.some(r=>r.bundleRecipeId&&r.bundleQuoteVerified!==true)){setError('Bundle-এর বর্তমান দাম যাচাই করে আবার চেষ্টা করুন।');return;}if(rows.some(r=>r.sellingUnitId&&r.sellingUnitQuoteVerified!==true)){setError('ইউনিটের বর্তমান দাম যাচাই না হওয়া পর্যন্ত Credit/Delivery করা যাবে না।');return;}if(couponCode||loyaltyMode!=='STANDARD'||loyaltyReferralCode){setError('কুপন/লয়্যালটিসহ Credit/Delivery অর্ডার এখনো চালু নয়।');return;}if(walkIn){setError(t('app.walkinCreditError'));return;}if(!inFlight.current&&!committedBill&&discount.summary){setError('');setAdvancedOpen(true);}}} onReset={reset}
+          onSubmit={()=>{void submit();}} onAdvanced={()=>{if(!g16CheckoutReady){setError(language==='bn'?'অনুমোদিত বিক্রয় লোকেশন নির্বাচন করুন।':'Select a verified sale location.');return;}if(rows.some(r=>r.scaleBarcode&&r.scaleQuoteVerified!==true)){setError('স্কেলের barcode পুনরায় যাচাই হয়নি');return;}if(rows.some(r=>r.bundleRecipeId&&r.bundleQuoteVerified!==true)){setError('Bundle-এর বর্তমান দাম যাচাই করে আবার চেষ্টা করুন।');return;}if(rows.some(r=>r.sellingUnitId&&r.sellingUnitQuoteVerified!==true)){setError('ইউনিটের বর্তমান দাম যাচাই না হওয়া পর্যন্ত Credit/Delivery করা যাবে না।');return;}if(couponCode||loyaltyMode!=='STANDARD'||loyaltyReferralCode){setError('কুপন/লয়্যালটিসহ Credit/Delivery অর্ডার এখনো চালু নয়।');return;}if(walkIn){setError(t('app.walkinCreditError'));return;}if(!inFlight.current&&!committedBill&&discount.summary){setError('');setAdvancedOpen(true);}}} onReset={reset}
         />}
         {G15_OFFLINE_ENABLED&&view==='billing'&&
           <React.Suspense fallback={<p role="status">Offline draft module loading…</p>}>
@@ -1408,7 +1462,7 @@ function App(){
     </main>
   </div>
   {advancedOpen&&<React.Suspense fallback={<p role="status">{t('app.loadingCredit')}</p>}><TrackedCheckout shopId={shop.id} shopName={shop.name} rows={rows} products={products} totalMinor={discount.summary?.netSubtotalMinor??0}
-    discount={discount.input} method={method as OrderPaymentMethod} owner={!!owner} emiEnabled={SHOWROOM_EMI_UI_ENABLED&&!!owner} initialCustomer={customer} onClose={()=>setAdvancedOpen(false)}
+    discount={discount.input} method={method as OrderPaymentMethod} g16Source={g16OrderSource} owner={!!owner} emiEnabled={SHOWROOM_EMI_UI_ENABLED&&!!owner} initialCustomer={customer} onClose={()=>setAdvancedOpen(false)}
     onSaved={()=>{setRows([mkRow()]);setCustomer(emptyCustomer());setDiscountMode('NONE');setDiscountValue('');setReceipt(null);setNotice(t('app.saveMemo'));void loadProducts();}}
     onViewOrders={()=>setView('orders')}/></React.Suspense>}
   {receipt&&<div className="modal-wrap" role="dialog" aria-label={t('app.receipt')}><div className="modal receipt-modal invoice-studio-modal"><div className="modalhead"><h2>{t('app.preview')}</h2><button className="icon-btn" onClick={()=>setReceipt(null)}><X/></button></div>

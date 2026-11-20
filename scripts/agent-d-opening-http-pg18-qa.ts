@@ -30,18 +30,30 @@ const key=()=>randomUUID().replaceAll('-','');
 try{
   const proof=await admin.query("SELECT current_database() AS db,current_setting('server_version_num') AS version,inet_server_port() AS port,to_regclass('public.schema_migrations') AS prior");
   assert.equal(proof.rows[0].db,'g16qa');assert.equal(Math.floor(Number(proof.rows[0].version)/10000),18);
-  assert.equal(proof.rows[0].port,5432);assert.equal(proof.rows[0].prior,null,'Fresh disposable DB required');
-  await admin.query('CREATE ROLE ozzyl_owner LOGIN NOSUPERUSER NOBYPASSRLS');
-  const {migrate}=await import('../src/migrate.js');await migrate();
-  for(const candidate of ['g16_location_runtime_UNNUMBERED.sql','g16_active_immediate_sale_UNNUMBERED.sql',
-    'g16_finance_origin_guard_UNNUMBERED.sql','g16_opening_certification_UNNUMBERED.sql',
-    'g16_original_grn_UNNUMBERED.sql','g16_tracked_order_UNNUMBERED.sql',
-    'g16_certified_opening_activation_UNNUMBERED.sql']){
-    await admin.query(await readFile(new URL('../sql/candidates/'+candidate,import.meta.url),'utf8'));
+  assert.equal(proof.rows[0].port,5432);
+  if(process.env.A00_COMBINED_DISPOSABLE_QA==='YES'){
+    // Explicit A00 same-database interop mode. The earlier serial and stock
+    // suites must have already prepared this private PG18 fixture.
+    assert.equal(proof.rows[0].prior,'schema_migrations');
+    const combined=await admin.query("SELECT (SELECT count(*)::int FROM schema_migrations) ledger,to_regclass('public.electronics_serial_pack_memberships') pack,to_regclass('public.g16_opening_counts') opening,EXISTS(SELECT 1 FROM pg_roles WHERE rolname='g16_writer' AND NOT rolsuper AND NOT rolbypassrls) writer");
+    assert.equal(combined.rows[0].ledger,87);
+    assert.ok(combined.rows[0].pack&&combined.rows[0].opening&&combined.rows[0].writer);
+    await admin.query(await readFile(new URL('../sql/candidates/g16_certified_opening_activation_UNNUMBERED.sql',import.meta.url),'utf8'));
+    console.log('A00_COMBINED_OPENING_CANDIDATE_INSTALLED');
+  }else{
+    assert.equal(proof.rows[0].prior,null,'Fresh disposable DB required');
+    await admin.query('CREATE ROLE ozzyl_owner LOGIN NOSUPERUSER NOBYPASSRLS');
+    const {migrate}=await import('../src/migrate.js');await migrate();
+    for(const candidate of ['g16_location_runtime_UNNUMBERED.sql','g16_active_immediate_sale_UNNUMBERED.sql',
+      'g16_finance_origin_guard_UNNUMBERED.sql','g16_opening_certification_UNNUMBERED.sql',
+      'g16_original_grn_UNNUMBERED.sql','g16_tracked_order_UNNUMBERED.sql',
+      'g16_certified_opening_activation_UNNUMBERED.sql']){
+      await admin.query(await readFile(new URL('../sql/candidates/'+candidate,import.meta.url),'utf8'));
+    }
+    await admin.query('CREATE ROLE g16_writer LOGIN INHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE');
+    await admin.query('GRANT ozzyl_g16_executor TO g16_writer WITH INHERIT TRUE');
+    await admin.query('GRANT USAGE ON SCHEMA public TO g16_writer');
   }
-  await admin.query('CREATE ROLE g16_writer LOGIN INHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE');
-  await admin.query('GRANT ozzyl_g16_executor TO g16_writer WITH INHERIT TRUE');
-  await admin.query('GRANT USAGE ON SCHEMA public TO g16_writer');
   for(const user of [owner,witness,foreignOwner]){
     await admin.query("INSERT INTO users(id,email,display_name,password_hash,email_verified_at) VALUES($1,$2,'Synthetic opening QA','fixture',now())",[user,user+'@example.invalid']);
     await admin.query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '1 day')",[sha(tokens.get(user)!),user]);

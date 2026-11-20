@@ -49,6 +49,8 @@ export interface OrderPaymentInput {
 export interface CreateTrackedOrderInput {
   /** Verified original issuing branch; never derived from a later collection. */
   branchId?:string;
+  /** Explicit SALEABLE location for G16 ACTIVE checkout. */
+  sourceLocationId?:string;
   customer:OrderCustomerInput;
   lines:OrderLineInput[];
   handoverMethod:OrderHandoverMethod;

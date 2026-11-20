@@ -13,6 +13,18 @@ test('normal checkout remains separate: optional full-paid immediate tracked pat
   assert.equal(draft.handoverMethod,'TAKE_NOW');
   assert.equal(draft.expectedDeliveryOn,undefined);
   assert.deepEqual(draft.initialPayments,[{amountMinor:1000000,method:'CASH',receivedOn:'2026-11-06'}]);
+  assert.equal(draft.sourceLocationId,undefined);
+  assert.equal(draft.branchId,undefined);
+});
+test('G16 source and cash shift survive checkout; unpaid order has no payment',()=>{
+  const g16Source={sourceLocationId:'location',branchId:'source-branch',shift:{id:'shift',branchId:'cash-branch'}};
+  const paid=buildTrackedDraft({...base,g16Source},'2026-11-06');
+  assert.equal(paid.sourceLocationId,'location');
+  assert.equal(paid.branchId,'source-branch');
+  assert.deepEqual(paid.initialPayments,[{amountMinor:1000000,method:'CASH',receivedOn:'2026-11-06',branchId:'cash-branch',cashShiftId:'shift'}]);
+  const unpaid=buildTrackedDraft({...base,g16Source:{...g16Source,shift:null},payment:'NONE'},'2026-11-06');
+  assert.deepEqual(unpaid.initialPayments,[]);
+  assert.throws(()=>buildTrackedDraft({...base,g16Source:{...g16Source,shift:null}},'2026-11-06'));
 });
 test('today advance, collection due later, and physical pickup later are independent',()=>{
   const draft=buildTrackedDraft({...base,payment:'PARTIAL',partialMinor:300000,

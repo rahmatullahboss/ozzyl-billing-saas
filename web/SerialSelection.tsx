@@ -9,9 +9,9 @@ type Reply={tracked:boolean;units:SerialOption[]};
  * Server tenant authorization and the original PG transaction are final.
  * Barcode/HID scanners may paste/type an actual serial into the field.
  */
-export function SerialSelection({shopId,productId,invoiceLineId,state='AVAILABLE',
+export function SerialSelection({shopId,productId,invoiceLineId,sourceLocationId,state='AVAILABLE',
   quantity,sellingFactor='1',value,onChange,disabled=false,label}:{
-  shopId:string;productId:string;invoiceLineId?:string;
+  shopId:string;productId:string;invoiceLineId?:string;sourceLocationId?:string;
   state?:'AVAILABLE'|'ALLOCATED'|'DELIVERED';
   quantity:string;sellingFactor?:string;value:string[];onChange:(serials:string[])=>void;
   disabled?:boolean;label?:string
@@ -24,8 +24,9 @@ export function SerialSelection({shopId,productId,invoiceLineId,state='AVAILABLE
   const endpoint=useMemo(()=>{
     const p=new URLSearchParams({productId,state});
     if(invoiceLineId)p.set('invoiceLineId',invoiceLineId);
+    if(sourceLocationId&&state==='AVAILABLE')p.set('sourceLocationId',sourceLocationId);
     return '/api/shops/'+encodeURIComponent(shopId)+'/warranty/serial-options?'+p.toString();
-  },[shopId,productId,invoiceLineId,state]);
+  },[shopId,productId,invoiceLineId,sourceLocationId,state]);
   async function load(){
     const turn=++requestId.current;
     setLoading(true);setError('');
