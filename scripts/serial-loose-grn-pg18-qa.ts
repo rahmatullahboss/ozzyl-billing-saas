@@ -96,7 +96,7 @@ try{
       FROM catalog_products p WHERE p.shop_id=$1 AND p.id=$2`,[shop,product]));
     assert.deepEqual(q.rows[0],{physical:2,serials:2,members:2,metadata_events:1,stock_events:1});
   });
-  await pass('sealed pack is refused and rolls back original GRN, serial and stock',async()=>{
+  await pass('without the sealed candidate, sealed pack is refused and rolls back original GRN, serial and stock',async()=>{
     const sealedProduct=randomUUID(),sealedOrder=randomUUID(),sealedLine=randomUUID();
     const sealedSerial='IMEI-SEALED-UNSUPPORTED-0001';
     await scoped(admin,shop,async tx=>{
@@ -116,7 +116,7 @@ try{
         cartons:[{id:randomUUID(),boxes:[{id:randomUUID(),serialNumbers:[sealedSerial]}]}],
         boxes:[],looseSerialNumbers:[]
       },owner,{sessionHash,authorityEpoch:'1'});
-    }),e=>e instanceof Error&&e.message.includes('SERIAL_PACK_SEALED_WRITER_NOT_CERTIFIED'));
+    }),e=>e instanceof Error&&e.message.includes('SERIAL_PACK_TRUSTED_WRITER_REQUIRED'));
     const outcome=await scoped(app,shop,tx=>tx.query(`SELECT p.stock_on_hand::integer physical,
       (SELECT count(*)::integer FROM purchase_receipt_lines WHERE shop_id=$1 AND product_id=$2) receipts,
       (SELECT count(*)::integer FROM electronics_serial_units WHERE shop_id=$1 AND product_id=$2) serials,

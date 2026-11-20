@@ -1,13 +1,15 @@
 import type {FastifyInstance,FastifyRequest} from 'fastify';
 import type {PoolClient} from 'pg';
 import {z} from 'zod';
-import {actorFromRequest,shopActor,activeSubscription,type ShopActor} from '../auth.js';
+import {actorFromRequest,shopActor,activeSubscription,cookieName,sessionTokenHash,type ShopActor} from '../auth.js';
+import {resolveG16ReceivingTx} from '../branch/g16-receiving.js';
+import {g16RuntimeEnabled} from '../branch/g16-immediate-sale.js';
 import {scopedTx} from '../db.js';
 import {HttpError} from '../http-error.js';
 import {executePhysicalPackCommand,PackCommandError,
   type CanonicalLossWriter} from './mus03-pack-transactions.js';
 import {assertPhysicalPackWriterSafeTx} from './mus03-pack-safety.js';
-import {executePersistedSerialPackOperationTx} from './serial-physical-pack-persistence.js';
+import {executePersistedSerialPackOperationTx,serialPackWritersReadyTx,loadPhysicalSerialPackSnapshotTx} from './serial-physical-pack-persistence.js';
 import {SerialIntegrityError} from '../electronics-serial-domain.js';
 import {SerialPackInvariantError} from '../../shared/serial-physical-pack-plan.js';
 
@@ -94,6 +96,7 @@ const idempotency=(request:FastifyRequest)=>{
 export async function registerPhysicalPackRoutes(app:FastifyInstance){
   app.get('/api/shops/:shopId/products/:productId/physical-packs',async(request)=>{
     const x=params.parse(request.params),actor=await verifyOwner(request,x.shopId);
+    const query=z.strictObject({locationId:uuid.optional()}).parse(request.query??{});
     return scopedTx(x.shopId,async tx=>{
       await txMember(tx,actor,true);
       const product=await tx.query<{
@@ -108,9 +111,23 @@ export async function registerPhysicalPackRoutes(app:FastifyInstance){
          enabled,revision::text AS revision,updated_at
          FROM product_pack_allocations WHERE shop_id=$1 AND product_id=$2`,
         [x.shopId,x.productId]);
+      let serialPack:null|{locations:unknown[];snapshot:unknown;history:unknown[]}=null;
+      if(g16RuntimeEnabled()&&await serialPackWritersReadyTx(tx)){
+        const ready=await tx.query(`SELECT 1 FROM g16_shop_authority a JOIN electronics_product_profiles p
+          ON p.shop_id=a.shop_id WHERE a.shop_id=$1 AND a.mode='ACTIVE' AND p.product_id=$2 AND p.serial_tracking_enabled`,[x.shopId,x.productId]);
+        if(ready.rowCount){
+          const locations=await tx.query<{id:string;name:string;code:string}>(`SELECT id,name,code FROM inventory_locations
+            WHERE shop_id=$1 AND active AND kind IN ('SALEABLE','WAREHOUSE') ORDER BY code,id LIMIT 500`,[x.shopId]);
+          if(query.locationId&&!locations.rows.some(l=>l.id===query.locationId))fail(404,'SERIAL_PACK_LOCATION_INVALID','Invalid location');
+          const snapshot=query.locationId?await loadPhysicalSerialPackSnapshotTx(tx,x.shopId,x.productId,query.locationId):null;
+          const history=query.locationId?await tx.query(`SELECT id,kind,recorded_at AS "recordedAt",affected_container_ids AS "affectedContainerIds",affected_unit_ids AS "affectedUnitIds"
+            FROM electronics_serial_pack_events WHERE shop_id=$1 AND product_id=$2 AND after_state->>'locationId'=$3 ORDER BY recorded_at DESC,id DESC LIMIT 50`,[x.shopId,x.productId,query.locationId]):null;
+          serialPack={locations:locations.rows,snapshot,history:history?.rows??[]};
+        }
+      }
       return {productId:x.productId,physicalBaseUnits:product.rows[0].stock_on_hand,
         reservedBaseUnits:product.rows[0].reserved_pieces,
-        trackStock:product.rows[0].track_stock,allocation:allocation.rows[0]??null};
+        trackStock:product.rows[0].track_stock,allocation:allocation.rows[0]??null,serialPack};
     },{isolation:'REPEATABLE READ',readOnly:true});
   });
   app.put('/api/shops/:shopId/products/:productId/physical-packs',async(request,reply)=>{
@@ -177,9 +194,12 @@ export async function registerPhysicalPackRoutes(app:FastifyInstance){
                    ? {kind:'OPEN_CARTON' as const,containerId:body.containerId}
                    : {kind:'OPEN_BOX' as const,containerId:body.containerId};
              const persisted=await scopedTx(x.shopId,async tx=>{
+               const g16=await resolveG16ReceivingTx(tx,x.shopId,body.locationId);
+               const token=request.cookies[cookieName];
+               if(!g16||!token)return fail(409,'SERIAL_PACK_TRUSTED_WRITER_REQUIRED','Pack authorization required');
                const outcome=await executePersistedSerialPackOperationTx(tx,actor,x.productId,{
                  ...operation,locationId:body.locationId,idempotencyKey:key
-               });
+               },{sessionHash:sessionTokenHash(token),authorityEpoch:g16.authorityEpoch,reason:body.reason});
                if(!outcome.replayed)await tx.query(
                  `INSERT INTO audit_events(shop_id,user_id,action,target_id,detail)
                    VALUES($1,$2,'SERIAL_PHYSICAL_PACK_OPERATION',$3,$4::jsonb)`,

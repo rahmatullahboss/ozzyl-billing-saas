@@ -16,7 +16,8 @@ import {
 import type {UnitCode} from '../../shared/quantity-units.js';
 import {planPurchaseReceiptQuantity} from '../../shared/purchase-receiving-quantity.js';
 import {captureSerialsInReceipt,SerialIntegrityError} from '../electronics-serial-domain.js';
-import {capturePhysicalSerialPackReceiptTx} from '../commerce/serial-physical-pack-persistence.js';
+import {capturePhysicalSerialPackReceiptTx,serialPackPersistenceEnabled,serialPackWritersReadyTx} from '../commerce/serial-physical-pack-persistence.js';
+import {g16RuntimeEnabled} from '../branch/g16-immediate-sale.js';
 import {planSupplierReturnCredit} from '../../shared/supplier-return-credit.js';
 import {remainingSupplierRefund,checkedSupplierMoney} from '../../shared/supplier-paid-return.js';
 import {planSupplierPaidReturnAllocation} from '../../shared/supplier-paid-return-allocation.js';
@@ -161,7 +162,21 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
   app.get('/api/shops/:shopId/purchases/:orderId',async request=>{
     const shopId=params(request.params),orderId=resource(request.params,'orderId');
     await ownerRequest(request,shopId);
-    return scopedTx(shopId,async tx=>({order:await getOrder(tx,shopId,orderId)}),
+    return scopedTx(shopId,async tx=>{
+      const order=await getOrder(tx,shopId,orderId);
+      if(!g16RuntimeEnabled())return {order};
+      const authority=await tx.query<{mode:string}>('SELECT mode FROM g16_shop_authority WHERE shop_id=$1',[shopId]);
+      if(authority.rows[0]?.mode!=='ACTIVE')return {order};
+      const locations=await tx.query<{id:string;name:string;code:string}>(`SELECT id,name,code FROM inventory_locations
+        WHERE shop_id=$1 AND active AND kind IN ('SALEABLE','WAREHOUSE') ORDER BY code,id LIMIT 500`,[shopId]);
+      const packRequired=serialPackPersistenceEnabled();
+      const packReady=packRequired&&await serialPackWritersReadyTx(tx);
+      const tracked=packRequired?await tx.query<{product_id:string}>(
+        'SELECT product_id FROM electronics_product_profiles WHERE shop_id=$1 AND serial_tracking_enabled',[shopId]):null;
+      const trackedIds=new Set(tracked?.rows.map(r=>r.product_id)??[]);
+      return {order:{...order,receiving:{locations:locations.rows,packRequired,packReady},
+        lines:order.lines.map((l:any)=>({...l,serialPackRequired:packRequired&&trackedIds.has(l.productId)}))}};
+    },
       {isolation:'REPEATABLE READ',readOnly:true});
   });
   app.post('/api/shops/:shopId/purchases',async(request,reply)=>{
@@ -407,7 +422,9 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
           try{
             await captureSerialsInReceipt(tx,shopId,line.product_id,received.rows[0].id,
               plan.receivedBaseUnits,input.serialNumbers??[],actor.id);
-             if(input.physicalPack){
+             if(g16&&serialPackPersistenceEnabled()&&input.serialNumbers?.length&&!input.physicalPack)
+                fail(409,'SERIAL_PACK_EXPLICIT_MAPPING_REQUIRED','সিরিয়াল পণ্যের প্রকৃত প্যাক ও loose membership দিন');
+              if(input.physicalPack){
                await capturePhysicalSerialPackReceiptTx(
                  tx,shopId,line.product_id,received.rows[0].id,
                  input.serialNumbers??[],input.physicalPack,actor.id,

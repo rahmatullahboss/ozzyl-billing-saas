@@ -5,7 +5,7 @@ import {
   capturePhysicalSerialPackReceiptTx,executePersistedSerialPackOperationTx,
   type ExplicitSerialPackReceipt
 } from '../src/commerce/serial-physical-pack-persistence.js';
-import type {PackContainer,PackPiece} from '../shared/serial-physical-pack-plan.js';
+import {planSerialPackOperation,type PackContainer,type PackPiece} from '../shared/serial-physical-pack-plan.js';
 
 const shop=randomUUID(),product=randomUUID(),location=randomUUID(),
   owner=randomUUID(),receipt=randomUUID(),carton=randomUUID(),
@@ -72,6 +72,18 @@ class StubTx{
       return rows(this.snapshot.containers.map(x=>({...x})));
     if(sql.includes('FROM electronics_serial_pack_memberships m')&&sql.includes('FOR UPDATE'))
       return rows(this.snapshot.pieces.map(x=>({...x})));
+    if(sql.includes('public.electronics_pack_post_original_sealed_grn')){
+      this.writes.push('RESTRICTED_SEALED_GRN');return rows([{event_id:args[7]}]);
+    }
+    if(sql.includes('public.electronics_pack_apply_operation')){
+      if(!this.g16Active)throw Object.assign(Error('SERIAL_PACK_AUTHORITY_STALE'),{code:'42501'});
+      const kind=args[6],containerId=args[7];
+      const command=kind==='REPACK_BOX'?{kind,containerId,unitIds:args[8]}:kind==='REPACK_CARTON'?{kind,containerId,boxIds:args[8]}:{kind,containerId};
+      const plan=planSerialPackOperation({shopId:shop,productId:product,locationId:location,...this.snapshot},command);
+      this.snapshot={containers:plan.after.containers.map(x=>({...x})),pieces:plan.after.pieces.map(x=>({...x}))};
+      this.writes.push('RESTRICTED_OPERATION');
+      return rows([{outcome:{eventId:randomUUID(),plan,replayed:false}}]);
+    }
     if(sql.includes('public.electronics_pack_post_original_loose_grn')){
       this.writes.push('RESTRICTED_GRN');
       return rows([{event_id:args[7]}]);
@@ -122,13 +134,12 @@ test('exact loose GRN serials use only restricted original-source SQL, not direc
     assert.deepEqual(tx.writes,['RESTRICTED_GRN']);
   });
 });
-test('sealed GRN remains blocked without separately reviewed container writer',async()=>{
+test('sealed GRN uses restricted container writer only',async()=>{
   await withFlag(async()=>{
     const tx=new StubTx();tx.g16Active=true;
-    await assert.rejects(capturePhysicalSerialPackReceiptTx(
-      tx as never,shop,product,receipt,serials,originalPack,owner,auth),
-      /SERIAL_PACK_SEALED_WRITER_NOT_CERTIFIED/);
-    assert.deepEqual(tx.writes,[]);
+    const result=await capturePhysicalSerialPackReceiptTx(tx as never,shop,product,receipt,serials,originalPack,owner,auth);
+    assert.equal(result.containers,2);assert.equal(result.pieces,2);
+    assert.deepEqual(tx.writes,['RESTRICTED_SEALED_GRN']);
   });
 });
 test('a missing / foreign / duplicated physical IMEI fails before any write',async()=>{
@@ -149,11 +160,11 @@ test('a missing / foreign / duplicated physical IMEI fails before any write',asy
 });
 test('OPEN_CARTON / OPEN_BOX / REPACK_BOX / REPACK_CARTON persist zero-stock-delta exact piece changes',async()=>{
   await withFlag(async()=>{
-    const tx=new StubTx();
+    const tx=new StubTx();tx.g16Active=true;
     const run=async(kind:any,containerId:string,extra:any={})=>
       executePersistedSerialPackOperationTx(tx as never,actor as never,product,{
         kind,containerId,locationId:location,idempotencyKey:'serial-pack-'+randomUUID(),...extra
-      });
+      },{...auth,reason:'Synthetic pack operation'});
     const a=await run('OPEN_CARTON',carton);
     assert.equal(a.plan.canonicalStockDelta,'0');
     assert.equal(tx.snapshot.containers[1].parentCartonId,null);
@@ -167,18 +178,18 @@ test('OPEN_CARTON / OPEN_BOX / REPACK_BOX / REPACK_CARTON persist zero-stock-del
     assert.equal(tx.snapshot.containers[0].state,'SEALED');
     assert.equal(tx.snapshot.containers[1].parentCartonId,carton);
     assert.deepEqual(tx.snapshot.pieces.map(p=>p.unitId).sort(),[unitA,unitB].sort());
-    assert.equal(tx.writes.filter(x=>x==='EVENT').length,4);
+    assert.equal(tx.writes.filter(x=>x==='RESTRICTED_OPERATION').length,4);
     assert.ok(!tx.writes.some(x=>x.includes('STOCK')));
   });
 });
-test('G16 ACTIVE pack mutation still fails closed before metadata writes',async()=>{
+test('pack mutation without transaction session proof fails closed',async()=>{
   await withFlag(async()=>{
     const tx=new StubTx();tx.g16Active=true;
     await assert.rejects(
       executePersistedSerialPackOperationTx(tx as never,actor as never,product,{
         kind:'OPEN_CARTON',containerId:carton,locationId:location,
         idempotencyKey:'serial-active-guard-00001'
-      }),/PACK_G16_LOCATION_WRITER_REQUIRED/);
+      }),/SERIAL_PACK_TRUSTED_WRITER_REQUIRED/);
     assert.equal(tx.writes.length,0);
   });
 });

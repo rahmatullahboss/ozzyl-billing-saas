@@ -5,6 +5,8 @@ import {convertPurchasePack} from '../../shared/purchase-pack-conversion.js';
 import {UNIT_LABEL,quantityToBaseUnits,baseUnitsToQuantity,type UnitCode} from '../../shared/quantity-units.js';
 import './supplier-purchases.css';
 import {useLanguage} from '../i18n.js';
+import {SerialPackReceiptEditor,emptySerialPackReceipt,physicalPackReceipt,type SerialPackReceiptDraft} from './SerialPackReceiptEditor.js';
+import type {ExplicitSerialPackReceipt} from '../../src/commerce/serial-physical-pack-persistence.js';
 
 type Supplier={id:string;name:string;phone:string|null;contact:string|null;address:string|null;active:boolean};
 type Product={id:string;name:string;sku:string;trackStock:boolean;active:boolean;unitCode?:UnitCode};
@@ -15,15 +17,15 @@ type Order={
   id:string;supplierId:string;supplierName:string;status:'DRAFT'|'ORDERED'|'PART_RECEIVED'|'RECEIVED'|'CANCELLED';
   reference:string|null;totalMinor:string;createdAt:string
 };
-type OrderDetails=Order&{note:string|null;lines:Array<{
-  purchaseOrderLineId:string;productId:string;pharmacyBatchRequired:boolean;
+type OrderDetails=Order&{note:string|null;receiving?:{locations:{id:string;name:string;code:string}[];packRequired:boolean;packReady:boolean};lines:Array<{
+  purchaseOrderLineId:string;productId:string;pharmacyBatchRequired:boolean;serialPackRequired?:boolean;
   lineNo:number;productName:string;saleUnitCode:UnitCode;
   packageLabel:string;packQuantity:string;baseUnitsPerPack:string;
   orderedBaseUnits:string;receivedBaseUnits:string;lineTotalMinor:string
 }>};
 type PharmacyReceiptBatch={batchNumber:string;expiresOn:string;sourceReference:string};
-type ReceiptPayload={reference:string|null;lines:Array<{
-  purchaseOrderLineId:string;receivePacks:string;pharmacyBatch?:PharmacyReceiptBatch;serialNumbers?:string[]}>};
+type ReceiptPayload={reference:string|null;destinationLocationId?:string;lines:Array<{
+  purchaseOrderLineId:string;receivePacks:string;pharmacyBatch?:PharmacyReceiptBatch;serialNumbers?:string[];physicalPack?:ExplicitSerialPackReceipt}>};
 type PayableLine={payableId:string;receiptLineId:string;productName:string;saleUnitCode:UnitCode;
   receivedBaseUnits:string;receivedCostMinor:string;returnedBaseUnits:string};
 type SupplierReturnEvidence={returnId:string;allocationId:string;creditMinor:string;
@@ -104,6 +106,8 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
   const receiptRetry=useRef<{key:string;body:ReceiptPayload;orderId:string}|null>(null);
   const [receivePacks,setReceivePacks]=useState<Record<string,string>>({});
   const [serialText,setSerialText]=useState<Record<string,string>>({});
+  const [packDrafts,setPackDrafts]=useState<Record<string,SerialPackReceiptDraft>>({});
+  const [destination,setDestination]=useState('');
   const [serialCapability,setSerialCapability]=useState(false);
   const [receiptReference,setReceiptReference]=useState('');
   const [pharmacyReceipt,setPharmacyReceipt]=useState<Record<string,PharmacyReceiptBatch>>({});
@@ -136,7 +140,7 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
     finally{setLoading(false);}
   }
   useEffect(()=>{
-    let cancelled=false;setSerialCapability(false);setSerialText({});
+    let cancelled=false;setSerialCapability(false);setSerialText({});setPackDrafts({});setDestination('');
     void request<{enabled:boolean}>(base+'/warranty/serial-capability')
       .then(r=>{if(!cancelled)setSerialCapability(r.enabled);}).catch(()=>undefined);
     setSuppliers([]);setOrders([]);setDetails(null);void reload();
@@ -204,7 +208,7 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
       request<{payables:Payable[]}>(base+'/purchases/'+id+'/payables')
     ]);
     if(details?.id!==id&&!receiptRetry.current){
-      setReceivePacks({});setReceiptReference('');setPharmacyReceipt({});
+      setReceivePacks({});setReceiptReference('');setPharmacyReceipt({});setPackDrafts({});setDestination('');
     }
     setDetails(result.order);setPayables(dues.payables);
   }
@@ -215,6 +219,7 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
     await run(async()=>{
       let pending=receiptRetry.current;
       if(!pending){
+        if(order.receiving&&!destination)throw Error(language==='bn'?'প্রাপ্তির লোকেশন নির্বাচন করুন':'Select receiving location');
         const chosen=order.lines.filter(l=>receivePacks[l.purchaseOrderLineId]?.trim())
           .map(l=>{
             const pharmacy=l.pharmacyBatchRequired===true;
@@ -229,11 +234,14 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
                 batchNumber:batch.batchNumber.trim(),
                 expiresOn:batch.expiresOn,sourceReference:batch.sourceReference.trim()
               }}:{}),
-              ...(serialCapability?{serialNumbers:(serialText[l.purchaseOrderLineId]||'').split(/[\r\n,]+/).map(s=>s.trim()).filter(Boolean)}:{})
+              ...(l.serialPackRequired?(()=>{
+                if(!order.receiving?.packReady||!serialCapability)throw Error('Serial pack writer is not available');
+                return physicalPackReceipt(packDrafts[l.purchaseOrderLineId]??emptySerialPackReceipt(),destination);
+              })():serialCapability?{serialNumbers:(serialText[l.purchaseOrderLineId]||'').split(/[\r\n,]+/).map(s=>s.trim()).filter(Boolean)}:{})
             };
           });
         if(!chosen.length)throw Error('যে পণ্য বাস্তবে পেয়েছেন তার প্যাকেট সংখ্যা লিখুন');
-        pending={key:crypto.randomUUID(),orderId:order.id,body:{reference:receiptReference.trim()||null,lines:chosen}};
+        pending={key:crypto.randomUUID(),orderId:order.id,body:{reference:receiptReference.trim()||null,lines:chosen,...(order.receiving?{destinationLocationId:destination}:{})}};
         receiptRetry.current=pending;
       }
       if(pending.orderId!==order.id)throw Error('আগের Receipt request সম্পন্ন করে অন্য Order খুলুন');
@@ -241,7 +249,7 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
         const result=await request<{status:string;receiptId:string;totalMinor:string}>(
           base+'/purchases/'+order.id+'/receipts','POST',pending.body,pending.key);
         receiptRetry.current=null;
-        setReceivePacks({});setSerialText({});setReceiptReference('');setPharmacyReceipt({});
+        setReceivePacks({});setSerialText({});setPackDrafts({});setReceiptReference('');setPharmacyReceipt({});
         await reload();await openOrder(order.id);
         setNotice('মাল গ্রহণ সংরক্ষিত হয়েছে ('+result.status+'); প্রাপ্ত পরিমাণ স্টকে যোগ হয়েছে এবং Supplier Payable তৈরি হয়েছে।');
       }catch(e){
@@ -508,7 +516,12 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
                         }}))}/>
                   </label>
                 </fieldset>}
-                {serialCapability&&<label>{language==='bn'?'সিরিয়াল / IMEI (সিরিয়াল-ট্র্যাকড পণ্যে প্রতিটি ইউনিটের জন্য একটি)':'Serial / IMEI (one per tracked physical unit)'}
+                {line.serialPackRequired&&details.receiving?.packReady&&serialCapability&&<SerialPackReceiptEditor
+                  value={packDrafts[line.purchaseOrderLineId]??emptySerialPackReceipt()}
+                  update={v=>setPackDrafts(prev=>({...prev,[line.purchaseOrderLineId]:v}))}
+                  disabled={busy||!active||!!receiptRetry.current} bn={language==='bn'}/>}
+                {line.serialPackRequired&&(!details.receiving?.packReady||!serialCapability)&&<p role="alert">{language==='bn'?'সিরিয়াল প্যাক writer প্রস্তুত নয়।':'Serial pack writer unavailable.'}</p>}
+                {serialCapability&&!line.serialPackRequired&&<label>{language==='bn'?'সিরিয়াল / IMEI (সিরিয়াল-ট্র্যাকড পণ্যে প্রতিটি ইউনিটের জন্য একটি)':'Serial / IMEI (one per tracked physical unit)'}
                   <textarea rows={3} maxLength={20000} aria-label={'GRN serials '+line.lineNo}
                     placeholder={language==='bn'?'প্রতি লাইনে একটি সিরিয়াল':'One serial per line'}
                     disabled={busy||!active||!!receiptRetry.current}
@@ -516,6 +529,11 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
                     onChange={e=>setSerialText(prev=>({...prev,[line.purchaseOrderLineId]:e.target.value}))}/>
                 </label>}
               </div>)}
+            {details.receiving&&<label>{language==='bn'?'প্রাপ্তির লোকেশন':'Receiving location'}
+              <select required disabled={busy||!active||!!receiptRetry.current} value={destination} onChange={e=>setDestination(e.target.value)}>
+                <option value="">{language==='bn'?'লোকেশন বেছে নিন':'Select location'}</option>
+                {details.receiving.locations.map(l=><option value={l.id} key={l.id}>{l.name} · {l.code}</option>)}
+              </select></label>}
             <label>{t('purchase.receiptReference')}
               <input aria-label="Goods Receipt Reference" maxLength={100} disabled={busy||!active||!!receiptRetry.current}
                 value={receiptReference} onChange={e=>setReceiptReference(e.target.value)}/>
