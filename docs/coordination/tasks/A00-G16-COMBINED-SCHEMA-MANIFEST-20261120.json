@@ -1,0 +1,93 @@
+{
+  "sourceSha": "4d129891c19d73996a63809a687e280ca0123db2",
+  "baseMain": "bf792fff7ca4bcc079bc652b1770ef7f2d347340",
+  "status": "QA_ONLY_NOT_ADMITTED",
+  "baselineLedgerEntries": 87,
+  "scope": "Observed staged dependency order on one disposable PG18; not a production migration plan",
+  "g10": {
+    "status": "HOLD",
+    "reason": "103 embedded BEGIN/COMMIT breaks runner transaction; 102/103 not included in combined QA. Agent E must reconcile operator and installation lineage.",
+    "original103Sha256": "1e35d976c1379519cdb36a88bd56009572d07339253d3ac4f7b310ba5f662a96",
+    "qaDerivative103Sha256": "47457a0fcdd58611ee49d7496a2a481df6281a2c66132deb848ef3f03b92144f"
+  },
+  "candidates": [
+    {
+      "order": 1,
+      "path": "sql/candidates/g16_location_runtime_UNNUMBERED.sql",
+      "sha256": "790d535ab83f88e2a34b7bfad68ce929a6855c2fac1be14c16e6c83714d04946",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 2,
+      "path": "sql/candidates/g16_active_immediate_sale_UNNUMBERED.sql",
+      "sha256": "29d7cf657c83ba3648c438d7ffa1425d52c933f0e7d4d822c6fea6ba7025fb0c",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 3,
+      "path": "sql/candidates/g16_finance_origin_guard_UNNUMBERED.sql",
+      "sha256": "f2ab56625e0aef0915a2be155b17b350e3e1e83ba32f120146c1480abe592475",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 4,
+      "path": "sql/candidates/g16_tracked_order_UNNUMBERED.sql",
+      "sha256": "4748489092825784706859a1bb9ed50399a67a4851d2eaf4bcc91ec3a3c604ae",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 5,
+      "path": "sql/candidates/g16_original_grn_UNNUMBERED.sql",
+      "sha256": "3c2a2d00371d57720bbdf64f55b93300ad1eee81b11dfeae15a3a7e5b2e43a4c",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 6,
+      "path": "sql/candidates/g16_opening_certification_UNNUMBERED.sql",
+      "sha256": "550ae0a2d623aea8bfccbfe2d69209d7bebe53b4262e4c5b07bccc1a377fbcfa",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 7,
+      "path": "sql/candidates/serial_p0_physical_membership_UNNUMBERED.sql",
+      "sha256": "242ffe3f65a5741bb28484ea8baa6b8f7b018f16d68c2bd266bb886dffe6690c",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 8,
+      "path": "sql/candidates/a00_mus_serial_piece_counts_UNNUMBERED.sql",
+      "sha256": "1a0165bc7c673ae89fc643a59086bc5cdf6b30961181cbb69afd870ed9ac5048",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 9,
+      "path": "sql/candidates/serial_p0_original_loose_grn_UNNUMBERED.sql",
+      "sha256": "9ec077ce561b0837207cc495c3afb05796c5df0d7b0a89fcb0017c8a72670516",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 10,
+      "path": "sql/candidates/serial_p0_original_sealed_grn_UNNUMBERED.sql",
+      "sha256": "8b4235e00bb3c6ee5b8e58a6fce62d076fa3d32ccd6e97ebbf2472580335361a",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 11,
+      "path": "sql/candidates/serial_p0_pack_operations_UNNUMBERED.sql",
+      "sha256": "4fd2d59f16138de733657f7e4a64555b1334900649edfe84ecdea48f41429051",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 12,
+      "path": "sql/candidates/serial_p0_g16_loose_sale_UNNUMBERED.sql",
+      "sha256": "9c48ca0ba584a473bb999efab3720577c2e9d9df3d060f046bfc5427594cc4f8",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 13,
+      "path": "sql/candidates/g16_certified_opening_activation_UNNUMBERED.sql",
+      "sha256": "15d46d9e5e6a24928f3d26e39a116e90d05a82b7d00519ec2f651d69f2c04a57",
+      "admission": "NOT_ADMITTED"
+    }
+  ]
+}
