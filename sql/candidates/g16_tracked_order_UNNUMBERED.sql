@@ -92,12 +92,15 @@ BEGIN
      OR v_product.unit_code IS DISTINCT FROM 'PCS'
      OR v_product.name IS DISTINCT FROM v_line.description
   THEN RAISE EXCEPTION 'G16_ORDER_PRODUCT_IDENTITY_INVALID' USING ERRCODE='23514'; END IF;
-  -- Delegated custody must be certified by SERIAL-P0 / MUS pharmacy before
-  -- ACTIVE tracked orders can alter physical stock. Never create an ad-hoc
-  -- per-unit or FEFO writer in this location adapter.
+  -- A00 integration interface: original serial allocation is still performed
+  -- by the original Electronics adapter in the SAME caller transaction.
+  -- The independently reviewed SERIAL-P0 trigger must be installed before
+  -- admitting a tracked serial product. Never grant a second stock writer.
   IF EXISTS(SELECT 1 FROM public.electronics_product_profiles e
       WHERE e.shop_id=p_shop AND e.product_id=v_product.id
         AND e.serial_tracking_enabled=true)
+    AND (to_regprocedure('public.g16_serial_unit_custody_guard()') IS NULL
+      OR to_regprocedure('public.g16_serial_verify_location_event()') IS NULL)
   THEN RAISE EXCEPTION 'G16_ORDER_SERIAL_CUSTODY_NOT_CERTIFIED'
     USING ERRCODE='23514'; END IF;
   IF EXISTS(SELECT 1 FROM public.pharmacy_product_controls c
