@@ -25,3 +25,11 @@ test('drawer adjustment requires recorded-only event and exact original amount, 
   assert.throws(()=>verifyShiftMutation(entry,{...result,...bad}));
  assert.throws(()=>verifyShiftMutation(entry,null));
 });
+
+test('physical refund requires matching restricted payout and drawer evidence, never bank or expense posting',()=>{
+ const entry:ShiftPending={...open,tag:'PAYOUT',shiftId:'shift',body:{refundRecordId:'refund',amountMinor:'3000',confirmed:true}};
+ const result={payoutId:'payout',drawerEventId:'drawer',shiftId:'shift',refundRecordId:'refund',amountMinor:'3000',method:'CASH',physicallyDisbursedAt:date,cashPhysicallyDisbursed:true,originalRefundRecordedOnly:true,bankSettlementVerified:false,expensePosted:false};
+ verifyShiftMutation(entry,result);
+ for(const bad of [{shiftId:'wrong'},{refundRecordId:'wrong'},{drawerEventId:''},{payoutId:''},{method:'MANUAL_BANK'},{amountMinor:'3001'},{cashPhysicallyDisbursed:false},{originalRefundRecordedOnly:false},{bankSettlementVerified:true},{expensePosted:true}])
+  assert.throws(()=>verifyShiftMutation(entry,{...result,...bad}));
+});

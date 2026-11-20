@@ -2,7 +2,7 @@ import React,{useCallback,useEffect,useRef,useState} from 'react';
 import {RefreshCw,UnlockKeyhole,LockKeyhole,Wallet,PlusCircle,MinusCircle} from 'lucide-react';
 import {takaToMinor,formatBDT} from '../../src/money.js';
 import './cash-shifts.css';
-import CashRefundPayout from './CashRefundPayout.js';
+import CashRefundPayout,{type CashPayoutDraft} from './CashRefundPayout.js';
 import {verifyShiftMutation,type ShiftPending} from './cash-shift-operation.js';
 import {useLanguage,getStoredLanguage,translate,type AppLanguage} from '../i18n.js';
 
@@ -115,7 +115,7 @@ export default function CashShifts({shopId,active,owner}:{shopId:string;active:b
       if(entry.tag==='OPEN'){setOpeningFloat('0');setSelected(null);}
       if(entry.tag==='CLOSE'){setCounted('');setClosingNote('');}
       if(entry.tag==='ADJUST'){setMovementAmount('');setMovementReason('');setMovementReference('');}
-      await afterSave(t(entry.tag==='OPEN'?'shift.opened':entry.tag==='CLOSE'?'shift.closed':'shift.adjusted'),entry.shiftId);
+      await afterSave(t(entry.tag==='OPEN'?'shift.opened':entry.tag==='CLOSE'?'shift.closed':entry.tag==='PAYOUT'?'shift.refunded':'shift.adjusted'),entry.shiftId);
     });
   }
   const locked=!!pending.current;
@@ -139,6 +139,13 @@ export default function CashShifts({shopId,active,owner}:{shopId:string;active:b
         {countedCashMinor:unit(counted),closingNote:closingNote.trim()},shift.id);
       setCounted('');setClosingNote('');
       await afterSave(t('shift.closed'),shift.id);
+    });
+  }
+  function payout(body:CashPayoutDraft,shift:Shift){
+    if(!owner||pending.current||!ready||!active||shift.status!=='OPEN')return;
+    void run(async()=>{
+      await commit('PAYOUT',base+'/'+shift.id+'/refund-payouts',body,shift.id);
+      await afterSave(t('shift.refunded'),shift.id);
     });
   }
   function adjust(e:React.FormEvent,shift:Shift){
@@ -222,8 +229,8 @@ export default function CashShifts({shopId,active,owner}:{shopId:string;active:b
             {t('shift.movementButton')}
           </button>
         </form>}
-        {owner&&<CashRefundPayout shopId={shopId} shiftId={detail.shift.id} active={active&&!busy}
-          onSuccess={()=>afterSave(t('shift.refunded'),detail.shift!.id)}/>}
+        {owner&&<CashRefundPayout key={shopId+'/'+detail.shift.id} shopId={shopId} shiftId={detail.shift.id} active={active&&!busy}
+          onSubmitPayout={draft=>payout(draft,detail.shift!)}/>}
         <form className="cash-shift-form" onSubmit={e=>close(e,detail.shift!)}>
           <h3><LockKeyhole size={17}/>{t('shift.closeButton')}</h3>
           <label>{t('shift.countedLabel')}
