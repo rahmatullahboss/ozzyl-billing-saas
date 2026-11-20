@@ -1,0 +1,232 @@
+/** Agent D STOCK-01 real authenticated Fastify, disposable PG18 only. */
+import assert from 'node:assert/strict';
+import {createHash,randomUUID} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
+import pg from 'pg';
+if(process.env.NODE_ENV==='production'||process.env.DATABASE_URL||
+   process.env.DATABASE_OWNER_URL||process.env.G16_DATABASE_URL||process.env.GITHUB_ACTIONS)
+  throw Error('AGENT_D_EXISTING_DB_DENIED');
+const port=process.env.G16_QA_PORT;
+if(!port||!/^55\d{3}$/.test(port))throw Error('AGENT_D_EXPLICIT_QA_PORT_REQUIRED');
+const target='127.0.0.1:'+port+'/g16qa';
+process.env.DATABASE_URL='postgres://ozzyl_app@'+target;
+process.env.DATABASE_OWNER_URL='postgres://postgres@'+target;
+process.env.G16_DATABASE_URL='postgres://g16_writer@'+target;
+process.env.DATABASE_APP_PASSWORD='qa';
+process.env.NODE_ENV='test';
+process.env.OZZYL_G16_RUNTIME_ENABLED='true';
+process.env.OZZYL_G16_OPENING_ACTIVATION_ENABLED='false';
+const admin=new pg.Pool({connectionString:process.env.DATABASE_OWNER_URL,max:4});
+const sha=(s:string)=>createHash('sha256').update(s).digest('hex');
+const shop=randomUUID(),foreignShop=randomUUID(),owner=randomUUID(),witness=randomUUID(),foreignOwner=randomUUID();
+const tokens=new Map([[owner,randomUUID()+randomUUID()],[witness,randomUUID()+randomUUID()],
+  [foreignOwner,randomUUID()+randomUUID()]]);
+const product=randomUUID();
+let passes=0;
+const pass=async(label:string,fn:()=>Promise<void>)=>{
+  await fn();console.log('AGENT D OPENING PG18 PASS',++passes,label);
+};
+const key=()=>randomUUID().replaceAll('-','');
+try{
+  const proof=await admin.query("SELECT current_database() AS db,current_setting('server_version_num') AS version,inet_server_port() AS port,to_regclass('public.schema_migrations') AS prior");
+  assert.equal(proof.rows[0].db,'g16qa');assert.equal(Math.floor(Number(proof.rows[0].version)/10000),18);
+  assert.equal(proof.rows[0].port,5432);assert.equal(proof.rows[0].prior,null,'Fresh disposable DB required');
+  await admin.query('CREATE ROLE ozzyl_owner LOGIN NOSUPERUSER NOBYPASSRLS');
+  const {migrate}=await import('../src/migrate.js');await migrate();
+  for(const candidate of ['g16_location_runtime_UNNUMBERED.sql','g16_active_immediate_sale_UNNUMBERED.sql',
+    'g16_finance_origin_guard_UNNUMBERED.sql','g16_opening_certification_UNNUMBERED.sql',
+    'g16_original_grn_UNNUMBERED.sql','g16_tracked_order_UNNUMBERED.sql',
+    'g16_certified_opening_activation_UNNUMBERED.sql']){
+    await admin.query(await readFile(new URL('../sql/candidates/'+candidate,import.meta.url),'utf8'));
+  }
+  await admin.query('CREATE ROLE g16_writer LOGIN INHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE');
+  await admin.query('GRANT ozzyl_g16_executor TO g16_writer WITH INHERIT TRUE');
+  await admin.query('GRANT USAGE ON SCHEMA public TO g16_writer');
+  for(const user of [owner,witness,foreignOwner]){
+    await admin.query("INSERT INTO users(id,email,display_name,password_hash,email_verified_at) VALUES($1,$2,'Synthetic opening QA','fixture',now())",[user,user+'@example.invalid']);
+    await admin.query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '1 day')",[sha(tokens.get(user)!),user]);
+  }
+  await admin.query("INSERT INTO shops(id,slug,name,owner_user_id,active_until) VALUES($1,$2,'Synthetic Stock QA',$3,now()+interval '30 days'),($4,$5,'Foreign QA',$6,now()+interval '30 days')",[shop,'agent-d-'+key(),owner,foreignShop,'agent-d-'+key(),foreignOwner]);
+  await admin.query("INSERT INTO memberships(shop_id,user_id,role,active) VALUES($1,$2,'OWNER',true),($1,$3,'CASHIER',true),($4,$5,'OWNER',true)",[shop,owner,witness,foreignShop,foreignOwner]);
+  // Explicit synthetic original canonical opening movement, not inferred
+  // historical location stock. Every subsequent opening count uses HTTP.
+  await admin.query("INSERT INTO catalog_products(shop_id,id,name,unit_price_minor,active,track_stock,stock_on_hand,reserved_pieces) VALUES($1,$2,'Synthetic PCS',100,true,true,10,0)",[shop,product]);
+  await admin.query("INSERT INTO stock_movements(shop_id,product_id,actor_user_id,kind,delta_pieces,before_pieces,after_pieces,reason) VALUES($1,$2,$3,'INITIAL',10,0,10,'Synthetic original initial stock')",[shop,product,owner]);
+  const {buildApp}=await import('../src/app.js');const fastify=await buildApp();
+  try{
+    const api=(user:string,path:string,body:object,idem=key(),method:'POST'|'PUT'='POST',scope=shop)=>
+      fastify.inject({method,url:'/api/shops/'+scope+path,
+        payload:body,headers:{cookie:'ozzyl_session='+tokens.get(user),'x-ozzyl-client':'1','idempotency-key':idem}});
+    const ok=(r:{statusCode:number;body:string;json:()=>any})=>{
+      assert.ok(r.statusCode>=200&&r.statusCode<300,r.body);return r.json();
+    };
+    const branch=ok(await api(owner,'/branches',{code:'MAIN',name:'Main branch'})).branchId;
+    await api(owner,'/branches/'+branch+'/grants/'+witness,{active:true,expectedRevision:0},key(),'PUT').then(ok);
+    const loc1=ok(await api(owner,'/inventory-locations',{branchId:branch,code:'MAIN-A',name:'Main shelf A',kind:'SALEABLE'})).locationId;
+    const loc2=ok(await api(owner,'/inventory-locations',{branchId:branch,code:'MAIN-B',name:'Main shelf B',kind:'SALEABLE'})).locationId;
+    const count=(locationId:string,countedBase:number,digest:string)=>({productId:product,locationId,countedBase,photoEvidenceDigest:sha(digest)});
+    const witnessBody=(countedBase:number,digest:string)=>({countedBase,evidenceDigest:sha(digest)});
+    const evidence={shopId:shop,writerFenceConfirmed:true,authorityEpoch:1,
+      sourceEventWatermark:'placeholder-source-proof',physicalCountEvidenceDigest:'placeholder-count-proof',
+      products:[{shopId:shop,productId:product,tracked:true,legacyPhysicalBase:10,legacyReservedBase:0,
+        locationCounts:[{shopId:shop,locationId:loc1,kind:'SALEABLE',countedPhysicalBase:7,verified:true},
+          {shopId:shop,locationId:loc2,kind:'SALEABLE',countedPhysicalBase:3,verified:true}],
+        openReservations:[]}]};
+    await pass('authenticated owner and cashier use dedicated executor without shops UPDATE privilege',async()=>{
+      const acl=await admin.query("SELECT has_table_privilege('g16_writer','shops','UPDATE') AS shop_write,has_table_privilege('ozzyl_app','g16_opening_counts','INSERT') AS app_write");
+      assert.deepEqual(acl.rows[0],{shop_write:false,app_write:false});
+      const deny=await api(witness,'/inventory-cutover/opening-counts',count(loc1,7,'cashier count'));
+      assert.equal(deny.statusCode,403,deny.body);
+    });
+    let a='',b='';
+    await pass('concurrent authenticated owner counts serialize the same first epoch, then replay exactly',async()=>{
+      const idem=key(),one=count(loc1,7,'shelf A primary'),two=count(loc2,3,'shelf B primary');
+      const results=await Promise.all([api(owner,'/inventory-cutover/opening-counts',one,idem),
+        api(owner,'/inventory-cutover/opening-counts',two)]);
+      const ar=ok(results[0]),br=ok(results[1]);a=ar.countId;b=br.countId;
+      assert.equal(ar.authorityEpoch,1);assert.equal(br.authorityEpoch,1);assert.notEqual(a,b);
+      const replay=ok(await api(owner,'/inventory-cutover/opening-counts',one,idem));
+      assert.equal(replay.countId,a);assert.equal(replay.replayed,true);
+      const drift=await api(owner,'/inventory-cutover/opening-counts',{...one,countedBase:8},idem);
+      assert.equal(drift.statusCode,409,drift.body);
+    });
+    await pass('missing witness, self-witness, wrong count and foreign tenant fail closed',async()=>{
+      const missing=await api(owner,'/inventory-cutover/opening-proof',evidence);
+      assert.equal(missing.statusCode,409,missing.body);
+      assert.equal((await api(owner,'/inventory-cutover/opening-counts/'+a+'/witness',witnessBody(7,'self'))).statusCode,403);
+      assert.equal((await api(witness,'/inventory-cutover/opening-counts/'+a+'/witness',witnessBody(6,'wrong'))).statusCode,409);
+      assert.equal((await api(foreignOwner,'/inventory-cutover/opening-counts/'+a+'/witness',witnessBody(7,'foreign'),key(),'POST',foreignShop)).statusCode,404);
+      assert.equal((await admin.query('SELECT count(*)::int AS n FROM g16_opening_witnesses WHERE shop_id=$1',[shop])).rows[0].n,0);
+    });
+    await pass('independent authenticated concurrent witnesses persist exactly two real records',async()=>{
+      const idem=key(),body=witnessBody(7,'witness A');
+      const results=await Promise.all([api(witness,'/inventory-cutover/opening-counts/'+a+'/witness',body,idem),
+        api(witness,'/inventory-cutover/opening-counts/'+b+'/witness',witnessBody(3,'witness B'))]);
+      results.forEach(r=>assert.equal(ok(r).authorityEpoch,1));
+      assert.equal(ok(await api(witness,'/inventory-cutover/opening-counts/'+a+'/witness',body,idem)).replayed,true);
+      assert.equal((await admin.query('SELECT count(*)::int AS n FROM g16_opening_witnesses WHERE shop_id=$1',[shop])).rows[0].n,2);
+    });
+    await pass('proof is source-derived; SHADOW commit is replay-safe and leaves physical stock untouched',async()=>{
+      const proven=ok(await api(owner,'/inventory-cutover/opening-proof',evidence));
+      const body={...evidence,sourceEventWatermark:proven.sourceEventWatermark,physicalCountEvidenceDigest:proven.physicalCountEvidenceDigest};
+      const bad=await api(owner,'/inventory-cutover/shadow',{...body,sourceEventWatermark:sha('forged')});
+      assert.equal(bad.statusCode,409,bad.body);
+      assert.equal((await admin.query('SELECT count(*)::int AS n FROM g16_shop_authority WHERE shop_id=$1',[shop])).rows[0].n,0);
+      const idem=key(),staged=ok(await api(owner,'/inventory-cutover/shadow',body,idem));
+      assert.equal(staged.mode,'SHADOW');assert.equal(staged.activationBlocked,true);
+      assert.equal(ok(await api(owner,'/inventory-cutover/shadow',body,idem)).replayed,true);
+      const state=await admin.query("SELECT a.mode,a.epoch::int,p.stock_on_hand::int AS stock,(SELECT count(*)::int FROM location_stock WHERE shop_id=$1) AS locations FROM g16_shop_authority a JOIN catalog_products p ON p.shop_id=a.shop_id WHERE a.shop_id=$1",[shop]);
+      assert.deepEqual(state.rows[0],{mode:'SHADOW',epoch:1,stock:10,locations:0});
+    });
+    await pass('LEGACY/SHADOW original tracked order remains operational; unproven historical location is rejected',async()=>{
+      const order=ok(await api(owner,'/orders',{customer:{name:'Synthetic customer',phone:'01712345678'},
+        lines:[{description:'Synthetic PCS',quantity:'2',unitPriceMinor:100,productId:product,requiresDelivery:true}],
+        handoverMethod:'PICKUP_LATER',expectedDeliveryOn:'2026-12-01',initialPayments:[]}));
+      const line=order.order.lineItems[0];
+      assert.equal(line.reservedPieces,2);
+      const ar=ok(await api(owner,'/inventory-cutover/opening-counts',count(loc1,7,'new A')));
+      const br=ok(await api(owner,'/inventory-cutover/opening-counts',count(loc2,3,'new B')));
+      assert.equal(ar.authorityEpoch,2);assert.equal(br.authorityEpoch,2);
+      ok(await api(witness,'/inventory-cutover/opening-counts/'+ar.countId+'/witness',witnessBody(7,'new witness A')));
+      ok(await api(witness,'/inventory-cutover/opening-counts/'+br.countId+'/witness',witnessBody(3,'new witness B')));
+      const claimed={...evidence,authorityEpoch:2,products:[{...evidence.products[0],legacyReservedBase:2,
+        openReservations:[{invoiceLineId:line.id,locationId:loc1,reservedBase:2,originalSourceVerified:true}]}]};
+      const result=await api(owner,'/inventory-cutover/opening-proof',claimed);
+      assert.equal(result.statusCode,409,result.body);
+      assert.match(result.body,/G16_OPENING_ORIGINAL_RESERVATION_MISMATCH/);
+      assert.equal((await admin.query("SELECT mode FROM g16_shop_authority WHERE shop_id=$1",[shop])).rows[0].mode,'SHADOW');
+    });
+    const cleanShop=randomUUID(),cleanProduct=randomUUID();
+    const actApi=(user:string,path:string,body:object,idem=key(),method:'POST'|'PUT'='POST')=>
+      api(user,path,body,idem,method,cleanShop);
+    let actEvidence:any,from='',to='',cleanBranch='',destinationBranch='';
+    await pass('fresh second shop has actual two-person SHADOW proof and activation gate OFF',async()=>{
+      await admin.query("INSERT INTO shops(id,slug,name,owner_user_id,active_until) VALUES($1,$2,'Clean opening QA',$3,now()+interval '30 days')",[cleanShop,'agent-d-'+key(),owner]);
+      await admin.query("INSERT INTO memberships(shop_id,user_id,role,active) VALUES($1,$2,'OWNER',true),($1,$3,'CASHIER',true)",[cleanShop,owner,witness]);
+      await admin.query("INSERT INTO catalog_products(shop_id,id,name,unit_price_minor,active,track_stock,stock_on_hand,reserved_pieces) VALUES($1,$2,'Clean PCS',100,true,true,12,0)",[cleanShop,cleanProduct]);
+      await admin.query("INSERT INTO stock_movements(shop_id,product_id,actor_user_id,kind,delta_pieces,before_pieces,after_pieces,reason) VALUES($1,$2,$3,'INITIAL',12,0,12,'Synthetic original opening')",[cleanShop,cleanProduct,owner]);
+      cleanBranch=ok(await actApi(owner,'/branches',{code:'A1',name:'Branch A'})).branchId;
+      destinationBranch=ok(await actApi(owner,'/branches',{code:'B2',name:'Branch B'})).branchId;
+      for(const br of [cleanBranch,destinationBranch])
+        ok(await actApi(owner,'/branches/'+br+'/grants/'+witness,{active:true,expectedRevision:0},key(),'PUT'));
+      from=ok(await actApi(owner,'/inventory-locations',{branchId:cleanBranch,code:'A-LOC',name:'Location A',kind:'SALEABLE'})).locationId;
+      to=ok(await actApi(owner,'/inventory-locations',{branchId:destinationBranch,code:'B-LOC',name:'Location B',kind:'SALEABLE'})).locationId;
+      for(const [loc,qty] of [[from,8],[to,4]] as const){
+        const c=ok(await actApi(owner,'/inventory-cutover/opening-counts',{productId:cleanProduct,locationId:loc,countedBase:qty,photoEvidenceDigest:sha('primary '+loc)}));
+        ok(await actApi(witness,'/inventory-cutover/opening-counts/'+c.countId+'/witness',witnessBody(qty,'independent '+loc)));
+      }
+      actEvidence={shopId:cleanShop,writerFenceConfirmed:true,authorityEpoch:1,
+        sourceEventWatermark:'placeholder-source-proof',physicalCountEvidenceDigest:'placeholder-count-proof',
+        products:[{shopId:cleanShop,productId:cleanProduct,tracked:true,legacyPhysicalBase:12,legacyReservedBase:0,
+          locationCounts:[[from,8],[to,4]].map(([locationId,countedPhysicalBase])=>({shopId:cleanShop,
+            locationId,kind:'SALEABLE',countedPhysicalBase,verified:true})),openReservations:[]}]};
+      const verified=ok(await actApi(owner,'/inventory-cutover/opening-proof',actEvidence));
+      actEvidence={...actEvidence,sourceEventWatermark:verified.sourceEventWatermark,physicalCountEvidenceDigest:verified.physicalCountEvidenceDigest};
+      assert.equal(ok(await actApi(owner,'/inventory-cutover/shadow',actEvidence)).mode,'SHADOW');
+      assert.equal((await actApi(owner,'/inventory-cutover/activate',actEvidence)).statusCode,403);
+    });
+    await pass('isolated activation rejects missing fence, wrong actor and tampered evidence without source rows',async()=>{
+      process.env.OZZYL_G16_OPENING_ACTIVATION_ENABLED='true'; // disposable process only
+      assert.equal((await actApi(witness,'/inventory-cutover/activate',actEvidence)).statusCode,403);
+      assert.equal((await actApi(owner,'/inventory-cutover/activate',{...actEvidence,sourceEventWatermark:sha('forged')})).statusCode,409);
+      await admin.query('ALTER TABLE public.catalog_products DISABLE TRIGGER g16_certified_opening_fence');
+      try{
+        const denied=await actApi(owner,'/inventory-cutover/activate',actEvidence);
+        assert.equal(denied.statusCode,409,denied.body);
+        assert.match(denied.body,/G16_ORIGINAL_WRITER_FENCE_NOT_INSTALLED/);
+      }finally{await admin.query('ALTER TABLE public.catalog_products ENABLE TRIGGER g16_certified_opening_fence');}
+      assert.equal((await admin.query('SELECT count(*)::int AS n FROM location_stock WHERE shop_id=$1',[cleanShop])).rows[0].n,0);
+    });
+    await pass('real clean opening activation is atomic, concurrent and source-linked; no second global stock entry',async()=>{
+      const idem=key();
+      const tries=await Promise.all([actApi(owner,'/inventory-cutover/activate',actEvidence,idem),
+        actApi(owner,'/inventory-cutover/activate',actEvidence)]);
+      const successes=tries.filter(r=>r.statusCode===200);
+      assert.equal(successes.length,1,tries.map(r=>r.body).join(' | '));
+      assert.equal(tries.filter(r=>r.statusCode===409).length,1);
+      assert.equal(ok(successes[0]).mode,'ACTIVE');
+      // First request may race; replay whichever exact winning key was used.
+      const winningIdem=tries[0].statusCode===200?idem:undefined;
+      if(winningIdem)assert.equal(ok(await actApi(owner,'/inventory-cutover/activate',actEvidence,winningIdem)).replayed,true);
+      const state=await admin.query(`SELECT a.mode,p.stock_on_hand::int AS global,
+        (SELECT sum(s.physical_base)::int FROM location_stock s WHERE s.shop_id=p.shop_id) AS physical,
+        (SELECT count(*)::int FROM stock_movements m WHERE m.shop_id=p.shop_id) AS original_movements,
+        (SELECT count(*)::int FROM location_stock_events e JOIN g16_opening_counts c
+          ON c.shop_id=e.shop_id AND c.id=e.source_id AND c.product_id=e.product_id AND c.location_id=e.location_id
+          JOIN g16_opening_witnesses w ON w.shop_id=c.shop_id AND w.count_id=c.id
+          WHERE e.shop_id=p.shop_id AND e.source_kind='CUTOVER'
+            AND e.delta_physical_base=c.counted_base AND c.counted_base=w.counted_base) AS witnessed_events
+        FROM catalog_products p JOIN g16_shop_authority a ON a.shop_id=p.shop_id WHERE p.shop_id=$1`,[cleanShop]);
+      assert.deepEqual(state.rows[0],{mode:'ACTIVE',global:12,physical:12,original_movements:1,witnessed_events:2});
+    });
+    await pass('actual ACTIVE original reserve-transfer-handover keeps issue branch and transit conservation',async()=>{
+      const order=ok(await actApi(owner,'/orders',{sourceLocationId:from,
+        customer:{name:'Clean opening customer',phone:'01712345678'},lines:[{description:'Clean PCS',
+          quantity:'3',unitPriceMinor:100,productId:cleanProduct,requiresDelivery:true}],
+        handoverMethod:'PICKUP_LATER',expectedDeliveryOn:'2026-12-01',initialPayments:[]}));
+      const invoiceId=order.order.invoiceId,line=order.order.lineItems[0].id;
+      const tr=ok(await actApi(witness,'/inventory-transfers',{sourceLocationId:from,destinationLocationId:to,
+        reason:'Verified branch transfer',lines:[{productId:cleanProduct,requestedBase:2}]}));
+      const trLine=(await admin.query('SELECT id FROM branch_transfer_lines WHERE shop_id=$1 AND transfer_id=$2',[cleanShop,tr.transferId])).rows[0].id;
+      const approved=ok(await actApi(owner,'/inventory-transfers/'+tr.transferId+'/approve',{expectedRevision:tr.revision,
+        lines:[{lineId:trLine,approvedBase:2}]}));
+      const dispatched=ok(await actApi(witness,'/inventory-transfers/'+tr.transferId+'/dispatch',{expectedRevision:approved.revision,
+        lines:[{lineId:trLine,dispatchBase:2}]}));
+      const transit=await admin.query(`SELECT (SELECT sum(physical_base)::int FROM location_stock WHERE shop_id=$1) AS local,
+        (SELECT sum(dispatched_base-accepted_base-quarantined_base-lost_base-return_received_base)::int FROM branch_transfer_lines WHERE shop_id=$1) AS in_transit,
+        stock_on_hand::int AS global,reserved_pieces::int AS reserved FROM catalog_products WHERE shop_id=$1`,[cleanShop]);
+      assert.deepEqual(transit.rows[0],{local:10,in_transit:2,global:12,reserved:3});
+      ok(await actApi(witness,'/inventory-transfers/'+tr.transferId+'/receipts',{expectedRevision:dispatched.revision,
+        inspectionEvidence:'Two physical pieces arrived',lines:[{lineId:trLine,acceptedBase:2,quarantinedBase:0,lostBase:0,returnedBase:0}]}));
+      ok(await actApi(owner,'/orders/'+invoiceId+'/handovers',{items:[{invoiceLineId:line,quantity:'3'}],handedOverOn:'2026-11-20'}));
+      const final=await admin.query(`SELECT p.stock_on_hand::int AS global,p.reserved_pieces::int AS reserved,
+        (SELECT sum(physical_base)::int FROM location_stock WHERE shop_id=p.shop_id) AS physical,
+        (SELECT sum(reserved_base)::int FROM location_stock WHERE shop_id=p.shop_id) AS local_reserved,
+        (SELECT issue_branch_id FROM invoices WHERE shop_id=p.shop_id AND id=$2) AS issue_branch
+        FROM catalog_products p WHERE p.shop_id=$1`,[cleanShop,invoiceId]);
+      assert.deepEqual(final.rows[0],{global:9,reserved:0,physical:9,local_reserved:0,issue_branch:cleanBranch});
+    });
+    console.log('AGENT D OPENING PG18',passes+'/'+passes,'PASS');
+  }finally{await fastify.close();}
+}catch(e){console.error('AGENT D OPENING PG18 FAIL after',passes,e);process.exitCode=1;}
+finally{const {endG16Pool}=await import('../src/branch/g16-db.js');await endG16Pool();await admin.end();}

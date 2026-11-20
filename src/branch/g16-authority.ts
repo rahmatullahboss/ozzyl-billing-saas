@@ -2,7 +2,7 @@ import type {G16Tx,G16Principal} from './g16-common.js';
 import {g16PrincipalTx,g16BranchTx,g16LocationTx,g16AuthorityTx,
   g16Fail,g16Once,g16Audit} from './g16-common.js';
 import {g16AssertCutoverEvidence,type G16CutoverEvidence} from '../../shared/g16-branch-warehouse-contract.js';
-import {g16CertifiedOpeningProofTx} from './g16-opening-certification.js';
+import {g16CertifiedOpeningProofTx,g16OpeningEpochLockTx} from './g16-opening-certification.js';
 
 export async function g16BranchesTx(tx:G16Tx,principal:G16Principal){
   await g16PrincipalTx(tx,principal);
@@ -179,6 +179,46 @@ export async function g16StockByLocationTx(tx:G16Tx,principal:G16Principal,locat
     [principal.actor.shopId,locationId]);
   return {location:{id:loc.id,code:loc.code,kind:loc.kind},stock:stock.rows};
 }
+/** Common fresh validation for SHADOW and the gated activation candidate. */
+export async function g16VerifyCanonicalCutoverTx(tx:G16Tx,shopId:string,evidence:G16CutoverEvidence){
+  // Independently verify the current canonical totals; counts are NOT
+  // accepted merely because the client provided matching numbers.
+  const canonical=await tx.query<{id:string;stock_on_hand:string;reserved_pieces:string;track_stock:boolean}>(`
+    SELECT id,stock_on_hand::text,reserved_pieces::text,track_stock
+    FROM catalog_products WHERE shop_id=$1 ORDER BY id FOR UPDATE`,
+    [shopId]);
+  if(canonical.rows.length!==evidence.products.length)g16Fail('G16_INCOMPLETE_SKU_COUNT');
+  const mapping=new Map(evidence.products.map(p=>[p.productId,p]));
+  for(const product of canonical.rows){
+    const planned=mapping.get(product.id);
+    if(!planned||planned.tracked!==product.track_stock||
+      planned.legacyPhysicalBase!==Number(product.stock_on_hand)||
+      planned.legacyReservedBase!==Number(product.reserved_pieces))
+      g16Fail('G16_LEGACY_BALANCE_CHANGED');
+  }
+  for(const product of evidence.products){
+    const open=await tx.query<{id:string;reserved_pieces:string}>(`
+      SELECT l.id,l.reserved_pieces::text FROM invoice_lines l
+      JOIN invoices i ON i.shop_id=l.shop_id AND i.id=l.invoice_id
+      WHERE l.shop_id=$1 AND l.product_id=$2 AND l.reserved_pieces>0
+        AND i.status='POSTED' ORDER BY l.id`,
+      [shopId,product.productId]);
+    if(open.rows.length!==product.openReservations.length)g16Fail('G16_RESERVATION_LINEAGE_MISSING');
+    const byLine=new Map(product.openReservations.map(r=>[r.invoiceLineId,r]));
+    for(const line of open.rows){
+      if(!byLine.has(line.id)||byLine.get(line.id)?.reservedBase!==Number(line.reserved_pieces))
+        g16Fail('G16_RESERVED_LINE_INCONSISTENT');
+    }
+    for(const loc of product.locationCounts){
+      const exists=await tx.query<{kind:string}>(`SELECT kind FROM inventory_locations
+        WHERE shop_id=$1 AND id=$2 AND active=true FOR SHARE`,
+        [shopId,loc.locationId]);
+      if(exists.rows[0]?.kind!==loc.kind)g16Fail('G16_UNVERIFIED_LOCATION');
+    }
+  }
+  return canonical.rows;
+}
+
 /**
  * Owner-submitted physical counts only stage a SHADOW. Legacy writers do not
  * all acquire the G16 epoch fence yet, so ACTIVE cutover is intentionally
@@ -190,45 +230,12 @@ export async function g16StageCutoverTx(tx:G16Tx,principal:G16Principal,key:stri
   return g16Once(tx,principal,'G16_SHADOW_COUNT',key,evidence,async()=>{
     if(evidence.shopId!==principal.actor.shopId)g16Fail('G16_CROSS_SHOP_CUTOVER');
     const verified=g16AssertCutoverEvidence(evidence);
+    await g16OpeningEpochLockTx(tx,principal.actor.shopId);
     const authority=await tx.query<{mode:string;epoch:string}>(`
       SELECT mode,epoch::text FROM g16_shop_authority WHERE shop_id=$1 FOR UPDATE`,
       [principal.actor.shopId]);
     if(authority.rows[0]?.mode==='ACTIVE')g16Fail('G16_ALREADY_ACTIVE');
-    // Independently verify the current canonical totals; counts are NOT
-    // accepted merely because the client provided matching numbers.
-    const canonical=await tx.query<{id:string;stock_on_hand:string;reserved_pieces:string;track_stock:boolean}>(`
-      SELECT id,stock_on_hand::text,reserved_pieces::text,track_stock
-      FROM catalog_products WHERE shop_id=$1 ORDER BY id FOR UPDATE`,
-      [principal.actor.shopId]);
-    if(canonical.rows.length!==evidence.products.length)g16Fail('G16_INCOMPLETE_SKU_COUNT');
-    const mapping=new Map(evidence.products.map(p=>[p.productId,p]));
-    for(const product of canonical.rows){
-      const planned=mapping.get(product.id);
-      if(!planned||planned.tracked!==product.track_stock||
-        planned.legacyPhysicalBase!==Number(product.stock_on_hand)||
-        planned.legacyReservedBase!==Number(product.reserved_pieces))
-        g16Fail('G16_LEGACY_BALANCE_CHANGED');
-    }
-    for(const product of evidence.products){
-      const open=await tx.query<{id:string;reserved_pieces:string}>(`
-        SELECT l.id,l.reserved_pieces::text FROM invoice_lines l
-        JOIN invoices i ON i.shop_id=l.shop_id AND i.id=l.invoice_id
-        WHERE l.shop_id=$1 AND l.product_id=$2 AND l.reserved_pieces>0
-          AND i.status='POSTED' ORDER BY l.id`,
-        [principal.actor.shopId,product.productId]);
-      if(open.rows.length!==product.openReservations.length)g16Fail('G16_RESERVATION_LINEAGE_MISSING');
-      const byLine=new Map(product.openReservations.map(r=>[r.invoiceLineId,r]));
-      for(const line of open.rows){
-        if(!byLine.has(line.id)||byLine.get(line.id)?.reservedBase!==Number(line.reserved_pieces))
-          g16Fail('G16_RESERVED_LINE_INCONSISTENT');
-      }
-      for(const loc of product.locationCounts){
-        const exists=await tx.query<{kind:string}>(`SELECT kind FROM inventory_locations
-          WHERE shop_id=$1 AND id=$2 AND active=true FOR SHARE`,
-          [principal.actor.shopId,loc.locationId]);
-        if(exists.rows[0]?.kind!==loc.kind)g16Fail('G16_UNVERIFIED_LOCATION');
-      }
-    }
+    await g16VerifyCanonicalCutoverTx(tx,principal.actor.shopId,evidence);
     // A browser checkbox and owner-supplied SHA are not independent evidence.
     // Require a second, currently authorized physical witness and verify all
     // original stock movements again under the locked canonical SKU rows.

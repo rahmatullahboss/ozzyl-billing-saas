@@ -11,6 +11,12 @@ const loc='33333333-3333-4333-8333-333333333333';
 const owner='44444444-4444-4444-8444-444444444444';
 const witness='55555555-5555-4555-8555-555555555555';
 const event='66666666-6666-4666-8666-666666666666';
+const invoice='88888888-8888-4888-8888-888888888888';
+const reservationRow={invoice_line_id:event,invoice_id:invoice,source_location_id:loc,
+  line_location_id:loc,reserved_base:'2',source_reserved:'2',branch_matches:true,
+  provenance_digest:createHash('md5').update([shop,invoice,event,loc,'4'].join(':')).digest('hex'),
+  reserve_events:'1',reserve_base:'4',reserve_source_valid:true,release_events:'0',
+  handed_base:'2',handover_source_valid:true};
 const sha=(value:string)=>createHash('sha256').update(value).digest('hex');
 const movement={id:event,kind:'INITIAL',delta:'10',before:'0',after:'10'};
 const fingerprint=sha(shop+'|'+product+'|'+JSON.stringify([event,'INITIAL','10','0','10'])+'\n');
@@ -24,19 +30,22 @@ const evidence:G16CutoverEvidence={
       countedPhysicalBase:10,verified:true}],openReservations:[]}]
 };
 function fixture(override:{missingWitness?:boolean;revoked?:boolean;wrongLedger?:boolean;
-  drift?:boolean;wrongLocation?:boolean;revokedPrimary?:boolean}={}){
+  drift?:boolean;wrongLocation?:boolean;revokedPrimary?:boolean;wrongWitnessCount?:boolean;
+  originalReservation?:Partial<typeof reservationRow>}={}){
   const count={id:'77777777-7777-4777-8777-777777777777',
     shop_id:shop,product_id:product,location_id:loc,
     authority_epoch:'1',counted_base:'10',location_kind:override.wrongLocation?'QUARANTINE':'SALEABLE',
-    legacy_physical_base:'10',legacy_reserved_base:'0',source_ledger_digest:fingerprint,
+    legacy_physical_base:'10',legacy_reserved_base:override.originalReservation?'2':'0',source_ledger_digest:fingerprint,
     photo_evidence_digest:sha('first independent count photo'),
     primary_actor_user_id:owner,witness_actor_user_id:override.missingWitness?null:witness,
-    witness_evidence_digest:override.missingWitness?null:sha('second independent physical witness')};
+    witness_evidence_digest:override.missingWitness?null:sha('second independent physical witness'),
+    witness_counted_base:override.missingWitness?null:override.wrongWitnessCount?'9':'10'};
   const logs:string[]=[];
   const tx={async query(sql:string,params:unknown[]=[]){
     logs.push(sql);
     if(sql.includes('FROM g16_opening_counts c'))return {rows:[count],rowCount:1};
-    if(sql.includes('FROM line_location_reservations'))return {rows:[],rowCount:0};
+    if(sql.includes('LEFT JOIN line_location_reservations'))return override.originalReservation?
+      {rows:[{...reservationRow,...override.originalReservation}],rowCount:1}:{rows:[],rowCount:0};
     if(sql.includes('g16_assert_opening_participant')){
       const participant=params[1];
       if(override.revoked||(override.revokedPrimary&&participant===owner))
@@ -44,7 +53,7 @@ function fixture(override:{missingWitness?:boolean;revoked?:boolean;wrongLedger?
       return {rows:[{g16_assert_opening_participant:true}],rowCount:1};
     }
     if(sql.includes('FROM catalog_products'))return {rows:[
-      {stock_on_hand:override.drift?'9':'10',reserved_pieces:'0',track_stock:true}],rowCount:1};
+      {stock_on_hand:override.drift?'9':'10',reserved_pieces:override.originalReservation?'2':'0',track_stock:true}],rowCount:1};
     if(sql.includes('FROM stock_movements'))return {rows:[
       override.wrongLedger?{...movement,delta:'9'}:movement],rowCount:1};
     throw Error('Unexpected query '+sql);
@@ -62,6 +71,11 @@ test('Opening proof derives original-source watermark and count root from immuta
 });
 test('Opening proof rejects owner checkbox without independently witnessed count',async()=>{
   const {tx}=fixture({missingWitness:true});
+  await assert.rejects(()=>g16CertifiedOpeningProofTx(tx,shop,1,evidence),
+    /G16_OPENING_UNVERIFIED_COUNT/);
+});
+test('Opening proof rejects a persisted witness with a different count',async()=>{
+  const {tx}=fixture({wrongWitnessCount:true});
   await assert.rejects(()=>g16CertifiedOpeningProofTx(tx,shop,1,evidence),
     /G16_OPENING_UNVERIFIED_COUNT/);
 });
@@ -97,6 +111,34 @@ test('Opening proof rejects unproven existing reserved invoice source',async()=>
   await assert.rejects(()=>g16CertifiedOpeningProofTx(tx,shop,1,reserved),
     /G16_OPENING_ORIGINAL_RESERVATION_MISSING/);
 });
+const reservedEvidence={...evidence,products:[{...evidence.products[0],
+  legacyReservedBase:2,openReservations:[{invoiceLineId:event,locationId:loc,
+    reservedBase:2,originalSourceVerified:true}]}]};
+test('Opening proof accepts exact original reservation less original physical handover',async()=>{
+  const {tx}=fixture({originalReservation:{}});
+  assert.equal((await g16CertifiedOpeningProofTx(tx,shop,1,reservedEvidence)).certifiedLocations,1);
+});
+test('Opening proof rejects omitted outstanding original lines',async()=>{
+  const {tx}=fixture({originalReservation:{}});
+  await assert.rejects(()=>g16CertifiedOpeningProofTx(tx,shop,1,evidence),
+    /G16_OPENING_ORIGINAL_RESERVATION_MISSING/);
+});
+for(const [label,patch] of [
+  ['arbitrary claim digest',{provenance_digest:'fabricated-digest'}],
+  ['wrong original location',{line_location_id:product}],
+  ['wrong original branch',{branch_matches:false}],
+  ['missing original reserve event',{reserve_events:'0'}],
+  ['wrong original reserve location',{reserve_source_valid:false}],
+  ['released reservation',{release_events:'1'}],
+  ['unlinked original handover',{handover_source_valid:false}],
+  ['incorrect handover quantity',{handed_base:'1'}]
+] as const){
+  test('Opening proof rejects '+label,async()=>{
+    const {tx}=fixture({originalReservation:patch});
+    await assert.rejects(()=>g16CertifiedOpeningProofTx(tx,shop,1,reservedEvidence),
+      /G16_OPENING_ORIGINAL_RESERVATION_MISMATCH/);
+  });
+}
 test('Opening proof rejects a missing location count',async()=>{
   const {tx}=fixture();
   const incomplete={...evidence,products:[{...evidence.products[0],locationCounts:[]}]};
