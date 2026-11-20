@@ -410,7 +410,10 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
              if(input.physicalPack){
                await capturePhysicalSerialPackReceiptTx(
                  tx,shopId,line.product_id,received.rows[0].id,
-                 input.serialNumbers??[],input.physicalPack,actor.id);
+                 input.serialNumbers??[],input.physicalPack,actor.id,
+                  g16&&g16SessionHash?{
+                    sessionHash:g16SessionHash,authorityEpoch:g16.authorityEpoch
+                  }:undefined);
              }
           }catch(e){
             if(e instanceof SerialIntegrityError)fail(409,e.code,e.message);

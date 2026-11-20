@@ -12,6 +12,10 @@ const shop=randomUUID(),product=randomUUID(),location=randomUUID(),
   box=randomUUID(),unitA=randomUUID(),unitB=randomUUID();
 const actor={id:owner,shopId:shop,role:'OWNER' as const};
 const serials=['IMEI-P0-ALPHA','IMEI-P0-BETA'];
+const auth={sessionHash:'f'.repeat(64),authorityEpoch:'1'};
+const loosePack:ExplicitSerialPackReceipt={
+  locationId:location,cartons:[],boxes:[],looseSerialNumbers:[...serials]
+};
 const originalPack:ExplicitSerialPackReceipt={
   locationId:location,cartons:[{id:carton,boxes:[{id:box,serialNumbers:[...serials]}]}],
   boxes:[],looseSerialNumbers:[]
@@ -68,6 +72,10 @@ class StubTx{
       return rows(this.snapshot.containers.map(x=>({...x})));
     if(sql.includes('FROM electronics_serial_pack_memberships m')&&sql.includes('FOR UPDATE'))
       return rows(this.snapshot.pieces.map(x=>({...x})));
+    if(sql.includes('public.electronics_pack_post_original_loose_grn')){
+      this.writes.push('RESTRICTED_GRN');
+      return rows([{event_id:args[7]}]);
+    }
     if(sql.includes('INSERT INTO electronics_serial_pack_events')){
       this.writes.push('EVENT');
       return rows([]);
@@ -105,13 +113,22 @@ const withFlag=async(fn:()=>Promise<void>)=>{
     else process.env.OZZYL_SERIAL_PACK_PERSISTENCE_ENABLED=prior;
   }
 };
-test('exact real GRN serials persist carton, box and two original unit IDs without stock writer',async()=>{
+test('exact loose GRN serials use only restricted original-source SQL, not direct metadata DML',async()=>{
   await withFlag(async()=>{
     const tx=new StubTx();tx.g16Active=true;
-    const response=await capturePhysicalSerialPackReceiptTx(tx as never,shop,product,receipt,serials,originalPack,owner);
-    assert.equal(response.containers,2);
+    const response=await capturePhysicalSerialPackReceiptTx(tx as never,shop,product,receipt,serials,loosePack,owner,auth);
+    assert.equal(response.containers,0);
     assert.equal(response.pieces,2);
-    assert.deepEqual(tx.writes,['EVENT','CONTAINER','CONTAINER','MEMBERSHIP','MEMBERSHIP']);
+    assert.deepEqual(tx.writes,['RESTRICTED_GRN']);
+  });
+});
+test('sealed GRN remains blocked without separately reviewed container writer',async()=>{
+  await withFlag(async()=>{
+    const tx=new StubTx();tx.g16Active=true;
+    await assert.rejects(capturePhysicalSerialPackReceiptTx(
+      tx as never,shop,product,receipt,serials,originalPack,owner,auth),
+      /SERIAL_PACK_SEALED_WRITER_NOT_CERTIFIED/);
+    assert.deepEqual(tx.writes,[]);
   });
 });
 test('a missing / foreign / duplicated physical IMEI fails before any write',async()=>{
@@ -121,11 +138,11 @@ test('a missing / foreign / duplicated physical IMEI fails before any write',asy
       {...originalPack,cartons:[{id:carton,boxes:[{id:box,serialNumbers:['OTHER-IMEI',serials[1]]}]}]}
     ]){
       const tx=new StubTx();tx.g16Active=true;
-      await assert.rejects(capturePhysicalSerialPackReceiptTx(tx as never,shop,product,receipt,serials,bad,owner));
+      await assert.rejects(capturePhysicalSerialPackReceiptTx(tx as never,shop,product,receipt,serials,{...bad,cartons:[],boxes:[],looseSerialNumbers:bad.cartons[0].boxes[0].serialNumbers},owner,auth));
       assert.equal(tx.writes.length,0);
     }
     const tx=new StubTx();tx.g16Active=true;tx.locationActive=false;
-    await assert.rejects(capturePhysicalSerialPackReceiptTx(tx as never,shop,product,receipt,serials,originalPack,owner),
+    await assert.rejects(capturePhysicalSerialPackReceiptTx(tx as never,shop,product,receipt,serials,loosePack,owner,auth),
       /SERIAL_PACK_LOCATION_NOT_ACTIVE/);
     assert.equal(tx.writes.length,0);
   });

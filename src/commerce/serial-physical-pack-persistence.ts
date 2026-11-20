@@ -97,12 +97,19 @@ async function refuseUnsupportedG16(tx:Tx,shopId:string,locationId:string){
  */
 export async function capturePhysicalSerialPackReceiptTx(
   tx:Tx,shopId:string,productId:string,receiptLineId:string,
-  originalSerials:readonly string[],pack:ExplicitSerialPackReceipt,actorId:string
+  originalSerials:readonly string[],pack:ExplicitSerialPackReceipt,actorId:string,
+  authorization?:{sessionHash:string;authorityEpoch:string}
 ):Promise<{eventId:string;containers:number;pieces:number}>{
   if(!enabled())fail('SERIAL_PACK_PERSISTENCE_DISABLED');
+  if(!authorization?.sessionHash||!authorization.authorityEpoch)
+    fail('SERIAL_PACK_TRUSTED_WRITER_REQUIRED');
   scope(shopId,productId,pack.locationId);ensureUuid(receiptLineId);
   if(!Array.isArray(pack.cartons)||!Array.isArray(pack.boxes)||
     !Array.isArray(pack.looseSerialNumbers))fail('SERIAL_PACK_EXPLICIT_MAPPING_REQUIRED');
+  // Sec-P0: until a separately approved container/OPEN executor exists, the
+  // original GRN may bind only explicit LOOSE pieces to verified source.
+  if(pack.cartons.length||pack.boxes.length)
+    fail('SERIAL_PACK_SEALED_WRITER_NOT_CERTIFIED');
   const source=await tx.query<{received_base_units:string}>(`
     SELECT received_base_units::text FROM purchase_receipt_lines
     WHERE shop_id=$1 AND id=$2 AND product_id=$3`,
@@ -168,37 +175,29 @@ export async function capturePhysicalSerialPackReceiptTx(
   };
   assertSerialPackSnapshot(snapshot);
   const eventId=randomUUID();
-  const key='grn:'+receiptLineId;
   const hash=digest({shopId,productId,receiptLineId,pack});
-  await tx.query(`
-    INSERT INTO electronics_serial_pack_events
-      (shop_id,id,product_id,actor_user_id,kind,idempotency_key,request_hash,
-       receipt_line_id,before_state,after_state,affected_container_ids,affected_unit_ids)
-    VALUES($1,$2,$3,$4,'GRN',$5,$6,$7,'{}'::jsonb,$8::jsonb,$9::uuid[],$10::uuid[])`,
-    [shopId,eventId,productId,actorId,key,hash,receiptLineId,
-      JSON.stringify(snapshot),containers.map(c=>c.id),
-      snapshot.pieces.map(p=>p.unitId)]);
-  for(const c of containers){
-    const result=await tx.query(`
-      INSERT INTO electronics_serial_pack_containers
-      (shop_id,id,product_id,receipt_line_id,location_id,batch_key,expiry_date,
-        kind,state,capacity,parent_carton_id,last_event_id)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
-      [shopId,c.id,productId,receiptLineId,pack.locationId,batch,expiry,
-        c.kind,c.state,c.capacity,c.parentCartonId,eventId]);
-    if(result.rowCount!==1)fail('SERIAL_PACK_CONTAINER_INSERT_FAILED');
+  // The generic app database role has SELECT-only provenance access. The
+  // restricted NOLOGIN executor independently rechecks the genuine original
+  // GRN, exact session, current transaction ID, serial units and location.
+  try{
+    const posted=await tx.query<{event_id:string}>(`
+      SELECT public.electronics_pack_post_original_loose_grn(
+        $1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::text,
+        $7::bigint,$8::uuid,$9::text,$10::jsonb) AS event_id`,
+      [shopId,productId,receiptLineId,pack.locationId,actorId,
+        authorization!.sessionHash,authorization!.authorityEpoch,eventId,
+        hash,JSON.stringify(snapshot)]);
+    if(posted.rows[0]?.event_id!==eventId)fail('SERIAL_PACK_TRUSTED_POST_MISSING');
+  }catch(error){
+    const e=error as {code?:string;message?:string};
+    if(e instanceof SerialIntegrityError)throw e;
+    if(e.code==='42883')fail('SERIAL_PACK_TRUSTED_WRITER_REQUIRED');
+    if(e.code==='42501')fail('SERIAL_PACK_TRUSTED_WRITER_DENIED');
+    if(e.code==='23505'||e.code==='23514')
+      fail('SERIAL_PACK_TRUSTED_SOURCE_CONFLICT');
+    throw error;
   }
-  for(const p of snapshot.pieces){
-    const result=await tx.query(`
-      INSERT INTO electronics_serial_pack_memberships
-      (shop_id,unit_id,product_id,receipt_line_id,location_id,batch_key,expiry_date,
-       box_id,last_event_id)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING unit_id`,
-      [shopId,p.unitId,productId,receiptLineId,pack.locationId,batch,expiry,
-       p.boxId,eventId]);
-    if(result.rowCount!==1)fail('SERIAL_PACK_PIECE_INSERT_FAILED');
-  }
-  return {eventId,containers:containers.length,pieces:snapshot.pieces.length};
+  return {eventId,containers:0,pieces:snapshot.pieces.length};
 }
 
 export async function loadPhysicalSerialPackSnapshotTx(
