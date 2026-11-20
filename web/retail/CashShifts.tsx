@@ -3,10 +3,11 @@ import {RefreshCw,UnlockKeyhole,LockKeyhole,Wallet,PlusCircle,MinusCircle} from 
 import {takaToMinor,formatBDT} from '../../src/money.js';
 import './cash-shifts.css';
 import CashRefundPayout from './CashRefundPayout.js';
+import {verifyShiftMutation,type ShiftPending} from './cash-shift-operation.js';
 import {useLanguage,getStoredLanguage,translate,type AppLanguage} from '../i18n.js';
 
 type ShiftRow={
-  id:string;cashierUserId:string;status:'OPEN'|'CLOSED';openedAt:string;closedAt:string|null;
+  id:string;cashierUserId:string;branchId?:string|null;status:'OPEN'|'CLOSED';openedAt:string;closedAt:string|null;
   openingFloatMinor:string;countedCashMinor:string|null;expectedCashMinor:string|null;varianceMinor:string|null;
 };
 type Shift=ShiftRow&{collectedCashMinor:string;cashRefundsMinor:string;cashPaidOutMinor:string;
@@ -15,7 +16,6 @@ type Event={id:string;kind:string;amountMinor:string;recordedAt:string;reason:st
   reference:string|null;actorUserId:string;invoicePaymentId:string|null};
 type Detail={shift:Shift|null;events:Event[];g16Active?:boolean};
 type BranchOption={id:string;name:string;code:string;active:boolean};
-type Pending={path:string;body:unknown;key:string;tag:string};
 const money=(minor:string|null)=>formatBDT(Number(minor??'0'));
 const unit=(raw:string)=>String(takaToMinor(raw.trim()));
 const date=(raw:string,language:AppLanguage)=>new Date(raw).toLocaleString(language==='bn'?'bn-BD':'en-BD',{timeZone:'Asia/Dhaka',dateStyle:'medium',timeStyle:'short'});
@@ -48,7 +48,8 @@ export default function CashShifts({shopId,active,owner}:{shopId:string;active:b
   const [movementAmount,setMovementAmount]=useState('');
   const [movementReason,setMovementReason]=useState('');
   const [movementReference,setMovementReference]=useState('');
-  const pending=useRef<Pending|null>(null);
+  const pending=useRef<ShiftPending|null>(null);
+  const [ready,setReady]=useState(false);
   // React busy state is not synchronous: guard same-tick duplicate submissions.
   const inFlight=useRef(false);
   const reload=useCallback(async()=>{
@@ -63,13 +64,12 @@ export default function CashShifts({shopId,active,owner}:{shopId:string;active:b
       :[];
     setShiftBranches(availableBranches);
     setOpeningBranch(previous=>availableBranches.some(branch=>branch.id===previous)?previous:'');
-    setCurrent(now);setHistory(list.shifts);
-    // A selected historic row may have closed since last refresh; re-read it.
-    setSelected(previous=>previous);
+    if(typeof now.g16Active!=='boolean')throw Error('Cash shift authority is unavailable.');
+    setCurrent(now);setHistory(list.shifts);setReady(true);
   },[base,shopId]);
   useEffect(()=>{
     let activeEffect=true;
-    setCurrent({shift:null,events:[]});setSelected(null);setHistory([]);
+    setReady(false);setCurrent({shift:null,events:[]});setSelected(null);setHistory([]);
     void reload().catch(e=>{if(activeEffect)setError((e as Error).message);});
     return()=>{activeEffect=false;pending.current=null;};
   },[reload]);
@@ -81,14 +81,15 @@ export default function CashShifts({shopId,active,owner}:{shopId:string;active:b
     catch(e){setError((e as Error).message);}
     finally{inFlight.current=false;setBusy(false);}
   }
-  async function commit(tag:string,path:string,body:unknown):Promise<void>{
+  async function commit(tag:ShiftPending['tag'],path:string,body:unknown,shiftId?:string):Promise<void>{
     const existing=pending.current;
-    const entry=existing??{tag,path,body,key:crypto.randomUUID()};
+    const entry=existing??{tag,path,body,shiftId,key:crypto.randomUUID()};
     if(existing&&(existing.tag!==tag||existing.path!==path))
       throw Error(t('shift.uncertain'));
     pending.current=entry;
     try{
-      await request(path,'POST',entry.body,entry.key);
+      const result=await request<unknown>(entry.path,'POST',entry.body,entry.key);
+      verifyShiftMutation(entry,result);
       pending.current=null;
     }catch(e){
       const status=(e as {status?:number}).status;
@@ -98,6 +99,7 @@ export default function CashShifts({shopId,active,owner}:{shopId:string;active:b
   }
   const detail=selected??current;
   async function view(id:string){
+    if(pending.current)return;
     await run(async()=>{setSelected(await request<Detail>(base+'/'+id));});
   }
   async function afterSave(message:string,shiftId?:string){
@@ -105,8 +107,21 @@ export default function CashShifts({shopId,active,owner}:{shopId:string;active:b
     if(shiftId)setSelected(await request<Detail>(base+'/'+shiftId));
     setNotice(message);
   }
+  function retryPending(){
+    const entry=pending.current;
+    if(!entry||!active)return;
+    void run(async()=>{
+      await commit(entry.tag,entry.path,entry.body,entry.shiftId);
+      if(entry.tag==='OPEN'){setOpeningFloat('0');setSelected(null);}
+      if(entry.tag==='CLOSE'){setCounted('');setClosingNote('');}
+      if(entry.tag==='ADJUST'){setMovementAmount('');setMovementReason('');setMovementReference('');}
+      await afterSave(t(entry.tag==='OPEN'?'shift.opened':entry.tag==='CLOSE'?'shift.closed':'shift.adjusted'),entry.shiftId);
+    });
+  }
+  const locked=!!pending.current;
   function open(e:React.FormEvent){
     e.preventDefault();
+    if(!ready||locked||!active)return;
     void run(async()=>{
       if(current.g16Active&&!openingBranch)throw Error('G16_SHIFT_BRANCH_REQUIRED');
       await commit('OPEN',base+'/open',{openingFloatMinor:unit(openingFloat),
@@ -118,19 +133,21 @@ export default function CashShifts({shopId,active,owner}:{shopId:string;active:b
   }
   function close(e:React.FormEvent,shift:Shift){
     e.preventDefault();
+    if(locked||!ready||!active)return;
     void run(async()=>{
       await commit('CLOSE',base+'/'+shift.id+'/close',
-        {countedCashMinor:unit(counted),closingNote:closingNote.trim()});
+        {countedCashMinor:unit(counted),closingNote:closingNote.trim()},shift.id);
       setCounted('');setClosingNote('');
       await afterSave(t('shift.closed'),shift.id);
     });
   }
   function adjust(e:React.FormEvent,shift:Shift){
     e.preventDefault();
+    if(locked||!ready||!active)return;
     void run(async()=>{
       await commit('ADJUST',base+'/'+shift.id+'/adjustments',
         {kind:movementKind,amountMinor:unit(movementAmount),
-          reason:movementReason.trim(),reference:movementReference.trim()||null});
+          reason:movementReason.trim(),reference:movementReference.trim()||null},shift.id);
       setMovementAmount('');setMovementReason('');setMovementReference('');
       await afterSave(t('shift.adjusted'),shift.id);
     });
@@ -148,13 +165,15 @@ export default function CashShifts({shopId,active,owner}:{shopId:string;active:b
     {error&&<p role="alert" className="alert error">{error}</p>}
     {notice&&<p role="status" className="alert success">{notice}</p>}
     <p className="cash-shift-note">{t('shift.policy')}</p>
-    {!current.shift&&<form className="panel cash-shift-form" onSubmit={open}>
+    {locked&&<div className="panel" role="status"><p>{t('shift.uncertain')}</p><button type="button" className="primary" aria-label="Retry original cash shift operation" disabled={busy||!active} onClick={retryPending}>{language==='bn'?'একই অনুরোধ আবার চেষ্টা করুন':'Retry original request'}</button></div>}
+    {!ready&&!error&&<p role="status">{language==='bn'?'শিফটের তথ্য যাচাই হচ্ছে…':'Verifying shift authority…'}</p>}
+    {ready&&!current.shift&&!locked&&<form className="panel cash-shift-form" onSubmit={open}>
       <h2><UnlockKeyhole size={19}/>{t('shift.openTitle')}</h2>
-      {current.g16Active&&<label>শাখা (Branch)
+      {current.g16Active&&<label>{language==='bn'?'শাখা':'Branch'}
         <select aria-label="Shift branch" required value={openingBranch}
           disabled={!active||busy||!!pending.current}
           onChange={e=>setOpeningBranch(e.target.value)}>
-          <option value="">শাখা নির্বাচন করুন</option>
+          <option value="">{language==='bn'?'শাখা নির্বাচন করুন':'Select branch'}</option>
           {shiftBranches.map(branch=><option key={branch.id} value={branch.id}>{branch.code} — {branch.name}</option>)}
         </select>
       </label>}
@@ -168,7 +187,7 @@ export default function CashShifts({shopId,active,owner}:{shopId:string;active:b
     {detail.shift&&<div className="panel cash-shift-details">
       <div className="cash-shift-head">
         <div><h2>{t(detail.shift.status==='OPEN'?'shift.openStatus':'shift.closeStatus')}</h2>
-          <small>{t('shift.started')}: {date(detail.shift.openedAt,language)} · {t('shift.cashier')} {detail.shift.cashierUserId.slice(0,8)}</small></div>
+          <small>{t('shift.started')}: {date(detail.shift.openedAt,language)} · {t('shift.cashier')} {detail.shift.cashierUserId.slice(0,8)}</small>{detail.shift.branchId&&<small aria-label="Shift branch identity">{language==='bn'?'শাখা: ':'Branch: '}{shiftBranches.find(b=>b.id===detail.shift!.branchId)?.name??detail.shift.branchId}</small>}</div>
         <span className="cash-shift-status">{t(detail.shift.status==='OPEN'?'shift.openStatus':'shift.closeStatus')}</span>
       </div>
       <div className="cash-shift-metrics">
@@ -182,7 +201,7 @@ export default function CashShifts({shopId,active,owner}:{shopId:string;active:b
         {detail.shift.status==='CLOSED'&&<div><small>{t('shift.variance')}</small><strong>{money(detail.shift.varianceMinor)}</strong></div>}
       </div>
       {detail.shift.status==='CLOSED'&&<p className="cash-shift-note">{t('shift.closeNote')}: {detail.shift.closingNote}</p>}
-      {detail.shift.status==='OPEN'&&<div className="cash-shift-actions">
+      {ready&&!locked&&detail.shift.status==='OPEN'&&<div className="cash-shift-actions">
         {owner&&<form className="cash-shift-form" onSubmit={e=>adjust(e,detail.shift!)}>
           <h3>{t('shift.movementTitle')}</h3>
           <label>{t('shift.kind')}<select aria-label="Cash Drawer Movement Kind" disabled={busy||!active||!!pending.current}
@@ -229,10 +248,10 @@ export default function CashShifts({shopId,active,owner}:{shopId:string;active:b
       {detail.events.length===100&&<p className="cash-shift-note">{t('shift.eventsLimit')}</p>}
     </div>}
     <div className="panel cash-shift-history"><h2>{t('shift.recent')}</h2>
-      {history.map(s=><button className="cash-shift-history-row" type="button" key={s.id} disabled={busy}
+      {history.map(s=><button className="cash-shift-history-row" type="button" key={s.id} disabled={busy||locked}
         onClick={()=>void view(s.id)}>
         <span><strong>{t(s.status==='OPEN'?'shift.openHistory':'shift.closedHistory')}</strong>
-          <small>{date(s.openedAt,language)} · {t('shift.cashier')} {s.cashierUserId.slice(0,8)}</small></span>
+          <small>{date(s.openedAt,language)} · {t('shift.cashier')} {s.cashierUserId.slice(0,8)}{s.branchId?' · '+(shiftBranches.find(b=>b.id===s.branchId)?.name??s.branchId):''}</small></span>
         <span>{s.status==='CLOSED'?t('shift.variance')+': '+money(s.varianceMinor):t('shift.view')}</span>
       </button>)}
       {!history.length&&<p>{t('shift.none')}</p>}
