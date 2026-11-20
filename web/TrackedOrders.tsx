@@ -3,9 +3,10 @@ import React,{useEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import {ArrowLeft,Check,ClipboardList,Download,PackageCheck,Printer,RefreshCw,Search,Wallet} from 'lucide-react';
 import {formatBDT,takaToMinor} from '../src/money.js';
-import type {OrderPaymentMethod,TrackedOrderDto,TrackedOrderHandoverInput} from '../shared/order-delivery-contract.js';
+import type {OrderPaymentMethod,OrderPaymentInput,TrackedOrderDto,TrackedOrderHandoverInput} from '../shared/order-delivery-contract.js';
 import {
   cancelTrackedOrder,collectTrackedPayment,dhakaDate,getOrderSummary,getTrackedOrder,
+  buildCollectionPayment,getCollectionContext,type CollectionContext,
   handoverTrackedOrder,listTrackedOrders,newOrderKey,getSavedOrderPaper,OrderRequestError,readyTrackedOrder,
   trackedReturnAvailability,trackedPartialAvailability,trackedQuantityMilli,quantityFromMilli,type TrackedReturnRecord,type CreateOrderReply,type TrackedOrderDetailResponse,type TrackedOrderFinancialSummary,type TrackedOrderListResponse,type OrderAttentionFilter
 } from './order-delivery-api.js';
@@ -50,6 +51,19 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
   const [error,setError]=useState(''),[notice,setNotice]=useState('');
   const [paymentAmount,setPaymentAmount]=useState(''),[paymentMethod,setPaymentMethod]=useState<OrderPaymentMethod>('CASH');
   const [reference,setReference]=useState('');
+  const [handoverPayment,setHandoverPayment]=useState('');
+  const [collection,setCollection]=useState<CollectionContext|null>(null);
+  const [collectionBranch,setCollectionBranch]=useState('');
+  const [collectionError,setCollectionError]=useState(''),[collectionRefresh,setCollectionRefresh]=useState(0);
+  const g16Ui=import.meta.env.VITE_G16_BRANCH_UI_ENABLED==='true';
+  useEffect(()=>{
+    setCollection(null);setCollectionBranch('');setCollectionError('');
+    if(!g16Ui||role!=='OWNER')return;
+    let cancelled=false;
+    void getCollectionContext(shopId).then(value=>{if(!cancelled)setCollection(value);})
+      .catch(e=>{if(!cancelled)setCollectionError((e as Error).message);});
+    return()=>{cancelled=true;};
+  },[shopId,role,g16Ui,collectionRefresh]);
   const [recipient,setRecipient]=useState('');
   const [quantities,setQuantities]=useState<Record<string,string>>({});
   const [serialByLine,setSerialByLine]=useState<Record<string,string[]>>({});
@@ -80,7 +94,7 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
     setLoading(true);setError('');setNotice('');
     try{
       const detail=await getTrackedOrder(shopId,id);
-      setReturnBlockedId(null);setSelected(detail);setPaymentAmount('');setReference('');setRecipient(detail.order.customerName);
+      setReturnBlockedId(null);setSelected(detail);setPaymentAmount('');setReference('');setHandoverPayment('');setRecipient(detail.order.customerName);
       setSerialByLine({});
       setQuantities(Object.fromEntries(detail.order.lineItems.filter(l=>l.requiresDelivery).map(l=>[l.id,numberText(remaining(l))])));
     }catch(e){setError((e as Error).message);}
@@ -95,8 +109,7 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
     try{
       let detail:CreateOrderReply;
       if(pending.kind==='payment'){
-        const b=pending.body as {amountMinor:number;method:OrderPaymentMethod;reference:string};
-        detail=await collectTrackedPayment(shopId,pending.orderId,b.amountMinor,b.method,b.reference,pending.key);
+        detail=await collectTrackedPayment(shopId,pending.orderId,pending.body as OrderPaymentInput,pending.key);
       }else if(pending.kind==='handover'){
         detail=await handoverTrackedOrder(shopId,pending.orderId,pending.body as TrackedOrderHandoverInput,pending.key);
       }else if(pending.kind==='ready'){
@@ -105,7 +118,7 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
         detail=await cancelTrackedOrder(shopId,pending.orderId,(pending.body as {reason:string}).reason,pending.key);
       }
       setSelected(detail);
-      setPaymentAmount('');setReference('');
+      setPaymentAmount('');setReference('');setHandoverPayment('');setSerialByLine({});
       setQuantities(Object.fromEntries(detail.order.lineItems.filter(l=>l.requiresDelivery).map(l=>[l.id,numberText(remaining(l))])));
       const mode=pending.kind==='payment'?'payment':pending.kind==='handover'?'handover':null;
       // Use the actual committed event ID, never assume the last ordered row
@@ -116,20 +129,27 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
       setNotice(pending.kind==='payment'?'টাকা গ্রহণ করা হয়েছে। রসিদ প্রিন্ট করতে পারবেন।':pending.kind==='handover'?'পণ্য হস্তান্তর হয়েছে, স্টক সমন্বয় হয়েছে।':pending.kind==='ready'?'পণ্য প্রস্তুত হিসেবে চিহ্নিত।':'অর্ডার বাতিল, রিজার্ভ মুক্ত হয়েছে।');
       void refresh(page,searched);
     }catch(e){
-      if(e instanceof OrderRequestError&&e.status>=400&&e.status<500)attempt.current=null;
+      if(e instanceof OrderRequestError&&e.status>=400&&e.status<500&&e.status!==408&&e.status!==429)attempt.current=null;
       setError((e as Error).message+(attempt.current?' — একই অনুরোধ রিট্রাই করুন; নতুন আরেকটি রেকর্ড তৈরি করবেন না।':''));
     }finally{setBusy(false);}
+  }
+  function paymentBody(raw:string):OrderPaymentInput{
+    if(!selected)throw Error('Select an order.');
+    if(g16Ui&&!collection)throw Error(language==='bn'?'আদায়ের শাখা ও শিফট যাচাই করুন।':'Verify collection branch and shift.');
+    const amountMinor=takaToMinor(raw);
+    if(amountMinor<=0||amountMinor>selected.order.dueMinor)throw Error('শূন্যের বেশি এবং বর্তমান বকেয়ার মধ্যে টাকা দিন।');
+    return buildCollectionPayment(amountMinor,paymentMethod,reference,dhakaDate(),g16Ui?collection:null,collectionBranch);
   }
   function paymentSubmit(e:React.FormEvent){
     e.preventDefault();if(!selected)return;
     try{
-      const amountMinor=takaToMinor(paymentAmount);
-      if(amountMinor<=0||amountMinor>selected.order.dueMinor)throw Error('শূন্যের বেশি এবং বর্তমান বকেয়ার মধ্যে টাকা দিন।');
-      void execute('payment',{amountMinor,method:paymentMethod,reference});
+      if(attempt.current?.kind==='payment'){void execute('payment',attempt.current.body);return;}
+      void execute('payment',paymentBody(paymentAmount));
     }catch(e){setError((e as Error).message);}
   }
   function handoverSubmit(e:React.FormEvent){
     e.preventDefault();if(!selected)return;
+    if(attempt.current?.kind==='handover'){void execute('handover',attempt.current.body);return;}
     const lines=selected.order.lineItems.filter(l=>l.requiresDelivery&&remaining(l)>0);
     const items:TrackedOrderHandoverInput['items']=[];
     for(const line of lines){
@@ -142,7 +162,10 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
         ...(serialByLine[line.id]?.length?{serialNumbers:serialByLine[line.id]}:{})});
     }
     if(!items.length){setError('ডেলিভারি দেওয়ার জন্য অন্তত একটি পণ্যের পরিমাণ লিখুন।');return;}
-    void execute('handover',{items,handedOverOn:dhakaDate(),recipientName:recipient.trim()||selected.order.customerName});
+    try{
+      const payment=g16Ui&&handoverPayment.trim()?paymentBody(handoverPayment):undefined;
+      void execute('handover',{items,handedOverOn:dhakaDate(),recipientName:recipient.trim()||selected.order.customerName,...(payment?{payment}:{})});
+    }catch(e){setError((e as Error).message);}
   }
   function cancel(){
     if(!selected)return;
@@ -301,6 +324,15 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
             </div>}
             <p className="tracked-dates">{order!.paymentDueOn?'টাকা দেওয়ার দিন: '+order!.paymentDueOn+' · ':''}{order!.expectedDeliveryOn?'পণ্য দেওয়ার দিন: '+order!.expectedDeliveryOn:''}</p>
             {order!.status==='VOIDED'&&<p className="tracked-cancelled">{t('orders.cancelled')}</p>}
+            {g16Ui&&editable&&order!.dueMinor>0&&<section className="tracked-action-panel" aria-label="Collection source">
+              <h3>{language==='bn'?'টাকা আদায়ের তথ্য':'Collection details'}</h3>
+              <button type="button" className="secondary" disabled={frozen} onClick={()=>setCollectionRefresh(v=>v+1)}>{language==='bn'?'শাখা ও শিফট রিফ্রেশ':'Refresh branch and shift'}</button>
+              {!collection&&<p role={collectionError?'alert':'status'}>{collectionError||(language==='bn'?'শিফট যাচাই হচ্ছে…':'Verifying shift…')}</p>}
+              {collection?.active&&<>
+                {paymentMethod==='CASH'?<p role="status">{language==='bn'?'খোলা ক্যাশ শিফট: ':'Open cash shift: '}{collection.shift?(collection.branches.find(b=>b.id===collection.shift?.branchId)?.name??'—')+' · '+collection.shift.id.slice(0,8):(language==='bn'?'নেই':'None')}</p>:
+                  <label>{language==='bn'?'আদায়ের শাখা':'Collection branch'}<select aria-label="Collection branch" disabled={frozen} value={collectionBranch} onChange={e=>setCollectionBranch(e.target.value)}><option value="">{language==='bn'?'নির্বাচন করুন':'Select branch'}</option>{collection.branches.map(b=><option key={b.id} value={b.id}>{b.code} — {b.name}</option>)}</select></label>}
+              </>}
+            </section>}
             <div className="tracked-fields two tracked-action-panels">
               {order!.dueMinor>0&&editable&&<form className="tracked-action-panel" onSubmit={paymentSubmit}>
                 <h3><Wallet size={16}/>{t('orders.collectTitle')}</h3>
@@ -326,6 +358,7 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
                     onChange={serials=>setSerialByLine(v=>({...v,[l.id]:serials}))}/>}
                 </div>)}
                 <label>{t('orders.recipient')}<input disabled={frozen} value={recipient} onChange={e=>setRecipient(e.target.value)} maxLength={120}/></label>
+                {g16Ui&&collection?.active&&order!.dueMinor>0&&<label>{language==='bn'?'ডেলিভারির সঙ্গে আদায় (ঐচ্ছিক)':'Collect with handover (optional)'}<input aria-label="Handover payment" type="number" min="0.01" step="0.01" max={(order!.dueMinor/100).toFixed(2)} disabled={frozen} value={handoverPayment} onChange={e=>setHandoverPayment(e.target.value)}/><small>{language==='bn'?'উপরের আদায় পদ্ধতি ও শাখা ব্যবহার হবে।':'Uses the collection method and source above.'}</small></label>}
                 <button className="primary" type="submit" disabled={busy}>{t(attempt.current?.kind==='handover'?'orders.handoverRetry':'orders.handover')}</button>
                 {order!.deliveryStage==='PENDING'&&<button className="secondary" type="button" disabled={frozen} onClick={()=>void execute('ready',{})}><Check size={14}/>{t('orders.ready')}</button>}
               </form>}

@@ -1,0 +1,59 @@
+import {test,expect,type Page} from '@playwright/test';
+import {fullReturnDetail} from './fixtures/refund-responses.js';
+async function open(page:Page,shift=true){
+ const detail=fullReturnDetail('PARTIAL_UNDELIVERED');
+ const calls:Array<{key:string;body:any;path:string}>=[];
+ await page.route('**/api/shops/fixture-shop/**',route=>{
+  const path=new URL(route.request().url()).pathname;
+  if(path.endsWith('/cash-shifts/current'))return route.fulfill({json:{g16Active:true,shift:shift?{id:'open-shift',branchId:'branch-b',status:'OPEN'}:null}});
+  if(path.endsWith('/branches'))return route.fulfill({json:{branches:[{id:'branch-a',code:'A',name:'Issue branch',active:true},{id:'branch-b',code:'B',name:'Collection branch',active:true}]}});
+  if(path.endsWith('/receipt-settings'))return route.fulfill({json:{defaultPaper:'POS80'}});
+  if(path.endsWith('/summary'))return route.fulfill({json:{invoicedMinor:10000,receivedMinor:3000,outstandingMinor:7000,overdueOutstandingMinor:0,awaitingDeliveryCount:1,overdueDeliveryCount:0,partiallyDeliveredCount:0,deliveredWithDueCount:0}});
+  if(path.endsWith('/orders'))return route.fulfill({json:{items:[detail.order],page:1,limit:25,total:1,hasNext:false}});
+  if(path.endsWith('/orders/tracked-invoice'))return route.fulfill({json:detail});
+  if(path.endsWith('/serial-options'))return route.fulfill({json:{tracked:false,units:[]}});
+  if(path.endsWith('/payments')||path.endsWith('/handovers')){
+    calls.push({key:route.request().headers()['idempotency-key'],body:route.request().postDataJSON(),path});
+    if(calls.length===1)return route.fulfill({status:503,json:{message:'Synthetic unknown outcome'}});
+    return route.fulfill({json:{...detail,replayed:true}});
+  }
+  return route.fulfill({status:404,json:{message:'Unknown synthetic route'}});
+ });
+ await page.goto('/browser-tests/g16-collection-harness.html');
+ await page.locator('.tracked-list-item').click();
+ await expect(page.getByRole('region',{name:'Collection source'})).toBeVisible();
+ return calls;
+}
+test('desktop cash collection preserves exact frozen request on uncertain retry',async({page})=>{
+ const calls=await open(page);
+ const panels=page.locator('form.tracked-action-panel');
+ const payment=panels.nth(0);
+ await expect(page.getByRole('region',{name:'Collection source'})).toContainText('open-shi');
+ await payment.locator('input[type=number]').fill('20');
+ await payment.locator('button[type=submit]').click();
+ await expect(page.getByText(/Synthetic unknown outcome/)).toBeVisible();
+ await payment.locator('button[type=submit]').click();
+ await expect.poll(()=>calls.length).toBe(2);
+ expect(calls[0]).toEqual(calls[1]);
+ expect(calls[0].body).toMatchObject({amountMinor:2000,branchId:'branch-b',cashShiftId:'open-shift',method:'CASH'});
+});
+test('mobile handover uses selected actual noncash branch and one atomic request; missing cash shift denied',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ const calls=await open(page,false);
+ const panels=page.locator('form.tracked-action-panel'),payment=panels.nth(0),handover=panels.nth(1);
+ const field=page.getByLabel('Handover payment');
+ await field.fill('15');
+ await handover.locator('button[type=submit]').click();
+ await expect(page.getByText(/authorized open branch cash shift/)).toBeVisible();
+ expect(calls).toHaveLength(0);
+ await payment.locator('select').selectOption('MANUAL_BANK');
+ await page.getByLabel('Collection branch').selectOption('branch-a');
+ await handover.locator('button[type=submit]').click();
+ await expect(page.getByText(/Synthetic unknown outcome/)).toBeVisible();
+ await handover.locator('button[type=submit]').click();
+ await expect.poll(()=>calls.length).toBe(2);
+ expect(calls[0]).toEqual(calls[1]);
+ expect(calls[0].body.payment).toMatchObject({amountMinor:1500,branchId:'branch-a',method:'MANUAL_BANK'});
+ expect(calls[0].body.payment.cashShiftId).toBeUndefined();
+ expect(calls[0].body.items[0]).toMatchObject({invoiceLineId:'line-1'});
+});

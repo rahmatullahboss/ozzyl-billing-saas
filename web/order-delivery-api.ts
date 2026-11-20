@@ -1,7 +1,7 @@
 import type {
   CreateTrackedOrderInput, TrackedOrderDetailResponse as BaseOrderDetailResponse, TrackedOrderListResponse,
   TrackedOrderFinancialSummary, TrackedOrderHandoverInput, OrderPaymentMethod,
-  OrderHandoverMethod
+  OrderHandoverMethod, OrderPaymentInput
 } from '../shared/order-delivery-contract.js';
 import type {PrintPaper} from '../shared/print-profile-contract.js';
 
@@ -200,10 +200,36 @@ export function getPharmacyReturnSources(shopId:string,invoiceId:string){
 export function getOrderSummary(shopId:string){
   return orderApi<TrackedOrderFinancialSummary>(shopId,'/order-tracking/summary');
 }
-export function collectTrackedPayment(shopId:string,id:string,amountMinor:number,method:OrderPaymentMethod,reference:string,key:string){
-  return orderApi<CreateOrderReply>(shopId,'/orders/'+encodeURIComponent(id)+'/payments',{
-    method:'POST',key,body:{amountMinor,method,receivedOn:dhakaDate(),...(reference.trim()?{reference:reference.trim()}:{})}
-  });
+export type CollectionContext={active:boolean;branches:Array<{id:string;name:string;code:string;active:boolean}>;
+  shift:{id:string;branchId:string}|null};
+export async function getCollectionContext(shopId:string):Promise<CollectionContext>{
+  const current=await orderApi<{g16Active?:boolean;shift:{id:string;branchId?:string;status:string}|null}>(shopId,'/cash-shifts/current');
+  if(typeof current.g16Active!=='boolean')throw Error('G16 collection authority unavailable.');
+  if(!current.g16Active)return {active:false,branches:[],shift:null};
+  const reply=await orderApi<{branches:CollectionContext['branches']}>(shopId,'/branches');
+  return {active:true,branches:reply.branches.filter(branch=>branch.active),
+    shift:current.shift?.status==='OPEN'&&current.shift.branchId
+      ?{id:current.shift.id,branchId:current.shift.branchId}:null};
+}
+/** Build exactly once per operation, including date and actual collection source.
+ * A retry sends the frozen body; a later branch/shift/date must never change it.
+ */
+export function buildCollectionPayment(amountMinor:number,method:OrderPaymentMethod,reference:string,
+  receivedOn:string,context:CollectionContext|null,branchId:string):OrderPaymentInput{
+  if(!Number.isSafeInteger(amountMinor)||amountMinor<=0)throw Error('Invalid collection amount.');
+  const body:OrderPaymentInput={amountMinor,method,receivedOn,...(reference.trim()?{reference:reference.trim()}:{})};
+  if(!context)return body;
+  if(!context.active)return body;
+  if(method==='CASH'){
+    if(!context.shift||!context.branches.some(b=>b.id===context.shift!.branchId))
+      throw Error('An authorized open branch cash shift is required.');
+    return {...body,branchId:context.shift.branchId,cashShiftId:context.shift.id};
+  }
+  if(!context.branches.some(b=>b.id===branchId))throw Error('Select the actual collection branch.');
+  return {...body,branchId};
+}
+export function collectTrackedPayment(shopId:string,id:string,body:OrderPaymentInput,key:string){
+  return orderApi<CreateOrderReply>(shopId,'/orders/'+encodeURIComponent(id)+'/payments',{method:'POST',key,body});
 }
 export function handoverTrackedOrder(shopId:string,id:string,body:TrackedOrderHandoverInput,key:string){
   return orderApi<CreateOrderReply>(shopId,'/orders/'+encodeURIComponent(id)+'/handovers',{method:'POST',body,key});
