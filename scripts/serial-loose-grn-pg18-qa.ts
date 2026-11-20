@@ -124,6 +124,72 @@ try{
       FROM catalog_products p WHERE p.shop_id=$1 AND p.id=$2`,[shop,sealedProduct]));
     assert.deepEqual(outcome.rows[0],{physical:0,receipts:0,serials:0,movements:0});
   });
+  await pass('authenticated HTTP loose serial GRN, AP, replay and rejected request rollback',async()=>{
+    const httpProduct=randomUUID(),httpOrder=randomUUID(),httpLine=randomUUID();
+    const token=randomUUID()+randomUUID(),hash=createHash('sha256').update(token).digest('hex');
+    const httpSerials=['IMEI-HTTP-LOOSE-'+randomUUID(),'IMEI-HTTP-LOOSE-'+randomUUID()];
+    await scoped(admin,shop,async tx=>{
+      await tx.query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '1 day')",[hash,owner]);
+      // Explicit synthetic opt-in fixture only; no production capability activation.
+      await tx.query("INSERT INTO commerce_shop_capabilities(shop_id,capability,enabled,version,changed_by,change_reason) VALUES($1,'SERIAL_TRACKING',true,1,$2,'Disposable HTTP acceptance fixture')",[shop,owner]);
+      await tx.query("INSERT INTO catalog_products(shop_id,id,name,unit_price_minor,track_stock,active,stock_on_hand,reserved_pieces,unit_code) VALUES($1,$2,'HTTP loose QA',100,true,true,0,0,'PCS')",[shop,httpProduct]);
+      await tx.query('INSERT INTO electronics_product_profiles(shop_id,product_id,serial_tracking_enabled,updated_by) VALUES($1,$2,true,$3)',[shop,httpProduct,owner]);
+      await tx.query('INSERT INTO location_stock(shop_id,location_id,product_id,physical_base,reserved_base) VALUES($1,$2,$3,0,0)',[shop,location,httpProduct]);
+      await tx.query("INSERT INTO purchase_orders(shop_id,id,supplier_id,status,total_minor,created_by,confirmed_by,confirmed_at) VALUES($1,$2,$3,'ORDERED',400,$4,$4,now())",[shop,httpOrder,supplier,owner]);
+      await tx.query("INSERT INTO purchase_order_lines(shop_id,id,purchase_order_id,product_id,line_no,product_name,sale_unit_code,package_label,base_units_per_pack,pack_quantity,ordered_base_units,unit_cost_minor,line_total_minor) VALUES($1,$2,$3,$4,1,'HTTP loose QA','PCS','Piece',1,4,4,100,400)",[shop,httpLine,httpOrder,httpProduct]);
+    });
+    process.env.DATABASE_OWNER_URL='postgres://postgres@'+target;
+    process.env.DATABASE_URL='postgres://ozzyl_app@'+target;
+    process.env.DATABASE_APP_PASSWORD='qa';
+    process.env.OZZYL_G16_RUNTIME_ENABLED='true';
+    process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED='1';
+    const {buildApp}=await import('../src/app.js');
+    const fastify=await buildApp();
+    try{
+      await fastify.ready();
+      const idem=randomUUID().replaceAll('-','');
+      const body={destinationLocationId:location,reference:'Synthetic serial HTTP receipt',
+        lines:[{purchaseOrderLineId:httpLine,receivePacks:'2',serialNumbers:httpSerials,
+          physicalPack:{locationId:location,cartons:[],boxes:[],looseSerialNumbers:httpSerials}}]};
+      const post=(payload:object,key:string,session=token)=>fastify.inject({
+        method:'POST',url:'/api/shops/'+shop+'/purchases/'+httpOrder+'/receipts',
+        headers:{cookie:'ozzyl_session='+session,'x-ozzyl-client':'1','idempotency-key':key},payload
+      });
+      const first=await post(body,idem);
+      assert.equal(first.statusCode,201,'authenticated loose receipt must commit: '+first.body);
+      const receiptId=first.json().receiptId;
+      assert.ok(receiptId);
+      const replay=await post(body,idem);
+      assert.equal(replay.statusCode,200,'replay must reuse receipt: '+replay.body);
+      assert.equal(replay.json().receiptId,receiptId);
+      const changed=await post({...body,reference:'Different idempotency body'},idem);
+      assert.equal(changed.statusCode,409,'same key different body must deny');
+      const anonymous=await post(body,randomUUID().replaceAll('-',''),'no-session');
+      assert.equal(anonymous.statusCode,401);
+      const nextSerial='IMEI-HTTP-SEALED-'+randomUUID();
+      const sealed=await post({...body,lines:[{purchaseOrderLineId:httpLine,receivePacks:'1',
+        serialNumbers:[nextSerial],physicalPack:{locationId:location,cartons:[],
+          boxes:[{id:randomUUID(),serialNumbers:[nextSerial]}],looseSerialNumbers:[]}}]},randomUUID().replaceAll('-',''));
+      assert.equal(sealed.statusCode,409,'unsupported sealed intake must fail closed: '+sealed.body);
+      const wrongSource=await post({...body,lines:[{...body.lines[0],
+        physicalPack:{...body.lines[0].physicalPack,locationId:randomUUID()}}]},randomUUID().replaceAll('-',''));
+      assert.equal(wrongSource.statusCode,409,'wrong physical source must reject');
+      const state=await scoped(admin,shop,tx=>tx.query(`SELECT
+        (SELECT stock_on_hand::integer FROM catalog_products WHERE shop_id=$1 AND id=$2) physical,
+        (SELECT physical_base::integer FROM location_stock WHERE shop_id=$1 AND product_id=$2 AND location_id=$4) location,
+        (SELECT count(*)::integer FROM electronics_serial_units WHERE shop_id=$1 AND product_id=$2) serials,
+        (SELECT count(*)::integer FROM electronics_serial_pack_memberships WHERE shop_id=$1 AND product_id=$2) members,
+        (SELECT count(*)::integer FROM electronics_serial_pack_events WHERE shop_id=$1 AND product_id=$2) metadata_events,
+        (SELECT count(*)::integer FROM stock_movements WHERE shop_id=$1 AND product_id=$2) stock_events,
+        (SELECT count(*)::integer FROM purchase_payables WHERE shop_id=$1 AND order_id=$3) payables,
+        (SELECT COALESCE(sum(original_amount_minor),0)::integer FROM purchase_payables WHERE shop_id=$1 AND order_id=$3) payable_total,
+        (SELECT count(*)::integer FROM purchase_receipts WHERE shop_id=$1 AND order_id=$3) receipts`,[shop,httpProduct,httpOrder,location]));
+      assert.deepEqual(state.rows[0],{physical:2,location:2,serials:2,members:2,metadata_events:1,stock_events:1,payables:1,payable_total:200,receipts:1});
+      await scoped(admin,shop,tx=>tx.query('DELETE FROM sessions WHERE token_hash=$1',[hash]));
+      const revoked=await post(body,randomUUID().replaceAll('-',''));
+      assert.equal(revoked.statusCode,401,'revoked HTTP session cannot receive again');
+    }finally{await fastify.close();}
+  });
   await pass('replay source and revoked session cannot forge new original-custody event',async()=>{
     await assert.rejects(scoped(app,shop,tx=>tx.query(
       `SELECT public.electronics_pack_post_original_loose_grn(
