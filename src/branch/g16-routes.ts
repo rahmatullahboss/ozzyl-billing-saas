@@ -16,6 +16,7 @@ import {g16PrincipalTx,g16BranchTx} from './g16-common.js';
 import {g16RecordOpeningCountTx,g16WitnessOpeningCountTx,g16OpeningPreviewTx}
   from './g16-opening-certification.js';
 import type {G16CutoverEvidence} from '../../shared/g16-branch-warehouse-contract.js';
+import {g16ActivateCertifiedOpeningTx} from './g16-opening-activation.js';
 
 const uuid=z.string().uuid();
 const base=z.number().int().min(1).max(1000000000);
@@ -152,6 +153,13 @@ export function registerG16BranchRoutes(app:FastifyInstance):void{
     const body=cutoverInput.parse(request.body) as G16CutoverEvidence;
     const key=validKey(request.headers['idempotency-key']);
     return scopedG16Tx(id,tx=>g16StageCutoverTx(tx,p,key,body));
+  });
+  // Separate default-OFF admission gate, never enabled by SHADOW review.
+  app.post('/api/shops/:shopId/inventory-cutover/activate',async request=>{
+    const {shopId:id}=shopId.parse(request.params),p=await principal(request,id);
+    const body=cutoverInput.parse(request.body) as G16CutoverEvidence;
+    const key=validKey(request.headers['idempotency-key']);
+    return scopedG16Tx(id,tx=>g16ActivateCertifiedOpeningTx(tx,p,key,body));
   });
   app.get('/api/shops/:shopId/inventory-transfers',async request=>{
     const {shopId:id}=shopId.parse(request.params),p=await principal(request,id);
