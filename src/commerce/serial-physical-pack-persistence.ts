@@ -6,6 +6,7 @@
  * Candidate SQL is intentionally NOT numbered/registered. Feature defaults OFF.
  */
 import {createHash,randomUUID} from 'node:crypto';
+import {isDeepStrictEqual} from 'node:util';
 import type {PoolClient} from 'pg';
 import type {ShopActor} from '../auth.js';
 import {normalizeSerialNumber,SerialIntegrityError} from '../electronics-serial-domain.js';
@@ -26,16 +27,19 @@ export type ExplicitSerialPackReceipt={
 export type PersistedSerialPackRequest=SerialPackOperation&{
   locationId:string;idempotencyKey:string;
 };
-type StoredPackEvent={
-  id:string;kind:SerialPackOperation['kind'];
-  request_hash:string;before_state:SerialPackSnapshot;after_state:SerialPackSnapshot;
-  affected_container_ids:string[];affected_unit_ids:string[]
-};
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const KEY=/^[a-zA-Z0-9:_-]{16,120}$/;
 const fail=(code:string):never=>{throw new SerialIntegrityError(code,code);};
 const digest=(x:unknown)=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
-const enabled=()=>process.env.OZZYL_SERIAL_PACK_PERSISTENCE_ENABLED==='true';
+export const serialPackPersistenceEnabled=()=>process.env.OZZYL_SERIAL_PACK_PERSISTENCE_ENABLED==='true';
+const enabled=serialPackPersistenceEnabled;
+export async function serialPackWritersReadyTx(tx:Tx):Promise<boolean>{
+  if(!enabled())return false;
+  const r=await tx.query<{ready:boolean}>(`SELECT
+    to_regprocedure('public.electronics_pack_post_original_sealed_grn(uuid,uuid,uuid,uuid,uuid,text,bigint,uuid,text,jsonb)') IS NOT NULL AND
+    to_regprocedure('public.electronics_pack_apply_operation(uuid,uuid,uuid,uuid,text,bigint,text,uuid,uuid[],text,text)') IS NOT NULL AS ready`);
+  return r.rows[0]?.ready===true;
+}
 const ensureUuid=(id:string)=>{if(!UUID.test(id))fail('SERIAL_PACK_ID_INVALID');};
 function scope(shopId:string,productId:string,locationId:string){
   ensureUuid(shopId);ensureUuid(productId);ensureUuid(locationId);
@@ -85,12 +89,6 @@ async function verifyOwner(tx:Tx,actor:ShopActor){
   if(a.subscription_disabled_at||(a.subscription_mode!=='ONGOING'&&
     new Date(a.active_until).getTime()<=Date.now()))fail('SERIAL_PACK_SUBSCRIPTION_REQUIRED');
 }
-/** G16 ACTIVE has a separate original source location authority, currently
- * not integrated with the legacy MUS-03 aggregate pack reclassification.
- * Keep that existing safety fence until independent STOCK-P0 review. */
-async function refuseUnsupportedG16(tx:Tx,shopId:string,locationId:string){
-  await lockLocation(tx,shopId,locationId,false);
-}
 
 /** Exact GRN-supplied membership. No default or inferred carton/box IDs.
  * This is called after original serial insertion and before original COMMIT.
@@ -106,10 +104,7 @@ export async function capturePhysicalSerialPackReceiptTx(
   scope(shopId,productId,pack.locationId);ensureUuid(receiptLineId);
   if(!Array.isArray(pack.cartons)||!Array.isArray(pack.boxes)||
     !Array.isArray(pack.looseSerialNumbers))fail('SERIAL_PACK_EXPLICIT_MAPPING_REQUIRED');
-  // Sec-P0: until a separately approved container/OPEN executor exists, the
-  // original GRN may bind only explicit LOOSE pieces to verified source.
-  if(pack.cartons.length||pack.boxes.length)
-    fail('SERIAL_PACK_SEALED_WRITER_NOT_CERTIFIED');
+  const sealed=pack.cartons.length>0||pack.boxes.length>0;
   const source=await tx.query<{received_base_units:string}>(`
     SELECT received_base_units::text FROM purchase_receipt_lines
     WHERE shop_id=$1 AND id=$2 AND product_id=$3`,
@@ -181,7 +176,7 @@ export async function capturePhysicalSerialPackReceiptTx(
   // GRN, exact session, current transaction ID, serial units and location.
   try{
     const posted=await tx.query<{event_id:string}>(`
-      SELECT public.electronics_pack_post_original_loose_grn(
+      SELECT public.${sealed?'electronics_pack_post_original_sealed_grn':'electronics_pack_post_original_loose_grn'}(
         $1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::text,
         $7::bigint,$8::uuid,$9::text,$10::jsonb) AS event_id`,
       [shopId,productId,receiptLineId,pack.locationId,actorId,
@@ -197,7 +192,7 @@ export async function capturePhysicalSerialPackReceiptTx(
       fail('SERIAL_PACK_TRUSTED_SOURCE_CONFLICT');
     throw error;
   }
-  return {eventId,containers:0,pieces:snapshot.pieces.length};
+  return {eventId,containers:containers.length,pieces:snapshot.pieces.length};
 }
 
 export async function loadPhysicalSerialPackSnapshotTx(
@@ -210,7 +205,7 @@ export async function loadPhysicalSerialPackSnapshotTx(
       NULLIF(batch_key,'') AS "batchKey",expiry_date::text AS "expiryDate",
       kind,state,capacity,parent_carton_id AS "parentCartonId"
     FROM electronics_serial_pack_containers
-    WHERE shop_id=$1 AND product_id=$2 AND location_id=$3 ORDER BY id FOR UPDATE`,
+    WHERE shop_id=$1 AND product_id=$2 AND location_id=$3 ORDER BY id`,
     [shopId,productId,locationId]);
   const ps=await tx.query<PackPiece>(`
     SELECT m.unit_id AS "unitId",u.serial_key AS "serialKey",
@@ -221,13 +216,14 @@ export async function loadPhysicalSerialPackSnapshotTx(
     FROM electronics_serial_pack_memberships m
     JOIN electronics_serial_units u ON u.shop_id=m.shop_id AND u.id=m.unit_id
     WHERE m.shop_id=$1 AND m.product_id=$2 AND m.location_id=$3
-    ORDER BY m.unit_id FOR UPDATE OF m,u`,[shopId,productId,locationId]);
+    ORDER BY m.unit_id`,[shopId,productId,locationId]);
   const snapshot={shopId,productId,locationId,containers:cs.rows,pieces:ps.rows};
   assertSerialPackSnapshot(snapshot);
   return snapshot;
 }
 export async function executePersistedSerialPackOperationTx(
-  tx:Tx,actor:ShopActor,productId:string,raw:PersistedSerialPackRequest
+  tx:Tx,actor:ShopActor,productId:string,raw:PersistedSerialPackRequest,
+  authorization?:{sessionHash:string;authorityEpoch:string;reason:string}
 ):Promise<{eventId:string;plan:SerialPackPlan;replayed:boolean}>{
   if(!enabled())fail('SERIAL_PACK_PERSISTENCE_DISABLED');
   scope(actor.shopId,productId,raw.locationId);
@@ -238,66 +234,27 @@ export async function executePersistedSerialPackOperationTx(
   }else if(raw.kind==='REPACK_CARTON'){
     for(const id of raw.boxIds)ensureUuid(id);
   }
-  // Canonical product locks BEFORE pack and serial membership locks.
+  if(!authorization?.sessionHash||!authorization.authorityEpoch)
+    fail('SERIAL_PACK_TRUSTED_WRITER_REQUIRED');
   await verifyOwner(tx,actor);
   await lockProduct(tx,actor.shopId,productId);
   await schema(tx);
-  await refuseUnsupportedG16(tx,actor.shopId,raw.locationId);
-  const request={shopId:actor.shopId,actorId:actor.id,productId,...raw};
-  const requestHash=digest(request);
-  const prior=await tx.query<StoredPackEvent>(`
-    SELECT id,kind,request_hash,before_state,after_state,
-      affected_container_ids,affected_unit_ids
-    FROM electronics_serial_pack_events
-    WHERE shop_id=$1 AND idempotency_key=$2 FOR UPDATE`,
-    [actor.shopId,raw.idempotencyKey]);
-  if(prior.rows[0]){
-    const old=prior.rows[0];
-    if(old.request_hash!==requestHash)fail('SERIAL_PACK_IDEMPOTENCY_MISMATCH');
-    const plan:SerialPackPlan={
-      kind:old.kind,containerId:raw.containerId,before:old.before_state,
-      after:old.after_state,affectedContainerIds:old.affected_container_ids,
-      affectedUnitIds:old.affected_unit_ids,canonicalStockDelta:'0'
-    };
-    return {eventId:old.id,plan,replayed:true};
+  const selected=raw.kind==='REPACK_BOX'?raw.unitIds:raw.kind==='REPACK_CARTON'?raw.boxIds:[];
+  try{
+    const result=await tx.query<{outcome:{eventId:string;plan:SerialPackPlan;replayed:boolean}}>(
+      'SELECT public.electronics_pack_apply_operation($1,$2,$3,$4,$5,$6::bigint,$7,$8,$9::uuid[],$10,$11) AS outcome',
+      [actor.shopId,productId,raw.locationId,actor.id,authorization!.sessionHash,
+        authorization!.authorityEpoch,raw.kind,raw.containerId,selected,raw.idempotencyKey,authorization!.reason]);
+    const outcome=result.rows[0]?.outcome;
+    if(!outcome?.eventId)fail('SERIAL_PACK_TRUSTED_POST_MISSING');
+    const expected=planSerialPackOperation(outcome.plan.before,raw);
+    if(!isDeepStrictEqual(expected,outcome.plan))fail('SERIAL_PACK_MUS_RECLASSIFICATION_MISMATCH');
+    return outcome;
+  }catch(error){
+    const e=error as {code?:string;message?:string};
+    if(e.code==='42883')fail('SERIAL_PACK_TRUSTED_WRITER_REQUIRED');
+    if(e.code==='42501'||e.code==='23514'||e.code==='23505')
+      fail(e.message&&/^SERIAL_PACK_[A-Z0-9_]+$/.test(e.message)?e.message:'SERIAL_PACK_TRUSTED_SOURCE_CONFLICT');
+    throw error;
   }
-  const before=await loadPhysicalSerialPackSnapshotTx(
-    tx,actor.shopId,productId,raw.locationId);
-  const plan=planSerialPackOperation(before,raw);
-  const eventId=randomUUID();
-  await tx.query(`
-    INSERT INTO electronics_serial_pack_events
-    (shop_id,id,product_id,actor_user_id,kind,idempotency_key,request_hash,
-     before_state,after_state,affected_container_ids,affected_unit_ids)
-    VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9::jsonb,$10::uuid[],$11::uuid[])`,
-    [actor.shopId,eventId,productId,actor.id,raw.kind,raw.idempotencyKey,
-      requestHash,JSON.stringify(plan.before),JSON.stringify(plan.after),
-      plan.affectedContainerIds,plan.affectedUnitIds]);
-  const wasContainer=new Map(plan.before.containers.map(c=>[c.id,c]));
-  const wasPiece=new Map(plan.before.pieces.map(p=>[p.unitId,p]));
-  for(const c of plan.after.containers){
-    const old=wasContainer.get(c.id)!;
-    if(c.state===old.state&&c.parentCartonId===old.parentCartonId)continue;
-    const updated=await tx.query(`
-      UPDATE electronics_serial_pack_containers
-      SET state=$4,parent_carton_id=$5,last_event_id=$6
-      WHERE shop_id=$1 AND product_id=$2 AND id=$3 AND location_id=$7
-        AND state=$8 AND parent_carton_id IS NOT DISTINCT FROM $9
-      RETURNING id`,
-      [actor.shopId,productId,c.id,c.state,c.parentCartonId,eventId,
-       raw.locationId,old.state,old.parentCartonId]);
-    if(updated.rowCount!==1)fail('SERIAL_PACK_CONTAINER_CONCURRENT_CHANGE');
-  }
-  for(const p of plan.after.pieces){
-    const old=wasPiece.get(p.unitId)!;
-    if(p.boxId===old.boxId)continue;
-    const updated=await tx.query(`
-      UPDATE electronics_serial_pack_memberships
-      SET box_id=$4,last_event_id=$5
-      WHERE shop_id=$1 AND product_id=$2 AND unit_id=$3 AND location_id=$6
-        AND box_id IS NOT DISTINCT FROM $7 RETURNING unit_id`,
-      [actor.shopId,productId,p.unitId,p.boxId,eventId,raw.locationId,old.boxId]);
-    if(updated.rowCount!==1)fail('SERIAL_PACK_PIECE_CONCURRENT_CHANGE');
-  }
-  return {eventId,plan,replayed:false};
 }

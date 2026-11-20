@@ -4,6 +4,7 @@
  * Persistence must be posted within the existing canonical scopedTx,
  * with an immutable source event and verified G16 branch custody.
  */
+import {planPackReclassification} from './physical-pack-allocations.js';
 export type PackContainerKind='CARTON'|'BOX';
 export type PackContainer={
   id:string;shopId:string;productId:string;locationId:string;
@@ -176,6 +177,28 @@ export function planSerialPackOperation(
   if(after.pieces.length!==source.pieces.length||
      sorted(after.pieces.map(x=>x.unitId)).join('|')!==sorted(source.pieces.map(x=>x.unitId)).join('|'))
     deny('SERIAL_PACK_STOCK_CONSERVATION');
+  // Reuse the original MUS pack reclassification engine on the EXACT affected
+  // physical units; no aggregate shadow allocation and no invented unit IDs.
+  // Opening a carton exposes its sealed boxes, not loose pieces. Compose
+  // original OPEN/REPACK arithmetic for that real intermediate classification.
+  const classify=(qty:number,kind:'OPEN'|'REPACK')=>{
+    const factor=String(qty),opening=kind==='OPEN';
+    const result=planPackReclassification({kind,packCount:'1',state:{
+      physicalBaseUnits:factor,reservedBaseUnits:'0',baseUnitsPerSealedPack:factor,
+      sealedPackCount:opening?'1':'0',looseBaseUnits:opening?'0':factor}});
+    return BigInt(result.looseBaseDelta);
+  };
+  const opening=operation.kind==='OPEN_BOX'||operation.kind==='OPEN_CARTON';
+  let expectedLooseDelta=classify(affectedUnits.length,opening?'OPEN':'REPACK');
+  if(container.kind==='CARTON'){
+    const affectedBoxes=containers.filter(c=>c.kind==='BOX'&&affectedContainers.includes(c.id));
+    for(const box of affectedBoxes)
+      expectedLooseDelta+=classify(box.capacity,opening?'REPACK':'OPEN');
+  }
+  const actualLoose=(snapshot:SerialPackSnapshot)=>BigInt(snapshot.pieces.filter(
+    p=>affectedUnits.includes(p.unitId)&&p.boxId===null).length);
+  if(actualLoose(after)-actualLoose(source)!==expectedLooseDelta)
+    deny('SERIAL_PACK_MUS_RECLASSIFICATION_MISMATCH');
   return Object.freeze({
     before:immutableSnapshot(source),after:immutableSnapshot(after),
     kind:operation.kind,containerId:container.id,
