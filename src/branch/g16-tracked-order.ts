@@ -55,7 +55,7 @@ async function modeTx(tx:Tx,shopId:string):Promise<{mode:string;epoch:string}|nu
 export async function prepareG16NewOrderTx(
   tx:Tx,shopId:string,actor:{id:string;role:'OWNER'|'CASHIER'},
   sessionHash:string|null|undefined,sourceLocationId:string|undefined,
-  initialPaymentCount:number
+  _initialPaymentCount:number
 ):Promise<G16OrderContext|null>{
   if(sourceLocationId&&!g16RuntimeEnabled())fail('G16_LOCATION_RUNTIME_DISABLED',403);
   const authority=await modeTx(tx,shopId);
@@ -63,7 +63,6 @@ export async function prepareG16NewOrderTx(
     if(sourceLocationId)fail('G16_LOCATION_STOCK_NOT_ACTIVE');
     return null;
   }
-  if(initialPaymentCount>0)fail('G16_TRACKED_FINANCE_COLLECTION_NOT_CERTIFIED');
   const source=id(sourceLocationId);
   const branch=await prepareG16ImmediateFinanceSourceTx(
     tx,shopId,actor,sessionHash??null,source);

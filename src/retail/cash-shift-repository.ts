@@ -9,7 +9,7 @@ import {g16RuntimeEnabled} from '../branch/g16-immediate-sale.js';
  */
 export async function attributePostedCashPayment(
   tx:PoolClient,shopId:string,cashierUserId:string,paymentId:string,
-  amountMinor:string|number,kind:'CASH_SALE'|'CASH_COLLECTION'
+  amountMinor:string|number,kind:'CASH_SALE'|'CASH_COLLECTION',expectedShiftId?:string
 ):Promise<{shiftId:string|null;unassigned:boolean}>{
   const amount=BigInt(amountMinor);
   if(amount<=0n)return {shiftId:null,unassigned:false};
@@ -28,6 +28,8 @@ export async function attributePostedCashPayment(
       ?"SELECT id,branch_id FROM cash_shifts WHERE shop_id=$1 AND cashier_user_id=$2 AND status='OPEN' FOR UPDATE"
       :"SELECT id FROM cash_shifts WHERE shop_id=$1 AND cashier_user_id=$2 AND status='OPEN' FOR UPDATE",
     [shopId,cashierUserId]);
+  if(expectedShiftId&&shift.rows[0]?.id!==expectedShiftId)
+    throw new HttpError(409,'G16_CASH_SHIFT_CHANGED','G16: selected cash shift is no longer open');
   if(!shift.rowCount){
     // Cash Shift is opt-in. No extra audit write for a cashier who has never
     // opened a drawer; preserve fast legacy CASH checkout.

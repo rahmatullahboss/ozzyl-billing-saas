@@ -174,7 +174,7 @@ try{
     assert.equal(s.reserved_local,0);
     assert.ok(s.global===0||s.global===3);
   });
-  await pass('real authenticated Fastify order create, replay, handover and cash hold',async()=>{
+  await pass('real authenticated Fastify paid/credit order, replay, handover and cross-branch collection',async()=>{
     const p=await seed(6);
     const token=randomUUID()+randomUUID();
     const {createHash}=await import('node:crypto');
@@ -213,7 +213,7 @@ try{
       const payment=await api('/orders/'+invoiceId+'/payments',{
         amountMinor:100,method:'CASH',receivedOn:'2026-11-19'
       },randomUUID().replaceAll('-',''));
-      assert.equal(payment.statusCode,409,'FIN-P0 collection not enabled: '+payment.body);
+      assert.equal(payment.statusCode,422,'Unattributed cash must be denied: '+payment.body);
       const handed=await api('/orders/'+invoiceId+'/handovers',{
         items:[{invoiceLineId:lineId,quantity:'2'}],handedOverOn:'2026-11-19'
       },randomUUID().replaceAll('-',''));
@@ -237,6 +237,87 @@ try{
       },randomUUID().replaceAll('-',''));
       assert.equal(canceled.statusCode,200,'Original cancellation: '+canceled.body);
       assert.deepEqual(Object.values(await state(next.id)),[2,0,2,0,0,0]);
+      const paidProduct=await seed(5);
+      const otherBranch=(await admin.query("SELECT branch_id FROM inventory_locations WHERE shop_id=$1 AND code='OTHER-SALE'",[shop])).rows[0].branch_id;
+      const paidBody={...body,lines:[{...body.lines[0],description:paidProduct.name,productId:paidProduct.id,quantity:'4'}],initialPayments:[{amountMinor:100,method:'MANUAL_BANK',receivedOn:'2026-11-19',branchId:branch}]};
+      const payKey=randomUUID().replaceAll('-','');
+      const paid=await api('/orders',paidBody,payKey);
+      assert.equal(paid.statusCode,201,'Paid advance checkout: '+paid.body);
+      const paidOrder=paid.json().order;
+      assert.equal(paidOrder.receivedMinor,100);assert.equal(paidOrder.dueMinor,300);
+      assert.equal((await api('/orders',paidBody,payKey)).statusCode,200);
+      const paidHandover=await api('/orders/'+paidOrder.invoiceId+'/handovers',{items:[{invoiceLineId:paidOrder.lineItems[0].id,quantity:'2'}],handedOverOn:'2026-11-19'},randomUUID().replaceAll('-',''));
+      assert.equal(paidHandover.statusCode,200,paidHandover.body);
+      const collect={amountMinor:300,method:'MANUAL_BANK',receivedOn:'2026-11-20',branchId:otherBranch};
+      const outcomes=await Promise.all([api('/orders/'+paidOrder.invoiceId+'/payments',collect,randomUUID().replaceAll('-','')),api('/orders/'+paidOrder.invoiceId+'/payments',collect,randomUUID().replaceAll('-',''))]);
+      assert.deepEqual(outcomes.map(o=>o.statusCode).sort(),[200,409],outcomes.map(o=>o.body).join('\n'));
+      const evidence=await admin.query('SELECT i.issue_branch_id,i.paid_minor::int AS paid,(SELECT count(*)::int FROM invoice_payments p WHERE p.shop_id=i.shop_id AND p.invoice_id=i.id) AS payments,(SELECT sum(amount_minor)::int FROM invoice_payments p WHERE p.shop_id=i.shop_id AND p.invoice_id=i.id AND collected_branch_id=$3) AS cross_branch FROM invoices i WHERE shop_id=$1 AND id=$2',[shop,paidOrder.invoiceId,otherBranch]);
+      assert.deepEqual(evidence.rows[0],{issue_branch_id:branch,paid:400,payments:2,cross_branch:300});
+      assert.deepEqual(Object.values(await state(paidProduct.id)),[3,2,3,2,2,-2]);
+      // Cash at physical handover must use the exact currently open drawer,
+      // not the issue branch or a later replacement shift.
+      const openShift=(await admin.query("SELECT id,branch_id FROM cash_shifts WHERE shop_id=$1 AND cashier_user_id=$2 AND status='OPEN'",[shop,owner])).rows[0];
+      assert.equal(openShift.branch_id,otherBranch);
+      const cashProduct=await seed(4);
+      const cashBody={...paidBody,lines:[{...body.lines[0],description:cashProduct.name,productId:cashProduct.id,quantity:'3'}],initialPayments:[{...paidBody.initialPayments[0],amountMinor:100}]};
+      const cashOrder=await api('/orders',cashBody,randomUUID().replaceAll('-',''));
+      assert.equal(cashOrder.statusCode,201,cashOrder.body);
+      const cashId=cashOrder.json().order.invoiceId,cashLine=cashOrder.json().order.lineItems[0].id;
+      const handBody={items:[{invoiceLineId:cashLine,quantity:'1'}],handedOverOn:'2026-11-20',
+        payment:{amountMinor:100,method:'CASH',receivedOn:'2026-11-20',branchId:otherBranch,cashShiftId:openShift.id}};
+      const badHandover=await api('/orders/'+cashId+'/handovers',{...handBody,payment:{...handBody.payment,amountMinor:201}},randomUUID().replaceAll('-',''));
+      assert.equal(badHandover.statusCode,409,badHandover.body);
+      assert.deepEqual(Object.values(await state(cashProduct.id)),[4,3,4,3,3,0]);
+      const wrongShift=await api('/orders/'+cashId+'/handovers',{...handBody,payment:{...handBody.payment,cashShiftId:randomUUID()}},randomUUID().replaceAll('-',''));
+      assert.notEqual(wrongShift.statusCode,200,wrongShift.body);
+      assert.deepEqual(Object.values(await state(cashProduct.id)),[4,3,4,3,3,0]);
+      const handKey=randomUUID().replaceAll('-','');
+      const cashHand=await api('/orders/'+cashId+'/handovers',handBody,handKey);
+      assert.equal(cashHand.statusCode,200,cashHand.body);
+      assert.equal(cashHand.json().order.dueMinor,100);
+      assert.ok(cashHand.json().newHandoverId);assert.ok(cashHand.json().newPaymentId);
+      const cashReplay=await api('/orders/'+cashId+'/handovers',handBody,handKey);
+      assert.equal(cashReplay.statusCode,200,cashReplay.body);
+      assert.equal(cashReplay.json().newPaymentId,cashHand.json().newPaymentId);
+      assert.equal(cashReplay.json().newHandoverId,cashHand.json().newHandoverId);
+      assert.deepEqual(Object.values(await state(cashProduct.id)),[3,2,3,2,2,-1]);
+      const lateCash={...handBody.payment,amountMinor:100};
+      const lateKey=randomUUID().replaceAll('-','');
+      const later=await api('/orders/'+cashId+'/payments',lateCash,lateKey);
+      assert.equal(later.statusCode,200,later.body);
+      assert.equal(later.json().order.dueMinor,0);
+      const same=await api('/orders/'+cashId+'/payments',lateCash,lateKey);
+      assert.equal(same.json().newPaymentId,later.json().newPaymentId);
+      const cashEvidence=await admin.query(`SELECT i.issue_branch_id,i.paid_minor::int AS paid,
+        (SELECT count(*)::int FROM invoice_payments p WHERE p.shop_id=i.shop_id AND p.invoice_id=i.id) payments,
+        (SELECT count(*)::int FROM cash_drawer_events d JOIN invoice_payments p ON p.shop_id=d.shop_id AND p.id=d.invoice_payment_id
+         WHERE p.shop_id=i.shop_id AND p.invoice_id=i.id AND d.shift_id=$3 AND d.branch_id=$4 AND d.cashier_user_id=$5 AND d.actor_user_id=$5 AND d.event_kind='CASH_COLLECTION') drawer_events,
+        (SELECT sum(d.amount_minor)::int FROM cash_drawer_events d JOIN invoice_payments p ON p.shop_id=d.shop_id AND p.id=d.invoice_payment_id
+         WHERE p.shop_id=i.shop_id AND p.invoice_id=i.id AND d.shift_id=$3 AND d.branch_id=$4) drawer_minor
+        FROM invoices i WHERE shop_id=$1 AND id=$2`,[shop,cashId,openShift.id,otherBranch,owner]);
+      assert.deepEqual(cashEvidence.rows[0],{issue_branch_id:branch,paid:300,payments:3,drawer_events:2,drawer_minor:200});
+      const currentShift=await fastify.inject({method:'GET',url:'/api/shops/'+shop+'/cash-shifts/current',headers:{cookie:'ozzyl_session='+token}});
+      assert.equal(currentShift.statusCode,200,currentShift.body);
+      const shiftDetail=currentShift.json().shift;
+      assert.equal(shiftDetail.id,openShift.id);
+      const expected=BigInt(shiftDetail.openingFloatMinor)+BigInt(shiftDetail.collectedCashMinor)
+        +BigInt(shiftDetail.cashTopupsMinor)-BigInt(shiftDetail.cashRefundsMinor)-BigInt(shiftDetail.cashPaidOutMinor);
+      const closeKey=randomUUID().replaceAll('-','');
+      const closeBody={countedCashMinor:expected.toString(),closingNote:'Agent C original cash settlement'};
+      const close=()=>api('/cash-shifts/'+openShift.id+'/close',closeBody,closeKey);
+      const closes=await Promise.all([close(),close()]);
+      assert.deepEqual(closes.map(x=>x.statusCode).sort(),[200,201],closes.map(x=>x.body).join('\n'));
+      const closed=(await admin.query('SELECT status,expected_cash_minor::text AS expected,counted_cash_minor::text AS counted,variance_minor::text AS variance FROM cash_shifts WHERE shop_id=$1 AND id=$2',[shop,openShift.id])).rows[0];
+      assert.deepEqual(closed,{status:'CLOSED',expected:expected.toString(),counted:expected.toString(),variance:'0'});
+      const fullProduct=await seed(3);
+      const fullBody={...paidBody,lines:[{...body.lines[0],description:fullProduct.name,productId:fullProduct.id,quantity:'2'}],initialPayments:[{...paidBody.initialPayments[0],amountMinor:200}]};
+      const full=await api('/orders',fullBody,randomUUID().replaceAll('-',''));
+      assert.equal(full.statusCode,201,full.body);assert.equal(full.json().order.dueMinor,0);
+      const badProduct=await seed(3);
+      const badBody={...fullBody,lines:[{...fullBody.lines[0],description:badProduct.name,productId:badProduct.id}],initialPayments:[{...fullBody.initialPayments[0],branchId:randomUUID()}]};
+      const bad=await api('/orders',badBody,randomUUID().replaceAll('-',''));
+      assert.notEqual(bad.statusCode,201,'Unproven payment branch must roll back order');
+      assert.deepEqual(Object.values(await state(badProduct.id)),[3,0,3,0,0,0]);
     }finally{await fastify.close();}
   });
   console.log('STOCK-02 PG18:',passes,'/',passes,'PASS');
