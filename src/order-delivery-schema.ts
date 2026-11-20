@@ -58,6 +58,7 @@ export const handoverInput=z.strictObject({
   items:z.array(z.strictObject({invoiceLineId:orderUuid,quantity:orderQuantity,
     serialNumbers:z.array(z.string().trim().min(4).max(120)).max(50).optional()})).min(1).max(50),
   handedOverOn:orderDate,
+  payment:laterPaymentInput.optional(),
   recipientName:nullableText(120),recipientPhone:nullableText(24),note:nullableText(500)
 }).refine(x=>new Set(x.items.map(i=>i.invoiceLineId)).size===x.items.length,
   {message:'Duplicate invoice line in handover'});

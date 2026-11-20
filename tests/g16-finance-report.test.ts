@@ -10,6 +10,7 @@ const BASE={
   refundedMinor:'1200',internalCreditAppliedMinor:'500',
   internalCreditReleasedMinor:'500',originalSaleRefundsMinor:'2000',
   originalSaleReturnCreditsMinor:'4000',cashDrawerCollectedMinor:'6000',
+  cashRefundRecordedMinor:'800',cashRefundPayableMinor:'300',cashRefundDisbursedMinor:'500',
   shiftCount:'2',issuedCount:'3',voidedCount:'1',voidsProcessedCount:'0',invalidInvoiceCount:'0'
 };
 test('revenue is net of return credit, NOT cash collection or repeated refund deduction',()=>{
@@ -21,6 +22,9 @@ test('revenue is net of return credit, NOT cash collection or repeated refund de
   assert.equal(t.collectedMinor,'7500');
   assert.equal(t.refundedMinor,'1200');
   assert.equal(t.cashDrawerCollectedMinor,'6000');
+  assert.equal(t.cashRefundRecordedMinor,'800');
+  assert.equal(t.cashRefundPayableMinor,'300');
+  assert.equal(t.cashRefundDisbursedMinor,'500');
   assert.equal(t.dueMinor,'1000');
 });
 test('unknown or drifted evidence prevents verified revenue, never guesses',()=>{
@@ -28,6 +32,8 @@ test('unknown or drifted evidence prevents verified revenue, never guesses',()=>
   assert.equal(drift.financeVerification,'INCOMPLETE');
   assert.equal(drift.verifiedRevenueMinor,null);
   assert.throws(()=>g16CheckFinanceTotals({...BASE,discountMinor:'2001'}),
+    /G16_FIN_REPORT_RECONCILIATION_FAILED/);
+  assert.throws(()=>g16CheckFinanceTotals({...BASE,cashRefundPayableMinor:'801'}),
     /G16_FIN_REPORT_RECONCILIATION_FAILED/);
   assert.throws(()=>g16CheckFinanceTotals({...BASE,dueMinor:'-1'}),
     /G16_FIN_NEGATIVE_OR_NONINTEGER_TOTAL/);

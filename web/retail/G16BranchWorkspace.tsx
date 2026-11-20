@@ -16,7 +16,8 @@ type BranchReport={
   authority:{mode:string;certified:boolean};stockByKind:{
     kind:string;physicalBase:string;reservedBase:string;availableBase:string
   }[];transfers:{openCount:string;outboundInTransitBase:string;inboundInTransitBase:string};
-  finance:{issuedMinor:string;collectedMinor:string;refundedMinor:string;cashDrawerCollectedMinor:string}|null;
+  finance:{issuedMinor:string;collectedMinor:string;refundedMinor:string;cashDrawerCollectedMinor:string;
+    dueMinor:string;cashRefundRecordedMinor:string;cashRefundPayableMinor:string;cashRefundDisbursedMinor:string}|null;
   unapportionedHistory?:{historicInvoices:string;historicCollections:string;historicRefunds:string};
 };
 type Cashier={id:string;display_name:string;role:string;active:boolean};
@@ -129,7 +130,8 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
   const selectedGrant=grants.find(g=>g.userId===grantUser);
   const grantsReady=!!selectedBranch&&grantsLoadedBranch===selectedBranch;
   const reloading=()=>void action(async()=>{await refresh();});
-  const money=(minor:string)=>'৳'+(Number(minor)/100).toLocaleString('en-BD',{minimumFractionDigits:2,maximumFractionDigits:2});
+  const money=(minor:string)=>{if(!/^\d+$/.test(minor))return '—';const amount=BigInt(minor);
+    return '৳'+(amount/100n).toLocaleString('en-BD')+'.'+String(amount%100n).padStart(2,'0');};
   return <section className="g16-workspace" aria-label="Multi-branch and warehouse management">
     <div className="g16-head">
       <div><h1>শাখা ও গুদাম ব্যবস্থাপনা</h1><p>Shop-level হিসাব অপরিবর্তিত রেখে শাখা, গুদাম, স্টক ও স্থানান্তর পর্যবেক্ষণ</p></div>
@@ -340,7 +342,11 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
         <div><strong>বিল ইস্যু</strong><span>{money(report.finance.issuedMinor)}</span></div>
         <div><strong>আদায়</strong><span>{money(report.finance.collectedMinor)}</span></div>
         <div><strong>রিফান্ড রেকর্ড</strong><span>{money(report.finance.refundedMinor)}</span></div>
-        <div><strong>ফিজিক্যাল নগদ ড্রয়ার</strong><span>{money(report.finance.cashDrawerCollectedMinor)}</span></div>
+        <div><strong>ফিজিক্যাল নগদ ড্রয়ার / Cash collected</strong><span>{money(report.finance.cashDrawerCollectedMinor)}</span></div>
+        <div><strong>বকেয়া / Due</strong><span>{money(report.finance.dueMinor)}</span></div>
+        <div><strong>নগদ রিফান্ড রেকর্ড / Recorded</strong><span>{money(report.finance.cashRefundRecordedMinor)}</span></div>
+        <div><strong>রিফান্ড পরিশোধ বাকি / Payable</strong><span>{money(report.finance.cashRefundPayableMinor)}</span></div>
+        <div><strong>নগদ রিফান্ড প্রদান / Disbursed</strong><span>{money(report.finance.cashRefundDisbursedMinor)}</span></div>
       </div>}
       {owner&&report.unapportionedHistory&&<p className="g16-muted">
         পূর্ববর্তী শাখা-অজ্ঞাত রেকর্ড: বিল {report.unapportionedHistory.historicInvoices},

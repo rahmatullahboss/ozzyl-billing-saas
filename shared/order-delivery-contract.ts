@@ -128,6 +128,8 @@ export interface TrackedOrderHandoverLineInput {
 export interface TrackedOrderHandoverInput {
   items:TrackedOrderHandoverLineInput[];
   handedOverOn:OrderIsoDate;
+  /** Optional original collection, committed atomically with physical handover. */
+  payment?:OrderPaymentInput;
   recipientName?:string|null;
   recipientPhone?:string|null;
   note?:string|null;

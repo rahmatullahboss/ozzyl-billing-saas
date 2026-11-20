@@ -170,7 +170,10 @@ export function registerOrderDeliveryRoutes(app:FastifyInstance,deps:OrderRouteD
     const key=keyFrom(req),body=handoverInput.parse(req.body);
     return mutate(actor,key,'order_handover:'+invoiceId,body,true,async tx=>{
       const g16=await resolveG16ExistingOrderTx(tx,shopId,actor,orderSessionHash(req),invoiceId);
-      return handoverOrder(tx,shopId,actor.id,invoiceId,body,deps.stock,g16);
+      const handed=await handoverOrder(tx,shopId,actor.id,invoiceId,body,deps.stock,g16,originalPrincipal(req,actor));
+      if('newPaymentId' in handed&&typeof handed.newPaymentId==='string'&&await shopCommerceCapabilityEnabled(tx,shopId,'TRANSACTIONAL_SMS'))
+        await enqueuePostCollectionNotifications(tx,shopId,invoiceId,handed.newPaymentId);
+      return handed;
     });
   });
   app.post('/api/shops/:shopId/orders/:invoiceId/ready',async req=>{

@@ -1006,6 +1006,12 @@ try{
         VALUES($1,$2,$2,700,$3) RETURNING id`,[shopId,ownerId,destBranch]);
       return {invoiceId,refundId:refund.rows[0].id,shiftId:shift.rows[0].id};
     });
+    const {g16FinanceSummaryTx}=await import('../src/branch/g16-finance-report.js');
+    const beforeRefund=await scopedApp(shopId,tx=>g16FinanceSummaryTx(tx,owner,sourceBranch));
+    const beforeDrawer=await scopedApp(shopId,tx=>g16FinanceSummaryTx(tx,owner,destBranch));
+    assert.equal(beforeRefund.cashRefundRecordedMinor,'500');
+    assert.equal(beforeRefund.cashRefundPayableMinor,'500');
+    assert.equal(beforeDrawer.cashRefundDisbursedMinor,'0');
     const executor=new pg.Pool({connectionString:'postgres://'+payoutRole+'@'+target,max:1});
     const doPayout=async()=>{
       const c=await executor.connect();
@@ -1050,6 +1056,12 @@ try{
         shift_branch:destBranch,drawer_branch:destBranch,amount:'500',
         events:1,payouts:1
       },'physical cash payout belongs to the shift branch, not the original invoice');
+      const afterRefund=await scopedApp(shopId,tx=>g16FinanceSummaryTx(tx,owner,sourceBranch));
+      const afterDrawer=await scopedApp(shopId,tx=>g16FinanceSummaryTx(tx,owner,destBranch));
+      assert.equal(afterRefund.cashRefundRecordedMinor,'500');
+      assert.equal(afterRefund.cashRefundPayableMinor,'0');
+      assert.equal(afterRefund.cashRefundDisbursedMinor,'0');
+      assert.equal(afterDrawer.cashRefundDisbursedMinor,'500');
     }finally{await executor.end();}
   });
   await pass('original ACTIVE service issue, cross-branch cash collection and unpaid void carry actual event source',async()=>{
