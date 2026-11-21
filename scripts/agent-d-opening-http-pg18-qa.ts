@@ -38,8 +38,11 @@ try{
     const combined=await admin.query("SELECT (SELECT count(*)::int FROM schema_migrations) ledger,to_regclass('public.electronics_serial_pack_memberships') pack,to_regclass('public.g16_opening_counts') opening,EXISTS(SELECT 1 FROM pg_roles WHERE rolname='g16_writer' AND NOT rolsuper AND NOT rolbypassrls) writer");
     assert.equal(combined.rows[0].ledger,87);
     assert.ok(combined.rows[0].pack&&combined.rows[0].opening&&combined.rows[0].writer);
-    await admin.query(await readFile(new URL('../sql/candidates/g16_certified_opening_activation_UNNUMBERED.sql',import.meta.url),'utf8'));
-    console.log('A00_COMBINED_OPENING_CANDIDATE_INSTALLED');
+    const installed=(await admin.query("SELECT to_regprocedure('public.g16_lock_original_stock_mutation()') IS NOT NULL AS ready")).rows[0].ready;
+    if(!installed)await admin.query(await readFile(new URL('../sql/candidates/g16_certified_opening_activation_UNNUMBERED.sql',import.meta.url),'utf8'));
+    const fence=(await admin.query("SELECT count(*)::int n FROM pg_trigger t JOIN pg_proc p ON p.oid=t.tgfoid WHERE t.tgname='g16_certified_opening_fence' AND p.proname='g16_lock_original_stock_mutation' AND NOT t.tgisinternal AND t.tgenabled='O'")).rows[0];
+    assert.equal(fence.n,15,'all original opening mutation fences required');
+    console.log('A00_COMBINED_OPENING_CANDIDATE_'+(installed?'ALREADY_STAGED':'INSTALLED'));
   }else{
     assert.equal(proof.rows[0].prior,null,'Fresh disposable DB required');
     await admin.query('CREATE ROLE ozzyl_owner LOGIN NOSUPERUSER NOBYPASSRLS');
