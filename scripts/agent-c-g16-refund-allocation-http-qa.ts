@@ -17,7 +17,8 @@ try{
  assert.equal(proof.db,'g16qa');assert.equal(Math.floor(proof.v/10000),18);assert.equal(proof.ledger,87);assert.ok(proof.handover);
  if(process.env.A00_FINAL_COMBINED_QA==='YES')assert.equal((await db.query("SELECT to_regprocedure('public.g16_apply_original_partial_return(uuid,uuid,uuid,uuid,text,bigint,uuid,jsonb)') IS NOT NULL AS installed")).rows[0].installed,true,'combined installed original writer required');
  else await db.query(await readFile(new URL('../sql/candidates/g16_original_partial_tracked_return_UNNUMBERED.sql',import.meta.url),'utf8'));
- await db.query(await readFile(new URL('../sql/candidates/g16_original_return_payment_allocation_UNNUMBERED.sql',import.meta.url),'utf8'));
+ if(process.env.AGENT_C_ALLOC_PREINSTALLED==='YES')assert.equal((await db.query("SELECT to_regprocedure('public.g16_allocate_original_return_payment(uuid,uuid,uuid,uuid,text,jsonb)') IS NOT NULL AS ready")).rows[0].ready,true);
+ else await db.query(await readFile(new URL('../sql/candidates/g16_original_return_payment_allocation_UNNUMBERED.sql',import.meta.url),'utf8'));
  const tx=await db.connect();
  try{
  await tx.query('BEGIN');await tx.query("SELECT set_config('app.shop_id',$1,true)",[shop]);
