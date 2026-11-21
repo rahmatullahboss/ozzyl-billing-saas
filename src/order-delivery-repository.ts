@@ -404,7 +404,7 @@ export async function createOrder(tx:OrderTx,shop:string,actor:string,
     if(!ready.rows[0]?.ready)orderFail('G16_EXPIRY_WRITER_REQUIRED','Reservation expiry authority not admitted',409);
     if(body.autoReleaseReservation){
       if(process.env.OZZYL_G16_AUTO_EXPIRY_ENABLED!=='true')orderFail('G16_AUTO_EXPIRY_DISABLED','Automatic expiry is disabled',409);
-      const auto=await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_authorize_original_auto_expiry(uuid,uuid,uuid,text)') IS NOT NULL AS ready");
+      const auto=await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_authorize_original_auto_expiry(uuid,uuid,uuid,text)') IS NOT NULL AND to_regprocedure('public.g16_assert_expiry_worker_scope(uuid)') IS NOT NULL AS ready");
       if(!auto.rows[0]?.ready)orderFail('G16_AUTO_EXPIRY_SCHEMA_PENDING','Automatic expiry authority not admitted',409);
     }
     if(body.reservationExpiresOn<dhakaToday())orderFail('G16_EXPIRY_DATE_INVALID','Reservation expiry cannot be in the past',422);

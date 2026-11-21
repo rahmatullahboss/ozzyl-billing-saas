@@ -2,12 +2,14 @@
 import type {Pool} from 'pg';
 import {z} from 'zod';
 
-export type ExpiryOutcome={invoiceId:string;result:'EXPIRED'|'CLOSED'|'NOT_DUE'|'NOT_AUTHORIZED'|'NOT_ACTIVE'|'MANUAL_REVIEW'|'ERROR';code?:string};
-const outcomes=new Set(['EXPIRED','CLOSED','NOT_DUE','NOT_AUTHORIZED','NOT_ACTIVE','MANUAL_REVIEW']);
+export type ExpiryOutcome={invoiceId:string;result:'EXPIRED'|'CLOSED'|'NOT_DUE'|'NOT_AUTHORIZED'|'NOT_ACTIVE'|'DEFERRED'|'MANUAL_REVIEW'|'ERROR';code?:string};
+const outcomes=new Set(['EXPIRED','CLOSED','NOT_DUE','NOT_AUTHORIZED','NOT_ACTIVE','DEFERRED','MANUAL_REVIEW']);
 export async function runAuthorizedReservationExpiry(pool:Pick<Pool,'connect'>,shopId:string,limit=50):Promise<ExpiryOutcome[]>{
  if(!z.uuid().safeParse(shopId).success||!Number.isSafeInteger(limit)||limit<1||limit>100)throw Error('G16_AUTO_EXPIRY_SCOPE_INVALID');
  const c=await pool.connect();
  try{
+  const schema=(await c.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_assert_expiry_worker_scope(uuid)') IS NOT NULL AND to_regclass('public.g16_expiry_attempt_state') IS NOT NULL AS ready")).rows[0];
+  if(!schema?.ready)throw Error('G16_AUTO_EXPIRY_SCOPE_SCHEMA_PENDING');
   const role=(await c.query<{valid:boolean}>(`SELECT session_user=current_user AND pg_has_role(session_user,'ozzyl_g16_expiry_executor','USAGE')
    AND NOT pg_has_role(session_user,'ozzyl_g16_executor','MEMBER') AND NOT pg_has_role(session_user,'ozzyl_g16_bill_poster','MEMBER')
    AND session_user<>'ozzyl_app' AND EXISTS(SELECT 1 FROM pg_roles WHERE rolname=session_user
@@ -29,10 +31,11 @@ export async function runAuthorizedReservationExpiry(pool:Pick<Pool,'connect'>,s
    try{
     const result=await scoped(async()=>{
      const r=(await c.query<{result:string}>('SELECT public.g16_expire_original_authorized_order($1,$2) AS result',[shopId,invoiceId])).rows[0]?.result;
+     if(typeof r==='string'&&/^ERROR:[A-Z0-9_]{1,100}$/.test(r))return {result:'ERROR' as const,code:r.slice(6)};
      if(!r||!outcomes.has(r))throw Error('G16_AUTO_EXPIRY_RESULT_INVALID');
-     return r as ExpiryOutcome['result'];
+     return {result:r as ExpiryOutcome['result']};
     });
-    results.push({invoiceId,result});
+    results.push({invoiceId,...result});
    }catch(e){
     const error=e as {code?:string;message?:string};
     const code=typeof error.message==='string'&&/^G16_[A-Z0-9_]+$/.test(error.message)?error.message:typeof error.code==='string'&&/^[0-9A-Z]{5}$/.test(error.code)?error.code:'G16_AUTO_EXPIRY_FAILED';
