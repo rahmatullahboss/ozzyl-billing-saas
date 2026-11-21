@@ -29,6 +29,7 @@ const js=bundle.outputFiles[0]?.text;
 if(!js)throw Error('G16_CHROMIUM_BUNDLE_MISSING');
 const css=await readFile('web/retail/g16-branch-workspace.css','utf8');
 const calls=[];
+let quarantinePosts=0;
 const returns={
   branches:{branches:[
     {id:branchA,code:'A',name:'Main branch',active:true,revision:'1'},
@@ -52,14 +53,15 @@ const returns={
   grants:{grants:[{userId:'cccccccc-cccc-4ccc-8ccc-cccccccccccc',active:true,revision:'4'}]},
   emptyGrants:{grants:[]},
   stock:{stock:[{productId:product,productName:'Test product',
-    physicalBase:'20',reservedBase:'2',availableBase:'18'}]},
+    physicalBase:'20',reservedBase:'2',availableBase:'18',revision:'7'}]},
   reconcile:{productName:'Test product',unitCode:'PCS',authorityMode:'ACTIVE',epoch:'1',
     balanced:false,issues:['ORIGINAL_MOVEMENT_MISMATCH'],globalPhysicalBase:'22',globalReservedBase:'2',
     originalMovementBase:'21',locationPhysicalBase:'20',locationReservedBase:'2',inTransitBase:'2',
     claimedBase:'2',originalReservedBase:'2',reservationMismatchCount:'0',transferMismatchCount:'0',orphanTransferEventCount:'0',
     locations:[{locationId:from,locationName:'Sales floor',kind:'SALEABLE',physicalBase:'20',reservedBase:'2',
       eventPhysicalBase:'20',eventReservedBase:'2',claimedBase:'2',balanced:true}]},
-  report:{authority:{mode:'SHADOW',certified:false},
+  quarantineHistory:{available:true,events:[]},
+  report:{authority:{mode:'ACTIVE',certified:true},
     stockByKind:[{kind:'SALEABLE',physicalBase:'20',reservedBase:'2',availableBase:'18'}],
     transfers:{openCount:'1',outboundInTransitBase:'0',inboundInTransitBase:'0'},
     finance:{issuedMinor:'1000',collectedMinor:'900',refundedMinor:'0',
@@ -82,6 +84,12 @@ async function makePage(role='owner',viewport={width:1280,height:800}){
     if(!path.startsWith(apiPrefix))return route.fulfill({status:404,body:'not found'});
     calls.push({method:req.method(),url:path,key:req.headers()['idempotency-key']??null,
       payload:req.postDataJSON?.()??null});
+    if(req.method()==='POST'&&path.endsWith('/inventory-quarantine')){
+      quarantinePosts++;
+      if(quarantinePosts===1)return route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({code:'QA_LOST_ACK'})});
+      const body=req.postDataJSON();
+      return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({eventId:transfer,action:body.action,quantityBase:body.quantityBase})});
+    }
     if(req.method()!=='GET'){
       return route.fulfill({status:200,contentType:'application/json',
         body:JSON.stringify({branchId:branchA,status:'APPROVED',revision:2})});
@@ -94,7 +102,8 @@ async function makePage(role='owner',viewport={width:1280,height:800}){
       :path.endsWith('/branches/'+branchB+'/grants')?returns.emptyGrants
       :path.endsWith('/stock')?returns.stock
       :path.endsWith('/branch-summary')?returns.report
-      :path.endsWith('/inventory-reconciliation/'+product)?returns.reconcile:null;
+      :path.endsWith('/inventory-reconciliation/'+product)?returns.reconcile
+      :path.endsWith('/inventory-quarantine')?returns.quarantineHistory:null;
     return route.fulfill({status:answer?200:404,
       contentType:'application/json',body:JSON.stringify(answer??{code:'NOT_MOCKED'})});
   });
@@ -149,11 +158,30 @@ try{
     assert.ok(calls.some(call=>call.method==='GET'&&call.url.endsWith('/inventory-reconciliation/'+product)));
     assert.equal(calls.filter(call=>call.url.includes('/inventory-reconciliation/')&&call.method!=='GET').length,0);
   });
+  await test('owner quarantine filters same branch and submits observed revisions',async()=>{
+    const panel=owner.getByRole('region',{name:'PCS quarantine management'});
+    await panel.getByRole('combobox',{name:'কোয়ারেন্টাইন পণ্য'}).selectOption(product);
+    await panel.getByRole('combobox',{name:'মূল স্টক লোকেশন'}).selectOption(from);
+    assert.equal(await panel.getByRole('combobox',{name:'আটক স্টক লোকেশন'}).locator('option').count(),1);
+    await panel.getByRole('combobox',{name:'মূল স্টক লোকেশন'}).selectOption(to);
+    await panel.getByRole('combobox',{name:'আটক স্টক লোকেশন'}).selectOption(quarantine);
+    await panel.getByRole('textbox',{name:'আটক / মুক্ত পরিমাণ'}).fill('2');
+    await panel.getByRole('textbox',{name:'পরিদর্শনের প্রমাণ'}).fill('Synthetic physical damage inspection');
+    await panel.getByRole('button',{name:'কোয়ারেন্টাইনে রাখুন'}).click();
+    await panel.getByRole('button',{name:'একই অনুরোধ পুনরায় পাঠান'}).click();
+    await panel.getByRole('status').waitFor();
+    const posts=calls.filter(c=>c.method==='POST'&&c.url.endsWith('/inventory-quarantine'));
+    assert.equal(posts.length,2);assert.equal(posts[0].key,posts[1].key);assert.deepEqual(posts[0].payload,posts[1].payload);
+    assert.ok(calls.some(c=>c.method==='POST'&&c.url.endsWith('/inventory-quarantine')&&
+      c.payload.sourceRevision===7&&c.payload.destinationRevision===7&&c.payload.quantityBase===2&&
+      c.payload.sourceLocationId===to&&c.payload.destinationLocationId===quarantine&&/^[a-f0-9]{32}$/.test(c.key)));
+  });
   await owner.close();
   const cashier=await makePage('cashier');
   await test('cashier cannot see owner-only branch create, grants or financial details',async()=>{
     await cashier.getByRole('heading',{name:'শাখা ও গুদাম ব্যবস্থাপনা'}).waitFor();
     assert.equal(await cashier.getByRole('region',{name:'Stock reconciliation'}).count(),0);
+    assert.equal(await cashier.getByRole('region',{name:'PCS quarantine management'}).count(),0);
     assert.equal(await cashier.getByRole('heading',{name:'নতুন শাখা'}).count(),0);
     assert.equal(await cashier.getByRole('heading',{name:'ক্যাশিয়ার অ্যাক্সেস'}).count(),0);
     assert.equal(await cashier.getByText('বিল ইস্যু',{exact:true}).count(),0);
@@ -167,6 +195,7 @@ try{
     await panel.getByRole('combobox',{name:'পণ্য নির্বাচন'}).selectOption(product);
     await panel.getByRole('button',{name:'স্টক মিলিয়ে দেখুন'}).click();
     await panel.getByText('Original stock movement অমিল').waitFor();
+    await mobile.getByRole('region',{name:'PCS quarantine management'}).waitFor();
     const dims=await mobile.evaluate(()=>({
       pageWidth:document.documentElement.scrollWidth,viewport:window.innerWidth
     }));

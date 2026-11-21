@@ -289,6 +289,81 @@ try{
         FROM catalog_products p WHERE p.shop_id=$1`,[cleanShop,invoiceId]);
       assert.deepEqual(final.rows[0],{global:9,reserved:0,physical:9,local_reserved:0,issue_branch:cleanBranch});
     });
+    if(process.env.AGENT_D_QUARANTINE_QA==='YES'){
+      assert.equal(process.env.A00_COMBINED_DISPOSABLE_QA,'YES');
+      await admin.query(await readFile(new URL('../sql/candidates/g16_pcs_quarantine_UNNUMBERED.sql',import.meta.url),'utf8'));
+      const qaLoc=ok(await actApi(owner,'/inventory-locations',{branchId:cleanBranch,
+        code:'QA-HOLD',name:'QA quarantine',kind:'QUARANTINE'})).locationId;
+      const revisions=async(loc:string)=>Number((await admin.query(
+        'SELECT revision FROM location_stock WHERE shop_id=$1 AND location_id=$2 AND product_id=$3',
+        [cleanShop,loc,cleanProduct])).rows[0]?.revision??0);
+      const body=async(sourceLocationId:string,destinationLocationId:string,action:string,quantityBase:number,originHoldId?:string)=>({
+        productId:cleanProduct,sourceLocationId,destinationLocationId,action,quantityBase,
+        sourceRevision:await revisions(sourceLocationId),destinationRevision:await revisions(destinationLocationId),
+        inspectionEvidence:'Synthetic inspected PCS evidence',...(originHoldId?{originHoldId}:{})});
+      const path='/inventory-quarantine';
+      let holdId='',expiryId='';
+      const before=await admin.query('SELECT count(*)::int n FROM stock_movements WHERE shop_id=$1',[cleanShop]);
+      await pass('owner-only quarantine with replay and stale revision protection',async()=>{
+        const hold=await body(from,qaLoc,'HOLD_DAMAGE',2);
+        assert.equal((await actApi(witness,path,hold)).statusCode,403);
+        assert.equal((await actApi(owner,path,{...hold,quantityBase:100})).statusCode,409);
+        const idem=key();
+        const results=await Promise.all([actApi(owner,path,hold,idem),actApi(owner,path,hold,idem)]);
+        holdId=ok(results[0]).eventId;assert.equal(ok(results[1]).eventId,holdId);
+        assert.equal((await actApi(owner,path,hold)).statusCode,409);
+      });
+      await pass('expiry quarantine, inspected partial/full release and over-release denial',async()=>{
+        assert.equal((await actApi(owner,path,await body(to,qaLoc,'HOLD_EXPIRY',1))).statusCode,409);
+        expiryId=ok(await actApi(owner,path,await body(from,qaLoc,'HOLD_EXPIRY',1))).eventId;
+        assert.equal((await actApi(owner,path,await body(qaLoc,from,'RELEASE',1,expiryId))).statusCode,409);
+        ok(await actApi(owner,path,await body(qaLoc,from,'RELEASE',1,holdId)));
+        const last=await body(qaLoc,from,'RELEASE',1,holdId);
+        const pair=await Promise.all([actApi(owner,path,last),actApi(owner,path,last)]);
+        assert.deepEqual(pair.map(r=>r.statusCode).sort(),[200,409]);
+        assert.equal((await actApi(owner,path,await body(qaLoc,from,'RELEASE',1,holdId))).statusCode,409);
+      });
+      await pass('quarantine conserves canonical stock and existing reservations remain protected',async()=>{
+        const state=await admin.query(`SELECT stock_on_hand::int physical,reserved_pieces::int reserved,
+          (SELECT sum(physical_base)::int FROM location_stock WHERE shop_id=$1) AS local,
+          (SELECT physical_base::int FROM location_stock WHERE shop_id=$1 AND location_id=$2) AS quarantine,
+          (SELECT count(*)::int FROM g16_pcs_quarantine_events WHERE shop_id=$1) AS receipts
+          FROM catalog_products WHERE shop_id=$1`,[cleanShop,qaLoc]);
+        assert.deepEqual(state.rows[0],{physical:9,reserved:0,local:9,quarantine:1,receipts:4});
+        assert.deepEqual((await admin.query('SELECT count(*)::int n FROM stock_movements WHERE shop_id=$1',[cleanShop])).rows,before.rows);
+        const acl=(await admin.query("SELECT has_table_privilege('ozzyl_app','g16_pcs_quarantine_events','INSERT') AS app_insert,has_table_privilege('g16_writer','g16_pcs_quarantine_events','UPDATE') AS writer_update,has_table_privilege('g16_writer','g16_pcs_quarantine_events','DELETE') AS writer_delete")).rows[0];
+        assert.deepEqual(acl,{app_insert:false,writer_update:false,writer_delete:false});
+        const qty=(await admin.query('SELECT physical_base::int n FROM location_stock WHERE shop_id=$1 AND location_id=$2 AND product_id=$3',[cleanShop,from,cleanProduct])).rows[0].n;
+        const reservation=ok(await actApi(owner,'/orders',{sourceLocationId:from,customer:{name:'QA',phone:'01712345678'},
+          lines:[{description:'Clean PCS',quantity:String(qty),unitPriceMinor:100,productId:cleanProduct,requiresDelivery:true}],
+          handoverMethod:'PICKUP_LATER',expectedDeliveryOn:'2026-12-01',initialPayments:[]}));
+        assert.ok(reservation.order.invoiceId);
+        assert.equal((await actApi(owner,path,await body(from,qaLoc,'HOLD_INSPECTION',1))).statusCode,409);
+      });
+      await pass('original transfer quarantine is released only to actual receiving location with exact event receipt',async()=>{
+        const tr=ok(await actApi(witness,'/inventory-transfers',{sourceLocationId:to,destinationLocationId:from,
+          reason:'Inspected original transfer quarantine',lines:[{productId:cleanProduct,requestedBase:1}]}));
+        const trLine=(await admin.query('SELECT id FROM branch_transfer_lines WHERE shop_id=$1 AND transfer_id=$2',[cleanShop,tr.transferId])).rows[0].id;
+        const approve=ok(await actApi(owner,'/inventory-transfers/'+tr.transferId+'/approve',{
+          expectedRevision:tr.revision,lines:[{lineId:trLine,approvedBase:1}]}));
+        const dispatch=ok(await actApi(witness,'/inventory-transfers/'+tr.transferId+'/dispatch',{
+          expectedRevision:approve.revision,lines:[{lineId:trLine,dispatchBase:1}]}));
+        ok(await actApi(witness,'/inventory-transfers/'+tr.transferId+'/receipts',{
+          expectedRevision:dispatch.revision,inspectionEvidence:'One piece held for inspection',quarantineLocationId:qaLoc,
+          lines:[{lineId:trLine,acceptedBase:0,quarantinedBase:1,lostBase:0,returnedBase:0}]}));
+        const originTransferEventId=(await admin.query("SELECT id FROM branch_transfer_events WHERE shop_id=$1 AND transfer_id=$2 AND action='RECEIVE'",[cleanShop,tr.transferId])).rows[0].id;
+        const release={...await body(qaLoc,from,'RELEASE',1),originTransferEventId};
+        assert.equal((await actApi(owner,path,{...release,originHoldId:holdId})).statusCode,409);
+        assert.equal((await actApi(owner,path,{...release,originTransferEventId:randomUUID()})).statusCode,409);
+        ok(await actApi(owner,path,release));
+        assert.equal((await actApi(owner,path,{...await body(qaLoc,from,'RELEASE',1),originTransferEventId})).statusCode,409);
+        const history=await fastify.inject({method:'GET',url:'/api/shops/'+cleanShop+path,
+          headers:{cookie:'ozzyl_session='+tokens.get(owner),'x-ozzyl-client':'1'}});
+        assert.equal(ok(history).transferHolds.find((x:any)=>x.id===originTransferEventId).remainingBase,'0');
+        const q=(await admin.query('SELECT physical_base::int n FROM location_stock WHERE shop_id=$1 AND location_id=$2 AND product_id=$3',[cleanShop,qaLoc,cleanProduct])).rows[0].n;
+        assert.equal(q,1,'expired stock remains quarantined');
+      });
+    }
     console.log('AGENT D OPENING PG18',passes+'/'+passes,'PASS');
   }finally{await fastify.close();}
 }catch(e){console.error('AGENT D OPENING PG18 FAIL after',passes,e);process.exitCode=1;}
