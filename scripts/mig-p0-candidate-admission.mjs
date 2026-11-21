@@ -11,7 +11,8 @@ const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const git=(...args)=>execFileSync('git',args,{maxBuffer:10*1024*1024});
 const show=(ref,path)=>git('show',ref+':'+path);
 const pin=ref=>git('rev-parse','--verify',ref+'^{commit}').toString().trim();
-const source='9edbdd88fce13ac362f61c4bb40442ac2ecdcc10';
+const source='1a2ee720753e27a2ef364765137f3af497cf0674';
+const combinedManifestPath='docs/coordination/tasks/A00-G16-COMBINED-SCHEMA-MANIFEST-20261120.json';
 const historical='bf792fff7ca4bcc079bc652b1770ef7f2d347340';
 const legacy='4239a025faa9e9e6818e90a3f25969558723cbcf';
 export const candidateOrder=[
@@ -25,7 +26,13 @@ export const candidateOrder=[
  ['g16_opening_certification_UNNUMBERED.sql',['g16_location_runtime_UNNUMBERED.sql']],
  ['serial_p0_physical_membership_UNNUMBERED.sql',['g16_original_grn_UNNUMBERED.sql','g16_active_immediate_sale_UNNUMBERED.sql']],
  ['a00_mus_serial_piece_counts_UNNUMBERED.sql',['serial_p0_physical_membership_UNNUMBERED.sql']],
- ['serial_p0_original_loose_grn_UNNUMBERED.sql',['g16_original_grn_UNNUMBERED.sql','serial_p0_physical_membership_UNNUMBERED.sql','g16_finance_origin_guard_UNNUMBERED.sql']]
+ ['serial_p0_original_loose_grn_UNNUMBERED.sql',['g16_original_grn_UNNUMBERED.sql','serial_p0_physical_membership_UNNUMBERED.sql','g16_finance_origin_guard_UNNUMBERED.sql']],
+ ['serial_p0_original_sealed_grn_UNNUMBERED.sql',['serial_p0_original_loose_grn_UNNUMBERED.sql']],
+ ['serial_p0_pack_operations_UNNUMBERED.sql',['serial_p0_original_sealed_grn_UNNUMBERED.sql']],
+ ['serial_p0_g16_loose_sale_UNNUMBERED.sql',['serial_p0_original_loose_grn_UNNUMBERED.sql','g16_tracked_order_UNNUMBERED.sql']],
+ ['g16_certified_opening_activation_UNNUMBERED.sql',['g16_opening_certification_UNNUMBERED.sql','serial_p0_g16_loose_sale_UNNUMBERED.sql']],
+ ['g16_original_supplier_return_UNNUMBERED.sql',['g16_original_grn_UNNUMBERED.sql','g16_finance_origin_guard_UNNUMBERED.sql']],
+ ['g16_original_cycle_count_UNNUMBERED.sql',['g16_tracked_order_UNNUMBERED.sql','g16_original_supplier_return_UNNUMBERED.sql']]
 ];
 export function prepareAtomic103(bytes){
   const sql=bytes.toString('utf8');
@@ -57,6 +64,21 @@ export function inspectAdmission(){
       proposed,proposedSha256:sha(canonical),byteEqual:bytes.equals(canonical)};
   });
   assert.equal(legacyCollisions.length,6);
+  const combined=JSON.parse(show(base,combinedManifestPath));
+  assert.equal(combined.status,'QA_ONLY_NOT_ADMITTED');
+  assert.deepEqual(combined.candidates.map(x=>x.path),candidateOrder.slice(2).map(([f])=>'sql/candidates/'+f));
+  for(const [i,x] of combined.candidates.entries()){
+    assert.equal(x.order,i+1);
+    assert.equal(x.admission,'NOT_ADMITTED');
+    assert.equal(sha(show(base,x.path)),x.sha256,x.path+' combined hash mismatch');
+  }
+  const agentRefs={
+    A:'80dae369bfde12d774360dd778c5ca33bbe6ceb0',
+    B:'cf52bde94d4252f8aeabcd17b36ed01d17b3b585',
+    C:'276442beb95c6091afbbfbe2d141eb1f34988619',
+    D:'dca007a2d92b45c7af955b7dc7129e8dbb23f6db'
+  };
+  for(const ref of Object.values(agentRefs))git('merge-base','--is-ancestor',ref,base);
   const seen=new Set();
   const candidates=candidateOrder.map(([filename,deps])=>{
     for(const dep of deps)assert.ok(seen.has(dep),filename+' dependency '+dep);
@@ -73,7 +95,7 @@ export function inspectAdmission(){
     return out;
   });
   return {decision:'HOLD',source:base,main:main,historicalSource:old,
-    registered,legacyCollisions,candidates,
+    registered,legacyCollisions,candidates,agentRefs,combinedManifestSource:combined.sourceSha,
     unresolved:['all installation register and authorized ledgers','legacy branch additive bridge','G10 atomic derivative owner approval','final agent candidate hashes and security signoff','populated final-candidate business parity'],
     databaseAccess:'NONE',manifestChanged:false};
 }
