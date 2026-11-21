@@ -88,6 +88,12 @@
       "path": "sql/candidates/g16_certified_opening_activation_UNNUMBERED.sql",
       "sha256": "15d46d9e5e6a24928f3d26e39a116e90d05a82b7d00519ec2f651d69f2c04a57",
       "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 14,
+      "path": "sql/candidates/g16_original_supplier_return_UNNUMBERED.sql",
+      "sha256": "1640936d1ca82b11ab085c4c61ab01a128cc8ac375efbdc250c65b160d266698",
+      "admission": "NOT_ADMITTED"
     }
   ]
 }

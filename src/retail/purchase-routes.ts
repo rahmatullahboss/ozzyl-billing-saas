@@ -5,7 +5,7 @@ import type {PoolClient} from 'pg';
 import {createHash} from 'node:crypto';
 import {actorFromRequest,shopActor,activeSubscription,cookieName,sessionTokenHash,type ShopActor} from '../auth.js';
 import {resolveG16ReceivingTx,postG16CanonicalReceiptLineTx} from '../branch/g16-receiving.js';
-import {assertG16OriginalStockFlowSupportedTx} from '../branch/g16-stock-compatibility.js';
+import {resolveG16SupplierReturnTx,postG16CanonicalSupplierReturnTx} from '../branch/g16-supplier-return.js';
 import {scopedTx} from '../db.js';
 import {HttpError} from '../http-error.js';
 import {
@@ -602,7 +602,7 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
       if(!idem.rowCount||idem.rows[0].request_hash!==hash)
         fail(409,'IDEMPOTENCY_MISMATCH','একই রিটার্ন request ID-তে ভিন্ন তথ্য');
       if(idem.rows[0].response_json)return {...idem.rows[0].response_json,replayed:true};
-      await assertG16OriginalStockFlowSupportedTx(tx,shopId,'SUPPLIER_RETURN');
+      const supplierReturnEpoch=await resolveG16SupplierReturnTx(tx,shopId);
       const payable=await tx.query('SELECT id,receipt_id,order_id,supplier_id,original_amount_minor::text FROM purchase_payables WHERE shop_id=$1 AND id=$2',
         [shopId,payableId]);
       if(!payable.rowCount)fail(404,'PAYABLE_NOT_FOUND','সাপ্লায়ারের পাওনা পাওয়া যায়নি');
@@ -708,6 +708,11 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
             split.refundReceivableMinor,actor.id]);
         refundReceivableId=claim.rows[0].id;
       }
+      let returnedLocationId:string|null=null;
+      if(supplierReturnEpoch){
+        const sessionHash=request.cookies[cookieName]?sessionTokenHash(request.cookies[cookieName]!):null;
+        returnedLocationId=await postG16CanonicalSupplierReturnTx(tx,shopId,saved.rows[0].id,actor,sessionHash,supplierReturnEpoch);
+      }else{
       const updated=await tx.query(`UPDATE catalog_products SET stock_on_hand=$3,updated_at=now()
         WHERE shop_id=$1 AND id=$2 AND stock_on_hand=$4 AND stock_on_hand-reserved_pieces >= $5 RETURNING id`,
         [shopId,line.rows[0].product_id,after,before.toString(),body.returnBaseUnits]);
@@ -718,17 +723,18 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
         VALUES($1,$2,$3,'SUPPLIER_RETURN',$4,$5,$6,$7,$8)`,
         [shopId,line.rows[0].product_id,actor.id,'-'+body.returnBaseUnits,
           before.toString(),after,'সাপ্লায়ারকে পণ্য ফেরত',saved.rows[0].id]);
+      }
       await audit(tx,shopId,actor.id,'RETAIL_SUPPLIER_PURCHASE_RETURN',saved.rows[0].id,{
         payableId,receiptLineId:body.purchaseReceiptLineId,returnedBaseUnits:body.returnBaseUnits,
         creditMinor:plan.creditMinor,priorDueMinor:split.dueBeforeMinor,reason:body.reason,
         apOffsetMinor:split.apOffsetMinor,refundReceivableMinor:split.refundReceivableMinor,
-        refundReceivableId,bankRefundRecorded:false,receivedMoney:false
+        refundReceivableId,bankRefundRecorded:false,receivedMoney:false,...(returnedLocationId?{returnedLocationId}:{})
       });
       const result={returnId:saved.rows[0].id,payableId,receiptLineId:body.purchaseReceiptLineId,
         returnedBaseUnits:body.returnBaseUnits,creditMinor:plan.creditMinor,
         apOffsetMinor:split.apOffsetMinor,refundReceivableMinor:split.refundReceivableMinor,
         refundReceivableId,remainingDueMinor:split.remainingDueMinor,
-        receivedMoney:false,bankRefundRecorded:false,returnedAt:saved.rows[0].recorded_at};
+        receivedMoney:false,bankRefundRecorded:false,returnedAt:saved.rows[0].recorded_at,...(returnedLocationId?{returnedLocationId}:{})};
       await tx.query('UPDATE idempotency_keys SET response_json=$4::jsonb WHERE shop_id=$1 AND action=$2 AND idem_key=$3',
         [shopId,action,key,JSON.stringify(result)]);
       return {...result,replayed:false};
