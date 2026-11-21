@@ -60,6 +60,7 @@ export interface CreateTrackedOrderInput {
   expectedDeliveryOn?:OrderIsoDate|null;
   paymentDueOn?:OrderIsoDate|null; // independent of expectedDeliveryOn
   reservationExpiresOn?:OrderIsoDate; // explicit owner policy, valid through this Dhaka calendar day
+  autoReleaseReservation?:true; // explicit opt-in for ordinary unpaid PCS only
   initialPayments:OrderPaymentInput[]; // 0..3; total <= bill amount after discount
   discount?:{mode:'FIXED';amountMinor:number}|{mode:'PERCENT';rateBps:number};
   deliveryNote?:string|null;
@@ -101,6 +102,7 @@ export interface TrackedOrderDto {
   expectedDeliveryOn:OrderIsoDate|null;
   paymentDueOn:OrderIsoDate|null;
   reservationExpiresOn?:OrderIsoDate;
+  autoReleaseReservation?:true;
   reservationExpiryDue?:boolean;
   deliveryStage:OrderFulfillmentStage;
   deliveryStatus:OrderDeliveryStatus;

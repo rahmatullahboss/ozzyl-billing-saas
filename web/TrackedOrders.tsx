@@ -337,7 +337,7 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
               </div>}
             </div>}
             <p className="tracked-dates">{order!.paymentDueOn?'টাকা দেওয়ার দিন: '+order!.paymentDueOn+' · ':''}{order!.expectedDeliveryOn?'পণ্য দেওয়ার দিন: '+order!.expectedDeliveryOn:''}</p>
-            {order!.reservationExpiresOn&&<p className="tracked-dates">{language==='bn'?'রিজার্ভের শেষ দিন: ':'Reservation valid through: '}{order!.reservationExpiresOn}
+            {order!.reservationExpiresOn&&<p className="tracked-dates">{language==='bn'?'রিজার্ভের শেষ দিন: ':'Reservation valid through: '}{order!.reservationExpiresOn}{order!.autoReleaseReservation&&<small> · {language==='bn'?'স্বয়ংক্রিয় মুক্তির অনুমতি আছে':'Automatic release authorized'}</small>}
               {order!.reservationExpiryDue?' · '+(language==='bn'?'মেয়াদ পার হয়েছে':'Expired'):''}</p>}
             {editable&&order!.reservationExpiryDue&&order!.receivedMinor===0&&deliverable.every(l=>(trackedQuantityMilli(l.deliveredQuantity)??0n)===0n)&&
               <button type="button" className="secondary" disabled={busy||(frozen&&attempt.current?.kind!=='cancel')} onClick={()=>cancel(true)}>

@@ -107,6 +107,7 @@ function orderDto(r:any,lines:TrackedOrderLineDto[]):TrackedOrderDto&ReturnAmoun
     status:r.status,customerName:r.customer_name,customerPhone:r.customer_phone,
     handoverMethod:r.handover_method,expectedDeliveryOn:r.expected_date,paymentDueOn:r.payment_due_date,
     ...(r.reservation_expiry_date?{reservationExpiresOn:r.reservation_expiry_date,reservationExpiryDue:r.status==='POSTED'&&r.reservation_expiry_due===true}:{}),
+    ...(r.reservation_auto_release_by?{autoReleaseReservation:true as const}:{}),
     deliveryStage:r.delivery_stage,deliveryStatus:deliveryState(lines),paymentStatus:paymentState(adjusted,net),
     totalMinor:total,discountMinor:n(r.discount_minor),discountMode:r.discount_mode,discountRateBps:n(r.discount_rate_bps),receivedMinor:paid,
     dueMinor:r.status==='POSTED'?adjusted-net:0,lineItems:lines,deliveryNote:r.delivery_note,
@@ -386,6 +387,11 @@ export async function createOrder(tx:OrderTx,shop:string,actor:string,
       orderFail('G16_EXPIRY_OWNER_ORIGINAL_REQUIRED','Only owner may set an unpaid delayed reservation deadline',403);
     const ready=await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_set_original_reservation_expiry(uuid,uuid,uuid,text,date)') IS NOT NULL AS ready");
     if(!ready.rows[0]?.ready)orderFail('G16_EXPIRY_WRITER_REQUIRED','Reservation expiry authority not admitted',409);
+    if(body.autoReleaseReservation){
+      if(process.env.OZZYL_G16_AUTO_EXPIRY_ENABLED!=='true')orderFail('G16_AUTO_EXPIRY_DISABLED','Automatic expiry is disabled',409);
+      const auto=await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_authorize_original_auto_expiry(uuid,uuid,uuid,text)') IS NOT NULL AS ready");
+      if(!auto.rows[0]?.ready)orderFail('G16_AUTO_EXPIRY_SCHEMA_PENDING','Automatic expiry authority not admitted',409);
+    }
     if(body.reservationExpiresOn<dhakaToday())orderFail('G16_EXPIRY_DATE_INVALID','Reservation expiry cannot be in the past',422);
   }
   const sourceByNumber=new Map<number,string>();
@@ -492,7 +498,13 @@ export async function createOrder(tx:OrderTx,shop:string,actor:string,
     const policy=await tx.query<{saved:boolean}>('SELECT public.g16_set_original_reservation_expiry($1,$2,$3,$4,$5::date) AS saved',
       [shop,id,actor,principal!.sessionHash,body.reservationExpiresOn]);
     if(!policy.rows[0]?.saved)orderFail('G16_EXPIRY_ORIGINAL_SOURCE_INVALID','Expiry authorization not recorded',409);
-    await audit(tx,shop,actor,'ORDER_RESERVATION_EXPIRY_SET',id,{expiresOn:body.reservationExpiresOn});
+    if(body.autoReleaseReservation){
+      try{
+        const approval=await tx.query<{saved:boolean}>('SELECT public.g16_authorize_original_auto_expiry($1,$2,$3,$4) AS saved',[shop,id,actor,principal!.sessionHash]);
+        if(!approval.rows[0]?.saved)orderFail('G16_AUTO_EXPIRY_ORIGINAL_PCS_REQUIRED','Automatic release requires original ordinary PCS',409);
+      }catch(e){const code=(e as {code?:string}).code;if(code==='23514'||code==='42501')orderFail('G16_AUTO_EXPIRY_ORIGINAL_PCS_REQUIRED','Automatic release requires owner-approved ordinary unpaid PCS',code==='42501'?403:409);throw e;}
+    }
+    await audit(tx,shop,actor,'ORDER_RESERVATION_EXPIRY_SET',id,{expiresOn:body.reservationExpiresOn,...(body.autoReleaseReservation?{autoReleaseReservation:true}:{})});
   }
   for(const pay of body.initialPayments)await appendPayment(tx,shop,id,actor,pay,principal);
   // Preserve STOCK-02's unpaid-at-reservation invariant. The original cash

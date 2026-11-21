@@ -57,3 +57,12 @@ test('explicit per-line shelf and independent owner reservation deadline survive
   assert.equal(draft.reservationExpiresOn,'2026-11-10');assert.equal(draft.expectedDeliveryOn,'2026-11-16');
   assert.throws(()=>buildTrackedDraft({...base,reservationExpiresOn:'2026-11-10'},'2026-11-06'));
 });
+
+test('automatic release requires explicit separate opt-in and deadline',()=>{
+ const unpaid={...base,payment:'NONE' as const,delivery:'PICKUP_LATER' as const,expectedDate:'2026-11-16',g16Source:{sourceLocationId:'primary',branchId:'branch'}};
+ const manual=buildTrackedDraft({...unpaid,reservationExpiresOn:'2026-11-10'},'2026-11-06');
+ assert.equal(manual.autoReleaseReservation,undefined);
+ const auto=buildTrackedDraft({...unpaid,reservationExpiresOn:'2026-11-10',autoReleaseReservation:true},'2026-11-06');
+ assert.equal(auto.autoReleaseReservation,true);assert.deepEqual(auto.initialPayments,[]);
+ assert.throws(()=>buildTrackedDraft({...unpaid,autoReleaseReservation:true},'2026-11-06'));
+});

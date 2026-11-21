@@ -150,10 +150,11 @@ export async function g16ListLocationsTx(tx:G16Tx,principal:G16Principal){
           AND b.user_id=$2 AND b.active=true)))
     ORDER BY l.code LIMIT 500`,
     [principal.actor.shopId,principal.actor.id,principal.actor.role]);
-  const capability=await tx.query<{multiLocationOrderReady:boolean;reservationExpiryReady:boolean}>(`SELECT
+  const capability=await tx.query<{multiLocationOrderReady:boolean;reservationExpiryReady:boolean;reservationAutoExpiryReady:boolean}>(`SELECT
     to_regprocedure('public.g16_restore_original_multilocation_return(uuid,uuid,uuid,uuid,text,bigint,uuid,jsonb)') IS NOT NULL AS "multiLocationOrderReady",
-    to_regprocedure('public.g16_set_original_reservation_expiry(uuid,uuid,uuid,text,date)') IS NOT NULL AS "reservationExpiryReady"`);
-  return {locations:rows.rows,...capability.rows[0]};
+    to_regprocedure('public.g16_set_original_reservation_expiry(uuid,uuid,uuid,text,date)') IS NOT NULL AS "reservationExpiryReady",
+    to_regprocedure('public.g16_authorize_original_auto_expiry(uuid,uuid,uuid,text)') IS NOT NULL AS "reservationAutoExpiryReady"`);
+  return {locations:rows.rows,...capability.rows[0],reservationAutoExpiryReady:process.env.OZZYL_G16_AUTO_EXPIRY_ENABLED==='true'&&capability.rows[0]?.reservationAutoExpiryReady===true};
 }
 export async function g16CreateLocationTx(tx:G16Tx,principal:G16Principal,key:string,body:{
   branchId:string|null;code:string;name:string;kind:'SALEABLE'|'WAREHOUSE'|'QUARANTINE'

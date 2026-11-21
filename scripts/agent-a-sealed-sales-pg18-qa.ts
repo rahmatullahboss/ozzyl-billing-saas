@@ -83,6 +83,15 @@ try{
  boxes:boxes.map((id,i)=>({id,serialNumbers:serials.slice(4+i*2,6+i*2)})),looseSerialNumbers:[serials[12]]}}]});assert.equal(r.statusCode,201,r.body);
  assert.equal((await facts()).physical,13);
  });
+ if(process.env.AGENT_A_AUTO_EXPIRY_QA==='YES'){
+  await pass('automatic expiry rejects sealed and loose serial custody with full original checkout rollback',async()=>{
+   const prior=await facts(),today=new Date(Date.now()+6*3600000).toISOString().slice(0,10);
+   for(const body of [orderBody([boxes[0]]),{...orderBody([boxes[0]]),lines:[{...loose(serials[12]),requiresDelivery:true}]}]){
+    const r=await post('/orders',{...body,reservationExpiresOn:today,autoReleaseReservation:true});assert.equal(r.statusCode,409,r.body);
+    assert.equal(r.json().code,'G16_AUTO_EXPIRY_ORIGINAL_PCS_REQUIRED');assert.deepEqual(await facts(),prior);
+   }
+  });
+ }
  await pass('location selling-unit picker and exact UUID scan',async()=>{
  const q='locationId='+location+'&sellingUnitId=';
  const car=await options(q+cartonUnit);assert.equal(car.statusCode,200,car.body);assert.deepEqual(car.json().units.map((u:any)=>u.id),[carton]);

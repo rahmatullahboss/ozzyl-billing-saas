@@ -32,6 +32,7 @@ export const createOrderInput=z.strictObject({
   handoverMethod:z.enum(['TAKE_NOW','PICKUP_LATER','SHIP_LATER']),
   expectedDeliveryOn:orderDate.nullable().optional(),
   reservationExpiresOn:orderDate.optional(),
+  autoReleaseReservation:z.literal(true).optional(),
   paymentDueOn:orderDate.nullable().optional(), // Explicit receivable due date; NEVER inferred from delivery date.
   discount:z.discriminatedUnion('mode',[
     z.strictObject({mode:z.literal('FIXED'),amountMinor:z.number().int().nonnegative().safe()}),
@@ -44,6 +45,7 @@ export const createOrderInput=z.strictObject({
   })).max(3),
   deliveryNote:nullableText(500)
 }).superRefine((x,ctx)=>{
+  if(x.autoReleaseReservation&&!x.reservationExpiresOn)ctx.addIssue({code:'custom',path:['autoReleaseReservation'],message:'Automatic release requires explicit reservation deadline'});
   if(x.reservationExpiresOn&&(!x.sourceLocationId||x.handoverMethod==='TAKE_NOW'||x.initialPayments.length))
     ctx.addIssue({code:'custom',path:['reservationExpiresOn'],message:'Expiry requires an unpaid delayed original reservation'});
   if(x.lineSources){

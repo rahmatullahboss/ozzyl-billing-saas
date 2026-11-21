@@ -26,7 +26,7 @@ function serialFactorForRow(row:TrackedCheckoutRow,products:SellingUnitProduct[]
 export function TrackedCheckout({shopId,shopName,rows,products,totalMinor,discount,method,onClose,onSaved,onViewOrders,owner,initialCustomer,emiEnabled=false,g16Source}:{
   shopId:string;shopName:string;rows:TrackedCheckoutRow[];products:SellingUnitProduct[];totalMinor:number;discount?:CreateTrackedOrderInput['discount'];
   method:OrderPaymentMethod;owner:boolean;initialCustomer:CustomerDraft;emiEnabled?:boolean;
-  g16Source?:{sourceLocationId:string;branchId:string;shift?:{id:string;branchId:string}|null;locations?:{id:string;name:string}[];reservationExpiryReady?:boolean};
+  g16Source?:{sourceLocationId:string;branchId:string;shift?:{id:string;branchId:string}|null;locations?:{id:string;name:string}[];reservationExpiryReady?:boolean;reservationAutoExpiryReady?:boolean};
   onClose:()=>void;onSaved:()=>void;onViewOrders:()=>void
 }){
   const {t,language}=useLanguage();
@@ -37,6 +37,7 @@ export function TrackedCheckout({shopId,shopName,rows,products,totalMinor,discou
   const [delivery,setDelivery]=useState<OrderHandoverMethod>('TAKE_NOW');
   const [expectedDate,setExpectedDate]=useState('');
   const [reservationExpiresOn,setReservationExpiresOn]=useState('');
+  const [autoReleaseReservation,setAutoReleaseReservation]=useState(false);
   const [paymentDueDate,setPaymentDueDate]=useState('');
   const [deliveryNote,setDeliveryNote]=useState('');
   const [serviceIds,setServiceIds]=useState<Set<string>>(()=>new Set());
@@ -95,6 +96,7 @@ export function TrackedCheckout({shopId,shopName,rows,products,totalMinor,discou
           payment:payment==='FULL'?'FULL':downMinor>0?'PARTIAL':'NONE',partialMinor:downMinor,
           method,delivery,expectedDate,paymentDueDate,deliveryNote,totalMinor,discount,g16Source,
           reservationExpiresOn:owner&&g16Source?.reservationExpiryReady&&payment==='DUE'&&downMinor===0&&delivery!=='TAKE_NOW'?reservationExpiresOn||undefined:undefined,
+          autoReleaseReservation:owner&&g16Source?.reservationAutoExpiryReady&&payment==='DUE'&&downMinor===0&&delivery!=='TAKE_NOW'&&reservationExpiresOn&&autoReleaseReservation?true:undefined,
           lineSources:g16Source?rows.flatMap((row,i)=>lineLocations[row.id]&&lineLocations[row.id]!==g16Source.sourceLocationId?
             [{lineNo:i+1,sourceLocationId:lineLocations[row.id]}]:[]):undefined
         },today);
@@ -173,9 +175,10 @@ export function TrackedCheckout({shopId,shopName,rows,products,totalMinor,discou
               {delivery!=='TAKE_NOW'&&<label className="tracked-extra-label" >{t('checkout.deliveryDate')} <b>*</b><input type="date" required min={today} disabled={locked} value={expectedDate} onChange={e=>setExpectedDate(e.target.value)}/></label>}
               {owner&&g16Source?.reservationExpiryReady&&payment==='DUE'&&paidPreview===0&&delivery!=='TAKE_NOW'&&
                 <label className="tracked-extra-label">{language==='bn'?'রিজার্ভের শেষ দিন (ঐচ্ছিক)':'Reservation valid through (optional)'}
-                  <input type="date" min={today} value={reservationExpiresOn} disabled={locked} onChange={e=>setReservationExpiresOn(e.target.value)}/>
+                  <input type="date" min={today} value={reservationExpiresOn} disabled={locked} onChange={e=>{setReservationExpiresOn(e.target.value);setAutoReleaseReservation(false);}}/>
                   <small>{language==='bn'?'এই দিন শেষে পরিশোধ বা হস্তান্তর না হলে মালিক রিজার্ভ মুক্ত করতে পারবেন।':'After this day the owner may release an unpaid, unhanded reservation.'}</small>
                 </label>}
+              {owner&&g16Source?.reservationAutoExpiryReady&&reservationExpiresOn&&payment==='DUE'&&paidPreview===0&&delivery!=='TAKE_NOW'&&<label className="tracked-extra-label"><span><input type="checkbox" checked={autoReleaseReservation} disabled={locked} onChange={e=>setAutoReleaseReservation(e.target.checked)}/>{language==='bn'?'মেয়াদ শেষে স্বয়ংক্রিয়ভাবে রিজার্ভ মুক্ত করার অনুমতি':'Authorize automatic reservation release after deadline'}</span><small>{language==='bn'?'শুধু সাধারণ অপরিশোধিত ও হস্তান্তর না করা PCS পণ্য। সিরিয়াল, প্যাক বা ফার্মেসি পণ্যে প্রযোজ্য নয়।':'Only ordinary unpaid and undelivered PCS products, not serial, pack or pharmacy stock.'}</small></label>}
               <p className="tracked-field-note">{t(delivery==='TAKE_NOW'?'checkout.stockNow':'checkout.stockLater')}</p>
             </fieldset>
           </div>

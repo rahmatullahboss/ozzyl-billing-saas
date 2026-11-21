@@ -201,6 +201,7 @@ export async function orderApi<T>(shopId:string,path:string,options:{method?:'GE
 export type CreateOrderReply=TrackedOrderDetailResponse&{replayed?:boolean;newPaymentId?:string;newHandoverId?:string};
 export async function createTrackedOrder(shopId:string,body:CreateTrackedOrderInput,key:string){
   const result=await orderApi<CreateOrderReply>(shopId,'/orders',{method:'POST',body,key});
+  if(body.autoReleaseReservation&&result?.order?.autoReleaseReservation!==true)throw Error('Automatic reservation release was not confirmed.');
   if(body.reservationExpiresOn&&result?.order?.reservationExpiresOn!==body.reservationExpiresOn)
     throw Error('Original reservation deadline outcome not verified. Retry the original request.');
   if(body.lineSources?.length){
@@ -299,6 +300,7 @@ export type DraftChoice={
   g16Source?:{sourceLocationId:string;branchId:string;shift?:{id:string;branchId:string}|null};
   lineSources?:CreateTrackedOrderInput['lineSources'];
   reservationExpiresOn?:string;
+  autoReleaseReservation?:true;
 };
 export function buildTrackedDraft(draft:DraftChoice,today:string):CreateTrackedOrderInput{
   if(!draft.customerName.trim()||!draft.customerPhone.trim())throw Error('বাকি বা পরে ডেলিভারির জন্য গ্রাহকের নাম ও মোবাইল নম্বর দিন।');
@@ -313,6 +315,7 @@ export function buildTrackedDraft(draft:DraftChoice,today:string):CreateTrackedO
     throw Error('An open branch cash shift is required.');
   if(draft.reservationExpiresOn&&(!draft.g16Source||paid!==0||draft.delivery==='TAKE_NOW'||draft.reservationExpiresOn<today))
     throw Error('Reservation expiry requires an unpaid delayed order and a valid date.');
+  if(draft.autoReleaseReservation&&!draft.reservationExpiresOn)throw Error('Automatic release requires a reservation deadline.');
   const paymentSource=draft.g16Source?(draft.method==='CASH'&&draft.g16Source.shift
     ?{branchId:draft.g16Source.shift.branchId,cashShiftId:draft.g16Source.shift.id}
     :{branchId:draft.g16Source.branchId}):{};
@@ -326,6 +329,7 @@ export function buildTrackedDraft(draft:DraftChoice,today:string):CreateTrackedO
     ...(draft.delivery==='TAKE_NOW'?{}:{expectedDeliveryOn:draft.expectedDate}),
     ...(draft.paymentDueDate?{paymentDueOn:draft.paymentDueDate}:{}),
     ...(draft.reservationExpiresOn?{reservationExpiresOn:draft.reservationExpiresOn}:{}),
+    ...(draft.autoReleaseReservation?{autoReleaseReservation:true as const}:{}),
     ...(draft.deliveryNote.trim()?{deliveryNote:draft.deliveryNote.trim()}:{}),
     initialPayments:paid>0?[{amountMinor:paid,method:draft.method,receivedOn:today,...paymentSource}]:[]
   };
