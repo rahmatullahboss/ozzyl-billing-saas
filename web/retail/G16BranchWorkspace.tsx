@@ -67,9 +67,18 @@ async function requestJson<T>(shopId:string,path:string,method='GET',body?:unkno
 type HistoricalProductValuation={productId:string;productName:string;unitCode:string;through:string;cutoff:string;completeDay:boolean;
   scope:'SHOP_GLOBAL_PRODUCT';status:'KNOWN'|'UNKNOWN';reason:string|null;physicalBase:string|null;
   unknownBase:string|null;exactAssetMinor:string|null};
+type HistoricalShopValuation={state:'COMPLETE_SCAN'|'TOO_LARGE';totalProducts:string;scanLimit:number;knownProducts:number|null;unknownProducts:number|null;verifiedOnlyAssetMinor:string|null;exactAssetMinor:string|null;products:HistoricalProductValuation[]};
+const assetMoney=(minor:string)=>'৳'+(BigInt(minor)/100n).toString()+'.'+(BigInt(minor)%100n).toString().padStart(2,'0');
 function HistoricalProductValuationPanel({shopId,products,through}:{shopId:string;products:readonly Product[];through:string}){
   const [productId,setProductId]=useState(''),[report,setReport]=useState<HistoricalProductValuation|null>(null);
   const [error,setError]=useState(''),[busy,setBusy]=useState(false);
+  const [cohort,setCohort]=useState<HistoricalShopValuation|null>(null),[cohortBusy,setCohortBusy]=useState(false),[cohortError,setCohortError]=useState('');
+  async function loadCohort(){
+    if(cohortBusy)return;setCohortBusy(true);setCohort(null);setCohortError('');
+    try{setCohort(await requestJson<HistoricalShopValuation>(shopId,'/retail/cogs/historical-shop-valuation?'+new URLSearchParams({through})));}
+    catch(e){setCohortError((e as Error).message);}
+    finally{setCohortBusy(false);}
+  }
   const pending=useRef(0);
   async function load(){
     if(!productId||busy)return;
@@ -84,6 +93,15 @@ function HistoricalProductValuationPanel({shopId,products,through}:{shopId:strin
   return <div className="g16-panel">
     <h3>ঐতিহাসিক মজুত মূল্য — দোকানের সম্পূর্ণ পণ্য, শাখা নয়</h3>
     <p>{through} পর্যন্ত মূল stock ও approved COGS evidence।</p>
+    <button className="secondary" type="button" disabled={cohortBusy} onClick={()=>void loadCohort()}>{cohortBusy?'যাচাই হচ্ছে…':'দোকানের মজুত মূল্য একত্রে যাচাই করুন'}</button>
+    {cohortError&&<p role="alert">{cohortError}</p>}
+    {cohort?.state==='TOO_LARGE'&&<p role="status">{cohort.totalProducts} পণ্য — একবারে যাচাই সীমা {cohort.scanLimit}; অসম্পূর্ণ যোগফল দেখানো হয়নি।</p>}
+    {cohort?.state==='COMPLETE_SCAN'&&<div role="status">
+      <p>যাচাইকৃত {cohort.knownProducts}, অজানা {cohort.unknownProducts} / {cohort.totalProducts} পণ্য।</p>
+      <p>যাচাইকৃত অংশ: {assetMoney(cohort.verifiedOnlyAssetMinor!)} · সম্পূর্ণ মূল্য: {cohort.exactAssetMinor===null?'অজানা':assetMoney(cohort.exactAssetMinor)}</p>
+      {cohort.products.filter(p=>p.exactAssetMinor===null).map(p=><p key={p.productId}>{p.productName}: {p.reason}</p>)}
+      <small>বর্তমান tracked বা ঐতিহাসিক stock evidence-যুক্ত পণ্যের হিসাব; branch allocation নয়।</small>
+    </div>}
     <label>পণ্য<select value={productId} onChange={e=>{pending.current++;setBusy(false);setReport(null);setError('');setProductId(e.target.value);}}>
       <option value="">পণ্য নির্বাচন করুন</option>{products.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
     </select></label>

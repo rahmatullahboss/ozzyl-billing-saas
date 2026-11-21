@@ -144,5 +144,18 @@ try{
  assert.equal((await send(valuePath(today),undefined,randomUUID(),cashierToken)).statusCode,403);
  assert.equal((await send(valuePath(today,randomUUID()))).statusCode,404);
  console.log('PASS recorded-time product valuation after original opening, returns, sale and MUS handover; historical absent source and foreign/cashier denial');
- console.log('AGENT_C_FINANCE_PERIOD_HTTP 7/7 PASS');
+ const cohortPath='/retail/cogs/historical-shop-valuation?through='+today;
+ const whole=ok(await send(cohortPath));
+ assert.equal(whole.totalProducts,'1');assert.equal(whole.exactAssetMinor,'240');
+ assert.equal(whole.branchAllocationVerified,false);
+ await db.query("INSERT INTO catalog_products(shop_id,name,unit_price_minor,active,track_stock,stock_on_hand) VALUES($1,'Inactive unproven stock QA',100,false,true,0)",[shop]);
+ const mixed=ok(await send(cohortPath));
+ assert.equal(mixed.totalProducts,'2');assert.equal(mixed.knownProducts,1);assert.equal(mixed.unknownProducts,1);
+ assert.equal(mixed.verifiedOnlyAssetMinor,'240');assert.equal(mixed.exactAssetMinor,null);
+ assert.equal((await send(cohortPath,undefined,randomUUID(),cashierToken)).statusCode,403);
+ await db.query("INSERT INTO catalog_products(shop_id,name,unit_price_minor,active,track_stock,stock_on_hand) SELECT $1,'Bounded stock QA '||g,100,false,true,0 FROM generate_series(1,49) g",[shop]);
+ const bounded=ok(await send(cohortPath));
+ assert.equal(bounded.state,'TOO_LARGE');assert.equal(bounded.totalProducts,'51');assert.equal(bounded.exactAssetMinor,null);assert.deepEqual(bounded.products,[]);
+ console.log('PASS shop historical tracked-product cohort, inactive unknown source, cashier denial and explicit bounded scan');
+ console.log('AGENT_C_FINANCE_PERIOD_HTTP 8/8 PASS');
 }finally{if(app)await app.close();await db.end();}

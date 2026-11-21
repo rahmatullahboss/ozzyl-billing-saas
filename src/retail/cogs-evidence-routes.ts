@@ -8,7 +8,7 @@ import {loadVerifiedMarginPage} from './ri06-verified-margin-service.js';
 import {loadVerifiedMarginComparisons} from './ri06-period-comparison.js';
 import {loadVerifiedDailyMonthlyMargins,serializeVerifiedMarginsCsv}
   from './ri06-daily-monthly-service.js';
-import {loadHistoricalProductValuation} from './cogs-historical-valuation.js';
+import {loadHistoricalProductValuation,loadHistoricalShopValuation} from './cogs-historical-valuation.js';
 import {loadPhysicalCogsEvidence} from './cogs-physical-evidence-audit.js';
 
 export class CogsHttpError extends Error{
@@ -103,6 +103,22 @@ function sourceSnapshot(shopId:string,invoiceId:string,evt:StockEvent):CogsCostS
 }
 
 export function registerCogsEvidenceRoutes(app:FastifyInstance):void{
+  app.get('/api/shops/:shopId/retail/cogs/historical-shop-valuation',
+    {config:{rateLimit:{max:3,timeWindow:'1 minute'}}},async(request,reply)=>{
+    try{
+      const {shopId}=params.parse(request.params),actor=await owner(request,shopId);
+      const {through}=z.strictObject({through:z.string().regex(/^\d{4}-\d{2}-\d{2}$/)}).parse(request.query);
+      const result=await scopedTx(shopId,async tx=>{
+        await enforceOwnerInTx(tx,shopId,actor.id);
+        return loadHistoricalShopValuation(tx,shopId,through);
+      },{isolation:'REPEATABLE READ',readOnly:true});
+      return reply.header('Cache-Control','private, no-store').send(result);
+    }catch(error){
+      if(error instanceof Error&&error.message==='COGS_HISTORICAL_FUTURE_DATE')return reply.code(422).send({code:error.message});
+      if(error instanceof Error&&error.message==='COGS_HISTORICAL_COHORT_DRIFT')return reply.code(409).send({code:error.message});
+      return failure(reply,error);
+    }
+  });
   app.get('/api/shops/:shopId/retail/cogs/historical-valuation',
     {config:{rateLimit:{max:8,timeWindow:'1 minute'}}},async(request,reply)=>{
     try{
