@@ -70,7 +70,11 @@ try{
  assert.equal(delta(b,beforeB,'MANUAL_NONCASH_REFUND_RECORDED'),100n);
  assert.equal(delta(b,beforeB,'RETURN_CREDIT'),0n);
  assert.equal(delta(b,beforeB,'DRAWER_REFUND_DISBURSED'),0n);
- assert.equal(b.bankSettlementVerified,false);assert.equal(a.includesHistoricalDue,false);
+ assert.equal(b.bankSettlementVerified,false);assert.equal(a.includesHistoricalDue,true);
+  assert.equal(a.historicalDue.closing.branch.exactDueMinor,'0');
+  assert.equal(a.historicalDue.closing.shop.exactDueMinor,null);
+  assert.equal(hist.historicalDue.closing.unattributed.unknownInvoices,'1');
+  assert.equal(hist.historicalDue.closing.unattributed.knownDueMinor,'88');
  console.log('PASS actual tracked invoice, collection, partial delivery and full return: source credit and refund branch independently reconcile');
  const sale=ok(await send('/orders',{sourceLocationId:location,customer:{name:'Margin QA',phone:'01712345678'},
    lines:[{description:'Synthetic PCS',quantity:'2',unitPriceMinor:100,productId:product,requiresDelivery:true}],
@@ -84,5 +88,25 @@ try{
  assert.equal(ok(await send(marginPath(otherBranch))).totalInvoices,'0');
  assert.equal((await send(marginPath(branch),undefined,randomUUID(),cashierToken)).statusCode,403);
  console.log('PASS branch original issue attribution and canonical verified COGS/gross margin; unknown returned invoice not zero-filled');
- console.log('AGENT_C_FINANCE_PERIOD_HTTP 3/3 PASS');
+ // Explicitly synthetic historical records: occurred business date differs
+ // from recorded timestamp; no mutation to committed original payment rows.
+ const historical=randomUUID(),voided=randomUUID(),ordinaryRefund=randomUUID();
+ const seed=await db.connect();
+ try{
+   await seed.query('BEGIN');await seed.query("SELECT set_config('app.shop_id',$1,true)",[shop]);
+   await seed.query("INSERT INTO invoices(id,shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,created_at,issue_branch_id) VALUES($1,$2,990003,$3,100,60,'2026-11-18T17:59:59Z',$4),($5,$2,990004,$3,30,0,'2026-11-18T17:59:59Z',$4),($6,$2,990005,$3,50,50,'2026-11-18T17:59:59Z',$4)",[historical,shop,owner,branch,voided,ordinaryRefund]);
+   await seed.query("INSERT INTO invoice_payments(shop_id,invoice_id,method,amount_minor,received_on,received_at,received_by,collected_branch_id) VALUES($1,$2,'MANUAL_BANK',40,'2026-11-18','2026-11-18T18:00:00Z',$3,$4),($1,$2,'MANUAL_BANK',20,'2026-11-18','2026-11-19T18:00:00Z',$3,$4),($1,$5,'MANUAL_BANK',50,'2026-11-18','2026-11-18T17:59:59Z',$3,$4)",[shop,historical,owner,otherBranch,ordinaryRefund]);
+   await seed.query("UPDATE invoices SET status='VOIDED',voided_at='2026-11-19T18:00:00Z',voided_by=$3,void_reason='Synthetic void evidence',void_branch_id=$4 WHERE shop_id=$1 AND id=$2",[shop,voided,owner,otherBranch]);
+   await seed.query("INSERT INTO refund_records(shop_id,invoice_id,actor_user_id,original_cashier_user_id,amount_minor,method,reason,recorded_at,refund_branch_id) VALUES($1,$2,$3,$3,50,'MANUAL_BANK','Synthetic full refund','2026-11-19T18:00:00Z',$4)",[shop,ordinaryRefund,owner,otherBranch]);
+   await seed.query("UPDATE invoices SET status='REFUNDED' WHERE shop_id=$1 AND id=$2",[shop,ordinaryRefund]);
+   await seed.query('COMMIT');
+ }catch(e){await seed.query('ROLLBACK');throw e;}finally{seed.release();}
+ const cutoff=await period(branch,'2026-11-19','2026-11-20');
+ assert.equal(cutoff.historicalDue.opening.branch.exactDueMinor,'130');
+ assert.equal((await period(branch,'2026-11-19')).historicalDue.closing.branch.exactDueMinor,'90');
+ assert.equal(cutoff.historicalDue.closing.branch.exactDueMinor,'40');
+ assert.equal(cutoff.historicalDue.closing.shop.exactDueMinor,null);
+ assert.equal((await period(otherBranch,'2026-11-19','2026-11-20')).historicalDue.closing.branch.exactDueMinor,'0');
+ console.log('PASS recorded-time opening and closing receivables, backdated payment, void and ordinary refund across Dhaka midnight');
+ console.log('AGENT_C_FINANCE_PERIOD_HTTP 4/4 PASS');
 }finally{if(app)await app.close();await db.end();}
