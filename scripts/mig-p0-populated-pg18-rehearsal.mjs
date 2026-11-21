@@ -13,6 +13,7 @@ import pg from 'pg';
 import {MIGRATION_FILES} from '../src/migration-manifest.js';
 import {prepareAtomic103,inspectAdmission} from './mig-p0-candidate-admission.mjs';
 import {inspectPending,pendingBytes} from './mig-p0-pending-agent-batches.mjs';
+import {canonicalExpanded} from './mig-p0-canonical-expanded-inventory.mjs';
 
 if(process.env.MIG_P0_DISPOSABLE_QA!=='YES' || process.env.NODE_ENV==='production' || process.env.GITHUB_ACTIONS)
   throw Error('DISPOSABLE_PG18_EXPLICIT_OPT_IN_REQUIRED');
@@ -21,12 +22,14 @@ assert.equal(MIGRATION_FILES[71],'086_auth_session_delete_lockdown.sql');
 assert.equal(MIGRATION_FILES[86],'101_commerce_shop_capability_authority.sql');
 const admission=inspectAdmission();
 const batch=process.env.MIG_P0_QA_BATCH??'baseline';
-assert.ok(['baseline','sealed','loose','combined'].includes(batch),'unknown or conflicting candidate batch');
-const combined=batch==='combined';
+assert.ok(['baseline','sealed','loose','combined','canonical','pack','repair'].includes(batch),'unknown or conflicting candidate batch');
+const expanded=['canonical','pack','repair'].includes(batch);
+const combined=batch==='combined'||expanded;
+const hasG10=batch!=='combined';
 const pending=batch==='baseline'||combined?[]:inspectPending().batches[batch];
 const combinedManifest=combined?JSON.parse(await readFile(new URL('../docs/coordination/tasks/A00-G16-COMBINED-SCHEMA-MANIFEST-20261120.json',import.meta.url),'utf8')):null;
 if(combined){assert.equal(combinedManifest.status,'QA_ONLY_NOT_ADMITTED');assert.equal(combinedManifest.baselineLedgerEntries,87);assert.ok(combinedManifest.candidates.every((x,i)=>x.order===i+1&&x.admission==='NOT_ADMITTED'&&/^sql\/candidates\/[a-z0-9_]+_UNNUMBERED\.sql$/.test(x.path)));}
-const executionCandidates=combined?combinedManifest.candidates.map(x=>({filename:x.path.split('/').at(-1),sha256:x.sha256})):[...admission.candidates,...pending];
+const executionCandidates=expanded?canonicalExpanded().variants[batch]:combined?combinedManifest.candidates.map(x=>({filename:x.path.split('/').at(-1),sha256:x.sha256})):[...admission.candidates,...pending];
 const finalCount=87+executionCandidates.length;
 const candidateBytes=async item=>{
   const bytes=item.source?pendingBytes(item):await readFile(new URL('../sql/candidates/'+item.filename,import.meta.url));
@@ -43,7 +46,7 @@ for(const item of admission.candidates){
   const bytes=await readFile(new URL('../sql/candidates/'+item.filename,import.meta.url));
   assert.equal(createHash('sha256').update(bytes).digest('hex'),item.sha256,item.filename+' working-tree drift');
 }
-const port={baseline:55673,sealed:55674,loose:55675,combined:55676}[batch];
+const port={baseline:55673,sealed:55674,loose:55675,combined:55676,canonical:55677,pack:55678,repair:55679}[batch];
 const ownerPass=randomBytes(24).toString('hex'),appPass=randomBytes(24).toString('hex');
 const container='mig-p0-rehearsal-'+randomBytes(5).toString('hex');
 const ownerUrl=(db)=>'postgres://ozzyl_owner:'+ownerPass+'@127.0.0.1:'+port+'/'+db;
@@ -316,7 +319,7 @@ try{
     // New additive fields are verified separately after the upgrade.
     const additions={
       electronics_serial_units:['custody_phase','custody_location_id','custody_transfer_line_id','custody_event_id',...((batch==='loose'||combined)?['custody_inspection_id']:[])],
-      electronics_serial_events:['transfer_event_id',...((batch==='loose'||combined)?['order_return_id','supplier_return_id','inspection_source_id','inspection_destination_id','inspection_transfer_id']:[])],
+      electronics_serial_events:['transfer_event_id',...((batch==='loose'||combined)?['order_return_id','supplier_return_id','inspection_source_id','inspection_destination_id','inspection_transfer_id']:[]),...(batch==='pack'?['order_partial_return_id']:batch==='repair'?['partial_return_id','warranty_service_event_id']:[])],
       purchase_receipt_lines:[]
     };
     for(const [table,added] of Object.entries(additions)){
@@ -378,12 +381,12 @@ try{
   console.log('PASS MIG_P0_CANONICAL_RUNNER_QA_ONLY_NUMBERED_ROLLBACK_RETRY_REPLAY');
   await using('migp0_restored87',async c=>{
     await c.query('BEGIN READ ONLY');
-    const tables=[...(combined?[]:['g10_exchange_allocations']),'g16_opening_counts','g16_opening_witnesses',
+    const tables=[...(hasG10?['g10_exchange_allocations']:[]),'g16_opening_counts','g16_opening_witnesses',
       'electronics_serial_pack_events','electronics_serial_pack_containers','electronics_serial_pack_memberships','location_stock','g16_cash_shift_handover_offers','g16_cash_shift_handover_receipts'];
     const protection=(await c.query("SELECT relrowsecurity,relforcerowsecurity FROM pg_class WHERE relnamespace='public'::regnamespace AND relname=ANY($1::text[])",[tables])).rows;
     assert.equal(protection.length,tables.length);
     assert.ok(protection.every(x=>x.relrowsecurity&&x.relforcerowsecurity));
-    const restrictedRoles=[...(combined?[]:['ozzyl_exchange_writer']),'ozzyl_g16_executor','ozzyl_g16_bill_poster','ozzyl_g16_shift_handover_writer'];
+    const restrictedRoles=[...(hasG10?['ozzyl_exchange_writer']:[]),'ozzyl_g16_executor','ozzyl_g16_bill_poster','ozzyl_g16_shift_handover_writer'];
     const roles=(await c.query("SELECT rolname,rolcanlogin,rolsuper,rolbypassrls,rolcreaterole,rolcreatedb,rolinherit,rolreplication FROM pg_roles WHERE rolname=ANY($1::text[])",[restrictedRoles])).rows;
     assert.equal(roles.length,restrictedRoles.length);
     assert.ok(roles.every(x=>!x.rolcanlogin&&!x.rolsuper&&!x.rolbypassrls&&!x.rolcreaterole&&!x.rolcreatedb&&!x.rolreplication));
@@ -391,7 +394,7 @@ try{
     const acl=(await c.query(`SELECT has_table_privilege('ozzyl_app','public.electronics_serial_pack_memberships','INSERT') AS pack_insert,
       has_table_privilege('ozzyl_app','public.electronics_serial_pack_events','UPDATE') AS event_update,
       has_table_privilege('ozzyl_app','public.location_stock','UPDATE') AS stock_update,
-      ${combined?'false':"has_table_privilege('ozzyl_app','public.g10_exchange_allocations','INSERT')"} AS exchange_insert`)).rows[0];
+      ${!hasG10?'false':"has_table_privilege('ozzyl_app','public.g10_exchange_allocations','INSERT')"} AS exchange_insert`)).rows[0];
     assert.deepEqual(acl,{pack_insert:false,event_update:false,stock_update:false,exchange_insert:false});
     const commands=['electronics_pack_post_original_sealed_grn','electronics_pack_apply_operation',
       'g16_post_canonical_supplier_return','g16_approve_original_location_count','g16_release_original_paid_unhanded_return',
@@ -462,6 +465,10 @@ try{
     if(batch==='loose'||combined){
       assert.deepEqual((await c.query("SELECT custody_inspection_id FROM electronics_serial_units")).rows,[{custody_inspection_id:null}]);
       assert.deepEqual((await c.query("SELECT order_return_id,supplier_return_id,inspection_source_id,inspection_destination_id,inspection_transfer_id FROM electronics_serial_events")).rows,[{order_return_id:null,supplier_return_id:null,inspection_source_id:null,inspection_destination_id:null,inspection_transfer_id:null}]);
+    }
+    const extraEventColumns=batch==='pack'?['order_partial_return_id']:batch==='repair'?['partial_return_id','warranty_service_event_id']:[];
+    for(const column of extraEventColumns){
+      assert.equal((await c.query('SELECT '+column+' AS ref FROM electronics_serial_events')).rows[0].ref,null);
     }
     assert.equal((await c.query("SELECT count(*)::int AS n FROM branch_transfer_events")).rows[0].n,0);
   });
