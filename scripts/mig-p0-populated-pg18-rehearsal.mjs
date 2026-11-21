@@ -36,7 +36,8 @@ if(combined){assert.equal(combinedManifest.status,'QA_ONLY_NOT_ADMITTED');assert
 const executionCandidates=latest?finalExtensions().variants[batch]:expanded?canonicalExpanded().variants[batch]:combined?combinedManifest.candidates.map(x=>({filename:x.path.split('/').at(-1),sha256:x.sha256})):[...admission.candidates,...pending];
 const finalCount=87+executionCandidates.length;
 const unifiedLifecycle=batch==='combined'&&executionCandidates.some(c=>c.filename==='a00_exact_partial_nonstock_compat_UNNUMBERED.sql');
-const unifiedSerialEventColumns=['order_partial_return_id','warranty_service_event_id','nonstock_origin_event_id','nonstock_location_id','nonstock_reference'];
+const unifiedStockDisposal=unifiedLifecycle&&executionCandidates.some(c=>c.filename==='serial_p0_joint_stock_disposal_UNNUMBERED.sql');
+const unifiedSerialEventColumns=['order_partial_return_id','warranty_service_event_id','nonstock_origin_event_id','nonstock_location_id','nonstock_reference',...(unifiedStockDisposal?['stock_disposal_id']:[])];
 const candidateBytes=async item=>{
   const bytes=item.source?pendingBytes(item):await readFile(new URL('../sql/candidates/'+item.filename,import.meta.url));
   assert.equal(createHash('sha256').update(bytes).digest('hex'),item.sha256,item.filename+' exact-byte drift');
@@ -452,7 +453,7 @@ try{
       assert.deepEqual(supplierFn,{prosecdef:true,rolname:'ozzyl_g16_supplier_cash_writer',app_execute:true,public_execute:false});
       console.log('PASS MIG_P0_PENDING_BATCH_RLS_AND_SUPPLIER_ROLE');
     }
-    if(latest){
+    if(latest||unifiedLifecycle){
       const refund=(await c.query("SELECT relrowsecurity,relforcerowsecurity,has_any_column_privilege('ozzyl_app',oid,'INSERT') AS ins,has_any_column_privilege('ozzyl_app',oid,'UPDATE') AS upd,has_table_privilege('ozzyl_app',oid,'DELETE,TRUNCATE') AS del FROM pg_class WHERE oid='public.g16_refund_payment_allocations'::regclass")).rows[0];
       assert.deepEqual(refund,{relrowsecurity:true,relforcerowsecurity:true,ins:false,upd:false,del:false});
       const role=(await c.query("SELECT rolcanlogin,rolsuper,rolbypassrls,rolcreaterole,rolcreatedb,rolinherit,rolreplication,pg_has_role('ozzyl_app',oid,'MEMBER') AS member FROM pg_roles WHERE rolname='ozzyl_g16_refund_allocation_writer'")).rows[0];
@@ -460,7 +461,7 @@ try{
       const signatures=[
         ['g16_allocate_original_return_payment(uuid,uuid,uuid,uuid,text,jsonb)','ozzyl_g16_refund_allocation_writer',true],
         ['g16_dispose_original_pcs_quarantine(uuid,uuid,text,uuid,uuid,bigint,bigint,uuid,uuid,text)','ozzyl_g16_bill_poster',false],
-        ...(batch==='latestRepair'?[['g16_serial_nonstock_disposition(uuid,uuid,uuid,uuid,uuid,text,bigint,text,text,text,text,boolean)','ozzyl_g16_bill_poster',true]]:[])
+        ...(batch==='latestRepair'||unifiedLifecycle?[['g16_serial_nonstock_disposition(uuid,uuid,uuid,uuid,uuid,text,bigint,text,text,text,text,boolean)','ozzyl_g16_bill_poster',true]]:[])
       ];
       for(const [signature,owner,allowed] of signatures){
         const row=(await c.query("SELECT p.prosecdef,p.proconfig,r.rolname,has_function_privilege('ozzyl_app',p.oid,'EXECUTE') AS app_execute,EXISTS(SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee=0 AND a.privilege_type='EXECUTE') AS public_execute FROM pg_proc p JOIN pg_roles r ON r.oid=p.proowner WHERE p.oid=to_regprocedure($1)",['public.'+signature])).rows[0];
@@ -502,7 +503,7 @@ try{
   assert.equal(migrate('migp0_fresh87',true,qaRunnerRoot).applied,0);
   assert.deepEqual(await ledger('migp0_fresh87'),proposedLedger);
   console.log('PASS MIG_P0_FRESH_'+finalCount+'_QA_ONLY_AND_REPLAY');
-  if(latest){
+  if(latest||unifiedLifecycle){
     const finalBackup=backup('migp0_restored87');
     await restore('migp0_final_restore',finalBackup);
     assert.deepEqual(await ledger('migp0_final_restore'),proposedLedger);

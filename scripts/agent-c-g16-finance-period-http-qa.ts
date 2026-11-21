@@ -101,12 +101,15 @@ try{
  const seed=await db.connect();
  try{
    await seed.query('BEGIN');await seed.query("SELECT set_config('app.shop_id',$1,true)",[shop]);
+   // Test-only simulation of original historical intake before G16 activation. No production route can do this.
+   await seed.query("UPDATE g16_shop_authority SET mode='SHADOW' WHERE shop_id=$1",[shop]);
    await seed.query("INSERT INTO invoices(id,shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,created_at,issue_branch_id) VALUES($1,$2,990003,$3,100,60,'2026-11-18T17:59:59Z',$4),($5,$2,990004,$3,30,0,'2026-11-18T17:59:59Z',$4),($6,$2,990005,$3,50,50,'2026-11-18T17:59:59Z',$4)",[historical,shop,owner,branch,voided,ordinaryRefund]);
    await seed.query("INSERT INTO invoice_payments(shop_id,invoice_id,method,amount_minor,received_on,received_at,received_by,collected_branch_id) VALUES($1,$2,'MANUAL_BANK',40,'2026-11-18','2026-11-18T18:00:00Z',$3,$4),($1,$2,'MANUAL_BANK',20,'2026-11-18','2026-11-19T18:00:00Z',$3,$4),($1,$5,'MANUAL_BANK',50,'2026-11-18','2026-11-18T17:59:59Z',$3,$4)",[shop,historical,owner,otherBranch,ordinaryRefund]);
    await seed.query("UPDATE invoices SET status='VOIDED',voided_at='2026-11-19T18:00:00Z',voided_by=$3,void_reason='Synthetic void evidence',void_branch_id=$4 WHERE shop_id=$1 AND id=$2",[shop,voided,owner,otherBranch]);
    await seed.query("INSERT INTO refund_records(shop_id,invoice_id,actor_user_id,original_cashier_user_id,amount_minor,method,reason,recorded_at,refund_branch_id) VALUES($1,$2,$3,$3,50,'MANUAL_BANK','Synthetic full refund','2026-11-19T18:00:00Z',$4)",[shop,ordinaryRefund,owner,otherBranch]);
    await seed.query("UPDATE invoices SET status='REFUNDED' WHERE shop_id=$1 AND id=$2",[shop,ordinaryRefund]);
    await seed.query('COMMIT');
+   await seed.query("UPDATE g16_shop_authority SET mode='ACTIVE' WHERE shop_id=$1",[shop]);
  }catch(e){await seed.query('ROLLBACK');throw e;}finally{seed.release();}
  const cutoff=await period(branch,'2026-11-19','2026-11-20');
  assert.equal(cutoff.historicalDue.opening.branch.exactDueMinor,'130');

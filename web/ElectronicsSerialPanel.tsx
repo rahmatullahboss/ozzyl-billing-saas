@@ -120,7 +120,7 @@ export function ElectronicsSerialPanel({shopId}:{shopId:string}){
      <form className="electronics-tools" onSubmit={e=>{e.preventDefault();void run(()=>loadUnits(search,status));}}>
        <label>{txt.search}<input value={search} maxLength={120} onChange={e=>setSearch(e.target.value)}/></label>
        <label>{txt.status}<select value={status} onChange={e=>setStatus(e.target.value)}>
-         {['ALL','AVAILABLE','ALLOCATED','DELIVERED','RETURN_QUARANTINE','RETURN_NONSTOCK','SUPPLIER_RETURNED'].map(s=>
+         {['ALL','AVAILABLE','ALLOCATED','DELIVERED','RETURN_QUARANTINE','RETURN_NONSTOCK','SUPPLIER_RETURNED','TRANSFER_LOST','STOCK_DISPOSED'].map(s=>
            <option key={s} value={s}>{s==='ALL'?txt.all:s}</option>)}</select></label>
        <button type="submit" disabled={busy}><Search size={16}/>{txt.find}</button>
        <button type="button" className="secondary" disabled={busy} onClick={()=>void run(()=>loadUnits(search,status))}><RefreshCw size={16}/>{txt.refresh}</button>
