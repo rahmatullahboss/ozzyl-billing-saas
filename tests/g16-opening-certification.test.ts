@@ -31,6 +31,7 @@ const evidence:G16CutoverEvidence={
 };
 function fixture(override:{missingWitness?:boolean;revoked?:boolean;wrongLedger?:boolean;
   drift?:boolean;wrongLocation?:boolean;revokedPrimary?:boolean;wrongWitnessCount?:boolean;
+  historicalTransfer?:boolean;historicalLocationDrift?:boolean;historicalOrphanEvent?:boolean;
   originalReservation?:Partial<typeof reservationRow>}={}){
   const count={id:'77777777-7777-4777-8777-777777777777',
     shop_id:shop,product_id:product,location_id:loc,
@@ -43,6 +44,16 @@ function fixture(override:{missingWitness?:boolean;revoked?:boolean;wrongLedger?
   const logs:string[]=[];
   const tx={async query(sql:string,params:unknown[]=[]){
     logs.push(sql);
+    if(sql.includes('AS occupied,'))return {rows:[{occupied:!!override.originalReservation,transfers:!!override.historicalTransfer}],rowCount:1};
+    if(sql.includes('FROM location_stock WHERE shop_id=$1 ORDER BY'))return {rows:[{
+      product_id:product,location_id:loc,physical_base:override.historicalLocationDrift?'9':'10',reserved_base:'2',revision:'3'}],rowCount:1};
+    if(sql.includes('FROM line_location_reservations WHERE shop_id=$1 ORDER BY'))return {rows:[{
+      invoice_line_id:event,invoice_id:invoice,product_id:product,source_location_id:loc,reserved_base:'2',
+      provenance_digest:reservationRow.provenance_digest}],rowCount:1};
+    if(sql.includes('FROM location_stock_events e WHERE e.shop_id=$1 ORDER BY e.id'))return {rows:[
+      {product_id:product,location_id:loc,source_kind:'CUTOVER',delta_physical_base:'12',delta_reserved_base:'0',valid:true},
+      {product_id:product,location_id:loc,source_kind:'RESERVE',delta_physical_base:'0',delta_reserved_base:'4',valid:!override.historicalOrphanEvent},
+      {product_id:product,location_id:loc,source_kind:'HANDOVER',delta_physical_base:'-2',delta_reserved_base:'-2',valid:true}],rowCount:3};
     if(sql.includes('FROM g16_opening_counts c'))return {rows:[count],rowCount:1};
     if(sql.includes('LEFT JOIN line_location_reservations'))return override.originalReservation?
       {rows:[{...reservationRow,...override.originalReservation}],rowCount:1}:{rows:[],rowCount:0};
@@ -116,7 +127,9 @@ const reservedEvidence={...evidence,products:[{...evidence.products[0],
     reservedBase:2,originalSourceVerified:true}]}]};
 test('Opening proof accepts exact original reservation less original physical handover',async()=>{
   const {tx}=fixture({originalReservation:{}});
-  assert.equal((await g16CertifiedOpeningProofTx(tx,shop,1,reservedEvidence)).certifiedLocations,1);
+  const proof=await g16CertifiedOpeningProofTx(tx,shop,1,reservedEvidence);
+  assert.equal(proof.certifiedLocations,1);
+  assert.match(proof.historicalDigest!,/^[a-f0-9]{64}$/);
 });
 test('Opening proof rejects omitted outstanding original lines',async()=>{
   const {tx}=fixture({originalReservation:{}});
@@ -144,4 +157,17 @@ test('Opening proof rejects a missing location count',async()=>{
   const incomplete={...evidence,products:[{...evidence.products[0],locationCounts:[]}]};
   await assert.rejects(()=>g16CertifiedOpeningProofTx(tx,shop,1,incomplete),
     /G16_INCOMPLETE_OPENING_PROVENANCE/);
+});
+
+test('Historical adoption rejects any prior transfer pending separate source certification',async()=>{
+  const {tx}=fixture({originalReservation:{},historicalTransfer:true});
+  await assert.rejects(()=>g16CertifiedOpeningProofTx(tx,shop,1,reservedEvidence),/G16_OPENING_HISTORICAL_TRANSFER_HOLD/);
+});
+test('Historical adoption rejects local balance drift even with a correct global ledger',async()=>{
+  const {tx}=fixture({originalReservation:{},historicalLocationDrift:true});
+  await assert.rejects(()=>g16CertifiedOpeningProofTx(tx,shop,1,reservedEvidence),/G16_OPENING_HISTORICAL_BALANCE_MISMATCH/);
+});
+test('Historical adoption rejects unproven location movement',async()=>{
+  const {tx}=fixture({originalReservation:{},historicalOrphanEvent:true});
+  await assert.rejects(()=>g16CertifiedOpeningProofTx(tx,shop,1,reservedEvidence),/G16_OPENING_HISTORICAL_EVENT_UNPROVEN/);
 });

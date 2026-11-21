@@ -127,8 +127,12 @@ export function registerElectronicsSerialRoutes(app:FastifyInstance){
          exactSource=source!.sourceLocationId;
        }else if(q.sourceLocationId)fail(409,'G16_LOCATION_STOCK_NOT_ACTIVE');
      }else if(q.sourceLocationId)fail(409,'G16_SERIAL_LOCATION_NOT_SUPPORTED');
-     const installed=await tx.query<{present:boolean}>(`
-        SELECT to_regclass('public.electronics_serial_pack_memberships') IS NOT NULL AS present`);
+     const installed=await tx.query<{present:boolean;custody:boolean}>(`
+        SELECT to_regclass('public.electronics_serial_pack_memberships') IS NOT NULL AS present,
+          to_regprocedure('public.g16_serial_apply_exact_transfer(uuid,uuid,uuid,text,text)') IS NOT NULL AS custody`);
+      const currentLocation=installed.rows[0]?.custody
+        ? "u.custody_phase IN ('ORIGIN','AT_LOCATION') AND COALESCE(u.custody_location_id,m.location_id)=$5"
+        : 'm.location_id=$5';
       const looseOnly=installed.rows[0]?.present===true&&q.state==='AVAILABLE'
         ? `AND NOT EXISTS(SELECT 1 FROM electronics_serial_pack_memberships m
              WHERE m.shop_id=u.shop_id AND m.unit_id=u.id AND m.box_id IS NOT NULL)`
@@ -143,7 +147,7 @@ export function registerElectronicsSerialRoutes(app:FastifyInstance){
           ${looseOnly}
           ${exactSource?`AND EXISTS(SELECT 1 FROM electronics_serial_pack_memberships m
                WHERE m.shop_id=u.shop_id AND m.unit_id=u.id AND m.product_id=u.product_id
-                 AND m.receipt_line_id=u.receipt_line_id AND m.location_id=$5 AND m.box_id IS NULL)`:''}
+                 AND m.receipt_line_id=u.receipt_line_id AND ${currentLocation} AND m.box_id IS NULL)`:''}
        ${q.serialNumber?`AND u.serial_key=upper(btrim($${serialParam}::text))`:''}
        ORDER BY u.serial_key,u.id LIMIT ${q.serialNumber?1:500}`,
        [shopId,q.productId,q.state,q.state!=='AVAILABLE'?q.invoiceLineId:null,
