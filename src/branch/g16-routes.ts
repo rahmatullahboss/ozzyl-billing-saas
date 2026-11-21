@@ -11,6 +11,7 @@ import {g16BranchesTx,g16CreateBranchTx,g16UpdateBranchTx,g16GrantTx,g16ListGran
 import {g16RequestTransferTx,g16ApproveTransferTx,g16DispatchTransferTx,
   g16ReceiveTransferTx,g16ReceiveReturnAtOriginTx,g16CancelTransferTx,g16ReconcileShortageTx,g16TransferDetailTx,g16TransfersTx}
   from './g16-transfers.js';
+import {g16PcsQuarantineTx,g16PcsQuarantineHistoryTx} from './g16-transfers.js';
 import {g16BranchSummaryTx} from './g16-reports.js';
 import {validateFinancePeriod} from './g16-finance-period.js';
 import {loadVerifiedMarginPage} from '../retail/ri06-verified-margin-service.js';
@@ -165,6 +166,18 @@ export function registerG16BranchRoutes(app:FastifyInstance):void{
     const body=cutoverInput.parse(request.body) as G16CutoverEvidence;
     const key=validKey(request.headers['idempotency-key']);
     return scopedG16Tx(id,tx=>g16ActivateCertifiedOpeningTx(tx,p,key,body));
+  });
+  app.get('/api/shops/:shopId/inventory-quarantine',async request=>{
+    const {shopId:id}=shopId.parse(request.params),p=await principal(request,id);
+    return scopedG16Tx(id,tx=>g16PcsQuarantineHistoryTx(tx,p));
+  });
+  app.post('/api/shops/:shopId/inventory-quarantine',async request=>{
+    const {shopId:id}=shopId.parse(request.params),p=await principal(request,id);
+    const body=z.strictObject({productId:uuid,sourceLocationId:uuid,destinationLocationId:uuid,
+      action:z.enum(['HOLD_DAMAGE','HOLD_EXPIRY','HOLD_INSPECTION','RELEASE']),quantityBase:base,
+      sourceRevision:revision,destinationRevision:revision,originHoldId:uuid.optional(),originTransferEventId:uuid.optional(),
+      inspectionEvidence:z.string().trim().min(12).max(1000)}).parse(request.body);
+    return scopedG16Tx(id,tx=>g16PcsQuarantineTx(tx,p,validKey(request.headers['idempotency-key']),body));
   });
   app.get('/api/shops/:shopId/inventory-transfers',async request=>{
     const {shopId:id}=shopId.parse(request.params),p=await principal(request,id);
