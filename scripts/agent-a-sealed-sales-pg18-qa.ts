@@ -83,6 +83,76 @@ try{
  boxes:boxes.map((id,i)=>({id,serialNumbers:serials.slice(4+i*2,6+i*2)})),looseSerialNumbers:[serials[12]]}}]});assert.equal(r.statusCode,201,r.body);
  assert.equal((await facts()).physical,13);
  });
+ if(process.env.A00_SEALED_TRANSFER_QA==='YES'){
+  await pass('intact carton transfer, original receipt identity, split denial and reverse transit',async()=>{
+   const destination=randomUUID(),otherBranch=randomUUID(),cashier=randomUUID(),cashierToken=randomUUID()+randomUUID();
+   await scope(admin,async tx=>{
+    await tx.query("INSERT INTO users(id,email,display_name,password_hash,email_verified_at) VALUES($1,$2,'Transfer QA','synthetic',now())",[cashier,cashier+'@example.invalid']);
+    await tx.query("INSERT INTO memberships(shop_id,user_id,role,active) VALUES($1,$2,'CASHIER',true)",[shop,cashier]);
+    await tx.query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '1 day')",[createHash('sha256').update(cashierToken).digest('hex'),cashier]);
+    await tx.query("INSERT INTO branches(shop_id,id,code,name,created_by) VALUES($1,$2,'DST','Destination QA',$3)",[shop,otherBranch,owner]);
+    await tx.query("INSERT INTO branch_memberships(shop_id,branch_id,user_id,granted_by) VALUES($1,$2,$4,$5),($1,$3,$4,$5)",[shop,branch,otherBranch,cashier,owner]);
+    await tx.query("INSERT INTO inventory_locations(shop_id,id,branch_id,code,name,kind,created_by) VALUES($1,$2,$3,'DST','Destination shelf','SALEABLE',$4)",[shop,destination,otherBranch,owner]);
+    await tx.query("INSERT INTO location_stock(shop_id,location_id,product_id) VALUES($1,$2,$3)",[shop,destination,product]);
+   });
+   const exact=async()=>scope(admin,async tx=>(await tx.query(`SELECT u.id,u.serial_number,u.state,u.custody_phase,u.custody_location_id,m.location_id,m.origin_location_id,m.box_id
+    FROM electronics_serial_units u JOIN electronics_serial_pack_memberships m ON m.shop_id=u.shop_id AND m.unit_id=u.id WHERE u.shop_id=$1 ORDER BY u.serial_number`,[shop])).rows);
+   const ids=(await exact()).filter(u=>serials.slice(0,4).includes(u.serial_number)).map(u=>u.id);
+   assert.equal(ids.length,4);
+   async function start(src:string,dst:string){
+    const request=await fastify!.inject({method:'POST',url:'/api/shops/'+shop+'/inventory-transfers',headers:{cookie:'ozzyl_session='+cashierToken,'x-ozzyl-client':'1','idempotency-key':key()},payload:{sourceLocationId:src,destinationLocationId:dst,reason:'Intact sealed carton QA',lines:[{productId:product,requestedBase:4}]}});
+    assert.equal(request.statusCode,200,request.body);const path='/inventory-transfers/'+request.json().transferId;
+    const d=await get(path);assert.equal(d.statusCode,200,d.body);const line=d.json().lines[0].id;
+    const a=await post(path+'/approve',{expectedRevision:1,lines:[{lineId:line,approvedBase:4}]});assert.equal(a.statusCode,200,a.body);
+    return {path,line};
+   }
+   const balances=async()=>scope(admin,async tx=>(await tx.query(`SELECT (SELECT stock_on_hand::int FROM catalog_products WHERE shop_id=$1 AND id=$2) global,
+    (SELECT physical_base::int FROM location_stock WHERE shop_id=$1 AND product_id=$2 AND location_id=$3) src,
+    (SELECT physical_base::int FROM location_stock WHERE shop_id=$1 AND product_id=$2 AND location_id=$4) dst,
+    (SELECT count(*)::int FROM electronics_serial_units WHERE shop_id=$1 AND custody_phase IN('FORWARD_TRANSIT','REVERSE_TRANSIT')) transit`,[shop,product,location,destination])).rows[0]);
+   const current=await start(location,destination);
+   const detail=await get(current.path);assert.equal(detail.statusCode,200,detail.body);const choices=detail.json().lines[0].serialOptions.dispatch;
+   assert.deepEqual(choices.find((x:any)=>x.id===carton).memberIds.slice().sort(),ids.slice().sort());
+   assert.ok(!choices.some((x:any)=>children.includes(x.id)));
+   const scan=await get(current.path+'/serial-scan?'+new URLSearchParams({lineId:current.line,lane:'dispatch',expectedRevision:'2',serialNumber:carton}));
+   assert.equal(scan.statusCode,200,scan.body);assert.deepEqual(scan.json().units[0].memberIds.slice().sort(),ids.slice().sort());
+   const before=await exact();
+   const partial=await post(current.path+'/dispatch',{expectedRevision:2,lines:[{lineId:current.line,dispatchBase:2,dispatchSerialIds:ids.slice(0,2)}]});
+   assert.equal(partial.statusCode,409,partial.body);assert.deepEqual(await exact(),before);
+   const dispatch={expectedRevision:2,lines:[{lineId:current.line,dispatchBase:4,dispatchSerialIds:ids}]};
+   const idem=key();const sent=await post(current.path+'/dispatch',dispatch,idem);assert.equal(sent.statusCode,200,sent.body);
+   assert.equal((await post(current.path+'/dispatch',dispatch,idem)).json().replayed,true);
+   assert.deepEqual(await balances(),{global:13,src:9,dst:0,transit:4});
+   assert.deepEqual((await options('locationId='+location+'&sellingUnitId='+cartonUnit)).json().units,[]);
+   assert.equal((await post('/products/'+product+'/physical-packs/operations',{kind:'OPEN_CARTON',containerId:carton,locationId:location,reason:'Reject opening during original transit'})).statusCode,409);
+   const split=await post(current.path+'/receipts',{expectedRevision:3,inspectionEvidence:'Intact carton physical inspection',lines:[{lineId:current.line,acceptedBase:2,acceptedSerialIds:ids.slice(0,2),returnedBase:2,returnedSerialIds:ids.slice(2),quarantinedBase:0,lostBase:0}]});
+   assert.equal(split.statusCode,409,split.body);assert.deepEqual(await balances(),{global:13,src:9,dst:0,transit:4});
+   const receive=await post(current.path+'/receipts',{expectedRevision:3,inspectionEvidence:'Intact carton physically received',lines:[{lineId:current.line,acceptedBase:4,acceptedSerialIds:ids,returnedBase:0,quarantinedBase:0,lostBase:0}]});
+   assert.equal(receive.statusCode,200,receive.body);assert.deepEqual(await balances(),{global:13,src:9,dst:4,transit:0});
+   const moved=(await exact()).filter(u=>ids.includes(u.id));assert.ok(moved.every(u=>u.origin_location_id===location&&u.location_id===destination&&u.custody_location_id===destination));
+   assert.equal((await options('locationId='+destination+'&sellingUnitId='+cartonUnit)).json().units[0].id,carton);
+   if(process.env.A00_SEALED_TRANSFER_ONLY_QA==='YES'){
+   const destBill=await post('/bills',{...bill([invoiceLine([carton],cartonUnit)],400),sourceLocationId:destination});assert.equal(destBill.statusCode,201,destBill.body);
+   const destLine=await scope(app,async tx=>(await tx.query("SELECT id FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2",[shop,destBill.json().id])).rows[0].id);
+   const destRefund=await post('/bills/'+destBill.json().id+'/refund',{confirmed:true,reason:'Exact intact relocated carton refund',method:'MANUAL_BANK',expectedAmountMinor:400,branchId:otherBranch,receivedItems:[{invoiceLineId:destLine,returnLocationId:destination,inspected:true,physicalPackIds:[carton],intactSealsInspected:true}]},randomUUID());
+   assert.equal(destRefund.statusCode,201,destRefund.body);assert.deepEqual(await balances(),{global:13,src:9,dst:4,transit:0});
+   }
+   const op='/products/'+product+'/physical-packs/operations';
+   assert.equal((await post(op,{kind:'OPEN_CARTON',containerId:carton,locationId:destination,reason:'Inspect destination carton after receipt'})).statusCode,201);
+   assert.equal((await post(op,{kind:'REPACK_CARTON',containerId:carton,boxIds:children,locationId:destination,reason:'Reseal destination carton after inspection'})).statusCode,201);
+   const back=await start(destination,location);
+   const sentBack=await post(back.path+'/dispatch',{expectedRevision:2,lines:[{lineId:back.line,dispatchBase:4,dispatchSerialIds:ids}]});assert.equal(sentBack.statusCode,200,sentBack.body);
+   const reversed=await post(back.path+'/receipts',{expectedRevision:3,inspectionEvidence:'Whole carton return to dispatch source',lines:[{lineId:back.line,acceptedBase:0,returnedBase:4,returnedSerialIds:ids,quarantinedBase:0,lostBase:0}]});assert.equal(reversed.statusCode,200,reversed.body);
+   const returned=await post(back.path+'/return-receipts',{expectedRevision:4,inspectionEvidence:'Intact reverse return physically received',lines:[{lineId:back.line,receivedBackBase:4,receivedBackSerialIds:ids}]});assert.equal(returned.statusCode,200,returned.body);
+   assert.deepEqual(await balances(),{global:13,src:9,dst:4,transit:0});
+   const final=await start(destination,location);
+   assert.equal((await post(final.path+'/dispatch',{expectedRevision:2,lines:[{lineId:final.line,dispatchBase:4,dispatchSerialIds:ids}]})).statusCode,200);
+   const receivedBack=await post(final.path+'/receipts',{expectedRevision:3,inspectionEvidence:'Intact carton back at original shelf',lines:[{lineId:final.line,acceptedBase:4,acceptedSerialIds:ids,returnedBase:0,quarantinedBase:0,lostBase:0}]});assert.equal(receivedBack.statusCode,200,receivedBack.body);
+   assert.deepEqual(await balances(),{global:13,src:13,dst:0,transit:0});
+   assert.ok((await exact()).filter(u=>ids.includes(u.id)).every(u=>u.origin_location_id===location&&u.location_id===location));
+  });
+ }
+ if(process.env.A00_SEALED_TRANSFER_ONLY_QA!=='YES'){
  if(process.env.AGENT_A_AUTO_EXPIRY_QA==='YES'){
   await pass('automatic expiry rejects sealed and loose serial custody with full original checkout rollback',async()=>{
    const prior=await facts(),today=new Date(Date.now()+6*3600000).toISOString().slice(0,10);
@@ -321,5 +391,6 @@ try{
   assert.equal(remaining.rows.filter(x=>x.state==='AVAILABLE').length,2,JSON.stringify(remaining.rows));
   const opened=await post(op,{kind:'OPEN_BOX',containerId:boxes[2],locationId:location,reason:'Open remaining available pack after supplier return'});assert.equal(opened.statusCode,201,opened.body);assert.deepEqual(await facts(),after);
  });
+ }
  console.log('AGENT_A_SEALED_SUMMARY '+passed+'/'+passed+' PASS');
 }finally{if(fastify)await fastify.close();await admin.end();await app.end();const {endG16Pool}=await import('../src/branch/g16-db.js');await endG16Pool();}

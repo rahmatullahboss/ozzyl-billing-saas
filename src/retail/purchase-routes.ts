@@ -764,7 +764,9 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
           JOIN electronics_serial_pack_containers c ON c.shop_id=b.shop_id AND c.id=COALESCE(b.parent_carton_id,b.id)
           JOIN electronics_serial_units u ON u.shop_id=m.shop_id AND u.id=m.unit_id AND u.product_id=m.product_id AND u.receipt_line_id=m.receipt_line_id
           WHERE m.shop_id=$1 AND m.product_id=$2 AND m.receipt_line_id=$3 AND c.id=ANY($4::uuid[]) AND c.state='SEALED' AND c.parent_carton_id IS NULL
-          AND u.state='AVAILABLE' AND u.custody_phase='ORIGIN' ORDER BY u.serial_key`,[shopId,line.rows[0].product_id,body.purchaseReceiptLineId,selectedPacks]);
+          AND u.state='AVAILABLE' AND u.custody_phase IN ('ORIGIN','AT_LOCATION') AND coalesce(u.custody_location_id,m.location_id)=m.location_id
+           AND EXISTS(SELECT 1 FROM stock_movements s WHERE s.shop_id=m.shop_id AND s.product_id=m.product_id AND s.purchase_receipt_line_id=m.receipt_line_id AND s.kind='PURCHASE' AND s.location_id=m.location_id)
+           ORDER BY u.serial_key`,[shopId,line.rows[0].product_id,body.purchaseReceiptLineId,selectedPacks]);
         physicalKeys=members.rows.map(x=>x.serial_key);
         if(!physicalKeys.length)fail(409,'G16_SUPPLIER_RETURN_PACK_NOT_AVAILABLE','Original sealed pack unavailable');
       }
