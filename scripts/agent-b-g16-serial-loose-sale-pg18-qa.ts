@@ -92,7 +92,7 @@ try{
  const {buildApp}=await import('../src/app.js');fastify=await buildApp();await fastify.ready();
  const http=fastify;
  const post=(url:string,payload:object,session=ownerToken,id=key())=>http.inject({method:'POST',url:'/api/shops/'+shop+url,headers:{cookie:'ozzyl_session='+session,'x-ozzyl-client':'1','idempotency-key':id},payload});
- const pick=(location:string|undefined,session=ownerToken)=>http.inject({method:'GET',url:'/api/shops/'+shop+'/warranty/serial-options?productId='+product+(location?'&sourceLocationId='+location:''),headers:{cookie:'ozzyl_session='+session}});
+ const pick=(location:string|undefined,session=ownerToken,serial?:string)=>http.inject({method:'GET',url:'/api/shops/'+shop+'/warranty/serial-options?productId='+product+(location?'&sourceLocationId='+location:'')+(serial?'&serialNumber='+encodeURIComponent(serial):''),headers:{cookie:'ozzyl_session='+session}});
  const receipt=(locationId:string,list:string[])=>post('/purchases/'+order+'/receipts',{destinationLocationId:locationId,reference:'Synthetic exact source',lines:[{purchaseOrderLineId:poLine,receivePacks:String(list.length),serialNumbers:list,physicalPack:{locationId,cartons:[],boxes:[],looseSerialNumbers:list}}]});
  const bill=(list:string[],location=locationA)=>({sourceLocationId:location,customer:{name:'Agent B QA',phone:'01712345678'},lines:[{description:name,quantity:'1',unitPriceMinor:100,productId:product,serialNumbers:list}],payments:[{method:'MANUAL_BANK',amountMinor:100}]});
  await pass('authenticated original HTTP GRN at two branches conserves exact four serials',async()=>{
@@ -109,6 +109,17 @@ try{
    assert.equal((await pick(undefined)).statusCode,422);
    assert.equal((await pick(locationB,cashierToken)).statusCode,403);
    assert.equal((await pick(locationA,foreignToken)).statusCode,403);
+ });
+ await pass('exact scanner lookup respects case, tenant, source, format and physical state',async()=>{
+   const exact=await pick(locationA,cashierToken,' '+serials[0].toLowerCase()+' ');
+   assert.equal(exact.statusCode,200,exact.body);
+   assert.deepEqual(exact.json().units.map((x:{serialNumber:string})=>x.serialNumber),[serials[0]]);
+   const wrong=await pick(locationA,cashierToken,serials[2]);
+   assert.equal(wrong.statusCode,200,wrong.body);assert.deepEqual(wrong.json().units,[]);
+   assert.equal((await pick(locationB,cashierToken,serials[2])).statusCode,403);
+   assert.equal((await pick(locationA,foreignToken,serials[0])).statusCode,403);
+   assert.equal((await pick(undefined,ownerToken,serials[0])).statusCode,422);
+   assert.equal((await pick(locationA,ownerToken,'x')).statusCode,422);
  });
  await pass('wrong-location and missing serial roll back original invoice, payment and stock',async()=>{
    const before=await facts();
@@ -133,6 +144,7 @@ try{
    assert.deepEqual([a.statusCode,b.statusCode].sort(),[201,409],a.body+' / '+b.body);
    assert.deepEqual(await facts(),{global:2,a:0,b:2,available:2,delivered:2,invoices:2,payments:2,warranties:2,sales:2});
    const r=await pick(locationA);assert.equal(r.statusCode,200,r.body);assert.deepEqual(r.json().units,[]);
+   const exact=await pick(locationA,ownerToken,serials[1]);assert.equal(exact.statusCode,200,exact.body);assert.deepEqual(exact.json().units,[]);
  });
  await pass('direct app serial rewrite and unverified original transfer remain fail closed',async()=>{
    const before=await facts();

@@ -11,6 +11,7 @@ import {shopActor,activeSubscription,cookieName,sessionTokenHash,type ShopActor}
 import {g16RuntimeEnabled,prepareG16ImmediateFinanceSourceTx} from './branch/g16-immediate-sale.js';
 import {scopedTx} from './db.js';
 import {electronicsUuid,electronicsProfileInput,electronicsSerialSearch} from './electronics-serial-contract.js';
+import {serialNumberInput} from './electronics-serial-domain.js';
 
 const params=z.object({shopId:electronicsUuid});
 const productParams=params.extend({productId:electronicsUuid});
@@ -96,7 +97,8 @@ export function registerElectronicsSerialRoutes(app:FastifyInstance){
      productId:electronicsUuid,
      state:z.enum(['AVAILABLE','ALLOCATED','DELIVERED']).default('AVAILABLE'),
      invoiceLineId:electronicsUuid.optional(),
-     sourceLocationId:electronicsUuid.optional()
+     sourceLocationId:electronicsUuid.optional(),
+     serialNumber:serialNumberInput.optional()
    }).parse(req.query);
    if(q.state!=='AVAILABLE'&&actor.role!=='OWNER')fail(403,'OWNER_REQUIRED');
    if(q.state!=='AVAILABLE'&&!q.invoiceLineId)fail(422,'INVOICE_LINE_REQUIRED');
@@ -131,6 +133,9 @@ export function registerElectronicsSerialRoutes(app:FastifyInstance){
         ? `AND NOT EXISTS(SELECT 1 FROM electronics_serial_pack_memberships m
              WHERE m.shop_id=u.shop_id AND m.unit_id=u.id AND m.box_id IS NOT NULL)`
         : '';
+      // Exact scans must not be limited to the first 500 alphabetic options.
+      // Use the same tenant/product/state/location predicates and serial key index.
+      const serialParam=exactSource?6:5;
       const r=await tx.query<{id:string;serial_number:string}>(`
        SELECT u.id,u.serial_number FROM electronics_serial_units u
        WHERE u.shop_id=$1 AND u.product_id=$2 AND u.state=$3
@@ -139,9 +144,10 @@ export function registerElectronicsSerialRoutes(app:FastifyInstance){
           ${exactSource?`AND EXISTS(SELECT 1 FROM electronics_serial_pack_memberships m
                WHERE m.shop_id=u.shop_id AND m.unit_id=u.id AND m.product_id=u.product_id
                  AND m.receipt_line_id=u.receipt_line_id AND m.location_id=$5 AND m.box_id IS NULL)`:''}
-       ORDER BY u.serial_key,u.id LIMIT 500`,
+       ${q.serialNumber?`AND u.serial_key=upper(btrim($${serialParam}::text))`:''}
+       ORDER BY u.serial_key,u.id LIMIT ${q.serialNumber?1:500}`,
        [shopId,q.productId,q.state,q.state!=='AVAILABLE'?q.invoiceLineId:null,
-        ...(exactSource?[exactSource]:[])]);
+        ...(exactSource?[exactSource]:[]),...(q.serialNumber?[q.serialNumber]:[])]);
      return {tracked:true,units:r.rows.map(x=>({id:x.id,serialNumber:x.serial_number}))};
    },{readOnly:!g16RuntimeEnabled()});
  }));

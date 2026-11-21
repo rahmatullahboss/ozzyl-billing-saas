@@ -7,8 +7,10 @@ const data={tracked:true,units:[
 ]};
 test.beforeEach(async({page})=>{
  await page.route('**/api/shops/*/warranty/serial-options?**',async route=>{
+  const scan=new URL(route.request().url()).searchParams.get('serialNumber');
+  const units=scan?(scan.toUpperCase()==='TV-IMEI-9999'?[{id:'z',serialNumber:'TV-IMEI-9999'}]:[]):data.units;
   await route.fulfill({status:200,contentType:'application/json',
-    headers:{'cache-control':'private, no-store'},body:JSON.stringify(data)});
+    headers:{'cache-control':'private, no-store'},body:JSON.stringify({...data,units})});
  });
 });
 test('serial exact-unit chooser Desktop: scanner input, checkbox, max quantity and removal',async({page})=>{
@@ -25,8 +27,9 @@ test('serial exact-unit chooser Desktop: scanner input, checkbox, max quantity a
  await picker.getByRole('checkbox',{name:'TV-IMEI-0001'}).uncheck();
  await expect(page.getByTestId('selected-serials')).toHaveText('["TV-IMEI-0002"]');
  await picker.getByLabel('Scan or type serial IMEI').fill('FOREIGN-IMEI-7777');
+ await picker.getByRole('button',{name:'Add'}).click();
  await expect(picker).toContainText('does not belong to this shop');
- await expect(picker.getByRole('button',{name:'Add'})).toBeDisabled();
+ await expect(page.getByTestId('selected-serials')).toHaveText('["TV-IMEI-0002"]');
 });
 test('physical Carton / Box selling factors require exact IMEI count',async({page})=>{
   await page.goto(path);
@@ -62,4 +65,38 @@ test('serial chooser rejects missing tenant rights and does not silently assume 
  await page.goto(path);
  await expect(page.getByRole('alert')).toContainText('Serial inventory unavailable (403)');
  await expect(page.getByTestId('selected-serials')).toHaveText('[]');
+});
+
+test('exact scan outside visible first page selects once and stays removable after refresh',async({page})=>{
+ await page.goto(path);
+ const picker=page.getByTestId('serial-unit-selector');
+ await expect(picker.getByRole('checkbox')).toHaveCount(3);
+ const input=picker.getByLabel('Scan or type serial IMEI');
+ await input.fill('tv-imei-9999');await input.press('Enter');
+ await expect(page.getByTestId('selected-serials')).toHaveText('["TV-IMEI-9999"]');
+ await expect(picker.getByRole('checkbox',{name:'TV-IMEI-9999'})).toBeChecked();
+ await input.fill('TV-IMEI-9999');await expect(picker.getByRole('button',{name:'Add'})).toBeDisabled();
+ await picker.getByRole('button',{name:'Refresh'}).click();
+ await expect(picker).toContainText('Selected · not in current list');
+ await picker.getByRole('button',{name:'Remove'}).click();
+ await expect(page.getByTestId('selected-serials')).toHaveText('[]');
+});
+test('old location/state response cannot select serial after scope switch',async({page})=>{
+ let releaseScan:()=>void=()=>{};
+ const gate=new Promise<void>(resolve=>{releaseScan=resolve;});
+ let started:()=>void=()=>{};const sent=new Promise<void>(resolve=>{started=resolve;});
+ await page.route('**/api/shops/*/warranty/serial-options?**',async route=>{
+   const url=new URL(route.request().url());
+   if(url.searchParams.has('serialNumber')){started();await gate;await route.fulfill({json:{tracked:true,units:[{id:'z',serialNumber:'TV-IMEI-9999'}]}});}
+   else await route.fulfill({json:data});
+ });
+ await page.goto(path);
+ const picker=page.getByTestId('serial-unit-selector');
+ await expect(picker.getByRole('checkbox')).toHaveCount(3);
+ await picker.getByLabel('Scan or type serial IMEI').fill('TV-IMEI-9999');
+ await picker.getByRole('button',{name:'Add'}).click();await sent;
+ await page.getByRole('button',{name:'Toggle state'}).click();
+ await expect(picker).toContainText('Original invoice serials');releaseScan();
+ await expect(page.getByTestId('selected-serials')).toHaveText('[]');
+ await expect(picker.getByRole('checkbox',{name:'TV-IMEI-9999'})).toHaveCount(0);
 });
