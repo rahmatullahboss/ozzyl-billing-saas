@@ -586,8 +586,24 @@ try{
   // disposable PostgreSQL container. This never registers a production schema.
   assert.equal(sqlRead('../sql/candidates/103_g10_physical_cash_split_evidence.sql'),
     sqlRead('../docs/commerce/UNNUMBERED_G10_REAL_CASH_SPLIT_A00_PROPOSAL.sql'));
-  await owner.query(sqlRead(
-    '../sql/candidates/103_g10_physical_cash_split_evidence.sql'));
+  // Retain the historical 103 bytes, but never execute its self-managed
+  // BEGIN/COMMIT under a migration transaction. E's exact QA derivative is
+  // unadmitted and removes only those two standalone statements.
+  const original103=sqlRead('../sql/candidates/103_g10_physical_cash_split_evidence.sql');
+  const atomic103=sqlRead('../docs/coordination/tasks/G10-103-ATOMIC-DERIVATIVE-QA-ONLY-20261121.sql');
+  assert.equal(createHash('sha256').update(original103).digest('hex'),'1e35d976c1379519cdb36a88bd56009572d07339253d3ac4f7b310ba5f662a96');
+  assert.equal(createHash('sha256').update(atomic103).digest('hex'),'47457a0fcdd58611ee49d7496a2a481df6281a2c66132deb848ef3f03b92144f');
+  await owner.query('BEGIN');
+  try{
+    await owner.query(atomic103);
+    await failCode(owner.query('SELECT 1/0'),'22012');
+    await owner.query('ROLLBACK');
+  }catch(error){await owner.query('ROLLBACK');throw error;}
+  assert.equal((await owner.query("SELECT to_regclass('public.g10_exchange_cash_refund_links') IS NULL AS absent")).rows[0].absent,true);
+  await owner.query('BEGIN');
+  try{await owner.query(atomic103);await owner.query('COMMIT');}
+  catch(error){await owner.query('ROLLBACK');throw error;}
+  check('pinned 103 atomic derivative rolls back on injected failure before retry; no migration admission');
   await owner.query('GRANT ozzyl_cash_refund_executor TO '+user+
     ' WITH INHERIT TRUE, SET FALSE, ADMIN FALSE');
   const cashShift=randomUUID();

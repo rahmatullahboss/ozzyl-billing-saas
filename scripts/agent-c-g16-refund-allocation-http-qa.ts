@@ -17,7 +17,7 @@ try{
  assert.equal(proof.db,'g16qa');assert.equal(Math.floor(proof.v/10000),18);assert.equal(proof.ledger,87);assert.ok(proof.handover);
  if(process.env.A00_FINAL_COMBINED_QA==='YES')assert.equal((await db.query("SELECT to_regprocedure('public.g16_apply_original_partial_return(uuid,uuid,uuid,uuid,text,bigint,uuid,jsonb)') IS NOT NULL AS installed")).rows[0].installed,true,'combined installed original writer required');
  else await db.query(await readFile(new URL('../sql/candidates/g16_original_partial_tracked_return_UNNUMBERED.sql',import.meta.url),'utf8'));
- if(process.env.A00_FINAL_COMBINED_QA==='YES'){
+ if(process.env.A00_FINAL_COMBINED_QA==='YES'||process.env.AGENT_C_ALLOC_PREINSTALLED==='YES'){
    const proof=(await db.query("SELECT to_regprocedure('public.g16_allocate_original_return_payment(uuid,uuid,uuid,uuid,text,jsonb)') IS NOT NULL AS installed,(SELECT relforcerowsecurity FROM pg_class WHERE oid=to_regclass('public.g16_refund_payment_allocations')) AS rls,has_table_privilege('ozzyl_app','public.g16_refund_payment_allocations','INSERT,UPDATE,DELETE') AS dml")).rows[0];
    assert.deepEqual(proof,{installed:true,rls:true,dml:false});
  }else await db.query(await readFile(new URL('../sql/candidates/g16_original_return_payment_allocation_UNNUMBERED.sql',import.meta.url),'utf8'));
