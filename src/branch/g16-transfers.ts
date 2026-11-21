@@ -513,6 +513,28 @@ export async function g16TransferDetailTx(tx:G16Tx,principal:G16Principal,id:str
       returnInTransitBase:returnPending(l),inTransitBase:totalTransit(l)
     })),events:events.rows};
 }
+/** Exact scan outside the bounded transfer chooser. Read-only, bound to original line, revision and physical lane. */
+export async function g16TransferSerialScanTx(tx:G16Tx,principal:G16Principal,id:string,body:{lineId:string;lane:'dispatch'|'forward'|'reverse';expectedRevision:number;serialNumber:string}){
+  await g16PrincipalTx(tx,principal);
+  const info=await transfer(tx,principal.actor.shopId,id,false);
+  await permittedLocations(tx,principal,info.header,body.lane==='forward'?'DESTINATION':'SOURCE',body.lane==='forward'?'TRANSFER_RECEIVE':body.lane==='dispatch'?'TRANSFER_DISPATCH':'TRANSFER_REQUEST');
+  verifyRevision(info.header,body.expectedRevision);
+  const ready=await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_serial_apply_exact_transfer(uuid,uuid,uuid,text,text)') IS NOT NULL AS ready");
+  if(!ready.rows[0]?.ready||!['APPROVED','DISPATCHED','PARTIALLY_RECEIVED'].includes(info.header.status))g16Fail('G16_SERIAL_TRANSFER_SCAN_UNAVAILABLE');
+  const line=info.lines.find(l=>l.id===body.lineId);
+  if(!line)return g16Fail('G16_UNKNOWN_TRANSFER_LINE',404);
+  const checked=await tx.query<{id:string;serialNumber:string}>(`SELECT u.id,u.serial_number AS "serialNumber"
+    FROM electronics_serial_units u
+    JOIN electronics_product_profiles p ON p.shop_id=u.shop_id AND p.product_id=u.product_id AND p.serial_tracking_enabled
+    JOIN electronics_serial_pack_memberships m ON m.shop_id=u.shop_id AND m.unit_id=u.id AND m.product_id=u.product_id AND m.receipt_line_id=u.receipt_line_id
+    WHERE u.shop_id=$1 AND u.product_id=$2 AND u.state='AVAILABLE' AND m.box_id IS NULL
+      AND u.serial_key=upper(btrim($5))
+      AND (($6='dispatch' AND u.custody_phase IN('ORIGIN','AT_LOCATION') AND COALESCE(u.custody_location_id,m.location_id)=$3)
+        OR ($6='forward' AND u.custody_phase='FORWARD_TRANSIT' AND u.custody_transfer_line_id=$4)
+        OR ($6='reverse' AND u.custody_phase='REVERSE_TRANSIT' AND u.custody_transfer_line_id=$4))`,
+    [principal.actor.shopId,line.product_id,info.header.source_location_id,line.id,body.serialNumber,body.lane]);
+  return {transferId:id,lineId:line.id,revision:info.header.revision,lane:body.lane,units:checked.rows};
+}
 export async function g16TransfersTx(tx:G16Tx,principal:G16Principal){
   await g16PrincipalTx(tx,principal);
   const r=await tx.query(`SELECT t.id,t.status,t.revision::text AS revision,

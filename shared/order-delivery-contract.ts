@@ -69,6 +69,7 @@ export interface CreateTrackedOrderInput {
 export type SealedPackInvoiceGroup={physicalId:string;kind:'BOX'|'CARTON';factor:number;serialKeys:string[];boxIds:string[]};
 export interface TrackedOrderLineDto {
   sealedPackGroups?:SealedPackInvoiceGroup[];
+  originalSerials?:import('./serial-invoice-print.js').OriginalInvoiceSerial[];
   id:string;
   description:string;
   productId:string|null;

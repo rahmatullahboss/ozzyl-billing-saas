@@ -3,7 +3,7 @@
   "baseMain": "bf792fff7ca4bcc079bc652b1770ef7f2d347340",
   "status": "QA_ONLY_NOT_ADMITTED",
   "baselineLedgerEntries": 87,
-  "scope": "QA-only ordered 36-candidate batch, including canonical sealed/loose successor, restricted drawer adjustment, multi-shelf and reservation expiry. Original 87-entry baseline. Excludes parallel alternative a00_sealed_loose_return_compat and g16_original_manual_drawer_authority, superseded serial_p0_sealed_sale_custody, and unapproved G10 102/103. No migration admission. Agent A proposed mixed-return successor #37, distinct from historical parallel #37; no admission. Agent A exact partial serial return candidate #38.",
+  "scope": "QA-only unified A/B exact partial/nonstock, repair, finance allocations, PCS disposal; B alternative partial/nonstock originals remain historical, not staged. G10 is separately held. No admission.",
   "g10": {
     "status": "HOLD",
     "reason": "103 embedded BEGIN/COMMIT breaks runner transaction; 102/103 not included in combined QA. Agent E must reconcile operator and installation lineage.",
@@ -237,6 +237,36 @@
       "order": 38,
       "path": "sql/candidates/serial_p0_exact_partial_return_UNNUMBERED.sql",
       "sha256": "f8439eabd29d562653db67a0d5d53b528c9425a1b62ac274859857f20e937541",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 39,
+      "path": "sql/candidates/a00_exact_partial_nonstock_compat_UNNUMBERED.sql",
+      "sha256": "fef1c83cdc59d5d1f97a38a077b69370b48f09f33674e5cdc0f945d432eb6f2b",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 40,
+      "path": "sql/candidates/serial_p0_g16_warranty_repair_UNNUMBERED.sql",
+      "sha256": "b43505e4355e63ab9b019dd52aa0c8509adde51530061023a0b5957e8c32a1e5",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 41,
+      "path": "sql/candidates/a00_nonstock_disposition_compat_UNNUMBERED.sql",
+      "sha256": "265141be481c9d5cfdca5bb55c310d92f39a225cb2b1748012082523eb512adc",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 42,
+      "path": "sql/candidates/g16_original_return_payment_allocation_UNNUMBERED.sql",
+      "sha256": "fa78b8383efa22b811651b69870df9d46372052872e006df74c1b4eb099ea489",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 43,
+      "path": "sql/candidates/g16_original_pcs_disposal_UNNUMBERED.sql",
+      "sha256": "d886d0fdf5e1ca5ada8e04711aafaca4b0c406884874ba92acb902ef050c3e49",
       "admission": "NOT_ADMITTED"
     }
   ]

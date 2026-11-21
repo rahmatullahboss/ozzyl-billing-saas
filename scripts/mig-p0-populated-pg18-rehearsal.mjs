@@ -31,6 +31,8 @@ const combinedManifest=combined?JSON.parse(await readFile(new URL('../docs/coord
 if(combined){assert.equal(combinedManifest.status,'QA_ONLY_NOT_ADMITTED');assert.equal(combinedManifest.baselineLedgerEntries,87);assert.ok(combinedManifest.candidates.every((x,i)=>x.order===i+1&&x.admission==='NOT_ADMITTED'&&/^sql\/candidates\/[a-z0-9_]+_UNNUMBERED\.sql$/.test(x.path)));}
 const executionCandidates=expanded?canonicalExpanded().variants[batch]:combined?combinedManifest.candidates.map(x=>({filename:x.path.split('/').at(-1),sha256:x.sha256})):[...admission.candidates,...pending];
 const finalCount=87+executionCandidates.length;
+const unifiedLifecycle=batch==='combined'&&executionCandidates.some(c=>c.filename==='a00_exact_partial_nonstock_compat_UNNUMBERED.sql');
+const unifiedSerialEventColumns=['order_partial_return_id','warranty_service_event_id','nonstock_origin_event_id','nonstock_location_id','nonstock_reference'];
 const candidateBytes=async item=>{
   const bytes=item.source?pendingBytes(item):await readFile(new URL('../sql/candidates/'+item.filename,import.meta.url));
   assert.equal(createHash('sha256').update(bytes).digest('hex'),item.sha256,item.filename+' exact-byte drift');
@@ -319,7 +321,7 @@ try{
     // New additive fields are verified separately after the upgrade.
     const additions={
       electronics_serial_units:['custody_phase','custody_location_id','custody_transfer_line_id','custody_event_id',...((batch==='loose'||combined)?['custody_inspection_id']:[])],
-      electronics_serial_events:['transfer_event_id',...((batch==='loose'||combined)?['order_return_id','supplier_return_id','inspection_source_id','inspection_destination_id','inspection_transfer_id']:[]),...(batch==='pack'?['order_partial_return_id']:batch==='repair'?['partial_return_id','warranty_service_event_id']:[])],
+      electronics_serial_events:['transfer_event_id',...((batch==='loose'||combined)?['order_return_id','supplier_return_id','inspection_source_id','inspection_destination_id','inspection_transfer_id']:[]),...(unifiedLifecycle?unifiedSerialEventColumns:batch==='pack'?['order_partial_return_id']:batch==='repair'?['partial_return_id','warranty_service_event_id']:[])],
       purchase_receipt_lines:[]
     };
     for(const [table,added] of Object.entries(additions)){
@@ -382,11 +384,11 @@ try{
   await using('migp0_restored87',async c=>{
     await c.query('BEGIN READ ONLY');
     const tables=[...(hasG10?['g10_exchange_allocations']:[]),'g16_opening_counts','g16_opening_witnesses',
-      'electronics_serial_pack_events','electronics_serial_pack_containers','electronics_serial_pack_memberships','location_stock','g16_cash_shift_handover_offers','g16_cash_shift_handover_receipts'];
+      'electronics_serial_pack_events','electronics_serial_pack_containers','electronics_serial_pack_memberships','location_stock','g16_cash_shift_handover_offers','g16_cash_shift_handover_receipts',...(unifiedLifecycle?['electronics_serial_partial_return_units','g16_refund_payment_allocations']:[])];
     const protection=(await c.query("SELECT relrowsecurity,relforcerowsecurity FROM pg_class WHERE relnamespace='public'::regnamespace AND relname=ANY($1::text[])",[tables])).rows;
     assert.equal(protection.length,tables.length);
     assert.ok(protection.every(x=>x.relrowsecurity&&x.relforcerowsecurity));
-    const restrictedRoles=[...(hasG10?['ozzyl_exchange_writer']:[]),'ozzyl_g16_executor','ozzyl_g16_bill_poster','ozzyl_g16_shift_handover_writer'];
+    const restrictedRoles=[...(hasG10?['ozzyl_exchange_writer']:[]),'ozzyl_g16_executor','ozzyl_g16_bill_poster','ozzyl_g16_shift_handover_writer',...(unifiedLifecycle?['ozzyl_g16_refund_allocation_writer']:[])];
     const roles=(await c.query("SELECT rolname,rolcanlogin,rolsuper,rolbypassrls,rolcreaterole,rolcreatedb,rolinherit,rolreplication FROM pg_roles WHERE rolname=ANY($1::text[])",[restrictedRoles])).rows;
     assert.equal(roles.length,restrictedRoles.length);
     assert.ok(roles.every(x=>!x.rolcanlogin&&!x.rolsuper&&!x.rolbypassrls&&!x.rolcreaterole&&!x.rolcreatedb&&!x.rolreplication));
@@ -466,7 +468,7 @@ try{
       assert.deepEqual((await c.query("SELECT custody_inspection_id FROM electronics_serial_units")).rows,[{custody_inspection_id:null}]);
       assert.deepEqual((await c.query("SELECT order_return_id,supplier_return_id,inspection_source_id,inspection_destination_id,inspection_transfer_id FROM electronics_serial_events")).rows,[{order_return_id:null,supplier_return_id:null,inspection_source_id:null,inspection_destination_id:null,inspection_transfer_id:null}]);
     }
-    const extraEventColumns=batch==='pack'?['order_partial_return_id']:batch==='repair'?['partial_return_id','warranty_service_event_id']:[];
+    const extraEventColumns=unifiedLifecycle?unifiedSerialEventColumns:batch==='pack'?['order_partial_return_id']:batch==='repair'?['partial_return_id','warranty_service_event_id']:[];
     for(const column of extraEventColumns){
       assert.equal((await c.query('SELECT '+column+' AS ref FROM electronics_serial_events')).rows[0].ref,null);
     }

@@ -9,7 +9,7 @@ import {g16BranchesTx,g16CreateBranchTx,g16UpdateBranchTx,g16GrantTx,g16ListGran
   g16ListLocationsTx,g16CreateLocationTx,g16StockByLocationTx,g16StageCutoverTx}
   from './g16-authority.js';
 import {g16RequestTransferTx,g16ApproveTransferTx,g16DispatchTransferTx,
-  g16ReceiveTransferTx,g16ReceiveReturnAtOriginTx,g16CancelTransferTx,g16ReconcileShortageTx,g16TransferDetailTx,g16TransfersTx}
+  g16ReceiveTransferTx,g16ReceiveReturnAtOriginTx,g16CancelTransferTx,g16ReconcileShortageTx,g16TransferDetailTx,g16TransferSerialScanTx,g16TransfersTx}
   from './g16-transfers.js';
 import {g16PcsQuarantineTx,g16PcsQuarantineHistoryTx} from './g16-transfers.js';
 import {g16BranchSummaryTx} from './g16-reports.js';
@@ -17,6 +17,7 @@ import {validateFinancePeriod} from './g16-finance-period.js';
 import {loadVerifiedMarginPage,loadVerifiedBranchMarginTotals} from '../retail/ri06-verified-margin-service.js';
 import {g16StockReconciliationTx} from './g16-stock-reconciliation.js';
 import {g16QuarantinedSerialOptionsTx,g16ReleaseQuarantinedSerialTx} from './g16-serial-inspection.js';
+import {g16NonstockSerialsTx,g16NonstockDispositionTx} from './g16-serial-nonstock.js';
 import {g16PrincipalTx,g16BranchTx} from './g16-common.js';
 import {g16RecordOpeningCountTx,g16WitnessOpeningCountTx,g16OpeningPreviewTx}
   from './g16-opening-certification.js';
@@ -148,6 +149,17 @@ export function registerG16BranchRoutes(app:FastifyInstance):void{
       inspectionEvidence:z.string().trim().min(12).max(400)}).parse(request.body);
     return scopedTx(id,tx=>g16ReleaseQuarantinedSerialTx(tx,p,{...body,sourceLocationId:loc},validKey(request.headers['idempotency-key'])));
   });
+  app.get('/api/shops/:shopId/inventory-locations/:locationId/nonstock-serials',async request=>{
+    const {shopId:id,locationId:loc}=locationId.parse(request.params),p=await principal(request,id);
+    const q=z.strictObject({serialNumber:z.string().trim().min(4).max(120).optional()}).parse(request.query);
+    return scopedTx(id,tx=>g16NonstockSerialsTx(tx,p,loc,q.serialNumber));
+  });
+  app.post('/api/shops/:shopId/inventory-locations/:locationId/nonstock-serials',async request=>{
+    const {shopId:id,locationId:loc}=locationId.parse(request.params),p=await principal(request,id);
+    const body=z.strictObject({unitId:uuid,originalReturnEventId:uuid,serialNumber:z.string().trim().min(4).max(120),action:z.enum(['HOLD','DISPOSE']),
+      reference:z.string().trim().min(5).max(120),inspectionEvidence:z.string().trim().min(12).max(400),confirmed:z.literal(true)}).parse(request.body);
+    return scopedTx(id,tx=>g16NonstockDispositionTx(tx,p,{...body,locationId:loc},validKey(request.headers['idempotency-key'])));
+  });
   // Append-only two-person physical count evidence; never moves inventory.
   app.post('/api/shops/:shopId/inventory-cutover/opening-counts',async request=>{
     const {shopId:id}=shopId.parse(request.params),p=await principal(request,id);
@@ -203,6 +215,11 @@ export function registerG16BranchRoutes(app:FastifyInstance):void{
   app.get('/api/shops/:shopId/inventory-transfers/:transferId',async request=>{
     const {shopId:id,transferId:tr}=transferId.parse(request.params),p=await principal(request,id);
     return scopedTx(id,tx=>g16TransferDetailTx(tx,p,tr));
+  });
+  app.get('/api/shops/:shopId/inventory-transfers/:transferId/serial-scan',async request=>{
+    const {shopId:id,transferId:tr}=transferId.parse(request.params),p=await principal(request,id);
+    const q=z.strictObject({lineId:uuid,lane:z.enum(['dispatch','forward','reverse']),expectedRevision:z.coerce.number().int().nonnegative(),serialNumber:z.string().trim().min(4).max(120)}).parse(request.query);
+    return scopedTx(id,tx=>g16TransferSerialScanTx(tx,p,tr,q));
   });
   app.post('/api/shops/:shopId/inventory-transfers/:transferId/approve',async request=>{
     const {shopId:id,transferId:tr}=transferId.parse(request.params),p=await principal(request,id);

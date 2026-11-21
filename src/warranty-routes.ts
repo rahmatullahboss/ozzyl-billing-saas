@@ -2,7 +2,8 @@ import {commerceDeploymentEnabled} from '../shared/commerce-capability-policy.js
 import type {FastifyInstance,FastifyReply,FastifyRequest} from 'fastify';
 import type {PoolClient} from 'pg';
 import {z,ZodError} from 'zod';
-import {shopActor,type ShopActor} from './auth.js';
+import {shopActor,cookieName,sessionTokenHash,type ShopActor} from './auth.js';
+import {createHash} from 'node:crypto';
 import {scopedTx} from './db.js';
 import {
   warrantyId,warrantyPolicyInput,warrantyClaimInput,warrantyStatusInput,
@@ -145,11 +146,14 @@ export async function registerWarrantyRoutes(app:FastifyInstance):Promise<void>{
     const {status}=warrantyClaimFilter.parse(request.query);
     return scopedTx(shopId,async tx=>{
       const serialEnabled=commerceDeploymentEnabled('SERIAL_TRACKING','server',process.env);
+      const repairReady=serialEnabled&&(await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_apply_warranty_repair(uuid,uuid,uuid,text,text,text,text,uuid,boolean)') IS NOT NULL AS ready")).rows[0]?.ready;
       const r=await tx.query(
         serialEnabled?
           `SELECT c.id,c.coverage_id,c.serial_number,c.complaint,c.status,c.created_at,c.updated_at,
             COALESCE(w.product_name,p.name) AS product_name,
             i.invoice_no,i.customer_name,i.customer_phone
+            ${repairReady?`,(c.serial_unit_id IS NOT NULL AND EXISTS(SELECT 1 FROM g16_shop_authority a WHERE a.shop_id=c.shop_id AND a.mode='ACTIVE')) AS physical_repair_required,
+            (SELECT e.service_location_id FROM warranty_claim_events e WHERE e.shop_id=c.shop_id AND e.claim_id=c.id AND e.physical_action='RECEIVE') AS physical_receipt_location_id`:''}
            FROM warranty_claims c LEFT JOIN warranty_coverages w
              ON w.shop_id=c.shop_id AND w.id=c.coverage_id
            LEFT JOIN electronics_serial_units u ON u.shop_id=c.shop_id AND u.id=c.serial_unit_id
@@ -169,7 +173,8 @@ export async function registerWarrantyRoutes(app:FastifyInstance):Promise<void>{
         id:row.id,coverageId:row.coverage_id,invoiceNumber:number(row.invoice_no),
         productName:row.product_name,customerName:row.customer_name,customerPhone:row.customer_phone,
         serialNumber:row.serial_number,complaint:row.complaint,status:row.status,
-        createdAt:iso(row.created_at),updatedAt:iso(row.updated_at)
+        createdAt:iso(row.created_at),updatedAt:iso(row.updated_at),
+        ...(repairReady?{physicalRepairRequired:row.physical_repair_required===true,physicalReceiptLocationId:row.physical_receipt_location_id??null}:{})
       }))};
     },{readOnly:true});
   }));
@@ -181,11 +186,12 @@ export async function registerWarrantyRoutes(app:FastifyInstance):Promise<void>{
       return scopedTx(shopId,async tx=>{
         const exists=await tx.query('SELECT id FROM warranty_claims WHERE shop_id=$1 AND id=$2',[shopId,claimId]);
         if(!exists.rowCount)fail(404,'CLAIM_NOT_FOUND','ক্লেইম পাওয়া যায়নি');
+        const ready=(await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_apply_warranty_repair(uuid,uuid,uuid,text,text,text,text,uuid,boolean)') IS NOT NULL AS ready")).rows[0]?.ready;
         const r=await tx.query(
-          'SELECT id,status,note,recorded_at FROM warranty_claim_events '+
+          'SELECT id,status,note,recorded_at'+(ready?',physical_action,service_location_id':'')+' FROM warranty_claim_events '+
           'WHERE shop_id=$1 AND claim_id=$2 ORDER BY recorded_at,id',[shopId,claimId]);
         return {events:r.rows.map(row=>({
-          id:row.id,status:row.status,note:row.note,recordedAt:iso(row.recorded_at)
+          id:row.id,status:row.status,note:row.note,recordedAt:iso(row.recorded_at),...(ready?{physicalAction:row.physical_action,serviceLocationId:row.service_location_id}:{})
         }))};
       },{readOnly:true});
     })
@@ -340,6 +346,30 @@ export async function registerWarrantyRoutes(app:FastifyInstance):Promise<void>{
       const body=warrantyStatusInput.parse(request.body);
       return scopedTx(shopId,async tx=>{
         await recheckWrite(tx,actor);
+        const repair=(await tx.query<{active:boolean;ready:boolean;tracked:boolean}>(`SELECT
+          EXISTS(SELECT 1 FROM pg_class WHERE oid=to_regclass('public.g16_shop_authority')) AS active,
+          to_regprocedure('public.g16_apply_warranty_repair(uuid,uuid,uuid,text,text,text,text,uuid,boolean)') IS NOT NULL AS ready,
+          EXISTS(SELECT 1 FROM warranty_claims WHERE shop_id=$1 AND id=$2 AND serial_unit_id IS NOT NULL) AS tracked`,[shopId,claimId])).rows[0];
+        const active=repair?.active&&repair.tracked&&(await tx.query<{active:boolean}>("SELECT EXISTS(SELECT 1 FROM g16_shop_authority WHERE shop_id=$1 AND mode='ACTIVE') AS active",[shopId])).rows[0]?.active;
+        if(active){
+          if(!repair.ready)fail(409,'G16_WARRANTY_REPAIR_NOT_READY','Physical serial repair custody is not certified');
+          const token=request.cookies[cookieName],key=request.headers['idempotency-key'];
+          if(!token||typeof key!=='string'||!/^[A-Za-z0-9_-]{16,100}$/.test(key))fail(422,'IDEMPOTENCY_REQUIRED','Physical repair requires a durable request key');
+          const action='G16_WARRANTY_REPAIR_'+claimId,digest=createHash('sha256').update(JSON.stringify({actor:actor.id,body})).digest('hex');
+          await tx.query('INSERT INTO idempotency_keys(shop_id,action,idem_key,request_hash) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING',[shopId,action,key,digest]);
+          const prior=(await tx.query('SELECT request_hash,response_json FROM idempotency_keys WHERE shop_id=$1 AND action=$2 AND idem_key=$3 FOR UPDATE',[shopId,action,key])).rows[0];
+          if(prior?.request_hash!==digest)fail(409,'IDEMPOTENCY_MISMATCH','Repair request changed');
+          if(prior?.response_json)return {...prior.response_json,replayed:true};
+          try{
+            const e=await tx.query<{eventId:string}>('SELECT public.g16_apply_warranty_repair($1,$2,$3,$4,$5,$6,$7,$8,$9) AS "eventId"',
+              [shopId,claimId,actor.id,sessionTokenHash(token),body.status,body.note,body.physicalEvidence?.serialNumber??null,body.physicalEvidence?.locationId??null,body.physicalEvidence?.confirmed??false]);
+            const result={ok:true,id:claimId,status:body.status,eventId:e.rows[0].eventId,stockChanged:false,moneyChanged:false};
+            await audit(tx,actor,'WARRANTY_SERIAL_PHYSICAL_SERVICE',claimId,{...result,physicalEvidence:body.physicalEvidence});
+            await tx.query('UPDATE idempotency_keys SET response_json=$4::jsonb WHERE shop_id=$1 AND action=$2 AND idem_key=$3',[shopId,action,key,JSON.stringify(result)]);
+            return {...result,replayed:false};
+          }catch(e){const x=e as {code?:string;message?:string};if(x.code==='42501'||x.code==='23514'||x.code==='23505')fail(x.code==='42501'?403:409,x.message?.startsWith('G16_')?x.message:'G16_WARRANTY_REPAIR_CONFLICT','Physical warranty custody verification failed');throw e;}
+        }
+        if(body.physicalEvidence)fail(409,'G16_WARRANTY_REPAIR_NOT_ACTIVE','Physical repair evidence is not enabled for this claim');
         const c=await tx.query(
           'SELECT status FROM warranty_claims WHERE shop_id=$1 AND id=$2 FOR UPDATE',
           [shopId,claimId]);

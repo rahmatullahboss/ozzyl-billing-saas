@@ -54,10 +54,10 @@ const words={
   }
 } as const;
 
-async function warrantyApi<T>(shopId:string,path:string,method='GET',body?:unknown):Promise<T>{
+async function warrantyApi<T>(shopId:string,path:string,method='GET',body?:unknown,key?:string):Promise<T>{
   const response=await fetch('/api/shops/'+encodeURIComponent(shopId)+'/warranty/'+path,{
     method,credentials:'same-origin',
-    headers:{'content-type':'application/json','x-ozzyl-client':'1'},
+    headers:{'content-type':'application/json','x-ozzyl-client':'1',...(key?{'idempotency-key':key}:{})},
     ...(body===undefined?{}:{body:JSON.stringify(body)})
   });
   const data=await response.json().catch(()=>({message:'Network error'}));
@@ -78,6 +78,9 @@ export function WarrantyManagement({shopId}:{shopId:string}){
   const [serial,setSerial]=useState(''),[workingClaim,setWorkingClaim]=useState<string|null>(null);
   const [statusTo,setStatusTo]=useState<WarrantyClaimStatus>('IN_REPAIR'),[statusNote,setStatusNote]=useState('');
   const [historyId,setHistoryId]=useState<string|null>(null),[events,setEvents]=useState<WarrantyClaimEvent[]>([]);
+  const [repairLocations,setRepairLocations]=useState<{id:string;name:string;kind:string;active:boolean}[]>([]);
+  const [repairSerial,setRepairSerial]=useState(''),[repairLocation,setRepairLocation]=useState(''),[repairConfirmed,setRepairConfirmed]=useState(false);
+  const repairAttempt=useRef<{claim:string;key:string;body:string}|null>(null);
   const requestSerial=useRef(0);
   const selected=policies.find(x=>x.productId===selectedId);
   const date=(value:string|null)=>value?
@@ -90,7 +93,11 @@ export function WarrantyManagement({shopId}:{shopId:string}){
     return eligible(c)?w.active:w.expires;
   };
   const selectedNext=useMemo(()=>claims.find(c=>c.id===workingClaim),[claims,workingClaim]);
-  const nextStatuses=selectedNext?allStatuses.filter(s=>mayTransitionWarrantyClaim(selectedNext.status,s)):[];
+  const nextStatuses=selectedNext?allStatuses.filter(s=>mayTransitionWarrantyClaim(selectedNext.status,s)&&!(selectedNext.physicalRepairRequired&&selectedNext.status==='REPLACEMENT_APPROVED'&&s==='RESOLVED')):[];
+  const physicalRequired=!!selectedNext?.physicalRepairRequired&&(statusTo==='IN_REPAIR'||(!!selectedNext.physicalReceiptLocationId&&['RESOLVED','REJECTED'].includes(statusTo)));
+  useEffect(()=>{let current=true;setRepairLocations([]);setRepairSerial('');setRepairConfirmed(false);setRepairLocation(selectedNext?.physicalReceiptLocationId??'');
+    if(selectedNext?.physicalRepairRequired)void fetch('/api/shops/'+encodeURIComponent(shopId)+'/inventory-locations',{credentials:'same-origin',headers:{'x-ozzyl-client':'1'}}).then(async r=>{if(!r.ok)throw Error('Service location unavailable');return await r.json();}).then(x=>{if(current)setRepairLocations(x.locations.filter((l:{kind:string;active:boolean})=>l.active&&['WAREHOUSE','QUARANTINE'].includes(l.kind)));}).catch(e=>{if(current)setError(e.message);});
+    return()=>{current=false;};},[shopId,workingClaim]);
 
   async function load(kind:Tab,filter=''){
     const serialNumber=++requestSerial.current;
@@ -153,7 +160,10 @@ export function WarrantyManagement({shopId}:{shopId:string}){
     e.preventDefault();if(!workingClaim||busy)return;
     setBusy(true);setError('');setNotice('');
     try{
-      await warrantyApi(shopId,'claims/'+workingClaim+'/status','POST',{status:statusTo,note:statusNote.trim()});
+      const body={status:statusTo,note:statusNote.trim(),...(physicalRequired?{physicalEvidence:{serialNumber:repairSerial.trim(),locationId:repairLocation,confirmed:repairConfirmed}}:{})};
+      if(physicalRequired&&(!repairConfirmed||repairSerial.trim().toUpperCase()!==selectedNext?.serialNumber?.trim().toUpperCase()||!repairLocation||statusNote.trim().length<12))throw Error(language==='bn'?'প্রকৃত সিরিয়াল, সার্ভিস লোকেশন ও গ্রহণ/ফেরত নিশ্চিত করুন।':'Confirm the actual serial, service location and physical receipt/handover.');
+      const encoded=JSON.stringify(body);if(repairAttempt.current?.claim!==workingClaim||repairAttempt.current.body!==encoded)repairAttempt.current={claim:workingClaim,key:crypto.randomUUID(),body:encoded};
+      await warrantyApi(shopId,'claims/'+workingClaim+'/status','POST',body,repairAttempt.current.key);repairAttempt.current=null;
       setWorkingClaim(null);setStatusNote('');await load('claims');setNotice(w.statusDone);
     }catch(e){setError((e as Error).message);}finally{setBusy(false);}
   }
@@ -239,15 +249,23 @@ export function WarrantyManagement({shopId}:{shopId:string}){
             <button className="secondary" type="button" onClick={()=>void showHistory(c.id)}>{w.history}</button>
             {allStatuses.some(s=>mayTransitionWarrantyClaim(c.status,s))&&
               <button className="primary" type="button" onClick={()=>{
-                setWorkingClaim(c.id);setStatusTo(allStatuses.find(s=>mayTransitionWarrantyClaim(c.status,s))!);
+                setWorkingClaim(c.id);setStatusTo(allStatuses.find(s=>mayTransitionWarrantyClaim(c.status,s)&&!(c.physicalRepairRequired&&c.status==='REPLACEMENT_APPROVED'&&s==='RESOLVED'))!);
                 setStatusNote('');
               }}>{w.update}</button>}
           </div>
-          {historyId===c.id&&<ol className="warranty-history">{events.map(e=><li key={e.id}><strong>{w[e.status]}</strong> · {date(e.recordedAt)}<p>{e.note}</p></li>)}</ol>}
+          {historyId===c.id&&<ol className="warranty-history">{events.map(e=><li key={e.id}><strong>{w[e.status]}</strong> · {date(e.recordedAt)}<p>{e.note}</p>{e.physicalAction&&<small>{e.physicalAction==='RECEIVE'?'Physical receipt':'Physical handback'} · {date(e.recordedAt)}</small>}</li>)}</ol>}
           {workingClaim===c.id&&<form className="warranty-form warranty-inline" onSubmit={e=>{void changeStatus(e);}}>
-            {nextStatuses.length>0?<><label>{w.selectStatus}<select value={statusTo} onChange={e=>setStatusTo(e.target.value as WarrantyClaimStatus)}>
+            {nextStatuses.length>0?<><label>{w.selectStatus}<select value={statusTo} onChange={e=>{setStatusTo(e.target.value as WarrantyClaimStatus);setRepairConfirmed(false);}}>
               {nextStatuses.map(s=><option value={s} key={s}>{w[s]}</option>)}</select></label>
               <label>{w.note}<textarea required minLength={3} maxLength={800} rows={3} value={statusNote} onChange={e=>setStatusNote(e.target.value)}/></label>
+              {physicalRequired&&<fieldset disabled={busy}><legend>{statusTo==='IN_REPAIR'?(language==='bn'?'মেরামতের জন্য প্রকৃত পণ্য গ্রহণ':'Physical repair intake'):(language==='bn'?'গ্রাহকের কাছে প্রকৃত পণ্য ফেরত':'Physical customer handback')}</legend>
+                <label>{w.serial}<input required autoComplete="off" value={repairSerial} onChange={e=>{setRepairSerial(e.target.value);setRepairConfirmed(false);}} onKeyDown={e=>{if(e.key==='Enter')e.preventDefault();}}/></label>
+                <label>{language==='bn'?'সার্ভিস লোকেশন':'Service location'}<select required value={repairLocation} disabled={!!selectedNext?.physicalReceiptLocationId} onChange={e=>{setRepairLocation(e.target.value);setRepairConfirmed(false);}}>
+                 <option value="">—</option>{repairLocations.map(l=><option key={l.id} value={l.id}>{l.name}</option>)}
+                </select></label>
+                <label><input type="checkbox" checked={repairConfirmed} onChange={e=>setRepairConfirmed(e.target.checked)}/>{language==='bn'?'প্রকৃত সিরিয়াল ও পণ্য হাতে যাচাই করেছি':'I physically verified the exact serial and item'}</label>
+              </fieldset>}
+              {selectedNext?.physicalRepairRequired&&selectedNext.status==='REPLACEMENT_APPROVED'&&<p role="status">{language==='bn'?'Replacement হস্তান্তর আলাদা অনুমোদিত stock/exchange workflow ছাড়া সম্পন্ন করা যাবে না।':'Replacement handover requires the separate governed stock/exchange workflow.'}</p>}
               <p className="warranty-muted">{w.noFinancial}</p>
               <div className="warranty-actions"><button className="primary" disabled={busy}>{w.save}</button>
                 <button type="button" className="secondary" onClick={()=>setWorkingClaim(null)}>✕</button></div></>:<p>{w.noMore}</p>}

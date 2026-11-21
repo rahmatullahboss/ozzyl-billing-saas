@@ -1,4 +1,5 @@
 import React from 'react';
+import {originalSerialPrintLines} from '../shared/serial-invoice-print.js';
 import {useLanguage,translate,type AppLanguage} from './i18n.js';
 import {Check, FileText, Palette} from 'lucide-react';
 import {formatBDT} from '../src/money.js';
@@ -112,7 +113,7 @@ function ItemLines({bill}:{bill:PrintableInvoice}){
       <span role="columnheader">{t('receipt.unitPrice')}</span><span role="columnheader">{t('bill.total')}</span>
     </div>
     {bill.lines.map((line,i)=><div className="r-line" role="row" key={i}>
-      <span role="cell"><strong><small className="invoice-line-index">{String(i+1).padStart(2,'0')}</small>{line.description}</strong>{line.sealedPackGroups?.map(g=><small key={g.physicalId} style={{display:'block',overflowWrap:'anywhere'}}>{g.kind} {g.physicalId} · {g.serialKeys.join(', ')}</small>)}</span>
+      <span role="cell"><strong><small className="invoice-line-index">{String(i+1).padStart(2,'0')}</small>{line.description}</strong>{line.sealedPackGroups?.map(g=><small key={g.physicalId} style={{display:'block',overflowWrap:'anywhere'}}>{g.kind} {g.physicalId} · {g.serialKeys.join(', ')}</small>)}{originalSerialPrintLines(line.originalSerials,language).map((s,j)=><small key={'serial-'+j} style={{display:'block',overflowWrap:'anywhere'}}>{s}</small>)}</span>
       <span role="cell">{receiptUnitDisplay(line).quantity}</span><span role="cell">{receiptUnitDisplay(line).price}</span>
       <b role="cell">{formatBDT(line.lineTotalMinor)}</b>
     </div>)}
@@ -156,6 +157,7 @@ function ThermalInvoice({bill,template,paper}:{bill:PrintableInvoice;template:Re
           <strong className="thermal-line-amount" role="cell">{formatBDT(line.lineTotalMinor)}</strong>
         </div>}
         {line.sealedPackGroups?.map(g=><small key={g.physicalId} style={{display:'block',overflowWrap:'anywhere'}}>{g.kind} {g.physicalId} · {g.serialKeys.join(', ')}</small>)}
+        {originalSerialPrintLines(line.originalSerials,language).map((s,j)=><small key={'serial-'+j} style={{display:'block',overflowWrap:'anywhere'}}>{s}</small>)}
         {!photo||compact?<div className="thermal-line-sub">
           <span>{receiptUnitDisplay(line).quantity} × {receiptUnitDisplay(line).price}</span>
         </div>:null}
