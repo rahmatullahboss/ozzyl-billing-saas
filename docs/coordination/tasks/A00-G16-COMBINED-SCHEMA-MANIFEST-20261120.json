@@ -124,6 +124,18 @@
       "path": "sql/candidates/g16_original_full_tracked_return_UNNUMBERED.sql",
       "sha256": "ad017b2e16a7c7f1a6e27cdd16d0e75c846c7bb8e570d0d004c1176ee1ee6d0e",
       "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 20,
+      "path": "sql/candidates/serial_p0_g16_exact_transfer_UNNUMBERED.sql",
+      "sha256": "db57f4ca75e722682cb9d01f99000d71d30ad0bd83587c9bffc1e300736cd817",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 21,
+      "path": "sql/candidates/g16_original_shift_authority_UNNUMBERED.sql",
+      "sha256": "1d21e0016e11fae86993f5fa227d907789b5be4d01244863749ad37ee004c097",
+      "admission": "NOT_ADMITTED"
     }
   ]
 }
