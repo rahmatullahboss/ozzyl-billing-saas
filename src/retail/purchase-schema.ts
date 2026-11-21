@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {serialNumberInput} from '../electronics-serial-domain.js';
 import {convertPurchasePack} from '../../shared/purchase-pack-conversion.js';
 
 export const purchaseShopId=z.string().uuid();
@@ -102,6 +103,7 @@ export const supplierPaymentInput=z.object({
 export const supplierReturnInput=z.object({
   purchaseReceiptLineId:z.string().uuid(),
   returnBaseUnits:z.string().regex(/^[1-9][0-9]{0,9}$/),
+  serialNumbers:z.array(serialNumberInput).max(500).optional(),
   reason:z.string().trim().min(5).max(300),
   reference:z.string().trim().min(1).max(120).nullable().default(null)
 }).strict();
