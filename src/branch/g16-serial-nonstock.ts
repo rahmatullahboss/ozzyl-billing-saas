@@ -1,0 +1,42 @@
+import {createHash} from 'node:crypto';
+import {g16Fail,g16PrincipalTx,g16LocationTx,type G16Principal,type G16Tx} from './g16-common.js';
+import {commerceDeploymentEnabled} from '../../shared/commerce-capability-policy.js';
+export type NonstockCommand={unitId:string;originalReturnEventId:string;serialNumber:string;locationId:string;action:'HOLD'|'DISPOSE';reference:string;inspectionEvidence:string;confirmed:true};
+async function authority(tx:G16Tx,p:G16Principal){
+ await g16PrincipalTx(tx,p,true);
+ if(!commerceDeploymentEnabled('SERIAL_TRACKING','server',process.env))return null;
+ const r=await tx.query<{epoch:string;ready:boolean}>(`SELECT epoch::text,to_regprocedure('public.g16_serial_nonstock_disposition(uuid,uuid,uuid,uuid,uuid,text,bigint,text,text,text,text,boolean)') IS NOT NULL AS ready
+ FROM g16_shop_authority WHERE shop_id=$1 AND mode='ACTIVE'`,[p.actor.shopId]);
+ return r.rows[0]?.ready?r.rows[0].epoch:null;
+}
+export async function g16NonstockSerialsTx(tx:G16Tx,p:G16Principal,locationId:string,serialNumber?:string){
+ if(!await authority(tx,p))return {enabled:false,units:[]};
+ const location=await g16LocationTx(tx,p,locationId,'ADMIN');
+ if(location.kind!=='QUARANTINE')g16Fail('G16_SERIAL_NONSTOCK_LOCATION_INVALID',422);
+ const r=await tx.query(`SELECT u.id,u.serial_number AS "serialNumber",u.product_id AS "productId",e.id AS "originalReturnEventId",
+  CASE WHEN h.id IS NULL THEN 'UNVERIFIED_LOCATION' WHEN d.id IS NULL THEN 'HELD' ELSE 'DISPOSED' END AS "physicalStatus",
+  h.nonstock_location_id AS "verifiedLocationId",h.recorded_at AS "heldAt",d.recorded_at AS "disposedAt",d.nonstock_reference AS "disposalReference"
+ FROM electronics_serial_units u JOIN electronics_serial_events e ON e.shop_id=u.shop_id AND e.unit_id=u.id AND e.invoice_line_id=u.invoice_line_id AND e.event_type='RETURNED'
+ JOIN invoice_order_partial_return_lines l ON l.shop_id=e.shop_id AND l.partial_return_id=e.partial_return_id AND l.invoice_line_id=e.invoice_line_id
+ LEFT JOIN electronics_serial_events h ON h.shop_id=e.shop_id AND h.unit_id=e.unit_id AND h.nonstock_origin_event_id=e.id AND h.event_type='NONSTOCK_HELD'
+ LEFT JOIN electronics_serial_events d ON d.shop_id=e.shop_id AND d.unit_id=e.unit_id AND d.nonstock_origin_event_id=e.id AND d.event_type='NONSTOCK_DISPOSED'
+ WHERE u.shop_id=$1 AND u.state='RETURN_NONSTOCK' AND NOT l.restockable AND l.restocked_pieces=0 AND u.serial_key=ANY(l.serial_return_keys)
+ AND (h.nonstock_location_id=$2 OR (h.id IS NULL AND $3::text IS NOT NULL))
+ AND ($3::text IS NULL OR u.serial_key=upper(btrim($3))) ORDER BY u.serial_key LIMIT 500`,[p.actor.shopId,locationId,serialNumber??null]);
+ return {enabled:true,units:r.rows};
+}
+export async function g16NonstockDispositionTx(tx:G16Tx,p:G16Principal,body:NonstockCommand,key:string){
+ const epoch=await authority(tx,p);if(!epoch)g16Fail('G16_SERIAL_NONSTOCK_NOT_READY');
+ const shop=p.actor.shopId,action='G16_SERIAL_NONSTOCK',digest=createHash('sha256').update(JSON.stringify({actor:p.actor.id,body})).digest('hex');
+ await tx.query('INSERT INTO idempotency_keys(shop_id,action,idem_key,request_hash) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING',[shop,action,key,digest]);
+ const prior=(await tx.query('SELECT request_hash,response_json FROM idempotency_keys WHERE shop_id=$1 AND action=$2 AND idem_key=$3 FOR UPDATE',[shop,action,key])).rows[0];
+ if(prior?.request_hash!==digest)g16Fail('G16_IDEMPOTENCY_MISMATCH');
+ if(prior?.response_json)return {...prior.response_json,replayed:true};
+ try{
+  const r=await tx.query<{eventId:string}>('SELECT public.g16_serial_nonstock_disposition($1,$2,$3,$4,$5,$6,$7::bigint,$8,$9,$10,$11,$12) AS "eventId"',
+  [shop,body.unitId,body.originalReturnEventId,body.locationId,p.actor.id,p.sessionHash,epoch,body.action,body.serialNumber,body.reference,body.inspectionEvidence,body.confirmed]);
+  const result={eventId:r.rows[0].eventId,unitId:body.unitId,originalReturnEventId:body.originalReturnEventId,locationId:body.locationId,action:body.action,globalStockChanged:false,moneyChanged:false};
+  await tx.query('UPDATE idempotency_keys SET response_json=$4::jsonb WHERE shop_id=$1 AND action=$2 AND idem_key=$3',[shop,action,key,JSON.stringify(result)]);
+  return {...result,replayed:false};
+ }catch(e){const x=e as {code?:string;message?:string};if(x.code==='42501'||x.code==='23514'||x.code==='23505')g16Fail(x.message?.startsWith('G16_')?x.message:'G16_SERIAL_NONSTOCK_CONFLICT',x.code==='42501'?403:409);throw e;}
+}

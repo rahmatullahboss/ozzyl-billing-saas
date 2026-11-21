@@ -3,6 +3,8 @@ import './g16-branch-workspace.css';
 import {G16PcsQuarantine} from './G16PcsQuarantine.js';
 import {G16StockReconciliation} from './G16StockReconciliation.js';
 import {G16SerialInspection} from './G16SerialInspection.js';
+import {G16NonstockSerials} from './G16NonstockSerials.js';
+import {G16TransferSerialPicker} from './G16TransferSerialPicker.js';
 
 type Branch={id:string;code:string;name:string;active:boolean;revision:string};
 type Location={id:string;branchId:string|null;code:string;name:string;kind:'SALEABLE'|'WAREHOUSE'|'QUARANTINE';active:boolean};
@@ -169,11 +171,10 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
   const serialPicker=(line:Line,lane:SerialLane,options:SerialOption[],expected:number)=>{
     if(!line.serialOptions?.tracked)return null;
     const selected=selectedIds(line,lane);
-    return <div className="g16-serial-picker"><label>Exact serial / IMEI ({selected.length}/{expected})
-      <select aria-label={'Serial '+lane+' '+line.id} multiple value={selected} disabled={pending}
-        onChange={e=>{const ids=Array.from(e.currentTarget.selectedOptions,x=>x.value);setSerialSelection(s=>({...s,[line.id+':'+lane]:ids}));}}>
-        {options.map(o=><option key={o.id} value={o.id}>{o.serialNumber}</option>)}
-      </select></label></div>;
+    if(!detail)return null;
+    return <G16TransferSerialPicker key={shopId+':'+detail.transfer.id+':'+detail.transfer.revision+':'+line.id+':'+lane}
+      shopId={shopId} transferId={detail.transfer.id} revision={detail.transfer.revision} lineId={line.id} lane={lane}
+      options={options} selected={selected} expected={expected} disabled={pending} onChange={ids=>setSerialSelection(s=>({...s,[line.id+':'+lane]:ids}))}/>;
   };
   const name=(id:string)=>locations.find(l=>l.id===id)?.name??'Unknown';
   const transferStatus=detail?.transfer.status??'';
@@ -234,6 +235,7 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
           <tbody>{stock.map(s=><tr key={s.productId}><td>{s.productName}</td>
             <td>{s.physicalBase}</td><td>{s.reservedBase}</td><td>{s.availableBase}</td></tr>)}
           {!stock.length&&<tr><td colSpan={4}>এই লোকেশনে যাচাইকৃত স্টক নেই</td></tr>}</tbody></table></div>
+        {owner&&locations.find(l=>l.id===selectedLocation&&l.kind==='QUARANTINE')&&<G16NonstockSerials key={shopId+':nonstock:'+selectedLocation} shopId={shopId} locationId={selectedLocation}/>}
         {owner&&locations.find(l=>l.id===selectedLocation&&l.kind==='QUARANTINE')&&<G16SerialInspection
           key={shopId+':'+selectedLocation} shopId={shopId} source={locations.find(l=>l.id===selectedLocation)!}
           locations={locations} onReleased={refresh}/>}

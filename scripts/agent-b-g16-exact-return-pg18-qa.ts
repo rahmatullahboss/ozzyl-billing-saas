@@ -134,6 +134,13 @@ try{
    const opts=r.json().lines[0].serialOptions;
    assert.deepEqual(opts.dispatch.map((x:{id:string})=>x.id).sort(),ids.slice(0,2).sort());
    assert.deepEqual(opts.forward,[]);assert.deepEqual(opts.reverse,[]);
+   const scan=(serialNumber:string,lane:string,rev=2,lineId=tr.line)=>http.inject({method:'GET',url:'/api/shops/'+shop+tr.path+'/serial-scan?'+new URLSearchParams({serialNumber,lane,expectedRevision:String(rev),lineId}),headers:{cookie:'ozzyl_session='+ownerToken}});
+   const exact=await scan(serials[0].toLowerCase(),'dispatch');assert.equal(exact.statusCode,200,exact.body);
+   assert.deepEqual(exact.json().units,[{id:ids[0],serialNumber:serials[0]}]);
+   assert.deepEqual((await scan(serials[2],'dispatch')).json().units,[]);
+   assert.deepEqual((await scan(serials[0],'forward')).json().units,[]);
+   assert.equal((await scan(serials[0],'dispatch',1)).statusCode,409);
+   assert.equal((await scan(serials[0],'dispatch',2,randomUUID())).statusCode,404);
  });
  await pass('count-only and duplicate serial dispatch rejected without stock mutation',async()=>{
    const before=await snapshot();
@@ -399,6 +406,36 @@ try{
     const foreign=await http.inject({method:'GET',url:'/api/shops/'+foreignShop+'/bills/'+source.invoice_id+'/receipt',headers:{cookie:'ozzyl_session='+foreignToken}});
     assert.equal(foreign.statusCode,404,foreign.body);
    }
+ });
+ await pass('witnessed nonstock hold and disposal preserve original return and prevent invented location or restored stock',async()=>{
+   const nonstock=await scoped(admin,shop,async tx=>(await tx.query("SELECT id,serial_number FROM electronics_serial_units WHERE shop_id=$1 AND state='RETURN_NONSTOCK'",[shop])).rows[0]);
+   assert.ok(nonstock);const path='/inventory-locations/'+quarantine+'/nonstock-serials';
+   const get=(q:string='')=>http.inject({method:'GET',url:'/api/shops/'+shop+path+q,headers:{cookie:'ozzyl_session='+ownerToken}});
+   assert.deepEqual((await get()).json().units,[]);
+   const q='?serialNumber='+encodeURIComponent(nonstock.serial_number),initial=(await get(q)).json().units[0];
+   assert.equal(initial.physicalStatus,'UNVERIFIED_LOCATION');assert.equal(initial.verifiedLocationId,null);
+   const hold={unitId:nonstock.id,originalReturnEventId:initial.originalReturnEventId,serialNumber:nonstock.serial_number,action:'HOLD',reference:'QA witnessed intake 001',inspectionEvidence:'Physical item witnessed at nonstock quarantine shelf',confirmed:true};
+   const before=await facts();
+   for(const deny of [{...hold,serialNumber:serials[0]},{...hold,originalReturnEventId:randomUUID()},{...hold,action:'DISPOSE'}]){
+    const r=await post(path,deny);assert.equal(r.statusCode,409,r.body);
+   }
+   assert.equal((await post(path,hold,cashierToken)).statusCode,403);
+   assert.equal((await post('/inventory-locations/'+locationA+'/nonstock-serials',hold)).statusCode,409);
+   const k=key(),pair=await Promise.all([post(path,hold,ownerToken,k),post(path,hold,ownerToken,k)]);
+   for(const r of pair)assert.equal(r.statusCode,200,r.body);
+   assert.equal(pair[0].json().eventId,pair[1].json().eventId);
+   assert.equal((await post(path,hold)).statusCode,409);
+   assert.equal((await get(q)).json().units[0].physicalStatus,'HELD');
+   assert.equal((await get()).json().units[0].verifiedLocationId,quarantine);
+   const dispose={...hold,action:'DISPOSE',reference:'QA recycler receipt D001',inspectionEvidence:'Witnessed completed physical disposal, no recovery or proceeds'};
+   const dk=key(),result=await post(path,dispose,ownerToken,dk);assert.equal(result.statusCode,200,result.body);
+   assert.equal(result.json().globalStockChanged,false);assert.equal(result.json().moneyChanged,false);
+   assert.equal((await post(path,dispose,ownerToken,dk)).json().eventId,result.json().eventId);
+   assert.equal((await post(path,dispose)).statusCode,409);
+   assert.equal((await get(q)).json().units[0].physicalStatus,'DISPOSED');
+   assert.deepEqual(await facts(),before);
+   assert.equal((await post('/bills',bill([nonstock.serial_number],locationB))).statusCode,409);
+   await assert.rejects(scoped(app,shop,tx=>tx.query("INSERT INTO electronics_serial_events(shop_id,unit_id,event_type,invoice_line_id,actor_user_id,note,nonstock_origin_event_id,nonstock_location_id,nonstock_reference) SELECT shop_id,id,'NONSTOCK_HELD',invoice_line_id,$2,'Forged event evidence',$3,$4,'Forged reference' FROM electronics_serial_units WHERE shop_id=$1 AND id=$5",[shop,owner,hold.originalReturnEventId,quarantine,hold.unitId])),/G16_SERIAL_NONSTOCK_EVIDENCE_DENIED/);
  });
  console.log('EXACT_TRANSFER_AND_RETURN_PG18_PASS',passed);
 }catch(e){console.error(e);process.exitCode=1;}finally{
