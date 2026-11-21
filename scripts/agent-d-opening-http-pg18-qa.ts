@@ -229,7 +229,7 @@ try{
         (SELECT count(*)::int FROM location_stock_events WHERE shop_id=$1) events,
         (SELECT count(*)::int FROM line_location_reservations WHERE shop_id=$1) claims`,[cleanShop]);
       await admin.query("UPDATE g16_shop_authority SET mode='SHADOW' WHERE shop_id=$1",[cleanShop]);
-      async function historicalProof(epoch:number,fromCount=7,toCount=4,stage=true){
+      async function historicalProof(epoch:number,fromCount=7,toCount=4,reservedBase=2,physicalBase=11){
         for(const [loc,qty] of [[from,fromCount],[to,toCount]] as const){
           const c=ok(await actApi(owner,'/inventory-cutover/opening-counts',{
             productId:cleanProduct,locationId:loc,countedBase:qty,photoEvidenceDigest:sha('historical primary '+epoch+loc)}));
@@ -238,10 +238,10 @@ try{
             witnessBody(qty,'historical independent '+epoch+loc)));
         }
         const candidate={...actEvidence,authorityEpoch:epoch,products:[{
-          ...actEvidence.products[0],legacyPhysicalBase:11,legacyReservedBase:2,
+          ...actEvidence.products[0],legacyPhysicalBase:physicalBase,legacyReservedBase:reservedBase,
           locationCounts:actEvidence.products[0].locationCounts.map((l:{locationId:string;countedPhysicalBase:number})=>
             ({...l,countedPhysicalBase:l.locationId===from?fromCount:toCount})),
-          openReservations:[{invoiceLineId:line,locationId:from,reservedBase:2,originalSourceVerified:true}]}]};
+          openReservations:reservedBase?[{invoiceLineId:line,locationId:from,reservedBase,originalSourceVerified:true}]:[]}]};
         const proven=ok(await actApi(owner,'/inventory-cutover/opening-proof',candidate));
         assert.match(proven.historicalDigest,/^[a-f0-9]{64}$/);
         const staged={...candidate,sourceEventWatermark:proven.sourceEventWatermark,
@@ -312,6 +312,34 @@ try{
         (SELECT issue_branch_id FROM invoices WHERE shop_id=p.shop_id AND id=$2) AS issue_branch
         FROM catalog_products p WHERE p.shop_id=$1`,[cleanShop,invoiceId]);
       assert.deepEqual(final.rows[0],{global:9,reserved:0,physical:9,local_reserved:0,issue_branch:cleanBranch});
+      if(process.env.AGENT_D_CLOSED_RESERVATION_QA==='YES'){
+        assert.equal(process.env.AGENT_D_HISTORICAL_TRANSFER_QA,'YES');
+        await admin.query(await readFile(new URL('../sql/candidates/g16_closed_reservation_proof_read_UNNUMBERED.sql',import.meta.url),'utf8'));
+        const canceled=ok(await actApi(owner,'/orders',{sourceLocationId:from,customer:{name:'Closed QA',phone:'01712345678'},
+          lines:[{description:'Clean PCS',quantity:'1',unitPriceMinor:100,productId:cleanProduct,requiresDelivery:true}],
+          handoverMethod:'PICKUP_LATER',expectedDeliveryOn:'2026-12-01',initialPayments:[]}));
+        const canceledLine=canceled.order.lineItems[0].id;
+        ok(await actApi(owner,'/orders/'+canceled.order.invoiceId+'/cancel',{reason:'Synthetic original unpaid cancellation'}));
+        const snapshot=async()=> (await admin.query(`SELECT
+          (SELECT count(*)::int FROM stock_movements WHERE shop_id=$1) movements,
+          (SELECT count(*)::int FROM location_stock_events WHERE shop_id=$1) events,
+          (SELECT count(*)::int FROM line_location_reservations WHERE shop_id=$1) claims`,[cleanShop])).rows[0];
+        const original=await snapshot();
+        await admin.query("UPDATE g16_shop_authority SET mode='SHADOW' WHERE shop_id=$1",[cleanShop]);
+        const proof=await historicalProof(5,3,6,0,9);
+        const ev=(await admin.query("SELECT id,actor_user_id FROM location_stock_events WHERE shop_id=$1 AND source_id=$2 AND source_kind='RELEASE'",[cleanShop,canceledLine])).rows[0];
+        await admin.query('UPDATE location_stock_events SET actor_user_id=$3 WHERE shop_id=$1 AND id=$2',[cleanShop,ev.id,witness]);
+        try{
+          const denied=await actApi(owner,'/inventory-cutover/activate',proof);
+          assert.equal(denied.statusCode,409,denied.body);
+          assert.match(denied.body,/G16_OPENING_HISTORICAL_CLOSED_RESERVATION_HOLD/);
+        }finally{await admin.query('UPDATE location_stock_events SET actor_user_id=$3 WHERE shop_id=$1 AND id=$2',[cleanShop,ev.id,ev.actor_user_id]);}
+        const k=key();
+        assert.equal(ok(await actApi(owner,'/inventory-cutover/activate',proof,k)).mode,'ACTIVE');
+        assert.equal(ok(await actApi(owner,'/inventory-cutover/activate',proof,k)).replayed,true);
+        assert.deepEqual(await snapshot(),original);
+        console.log('PASS completed and canceled original reservation certification, substituted actor denial and no reposting');
+      }
     });
     if(process.env.AGENT_D_QUARANTINE_QA==='YES'){
       assert.equal(process.env.A00_COMBINED_DISPOSABLE_QA,'YES');
