@@ -1,9 +1,9 @@
 {
-  "sourceSha": "dc1efd777ad64f698927295330c6d3b0818dd742",
+  "sourceSha": "b405e03a3db4d8e5de696cbe1c88c45e5a3e2cf0",
   "baseMain": "bf792fff7ca4bcc079bc652b1770ef7f2d347340",
   "status": "QA_ONLY_NOT_ADMITTED",
   "baselineLedgerEntries": 87,
-  "scope": "QA-only 54 candidates including whole-pack quarantine and owner unpack; no production activation",
+  "scope": "QA-only 56-candidate lifecycle, opened loose transfer and sealed quarantine reconciliation; no production admission",
   "g10": {
     "status": "HOLD",
     "reason": "103 embedded BEGIN/COMMIT breaks runner transaction; 102/103 not included in combined QA. Agent E must reconcile operator and installation lineage.",
@@ -331,8 +331,20 @@
     },
     {
       "order": 54,
+      "path": "sql/candidates/a00_opened_pack_loose_transfer_UNNUMBERED.sql",
+      "sha256": "7d88fc30f70933d8b1a19f52cfad79d76c5ab5918ecb04bb7e55f0940fa0ddf6",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 55,
       "path": "sql/candidates/a00_sealed_pack_quarantine_UNNUMBERED.sql",
       "sha256": "a2945972953d0d8ed51f4ea002028a361d26a0751e7fdd8a2e8c57e9403ef9ec",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 56,
+      "path": "sql/candidates/a00_pack_quarantine_opened_loose_compat_UNNUMBERED.sql",
+      "sha256": "5298e6c576ad715362279c1342b0f56c480dda8547de314dbb073bb7ba7ed44e",
       "admission": "NOT_ADMITTED"
     }
   ]

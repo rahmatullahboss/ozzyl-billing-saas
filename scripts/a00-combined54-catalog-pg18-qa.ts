@@ -9,7 +9,6 @@ const port=process.env.G16_QA_PORT;assert.match(port??'',/^55\d{3}$/);
 const db=new pg.Client({connectionString:`postgres://postgres@127.0.0.1:${port}/g16qa`});
 const P='ozzyl_g16_bill_poster',H='ozzyl_g16_shift_handover_writer',E='ozzyl_g16_executor',A='ozzyl_app',S='ozzyl_g16_authority_reader',C='ozzyl_g16_supplier_cash_writer',R='ozzyl_g16_refund_allocation_writer',X='ozzyl_g16_expiry_executor';
 const expected:Array<[string,string,string[]]>=[
-  ['g16_open_quarantined_sealed_pack(uuid,uuid,uuid,uuid,uuid,text,bigint,uuid,text,text)',P,[A]],
  ['g16_assert_expiry_worker_scope(uuid)',S,[P]],
  ['g16_expire_original_authorized_order_private(uuid,uuid)',P,[]],
  ['g16_assert_expiry_delegation(uuid,uuid,uuid)',S,[P]],
@@ -69,7 +68,7 @@ try{
  FROM pg_proc p WHERE p.pronamespace='public'::regnamespace AND p.prosecdef AND (p.proname LIKE 'g16_%' OR p.proname LIKE 'electronics_%')`)).rows;
  assert.deepEqual(rows.map(x=>x.signature).sort(),expected.map(x=>x[0]).sort());
  for(const [signature,owner,grants] of expected){const r=rows.find(x=>x.signature===signature);assert.ok(r,signature);assert.equal(r.owner,owner,signature);assert.deepEqual(r.proconfig,['search_path=pg_catalog, public'],signature);assert.equal(r.app_exec,grants.includes(A),signature);assert.deepEqual(r.acl.map((x:any)=>x.grantee).sort(),[owner,...grants].sort(),signature);assert.ok(r.acl.every((x:any)=>x.grantor===owner&&x.type==='EXECUTE'&&!x.option),signature);}
- console.log('CATALOG PASS: 50 exact signatures, owners, pinned search_path and exact execution grants; not release approval');
+ console.log('CATALOG PASS: 49 exact signatures, owners, pinned search_path and exact execution grants; not release approval');
 
  // Compare the installed body with the latest exact source definition, including
  // ALTER ... RENAME, not with a hash copied from the installed database.
@@ -100,7 +99,7 @@ try{
  }
  const installed=(await db.query("SELECT p.oid::regprocedure::text signature,p.prosrc body FROM pg_proc p WHERE p.pronamespace='public'::regnamespace AND p.prosecdef AND (p.proname LIKE 'g16_%' OR p.proname LIKE 'electronics_%')")).rows;
  for(const row of installed){const pinned=sourceBodies.get(signatureKey(row.signature));assert.ok(pinned,row.signature+' source body absent');assert.equal(sha(row.body),sha(pinned.body),row.signature+' source body differs from '+pinned.path);}
- console.log('CATALOG PASS: all 50 installed definer bodies match exact ordered candidate SQL, including renamed private writer');
+ console.log('CATALOG PASS: all 49 installed definer bodies match exact ordered candidate SQL, including renamed private writer');
 
  for(const role of [H,C,P,R,S,X]){const r=(await db.query(`SELECT rolcanlogin,rolinherit,rolsuper,rolbypassrls,rolcreatedb,rolcreaterole,rolreplication,(SELECT count(*)::int FROM pg_auth_members m WHERE m.roleid=r.oid OR m.member=r.oid) memberships FROM pg_roles r WHERE rolname=$1`,[role])).rows[0];assert.deepEqual(r,{rolcanlogin:false,rolinherit:false,rolsuper:false,rolbypassrls:false,rolcreatedb:false,rolcreaterole:false,rolreplication:false,memberships:0},role);}
  const t=(await db.query(`SELECT relname,relrowsecurity,relforcerowsecurity,has_any_column_privilege('ozzyl_app',oid,'INSERT') ins,has_any_column_privilege('ozzyl_app',oid,'UPDATE') upd,has_table_privilege('ozzyl_app',oid,'DELETE') del,has_table_privilege('ozzyl_app',oid,'TRUNCATE') trunc FROM pg_class WHERE relnamespace='public'::regnamespace AND relkind='r' AND (relname LIKE 'g16_%' OR relname LIKE 'electronics_serial_pack%' OR relname='electronics_serial_partial_return_units')`)).rows;assert.equal(t.length,18);for(const x of t)assert.deepEqual([x.relrowsecurity,x.relforcerowsecurity,x.ins,x.upd,x.del,x.trunc],[true,true,false,false,false,false],x.relname);
@@ -113,7 +112,7 @@ try{
  const triggers=['g16_guard_location_count_resolution()','g16_guard_original_manual_drawer()','g16_supplier_cash_source_guard()','g16_guard_original_expiry()','electronics_pack_verify_pinned_invoice()','electronics_pack_verify_whole_transition()','g16_serial_verify_location_event()','g16_serial_verify_original_transfer_event()','g16_serial_combined_partial_line_complete()','g16_serial_partial_return_evidence_guard()','g16_serial_partial_return_event_guard()','g16_warranty_repair_status_guard()','g16_warranty_repair_event_guard()','g16_warranty_serial_event_guard()','g16_serial_open_claim_return_guard()','g16_serial_nonstock_event_guard()','g16_serial_stock_disposal_guard()','g16_immediate_refund_complete()','g16_guard_auto_expiry_delegation()','g16_pack_transfer_event_guard()','electronics_pack_metadata_guard()'];
  for(const sig of triggers){const row=(await db.query(`SELECT has_function_privilege('ozzyl_app',p.oid,'EXECUTE') app_exec, EXISTS(SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee=0) public_exec, EXISTS(SELECT 1 FROM pg_trigger t WHERE t.tgfoid=p.oid AND NOT t.tgisinternal AND t.tgenabled<>'D') bound FROM pg_proc p WHERE p.oid=to_regprocedure($1)`,['public.'+sig])).rows[0];assert.deepEqual(row,{app_exec:false,public_exec:false,bound:true},sig);}
  console.log('CATALOG PASS: app cannot create in public; 21 private triggers installed and non-callable');const helper=(await db.query("SELECT NOT p.prosecdef AS invoker,pg_get_userbyid(p.proowner) AS owner,p.proconfig,has_function_privilege('ozzyl_app',p.oid,'EXECUTE') AS app_exec,has_function_privilege('ozzyl_g16_executor',p.oid,'EXECUTE') AS executor_exec,EXISTS(SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee=0 AND a.privilege_type='EXECUTE') AS public_exec FROM pg_proc p WHERE p.oid=to_regprocedure('public.g16_apply_exact_serial_partial_return(uuid,uuid,uuid,uuid,uuid,jsonb)')")).rows[0];assert.deepEqual(helper,{invoker:true,owner:P,proconfig:['search_path=pg_catalog, public'],app_exec:false,executor_exec:false,public_exec:false});console.log('CATALOG PASS: one exact serialized partial unit helper, invoker-only and restricted to bill poster');
- for(const sig of ['g16_sealed_transfer_group_units(uuid,uuid,uuid)','g16_exact_sealed_transfer_roots(uuid,uuid,uuid[],text)','g16_move_received_sealed_pack(uuid,uuid,uuid,uuid,uuid)']){
+ for(const sig of ['g16_sealed_transfer_group_units(uuid,uuid,uuid)','g16_exact_sealed_transfer_roots(uuid,uuid,uuid[],text)','g16_move_received_sealed_pack(uuid,uuid,uuid,uuid,uuid)','g16_move_received_open_loose(uuid,uuid,uuid,uuid,uuid)']){
   const row=(await db.query(`SELECT NOT p.prosecdef invoker,pg_get_userbyid(p.proowner) owner,p.proconfig,
    has_function_privilege('ozzyl_app',p.oid,'EXECUTE') app_exec,has_function_privilege('ozzyl_g16_executor',p.oid,'EXECUTE') executor_exec,
    EXISTS(SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee=0) public_exec
