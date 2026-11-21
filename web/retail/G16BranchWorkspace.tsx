@@ -23,7 +23,8 @@ const financeEventLabels:Record<string,string>={
   CASH_COLLECTION_RECORDED:'নগদ আদায় রেকর্ড',MANUAL_NONCASH_COLLECTION_RECORDED:'ম্যানুয়াল ব্যাংক/মোবাইল আদায়',
   EXCHANGE_CREDIT_APPLIED:'এক্সচেঞ্জ ক্রেডিট প্রয়োগ',CASH_REFUND_RECORDED:'নগদ রিফান্ড রেকর্ড',
   MANUAL_NONCASH_REFUND_RECORDED:'ম্যানুয়াল ব্যাংক/মোবাইল রিফান্ড',EXCHANGE_CREDIT_RELEASED:'এক্সচেঞ্জ ক্রেডিট ফেরত',
-  DRAWER_COLLECTION:'প্রকৃত ড্রয়ার আদায়',DRAWER_REFUND_DISBURSED:'প্রকৃত ড্রয়ার রিফান্ড'};
+  DRAWER_COLLECTION:'প্রকৃত ড্রয়ার আদায়',DRAWER_REFUND_DISBURSED:'প্রকৃত ড্রয়ার রিফান্ড',
+  SUPPLIER_CASH_PAID:'সাপ্লায়ারকে প্রকৃত নগদ প্রদান',SUPPLIER_CASH_RECEIVED:'সাপ্লায়ারের প্রকৃত নগদ ফেরত'};
 type BranchReport={
   authority:{mode:string;certified:boolean};stockByKind:{
     kind:string;physicalBase:string;reservedBase:string;availableBase:string

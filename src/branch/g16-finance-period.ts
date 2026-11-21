@@ -7,7 +7,8 @@ export const FINANCE_EVENT_KINDS=[
   'CASH_REFUND_RECORDED','MANUAL_NONCASH_REFUND_RECORDED','EXCHANGE_CREDIT_RELEASED',
   'DRAWER_COLLECTION','DRAWER_REFUND_DISBURSED'
 ] as const;
-type EventKind=typeof FINANCE_EVENT_KINDS[number];
+export const SUPPLIER_CASH_EVENT_KINDS=['SUPPLIER_CASH_PAID','SUPPLIER_CASH_RECEIVED'] as const;
+type EventKind=typeof FINANCE_EVENT_KINDS[number]|typeof SUPPLIER_CASH_EVENT_KINDS[number];
 export type FinancePeriod={from:string;to:string};
 type Bucket={count:string;minor:string};
 type EventRow={kind:EventKind;branchCount:string;branchMinor:string;attributedCount:string;
@@ -30,11 +31,12 @@ const exact=(v:string)=>{
   if(typeof v!=='string'||!/^(0|[1-9]\d*)$/.test(v))return g16Fail('G16_FIN_PERIOD_INVALID_TOTAL');
   return BigInt(v);
 };
-export function reconcileFinancePeriodRows(rows:readonly EventRow[]){
-  if(rows.length!==FINANCE_EVENT_KINDS.length)return g16Fail('G16_FIN_PERIOD_INCOMPLETE');
+export function reconcileFinancePeriodRows(rows:readonly EventRow[],includeSupplier=false){
+  const kinds:readonly EventKind[]=includeSupplier?[...FINANCE_EVENT_KINDS,...SUPPLIER_CASH_EVENT_KINDS]:FINANCE_EVENT_KINDS;
+  if(rows.length!==kinds.length)return g16Fail('G16_FIN_PERIOD_INCOMPLETE');
   const seen=new Set<EventKind>();
   return rows.map(r=>{
-    if(!FINANCE_EVENT_KINDS.includes(r.kind)||seen.has(r.kind))
+    if(!kinds.includes(r.kind)||seen.has(r.kind))
       return g16Fail('G16_FIN_PERIOD_INCOMPLETE');
     seen.add(r.kind);
     const branch:Bucket={count:r.branchCount,minor:r.branchMinor};
@@ -62,6 +64,16 @@ export async function g16FinancePeriodTx(tx:G16Tx,p:G16Principal,branchId:string
   const {from,to}=validateFinancePeriod(period.from,period.to);
   await g16PrincipalTx(tx,p,true);
   await g16BranchTx(tx,p,branchId,'VIEW');
+  const supplierCashEvidenceAvailable=(await tx.query<{ready:boolean}>(
+    "SELECT to_regprocedure('public.g16_confirm_original_supplier_cash(uuid,uuid,text,uuid,uuid,uuid)') IS NOT NULL AS ready")).rows[0]?.ready===true;
+  const supplierSql=supplierCashEvidenceAvailable?`
+      UNION ALL
+      SELECT CASE WHEN d.supplier_payment_id IS NOT NULL THEN 'SUPPLIER_CASH_PAID' ELSE 'SUPPLIER_CASH_RECEIVED' END,
+        d.branch_id,d.amount_minor::numeric
+      FROM cash_drawer_events d CROSS JOIN bounds b WHERE d.shop_id=$1
+       AND (d.supplier_payment_id IS NOT NULL OR d.supplier_refund_receipt_id IS NOT NULL)
+       AND d.recorded_at>=b.lo_time AND d.recorded_at<b.hi_time`:'';
+  const kinds=supplierCashEvidenceAvailable?[...FINANCE_EVENT_KINDS,...SUPPLIER_CASH_EVENT_KINDS]:[...FINANCE_EVENT_KINDS];
   const {rows}=await tx.query<EventRow>(`
     WITH bounds AS (
       SELECT $3::date AS lo,$4::date AS hi,
@@ -104,6 +116,7 @@ export async function g16FinancePeriodTx(tx:G16Tx,p:G16Principal,branchId:string
       FROM cash_refund_payouts p JOIN cash_drawer_events d ON d.shop_id=p.shop_id AND d.id=p.id
         AND d.shift_id=p.shift_id AND d.event_kind='CASH_REFUND' AND d.amount_minor=p.amount_minor
       CROSS JOIN bounds b WHERE p.shop_id=$1 AND p.physically_disbursed_at>=b.lo_time AND p.physically_disbursed_at<b.hi_time
+      ${supplierSql}
     )
     SELECT k.kind,
       COUNT(e.kind) FILTER(WHERE e.branch=$2)::text AS "branchCount",
@@ -115,9 +128,9 @@ export async function g16FinancePeriodTx(tx:G16Tx,p:G16Principal,branchId:string
       COUNT(e.kind)::text AS "shopCount",COALESCE(SUM(e.minor),0)::text AS "shopMinor"
     FROM unnest($5::text[]) WITH ORDINALITY k(kind,ord)
     LEFT JOIN events e ON e.kind=k.kind GROUP BY k.kind,k.ord ORDER BY k.ord
-  `,[p.actor.shopId,branchId,from,to,[...FINANCE_EVENT_KINDS]]);
+  `,[p.actor.shopId,branchId,from,to,kinds]);
   return {branchId,from,to,timeZone:'Asia/Dhaka' as const,
     basis:'ORIGINAL_EVENT_DATES' as const,bankSettlementVerified:false as const,
     includesHistoricalDue:false as const,includesCogs:false as const,
-    events:reconcileFinancePeriodRows(rows)};
+    supplierCashEvidenceAvailable,events:reconcileFinancePeriodRows(rows,supplierCashEvidenceAvailable)};
 }
