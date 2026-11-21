@@ -12,6 +12,7 @@ import {g16RequestTransferTx,g16ApproveTransferTx,g16DispatchTransferTx,
   g16ReceiveTransferTx,g16ReceiveReturnAtOriginTx,g16CancelTransferTx,g16ReconcileShortageTx,g16TransferDetailTx,g16TransfersTx}
   from './g16-transfers.js';
 import {g16BranchSummaryTx} from './g16-reports.js';
+import {g16StockReconciliationTx} from './g16-stock-reconciliation.js';
 import {g16PrincipalTx,g16BranchTx} from './g16-common.js';
 import {g16RecordOpeningCountTx,g16WitnessOpeningCountTx,g16OpeningPreviewTx}
   from './g16-opening-certification.js';
@@ -203,6 +204,11 @@ export function registerG16BranchRoutes(app:FastifyInstance):void{
     const {shopId:id,transferId:tr}=transferId.parse(request.params),p=await principal(request,id);
     const body=cancelInput.parse(request.body),key=validKey(request.headers['idempotency-key']);
     return scopedG16Tx(id,tx=>g16ReconcileShortageTx(tx,p,key,tr,body));
+  });
+  app.get('/api/shops/:shopId/inventory-reconciliation/:productId',async request=>{
+    const {shopId:id,productId:product}=shopId.extend({productId:uuid}).parse(request.params);
+    const p=await principal(request,id);
+    return scopedTx(id,tx=>g16StockReconciliationTx(tx,p,product),{isolation:'REPEATABLE READ'});
   });
   app.get('/api/shops/:shopId/reports/branch-summary',async request=>{
     const {shopId:id}=shopId.parse(request.params),p=await principal(request,id);

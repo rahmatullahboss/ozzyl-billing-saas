@@ -1,5 +1,6 @@
 import React,{useEffect,useState,useCallback} from 'react';
 import './g16-branch-workspace.css';
+import {G16StockReconciliation} from './G16StockReconciliation.js';
 
 type Branch={id:string;code:string;name:string;active:boolean;revision:string};
 type Location={id:string;branchId:string|null;code:string;name:string;kind:'SALEABLE'|'WAREHOUSE'|'QUARANTINE';active:boolean};
@@ -332,6 +333,8 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
           <li key={e.id}>{e.action} · {new Date(e.createdAt).toLocaleString('bn-BD')}</li>)}</ol></details>
       </div>}
     </section>
+    {owner&&<G16StockReconciliation key={shopId} products={products}
+      load={id=>requestJson(shopId,'/inventory-reconciliation/'+encodeURIComponent(id))}/>}
     {report&&<section className="g16-panel">
       <h2>শাখাভিত্তিক সারাংশ</h2>
       <div className="g16-summary">{report.stockByKind.map(s=><div key={s.kind}><strong>{s.kind}</strong>

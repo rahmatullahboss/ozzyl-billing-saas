@@ -53,6 +53,12 @@ const returns={
   emptyGrants:{grants:[]},
   stock:{stock:[{productId:product,productName:'Test product',
     physicalBase:'20',reservedBase:'2',availableBase:'18'}]},
+  reconcile:{productName:'Test product',unitCode:'PCS',authorityMode:'ACTIVE',epoch:'1',
+    balanced:false,issues:['ORIGINAL_MOVEMENT_MISMATCH'],globalPhysicalBase:'22',globalReservedBase:'2',
+    originalMovementBase:'21',locationPhysicalBase:'20',locationReservedBase:'2',inTransitBase:'2',
+    claimedBase:'2',originalReservedBase:'2',reservationMismatchCount:'0',transferMismatchCount:'0',orphanTransferEventCount:'0',
+    locations:[{locationId:from,locationName:'Sales floor',kind:'SALEABLE',physicalBase:'20',reservedBase:'2',
+      eventPhysicalBase:'20',eventReservedBase:'2',claimedBase:'2',balanced:true}]},
   report:{authority:{mode:'SHADOW',certified:false},
     stockByKind:[{kind:'SALEABLE',physicalBase:'20',reservedBase:'2',availableBase:'18'}],
     transfers:{openCount:'1',outboundInTransitBase:'0',inboundInTransitBase:'0'},
@@ -87,7 +93,8 @@ async function makePage(role='owner',viewport={width:1280,height:800}){
       :path.endsWith('/branches/'+branchA+'/grants')?returns.grants
       :path.endsWith('/branches/'+branchB+'/grants')?returns.emptyGrants
       :path.endsWith('/stock')?returns.stock
-      :path.endsWith('/branch-summary')?returns.report:null;
+      :path.endsWith('/branch-summary')?returns.report
+      :path.endsWith('/inventory-reconciliation/'+product)?returns.reconcile:null;
     return route.fulfill({status:answer?200:404,
       contentType:'application/json',body:JSON.stringify(answer??{code:'NOT_MOCKED'})});
   });
@@ -134,10 +141,19 @@ try{
       call.payload?.expectedRevision===4 && call.payload?.active===false &&
       /^[a-f0-9]{32}$/i.test(call.key??'')));
   });
+  await test('owner reconciliation reads original movement mismatch without mutation',async()=>{
+    const panel=owner.getByRole('region',{name:'Stock reconciliation'});
+    await panel.getByRole('combobox',{name:'পণ্য নির্বাচন'}).selectOption(product);
+    await panel.getByRole('button',{name:'স্টক মিলিয়ে দেখুন'}).click();
+    await panel.getByText('Original stock movement অমিল').waitFor();
+    assert.ok(calls.some(call=>call.method==='GET'&&call.url.endsWith('/inventory-reconciliation/'+product)));
+    assert.equal(calls.filter(call=>call.url.includes('/inventory-reconciliation/')&&call.method!=='GET').length,0);
+  });
   await owner.close();
   const cashier=await makePage('cashier');
   await test('cashier cannot see owner-only branch create, grants or financial details',async()=>{
     await cashier.getByRole('heading',{name:'শাখা ও গুদাম ব্যবস্থাপনা'}).waitFor();
+    assert.equal(await cashier.getByRole('region',{name:'Stock reconciliation'}).count(),0);
     assert.equal(await cashier.getByRole('heading',{name:'নতুন শাখা'}).count(),0);
     assert.equal(await cashier.getByRole('heading',{name:'ক্যাশিয়ার অ্যাক্সেস'}).count(),0);
     assert.equal(await cashier.getByText('বিল ইস্যু',{exact:true}).count(),0);
@@ -147,6 +163,10 @@ try{
   const mobile=await makePage('owner',{width:390,height:844});
   await test('Capacitor-sized viewport has no horizontal root overflow',async()=>{
     await mobile.getByRole('heading',{name:'শাখা ও গুদাম ব্যবস্থাপনা'}).waitFor();
+    const panel=mobile.getByRole('region',{name:'Stock reconciliation'});
+    await panel.getByRole('combobox',{name:'পণ্য নির্বাচন'}).selectOption(product);
+    await panel.getByRole('button',{name:'স্টক মিলিয়ে দেখুন'}).click();
+    await panel.getByText('Original stock movement অমিল').waitFor();
     const dims=await mobile.evaluate(()=>({
       pageWidth:document.documentElement.scrollWidth,viewport:window.innerWidth
     }));
