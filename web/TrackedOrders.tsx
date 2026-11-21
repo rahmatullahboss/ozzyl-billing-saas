@@ -394,6 +394,13 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
               {selected.payments.map(p=><div className="tracked-history-row" key={p.id}>
                 <span>{p.receivedOn} · {p.method} <b>{formatBDT(p.amountMinor)}</b></span><button type="button" className="secondary" onClick={()=>print('payment',p.id)}><Printer size={14}/>{t('orders.receipt')}</button>
               </div>)}
+              {selected.g16RefundAllocation&&<section aria-label={language==='bn'?'মূল payment refund history':'Original payment refund history'}>
+                <h3>{language==='bn'?'মূল আদায়ের বিপরীতে রিফান্ড ইতিহাস':'Original payment refund history'}</h3>
+                {selected.g16RefundAllocation.history.map(x=><div className="tracked-history-row" key={x.refundId+':'+x.paymentId}>
+                  <span>{x.recordedAt.slice(0,10)} · {language==='bn'?'আদায়':'Payment'} {x.paymentId.slice(0,8)} · {language==='bn'?'রিফান্ড':'Refund'} {x.refundId.slice(0,8)} · <b>{formatBDT(x.amountMinor)}</b></span>
+                </div>)}
+                {!selected.g16RefundAllocation.historyComplete&&<p role="status">{language==='bn'?'পুরোনো উৎস অসম্পূর্ণ; পূর্ণ payment attribution অনির্ধারিত।':'Incomplete original source history; complete payment attribution is unknown.'}</p>}
+              </section>}
               <h3>{t('orders.deliveryHistory')}</h3>
               {selected.handovers.length===0&&<p>{t('orders.noHandovers')}</p>}
               {selected.handovers.map(h=><div className="tracked-history-row" key={h.id}>

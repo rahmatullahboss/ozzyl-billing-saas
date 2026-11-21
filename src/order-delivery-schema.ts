@@ -85,7 +85,9 @@ const fullReturnBase={
   refundAmountMinor:z.number().int().safe().min(0),
   method:z.enum(ORDER_PAYMENT_METHODS).optional(),
   reference:z.string().trim().min(1).max(120).optional(),
-  branchId:orderUuid.optional(),cashShiftId:orderUuid.optional()
+  branchId:orderUuid.optional(),cashShiftId:orderUuid.optional(),
+  refundPaymentAllocations:z.array(z.strictObject({paymentId:orderUuid,amountMinor:z.number().int().safe().min(1)})).min(1).max(50)
+    .refine(x=>new Set(x.map(a=>a.paymentId)).size===x.length,'Duplicate original payment').optional()
 };
 /** Preserve the already approved prepaid-undelivered request exactly.
  * FULL_RETURN additionally requires evidence for every previously handed-over line.

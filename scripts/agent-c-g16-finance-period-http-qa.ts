@@ -70,7 +70,11 @@ try{
  assert.equal(delta(b,beforeB,'MANUAL_NONCASH_REFUND_RECORDED'),100n);
  assert.equal(delta(b,beforeB,'RETURN_CREDIT'),0n);
  assert.equal(delta(b,beforeB,'DRAWER_REFUND_DISBURSED'),0n);
- assert.equal(b.bankSettlementVerified,false);assert.equal(a.includesHistoricalDue,false);
+ assert.equal(b.bankSettlementVerified,false);assert.equal(a.includesHistoricalDue,true);
+  assert.equal(a.historicalDue.closing.branch.exactDueMinor,'0');
+  assert.equal(a.historicalDue.closing.shop.exactDueMinor,null);
+  assert.equal(hist.historicalDue.closing.unattributed.unknownInvoices,'1');
+  assert.equal(hist.historicalDue.closing.unattributed.knownDueMinor,'88');
  console.log('PASS actual tracked invoice, collection, partial delivery and full return: source credit and refund branch independently reconcile');
  const sale=ok(await send('/orders',{sourceLocationId:location,customer:{name:'Margin QA',phone:'01712345678'},
    lines:[{description:'Synthetic PCS',quantity:'2',unitPriceMinor:100,productId:product,requiresDelivery:true}],
@@ -78,11 +82,56 @@ try{
  ok(await send('/orders/'+sale.order.invoiceId+'/handovers',{items:[{invoiceLineId:sale.order.lineItems[0].id,quantity:'2'}],handedOverOn:today}));
  const marginPath=(b:string)=>'/reports/branch-margin?branchId='+b+'&from='+today+'&to='+today;
  const margin=ok(await send(marginPath(branch)));
+ const totalsPath=(b:string,f=today,t=today)=>'/reports/branch-margin-totals?branchId='+b+'&from='+f+'&to='+t;
+ const totals=ok(await send(totalsPath(branch)));
+ assert.equal(totals.state,'COMPLETE_SCAN');assert.equal(totals.totalInvoices,'2');
+ assert.equal(totals.fullPeriodGrossMarginMinor,null);assert.equal(totals.unknownInvoices,1);
+ assert.deepEqual(totals.verifiedOnlyTotals,{netRevenueMinor:'200',netPhysicalCogsMinor:'80',grossMarginMinor:'120'});
+ assert.equal(ok(await send(totalsPath(otherBranch))).fullPeriodGrossMarginMinor,'0');
+ assert.equal((await send(totalsPath(branch),undefined,randomUUID(),cashierToken)).statusCode,403);
  assert.equal(margin.totalInvoices,'2');assert.equal(margin.unknownInvoicesOnPage,1);
  assert.deepEqual(margin.verifiedOnlyTotalsOnPage,{netRevenueMinor:'200',netPhysicalCogsMinor:'80',grossMarginMinor:'120'});
  assert.equal(margin.fullPageGrossMarginMinor,null);
  assert.equal(ok(await send(marginPath(otherBranch))).totalInvoices,'0');
  assert.equal((await send(marginPath(branch),undefined,randomUUID(),cashierToken)).statusCode,403);
  console.log('PASS branch original issue attribution and canonical verified COGS/gross margin; unknown returned invoice not zero-filled');
- console.log('AGENT_C_FINANCE_PERIOD_HTTP 3/3 PASS');
+ // Explicitly synthetic historical records: occurred business date differs
+ // from recorded timestamp; no mutation to committed original payment rows.
+ const historical=randomUUID(),voided=randomUUID(),ordinaryRefund=randomUUID();
+ const seed=await db.connect();
+ try{
+   await seed.query('BEGIN');await seed.query("SELECT set_config('app.shop_id',$1,true)",[shop]);
+   await seed.query("INSERT INTO invoices(id,shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,created_at,issue_branch_id) VALUES($1,$2,990003,$3,100,60,'2026-11-18T17:59:59Z',$4),($5,$2,990004,$3,30,0,'2026-11-18T17:59:59Z',$4),($6,$2,990005,$3,50,50,'2026-11-18T17:59:59Z',$4)",[historical,shop,owner,branch,voided,ordinaryRefund]);
+   await seed.query("INSERT INTO invoice_payments(shop_id,invoice_id,method,amount_minor,received_on,received_at,received_by,collected_branch_id) VALUES($1,$2,'MANUAL_BANK',40,'2026-11-18','2026-11-18T18:00:00Z',$3,$4),($1,$2,'MANUAL_BANK',20,'2026-11-18','2026-11-19T18:00:00Z',$3,$4),($1,$5,'MANUAL_BANK',50,'2026-11-18','2026-11-18T17:59:59Z',$3,$4)",[shop,historical,owner,otherBranch,ordinaryRefund]);
+   await seed.query("UPDATE invoices SET status='VOIDED',voided_at='2026-11-19T18:00:00Z',voided_by=$3,void_reason='Synthetic void evidence',void_branch_id=$4 WHERE shop_id=$1 AND id=$2",[shop,voided,owner,otherBranch]);
+   await seed.query("INSERT INTO refund_records(shop_id,invoice_id,actor_user_id,original_cashier_user_id,amount_minor,method,reason,recorded_at,refund_branch_id) VALUES($1,$2,$3,$3,50,'MANUAL_BANK','Synthetic full refund','2026-11-19T18:00:00Z',$4)",[shop,ordinaryRefund,owner,otherBranch]);
+   await seed.query("UPDATE invoices SET status='REFUNDED' WHERE shop_id=$1 AND id=$2",[shop,ordinaryRefund]);
+   await seed.query('COMMIT');
+ }catch(e){await seed.query('ROLLBACK');throw e;}finally{seed.release();}
+ const cutoff=await period(branch,'2026-11-19','2026-11-20');
+ assert.equal(cutoff.historicalDue.opening.branch.exactDueMinor,'130');
+ assert.equal((await period(branch,'2026-11-19')).historicalDue.closing.branch.exactDueMinor,'90');
+ assert.equal(cutoff.historicalDue.closing.branch.exactDueMinor,'40');
+ assert.equal(cutoff.historicalDue.closing.shop.exactDueMinor,null);
+ assert.equal((await period(otherBranch,'2026-11-19','2026-11-20')).historicalDue.closing.branch.exactDueMinor,'0');
+ console.log('PASS recorded-time opening and closing receivables, backdated payment, void and ordinary refund across Dhaka midnight');
+ // Put 26 historical zero-payment ordinary invoices on a distinct date.
+ // No stock evidence -> UNKNOWN, and scan must reach the second page.
+ await db.query("INSERT INTO invoices(shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,created_at,issue_branch_id) SELECT $1, 991000+n,$2,100,0,'2026-10-04T18:00:00Z',$3 FROM generate_series(1,26) n",[shop,owner,branch]);
+ const multi=ok(await send(totalsPath(branch,'2026-10-05','2026-10-05')));
+ assert.equal(multi.totalInvoices,'26');assert.equal(multi.verifiedInvoices,0);assert.equal(multi.unknownInvoices,26);assert.equal(multi.fullPeriodGrossMarginMinor,null);
+ await db.query("INSERT INTO invoices(shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,created_at,issue_branch_id) SELECT $1, 992000+n,$2,100,0,'2026-10-04T18:00:00Z',$3 FROM generate_series(1,475) n",[shop,owner,branch]);
+ const tooLarge=ok(await send(totalsPath(branch,'2026-10-05','2026-10-05')));
+ assert.equal(tooLarge.state,'TOO_LARGE');assert.equal(tooLarge.totalInvoices,'501');assert.equal(tooLarge.verifiedOnlyTotals,null);
+ console.log('PASS full cohort multi-page margin reconciliation and bounded scan refusal');
+ const box=randomUUID();
+ await db.query("INSERT INTO product_selling_units(id,shop_id,product_id,code,label,base_units_per_unit,retail_price_minor) VALUES($1,$2,$3,'BOX','Box',2,200)",[box,shop,product]);
+ const mus=ok(await send('/orders',{sourceLocationId:location,customer:{name:'Box margin QA',phone:'01712345678'},
+   lines:[{description:'Synthetic PCS',quantity:'1',unitPriceMinor:200,productId:product,requiresDelivery:true,sellingUnitId:box}],
+   handoverMethod:'PICKUP_LATER',expectedDeliveryOn:today,initialPayments:[{amountMinor:200,method:'MANUAL_BANK',receivedOn:today,branchId:otherBranch}]}));
+ ok(await send('/orders/'+mus.order.invoiceId+'/handovers',{items:[{invoiceLineId:mus.order.lineItems[0].id,quantity:'1'}],handedOverOn:today}));
+ const boxMargin=ok(await send(marginPath(branch))).invoices.find((i:any)=>i.invoiceId===mus.order.invoiceId);
+ assert.equal(boxMargin.coverage,'KNOWN');assert.equal(boxMargin.netPhysicalCogsMinor,'80');assert.equal(boxMargin.grossMarginMinor,'120');
+ console.log('PASS immutable Box conversion uses two original physical pieces and verified cost');
+ console.log('AGENT_C_FINANCE_PERIOD_HTTP 6/6 PASS');
 }finally{if(app)await app.close();await db.end();}

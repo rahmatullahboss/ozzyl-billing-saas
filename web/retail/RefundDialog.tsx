@@ -1,3 +1,4 @@
+import {RefundPaymentAllocationFields,allocationPayload,emptyAllocation} from './RefundPaymentAllocation.js';
 import {useEffect,useRef,useState,type FormEvent} from 'react';
 import {OrderRequestError,returnTrackedOrder,trackedReturnAvailability,trackedQuantityMilli,newOrderKey,getCollectionContext,buildTrackedRefundSource,verifyG16FullReturnStock,type CollectionContext,
   type TrackedOrderDetailResponse,type TrackedReturnInput,type TrackedReturnRecord} from '../order-delivery-api.js';
@@ -197,6 +198,7 @@ export function TrackedReturnDialog({open,shopId,detail,active,role,onClose,onRe
   onClose:()=>void;onRecorded:(record:TrackedReturnRecord)=>void;onUnavailable?:()=>void;
 }){
   const {t,language}=useLanguage();
+  const [allocation,setAllocation]=useState(emptyAllocation);
   const [reason,setReason]=useState(''),[reference,setReference]=useState('');
   const [method,setMethod]=useState<RefundView['method']>('CASH');
   const [inspected,setInspected]=useState<Record<string,boolean>>({});
@@ -212,7 +214,7 @@ export function TrackedReturnDialog({open,shopId,detail,active,role,onClose,onRe
   const attempt=useRef<{key:string;body:TrackedReturnInput}|null>(null),sending=useRef(false);
   const locked=busy||Boolean(attempt.current);
   const dialog=useRefundFocus(open,locked,onClose);
-  useEffect(()=>{if(open){setReason('');setReference('');setMethod('CASH');setConfirmed(false);setInspected({});setSerialByLine({});
+  useEffect(()=>{if(open){setAllocation(emptyAllocation());setReason('');setReference('');setMethod('CASH');setConfirmed(false);setInspected({});setSerialByLine({});
     setError('');setBlocked(false);setRecord(null);attempt.current=null;}},[open,detail.order.invoiceId]);
   useEffect(()=>{let current=true;setRefundContext(null);setRefundBranch('');setReturnLocation('');setSourceError('');
     if(open&&g16Ui)void getCollectionContext(shopId).then(c=>{if(current)setRefundContext(c);}).catch(e=>{if(current)setSourceError((e as Error).message);});
@@ -242,14 +244,15 @@ export function TrackedReturnDialog({open,shopId,detail,active,role,onClose,onRe
       sourceReady=false;sourceIssue=language==='bn'?'সাধারণ অর্ডার বাতিল ব্যবহার করুন।':'Use unpaid order cancellation.';
     }else if(paid>0)try{refundSource=buildTrackedRefundSource(method,refundContext,refundBranch);}catch(e){sourceReady=false;sourceIssue=(e as Error).message;}
   }
-  const canConfirm=sourceReady&&availability.enabled&&Boolean(availability.mode)&&confirmed&&reason.trim().length>=8&&allInspected;
+  const allocationValue=allocationPayload(detail.g16RefundAllocation,allocation,paid);
+  const canConfirm=allocationValue!==null&&sourceReady&&availability.enabled&&Boolean(availability.mode)&&confirmed&&reason.trim().length>=8&&allInspected;
   const fullReturn=availability.mode==='FULL_RETURN';
   async function submit(event:FormEvent){
     event.preventDefault();
     if(sending.current||record||(!attempt.current&&!canConfirm))return;
     if(!attempt.current){
       const base={confirmed:true as const,reason:reason.trim(),
-        expectedCreditMinor:order.totalMinor,refundAmountMinor:paid,...refundSource};
+        expectedCreditMinor:order.totalMinor,refundAmountMinor:paid,...refundSource,...(allocationValue?{refundPaymentAllocations:allocationValue}:{})};
       const body:TrackedReturnInput=fullReturn?{
         ...base,scope:'FULL_RETURN',...(requiresLocation&&!multi?{returnLocationId:returnLocation}:{}),...(paid>0?{method}:{}),
         ...(paid>0&&reference.trim()?{reference:reference.trim()}:{}),

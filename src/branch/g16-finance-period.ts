@@ -52,7 +52,95 @@ export function reconcileFinancePeriodRows(rows:readonly EventRow[],includeSuppl
   });
 }
 
-/** Event-date reconciliation, not an as-of due report or net profit.
+/** Event-date reconciliation, with separately reconstructed recorded-time receivables.
+ * Never infer the time of a historical NULL payment from the sale date. */
+export async function g16HistoricalDueTx(tx:G16Tx,shopId:string,branchId:string,period:FinancePeriod){
+  const {from,to}=validateFinancePeriod(period.from,period.to);
+  // Use recorded timestamps, NOT operator-selected received_on dates, for the
+  // state actually recorded by the cutoff. Both endpoints share one snapshot.
+  const q=await tx.query<{cutoff:string;scope:string;knownDueMinor:string;knownInvoices:string;unknownInvoices:string;unknownOriginalMinor:string}>(`
+    WITH bounds AS (
+      SELECT 'OPENING'::text AS cutoff,$3::date::timestamp AT TIME ZONE 'Asia/Dhaka' AS at
+      UNION ALL SELECT 'CLOSING',($4::date+1)::timestamp AT TIME ZONE 'Asia/Dhaka'
+    ), eligible AS (
+      SELECT * FROM invoices WHERE shop_id=$1 AND created_at<($4::date+1)::timestamp AT TIME ZONE 'Asia/Dhaka'
+    ), pay AS (
+      SELECT p.invoice_id,b.cutoff,
+        SUM(p.amount_minor::numeric) AS total,
+        COALESCE(SUM(p.amount_minor::numeric) FILTER(WHERE p.received_at<b.at),0) AS before,
+        COUNT(*) FILTER(WHERE p.received_at IS NULL OR p.received_at<i.created_at) AS missing_time
+      FROM invoice_payments p JOIN eligible i ON i.shop_id=p.shop_id AND i.id=p.invoice_id
+      CROSS JOIN bounds b WHERE p.shop_id=$1 GROUP BY p.invoice_id,b.cutoff
+    ), credits AS (
+      SELECT r.invoice_id,b.cutoff,SUM(r.credit_minor::numeric) AS total_credit,
+        SUM(r.refund_minor::numeric) AS total_refund,
+        COALESCE(SUM(r.credit_minor::numeric) FILTER(WHERE r.recorded_at<b.at),0) AS before_credit,
+        COALESCE(SUM(r.refund_minor::numeric) FILTER(WHERE r.recorded_at<b.at),0) AS before_refund,
+        COUNT(*) FILTER(WHERE r.recorded_at<i.created_at) AS bad_time
+      FROM (
+        SELECT shop_id,invoice_id,credit_minor,refund_minor,recorded_at FROM invoice_order_returns WHERE shop_id=$1
+        UNION ALL SELECT shop_id,invoice_id,credit_minor,refund_minor,recorded_at FROM invoice_order_partial_returns WHERE shop_id=$1
+      ) r JOIN eligible i ON i.shop_id=r.shop_id AND i.id=r.invoice_id CROSS JOIN bounds b GROUP BY r.invoice_id,b.cutoff
+    ), refunds AS (
+      SELECT r.invoice_id,b.cutoff,SUM(r.amount_minor::numeric) AS total,
+        COALESCE(SUM(r.amount_minor::numeric) FILTER(WHERE r.recorded_at<b.at),0) AS before,
+        COUNT(*) FILTER(WHERE r.recorded_at<i.created_at) AS bad_time,
+        COUNT(*) AS n,MIN(r.recorded_at) AS first_refund
+      FROM refund_records r JOIN eligible i ON i.shop_id=r.shop_id AND i.id=r.invoice_id
+      CROSS JOIN bounds b WHERE r.shop_id=$1 GROUP BY r.invoice_id,b.cutoff
+    ), evidence AS (
+      SELECT i.issue_branch_id AS branch,i.total_minor::numeric AS billed,b.cutoff,
+       CASE WHEN i.status='VOIDED' AND i.voided_at<b.at THEN 0
+         WHEN i.status='REFUNDED' AND NOT i.tracked_order AND r.first_refund<b.at THEN 0
+         ELSE i.total_minor-COALESCE(c.before_credit,0)-COALESCE(p.before,0)+COALESCE(r.before,0) END AS due,
+       COALESCE(p.missing_time,0)>0 OR COALESCE(c.bad_time,0)>0 OR COALESCE(r.bad_time,0)>0
+       OR COALESCE(p.total,0)<>i.paid_minor OR COALESCE(r.total,0)>i.paid_minor
+       OR COALESCE(c.total_credit,0)>i.total_minor OR COALESCE(c.total_refund,0)>COALESCE(c.total_credit,0)
+       OR (i.status='VOIDED' AND (i.voided_at IS NULL OR i.voided_at<i.created_at OR COALESCE(c.total_credit,0)<>0 OR COALESCE(r.total,0)<>0 OR i.paid_minor<>0))
+       OR (i.status='POSTED' AND (COALESCE(c.total_refund,0)<>COALESCE(r.total,0) OR i.total_minor-COALESCE(c.total_credit,0)-i.paid_minor+COALESCE(r.total,0)<0))
+       OR (i.status='REFUNDED' AND (COALESCE(r.total,0)<>i.paid_minor OR
+         (i.tracked_order AND (COALESCE(c.total_credit,0)<>i.total_minor OR COALESCE(c.total_refund,0)<>COALESCE(r.total,0)))
+         OR (NOT i.tracked_order AND (COALESCE(r.n,0)<>1 OR COALESCE(c.total_credit,0)<>0))))
+       OR COALESCE(c.before_refund,0)>COALESCE(r.before,0)
+       OR COALESCE(r.before,0)>COALESCE(p.before,0)
+       AS incomplete
+      FROM eligible i CROSS JOIN bounds b LEFT JOIN pay p ON p.invoice_id=i.id AND p.cutoff=b.cutoff
+       LEFT JOIN credits c ON c.invoice_id=i.id AND c.cutoff=b.cutoff LEFT JOIN refunds r ON r.invoice_id=i.id AND r.cutoff=b.cutoff
+      WHERE i.created_at<b.at
+    ), classified AS (
+      SELECT *,incomplete OR due<0 OR due>billed AS unknown FROM evidence
+    ), scopes AS (SELECT unnest(ARRAY['branch','attributed','unattributed','shop']) AS scope)
+    SELECT b.cutoff,s.scope,
+       COALESCE(SUM(e.due) FILTER(WHERE NOT e.unknown),0)::text AS "knownDueMinor",
+       COUNT(e.unknown) FILTER(WHERE NOT e.unknown)::text AS "knownInvoices",
+       COUNT(e.unknown) FILTER(WHERE e.unknown)::text AS "unknownInvoices",
+       COALESCE(SUM(e.billed) FILTER(WHERE e.unknown),0)::text AS "unknownOriginalMinor"
+    FROM bounds b CROSS JOIN scopes s LEFT JOIN classified e ON e.cutoff=b.cutoff AND
+       (s.scope='shop' OR (s.scope='branch' AND e.branch=$2) OR (s.scope='attributed' AND e.branch IS NOT NULL) OR (s.scope='unattributed' AND e.branch IS NULL))
+    GROUP BY b.cutoff,s.scope
+  `,[shopId,branchId,from,to]);
+  const snapshots=['OPENING','CLOSING'].map(cutoff=>{
+    const rows=q.rows.filter(r=>r.cutoff===cutoff);
+    if(rows.length!==4)g16Fail('G16_FIN_DUE_SNAPSHOT_INCOMPLETE');
+    const get=(scope:string)=>{
+      const r=rows.find(x=>x.scope===scope);
+      if(!r)return g16Fail('G16_FIN_DUE_SNAPSHOT_INCOMPLETE');
+      const {knownDueMinor,knownInvoices,unknownInvoices,unknownOriginalMinor}=r;
+      for(const v of [knownDueMinor,knownInvoices,unknownInvoices,unknownOriginalMinor])exact(v);
+      return {knownDueMinor,knownInvoices,unknownInvoices,unknownOriginalMinor,
+        exactDueMinor:unknownInvoices==='0'?knownDueMinor:null};
+    };
+    const branch=get('branch'),attributed=get('attributed'),unattributed=get('unattributed'),shop=get('shop');
+    for(const k of ['knownDueMinor','knownInvoices','unknownInvoices','unknownOriginalMinor'] as const)
+      if(exact(branch[k])>exact(attributed[k])||exact(attributed[k])+exact(unattributed[k])!==exact(shop[k]))
+        g16Fail('G16_FIN_DUE_SNAPSHOT_RECONCILIATION_FAILED');
+    return {cutoff,branch,attributed,unattributed,shop};
+  });
+  return {basis:'RECORDED_TIME_BEFORE_LOCAL_MIDNIGHT' as const,opening:snapshots[0],closing:snapshots[1],
+    unknownHistoryExcludedFromExactTotals:true as const};
+}
+
+/** Event-date reconciliation, not net profit.
  * Issue and return credit are assigned to the original issue branch.
  * Void, collection, refund origination and drawer events retain their actual
  * own branch. Historical NULL branches stay in an explicit shop-only bucket.
@@ -131,6 +219,7 @@ export async function g16FinancePeriodTx(tx:G16Tx,p:G16Principal,branchId:string
   `,[p.actor.shopId,branchId,from,to,kinds]);
   return {branchId,from,to,timeZone:'Asia/Dhaka' as const,
     basis:'ORIGINAL_EVENT_DATES' as const,bankSettlementVerified:false as const,
-    includesHistoricalDue:false as const,includesCogs:false as const,
+    includesHistoricalDue:true as const,includesCogs:false as const,
+    historicalDue:await g16HistoricalDueTx(tx,p.actor.shopId,branchId,{from,to}),
     supplierCashEvidenceAvailable,events:reconcileFinancePeriodRows(rows,supplierCashEvidenceAvailable)};
 }

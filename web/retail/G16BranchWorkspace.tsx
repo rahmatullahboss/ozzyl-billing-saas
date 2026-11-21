@@ -1,4 +1,4 @@
-import React,{useEffect,useState,useCallback} from 'react';
+import React,{useEffect,useState,useCallback,useRef} from 'react';
 import './g16-branch-workspace.css';
 import {G16PcsQuarantine} from './G16PcsQuarantine.js';
 import {G16StockReconciliation} from './G16StockReconciliation.js';
@@ -18,7 +18,9 @@ type Line={id:string;productId:string;unitCode:string;progress:Progress;
 type TransferDetail={transfer:{id:string;status:string;revision:string;reason:string;destination_location_id?:string};
   lines:Line[];events:{id:string;action:string;createdAt:string;detail:unknown}[]};
 type Stock={productId:string;productName:string;physicalBase:string;reservedBase:string;availableBase:string};
-type FinancePeriodReport={branchId:string;from:string;to:string;events:{kind:string;
+type HistoricalDueBucket={knownDueMinor:string;knownInvoices:string;unknownInvoices:string;unknownOriginalMinor:string;exactDueMinor:string|null};
+type HistoricalDueSnapshot={branch:HistoricalDueBucket;attributed:HistoricalDueBucket;unattributed:HistoricalDueBucket;shop:HistoricalDueBucket};
+type FinancePeriodReport={historicalDue?:{opening:HistoricalDueSnapshot;closing:HistoricalDueSnapshot};branchId:string;from:string;to:string;events:{kind:string;
   branch:{count:string;minor:string};shop:{count:string;minor:string};unattributed:{count:string;minor:string}}[]};
 const financeEventLabels:Record<string,string>={
   INVOICE_ISSUED:'মূল বিল ইস্যু',INVOICE_VOIDED:'বিল বাতিল',RETURN_CREDIT:'রিটার্ন ক্রেডিট',
@@ -27,6 +29,9 @@ const financeEventLabels:Record<string,string>={
   MANUAL_NONCASH_REFUND_RECORDED:'ম্যানুয়াল ব্যাংক/মোবাইল রিফান্ড',EXCHANGE_CREDIT_RELEASED:'এক্সচেঞ্জ ক্রেডিট ফেরত',
   DRAWER_COLLECTION:'প্রকৃত ড্রয়ার আদায়',DRAWER_REFUND_DISBURSED:'প্রকৃত ড্রয়ার রিফান্ড',
   SUPPLIER_CASH_PAID:'সাপ্লায়ারকে প্রকৃত নগদ প্রদান',SUPPLIER_CASH_RECEIVED:'সাপ্লায়ারের প্রকৃত নগদ ফেরত'};
+type BranchMarginTotals={state:'TOO_LARGE'|'COMPLETE_SCAN';totalInvoices:string;scanLimit:number;
+  verifiedInvoices:number|null;unknownInvoices:number|null;verifiedOnlyTotals:BranchMargin['verifiedOnlyTotalsOnPage']|null;
+  fullPeriodGrossMarginMinor:string|null;asOf:string};
 type BranchMargin={totalInvoices:string;page:number;limit:number;verifiedInvoicesOnPage:number;unknownInvoicesOnPage:number;
   verifiedOnlyTotalsOnPage:{netRevenueMinor:string;netPhysicalCogsMinor:string;grossMarginMinor:string};
   fullPageGrossMarginMinor:string|null;
@@ -74,6 +79,20 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
   const [marginPage,setMarginPage]=useState(1);
   const [margin,setMargin]=useState<BranchMargin|null>(null);
   const [marginError,setMarginError]=useState('');
+  const [marginTotals,setMarginTotals]=useState<BranchMarginTotals|null>(null);
+  const [totalsBusy,setTotalsBusy]=useState(false),[totalsError,setTotalsError]=useState('');
+  const totalsKey=useRef(0);
+  useEffect(()=>{totalsKey.current++;setMarginTotals(null);setTotalsBusy(false);setTotalsError('');},[shopId,selectedBranch,financeRange,transfers]);
+  async function loadTotals(){
+    if(!financeRange||!selectedBranch||totalsBusy)return;
+    const key=++totalsKey.current;setTotalsBusy(true);setTotalsError('');
+    try{
+      const q=new URLSearchParams({branchId:selectedBranch,...financeRange});
+      const r=await requestJson<BranchMarginTotals>(shopId,'/reports/branch-margin-totals?'+q);
+      if(key===totalsKey.current)setMarginTotals(r);
+    }catch(e){if(key===totalsKey.current)setTotalsError((e as Error).message);}
+    finally{if(key===totalsKey.current)setTotalsBusy(false);}
+  }
   useEffect(()=>{setMarginPage(1);},[shopId,selectedBranch,financeRange]);
   useEffect(()=>{
     let live=true;setMargin(null);setMarginError('');
@@ -414,6 +433,16 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
             <td>{money(event.shop.minor)} ({event.shop.count})</td>
           </tr>)}</tbody>
         </table>
+        {report.financePeriod.historicalDue&&<section>
+          <h3>ঐতিহাসিক বকেয়া — রেকর্ডের সময় অনুযায়ী</h3>
+          <table aria-label="Historical recorded receivables" style={{width:'100%',textAlign:'left'}}>
+            <thead><tr><th>সময়</th><th>এই শাখা</th><th>শাখা অজ্ঞাত</th><th>সম্পূর্ণ দোকান</th></tr></thead>
+            <tbody>{(['opening','closing'] as const).map(k=><tr key={k}><th>{k==='opening'?'শুরুর দিনের আগে':'শেষ দিনের শেষে'}</th>
+              {(['branch','unattributed','shop'] as const).map(scope=>{const d=report.financePeriod!.historicalDue![k][scope];return <td key={scope}>{d.exactDueMinor===null?<><span>যাচাইকৃত অংশ {money(d.knownDueMinor)}</span><small> · অজানা {d.unknownInvoices} বিল (সম্পূর্ণ বকেয়া অজানা)</small></>:money(d.exactDueMinor)}</td>;})}
+            </tr>)}</tbody>
+          </table>
+          <p className="g16-muted">রেকর্ডেড সময় অনুযায়ী দিনশেষের হিসাব; backdated collection-এর ব্যবসায়িক তারিখ নয়। ভবিষ্যতের লেনদেনের পূর্বাভাস নয়। সময় অজ্ঞাত বা অসঙ্গত বিলের সম্পূর্ণ বকেয়া দেখানো হয় না।</p>
+        </section>}
         <p className="g16-muted">বিলের ইস্যু, বাতিল, রিটার্ন, আদায় ও প্রকৃত ড্রয়ার লেনদেন আলাদা তারিখের ঘটনা। এগুলো যোগ করে লাভ বা নগদ ব্যালেন্স গণনা করবেন না। ম্যানুয়াল ব্যাংক রেকর্ড যাচাইকৃত settlement নয়।</p>
       </div>}
     </section>}
