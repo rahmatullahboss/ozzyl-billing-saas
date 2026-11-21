@@ -7,6 +7,7 @@ import './supplier-purchases.css';
 import {useLanguage} from '../i18n.js';
 import {SerialPackReceiptEditor,emptySerialPackReceipt,type SerialPackReceiptDraft} from './SerialPackReceiptEditor.js';
 import {buildPurchaseReceiptDraft,type PharmacyReceiptBatch,type ReceiptPayload,type ReceivingAuthority} from './purchase-receipt-draft.js';
+import {verifySupplierReturnReply,type SupplierReturnRequest} from './supplier-return-evidence.js';
 
 type Supplier={id:string;name:string;phone:string|null;contact:string|null;address:string|null;active:boolean};
 type Product={id:string;name:string;sku:string;trackStock:boolean;active:boolean;unitCode?:UnitCode};
@@ -34,7 +35,7 @@ type Payable={payableId:string;receiptId:string;originalMinor:string;paidMinor:s
   refundReceivedMinor:string;refundDueMinor:string;dueMinor:string;createdAt:string;
   lines:PayableLine[];returns:SupplierReturnEvidence[]};
 type SupplierPaymentPayload={amountMinor:number;method:'CASH'|'MANUAL_MOBILE'|'MANUAL_BANK';reference:string|null};
-type SupplierReturnPayload={purchaseReceiptLineId:string;returnBaseUnits:string;reason:string;reference:string|null};
+type SupplierReturnPayload=SupplierReturnRequest;
 type SupplierRefundReceiptPayload={amountMinor:string;method:'CASH'|'MANUAL_MOBILE'|'MANUAL_BANK';
   reference:string;receivedAt:string};
 type SupplierCreditNotePayload={supplierNoteReference:string;status:'ACKNOWLEDGED'|'DISPUTED'|'VOIDED';
@@ -152,16 +153,17 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
     },search?250:0);
     return()=>{cancelled=true;clearTimeout(timer);};
   },[shopId,search]);
-  async function run(action:()=>Promise<void>,allowReceiptRetry=false){
+  async function run(action:()=>Promise<void>,allowReceiptRetry=false,allowReturnRetry=false){
     if(inFlight.current)return;
     if(receiptRetry.current&&!allowReceiptRetry){setError(language==='bn'?'আগের Receipt একই অনুরোধে আগে সম্পন্ন করুন।':'Resolve the uncertain receipt using the same request first.');return;}
+    if(returnRetry.current&&!allowReturnRetry){setError(language==='bn'?'আগের সাপ্লায়ার রিটার্ন একই অনুরোধে আগে সম্পন্ন করুন।':'Resolve the uncertain supplier return using the same request first.');return;}
     inFlight.current=true;
     setBusy(true);setError('');setNotice('');
     try{await action();}
     catch(e){setError((e as Error).message);}
     finally{inFlight.current=false;setBusy(false);}
   }
-  const editingLocked=busy||!active||retry.current!==null||Boolean(receiptRetry.current);
+  const editingLocked=busy||!active||retry.current!==null||Boolean(receiptRetry.current)||Boolean(returnRetry.current);
   async function saveSupplier(event:React.FormEvent){
     event.preventDefault();
     await run(async()=>{
@@ -295,8 +297,9 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
       if(pending.payableId!==payable.payableId||pending.body.purchaseReceiptLineId!==line.receiptLineId)
         throw Error('আগের সাপ্লায়ার রিটার্ন সম্পন্ন করে নতুনটি করুন');
       try{
-        const saved=await request<{apOffsetMinor:string;refundReceivableMinor:string}>(
+        const raw=await request<unknown>(
           base+'/purchase-payables/'+payable.payableId+'/returns','POST',pending.body,pending.key);
+        const saved=verifySupplierReturnReply(pending.payableId,pending.body,raw);
         returnRetry.current=null;
         setReturnQuantity(previous=>({...previous,[line.receiptLineId]:''}));
         setReturnReason(previous=>({...previous,[line.receiptLineId]:''}));
@@ -310,7 +313,7 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
         if(status&&status>=400&&status<500&&status!==408&&status!==429)returnRetry.current=null;
         throw e;
       }
-    });
+    },false,true);
   }
   async function recordSupplierRefund(event:React.FormEvent,item:SupplierReturnEvidence){
     event.preventDefault();
@@ -434,7 +437,7 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
       <div className="panel purchase-list">
         <h2>{t('purchase.orders')} ({number(orders.length)})</h2>
         {orders.map(order=><button className="purchase-record purchase-record-button" type="button" key={order.id}
-          disabled={busy||!!receiptRetry.current} onClick={()=>void run(async()=>openOrder(order.id))}>
+          disabled={busy||!!receiptRetry.current||!!returnRetry.current} onClick={()=>void run(async()=>openOrder(order.id))}>
           <span><strong>{order.supplierName}</strong><small>{order.reference||t('purchase.noReference')} · {order.status}</small></span>
           <span>{amount(order.totalMinor)}</span>
         </button>)}
@@ -588,9 +591,10 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
                         value={returnReference[line.receiptLineId]||''}
                         onChange={e=>setReturnReference(previous=>({...previous,[line.receiptLineId]:e.target.value}))}/>
                     </label>
-                    <button type="submit" className="secondary" disabled={busy||!active}>
+                    <button type="submit" className="secondary" disabled={busy||!active||Boolean(returnRetry.current&&(returnRetry.current.payableId!==payable.payableId||returnRetry.current.body.purchaseReceiptLineId!==line.receiptLineId))}>
                       {t(returnRetry.current?'purchase.retry':'purchase.returnRecord')}
                     </button>
+                    {returnRetry.current?.payableId===payable.payableId&&returnRetry.current.body.purchaseReceiptLineId===line.receiptLineId&&<p role="status">{language==='bn'?'রিটার্নের ফল অনিশ্চিত। একই অনুরোধ ও key দিয়ে আবার চেষ্টা করুন।':'Return outcome uncertain. Retry the same request and key.'}</p>}
                     <p className="purchase-hint">{t('purchase.returnHelp')}</p>
                   </form>:<p>{t('purchase.returnAll')}</p>}
                 </details>;
