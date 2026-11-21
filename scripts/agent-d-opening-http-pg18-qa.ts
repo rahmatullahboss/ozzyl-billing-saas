@@ -217,6 +217,54 @@ try{
           quantity:'3',unitPriceMinor:100,productId:cleanProduct,requiresDelivery:true}],
         handoverMethod:'PICKUP_LATER',expectedDeliveryOn:'2026-12-01',initialPayments:[]}));
       const invoiceId=order.order.invoiceId,line=order.order.lineItems[0].id;
+      ok(await actApi(owner,'/orders/'+invoiceId+'/handovers',{
+        items:[{invoiceLineId:line,quantity:'1'}],handedOverOn:'2026-11-20'}));
+      // Disposable fixture only: model importing an intact previously witnessed
+      // location ledger. The production API cannot downgrade ACTIVE to SHADOW.
+      const original=await admin.query(`SELECT
+        (SELECT count(*)::int FROM stock_movements WHERE shop_id=$1) movements,
+        (SELECT count(*)::int FROM location_stock_events WHERE shop_id=$1) events,
+        (SELECT count(*)::int FROM line_location_reservations WHERE shop_id=$1) claims`,[cleanShop]);
+      await admin.query("UPDATE g16_shop_authority SET mode='SHADOW' WHERE shop_id=$1",[cleanShop]);
+      async function historicalProof(epoch:number){
+        for(const [loc,qty] of [[from,7],[to,4]] as const){
+          const c=ok(await actApi(owner,'/inventory-cutover/opening-counts',{
+            productId:cleanProduct,locationId:loc,countedBase:qty,photoEvidenceDigest:sha('historical primary '+epoch+loc)}));
+          assert.equal(c.authorityEpoch,epoch);
+          ok(await actApi(witness,'/inventory-cutover/opening-counts/'+c.countId+'/witness',
+            witnessBody(qty,'historical independent '+epoch+loc)));
+        }
+        const candidate={...actEvidence,authorityEpoch:epoch,products:[{
+          ...actEvidence.products[0],legacyPhysicalBase:11,legacyReservedBase:2,
+          locationCounts:actEvidence.products[0].locationCounts.map((l:{locationId:string;countedPhysicalBase:number})=>
+            ({...l,countedPhysicalBase:l.locationId===from?7:4})),
+          openReservations:[{invoiceLineId:line,locationId:from,reservedBase:2,originalSourceVerified:true}]}]};
+        const proven=ok(await actApi(owner,'/inventory-cutover/opening-proof',candidate));
+        assert.match(proven.historicalDigest,/^[a-f0-9]{64}$/);
+        const staged={...candidate,sourceEventWatermark:proven.sourceEventWatermark,
+          physicalCountEvidenceDigest:proven.physicalCountEvidenceDigest};
+        assert.equal(ok(await actApi(owner,'/inventory-cutover/shadow',staged)).mode,'SHADOW');
+        return staged;
+      }
+      const staged=await historicalProof(2);
+      // Changing the historical location revision after stage invalidates the
+      // proof even when the physical balance and reservation stay identical.
+      await admin.query('UPDATE location_stock SET revision=revision+1 WHERE shop_id=$1 AND location_id=$2',[cleanShop,from]);
+      const stale=await actApi(owner,'/inventory-cutover/activate',staged);
+      assert.equal(stale.statusCode,409,stale.body);
+      assert.match(stale.body,/G16_OPENING_SOURCE_ATTESTATION_MISMATCH/);
+      assert.equal((await admin.query("SELECT mode FROM g16_shop_authority WHERE shop_id=$1",[cleanShop])).rows[0].mode,'SHADOW');
+      const fresh=await historicalProof(3);
+      const historicalKey=key();
+      const activated=ok(await actApi(owner,'/inventory-cutover/activate',fresh,historicalKey));
+      assert.equal(activated.mode,'ACTIVE');
+      assert.equal(ok(await actApi(owner,'/inventory-cutover/activate',fresh,historicalKey)).replayed,true);
+      const after=await admin.query(`SELECT
+        (SELECT count(*)::int FROM stock_movements WHERE shop_id=$1) movements,
+        (SELECT count(*)::int FROM location_stock_events WHERE shop_id=$1) events,
+        (SELECT count(*)::int FROM line_location_reservations WHERE shop_id=$1) claims`,[cleanShop]);
+      assert.deepEqual(after.rows,original.rows);
+      console.log('PASS historical witnessed ledger adoption after original partial handover, stale proof denial, exact replay, no double opening or reservation');
       const tr=ok(await actApi(witness,'/inventory-transfers',{sourceLocationId:from,destinationLocationId:to,
         reason:'Verified branch transfer',lines:[{productId:cleanProduct,requestedBase:2}]}));
       const trLine=(await admin.query('SELECT id FROM branch_transfer_lines WHERE shop_id=$1 AND transfer_id=$2',[cleanShop,tr.transferId])).rows[0].id;
@@ -227,10 +275,10 @@ try{
       const transit=await admin.query(`SELECT (SELECT sum(physical_base)::int FROM location_stock WHERE shop_id=$1) AS local,
         (SELECT sum(dispatched_base-accepted_base-quarantined_base-lost_base-return_received_base)::int FROM branch_transfer_lines WHERE shop_id=$1) AS in_transit,
         stock_on_hand::int AS global,reserved_pieces::int AS reserved FROM catalog_products WHERE shop_id=$1`,[cleanShop]);
-      assert.deepEqual(transit.rows[0],{local:10,in_transit:2,global:12,reserved:3});
+      assert.deepEqual(transit.rows[0],{local:9,in_transit:2,global:11,reserved:2});
       ok(await actApi(witness,'/inventory-transfers/'+tr.transferId+'/receipts',{expectedRevision:dispatched.revision,
         inspectionEvidence:'Two physical pieces arrived',lines:[{lineId:trLine,acceptedBase:2,quarantinedBase:0,lostBase:0,returnedBase:0}]}));
-      ok(await actApi(owner,'/orders/'+invoiceId+'/handovers',{items:[{invoiceLineId:line,quantity:'3'}],handedOverOn:'2026-11-20'}));
+      ok(await actApi(owner,'/orders/'+invoiceId+'/handovers',{items:[{invoiceLineId:line,quantity:'2'}],handedOverOn:'2026-11-20'}));
       const final=await admin.query(`SELECT p.stock_on_hand::int AS global,p.reserved_pieces::int AS reserved,
         (SELECT sum(physical_base)::int FROM location_stock WHERE shop_id=p.shop_id) AS physical,
         (SELECT sum(reserved_base)::int FROM location_stock WHERE shop_id=p.shop_id) AS local_reserved,
