@@ -169,6 +169,8 @@ try{
    assert.equal((await send('/orders/'+exId+'/cancel',expiryBody)).statusCode,409);
    assert.equal((await send('/orders',{...eDraft,reservationExpiresOn:'2000-01-01'})).statusCode,422);
    assert.ok((await send('/orders',{...eDraft,initialPayments:[{amountMinor:10,method:'MANUAL_BANK',receivedOn:today,branchId:branch}]})).statusCode>=400);
+   const batchOrders=[ok(await send('/orders',eDraft)),ok(await send('/orders',eDraft))];
+   const batchIds=batchOrders.map(o=>o.order.invoiceId);
    const protectedOrder=ok(await send('/orders',eDraft));
    const protectedId=protectedOrder.order.invoiceId;
    ok(await send('/orders/'+protectedId+'/payments',{amountMinor:10,method:'MANUAL_BANK',receivedOn:today,branchId:branch}));
@@ -184,11 +186,11 @@ try{
     await p.query('ROLLBACK');
    }finally{p.release();}}finally{await probe.end();}
 
-   // Disposable fixture clock simulation, only the two known test invoices.
+   // Disposable fixture clock simulation, only the explicitly listed test invoices.
    const clock=await db.connect();try{
     await clock.query('BEGIN');
     await clock.query('ALTER TABLE invoices DISABLE TRIGGER g16_original_expiry_guard');
-    await clock.query("UPDATE invoices SET reservation_expires_on=((now() AT TIME ZONE 'Asia/Dhaka')::date-1) WHERE shop_id=$1 AND id=ANY($2::uuid[])",[shop,[exId,protectedId]]);
+    await clock.query("UPDATE invoices SET reservation_expires_on=((now() AT TIME ZONE 'Asia/Dhaka')::date-1) WHERE shop_id=$1 AND id=ANY($2::uuid[])",[shop,[exId,protectedId,...batchIds]]);
     await clock.query('ALTER TABLE invoices ENABLE TRIGGER g16_original_expiry_guard');
     await clock.query('COMMIT');
    }catch(e){await clock.query('ROLLBACK');throw e;}finally{clock.release();}
@@ -203,6 +205,39 @@ try{
    assert.equal((await db.query("SELECT count(*)::int n FROM line_location_reservations WHERE shop_id=$1 AND invoice_id=$2",[shop,protectedId])).rows[0].n,1);
    console.log('PASS explicit immutable expiry, early and paid denial, queue, exact concurrent original release and audit');
    console.log('AGENT_D_EXPIRY 1/1 PASS');
+   // Owner-selected atomic batch, exact original dates, no duplicate posting.
+   const batchPath='/order-tracking/expire-reservations',pastDay=queue.items.find((o:any)=>o.invoiceId===exId).reservationExpiresOn;
+   const batchBody={confirmed:true,reason:'Owner reviewed exact expired reservation batch',orders:batchIds.map(invoiceId=>({invoiceId,expiresOn:pastDay}))};
+   const exact=async()=> (await db.query(`SELECT i.id,i.status,p.stock_on_hand::int physical,p.reserved_pieces::int reserved,l.reserved_pieces::int line_reserved
+      FROM invoices i JOIN invoice_lines l ON l.shop_id=i.shop_id AND l.invoice_id=i.id
+      JOIN catalog_products p ON p.shop_id=l.shop_id AND p.id=l.product_id WHERE i.shop_id=$1 AND i.id=ANY($2::uuid[]) ORDER BY i.id`,[shop,batchIds])).rows;
+   const before=await exact();assert.equal(before.length,2);assert.ok(before.every(x=>x.status==='POSTED'&&x.line_reserved===1));
+   const cashier=randomUUID(),cashierToken=randomUUID()+randomUUID();
+   await db.query("INSERT INTO users(id,email,display_name,password_hash,email_verified_at) VALUES($1,$2,'Expiry QA cashier','synthetic',now())",[cashier,cashier+'@example.invalid']);
+   await db.query("INSERT INTO memberships(shop_id,user_id,role,active) VALUES($1,$2,'CASHIER',true)",[shop,cashier]);
+   await db.query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '1 day')",[createHash('sha256').update(cashierToken).digest('hex'),cashier]);
+   for(const cookie of ['ozzyl_session='+cashierToken,'ozzyl_session=invalid']){
+     const denied=await http.inject({method:'POST',url:'/api/shops/'+shop+batchPath,remoteAddress:'10.232.1.1',headers:{cookie,'x-ozzyl-client':'1','idempotency-key':randomUUID()},payload:batchBody});
+     assert.ok([401,403].includes(denied.statusCode),denied.body);assert.deepEqual(await exact(),before);
+   }
+   assert.ok(queue.items.filter((o:any)=>batchIds.includes(o.invoiceId)).every((o:any)=>o.reservationExpiryEligible===true));
+   for(const bad of [
+     {...batchBody,confirmed:false},
+     {...batchBody,orders:[batchBody.orders[0],batchBody.orders[0]]},
+     {...batchBody,orders:[batchBody.orders[0],{invoiceId:randomUUID(),expiresOn:pastDay}]},
+     {...batchBody,orders:[batchBody.orders[0],{invoiceId:protectedId,expiresOn:pastDay}]},
+     {...batchBody,orders:[{...batchBody.orders[0],expiresOn:today},batchBody.orders[1]]}
+   ]){const denial=await send(batchPath,bad);assert.ok(denial.statusCode>=400&&denial.statusCode<500,denial.body);assert.deepEqual(await exact(),before);}
+   const batchKey=randomUUID(),batchPair=await Promise.all([send(batchPath,batchBody,batchKey),send(batchPath,{...batchBody,orders:[...batchBody.orders].reverse()},batchKey)]);
+   const [first,second]=batchPair.map(ok);assert.deepEqual([first.replayed,second.replayed].sort(),[false,true]);
+   assert.deepEqual(first.released,second.released);assert.deepEqual(first.released.map((r:any)=>r.invoiceId).sort(),[...batchIds].sort());
+   assert.ok(first.released.every((r:any)=>r.status==='VOIDED'&&r.expiresOn===pastDay));assert.equal(first.moneyPosted,false);assert.equal(first.stockQuantityChanged,false);
+   const after=await exact();assert.ok(after.every((r,i)=>r.line_reserved===0&&r.status==='VOIDED'&&r.physical===before[i].physical&&r.reserved===before[i].reserved-2));
+   assert.equal((await send(batchPath,batchBody)).statusCode,409);
+   assert.equal((await db.query(`SELECT count(*)::int n FROM audit_events WHERE shop_id=$1 AND target_id=ANY($2::uuid[]) AND action='ORDER_CANCELLED' AND detail->>'reservationExpired'='true'`,[shop,batchIds])).rows[0].n,2);
+   assert.equal((await db.query(`SELECT count(*)::int n FROM invoice_payments WHERE shop_id=$1 AND invoice_id=ANY($2::uuid[])`,[shop,batchIds])).rows[0].n,0);
+   assert.ok(!ok(await send('/orders?attention=RESERVATION_EXPIRED')).items.some((o:any)=>batchIds.includes(o.invoiceId)));
+   console.log('PASS owner batch original releases: exact dates, foreign/paid/duplicate denial, whole-batch rollback, reordered concurrent replay, no money or stock change');
   }
  }
 }finally{if(app)await app.close();await db.end();}

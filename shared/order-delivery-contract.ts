@@ -102,6 +102,8 @@ export interface TrackedOrderDto {
   paymentDueOn:OrderIsoDate|null;
   reservationExpiresOn?:OrderIsoDate;
   reservationExpiryDue?:boolean;
+  /** Current read-only eligibility; original cancellation revalidates under lock. */
+  reservationExpiryEligible?:boolean;
   deliveryStage:OrderFulfillmentStage;
   deliveryStatus:OrderDeliveryStatus;
   paymentStatus:OrderPaymentStatus;

@@ -77,6 +77,10 @@ export const handoverInput=z.strictObject({
 export const readyInput=z.strictObject({});
 export const cancelInput=z.strictObject({reason:z.string().trim().min(8).max(300),
   branchId:orderUuid.optional(),expireReservation:z.literal(true).optional()});
+export const expireReservationBatchInput=z.strictObject({
+  confirmed:z.literal(true),reason:cancelInput.shape.reason,
+  orders:z.array(z.strictObject({invoiceId:orderUuid.transform(id=>id.toLowerCase()),expiresOn:orderDate})).min(1).max(10)
+}).refine(x=>new Set(x.orders.map(o=>o.invoiceId)).size===x.orders.length,{message:'Duplicate reservation',path:['orders']});
 const fullReturnBase={
   confirmed:z.literal(true),
   reason:z.string().trim().min(8).max(300),

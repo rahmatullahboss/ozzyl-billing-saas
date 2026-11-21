@@ -48,6 +48,20 @@ const iso=(v:unknown)=>v instanceof Date?v.toISOString():String(v);
 const dhakaToday=()=>new Date(Date.now()+6*3600_000).toISOString().slice(0,10);
 // Refund cash is always read from the ONE original refund_records ledger;
 // noncash credit combines terminal and repeatable partial-return events.
+// The worklist and detail share this conservative preflight. No deadline is inferred.
+// Original authorization and reservation conservation are still checked by the cancellation writer.
+const expiryEligibleSql=`i.status='POSTED' AND i.tracked_order=true AND i.paid_minor=0
+  AND i.delivery_stage IN ('PENDING','READY') AND i.handover_method IN ('PICKUP_LATER','SHIP_LATER')
+  AND (to_jsonb(i)->>'issue_branch_id') IS NOT NULL
+  AND (to_jsonb(i)->>'reservation_expires_on')::date<(clock_timestamp() AT TIME ZONE 'Asia/Dhaka')::date
+  AND NOT EXISTS(SELECT 1 FROM invoice_payments p WHERE p.shop_id=i.shop_id AND p.invoice_id=i.id)
+  AND NOT EXISTS(SELECT 1 FROM invoice_handovers h WHERE h.shop_id=i.shop_id AND h.invoice_id=i.id)
+  AND NOT EXISTS(SELECT 1 FROM invoice_order_partial_returns r WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id)
+  AND NOT EXISTS(SELECT 1 FROM invoice_order_returns r WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id)
+  AND NOT EXISTS(SELECT 1 FROM refund_records r WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id)
+  AND EXISTS(SELECT 1 FROM invoice_lines l WHERE l.shop_id=i.shop_id AND l.invoice_id=i.id AND l.requires_delivery)
+  AND NOT EXISTS(SELECT 1 FROM invoice_lines l WHERE l.shop_id=i.shop_id AND l.invoice_id=i.id
+    AND (NOT l.requires_delivery OR l.delivered_quantity<>0 OR l.reserved_pieces<=0 OR l.product_id IS NULL OR (to_jsonb(l)->>'source_location_id') IS NULL))`;
 const orderSelect=`SELECT i.*,
   (COALESCE((SELECT SUM(credit_minor) FROM invoice_order_returns r
     WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id),0)
@@ -58,7 +72,8 @@ const orderSelect=`SELECT i.*,
   to_char(i.expected_delivery_on,'YYYY-MM-DD') AS expected_date,
   to_char(i.payment_due_on,'YYYY-MM-DD') AS payment_due_date,
   to_jsonb(i)->>'reservation_expires_on' AS reservation_expiry_date,
-  COALESCE((to_jsonb(i)->>'reservation_expires_on')::date<(clock_timestamp() AT TIME ZONE 'Asia/Dhaka')::date,false) AS reservation_expiry_due FROM invoices i`;
+  COALESCE((to_jsonb(i)->>'reservation_expires_on')::date<(clock_timestamp() AT TIME ZONE 'Asia/Dhaka')::date,false) AS reservation_expiry_due,
+  COALESCE((${expiryEligibleSql}),false) AS reservation_expiry_eligible FROM invoices i`;
 type ReturnAmounts={creditAdjustmentMinor:number;refundedMinor:number;netReceivedMinor:number;adjustedTotalMinor:number};
 type ReturnedLine=TrackedOrderLineDto&{
   returnedQuantity:string;returnedUnhandedQuantity:string;returnedReceivedQuantity:string;
@@ -106,7 +121,7 @@ function orderDto(r:any,lines:TrackedOrderLineDto[]):TrackedOrderDto&ReturnAmoun
   return {invoiceId:r.id,invoiceNumber:String(r.invoice_no).padStart(6,'0'),shopId:r.shop_id,
     status:r.status,customerName:r.customer_name,customerPhone:r.customer_phone,
     handoverMethod:r.handover_method,expectedDeliveryOn:r.expected_date,paymentDueOn:r.payment_due_date,
-    ...(r.reservation_expiry_date?{reservationExpiresOn:r.reservation_expiry_date,reservationExpiryDue:r.status==='POSTED'&&r.reservation_expiry_due===true}:{}),
+    ...(r.reservation_expiry_date?{reservationExpiresOn:r.reservation_expiry_date,reservationExpiryDue:r.status==='POSTED'&&r.reservation_expiry_due===true,reservationExpiryEligible:r.reservation_expiry_eligible===true}:{}),
     deliveryStage:r.delivery_stage,deliveryStatus:deliveryState(lines),paymentStatus:paymentState(adjusted,net),
     totalMinor:total,discountMinor:n(r.discount_minor),discountMode:r.discount_mode,discountRateBps:n(r.discount_rate_bps),receivedMinor:paid,
     dueMinor:r.status==='POSTED'?adjusted-net:0,lineItems:lines,deliveryNote:r.delivery_note,
@@ -574,11 +589,10 @@ export async function cancelOrder(tx:OrderTx,shop:string,actor:string,id:string,
   if(expireReservation){
     if(!g16||!principal||principal.actor.role!=='OWNER'||!inv.reservation_expiry_date||inv.reservation_expiry_due!==true)
       orderFail('G16_RESERVATION_NOT_EXPIRED','Explicit reservation deadline has not elapsed',409);
-    const original=await tx.query<{safe:boolean}>(`SELECT NOT EXISTS(SELECT 1 FROM invoice_payments WHERE shop_id=$1 AND invoice_id=$2)
-      AND NOT EXISTS(SELECT 1 FROM invoice_handovers WHERE shop_id=$1 AND invoice_id=$2)
-      AND NOT EXISTS(SELECT 1 FROM invoice_order_partial_returns WHERE shop_id=$1 AND invoice_id=$2)
-      AND NOT EXISTS(SELECT 1 FROM invoice_order_returns WHERE shop_id=$1 AND invoice_id=$2)
-      AS safe`,[shop,id]);
+    // Fresh snapshot after the original invoice row lock: payment, return or
+    // handover history may have committed while the initial lock was waiting.
+    const original=await tx.query<{safe:boolean}>(`SELECT COALESCE((${expiryEligibleSql}),false) AS safe
+      FROM invoices i WHERE i.shop_id=$1 AND i.id=$2`,[shop,id]);
     if(!original.rows[0]?.safe)orderFail('G16_EXPIRY_FINANCIAL_HISTORY_PRESENT','Payment or physical history requires original return or cancellation review',409);
   }
   if(g16&&branchId&&branchId!==g16.issueBranchId)
@@ -607,7 +621,7 @@ function filterSql(shop:string,f:OrderFilters){
   if(f.attention==='DUE')where.push("i.status='POSTED' AND "+due+">0");
   if(f.attention==='DELIVERY')where.push("i.status='POSTED' AND i.delivery_stage IN ('PENDING','READY','PARTIAL')");
   if(f.attention==='OVERDUE')where.push("i.status='POSTED' AND i.expected_delivery_on<((now() AT TIME ZONE 'Asia/Dhaka')::date) AND i.delivery_stage IN ('PENDING','READY','PARTIAL')");
-  if(f.attention==='RESERVATION_EXPIRED')where.push("i.status='POSTED' AND i.paid_minor=0 AND i.delivery_stage IN ('PENDING','READY') AND (to_jsonb(i)->>'reservation_expires_on')::date<(clock_timestamp() AT TIME ZONE 'Asia/Dhaka')::date AND NOT EXISTS(SELECT 1 FROM invoice_payments p WHERE p.shop_id=i.shop_id AND p.invoice_id=i.id) AND NOT EXISTS(SELECT 1 FROM invoice_handovers h WHERE h.shop_id=i.shop_id AND h.invoice_id=i.id)");
+  if(f.attention==='RESERVATION_EXPIRED')where.push(expiryEligibleSql);
   if(f.attention==='COMPLETED')where.push("i.status='POSTED' AND "+due+"=0 AND i.delivery_stage='FULFILLED'");
   if(f.stage)add('i.delivery_stage=?',f.stage);
   if(f.expectedFrom)add('i.expected_delivery_on>=?::date',f.expectedFrom);
