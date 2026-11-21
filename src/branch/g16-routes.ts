@@ -13,6 +13,7 @@ import {g16RequestTransferTx,g16ApproveTransferTx,g16DispatchTransferTx,
   from './g16-transfers.js';
 import {g16BranchSummaryTx} from './g16-reports.js';
 import {validateFinancePeriod} from './g16-finance-period.js';
+import {loadVerifiedMarginPage} from '../retail/ri06-verified-margin-service.js';
 import {g16StockReconciliationTx} from './g16-stock-reconciliation.js';
 import {g16PrincipalTx,g16BranchTx} from './g16-common.js';
 import {g16RecordOpeningCountTx,g16WitnessOpeningCountTx,g16OpeningPreviewTx}
@@ -212,6 +213,23 @@ export function registerG16BranchRoutes(app:FastifyInstance):void{
     const {shopId:id,productId:product}=shopId.extend({productId:uuid}).parse(request.params);
     const p=await principal(request,id);
     return scopedTx(id,tx=>g16StockReconciliationTx(tx,p,product),{isolation:'REPEATABLE READ'});
+  });
+  app.get('/api/shops/:shopId/reports/branch-margin',async(request,reply)=>{
+    const {shopId:id}=shopId.parse(request.params),p=await principal(request,id);
+    const {branchId:branch,from,to,page,limit}=z.object({branchId:uuid,from:z.string(),to:z.string(),
+      page:z.coerce.number().int().min(1).max(10000).default(1),limit:z.coerce.number().int().min(1).max(25).default(25)}).parse(request.query);
+    const period=validateFinancePeriod(from,to);
+    try{
+      return await scopedTx(id,async tx=>{
+        await g16PrincipalTx(tx,p,true);
+        await g16BranchTx(tx,p,branch,'VIEW');
+        return loadVerifiedMarginPage(tx,id,30,page,limit,undefined,{branchId:branch,...period});
+      },{isolation:'REPEATABLE READ'});
+    }catch(error){
+      if(error instanceof Error&&error.message.startsWith('RI06_'))
+        return reply.code(409).send({code:'RI06_UNVERIFIED_EVIDENCE',message:'Incomplete cost evidence'});
+      throw error;
+    }
   });
   app.get('/api/shops/:shopId/reports/branch-summary',async request=>{
     const {shopId:id}=shopId.parse(request.params),p=await principal(request,id);

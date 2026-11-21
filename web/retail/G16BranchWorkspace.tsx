@@ -25,6 +25,10 @@ const financeEventLabels:Record<string,string>={
   MANUAL_NONCASH_REFUND_RECORDED:'ম্যানুয়াল ব্যাংক/মোবাইল রিফান্ড',EXCHANGE_CREDIT_RELEASED:'এক্সচেঞ্জ ক্রেডিট ফেরত',
   DRAWER_COLLECTION:'প্রকৃত ড্রয়ার আদায়',DRAWER_REFUND_DISBURSED:'প্রকৃত ড্রয়ার রিফান্ড',
   SUPPLIER_CASH_PAID:'সাপ্লায়ারকে প্রকৃত নগদ প্রদান',SUPPLIER_CASH_RECEIVED:'সাপ্লায়ারের প্রকৃত নগদ ফেরত'};
+type BranchMargin={totalInvoices:string;page:number;limit:number;verifiedInvoicesOnPage:number;unknownInvoicesOnPage:number;
+  verifiedOnlyTotalsOnPage:{netRevenueMinor:string;netPhysicalCogsMinor:string;grossMarginMinor:string};
+  fullPageGrossMarginMinor:string|null;
+  invoices:{invoiceId:string;invoiceNumber:string;coverage:string;grossMarginMinor:string|null}[]};
 type BranchReport={
   authority:{mode:string;certified:boolean};stockByKind:{
     kind:string;physicalBase:string;reservedBase:string;availableBase:string
@@ -65,6 +69,20 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
   const [report,setReport]=useState<BranchReport|null>(null);
   const [financeFrom,setFinanceFrom]=useState(''),[financeTo,setFinanceTo]=useState('');
   const [financeRange,setFinanceRange]=useState<{from:string;to:string}|null>(null);
+  const [marginPage,setMarginPage]=useState(1);
+  const [margin,setMargin]=useState<BranchMargin|null>(null);
+  const [marginError,setMarginError]=useState('');
+  useEffect(()=>{setMarginPage(1);},[shopId,selectedBranch,financeRange]);
+  useEffect(()=>{
+    let live=true;setMargin(null);setMarginError('');
+    if(owner&&selectedBranch&&financeRange){
+      const query=new URLSearchParams({branchId:selectedBranch,...financeRange,page:String(marginPage)});
+      void requestJson<BranchMargin>(shopId,'/reports/branch-margin?'+query)
+        .then(x=>{if(live)setMargin(x);}).catch(e=>{if(live)setMarginError((e as Error).message);});
+    }
+    return()=>{live=false;};
+  },[shopId,owner,selectedBranch,financeRange,marginPage,transfers]);
+
   const [newBranch,setNewBranch]=useState({code:'',name:''});
   const [newLocation,setNewLocation]=useState({code:'',name:'',kind:'SALEABLE' as Location['kind'],branchId:''});
   const [grantUser,setGrantUser]=useState('');
@@ -391,6 +409,24 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
         </table>
         <p className="g16-muted">বিলের ইস্যু, বাতিল, রিটার্ন, আদায় ও প্রকৃত ড্রয়ার লেনদেন আলাদা তারিখের ঘটনা। এগুলো যোগ করে লাভ বা নগদ ব্যালেন্স গণনা করবেন না। ম্যানুয়াল ব্যাংক রেকর্ড যাচাইকৃত settlement নয়।</p>
       </div>}
+    </section>}
+    {owner&&selectedBranch&&financeRange&&<section className="g16-panel">
+      <h2>COGS ও Gross Margin — মূল ইস্যু শাখা</h2>
+      {marginError?<p role="alert">{marginError}</p>:!margin?<p role="status">মূল cost evidence যাচাই হচ্ছে…</p>:<>
+        <p>ইনভয়েস {margin.totalInvoices} · এই পৃষ্ঠায় যাচাইকৃত {margin.verifiedInvoicesOnPage} · অজানা {margin.unknownInvoicesOnPage}</p>
+        <div className="g16-summary">
+          <div><strong>যাচাইকৃত বিক্রয় (এই পৃষ্ঠা)</strong><span>{money(margin.verifiedOnlyTotalsOnPage.netRevenueMinor)}</span></div>
+          <div><strong>যাচাইকৃত COGS (এই পৃষ্ঠা)</strong><span>{money(margin.verifiedOnlyTotalsOnPage.netPhysicalCogsMinor)}</span></div>
+          <div><strong>যাচাইকৃত Gross Margin (এই পৃষ্ঠা)</strong><span>{margin.verifiedOnlyTotalsOnPage.grossMarginMinor.startsWith('-')?'-'+money(margin.verifiedOnlyTotalsOnPage.grossMarginMinor.slice(1)):money(margin.verifiedOnlyTotalsOnPage.grossMarginMinor)}</span></div>
+        </div>
+        {margin.fullPageGrossMarginMinor===null&&<p role="status">অসম্পূর্ণ evidence: পুরো পৃষ্ঠার লাভ অজানা।</p>}
+        <div style={{overflowX:'auto'}}><table aria-label="Verified branch invoice margin"><thead><tr><th>বিল</th><th>Coverage</th><th>Gross margin</th></tr></thead><tbody>
+          {margin.invoices.map(i=><tr key={i.invoiceId}><td>{i.invoiceNumber}</td><td>{i.coverage}</td><td>{i.grossMarginMinor===null?'অজানা':i.grossMarginMinor.startsWith('-')?'-'+money(i.grossMarginMinor.slice(1)):money(i.grossMarginMinor)}</td></tr>)}
+        </tbody></table></div>
+        <button type="button" className="secondary" disabled={marginPage===1} onClick={()=>setMarginPage(p=>p-1)}>আগের পৃষ্ঠা</button>
+        <button type="button" className="secondary" disabled={BigInt(marginPage*margin.limit)>=BigInt(margin.totalInvoices)} onClick={()=>setMarginPage(p=>p+1)}>পরের পৃষ্ঠা</button>
+        <p className="g16-muted">ইস্যু তারিখ অনুযায়ী বিল বাছাই; রিটার্ন বর্তমান snapshot পর্যন্ত। শুধু যাচাইকৃত পৃষ্ঠার subtotal, পূর্ণ সময়ের লাভ বা net profit নয়।</p>
+      </>}
     </section>}
     {report&&<section className="g16-panel">
       <h2>শাখাভিত্তিক সারাংশ (বর্তমান অবস্থা / সব সময়)</h2>

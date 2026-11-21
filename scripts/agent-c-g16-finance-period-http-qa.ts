@@ -52,6 +52,7 @@ try{
  assert.equal((await send(query(branch,'2026-02-30'))).statusCode,422);
  assert.equal((await send(query(branch,today),undefined,randomUUID(),cashierToken)).statusCode,403);
  console.log('PASS historical NULL source, Dhaka boundary, tenant isolation and owner-only period');
+ ok(await send('/retail/cogs/opening-evidence',{productId:product,physicalBaseUnits:'10',approvedAssetMinor:'400',affirmative:true,evidenceReference:'Synthetic inspected opening valuation'}));
  const beforeA=await period(branch,today),beforeB=await period(otherBranch,today);
  const o=ok(await send('/orders',{sourceLocationId:location,customer:{name:'Synthetic QA',phone:'01712345678'},
    lines:[{description:'Synthetic PCS',quantity:'2',unitPriceMinor:100,productId:product,requiresDelivery:true}],
@@ -71,5 +72,17 @@ try{
  assert.equal(delta(b,beforeB,'DRAWER_REFUND_DISBURSED'),0n);
  assert.equal(b.bankSettlementVerified,false);assert.equal(a.includesHistoricalDue,false);
  console.log('PASS actual tracked invoice, collection, partial delivery and full return: source credit and refund branch independently reconcile');
- console.log('AGENT_C_FINANCE_PERIOD_HTTP 2/2 PASS');
+ const sale=ok(await send('/orders',{sourceLocationId:location,customer:{name:'Margin QA',phone:'01712345678'},
+   lines:[{description:'Synthetic PCS',quantity:'2',unitPriceMinor:100,productId:product,requiresDelivery:true}],
+   handoverMethod:'PICKUP_LATER',expectedDeliveryOn:today,initialPayments:[{amountMinor:200,method:'MANUAL_BANK',receivedOn:today,branchId:otherBranch}]}));
+ ok(await send('/orders/'+sale.order.invoiceId+'/handovers',{items:[{invoiceLineId:sale.order.lineItems[0].id,quantity:'2'}],handedOverOn:today}));
+ const marginPath=(b:string)=>'/reports/branch-margin?branchId='+b+'&from='+today+'&to='+today;
+ const margin=ok(await send(marginPath(branch)));
+ assert.equal(margin.totalInvoices,'2');assert.equal(margin.unknownInvoicesOnPage,1);
+ assert.deepEqual(margin.verifiedOnlyTotalsOnPage,{netRevenueMinor:'200',netPhysicalCogsMinor:'80',grossMarginMinor:'120'});
+ assert.equal(margin.fullPageGrossMarginMinor,null);
+ assert.equal(ok(await send(marginPath(otherBranch))).totalInvoices,'0');
+ assert.equal((await send(marginPath(branch),undefined,randomUUID(),cashierToken)).statusCode,403);
+ console.log('PASS branch original issue attribution and canonical verified COGS/gross margin; unknown returned invoice not zero-filled');
+ console.log('AGENT_C_FINANCE_PERIOD_HTTP 3/3 PASS');
 }finally{if(app)await app.close();await db.end();}
