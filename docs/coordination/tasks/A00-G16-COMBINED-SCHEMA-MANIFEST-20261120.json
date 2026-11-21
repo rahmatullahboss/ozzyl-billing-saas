@@ -1,9 +1,9 @@
 {
-  "sourceSha": "923723c50217e359d1c54dde9f1d5d5cfb2c1a88",
+  "sourceSha": "bb0fc65e5721a3597d07b452ff0e5f678fae0ffe",
   "baseMain": "bf792fff7ca4bcc079bc652b1770ef7f2d347340",
   "status": "QA_ONLY_NOT_ADMITTED",
   "baselineLedgerEntries": 87,
-  "scope": "QA-only combined compatibility proposal; nonadmitted. Includes A compatibility successor, excludes superseded stale A overlay. New manual drawer candidate authored on this worktree.",
+  "scope": "QA-only atomic combined order; never install #30/#31 without #32 successor. Superseded sealed_sale_custody overlay excluded. Not a production migration plan.",
   "g10": {
     "status": "HOLD",
     "reason": "103 embedded BEGIN/COMMIT breaks runner transaction; 102/103 not included in combined QA. Agent E must reconcile operator and installation lineage.",
@@ -183,6 +183,24 @@
       "order": 29,
       "path": "sql/candidates/g16_original_manual_drawer_authority_UNNUMBERED.sql",
       "sha256": "9a950cef2da046bb6bcffd4d2dab90e220d312e204a97b0cddd3b9ace7912b09",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 30,
+      "path": "sql/candidates/serial_p0_g16_exact_full_return_UNNUMBERED.sql",
+      "sha256": "c382e350e691b620da5e393291ae48f0e28f8c39950191db33fbefd97a771f97",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 31,
+      "path": "sql/candidates/serial_p0_g16_exact_supplier_return_UNNUMBERED.sql",
+      "sha256": "e13c2c8f62678403c88fe5483d394136c5c4e57673f344e3f3ab75801ddc82eb",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 32,
+      "path": "sql/candidates/a00_sealed_loose_return_compat_UNNUMBERED.sql",
+      "sha256": "0dbce5ef29ab45f62b03b2d710038545343782ed5c2e60161cfc702a9e0672ca",
       "admission": "NOT_ADMITTED"
     }
   ]
