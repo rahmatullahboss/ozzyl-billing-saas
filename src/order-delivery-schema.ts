@@ -113,7 +113,8 @@ export const orderReturnInput=z.discriminatedUnion('scope',[
       inspected:z.boolean().optional(),
       restockable:z.boolean(),
       serialNumbers:z.array(z.string().trim().min(4).max(120)).max(50).optional(),
-      releaseSerialNumbers:z.array(z.string().trim().min(4).max(120)).max(50).optional()
+      releaseSerialNumbers:z.array(z.string().trim().min(4).max(120)).max(50).optional(),
+      physicalPackIds:z.array(orderUuid).min(1).max(500).optional(),releasePhysicalPackIds:z.array(orderUuid).min(1).max(500).optional(),intactSealsInspected:z.literal(true).optional()
     })).min(1).max(50)
   }).superRefine((x,ctx)=>{
     if(new Set(x.items.map(i=>i.invoiceLineId)).size!==x.items.length)
@@ -136,7 +137,8 @@ export const partialReturnPreviewInput=z.strictObject({
     inspected:z.boolean(),restockable:z.boolean(),
     originalSaleMovementId:orderUuid.optional(),
     serialNumbers:z.array(z.string().trim().min(4).max(120)).max(50).optional(),
-    releaseSerialNumbers:z.array(z.string().trim().min(4).max(120)).max(50).optional()
+    releaseSerialNumbers:z.array(z.string().trim().min(4).max(120)).max(50).optional(),
+      physicalPackIds:z.array(orderUuid).min(1).max(500).optional(),releasePhysicalPackIds:z.array(orderUuid).min(1).max(500).optional(),intactSealsInspected:z.literal(true).optional()
   })).min(1).max(50)
 }).superRefine((v,ctx)=>{
   if(new Set(v.items.map(i=>i.invoiceLineId)).size!==v.items.length)

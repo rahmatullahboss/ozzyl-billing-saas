@@ -17,10 +17,10 @@ export async function g16NonstockSerialsTx(tx:G16Tx,p:G16Principal,locationId:st
   CASE WHEN h.id IS NULL THEN 'UNVERIFIED_LOCATION' WHEN d.id IS NULL THEN 'HELD' ELSE 'DISPOSED' END AS "physicalStatus",
   h.nonstock_location_id AS "verifiedLocationId",h.recorded_at AS "heldAt",d.recorded_at AS "disposedAt",d.nonstock_reference AS "disposalReference"
  FROM electronics_serial_units u JOIN electronics_serial_events e ON e.shop_id=u.shop_id AND e.unit_id=u.id AND e.invoice_line_id=u.invoice_line_id AND e.event_type='RETURNED'
- JOIN invoice_order_partial_return_lines l ON l.shop_id=e.shop_id AND l.partial_return_id=e.partial_return_id AND l.invoice_line_id=e.invoice_line_id
+ JOIN invoice_order_partial_return_lines l ON l.shop_id=e.shop_id AND l.partial_return_id=e.order_partial_return_id AND l.invoice_line_id=e.invoice_line_id
  LEFT JOIN electronics_serial_events h ON h.shop_id=e.shop_id AND h.unit_id=e.unit_id AND h.nonstock_origin_event_id=e.id AND h.event_type='NONSTOCK_HELD'
  LEFT JOIN electronics_serial_events d ON d.shop_id=e.shop_id AND d.unit_id=e.unit_id AND d.nonstock_origin_event_id=e.id AND d.event_type='NONSTOCK_DISPOSED'
- WHERE u.shop_id=$1 AND u.state='RETURN_NONSTOCK' AND NOT l.restockable AND l.restocked_pieces=0 AND u.serial_key=ANY(l.serial_return_keys)
+ WHERE u.shop_id=$1 AND u.state='RETURN_NONSTOCK' AND NOT l.restockable AND l.restocked_pieces=0 AND EXISTS(SELECT 1 FROM electronics_serial_partial_return_units q WHERE q.shop_id=e.shop_id AND q.partial_return_id=e.order_partial_return_id AND q.invoice_line_id=e.invoice_line_id AND q.unit_id=e.unit_id AND q.action='RECEIVED' AND q.container_id IS NULL)
  AND (h.nonstock_location_id=$2 OR (h.id IS NULL AND $3::text IS NOT NULL))
  AND ($3::text IS NULL OR u.serial_key=upper(btrim($3))) ORDER BY u.serial_key LIMIT 500`,[p.actor.shopId,locationId,serialNumber??null]);
  return {enabled:true,units:r.rows};

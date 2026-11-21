@@ -339,7 +339,7 @@ try{
    const rows=await snapshot();assert.equal(rows.find(x=>x.serial_number===sn[1]).state,'RETURN_NONSTOCK');
    assert.equal((await pick(locationB,ownerToken,sn[1])).json().units.length,0);assert.equal((await post('/bills',bill([sn[1]],locationB))).statusCode,409);
    assert.deepEqual(await warranties(line),history);
-   const ev=await scoped(admin,shop,async tx=>(await tx.query("SELECT event_type,count(*)::int n FROM electronics_serial_events WHERE shop_id=$1 AND invoice_line_id=$2 AND partial_return_id IS NOT NULL GROUP BY event_type ORDER BY event_type",[shop,line])).rows);
+   const ev=await scoped(admin,shop,async tx=>(await tx.query("SELECT event_type,count(*)::int n FROM electronics_serial_events WHERE shop_id=$1 AND invoice_line_id=$2 AND order_partial_return_id IS NOT NULL GROUP BY event_type ORDER BY event_type",[shop,line])).rows);
    assert.deepEqual(ev,[{event_type:'RELEASED',n:1},{event_type:'RESTOCKED',n:1},{event_type:'RETURNED',n:2}]);
  });
  await pass('physical warranty intake, handback and claim guard on exact delivered serial',async()=>{

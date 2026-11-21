@@ -122,6 +122,8 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
       if(received+cancel===0n)continue;
       if(received>0n&&!selected.inspected)
         return {error:l.description+': '+t('partial.requireInspection')};
+      if(l.sealedPackGroups?.length&&(received%1000n!==0n||cancel%1000n!==0n||(received>0n&&(selected.condition!=='RESTOCKABLE'||BigInt(receivedSerials[l.id]?.length??0)!==received/1000n))||(cancel>0n&&BigInt(reservedSerials[l.id]?.length??0)!==cancel/1000n)))
+        return {error:l.description+': '+(language==='bn'?'অক্ষত প্যাক ও বাতিলের জন্য আসল সম্পূর্ণ প্যাক নির্বাচন করুন।':'Select the exact intact returned and reserved whole packs.')};
       const isPharmacy=pharmacySources.pharmacyLineIds.includes(l.id);
       let originalSaleMovementId:string|undefined;
       if(isPharmacy&&received>0n){
@@ -141,8 +143,13 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
         // database triggers force original-lot QUARANTINE.
         restockable:received>0n&&(isPharmacy||selected.condition==='RESTOCKABLE'),
         ...(originalSaleMovementId?{originalSaleMovementId}:{}),
-        ...(receivedSerials[l.id]?.length?{serialNumbers:receivedSerials[l.id]}:{}),
-        ...(reservedSerials[l.id]?.length?{releaseSerialNumbers:reservedSerials[l.id]}:{})});
+        ...(l.sealedPackGroups?.length?{
+          ...(received>0n?{physicalPackIds:receivedSerials[l.id]??[],intactSealsInspected:true as const}:{}),
+          ...(cancel>0n?{releasePhysicalPackIds:reservedSerials[l.id]??[]}:{}),
+        }:{
+          ...(receivedSerials[l.id]?.length?{serialNumbers:receivedSerials[l.id]}:{}),
+          ...(reservedSerials[l.id]?.length?{releaseSerialNumbers:reservedSerials[l.id]}:{})
+        })});
     }
     if(g16){
       if(!sourceContext?.active)return {error:'G16 source not ready'};
@@ -301,13 +308,13 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
                       aria-label={l.description+' '+t('partial.cancelReserved')}/></label>
                 </div>
                 {l.productId&&mills(v.received)>0n&&<SerialSelection
-                  shopId={shopId} productId={l.productId} invoiceLineId={l.id}
+                  shopId={shopId} productId={l.productId} invoiceLineId={l.id} packInvoice={Boolean(l.sealedPackGroups?.length)}
                   state="DELIVERED" quantity={v.received}
                   sellingFactor={l.sellingUnitId?(l.sellingFactor??'0'):'1'} value={receivedSerials[l.id]??[]}
                   disabled={locked||!canEdit} label={l.description+' · Physically returned serials'}
                   onChange={serials=>{setReceivedSerials(prev=>({...prev,[l.id]:serials}));resetQuote();}}/>}
                 {l.productId&&mills(v.cancel)>0n&&<SerialSelection
-                  shopId={shopId} productId={l.productId} invoiceLineId={l.id}
+                  shopId={shopId} productId={l.productId} invoiceLineId={l.id} packInvoice={Boolean(l.sealedPackGroups?.length)}
                   state="ALLOCATED" quantity={v.cancel}
                   sellingFactor={l.sellingUnitId?(l.sellingFactor??'0'):'1'} value={reservedSerials[l.id]??[]}
                   disabled={locked||!canEdit} label={l.description+' · Cancel reserved serials'}
@@ -315,7 +322,7 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
                 {mills(v.received)>0n&&<>
                   <label className="retail-refund-check"><input type="checkbox"
                     checked={v.inspected} onChange={e=>changeChoice(l.id,{inspected:e.target.checked})}/>
-                    {t('partial.inspected')} ({v.received})
+                    {t('partial.inspected')} ({v.received}) {l.sealedPackGroups?.length?(language==='bn'?' · আসল প্যাকের সিল অক্ষত':' · Original pack seals intact'):''}
                   </label>
                   {pharmacySources?.pharmacyLineIds.includes(l.id)?<>
                     <p className="retail-refund-notice">Pharmacy return: শারীরিকভাবে গ্রহণ করা ওষুধ সবসময় আসল Batch-এর QUARANTINE-এ যাবে; সরাসরি বিক্রয়যোগ্য নয়।</p>
