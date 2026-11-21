@@ -1,0 +1,80 @@
+import type {PoolClient} from 'pg';
+import {createHash} from 'node:crypto';
+import {z} from 'zod';
+import {g16PrincipalTx,g16Fail,type G16Principal} from './g16-common.js';
+
+const input=z.strictObject({paymentId:z.uuid(),amountMinor:z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+ reason:z.string().trim().min(8).max(300)});
+export const correctionReviewInput=input;
+export const correctionRecordInput=input.extend({snapshotDigest:z.string().regex(/^[a-f0-9]{64}$/),reviewOnly:z.literal(true)});
+type Input=z.infer<typeof input>;
+type Invoice={id:string;status:string;paid:string;total:string;credit:string;refund:string;collected:string;coverage:boolean;updatedAt:string;branchId:string|null};
+type Payment={id:string;method:string;amount:string;allocated:string;branchId:string|null;receivedAt:string|null;reference:string|null;receivedBy:string|null};
+
+/** Owner evidence review only. No adjustment of payment, return, invoice,
+ * drawer, provider, financial totals or stock. The later approved correction
+ * writer must reconcile all original payment and refund history again. */
+export async function previewPaymentCorrectionTx(tx:PoolClient,p:G16Principal,invoiceId:string,body:Input,lock=false){
+ const shop=p.actor.shopId;
+ await g16PrincipalTx(tx,p,true);
+ const authority=await tx.query<{ready:boolean}>(`SELECT EXISTS(SELECT 1 FROM g16_shop_authority WHERE shop_id=$1 AND mode='ACTIVE')
+ AND to_regclass('public.g16_refund_payment_allocations') IS NOT NULL AS ready`,[shop]);
+ if(!authority.rows[0]?.ready)g16Fail('G16_CORRECTION_REVIEW_NOT_READY');
+ // Acquire the invoice lock in a separate statement before reading totals.
+ // At READ COMMITTED the subsequent query sees concurrent committed payments.
+ if(lock){
+  const locked=await tx.query('SELECT id FROM invoices WHERE shop_id=$1 AND id=$2 AND tracked_order FOR UPDATE',[shop,invoiceId]);
+  if(!locked.rowCount)g16Fail('G16_CORRECTION_INVOICE_NOT_FOUND',404);
+ }
+ const i=(await tx.query<Invoice>(`
+ SELECT i.id,i.status,i.paid_minor::text paid,i.total_minor::text total,i.issue_branch_id AS "branchId",
+ i.updated_at::text AS "updatedAt",
+ (COALESCE((SELECT sum(r.credit_minor) FROM invoice_order_returns r WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id),0)
+ +COALESCE((SELECT sum(r.credit_minor) FROM invoice_order_partial_returns r WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id),0))::text credit,
+ COALESCE((SELECT sum(f.amount_minor) FROM refund_records f WHERE f.shop_id=i.shop_id AND f.invoice_id=i.id),0)::text refund,
+ COALESCE((SELECT sum(p.amount_minor) FROM invoice_payments p WHERE p.shop_id=i.shop_id AND p.invoice_id=i.id),0)::text collected,
+ NOT EXISTS(SELECT 1 FROM refund_records f WHERE f.shop_id=i.shop_id AND f.invoice_id=i.id
+  AND f.amount_minor<>(SELECT COALESCE(sum(a.amount_minor),0) FROM g16_refund_payment_allocations a WHERE a.shop_id=f.shop_id AND a.refund_id=f.id))
+ AND NOT EXISTS(SELECT 1 FROM invoice_payments p WHERE p.shop_id=i.shop_id AND p.invoice_id=i.id
+   AND (p.method NOT IN('CASH','MANUAL_BANK','MANUAL_MOBILE') OR p.collected_branch_id IS NULL OR p.received_at IS NULL OR p.received_by IS NULL))
+ AS coverage
+ FROM invoices i WHERE i.shop_id=$1 AND i.id=$2 AND i.tracked_order`,[shop,invoiceId])).rows[0];
+ if(!i)g16Fail('G16_CORRECTION_INVOICE_NOT_FOUND',404);
+ const source=(await tx.query<Payment>(`
+ SELECT p.id,p.method,p.amount_minor::text amount,p.collected_branch_id AS "branchId",p.received_at::text AS "receivedAt",
+  p.received_by AS "receivedBy",p.reference,
+  COALESCE((SELECT sum(a.amount_minor) FROM g16_refund_payment_allocations a WHERE a.shop_id=p.shop_id AND a.payment_id=p.id),0)::text allocated
+ FROM invoice_payments p WHERE p.shop_id=$1 AND p.invoice_id=$2 AND p.id=$3`,[shop,invoiceId,body.paymentId])).rows[0];
+ if(!source)g16Fail('G16_CORRECTION_PAYMENT_NOT_FOUND',404);
+ const total=BigInt(i.total),paid=BigInt(i.paid),credit=BigInt(i.credit),refund=BigInt(i.refund),
+  net=paid-refund,due=total-credit-net,remaining=BigInt(source.amount)-BigInt(source.allocated),requested=BigInt(body.amountMinor);
+ if(i.status!=='POSTED'||!i.branchId||!i.coverage||i.paid!==i.collected||remaining<0n||net<0n||due<0n||refund>credit||credit>total)
+  g16Fail('G16_CORRECTION_ORIGINAL_HISTORY_UNSAFE');
+ if(requested>remaining||requested>net)g16Fail('G16_CORRECTION_EXCEEDS_ORIGINAL_PAYMENT',422);
+ const review={invoiceId,paymentId:source.id,sourceMethod:source.method,sourceBranchId:source.branchId,sourceRecordedAt:source.receivedAt,
+  originalPaymentMinor:source.amount,remainingSourceMinor:String(remaining),requestedMinor:body.amountMinor,currentDueMinor:String(due),
+  hypotheticalDueMinor:String(due+requested),hypotheticalNetCollectedMinor:String(net-requested),
+  currentCreditMinor:i.credit,currentRefundMinor:i.refund,reason:body.reason,
+  postingAllowed:false as const,reviewOnly:true as const,physicalCashDisbursed:false as const,externalReversalExecuted:false as const};
+ const snapshotDigest=createHash('sha256').update(JSON.stringify({shop,actor:p.actor.id,i,source,review})).digest('hex');
+ return {...review,snapshotDigest};
+}
+export async function recordPaymentCorrectionReviewTx(tx:PoolClient,p:G16Principal,invoiceId:string,body:z.infer<typeof correctionRecordInput>){
+ const review=await previewPaymentCorrectionTx(tx,p,invoiceId,body,true);
+ if(review.snapshotDigest!==body.snapshotDigest)g16Fail('G16_CORRECTION_STALE_REVIEW');
+ const old=await tx.query<{id:string}>("SELECT id FROM audit_events WHERE shop_id=$1 AND target_id=$2 AND action='ORDER_PAYMENT_CORRECTION_REVIEW_REQUESTED' AND detail->>'snapshotDigest'=$3 LIMIT 1",[p.actor.shopId,invoiceId,review.snapshotDigest]);
+ if(old.rows.length)g16Fail('G16_CORRECTION_REVIEW_ALREADY_EXISTS');
+ const saved=await tx.query<{id:string;createdAt:Date}>(`INSERT INTO audit_events(shop_id,user_id,action,target_id,detail)
+ VALUES($1,$2,'ORDER_PAYMENT_CORRECTION_REVIEW_REQUESTED',$3,$4::jsonb) RETURNING id,created_at AS "createdAt"`,
+ [p.actor.shopId,p.actor.id,invoiceId,JSON.stringify(review)]);
+ return {...review,reviewId:saved.rows[0].id,recordedAt:saved.rows[0].createdAt.toISOString(),status:'PENDING_CANONICAL_WRITER' as const};
+}
+export async function listPaymentCorrectionReviewsTx(tx:PoolClient,p:G16Principal,invoiceId:string){
+ await g16PrincipalTx(tx,p,true);
+ const found=await tx.query('SELECT id FROM invoices WHERE shop_id=$1 AND id=$2 AND tracked_order',[p.actor.shopId,invoiceId]);
+ if(!found.rowCount)g16Fail('G16_CORRECTION_INVOICE_NOT_FOUND',404);
+ const rows=await tx.query(`SELECT id AS "reviewId",created_at AS "recordedAt",user_id AS "actorId",detail
+ FROM audit_events WHERE shop_id=$1 AND target_id=$2 AND action='ORDER_PAYMENT_CORRECTION_REVIEW_REQUESTED'
+ ORDER BY created_at DESC,id DESC LIMIT 51`,[p.actor.shopId,invoiceId]);
+ return {reviews:rows.rows.slice(0,50).map(r=>({...r.detail,reviewId:r.reviewId,recordedAt:r.recordedAt,actorId:r.actorId,status:'PENDING_CANONICAL_WRITER',postingAllowed:false})),hasMore:rows.rows.length>50};
+}

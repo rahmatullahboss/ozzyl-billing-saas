@@ -34,6 +34,8 @@ export type G10ServerQuote={
   originalCOGSMinor?:string|null;
   reason?:string;
   advisoryOnly?:true;
+  stockScope?:'ORIGINAL_SALEABLE_LOCATION';
+  locationStock?:{locationId:string;branchId:string;locationName:string;availableBase:string};
   returnedQuantity:string;
   replacementQuantity:string;
   expectedReturnCreditBeforeMinor:string;

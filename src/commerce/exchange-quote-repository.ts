@@ -11,6 +11,7 @@ import {z} from 'zod';
 import type {ShopActor} from '../auth.js';
 import {UNIT_SCALE,isUnitCode,type UnitCode} from '../../shared/quantity-units.js';
 import {readTaxPolicy,readInvoiceTaxSnapshot} from '../retail/tax-service.js';
+import {g10LocationAuthorityActive,readG10LocalQuoteStock} from './exchange-g16-authority.js';
 import {g11CouponLedgerPresent} from '../g11-coupon-aware-financial-tx.js';
 import {
   quoteG10SnapshotExchange,G10SnapshotError
@@ -118,6 +119,7 @@ export async function readG10ExchangeQuoteTx(
   if(!actor.shopId||!actor.id)
     throw new G10QuoteError('G10_SHOP_PERMISSION_DENIED',403);
   const role=await verifyActor(tx,actor);
+  const locationActive=await g10LocationAuthorityActive(tx,actor.shopId);
   const old=await tx.query<Original>(`
     SELECT i.id,i.status,i.tracked_order,i.total_minor::text,
       i.paid_minor::text,i.discount_minor::text,i.cashier_user_id,
@@ -210,7 +212,11 @@ export async function readG10ExchangeQuoteTx(
   const product=newProduct.rows[0];
   if(!product?.active||!product.track_stock)
     throw new G10QuoteError('G10_REPLACEMENT_UNAVAILABLE',404);
-  const available=exact(product.stock_on_hand)-exact(product.reserved_pieces);
+  const locationStock=locationActive?await readG10LocalQuoteStock(tx,{
+    shopId:actor.shopId,invoiceId:invoice.id,lineId:original.id,replacementProductId:product.id,actorId:actor.id,role
+  }):null;
+  if(locationActive&&!locationStock)throw new G10QuoteError('G10_ACTIVE_LOCATION_EVIDENCE_REQUIRED',role==='CASHIER'?403:409);
+  const available=locationStock?exact(locationStock.availableBase):exact(product.stock_on_hand)-exact(product.reserved_pieces);
   if(available<0n)throw new G10QuoteError('G10_STOCK_INTEGRITY');
   let unitCode=product.unit_code,unitFactor:string,unitPrice=product.unit_price_minor;
   let selectedUnitId:string|null=null,unitVersion:number|null=null;
@@ -294,11 +300,12 @@ export async function readG10ExchangeQuoteTx(
     replacementTotalMinor:result.replacementTotalMinor,
     additionalCollectionMinor:result.difference.additionalCollectionMinor,
     manualRefundDueMinor:result.difference.manualRefundDueMinor,
-    postingAllowed:role==='OWNER'&&isLegacyPosting&&
+    postingAllowed:role==='OWNER'&&!locationActive&&isLegacyPosting&&
       process.env.OZZYL_G10_EXCHANGE_ENABLED==='true',
     downgradeRefundWriterCertified:false,
     reason:role==='CASHIER'?'G10_OWNER_APPROVAL_REQUIRED':
-      isLegacyPosting?'LEGACY_SAFE_SUBSET':'G10_MUS_OR_SPLIT_WRITER_A00_PENDING',
+      locationActive?'G10_ACTIVE_LOCATION_WRITER_PENDING':isLegacyPosting?'LEGACY_SAFE_SUBSET':'G10_MUS_OR_SPLIT_WRITER_A00_PENDING',
+    ...(locationStock?{stockScope:'ORIGINAL_SALEABLE_LOCATION',locationStock}:{}),
     advisoryOnly:true as const
   };
 }

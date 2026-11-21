@@ -331,6 +331,10 @@ export function G10ExchangeWorkspace({
       <p>মূল ফেরত মূল্য: {money(quote.returnedCreditMinor)}; নতুন মূল্য: {money(quote.replacementTotalMinor)}</p>
       <p>অতিরিক্ত আদায়যোগ্য: {money(quote.additionalCollectionMinor)};
         ফেরত প্রদেয়: {money(quote.manualRefundDueMinor)}</p>
+      {quote.stockScope==='ORIGINAL_SALEABLE_LOCATION'&&quote.locationStock&&
+        <p>মূল বিক্রয়ের লোকেশন: {quote.locationStock.locationName} · অবশিষ্ট base stock {quote.locationStock.availableBase}</p>}
+      {quote.reason==='G10_ACTIVE_LOCATION_WRITER_PENDING'&&
+        <p role="status">শাখার মূল custody অনুযায়ী quotation; ACTIVE exchange writer অনুমোদিত না হওয়া পর্যন্ত লেনদেন বন্ধ।</p>}
       {quote.reason==='G10_MUS_OR_SPLIT_WRITER_A00_PENDING'&&
         <p role="status">MUS/ছোট-মূল্যের replacement quotation কেবল preview; A00-এর canonical writer signoff ছাড়া POST বন্ধ।</p>}
       {quote.manualRefundDueMinor!=='0'&&!quote.downgradeRefundWriterCertified&&
