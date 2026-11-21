@@ -10,11 +10,11 @@ type Reply={tracked:boolean;units:SerialOption[]};
  * Barcode/HID scanners may paste/type an actual serial into the field.
  */
 export function SerialSelection({shopId,productId,invoiceLineId,sourceLocationId,state='AVAILABLE',
-  quantity,sellingFactor='1',value,onChange,disabled=false,label}:{
+  quantity,sellingFactor='1',value,onChange,disabled=false,label,packSellingUnitId,packInvoice=false}:{
   shopId:string;productId:string;invoiceLineId?:string;sourceLocationId?:string;
   state?:'AVAILABLE'|'ALLOCATED'|'DELIVERED';
   quantity:string;sellingFactor?:string;value:string[];onChange:(serials:string[])=>void;
-  disabled?:boolean;label?:string
+  disabled?:boolean;label?:string;packSellingUnitId?:string;packInvoice?:boolean
 }){
   const [tracked,setTracked]=useState(false);
   const [units,setUnits]=useState<SerialOption[]>([]);
@@ -23,12 +23,19 @@ export function SerialSelection({shopId,productId,invoiceLineId,sourceLocationId
   const [scanPending,setScanPending]=useState(false),[scanError,setScanError]=useState('');
   const requestId=useRef(0),scanId=useRef(0);
   const previousEndpoint=useRef<string|undefined>(undefined);
+  const packMode=Boolean(packSellingUnitId||packInvoice);
   const endpoint=useMemo(()=>{
+    if(packMode){
+      const p=new URLSearchParams();
+      if(packInvoice&&invoiceLineId){p.set('invoiceLineId',invoiceLineId);p.set('state',state);}
+      else {if(sourceLocationId)p.set('locationId',sourceLocationId);if(packSellingUnitId)p.set('sellingUnitId',packSellingUnitId);}
+      return '/api/shops/'+encodeURIComponent(shopId)+'/products/'+encodeURIComponent(productId)+'/physical-packs/sale-options?'+p;
+    }
     const p=new URLSearchParams({productId,state});
     if(invoiceLineId)p.set('invoiceLineId',invoiceLineId);
     if(sourceLocationId&&state==='AVAILABLE')p.set('sourceLocationId',sourceLocationId);
     return '/api/shops/'+encodeURIComponent(shopId)+'/warranty/serial-options?'+p.toString();
-  },[shopId,productId,invoiceLineId,sourceLocationId,state]);
+  },[shopId,productId,invoiceLineId,sourceLocationId,state,packMode,packInvoice,packSellingUnitId]);
   async function load(){
     ++scanId.current;setScanPending(false);setScanError('');
     const turn=++requestId.current;
@@ -48,7 +55,7 @@ export function SerialSelection({shopId,productId,invoiceLineId,sourceLocationId
     previousEndpoint.current=endpoint;setTracked(false);setUnits([]);setTyped('');void load();
     return()=>{++requestId.current;++scanId.current;};
   },[endpoint]);
-  const physicalCount=serialPieceCountForUi(quantity,sellingFactor);
+  const physicalCount=serialPieceCountForUi(quantity,packMode?'1':sellingFactor);
   const expected=physicalCount??0;
   const validQty=physicalCount!==null;
   const selected=new Set(value.map(s=>s.toUpperCase().trim()));
@@ -89,7 +96,7 @@ export function SerialSelection({shopId,productId,invoiceLineId,sourceLocationId
   if(!tracked&&!error&&!loading)return null;
   const absentSelected=value.filter(s=>!units.some(u=>u.serialNumber.toUpperCase()===s.trim().toUpperCase()));
   return <div className="serial-picker" data-testid="serial-unit-selector">
-    <div className="serial-picker-head"><strong><Barcode size={16}/>{label||'Serial / IMEI'}</strong>
+    <div className="serial-picker-head"><strong><Barcode size={16}/>{label||(packMode?'Exact sealed Box / Carton':'Serial / IMEI')}</strong>
       <button className="secondary" type="button" disabled={loading||disabled} onClick={()=>void load()}>
         <RefreshCw size={14}/> Refresh
       </button></div>
@@ -97,13 +104,13 @@ export function SerialSelection({shopId,productId,invoiceLineId,sourceLocationId
     {error&&<p role="alert">{error} — checkout will remain blocked for tracked goods.</p>}
     {tracked&&<>
       <p className="serial-picker-status" role="status">
-        {value.length}/{validQty?expected:'?'} selected · {state==='AVAILABLE'?'Available':'Original invoice'} serials
+        {value.length}/{validQty?expected:'?'} selected · {state==='AVAILABLE'?'Available':'Original invoice'} {packMode?'packs':'serials'}
         {!validQty&&' · Exact physical piece count unavailable'}
       </p>
       <div className="serial-picker-entry">
         <input type="text" autoComplete="off" spellCheck={false} inputMode="text"
-          placeholder="Scan or enter exact IMEI / serial" value={typed}
-          aria-label="Scan or type serial IMEI" disabled={disabled||loading||scanPending||!validQty}
+          placeholder={packMode?"Scan exact physical pack ID":"Scan or enter exact IMEI / serial"} value={typed}
+          aria-label={packMode?"Scan physical pack ID":"Scan or type serial IMEI"} disabled={disabled||loading||scanPending||!validQty}
           onChange={e=>{setTyped(e.target.value);setScanError('');}} onKeyDown={e=>{
             if(e.key==='Enter'){e.preventDefault();void scan();}
           }}/>
@@ -118,7 +125,7 @@ export function SerialSelection({shopId,productId,invoiceLineId,sourceLocationId
           onChange={e=>e.target.checked?add(u.serialNumber):remove(u.serialNumber)}/><code>{u.serialNumber}</code></label>)}
       </div>
       {absentSelected.map(serial=><div key={serial}><code>{serial}</code> <small>Selected · not in current list</small> <button type="button" disabled={disabled||scanPending} onClick={()=>remove(serial)}>Remove</button></div>)}
-      {units.length===0&&!loading&&<p role="status">No eligible serial units.</p>}
+      {units.length===0&&!loading&&<p role="status">No eligible {packMode?'physical packs':'serial units'}.</p>}
     </>}
   </div>;
 }

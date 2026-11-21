@@ -4,6 +4,7 @@ import type {orderReturnInput} from './order-delivery-schema.js';
 import {orderFail,recheckOrderActor,type OrderTx} from './order-delivery-repository.js';
 import {releaseFullyPaidUndeliveredOrderStock} from './order-stock-engine.js';
 import {releaseAllCanonicalInvoiceSerials} from './electronics-serial-canonical.js';
+import {readOriginalPackInvoiceGroupsTx,sealedPackSalesEnabled} from './commerce/serial-pack-sales.js';
 import {resolveG16ExistingOrderTx} from './branch/g16-tracked-order.js';
 import {g16OriginalPostingBranchTx} from './branch/g16-finance-original-posting.js';
 import type {G16Principal} from './branch/g16-common.js';
@@ -51,6 +52,8 @@ export async function returnUndeliveredOrder(
   if(e.refunded||e.partial_returned||e.handed||e.moved||BigInt(e.collected)!==paid||lineTotal-BigInt(inv.discount_minor)!==total)
     orderFail('RETURN_HISTORY_MISMATCH','বিলের payment/stock/হস্তান্তরের ইতিহাস নিরাপদ রিটার্নের সঙ্গে মেলেনি');
 
+  const groups=g16?await readOriginalPackInvoiceGroupsTx(tx,shop,invoiceId):new Map();
+  if(groups.size&&!sealedPackSalesEnabled())orderFail('SERIAL_PACK_RETURN_NOT_CERTIFIED','Sealed pack return not enabled',409);
   let refundBranch:string|null=null;
   if(g16){
     const writer=await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_release_original_paid_unhanded_return(uuid,uuid,uuid,uuid,text,bigint,uuid)') IS NOT NULL ready");
@@ -78,6 +81,7 @@ export async function returnUndeliveredOrder(
       const r=q.rows[0]?.result;
       if(!r||r.refundBranchId!==refundBranch||!Array.isArray(r.releasedByProduct))orderFail('G16_PAID_RETURN_RESULT_UNPROVEN','Paid return evidence unavailable',409);
       released={invoiceId,releasedByProduct:r.releasedByProduct,alreadyReleased:false};
+      if(groups.size)await releaseAllCanonicalInvoiceSerials(tx,shop,invoiceId,actor.id);
     }catch(error){const e=error as {code?:string;message?:string};if(e.code==='42501'||e.code==='23514'||e.code==='23505')orderFail(e.message?.startsWith('G16_')?e.message:'G16_PAID_RETURN_CONFLICT','Paid return verification failed',e.code==='42501'?403:409);throw error;}
   }else{
     const changed=await tx.query("UPDATE invoices SET status='REFUNDED',delivery_stage='CANCELLED',updated_at=now() WHERE shop_id=$1 AND id=$2 AND status='POSTED'",[shop,invoiceId]);

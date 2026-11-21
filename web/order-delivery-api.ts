@@ -63,7 +63,7 @@ export type TrackedReturnInput={
   confirmed:true;scope:'FULL_RETURN';reason:string;
   expectedCreditMinor:number;refundAmountMinor:number;method?:OrderPaymentMethod;reference?:string;branchId?:string;cashShiftId?:string;
   returnLocationId?:string;
-  receivedItems:Array<{invoiceLineId:string;quantity:string;inspected:true;serialNumbers?:string[]}>;
+  receivedItems:Array<{invoiceLineId:string;quantity:string;inspected:true;serialNumbers?:string[];physicalPackIds?:string[];intactSealsInspected?:true}>;
 }|TrackedPartialReturnInput;
 type ReturnResultBase={
   returnId:string;invoiceId:string;creditMinor:number;refundAmountMinor:number;

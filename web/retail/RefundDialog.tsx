@@ -225,7 +225,7 @@ export function TrackedReturnDialog({open,shopId,detail,active,role,onClose,onRe
     t('refund.returnUnavailable')}:available;
   const order=detail.order,paid=order.receivedMinor;
   const receivedItems=order.lineItems.filter(l=>(trackedQuantityMilli(l.deliveredQuantity)??0n)>0n);
-  const allInspected=receivedItems.every(l=>inspected[l.id]===true);
+  const allInspected=receivedItems.every(l=>inspected[l.id]===true&&(!l.sealedPackGroups?.length||serialByLine[l.id]?.length===Number(l.deliveredQuantity)));
   const releasable=order.lineItems.reduce((sum,l)=>
     sum+BigInt(Number.isSafeInteger(l.reservedPieces)&&l.reservedPieces>=0?l.reservedPieces:0),0n);
   let refundSource:{branchId?:string;cashShiftId?:string}={};
@@ -252,7 +252,7 @@ export function TrackedReturnDialog({open,shopId,detail,active,role,onClose,onRe
         ...base,scope:'FULL_RETURN',...(requiresLocation?{returnLocationId:returnLocation}:{}),...(paid>0?{method}:{}),
         ...(paid>0&&reference.trim()?{reference:reference.trim()}:{}),
         receivedItems:receivedItems.map(l=>({invoiceLineId:l.id,quantity:l.deliveredQuantity,inspected:true as const,
-          ...(serialByLine[l.id]?.length?{serialNumbers:serialByLine[l.id]}:{})}))
+          ...(serialByLine[l.id]?.length?(l.sealedPackGroups?.length?{physicalPackIds:serialByLine[l.id],intactSealsInspected:true as const}:{serialNumbers:serialByLine[l.id]}):{})}))
       }:{
         ...base,scope:'FULL_UNDELIVERED',method,
         ...(reference.trim()?{reference:reference.trim()}:{})
@@ -302,20 +302,20 @@ export function TrackedReturnDialog({open,shopId,detail,active,role,onClose,onRe
         </dl>
         {requiresLocation&&physicalSource&&<label>{language==='bn'?'ফেরত গ্রহণের লোকেশন':'Return receiving shelf'}<select aria-label="Return receiving shelf" value={returnLocation} disabled={locked} onChange={e=>{setReturnLocation(e.target.value);setConfirmed(false);}}>
           <option value="">{language==='bn'?'মূল লোকেশনে সরাসরি গ্রহণ নিশ্চিত করুন':'Confirm physically received at original shelf'}</option><option value={physicalSource.id}>{physicalSource.name}</option>
-        </select><small>{language==='bn'?'শুধু পরীক্ষা করা বিক্রয়যোগ্য পণ্য মূল লোকেশনে ফেরত নিন। সিরিয়াল পণ্যের ক্ষেত্রে প্রকৃত সিরিয়াল যাচাই করুন। ক্ষতিগ্রস্ত পণ্যের জন্য আলাদা custody প্রয়োজন।':'Return only inspected saleable goods at their original shelf. Verify exact serials for tracked items. Damaged items require separate custody.'}</small></label>}
+        </select><small>{language==='bn'?'শুধু পরীক্ষা করা বিক্রয়যোগ্য পণ্য মূল লোকেশনে ফেরত নিন। প্রকৃত সিরিয়াল ও অক্ষত প্যাকের সিল যাচাই করুন। ক্ষতিগ্রস্ত বা খোলা প্যাকের জন্য আলাদা custody প্রয়োজন।':'Return only inspected saleable goods at their original shelf. Verify exact serials and intact seals. Damaged or opened packs require separate custody.'}</small></label>}
         {receivedItems.length>0&&<fieldset className="tracked-return-inspection" disabled={locked||!availability.enabled}>
           <legend>{t('refund.inspection')}</legend>
           {receivedItems.map(l=><div key={l.id}>
             <label className="retail-refund-check">
               <input type="checkbox" checked={Boolean(inspected[l.id])}
                 onChange={e=>{setInspected(prev=>({...prev,[l.id]:e.target.checked}));setConfirmed(false);}}/>
-              {l.description} — {l.deliveredQuantity} {t('refund.receivedConfirm')}
+              {l.description} — {l.deliveredQuantity} {t('refund.receivedConfirm')}{l.sealedPackGroups?.length?(language==='bn'?' · আসল প্যাকের সিল অক্ষত এবং বিক্রয়যোগ্য নিশ্চিত করেছি':' · Original pack seals intact and inspected saleable'):''}
             </label>
             {l.productId&&<SerialSelection shopId={shopId} productId={l.productId}
-              invoiceLineId={l.id} state="DELIVERED" quantity={l.deliveredQuantity}
+              invoiceLineId={l.id} packInvoice={Boolean(l.sealedPackGroups?.length)} state="DELIVERED" quantity={l.deliveredQuantity}
               sellingFactor={l.sellingUnitId?(l.sellingFactor??'0'):'1'}
               value={serialByLine[l.id]??[]} disabled={locked}
-              label={l.description+' · Returned serials'}
+              label={l.description+(l.sealedPackGroups?.length?' · Returned intact packs':' · Returned serials')}
               onChange={serials=>{setSerialByLine(prev=>({...prev,[l.id]:serials}));setConfirmed(false);}}/>}
           </div>)}
           <p className="retail-refund-hint">{t('refund.stockHint')}</p>

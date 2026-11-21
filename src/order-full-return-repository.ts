@@ -7,6 +7,7 @@ import {resolveG16ExistingOrderTx} from './branch/g16-tracked-order.js';
 import {g16OriginalPostingBranchTx} from './branch/g16-finance-original-posting.js';
 import type {G16Principal} from './branch/g16-common.js';
 import {applyCanonicalFullReturnedSerials} from './electronics-serial-canonical.js';
+import {sealedPackSalesEnabled} from './commerce/serial-pack-sales.js';
 
 type Input=Extract<z.infer<typeof orderReturnInput>,{scope:'FULL_RETURN'}>;
 
@@ -93,7 +94,13 @@ export async function returnFullTrackedOrder(tx:OrderTx,actor:ShopActor,id:strin
 
   const g16=await resolveG16ExistingOrderTx(tx,shop,actor,principal?.sessionHash,id);
   let refundBranch:string|null=null;
+  const packReturn=body.receivedItems.some(x=>x.physicalPackIds?.length||x.intactSealsInspected);
+  if(packReturn&&(!g16||!sealedPackSalesEnabled()))orderFail('SERIAL_PACK_RETURN_NOT_CERTIFIED','Sealed pack return not enabled',409);
   if(g16){
+    if(packReturn){
+      const ready=await tx.query<{ready:boolean}>(`SELECT to_regclass('public.electronics_serial_pack_return_inspections') IS NOT NULL ready`);
+      if(!ready.rows[0]?.ready)orderFail('SERIAL_PACK_RETURN_SCHEMA_PENDING','Sealed inspection schema unavailable',409);
+    }
     const writer=await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_restore_original_full_tracked_return(uuid,uuid,uuid,uuid,text,bigint,uuid,uuid,jsonb)') IS NOT NULL ready");
     if(!writer.rows[0]?.ready)orderFail('G16_TRACKED_ORDER_LOCATION_WRITER_REQUIRED','G16 full return writer unavailable',409);
     if(!body.returnLocationId||body.returnLocationId!==g16.sourceLocationId)orderFail('G16_FULL_RETURN_LOCATION_REQUIRED','Select the actual original saleable stock location',422);
@@ -133,7 +140,13 @@ export async function returnFullTrackedOrder(tx:OrderTx,actor:ShopActor,id:strin
       if(!r||r.returnLocationId!==body.returnLocationId||r.refundBranchId!==refundBranch||!Array.isArray(r.effects)||!Array.isArray(r.releasedByProduct)||!Array.isArray(r.restockedByProduct))
         orderFail('G16_FULL_RETURN_RESULT_UNPROVEN','Full return evidence unavailable',409);
       stock=r;
-    }catch(error){const e=error as {code?:string;message?:string};if(e.code==='42501'||e.code==='23514'||e.code==='23505')orderFail(e.message?.startsWith('G16_')?e.message:'G16_FULL_RETURN_CONFLICT','Physical return verification failed',e.code==='42501'?403:409);throw error;}
+      if(packReturn){
+        const inspections=await tx.query<{invoice_line_id:string;serial_keys:string[]}>(`SELECT p.invoice_line_id,g.serial_keys FROM electronics_serial_pack_return_inspections p JOIN electronics_serial_pack_invoice_groups g ON g.shop_id=p.shop_id AND g.invoice_line_id=p.invoice_line_id AND g.container_id=p.container_id WHERE p.shop_id=$1 AND p.return_id=$2 AND p.actor_user_id=$3 ORDER BY p.invoice_line_id,p.container_id`,[shop,returnId,actor.id]);
+        const serials=new Map<string,string[]>();
+        for(const row of inspections.rows)serials.set(row.invoice_line_id,[...(serials.get(row.invoice_line_id)??[]),...row.serial_keys]);
+        await applyCanonicalFullReturnedSerials(tx,shop,id,actor.id,body.receivedItems.map(item=>({invoiceLineId:item.invoiceLineId,quantity:item.quantity,serialNumbers:serials.get(item.invoiceLineId)})));
+      }
+    }catch(error){const e=error as {code?:string;message?:string};if(e.code==='42501'||e.code==='23514'||e.code==='23505')orderFail((e.message?.startsWith('G16_')||e.message?.startsWith('SERIAL_PACK_'))?e.message:'G16_FULL_RETURN_CONFLICT','Physical return verification failed',e.code==='42501'?403:409);throw error;}
   }else{
     const updated=await tx.query(
       "UPDATE invoices SET status='REFUNDED',delivery_stage='CANCELLED',updated_at=now() WHERE shop_id=$1 AND id=$2 AND status='POSTED'",[shop,id]);

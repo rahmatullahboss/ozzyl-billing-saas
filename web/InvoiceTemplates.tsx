@@ -112,7 +112,7 @@ function ItemLines({bill}:{bill:PrintableInvoice}){
       <span role="columnheader">{t('receipt.unitPrice')}</span><span role="columnheader">{t('bill.total')}</span>
     </div>
     {bill.lines.map((line,i)=><div className="r-line" role="row" key={i}>
-      <span role="cell"><strong><small className="invoice-line-index">{String(i+1).padStart(2,'0')}</small>{line.description}</strong></span>
+      <span role="cell"><strong><small className="invoice-line-index">{String(i+1).padStart(2,'0')}</small>{line.description}</strong>{line.sealedPackGroups?.map(g=><small key={g.physicalId} style={{display:'block',overflowWrap:'anywhere'}}>{g.kind} {g.physicalId} · {g.serialKeys.join(', ')}</small>)}</span>
       <span role="cell">{receiptUnitDisplay(line).quantity}</span><span role="cell">{receiptUnitDisplay(line).price}</span>
       <b role="cell">{formatBDT(line.lineTotalMinor)}</b>
     </div>)}
@@ -155,6 +155,7 @@ function ThermalInvoice({bill,template,paper}:{bill:PrintableInvoice;template:Re
           </span>
           <strong className="thermal-line-amount" role="cell">{formatBDT(line.lineTotalMinor)}</strong>
         </div>}
+        {line.sealedPackGroups?.map(g=><small key={g.physicalId} style={{display:'block',overflowWrap:'anywhere'}}>{g.kind} {g.physicalId} · {g.serialKeys.join(', ')}</small>)}
         {!photo||compact?<div className="thermal-line-sub">
           <span>{receiptUnitDisplay(line).quantity} × {receiptUnitDisplay(line).price}</span>
         </div>:null}

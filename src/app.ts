@@ -1,6 +1,7 @@
 import {commerceDeploymentEnabled} from '../shared/commerce-capability-policy.js';
 import {registerCommerceShopCapabilityRoutes} from './commerce-shop-capability-routes.js';
 import {shopCommerceCapabilityEnabled} from './commerce-shop-capability-authority.js';
+import {readOriginalPackInvoiceGroupsTx} from './commerce/serial-pack-sales.js';
 import Fastify, { type FastifyRequest } from 'fastify';
 import cookie from '@fastify/cookie';
 import rateLimit from '@fastify/rate-limit';
@@ -133,6 +134,7 @@ const billInput = z.object({
     bundleQuantity:z.string().regex(/^[1-9][0-9]{0,5}$/).optional(),
     scaleBarcode:z.string().regex(/^[0-9]{13}$/).optional(),
     serialNumbers:z.array(z.string().trim().min(4).max(120)).max(50).optional(),
+    physicalPackIds:z.array(uuid).min(1).max(500).optional(),
     // Owner opt-in: atomically remember a free-text sale as an untracked catalog item.
     saveToCatalog: z.boolean().optional()
   })).min(1).max(50),
@@ -282,7 +284,7 @@ async function loadBill(member: ShopActor, billId: string) {
       member.role==='OWNER'?[member.shopId,billId]:[member.shopId,billId,member.id,from,until]
     );
     if (!invoice.rowCount) return null;
-    const lines = await tx.query(`SELECT description,quantity::text AS quantity,unit_price_minor,total_minor,unit_code,
+    const lines = await tx.query(`SELECT id,description,quantity::text AS quantity,unit_price_minor,total_minor,unit_code,
       to_jsonb(invoice_lines)->>'selling_unit_id' AS selling_unit_id,
       to_jsonb(invoice_lines)->>'selling_unit_code' AS selling_unit_code,
       to_jsonb(invoice_lines)->>'selling_quantity' AS selling_quantity,
@@ -301,6 +303,7 @@ async function loadBill(member: ShopActor, billId: string) {
       to_jsonb(invoice_lines)->>'scale_plu' AS scale_plu,
       to_jsonb(invoice_lines)->>'scale_base_units' AS scale_base_units
       FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2 ORDER BY line_no`,[member.shopId,billId]);
+    const packGroups=await readOriginalPackInvoiceGroupsTx(tx,member.shopId,billId);
     const bundleReady=await tx.query<{ready:boolean}>(
       "SELECT to_regclass('public.bundle_invoice_groups') IS NOT NULL AS ready");
     const bundleRows=bundleReady.rows[0]?.ready?await tx.query<{
@@ -383,6 +386,7 @@ async function loadBill(member: ShopActor, billId: string) {
         const component=group?.snapshot_json?.components?.find(c=>
           c.componentIndex===Number(x.bundle_component_index));
         return {description:group?group.name+' / '+x.description:x.description,
+          ...(packGroups.has(x.id)?{sealedPackGroups:packGroups.get(x.id)}:{}),
           bundleGroupId:x.bundle_group_id??null,
           bundleComponentIndex:x.bundle_component_index==null?null:Number(x.bundle_component_index),
           quantity:x.quantity,unitCode:x.unit_code,
@@ -1543,7 +1547,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
          bundleRecipeVersion:body.lines[i].bundleRecipeVersion??null,
          bundleQuantity:body.lines[i].bundleQuantity??null,
          scaleBarcode:body.lines[i].scaleBarcode??null,
-         serialNumbers:body.lines[i].serialNumbers??[],saveToCatalog:body.lines[i].saveToCatalog===true})),payments:body.payments,discount:body.discount??null,taxConfirmation:body.taxConfirmation,customer:body.customer,
+         serialNumbers:body.lines[i].serialNumbers??[],...(body.lines[i].physicalPackIds?{physicalPackIds:[...body.lines[i].physicalPackIds].sort()}:{}),saveToCatalog:body.lines[i].saveToCatalog===true})),payments:body.payments,discount:body.discount??null,taxConfirmation:body.taxConfirmation,customer:body.customer,
       ...(body.couponCode?{couponCode:body.couponCode}:{}),
       sourceLocationId:body.sourceLocationId??null,
       ...(loyaltySelected?{loyaltyPricingMode:body.loyaltyPricingMode??null,
@@ -1727,7 +1731,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
         );
         stockLines.push({invoiceLineId:saved.rows[0].id,productId:effectiveLines[i].productId,
           description:line.description,quantity:line.quantity,
-          sellingFactor:snapshot?.sellingFactor??bundle?.baseFactor,sellingUnitId:snapshot?.sellingUnitId,serialNumbers:body.lines[i].serialNumbers});
+          sellingFactor:snapshot?.sellingFactor??bundle?.baseFactor,sellingUnitId:snapshot?.sellingUnitId,serialNumbers:body.lines[i].serialNumbers,physicalPackIds:effectiveLines[i].physicalPackIds});
       }
       if(loyaltyPrices.length&&customer){
         for(const [index,line] of body.lines.entries()){
@@ -1746,7 +1750,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
         billId,body.sourceLocationId,stockLines);
       if(!g16Context)
         await applyReservationAwareImmediateSale(tx,shopId,actor.id,stockLines);
-      await allocateCanonicalInvoiceSerials(tx,shopId,actor.id,stockLines,false,new Date(inv.rows[0].created_at));
+      await allocateCanonicalInvoiceSerials(tx,shopId,actor.id,stockLines,false,new Date(inv.rows[0].created_at),g16Context);
       // Catalog inserts share the posted invoice transaction: either both commit or neither.
       // An unlisted item never deducts stock; newly remembered products start untracked at zero.
       // Concurrent same-name saves use the existing unique (shop_id,lower(name)) index.

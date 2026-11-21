@@ -15,6 +15,7 @@ export type BundleCheckoutRequest=SellingCheckoutLine&{
   // Exact serial/IMEI selection is retained only on an ordinary product line.
   // Mixed-bundle component expansion does not permit arbitrary serial binding.
   serialNumbers?:string[];
+  physicalPackIds?:string[];
 };
 export type BundleLineAuthority={
   groupId:string;recipeId:string;recipeVersion:string;componentIndex:number;
@@ -26,6 +27,7 @@ export type ExpandedCheckoutLine=SellingCheckoutLine&{
   requiresDelivery?:boolean;
   scaleBarcode?:string;
   serialNumbers?:string[];
+  physicalPackIds?:string[];
 };
 export type BundleCheckoutGroup={
   groupId:string;snapshot:BundleSaleSnapshot;
@@ -43,6 +45,8 @@ export async function expandMixedBundleCheckoutTx(
   const lines:ExpandedCheckoutLine[]=[],groups:BundleCheckoutGroup[]=[];
   if(raw.length<1||raw.length>MAX_BILL_LINES)
     reject('BUNDLE_LINES_INVALID','বিলের লাইনের সংখ্যা সঠিক নয়');
+  if(raw.some(l=>l.physicalPackIds?.length)&&raw.some(l=>l.bundleRecipeId||l.scaleBarcode))
+    reject('SERIAL_PACK_MIXED_BUNDLE_UNSUPPORTED','Sealed packs cannot be combined with bundle recipes or scale checkout');
   for(const line of raw){
     if(!line.bundleRecipeId){
       if(line.bundleQuantity!==undefined||line.bundleRecipeVersion!==undefined)

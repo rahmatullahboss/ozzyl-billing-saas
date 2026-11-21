@@ -12,15 +12,19 @@ function Harness(){
  const [qty,setQty]=useState('2');
  const [factor,setFactor]=useState('1');
  const [mode,setMode]=useState('AVAILABLE');
+ const [pack,setPack]=useState(false);
  return React.createElement('section',null,
   React.createElement('label',null,'Quantity',React.createElement('input',{
    'aria-label':'Test quantity',value:qty,onChange:e=>setQty(e.target.value)})),
    React.createElement('label',null,'Selling factor',React.createElement('input',{
     'aria-label':'Test factor',value:factor,onChange:e=>setFactor(e.target.value)})),
   React.createElement('button',{onClick:()=>{setSelected([]);setMode(mode==='AVAILABLE'?'DELIVERED':'AVAILABLE');}},'Toggle state'),
-  React.createElement(SerialSelection,{shopId:'11111111-1111-4111-8111-111111111111',
+  React.createElement('button',{onClick:()=>{setSelected([]);setPack(x=>!x);}},'Toggle physical pack'),
+   React.createElement(SerialSelection,{shopId:'11111111-1111-4111-8111-111111111111',
    productId:product,invoiceLineId:mode==='DELIVERED'?'33333333-3333-4333-8333-333333333333':undefined,
    quantity:qty,sellingFactor:factor,state:mode,value:selected,onChange:setSelected,
+    sourceLocationId:pack&&mode==='AVAILABLE'?'44444444-4444-4444-8444-444444444444':undefined,
+    packSellingUnitId:pack&&mode==='AVAILABLE'?'55555555-5555-4555-8555-555555555555':undefined,packInvoice:pack&&mode==='DELIVERED',
    label:'Television · Serial / IMEI'}),
   React.createElement('output',{'data-testid':'selected-serials'},JSON.stringify(selected)));
 }

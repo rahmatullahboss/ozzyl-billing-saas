@@ -58,3 +58,48 @@ persistence tests. No real HTTP, PostgreSQL or physical Android acceptance for
 the new sale lifecycle; previous GRN/open/repack certification is prior evidence
 only. No migration registered, no generic role grants introduced. No production
 deployment or live schema operation.
+
+## Continuation on A00 d5d7f987 (supersedes planner-only status)
+
+Implemented original checkout/credit-order pack selection, immutable invoice groups,
+same-transaction stock and serial custody, whole-pack handover and unpaid
+undelivered cancellation. Shared Web/Capacitor React picker supports exact pack
+UUID scan; historical invoice/receipt and tracked order print read original groups.
+Existing GRN/pack-operation candidate bytes unchanged. No competing stock writer.
+Mixed loose/Box/Carton supported; mixed bundle/scale combination fails closed.
+
+Forward-only, UNNUMBERED and NOT ADMITTED candidates, after existing G16/serial
+membership/GRN/operations and B loose custody:
+1. serial_p0_sealed_invoice_groups_UNNUMBERED.sql
+   SHA256 454fe55b81c1c1f6fc3185ff248c60888bdbf67a078c36f600faedc41852ad0a
+2. serial_p0_sealed_sale_custody_UNNUMBERED.sql
+   SHA256 203c5c57fbaaf4706dae44bcd2e302b20f75df4cd47979ba3d095092b337d315
+
+Original restricted invoice/stock source must already exist in the same
+transaction; group pin derives exact box_ids/unit_ids and serial_keys itself.
+App role SELECT only for new metadata, FORCE RLS, immutable UPDATE/DELETE
+trigger; original NOLOGIN poster owns restricted writer. Deferred whole-group
+transition guard and B conservation checks remain. OZZYL_SERIAL_PACK_SALES_ENABLED
+defaults off. A00/B review shared canonical/checkout overlay before admission.
+
+QA: private PG18 g16qa loopback 55981, 87 migration ledger rows. Prior this
+continuation prerequisite tests G16 runtime 36/36, tracked order 13/13, GRN
+11/11, sealed GRN/operation 9/9 and B loose custody 11/11 passed before overlays.
+Combined fixture initially refused already-installed GRN, then staged the
+remaining three prerequisites successfully; neither live DB nor numbered
+migrations touched. Both new overlays installed in private DB.
+Final current candidate: authentic Fastify HTTP 8/8 (13 serial physical GRN,
+picker and UUID scan, wrong kind/factor/nested/duplicate denial with rollback,
+mixed sale and concurrent same-key replay, concurrent competing sale,
+reservation/replay/cancellation, partial and full handover and raw-serial
+split denial; immutable receipt and original allocated picker evidence).
+Focused domain/planner tests 32/32; npm typecheck PASS; git diff --check PASS.
+
+Remaining joint acceptance: delivered-pack return/inspection and reclassification
+with B/D; partial cancellation after previous delivery requires canonical financial
+settlement with B/C/D, not the unpaid wholly undelivered cancel route. Retain
+immutable original invoice group even after independently authorized return.
+Return remains fail-closed; do not loosen the guard to simulate acceptance.
+Physical scanner/label and Android device UAT, independent A00 combined QA and
+admission/deployment outstanding. Release HOLD. A00 owns final integration;
+this branch is a proposed shared-file integration diff, not approval.

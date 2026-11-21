@@ -1,3 +1,4 @@
+import {readOriginalPackInvoiceGroupsTx,sealedPackSalesEnabled} from './commerce/serial-pack-sales.js';
 import {createHash} from 'node:crypto';
 import {allocateCanonicalInvoiceSerials,handoverCanonicalSerials,releaseAllCanonicalInvoiceSerials} from './electronics-serial-canonical.js';
 import type {PoolClient} from 'pg';
@@ -169,7 +170,8 @@ async function invoiceLines(tx:OrderTx,shop:string,id:string){
        FROM invoice_order_partial_return_lines p WHERE p.shop_id=l.shop_id
          AND p.invoice_id=l.invoice_id AND p.invoice_line_id=l.id) AS returned_received_quantity
     FROM invoice_lines l WHERE l.shop_id=$1 AND l.invoice_id=$2 ORDER BY l.line_no`,[shop,id]);
-  return r.rows.map(lineDto);
+  const groups=await readOriginalPackInvoiceGroupsTx(tx,shop,id);
+  return r.rows.map(row=>({...lineDto(row),...(groups.has(row.id)?{sealedPackGroups:groups.get(row.id)}:{})}));
 }
 export async function orderDetail(tx:OrderTx,shop:string,id:string):Promise<TrackedOrderDetailResponse>{
   const invoice=await requiredInvoice(tx,shop,id),lines=await invoiceLines(tx,shop,id);
@@ -210,6 +212,8 @@ export async function orderDetailForActor(actor:ShopActor,id:string):Promise<Tra
       FROM g16_shop_authority WHERE shop_id=$1`,[actor.shopId]);
     if(authority.rows[0]?.mode!=='ACTIVE')return detail;
     if(!authority.rows[0].ready)return {...detail,g16FullReturnLocation:null,g16PartialReturnEnabled:false};
+    const packReturnReady=sealedPackSalesEnabled()&&Boolean((await tx.query<{ready:boolean}>("SELECT to_regclass('public.electronics_serial_pack_return_inspections') IS NOT NULL AS ready")).rows[0]?.ready);
+    const packLines=packReturnReady?detail.order.lineItems.filter(l=>l.sealedPackGroups?.length&&l.sealedPackGroups.length===Number(l.quantity)).map(l=>l.id):[];
     const loc=await tx.query<{id:string;name:string;branchId:string}>(`SELECT loc.id,loc.name,loc.branch_id AS "branchId"
        FROM invoice_lines l JOIN invoices i ON i.shop_id=l.shop_id AND i.id=l.invoice_id
        JOIN inventory_locations loc ON loc.shop_id=l.shop_id AND loc.id=l.source_location_id
@@ -217,7 +221,7 @@ export async function orderDetailForActor(actor:ShopActor,id:string):Promise<Tra
        WHERE l.shop_id=$1 AND l.invoice_id=$2 AND l.requires_delivery AND l.unit_code='PCS'
           AND l.bundle_base_factor IS NULL AND l.scale_base_units IS NULL
           AND loc.active AND loc.kind='SALEABLE' AND loc.branch_id=i.issue_branch_id AND p.active AND p.track_stock AND p.unit_code='PCS'
-          AND ((NOT EXISTS(SELECT 1 FROM electronics_product_profiles x WHERE x.shop_id=p.shop_id AND x.product_id=p.id AND x.serial_tracking_enabled)
+          AND (l.id=ANY($3::uuid[]) OR (NOT EXISTS(SELECT 1 FROM electronics_product_profiles x WHERE x.shop_id=p.shop_id AND x.product_id=p.id AND x.serial_tracking_enabled)
              AND NOT EXISTS(SELECT 1 FROM electronics_serial_units x WHERE x.shop_id=p.shop_id AND x.product_id=p.id))
              ${authority.rows[0].serialReady&&process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED==='1'? `OR (
                COALESCE(l.selling_factor,1)=1 AND l.quantity<=500
@@ -231,8 +235,8 @@ export async function orderDetailForActor(actor:ShopActor,id:string):Promise<Tra
           AND NOT EXISTS(SELECT 1 FROM pharmacy_product_controls x WHERE x.shop_id=p.shop_id AND x.product_id=p.id)
           AND NOT EXISTS(SELECT 1 FROM product_pack_allocations x WHERE x.shop_id=p.shop_id AND x.product_id=p.id)
        GROUP BY loc.id,loc.name,loc.branch_id
-       HAVING count(*)=(SELECT count(*) FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2)`,[actor.shopId,id]);
-    return {...detail,g16FullReturnLocation:loc.rows.length===1?loc.rows[0]:null,g16PartialReturnEnabled:authority.rows[0].partialReady&&loc.rows.length===1};
+       HAVING count(*)=(SELECT count(*) FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2)`,[actor.shopId,id,packLines]);
+    return {...detail,g16FullReturnLocation:loc.rows.length===1?loc.rows[0]:null,g16PartialReturnEnabled:authority.rows[0].partialReady&&loc.rows.length===1&&!packLines.length&&!(await tx.query<{special:boolean}>(`SELECT EXISTS(SELECT 1 FROM invoice_lines l WHERE l.shop_id=$1 AND l.invoice_id=$2 AND (EXISTS(SELECT 1 FROM electronics_product_profiles x WHERE x.shop_id=l.shop_id AND x.product_id=l.product_id AND x.serial_tracking_enabled) OR EXISTS(SELECT 1 FROM electronics_serial_units x WHERE x.shop_id=l.shop_id AND x.product_id=l.product_id))) AS special`,[actor.shopId,id])).rows[0]?.special};
   });
 }
 async function appendPayment(tx:OrderTx,shop:string,invoice:string,actor:string,
@@ -276,7 +280,8 @@ async function appendHandover(
     result.items.map(record=>({
       invoiceLineId:record.invoiceLineId,handoverLineId:record.handoverLineId,
       quantity:record.quantity,
-      serialNumbers:body.items.find(item=>item.invoiceLineId===record.invoiceLineId)?.serialNumbers
+      serialNumbers:body.items.find(item=>item.invoiceLineId===record.invoiceLineId)?.serialNumbers,
+      physicalPackIds:body.items.find(item=>item.invoiceLineId===record.invoiceLineId)?.physicalPackIds
     })),body.handedOverOn);
   if(result.replayed||result.invoiceId!==invoiceId||result.handoverId!==handId||result.items.length!==body.items.length)
     orderFail('HANDOVER_INTEGRITY','হস্তান্তরের তথ্য মিলছে না',409);
@@ -351,7 +356,7 @@ export async function createOrder(tx:OrderTx,shop:string,actor:string,
      bundle.snapshot.bundleQuantity,bundle.snapshot.unitPriceMinor,
      bundle.snapshot.totalMinor,JSON.stringify(bundle.snapshot)]);
   const immediateLines:TrackedOrderHandoverInput['items']=[];
-  const serialLines:Array<{invoiceLineId:string;productId?:string;quantity:string;serialNumbers?:string[]}>=[];
+  const serialLines:Array<{invoiceLineId:string;productId?:string;quantity:string;serialNumbers?:string[];physicalPackIds?:string[]}>=[];
   for(let i=0;i<computed.lines.length;i++){
     const l=computed.lines[i],input=effectiveLines[i],snapshot=pricedLines[i].sellingSnapshot;
     const bundle=input.bundleAuthority,scale=scaleVerified[i];
@@ -390,14 +395,14 @@ export async function createOrder(tx:OrderTx,shop:string,actor:string,
       'INSERT INTO invoice_lines(shop_id,invoice_id,line_no,description,quantity,unit_price_minor,total_minor,product_id,requires_delivery,unit_code) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,COALESCE((SELECT unit_code FROM catalog_products WHERE shop_id=$1 AND id=$8),\'PCS\')) RETURNING id',
       [shop,id,i+1,l.description,l.quantity,l.unitPriceMinor,l.lineTotalMinor,input.productId??null,input.requiresDelivery??true]);
     serialLines.push({invoiceLineId:saved.rows[0].id,productId:input.productId,
-      quantity:l.quantity,serialNumbers:input.serialNumbers});
+      quantity:l.quantity,serialNumbers:input.serialNumbers,physicalPackIds:input.physicalPackIds});
     if(input.requiresDelivery||bundle||scale) immediateLines.push({invoiceLineId:saved.rows[0].id,
-      quantity:l.quantity,serialNumbers:input.serialNumbers});
+      quantity:l.quantity,serialNumbers:input.serialNumbers,physicalPackIds:input.physicalPackIds});
   }
   // Agent 02 alone writes catalog and invoice-line reservations, in this transaction.
   const reservation=await stock.reserveTrackedOrderStock(tx,shop,id,g16);
   if(reservation.invoiceId!==id)orderFail('STOCK_RESERVATION_MISMATCH','রিজার্ভ ইনভয়েস মিলছে না',409);
-  await allocateCanonicalInvoiceSerials(tx,shop,actor,serialLines,true,new Date());
+  await allocateCanonicalInvoiceSerials(tx,shop,actor,serialLines,true,new Date(),g16);
   for(const pay of body.initialPayments)await appendPayment(tx,shop,id,actor,pay,principal);
   // Preserve STOCK-02's unpaid-at-reservation invariant. The original cash
   // and invoice balance are committed together only after all reservations.

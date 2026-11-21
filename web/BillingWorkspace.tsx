@@ -23,7 +23,7 @@ import {useLanguage} from './i18n.js';
 import {G11CouponCheckoutField,type G11CheckoutLine,type G11CheckoutQuote} from './G11CouponCheckoutField.js';
 import {G11LoyaltyCheckoutField} from './G11LoyaltyCheckoutField.js';
 
-export type BillingRow={id:string;description:string;quantity:string;price:string;productId?:string;saveToCatalog?:boolean;sellingUnitId?:string;sellingUnitQuoteVerified?:boolean;priceTier?:'RETAIL'|'WHOLESALE';bundleRecipeId?:string;bundleRecipeVersion?:string;bundleQuantity?:string;bundleQuoteVerified?:boolean;scaleBarcode?:string;scaleQuoteVerified?:boolean;serialNumbers?:string[]};
+export type BillingRow={id:string;description:string;quantity:string;price:string;productId?:string;saveToCatalog?:boolean;sellingUnitId?:string;sellingUnitQuoteVerified?:boolean;priceTier?:'RETAIL'|'WHOLESALE';bundleRecipeId?:string;bundleRecipeVersion?:string;bundleQuantity?:string;bundleQuoteVerified?:boolean;scaleBarcode?:string;scaleQuoteVerified?:boolean;serialNumbers?:string[];physicalPackIds?:string[]};
 
 export type BillingWorkspaceProps={
   shopId:string;
@@ -69,7 +69,7 @@ export type BillingWorkspaceProps={
   /** A00 wires this after server-authorized quote/checkout ships. */
   onChooseSellingUnit?:(rowId:string,unitId:string)=>void;
   onChooseUnitTier?:(rowId:string,tier:'RETAIL'|'WHOLESALE')=>void;
-  onSerialNumbersChange:(rowId:string,serialNumbers:string[])=>void;
+  onSerialNumbersChange:(rowId:string,serialNumbers:string[],pack?:boolean)=>void;
   canSaveCatalog:boolean;
   onToggleCatalogSave:(rowId:string,checked:boolean)=>void;
   onAddRow:()=>void;
@@ -184,8 +184,9 @@ function BillingItem({row,index,count,locked,products,shopId,sourceLocationId,on
       title={t('bill.removeItem')} onClick={()=>onRemoveRow(row.id)}><Trash2 size={16}/></button>
     {serialUiEnabled&&row.productId&&<SerialSelection shopId={shopId} productId={row.productId} sourceLocationId={sourceLocationId}
       quantity={row.quantity} sellingFactor={row.sellingUnitId?(selected?.baseUnitsPerUnit??'0'):'1'}
-      value={row.serialNumbers??[]}
-      onChange={serials=>onSerialNumbersChange(row.id,serials)} disabled={locked}/>}
+      packSellingUnitId={sourceLocationId&&selected&&['BOX','CARTON'].includes(selected.code)?selected.id:undefined}
+      value={sourceLocationId&&selected&&['BOX','CARTON'].includes(selected.code)?row.physicalPackIds??[]:row.serialNumbers??[]}
+      onChange={serials=>onSerialNumbersChange(row.id,serials,Boolean(sourceLocationId&&selected&&['BOX','CARTON'].includes(selected.code)))} disabled={locked}/>}
   </div>;
 }
 

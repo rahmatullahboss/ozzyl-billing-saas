@@ -123,7 +123,7 @@ export async function captureSerialsInReceipt(
 export async function allocateSaleSerials(
  tx:Tx,shopId:string,productId:string,invoiceLineId:string,quantity:string,
  serials:readonly string[],actorId:string,trackedDelivery:boolean,
- saleAt:Date
+ saleAt:Date,allowPinnedPack=false
 ):Promise<string[]>{
  const cfg=await profile(tx,shopId,productId);
  if(!cfg?.serial_tracking_enabled){
@@ -146,7 +146,10 @@ export async function allocateSaleSerials(
     ? `AND NOT EXISTS(
         SELECT 1 FROM electronics_serial_pack_memberships m
         WHERE m.shop_id=electronics_serial_units.shop_id
-          AND m.unit_id=electronics_serial_units.id AND m.box_id IS NOT NULL)`
+          AND m.unit_id=electronics_serial_units.id AND m.box_id IS NOT NULL
+          ${allowPinnedPack?`AND NOT EXISTS(SELECT 1 FROM electronics_serial_pack_invoice_groups g
+            WHERE g.shop_id=m.shop_id AND g.invoice_line_id=$5 AND g.product_id=m.product_id
+              AND g.location_id=m.location_id AND m.unit_id=ANY(g.unit_ids) AND m.box_id=ANY(g.box_ids))`:''})`
     : '';
  const ids:string[]=[];
  for(const serial of list){
