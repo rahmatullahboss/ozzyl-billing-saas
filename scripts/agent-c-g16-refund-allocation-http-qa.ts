@@ -147,5 +147,38 @@ try{
  assert.equal((await db.query("SELECT has_table_privilege('ozzyl_app','g16_refund_payment_allocations','INSERT,UPDATE,DELETE') AS allowed")).rows[0].allowed,false);
  console.log('PASS original payment allocation, exact partial/terminal amounts, cross-branch, no duplicate, rejected foreign and excess; physical payout separate');
  console.log('PASS owner read history, exact paid cancellation and prior unlinked refund remains unknown');
- console.log('AGENT_C_REFUND_ALLOCATION_HTTP 6/6 PASS');
+ // Real competing original collection, independently confirmed physical payout,
+ // and close against one shift. Each successful event must be included exactly
+ // once in the immutable closing snapshot, no matter which request wins.
+ const competingShift=ok(await send('/cash-shifts/open',{openingFloatMinor:'500',branchId:otherBranch})).shiftId;
+ const competing=ok(await send('/orders',{sourceLocationId:location,customer:{name:'Concurrent settlement QA',phone:'01712345678'},
+ lines:[{description:'Synthetic PCS',quantity:'2',unitPriceMinor:100,productId:product,requiresDelivery:true}],
+ handoverMethod:'PICKUP_LATER',expectedDeliveryOn:today,initialPayments:[{amountMinor:100,method:'CASH',receivedOn:today,branchId:otherBranch,cashShiftId:competingShift}]}));
+ const competingId=competing.order.invoiceId;
+ const refunded=ok(await send('/orders/'+competingId+'/returns',{...cashReturn,cashShiftId:competingShift,items:[{invoiceLineId:competing.order.lineItems[0].id,quantity:'1',receivedQuantity:'0',inspected:false,restockable:false}],refundPaymentAllocations:[{paymentId:competing.payments[0].id,amountMinor:100}]}));
+ const collect={amountMinor:100,method:'CASH',receivedOn:today,branchId:otherBranch,cashShiftId:competingShift};
+ const payoutBody={refundRecordId:refunded.refundId,amountMinor:'100',confirmed:true,reason:'Concurrent physical refund',reference:'QA physical refund'};
+ const collectionKey=randomUUID(),payoutKey=randomUUID(),closeKey=randomUUID();
+ const [collectResult,payoutResult,closeResult]=await Promise.all([
+  send('/orders/'+competingId+'/payments',collect,collectionKey),
+  send('/cash-shifts/'+competingShift+'/refund-payouts',payoutBody,payoutKey),
+  send('/cash-shifts/'+competingShift+'/close',{countedCashMinor:'600',closingNote:'Concurrent close QA'},closeKey)
+ ]);
+ const isSuccess=(r:{statusCode:number})=>r.statusCode>=200&&r.statusCode<300;
+ for(const r of [collectResult,payoutResult,closeResult])assert.ok(isSuccess(r)||[403,409,422].includes(r.statusCode),r.body);
+ const actual=600+(isSuccess(collectResult)?100:0)-(isSuccess(payoutResult)?100:0);
+ const finalClose=isSuccess(closeResult)?ok(closeResult):ok(await send('/cash-shifts/'+competingShift+'/close',{countedCashMinor:String(actual),closingNote:'Reconciled QA close'}));
+ assert.equal(finalClose.expectedCashMinor,String(actual));
+ const identity=(await db.query("SELECT count(*) FILTER(WHERE event_kind='CASH_COLLECTION')::int collections,count(*) FILTER(WHERE event_kind='CASH_REFUND')::int payouts FROM cash_drawer_events WHERE shop_id=$1 AND shift_id=$2",[shop,competingShift])).rows[0];
+ assert.equal(identity.collections,isSuccess(collectResult)?2:1);
+ assert.equal(identity.payouts,isSuccess(payoutResult)?1:0);
+ const end=ok(await send('/orders/'+competingId));
+ assert.equal(end.order.dueMinor,isSuccess(collectResult)?0:100);
+ assert.equal(end.g16RefundAllocation.history.length,1);
+ const denied=await send('/orders/'+competingId+'/payments',collect);
+ assert.ok(!isSuccess(denied),denied.body);
+ const latePayout=await send('/cash-shifts/'+competingShift+'/refund-payouts',payoutBody);
+ assert.ok(!isSuccess(latePayout),latePayout.body);
+ console.log('PASS concurrent collection, physical payout and close: exact committed ledger, closed shift denial and no duplicate allocation');
+ console.log('AGENT_C_REFUND_ALLOCATION_HTTP 7/7 PASS');
 }finally{if(app)await app.close();await db.end();}

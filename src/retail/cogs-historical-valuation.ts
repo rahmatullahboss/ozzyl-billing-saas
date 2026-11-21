@@ -14,7 +14,13 @@ type HistoryRow={
 };
 type Opening={id:string;physical:string;asset:string;recorded:Date|string};
 const UNSIGNED=/^(0|[1-9]\d*)$/,SIGNED=/^(0|-?[1-9]\d*)$/;
-const millis=(x:Date|string)=>new Date(x).getTime();
+const micros=(x:Date|string)=>{
+ const ms=new Date(x).getTime();
+ if(!Number.isFinite(ms))return NaN;
+ const fraction=typeof x==='string'?/\.(\d{1,6})Z$/.exec(x)?.[1]:undefined;
+ const value=ms*1000+(fraction?Number(fraction.padEnd(6,'0').slice(3)):0);
+ return Number.isSafeInteger(value)?value:NaN;
+};
 const exact=(s:string|null)=>s!==null&&UNSIGNED.test(s)?BigInt(s):null;
 type State={physical:bigint;asset:bigint;unknown:bigint;version:bigint|null};
 const result=(status:string,state:State|null,reason:string|null)=>({
@@ -25,7 +31,7 @@ const result=(status:string,state:State|null,reason:string|null)=>({
  valuationVersion:state?.version?.toString()??null
 });
 export function reconcileHistoricalValuation(opening:Opening|null,rows:readonly HistoryRow[],cutoff:Date|string){
- const at=millis(cutoff),anchor=opening?millis(opening.recorded):-Infinity;
+ const at=micros(cutoff),anchor=opening?micros(opening.recorded):-Infinity;
  if(!Number.isFinite(at)||opening&&(!Number.isFinite(anchor)||anchor>=at))return result('UNKNOWN',null,'INVALID_TIME');
  let state:State|null=null;
  if(opening){
@@ -35,10 +41,10 @@ export function reconcileHistoricalValuation(opening:Opening|null,rows:readonly 
  }
  // A movement before the cutoff with missing sidecar, or a transaction whose
  // two recorded times straddle a cutoff/approved opening, cannot be guessed.
- const relevant=rows.filter(r=>Math.max(millis(r.occurred),r.recorded?millis(r.recorded):-Infinity)>=anchor);
- if(relevant.some(r=>!Number.isFinite(millis(r.occurred))||r.recorded===null||
-    !Number.isFinite(millis(r.recorded))||millis(r.occurred)>=at||millis(r.recorded)>=at||
-    (opening&&(millis(r.occurred)<anchor)!==(millis(r.recorded)<anchor))))
+ const relevant=rows.filter(r=>Math.max(micros(r.occurred),r.recorded?micros(r.recorded):-Infinity)>=anchor);
+ if(relevant.some(r=>!Number.isFinite(micros(r.occurred))||r.recorded===null||
+    !Number.isFinite(micros(r.recorded))||micros(r.occurred)>=at||micros(r.recorded)>=at||
+    (opening&&(micros(r.occurred)<anchor)!==(micros(r.recorded)<anchor))))
    return result('UNKNOWN',null,'MISSING_OR_AMBIGUOUS_MOVEMENT_TIME');
  const sorted=[...relevant].sort((a,b)=>{
    const av=exact(a.version),bv=exact(b.version);
@@ -83,9 +89,9 @@ export function reconcileHistoricalValuation(opening:Opening|null,rows:readonly 
 
 export async function loadHistoricalProductValuation(tx:PoolClient,shopId:string,productId:string,through:string){
  validateFinancePeriod(through,through);
- const meta=(await tx.query<{name:string;unit_code:string;cutoff:Date;future:boolean;completeDay:boolean;created_at:Date;stock_on_hand:string}>(`
-  SELECT name,unit_code,created_at,stock_on_hand::text,
-    LEAST(($3::date+1)::timestamp AT TIME ZONE 'Asia/Dhaka',transaction_timestamp()) AS cutoff,
+ const meta=(await tx.query<{name:string;unit_code:string;cutoff:string;future:boolean;completeDay:boolean;created_at:string;stock_on_hand:string}>(`
+  SELECT name,unit_code,to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,stock_on_hand::text,
+    to_char(LEAST(($3::date+1)::timestamp AT TIME ZONE 'Asia/Dhaka',transaction_timestamp()) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cutoff,
     $3::date>(transaction_timestamp() AT TIME ZONE 'Asia/Dhaka')::date AS future,
     $3::date<(transaction_timestamp() AT TIME ZONE 'Asia/Dhaka')::date AS "completeDay"
   FROM catalog_products WHERE shop_id=$1 AND id=$2
@@ -93,14 +99,14 @@ export async function loadHistoricalProductValuation(tx:PoolClient,shopId:string
  if(!meta)return null;
  if(meta.future)throw Error('COGS_HISTORICAL_FUTURE_DATE');
  const basis={shopId,productId,productName:meta.name,unitCode:meta.unit_code,through,
-  cutoff:meta.cutoff.toISOString(),completeDay:meta.completeDay,scope:'SHOP_GLOBAL_PRODUCT' as const,
+  cutoff:meta.cutoff,completeDay:meta.completeDay,scope:'SHOP_GLOBAL_PRODUCT' as const,
   basis:'ORIGINAL_RECORDED_MOVEMENT_AND_APPROVED_OPENING' as const,branchAllocationVerified:false as const};
- if(meta.created_at>=meta.cutoff)return {...basis,...result('UNKNOWN',null,'PRODUCT_NOT_RECORDED_BY_CUTOFF')};
- const opening=(await tx.query<Opening>(`SELECT id,physical_base::text AS physical,approved_asset_minor::text AS asset,recorded_at AS recorded
+ if(micros(meta.created_at)>=micros(meta.cutoff))return {...basis,...result('UNKNOWN',null,'PRODUCT_NOT_RECORDED_BY_CUTOFF')};
+ const opening=(await tx.query<Opening>(`SELECT id,physical_base::text AS physical,approved_asset_minor::text AS asset,to_char(recorded_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS recorded
   FROM cogs_opening_evidence WHERE shop_id=$1 AND product_id=$2 AND recorded_at<$3`,[shopId,productId,meta.cutoff])).rows[0]??null;
  // Only post-anchor movements and boundary-straddling rows are necessary.
  const rows=await tx.query<HistoryRow>(`
- SELECT m.id,m.kind,m.created_at AS occurred,e.recorded_at AS recorded,
+ SELECT m.id,m.kind,to_char(m.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS occurred,to_char(e.recorded_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS recorded,
    m.before_pieces::text AS before,m.after_pieces::text AS after,m.delta_pieces::text AS delta,
    e.valuation_version::text AS version,e.on_hand_before::text AS "evidenceBefore",e.on_hand_after::text AS "evidenceAfter",
    e.physical_base::text AS "evidenceDelta",e.asset_before::text AS "assetBefore",e.asset_after::text AS "assetAfter",
@@ -142,4 +148,42 @@ export async function loadHistoricalProductValuation(tx:PoolClient,shopId:string
  if(!meta.completeDay&&value.physicalBase!==null&&value.physicalBase!==meta.stock_on_hand)
    value=result('UNKNOWN',null,'CURRENT_STOCK_RECONCILIATION_FAILED');
  return {...basis,...value,movementCount:rows.rows.length,openingEvidenceId:opening?.id??null};
+}
+
+/** Explicit bounded shop-wide scan. Include inactive tracked products and any
+ * product with original stock evidence. Never sum quantities in mixed units or
+ * multiply shop-wide WAC by current branch quantities. */
+export async function loadHistoricalShopValuation(tx:PoolClient,shopId:string,through:string){
+ validateFinancePeriod(through,through);
+ const cap=50;
+ const meta=(await tx.query<{cutoff:string;future:boolean;completeDay:boolean}>(`
+ SELECT to_char(LEAST(($1::date+1)::timestamp AT TIME ZONE 'Asia/Dhaka',transaction_timestamp()) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cutoff,
+ $1::date>(transaction_timestamp() AT TIME ZONE 'Asia/Dhaka')::date AS future,
+ $1::date<(transaction_timestamp() AT TIME ZONE 'Asia/Dhaka')::date AS "completeDay"
+ `,[through])).rows[0];
+ if(meta.future)throw Error('COGS_HISTORICAL_FUTURE_DATE');
+ const args=[shopId,meta.cutoff];
+ const cohort=`FROM catalog_products p WHERE p.shop_id=$1 AND p.created_at<$2 AND (
+ p.track_stock OR p.stock_on_hand<>0 OR
+ EXISTS(SELECT 1 FROM stock_movements m WHERE m.shop_id=p.shop_id AND m.product_id=p.id AND m.created_at<$2) OR
+ EXISTS(SELECT 1 FROM cogs_opening_evidence o WHERE o.shop_id=p.shop_id AND o.product_id=p.id AND o.recorded_at<$2)
+ )`;
+ const count=(await tx.query<{n:string}>('SELECT count(*)::text n '+cohort,args)).rows[0].n;
+ const basis={shopId,through,cutoff:meta.cutoff,completeDay:meta.completeDay,
+   scope:'SHOP_GLOBAL_TRACKED_COHORT' as const,branchAllocationVerified:false as const,
+   estimatedHistoricTrackingState:false as const,totalProducts:count,scanLimit:cap};
+ if(BigInt(count)>BigInt(cap))return {...basis,state:'TOO_LARGE' as const,knownProducts:null,unknownProducts:null,
+  verifiedOnlyAssetMinor:null,exactAssetMinor:null,products:[]};
+ const ids=(await tx.query<{id:string}>('SELECT p.id '+cohort+' ORDER BY p.id LIMIT '+cap,args)).rows;
+ if(BigInt(ids.length)!==BigInt(count))throw Error('COGS_HISTORICAL_COHORT_DRIFT');
+ const products=[];let known=0,subtotal=0n;
+ for(const {id} of ids){
+  const value=await loadHistoricalProductValuation(tx,shopId,id,through);
+  if(!value||value.cutoff!==basis.cutoff)throw Error('COGS_HISTORICAL_COHORT_DRIFT');
+  if(value.exactAssetMinor!==null){known++;subtotal+=BigInt(value.exactAssetMinor);}
+  products.push(value);
+ }
+ const unknown=ids.length-known;
+ return {...basis,state:'COMPLETE_SCAN' as const,knownProducts:known,unknownProducts:unknown,
+  verifiedOnlyAssetMinor:subtotal.toString(),exactAssetMinor:unknown===0?subtotal.toString():null,products};
 }

@@ -22,7 +22,7 @@ type TransferDetail={transfer:{id:string;status:string;revision:string;reason:st
   lines:Line[];events:{id:string;action:string;createdAt:string;detail:unknown}[]};
 type Stock={productId:string;productName:string;physicalBase:string;reservedBase:string;availableBase:string};
 type HistoricalDueBucket={knownDueMinor:string;knownInvoices:string;unknownInvoices:string;unknownOriginalMinor:string;exactDueMinor:string|null};
-type HistoricalDueSnapshot={branch:HistoricalDueBucket;attributed:HistoricalDueBucket;unattributed:HistoricalDueBucket;shop:HistoricalDueBucket};
+type HistoricalDueSnapshot={cutoffAt?:string;completeDay?:boolean;branch:HistoricalDueBucket;attributed:HistoricalDueBucket;unattributed:HistoricalDueBucket;shop:HistoricalDueBucket};
 type FinancePeriodReport={historicalDue?:{opening:HistoricalDueSnapshot;closing:HistoricalDueSnapshot};branchId:string;from:string;to:string;events:{kind:string;
   branch:{count:string;minor:string};shop:{count:string;minor:string};unattributed:{count:string;minor:string}}[]};
 const financeEventLabels:Record<string,string>={
@@ -68,24 +68,48 @@ async function requestJson<T>(shopId:string,path:string,method='GET',body?:unkno
 type HistoricalProductValuation={productId:string;productName:string;unitCode:string;through:string;cutoff:string;completeDay:boolean;
   scope:'SHOP_GLOBAL_PRODUCT';status:'KNOWN'|'UNKNOWN';reason:string|null;physicalBase:string|null;
   unknownBase:string|null;exactAssetMinor:string|null};
-function HistoricalProductValuationPanel({shopId,products,through}:{shopId:string;products:readonly Product[];through:string}){
+type HistoricalShopValuation={state:'COMPLETE_SCAN'|'TOO_LARGE';totalProducts:string;scanLimit:number;knownProducts:number|null;unknownProducts:number|null;verifiedOnlyAssetMinor:string|null;exactAssetMinor:string|null;products:HistoricalProductValuation[]};
+const assetMoney=(minor:string)=>'৳'+(BigInt(minor)/100n).toString()+'.'+(BigInt(minor)%100n).toString().padStart(2,'0');
+type HistoricalBranchValue={status:'UNKNOWN'|'WHOLE_POOL'|'SPLIT_POOL';reason:string|null;branchPhysicalBase:string|null;branchReservedBase:string|null;unlocatedPhysicalBase:string|null;exactAssetMinor:string|null;indicativeShare:{numeratorMinor:string;denominator:string}|null};
+function HistoricalProductValuationPanel({shopId,products,through,branchId}:{shopId:string;products:readonly Product[];through:string;branchId:string}){
   const [productId,setProductId]=useState(''),[report,setReport]=useState<HistoricalProductValuation|null>(null);
   const [error,setError]=useState(''),[busy,setBusy]=useState(false);
+  const [branchValue,setBranchValue]=useState<HistoricalBranchValue|null>(null),[branchError,setBranchError]=useState('');
+  const [cohort,setCohort]=useState<HistoricalShopValuation|null>(null),[cohortBusy,setCohortBusy]=useState(false),[cohortError,setCohortError]=useState('');
+  async function loadCohort(){
+    if(cohortBusy)return;setCohortBusy(true);setCohort(null);setCohortError('');
+    try{setCohort(await requestJson<HistoricalShopValuation>(shopId,'/retail/cogs/historical-shop-valuation?'+new URLSearchParams({through})));}
+    catch(e){setCohortError((e as Error).message);}
+    finally{setCohortBusy(false);}
+  }
   const pending=useRef(0);
   async function load(){
     if(!productId||busy)return;
-    const revision=++pending.current;setBusy(true);setReport(null);setError('');
+    const revision=++pending.current;setBusy(true);setReport(null);setError('');setBranchValue(null);setBranchError('');
     try{
       const q=new URLSearchParams({productId,through});
       const r=await requestJson<HistoricalProductValuation>(shopId,'/retail/cogs/historical-valuation?'+q);
       if(revision===pending.current)setReport(r);
+      try{
+        const b=await requestJson<HistoricalBranchValue>(shopId,'/retail/cogs/historical-branch-valuation?'+new URLSearchParams({productId,through,branchId}));
+        if(revision===pending.current)setBranchValue(b);
+      }catch(e){if(revision===pending.current)setBranchError((e as Error).message);}
     }catch(e){if(revision===pending.current)setError((e as Error).message);}
     finally{if(revision===pending.current)setBusy(false);}
   }
   return <div className="g16-panel">
     <h3>ঐতিহাসিক মজুত মূল্য — দোকানের সম্পূর্ণ পণ্য, শাখা নয়</h3>
     <p>{through} পর্যন্ত মূল stock ও approved COGS evidence।</p>
-    <label>পণ্য<select value={productId} onChange={e=>{pending.current++;setBusy(false);setReport(null);setError('');setProductId(e.target.value);}}>
+    <button className="secondary" type="button" disabled={cohortBusy} onClick={()=>void loadCohort()}>{cohortBusy?'যাচাই হচ্ছে…':'দোকানের মজুত মূল্য একত্রে যাচাই করুন'}</button>
+    {cohortError&&<p role="alert">{cohortError}</p>}
+    {cohort?.state==='TOO_LARGE'&&<p role="status">{cohort.totalProducts} পণ্য — একবারে যাচাই সীমা {cohort.scanLimit}; অসম্পূর্ণ যোগফল দেখানো হয়নি।</p>}
+    {cohort?.state==='COMPLETE_SCAN'&&<div role="status">
+      <p>যাচাইকৃত {cohort.knownProducts}, অজানা {cohort.unknownProducts} / {cohort.totalProducts} পণ্য।</p>
+      <p>যাচাইকৃত অংশ: {assetMoney(cohort.verifiedOnlyAssetMinor!)} · সম্পূর্ণ মূল্য: {cohort.exactAssetMinor===null?'অজানা':assetMoney(cohort.exactAssetMinor)}</p>
+      {cohort.products.filter(p=>p.exactAssetMinor===null).map(p=><p key={p.productId}>{p.productName}: {p.reason}</p>)}
+      <small>বর্তমান tracked বা ঐতিহাসিক stock evidence-যুক্ত পণ্যের হিসাব; branch allocation নয়।</small>
+    </div>}
+    <label>পণ্য<select aria-label="Historical valuation product" value={productId} onChange={e=>{pending.current++;setBusy(false);setReport(null);setError('');setBranchValue(null);setBranchError('');setProductId(e.target.value);}}>
       <option value="">পণ্য নির্বাচন করুন</option>{products.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
     </select></label>
     <button className="secondary" type="button" disabled={!productId||busy} onClick={()=>void load()}>{busy?'যাচাই হচ্ছে…':'মজুত মূল্য যাচাই করুন'}</button>
@@ -95,6 +119,14 @@ function HistoricalProductValuationPanel({shopId,products,through}:{shopId:strin
       {report.physicalBase!==null&&<p>Global physical base: {report.physicalBase} ({report.unitCode})</p>}
       <p>{report.exactAssetMinor!==null?'যাচাইকৃত মজুত মূল্য ৳'+(BigInt(report.exactAssetMinor)/100n).toString()+'.'+(BigInt(report.exactAssetMinor)%100n).toString().padStart(2,'0'):'মজুত মূল্য অজানা: '+(report.reason??'UNKNOWN')}</p>
       <small>শাখাভিত্তিক asset allocation, বর্তমান বাজারদর বা audited net profit নয়।</small>
+      {branchError&&<p role="alert">{branchError}</p>}
+      {branchValue&&<div aria-label="Historical location valuation">
+        <h4>রেকর্ডেড লোকেশন — নির্বাচিত শাখা</h4>
+        {branchValue.branchPhysicalBase!==null&&<p>মজুত {branchValue.branchPhysicalBase} · Reserved {branchValue.branchReservedBase} · লোকেশন অমিল {branchValue.unlocatedPhysicalBase}</p>}
+        <p>{branchValue.exactAssetMinor!==null?'সম্পূর্ণ cost pool-এর অংশ: '+assetMoney(branchValue.exactAssetMinor):'শাখার প্রকৃত cost pool অজানা: '+branchValue.reason}</p>
+        {branchValue.indicativeShare&&<p>দোকানের WAC অনুযায়ী আনুপাতিক নির্দেশক (posted cost নয়): {branchValue.indicativeShare.numeratorMinor} / {branchValue.indicativeShare.denominator} minor units</p>}
+        <small>বর্তমান নিবন্ধিত শাখা-লোকেশন mapping; ঐতিহাসিক শাখা পরিচয় বা আলাদা branch cost ledger প্রমাণিত নয়।</small>
+      </div>}
     </div>}
   </div>;
 }
@@ -474,11 +506,11 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
           <h3>ঐতিহাসিক বকেয়া — রেকর্ডের সময় অনুযায়ী</h3>
           <table aria-label="Historical recorded receivables" style={{width:'100%',textAlign:'left'}}>
             <thead><tr><th>সময়</th><th>এই শাখা</th><th>শাখা অজ্ঞাত</th><th>সম্পূর্ণ দোকান</th></tr></thead>
-            <tbody>{(['opening','closing'] as const).map(k=><tr key={k}><th>{k==='opening'?'শুরুর দিনের আগে':'শেষ দিনের শেষে'}</th>
+            <tbody>{(['opening','closing'] as const).map(k=><tr key={k}><th>{report.financePeriod!.historicalDue![k].completeDay===false?'বর্তমান রেকর্ড পর্যন্ত':k==='opening'?'শুরুর দিনের আগে':'শেষ দিনের শেষে'}</th>
               {(['branch','unattributed','shop'] as const).map(scope=>{const d=report.financePeriod!.historicalDue![k][scope];return <td key={scope}>{d.exactDueMinor===null?<><span>যাচাইকৃত অংশ {money(d.knownDueMinor)}</span><small> · অজানা {d.unknownInvoices} বিল (সম্পূর্ণ বকেয়া অজানা)</small></>:money(d.exactDueMinor)}</td>;})}
             </tr>)}</tbody>
           </table>
-          <p className="g16-muted">রেকর্ডেড সময় অনুযায়ী দিনশেষের হিসাব; backdated collection-এর ব্যবসায়িক তারিখ নয়। ভবিষ্যতের লেনদেনের পূর্বাভাস নয়। সময় অজ্ঞাত বা অসঙ্গত বিলের সম্পূর্ণ বকেয়া দেখানো হয় না।</p>
+          <p className="g16-muted">রেকর্ডেড সময় অনুযায়ী দিনশেষ অথবা বর্তমান snapshot পর্যন্ত হিসাব; backdated collection-এর ব্যবসায়িক তারিখ নয়। ভবিষ্যতের লেনদেনের পূর্বাভাস নয়। সময় অজ্ঞাত বা অসঙ্গত বিলের সম্পূর্ণ বকেয়া দেখানো হয় না।</p>
         </section>}
         <p className="g16-muted">বিলের ইস্যু, বাতিল, রিটার্ন, আদায় ও প্রকৃত ড্রয়ার লেনদেন আলাদা তারিখের ঘটনা। এগুলো যোগ করে লাভ বা নগদ ব্যালেন্স গণনা করবেন না। ম্যানুয়াল ব্যাংক রেকর্ড যাচাইকৃত settlement নয়।</p>
       </div>}
@@ -501,6 +533,7 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
         <p className="g16-muted">ইস্যু তারিখ অনুযায়ী বিল বাছাই; রিটার্ন বর্তমান snapshot পর্যন্ত। শুধু যাচাইকৃত পৃষ্ঠার subtotal, পূর্ণ সময়ের লাভ বা net profit নয়।</p>
       </>}
     </section>}
+    {owner&&selectedBranch&&financeRange&&<HistoricalProductValuationPanel key={shopId+':'+selectedBranch+':'+financeRange.to} shopId={shopId} products={products} through={financeRange.to} branchId={selectedBranch}/>}
     {report&&<section className="g16-panel">
       <h2>শাখাভিত্তিক সারাংশ (বর্তমান অবস্থা / সব সময়)</h2>
       <div className="g16-summary">{report.stockByKind.map(s=><div key={s.kind}><strong>{s.kind}</strong>

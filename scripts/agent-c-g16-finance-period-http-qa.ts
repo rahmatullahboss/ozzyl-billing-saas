@@ -117,16 +117,28 @@ try{
  assert.equal(cutoff.historicalDue.closing.branch.exactDueMinor,'40');
  assert.equal(cutoff.historicalDue.closing.shop.exactDueMinor,null);
  assert.equal((await period(otherBranch,'2026-11-19','2026-11-20')).historicalDue.closing.branch.exactDueMinor,'0');
- console.log('PASS recorded-time opening and closing receivables, backdated payment, void and ordinary refund across Dhaka midnight');
+ const future=new Date(Date.parse(today+'T00:00:00Z')+86400000).toISOString().slice(0,10);
+ const nowDue=await period(branch,today);
+ assert.equal(nowDue.historicalDue.closing.completeDay,false);
+ const futureDue=await period(branch,future,future);
+ assert.equal(futureDue.historicalDue.opening.completeDay,false);
+ assert.equal(futureDue.historicalDue.closing.completeDay,false);
+ assert.equal(futureDue.historicalDue.opening.cutoffAt,futureDue.historicalDue.closing.cutoffAt);
+ assert.equal(futureDue.historicalDue.opening.shop.knownDueMinor,futureDue.historicalDue.closing.shop.knownDueMinor);
+ assert.ok(Date.parse(futureDue.historicalDue.closing.cutoffAt)<=Date.now());
+ console.log('PASS recorded-time receivables, backdated payment, void, ordinary refund and current/future cutoff clamps');
  // Put 26 historical zero-payment ordinary invoices on a distinct date.
  // No stock evidence -> UNKNOWN, and scan must reach the second page.
- await db.query("INSERT INTO invoices(shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,created_at,issue_branch_id) SELECT $1, 991000+n,$2,100,0,'2026-10-04T18:00:00Z',$3 FROM generate_series(1,26) n",[shop,owner,branch]);
+ await db.query("INSERT INTO invoices(shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,created_at,issue_branch_id) SELECT $1, 991000+n,$2,100,0,'2026-10-04T18:00:00Z'::timestamptz+n*interval '1 microsecond',$3 FROM generate_series(1,26) n",[shop,owner,branch]);
  const multi=ok(await send(totalsPath(branch,'2026-10-05','2026-10-05')));
  assert.equal(multi.totalInvoices,'26');assert.equal(multi.verifiedInvoices,0);assert.equal(multi.unknownInvoices,26);assert.equal(multi.fullPeriodGrossMarginMinor,null);
  await db.query("INSERT INTO invoices(shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,created_at,issue_branch_id) SELECT $1, 992000+n,$2,100,0,'2026-10-04T18:00:00Z',$3 FROM generate_series(1,475) n",[shop,owner,branch]);
  const tooLarge=ok(await send(totalsPath(branch,'2026-10-05','2026-10-05')));
  assert.equal(tooLarge.state,'TOO_LARGE');assert.equal(tooLarge.totalInvoices,'501');assert.equal(tooLarge.verifiedOnlyTotals,null);
- console.log('PASS full cohort multi-page margin reconciliation and bounded scan refusal');
+ const global=ok(await send('/retail/cogs/verified-daily-monthly?days=180'));
+ assert.equal(global.reportState,'COMPLETE_SCAN');
+ const day=global.daily.find((x:any)=>x.period==='2026-10-05');assert.equal(day.invoices,501);
+ console.log('PASS exact microsecond keyset: branch and global reports preserve all rows; bounded scan refusal');
  const box=randomUUID();
  await db.query("INSERT INTO product_selling_units(id,shop_id,product_id,code,label,base_units_per_unit,retail_price_minor) VALUES($1,$2,$3,'BOX','Box',2,200)",[box,shop,product]);
  const mus=ok(await send('/orders',{sourceLocationId:location,customer:{name:'Box margin QA',phone:'01712345678'},
@@ -144,5 +156,41 @@ try{
  assert.equal((await send(valuePath(today),undefined,randomUUID(),cashierToken)).statusCode,403);
  assert.equal((await send(valuePath(today,randomUUID()))).statusCode,404);
  console.log('PASS recorded-time product valuation after original opening, returns, sale and MUS handover; historical absent source and foreign/cashier denial');
- console.log('AGENT_C_FINANCE_PERIOD_HTTP 7/7 PASS');
+ const cohortPath='/retail/cogs/historical-shop-valuation?through='+today;
+ const whole=ok(await send(cohortPath));
+ assert.equal(whole.totalProducts,'1');assert.equal(whole.exactAssetMinor,'240');
+ assert.equal(whole.branchAllocationVerified,false);
+ await db.query("INSERT INTO catalog_products(shop_id,name,unit_price_minor,active,track_stock,stock_on_hand) VALUES($1,'Inactive unproven stock QA',100,false,true,0)",[shop]);
+ const mixed=ok(await send(cohortPath));
+ assert.equal(mixed.totalProducts,'2');assert.equal(mixed.knownProducts,1);assert.equal(mixed.unknownProducts,1);
+ assert.equal(mixed.verifiedOnlyAssetMinor,'240');assert.equal(mixed.exactAssetMinor,null);
+ assert.equal((await send(cohortPath,undefined,randomUUID(),cashierToken)).statusCode,403);
+ await db.query("INSERT INTO catalog_products(shop_id,name,unit_price_minor,active,track_stock,stock_on_hand) SELECT $1,'Bounded stock QA '||g,100,false,true,0 FROM generate_series(1,49) g",[shop]);
+ const bounded=ok(await send(cohortPath));
+ assert.equal(bounded.state,'TOO_LARGE');assert.equal(bounded.totalProducts,'51');assert.equal(bounded.exactAssetMinor,null);assert.deepEqual(bounded.products,[]);
+ console.log('PASS shop historical tracked-product cohort, inactive unknown source, cashier denial and explicit bounded scan');
+ // No location valuation before independently recorded cutover authority.
+ const branchPath=(b:string,t=today)=>'/retail/cogs/historical-branch-valuation?branchId='+b+'&productId='+product+'&through='+t;
+ assert.equal(ok(await send(branchPath(branch))).reason,'LOCATION_AUTHORITY_NOT_CERTIFIED_AT_CUTOFF');
+ // Synthetic approval evidence fixture only; actual cutover writer tested by D.
+ await db.query("UPDATE g16_shop_authority SET approved_by=$2,approved_at=now() WHERE shop_id=$1",[shop,owner]);
+ const bv=ok(await send(branchPath(branch)));assert.equal(bv.status,'WHOLE_POOL');assert.equal(bv.branchPhysicalBase,'6');assert.equal(bv.exactAssetMinor,'240');
+ const empty=ok(await send(branchPath(otherBranch)));assert.equal(empty.exactAssetMinor,'0');
+ assert.equal(ok(await send(branchPath(branch,pastDate))).exactAssetMinor,null);
+ assert.equal((await send(branchPath(branch),undefined,randomUUID(),cashierToken)).statusCode,403);
+ assert.equal((await send(branchPath(randomUUID()))).statusCode,404);
+ const destination=randomUUID();
+ await db.query("INSERT INTO inventory_locations(shop_id,id,branch_id,code,name,kind,created_by) VALUES($1,$2,$3,'OTHER','Other shelf','SALEABLE',$4)",[shop,destination,otherBranch,owner]);
+ await db.query('INSERT INTO branch_memberships(shop_id,branch_id,user_id,granted_by) VALUES($1,$2,$3,$4)',[shop,otherBranch,cashier,owner]);
+ const transfer=ok(await send('/inventory-transfers',{sourceLocationId:location,destinationLocationId:destination,reason:'Synthetic verified location transfer',lines:[{productId:product,requestedBase:2}]},randomUUID(),cashierToken));
+ const transferId=transfer.transferId;
+ const lineId=(await db.query("SELECT id FROM branch_transfer_lines WHERE shop_id=$1 AND transfer_id=$2",[shop,transferId])).rows[0].id;
+ const approved=ok(await send('/inventory-transfers/'+transferId+'/approve',{expectedRevision:transfer.revision,lines:[{lineId,approvedBase:2}]}));
+ const dispatched=ok(await send('/inventory-transfers/'+transferId+'/dispatch',{expectedRevision:approved.revision,lines:[{lineId,dispatchBase:2}]},randomUUID(),cashierToken));
+ const gap=ok(await send(branchPath(branch)));assert.equal(gap.reason,'GLOBAL_LOCATION_GAP');assert.equal(gap.unlocatedPhysicalBase,'2');assert.equal(gap.exactAssetMinor,null);
+ ok(await send('/inventory-transfers/'+transferId+'/receipts',{expectedRevision:dispatched.revision,inspectionEvidence:'Physically received two items QA',lines:[{lineId,acceptedBase:2,quarantinedBase:0,lostBase:0,returnedBase:0}]},randomUUID(),cashierToken));
+ const split=ok(await send(branchPath(branch)));assert.equal(split.status,'SPLIT_POOL');assert.equal(split.branchPhysicalBase,'4');assert.equal(split.exactAssetMinor,null);assert.deepEqual(split.indicativeShare,{numeratorMinor:'960',denominator:'6'});
+ const split2=ok(await send(branchPath(otherBranch)));assert.equal(split2.branchPhysicalBase,'2');assert.deepEqual(split2.indicativeShare,{numeratorMinor:'480',denominator:'6'});assert.equal(split2.branchHistoryVerified,false);
+ console.log('PASS historical location custody, all/none cost pool, in-transit gap, split WAC indicative only and cross-tenant denial');
+ console.log('AGENT_C_FINANCE_PERIOD_HTTP 9/9 PASS');
 }finally{if(app)await app.close();await db.end();}

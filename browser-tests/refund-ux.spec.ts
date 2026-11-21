@@ -475,6 +475,8 @@ test('PARTIAL_ITEMS: synchronous lock rejects DOM double click BEFORE slow GET p
 });
 test('PARTIAL_ITEMS: repeated event uses updated credit version, manual refund, inspected stock',async({page})=>{
   const detail=partialItemsAfterFirstEvent();
+  detail.g16RefundAllocation={available:true,historyComplete:true,unallocatedRefundMinor:'0',history:[],sources:[
+    {paymentId:'payment-1',method:'CASH',collectedBranchId:'branch-a',receivedAt:'2026-11-07T01:00:00Z',remainingMinor:'20000'}]};
   const dialog=await partialComposer(page,detail);
   const calls:unknown[]=[];
   await page.route('**/api/shops/fixture-shop/orders/tracked-invoice/returns/preview',route=>{
@@ -483,12 +485,15 @@ test('PARTIAL_ITEMS: repeated event uses updated credit version, manual refund, 
   });
   await page.route('**/api/shops/fixture-shop/orders/tracked-invoice/returns',route=>{
     const body=route.request().postDataJSON();calls.push(body);
-    return route.fulfill({status:201,json:partialItemsResult(detail,{scope:'PARTIAL_ITEMS',items:body.items,refundAmountMinor:body.refundAmountMinor},9500,1,0)});
+    return route.fulfill({status:201,json:{...partialItemsResult(detail,{scope:'PARTIAL_ITEMS',items:body.items,refundAmountMinor:body.refundAmountMinor},9500,1,0),refundPaymentAllocations:body.refundPaymentAllocations}});
   });
   await dialog.getByLabel('Synthetic reserved item হাতে ফেরত পাওয়া').fill('1');
   await dialog.getByRole('checkbox',{name:/হাতে পেয়ে পরীক্ষা করেছি/}).check();
   await dialog.getByLabel('ফেরত পণ্যের অবস্থা').selectOption('RESTOCKABLE');
   await dialog.getByLabel(/ম্যানুয়াল টাকা ফেরত/).fill('50.00');
+  const allocation=dialog.getByRole('group',{name:'মূল আদায়ের বিপরীতে রিফান্ড'});
+  await allocation.getByRole('checkbox').check();
+  await allocation.getByRole('textbox').fill('50.00');
   await dialog.getByRole('button',{name:'সার্ভার থেকে রিটার্ন হিসাব যাচাই করুন'}).click();
   await expect(dialog).toContainText('৳135.00');
   await expect(dialog).toContainText('0 / 1 পিস');
@@ -497,7 +502,7 @@ test('PARTIAL_ITEMS: repeated event uses updated credit version, manual refund, 
   await expect(dialog.getByRole('status')).toContainText('স্টকে যোগ 1 পিস');
   expect(calls).toHaveLength(1);
   expect(calls[0]).toMatchObject({scope:'PARTIAL_ITEMS',expectedCreditBeforeMinor:9500,
-    expectedCreditMinor:9500,refundAmountMinor:5000,method:'CASH',items:[{invoiceLineId:'line-1',
+    expectedCreditMinor:9500,refundAmountMinor:5000,method:'CASH',refundPaymentAllocations:[{paymentId:'payment-1',amountMinor:5000}],items:[{invoiceLineId:'line-1',
       quantity:'1',receivedQuantity:'1',inspected:true,restockable:true}]});
 });
 test('PARTIAL_ITEMS: damaged/nonrestockable actual receipt never increases stock',async({page})=>{

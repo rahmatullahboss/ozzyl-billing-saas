@@ -8,10 +8,17 @@ const MAX_JOIN_ROWS=5000;
 export type MarginWindowDays=30|60|90;
 type MarginSourceScanDays=MarginWindowDays|180;
 export type MarginScanCursor=Readonly<{issuedAt:string;invoiceId:string}>;
+// PostgreSQL timestamps have microsecond precision. Never serialize a database
+// keyset boundary through JS Date (milliseconds), or equal-ms rows can vanish.
+const exactCursorTime=/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
+export function compareMarginScanCursor(a:MarginScanCursor,b:MarginScanCursor):number{
+  if(!exactCursorTime.test(a.issuedAt)||!exactCursorTime.test(b.issuedAt))throw Error('RI06_INVALID_SCAN_CURSOR');
+  return a.issuedAt===b.issuedAt?(a.invoiceId===b.invoiceId?0:a.invoiceId<b.invoiceId?-1:1):a.issuedAt<b.issuedAt?-1:1;
+}
 /** Internal 180-day scan only; HTTP pagination still uses bounded page+offset. */
 export type MarginInternalScan=Readonly<{totalInvoices:string;cursor:MarginScanCursor|null}>;
 type InvoiceRow={
- id:string;invoice_no:string;created_at:Date|string;status:string;
+ id:string;invoice_no:string;created_at:Date|string;created_at_exact:string;status:string;
  original_minor:string;discount_minor:string;tax_minor:string;tax_total_minor:string|null;credit_minor:string;refunded_minor:string;
  actual_refunded_minor:string;internal_credit_released_minor:string;
 };
@@ -68,7 +75,7 @@ export async function loadVerifiedMarginPage(
  if(scan){
    if((!branchPeriod&&days!==180)||!/^(0|[1-9]\d*)$/.test(scan.totalInvoices)||
       (scan.cursor!==null&&(!scan.cursor.invoiceId||
-       !Number.isFinite(new Date(scan.cursor.issuedAt).getTime()))))
+       (!exactCursorTime.test(scan.cursor.issuedAt)||!Number.isFinite(new Date(scan.cursor.issuedAt).getTime())))))
      throw Error('RI06_INVALID_SCAN_CURSOR');
  }
  const count=scan?{rows:[{n:scan.totalInvoices}]}:await tx.query<{n:string}>(
@@ -76,7 +83,7 @@ export async function loadVerifiedMarginPage(
    ' AND created_at<'+exclusiveUpper+' AND created_at<=transaction_timestamp()'+
    (branchPeriod?' AND issue_branch_id=$4::uuid':''),scope);
  const q=await tx.query<InvoiceRow>(
-   "SELECT i.id,i.invoice_no::text,i.created_at,i.status,"+
+   "SELECT i.id,i.invoice_no::text,i.created_at, to_char(i.created_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS created_at_exact,i.status,"+
    " i.total_minor::text AS original_minor,i.discount_minor::text AS discount_minor,"+
    " COALESCE(t.tax_minor,0)::text AS tax_minor,"+
    " t.total_minor::text AS tax_total_minor,"+
@@ -280,7 +287,7 @@ export async function loadVerifiedMarginPage(
    returnBasis:'LIFETIME_RECORDED_AS_OF_SNAPSHOT' as const,
    collectionIncluded:false as const,
    ...summary,...products,
-   ...(scan?{scanCursor:{issuedAt:new Date(q.rows[q.rows.length-1].created_at).toISOString(),
+   ...(scan?{scanCursor:{issuedAt:q.rows[q.rows.length-1].created_at_exact,
      invoiceId:q.rows[q.rows.length-1].id}}:{}),
    invoices:previews.map(x=>x.invoice)
  };
@@ -311,8 +318,7 @@ export async function loadVerifiedBranchMarginTotals(tx:PoolClient,shopId:string
        batch.invoices.some(i=>ids.has(i.invoiceId)))throw Error('RI06_BRANCH_TOTAL_SCAN_DRIFT');
     for(const i of batch.invoices)ids.add(i.invoiceId);
     const next=batch.scanCursor;
-    if(cursor&&(Date.parse(next.issuedAt)>Date.parse(cursor.issuedAt)||
-      (next.issuedAt===cursor.issuedAt&&next.invoiceId>=cursor.invoiceId)))throw Error('RI06_BRANCH_TOTAL_CURSOR_DRIFT');
+    if(cursor&&compareMarginScanCursor(next,cursor)>=0)throw Error('RI06_BRANCH_TOTAL_CURSOR_DRIFT');
     cursor=next;seen+=batch.invoices.length;known+=batch.verifiedInvoicesOnPage;unknown+=batch.unknownInvoicesOnPage;
     const b=batch.verifiedOnlyTotalsOnPage;
     revenue+=BigInt(b.netRevenueMinor);cost+=BigInt(b.netPhysicalCogsMinor);margin+=BigInt(b.grossMarginMinor);
