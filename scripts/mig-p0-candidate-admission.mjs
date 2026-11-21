@@ -11,7 +11,8 @@ const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const git=(...args)=>execFileSync('git',args,{maxBuffer:10*1024*1024});
 const show=(ref,path)=>git('show',ref+':'+path);
 const pin=ref=>git('rev-parse','--verify',ref+'^{commit}').toString().trim();
-const source='1a2ee720753e27a2ef364765137f3af497cf0674';
+const source='d5d7f9877225d3e5e91293ba881141ecf6aad9ee';
+const priorSource='1a2ee720753e27a2ef364765137f3af497cf0674';
 const combinedManifestPath='docs/coordination/tasks/A00-G16-COMBINED-SCHEMA-MANIFEST-20261120.json';
 const historical='bf792fff7ca4bcc079bc652b1770ef7f2d347340';
 const legacy='4239a025faa9e9e6818e90a3f25969558723cbcf';
@@ -32,7 +33,10 @@ export const candidateOrder=[
  ['serial_p0_g16_loose_sale_UNNUMBERED.sql',['serial_p0_original_loose_grn_UNNUMBERED.sql','g16_tracked_order_UNNUMBERED.sql']],
  ['g16_certified_opening_activation_UNNUMBERED.sql',['g16_opening_certification_UNNUMBERED.sql','serial_p0_g16_loose_sale_UNNUMBERED.sql']],
  ['g16_original_supplier_return_UNNUMBERED.sql',['g16_original_grn_UNNUMBERED.sql','g16_finance_origin_guard_UNNUMBERED.sql']],
- ['g16_original_cycle_count_UNNUMBERED.sql',['g16_tracked_order_UNNUMBERED.sql','g16_original_supplier_return_UNNUMBERED.sql']]
+ ['g16_original_cycle_count_UNNUMBERED.sql',['g16_tracked_order_UNNUMBERED.sql','g16_original_supplier_return_UNNUMBERED.sql']],
+ ['g16_paid_unhanded_return_UNNUMBERED.sql',['g16_tracked_order_UNNUMBERED.sql','g16_finance_origin_guard_UNNUMBERED.sql']],
+ ['g16_cash_shift_handover_UNNUMBERED.sql',['g16_location_runtime_UNNUMBERED.sql','g16_finance_origin_guard_UNNUMBERED.sql']],
+ ['g16_count_trigger_acl_UNNUMBERED.sql',['g16_original_cycle_count_UNNUMBERED.sql']]
 ];
 export function prepareAtomic103(bytes){
   const sql=bytes.toString('utf8');
@@ -52,6 +56,7 @@ export function inspectAdmission(){
   assert.deepEqual(files.slice(0,72),historic);
   const registered=files.map((filename,i)=>{
     const bytes=show(base,'sql/'+filename),digest=sha(bytes);
+    assert.equal(digest,sha(show(priorSource,'sql/'+filename)),filename+' registered drift since prior QA');
     if(i<72) assert.equal(digest,sha(show(main,'sql/'+filename)),filename+' historical drift');
     return {filename,sha256:digest,bytes:bytes.length};
   });
@@ -73,10 +78,10 @@ export function inspectAdmission(){
     assert.equal(sha(show(base,x.path)),x.sha256,x.path+' combined hash mismatch');
   }
   const agentRefs={
-    A:'80dae369bfde12d774360dd778c5ca33bbe6ceb0',
-    B:'cf52bde94d4252f8aeabcd17b36ed01d17b3b585',
-    C:'276442beb95c6091afbbfbe2d141eb1f34988619',
-    D:'dca007a2d92b45c7af955b7dc7129e8dbb23f6db'
+    A:'2a93850669e1eb4375af2e69577d9096d5a08347',
+    B:'f0b933ea3600f0196a66df2879abb008fbb4b93d',
+    C:'cf36e1b692fd417d310784158f67ec89f74e4d29',
+    D:'4836d3a868b058633f18ec41f5d8ffd055cfa8fa'
   };
   for(const ref of Object.values(agentRefs))git('merge-base','--is-ancestor',ref,base);
   const seen=new Set();
@@ -94,7 +99,13 @@ export function inspectAdmission(){
     }
     return out;
   });
+  const previous=JSON.parse(show(base,'docs/coordination/tasks/MIG-P0-A00-1A2EE720-MANIFEST-CANDIDATE-20261121.json'));
+  for(const [i,item] of previous.candidates.entries()){
+    assert.equal(candidates[i].filename,item.filename);
+    assert.equal(candidates[i].sha256,item.sha256,item.filename+' prior candidate drift');
+  }
   return {decision:'HOLD',source:base,main:main,historicalSource:old,
+    priorSource,unchangedCandidateCount:previous.candidates.length,newCandidateCount:candidates.length-previous.candidates.length,
     registered,legacyCollisions,candidates,agentRefs,combinedManifestSource:combined.sourceSha,
     unresolved:['all installation register and authorized ledgers','legacy branch additive bridge','G10 atomic derivative owner approval','final agent candidate hashes and security signoff','populated final-candidate business parity'],
     databaseAccess:'NONE',manifestChanged:false};

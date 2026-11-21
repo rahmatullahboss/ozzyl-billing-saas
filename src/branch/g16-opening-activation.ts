@@ -1,4 +1,4 @@
-/** Gated clean-opening activation candidate; A00 owns admission. */
+/** Gated witnessed opening activation candidate; A00 owns admission. */
 import {g16AssertCutoverEvidence,type G16CutoverEvidence} from '../../shared/g16-branch-warehouse-contract.js';
 import {postG16LocationMovementTx} from '../stock-repository.js';
 import {g16Audit,g16Fail,g16Once,g16PrincipalTx,type G16Principal,type G16Tx} from './g16-common.js';
@@ -45,15 +45,11 @@ export async function g16ActivateCertifiedOpeningTx(tx:G16Tx,p:G16Principal,key:
     if(certified.physicalCountEvidenceDigest!==authority.count_digest||
        certified.sourceEventWatermark!==authority.source_watermark)
       g16Fail('G16_OPENING_SOURCE_ATTESTATION_MISMATCH');
-    // Existing imported/legacy reservations or location history are never
-    // automatically reconstructed. A00 must admit their exact lineage.
-    if(evidence.products.some(x=>x.legacyReservedBase!==0||
-      (!x.tracked&&x.legacyPhysicalBase!==0)))g16Fail('G16_OPENING_HISTORICAL_CUSTODY_HOLD');
-    const prior=await tx.query<{occupied:boolean}>(`SELECT
-      EXISTS(SELECT 1 FROM location_stock WHERE shop_id=$1)
-      OR EXISTS(SELECT 1 FROM line_location_reservations WHERE shop_id=$1)
-      OR EXISTS(SELECT 1 FROM branch_transfers WHERE shop_id=$1) AS occupied`,[shop]);
-    if(prior.rows[0]?.occupied!==false)g16Fail('G16_OPENING_HISTORICAL_CUSTODY_HOLD');
+    // Never invent historical custody. Intact prior location evidence is
+    // verified and bound to the staged digest; adopt it without reposting.
+    if(evidence.products.some(x=>(!x.tracked&&x.legacyPhysicalBase!==0)||
+      (!certified.historicalDigest&&x.legacyReservedBase!==0)))
+      g16Fail('G16_OPENING_HISTORICAL_CUSTODY_HOLD');
     // Clean PCS only. The other agents own exact delegated custody;
     // counted cartons/IMEIs/batches alone cannot authorize a location write.
     const delegated=await tx.query<{blocked:boolean}>(`SELECT
@@ -69,7 +65,7 @@ export async function g16ActivateCertifiedOpeningTx(tx:G16Tx,p:G16Principal,key:
       SELECT id,product_id,location_id,counted_base::text FROM g16_opening_counts
       WHERE shop_id=$1 AND authority_epoch=$2 ORDER BY product_id,location_id`,[shop,authority.epoch]);
     if(counts.rowCount!==certified.certifiedLocations)g16Fail('G16_OPENING_COUNT_SET_CHANGED');
-    for(const count of counts.rows){
+    if(!certified.historicalDigest)for(const count of counts.rows){
       await tx.query('INSERT INTO location_stock(shop_id,location_id,product_id) VALUES($1,$2,$3)',
         [shop,count.location_id,count.product_id]);
       const amount=BigInt(count.counted_base);
@@ -86,7 +82,7 @@ export async function g16ActivateCertifiedOpeningTx(tx:G16Tx,p:G16Principal,key:
     const expected=new Map(evidence.products.filter(x=>x.tracked).map(x=>[x.productId,x]));
     if(reconciled.rows.length!==expected.size||reconciled.rows.some(x=>
       x.physical!==String(expected.get(x.product_id)?.legacyPhysicalBase)||
-      x.reserved!=='0'))g16Fail('G16_OPENING_POSTING_CONSERVATION_FAILURE');
+      x.reserved!==String(expected.get(x.product_id)?.legacyReservedBase)))g16Fail('G16_OPENING_POSTING_CONSERVATION_FAILURE');
     const saved=await tx.query(`UPDATE g16_shop_authority SET mode='ACTIVE',approved_by=$3,
       approved_at=now(),updated_at=now() WHERE shop_id=$1 AND epoch=$2 AND mode='SHADOW'
       RETURNING epoch`,[shop,authority.epoch,p.actor.id]);
@@ -94,7 +90,7 @@ export async function g16ActivateCertifiedOpeningTx(tx:G16Tx,p:G16Principal,key:
     await g16Audit(tx,p,'G16_CERTIFIED_OPENING_ACTIVATED',shop,{
       epoch:evidence.authorityEpoch,countDigest:authority.count_digest,
       sourceWatermark:authority.source_watermark,productCount:plan.productCount,
-      certifiedLocations:counts.rowCount
+      certifiedLocations:counts.rowCount,historicalDigest:certified.historicalDigest
     });
     return {mode:'ACTIVE' as const,epoch:evidence.authorityEpoch,
       productCount:plan.productCount,certifiedLocations:counts.rowCount};

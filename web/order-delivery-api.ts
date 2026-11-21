@@ -62,11 +62,12 @@ export type TrackedReturnInput={
 }|{
   confirmed:true;scope:'FULL_RETURN';reason:string;
   expectedCreditMinor:number;refundAmountMinor:number;method?:OrderPaymentMethod;reference?:string;branchId?:string;cashShiftId?:string;
+  returnLocationId?:string;
   receivedItems:Array<{invoiceLineId:string;quantity:string;inspected:true;serialNumbers?:string[]}>;
 }|TrackedPartialReturnInput;
 type ReturnResultBase={
   returnId:string;invoiceId:string;creditMinor:number;refundAmountMinor:number;
-  reference:string|null;recordedAt:string;externalReversalExecuted:false;replayed:boolean;refundBranchId?:string;
+  reference:string|null;recordedAt:string;externalReversalExecuted:false;replayed:boolean;refundBranchId?:string;returnLocationId?:string;
 };
 export type TrackedReturnRecord=ReturnResultBase&(
   {scope:'FULL_UNDELIVERED';status:'REFUNDED';dueMinor:0;
@@ -150,6 +151,25 @@ export function trackedReturnAvailability(detail:TrackedOrderDetailResponse,role
   if(paid===0&&!hasDelivered)
     return deny('টাকা বা পণ্য কোনোটিই দেওয়া হয়নি। রিটার্ন নয়, নিচের সাধারণ Cancel ব্যবহার করুন।');
   return {enabled:true,reason:'',mode:paid===total&&!hasDelivered?'FULL_UNDELIVERED':'FULL_RETURN'};
+}
+/** Exact stock acknowledgement for ACTIVE ordinary PCS full returns only. */
+export function verifyG16FullReturnStock(detail:TrackedOrderDetailResponse,result:TrackedReturnRecord){
+  if(result.scope!=='FULL_RETURN')throw Error('Physical return scope not verified.');
+  const expected=new Map<string,{released:bigint;restocked:bigint}>();
+  for(const l of detail.order.lineItems){
+    const delivered=trackedQuantityMilli(l.deliveredQuantity);
+    const factor=l.sellingUnitId?trackedQuantityMilli(l.sellingFactor??''):1000n;
+    if(!l.productId||delivered===null||factor===null||factor<=0n||delivered*factor%1000000n!==0n||!Number.isSafeInteger(l.reservedPieces)||l.reservedPieces<0)
+      throw Error('Original return quantity is not verified.');
+    const prev=expected.get(l.productId)??{released:0n,restocked:0n};
+    expected.set(l.productId,{released:prev.released+BigInt(l.reservedPieces),restocked:prev.restocked+delivered*factor/1000000n});
+  }
+  for(const [field,rows] of [['released',result.releasedByProduct],['restocked',result.restockedByProduct]] as const){
+    const wanted=new Map([...expected].filter(([,v])=>v[field]>0n).map(([id,v])=>[id,v[field]]));
+    if(rows.length!==wanted.size||new Set(rows.map(r=>r.productId)).size!==rows.length||
+      rows.some(r=>!Number.isSafeInteger(r.pieces)||BigInt(r.pieces)!==wanted.get(r.productId)))
+      throw Error('Physical return stock outcome is not verified. Retry the original request.');
+  }
 }
 export const dhakaDate=()=>new Date(Date.now()+6*60*60*1000).toISOString().slice(0,10);
 export const newOrderKey=()=>crypto.randomUUID();
@@ -301,6 +321,7 @@ export async function returnTrackedOrder(shopId:string,id:string,body:TrackedRet
   const sum=(parts:Array<{pieces:number}>)=>parts.reduce((n,p)=>n+BigInt(p.pieces),0n);
   if(!result||result.invoiceId!==id||result.scope!==body.scope||
     (body.scope!=='PARTIAL_ITEMS'&&body.branchId&&result.refundBranchId!==body.branchId)||
+    (body.scope==='FULL_RETURN'&&body.returnLocationId&&result.returnLocationId!==body.returnLocationId)||
     typeof result.replayed!=='boolean'||
     result.creditMinor!==body.expectedCreditMinor||
     result.refundAmountMinor!==body.refundAmountMinor||

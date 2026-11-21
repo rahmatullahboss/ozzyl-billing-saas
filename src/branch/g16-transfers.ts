@@ -16,7 +16,8 @@ export type G16Transfer={id:string;shop_id:string;source_location_id:string;
   destination_location_id:string;requested_by:string;approved_by:string|null;
   status:G16TransferStatus;revision:string;reason:string;requested_at:string};
 export type G16ReceiptLine={lineId:string;acceptedBase:number;quarantinedBase:number;
-  lostBase:number;returnedBase:number};
+  lostBase:number;returnedBase:number;acceptedSerialIds?:string[];quarantinedSerialIds?:string[];
+  lostSerialIds?:string[];returnedSerialIds?:string[]};
 const n=(raw:string)=>Number(raw);
 const returnPending=(line:G16TransferLine)=>{
   const value=n(line.returned_base)-n(line.return_received_base);
@@ -157,6 +158,19 @@ async function event(tx:G16Tx,principal:G16Principal,id:string,action:string,key
     [principal.actor.shopId,id,principal.actor.id,action,key,JSON.stringify(detail)]);
   return e.rows[0].id;
 }
+async function applySerialTransferTx(tx:G16Tx,principal:G16Principal,eventId:string){
+  const r=await tx.query<{ready:boolean}>(`SELECT to_regprocedure('public.g16_serial_apply_exact_transfer(uuid,uuid,uuid,text,text)') IS NOT NULL AS ready`);
+  if(!r.rows[0]?.ready)return; // prior database guard continues to reject serial movements
+  try{
+    await tx.query('SELECT public.g16_serial_apply_exact_transfer($1,$2,$3,$4,$5)',
+      [principal.actor.shopId,eventId,principal.actor.id,principal.sessionHash,principal.actor.role]);
+  }catch(error){
+    const e=error as {code?:string;message?:string};
+    if(e.code==='23514'&&e.message?.startsWith('SERIAL_'))g16Fail(e.message);
+    if(e.code==='42501')g16Fail('G16_SERIAL_TRANSFER_DENIED',403);
+    throw error;
+  }
+}
 async function updateState(tx:G16Tx,shopId:string,id:string,fromRevision:number,
   status:G16TransferStatus){
   const u=await tx.query<{revision:string}>(`UPDATE branch_transfers
@@ -232,7 +246,7 @@ export async function g16ApproveTransferTx(tx:G16Tx,principal:G16Principal,key:s
   });
 }
 export async function g16DispatchTransferTx(tx:G16Tx,principal:G16Principal,key:string,
-  id:string,body:{expectedRevision:number;lines:{lineId:string;dispatchBase:number}[]}){
+  id:string,body:{expectedRevision:number;lines:{lineId:string;dispatchBase:number;dispatchSerialIds?:string[]}[]}){
   await g16PrincipalTx(tx,principal);
   await g16AuthorityTx(tx,principal.actor.shopId,'ACTIVE');
   return g16Once(tx,principal,'G16_TRANSFER_DISPATCH',key,{id,...body},async()=>{
@@ -250,6 +264,7 @@ export async function g16DispatchTransferTx(tx:G16Tx,principal:G16Principal,key:
       locationId:header.source_location_id,allowOpening:false
     })));
     const ev=await event(tx,principal,id,'DISPATCH',key,{lines:body.lines});
+    await applySerialTransferTx(tx,principal,ev);
     for(const lineRequest of body.lines){
       const line=lines.find(l=>l.id===lineRequest.lineId)!;
       const balance=await locationBalance(tx,principal.actor.shopId,header.source_location_id,line.product_id);
@@ -308,6 +323,7 @@ export async function g16ReceiveTransferTx(tx:G16Tx,principal:G16Principal,key:s
     await locationLocks(tx,principal.actor.shopId,locKeys);
     const ev=await event(tx,principal,id,'RECEIVE',key,{lines:body.lines,
       inspectionEvidence:body.inspectionEvidence,quarantineLocationId:quarantine?.id??null});
+    await applySerialTransferTx(tx,principal,ev);
     for(const item of body.lines){
       const line=lines.find(l=>l.id===item.lineId)!;
       for(const qty of [item.acceptedBase,item.quarantinedBase,item.lostBase,item.returnedBase])
@@ -366,7 +382,7 @@ export async function g16ReceiveTransferTx(tx:G16Tx,principal:G16Principal,key:s
 export async function g16ReceiveReturnAtOriginTx(
   tx:G16Tx,principal:G16Principal,key:string,id:string,
   body:{expectedRevision:number;inspectionEvidence:string;
-    lines:{lineId:string;receivedBackBase:number}[]}
+    lines:{lineId:string;receivedBackBase:number;receivedBackSerialIds?:string[]}[]}
 ){
   await g16PrincipalTx(tx,principal);
   await g16AuthorityTx(tx,principal.actor.shopId,'ACTIVE');
@@ -392,6 +408,7 @@ export async function g16ReceiveReturnAtOriginTx(
       lines:body.lines,inspectionEvidence:body.inspectionEvidence,
       sourceLocationId:src.id
     });
+    await applySerialTransferTx(tx,principal,ev);
     for(const item of qtyInputs){
       const pending=returnPending(item.line);
       if(item.qty>pending)g16Fail('G16_OVER_RETURN_RECEIPT');
@@ -468,6 +485,21 @@ export async function g16TransferDetailTx(tx:G16Tx,principal:G16Principal,id:str
   await g16PrincipalTx(tx,principal);
   const info=await transfer(tx,principal.actor.shopId,id,false);
   await permittedLocations(tx,principal,info.header,'SOURCE','TRANSFER_REQUEST');
+  const custody=await tx.query<{ready:boolean}>(`SELECT to_regprocedure('public.g16_serial_apply_exact_transfer(uuid,uuid,uuid,text,text)') IS NOT NULL AS ready`);
+  const serialOptions=new Map<string,{tracked:boolean;dispatch:{id:string;serialNumber:string}[];forward:{id:string;serialNumber:string}[];reverse:{id:string;serialNumber:string}[]}>();
+  if(custody.rows[0]?.ready&&['APPROVED','DISPATCHED','PARTIALLY_RECEIVED'].includes(info.header.status)){
+    for(const line of info.lines){
+      const tracked=await tx.query<{tracked:boolean}>(`SELECT EXISTS(SELECT 1 FROM electronics_product_profiles WHERE shop_id=$1 AND product_id=$2 AND serial_tracking_enabled) AS tracked`,[principal.actor.shopId,line.product_id]);
+      if(!tracked.rows[0]?.tracked)continue;
+      const opts=await tx.query<{id:string;serialNumber:string;lane:'dispatch'|'forward'|'reverse'}>(`SELECT u.id,u.serial_number AS "serialNumber",CASE WHEN u.custody_phase='FORWARD_TRANSIT' THEN 'forward' WHEN u.custody_phase='REVERSE_TRANSIT' THEN 'reverse' ELSE 'dispatch' END AS lane
+        FROM electronics_serial_units u JOIN electronics_serial_pack_memberships m ON m.shop_id=u.shop_id AND m.unit_id=u.id AND m.product_id=u.product_id AND m.receipt_line_id=u.receipt_line_id
+        WHERE u.shop_id=$1 AND u.product_id=$2 AND u.state='AVAILABLE' AND m.box_id IS NULL AND
+          ((u.custody_phase IN('ORIGIN','AT_LOCATION') AND COALESCE(u.custody_location_id,m.location_id)=$3)
+          OR (u.custody_phase IN('FORWARD_TRANSIT','REVERSE_TRANSIT') AND u.custody_transfer_line_id=$4))
+        ORDER BY CASE WHEN u.custody_transfer_line_id=$4 THEN 0 ELSE 1 END,u.serial_key LIMIT 1500`,[principal.actor.shopId,line.product_id,info.header.source_location_id,line.id]);
+      serialOptions.set(line.id,{tracked:true,dispatch:opts.rows.filter(x=>x.lane==='dispatch'),forward:opts.rows.filter(x=>x.lane==='forward'),reverse:opts.rows.filter(x=>x.lane==='reverse')});
+    }
+  }
   const events=await tx.query(`SELECT id,action,actor_user_id AS "actorUserId",
     created_at AS "createdAt",event_detail AS "detail"
     FROM branch_transfer_events WHERE shop_id=$1 AND transfer_id=$2
@@ -475,6 +507,7 @@ export async function g16TransferDetailTx(tx:G16Tx,principal:G16Principal,id:str
   return {transfer:info.header,
     lines:info.lines.map(l=>({
       id:l.id,productId:l.product_id,unitCode:l.unit_code_snapshot,
+      ...(serialOptions.has(l.id)?{serialOptions:serialOptions.get(l.id)}:{}),
       progress:{...progression(l),returnReceivedBase:n(l.return_received_base)},
       forwardInTransitBase:g16AssertProgress(progression(l)),
       returnInTransitBase:returnPending(l),inTransitBase:totalTransit(l)

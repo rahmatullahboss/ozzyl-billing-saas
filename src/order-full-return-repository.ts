@@ -3,6 +3,9 @@ import type {ShopActor} from './auth.js';
 import type {orderReturnInput} from './order-delivery-schema.js';
 import {orderFail,recheckOrderActor,type OrderTx} from './order-delivery-repository.js';
 import {releaseAndReceiveFullReturnedOrder} from './order-stock-engine.js';
+import {resolveG16ExistingOrderTx} from './branch/g16-tracked-order.js';
+import {g16OriginalPostingBranchTx} from './branch/g16-finance-original-posting.js';
+import type {G16Principal} from './branch/g16-common.js';
 import {applyCanonicalFullReturnedSerials} from './electronics-serial-canonical.js';
 
 type Input=Extract<z.infer<typeof orderReturnInput>,{scope:'FULL_RETURN'}>;
@@ -14,7 +17,7 @@ type Input=Extract<z.infer<typeof orderReturnInput>,{scope:'FULL_RETURN'}>;
  * for outstanding reservations and restocked only for inspected physically
  * received pieces with original tracked SALE evidence.
  */
-export async function returnFullTrackedOrder(tx:OrderTx,actor:ShopActor,id:string,body:Input){
+export async function returnFullTrackedOrder(tx:OrderTx,actor:ShopActor,id:string,body:Input,principal?:G16Principal){
   await recheckOrderActor(tx,actor,true,true);
   const shop=actor.shopId;
   const q=await tx.query(
@@ -88,6 +91,17 @@ export async function returnFullTrackedOrder(tx:OrderTx,actor:ShopActor,id:strin
   if([...received.keys()].some(x=>!lines.rows.some(l=>l.id===x)))
     orderFail('FOREIGN_RETURN_LINE','অন্য অর্ডারের পণ্য এখানে ফেরত নেওয়া যাবে না',422);
 
+  const g16=await resolveG16ExistingOrderTx(tx,shop,actor,principal?.sessionHash,id);
+  let refundBranch:string|null=null;
+  if(g16){
+    const writer=await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_restore_original_full_tracked_return(uuid,uuid,uuid,uuid,text,bigint,uuid,uuid,jsonb)') IS NOT NULL ready");
+    if(!writer.rows[0]?.ready)orderFail('G16_TRACKED_ORDER_LOCATION_WRITER_REQUIRED','G16 full return writer unavailable',409);
+    if(!body.returnLocationId||body.returnLocationId!==g16.sourceLocationId)orderFail('G16_FULL_RETURN_LOCATION_REQUIRED','Select the actual original saleable stock location',422);
+    if(!body.receivedItems.length)orderFail('G16_FULL_RETURN_RECEIPT_REQUIRED','Physical receipt required',422);
+    if(paid>0n)refundBranch=await g16OriginalPostingBranchTx(tx,shop,principal,body.branchId?{kind:'REFUND',branchId:body.branchId,method:body.method!,cashShiftId:body.cashShiftId}:undefined);
+    else if(body.branchId||body.cashShiftId)orderFail('G16_FULL_RETURN_NO_REFUND_SOURCE','Zero-paid return cannot have refund payment source',422);
+  }else if(body.branchId||body.cashShiftId||body.returnLocationId)orderFail('G16_FIN_NOT_ACTIVE','G16 return source not active',409);
+
   // 026 removes the prior requirement to fabricate a positive cash refund
   // for zero-paid returns. Exactly one immutable header per invoice.
   const event=await tx.query(
@@ -96,35 +110,48 @@ export async function returnFullTrackedOrder(tx:OrderTx,actor:ShopActor,id:strin
      VALUES($1,$2,$3,$4,$5,'FULL_RETURN') RETURNING id,recorded_at`,
     [shop,id,actor.id,total.toString(),paid.toString()]);
   const returnId=event.rows[0].id as string;
-  const stock=await releaseAndReceiveFullReturnedOrder(
-    tx,shop,id,returnId,actor.id,body.receivedItems);
-  await applyCanonicalFullReturnedSerials(tx,shop,id,actor.id,body.receivedItems);
+  let stock:Awaited<ReturnType<typeof releaseAndReceiveFullReturnedOrder>>;
+  if(!g16){
+    stock=await releaseAndReceiveFullReturnedOrder(tx,shop,id,returnId,actor.id,body.receivedItems);
+    await applyCanonicalFullReturnedSerials(tx,shop,id,actor.id,body.receivedItems);
+  }
   let refundId:string|null=null;
   if(paid>0n){
     const refund=await tx.query(
       `INSERT INTO refund_records
-       (shop_id,invoice_id,actor_user_id,original_cashier_user_id,amount_minor,method,reason,reference)
-       VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
-      [shop,id,actor.id,invoice.cashier_user_id,paid.toString(),body.method,body.reason,body.reference??null]);
+       (shop_id,invoice_id,actor_user_id,original_cashier_user_id,amount_minor,method,reason,reference${refundBranch?',refund_branch_id':''})
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8${refundBranch?',$9':''}) RETURNING id`,
+      [shop,id,actor.id,invoice.cashier_user_id,paid.toString(),body.method,body.reason,body.reference??null,...(refundBranch?[refundBranch]:[])]);
     refundId=refund.rows[0].id;
   }
-  const updated=await tx.query(
-    `UPDATE invoices SET status='REFUNDED',delivery_stage='CANCELLED',updated_at=now()
-     WHERE shop_id=$1 AND id=$2 AND status='POSTED'`,[shop,id]);
-  if(updated.rowCount!==1)orderFail('ORDER_CLOSED','অর্ডার অন্যভাবে পরিবর্তিত হয়েছে');
+  if(g16){
+    try{
+      const q=await tx.query<{result:typeof stock&{returnLocationId:string;refundBranchId:string|null}}>(
+        'SELECT public.g16_restore_original_full_tracked_return($1,$2,$3,$4,$5,$6::bigint,$7,$8,$9::jsonb) AS result',
+        [shop,id,returnId,actor.id,g16.sessionHash,g16.authorityEpoch,body.cashShiftId??null,body.returnLocationId,JSON.stringify(body.receivedItems)]);
+      const r=q.rows[0]?.result;
+      if(!r||r.returnLocationId!==body.returnLocationId||r.refundBranchId!==refundBranch||!Array.isArray(r.effects)||!Array.isArray(r.releasedByProduct)||!Array.isArray(r.restockedByProduct))
+        orderFail('G16_FULL_RETURN_RESULT_UNPROVEN','Full return evidence unavailable',409);
+      stock=r;
+    }catch(error){const e=error as {code?:string;message?:string};if(e.code==='42501'||e.code==='23514'||e.code==='23505')orderFail(e.message?.startsWith('G16_')?e.message:'G16_FULL_RETURN_CONFLICT','Physical return verification failed',e.code==='42501'?403:409);throw error;}
+  }else{
+    const updated=await tx.query(
+      "UPDATE invoices SET status='REFUNDED',delivery_stage='CANCELLED',updated_at=now() WHERE shop_id=$1 AND id=$2 AND status='POSTED'",[shop,id]);
+    if(updated.rowCount!==1)orderFail('ORDER_CLOSED','অর্ডার অন্যভাবে পরিবর্তিত হয়েছে');
+  }
   const result={
     returnId,invoiceId:id,status:'REFUNDED' as const,scope:'FULL_RETURN' as const,
     creditMinor:Number(total),refundAmountMinor:Number(paid),dueMinor:0,
     refundId,method:body.method??null,reference:body.reference??null,
     recordedAt:new Date(event.rows[0].recorded_at).toISOString(),
     recordedOnly:paid>0n,externalReversalExecuted:false,
-    physicalRestockedPieces:stock.effects.reduce((sum,x)=>sum+x.restockedPieces,0),
-    releasedByProduct:stock.releasedByProduct,restockedByProduct:stock.restockedByProduct
+    physicalRestockedPieces:stock!.effects.reduce((sum,x)=>sum+x.restockedPieces,0),
+    releasedByProduct:stock!.releasedByProduct,restockedByProduct:stock!.restockedByProduct,...(refundBranch?{refundBranchId:refundBranch}:{}),...(g16?{returnLocationId:body.returnLocationId}:{})
   };
   await tx.query(
     'INSERT INTO audit_events(shop_id,user_id,action,target_id,detail) VALUES($1,$2,$3,$4,$5::jsonb)',
     [shop,actor.id,'ORDER_RETURNED',id,JSON.stringify({
-      ...result,reason:body.reason,received:body.receivedItems,stockEffects:stock.effects
+      ...result,reason:body.reason,received:body.receivedItems,stockEffects:stock!.effects
     })]);
   return result;
 }
