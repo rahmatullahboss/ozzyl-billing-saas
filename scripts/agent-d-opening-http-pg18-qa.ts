@@ -515,6 +515,57 @@ try{
           assert.equal(history.transferHolds.find((e:any)=>e.id===originTransferEventId).remainingBase,'0');
           assert.ok(history.events.some((e:any)=>e.action==='DISPOSE'&&e.originTransferEventId===originTransferEventId&&e.stockMovementId));
         });
+        if(process.env.AGENT_D_HISTORICAL_QUARANTINE_QA==='YES'){
+          assert.equal(process.env.AGENT_D_HISTORICAL_PROCUREMENT_QA,'YES');
+          await admin.query(await readFile(new URL('../sql/candidates/g16_historical_quarantine_proof_read_UNNUMBERED.sql',import.meta.url),'utf8'));
+          await pass('original historical inventory quarantine and transfer disposal activate without any new stock or reservation',async()=>{
+            // The quarantine is in the receiving branch, not the dispatch branch.
+            // Leave one actually received inspection item in that location.
+            const pending=ok(await actApi(witness,'/inventory-transfers',{sourceLocationId:to,destinationLocationId:from,
+              reason:'Historical dynamic quarantine count',lines:[{productId:cleanProduct,requestedBase:1}]}));
+            const pendingLine=(await admin.query('SELECT id FROM branch_transfer_lines WHERE shop_id=$1 AND transfer_id=$2',[cleanShop,pending.transferId])).rows[0].id;
+            const pa=ok(await actApi(owner,'/inventory-transfers/'+pending.transferId+'/approve',{expectedRevision:pending.revision,lines:[{lineId:pendingLine,approvedBase:1}]}));
+            const pd=ok(await actApi(witness,'/inventory-transfers/'+pending.transferId+'/dispatch',{expectedRevision:pa.revision,lines:[{lineId:pendingLine,dispatchBase:1}]}));
+            ok(await actApi(witness,'/inventory-transfers/'+pending.transferId+'/receipts',{expectedRevision:pd.revision,inspectionEvidence:'Physical inspection pending',quarantineLocationId:qaLoc,
+              lines:[{lineId:pendingLine,acceptedBase:0,quarantinedBase:1,lostBase:0,returnedBase:0}]}));
+            const snapshot=async()=> (await admin.query(`SELECT stock_on_hand::int AS physical,reserved_pieces::int AS reserved,
+              (SELECT count(*)::int FROM stock_movements WHERE shop_id=$1) movements,
+              (SELECT count(*)::int FROM location_stock_events WHERE shop_id=$1) events,
+              (SELECT count(*)::int FROM g16_pcs_quarantine_events WHERE shop_id=$1) receipts,
+              (SELECT count(*)::int FROM line_location_reservations WHERE shop_id=$1) claims
+              FROM catalog_products WHERE shop_id=$1 AND id=$2`,[cleanShop,cleanProduct])).rows[0];
+            const before=await snapshot();
+            const locs=(await admin.query(`SELECT l.id AS "locationId",l.kind,s.physical_base::int AS "countedPhysicalBase"
+              FROM location_stock s JOIN inventory_locations l ON l.shop_id=s.shop_id AND l.id=s.location_id
+              WHERE s.shop_id=$1 AND s.product_id=$2 ORDER BY l.id`,[cleanShop,cleanProduct])).rows;
+            const claims=(await admin.query(`SELECT invoice_line_id AS "invoiceLineId",source_location_id AS "locationId",reserved_base::int AS "reservedBase"
+              FROM line_location_reservations WHERE shop_id=$1 ORDER BY invoice_line_id`,[cleanShop])).rows;
+            await admin.query("UPDATE g16_shop_authority SET mode='SHADOW' WHERE shop_id=$1",[cleanShop]);
+            const epoch=Number((await admin.query('SELECT epoch FROM g16_shop_authority WHERE shop_id=$1',[cleanShop])).rows[0].epoch)+1;
+            for(const loc of locs){
+              const c=ok(await actApi(owner,'/inventory-cutover/opening-counts',{productId:cleanProduct,locationId:loc.locationId,countedBase:loc.countedPhysicalBase,photoEvidenceDigest:sha('historical quarantine primary '+loc.locationId)}));
+              ok(await actApi(witness,'/inventory-cutover/opening-counts/'+c.countId+'/witness',witnessBody(loc.countedPhysicalBase,'historical quarantine witness '+loc.locationId)));
+            }
+            const candidate={...actEvidence,authorityEpoch:epoch,products:[{...actEvidence.products[0],legacyPhysicalBase:before.physical,legacyReservedBase:before.reserved,
+              locationCounts:locs.map(l=>({...l,shopId:cleanShop,verified:true})),
+              openReservations:claims.map(c=>({...c,originalSourceVerified:true}))}]};
+            const proof=ok(await actApi(owner,'/inventory-cutover/opening-proof',candidate));
+            const staged={...candidate,physicalCountEvidenceDigest:proof.physicalCountEvidenceDigest,sourceEventWatermark:proof.sourceEventWatermark};
+            ok(await actApi(owner,'/inventory-cutover/shadow',staged));
+            const e=(await admin.query(`SELECT e.id,e.actor_user_id FROM location_stock_events e JOIN g16_pcs_quarantine_events q ON q.shop_id=e.shop_id AND q.id=e.source_id
+              WHERE q.shop_id=$1 AND q.action='DISPOSE' ORDER BY e.id LIMIT 1`,[cleanShop])).rows[0];
+            await admin.query('UPDATE location_stock_events SET actor_user_id=$3 WHERE shop_id=$1 AND id=$2',[cleanShop,e.id,witness]);
+            try{
+              const denied=await actApi(owner,'/inventory-cutover/activate',staged);
+              assert.equal(denied.statusCode,409,denied.body);
+              assert.match(denied.body,/G16_OPENING_HISTORICAL_QUARANTINE_HOLD/);
+            }finally{await admin.query('UPDATE location_stock_events SET actor_user_id=$3 WHERE shop_id=$1 AND id=$2',[cleanShop,e.id,e.actor_user_id]);}
+            const idem=key();
+            assert.equal(ok(await actApi(owner,'/inventory-cutover/activate',staged,idem)).mode,'ACTIVE');
+            assert.equal(ok(await actApi(owner,'/inventory-cutover/activate',staged,idem)).replayed,true);
+            assert.deepEqual(await snapshot(),before);
+          });
+        }
       }
     }
     console.log('AGENT D OPENING PG18',passes+'/'+passes,'PASS');

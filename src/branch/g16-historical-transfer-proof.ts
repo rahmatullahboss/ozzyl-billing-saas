@@ -15,7 +15,7 @@ function list(x:unknown):Record<string,unknown>[]{
 }
 /** Replay the original lossless completed transfer, not a reconstructed stock ledger.
  * A terminal flag or aggregate equality alone does not establish custody. */
-export function proveCompletedTransfers(headers:Header[],lines:Line[],events:Event[],effects:Effect[],wanted:Set<string>){
+export function proveCompletedTransfers(headers:Header[],lines:Line[],events:Event[],effects:Effect[],wanted:Set<string>,quarantineRoutes=new Set<string>()){
   if(!headers.length)return fail();
   const used=new Set<string>();
   const ids=new Set(headers.map(h=>h.id));
@@ -29,9 +29,9 @@ export function proveCompletedTransfers(headers:Header[],lines:Line[],events:Eve
     const ls=lineGroups.get(h.id)??[],es=eventGroups.get(h.id)??[];
     if(h.status!=='RECEIVED'||!h.approved_by||h.approved_by===h.requested_by||h.source_location_id===h.destination_location_id||
        !ls.length||BigInt(h.revision)!==BigInt(es.length)||es.length<4||es[0].action!=='REQUEST'||es[1].action!=='APPROVE')return fail();
-    const state=new Map(ls.map(l=>[l.id,{line:l,request:0n,approved:0n,dispatch:0n,accept:0n,returning:0n,back:0n}]));
+    const state=new Map(ls.map(l=>[l.id,{line:l,request:0n,approved:0n,dispatch:0n,accept:0n,quarantine:0n,returning:0n,back:0n}]));
     const byProduct=new Map(ls.map(l=>[l.product_id,l.id]));
-    if(state.size!==ls.length||byProduct.size!==ls.length||ls.some(l=>l.unit_code_snapshot!=='PCS'||l.lost_base!=='0'||l.quarantined_base!=='0'||
+    if(state.size!==ls.length||byProduct.size!==ls.length||ls.some(l=>l.unit_code_snapshot!=='PCS'||l.lost_base!=='0'||
       !wanted.has(l.product_id+':'+h.source_location_id)||!wanted.has(l.product_id+':'+h.destination_location_id)))return fail();
     for(let index=0;index<es.length;index++){
       const ev=es[index],d=ev.event_detail;
@@ -52,34 +52,39 @@ export function proveCompletedTransfers(headers:Header[],lines:Line[],events:Eve
         else if(ev.action==='DISPATCH'){
           const q=qty(item.dispatchBase);s.dispatch+=q;
           if(q<1n||s.dispatch>s.approved)return fail();
-          expected.set(s.line.product_id,{kind:'TRANSFER_DISPATCH',loc:h.source_location_id,delta:-q});
+          expected.set(s.line.product_id+':TRANSFER_DISPATCH',{kind:'TRANSFER_DISPATCH',loc:h.source_location_id,delta:-q});
         }else if(ev.action==='RECEIVE'){
-          const a=qty(item.acceptedBase),r=qty(item.returnedBase);
-          if(qty(item.lostBase)!==0n||qty(item.quarantinedBase)!==0n||a+r<1n||typeof d.inspectionEvidence!=='string'||!d.inspectionEvidence.trim())return fail();
-          s.accept+=a;s.returning+=r;
-          if(s.accept+s.returning>s.dispatch)return fail();
-          if(a)expected.set(s.line.product_id,{kind:'TRANSFER_ACCEPT',loc:h.destination_location_id,delta:a});
+          const a=qty(item.acceptedBase),r=qty(item.returnedBase),q=qty(item.quarantinedBase);
+          if(qty(item.lostBase)!==0n||a+r+q<1n||typeof d.inspectionEvidence!=='string'||!d.inspectionEvidence.trim())return fail();
+          s.accept+=a;s.returning+=r;s.quarantine+=q;
+          if(s.accept+s.returning+s.quarantine>s.dispatch)return fail();
+          if(a)expected.set(s.line.product_id+':TRANSFER_ACCEPT',{kind:'TRANSFER_ACCEPT',loc:h.destination_location_id,delta:a});
+          if(q){
+            const loc=String(d.quarantineLocationId);
+            if(!quarantineRoutes.has(h.destination_location_id+':'+loc)||!wanted.has(s.line.product_id+':'+loc))return fail();
+            expected.set(s.line.product_id+':TRANSFER_QUARANTINE',{kind:'TRANSFER_QUARANTINE',loc,delta:q});
+          }
         }else{
           const q=qty(item.receivedBackBase);s.back+=q;
           if(q<1n||s.back>s.returning||d.sourceLocationId!==h.source_location_id||typeof d.inspectionEvidence!=='string'||d.inspectionEvidence.trim().length<12)return fail();
-          expected.set(s.line.product_id,{kind:'TRANSFER_RETURN',loc:h.source_location_id,delta:q});
+          expected.set(s.line.product_id+':TRANSFER_RETURN',{kind:'TRANSFER_RETURN',loc:h.source_location_id,delta:q});
         }
       }
       const actual=effectMap.get(ev.id)??[];
       if(actual.length!==expected.size)return fail();
       for(const row of actual){
-        const e=expected.get(row.product_id);
+        const key=row.product_id+':'+row.source_kind,e=expected.get(key);
         if(!e||used.has(row.id)||row.source_kind!==e.kind||row.location_id!==e.loc||
            row.actor_user_id!==ev.actor_user_id||row.delta_reserved_base!=='0'||BigInt(row.delta_physical_base)!==e.delta)return fail();
-        expected.delete(row.product_id);used.add(row.id);
+        expected.delete(key);used.add(row.id);
       }
     }
     if(![...state.values()].some(s=>s.approved>0n))return fail();
     for(const s of state.values()){
       const l=s.line;
       if(s.request!==BigInt(l.requested_base)||s.approved!==BigInt(l.approved_base)||s.dispatch!==BigInt(l.dispatched_base)||
-         s.accept!==BigInt(l.accepted_base)||s.returning!==BigInt(l.returned_base)||s.back!==BigInt(l.return_received_base)||
-         s.approved!==s.dispatch||s.dispatch!==s.accept+s.returning||s.returning!==s.back)return fail();
+         s.accept!==BigInt(l.accepted_base)||s.quarantine!==BigInt(l.quarantined_base)||s.returning!==BigInt(l.returned_base)||s.back!==BigInt(l.return_received_base)||
+         s.approved!==s.dispatch||s.dispatch!==s.accept+s.returning+s.quarantine||s.returning!==s.back)return fail();
     }
   }
   if(used.size!==effects.length)return fail();
@@ -98,6 +103,18 @@ export async function historicalTransferProofTx(tx:G16Tx,shop:string,wanted:Set<
     FROM location_stock_events WHERE shop_id=$1 AND source_kind IN('TRANSFER_DISPATCH','TRANSFER_ACCEPT','TRANSFER_QUARANTINE','TRANSFER_RETURN')
     ORDER BY id LIMIT 25001`,[shop])).rows;
   if([headers,lines,events,effects].some(a=>a.length>25000))return fail();
-  const used=proveCompletedTransfers(headers,lines,events,effects,wanted);
-  return {used,evidence:{headers,lines,events,effects}};
+  const routes=effects.some(e=>e.source_kind==='TRANSFER_QUARANTINE')?(await tx.query<{destination:string;quarantine:string}>(`SELECT DISTINCT h.destination_location_id AS destination,e.location_id AS quarantine
+    FROM location_stock_events e JOIN branch_transfer_events t ON t.shop_id=e.shop_id AND t.id=e.source_id
+    JOIN branch_transfers h ON h.shop_id=t.shop_id AND h.id=t.transfer_id
+    JOIN inventory_locations d ON d.shop_id=h.shop_id AND d.id=h.destination_location_id
+    JOIN inventory_locations q ON q.shop_id=e.shop_id AND q.id=e.location_id
+    WHERE e.shop_id=$1 AND e.source_kind='TRANSFER_QUARANTINE' AND q.kind='QUARANTINE'
+      AND d.branch_id IS NOT DISTINCT FROM q.branch_id AND d.id<>q.id ORDER BY destination,quarantine LIMIT 25001`,[shop])).rows:[];
+  if(routes.length>25000)return fail();
+  const used=proveCompletedTransfers(headers,lines,events,effects,wanted,new Set(routes.map(r=>r.destination+':'+r.quarantine)));
+  const receiving=new Map(headers.map(h=>[h.id,h.destination_location_id]));
+  const eventDest=new Map(events.map(e=>[e.id,{destination:receiving.get(e.transfer_id)!,recorded:e.recorded}]));
+  const quarantineOrigins=effects.filter(e=>e.source_kind==='TRANSFER_QUARANTINE').map(e=>({
+    id:e.source_id,product_id:e.product_id,location_id:e.location_id,...eventDest.get(e.source_id)!,quantity:e.delta_physical_base}));
+  return {used,quarantineOrigins,evidence:{headers,lines,events,effects,...(routes.length?{routes}:{})}};
 }
