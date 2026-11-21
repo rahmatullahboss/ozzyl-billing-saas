@@ -77,7 +77,7 @@ function validRefundResponse(value:unknown,expected:{
 }
 
 export function RefundDialog({open,shopId,invoiceId,invoiceNumber,status,totalMinor,role,onClose,onRecorded}:RefundDialogProps){
-  const {t}=useLanguage();
+  const {t,language}=useLanguage();
   const [reason,setReason]=useState('');
   const [reference,setReference]=useState('');
   const [method,setMethod]=useState<RefundView['method']>('CASH');
@@ -90,51 +90,75 @@ export function RefundDialog({open,shopId,invoiceId,invoiceNumber,status,totalMi
   const [serialLines,setSerialLines]=useState<Array<{invoiceLineId:string;productId:string;description:string;quantity:string;serialCount:number}>>([]);
   const [serialByLine,setSerialByLine]=useState<Record<string,string[]>>({});
   const [serialReady,setSerialReady]=useState(false);
+  const g16Ui=import.meta.env.VITE_G16_BRANCH_UI_ENABLED==='true';
+  type ImmediateLine={invoiceLineId:string;productId:string;description:string;quantity:string;sourceLocationId:string;locationName:string;serialCount:number;packCount:number};
+  const [original,setOriginal]=useState<{active:boolean;eligible?:boolean;lines?:ImmediateLine[]}|null>(null);
+  const [refundContext,setRefundContext]=useState<CollectionContext|null>(null),[refundBranch,setRefundBranch]=useState('');
+  const [inspections,setInspections]=useState<Record<string,boolean>>({});
+  const immediate=original?.active===true;
+  const frozen=useRef<{body:string;requested:{invoiceId:string;amountMinor:number;method:RefundView['method'];reason:string;reference:string|null}}|null>(null);
   const key=useRef<string|null>(null);
   const sending=useRef(false);
   const locked=busy||Boolean(key.current);
   const dialog=useRefundFocus(open,locked,onClose);
   useEffect(()=>{
     let active=true;
-    setSerialLines([]);setSerialByLine({});setSerialReady(false);setSerialError('');
+    setSerialLines([]);setSerialByLine({});setSerialReady(false);setSerialError('');setOriginal(null);setRefundContext(null);setRefundBranch('');setInspections({});frozen.current=null;
     if(open){
       setReason('');setReference('');setMethod('CASH');setConfirmed(false);setError('');key.current=null;
-      void api<{lines:typeof serialLines}>('/api/shops/'+encodeURIComponent(shopId)+
-        '/warranty/invoice-serial-lines?invoiceId='+encodeURIComponent(invoiceId))
-        .then(r=>{if(active){setSerialLines(r.lines);setSerialReady(true);}})
-        .catch(e=>{if(active)setSerialError((e as Error).message);});
+      void (async()=>{
+        if(g16Ui){
+          const context=await api<{active:boolean;eligible?:boolean;lines?:ImmediateLine[]}>('/api/shops/'+encodeURIComponent(shopId)+'/bills/'+encodeURIComponent(invoiceId)+'/refund-context');
+          if(!active)return;
+          setOriginal(context);
+          if(context.active){
+            if(context.eligible){const c=await getCollectionContext(shopId);if(!active)return;setRefundContext(c);}
+            setSerialReady(true);return;
+          }
+        }
+        const result=await api<{lines:typeof serialLines}>('/api/shops/'+encodeURIComponent(shopId)+'/warranty/invoice-serial-lines?invoiceId='+encodeURIComponent(invoiceId));
+        if(active){setSerialLines(result.lines);setSerialReady(true);}
+      })().catch(e=>{if(active)setSerialError((e as Error).message);});
     }
     return()=>{active=false;};
   },[open,shopId,invoiceId]);
   if(!open)return null;
-  const eligible=status==='POSTED'&&Number.isSafeInteger(totalMinor)&&totalMinor>0;
-  function resetKey(){key.current=null;setError('');}
+  const eligible=status==='POSTED'&&Number.isSafeInteger(totalMinor)&&totalMinor>0&&(!g16Ui||original!==null)&&(!immediate||(role==='OWNER'&&original?.eligible===true&&refundContext?.active===true));
+  const originalLines=original?.lines??[];
+  const inspectionReady=!immediate||originalLines.every(l=>inspections[l.invoiceLineId]===true&&((l.packCount||l.serialCount)===0||(serialByLine[l.invoiceLineId]?.length??0)===(l.packCount||l.serialCount)));
+  const sourceReady=!immediate||(method==='CASH'?!!refundContext?.shift:!!refundContext?.branches.some(b=>b.id===refundBranch));
+  function resetKey(){key.current=null;frozen.current=null;setError('');}
   async function submit(event:FormEvent){
     event.preventDefault();
     if((!key.current&&!eligible)||reason.trim().length<4||!confirmed||sending.current||!serialReady)return;
-    if(serialLines.some(l=>serialByLine[l.invoiceLineId]?.length!==l.serialCount)){
+    if(!frozen.current&&immediate&&(!inspectionReady||!sourceReady)){setError(language==='bn'?'প্রকৃত ফেরত লোকেশন, শাখা এবং সব আসল প্যাক বা সিরিয়াল নিশ্চিত করুন।':'Confirm the original receiving shelf, refund branch and every exact inspected pack or serial.');return;}
+    if(!immediate&&serialLines.some(l=>serialByLine[l.invoiceLineId]?.length!==l.serialCount)){
       setError('Select every original sold serial before recording this refund.');return;
     }
     sending.current=true;
     if(!key.current)key.current=crypto.randomUUID();
     setBusy(true);setError('');
     try{
-      const requested={invoiceId,amountMinor:totalMinor,method,reason:reason.trim(),reference:reference.trim()||null};
+      if(!frozen.current){
+        const requested={invoiceId,amountMinor:totalMinor,method,reason:reason.trim(),reference:reference.trim()||null};
+        const source=immediate?buildTrackedRefundSource(method,refundContext,refundBranch):{};
+        const body=JSON.stringify({confirmed:true,reason:requested.reason,method,expectedAmountMinor:totalMinor,
+          ...(immediate?{...source,receivedItems:originalLines.map(l=>({invoiceLineId:l.invoiceLineId,returnLocationId:l.sourceLocationId,inspected:true,
+             ...(l.packCount?{physicalPackIds:serialByLine[l.invoiceLineId],intactSealsInspected:true}:l.serialCount?{serialNumbers:serialByLine[l.invoiceLineId]}:{})}))}:{}),
+          ...(!immediate&&serialLines.length?{receivedSerials:serialLines.map(l=>({invoiceLineId:l.invoiceLineId,serialNumbers:serialByLine[l.invoiceLineId]??[],inspected:true}))}:{}),
+          ...(requested.reference?{reference:requested.reference}:{})});
+        frozen.current={requested,body};
+      }
+      const {requested,body}=frozen.current;
       const result=await api<unknown>(`/api/shops/${encodeURIComponent(shopId)}/bills/${encodeURIComponent(invoiceId)}/refund`,{
-        method:'POST',headers:{'idempotency-key':key.current},
-        body:JSON.stringify({confirmed:true,reason:requested.reason,method,
-          expectedAmountMinor:totalMinor,
-          ...(serialLines.length?{receivedSerials:serialLines.map(l=>({
-            invoiceLineId:l.invoiceLineId,serialNumbers:serialByLine[l.invoiceLineId]??[],inspected:true
-          }))}:{}),
-          ...(requested.reference?{reference:requested.reference}:{})})
+        method:'POST',headers:{'idempotency-key':key.current},body
       });
       if(!validRefundResponse(result,requested))
         throw new Error(t('refund.resultInvalid'));
-      key.current=null;
+      key.current=null;frozen.current=null;
       onRecorded(result);
     }catch(e){
-      if(e instanceof RefundRequestError&&e.status>=400&&e.status<500&&e.status!==408)key.current=null;
+      if(e instanceof RefundRequestError&&e.status>=400&&e.status<500&&e.status!==408){key.current=null;frozen.current=null;}
       setError((e instanceof Error?e.message:t('refund.failed'))+(key.current?' — '+t('refund.uncertain'):''));
     }finally{sending.current=false;setBusy(false);}
   }
@@ -166,7 +190,15 @@ export function RefundDialog({open,shopId,invoiceId,invoiceNumber,status,totalMi
             onChange={e=>{setReference(e.target.value);resetKey();}}
             placeholder={t('refund.referenceHint')}/>
         </label>
-        {serialLines.map(line=><SerialSelection key={line.invoiceLineId} shopId={shopId}
+        {immediate&&<>
+          {method==='CASH'?<p>{language==='bn'?'রিফান্ড ক্যাশ শিফট':'Refund cash shift'}: {refundContext?.shift?.id??'—'}</p>:<label>{language==='bn'?'রিফান্ড শাখা':'Refund branch'}<select aria-label="Refund branch" value={refundBranch} disabled={locked} onChange={e=>{setRefundBranch(e.target.value);setConfirmed(false);resetKey();}}><option value="">{language==='bn'?'প্রকৃত শাখা নির্বাচন করুন':'Select actual branch'}</option>{refundContext?.branches.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select></label>}
+          {originalLines.map(line=><div key={line.invoiceLineId} className="retail-partial-line">
+            <strong>{line.description} · {line.quantity}</strong>
+            <label className="retail-refund-check"><input type="checkbox" checked={inspections[line.invoiceLineId]===true} disabled={locked} onChange={e=>{setInspections(prev=>({...prev,[line.invoiceLineId]:e.target.checked}));setConfirmed(false);resetKey();}}/> {language==='bn'?'গ্রহণ ও পরিদর্শন সম্পন্ন':'Received and inspected at'} {line.locationName}{line.packCount?(language==='bn'?' · আসল সিল অক্ষত':' · Original seals intact'):''}</label>
+            {(line.packCount>0||line.serialCount>0)&&<SerialSelection shopId={shopId} productId={line.productId} invoiceLineId={line.invoiceLineId} state="DELIVERED" packInvoice={line.packCount>0} quantity={String(line.packCount||line.serialCount)} value={serialByLine[line.invoiceLineId]??[]} disabled={locked} label={line.description+' · '+(line.packCount?'Original returned packs':'Original returned serials')} onChange={ids=>{setSerialByLine(prev=>({...prev,[line.invoiceLineId]:ids}));setConfirmed(false);resetKey();}}/>}
+          </div>)}
+        </>}
+        {!immediate&&serialLines.map(line=><SerialSelection key={line.invoiceLineId} shopId={shopId}
           productId={line.productId} invoiceLineId={line.invoiceLineId} state="DELIVERED"
           quantity={String(line.serialCount)} value={serialByLine[line.invoiceLineId]??[]}
           disabled={locked} label={line.description+' · Return received serials'}
@@ -182,7 +214,7 @@ export function RefundDialog({open,shopId,invoiceId,invoiceNumber,status,totalMi
         {error&&<p className="retail-refund-error" role="alert">{error}</p>}
         <footer className="retail-refund-actions">
           <button type="button" onClick={onClose} disabled={locked}>{t('refund.cancel')}</button>
-          <button type="submit" disabled={busy||!serialReady||(!key.current&&!eligible)||!confirmed||reason.trim().length<4}>
+          <button type="submit" disabled={busy||!serialReady||(!key.current&&(!eligible||!inspectionReady||!sourceReady))||!confirmed||reason.trim().length<4}>
             {t(busy?'refund.busy':key.current?'refund.retry':'refund.submit')}
           </button>
         </footer>
