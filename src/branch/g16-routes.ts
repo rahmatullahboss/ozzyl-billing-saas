@@ -14,7 +14,7 @@ import {g16RequestTransferTx,g16ApproveTransferTx,g16DispatchTransferTx,
 import {g16PcsQuarantineTx,g16PcsQuarantineHistoryTx} from './g16-transfers.js';
 import {g16BranchSummaryTx} from './g16-reports.js';
 import {validateFinancePeriod} from './g16-finance-period.js';
-import {loadVerifiedMarginPage} from '../retail/ri06-verified-margin-service.js';
+import {loadVerifiedMarginPage,loadVerifiedBranchMarginTotals} from '../retail/ri06-verified-margin-service.js';
 import {g16StockReconciliationTx} from './g16-stock-reconciliation.js';
 import {g16QuarantinedSerialOptionsTx,g16ReleaseQuarantinedSerialTx} from './g16-serial-inspection.js';
 import {g16PrincipalTx,g16BranchTx} from './g16-common.js';
@@ -238,6 +238,21 @@ export function registerG16BranchRoutes(app:FastifyInstance):void{
     const {shopId:id,productId:product}=shopId.extend({productId:uuid}).parse(request.params);
     const p=await principal(request,id);
     return scopedTx(id,tx=>g16StockReconciliationTx(tx,p,product),{isolation:'REPEATABLE READ'});
+  });
+  app.get('/api/shops/:shopId/reports/branch-margin-totals',async(request,reply)=>{
+    const {shopId:id}=shopId.parse(request.params),p=await principal(request,id);
+    const {branchId:branch,from,to}=z.object({branchId:uuid,from:z.string(),to:z.string()}).parse(request.query);
+    const period=validateFinancePeriod(from,to);
+    try{
+      return await scopedTx(id,async tx=>{
+        await g16PrincipalTx(tx,p,true);await g16BranchTx(tx,p,branch,'VIEW');
+        return loadVerifiedBranchMarginTotals(tx,id,{branchId:branch,...period});
+      },{isolation:'REPEATABLE READ'});
+    }catch(error){
+      if(error instanceof Error&&error.message.startsWith('RI06_'))
+        return reply.code(409).send({code:'RI06_UNVERIFIED_EVIDENCE',message:'Incomplete cost evidence'});
+      throw error;
+    }
   });
   app.get('/api/shops/:shopId/reports/branch-margin',async(request,reply)=>{
     const {shopId:id}=shopId.parse(request.params),p=await principal(request,id);

@@ -1,4 +1,4 @@
-import React,{useEffect,useState,useCallback} from 'react';
+import React,{useEffect,useState,useCallback,useRef} from 'react';
 import './g16-branch-workspace.css';
 import {G16PcsQuarantine} from './G16PcsQuarantine.js';
 import {G16StockReconciliation} from './G16StockReconciliation.js';
@@ -29,6 +29,9 @@ const financeEventLabels:Record<string,string>={
   MANUAL_NONCASH_REFUND_RECORDED:'ম্যানুয়াল ব্যাংক/মোবাইল রিফান্ড',EXCHANGE_CREDIT_RELEASED:'এক্সচেঞ্জ ক্রেডিট ফেরত',
   DRAWER_COLLECTION:'প্রকৃত ড্রয়ার আদায়',DRAWER_REFUND_DISBURSED:'প্রকৃত ড্রয়ার রিফান্ড',
   SUPPLIER_CASH_PAID:'সাপ্লায়ারকে প্রকৃত নগদ প্রদান',SUPPLIER_CASH_RECEIVED:'সাপ্লায়ারের প্রকৃত নগদ ফেরত'};
+type BranchMarginTotals={state:'TOO_LARGE'|'COMPLETE_SCAN';totalInvoices:string;scanLimit:number;
+  verifiedInvoices:number|null;unknownInvoices:number|null;verifiedOnlyTotals:BranchMargin['verifiedOnlyTotalsOnPage']|null;
+  fullPeriodGrossMarginMinor:string|null;asOf:string};
 type BranchMargin={totalInvoices:string;page:number;limit:number;verifiedInvoicesOnPage:number;unknownInvoicesOnPage:number;
   verifiedOnlyTotalsOnPage:{netRevenueMinor:string;netPhysicalCogsMinor:string;grossMarginMinor:string};
   fullPageGrossMarginMinor:string|null;
@@ -76,6 +79,20 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
   const [marginPage,setMarginPage]=useState(1);
   const [margin,setMargin]=useState<BranchMargin|null>(null);
   const [marginError,setMarginError]=useState('');
+  const [marginTotals,setMarginTotals]=useState<BranchMarginTotals|null>(null);
+  const [totalsBusy,setTotalsBusy]=useState(false),[totalsError,setTotalsError]=useState('');
+  const totalsKey=useRef(0);
+  useEffect(()=>{totalsKey.current++;setMarginTotals(null);setTotalsBusy(false);setTotalsError('');},[shopId,selectedBranch,financeRange,transfers]);
+  async function loadTotals(){
+    if(!financeRange||!selectedBranch||totalsBusy)return;
+    const key=++totalsKey.current;setTotalsBusy(true);setTotalsError('');
+    try{
+      const q=new URLSearchParams({branchId:selectedBranch,...financeRange});
+      const r=await requestJson<BranchMarginTotals>(shopId,'/reports/branch-margin-totals?'+q);
+      if(key===totalsKey.current)setMarginTotals(r);
+    }catch(e){if(key===totalsKey.current)setTotalsError((e as Error).message);}
+    finally{if(key===totalsKey.current)setTotalsBusy(false);}
+  }
   useEffect(()=>{setMarginPage(1);},[shopId,selectedBranch,financeRange]);
   useEffect(()=>{
     let live=true;setMargin(null);setMarginError('');

@@ -17,7 +17,9 @@ type InvoiceRow={
 };
 type LineRow={invoice_id:string;id:string;line_no:number;product_id:string|null;description:string;
  tracked:boolean;pending:boolean;quantity:string;unit_code:string;
- original_line_gross_minor:string;partial_credit_minor:string};
+ original_line_gross_minor:string;partial_credit_minor:string;
+ selling_unit_id?:string|null;selling_factor?:string|null;base_stock_units?:string|null;
+ bundle_base_factor?:string|null;scale_base_units?:string|null};
 type EventRow={id:string;invoice_line_id:string;kind:string;delta_pieces:string;
  movement_product_id:string|null;evidence_product_id:string|null;evidence_line_id:string|null;
  evidence_id:string|null;cost_minor:string|null;unknown_reason:string|null;
@@ -27,6 +29,23 @@ const mapDays=(days:number):MarginSourceScanDays=>{
  return days;
 };
 
+// MUS receipts must be compared against the original immutable physical base,
+// not the count of Boxes/Cartons or the current conversion in the catalog.
+export function verifiedOriginalSoldBase(line:Pick<LineRow,'quantity'|'unit_code'|'selling_unit_id'|'selling_factor'|'base_stock_units'|'bundle_base_factor'|'scale_base_units'>):bigint|null{
+  if(!isUnitCode(line.unit_code)||line.bundle_base_factor!=null||line.scale_base_units!=null)return null;
+  try{
+    if(line.selling_unit_id==null&&line.selling_factor==null&&line.base_stock_units==null)
+      return BigInt(quantityToBaseUnits(line.quantity,line.unit_code));
+    if(line.unit_code!=='PCS'||!line.selling_unit_id||!line.selling_factor||!line.base_stock_units||
+      !/^[1-9]\d*$/.test(line.selling_factor)||! /^[1-9]\d*$/.test(line.base_stock_units)||
+      !/^(?:0|[1-9]\d*)(?:\.\d{1,3})?$/.test(line.quantity))return null;
+    const [w,f='']=line.quantity.split('.');
+    const milli=BigInt(w)*1000n+BigInt(f.padEnd(3,'0'));
+    const factor=BigInt(line.selling_factor),base=BigInt(line.base_stock_units);
+    return factor<=1000000000n&&base<=1000000000n&&milli*factor===base*1000n?base:null;
+  }catch{return null;}
+}
+
 /** Bounded read-only tenant-scoped query. Authorization & RLS must be provided
  * by the caller's REPEATABLE READ read-only scopedTx.
  * A missing original physical cost or pending delivery never becomes zero cost.
@@ -35,7 +54,7 @@ export async function loadVerifiedMarginPage(
  tx:PoolClient,shopId:string,windowDays:number,page:number,limit:number,
  scan?:MarginInternalScan,branchPeriod?:Readonly<{branchId:string;from:string;to:string}>){
  const days=mapDays(windowDays);
- if(branchPeriod&&scan)throw Error('RI06_INVALID_BRANCH_SCAN');
+
  const periodMeta=branchPeriod?{branchId:branchPeriod.branchId,from:branchPeriod.from,to:branchPeriod.to}:{};
  const reportDays=branchPeriod?(Date.parse(branchPeriod.to)-Date.parse(branchPeriod.from))/86400000+1:days;
  if(!Number.isSafeInteger(page)||page<1||page>10000||
@@ -47,7 +66,7 @@ export async function loadVerifiedMarginPage(
     "::timestamp AT TIME ZONE 'Asia/Dhaka')";
  const scope=branchPeriod?[shopId,branchPeriod.from,branchPeriod.to,branchPeriod.branchId]:[shopId,days];
  if(scan){
-   if(days!==180||!/^(0|[1-9]\d*)$/.test(scan.totalInvoices)||
+   if((!branchPeriod&&days!==180)||!/^(0|[1-9]\d*)$/.test(scan.totalInvoices)||
       (scan.cursor!==null&&(!scan.cursor.invoiceId||
        !Number.isFinite(new Date(scan.cursor.issuedAt).getTime()))))
      throw Error('RI06_INVALID_SCAN_CURSOR');
@@ -79,8 +98,8 @@ export async function loadVerifiedMarginPage(
    " AND i.created_at<"+exclusiveUpper+
    " AND i.created_at<=transaction_timestamp()"+
    (branchPeriod?" AND i.issue_branch_id=$4::uuid":"")+
-   (scan?" AND ($3::timestamptz IS NULL OR (i.created_at,i.id)<($3::timestamptz,$4::uuid))":"")+
-   (scan?" ORDER BY i.created_at DESC,i.id DESC LIMIT $5":
+   (scan?(branchPeriod?" AND ($5::timestamptz IS NULL OR (i.created_at,i.id)<($5::timestamptz,$6::uuid))":" AND ($3::timestamptz IS NULL OR (i.created_at,i.id)<($3::timestamptz,$4::uuid))"):"")+
+   (scan?" ORDER BY i.created_at DESC,i.id DESC LIMIT $"+(scope.length+3):
      " ORDER BY i.created_at DESC,i.id DESC LIMIT $"+(scope.length+1)+" OFFSET $"+(scope.length+2)),
    scan?[...scope,scan.cursor?.issuedAt??null,scan.cursor?.invoiceId??null,limit]:
      [...scope,limit,(page-1)*limit]);
@@ -99,6 +118,9 @@ export async function loadVerifiedMarginPage(
    " (l.product_id IS NOT NULL AND p.track_stock=true) AS tracked,"+
    " (l.requires_delivery=true AND l.delivered_quantity<l.quantity) AS pending,"+
    " l.quantity::text,l.unit_code,l.total_minor::text AS original_line_gross_minor,"+
+   " to_jsonb(l)->>'selling_unit_id' AS selling_unit_id,to_jsonb(l)->>'selling_factor' AS selling_factor,"+
+   " to_jsonb(l)->>'base_stock_units' AS base_stock_units,to_jsonb(l)->>'bundle_base_factor' AS bundle_base_factor,"+
+   " to_jsonb(l)->>'scale_base_units' AS scale_base_units,"+
    " COALESCE((SELECT SUM(prl.credit_minor::numeric) FROM invoice_order_partial_return_lines prl"+
    " WHERE prl.shop_id=l.shop_id AND prl.invoice_id=l.invoice_id"+
    " AND prl.invoice_line_id=l.id),0)::text AS partial_credit_minor"+
@@ -188,9 +210,8 @@ export async function loadVerifiedMarginPage(
    // Require every original sale line's ENTIRE physical quantity to be
    // accounted for. One incomplete handover or partial stock exit is UNKNOWN.
    const fullSoldLineCount=invoiceLines.filter(line=>{
-     if(!isUnitCode(line.unit_code))return false;
-     try{return soldBase.get(line.id)===BigInt(quantityToBaseUnits(line.quantity,line.unit_code));}
-     catch{return false;}
+     const expected=verifiedOriginalSoldBase(line);
+     return expected!==null&&soldBase.get(line.id)===expected;
    }).length;
    const overReturnedLineCount=invoiceLines.filter(line=>{
       const sold=soldBase.get(line.id)??0n;
@@ -263,4 +284,41 @@ export async function loadVerifiedMarginPage(
      invoiceId:q.rows[q.rows.length-1].id}}:{}),
    invoices:previews.map(x=>x.invoice)
  };
+}
+
+
+/** Explicit bounded whole-cohort scan. Never return a page subtotal as a
+ * complete period. Caller owns REPEATABLE READ; no writes or new COGS ledger. */
+export async function loadVerifiedBranchMarginTotals(tx:PoolClient,shopId:string,period:Readonly<{branchId:string;from:string;to:string}>){
+  const cap=500;
+  const meta=await tx.query<{n:string;as_of:Date|string}>(`
+    SELECT transaction_timestamp() AS as_of,(SELECT count(*)::text FROM invoices
+      WHERE shop_id=$1 AND issue_branch_id=$2 AND created_at>=$3::date::timestamp AT TIME ZONE 'Asia/Dhaka'
+       AND created_at<($4::date+1)::timestamp AT TIME ZONE 'Asia/Dhaka' AND created_at<=transaction_timestamp()) AS n
+  `,[shopId,period.branchId,period.from,period.to]);
+  const m=meta.rows[0];
+  if(!m||!/^(0|[1-9]\d*)$/.test(m.n))throw Error('RI06_BRANCH_TOTAL_COUNT_INVALID');
+  const basis={...period,totalInvoices:m.n,asOf:new Date(m.as_of).toISOString(),scanLimit:cap,
+    returnBasis:'LIFETIME_RECORDED_AS_OF_SNAPSHOT' as const,auditedNetProfit:false as const};
+  const total=BigInt(m.n);
+  if(total>BigInt(cap))return {...basis,state:'TOO_LARGE' as const,verifiedOnlyTotals:null,fullPeriodGrossMarginMinor:null,verifiedInvoices:null,unknownInvoices:null};
+  let cursor:MarginScanCursor|null=null,seen=0,known=0,unknown=0,revenue=0n,cost=0n,margin=0n;
+  const ids=new Set<string>();
+  while(seen<Number(total)){
+    const batch=await loadVerifiedMarginPage(tx,shopId,30,1,MAX_PAGE_ROWS,{totalInvoices:m.n,cursor},period);
+    if(batch.invoices.length!==Math.min(MAX_PAGE_ROWS,Number(total)-seen)||!batch.scanCursor||
+       batch.verifiedInvoicesOnPage+batch.unknownInvoicesOnPage!==batch.invoices.length||
+       batch.invoices.some(i=>ids.has(i.invoiceId)))throw Error('RI06_BRANCH_TOTAL_SCAN_DRIFT');
+    for(const i of batch.invoices)ids.add(i.invoiceId);
+    const next=batch.scanCursor;
+    if(cursor&&(Date.parse(next.issuedAt)>Date.parse(cursor.issuedAt)||
+      (next.issuedAt===cursor.issuedAt&&next.invoiceId>=cursor.invoiceId)))throw Error('RI06_BRANCH_TOTAL_CURSOR_DRIFT');
+    cursor=next;seen+=batch.invoices.length;known+=batch.verifiedInvoicesOnPage;unknown+=batch.unknownInvoicesOnPage;
+    const b=batch.verifiedOnlyTotalsOnPage;
+    revenue+=BigInt(b.netRevenueMinor);cost+=BigInt(b.netPhysicalCogsMinor);margin+=BigInt(b.grossMarginMinor);
+  }
+  if(seen!==Number(total)||known+unknown!==seen||revenue-cost!==margin)throw Error('RI06_BRANCH_TOTAL_RECONCILIATION_FAILED');
+  return {...basis,state:'COMPLETE_SCAN' as const,verifiedInvoices:known,unknownInvoices:unknown,
+    verifiedOnlyTotals:{netRevenueMinor:revenue.toString(),netPhysicalCogsMinor:cost.toString(),grossMarginMinor:margin.toString()},
+    fullPeriodGrossMarginMinor:unknown===0?margin.toString():null};
 }
