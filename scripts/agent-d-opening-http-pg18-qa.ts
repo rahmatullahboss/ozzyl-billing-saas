@@ -229,8 +229,8 @@ try{
         (SELECT count(*)::int FROM location_stock_events WHERE shop_id=$1) events,
         (SELECT count(*)::int FROM line_location_reservations WHERE shop_id=$1) claims`,[cleanShop]);
       await admin.query("UPDATE g16_shop_authority SET mode='SHADOW' WHERE shop_id=$1",[cleanShop]);
-      async function historicalProof(epoch:number){
-        for(const [loc,qty] of [[from,7],[to,4]] as const){
+      async function historicalProof(epoch:number,fromCount=7,toCount=4,stage=true){
+        for(const [loc,qty] of [[from,fromCount],[to,toCount]] as const){
           const c=ok(await actApi(owner,'/inventory-cutover/opening-counts',{
             productId:cleanProduct,locationId:loc,countedBase:qty,photoEvidenceDigest:sha('historical primary '+epoch+loc)}));
           assert.equal(c.authorityEpoch,epoch);
@@ -240,7 +240,7 @@ try{
         const candidate={...actEvidence,authorityEpoch:epoch,products:[{
           ...actEvidence.products[0],legacyPhysicalBase:11,legacyReservedBase:2,
           locationCounts:actEvidence.products[0].locationCounts.map((l:{locationId:string;countedPhysicalBase:number})=>
-            ({...l,countedPhysicalBase:l.locationId===from?7:4})),
+            ({...l,countedPhysicalBase:l.locationId===from?fromCount:toCount})),
           openReservations:[{invoiceLineId:line,locationId:from,reservedBase:2,originalSourceVerified:true}]}]};
         const proven=ok(await actApi(owner,'/inventory-cutover/opening-proof',candidate));
         assert.match(proven.historicalDigest,/^[a-f0-9]{64}$/);
@@ -281,6 +281,30 @@ try{
       assert.deepEqual(transit.rows[0],{local:9,in_transit:2,global:11,reserved:2});
       ok(await actApi(witness,'/inventory-transfers/'+tr.transferId+'/receipts',{expectedRevision:dispatched.revision,
         inspectionEvidence:'Two physical pieces arrived',lines:[{lineId:trLine,acceptedBase:2,quarantinedBase:0,lostBase:0,returnedBase:0}]}));
+      if(process.env.AGENT_D_HISTORICAL_TRANSFER_QA==='YES'){
+        const snapshot=async()=> (await admin.query(`SELECT
+          (SELECT count(*)::int FROM stock_movements WHERE shop_id=$1) movements,
+          (SELECT count(*)::int FROM location_stock_events WHERE shop_id=$1) events,
+          (SELECT count(*)::int FROM branch_transfer_events WHERE shop_id=$1) transfers,
+          (SELECT count(*)::int FROM line_location_reservations WHERE shop_id=$1) claims`,[cleanShop])).rows[0];
+        const before=await snapshot();
+        await admin.query("UPDATE g16_shop_authority SET mode='SHADOW' WHERE shop_id=$1",[cleanShop]);
+        const proof=await historicalProof(4,5,6);
+        // Fixture-only privileged corruption of immutable original event JSON
+        // proves that identical aggregate quantities alone cannot activate.
+        const ev=(await admin.query("SELECT id,event_detail FROM branch_transfer_events WHERE shop_id=$1 AND transfer_id=$2 AND action='RECEIVE'",[cleanShop,tr.transferId])).rows[0];
+        await admin.query("UPDATE branch_transfer_events SET event_detail=jsonb_set(event_detail,'{lines,0,acceptedBase}','1'::jsonb) WHERE shop_id=$1 AND id=$2",[cleanShop,ev.id]);
+        try{
+          const denied=await actApi(owner,'/inventory-cutover/activate',proof);
+          assert.equal(denied.statusCode,409,denied.body);
+          assert.match(denied.body,/G16_OPENING_HISTORICAL_TRANSFER_HOLD/);
+        }finally{await admin.query('UPDATE branch_transfer_events SET event_detail=$3 WHERE shop_id=$1 AND id=$2',[cleanShop,ev.id,ev.event_detail]);}
+        const k=key();
+        assert.equal(ok(await actApi(owner,'/inventory-cutover/activate',proof,k)).mode,'ACTIVE');
+        assert.equal(ok(await actApi(owner,'/inventory-cutover/activate',proof,k)).replayed,true);
+        assert.deepEqual(await snapshot(),before);
+        console.log('PASS original completed transfer re-certification, tampered receipt denial, no duplicate stock');
+      }
       ok(await actApi(owner,'/orders/'+invoiceId+'/handovers',{items:[{invoiceLineId:line,quantity:'2'}],handedOverOn:'2026-11-20'}));
       const final=await admin.query(`SELECT p.stock_on_hand::int AS global,p.reserved_pieces::int AS reserved,
         (SELECT sum(physical_base)::int FROM location_stock WHERE shop_id=p.shop_id) AS physical,
