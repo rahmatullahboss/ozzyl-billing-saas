@@ -12,7 +12,7 @@ export const electronicsProfileInput=z.object({
 }).strict();
 export const electronicsSerialSearch=z.object({
   search:z.string().trim().max(120).default(''),
-  status:z.enum(['ALL','AVAILABLE','ALLOCATED','DELIVERED','RETURN_QUARANTINE','RETURN_NONSTOCK','SUPPLIER_RETURNED']).default('ALL')
+  status:z.enum(['ALL','AVAILABLE','ALLOCATED','DELIVERED','RETURN_QUARANTINE','RETURN_NONSTOCK','SUPPLIER_RETURNED','TRANSFER_LOST','STOCK_DISPOSED']).default('ALL')
 }).strict();
 export type ElectronicsProfile=z.infer<typeof electronicsProfileInput>&{
  productId:string;productName:string;sku:string|null;
