@@ -232,9 +232,11 @@ export function TrackedReturnDialog({open,shopId,detail,active,role,onClose,onRe
   let sourceReady=!g16Ui||refundContext!==null;
   let sourceIssue=sourceError;
   const physicalSource=detail.g16FullReturnLocation;
+  const multiSources=detail.g16FullReturnLineLocations;
+  const multi=!!multiSources?.length;
   const requiresLocation=!!refundContext?.active&&receivedItems.length>0;
   if(refundContext?.active){
-    if(requiresLocation&&(!physicalSource||returnLocation!==physicalSource.id)){
+    if(requiresLocation&&(multi?receivedItems.some(l=>!multiSources!.some(x=>x.invoiceLineId===l.id)):(!physicalSource||returnLocation!==physicalSource.id))){
       sourceReady=false;sourceIssue=physicalSource?(language==='bn'?'প্রকৃত মূল গ্রহণের লোকেশন নির্বাচন করুন।':'Select the actual original receiving shelf.'):(language==='bn'?'এই অর্ডারের পণ্য ফেরতের custody যাচাই হয়নি।':'G16 delivered-item custody is not certified for this order.');
     }else if(!receivedItems.length&&paid<=0){
       sourceReady=false;sourceIssue=language==='bn'?'সাধারণ অর্ডার বাতিল ব্যবহার করুন।':'Use unpaid order cancellation.';
@@ -249,9 +251,10 @@ export function TrackedReturnDialog({open,shopId,detail,active,role,onClose,onRe
       const base={confirmed:true as const,reason:reason.trim(),
         expectedCreditMinor:order.totalMinor,refundAmountMinor:paid,...refundSource};
       const body:TrackedReturnInput=fullReturn?{
-        ...base,scope:'FULL_RETURN',...(requiresLocation?{returnLocationId:returnLocation}:{}),...(paid>0?{method}:{}),
+        ...base,scope:'FULL_RETURN',...(requiresLocation&&!multi?{returnLocationId:returnLocation}:{}),...(paid>0?{method}:{}),
         ...(paid>0&&reference.trim()?{reference:reference.trim()}:{}),
         receivedItems:receivedItems.map(l=>({invoiceLineId:l.id,quantity:l.deliveredQuantity,inspected:true as const,
+          ...(requiresLocation&&multi?{returnLocationId:multiSources!.find(x=>x.invoiceLineId===l.id)!.id}:{}),
           ...(serialByLine[l.id]?.length?{serialNumbers:serialByLine[l.id]}:{})}))
       }:{
         ...base,scope:'FULL_UNDELIVERED',method,
@@ -262,7 +265,7 @@ export function TrackedReturnDialog({open,shopId,detail,active,role,onClose,onRe
     const pending=attempt.current;sending.current=true;setBusy(true);setError('');
     try{
       const result=await returnTrackedOrder(shopId,order.invoiceId,pending.body,pending.key);
-      if(pending.body.scope==='FULL_RETURN'&&pending.body.returnLocationId)verifyG16FullReturnStock(detail,result);
+      if(pending.body.scope==='FULL_RETURN'&&(pending.body.returnLocationId||pending.body.receivedItems.some(l=>l.returnLocationId)))verifyG16FullReturnStock(detail,result);
       attempt.current=null;setRecord(result);onRecorded(result);
     }catch(e){
       if(e instanceof OrderRequestError&&e.status>=400&&e.status<500&&e.status!==408&&e.status!==429){
@@ -310,6 +313,7 @@ export function TrackedReturnDialog({open,shopId,detail,active,role,onClose,onRe
               <input type="checkbox" checked={Boolean(inspected[l.id])}
                 onChange={e=>{setInspected(prev=>({...prev,[l.id]:e.target.checked}));setConfirmed(false);}}/>
               {l.description} — {l.deliveredQuantity} {t('refund.receivedConfirm')}
+              {multi&&requiresLocation&&<> · {language==='bn'?'মূল গ্রহণের লোকেশন':'Original receiving shelf'}: {multiSources!.find(x=>x.invoiceLineId===l.id)?.name}</>}
             </label>
             {l.productId&&<SerialSelection shopId={shopId} productId={l.productId}
               invoiceLineId={l.id} state="DELIVERED" quantity={l.deliveredQuantity}

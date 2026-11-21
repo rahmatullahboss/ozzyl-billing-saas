@@ -5,6 +5,15 @@ import {LanguageProvider} from '../web/i18n.tsx';
 import {refundDetail,fullReturnDetail} from './fixtures/refund-responses.ts';
 import '../web/brand-tokens.css';import '../web/style.css';
 const detail=new URLSearchParams(location.search).has('delivered')?fullReturnDetail('FULL_DELIVERED'):refundDetail;
+if(new URLSearchParams(location.search).has('multi')){
+ const first=detail.order.lineItems[0];
+ Object.assign(first,{quantity:'1.000',deliveredQuantity:'1.000',lineTotalMinor:5000,sourceLocationId:'shelf-a'});
+ detail.order.lineItems.push({...first,id:'line-2',description:'Synthetic second shelf item',sourceLocationId:'shelf-b'});
+ detail.handovers[0].items=[{invoiceLineId:'line-1',quantity:'1.000'},{invoiceLineId:'line-2',quantity:'1.000'}];
+ detail.g16FullReturnLocation=null;
+ detail.g16FullReturnLineLocations=[{invoiceLineId:'line-1',id:'shelf-a',name:'Original shelf A',branchId:'branch-a'},
+ {invoiceLineId:'line-2',id:'shelf-b',name:'Original shelf B',branchId:'branch-a'}];
+}
 if(new URLSearchParams(location.search).has('physical'))detail.g16FullReturnLocation={id:'shelf-a',name:'Original sale shelf',branchId:'branch-a'};
 createRoot(document.getElementById('root')).render(React.createElement(LanguageProvider,null,React.createElement(TrackedReturnDialog,{open:true,shopId:'fixture-shop',detail,role:'OWNER',active:true,onClose:()=>{},onRecorded:()=>{}})));
 </script></body></html>

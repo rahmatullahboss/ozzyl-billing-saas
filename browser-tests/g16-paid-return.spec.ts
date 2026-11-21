@@ -1,5 +1,5 @@
 import {test,expect,type Page} from '@playwright/test';
-async function open(page:Page,active=true,shift=false,delivered=false,physical=false){
+async function open(page:Page,active=true,shift=false,delivered=false,physical=false,multi=false){
  const calls:{key:string;body:any}[]=[];
  await page.route('**/api/shops/fixture-shop/**',route=>{
  const path=new URL(route.request().url()).pathname;
@@ -9,12 +9,12 @@ async function open(page:Page,active=true,shift=false,delivered=false,physical=f
  if(path.endsWith('/returns')){
  const body=route.request().postDataJSON();calls.push({key:route.request().headers()['idempotency-key'],body});
  if(active&&calls.length===1)return route.fulfill({status:503,json:{message:'Synthetic uncertain'}});
- const result={scope:body.scope,invoiceId:'tracked-invoice',returnId:'return-a',refundId:'refund-a',status:'REFUNDED',creditMinor:body.expectedCreditMinor,refundAmountMinor:body.refundAmountMinor,method:body.method,reference:body.reference??null,recordedAt:new Date().toISOString(),recordedOnly:true,externalReversalExecuted:false,dueMinor:0,replayed:calls.length>1,physicalRestockedPieces:0,releasedByProduct:[{productId:'product-1',pieces:2}],...(active?{refundBranchId:!physical&&calls.length===2?'wrong-branch':body.branchId}:{}),...(physical?{returnLocationId:calls.length===2?'wrong-shelf':'shelf-a',physicalRestockedPieces:calls.length===3?1:2,releasedByProduct:[],restockedByProduct:[{productId:'product-1',pieces:calls.length===3?1:2}]}:{})};
+ const result={scope:body.scope,invoiceId:'tracked-invoice',returnId:'return-a',refundId:'refund-a',status:'REFUNDED',creditMinor:body.expectedCreditMinor,refundAmountMinor:body.refundAmountMinor,method:body.method,reference:body.reference??null,recordedAt:new Date().toISOString(),recordedOnly:true,externalReversalExecuted:false,dueMinor:0,replayed:calls.length>1,physicalRestockedPieces:0,releasedByProduct:[{productId:'product-1',pieces:2}],...(active?{refundBranchId:!physical&&!multi&&calls.length===2?'wrong-branch':body.branchId}:{}),...(physical?{returnLocationId:calls.length===2?'wrong-shelf':'shelf-a',physicalRestockedPieces:calls.length===3?1:2,releasedByProduct:[],restockedByProduct:[{productId:'product-1',pieces:calls.length===3?1:2}]}:{}),...(multi?{physicalRestockedPieces:2,releasedByProduct:[],restockedByProduct:[{productId:'product-1',pieces:2}],returnLineLocations:body.receivedItems.map((l:any,i:number)=>({invoiceLineId:l.invoiceLineId,returnLocationId:calls.length===2&&i===1?'wrong-shelf':l.returnLocationId}))}:{})};
  return route.fulfill({json:result});
  }
  return route.fulfill({status:404,json:{message:'Synthetic route unavailable'}});
  });
- await page.goto('/browser-tests/g16-paid-return-harness.html'+(delivered?'?delivered=1'+(physical?'&physical=1':''):''));
+ await page.goto('/browser-tests/g16-paid-return-harness.html'+(delivered?'?delivered=1'+(physical?'&physical=1':'')+(multi?'&multi=1':''):''));
  return calls;
 }
 test('mobile refund requires real noncash branch and retries malformed success with same key',async({page})=>{
@@ -63,4 +63,22 @@ test('physical FULL_RETURN requires exact original receiving shelf and stock ack
  await expect(dialog.getByRole('status')).toBeVisible();
  expect(calls).toHaveLength(4);for(const call of calls)expect(call).toEqual(calls[0]);
  expect(calls[0].body).toMatchObject({scope:'FULL_RETURN',returnLocationId:'shelf-a',branchId:'branch-b',cashShiftId:'drawer-b',receivedItems:[{invoiceLineId:'line-1',quantity:'2.000',inspected:true}]});
+});
+
+test('multi-location return verifies each actual receiving shelf and retries a wrong acknowledgement',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ const calls=await open(page,true,true,true,false,true);
+ const dialog=page.getByRole('dialog'),submit=dialog.locator('button[type=submit]');
+ await expect(dialog.getByText(/Original shelf A/)).toBeVisible();
+ await expect(dialog.getByText(/Original shelf B/)).toBeVisible();
+ await dialog.locator('textarea').fill('Synthetic exact two shelf receipt');
+ for(const checkbox of await dialog.locator('fieldset input[type=checkbox]').all())await checkbox.check();
+ await dialog.locator('form > label input[type=checkbox]').check();
+ await submit.click();await expect(dialog.getByText(/Synthetic uncertain/)).toBeVisible();
+ await submit.click();await expect(dialog.getByText(/Original receiving shelf outcome not verified/)).toBeVisible();
+ await submit.click();await expect(dialog.getByRole('status')).toBeVisible();
+ expect(calls).toHaveLength(3);
+ for(const call of calls)expect(call).toEqual(calls[0]);
+ expect(calls[0].body.receivedItems).toEqual([{invoiceLineId:'line-1',quantity:'1.000',inspected:true,returnLocationId:'shelf-a'},{invoiceLineId:'line-2',quantity:'1.000',inspected:true,returnLocationId:'shelf-b'}]);
+ expect(calls[0].body.returnLocationId).toBeUndefined();
 });

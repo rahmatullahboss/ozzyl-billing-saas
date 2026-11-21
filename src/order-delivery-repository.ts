@@ -54,7 +54,9 @@ const orderSelect=`SELECT i.*,
   (SELECT COALESCE(SUM(amount_minor),0) FROM refund_records r
     WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id) AS return_refund_minor,
   to_char(i.expected_delivery_on,'YYYY-MM-DD') AS expected_date,
-  to_char(i.payment_due_on,'YYYY-MM-DD') AS payment_due_date FROM invoices i`;
+  to_char(i.payment_due_on,'YYYY-MM-DD') AS payment_due_date,
+  to_jsonb(i)->>'reservation_expires_on' AS reservation_expiry_date,
+  COALESCE((to_jsonb(i)->>'reservation_expires_on')::date<(clock_timestamp() AT TIME ZONE 'Asia/Dhaka')::date,false) AS reservation_expiry_due FROM invoices i`;
 type ReturnAmounts={creditAdjustmentMinor:number;refundedMinor:number;netReceivedMinor:number;adjustedTotalMinor:number};
 type ReturnedLine=TrackedOrderLineDto&{
   returnedQuantity:string;returnedUnhandedQuantity:string;returnedReceivedQuantity:string;
@@ -80,7 +82,7 @@ function lineDto(r:any):ReturnedLine{
   const delivered=deliveredMills(String(r.delivered_quantity));
   if(returnedReceived>delivered||returnedUnhanded+delivered>quantityMills(String(r.quantity)))
     orderFail('RETURN_HISTORY_MISMATCH','মেমোর ফেরতের পরিমাণ মূল হস্তান্তরের সঙ্গে মেলেনি');
-  return {id:r.id,description:r.description,productId:r.product_id,unitCode:r.unit_code??'PCS',
+  return {id:r.id,description:r.description,productId:r.product_id,...(r.source_location_id?{sourceLocationId:r.source_location_id}:{}),unitCode:r.unit_code??'PCS',
     sellingUnitId:r.selling_unit_id??null,sellingUnitCode:r.selling_unit_code??null,
     sellingFactor:r.selling_factor??null,sellingUnitVersion:r.selling_unit_version?Number(r.selling_unit_version):null,
     sellingQuantity:r.selling_quantity??null,sellingUnitPriceMinor:r.selling_unit_price_minor??null,
@@ -102,6 +104,7 @@ function orderDto(r:any,lines:TrackedOrderLineDto[]):TrackedOrderDto&ReturnAmoun
   return {invoiceId:r.id,invoiceNumber:String(r.invoice_no).padStart(6,'0'),shopId:r.shop_id,
     status:r.status,customerName:r.customer_name,customerPhone:r.customer_phone,
     handoverMethod:r.handover_method,expectedDeliveryOn:r.expected_date,paymentDueOn:r.payment_due_date,
+    ...(r.reservation_expiry_date?{reservationExpiresOn:r.reservation_expiry_date,reservationExpiryDue:r.status==='POSTED'&&r.reservation_expiry_due===true}:{}),
     deliveryStage:r.delivery_stage,deliveryStatus:deliveryState(lines),paymentStatus:paymentState(adjusted,net),
     totalMinor:total,discountMinor:n(r.discount_minor),discountMode:r.discount_mode,discountRateBps:n(r.discount_rate_bps),receivedMinor:paid,
     dueMinor:r.status==='POSTED'?adjusted-net:0,lineItems:lines,deliveryNote:r.delivery_note,
@@ -154,6 +157,7 @@ async function invoiceLines(tx:OrderTx,shop:string,id:string){
   const r=await tx.query(`SELECT l.id,l.description,l.product_id,l.unit_code,l.quantity::text AS quantity,
     l.delivered_quantity::text AS delivered_quantity,l.requires_delivery,l.reserved_pieces,
     l.unit_price_minor,l.total_minor,
+    to_jsonb(l)->>'source_location_id' AS source_location_id,
     to_jsonb(l)->>'selling_unit_id' AS selling_unit_id,
     to_jsonb(l)->>'selling_unit_code' AS selling_unit_code,
     to_jsonb(l)->>'selling_quantity' AS selling_quantity,
@@ -187,7 +191,7 @@ export async function orderDetail(tx:OrderTx,shop:string,id:string):Promise<Trac
     items:handLines.rows.filter(l=>l.handover_id===h.id).map(l=>({invoiceLineId:l.invoice_line_id,quantity:l.quantity}))
   }));
   return {order:orderDto(invoice,lines),payments,handovers:handoversDto,
-    audit:audits.rows.map(a=>({id:a.id,action:a.action,actorUserId:a.user_id,createdAt:iso(a.created_at),reason:a.detail?.reason??null}))};
+    audit:audits.rows.map(a=>({id:a.id,action:a.action,actorUserId:a.user_id,createdAt:iso(a.created_at),reason:a.detail?.reason??null,...(a.detail?.reservationExpired===true?{reservationExpired:true,expiresOn:a.detail.expiresOn}:{})}))};
 }
 /** Owner can view all orders. A cashier may view only their own invoices issued today;
  * this preserves the legacy reprint access boundary without exposing historic dues.
@@ -221,7 +225,25 @@ export async function orderDetailForActor(actor:ShopActor,id:string):Promise<Tra
           AND NOT EXISTS(SELECT 1 FROM product_pack_allocations x WHERE x.shop_id=p.shop_id AND x.product_id=p.id)
        GROUP BY loc.id,loc.name,loc.branch_id
        HAVING count(*)=(SELECT count(*) FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2)`,[actor.shopId,id]);
-    return {...detail,g16FullReturnLocation:loc.rows.length===1?loc.rows[0]:null};
+    if(loc.rows.length===1)return {...detail,g16FullReturnLocation:loc.rows[0]};
+    const multi=await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_restore_original_multilocation_return(uuid,uuid,uuid,uuid,text,bigint,uuid,jsonb)') IS NOT NULL AS ready");
+    if(!multi.rows[0]?.ready)return {...detail,g16FullReturnLocation:null};
+    const shelves=await tx.query<{invoiceLineId:string;id:string;name:string;branchId:string}>(`SELECT l.id AS "invoiceLineId",loc.id,loc.name,loc.branch_id AS "branchId"
+      FROM invoice_lines l JOIN invoices i ON i.shop_id=l.shop_id AND i.id=l.invoice_id
+      JOIN inventory_locations loc ON loc.shop_id=l.shop_id AND loc.id=l.source_location_id
+      JOIN catalog_products p ON p.shop_id=l.shop_id AND p.id=l.product_id
+      WHERE l.shop_id=$1 AND l.invoice_id=$2 AND l.requires_delivery AND l.unit_code='PCS'
+      AND l.bundle_base_factor IS NULL AND l.scale_base_units IS NULL AND loc.active AND loc.kind='SALEABLE' AND loc.branch_id=i.issue_branch_id
+      AND p.active AND p.track_stock AND p.unit_code='PCS'
+      AND NOT EXISTS(SELECT 1 FROM electronics_product_profiles WHERE shop_id=p.shop_id AND product_id=p.id AND serial_tracking_enabled)
+      AND NOT EXISTS(SELECT 1 FROM electronics_serial_units WHERE shop_id=p.shop_id AND product_id=p.id)
+      AND NOT EXISTS(SELECT 1 FROM pharmacy_product_controls WHERE shop_id=p.shop_id AND product_id=p.id)
+      AND NOT EXISTS(SELECT 1 FROM product_pack_allocations WHERE shop_id=p.shop_id AND product_id=p.id)
+      AND NOT EXISTS(SELECT 1 FROM catalog_product_variants WHERE shop_id=p.shop_id AND product_id=p.id)
+      AND NOT EXISTS(SELECT 1 FROM product_bundle_components WHERE shop_id=p.shop_id AND product_id=p.id)
+      AND NOT EXISTS(SELECT 1 FROM product_selling_units WHERE shop_id=p.shop_id AND product_id=p.id AND base_units_per_unit<>1)
+      ORDER BY l.id`,[actor.shopId,id]);
+    return {...detail,g16FullReturnLocation:null,g16FullReturnLineLocations:shelves.rows.length===detail.order.lineItems.length&&new Set(shelves.rows.map(x=>x.id)).size>1?shelves.rows:undefined};
   });
 }
 async function appendPayment(tx:OrderTx,shop:string,invoice:string,actor:string,
@@ -318,6 +340,41 @@ export async function createOrder(tx:OrderTx,shop:string,actor:string,
       body.branchId?{kind:'INVOICE_ISSUE',branchId:body.branchId,
         stockKind:'NON_STOCK',sourceLocationIds:[]}:undefined);
   }
+  if(body.reservationExpiresOn){
+    if(!g16||authenticated?.role!=='OWNER'||!principal||body.initialPayments.length||body.handoverMethod==='TAKE_NOW')
+      orderFail('G16_EXPIRY_OWNER_ORIGINAL_REQUIRED','Only owner may set an unpaid delayed reservation deadline',403);
+    const ready=await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_set_original_reservation_expiry(uuid,uuid,uuid,text,date)') IS NOT NULL AS ready");
+    if(!ready.rows[0]?.ready)orderFail('G16_EXPIRY_WRITER_REQUIRED','Reservation expiry authority not admitted',409);
+    if(body.reservationExpiresOn<dhakaToday())orderFail('G16_EXPIRY_DATE_INVALID','Reservation expiry cannot be in the past',422);
+  }
+  const sourceByNumber=new Map<number,string>();
+  if(body.lineSources){
+    if(!g16||!authenticated||!principal||expanded.groups.length)
+      orderFail('G16_LINE_LOCATION_NOT_ACTIVE','Original line location assignment requires ACTIVE G16',409);
+    const ready=await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_restore_original_multilocation_return(uuid,uuid,uuid,uuid,text,bigint,uuid,jsonb)') IS NOT NULL AS ready");
+    if(!ready.rows[0]?.ready)orderFail('G16_MULTILOCATION_RETURN_WRITER_REQUIRED','Multi-location original return authority not admitted',409);
+    // Do not introduce a lifecycle for delegated custody without its owners.
+    const eligible=await tx.query<{allowed:boolean}>(`SELECT count(*)=cardinality($2::uuid[]) AND bool_and(p.unit_code='PCS' AND p.track_stock
+      AND NOT EXISTS(SELECT 1 FROM electronics_product_profiles WHERE shop_id=p.shop_id AND product_id=p.id AND serial_tracking_enabled)
+      AND NOT EXISTS(SELECT 1 FROM electronics_serial_units WHERE shop_id=p.shop_id AND product_id=p.id)
+      AND NOT EXISTS(SELECT 1 FROM pharmacy_product_controls WHERE shop_id=p.shop_id AND product_id=p.id)
+      AND NOT EXISTS(SELECT 1 FROM product_pack_allocations WHERE shop_id=p.shop_id AND product_id=p.id)
+      AND NOT EXISTS(SELECT 1 FROM catalog_product_variants WHERE shop_id=p.shop_id AND product_id=p.id)
+      AND NOT EXISTS(SELECT 1 FROM product_selling_units WHERE shop_id=p.shop_id AND product_id=p.id AND base_units_per_unit<>1)
+      AND NOT EXISTS(SELECT 1 FROM product_bundle_components WHERE shop_id=p.shop_id AND product_id=p.id)) AS allowed
+      FROM catalog_products p WHERE p.shop_id=$1 AND p.id=ANY($2::uuid[])`,[shop,[...new Set(effectiveLines.map(l=>l.productId).filter(Boolean))]]);
+    if(!eligible.rows[0]?.allowed||effectiveLines.some(l=>!l.productId||!l.requiresDelivery||l.scaleBarcode))
+      orderFail('G16_MULTILOCATION_SPECIAL_CUSTODY_REQUIRED','Multi-location selection is ordinary tracked PCS only',409);
+    // Validate each selected saleable location against the actual issuing
+    // branch and authenticated principal. Original SQL writer rechecks again.
+    for(const item of body.lineSources){
+      const selected=await prepareG16NewOrderTx(tx,shop,authenticated!,principal!.sessionHash,item.sourceLocationId,body.initialPayments.length);
+      if(!selected||selected.issueBranchId!==g16!.issueBranchId||selected.authorityEpoch!==g16!.authorityEpoch)
+        orderFail('G16_LINE_LOCATION_BRANCH_MISMATCH','Line stock source must be in the original issuing branch',409);
+      sourceByNumber.set(item.lineNo,item.sourceLocationId);
+    }
+  }
+  const originalLineSources:Record<string,string>={};
   const customer=await resolveCheckoutCustomer(tx,shop,body.customer);
   const seq=await tx.query('INSERT INTO invoice_sequences(shop_id,last_number) VALUES($1,1) ON CONFLICT(shop_id) DO UPDATE SET last_number=invoice_sequences.last_number+1 RETURNING last_number',[shop]);
   const num=seq.rows[0].last_number;
@@ -378,15 +435,24 @@ export async function createOrder(tx:OrderTx,shop:string,actor:string,
     ):await tx.query(
       'INSERT INTO invoice_lines(shop_id,invoice_id,line_no,description,quantity,unit_price_minor,total_minor,product_id,requires_delivery,unit_code) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,COALESCE((SELECT unit_code FROM catalog_products WHERE shop_id=$1 AND id=$8),\'PCS\')) RETURNING id',
       [shop,id,i+1,l.description,l.quantity,l.unitPriceMinor,l.lineTotalMinor,input.productId??null,input.requiresDelivery??true]);
+    const explicit=sourceByNumber.get(i+1);
+    if(explicit)originalLineSources[saved.rows[0].id]=explicit;
     serialLines.push({invoiceLineId:saved.rows[0].id,productId:input.productId,
       quantity:l.quantity,serialNumbers:input.serialNumbers});
     if(input.requiresDelivery||bundle||scale) immediateLines.push({invoiceLineId:saved.rows[0].id,
       quantity:l.quantity,serialNumbers:input.serialNumbers});
   }
   // Agent 02 alone writes catalog and invoice-line reservations, in this transaction.
+  if(g16&&sourceByNumber.size)g16={...g16,originalLineSources};
   const reservation=await stock.reserveTrackedOrderStock(tx,shop,id,g16);
   if(reservation.invoiceId!==id)orderFail('STOCK_RESERVATION_MISMATCH','রিজার্ভ ইনভয়েস মিলছে না',409);
   await allocateCanonicalInvoiceSerials(tx,shop,actor,serialLines,true,new Date());
+  if(body.reservationExpiresOn){
+    const policy=await tx.query<{saved:boolean}>('SELECT public.g16_set_original_reservation_expiry($1,$2,$3,$4,$5::date) AS saved',
+      [shop,id,actor,principal!.sessionHash,body.reservationExpiresOn]);
+    if(!policy.rows[0]?.saved)orderFail('G16_EXPIRY_ORIGINAL_SOURCE_INVALID','Expiry authorization not recorded',409);
+    await audit(tx,shop,actor,'ORDER_RESERVATION_EXPIRY_SET',id,{expiresOn:body.reservationExpiresOn});
+  }
   for(const pay of body.initialPayments)await appendPayment(tx,shop,id,actor,pay,principal);
   // Preserve STOCK-02's unpaid-at-reservation invariant. The original cash
   // and invoice balance are committed together only after all reservations.
@@ -458,12 +524,22 @@ export async function markOrderReady(tx:OrderTx,shop:string,actor:string,id:stri
   return orderDetail(tx,shop,id);
 }
 export async function cancelOrder(tx:OrderTx,shop:string,actor:string,id:string,reason:string,
-  stock:OrderStockPort,principal?:G16Principal,branchId?:string,g16?:G16OrderContext|null){
+  stock:OrderStockPort,principal?:G16Principal,branchId?:string,g16?:G16OrderContext|null,expireReservation=false){
   const inv=await requiredInvoice(tx,shop,id,true);
   if(inv.status!=='POSTED')orderFail('ORDER_CANCELLED','অর্ডার আগেই বাতিল হয়েছে',409);
   const lines=await invoiceLines(tx,shop,id);
   if(n(inv.paid_minor)>0||lines.some(l=>deliveredMills(l.deliveredQuantity)>0n))
     orderFail('CANCEL_REQUIRES_REFUND','টাকা বা পণ্য দেওয়া হয়েছে; আলাদা রিফান্ড/রিটার্ন ছাড়া বাতিল অসম্ভব',409);
+  if(expireReservation){
+    if(!g16||!principal||principal.actor.role!=='OWNER'||!inv.reservation_expiry_date||inv.reservation_expiry_due!==true)
+      orderFail('G16_RESERVATION_NOT_EXPIRED','Explicit reservation deadline has not elapsed',409);
+    const original=await tx.query<{safe:boolean}>(`SELECT NOT EXISTS(SELECT 1 FROM invoice_payments WHERE shop_id=$1 AND invoice_id=$2)
+      AND NOT EXISTS(SELECT 1 FROM invoice_handovers WHERE shop_id=$1 AND invoice_id=$2)
+      AND NOT EXISTS(SELECT 1 FROM invoice_order_partial_returns WHERE shop_id=$1 AND invoice_id=$2)
+      AND NOT EXISTS(SELECT 1 FROM invoice_order_returns WHERE shop_id=$1 AND invoice_id=$2)
+      AS safe`,[shop,id]);
+    if(!original.rows[0]?.safe)orderFail('G16_EXPIRY_FINANCIAL_HISTORY_PRESENT','Payment or physical history requires original return or cancellation review',409);
+  }
   if(g16&&branchId&&branchId!==g16.issueBranchId)
     orderFail('G16_ORDER_VOID_SOURCE_MISMATCH','পণ্যের মূল শাখা মিলছে না',409);
   const voidBranch=g16?.issueBranchId??await g16OriginalPostingBranchTx(tx,shop,principal,
@@ -475,10 +551,10 @@ export async function cancelOrder(tx:OrderTx,shop:string,actor:string,id:string,
   await tx.query("UPDATE invoices SET status='VOIDED',delivery_stage='CANCELLED',voided_at=now(),voided_by=$3,void_reason=$4,updated_at=now()"+
     (voidBranch?',void_branch_id=$5':'')+' WHERE shop_id=$1 AND id=$2',
     [shop,id,actor,reason,...(voidBranch?[voidBranch]:[])]);
-  await audit(tx,shop,actor,'ORDER_CANCELLED',id,{reason});
+  await audit(tx,shop,actor,'ORDER_CANCELLED',id,{reason,...(expireReservation?{reservationExpired:true,expiresOn:inv.reservation_expiry_date}:{})});
   return orderDetail(tx,shop,id);
 }
-export type OrderFilters={q?:string;attention?:'DUE'|'DELIVERY'|'OVERDUE'|'COMPLETED';paymentStatus?:string;deliveryStatus?:string;stage?:string;expectedFrom?:string;expectedTo?:string;page:number;limit:number};
+export type OrderFilters={q?:string;attention?:'DUE'|'DELIVERY'|'OVERDUE'|'COMPLETED'|'RESERVATION_EXPIRED';paymentStatus?:string;deliveryStatus?:string;stage?:string;expectedFrom?:string;expectedTo?:string;page:number;limit:number};
 function filterSql(shop:string,f:OrderFilters){
   const where=['i.shop_id=$1','i.tracked_order=true'],params:unknown[]=[shop];
   const add=(sql:string,value:unknown)=>{params.push(value);where.push(sql.replaceAll('?', '$'+params.length));};
@@ -490,6 +566,7 @@ function filterSql(shop:string,f:OrderFilters){
   if(f.attention==='DUE')where.push("i.status='POSTED' AND "+due+">0");
   if(f.attention==='DELIVERY')where.push("i.status='POSTED' AND i.delivery_stage IN ('PENDING','READY','PARTIAL')");
   if(f.attention==='OVERDUE')where.push("i.status='POSTED' AND i.expected_delivery_on<((now() AT TIME ZONE 'Asia/Dhaka')::date) AND i.delivery_stage IN ('PENDING','READY','PARTIAL')");
+  if(f.attention==='RESERVATION_EXPIRED')where.push("i.status='POSTED' AND i.paid_minor=0 AND i.delivery_stage IN ('PENDING','READY') AND (to_jsonb(i)->>'reservation_expires_on')::date<(clock_timestamp() AT TIME ZONE 'Asia/Dhaka')::date AND NOT EXISTS(SELECT 1 FROM invoice_payments p WHERE p.shop_id=i.shop_id AND p.invoice_id=i.id) AND NOT EXISTS(SELECT 1 FROM invoice_handovers h WHERE h.shop_id=i.shop_id AND h.invoice_id=i.id)");
   if(f.attention==='COMPLETED')where.push("i.status='POSTED' AND "+due+"=0 AND i.delivery_stage='FULFILLED'");
   if(f.stage)add('i.delivery_stage=?',f.stage);
   if(f.expectedFrom)add('i.expected_delivery_on>=?::date',f.expectedFrom);
@@ -529,7 +606,7 @@ export async function listOrders(tx:OrderTx,shop:string,f:OrderFilters):Promise<
   if(ids.length){
     const all=await tx.query(`SELECT l.invoice_id,l.id,l.description,l.product_id,l.quantity::text AS quantity,
         l.delivered_quantity::text AS delivered_quantity,l.requires_delivery,l.reserved_pieces,
-        l.unit_price_minor,l.total_minor,
+        l.unit_price_minor,l.total_minor,to_jsonb(l)->>'source_location_id' AS source_location_id,
         (SELECT COALESCE(SUM(p.unhanded_quantity),0)::text
           FROM invoice_order_partial_return_lines p WHERE p.shop_id=l.shop_id
           AND p.invoice_id=l.invoice_id AND p.invoice_line_id=l.id) AS returned_unhanded_quantity,

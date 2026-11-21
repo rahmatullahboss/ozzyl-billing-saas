@@ -26,7 +26,7 @@ function serialFactorForRow(row:TrackedCheckoutRow,products:SellingUnitProduct[]
 export function TrackedCheckout({shopId,shopName,rows,products,totalMinor,discount,method,onClose,onSaved,onViewOrders,owner,initialCustomer,emiEnabled=false,g16Source}:{
   shopId:string;shopName:string;rows:TrackedCheckoutRow[];products:SellingUnitProduct[];totalMinor:number;discount?:CreateTrackedOrderInput['discount'];
   method:OrderPaymentMethod;owner:boolean;initialCustomer:CustomerDraft;emiEnabled?:boolean;
-  g16Source?:{sourceLocationId:string;branchId:string;shift?:{id:string;branchId:string}|null};
+  g16Source?:{sourceLocationId:string;branchId:string;shift?:{id:string;branchId:string}|null;locations?:{id:string;name:string}[];reservationExpiryReady?:boolean};
   onClose:()=>void;onSaved:()=>void;onViewOrders:()=>void
 }){
   const {t,language}=useLanguage();
@@ -36,10 +36,12 @@ export function TrackedCheckout({shopId,shopName,rows,products,totalMinor,discou
   const [emiTerms,setEmiTerms]=useState<EmiTerms>({frequency:'MONTHLY',installmentCount:6,firstDueOn:''});
   const [delivery,setDelivery]=useState<OrderHandoverMethod>('TAKE_NOW');
   const [expectedDate,setExpectedDate]=useState('');
+  const [reservationExpiresOn,setReservationExpiresOn]=useState('');
   const [paymentDueDate,setPaymentDueDate]=useState('');
   const [deliveryNote,setDeliveryNote]=useState('');
   const [serviceIds,setServiceIds]=useState<Set<string>>(()=>new Set());
   const [serialByRow,setSerialByRow]=useState<Record<string,string[]>>(()=>Object.fromEntries(rows.map(row=>[row.id,row.serialNumbers??[]])));
+  const [lineLocations,setLineLocations]=useState<Record<string,string>>({});
   const [error,setError]=useState('');
   const [busy,setBusy]=useState(false);
   const [created,setCreated]=useState<CreateOrderReply|null>(null);
@@ -85,7 +87,10 @@ export function TrackedCheckout({shopId,shopName,rows,products,totalMinor,discou
         const body=buildTrackedDraft({
           customerName:customer.name,customerPhone:customer.phone,customerAddress:customer.address,customerId:customer.id,lines,
           payment:payment==='FULL'?'FULL':downMinor>0?'PARTIAL':'NONE',partialMinor:downMinor,
-          method,delivery,expectedDate,paymentDueDate,deliveryNote,totalMinor,discount,g16Source
+          method,delivery,expectedDate,paymentDueDate,deliveryNote,totalMinor,discount,g16Source,
+          reservationExpiresOn:owner&&g16Source?.reservationExpiryReady&&payment==='DUE'&&downMinor===0&&delivery!=='TAKE_NOW'?reservationExpiresOn||undefined:undefined,
+          lineSources:g16Source?rows.flatMap((row,i)=>lineLocations[row.id]&&lineLocations[row.id]!==g16Source.sourceLocationId?
+            [{lineNo:i+1,sourceLocationId:lineLocations[row.id]}]:[]):undefined
         },today);
         attempt.current={key:newOrderKey(),body};
       }
@@ -124,8 +129,17 @@ export function TrackedCheckout({shopId,shopName,rows,products,totalMinor,discou
         </div>:<form className="tracked-checkout-form" onSubmit={submit}>
           <div className="tracked-order-mini"><span>{t('checkout.productCount')} {rows.length}</span><strong>{t('orders.total')} {formatBDT(totalMinor)}</strong></div>
           <CustomerPicker shopId={shopId} value={customer} onChange={setCustomer} disabled={locked}/>
+          {g16Source&&!!g16Source.locations&&g16Source.locations.length>1&&
+            !rows.some(row=>!row.productId||row.bundleRecipeId||row.scaleBarcode||row.serialNumbers?.length)&&
+            <details className="tracked-optional"><summary>{language==='bn'?'লাইনভিত্তিক স্টক লোকেশন (সাধারণ PCS)':'Per-line stock shelf (ordinary PCS)'}</summary>
+              {rows.map(row=><label key={row.id}>{row.description}<select disabled={locked}
+                value={lineLocations[row.id]??g16Source.sourceLocationId} onChange={e=>{
+                  setLineLocations(old=>({...old,[row.id]:e.target.value}));
+                  setSerialByRow(old=>({...old,[row.id]:[]}));
+                }}>{g16Source.locations!.map(l=><option key={l.id} value={l.id}>{l.name}</option>)}</select></label>)}
+            </details>}
           {serialUiEnabled&&rows.filter(row=>row.productId).map(row=><SerialSelection key={row.id}
-            shopId={shopId} productId={row.productId!} sourceLocationId={g16Source?.sourceLocationId} quantity={row.quantity} sellingFactor={serialFactorForRow(row,products)}
+            shopId={shopId} productId={row.productId!} sourceLocationId={lineLocations[row.id]??g16Source?.sourceLocationId} quantity={row.quantity} sellingFactor={serialFactorForRow(row,products)}
             value={serialByRow[row.id]??[]} disabled={locked}
             label={row.description+' · Serial / IMEI'}
             onChange={serials=>setSerialByRow(prev=>({...prev,[row.id]:serials}))}/>)}
@@ -151,6 +165,11 @@ export function TrackedCheckout({shopId,shopName,rows,products,totalMinor,discou
                 {id:'SHIP_LATER',name:t('checkout.shipLater')}
               ].map(choice=><label key={choice.id} className={delivery===choice.id?'chosen':''}><input type="radio" name="tracked-delivery" disabled={locked} checked={delivery===choice.id} onChange={()=>setDelivery(choice.id as OrderHandoverMethod)}/>{choice.name}</label>)}</div>
               {delivery!=='TAKE_NOW'&&<label className="tracked-extra-label" >{t('checkout.deliveryDate')} <b>*</b><input type="date" required min={today} disabled={locked} value={expectedDate} onChange={e=>setExpectedDate(e.target.value)}/></label>}
+              {owner&&g16Source?.reservationExpiryReady&&payment==='DUE'&&paidPreview===0&&delivery!=='TAKE_NOW'&&
+                <label className="tracked-extra-label">{language==='bn'?'রিজার্ভের শেষ দিন (ঐচ্ছিক)':'Reservation valid through (optional)'}
+                  <input type="date" min={today} value={reservationExpiresOn} disabled={locked} onChange={e=>setReservationExpiresOn(e.target.value)}/>
+                  <small>{language==='bn'?'এই দিন শেষে পরিশোধ বা হস্তান্তর না হলে মালিক রিজার্ভ মুক্ত করতে পারবেন।':'After this day the owner may release an unpaid, unhanded reservation.'}</small>
+                </label>}
               <p className="tracked-field-note">{t(delivery==='TAKE_NOW'?'checkout.stockNow':'checkout.stockLater')}</p>
             </fieldset>
           </div>

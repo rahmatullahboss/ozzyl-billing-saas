@@ -232,7 +232,7 @@ function App(){
   type G16LocationOption={id:string;branchId:string;code:string;name:string;kind:string;active:boolean};
   type G16ShiftOption={id:string;branchId:string};
   const g16Scope=(session?.user.id??'')+':'+(shop?.id??'');
-  const [g16Checkout,setG16Checkout]=useState<{scope:string;active:boolean;locations:G16LocationOption[];shift:G16ShiftOption|null}|null>(null);
+  const [g16Checkout,setG16Checkout]=useState<{scope:string;active:boolean;locations:G16LocationOption[];shift:G16ShiftOption|null;multiLocationOrderReady:boolean;reservationExpiryReady:boolean}|null>(null);
   const [g16SourceLocation,setG16SourceLocation]=useState('');
   const [g16CheckoutError,setG16CheckoutError]=useState('');
   const [g16Refresh,setG16Refresh]=useState(0);
@@ -244,13 +244,15 @@ function App(){
     void (async()=>{
       try{
         const current=await api<{g16Active?:boolean;shift:G16ShiftOption|null}>('/shops/'+target+'/cash-shifts/current');
-        const locations=current.g16Active===true
-          ?(await api<{locations:G16LocationOption[]}>('/shops/'+target+'/inventory-locations')).locations
-            .filter(l=>l.active&&l.kind==='SALEABLE'&&!!l.branchId):[];
+        const available=current.g16Active===true
+          ?await api<{locations:G16LocationOption[];multiLocationOrderReady?:boolean;reservationExpiryReady?:boolean}>('/shops/'+target+'/inventory-locations')
+          :{locations:[],multiLocationOrderReady:false,reservationExpiryReady:false};
+        const locations=available.locations.filter(l=>l.active&&l.kind==='SALEABLE'&&!!l.branchId);
         if(!cancelled){
           if(current.g16Active===true)setRows(previous=>previous.map(row=>row.serialNumbers?.length?{...row,serialNumbers:[]}:row));
           setG16Checkout({scope:g16Scope,active:current.g16Active===true,locations,
-            shift:current.shift?.id&&current.shift?.branchId?current.shift:null});
+            shift:current.shift?.id&&current.shift?.branchId?current.shift:null,
+            multiLocationOrderReady:available.multiLocationOrderReady===true,reservationExpiryReady:available.reservationExpiryReady===true});
         }
       }catch{
         if(!cancelled)setG16CheckoutError('G16 checkout source could not be verified.');
@@ -261,7 +263,7 @@ function App(){
   const g16Current=g16Checkout?.scope===g16Scope?g16Checkout:null;
   const g16Location=g16Current?.active?g16Current.locations.find(l=>l.id===g16SourceLocation):undefined;
   const g16OrderSource=g16Location?{sourceLocationId:g16Location.id,branchId:g16Location.branchId,
-    shift:g16Current?.shift??null}:undefined;
+    shift:g16Current?.shift??null,locations:g16Current?.multiLocationOrderReady?g16Current.locations.filter(l=>l.branchId===g16Location.branchId):[],reservationExpiryReady:g16Current?.reservationExpiryReady===true}:undefined;
   const g16CheckoutReady=!g16Ui||!!g16Current&&(!g16Current.active||!!g16Location);
   // Guard pending native scanner API responses against shop/tenant switches.
   const activeScanShopId=useRef<string>('');
