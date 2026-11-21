@@ -109,6 +109,7 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
   const [receivePacks,setReceivePacks]=useState<Record<string,string>>({});
   const [serialText,setSerialText]=useState<Record<string,string>>({});
   const [supplierReturnSerials,setSupplierReturnSerials]=useState<Record<string,string>>({});
+  const [supplierReturnPacks,setSupplierReturnPacks]=useState<Record<string,string>>({});
   const [packDrafts,setPackDrafts]=useState<Record<string,SerialPackReceiptDraft>>({});
   const [destination,setDestination]=useState('');
   const [serialCapability,setSerialCapability]=useState(false);
@@ -303,10 +304,12 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
         const left=BigInt(line.receivedBaseUnits)-BigInt(line.returnedBaseUnits);
         if(baseUnits<=0||BigInt(baseUnits)>left)throw Error('গ্রহণ করা পণ্যের বাকি পরিমাণের মধ্যে ফেরত দিন');
         const serials=line.serialTracked?(supplierReturnSerials[line.receiptLineId]??'').split(/[\r\n,]+/).map(x=>x.trim().toUpperCase()).filter(Boolean):[];
-        if(line.serialTracked&&(serials.length!==baseUnits||new Set(serials).size!==serials.length||serials.length>500))throw Error('প্রতিটি পণ্যের সঠিক সিরিয়াল / IMEI দিন');
+        const packs=line.serialTracked?(supplierReturnPacks[line.receiptLineId]??'').split(/[\r\n,]+/).map(x=>x.trim().toLowerCase()).filter(Boolean):[];
+        if(packs.length&&(packs.length>500||new Set(packs).size!==packs.length||packs.some(x=>!(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/).test(x))))throw Error('Invalid or duplicate physical pack ID');
+        if(line.serialTracked&&((packs.length?serials.length>=baseUnits:serials.length!==baseUnits)||new Set(serials).size!==serials.length||serials.length>500))throw Error('প্রতিটি খোলা পণ্যের সঠিক সিরিয়াল / IMEI দিন');
         pending={key:crypto.randomUUID(),payableId:payable.payableId,
           body:{purchaseReceiptLineId:line.receiptLineId,returnBaseUnits:String(baseUnits),
-            reason,reference:returnReference[line.receiptLineId]?.trim()||null,...(line.serialTracked?{serialNumbers:serials}:{})}};
+            reason,reference:returnReference[line.receiptLineId]?.trim()||null,...(line.serialTracked?{serialNumbers:serials}:{}),...(packs.length?{physicalPackIds:packs}:{})}};
         returnRetry.current=pending;
       }
       if(pending.payableId!==payable.payableId||pending.body.purchaseReceiptLineId!==line.receiptLineId)
@@ -318,6 +321,7 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
         returnRetry.current=null;
         setReturnQuantity(previous=>({...previous,[line.receiptLineId]:''}));
         setSupplierReturnSerials(previous=>({...previous,[line.receiptLineId]:''}));
+        setSupplierReturnPacks(previous=>({...previous,[line.receiptLineId]:''}));
         setReturnReason(previous=>({...previous,[line.receiptLineId]:''}));
         setReturnReference(previous=>({...previous,[line.receiptLineId]:''}));
         if(details)await openOrder(details.id);
@@ -613,7 +617,8 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
                         value={returnQuantity[line.receiptLineId]||''}
                         onChange={e=>setReturnQuantity(previous=>({...previous,[line.receiptLineId]:e.target.value}))}/>
                     </label>
-                    {line.serialTracked&&<label>Exact serial / IMEI (এক লাইনে একটি)<textarea aria-label={'Supplier return serials '+line.receiptLineId} required disabled={busy||!active||!!returnRetry.current}
+                    {line.serialTracked&&import.meta.env.VITE_G16_BRANCH_UI_ENABLED==='true'&&<label>{language==='bn'?'অক্ষত Box / Carton-এর আসল ID স্ক্যান করুন (এক লাইনে একটি)':'Scan intact original Box / Carton IDs (one per line)'}<textarea aria-label={'Supplier return packs '+line.receiptLineId} disabled={busy||!active||!!returnRetry.current} value={supplierReturnPacks[line.receiptLineId]??''} onChange={e=>setSupplierReturnPacks(previous=>({...previous,[line.receiptLineId]:e.target.value}))}/></label>}
+                    {line.serialTracked&&<label>Exact loose serial / IMEI (এক লাইনে একটি)<textarea aria-label={'Supplier return serials '+line.receiptLineId} required={!supplierReturnPacks[line.receiptLineId]?.trim()} disabled={busy||!active||!!returnRetry.current}
                       value={supplierReturnSerials[line.receiptLineId]??''} onChange={e=>setSupplierReturnSerials(previous=>({...previous,[line.receiptLineId]:e.target.value}))}/></label>}
                     <label>{t('purchase.returnReason')}
                       <input aria-label={'Supplier Return Reason '+line.receiptLineId} minLength={5} maxLength={300}

@@ -106,3 +106,14 @@ test('unknown or cross-container pieces cannot be repacked',()=>{
   fail(()=>planSerialPackOperation(b.after,{kind:'REPACK_BOX',containerId:'box-a',
     unitIds:['unit-1','unit-1']}),'SERIAL_PACK_REPACK_PIECE_COUNT');
 });
+
+test('returned whole pack remains historical and cannot open or resell, while unrelated available box can open',()=>{
+ const a=planSerialPackOperation(fixture(),{kind:'OPEN_CARTON',containerId:'carton-a'}).after;
+ const history:SerialPackSnapshot={...a,pieces:a.pieces.map(p=>p.boxId==='box-a'?{...p,state:'SUPPLIER_RETURNED' as const}:p)};
+ assertSerialPackSnapshot(history);
+ fail(()=>planSerialPackOperation(history,{kind:'OPEN_BOX',containerId:'box-a'}),'SERIAL_PACK_SERIAL_NOT_AVAILABLE');
+ fail(()=>assertLooseSerialSaleable(history,'unit-1'),'SERIAL_PACK_PIECE_NOT_LOOSE_AVAILABLE');
+ assert.equal(planSerialPackOperation(history,{kind:'OPEN_BOX',containerId:'box-b'}).affectedUnitIds.length,2);
+ const mixed:SerialPackSnapshot={...history,pieces:history.pieces.map(p=>p.unitId==='unit-1'?{...p,state:'AVAILABLE' as const}:p)};
+ fail(()=>assertSerialPackSnapshot(mixed),'SERIAL_PACK_BOX_CONTENTS');
+});
