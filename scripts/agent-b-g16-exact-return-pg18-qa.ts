@@ -275,6 +275,29 @@ try{
     WHERE e.shop_id=$1 AND r.id=$2 AND e.unit_id=$3 AND e.event_type='SUPPLIER_RETURNED' AND m.kind='SUPPLIER_RETURN'`,[shop,ret.returnId,ids[1]])).rows[0]);
    assert.equal(evidence.n,1);
  });
+ await pass('owner inspected release from transfer quarantine preserves original GRN and global stock',async()=>{
+   const path='/inventory-locations/'+quarantine;
+   const options=()=>http.inject({method:'GET',url:'/api/shops/'+shop+path+'/quarantined-serials?serialNumber='+encodeURIComponent(serials[2]),headers:{cookie:'ozzyl_session='+ownerToken}});
+   const list=await options();assert.equal(list.statusCode,200,list.body);assert.equal(list.json().units.length,1);
+   const unit=list.json().units[0];assert.equal(unit.id,ids[2]);
+   const body={unitId:unit.id,expectedTransferId:unit.expectedTransferId,destinationLocationId:locationB,inspectionEvidence:'Physical inspection confirms saleable condition'};
+   const before=await snapshot();
+   for(const wrong of [{...body,unitId:ids[3]},{...body,expectedTransferId:randomUUID()},{...body,destinationLocationId:locationA}]){
+      const denied=await post(path+'/release-serial',wrong);assert.equal(denied.statusCode,409,denied.body);assert.deepEqual(await snapshot(),before);
+   }
+   assert.equal((await post(path+'/release-serial',body,cashierToken)).statusCode,403);
+   await assert.rejects(scoped(app,shop,tx=>tx.query("UPDATE electronics_serial_units SET custody_location_id=$3 WHERE shop_id=$1 AND id=$2",[shop,ids[2],locationB])));
+   const k=key(),result=await post(path+'/release-serial',body,ownerToken,k);
+   assert.equal(result.statusCode,200,result.body);assert.equal(result.json().globalStockChanged,false);
+   const replay=await post(path+'/release-serial',body,ownerToken,k);assert.equal(replay.statusCode,200,replay.body);assert.equal(replay.json().eventId,result.json().eventId);
+   assert.equal((await post(path+'/release-serial',body)).statusCode,409);
+   await balance(1,0,1,0,0);assert.equal((await options()).json().units.length,0);
+   const row=(await snapshot())[2];assert.equal(row.origin,locationB);assert.equal(row.custody_location_id,locationB);
+   assert.equal((await pick(locationB,ownerToken,serials[2])).json().units[0].id,ids[2]);
+   const evidence=await scoped(admin,shop,async tx=>(await tx.query("SELECT count(*)::int n,sum(delta_physical_base)::int net FROM location_stock_events WHERE shop_id=$1 AND source_kind='QUARANTINE_RELEASE' AND source_id=$2",[shop,result.json().eventId])).rows[0]);
+   assert.deepEqual(evidence,{n:2,net:0});
+   const sold=await post('/bills',bill([serials[2]],locationB));assert.equal(sold.statusCode,201,sold.body);await balance(0,0,0,0,0);
+ });
  console.log('EXACT_TRANSFER_AND_RETURN_PG18_PASS',passed);
 }catch(e){console.error(e);process.exitCode=1;}finally{
  if(fastify)await fastify.close();

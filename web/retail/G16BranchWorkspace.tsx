@@ -1,6 +1,7 @@
 import React,{useEffect,useState,useCallback} from 'react';
 import './g16-branch-workspace.css';
 import {G16StockReconciliation} from './G16StockReconciliation.js';
+import {G16SerialInspection} from './G16SerialInspection.js';
 
 type Branch={id:string;code:string;name:string;active:boolean;revision:string};
 type Location={id:string;branchId:string|null;code:string;name:string;kind:'SALEABLE'|'WAREHOUSE'|'QUARANTINE';active:boolean};
@@ -201,6 +202,9 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
           <tbody>{stock.map(s=><tr key={s.productId}><td>{s.productName}</td>
             <td>{s.physicalBase}</td><td>{s.reservedBase}</td><td>{s.availableBase}</td></tr>)}
           {!stock.length&&<tr><td colSpan={4}>এই লোকেশনে যাচাইকৃত স্টক নেই</td></tr>}</tbody></table></div>
+        {owner&&locations.find(l=>l.id===selectedLocation&&l.kind==='QUARANTINE')&&<G16SerialInspection
+          key={shopId+':'+selectedLocation} shopId={shopId} source={locations.find(l=>l.id===selectedLocation)!}
+          locations={locations} onReleased={refresh}/>}
         {owner&&<form onSubmit={e=>{e.preventDefault();void action(()=>requestJson(
           shopId,'/inventory-locations','POST',{
             ...newLocation,branchId:newLocation.branchId||null

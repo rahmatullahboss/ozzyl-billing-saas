@@ -13,6 +13,7 @@ import {g16RequestTransferTx,g16ApproveTransferTx,g16DispatchTransferTx,
   from './g16-transfers.js';
 import {g16BranchSummaryTx} from './g16-reports.js';
 import {g16StockReconciliationTx} from './g16-stock-reconciliation.js';
+import {g16QuarantinedSerialOptionsTx,g16ReleaseQuarantinedSerialTx} from './g16-serial-inspection.js';
 import {g16PrincipalTx,g16BranchTx} from './g16-common.js';
 import {g16RecordOpeningCountTx,g16WitnessOpeningCountTx,g16OpeningPreviewTx}
   from './g16-opening-certification.js';
@@ -132,6 +133,17 @@ export function registerG16BranchRoutes(app:FastifyInstance):void{
   app.get('/api/shops/:shopId/inventory-locations/:locationId/stock',async request=>{
     const {shopId:id,locationId:loc}=locationId.parse(request.params),p=await principal(request,id);
     return scopedTx(id,tx=>g16StockByLocationTx(tx,p,loc));
+  });
+  app.get('/api/shops/:shopId/inventory-locations/:locationId/quarantined-serials',async request=>{
+    const {shopId:id,locationId:loc}=locationId.parse(request.params),p=await principal(request,id);
+    const q=z.strictObject({serialNumber:z.string().trim().min(4).max(120).optional()}).parse(request.query);
+    return scopedTx(id,tx=>g16QuarantinedSerialOptionsTx(tx,p,loc,q.serialNumber));
+  });
+  app.post('/api/shops/:shopId/inventory-locations/:locationId/release-serial',async request=>{
+    const {shopId:id,locationId:loc}=locationId.parse(request.params),p=await principal(request,id);
+    const body=z.strictObject({unitId:uuid,destinationLocationId:uuid,expectedTransferId:uuid,
+      inspectionEvidence:z.string().trim().min(12).max(400)}).parse(request.body);
+    return scopedTx(id,tx=>g16ReleaseQuarantinedSerialTx(tx,p,{...body,sourceLocationId:loc},validKey(request.headers['idempotency-key'])));
   });
   // Append-only two-person physical count evidence; never moves inventory.
   app.post('/api/shops/:shopId/inventory-cutover/opening-counts',async request=>{
