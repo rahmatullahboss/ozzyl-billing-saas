@@ -70,7 +70,9 @@ async function resolveActiveShiftBranch(tx:PoolClient,request:FastifyRequest,
 async function handoverReady(tx:PoolClient):Promise<boolean>{
   if(!g16RuntimeEnabled())return false;
   const r=await tx.query(`SELECT to_regprocedure('public.g16_offer_cash_shift_handover(uuid,uuid,uuid,text,text,uuid)') IS NOT NULL
-    AND to_regprocedure('public.g16_accept_cash_shift_handover(uuid,uuid,uuid,uuid,text,text)') IS NOT NULL AS ready`);
+    AND to_regprocedure('public.g16_accept_cash_shift_handover(uuid,uuid,uuid,uuid,text,text)') IS NOT NULL
+    AND to_regprocedure('public.g16_open_original_cash_shift(uuid,uuid,text,text,uuid,bigint,uuid)') IS NOT NULL
+    AND to_regprocedure('public.g16_close_original_cash_shift(uuid,uuid,uuid,text,text,bigint,text,uuid)') IS NOT NULL AS ready`);
   return r.rows[0]?.ready===true;
 }
 async function handoverReadContext(tx:PoolClient,actor:ShopActor,shift:{id:string;branchId?:string|null;status:string}|null){
@@ -95,11 +97,11 @@ async function handoverReadContext(tx:PoolClient,actor:ShopActor,shift:{id:strin
      WHERE o.shop_id=$1 AND (o.source_shift_id=$2 OR r.destination_shift_id=$2) ORDER BY o.offered_at DESC LIMIT 2`,[actor.shopId,shift.id])).rows;
   return {handoverEnabled:true,pendingHandovers,eligibleHandoverReceivers,handover};
 }
-async function handoverEvidence(tx:PoolClient,request:FastifyRequest,sql:string,params:unknown[]){
+async function originalShiftWrite(tx:PoolClient,request:FastifyRequest,sql:string,params:unknown[]){
   if(!await handoverReady(tx))fail(409,'G16_SHIFT_HANDOVER_UNAVAILABLE','ক্যাশ হস্তান্তর এখনও সক্রিয় নয়');
   const token=request.cookies[cookieName];
   if(!token)fail(401,'NOT_AUTHENTICATED','লগইন করুন');
-  try{await tx.query(sql,[...params,sessionTokenHash(token!)]);}
+  try{return await tx.query(sql,[...params,sessionTokenHash(token!)]);}
   catch(e){
     const code=(e as {code?:string}).code;
     if(code==='42501')fail(403,'G16_SHIFT_HANDOVER_DENIED','ক্যাশ হস্তান্তরের অনুমতি নেই');
@@ -240,18 +242,10 @@ export function registerCashShiftRoutes(app:FastifyInstance):void{
             AND cashier_user_id=$2 AND status='OPEN' FOR UPDATE`,[shopId,actor.id]);
           if(open.rowCount)fail(409,'SHIFT_ALREADY_OPEN','আপনার ক্যাশ শিফট আগে থেকেই খোলা আছে');
           const branch=await resolveActiveShiftBranch(tx,request,actor,body.branchId);
-          const r=await tx.query(branch
-            ?`INSERT INTO cash_shifts(
-              shop_id,cashier_user_id,opened_by,opening_float_minor,branch_id)
-              VALUES($1,$2,$2,$3,$4) RETURNING id,opened_at`
-            :`INSERT INTO cash_shifts(
-              shop_id,cashier_user_id,opened_by,opening_float_minor)
-              VALUES($1,$2,$2,$3) RETURNING id,opened_at`,
-            branch?[shopId,actor.id,body.openingFloatMinor,branch]
-              :[shopId,actor.id,body.openingFloatMinor]);
-          if(body.handoverFromShiftId)await handoverEvidence(tx,request,
-            'SELECT public.g16_accept_cash_shift_handover($1,$2,$3,$4,$6,$5)',
-            [shopId,body.handoverFromShiftId,r.rows[0].id,actor.id,actor.role]);
+          if(!branch&&body.handoverFromShiftId)fail(409,'G16_SHIFT_HANDOVER_UNAVAILABLE','Handover requires ACTIVE branch authority');
+          const r=branch
+            ?await originalShiftWrite(tx,request,'SELECT * FROM public.g16_open_original_cash_shift($1,$2,$7,$3,$4,$5::bigint,$6)',[shopId,actor.id,actor.role,branch,body.openingFloatMinor,body.handoverFromShiftId??null])
+            :await tx.query('INSERT INTO cash_shifts(shop_id,cashier_user_id,opened_by,opening_float_minor) VALUES($1,$2,$2,$3) RETURNING id,opened_at',[shopId,actor.id,body.openingFloatMinor]);
           await audit(tx,actor,'CASH_SHIFT_OPENED',r.rows[0].id,{
             openingFloatMinor:body.openingFloatMinor,branchId:branch,
             attribution:'OWN_DRAWER_ONLY',...(body.handoverFromShiftId?{handoverFromShiftId:body.handoverFromShiftId}:{})});
@@ -317,7 +311,17 @@ export function registerCashShiftRoutes(app:FastifyInstance):void{
           fail(422,'OWNER_OVERRIDE_REASON','অন্যের শিফট বন্ধের পূর্ণ কারণ দিন');
         const counts=await totals(tx,shopId,shiftId);
         const result=reconcile(shift.openingFloatMinor,counts,body.countedCashMinor);
-        const r=await tx.query(`UPDATE cash_shifts SET status='CLOSED',closed_at=clock_timestamp(),
+        const activeBranch=g16RuntimeEnabled()&&(await tx.query<{mode:string}>('SELECT mode FROM g16_shop_authority WHERE shop_id=$1',[shopId])).rows[0]?.mode==='ACTIVE';
+        let r;
+        if(activeBranch){
+          r=await originalShiftWrite(tx,request,'SELECT * FROM public.g16_close_original_cash_shift($1,$2,$3,$8,$4,$5::bigint,$6,$7)',[shopId,shiftId,actor.id,actor.role,body.countedCashMinor,body.closingNote,body.handoverToUserId??null]);
+          const verified=r.rows[0];
+          if(!verified||verified.expected_minor!==result.expectedCashMinor||verified.variance_minor!==result.varianceMinor||
+             verified.collected_minor!==counts.collectedMinor||verified.refunds_minor!==counts.refundedMinor||verified.paid_out_minor!==counts.paidOutMinor||verified.topup_minor!==counts.topupMinor||verified.event_count!==counts.count)
+            fail(409,'G16_SHIFT_CLOSE_EVIDENCE_MISMATCH','Original drawer reconciliation mismatch');
+        }else{
+          if(body.handoverToUserId)fail(409,'G16_SHIFT_HANDOVER_UNAVAILABLE','Handover requires ACTIVE branch authority');
+          r=await tx.query(`UPDATE cash_shifts SET status='CLOSED',closed_at=clock_timestamp(),
           closed_by=$3,closing_note=$4,counted_cash_minor=$5,expected_cash_minor=$6,
           variance_minor=$7,collected_cash_minor=$8,cash_refunds_minor=$9,
           cash_paid_out_minor=$10,cash_topups_minor=$11
@@ -325,10 +329,9 @@ export function registerCashShiftRoutes(app:FastifyInstance):void{
           [shopId,shiftId,actor.id,body.closingNote,body.countedCashMinor,
             result.expectedCashMinor,result.varianceMinor,counts.collectedMinor,
             counts.refundedMinor,counts.paidOutMinor,counts.topupMinor]);
+
+        }
         if(!r.rowCount)fail(409,'SHIFT_ALREADY_CLOSED','শিফট আগে থেকেই বন্ধ');
-        if(body.handoverToUserId)await handoverEvidence(tx,request,
-          'SELECT public.g16_offer_cash_shift_handover($1,$2,$3,$6,$4,$5)',
-          [shopId,shiftId,actor.id,actor.role,body.handoverToUserId]);
         await audit(tx,actor,'CASH_SHIFT_CLOSED',shiftId,{
           cashierUserId:shift.cashierUserId,openingFloatMinor:shift.openingFloatMinor,
           expectedCashMinor:result.expectedCashMinor,countedCashMinor:body.countedCashMinor,

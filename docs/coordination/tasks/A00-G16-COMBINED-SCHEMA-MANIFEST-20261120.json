@@ -1,5 +1,5 @@
 {
-  "sourceSha": "2f42d28db3ba0ba7e16b49806b2bbe0dcad53570",
+  "sourceSha": "98019c36e889e9f118c432b322100dd6fbdf7199",
   "baseMain": "bf792fff7ca4bcc079bc652b1770ef7f2d347340",
   "status": "QA_ONLY_NOT_ADMITTED",
   "baselineLedgerEntries": 87,
@@ -129,6 +129,12 @@
       "order": 20,
       "path": "sql/candidates/serial_p0_g16_exact_transfer_UNNUMBERED.sql",
       "sha256": "db57f4ca75e722682cb9d01f99000d71d30ad0bd83587c9bffc1e300736cd817",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 21,
+      "path": "sql/candidates/g16_original_shift_authority_UNNUMBERED.sql",
+      "sha256": "1d21e0016e11fae86993f5fa227d907789b5be4d01244863749ad37ee004c097",
       "admission": "NOT_ADMITTED"
     }
   ]

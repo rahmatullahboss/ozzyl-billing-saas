@@ -35,6 +35,8 @@ try{
  });
  const installed=(await db.query("SELECT to_regclass('public.g16_cash_shift_handover_offers') IS NOT NULL installed")).rows[0].installed;
  if(!installed)await db.query(await readFile(new URL('../sql/candidates/g16_cash_shift_handover_UNNUMBERED.sql',import.meta.url),'utf8'));
+ const protectedWriter=(await db.query("SELECT to_regprocedure('public.g16_open_original_cash_shift(uuid,uuid,text,text,uuid,bigint,uuid)') IS NOT NULL installed")).rows[0].installed;
+ if(!protectedWriter)await db.query(await readFile(new URL('../sql/candidates/g16_original_shift_authority_UNNUMBERED.sql',import.meta.url),'utf8'));
  for(const [s,u,token] of [[shop,owner,tokens[0]],[foreignShop,foreignOwner,tokens[2]]]){
   await scoped(s,async tx=>{
    await tx.query("INSERT INTO users(id,email,display_name,password_hash,email_verified_at) VALUES($1,$2,'A00 QA','synthetic',now())",[u,u+'@example.invalid']);
@@ -113,11 +115,21 @@ try{
     await tx.query('BEGIN');await tx.query("SELECT set_config('app.shop_id',$1,true)",[s]);
     await assert.rejects(tx.query(sql,args),match);await tx.query('ROLLBACK');
    };
-   await denied(shop,'SELECT public.g16_offer_cash_shift_handover($1,$2,$3,$4,$5,$6)',[shop,old,owner,hash(tokens[0]),'OWNER',cashier],/SOURCE_INVALID/);
-   await denied(shop,'SELECT public.g16_accept_cash_shift_handover($1,$2,$3,$4,$5,$6)',[shop,source,dest,cashier,hash(tokens[1]),'CASHIER'],/DESTINATION_INVALID/);
-   await denied(foreignShop,'SELECT public.g16_offer_cash_shift_handover($1,$2,$3,$4,$5,$6)',[shop,old,owner,hash(tokens[0]),'OWNER',cashier],/CONTEXT_DENIED/);
+   await denied(shop,'SELECT public.g16_offer_cash_shift_handover($1,$2,$3,$4,$5,$6)',[shop,old,owner,hash(tokens[0]),'OWNER',cashier],/permission denied/);
+   await denied(shop,'SELECT public.g16_accept_cash_shift_handover($1,$2,$3,$4,$5,$6)',[shop,source,dest,cashier,hash(tokens[1]),'CASHIER'],/permission denied/);
+   await denied(foreignShop,'SELECT public.g16_offer_cash_shift_handover($1,$2,$3,$4,$5,$6)',[shop,old,owner,hash(tokens[0]),'OWNER',cashier],/permission denied/);
+   await denied(shop,"INSERT INTO cash_shifts(shop_id,branch_id,cashier_user_id,opened_by,opening_float_minor) VALUES($1,$2,$3,$3,999999)",[shop,branchA,owner],/G16_SHIFT_ORIGINAL_WRITER_REQUIRED/);
+   await denied(shop,"UPDATE cash_shifts SET status='CLOSED',closed_by=$3,counted_cash_minor=999999 WHERE shop_id=$1 AND id=$2",[shop,dest,cashier],/G16_SHIFT_ORIGINAL_WRITER_REQUIRED/);
+   await denied(shop,"SELECT * FROM public.g16_open_original_cash_shift($1,$2,$3,'OWNER',$4,0,NULL)",[shop,owner,'invalid-token-hash-value',branchA],/G16_SESSION_REVOKED/);
+   await denied(foreignShop,"SELECT * FROM public.g16_open_original_cash_shift($1,$2,$3,'OWNER',$4,0,NULL)",[shop,owner,hash(tokens[0]),branchA],/G16_SHIFT_CONTEXT_DENIED/);
    await denied(shop,'INSERT INTO g16_cash_shift_handover_offers(shop_id,source_shift_id,branch_id,offered_by,receiver_user_id,counted_minor) VALUES($1,$2,$3,$4,$5,1000)',[shop,old,branchA,owner,cashier],/permission denied/);
   }finally{tx.release();}}finally{await pool.end();}
+ });
+ await pass('legacy original cash shift opens and closes without G16 source',async()=>{
+   const legacyOpen=ok(await send('/cash-shifts/open',{openingFloatMinor:'200'},randomUUID(),2,foreignShop));
+   assert.equal(legacyOpen.branchId,null);
+   const legacyClose=ok(await send('/cash-shifts/'+legacyOpen.shiftId+'/close',{countedCashMinor:'200',closingNote:'Synthetic legacy close'},randomUUID(),2,foreignShop));
+   assert.equal(legacyClose.expectedCashMinor,'200');assert.equal(legacyClose.varianceMinor,'0');
  });
  console.log('A00_G16_SHIFT_HANDOVER '+n+'/'+n+' PASS');
 }finally{if(app)await app.close();await db.end();}
