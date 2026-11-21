@@ -117,16 +117,28 @@ try{
  assert.equal(cutoff.historicalDue.closing.branch.exactDueMinor,'40');
  assert.equal(cutoff.historicalDue.closing.shop.exactDueMinor,null);
  assert.equal((await period(otherBranch,'2026-11-19','2026-11-20')).historicalDue.closing.branch.exactDueMinor,'0');
- console.log('PASS recorded-time opening and closing receivables, backdated payment, void and ordinary refund across Dhaka midnight');
+ const future=new Date(Date.parse(today+'T00:00:00Z')+86400000).toISOString().slice(0,10);
+ const nowDue=await period(branch,today);
+ assert.equal(nowDue.historicalDue.closing.completeDay,false);
+ const futureDue=await period(branch,future,future);
+ assert.equal(futureDue.historicalDue.opening.completeDay,false);
+ assert.equal(futureDue.historicalDue.closing.completeDay,false);
+ assert.equal(futureDue.historicalDue.opening.cutoffAt,futureDue.historicalDue.closing.cutoffAt);
+ assert.equal(futureDue.historicalDue.opening.shop.knownDueMinor,futureDue.historicalDue.closing.shop.knownDueMinor);
+ assert.ok(Date.parse(futureDue.historicalDue.closing.cutoffAt)<=Date.now());
+ console.log('PASS recorded-time receivables, backdated payment, void, ordinary refund and current/future cutoff clamps');
  // Put 26 historical zero-payment ordinary invoices on a distinct date.
  // No stock evidence -> UNKNOWN, and scan must reach the second page.
- await db.query("INSERT INTO invoices(shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,created_at,issue_branch_id) SELECT $1, 991000+n,$2,100,0,'2026-10-04T18:00:00Z',$3 FROM generate_series(1,26) n",[shop,owner,branch]);
+ await db.query("INSERT INTO invoices(shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,created_at,issue_branch_id) SELECT $1, 991000+n,$2,100,0,'2026-10-04T18:00:00Z'::timestamptz+n*interval '1 microsecond',$3 FROM generate_series(1,26) n",[shop,owner,branch]);
  const multi=ok(await send(totalsPath(branch,'2026-10-05','2026-10-05')));
  assert.equal(multi.totalInvoices,'26');assert.equal(multi.verifiedInvoices,0);assert.equal(multi.unknownInvoices,26);assert.equal(multi.fullPeriodGrossMarginMinor,null);
  await db.query("INSERT INTO invoices(shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,created_at,issue_branch_id) SELECT $1, 992000+n,$2,100,0,'2026-10-04T18:00:00Z',$3 FROM generate_series(1,475) n",[shop,owner,branch]);
  const tooLarge=ok(await send(totalsPath(branch,'2026-10-05','2026-10-05')));
  assert.equal(tooLarge.state,'TOO_LARGE');assert.equal(tooLarge.totalInvoices,'501');assert.equal(tooLarge.verifiedOnlyTotals,null);
- console.log('PASS full cohort multi-page margin reconciliation and bounded scan refusal');
+ const global=ok(await send('/retail/cogs/verified-daily-monthly?days=180'));
+ assert.equal(global.reportState,'COMPLETE_SCAN');
+ const day=global.daily.find((x:any)=>x.period==='2026-10-05');assert.equal(day.invoices,501);
+ console.log('PASS exact microsecond keyset: branch and global reports preserve all rows; bounded scan refusal');
  const box=randomUUID();
  await db.query("INSERT INTO product_selling_units(id,shop_id,product_id,code,label,base_units_per_unit,retail_price_minor) VALUES($1,$2,$3,'BOX','Box',2,200)",[box,shop,product]);
  const mus=ok(await send('/orders',{sourceLocationId:location,customer:{name:'Box margin QA',phone:'01712345678'},

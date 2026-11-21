@@ -12,7 +12,7 @@ type SyntheticTestOptions={missingCostIndex?:number;duplicateSecondPage?:boolean
 function keysetTx(count:number,options:SyntheticTestOptions={}){
   const timestamp='2026-11-11T06:00:00.000Z';
   const all=Array.from({length:count},(_,i)=>({
-    id:uuid(i),invoice_no:String(i+1),created_at:timestamp,
+    id:uuid(i),invoice_no:String(i+1),created_at:timestamp,created_at_exact:timestamp.replace('.000Z','.000000Z'),
     status:'POSTED',original_minor:'1000',discount_minor:'0',
     tax_minor:'0',tax_total_minor:null,credit_minor:'0',refunded_minor:'0'
   }));
@@ -36,7 +36,7 @@ function keysetTx(count:number,options:SyntheticTestOptions={}){
           assert.equal(params[2],null);
           assert.equal(params[3],null);
         }else{
-          assert.equal(params[2],timestamp);
+          assert.equal(params[2],all[fetched-1].created_at_exact);
           assert.equal(params[3],all[fetched-1].id);
         }
         active=options.duplicateSecondPage&&invoiceBatches===2

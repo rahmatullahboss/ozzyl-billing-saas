@@ -1,6 +1,6 @@
 import type {PoolClient} from 'pg';
 import type {verifiedGrossMargin} from './ri06-verified-gross-margin.js';
-import {loadVerifiedMarginPage,type MarginScanCursor} from './ri06-verified-margin-service.js';
+import {loadVerifiedMarginPage,compareMarginScanCursor,type MarginScanCursor} from './ri06-verified-margin-service.js';
 import {RI06_COMPARISON_SCAN_LIMIT,RI06_COMPARISON_PAGE_SIZE} from '../../shared/ri06-comparison-contract.js';
 
 /** Exact 180-day, owner-only comparison, bounded for predictable DB cost. */
@@ -166,14 +166,12 @@ export async function scanVerifiedMarginSourceRows(tx:PoolClient,shopId:string){
       throw Error('RI06_COMPARISON_PAGE_DRIFT');
     const next=batch.scanCursor;
     if(cursor){
-      const t1=Date.parse(next.issuedAt),t0=Date.parse(cursor.issuedAt);
-      if(!Number.isFinite(t1)||t1>t0||
-        (t1===t0&&next.invoiceId>=cursor.invoiceId))
+      if(compareMarginScanCursor(next,cursor)>=0)
         throw Error('RI06_COMPARISON_CURSOR_ORDER');
     }
     scanned.push(...batch.invoices);
     const final=batch.invoices[batch.invoices.length-1];
-    if(final.invoiceId!==next.invoiceId||final.issuedAt!==next.issuedAt)
+    if(final.invoiceId!==next.invoiceId||final.issuedAt!==new Date(next.issuedAt).toISOString())
       throw Error('RI06_COMPARISON_CURSOR_DRIFT');
     cursor=next;
   }

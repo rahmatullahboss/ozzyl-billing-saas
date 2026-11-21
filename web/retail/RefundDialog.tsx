@@ -371,6 +371,7 @@ export function TrackedReturnDialog({open,shopId,detail,active,role,onClose,onRe
         {sourceIssue&&<p role="alert">{sourceIssue}</p>}
         <label>{t('refund.returnReason')} *<textarea data-autofocus required minLength={8} maxLength={300} rows={2} disabled={locked||!availability.enabled}
           value={reason} onChange={e=>setReason(e.target.value)}/></label>
+        <RefundPaymentAllocationFields evidence={detail.g16RefundAllocation} draft={allocation} onChange={x=>{setAllocation(x);setConfirmed(false);}} refundMinor={paid} disabled={locked||!availability.enabled} language={language}/>
         {paid>0&&<label>{t('refund.returnReference')}<input maxLength={120} disabled={locked||!availability.enabled} value={reference} onChange={e=>setReference(e.target.value)}/></label>}
         <label className="retail-refund-check"><input type="checkbox" disabled={locked||!availability.enabled||!allInspected}
           checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>

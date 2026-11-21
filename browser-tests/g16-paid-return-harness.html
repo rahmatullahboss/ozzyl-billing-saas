@@ -4,7 +4,12 @@ import {TrackedReturnDialog} from '../web/retail/RefundDialog.tsx';
 import {LanguageProvider} from '../web/i18n.tsx';
 import {refundDetail,fullReturnDetail} from './fixtures/refund-responses.ts';
 import '../web/brand-tokens.css';import '../web/style.css';
-const detail=new URLSearchParams(location.search).has('delivered')?fullReturnDetail('FULL_DELIVERED'):refundDetail;
+const detail=new URLSearchParams(location.search).has('delivered')?fullReturnDetail('FULL_DELIVERED'):structuredClone(refundDetail);
+if(new URLSearchParams(location.search).has('allocation')){
+ detail.g16RefundAllocation={available:true,historyComplete:true,unallocatedRefundMinor:'0',history:[],sources:[
+  {paymentId:'pay-one-0001',method:'CASH',collectedBranchId:'branch-a',receivedAt:'2026-11-07T01:00:00Z',remainingMinor:'6000'},
+  {paymentId:'pay-two-0002',method:'MANUAL_BANK',collectedBranchId:'branch-b',receivedAt:'2026-11-07T01:05:00Z',remainingMinor:'4000'}]};
+}
 if(new URLSearchParams(location.search).has('multi')){
  const first=detail.order.lineItems[0];
  Object.assign(first,{quantity:'1.000',deliveredQuantity:'1.000',lineTotalMinor:5000,sourceLocationId:'shelf-a'});

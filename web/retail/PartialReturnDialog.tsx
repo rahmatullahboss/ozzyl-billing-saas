@@ -369,6 +369,7 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
             <label>{t('partial.reference')}<input maxLength={120} value={reference}
               disabled={locked||!canEdit} onChange={e=>{setReference(e.target.value);resetQuote();}}/></label>
           </>}
+          <RefundPaymentAllocationFields evidence={detail.g16RefundAllocation} draft={allocation} onChange={x=>{setAllocation(x);resetQuote();}} refundMinor={refundMinor??0} disabled={locked||!canEdit} language={language}/>
           <label>{t('partial.reason')}
             <textarea rows={2} minLength={8} maxLength={300} value={reason} disabled={locked||!canEdit}
               onChange={e=>{setReason(e.target.value);resetQuote();}} aria-label={t('partial.reason')}/></label>

@@ -21,7 +21,7 @@ type TransferDetail={transfer:{id:string;status:string;revision:string;reason:st
   lines:Line[];events:{id:string;action:string;createdAt:string;detail:unknown}[]};
 type Stock={productId:string;productName:string;physicalBase:string;reservedBase:string;availableBase:string};
 type HistoricalDueBucket={knownDueMinor:string;knownInvoices:string;unknownInvoices:string;unknownOriginalMinor:string;exactDueMinor:string|null};
-type HistoricalDueSnapshot={branch:HistoricalDueBucket;attributed:HistoricalDueBucket;unattributed:HistoricalDueBucket;shop:HistoricalDueBucket};
+type HistoricalDueSnapshot={cutoffAt?:string;completeDay?:boolean;branch:HistoricalDueBucket;attributed:HistoricalDueBucket;unattributed:HistoricalDueBucket;shop:HistoricalDueBucket};
 type FinancePeriodReport={historicalDue?:{opening:HistoricalDueSnapshot;closing:HistoricalDueSnapshot};branchId:string;from:string;to:string;events:{kind:string;
   branch:{count:string;minor:string};shop:{count:string;minor:string};unattributed:{count:string;minor:string}}[]};
 const financeEventLabels:Record<string,string>={
@@ -490,11 +490,11 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
           <h3>ঐতিহাসিক বকেয়া — রেকর্ডের সময় অনুযায়ী</h3>
           <table aria-label="Historical recorded receivables" style={{width:'100%',textAlign:'left'}}>
             <thead><tr><th>সময়</th><th>এই শাখা</th><th>শাখা অজ্ঞাত</th><th>সম্পূর্ণ দোকান</th></tr></thead>
-            <tbody>{(['opening','closing'] as const).map(k=><tr key={k}><th>{k==='opening'?'শুরুর দিনের আগে':'শেষ দিনের শেষে'}</th>
+            <tbody>{(['opening','closing'] as const).map(k=><tr key={k}><th>{report.financePeriod!.historicalDue![k].completeDay===false?'বর্তমান রেকর্ড পর্যন্ত':k==='opening'?'শুরুর দিনের আগে':'শেষ দিনের শেষে'}</th>
               {(['branch','unattributed','shop'] as const).map(scope=>{const d=report.financePeriod!.historicalDue![k][scope];return <td key={scope}>{d.exactDueMinor===null?<><span>যাচাইকৃত অংশ {money(d.knownDueMinor)}</span><small> · অজানা {d.unknownInvoices} বিল (সম্পূর্ণ বকেয়া অজানা)</small></>:money(d.exactDueMinor)}</td>;})}
             </tr>)}</tbody>
           </table>
-          <p className="g16-muted">রেকর্ডেড সময় অনুযায়ী দিনশেষের হিসাব; backdated collection-এর ব্যবসায়িক তারিখ নয়। ভবিষ্যতের লেনদেনের পূর্বাভাস নয়। সময় অজ্ঞাত বা অসঙ্গত বিলের সম্পূর্ণ বকেয়া দেখানো হয় না।</p>
+          <p className="g16-muted">রেকর্ডেড সময় অনুযায়ী দিনশেষ অথবা বর্তমান snapshot পর্যন্ত হিসাব; backdated collection-এর ব্যবসায়িক তারিখ নয়। ভবিষ্যতের লেনদেনের পূর্বাভাস নয়। সময় অজ্ঞাত বা অসঙ্গত বিলের সম্পূর্ণ বকেয়া দেখানো হয় না।</p>
         </section>}
         <p className="g16-muted">বিলের ইস্যু, বাতিল, রিটার্ন, আদায় ও প্রকৃত ড্রয়ার লেনদেন আলাদা তারিখের ঘটনা। এগুলো যোগ করে লাভ বা নগদ ব্যালেন্স গণনা করবেন না। ম্যানুয়াল ব্যাংক রেকর্ড যাচাইকৃত settlement নয়।</p>
       </div>}

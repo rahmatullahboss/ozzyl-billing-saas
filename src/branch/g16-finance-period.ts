@@ -58,12 +58,14 @@ export async function g16HistoricalDueTx(tx:G16Tx,shopId:string,branchId:string,
   const {from,to}=validateFinancePeriod(period.from,period.to);
   // Use recorded timestamps, NOT operator-selected received_on dates, for the
   // state actually recorded by the cutoff. Both endpoints share one snapshot.
-  const q=await tx.query<{cutoff:string;scope:string;knownDueMinor:string;knownInvoices:string;unknownInvoices:string;unknownOriginalMinor:string}>(`
+  const q=await tx.query<{cutoff:string;cutoffAt:Date;completeDay:boolean;scope:string;knownDueMinor:string;knownInvoices:string;unknownInvoices:string;unknownOriginalMinor:string}>(`
     WITH bounds AS (
-      SELECT 'OPENING'::text AS cutoff,$3::date::timestamp AT TIME ZONE 'Asia/Dhaka' AS at
-      UNION ALL SELECT 'CLOSING',($4::date+1)::timestamp AT TIME ZONE 'Asia/Dhaka'
+      SELECT 'OPENING'::text AS cutoff,LEAST($3::date::timestamp AT TIME ZONE 'Asia/Dhaka',transaction_timestamp()) AS at,
+         ($3::date::timestamp AT TIME ZONE 'Asia/Dhaka')<=transaction_timestamp() AS complete
+      UNION ALL SELECT 'CLOSING',LEAST(($4::date+1)::timestamp AT TIME ZONE 'Asia/Dhaka',transaction_timestamp()),
+         (($4::date+1)::timestamp AT TIME ZONE 'Asia/Dhaka')<=transaction_timestamp()
     ), eligible AS (
-      SELECT * FROM invoices WHERE shop_id=$1 AND created_at<($4::date+1)::timestamp AT TIME ZONE 'Asia/Dhaka'
+      SELECT * FROM invoices WHERE shop_id=$1 AND created_at<LEAST(($4::date+1)::timestamp AT TIME ZONE 'Asia/Dhaka',transaction_timestamp())
     ), pay AS (
       SELECT p.invoice_id,b.cutoff,
         SUM(p.amount_minor::numeric) AS total,
@@ -110,14 +112,14 @@ export async function g16HistoricalDueTx(tx:G16Tx,shopId:string,branchId:string,
     ), classified AS (
       SELECT *,incomplete OR due<0 OR due>billed AS unknown FROM evidence
     ), scopes AS (SELECT unnest(ARRAY['branch','attributed','unattributed','shop']) AS scope)
-    SELECT b.cutoff,s.scope,
+    SELECT b.cutoff,b.at AS "cutoffAt",b.complete AS "completeDay",s.scope,
        COALESCE(SUM(e.due) FILTER(WHERE NOT e.unknown),0)::text AS "knownDueMinor",
        COUNT(e.unknown) FILTER(WHERE NOT e.unknown)::text AS "knownInvoices",
        COUNT(e.unknown) FILTER(WHERE e.unknown)::text AS "unknownInvoices",
        COALESCE(SUM(e.billed) FILTER(WHERE e.unknown),0)::text AS "unknownOriginalMinor"
     FROM bounds b CROSS JOIN scopes s LEFT JOIN classified e ON e.cutoff=b.cutoff AND
        (s.scope='shop' OR (s.scope='branch' AND e.branch=$2) OR (s.scope='attributed' AND e.branch IS NOT NULL) OR (s.scope='unattributed' AND e.branch IS NULL))
-    GROUP BY b.cutoff,s.scope
+    GROUP BY b.cutoff,b.at,b.complete,s.scope
   `,[shopId,branchId,from,to]);
   const snapshots=['OPENING','CLOSING'].map(cutoff=>{
     const rows=q.rows.filter(r=>r.cutoff===cutoff);
@@ -134,9 +136,9 @@ export async function g16HistoricalDueTx(tx:G16Tx,shopId:string,branchId:string,
     for(const k of ['knownDueMinor','knownInvoices','unknownInvoices','unknownOriginalMinor'] as const)
       if(exact(branch[k])>exact(attributed[k])||exact(attributed[k])+exact(unattributed[k])!==exact(shop[k]))
         g16Fail('G16_FIN_DUE_SNAPSHOT_RECONCILIATION_FAILED');
-    return {cutoff,branch,attributed,unattributed,shop};
+    return {cutoff,cutoffAt:rows[0].cutoffAt.toISOString(),completeDay:rows[0].completeDay,branch,attributed,unattributed,shop};
   });
-  return {basis:'RECORDED_TIME_BEFORE_LOCAL_MIDNIGHT' as const,opening:snapshots[0],closing:snapshots[1],
+  return {basis:'RECORDED_TIME_BEFORE_LOCAL_MIDNIGHT_OR_CURRENT_SNAPSHOT' as const,opening:snapshots[0],closing:snapshots[1],
     unknownHistoryExcludedFromExactTotals:true as const};
 }
 
