@@ -15,6 +15,7 @@ import {prepareAtomic103,inspectAdmission} from './mig-p0-candidate-admission.mj
 import {inspectPending,pendingBytes} from './mig-p0-pending-agent-batches.mjs';
 import {canonicalExpanded} from './mig-p0-canonical-expanded-inventory.mjs';
 import {finalExtensions} from './mig-p0-final-extension-inventory.mjs';
+import {unified54} from './mig-p0-unified54-inventory.mjs';
 
 if(process.env.MIG_P0_DISPOSABLE_QA!=='YES' || process.env.NODE_ENV==='production' || process.env.GITHUB_ACTIONS)
   throw Error('DISPOSABLE_PG18_EXPLICIT_OPT_IN_REQUIRED');
@@ -23,19 +24,20 @@ assert.equal(MIGRATION_FILES[71],'086_auth_session_delete_lockdown.sql');
 assert.equal(MIGRATION_FILES[86],'101_commerce_shop_capability_authority.sql');
 const admission=inspectAdmission();
 const batch=process.env.MIG_P0_QA_BATCH??'baseline';
-assert.ok(['baseline','sealed','loose','combined','canonical','pack','repair','latestPack','latestRepair'].includes(batch),'unknown or conflicting candidate batch');
+assert.ok(['baseline','sealed','loose','combined','canonical','pack','repair','latestPack','latestRepair','opened54','quarantine54','unified56'].includes(batch),'unknown or conflicting candidate batch');
 const latest=['latestPack','latestRepair'].includes(batch);
 const packVariant=['pack','latestPack'].includes(batch);
 const repairVariant=['repair','latestRepair'].includes(batch);
 const expanded=['canonical','pack','repair','latestPack','latestRepair'].includes(batch);
-const combined=batch==='combined'||expanded;
+const pinned54=['opened54','quarantine54','unified56'].includes(batch);
+const combined=batch==='combined'||expanded||pinned54;
 const hasG10=batch!=='combined';
 const pending=batch==='baseline'||combined?[]:inspectPending().batches[batch];
 const combinedManifest=combined?JSON.parse(await readFile(new URL('../docs/coordination/tasks/A00-G16-COMBINED-SCHEMA-MANIFEST-20261120.json',import.meta.url),'utf8')):null;
 if(combined){assert.equal(combinedManifest.status,'QA_ONLY_NOT_ADMITTED');assert.equal(combinedManifest.baselineLedgerEntries,87);assert.ok(combinedManifest.candidates.every((x,i)=>x.order===i+1&&x.admission==='NOT_ADMITTED'&&/^sql\/candidates\/[a-z0-9_]+_UNNUMBERED\.sql$/.test(x.path)));}
-const executionCandidates=latest?finalExtensions().variants[batch]:expanded?canonicalExpanded().variants[batch]:combined?combinedManifest.candidates.map(x=>({filename:x.path.split('/').at(-1),sha256:x.sha256})):[...admission.candidates,...pending];
+const executionCandidates=batch==='unified56'?unified54().unified:pinned54?unified54().variants[batch==='opened54'?'opened':'quarantine']:latest?finalExtensions().variants[batch]:expanded?canonicalExpanded().variants[batch]:combined?combinedManifest.candidates.map(x=>({filename:x.path.split('/').at(-1),sha256:x.sha256})):[...admission.candidates,...pending];
 const finalCount=87+executionCandidates.length;
-const unifiedLifecycle=batch==='combined'&&executionCandidates.some(c=>c.filename==='a00_exact_partial_nonstock_compat_UNNUMBERED.sql');
+const unifiedLifecycle=(batch==='combined'||pinned54)&&executionCandidates.some(c=>c.filename==='a00_exact_partial_nonstock_compat_UNNUMBERED.sql');
 const unifiedStockDisposal=unifiedLifecycle&&executionCandidates.some(c=>c.filename==='serial_p0_joint_stock_disposal_UNNUMBERED.sql');
 const unifiedAuthorityReader=unifiedLifecycle&&executionCandidates.some(c=>c.filename==='g16_authorization_helper_least_privilege_UNNUMBERED.sql');
 const unifiedSerialEventColumns=['order_partial_return_id','warranty_service_event_id','nonstock_origin_event_id','nonstock_location_id','nonstock_reference',...(unifiedStockDisposal?['stock_disposal_id']:[])];
@@ -56,7 +58,7 @@ for(const item of admission.candidates){
 }
 const explicitPort=process.env.MIG_P0_QA_PORT;
 if(explicitPort!==undefined)assert.match(explicitPort,/^55\d{3}$/,'isolated QA port 55000–55999 required');
-const port=explicitPort===undefined?{baseline:55673,sealed:55674,loose:55675,combined:55676,canonical:55677,pack:55678,repair:55679,latestPack:55680,latestRepair:55681}[batch]:Number(explicitPort);
+const port=explicitPort===undefined?{baseline:55673,sealed:55674,loose:55675,combined:55676,canonical:55677,pack:55678,repair:55679,latestPack:55680,latestRepair:55681,opened54:55682,quarantine54:55683,unified56:55684}[batch]:Number(explicitPort);
 const ownerPass=randomBytes(24).toString('hex'),appPass=randomBytes(24).toString('hex');
 const container='mig-p0-rehearsal-'+randomBytes(5).toString('hex');
 const ownerUrl=(db)=>'postgres://ozzyl_owner:'+ownerPass+'@127.0.0.1:'+port+'/'+db;
