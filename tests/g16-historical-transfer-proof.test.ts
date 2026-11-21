@@ -15,6 +15,18 @@ const events=[
 const effect=(id:string,source_id:string,source_kind:string,location_id:string,actor_user_id:string,delta_physical_base:string)=>({id,source_id,source_kind,location_id,actor_user_id,delta_physical_base,delta_reserved_base:'0',product_id:'pcs'});
 const effects=[effect('e1','dispatch','TRANSFER_DISPATCH','a','cashier','-4'),effect('e2','receive','TRANSFER_ACCEPT','b','cashier','3'),effect('e3','return','TRANSFER_RETURN','a','owner','1')];
 const wanted=new Set(['pcs:a','pcs:b']);
+test('original owner-recognized transfer loss requires exact original OUT movement',()=>{
+ const es=structuredClone(events),fx=structuredClone(effects);
+ const detail=es[3].event_detail.lines as any[];
+ detail[0].acceptedBase=2;detail[0].lostBase=1;es[3].actor_user_id='owner';
+ fx[1].actor_user_id='owner';fx[1].delta_physical_base='2';
+ const ls=[{...l,accepted_base:'2',lost_base:'1'}];
+ const loss={id:'loss-movement',reason:'G16 approved transfer loss receive',actor_user_id:'owner',product_id:'pcs',delta:'-1',valid:true};
+ assert.equal(proveCompletedTransfers([h],ls,es,fx,wanted,new Set(),[loss]).size,3);
+ for(const bad of [[],[{...loss,delta:'-2'}],[{...loss,actor_user_id:'cashier'}],[{...loss,valid:false}],[loss,{...loss,id:'duplicate'}],[{...loss,reason:'G16 approved transfer loss other'}]]){
+   assert.throws(()=>proveCompletedTransfers([h],ls,es,fx,wanted,new Set(),bad),/G16_OPENING_HISTORICAL_TRANSFER_HOLD/);
+ }
+});
 test('exact original completed lossless forward and reverse transfer replays every physical effect',()=>{
  assert.deepEqual([...proveCompletedTransfers([h],[l],events,effects,wanted)].sort(),['e1','e2','e3']);
 });

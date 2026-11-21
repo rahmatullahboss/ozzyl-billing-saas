@@ -16,6 +16,7 @@ process.env.DATABASE_APP_PASSWORD='qa';
 process.env.NODE_ENV='test';
 process.env.OZZYL_G16_RUNTIME_ENABLED='true';
 process.env.OZZYL_G16_OPENING_ACTIVATION_ENABLED='false';
+if(process.env.AGENT_D_HISTORICAL_COUNT_LOSS_QA==='YES')process.env.ENABLE_G07_CYCLE_COUNT='true';
 const admin=new pg.Pool({connectionString:process.env.DATABASE_OWNER_URL,max:4});
 const sha=(s:string)=>createHash('sha256').update(s).digest('hex');
 const shop=randomUUID(),foreignShop=randomUUID(),owner=randomUUID(),witness=randomUUID(),foreignOwner=randomUUID();
@@ -534,6 +535,24 @@ try{
               (SELECT count(*)::int FROM g16_pcs_quarantine_events WHERE shop_id=$1) receipts,
               (SELECT count(*)::int FROM line_location_reservations WHERE shop_id=$1) claims
               FROM catalog_products WHERE shop_id=$1 AND id=$2`,[cleanShop,cleanProduct])).rows[0];
+            if(process.env.AGENT_D_HISTORICAL_COUNT_LOSS_QA==='YES'){
+              await admin.query(await readFile(new URL('../sql/candidates/g16_historical_cycle_count_proof_read_UNNUMBERED.sql',import.meta.url),'utf8'));
+              const snap=ok(await fastify.inject({method:'GET',url:'/api/shops/'+cleanShop+'/stock-counts/products/'+cleanProduct+'/snapshot?locationId='+to,
+                headers:{cookie:'ozzyl_session='+tokens.get(owner),'x-ozzyl-client':'1'}}));
+              const count=ok(await actApi(owner,'/stock-counts',{productId:cleanProduct,locationId:to,
+                countedQuantity:String(Number(snap.physicalBaseUnits)+2),observedBaseUnits:snap.physicalBaseUnits,
+                observedStockRevision:snap.stockRevision,reservedBaseUnits:snap.reservedBaseUnits,varianceReason:'Synthetic witnessed two-piece correction'}));
+              const correction=ok(await actApi(owner,'/stock-counts/'+count.countId+'/approve',{}));
+              assert.equal(correction.varianceBaseUnits,'2');
+              const lost=ok(await actApi(witness,'/inventory-transfers',{sourceLocationId:to,destinationLocationId:from,
+                reason:'Synthetic recognized transit loss',lines:[{productId:cleanProduct,requestedBase:1}]}));
+              const lostLine=(await admin.query('SELECT id FROM branch_transfer_lines WHERE shop_id=$1 AND transfer_id=$2',[cleanShop,lost.transferId])).rows[0].id;
+              const la=ok(await actApi(owner,'/inventory-transfers/'+lost.transferId+'/approve',{expectedRevision:lost.revision,lines:[{lineId:lostLine,approvedBase:1}]}));
+              const ld=ok(await actApi(witness,'/inventory-transfers/'+lost.transferId+'/dispatch',{expectedRevision:la.revision,lines:[{lineId:lostLine,dispatchBase:1}]}));
+              const body={expectedRevision:ld.revision,inspectionEvidence:'Synthetic inspected transit loss',lines:[{lineId:lostLine,acceptedBase:0,quarantinedBase:0,lostBase:1,returnedBase:0}]};
+              assert.equal((await actApi(witness,'/inventory-transfers/'+lost.transferId+'/receipts',body)).statusCode,403);
+              assert.equal(ok(await actApi(owner,'/inventory-transfers/'+lost.transferId+'/receipts',body)).status,'RECEIVED');
+            }
             const before=await snapshot();
             const locs=(await admin.query(`SELECT l.id AS "locationId",l.kind,s.physical_base::int AS "countedPhysicalBase"
               FROM location_stock s JOIN inventory_locations l ON l.shop_id=s.shop_id AND l.id=s.location_id
