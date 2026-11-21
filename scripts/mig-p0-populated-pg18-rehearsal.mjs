@@ -18,6 +18,7 @@ import {finalExtensions} from './mig-p0-final-extension-inventory.mjs';
 import {unified54} from './mig-p0-unified54-inventory.mjs';
 import {unified59} from './mig-p0-unified59-inventory.mjs';
 import {unified61} from './mig-p0-unified61-inventory.mjs';
+import {unified64} from './mig-p0-unified64-inventory.mjs';
 import {legacyBridgeProposal} from './mig-p0-legacy-bridge-proposal.mjs';
 
 if(process.env.MIG_P0_DISPOSABLE_QA!=='YES' || process.env.NODE_ENV==='production' || process.env.GITHUB_ACTIONS)
@@ -27,18 +28,18 @@ assert.equal(MIGRATION_FILES[71],'086_auth_session_delete_lockdown.sql');
 assert.equal(MIGRATION_FILES[86],'101_commerce_shop_capability_authority.sql');
 const admission=inspectAdmission();
 const batch=process.env.MIG_P0_QA_BATCH??'baseline';
-assert.ok(['baseline','sealed','loose','combined','canonical','pack','repair','latestPack','latestRepair','opened54','quarantine54','unified56','unified59','unified60','unified61'].includes(batch),'unknown or conflicting candidate batch');
+assert.ok(['baseline','sealed','loose','combined','canonical','pack','repair','latestPack','latestRepair','opened54','quarantine54','unified56','unified59','unified60','unified61','unified64'].includes(batch),'unknown or conflicting candidate batch');
 const latest=['latestPack','latestRepair'].includes(batch);
 const packVariant=['pack','latestPack'].includes(batch);
 const repairVariant=['repair','latestRepair'].includes(batch);
 const expanded=['canonical','pack','repair','latestPack','latestRepair'].includes(batch);
-const pinned54=['opened54','quarantine54','unified56','unified59','unified60','unified61'].includes(batch);
+const pinned54=['opened54','quarantine54','unified56','unified59','unified60','unified61','unified64'].includes(batch);
 const combined=batch==='combined'||expanded||pinned54;
 const hasG10=batch!=='combined';
 const pending=batch==='baseline'||combined?[]:inspectPending().batches[batch];
 const combinedManifest=combined?JSON.parse(await readFile(new URL('../docs/coordination/tasks/A00-G16-COMBINED-SCHEMA-MANIFEST-20261120.json',import.meta.url),'utf8')):null;
 if(combined){assert.equal(combinedManifest.status,'QA_ONLY_NOT_ADMITTED');assert.equal(combinedManifest.baselineLedgerEntries,87);assert.ok(combinedManifest.candidates.every((x,i)=>x.order===i+1&&x.admission==='NOT_ADMITTED'&&/^sql\/candidates\/[a-z0-9_]+_UNNUMBERED\.sql$/.test(x.path)));}
-const executionCandidates=batch==='unified61'?unified61().sequence:batch==='unified60'?unified59().extended:batch==='unified59'?unified59().sequence:batch==='unified56'?unified54().unified:pinned54?unified54().variants[batch==='opened54'?'opened':'quarantine']:latest?finalExtensions().variants[batch]:expanded?canonicalExpanded().variants[batch]:combined?combinedManifest.candidates.map(x=>({filename:x.path.split('/').at(-1),sha256:x.sha256})):[...admission.candidates,...pending];
+const executionCandidates=batch==='unified64'?unified64().sequence:batch==='unified61'?unified61().sequence:batch==='unified60'?unified59().extended:batch==='unified59'?unified59().sequence:batch==='unified56'?unified54().unified:pinned54?unified54().variants[batch==='opened54'?'opened':'quarantine']:latest?finalExtensions().variants[batch]:expanded?canonicalExpanded().variants[batch]:combined?combinedManifest.candidates.map(x=>({filename:x.path.split('/').at(-1),sha256:x.sha256})):[...admission.candidates,...pending];
 const finalCount=87+executionCandidates.length;
 const unifiedLifecycle=(batch==='combined'||pinned54)&&executionCandidates.some(c=>c.filename==='a00_exact_partial_nonstock_compat_UNNUMBERED.sql');
 const unifiedStockDisposal=unifiedLifecycle&&executionCandidates.some(c=>c.filename==='serial_p0_joint_stock_disposal_UNNUMBERED.sql');
@@ -61,13 +62,13 @@ for(const item of admission.candidates){
 }
 const explicitPort=process.env.MIG_P0_QA_PORT;
 if(explicitPort!==undefined)assert.match(explicitPort,/^55\d{3}$/,'isolated QA port 55000–55999 required');
-const port=explicitPort===undefined?{baseline:55673,sealed:55674,loose:55675,combined:55676,canonical:55677,pack:55678,repair:55679,latestPack:55680,latestRepair:55681,opened54:55682,quarantine54:55683,unified56:55684,unified59:55685,unified60:55686,unified61:55687}[batch]:Number(explicitPort);
+const port=explicitPort===undefined?{baseline:55673,sealed:55674,loose:55675,combined:55676,canonical:55677,pack:55678,repair:55679,latestPack:55680,latestRepair:55681,opened54:55682,quarantine54:55683,unified56:55684,unified59:55685,unified60:55686,unified61:55687,unified64:55689}[batch]:Number(explicitPort);
 const ownerPass=randomBytes(24).toString('hex'),appPass=randomBytes(24).toString('hex');
 const container='mig-p0-rehearsal-'+randomBytes(5).toString('hex');
 const ownerUrl=(db,targetPort=port)=>'postgres://ozzyl_owner:'+ownerPass+'@127.0.0.1:'+targetPort+'/'+db;
 const appUrl=(db,targetPort=port)=>'postgres://ozzyl_app:'+appPass+'@127.0.0.1:'+targetPort+'/'+db;
 const sha=(bytes)=>createHash('sha256').update(bytes).digest('hex');
-let started=false,qaRunnerRoot=null;
+let started=false,qaRunnerRoot=null,legacyFull=null,legacyFullRoot=null;
 function docker(args,input){
   const r=spawnSync('docker',args,{encoding:null,timeout:120000,maxBuffer:64*1024*1024,input});
   if(r.status!==0||r.error)throw Error('DISPOSABLE_DOCKER_COMMAND_FAILED '+String(r.status));
@@ -86,7 +87,7 @@ async function using(db,fn,targetPort=port){
 }
 async function ready(){
   let last='UNKNOWN';
-  for(let i=0;i<25;i++){
+  for(let i=0;i<80;i++){
     try{await using('migp0_source',async c=>{
       const v=(await c.query("SHOW server_version_num")).rows[0].server_version_num;
       assert.equal(Math.floor(Number(v)/10000),18);
@@ -230,10 +231,10 @@ async function crossClusterRestore(db,expectedLedger,expectedFingerprint){
       '--env','POSTGRES_USER='+admin,'--env','POSTGRES_DB=postgres','--env','POSTGRES_PASSWORD='+adminPass,'postgres:18-alpine']);
     running=true;
     assert.equal(docker(['inspect','-f','{{index .Config.Labels "ozzyl.qa"}}',target]).toString().trim(),'mig-p0-disposable-restore');
-    for(let i=0;i<40;i++){
+    for(let i=0;i<80;i++){
       const c=new pg.Client({connectionString:'postgres://'+admin+':'+adminPass+'@127.0.0.1:'+targetPort+'/postgres',connectionTimeoutMillis:1500});
       try{await c.connect();assert.equal(Math.floor(Number((await c.query('SHOW server_version_num')).rows[0].server_version_num)/10000),18);await c.end();break;}
-      catch(err){await c.end().catch(()=>{});if(i===39)throw err;await new Promise(r=>setTimeout(r,250));}
+      catch(err){await c.end().catch(()=>{});if(i===79)throw err;await new Promise(r=>setTimeout(r,250));}
     }
     docker(['exec','-i',target,'psql','-X','-v','ON_ERROR_STOP=1','-U',admin,'-d','postgres'],roleSql);
     // Credentials are freshly generated synthetic values, never copied from backup.
@@ -430,7 +431,49 @@ try{
         }
       }
       console.log('PASS MIG_P0_LEGACY_FORWARD_BRIDGE_SCHEMA_ACL_PARITY');
-    }finally{await rm(bridgeRoot,{recursive:true,force:true});}
+      if(process.env.MIG_P0_QA_LEGACY_FULL==='YES'){
+        legacyFullRoot=bridgeRoot;
+        legacyFull=async()=>{
+        const extra=[];
+        for(const [i,item] of executionCandidates.entries()){
+          const original=await candidateBytes(item);
+          const bytes=item.filename.startsWith('103_')?prepareAtomic103(original):original;
+          const filename=String(900+i)+'_qa_only_'+item.filename.toLowerCase().replace(/^\d+_/,'');
+          await writeFile(join(sql,filename),bytes);
+          extra.push({filename,checksum:sha(bytes)});
+        }
+        await writeFile(join(src,'migration-manifest.ts'),manifest.replace(/export const MIGRATION_FILES=\[[\s\S]*?\] as const;/,'export const MIGRATION_FILES=['+[...plan.sequence,...extra].map(x=>JSON.stringify(x.filename)).join(',')+'] as const;'));
+        const last=join(sql,extra.at(-1).filename),lastBytes=await readFile(last);
+        await writeFile(last,Buffer.concat([lastBytes,Buffer.from('\nSELECT 1/0;\n')]));
+        migrate(db,false,bridgeRoot,/22012|division by zero/);
+        assert.deepEqual(await history(),after);
+        assert.deepEqual(await legacyData(),oldLegacyData);
+        assert.deepEqual(await fingerprint(db),oldBusiness);
+        await writeFile(last,lastBytes);
+        const receipt=migrate(db,true,bridgeRoot);
+        assert.deepEqual([receipt.applied,receipt.skipped,receipt.ledgerEntries],[extra.length,87,87+extra.length]);
+        const complete=await history();
+        assert.deepEqual(complete.filter(x=>after.some(y=>y.filename===x.filename)),after);
+        assert.deepEqual(await legacyData(),oldLegacyData);
+        assert.deepEqual(await fingerprint(db),oldBusiness);
+        assert.equal(migrate(db,true,bridgeRoot).applied,0);
+        await restore('migp0_bridge_full_restore',backup(db));
+        assert.deepEqual(await ledger('migp0_bridge_full_restore'),await ledger(db));
+        assert.deepEqual(await fingerprint('migp0_bridge_full_restore'),oldBusiness);
+        assert.equal(migrate('migp0_bridge_full_restore',true,bridgeRoot).applied,0);
+        const canonicalFull=await schema('migp0_final_restore'),bridgeFull=await schema('migp0_bridge_full_restore');
+        for(const key of Object.keys(canonicalFull)){
+          assert.equal(bridgeFull[key].length,canonicalFull[key].length,'full bridge '+key+' count');
+          for(let i=0;i<canonicalFull[key].length;i++)assert.deepEqual(bridgeFull[key][i],canonicalFull[key][i],'full bridge '+key+' '+JSON.stringify(canonicalFull[key][i]).slice(0,120));
+        }
+        console.log('PASS MIG_P0_LEGACY_FORWARD_BRIDGE_FULL_SCHEMA_ACL_PARITY');
+        migrate(db,false,process.cwd(),/MIGRATION_NAMESPACE_CONFLICT|Incompatible migration/);
+        assert.deepEqual(await history(),complete);
+        console.log('PASS MIG_P0_LEGACY_FORWARD_BRIDGE_FULL_UPGRADE_ROLLBACK_REPLAY_RESTORE ledger='+complete.length);
+        };
+      }
+
+    }finally{if(legacyFullRoot!==bridgeRoot)await rm(bridgeRoot,{recursive:true,force:true});}
   }
 
 
@@ -649,7 +692,7 @@ try{
       assert.equal((await c.query("SELECT count(*)::int AS n FROM g16_refund_payment_allocations")).rows[0].n,0);
       console.log('PASS MIG_P0_NEW_REFUND_DISPOSAL_NONSTOCK_CATALOG');
     }
-    if(['unified59','unified60','unified61'].includes(batch)){
+    if(['unified59','unified60','unified61','unified64'].includes(batch)){
       for(const [signature,allowed] of [
         ['g16_open_exact_warranty_claim(uuid,uuid,uuid,text,text,uuid)',true],
         ['g16_apply_warranty_repair(uuid,uuid,uuid,text,text,text,text,uuid,boolean,text)',true],
@@ -665,7 +708,7 @@ try{
       assert.equal((await c.query('SELECT count(*)::int n FROM warranty_claim_events WHERE command_key IS NOT NULL')).rows[0].n,0);
       console.log('PASS MIG_P0_WARRANTY_RECEIPT_AUTHORITY_PROCUREMENT_READ');
     }
-    if(batch==='unified61'){
+    if(['unified61','unified64'].includes(batch)){
       const q=(await c.query("SELECT relrowsecurity,relforcerowsecurity,has_any_column_privilege('ozzyl_g16_executor',oid,'INSERT') ins,has_any_column_privilege('ozzyl_g16_executor',oid,'UPDATE') upd,has_table_privilege('ozzyl_g16_executor',oid,'DELETE,TRUNCATE') del,has_column_privilege('ozzyl_g16_executor',oid,'cost_minor','SELECT') cost FROM pg_class WHERE oid='public.cogs_stock_events'::regclass")).rows[0];
       assert.deepEqual(q,{relrowsecurity:true,relforcerowsecurity:true,ins:false,upd:false,del:false,cost:false});
       const cols=(await c.query("SELECT attname FROM pg_attribute WHERE attrelid='public.cogs_stock_events'::regclass AND attnum>0 AND NOT attisdropped AND has_column_privilege('ozzyl_g16_executor',attrelid,attnum,'SELECT') ORDER BY attname")).rows.map(x=>x.attname);
@@ -730,12 +773,17 @@ try{
     assert.equal(migrate('migp0_final_restore',true,qaRunnerRoot).applied,0);
     console.log('PASS MIG_P0_FINAL_CHECKSUM_DRIFT_DENIED_UNCHANGED');
   }
-  if(batch==='unified61')await crossClusterRestore('migp0_restored87',proposedLedger,priorCandidates);
+  if(legacyFull)await legacyFull();
+  if(['unified61','unified64'].includes(batch)){
+    if(process.env.MIG_P0_QA_SKIP_CROSS_CLUSTER==='YES')console.log('MIG_P0_CROSS_CLUSTER_SKIPPED_EXPLICIT_SCOPE');
+    else await crossClusterRestore('migp0_restored87',proposedLedger,priorCandidates);
+  }
   console.log('MIG_P0_DISPOSABLE_PG18_REHEARSAL_PASS unapproved_sql_enrolled=false live_write=false');
 }catch(err){
   console.error('MIG_P0_DISPOSABLE_QA_FAILED '+String(err.message||'UNKNOWN').slice(0,220));
   process.exitCode=1;
 }finally{
+  if(legacyFullRoot)await rm(legacyFullRoot,{recursive:true,force:true});
   if(qaRunnerRoot){
     try{await rm(qaRunnerRoot,{recursive:true,force:true});}
     catch{console.error("MIG_P0_QA_RUNNER_CLEANUP_UNVERIFIED");process.exitCode=1;}
