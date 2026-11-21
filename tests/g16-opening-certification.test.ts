@@ -44,6 +44,7 @@ function fixture(override:{missingWitness?:boolean;revoked?:boolean;wrongLedger?
   const logs:string[]=[];
   const tx={async query(sql:string,params:unknown[]=[]){
     logs.push(sql);
+    if(sql.includes('has_column_privilege(current_user,'))return {rows:[{ready:false}],rowCount:1};
     if(sql.includes('AS occupied,'))return {rows:[{occupied:!!override.originalReservation,transfers:!!override.historicalTransfer}],rowCount:1};
     if(sql.includes('FROM branch_transfers WHERE shop_id=$1 ORDER BY')||sql.includes('FROM branch_transfer_lines WHERE shop_id=$1 ORDER BY')||sql.includes('FROM branch_transfer_events WHERE shop_id=$1 ORDER BY')||sql.includes("FROM location_stock_events WHERE shop_id=$1 AND source_kind IN"))return {rows:[],rowCount:0};
     if(sql.includes('FROM location_stock WHERE shop_id=$1 ORDER BY'))return {rows:[{
