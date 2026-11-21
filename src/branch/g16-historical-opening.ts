@@ -6,6 +6,7 @@ import {historicalClosedReservationsTx} from './g16-historical-closed-reservatio
 import {historicalProcurementProofTx} from './g16-historical-procurement.js';
 import {historicalQuarantineProofTx} from './g16-historical-quarantine.js';
 import {historicalCountProofTx} from './g16-historical-cycle-count.js';
+import {historicalCustomerReturnProofTx} from './g16-historical-customer-return.js';
 
 /**
  * Adopt an intact, previously witnessed PCS location ledger without posting
@@ -76,7 +77,8 @@ export async function g16HistoricalOpeningProofTx(tx:G16Tx,shop:string,epoch:num
         ELSE false END AS valid
     FROM location_stock_events e WHERE e.shop_id=$1 ORDER BY e.id LIMIT 25001`,[shop,epoch]);
   if(events.rows.length>25000)g16Fail('G16_OPENING_HISTORICAL_LEDGER_REVIEW_REQUIRED');
-  const closed=await historicalClosedReservationsTx(tx,shop,events.rows);
+  const returned=await historicalCustomerReturnProofTx(tx,shop,events.rows);
+  const closed=await historicalClosedReservationsTx(tx,shop,events.rows,returned?.lineIds??[]);
   const procurement=await historicalProcurementProofTx(tx,shop,events.rows);
   const quarantine=await historicalQuarantineProofTx(tx,shop,events.rows,transfers?.quarantineOrigins??[]);
   const counts=await historicalCountProofTx(tx,shop,epoch,events.rows);
@@ -84,7 +86,7 @@ export async function g16HistoricalOpeningProofTx(tx:G16Tx,shop:string,epoch:num
   const chains=new Map<string,typeof events.rows>();
   for(const e of events.rows){
     const k=e.product_id+':'+e.location_id;
-    if((!e.valid&&!transfers?.used.has(e.id)&&!closed?.used.has(e.id)&&!procurement?.used.has(e.id)&&!quarantine?.used.has(e.id)&&!counts?.used.has(e.id))||!wanted.has(k))g16Fail('G16_OPENING_HISTORICAL_EVENT_UNPROVEN');
+    if((!e.valid&&!transfers?.used.has(e.id)&&!closed?.used.has(e.id)&&!procurement?.used.has(e.id)&&!quarantine?.used.has(e.id)&&!counts?.used.has(e.id)&&!returned?.used.has(e.id))||!wanted.has(k))g16Fail('G16_OPENING_HISTORICAL_EVENT_UNPROVEN');
     const sum=sums.get(k)??{physical:0n,reserved:0n,openings:0};
     sum.physical+=BigInt(e.delta_physical_base);sum.reserved+=BigInt(e.delta_reserved_base);
     if(e.source_kind==='CUTOVER')sum.openings++;
@@ -114,5 +116,5 @@ export async function g16HistoricalOpeningProofTx(tx:G16Tx,shop:string,epoch:num
       if(physical!==row.physical_base||reserved!==row.reserved_base)g16Fail('G16_OPENING_HISTORICAL_DYNAMIC_ORIGIN_UNPROVEN');
     }
   }
-  return createHash('sha256').update(JSON.stringify({rows:rows.rows,claims:saved.rows,events:events.rows,...(transfers?{transfers:transfers.evidence}:{}),...(closed?{closed:closed.evidence}:{}),...(procurement?{procurement:procurement.evidence}:{}),...(quarantine?{quarantine:quarantine.evidence}:{}),...(counts?{counts:counts.evidence}:{})})).digest('hex');
+  return createHash('sha256').update(JSON.stringify({rows:rows.rows,claims:saved.rows,events:events.rows,...(transfers?{transfers:transfers.evidence}:{}),...(closed?{closed:closed.evidence}:{}),...(procurement?{procurement:procurement.evidence}:{}),...(quarantine?{quarantine:quarantine.evidence}:{}),...(counts?{counts:counts.evidence}:{}),...(returned?{returned:returned.evidence}:{})})).digest('hex');
 }

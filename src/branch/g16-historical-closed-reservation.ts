@@ -46,7 +46,7 @@ export function proveClosedReservations(lines:ClosedLine[],handovers:Handover[],
 }
 /** Read only from immutable original owner records. No reconstruction from
  * a closed status alone, and no implicit return/refund certification. */
-export async function historicalClosedReservationsTx(tx:G16Tx,shop:string,events:ClosedEvent[]){
+export async function historicalClosedReservationsTx(tx:G16Tx,shop:string,events:ClosedEvent[],provedReturnedLineIds:string[]=[]){
   const ready=(await tx.query<{ready:boolean}>(`SELECT
     has_column_privilege(current_user,'public.invoice_handover_lines','invoice_line_id','SELECT')
     AND has_column_privilege(current_user,'public.invoice_handovers','handover_branch_id','SELECT')
@@ -74,8 +74,8 @@ export async function historicalClosedReservationsTx(tx:G16Tx,shop:string,events
          =(SELECT count(*) FROM invoice_handover_lines h WHERE h.shop_id=l.shop_id AND h.invoice_line_id=l.id),false) AS valid
     FROM invoice_lines l JOIN invoices i ON i.shop_id=l.shop_id AND i.id=l.invoice_id
     LEFT JOIN inventory_locations loc ON loc.shop_id=l.shop_id AND loc.id=l.source_location_id
-    WHERE l.shop_id=$1 AND i.tracked_order AND l.requires_delivery AND l.source_location_id IS NOT NULL AND l.reserved_pieces=0
-    ORDER BY l.id LIMIT 25001`,[shop])).rows;
+    WHERE l.shop_id=$1 AND i.tracked_order AND l.requires_delivery AND l.source_location_id IS NOT NULL AND l.reserved_pieces=0 AND NOT(l.id=ANY($2::uuid[]))
+    ORDER BY l.id LIMIT 25001`,[shop,provedReturnedLineIds])).rows;
   if(lines.length>25000)return reject();
   const handovers=(await tx.query<Handover>(`SELECT h.id,h.invoice_line_id,v.actor_user_id,
       trunc(h.quantity)::text AS quantity_base,m.id AS movement_id,
