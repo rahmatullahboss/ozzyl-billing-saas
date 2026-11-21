@@ -229,8 +229,8 @@ try{
         (SELECT count(*)::int FROM location_stock_events WHERE shop_id=$1) events,
         (SELECT count(*)::int FROM line_location_reservations WHERE shop_id=$1) claims`,[cleanShop]);
       await admin.query("UPDATE g16_shop_authority SET mode='SHADOW' WHERE shop_id=$1",[cleanShop]);
-      async function historicalProof(epoch:number){
-        for(const [loc,qty] of [[from,7],[to,4]] as const){
+      async function historicalProof(epoch:number,fromCount=7,toCount=4,stage=true){
+        for(const [loc,qty] of [[from,fromCount],[to,toCount]] as const){
           const c=ok(await actApi(owner,'/inventory-cutover/opening-counts',{
             productId:cleanProduct,locationId:loc,countedBase:qty,photoEvidenceDigest:sha('historical primary '+epoch+loc)}));
           assert.equal(c.authorityEpoch,epoch);
@@ -240,7 +240,7 @@ try{
         const candidate={...actEvidence,authorityEpoch:epoch,products:[{
           ...actEvidence.products[0],legacyPhysicalBase:11,legacyReservedBase:2,
           locationCounts:actEvidence.products[0].locationCounts.map((l:{locationId:string;countedPhysicalBase:number})=>
-            ({...l,countedPhysicalBase:l.locationId===from?7:4})),
+            ({...l,countedPhysicalBase:l.locationId===from?fromCount:toCount})),
           openReservations:[{invoiceLineId:line,locationId:from,reservedBase:2,originalSourceVerified:true}]}]};
         const proven=ok(await actApi(owner,'/inventory-cutover/opening-proof',candidate));
         assert.match(proven.historicalDigest,/^[a-f0-9]{64}$/);
@@ -281,6 +281,30 @@ try{
       assert.deepEqual(transit.rows[0],{local:9,in_transit:2,global:11,reserved:2});
       ok(await actApi(witness,'/inventory-transfers/'+tr.transferId+'/receipts',{expectedRevision:dispatched.revision,
         inspectionEvidence:'Two physical pieces arrived',lines:[{lineId:trLine,acceptedBase:2,quarantinedBase:0,lostBase:0,returnedBase:0}]}));
+      if(process.env.AGENT_D_HISTORICAL_TRANSFER_QA==='YES'){
+        const snapshot=async()=> (await admin.query(`SELECT
+          (SELECT count(*)::int FROM stock_movements WHERE shop_id=$1) movements,
+          (SELECT count(*)::int FROM location_stock_events WHERE shop_id=$1) events,
+          (SELECT count(*)::int FROM branch_transfer_events WHERE shop_id=$1) transfers,
+          (SELECT count(*)::int FROM line_location_reservations WHERE shop_id=$1) claims`,[cleanShop])).rows[0];
+        const before=await snapshot();
+        await admin.query("UPDATE g16_shop_authority SET mode='SHADOW' WHERE shop_id=$1",[cleanShop]);
+        const proof=await historicalProof(4,5,6);
+        // Fixture-only privileged corruption of immutable original event JSON
+        // proves that identical aggregate quantities alone cannot activate.
+        const ev=(await admin.query("SELECT id,event_detail FROM branch_transfer_events WHERE shop_id=$1 AND transfer_id=$2 AND action='RECEIVE'",[cleanShop,tr.transferId])).rows[0];
+        await admin.query("UPDATE branch_transfer_events SET event_detail=jsonb_set(event_detail,'{lines,0,acceptedBase}','1'::jsonb) WHERE shop_id=$1 AND id=$2",[cleanShop,ev.id]);
+        try{
+          const denied=await actApi(owner,'/inventory-cutover/activate',proof);
+          assert.equal(denied.statusCode,409,denied.body);
+          assert.match(denied.body,/G16_OPENING_HISTORICAL_TRANSFER_HOLD/);
+        }finally{await admin.query('UPDATE branch_transfer_events SET event_detail=$3 WHERE shop_id=$1 AND id=$2',[cleanShop,ev.id,ev.event_detail]);}
+        const k=key();
+        assert.equal(ok(await actApi(owner,'/inventory-cutover/activate',proof,k)).mode,'ACTIVE');
+        assert.equal(ok(await actApi(owner,'/inventory-cutover/activate',proof,k)).replayed,true);
+        assert.deepEqual(await snapshot(),before);
+        console.log('PASS original completed transfer re-certification, tampered receipt denial, no duplicate stock');
+      }
       ok(await actApi(owner,'/orders/'+invoiceId+'/handovers',{items:[{invoiceLineId:line,quantity:'2'}],handedOverOn:'2026-11-20'}));
       const final=await admin.query(`SELECT p.stock_on_hand::int AS global,p.reserved_pieces::int AS reserved,
         (SELECT sum(physical_base)::int FROM location_stock WHERE shop_id=p.shop_id) AS physical,
@@ -364,6 +388,78 @@ try{
         const q=(await admin.query('SELECT physical_base::int n FROM location_stock WHERE shop_id=$1 AND location_id=$2 AND product_id=$3',[cleanShop,qaLoc,cleanProduct])).rows[0].n;
         assert.equal(q,1,'expired stock remains quarantined');
       });
+      if(process.env.AGENT_D_DISPOSAL_QA==='YES'){
+        assert.equal(process.env.A00_FINAL_COMBINED_QA,'YES');
+        await admin.query(await readFile(new URL('../sql/candidates/g16_original_pcs_disposal_UNNUMBERED.sql',import.meta.url),'utf8'));
+        await pass('explicit original expiry disposal: owner only, stale/foreign origin denial, concurrent replay, canonical COGS evidence',async()=>{
+          const dispose=await body(qaLoc,qaLoc,'DISPOSE',1,expiryId);
+          assert.equal((await actApi(witness,path,dispose)).statusCode,403);
+          assert.equal((await actApi(owner,path,{...dispose,originHoldId:randomUUID()})).statusCode,409);
+          assert.equal((await actApi(owner,path,{...dispose,destinationRevision:dispose.destinationRevision+1})).statusCode,409);
+          assert.equal((await actApi(owner,path,{...dispose,quantityBase:2})).statusCode,409);
+          const idem=key(),pair=await Promise.all([actApi(owner,path,dispose,idem),actApi(owner,path,dispose,idem)]);
+          const a=ok(pair[0]),b=ok(pair[1]);
+          assert.equal(a.eventId,b.eventId);assert.equal(a.stockMovementId,b.stockMovementId);
+          assert.equal(a.valuationStatus,'REVIEW_REQUIRED');assert.equal(a.moneyPosted,false);
+          assert.equal((await actApi(owner,path,await body(qaLoc,qaLoc,'DISPOSE',1,expiryId))).statusCode,409);
+          const evidence=(await admin.query(`SELECT m.kind,m.delta_pieces::int qty,m.location_id,
+            e.delta_physical_base::int local_delta,c.physical_base::int valued_delta,c.cost_minor,
+            p.stock_on_hand::int physical,p.reserved_pieces::int reserved,
+            v.on_hand_base::int valued,
+            (SELECT sum(physical_base)::int FROM location_stock WHERE shop_id=m.shop_id AND product_id=m.product_id) local
+            FROM g16_pcs_quarantine_events q JOIN stock_movements m ON m.shop_id=q.shop_id AND m.id=q.stock_movement_id
+            JOIN location_stock_events e ON e.shop_id=q.shop_id AND e.source_id=q.id
+            JOIN cogs_stock_events c ON c.shop_id=m.shop_id AND c.stock_movement_id=m.id
+            JOIN cogs_product_valuations v ON v.shop_id=m.shop_id AND v.product_id=m.product_id
+            JOIN catalog_products p ON p.shop_id=m.shop_id AND p.id=m.product_id
+            WHERE q.shop_id=$1 AND q.id=$2`,[cleanShop,a.eventId])).rows[0];
+          assert.deepEqual(evidence,{kind:'DAMAGE',qty:-1,location_id:qaLoc,local_delta:-1,valued_delta:-1,cost_minor:null,physical:8,reserved:2,valued:8,local:8});
+          const acl=(await admin.query("SELECT has_function_privilege('ozzyl_app','g16_dispose_original_pcs_quarantine(uuid,uuid,text,uuid,uuid,bigint,bigint,uuid,uuid,text)','EXECUTE') app_exec,has_table_privilege('g16_writer','g16_pcs_quarantine_events','UPDATE') executor_update")).rows[0];
+          assert.deepEqual(acl,{app_exec:false,executor_update:false});
+        });
+        await pass('released and disposed hold quantities share one cap',async()=>{
+          const hold=ok(await actApi(owner,path,await body(from,qaLoc,'HOLD_DAMAGE',1)));
+          const disposition=await body(qaLoc,qaLoc,'DISPOSE',1,hold.eventId);
+          const release=await body(qaLoc,from,'RELEASE',1,hold.eventId);
+          const pair=await Promise.all([actApi(owner,path,disposition),actApi(owner,path,release)]);
+          assert.deepEqual(pair.map(r=>r.statusCode).sort(),[200,409]);
+          const state=ok(await fastify.inject({method:'GET',url:'/api/shops/'+cleanShop+path,headers:{cookie:'ozzyl_session='+tokens.get(owner),'x-ozzyl-client':'1'}}));
+          assert.equal(state.events.find((x:any)=>x.id===hold.eventId).remainingBase,'0');
+          assert.equal(state.disposalAvailable,true);
+          assert.equal((await actApi(owner,path,await body(qaLoc,from,'RELEASE',1,hold.eventId))).statusCode,409);
+        });
+        await pass('transfer receipt disposal requires exact original quarantine event and preserves rollback on missing valuation evidence',async()=>{
+          const tr=ok(await actApi(witness,'/inventory-transfers',{sourceLocationId:to,destinationLocationId:from,
+            reason:'Synthetic transfer custody disposal',lines:[{productId:cleanProduct,requestedBase:1}]}));
+          const line=(await admin.query('SELECT id FROM branch_transfer_lines WHERE shop_id=$1 AND transfer_id=$2',[cleanShop,tr.transferId])).rows[0].id;
+          const approved=ok(await actApi(owner,'/inventory-transfers/'+tr.transferId+'/approve',{expectedRevision:tr.revision,lines:[{lineId:line,approvedBase:1}]}));
+          const dispatched=ok(await actApi(witness,'/inventory-transfers/'+tr.transferId+'/dispatch',{expectedRevision:approved.revision,lines:[{lineId:line,dispatchBase:1}]}));
+          ok(await actApi(witness,'/inventory-transfers/'+tr.transferId+'/receipts',{expectedRevision:dispatched.revision,inspectionEvidence:'Synthetic damaged part received',quarantineLocationId:qaLoc,
+            lines:[{lineId:line,acceptedBase:0,quarantinedBase:1,lostBase:0,returnedBase:0}]}));
+          const originTransferEventId=(await admin.query("SELECT id FROM branch_transfer_events WHERE shop_id=$1 AND transfer_id=$2 AND action='RECEIVE'",[cleanShop,tr.transferId])).rows[0].id;
+          const dispose={...await body(qaLoc,qaLoc,'DISPOSE',1),originTransferEventId};
+          const snapshot=async()=> (await admin.query(`SELECT stock_on_hand,reserved_pieces,
+            (SELECT physical_base FROM location_stock WHERE shop_id=$1 AND location_id=$2 AND product_id=$3) shelf,
+            (SELECT count(*)::int FROM stock_movements WHERE shop_id=$1) movements,
+            (SELECT count(*)::int FROM g16_pcs_quarantine_events WHERE shop_id=$1) receipts
+            FROM catalog_products WHERE shop_id=$1 AND id=$3`,[cleanShop,qaLoc,cleanProduct])).rows[0];
+          const before=await snapshot();
+          // Only this disposable QA database: simulate the original nonblocking
+          // valuation sidecar failing to emit evidence, then restore immediately.
+          await admin.query('ALTER TABLE stock_movements DISABLE TRIGGER cogs_nonblocking_after_stock_event');
+          try{
+            const denied=await actApi(owner,path,dispose);
+            assert.equal(denied.statusCode,409,denied.body);
+            assert.match(denied.body,/G16_PCS_DISPOSAL_COST_EVIDENCE_REQUIRED/);
+            assert.deepEqual(await snapshot(),before);
+          }finally{await admin.query('ALTER TABLE stock_movements ENABLE TRIGGER cogs_nonblocking_after_stock_event');}
+          ok(await actApi(owner,path,dispose));
+          assert.equal((await actApi(owner,path,{...await body(qaLoc,from,'RELEASE',1),originTransferEventId})).statusCode,409);
+          const history=ok(await fastify.inject({method:'GET',url:'/api/shops/'+cleanShop+path,headers:{cookie:'ozzyl_session='+tokens.get(owner),'x-ozzyl-client':'1'}}));
+          assert.equal(history.transferHolds.find((e:any)=>e.id===originTransferEventId).remainingBase,'0');
+          assert.ok(history.events.some((e:any)=>e.action==='DISPOSE'&&e.originTransferEventId===originTransferEventId&&e.stockMovementId));
+        });
+      }
     }
     console.log('AGENT D OPENING PG18',passes+'/'+passes,'PASS');
   }finally{await fastify.close();}

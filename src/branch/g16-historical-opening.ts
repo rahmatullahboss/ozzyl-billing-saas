@@ -1,20 +1,21 @@
 import {createHash} from 'node:crypto';
 import type {G16CutoverEvidence} from '../../shared/g16-branch-warehouse-contract.js';
 import {g16Fail,type G16Tx} from './g16-common.js';
+import {historicalTransferProofTx} from './g16-historical-transfer-proof.js';
 
 /**
  * Adopt an intact, previously witnessed PCS location ledger without posting
  * another opening or reserve. The caller holds the exclusive opening epoch
  * fence and has independently certified the current original invoice lines.
- * Deliberately excludes transfers, unsupported historical writers and
- * unmapped legacy reservations; those require separate source certification.
+ * Accepts only exactly replayed completed lossless original PCS transfers.
+ * Unsupported historical writers and unknown legacy reservations remain held.
  */
 export async function g16HistoricalOpeningProofTx(tx:G16Tx,shop:string,epoch:number,evidence:G16CutoverEvidence){
   const prior=await tx.query<{occupied:boolean;transfers:boolean}>(`SELECT
     EXISTS(SELECT 1 FROM location_stock WHERE shop_id=$1) AS occupied,
     EXISTS(SELECT 1 FROM branch_transfers WHERE shop_id=$1) AS transfers`,[shop]);
   const state=prior.rows[0];
-  if(!state||state.transfers)g16Fail('G16_OPENING_HISTORICAL_TRANSFER_HOLD');
+  if(!state||state.transfers&&!state.occupied)g16Fail('G16_OPENING_HISTORICAL_TRANSFER_HOLD');
   if(!state.occupied){
     if(evidence.products.some(x=>x.openReservations.length||x.legacyReservedBase!==0))
       g16Fail('G16_OPENING_HISTORICAL_CUSTODY_HOLD');
@@ -45,6 +46,7 @@ export async function g16HistoricalOpeningProofTx(tx:G16Tx,shop:string,epoch:num
     if(!match||match.product!==c.product_id||match.location!==c.source_location_id||match.base!==c.reserved_base)
       g16Fail('G16_OPENING_HISTORICAL_CLAIM_MISMATCH');
   }
+  const transfers=state.transfers?await historicalTransferProofTx(tx,shop,new Set(wanted.keys())):null;
   const events=await tx.query<{id:string;product_id:string;location_id:string;source_kind:string;source_id:string;
     before_physical_base:string;delta_physical_base:string;after_physical_base:string;
     before_reserved_base:string;delta_reserved_base:string;after_reserved_base:string;actor_user_id:string;valid:boolean}>(`
@@ -72,7 +74,7 @@ export async function g16HistoricalOpeningProofTx(tx:G16Tx,shop:string,epoch:num
   const sums=new Map<string,{physical:bigint;reserved:bigint;openings:number}>();
   for(const e of events.rows){
     const k=e.product_id+':'+e.location_id;
-    if(!e.valid||!wanted.has(k))g16Fail('G16_OPENING_HISTORICAL_EVENT_UNPROVEN');
+    if((!e.valid&&!transfers?.used.has(e.id))||!wanted.has(k))g16Fail('G16_OPENING_HISTORICAL_EVENT_UNPROVEN');
     const sum=sums.get(k)??{physical:0n,reserved:0n,openings:0};
     sum.physical+=BigInt(e.delta_physical_base);sum.reserved+=BigInt(e.delta_reserved_base);
     if(e.source_kind==='CUTOVER')sum.openings++;
@@ -86,5 +88,5 @@ export async function g16HistoricalOpeningProofTx(tx:G16Tx,shop:string,epoch:num
        sum.openings>1||(sum.openings===0&&(sum.physical!==0n||sum.reserved!==0n)))
       g16Fail('G16_OPENING_HISTORICAL_BALANCE_MISMATCH');
   }
-  return createHash('sha256').update(JSON.stringify({rows:rows.rows,claims:saved.rows,events:events.rows})).digest('hex');
+  return createHash('sha256').update(JSON.stringify({rows:rows.rows,claims:saved.rows,events:events.rows,...(transfers?{transfers:transfers.evidence}:{})})).digest('hex');
 }

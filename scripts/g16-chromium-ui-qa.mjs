@@ -29,7 +29,7 @@ const js=bundle.outputFiles[0]?.text;
 if(!js)throw Error('G16_CHROMIUM_BUNDLE_MISSING');
 const css=await readFile('web/retail/g16-branch-workspace.css','utf8');
 const calls=[];
-let quarantinePosts=0;
+let quarantinePosts=0,disposalPosts=0;
 const returns={
   branches:{branches:[
     {id:branchA,code:'A',name:'Main branch',active:true,revision:'1'},
@@ -60,7 +60,7 @@ const returns={
     claimedBase:'2',originalReservedBase:'2',reservationMismatchCount:'0',transferMismatchCount:'0',orphanTransferEventCount:'0',
     locations:[{locationId:from,locationName:'Sales floor',kind:'SALEABLE',physicalBase:'20',reservedBase:'2',
       eventPhysicalBase:'20',eventReservedBase:'2',claimedBase:'2',balanced:true}]},
-  quarantineHistory:{available:true,events:[]},
+  quarantineHistory:{available:true,disposalAvailable:true,events:[{id:line,productId:product,sourceLocationId:to,destinationLocationId:quarantine,action:'HOLD_EXPIRY',quantityBase:'2',remainingBase:'2',inspectionEvidence:'Synthetic original expired hold',recordedAt:'2026-11-17T06:00:00Z'}]},
   report:{authority:{mode:'ACTIVE',certified:true},
     stockByKind:[{kind:'SALEABLE',physicalBase:'20',reservedBase:'2',availableBase:'18'}],
     transfers:{openCount:'1',outboundInTransitBase:'0',inboundInTransitBase:'0'},
@@ -88,6 +88,10 @@ async function makePage(role='owner',viewport={width:1280,height:800}){
       quarantinePosts++;
       if(quarantinePosts===1)return route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({code:'QA_LOST_ACK'})});
       const body=req.postDataJSON();
+      if(body.action==='DISPOSE'){
+        disposalPosts++;
+        return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({eventId:transfer,action:body.action,quantityBase:body.quantityBase,...(disposalPosts>1?{stockMovementId:transfer,valuationStatus:'REVIEW_REQUIRED',moneyPosted:false}:{})})});
+      }
       return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({eventId:transfer,action:body.action,quantityBase:body.quantityBase})});
     }
     if(req.method()!=='GET'){
@@ -175,6 +179,22 @@ try{
     assert.ok(calls.some(c=>c.method==='POST'&&c.url.endsWith('/inventory-quarantine')&&
       c.payload.sourceRevision===7&&c.payload.destinationRevision===7&&c.payload.quantityBase===2&&
       c.payload.sourceLocationId===to&&c.payload.destinationLocationId===quarantine&&/^[a-f0-9]{32}$/.test(c.key)));
+  });
+  await test('owner disposal requires explicit confirmation and retries missing original movement receipt',async()=>{
+    const panel=owner.getByRole('region',{name:'PCS quarantine management'});
+    await panel.getByRole('combobox',{name:'কোয়ারেন্টাইন কার্যক্রম'}).selectOption('DISPOSE');
+    await panel.getByRole('combobox',{name:'মূল hold নির্বাচন'}).selectOption('HOLD_EXPIRY:'+line+':'+product);
+    await panel.getByRole('textbox',{name:'আটক / মুক্ত পরিমাণ'}).fill('1');
+    await panel.getByRole('textbox',{name:'পরিদর্শনের প্রমাণ'}).fill('Synthetic permanent physical disposal');
+    const button=panel.getByRole('button',{name:'স্থায়ীভাবে স্টক বাতিল করুন'});
+    assert.equal(await button.isDisabled(),true);
+    await panel.getByRole('checkbox').check();await button.click();
+    await panel.getByRole('button',{name:'একই অনুরোধ পুনরায় পাঠান'}).click();
+    await panel.getByText(/Cost valuation review প্রয়োজন/).waitFor();
+    const posts=calls.filter(c=>c.payload?.action==='DISPOSE');
+    assert.equal(posts.length,2);assert.equal(posts[0].key,posts[1].key);assert.deepEqual(posts[0].payload,posts[1].payload);
+    assert.equal(posts[0].payload.originHoldId,line);
+    assert.equal(posts[0].payload.sourceLocationId,quarantine);assert.equal(posts[0].payload.destinationLocationId,quarantine);
   });
   await owner.close();
   const cashier=await makePage('cashier');
