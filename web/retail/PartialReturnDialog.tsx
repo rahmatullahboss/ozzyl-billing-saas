@@ -146,8 +146,8 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
     }
     if(g16){
       if(!sourceContext?.active)return {error:'G16 source not ready'};
-      if(items.some(i=>mills(i.receivedQuantity)>0n)&&(!detail.g16FullReturnLocation||returnLocation!==detail.g16FullReturnLocation.id||items.some(i=>mills(i.receivedQuantity)>0n&&!i.restockable)))
-        return {error:language==='bn'?'মূল গ্রহণের লোকেশন ও বিক্রয়যোগ্য inspected পণ্য নিশ্চিত করুন।':'Confirm the original receiving shelf and inspected saleable items.'};
+      if(items.some(i=>mills(i.receivedQuantity)>0n)&&(!detail.g16FullReturnLocation||returnLocation!==detail.g16FullReturnLocation.id||items.some(i=>mills(i.receivedQuantity)>0n&&!i.restockable&&!i.serialNumbers?.length)))
+        return {error:language==='bn'?'মূল গ্রহণের লোকেশন নিশ্চিত করুন। ক্ষতিগ্রস্ত সিরিয়াল পণ্যের সঠিক serial দিন।':'Confirm the original receiving shelf. Damaged serialized items require exact serial identity.'};
       if(refundMinor>0)try{buildTrackedRefundSource(method,sourceContext,refundBranch);}catch(e){return {error:(e as Error).message};}
     }
     if(items.length===0)return {error:t('partial.requireItem')};

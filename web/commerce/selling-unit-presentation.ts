@@ -33,6 +33,7 @@ export type SellingUnitProduct={
 };
 export type SellingUnitInvoiceSnapshot={
   sealedPackGroups?:import('../../shared/order-delivery-contract.js').SealedPackInvoiceGroup[];
+  originalSerials?:import('../../shared/serial-invoice-print.js').OriginalInvoiceSerial[];
   quantity:string;
   unitCode?:UnitCode;
   unitPriceMinor:number; // legacy field retained unchanged

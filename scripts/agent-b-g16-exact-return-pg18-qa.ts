@@ -298,6 +298,108 @@ try{
    assert.deepEqual(evidence,{n:2,net:0});
    const sold=await post('/bills',bill([serials[2]],locationA));assert.equal(sold.statusCode,201,sold.body);await balance(0,0,0,0,0);
  });
+ await pass('repeatable exact serialized partial return, reservation release and inspected nonstock receipt',async()=>{
+   const po=randomUUID(),pol=randomUUID(),sn=Array.from({length:3},(_,i)=>('PARTIAL-'+i+'-'+randomUUID()).toUpperCase());
+   await scoped(admin,shop,async tx=>{
+    await tx.query("INSERT INTO purchase_orders(shop_id,id,supplier_id,status,total_minor,created_by,confirmed_by,confirmed_at) VALUES($1,$2,$3,'ORDERED',300,$4,$4,now())",[shop,po,supplier,owner]);
+    await tx.query("INSERT INTO purchase_order_lines(shop_id,id,purchase_order_id,product_id,line_no,product_name,sale_unit_code,package_label,base_units_per_pack,pack_quantity,ordered_base_units,unit_cost_minor,line_total_minor) VALUES($1,$2,$3,$4,1,$5,'PCS','Piece',1,3,3,100,300)",[shop,pol,po,product,name]);
+   });
+   const grn=await post('/purchases/'+po+'/receipts',{destinationLocationId:locationB,reference:'Synthetic exact partial return source',lines:[{purchaseOrderLineId:pol,receivePacks:'3',serialNumbers:sn,physicalPack:{locationId:locationB,cartons:[],boxes:[],looseSerialNumbers:sn}}]});assert.equal(grn.statusCode,201,grn.body);
+   await balance(3,0,3,0,0);
+   const order=await post('/orders',orderBody(sn,200));assert.equal(order.statusCode,201,order.body);
+   const invoice=order.json().order.invoiceId,line=order.json().order.lineItems[0].id,path='/orders/'+invoice+'/returns';
+   const h=await post('/orders/'+invoice+'/handovers',{items:[{invoiceLineId:line,quantity:'2',serialNumbers:sn.slice(0,2)}],handedOverOn:today});assert.ok(h.statusCode>=200&&h.statusCode<300,h.body);
+   await balance(1,0,1,0,0);
+   const history=await warranties(line);
+   const body={scope:'PARTIAL_ITEMS',confirmed:true,reason:'Inspected exact partial customer return',expectedCreditBeforeMinor:0,expectedCreditMinor:100,refundAmountMinor:0,returnLocationId:locationB,items:[{invoiceLineId:line,quantity:'1',receivedQuantity:'1',inspected:true,restockable:true,serialNumbers:[sn[0]]}]};
+   const detail=await getOrder(invoice);assert.equal(detail.statusCode,200,detail.body);assert.equal(detail.json().g16PartialReturnEnabled,true);
+   const before=await snapshot();
+   for(const serialNumbers of [undefined,[sn[2]],[serials[0]],[sn[0],sn[0]]]){
+    const denied=await post(path,{...body,items:[{...body.items[0],serialNumbers}]});assert.ok(denied.statusCode>=400&&denied.statusCode<500,denied.body);assert.deepEqual(await snapshot(),before);
+   }
+   const k=key(),pair=await Promise.all([post(path,body,ownerToken,k),post(path,body,ownerToken,k)]);
+   for(const r of pair)assert.ok(r.statusCode>=200&&r.statusCode<300,r.body);
+   assert.equal(pair[0].json().returnId,pair[1].json().returnId);assert.equal(pair[0].json().effects[0].restockedPieces,1);
+   await balance(2,0,2,0,0);assert.equal((await getOrder(invoice)).json().g16PartialReturnEnabled,true);
+   const cancel={...body,expectedCreditBeforeMinor:100,refundAmountMinor:100,method:'MANUAL_BANK',branchId:branchA,items:[{invoiceLineId:line,quantity:'1',receivedQuantity:'0',inspected:false,restockable:false,releaseSerialNumbers:[sn[2]]}]};
+   const wrong=await post(path,{...cancel,items:[{...cancel.items[0],releaseSerialNumbers:[sn[1]]}]});assert.equal(wrong.statusCode,409,wrong.body);
+   const released=await post(path,cancel);assert.equal(released.statusCode,201,released.body);assert.equal(released.json().effects[0].releasedPieces,1);
+   await balance(2,0,2,0,0);
+   const damaged={...body,expectedCreditBeforeMinor:200,refundAmountMinor:100,method:'MANUAL_BANK',branchId:branchA,items:[{...body.items[0],serialNumbers:[sn[1]],restockable:false}]};
+   const dr=await post(path,damaged);assert.equal(dr.statusCode,201,dr.body);assert.equal(dr.json().status,'REFUNDED');assert.equal(dr.json().effects[0].restockedPieces,0);
+   assert.equal(dr.json().cumulativeRefundMinor,200);assert.equal(dr.json().dueMinor,0);
+   await balance(2,0,2,0,0);
+   const rows=await snapshot();assert.equal(rows.find(x=>x.serial_number===sn[1]).state,'RETURN_NONSTOCK');
+   assert.equal((await pick(locationB,ownerToken,sn[1])).json().units.length,0);assert.equal((await post('/bills',bill([sn[1]],locationB))).statusCode,409);
+   assert.deepEqual(await warranties(line),history);
+   const ev=await scoped(admin,shop,async tx=>(await tx.query("SELECT event_type,count(*)::int n FROM electronics_serial_events WHERE shop_id=$1 AND invoice_line_id=$2 AND partial_return_id IS NOT NULL GROUP BY event_type ORDER BY event_type",[shop,line])).rows);
+   assert.deepEqual(ev,[{event_type:'RELEASED',n:1},{event_type:'RESTOCKED',n:1},{event_type:'RETURNED',n:2}]);
+ });
+ await pass('physical warranty intake, handback and claim guard on exact delivered serial',async()=>{
+   const available=(await pick(locationB)).json().units;assert.ok(available.length===2);
+   const chosen=available[0];
+   const created=await post('/orders',orderBody([chosen.serialNumber],0));assert.equal(created.statusCode,201,created.body);
+   const invoice=created.json().order.invoiceId,line=created.json().order.lineItems[0].id;
+   const hand=await post('/orders/'+invoice+'/handovers',{items:[{invoiceLineId:line,quantity:'1',serialNumbers:[chosen.serialNumber]}],handedOverOn:today});assert.ok(hand.statusCode>=200&&hand.statusCode<300,hand.body);
+   await balance(1,0,1,0,0);
+   const history=await warranties(line);
+   const claim=await post('/warranty/serial-claims',{serialUnitId:chosen.id,complaint:'Synthetic warranty service request'});assert.equal(claim.statusCode,201,claim.body);
+   const claimId=claim.json().id,path='/warranty/claims/'+claimId+'/status';
+   assert.equal((await post('/warranty/serial-claims',{serialUnitId:chosen.id,complaint:'Duplicate warranty service request'})).statusCode,409);
+   const body={status:'IN_REPAIR',note:'Physically received exact serial from customer',physicalEvidence:{serialNumber:chosen.serialNumber,locationId:quarantine,confirmed:true}};
+   for(const x of [{status:'IN_REPAIR',note:body.note},{...body,physicalEvidence:{...body.physicalEvidence,serialNumber:serials[0]}},{...body,physicalEvidence:{...body.physicalEvidence,locationId:locationB}}]){
+    const denied=await post(path,x);assert.equal(denied.statusCode,409,denied.body);
+   }
+   assert.equal((await post(path,body,cashierToken)).statusCode,403);
+   await assert.rejects(scoped(app,shop,tx=>tx.query("UPDATE warranty_claims SET status='IN_REPAIR' WHERE shop_id=$1 AND id=$2",[shop,claimId])),/G16_WARRANTY_REPAIR_PROTECTED_WRITER_REQUIRED/);
+   const k=key(),intake=await post(path,body,ownerToken,k);assert.equal(intake.statusCode,200,intake.body);
+   const replay=await post(path,body,ownerToken,k);assert.equal(replay.statusCode,200,replay.body);assert.equal(replay.json().eventId,intake.json().eventId);
+   assert.equal(intake.json().stockChanged,false);assert.equal(intake.json().moneyChanged,false);
+   const retPath='/orders/'+invoice+'/returns';
+   const retBody={scope:'PARTIAL_ITEMS',confirmed:true,reason:'Physical customer return after repair',expectedCreditBeforeMinor:0,expectedCreditMinor:100,refundAmountMinor:0,returnLocationId:locationB,items:[{invoiceLineId:line,quantity:'1',receivedQuantity:'1',inspected:true,restockable:true,serialNumbers:[chosen.serialNumber]}]};
+   const custodyBlocked=await post(retPath,retBody);assert.equal(custodyBlocked.statusCode,409,custodyBlocked.body);
+   assert.equal(custodyBlocked.json().code,'G16_SERIAL_OPEN_WARRANTY_CLAIM');
+   const list=await http.inject({method:'GET',url:'/api/shops/'+shop+'/warranty/claims',headers:{cookie:'ozzyl_session='+ownerToken}});assert.equal(list.statusCode,200,list.body);
+   const c=list.json().claims.find((x:any)=>x.id===claimId);assert.equal(c.physicalRepairRequired,true);assert.equal(c.physicalReceiptLocationId,quarantine);
+   const back={...body,status:'RESOLVED',note:'Exact repaired serial physically handed back to customer'};
+   assert.equal((await post(path,{status:'RESOLVED',note:back.note})).statusCode,409);
+   const released=await post(path,back);assert.equal(released.statusCode,200,released.body);assert.equal(released.json().stockChanged,false);
+   await balance(1,0,1,0,0);assert.deepEqual(await warranties(line),history);
+   const ev=await scoped(admin,shop,async tx=>(await tx.query("SELECT physical_action FROM warranty_claim_events WHERE shop_id=$1 AND claim_id=$2 AND physical_action IS NOT NULL ORDER BY recorded_at",[shop,claimId])).rows);
+   assert.deepEqual(ev,[{physical_action:'RECEIVE'},{physical_action:'HAND_BACK'}]);
+   const claim2=await post('/warranty/serial-claims',{serialUnitId:chosen.id,complaint:'Synthetic replacement requested'});assert.equal(claim2.statusCode,201,claim2.body);
+   const path2='/warranty/claims/'+claim2.json().id+'/status';
+   assert.equal((await post(path2,{status:'REPLACEMENT_APPROVED',note:'Replacement approved, physical issue pending'})).statusCode,200);
+   const fakeDone=await post(path2,{status:'RESOLVED',note:'Replacement not physically issued'});assert.equal(fakeDone.statusCode,409,fakeDone.body);
+   assert.equal((await post(path2,{status:'REJECTED',note:'Customer declined replacement'})).statusCode,200);
+   const returned=await post(retPath,retBody);assert.equal(returned.statusCode,201,returned.body);await balance(2,0,2,0,0);
+   assert.equal((await post('/warranty/serial-claims',{serialUnitId:chosen.id,complaint:'Returned item no longer eligible'})).statusCode,404);
+ });
+ await pass('historical invoice and event-specific handover serial/warranty receipts survive return and resale',async()=>{
+   const history=await scoped(admin,shop,async tx=>(await tx.query(`SELECT w.invoice_line_id,l.invoice_id,i.tracked_order,w.brand_warranty_months,w.started_at,
+     w.brand_expires_at,w.shop_expires_at FROM electronics_serial_warranties w JOIN invoice_lines l ON l.shop_id=w.shop_id AND l.id=w.invoice_line_id
+     JOIN invoices i ON i.shop_id=l.shop_id AND i.id=l.invoice_id WHERE w.shop_id=$1 AND w.unit_id=$2 ORDER BY w.recorded_at`,[shop,ids[0]])).rows);
+   assert.ok(history.length>=3);assert.ok(history.some(x=>x.tracked_order));assert.ok(history.some(x=>!x.tracked_order));
+   const {originalSerialPrintLines}=await import('../shared/serial-invoice-print.js');
+   for(const source of history){
+    const bill=await http.inject({method:'GET',url:'/api/shops/'+shop+'/bills/'+source.invoice_id+'/receipt',headers:{cookie:'ozzyl_session='+ownerToken}});
+    assert.equal(bill.statusCode,200,bill.body);
+    const serial=bill.json().lines.flatMap((l:any)=>l.originalSerials??[]).find((x:any)=>x.unitId===ids[0]);
+    assert.ok(serial);assert.equal(serial.serialNumber,serials[0]);assert.equal(serial.brandWarrantyMonths,source.brand_warranty_months);
+    assert.equal(serial.brandExpiresAt,source.brand_expires_at?.toISOString()??null);
+    assert.equal(serial.shopExpiresAt,source.shop_expires_at?.toISOString()??null);
+    assert.match(originalSerialPrintLines([serial],'en').join('\n'),/Original warranty start/);
+    if(source.tracked_order){
+      const detail=await getOrder(source.invoice_id);assert.equal(detail.statusCode,200,detail.body);
+      const orig=detail.json().order.lineItems.find((l:any)=>l.id===source.invoice_line_id).originalSerials.find((s:any)=>s.unitId===ids[0]);
+      assert.deepEqual(orig,serial);assert.ok(orig.handoverId);
+      assert.ok(originalSerialPrintLines([orig],'en',orig.handoverId).some(s=>s.includes(serials[0])));
+      assert.deepEqual(originalSerialPrintLines([orig],'en',randomUUID()),[]);
+    }
+    const foreign=await http.inject({method:'GET',url:'/api/shops/'+foreignShop+'/bills/'+source.invoice_id+'/receipt',headers:{cookie:'ozzyl_session='+foreignToken}});
+    assert.equal(foreign.statusCode,404,foreign.body);
+   }
+ });
  console.log('EXACT_TRANSFER_AND_RETURN_PG18_PASS',passed);
 }catch(e){console.error(e);process.exitCode=1;}finally{
  if(fastify)await fastify.close();

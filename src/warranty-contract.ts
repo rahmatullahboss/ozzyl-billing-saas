@@ -21,7 +21,8 @@ export type WarrantyClaimStatus=z.infer<typeof warrantyClaimStatus>;
 
 export const warrantyStatusInput=z.object({
   status:warrantyClaimStatus,
-  note:z.string().trim().min(3).max(800)
+  note:z.string().trim().min(3).max(800),
+  physicalEvidence:z.strictObject({serialNumber:z.string().trim().min(4).max(120),locationId:warrantyId,confirmed:z.literal(true)}).optional()
 }).strict();
 
 export const warrantySearchInput=z.object({
@@ -60,8 +61,10 @@ export type WarrantyClaim={
   id:string;coverageId:string;invoiceNumber:string;productName:string;
   customerName:string|null;customerPhone:string|null;
   serialNumber:string|null;complaint:string;status:WarrantyClaimStatus;
-  createdAt:string;updatedAt:string
+  createdAt:string;updatedAt:string;
+  physicalRepairRequired?:boolean;physicalReceiptLocationId?:string|null;
 };
 export type WarrantyClaimEvent={
-  id:string;status:WarrantyClaimStatus;note:string;recordedAt:string
+  id:string;status:WarrantyClaimStatus;note:string;recordedAt:string;
+  physicalAction?:'RECEIVE'|'HAND_BACK'|null;serviceLocationId?:string|null;
 };
