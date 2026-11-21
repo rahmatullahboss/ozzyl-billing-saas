@@ -11,7 +11,8 @@ import {join,resolve} from 'node:path';
 import {createServer} from 'node:net';
 import pg from 'pg';
 import {MIGRATION_FILES} from '../src/migration-manifest.js';
-import {candidateOrder,prepareAtomic103,inspectAdmission} from './mig-p0-candidate-admission.mjs';
+import {prepareAtomic103,inspectAdmission} from './mig-p0-candidate-admission.mjs';
+import {inspectPending,pendingBytes} from './mig-p0-pending-agent-batches.mjs';
 
 if(process.env.MIG_P0_DISPOSABLE_QA!=='YES' || process.env.NODE_ENV==='production' || process.env.GITHUB_ACTIONS)
   throw Error('DISPOSABLE_PG18_EXPLICIT_OPT_IN_REQUIRED');
@@ -19,6 +20,18 @@ assert.equal(MIGRATION_FILES.length,87);
 assert.equal(MIGRATION_FILES[71],'086_auth_session_delete_lockdown.sql');
 assert.equal(MIGRATION_FILES[86],'101_commerce_shop_capability_authority.sql');
 const admission=inspectAdmission();
+const batch=process.env.MIG_P0_QA_BATCH??'baseline';
+assert.ok(['baseline','sealed','loose'].includes(batch),'unknown or conflicting candidate batch');
+const pending=batch==='baseline'?[]:inspectPending().batches[batch];
+const executionCandidates=[...admission.candidates,...pending];
+const finalCount=87+executionCandidates.length;
+const candidateBytes=async item=>{
+  const bytes=item.source?pendingBytes(item):await readFile(new URL('../sql/candidates/'+item.filename,import.meta.url));
+  assert.equal(createHash('sha256').update(bytes).digest('hex'),item.sha256,item.filename+' exact-byte drift');
+  return bytes;
+};
+for(const item of executionCandidates)await candidateBytes(item);
+console.log('MIG_P0_QA_BATCH '+batch+' candidate_count='+executionCandidates.length);
 for(const item of admission.registered){
   const bytes=await readFile(new URL('../sql/'+item.filename,import.meta.url));
   assert.equal(createHash('sha256').update(bytes).digest('hex'),item.sha256,item.filename+' working-tree drift');
@@ -27,7 +40,7 @@ for(const item of admission.candidates){
   const bytes=await readFile(new URL('../sql/candidates/'+item.filename,import.meta.url));
   assert.equal(createHash('sha256').update(bytes).digest('hex'),item.sha256,item.filename+' working-tree drift');
 }
-const port=55673;
+const port={baseline:55673,sealed:55674,loose:55675}[batch];
 const ownerPass=randomBytes(24).toString('hex'),appPass=randomBytes(24).toString('hex');
 const container='mig-p0-rehearsal-'+randomBytes(5).toString('hex');
 const ownerUrl=(db)=>'postgres://ozzyl_owner:'+ownerPass+'@127.0.0.1:'+port+'/'+db;
@@ -88,8 +101,8 @@ function migrate(db,success=true,root=process.cwd(),expectedFailure){
    for(const f of ['migrate.ts','config.ts'])await copyFile(resolve('src',f),join(src,f));
    for(const item of admission.registered)await copyFile(resolve('sql',item.filename),join(sql,item.filename));
    const proposed=[];
-   for(const [i,item] of admission.candidates.entries()){
-     const original=await readFile(resolve('sql','candidates',item.filename));
+   for(const [i,item] of executionCandidates.entries()){
+     const original=await candidateBytes(item);
      const bytes=item.filename.startsWith('103_')?prepareAtomic103(original):original;
      const filename=String(900+i)+'_qa_only_'+item.filename.toLowerCase().replace(/^\d+_/,'');
      await writeFile(join(sql,filename),bytes);
@@ -266,8 +279,9 @@ try{
   // Rehearse the A00 dependency order without creating numbered ledger entries.
   // Only the explicitly pinned 103 derivative is substituted, for QA only.
   const applyCandidates=async c=>{
-    for(const [filename] of candidateOrder){
-      const original=await readFile(new URL('../sql/candidates/'+filename,import.meta.url));
+    for(const item of executionCandidates){
+      const {filename}=item;
+      const original=await candidateBytes(item);
       const bytes=filename.startsWith('103_')?prepareAtomic103(original):original;
       try{await c.query(bytes.toString('utf8'));}
       catch(err){throw Error(filename+' '+err.code+' '+err.message);}
@@ -298,8 +312,8 @@ try{
     // Compare every original field, not the changing JSON object shape.
     // New additive fields are verified separately after the upgrade.
     const additions={
-      electronics_serial_units:['custody_phase','custody_location_id','custody_transfer_line_id','custody_event_id'],
-      electronics_serial_events:['transfer_event_id'],
+      electronics_serial_units:['custody_phase','custody_location_id','custody_transfer_line_id','custody_event_id',...(batch==='loose'?['custody_inspection_id']:[])],
+      electronics_serial_events:['transfer_event_id',...(batch==='loose'?['order_return_id','supplier_return_id','inspection_source_id','inspection_destination_id','inspection_transfer_id']:[])],
       purchase_receipt_lines:[]
     };
     for(const [table,added] of Object.entries(additions)){
@@ -353,11 +367,11 @@ try{
   });
   await writeFile(last,lastBytes);
   const upgrade=migrate('migp0_restored87',true,qaRunnerRoot);
-  assert.deepEqual([upgrade.applied,upgrade.skipped,upgrade.ledgerEntries],[23,87,110]);
+  assert.deepEqual([upgrade.applied,upgrade.skipped,upgrade.ledgerEntries],[executionCandidates.length,87,finalCount]);
   const proposedLedger=[...up,...proposed];
   assert.deepEqual(await ledger('migp0_restored87'),proposedLedger);
   const retry=migrate('migp0_restored87',true,qaRunnerRoot);
-  assert.deepEqual([retry.applied,retry.skipped,retry.ledgerEntries],[0,110,110]);
+  assert.deepEqual([retry.applied,retry.skipped,retry.ledgerEntries],[0,finalCount,finalCount]);
   console.log('PASS MIG_P0_CANONICAL_RUNNER_QA_ONLY_NUMBERED_ROLLBACK_RETRY_REPLAY');
   await using('migp0_restored87',async c=>{
     await c.query('BEGIN READ ONLY');
@@ -413,6 +427,18 @@ try{
       ('g16_guard_location_count_resolution','g16_cash_shift_handover_immutable','g16_guard_original_shift_authority')`)).rows;
     assert.equal(triggerAcl.length,3);
     assert.ok(triggerAcl.every(x=>!x.prosecdef&&!x.app_execute&&!x.public_execute));
+    if(batch!=='baseline'){
+      const extraTables=['g16_pcs_quarantine_events',...(batch==='sealed'?['electronics_serial_pack_invoice_groups','electronics_serial_pack_return_inspections']:[])];
+      for(const table of extraTables){
+        const result=(await c.query("SELECT relrowsecurity,relforcerowsecurity,has_any_column_privilege('ozzyl_app',oid,'INSERT') AS ins,has_any_column_privilege('ozzyl_app',oid,'UPDATE') AS upd,has_table_privilege('ozzyl_app',oid,'DELETE,TRUNCATE') AS del FROM pg_class WHERE oid=to_regclass($1)",['public.'+table])).rows[0];
+        assert.deepEqual(result,{relrowsecurity:true,relforcerowsecurity:true,ins:false,upd:false,del:false});
+      }
+      const supplierRole=(await c.query("SELECT rolcanlogin,rolsuper,rolbypassrls,rolcreaterole,rolcreatedb,rolinherit,pg_has_role('ozzyl_app',oid,'MEMBER') AS member FROM pg_roles WHERE rolname='ozzyl_g16_supplier_cash_writer'")).rows[0];
+      assert.deepEqual(supplierRole,{rolcanlogin:false,rolsuper:false,rolbypassrls:false,rolcreaterole:false,rolcreatedb:false,rolinherit:false,member:false});
+      const supplierFn=(await c.query("SELECT p.prosecdef,r.rolname,has_function_privilege('ozzyl_app',p.oid,'EXECUTE') AS app_execute,EXISTS(SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee=0 AND a.privilege_type='EXECUTE') AS public_execute FROM pg_proc p JOIN pg_roles r ON r.oid=p.proowner WHERE p.oid=to_regprocedure('public.g16_confirm_original_supplier_cash(uuid,uuid,text,uuid,uuid,uuid)')")).rows[0];
+      assert.deepEqual(supplierFn,{prosecdef:true,rolname:'ozzyl_g16_supplier_cash_writer',app_execute:true,public_execute:false});
+      console.log('PASS MIG_P0_PENDING_BATCH_RLS_AND_SUPPLIER_ROLE');
+    }
     const roleLinks=(await c.query(`SELECT count(*)::int AS n FROM pg_auth_members
       WHERE roleid=(SELECT oid FROM pg_roles WHERE rolname='ozzyl_g16_shift_handover_writer')
         OR member=(SELECT oid FROM pg_roles WHERE rolname='ozzyl_g16_shift_handover_writer')`)).rows[0];
@@ -423,20 +449,24 @@ try{
   assert.deepEqual(await ledger('migp0_restored87'),proposedLedger);
   assert.deepEqual(await fingerprint('migp0_restored87'),priorCandidates);
   assert.deepEqual(await serialFingerprint(),priorSerial);
-  console.log('PASS MIG_P0_ALL_CANDIDATE_DDL_COMMIT_RLS_NOLOGIN_ACL qa_ledger_entries=110 source_manifest_unchanged=87');
+  console.log('PASS MIG_P0_ALL_CANDIDATE_DDL_COMMIT_RLS_NOLOGIN_ACL qa_ledger_entries='+finalCount+' source_manifest_unchanged=87');
   await using('migp0_restored87',async c=>{
     const units=(await c.query("SELECT custody_phase,custody_location_id,custody_transfer_line_id,custody_event_id FROM electronics_serial_units")).rows;
     assert.deepEqual(units,[{custody_phase:'ORIGIN',custody_location_id:null,custody_transfer_line_id:null,custody_event_id:null}]);
     const events=(await c.query("SELECT transfer_event_id FROM electronics_serial_events")).rows;
     assert.deepEqual(events,[{transfer_event_id:null}]);
+    if(batch==='loose'){
+      assert.deepEqual((await c.query("SELECT custody_inspection_id FROM electronics_serial_units")).rows,[{custody_inspection_id:null}]);
+      assert.deepEqual((await c.query("SELECT order_return_id,supplier_return_id,inspection_source_id,inspection_destination_id,inspection_transfer_id FROM electronics_serial_events")).rows,[{order_return_id:null,supplier_return_id:null,inspection_source_id:null,inspection_destination_id:null,inspection_transfer_id:null}]);
+    }
     assert.equal((await c.query("SELECT count(*)::int AS n FROM branch_transfer_events")).rows[0].n,0);
   });
   console.log('PASS MIG_P0_POPULATED_INVOICE_MONEY_STOCK_AND_ORIGINAL_SERIAL_PARITY');
   await createDb('migp0_fresh87');
-  assert.equal(migrate('migp0_fresh87',true,qaRunnerRoot).applied,110);
+  assert.equal(migrate('migp0_fresh87',true,qaRunnerRoot).applied,finalCount);
   assert.equal(migrate('migp0_fresh87',true,qaRunnerRoot).applied,0);
   assert.deepEqual(await ledger('migp0_fresh87'),proposedLedger);
-  console.log('PASS MIG_P0_FRESH_110_QA_ONLY_AND_REPLAY');
+  console.log('PASS MIG_P0_FRESH_'+finalCount+'_QA_ONLY_AND_REPLAY');
   console.log('MIG_P0_DISPOSABLE_PG18_REHEARSAL_PASS unapproved_sql_enrolled=false live_write=false');
 }catch(err){
   console.error('MIG_P0_DISPOSABLE_QA_FAILED '+String(err.message||'UNKNOWN').slice(0,220));
