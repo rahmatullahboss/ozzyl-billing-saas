@@ -92,3 +92,37 @@ test('physical payout locks other shift actions and replays same evidence after 
  expect(calls[0].body).toEqual({refundRecordId:'refund-1',amountMinor:'3000',reason:'Cash physically returned',reference:null,confirmed:true});
  await expect(page.getByLabel('Physical Cash Refund Source').locator('option[value="refund-1"]')).toHaveCount(0);
 });
+
+test('mobile accepts counted cash from exact previous shift, wrong acknowledgement is not success',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ let state=false;const posts:any[]=[];
+ await page.route('**/api/shops/fixture-shop/**',route=>{
+  const path=new URL(route.request().url()).pathname;
+  const shift={id:'destination',branchId:'b',cashierUserId:'receiver',status:'OPEN',openedAt:at,closedAt:null,openingFloatMinor:'500',expectedCashMinor:'500',countedCashMinor:null,varianceMinor:null,collectedCashMinor:'0',cashRefundsMinor:'0',cashPaidOutMinor:'0',cashTopupsMinor:'0',eventCount:'0',closingNote:null};
+  const handover={sourceShiftId:'original',receiverUserId:'receiver',countedMinor:'500',offeredAt:at,destinationShiftId:'destination',acceptedAt:at};
+  if(path.endsWith('/branches'))return route.fulfill({json:{branches:[{id:'b',name:'Actual branch',code:'B',active:true}]}});
+  if(path.endsWith('/current'))return route.fulfill({json:{g16Active:true,handoverEnabled:true,shift:state?shift:null,events:[],pendingHandovers:state?[]:[{sourceShiftId:'original',branchId:'b',countedMinor:'500',offeredAt:at}],handover:state?[handover]:[]}});
+  if(path.endsWith('/cash-shifts'))return route.fulfill({json:{shifts:state?[shift]:[]}});
+  if(path.endsWith('/cash-refunds/physical-status'))return route.fulfill({json:{refunds:[]}});
+  if(path.endsWith('/open')){
+   posts.push({body:route.request().postDataJSON(),key:route.request().headers()['idempotency-key']});
+   state=true;return route.fulfill({json:{shiftId:'destination',branchId:'b',status:'OPEN',openingFloatMinor:'500',openedAt:at,handoverFromShiftId:posts.length===1?'wrong':'original',replayed:posts.length>1}});
+  }
+  return route.fulfill({status:404,json:{message:'Unknown fixture'}});
+ });
+ await page.goto('/browser-tests/g16-shift-harness.html');
+ await page.getByLabel('Pending cash handover').selectOption('original');
+ await expect(page.getByLabel('Shift branch')).toBeDisabled();
+ await expect(page.getByLabel('Shift Opening Float')).toHaveValue('');
+ await page.getByLabel('Shift Opening Float').fill('4.99');
+ await page.locator('form.cash-shift-form button.primary').click();
+ await expect(page.getByRole('alert')).toBeVisible();expect(posts).toHaveLength(0);
+ await page.getByLabel('Shift Opening Float').fill('5');
+ await page.locator('form.cash-shift-form button.primary').click();
+ await expect(page.getByLabel('Retry original cash shift operation')).toBeVisible();
+ await page.getByLabel('Retry original cash shift operation').click();
+ await expect(page.getByLabel('Retry original cash shift operation')).toHaveCount(0);
+ expect(posts).toHaveLength(2);expect(posts[0]).toEqual(posts[1]);
+ expect(posts[0].body).toEqual({openingFloatMinor:'500',branchId:'b',handoverFromShiftId:'original'});
+ await expect(page.getByText(/Cash handover record|ক্যাশ হস্তান্তরের রেকর্ড/)).toBeVisible();
+});

@@ -33,3 +33,16 @@ test('physical refund requires matching restricted payout and drawer evidence, n
  for(const bad of [{shiftId:'wrong'},{refundRecordId:'wrong'},{drawerEventId:''},{payoutId:''},{method:'MANUAL_BANK'},{amountMinor:'3001'},{cashPhysicallyDisbursed:false},{originalRefundRecordedOnly:false},{bankSettlementVerified:true},{expensePosted:true}])
   assert.throws(()=>verifyShiftMutation(entry,{...result,...bad}));
 });
+
+test('handover response must acknowledge exact original source and assigned receiver',()=>{
+ const e={...open,body:{branchId:'b',openingFloatMinor:'500',handoverFromShiftId:'original'}};
+ const r={shiftId:'new',status:'OPEN',branchId:'b',openingFloatMinor:'500',openedAt:date,handoverFromShiftId:'original'};
+ verifyShiftMutation(e,r);
+ assert.throws(()=>verifyShiftMutation(e,{...r,handoverFromShiftId:undefined}));
+ assert.throws(()=>verifyShiftMutation(e,{...r,handoverFromShiftId:'wrong'}));
+ const c:ShiftPending={...open,tag:'CLOSE',shiftId:'shift',body:{countedCashMinor:'500',closingNote:'QA close',handoverToUserId:'receiver'}};
+ const result={shiftId:'shift',status:'CLOSED',countedCashMinor:'500',expectedCashMinor:'500',varianceMinor:'0',closedAt:date,handoverToUserId:'receiver'};
+ verifyShiftMutation(c,result);
+ assert.throws(()=>verifyShiftMutation(c,{...result,handoverToUserId:undefined}));
+ assert.throws(()=>verifyShiftMutation(c,{...result,handoverToUserId:'foreign'}));
+});

@@ -106,6 +106,18 @@
       "path": "sql/candidates/g16_paid_unhanded_return_UNNUMBERED.sql",
       "sha256": "afc2ed7fa09f4f2dd6bdb15b1c8064df00e1e5909aa8e7e0f677fe5f6580c182",
       "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 17,
+      "path": "sql/candidates/g16_cash_shift_handover_UNNUMBERED.sql",
+      "sha256": "59f499ba6128ab2c87e9c9e1d2a2714d6795caf95dcff832aed663568e5b12fe",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 18,
+      "path": "sql/candidates/g16_count_trigger_acl_UNNUMBERED.sql",
+      "sha256": "84f5a67aedd1bc46e7e1c64dd1e3ec46011bd58e2afd3cb398781e44f29946d4",
+      "admission": "NOT_ADMITTED"
     }
   ]
 }

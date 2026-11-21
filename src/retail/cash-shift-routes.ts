@@ -73,6 +73,28 @@ async function handoverReady(tx:PoolClient):Promise<boolean>{
     AND to_regprocedure('public.g16_accept_cash_shift_handover(uuid,uuid,uuid,uuid,text,text)') IS NOT NULL AS ready`);
   return r.rows[0]?.ready===true;
 }
+async function handoverReadContext(tx:PoolClient,actor:ShopActor,shift:{id:string;branchId?:string|null;status:string}|null){
+  const enabled=g16RuntimeEnabled()&&(await tx.query<{mode:string}>('SELECT mode FROM g16_shop_authority WHERE shop_id=$1',[actor.shopId])).rows[0]?.mode==='ACTIVE'&&await handoverReady(tx);
+  if(!enabled)return {handoverEnabled:false,pendingHandovers:[],eligibleHandoverReceivers:[],handover:null};
+  const visibleBranch=`( $3='OWNER' OR EXISTS(SELECT 1 FROM branch_memberships bm WHERE bm.shop_id=b.shop_id AND bm.branch_id=b.id AND bm.user_id=$2 AND bm.active=true AND bm.revoked_at IS NULL))`;
+  const pendingHandovers=(await tx.query(`SELECT o.source_shift_id AS "sourceShiftId",o.branch_id AS "branchId",
+     o.counted_minor::text AS "countedMinor",o.offered_at AS "offeredAt"
+     FROM g16_cash_shift_handover_offers o JOIN branches b ON b.shop_id=o.shop_id AND b.id=o.branch_id
+     WHERE o.shop_id=$1 AND o.receiver_user_id=$2 AND b.active=true AND ${visibleBranch} AND NOT EXISTS(
+       SELECT 1 FROM g16_cash_shift_handover_receipts r WHERE r.shop_id=o.shop_id AND r.source_shift_id=o.source_shift_id)
+     ORDER BY o.offered_at`,[actor.shopId,actor.id,actor.role])).rows;
+  if(!shift?.branchId)return {handoverEnabled:true,pendingHandovers,eligibleHandoverReceivers:[],handover:null};
+  const eligibleHandoverReceivers=shift.status==='OPEN'?(await tx.query(`SELECT m.user_id AS "userId",u.display_name AS name
+     FROM memberships m JOIN users u ON u.id=m.user_id JOIN branches b ON b.shop_id=m.shop_id AND b.id=$4
+     WHERE m.shop_id=$1 AND m.active AND m.invite_revoked_at IS NULL AND b.active AND ${visibleBranch}
+     AND (m.role='OWNER' OR (m.role='CASHIER' AND EXISTS(SELECT 1 FROM branch_memberships bm WHERE bm.shop_id=m.shop_id AND bm.branch_id=b.id AND bm.user_id=m.user_id AND bm.active AND bm.revoked_at IS NULL)))
+     ORDER BY u.display_name,m.user_id`,[actor.shopId,actor.id,actor.role,shift.branchId])).rows:[];
+  const handover=(await tx.query(`SELECT o.source_shift_id AS "sourceShiftId",o.receiver_user_id AS "receiverUserId",
+     o.counted_minor::text AS "countedMinor",o.offered_at AS "offeredAt",r.destination_shift_id AS "destinationShiftId",r.accepted_at AS "acceptedAt"
+     FROM g16_cash_shift_handover_offers o LEFT JOIN g16_cash_shift_handover_receipts r USING(shop_id,source_shift_id)
+     WHERE o.shop_id=$1 AND (o.source_shift_id=$2 OR r.destination_shift_id=$2) ORDER BY o.offered_at DESC LIMIT 2`,[actor.shopId,shift.id])).rows;
+  return {handoverEnabled:true,pendingHandovers,eligibleHandoverReceivers,handover};
+}
 async function handoverEvidence(tx:PoolClient,request:FastifyRequest,sql:string,params:unknown[]){
   if(!await handoverReady(tx))fail(409,'G16_SHIFT_HANDOVER_UNAVAILABLE','ক্যাশ হস্তান্তর এখনও সক্রিয় নয়');
   const token=request.cookies[cookieName];
@@ -179,21 +201,15 @@ export function registerCashShiftRoutes(app:FastifyInstance):void{
       const authority=await tx.query<{mode:string}>(
         'SELECT mode FROM g16_shop_authority WHERE shop_id=$1',[shopId]);
       const g16Active=authority.rows[0]?.mode==='ACTIVE';
-      const handoverEnabled=g16Active&&await handoverReady(tx);
-      const pendingHandovers=handoverEnabled?(await tx.query(`SELECT o.source_shift_id AS "sourceShiftId",
-        o.branch_id AS "branchId",o.counted_minor::text AS "countedMinor",o.offered_at AS "offeredAt"
-        FROM g16_cash_shift_handover_offers o JOIN branches b ON b.shop_id=o.shop_id AND b.id=o.branch_id
-        WHERE o.shop_id=$1 AND o.receiver_user_id=$2 AND b.active=true AND NOT EXISTS(
-          SELECT 1 FROM g16_cash_shift_handover_receipts r WHERE r.shop_id=o.shop_id AND r.source_shift_id=o.source_shift_id)
-        ORDER BY o.offered_at`,[shopId,actor.id])).rows:[];
-      return {...current,g16Active,handoverEnabled,pendingHandovers};
+      return {...current,g16Active,...await handoverReadContext(tx,actor,current.shift)};
     },{isolation:'REPEATABLE READ',readOnly:true});
   });
   app.get('/api/shops/:shopId/cash-shifts/:shiftId',async request=>{
     const {shopId,shiftId}=shiftParams.parse(request.params),actor=await authorize(request,shopId);
     return scopedTx(shopId,async tx=>{
       await recheck(tx,actor,false);
-      return shiftDetail(tx,actor,shiftId);
+      const detail=await shiftDetail(tx,actor,shiftId);
+      return {...detail,...await handoverReadContext(tx,actor,detail.shift)};
     },{isolation:'REPEATABLE READ',readOnly:true});
   });
   app.get('/api/shops/:shopId/cash-shifts',async request=>{

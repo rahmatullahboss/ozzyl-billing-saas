@@ -9,10 +9,12 @@ export function verifyShiftMutation(entry:ShiftPending,raw:unknown):void{
   let ok=false;
   if(entry.tag==='OPEN'){
     ok=id(r.shiftId)&&r.status==='OPEN'&&r.openingFloatMinor===body.openingFloatMinor&&
-      (r.branchId??null)===(body.branchId??null)&&timestamp(r.openedAt);
+      (r.branchId??null)===(body.branchId??null)&&
+      (r.handoverFromShiftId??null)===(body.handoverFromShiftId??null)&&timestamp(r.openedAt);
   }else if(entry.tag==='CLOSE'){
     ok=r.shiftId===entry.shiftId&&r.status==='CLOSED'&&r.countedCashMinor===body.countedCashMinor&&
-      integer(r.expectedCashMinor)&&integer(r.varianceMinor)&&timestamp(r.closedAt);
+      integer(r.expectedCashMinor)&&integer(r.varianceMinor)&&
+      (r.handoverToUserId??null)===(body.handoverToUserId??null)&&timestamp(r.closedAt);
     if(ok)ok=BigInt(r.countedCashMinor as string)-BigInt(r.expectedCashMinor as string)===BigInt(r.varianceMinor as string);
   }else if(entry.tag==='PAYOUT'){
     ok=id(r.payoutId)&&id(r.drawerEventId)&&r.shiftId===entry.shiftId&&r.refundRecordId===body.refundRecordId&&

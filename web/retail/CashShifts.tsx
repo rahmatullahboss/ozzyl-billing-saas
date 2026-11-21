@@ -14,7 +14,10 @@ type Shift=ShiftRow&{collectedCashMinor:string;cashRefundsMinor:string;cashPaidO
   cashTopupsMinor:string;closingNote:string|null;eventCount:string};
 type Event={id:string;kind:string;amountMinor:string;recordedAt:string;reason:string|null;
   reference:string|null;actorUserId:string;invoicePaymentId:string|null};
-type Detail={shift:Shift|null;events:Event[];g16Active?:boolean};
+type HandoverOffer={sourceShiftId:string;branchId:string;countedMinor:string;offeredAt:string};
+type HandoverReceipt={sourceShiftId:string;receiverUserId:string;countedMinor:string;offeredAt:string;destinationShiftId:string|null;acceptedAt:string|null};
+type Detail={shift:Shift|null;events:Event[];g16Active?:boolean;handoverEnabled?:boolean;
+  pendingHandovers?:HandoverOffer[];eligibleHandoverReceivers?:Array<{userId:string;name:string}>;handover?:HandoverReceipt[]|null};
 type BranchOption={id:string;name:string;code:string;active:boolean};
 const money=(minor:string|null)=>formatBDT(Number(minor??'0'));
 const unit=(raw:string)=>String(takaToMinor(raw.trim()));
@@ -41,6 +44,7 @@ export default function CashShifts({shopId,active,owner}:{shopId:string;active:b
   const [error,setError]=useState(''),[notice,setNotice]=useState('');
   const [openingFloat,setOpeningFloat]=useState('0');
   const [openingBranch,setOpeningBranch]=useState('');
+  const [handoverFrom,setHandoverFrom]=useState(''),[handoverTo,setHandoverTo]=useState('');
   const [shiftBranches,setShiftBranches]=useState<BranchOption[]>([]);
   const [counted,setCounted]=useState('');
   const [closingNote,setClosingNote]=useState('');
@@ -65,6 +69,7 @@ export default function CashShifts({shopId,active,owner}:{shopId:string;active:b
     setShiftBranches(availableBranches);
     setOpeningBranch(previous=>availableBranches.some(branch=>branch.id===previous)?previous:'');
     if(typeof now.g16Active!=='boolean')throw Error('Cash shift authority is unavailable.');
+    setHandoverFrom(previous=>now.pendingHandovers?.some(h=>h.sourceShiftId===previous)?previous:'');
     setCurrent(now);setHistory(list.shifts);setReady(true);
   },[base,shopId]);
   useEffect(()=>{
@@ -100,7 +105,7 @@ export default function CashShifts({shopId,active,owner}:{shopId:string;active:b
   const detail=selected??current;
   async function view(id:string){
     if(pending.current)return;
-    await run(async()=>{setSelected(await request<Detail>(base+'/'+id));});
+    await run(async()=>{setHandoverTo('');setSelected(await request<Detail>(base+'/'+id));});
   }
   async function afterSave(message:string,shiftId?:string){
     await reload();
@@ -112,8 +117,8 @@ export default function CashShifts({shopId,active,owner}:{shopId:string;active:b
     if(!entry||!active)return;
     void run(async()=>{
       await commit(entry.tag,entry.path,entry.body,entry.shiftId);
-      if(entry.tag==='OPEN'){setOpeningFloat('0');setSelected(null);}
-      if(entry.tag==='CLOSE'){setCounted('');setClosingNote('');}
+      if(entry.tag==='OPEN'){setOpeningFloat('0');setSelected(null);setHandoverFrom('');}
+      if(entry.tag==='CLOSE'){setCounted('');setClosingNote('');setHandoverTo('');}
       if(entry.tag==='ADJUST'){setMovementAmount('');setMovementReason('');setMovementReference('');}
       await afterSave(t(entry.tag==='OPEN'?'shift.opened':entry.tag==='CLOSE'?'shift.closed':entry.tag==='PAYOUT'?'shift.refunded':'shift.adjusted'),entry.shiftId);
     });
@@ -124,9 +129,12 @@ export default function CashShifts({shopId,active,owner}:{shopId:string;active:b
     if(!ready||locked||!active)return;
     void run(async()=>{
       if(current.g16Active&&!openingBranch)throw Error('G16_SHIFT_BRANCH_REQUIRED');
-      await commit('OPEN',base+'/open',{openingFloatMinor:unit(openingFloat),
-        ...(current.g16Active?{branchId:openingBranch}:{})});
-      setOpeningFloat('0');
+      const from=current.pendingHandovers?.find(h=>h.sourceShiftId===handoverFrom);
+      const openingMinor=unit(openingFloat);
+      if(handoverFrom&&(!current.handoverEnabled||!from||from.branchId!==openingBranch||from.countedMinor!==openingMinor))throw Error(language==='bn'?'হস্তান্তরের শাখা ও গণনা করা টাকা মিলতে হবে।':'Handover branch and physically counted amount must match.');
+      await commit('OPEN',base+'/open',{openingFloatMinor:openingMinor,
+        ...(current.g16Active?{branchId:openingBranch}:{}),...(from?{handoverFromShiftId:from.sourceShiftId}:{})});
+      setOpeningFloat('0');setHandoverFrom('');
       setSelected(null);
       await afterSave(t('shift.opened'));
     });
@@ -135,9 +143,10 @@ export default function CashShifts({shopId,active,owner}:{shopId:string;active:b
     e.preventDefault();
     if(locked||!ready||!active)return;
     void run(async()=>{
+      if(handoverTo&&(!detail.handoverEnabled||!detail.eligibleHandoverReceivers?.some(r=>r.userId===handoverTo)))throw Error(language==='bn'?'অনুমোদিত গ্রহণকারী নির্বাচন করুন।':'Select an authorized receiver.');
       await commit('CLOSE',base+'/'+shift.id+'/close',
-        {countedCashMinor:unit(counted),closingNote:closingNote.trim()},shift.id);
-      setCounted('');setClosingNote('');
+        {countedCashMinor:unit(counted),closingNote:closingNote.trim(),...(handoverTo?{handoverToUserId:handoverTo}:{})},shift.id);
+      setCounted('');setClosingNote('');setHandoverTo('');
       await afterSave(t('shift.closed'),shift.id);
     });
   }
@@ -176,9 +185,18 @@ export default function CashShifts({shopId,active,owner}:{shopId:string;active:b
     {!ready&&!error&&<p role="status">{language==='bn'?'শিফটের তথ্য যাচাই হচ্ছে…':'Verifying shift authority…'}</p>}
     {ready&&!current.shift&&!locked&&<form className="panel cash-shift-form" onSubmit={open}>
       <h2><UnlockKeyhole size={19}/>{t('shift.openTitle')}</h2>
+      {current.handoverEnabled&&!!current.pendingHandovers?.length&&<label>{language==='bn'?'আগের শিফট থেকে টাকা গ্রহণ':'Receive cash from previous shift'}
+        <select aria-label="Pending cash handover" value={handoverFrom} disabled={!active||busy} onChange={e=>{
+          const source=current.pendingHandovers?.find(h=>h.sourceShiftId===e.target.value);setHandoverFrom(e.target.value);
+          if(source){setOpeningBranch(source.branchId);setOpeningFloat('');}
+        }}><option value="">{language==='bn'?'নতুন স্বতন্ত্র শিফট':'Independent new shift'}</option>
+          {current.pendingHandovers.map(h=><option key={h.sourceShiftId} value={h.sourceShiftId}>{shiftBranches.find(b=>b.id===h.branchId)?.name??h.branchId} · {money(h.countedMinor)} · {date(h.offeredAt,language)}</option>)}
+        </select>
+        {handoverFrom&&<small>{language==='bn'?'নিজে গুনে পাওয়া টাকা লিখুন; আগের শিফটের পরিমাণের সঙ্গে মিলতে হবে।':'Enter the amount physically counted; it must match the previous shift.'}</small>}
+      </label>}
       {current.g16Active&&<label>{language==='bn'?'শাখা':'Branch'}
         <select aria-label="Shift branch" required value={openingBranch}
-          disabled={!active||busy||!!pending.current}
+          disabled={!active||busy||!!pending.current||!!handoverFrom}
           onChange={e=>setOpeningBranch(e.target.value)}>
           <option value="">{language==='bn'?'শাখা নির্বাচন করুন':'Select branch'}</option>
           {shiftBranches.map(branch=><option key={branch.id} value={branch.id}>{branch.code} — {branch.name}</option>)}
@@ -207,6 +225,10 @@ export default function CashShifts({shopId,active,owner}:{shopId:string;active:b
         {detail.shift.status==='CLOSED'&&<div><small>{t('shift.counted')}</small><strong>{money(detail.shift.countedCashMinor)}</strong></div>}
         {detail.shift.status==='CLOSED'&&<div><small>{t('shift.variance')}</small><strong>{money(detail.shift.varianceMinor)}</strong></div>}
       </div>
+      {detail.handover?.map(h=><div className="cash-shift-note" key={h.sourceShiftId}>
+        <strong>{language==='bn'?'ক্যাশ হস্তান্তরের রেকর্ড':'Cash handover record'}</strong> · {money(h.countedMinor)} · {h.acceptedAt?(language==='bn'?'গ্রহণ সম্পন্ন':'Accepted'):(language==='bn'?'গ্রহণের অপেক্ষায়':'Awaiting receipt')}
+        <p>{h.sourceShiftId.slice(0,8)} → {h.destinationShiftId?.slice(0,8)??'—'} · {date(h.offeredAt,language)}</p>
+      </div>)}
       {detail.shift.status==='CLOSED'&&<p className="cash-shift-note">{t('shift.closeNote')}: {detail.shift.closingNote}</p>}
       {ready&&!locked&&detail.shift.status==='OPEN'&&<div className="cash-shift-actions">
         {owner&&<form className="cash-shift-form" onSubmit={e=>adjust(e,detail.shift!)}>
@@ -241,6 +263,13 @@ export default function CashShifts({shopId,active,owner}:{shopId:string;active:b
             <input aria-label="Shift Close Note" minLength={5} maxLength={300} required
               disabled={busy||!active||!!pending.current} value={closingNote}
               onChange={e=>setClosingNote(e.target.value)}/></label>
+          {detail.handoverEnabled&&<label>{language==='bn'?'পরবর্তী ক্যাশ গ্রহণকারী (ঐচ্ছিক)':'Next cash receiver (optional)'}
+            <select aria-label="Next cash receiver" value={handoverTo} disabled={busy||!active} onChange={e=>setHandoverTo(e.target.value)}>
+              <option value="">{language==='bn'?'হস্তান্তর ছাড়া বন্ধ':'Close without handover'}</option>
+              {detail.eligibleHandoverReceivers?.map(r=><option key={r.userId} value={r.userId}>{r.name} · {r.userId.slice(0,8)}</option>)}
+            </select>
+            {handoverTo&&<small>{language==='bn'?'গণনা করা টাকা গ্রহণকারীকে বুঝিয়ে দিন। গ্রহণকারী নিজ শিফট খুলে নিশ্চিত করবেন।':'Hand over the counted cash; the receiver confirms when opening their own shift.'}</small>}
+          </label>}
           <button className="primary" disabled={busy||!active}><Wallet size={16}/>{t('shift.saveClose')}</button>
           <small>{t('shift.auditNote')}</small>
         </form>
