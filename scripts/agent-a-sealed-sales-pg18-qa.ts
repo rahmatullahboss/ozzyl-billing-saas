@@ -99,11 +99,11 @@ try{
     FROM electronics_serial_units u JOIN electronics_serial_pack_memberships m ON m.shop_id=u.shop_id AND m.unit_id=u.id WHERE u.shop_id=$1 ORDER BY u.serial_number`,[shop])).rows);
    const ids=(await exact()).filter(u=>serials.slice(0,4).includes(u.serial_number)).map(u=>u.id);
    assert.equal(ids.length,4);
-   async function start(src:string,dst:string,quantity=4){
-    const request=await fastify!.inject({method:'POST',url:'/api/shops/'+shop+'/inventory-transfers',headers:{cookie:'ozzyl_session='+cashierToken,'x-ozzyl-client':'1','idempotency-key':key()},payload:{sourceLocationId:src,destinationLocationId:dst,reason:'Intact sealed carton QA',lines:[{productId:product,requestedBase:quantity}]}});
+   async function start(src:string,dst:string,qty=4){
+    const request=await fastify!.inject({method:'POST',url:'/api/shops/'+shop+'/inventory-transfers',headers:{cookie:'ozzyl_session='+cashierToken,'x-ozzyl-client':'1','idempotency-key':key()},payload:{sourceLocationId:src,destinationLocationId:dst,reason:'Intact sealed carton QA',lines:[{productId:product,requestedBase:qty}]}});
     assert.equal(request.statusCode,200,request.body);const path='/inventory-transfers/'+request.json().transferId;
     const d=await get(path);assert.equal(d.statusCode,200,d.body);const line=d.json().lines[0].id;
-    const a=await post(path+'/approve',{expectedRevision:1,lines:[{lineId:line,approvedBase:quantity}]});assert.equal(a.statusCode,200,a.body);
+    const a=await post(path+'/approve',{expectedRevision:1,lines:[{lineId:line,approvedBase:qty}]});assert.equal(a.statusCode,200,a.body);
     return {path,line};
    }
    const balances=async()=>scope(admin,async tx=>(await tx.query(`SELECT (SELECT stock_on_hand::int FROM catalog_products WHERE shop_id=$1 AND id=$2) global,
@@ -194,6 +194,56 @@ try{
     assert.equal((await post(op,{kind:'REPACK_CARTON',containerId:carton,boxIds:children,locationId:location,reason:'Restore intact original carton for continuing regression'})).statusCode,201);
     assert.deepEqual(await balances(),{global:13,src:13,dst:0,transit:0});
     console.log('OPENED_LOOSE_TRANSFER_PASS: original and previously relocated opened box members, partial movement, replay, missing member denial and exact repack');
+   }
+   if(process.env.A00_PACK_QUARANTINE_QA==='YES'){
+    assert.equal(process.env.A00_SEALED_TRANSFER_ONLY_QA,'YES');
+    const qloc=randomUUID();
+    await scope(admin,async tx=>tx.query("INSERT INTO inventory_locations(shop_id,id,branch_id,code,name,kind,created_by) VALUES($1,$2,$3,'QPK','Pack quarantine','QUARANTINE',$4)",[shop,qloc,otherBranch,owner]));
+    const t=await start(location,destination);
+    assert.equal((await post(t.path+'/dispatch',{expectedRevision:2,lines:[{lineId:t.line,dispatchBase:4,dispatchSerialIds:ids}]})).statusCode,200);
+    const qbody={expectedRevision:3,quarantineLocationId:qloc,inspectionEvidence:'Damaged sealed outside carton physically witnessed',lines:[{lineId:t.line,acceptedBase:0,quarantinedBase:4,quarantinedSerialIds:ids,lostBase:0,returnedBase:0}]};
+    const split=await post(t.path+'/receipts',{...qbody,lines:[{...qbody.lines[0],quarantinedBase:2,quarantinedSerialIds:ids.slice(0,2),acceptedBase:2,acceptedSerialIds:ids.slice(2)}]});
+    assert.equal(split.statusCode,409,split.body);
+    const lost=await post(t.path+'/receipts',{...qbody,lines:[{...qbody.lines[0],quarantinedBase:0,quarantinedSerialIds:[],lostBase:4,lostSerialIds:ids}]});assert.equal(lost.statusCode,409,lost.body);
+    const recv=await post(t.path+'/receipts',qbody);assert.equal(recv.statusCode,200,recv.body);
+    const base='/inventory-locations/'+qloc;
+    const packList=await get(base+'/quarantined-packs?rootId='+carton);assert.equal(packList.statusCode,200,packList.body);
+    const pack=packList.json().packs[0];assert.equal(pack.id,carton);assert.deepEqual(pack.unitIds,ids.slice().sort());
+    assert.deepEqual((await get(base+'/quarantined-serials')).json().units,[]);
+    const release={unitId:ids[0],destinationLocationId:destination,expectedTransferId:pack.expectedTransferId,inspectionEvidence:'Exact serial inspected after unpack'};
+    assert.equal((await post(base+'/release-serial',release)).statusCode,409);
+    const opening={rootId:carton,productId:product,expectedTransferId:pack.expectedTransferId,inspectionEvidence:'Entire carton and every contained unit physically inspected',confirmed:true};
+    const factsBefore=await facts(),exactBefore=await exact();
+    for(const bad of [{...opening,rootId:children[0]},{...opening,expectedTransferId:randomUUID()},{...opening,productId:randomUUID()},{...opening,confirmed:false}]){
+      const denied=await post(base+'/open-quarantined-pack',bad);assert.ok(denied.statusCode>=400&&denied.statusCode<500,denied.body);assert.deepEqual(await exact(),exactBefore);
+    }
+    const cashierOpen=await fastify!.inject({method:'POST',url:'/api/shops/'+shop+base+'/open-quarantined-pack',headers:{cookie:'ozzyl_session='+cashierToken,'x-ozzyl-client':'1','idempotency-key':key()},payload:opening});
+    assert.equal(cashierOpen.statusCode,403,cashierOpen.body);
+    const k=key(),pair=await Promise.all([post(base+'/open-quarantined-pack',opening,k),post(base+'/open-quarantined-pack',opening,k)]);
+    for(const r of pair)assert.equal(r.statusCode,200,r.body);
+    assert.deepEqual(pair.map(r=>r.json().replayed).sort(),[false,true]);assert.equal(pair[0].json().eventId,pair[1].json().eventId);
+    assert.deepEqual(pair[0].json().unitIds,ids.slice().sort());assert.equal(pair[0].json().stockChanged,false);assert.equal(pair[0].json().moneyPosted,false);
+    assert.deepEqual(await facts(),factsBefore);
+    assert.equal((await post(base+'/open-quarantined-pack',opening)).statusCode,409);
+    assert.deepEqual((await get(base+'/quarantined-packs')).json().packs,[]);
+    const looseOptions=(await get(base+'/quarantined-serials')).json().units;assert.deepEqual(looseOptions.map((u:any)=>u.id).sort(),ids.slice().sort());
+    const released=await post(base+'/release-serial',release);assert.equal(released.statusCode,200,released.body);assert.equal(released.json().globalStockChanged,false);
+    const disposable=(await get(base+'/quarantined-serials')).json().units.find((u:any)=>u.id===ids[1]);
+    const dispose=await post(base+'/dispose-serial',{unitId:disposable.id,productId:product,expectedTransferId:disposable.expectedTransferId,stockRevision:Number(disposable.stockRevision),inspectionEvidence:'Witnessed actual disposal of one damaged unit',confirmed:true});
+    assert.equal(dispose.statusCode,200,dispose.body);assert.equal(dispose.json().moneyPosted,false);assert.equal(dispose.json().quantityBase,1);
+    assert.deepEqual(await balances(),{global:12,src:9,dst:1,transit:0});
+    const held=(await get(base+'/quarantined-serials')).json().units;assert.deepEqual(held.map((u:any)=>u.id).sort(),ids.slice(2).sort());
+    const boxIds=(await exact()).filter(u=>u.box_id===boxes[0]).map(u=>u.id);
+    assert.equal(boxIds.length,2);
+    const boxTransfer=await start(location,destination,2);
+    const boxDispatch=await post(boxTransfer.path+'/dispatch',{expectedRevision:2,lines:[{lineId:boxTransfer.line,dispatchBase:2,dispatchSerialIds:boxIds}]});assert.equal(boxDispatch.statusCode,200,boxDispatch.body);
+    const boxRecv=await post(boxTransfer.path+'/receipts',{expectedRevision:3,quarantineLocationId:qloc,inspectionEvidence:'Damaged original sealed individual box',lines:[{lineId:boxTransfer.line,acceptedBase:0,quarantinedBase:2,quarantinedSerialIds:boxIds,lostBase:0,returnedBase:0}]});assert.equal(boxRecv.statusCode,200,boxRecv.body);
+    const boxed=(await get(base+'/quarantined-packs?rootId='+boxes[0])).json().packs[0];
+    assert.equal(boxed.kind,'BOX');assert.deepEqual(boxed.unitIds,boxIds.slice().sort());
+    const boxOpen=await post(base+'/open-quarantined-pack',{...opening,rootId:boxes[0],expectedTransferId:boxed.expectedTransferId});assert.equal(boxOpen.statusCode,200,boxOpen.body);
+    assert.deepEqual((await get(base+'/quarantined-serials')).json().units.map((u:any)=>u.id).sort(),[...ids.slice(2),...boxIds].sort());
+    assert.deepEqual(await balances(),{global:12,src:7,dst:1,transit:0});
+    console.log('A00 PACK QUARANTINE PASS: whole carton and box receipt, explicit unpack, replay, unchanged money/stock, original inspected release and one-unit witnessed disposal');
    }
   });
  }
