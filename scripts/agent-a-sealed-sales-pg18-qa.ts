@@ -227,12 +227,53 @@ try{
     assert.equal((await post(base+'/open-quarantined-pack',opening)).statusCode,409);
     assert.deepEqual((await get(base+'/quarantined-packs')).json().packs,[]);
     const looseOptions=(await get(base+'/quarantined-serials')).json().units;assert.deepEqual(looseOptions.map((u:any)=>u.id).sort(),ids.slice().sort());
+    const originalMember=(await exact()).find(u=>u.id===ids[0]);
+    const priorMember=(await scope(admin,async tx=>(await tx.query("SELECT last_event_id,origin_location_id,location_id FROM electronics_serial_pack_memberships WHERE shop_id=$1 AND unit_id=$2",[shop,ids[0]])).rows[0]));
     const released=await post(base+'/release-serial',release);assert.equal(released.statusCode,200,released.body);assert.equal(released.json().globalStockChanged,false);
+    if(process.env.AGENT_B_HISTORICAL_RELEASE_QA==='YES'){
+     // Reproduce pre-#57 omitted pack metadata only on this private synthetic
+     // fixture. Preserve the original actual serial release and stock movements.
+     const priorBalances=await balances();
+     const ledgerFacts=async()=>scope(admin,async tx=>(await tx.query("SELECT (SELECT count(*) FROM location_stock_events WHERE shop_id=$1) location_events,(SELECT count(*) FROM stock_movements WHERE shop_id=$1) stock_events,(SELECT count(*) FROM invoice_payments WHERE shop_id=$1) payments,(SELECT count(*) FROM refund_records WHERE shop_id=$1) refunds,(SELECT count(*) FROM electronics_serial_events WHERE shop_id=$1) serial_events",[shop])).rows[0]);
+     const originalLedgers=await ledgerFacts();
+     const currentPack=await scope(admin,async tx=>(await tx.query("SELECT id FROM electronics_serial_pack_events WHERE shop_id=$1 AND inspection_event_id=$2",[shop,released.json().eventId])).rows[0]);
+     assert.ok(currentPack);
+     await scope(admin,async tx=>{
+      await tx.query('SET CONSTRAINTS ALL IMMEDIATE');
+      await tx.query('ALTER TABLE electronics_serial_pack_memberships DISABLE TRIGGER serial_pack_memberships_guard');
+      await tx.query("UPDATE electronics_serial_pack_memberships SET location_id=$3,origin_location_id=$4,last_event_id=$5 WHERE shop_id=$1 AND unit_id=$2",[shop,ids[0],priorMember.location_id,priorMember.origin_location_id,priorMember.last_event_id]);
+      await tx.query('ALTER TABLE electronics_serial_pack_memberships ENABLE TRIGGER serial_pack_memberships_guard');
+      await tx.query('ALTER TABLE electronics_serial_pack_events DISABLE TRIGGER serial_pack_events_immutable');
+      await tx.query("DELETE FROM electronics_serial_pack_events WHERE shop_id=$1 AND id=$2",[shop,currentPack.id]);
+      await tx.query('ALTER TABLE electronics_serial_pack_events ENABLE TRIGGER serial_pack_events_immutable');
+     });
+     const historical='/inventory-locations/'+destination+'/historical-serial-release';
+     const found=await get(historical+'?serialNumber='+encodeURIComponent(originalMember.serial_number));assert.equal(found.statusCode,200,found.body);
+     const c=found.json().units[0];assert.equal(c.unitId,ids[0]);assert.equal(c.inspectionEventId,released.json().eventId);
+     const payload={unitId:c.unitId,productId:c.productId,sourceLocationId:c.sourceLocationId,priorEventId:c.priorEventId,inspectionEventId:c.inspectionEventId,serialNumber:c.serialNumber,inspectionEvidence:'Actual current physical serial and original historical release independently reviewed',confirmed:true};
+     const cashier=await fastify!.inject({method:'POST',url:'/api/shops/'+shop+historical,headers:{cookie:'ozzyl_session='+cashierToken,'x-ozzyl-client':'1','idempotency-key':key()},payload});
+     assert.equal(cashier.statusCode,403,cashier.body);
+     for(const bad of [{...payload,serialNumber:'WRONG-SERIAL'},{...payload,priorEventId:randomUUID()},{...payload,inspectionEventId:randomUUID()},{...payload,confirmed:false}]){
+      const denied=await post(historical,bad);assert.ok(denied.statusCode>=400&&denied.statusCode<500,denied.body);
+     }
+     await assert.rejects(scope(app,tx=>tx.query('UPDATE electronics_serial_pack_memberships SET location_id=$3 WHERE shop_id=$1 AND unit_id=$2',[shop,c.unitId,destination])));
+     assert.deepEqual(await balances(),priorBalances);
+     const idem=key(),pair=await Promise.all([post(historical,payload,idem),post(historical,payload,idem)]);
+     for(const result of pair)assert.equal(result.statusCode,200,result.body);
+     assert.deepEqual(pair.map(x=>x.json().replayed).sort(),[false,true]);assert.equal(pair[0].json().eventId,pair[1].json().eventId);
+     assert.equal(pair[0].json().stockChanged,false);assert.equal(pair[0].json().moneyPosted,false);
+     assert.equal((await post(historical,{...payload,inspectionEvidence:'Different request under original key'},idem)).statusCode,409);
+     assert.equal((await post(historical,payload)).statusCode,409);
+     assert.equal((await get(historical+'?serialNumber='+encodeURIComponent(c.serialNumber))).json().units.length,0);
+     assert.deepEqual(await balances(),priorBalances);
+     assert.deepEqual(await ledgerFacts(),originalLedgers);
+     console.log('AGENT_B_HISTORICAL_RELEASE_RECONCILIATION_PASS: original physical release and exact stock evidence retained, one metadata correction and replay');
+    }
     const checkReleased=async(loc:string)=>{
       const row=(await exact()).find(u=>u.id===ids[0]);assert.equal(row.location_id,loc);assert.equal(row.custody_location_id,loc);assert.equal(row.origin_location_id,location);
     };
     await checkReleased(destination);
-    const receiptProof=await scope(admin,async tx=>(await tx.query("SELECT count(*)::int n FROM electronics_serial_pack_events e JOIN electronics_serial_events se ON se.shop_id=e.shop_id AND se.id=e.inspection_event_id WHERE e.shop_id=$1 AND e.kind='QUARANTINE_RELEASE' AND e.affected_unit_ids=ARRAY[$2::uuid] AND se.event_type='QUARANTINE_RELEASED'",[shop,ids[0]])).rows[0].n);assert.equal(receiptProof,1);
+    const receiptProof=await scope(admin,async tx=>(await tx.query("SELECT count(*)::int n FROM electronics_serial_pack_events e JOIN electronics_serial_events se ON se.shop_id=e.shop_id AND se.id=e.inspection_event_id WHERE e.shop_id=$1 AND e.kind IN ('QUARANTINE_RELEASE','HISTORICAL_RELEASE_RECONCILED') AND e.affected_unit_ids=ARRAY[$2::uuid] AND se.event_type='QUARANTINE_RELEASED'",[shop,ids[0]])).rows[0].n);assert.equal(receiptProof,1);
     for(const [from,to] of [[destination,location],[location,destination]]){
       const re=await start(from,to,1);
       const sent=await post(re.path+'/dispatch',{expectedRevision:2,lines:[{lineId:re.line,dispatchBase:1,dispatchSerialIds:[ids[0]]}]});assert.equal(sent.statusCode,200,sent.body);
