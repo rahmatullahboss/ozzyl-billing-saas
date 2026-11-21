@@ -553,6 +553,28 @@ try{
               assert.equal((await actApi(witness,'/inventory-transfers/'+lost.transferId+'/receipts',body)).statusCode,403);
               assert.equal(ok(await actApi(owner,'/inventory-transfers/'+lost.transferId+'/receipts',body)).status,'RECEIVED');
             }
+            if(process.env.AGENT_D_HISTORICAL_CUSTOMER_RETURN_QA==='YES'){
+              assert.equal(process.env.AGENT_D_HISTORICAL_COUNT_LOSS_QA,'YES');
+              await admin.query(await readFile(new URL('../sql/candidates/g16_historical_customer_return_proof_read_UNNUMBERED.sql',import.meta.url),'utf8'));
+              const today=new Date(Date.now()+6*3600000).toISOString().slice(0,10);
+              const make=async(paid:number)=>{
+                const o=ok(await actApi(owner,'/orders',{sourceLocationId:to,customer:{name:'Synthetic return QA',phone:'01712345678'},
+                  lines:[{description:'Clean PCS',quantity:'2',unitPriceMinor:100,productId:cleanProduct,requiresDelivery:true}],
+                  handoverMethod:'PICKUP_LATER',expectedDeliveryOn:today,initialPayments:paid?[{amountMinor:paid,method:'MANUAL_BANK',receivedOn:today,branchId:destinationBranch}]:[]}));
+                ok(await actApi(owner,'/orders/'+o.order.invoiceId+'/handovers',{items:[{invoiceLineId:o.order.lineItems[0].id,quantity:'1'}],handedOverOn:today}));
+                return {id:o.order.invoiceId,line:o.order.lineItems[0].id};
+              };
+              const full=await make(100);
+              const f=ok(await actApi(owner,'/orders/'+full.id+'/returns',{scope:'FULL_RETURN',confirmed:true,reason:'Synthetic original full return',expectedCreditMinor:200,refundAmountMinor:100,method:'MANUAL_BANK',branchId:destinationBranch,returnLocationId:to,
+                receivedItems:[{invoiceLineId:full.line,quantity:'1',inspected:true}]}));
+              assert.ok(f.refundId);assert.equal(f.physicalRestockedPieces,1);
+              const partial=await make(0);
+              const base={scope:'PARTIAL_ITEMS',confirmed:true,reason:'Synthetic original partial return',expectedCreditBeforeMinor:0,expectedCreditMinor:100,refundAmountMinor:0,returnLocationId:to};
+              ok(await actApi(owner,'/orders/'+partial.id+'/returns',{...base,items:[{invoiceLineId:partial.line,quantity:'1',receivedQuantity:'1',inspected:true,restockable:true}]}));
+              const final=ok(await actApi(owner,'/orders/'+partial.id+'/returns',{...base,expectedCreditBeforeMinor:100,items:[{invoiceLineId:partial.line,quantity:'1',receivedQuantity:'0',inspected:false,restockable:false}]}));
+              assert.equal(final.status,'REFUNDED');assert.equal(final.allReturned,true);
+              console.log('PASS original paid full and repeated terminal partial customer return posting');
+            }
             const before=await snapshot();
             const locs=(await admin.query(`SELECT l.id AS "locationId",l.kind,s.physical_base::int AS "countedPhysicalBase"
               FROM location_stock s JOIN inventory_locations l ON l.shop_id=s.shop_id AND l.id=s.location_id
@@ -579,6 +601,15 @@ try{
               assert.equal(denied.statusCode,409,denied.body);
               assert.match(denied.body,/G16_OPENING_HISTORICAL_QUARANTINE_HOLD/);
             }finally{await admin.query('UPDATE location_stock_events SET actor_user_id=$3 WHERE shop_id=$1 AND id=$2',[cleanShop,e.id,e.actor_user_id]);}
+            if(process.env.AGENT_D_HISTORICAL_CUSTOMER_RETURN_QA==='YES'){
+              const ret=(await admin.query("SELECT id,actor_user_id FROM location_stock_events WHERE shop_id=$1 AND source_kind='RETURN' AND source_id IN(SELECT id FROM stock_movements WHERE shop_id=$1 AND kind='RETURN') ORDER BY id LIMIT 1",[cleanShop])).rows[0];
+              await admin.query('UPDATE location_stock_events SET actor_user_id=$3 WHERE shop_id=$1 AND id=$2',[cleanShop,ret.id,witness]);
+              try{
+                const denied=await actApi(owner,'/inventory-cutover/activate',staged);
+                assert.equal(denied.statusCode,409,denied.body);
+                assert.match(denied.body,/G16_OPENING_HISTORICAL_CUSTOMER_RETURN_HOLD/);
+              }finally{await admin.query('UPDATE location_stock_events SET actor_user_id=$3 WHERE shop_id=$1 AND id=$2',[cleanShop,ret.id,ret.actor_user_id]);}
+            }
             const idem=key();
             assert.equal(ok(await actApi(owner,'/inventory-cutover/activate',staged,idem)).mode,'ACTIVE');
             assert.equal(ok(await actApi(owner,'/inventory-cutover/activate',staged,idem)).replayed,true);
