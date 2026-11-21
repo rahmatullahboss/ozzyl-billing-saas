@@ -12,6 +12,7 @@ import {g16RequestTransferTx,g16ApproveTransferTx,g16DispatchTransferTx,
   g16ReceiveTransferTx,g16ReceiveReturnAtOriginTx,g16CancelTransferTx,g16ReconcileShortageTx,g16TransferDetailTx,g16TransfersTx}
   from './g16-transfers.js';
 import {g16BranchSummaryTx} from './g16-reports.js';
+import {validateFinancePeriod} from './g16-finance-period.js';
 import {g16StockReconciliationTx} from './g16-stock-reconciliation.js';
 import {g16PrincipalTx,g16BranchTx} from './g16-common.js';
 import {g16RecordOpeningCountTx,g16WitnessOpeningCountTx,g16OpeningPreviewTx}
@@ -212,7 +213,9 @@ export function registerG16BranchRoutes(app:FastifyInstance):void{
   });
   app.get('/api/shops/:shopId/reports/branch-summary',async request=>{
     const {shopId:id}=shopId.parse(request.params),p=await principal(request,id);
-    const {branchId:branch}=z.object({branchId:uuid}).parse(request.query);
-    return scopedTx(id,tx=>g16BranchSummaryTx(tx,p,branch),{isolation:'REPEATABLE READ'});
+    const {branchId:branch,from,to}=z.object({branchId:uuid,from:z.string().optional(),to:z.string().optional()}).parse(request.query);
+    if((from===undefined)!==(to===undefined))throw new HttpError(422,'G16_FIN_INVALID_DATE_RANGE','Start and end date required');
+    const period=from!==undefined&&to!==undefined?validateFinancePeriod(from,to):undefined;
+    return scopedTx(id,tx=>g16BranchSummaryTx(tx,p,branch,period),{isolation:'REPEATABLE READ'});
   });
 }
