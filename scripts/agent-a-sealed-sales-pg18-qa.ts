@@ -266,5 +266,31 @@ try{
   const audit=await scope(app,tx=>tx.query("SELECT event_type,count(*)::int n FROM electronics_serial_events WHERE shop_id=$1 AND order_partial_return_id=$2 GROUP BY event_type",[shop,returned.json().returnId]));
   assert.deepEqual(audit.rows,[{event_type:'RELEASED',n:2}]);
  });
+ await pass('original immediate Carton + Box + loose refund restores exact SALE evidence only once',async()=>{
+  const id=await scope(app,async tx=>(await tx.query("SELECT i.id FROM invoices i JOIN invoice_lines l ON l.shop_id=i.shop_id AND l.invoice_id=i.id JOIN electronics_serial_pack_invoice_groups g ON g.shop_id=l.shop_id AND g.invoice_line_id=l.id WHERE i.shop_id=$1 AND NOT i.tracked_order AND g.kind='CARTON' AND i.status='POSTED'",[shop])).rows[0].id);
+  const receipt=(await get('/bills/'+id+'/receipt')).json();
+  const items=await scope(app,async tx=>(await tx.query("SELECT l.id, l.source_location_id, g.container_id FROM invoice_lines l LEFT JOIN electronics_serial_pack_invoice_groups g ON g.shop_id=l.shop_id AND g.invoice_line_id=l.id WHERE l.shop_id=$1 AND l.invoice_id=$2 ORDER BY l.line_no",[shop,id])).rows.map(l=>({invoiceLineId:l.id,returnLocationId:l.source_location_id,inspected:true,...(l.container_id?{physicalPackIds:[l.container_id],intactSealsInspected:true}:{serialNumbers:[serials[12]]})})));
+  const context=await get('/bills/'+id+'/refund-context');assert.equal(context.statusCode,200,context.body);assert.equal(context.json().active,true);assert.equal(context.json().eligible,true);
+  assert.deepEqual(context.json().lines.map((l:any)=>[l.packCount,l.serialCount,l.sourceLocationId]),[[1,4,location],[1,2,location],[0,1,location]]);
+  for(const item of items.filter(x=>x.physicalPackIds)){
+    const picker=await options('invoiceLineId='+item.invoiceLineId+'&state=DELIVERED');assert.equal(picker.statusCode,200,picker.body);
+    assert.deepEqual(picker.json().units.map((u:any)=>u.id),item.physicalPackIds);
+  }
+  const payload={confirmed:true,reason:'Synthetic exact original immediate return',method:'MANUAL_BANK',expectedAmountMinor:700,branchId:branch,receivedItems:items};
+  const path='/bills/'+id+'/refund',before=await facts();
+  for(const badItems of [items.slice(1),[{...items[0],physicalPackIds:[boxes[1]]},...items.slice(1)],[{...items[0],intactSealsInspected:undefined},...items.slice(1)],[...items.slice(0,2),{...items[2],serialNumbers:[serials[10]]}]]) {
+   const bad=await post(path,{...payload,receivedItems:badItems},randomUUID());assert.equal(bad.statusCode,409,bad.body);assert.deepEqual(await facts(),before);
+  }
+  const idem=randomUUID(),pair=await Promise.all([post(path,payload,idem),post(path,payload,idem)]);assert.deepEqual(pair.map(r=>r.statusCode).sort(),[200,201],pair.map(r=>r.body).join(' / '));
+  const refund=pair[0].json();assert.equal(refund.invoiceId,id);assert.equal(refund.amountMinor,700);
+  const after=await facts();assert.equal(after.physical,before.physical+7);assert.equal(after.available,before.available+7);assert.equal(after.reserved,before.reserved);
+  const proof=await scope(app,tx=>tx.query("SELECT count(*)::int n,sum(m.delta_pieces)::int pieces,sum(cardinality(q.serial_unit_ids))::int serials FROM g16_immediate_refund_lines q JOIN stock_movements m ON m.shop_id=q.shop_id AND m.id=q.reversal_movement_id JOIN stock_movements original ON original.shop_id=m.shop_id AND original.id=m.reverses_id WHERE q.shop_id=$1 AND q.refund_id=$2 AND m.kind='REFUND' AND original.kind='SALE' AND m.delta_pieces=-original.delta_pieces",[shop,refund.id]));
+  assert.deepEqual(proof.rows,[{n:3,pieces:7,serials:7}]);
+  assert.equal((await post(path,payload,randomUUID())).statusCode,409);
+  assert.deepEqual((await get('/bills/'+id+'/receipt')).json().lines,receipt.lines);
+  await assert.rejects(scope(app,tx=>tx.query("DELETE FROM g16_immediate_refund_lines WHERE shop_id=$1 AND refund_id=$2",[shop,refund.id])),/permission denied/);
+  const opened=await post('/products/'+product+'/physical-packs/operations',{kind:'OPEN_CARTON',containerId:carton,locationId:location,reason:'Inspect original intact returned carton'});assert.equal(opened.statusCode,201,opened.body);
+  assert.deepEqual(await facts(),after);
+ });
  console.log('AGENT_A_SEALED_SUMMARY '+passed+'/'+passed+' PASS');
 }finally{if(fastify)await fastify.close();await admin.end();await app.end();const {endG16Pool}=await import('../src/branch/g16-db.js');await endG16Pool();}
