@@ -309,7 +309,7 @@ export async function g16ReceiveTransferTx(tx:G16Tx,principal:G16Principal,key:s
       const quarantineId=body.quarantineLocationId;
       if(!quarantineId)g16Fail('G16_QUARANTINE_LOCATION_REQUIRED',422);
       quarantine=await g16LocationTx(tx,principal,quarantineId as string,'TRANSFER_RECEIVE');
-      if(quarantine.kind!=='QUARANTINE'||quarantine.id===source.id||quarantine.id===dest.id)
+      if(quarantine.kind!=='QUARANTINE'||quarantine.id===source.id||quarantine.id===dest.id||quarantine.branch_id!==dest.branch_id)
         g16Fail('G16_INVALID_QUARANTINE_LOCATION');
     }
     const ids=body.lines.map(x=>lines.find(l=>l.id===x.lineId)!.product_id);
@@ -534,4 +534,123 @@ export async function g16TransfersTx(tx:G16Tx,principal:G16Principal){
     GROUP BY t.id,src.code,dst.code ORDER BY t.requested_at DESC LIMIT 100`,
     [principal.actor.shopId,principal.actor.id,principal.actor.role]);
   return {transfers:r.rows};
+}
+
+/** Ordinary PCS quarantine only; no global stock or money posting. */
+export async function g16PcsQuarantineTx(tx:G16Tx,p:G16Principal,key:string,body:{
+  productId:string;sourceLocationId:string;destinationLocationId:string;
+  action:'HOLD_DAMAGE'|'HOLD_EXPIRY'|'HOLD_INSPECTION'|'RELEASE';quantityBase:number;
+  sourceRevision:number;destinationRevision:number;originHoldId?:string;originTransferEventId?:string;inspectionEvidence:string
+}){
+  await g16PrincipalTx(tx,p,true);
+  const shop=p.actor.shopId;
+  await g16AuthorityTx(tx,shop,'ACTIVE');
+  if(!(await tx.query("SELECT to_regclass('public.g16_pcs_quarantine_events') IS NOT NULL AS ready")).rows[0]?.ready)
+    g16Fail('G16_QUARANTINE_NOT_ADMITTED',403);
+  return g16Once(tx,p,'G16_PCS_QUARANTINE',key,body,async()=>{
+    const source=await g16LocationTx(tx,p,body.sourceLocationId,'ADMIN');
+    const dest=await g16LocationTx(tx,p,body.destinationLocationId,'ADMIN');
+    const release=body.action==='RELEASE';
+    if(source.id===dest.id||source.branch_id!==dest.branch_id||
+      (release?(source.kind!=='QUARANTINE'||dest.kind==='QUARANTINE'):(source.kind==='QUARANTINE'||dest.kind!=='QUARANTINE')))
+      g16Fail('G16_QUARANTINE_ROUTE_INVALID');
+    const qty=BigInt(positiveBase(body.quantityBase));
+    await productLocks(tx,shop,[body.productId]);
+    const eligible=await tx.query<{allowed:boolean}>(`SELECT p.unit_code='PCS'
+      AND NOT EXISTS(SELECT 1 FROM electronics_product_profiles WHERE shop_id=p.shop_id AND product_id=p.id AND serial_tracking_enabled)
+      AND NOT EXISTS(SELECT 1 FROM electronics_serial_units WHERE shop_id=p.shop_id AND product_id=p.id)
+      AND NOT EXISTS(SELECT 1 FROM catalog_product_variants WHERE shop_id=p.shop_id AND product_id=p.id)
+      AND NOT EXISTS(SELECT 1 FROM pharmacy_product_controls WHERE shop_id=p.shop_id AND product_id=p.id)
+      AND NOT EXISTS(SELECT 1 FROM product_pack_allocations WHERE shop_id=p.shop_id AND product_id=p.id)
+      AND NOT EXISTS(SELECT 1 FROM product_selling_units WHERE shop_id=p.shop_id AND product_id=p.id AND base_units_per_unit<>1)
+      AND NOT EXISTS(SELECT 1 FROM product_bundle_components WHERE shop_id=p.shop_id AND product_id=p.id)
+      AS allowed FROM catalog_products p WHERE p.shop_id=$1 AND p.id=$2`,[shop,body.productId]);
+    if(eligible.rows[0]?.allowed!==true)g16Fail('G16_QUARANTINE_SPECIAL_CUSTODY_REQUIRED');
+    await locationLocks(tx,shop,[{productId:body.productId,locationId:source.id,allowOpening:false},
+      {productId:body.productId,locationId:dest.id,allowOpening:true}]);
+    const rows=await tx.query<{location_id:string;physical_base:string;reserved_base:string;revision:string}>(`
+      SELECT location_id,physical_base::text,reserved_base::text,revision::text FROM location_stock
+      WHERE shop_id=$1 AND product_id=$2 AND location_id=ANY($3::uuid[])`,[shop,body.productId,[source.id,dest.id]]);
+    const a=rows.rows.find(x=>x.location_id===source.id)!,b=rows.rows.find(x=>x.location_id===dest.id)!;
+    if(Number(a.revision)!==body.sourceRevision||Number(b.revision)!==body.destinationRevision)
+      g16Fail('G16_QUARANTINE_STALE_REVISION');
+    if(BigInt(a.physical_base)-BigInt(a.reserved_base)<qty||BigInt(b.physical_base)+qty>1000000000n||
+       (release?BigInt(a.reserved_base)!==0n:BigInt(b.reserved_base)!==0n))
+      g16Fail('G16_QUARANTINE_STOCK_INSUFFICIENT');
+    if(release&&Boolean(body.originHoldId)===Boolean(body.originTransferEventId))
+      g16Fail('G16_QUARANTINE_EXACT_ORIGIN_REQUIRED');
+    if(release&&body.originTransferEventId){
+      const origin=await tx.query<{remaining:string}>(`SELECT
+        (e.delta_physical_base-COALESCE((SELECT sum(r.quantity_base) FROM g16_pcs_quarantine_events r
+          WHERE r.shop_id=e.shop_id AND r.product_id=e.product_id AND r.origin_transfer_event_id=t.id),0))::text AS remaining
+        FROM location_stock_events e JOIN branch_transfer_events t ON t.shop_id=e.shop_id AND t.id=e.source_id
+        JOIN branch_transfers h ON h.shop_id=t.shop_id AND h.id=t.transfer_id
+        WHERE e.shop_id=$1 AND t.id=$2 AND e.product_id=$3 AND e.location_id=$4 AND h.destination_location_id=$5
+          AND t.action='RECEIVE' AND e.source_kind='TRANSFER_QUARANTINE' AND e.delta_physical_base>0
+          AND e.delta_reserved_base=0 AND e.actor_user_id=t.actor_user_id AND t.event_detail->>'quarantineLocationId'=e.location_id::text`,
+        [shop,body.originTransferEventId,body.productId,source.id,dest.id]);
+      if(!origin.rows[0]||BigInt(origin.rows[0].remaining)<qty)g16Fail('G16_QUARANTINE_ORIGIN_OR_QUANTITY_INVALID');
+    }else if(release){
+      // Release only a specific previous hold; never release expired or unknown custody.
+      const origin=await tx.query<{remaining:string;action:string}>(`SELECT h.action,
+        (h.quantity_base-COALESCE((SELECT sum(r.quantity_base) FROM g16_pcs_quarantine_events r
+          WHERE r.shop_id=h.shop_id AND r.origin_hold_id=h.id AND r.action='RELEASE'),0))::text AS remaining
+        FROM g16_pcs_quarantine_events h
+        WHERE h.shop_id=$1 AND h.id=$2 AND h.product_id=$3 AND h.destination_location_id=$4
+        AND h.source_location_id=$5 AND h.action IN('HOLD_DAMAGE','HOLD_INSPECTION')
+        AND EXISTS(SELECT 1 FROM location_stock_events e WHERE e.shop_id=h.shop_id AND e.source_id=h.id
+          AND e.source_kind='ADJUST' AND e.location_id=h.destination_location_id AND e.product_id=h.product_id
+          AND e.delta_physical_base=h.quantity_base AND e.delta_reserved_base=0)
+        AND EXISTS(SELECT 1 FROM location_stock_events e WHERE e.shop_id=h.shop_id AND e.source_id=h.id
+          AND e.source_kind='ADJUST' AND e.location_id=h.source_location_id AND e.product_id=h.product_id
+          AND e.delta_physical_base=-h.quantity_base AND e.delta_reserved_base=0)`,
+        [shop,body.originHoldId??null,body.productId,source.id,dest.id]);
+      if(!origin.rows[0]||BigInt(origin.rows[0].remaining)<qty)g16Fail('G16_QUARANTINE_ORIGIN_OR_QUANTITY_INVALID');
+    }else if(body.originHoldId||body.originTransferEventId)g16Fail('G16_QUARANTINE_ORIGIN_NOT_ALLOWED');
+    const saved=await tx.query<{id:string}>(`INSERT INTO g16_pcs_quarantine_events(
+      shop_id,product_id,source_location_id,destination_location_id,action,quantity_base,origin_hold_id,origin_transfer_event_id,actor_user_id,inspection_evidence)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
+      [shop,body.productId,source.id,dest.id,body.action,qty.toString(),body.originHoldId??null,body.originTransferEventId??null,p.actor.id,body.inspectionEvidence]);
+    const eventId=saved.rows[0].id;
+    for(const [locationId,physicalDelta] of [[source.id,-qty],[dest.id,qty]] as const)
+      await postG16LocationMovementTx(tx,{shopId:shop,locationId,productId:body.productId,actorId:p.actor.id,
+        sourceKind:'ADJUST',sourceId:eventId,physicalDelta,reservedDelta:0n});
+    await assertShopConservationTx(tx,shop,body.productId);
+    await g16Audit(tx,p,'G16_PCS_QUARANTINE_'+body.action,eventId,body);
+    return {eventId,action:body.action,quantityBase:body.quantityBase};
+  });
+}
+export async function g16PcsQuarantineHistoryTx(tx:G16Tx,p:G16Principal){
+  await g16PrincipalTx(tx,p,true);
+  if(!(await tx.query("SELECT to_regclass('public.g16_pcs_quarantine_events') IS NOT NULL AS ready")).rows[0]?.ready)
+    return {available:false,events:[],transferHolds:[]};
+  const r=await tx.query(`SELECT e.id,e.product_id AS "productId",e.source_location_id AS "sourceLocationId",
+    e.destination_location_id AS "destinationLocationId",e.action,e.quantity_base::text AS "quantityBase",
+    e.origin_hold_id AS "originHoldId",e.origin_transfer_event_id AS "originTransferEventId",e.inspection_evidence AS "inspectionEvidence",e.recorded_at AS "recordedAt",
+    (e.quantity_base-COALESCE((SELECT sum(x.quantity_base) FROM g16_pcs_quarantine_events x
+      WHERE x.shop_id=e.shop_id AND x.origin_hold_id=e.id),0))::text AS "remainingBase"
+    FROM g16_pcs_quarantine_events e WHERE e.shop_id=$1 ORDER BY e.recorded_at DESC,e.id LIMIT 200`,[p.actor.shopId]);
+  const transferHolds=await tx.query(`SELECT t.id,e.product_id AS "productId",
+    h.destination_location_id AS "sourceLocationId",e.location_id AS "destinationLocationId",
+    'TRANSFER_HOLD' AS action,e.delta_physical_base::text AS "quantityBase",
+    (e.delta_physical_base-COALESCE((SELECT sum(r.quantity_base) FROM g16_pcs_quarantine_events r
+      WHERE r.shop_id=e.shop_id AND r.product_id=e.product_id AND r.origin_transfer_event_id=t.id),0))::text AS "remainingBase",
+    t.created_at AS "recordedAt",t.event_detail->>'inspectionEvidence' AS "inspectionEvidence"
+    FROM location_stock_events e JOIN branch_transfer_events t ON t.shop_id=e.shop_id AND t.id=e.source_id
+    JOIN branch_transfers h ON h.shop_id=t.shop_id AND h.id=t.transfer_id
+    JOIN inventory_locations l ON l.shop_id=e.shop_id AND l.id=e.location_id
+    JOIN inventory_locations d ON d.shop_id=h.shop_id AND d.id=h.destination_location_id
+    JOIN catalog_products p ON p.shop_id=e.shop_id AND p.id=e.product_id
+    WHERE e.shop_id=$1 AND t.action='RECEIVE' AND e.source_kind='TRANSFER_QUARANTINE' AND e.delta_physical_base>0
+      AND t.event_detail->>'quarantineLocationId'=e.location_id::text AND e.actor_user_id=t.actor_user_id AND e.delta_reserved_base=0
+      AND l.branch_id IS NOT DISTINCT FROM d.branch_id AND p.unit_code='PCS'
+      AND NOT EXISTS(SELECT 1 FROM electronics_product_profiles WHERE shop_id=p.shop_id AND product_id=p.id AND serial_tracking_enabled)
+      AND NOT EXISTS(SELECT 1 FROM electronics_serial_units WHERE shop_id=p.shop_id AND product_id=p.id)
+      AND NOT EXISTS(SELECT 1 FROM pharmacy_product_controls WHERE shop_id=p.shop_id AND product_id=p.id)
+      AND NOT EXISTS(SELECT 1 FROM product_pack_allocations WHERE shop_id=p.shop_id AND product_id=p.id)
+      AND NOT EXISTS(SELECT 1 FROM catalog_product_variants WHERE shop_id=p.shop_id AND product_id=p.id)
+      AND NOT EXISTS(SELECT 1 FROM product_selling_units WHERE shop_id=p.shop_id AND product_id=p.id AND base_units_per_unit<>1)
+      AND NOT EXISTS(SELECT 1 FROM product_bundle_components WHERE shop_id=p.shop_id AND product_id=p.id)
+    ORDER BY t.created_at DESC,t.id,e.product_id LIMIT 200`,[p.actor.shopId]);
+  return {available:true,events:r.rows,transferHolds:transferHolds.rows};
 }

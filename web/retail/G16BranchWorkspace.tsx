@@ -1,5 +1,6 @@
 import React,{useEffect,useState,useCallback} from 'react';
 import './g16-branch-workspace.css';
+import {G16PcsQuarantine} from './G16PcsQuarantine.js';
 import {G16StockReconciliation} from './G16StockReconciliation.js';
 
 type Branch={id:string;code:string;name:string;active:boolean;revision:string};
@@ -13,7 +14,7 @@ type SerialLane='dispatch'|'accepted'|'quarantine'|'lost'|'returned'|'reverse';
 type Line={id:string;productId:string;unitCode:string;progress:Progress;
   serialOptions?:{tracked:boolean;dispatch:SerialOption[];forward:SerialOption[];reverse:SerialOption[]};
   inTransitBase:number;forwardInTransitBase?:number;returnInTransitBase?:number};
-type TransferDetail={transfer:{id:string;status:string;revision:string;reason:string};
+type TransferDetail={transfer:{id:string;status:string;revision:string;reason:string;destination_location_id?:string};
   lines:Line[];events:{id:string;action:string;createdAt:string;detail:unknown}[]};
 type Stock={productId:string;productName:string;physicalBase:string;reservedBase:string;availableBase:string};
 type BranchReport={
@@ -305,7 +306,7 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
           </tbody></table></div>
           <label>কোয়ারেন্টাইন লোকেশন<select value={quarantineLocation}
             onChange={e=>setQuarantineLocation(e.target.value)}>
-            <option value="">প্রযোজ্য নয়</option>{locations.filter(l=>l.kind==='QUARANTINE').map(l=>
+            <option value="">প্রযোজ্য নয়</option>{locations.filter(l=>l.active&&l.kind==='QUARANTINE'&&l.branchId===locations.find(d=>d.id===detail.transfer.destination_location_id)?.branchId).map(l=>
               <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>
           <label>পরিদর্শন / ক্ষতি প্রমাণ<input value={inspection} onChange={e=>setInspection(e.target.value)}
             placeholder="অনুমোদিত physical inspection evidence"/></label>
@@ -353,6 +354,8 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
           <li key={e.id}>{e.action} · {new Date(e.createdAt).toLocaleString('bn-BD')}</li>)}</ol></details>
       </div>}
     </section>
+    {owner&&<G16PcsQuarantine key={'quarantine:'+shopId} shopId={shopId} products={products}
+      locations={locations} active={report?.authority.mode==='ACTIVE'} onChanged={refresh}/>}
     {owner&&<G16StockReconciliation key={shopId} products={products}
       load={id=>requestJson(shopId,'/inventory-reconciliation/'+encodeURIComponent(id))}/>}
     {report&&<section className="g16-panel">
