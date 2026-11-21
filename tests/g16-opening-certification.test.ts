@@ -45,6 +45,7 @@ function fixture(override:{missingWitness?:boolean;revoked?:boolean;wrongLedger?
   const tx={async query(sql:string,params:unknown[]=[]){
     logs.push(sql);
     if(sql.includes('AS occupied,'))return {rows:[{occupied:!!override.originalReservation,transfers:!!override.historicalTransfer}],rowCount:1};
+    if(sql.includes('FROM branch_transfers WHERE shop_id=$1 ORDER BY')||sql.includes('FROM branch_transfer_lines WHERE shop_id=$1 ORDER BY')||sql.includes('FROM branch_transfer_events WHERE shop_id=$1 ORDER BY')||sql.includes("FROM location_stock_events WHERE shop_id=$1 AND source_kind IN"))return {rows:[],rowCount:0};
     if(sql.includes('FROM location_stock WHERE shop_id=$1 ORDER BY'))return {rows:[{
       product_id:product,location_id:loc,physical_base:override.historicalLocationDrift?'9':'10',reserved_base:'2',revision:'3'}],rowCount:1};
     if(sql.includes('FROM line_location_reservations WHERE shop_id=$1 ORDER BY'))return {rows:[{
@@ -159,7 +160,7 @@ test('Opening proof rejects a missing location count',async()=>{
     /G16_INCOMPLETE_OPENING_PROVENANCE/);
 });
 
-test('Historical adoption rejects any prior transfer pending separate source certification',async()=>{
+test('Historical adoption rejects prior transfers without exact source evidence',async()=>{
   const {tx}=fixture({originalReservation:{},historicalTransfer:true});
   await assert.rejects(()=>g16CertifiedOpeningProofTx(tx,shop,1,reservedEvidence),/G16_OPENING_HISTORICAL_TRANSFER_HOLD/);
 });

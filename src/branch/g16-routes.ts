@@ -186,7 +186,7 @@ export function registerG16BranchRoutes(app:FastifyInstance):void{
   app.post('/api/shops/:shopId/inventory-quarantine',async request=>{
     const {shopId:id}=shopId.parse(request.params),p=await principal(request,id);
     const body=z.strictObject({productId:uuid,sourceLocationId:uuid,destinationLocationId:uuid,
-      action:z.enum(['HOLD_DAMAGE','HOLD_EXPIRY','HOLD_INSPECTION','RELEASE']),quantityBase:base,
+      action:z.enum(['HOLD_DAMAGE','HOLD_EXPIRY','HOLD_INSPECTION','RELEASE','DISPOSE']),quantityBase:base,
       sourceRevision:revision,destinationRevision:revision,originHoldId:uuid.optional(),originTransferEventId:uuid.optional(),
       inspectionEvidence:z.string().trim().min(12).max(1000)}).parse(request.body);
     return scopedG16Tx(id,tx=>g16PcsQuarantineTx(tx,p,validKey(request.headers['idempotency-key']),body));
