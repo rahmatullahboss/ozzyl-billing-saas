@@ -21,7 +21,7 @@ export type TrackedPartialItem={
   invoiceLineId:string;quantity:string;receivedQuantity:string;
   inspected:boolean;restockable:boolean;
   originalSaleMovementId?:string;
-  serialNumbers?:string[];releaseSerialNumbers?:string[];
+  serialNumbers?:string[];releaseSerialNumbers?:string[];physicalPackIds?:string[];releasePhysicalPackIds?:string[];intactSealsInspected?:true;
 };
 export type TrackedPartialReturnInput={
   confirmed:true;scope:'PARTIAL_ITEMS';reason:string;
