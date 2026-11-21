@@ -99,11 +99,11 @@ try{
     FROM electronics_serial_units u JOIN electronics_serial_pack_memberships m ON m.shop_id=u.shop_id AND m.unit_id=u.id WHERE u.shop_id=$1 ORDER BY u.serial_number`,[shop])).rows);
    const ids=(await exact()).filter(u=>serials.slice(0,4).includes(u.serial_number)).map(u=>u.id);
    assert.equal(ids.length,4);
-   async function start(src:string,dst:string,qty=4){
-    const request=await fastify!.inject({method:'POST',url:'/api/shops/'+shop+'/inventory-transfers',headers:{cookie:'ozzyl_session='+cashierToken,'x-ozzyl-client':'1','idempotency-key':key()},payload:{sourceLocationId:src,destinationLocationId:dst,reason:'Intact sealed carton QA',lines:[{productId:product,requestedBase:qty}]}});
+   async function start(src:string,dst:string,quantity=4){
+    const request=await fastify!.inject({method:'POST',url:'/api/shops/'+shop+'/inventory-transfers',headers:{cookie:'ozzyl_session='+cashierToken,'x-ozzyl-client':'1','idempotency-key':key()},payload:{sourceLocationId:src,destinationLocationId:dst,reason:'Intact sealed carton QA',lines:[{productId:product,requestedBase:quantity}]}});
     assert.equal(request.statusCode,200,request.body);const path='/inventory-transfers/'+request.json().transferId;
     const d=await get(path);assert.equal(d.statusCode,200,d.body);const line=d.json().lines[0].id;
-    const a=await post(path+'/approve',{expectedRevision:1,lines:[{lineId:line,approvedBase:qty}]});assert.equal(a.statusCode,200,a.body);
+    const a=await post(path+'/approve',{expectedRevision:1,lines:[{lineId:line,approvedBase:quantity}]});assert.equal(a.statusCode,200,a.body);
     return {path,line};
    }
    const balances=async()=>scope(admin,async tx=>(await tx.query(`SELECT (SELECT stock_on_hand::int FROM catalog_products WHERE shop_id=$1 AND id=$2) global,
@@ -228,6 +228,23 @@ try{
     assert.deepEqual((await get(base+'/quarantined-packs')).json().packs,[]);
     const looseOptions=(await get(base+'/quarantined-serials')).json().units;assert.deepEqual(looseOptions.map((u:any)=>u.id).sort(),ids.slice().sort());
     const released=await post(base+'/release-serial',release);assert.equal(released.statusCode,200,released.body);assert.equal(released.json().globalStockChanged,false);
+    const checkReleased=async(loc:string)=>{
+      const row=(await exact()).find(u=>u.id===ids[0]);assert.equal(row.location_id,loc);assert.equal(row.custody_location_id,loc);assert.equal(row.origin_location_id,location);
+    };
+    await checkReleased(destination);
+    const receiptProof=await scope(admin,async tx=>(await tx.query("SELECT count(*)::int n FROM electronics_serial_pack_events e JOIN electronics_serial_events se ON se.shop_id=e.shop_id AND se.id=e.inspection_event_id WHERE e.shop_id=$1 AND e.kind='QUARANTINE_RELEASE' AND e.affected_unit_ids=ARRAY[$2::uuid] AND se.event_type='QUARANTINE_RELEASED'",[shop,ids[0]])).rows[0].n);assert.equal(receiptProof,1);
+    for(const [from,to] of [[destination,location],[location,destination]]){
+      const re=await start(from,to,1);
+      const sent=await post(re.path+'/dispatch',{expectedRevision:2,lines:[{lineId:re.line,dispatchBase:1,dispatchSerialIds:[ids[0]]}]});assert.equal(sent.statusCode,200,sent.body);
+      if(to===destination){
+        const done=await post(re.path+'/receipts',{expectedRevision:3,quarantineLocationId:qloc,inspectionEvidence:'Previously unpacked loose member requires renewed inspection',lines:[{lineId:re.line,acceptedBase:0,quarantinedBase:1,quarantinedSerialIds:[ids[0]],lostBase:0,returnedBase:0}]});assert.equal(done.statusCode,200,done.body);await checkReleased(qloc);
+        const quarantined=(await get(base+'/quarantined-serials')).json().units.find((u:any)=>u.id===ids[0]);assert.ok(quarantined);
+        const laterRelease=await post(base+'/release-serial',{...release,expectedTransferId:quarantined.expectedTransferId});assert.equal(laterRelease.statusCode,200,laterRelease.body);await checkReleased(destination);
+      }else{
+        const done=await post(re.path+'/receipts',{expectedRevision:3,inspectionEvidence:'Released exact member witnessed at next shelf',lines:[{lineId:re.line,acceptedBase:1,acceptedSerialIds:[ids[0]],quarantinedBase:0,lostBase:0,returnedBase:0}]});assert.equal(done.statusCode,200,done.body);await checkReleased(to);
+      }
+    }
+
     const disposable=(await get(base+'/quarantined-serials')).json().units.find((u:any)=>u.id===ids[1]);
     const dispose=await post(base+'/dispose-serial',{unitId:disposable.id,productId:product,expectedTransferId:disposable.expectedTransferId,stockRevision:Number(disposable.stockRevision),inspectionEvidence:'Witnessed actual disposal of one damaged unit',confirmed:true});
     assert.equal(dispose.statusCode,200,dispose.body);assert.equal(dispose.json().moneyPosted,false);assert.equal(dispose.json().quantityBase,1);
