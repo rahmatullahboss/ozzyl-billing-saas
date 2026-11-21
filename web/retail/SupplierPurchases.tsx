@@ -25,7 +25,7 @@ type OrderDetails=Order&{note:string|null;receiving?:ReceivingAuthority;lines:Ar
   packageLabel:string;packQuantity:string;baseUnitsPerPack:string;
   orderedBaseUnits:string;receivedBaseUnits:string;lineTotalMinor:string
 }>};
-type PayableLine={payableId:string;receiptLineId:string;productName:string;saleUnitCode:UnitCode;
+type PayableLine={payableId:string;receiptLineId:string;productName:string;saleUnitCode:UnitCode;productId?:string;serialTracked?:boolean;
   receivedBaseUnits:string;receivedCostMinor:string;returnedBaseUnits:string};
 type SupplierReturnEvidence={returnId:string;allocationId:string;creditMinor:string;
   apOffsetMinor:string;refundReceivableMinor:string;receivableId:string|null;
@@ -108,6 +108,7 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
   const receiptRetry=useRef<{key:string;body:ReceiptPayload;orderId:string}|null>(null);
   const [receivePacks,setReceivePacks]=useState<Record<string,string>>({});
   const [serialText,setSerialText]=useState<Record<string,string>>({});
+  const [supplierReturnSerials,setSupplierReturnSerials]=useState<Record<string,string>>({});
   const [packDrafts,setPackDrafts]=useState<Record<string,SerialPackReceiptDraft>>({});
   const [destination,setDestination]=useState('');
   const [serialCapability,setSerialCapability]=useState(false);
@@ -301,9 +302,11 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
         const baseUnits=quantityToBaseUnits(raw,line.saleUnitCode);
         const left=BigInt(line.receivedBaseUnits)-BigInt(line.returnedBaseUnits);
         if(baseUnits<=0||BigInt(baseUnits)>left)throw Error('গ্রহণ করা পণ্যের বাকি পরিমাণের মধ্যে ফেরত দিন');
+        const serials=line.serialTracked?(supplierReturnSerials[line.receiptLineId]??'').split(/[\r\n,]+/).map(x=>x.trim().toUpperCase()).filter(Boolean):[];
+        if(line.serialTracked&&(serials.length!==baseUnits||new Set(serials).size!==serials.length||serials.length>500))throw Error('প্রতিটি পণ্যের সঠিক সিরিয়াল / IMEI দিন');
         pending={key:crypto.randomUUID(),payableId:payable.payableId,
           body:{purchaseReceiptLineId:line.receiptLineId,returnBaseUnits:String(baseUnits),
-            reason,reference:returnReference[line.receiptLineId]?.trim()||null}};
+            reason,reference:returnReference[line.receiptLineId]?.trim()||null,...(line.serialTracked?{serialNumbers:serials}:{})}};
         returnRetry.current=pending;
       }
       if(pending.payableId!==payable.payableId||pending.body.purchaseReceiptLineId!==line.receiptLineId)
@@ -314,6 +317,7 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
         const saved=verifySupplierReturnReply(pending.payableId,pending.body,raw);
         returnRetry.current=null;
         setReturnQuantity(previous=>({...previous,[line.receiptLineId]:''}));
+        setSupplierReturnSerials(previous=>({...previous,[line.receiptLineId]:''}));
         setReturnReason(previous=>({...previous,[line.receiptLineId]:''}));
         setReturnReference(previous=>({...previous,[line.receiptLineId]:''}));
         if(details)await openOrder(details.id);
@@ -609,6 +613,8 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
                         value={returnQuantity[line.receiptLineId]||''}
                         onChange={e=>setReturnQuantity(previous=>({...previous,[line.receiptLineId]:e.target.value}))}/>
                     </label>
+                    {line.serialTracked&&<label>Exact serial / IMEI (এক লাইনে একটি)<textarea aria-label={'Supplier return serials '+line.receiptLineId} required disabled={busy||!active||!!returnRetry.current}
+                      value={supplierReturnSerials[line.receiptLineId]??''} onChange={e=>setSupplierReturnSerials(previous=>({...previous,[line.receiptLineId]:e.target.value}))}/></label>}
                     <label>{t('purchase.returnReason')}
                       <input aria-label={'Supplier Return Reason '+line.receiptLineId} minLength={5} maxLength={300}
                         required disabled={busy||!active||!!returnRetry.current}

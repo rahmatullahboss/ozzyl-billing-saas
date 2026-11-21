@@ -203,8 +203,9 @@ export async function orderDetailForActor(actor:ShopActor,id:string):Promise<Tra
     }
     const detail=await orderDetail(tx,actor.shopId,id);
     if(role!=='OWNER'||!g16RuntimeEnabled()||detail.order.status!=='POSTED')return detail;
-    const authority=await tx.query<{mode:string;ready:boolean;partialReady:boolean}>(`SELECT mode,
-       to_regprocedure('public.g16_apply_original_partial_return(uuid,uuid,uuid,uuid,text,bigint,uuid,jsonb)') IS NOT NULL AS "partialReady",
+    const authority=await tx.query<{mode:string;ready:boolean;partialReady:boolean;serialReady:boolean}>(`SELECT mode,
+      to_regprocedure('public.g16_apply_original_partial_return(uuid,uuid,uuid,uuid,text,bigint,uuid,jsonb)') IS NOT NULL AS "partialReady",
+      to_regprocedure('public.g16_serial_full_return_history_guard()') IS NOT NULL AS "serialReady",
       to_regprocedure('public.g16_restore_original_full_tracked_return(uuid,uuid,uuid,uuid,text,bigint,uuid,uuid,jsonb)') IS NOT NULL AS ready
       FROM g16_shop_authority WHERE shop_id=$1`,[actor.shopId]);
     if(authority.rows[0]?.mode!=='ACTIVE')return detail;
@@ -216,8 +217,17 @@ export async function orderDetailForActor(actor:ShopActor,id:string):Promise<Tra
        WHERE l.shop_id=$1 AND l.invoice_id=$2 AND l.requires_delivery AND l.unit_code='PCS'
           AND l.bundle_base_factor IS NULL AND l.scale_base_units IS NULL
           AND loc.active AND loc.kind='SALEABLE' AND loc.branch_id=i.issue_branch_id AND p.active AND p.track_stock AND p.unit_code='PCS'
-          AND NOT EXISTS(SELECT 1 FROM electronics_product_profiles x WHERE x.shop_id=p.shop_id AND x.product_id=p.id AND x.serial_tracking_enabled)
-          AND NOT EXISTS(SELECT 1 FROM electronics_serial_units x WHERE x.shop_id=p.shop_id AND x.product_id=p.id)
+          AND ((NOT EXISTS(SELECT 1 FROM electronics_product_profiles x WHERE x.shop_id=p.shop_id AND x.product_id=p.id AND x.serial_tracking_enabled)
+             AND NOT EXISTS(SELECT 1 FROM electronics_serial_units x WHERE x.shop_id=p.shop_id AND x.product_id=p.id))
+             ${authority.rows[0].serialReady&&process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED==='1'? `OR (
+               COALESCE(l.selling_factor,1)=1 AND l.quantity<=500
+               AND EXISTS(SELECT 1 FROM electronics_product_profiles x WHERE x.shop_id=p.shop_id AND x.product_id=p.id AND x.serial_tracking_enabled)
+               AND (SELECT count(*) FROM electronics_serial_units u
+                 JOIN electronics_serial_pack_memberships m ON m.shop_id=u.shop_id AND m.unit_id=u.id AND m.product_id=u.product_id AND m.receipt_line_id=u.receipt_line_id
+                 WHERE u.shop_id=l.shop_id AND u.invoice_line_id=l.id AND u.product_id=l.product_id
+                   AND u.state IN('ALLOCATED','DELIVERED') AND m.box_id IS NULL AND u.custody_phase IN('ORIGIN','AT_LOCATION')
+                   AND COALESCE(u.custody_location_id,m.location_id)=l.source_location_id)=l.quantity
+             )` : ''})
           AND NOT EXISTS(SELECT 1 FROM pharmacy_product_controls x WHERE x.shop_id=p.shop_id AND x.product_id=p.id)
           AND NOT EXISTS(SELECT 1 FROM product_pack_allocations x WHERE x.shop_id=p.shop_id AND x.product_id=p.id)
        GROUP BY loc.id,loc.name,loc.branch_id

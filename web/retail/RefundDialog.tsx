@@ -302,7 +302,7 @@ export function TrackedReturnDialog({open,shopId,detail,active,role,onClose,onRe
         </dl>
         {requiresLocation&&physicalSource&&<label>{language==='bn'?'ফেরত গ্রহণের লোকেশন':'Return receiving shelf'}<select aria-label="Return receiving shelf" value={returnLocation} disabled={locked} onChange={e=>{setReturnLocation(e.target.value);setConfirmed(false);}}>
           <option value="">{language==='bn'?'মূল লোকেশনে সরাসরি গ্রহণ নিশ্চিত করুন':'Confirm physically received at original shelf'}</option><option value={physicalSource.id}>{physicalSource.name}</option>
-        </select><small>{language==='bn'?'শুধু পরীক্ষা করা বিক্রয়যোগ্য পণ্য মূল লোকেশনে ফেরত নিন। ক্ষতিগ্রস্ত বা সিরিয়াল পণ্যের জন্য আলাদা custody প্রয়োজন।':'Only inspected saleable items at their original shelf. Damaged or serial-tracked items require their own custody workflow.'}</small></label>}
+        </select><small>{language==='bn'?'শুধু পরীক্ষা করা বিক্রয়যোগ্য পণ্য মূল লোকেশনে ফেরত নিন। সিরিয়াল পণ্যের ক্ষেত্রে প্রকৃত সিরিয়াল যাচাই করুন। ক্ষতিগ্রস্ত পণ্যের জন্য আলাদা custody প্রয়োজন।':'Return only inspected saleable goods at their original shelf. Verify exact serials for tracked items. Damaged items require separate custody.'}</small></label>}
         {receivedItems.length>0&&<fieldset className="tracked-return-inspection" disabled={locked||!availability.enabled}>
           <legend>{t('refund.inspection')}</legend>
           {receivedItems.map(l=><div key={l.id}>
