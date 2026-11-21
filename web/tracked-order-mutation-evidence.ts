@@ -43,6 +43,7 @@ export function verifyOrderMutationReply(shopId:string,previous:TrackedOrderDeta
     const expected=pending.body as OrderCancelDraft;
     if(reply.order.status!=='VOIDED'||reply.order.deliveryStage!=='CANCELLED'||
       reply.order.receivedMinor!==0||reply.order.lineItems.some(l=>l.reservedPieces!==0)||
-      !reply.audit.some(a=>a.action==='ORDER_CANCELLED'&&a.reason===expected.reason))fail();
+      !reply.audit.some(a=>a.action==='ORDER_CANCELLED'&&a.reason===expected.reason&&
+        (!expected.expireReservation||(a.reservationExpired===true&&a.expiresOn===previous.order.reservationExpiresOn))))fail();
   }else if(reply.order.status!=='POSTED'||!['READY','PARTIAL','FULFILLED'].includes(reply.order.deliveryStage))fail();
 }

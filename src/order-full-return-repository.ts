@@ -96,6 +96,7 @@ export async function returnFullTrackedOrder(tx:OrderTx,actor:ShopActor,id:strin
   let refundBranch:string|null=null;
   const packReturn=body.receivedItems.some(x=>x.physicalPackIds?.length||x.intactSealsInspected);
   if(packReturn&&(!g16||!sealedPackSalesEnabled()))orderFail('SERIAL_PACK_RETURN_NOT_CERTIFIED','Sealed pack return not enabled',409);
+  let multiSources:Map<string,string>|null=null;
   if(g16){
     if(packReturn){
       const ready=await tx.query<{ready:boolean}>(`SELECT to_regclass('public.electronics_serial_pack_return_inspections') IS NOT NULL ready`);
@@ -103,11 +104,20 @@ export async function returnFullTrackedOrder(tx:OrderTx,actor:ShopActor,id:strin
     }
     const writer=await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_restore_original_full_tracked_return(uuid,uuid,uuid,uuid,text,bigint,uuid,uuid,jsonb)') IS NOT NULL ready");
     if(!writer.rows[0]?.ready)orderFail('G16_TRACKED_ORDER_LOCATION_WRITER_REQUIRED','G16 full return writer unavailable',409);
-    if(!body.returnLocationId||body.returnLocationId!==g16.sourceLocationId)orderFail('G16_FULL_RETURN_LOCATION_REQUIRED','Select the actual original saleable stock location',422);
+    const sourceRows=await tx.query<{id:string;source_location_id:string}>(
+      'SELECT id,source_location_id FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2',[shop,id]);
+    if(new Set(sourceRows.rows.map(l=>l.source_location_id)).size>1){
+      const multi=await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_restore_original_multilocation_return(uuid,uuid,uuid,uuid,text,bigint,uuid,jsonb)') IS NOT NULL AS ready");
+      if(!multi.rows[0]?.ready)orderFail('G16_MULTILOCATION_RETURN_WRITER_REQUIRED','Multi-location return authority unavailable',409);
+      multiSources=new Map(sourceRows.rows.map(l=>[l.id,l.source_location_id]));
+      if(body.returnLocationId||body.receivedItems.some(l=>!l.returnLocationId||l.returnLocationId!==multiSources!.get(l.invoiceLineId)))
+        orderFail('G16_FULL_RETURN_LINE_LOCATION_REQUIRED','Confirm each item’s actual original receiving shelf',422);
+    }else if(!body.returnLocationId||body.returnLocationId!==g16.sourceLocationId||body.receivedItems.some(l=>l.returnLocationId))
+      orderFail('G16_FULL_RETURN_LOCATION_REQUIRED','Select the actual original saleable stock location',422);
     if(!body.receivedItems.length)orderFail('G16_FULL_RETURN_RECEIPT_REQUIRED','Physical receipt required',422);
     if(paid>0n)refundBranch=await g16OriginalPostingBranchTx(tx,shop,principal,body.branchId?{kind:'REFUND',branchId:body.branchId,method:body.method!,cashShiftId:body.cashShiftId}:undefined);
     else if(body.branchId||body.cashShiftId)orderFail('G16_FULL_RETURN_NO_REFUND_SOURCE','Zero-paid return cannot have refund payment source',422);
-  }else if(body.branchId||body.cashShiftId||body.returnLocationId)orderFail('G16_FIN_NOT_ACTIVE','G16 return source not active',409);
+  }else if(body.branchId||body.cashShiftId||body.returnLocationId||body.receivedItems.some(l=>l.returnLocationId))orderFail('G16_FIN_NOT_ACTIVE','G16 return source not active',409);
 
   // 026 removes the prior requirement to fabricate a positive cash refund
   // for zero-paid returns. Exactly one immutable header per invoice.
@@ -133,12 +143,17 @@ export async function returnFullTrackedOrder(tx:OrderTx,actor:ShopActor,id:strin
   }
   if(g16){
     try{
-      const q=await tx.query<{result:typeof stock&{returnLocationId:string;refundBranchId:string|null}}>(
+      const args=[shop,id,returnId,actor.id,g16.sessionHash,g16.authorityEpoch,body.cashShiftId??null];
+      const q=await tx.query<{result:typeof stock&{returnLocationId?:string;refundBranchId:string|null}}>(
+        multiSources?'SELECT public.g16_restore_original_multilocation_return($1,$2,$3,$4,$5,$6::bigint,$7,$8::jsonb) AS result':
         'SELECT public.g16_restore_original_full_tracked_return($1,$2,$3,$4,$5,$6::bigint,$7,$8,$9::jsonb) AS result',
-        [shop,id,returnId,actor.id,g16.sessionHash,g16.authorityEpoch,body.cashShiftId??null,body.returnLocationId,JSON.stringify(body.receivedItems)]);
+        [...args,...(multiSources?[]:[body.returnLocationId]),JSON.stringify(body.receivedItems)]);
       const r=q.rows[0]?.result;
       if(!r||r.returnLocationId!==body.returnLocationId||r.refundBranchId!==refundBranch||!Array.isArray(r.effects)||!Array.isArray(r.releasedByProduct)||!Array.isArray(r.restockedByProduct))
         orderFail('G16_FULL_RETURN_RESULT_UNPROVEN','Full return evidence unavailable',409);
+      if(multiSources&&(r.effects.length!==multiSources.size||r.effects.some(e=>
+        (e as {returnLocationId?:string}).returnLocationId!==multiSources!.get(e.invoiceLineId))))
+        orderFail('G16_FULL_RETURN_RESULT_UNPROVEN','Original return shelf receipt mismatch',409);
       stock=r;
       if(packReturn){
         const inspections=await tx.query<{invoice_line_id:string;serial_keys:string[]}>(`SELECT p.invoice_line_id,g.serial_keys FROM electronics_serial_pack_return_inspections p JOIN electronics_serial_pack_invoice_groups g ON g.shop_id=p.shop_id AND g.invoice_line_id=p.invoice_line_id AND g.container_id=p.container_id WHERE p.shop_id=$1 AND p.return_id=$2 AND p.actor_user_id=$3 ORDER BY p.invoice_line_id,p.container_id`,[shop,returnId,actor.id]);
@@ -159,7 +174,7 @@ export async function returnFullTrackedOrder(tx:OrderTx,actor:ShopActor,id:strin
     recordedAt:new Date(event.rows[0].recorded_at).toISOString(),
     recordedOnly:paid>0n,externalReversalExecuted:false,
     physicalRestockedPieces:stock!.effects.reduce((sum,x)=>sum+x.restockedPieces,0),
-    releasedByProduct:stock!.releasedByProduct,restockedByProduct:stock!.restockedByProduct,...(refundBranch?{refundBranchId:refundBranch}:{}),...(g16?{returnLocationId:body.returnLocationId}:{})
+    releasedByProduct:stock!.releasedByProduct,restockedByProduct:stock!.restockedByProduct,...(refundBranch?{refundBranchId:refundBranch}:{}),...(multiSources?{returnLineLocations:body.receivedItems.map(l=>({invoiceLineId:l.invoiceLineId,returnLocationId:l.returnLocationId!}))}:g16?{returnLocationId:body.returnLocationId}:{})
   };
   await tx.query(
     'INSERT INTO audit_events(shop_id,user_id,action,target_id,detail) VALUES($1,$2,$3,$4,$5::jsonb)',

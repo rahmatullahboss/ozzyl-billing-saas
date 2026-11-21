@@ -214,6 +214,18 @@
       "path": "sql/candidates/g16_original_manual_cash_adjustment_UNNUMBERED.sql",
       "sha256": "6b67d984fe23b6b4f213115c9cd576ea039f80efd2ab14a41a3ece3113106bfc",
       "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 35,
+      "path": "sql/candidates/g16_original_multilocation_return_UNNUMBERED.sql",
+      "sha256": "65964edae9a76427c72a17229210c79d8eb83c47b16df47be5e604503b4f4816",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 36,
+      "path": "sql/candidates/g16_original_reservation_expiry_UNNUMBERED.sql",
+      "sha256": "18a5527874d7a70dc89d607a42a5690a74237f04765b0d4439d3fb217c73c21a",
+      "admission": "NOT_ADMITTED"
     }
   ]
 }

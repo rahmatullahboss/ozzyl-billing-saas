@@ -14,6 +14,7 @@ Object.assign(process.env,{NODE_ENV:'test',DATABASE_URL:'postgres://ozzyl_app@'+
 const db=new pg.Pool({connectionString:process.env.DATABASE_OWNER_URL,max:3});
 const [shop,owner,branch,location,product,refundBranch]=Array.from({length:6},()=>randomUUID());
 const token=randomUUID()+randomUUID();
+const shelf=randomUUID(),sku=randomUUID(),otherShelf=randomUUID();
 let app:Awaited<ReturnType<typeof import('../src/app.js')['buildApp']>>|undefined;
 try{
  const proof=(await db.query("SELECT current_database() db,current_setting('server_version_num')::int v,(SELECT count(*)::int FROM schema_migrations) ledger,to_regclass('public.electronics_serial_pack_memberships') pack")).rows[0];
@@ -34,6 +35,14 @@ try{
   await tx.query("INSERT INTO catalog_products(shop_id,id,name,unit_price_minor,active,track_stock,stock_on_hand,reserved_pieces) VALUES($1,$2,'Synthetic PCS',100,true,true,10,0)",[shop,product]);
   await tx.query("INSERT INTO location_stock(shop_id,location_id,product_id,physical_base,reserved_base) VALUES($1,$2,$3,10,0)",[shop,location,product]);
   await tx.query("INSERT INTO location_stock_events(shop_id,location_id,product_id,source_kind,source_id,before_physical_base,delta_physical_base,after_physical_base,before_reserved_base,delta_reserved_base,after_reserved_base,actor_user_id) VALUES($1,$2,$3,'CUTOVER',$4,0,10,10,0,0,0,$5)",[shop,location,product,randomUUID(),owner]);
+  if(process.env.AGENT_D_MULTILOCATION_QA==='YES'){
+   await tx.query("INSERT INTO inventory_locations(shop_id,id,branch_id,code,name,kind,created_by) VALUES($1,$2,$3,'SECOND','Second shelf','SALEABLE',$4),($1,$5,$6,'OTHER','Other branch shelf','SALEABLE',$4)",[shop,shelf,branch,owner,otherShelf,refundBranch]);
+   await tx.query("INSERT INTO catalog_products(shop_id,id,name,unit_price_minor,active,track_stock,stock_on_hand,reserved_pieces) VALUES($1,$2,'Multi QA PCS',100,true,true,10,0)",[shop,sku]);
+   for(const [loc,qty] of [[location,6],[shelf,4]]){
+    await tx.query("INSERT INTO location_stock(shop_id,location_id,product_id,physical_base,reserved_base) VALUES($1,$2,$3,$4,0)",[shop,loc,sku,qty]);
+    await tx.query("INSERT INTO location_stock_events(shop_id,location_id,product_id,source_kind,source_id,before_physical_base,delta_physical_base,after_physical_base,before_reserved_base,delta_reserved_base,after_reserved_base,actor_user_id) VALUES($1,$2,$3,'CUTOVER',$4,0,$5,$5,0,0,0,$6)",[shop,loc,sku,randomUUID(),qty,owner]);
+   }
+  }
   await tx.query("INSERT INTO g16_shop_authority(shop_id,mode,epoch,source_watermark,count_digest) VALUES($1,'ACTIVE',1,'qa-opening','qa-opening')",[shop]);
   await tx.query('COMMIT');
  }catch(e){await tx.query('ROLLBACK');throw e;}finally{tx.release();}
@@ -108,4 +117,92 @@ try{
  }finally{tx.release();}}finally{await c.end();}
  console.log('PASS direct replay and cross-tenant call denied');
  console.log('A00_G16_FULL_TRACKED_RETURN 5/5 PASS');
+ if(process.env.AGENT_D_MULTILOCATION_QA==='YES'){
+  if(process.env.A00_FINAL_COMBINED_QA!=='YES') await db.query(await readFile(new URL('../sql/candidates/g16_original_multilocation_return_UNNUMBERED.sql',import.meta.url),'utf8'));
+  ok(await send('/retail/cogs/opening-evidence',{productId:sku,physicalBaseUnits:'10',approvedAssetMinor:'400',affirmative:true,evidenceReference:'Synthetic multi-shelf valuation'}));
+  const lines=[{description:'Multi QA PCS',quantity:'3',unitPriceMinor:100,productId:sku,requiresDelivery:true},
+   {description:'Multi QA PCS',quantity:'2',unitPriceMinor:100,productId:sku,requiresDelivery:true}];
+  const draft={sourceLocationId:location,lineSources:[{lineNo:2,sourceLocationId:shelf}],customer:{name:'Synthetic QA',phone:'01712345678'},
+   lines,handoverMethod:'PICKUP_LATER',expectedDeliveryOn:today,initialPayments:[]};
+  const balances=async()=> (await db.query(`SELECT l.location_id,l.physical_base::int physical,l.reserved_base::int reserved
+   FROM location_stock l WHERE l.shop_id=$1 AND l.product_id=$2 ORDER BY l.location_id`,[shop,sku])).rows;
+  const initial=await balances();
+  for(const wrong of [{...draft,lineSources:[{lineNo:2,sourceLocationId:otherShelf}]},{...draft,lineSources:[{lineNo:3,sourceLocationId:shelf}]},
+   {...draft,lines:[lines[0],{...lines[1],quantity:'5'}]}]){
+   const res=await send('/orders',wrong);assert.ok(res.statusCode>=400&&res.statusCode<500,res.body);
+   assert.deepEqual(await balances(),initial);
+  }
+  const un=ok(await send('/orders',draft));
+  const claims=(await db.query("SELECT line_no,source_location_id,reserved_pieces::int n FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2 ORDER BY line_no",[shop,un.order.invoiceId])).rows;
+  assert.deepEqual(claims,[{line_no:1,source_location_id:location,n:3},{line_no:2,source_location_id:shelf,n:2}]);
+  ok(await send('/orders/'+un.order.invoiceId+'/cancel',{reason:'Synthetic original reservation cancel'}));
+  assert.deepEqual(await balances(),initial);
+  console.log('PASS distinct original line allocation, invalid branch and insufficiency rollback, canonical cancellation');
+  const paid=ok(await send('/orders',{...draft,initialPayments:[{amountMinor:150,method:'MANUAL_BANK',receivedOn:today,branchId:branch}]}));
+  const [l1,l2]=paid.order.lineItems;
+  ok(await send('/orders/'+paid.order.invoiceId+'/handovers',{items:[{invoiceLineId:l1.id,quantity:'1'},{invoiceLineId:l2.id,quantity:'2'}],handedOverOn:today}));
+  const detail=ok(await send('/orders/'+paid.order.invoiceId));
+  assert.equal(detail.g16FullReturnLocation,null);assert.equal(detail.g16FullReturnLineLocations.length,2);
+  const path='/orders/'+paid.order.invoiceId+'/returns';
+  const refund={scope:'FULL_RETURN',confirmed:true,reason:'Synthetic inspected original shelf receipt',expectedCreditMinor:500,refundAmountMinor:150,method:'MANUAL_BANK',branchId:refundBranch,
+   receivedItems:[{invoiceLineId:l1.id,quantity:'1',inspected:true,returnLocationId:location},{invoiceLineId:l2.id,quantity:'2',inspected:true,returnLocationId:shelf}]};
+  const prior=await balances();
+  const wrong=await send(path,{...refund,receivedItems:[refund.receivedItems[0],{...refund.receivedItems[1],returnLocationId:location}]});
+  assert.equal(wrong.statusCode,422,wrong.body);assert.deepEqual(await balances(),prior);
+  const idem=randomUUID(),responses=await Promise.all([send(path,refund,idem),send(path,refund,idem)]);
+  const result=ok(responses[0]);assert.equal(ok(responses[1]).returnId,result.returnId);
+  assert.equal(result.physicalRestockedPieces,3);assert.deepEqual(result.releasedByProduct,[{productId:sku,pieces:2}]);
+  assert.deepEqual(result.returnLineLocations,refund.receivedItems.map(l=>({invoiceLineId:l.invoiceLineId,returnLocationId:l.returnLocationId})));
+  assert.deepEqual(await balances(),initial);
+  assert.deepEqual((await db.query("SELECT on_hand_base::int physical,unknown_base::int unknown,known_asset_minor::int asset FROM cogs_product_valuations WHERE shop_id=$1 AND product_id=$2",[shop,sku])).rows[0],{physical:10,unknown:0,asset:400});
+  console.log('PASS multi-shelf partial handover then full original return, wrong shelf denied, replay and COGS parity');
+  console.log('AGENT_D_MULTILOCATION 2/2 PASS');
+  if(process.env.AGENT_D_EXPIRY_QA==='YES'){
+   if(process.env.A00_FINAL_COMBINED_QA!=='YES') await db.query(await readFile(new URL('../sql/candidates/g16_original_reservation_expiry_UNNUMBERED.sql',import.meta.url),'utf8'));
+   const eDraft={...draft,lines:[{...lines[0],quantity:'1'}],lineSources:undefined,reservationExpiresOn:today};
+   const ex=ok(await send('/orders',eDraft));
+   const exId=ex.order.invoiceId;
+   const expiryBody={reason:'Original reservation deadline elapsed',expireReservation:true};
+   assert.equal(ex.order.reservationExpiresOn,today);
+   assert.equal(ex.order.reservationExpiryDue,false);
+   assert.equal(ex.order.lineItems[0].sourceLocationId,location);
+   assert.equal((await send('/orders/'+exId+'/cancel',expiryBody)).statusCode,409);
+   assert.equal((await send('/orders',{...eDraft,reservationExpiresOn:'2000-01-01'})).statusCode,422);
+   assert.ok((await send('/orders',{...eDraft,initialPayments:[{amountMinor:10,method:'MANUAL_BANK',receivedOn:today,branchId:branch}]})).statusCode>=400);
+   const protectedOrder=ok(await send('/orders',eDraft));
+   const protectedId=protectedOrder.order.invoiceId;
+   ok(await send('/orders/'+protectedId+'/payments',{amountMinor:10,method:'MANUAL_BANK',receivedOn:today,branchId:branch}));
+   const acl=(await db.query("SELECT has_column_privilege('ozzyl_app','invoices','reservation_expires_on','UPDATE') app_update,has_function_privilege('ozzyl_app','g16_set_original_reservation_expiry(uuid,uuid,uuid,text,date)','EXECUTE') app_exec")).rows[0];
+   assert.deepEqual(acl,{app_update:false,app_exec:true});
+   const probe=new pg.Pool({connectionString:process.env.DATABASE_URL,max:1});
+   try{const p=await probe.connect();try{
+    await p.query('BEGIN');await p.query("SELECT set_config('app.shop_id',$1,true)",[shop]);
+    const old=ok(await send('/orders',{...eDraft,reservationExpiresOn:undefined}));
+    await p.query("UPDATE invoices SET updated_at=now() WHERE shop_id=$1 AND id=$2",[shop,old.order.invoiceId]);
+    await assert.rejects(p.query('SELECT public.g16_set_original_reservation_expiry($1,$2,$3,$4,$5::date)',
+      [shop,old.order.invoiceId,owner,createHash('sha256').update(token).digest('hex'),today]),/G16_EXPIRY_ORIGINAL_SOURCE_INVALID/);
+    await p.query('ROLLBACK');
+   }finally{p.release();}}finally{await probe.end();}
+
+   // Disposable fixture clock simulation, only the two known test invoices.
+   const clock=await db.connect();try{
+    await clock.query('BEGIN');
+    await clock.query('ALTER TABLE invoices DISABLE TRIGGER g16_original_expiry_guard');
+    await clock.query("UPDATE invoices SET reservation_expires_on=((now() AT TIME ZONE 'Asia/Dhaka')::date-1) WHERE shop_id=$1 AND id=ANY($2::uuid[])",[shop,[exId,protectedId]]);
+    await clock.query('ALTER TABLE invoices ENABLE TRIGGER g16_original_expiry_guard');
+    await clock.query('COMMIT');
+   }catch(e){await clock.query('ROLLBACK');throw e;}finally{clock.release();}
+   const queue=ok(await send('/orders?attention=RESERVATION_EXPIRED'));
+   assert.ok(queue.items.some((o:any)=>o.invoiceId===exId));assert.ok(!queue.items.some((o:any)=>o.invoiceId===protectedId));
+   const idem=randomUUID(),release=await Promise.all([send('/orders/'+exId+'/cancel',expiryBody,idem),send('/orders/'+exId+'/cancel',expiryBody,idem)]);
+   assert.deepEqual(release.map(r=>ok(r).order.status),['VOIDED','VOIDED']);
+   assert.equal(ok(release[0]).order.lineItems[0].reservedPieces,0);
+   assert.ok(ok(release[0]).audit.some((a:any)=>a.action==='ORDER_CANCELLED'&&a.reservationExpired&&a.expiresOn!==today));
+   assert.equal((await send('/orders/'+protectedId+'/cancel',expiryBody)).statusCode,409);
+   assert.equal((await db.query("SELECT count(*)::int n FROM audit_events WHERE shop_id=$1 AND target_id=$2 AND action='ORDER_CANCELLED' AND detail->>'reservationExpired'='true'",[shop,exId])).rows[0].n,1);
+   assert.equal((await db.query("SELECT count(*)::int n FROM line_location_reservations WHERE shop_id=$1 AND invoice_id=$2",[shop,protectedId])).rows[0].n,1);
+   console.log('PASS explicit immutable expiry, early and paid denial, queue, exact concurrent original release and audit');
+   console.log('AGENT_D_EXPIRY 1/1 PASS');
+  }
+ }
 }finally{if(app)await app.close();await db.end();}

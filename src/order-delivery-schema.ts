@@ -28,8 +28,10 @@ export const createOrderInput=z.strictObject({
     physicalPackIds:z.array(orderUuid).min(1).max(500).optional()
   })).min(1).max(50),
   sourceLocationId:orderUuid.optional(), // G16 ACTIVE: original SALEABLE stock source, never inferred.
+  lineSources:z.array(z.strictObject({lineNo:z.number().int().min(1).max(50),sourceLocationId:orderUuid})).min(1).max(50).optional(),
   handoverMethod:z.enum(['TAKE_NOW','PICKUP_LATER','SHIP_LATER']),
   expectedDeliveryOn:orderDate.nullable().optional(),
+  reservationExpiresOn:orderDate.optional(),
   paymentDueOn:orderDate.nullable().optional(), // Explicit receivable due date; NEVER inferred from delivery date.
   discount:z.discriminatedUnion('mode',[
     z.strictObject({mode:z.literal('FIXED'),amountMinor:z.number().int().nonnegative().safe()}),
@@ -42,6 +44,14 @@ export const createOrderInput=z.strictObject({
   })).max(3),
   deliveryNote:nullableText(500)
 }).superRefine((x,ctx)=>{
+  if(x.reservationExpiresOn&&(!x.sourceLocationId||x.handoverMethod==='TAKE_NOW'||x.initialPayments.length))
+    ctx.addIssue({code:'custom',path:['reservationExpiresOn'],message:'Expiry requires an unpaid delayed original reservation'});
+  if(x.lineSources){
+    if(!x.sourceLocationId||x.lines.some(l=>l.bundleRecipeId)||
+      new Set(x.lineSources.map(l=>l.lineNo)).size!==x.lineSources.length||
+      x.lineSources.some(l=>!x.lines[l.lineNo-1]?.productId||!x.lines[l.lineNo-1]?.requiresDelivery))
+      ctx.addIssue({code:'custom',path:['lineSources'],message:'Explicit original product line and issuing location required'});
+  }
   for(const [index,line] of x.lines.entries())
     if((line.productId||line.bundleRecipeId)&&!line.requiresDelivery)
       ctx.addIssue({code:'custom',path:['lines',index,'requiresDelivery'],message:'Catalog product must have physical delivery'});
@@ -66,7 +76,7 @@ export const handoverInput=z.strictObject({
   {message:'Duplicate invoice line in handover'});
 export const readyInput=z.strictObject({});
 export const cancelInput=z.strictObject({reason:z.string().trim().min(8).max(300),
-  branchId:orderUuid.optional()});
+  branchId:orderUuid.optional(),expireReservation:z.literal(true).optional()});
 const fullReturnBase={
   confirmed:z.literal(true),
   reason:z.string().trim().min(8).max(300),
@@ -86,7 +96,7 @@ export const orderReturnInput=z.discriminatedUnion('scope',[
     refundAmountMinor:z.number().int().safe().min(1)}),
   z.strictObject({...fullReturnBase,scope:z.literal('FULL_RETURN'),returnLocationId:orderUuid.optional(),
     receivedItems:z.array(z.strictObject({
-      invoiceLineId:orderUuid,quantity:orderQuantity,inspected:z.literal(true),
+      invoiceLineId:orderUuid,quantity:orderQuantity,inspected:z.literal(true),returnLocationId:orderUuid.optional(),
       serialNumbers:z.array(z.string().trim().min(4).max(120)).max(50).optional(),
       physicalPackIds:z.array(orderUuid).min(1).max(500).optional(),intactSealsInspected:z.literal(true).optional()
     })).max(50)
@@ -140,7 +150,7 @@ export const partialReturnPreviewInput=z.strictObject({
 });
 export const orderListQuery=z.strictObject({
   q:z.string().trim().max(120).optional(),
-  attention:z.enum(['DUE','DELIVERY','OVERDUE','COMPLETED']).optional(),
+  attention:z.enum(['DUE','DELIVERY','OVERDUE','COMPLETED','RESERVATION_EXPIRED']).optional(),
   paymentStatus:z.enum(['UNPAID','PARTIAL','PAID']).optional(),
   deliveryStatus:z.enum(['NOT_REQUIRED','NOT_DELIVERED','PARTIAL','DELIVERED']).optional(),
   stage:z.enum(['PENDING','READY','PARTIAL','FULFILLED','CANCELLED']).optional(),

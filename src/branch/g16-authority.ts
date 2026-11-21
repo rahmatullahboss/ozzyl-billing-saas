@@ -150,7 +150,10 @@ export async function g16ListLocationsTx(tx:G16Tx,principal:G16Principal){
           AND b.user_id=$2 AND b.active=true)))
     ORDER BY l.code LIMIT 500`,
     [principal.actor.shopId,principal.actor.id,principal.actor.role]);
-  return {locations:rows.rows};
+  const capability=await tx.query<{multiLocationOrderReady:boolean;reservationExpiryReady:boolean}>(`SELECT
+    to_regprocedure('public.g16_restore_original_multilocation_return(uuid,uuid,uuid,uuid,text,bigint,uuid,jsonb)') IS NOT NULL AS "multiLocationOrderReady",
+    to_regprocedure('public.g16_set_original_reservation_expiry(uuid,uuid,uuid,text,date)') IS NOT NULL AS "reservationExpiryReady"`);
+  return {locations:rows.rows,...capability.rows[0]};
 }
 export async function g16CreateLocationTx(tx:G16Tx,principal:G16Principal,key:string,body:{
   branchId:string|null;code:string;name:string;kind:'SALEABLE'|'WAREHOUSE'|'QUARANTINE'

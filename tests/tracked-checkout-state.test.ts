@@ -48,3 +48,12 @@ test('invalid partial, empty customer and missing pickup date are rejected befor
   assert.throws(()=>buildTrackedDraft({...base,delivery:'PICKUP_LATER'},'2026-11-06'));
   assert.throws(()=>buildTrackedDraft({...base,lines:[{...lines[0],requiresDelivery:false}]},'2026-11-06'));
 });
+
+test('explicit per-line shelf and independent owner reservation deadline survive a delayed unpaid checkout',()=>{
+  const draft=buildTrackedDraft({...base,payment:'NONE',delivery:'PICKUP_LATER',expectedDate:'2026-11-16',
+    reservationExpiresOn:'2026-11-10',g16Source:{sourceLocationId:'primary',branchId:'branch'},
+    lineSources:[{lineNo:1,sourceLocationId:'secondary'}]},'2026-11-06');
+  assert.deepEqual(draft.lineSources,[{lineNo:1,sourceLocationId:'secondary'}]);
+  assert.equal(draft.reservationExpiresOn,'2026-11-10');assert.equal(draft.expectedDeliveryOn,'2026-11-16');
+  assert.throws(()=>buildTrackedDraft({...base,reservationExpiresOn:'2026-11-10'},'2026-11-06'));
+});
