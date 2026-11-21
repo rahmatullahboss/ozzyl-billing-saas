@@ -11,8 +11,9 @@ const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const git=(...args)=>execFileSync('git',args,{maxBuffer:10*1024*1024});
 const show=(ref,path)=>git('show',ref+':'+path);
 const pin=ref=>git('rev-parse','--verify',ref+'^{commit}').toString().trim();
-const source='d5d7f9877225d3e5e91293ba881141ecf6aad9ee';
-const priorSource='1a2ee720753e27a2ef364765137f3af497cf0674';
+const source='29e1e96e399acfbd005eda6eb8609e09a2311cf0';
+const priorSource='d5d7f9877225d3e5e91293ba881141ecf6aad9ee';
+const pendingA='84036822cc6f80c303fa208ccceafbe1ebd4a688';
 const combinedManifestPath='docs/coordination/tasks/A00-G16-COMBINED-SCHEMA-MANIFEST-20261120.json';
 const historical='bf792fff7ca4bcc079bc652b1770ef7f2d347340';
 const legacy='4239a025faa9e9e6818e90a3f25969558723cbcf';
@@ -36,7 +37,10 @@ export const candidateOrder=[
  ['g16_original_cycle_count_UNNUMBERED.sql',['g16_tracked_order_UNNUMBERED.sql','g16_original_supplier_return_UNNUMBERED.sql']],
  ['g16_paid_unhanded_return_UNNUMBERED.sql',['g16_tracked_order_UNNUMBERED.sql','g16_finance_origin_guard_UNNUMBERED.sql']],
  ['g16_cash_shift_handover_UNNUMBERED.sql',['g16_location_runtime_UNNUMBERED.sql','g16_finance_origin_guard_UNNUMBERED.sql']],
- ['g16_count_trigger_acl_UNNUMBERED.sql',['g16_original_cycle_count_UNNUMBERED.sql']]
+ ['g16_count_trigger_acl_UNNUMBERED.sql',['g16_original_cycle_count_UNNUMBERED.sql']],
+ ['g16_original_full_tracked_return_UNNUMBERED.sql',['g16_paid_unhanded_return_UNNUMBERED.sql']],
+ ['serial_p0_g16_exact_transfer_UNNUMBERED.sql',['serial_p0_g16_loose_sale_UNNUMBERED.sql','serial_p0_pack_operations_UNNUMBERED.sql']],
+ ['g16_original_shift_authority_UNNUMBERED.sql',['g16_cash_shift_handover_UNNUMBERED.sql']]
 ];
 export function prepareAtomic103(bytes){
   const sql=bytes.toString('utf8');
@@ -79,9 +83,9 @@ export function inspectAdmission(){
   }
   const agentRefs={
     A:'2a93850669e1eb4375af2e69577d9096d5a08347',
-    B:'f0b933ea3600f0196a66df2879abb008fbb4b93d',
+    B:'8f19b32fda4dc792fad43be90f3886c7c7073f1d',
     C:'cf36e1b692fd417d310784158f67ec89f74e4d29',
-    D:'4836d3a868b058633f18ec41f5d8ffd055cfa8fa'
+    D:'ba8f3fa0be4670ef81e23d1c79d2fadc2478bb4d'
   };
   for(const ref of Object.values(agentRefs))git('merge-base','--is-ancestor',ref,base);
   const seen=new Set();
@@ -99,14 +103,31 @@ export function inspectAdmission(){
     }
     return out;
   });
-  const previous=JSON.parse(show(base,'docs/coordination/tasks/MIG-P0-A00-1A2EE720-MANIFEST-CANDIDATE-20261121.json'));
+  const previous=JSON.parse(show(base,'docs/coordination/tasks/MIG-P0-A00-D5D7F987-MANIFEST-CANDIDATE-20261121.json'));
   for(const [i,item] of previous.candidates.entries()){
     assert.equal(candidates[i].filename,item.filename);
     assert.equal(candidates[i].sha256,item.sha256,item.filename+' prior candidate drift');
   }
+  // Pending A is deliberately separate: two replacement functions overlap B.
+  const pendingFiles=[
+    ['serial_p0_sealed_invoice_groups_UNNUMBERED.sql','454fe55b81c1c1f6fc3185ff248c60888bdbf67a078c36f600faedc41852ad0a'],
+    ['serial_p0_sealed_sale_custody_UNNUMBERED.sql','203c5c57fbaaf4706dae44bcd2e302b20f75df4cd47979ba3d095092b337d315']
+  ].map(([filename,hash])=>{
+    const bytes=show(pendingA,'sql/candidates/'+filename);
+    assert.equal(sha(bytes),hash);
+    assert.ok(!seen.has(filename));
+    return {filename,sha256:hash,bytes:bytes.length,admitted:false};
+  });
+  const replacements=sql=>new Set([...sql.matchAll(/CREATE OR REPLACE FUNCTION public\.(\w+)\(/g)].map(m=>m[1]));
+  const a=replacements(show(pendingA,'sql/candidates/'+pendingFiles[1].filename).toString());
+  const b=replacements(show(base,'sql/candidates/serial_p0_g16_exact_transfer_UNNUMBERED.sql').toString());
+  const shared=[...a].filter(name=>b.has(name)).sort();
+  assert.deepEqual(shared,['g16_serial_unit_custody_guard','g16_serial_verify_location_event']);
+  const pendingAgentA={source:pendingA,candidates:pendingFiles,overlappingFunctionReplacements:shared,
+    decision:'HOLD_RECONCILE_WITH_B_AND_A00',reason:'Applying either stale replacement last can discard the other custody invariant; joint forward-only overlay required.'};
   return {decision:'HOLD',source:base,main:main,historicalSource:old,
     priorSource,unchangedCandidateCount:previous.candidates.length,newCandidateCount:candidates.length-previous.candidates.length,
-    registered,legacyCollisions,candidates,agentRefs,combinedManifestSource:combined.sourceSha,
+    registered,legacyCollisions,candidates,agentRefs,pendingAgentA,combinedManifestSource:combined.sourceSha,
     unresolved:['all installation register and authorized ledgers','legacy branch additive bridge','G10 atomic derivative owner approval','final agent candidate hashes and security signoff','populated final-candidate business parity'],
     databaseAccess:'NONE',manifestChanged:false};
 }

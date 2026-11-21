@@ -27,7 +27,7 @@ for(const item of admission.candidates){
   const bytes=await readFile(new URL('../sql/candidates/'+item.filename,import.meta.url));
   assert.equal(createHash('sha256').update(bytes).digest('hex'),item.sha256,item.filename+' working-tree drift');
 }
-const port=55672;
+const port=55673;
 const ownerPass=randomBytes(24).toString('hex'),appPass=randomBytes(24).toString('hex');
 const container='mig-p0-rehearsal-'+randomBytes(5).toString('hex');
 const ownerUrl=(db)=>'postgres://ozzyl_owner:'+ownerPass+'@127.0.0.1:'+port+'/'+db;
@@ -295,8 +295,15 @@ try{
   const priorCandidates=await fingerprint('migp0_restored87');
   const serialFingerprint=()=>using('migp0_restored87',async c=>{
     const out={};
-    for(const table of ['electronics_serial_units','electronics_serial_events','purchase_receipt_lines']){
-      out[table]=(await c.query("SELECT count(*)::int AS n, md5(coalesce(string_agg(to_jsonb(t)::text,'|' ORDER BY to_jsonb(t)::text),'')) AS hash FROM "+table+" t")).rows[0];
+    // Compare every original field, not the changing JSON object shape.
+    // New additive fields are verified separately after the upgrade.
+    const additions={
+      electronics_serial_units:['custody_phase','custody_location_id','custody_transfer_line_id','custody_event_id'],
+      electronics_serial_events:['transfer_event_id'],
+      purchase_receipt_lines:[]
+    };
+    for(const [table,added] of Object.entries(additions)){
+      out[table]=(await c.query("SELECT count(*)::int AS n, md5(coalesce(string_agg((to_jsonb(t)-$1::text[])::text,'|' ORDER BY (to_jsonb(t)-$1::text[])::text),'')) AS hash FROM "+table+" t",[added])).rows[0];
       assert.equal(out[table].n,1);
     }
     return out;
@@ -346,11 +353,11 @@ try{
   });
   await writeFile(last,lastBytes);
   const upgrade=migrate('migp0_restored87',true,qaRunnerRoot);
-  assert.deepEqual([upgrade.applied,upgrade.skipped,upgrade.ledgerEntries],[20,87,107]);
+  assert.deepEqual([upgrade.applied,upgrade.skipped,upgrade.ledgerEntries],[23,87,110]);
   const proposedLedger=[...up,...proposed];
   assert.deepEqual(await ledger('migp0_restored87'),proposedLedger);
   const retry=migrate('migp0_restored87',true,qaRunnerRoot);
-  assert.deepEqual([retry.applied,retry.skipped,retry.ledgerEntries],[0,107,107]);
+  assert.deepEqual([retry.applied,retry.skipped,retry.ledgerEntries],[0,110,110]);
   console.log('PASS MIG_P0_CANONICAL_RUNNER_QA_ONLY_NUMBERED_ROLLBACK_RETRY_REPLAY');
   await using('migp0_restored87',async c=>{
     await c.query('BEGIN READ ONLY');
@@ -370,7 +377,8 @@ try{
     assert.deepEqual(acl,{pack_insert:false,event_update:false,stock_update:false,exchange_insert:false});
     const commands=['electronics_pack_post_original_sealed_grn','electronics_pack_apply_operation',
       'g16_post_canonical_supplier_return','g16_approve_original_location_count','g16_release_original_paid_unhanded_return',
-      'g16_offer_cash_shift_handover','g16_accept_cash_shift_handover'];
+      'g16_offer_cash_shift_handover','g16_accept_cash_shift_handover',
+      'g16_open_original_cash_shift','g16_close_original_cash_shift','g16_restore_original_full_tracked_return'];
     const defs=(await c.query(`SELECT p.proname, p.prosecdef, p.proconfig, r.rolname,
       has_function_privilege('ozzyl_app',p.oid,'EXECUTE') AS app_execute,
       EXISTS (SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
@@ -378,8 +386,10 @@ try{
       FROM pg_proc p JOIN pg_roles r ON r.oid=p.proowner
       WHERE p.pronamespace='public'::regnamespace AND p.proname=ANY($1::text[])`,[commands])).rows;
     assert.equal(defs.length,commands.length);
-    assert.ok(defs.every(x=>x.prosecdef&&x.rolname===(['g16_offer_cash_shift_handover','g16_accept_cash_shift_handover'].includes(x.proname)?'ozzyl_g16_shift_handover_writer':'ozzyl_g16_bill_poster')&&
-      x.app_execute&&!x.public_execute&&x.proconfig?.some(v=>v.replaceAll(' ','')==='search_path=pg_catalog,public')));
+    const privateHelpers=['g16_offer_cash_shift_handover','g16_accept_cash_shift_handover'];
+    const shiftCommands=[...privateHelpers,'g16_open_original_cash_shift','g16_close_original_cash_shift'];
+    assert.ok(defs.every(x=>x.prosecdef&&x.rolname===(shiftCommands.includes(x.proname)?'ozzyl_g16_shift_handover_writer':'ozzyl_g16_bill_poster')&&
+      x.app_execute===!privateHelpers.includes(x.proname)&&!x.public_execute&&x.proconfig?.some(v=>v.replaceAll(' ','')==='search_path=pg_catalog,public')));
     const memberships=(await c.query(`SELECT rolname,pg_has_role('ozzyl_app',oid,'MEMBER') AS member
       FROM pg_roles WHERE rolname=ANY($1::text[])`,[['ozzyl_exchange_writer','ozzyl_g16_executor','ozzyl_g16_bill_poster','ozzyl_g16_shift_handover_writer']])).rows;
     assert.equal(memberships.length,4);
@@ -400,8 +410,8 @@ try{
       EXISTS (SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
         WHERE a.grantee=0 AND a.privilege_type='EXECUTE') AS public_execute
       FROM pg_proc p WHERE p.pronamespace='public'::regnamespace AND p.proname IN
-      ('g16_guard_location_count_resolution','g16_cash_shift_handover_immutable')`)).rows;
-    assert.equal(triggerAcl.length,2);
+      ('g16_guard_location_count_resolution','g16_cash_shift_handover_immutable','g16_guard_original_shift_authority')`)).rows;
+    assert.equal(triggerAcl.length,3);
     assert.ok(triggerAcl.every(x=>!x.prosecdef&&!x.app_execute&&!x.public_execute));
     const roleLinks=(await c.query(`SELECT count(*)::int AS n FROM pg_auth_members
       WHERE roleid=(SELECT oid FROM pg_roles WHERE rolname='ozzyl_g16_shift_handover_writer')
@@ -413,13 +423,20 @@ try{
   assert.deepEqual(await ledger('migp0_restored87'),proposedLedger);
   assert.deepEqual(await fingerprint('migp0_restored87'),priorCandidates);
   assert.deepEqual(await serialFingerprint(),priorSerial);
-  console.log('PASS MIG_P0_ALL_CANDIDATE_DDL_COMMIT_RLS_NOLOGIN_ACL qa_ledger_entries=107 source_manifest_unchanged=87');
+  console.log('PASS MIG_P0_ALL_CANDIDATE_DDL_COMMIT_RLS_NOLOGIN_ACL qa_ledger_entries=110 source_manifest_unchanged=87');
+  await using('migp0_restored87',async c=>{
+    const units=(await c.query("SELECT custody_phase,custody_location_id,custody_transfer_line_id,custody_event_id FROM electronics_serial_units")).rows;
+    assert.deepEqual(units,[{custody_phase:'ORIGIN',custody_location_id:null,custody_transfer_line_id:null,custody_event_id:null}]);
+    const events=(await c.query("SELECT transfer_event_id FROM electronics_serial_events")).rows;
+    assert.deepEqual(events,[{transfer_event_id:null}]);
+    assert.equal((await c.query("SELECT count(*)::int AS n FROM branch_transfer_events")).rows[0].n,0);
+  });
   console.log('PASS MIG_P0_POPULATED_INVOICE_MONEY_STOCK_AND_ORIGINAL_SERIAL_PARITY');
   await createDb('migp0_fresh87');
-  assert.equal(migrate('migp0_fresh87',true,qaRunnerRoot).applied,107);
+  assert.equal(migrate('migp0_fresh87',true,qaRunnerRoot).applied,110);
   assert.equal(migrate('migp0_fresh87',true,qaRunnerRoot).applied,0);
   assert.deepEqual(await ledger('migp0_fresh87'),proposedLedger);
-  console.log('PASS MIG_P0_FRESH_107_QA_ONLY_AND_REPLAY');
+  console.log('PASS MIG_P0_FRESH_110_QA_ONLY_AND_REPLAY');
   console.log('MIG_P0_DISPOSABLE_PG18_REHEARSAL_PASS unapproved_sql_enrolled=false live_write=false');
 }catch(err){
   console.error('MIG_P0_DISPOSABLE_QA_FAILED '+String(err.message||'UNKNOWN').slice(0,220));
