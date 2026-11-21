@@ -1,4 +1,6 @@
-# Independent SEC-P0 — HOLD
+# Independent SEC-P0 — historical finding (superseded)
+
+This report records the original 18-candidate failure only. Subsequent independent 54/56-candidate acceptance (`AGENT-F-INDEPENDENT-56-CANDIDATE-20261121.md`) confirms the direct shift and drawer forgery regressions were denied with SQLSTATE 42501. Do not interpret this historical finding as an unresolved defect on those later candidates; exact newer runtime must still be checked.
 
 Audited exact combined source d5d7f9877225d3e5e91293ba881141ecf6aad9ee, own PG18 QA instance 55946. All 18 candidate hashes match; 87 original ledger rows unchanged. Existing cash handover HTTP 5/5 PASS, cycle-count trigger app execution revoked. Both new definer exact signatures reviewed: g16_offer_cash_shift_handover(uuid,uuid,uuid,text,text,uuid), g16_accept_cash_shift_handover(uuid,uuid,uuid,uuid,text,text). Dedicated NOLOGIN NOINHERIT NOBYPASSRLS non-superuser writer, fixed search_path, metadata tables FORCE RLS, no generic app metadata DML. These are insufficient for provenance.
 
