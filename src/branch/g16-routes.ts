@@ -45,16 +45,18 @@ const requestInput=z.strictObject({sourceLocationId:uuid,destinationLocationId:u
   })).min(1).max(100)});
 const approvalInput=z.strictObject({expectedRevision:revision,
   lines:z.array(z.strictObject({lineId:uuid,approvedBase:nonnegative})).min(1).max(100)});
+const serialIds=z.array(uuid).max(500).optional();
 const dispatchInput=z.strictObject({expectedRevision:revision,
-  lines:z.array(z.strictObject({lineId:uuid,dispatchBase:base})).min(1).max(100)});
+  lines:z.array(z.strictObject({lineId:uuid,dispatchBase:base,dispatchSerialIds:serialIds})).min(1).max(100)});
 const disposition=z.strictObject({lineId:uuid,acceptedBase:nonnegative,
-  quarantinedBase:nonnegative,lostBase:nonnegative,returnedBase:nonnegative});
+  quarantinedBase:nonnegative,lostBase:nonnegative,returnedBase:nonnegative,
+  acceptedSerialIds:serialIds,quarantinedSerialIds:serialIds,lostSerialIds:serialIds,returnedSerialIds:serialIds});
 const receiptInput=z.strictObject({expectedRevision:revision,
   lines:z.array(disposition).min(1).max(100),
   quarantineLocationId:uuid.optional(),inspectionEvidence:z.string().trim().min(5).max(1000)});
 const returnReceiptInput=z.strictObject({expectedRevision:revision,
   inspectionEvidence:z.string().trim().min(12).max(1000),
-  lines:z.array(z.strictObject({lineId:uuid,receivedBackBase:base})).min(1).max(100)});
+  lines:z.array(z.strictObject({lineId:uuid,receivedBackBase:base,receivedBackSerialIds:serialIds})).min(1).max(100)});
 const cancelInput=z.strictObject({expectedRevision:revision,reason:z.string().trim().min(5).max(300)});
 const locationCount=z.strictObject({shopId:uuid,locationId:uuid,
   kind:z.enum(['SALEABLE','WAREHOUSE','QUARANTINE']),
