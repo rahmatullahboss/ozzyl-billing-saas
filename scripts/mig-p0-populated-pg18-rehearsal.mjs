@@ -9,14 +9,23 @@ import {readFile} from 'node:fs/promises';
 import {createServer} from 'node:net';
 import pg from 'pg';
 import {MIGRATION_FILES} from '../src/migration-manifest.js';
-import {candidateOrder,prepareAtomic103} from './mig-p0-candidate-admission.mjs';
+import {candidateOrder,prepareAtomic103,inspectAdmission} from './mig-p0-candidate-admission.mjs';
 
 if(process.env.MIG_P0_DISPOSABLE_QA!=='YES' || process.env.NODE_ENV==='production' || process.env.GITHUB_ACTIONS)
   throw Error('DISPOSABLE_PG18_EXPLICIT_OPT_IN_REQUIRED');
 assert.equal(MIGRATION_FILES.length,87);
 assert.equal(MIGRATION_FILES[71],'086_auth_session_delete_lockdown.sql');
 assert.equal(MIGRATION_FILES[86],'101_commerce_shop_capability_authority.sql');
-const port=55670;
+const admission=inspectAdmission();
+for(const item of admission.registered){
+  const bytes=await readFile(new URL('../sql/'+item.filename,import.meta.url));
+  assert.equal(createHash('sha256').update(bytes).digest('hex'),item.sha256,item.filename+' working-tree drift');
+}
+for(const item of admission.candidates){
+  const bytes=await readFile(new URL('../sql/candidates/'+item.filename,import.meta.url));
+  assert.equal(createHash('sha256').update(bytes).digest('hex'),item.sha256,item.filename+' working-tree drift');
+}
+const port=55671;
 const ownerPass=randomBytes(24).toString('hex'),appPass=randomBytes(24).toString('hex');
 const container='mig-p0-rehearsal-'+randomBytes(5).toString('hex');
 const ownerUrl=(db)=>'postgres://ozzyl_owner:'+ownerPass+'@127.0.0.1:'+port+'/'+db;
@@ -68,12 +77,12 @@ async function ledger(db){return using(db,async c=>(await c.query(
 async function fingerprint(db){
   return using(db,async c=>{
     const out={};
-    for(const table of ['users','shops','memberships']){
+    for(const table of ['users','shops','memberships','customers']){
       const sql="SELECT count(*)::int AS n, md5(coalesce(string_agg(to_jsonb(t)::text,'|' ORDER BY to_jsonb(t)::text),'')) AS hash FROM "+table+" t";
       out[table]=(await c.query(sql)).rows[0];
     }
     for(const [table,columns] of Object.entries({
-      invoices:'id,shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,status',
+      invoices:'id,shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,status,customer_id,customer_name,customer_phone,customer_address',
       invoice_lines:'id,shop_id,invoice_id,line_no,product_id,quantity,unit_price_minor,total_minor',
       invoice_payments:'id,shop_id,invoice_id,method,amount_minor',
       catalog_products:'id,shop_id,track_stock,stock_on_hand,reserved_pieces,unit_price_minor',
@@ -113,7 +122,8 @@ async function seed72(){
       for(const [shop,actor] of [[a,user],[b,other]]){
         const product=(await c.query("INSERT INTO catalog_products(shop_id,name,unit_price_minor,active,track_stock,stock_on_hand,reserved_pieces) VALUES($1,'Historical SKU',125,true,true,8,0) RETURNING id",[shop])).rows[0].id;
         await c.query("INSERT INTO stock_movements(shop_id,product_id,actor_user_id,kind,delta_pieces,before_pieces,after_pieces,reason) VALUES($1,$2,$3,'INITIAL',10,0,10,'Legacy fixture')",[shop,product,actor]);
-        const inv=(await c.query("INSERT INTO invoices(shop_id,invoice_no,cashier_user_id,total_minor,paid_minor) VALUES($1,1,$2,250,250) RETURNING id",[shop,actor])).rows[0].id;
+        const customer=(await c.query("INSERT INTO customers(shop_id,name,phone) VALUES($1,'Synthetic customer','+8801300000000') RETURNING id",[shop])).rows[0].id;
+        const inv=(await c.query("INSERT INTO invoices(shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,customer_id,customer_name,customer_phone) VALUES($1,1,$2,250,250,$3,'Synthetic customer','+8801300000000') RETURNING id",[shop,actor,customer])).rows[0].id;
         const line=(await c.query("INSERT INTO invoice_lines(shop_id,invoice_id,line_no,description,quantity,unit_price_minor,total_minor,product_id) VALUES($1,$2,1,'Historical SKU',2,125,250,$3) RETURNING id",[shop,inv,product])).rows[0].id;
         await c.query("INSERT INTO invoice_payments(shop_id,invoice_id,method,amount_minor) VALUES($1,$2,'CASH',250)",[shop,inv]);
         await c.query("INSERT INTO stock_movements(shop_id,product_id,actor_user_id,kind,delta_pieces,before_pieces,after_pieces,reason,invoice_line_id) VALUES($1,$2,$3,'SALE',-2,10,8,'Legacy fixture',$4)",[shop,product,actor,line]);
@@ -134,7 +144,7 @@ try{
   await seed72();
   const old=await ledger('migp0_source'),before=await fingerprint('migp0_source');
   assert.equal(old.length,72);assert.equal(before.users.n,2);
-  assert.equal(before.shops.n,2);assert.equal(before.memberships.n,2);
+  assert.equal(before.shops.n,2);assert.equal(before.memberships.n,2);assert.equal(before.customers.n,2);
   for(const table of ['invoices','invoice_lines','invoice_payments','catalog_products'])assert.equal(before[table].n,2);
   assert.equal(before.stock_movements.n,4);
   const backup72=backup('migp0_source');
@@ -269,6 +279,7 @@ try{
     await applyCandidates(c);
     const r=(await c.query("SELECT count(*)::int AS n FROM pg_locks WHERE pid=pg_backend_pid() AND locktype='advisory' AND granted")).rows[0];
     assert.equal(r.n,1,'candidate SQL released migration transaction lock');
+    await assert.rejects(c.query('SELECT 1/0'),err=>err.code==='22012');
     await c.query('ROLLBACK');
     assert.equal((await c.query("SELECT to_regclass('public.g10_exchange_allocations') AS relation")).rows[0].relation,null);
     assert.equal((await c.query("SELECT to_regclass('public.electronics_serial_pack_events') AS relation")).rows[0].relation,null);
@@ -294,6 +305,22 @@ try{
       has_table_privilege('ozzyl_app','public.location_stock','UPDATE') AS stock_update,
       has_table_privilege('ozzyl_app','public.g10_exchange_allocations','INSERT') AS exchange_insert`)).rows[0];
     assert.deepEqual(acl,{pack_insert:false,event_update:false,stock_update:false,exchange_insert:false});
+    const commands=['electronics_pack_post_original_sealed_grn','electronics_pack_apply_operation',
+      'g16_post_canonical_supplier_return','g16_approve_original_location_count'];
+    const defs=(await c.query(`SELECT p.proname, p.prosecdef, p.proconfig, r.rolname,
+      has_function_privilege('ozzyl_app',p.oid,'EXECUTE') AS app_execute,
+      EXISTS (SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
+        WHERE a.grantee=0 AND a.privilege_type='EXECUTE') AS public_execute
+      FROM pg_proc p JOIN pg_roles r ON r.oid=p.proowner
+      WHERE p.pronamespace='public'::regnamespace AND p.proname=ANY($1::text[])`,[commands])).rows;
+    assert.equal(defs.length,commands.length);
+    assert.ok(defs.every(x=>x.prosecdef&&x.rolname==='ozzyl_g16_bill_poster'&&
+      x.app_execute&&!x.public_execute&&x.proconfig?.some(v=>v.replaceAll(' ','')==='search_path=pg_catalog,public')));
+    const memberships=(await c.query(`SELECT rolname,pg_has_role('ozzyl_app',oid,'MEMBER') AS member
+      FROM pg_roles WHERE rolname=ANY($1::text[])`,[['ozzyl_exchange_writer','ozzyl_g16_executor','ozzyl_g16_bill_poster']])).rows;
+    assert.equal(memberships.length,3);
+    assert.ok(memberships.every(x=>!x.member));
+    console.log('PASS MIG_P0_NEW_COMMAND_OWNER_ACL_SEARCH_PATH_AND_ROLE_DENIAL');
     await c.query('COMMIT');
   });
   assert.deepEqual(await ledger('migp0_restored87'),up);
