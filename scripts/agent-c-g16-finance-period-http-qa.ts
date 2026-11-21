@@ -133,5 +133,13 @@ try{
  const boxMargin=ok(await send(marginPath(branch))).invoices.find((i:any)=>i.invoiceId===mus.order.invoiceId);
  assert.equal(boxMargin.coverage,'KNOWN');assert.equal(boxMargin.netPhysicalCogsMinor,'80');assert.equal(boxMargin.grossMarginMinor,'120');
  console.log('PASS immutable Box conversion uses two original physical pieces and verified cost');
- console.log('AGENT_C_FINANCE_PERIOD_HTTP 6/6 PASS');
+ const valuePath=(through:string,pid=product)=>'/retail/cogs/historical-valuation?productId='+pid+'&through='+through;
+ const asset=ok(await send(valuePath(today)));
+ assert.equal(asset.status,'KNOWN');assert.equal(asset.physicalBase,'6');assert.equal(asset.exactAssetMinor,'240');assert.equal(asset.branchAllocationVerified,false);
+ const pastDate=new Date(Date.parse(today+'T00:00:00Z')-86400000).toISOString().slice(0,10);
+ assert.equal(ok(await send(valuePath(pastDate))).exactAssetMinor,null);
+ assert.equal((await send(valuePath(today),undefined,randomUUID(),cashierToken)).statusCode,403);
+ assert.equal((await send(valuePath(today,randomUUID()))).statusCode,404);
+ console.log('PASS recorded-time product valuation after original opening, returns, sale and MUS handover; historical absent source and foreign/cashier denial');
+ console.log('AGENT_C_FINANCE_PERIOD_HTTP 7/7 PASS');
 }finally{if(app)await app.close();await db.end();}
