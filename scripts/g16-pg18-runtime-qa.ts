@@ -118,6 +118,7 @@ try{
       '../sql/candidates/g16_active_immediate_sale_UNNUMBERED.sql',import.meta.url),'utf8'));
     await tx.query(await readFile(new URL(
       '../sql/candidates/g16_finance_origin_guard_UNNUMBERED.sql',import.meta.url),'utf8'));
+    await tx.query(await readFile(new URL('../sql/candidates/g16_cash_shift_handover_UNNUMBERED.sql',import.meta.url),'utf8'));
     await tx.query('CREATE ROLE g16_writer LOGIN INHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE');
     await tx.query('GRANT ozzyl_g16_executor TO g16_writer WITH INHERIT TRUE');
     await tx.query('GRANT USAGE ON SCHEMA public TO g16_writer');
@@ -905,8 +906,15 @@ try{
       assert.deepEqual([shiftFacts.shift_branch,shiftFacts.drawer_branch,
         shiftFacts.payment_branch,shiftFacts.cash,shiftFacts.event_count],
         [sourceBranch,sourceBranch,sourceBranch,'500',1]);
+      const ownerToken=randomUUID()+randomUUID();
+      await scopedAdmin(shopId,async tx=>{
+        await tx.query(`UPDATE users SET email_verified_at=now() WHERE id=$1`,[ownerId]);
+        await tx.query(`INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '1 day')`,[createHash('sha256').update(ownerToken).digest('hex'),ownerId]);
+      });
+      const badClose=await fastify.inject({method:'POST',url:'/api/shops/'+shopId+'/cash-shifts/'+shiftId+'/close',headers:{cookie:'ozzyl_session='+token,'x-ozzyl-client':'1','idempotency-key':testKey()},payload:{countedCashMinor:'500',closingNote:'Invalid receiver must rollback',handoverToUserId:randomUUID()}});
+      assert.equal(badClose.statusCode,403,badClose.body);
       const closeKey=testKey(),closeBody={countedCashMinor:'500',
-        closingNote:'G16 combined physical cash verification'};
+        closingNote:'G16 combined physical cash verification',handoverToUserId:ownerId};
       const closeOnce=()=>fastify.inject({
         method:'POST',url:'/api/shops/'+shopId+'/cash-shifts/'+shiftId+'/close',
         headers:{cookie:'ozzyl_session='+token,'x-ozzyl-client':'1',
@@ -915,6 +923,17 @@ try{
       const closePair=await Promise.all([closeOnce(),closeOnce()]);
       assert.deepEqual(closePair.map(x=>x.statusCode).sort(),[200,201],
         'Concurrent close must serialize idempotently');
+      const receive=(who:string,openingFloatMinor:string,key:string)=>fastify.inject({method:'POST',url:'/api/shops/'+shopId+'/cash-shifts/open',headers:{cookie:'ozzyl_session='+who,'x-ozzyl-client':'1','idempotency-key':key},payload:{openingFloatMinor,branchId:sourceBranch,handoverFromShiftId:shiftId}});
+      assert.equal((await receive(token,'500',testKey())).statusCode,403,'Wrong recipient must not open shift');
+      assert.equal((await receive(ownerToken,'499',testKey())).statusCode,409,'Count mismatch must rollback opening');
+      const receiveKey=testKey();
+      const received=await Promise.all([receive(ownerToken,'500',receiveKey),receive(ownerToken,'500',receiveKey)]);
+      assert.deepEqual(received.map(x=>x.statusCode).sort(),[200,201],received.map(x=>x.body).join('\n'));
+      const nextShift=received[0].json().shiftId;
+      const evidence=await scopedAdmin(shopId,async tx=>(await tx.query(`SELECT o.counted_minor::text AS amount,o.offered_by,o.receiver_user_id,r.destination_shift_id,r.accepted_by FROM g16_cash_shift_handover_offers o JOIN g16_cash_shift_handover_receipts r USING(shop_id,source_shift_id) WHERE o.shop_id=$1 AND o.source_shift_id=$2`,[shopId,shiftId])).rows);
+      assert.deepEqual(evidence,[{amount:'500',offered_by:cashierId,receiver_user_id:ownerId,destination_shift_id:nextShift,accepted_by:ownerId}]);
+      const nextClose=await fastify.inject({method:'POST',url:'/api/shops/'+shopId+'/cash-shifts/'+nextShift+'/close',headers:{cookie:'ozzyl_session='+ownerToken,'x-ozzyl-client':'1','idempotency-key':testKey()},payload:{countedCashMinor:'500',closingNote:'Handover continuity verified'}});
+      assert.equal(nextClose.statusCode,201,nextClose.body);
       const checked=await scopedAdmin(shopId,async tx=>{
         const r=await tx.query(`SELECT i.total_minor::text AS total,
           i.issue_branch_id,l.source_location_id,p.collected_branch_id,
