@@ -59,7 +59,7 @@ function immutableSnapshot(source:SerialPackSnapshot):SerialPackSnapshot{
     pieces:Object.freeze(source.pieces.map(p=>Object.freeze({...p})))
   });
 }
-function verify(snapshot:SerialPackSnapshot):void{
+function verify(snapshot:SerialPackSnapshot,allowCustodiedSealed=false):void{
   if(!snapshot.shopId||!snapshot.productId||!snapshot.locationId)
     deny('SERIAL_PACK_SCOPE_MISSING');
   const containers=new Map<string,PackContainer>();
@@ -94,7 +94,9 @@ function verify(snapshot:SerialPackSnapshot):void{
       }
       const assigned=snapshot.pieces.filter(p=>p.boxId===c.id);
       if(c.state==='SEALED'){
-        if(assigned.length!==c.capacity||assigned.some(p=>p.state!=='AVAILABLE'||!sameSource(p,c)))
+        if(assigned.length!==c.capacity||assigned.some(p=>!sameSource(p,c))||
+           (allowCustodiedSealed?(!['AVAILABLE','ALLOCATED','DELIVERED'].includes(assigned[0]?.state)||
+             assigned.some(p=>p.state!==assigned[0].state)):assigned.some(p=>p.state!=='AVAILABLE')))
           deny('SERIAL_PACK_BOX_CONTENTS');
       }else if(assigned.length!==0)deny('SERIAL_PACK_OPEN_BOX_NOT_EMPTY');
     }else{
@@ -102,6 +104,11 @@ function verify(snapshot:SerialPackSnapshot):void{
       if(c.state==='SEALED'){
         if(children.length!==c.capacity||children.some(x=>x.kind!=='BOX'||x.state!=='SEALED'))
           deny('SERIAL_PACK_CARTON_CONTENTS');
+        if(allowCustodiedSealed){
+          const ids=new Set(children.map(x=>x.id));
+          const members=snapshot.pieces.filter(p=>p.boxId!==null&&ids.has(p.boxId));
+          if(members.some(p=>p.state!==members[0]?.state))deny('SERIAL_PACK_CARTON_CONTENTS');
+        }
       }else if(children.length!==0)deny('SERIAL_PACK_OPEN_CARTON_NOT_EMPTY');
     }
   }
@@ -205,4 +212,122 @@ export function planSerialPackOperation(
     affectedContainerIds:Object.freeze(sorted(affectedContainers)),
     affectedUnitIds:Object.freeze(sorted(affectedUnits)),canonicalStockDelta:'0' as const
   });
+}
+
+/** A server-resolved selling line. A physical pack ID is not a catalog barcode.
+ * The caller must resolve kind/factor from the original selling-unit authority,
+ * then lock the product and exact membership in the original checkout Tx.
+ * This planner only derives immutable selection evidence; it never posts custody.
+ */
+export type SerialPackSellingLine={
+  lineId:string;
+  kind:'PIECE'|PackContainerKind;
+  quantity:number;
+  baseFactor:number;
+  physicalIds:readonly string[];
+};
+export type SerialPackSaleGroup={
+  physicalId:string;
+  receiptLineId:string;batchKey:string|null;expiryDate:string|null;
+  containerIds:readonly string[];
+  unitIds:readonly string[];
+  serialKeys:readonly string[];
+};
+export type SerialPackSaleLine=Readonly<{
+  lineId:string;kind:SerialPackSellingLine['kind'];quantity:number;baseFactor:number;
+  shopId:string;productId:string;locationId:string;
+  basePieces:number;groups:readonly Readonly<SerialPackSaleGroup>[];
+}>;
+/** Reject overlapping carton/box/piece selections across the entire transaction.
+ * The input is one complete original shop/product/location snapshot.
+ */
+export function planExactSerialPackSale(
+  source:SerialPackSnapshot,lines:readonly SerialPackSellingLine[]
+):readonly SerialPackSaleLine[]{
+  // Structurally intact previously reserved/sold packs can coexist with new
+  // available packs. Do not consider them selectable or relax reclassification.
+  verify(source,true);
+  if(lines.length===0)deny('SERIAL_PACK_SALE_LINES_REQUIRED');
+  const usedUnits=new Set<string>(),usedContainers=new Set<string>(),usedLines=new Set<string>();
+  const result:SerialPackSaleLine[]=[];
+  for(const line of lines){
+    if(!line.lineId||usedLines.has(line.lineId))deny('SERIAL_PACK_SALE_DUPLICATE_LINE');
+    usedLines.add(line.lineId);
+    if(!Number.isSafeInteger(line.quantity)||line.quantity<1||
+       !Number.isSafeInteger(line.baseFactor)||line.baseFactor<1||
+       !Number.isSafeInteger(line.quantity*line.baseFactor)||
+       (line.kind==='PIECE'&&line.baseFactor!==1))
+      deny('SERIAL_PACK_SALE_FACTOR_INVALID');
+    if(!['PIECE','BOX','CARTON'].includes(line.kind))deny('SERIAL_PACK_SALE_KIND_INVALID');
+    uniqueIds(line.physicalIds,line.quantity,'SERIAL_PACK_SALE_SELECTION_COUNT');
+    const groups:Readonly<SerialPackSaleGroup>[]=[];
+    for(const id of line.physicalIds){
+      let selected:PackPiece[];
+      let containerIds:string[]=[];
+      if(line.kind==='PIECE'){
+        const piece=source.pieces.find(p=>p.unitId===id);
+        if(!piece||piece.boxId!==null||piece.state!=='AVAILABLE')
+          deny('SERIAL_PACK_PIECE_NOT_LOOSE_AVAILABLE');
+        selected=[piece];
+      }else{
+        const container=source.containers.find(c=>c.id===id);
+        if(!container||container.kind!==line.kind||container.state!=='SEALED'||
+           container.parentCartonId!==null)
+          deny('SERIAL_PACK_SALE_CONTAINER_NOT_AVAILABLE');
+        const boxes=container.kind==='BOX'?[container]:
+          source.containers.filter(c=>c.parentCartonId===container.id);
+        containerIds=container.kind==='BOX'?[id]:[id,...boxes.map(b=>b.id)];
+        const boxIds=new Set(boxes.map(b=>b.id));
+        selected=source.pieces.filter(p=>p.boxId!==null&&boxIds.has(p.boxId));
+      }
+      if(selected.length!==line.baseFactor||selected.some(p=>p.state!=='AVAILABLE'))
+        deny('SERIAL_PACK_SALE_FACTOR_OR_AVAILABILITY_MISMATCH');
+      for(const c of containerIds){
+        if(usedContainers.has(c))deny('SERIAL_PACK_SALE_DUPLICATE_CONTAINER');
+        usedContainers.add(c);
+      }
+      for(const p of selected){
+        if(usedUnits.has(p.unitId))deny('SERIAL_PACK_SALE_DUPLICATE_UNIT');
+        usedUnits.add(p.unitId);
+      }
+      const ordered=[...selected].sort((a,b)=>a.unitId.localeCompare(b.unitId));
+      groups.push(Object.freeze({physicalId:id,receiptLineId:ordered[0].receiptLineId,
+        batchKey:ordered[0].batchKey,expiryDate:ordered[0].expiryDate,
+        containerIds:Object.freeze(sorted(containerIds)),
+        unitIds:Object.freeze(ordered.map(p=>p.unitId)),
+        serialKeys:Object.freeze(ordered.map(p=>keyOf(p)))}));
+    }
+    result.push(Object.freeze({lineId:line.lineId,kind:line.kind,quantity:line.quantity,
+      baseFactor:line.baseFactor,shopId:source.shopId,productId:source.productId,
+      locationId:source.locationId,basePieces:line.quantity*line.baseFactor,
+      groups:Object.freeze(groups)}));
+  }
+  return Object.freeze(result);
+}
+
+/** Select a whole-pack subset of the ORIGINAL immutable invoice evidence for
+ * partial handover or cancellation. Caller remains responsible for locking
+ * the original invoice, verifying current ALLOCATED state and posting effects.
+ * Numeric quantity is in original selling units, not base pieces.
+ */
+export function selectExactSerialPackHandover(
+  original:SerialPackSaleLine,physicalIds:readonly string[],quantity:number,
+  currentlyAllocatedUnitIds:readonly string[]
+):readonly string[]{
+  if(!Number.isSafeInteger(quantity)||quantity<1||quantity>original.quantity)
+    deny('SERIAL_PACK_HANDOVER_QUANTITY_INVALID');
+  uniqueIds(physicalIds,quantity,'SERIAL_PACK_HANDOVER_SELECTION_COUNT');
+  const remaining=new Set(currentlyAllocatedUnitIds);
+  if(remaining.size!==currentlyAllocatedUnitIds.length)
+    deny('SERIAL_PACK_HANDOVER_DUPLICATE_ALLOCATION');
+  const units:string[]=[];
+  for(const id of physicalIds){
+    const group=original.groups.find(g=>g.physicalId===id);
+    if(!group||group.unitIds.length!==original.baseFactor||
+       group.unitIds.some(unit=>!remaining.has(unit)))
+      deny('SERIAL_PACK_HANDOVER_ORIGINAL_ALLOCATION_REQUIRED');
+    units.push(...group.unitIds);
+  }
+  uniqueIds(units,quantity*original.baseFactor,'SERIAL_PACK_HANDOVER_DUPLICATE_UNIT');
+  return Object.freeze(sorted(units));
 }
