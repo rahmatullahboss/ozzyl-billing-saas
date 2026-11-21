@@ -209,8 +209,9 @@ export async function orderDetailForActor(actor:ShopActor,id:string):Promise<Tra
     }
     const detail=await orderDetail(tx,actor.shopId,id);
     if(role!=='OWNER'||!g16RuntimeEnabled()||detail.order.status!=='POSTED')return detail;
-    const authority=await tx.query<{mode:string;ready:boolean;partialReady:boolean;serialReady:boolean}>(`SELECT mode,
+    const authority=await tx.query<{mode:string;ready:boolean;partialReady:boolean;serialReady:boolean;mixedReady:boolean}>(`SELECT mode,
       to_regprocedure('public.g16_apply_original_partial_return(uuid,uuid,uuid,uuid,text,bigint,uuid,jsonb)') IS NOT NULL AS "partialReady",
+      to_regprocedure('public.g16_restore_original_mixed_full_return(uuid,uuid,uuid,uuid,text,bigint,uuid,uuid,jsonb)') IS NOT NULL AS "mixedReady",
       to_regprocedure('public.g16_serial_full_return_history_guard()') IS NOT NULL AS "serialReady",
       to_regprocedure('public.g16_restore_original_full_tracked_return(uuid,uuid,uuid,uuid,text,bigint,uuid,uuid,jsonb)') IS NOT NULL AS ready
       FROM g16_shop_authority WHERE shop_id=$1`,[actor.shopId]);
@@ -227,7 +228,7 @@ export async function orderDetailForActor(actor:ShopActor,id:string):Promise<Tra
           AND loc.active AND loc.kind='SALEABLE' AND loc.branch_id=i.issue_branch_id AND p.active AND p.track_stock AND p.unit_code='PCS'
           AND (l.id=ANY($3::uuid[]) OR (NOT EXISTS(SELECT 1 FROM electronics_product_profiles x WHERE x.shop_id=p.shop_id AND x.product_id=p.id AND x.serial_tracking_enabled)
              AND NOT EXISTS(SELECT 1 FROM electronics_serial_units x WHERE x.shop_id=p.shop_id AND x.product_id=p.id))
-             ${packLines.length===0&&authority.rows[0].serialReady&&process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED==='1'? `OR (
+             ${(packLines.length===0||authority.rows[0].mixedReady)&&authority.rows[0].serialReady&&process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED==='1'? `OR (
                COALESCE(l.selling_factor,1)=1 AND l.quantity<=500
                AND EXISTS(SELECT 1 FROM electronics_product_profiles x WHERE x.shop_id=p.shop_id AND x.product_id=p.id AND x.serial_tracking_enabled)
                AND (SELECT count(*) FROM electronics_serial_units u

@@ -81,7 +81,8 @@ export async function returnUndeliveredOrder(
       const r=q.rows[0]?.result;
       if(!r||r.refundBranchId!==refundBranch||!Array.isArray(r.releasedByProduct))orderFail('G16_PAID_RETURN_RESULT_UNPROVEN','Paid return evidence unavailable',409);
       released={invoiceId,releasedByProduct:r.releasedByProduct,alreadyReleased:false};
-      if(groups.size)await releaseAllCanonicalInvoiceSerials(tx,shop,invoiceId,actor.id);
+      const mixedWriter=await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_restore_original_mixed_full_return(uuid,uuid,uuid,uuid,text,bigint,uuid,uuid,jsonb)') IS NOT NULL AS ready");
+      if(groups.size&&!mixedWriter.rows[0]?.ready)await releaseAllCanonicalInvoiceSerials(tx,shop,invoiceId,actor.id);
     }catch(error){const e=error as {code?:string;message?:string};if(e.code==='42501'||e.code==='23514'||e.code==='23505')orderFail(e.message?.startsWith('G16_')?e.message:'G16_PAID_RETURN_CONFLICT','Paid return verification failed',e.code==='42501'?403:409);throw error;}
   }else{
     const changed=await tx.query("UPDATE invoices SET status='REFUNDED',delivery_stage='CANCELLED',updated_at=now() WHERE shop_id=$1 AND id=$2 AND status='POSTED'",[shop,invoiceId]);
