@@ -4,6 +4,7 @@
  * second ledger. The original stock_movements history is the source fence.
  */
 import {createHash} from 'node:crypto';
+import {g16HistoricalOpeningProofTx} from './g16-historical-opening.js';
 import {g16AssertCutoverEvidence,type G16CutoverEvidence} from '../../shared/g16-branch-warehouse-contract.js';
 import {g16Audit,g16Fail,g16LocationTx,g16Once,g16PrincipalTx,
   type G16Principal,type G16Tx} from './g16-common.js';
@@ -254,8 +255,10 @@ export async function g16CertifiedOpeningProofTx(tx:G16Tx,shop:string,epoch:numb
     countRoot.update(JSON.stringify([c.product_id,c.location_id,c.counted_base,
       c.photo_evidence_digest,c.witness_actor_user_id,c.witness_evidence_digest])+'\n');
   }
+  const historicalDigest=await g16HistoricalOpeningProofTx(tx,shop,epoch,evidence);
+  if(historicalDigest)countRoot.update('historical:'+historicalDigest+'\n');
   const watermark=hash([...source].sort(([a],[b])=>a.localeCompare(b))
     .map(([id,d])=>id+':'+d).join('\n'));
   return {physicalCountEvidenceDigest:countRoot.digest('hex'),
-    sourceEventWatermark:watermark,certifiedLocations:r.rows.length};
+    sourceEventWatermark:watermark,certifiedLocations:r.rows.length,historicalDigest};
 }
