@@ -278,6 +278,13 @@ export function handoverTrackedOrder(shopId:string,id:string,body:TrackedOrderHa
 export function readyTrackedOrder(shopId:string,id:string,key:string){
   return orderApi<CreateOrderReply>(shopId,'/orders/'+encodeURIComponent(id)+'/ready',{method:'POST',body:{},key});
 }
+export type ReservationExpiryBatch={confirmed:true;reason:string;orders:{invoiceId:string;expiresOn:string}[]};
+export async function expireTrackedReservations(shopId:string,body:ReservationExpiryBatch,key:string){
+  const result=await orderApi<{released:{invoiceId:string;expiresOn:string;status:'VOIDED'}[];stockQuantityChanged:false;moneyPosted:false;replayed:boolean}>(shopId,'/order-tracking/expire-reservations',{method:'POST',body,key});
+  if(!Array.isArray(result?.released)||result.released.length!==body.orders.length||result.stockQuantityChanged!==false||result.moneyPosted!==false||typeof result.replayed!=='boolean'||body.orders.some(o=>result.released.filter(r=>r.invoiceId===o.invoiceId&&r.expiresOn===o.expiresOn&&r.status==='VOIDED').length!==1))
+    throw Error('Original reservation release outcome not verified. Retry the original request.');
+  return result;
+}
 export type OrderCancelDraft={reason:string;branchId?:string;expireReservation?:true};
 export function buildOrderCancelDraft(reason:string,physical:boolean,context:CollectionContext|null,branchId:string):OrderCancelDraft{
   const clean=reason.trim();

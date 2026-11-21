@@ -10,7 +10,7 @@ import type {G16Principal} from './branch/g16-common.js';
 import {makeCsv} from './csv.js';
 import {
   orderUuid,createOrderInput,laterPaymentInput,handoverInput,readyInput,cancelInput,
-  orderListQuery,orderReportQuery,validateOrderRange,orderReturnInput,partialReturnPreviewInput
+  orderListQuery,orderReportQuery,validateOrderRange,orderReturnInput,partialReturnPreviewInput,expireReservationBatchInput
 } from './order-delivery-schema.js';
 import {
   orderFail,orderRead,orderWrite,orderIdempotent,recheckOrderActor,
@@ -211,6 +211,39 @@ export function registerOrderDeliveryRoutes(app:FastifyInstance,deps:OrderRouteD
       // issuing location/branch provenance before recording readiness.
       await resolveG16ExistingOrderTx(tx,shopId,actor,orderSessionHash(req),invoiceId);
       return markOrderReady(tx,shopId,actor.id,invoiceId);
+    });
+  });
+  // Explicit owner-selected batch, not an unattended scheduler. All original
+  // releases, audits and the durable request receipt commit or roll back together.
+  app.post('/api/shops/:shopId/order-tracking/expire-reservations',async req=>{
+    const {shopId}=params.parse(req.params),actor=await authenticate(req,shopId,deps,true,true);
+    const key=keyFrom(req),parsed=expireReservationBatchInput.parse(req.body);
+    const body={...parsed,orders:[...parsed.orders].sort((a,b)=>a.invoiceId.localeCompare(b.invoiceId))};
+    return mutate(actor,key,'order_cancel:expiry_batch',body,true,async tx=>{
+      const principal=originalPrincipal(req,actor);
+      if(!principal||!g16RuntimeEnabled())orderFail('G16_EXPIRY_PRINCIPAL_REQUIRED','Original authenticated expiry authority required',403);
+      const ids=body.orders.map(o=>o.invoiceId);
+      const found=await tx.query<{id:string;expires_on:string|null}>(`SELECT id,to_jsonb(i)->>'reservation_expires_on' AS expires_on
+        FROM invoices i WHERE shop_id=$1 AND tracked_order=true AND id=ANY($2::uuid[]) ORDER BY id FOR UPDATE`,[shopId,ids]);
+      if(found.rows.length!==ids.length||body.orders.some(o=>!found.rows.some(r=>r.id===o.invoiceId&&r.expires_on===o.expiresOn)))
+        orderFail('G16_EXPIRY_SELECTION_STALE','Selected original reservation is missing or changed',409);
+      const contexts=[];
+      for(const id of ids){
+        const context=await resolveG16ExistingOrderTx(tx,shopId,actor,principal.sessionHash,id);
+        if(!context)orderFail('G16_EXPIRY_AUTHORITY_REQUIRED','ACTIVE original reservation authority required',409);
+        contexts.push(context);
+      }
+      await tx.query(`SELECT p.id FROM catalog_products p WHERE p.shop_id=$1 AND EXISTS(
+        SELECT 1 FROM invoice_lines l WHERE l.shop_id=p.shop_id AND l.product_id=p.id AND l.invoice_id=ANY($2::uuid[])) ORDER BY p.id FOR UPDATE`,[shopId,ids]);
+      const released:Array<{invoiceId:string;expiresOn:string;status:'VOIDED'}>=[];
+      for(let i=0;i<body.orders.length;i++){
+        const item=body.orders[i];
+        const result=await cancelOrder(tx,shopId,actor.id,item.invoiceId,body.reason,deps.stock,principal,undefined,contexts[i],true);
+        if(result.order.status!=='VOIDED'||result.order.invoiceId!==item.invoiceId||result.order.lineItems.some(l=>l.reservedPieces!==0))
+          orderFail('G16_EXPIRY_RECEIPT_INVALID','Original reservation release was not verified',409);
+        released.push({...item,status:'VOIDED'});
+      }
+      return {released,stockQuantityChanged:false,moneyPosted:false};
     });
   });
   app.post('/api/shops/:shopId/orders/:invoiceId/cancel',async req=>{

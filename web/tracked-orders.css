@@ -50,6 +50,7 @@
 .tracked-layout{display:grid;grid-template-columns:minmax(235px,300px) minmax(0,1fr);align-items:start;gap:12px}
 .tracked-order-list,.tracked-order-detail{border:1px solid #dbe2ea;border-radius:14px;background:var(--surface,#fff);overflow:hidden}
 .tracked-order-list{max-height:68dvh;overflow:auto}
+.tracked-expiry-batch{padding:12px;display:grid;gap:8px;border-bottom:1px solid #94a3b8}.tracked-expiry-batch label{display:grid;gap:4px}.tracked-expiry-row{display:flex;align-items:center;min-width:0}.tracked-expiry-row .tracked-list-item{flex:1;min-width:0}.tracked-expiry-select{padding:10px;flex:none}.tracked-expiry-select input{width:20px;height:20px;max-width:100%;margin:0}
 .tracked-list-item{display:flex;flex-direction:column;text-align:left;width:100%;gap:5px;padding:13px;border:0;border-bottom:1px solid #e2e8f0;background:transparent;color:inherit;cursor:pointer}
 .tracked-list-item:hover,.tracked-list-item.selected{background:#eff6ff}
 .tracked-list-item strong{font-size:14px}

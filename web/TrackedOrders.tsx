@@ -7,7 +7,7 @@ import type {OrderPaymentMethod,OrderPaymentInput,TrackedOrderDto,TrackedOrderHa
 import {
   cancelTrackedOrder,collectTrackedPayment,dhakaDate,getOrderSummary,getTrackedOrder,
   buildCollectionPayment,getCollectionContext,type CollectionContext,buildOrderCancelDraft,type OrderCancelDraft,
-  handoverTrackedOrder,listTrackedOrders,newOrderKey,getSavedOrderPaper,OrderRequestError,readyTrackedOrder,
+  handoverTrackedOrder,listTrackedOrders,newOrderKey,getSavedOrderPaper,OrderRequestError,readyTrackedOrder,expireTrackedReservations,type ReservationExpiryBatch,
   trackedReturnAvailability,trackedPartialAvailability,trackedQuantityMilli,quantityFromMilli,type TrackedReturnRecord,type CreateOrderReply,type TrackedOrderDetailResponse,type TrackedOrderFinancialSummary,type TrackedOrderListResponse,type OrderAttentionFilter
 } from './order-delivery-api.js';
 import {TrackedOrderPrint,type TrackedPrintMode} from './TrackedOrderPrint.js';
@@ -80,13 +80,18 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
   const partialEntryRef=useRef<HTMLButtonElement|null>(null);
   const attempt=useRef<Operation|null>(null);
   const posting=useRef(false);
-  const frozen=busy||Boolean(attempt.current)||returnOpen||partialOpen;
+  const [expirySelected,setExpirySelected]=useState<Record<string,string>>({});
+  const [expiryReason,setExpiryReason]=useState('');
+  const [expiryAttempt,setExpiryAttempt]=useState<{shopId:string;body:ReservationExpiryBatch;key:string}|null>(null);
+  const expiryPending=expiryAttempt?.shopId===shopId;
+  const frozen=busy||Boolean(attempt.current)||expiryPending||returnOpen||partialOpen;
+  useEffect(()=>{setExpirySelected({});setExpiryReason('');setExpiryAttempt(null);},[shopId]);
   async function refresh(p=page,q=searched,f=attention){
     if(role!=='OWNER')return;
     setLoading(true);
     try{
       const [all,totals]=await Promise.all([listTrackedOrders(shopId,q,p,f),getOrderSummary(shopId)]);
-      setList(all);setSummary(totals);setError('');
+      setList(all);setSummary(totals);setError('');setExpirySelected({});
     }catch(e){setError((e as Error).message);}
     finally{setLoading(false);}
   }
@@ -135,6 +140,28 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
     }catch(e){
       if(e instanceof OrderRequestError&&e.status>=400&&e.status<500&&e.status!==408&&e.status!==429)attempt.current=null;
       setError((e as Error).message+(attempt.current?' — একই অনুরোধ রিট্রাই করুন; নতুন আরেকটি রেকর্ড তৈরি করবেন না।':''));
+    }finally{posting.current=false;setBusy(false);}
+  }
+  async function releaseExpiredBatch(){
+    if(busy||posting.current||attempt.current||returnOpen||partialOpen||!active||role!=='OWNER'||!collection?.active)return;
+    let pending=expiryPending?expiryAttempt:null;
+    if(!pending){
+      const orders=Object.entries(expirySelected).map(([invoiceId,expiresOn])=>({invoiceId,expiresOn}));
+      const reason=expiryReason.trim();
+      if(!orders.length||orders.length>10||reason.length<8||reason.length>300)return;
+      if(!window.confirm(language==='bn'?`${number(orders.length)}টি নির্বাচিত অর্ডারের রিজার্ভ বাতিল করবেন? কোনো একটি অযোগ্য হলে সব বাতিলের কাজ রোলব্যাক হবে।`:`Release ${orders.length} selected expired reservations? If any is ineligible, the entire batch will roll back.`))return;
+      pending={shopId,body:{confirmed:true,reason,orders},key:newOrderKey()};
+    }
+    setExpiryAttempt(pending);posting.current=true;setBusy(true);setError('');setNotice('');
+    try{
+      const result=await expireTrackedReservations(pending.shopId,pending.body,pending.key);
+      setExpiryAttempt(null);setExpirySelected({});setExpiryReason('');setSelected(null);
+      await refresh(1,searched,'RESERVATION_EXPIRED');setPage(1);
+      setNotice(language==='bn'?`${number(result.released.length)}টি রিজার্ভ মুক্ত হয়েছে। কোনো টাকা বা পণ্যের মোট স্টক পরিবর্তন হয়নি।`:`${result.released.length} reservations released. No money or physical stock quantity changed.`);
+    }catch(e){
+      const rejected=e instanceof OrderRequestError&&e.status>=400&&e.status<500&&e.status!==408&&e.status!==429;
+      if(rejected){setExpiryAttempt(null);await refresh(page,searched,'RESERVATION_EXPIRED');}
+      setError((e as Error).message+(rejected?'':language==='bn'?' — একই ব্যাচ আবার রিট্রাই করুন।':' — Retry the same batch.'));
     }finally{posting.current=false;setBusy(false);}
   }
   function paymentBody(raw:string):OrderPaymentInput{
@@ -234,7 +261,7 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
   return <>
     <section className="tracked-page">
       <div className="tracked-page-heading"><div><small>{t('orders.eyebrow')}</small><h1>{t('orders.title')}</h1><p>{t('orders.description')}</p></div>
-        <button className="secondary" type="button" disabled={loading} onClick={()=>void refresh()}><RefreshCw size={16}/>{t('common.refresh')}</button>
+        <button className="secondary" type="button" disabled={loading||expiryPending} onClick={()=>void refresh()}><RefreshCw size={16}/>{t('common.refresh')}</button>
       </div>
 
       <div className="tracked-kpis" aria-label={t('orders.kpiLabel')}>
@@ -258,18 +285,18 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
           ['OVERDUE','orders.filterOverdue'],
           ['COMPLETED','orders.filterCompleted']
         ] as const).map(([filter,label])=><button type="button" key={filter} aria-pressed={attention===filter}
-          className={attention===filter?'active':''} disabled={loading}
+          className={attention===filter?'active':''} disabled={loading||expiryPending}
           onClick={()=>{setAttention(filter);setPage(1);setSelected(null);void refresh(1,searched,filter);}}>{t(label)}</button>)}
         {g16Ui&&collection?.active&&<button type="button" aria-pressed={attention==='RESERVATION_EXPIRED'}
-          className={attention==='RESERVATION_EXPIRED'?'active':''} disabled={loading}
+          className={attention==='RESERVATION_EXPIRED'?'active':''} disabled={loading||expiryPending}
           onClick={()=>{setAttention('RESERVATION_EXPIRED');setPage(1);setSelected(null);void refresh(1,searched,'RESERVATION_EXPIRED');}}>
           {language==='bn'?'মেয়াদোত্তীর্ণ রিজার্ভ':'Expired reservations'}
         </button>}
       </div>
       <div className="tracked-toolbar">
-        <form onSubmit={e=>{e.preventDefault();setPage(1);setSearched(query);void refresh(1,query);}}>
+        <form onSubmit={e=>{e.preventDefault();if(expiryPending)return;setPage(1);setSearched(query);void refresh(1,query);}}>
           <label><Search size={17}/><input aria-label={t('orders.search')} value={query} onChange={e=>setQuery(e.target.value)} placeholder={t('orders.searchPlaceholder')}/></label>
-          <button className="primary" type="submit" disabled={loading}>{t('orders.searchAction')}</button>
+          <button className="primary" type="submit" disabled={loading||expiryPending}>{t('orders.searchAction')}</button>
         </form>
         <a className="secondary tracked-download" href={'/api/shops/'+encodeURIComponent(shopId)+'/order-tracking/export.csv'}><Download size={16}/>CSV</a>
       </div>
@@ -281,14 +308,22 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
         <section className="tracked-order-list" aria-label={t('orders.listLabel')}>
           {loading&&!list&&<p>{t('common.loading')}</p>}
           {list?.items.length===0&&<p className="tracked-empty">{t('orders.none')}</p>}
-          {list?.items.map(item=><button key={item.invoiceId} type="button" className={'tracked-list-item'+(order?.invoiceId===item.invoiceId?' selected':'')} onClick={()=>void selectOrder(item.invoiceId)} disabled={frozen}>
+          {attention==='RESERVATION_EXPIRED'&&collection?.active&&active&&<div className="tracked-expiry-batch">
+            <strong>{language==='bn'?'একসাথে রিজার্ভ মুক্ত করুন':'Batch release expired reservations'}</strong>
+            <small>{language==='bn'?'সর্বোচ্চ ১০টি অর্ডার নির্বাচন করুন। শুধু নির্বাচিত অর্ডার বাতিল হবে; টাকা বা মোট স্টক পরিবর্তন হবে না।':'Select up to 10 orders. Only selected orders will be cancelled; no money or total stock quantity changes.'}</small>
+            <label>{language==='bn'?'বাতিলের কারণ':'Cancellation reason'}<input value={expiryReason} maxLength={300} disabled={expiryPending||busy} onChange={e=>setExpiryReason(e.target.value)}/></label>
+            <button type="button" className="primary" disabled={loading||busy||Boolean(attempt.current)||returnOpen||partialOpen||(!expiryPending&&(Object.keys(expirySelected).length===0||expiryReason.trim().length<8))} onClick={()=>void releaseExpiredBatch()}>{expiryPending?(language==='bn'?'একই ব্যাচ রিট্রাই করুন':'Retry same batch'):(language==='bn'?`${number(Object.keys(expirySelected).length)}টি নির্বাচিত রিজার্ভ মুক্ত করুন`:`Release ${Object.keys(expirySelected).length} selected`)}</button>
+          </div>}
+          {list?.items.map(item=><div key={item.invoiceId} className={attention==='RESERVATION_EXPIRED'?'tracked-expiry-row':undefined}>
+            {attention==='RESERVATION_EXPIRED'&&collection?.active&&active&&item.reservationExpiryEligible&&item.reservationExpiresOn&&<label className="tracked-expiry-select"><input type="checkbox" aria-label={(language==='bn'?'নির্বাচন করুন #':'Select #')+item.invoiceNumber} checked={Boolean(expirySelected[item.invoiceId])} disabled={frozen||loading||(!expirySelected[item.invoiceId]&&Object.keys(expirySelected).length>=10)} onChange={e=>setExpirySelected(old=>{const next={...old};if(e.target.checked){if(Object.keys(next).length<10)next[item.invoiceId]=item.reservationExpiresOn!;}else delete next[item.invoiceId];return next;})}/></label>}
+            <button type="button" className={'tracked-list-item'+(order?.invoiceId===item.invoiceId?' selected':'')} onClick={()=>void selectOrder(item.invoiceId)} disabled={frozen}>
             <span className="tracked-list-heading"><b>#{item.invoiceNumber}</b><small>{item.createdAt.slice(0,10)}</small></span>
             <strong>{item.customerName}</strong><small>{item.customerPhone}</small>
             <span className="tracked-list-bottom"><span className={item.status==='POSTED'&&item.dueMinor>0?'tracked-due':''}>{String(item.status)==='REFUNDED'?t('orders.refundedNoDue'):item.status==='VOIDED'?t('orders.voidedNoDue'):t('orders.due')+' '+formatBDT(item.dueMinor)}</span><span>{item.status!=='POSTED'?t('orders.deliveryStopped'):deliveryLabel(item.deliveryStatus,language)}</span></span>
-          </button>)}
+          </button></div>)}
           {list&&<div className="tracked-pagination"><small>{number(list.total)} {t('orders.count')}</small>
-            <button type="button" disabled={loading||page<=1} onClick={()=>{setPage(page-1);void refresh(page-1,searched,attention);}}>{t('common.previous')}</button>
-            <span>{page}</span><button type="button" disabled={loading||!list.hasNext} onClick={()=>{setPage(page+1);void refresh(page+1,searched,attention);}}>{t('common.next')}</button>
+            <button type="button" disabled={loading||expiryPending||page<=1} onClick={()=>{setPage(page-1);void refresh(page-1,searched,attention);}}>{t('common.previous')}</button>
+            <span>{page}</span><button type="button" disabled={loading||expiryPending||!list.hasNext} onClick={()=>{setPage(page+1);void refresh(page+1,searched,attention);}}>{t('common.next')}</button>
           </div>}
         </section>
         <section className="tracked-order-detail" aria-label={t('orders.select')}>
@@ -339,7 +374,7 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
             <p className="tracked-dates">{order!.paymentDueOn?'টাকা দেওয়ার দিন: '+order!.paymentDueOn+' · ':''}{order!.expectedDeliveryOn?'পণ্য দেওয়ার দিন: '+order!.expectedDeliveryOn:''}</p>
             {order!.reservationExpiresOn&&<p className="tracked-dates">{language==='bn'?'রিজার্ভের শেষ দিন: ':'Reservation valid through: '}{order!.reservationExpiresOn}{order!.autoReleaseReservation&&<small> · {language==='bn'?'স্বয়ংক্রিয় মুক্তির অনুমতি আছে':'Automatic release authorized'}</small>}
               {order!.reservationExpiryDue?' · '+(language==='bn'?'মেয়াদ পার হয়েছে':'Expired'):''}</p>}
-            {editable&&order!.reservationExpiryDue&&order!.receivedMinor===0&&deliverable.every(l=>(trackedQuantityMilli(l.deliveredQuantity)??0n)===0n)&&
+            {editable&&order!.reservationExpiryEligible===true&&order!.receivedMinor===0&&deliverable.every(l=>(trackedQuantityMilli(l.deliveredQuantity)??0n)===0n)&&
               <button type="button" className="secondary" disabled={busy||(frozen&&attempt.current?.kind!=='cancel')} onClick={()=>cancel(true)}>
                 {language==='bn'?'মেয়াদোত্তীর্ণ রিজার্ভ মুক্ত করুন':'Release expired reservation'}
               </button>}
