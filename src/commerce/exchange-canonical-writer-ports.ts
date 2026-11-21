@@ -19,6 +19,7 @@ import type {UnitCode} from '../../shared/quantity-units.js';
 import {quantityToBaseUnits} from '../../shared/quantity-units.js';
 import {readTaxPolicy,readInvoiceTaxSnapshot} from '../retail/tax-service.js';
 import {g11CouponLedgerPresent} from '../g11-coupon-aware-financial-tx.js';
+import {g10LocationAuthorityActive} from './exchange-g16-authority.js';
 import {returnPartialTrackedOrder} from '../order-partial-return-repository.js';
 import {createOrder,recheckOrderActor,type OrderStockPort} from '../order-delivery-repository.js';
 import {reserveTrackedOrderStock,handoverTrackedOrderStock,
@@ -98,6 +99,7 @@ export function createCanonicalExchangeWriterPorts():ExistingExchangeWriterPorts
     async readLockedEvidence(tx,actor,body):Promise<LockedExchangeEvidence>{
       await assertG10ExecutorTx(tx);
       if(actor.role!=='OWNER')throw new G10PortError('G10_OWNER_ONLY',403);
+      if(await g10LocationAuthorityActive(tx,actor.shopId))throw new G10PortError('G10_ACTIVE_LOCATION_WRITER_PENDING');
       // The full physical CASH split is checked below against server-priced
       // discounted return credit and actual canonical drawer evidence.
       // One original invoice lock is the serialization anchor for all

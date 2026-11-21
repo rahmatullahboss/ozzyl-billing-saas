@@ -192,5 +192,51 @@ try{
  const split=ok(await send(branchPath(branch)));assert.equal(split.status,'SPLIT_POOL');assert.equal(split.branchPhysicalBase,'4');assert.equal(split.exactAssetMinor,null);assert.deepEqual(split.indicativeShare,{numeratorMinor:'960',denominator:'6'});
  const split2=ok(await send(branchPath(otherBranch)));assert.equal(split2.branchPhysicalBase,'2');assert.deepEqual(split2.indicativeShare,{numeratorMinor:'480',denominator:'6'});assert.equal(split2.branchHistoryVerified,false);
  console.log('PASS historical location custody, all/none cost pool, in-transit gap, split WAC indicative only and cross-tenant denial');
- console.log('AGENT_C_FINANCE_PERIOD_HTTP 9/9 PASS');
+ // Independent correction REVIEW only; original payment and due remain unchanged.
+ const source=mus.payments[0].id,invId=mus.order.invoiceId;
+ const path='/orders/'+invId+'/payment-correction-review';
+ const reviewBody={paymentId:source,amountMinor:75,reason:'Synthetic wrong payment evidence review'};
+ const preview=ok(await send(path+'/preview',reviewBody));assert.equal(preview.postingAllowed,false);assert.equal(preview.currentDueMinor,'0');assert.equal(preview.hypotheticalDueMinor,'75');
+ const correctionKey=randomUUID(),correctionBody={...reviewBody,snapshotDigest:preview.snapshotDigest,reviewOnly:true};
+ const receipt=ok(await send(path,correctionBody,correctionKey));assert.equal(receipt.status,'PENDING_CANONICAL_WRITER');
+ const replay=ok(await send(path,correctionBody,correctionKey));assert.equal(replay.reviewId,receipt.reviewId);assert.equal(replay.replayed,true);
+ assert.equal((await send(path,correctionBody)).statusCode,409);
+ assert.equal((await send(path+'/preview',{...reviewBody,amountMinor:201})).statusCode,422);
+ assert.equal((await send(path+'/preview',reviewBody,randomUUID(),cashierToken)).statusCode,403);
+ assert.equal((await send(path+'/preview',{...reviewBody,paymentId:randomUUID()})).statusCode,404);
+ const list=ok(await send(path));assert.equal(list.reviews.length,1);assert.equal(list.reviews[0].reviewId,receipt.reviewId);
+ const unchanged=ok(await send('/orders/'+invId));assert.equal(unchanged.order.dueMinor,0);assert.equal(unchanged.order.receivedMinor,200);assert.equal(unchanged.payments.length,1);
+ const staleBody={...reviewBody,amountMinor:10,reason:'Synthetic stale correction review expected'};
+ const stale=ok(await send(path+'/preview',staleBody));
+ await db.query("UPDATE invoices SET updated_at=clock_timestamp() WHERE shop_id=$1 AND id=$2",[shop,invId]);
+ assert.equal((await send(path,{...staleBody,snapshotDigest:stale.snapshotDigest,reviewOnly:true})).statusCode,409);
+ console.log('PASS durable owner-only payment correction review, exact source/amount, stale denial, replay and no financial mutation');
+ if(process.env.AGENT_C_G10_ACTIVE_QA==='YES'){
+  const original=ok(await send('/orders',{sourceLocationId:location,customer:{name:'Synthetic exchange QA',phone:'01712345678'},
+   lines:[{description:'Synthetic PCS',quantity:'1',unitPriceMinor:100,productId:product,requiresDelivery:true}],
+   handoverMethod:'TAKE_NOW',initialPayments:[{amountMinor:100,method:'MANUAL_BANK',receivedOn:today,branchId:branch}]}));
+  const draft={originalInvoiceId:original.order.invoiceId,originalInvoiceLineId:original.order.lineItems[0].id,returnedQuantity:'1',
+    replacementProductId:product,replacementQuantity:'1',reason:'Synthetic location-aware exchange review',originalReturnInspected:true,returnRestockable:true};
+  const {scopedTx}=await import('../src/db.js');
+  const {readG10ExchangeQuoteTx}=await import('../src/commerce/exchange-quote-repository.js');
+  const {createCanonicalExchangeWriterPorts}=await import('../src/commerce/exchange-canonical-writer-ports.js');
+  const actor={id:owner,shopId:shop,role:'OWNER',name:'Synthetic owner',email:owner+'@example.invalid',shopName:'QA',activeUntil:new Date('2099-01-01'),subscriptionMode:'ONGOING',subscriptionDisabledAt:null} as const;
+  const quote=(body:object)=>scopedTx(shop,tx=>readG10ExchangeQuoteTx(tx,actor as any,body),{isolation:'REPEATABLE READ',readOnly:true});
+  process.env.OZZYL_G10_EXCHANGE_ENABLED='true';
+  const q=await quote(draft);assert.equal(q.postingAllowed,false);assert.equal(q.reason,'G10_ACTIVE_LOCATION_WRITER_PENDING');
+  assert.equal(q.stockScope,'ORIGINAL_SALEABLE_LOCATION');assert.equal(q.locationStock?.locationId,location);assert.equal(q.locationStock?.availableBase,'3');
+  await assert.rejects(quote({...draft,replacementQuantity:'4'}),(e:any)=>e.code==='G10_STOCK_SHORTAGE');
+  // Dedicated QA login, not a generalized app-role grant. No real credentials.
+  await db.query("DO $$ BEGIN IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='g10_agent_c_active_qa') THEN CREATE ROLE g10_agent_c_active_qa LOGIN INHERIT NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB NOREPLICATION; END IF; END $$");
+  await db.query('GRANT ozzyl_app,ozzyl_exchange_writer TO g10_agent_c_active_qa WITH INHERIT TRUE, SET FALSE, ADMIN FALSE');
+  const g10=new pg.Client({connectionString:'postgres://g10_agent_c_active_qa@'+target});await g10.connect();
+  try{
+   await g10.query('BEGIN');await g10.query("SELECT set_config('app.shop_id',$1,true)",[shop]);
+   await assert.rejects(createCanonicalExchangeWriterPorts().readLockedEvidence(g10,actor as any,{} as any),(e:any)=>e.code==='G10_ACTIVE_LOCATION_WRITER_PENDING');
+   await g10.query('ROLLBACK');
+  }finally{await g10.end();}
+  assert.equal((await db.query('SELECT count(*)::int n FROM g10_exchange_allocations WHERE shop_id=$1',[shop])).rows[0].n,0);
+  console.log('PASS G10 ACTIVE original location quote, local shortage despite global stock, dedicated legacy executor denied');
+ }
+ console.log('AGENT_C_FINANCE_PERIOD_HTTP 10/10 PASS');
 }finally{if(app)await app.close();await db.end();}

@@ -16,6 +16,7 @@ import {CustomerInvoiceLinkControls} from './CustomerInvoiceLinkControls.js';
 const INVOICE_LINK_UI_ENABLED=commerceDeploymentEnabled('DIGITAL_INVOICE','web',import.meta.env);
 
 import type {PrintPaper} from '../shared/print-profile-contract.js';
+import {PaymentCorrectionReview} from './retail/PaymentCorrectionReview.js';
 import {TrackedReturnDialog} from './retail/RefundDialog.js';
 const PartialReturnDialog=React.lazy(()=>import('./retail/PartialReturnDialog.js').then(m=>({default:m.PartialReturnDialog})));
 import './tracked-orders.css';
@@ -436,6 +437,7 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
                 </div>)}
                 {!selected.g16RefundAllocation.historyComplete&&<p role="status">{language==='bn'?'পুরোনো উৎস অসম্পূর্ণ; পূর্ণ payment attribution অনির্ধারিত।':'Incomplete original source history; complete payment attribution is unknown.'}</p>}
               </section>}
+              {role==='OWNER'&&active&&selected.g16RefundAllocation&&<PaymentCorrectionReview key={shopId+':'+selected.order.invoiceId} shopId={shopId} invoiceId={selected.order.invoiceId} evidence={selected.g16RefundAllocation} language={language}/>}
               <h3>{t('orders.deliveryHistory')}</h3>
               {selected.handovers.length===0&&<p>{t('orders.noHandovers')}</p>}
               {selected.handovers.map(h=><div className="tracked-history-row" key={h.id}>
