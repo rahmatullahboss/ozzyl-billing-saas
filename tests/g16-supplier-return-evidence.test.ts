@@ -29,3 +29,11 @@ test('never acknowledge mismatched credits, invalid integer money, invented clai
   assert.throws(()=>verifySupplierReturnReply(id(1),body,{...reply,...mismatch}),/retry the same request/);
  }
 });
+
+test('whole package supplier reply verifies exact pack IDs, all returned serials and loose identities',()=>{
+ const input={...body,physicalPackIds:[id(8)],serialNumbers:['loose-original']};
+ const result={...reply,physicalPackIds:[id(8)],serialNumbers:['LOOSE-ORIGINAL','PACKED-ORIGINAL']};
+ assert.deepEqual(verifySupplierReturnReply(id(1),input,result),result);
+ for(const mismatch of [{physicalPackIds:[]},{physicalPackIds:[id(9)]},{serialNumbers:['OTHER','PACKED-ORIGINAL']},{serialNumbers:['LOOSE-ORIGINAL']},{serialNumbers:['LOOSE-ORIGINAL','LOOSE-ORIGINAL']}])
+   assert.throws(()=>verifySupplierReturnReply(id(1),input,{...result,...mismatch}),/retry the same request/);
+});
