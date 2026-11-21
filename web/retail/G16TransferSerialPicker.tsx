@@ -1,5 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
-type Option={id:string;serialNumber:string;packKind?:'BOX'|'CARTON';memberIds?:string[]};
+type Option={id:string;serialNumber:string;packKind?:'BOX'|'CARTON';memberIds?:string[];quarantineAllowed?:boolean};
 const members=(o:Option)=>o.memberIds??[o.id];
 export function G16TransferSerialPicker({shopId,transferId,lineId,revision,lane,options,selected,expected,disabled,onChange}:{
  shopId:string;transferId:string;lineId:string;revision:string;lane:'dispatch'|'accepted'|'quarantine'|'lost'|'returned'|'reverse';
@@ -9,8 +9,8 @@ export function G16TransferSerialPicker({shopId,transferId,lineId,revision,lane,
  const seq=useRef(0),latest=useRef({selected,expected,disabled,onChange});
  latest.current={selected,expected,disabled,onChange};
  useEffect(()=>()=>{++seq.current;},[]);
- const packAllowed=lane!=='quarantine'&&lane!=='lost';
- const merged=[...new Map([...options,...found].filter(o=>packAllowed||!o.memberIds).map(o=>[o.id,o])).values()];
+ const packAllowed=(o:Option)=>lane!=='lost'&&(lane!=='quarantine'||o.quarantineAllowed===true);
+ const merged=[...new Map([...options,...found].filter(o=>packAllowed(o)||!o.memberIds).map(o=>[o.id,o])).values()];
  async function search(){
   const exact=scan.trim();if(disabled||busy||exact.length<4)return;
   const request=++seq.current;setBusy(true);setError('');
@@ -24,7 +24,7 @@ export function G16TransferSerialPicker({shopId,transferId,lineId,revision,lane,
    if(data.transferId!==transferId||data.lineId!==lineId||String(data.revision)!==String(revision)||data.lane!==scope||!Array.isArray(data.units))throw Error('Serial scan context changed');
    const unit=data.units[0] as Option|undefined;
    if(data.units.length!==1||!unit||typeof unit.serialNumber!=='string'||unit.serialNumber.trim().toUpperCase()!==exact.toUpperCase())throw Error('Exact serial or sealed pack not eligible for this operation');
-   if(unit.memberIds&&(!packAllowed||!['BOX','CARTON'].includes(unit.packKind??'')||!Array.isArray(unit.memberIds)||!unit.memberIds.length||unit.memberIds.length>500||new Set(unit.memberIds).size!==unit.memberIds.length))throw Error('Sealed pack requires intact transfer; damaged packs require separate review');
+   if(unit.memberIds&&(!packAllowed(unit)||!['BOX','CARTON'].includes(unit.packKind??'')||!Array.isArray(unit.memberIds)||!unit.memberIds.length||unit.memberIds.length>500||new Set(unit.memberIds).size!==unit.memberIds.length))throw Error('Sealed pack requires intact transfer; damaged packs require separate review');
    if(latest.current.disabled)return;
    const ids=members(unit);
    if(ids.some(id=>latest.current.selected.includes(id)))throw Error('Serial or sealed pack already selected');

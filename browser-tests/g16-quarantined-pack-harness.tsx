@@ -1,0 +1,1 @@
+import React from 'react';import {createRoot} from 'react-dom/client';import {G16QuarantinedPacks} from '../web/retail/G16QuarantinedPacks.js';createRoot(document.getElementById('root')!).render(<G16QuarantinedPacks shopId="shop" sourceId="quarantine" disabled={false} onOpened={async()=>{}}/>);

@@ -29,6 +29,37 @@ export async function g16QuarantinedSerialOptionsTx(tx:G16Tx,p:G16Principal,sour
  ORDER BY u.serial_key LIMIT 500`,[p.actor.shopId,source,serialNumber??null]);
  return {enabled:true,disposalAvailable,units:units.rows};
 }
+export async function g16QuarantinedPackOptionsTx(tx:G16Tx,p:G16Principal,source:string,rootId?:string){
+ await g16PrincipalTx(tx,p,true);
+ const loc=await g16LocationTx(tx,p,source,'ADMIN');
+ if(loc.kind!=='QUARANTINE')g16Fail('G16_PACK_INSPECTION_LOCATION_INVALID',422);
+ const enabled=commerceDeploymentEnabled('SERIAL_TRACKING','server',process.env)&&(await tx.query<{ready:boolean}>(`SELECT
+   to_regprocedure('public.g16_open_quarantined_sealed_pack(uuid,uuid,uuid,uuid,uuid,text,bigint,uuid,text,text)') IS NOT NULL
+   AND EXISTS(SELECT 1 FROM g16_shop_authority WHERE shop_id=$1 AND mode='ACTIVE') AS ready`,[p.actor.shopId])).rows[0]?.ready===true;
+ if(!enabled)return {enabled:false,packs:[]};
+ const rows=await tx.query(`SELECT c.id,c.kind,c.product_id AS "productId",e.transfer_event_id AS "expectedTransferId",
+  e.affected_unit_ids AS "unitIds"
+  FROM electronics_serial_pack_containers c JOIN electronics_serial_pack_events e ON e.shop_id=c.shop_id AND e.id=c.last_event_id AND e.product_id=c.product_id
+  WHERE c.shop_id=$1 AND c.location_id=$2 AND c.state='SEALED' AND c.parent_carton_id IS NULL
+    AND e.kind='TRANSFER_QUARANTINE' AND e.transfer_event_id IS NOT NULL AND c.id=ANY(e.affected_container_ids)
+    AND ($3::uuid IS NULL OR c.id=$3) AND cardinality(e.affected_unit_ids)=(SELECT count(*) FROM electronics_serial_units u
+      WHERE u.shop_id=c.shop_id AND u.id=ANY(e.affected_unit_ids) AND u.product_id=c.product_id AND u.state='AVAILABLE'
+       AND u.custody_phase='AT_LOCATION' AND u.custody_location_id=$2 AND u.custody_event_id=e.transfer_event_id)
+  ORDER BY c.id LIMIT 500`,[p.actor.shopId,source,rootId??null]);
+ return {enabled:true,packs:rows.rows};
+}
+export async function g16OpenQuarantinedPackTx(tx:G16Tx,p:G16Principal,source:string,body:{rootId:string;productId:string;expectedTransferId:string;inspectionEvidence:string;confirmed:true},key:string){
+ const epoch=await ready(tx,p);
+ if(!(await tx.query("SELECT to_regprocedure('public.g16_open_quarantined_sealed_pack(uuid,uuid,uuid,uuid,uuid,text,bigint,uuid,text,text)') IS NOT NULL AS ready")).rows[0]?.ready)g16Fail('G16_PACK_INSPECTION_NOT_READY',409);
+ try{
+ const r=await tx.query<{receipt:{eventId:string;rootId:string;locationId:string;unitIds:string[];stockChanged:false;moneyPosted:false;replayed:boolean}}>(
+ 'SELECT public.g16_open_quarantined_sealed_pack($1,$2,$3,$4,$5,$6,$7::bigint,$8,$9,$10) AS receipt',
+ [p.actor.shopId,body.rootId,body.productId,source,p.actor.id,p.sessionHash,epoch,body.expectedTransferId,key,body.inspectionEvidence]);
+ const result=r.rows[0]?.receipt;
+ if(!result?.eventId||result.rootId!==body.rootId||result.locationId!==source||!Array.isArray(result.unitIds)||!result.unitIds.length||result.stockChanged!==false||result.moneyPosted!==false)g16Fail('G16_PACK_INSPECTION_RECEIPT_INVALID');
+ return result;
+ }catch(error){const e=error as {code?:string;message?:string};if(['42501','23514','23505'].includes(e.code??''))g16Fail(e.message?.startsWith('G16_')?e.message:'G16_PACK_INSPECTION_CONFLICT',e.code==='42501'?403:409);throw error;}
+}
 export async function g16ReleaseQuarantinedSerialTx(tx:G16Tx,p:G16Principal,body:SerialInspectionInput,key:string){
  // Reuse original app idempotency store; transaction includes the protected writer.
  const epoch=await ready(tx,p),shop=p.actor.shopId;
