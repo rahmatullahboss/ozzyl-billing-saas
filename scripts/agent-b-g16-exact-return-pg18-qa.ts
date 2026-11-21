@@ -350,7 +350,13 @@ try{
    const hand=await post('/orders/'+invoice+'/handovers',{items:[{invoiceLineId:line,quantity:'1',serialNumbers:[chosen.serialNumber]}],handedOverOn:today});assert.ok(hand.statusCode>=200&&hand.statusCode<300,hand.body);
    await balance(1,0,1,0,0);
    const history=await warranties(line);
-   const claim=await post('/warranty/serial-claims',{serialUnitId:chosen.id,complaint:'Synthetic warranty service request'});assert.equal(claim.statusCode,201,claim.body);
+   await assert.rejects(scoped(app,shop,tx=>tx.query("INSERT INTO warranty_claims(shop_id,serial_unit_id,serial_invoice_line_id,serial_number,complaint,created_by) VALUES($1,$2,$3,$4,'Forged direct warranty creation',$5)",[shop,chosen.id,line,chosen.serialNumber,owner])),/G16_WARRANTY_OPEN_PROTECTED_WRITER_REQUIRED/);
+   const openBody={serialUnitId:chosen.id,complaint:'Synthetic warranty service request'},openKey=key();
+   const sameOpen=await Promise.all([post('/warranty/serial-claims',openBody,ownerToken,openKey),post('/warranty/serial-claims',openBody,ownerToken,openKey)]);
+   assert.deepEqual(sameOpen.map(x=>x.statusCode).sort(),[200,201],sameOpen.map(x=>x.body).join(';'));
+   assert.equal(sameOpen[0].json().id,sameOpen[1].json().id);
+   const claim=sameOpen.find(x=>x.statusCode===201)!;
+   assert.equal((await post('/warranty/serial-claims',{...openBody,complaint:'Changed same key complaint'},ownerToken,openKey)).statusCode,409);
    const claimId=claim.json().id,path='/warranty/claims/'+claimId+'/status';
    assert.equal((await post('/warranty/serial-claims',{serialUnitId:chosen.id,complaint:'Duplicate warranty service request'})).statusCode,409);
    const body={status:'IN_REPAIR',note:'Physically received exact serial from customer',physicalEvidence:{serialNumber:chosen.serialNumber,locationId:quarantine,confirmed:true}};
@@ -359,7 +365,16 @@ try{
    }
    assert.equal((await post(path,body,cashierToken)).statusCode,403);
    await assert.rejects(scoped(app,shop,tx=>tx.query("UPDATE warranty_claims SET status='IN_REPAIR' WHERE shop_id=$1 AND id=$2",[shop,claimId])),/G16_WARRANTY_REPAIR_PROTECTED_WRITER_REQUIRED/);
+   await assert.rejects(scoped(app,shop,tx=>tx.query("INSERT INTO warranty_claim_events(shop_id,claim_id,status,note,actor_user_id) VALUES($1,$2,'OPEN','Forged status history',$3)",[shop,claimId,owner])),/G16_WARRANTY_REPAIR_PHYSICAL_EVENT_DENIED/);
    const k=key(),intake=await post(path,body,ownerToken,k);assert.equal(intake.statusCode,200,intake.body);
+   const receipt=(idem:string,token=ownerToken)=>http.inject({method:'GET',url:'/api/shops/'+shop+'/warranty/claims/'+claimId+'/receipt',headers:{cookie:'ozzyl_session='+token,'idempotency-key':idem,'x-ozzyl-client':'1'}});
+   const recovered=await receipt(k);assert.equal(recovered.statusCode,200,recovered.body);assert.equal(recovered.json().eventId,intake.json().eventId);assert.equal(recovered.json().status,'IN_REPAIR');
+   const bogus=key();assert.deepEqual((await receipt(bogus)).json(),{committed:false});
+   // A forged generic idempotency response is not an immutable physical command receipt.
+   await scoped(app,shop,tx=>tx.query("INSERT INTO idempotency_keys(shop_id,action,idem_key,request_hash,response_json) VALUES($1,$2,$3,$4,$5::jsonb)",[shop,'G16_WARRANTY_REPAIR_'+claimId,bogus,'synthetic-forged-cache-only',JSON.stringify(intake.json())]));
+   assert.deepEqual((await receipt(bogus)).json(),{committed:false});
+   await assert.rejects(scoped(app,shop,tx=>tx.query("UPDATE warranty_claim_events SET command_key=$3 WHERE shop_id=$1 AND id=$2",[shop,intake.json().eventId,bogus])));
+   assert.equal((await receipt(k,cashierToken)).statusCode,403);assert.equal((await receipt(k,foreignToken)).statusCode,403);
    const replay=await post(path,body,ownerToken,k);assert.equal(replay.statusCode,200,replay.body);assert.equal(replay.json().eventId,intake.json().eventId);
    assert.equal(intake.json().stockChanged,false);assert.equal(intake.json().moneyChanged,false);
    const retPath='/orders/'+invoice+'/returns';

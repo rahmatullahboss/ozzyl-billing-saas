@@ -54,6 +54,7 @@ const words={
   }
 } as const;
 
+class WarrantyRequestError extends Error{constructor(readonly status:number,message:string){super(message);}}
 async function warrantyApi<T>(shopId:string,path:string,method='GET',body?:unknown,key?:string):Promise<T>{
   const response=await fetch('/api/shops/'+encodeURIComponent(shopId)+'/warranty/'+path,{
     method,credentials:'same-origin',
@@ -61,7 +62,7 @@ async function warrantyApi<T>(shopId:string,path:string,method='GET',body?:unkno
     ...(body===undefined?{}:{body:JSON.stringify(body)})
   });
   const data=await response.json().catch(()=>({message:'Network error'}));
-  if(!response.ok)throw new Error(data.message||'Warranty request failed');
+  if(!response.ok)throw new WarrantyRequestError(response.status,data.message||'Warranty request failed');
   return data as T;
 }
 
@@ -80,7 +81,26 @@ export function WarrantyManagement({shopId}:{shopId:string}){
   const [historyId,setHistoryId]=useState<string|null>(null),[events,setEvents]=useState<WarrantyClaimEvent[]>([]);
   const [repairLocations,setRepairLocations]=useState<{id:string;name:string;kind:string;active:boolean}[]>([]);
   const [repairSerial,setRepairSerial]=useState(''),[repairLocation,setRepairLocation]=useState(''),[repairConfirmed,setRepairConfirmed]=useState(false);
-  const repairAttempt=useRef<{claim:string;key:string;body:string}|null>(null);
+  const repairAttempt=useRef<{shop:string;claim:string;key:string;body:string}|null>(null);
+  const claimAttempt=useRef<{shop:string;body:string;key:string}|null>(null);
+  const pointerKey='ozzyl:warranty-receipt:'+shopId;
+  // Only opaque IDs are stored. Never persist complaint, note, serial or physical evidence.
+  const [pendingReceipt,setPendingReceipt]=useState<{claim:string;key:string}|null>(null);
+  const [checkingReceipt,setCheckingReceipt]=useState(false);
+  useEffect(()=>{setPendingReceipt(null);try{const raw=localStorage.getItem(pointerKey);if(raw){
+    const o=JSON.parse(raw);if(typeof o.claim==='string'&&typeof o.key==='string'&&/^[0-9a-f-]{36}$/i.test(o.claim)&&/^[A-Za-z0-9_-]{16,100}$/.test(o.key))setPendingReceipt({claim:o.claim,key:o.key});
+  }}catch{/* unavailable storage does not authorize replay */}},[pointerKey]);
+  function forgetReceipt(){try{localStorage.removeItem(pointerKey);}catch{/* no persistence */}setPendingReceipt(null);}
+  async function checkReceipt(){
+   if(!pendingReceipt||checkingReceipt)return;setCheckingReceipt(true);setError('');setNotice('');
+   const attempt=pendingReceipt;
+   try{
+    const r=await warrantyApi<{committed:boolean;id?:string;eventId?:string;status?:WarrantyClaimStatus}>(shopId,'claims/'+attempt.claim+'/receipt','GET',undefined,attempt.key);
+    if(r.committed&&r.id===attempt.claim&&typeof r.eventId==='string'){
+     forgetReceipt();repairAttempt.current=null;setWorkingClaim(null);setStatusNote('');await load('claims');setNotice(language==='bn'?'সার্ভারের সংরক্ষিত রসিদ যাচাই হয়েছে।':'Committed service receipt verified.');
+    }else setError(language==='bn'?'সংরক্ষিত রসিদ পাওয়া যায়নি। একই অনুরোধের ফল অনিশ্চিত; ইতিহাস যাচাই করুন।':'No committed receipt found yet. Outcome remains uncertain; check claim history.');
+   }catch(e){setError((e as Error).message);}finally{setCheckingReceipt(false);}
+  }
   const requestSerial=useRef(0);
   const selected=policies.find(x=>x.productId===selectedId);
   const date=(value:string|null)=>value?
@@ -150,9 +170,9 @@ export function WarrantyManagement({shopId}:{shopId:string}){
     e.preventDefault();if(!claimFor||busy)return;
     setBusy(true);setError('');setNotice('');
     try{
-      await warrantyApi(shopId,'claims','POST',{
-        coverageId:claimFor.id,serialNumber:serial.trim()||null,complaint:complaint.trim()
-      });
+      const body={coverageId:claimFor.id,serialNumber:serial.trim()||null,complaint:complaint.trim()},encoded=JSON.stringify(body);
+      if(claimAttempt.current?.shop!==shopId||claimAttempt.current.body!==encoded)claimAttempt.current={shop:shopId,body:encoded,key:crypto.randomUUID()};
+      await warrantyApi(shopId,'claims','POST',body,claimAttempt.current.key);claimAttempt.current=null;
       setClaimFor(null);setSerial('');setComplaint('');setTab('claims');setNotice(w.claimDone);
     }catch(e){setError((e as Error).message);}finally{setBusy(false);}
   }
@@ -162,8 +182,18 @@ export function WarrantyManagement({shopId}:{shopId:string}){
     try{
       const body={status:statusTo,note:statusNote.trim(),...(physicalRequired?{physicalEvidence:{serialNumber:repairSerial.trim(),locationId:repairLocation,confirmed:repairConfirmed}}:{})};
       if(physicalRequired&&(!repairConfirmed||repairSerial.trim().toUpperCase()!==selectedNext?.serialNumber?.trim().toUpperCase()||!repairLocation||statusNote.trim().length<12))throw Error(language==='bn'?'প্রকৃত সিরিয়াল, সার্ভিস লোকেশন ও গ্রহণ/ফেরত নিশ্চিত করুন।':'Confirm the actual serial, service location and physical receipt/handover.');
-      const encoded=JSON.stringify(body);if(repairAttempt.current?.claim!==workingClaim||repairAttempt.current.body!==encoded)repairAttempt.current={claim:workingClaim,key:crypto.randomUUID(),body:encoded};
-      await warrantyApi(shopId,'claims/'+workingClaim+'/status','POST',body,repairAttempt.current.key);repairAttempt.current=null;
+      const encoded=JSON.stringify(body);if(pendingReceipt&&(pendingReceipt.claim!==workingClaim||repairAttempt.current?.key!==pendingReceipt.key||repairAttempt.current.body!==encoded))throw Error(language==='bn'?'আগের অনুরোধের রসিদ আগে যাচাই করুন।':'Check the previous request receipt before posting a different action.');
+      if(repairAttempt.current?.shop!==shopId||repairAttempt.current.claim!==workingClaim||repairAttempt.current.body!==encoded)repairAttempt.current={shop:shopId,claim:workingClaim,key:crypto.randomUUID(),body:encoded};
+      if(selectedNext?.physicalRepairRequired){
+       const ptr={claim:workingClaim,key:repairAttempt.current.key};setPendingReceipt(ptr);
+       try{localStorage.setItem(pointerKey,JSON.stringify(ptr));}catch{/* in-memory only */}
+      }
+      try{
+       await warrantyApi(shopId,'claims/'+workingClaim+'/status','POST',body,repairAttempt.current.key);repairAttempt.current=null;forgetReceipt();
+      }catch(e){
+       if(e instanceof WarrantyRequestError&&e.status>=400&&e.status<500&&![408,409,429].includes(e.status)){forgetReceipt();repairAttempt.current=null;}
+       throw e;
+      }
       setWorkingClaim(null);setStatusNote('');await load('claims');setNotice(w.statusDone);
     }catch(e){setError((e as Error).message);}finally{setBusy(false);}
   }
@@ -239,6 +269,12 @@ export function WarrantyManagement({shopId}:{shopId:string}){
       </form>}
     </>}
     {tab==='claims'&&<>
+      {pendingReceipt&&<aside role="status" className="panel">
+        <p>{language==='bn'?'আগের সার্ভিস অনুরোধের ফল যাচাই করুন। কোনো লেনদেন স্বয়ংক্রিয়ভাবে পুনরায় পাঠানো হবে না।':'Verify the previous service request. Nothing will be replayed automatically.'}</p>
+        <button type="button" className="secondary" disabled={checkingReceipt||busy} onClick={()=>void checkReceipt()}>{language==='bn'?'সংরক্ষিত রসিদ যাচাই':'Check committed receipt'}</button>
+        <button type="button" className="secondary" disabled={checkingReceipt||busy} onClick={()=>void showHistory(pendingReceipt.claim)}>{w.history}</button>
+        <button type="button" className="secondary" disabled={checkingReceipt||busy} onClick={()=>{if(window.confirm(language==='bn'?'সার্ভারের ইতিহাস দেখে প্রকৃত অবস্থা যাচাই করেছেন এবং এই স্থানীয় রেফারেন্স বাদ দিতে চান?':'Have you checked the server history and physical outcome? Discard this local reference?')){forgetReceipt();repairAttempt.current=null;}}}>{language==='bn'?'যাচাই শেষে স্থানীয় রেফারেন্স বাদ দিন':'Discard local reference after review'}</button>
+      </aside>}
       <div className="warranty-actions"><button type="button" className="secondary" onClick={()=>void load('claims')}><RefreshCw size={16}/> {w.refresh}</button></div>
       <div className="warranty-cards">
         {claims.map(c=><article className="panel warranty-card" key={c.id}>
