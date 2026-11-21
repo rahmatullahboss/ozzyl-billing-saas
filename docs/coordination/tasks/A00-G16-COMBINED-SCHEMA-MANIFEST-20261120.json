@@ -94,6 +94,12 @@
       "path": "sql/candidates/g16_original_supplier_return_UNNUMBERED.sql",
       "sha256": "1640936d1ca82b11ab085c4c61ab01a128cc8ac375efbdc250c65b160d266698",
       "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 15,
+      "path": "sql/candidates/g16_original_cycle_count_UNNUMBERED.sql",
+      "sha256": "76ef4c5d395156345a665a61f30616ccba00705c2961975a7aafa5413997e8f3",
+      "admission": "NOT_ADMITTED"
     }
   ]
 }

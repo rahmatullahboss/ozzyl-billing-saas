@@ -4,11 +4,13 @@ import {useLanguage} from '../i18n.js';
 
 type Product={id:string;name:string;unitCode?:UnitCode};
 type Snapshot={productId:string;name:string;unitCode:UnitCode;
-  physicalBaseUnits:string;reservedBaseUnits:string;availableBaseUnits:string;stockRevision:string};
+  physicalBaseUnits:string;reservedBaseUnits:string;availableBaseUnits:string;stockRevision:string;locationId?:string;locationName?:string};
+type LocationChoice={id:string;name:string};
+type SnapshotReply=Snapshot|{g16Active:true;locations:LocationChoice[]};
 type Count={id:string;productId:string;productName:string;unitCode:UnitCode;stockRevision:string;
   observedBaseUnits:string;reservedBaseUnits:string;countedBaseUnits:string;
   varianceBaseUnits:string;reason:string|null;status:'PENDING'|'APPROVED'|'REJECTED';
-  createdAt:string;stockMovementId:string|null};
+  createdAt:string;stockMovementId:string|null;locationId?:string|null;locationName?:string|null;localObservedBaseUnits?:string|null;localCountedBaseUnits?:string|null};
 type Pending={action:'submit'|'approve'|'reject';key:string;target:string;body:unknown};
 async function request<T>(shopId:string,method:'GET'|'POST',path:string,body?:unknown,key?:string):Promise<T>{
   const response=await fetch('/api/shops/'+shopId+'/stock-counts'+path,{
@@ -87,6 +89,8 @@ export function StockCycleCounts({shopId,product,onClose,onCommitted}:{shopId:st
     return code&&errorCodes.has(code)?t.error+' ('+code+')':t.error;
   }
   const [snapshot,setSnapshot]=useState<Snapshot|null>(null);
+  const [locations,setLocations]=useState<LocationChoice[]|null>(null);
+  const [locationId,setLocationId]=useState('');
   const [rows,setRows]=useState<Count[]>([]);
   const [nextCursor,setNextCursor]=useState<string|null>(null);
   const [counted,setCounted]=useState('');
@@ -94,6 +98,7 @@ export function StockCycleCounts({shopId,product,onClose,onCommitted}:{shopId:st
   const [busy,setBusy]=useState(false),[loading,setLoading]=useState(true);
   const [error,setError]=useState(''),[notice,setNotice]=useState<'PENDING'|'APPROVED'|'REJECTED'|''>('');
   const pending=useRef<Pending|null>(null);
+  const posting=useRef(false);
   const currentSnapshot=useRef<string>('');
   const [rejectId,setRejectId]=useState<string|null>(null);
   const [rejectReason,setRejectReason]=useState('');
@@ -101,20 +106,22 @@ export function StockCycleCounts({shopId,product,onClose,onCommitted}:{shopId:st
     setLoading(true);
     try{
       const [s,l]=await Promise.all([
-        request<Snapshot>(shopId,'GET','/products/'+product.id+'/snapshot'),
+        request<SnapshotReply>(shopId,'GET','/products/'+product.id+'/snapshot'+(locationId?'?locationId='+encodeURIComponent(locationId):'')),
         request<{counts:Count[];nextCursor:string|null}>(shopId,'GET','?limit=20&productId='+encodeURIComponent(product.id))
       ]);
-      setSnapshot(s);setRows(l.counts);setNextCursor(l.nextCursor);
-      const identity=s.productId+':'+s.stockRevision+':'+s.physicalBaseUnits+':'+s.reservedBaseUnits;
+      setRows(l.counts);setNextCursor(l.nextCursor);
+      if('locations' in s){setLocations(s.locations);setSnapshot(null);return;}
+      setSnapshot(s);if(!s.locationId)setLocations(null);
+      const identity=s.productId+':'+(s.locationId??'')+':'+s.stockRevision+':'+s.physicalBaseUnits+':'+s.reservedBaseUnits;
       if(currentSnapshot.current!==identity){
         currentSnapshot.current=identity;
         setCounted(baseUnitsToQuantity(Number(s.physicalBaseUnits),s.unitCode));
         setReason('');
       }
-    }catch(e){setError((e as {code?:string}).code||'CYCLE_COUNT_FAILED');}
+    }catch(e){setSnapshot(null);setError((e as {code?:string}).code||'CYCLE_COUNT_FAILED');}
     finally{setLoading(false);}
   }
-  useEffect(()=>{void reload();},[shopId,product.id]);
+  useEffect(()=>{void reload();},[shopId,product.id,locationId]);
   async function loadMore(){
     if(!nextCursor||busy||loading)return;
     setLoading(true);setError('');
@@ -136,15 +143,15 @@ export function StockCycleCounts({shopId,product,onClose,onCommitted}:{shopId:st
     catch{/* invalid count is rejected by server */}
   }
   async function invoke(action:Pending['action'],target:string,body:unknown,path:string){
-    if(busy)return;
-    setBusy(true);setError('');setNotice('');
+    if(busy||posting.current)return;
     let item=pending.current;
-    if(!item||item.action!==action||item.target!==target||JSON.stringify(item.body)!==JSON.stringify(body)){
-      item={action,target,body,key:crypto.randomUUID()};
-      pending.current=item;
-    }
+    if(item&&(item.action!==action||item.target!==target||JSON.stringify(item.body)!==JSON.stringify(body)))return;
+    if(!item){item={action,target,body,key:crypto.randomUUID()};pending.current=item;}
+    posting.current=true;setBusy(true);setError('');setNotice('');
     try{
-      const result=await request<{status:string;replayed:boolean}>(shopId,'POST',path,body,item.key);
+      const result=await request<{status:string;countId:string;replayed:boolean;locationId?:string}>(shopId,'POST',path,item.body,item.key);
+      const expectedStatus=action==='submit'?'PENDING':action==='approve'?'APPROVED':'REJECTED';
+      if(result.status!==expectedStatus||!result.countId||(action!=='submit'&&result.countId!==target)||(action==='submit'&&snapshot?.locationId&&result.locationId!==snapshot.locationId))throw Error('COUNT_RESULT_UNVERIFIED');
       pending.current=null;
       setNotice(result.status==='PENDING'?'PENDING':
         result.status==='APPROVED'?'APPROVED':'REJECTED');
@@ -152,17 +159,18 @@ export function StockCycleCounts({shopId,product,onClose,onCommitted}:{shopId:st
       await reload();
       if(result.status==='APPROVED')onCommitted();
     }catch(e){
-      if((e as {status?:number}).status && Number((e as {status?:number}).status)<500){
+      const status=(e as {status?:number}).status;
+      if(status&&status>=400&&status<500&&status!==408&&status!==429){
         pending.current=null;
         await reload();
       }
       setError((e as {code?:string}).code||'CYCLE_COUNT_FAILED');
-    }finally{setBusy(false);}
+    }finally{posting.current=false;setBusy(false);}
   }
   function submit(event:React.FormEvent){
     event.preventDefault();
-    if(!snapshot)return;
-    const body={productId:product.id,countedQuantity:counted.trim(),
+    if(!snapshot||loading||pending.current)return;
+    const body={productId:product.id,...(snapshot.locationId?{locationId:snapshot.locationId}:{}),countedQuantity:counted.trim(),
       observedBaseUnits:snapshot.physicalBaseUnits,
       observedStockRevision:snapshot.stockRevision,
       reservedBaseUnits:snapshot.reservedBaseUnits,
@@ -172,10 +180,12 @@ export function StockCycleCounts({shopId,product,onClose,onCommitted}:{shopId:st
   return <div className="stock-modal-backdrop" role="dialog" aria-modal="true" aria-label="Cycle Count">
     <div className="stock-modal" style={{maxHeight:'90vh',overflowY:'auto',maxWidth:660}}>
       <div className="stock-modal-head"><h2>{product.name} — Cycle Count</h2>
-        <button type="button" className="secondary" onClick={onClose} disabled={busy}>{t.close}</button></div>
+        <button type="button" className="secondary" onClick={onClose} disabled={busy||!!pending.current}>{t.close}</button></div>
       {error&&<p role="alert" className="alert error">{friendlyError({code:error})}</p>}
       {notice&&<p role="status" className="alert success">{notice==='PENDING'?t.submitDone:notice==='APPROVED'?t.approveDone:t.rejectDone}</p>}
       {loading&&<p role="status">{t.loading}</p>}
+      {locations&&<label>{language==='bn'?'গণনার লোকেশন':'Count location'}<select aria-label="Count location" value={locationId} disabled={busy||loading||!!pending.current} onChange={e=>{setSnapshot(null);setError('');setLocationId(e.target.value);}}><option value="">{language==='bn'?'লোকেশন নির্বাচন করুন':'Select location'}</option>{locations.map(l=><option key={l.id} value={l.id}>{l.name}</option>)}</select></label>}
+      {pending.current&&!busy&&<button type="button" className="primary" onClick={()=>{const p=pending.current;if(p)void invoke(p.action,p.target,p.body,p.action==='submit'?'':'/'+p.target+'/'+p.action);}}>{language==='bn'?'একই অনুরোধ পুনরায় চেষ্টা করুন':'Retry same request'}</button>}
       {snapshot&&<><div className="tool-fields">
         <p>{t.physical}: <strong>{formatted(snapshot.physicalBaseUnits,snapshot.unitCode)}</strong></p>
         <p>{t.reserved}: <strong>{formatted(snapshot.reservedBaseUnits,snapshot.unitCode)}</strong></p>
@@ -186,18 +196,18 @@ export function StockCycleCounts({shopId,product,onClose,onCommitted}:{shopId:st
         <label>{t.counted} ({snapshot.unitCode})
           <input type="number" aria-label={t.counted} min="0"
             max="1000000" step={snapshot.unitCode==='PCS'?'1':'0.001'} required
-            value={counted} onChange={e=>setCounted(e.target.value)}/></label>
+            disabled={busy||!!pending.current} value={counted} onChange={e=>setCounted(e.target.value)}/></label>
         {variance!==null&&<p>{t.variance}: <strong>
           {variance.startsWith('-')?'-':variance==='0'?'':'+'}{formatted(variance.replace('-',''),snapshot.unitCode)}</strong></p>}
         <label>{t.reason}
-          <input aria-label={t.reasonInput} value={reason}
+          <input aria-label={t.reasonInput} disabled={busy||!!pending.current} value={reason}
             minLength={variance==='0'?0:5} maxLength={300}
             required={variance!==null&&variance!=='0'}
             onChange={e=>setReason(e.target.value)}
             placeholder={t.reasonPlaceholder}/></label>
         {variance!==null&&BigInt(snapshot.reservedBaseUnits)>0n&&<small>
           {t.reserved} {formatted(snapshot.reservedBaseUnits,snapshot.unitCode)} {t.reserveWarning}</small>}
-        <button type="submit" className="primary" disabled={busy||loading||variance===null}>
+        <button type="submit" className="primary" disabled={busy||loading||!!pending.current||variance===null}>
           {busy?t.saving:t.submit}</button>
       </form></>}
       <hr/>
@@ -206,13 +216,14 @@ export function StockCycleCounts({shopId,product,onClose,onCommitted}:{shopId:st
       {rows.map(row=><article className="panel" key={row.id} style={{padding:12,marginBottom:10}}>
         <p><strong>{row.status==='PENDING'?t.pending:row.status==='APPROVED'?t.approved:t.rejected}</strong>
           {' · '}{new Date(row.createdAt).toLocaleString(language==='bn'?'bn-BD':'en-GB')}</p>
-        <p>{t.system} {formatted(row.observedBaseUnits,row.unitCode)} → {t.count} {formatted(row.countedBaseUnits,row.unitCode)}
+        {row.locationId&&<p>{row.locationName??row.locationId}</p>}
+        <p>{t.system} {formatted(row.localObservedBaseUnits??row.observedBaseUnits,row.unitCode)} → {t.count} {formatted(row.localCountedBaseUnits??row.countedBaseUnits,row.unitCode)}
           {' · '}{t.difference} {row.varianceBaseUnits.startsWith('-')?'-':'+'}{formatted(row.varianceBaseUnits.replace('-',''),row.unitCode)}</p>
         {row.reason&&<small>{t.detailReason}: {row.reason}</small>}
         {row.status==='PENDING'&&<div className="stock-modal-actions">
-          <button type="button" className="primary" disabled={busy}
+          <button type="button" className="primary" disabled={busy||!!pending.current}
             onClick={()=>void invoke('approve',row.id,{},'/'+row.id+'/approve')}>{t.approve}</button>
-          <button type="button" className="secondary" disabled={busy}
+          <button type="button" className="secondary" disabled={busy||!!pending.current}
             onClick={()=>{setRejectId(row.id);setRejectReason('');}}>{t.reject}</button>
         </div>}
         {row.id===rejectId&&<form className="tool-fields" onSubmit={e=>{

@@ -2,9 +2,9 @@ import type {FastifyInstance,FastifyRequest} from 'fastify';
 import type {PoolClient} from 'pg';
 import {createHash} from 'node:crypto';
 import {z} from 'zod';
-import {actorFromRequest,shopActor,activeSubscription,type ShopActor} from '../auth.js';
+import {actorFromRequest,shopActor,activeSubscription,cookieName,sessionTokenHash,type ShopActor} from '../auth.js';
 import {scopedTx} from '../db.js';
-import {assertG16OriginalStockFlowSupportedTx} from '../branch/g16-stock-compatibility.js';
+import {g16RuntimeEnabled} from '../branch/g16-immediate-sale.js';
 import {HttpError} from '../http-error.js';
 import {planCycleCount} from '../../shared/stock-cycle-count.js';
 import {baseUnitsToQuantity,type UnitCode} from '../../shared/quantity-units.js';
@@ -41,7 +41,7 @@ function decodeHistoryCursor(value:string|undefined):[string,string]|null{
 }
 
 const submission=z.object({
-  productId:uuid,
+  productId:uuid,locationId:uuid.optional(),
   countedQuantity:z.string().regex(/^(0|[1-9][0-9]{0,6})(?:\.[0-9]{1,3})?$/),
   observedBaseUnits:uint,observedStockRevision:revision,
   reservedBaseUnits:uint,
@@ -112,16 +112,51 @@ function countPlan(input:Parameters<typeof planCycleCount>[0]){
     throw error;
   }
 }
+type LocationSnapshot={locationId:string;locationName:string;physicalBaseUnits:string;reservedBaseUnits:string;stockRevision:string};
+async function countAuthority(tx:PoolClient,shopId:string){
+  const ready=(await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_approve_original_location_count(uuid,uuid,uuid,text)') IS NOT NULL ready")).rows[0]?.ready;
+  const mode=g16RuntimeEnabled()?(await tx.query<{mode:string;epoch:string}>('SELECT mode,epoch::text FROM g16_shop_authority WHERE shop_id=$1',[shopId])).rows[0]:null;
+  if(mode?.mode==='ACTIVE'&&!ready)fail(409,'G16_LOCATION_CYCLE_COUNT_REQUIRED','Location count writer unavailable');
+  return {ready:Boolean(ready),epoch:mode?.mode==='ACTIVE'?mode.epoch:null};
+}
+async function locationSnapshots(tx:PoolClient,shopId:string,productId:string,locationId?:string):Promise<LocationSnapshot[]>{
+  const r=await tx.query<LocationSnapshot>(`SELECT l.id AS "locationId",l.name AS "locationName",s.physical_base::text AS "physicalBaseUnits",
+    s.reserved_base::text AS "reservedBaseUnits",s.revision::text AS "stockRevision"
+    FROM location_stock s JOIN inventory_locations l ON l.shop_id=s.shop_id AND l.id=s.location_id
+    LEFT JOIN branches b ON b.shop_id=l.shop_id AND b.id=l.branch_id
+    WHERE s.shop_id=$1 AND s.product_id=$2 AND ($3::uuid IS NULL OR l.id=$3)
+      AND l.active AND l.kind IN('SALEABLE','WAREHOUSE') AND (l.branch_id IS NULL OR b.active)
+    ORDER BY l.code`,[shopId,productId,locationId??null]);
+  return r.rows;
+}
+async function requireOrdinaryPcs(tx:PoolClient,shopId:string,p:Product){
+  if(p.unit_code!=='PCS')fail(409,'G16_COUNT_SPECIAL_CUSTODY_REQUIRED','Only ordinary PCS location count is supported');
+  const r=await tx.query(`SELECT EXISTS(SELECT 1 FROM electronics_product_profiles WHERE shop_id=$1 AND product_id=$2 AND serial_tracking_enabled)
+    OR EXISTS(SELECT 1 FROM electronics_serial_units WHERE shop_id=$1 AND product_id=$2)
+    OR EXISTS(SELECT 1 FROM pharmacy_product_controls WHERE shop_id=$1 AND product_id=$2)
+    OR EXISTS(SELECT 1 FROM product_pack_allocations WHERE shop_id=$1 AND product_id=$2) AS special`,[shopId,p.id]);
+  if(r.rows[0]?.special)fail(409,'G16_COUNT_SPECIAL_CUSTODY_REQUIRED','Special custody writer required');
+}
 export function registerStockCycleRoutes(app:FastifyInstance):void{
   app.get('/api/shops/:shopId/stock-counts/products/:productId/snapshot',async request=>{
     const {shopId,productId}=productParams.parse(request.params);
     await owner(request,shopId);
+    const query=z.object({locationId:uuid.optional()}).strict().parse(request.query);
     return scopedTx(shopId,async tx=>{
-      await assertG16OriginalStockFlowSupportedTx(tx,shopId,'STOCK_CYCLE_COUNT');
+      const authority=await countAuthority(tx,shopId);
       const r=await tx.query<Product>("SELECT id,name,active,track_stock,unit_code,stock_on_hand::text,reserved_pieces::text,stock_revision::text FROM catalog_products WHERE shop_id=$1 AND id=$2",[shopId,productId]);
       if(!r.rowCount)fail(404,'PRODUCT_NOT_FOUND','এই দোকানে পণ্য নেই');
       const p=r.rows[0];
       if(!p.active||!p.track_stock)fail(409,'COUNT_PRODUCT_UNTRACKED','Tracking বন্ধ');
+      if(authority.epoch){
+        await requireOrdinaryPcs(tx,shopId,p);
+        const locations=await locationSnapshots(tx,shopId,p.id,query.locationId);
+        if(!query.locationId)return {g16Active:true,locations:locations.map(l=>({id:l.locationId,name:l.locationName}))};
+        const local=locations[0];if(!local)fail(409,'G16_COUNT_LOCATION_INVALID','Select a certified active location');
+        return {productId:p.id,name:p.name,unitCode:p.unit_code,...local,g16Active:true,
+          availableBaseUnits:(BigInt(local.physicalBaseUnits)-BigInt(local.reservedBaseUnits)).toString()};
+      }
+      if(query.locationId)fail(409,'G16_COUNT_NOT_ACTIVE','Location count not active');
       return {productId:p.id,name:p.name,unitCode:p.unit_code,
         physicalBaseUnits:p.stock_on_hand,reservedBaseUnits:p.reserved_pieces,
         availableBaseUnits:(BigInt(p.stock_on_hand)-BigInt(p.reserved_pieces)).toString(),
@@ -134,7 +169,9 @@ export function registerStockCycleRoutes(app:FastifyInstance):void{
     const q=historyQuery.parse(request.query);
     const after=decodeHistoryCursor(q.cursor);
     return scopedTx(shopId,async tx=>{
+      const localReady=(await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_approve_original_location_count(uuid,uuid,uuid,text)') IS NOT NULL ready")).rows[0]?.ready;
       const r=await tx.query('SELECT c.id,c.product_id AS "productId",p.name AS "productName",'+
+        (localReady?'c.location_id AS "locationId",(SELECT l.name FROM inventory_locations l WHERE l.shop_id=c.shop_id AND l.id=c.location_id) AS "locationName",c.location_observed_base::text AS "localObservedBaseUnits",c.location_counted_base::text AS "localCountedBaseUnits",':'' )+
         'c.unit_code AS "unitCode",c.observed_stock_revision::text AS "stockRevision",'+
         'c.observed_base_units::text AS "observedBaseUnits",'+
         'c.observed_reserved_base_units::text AS "reservedBaseUnits",'+
@@ -162,8 +199,27 @@ export function registerStockCycleRoutes(app:FastifyInstance):void{
       await lockOwner(tx,shopId,actor.id);
       const prior=await claim(tx,shopId,action,idemKey,body);
       if(prior)return {...prior,replayed:true};
-      await assertG16OriginalStockFlowSupportedTx(tx,shopId,'STOCK_CYCLE_COUNT');
+      const authority=await countAuthority(tx,shopId);
       const product=await lockProduct(tx,shopId,body.productId);
+      if(authority.epoch){
+        if(!body.locationId)fail(422,'G16_COUNT_LOCATION_REQUIRED','Select a location');
+        await requireOrdinaryPcs(tx,shopId,product);
+        const local=(await locationSnapshots(tx,shopId,body.productId,body.locationId))[0];
+        if(!local)fail(409,'G16_COUNT_LOCATION_INVALID','Location unavailable');
+        if(body.reservedBaseUnits!==local.reservedBaseUnits)fail(409,'COUNT_RESERVATION_STALE','Location reservation changed');
+        const plan=countPlan({unitCode:product.unit_code,countedQuantity:body.countedQuantity,observedBaseUnits:body.observedBaseUnits,
+          observedStockRevision:body.observedStockRevision,lockedBaseUnits:local.physicalBaseUnits,lockedStockRevision:local.stockRevision,
+          reservedBaseUnits:local.reservedBaseUnits,varianceReason:body.varianceReason});
+        const globalAfter=BigInt(product.stock_on_hand)+BigInt(plan.varianceBaseUnits);
+        if(globalAfter<BigInt(product.reserved_pieces)||globalAfter>1000000000n)fail(422,'G16_COUNT_VARIANCE_INVALID','Global balance limit');
+        const saved=await tx.query('INSERT INTO inventory_cycle_counts(shop_id,product_id,counted_by,unit_code,observed_stock_revision,observed_base_units,observed_reserved_base_units,counted_base_units,variance_base_units,reason,location_id,location_revision,location_observed_base,location_reserved_base,location_counted_base,authority_epoch) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING id',
+          [shopId,product.id,actor.id,product.unit_code,product.stock_revision,product.stock_on_hand,product.reserved_pieces,globalAfter.toString(),plan.varianceBaseUnits,plan.varianceReason,body.locationId,local.stockRevision,local.physicalBaseUnits,local.reservedBaseUnits,plan.countedBaseUnits,authority.epoch]);
+        const countId=saved.rows[0].id;
+        await audit(tx,shopId,actor.id,'STOCK_CYCLE_COUNT_SUBMITTED',countId,{productId:product.id,locationId:body.locationId,plan});
+        const output={countId,status:'PENDING',varianceBaseUnits:plan.varianceBaseUnits,countedBaseUnits:plan.countedBaseUnits,stockRevision:plan.stockRevision,locationId:body.locationId};
+        await finish(tx,shopId,action,idemKey,output);return {...output,replayed:false};
+      }
+      if(body.locationId)fail(409,'G16_COUNT_NOT_ACTIVE','Location count not active');
       if(body.reservedBaseUnits!==product.reserved_pieces)
         fail(409,'COUNT_RESERVATION_STALE','গণনার সময় reservation বদলেছে');
       const plan=countPlan({unitCode:product.unit_code,countedQuantity:body.countedQuantity,
@@ -192,7 +248,18 @@ export function registerStockCycleRoutes(app:FastifyInstance):void{
       const prior=await claim(tx,shopId,action,idemKey,{countId,decision:'APPROVE'});
       if(prior)return {...prior,replayed:true};
       const count=await lockCount(tx,shopId,countId);
-      await assertG16OriginalStockFlowSupportedTx(tx,shopId,'STOCK_CYCLE_COUNT');
+      const authority=await countAuthority(tx,shopId);
+      const location=authority.ready?(await tx.query('SELECT location_id FROM inventory_cycle_counts WHERE shop_id=$1 AND id=$2',[shopId,countId])).rows[0]?.location_id:null;
+      if(location){
+        if(!authority.epoch)fail(409,'G16_COUNT_NOT_ACTIVE','Location count not active');
+        const token=request.cookies[cookieName];if(!token)fail(401,'NOT_AUTHENTICATED','Session required');
+        let output:any;
+        try{output=(await tx.query('SELECT public.g16_approve_original_location_count($1,$2,$3,$4) AS result',[shopId,countId,actor.id,sessionTokenHash(token!)])).rows[0].result;}
+        catch(e){const x=e as {code?:string;message?:string};if(x.code==='42501'||x.code==='23514')fail(x.code==='42501'?403:409,x.message?.startsWith('G16_')?x.message:'G16_COUNT_CONFLICT','Location count must be verified again');throw e;}
+        await audit(tx,shopId,actor.id,'STOCK_CYCLE_COUNT_APPROVED',countId,{productId:count.product_id,...output});
+        await finish(tx,shopId,action,idemKey,output);return {...output,replayed:false};
+      }
+      if(authority.epoch)fail(409,'G16_COUNT_LOCATION_REQUIRED','Legacy count cannot adjust ACTIVE location stock');
       const product=await lockProduct(tx,shopId,count.product_id);
       if(count.unit_code!==product.unit_code)fail(409,'COUNT_UNIT_CHANGED','পণ্যের unit পরিবর্তিত');
       if(count.observed_reserved_base_units!==product.reserved_pieces)
