@@ -352,6 +352,12 @@
       "path": "sql/candidates/a00_pack_inspected_release_custody_UNNUMBERED.sql",
       "sha256": "88e14458776ba47191d0b26067d65a9561d07ed60f323df8eee8fdcf6bc0032e",
       "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 58,
+      "path": "sql/candidates/agent_a_damaged_pack_nonstock_return_UNNUMBERED.sql",
+      "sha256": "42ec36354ac9daef9d932350ea09faa5bc5adfd2399389421608e784d828a1e9",
+      "admission": "NOT_ADMITTED"
     }
   ]
 }
