@@ -119,6 +119,7 @@ try{
     await tx.query(await readFile(new URL(
       '../sql/candidates/g16_finance_origin_guard_UNNUMBERED.sql',import.meta.url),'utf8'));
     await tx.query(await readFile(new URL('../sql/candidates/g16_cash_shift_handover_UNNUMBERED.sql',import.meta.url),'utf8'));
+    await tx.query(await readFile(new URL('../sql/candidates/g16_original_shift_authority_UNNUMBERED.sql',import.meta.url),'utf8'));
     await tx.query('CREATE ROLE g16_writer LOGIN INHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE');
     await tx.query('GRANT ozzyl_g16_executor TO g16_writer WITH INHERIT TRUE');
     await tx.query('GRANT USAGE ON SCHEMA public TO g16_writer');

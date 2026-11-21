@@ -8,7 +8,10 @@ type Transfer={id:string;status:string;revision:string;sourceCode:string;destina
   inTransitBase:string;requestedAt:string};
 type Progress={requestedBase:number;approvedBase:number;dispatchedBase:number;
   acceptedBase:number;quarantinedBase:number;lostBase:number;returnedBase:number;returnReceivedBase?:number};
+type SerialOption={id:string;serialNumber:string};
+type SerialLane='dispatch'|'accepted'|'quarantine'|'lost'|'returned'|'reverse';
 type Line={id:string;productId:string;unitCode:string;progress:Progress;
+  serialOptions?:{tracked:boolean;dispatch:SerialOption[];forward:SerialOption[];reverse:SerialOption[]};
   inTransitBase:number;forwardInTransitBase?:number;returnInTransitBase?:number};
 type TransferDetail={transfer:{id:string;status:string;revision:string;reason:string};
   lines:Line[];events:{id:string;action:string;createdAt:string;detail:unknown}[]};
@@ -64,6 +67,7 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
   const [productId,setProductId]=useState('');
   const [requestedBase,setRequestedBase]=useState('1');
   const [dispatchAmount,setDispatchAmount]=useState<Record<string,string>>({});
+  const [serialSelection,setSerialSelection]=useState<Record<string,string[]>>({});
   const [receiptAmount,setReceiptAmount]=useState<Record<string,{accepted:string;quarantine:string;lost:string;returned:string}>>({});
   const [inspection,setInspection]=useState('');
   const [originReturnAmounts,setOriginReturnAmounts]=useState<Record<string,string>>({});
@@ -83,7 +87,7 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
   },[shopId]);
   useEffect(()=>{let live=true;void refresh().catch(e=>{if(live)setError((e as Error).message);});
     return()=>{live=false;};},[refresh]);
-  useEffect(()=>{let live=true;setDetail(null);
+  useEffect(()=>{let live=true;setDetail(null);setSerialSelection({});
     if(selectedTransfer)void requestJson<TransferDetail>(shopId,'/inventory-transfers/'+selectedTransfer)
       .then(x=>{if(live){setDetail(x);setDispatchAmount(Object.fromEntries(
         x.lines.map(l=>[l.id,String(Math.max(0,l.progress.approvedBase-l.progress.dispatchedBase))])));
@@ -127,6 +131,16 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
     if(!/^(?:0|[1-9][0-9]*)$/.test(raw)||Number(raw)>1000000000)
       throw Error('G16_INVALID_BASE_QUANTITY');
     return Number(raw);
+  };
+  const selectedIds=(line:Line,lane:SerialLane)=>serialSelection[line.id+':'+lane]??[];
+  const serialPicker=(line:Line,lane:SerialLane,options:SerialOption[],expected:number)=>{
+    if(!line.serialOptions?.tracked)return null;
+    const selected=selectedIds(line,lane);
+    return <div className="g16-serial-picker"><label>Exact serial / IMEI ({selected.length}/{expected})
+      <select aria-label={'Serial '+lane+' '+line.id} multiple value={selected} disabled={pending}
+        onChange={e=>{const ids=Array.from(e.currentTarget.selectedOptions,x=>x.value);setSerialSelection(s=>({...s,[line.id+':'+lane]:ids}));}}>
+        {options.map(o=><option key={o.id} value={o.id}>{o.serialNumber}</option>)}
+      </select></label></div>;
   };
   const name=(id:string)=>locations.find(l=>l.id===id)?.name??'Unknown';
   const transferStatus=detail?.transfer.status??'';
@@ -251,15 +265,17 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
           }))}>অনুমোদন দিন</button>}
         {['APPROVED','DISPATCHED','PARTIALLY_RECEIVED'].includes(transferStatus)&&<form onSubmit={e=>{e.preventDefault();
           const lines=detail.lines.filter(l=>number(dispatchAmount[l.id]??'')>0).map(l=>({
-            lineId:l.id,dispatchBase:inputNumber(dispatchAmount[l.id])
+            lineId:l.id,dispatchBase:inputNumber(dispatchAmount[l.id]),
+            ...(l.serialOptions?.tracked?{dispatchSerialIds:selectedIds(l,'dispatch')}:{})
           }));
           void action(()=>requestJson(shopId,'/inventory-transfers/'+selectedTransfer+'/dispatch','POST',{
             expectedRevision:number(detail.transfer.revision),lines
           }));}}>
           <h3>Dispatch — রিজার্ভ স্টক পাঠানো যাবে না</h3>
-          {detail.lines.map(l=><label key={l.id}>{products.find(p=>p.id===l.productId)?.name??l.productId}
+          {detail.lines.map(l=><div key={l.id}><label>{products.find(p=>p.id===l.productId)?.name??l.productId}
             <input inputMode="numeric" value={dispatchAmount[l.id]??'0'}
-              onChange={e=>setDispatchAmount(s=>({...s,[l.id]:e.target.value}))}/></label>)}
+              onChange={e=>setDispatchAmount(s=>({...s,[l.id]:e.target.value}))}/></label>
+            {serialPicker(l,'dispatch',l.serialOptions?.dispatch??[],number(dispatchAmount[l.id]??'0'))}</div>)}
           <button className="secondary" disabled={pending||!detail.lines.some(l=>
             number(dispatchAmount[l.id]??'')>0)}>Dispatch</button>
         </form>}
@@ -268,7 +284,8 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
             const amount=receiptAmount[l.id]??{accepted:'0',quarantine:'0',lost:'0',returned:'0'};
             return {lineId:l.id,acceptedBase:inputNumber(amount.accepted),
               quarantinedBase:inputNumber(amount.quarantine),
-              lostBase:inputNumber(amount.lost),returnedBase:inputNumber(amount.returned)};
+              lostBase:inputNumber(amount.lost),returnedBase:inputNumber(amount.returned),
+              ...(l.serialOptions?.tracked?{acceptedSerialIds:selectedIds(l,'accepted'),quarantinedSerialIds:selectedIds(l,'quarantine'),lostSerialIds:selectedIds(l,'lost'),returnedSerialIds:selectedIds(l,'returned')}:{})};
           }).filter(l=>l.acceptedBase+l.quarantinedBase+l.lostBase+l.returnedBase>0);
           void action(()=>requestJson(shopId,'/inventory-transfers/'+selectedTransfer+'/receipts','POST',{
             expectedRevision:number(detail.transfer.revision),lines,
@@ -284,7 +301,7 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
                   onChange={e=>setReceiptAmount(s=>({...s,[l.id]:{
                     ...(s[l.id]??{accepted:'0',quarantine:'0',lost:'0',returned:'0'}),
                     [field]:e.target.value
-                  }}))}/></td>)}</tr>)}
+                  }}))}/>{serialPicker(l,field,l.serialOptions?.forward??[],number(receiptAmount[l.id]?.[field]??'0'))}</td>)}</tr>)}
           </tbody></table></div>
           <label>কোয়ারেন্টাইন লোকেশন<select value={quarantineLocation}
             onChange={e=>setQuarantineLocation(e.target.value)}>
@@ -297,7 +314,8 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
         {['DISPATCHED','PARTIALLY_RECEIVED'].includes(transferStatus)&&
           detail.lines.some(l=>(l.returnInTransitBase??0)>0)&&<form onSubmit={e=>{e.preventDefault();
             const lines=detail.lines.filter(l=>number(originReturnAmounts[l.id]??'0')>0).map(l=>({
-              lineId:l.id,receivedBackBase:inputNumber(originReturnAmounts[l.id]??'0')
+              lineId:l.id,receivedBackBase:inputNumber(originReturnAmounts[l.id]??'0'),
+              ...(l.serialOptions?.tracked?{receivedBackSerialIds:selectedIds(l,'reverse')}:{})
             }));
             void action(()=>requestJson(shopId,
               '/inventory-transfers/'+selectedTransfer+'/return-receipts','POST',{
@@ -308,12 +326,12 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
             <p className="g16-muted">Destination-এর return ঘোষণা স্টক বাড়ায় না।
               উৎস শাখায় পণ্য সরাসরি যাচাই করে তবেই নিচে গ্রহণ করুন।</p>
             {detail.lines.filter(l=>(l.returnInTransitBase??0)>0).map(l=>
-              <label key={l.id}>ফেরত পথে {products.find(p=>p.id===l.productId)?.name??l.productId}:
+              <div key={l.id}><label>ফেরত পথে {products.find(p=>p.id===l.productId)?.name??l.productId}:
                 {l.returnInTransitBase}
                 <input aria-label={'Origin receive '+l.id} inputMode="numeric"
                   value={originReturnAmounts[l.id]??'0'}
                   onChange={e=>setOriginReturnAmounts(s=>({...s,[l.id]:e.target.value}))}/>
-              </label>)}
+              </label>{serialPicker(l,'reverse',l.serialOptions?.reverse??[],number(originReturnAmounts[l.id]??'0'))}</div>)}
             <label>উৎসের প্রমাণ<input value={inspection} onChange={e=>setInspection(e.target.value)}
               minLength={12} placeholder="Origin receiving physical count evidence" required/></label>
             <button className="primary" disabled={pending||inspection.trim().length<12}>

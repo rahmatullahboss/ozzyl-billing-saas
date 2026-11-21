@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState,type FormEvent} from 'react';
-import {OrderRequestError,returnTrackedOrder,trackedReturnAvailability,trackedQuantityMilli,newOrderKey,getCollectionContext,buildTrackedRefundSource,type CollectionContext,
+import {OrderRequestError,returnTrackedOrder,trackedReturnAvailability,trackedQuantityMilli,newOrderKey,getCollectionContext,buildTrackedRefundSource,verifyG16FullReturnStock,type CollectionContext,
   type TrackedOrderDetailResponse,type TrackedReturnInput,type TrackedReturnRecord} from '../order-delivery-api.js';
 import './refund-dialog.css';
 import {SerialSelection} from '../SerialSelection.js';
@@ -196,7 +196,7 @@ export function TrackedReturnDialog({open,shopId,detail,active,role,onClose,onRe
   open:boolean;shopId:string;detail:TrackedOrderDetailResponse;active:boolean;role:'OWNER'|'CASHIER';
   onClose:()=>void;onRecorded:(record:TrackedReturnRecord)=>void;onUnavailable?:()=>void;
 }){
-  const {t}=useLanguage();
+  const {t,language}=useLanguage();
   const [reason,setReason]=useState(''),[reference,setReference]=useState('');
   const [method,setMethod]=useState<RefundView['method']>('CASH');
   const [inspected,setInspected]=useState<Record<string,boolean>>({});
@@ -205,6 +205,7 @@ export function TrackedReturnDialog({open,shopId,detail,active,role,onClose,onRe
   const g16Ui=import.meta.env.VITE_G16_BRANCH_UI_ENABLED==='true';
   const [refundContext,setRefundContext]=useState<CollectionContext|null>(null);
   const [refundBranch,setRefundBranch]=useState('');
+  const [returnLocation,setReturnLocation]=useState('');
   const [sourceError,setSourceError]=useState('');
   const [serialByLine,setSerialByLine]=useState<Record<string,string[]>>({});
   const [error,setError]=useState(''),[record,setRecord]=useState<TrackedReturnRecord|null>(null);
@@ -213,7 +214,7 @@ export function TrackedReturnDialog({open,shopId,detail,active,role,onClose,onRe
   const dialog=useRefundFocus(open,locked,onClose);
   useEffect(()=>{if(open){setReason('');setReference('');setMethod('CASH');setConfirmed(false);setInspected({});setSerialByLine({});
     setError('');setBlocked(false);setRecord(null);attempt.current=null;}},[open,detail.order.invoiceId]);
-  useEffect(()=>{let current=true;setRefundContext(null);setRefundBranch('');setSourceError('');
+  useEffect(()=>{let current=true;setRefundContext(null);setRefundBranch('');setReturnLocation('');setSourceError('');
     if(open&&g16Ui)void getCollectionContext(shopId).then(c=>{if(current)setRefundContext(c);}).catch(e=>{if(current)setSourceError((e as Error).message);});
     return()=>{current=false;};
   },[open,shopId,detail.order.invoiceId,g16Ui]);
@@ -230,9 +231,14 @@ export function TrackedReturnDialog({open,shopId,detail,active,role,onClose,onRe
   let refundSource:{branchId?:string;cashShiftId?:string}={};
   let sourceReady=!g16Ui||refundContext!==null;
   let sourceIssue=sourceError;
+  const physicalSource=detail.g16FullReturnLocation;
+  const requiresLocation=!!refundContext?.active&&receivedItems.length>0;
   if(refundContext?.active){
-    if(receivedItems.length||paid<=0){sourceReady=false;sourceIssue='G16 delivered-item or zero-paid return custody is not yet certified.';}
-    else try{refundSource=buildTrackedRefundSource(method,refundContext,refundBranch);}catch(e){sourceReady=false;sourceIssue=(e as Error).message;}
+    if(requiresLocation&&(!physicalSource||returnLocation!==physicalSource.id)){
+      sourceReady=false;sourceIssue=physicalSource?(language==='bn'?'প্রকৃত মূল গ্রহণের লোকেশন নির্বাচন করুন।':'Select the actual original receiving shelf.'):(language==='bn'?'এই অর্ডারের পণ্য ফেরতের custody যাচাই হয়নি।':'G16 delivered-item custody is not certified for this order.');
+    }else if(!receivedItems.length&&paid<=0){
+      sourceReady=false;sourceIssue=language==='bn'?'সাধারণ অর্ডার বাতিল ব্যবহার করুন।':'Use unpaid order cancellation.';
+    }else if(paid>0)try{refundSource=buildTrackedRefundSource(method,refundContext,refundBranch);}catch(e){sourceReady=false;sourceIssue=(e as Error).message;}
   }
   const canConfirm=sourceReady&&availability.enabled&&Boolean(availability.mode)&&confirmed&&reason.trim().length>=8&&allInspected;
   const fullReturn=availability.mode==='FULL_RETURN';
@@ -243,7 +249,7 @@ export function TrackedReturnDialog({open,shopId,detail,active,role,onClose,onRe
       const base={confirmed:true as const,reason:reason.trim(),
         expectedCreditMinor:order.totalMinor,refundAmountMinor:paid,...refundSource};
       const body:TrackedReturnInput=fullReturn?{
-        ...base,scope:'FULL_RETURN',...(paid>0?{method}:{}),
+        ...base,scope:'FULL_RETURN',...(requiresLocation?{returnLocationId:returnLocation}:{}),...(paid>0?{method}:{}),
         ...(paid>0&&reference.trim()?{reference:reference.trim()}:{}),
         receivedItems:receivedItems.map(l=>({invoiceLineId:l.id,quantity:l.deliveredQuantity,inspected:true as const,
           ...(serialByLine[l.id]?.length?{serialNumbers:serialByLine[l.id]}:{})}))
@@ -256,6 +262,7 @@ export function TrackedReturnDialog({open,shopId,detail,active,role,onClose,onRe
     const pending=attempt.current;sending.current=true;setBusy(true);setError('');
     try{
       const result=await returnTrackedOrder(shopId,order.invoiceId,pending.body,pending.key);
+      if(pending.body.scope==='FULL_RETURN'&&pending.body.returnLocationId)verifyG16FullReturnStock(detail,result);
       attempt.current=null;setRecord(result);onRecorded(result);
     }catch(e){
       if(e instanceof OrderRequestError&&e.status>=400&&e.status<500&&e.status!==408&&e.status!==429){
@@ -293,6 +300,9 @@ export function TrackedReturnDialog({open,shopId,detail,active,role,onClose,onRe
           <div><dt>{t('refund.releaseRemaining')}</dt><dd>{releasable>0n?formatReturnStockCounts(order.lineItems.map(l=>({baseUnits:l.reservedPieces,unitCode:l.unitCode})))+' ('+t('refund.noStockIncrease')+')':t('refund.noReserve')}</dd></div>
           <div><dt>{t('refund.needInspect')}</dt><dd>{receivedItems.length} {t('refund.lines')}</dd></div>
         </dl>
+        {requiresLocation&&physicalSource&&<label>{language==='bn'?'ফেরত গ্রহণের লোকেশন':'Return receiving shelf'}<select aria-label="Return receiving shelf" value={returnLocation} disabled={locked} onChange={e=>{setReturnLocation(e.target.value);setConfirmed(false);}}>
+          <option value="">{language==='bn'?'মূল লোকেশনে সরাসরি গ্রহণ নিশ্চিত করুন':'Confirm physically received at original shelf'}</option><option value={physicalSource.id}>{physicalSource.name}</option>
+        </select><small>{language==='bn'?'শুধু পরীক্ষা করা বিক্রয়যোগ্য পণ্য মূল লোকেশনে ফেরত নিন। ক্ষতিগ্রস্ত বা সিরিয়াল পণ্যের জন্য আলাদা custody প্রয়োজন।':'Only inspected saleable items at their original shelf. Damaged or serial-tracked items require their own custody workflow.'}</small></label>}
         {receivedItems.length>0&&<fieldset className="tracked-return-inspection" disabled={locked||!availability.enabled}>
           <legend>{t('refund.inspection')}</legend>
           {receivedItems.map(l=><div key={l.id}>
