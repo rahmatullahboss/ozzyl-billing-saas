@@ -15,7 +15,7 @@ let app:Awaited<ReturnType<typeof import('../src/app.js')['buildApp']>>|undefine
 try{
  const proof=(await db.query("SELECT current_database() db,current_setting('server_version_num')::int v,(SELECT count(*)::int FROM schema_migrations) ledger,to_regclass('public.g16_cash_shift_handover_receipts') handover")).rows[0];
  assert.equal(proof.db,'g16qa');assert.equal(Math.floor(proof.v/10000),18);assert.equal(proof.ledger,87);assert.ok(proof.handover);
- await db.query(await readFile(new URL('../sql/candidates/g16_original_partial_tracked_return_UNNUMBERED.sql',import.meta.url),'utf8'));
+ if(!(await db.query("SELECT to_regprocedure('public.g16_apply_original_partial_return(uuid,uuid,uuid,uuid,text,bigint,uuid,jsonb)') IS NOT NULL AS ready")).rows[0].ready) await db.query(await readFile(new URL('../sql/candidates/g16_original_partial_tracked_return_UNNUMBERED.sql',import.meta.url),'utf8'));
  const tx=await db.connect();
  try{
  await tx.query('BEGIN');await tx.query("SELECT set_config('app.shop_id',$1,true)",[shop]);

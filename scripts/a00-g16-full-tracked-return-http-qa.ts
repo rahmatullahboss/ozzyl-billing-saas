@@ -19,7 +19,7 @@ let app:Awaited<ReturnType<typeof import('../src/app.js')['buildApp']>>|undefine
 try{
  const proof=(await db.query("SELECT current_database() db,current_setting('server_version_num')::int v,(SELECT count(*)::int FROM schema_migrations) ledger,to_regclass('public.electronics_serial_pack_memberships') pack")).rows[0];
  assert.equal(proof.db,'g16qa');assert.equal(Math.floor(proof.v/10000),18);assert.equal(proof.ledger,87);assert.ok(proof.pack);
- await db.query(await readFile(new URL('../sql/candidates/g16_original_full_tracked_return_UNNUMBERED.sql',import.meta.url),'utf8'));
+ if(!(await db.query("SELECT to_regprocedure('public.g16_restore_original_full_tracked_return(uuid,uuid,uuid,uuid,text,bigint,uuid,uuid,jsonb)') IS NOT NULL AS ready")).rows[0].ready) await db.query(await readFile(new URL('../sql/candidates/g16_original_full_tracked_return_UNNUMBERED.sql',import.meta.url),'utf8'));
  // Explicit synthetic initial stock provenance; not a claim of production opening certification.
  const tx=await db.connect();
  try{
@@ -117,7 +117,7 @@ try{
  console.log('PASS direct replay and cross-tenant call denied');
  console.log('A00_G16_FULL_TRACKED_RETURN 5/5 PASS');
  if(process.env.AGENT_D_MULTILOCATION_QA==='YES'){
-  await db.query(await readFile(new URL('../sql/candidates/g16_original_multilocation_return_UNNUMBERED.sql',import.meta.url),'utf8'));
+  if(!(await db.query("SELECT to_regprocedure('public.g16_restore_original_multilocation_return(uuid,uuid,uuid,uuid,text,bigint,uuid,jsonb)') IS NOT NULL AS ready")).rows[0].ready) await db.query(await readFile(new URL('../sql/candidates/g16_original_multilocation_return_UNNUMBERED.sql',import.meta.url),'utf8'));
   ok(await send('/retail/cogs/opening-evidence',{productId:sku,physicalBaseUnits:'10',approvedAssetMinor:'400',affirmative:true,evidenceReference:'Synthetic multi-shelf valuation'}));
   const lines=[{description:'Multi QA PCS',quantity:'3',unitPriceMinor:100,productId:sku,requiresDelivery:true},
    {description:'Multi QA PCS',quantity:'2',unitPriceMinor:100,productId:sku,requiresDelivery:true}];
@@ -157,7 +157,7 @@ try{
   console.log('PASS multi-shelf partial handover then full original return, wrong shelf denied, replay and COGS parity');
   console.log('AGENT_D_MULTILOCATION 2/2 PASS');
   if(process.env.AGENT_D_EXPIRY_QA==='YES'){
-   await db.query(await readFile(new URL('../sql/candidates/g16_original_reservation_expiry_UNNUMBERED.sql',import.meta.url),'utf8'));
+   if(!(await db.query("SELECT to_regprocedure('public.g16_set_original_reservation_expiry(uuid,uuid,uuid,text,date)') IS NOT NULL AS ready")).rows[0].ready) await db.query(await readFile(new URL('../sql/candidates/g16_original_reservation_expiry_UNNUMBERED.sql',import.meta.url),'utf8'));
    const eDraft={...draft,lines:[{...lines[0],quantity:'1'}],lineSources:undefined,reservationExpiresOn:today};
    const ex=ok(await send('/orders',eDraft));
    const exId=ex.order.invoiceId;

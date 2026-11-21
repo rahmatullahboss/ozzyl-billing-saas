@@ -1,9 +1,9 @@
 {
-  "sourceSha": "bb0fc65e5721a3597d07b452ff0e5f678fae0ffe",
+  "sourceSha": "97d50e0535f71be98ca5f096a220fd79154749a4",
   "baseMain": "bf792fff7ca4bcc079bc652b1770ef7f2d347340",
   "status": "QA_ONLY_NOT_ADMITTED",
   "baselineLedgerEntries": 87,
-  "scope": "QA-only atomic combined order; never install #30/#31 without #32 successor. Superseded sealed_sale_custody overlay excluded. Not a production migration plan.",
+  "scope": "QA-only atomic combined order; require both compatibility successors (#32 and #34); no production admission.",
   "g10": {
     "status": "HOLD",
     "reason": "103 embedded BEGIN/COMMIT breaks runner transaction; 102/103 not included in combined QA. Agent E must reconcile operator and installation lineage.",
@@ -201,6 +201,36 @@
       "order": 32,
       "path": "sql/candidates/a00_sealed_loose_return_compat_UNNUMBERED.sql",
       "sha256": "0dbce5ef29ab45f62b03b2d710038545343782ed5c2e60161cfc702a9e0672ca",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 33,
+      "path": "sql/candidates/serial_p0_g16_quarantine_release_UNNUMBERED.sql",
+      "sha256": "3041cea04ed1ee617f84e6fe8140b731101fffad0cd6fd0dcc695e7972a16bab",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 34,
+      "path": "sql/candidates/a00_serial_quarantine_return_compat_UNNUMBERED.sql",
+      "sha256": "4a92ff2d295075232544993ae3cca775b5b2545a57cd8233feeefc9699d4a768",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 35,
+      "path": "sql/candidates/g16_original_partial_tracked_return_UNNUMBERED.sql",
+      "sha256": "769c45b8321ec95e6463c747b0ed64d183d8a68cee1709db4c4bc95748ac3061",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 36,
+      "path": "sql/candidates/g16_original_multilocation_return_UNNUMBERED.sql",
+      "sha256": "65964edae9a76427c72a17229210c79d8eb83c47b16df47be5e604503b4f4816",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 37,
+      "path": "sql/candidates/g16_original_reservation_expiry_UNNUMBERED.sql",
+      "sha256": "18a5527874d7a70dc89d607a42a5690a74237f04765b0d4439d3fb217c73c21a",
       "admission": "NOT_ADMITTED"
     }
   ]
