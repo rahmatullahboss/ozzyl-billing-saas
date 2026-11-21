@@ -89,12 +89,15 @@ export const purchaseReceiptInput=z.object({
   }).strict()).min(1).max(50)
 }).strict();
 
-/** Manual supplier settlement evidence; never represents an externally verified transfer. */
+const physicalCash=z.strictObject({shiftId:z.string().uuid(),confirmed:z.literal(true)});
+/** Manual supplier settlement evidence; never represents an externally verified transfer.
+ * Optional physical cash is a separate same-transaction drawer confirmation. */
 export const supplierPaymentInput=z.object({
   amountMinor:z.number().int().safe().positive().max(10_000_000_000),
   method:z.enum(['CASH','MANUAL_MOBILE','MANUAL_BANK']),
-  reference:z.string().trim().min(1).max(120).nullable().default(null)
-}).strict();
+  reference:z.string().trim().min(1).max(120).nullable().default(null),
+  physicalCash:physicalCash.optional()
+}).strict().refine(x=>!x.physicalCash||x.method==='CASH','Physical drawer confirmation requires CASH');
 
 /** Physical stock supplier return; paid portion creates an independent supplier refund claim.
  * Values are exact canonical base units (PCS/gram/ml/centimetre) as integers.
@@ -111,8 +114,9 @@ export const supplierRefundReceiptInput=z.object({
   amountMinor:z.string().regex(/^[1-9][0-9]{0,15}$/),
   method:z.enum(['CASH','MANUAL_MOBILE','MANUAL_BANK']),
   reference:z.string().trim().min(1).max(120),
-  receivedAt:z.string().datetime({offset:true})
-}).strict();
+  receivedAt:z.string().datetime({offset:true}),
+  physicalCash:physicalCash.optional()
+}).strict().refine(x=>!x.physicalCash||x.method==='CASH','Physical drawer confirmation requires CASH');
 export const supplierCreditNoteInput=z.object({
   supplierNoteReference:z.string().trim().min(1).max(120),
   status:z.enum(['ACKNOWLEDGED','DISPUTED','VOIDED']),

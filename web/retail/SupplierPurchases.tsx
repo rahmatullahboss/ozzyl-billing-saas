@@ -8,6 +8,7 @@ import {useLanguage} from '../i18n.js';
 import {SerialPackReceiptEditor,emptySerialPackReceipt,type SerialPackReceiptDraft} from './SerialPackReceiptEditor.js';
 import {buildPurchaseReceiptDraft,type PharmacyReceiptBatch,type ReceiptPayload,type ReceivingAuthority} from './purchase-receipt-draft.js';
 import {verifySupplierReturnReply,type SupplierReturnRequest} from './supplier-return-evidence.js';
+import {verifySupplierSettlementReply} from './supplier-settlement-evidence.js';
 
 type Supplier={id:string;name:string;phone:string|null;contact:string|null;address:string|null;active:boolean};
 type Product={id:string;name:string;sku:string;trackStock:boolean;active:boolean;unitCode?:UnitCode};
@@ -33,11 +34,14 @@ type SupplierReturnEvidence={returnId:string;allocationId:string;creditMinor:str
 type Payable={payableId:string;receiptId:string;originalMinor:string;paidMinor:string;
   creditedMinor:string;returnCreditMinor:string;apOffsetMinor:string;refundReceivableMinor:string;
   refundReceivedMinor:string;refundDueMinor:string;dueMinor:string;createdAt:string;
-  lines:PayableLine[];returns:SupplierReturnEvidence[]};
-type SupplierPaymentPayload={amountMinor:number;method:'CASH'|'MANUAL_MOBILE'|'MANUAL_BANK';reference:string|null};
+  lines:PayableLine[];returns:SupplierReturnEvidence[];settlementHistory?:SupplierSettlementHistory[]};
+type SupplierSettlementHistory={sourceId:string;kind:'PAYMENT'|'REFUND_RECEIPT';method:string;amountMinor:string;reference:string|null;recordedAt:string;eventAt:string;recordedBy:string;drawerEventId:string|null;shiftId:string|null;branchId:string|null;cashierUserId:string|null;actorUserId:string|null;settledAt:string|null};
+type SupplierCashShift={id:string;branchId:string;branchName:string;cashierUserId:string;cashierName:string};
+type PhysicalCash={shiftId:string;confirmed:true};
+type SupplierPaymentPayload={amountMinor:number;method:'CASH'|'MANUAL_MOBILE'|'MANUAL_BANK';reference:string|null;physicalCash?:PhysicalCash};
 type SupplierReturnPayload=SupplierReturnRequest;
 type SupplierRefundReceiptPayload={amountMinor:string;method:'CASH'|'MANUAL_MOBILE'|'MANUAL_BANK';
-  reference:string;receivedAt:string};
+  reference:string;receivedAt:string;physicalCash?:PhysicalCash};
 type SupplierCreditNotePayload={supplierNoteReference:string;status:'ACKNOWLEDGED'|'DISPUTED'|'VOIDED';
   issuedOn:null;detail:null};
 const emptyLine=():PurchaseLine=>({productId:'',packageLabel:'কার্টন',packQuantity:'1',
@@ -113,6 +117,10 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
   const [paymentAmounts,setPaymentAmounts]=useState<Record<string,string>>({});
   const [paymentMethod,setPaymentMethod]=useState<'CASH'|'MANUAL_MOBILE'|'MANUAL_BANK'>('CASH');
   const [paymentReference,setPaymentReference]=useState('');
+  const [cashSettlementEnabled,setCashSettlementEnabled]=useState(false);
+  const [cashShifts,setCashShifts]=useState<SupplierCashShift[]>([]);
+  const [paymentShift,setPaymentShift]=useState(''),[refundShift,setRefundShift]=useState('');
+  const [historyTruncated,setHistoryTruncated]=useState(false);
   const paymentRetry=useRef<{key:string;payableId:string;body:SupplierPaymentPayload}|null>(null);
   const [returnQuantity,setReturnQuantity]=useState<Record<string,string>>({});
   const [returnReason,setReturnReason]=useState<Record<string,string>>({});
@@ -141,7 +149,7 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
     let cancelled=false;setSerialCapability(false);setSerialText({});setPackDrafts({});setDestination('');
     void request<{enabled:boolean}>(base+'/warranty/serial-capability')
       .then(r=>{if(!cancelled)setSerialCapability(r.enabled);}).catch(()=>undefined);
-    setSuppliers([]);setOrders([]);setDetails(null);void reload();
+    setSuppliers([]);setOrders([]);setDetails(null);setCashSettlementEnabled(false);setCashShifts([]);setPaymentShift('');setRefundShift('');void reload();
     return()=>{cancelled=true;};
   },[shopId]);
   useEffect(()=>{
@@ -206,12 +214,14 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
     if(receiptRetry.current)throw Error(language==='bn'?'অনিশ্চিত Receipt একই অনুরোধে আগে সম্পন্ন করুন।':'Resolve the uncertain receipt using the same request first.');
     const [result,dues]=await Promise.all([
       request<{order:OrderDetails}>(base+'/purchases/'+id),
-      request<{payables:Payable[]}>(base+'/purchases/'+id+'/payables')
+      request<{payables:Payable[];cashSettlementEnabled?:boolean;cashShifts?:SupplierCashShift[];settlementHistoryTruncated?:boolean}>(base+'/purchases/'+id+'/payables')
     ]);
     if(details?.id!==id&&!receiptRetry.current){
       setReceivePacks({});setReceiptReference('');setPharmacyReceipt({});setPackDrafts({});setSerialText({});setDestination('');
     }
-    setDetails(result.order);setPayables(dues.payables);
+    setDetails(result.order);setPayables(dues.payables);setCashSettlementEnabled(dues.cashSettlementEnabled===true);
+    setCashShifts(dues.cashShifts??[]);setHistoryTruncated(dues.settlementHistoryTruncated===true);
+    setPaymentShift('');setRefundShift('');
   }
   async function receiveOrder(event:React.FormEvent){
     event.preventDefault();
@@ -260,16 +270,18 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
         if(amountMinor<=0||BigInt(amountMinor)>BigInt(payable.dueMinor))
           throw Error('পরিশোধের পরিমাণ বাকি পাওনার মধ্যে হতে হবে');
         pending={key:crypto.randomUUID(),payableId:payable.payableId,
-          body:{amountMinor,method:paymentMethod,reference:paymentReference.trim()||null}};
+          body:{amountMinor,method:paymentMethod,reference:paymentReference.trim()||null,
+            ...(paymentMethod==='CASH'&&paymentShift?{physicalCash:{shiftId:paymentShift,confirmed:true as const}}:{})}};
         paymentRetry.current=pending;
       }
       if(pending.payableId!==payable.payableId)throw Error('আগের payment request শেষ করে নতুনটি করুন');
       try{
-        await request(base+'/purchase-payables/'+payable.payableId+'/payments','POST',pending.body,pending.key);
+        const raw=await request<unknown>(base+'/purchase-payables/'+payable.payableId+'/payments','POST',pending.body,pending.key);
+        verifySupplierSettlementReply(raw,'PAYMENT',pending.payableId,pending.body);
         paymentRetry.current=null;
         setPaymentAmounts(prev=>({...prev,[payable.payableId]:''}));setPaymentReference('');
         if(details)await openOrder(details.id);
-        setNotice('Supplier-এর পেমেন্ট রেকর্ড হয়েছে। Bank/Mobile পদ্ধতি শুধু ম্যানুয়াল হিসাব, যাচাইকৃত ব্যাংক ট্রান্সফার নয়।');
+        setNotice(pending.body.physicalCash?(language==='bn'?'Supplier-এর নগদ প্রদান ও ড্রয়ার রসিদ সংরক্ষিত।':'Supplier cash payment and drawer evidence saved.'):(language==='bn'?'Supplier-এর পেমেন্ট রেকর্ড হয়েছে। Bank/Mobile পদ্ধতি শুধু ম্যানুয়াল হিসাব, যাচাইকৃত ব্যাংক ট্রান্সফার নয়।':'Supplier payment recorded only; no independently verified bank settlement.'));
       }catch(e){
         const status=(e as {status?:number}).status;
         if(status&&status>=400&&status<500&&status!==408&&status!==429)paymentRetry.current=null;
@@ -329,19 +341,21 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
         if(BigInt(minor)<=0n||BigInt(minor)>BigInt(item.refundDueMinor))
           throw Error('রেকর্ডের পরিমাণ অবশিষ্ট ফেরত পাওনার মধ্যে হতে হবে');
         pending={key:crypto.randomUUID(),receivableId:claimId,
-          body:{amountMinor:minor,method:refundMethod,reference,receivedAt:new Date().toISOString()}};
+          body:{amountMinor:minor,method:refundMethod,reference,receivedAt:new Date().toISOString(),
+            ...(refundMethod==='CASH'&&refundShift?{physicalCash:{shiftId:refundShift,confirmed:true as const}}:{})}};
         refundRetry.current=pending;
       }
       if(pending.receivableId!==claimId)
         throw Error('আগের Supplier Refund request সম্পন্ন করে নতুনটি করুন');
       try{
-        await request(base+'/supplier-refund-receivables/'+claimId+'/receipts',
+        const raw=await request<unknown>(base+'/supplier-refund-receivables/'+claimId+'/receipts',
           'POST',pending.body,pending.key);
+        verifySupplierSettlementReply(raw,'REFUND_RECEIPT',claimId,pending.body);
         refundRetry.current=null;
         setRefundAmounts(prev=>({...prev,[claimId]:''}));
         setRefundReferences(prev=>({...prev,[claimId]:''}));
         if(details)await openOrder(details.id);
-        setNotice(t('purchase.refundSaved'));
+        setNotice(pending.body.physicalCash?(language==='bn'?'Supplier-এর ফেরত নগদ ও ড্রয়ার রসিদ সংরক্ষিত।':'Supplier cash refund and drawer evidence saved.'):t('purchase.refundSaved'));
       }catch(e){
         const status=(e as {status?:number}).status;
         if(status&&status>=400&&status<500&&status!==408&&status!==429)refundRetry.current=null;
@@ -532,6 +546,7 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
           {payables.length>0&&<section className="purchase-payment-list" aria-label="Supplier Payables">
             <h3>{t('purchase.payable')}</h3>
             <p className="purchase-hint">{t('purchase.payableHelp')}</p>
+             {historyTruncated&&<p role="status">{language==='bn'?'সর্বশেষ ২০০০টি settlement record দেখানো হয়েছে।':'Showing the latest 2,000 settlement records.'}</p>}
             {payables.map(payable=><div className="purchase-payment-record" key={payable.payableId}>
               <p>{t('purchase.invoice')}: {amount(payable.originalMinor)} · {t('purchase.paid')}: {amount(payable.paidMinor)} ·
                 {t('purchase.returnCredit')}: {amount(payable.creditedMinor)} ·
@@ -549,12 +564,19 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
                 </label>
                 <label>{t('purchase.paymentMethod')}
                   <select aria-label="Supplier Payment Method" disabled={busy||!active||!!paymentRetry.current}
-                    value={paymentMethod} onChange={e=>setPaymentMethod(e.target.value as typeof paymentMethod)}>
+                    value={paymentMethod} onChange={e=>{setPaymentMethod(e.target.value as typeof paymentMethod);setPaymentShift('');}}>
                     <option value="CASH">{t('purchase.cash')}</option><option value="MANUAL_MOBILE">{t('purchase.manualMobile')}</option>
                     <option value="MANUAL_BANK">{t('purchase.manualBank')}</option>
                   </select>
                 </label>
-                <label>{t('purchase.referenceOptional')}
+                {cashSettlementEnabled&&paymentMethod==='CASH'&&<label>{language==='bn'?'প্রকৃত নগদ প্রদান (ড্রয়ার)':'Actual cash payment (drawer)'}
+                   <select aria-label="Supplier payment cash shift" disabled={busy||!active||!!paymentRetry.current} value={paymentShift} onChange={e=>setPaymentShift(e.target.value)}>
+                     <option value="">{language==='bn'?'শুধু রেকর্ড — ড্রয়ার পরিবর্তন নয়':'Record only — no drawer change'}</option>
+                     {cashShifts.map(s=><option key={s.id} value={s.id}>{s.branchName} · {s.cashierName}</option>)}
+                   </select>
+                   {paymentShift&&<small>{language==='bn'?'সংরক্ষণ করলে নির্বাচিত ড্রয়ার থেকে প্রকৃত টাকা প্রদানের নিশ্চয়তা দেওয়া হবে।':'Saving confirms physical cash paid from the selected drawer.'}</small>}
+                 </label>}
+                 <label>{t('purchase.referenceOptional')}
                   <input aria-label="Supplier Payment Reference" maxLength={120}
                     disabled={busy||!active||!!paymentRetry.current}
                     value={paymentReference} onChange={e=>setPaymentReference(e.target.value)}/>
@@ -564,6 +586,14 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
                 </button>
               </form>}
               {BigInt(payable.dueMinor)===0n&&<p role="status">{t('purchase.settled')}</p>}
+               {!!payable.settlementHistory?.length&&<details className="purchase-supplier-return">
+                 <summary>{language==='bn'?'পেমেন্ট ও রিফান্ড রসিদ':'Payment and refund receipts'} ({payable.settlementHistory.length})</summary>
+                 {payable.settlementHistory.map(e=><div key={e.sourceId} className="purchase-payment-record">
+                   <p><strong>{e.kind==='PAYMENT'?(language==='bn'?'প্রদান':'Payment'):(language==='bn'?'ফেরত গ্রহণ':'Refund receipt')} · {amount(e.amountMinor)}</strong> · {e.method}</p>
+                   <p className="purchase-hint">{new Date(e.eventAt).toLocaleString(language==='bn'?'bn-BD':'en-BD',{timeZone:'Asia/Dhaka'})} · {e.reference??'—'} · {e.sourceId}</p>
+                   {e.drawerEventId?<p>{language==='bn'?'ড্রয়ার নিশ্চিত':'Drawer confirmed'} · {e.drawerEventId} · {language==='bn'?'শাখা':'Branch'} {e.branchId} · {language==='bn'?'ক্যাশিয়ার':'Cashier'} {e.cashierUserId} · {language==='bn'?'শিফট':'Shift'} {e.shiftId} · {language==='bn'?'নিশ্চিতকারী':'Confirmed by'} {e.actorUserId} · {e.settledAt&&new Date(e.settledAt).toLocaleString(language==='bn'?'bn-BD':'en-BD',{timeZone:'Asia/Dhaka'})}</p>:<p className="purchase-hint">{language==='bn'?'শুধু রেকর্ড; ব্যাংক বা ড্রয়ার settlement যাচাই করা হয়নি।':'Recorded only; no verified bank or drawer settlement.'}</p>}
+                 </div>)}
+               </details>}
               {payable.lines.map(line=>{
                 const left=BigInt(line.receivedBaseUnits)-BigInt(line.returnedBaseUnits);
                 return <details className="purchase-supplier-return" key={line.receiptLineId}>
@@ -639,13 +669,20 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
                     <label>{t('purchase.refundMethod')}
                       <select aria-label={'Supplier Refund Method '+item.receivableId}
                         value={refundMethod} disabled={busy||!active||!!refundRetry.current}
-                        onChange={e=>setRefundMethod(e.target.value as SupplierRefundReceiptPayload['method'])}>
+                        onChange={e=>{setRefundMethod(e.target.value as SupplierRefundReceiptPayload['method']);setRefundShift('');}}>
                         <option value="CASH">{t('purchase.manualCash')}</option>
                         <option value="MANUAL_BANK">{t('purchase.manualBank')}</option>
                         <option value="MANUAL_MOBILE">{t('purchase.manualMobile')}</option>
                       </select>
                     </label>
-                    <label>{t('purchase.refundReference')}
+                    {cashSettlementEnabled&&refundMethod==='CASH'&&<label>{language==='bn'?'প্রকৃত নগদ ফেরত গ্রহণ (ড্রয়ার)':'Actual cash refund received (drawer)'}
+                       <select aria-label="Supplier refund cash shift" disabled={busy||!active||!!refundRetry.current} value={refundShift} onChange={e=>setRefundShift(e.target.value)}>
+                         <option value="">{language==='bn'?'শুধু রেকর্ড — ড্রয়ার পরিবর্তন নয়':'Record only — no drawer change'}</option>
+                         {cashShifts.map(s=><option key={s.id} value={s.id}>{s.branchName} · {s.cashierName}</option>)}
+                       </select>
+                       {refundShift&&<small>{language==='bn'?'সংরক্ষণ করলে নির্বাচিত ড্রয়ারে প্রকৃত টাকা গ্রহণের নিশ্চয়তা দেওয়া হবে।':'Saving confirms physical cash received into the selected drawer.'}</small>}
+                     </label>}
+                     <label>{t('purchase.refundReference')}
                       <input aria-label={'Supplier Refund Reference '+item.receivableId} required maxLength={120}
                         disabled={busy||!active||!!refundRetry.current}
                         value={refundReferences[item.receivableId]||''}
@@ -654,7 +691,7 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
                     <button className="secondary" disabled={busy||!active}>
                       {t(refundRetry.current?'purchase.retry':'purchase.refundRecord')}
                     </button>
-                    <p className="purchase-hint">{t('purchase.refundManualHelp')}</p>
+                    {!refundShift&&<p className="purchase-hint">{t('purchase.refundManualHelp')}</p>}
                   </form>}
                 </div>}
               </details>)}

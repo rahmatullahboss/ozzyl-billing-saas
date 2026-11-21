@@ -33,16 +33,19 @@ const mapDays=(days:number):MarginSourceScanDays=>{
  */
 export async function loadVerifiedMarginPage(
  tx:PoolClient,shopId:string,windowDays:number,page:number,limit:number,
- scan?:MarginInternalScan){
+ scan?:MarginInternalScan,branchPeriod?:Readonly<{branchId:string;from:string;to:string}>){
  const days=mapDays(windowDays);
+ if(branchPeriod&&scan)throw Error('RI06_INVALID_BRANCH_SCAN');
+ const periodMeta=branchPeriod?{branchId:branchPeriod.branchId,from:branchPeriod.from,to:branchPeriod.to}:{};
+ const reportDays=branchPeriod?(Date.parse(branchPeriod.to)-Date.parse(branchPeriod.from))/86400000+1:days;
  if(!Number.isSafeInteger(page)||page<1||page>10000||
     !Number.isSafeInteger(limit)||limit<1||limit>MAX_PAGE_ROWS)
   throw Error('RI06_INVALID_PAGINATION');
- const cutoff="((transaction_timestamp() AT TIME ZONE 'Asia/Dhaka')::date" +
+ const cutoff=branchPeriod?"($2::date::timestamp AT TIME ZONE 'Asia/Dhaka')":"((transaction_timestamp() AT TIME ZONE 'Asia/Dhaka')::date" +
     " - ($2::int-1))::timestamp AT TIME ZONE 'Asia/Dhaka'";
- const exclusiveUpper="(((transaction_timestamp() AT TIME ZONE 'Asia/Dhaka')::date + 1)"+
+ const exclusiveUpper=branchPeriod?"(($3::date+1)::timestamp AT TIME ZONE 'Asia/Dhaka')":"(((transaction_timestamp() AT TIME ZONE 'Asia/Dhaka')::date + 1)"+
     "::timestamp AT TIME ZONE 'Asia/Dhaka')";
- const scope=[shopId,days];
+ const scope=branchPeriod?[shopId,branchPeriod.from,branchPeriod.to,branchPeriod.branchId]:[shopId,days];
  if(scan){
    if(days!==180||!/^(0|[1-9]\d*)$/.test(scan.totalInvoices)||
       (scan.cursor!==null&&(!scan.cursor.invoiceId||
@@ -51,7 +54,8 @@ export async function loadVerifiedMarginPage(
  }
  const count=scan?{rows:[{n:scan.totalInvoices}]}:await tx.query<{n:string}>(
    'SELECT count(*)::text n FROM invoices WHERE shop_id=$1 AND created_at>='+cutoff+
-   ' AND created_at<'+exclusiveUpper+' AND created_at<=transaction_timestamp()',scope);
+   ' AND created_at<'+exclusiveUpper+' AND created_at<=transaction_timestamp()'+
+   (branchPeriod?' AND issue_branch_id=$4::uuid':''),scope);
  const q=await tx.query<InvoiceRow>(
    "SELECT i.id,i.invoice_no::text,i.created_at,i.status,"+
    " i.total_minor::text AS original_minor,i.discount_minor::text AS discount_minor,"+
@@ -74,14 +78,15 @@ export async function loadVerifiedMarginPage(
    " WHERE i.shop_id=$1 AND i.created_at>="+cutoff+
    " AND i.created_at<"+exclusiveUpper+
    " AND i.created_at<=transaction_timestamp()"+
+   (branchPeriod?" AND i.issue_branch_id=$4::uuid":"")+
    (scan?" AND ($3::timestamptz IS NULL OR (i.created_at,i.id)<($3::timestamptz,$4::uuid))":"")+
    (scan?" ORDER BY i.created_at DESC,i.id DESC LIMIT $5":
-     " ORDER BY i.created_at DESC,i.id DESC LIMIT $3 OFFSET $4"),
+     " ORDER BY i.created_at DESC,i.id DESC LIMIT $"+(scope.length+1)+" OFFSET $"+(scope.length+2)),
    scan?[...scope,scan.cursor?.issuedAt??null,scan.cursor?.invoiceId??null,limit]:
      [...scope,limit,(page-1)*limit]);
  const ids=q.rows.map(r=>r.id);
  if(!ids.length)return {
-   shopId,windowDays:days,page,limit,totalInvoices:count.rows[0].n,
+   shopId,windowDays:reportDays,page,limit,totalInvoices:count.rows[0].n,...periodMeta,
    reportWindowBasis:'INVOICE_ISSUED_AT_DHAKA_DAY' as const,
    returnBasis:'LIFETIME_RECORDED_AS_OF_SNAPSHOT' as const,
    collectionIncluded:false as const,
@@ -249,7 +254,7 @@ export async function loadVerifiedMarginPage(
  const products=summarizeVerifiedProductsOnPage(previews.map(x=>x.products),
    summary.verifiedOnlyTotalsOnPage);
  return {
-   shopId,windowDays:days,page,limit,totalInvoices:count.rows[0].n,
+   shopId,windowDays:reportDays,page,limit,totalInvoices:count.rows[0].n,...periodMeta,
    reportWindowBasis:'INVOICE_ISSUED_AT_DHAKA_DAY' as const,
    returnBasis:'LIFETIME_RECORDED_AS_OF_SNAPSHOT' as const,
    collectionIncluded:false as const,

@@ -13,7 +13,7 @@ type ShiftRow={
 type Shift=ShiftRow&{collectedCashMinor:string;cashRefundsMinor:string;cashPaidOutMinor:string;
   cashTopupsMinor:string;closingNote:string|null;eventCount:string};
 type Event={id:string;kind:string;amountMinor:string;recordedAt:string;reason:string|null;
-  reference:string|null;actorUserId:string;invoicePaymentId:string|null};
+  reference:string|null;actorUserId:string;invoicePaymentId:string|null;supplierPaymentId?:string|null;supplierRefundReceiptId?:string|null};
 type HandoverOffer={sourceShiftId:string;branchId:string;countedMinor:string;offeredAt:string};
 type HandoverReceipt={sourceShiftId:string;receiverUserId:string;countedMinor:string;offeredAt:string;destinationShiftId:string|null;acceptedAt:string|null};
 type Detail={shift:Shift|null;events:Event[];g16Active?:boolean;handoverEnabled?:boolean;
@@ -277,7 +277,7 @@ export default function CashShifts({shopId,active,owner}:{shopId:string;active:b
       <h3>{t('shift.events')} ({number(Number(detail.shift.eventCount))})</h3>
       {detail.events.length>0?<div className="cash-shift-events">
         {detail.events.map(event=><div key={event.id} className="cash-shift-event">
-          <span><strong>{labelKind(event.kind,language)}</strong><small>{date(event.recordedAt,language)}{event.reason?' · '+event.reason:''}</small></span>
+          <span><strong>{event.supplierPaymentId?(language==='bn'?'সাপ্লায়ারকে নগদ প্রদান':'Supplier cash payment'):event.supplierRefundReceiptId?(language==='bn'?'সাপ্লায়ারের ফেরত নগদ':'Supplier cash refund'):labelKind(event.kind,language)}</strong><small>{date(event.recordedAt,language)}{event.reason?' · '+event.reason:''}</small>{(event.supplierPaymentId||event.supplierRefundReceiptId)&&<small>{language==='bn'?'মূল রসিদ: ':'Source receipt: '}{event.supplierPaymentId??event.supplierRefundReceiptId}</small>}</span>
           <strong>{event.kind==='CASH_PAID_OUT'||event.kind==='CASH_REFUND'?'-':'+'}{money(event.amountMinor)}</strong>
         </div>)}
       </div>:<p>{t('shift.noEvents')}</p>}

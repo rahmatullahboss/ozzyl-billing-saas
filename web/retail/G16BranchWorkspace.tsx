@@ -16,6 +16,19 @@ type Line={id:string;productId:string;unitCode:string;progress:Progress;
 type TransferDetail={transfer:{id:string;status:string;revision:string;reason:string};
   lines:Line[];events:{id:string;action:string;createdAt:string;detail:unknown}[]};
 type Stock={productId:string;productName:string;physicalBase:string;reservedBase:string;availableBase:string};
+type FinancePeriodReport={branchId:string;from:string;to:string;events:{kind:string;
+  branch:{count:string;minor:string};shop:{count:string;minor:string};unattributed:{count:string;minor:string}}[]};
+const financeEventLabels:Record<string,string>={
+  INVOICE_ISSUED:'মূল বিল ইস্যু',INVOICE_VOIDED:'বিল বাতিল',RETURN_CREDIT:'রিটার্ন ক্রেডিট',
+  CASH_COLLECTION_RECORDED:'নগদ আদায় রেকর্ড',MANUAL_NONCASH_COLLECTION_RECORDED:'ম্যানুয়াল ব্যাংক/মোবাইল আদায়',
+  EXCHANGE_CREDIT_APPLIED:'এক্সচেঞ্জ ক্রেডিট প্রয়োগ',CASH_REFUND_RECORDED:'নগদ রিফান্ড রেকর্ড',
+  MANUAL_NONCASH_REFUND_RECORDED:'ম্যানুয়াল ব্যাংক/মোবাইল রিফান্ড',EXCHANGE_CREDIT_RELEASED:'এক্সচেঞ্জ ক্রেডিট ফেরত',
+  DRAWER_COLLECTION:'প্রকৃত ড্রয়ার আদায়',DRAWER_REFUND_DISBURSED:'প্রকৃত ড্রয়ার রিফান্ড',
+  SUPPLIER_CASH_PAID:'সাপ্লায়ারকে প্রকৃত নগদ প্রদান',SUPPLIER_CASH_RECEIVED:'সাপ্লায়ারের প্রকৃত নগদ ফেরত'};
+type BranchMargin={totalInvoices:string;page:number;limit:number;verifiedInvoicesOnPage:number;unknownInvoicesOnPage:number;
+  verifiedOnlyTotalsOnPage:{netRevenueMinor:string;netPhysicalCogsMinor:string;grossMarginMinor:string};
+  fullPageGrossMarginMinor:string|null;
+  invoices:{invoiceId:string;invoiceNumber:string;coverage:string;grossMarginMinor:string|null}[]};
 type BranchReport={
   authority:{mode:string;certified:boolean};stockByKind:{
     kind:string;physicalBase:string;reservedBase:string;availableBase:string
@@ -25,6 +38,7 @@ type BranchReport={
     cashCollectionRecordedMinor:string;manualNoncashCollectionRecordedMinor:string;
     manualNoncashRefundRecordedMinor:string;bankSettlementVerified:false}|null;
   unapportionedHistory?:{historicInvoices:string;historicCollections:string;historicRefunds:string};
+  financePeriod?:FinancePeriodReport;
 };
 type Cashier={id:string;display_name:string;role:string;active:boolean};
 type Grant={userId:string;active:boolean;revision:string};
@@ -53,6 +67,22 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
   const [detail,setDetail]=useState<TransferDetail|null>(null);
   const [stock,setStock]=useState<Stock[]>([]);
   const [report,setReport]=useState<BranchReport|null>(null);
+  const [financeFrom,setFinanceFrom]=useState(''),[financeTo,setFinanceTo]=useState('');
+  const [financeRange,setFinanceRange]=useState<{from:string;to:string}|null>(null);
+  const [marginPage,setMarginPage]=useState(1);
+  const [margin,setMargin]=useState<BranchMargin|null>(null);
+  const [marginError,setMarginError]=useState('');
+  useEffect(()=>{setMarginPage(1);},[shopId,selectedBranch,financeRange]);
+  useEffect(()=>{
+    let live=true;setMargin(null);setMarginError('');
+    if(owner&&selectedBranch&&financeRange){
+      const query=new URLSearchParams({branchId:selectedBranch,...financeRange,page:String(marginPage)});
+      void requestJson<BranchMargin>(shopId,'/reports/branch-margin?'+query)
+        .then(x=>{if(live)setMargin(x);}).catch(e=>{if(live)setMarginError((e as Error).message);});
+    }
+    return()=>{live=false;};
+  },[shopId,owner,selectedBranch,financeRange,marginPage,transfers]);
+
   const [newBranch,setNewBranch]=useState({code:'',name:''});
   const [newLocation,setNewLocation]=useState({code:'',name:'',kind:'SALEABLE' as Location['kind'],branchId:''});
   const [grantUser,setGrantUser]=useState('');
@@ -105,9 +135,10 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
     return()=>{live=false;};},[shopId,selectedLocation,transfers]);
   useEffect(()=>{let live=true;setReport(null);
     if(selectedBranch)void requestJson<BranchReport>(shopId,
-      '/reports/branch-summary?branchId='+selectedBranch)
+      '/reports/branch-summary?branchId='+selectedBranch+(owner&&financeRange?
+        '&from='+encodeURIComponent(financeRange.from)+'&to='+encodeURIComponent(financeRange.to):''))
       .then(x=>{if(live)setReport(x);}).catch(e=>{if(live)setError((e as Error).message);});
-    return()=>{live=false;};},[shopId,selectedBranch,transfers]);
+    return()=>{live=false;};},[shopId,selectedBranch,transfers,owner,financeRange]);
   useEffect(()=>{
     let live=true;
     setGrants([]);setGrantsLoadedBranch('');
@@ -355,8 +386,50 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
     </section>
     {owner&&<G16StockReconciliation key={shopId} products={products}
       load={id=>requestJson(shopId,'/inventory-reconciliation/'+encodeURIComponent(id))}/>}
+    {owner&&selectedBranch&&<section className="g16-panel">
+      <h2>Finance — তারিখভিত্তিক হিসাব</h2>
+      <form className="g16-form" onSubmit={e=>{e.preventDefault();setError('');setFinanceRange({from:financeFrom,to:financeTo});}}>
+        <label>শুরুর তারিখ<input aria-label="Finance period start" type="date" required value={financeFrom} onChange={e=>setFinanceFrom(e.target.value)}/></label>
+        <label>শেষের তারিখ<input aria-label="Finance period end" type="date" required min={financeFrom||undefined} value={financeTo} onChange={e=>setFinanceTo(e.target.value)}/></label>
+        <button type="submit" className="secondary">হিসাব দেখুন</button>
+        <button type="button" className="secondary" onClick={()=>setFinanceRange(null)}>তারিখ ফিল্টার সরান</button>
+      </form>
+      {financeRange&&!report&&<p role="status">তারিখভিত্তিক হিসাব লোড হচ্ছে…</p>}
+      {financeRange&&report&&!report.financePeriod&&<p role="status">Finance schema প্রস্তুত নয়; এই হিসাব এখন পাওয়া যাচ্ছে না।</p>}
+      {report?.financePeriod&&<div style={{overflowX:'auto'}}>
+        <p>{report.financePeriod.from} — {report.financePeriod.to} (Asia/Dhaka)</p>
+        <table aria-label="Branch finance event reconciliation" style={{width:'100%',textAlign:'left'}}>
+          <thead><tr><th>লেনদেন</th><th>এই শাখা</th><th>শাখা অজ্ঞাত (দোকান)</th><th>সম্পূর্ণ দোকান</th></tr></thead>
+          <tbody>{report.financePeriod.events.map(event=><tr key={event.kind}>
+            <th scope="row">{financeEventLabels[event.kind]??event.kind}</th>
+            <td>{money(event.branch.minor)} ({event.branch.count})</td>
+            <td>{money(event.unattributed.minor)} ({event.unattributed.count})</td>
+            <td>{money(event.shop.minor)} ({event.shop.count})</td>
+          </tr>)}</tbody>
+        </table>
+        <p className="g16-muted">বিলের ইস্যু, বাতিল, রিটার্ন, আদায় ও প্রকৃত ড্রয়ার লেনদেন আলাদা তারিখের ঘটনা। এগুলো যোগ করে লাভ বা নগদ ব্যালেন্স গণনা করবেন না। ম্যানুয়াল ব্যাংক রেকর্ড যাচাইকৃত settlement নয়।</p>
+      </div>}
+    </section>}
+    {owner&&selectedBranch&&financeRange&&<section className="g16-panel">
+      <h2>COGS ও Gross Margin — মূল ইস্যু শাখা</h2>
+      {marginError?<p role="alert">{marginError}</p>:!margin?<p role="status">মূল cost evidence যাচাই হচ্ছে…</p>:<>
+        <p>ইনভয়েস {margin.totalInvoices} · এই পৃষ্ঠায় যাচাইকৃত {margin.verifiedInvoicesOnPage} · অজানা {margin.unknownInvoicesOnPage}</p>
+        <div className="g16-summary">
+          <div><strong>যাচাইকৃত বিক্রয় (এই পৃষ্ঠা)</strong><span>{money(margin.verifiedOnlyTotalsOnPage.netRevenueMinor)}</span></div>
+          <div><strong>যাচাইকৃত COGS (এই পৃষ্ঠা)</strong><span>{money(margin.verifiedOnlyTotalsOnPage.netPhysicalCogsMinor)}</span></div>
+          <div><strong>যাচাইকৃত Gross Margin (এই পৃষ্ঠা)</strong><span>{margin.verifiedOnlyTotalsOnPage.grossMarginMinor.startsWith('-')?'-'+money(margin.verifiedOnlyTotalsOnPage.grossMarginMinor.slice(1)):money(margin.verifiedOnlyTotalsOnPage.grossMarginMinor)}</span></div>
+        </div>
+        {margin.fullPageGrossMarginMinor===null&&<p role="status">অসম্পূর্ণ evidence: পুরো পৃষ্ঠার লাভ অজানা।</p>}
+        <div style={{overflowX:'auto'}}><table aria-label="Verified branch invoice margin"><thead><tr><th>বিল</th><th>Coverage</th><th>Gross margin</th></tr></thead><tbody>
+          {margin.invoices.map(i=><tr key={i.invoiceId}><td>{i.invoiceNumber}</td><td>{i.coverage}</td><td>{i.grossMarginMinor===null?'অজানা':i.grossMarginMinor.startsWith('-')?'-'+money(i.grossMarginMinor.slice(1)):money(i.grossMarginMinor)}</td></tr>)}
+        </tbody></table></div>
+        <button type="button" className="secondary" disabled={marginPage===1} onClick={()=>setMarginPage(p=>p-1)}>আগের পৃষ্ঠা</button>
+        <button type="button" className="secondary" disabled={BigInt(marginPage*margin.limit)>=BigInt(margin.totalInvoices)} onClick={()=>setMarginPage(p=>p+1)}>পরের পৃষ্ঠা</button>
+        <p className="g16-muted">ইস্যু তারিখ অনুযায়ী বিল বাছাই; রিটার্ন বর্তমান snapshot পর্যন্ত। শুধু যাচাইকৃত পৃষ্ঠার subtotal, পূর্ণ সময়ের লাভ বা net profit নয়।</p>
+      </>}
+    </section>}
     {report&&<section className="g16-panel">
-      <h2>শাখাভিত্তিক সারাংশ</h2>
+      <h2>শাখাভিত্তিক সারাংশ (বর্তমান অবস্থা / সব সময়)</h2>
       <div className="g16-summary">{report.stockByKind.map(s=><div key={s.kind}><strong>{s.kind}</strong>
         <span>মজুত {s.physicalBase} · Reserved {s.reservedBase} · বিক্রয়যোগ্য {s.availableBase}</span>
       </div>)}

@@ -48,6 +48,22 @@ async function audit(tx:PoolClient,shopId:string,actorId:string,action:string,id
     'INSERT INTO audit_events(shop_id,user_id,action,target_id,detail) VALUES($1,$2,$3,$4,$5::jsonb)',
     [shopId,actorId,action,id,JSON.stringify(detail)]);
 }
+async function confirmSupplierCash(tx:PoolClient,request:FastifyRequest,actor:ShopActor,shiftId:string,source:{paymentId?:string;receiptId?:string},expectedMinor:string){
+  if(!g16RuntimeEnabled())fail(409,'G16_SUPPLIER_CASH_UNAVAILABLE','Supplier cash settlement is not active');
+  const token=request.cookies[cookieName];if(!token)fail(401,'NOT_AUTHENTICATED','লগইন করুন');
+  const schema=await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_confirm_original_supplier_cash(uuid,uuid,text,uuid,uuid,uuid)') IS NOT NULL AS ready");
+  if(!schema.rows[0]?.ready)fail(409,'G16_SUPPLIER_CASH_UNAVAILABLE','Supplier cash settlement is not certified');
+  try{
+    const q=await tx.query(`SELECT event_id AS "eventId",branch_id AS "branchId",cashier_id AS "cashierUserId",amount_minor::text AS "amountMinor",settled_at AS "settledAt" FROM public.g16_confirm_original_supplier_cash($1,$2,$3,$4,$5,$6)`,
+      [actor.shopId,actor.id,sessionTokenHash(token!),shiftId,source.paymentId??null,source.receiptId??null]);
+    const r=q.rows[0];
+    if(q.rowCount!==1||!r.eventId||!r.branchId||!r.cashierUserId||r.amountMinor!==expectedMinor)fail(409,'G16_SUPPLIER_CASH_RESULT_UNPROVEN','Cash settlement evidence mismatch');
+    return {...r,shiftId,actorUserId:actor.id,bankSettlementVerified:false as const};
+  }catch(error){const e=error as {code?:string;message?:string};
+    if(e.code==='42501'||e.code==='23514'||e.code==='23505')fail(e.code==='42501'?403:409,e.message?.startsWith('G16_')?e.message:'G16_SUPPLIER_CASH_CONFLICT','Supplier cash source or shift verification failed');
+    throw error;
+  }
+}
 const params=(raw:unknown)=>purchaseShopId.parse((raw as {shopId?:unknown}).shopId);
 const resource=(raw:unknown,key:'supplierId'|'orderId'|'payableId'|'returnId'|'receivableId')=>purchaseShopId.parse((raw as Record<string,unknown>)[key]);
 const methodKey=(request:FastifyRequest)=>{
@@ -533,9 +549,45 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
         WHERE a.shop_id=$1 AND a.payable_id IN (
           SELECT id FROM purchase_payables WHERE shop_id=$1 AND order_id=$2
         ) ORDER BY r.recorded_at,r.id`,[shopId,orderId]);
-      return {payables:r.rows.map(row=>({...row,
+      // No parallel money ledger. Original source rows are returned even when
+      // physical confirmation is not admitted; a manual reference never proves bank settlement.
+      const ready=g16RuntimeEnabled()&&(await tx.query<{ready:boolean}>(`
+        SELECT to_regprocedure('public.g16_confirm_original_supplier_cash(uuid,uuid,text,uuid,uuid,uuid)') IS NOT NULL AS ready`)).rows[0]?.ready===true;
+      const cashSettlementEnabled=ready&&(await tx.query<{mode:string}>('SELECT mode FROM g16_shop_authority WHERE shop_id=$1',[shopId])).rows[0]?.mode==='ACTIVE';
+      const evidenceProjection=ready?`,d.id AS "drawerEventId",d.shift_id AS "shiftId",d.branch_id AS "branchId",
+        d.cashier_user_id AS "cashierUserId",d.actor_user_id AS "actorUserId",d.recorded_at AS "settledAt"`:
+        ',NULL::uuid AS "drawerEventId",NULL::uuid AS "shiftId",NULL::uuid AS "branchId",NULL::uuid AS "cashierUserId",NULL::uuid AS "actorUserId",NULL::timestamptz AS "settledAt"';
+      const paymentJoin=ready?'LEFT JOIN cash_drawer_events d ON d.shop_id=p.shop_id AND d.supplier_payment_id=p.id':'';
+      const receiptJoin=ready?'LEFT JOIN cash_drawer_events d ON d.shop_id=p.shop_id AND d.supplier_refund_receipt_id=p.id':'';
+      const history=await tx.query(`
+        SELECT * FROM (
+          SELECT p.id AS "sourceId",p.payable_id AS "payableId",'PAYMENT'::text AS kind,
+            p.method,p.amount_minor::text AS "amountMinor",p.reference,p.recorded_by AS "recordedBy",
+            p.recorded_at AS "recordedAt",p.recorded_at AS "eventAt" ${evidenceProjection}
+          FROM purchase_supplier_payments p JOIN purchase_payables a ON a.shop_id=p.shop_id AND a.id=p.payable_id
+          ${paymentJoin} WHERE p.shop_id=$1 AND a.order_id=$2
+          UNION ALL
+          SELECT p.id,c.payable_id,'REFUND_RECEIPT',p.method,p.amount_minor::text,p.reference,
+            p.recorded_by,p.recorded_at,p.received_at ${evidenceProjection}
+          FROM purchase_supplier_refund_receipts p JOIN purchase_supplier_refund_receivables c ON c.shop_id=p.shop_id AND c.id=p.receivable_id
+          JOIN purchase_payables a ON a.shop_id=c.shop_id AND a.id=c.payable_id
+          ${receiptJoin} WHERE p.shop_id=$1 AND a.order_id=$2
+        ) h ORDER BY "recordedAt" DESC,"sourceId" LIMIT 2001`,[shopId,orderId]);
+      const cashShifts=cashSettlementEnabled?(await tx.query(`
+        SELECT s.id,s.branch_id AS "branchId",b.name AS "branchName",s.cashier_user_id AS "cashierUserId",
+          u.display_name AS "cashierName"
+        FROM cash_shifts s JOIN branches b ON b.shop_id=s.shop_id AND b.id=s.branch_id
+        JOIN users u ON u.id=s.cashier_user_id JOIN memberships m ON m.shop_id=s.shop_id AND m.user_id=s.cashier_user_id
+        WHERE s.shop_id=$1 AND s.status='OPEN' AND b.active AND m.active AND m.invite_revoked_at IS NULL
+          AND (m.role='OWNER' OR (m.role='CASHIER' AND EXISTS(SELECT 1 FROM branch_memberships g
+            WHERE g.shop_id=s.shop_id AND g.branch_id=s.branch_id AND g.user_id=s.cashier_user_id AND g.active AND g.revoked_at IS NULL)))
+        ORDER BY b.name,u.display_name,s.id`,[shopId])).rows:[];
+      return {cashSettlementEnabled,drawerEvidenceAvailable:ready,cashShifts,
+        settlementHistoryTruncated:history.rows.length>2000,bankSettlementVerified:false,
+        payables:r.rows.map(row=>({...row,
         lines:lines.rows.filter(line=>line.payableId===row.payableId),
-        returns:events.rows.filter(e=>e.payableId===row.payableId)}))};
+        returns:events.rows.filter(e=>e.payableId===row.payableId),
+        settlementHistory:history.rows.slice(0,2000).filter(e=>e.payableId===row.payableId)}))};
     },{isolation:'REPEATABLE READ',readOnly:true});
   });
   app.post('/api/shops/:shopId/purchase-payables/:payableId/payments',async(request,reply)=>{
@@ -572,12 +624,14 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
         shop_id,payable_id,recorded_by,amount_minor,method,reference)
         VALUES($1,$2,$3,$4,$5,$6) RETURNING id,recorded_at`,
         [shopId,payableId,actor.id,body.amountMinor,body.method,body.reference]);
+      const cashSettlement=body.physicalCash?await confirmSupplierCash(tx,request,actor,body.physicalCash.shiftId,{paymentId:saved.rows[0].id},String(body.amountMinor)):null;
       await audit(tx,shopId,actor.id,'RETAIL_SUPPLIER_MANUAL_PAYMENT_RECORDED',saved.rows[0].id,{
-        payableId,amountMinor:body.amountMinor,method:body.method,recordedOnly:true
+        payableId,amountMinor:body.amountMinor,method:body.method,recordedOnly:true,
+        ...(cashSettlement?{cashSettlement,drawerPosted:true,bankPosted:false}:{})
       });
       const result={paymentId:saved.rows[0].id,payableId,paidMinor:String(body.amountMinor),
         remainingDueMinor:(due-BigInt(body.amountMinor)).toString(),recordedOnly:true,
-        recordedAt:saved.rows[0].recorded_at};
+        recordedAt:saved.rows[0].recorded_at,...(cashSettlement?{cashSettlement,drawerPosted:true,bankPosted:false}:{})};
       await tx.query('UPDATE idempotency_keys SET response_json=$4::jsonb WHERE shop_id=$1 AND action=$2 AND idem_key=$3',
         [shopId,action,key,JSON.stringify(result)]);
       return {...result,replayed:false};
@@ -792,7 +846,7 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
     return reply.code(result.replayed?200:201).send(result);
   });
 
-  // Recorded-only supplier refund. Never call bank, drawer, cashflow or GL posting.
+  // Original supplier refund receipt. Optional explicitly confirmed current cash is linked to its original drawer event in the same transaction.
   app.post('/api/shops/:shopId/supplier-refund-receivables/:receivableId/receipts',async(request,reply)=>{
     const shopId=params(request.params),receivableId=resource(request.params,'receivableId');
     const actor=await ownerRequest(request,shopId,true),body=supplierRefundReceiptInput.parse(request.body);
@@ -831,12 +885,14 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
         (shop_id,receivable_id,amount_minor,method,reference,received_at,recorded_by,recorded_only)
         VALUES($1,$2,$3,$4,$5,$6,$7,true) RETURNING id,recorded_at`,
         [shopId,receivableId,body.amountMinor,body.method,body.reference,body.receivedAt,actor.id]);
+      const cashSettlement=body.physicalCash?await confirmSupplierCash(tx,request,actor,body.physicalCash.shiftId,{receiptId:saved.rows[0].id},body.amountMinor):null;
       await audit(tx,shopId,actor.id,'RETAIL_SUPPLIER_REFUND_RECORDED_ONLY',saved.rows[0].id,
         {receivableId,amountMinor:body.amountMinor,method:body.method,recordedOnly:true,
-          bankPosted:false,drawerPosted:false});
+          bankPosted:false,drawerPosted:!!cashSettlement,...(cashSettlement?{cashSettlement}:{})});
       const response={refundReceiptId:saved.rows[0].id,receivableId,
         receivedMinor:body.amountMinor,remainingRefundDueMinor:remaining,recordedOnly:true,
-        bankPosted:false,drawerPosted:false,recordedAt:saved.rows[0].recorded_at};
+        bankPosted:false,drawerPosted:!!cashSettlement,recordedAt:saved.rows[0].recorded_at,
+        ...(cashSettlement?{cashSettlement}:{})};
       await tx.query('UPDATE idempotency_keys SET response_json=$4::jsonb WHERE shop_id=$1 AND action=$2 AND idem_key=$3',
         [shopId,action,key,JSON.stringify(response)]);
       return {...response,replayed:false};
