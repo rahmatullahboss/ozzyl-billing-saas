@@ -176,9 +176,12 @@ async function shiftDetail(tx:PoolClient,actor:ShopActor,id:string,lock=false){
   const shift=r.rows[0],counts=await totals(tx,actor.shopId,id);
   const expected=shift.status==='CLOSED'
     ?shift.expectedCashMinor:reconcile(shift.openingFloatMinor,counts,'0').expectedCashMinor;
+  const supplierEvidence=g16RuntimeEnabled()&&(await tx.query<{ready:boolean}>(
+    "SELECT to_regprocedure('public.g16_confirm_original_supplier_cash(uuid,uuid,text,uuid,uuid,uuid)') IS NOT NULL AS ready")).rows[0]?.ready===true;
   const events=await tx.query(`SELECT id,event_kind AS "kind",amount_minor::text AS "amountMinor",
     actor_user_id AS "actorUserId",invoice_payment_id AS "invoicePaymentId",
     reference,reason,recorded_at AS "recordedAt"
+    ${supplierEvidence?',supplier_payment_id AS "supplierPaymentId",supplier_refund_receipt_id AS "supplierRefundReceiptId"':''}
     FROM cash_drawer_events WHERE shop_id=$1 AND shift_id=$2
     ORDER BY recorded_at DESC,id DESC LIMIT 100`,[actor.shopId,id]);
   return {shift:{...shift,expectedCashMinor:expected,

@@ -203,11 +203,12 @@ export async function orderDetailForActor(actor:ShopActor,id:string):Promise<Tra
     }
     const detail=await orderDetail(tx,actor.shopId,id);
     if(role!=='OWNER'||!g16RuntimeEnabled()||detail.order.status!=='POSTED')return detail;
-    const authority=await tx.query<{mode:string;ready:boolean}>(`SELECT mode,
+    const authority=await tx.query<{mode:string;ready:boolean;partialReady:boolean}>(`SELECT mode,
+       to_regprocedure('public.g16_apply_original_partial_return(uuid,uuid,uuid,uuid,text,bigint,uuid,jsonb)') IS NOT NULL AS "partialReady",
       to_regprocedure('public.g16_restore_original_full_tracked_return(uuid,uuid,uuid,uuid,text,bigint,uuid,uuid,jsonb)') IS NOT NULL AS ready
       FROM g16_shop_authority WHERE shop_id=$1`,[actor.shopId]);
     if(authority.rows[0]?.mode!=='ACTIVE')return detail;
-    if(!authority.rows[0].ready)return {...detail,g16FullReturnLocation:null};
+    if(!authority.rows[0].ready)return {...detail,g16FullReturnLocation:null,g16PartialReturnEnabled:false};
     const loc=await tx.query<{id:string;name:string;branchId:string}>(`SELECT loc.id,loc.name,loc.branch_id AS "branchId"
        FROM invoice_lines l JOIN invoices i ON i.shop_id=l.shop_id AND i.id=l.invoice_id
        JOIN inventory_locations loc ON loc.shop_id=l.shop_id AND loc.id=l.source_location_id
@@ -221,7 +222,7 @@ export async function orderDetailForActor(actor:ShopActor,id:string):Promise<Tra
           AND NOT EXISTS(SELECT 1 FROM product_pack_allocations x WHERE x.shop_id=p.shop_id AND x.product_id=p.id)
        GROUP BY loc.id,loc.name,loc.branch_id
        HAVING count(*)=(SELECT count(*) FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2)`,[actor.shopId,id]);
-    return {...detail,g16FullReturnLocation:loc.rows.length===1?loc.rows[0]:null};
+    return {...detail,g16FullReturnLocation:loc.rows.length===1?loc.rows[0]:null,g16PartialReturnEnabled:authority.rows[0].partialReady&&loc.rows.length===1};
   });
 }
 async function appendPayment(tx:OrderTx,shop:string,invoice:string,actor:string,

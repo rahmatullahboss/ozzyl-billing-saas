@@ -1,0 +1,88 @@
+/** Agent C real HTTP event-date reconciliation on an already staged disposable A00 PG18. */
+import assert from 'node:assert/strict';
+import {randomUUID,createHash} from 'node:crypto';
+import pg from 'pg';
+for(const k of ['DATABASE_URL','DATABASE_OWNER_URL','G16_DATABASE_URL','CASH_REFUND_DATABASE_URL','PGHOST','PGPORT','PGDATABASE','GITHUB_ACTIONS'])if(process.env[k])throw Error('EXISTING_TARGET_DENIED '+k);
+if(process.env.NODE_ENV==='production'||process.env.A00_COMBINED_DISPOSABLE_QA!=='YES')throw Error('DISPOSABLE_QA_REQUIRED');
+const port=process.env.G16_QA_PORT;assert.match(port??'',/^55\d{3}$/);
+const target='127.0.0.1:'+port+'/g16qa';
+Object.assign(process.env,{NODE_ENV:'test',DATABASE_URL:'postgres://ozzyl_app@'+target,DATABASE_OWNER_URL:'postgres://postgres@'+target,G16_DATABASE_URL:'postgres://g16_writer@'+target,CASH_REFUND_DATABASE_URL:'postgres://g16_fin_refund_qa@'+target,DATABASE_APP_PASSWORD:'qa',OZZYL_G16_RUNTIME_ENABLED:'true'});
+const db=new pg.Pool({connectionString:process.env.DATABASE_OWNER_URL,max:3});
+const [shop,owner,cashier,branch,otherBranch,location,product,legacyId,foreignShop,foreignOwner]=Array.from({length:10},()=>randomUUID());
+const token=randomUUID()+randomUUID(),cashierToken=randomUUID()+randomUUID();
+let app:Awaited<ReturnType<typeof import('../src/app.js')['buildApp']>>|undefined;
+try{
+ const proof=(await db.query("SELECT current_database() db,current_setting('server_version_num')::int v,(SELECT count(*)::int FROM schema_migrations) ledger,to_regclass('public.g16_cash_shift_handover_receipts') handover")).rows[0];
+ assert.equal(proof.db,'g16qa');assert.equal(Math.floor(proof.v/10000),18);assert.equal(proof.ledger,87);assert.ok(proof.handover);
+ const tx=await db.connect();
+ try{
+ await tx.query('BEGIN');await tx.query("SELECT set_config('app.shop_id',$1,true)",[shop]);
+ for(const [id,session] of [[owner,token],[cashier,cashierToken],[foreignOwner,randomUUID()+randomUUID()]]){
+   await tx.query("INSERT INTO users(id,email,display_name,password_hash,email_verified_at) VALUES($1,$2,'Finance QA','synthetic',now())",[id,id+'@example.invalid']);
+   await tx.query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '1 day')",[createHash('sha256').update(session).digest('hex'),id]);
+ }
+ await tx.query("INSERT INTO shops(id,slug,name,owner_user_id,active_until) VALUES($1,$2,'Finance QA',$3,now()+interval '30 days'),($4,$5,'Other QA',$6,now()+interval '30 days')",[shop,'finqa-'+shop.slice(0,13),owner,foreignShop,'finqa-'+foreignShop.slice(0,13),foreignOwner]);
+ await tx.query("INSERT INTO memberships(shop_id,user_id,role,active) VALUES($1,$2,'OWNER',true),($1,$3,'CASHIER',true),($4,$5,'OWNER',true)",[shop,owner,cashier,foreignShop,foreignOwner]);
+ await tx.query("INSERT INTO branches(shop_id,id,code,name,created_by) VALUES($1,$2,'MAIN','Main branch',$3),($1,$4,'REF','Other branch',$3)",[shop,branch,owner,otherBranch]);
+ await tx.query("INSERT INTO branch_memberships(shop_id,branch_id,user_id,granted_by) VALUES($1,$2,$3,$4)",[shop,branch,cashier,owner]);
+ await tx.query("INSERT INTO inventory_locations(shop_id,id,branch_id,code,name,kind,created_by) VALUES($1,$2,$3,'SALE','Sale shelf','SALEABLE',$4)",[shop,location,branch,owner]);
+ await tx.query("INSERT INTO catalog_products(shop_id,id,name,unit_price_minor,active,track_stock,stock_on_hand,reserved_pieces) VALUES($1,$2,'Synthetic PCS',100,true,true,10,0)",[shop,product]);
+ await tx.query("INSERT INTO location_stock(shop_id,location_id,product_id,physical_base,reserved_base) VALUES($1,$2,$3,10,0)",[shop,location,product]);
+ await tx.query("INSERT INTO location_stock_events(shop_id,location_id,product_id,source_kind,source_id,before_physical_base,delta_physical_base,after_physical_base,before_reserved_base,delta_reserved_base,after_reserved_base,actor_user_id) VALUES($1,$2,$3,'CUTOVER',$4,0,10,10,0,0,0,$5)",[shop,location,product,randomUUID(),owner]);
+ // Historic records deliberately lack attribution. Dhaka midnight boundary:
+ // 18:00 UTC on November 19 = November 20 local, previous second belongs to November 19.
+ await tx.query("INSERT INTO invoices(id,shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,created_at) VALUES($1,$2,990001,$3,77,77,'2026-11-19T18:00:00Z'),($4,$2,990002,$3,88,0,'2026-11-19T17:59:59Z')",[legacyId,shop,owner,randomUUID()]);
+ await tx.query("INSERT INTO invoice_payments(shop_id,invoice_id,method,amount_minor,received_on,received_by) VALUES($1,$2,'MANUAL_BANK',77,'2026-11-20',$3)",[shop,legacyId,owner]);
+ await tx.query("INSERT INTO invoices(shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,created_at) VALUES($1,990001,$2,9999,0,'2026-11-19T18:00:00Z')",[foreignShop,foreignOwner]);
+ await tx.query("INSERT INTO g16_shop_authority(shop_id,mode,epoch,source_watermark,count_digest) VALUES($1,'ACTIVE',1,'qa-opening','qa-opening')",[shop]);
+ await tx.query('COMMIT');
+ }catch(e){await tx.query('ROLLBACK');throw e;}finally{tx.release();}
+ const {buildApp}=await import('../src/app.js');app=await buildApp();const http=app;await http.ready();
+ const today=new Date(Date.now()+21600000).toISOString().slice(0,10);
+ let seq=0;
+ const send=(path:string,body?:object,key=randomUUID(),who=token)=>http.inject({method:body?'POST':'GET',url:'/api/shops/'+shop+path,remoteAddress:'10.234.0.'+(++seq),headers:{cookie:'ozzyl_session='+who,'x-ozzyl-client':'1','idempotency-key':key},...(body?{payload:body}:{})});
+ const ok=(r:{statusCode:number;body:string;json:()=>any})=>{assert.ok(r.statusCode>=200&&r.statusCode<300,r.body);return r.json();};
+ const query=(b:string,f:string,t=f)=>'/reports/branch-summary?branchId='+b+'&from='+f+'&to='+t;
+ const period=async(b:string,f:string,t=f)=>ok(await send(query(b,f,t))).financePeriod;
+ const row=(x:any,k:string)=>{const r=x.events.find((e:any)=>e.kind===k);assert.ok(r,k);return r;};
+ const hist=await period(branch,'2026-11-20');
+ assert.deepEqual(row(hist,'INVOICE_ISSUED').unattributed,{count:'1',minor:'77'});
+ assert.deepEqual(row(hist,'MANUAL_NONCASH_COLLECTION_RECORDED').shop,{count:'1',minor:'77'});
+ assert.deepEqual(row(await period(branch,'2026-11-19'),'INVOICE_ISSUED').shop,{count:'1',minor:'88'});
+ assert.equal((await send(query(branch,'2026-02-30'))).statusCode,422);
+ assert.equal((await send(query(branch,today),undefined,randomUUID(),cashierToken)).statusCode,403);
+ console.log('PASS historical NULL source, Dhaka boundary, tenant isolation and owner-only period');
+ ok(await send('/retail/cogs/opening-evidence',{productId:product,physicalBaseUnits:'10',approvedAssetMinor:'400',affirmative:true,evidenceReference:'Synthetic inspected opening valuation'}));
+ const beforeA=await period(branch,today),beforeB=await period(otherBranch,today);
+ const o=ok(await send('/orders',{sourceLocationId:location,customer:{name:'Synthetic QA',phone:'01712345678'},
+   lines:[{description:'Synthetic PCS',quantity:'2',unitPriceMinor:100,productId:product,requiresDelivery:true}],
+   handoverMethod:'PICKUP_LATER',expectedDeliveryOn:today,initialPayments:[{amountMinor:100,method:'MANUAL_BANK',receivedOn:today,branchId:branch}]}));
+ const id=o.order.invoiceId,line=o.order.lineItems[0].id;
+ ok(await send('/orders/'+id+'/handovers',{items:[{invoiceLineId:line,quantity:'1'}],handedOverOn:today}));
+ const body={scope:'FULL_RETURN',confirmed:true,reason:'Synthetic inspected received order',expectedCreditMinor:200,refundAmountMinor:100,method:'MANUAL_BANK',branchId:otherBranch,returnLocationId:location,receivedItems:[{invoiceLineId:line,quantity:'1',inspected:true}]};
+ const result=ok(await send('/orders/'+id+'/returns',body));assert.equal(result.refundBranchId,otherBranch);
+ const a=await period(branch,today),b=await period(otherBranch,today);
+ const delta=(after:any,before:any,kind:string,bucket='branch')=>BigInt(row(after,kind)[bucket].minor)-BigInt(row(before,kind)[bucket].minor);
+ assert.equal(delta(a,beforeA,'INVOICE_ISSUED'),200n);
+ assert.equal(delta(a,beforeA,'RETURN_CREDIT'),200n);
+ assert.equal(delta(a,beforeA,'MANUAL_NONCASH_COLLECTION_RECORDED'),100n);
+ assert.equal(delta(a,beforeA,'MANUAL_NONCASH_REFUND_RECORDED'),0n);
+ assert.equal(delta(b,beforeB,'MANUAL_NONCASH_REFUND_RECORDED'),100n);
+ assert.equal(delta(b,beforeB,'RETURN_CREDIT'),0n);
+ assert.equal(delta(b,beforeB,'DRAWER_REFUND_DISBURSED'),0n);
+ assert.equal(b.bankSettlementVerified,false);assert.equal(a.includesHistoricalDue,false);
+ console.log('PASS actual tracked invoice, collection, partial delivery and full return: source credit and refund branch independently reconcile');
+ const sale=ok(await send('/orders',{sourceLocationId:location,customer:{name:'Margin QA',phone:'01712345678'},
+   lines:[{description:'Synthetic PCS',quantity:'2',unitPriceMinor:100,productId:product,requiresDelivery:true}],
+   handoverMethod:'PICKUP_LATER',expectedDeliveryOn:today,initialPayments:[{amountMinor:200,method:'MANUAL_BANK',receivedOn:today,branchId:otherBranch}]}));
+ ok(await send('/orders/'+sale.order.invoiceId+'/handovers',{items:[{invoiceLineId:sale.order.lineItems[0].id,quantity:'2'}],handedOverOn:today}));
+ const marginPath=(b:string)=>'/reports/branch-margin?branchId='+b+'&from='+today+'&to='+today;
+ const margin=ok(await send(marginPath(branch)));
+ assert.equal(margin.totalInvoices,'2');assert.equal(margin.unknownInvoicesOnPage,1);
+ assert.deepEqual(margin.verifiedOnlyTotalsOnPage,{netRevenueMinor:'200',netPhysicalCogsMinor:'80',grossMarginMinor:'120'});
+ assert.equal(margin.fullPageGrossMarginMinor,null);
+ assert.equal(ok(await send(marginPath(otherBranch))).totalInvoices,'0');
+ assert.equal((await send(marginPath(branch),undefined,randomUUID(),cashierToken)).statusCode,403);
+ console.log('PASS branch original issue attribution and canonical verified COGS/gross margin; unknown returned invoice not zero-filled');
+ console.log('AGENT_C_FINANCE_PERIOD_HTTP 3/3 PASS');
+}finally{if(app)await app.close();await db.end();}

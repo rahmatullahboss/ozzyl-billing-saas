@@ -1,5 +1,6 @@
 import type {G16Tx,G16Principal} from './g16-common.js';
-import {g16PrincipalTx,g16BranchTx} from './g16-common.js';
+import {g16PrincipalTx,g16BranchTx,g16Fail} from './g16-common.js';
+import {g16FinancePeriodTx,type FinancePeriod} from './g16-finance-period.js';
 import {g16FinanceSummaryTx} from './g16-finance-report.js';
 
 /**
@@ -7,7 +8,8 @@ import {g16FinanceSummaryTx} from './g16-finance-report.js';
  * A branch's issue/collection/refund dates are independent accounting facts.
  * Existing older NULL source branches remain explicitly UNATTRIBUTED.
  */
-export async function g16BranchSummaryTx(tx:G16Tx,p:G16Principal,branchId:string){
+export async function g16BranchSummaryTx(tx:G16Tx,p:G16Principal,branchId:string,period?:FinancePeriod){
+  if(period&&p.actor.role!=='OWNER')g16Fail('G16_FIN_OWNER_ONLY',403);
   await g16PrincipalTx(tx,p);
   const shopId=p.actor.shopId;
   const branch=await g16BranchTx(tx,p,branchId,'VIEW');
@@ -84,6 +86,7 @@ export async function g16BranchSummaryTx(tx:G16Tx,p:G16Principal,branchId:string
       AS "historicShifts"`,[shopId]);
   return {...basics,finance:financial,
     unapportionedHistory:unattributed.rows[0],
+    ...(period?{financePeriod:await g16FinancePeriodTx(tx,p,branchId,period)}:{}),
     financeVisibility:'OWNER' as const,
     reportingNote:'Branch event dates are distinct; historical NULL branch is not estimated'};
 }

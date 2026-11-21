@@ -3,6 +3,9 @@ import type {ShopActor} from './auth.js';
 import type {orderReturnInput} from './order-delivery-schema.js';
 import {orderFail,recheckOrderActor,type OrderTx} from './order-delivery-repository.js';
 import {applyPartialOrderReturnStock} from './order-stock-engine.js';
+import {resolveG16ExistingOrderTx} from './branch/g16-tracked-order.js';
+import {g16OriginalPostingBranchTx} from './branch/g16-finance-original-posting.js';
+import type {G16Principal} from './branch/g16-common.js';
 import {applyCanonicalReturnedSerials} from './electronics-serial-canonical.js';
 
 type Input=Extract<z.infer<typeof orderReturnInput>,{scope:'PARTIAL_ITEMS'}>;
@@ -35,7 +38,7 @@ const asQuantity=(m:bigint)=>String(m/1000n)+(m%1000n===0n?'':'.'+String(m%1000n
  * Credit is allocated from the original discounted line totals, not arbitrary
  * operator-entered money. Optional manual refund is never a provider transfer.
  */
-export async function returnPartialTrackedOrder(tx:OrderTx,actor:ShopActor,id:string,body:Input,g10Split?:G10RestrictedCashSplit){
+export async function returnPartialTrackedOrder(tx:OrderTx,actor:ShopActor,id:string,body:Input,g10Split?:G10RestrictedCashSplit,principal?:G16Principal){
   await recheckOrderActor(tx,actor,true,true);
   const shop=actor.shopId;
   const invoiceQuery=await tx.query(
@@ -45,6 +48,17 @@ export async function returnPartialTrackedOrder(tx:OrderTx,actor:ShopActor,id:st
   const inv=invoiceQuery.rows[0];
   if(!inv?.tracked_order)orderFail('NOT_FOUND','অর্ডার পাওয়া যায়নি',404);
   if(inv.status!=='POSTED')orderFail('ORDER_CLOSED','আগেই ফেরত বা বাতিল অর্ডার',409);
+  const g16=await resolveG16ExistingOrderTx(tx,shop,actor,principal?.sessionHash,id);
+  if(g16){
+    if(g10Split||body.items.some(x=>x.serialNumbers?.length||x.releaseSerialNumbers?.length||x.originalSaleMovementId))
+      orderFail('G16_PARTIAL_RETURN_SPECIAL_CUSTODY_REQUIRED','Special custody not certified',409);
+    const ready=await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_apply_original_partial_return(uuid,uuid,uuid,uuid,text,bigint,uuid,jsonb)') IS NOT NULL AS ready");
+    if(!ready.rows[0]?.ready)orderFail('G16_TRACKED_ORDER_LOCATION_WRITER_REQUIRED','Partial return writer unavailable',409);
+    if(body.items.some(x=>Number(x.receivedQuantity)>0)&&body.returnLocationId!==g16.sourceLocationId)
+      orderFail('G16_PARTIAL_RETURN_LOCATION_REQUIRED','Confirm original receiving location',422);
+    if(body.returnLocationId&&body.returnLocationId!==g16.sourceLocationId)
+      orderFail('G16_PARTIAL_RETURN_LOCATION_REQUIRED','Wrong receiving location',422);
+  }else if(body.branchId||body.cashShiftId||body.returnLocationId)orderFail('G16_FIN_NOT_ACTIVE','G16 source unavailable',409);
   const total=BigInt(inv.total_minor),paid=BigInt(inv.paid_minor);
   if(total<=0n||paid<0n||paid>total||total>MAX)
     orderFail('INVALID_FINANCIAL_HISTORY','মেমোর মূল আর্থিক তথ্য সঠিক নয়');
@@ -173,14 +187,16 @@ export async function returnPartialTrackedOrder(tx:OrderTx,actor:ShopActor,id:st
   if(allReturned&&(adjusted!==0n||netReceived!==0n))
     orderFail('RETURN_HISTORY_MISMATCH','পুরো ফেরতের পরে খোলা টাকা থাকা যাবে না');
 
+  const refundBranch=g16&&refund>0n?await g16OriginalPostingBranchTx(tx,shop,principal,body.branchId?{kind:'REFUND',branchId:body.branchId,method:body.method!,cashShiftId:body.cashShiftId}:undefined):null;
+  if(g16&&refund===0n&&(body.branchId||body.cashShiftId))orderFail('G16_PARTIAL_RETURN_REFUND_INVALID','No refund source for credit-only event',422);
   const event=await tx.query(
     `INSERT INTO invoice_order_partial_returns
      (shop_id,invoice_id,actor_user_id,credit_minor,refund_minor,reason)
      VALUES($1,$2,$3,$4,$5,$6) RETURNING id,recorded_at`,
     [shop,id,actor.id,credit.toString(),refund.toString(),body.reason]);
   const returnId=event.rows[0].id as string;
-  const stock=await applyPartialOrderReturnStock(tx,shop,id,returnId,actor.id,effects);
-  await applyCanonicalReturnedSerials(tx,shop,id,actor.id,body.items.map(item=>({
+  const legacyStock=g16?null:await applyPartialOrderReturnStock(tx,shop,id,returnId,actor.id,effects);
+  if(!g16)await applyCanonicalReturnedSerials(tx,shop,id,actor.id,body.items.map(item=>({
     invoiceLineId:item.invoiceLineId,quantity:item.quantity,
     receivedQuantity:item.receivedQuantity,serialNumbers:item.serialNumbers,
     releaseSerialNumbers:item.releaseSerialNumbers,restockable:item.restockable
@@ -192,10 +208,10 @@ export async function returnPartialTrackedOrder(tx:OrderTx,actor:ShopActor,id:st
     const cash=await tx.query(
       `INSERT INTO refund_records
        (shop_id,invoice_id,actor_user_id,original_cashier_user_id,
-        partial_return_id,amount_minor,method,reason,reference)
-       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+        partial_return_id,amount_minor,method,reason,reference${refundBranch?',refund_branch_id':''})
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9${refundBranch?',$10':''}) RETURNING id`,
       [shop,id,actor.id,inv.cashier_user_id,returnId,(g10Split?g10Split.internalCreditMinor:refund).toString(),
-        body.method,body.reason,body.reference??null]);
+        body.method,body.reason,body.reference??null,...(refundBranch?[refundBranch]:[])]);
     refundId=cash.rows[0].id;
     if(g10Split){
       const splitCash=await tx.query<{id:string}>(`INSERT INTO refund_records
@@ -219,6 +235,21 @@ export async function returnPartialTrackedOrder(tx:OrderTx,actor:ShopActor,id:st
         orderFail('G10_PHYSICAL_PAYOUT_MISMATCH','Cash drawer payout evidence missing');
       physicalCashPayoutId=payout.rows[0].payout_id;
     }
+  }
+  let stock=legacyStock;
+  if(g16){
+    const sources=await tx.query("SELECT DISTINCT source_location_id FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2",[shop,id]);
+    if(sources.rowCount!==1||sources.rows[0]?.source_location_id!==g16.sourceLocationId)
+      orderFail('G16_PARTIAL_RETURN_LOCATION_REQUIRED','Single original source location required',409);
+    try{
+      const q=await tx.query<{result:{effects:NonNullable<typeof legacyStock>['effects'];allReturned:boolean}}>("SELECT public.g16_apply_original_partial_return($1,$2,$3,$4,$5,$6::bigint,$7,$8::jsonb) AS result",[shop,id,returnId,actor.id,g16.sessionHash,g16.authorityEpoch,body.cashShiftId??null,JSON.stringify(effects.map(e=>({...e,returnLocationId:body.returnLocationId??null}))) ]);
+      const r=q.rows[0]?.result;
+      if(!r||!Array.isArray(r.effects)||r.effects.length!==effects.length||r.allReturned!==allReturned)
+        orderFail('G16_PARTIAL_RETURN_RESULT_INVALID','Original return evidence not verified',409);
+      stock={effects:r.effects,releasedByProduct:[],restockedByProduct:[]};
+    }catch(error){const e=error as {code?:string;message?:string};
+      if(e.code==='42501'||e.code==='23514'||e.code==='23505')orderFail(e.message||'G16_PARTIAL_RETURN_CONFLICT','Partial return verification failed',e.code==='42501'?403:409);
+      throw error;}
   }
   if(allReturned){
     const changed=await tx.query(
@@ -254,7 +285,7 @@ export async function returnPartialTrackedOrder(tx:OrderTx,actor:ShopActor,id:st
     recordedOnly:refund>0n&&!g10Split,externalReversalExecuted:false,
     physicalCashRefundId,physicalCashPayoutId,
     physicallyDisbursedCashMinor:g10Split?.physicallyDisbursedCashMinor??0,
-    effects:stock.effects,allReturned};
+    effects:stock!.effects,allReturned,...(refundBranch?{refundBranchId:refundBranch}:{}),...(g16&&body.returnLocationId?{returnLocationId:body.returnLocationId}:{})};
   await tx.query(
     'INSERT INTO audit_events(shop_id,user_id,action,target_id,detail) VALUES($1,$2,$3,$4,$5::jsonb)',
     [shop,actor.id,'ORDER_PARTIAL_RETURN_RECORDED',id,JSON.stringify({
