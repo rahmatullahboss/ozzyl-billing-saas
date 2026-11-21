@@ -481,11 +481,11 @@ export async function g16ReconcileShortageTx(tx:G16Tx,principal:G16Principal,key
       revision,undeliveredApprovedBase:pendingApproved};
   });
 }
-type TransferOption={id:string;serialNumber:string;packKind?:'BOX'|'CARTON';memberIds?:string[]};
+type TransferOption={id:string;serialNumber:string;packKind?:'BOX'|'CARTON';memberIds?:string[];quarantineAllowed?:boolean};
 /** A selectable group uses the original exact serial IDs, never an extra stock quantity.
  * Only full top-level sealed groups in the requested physical lane are offered. */
 async function sealedTransferOptionsTx(tx:G16Tx,shopId:string,productId:string,sourceId:string,lineId:string,lane?:'dispatch'|'forward'|'reverse',exact?:string){
-  const available=await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_exact_sealed_transfer_roots(uuid,uuid,uuid[],text)') IS NOT NULL AS ready");
+  const available=await tx.query<{ready:boolean;quarantineAllowed:boolean}>("SELECT to_regprocedure('public.g16_exact_sealed_transfer_roots(uuid,uuid,uuid[],text)') IS NOT NULL AS ready,to_regprocedure('public.g16_open_quarantined_sealed_pack(uuid,uuid,uuid,uuid,uuid,text,bigint,uuid,text,text)') IS NOT NULL AS \"quarantineAllowed\"");
   if(!available.rows[0]?.ready)return [];
   const rows=await tx.query<TransferOption&{lane:'dispatch'|'forward'|'reverse'}>(`
     WITH members AS (
@@ -507,7 +507,7 @@ async function sealedTransferOptionsTx(tx:G16Tx,shopId:string,productId:string,s
     FROM members GROUP BY id,kind HAVING count(*) BETWEEN 1 AND 500 AND count(lane)=count(*) AND min(lane)=max(lane)
       AND ($6::text IS NULL OR min(lane)=$6)
     ORDER BY id LIMIT 500`,[shopId,productId,sourceId,lineId,exact??null,lane??null]);
-  return rows.rows;
+  return rows.rows.map(row=>({...row,quarantineAllowed:available.rows[0]?.quarantineAllowed===true}));
 }
 export async function g16TransferDetailTx(tx:G16Tx,principal:G16Principal,id:string){
   await g16PrincipalTx(tx,principal);

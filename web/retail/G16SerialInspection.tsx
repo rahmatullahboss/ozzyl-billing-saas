@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {G16QuarantinedPacks} from './G16QuarantinedPacks.js';
 type Location={id:string;branchId:string|null;name:string;kind:string;active:boolean};
 type Option={id:string;serialNumber:string;productId:string;expectedTransferId:string;stockRevision?:string};
 type Body={unitId:string;destinationLocationId:string;expectedTransferId:string;inspectionEvidence:string};
@@ -62,6 +63,7 @@ export function G16SerialInspection({shopId,source,locations,onReleased}:{shopId
  if(!enabled&&!error&&!loading)return null;
  return <section aria-label="Serial quarantine inspection">
   <h3>কোয়ারেন্টাইন সিরিয়াল পরীক্ষা ও ছাড়</h3>
+  <G16QuarantinedPacks key={endpoint} shopId={shopId} sourceId={source.id} disabled={locked} onOpened={async()=>{await load();await onReleased();}}/>
   {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
   {loading&&<p role="status">Loading serial custody…</p>}
   {enabled&&<form onSubmit={submit}>

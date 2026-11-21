@@ -3,7 +3,7 @@
   "baseMain": "bf792fff7ca4bcc079bc652b1770ef7f2d347340",
   "status": "QA_ONLY_NOT_ADMITTED",
   "baselineLedgerEntries": 87,
-  "scope": "QA-only 54-candidate lifecycle, opened-box member transfer preserving original GRN identity, no live activation.",
+  "scope": "QA-only 57 candidates including opened member transfers, intact pack quarantine and original inspected release; not admitted.",
   "g10": {
     "status": "HOLD",
     "reason": "103 embedded BEGIN/COMMIT breaks runner transaction; 102/103 not included in combined QA. Agent E must reconcile operator and installation lineage.",
@@ -333,6 +333,24 @@
       "order": 54,
       "path": "sql/candidates/a00_opened_pack_loose_transfer_UNNUMBERED.sql",
       "sha256": "7d88fc30f70933d8b1a19f52cfad79d76c5ab5918ecb04bb7e55f0940fa0ddf6",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 55,
+      "path": "sql/candidates/a00_sealed_pack_quarantine_UNNUMBERED.sql",
+      "sha256": "a2945972953d0d8ed51f4ea002028a361d26a0751e7fdd8a2e8c57e9403ef9ec",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 56,
+      "path": "sql/candidates/a00_opened_loose_pack_quarantine_compat_UNNUMBERED.sql",
+      "sha256": "8727cb455826e6f6b15905d99730821964fc31c8f3d8c089d72428c8c9b44d09",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 57,
+      "path": "sql/candidates/a00_pack_inspected_release_custody_UNNUMBERED.sql",
+      "sha256": "88e14458776ba47191d0b26067d65a9561d07ed60f323df8eee8fdcf6bc0032e",
       "admission": "NOT_ADMITTED"
     }
   ]
