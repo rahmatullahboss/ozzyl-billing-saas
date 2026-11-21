@@ -343,8 +343,8 @@
     },
     {
       "order": 56,
-      "path": "sql/candidates/a00_opened_loose_pack_quarantine_compat_UNNUMBERED.sql",
-      "sha256": "8727cb455826e6f6b15905d99730821964fc31c8f3d8c089d72428c8c9b44d09",
+      "path": "sql/candidates/a00_pack_quarantine_opened_loose_compat_UNNUMBERED.sql",
+      "sha256": "5298e6c576ad715362279c1342b0f56c480dda8547de314dbb073bb7ba7ed44e",
       "admission": "NOT_ADMITTED"
     },
     {
