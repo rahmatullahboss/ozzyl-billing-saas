@@ -50,7 +50,7 @@ function integratedG16Operation(operation:string):boolean{
 }
 function isSupportedG16Return(body:unknown):boolean{
   const parsed=orderReturnInput.safeParse(body);if(!parsed.success)return false;
-  const r=parsed.data;return r.scope==='FULL_UNDELIVERED'||(r.scope==='FULL_RETURN'&&(r.receivedItems.length>0||r.refundAmountMinor>0));
+  const r=parsed.data;return r.scope==='PARTIAL_ITEMS'||r.scope==='FULL_UNDELIVERED'||(r.scope==='FULL_RETURN'&&(r.receivedItems.length>0||r.refundAmountMinor>0));
 }
 function keyFrom(req:FastifyRequest){
   const key=req.headers['idempotency-key'];
@@ -122,7 +122,7 @@ export function registerOrderDeliveryRoutes(app:FastifyInstance,deps:OrderRouteD
     >(actor,key,'order_return:'+invoiceId,body,true,
       async tx=>{
         const g16Active=g16RuntimeEnabled()&&(await tx.query<{mode:string}>('SELECT mode FROM g16_shop_authority WHERE shop_id=$1',[shopId])).rows[0]?.mode==='ACTIVE';
-        const hasSource=Boolean(body.branchId||body.cashShiftId||(body.scope==='FULL_RETURN'&&body.returnLocationId));
+        const hasSource=Boolean(body.branchId||body.cashShiftId||('returnLocationId' in body&&body.returnLocationId));
         if(body.scope==='FULL_RETURN'&&body.returnLocationId&&!body.receivedItems.length)orderFail('G16_FULL_RETURN_RECEIPT_REQUIRED','Return location requires physical receipt',422);
         if(hasSource&&!g16Active)orderFail('G16_FIN_NOT_ACTIVE','Refund source fields require ACTIVE G16',409);
         if(g16Active&&!isSupportedG16Return(body))orderFail('G16_TRACKED_ORDER_LOCATION_WRITER_REQUIRED','Delivered-item return custody not certified',409);
@@ -130,7 +130,7 @@ export function registerOrderDeliveryRoutes(app:FastifyInstance,deps:OrderRouteD
           ?await returnUndeliveredOrder(tx,actor,invoiceId,body,originalPrincipal(req,actor))
           :body.scope==='FULL_RETURN'
             ?await returnFullTrackedOrder(tx,actor,invoiceId,body,originalPrincipal(req,actor))
-            :await returnPartialTrackedOrder(tx,actor,invoiceId,body);
+            :await returnPartialTrackedOrder(tx,actor,invoiceId,body,undefined,originalPrincipal(req,actor));
         // Source-side future tracked-coupon reversal; runs AFTER canonical
         // return/stock/refund event but BEFORE original transaction COMMIT.
         await g11CompensateCouponTrackedReturnTx(tx,actor,invoiceId,result);

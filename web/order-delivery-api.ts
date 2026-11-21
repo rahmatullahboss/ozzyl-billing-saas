@@ -26,7 +26,7 @@ export type TrackedPartialItem={
 export type TrackedPartialReturnInput={
   confirmed:true;scope:'PARTIAL_ITEMS';reason:string;
   expectedCreditBeforeMinor:number;expectedCreditMinor:number;
-  refundAmountMinor:number;method?:OrderPaymentMethod;reference?:string;
+  refundAmountMinor:number;method?:OrderPaymentMethod;reference?:string;branchId?:string;cashShiftId?:string;returnLocationId?:string;
   items:TrackedPartialItem[];
 };
 export type TrackedPartialEffect={
@@ -320,8 +320,8 @@ export async function returnTrackedOrder(shopId:string,id:string,body:TrackedRet
       Number.isSafeInteger(p.pieces)&&p.pieces>=0);
   const sum=(parts:Array<{pieces:number}>)=>parts.reduce((n,p)=>n+BigInt(p.pieces),0n);
   if(!result||result.invoiceId!==id||result.scope!==body.scope||
-    (body.scope!=='PARTIAL_ITEMS'&&body.branchId&&result.refundBranchId!==body.branchId)||
-    (body.scope==='FULL_RETURN'&&body.returnLocationId&&result.returnLocationId!==body.returnLocationId)||
+    (body.branchId&&result.refundBranchId!==body.branchId)||
+    ('returnLocationId' in body&&body.returnLocationId&&result.returnLocationId!==body.returnLocationId)||
     typeof result.replayed!=='boolean'||
     result.creditMinor!==body.expectedCreditMinor||
     result.refundAmountMinor!==body.refundAmountMinor||
@@ -396,6 +396,7 @@ export function trackedPartialAvailability(detail:TrackedOrderDetailResponse,rol
   {enabled:boolean;reason:string}{
   const deny=(reason:string)=>({enabled:false,reason});
   const o=detail.order;
+  if(detail.g16PartialReturnEnabled===false)return deny('G16 partial return custody not certified.');
   if(role!=='OWNER')return deny('আংশিক রিটার্ন শুধু মালিক করতে পারবেন।');
   if(!active)return deny('সাবস্ক্রিপশন সক্রিয় নয়।');
   if(o.status!=='POSTED')return deny('এই মেমো বন্ধ; নতুন partial return সম্ভব নয়।');

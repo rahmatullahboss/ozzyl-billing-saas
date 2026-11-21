@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState,type FormEvent} from 'react';
 import type {OrderPaymentMethod} from '../../shared/order-delivery-contract.js';
 import {
-  getTrackedOrder,getPharmacyReturnSources,newOrderKey,OrderRequestError,partialRefundMinor,quantityFromMilli,
+  getTrackedOrder,getPharmacyReturnSources,getCollectionContext,buildTrackedRefundSource,type CollectionContext,newOrderKey,OrderRequestError,partialRefundMinor,quantityFromMilli,
   requestPartialQuote,returnTrackedOrder,trackedPartialAvailability,trackedQuantityMilli,
   type TrackedOrderDetailResponse,type TrackedPartialItem,type TrackedPartialQuote,
   type TrackedPartialQuoteDraft,type TrackedPartialReturnInput,type TrackedReturnRecord,
@@ -29,11 +29,17 @@ const mills=(s:string)=>trackedQuantityMilli(s)??0n;
  * The eventual POST rechecks money, inventory, ownership and version in PostgreSQL.
  */
 export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRecorded,onUnavailable}:Props){
-  const {t}=useLanguage();
+  const {t,language}=useLanguage();
   const order=detail.order;
   const [choices,setChoices]=useState<Record<string,Choice>>({});
   const [receivedSerials,setReceivedSerials]=useState<Record<string,string[]>>({});
   const [reservedSerials,setReservedSerials]=useState<Record<string,string[]>>({});
+  const [sourceContext,setSourceContext]=useState<CollectionContext|null>(null),[refundBranch,setRefundBranch]=useState(''),[returnLocation,setReturnLocation]=useState('');
+  const [sourceError,setSourceError]=useState('');
+  const g16=detail.g16PartialReturnEnabled!==undefined;
+  useEffect(()=>{let live=true;setSourceContext(null);setRefundBranch('');setReturnLocation('');setSourceError('');
+    if(open&&g16)void getCollectionContext(shopId).then(c=>{if(live)setSourceContext(c);}).catch(e=>{if(live)setSourceError((e as Error).message);});
+    return()=>{live=false;};},[open,g16,shopId,detail.order.invoiceId]);
   const [reason,setReason]=useState(''),[reference,setReference]=useState('');
   const [moneyInput,setMoneyInput]=useState('0'),[method,setMethod]=useState<OrderPaymentMethod>('CASH');
   const [quoteBundle,setQuoteBundle]=useState<{quote:TrackedPartialQuote;draft:TrackedPartialQuoteDraft}|null>(null);
@@ -138,6 +144,12 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
         ...(receivedSerials[l.id]?.length?{serialNumbers:receivedSerials[l.id]}:{}),
         ...(reservedSerials[l.id]?.length?{releaseSerialNumbers:reservedSerials[l.id]}:{})});
     }
+    if(g16){
+      if(!sourceContext?.active)return {error:'G16 source not ready'};
+      if(items.some(i=>mills(i.receivedQuantity)>0n)&&(!detail.g16FullReturnLocation||returnLocation!==detail.g16FullReturnLocation.id||items.some(i=>mills(i.receivedQuantity)>0n&&!i.restockable)))
+        return {error:language==='bn'?'মূল গ্রহণের লোকেশন ও বিক্রয়যোগ্য inspected পণ্য নিশ্চিত করুন।':'Confirm the original receiving shelf and inspected saleable items.'};
+      if(refundMinor>0)try{buildTrackedRefundSource(method,sourceContext,refundBranch);}catch(e){return {error:(e as Error).message};}
+    }
     if(items.length===0)return {error:t('partial.requireItem')};
     return {draft:{scope:'PARTIAL_ITEMS',items,refundAmountMinor:refundMinor}};
   }
@@ -188,6 +200,8 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
           reason:reason.trim(),expectedCreditBeforeMinor:q.expectedCreditBeforeMinor,
           expectedCreditMinor:q.expectedCreditMinor,refundAmountMinor:q.refundAmountMinor,
           items:quoteBundle.draft.items,
+           ...(g16&&q.refundAmountMinor>0?buildTrackedRefundSource(method,sourceContext,refundBranch):{}),
+           ...(g16&&returnLocation?{returnLocationId:returnLocation}:{}),
           ...(q.refundAmountMinor>0?{method}:{}),
           ...(q.refundAmountMinor>0&&reference.trim()?{reference:reference.trim()}:{}),
         };

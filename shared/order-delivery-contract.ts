@@ -148,6 +148,7 @@ export interface TrackedOrderHandoverDto {
 }
 export interface TrackedOrderDetailResponse {
   /** Read-only original receiving-shelf eligibility. Posting revalidates all evidence. */
+  g16PartialReturnEnabled?:boolean;
   g16FullReturnLocation?:{id:string;name:string;branchId:string}|null;
   order:TrackedOrderDto;
   payments:TrackedOrderPaymentDto[];
