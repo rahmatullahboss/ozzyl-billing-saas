@@ -481,12 +481,40 @@ export async function g16ReconcileShortageTx(tx:G16Tx,principal:G16Principal,key
       revision,undeliveredApprovedBase:pendingApproved};
   });
 }
+type TransferOption={id:string;serialNumber:string;packKind?:'BOX'|'CARTON';memberIds?:string[]};
+/** A selectable group uses the original exact serial IDs, never an extra stock quantity.
+ * Only full top-level sealed groups in the requested physical lane are offered. */
+async function sealedTransferOptionsTx(tx:G16Tx,shopId:string,productId:string,sourceId:string,lineId:string,lane?:'dispatch'|'forward'|'reverse',exact?:string){
+  const available=await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_exact_sealed_transfer_roots(uuid,uuid,uuid[],text)') IS NOT NULL AS ready");
+  if(!available.rows[0]?.ready)return [];
+  const rows=await tx.query<TransferOption&{lane:'dispatch'|'forward'|'reverse'}>(`
+    WITH members AS (
+      SELECT c.id,c.kind,c.capacity,c.location_id,u.id AS unit_id,
+        CASE WHEN u.state<>'AVAILABLE' THEN NULL
+             WHEN u.custody_phase IN ('ORIGIN','AT_LOCATION') AND coalesce(u.custody_location_id,m.location_id)=$3 AND c.location_id=$3 THEN 'dispatch'
+             WHEN u.custody_transfer_line_id=$4 AND u.custody_phase='FORWARD_TRANSIT' THEN 'forward'
+             WHEN u.custody_transfer_line_id=$4 AND u.custody_phase='REVERSE_TRANSIT' THEN 'reverse' END AS lane
+      FROM electronics_serial_pack_containers c
+      JOIN electronics_serial_pack_containers b ON b.shop_id=c.shop_id AND b.product_id=c.product_id
+       AND (b.id=c.id AND c.kind='BOX' OR b.parent_carton_id=c.id AND c.kind='CARTON')
+       AND b.kind='BOX' AND b.state='SEALED' AND b.location_id=c.location_id AND b.receipt_line_id=c.receipt_line_id
+      JOIN electronics_serial_pack_memberships m ON m.shop_id=b.shop_id AND m.box_id=b.id
+      JOIN electronics_serial_units u ON u.shop_id=m.shop_id AND u.id=m.unit_id AND u.product_id=m.product_id AND u.receipt_line_id=m.receipt_line_id
+      WHERE c.shop_id=$1 AND c.product_id=$2 AND c.state='SEALED' AND c.parent_carton_id IS NULL
+        AND ($5::text IS NULL OR upper(c.id::text)=upper($5))
+    )
+    SELECT id,id::text AS "serialNumber",kind AS "packKind",array_agg(unit_id ORDER BY unit_id) AS "memberIds",min(lane) lane
+    FROM members GROUP BY id,kind HAVING count(*) BETWEEN 1 AND 500 AND count(lane)=count(*) AND min(lane)=max(lane)
+      AND ($6::text IS NULL OR min(lane)=$6)
+    ORDER BY id LIMIT 500`,[shopId,productId,sourceId,lineId,exact??null,lane??null]);
+  return rows.rows;
+}
 export async function g16TransferDetailTx(tx:G16Tx,principal:G16Principal,id:string){
   await g16PrincipalTx(tx,principal);
   const info=await transfer(tx,principal.actor.shopId,id,false);
   await permittedLocations(tx,principal,info.header,'SOURCE','TRANSFER_REQUEST');
   const custody=await tx.query<{ready:boolean}>(`SELECT to_regprocedure('public.g16_serial_apply_exact_transfer(uuid,uuid,uuid,text,text)') IS NOT NULL AS ready`);
-  const serialOptions=new Map<string,{tracked:boolean;dispatch:{id:string;serialNumber:string}[];forward:{id:string;serialNumber:string}[];reverse:{id:string;serialNumber:string}[]}>();
+  const serialOptions=new Map<string,{tracked:boolean;dispatch:TransferOption[];forward:TransferOption[];reverse:TransferOption[]}>();
   if(custody.rows[0]?.ready&&['APPROVED','DISPATCHED','PARTIALLY_RECEIVED'].includes(info.header.status)){
     for(const line of info.lines){
       const tracked=await tx.query<{tracked:boolean}>(`SELECT EXISTS(SELECT 1 FROM electronics_product_profiles WHERE shop_id=$1 AND product_id=$2 AND serial_tracking_enabled) AS tracked`,[principal.actor.shopId,line.product_id]);
@@ -497,7 +525,9 @@ export async function g16TransferDetailTx(tx:G16Tx,principal:G16Principal,id:str
           ((u.custody_phase IN('ORIGIN','AT_LOCATION') AND COALESCE(u.custody_location_id,m.location_id)=$3)
           OR (u.custody_phase IN('FORWARD_TRANSIT','REVERSE_TRANSIT') AND u.custody_transfer_line_id=$4))
         ORDER BY CASE WHEN u.custody_transfer_line_id=$4 THEN 0 ELSE 1 END,u.serial_key LIMIT 1500`,[principal.actor.shopId,line.product_id,info.header.source_location_id,line.id]);
-      serialOptions.set(line.id,{tracked:true,dispatch:opts.rows.filter(x=>x.lane==='dispatch'),forward:opts.rows.filter(x=>x.lane==='forward'),reverse:opts.rows.filter(x=>x.lane==='reverse')});
+      const packs=await sealedTransferOptionsTx(tx,principal.actor.shopId,line.product_id,info.header.source_location_id,line.id);
+      const laneOptions=(lane:'dispatch'|'forward'|'reverse')=>[...opts.rows.filter(x=>x.lane===lane),...packs.filter(x=>x.lane===lane).map(({lane:_,...o})=>o)];
+      serialOptions.set(line.id,{tracked:true,dispatch:laneOptions('dispatch'),forward:laneOptions('forward'),reverse:laneOptions('reverse')});
     }
   }
   const events=await tx.query(`SELECT id,action,actor_user_id AS "actorUserId",
@@ -533,7 +563,8 @@ export async function g16TransferSerialScanTx(tx:G16Tx,principal:G16Principal,id
         OR ($6='forward' AND u.custody_phase='FORWARD_TRANSIT' AND u.custody_transfer_line_id=$4)
         OR ($6='reverse' AND u.custody_phase='REVERSE_TRANSIT' AND u.custody_transfer_line_id=$4))`,
     [principal.actor.shopId,line.product_id,info.header.source_location_id,line.id,body.serialNumber,body.lane]);
-  return {transferId:id,lineId:line.id,revision:info.header.revision,lane:body.lane,units:checked.rows};
+  const packs=checked.rows.length?[]:await sealedTransferOptionsTx(tx,principal.actor.shopId,line.product_id,info.header.source_location_id,line.id,body.lane,body.serialNumber.trim());
+  return {transferId:id,lineId:line.id,revision:info.header.revision,lane:body.lane,units:checked.rows.length?checked.rows:packs.map(({lane:_,...o})=>o)};
 }
 export async function g16TransfersTx(tx:G16Tx,principal:G16Principal){
   await g16PrincipalTx(tx,principal);

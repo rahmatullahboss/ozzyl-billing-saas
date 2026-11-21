@@ -146,6 +146,7 @@ export async function registerPhysicalPackRoutes(app:FastifyInstance){
             WHERE m.shop_id=c.shop_id AND m.product_id=c.product_id AND m.location_id=c.location_id
               AND m.receipt_line_id=c.receipt_line_id AND m.batch_key=c.batch_key
               AND m.expiry_date IS NOT DISTINCT FROM c.expiry_date AND u.state='AVAILABLE'
+              AND u.custody_phase IN ('ORIGIN','AT_LOCATION') AND coalesce(u.custody_location_id,m.location_id)=c.location_id
               AND (b.id=c.id OR b.parent_carton_id=c.id))
         ORDER BY c.id LIMIT 500`,[x.shopId,x.productId,q.locationId,q.sellingUnitId,q.serialNumber??null]);
       return {tracked:true,units:r.rows};
