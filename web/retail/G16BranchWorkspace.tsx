@@ -13,7 +13,7 @@ type Transfer={id:string;status:string;revision:string;sourceCode:string;destina
   inTransitBase:string;requestedAt:string};
 type Progress={requestedBase:number;approvedBase:number;dispatchedBase:number;
   acceptedBase:number;quarantinedBase:number;lostBase:number;returnedBase:number;returnReceivedBase?:number};
-type SerialOption={id:string;serialNumber:string;packKind?:'BOX'|'CARTON';memberIds?:string[];quarantineAllowed?:boolean};
+type SerialOption={id:string;serialNumber:string;packKind?:'BOX'|'CARTON';memberIds?:string[];quarantineAllowed?:boolean;lossAllowed?:boolean};
 type SerialLane='dispatch'|'accepted'|'quarantine'|'lost'|'returned'|'reverse';
 type Line={id:string;productId:string;unitCode:string;progress:Progress;
   serialOptions?:{tracked:boolean;dispatch:SerialOption[];forward:SerialOption[];reverse:SerialOption[]};

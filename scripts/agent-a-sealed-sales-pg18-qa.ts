@@ -204,7 +204,7 @@ try{
     const qbody={expectedRevision:3,quarantineLocationId:qloc,inspectionEvidence:'Damaged sealed outside carton physically witnessed',lines:[{lineId:t.line,acceptedBase:0,quarantinedBase:4,quarantinedSerialIds:ids,lostBase:0,returnedBase:0}]};
     const split=await post(t.path+'/receipts',{...qbody,lines:[{...qbody.lines[0],quarantinedBase:2,quarantinedSerialIds:ids.slice(0,2),acceptedBase:2,acceptedSerialIds:ids.slice(2)}]});
     assert.equal(split.statusCode,409,split.body);
-    const lost=await post(t.path+'/receipts',{...qbody,lines:[{...qbody.lines[0],quarantinedBase:0,quarantinedSerialIds:[],lostBase:4,lostSerialIds:ids}]});assert.equal(lost.statusCode,409,lost.body);
+    const lost=await post(t.path+'/receipts',{...qbody,lines:[{...qbody.lines[0],quarantinedBase:0,quarantinedSerialIds:[],lostBase:2,lostSerialIds:ids.slice(0,2)}]});assert.equal(lost.statusCode,409,lost.body);
     const recv=await post(t.path+'/receipts',qbody);assert.equal(recv.statusCode,200,recv.body);
     const base='/inventory-locations/'+qloc;
     const packList=await get(base+'/quarantined-packs?rootId='+carton);assert.equal(packList.statusCode,200,packList.body);
@@ -302,6 +302,38 @@ try{
     assert.deepEqual((await get(base+'/quarantined-serials')).json().units.map((u:any)=>u.id).sort(),[...ids.slice(2),...boxIds].sort());
     assert.deepEqual(await balances(),{global:12,src:7,dst:1,transit:0});
     console.log('A00 PACK QUARANTINE PASS: whole carton and box receipt, explicit unpack, replay, unchanged money/stock, original inspected release and one-unit witnessed disposal');
+   }
+   if(process.env.AGENT_B_WHOLE_PACK_LOSS_QA==='YES'){
+    assert.equal(process.env.A00_PACK_QUARANTINE_QA,undefined);
+    const boxMembers=(await exact()).filter(u=>u.box_id===boxes[0]).map(u=>u.id);
+    for(const [root,unitIds,unitKind] of [[carton,ids,cartonUnit],[boxes[0],boxMembers,boxUnit]] as [string,string[],string][]){
+     const quantity=unitIds.length,prior=await balances(),t=await start(location,destination,quantity);
+     const sent=await post(t.path+'/dispatch',{expectedRevision:2,lines:[{lineId:t.line,dispatchBase:quantity,dispatchSerialIds:unitIds}]});
+     assert.equal(sent.statusCode,200,sent.body);
+     const transit=await balances();assert.deepEqual(transit,{...prior,src:prior.src-quantity,transit:quantity});
+     const scan=await get(t.path+'/serial-scan?'+new URLSearchParams({lineId:t.line,lane:'forward',expectedRevision:'3',serialNumber:root}));
+     assert.equal(scan.statusCode,200,scan.body);assert.equal(scan.json().units[0].lossAllowed,true);
+     assert.deepEqual(scan.json().units[0].memberIds.slice().sort(),unitIds.slice().sort());
+     const payload={expectedRevision:3,inspectionEvidence:'Owner independently verified the complete sealed pack lost in transit',lines:[{lineId:t.line,acceptedBase:0,quarantinedBase:0,lostBase:quantity,lostSerialIds:unitIds,returnedBase:0}]};
+     const cashierLoss=await fastify!.inject({method:'POST',url:'/api/shops/'+shop+t.path+'/receipts',headers:{cookie:'ozzyl_session='+cashierToken,'x-ozzyl-client':'1','idempotency-key':key()},payload});
+     assert.equal(cashierLoss.statusCode,403,cashierLoss.body);
+     const partial=await post(t.path+'/receipts',{...payload,lines:[{...payload.lines[0],lostBase:quantity-1,lostSerialIds:unitIds.slice(1)}]});
+     assert.equal(partial.statusCode,409,partial.body);assert.deepEqual(await balances(),transit);
+     const bad=await post(t.path+'/receipts',{...payload,inspectionEvidence:'short'});assert.ok(bad.statusCode>=400&&bad.statusCode<500,bad.body);
+     const money=async()=>scope(admin,async tx=>(await tx.query("SELECT (SELECT count(*) FROM invoice_payments WHERE shop_id=$1) payments,(SELECT count(*) FROM refund_records WHERE shop_id=$1) refunds",[shop])).rows[0]);
+     const beforeMoney=await money(),idem=key(),pair=await Promise.all([post(t.path+'/receipts',payload,idem),post(t.path+'/receipts',payload,idem)]);
+     for(const r of pair)assert.equal(r.statusCode,200,r.body);
+     assert.deepEqual(pair.map(r=>r.json().replayed).sort(),[false,true]);
+     assert.deepEqual(await balances(),{...prior,src:prior.src-quantity,global:prior.global-quantity,transit:0});
+     assert.deepEqual(await money(),beforeMoney);
+     assert.ok((await exact()).filter(u=>unitIds.includes(u.id)).every(u=>u.state==='TRANSFER_LOST'&&u.custody_phase==='LOST'&&u.custody_location_id===null&&u.box_id!==null&&u.location_id===location));
+     const proof=await scope(admin,async tx=>(await tx.query("SELECT e.affected_unit_ids,e.affected_container_ids,e.after_state,s.delta_pieces FROM electronics_serial_pack_events e JOIN stock_movements s ON s.shop_id=e.shop_id AND s.product_id=e.product_id AND s.reason='G16 approved transfer loss '||e.transfer_event_id::text WHERE e.shop_id=$1 AND e.kind='TRANSFER_LOSS' AND (e.before_state->>'rootId')::uuid=$2",[shop,root])).rows);
+     assert.equal(proof.length,1);assert.deepEqual(proof[0].affected_unit_ids,unitIds.slice().sort());assert.ok(proof[0].affected_container_ids.includes(root));assert.equal(proof[0].after_state.physicalLocationId,null);assert.equal(Number(proof[0].delta_pieces),-quantity);
+     const pick=await options('locationId='+location+'&sellingUnitId='+unitKind);assert.equal(pick.statusCode,200,pick.body);assert.ok(!pick.json().units.some((x:any)=>x.id===root));
+     assert.equal((await post(op,{kind:root===carton?'OPEN_CARTON':'OPEN_BOX',containerId:root,locationId:location,reason:'Cannot open original lost pack'})).statusCode,409);
+     const duplicate=await post(t.path+'/receipts',payload);assert.equal(duplicate.statusCode,409,duplicate.body);
+    }
+    console.log('WHOLE_PACK_LOSS_PASS exact carton and box, original loss receipt, replay and no cash movement');
    }
   });
  }
