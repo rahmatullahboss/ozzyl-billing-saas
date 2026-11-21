@@ -7,7 +7,7 @@ import {orderReturnInput} from '../src/order-delivery-schema.js';
 
 // Rejection tests only. SQL fixtures do not certify native locking, RLS or rollback.
 const body=orderReturnInput.parse({confirmed:true,scope:'FULL_UNDELIVERED',
-  reason:'Synthetic customer cancellation',expectedCreditMinor:9000,refundAmountMinor:9000,method:'CASH'}) as Parameters<typeof returnUndeliveredOrder>[3];
+  reason:'Synthetic customer cancellation',expectedCreditMinor:9000,refundAmountMinor:9000,method:'CASH'}) as Extract<Parameters<typeof returnUndeliveredOrder>[3],{scope:'FULL_UNDELIVERED'}>;
 const actor={shopId:'shop',id:'owner',role:'OWNER'} as ShopActor;
 function fixture(){
   return {

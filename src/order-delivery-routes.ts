@@ -5,6 +5,7 @@ import {enqueueSaleConfirmation,enqueuePostCollectionNotifications} from './pos-
 import {z} from 'zod';
 import {cookieName,sessionTokenHash,type ShopActor} from './auth.js';
 import {resolveG16ExistingOrderTx} from './branch/g16-tracked-order.js';
+import {g16RuntimeEnabled} from './branch/g16-immediate-sale.js';
 import type {G16Principal} from './branch/g16-common.js';
 import {makeCsv} from './csv.js';
 import {
@@ -47,6 +48,10 @@ function integratedG16Operation(operation:string):boolean{
   return operation==='order_create'||operation.startsWith('order_handover:')||
     operation.startsWith('order_cancel:')||operation.startsWith('order_payment:')||operation.startsWith('order_ready:');
 }
+function isUnhandedPaidReturn(body:unknown):boolean{
+  const parsed=orderReturnInput.safeParse(body);if(!parsed.success)return false;
+  const r=parsed.data;return r.scope==='FULL_UNDELIVERED'||(r.scope==='FULL_RETURN'&&r.refundAmountMinor>0&&r.receivedItems.length===0);
+}
 function keyFrom(req:FastifyRequest){
   const key=req.headers['idempotency-key'];
   if(typeof key!=='string'||!/^[A-Za-z0-9_-]{16,100}$/.test(key))
@@ -82,7 +87,7 @@ async function mutate<T extends object>(
           await recheckOrderActor(tx,actor,true,ownerOnly);
           return orderIdempotent(tx,actor.shopId,actor.id,key,operation,body,
             async()=>{
-           if(!integratedG16Operation(operation))
+           if(!integratedG16Operation(operation)&&!(operation.startsWith('order_return:')&&isUnhandedPaidReturn(body)))
               await assertG16OriginalStockFlowSupportedTx(tx,actor.shopId,'TRACKED_ORDER');
            return action(tx);
          });
@@ -90,7 +95,7 @@ async function mutate<T extends object>(
     }
     return await orderWrite(actor,ownerOnly,tx=>
       orderIdempotent(tx,actor.shopId,actor.id,key,operation,body,async()=>{
-           if(!integratedG16Operation(operation))
+           if(!integratedG16Operation(operation)&&!(operation.startsWith('order_return:')&&isUnhandedPaidReturn(body)))
               await assertG16OriginalStockFlowSupportedTx(tx,actor.shopId,'TRACKED_ORDER');
            return action(tx);
          }));
@@ -116,8 +121,12 @@ export function registerOrderDeliveryRoutes(app:FastifyInstance,deps:OrderRouteD
       Awaited<ReturnType<typeof returnPartialTrackedOrder>>
     >(actor,key,'order_return:'+invoiceId,body,true,
       async tx=>{
-        const result=body.scope==='FULL_UNDELIVERED'
-          ?await returnUndeliveredOrder(tx,actor,invoiceId,body)
+        const g16Active=g16RuntimeEnabled()&&(await tx.query<{mode:string}>('SELECT mode FROM g16_shop_authority WHERE shop_id=$1',[shopId])).rows[0]?.mode==='ACTIVE';
+        const hasSource=Boolean(body.branchId||body.cashShiftId);
+        if(hasSource&&!g16Active)orderFail('G16_FIN_NOT_ACTIVE','Refund source fields require ACTIVE G16',409);
+        if(g16Active&&!isUnhandedPaidReturn(body))orderFail('G16_TRACKED_ORDER_LOCATION_WRITER_REQUIRED','Delivered-item return custody not certified',409);
+        const result=body.scope==='FULL_UNDELIVERED'||(g16Active&&body.scope==='FULL_RETURN'&&body.receivedItems.length===0&&body.refundAmountMinor>0)
+          ?await returnUndeliveredOrder(tx,actor,invoiceId,body,originalPrincipal(req,actor))
           :body.scope==='FULL_RETURN'
             ?await returnFullTrackedOrder(tx,actor,invoiceId,body)
             :await returnPartialTrackedOrder(tx,actor,invoiceId,body);

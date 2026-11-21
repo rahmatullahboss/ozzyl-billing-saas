@@ -58,15 +58,15 @@ export type TrackedPartialQuote={
 };
 export type TrackedReturnInput={
   confirmed:true;scope:'FULL_UNDELIVERED';reason:string;
-  expectedCreditMinor:number;refundAmountMinor:number;method:OrderPaymentMethod;reference?:string;
+  expectedCreditMinor:number;refundAmountMinor:number;method:OrderPaymentMethod;reference?:string;branchId?:string;cashShiftId?:string;
 }|{
   confirmed:true;scope:'FULL_RETURN';reason:string;
-  expectedCreditMinor:number;refundAmountMinor:number;method?:OrderPaymentMethod;reference?:string;
+  expectedCreditMinor:number;refundAmountMinor:number;method?:OrderPaymentMethod;reference?:string;branchId?:string;cashShiftId?:string;
   receivedItems:Array<{invoiceLineId:string;quantity:string;inspected:true;serialNumbers?:string[]}>;
 }|TrackedPartialReturnInput;
 type ReturnResultBase={
   returnId:string;invoiceId:string;creditMinor:number;refundAmountMinor:number;
-  reference:string|null;recordedAt:string;externalReversalExecuted:false;replayed:boolean;
+  reference:string|null;recordedAt:string;externalReversalExecuted:false;replayed:boolean;refundBranchId?:string;
 };
 export type TrackedReturnRecord=ReturnResultBase&(
   {scope:'FULL_UNDELIVERED';status:'REFUNDED';dueMinor:0;
@@ -228,6 +228,13 @@ export function buildCollectionPayment(amountMinor:number,method:OrderPaymentMet
   if(!context.branches.some(b=>b.id===branchId))throw Error('Select the actual collection branch.');
   return {...body,branchId};
 }
+/** Refund origination records a refund, not a physical payout. The existing
+ * collection context provides current authorized branch and OPEN drawer. */
+export function buildTrackedRefundSource(method:OrderPaymentMethod,context:CollectionContext|null,branchId:string):{branchId?:string;cashShiftId?:string}{
+  if(!context?.active)return {};
+  const source=buildCollectionPayment(1,method,'','2000-01-01',context,branchId);
+  return {branchId:source.branchId,...(source.cashShiftId?{cashShiftId:source.cashShiftId}:{})};
+}
 export function collectTrackedPayment(shopId:string,id:string,body:OrderPaymentInput,key:string){
   return orderApi<CreateOrderReply>(shopId,'/orders/'+encodeURIComponent(id)+'/payments',{method:'POST',key,body});
 }
@@ -293,6 +300,7 @@ export async function returnTrackedOrder(shopId:string,id:string,body:TrackedRet
       Number.isSafeInteger(p.pieces)&&p.pieces>=0);
   const sum=(parts:Array<{pieces:number}>)=>parts.reduce((n,p)=>n+BigInt(p.pieces),0n);
   if(!result||result.invoiceId!==id||result.scope!==body.scope||
+    (body.scope!=='PARTIAL_ITEMS'&&body.branchId&&result.refundBranchId!==body.branchId)||
     typeof result.replayed!=='boolean'||
     result.creditMinor!==body.expectedCreditMinor||
     result.refundAmountMinor!==body.refundAmountMinor||

@@ -1,0 +1,46 @@
+import {test,expect,type Page} from '@playwright/test';
+async function open(page:Page,active=true,shift=false,delivered=false){
+ const calls:{key:string;body:any}[]=[];
+ await page.route('**/api/shops/fixture-shop/**',route=>{
+ const path=new URL(route.request().url()).pathname;
+ if(path.endsWith('/cash-shifts/current'))return route.fulfill({json:{g16Active:active,shift:shift?{id:'drawer-b',branchId:'branch-b',status:'OPEN'}:null}});
+ if(path.endsWith('/branches'))return route.fulfill({json:{branches:[{id:'branch-a',name:'Branch A',active:true},{id:'branch-b',name:'Branch B',active:true}]}});
+ if(path.endsWith('/serial-options'))return route.fulfill({json:{tracked:false,units:[]}});
+ if(path.endsWith('/returns')){
+ const body=route.request().postDataJSON();calls.push({key:route.request().headers()['idempotency-key'],body});
+ if(active&&calls.length===1)return route.fulfill({status:503,json:{message:'Synthetic uncertain'}});
+ const result={scope:body.scope,invoiceId:'tracked-invoice',returnId:'return-a',refundId:'refund-a',status:'REFUNDED',creditMinor:body.expectedCreditMinor,refundAmountMinor:body.refundAmountMinor,method:body.method,reference:body.reference??null,recordedAt:new Date().toISOString(),recordedOnly:true,externalReversalExecuted:false,dueMinor:0,replayed:calls.length>1,physicalRestockedPieces:0,releasedByProduct:[{productId:'product-1',pieces:2}],...(active?{refundBranchId:calls.length===2?'wrong-branch':body.branchId}:{})};
+ return route.fulfill({json:result});
+ }
+ return route.fulfill({status:404,json:{message:'Synthetic route unavailable'}});
+ });
+ await page.goto('/browser-tests/g16-paid-return-harness.html'+(delivered?'?delivered=1':''));
+ return calls;
+}
+test('mobile refund requires real noncash branch and retries malformed success with same key',async({page})=>{
+ await page.setViewportSize({width:390,height:844});const calls=await open(page);
+ const dialog=page.getByRole('dialog'),submit=dialog.locator('button[type=submit]');
+ await expect(dialog.getByText(/authorized open branch cash shift/)).toBeVisible();
+ await dialog.locator('select').first().selectOption('MANUAL_BANK');
+ await dialog.locator('textarea').fill('Synthetic paid return');
+ await dialog.locator('input[type=checkbox]').check();await expect(submit).toBeDisabled();
+ await dialog.getByLabel('Refund branch').selectOption('branch-b');
+ await dialog.locator('input[type=checkbox]').check();await submit.click();
+ await expect(dialog.getByText(/Synthetic uncertain/)).toBeVisible();await submit.click();
+ await expect.poll(()=>calls.length).toBe(2);await expect(submit).toBeEnabled();await submit.click();
+ await expect.poll(()=>calls.length).toBe(3);expect(calls[0]).toEqual(calls[1]);expect(calls[0]).toEqual(calls[2]);
+ expect(calls[0].body).toMatchObject({scope:'FULL_UNDELIVERED',branchId:'branch-b',method:'MANUAL_BANK'});
+ await expect(dialog.getByRole('status')).toBeVisible();
+});
+test('legacy desktop unchanged, no G16 source',async({page})=>{
+ const calls=await open(page,false);const dialog=page.getByRole('dialog');
+ await dialog.locator('textarea').fill('Synthetic paid return');await dialog.locator('input[type=checkbox]').check();
+ await dialog.locator('button[type=submit]').click();await expect.poll(()=>calls.length).toBe(1);
+ expect(calls[0].body.branchId).toBeUndefined();expect(calls[0].body.cashShiftId).toBeUndefined();
+ await expect(dialog.getByRole('status')).toBeVisible();
+});
+test('ACTIVE delivered return remains blocked',async({page})=>{
+ const calls=await open(page,true,true,true);const dialog=page.getByRole('dialog');
+ await expect(dialog.getByText(/delivered-item or zero-paid return custody/)).toBeVisible();
+ await expect(dialog.locator('button[type=submit]')).toBeDisabled();expect(calls).toHaveLength(0);
+});

@@ -1,0 +1,9 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module">
+import React from 'react';import {createRoot} from 'react-dom/client';
+import {TrackedReturnDialog} from '../web/retail/RefundDialog.tsx';
+import {LanguageProvider} from '../web/i18n.tsx';
+import {refundDetail,fullReturnDetail} from './fixtures/refund-responses.ts';
+import '../web/brand-tokens.css';import '../web/style.css';
+const detail=new URLSearchParams(location.search).has('delivered')?fullReturnDetail('FULL_DELIVERED'):refundDetail;
+createRoot(document.getElementById('root')).render(React.createElement(LanguageProvider,null,React.createElement(TrackedReturnDialog,{open:true,shopId:'fixture-shop',detail,role:'OWNER',active:true,onClose:()=>{},onRecorded:()=>{}})));
+</script></body></html>

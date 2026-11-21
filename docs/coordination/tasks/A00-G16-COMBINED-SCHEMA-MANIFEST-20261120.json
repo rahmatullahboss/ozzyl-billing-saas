@@ -100,6 +100,12 @@
       "path": "sql/candidates/g16_original_cycle_count_UNNUMBERED.sql",
       "sha256": "76ef4c5d395156345a665a61f30616ccba00705c2961975a7aafa5413997e8f3",
       "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 16,
+      "path": "sql/candidates/g16_paid_unhanded_return_UNNUMBERED.sql",
+      "sha256": "afc2ed7fa09f4f2dd6bdb15b1c8064df00e1e5909aa8e7e0f677fe5f6580c182",
+      "admission": "NOT_ADMITTED"
     }
   ]
 }

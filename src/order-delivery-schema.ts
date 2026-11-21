@@ -72,7 +72,8 @@ const fullReturnBase={
   expectedCreditMinor:z.number().int().safe().min(1),
   refundAmountMinor:z.number().int().safe().min(0),
   method:z.enum(ORDER_PAYMENT_METHODS).optional(),
-  reference:z.string().trim().min(1).max(120).optional()
+  reference:z.string().trim().min(1).max(120).optional(),
+  branchId:orderUuid.optional(),cashShiftId:orderUuid.optional()
 };
 /** Preserve the already approved prepaid-undelivered request exactly.
  * FULL_RETURN additionally requires evidence for every previously handed-over line.

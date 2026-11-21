@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState,type FormEvent} from 'react';
-import {OrderRequestError,returnTrackedOrder,trackedReturnAvailability,trackedQuantityMilli,newOrderKey,
+import {OrderRequestError,returnTrackedOrder,trackedReturnAvailability,trackedQuantityMilli,newOrderKey,getCollectionContext,buildTrackedRefundSource,type CollectionContext,
   type TrackedOrderDetailResponse,type TrackedReturnInput,type TrackedReturnRecord} from '../order-delivery-api.js';
 import './refund-dialog.css';
 import {SerialSelection} from '../SerialSelection.js';
@@ -202,6 +202,10 @@ export function TrackedReturnDialog({open,shopId,detail,active,role,onClose,onRe
   const [inspected,setInspected]=useState<Record<string,boolean>>({});
   const [confirmed,setConfirmed]=useState(false),[busy,setBusy]=useState(false);
   const [blocked,setBlocked]=useState(false);
+  const g16Ui=import.meta.env.VITE_G16_BRANCH_UI_ENABLED==='true';
+  const [refundContext,setRefundContext]=useState<CollectionContext|null>(null);
+  const [refundBranch,setRefundBranch]=useState('');
+  const [sourceError,setSourceError]=useState('');
   const [serialByLine,setSerialByLine]=useState<Record<string,string[]>>({});
   const [error,setError]=useState(''),[record,setRecord]=useState<TrackedReturnRecord|null>(null);
   const attempt=useRef<{key:string;body:TrackedReturnInput}|null>(null),sending=useRef(false);
@@ -209,6 +213,10 @@ export function TrackedReturnDialog({open,shopId,detail,active,role,onClose,onRe
   const dialog=useRefundFocus(open,locked,onClose);
   useEffect(()=>{if(open){setReason('');setReference('');setMethod('CASH');setConfirmed(false);setInspected({});setSerialByLine({});
     setError('');setBlocked(false);setRecord(null);attempt.current=null;}},[open,detail.order.invoiceId]);
+  useEffect(()=>{let current=true;setRefundContext(null);setRefundBranch('');setSourceError('');
+    if(open&&g16Ui)void getCollectionContext(shopId).then(c=>{if(current)setRefundContext(c);}).catch(e=>{if(current)setSourceError((e as Error).message);});
+    return()=>{current=false;};
+  },[open,shopId,detail.order.invoiceId,g16Ui]);
   useEffect(()=>{if(record)dialog.current?.querySelector<HTMLElement>('[role="status"]')?.focus();},[record]);
   if(!open||role!=='OWNER')return null;
   const available=trackedReturnAvailability(detail,role,active);
@@ -219,14 +227,21 @@ export function TrackedReturnDialog({open,shopId,detail,active,role,onClose,onRe
   const allInspected=receivedItems.every(l=>inspected[l.id]===true);
   const releasable=order.lineItems.reduce((sum,l)=>
     sum+BigInt(Number.isSafeInteger(l.reservedPieces)&&l.reservedPieces>=0?l.reservedPieces:0),0n);
-  const canConfirm=availability.enabled&&Boolean(availability.mode)&&confirmed&&reason.trim().length>=8&&allInspected;
+  let refundSource:{branchId?:string;cashShiftId?:string}={};
+  let sourceReady=!g16Ui||refundContext!==null;
+  let sourceIssue=sourceError;
+  if(refundContext?.active){
+    if(receivedItems.length||paid<=0){sourceReady=false;sourceIssue='G16 delivered-item or zero-paid return custody is not yet certified.';}
+    else try{refundSource=buildTrackedRefundSource(method,refundContext,refundBranch);}catch(e){sourceReady=false;sourceIssue=(e as Error).message;}
+  }
+  const canConfirm=sourceReady&&availability.enabled&&Boolean(availability.mode)&&confirmed&&reason.trim().length>=8&&allInspected;
   const fullReturn=availability.mode==='FULL_RETURN';
   async function submit(event:FormEvent){
     event.preventDefault();
     if(sending.current||record||(!attempt.current&&!canConfirm))return;
     if(!attempt.current){
       const base={confirmed:true as const,reason:reason.trim(),
-        expectedCreditMinor:order.totalMinor,refundAmountMinor:paid};
+        expectedCreditMinor:order.totalMinor,refundAmountMinor:paid,...refundSource};
       const body:TrackedReturnInput=fullReturn?{
         ...base,scope:'FULL_RETURN',...(paid>0?{method}:{}),
         ...(paid>0&&reference.trim()?{reference:reference.trim()}:{}),
@@ -243,7 +258,7 @@ export function TrackedReturnDialog({open,shopId,detail,active,role,onClose,onRe
       const result=await returnTrackedOrder(shopId,order.invoiceId,pending.body,pending.key);
       attempt.current=null;setRecord(result);onRecorded(result);
     }catch(e){
-      if(e instanceof OrderRequestError&&e.status>=400&&e.status<500&&e.status!==408){
+      if(e instanceof OrderRequestError&&e.status>=400&&e.status<500&&e.status!==408&&e.status!==429){
         attempt.current=null;
         // The old detail is no longer authoritative; never submit a new key against it.
         setBlocked(true);onUnavailable?.();
@@ -298,6 +313,13 @@ export function TrackedReturnDialog({open,shopId,detail,active,role,onClose,onRe
         {!availability.enabled&&<p role="alert">{availability.reason}</p>}
         {paid>0&&<label>{t('refund.method')}<select disabled={locked||!availability.enabled} value={method} onChange={e=>{setMethod(e.target.value as RefundView['method']);setConfirmed(false);}}>
           <option value="CASH">{t('refund.cash')}</option><option value="MANUAL_MOBILE">{t('refund.mobile')}</option><option value="MANUAL_BANK">{t('refund.bank')}</option></select></label>}
+        {refundContext?.active&&paid>0&&<div className="tool-fields">
+          {method==='CASH'?<p>Refund cash shift: {refundContext.shift?.id??'—'} · {refundContext.branches.find(b=>b.id===refundContext.shift?.branchId)?.name??'—'}</p>:
+            <label>Refund branch<select aria-label="Refund branch" value={refundBranch} disabled={locked} onChange={e=>{setRefundBranch(e.target.value);setConfirmed(false);}}><option value="">Select actual branch</option>{refundContext.branches.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select></label>}
+          <small>Refund record only. Physical cash payout is a separate confirmed operation.</small>
+        </div>}
+        {g16Ui&&!refundContext&&!sourceError&&<p>Checking refund authority…</p>}
+        {sourceIssue&&<p role="alert">{sourceIssue}</p>}
         <label>{t('refund.returnReason')} *<textarea data-autofocus required minLength={8} maxLength={300} rows={2} disabled={locked||!availability.enabled}
           value={reason} onChange={e=>setReason(e.target.value)}/></label>
         {paid>0&&<label>{t('refund.returnReference')}<input maxLength={120} disabled={locked||!availability.enabled} value={reference} onChange={e=>setReference(e.target.value)}/></label>}
