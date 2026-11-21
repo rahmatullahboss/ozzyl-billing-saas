@@ -119,9 +119,9 @@ function verify(snapshot:SerialPackSnapshot,allowCustodiedSealed=false):void{
       deny('SERIAL_PACK_ORPHAN_PIECE');
   }
 }
-export function assertSerialPackSnapshot(snapshot:SerialPackSnapshot):void{verify(snapshot);}
+export function assertSerialPackSnapshot(snapshot:SerialPackSnapshot):void{verify(snapshot,true);}
 export function assertLooseSerialSaleable(snapshot:SerialPackSnapshot,unitId:string):void{
-  verify(snapshot);
+  verify(snapshot,true);
   const p=snapshot.pieces.find(x=>x.unitId===unitId);
   if(!p||p.state!=='AVAILABLE'||p.boxId!==null)
     deny('SERIAL_PACK_PIECE_NOT_LOOSE_AVAILABLE');
@@ -130,7 +130,7 @@ export function assertLooseSerialSaleable(snapshot:SerialPackSnapshot,unitId:str
 export function planSerialPackOperation(
   source:SerialPackSnapshot,operation:SerialPackOperation
 ):SerialPackPlan{
-  verify(source);
+  verify(source,true);
   const containers=source.containers.map(x=>({...x}));
   const pieces=source.pieces.map(x=>({...x}));
   const container=containers.find(x=>x.id===operation.containerId);
@@ -178,7 +178,9 @@ export function planSerialPackOperation(
   }
   const after:SerialPackSnapshot={shopId:source.shopId,productId:source.productId,
     locationId:source.locationId,containers,pieces};
-  verify(after);
+  if(source.pieces.some(p=>affectedUnits.includes(p.unitId)&&p.state!=='AVAILABLE'))
+    deny('SERIAL_PACK_SERIAL_NOT_AVAILABLE');
+  verify(after,true);
   uniqueIds(affectedUnits,affectedUnits.length,'SERIAL_PACK_AFFECTED_UNITS_DUPLICATED');
   // Neither physical units nor original receipt/serial identities may be created or lost.
   if(after.pieces.length!==source.pieces.length||

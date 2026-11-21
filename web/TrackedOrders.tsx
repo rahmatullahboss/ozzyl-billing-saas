@@ -163,7 +163,7 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
         setError('প্রতিটি পণ্যের ডেলিভারি সংখ্যা ০ থেকে অবশিষ্ট পরিমাণের মধ্যে দিন।');return;
       }
       if(quantity>0)items.push({invoiceLineId:line.id,quantity:value,
-        ...(serialByLine[line.id]?.length?{serialNumbers:serialByLine[line.id]}:{})});
+        ...(serialByLine[line.id]?.length?(line.sealedPackGroups?.length?{physicalPackIds:serialByLine[line.id]}:{serialNumbers:serialByLine[line.id]}):{})});
     }
     if(!items.length){setError('ডেলিভারি দেওয়ার জন্য অন্তত একটি পণ্যের পরিমাণ লিখুন।');return;}
     try{
@@ -361,7 +361,7 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
                       onChange={e=>setQuantities(v=>({...v,[l.id]:e.target.value,}))}/>
                   </label>
                   {l.productId&&<SerialSelection shopId={shopId} productId={l.productId}
-                    invoiceLineId={l.id} state="ALLOCATED" quantity={quantities[l.id]??numberText(remaining(l))}
+                    invoiceLineId={l.id} packInvoice={Boolean(l.sealedPackGroups?.length)} state="ALLOCATED" quantity={quantities[l.id]??numberText(remaining(l))}
                     sellingFactor={l.sellingUnitId?(l.sellingFactor??'0'):'1'}
                     value={serialByLine[l.id]??[]} disabled={frozen} label={l.description+' · Handover serials'}
                     onChange={serials=>setSerialByLine(v=>({...v,[l.id]:serials}))}/>}

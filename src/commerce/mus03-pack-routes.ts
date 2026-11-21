@@ -3,7 +3,9 @@ import type {PoolClient} from 'pg';
 import {z} from 'zod';
 import {actorFromRequest,shopActor,activeSubscription,cookieName,sessionTokenHash,type ShopActor} from '../auth.js';
 import {resolveG16ReceivingTx} from '../branch/g16-receiving.js';
-import {g16RuntimeEnabled} from '../branch/g16-immediate-sale.js';
+import {g16RuntimeEnabled,prepareG16ImmediateFinanceSourceTx} from '../branch/g16-immediate-sale.js';
+import {sealedPackSalesEnabled} from './serial-pack-sales.js';
+import {requireShopCommerceCapability} from '../commerce-shop-capability-authority.js';
 import {scopedTx} from '../db.js';
 import {HttpError} from '../http-error.js';
 import {executePhysicalPackCommand,PackCommandError,
@@ -94,6 +96,62 @@ const idempotency=(request:FastifyRequest)=>{
   return h as string;
 };
 export async function registerPhysicalPackRoutes(app:FastifyInstance){
+  // Read-only sale picker, shared by Web/Capacitor. Exact UUID scanner lookup
+  // bypasses list limit. Final source/member locking belongs to original sale.
+  app.get('/api/shops/:shopId/products/:productId/physical-packs/sale-options',async(request,reply)=>{
+    reply.header('cache-control','private, no-store');
+    const x=params.parse(request.params),actor=await shopActor(request,x.shopId);
+    if(!actor||!activeSubscription(actor))return fail(403,'PACK_SALE_ACCESS_REQUIRED','Shop access required');
+    if(!sealedPackSalesEnabled()||!g16RuntimeEnabled())return {tracked:false,units:[]};
+    const q=z.strictObject({locationId:uuid.optional(),sellingUnitId:uuid.optional(),invoiceLineId:uuid.optional(),serialNumber:uuid.optional(),state:z.enum(['ALLOCATED','DELIVERED']).optional()}).parse(request.query);
+    if(!q.invoiceLineId&&(!q.locationId||!q.sellingUnitId||q.state))return fail(422,'PACK_SALE_SOURCE_REQUIRED','Select location and selling unit');
+    if(q.invoiceLineId&&(q.locationId||q.sellingUnitId))return fail(422,'PACK_SALE_SOURCE_INVALID','Use original invoice line');
+    const token=request.cookies[cookieName];
+    return scopedTx(x.shopId,async tx=>{
+      const ready=await tx.query<{ready:boolean}>(`SELECT
+        to_regclass('public.electronics_serial_pack_invoice_groups') IS NOT NULL
+        AND to_regprocedure('public.electronics_pack_verify_whole_transition()') IS NOT NULL AS ready`);
+      if(!ready.rows[0]?.ready)return fail(409,'PACK_SALE_SCHEMA_PENDING','Pack sale schema pending');
+      if(q.invoiceLineId){
+        if(actor.role!=='OWNER')return fail(403,'PACK_SALE_OWNER_REQUIRED','Owner required');
+        if(q.state==='DELIVERED'){
+          const inspection=await tx.query<{ready:boolean}>("SELECT to_regclass('public.electronics_serial_pack_return_inspections') IS NOT NULL AS ready");
+          if(!inspection.rows[0]?.ready)return fail(409,'PACK_RETURN_SCHEMA_PENDING','Return inspection schema pending');
+        }
+        const permitted=await tx.query(`SELECT 1 FROM invoice_lines l JOIN invoices i
+          ON i.shop_id=l.shop_id AND i.id=l.invoice_id
+          WHERE l.shop_id=$1 AND l.id=$2 AND l.product_id=$3 AND i.status='POSTED' AND i.tracked_order`,[x.shopId,q.invoiceLineId,x.productId]);
+        if(!permitted.rowCount)return fail(404,'PACK_SALE_LINE_NOT_FOUND','Order line not found');
+        const r=await tx.query(`SELECT g.container_id AS id,g.container_id::text AS "serialNumber",g.selling_factor AS "baseFactor"
+          FROM electronics_serial_pack_invoice_groups g WHERE g.shop_id=$1 AND g.product_id=$2 AND g.invoice_line_id=$3
+          AND ($4::uuid IS NULL OR g.container_id=$4) AND g.selling_factor=(SELECT count(*) FROM electronics_serial_units u
+          WHERE u.shop_id=g.shop_id AND u.id=ANY(g.unit_ids) AND u.invoice_line_id=g.invoice_line_id AND u.state=$5)
+          ORDER BY g.container_id LIMIT 500`,[x.shopId,x.productId,q.invoiceLineId,q.serialNumber??null,q.state??'ALLOCATED']);
+        return {tracked:true,units:r.rows};
+      }
+      const active=await prepareG16ImmediateFinanceSourceTx(tx,x.shopId,actor,token?sessionTokenHash(token):null,q.locationId);
+      if(!active)return fail(409,'PACK_SALE_SOURCE_REQUIRED','Active source required');
+      const profile=await tx.query(`SELECT 1 FROM electronics_product_profiles
+        WHERE shop_id=$1 AND product_id=$2 AND serial_tracking_enabled`,[x.shopId,x.productId]);
+      if(!profile.rowCount)return {tracked:false,units:[]};
+      await requireShopCommerceCapability(tx,x.shopId,'SERIAL_TRACKING');
+      const r=await tx.query(`SELECT c.id,c.id::text AS "serialNumber",su.base_units_per_unit::int AS "baseFactor"
+        FROM electronics_serial_pack_containers c JOIN product_selling_units su ON su.shop_id=c.shop_id AND su.product_id=c.product_id
+        WHERE c.shop_id=$1 AND c.product_id=$2 AND c.location_id=$3 AND su.id=$4 AND su.active
+          AND c.kind=su.code AND c.state='SEALED' AND c.parent_carton_id IS NULL
+          AND ($5::uuid IS NULL OR c.id=$5)
+          AND su.base_units_per_unit=(SELECT count(*) FROM electronics_serial_pack_memberships m
+            JOIN electronics_serial_units u ON u.shop_id=m.shop_id AND u.id=m.unit_id AND u.product_id=m.product_id AND u.receipt_line_id=m.receipt_line_id
+            JOIN electronics_serial_pack_containers b ON b.shop_id=m.shop_id AND b.id=m.box_id
+            WHERE m.shop_id=c.shop_id AND m.product_id=c.product_id AND m.location_id=c.location_id
+              AND m.receipt_line_id=c.receipt_line_id AND m.batch_key=c.batch_key
+              AND m.expiry_date IS NOT DISTINCT FROM c.expiry_date AND u.state='AVAILABLE'
+              AND (b.id=c.id OR b.parent_carton_id=c.id))
+        ORDER BY c.id LIMIT 500`,[x.shopId,x.productId,q.locationId,q.sellingUnitId,q.serialNumber??null]);
+      return {tracked:true,units:r.rows};
+    });
+  });
+
   app.get('/api/shops/:shopId/products/:productId/physical-packs',async(request)=>{
     const x=params.parse(request.params),actor=await verifyOwner(request,x.shopId);
     const query=z.strictObject({locationId:uuid.optional()}).parse(request.query??{});

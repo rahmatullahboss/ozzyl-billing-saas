@@ -32,6 +32,7 @@ export type SellingUnitProduct={
   stockOnHand:number;
 };
 export type SellingUnitInvoiceSnapshot={
+  sealedPackGroups?:import('../../shared/order-delivery-contract.js').SealedPackInvoiceGroup[];
   quantity:string;
   unitCode?:UnitCode;
   unitPriceMinor:number; // legacy field retained unchanged

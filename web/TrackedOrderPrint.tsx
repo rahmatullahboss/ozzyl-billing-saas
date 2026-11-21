@@ -49,7 +49,7 @@ export function TrackedOrderPrint({detail,mode='invoice',eventId,shopName,paper=
         <p>{t('voucher.deliveryDisclaimer')}</p>
       </React.Fragment>:<React.Fragment>
         <table><thead><tr><th>{t('bill.productService')}</th><th>{t('bill.quantity')}</th><th>{t('voucher.price')}</th></tr></thead><tbody>
-          {order.lineItems.map(l=><tr key={l.id}><td>{l.description}</td><td>{sellingQuantityLabel(l)}</td><td>{formatBDT(l.lineTotalMinor)}</td></tr>)}
+          {order.lineItems.map(l=><tr key={l.id}><td>{l.description}{l.sealedPackGroups?.map(g=><small key={g.physicalId} style={{display:'block',overflowWrap:'anywhere'}}>{g.kind} {g.physicalId} · {g.serialKeys.join(', ')}</small>)}</td><td>{sellingQuantityLabel(l)}</td><td>{formatBDT(l.lineTotalMinor)}</td></tr>)}
         </tbody></table>
         {order.discountMinor>0&&<><div className="tracked-voucher-line"><span>{t('receipt.subtotal')}</span><strong>{formatBDT(order.totalMinor+order.discountMinor)}</strong></div><div className="tracked-voucher-line"><span>{t('bill.discount')}{order.discountMode==='PERCENT'?' ('+(order.discountRateBps/100).toFixed(2)+'%)':''}</span><strong>−{formatBDT(order.discountMinor)}</strong></div></>}
         {order.status==='VOIDED'&&<p className="tracked-cancelled">{t('voucher.memoVoided')}</p>}

@@ -126,7 +126,7 @@ type Row={id:string;description:string;quantity:string;price:string;productId?:s
   saveToCatalog?:boolean;sellingUnitId?:string;sellingUnitRevision?:number;
   sellingUnitQuoteVerified?:boolean;priceTier?:'RETAIL'|'WHOLESALE';
   bundleRecipeId?:string;bundleRecipeVersion?:string;bundleQuantity?:string;
-  bundleQuoteVerified?:boolean;scaleBarcode?:string;scaleQuoteVerified?:boolean;serialNumbers?:string[]};
+  bundleQuoteVerified?:boolean;scaleBarcode?:string;scaleQuoteVerified?:boolean;serialNumbers?:string[];physicalPackIds?:string[]};
 type HeldSale={id:string;shopId:string;createdAt:string;rows:Row[];customer:CustomerDraft;
   discountMode:'NONE'|'FIXED'|'PERCENT';discountValue:string;method:string};
 // MUS remains opt-in until authenticated PG checkout, cross-tenant and device release gates pass.
@@ -248,7 +248,7 @@ function App(){
           ?(await api<{locations:G16LocationOption[]}>('/shops/'+target+'/inventory-locations')).locations
             .filter(l=>l.active&&l.kind==='SALEABLE'&&!!l.branchId):[];
         if(!cancelled){
-          if(current.g16Active===true)setRows(previous=>previous.map(row=>row.serialNumbers?.length?{...row,serialNumbers:[]}:row));
+          if(current.g16Active===true)setRows(previous=>previous.map(row=>row.serialNumbers?.length||row.physicalPackIds?.length?{...row,serialNumbers:[],physicalPackIds:[]}:row));
           setG16Checkout({scope:g16Scope,active:current.g16Active===true,locations,
             shift:current.shift?.id&&current.shift?.branchId?current.shift:null});
         }
@@ -625,7 +625,7 @@ function App(){
     if(!musEnabled||!shop||inFlight.current||committedBill)return;
     const current=rows.find(r=>r.id===rowId);
     if(!current?.productId)return;
-    const selected={...current,sellingUnitId:unitId||undefined,
+    const selected={...current,sellingUnitId:unitId||undefined,serialNumbers:undefined,physicalPackIds:undefined,
       priceTier:'RETAIL' as const,price:'',sellingUnitQuoteVerified:false};
     unitQuoteNonce.current.set(rowId,(unitQuoteNonce.current.get(rowId)??0)+1);
     setRows(previous=>previous.map(r=>r.id===rowId?selected:r));
@@ -649,7 +649,7 @@ function App(){
     }
     setRows(prev=>prev.map(r=>r.id===id?{
       ...r,[key]:value,
-      ...(key==='description'?{productId:undefined,serialNumbers:[],sellingUnitId:undefined,
+      ...(key==='description'?{productId:undefined,serialNumbers:[],physicalPackIds:[],sellingUnitId:undefined,
         sellingUnitQuoteVerified:false,priceTier:undefined}:{})
       ,...(key==='quantity'&&r.sellingUnitId?{sellingUnitQuoteVerified:false,price:''}:{})
     }:r));
@@ -857,9 +857,9 @@ function App(){
   function chooseProduct(rowId:string,productId:string){
     if(inFlight.current||committedBill)return;
     unitQuoteNonce.current.set(rowId,(unitQuoteNonce.current.get(rowId)??0)+1);
-    if(!productId){setRows(prev=>prev.map(r=>r.id===rowId?{...r,productId:undefined,serialNumbers:[],sellingUnitId:undefined,sellingUnitQuoteVerified:false,priceTier:undefined}:r));return;}
+    if(!productId){setRows(prev=>prev.map(r=>r.id===rowId?{...r,productId:undefined,serialNumbers:[],physicalPackIds:[],sellingUnitId:undefined,sellingUnitQuoteVerified:false,priceTier:undefined}:r));return;}
     const match=products.find(p=>p.id===productId);if(!match)return;
-    setRows(prev=>prev.map(r=>r.id===rowId?{...r,productId:match.id,serialNumbers:[],description:match.name,quantity:defaultCartQuantity(match.unitCode??'PCS'),price:(match.unitPriceMinor/100).toFixed(2),sellingUnitId:undefined,sellingUnitQuoteVerified:false,priceTier:undefined}:r));
+    setRows(prev=>prev.map(r=>r.id===rowId?{...r,productId:match.id,serialNumbers:[],physicalPackIds:[],description:match.name,quantity:defaultCartQuantity(match.unitCode??'PCS'),price:(match.unitPriceMinor/100).toFixed(2),sellingUnitId:undefined,sellingUnitQuoteVerified:false,priceTier:undefined}:r));
     if(musEnabled&&shop&&!match.sellingUnits)void fetchSellingUnits(shop.id,match.id).catch(e=>setError((e as Error).message));
   }
   function quickAddResolvedProduct(product:ShopProduct){
@@ -1070,7 +1070,7 @@ function App(){
     setBusy(true);setError('');
     try{
       if(!inFlight.current){
-        const lines=rows.map(r=>({description:r.description.trim(),quantity:r.quantity,unitPriceMinor:takaToMinor(r.price),...(r.productId?{productId:r.productId,...(r.serialNumbers?.length?{serialNumbers:r.serialNumbers}:{})}:owner&&r.saveToCatalog!==false?{saveToCatalog:true}:{}),...(r.sellingUnitId?{sellingUnitId:r.sellingUnitId,sellingPriceMode:r.priceTier??'RETAIL'}:{}),
+        const lines=rows.map(r=>({description:r.description.trim(),quantity:r.quantity,unitPriceMinor:takaToMinor(r.price),...(r.productId?{productId:r.productId,...(r.serialNumbers?.length?{serialNumbers:r.serialNumbers}:{}),...(r.physicalPackIds?.length?{physicalPackIds:r.physicalPackIds}:{})}:owner&&r.saveToCatalog!==false?{saveToCatalog:true}:{}),...(r.sellingUnitId?{sellingUnitId:r.sellingUnitId,sellingPriceMode:r.priceTier??'RETAIL'}:{}),
           ...(r.bundleRecipeId?{bundleRecipeId:r.bundleRecipeId,bundleRecipeVersion:r.bundleRecipeVersion,
             bundleQuantity:r.bundleQuantity}:{}),
           ...(r.scaleBarcode?{scaleBarcode:r.scaleBarcode}:{})}));
@@ -1291,7 +1291,7 @@ function App(){
             <select aria-label="Sale location" disabled={!g16Current||busy||!!inFlight.current||!!committedBill||advancedOpen}
               value={g16Location?.id??''} onChange={e=>{
                 setG16SourceLocation(e.target.value);
-                setRows(previous=>previous.map(row=>row.serialNumbers?.length?{...row,serialNumbers:[]}:row));
+                setRows(previous=>previous.map(row=>row.serialNumbers?.length||row.physicalPackIds?.length?{...row,serialNumbers:[],physicalPackIds:[]}:row));
               }}>
               <option value="">{language==='bn'?'নির্বাচন করুন':'Select location'}</option>
               {g16Current?.locations.map(l=><option key={l.id} value={l.id}>{l.code} — {l.name}</option>)}
@@ -1358,7 +1358,7 @@ function App(){
           onChangeRow={update} onChooseProduct={chooseProduct}
           onChooseSellingUnit={musEnabled?chooseSellingUnit:undefined}
           onChooseUnitTier={musEnabled?chooseSellingUnitTier:undefined}
-          onSerialNumbersChange={(rowId,serials)=>{if(!inFlight.current&&!committedBill)setRows(prev=>prev.map(r=>r.id===rowId?{...r,serialNumbers:serials}:r));}}
+          onSerialNumbersChange={(rowId,serials,pack)=>{if(!inFlight.current&&!committedBill)setRows(prev=>prev.map(r=>r.id===rowId?{...r,serialNumbers:pack?[]:serials,physicalPackIds:pack?serials:[]}:r));}}
           canSaveCatalog={!!owner}
           onToggleCatalogSave={(rowId,checked)=>setRows(prev=>prev.map(row=>row.id===rowId?{...row,saveToCatalog:checked}:row))}
           onAddRow={()=>setRows(x=>[...x,mkRow()])}

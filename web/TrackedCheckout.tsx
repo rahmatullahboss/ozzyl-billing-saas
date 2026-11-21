@@ -17,7 +17,7 @@ import {useLanguage} from './i18n.js';
 import {ShowroomEmiSetup,ShowroomEmiTermsFields} from './ShowroomEmiSetup.js';
 import {validateEmiTerms,type EmiTerms} from './showroom-emi-api.js';
 
-export type TrackedCheckoutRow={id:string;description:string;quantity:string;price:string;productId?:string;sellingUnitId?:string;priceTier?:'RETAIL'|'WHOLESALE';sellingUnitQuoteVerified?:boolean;bundleRecipeId?:string;bundleRecipeVersion?:string;bundleQuantity?:string;bundleQuoteVerified?:boolean;scaleBarcode?:string;scaleQuoteVerified?:boolean;serialNumbers?:string[]};
+export type TrackedCheckoutRow={id:string;description:string;quantity:string;price:string;productId?:string;sellingUnitId?:string;priceTier?:'RETAIL'|'WHOLESALE';sellingUnitQuoteVerified?:boolean;bundleRecipeId?:string;bundleRecipeVersion?:string;bundleQuantity?:string;bundleQuoteVerified?:boolean;scaleBarcode?:string;scaleQuoteVerified?:boolean;serialNumbers?:string[];physicalPackIds?:string[]};
 function serialFactorForRow(row:TrackedCheckoutRow,products:SellingUnitProduct[]):string{
   if(!row.sellingUnitId)return '1';
   const product=products.find(p=>p.id===row.productId);
@@ -40,6 +40,12 @@ export function TrackedCheckout({shopId,shopName,rows,products,totalMinor,discou
   const [deliveryNote,setDeliveryNote]=useState('');
   const [serviceIds,setServiceIds]=useState<Set<string>>(()=>new Set());
   const [serialByRow,setSerialByRow]=useState<Record<string,string[]>>(()=>Object.fromEntries(rows.map(row=>[row.id,row.serialNumbers??[]])));
+  const [packByRow,setPackByRow]=useState<Record<string,string[]>>(()=>Object.fromEntries(rows.map(row=>[row.id,row.physicalPackIds??[]])));
+  const packUnit=(row:TrackedCheckoutRow)=>{
+    const product=products.find(p=>p.id===row.productId);
+    const unit=product&&row.sellingUnitId?selectedSellingUnit(product,row.sellingUnitId):undefined;
+    return g16Source&&unit&&['BOX','CARTON'].includes(unit.code)?unit.id:undefined;
+  };
   const [error,setError]=useState('');
   const [busy,setBusy]=useState(false);
   const [created,setCreated]=useState<CreateOrderReply|null>(null);
@@ -75,7 +81,7 @@ export function TrackedCheckout({shopId,shopName,rows,products,totalMinor,discou
           throw Error(language==='bn'?'অগ্রিম অবশ্যই মোট বিলের চেয়ে কম হবে।':'Down payment must be less than the invoice total.');
         const lines=rows.map(row=>({
           description:row.description.trim(),quantity:row.quantity,unitPriceMinor:takaToMinor(row.price),
-          ...(row.productId?{productId:row.productId,...(serialByRow[row.id]?.length?{serialNumbers:serialByRow[row.id]}:{})}:{}),
+          ...(row.productId?{productId:row.productId,...(packUnit(row)?(packByRow[row.id]?.length?{physicalPackIds:packByRow[row.id]}:{}):(serialByRow[row.id]?.length?{serialNumbers:serialByRow[row.id]}:{}))}:{}),
           ...(row.sellingUnitId?{sellingUnitId:row.sellingUnitId,sellingPriceMode:row.priceTier??'RETAIL'}:{}),
           ...(row.bundleRecipeId?{bundleRecipeId:row.bundleRecipeId,
             bundleRecipeVersion:row.bundleRecipeVersion,bundleQuantity:row.bundleQuantity}:{}),
@@ -126,9 +132,9 @@ export function TrackedCheckout({shopId,shopName,rows,products,totalMinor,discou
           <CustomerPicker shopId={shopId} value={customer} onChange={setCustomer} disabled={locked}/>
           {serialUiEnabled&&rows.filter(row=>row.productId).map(row=><SerialSelection key={row.id}
             shopId={shopId} productId={row.productId!} sourceLocationId={g16Source?.sourceLocationId} quantity={row.quantity} sellingFactor={serialFactorForRow(row,products)}
-            value={serialByRow[row.id]??[]} disabled={locked}
-            label={row.description+' · Serial / IMEI'}
-            onChange={serials=>setSerialByRow(prev=>({...prev,[row.id]:serials}))}/>)}
+            packSellingUnitId={packUnit(row)} value={packUnit(row)?packByRow[row.id]??[]:serialByRow[row.id]??[]} disabled={locked}
+            label={row.description+(packUnit(row)?' · Sealed pack':' · Serial / IMEI')}
+            onChange={serials=>packUnit(row)?setPackByRow(prev=>({...prev,[row.id]:serials})):setSerialByRow(prev=>({...prev,[row.id]:serials}))}/>)}
           <div className="tracked-fields two">
             <fieldset>
               <legend>{t('checkout.paymentQuestion')}</legend>

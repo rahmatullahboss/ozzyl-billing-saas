@@ -35,6 +35,7 @@ export interface OrderLineInput {
   scaleBarcode?:string;
   requiresDelivery:boolean; // false for services / no tangible handover
   serialNumbers?:string[]; // exact physical units; server requires them only when tracking is ON
+  physicalPackIds?:string[]; // exact intact Box/Carton IDs, resolved server-side
 }
 export interface OrderPaymentInput {
   /** Actual financial event branch; required only for G16 ACTIVE shops. */
@@ -62,7 +63,9 @@ export interface CreateTrackedOrderInput {
   // TAKE_NOW fully delivers all physical lines; later modes reserve
   // tracked stock and start as NOT_DELIVERED.
 }
+export type SealedPackInvoiceGroup={physicalId:string;kind:'BOX'|'CARTON';factor:number;serialKeys:string[];boxIds:string[]};
 export interface TrackedOrderLineDto {
+  sealedPackGroups?:SealedPackInvoiceGroup[];
   id:string;
   description:string;
   productId:string|null;
@@ -126,6 +129,7 @@ export interface TrackedOrderHandoverLineInput {
   invoiceLineId:string;
   quantity:OrderLineQuantity;
   serialNumbers?:string[];
+  physicalPackIds?:string[];
 }
 export interface TrackedOrderHandoverInput {
   items:TrackedOrderHandoverLineInput[];
