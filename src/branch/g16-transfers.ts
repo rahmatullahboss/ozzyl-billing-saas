@@ -539,7 +539,7 @@ export async function g16TransfersTx(tx:G16Tx,principal:G16Principal){
 /** Ordinary PCS quarantine only; no global stock or money posting. */
 export async function g16PcsQuarantineTx(tx:G16Tx,p:G16Principal,key:string,body:{
   productId:string;sourceLocationId:string;destinationLocationId:string;
-  action:'HOLD_DAMAGE'|'HOLD_EXPIRY'|'HOLD_INSPECTION'|'RELEASE';quantityBase:number;
+  action:'HOLD_DAMAGE'|'HOLD_EXPIRY'|'HOLD_INSPECTION'|'RELEASE'|'DISPOSE';quantityBase:number;
   sourceRevision:number;destinationRevision:number;originHoldId?:string;originTransferEventId?:string;inspectionEvidence:string
 }){
   await g16PrincipalTx(tx,p,true);
@@ -550,6 +550,27 @@ export async function g16PcsQuarantineTx(tx:G16Tx,p:G16Principal,key:string,body
   return g16Once(tx,p,'G16_PCS_QUARANTINE',key,body,async()=>{
     const source=await g16LocationTx(tx,p,body.sourceLocationId,'ADMIN');
     const dest=await g16LocationTx(tx,p,body.destinationLocationId,'ADMIN');
+    if(body.action==='DISPOSE'){
+      if(source.id!==dest.id||source.kind!=='QUARANTINE'||body.sourceRevision!==body.destinationRevision)
+        g16Fail('G16_PCS_DISPOSAL_LOCATION_INVALID');
+      if(!(await tx.query("SELECT to_regprocedure('public.g16_dispose_original_pcs_quarantine(uuid,uuid,text,uuid,uuid,bigint,bigint,uuid,uuid,text)') IS NOT NULL AS ready")).rows[0]?.ready)
+        g16Fail('G16_PCS_DISPOSAL_NOT_ADMITTED',403);
+      try{
+        const r=await tx.query<{receipt:{eventId:string;action:'DISPOSE';quantityBase:number;stockMovementId:string;valuationStatus:string;moneyPosted:false}}>(
+          'SELECT public.g16_dispose_original_pcs_quarantine($1,$2,$3,$4,$5,$6::bigint,$7::bigint,$8,$9,$10) AS receipt',
+          [shop,p.actor.id,p.sessionHash,body.productId,source.id,body.sourceRevision,positiveBase(body.quantityBase),body.originHoldId??null,body.originTransferEventId??null,body.inspectionEvidence]);
+        const receipt=r.rows[0]?.receipt;
+        if(!receipt?.eventId||!receipt.stockMovementId||receipt.action!=='DISPOSE'||receipt.quantityBase!==body.quantityBase||receipt.moneyPosted!==false)
+          g16Fail('G16_PCS_DISPOSAL_RECEIPT_INVALID');
+        await g16Audit(tx,p,'G16_PCS_QUARANTINE_DISPOSE',receipt.eventId,{...body,...receipt});
+        return receipt;
+      }catch(error){
+        const e=error as {code?:string;message?:string};
+        if(e.code==='42501'||e.code==='23514'||e.code==='23505')
+          g16Fail(e.message?.startsWith('G16_')?e.message:'G16_PCS_DISPOSAL_CONFLICT',e.code==='42501'?403:409);
+        throw error;
+      }
+    }
     const release=body.action==='RELEASE';
     if(source.id===dest.id||source.branch_id!==dest.branch_id||
       (release?(source.kind!=='QUARANTINE'||dest.kind==='QUARANTINE'):(source.kind==='QUARANTINE'||dest.kind!=='QUARANTINE')))
@@ -594,7 +615,7 @@ export async function g16PcsQuarantineTx(tx:G16Tx,p:G16Principal,key:string,body
       // Release only a specific previous hold; never release expired or unknown custody.
       const origin=await tx.query<{remaining:string;action:string}>(`SELECT h.action,
         (h.quantity_base-COALESCE((SELECT sum(r.quantity_base) FROM g16_pcs_quarantine_events r
-          WHERE r.shop_id=h.shop_id AND r.origin_hold_id=h.id AND r.action='RELEASE'),0))::text AS remaining
+          WHERE r.shop_id=h.shop_id AND r.origin_hold_id=h.id AND r.action IN('RELEASE','DISPOSE')),0))::text AS remaining
         FROM g16_pcs_quarantine_events h
         WHERE h.shop_id=$1 AND h.id=$2 AND h.product_id=$3 AND h.destination_location_id=$4
         AND h.source_location_id=$5 AND h.action IN('HOLD_DAMAGE','HOLD_INSPECTION')
@@ -626,7 +647,7 @@ export async function g16PcsQuarantineHistoryTx(tx:G16Tx,p:G16Principal){
     return {available:false,events:[],transferHolds:[]};
   const r=await tx.query(`SELECT e.id,e.product_id AS "productId",e.source_location_id AS "sourceLocationId",
     e.destination_location_id AS "destinationLocationId",e.action,e.quantity_base::text AS "quantityBase",
-    e.origin_hold_id AS "originHoldId",e.origin_transfer_event_id AS "originTransferEventId",e.inspection_evidence AS "inspectionEvidence",e.recorded_at AS "recordedAt",
+    e.origin_hold_id AS "originHoldId",e.origin_transfer_event_id AS "originTransferEventId",to_jsonb(e)->>'stock_movement_id' AS "stockMovementId",e.inspection_evidence AS "inspectionEvidence",e.recorded_at AS "recordedAt",
     (e.quantity_base-COALESCE((SELECT sum(x.quantity_base) FROM g16_pcs_quarantine_events x
       WHERE x.shop_id=e.shop_id AND x.origin_hold_id=e.id),0))::text AS "remainingBase"
     FROM g16_pcs_quarantine_events e WHERE e.shop_id=$1 ORDER BY e.recorded_at DESC,e.id LIMIT 200`,[p.actor.shopId]);
@@ -652,5 +673,6 @@ export async function g16PcsQuarantineHistoryTx(tx:G16Tx,p:G16Principal){
       AND NOT EXISTS(SELECT 1 FROM product_selling_units WHERE shop_id=p.shop_id AND product_id=p.id AND base_units_per_unit<>1)
       AND NOT EXISTS(SELECT 1 FROM product_bundle_components WHERE shop_id=p.shop_id AND product_id=p.id)
     ORDER BY t.created_at DESC,t.id,e.product_id LIMIT 200`,[p.actor.shopId]);
-  return {available:true,events:r.rows,transferHolds:transferHolds.rows};
+  const disposal=(await tx.query("SELECT to_regprocedure('public.g16_dispose_original_pcs_quarantine(uuid,uuid,text,uuid,uuid,bigint,bigint,uuid,uuid,text)') IS NOT NULL AS ready")).rows[0]?.ready===true;
+  return {available:true,events:r.rows,transferHolds:transferHolds.rows,disposalAvailable:disposal};
 }
