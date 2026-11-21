@@ -16,6 +16,7 @@ import {inspectPending,pendingBytes} from './mig-p0-pending-agent-batches.mjs';
 import {canonicalExpanded} from './mig-p0-canonical-expanded-inventory.mjs';
 import {finalExtensions} from './mig-p0-final-extension-inventory.mjs';
 import {unified54} from './mig-p0-unified54-inventory.mjs';
+import {unified59} from './mig-p0-unified59-inventory.mjs';
 
 if(process.env.MIG_P0_DISPOSABLE_QA!=='YES' || process.env.NODE_ENV==='production' || process.env.GITHUB_ACTIONS)
   throw Error('DISPOSABLE_PG18_EXPLICIT_OPT_IN_REQUIRED');
@@ -24,18 +25,18 @@ assert.equal(MIGRATION_FILES[71],'086_auth_session_delete_lockdown.sql');
 assert.equal(MIGRATION_FILES[86],'101_commerce_shop_capability_authority.sql');
 const admission=inspectAdmission();
 const batch=process.env.MIG_P0_QA_BATCH??'baseline';
-assert.ok(['baseline','sealed','loose','combined','canonical','pack','repair','latestPack','latestRepair','opened54','quarantine54','unified56'].includes(batch),'unknown or conflicting candidate batch');
+assert.ok(['baseline','sealed','loose','combined','canonical','pack','repair','latestPack','latestRepair','opened54','quarantine54','unified56','unified59','unified60'].includes(batch),'unknown or conflicting candidate batch');
 const latest=['latestPack','latestRepair'].includes(batch);
 const packVariant=['pack','latestPack'].includes(batch);
 const repairVariant=['repair','latestRepair'].includes(batch);
 const expanded=['canonical','pack','repair','latestPack','latestRepair'].includes(batch);
-const pinned54=['opened54','quarantine54','unified56'].includes(batch);
+const pinned54=['opened54','quarantine54','unified56','unified59','unified60'].includes(batch);
 const combined=batch==='combined'||expanded||pinned54;
 const hasG10=batch!=='combined';
 const pending=batch==='baseline'||combined?[]:inspectPending().batches[batch];
 const combinedManifest=combined?JSON.parse(await readFile(new URL('../docs/coordination/tasks/A00-G16-COMBINED-SCHEMA-MANIFEST-20261120.json',import.meta.url),'utf8')):null;
 if(combined){assert.equal(combinedManifest.status,'QA_ONLY_NOT_ADMITTED');assert.equal(combinedManifest.baselineLedgerEntries,87);assert.ok(combinedManifest.candidates.every((x,i)=>x.order===i+1&&x.admission==='NOT_ADMITTED'&&/^sql\/candidates\/[a-z0-9_]+_UNNUMBERED\.sql$/.test(x.path)));}
-const executionCandidates=batch==='unified56'?unified54().unified:pinned54?unified54().variants[batch==='opened54'?'opened':'quarantine']:latest?finalExtensions().variants[batch]:expanded?canonicalExpanded().variants[batch]:combined?combinedManifest.candidates.map(x=>({filename:x.path.split('/').at(-1),sha256:x.sha256})):[...admission.candidates,...pending];
+const executionCandidates=batch==='unified60'?unified59().extended:batch==='unified59'?unified59().sequence:batch==='unified56'?unified54().unified:pinned54?unified54().variants[batch==='opened54'?'opened':'quarantine']:latest?finalExtensions().variants[batch]:expanded?canonicalExpanded().variants[batch]:combined?combinedManifest.candidates.map(x=>({filename:x.path.split('/').at(-1),sha256:x.sha256})):[...admission.candidates,...pending];
 const finalCount=87+executionCandidates.length;
 const unifiedLifecycle=(batch==='combined'||pinned54)&&executionCandidates.some(c=>c.filename==='a00_exact_partial_nonstock_compat_UNNUMBERED.sql');
 const unifiedStockDisposal=unifiedLifecycle&&executionCandidates.some(c=>c.filename==='serial_p0_joint_stock_disposal_UNNUMBERED.sql');
@@ -58,7 +59,7 @@ for(const item of admission.candidates){
 }
 const explicitPort=process.env.MIG_P0_QA_PORT;
 if(explicitPort!==undefined)assert.match(explicitPort,/^55\d{3}$/,'isolated QA port 55000–55999 required');
-const port=explicitPort===undefined?{baseline:55673,sealed:55674,loose:55675,combined:55676,canonical:55677,pack:55678,repair:55679,latestPack:55680,latestRepair:55681,opened54:55682,quarantine54:55683,unified56:55684}[batch]:Number(explicitPort);
+const port=explicitPort===undefined?{baseline:55673,sealed:55674,loose:55675,combined:55676,canonical:55677,pack:55678,repair:55679,latestPack:55680,latestRepair:55681,opened54:55682,quarantine54:55683,unified56:55684,unified59:55685,unified60:55686}[batch]:Number(explicitPort);
 const ownerPass=randomBytes(24).toString('hex'),appPass=randomBytes(24).toString('hex');
 const container='mig-p0-rehearsal-'+randomBytes(5).toString('hex');
 const ownerUrl=(db)=>'postgres://ozzyl_owner:'+ownerPass+'@127.0.0.1:'+port+'/'+db;
@@ -496,6 +497,22 @@ try{
       }
       assert.equal((await c.query("SELECT count(*)::int AS n FROM g16_refund_payment_allocations")).rows[0].n,0);
       console.log('PASS MIG_P0_NEW_REFUND_DISPOSAL_NONSTOCK_CATALOG');
+    }
+    if(['unified59','unified60'].includes(batch)){
+      for(const [signature,allowed] of [
+        ['g16_open_exact_warranty_claim(uuid,uuid,uuid,text,text,uuid)',true],
+        ['g16_apply_warranty_repair(uuid,uuid,uuid,text,text,text,text,uuid,boolean,text)',true],
+        ['g16_apply_warranty_repair(uuid,uuid,uuid,text,text,text,text,uuid,boolean)',false]
+      ]){
+        const row=(await c.query("SELECT prosecdef,pg_get_userbyid(proowner) own,proconfig,has_function_privilege('ozzyl_app',oid,'EXECUTE') app,EXISTS(SELECT 1 FROM aclexplode(coalesce(proacl,acldefault('f',proowner))) a WHERE a.grantee=0 AND a.privilege_type='EXECUTE') pub FROM pg_proc WHERE oid=to_regprocedure($1)",['public.'+signature])).rows[0];
+        assert.ok(row&&row.prosecdef&&row.own==='ozzyl_g16_bill_poster'&&row.app===allowed&&!row.pub&&row.proconfig?.some(v=>v.replaceAll(' ','')==='search_path=pg_catalog,public'),signature);
+      }
+      for(const table of ['purchase_receipts','purchase_receipt_lines','purchase_order_lines','purchase_orders','purchase_supplier_returns']){
+        const row=(await c.query("SELECT relrowsecurity,relforcerowsecurity,has_any_column_privilege('ozzyl_g16_executor',oid,'SELECT') rd,has_table_privilege('ozzyl_g16_executor',oid,'INSERT,UPDATE,DELETE,TRUNCATE') mut FROM pg_class WHERE oid=to_regclass($1)",['public.'+table])).rows[0];
+        assert.deepEqual(row,{relrowsecurity:true,relforcerowsecurity:true,rd:true,mut:false});
+      }
+      assert.equal((await c.query('SELECT count(*)::int n FROM warranty_claim_events WHERE command_key IS NOT NULL')).rows[0].n,0);
+      console.log('PASS MIG_P0_WARRANTY_RECEIPT_AUTHORITY_PROCUREMENT_READ');
     }
     const roleLinks=(await c.query(`SELECT count(*)::int AS n FROM pg_auth_members
       WHERE roleid=(SELECT oid FROM pg_roles WHERE rolname='ozzyl_g16_shift_handover_writer')
