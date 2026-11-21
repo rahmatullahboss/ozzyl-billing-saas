@@ -169,5 +169,28 @@ try{
  const bounded=ok(await send(cohortPath));
  assert.equal(bounded.state,'TOO_LARGE');assert.equal(bounded.totalProducts,'51');assert.equal(bounded.exactAssetMinor,null);assert.deepEqual(bounded.products,[]);
  console.log('PASS shop historical tracked-product cohort, inactive unknown source, cashier denial and explicit bounded scan');
- console.log('AGENT_C_FINANCE_PERIOD_HTTP 8/8 PASS');
+ // No location valuation before independently recorded cutover authority.
+ const branchPath=(b:string,t=today)=>'/retail/cogs/historical-branch-valuation?branchId='+b+'&productId='+product+'&through='+t;
+ assert.equal(ok(await send(branchPath(branch))).reason,'LOCATION_AUTHORITY_NOT_CERTIFIED_AT_CUTOFF');
+ // Synthetic approval evidence fixture only; actual cutover writer tested by D.
+ await db.query("UPDATE g16_shop_authority SET approved_by=$2,approved_at=now() WHERE shop_id=$1",[shop,owner]);
+ const bv=ok(await send(branchPath(branch)));assert.equal(bv.status,'WHOLE_POOL');assert.equal(bv.branchPhysicalBase,'6');assert.equal(bv.exactAssetMinor,'240');
+ const empty=ok(await send(branchPath(otherBranch)));assert.equal(empty.exactAssetMinor,'0');
+ assert.equal(ok(await send(branchPath(branch,pastDate))).exactAssetMinor,null);
+ assert.equal((await send(branchPath(branch),undefined,randomUUID(),cashierToken)).statusCode,403);
+ assert.equal((await send(branchPath(randomUUID()))).statusCode,404);
+ const destination=randomUUID();
+ await db.query("INSERT INTO inventory_locations(shop_id,id,branch_id,code,name,kind,created_by) VALUES($1,$2,$3,'OTHER','Other shelf','SALEABLE',$4)",[shop,destination,otherBranch,owner]);
+ await db.query('INSERT INTO branch_memberships(shop_id,branch_id,user_id,granted_by) VALUES($1,$2,$3,$4)',[shop,otherBranch,cashier,owner]);
+ const transfer=ok(await send('/inventory-transfers',{sourceLocationId:location,destinationLocationId:destination,reason:'Synthetic verified location transfer',lines:[{productId:product,requestedBase:2}]},randomUUID(),cashierToken));
+ const transferId=transfer.transferId;
+ const lineId=(await db.query("SELECT id FROM branch_transfer_lines WHERE shop_id=$1 AND transfer_id=$2",[shop,transferId])).rows[0].id;
+ const approved=ok(await send('/inventory-transfers/'+transferId+'/approve',{expectedRevision:transfer.revision,lines:[{lineId,approvedBase:2}]}));
+ const dispatched=ok(await send('/inventory-transfers/'+transferId+'/dispatch',{expectedRevision:approved.revision,lines:[{lineId,dispatchBase:2}]},randomUUID(),cashierToken));
+ const gap=ok(await send(branchPath(branch)));assert.equal(gap.reason,'GLOBAL_LOCATION_GAP');assert.equal(gap.unlocatedPhysicalBase,'2');assert.equal(gap.exactAssetMinor,null);
+ ok(await send('/inventory-transfers/'+transferId+'/receipts',{expectedRevision:dispatched.revision,inspectionEvidence:'Physically received two items QA',lines:[{lineId,acceptedBase:2,quarantinedBase:0,lostBase:0,returnedBase:0}]},randomUUID(),cashierToken));
+ const split=ok(await send(branchPath(branch)));assert.equal(split.status,'SPLIT_POOL');assert.equal(split.branchPhysicalBase,'4');assert.equal(split.exactAssetMinor,null);assert.deepEqual(split.indicativeShare,{numeratorMinor:'960',denominator:'6'});
+ const split2=ok(await send(branchPath(otherBranch)));assert.equal(split2.branchPhysicalBase,'2');assert.deepEqual(split2.indicativeShare,{numeratorMinor:'480',denominator:'6'});assert.equal(split2.branchHistoryVerified,false);
+ console.log('PASS historical location custody, all/none cost pool, in-transit gap, split WAC indicative only and cross-tenant denial');
+ console.log('AGENT_C_FINANCE_PERIOD_HTTP 9/9 PASS');
 }finally{if(app)await app.close();await db.end();}
