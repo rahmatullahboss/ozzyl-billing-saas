@@ -17,7 +17,9 @@ type BranchReport={
     kind:string;physicalBase:string;reservedBase:string;availableBase:string
   }[];transfers:{openCount:string;outboundInTransitBase:string;inboundInTransitBase:string};
   finance:{issuedMinor:string;collectedMinor:string;refundedMinor:string;cashDrawerCollectedMinor:string;
-    dueMinor:string;cashRefundRecordedMinor:string;cashRefundPayableMinor:string;cashRefundDisbursedMinor:string}|null;
+    dueMinor:string;cashRefundRecordedMinor:string;cashRefundPayableMinor:string;cashRefundDisbursedMinor:string;
+    cashCollectionRecordedMinor:string;manualNoncashCollectionRecordedMinor:string;
+    manualNoncashRefundRecordedMinor:string;bankSettlementVerified:false}|null;
   unapportionedHistory?:{historicInvoices:string;historicCollections:string;historicRefunds:string};
 };
 type Cashier={id:string;display_name:string;role:string;active:boolean};
@@ -340,7 +342,10 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
       <div><strong>Transfer</strong><span>Open {report.transfers.openCount} · পথে outgoing {report.transfers.outboundInTransitBase} · incoming {report.transfers.inboundInTransitBase}</span></div></div>
       {owner&&report.finance&&<div className="g16-summary">
         <div><strong>বিল ইস্যু</strong><span>{money(report.finance.issuedMinor)}</span></div>
-        <div><strong>আদায়</strong><span>{money(report.finance.collectedMinor)}</span></div>
+        <div><strong>আদায় রেকর্ড / Recorded</strong><span>{money(report.finance.collectedMinor)}</span></div>
+        <div><strong>নগদ আদায় রেকর্ড</strong><span>{money(report.finance.cashCollectionRecordedMinor)}</span></div>
+        <div><strong>ম্যানুয়াল ব্যাংক/মোবাইল আদায় (যাচাই হয়নি)</strong><span>{money(report.finance.manualNoncashCollectionRecordedMinor)}</span></div>
+        <div><strong>ম্যানুয়াল ব্যাংক/মোবাইল রিফান্ড (যাচাই হয়নি)</strong><span>{money(report.finance.manualNoncashRefundRecordedMinor)}</span></div>
         <div><strong>রিফান্ড রেকর্ড</strong><span>{money(report.finance.refundedMinor)}</span></div>
         <div><strong>ফিজিক্যাল নগদ ড্রয়ার / Cash collected</strong><span>{money(report.finance.cashDrawerCollectedMinor)}</span></div>
         <div><strong>বকেয়া / Due</strong><span>{money(report.finance.dueMinor)}</span></div>

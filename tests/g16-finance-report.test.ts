@@ -8,6 +8,8 @@ const BASE={
   issuedMinor:'13000',grossBeforeDiscountMinor:'15000',discountMinor:'2000',
   dueMinor:'1000',netSalesMinor:'9000',collectedMinor:'7500',
   refundedMinor:'1200',internalCreditAppliedMinor:'500',
+  cashCollectionRecordedMinor:'6000',manualNoncashCollectionRecordedMinor:'1500',
+  manualNoncashRefundRecordedMinor:'400',
   internalCreditReleasedMinor:'500',originalSaleRefundsMinor:'2000',
   originalSaleReturnCreditsMinor:'4000',cashDrawerCollectedMinor:'6000',
   cashRefundRecordedMinor:'800',cashRefundPayableMinor:'300',cashRefundDisbursedMinor:'500',
@@ -21,6 +23,10 @@ test('revenue is net of return credit, NOT cash collection or repeated refund de
   assert.equal(t.netSalesMinor,'9000');
   assert.equal(t.collectedMinor,'7500');
   assert.equal(t.refundedMinor,'1200');
+  assert.equal(t.cashCollectionRecordedMinor,'6000');
+  assert.equal(t.manualNoncashCollectionRecordedMinor,'1500');
+  assert.equal(t.manualNoncashRefundRecordedMinor,'400');
+  assert.equal(t.bankSettlementVerified,false);
   assert.equal(t.cashDrawerCollectedMinor,'6000');
   assert.equal(t.cashRefundRecordedMinor,'800');
   assert.equal(t.cashRefundPayableMinor,'300');
@@ -32,6 +38,10 @@ test('unknown or drifted evidence prevents verified revenue, never guesses',()=>
   assert.equal(drift.financeVerification,'INCOMPLETE');
   assert.equal(drift.verifiedRevenueMinor,null);
   assert.throws(()=>g16CheckFinanceTotals({...BASE,discountMinor:'2001'}),
+    /G16_FIN_REPORT_RECONCILIATION_FAILED/);
+  assert.throws(()=>g16CheckFinanceTotals({...BASE,manualNoncashCollectionRecordedMinor:'1501'}),
+    /G16_FIN_REPORT_RECONCILIATION_FAILED/);
+  assert.throws(()=>g16CheckFinanceTotals({...BASE,manualNoncashRefundRecordedMinor:'401'}),
     /G16_FIN_REPORT_RECONCILIATION_FAILED/);
   assert.throws(()=>g16CheckFinanceTotals({...BASE,cashRefundPayableMinor:'801'}),
     /G16_FIN_REPORT_RECONCILIATION_FAILED/);

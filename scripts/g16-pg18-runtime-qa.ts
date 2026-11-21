@@ -1083,6 +1083,8 @@ try{
       initialPayments:[{amountMinor:300,method:'MANUAL_BANK' as const,
         receivedOn:today,branchId:destBranch}]};
     try{
+      const {g16FinanceSummaryTx}=await import('../src/branch/g16-finance-report.js');
+      const beforeFinance=await scopedApp(shopId,tx=>g16FinanceSummaryTx(tx,owner,destBranch));
       const created=await scopedApp(shopId,tx=>createOrder(
         tx,shopId,ownerId,body,stock,owner.actor,owner));
       const id=created.order.invoiceId;
@@ -1102,6 +1104,11 @@ try{
       assert.equal(collected.replayed,false);
       assert.equal(replay.replayed,true);
       assert.equal(collected.order.dueMinor,0);
+      const afterFinance=await scopedApp(shopId,tx=>g16FinanceSummaryTx(tx,owner,destBranch));
+      assert.equal(BigInt(afterFinance.cashCollectionRecordedMinor)-BigInt(beforeFinance.cashCollectionRecordedMinor),700n);
+      assert.equal(BigInt(afterFinance.manualNoncashCollectionRecordedMinor)-BigInt(beforeFinance.manualNoncashCollectionRecordedMinor),300n);
+      assert.equal(BigInt(afterFinance.cashDrawerCollectedMinor)-BigInt(beforeFinance.cashDrawerCollectedMinor),700n);
+      assert.equal(afterFinance.bankSettlementVerified,false);
       const parity=await scopedAdmin(shopId,tx=>tx.query(`SELECT
         i.issue_branch_id,i.paid_minor::text AS paid,
         (SELECT count(*)::int FROM invoice_payments p

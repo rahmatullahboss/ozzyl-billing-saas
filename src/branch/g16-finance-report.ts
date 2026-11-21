@@ -19,6 +19,8 @@ export type G16FinanceTotals=Readonly<{
   internalCreditReleasedMinor:string;
   originalSaleRefundsMinor:string;originalSaleReturnCreditsMinor:string;
   cashDrawerCollectedMinor:string;shiftCount:string;
+  cashCollectionRecordedMinor:string;manualNoncashCollectionRecordedMinor:string;
+  manualNoncashRefundRecordedMinor:string;bankSettlementVerified:false;
   cashRefundRecordedMinor:string;cashRefundPayableMinor:string;
   cashRefundDisbursedMinor:string;
   issuedCount:string;voidedCount:string;voidsProcessedCount:string;
@@ -35,6 +37,7 @@ const nonnegative=(value:unknown):bigint=>{
 export function g16CheckFinanceTotals(row:Record<string,unknown>):G16FinanceTotals{
   const keys=['issuedMinor','grossBeforeDiscountMinor','discountMinor','dueMinor',
     'netSalesMinor','collectedMinor','refundedMinor',
+    'cashCollectionRecordedMinor','manualNoncashCollectionRecordedMinor','manualNoncashRefundRecordedMinor',
     'internalCreditAppliedMinor','internalCreditReleasedMinor',
     'originalSaleRefundsMinor','originalSaleReturnCreditsMinor',
     'cashDrawerCollectedMinor','shiftCount','cashRefundRecordedMinor',
@@ -49,10 +52,15 @@ export function g16CheckFinanceTotals(row:Record<string,unknown>):G16FinanceTota
   if(BigInt(amounts.grossBeforeDiscountMinor)!==
      BigInt(amounts.issuedMinor)+BigInt(amounts.discountMinor)||
      BigInt(amounts.netSalesMinor)>BigInt(amounts.issuedMinor)||
-     BigInt(amounts.cashRefundPayableMinor)>BigInt(amounts.cashRefundRecordedMinor))
+     BigInt(amounts.cashRefundPayableMinor)>BigInt(amounts.cashRefundRecordedMinor)||
+     BigInt(amounts.collectedMinor)!==BigInt(amounts.cashCollectionRecordedMinor)+
+       BigInt(amounts.manualNoncashCollectionRecordedMinor)||
+     BigInt(amounts.refundedMinor)!==BigInt(amounts.cashRefundRecordedMinor)+
+       BigInt(amounts.manualNoncashRefundRecordedMinor))
     g16Fail('G16_FIN_REPORT_RECONCILIATION_FAILED');
   return {
     ...amounts,
+    bankSettlementVerified:false,
     verifiedRevenueMinor:issues===0n?amounts.netSalesMinor:null,
     financeVerification:issues===0n?'SOURCE_EVENT_PARITY':'INCOMPLETE',
     verificationNote:issues===0n
@@ -110,12 +118,15 @@ export async function g16FinanceSummaryTx(
     ), collection_events AS (
       SELECT
         COALESCE(SUM(amount_minor::numeric) FILTER(WHERE method<>'EXCHANGE_CREDIT'),0) AS actual,
+        COALESCE(SUM(amount_minor::numeric) FILTER(WHERE method='CASH'),0) AS cash_recorded,
+        COALESCE(SUM(amount_minor::numeric) FILTER(WHERE method IN('MANUAL_BANK','MANUAL_MOBILE')),0) AS manual_noncash,
         COALESCE(SUM(amount_minor::numeric) FILTER(WHERE method='EXCHANGE_CREDIT'),0) AS internal
       FROM invoice_payments
       WHERE shop_id=$1 AND collected_branch_id=$2
     ), refund_events AS (
       SELECT
         COALESCE(SUM(amount_minor::numeric) FILTER(WHERE method<>'EXCHANGE_CREDIT'),0) AS actual,
+        COALESCE(SUM(amount_minor::numeric) FILTER(WHERE method IN('MANUAL_BANK','MANUAL_MOBILE')),0) AS manual_noncash,
         COALESCE(SUM(amount_minor::numeric) FILTER(WHERE method='EXCHANGE_CREDIT'),0) AS internal
       FROM refund_records
       WHERE shop_id=$1 AND refund_branch_id=$2
@@ -154,6 +165,9 @@ export async function g16FinanceSummaryTx(
       s.net_sales::text AS "netSalesMinor",
       c.actual::text AS "collectedMinor",
       r.actual::text AS "refundedMinor",
+      c.cash_recorded::text AS "cashCollectionRecordedMinor",
+      c.manual_noncash::text AS "manualNoncashCollectionRecordedMinor",
+      r.manual_noncash::text AS "manualNoncashRefundRecordedMinor",
       c.internal::text AS "internalCreditAppliedMinor",
       r.internal::text AS "internalCreditReleasedMinor",
       sr.actual::text AS "originalSaleRefundsMinor",
