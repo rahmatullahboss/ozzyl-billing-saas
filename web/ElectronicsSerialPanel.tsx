@@ -1,4 +1,4 @@
-import React,{useCallback,useEffect,useState} from 'react';
+import React,{useCallback,useEffect,useRef,useState} from 'react';
 import {FileDown,RefreshCw,Search,ShieldCheck} from 'lucide-react';
 import {useLanguage} from './i18n.js';
 import type {ElectronicsProfile,ElectronicsSerialRow} from '../src/electronics-serial-contract.js';
@@ -30,10 +30,11 @@ export function ElectronicsSerialPanel({shopId}:{shopId:string}){
  const [edit,setEdit]=useState<ReturnType<typeof blank>|null>(null);
  const [claimUnit,setClaimUnit]=useState<ElectronicsSerialRow|null>(null);
  const [complaint,setComplaint]=useState('');
- const api=useCallback(async<T,>(path:string,method='GET',payload?:unknown):Promise<T>=>{
+ const claimAttempt=useRef<{shop:string;body:string;key:string}|null>(null);
+ const api=useCallback(async<T,>(path:string,method='GET',payload?:unknown,key?:string):Promise<T>=>{
    const r=await fetch('/api/shops/'+encodeURIComponent(shopId)+'/warranty/'+path,{
      method,credentials:'same-origin',
-     headers:{'content-type':'application/json','x-ozzyl-client':'1'},
+     headers:{'content-type':'application/json','x-ozzyl-client':'1',...(key?{'idempotency-key':key}:{})},
      ...(payload===undefined?{}:{body:JSON.stringify(payload)})
    });
    const v=await r.json().catch(()=>({message:'Network error'}));
@@ -74,7 +75,9 @@ export function ElectronicsSerialPanel({shopId}:{shopId:string}){
    e.preventDefault();
    if(!claimUnit||complaint.trim().length<5)return;
    await run(async()=>{
-     await api('serial-claims','POST',{serialUnitId:claimUnit.id,complaint:complaint.trim()});
+     const body={serialUnitId:claimUnit.id,complaint:complaint.trim()},encoded=JSON.stringify(body);
+     if(claimAttempt.current?.shop!==shopId||claimAttempt.current.body!==encoded)claimAttempt.current={shop:shopId,body:encoded,key:crypto.randomUUID()};
+     await api('serial-claims','POST',body,claimAttempt.current.key);claimAttempt.current=null;
      const id=claimUnit.id;
      setClaimUnit(null);setComplaint('');
      setHistory(await api<History>('serials/'+id+'/history'));
