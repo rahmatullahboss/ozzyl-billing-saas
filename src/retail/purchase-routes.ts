@@ -16,6 +16,7 @@ import {
 import type {UnitCode} from '../../shared/quantity-units.js';
 import {planPurchaseReceiptQuantity} from '../../shared/purchase-receiving-quantity.js';
 import {captureSerialsInReceipt,SerialIntegrityError,verifySerialBatch} from '../electronics-serial-domain.js';
+import {sealedPackSalesEnabled} from '../commerce/serial-pack-sales.js';
 import {capturePhysicalSerialPackReceiptTx,serialPackPersistenceEnabled,serialPackWritersReadyTx} from '../commerce/serial-physical-pack-persistence.js';
 import {g16RuntimeEnabled} from '../branch/g16-immediate-sale.js';
 import {planSupplierReturnCredit} from '../../shared/supplier-return-credit.js';
@@ -751,13 +752,29 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
       const tracked=serialPolicy.rows[0]?.tracked===true;
       if(tracked&&(!supplierReturnEpoch||!serialPolicy.rows[0]?.ready))fail(409,'G16_SERIAL_SUPPLIER_RETURN_NOT_CERTIFIED','Exact supplier return custody unavailable');
       if(!tracked&&body.serialNumbers?.length)fail(422,'SERIAL_TRACKING_DISABLED','Untracked product cannot accept serial numbers');
-      const serialKeys=tracked?verifySerialBatch(body.serialNumbers??[],body.returnBaseUnits):[];
+      const selectedPacks=body.physicalPackIds??[];
+      let physicalKeys:string[]=[];
+      if(selectedPacks.length){
+        if(!tracked||!supplierReturnEpoch||!sealedPackSalesEnabled())fail(409,'G16_SUPPLIER_PACK_RETURN_DISABLED','Exact sealed supplier return unavailable');
+        const ready=await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_supplier_pack_member(uuid,uuid,uuid)') IS NOT NULL AS ready");
+        if(!ready.rows[0]?.ready)fail(409,'G16_SUPPLIER_PACK_RETURN_SCHEMA_PENDING','Exact pack writer unavailable');
+        if(new Set(selectedPacks).size!==selectedPacks.length)fail(409,'G16_SUPPLIER_RETURN_DUPLICATE_PACK','Select distinct physical packs');
+        const members=await tx.query<{serial_key:string}>(`SELECT u.serial_key FROM electronics_serial_pack_memberships m
+          JOIN electronics_serial_pack_containers b ON b.shop_id=m.shop_id AND b.id=m.box_id AND b.kind='BOX' AND b.state='SEALED'
+          JOIN electronics_serial_pack_containers c ON c.shop_id=b.shop_id AND c.id=COALESCE(b.parent_carton_id,b.id)
+          JOIN electronics_serial_units u ON u.shop_id=m.shop_id AND u.id=m.unit_id AND u.product_id=m.product_id AND u.receipt_line_id=m.receipt_line_id
+          WHERE m.shop_id=$1 AND m.product_id=$2 AND m.receipt_line_id=$3 AND c.id=ANY($4::uuid[]) AND c.state='SEALED' AND c.parent_carton_id IS NULL
+          AND u.state='AVAILABLE' AND u.custody_phase='ORIGIN' ORDER BY u.serial_key`,[shopId,line.rows[0].product_id,body.purchaseReceiptLineId,selectedPacks]);
+        physicalKeys=members.rows.map(x=>x.serial_key);
+        if(!physicalKeys.length)fail(409,'G16_SUPPLIER_RETURN_PACK_NOT_AVAILABLE','Original sealed pack unavailable');
+      }
+      const serialKeys=tracked?verifySerialBatch([...(body.serialNumbers??[]),...physicalKeys],body.returnBaseUnits):[];
       const saved=await tx.query(`INSERT INTO purchase_supplier_returns(
         shop_id,payable_id,receipt_id,purchase_receipt_line_id,product_id,
-        returned_base_units,credit_minor,stock_before,stock_after,reason,reference,recorded_by${tracked?',serial_keys':''})
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12${tracked?',$13::text[]':''}) RETURNING id,recorded_at`,
+        returned_base_units,credit_minor,stock_before,stock_after,reason,reference,recorded_by${tracked?',serial_keys':''}${selectedPacks.length?',physical_pack_ids':''})
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12${tracked?',$13::text[]':''}${selectedPacks.length?',$14::uuid[]':''}) RETURNING id,recorded_at`,
         [shopId,payableId,payable.rows[0].receipt_id,body.purchaseReceiptLineId,line.rows[0].product_id,
-          body.returnBaseUnits,plan.creditMinor,before.toString(),after,body.reason,body.reference,actor.id,...(tracked?[serialKeys]:[])]);
+          body.returnBaseUnits,plan.creditMinor,before.toString(),after,body.reason,body.reference,actor.id,...(tracked?[serialKeys]:[]),...(selectedPacks.length?[selectedPacks]:[])]);
       const allocation=await tx.query(`INSERT INTO purchase_supplier_return_allocations
         (shop_id,return_id,payable_id,ap_offset_minor,receivable_minor,created_by)
         VALUES($1,$2,$3,$4,$5,$6) RETURNING id`,
@@ -791,13 +808,13 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
         payableId,receiptLineId:body.purchaseReceiptLineId,returnedBaseUnits:body.returnBaseUnits,
         creditMinor:plan.creditMinor,priorDueMinor:split.dueBeforeMinor,reason:body.reason,
         apOffsetMinor:split.apOffsetMinor,refundReceivableMinor:split.refundReceivableMinor,
-        refundReceivableId,bankRefundRecorded:false,receivedMoney:false,...(tracked?{serialNumbers:serialKeys}:{}),...(returnedLocationId?{returnedLocationId}:{})
+        refundReceivableId,bankRefundRecorded:false,receivedMoney:false,...(tracked?{serialNumbers:serialKeys}:{}),...(selectedPacks.length?{physicalPackIds:selectedPacks}:{}),...(returnedLocationId?{returnedLocationId}:{})
       });
       const result={returnId:saved.rows[0].id,payableId,receiptLineId:body.purchaseReceiptLineId,
         returnedBaseUnits:body.returnBaseUnits,creditMinor:plan.creditMinor,
         apOffsetMinor:split.apOffsetMinor,refundReceivableMinor:split.refundReceivableMinor,
         refundReceivableId,remainingDueMinor:split.remainingDueMinor,
-        receivedMoney:false,bankRefundRecorded:false,returnedAt:saved.rows[0].recorded_at,...(tracked?{serialNumbers:serialKeys}:{}),...(returnedLocationId?{returnedLocationId}:{})};
+        receivedMoney:false,bankRefundRecorded:false,returnedAt:saved.rows[0].recorded_at,...(tracked?{serialNumbers:serialKeys}:{}),...(selectedPacks.length?{physicalPackIds:selectedPacks}:{}),...(returnedLocationId?{returnedLocationId}:{})};
       await tx.query('UPDATE idempotency_keys SET response_json=$4::jsonb WHERE shop_id=$1 AND action=$2 AND idem_key=$3',
         [shopId,action,key,JSON.stringify(result)]);
       return {...result,replayed:false};

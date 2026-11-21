@@ -292,5 +292,25 @@ try{
   const opened=await post('/products/'+product+'/physical-packs/operations',{kind:'OPEN_CARTON',containerId:carton,locationId:location,reason:'Inspect original intact returned carton'});assert.equal(opened.statusCode,201,opened.body);
   assert.deepEqual(await facts(),after);
  });
+ await pass('whole Carton and Box plus loose supplier return keeps original GRN and AP evidence',async()=>{
+  const op='/products/'+product+'/physical-packs/operations';
+  const closed=await post(op,{kind:'REPACK_CARTON',containerId:carton,locationId:location,boxIds:children,reason:'Repack original intact child boxes'});assert.equal(closed.statusCode,201,closed.body);
+  const src=await scope(app,async tx=>(await tx.query("SELECT p.id payable,l.id line FROM purchase_receipt_lines l JOIN purchase_payables p ON p.shop_id=l.shop_id AND p.receipt_id=l.receipt_id WHERE l.shop_id=$1 AND l.product_id=$2",[shop,product])).rows[0]);
+  const path='/purchase-payables/'+src.payable+'/returns';
+  const body={purchaseReceiptLineId:src.line,returnBaseUnits:'7',reason:'Exact inspected supplier package return',reference:null,physicalPackIds:[carton,boxes[0]],serialNumbers:[serials[12]]};
+  const before=await facts();
+  for(const bad of [{...body,physicalPackIds:[carton,children[0]]},{...body,physicalPackIds:[carton,carton]},{...body,physicalPackIds:[carton,boxes[1]]},{...body,physicalPackIds:undefined,serialNumbers:serials.slice(0,7)},{...body,returnBaseUnits:'6'},{...body,physicalPackIds:[carton,boxes[0],randomUUID()]}]){
+   const response=await post(path,bad);assert.ok(response.statusCode>=400&&response.statusCode<500,response.body);assert.deepEqual(await facts(),before);
+  }
+  const idem=key(),pair=await Promise.all([post(path,body,idem),post(path,body,idem)]);assert.deepEqual(pair.map(r=>r.statusCode).sort(),[200,201],pair.map(r=>r.body).join(' / '));
+  const result=pair[0].json();assert.deepEqual(result.physicalPackIds,[carton,boxes[0]]);assert.equal(result.creditMinor,'700');assert.equal(result.apOffsetMinor,'700');assert.equal(result.receivedMoney,false);assert.equal(result.returnedLocationId,location);
+  const after=await facts();assert.equal(after.physical,before.physical-7);assert.equal(after.available,before.available-7);assert.equal(after.reserved,before.reserved);
+  const ev=await scope(app,tx=>tx.query("SELECT count(*)::int n FROM electronics_serial_events WHERE shop_id=$1 AND supplier_return_id=$2 AND event_type='SUPPLIER_RETURNED'",[shop,result.returnId]));assert.equal(ev.rows[0].n,7);
+  const duplicate=await post(path,body);assert.ok(duplicate.statusCode>=400&&duplicate.statusCode<500,duplicate.body);assert.deepEqual(await facts(),after);
+  const sold=await post('/bills',bill([invoiceLine([carton],cartonUnit)],400));assert.ok(sold.statusCode>=400&&sold.statusCode<500,sold.body);
+  const remaining=await scope(app,tx=>tx.query("SELECT m.box_id,u.serial_key,u.state FROM electronics_serial_pack_memberships m JOIN electronics_serial_units u ON u.shop_id=m.shop_id AND u.id=m.unit_id WHERE m.shop_id=$1 AND m.box_id=$2",[shop,boxes[2]]));
+  assert.equal(remaining.rows.filter(x=>x.state==='AVAILABLE').length,2,JSON.stringify(remaining.rows));
+  const opened=await post(op,{kind:'OPEN_BOX',containerId:boxes[2],locationId:location,reason:'Open remaining available pack after supplier return'});assert.equal(opened.statusCode,201,opened.body);assert.deepEqual(await facts(),after);
+ });
  console.log('AGENT_A_SEALED_SUMMARY '+passed+'/'+passed+' PASS');
 }finally{if(fastify)await fastify.close();await admin.end();await app.end();const {endG16Pool}=await import('../src/branch/g16-db.js');await endG16Pool();}

@@ -15,6 +15,7 @@ const [shop,owner,cashier,foreignShop,foreignOwner,branchA,branchB]=Array.from({
 const tokens=[owner,cashier,foreignOwner].map(()=>randomUUID()+randomUUID());
 const hash=(s:string)=>createHash('sha256').update(s).digest('hex');
 let n=0,serial=0;
+let shift='',refundId='',invoiceId='',payoutId='';
 const pass=async(label:string,f:()=>Promise<void>)=>{await f();console.log('A00_CASH_HTTP_PASS',++n,label);};
 async function scoped<T>(s:string,f:(tx:PoolClient)=>Promise<T>){
  const tx=await db.connect();try{await tx.query('BEGIN');await tx.query("SELECT set_config('app.shop_id',$1,true)",[s]);const r=await f(tx);await tx.query('COMMIT');return r;}
@@ -46,6 +47,13 @@ try{
   await tx.query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '1 day')",[hash(tokens[1]),cashier]);
   await tx.query("INSERT INTO branches(shop_id,id,code,name,created_by) VALUES($1,$2,'AA','Branch A',$4),($1,$3,'BB','Branch B',$4)",[shop,branchA,branchB,owner]);
   await tx.query("INSERT INTO branch_memberships(shop_id,branch_id,user_id,granted_by) VALUES($1,$2,$3,$4)",[shop,branchA,cashier,owner]);
+  // Synthetic pre-cutover refund obligation, committed before ACTIVE authority.
+  const i=await tx.query("INSERT INTO invoices(shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,issue_branch_id,status) VALUES($1,999001,$2,3000,3000,$3,'REFUNDED') RETURNING id",[shop,cashier,branchA]);invoiceId=i.rows[0].id;
+  await tx.query("INSERT INTO invoice_payments(shop_id,invoice_id,method,amount_minor,collected_branch_id) VALUES($1,$2,'CASH',3000,$3)",[shop,invoiceId,branchA]);
+  const r=await tx.query("INSERT INTO refund_records(shop_id,invoice_id,actor_user_id,original_cashier_user_id,amount_minor,method,reason,refund_branch_id) VALUES($1,$2,$3,$4,3000,'CASH','Synthetic pre-existing refund',$5) RETURNING id",[shop,invoiceId,owner,cashier,branchA]);refundId=r.rows[0].id;
+
+ });
+ await scoped(shop,async tx=>{
   await tx.query("INSERT INTO g16_shop_authority(shop_id,mode,epoch,source_watermark,count_digest) VALUES($1,'ACTIVE',1,'qa-empty','qa-empty')",[shop]);
  });
  const {buildApp}=await import('../src/app.js');app=await buildApp();await app.ready();
@@ -53,7 +61,6 @@ try{
  const send=(path:string,body?:object,key=randomUUID(),who=0,s=shop)=>http.inject({method:body?'POST':'GET',url:'/api/shops/'+s+path,
    remoteAddress:'10.231.0.'+(++serial),headers:{cookie:'ozzyl_session='+tokens[who],'x-ozzyl-client':'1','idempotency-key':key},...(body?{payload:body}:{})});
  const {verifyShiftMutation}=await import('../web/retail/cash-shift-operation.js');
- let shift='',refundId='',invoiceId='',payoutId='';
  await pass('ACTIVE authority and foreign/cashier branch denies, real open replay',async()=>{
   const a=await send('/cash-shifts/current');assert.equal(a.statusCode,200,a.body);assert.equal(a.json().g16Active,true);
   assert.equal((await send('/cash-shifts/open',{openingFloatMinor:'10000'})).statusCode,422);
@@ -72,12 +79,6 @@ try{
   const replay=await send(path,body,key);assert.equal(replay.statusCode,200,replay.body);assert.equal(replay.json().eventId,r.json().eventId);
   assert.equal((await send(path,{kind:'CASH_PAID_OUT',amountMinor:'11001',reason:'Exceeds actual drawer'})).statusCode,422);
   const detail=await send('/cash-shifts/'+shift);assert.equal(detail.json().shift.expectedCashMinor,'11000');
- });
- // Explicit synthetic source fixture, NOT a claim that HTTP refund creation is implemented.
- await scoped(shop,async tx=>{
-  const i=await tx.query("INSERT INTO invoices(shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,issue_branch_id,status) VALUES($1,999001,$2,3000,3000,$3,'REFUNDED') RETURNING id",[shop,cashier,branchA]);invoiceId=i.rows[0].id;
-  await tx.query("INSERT INTO invoice_payments(shop_id,invoice_id,method,amount_minor,collected_branch_id) VALUES($1,$2,'CASH',3000,$3)",[shop,invoiceId,branchA]);
-  const r=await tx.query("INSERT INTO refund_records(shop_id,invoice_id,actor_user_id,original_cashier_user_id,amount_minor,method,reason,refund_branch_id) VALUES($1,$2,$3,$4,3000,'CASH','Synthetic pre-existing refund',$5) RETURNING id",[shop,invoiceId,owner,cashier,branchA]);refundId=r.rows[0].id;
  });
  const path='/cash-shifts/'+shift+'/refund-payouts',body={refundRecordId:refundId,amountMinor:'3000',confirmed:true,reason:'Synthetic physical handout'},key=randomUUID();
  await pass('real HTTP payout denies foreign actor, cashier and wrong amount',async()=>{

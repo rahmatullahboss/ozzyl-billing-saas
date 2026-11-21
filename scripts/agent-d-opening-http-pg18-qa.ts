@@ -418,8 +418,7 @@ try{
       });
       if(process.env.AGENT_D_DISPOSAL_QA==='YES'){
         assert.equal(process.env.A00_FINAL_COMBINED_QA,'YES');
-        const installedDisposal=(await admin.query("SELECT to_regprocedure('public.g16_dispose_original_pcs_quarantine(uuid,uuid,text,uuid,uuid,bigint,bigint,uuid,uuid,text)') IS NOT NULL AS ready")).rows[0].ready;
-        if(!installedDisposal)await admin.query(await readFile(new URL('../sql/candidates/g16_original_pcs_disposal_UNNUMBERED.sql',import.meta.url),'utf8'));
+        if(!(await admin.query("SELECT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid='public.g16_pcs_quarantine_events'::regclass AND attname='stock_movement_id' AND NOT attisdropped) AS ready")).rows[0].ready) await admin.query(await readFile(new URL('../sql/candidates/g16_original_pcs_disposal_UNNUMBERED.sql',import.meta.url),'utf8'));
         await pass('explicit original expiry disposal: owner only, stale/foreign origin denial, concurrent replay, canonical COGS evidence',async()=>{
           const dispose=await body(qaLoc,qaLoc,'DISPOSE',1,expiryId);
           assert.equal((await actApi(witness,path,dispose)).statusCode,403);

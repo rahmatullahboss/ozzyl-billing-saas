@@ -1,9 +1,9 @@
 {
-  "sourceSha": "dabc00f22d4cae08bec00ca6544e5cb91346b662",
+  "sourceSha": "40cf7dc8de8a13ce287c8ed40a450a75ee71557d",
   "baseMain": "bf792fff7ca4bcc079bc652b1770ef7f2d347340",
   "status": "QA_ONLY_NOT_ADMITTED",
   "baselineLedgerEntries": 87,
-  "scope": "QA-only unified A/B exact partial/nonstock, repair, finance allocations, PCS disposal; B alternative partial/nonstock originals remain historical, not staged. G10 is separately held. No admission.",
+  "scope": "QA-only unified 50-file lifecycle; authorization helper least privilege, all earlier custody successors retained; G10 and production admission held.",
   "g10": {
     "status": "HOLD",
     "reason": "103 embedded BEGIN/COMMIT breaks runner transaction; 102/103 not included in combined QA. Agent E must reconcile operator and installation lineage.",
@@ -267,6 +267,48 @@
       "order": 43,
       "path": "sql/candidates/g16_original_pcs_disposal_UNNUMBERED.sql",
       "sha256": "d886d0fdf5e1ca5ada8e04711aafaca4b0c406884874ba92acb902ef050c3e49",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 44,
+      "path": "sql/candidates/g16_closed_reservation_proof_read_UNNUMBERED.sql",
+      "sha256": "a4aae2cab72ac13ac05a411b35bab3eee8c6e8a974d78053ed87ca35dbefc163",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 45,
+      "path": "sql/candidates/serial_p0_immediate_refund_UNNUMBERED.sql",
+      "sha256": "c14be9ae10c8dc3d8e929894d0bd46ecdf32483972be660a307033fab25ff57c",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 46,
+      "path": "sql/candidates/serial_p0_joint_stock_disposal_UNNUMBERED.sql",
+      "sha256": "972e20071c356fc777121c060e76f062f49e2ba6c648e00bfd28f9e57e974147",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 47,
+      "path": "sql/candidates/a00_immediate_refund_stock_disposal_compat_UNNUMBERED.sql",
+      "sha256": "282d3b58159baea5e4a40abde8e5f37262728e2d4d933471ac0e97fe1d7e488e",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 48,
+      "path": "sql/candidates/serial_p0_whole_pack_supplier_return_UNNUMBERED.sql",
+      "sha256": "cb47b218d071ead36a8978a6af3cd160d605a27e238efd02530d5ad601ee1f92",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 49,
+      "path": "sql/candidates/a00_pack_supplier_stock_custody_compat_UNNUMBERED.sql",
+      "sha256": "1b98d976de28a0a7503c1a06d836299ab9af2b318e45ca796c1a0cb2411c8c49",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 50,
+      "path": "sql/candidates/g16_authorization_helper_least_privilege_UNNUMBERED.sql",
+      "sha256": "344c32b9e7120a2582fe08bf1831ca597c36070e7c4755a0dceb017ae0715106",
       "admission": "NOT_ADMITTED"
     }
   ]
