@@ -3,6 +3,7 @@ import type {G16CutoverEvidence} from '../../shared/g16-branch-warehouse-contrac
 import {g16Fail,type G16Tx} from './g16-common.js';
 import {historicalTransferProofTx} from './g16-historical-transfer-proof.js';
 import {historicalClosedReservationsTx} from './g16-historical-closed-reservation.js';
+import {historicalProcurementProofTx} from './g16-historical-procurement.js';
 
 /**
  * Adopt an intact, previously witnessed PCS location ledger without posting
@@ -73,10 +74,11 @@ export async function g16HistoricalOpeningProofTx(tx:G16Tx,shop:string,epoch:num
     FROM location_stock_events e WHERE e.shop_id=$1 ORDER BY e.id LIMIT 25001`,[shop,epoch]);
   if(events.rows.length>25000)g16Fail('G16_OPENING_HISTORICAL_LEDGER_REVIEW_REQUIRED');
   const closed=await historicalClosedReservationsTx(tx,shop,events.rows);
+  const procurement=await historicalProcurementProofTx(tx,shop,events.rows);
   const sums=new Map<string,{physical:bigint;reserved:bigint;openings:number}>();
   for(const e of events.rows){
     const k=e.product_id+':'+e.location_id;
-    if((!e.valid&&!transfers?.used.has(e.id)&&!closed?.used.has(e.id))||!wanted.has(k))g16Fail('G16_OPENING_HISTORICAL_EVENT_UNPROVEN');
+    if((!e.valid&&!transfers?.used.has(e.id)&&!closed?.used.has(e.id)&&!procurement?.used.has(e.id))||!wanted.has(k))g16Fail('G16_OPENING_HISTORICAL_EVENT_UNPROVEN');
     const sum=sums.get(k)??{physical:0n,reserved:0n,openings:0};
     sum.physical+=BigInt(e.delta_physical_base);sum.reserved+=BigInt(e.delta_reserved_base);
     if(e.source_kind==='CUTOVER')sum.openings++;
@@ -90,5 +92,5 @@ export async function g16HistoricalOpeningProofTx(tx:G16Tx,shop:string,epoch:num
        sum.openings>1||(sum.openings===0&&(sum.physical!==0n||sum.reserved!==0n)))
       g16Fail('G16_OPENING_HISTORICAL_BALANCE_MISMATCH');
   }
-  return createHash('sha256').update(JSON.stringify({rows:rows.rows,claims:saved.rows,events:events.rows,...(transfers?{transfers:transfers.evidence}:{}),...(closed?{closed:closed.evidence}:{})})).digest('hex');
+  return createHash('sha256').update(JSON.stringify({rows:rows.rows,claims:saved.rows,events:events.rows,...(transfers?{transfers:transfers.evidence}:{}),...(closed?{closed:closed.evidence}:{}),...(procurement?{procurement:procurement.evidence}:{})})).digest('hex');
 }

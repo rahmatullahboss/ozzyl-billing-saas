@@ -339,6 +339,34 @@ try{
         assert.equal(ok(await actApi(owner,'/inventory-cutover/activate',proof,k)).replayed,true);
         assert.deepEqual(await snapshot(),original);
         console.log('PASS completed and canceled original reservation certification, substituted actor denial and no reposting');
+        if(process.env.AGENT_D_HISTORICAL_PROCUREMENT_QA==='YES'){
+          await admin.query(await readFile(new URL('../sql/candidates/g16_historical_procurement_proof_read_UNNUMBERED.sql',import.meta.url),'utf8'));
+          const get=(path:string)=>fastify.inject({method:'GET',url:'/api/shops/'+cleanShop+path,headers:{cookie:'ozzyl_session='+tokens.get(owner),'x-ozzyl-client':'1'}});
+          const supplier=ok(await actApi(owner,'/suppliers',{name:'Historical receiving QA'})).supplier;
+          const po=ok(await actApi(owner,'/purchases',{supplierId:supplier.id,reference:'Historical QA',lines:[{productId:cleanProduct,packageLabel:'Piece',packQuantity:'2',contentQuantity:'1',unitCostMinor:100}]})).orderId;
+          ok(await actApi(owner,'/purchases/'+po+'/confirm',{}));
+          const order=ok(await get('/purchases/'+po)).order;
+          const grn=ok(await actApi(owner,'/purchases/'+po+'/receipts',{destinationLocationId:from,lines:[{purchaseOrderLineId:order.lines[0].purchaseOrderLineId,receivePacks:'2'}]}));
+          const payables=ok(await get('/purchases/'+po+'/payables')).payables;
+          const lineId=payables.find((p:any)=>p.payableId===grn.payableId).lines[0].receiptLineId;
+          const returned=ok(await actApi(owner,'/purchase-payables/'+grn.payableId+'/returns',{purchaseReceiptLineId:lineId,returnBaseUnits:'2',reason:'Synthetic complete supplier physical return'}));
+          assert.equal(returned.returnedLocationId,from);
+          const before=await snapshot();
+          await admin.query("UPDATE g16_shop_authority SET mode='SHADOW' WHERE shop_id=$1",[cleanShop]);
+          const proof=await historicalProof(6,3,6,0,9);
+          const event=(await admin.query("SELECT id,actor_user_id FROM location_stock_events WHERE shop_id=$1 AND source_id=$2 AND source_kind='GRN'",[cleanShop,lineId])).rows[0];
+          await admin.query('UPDATE location_stock_events SET actor_user_id=$3 WHERE shop_id=$1 AND id=$2',[cleanShop,event.id,witness]);
+          try{
+            const denied=await actApi(owner,'/inventory-cutover/activate',proof);
+            assert.equal(denied.statusCode,409,denied.body);
+            assert.match(denied.body,/G16_OPENING_HISTORICAL_PROCUREMENT_HOLD/);
+          }finally{await admin.query('UPDATE location_stock_events SET actor_user_id=$3 WHERE shop_id=$1 AND id=$2',[cleanShop,event.id,event.actor_user_id]);}
+          const idem=key();
+          assert.equal(ok(await actApi(owner,'/inventory-cutover/activate',proof,idem)).mode,'ACTIVE');
+          assert.equal(ok(await actApi(owner,'/inventory-cutover/activate',proof,idem)).replayed,true);
+          assert.deepEqual(await snapshot(),before);
+          console.log('PASS exact original historical GRN and supplier return, substituted actor denial, reactivation without posting');
+        }
       }
     });
     if(process.env.AGENT_D_QUARANTINE_QA==='YES'){
