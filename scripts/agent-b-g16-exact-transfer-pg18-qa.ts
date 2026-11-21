@@ -25,7 +25,7 @@ const admin=new pg.Pool({connectionString:process.env.DATABASE_OWNER_URL,max:4})
 const app=new pg.Pool({connectionString:process.env.DATABASE_URL,max:4});
 const writer=new pg.Pool({connectionString:process.env.G16_DATABASE_URL,max:3});
 const [shop,owner,cashier,foreignShop,foreignOwner,product,supplier,order,poLine]=Array.from({length:9},()=>randomUUID());
-const [branchA,branchB,locationA,locationB,quarantine]=Array.from({length:5},()=>randomUUID());
+const [branchA,branchB,locationA,locationB,quarantine,wrongQuarantine]=Array.from({length:6},()=>randomUUID());
 const name='Agent B loose physical serial QA';
 const serials=Array.from({length:4},(_,i)=>('AGENT-B-IMEI-'+i+'-'+randomUUID()).toUpperCase());
 const token=()=>randomUUID()+randomUUID();
@@ -80,7 +80,8 @@ try{
    await tx.query("INSERT INTO branch_memberships(shop_id,branch_id,user_id,granted_by) VALUES($1,$2,$3,$4)",[shop,branchA,cashier,owner]);
    await tx.query("INSERT INTO inventory_locations(shop_id,id,branch_id,code,name,kind,created_by) VALUES($1,$2,$4,'LOC-A','Location A','SALEABLE',$6),($1,$3,$5,'LOC-B','Location B','SALEABLE',$6)",[shop,locationA,locationB,branchA,branchB,owner]);
    await tx.query("INSERT INTO branch_memberships(shop_id,branch_id,user_id,granted_by) VALUES($1,$2,$3,$4)",[shop,branchB,cashier,owner]);
-   await tx.query("INSERT INTO inventory_locations(shop_id,id,branch_id,code,name,kind,created_by) VALUES($1,$2,$3,'LOC-Q','Quarantine','QUARANTINE',$4)",[shop,quarantine,branchB,owner]);
+   await tx.query("INSERT INTO inventory_locations(shop_id,id,branch_id,code,name,kind,created_by) VALUES($1,$2,$3,'LOC-Q','Quarantine','QUARANTINE',$4)",[shop,quarantine,branchA,owner]);
+   await tx.query("INSERT INTO inventory_locations(shop_id,id,branch_id,code,name,kind,created_by) VALUES($1,$2,$3,'LOC-Q-B','Wrong branch quarantine','QUARANTINE',$4)",[shop,wrongQuarantine,branchB,owner]);
    await tx.query("INSERT INTO g16_shop_authority(shop_id,mode,epoch,source_watermark,count_digest) VALUES($1,'ACTIVE',1,'qa-empty','qa-empty')",[shop]);
    await tx.query("INSERT INTO commerce_shop_capabilities(shop_id,capability,enabled,version,changed_by,change_reason) VALUES($1,'SERIAL_TRACKING',true,1,$2,'Synthetic acceptance only')",[shop,owner]);
    await tx.query("INSERT INTO catalog_products(shop_id,id,name,unit_price_minor,track_stock,active,stock_on_hand,reserved_pieces,unit_code) VALUES($1,$2,$3,100,true,true,0,0,'PCS')",[shop,product,name]);
@@ -184,6 +185,7 @@ try{
       lines:[{lineId:t.line,acceptedBase:0,acceptedSerialIds:[],quarantinedBase:1,quarantinedSerialIds:[ids[2]],lostBase:1,lostSerialIds:[ids[3]],returnedBase:0,returnedSerialIds:[]}]};
     const before=await snapshot();
     assert.equal((await post(t.path+'/receipts',body,cashierToken)).statusCode,403);
+    assert.equal((await post(t.path+'/receipts',{...body,quarantineLocationId:wrongQuarantine})).statusCode,409);
     assert.deepEqual(await snapshot(),before);
     const r=await post(t.path+'/receipts',body);assert.equal(r.statusCode,200,r.body);assert.equal(r.json().status,'RECEIVED');
     await balance(2,1,0,1,0);

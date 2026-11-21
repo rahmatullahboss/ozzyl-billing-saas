@@ -278,19 +278,19 @@ export function registerCashShiftRoutes(app:FastifyInstance):void{
         if(body.kind==='CASH_PAID_OUT'&&BigInt(body.amountMinor)>BigInt(expected))
           fail(422,'DRAWER_CASH_SHORT','ড্রয়ারের হিসাবের চেয়ে বেশি নগদ খরচ করা যাবে না');
         const branch= g16RuntimeEnabled()?shift.shift.branchId as string|null:null;
-        const r=await tx.query(branch
-          ?`INSERT INTO cash_drawer_events(
-            shop_id,shift_id,cashier_user_id,actor_user_id,event_kind,
-            amount_minor,reason,reference,branch_id)
-            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id,recorded_at`
-          :`INSERT INTO cash_drawer_events(
+        const activeBranch=g16RuntimeEnabled()&&(await tx.query<{mode:string}>('SELECT mode FROM g16_shop_authority WHERE shop_id=$1',[shopId])).rows[0]?.mode==='ACTIVE';
+        let r;
+        if(activeBranch){
+          if(!branch||!(await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_adjust_original_cash_drawer(uuid,uuid,uuid,text,text,bigint,text,text,text)') IS NOT NULL AS ready")).rows[0]?.ready)
+            fail(409,'G16_DRAWER_ADJUSTMENT_UNAVAILABLE','Original authenticated drawer adjustment is unavailable');
+          r=await originalShiftWrite(tx,request,'SELECT * FROM public.g16_adjust_original_cash_drawer($1,$2,$3,$9,$4,$5::bigint,$6,$7,$8)',[shopId,shiftId,actor.id,body.kind,body.amountMinor,body.reason,body.reference,key]);
+        }else{
+          r=await tx.query(`INSERT INTO cash_drawer_events(
             shop_id,shift_id,cashier_user_id,actor_user_id,event_kind,
             amount_minor,reason,reference)
             VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id,recorded_at`,
-          branch?[shopId,shiftId,shift.shift.cashierUserId,actor.id,
-            body.kind,body.amountMinor,body.reason,body.reference,branch]
-            :[shopId,shiftId,shift.shift.cashierUserId,actor.id,
-            body.kind,body.amountMinor,body.reason,body.reference]);
+            [shopId,shiftId,shift.shift.cashierUserId,actor.id,body.kind,body.amountMinor,body.reason,body.reference]);
+        }
         await audit(tx,actor,'CASH_DRAWER_MANUAL_ADJUSTMENT',r.rows[0].id,{
           shiftId,kind:body.kind,amountMinor:body.amountMinor,reason:body.reason,
           recordedOnly:true,bankEffect:false,expenseEffect:false});

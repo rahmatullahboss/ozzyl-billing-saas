@@ -18,7 +18,10 @@ let app:Awaited<ReturnType<typeof import('../src/app.js')['buildApp']>>|undefine
 try{
  const proof=(await db.query("SELECT current_database() db,current_setting('server_version_num')::int v,(SELECT count(*)::int FROM schema_migrations) ledger,to_regclass('public.electronics_serial_pack_memberships') pack")).rows[0];
  assert.equal(proof.db,'g16qa');assert.equal(Math.floor(proof.v/10000),18);assert.equal(proof.ledger,87);assert.ok(proof.pack);
- await db.query(await readFile(new URL('../sql/candidates/g16_original_supplier_cash_settlement_UNNUMBERED.sql',import.meta.url),'utf8'));
+ const installed=(await db.query("SELECT to_regprocedure('public.g16_confirm_original_supplier_cash(uuid,uuid,text,uuid,uuid,uuid)') IS NOT NULL AS ready")).rows[0].ready;
+ if(!installed)await db.query(await readFile(new URL('../sql/candidates/g16_original_supplier_cash_settlement_UNNUMBERED.sql',import.meta.url),'utf8'));
+ const acl=(await db.query("SELECT has_function_privilege('ozzyl_app','public.g16_confirm_original_supplier_cash(uuid,uuid,text,uuid,uuid,uuid)','EXECUTE') AS app,pg_has_role('ozzyl_app','ozzyl_g16_supplier_cash_writer','USAGE') AS member")).rows[0];
+ assert.deepEqual(acl,{app:true,member:false});
  // Explicit synthetic initial stock provenance; not a claim of production opening certification.
  const tx=await db.connect();
  try{

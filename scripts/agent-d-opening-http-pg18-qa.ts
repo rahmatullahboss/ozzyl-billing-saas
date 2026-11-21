@@ -291,7 +291,10 @@ try{
     });
     if(process.env.AGENT_D_QUARANTINE_QA==='YES'){
       assert.equal(process.env.A00_COMBINED_DISPOSABLE_QA,'YES');
-      await admin.query(await readFile(new URL('../sql/candidates/g16_pcs_quarantine_UNNUMBERED.sql',import.meta.url),'utf8'));
+      const qaInstalled=(await admin.query("SELECT to_regclass('public.g16_pcs_quarantine_events') IS NOT NULL AS ready")).rows[0].ready;
+      if(!qaInstalled)await admin.query(await readFile(new URL('../sql/candidates/g16_pcs_quarantine_UNNUMBERED.sql',import.meta.url),'utf8'));
+      const qaFence=(await admin.query("SELECT relforcerowsecurity AS rls,has_table_privilege('ozzyl_app','public.g16_pcs_quarantine_events','INSERT,UPDATE,DELETE') AS dml FROM pg_class WHERE oid='public.g16_pcs_quarantine_events'::regclass")).rows[0];
+      assert.deepEqual(qaFence,{rls:true,dml:false});
       const qaLoc=ok(await actApi(owner,'/inventory-locations',{branchId:cleanBranch,
         code:'QA-HOLD',name:'QA quarantine',kind:'QUARANTINE'})).locationId;
       const revisions=async(loc:string)=>Number((await admin.query(
