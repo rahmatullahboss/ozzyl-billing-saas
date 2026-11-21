@@ -291,7 +291,8 @@ try{
     });
     if(process.env.AGENT_D_QUARANTINE_QA==='YES'){
       assert.equal(process.env.A00_COMBINED_DISPOSABLE_QA,'YES');
-      await admin.query(await readFile(new URL('../sql/candidates/g16_pcs_quarantine_UNNUMBERED.sql',import.meta.url),'utf8'));
+      if(process.env.A00_FINAL_COMBINED_QA==='YES') assert.ok((await admin.query("SELECT to_regclass('public.g16_pcs_quarantine_events') AS ready")).rows[0].ready,'combined PCS quarantine candidate must already be installed');
+      else await admin.query(await readFile(new URL('../sql/candidates/g16_pcs_quarantine_UNNUMBERED.sql',import.meta.url),'utf8'));
       const qaLoc=ok(await actApi(owner,'/inventory-locations',{branchId:cleanBranch,
         code:'QA-HOLD',name:'QA quarantine',kind:'QUARANTINE'})).locationId;
       const revisions=async(loc:string)=>Number((await admin.query(

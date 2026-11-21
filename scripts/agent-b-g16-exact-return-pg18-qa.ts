@@ -80,7 +80,7 @@ try{
    await tx.query("INSERT INTO branch_memberships(shop_id,branch_id,user_id,granted_by) VALUES($1,$2,$3,$4)",[shop,branchA,cashier,owner]);
    await tx.query("INSERT INTO inventory_locations(shop_id,id,branch_id,code,name,kind,created_by) VALUES($1,$2,$4,'LOC-A','Location A','SALEABLE',$6),($1,$3,$5,'LOC-B','Location B','SALEABLE',$6)",[shop,locationA,locationB,branchA,branchB,owner]);
    await tx.query("INSERT INTO branch_memberships(shop_id,branch_id,user_id,granted_by) VALUES($1,$2,$3,$4)",[shop,branchB,cashier,owner]);
-   await tx.query("INSERT INTO inventory_locations(shop_id,id,branch_id,code,name,kind,created_by) VALUES($1,$2,$3,'LOC-Q','Quarantine','QUARANTINE',$4)",[shop,quarantine,branchB,owner]);
+   await tx.query("INSERT INTO inventory_locations(shop_id,id,branch_id,code,name,kind,created_by) VALUES($1,$2,$3,'LOC-Q','Quarantine','QUARANTINE',$4)",[shop,quarantine,branchA,owner]);
    await tx.query("INSERT INTO g16_shop_authority(shop_id,mode,epoch,source_watermark,count_digest) VALUES($1,'ACTIVE',1,'qa-empty','qa-empty')",[shop]);
    await tx.query("INSERT INTO commerce_shop_capabilities(shop_id,capability,enabled,version,changed_by,change_reason) VALUES($1,'SERIAL_TRACKING',true,1,$2,'Synthetic acceptance only')",[shop,owner]);
    await tx.query("INSERT INTO catalog_products(shop_id,id,name,unit_price_minor,track_stock,active,stock_on_hand,reserved_pieces,unit_code) VALUES($1,$2,$3,100,true,true,0,0,'PCS')",[shop,product,name]);
@@ -280,9 +280,9 @@ try{
    const options=()=>http.inject({method:'GET',url:'/api/shops/'+shop+path+'/quarantined-serials?serialNumber='+encodeURIComponent(serials[2]),headers:{cookie:'ozzyl_session='+ownerToken}});
    const list=await options();assert.equal(list.statusCode,200,list.body);assert.equal(list.json().units.length,1);
    const unit=list.json().units[0];assert.equal(unit.id,ids[2]);
-   const body={unitId:unit.id,expectedTransferId:unit.expectedTransferId,destinationLocationId:locationB,inspectionEvidence:'Physical inspection confirms saleable condition'};
+   const body={unitId:unit.id,expectedTransferId:unit.expectedTransferId,destinationLocationId:locationA,inspectionEvidence:'Physical inspection confirms saleable condition'};
    const before=await snapshot();
-   for(const wrong of [{...body,unitId:ids[3]},{...body,expectedTransferId:randomUUID()},{...body,destinationLocationId:locationA}]){
+   for(const wrong of [{...body,unitId:ids[3]},{...body,expectedTransferId:randomUUID()},{...body,destinationLocationId:locationB}]){
       const denied=await post(path+'/release-serial',wrong);assert.equal(denied.statusCode,409,denied.body);assert.deepEqual(await snapshot(),before);
    }
    assert.equal((await post(path+'/release-serial',body,cashierToken)).statusCode,403);
@@ -291,12 +291,12 @@ try{
    assert.equal(result.statusCode,200,result.body);assert.equal(result.json().globalStockChanged,false);
    const replay=await post(path+'/release-serial',body,ownerToken,k);assert.equal(replay.statusCode,200,replay.body);assert.equal(replay.json().eventId,result.json().eventId);
    assert.equal((await post(path+'/release-serial',body)).statusCode,409);
-   await balance(1,0,1,0,0);assert.equal((await options()).json().units.length,0);
-   const row=(await snapshot())[2];assert.equal(row.origin,locationB);assert.equal(row.custody_location_id,locationB);
-   assert.equal((await pick(locationB,ownerToken,serials[2])).json().units[0].id,ids[2]);
+   await balance(1,1,0,0,0);assert.equal((await options()).json().units.length,0);
+   const row=(await snapshot())[2];assert.equal(row.origin,locationB);assert.equal(row.custody_location_id,locationA);
+   assert.equal((await pick(locationA,ownerToken,serials[2])).json().units[0].id,ids[2]);
    const evidence=await scoped(admin,shop,async tx=>(await tx.query("SELECT count(*)::int n,sum(delta_physical_base)::int net FROM location_stock_events WHERE shop_id=$1 AND source_kind='QUARANTINE_RELEASE' AND source_id=$2",[shop,result.json().eventId])).rows[0]);
    assert.deepEqual(evidence,{n:2,net:0});
-   const sold=await post('/bills',bill([serials[2]],locationB));assert.equal(sold.statusCode,201,sold.body);await balance(0,0,0,0,0);
+   const sold=await post('/bills',bill([serials[2]],locationA));assert.equal(sold.statusCode,201,sold.body);await balance(0,0,0,0,0);
  });
  console.log('EXACT_TRANSFER_AND_RETURN_PG18_PASS',passed);
 }catch(e){console.error(e);process.exitCode=1;}finally{

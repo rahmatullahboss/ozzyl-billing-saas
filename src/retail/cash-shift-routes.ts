@@ -277,20 +277,18 @@ export function registerCashShiftRoutes(app:FastifyInstance):void{
         const expected=reconcile(shift.shift.openingFloatMinor,counts,'0').expectedCashMinor;
         if(body.kind==='CASH_PAID_OUT'&&BigInt(body.amountMinor)>BigInt(expected))
           fail(422,'DRAWER_CASH_SHORT','ড্রয়ারের হিসাবের চেয়ে বেশি নগদ খরচ করা যাবে না');
-        const branch= g16RuntimeEnabled()?shift.shift.branchId as string|null:null;
-        const r=await tx.query(branch
-          ?`INSERT INTO cash_drawer_events(
-            shop_id,shift_id,cashier_user_id,actor_user_id,event_kind,
-            amount_minor,reason,reference,branch_id)
-            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id,recorded_at`
-          :`INSERT INTO cash_drawer_events(
+        const activeMode=g16RuntimeEnabled()&&(await tx.query<{mode:string}>('SELECT mode FROM g16_shop_authority WHERE shop_id=$1',[shopId])).rows[0]?.mode==='ACTIVE';
+        if(activeMode&&!(await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_post_original_manual_drawer(uuid,uuid,uuid,text,text,bigint,text,text,text)') IS NOT NULL AS ready")).rows[0]?.ready)
+          fail(409,'G16_MANUAL_DRAWER_WRITER_PENDING','নিরাপদ ক্যাশ সমন্বয় এখনও সক্রিয় নয়');
+        const r=activeMode?await originalShiftWrite(tx,request,
+          'SELECT * FROM public.g16_post_original_manual_drawer($1,$2,$3,$9,$4,$5::bigint,$6,$7,$8)',
+          [shopId,shiftId,actor.id,body.kind,body.amountMinor,body.reason,body.reference,key]):
+          await tx.query(`INSERT INTO cash_drawer_events(
             shop_id,shift_id,cashier_user_id,actor_user_id,event_kind,
             amount_minor,reason,reference)
             VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id,recorded_at`,
-          branch?[shopId,shiftId,shift.shift.cashierUserId,actor.id,
-            body.kind,body.amountMinor,body.reason,body.reference,branch]
-            :[shopId,shiftId,shift.shift.cashierUserId,actor.id,
-            body.kind,body.amountMinor,body.reason,body.reference]);
+            [shopId,shiftId,shift.shift.cashierUserId,actor.id,
+             body.kind,body.amountMinor,body.reason,body.reference]);
         await audit(tx,actor,'CASH_DRAWER_MANUAL_ADJUSTMENT',r.rows[0].id,{
           shiftId,kind:body.kind,amountMinor:body.amountMinor,reason:body.reason,
           recordedOnly:true,bankEffect:false,expenseEffect:false});
