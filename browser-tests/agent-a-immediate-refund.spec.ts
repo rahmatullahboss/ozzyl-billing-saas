@@ -1,0 +1,33 @@
+import {test,expect} from '@playwright/test';
+test('exact immediate refund mobile: select original whole pack, physical inspection and branch; freeze replay',async({page})=>{
+ const pack='00000000-0000-4000-8000-000000000001',line='00000000-0000-4000-8000-000000000002',loc='00000000-0000-4000-8000-000000000003',branch='00000000-0000-4000-8000-000000000004';
+ const calls:Array<{key:string;body:any}>=[];
+ await page.setViewportSize({width:390,height:844});
+ await page.route('**/api/shops/fixture-shop/bills/ordinary-invoice/refund-context',r=>r.fulfill({json:{active:true,eligible:true,lines:[{invoiceLineId:line,productId:'fixture-product',description:'Original sealed Box',quantity:'1',sourceLocationId:loc,locationName:'Original shelf',serialCount:2,packCount:1}]}}));
+ await page.route('**/api/shops/fixture-shop/cash-shifts/current',r=>r.fulfill({json:{g16Active:true,shift:null}}));
+ await page.route('**/api/shops/fixture-shop/branches',r=>r.fulfill({json:{branches:[{id:branch,name:'Actual branch',code:'MAIN',active:true}]}}));
+ await page.route('**/physical-packs/sale-options?*',r=>r.fulfill({json:{tracked:true,units:[{id:pack,serialNumber:pack}]}}));
+ await page.route('**/api/shops/fixture-shop/bills/ordinary-invoice/refund',r=>{
+  calls.push({key:r.request().headers()['idempotency-key'],body:r.request().postDataJSON()});
+  return r.fulfill(calls.length===1?{status:503,json:{message:'Unknown commit'}}:{json:{id:'refund-fixture',invoiceId:'ordinary-invoice',status:'REFUNDED',amountMinor:10000,method:'MANUAL_BANK',reason:'Original inspected pack',reference:null,recordedAt:'2026-11-21T00:00:00Z',recordedOnly:true,externalReversalExecuted:false,replayed:true}});
+ });
+ await page.goto('/browser-tests/g16-collection-harness.html?ordinary');
+ await page.getByRole('button',{name:'পূর্ণ রিফান্ড খুলুন'}).click();
+ const dialog=page.getByRole('dialog');
+ await dialog.getByLabel(/রিফান্ডের কারণ/).fill('Original inspected pack');
+ await dialog.locator('select').first().selectOption('MANUAL_BANK');
+ await dialog.getByLabel('Refund branch').selectOption(branch);
+ const submit=dialog.getByRole('button',{name:'রিফান্ড রেকর্ড করুন',exact:true});
+ await expect(submit).toBeDisabled();
+ await dialog.getByLabel(/Original shelf/).check();
+ await dialog.getByLabel(pack,{exact:true}).check();
+ await dialog.locator('label.retail-refund-check input').last().check();
+ await expect(submit).toBeEnabled();
+ expect(await dialog.evaluate(e=>e.scrollWidth<=e.clientWidth+1)).toBeTruthy();
+ await submit.click();
+ await expect(dialog.getByLabel('Refund branch')).toBeDisabled();
+ await dialog.getByRole('button',{name:'একই রিফান্ড আবার চেষ্টা করুন'}).click();
+ await expect(dialog).toHaveCount(0);
+ expect(calls).toHaveLength(2);expect(calls[0]).toEqual(calls[1]);
+ expect(calls[0].body).toMatchObject({branchId:branch,receivedItems:[{invoiceLineId:line,returnLocationId:loc,inspected:true,physicalPackIds:[pack],intactSealsInspected:true}]});
+});

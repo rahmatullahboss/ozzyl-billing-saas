@@ -120,7 +120,7 @@ export async function registerPhysicalPackRoutes(app:FastifyInstance){
         }
         const permitted=await tx.query(`SELECT 1 FROM invoice_lines l JOIN invoices i
           ON i.shop_id=l.shop_id AND i.id=l.invoice_id
-          WHERE l.shop_id=$1 AND l.id=$2 AND l.product_id=$3 AND i.status='POSTED' AND i.tracked_order`,[x.shopId,q.invoiceLineId,x.productId]);
+          WHERE l.shop_id=$1 AND l.id=$2 AND l.product_id=$3 AND i.status='POSTED' AND (i.tracked_order OR ($4='DELIVERED' AND to_regprocedure('public.g16_restore_original_immediate_refund(uuid,uuid,uuid,uuid,text,bigint,uuid,jsonb)') IS NOT NULL))`,[x.shopId,q.invoiceLineId,x.productId,q.state??'ALLOCATED']);
         if(!permitted.rowCount)return fail(404,'PACK_SALE_LINE_NOT_FOUND','Order line not found');
         const r=await tx.query(`SELECT g.container_id AS id,g.container_id::text AS "serialNumber",g.selling_factor AS "baseFactor"
           FROM electronics_serial_pack_invoice_groups g WHERE g.shop_id=$1 AND g.product_id=$2 AND g.invoice_line_id=$3

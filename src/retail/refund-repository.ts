@@ -4,6 +4,10 @@ import {scopedTx} from '../db.js';
 import {g11CouponAwareInvoiceTx,g11CompensateCouponInvoiceTx} from '../g11-coupon-aware-financial-tx.js';
 import {compensateLoyaltyInvoiceTx} from '../g11-loyalty-repository.js';
 import {MAX_PIECES} from '../stock.js';
+import {g16RuntimeEnabled} from '../branch/g16-immediate-sale.js';
+import {g16OriginalPostingBranchTx} from '../branch/g16-finance-original-posting.js';
+import type {G16Principal} from '../branch/g16-common.js';
+import {sealedPackSalesEnabled} from '../commerce/serial-pack-sales.js';
 import {applyCanonicalFullReturnedSerials} from '../electronics-serial-canonical.js';
 import {lockStockCount,saleMovementsForVoid,setStockPieces} from '../stock-repository.js';
 import {redactAuditText} from './audit-repository.js';
@@ -88,7 +92,7 @@ export async function restoreRefundStock(tx:PoolClient,shopId:string,actorId:str
 
 /** Invoice lock is the serialization point for refund, refund retry, and canonical owner void. */
 export async function performFullRefundTx(
-  tx:PoolClient,actor:RefundActor,invoiceId:string,input:RefundRequest,key:string,ipAddress:string|null=null
+  tx:PoolClient,actor:RefundActor,invoiceId:string,input:RefundRequest,key:string,ipAddress:string|null=null,principal?:G16Principal
 ):Promise<RefundResult>{
   const hash=digest([actor.shopId,invoiceId,actor.id,input]);
     const locked=await tx.query<InvoiceRow>(
@@ -141,16 +145,33 @@ export async function performFullRefundTx(
       [actor.shopId,invoiceId]);
     if(safeMinor(payment.rows[0].paid)!==paid)
       fail(409,'PAYMENT_HISTORY_MISMATCH','বিলের payment history সঠিক নয়');
+    const authority=g16RuntimeEnabled()?(await tx.query<{mode:string;epoch:string}>("SELECT mode,epoch::text FROM g16_shop_authority WHERE shop_id=$1",[actor.shopId])).rows[0]:undefined;
+    const active=authority?.mode==='ACTIVE';
+    let refundBranch:string|null=null;
+    if(active){
+      if(actor.role!=='OWNER'||!principal)fail(403,'G16_IMMEDIATE_REFUND_OWNER_REQUIRED','Owner and authenticated session required');
+      if(!input.receivedItems?.length||input.receivedSerials||!input.branchId)fail(422,'G16_IMMEDIATE_REFUND_INSPECTION_REQUIRED','Confirm every original line, actual receiving shelf and refund branch');
+      if(input.receivedItems!.some(x=>x.physicalPackIds?.length||x.intactSealsInspected)&&!sealedPackSalesEnabled())fail(409,'G16_IMMEDIATE_REFUND_PACK_DISABLED','Sealed pack refund not enabled');
+      if(input.receivedItems!.some(x=>x.serialNumbers?.length)&&process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED!=='1')fail(409,'G16_IMMEDIATE_REFUND_SERIAL_DISABLED','Serial refund not enabled');
+      const ready=await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_restore_original_immediate_refund(uuid,uuid,uuid,uuid,text,bigint,uuid,jsonb)') IS NOT NULL AS ready");
+      if(!ready.rows[0]?.ready)fail(409,'G16_IMMEDIATE_REFUND_SCHEMA_PENDING','Original location refund writer unavailable');
+      refundBranch=await g16OriginalPostingBranchTx(tx,actor.shopId,principal,{kind:'REFUND',branchId:input.branchId!,method:input.method,cashShiftId:input.cashShiftId});
+    }else if(input.branchId||input.cashShiftId||input.receivedItems)fail(409,'G16_IMMEDIATE_REFUND_NOT_ACTIVE','Location refund authority not active');
     const record=await tx.query<StoredRefund>(
       `INSERT INTO refund_records
-       (shop_id,invoice_id,actor_user_id,original_cashier_user_id,amount_minor,method,reason,reference)
-       VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+       (shop_id,invoice_id,actor_user_id,original_cashier_user_id,amount_minor,method,reason,reference${refundBranch?',refund_branch_id':''})
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8${refundBranch?',$9':''})
        RETURNING id,invoice_id,amount_minor::text,method,reason,reference,recorded_at`,
-      [actor.shopId,invoiceId,actor.id,invoice.cashier_user_id,total,input.method,input.reason,input.reference??null]);
+      [actor.shopId,invoiceId,actor.id,invoice.cashier_user_id,total,input.method,input.reason,input.reference??null,...(refundBranch?[refundBranch]:[])]);
      // The refund UI submits exact physical serials; price/quantity are always
      // reconstructed from the ORIGINAL immutable invoice, never serial count.
      // For one CARTON, commercial quantity is 1 but physical serial count is 4.
-     const restoredLines=await restoreRefundStock(tx,actor.shopId,actor.id,invoiceId);
+     let restoredLines:number;
+     if(active){
+       try{const q=await tx.query<{n:number}>('SELECT public.g16_restore_original_immediate_refund($1,$2,$3,$4,$5,$6::bigint,$7,$8::jsonb) AS n',[actor.shopId,invoiceId,record.rows[0].id,actor.id,principal!.sessionHash,authority!.epoch,input.cashShiftId??null,JSON.stringify(input.receivedItems)]);restoredLines=q.rows[0]?.n;if(!Number.isSafeInteger(restoredLines)||restoredLines!==input.receivedItems!.length)fail(409,'G16_IMMEDIATE_REFUND_RESULT_INVALID','Original reversal evidence missing');}
+       catch(error){const e=error as {code?:string;message?:string};if(e.code==='42501'||e.code==='23514'||e.code==='23505')fail(e.code==='42501'?403:409,'G16_IMMEDIATE_REFUND_CONFLICT','Original stock or inspection verification failed');throw error;}
+     }else{
+     restoredLines=await restoreRefundStock(tx,actor.shopId,actor.id,invoiceId);
      const chosen=input.receivedSerials??[];
      const original=chosen.length?await tx.query<{id:string;quantity:string}>(`
        SELECT id,quantity::text FROM invoice_lines
@@ -164,7 +185,8 @@ export async function performFullRefundTx(
            return fail(409,'SERIAL_RETURN_LINE_MISMATCH','অরিজিনাল ইনভয়েস লাইন পাওয়া যায়নি');
          return {invoiceLineId:item.invoiceLineId,quantity,serialNumbers:item.serialNumbers};
        }));
-    const updated=await tx.query(
+    }
+     const updated=await tx.query(
       "UPDATE invoices SET status='REFUNDED' WHERE shop_id=$1 AND id=$2 AND status='POSTED'",
       [actor.shopId,invoiceId]);
     if(updated.rowCount!==1)fail(409,'INVOICE_STATUS_RACE','বিলের অবস্থা পরিবর্তিত হয়েছে');
@@ -186,12 +208,41 @@ export async function performFullRefundTx(
     return output;
 }
 export async function recordFullRefund(
-  actor:RefundActor,invoiceId:string,input:RefundRequest,key:string,ipAddress:string|null=null
+  actor:RefundActor,invoiceId:string,input:RefundRequest,key:string,ipAddress:string|null=null,principal?:G16Principal
 ):Promise<RefundResult>{
   return g11CouponAwareInvoiceTx(actor.shopId,invoiceId,
-    tx=>performFullRefundTx(tx,actor,invoiceId,input,key,ipAddress));
+    tx=>performFullRefundTx(tx,actor,invoiceId,input,key,ipAddress,principal));
 }
 
+/** Read original line custody without mutating refund or stock. */
+export async function readImmediateRefundContext(actor:RefundActor,invoiceId:string){
+  if(!g16RuntimeEnabled())return {active:false};
+  return scopedTx(actor.shopId,async tx=>{
+    const mode=await tx.query<{mode:string}>("SELECT mode FROM g16_shop_authority WHERE shop_id=$1",[actor.shopId]);
+    if(mode.rows[0]?.mode!=='ACTIVE')return {active:false};
+    if(actor.role!=='OWNER')return {active:true,eligible:false,lines:[]};
+    const ready=await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_restore_original_immediate_refund(uuid,uuid,uuid,uuid,text,bigint,uuid,jsonb)') IS NOT NULL AS ready");
+    if(!ready.rows[0]?.ready)return {active:true,eligible:false,lines:[]};
+    const bill=await tx.query("SELECT id FROM invoices WHERE shop_id=$1 AND id=$2 AND NOT tracked_order AND status='POSTED' AND total_minor>0 AND total_minor=paid_minor AND issue_branch_id IS NOT NULL",[actor.shopId,invoiceId]);
+    if(!bill.rowCount)return {active:true,eligible:false,lines:[]};
+    const rows=await tx.query<{invoiceLineId:string;productId:string;description:string;quantity:string;sourceLocationId:string;locationName:string;serialCount:number;packCount:number;eligible:boolean}>(`
+      SELECT l.id AS "invoiceLineId",l.product_id AS "productId",l.description,l.quantity::text AS quantity,
+        l.source_location_id AS "sourceLocationId",loc.name AS "locationName",
+        (SELECT count(*)::int FROM electronics_serial_units u WHERE u.shop_id=l.shop_id AND u.invoice_line_id=l.id AND u.state='DELIVERED' AND u.handover_line_id IS NULL) AS "serialCount",
+        (SELECT count(*)::int FROM electronics_serial_pack_invoice_groups g WHERE g.shop_id=l.shop_id AND g.invoice_line_id=l.id AND g.source_kind='SALE') AS "packCount",
+        COALESCE(loc.active AND loc.kind='SALEABLE' AND loc.branch_id=i.issue_branch_id AND p.active AND p.track_stock AND p.unit_code='PCS' AND l.unit_code='PCS'
+          AND l.bundle_base_factor IS NULL AND l.scale_base_units IS NULL AND l.reserved_pieces=0
+          AND NOT EXISTS(SELECT 1 FROM pharmacy_product_controls x WHERE x.shop_id=l.shop_id AND x.product_id=l.product_id)
+          AND NOT EXISTS(SELECT 1 FROM product_pack_allocations x WHERE x.shop_id=l.shop_id AND x.product_id=l.product_id)
+          AND EXISTS(SELECT 1 FROM stock_movements s WHERE s.shop_id=l.shop_id AND s.invoice_line_id=l.id AND s.kind='SALE' AND s.location_id=l.source_location_id),false) AS eligible
+      FROM invoice_lines l JOIN invoices i ON i.shop_id=l.shop_id AND i.id=l.invoice_id
+      LEFT JOIN inventory_locations loc ON loc.shop_id=l.shop_id AND loc.id=l.source_location_id
+      LEFT JOIN catalog_products p ON p.shop_id=l.shop_id AND p.id=l.product_id
+      WHERE l.shop_id=$1 AND l.invoice_id=$2 ORDER BY l.line_no`,[actor.shopId,invoiceId]);
+    const lines=rows.rows;
+    return {active:true,eligible:lines.length>0&&lines.every(l=>l.eligible&&(!l.packCount||sealedPackSalesEnabled())&&(!l.serialCount||process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED==='1')),lines};
+  },{readOnly:true});
+}
 export async function readRefundPolicy(shopId:string,ownerId:string){
   return scopedTx(shopId,async tx=>{
     const member=await tx.query(
