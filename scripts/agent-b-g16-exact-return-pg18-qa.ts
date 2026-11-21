@@ -437,6 +437,31 @@ try{
    assert.equal((await post('/bills',bill([nonstock.serial_number],locationB))).statusCode,409);
    await assert.rejects(scoped(app,shop,tx=>tx.query("INSERT INTO electronics_serial_events(shop_id,unit_id,event_type,invoice_line_id,actor_user_id,note,nonstock_origin_event_id,nonstock_location_id,nonstock_reference) SELECT shop_id,id,'NONSTOCK_HELD',invoice_line_id,$2,'Forged event evidence',$3,$4,'Forged reference' FROM electronics_serial_units WHERE shop_id=$1 AND id=$5",[shop,owner,hold.originalReturnEventId,quarantine,hold.unitId])),/G16_SERIAL_NONSTOCK_EVIDENCE_DENIED/);
  });
+ await pass('exact stocked transfer quarantine disposal uses original loss and valuation evidence',async()=>{
+   const chosen=(await pick(locationB)).json().units[0];
+   assert.ok(chosen);
+   const t=await start(locationB,locationA,1);
+   const dispatch=await post(t.path+'/dispatch',{expectedRevision:2,lines:[{lineId:t.line,dispatchBase:1,dispatchSerialIds:[chosen.id]}]});assert.equal(dispatch.statusCode,200,dispatch.body);
+   const received=await post(t.path+'/receipts',{expectedRevision:3,quarantineLocationId:quarantine,inspectionEvidence:'Physically witnessed damaged unit',lines:[{lineId:t.line,acceptedBase:0,quarantinedBase:1,quarantinedSerialIds:[chosen.id],lostBase:0,returnedBase:0}]});assert.equal(received.statusCode,200,received.body);
+   const base='/inventory-locations/'+quarantine;
+   const q=await http.inject({method:'GET',url:'/api/shops/'+shop+base+'/quarantined-serials?serialNumber='+encodeURIComponent(chosen.serialNumber),headers:{cookie:'ozzyl_session='+ownerToken}});
+   assert.equal(q.statusCode,200,q.body);assert.equal(q.json().disposalAvailable,true);
+   const u=q.json().units[0],body={unitId:u.id,productId:u.productId,expectedTransferId:u.expectedTransferId,stockRevision:Number(u.stockRevision),inspectionEvidence:'Physical disposal witnessed: QA receipt 001',confirmed:true};
+   const path=base+'/dispose-serial',before=await facts();
+   for(const invalid of [{...body,unitId:ids[3]},{...body,expectedTransferId:randomUUID()},{...body,stockRevision:body.stockRevision+1}]){
+    const denied=await post(path,invalid);assert.equal(denied.statusCode,409,denied.body);assert.deepEqual(await facts(),before);
+   }
+   assert.equal((await post(path,body,cashierToken)).statusCode,403);
+   const key1=key(),pair=await Promise.all([post(path,body,ownerToken,key1),post(path,body,ownerToken,key1)]);
+   for(const r of pair)assert.equal(r.statusCode,200,r.body);
+   const receipt=pair[0].json();assert.equal(pair[1].json().eventId,receipt.eventId);assert.equal(receipt.moneyPosted,false);
+   assert.equal((await post(path,body)).statusCode,409);
+   const after=await facts();assert.equal(after.global,before.global-1);assert.equal(after.b,before.b);
+   const proof=await scoped(admin,shop,async tx=>(await tx.query("SELECT u.state,s.kind,s.delta_pieces::int AS delta,c.physical_base::int AS cost_qty,c.cost_minor FROM electronics_serial_units u JOIN electronics_serial_events e ON e.shop_id=u.shop_id AND e.unit_id=u.id JOIN g16_pcs_quarantine_events q ON q.shop_id=e.shop_id AND q.id=e.stock_disposal_id JOIN stock_movements s ON s.shop_id=q.shop_id AND s.id=q.stock_movement_id JOIN cogs_stock_events c ON c.shop_id=s.shop_id AND c.stock_movement_id=s.id WHERE u.shop_id=$1 AND u.id=$2",[shop,u.id])).rows[0]);
+   assert.deepEqual(proof,{state:'STOCK_DISPOSED',kind:'DAMAGE',delta:-1,cost_qty:-1,cost_minor:null});
+   assert.equal((await post(base+'/release-serial',{unitId:u.id,expectedTransferId:u.expectedTransferId,destinationLocationId:locationA,inspectionEvidence:'Invalid release after disposal'})).statusCode,409);
+   assert.equal((await post('/bills',bill([chosen.serialNumber],locationA))).statusCode,409);
+ });
  console.log('EXACT_TRANSFER_AND_RETURN_PG18_PASS',passed);
 }catch(e){console.error(e);process.exitCode=1;}finally{
  if(fastify)await fastify.close();

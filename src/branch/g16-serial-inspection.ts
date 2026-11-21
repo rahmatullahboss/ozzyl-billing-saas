@@ -1,4 +1,4 @@
-import {g16Fail,g16PrincipalTx,g16LocationTx,type G16Principal,type G16Tx} from './g16-common.js';
+import {g16Fail,g16PrincipalTx,g16LocationTx,g16Once,g16Audit,type G16Principal,type G16Tx} from './g16-common.js';
 import {commerceDeploymentEnabled} from '../../shared/commerce-capability-policy.js';
 export type SerialInspectionInput={unitId:string;sourceLocationId:string;destinationLocationId:string;expectedTransferId:string;inspectionEvidence:string};
 async function ready(tx:G16Tx,principal:G16Principal){
@@ -18,14 +18,16 @@ export async function g16QuarantinedSerialOptionsTx(tx:G16Tx,p:G16Principal,sour
  if(!q.rows[0]?.ready)return {enabled:false,units:[]};
  const loc=await g16LocationTx(tx,p,source,'ADMIN');
  if(loc.kind!=='QUARANTINE')g16Fail('G16_SERIAL_INSPECTION_LOCATION_INVALID',422);
- const units=await tx.query(`SELECT u.id,u.serial_number AS "serialNumber",u.product_id AS "productId",u.custody_event_id AS "expectedTransferId"
+ const disposalAvailable=(await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_dispose_original_pcs_quarantine(uuid,uuid,text,uuid,uuid,bigint,bigint,uuid,uuid,text,uuid)') IS NOT NULL AS ready")).rows[0]?.ready===true;
+  const units=await tx.query(`SELECT u.id,u.serial_number AS "serialNumber",u.product_id AS "productId",u.custody_event_id AS "expectedTransferId",s.revision::text AS "stockRevision"
  FROM electronics_serial_units u JOIN electronics_serial_events e ON e.shop_id=u.shop_id AND e.unit_id=u.id
  AND e.transfer_event_id=u.custody_event_id AND e.event_type='TRANSFER_QUARANTINED'
  JOIN electronics_serial_pack_memberships m ON m.shop_id=u.shop_id AND m.unit_id=u.id AND m.product_id=u.product_id AND m.receipt_line_id=u.receipt_line_id
+ JOIN location_stock s ON s.shop_id=u.shop_id AND s.location_id=u.custody_location_id AND s.product_id=u.product_id
  WHERE u.shop_id=$1 AND u.custody_location_id=$2 AND u.custody_phase='AT_LOCATION' AND u.state='AVAILABLE'
  AND m.box_id IS NULL AND ($3::text IS NULL OR u.serial_key=upper(btrim($3)))
  ORDER BY u.serial_key LIMIT 500`,[p.actor.shopId,source,serialNumber??null]);
- return {enabled:true,units:units.rows};
+ return {enabled:true,disposalAvailable,units:units.rows};
 }
 export async function g16ReleaseQuarantinedSerialTx(tx:G16Tx,p:G16Principal,body:SerialInspectionInput,key:string){
  // Reuse original app idempotency store; transaction includes the protected writer.
@@ -43,4 +45,24 @@ export async function g16ReleaseQuarantinedSerialTx(tx:G16Tx,p:G16Principal,body
  await tx.query('UPDATE idempotency_keys SET response_json=$4::jsonb WHERE shop_id=$1 AND action=$2 AND idem_key=$3',[shop,action,key,JSON.stringify(response)]);
  return {...response,replayed:false};
  }catch(e){const x=e as {code?:string;message?:string};if(x.code==='42501'||x.code==='23514'||x.code==='23505')g16Fail(x.message?.startsWith('G16_')?x.message:'G16_SERIAL_INSPECTION_CONFLICT',x.code==='42501'?403:409);throw e;}
+}
+
+export async function g16DisposeStockedSerialTx(tx:G16Tx,p:G16Principal,body:{unitId:string;productId:string;expectedTransferId:string;locationId:string;stockRevision:number;inspectionEvidence:string;confirmed:true},key:string){
+ await g16PrincipalTx(tx,p,true);
+ if(!commerceDeploymentEnabled('SERIAL_TRACKING','server',process.env))g16Fail('G16_SERIAL_INSPECTION_DISABLED',403);
+ const loc=await g16LocationTx(tx,p,body.locationId,'ADMIN');
+ if(loc.kind!=='QUARANTINE')g16Fail('G16_SERIAL_INSPECTION_LOCATION_INVALID',422);
+ if(!(await tx.query("SELECT to_regprocedure('public.g16_dispose_original_pcs_quarantine(uuid,uuid,text,uuid,uuid,bigint,bigint,uuid,uuid,text,uuid)') IS NOT NULL AS ready")).rows[0]?.ready)g16Fail('G16_STOCK_DISPOSAL_NOT_ADMITTED',403);
+ return g16Once(tx,p,'G16_STOCKED_SERIAL_DISPOSAL',key,body,async()=>{
+  try{
+   const r=await tx.query<{receipt:{eventId:string;action:'DISPOSE';quantityBase:number;stockMovementId:string;serialUnitId:string;valuationStatus:string;moneyPosted:false}}>(
+    'SELECT public.g16_dispose_original_pcs_quarantine($1,$2,$3,$4,$5,$6::bigint,1::bigint,NULL::uuid,$7,$8,$9) AS receipt',
+    [p.actor.shopId,p.actor.id,p.sessionHash,body.productId,loc.id,body.stockRevision,body.expectedTransferId,body.inspectionEvidence,body.unitId]);
+   const receipt=r.rows[0]?.receipt;
+   if(!receipt?.eventId||!receipt.stockMovementId||receipt.action!=='DISPOSE'||receipt.quantityBase!==1||receipt.serialUnitId!==body.unitId||receipt.moneyPosted!==false)
+    return g16Fail('G16_STOCK_DISPOSAL_RECEIPT_INVALID');
+   await g16Audit(tx,p,'G16_STOCKED_SERIAL_DISPOSAL',receipt.eventId,{...body,...receipt});
+   return receipt;
+  }catch(error){const e=error as {code?:string;message?:string};if(e.code==='42501'||e.code==='23514'||e.code==='23505')g16Fail(e.message?.startsWith('G16_')?e.message:'G16_STOCK_DISPOSAL_CONFLICT',e.code==='42501'?403:409);throw error;}
+ });
 }
