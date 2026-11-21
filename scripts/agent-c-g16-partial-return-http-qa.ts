@@ -26,7 +26,7 @@ try{
  await tx.query("INSERT INTO shops(id,slug,name,owner_user_id,active_until) VALUES($1,$2,'Finance QA',$3,now()+interval '30 days'),($4,$5,'Other QA',$6,now()+interval '30 days')",[shop,'finqa-'+shop.slice(0,13),owner,foreignShop,'finqa-'+foreignShop.slice(0,13),foreignOwner]);
  await tx.query("INSERT INTO memberships(shop_id,user_id,role,active) VALUES($1,$2,'OWNER',true),($1,$3,'CASHIER',true),($4,$5,'OWNER',true)",[shop,owner,cashier,foreignShop,foreignOwner]);
  await tx.query("INSERT INTO branches(shop_id,id,code,name,created_by) VALUES($1,$2,'MAIN','Main branch',$3),($1,$4,'REF','Other branch',$3)",[shop,branch,owner,otherBranch]);
- await tx.query("INSERT INTO branch_memberships(shop_id,branch_id,user_id,granted_by) VALUES($1,$2,$3,$4)",[shop,branch,cashier,owner]);
+ await tx.query("INSERT INTO branch_memberships(shop_id,branch_id,user_id,granted_by) VALUES($1,$2,$3,$4),($1,$5,$3,$4)",[shop,branch,cashier,owner,otherBranch]);
  await tx.query("INSERT INTO inventory_locations(shop_id,id,branch_id,code,name,kind,created_by) VALUES($1,$2,$3,'SALE','Sale shelf','SALEABLE',$4)",[shop,location,branch,owner]);
  await tx.query("INSERT INTO catalog_products(shop_id,id,name,unit_price_minor,active,track_stock,stock_on_hand,reserved_pieces) VALUES($1,$2,'Synthetic PCS',100,true,true,10,0)",[shop,product]);
  await tx.query("INSERT INTO location_stock(shop_id,location_id,product_id,physical_base,reserved_base) VALUES($1,$2,$3,10,0)",[shop,location,product]);
@@ -103,8 +103,13 @@ try{
  assert.deepEqual(p.map(x=>x.statusCode).sort(),[200,201],p.map(x=>x.body).join(';'));
  assert.equal(ok(p[0]).payoutId,ok(p[1]).payoutId);
  assert.equal(ok(await send('/cash-shifts/'+shift)).shift.expectedCashMinor,'600');
- const closed=ok(await send('/cash-shifts/'+shift+'/close',{countedCashMinor:'600',closingNote:'Verified physical close'}));
+ const closed=ok(await send('/cash-shifts/'+shift+'/close',{countedCashMinor:'600',closingNote:'Verified physical close',handoverToUserId:cashier}));
  assert.equal(closed.expectedCashMinor,'600');
+ const successor=ok(await send('/cash-shifts/open',{openingFloatMinor:'600',branchId:otherBranch,handoverFromShiftId:shift},randomUUID(),cashierToken));
+ assert.equal(ok(await send('/cash-shifts/'+successor.shiftId,undefined,randomUUID(),cashierToken)).shift.expectedCashMinor,'600');
+ const handover=(await db.query("SELECT accepted_by,destination_shift_id FROM g16_cash_shift_handover_receipts WHERE shop_id=$1 AND source_shift_id=$2",[shop,shift])).rows[0];
+ assert.deepEqual(handover,{accepted_by:cashier,destination_shift_id:successor.shiftId});
+ console.log('PASS independently authenticated successor shift accepts exactly the counted physical cash');
  console.log('PASS forged header and replay denied, cash obligation distinct from physical payout, concurrent payout replay and closing reconciliation');
- console.log('AGENT_C_PARTIAL_RETURN_HTTP 3/3 PASS');
+ console.log('AGENT_C_PARTIAL_RETURN_HTTP 4/4 PASS');
 }finally{if(app)await app.close();await db.end();}
