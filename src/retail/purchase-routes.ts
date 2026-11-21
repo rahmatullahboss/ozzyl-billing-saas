@@ -15,7 +15,7 @@ import {
 } from './purchase-schema.js';
 import type {UnitCode} from '../../shared/quantity-units.js';
 import {planPurchaseReceiptQuantity} from '../../shared/purchase-receiving-quantity.js';
-import {captureSerialsInReceipt,SerialIntegrityError} from '../electronics-serial-domain.js';
+import {captureSerialsInReceipt,SerialIntegrityError,verifySerialBatch} from '../electronics-serial-domain.js';
 import {capturePhysicalSerialPackReceiptTx,serialPackPersistenceEnabled,serialPackWritersReadyTx} from '../commerce/serial-physical-pack-persistence.js';
 import {g16RuntimeEnabled} from '../branch/g16-immediate-sale.js';
 import {planSupplierReturnCredit} from '../../shared/supplier-return-credit.js';
@@ -513,6 +513,8 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
         ORDER BY p.created_at,p.id`,[shopId,orderId]);
       const lines=await tx.query(`SELECT p.id AS "payableId",rl.id AS "receiptLineId",
         pl.product_name AS "productName",pl.sale_unit_code AS "saleUnitCode",
+        rl.product_id AS "productId",
+        EXISTS(SELECT 1 FROM electronics_product_profiles ep WHERE ep.shop_id=rl.shop_id AND ep.product_id=rl.product_id AND ep.serial_tracking_enabled) AS "serialTracked",
         rl.received_base_units::text AS "receivedBaseUnits",
         rl.received_cost_minor::text AS "receivedCostMinor",
         COALESCE(ret.returned,0)::text AS "returnedBaseUnits"
@@ -743,12 +745,19 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
       if(before-BigInt(stock.reserved_pieces)<quantity)
         fail(422,'RETURN_RESERVED_STOCK','ফেরত দেওয়ার মতো রিজার্ভমুক্ত স্টক নেই');
       const after=(before-quantity).toString();
+      const serialPolicy=await tx.query<{tracked:boolean;ready:boolean}>(`SELECT
+        EXISTS(SELECT 1 FROM electronics_product_profiles WHERE shop_id=$1 AND product_id=$2 AND serial_tracking_enabled) AS tracked,
+        to_regprocedure('public.g16_serial_supplier_return_history_guard()') IS NOT NULL AS ready`,[shopId,line.rows[0].product_id]);
+      const tracked=serialPolicy.rows[0]?.tracked===true;
+      if(tracked&&(!supplierReturnEpoch||!serialPolicy.rows[0]?.ready))fail(409,'G16_SERIAL_SUPPLIER_RETURN_NOT_CERTIFIED','Exact supplier return custody unavailable');
+      if(!tracked&&body.serialNumbers?.length)fail(422,'SERIAL_TRACKING_DISABLED','Untracked product cannot accept serial numbers');
+      const serialKeys=tracked?verifySerialBatch(body.serialNumbers??[],body.returnBaseUnits):[];
       const saved=await tx.query(`INSERT INTO purchase_supplier_returns(
         shop_id,payable_id,receipt_id,purchase_receipt_line_id,product_id,
-        returned_base_units,credit_minor,stock_before,stock_after,reason,reference,recorded_by)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id,recorded_at`,
+        returned_base_units,credit_minor,stock_before,stock_after,reason,reference,recorded_by${tracked?',serial_keys':''})
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12${tracked?',$13::text[]':''}) RETURNING id,recorded_at`,
         [shopId,payableId,payable.rows[0].receipt_id,body.purchaseReceiptLineId,line.rows[0].product_id,
-          body.returnBaseUnits,plan.creditMinor,before.toString(),after,body.reason,body.reference,actor.id]);
+          body.returnBaseUnits,plan.creditMinor,before.toString(),after,body.reason,body.reference,actor.id,...(tracked?[serialKeys]:[])]);
       const allocation=await tx.query(`INSERT INTO purchase_supplier_return_allocations
         (shop_id,return_id,payable_id,ap_offset_minor,receivable_minor,created_by)
         VALUES($1,$2,$3,$4,$5,$6) RETURNING id`,
@@ -782,13 +791,13 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
         payableId,receiptLineId:body.purchaseReceiptLineId,returnedBaseUnits:body.returnBaseUnits,
         creditMinor:plan.creditMinor,priorDueMinor:split.dueBeforeMinor,reason:body.reason,
         apOffsetMinor:split.apOffsetMinor,refundReceivableMinor:split.refundReceivableMinor,
-        refundReceivableId,bankRefundRecorded:false,receivedMoney:false,...(returnedLocationId?{returnedLocationId}:{})
+        refundReceivableId,bankRefundRecorded:false,receivedMoney:false,...(tracked?{serialNumbers:serialKeys}:{}),...(returnedLocationId?{returnedLocationId}:{})
       });
       const result={returnId:saved.rows[0].id,payableId,receiptLineId:body.purchaseReceiptLineId,
         returnedBaseUnits:body.returnBaseUnits,creditMinor:plan.creditMinor,
         apOffsetMinor:split.apOffsetMinor,refundReceivableMinor:split.refundReceivableMinor,
         refundReceivableId,remainingDueMinor:split.remainingDueMinor,
-        receivedMoney:false,bankRefundRecorded:false,returnedAt:saved.rows[0].recorded_at,...(returnedLocationId?{returnedLocationId}:{})};
+        receivedMoney:false,bankRefundRecorded:false,returnedAt:saved.rows[0].recorded_at,...(tracked?{serialNumbers:serialKeys}:{}),...(returnedLocationId?{returnedLocationId}:{})};
       await tx.query('UPDATE idempotency_keys SET response_json=$4::jsonb WHERE shop_id=$1 AND action=$2 AND idem_key=$3',
         [shopId,action,key,JSON.stringify(result)]);
       return {...result,replayed:false};
