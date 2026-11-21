@@ -82,7 +82,7 @@ const fullReturnBase={
 export const orderReturnInput=z.discriminatedUnion('scope',[
   z.strictObject({...fullReturnBase,scope:z.literal('FULL_UNDELIVERED'),method:z.enum(ORDER_PAYMENT_METHODS),
     refundAmountMinor:z.number().int().safe().min(1)}),
-  z.strictObject({...fullReturnBase,scope:z.literal('FULL_RETURN'),
+  z.strictObject({...fullReturnBase,scope:z.literal('FULL_RETURN'),returnLocationId:orderUuid.optional(),
     receivedItems:z.array(z.strictObject({
       invoiceLineId:orderUuid,quantity:orderQuantity,inspected:z.literal(true),
       serialNumbers:z.array(z.string().trim().min(4).max(120)).max(50).optional()

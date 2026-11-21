@@ -1,5 +1,5 @@
 import {test,expect,type Page} from '@playwright/test';
-async function open(page:Page,active=true,shift=false,delivered=false){
+async function open(page:Page,active=true,shift=false,delivered=false,physical=false){
  const calls:{key:string;body:any}[]=[];
  await page.route('**/api/shops/fixture-shop/**',route=>{
  const path=new URL(route.request().url()).pathname;
@@ -9,12 +9,12 @@ async function open(page:Page,active=true,shift=false,delivered=false){
  if(path.endsWith('/returns')){
  const body=route.request().postDataJSON();calls.push({key:route.request().headers()['idempotency-key'],body});
  if(active&&calls.length===1)return route.fulfill({status:503,json:{message:'Synthetic uncertain'}});
- const result={scope:body.scope,invoiceId:'tracked-invoice',returnId:'return-a',refundId:'refund-a',status:'REFUNDED',creditMinor:body.expectedCreditMinor,refundAmountMinor:body.refundAmountMinor,method:body.method,reference:body.reference??null,recordedAt:new Date().toISOString(),recordedOnly:true,externalReversalExecuted:false,dueMinor:0,replayed:calls.length>1,physicalRestockedPieces:0,releasedByProduct:[{productId:'product-1',pieces:2}],...(active?{refundBranchId:calls.length===2?'wrong-branch':body.branchId}:{})};
+ const result={scope:body.scope,invoiceId:'tracked-invoice',returnId:'return-a',refundId:'refund-a',status:'REFUNDED',creditMinor:body.expectedCreditMinor,refundAmountMinor:body.refundAmountMinor,method:body.method,reference:body.reference??null,recordedAt:new Date().toISOString(),recordedOnly:true,externalReversalExecuted:false,dueMinor:0,replayed:calls.length>1,physicalRestockedPieces:0,releasedByProduct:[{productId:'product-1',pieces:2}],...(active?{refundBranchId:!physical&&calls.length===2?'wrong-branch':body.branchId}:{}),...(physical?{returnLocationId:calls.length===2?'wrong-shelf':'shelf-a',physicalRestockedPieces:calls.length===3?1:2,releasedByProduct:[],restockedByProduct:[{productId:'product-1',pieces:calls.length===3?1:2}]}:{})};
  return route.fulfill({json:result});
  }
  return route.fulfill({status:404,json:{message:'Synthetic route unavailable'}});
  });
- await page.goto('/browser-tests/g16-paid-return-harness.html'+(delivered?'?delivered=1':''));
+ await page.goto('/browser-tests/g16-paid-return-harness.html'+(delivered?'?delivered=1'+(physical?'&physical=1':''):''));
  return calls;
 }
 test('mobile refund requires real noncash branch and retries malformed success with same key',async({page})=>{
@@ -41,6 +41,26 @@ test('legacy desktop unchanged, no G16 source',async({page})=>{
 });
 test('ACTIVE delivered return remains blocked',async({page})=>{
  const calls=await open(page,true,true,true);const dialog=page.getByRole('dialog');
- await expect(dialog.getByText(/delivered-item or zero-paid return custody/)).toBeVisible();
+ await expect(dialog.getByText(/delivered-item custody|পণ্য ফেরতের custody/)).toBeVisible();
  await expect(dialog.locator('button[type=submit]')).toBeDisabled();expect(calls).toHaveLength(0);
+});
+
+test('physical FULL_RETURN requires exact original receiving shelf and stock acknowledgement',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ const calls=await open(page,true,true,true,true);
+ const dialog=page.getByRole('dialog'),submit=dialog.locator('button[type=submit]');
+ await dialog.getByLabel('Return receiving shelf').waitFor();
+ await dialog.locator('textarea').fill('Synthetic physical inspected full return');
+ await dialog.locator('fieldset input[type=checkbox]').check();
+ await dialog.locator('form > label input[type=checkbox]').check();
+ await expect(submit).toBeDisabled();
+ await dialog.getByLabel('Return receiving shelf').selectOption('shelf-a');
+ await dialog.locator('form > label input[type=checkbox]').check();
+ await submit.click();
+ await expect(dialog.getByText(/Synthetic uncertain/)).toBeVisible();await submit.click();
+ await expect.poll(()=>calls.length).toBe(2);await expect(submit).toBeEnabled();await submit.click();
+ await expect(dialog.getByText(/Physical return stock outcome is not verified/)).toBeVisible();await submit.click();
+ await expect(dialog.getByRole('status')).toBeVisible();
+ expect(calls).toHaveLength(4);for(const call of calls)expect(call).toEqual(calls[0]);
+ expect(calls[0].body).toMatchObject({scope:'FULL_RETURN',returnLocationId:'shelf-a',branchId:'branch-b',cashShiftId:'drawer-b',receivedItems:[{invoiceLineId:'line-1',quantity:'2.000',inspected:true}]});
 });

@@ -118,6 +118,12 @@
       "path": "sql/candidates/g16_count_trigger_acl_UNNUMBERED.sql",
       "sha256": "84f5a67aedd1bc46e7e1c64dd1e3ec46011bd58e2afd3cb398781e44f29946d4",
       "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 19,
+      "path": "sql/candidates/g16_original_full_tracked_return_UNNUMBERED.sql",
+      "sha256": "ad017b2e16a7c7f1a6e27cdd16d0e75c846c7bb8e570d0d004c1176ee1ee6d0e",
+      "admission": "NOT_ADMITTED"
     }
   ]
 }
