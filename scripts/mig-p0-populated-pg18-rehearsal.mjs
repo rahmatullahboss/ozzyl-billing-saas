@@ -37,6 +37,7 @@ const executionCandidates=latest?finalExtensions().variants[batch]:expanded?cano
 const finalCount=87+executionCandidates.length;
 const unifiedLifecycle=batch==='combined'&&executionCandidates.some(c=>c.filename==='a00_exact_partial_nonstock_compat_UNNUMBERED.sql');
 const unifiedStockDisposal=unifiedLifecycle&&executionCandidates.some(c=>c.filename==='serial_p0_joint_stock_disposal_UNNUMBERED.sql');
+const unifiedAuthorityReader=unifiedLifecycle&&executionCandidates.some(c=>c.filename==='g16_authorization_helper_least_privilege_UNNUMBERED.sql');
 const unifiedSerialEventColumns=['order_partial_return_id','warranty_service_event_id','nonstock_origin_event_id','nonstock_location_id','nonstock_reference',...(unifiedStockDisposal?['stock_disposal_id']:[])];
 const candidateBytes=async item=>{
   const bytes=item.source?pendingBytes(item):await readFile(new URL('../sql/candidates/'+item.filename,import.meta.url));
@@ -53,7 +54,9 @@ for(const item of admission.candidates){
   const bytes=await readFile(new URL('../sql/candidates/'+item.filename,import.meta.url));
   assert.equal(createHash('sha256').update(bytes).digest('hex'),item.sha256,item.filename+' working-tree drift');
 }
-const port={baseline:55673,sealed:55674,loose:55675,combined:55676,canonical:55677,pack:55678,repair:55679,latestPack:55680,latestRepair:55681}[batch];
+const explicitPort=process.env.MIG_P0_QA_PORT;
+if(explicitPort!==undefined)assert.match(explicitPort,/^55\d{3}$/,'isolated QA port 55000–55999 required');
+const port=explicitPort===undefined?{baseline:55673,sealed:55674,loose:55675,combined:55676,canonical:55677,pack:55678,repair:55679,latestPack:55680,latestRepair:55681}[batch]:Number(explicitPort);
 const ownerPass=randomBytes(24).toString('hex'),appPass=randomBytes(24).toString('hex');
 const container='mig-p0-rehearsal-'+randomBytes(5).toString('hex');
 const ownerUrl=(db)=>'postgres://ozzyl_owner:'+ownerPass+'@127.0.0.1:'+port+'/'+db;
@@ -134,8 +137,11 @@ async function fingerprint(db){
   return using(db,async c=>{
     const out={};
     for(const table of ['users','shops','memberships','customers']){
-      const sql="SELECT count(*)::int AS n, md5(coalesce(string_agg(to_jsonb(t)::text,'|' ORDER BY to_jsonb(t)::text),'')) AS hash FROM "+table+" t";
-      out[table]=(await c.query(sql)).rows[0];
+      // Only the proven inert additive shop lock column is omitted. All
+      // original fields remain in the historical fingerprint on both sides.
+      const removed=unifiedAuthorityReader&&table==='shops'?['g16_auth_lock_anchor']:[];
+      const sql="SELECT count(*)::int AS n, md5(coalesce(string_agg((to_jsonb(t)-$1::text[])::text,'|' ORDER BY (to_jsonb(t)-$1::text[])::text),'')) AS hash FROM "+table+" t";
+      out[table]=(await c.query(sql,[removed])).rows[0];
     }
     for(const [table,columns] of Object.entries({
       invoices:'id,shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,status,customer_id,customer_name,customer_phone,customer_address',
@@ -367,6 +373,25 @@ try{
     await c.query('DROP ROLE ozzyl_g16_shift_handover_writer');
   });
   console.log('PASS MIG_P0_UNSAFE_PREEXISTING_ROLE_FAIL_CLOSED');
+  if(unifiedAuthorityReader){
+    // Even an otherwise NOLOGIN role with one preexisting business-data grant
+    // must not silently become the owner of authentication helpers.
+    await using('migp0_restored87',async c=>{
+      await c.query('CREATE ROLE ozzyl_g16_authority_reader NOLOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION');
+      await c.query('GRANT UPDATE(active) ON public.memberships TO ozzyl_g16_authority_reader');
+    });
+    migrate('migp0_restored87',false,qaRunnerRoot,/G16_AUTHORITY_READER_UPDATE_ACL_UNSAFE/);
+    assert.deepEqual(await ledger('migp0_restored87'),up);
+    assert.deepEqual(await fingerprint('migp0_restored87'),priorCandidates);
+    assert.deepEqual(await serialFingerprint(),priorSerial);
+    await using('migp0_restored87',async c=>{
+      assert.equal((await c.query("SELECT count(*)::int n FROM pg_attribute WHERE attrelid='public.sessions'::regclass AND attname='g16_auth_lock_anchor' AND NOT attisdropped")).rows[0].n,0);
+      assert.equal((await c.query("SELECT has_column_privilege('ozzyl_g16_authority_reader','public.memberships','active','UPDATE') unsafe")).rows[0].unsafe,true);
+      await c.query('REVOKE UPDATE(active) ON public.memberships FROM ozzyl_g16_authority_reader');
+      await c.query('DROP ROLE ozzyl_g16_authority_reader');
+    });
+    console.log('PASS MIG_P0_AUTHORITY_READER_EXCESS_GRANT_DENIED_ATOMICALLY');
+  }
   const last=join(qaRunnerRoot,'sql',proposed.at(-1).filename);
   const lastBytes=await readFile(last);
   await writeFile(last,Buffer.concat([lastBytes,Buffer.from('\nSELECT 1/0;\n')]));
@@ -475,6 +500,16 @@ try{
         OR member=(SELECT oid FROM pg_roles WHERE rolname='ozzyl_g16_shift_handover_writer')`)).rows[0];
     assert.equal(roleLinks.n,0);
     console.log('PASS MIG_P0_NEW_COMMAND_OWNER_ACL_SEARCH_PATH_AND_ROLE_DENIAL');
+    if(unifiedAuthorityReader){
+      const helpers=(await c.query("SELECT proname,pg_get_userbyid(proowner) own,prosecdef,proconfig FROM pg_proc WHERE proname=ANY($1::text[])",[['g16_assert_actor','g16_assert_opening_participant','g16_assert_target_cashier','g16_lock_active_branch']])).rows;
+      assert.equal(helpers.length,4);
+      for(const row of helpers)assert.deepEqual([row.own,row.prosecdef,row.proconfig],['ozzyl_g16_authority_reader',true,['search_path=pg_catalog, public']],row.proname);
+      for(const table of ['sessions','shops','branches','branch_memberships','inventory_locations']){
+        assert.equal((await c.query('SELECT count(*)::int n FROM public.'+table+' WHERE g16_auth_lock_anchor IS DISTINCT FROM 0')).rows[0].n,0);
+      }
+      assert.equal((await c.query("SELECT has_column_privilege('ozzyl_g16_authority_reader','public.memberships','active','UPDATE') unsafe")).rows[0].unsafe,false);
+      console.log('PASS MIG_P0_AUTHORITY_READER_ORIGINAL_ROWS_AND_OWNERS');
+    }
     await c.query('COMMIT');
   });
   assert.deepEqual(await ledger('migp0_restored87'),proposedLedger);

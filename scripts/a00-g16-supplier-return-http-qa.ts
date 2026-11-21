@@ -18,7 +18,9 @@ let app:Awaited<ReturnType<typeof import('../src/app.js')['buildApp']>>|undefine
 try{
  const proof=(await db.query("SELECT current_database() db,current_setting('server_version_num')::int v,(SELECT count(*)::int FROM schema_migrations) ledger,to_regclass('public.electronics_serial_pack_memberships') pack")).rows[0];
  assert.equal(proof.db,'g16qa');assert.equal(Math.floor(proof.v/10000),18);assert.equal(proof.ledger,87);assert.ok(proof.pack);
- await db.query(await readFile(new URL('../sql/candidates/g16_original_supplier_return_UNNUMBERED.sql',import.meta.url),'utf8'));
+ if(process.env.A00_FINAL_COMBINED_QA==='YES'){
+   assert.ok((await db.query("SELECT to_regprocedure('public.g16_post_canonical_supplier_return(uuid,uuid,uuid,text,text,bigint)') IS NOT NULL AS ready")).rows[0].ready);
+ }else await db.query(await readFile(new URL('../sql/candidates/g16_original_supplier_return_UNNUMBERED.sql',import.meta.url),'utf8'));
  // Explicit synthetic initial stock provenance; not a claim of production opening certification.
  const tx=await db.connect();
  try{
