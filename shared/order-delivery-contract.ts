@@ -156,7 +156,14 @@ export interface TrackedOrderHandoverDto {
   recipientName:string|null;
   note:string|null;
 }
+export type RefundPaymentAllocation={paymentId:string;amountMinor:number};
+export type RefundAllocationEvidence={
+  available:boolean;historyComplete:boolean;unallocatedRefundMinor:string;
+  sources:Array<{paymentId:string;method:string;collectedBranchId:string;receivedAt:string;remainingMinor:string}>;
+  history:Array<RefundPaymentAllocation&{refundId:string;actorUserId:string;recordedAt:string}>;
+};
 export interface TrackedOrderDetailResponse {
+  g16RefundAllocation?:RefundAllocationEvidence;
   /** Read-only original receiving-shelf eligibility. Posting revalidates all evidence. */
   g16PartialReturnEnabled?:boolean;
   g16FullReturnLocation?:{id:string;name:string;branchId:string}|null;

@@ -207,8 +207,29 @@ export async function orderDetailForActor(actor:ShopActor,id:string):Promise<Tra
         [actor.shopId,id,actor.id]);
       if(!permitted.rowCount)orderFail('NOT_FOUND','অর্ডার পাওয়া যায়নি',404);
     }
-    const detail=await orderDetail(tx,actor.shopId,id);
-    if(role!=='OWNER'||!g16RuntimeEnabled()||detail.order.status!=='POSTED')return detail;
+    let detail=await orderDetail(tx,actor.shopId,id);
+    if(role!=='OWNER'||!g16RuntimeEnabled())return detail;
+    const allocReady=await tx.query<{ready:boolean}>(`SELECT EXISTS(SELECT 1 FROM g16_shop_authority WHERE shop_id=$1 AND mode='ACTIVE')
+      AND to_regprocedure('public.g16_allocate_original_return_payment(uuid,uuid,uuid,uuid,text,jsonb)') IS NOT NULL AS ready`,[actor.shopId]);
+    if(allocReady.rows[0]?.ready){
+      const scope=[actor.shopId,id];
+      const unpaired=await tx.query<{minor:string}>(`SELECT COALESCE(sum(f.amount_minor-COALESCE(a.linked,0)),0)::text AS minor
+        FROM refund_records f LEFT JOIN LATERAL(SELECT sum(amount_minor::numeric) linked FROM g16_refund_payment_allocations
+         WHERE shop_id=f.shop_id AND refund_id=f.id) a ON true WHERE f.shop_id=$1 AND f.invoice_id=$2`,scope);
+      const sources=await tx.query<{paymentId:string;method:string;collectedBranchId:string;receivedAt:Date;remainingMinor:string}>(`SELECT p.id AS "paymentId",p.method,p.collected_branch_id AS "collectedBranchId",p.received_at AS "receivedAt",
+        (p.amount_minor-COALESCE(a.linked,0))::text AS "remainingMinor" FROM invoice_payments p
+        LEFT JOIN LATERAL(SELECT sum(amount_minor::numeric) linked FROM g16_refund_payment_allocations WHERE shop_id=p.shop_id AND payment_id=p.id) a ON true
+        WHERE p.shop_id=$1 AND p.invoice_id=$2 AND p.method IN('CASH','MANUAL_BANK','MANUAL_MOBILE')
+          AND p.collected_branch_id IS NOT NULL AND p.received_at IS NOT NULL AND p.received_by IS NOT NULL ORDER BY p.received_at,p.id`,scope);
+      const history=await tx.query<{refundId:string;paymentId:string;amountMinor:string;actorUserId:string;recordedAt:Date}>(`SELECT refund_id AS "refundId",payment_id AS "paymentId",amount_minor::text AS "amountMinor",actor_user_id AS "actorUserId",recorded_at AS "recordedAt"
+        FROM g16_refund_payment_allocations WHERE shop_id=$1 AND invoice_id=$2 ORDER BY recorded_at,refund_id,payment_id`,scope);
+      const unallocatedRefundMinor=unpaired.rows[0].minor;
+      const historyComplete=unallocatedRefundMinor==='0'&&sources.rows.length===detail.payments.length&&sources.rows.every(p=>/^\d+$/.test(p.remainingMinor));
+      detail={...detail,g16RefundAllocation:{available:detail.order.status==='POSTED'&&historyComplete,
+        historyComplete,unallocatedRefundMinor,sources:sources.rows.map(p=>({...p,receivedAt:iso(p.receivedAt)})),
+        history:history.rows.map(p=>({...p,amountMinor:n(p.amountMinor),recordedAt:iso(p.recordedAt)}))}};
+    }
+    if(detail.order.status!=='POSTED')return detail;
     const authority=await tx.query<{mode:string;ready:boolean;partialReady:boolean;serialReady:boolean}>(`SELECT mode,
       to_regprocedure('public.g16_apply_original_partial_return(uuid,uuid,uuid,uuid,text,bigint,uuid,jsonb)') IS NOT NULL AS "partialReady",
       to_regprocedure('public.g16_serial_full_return_history_guard()') IS NOT NULL AS "serialReady",

@@ -23,7 +23,9 @@ export type TrackedPartialItem={
   originalSaleMovementId?:string;
   serialNumbers?:string[];releaseSerialNumbers?:string[];
 };
+export type RefundPaymentAllocation={paymentId:string;amountMinor:number};
 export type TrackedPartialReturnInput={
+  refundPaymentAllocations?:RefundPaymentAllocation[];
   confirmed:true;scope:'PARTIAL_ITEMS';reason:string;
   expectedCreditBeforeMinor:number;expectedCreditMinor:number;
   refundAmountMinor:number;method?:OrderPaymentMethod;reference?:string;branchId?:string;cashShiftId?:string;returnLocationId?:string;
@@ -57,15 +59,16 @@ export type TrackedPartialQuote={
   effects:TrackedPartialEffect[];quotedAt:string;verified:true;
 };
 export type TrackedReturnInput={
-  confirmed:true;scope:'FULL_UNDELIVERED';reason:string;
+  confirmed:true;scope:'FULL_UNDELIVERED';reason:string;refundPaymentAllocations?:RefundPaymentAllocation[];
   expectedCreditMinor:number;refundAmountMinor:number;method:OrderPaymentMethod;reference?:string;branchId?:string;cashShiftId?:string;
 }|{
-  confirmed:true;scope:'FULL_RETURN';reason:string;
+  confirmed:true;scope:'FULL_RETURN';reason:string;refundPaymentAllocations?:RefundPaymentAllocation[];
   expectedCreditMinor:number;refundAmountMinor:number;method?:OrderPaymentMethod;reference?:string;branchId?:string;cashShiftId?:string;
   returnLocationId?:string;
   receivedItems:Array<{invoiceLineId:string;quantity:string;inspected:true;returnLocationId?:string;serialNumbers?:string[];physicalPackIds?:string[];intactSealsInspected?:true}>;
 }|TrackedPartialReturnInput;
 type ReturnResultBase={
+  refundPaymentAllocations?:RefundPaymentAllocation[];
   returnId:string;invoiceId:string;creditMinor:number;refundAmountMinor:number;
   reference:string|null;recordedAt:string;externalReversalExecuted:false;replayed:boolean;refundBranchId?:string;returnLocationId?:string;returnLineLocations?:{invoiceLineId:string;returnLocationId:string}[];
 };
@@ -343,6 +346,9 @@ export async function returnTrackedOrder(shopId:string,id:string,body:TrackedRet
       throw Error('Original receiving shelf outcome not verified. Retry the original request.');
   }
   if(!result||result.invoiceId!==id||result.scope!==body.scope||
+    (body.refundPaymentAllocations&&(!Array.isArray(result.refundPaymentAllocations)||
+      result.refundPaymentAllocations.length!==body.refundPaymentAllocations.length||
+      body.refundPaymentAllocations.some(a=>!result.refundPaymentAllocations!.some(b=>b.paymentId===a.paymentId&&b.amountMinor===a.amountMinor))))||
     (body.branchId&&result.refundBranchId!==body.branchId)||
     ('returnLocationId' in body&&body.returnLocationId&&result.returnLocationId!==body.returnLocationId)||
     typeof result.replayed!=='boolean'||

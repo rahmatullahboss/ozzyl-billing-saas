@@ -1,3 +1,4 @@
+import {RefundPaymentAllocationFields,allocationPayload,emptyAllocation} from './RefundPaymentAllocation.js';
 import {useEffect,useRef,useState,type FormEvent} from 'react';
 import type {OrderPaymentMethod} from '../../shared/order-delivery-contract.js';
 import {
@@ -40,6 +41,7 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
   useEffect(()=>{let live=true;setSourceContext(null);setRefundBranch('');setReturnLocation('');setSourceError('');
     if(open&&g16)void getCollectionContext(shopId).then(c=>{if(live)setSourceContext(c);}).catch(e=>{if(live)setSourceError((e as Error).message);});
     return()=>{live=false;};},[open,g16,shopId,detail.order.invoiceId]);
+  const [allocation,setAllocation]=useState(emptyAllocation);
   const [reason,setReason]=useState(''),[reference,setReference]=useState('');
   const [moneyInput,setMoneyInput]=useState('0'),[method,setMethod]=useState<OrderPaymentMethod>('CASH');
   const [quoteBundle,setQuoteBundle]=useState<{quote:TrackedPartialQuote;draft:TrackedPartialQuoteDraft}|null>(null);
@@ -54,7 +56,7 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
   const dialog=useRefundFocus(open,locked,onClose);
   useEffect(()=>{
     if(open){
-      setChoices({});setReceivedSerials({});setReservedSerials({});setReason('');setReference('');setMoneyInput('0');setMethod('CASH');
+      setAllocation(emptyAllocation());setChoices({});setReceivedSerials({});setReservedSerials({});setReason('');setReference('');setMoneyInput('0');setMethod('CASH');
       setQuoteBundle(null);setConfirmed(false);setLoading(false);setPosting(false);
       setError('');setRecord(null);setBlocked(false);attempt.current=null;
       setPharmacySources(null);setPharmacySourcesError('');
@@ -150,6 +152,7 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
         return {error:language==='bn'?'মূল গ্রহণের লোকেশন ও বিক্রয়যোগ্য inspected পণ্য নিশ্চিত করুন।':'Confirm the original receiving shelf and inspected saleable items.'};
       if(refundMinor>0)try{buildTrackedRefundSource(method,sourceContext,refundBranch);}catch(e){return {error:(e as Error).message};}
     }
+    if(allocationPayload(detail.g16RefundAllocation,allocation,refundMinor)===null)return {error:language==='bn'?'মূল payment allocation-এর টাকা মিলছে না।':'Original payment allocation does not reconcile.'};
     if(items.length===0)return {error:t('partial.requireItem')};
     return {draft:{scope:'PARTIAL_ITEMS',items,refundAmountMinor:refundMinor}};
   }
@@ -200,6 +203,7 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
           reason:reason.trim(),expectedCreditBeforeMinor:q.expectedCreditBeforeMinor,
           expectedCreditMinor:q.expectedCreditMinor,refundAmountMinor:q.refundAmountMinor,
           items:quoteBundle.draft.items,
+           ...(allocation.enabled?{refundPaymentAllocations:allocationPayload(detail.g16RefundAllocation,allocation,q.refundAmountMinor)!}:{}),
            ...(g16&&q.refundAmountMinor>0?buildTrackedRefundSource(method,sourceContext,refundBranch):{}),
            ...(g16&&returnLocation?{returnLocationId:returnLocation}:{}),
           ...(q.refundAmountMinor>0?{method}:{}),
@@ -346,7 +350,7 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
           </fieldset>
           <label>{t('partial.refundMoney')}
             <input data-autofocus type="text" inputMode="decimal" value={moneyInput}
-              disabled={locked||!canEdit} onChange={e=>{setMoneyInput(e.target.value);resetQuote();}} aria-label={t('partial.refundMoney')}/></label>
+              disabled={locked||!canEdit} onChange={e=>{setMoneyInput(e.target.value);if(!partialRefundMinor(e.target.value))setAllocation(emptyAllocation());resetQuote();}} aria-label={t('partial.refundMoney')}/></label>
           {refundMinor!==null&&refundMinor>0&&<>
             <label>{t('partial.method')}
               <select disabled={locked||!canEdit} value={method}

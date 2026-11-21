@@ -131,10 +131,26 @@ export function registerOrderDeliveryRoutes(app:FastifyInstance,deps:OrderRouteD
           :body.scope==='FULL_RETURN'
             ?await returnFullTrackedOrder(tx,actor,invoiceId,body,originalPrincipal(req,actor))
             :await returnPartialTrackedOrder(tx,actor,invoiceId,body,undefined,originalPrincipal(req,actor));
+        // Optional exact original-payment attribution, not a second financial
+        // posting. A failure rolls back the stock, refund and credit together.
+        const allocations=body.refundPaymentAllocations;
+        let linked:typeof allocations;
+        if(allocations){
+          const principal=originalPrincipal(req,actor);
+          if(!g16Active||!principal||!result.refundId||body.refundAmountMinor<=0||
+             allocations.reduce((n,a)=>n+BigInt(a.amountMinor),0n)!==BigInt(body.refundAmountMinor))
+            orderFail('G16_REFUND_ALLOCATION_INVALID','Exact original payment and refund amount required',422);
+          const ready=await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_allocate_original_return_payment(uuid,uuid,uuid,uuid,text,jsonb)') IS NOT NULL AS ready");
+          if(!ready.rows[0]?.ready)orderFail('G16_REFUND_ALLOCATION_PENDING','Original payment allocation schema pending',409);
+          const proof=await tx.query<{result:NonNullable<typeof allocations>}>("SELECT public.g16_allocate_original_return_payment($1,$2,$3,$4,$5,$6::jsonb) AS result",[shopId,invoiceId,result.refundId,actor.id,principal!.sessionHash,JSON.stringify(allocations)]);
+          linked=proof.rows[0]?.result;
+          if(!Array.isArray(linked)||linked.length!==allocations.length||allocations.some(a=>!linked!.some(l=>l.paymentId===a.paymentId&&l.amountMinor===a.amountMinor)))
+            orderFail('G16_REFUND_ALLOCATION_RESULT_INVALID','Payment allocation receipt mismatch',409);
+        }
         // Source-side future tracked-coupon reversal; runs AFTER canonical
         // return/stock/refund event but BEFORE original transaction COMMIT.
         await g11CompensateCouponTrackedReturnTx(tx,actor,invoiceId,result);
-        return result;
+        return {...result,...(linked?{refundPaymentAllocations:linked}:{})};
       },invoiceId);
     return reply.code(result.replayed?200:201).send(result);
   });
