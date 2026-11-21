@@ -10,15 +10,16 @@ import {allocateSaleSerials,handoverAllocatedSerials,releaseAllocatedSerials,
   quarantineReturnedSerials,releaseInspectedReturnSerial,verifySerialBatch,
   SerialIntegrityError,serialPhysicalPieceCount,type SerialPhysicalSnapshot} from './electronics-serial-domain.js';
 
+import {pinOriginalPackInvoiceTx,resolveOriginalPackHandoverTx,requirePackSelectionForPinnedLineTx,type PackSaleAuthorization} from './commerce/serial-pack-sales.js';
 type Tx=Pick<PoolClient,'query'>;
-export type SerialLine={invoiceLineId:string;productId?:string|null;quantity:string;serialNumbers?:string[]};
-export type SerialHandover={invoiceLineId:string;quantity:string;serialNumbers?:string[];handoverLineId:string};
+export type SerialLine={invoiceLineId:string;productId?:string|null;quantity:string;serialNumbers?:string[];physicalPackIds?:string[]};
+export type SerialHandover={invoiceLineId:string;quantity:string;serialNumbers?:string[];physicalPackIds?:string[];handoverLineId:string};
 export type SerialReturned={invoiceLineId:string;quantity:string;receivedQuantity:string;
   serialNumbers?:string[];releaseSerialNumbers?:string[];restockable:boolean};
 const fail=(code:string):never=>{throw new SerialIntegrityError(code,code);};
 export const serialPostingEnabled=()=>commerceDeploymentEnabled('SERIAL_TRACKING','server',process.env);
-function rejectIfOff(lines:readonly {serialNumbers?:string[];releaseSerialNumbers?:string[]}[]){
- if(lines.some(l=>l.serialNumbers?.length||l.releaseSerialNumbers?.length))
+function rejectIfOff(lines:readonly {serialNumbers?:string[];releaseSerialNumbers?:string[];physicalPackIds?:string[]}[]){
+ if(lines.some(l=>l.serialNumbers?.length||l.releaseSerialNumbers?.length||l.physicalPackIds?.length))
    fail('SERIAL_FEATURE_DISABLED');
 }
 async function tracked(tx:Tx,shopId:string,productId:string|null|undefined){
@@ -29,7 +30,7 @@ async function tracked(tx:Tx,shopId:string,productId:string|null|undefined){
  return r.rows[0]?.serial_tracking_enabled===true;
 }
 export async function allocateCanonicalInvoiceSerials(
- tx:Tx,shopId:string,actorId:string,lines:SerialLine[],reservedUntilHandover:boolean,saleAt:Date
+ tx:Tx,shopId:string,actorId:string,lines:SerialLine[],reservedUntilHandover:boolean,saleAt:Date,packAuth?:PackSaleAuthorization|null
 ){
  // Active G16 must not silently fall back to shop-wide serial allocation.
  if(process.env.OZZYL_G16_RUNTIME_ENABLED==='true'){
@@ -52,19 +53,22 @@ export async function allocateCanonicalInvoiceSerials(
  if(!serialPostingEnabled()){rejectIfOff(lines);return;}
  // Fail closed for NEW allocations, including preexisting tracked product
  // profiles; revocation must not erase pending historical return obligations.
- if(lines.some(l=>l.serialNumbers?.length))
+ if(lines.some(l=>l.serialNumbers?.length||l.physicalPackIds?.length))
    await requireShopCommerceCapability(tx,shopId,'SERIAL_TRACKING');
  for(const line of lines){
    if(!line.productId){
-     if(line.serialNumbers?.length)fail('SERIAL_PRODUCT_REQUIRED');
+     if(line.serialNumbers?.length||line.physicalPackIds?.length)fail('SERIAL_PRODUCT_REQUIRED');
      continue;
    }
    try{
-     await allocateSaleSerials(tx,shopId,line.productId,line.invoiceLineId,line.quantity,
-       line.serialNumbers??[],actorId,reservedUntilHandover,saleAt);
+     const packIds=line.physicalPackIds;
+      if(packIds?.length&&line.serialNumbers?.length)fail('SERIAL_PACK_MIXED_SELECTION');
+      const serials=packIds?.length?await pinOriginalPackInvoiceTx(tx,shopId,line.invoiceLineId,packIds,packAuth):line.serialNumbers??[];
+      await allocateSaleSerials(tx,shopId,line.productId,line.invoiceLineId,line.quantity,
+        serials,actorId,reservedUntilHandover,saleAt,Boolean(packIds?.length));
    }catch(error){
      const e=error as {code?:string;message?:string};
-     if(e.code==='23514'&&e.message&&/^G16_SERIAL_[A-Z0-9_]+$/.test(e.message))
+     if(e.code==='23514'&&e.message&&/^(G16_SERIAL|SERIAL_PACK|SERIAL_SEALED)_[A-Z0-9_]+$/.test(e.message))
        fail(e.message);
      throw error;
    }
@@ -88,16 +92,18 @@ export async function handoverCanonicalSerials(
    if(!r.rowCount)fail('SERIAL_INVOICE_LINE_MISMATCH');
    const productId=r.rows[0].product_id;
    if(!productId){
-     if(line.serialNumbers?.length)fail('SERIAL_PRODUCT_REQUIRED');
+     if(line.serialNumbers?.length||line.physicalPackIds?.length)fail('SERIAL_PRODUCT_REQUIRED');
      continue;
    }
    const enabled=await tracked(tx,shopId,productId);
    if(!enabled){
-     if(line.serialNumbers?.length)fail('SERIAL_TRACKING_DISABLED');
+     if(line.serialNumbers?.length||line.physicalPackIds?.length)fail('SERIAL_TRACKING_DISABLED');
      continue;
    }
-   const serials=verifySerialBatch(line.serialNumbers??[],
-     serialPhysicalPieceCount(r.rows[0],line.quantity));
+   if(line.physicalPackIds?.length&&line.serialNumbers?.length)fail('SERIAL_PACK_MIXED_SELECTION');
+    if(!line.physicalPackIds?.length&&r.rows[0].selling_unit_id)await requirePackSelectionForPinnedLineTx(tx,shopId,line.invoiceLineId);
+    const selected=line.physicalPackIds?.length?await resolveOriginalPackHandoverTx(tx,shopId,line.invoiceLineId,line.physicalPackIds,line.quantity):line.serialNumbers??[];
+    const serials=verifySerialBatch(selected,serialPhysicalPieceCount(r.rows[0],line.quantity));
    await handoverAllocatedSerials(tx,shopId,productId,line.invoiceLineId,
      line.handoverLineId,when,serials,actorId);
  }

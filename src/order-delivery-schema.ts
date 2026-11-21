@@ -24,7 +24,8 @@ export const createOrderInput=z.strictObject({
     bundleRecipeId:orderUuid.optional(),bundleRecipeVersion:z.string().regex(/^[1-9][0-9]{0,9}$/).optional(),
     bundleQuantity:z.string().regex(/^[1-9][0-9]{0,5}$/).optional(),
     scaleBarcode:z.string().regex(/^[0-9]{13}$/).optional(),
-    serialNumbers:z.array(z.string().trim().min(4).max(120)).max(50).optional()
+    serialNumbers:z.array(z.string().trim().min(4).max(120)).max(50).optional(),
+    physicalPackIds:z.array(orderUuid).min(1).max(500).optional()
   })).min(1).max(50),
   sourceLocationId:orderUuid.optional(), // G16 ACTIVE: original SALEABLE stock source, never inferred.
   handoverMethod:z.enum(['TAKE_NOW','PICKUP_LATER','SHIP_LATER']),
@@ -56,7 +57,8 @@ export const laterPaymentInput=z.strictObject({
 });
 export const handoverInput=z.strictObject({
   items:z.array(z.strictObject({invoiceLineId:orderUuid,quantity:orderQuantity,
-    serialNumbers:z.array(z.string().trim().min(4).max(120)).max(50).optional()})).min(1).max(50),
+    serialNumbers:z.array(z.string().trim().min(4).max(120)).max(50).optional(),
+    physicalPackIds:z.array(orderUuid).min(1).max(500).optional()})).min(1).max(50),
   handedOverOn:orderDate,
   payment:laterPaymentInput.optional(),
   recipientName:nullableText(120),recipientPhone:nullableText(24),note:nullableText(500)
