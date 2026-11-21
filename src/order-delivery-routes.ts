@@ -45,7 +45,7 @@ function originalPrincipal(req:FastifyRequest,actor:ShopActor):G16Principal|unde
 }
 function integratedG16Operation(operation:string):boolean{
   return operation==='order_create'||operation.startsWith('order_handover:')||
-    operation.startsWith('order_cancel:')||operation.startsWith('order_payment:');
+    operation.startsWith('order_cancel:')||operation.startsWith('order_payment:')||operation.startsWith('order_ready:');
 }
 function keyFrom(req:FastifyRequest){
   const key=req.headers['idempotency-key'];
@@ -180,7 +180,12 @@ export function registerOrderDeliveryRoutes(app:FastifyInstance,deps:OrderRouteD
     const {shopId,invoiceId}=invoiceParams.parse(req.params);
     const actor=await authenticate(req,shopId,deps,true,true);
     const key=keyFrom(req),body=readyInput.parse(req.body??{});
-    return mutate(actor,key,'order_ready:'+invoiceId,body,true,tx=>markOrderReady(tx,shopId,actor.id,invoiceId));
+    return mutate(actor,key,'order_ready:'+invoiceId,body,true,async tx=>{
+      // READY is status-only, but ACTIVE still requires authenticated original
+      // issuing location/branch provenance before recording readiness.
+      await resolveG16ExistingOrderTx(tx,shopId,actor,orderSessionHash(req),invoiceId);
+      return markOrderReady(tx,shopId,actor.id,invoiceId);
+    });
   });
   app.post('/api/shops/:shopId/orders/:invoiceId/cancel',async req=>{
     const {shopId,invoiceId}=invoiceParams.parse(req.params);

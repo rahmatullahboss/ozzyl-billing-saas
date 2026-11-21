@@ -16,7 +16,30 @@ async function open(page:Page,shift=true,service=false){
   if(path.endsWith('/payments')||path.endsWith('/handovers')||path.endsWith('/cancel')){
     calls.push({key:route.request().headers()['idempotency-key'],body:route.request().postDataJSON(),path});
     if(calls.length===1)return route.fulfill({status:503,json:{message:'Synthetic unknown outcome'}});
-    return route.fulfill({json: path.endsWith('/cancel')?{...detail,order:{...detail.order,status:'VOIDED',deliveryStage:'CANCELLED'},replayed:true}:{...detail,replayed:true}});
+    const body=calls[calls.length-1].body;
+    if(calls.length===2)return route.fulfill({json:{...detail,replayed:true}});
+    const result=structuredClone(detail);
+    const eventIds:{newPaymentId?:string;newHandoverId?:string}={};
+    if(path.endsWith('/cancel')){
+      Object.assign(result.order,{status:'VOIDED',deliveryStage:'CANCELLED'});
+      result.audit.push({id:'cancel-audit',action:'ORDER_CANCELLED',actorUserId:'owner-1',createdAt:new Date().toISOString(),reason:body.reason});
+    }else{
+      const payment=path.endsWith('/payments')?body:body.payment;
+      if(payment){
+        eventIds.newPaymentId='payment-new';
+        result.payments.push({id:'payment-new',invoiceId:result.order.invoiceId,amountMinor:payment.amountMinor,method:payment.method,
+          receivedOn:payment.receivedOn,reference:payment.reference??null,receivedAt:new Date().toISOString(),recordedAt:new Date().toISOString(),receivedByUserId:'owner-1'});
+        result.order.receivedMinor+=payment.amountMinor;result.order.dueMinor-=payment.amountMinor;
+      }
+      if(path.endsWith('/handovers')){
+        eventIds.newHandoverId='handover-new';
+        result.handovers.push({id:'handover-new',invoiceId:result.order.invoiceId,items:body.items,handedOverOn:body.handedOverOn,
+          recipientName:body.recipientName??null,note:null,actorUserId:'owner-1',recordedAt:new Date().toISOString()});
+        Object.assign(result.order,{deliveryStage:'FULFILLED',deliveryStatus:'DELIVERED'});
+        for(const line of result.order.lineItems){line.deliveredQuantity=line.quantity;line.reservedPieces=0;}
+      }
+    }
+    return route.fulfill({json:{...result,...eventIds,replayed:true}});
   }
   return route.fulfill({status:404,json:{message:'Unknown synthetic route'}});
  });
@@ -34,8 +57,10 @@ test('desktop cash collection preserves exact frozen request on uncertain retry'
  await payment.locator('button[type=submit]').click();
  await expect(page.getByText(/Synthetic unknown outcome/)).toBeVisible();
  await payment.locator('button[type=submit]').click();
- await expect.poll(()=>calls.length).toBe(2);
- expect(calls[0]).toEqual(calls[1]);
+ await expect(page.getByText(/Committed order event could not be verified/)).toBeVisible();
+ await payment.locator('button[type=submit]').click();
+ await expect.poll(()=>calls.length).toBe(3);
+ expect(calls[0]).toEqual(calls[1]);expect(calls[0]).toEqual(calls[2]);
  expect(calls[0].body).toMatchObject({amountMinor:2000,branchId:'branch-b',cashShiftId:'open-shift',method:'CASH'});
 });
 test('mobile handover uses selected actual noncash branch and one atomic request; missing cash shift denied',async({page})=>{
@@ -52,8 +77,10 @@ test('mobile handover uses selected actual noncash branch and one atomic request
  await handover.locator('button[type=submit]').click();
  await expect(page.getByText(/Synthetic unknown outcome/)).toBeVisible();
  await handover.locator('button[type=submit]').click();
- await expect.poll(()=>calls.length).toBe(2);
- expect(calls[0]).toEqual(calls[1]);
+ await expect(page.getByText(/Committed order event could not be verified/)).toBeVisible();
+ await handover.locator('button[type=submit]').click();
+ await expect.poll(()=>calls.length).toBe(3);
+ expect(calls[0]).toEqual(calls[1]);expect(calls[0]).toEqual(calls[2]);
  expect(calls[0].body.payment).toMatchObject({amountMinor:1500,branchId:'branch-a',method:'MANUAL_BANK'});
  expect(calls[0].body.payment.cashShiftId).toBeUndefined();
  expect(calls[0].body.items[0]).toMatchObject({invoiceLineId:'line-1'});
@@ -69,7 +96,9 @@ test('unpaid service cancellation requires explicit actual branch and replays th
  await cancel.click();
  await expect(page.getByText(/Synthetic unknown outcome/)).toBeVisible();
  await cancel.click();
- await expect.poll(()=>calls.length).toBe(2);
- expect(calls[0]).toEqual(calls[1]);
+ await expect(page.getByText(/Committed order event could not be verified/)).toBeVisible();
+ await cancel.click();
+ await expect.poll(()=>calls.length).toBe(3);
+ expect(calls[0]).toEqual(calls[1]);expect(calls[0]).toEqual(calls[2]);
  expect(calls[0].body).toEqual({reason:'Synthetic service cancellation',branchId:'branch-b'});
 });

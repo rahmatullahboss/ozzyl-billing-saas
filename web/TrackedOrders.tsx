@@ -21,7 +21,7 @@ const PartialReturnDialog=React.lazy(()=>import('./retail/PartialReturnDialog.js
 import './tracked-orders.css';
 import {useLanguage,type AppLanguage} from './i18n.js';
 
-type Operation={kind:'payment'|'handover'|'ready'|'cancel';key:string;body:unknown;orderId:string};
+import {verifyOrderMutationReply,type OrderMutation as Operation} from './tracked-order-mutation-evidence.js';
 type PrintTarget={mode:TrackedPrintMode;eventId?:string;detail:TrackedOrderDetailResponse};
 const deliveryLabel=(status:TrackedOrderDto['deliveryStatus'],language:AppLanguage)=>
   language==='en'
@@ -120,6 +120,7 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
       }else{
         detail=await cancelTrackedOrder(shopId,pending.orderId,pending.body as OrderCancelDraft,pending.key);
       }
+      verifyOrderMutationReply(shopId,selected,pending,detail);
       setSelected(detail);
       setPaymentAmount('');setReference('');setHandoverPayment('');setSerialByLine({});
       setQuantities(Object.fromEntries(detail.order.lineItems.filter(l=>l.requiresDelivery).map(l=>[l.id,numberText(remaining(l))])));
