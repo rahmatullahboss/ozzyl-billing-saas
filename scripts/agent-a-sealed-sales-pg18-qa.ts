@@ -99,11 +99,11 @@ try{
     FROM electronics_serial_units u JOIN electronics_serial_pack_memberships m ON m.shop_id=u.shop_id AND m.unit_id=u.id WHERE u.shop_id=$1 ORDER BY u.serial_number`,[shop])).rows);
    const ids=(await exact()).filter(u=>serials.slice(0,4).includes(u.serial_number)).map(u=>u.id);
    assert.equal(ids.length,4);
-   async function start(src:string,dst:string){
-    const request=await fastify!.inject({method:'POST',url:'/api/shops/'+shop+'/inventory-transfers',headers:{cookie:'ozzyl_session='+cashierToken,'x-ozzyl-client':'1','idempotency-key':key()},payload:{sourceLocationId:src,destinationLocationId:dst,reason:'Intact sealed carton QA',lines:[{productId:product,requestedBase:4}]}});
+   async function start(src:string,dst:string,quantity=4){
+    const request=await fastify!.inject({method:'POST',url:'/api/shops/'+shop+'/inventory-transfers',headers:{cookie:'ozzyl_session='+cashierToken,'x-ozzyl-client':'1','idempotency-key':key()},payload:{sourceLocationId:src,destinationLocationId:dst,reason:'Intact sealed carton QA',lines:[{productId:product,requestedBase:quantity}]}});
     assert.equal(request.statusCode,200,request.body);const path='/inventory-transfers/'+request.json().transferId;
     const d=await get(path);assert.equal(d.statusCode,200,d.body);const line=d.json().lines[0].id;
-    const a=await post(path+'/approve',{expectedRevision:1,lines:[{lineId:line,approvedBase:4}]});assert.equal(a.statusCode,200,a.body);
+    const a=await post(path+'/approve',{expectedRevision:1,lines:[{lineId:line,approvedBase:quantity}]});assert.equal(a.statusCode,200,a.body);
     return {path,line};
    }
    const balances=async()=>scope(admin,async tx=>(await tx.query(`SELECT (SELECT stock_on_hand::int FROM catalog_products WHERE shop_id=$1 AND id=$2) global,
@@ -150,6 +150,51 @@ try{
    const receivedBack=await post(final.path+'/receipts',{expectedRevision:3,inspectionEvidence:'Intact carton back at original shelf',lines:[{lineId:final.line,acceptedBase:4,acceptedSerialIds:ids,returnedBase:0,quarantinedBase:0,lostBase:0}]});assert.equal(receivedBack.statusCode,200,receivedBack.body);
    assert.deepEqual(await balances(),{global:13,src:13,dst:0,transit:0});
    assert.ok((await exact()).filter(u=>ids.includes(u.id)).every(u=>u.origin_location_id===location&&u.location_id===location));
+   if(process.env.A00_OPENED_LOOSE_QA==='YES'){
+    // Separate original open-before-transfer and previously moved sealed box
+    // paths. Restore all original intact groups so existing regression continues.
+    const moveOne=async(src:string,dst:string,unit:string)=>{
+     const t=await start(src,dst,1);
+     const d=await get(t.path);assert.equal(d.statusCode,200,d.body);
+     assert.ok(d.json().lines[0].serialOptions.dispatch.some((o:any)=>o.id===unit),d.body);
+     assert.equal((await post(t.path+'/dispatch',{expectedRevision:2,lines:[{lineId:t.line,dispatchBase:1,dispatchSerialIds:[unit]}]})).statusCode,200);
+     const payload={expectedRevision:3,inspectionEvidence:'Witnessed exact loose opened member receipt',lines:[{lineId:t.line,acceptedBase:1,acceptedSerialIds:[unit],quarantinedBase:0,lostBase:0,returnedBase:0}]};
+     const idem=key(),receipt=await post(t.path+'/receipts',payload,idem);assert.equal(receipt.statusCode,200,receipt.body);
+     assert.equal((await post(t.path+'/receipts',payload,idem)).json().replayed,true);
+     const row=(await exact()).find(u=>u.id===unit);assert.equal(row.location_id,dst);assert.equal(row.custody_location_id,dst);assert.equal(row.origin_location_id,location);assert.equal(row.box_id,null);
+    };
+    assert.equal((await post(op,{kind:'OPEN_CARTON',containerId:carton,locationId:location,reason:'Open previously moved carton for individual custody QA'})).statusCode,201);
+    for(const box of [children[0],boxes[0]]){
+     const opened=await post(op,{kind:'OPEN_BOX',containerId:box,locationId:location,reason:'Exact witnessed opened box custody'});assert.equal(opened.statusCode,201,opened.body);
+     const units=opened.json().plan.affectedUnitIds;assert.equal(units.length,2);
+     const base=await balances();
+     await moveOne(location,destination,units[0]);assert.deepEqual(await balances(),{...base,src:base.src-1,dst:base.dst+1});
+     const reject=await post(op,{kind:'REPACK_BOX',containerId:box,locationId:location,unitIds:units,reason:'Must reject member absent from original box location'});assert.equal(reject.statusCode,409,reject.body);
+     await moveOne(destination,location,units[0]);assert.deepEqual(await balances(),base);
+     // Simulate historical stale pack metadata in disposable QA only. The
+     // original serial and stock movement evidence is never modified.
+     if(box===children[0]){
+      const setMembershipLocation=async(loc:string)=>scope(admin,async tx=>{
+       await tx.query('ALTER TABLE public.electronics_serial_pack_memberships DISABLE TRIGGER serial_pack_memberships_guard');
+       await tx.query('SET CONSTRAINTS ALL IMMEDIATE');
+       await tx.query('UPDATE public.electronics_serial_pack_memberships SET location_id=$3 WHERE shop_id=$1 AND unit_id=$2',[shop,units[0],loc]);
+       await tx.query('ALTER TABLE public.electronics_serial_pack_memberships ENABLE TRIGGER serial_pack_memberships_guard');
+      });
+      await setMembershipLocation(destination);
+      try{
+       const stale=await start(location,destination,1),prior=await balances();
+       const rejected=await post(stale.path+'/dispatch',{expectedRevision:2,lines:[{lineId:stale.line,dispatchBase:1,dispatchSerialIds:[units[0]]}]});
+       assert.equal(rejected.statusCode,409,rejected.body);assert.deepEqual(await balances(),prior);
+       assert.equal((await exact()).find(u=>u.id===units[0]).custody_location_id,location);
+      }finally{await setMembershipLocation(location);}
+     }
+     const closed=await post(op,{kind:'REPACK_BOX',containerId:box,locationId:location,unitIds:units,reason:'Repack after exact original member returns'});assert.equal(closed.statusCode,201,closed.body);
+     const ev=await scope(admin,async tx=>(await tx.query("SELECT count(*)::int n FROM electronics_serial_pack_events WHERE shop_id=$1 AND kind='TRANSFER_ACCEPT' AND affected_unit_ids=ARRAY[$2::uuid] AND cardinality(affected_container_ids)=0",[shop,units[0]])).rows[0].n);assert.equal(ev,2);
+    }
+    assert.equal((await post(op,{kind:'REPACK_CARTON',containerId:carton,boxIds:children,locationId:location,reason:'Restore intact original carton for continuing regression'})).statusCode,201);
+    assert.deepEqual(await balances(),{global:13,src:13,dst:0,transit:0});
+    console.log('OPENED_LOOSE_TRANSFER_PASS: original and previously relocated opened box members, partial movement, replay, missing member denial and exact repack');
+   }
   });
  }
  if(process.env.A00_SEALED_TRANSFER_ONLY_QA!=='YES'){
