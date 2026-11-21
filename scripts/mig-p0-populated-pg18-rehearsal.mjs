@@ -18,6 +18,7 @@ import {finalExtensions} from './mig-p0-final-extension-inventory.mjs';
 import {unified54} from './mig-p0-unified54-inventory.mjs';
 import {unified59} from './mig-p0-unified59-inventory.mjs';
 import {unified61} from './mig-p0-unified61-inventory.mjs';
+import {legacyBridgeProposal} from './mig-p0-legacy-bridge-proposal.mjs';
 
 if(process.env.MIG_P0_DISPOSABLE_QA!=='YES' || process.env.NODE_ENV==='production' || process.env.GITHUB_ACTIONS)
   throw Error('DISPOSABLE_PG18_EXPLICIT_OPT_IN_REQUIRED');
@@ -346,6 +347,92 @@ try{
     assert.ok(r.original);assert.equal(r.conflicting,null);
   });
   console.log('PASS MIG_P0_REAL_LEGACY_ELECTRONICS_087_092_FAIL_CLOSED ledger=78 unchanged=true bridge_approved=false');
+  if(process.env.MIG_P0_QA_LEGACY_BRIDGE==='YES'){
+    const plan=legacyBridgeProposal();
+    const bridgeRoot=await mkdtemp(join(tmpdir(),'ozzyl-mig-p0-legacy-bridge-'));
+    try{
+      const src=join(bridgeRoot,'src'),sql=join(bridgeRoot,'sql');
+      await mkdir(src);await mkdir(sql);
+      await symlink(resolve('node_modules'),join(bridgeRoot,'node_modules'),'dir');
+      await writeFile(join(bridgeRoot,'package.json'),'{"type":"module"}');
+      for(const f of ['migrate.ts','config.ts'])await copyFile(resolve('src',f),join(src,f));
+      for(const item of plan.sequence){
+        const bytes=execFileSync('git',['show',item.source+':sql/'+item.sourceFilename]);
+        assert.equal(sha(bytes),item.sha256);
+        await writeFile(join(sql,item.filename),bytes);
+      }
+      const manifest=await readFile(resolve('src','migration-manifest.ts'),'utf8');
+      assert.match(manifest,/export const MIGRATION_FILES=\[[\s\S]*?\] as const;/);
+      await writeFile(join(src,'migration-manifest.ts'),manifest.replace(/export const MIGRATION_FILES=\[[\s\S]*?\] as const;/,'export const MIGRATION_FILES=['+plan.sequence.map(x=>JSON.stringify(x.filename)).join(',')+'] as const;'));
+      const db='migp0_divergent72';
+      // Original timestamps/baseline bits and original historical receipt/link evidence.
+      const history=()=>using(db,async c=>(await c.query('SELECT * FROM schema_migrations ORDER BY filename')).rows);
+      const historicalRows=await history();
+      await using(db,async c=>{
+        const inv=(await c.query('SELECT shop_id,id,cashier_user_id FROM invoices ORDER BY shop_id LIMIT 1')).rows[0];
+        await c.query("INSERT INTO customer_invoice_shares(shop_id,invoice_id,token_hash,created_by,expires_at) VALUES($1,$2,$3,$4,now()+interval '1 day')",[inv.shop_id,inv.id,'a'.repeat(64),inv.cashier_user_id]);
+        await c.query("INSERT INTO showroom_emi_plans(shop_id,invoice_id,original_total_minor,original_paid_minor,original_principal_minor,original_frequency,original_first_due_on,original_installment_count,created_by) VALUES($1,$2,250,0,250,'MONTHLY',current_date+30,2,$3)",[inv.shop_id,inv.id,inv.cashier_user_id]);
+      });
+      const legacyData=()=>using(db,async c=>{
+        const out={};
+        for(const t of ['customer_invoice_shares','showroom_emi_plans']){
+          out[t]=(await c.query("SELECT count(*)::int n,md5(string_agg(to_jsonb(t)::text,'|' ORDER BY id)) hash FROM "+t+" t")).rows[0];
+          assert.equal(out[t].n,1);
+        }
+        return out;
+      });
+      const oldLegacyData=await legacyData();
+      const oldBusiness=await fingerprint(db);
+      const last=join(sql,plan.forward.at(-1).filename),bytes=await readFile(last);
+      await writeFile(last,Buffer.concat([bytes,Buffer.from('\nSELECT 1/0;\n')]));
+      migrate(db,false,bridgeRoot,/22012|division by zero/);
+      assert.deepEqual(await history(),historicalRows);
+      assert.deepEqual(await legacyData(),oldLegacyData);
+      assert.deepEqual(await fingerprint(db),oldBusiness);
+      await writeFile(last,bytes);
+      const receipt=migrate(db,true,bridgeRoot);
+      assert.deepEqual([receipt.applied,receipt.skipped,receipt.ledgerEntries],[9,78,87]);
+      const after=await history();
+      assert.deepEqual(after.filter(x=>historicalRows.some(y=>y.filename===x.filename)),historicalRows);
+      assert.deepEqual(await legacyData(),oldLegacyData);
+      assert.deepEqual(await fingerprint(db),oldBusiness);
+      const replay=migrate(db,true,bridgeRoot);
+      assert.deepEqual([replay.applied,replay.skipped,replay.ledgerEntries],[0,87,87]);
+      // The standard canonical runner remains deliberately incompatible.
+      migrate(db,false,process.cwd(),/MIGRATION_NAMESPACE_CONFLICT|Incompatible migration/);
+      assert.deepEqual(await history(),after);
+      console.log('PASS MIG_P0_LEGACY_FORWARD_BRIDGE_78_TO_87_ROLLBACK_REPLAY_ORIGINAL_ROWS');
+      const schema=async name=>using(name,async c=>{
+        const out={};
+        const queries={
+          columns:"SELECT table_name,column_name,data_type,udt_name,is_nullable,column_default,is_generated,generation_expression FROM information_schema.columns WHERE table_schema='public' ORDER BY table_name,column_name",
+          constraints:"SELECT conrelid::regclass::text relation,conname,pg_get_constraintdef(oid) definition,convalidated FROM pg_constraint WHERE connamespace='public'::regnamespace ORDER BY 1,2",
+          policies:"SELECT tablename,policyname,permissive,roles,cmd,qual,with_check FROM pg_policies WHERE schemaname='public' ORDER BY tablename,policyname",
+          functions:"SELECT p.oid::regprocedure::text signature,md5(pg_get_functiondef(p.oid)) body,pg_get_userbyid(p.proowner) owner,prosecdef,proconfig,coalesce((SELECT string_agg(x::text,',' ORDER BY x::text) FROM unnest(coalesce(p.proacl,acldefault('f',p.proowner))) x),'') acl FROM pg_proc p WHERE p.pronamespace='public'::regnamespace AND p.prokind IN ('f','p') ORDER BY 1",
+          relations:"SELECT relname,relkind,relrowsecurity,relforcerowsecurity,pg_get_userbyid(relowner) owner,coalesce((SELECT string_agg(x::text,',' ORDER BY x::text) FROM unnest(coalesce(relacl,acldefault((CASE WHEN relkind='S' THEN 's' ELSE 'r' END)::\"char\",relowner))) x),'') acl FROM pg_class WHERE relnamespace='public'::regnamespace AND relkind IN ('r','p','v','S','m') ORDER BY relname",
+          columnGrants:"SELECT c.relname,a.attname,coalesce((SELECT string_agg(x::text,',' ORDER BY x::text) FROM unnest(a.attacl) x),'') acl FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid WHERE c.relnamespace='public'::regnamespace AND a.attnum>0 AND NOT a.attisdropped AND a.attacl IS NOT NULL ORDER BY 1,2",
+          triggers:"SELECT tgrelid::regclass::text relation,tgname,tgenabled,pg_get_triggerdef(oid) definition FROM pg_trigger WHERE NOT tgisinternal AND tgrelid IN (SELECT oid FROM pg_class WHERE relnamespace='public'::regnamespace) ORDER BY 1,2",
+          indexes:"SELECT tablename,indexname,indexdef FROM pg_indexes WHERE schemaname='public' ORDER BY tablename,indexname"
+        };
+        for(const [key,q] of Object.entries(queries))out[key]=(await c.query(q)).rows;
+        return out;
+      });
+      // Compare equally dump/restored schemas; pg_dump can reassociate Boolean checks.
+      await restore('migp0_bridge_restored87',backup(db));
+      assert.deepEqual(await ledger('migp0_bridge_restored87'),await ledger(db));
+      assert.deepEqual(await fingerprint('migp0_bridge_restored87'),oldBusiness);
+      const canonical=await schema('migp0_restored87'),actual=await schema('migp0_bridge_restored87');
+      for(const key of Object.keys(canonical)){
+        assert.equal(actual[key].length,canonical[key].length,'legacy bridge '+key+' count');
+        for(let i=0;i<canonical[key].length;i++){
+          if(JSON.stringify(actual[key][i])!==JSON.stringify(canonical[key][i]))console.log('LEGACY_BRIDGE_SCHEMA_DIFFERENCE '+key+' '+JSON.stringify({reference:canonical[key][i],bridge:actual[key][i]}));
+          assert.deepEqual(actual[key][i],canonical[key][i],'legacy bridge '+key+' '+JSON.stringify(canonical[key][i]).slice(0,100));
+        }
+      }
+      console.log('PASS MIG_P0_LEGACY_FORWARD_BRIDGE_SCHEMA_ACL_PARITY');
+    }finally{await rm(bridgeRoot,{recursive:true,force:true});}
+  }
+
 
   // Demonstrate why the unpublished G10 103 cannot be enrolled byte-for-byte:
   // an embedded COMMIT ends the outer migration transaction and releases its
