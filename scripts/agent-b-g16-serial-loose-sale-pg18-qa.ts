@@ -58,8 +58,16 @@ try{
  await pass('private PostgreSQL 18 and unmodified 87-entry migration ledger',async()=>{
   const q=await admin.query("SELECT current_database() db,current_setting('server_version_num')::int version,(SELECT count(*)::int FROM schema_migrations) ledger");
   assert.equal(q.rows[0].db,'g16qa');assert.equal(Math.floor(q.rows[0].version/10000),18);assert.equal(q.rows[0].ledger,87);
-  await admin.query(await readFile(new URL('../sql/candidates/serial_p0_g16_loose_sale_UNNUMBERED.sql',import.meta.url),'utf8'));
-  await admin.query(await readFile(new URL('../sql/candidates/g16_tracked_order_UNNUMBERED.sql',import.meta.url),'utf8'));
+  if(process.env.A00_COMBINED_DISPOSABLE_QA==='YES'){
+   // Do not reapply older DDL over the fully staged exact-transfer authority.
+   const proof=(await admin.query(`SELECT to_regprocedure('public.g16_serial_apply_exact_transfer(uuid,uuid,uuid,text,text)') IS NOT NULL AS transfer,
+      to_regprocedure('public.g16_apply_original_tracked_order_line(uuid,uuid,uuid,uuid,uuid,text,text,bigint,text,uuid,text)') IS NOT NULL AS tracked,
+      (SELECT count(*)::int FROM pg_trigger WHERE NOT tgisinternal AND tgenabled='O' AND tgfoid='public.g16_serial_verify_location_event()'::regprocedure) AS verified`)).rows[0];
+   assert.deepEqual(proof,{transfer:true,tracked:true,verified:1});
+  }else{
+   await admin.query(await readFile(new URL('../sql/candidates/serial_p0_g16_loose_sale_UNNUMBERED.sql',import.meta.url),'utf8'));
+   await admin.query(await readFile(new URL('../sql/candidates/g16_tracked_order_UNNUMBERED.sql',import.meta.url),'utf8'));
+  }
   const acl=await admin.query(`SELECT has_table_privilege('ozzyl_app','electronics_serial_pack_memberships','INSERT,UPDATE,DELETE') dml,
     has_function_privilege('ozzyl_app','g16_serial_verify_location_event()','EXECUTE') exec,
     (SELECT relforcerowsecurity FROM pg_class WHERE oid='electronics_serial_pack_memberships'::regclass) rls`);
