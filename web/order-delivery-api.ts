@@ -63,11 +63,11 @@ export type TrackedReturnInput={
   confirmed:true;scope:'FULL_RETURN';reason:string;
   expectedCreditMinor:number;refundAmountMinor:number;method?:OrderPaymentMethod;reference?:string;branchId?:string;cashShiftId?:string;
   returnLocationId?:string;
-  receivedItems:Array<{invoiceLineId:string;quantity:string;inspected:true;serialNumbers?:string[];physicalPackIds?:string[];intactSealsInspected?:true}>;
+  receivedItems:Array<{invoiceLineId:string;quantity:string;inspected:true;returnLocationId?:string;serialNumbers?:string[];physicalPackIds?:string[];intactSealsInspected?:true}>;
 }|TrackedPartialReturnInput;
 type ReturnResultBase={
   returnId:string;invoiceId:string;creditMinor:number;refundAmountMinor:number;
-  reference:string|null;recordedAt:string;externalReversalExecuted:false;replayed:boolean;refundBranchId?:string;returnLocationId?:string;
+  reference:string|null;recordedAt:string;externalReversalExecuted:false;replayed:boolean;refundBranchId?:string;returnLocationId?:string;returnLineLocations?:{invoiceLineId:string;returnLocationId:string}[];
 };
 export type TrackedReturnRecord=ReturnResultBase&(
   {scope:'FULL_UNDELIVERED';status:'REFUNDED';dueMinor:0;
@@ -196,10 +196,20 @@ export async function orderApi<T>(shopId:string,path:string,options:{method?:'GE
   return result as T;
 }
 export type CreateOrderReply=TrackedOrderDetailResponse&{replayed?:boolean;newPaymentId?:string;newHandoverId?:string};
-export function createTrackedOrder(shopId:string,body:CreateTrackedOrderInput,key:string){
-  return orderApi<CreateOrderReply>(shopId,'/orders',{method:'POST',body,key});
+export async function createTrackedOrder(shopId:string,body:CreateTrackedOrderInput,key:string){
+  const result=await orderApi<CreateOrderReply>(shopId,'/orders',{method:'POST',body,key});
+  if(body.reservationExpiresOn&&result?.order?.reservationExpiresOn!==body.reservationExpiresOn)
+    throw Error('Original reservation deadline outcome not verified. Retry the original request.');
+  if(body.lineSources?.length){
+    const lines=result?.order?.lineItems;
+    const sources=new Map(body.lineSources.map(l=>[l.lineNo,l.sourceLocationId]));
+    if(!Array.isArray(lines)||lines.length!==body.lines.length||lines.some((l,i)=>
+      l.productId!==body.lines[i].productId||l.sourceLocationId!==(sources.get(i+1)??body.sourceLocationId)))
+      throw Error('Original line source outcome not verified. Retry the original request.');
+  }
+  return result;
 }
-export type OrderAttentionFilter='ALL'|'DUE'|'DELIVERY'|'OVERDUE'|'COMPLETED';
+export type OrderAttentionFilter='ALL'|'DUE'|'DELIVERY'|'OVERDUE'|'COMPLETED'|'RESERVATION_EXPIRED';
 export function listTrackedOrders(shopId:string,query:string,page=1,attention:OrderAttentionFilter='ALL'){
   return orderApi<TrackedOrderListResponse>(shopId,'/orders?q='+encodeURIComponent(query)+'&page='+page+'&limit=25'+(attention==='ALL'?'':'&attention='+attention));
 }
@@ -264,7 +274,7 @@ export function handoverTrackedOrder(shopId:string,id:string,body:TrackedOrderHa
 export function readyTrackedOrder(shopId:string,id:string,key:string){
   return orderApi<CreateOrderReply>(shopId,'/orders/'+encodeURIComponent(id)+'/ready',{method:'POST',body:{},key});
 }
-export type OrderCancelDraft={reason:string;branchId?:string};
+export type OrderCancelDraft={reason:string;branchId?:string;expireReservation?:true};
 export function buildOrderCancelDraft(reason:string,physical:boolean,context:CollectionContext|null,branchId:string):OrderCancelDraft{
   const clean=reason.trim();
   if(clean.length<8||clean.length>300)throw Error('বাতিলের কারণ ৮ থেকে ৩০০ অক্ষর হতে হবে।');
@@ -284,6 +294,8 @@ export type DraftChoice={
   delivery:OrderHandoverMethod;expectedDate:string;paymentDueDate:string;deliveryNote:string;totalMinor:number;
   discount?:CreateTrackedOrderInput['discount'];
   g16Source?:{sourceLocationId:string;branchId:string;shift?:{id:string;branchId:string}|null};
+  lineSources?:CreateTrackedOrderInput['lineSources'];
+  reservationExpiresOn?:string;
 };
 export function buildTrackedDraft(draft:DraftChoice,today:string):CreateTrackedOrderInput{
   if(!draft.customerName.trim()||!draft.customerPhone.trim())throw Error('বাকি বা পরে ডেলিভারির জন্য গ্রাহকের নাম ও মোবাইল নম্বর দিন।');
@@ -296,6 +308,8 @@ export function buildTrackedDraft(draft:DraftChoice,today:string):CreateTrackedO
   const paid=draft.payment==='FULL'?draft.totalMinor:draft.payment==='NONE'?0:draft.partialMinor;
   if(draft.g16Source&&paid>0&&draft.method==='CASH'&&!draft.g16Source.shift)
     throw Error('An open branch cash shift is required.');
+  if(draft.reservationExpiresOn&&(!draft.g16Source||paid!==0||draft.delivery==='TAKE_NOW'||draft.reservationExpiresOn<today))
+    throw Error('Reservation expiry requires an unpaid delayed order and a valid date.');
   const paymentSource=draft.g16Source?(draft.method==='CASH'&&draft.g16Source.shift
     ?{branchId:draft.g16Source.shift.branchId,cashShiftId:draft.g16Source.shift.id}
     :{branchId:draft.g16Source.branchId}):{};
@@ -303,10 +317,12 @@ export function buildTrackedDraft(draft:DraftChoice,today:string):CreateTrackedO
     ...(draft.g16Source?{sourceLocationId:draft.g16Source.sourceLocationId,branchId:draft.g16Source.branchId}:{}),
     customer:{...(draft.customerId?{id:draft.customerId}:{}),name:draft.customerName.trim(),phone:draft.customerPhone.trim(),address:draft.customerAddress?.trim()||null},
     lines:draft.lines,
+    ...(draft.lineSources?.length?{lineSources:draft.lineSources}:{}),
     ...(draft.discount?{discount:draft.discount}:{}),
     handoverMethod:draft.delivery,
     ...(draft.delivery==='TAKE_NOW'?{}:{expectedDeliveryOn:draft.expectedDate}),
     ...(draft.paymentDueDate?{paymentDueOn:draft.paymentDueDate}:{}),
+    ...(draft.reservationExpiresOn?{reservationExpiresOn:draft.reservationExpiresOn}:{}),
     ...(draft.deliveryNote.trim()?{deliveryNote:draft.deliveryNote.trim()}:{}),
     initialPayments:paid>0?[{amountMinor:paid,method:draft.method,receivedOn:today,...paymentSource}]:[]
   };
@@ -319,6 +335,13 @@ export async function returnTrackedOrder(shopId:string,id:string,body:TrackedRet
     Array.isArray(parts)&&parts.every(p=>p&&typeof p.productId==='string'&&p.productId.length>0&&
       Number.isSafeInteger(p.pieces)&&p.pieces>=0);
   const sum=(parts:Array<{pieces:number}>)=>parts.reduce((n,p)=>n+BigInt(p.pieces),0n);
+  if(body.scope==='FULL_RETURN'&&body.receivedItems.some(l=>l.returnLocationId)){
+    const wanted=new Map(body.receivedItems.map(l=>[l.invoiceLineId,l.returnLocationId]));
+    const actual=result?.returnLineLocations;
+    if(!Array.isArray(actual)||actual.length!==wanted.size||new Set(actual.map(l=>l.invoiceLineId)).size!==wanted.size||
+      actual.some(l=>!l.returnLocationId||l.returnLocationId!==wanted.get(l.invoiceLineId)))
+      throw Error('Original receiving shelf outcome not verified. Retry the original request.');
+  }
   if(!result||result.invoiceId!==id||result.scope!==body.scope||
     (body.branchId&&result.refundBranchId!==body.branchId)||
     ('returnLocationId' in body&&body.returnLocationId&&result.returnLocationId!==body.returnLocationId)||

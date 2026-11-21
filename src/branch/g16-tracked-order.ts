@@ -21,6 +21,8 @@ export type G16OrderContext=Readonly<{
   issueBranchId:string;
   authorityEpoch:string;
   sourceLocationId:string;
+  /** Server-generated map of original inserted line IDs, never historical rewrite. */
+  originalLineSources?:Readonly<Record<string,string>>;
 }>;
 type Effect={productId:string;stockPieces:number;handoverLineId?:string};
 
@@ -145,7 +147,7 @@ export async function reserveG16TrackedOrderTx(
   const rows=await linesTx(tx,shopId,invoiceId);
   const reservedByLine:Array<{invoiceLineId:string;productId:string;pieces:number}>=[];
   for(const l of rows){
-    const result=await invoke(tx,shopId,invoiceId,l.id,ctx.sourceLocationId,ctx,'RESERVE');
+    const result=await invoke(tx,shopId,invoiceId,l.id,ctx.originalLineSources?.[l.id]??ctx.sourceLocationId,ctx,'RESERVE');
     if(result.productId!==l.product_id)fail('G16_ORDER_PRODUCT_SOURCE_MISMATCH');
     reservedByLine.push({invoiceLineId:l.id,productId:result.productId,pieces:result.stockPieces});
   }

@@ -171,7 +171,7 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
       void execute('handover',{items,handedOverOn:dhakaDate(),recipientName:recipient.trim()||selected.order.customerName,...(payment?{payment}:{})});
     }catch(e){setError((e as Error).message);}
   }
-  function cancel(){
+  function cancel(expire=false){
     if(!selected)return;
     if(attempt.current?.kind==='cancel'){void execute('cancel',attempt.current.body);return;}
     const reason=window.prompt('অর্ডার বাতিলের কারণ (কমপক্ষে ৮ অক্ষর) লিখুন:');
@@ -180,7 +180,7 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
       if(g16Ui&&!collection)throw Error(language==='bn'?'বাতিলের শাখা যাচাই করুন।':'Verify cancellation branch.');
       const physical=selected.order.lineItems.some(l=>!!l.productId||l.requiresDelivery);
       const body=buildOrderCancelDraft(reason,physical,g16Ui?collection:null,cancelBranch);
-      void execute('cancel',body);
+      void execute('cancel',expire?{...body,expireReservation:true}:body);
     }catch(e){setError((e as Error).message);}
   }
   function print(mode:TrackedPrintMode,eventId?:string){
@@ -260,6 +260,11 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
         ] as const).map(([filter,label])=><button type="button" key={filter} aria-pressed={attention===filter}
           className={attention===filter?'active':''} disabled={loading}
           onClick={()=>{setAttention(filter);setPage(1);setSelected(null);void refresh(1,searched,filter);}}>{t(label)}</button>)}
+        {g16Ui&&collection?.active&&<button type="button" aria-pressed={attention==='RESERVATION_EXPIRED'}
+          className={attention==='RESERVATION_EXPIRED'?'active':''} disabled={loading}
+          onClick={()=>{setAttention('RESERVATION_EXPIRED');setPage(1);setSelected(null);void refresh(1,searched,'RESERVATION_EXPIRED');}}>
+          {language==='bn'?'মেয়াদোত্তীর্ণ রিজার্ভ':'Expired reservations'}
+        </button>}
       </div>
       <div className="tracked-toolbar">
         <form onSubmit={e=>{e.preventDefault();setPage(1);setSearched(query);void refresh(1,query);}}>
@@ -332,6 +337,12 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
               </div>}
             </div>}
             <p className="tracked-dates">{order!.paymentDueOn?'টাকা দেওয়ার দিন: '+order!.paymentDueOn+' · ':''}{order!.expectedDeliveryOn?'পণ্য দেওয়ার দিন: '+order!.expectedDeliveryOn:''}</p>
+            {order!.reservationExpiresOn&&<p className="tracked-dates">{language==='bn'?'রিজার্ভের শেষ দিন: ':'Reservation valid through: '}{order!.reservationExpiresOn}
+              {order!.reservationExpiryDue?' · '+(language==='bn'?'মেয়াদ পার হয়েছে':'Expired'):''}</p>}
+            {editable&&order!.reservationExpiryDue&&order!.receivedMinor===0&&deliverable.every(l=>(trackedQuantityMilli(l.deliveredQuantity)??0n)===0n)&&
+              <button type="button" className="secondary" disabled={busy||(frozen&&attempt.current?.kind!=='cancel')} onClick={()=>cancel(true)}>
+                {language==='bn'?'মেয়াদোত্তীর্ণ রিজার্ভ মুক্ত করুন':'Release expired reservation'}
+              </button>}
             {order!.status==='VOIDED'&&<p className="tracked-cancelled">{t('orders.cancelled')}</p>}
             {g16Ui&&editable&&order!.dueMinor>0&&<section className="tracked-action-panel" aria-label="Collection source">
               <h3>{language==='bn'?'টাকা আদায়ের তথ্য':'Collection details'}</h3>
@@ -375,7 +386,7 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
             {editable&&order!.receivedMinor===0&&order!.lineItems.every(l=>Number(l.deliveredQuantity)===0)&&
               <div>
                 {g16Ui&&collection?.active&&!order!.lineItems.some(l=>!!l.productId||l.requiresDelivery)&&<label>{language==='bn'?'বাতিলের শাখা':'Cancellation branch'}<select aria-label="Cancellation branch" disabled={frozen} value={cancelBranch} onChange={e=>setCancelBranch(e.target.value)}><option value="">{language==='bn'?'নির্বাচন করুন':'Select branch'}</option>{collection.branches.map(b=><option key={b.id} value={b.id}>{b.code} — {b.name}</option>)}</select></label>}
-                <button type="button" className="tracked-cancel-btn" disabled={busy||(frozen&&attempt.current?.kind!=='cancel')} onClick={cancel}>{t('orders.cancelOrder')}</button>
+                <button type="button" className="tracked-cancel-btn" disabled={busy||(frozen&&attempt.current?.kind!=='cancel')} onClick={()=>cancel()}>{t('orders.cancelOrder')}</button>
               </div>}
             <div className="tracked-history">
               <h3>{t('orders.paymentHistory')}</h3>

@@ -52,11 +52,14 @@ export interface CreateTrackedOrderInput {
   branchId?:string;
   /** Explicit SALEABLE location for G16 ACTIVE checkout. */
   sourceLocationId?:string;
+  /** Explicit original line sources within the same issuing branch. 1-based line numbers. */
+  lineSources?:{lineNo:number;sourceLocationId:string}[];
   customer:OrderCustomerInput;
   lines:OrderLineInput[];
   handoverMethod:OrderHandoverMethod;
   expectedDeliveryOn?:OrderIsoDate|null;
   paymentDueOn?:OrderIsoDate|null; // independent of expectedDeliveryOn
+  reservationExpiresOn?:OrderIsoDate; // explicit owner policy, valid through this Dhaka calendar day
   initialPayments:OrderPaymentInput[]; // 0..3; total <= bill amount after discount
   discount?:{mode:'FIXED';amountMinor:number}|{mode:'PERCENT';rateBps:number};
   deliveryNote?:string|null;
@@ -69,6 +72,7 @@ export interface TrackedOrderLineDto {
   id:string;
   description:string;
   productId:string|null;
+  sourceLocationId?:string;
   unitCode?:import('./quantity-units.js').UnitCode;
   sellingUnitId?:string|null;
   sellingUnitCode?:string|null;
@@ -95,6 +99,8 @@ export interface TrackedOrderDto {
   handoverMethod:OrderHandoverMethod;
   expectedDeliveryOn:OrderIsoDate|null;
   paymentDueOn:OrderIsoDate|null;
+  reservationExpiresOn?:OrderIsoDate;
+  reservationExpiryDue?:boolean;
   deliveryStage:OrderFulfillmentStage;
   deliveryStatus:OrderDeliveryStatus;
   paymentStatus:OrderPaymentStatus;
@@ -154,11 +160,12 @@ export interface TrackedOrderDetailResponse {
   /** Read-only original receiving-shelf eligibility. Posting revalidates all evidence. */
   g16PartialReturnEnabled?:boolean;
   g16FullReturnLocation?:{id:string;name:string;branchId:string}|null;
+  g16FullReturnLineLocations?:{invoiceLineId:string;id:string;name:string;branchId:string}[];
   order:TrackedOrderDto;
   payments:TrackedOrderPaymentDto[];
   handovers:TrackedOrderHandoverDto[];
   audit:Array<{
-    id:string;action:string;actorUserId:string;createdAt:string;reason:string|null
+    id:string;action:string;actorUserId:string;createdAt:string;reason:string|null;reservationExpired?:boolean;expiresOn?:string
   }>;
 }
 export interface TrackedOrderListResponse {
