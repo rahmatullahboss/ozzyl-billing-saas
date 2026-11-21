@@ -155,7 +155,8 @@ export async function returnFullTrackedOrder(tx:OrderTx,actor:ShopActor,id:strin
         (e as {returnLocationId?:string}).returnLocationId!==multiSources!.get(e.invoiceLineId))))
         orderFail('G16_FULL_RETURN_RESULT_UNPROVEN','Original return shelf receipt mismatch',409);
       stock=r;
-      if(packReturn){
+      const mixedWriter=await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_restore_original_mixed_full_return(uuid,uuid,uuid,uuid,text,bigint,uuid,uuid,jsonb)') IS NOT NULL AS ready");
+      if(packReturn&&!mixedWriter.rows[0]?.ready){
         const inspections=await tx.query<{invoice_line_id:string;serial_keys:string[]}>(`SELECT p.invoice_line_id,g.serial_keys FROM electronics_serial_pack_return_inspections p JOIN electronics_serial_pack_invoice_groups g ON g.shop_id=p.shop_id AND g.invoice_line_id=p.invoice_line_id AND g.container_id=p.container_id WHERE p.shop_id=$1 AND p.return_id=$2 AND p.actor_user_id=$3 ORDER BY p.invoice_line_id,p.container_id`,[shop,returnId,actor.id]);
         const serials=new Map<string,string[]>();
         for(const row of inspections.rows)serials.set(row.invoice_line_id,[...(serials.get(row.invoice_line_id)??[]),...row.serial_keys]);

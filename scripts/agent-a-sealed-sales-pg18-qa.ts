@@ -174,5 +174,97 @@ try{
  const last=await hand({physicalPackIds:[boxes[3]]});assert.equal(last.statusCode,200,last.body);
  const end=await facts();assert.equal(end.physical,0);assert.equal(end.location,0);assert.equal(end.reserved,0);assert.equal(end.allocated,0);assert.equal(end.delivered,13);assert.equal(end.warranty,15); // retain the first returned sale's two immutable warranty histories
  });
+ await pass('mixed whole Box and loose serial full return is atomic with original return-linked serial events',async()=>{
+  const lastOrder=await scope(admin,tx=>tx.query("SELECT id FROM invoices WHERE shop_id=$1 AND tracked_order AND delivery_stage='FULFILLED' AND status='POSTED' ORDER BY created_at DESC LIMIT 1",[shop]));
+  const prior=lastOrder.rows[0].id,detail=(await get('/orders/'+prior)).json();
+  const restore={scope:'FULL_RETURN',confirmed:true,reason:'Synthetic original two intact boxes inspected',expectedCreditMinor:400,refundAmountMinor:0,returnLocationId:location,receivedItems:[{invoiceLineId:detail.order.lineItems[0].id,quantity:'2',inspected:true,intactSealsInspected:true,physicalPackIds:boxes.slice(2)}]};
+  const restored=await post('/orders/'+prior+'/returns',restore);assert.equal(restored.statusCode,201,restored.body);
+  const op='/products/'+product+'/physical-packs/operations';
+  const opened=await post(op,{kind:'OPEN_BOX',containerId:boxes[3],locationId:location,reason:'Original box physically opened for exact loose sale'});assert.equal(opened.statusCode,201,opened.body);
+  const body={...orderBody([boxes[2]]),lines:[{...invoiceLine([boxes[2]],boxUnit),requiresDelivery:true},{...loose(serials[10]),requiresDelivery:true}],initialPayments:[{amountMinor:200,method:'MANUAL_BANK',receivedOn:'2026-11-21',branchId:branch}]};
+  const orderReply=await post('/orders',body);assert.equal(orderReply.statusCode,201,orderReply.body);
+  const invoice=orderReply.json().order.invoiceId,lines=orderReply.json().order.lineItems;
+  const packed=lines.find((l:any)=>l.sealedPackGroups?.length),piece=lines.find((l:any)=>!l.sealedPackGroups?.length);
+  const handed=await post('/orders/'+invoice+'/handovers',{items:[{invoiceLineId:packed.id,quantity:'1',physicalPackIds:[boxes[2]]},{invoiceLineId:piece.id,quantity:'1',serialNumbers:[serials[10]]}],handedOverOn:'2026-11-21'});assert.equal(handed.statusCode,200,handed.body);
+  const read=await get('/orders/'+invoice);assert.equal(read.statusCode,200,read.body);assert.equal(read.json().g16FullReturnLocation.id,location);
+  const received=[{invoiceLineId:packed.id,quantity:'1',inspected:true,intactSealsInspected:true,physicalPackIds:[boxes[2]]},{invoiceLineId:piece.id,quantity:'1',inspected:true,serialNumbers:[serials[10]]}];
+  const payload={scope:'FULL_RETURN',confirmed:true,reason:'Synthetic exact mixed return inspection',expectedCreditMinor:300,refundAmountMinor:200,method:'MANUAL_BANK',branchId:branch,returnLocationId:location,receivedItems:received};
+  const before=await facts();
+  const wrong=await post('/orders/'+invoice+'/returns',{...payload,receivedItems:[received[0],{...received[1],serialNumbers:[serials[11]]}]});assert.equal(wrong.statusCode,409,wrong.body);assert.deepEqual(await facts(),before);
+  const returned=await post('/orders/'+invoice+'/returns',payload);assert.equal(returned.statusCode,201,returned.body);
+  const result=returned.json();assert.equal(result.refundAmountMinor,200);assert.equal(result.physicalRestockedPieces,3);
+  const after=await facts();assert.equal(after.available,4);assert.equal(after.physical,4);assert.equal(after.reserved,0);
+  const audit=await scope(app,tx=>tx.query("SELECT event_type,count(*)::int n FROM electronics_serial_events WHERE shop_id=$1 AND order_return_id=$2 GROUP BY event_type ORDER BY event_type",[shop,result.returnId]));
+  assert.deepEqual(audit.rows,[{event_type:'RESTOCKED',n:3},{event_type:'RETURNED',n:3}]);
+  await assert.rejects(scope(app,tx=>tx.query("UPDATE electronics_serial_pack_return_inspections SET actor_user_id=$1 WHERE shop_id=$2 AND return_id=$3",[owner,shop,result.returnId])),/permission denied/);
+ });
+ await pass('mixed paid undelivered cancellations bind all released serials to the original return',async()=>{
+  for(const amount of [300,100]){
+   const body={...orderBody([boxes[2]]),lines:[{...invoiceLine([boxes[2]],boxUnit),requiresDelivery:true},{...loose(serials[10]),requiresDelivery:true}],initialPayments:[{amountMinor:amount,method:'MANUAL_BANK',receivedOn:'2026-11-21',branchId:branch}]};
+   const created=await post('/orders',body);assert.equal(created.statusCode,201,created.body);
+   const invoice=created.json().order.invoiceId;
+   const payload={scope:amount===300?'FULL_UNDELIVERED':'FULL_RETURN',...(amount===100?{receivedItems:[]}:{}),confirmed:true,reason:'Synthetic mixed exact paid cancellation',expectedCreditMinor:300,refundAmountMinor:amount,method:'MANUAL_BANK',branchId:branch};
+   const before=await facts();assert.equal(before.reserved,3);assert.equal(before.physical,4);
+   const wrong=await post('/orders/'+invoice+'/returns',{...payload,refundAmountMinor:amount-1});assert.equal(wrong.statusCode,409,wrong.body);assert.deepEqual(await facts(),before);
+   const idem=key(),pair=await Promise.all([post('/orders/'+invoice+'/returns',payload,idem),post('/orders/'+invoice+'/returns',payload,idem)]);
+   assert.deepEqual(pair.map(r=>r.statusCode).sort(),[200,201],pair.map(r=>r.body).join(' / '));
+   const result=pair[0].json();assert.equal(result.refundAmountMinor,amount);assert.equal(result.physicalRestockedPieces,0);
+   assert.deepEqual(result.releasedByProduct,[{productId:product,pieces:3}]);
+   const audit=await scope(app,tx=>tx.query("SELECT event_type,count(*)::int n FROM electronics_serial_events WHERE shop_id=$1 AND order_return_id=$2 GROUP BY event_type",[shop,result.returnId]));
+   assert.deepEqual(audit.rows,[{event_type:'RELEASED',n:3}]);
+   const after=await facts();assert.equal(after.physical,4);assert.equal(after.available,4);assert.equal(after.reserved,0);
+  }
+  const op='/products/'+product+'/physical-packs/operations';
+  const opened=await post(op,{kind:'OPEN_BOX',containerId:boxes[2],locationId:location,reason:'Physically open retained intact pack after mixed return'});assert.equal(opened.statusCode,201,opened.body);
+  const reclosed=await post(op,{kind:'REPACK_BOX',containerId:boxes[2],locationId:location,unitIds:opened.json().plan.affectedUnitIds,reason:'Reclose exact original units after inspection'});assert.equal(reclosed.statusCode,201,reclosed.body);
+  const after=await facts();assert.equal(after.physical,4);assert.equal(after.available,4);assert.equal(after.reserved,0);
+ });
+ await pass('exact repeated partial intact pack and loose return, remaining reservation release, and terminal refund',async()=>{
+  const body={...orderBody([boxes[2]]),lines:[{...invoiceLine([boxes[2]],boxUnit),requiresDelivery:true},{...loose(serials[10]),quantity:'2',serialNumbers:serials.slice(10,12),requiresDelivery:true}],initialPayments:[{amountMinor:400,method:'MANUAL_BANK',receivedOn:'2026-11-21',branchId:branch}]};
+  const created=await post('/orders',body);assert.equal(created.statusCode,201,created.body);
+  const invoice=created.json().order.invoiceId,lines=created.json().order.lineItems;
+  const packed=lines.find((l:any)=>l.sealedPackGroups?.length),piece=lines.find((l:any)=>!l.sealedPackGroups?.length);
+  const handed=await post('/orders/'+invoice+'/handovers',{items:[{invoiceLineId:packed.id,quantity:'1',physicalPackIds:[boxes[2]]},{invoiceLineId:piece.id,quantity:'1',serialNumbers:[serials[10]]}],handedOverOn:'2026-11-21'});
+  assert.equal(handed.statusCode,200,handed.body);
+  const path='/orders/'+invoice+'/returns',detail=(await get('/orders/'+invoice)).json();assert.equal(detail.g16PartialReturnEnabled,true);
+  const receive={invoiceLineId:packed.id,quantity:'1',receivedQuantity:'1',inspected:true,restockable:true,intactSealsInspected:true,physicalPackIds:[boxes[2]]};
+  const release={invoiceLineId:piece.id,quantity:'1',receivedQuantity:'0',inspected:false,restockable:false,releaseSerialNumbers:[serials[11]]};
+  const draft={scope:'PARTIAL_ITEMS',items:[receive,release],refundAmountMinor:300};
+  const quote=await post(path+'/preview',draft);assert.equal(quote.statusCode,200,quote.body);assert.equal(quote.json().expectedCreditMinor,300);
+  const payload={...draft,confirmed:true,reason:'Synthetic exact partial return and reservation release',expectedCreditBeforeMinor:0,expectedCreditMinor:300,returnLocationId:location,method:'MANUAL_BANK',branchId:branch};
+  const before=await facts();assert.equal(before.physical,1);assert.equal(before.reserved,1);
+  for(const invalid of [{...receive,physicalPackIds:[boxes[3]]},{...receive,intactSealsInspected:undefined},{...receive,physicalPackIds:[boxes[2],boxes[2]]}]){
+    const bad=await post(path,{...payload,items:[invalid,release]});assert.equal(bad.statusCode,409,bad.body);assert.deepEqual(await facts(),before);
+  }
+  const wrongRelease=await post(path,{...payload,items:[receive,{...release,releaseSerialNumbers:[serials[10]]}]});assert.equal(wrongRelease.statusCode,409,wrongRelease.body);assert.deepEqual(await facts(),before);
+  const idem=key(),pair=await Promise.all([post(path,payload,idem),post(path,payload,idem)]);assert.deepEqual(pair.map(r=>r.statusCode).sort(),[200,201],pair.map(r=>r.body).join(' / '));
+  const result=pair[0].json();assert.equal(result.status,'POSTED');assert.equal(result.adjustedTotalMinor,100);assert.equal(result.cumulativeCreditMinor,300);assert.equal(result.dueMinor,0);
+  const events=await scope(app,tx=>tx.query("SELECT event_type,count(*)::int n FROM electronics_serial_events WHERE shop_id=$1 AND order_partial_return_id=$2 GROUP BY event_type ORDER BY event_type",[shop,result.returnId]));
+  assert.deepEqual(events.rows,[{event_type:'RELEASED',n:1},{event_type:'RESTOCKED',n:2},{event_type:'RETURNED',n:2}]);
+  const after=await facts();assert.equal(after.physical,3);assert.equal(after.reserved,0);
+  const fresh=(await get('/orders/'+invoice)).json();assert.equal(fresh.g16PartialReturnEnabled,true);
+  const tail={scope:'PARTIAL_ITEMS',confirmed:true,reason:'Synthetic final exact loose return',expectedCreditBeforeMinor:300,expectedCreditMinor:100,refundAmountMinor:100,method:'MANUAL_BANK',branchId:branch,returnLocationId:location,items:[{invoiceLineId:piece.id,quantity:'1',receivedQuantity:'1',inspected:true,restockable:true,serialNumbers:[serials[10]]}]};
+  const replayWrong=await post(path,payload);assert.equal(replayWrong.statusCode,409,replayWrong.body);
+  const final=await post(path,tail);assert.equal(final.statusCode,201,final.body);assert.equal(final.json().status,'REFUNDED');assert.equal(final.json().cumulativeCreditMinor,400);assert.equal(final.json().cumulativeRefundMinor,400);
+  const end=await facts();assert.equal(end.physical,4);assert.equal(end.available,4);assert.equal(end.reserved,0);
+  await assert.rejects(scope(app,tx=>tx.query("UPDATE electronics_serial_partial_return_units SET action='RELEASED' WHERE shop_id=$1 AND partial_return_id=$2",[shop,result.returnId])),/permission denied/);
+  const op='/products/'+product+'/physical-packs/operations';
+  const opened=await post(op,{kind:'OPEN_BOX',containerId:boxes[2],locationId:location,reason:'Open inspected intact pack following exact partial return'});assert.equal(opened.statusCode,201,opened.body);
+  const closed=await post(op,{kind:'REPACK_BOX',containerId:boxes[2],locationId:location,unitIds:opened.json().plan.affectedUnitIds,reason:'Reclose exact physical members following inspection'});assert.equal(closed.statusCode,201,closed.body);
+  assert.deepEqual(await facts(),end);
+ });
+ await pass('exact whole reserved pack partial cancellation keeps handed loose sale',async()=>{
+  const body={...orderBody([boxes[2]]),lines:[{...invoiceLine([boxes[2]],boxUnit),requiresDelivery:true},{...loose(serials[10]),requiresDelivery:true}],initialPayments:[{amountMinor:100,method:'MANUAL_BANK',receivedOn:'2026-11-21',branchId:branch}]};
+  const created=await post('/orders',body);assert.equal(created.statusCode,201,created.body);const invoice=created.json().order.invoiceId,lines=created.json().order.lineItems;
+  const packed=lines.find((l:any)=>l.sealedPackGroups?.length),piece=lines.find((l:any)=>!l.sealedPackGroups?.length);
+  const handed=await post('/orders/'+invoice+'/handovers',{items:[{invoiceLineId:piece.id,quantity:'1',serialNumbers:[serials[10]]}],handedOverOn:'2026-11-21'});assert.equal(handed.statusCode,200,handed.body);
+  const payload={scope:'PARTIAL_ITEMS',confirmed:true,reason:'Synthetic cancel exact unhanded whole pack only',expectedCreditBeforeMinor:0,expectedCreditMinor:200,refundAmountMinor:0,items:[{invoiceLineId:packed.id,quantity:'1',receivedQuantity:'0',inspected:false,restockable:false,releasePhysicalPackIds:[boxes[2]]}]};
+  const path='/orders/'+invoice+'/returns',before=await facts();
+  const bad=await post(path,{...payload,items:[{...payload.items[0],releasePhysicalPackIds:[boxes[3]]}]});assert.equal(bad.statusCode,409,bad.body);assert.deepEqual(await facts(),before);
+  const returned=await post(path,payload);assert.equal(returned.statusCode,201,returned.body);assert.equal(returned.json().status,'POSTED');assert.equal(returned.json().dueMinor,0);
+  const after=await facts();assert.equal(after.physical,before.physical);assert.equal(after.reserved,0);
+  const audit=await scope(app,tx=>tx.query("SELECT event_type,count(*)::int n FROM electronics_serial_events WHERE shop_id=$1 AND order_partial_return_id=$2 GROUP BY event_type",[shop,returned.json().returnId]));
+  assert.deepEqual(audit.rows,[{event_type:'RELEASED',n:2}]);
+ });
  console.log('AGENT_A_SEALED_SUMMARY '+passed+'/'+passed+' PASS');
 }finally{if(fastify)await fastify.close();await admin.end();await app.end();const {endG16Pool}=await import('../src/branch/g16-db.js');await endG16Pool();}
