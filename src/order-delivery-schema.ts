@@ -87,7 +87,8 @@ export const orderReturnInput=z.discriminatedUnion('scope',[
   z.strictObject({...fullReturnBase,scope:z.literal('FULL_RETURN'),returnLocationId:orderUuid.optional(),
     receivedItems:z.array(z.strictObject({
       invoiceLineId:orderUuid,quantity:orderQuantity,inspected:z.literal(true),
-      serialNumbers:z.array(z.string().trim().min(4).max(120)).max(50).optional()
+      serialNumbers:z.array(z.string().trim().min(4).max(120)).max(50).optional(),
+      physicalPackIds:z.array(orderUuid).min(1).max(500).optional(),intactSealsInspected:z.literal(true).optional()
     })).max(50)
   }).refine(x=>new Set(x.receivedItems.map(i=>i.invoiceLineId)).size===x.receivedItems.length,
     {message:'Duplicate received invoice line',path:['receivedItems']}),

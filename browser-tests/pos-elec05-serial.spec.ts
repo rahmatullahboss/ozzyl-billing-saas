@@ -100,3 +100,22 @@ test('old location/state response cannot select serial after scope switch',async
  await expect(page.getByTestId('selected-serials')).toHaveText('[]');
  await expect(picker.getByRole('checkbox',{name:'TV-IMEI-9999'})).toHaveCount(0);
 });
+
+test('mobile sealed pack scanner counts whole packs and delivered picker uses original invoice',async({page})=>{
+ const packA='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',packB='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+ await page.route('**/api/shops/*/products/*/physical-packs/sale-options?**',async route=>{
+  const q=new URL(route.request().url()).searchParams;
+  const scan=q.get('serialNumber');
+  if(q.get('state')==='DELIVERED'){expect(q.get('invoiceLineId')).toBe('33333333-3333-4333-8333-333333333333');await route.fulfill({json:{tracked:true,units:[{id:packB,serialNumber:packB}]}});return;}
+  expect(q.get('locationId')).toBe('44444444-4444-4444-8444-444444444444');expect(q.get('sellingUnitId')).toBe('55555555-5555-4555-8555-555555555555');
+  await route.fulfill({json:{tracked:true,units:scan?(scan===packB?[{id:packB,serialNumber:packB}]:[]):[{id:packA,serialNumber:packA}]}});
+ });
+ await page.setViewportSize({width:390,height:844});await page.goto(path);
+ await page.getByLabel('Test quantity').fill('1');await page.getByLabel('Test factor').fill('4');
+ await page.getByRole('button',{name:'Toggle physical pack'}).click();const picker=page.getByTestId('serial-unit-selector');
+ await expect(picker).toContainText('0/1 selected');await picker.getByLabel('Scan physical pack ID').fill(packB);await picker.getByLabel('Scan physical pack ID').press('Enter');
+ await expect(page.getByTestId('selected-serials')).toHaveText(JSON.stringify([packB]));await expect(picker.getByRole('checkbox',{name:packA})).toBeDisabled();
+ await page.getByRole('button',{name:'Toggle state'}).click();await expect(page.getByTestId('selected-serials')).toHaveText('[]');await expect(picker).toContainText('Original invoice packs');
+ await picker.getByRole('checkbox',{name:packB}).check();await expect(page.getByTestId('selected-serials')).toHaveText(JSON.stringify([packB]));
+ const width=await page.evaluate(()=>({viewport:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth}));expect(width.scroll).toBeLessThanOrEqual(width.viewport+1);
+});

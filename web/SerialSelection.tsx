@@ -27,7 +27,7 @@ export function SerialSelection({shopId,productId,invoiceLineId,sourceLocationId
   const endpoint=useMemo(()=>{
     if(packMode){
       const p=new URLSearchParams();
-      if(packInvoice&&invoiceLineId)p.set('invoiceLineId',invoiceLineId);
+      if(packInvoice&&invoiceLineId){p.set('invoiceLineId',invoiceLineId);p.set('state',state);}
       else {if(sourceLocationId)p.set('locationId',sourceLocationId);if(packSellingUnitId)p.set('sellingUnitId',packSellingUnitId);}
       return '/api/shops/'+encodeURIComponent(shopId)+'/products/'+encodeURIComponent(productId)+'/physical-packs/sale-options?'+p;
     }

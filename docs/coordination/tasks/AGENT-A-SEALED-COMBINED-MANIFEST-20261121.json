@@ -1,0 +1,39 @@
+{
+  "baseA00": "29e1e96e",
+  "status": "QA_ONLY_NOT_ADMITTED",
+  "prerequisiteCandidates": 21,
+  "baselineLedgerEntries": 87,
+  "excludedSuperseded": "sql/candidates/serial_p0_sealed_sale_custody_UNNUMBERED.sql",
+  "candidates": [
+    {
+      "order": 22,
+      "path": "sql/candidates/serial_p0_sealed_invoice_groups_UNNUMBERED.sql",
+      "sha256": "454fe55b81c1c1f6fc3185ff248c60888bdbf67a078c36f600faedc41852ad0a",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 23,
+      "path": "sql/candidates/serial_p0_sealed_sale_transfer_compat_UNNUMBERED.sql",
+      "sha256": "3eebdcd08b108e3d61cfcad64fa99656dd573534869e1423123f31088d976417",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 24,
+      "path": "sql/candidates/serial_p0_sealed_full_tracked_return_UNNUMBERED.sql",
+      "sha256": "e56d8d49189eef582a524dfd97eae0dea82401f6265cfbb1481c2eea99296543",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 25,
+      "path": "sql/candidates/serial_p0_sealed_return_reclass_UNNUMBERED.sql",
+      "sha256": "542c4413aaa638a1ee6307818033f01ee26fa7e039ce3a510978ca6e9e2cdf6f",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 26,
+      "path": "sql/candidates/serial_p0_sealed_paid_unhanded_return_UNNUMBERED.sql",
+      "sha256": "64c3a24a74dce32f7664ac9a75035ca45bd74de2a8ff4b30122ceb8a2999654b",
+      "admission": "NOT_ADMITTED"
+    }
+  ]
+}

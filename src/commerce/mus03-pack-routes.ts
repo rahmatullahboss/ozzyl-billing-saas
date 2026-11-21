@@ -103,8 +103,8 @@ export async function registerPhysicalPackRoutes(app:FastifyInstance){
     const x=params.parse(request.params),actor=await shopActor(request,x.shopId);
     if(!actor||!activeSubscription(actor))return fail(403,'PACK_SALE_ACCESS_REQUIRED','Shop access required');
     if(!sealedPackSalesEnabled()||!g16RuntimeEnabled())return {tracked:false,units:[]};
-    const q=z.strictObject({locationId:uuid.optional(),sellingUnitId:uuid.optional(),invoiceLineId:uuid.optional(),serialNumber:uuid.optional()}).parse(request.query);
-    if(!q.invoiceLineId&&(!q.locationId||!q.sellingUnitId))return fail(422,'PACK_SALE_SOURCE_REQUIRED','Select location and selling unit');
+    const q=z.strictObject({locationId:uuid.optional(),sellingUnitId:uuid.optional(),invoiceLineId:uuid.optional(),serialNumber:uuid.optional(),state:z.enum(['ALLOCATED','DELIVERED']).optional()}).parse(request.query);
+    if(!q.invoiceLineId&&(!q.locationId||!q.sellingUnitId||q.state))return fail(422,'PACK_SALE_SOURCE_REQUIRED','Select location and selling unit');
     if(q.invoiceLineId&&(q.locationId||q.sellingUnitId))return fail(422,'PACK_SALE_SOURCE_INVALID','Use original invoice line');
     const token=request.cookies[cookieName];
     return scopedTx(x.shopId,async tx=>{
@@ -114,6 +114,10 @@ export async function registerPhysicalPackRoutes(app:FastifyInstance){
       if(!ready.rows[0]?.ready)return fail(409,'PACK_SALE_SCHEMA_PENDING','Pack sale schema pending');
       if(q.invoiceLineId){
         if(actor.role!=='OWNER')return fail(403,'PACK_SALE_OWNER_REQUIRED','Owner required');
+        if(q.state==='DELIVERED'){
+          const inspection=await tx.query<{ready:boolean}>("SELECT to_regclass('public.electronics_serial_pack_return_inspections') IS NOT NULL AS ready");
+          if(!inspection.rows[0]?.ready)return fail(409,'PACK_RETURN_SCHEMA_PENDING','Return inspection schema pending');
+        }
         const permitted=await tx.query(`SELECT 1 FROM invoice_lines l JOIN invoices i
           ON i.shop_id=l.shop_id AND i.id=l.invoice_id
           WHERE l.shop_id=$1 AND l.id=$2 AND l.product_id=$3 AND i.status='POSTED' AND i.tracked_order`,[x.shopId,q.invoiceLineId,x.productId]);
@@ -121,8 +125,8 @@ export async function registerPhysicalPackRoutes(app:FastifyInstance){
         const r=await tx.query(`SELECT g.container_id AS id,g.container_id::text AS "serialNumber",g.selling_factor AS "baseFactor"
           FROM electronics_serial_pack_invoice_groups g WHERE g.shop_id=$1 AND g.product_id=$2 AND g.invoice_line_id=$3
           AND ($4::uuid IS NULL OR g.container_id=$4) AND g.selling_factor=(SELECT count(*) FROM electronics_serial_units u
-          WHERE u.shop_id=g.shop_id AND u.id=ANY(g.unit_ids) AND u.invoice_line_id=g.invoice_line_id AND u.state='ALLOCATED')
-          ORDER BY g.container_id LIMIT 500`,[x.shopId,x.productId,q.invoiceLineId,q.serialNumber??null]);
+          WHERE u.shop_id=g.shop_id AND u.id=ANY(g.unit_ids) AND u.invoice_line_id=g.invoice_line_id AND u.state=$5)
+          ORDER BY g.container_id LIMIT 500`,[x.shopId,x.productId,q.invoiceLineId,q.serialNumber??null,q.state??'ALLOCATED']);
         return {tracked:true,units:r.rows};
       }
       const active=await prepareG16ImmediateFinanceSourceTx(tx,x.shopId,actor,token?sessionTokenHash(token):null,q.locationId);

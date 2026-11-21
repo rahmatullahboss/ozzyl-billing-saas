@@ -120,6 +120,47 @@ try{
  const cancel=await post('/orders/'+invoice+'/cancel',{reason:'Exact sealed reservation cancellation'});assert.equal(cancel.statusCode,200,cancel.body);
  const f=await facts();assert.equal(f.reserved,0);assert.equal(f.allocated,0);assert.equal(f.physical,4);assert.equal(f.available,4);
  });
+ await pass('paid undelivered order cancellation releases complete original packs without restocking',async()=>{
+ for(const amount of [400,100]){
+ const body={...orderBody(boxes.slice(2)),initialPayments:[{amountMinor:amount,method:'MANUAL_BANK',receivedOn:'2026-11-21',branchId:branch}]};
+ const created=await post('/orders',body);assert.equal(created.statusCode,201,created.body);const invoice=created.json().order.invoiceId;
+ const payload={scope:amount===400?'FULL_UNDELIVERED':'FULL_RETURN',...(amount===100?{receivedItems:[]}:{}),confirmed:true,reason:'Synthetic paid never delivered pack cancellation',expectedCreditMinor:400,refundAmountMinor:amount,method:'MANUAL_BANK',branchId:branch};
+ const idem=key(),pair=await Promise.all([post('/orders/'+invoice+'/returns',payload,idem),post('/orders/'+invoice+'/returns',payload,idem)]);
+ assert.deepEqual(pair.map(r=>r.statusCode).sort(),[200,201],pair.map(r=>r.body).join(' / '));
+ const result=pair[0].json();assert.equal(result.refundAmountMinor,amount);assert.equal(result.physicalRestockedPieces,0);
+ assert.deepEqual(result.releasedByProduct,[{productId:product,pieces:2*2}]);
+ const f=await facts();assert.equal(f.physical,4);assert.equal(f.available,4);assert.equal(f.reserved,0);assert.equal(f.allocated,0);
+ }
+ });
+ await pass('inspected intact paid full return after partial physical delivery releases remaining pack',async()=>{
+ const body={...orderBody(boxes.slice(2)),initialPayments:[{amountMinor:100,method:'MANUAL_BANK',receivedOn:'2026-11-21',branchId:branch}]};
+ const created=await post('/orders',body);assert.equal(created.statusCode,201,created.body);
+ const invoice=created.json().order.invoiceId,line=created.json().order.lineItems[0].id;
+ const first=await post('/orders/'+invoice+'/handovers',{items:[{invoiceLineId:line,quantity:'1',physicalPackIds:[boxes[2]]}],handedOverOn:'2026-11-21'});assert.equal(first.statusCode,200,first.body);
+ const detail=await get('/orders/'+invoice);assert.equal(detail.statusCode,200,detail.body);assert.equal(detail.json().g16FullReturnLocation.id,location);
+ const returnedPicker=await options('invoiceLineId='+line+'&state=DELIVERED');assert.equal(returnedPicker.statusCode,200,returnedPicker.body);assert.deepEqual(returnedPicker.json().units.map((u:any)=>u.id),[boxes[2]]);
+ const path='/orders/'+invoice+'/returns';
+ const received={invoiceLineId:line,quantity:'1',inspected:true,intactSealsInspected:true,physicalPackIds:[boxes[2]]};
+ const payload={scope:'FULL_RETURN',confirmed:true,reason:'Synthetic intact pack physically inspected',expectedCreditMinor:400,refundAmountMinor:100,method:'MANUAL_BANK',branchId:branch,returnLocationId:location,receivedItems:[received]};
+ const before=await facts();assert.equal(before.physical,2);assert.equal(before.reserved,2);
+ for(const wrong of [{...received,physicalPackIds:[boxes[3]]},{...received,intactSealsInspected:undefined},{...received,physicalPackIds:[boxes[2],boxes[2]]}]){
+ const bad=await post(path,{...payload,receivedItems:[wrong]});assert.equal(bad.statusCode,409,bad.body);assert.deepEqual(await facts(),before);
+ }
+ const idem=key(),pair=await Promise.all([post(path,payload,idem),post(path,payload,idem)]);
+ assert.deepEqual(pair.map(r=>r.statusCode).sort(),[200,201],pair.map(r=>r.body).join(' / '));
+ const result=pair[0].json();assert.equal(result.returnId,pair[1].json().returnId);assert.equal(result.refundAmountMinor,100);assert.equal(result.physicalRestockedPieces,2);
+ assert.deepEqual(result.releasedByProduct,[{productId:product,pieces:2}]);
+ const f=await facts();assert.equal(f.physical,4);assert.equal(f.available,4);assert.equal(f.reserved,0);assert.equal(f.allocated,0);
+ const evidence=await scope(app,tx=>tx.query('SELECT container_id FROM electronics_serial_pack_return_inspections WHERE shop_id=$1 AND return_id=$2',[shop,result.returnId]));
+ assert.deepEqual(evidence.rows,[{container_id:boxes[2]}]);
+ const eligible=await options('locationId='+location+'&sellingUnitId='+boxUnit);assert.equal(eligible.statusCode,200,eligible.body);assert.deepEqual(eligible.json().units.map((u:any)=>u.id).sort(),boxes.slice(2).sort());
+ const op='/products/'+product+'/physical-packs/operations';
+ const opened=await post(op,{kind:'OPEN_BOX',containerId:boxes[2],locationId:location,reason:'Inspect returned intact pack and reclassify'});assert.equal(opened.statusCode,201,opened.body);
+ const loose=await options('locationId='+location+'&sellingUnitId='+boxUnit);assert.equal(loose.statusCode,200,loose.body);assert.deepEqual(loose.json().units.map((u:any)=>u.id),[boxes[3]]);
+ const reclosed=await post(op,{kind:'REPACK_BOX',containerId:boxes[2],locationId:location,unitIds:opened.json().plan.affectedUnitIds,reason:'Reclose equivalent exact pack contents'});assert.equal(reclosed.statusCode,201,reclosed.body);
+ assert.deepEqual(await facts(),f);
+ const historic=await get('/bills/'+invoice+'/receipt');assert.equal(historic.statusCode,200,historic.body);assert.equal(historic.json().lines[0].sealedPackGroups.length,2);
+ });
  await pass('partial handover by whole historical Box, mixed-member attack rolls back, replay, then full',async()=>{
  const r=await post('/orders',orderBody(boxes.slice(2)));assert.equal(r.statusCode,201,r.body);
  const invoice=r.json().order.invoiceId,line=r.json().order.lineItems[0].id;
@@ -131,7 +172,7 @@ try{
  const replay=await hand({physicalPackIds:[boxes[2]]},idem);assert.equal(replay.statusCode,200,replay.body);
  const f=await facts();assert.equal(f.physical,2);assert.equal(f.reserved,2);assert.equal(f.allocated,2);assert.equal(f.delivered,11);
  const last=await hand({physicalPackIds:[boxes[3]]});assert.equal(last.statusCode,200,last.body);
- const end=await facts();assert.equal(end.physical,0);assert.equal(end.location,0);assert.equal(end.reserved,0);assert.equal(end.allocated,0);assert.equal(end.delivered,13);assert.equal(end.warranty,13);
+ const end=await facts();assert.equal(end.physical,0);assert.equal(end.location,0);assert.equal(end.reserved,0);assert.equal(end.allocated,0);assert.equal(end.delivered,13);assert.equal(end.warranty,15); // retain the first returned sale's two immutable warranty histories
  });
  console.log('AGENT_A_SEALED_SUMMARY '+passed+'/'+passed+' PASS');
 }finally{if(fastify)await fastify.close();await admin.end();await app.end();const {endG16Pool}=await import('../src/branch/g16-db.js');await endG16Pool();}
