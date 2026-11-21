@@ -62,6 +62,39 @@ async function requestJson<T>(shopId:string,path:string,method='GET',body?:unkno
   if(!response.ok)throw Error((data as {message?:string;code?:string}).code??'G16_NETWORK_ERROR');
   return data as T;
 }
+type HistoricalProductValuation={productId:string;productName:string;unitCode:string;through:string;cutoff:string;completeDay:boolean;
+  scope:'SHOP_GLOBAL_PRODUCT';status:'KNOWN'|'UNKNOWN';reason:string|null;physicalBase:string|null;
+  unknownBase:string|null;exactAssetMinor:string|null};
+function HistoricalProductValuationPanel({shopId,products,through}:{shopId:string;products:readonly Product[];through:string}){
+  const [productId,setProductId]=useState(''),[report,setReport]=useState<HistoricalProductValuation|null>(null);
+  const [error,setError]=useState(''),[busy,setBusy]=useState(false);
+  const pending=useRef(0);
+  async function load(){
+    if(!productId||busy)return;
+    const revision=++pending.current;setBusy(true);setReport(null);setError('');
+    try{
+      const q=new URLSearchParams({productId,through});
+      const r=await requestJson<HistoricalProductValuation>(shopId,'/retail/cogs/historical-valuation?'+q);
+      if(revision===pending.current)setReport(r);
+    }catch(e){if(revision===pending.current)setError((e as Error).message);}
+    finally{if(revision===pending.current)setBusy(false);}
+  }
+  return <div className="g16-panel">
+    <h3>ঐতিহাসিক মজুত মূল্য — দোকানের সম্পূর্ণ পণ্য, শাখা নয়</h3>
+    <p>{through} পর্যন্ত মূল stock ও approved COGS evidence।</p>
+    <label>পণ্য<select value={productId} onChange={e=>{pending.current++;setBusy(false);setReport(null);setError('');setProductId(e.target.value);}}>
+      <option value="">পণ্য নির্বাচন করুন</option>{products.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
+    </select></label>
+    <button className="secondary" type="button" disabled={!productId||busy} onClick={()=>void load()}>{busy?'যাচাই হচ্ছে…':'মজুত মূল্য যাচাই করুন'}</button>
+    {error&&<p role="alert">{error}</p>}
+    {report&&<div role="status">
+      <p>{report.productName} · {report.completeDay?'দিনশেষ':'বর্তমান রেকর্ড পর্যন্ত'}</p>
+      {report.physicalBase!==null&&<p>Global physical base: {report.physicalBase} ({report.unitCode})</p>}
+      <p>{report.exactAssetMinor!==null?'যাচাইকৃত মজুত মূল্য ৳'+(BigInt(report.exactAssetMinor)/100n).toString()+'.'+(BigInt(report.exactAssetMinor)%100n).toString().padStart(2,'0'):'মজুত মূল্য অজানা: '+(report.reason??'UNKNOWN')}</p>
+      <small>শাখাভিত্তিক asset allocation, বর্তমান বাজারদর বা audited net profit নয়।</small>
+    </div>}
+  </div>;
+}
 export function G16BranchWorkspace({shopId,owner,products,staff}:{
   shopId:string;owner:boolean;products:readonly Product[];staff:readonly Cashier[]
 }){
