@@ -1,0 +1,417 @@
+{
+  "decision": "HOLD",
+  "source": "4bb0c49ccb07d9a1bf2bcb90937f04f18dd6c5e6",
+  "registered": 87,
+  "D": "401925c2de639310e4c568e23d10f4ea06c40292",
+  "F": "c4a31271854f2ac35e792a5ca73fe67502fa6ad4",
+  "C": "d0ff05566201576949f6ecbec3bd5f194d5b4ed2",
+  "sequence": [
+    {
+      "filename": "102_g10_non_cash_exchange_allocation.sql",
+      "sha256": "dc0f0d48f002c349fba663bc4a9d7edc75e82dc907874bc6e68dab1f769e00dd",
+      "bytes": 11176,
+      "dependsOn": [],
+      "explicitTransactionBoundary": false,
+      "admitted": false,
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f"
+    },
+    {
+      "filename": "103_g10_physical_cash_split_evidence.sql",
+      "sha256": "1e35d976c1379519cdb36a88bd56009572d07339253d3ac4f7b310ba5f662a96",
+      "bytes": 9711,
+      "dependsOn": [
+        "102_g10_non_cash_exchange_allocation.sql"
+      ],
+      "explicitTransactionBoundary": true,
+      "admitted": false,
+      "atomicDerivative": {
+        "sha256": "47457a0fcdd58611ee49d7496a2a481df6281a2c66132deb848ef3f03b92144f",
+        "bytes": 9696,
+        "change": "remove only standalone BEGIN and COMMIT lines",
+        "approved": false
+      },
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f"
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "g16_location_runtime_UNNUMBERED.sql",
+      "sha256": "790d535ab83f88e2a34b7bfad68ce929a6855c2fac1be14c16e6c83714d04946",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "g16_active_immediate_sale_UNNUMBERED.sql",
+      "sha256": "29d7cf657c83ba3648c438d7ffa1425d52c933f0e7d4d822c6fea6ba7025fb0c",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "g16_finance_origin_guard_UNNUMBERED.sql",
+      "sha256": "f2ab56625e0aef0915a2be155b17b350e3e1e83ba32f120146c1480abe592475",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "g16_tracked_order_UNNUMBERED.sql",
+      "sha256": "4748489092825784706859a1bb9ed50399a67a4851d2eaf4bcc91ec3a3c604ae",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "g16_original_grn_UNNUMBERED.sql",
+      "sha256": "3c2a2d00371d57720bbdf64f55b93300ad1eee81b11dfeae15a3a7e5b2e43a4c",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "g16_opening_certification_UNNUMBERED.sql",
+      "sha256": "550ae0a2d623aea8bfccbfe2d69209d7bebe53b4262e4c5b07bccc1a377fbcfa",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "serial_p0_physical_membership_UNNUMBERED.sql",
+      "sha256": "242ffe3f65a5741bb28484ea8baa6b8f7b018f16d68c2bd266bb886dffe6690c",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "a00_mus_serial_piece_counts_UNNUMBERED.sql",
+      "sha256": "1a0165bc7c673ae89fc643a59086bc5cdf6b30961181cbb69afd870ed9ac5048",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "serial_p0_original_loose_grn_UNNUMBERED.sql",
+      "sha256": "9ec077ce561b0837207cc495c3afb05796c5df0d7b0a89fcb0017c8a72670516",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "serial_p0_original_sealed_grn_UNNUMBERED.sql",
+      "sha256": "8b4235e00bb3c6ee5b8e58a6fce62d076fa3d32ccd6e97ebbf2472580335361a",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "serial_p0_pack_operations_UNNUMBERED.sql",
+      "sha256": "4fd2d59f16138de733657f7e4a64555b1334900649edfe84ecdea48f41429051",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "serial_p0_g16_loose_sale_UNNUMBERED.sql",
+      "sha256": "9c48ca0ba584a473bb999efab3720577c2e9d9df3d060f046bfc5427594cc4f8",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "g16_certified_opening_activation_UNNUMBERED.sql",
+      "sha256": "15d46d9e5e6a24928f3d26e39a116e90d05a82b7d00519ec2f651d69f2c04a57",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "g16_original_supplier_return_UNNUMBERED.sql",
+      "sha256": "1640936d1ca82b11ab085c4c61ab01a128cc8ac375efbdc250c65b160d266698",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "g16_original_cycle_count_UNNUMBERED.sql",
+      "sha256": "76ef4c5d395156345a665a61f30616ccba00705c2961975a7aafa5413997e8f3",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "g16_paid_unhanded_return_UNNUMBERED.sql",
+      "sha256": "afc2ed7fa09f4f2dd6bdb15b1c8064df00e1e5909aa8e7e0f677fe5f6580c182",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "g16_cash_shift_handover_UNNUMBERED.sql",
+      "sha256": "59f499ba6128ab2c87e9c9e1d2a2714d6795caf95dcff832aed663568e5b12fe",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "g16_count_trigger_acl_UNNUMBERED.sql",
+      "sha256": "84f5a67aedd1bc46e7e1c64dd1e3ec46011bd58e2afd3cb398781e44f29946d4",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "g16_original_full_tracked_return_UNNUMBERED.sql",
+      "sha256": "ad017b2e16a7c7f1a6e27cdd16d0e75c846c7bb8e570d0d004c1176ee1ee6d0e",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "serial_p0_g16_exact_transfer_UNNUMBERED.sql",
+      "sha256": "db57f4ca75e722682cb9d01f99000d71d30ad0bd83587c9bffc1e300736cd817",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "g16_original_shift_authority_UNNUMBERED.sql",
+      "sha256": "1d21e0016e11fae86993f5fa227d907789b5be4d01244863749ad37ee004c097",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "serial_p0_sealed_invoice_groups_UNNUMBERED.sql",
+      "sha256": "454fe55b81c1c1f6fc3185ff248c60888bdbf67a078c36f600faedc41852ad0a",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "serial_p0_sealed_sale_transfer_compat_UNNUMBERED.sql",
+      "sha256": "3eebdcd08b108e3d61cfcad64fa99656dd573534869e1423123f31088d976417",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "serial_p0_sealed_full_tracked_return_UNNUMBERED.sql",
+      "sha256": "e56d8d49189eef582a524dfd97eae0dea82401f6265cfbb1481c2eea99296543",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "serial_p0_sealed_return_reclass_UNNUMBERED.sql",
+      "sha256": "542c4413aaa638a1ee6307818033f01ee26fa7e039ce3a510978ca6e9e2cdf6f",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "serial_p0_sealed_paid_unhanded_return_UNNUMBERED.sql",
+      "sha256": "64c3a24a74dce32f7664ac9a75035ca45bd74de2a8ff4b30122ceb8a2999654b",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "serial_p0_g16_exact_full_return_UNNUMBERED.sql",
+      "sha256": "c382e350e691b620da5e393291ae48f0e28f8c39950191db33fbefd97a771f97",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "serial_p0_g16_exact_supplier_return_UNNUMBERED.sql",
+      "sha256": "e13c2c8f62678403c88fe5483d394136c5c4e57673f344e3f3ab75801ddc82eb",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "serial_p0_g16_quarantine_release_UNNUMBERED.sql",
+      "sha256": "3041cea04ed1ee617f84e6fe8140b731101fffad0cd6fd0dcc695e7972a16bab",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "g16_original_partial_tracked_return_UNNUMBERED.sql",
+      "sha256": "769c45b8321ec95e6463c747b0ed64d183d8a68cee1709db4c4bc95748ac3061",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "g16_original_supplier_cash_settlement_UNNUMBERED.sql",
+      "sha256": "a90723b57014dddcc894f4dbee8a9e0afce3a292b2bcb3ca7e4893b9c215ce64",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "g16_pcs_quarantine_UNNUMBERED.sql",
+      "sha256": "0df2885c826dbdbc1bbe376d36b30f7956f32b44d9691331967ec1adf7c5b1e0",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "serial_p0_combined_return_custody_UNNUMBERED.sql",
+      "sha256": "7f180763ac5d7b1be05ce07112737ebf6c80b19138dc9dbc83009749c7333be9",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "g16_original_manual_cash_adjustment_UNNUMBERED.sql",
+      "sha256": "6b67d984fe23b6b4f213115c9cd576ea039f80efd2ab14a41a3ece3113106bfc",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "g16_original_multilocation_return_UNNUMBERED.sql",
+      "sha256": "65964edae9a76427c72a17229210c79d8eb83c47b16df47be5e604503b4f4816",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "g16_original_reservation_expiry_UNNUMBERED.sql",
+      "sha256": "18a5527874d7a70dc89d607a42a5690a74237f04765b0d4439d3fb217c73c21a",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "serial_p0_canonical_mixed_returns_UNNUMBERED.sql",
+      "sha256": "fe2bcfbf0a6019de6f9fed7eb4452d61c77dbfcbbecec92ed0cd8336908b7675",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "serial_p0_exact_partial_return_UNNUMBERED.sql",
+      "sha256": "f8439eabd29d562653db67a0d5d53b528c9425a1b62ac274859857f20e937541",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "a00_exact_partial_nonstock_compat_UNNUMBERED.sql",
+      "sha256": "fef1c83cdc59d5d1f97a38a077b69370b48f09f33674e5cdc0f945d432eb6f2b",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "serial_p0_g16_warranty_repair_UNNUMBERED.sql",
+      "sha256": "b43505e4355e63ab9b019dd52aa0c8509adde51530061023a0b5957e8c32a1e5",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "a00_nonstock_disposition_compat_UNNUMBERED.sql",
+      "sha256": "265141be481c9d5cfdca5bb55c310d92f39a225cb2b1748012082523eb512adc",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "g16_original_return_payment_allocation_UNNUMBERED.sql",
+      "sha256": "fa78b8383efa22b811651b69870df9d46372052872e006df74c1b4eb099ea489",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "g16_original_pcs_disposal_UNNUMBERED.sql",
+      "sha256": "d886d0fdf5e1ca5ada8e04711aafaca4b0c406884874ba92acb902ef050c3e49",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "g16_closed_reservation_proof_read_UNNUMBERED.sql",
+      "sha256": "a4aae2cab72ac13ac05a411b35bab3eee8c6e8a974d78053ed87ca35dbefc163",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "serial_p0_immediate_refund_UNNUMBERED.sql",
+      "sha256": "c14be9ae10c8dc3d8e929894d0bd46ecdf32483972be660a307033fab25ff57c",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "serial_p0_joint_stock_disposal_UNNUMBERED.sql",
+      "sha256": "972e20071c356fc777121c060e76f062f49e2ba6c648e00bfd28f9e57e974147",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "a00_immediate_refund_stock_disposal_compat_UNNUMBERED.sql",
+      "sha256": "282d3b58159baea5e4a40abde8e5f37262728e2d4d933471ac0e97fe1d7e488e",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "serial_p0_whole_pack_supplier_return_UNNUMBERED.sql",
+      "sha256": "cb47b218d071ead36a8978a6af3cd160d605a27e238efd02530d5ad601ee1f92",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "a00_pack_supplier_stock_custody_compat_UNNUMBERED.sql",
+      "sha256": "1b98d976de28a0a7503c1a06d836299ab9af2b318e45ca796c1a0cb2411c8c49",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "g16_authorization_helper_least_privilege_UNNUMBERED.sql",
+      "sha256": "344c32b9e7120a2582fe08bf1831ca597c36070e7c4755a0dceb017ae0715106",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "g16_owner_authorized_auto_expiry_UNNUMBERED.sql",
+      "sha256": "461b659773b0d9dd221c1637271ec68b9c4d7a32bda913ab460cdf271eac0823",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "g16_expiry_worker_scope_retry_UNNUMBERED.sql",
+      "sha256": "6234de8d23f99715c17dee480618908a9b237ca7dc5e2f6d7ca62d80017a59e6",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "a00_sealed_pack_transfer_UNNUMBERED.sql",
+      "sha256": "cc2d05316d5e9ab0a10cc88d2fd45d35e044f6da427d074abdbc7d2757b1d947",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "a00_opened_pack_loose_transfer_UNNUMBERED.sql",
+      "sha256": "7d88fc30f70933d8b1a19f52cfad79d76c5ab5918ecb04bb7e55f0940fa0ddf6",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "a00_sealed_pack_quarantine_UNNUMBERED.sql",
+      "sha256": "a2945972953d0d8ed51f4ea002028a361d26a0751e7fdd8a2e8c57e9403ef9ec",
+      "admitted": false
+    },
+    {
+      "source": "dae6ea19044584e57c6514b2a9a4890f93f89d2f",
+      "filename": "a00_pack_quarantine_opened_loose_compat_UNNUMBERED.sql",
+      "sha256": "5298e6c576ad715362279c1342b0f56c480dda8547de314dbb073bb7ba7ed44e",
+      "admitted": false
+    },
+    {
+      "source": "4bb0c49ccb07d9a1bf2bcb90937f04f18dd6c5e6",
+      "filename": "a00_pack_inspected_release_custody_UNNUMBERED.sql",
+      "sha256": "88e14458776ba47191d0b26067d65a9561d07ed60f323df8eee8fdcf6bc0032e",
+      "admitted": false
+    },
+    {
+      "source": "1151ea1aefca1e1ecb42099dea5c7473f0aa5380",
+      "filename": "serial_p0_g16_warranty_claim_authority_UNNUMBERED.sql",
+      "sha256": "5f072efd48a86a21e3aea867b9861d2172a67619de7fa0b6c01a196f8137c63b",
+      "admitted": false
+    },
+    {
+      "source": "1151ea1aefca1e1ecb42099dea5c7473f0aa5380",
+      "filename": "serial_p0_g16_warranty_receipt_key_UNNUMBERED.sql",
+      "sha256": "dc3e1ab61234cd81fcc01a92a639f3ae4db1823047a6468c418c537758c7b7dd",
+      "admitted": false
+    },
+    {
+      "source": "a3610e7ac52436560c214528e8ef9138edd98085",
+      "filename": "g16_historical_procurement_proof_read_UNNUMBERED.sql",
+      "sha256": "0ae083a8e599b6573f341a33ba6d4755f0ecdbd97c2bb791d886bbf4b0b34897",
+      "admitted": false
+    },
+    {
+      "source": "401925c2de639310e4c568e23d10f4ea06c40292",
+      "filename": "g16_historical_quarantine_proof_read_UNNUMBERED.sql",
+      "sha256": "a95bb2cee14eb37d48333bb6eadd1600ad0a4913afc34c23508b26c11b6f23e7",
+      "admitted": false
+    }
+  ],
+  "delta": {
+    "source": "401925c2de639310e4c568e23d10f4ea06c40292",
+    "filename": "g16_historical_quarantine_proof_read_UNNUMBERED.sql",
+    "sha256": "a95bb2cee14eb37d48333bb6eadd1600ad0a4913afc34c23508b26c11b6f23e7",
+    "admitted": false
+  },
+  "independent": {
+    "report": "docs/coordination/tasks/AGENT-F-INDEPENDENT-57-CANDIDATE-20261121.md",
+    "scope": "57 candidate delta PASS; full adjudication not certified"
+  },
+  "finance": {
+    "report": "docs/coordination/tasks/FIN-P0-G16-AGENT-C-REPORT-PRECISION-UI-20261121.md",
+    "scope": "report precision/UI; no SQL; ACTIVE G10 HOLD"
+  },
+  "note": "57 A00 + 4 B/D proposed + G10 pair, derivative QA only; no admission."
+}
