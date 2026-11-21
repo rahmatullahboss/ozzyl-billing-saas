@@ -1,9 +1,9 @@
 {
-  "sourceSha": "f3954367",
+  "sourceSha": "aa7fb683e38d7bef52ea13028f1cb1d14b30ff5a",
   "baseMain": "bf792fff7ca4bcc079bc652b1770ef7f2d347340",
   "status": "QA_ONLY_NOT_ADMITTED",
   "baselineLedgerEntries": 87,
-  "scope": "QA-only combined 34 candidates including explicit sealed/loose successor, manual drawer authority and original 87-entry baseline. No migration admission.",
+  "scope": "QA-only ordered 36-candidate batch, including canonical sealed/loose successor, restricted drawer adjustment, multi-shelf and reservation expiry. Original 87-entry baseline. Excludes parallel alternative a00_sealed_loose_return_compat and g16_original_manual_drawer_authority, superseded serial_p0_sealed_sale_custody, and unapproved G10 102/103. No migration admission.",
   "g10": {
     "status": "HOLD",
     "reason": "103 embedded BEGIN/COMMIT breaks runner transaction; 102/103 not included in combined QA. Agent E must reconcile operator and installation lineage.",
