@@ -1242,8 +1242,39 @@ try{
       assert.equal(data.branches.length,2);
       assert.equal((await read('/api/shops/'+shopId+'/branches')).status,401);
       assert.equal((await read('/api/shops/'+shopB+'/branches',ownerToken)).status,403);
+      const availabilityPath='/api/shops/'+shopId+'/inventory-availability/'+productId;
+      type AvailabilityRow={locationId:string;branchId:string|null;kind:string;physicalBase:string|null;reservedBase:string|null;unreservedUsableBase:string|null;evidence:string};
+      const availability=async(token:string)=>{
+        const response=await read(availabilityPath,token);
+        assert.equal(response.status,200,await response.clone().text());
+        const data=await response.json() as {locations:AvailabilityRow[];reservationGuaranteed:boolean};
+        assert.equal(data.reservationGuaranteed,false);
+        return data.locations;
+      };
+      const ownerAvailability=await availability(ownerToken);
+      const cashierAvailability=await availability(cashierToken);
+      assert.ok(ownerAvailability.some(l=>l.locationId===source));
+      assert.ok(ownerAvailability.some(l=>l.locationId===destination));
+      assert.ok(cashierAvailability.some(l=>l.locationId===source));
+      assert.ok(cashierAvailability.every(l=>l.branchId===sourceBranch));
+      const physical=await admin.query('SELECT location_id,physical_base::text,reserved_base::text FROM location_stock WHERE shop_id=$1 AND product_id=$2',[shopId,productId]);
+      for(const l of ownerAvailability){
+        const s=physical.rows.find(x=>x.location_id===l.locationId);
+        assert.equal(l.physicalBase,s?.physical_base??null);
+        assert.equal(l.reservedBase,s?.reserved_base??null);
+        assert.equal(l.unreservedUsableBase,!s?null:l.kind==='QUARANTINE'?'0':String(BigInt(s.physical_base)-BigInt(s.reserved_base)));
+      }
+      assert.equal((await read(availabilityPath)).status,401);
+      assert.equal((await read('/api/shops/'+shopId+'/inventory-availability/'+foreignProductId,ownerToken)).status,404);
+      assert.equal((await read('/api/shops/'+shopB+'/inventory-availability/'+foreignProductId,ownerToken)).status,403);
       const denied=await read('/api/shops/'+shopId+'/branches/'+destBranch+'/access',cashierToken);
       assert.equal(denied.status,403,'revoked cashier grant must block branch');
+      const visibleTransfers=await read('/api/shops/'+shopId+'/inventory-transfers',cashierToken);
+      assert.equal(visibleTransfers.status,200);
+      assert.ok(!(await visibleTransfers.json() as {transfers:{id:string}[]}).transfers.some(t=>t.id===transferId),
+        'List must not disclose a transfer after either required branch grant is revoked');
+      const ownerTransfers=await read('/api/shops/'+shopId+'/inventory-transfers',ownerToken);
+      assert.ok((await ownerTransfers.json() as {transfers:{id:string}[]}).transfers.some(t=>t.id===transferId));
       const replayPost=(suffix:string,key:string,body:object)=>fetch(root+'/api/shops/'+shopId+'/inventory-transfers/'+transferId+'/'+suffix,{
         method:'POST',headers:{cookie:'ozzyl_session='+cashierToken,'x-ozzyl-client':'1',
           'idempotency-key':key,'content-type':'application/json'},body:JSON.stringify(body)});
@@ -1261,6 +1292,76 @@ try{
       assert.equal(deniedOrigin.status,403,await deniedOrigin.text());
       const afterReplay=await admin.query('SELECT COUNT(*)::int AS n FROM location_stock_events WHERE shop_id=$1',[shopId]);
       assert.equal(afterReplay.rows[0].n,beforeReplay.rows[0].n);
+      const originalLoc=await admin.query('SELECT id,code,name,kind,branch_id,active,revision::text FROM inventory_locations WHERE shop_id=$1 AND id=$2',[shopId,source]);
+      const originalStock=await admin.query('SELECT * FROM location_stock WHERE shop_id=$1 AND location_id=$2 ORDER BY product_id',[shopId,source]);
+      const renameKey=testKey(), renameBody={name:'Renamed source location',expectedRevision:Number(originalLoc.rows[0].revision)};
+      const rename=(token:string,loc:string,key:string,body:object)=>fetch(root+'/api/shops/'+shopId+'/inventory-locations/'+loc,{
+        method:'PATCH',headers:{cookie:'ozzyl_session='+token,'x-ozzyl-client':'1','idempotency-key':key,'content-type':'application/json'},
+        body:JSON.stringify(body)});
+      assert.equal((await rename(cashierToken,source,testKey(),renameBody)).status,403);
+      assert.equal((await rename(ownerToken,randomUUID(),testKey(),renameBody)).status,404);
+      const renamed=await rename(ownerToken,source,renameKey,renameBody);
+      assert.equal(renamed.status,200,await renamed.clone().text());
+      const renamedReplay=await rename(ownerToken,source,renameKey,renameBody);
+      assert.equal(renamedReplay.status,200);
+      assert.equal((await renamedReplay.json() as {replayed:boolean}).replayed,true);
+      assert.equal((await rename(ownerToken,source,testKey(),{...renameBody,name:'Stale rename'})).status,409);
+      assert.equal((await rename(ownerToken,source,testKey(),{...renameBody,branchId:destBranch})).status,422);
+      const newLoc=await admin.query('SELECT id,code,name,kind,branch_id,active,revision::text FROM inventory_locations WHERE shop_id=$1 AND id=$2',[shopId,source]);
+      assert.deepEqual(newLoc.rows[0],{...originalLoc.rows[0],name:renameBody.name,revision:String(renameBody.expectedRevision+1)});
+      assert.deepEqual((await admin.query('SELECT * FROM location_stock WHERE shop_id=$1 AND location_id=$2 ORDER BY product_id',[shopId,source])).rows,originalStock.rows);
+      // Configuration changes must preserve the original physical identity.
+      const empty=await scopedG16Tx(shopId,tx=>authority.g16CreateLocationTx(tx,owner,testKey(),
+        {branchId:sourceBranch,code:'EMPTY-WH',name:'Unused warehouse',kind:'WAREHOUSE'}));
+      const unknownBalance=(await availability(ownerToken)).find(l=>l.locationId===empty.locationId);
+      assert.equal(unknownBalance?.evidence,'NO_BALANCE');
+      assert.equal(unknownBalance?.physicalBase,null);
+      assert.equal(unknownBalance?.unreservedUsableBase,null);
+      assert.deepEqual(await availability(cashierToken),[],'Both grants revoked');
+      const state=(token:string,loc:string,key:string,body:object)=>fetch(root+'/api/shops/'+shopId+'/inventory-locations/'+loc+'/state',{
+        method:'PATCH',headers:{cookie:'ozzyl_session='+token,'x-ozzyl-client':'1','idempotency-key':key,'content-type':'application/json'},
+        body:JSON.stringify(body)});
+      const deactivate={active:false,expectedRevision:1,reason:'Unused warehouse temporarily closed'};
+      assert.equal((await state(cashierToken,empty.locationId,testKey(),deactivate)).status,403);
+      const stocked=await state(ownerToken,source,testKey(),{...deactivate,expectedRevision:renameBody.expectedRevision+1});
+      assert.equal(stocked.status,409,await stocked.clone().text());
+      assert.equal((await stocked.json() as {code:string}).code,'G16_LOCATION_STOCK_BLOCKS_DEACTIVATION');
+      // An unreviewed optional custody relation must not be interpreted as empty.
+      await admin.query(`CREATE TABLE public.g16_qa_unknown_custody (
+        shop_id uuid NOT NULL, location_id uuid NOT NULL,
+        FOREIGN KEY(shop_id,location_id) REFERENCES public.inventory_locations(shop_id,id));
+        ALTER TABLE public.g16_qa_unknown_custody ENABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.g16_qa_unknown_custody FORCE ROW LEVEL SECURITY;
+        CREATE POLICY g16_qa_unknown_scope ON public.g16_qa_unknown_custody USING(shop_id=nullif(current_setting('app.shop_id',true),'')::uuid);
+        GRANT SELECT(shop_id,location_id) ON public.g16_qa_unknown_custody TO ozzyl_g16_executor;`);
+      try{
+        const unknown=await state(ownerToken,empty.locationId,testKey(),deactivate);
+        assert.equal(unknown.status,409,await unknown.clone().text());
+        assert.equal((await unknown.json() as {code:string}).code,'G16_LOCATION_CUSTODY_CHECK_NOT_CERTIFIED');
+      }finally{await admin.query('DROP TABLE public.g16_qa_unknown_custody');}
+      const stateKey=testKey();
+      const closed=await state(ownerToken,empty.locationId,stateKey,deactivate);
+      assert.equal(closed.status,200,await closed.clone().text());
+      assert.equal((await closed.json() as {active:boolean}).active,false);
+      assert.ok(!(await availability(ownerToken)).some(l=>l.locationId===empty.locationId));
+      const closedReplay=await state(ownerToken,empty.locationId,stateKey,deactivate);
+      assert.equal(closedReplay.status,200);
+      assert.equal((await closedReplay.json() as {replayed:boolean}).replayed,true);
+      assert.equal((await read('/api/shops/'+shopId+'/inventory-locations/'+empty.locationId+'/stock',ownerToken)).status,403);
+      assert.equal((await state(ownerToken,empty.locationId,testKey(),{...deactivate,active:true})).status,409);
+      const resumed=await state(ownerToken,empty.locationId,testKey(),{active:true,expectedRevision:2,reason:'Warehouse reopened for operation'});
+      assert.equal(resumed.status,200,await resumed.clone().text());
+      const originalEmpty=await admin.query('SELECT code,kind,branch_id,active,revision::text FROM inventory_locations WHERE shop_id=$1 AND id=$2',[shopId,empty.locationId]);
+      assert.deepEqual(originalEmpty.rows[0],{code:'EMPTY-WH',kind:'WAREHOUSE',branch_id:sourceBranch,active:true,revision:'3'});
+      const pendingTransfer=await scopedG16Tx(shopId,tx=>transfers.g16RequestTransferTx(tx,owner,testKey(),
+        {sourceLocationId:source,destinationLocationId:empty.locationId,reason:'Pending empty warehouse transfer',lines:[{productId,requestedBase:1}]}));
+      const blocked=await state(ownerToken,empty.locationId,testKey(),{...deactivate,expectedRevision:3});
+      assert.equal(blocked.status,409);
+      assert.equal((await blocked.json() as {code:string}).code,'G16_LOCATION_OPEN_TRANSFER_BLOCKS_DEACTIVATION');
+      await scopedG16Tx(shopId,tx=>transfers.g16CancelTransferTx(tx,owner,testKey(),pendingTransfer.transferId,{expectedRevision:pendingTransfer.revision,reason:'Cancel synthetic request'}));
+      const historyBlocked=await state(ownerToken,empty.locationId,testKey(),{...deactivate,expectedRevision:3});
+      assert.equal(historyBlocked.status,409);
+      assert.equal((await historyBlocked.json() as {code:string}).code,'G16_LOCATION_CUSTODY_HISTORY_BLOCKS_DEACTIVATION');
       const posted=await fetch(root+'/api/shops/'+shopId+'/inventory-transfers',{
         method:'POST',headers:{cookie:'ozzyl_session='+ownerToken,
           'x-ozzyl-client':'1','idempotency-key':testKey(),

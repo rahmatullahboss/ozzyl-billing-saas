@@ -6,7 +6,7 @@ import {scopedTx} from '../db.js';
 import {scopedG16Tx} from './g16-db.js';
 import {validKey,type G16Principal} from './g16-common.js';
 import {g16BranchesTx,g16CreateBranchTx,g16UpdateBranchTx,g16GrantTx,g16ListGrantsTx,
-  g16ListLocationsTx,g16CreateLocationTx,g16StockByLocationTx,g16StageCutoverTx}
+  g16ListLocationsTx,g16CreateLocationTx,g16RenameLocationTx,g16SetLocationActiveTx,g16StockByLocationTx,g16StageCutoverTx}
   from './g16-authority.js';
 import {g16RequestTransferTx,g16ApproveTransferTx,g16DispatchTransferTx,
   g16ReceiveTransferTx,g16ReceiveReturnAtOriginTx,g16CancelTransferTx,g16ReconcileShortageTx,g16TransferDetailTx,g16TransferSerialScanTx,g16TransfersTx}
@@ -16,6 +16,7 @@ import {g16BranchSummaryTx} from './g16-reports.js';
 import {validateFinancePeriod} from './g16-finance-period.js';
 import {loadVerifiedMarginPage,loadVerifiedBranchMarginTotals} from '../retail/ri06-verified-margin-service.js';
 import {g16StockReconciliationTx} from './g16-stock-reconciliation.js';
+import {g16ProductAvailabilityTx} from './g16-product-availability.js';
 import {g16QuarantinedSerialOptionsTx,g16ReleaseQuarantinedSerialTx,g16DisposeStockedSerialTx,g16QuarantinedPackOptionsTx,g16OpenQuarantinedPackTx,g16ClassifyQuarantinedPackTx} from './g16-serial-inspection.js';
 import {g16NonstockSerialsTx,g16NonstockDispositionTx} from './g16-serial-nonstock.js';
 import {g16HistoricalSerialReleaseOptionsTx,g16ReconcileHistoricalSerialReleaseTx} from './g16-historical-serial-reconciliation.js';
@@ -134,6 +135,16 @@ export function registerG16BranchRoutes(app:FastifyInstance):void{
     const {shopId:id}=shopId.parse(request.params),p=await principal(request,id);
     const body=locationInput.parse(request.body),key=validKey(request.headers['idempotency-key']);
     return scopedG16Tx(id,tx=>g16CreateLocationTx(tx,p,key,body));
+  });
+  app.patch('/api/shops/:shopId/inventory-locations/:locationId',async request=>{
+    const {shopId:id,locationId:loc}=locationId.parse(request.params),p=await principal(request,id);
+    const body=z.strictObject({name:z.string().trim().min(2).max(120),expectedRevision:revision}).parse(request.body);
+    return scopedG16Tx(id,tx=>g16RenameLocationTx(tx,p,validKey(request.headers['idempotency-key']),loc,body));
+  });
+  app.patch('/api/shops/:shopId/inventory-locations/:locationId/state',async request=>{
+    const {shopId:id,locationId:loc}=locationId.parse(request.params),p=await principal(request,id);
+    const body=z.strictObject({active:z.boolean(),expectedRevision:revision,reason:z.string().trim().min(12).max(300)}).parse(request.body);
+    return scopedG16Tx(id,tx=>g16SetLocationActiveTx(tx,p,validKey(request.headers['idempotency-key']),loc,body));
   });
   app.get('/api/shops/:shopId/inventory-locations/:locationId/stock',async request=>{
     const {shopId:id,locationId:loc}=locationId.parse(request.params),p=await principal(request,id);
@@ -284,6 +295,11 @@ export function registerG16BranchRoutes(app:FastifyInstance):void{
     const {shopId:id,transferId:tr}=transferId.parse(request.params),p=await principal(request,id);
     const body=cancelInput.parse(request.body),key=validKey(request.headers['idempotency-key']);
     return scopedG16Tx(id,tx=>g16ReconcileShortageTx(tx,p,key,tr,body));
+  });
+  app.get('/api/shops/:shopId/inventory-availability/:productId',async request=>{
+    const {shopId:id,productId:product}=shopId.extend({productId:uuid}).parse(request.params);
+    const p=await principal(request,id);
+    return scopedTx(id,tx=>g16ProductAvailabilityTx(tx,p,product),{isolation:'REPEATABLE READ'});
   });
   app.get('/api/shops/:shopId/inventory-reconciliation/:productId',async request=>{
     const {shopId:id,productId:product}=shopId.extend({productId:uuid}).parse(request.params);

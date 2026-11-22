@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {FINANCE_EVENT_KINDS,validateFinancePeriod,reconcileFinancePeriodRows,g16FinancePeriodTx} from '../src/branch/g16-finance-period.js';
+import {FINANCE_EVENT_KINDS,validateFinancePeriod,reconcileFinancePeriodRows,reconcilePaymentMethods,g16FinancePeriodTx} from '../src/branch/g16-finance-period.js';
 const base=()=>FINANCE_EVENT_KINDS.map(kind=>({kind,branchCount:'1',branchMinor:'9007199254740993',attributedCount:'2',attributedMinor:'9007199254740994',unknownCount:'1',unknownMinor:'7',shopCount:'3',shopMinor:'9007199254741001'}));
 test('strict Dhaka period validation: real dates and bounded interval',()=>{
  assert.deepEqual(validateFinancePeriod('2024-02-29','2024-03-01'),{from:'2024-02-29',to:'2024-03-01'});
@@ -19,6 +19,23 @@ test('reject drift, missing event kind, duplicate event kind and invalid totals'
  }
  const missing=base();missing.pop();assert.throws(()=>reconcileFinancePeriodRows(missing));
  const duplicate=base();duplicate[0].kind=duplicate[1].kind;assert.throws(()=>reconcileFinancePeriodRows(duplicate));
+});
+test('payment channels reconcile every scope and keep internal credit separate',()=>{
+ const events=reconcileFinancePeriodRows(base());
+ const template=base()[0];
+ const rows=(['COLLECTION','REFUND'] as const).flatMap(direction=>
+  (['CASH','MANUAL_BANK','MANUAL_MOBILE','EXCHANGE_CREDIT'] as const).map(method=>({
+   ...template,direction,method,...(method==='MANUAL_MOBILE'?{branchCount:'0',branchMinor:'0',attributedCount:'0',attributedMinor:'0',unknownCount:'0',unknownMinor:'0',shopCount:'0',shopMinor:'0'}:{})
+  })));
+ const result=reconcilePaymentMethods(rows,events);
+ assert.equal(result.length,8);
+ assert.equal(result.filter(x=>x.internal).length,2);
+ assert.equal(result.find(x=>x.method==='MANUAL_BANK')!.branch.minor,'9007199254740993');
+ assert.throws(()=>reconcilePaymentMethods(rows.slice(1),events),/G16_FIN_METHODS_INCOMPLETE/);
+ assert.throws(()=>reconcilePaymentMethods([...rows.slice(1),rows[1]],events),/G16_FIN_METHODS_INCOMPLETE/);
+ const drift=rows.map(x=>({...x}));
+ drift[0].branchMinor='0';
+ assert.throws(()=>reconcilePaymentMethods(drift,events),/G16_FIN_METHODS_RECONCILIATION_FAILED/);
 });
 test('cashier fails before finance SQL',async()=>{
  await assert.rejects(g16FinancePeriodTx({query:()=>{throw Error('unexpected SQL')}} as any,

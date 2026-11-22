@@ -141,19 +141,22 @@ export async function g16ListGrantsTx(tx:G16Tx,principal:G16Principal,branchId:s
 export async function g16ListLocationsTx(tx:G16Tx,principal:G16Principal){
   await g16PrincipalTx(tx,principal);
   const rows=await tx.query(`SELECT l.id,l.branch_id AS "branchId",
-    l.code,l.name,l.kind,l.active,l.revision::text AS revision
-    FROM inventory_locations l
+    l.code,l.name,l.kind,l.active,l.revision::text AS revision,
+    br.name AS "branchName",br.active AS "branchActive"
+    FROM inventory_locations l LEFT JOIN branches br ON br.shop_id=l.shop_id AND br.id=l.branch_id
     WHERE l.shop_id=$1 AND ($3='OWNER' OR
       (l.active AND l.branch_id IS NOT NULL AND EXISTS(
         SELECT 1 FROM branch_memberships b
-        WHERE b.shop_id=l.shop_id AND b.branch_id=l.branch_id
+        JOIN branches br ON br.shop_id=b.shop_id AND br.id=b.branch_id AND br.active=true
+         WHERE b.shop_id=l.shop_id AND b.branch_id=l.branch_id
           AND b.user_id=$2 AND b.active=true)))
     ORDER BY l.code LIMIT 500`,
     [principal.actor.shopId,principal.actor.id,principal.actor.role]);
-  const capability=await tx.query<{multiLocationOrderReady:boolean;reservationExpiryReady:boolean;reservationAutoExpiryReady:boolean}>(`SELECT
+  const capability=await tx.query<{multiLocationOrderReady:boolean;crossBranchOrderReady:boolean;reservationExpiryReady:boolean;reservationAutoExpiryReady:boolean}>(`SELECT
+    ($1='OWNER' AND to_regprocedure('public.g16_cross_branch_order_admitted()') IS NOT NULL) AS "crossBranchOrderReady",
     to_regprocedure('public.g16_restore_original_multilocation_return(uuid,uuid,uuid,uuid,text,bigint,uuid,jsonb)') IS NOT NULL AS "multiLocationOrderReady",
     to_regprocedure('public.g16_set_original_reservation_expiry(uuid,uuid,uuid,text,date)') IS NOT NULL AS "reservationExpiryReady",
-    (to_regprocedure('public.g16_authorize_original_auto_expiry(uuid,uuid,uuid,text)') IS NOT NULL AND to_regprocedure('public.g16_assert_expiry_worker_scope(uuid)') IS NOT NULL) AS "reservationAutoExpiryReady"`);
+    (to_regprocedure('public.g16_authorize_original_auto_expiry(uuid,uuid,uuid,text)') IS NOT NULL AND to_regprocedure('public.g16_assert_expiry_worker_scope(uuid)') IS NOT NULL) AS "reservationAutoExpiryReady"`,[principal.actor.role]);
   return {locations:rows.rows,...capability.rows[0],reservationAutoExpiryReady:process.env.OZZYL_G16_AUTO_EXPIRY_ENABLED==='true'&&capability.rows[0]?.reservationAutoExpiryReady===true};
 }
 export async function g16CreateLocationTx(tx:G16Tx,principal:G16Principal,key:string,body:{
@@ -167,6 +170,110 @@ export async function g16CreateLocationTx(tx:G16Tx,principal:G16Principal,key:st
       [principal.actor.shopId,body.branchId,body.code,body.name,body.kind,principal.actor.id]);
     await g16Audit(tx,principal,'G16_LOCATION_CREATED',r.rows[0].id,body);
     return {locationId:r.rows[0].id};
+  });
+}
+/** Metadata correction only: the original physical location identity stays immutable. */
+export async function g16RenameLocationTx(tx:G16Tx,principal:G16Principal,key:string,
+  locationId:string,body:{name:string;expectedRevision:number}){
+  await g16PrincipalTx(tx,principal,true);
+  const name=body.name.trim();
+  if(name.length<2||name.length>120)g16Fail('G16_INVALID_LOCATION_NAME',422);
+  return g16Once(tx,principal,'G16_LOCATION_RENAME',key,{locationId,...body},async()=>{
+    const shopId=principal.actor.shopId;
+    const prior=await tx.query<{name:string;revision:string}>(`SELECT name,revision::text
+      FROM inventory_locations WHERE shop_id=$1 AND id=$2 FOR UPDATE`,[shopId,locationId]);
+    if(!prior.rows[0])g16Fail('G16_LOCATION_NOT_FOUND',404);
+    const before=prior.rows[0];
+    if(Number(before.revision)!==body.expectedRevision)g16Fail('G16_STALE_LOCATION_REVISION');
+    if(before.name===name)g16Fail('G16_NO_LOCATION_CHANGE',422);
+    const saved=await tx.query<{revision:string}>(`UPDATE inventory_locations SET name=$3,revision=revision+1
+      WHERE shop_id=$1 AND id=$2 AND revision=$4 RETURNING revision::text`,
+      [shopId,locationId,name,before.revision]);
+    if(saved.rowCount!==1)g16Fail('G16_STALE_LOCATION_REVISION');
+    await g16Audit(tx,principal,'G16_LOCATION_RENAMED',locationId,{
+      originalName:before.name,name,priorRevision:before.revision,newRevision:saved.rows[0].revision
+    });
+    return {locationId,revision:saved.rows[0].revision};
+  });
+}
+/**
+ * Change availability, never delete or move a physical identity. Retiring a
+ * previously used location is intentionally blocked until all delegated
+ * historical-return/service authorities certify a relocation workflow.
+ */
+export async function g16SetLocationActiveTx(tx:G16Tx,principal:G16Principal,key:string,
+  locationId:string,body:{active:boolean;expectedRevision:number;reason:string}){
+  await g16PrincipalTx(tx,principal,true);
+  const reason=body.reason.trim();
+  if(reason.length<12||reason.length>300)g16Fail('G16_LOCATION_STATE_REASON_REQUIRED',422);
+  return g16Once(tx,principal,'G16_LOCATION_STATE',key,{locationId,...body},async()=>{
+    const shop=principal.actor.shopId;
+    const prior=await tx.query<{active:boolean;branch_id:string|null;revision:string}>(`SELECT active,branch_id,revision::text
+      FROM inventory_locations WHERE shop_id=$1 AND id=$2 FOR UPDATE`,[shop,locationId]);
+    const loc=prior.rows[0];
+    if(!loc)g16Fail('G16_LOCATION_NOT_FOUND',404);
+    if(Number(loc.revision)!==body.expectedRevision)g16Fail('G16_STALE_LOCATION_REVISION');
+    if(loc.active===body.active)g16Fail('G16_NO_LOCATION_CHANGE',422);
+    if(body.active&&loc.branch_id)await g16BranchTx(tx,principal,loc.branch_id,'ADMIN');
+    if(!body.active){
+      // Existing writers lock the original location before appending custody.
+      // Reject retired historical sources rather than stranding a later return.
+      const stock=await tx.query(`SELECT 1 FROM location_stock WHERE shop_id=$1
+        AND location_id=$2 AND (physical_base>0 OR reserved_base>0) LIMIT 1`,[shop,locationId]);
+      if(stock.rowCount)g16Fail('G16_LOCATION_STOCK_BLOCKS_DEACTIVATION');
+      const transfers=await tx.query(`SELECT 1 FROM branch_transfers WHERE shop_id=$1
+        AND (source_location_id=$2 OR destination_location_id=$2)
+        AND status NOT IN('RECEIVED','CANCELLED') LIMIT 1`,[shop,locationId]);
+      if(transfers.rowCount)g16Fail('G16_LOCATION_OPEN_TRANSFER_BLOCKS_DEACTIVATION');
+      // Check every physical FK reference, including future optional custody
+      // candidates, without granting access to serial numbers or customer data.
+      // Unknown schema or privileges means HOLD, not "empty".
+      const references=await tx.query<{schema_name:string;table_name:string;shop_column:string|null;location_column:string|null;readable:boolean;tenant_scoped:boolean}>(`
+        SELECT n.nspname AS schema_name,c.relname AS table_name,
+          a_shop.attname AS shop_column,a_loc.attname AS location_column,
+          (has_column_privilege(current_user,c.oid,a_shop.attnum,'SELECT')
+           AND has_column_privilege(current_user,c.oid,a_loc.attnum,'SELECT')) AS readable,
+          (c.relrowsecurity AND c.relforcerowsecurity) AS tenant_scoped
+        FROM pg_constraint f
+        JOIN pg_class c ON c.oid=f.conrelid
+        JOIN pg_namespace n ON n.oid=c.relnamespace
+        LEFT JOIN pg_attribute a_shop ON a_shop.attrelid=c.oid
+          AND a_shop.attnum=f.conkey[array_position(f.confkey,(SELECT attnum FROM pg_attribute
+            WHERE attrelid=f.confrelid AND attname='shop_id' AND NOT attisdropped))]
+        LEFT JOIN pg_attribute a_loc ON a_loc.attrelid=c.oid
+          AND a_loc.attnum=f.conkey[array_position(f.confkey,(SELECT attnum FROM pg_attribute
+            WHERE attrelid=f.confrelid AND attname='id' AND NOT attisdropped))]
+        WHERE f.contype='f' AND f.confrelid='public.inventory_locations'::regclass
+        ORDER BY n.nspname,c.relname,a_loc.attname`);
+      const certifiedSources=new Set([
+        'location_stock:location_id','branch_transfers:source_location_id','branch_transfers:destination_location_id',
+        'invoice_lines:source_location_id','stock_movements:location_id','g16_opening_counts:location_id',
+        'g16_pcs_quarantine_events:source_location_id','g16_pcs_quarantine_events:destination_location_id',
+        'electronics_serial_units:custody_location_id','electronics_serial_events:inspection_source_id',
+        'electronics_serial_events:inspection_destination_id','electronics_serial_events:nonstock_location_id',
+        'electronics_serial_pack_containers:location_id','electronics_serial_pack_containers:origin_location_id',
+        'electronics_serial_pack_memberships:location_id','electronics_serial_pack_memberships:origin_location_id',
+        'electronics_serial_pack_invoice_groups:location_id','warranty_claim_events:service_location_id'
+      ]);
+      const quote=(s:string)=>'"'+s.replaceAll('"','""')+'"';
+      for(const ref of references.rows){
+        if(ref.schema_name!=='public'||ref.shop_column!=='shop_id'||!ref.location_column||!ref.readable||!ref.tenant_scoped||
+          !certifiedSources.has(ref.table_name+':'+ref.location_column))
+          g16Fail('G16_LOCATION_CUSTODY_CHECK_NOT_CERTIFIED');
+        const existing=await tx.query('SELECT 1 FROM '+quote(ref.schema_name)+'.'+quote(ref.table_name)+
+          ' WHERE '+quote(ref.shop_column!)+'=$1 AND '+quote(ref.location_column!)+'=$2 LIMIT 1',[shop,locationId]);
+        if(existing.rowCount)g16Fail('G16_LOCATION_CUSTODY_HISTORY_BLOCKS_DEACTIVATION');
+      }
+      // Early schema versions do not attach a FK to every event table.
+      const history=await tx.query(`SELECT 1 FROM location_stock_events WHERE shop_id=$1 AND location_id=$2 LIMIT 1`,[shop,locationId]);
+      if(history.rowCount)g16Fail('G16_LOCATION_CUSTODY_HISTORY_BLOCKS_DEACTIVATION');
+    }
+    const changed=await tx.query<{revision:string}>(`UPDATE inventory_locations SET active=$3,revision=revision+1
+      WHERE shop_id=$1 AND id=$2 AND revision=$4 RETURNING revision::text`,[shop,locationId,body.active,loc.revision]);
+    if(changed.rowCount!==1)g16Fail('G16_STALE_LOCATION_REVISION');
+    await g16Audit(tx,principal,body.active?'G16_LOCATION_ACTIVATED':'G16_LOCATION_DEACTIVATED',locationId,{
+      reason,priorActive:loc.active,active:body.active,priorRevision:loc.revision,newRevision:changed.rows[0].revision});
+    return {locationId,active:body.active,revision:changed.rows[0].revision};
   });
 }
 export async function g16StockByLocationTx(tx:G16Tx,principal:G16Principal,locationId:string){

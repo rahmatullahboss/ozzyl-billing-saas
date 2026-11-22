@@ -21,7 +21,8 @@ export const exchangeIntent=z.strictObject({
   confirmed:z.literal(true),
   reason:z.string().trim().min(8).max(300),
   originalSerialNumbers:z.array(z.string().trim().min(4).max(120)).max(50).optional(),
-  replacementSerialNumbers:z.array(z.string().trim().min(4).max(120)).max(50).optional()
+  replacementSerialNumbers:z.array(z.string().trim().min(4).max(120)).max(50).optional(),
+  warrantyReplacement:z.strictObject({claimId:z.string().uuid(),coveragePolicy:z.literal('NEW_SALE_TERMS')}).optional()
 });
 export type ExchangeIntent=z.infer<typeof exchangeIntent>;
 

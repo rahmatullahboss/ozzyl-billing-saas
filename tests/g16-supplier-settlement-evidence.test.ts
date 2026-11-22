@@ -17,6 +17,14 @@ test('manual records never acknowledge a drawer or bank posting',()=>{
  assert.throws(()=>verifySupplierSettlementReply({...manual,bankPosted:true},'PAYMENT',id,input));
  assert.throws(()=>verifySupplierSettlementReply(good,'PAYMENT',id,input));
 });
+test('recorded noncash settlement must preserve the selected branch without pretending to move money',()=>{
+ const branch=randomUUID(),request={amountMinor:200,method:'MANUAL_BANK',settlementBranchId:branch};
+ const reply={paymentId:good.paymentId,payableId:id,paidMinor:'200',remainingDueMinor:'0',recordedOnly:true,recordedAt:at,settlementBranchId:branch,drawerPosted:false,bankPosted:false};
+ assert.equal(verifySupplierSettlementReply(reply,'PAYMENT',id,request),reply);
+ for(const diff of [{settlementBranchId:randomUUID()},{settlementBranchId:undefined},{bankPosted:true},{drawerPosted:true},{bankPosted:undefined}])
+    assert.throws(()=>verifySupplierSettlementReply({...reply,...diff},'PAYMENT',id,request),/uncertain/);
+ assert.throws(()=>verifySupplierSettlementReply(reply,'PAYMENT',id,{amountMinor:200,method:'MANUAL_BANK'}),/uncertain/);
+});
 test('refund receipt exact claim, amount and drawer receipt',()=>{
  const {paymentId,payableId,paidMinor,remainingDueMinor,...evidence}=good;
  const claim={...evidence,refundReceiptId:paymentId,receivableId:id,receivedMinor:'200',remainingRefundDueMinor:'0'};

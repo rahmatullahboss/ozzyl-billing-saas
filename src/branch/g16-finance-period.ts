@@ -8,7 +8,8 @@ export const FINANCE_EVENT_KINDS=[
   'DRAWER_COLLECTION','DRAWER_REFUND_DISBURSED'
 ] as const;
 export const SUPPLIER_CASH_EVENT_KINDS=['SUPPLIER_CASH_PAID','SUPPLIER_CASH_RECEIVED'] as const;
-type EventKind=typeof FINANCE_EVENT_KINDS[number]|typeof SUPPLIER_CASH_EVENT_KINDS[number];
+export const SUPPLIER_NONCASH_EVENT_KINDS=['SUPPLIER_BANK_PAID_RECORDED','SUPPLIER_MOBILE_PAID_RECORDED','SUPPLIER_BANK_REFUND_RECORDED','SUPPLIER_MOBILE_REFUND_RECORDED'] as const;
+type EventKind=typeof FINANCE_EVENT_KINDS[number]|typeof SUPPLIER_CASH_EVENT_KINDS[number]|typeof SUPPLIER_NONCASH_EVENT_KINDS[number];
 export type FinancePeriod={from:string;to:string};
 type Bucket={count:string;minor:string};
 type EventRow={kind:EventKind;branchCount:string;branchMinor:string;attributedCount:string;
@@ -31,8 +32,8 @@ const exact=(v:string)=>{
   if(typeof v!=='string'||!/^(0|[1-9]\d*)$/.test(v))return g16Fail('G16_FIN_PERIOD_INVALID_TOTAL');
   return BigInt(v);
 };
-export function reconcileFinancePeriodRows(rows:readonly EventRow[],includeSupplier=false){
-  const kinds:readonly EventKind[]=includeSupplier?[...FINANCE_EVENT_KINDS,...SUPPLIER_CASH_EVENT_KINDS]:FINANCE_EVENT_KINDS;
+export function reconcileFinancePeriodRows(rows:readonly EventRow[],includeSupplier=false,includeSupplierNoncash=false){
+  const kinds:readonly EventKind[]=[...FINANCE_EVENT_KINDS,...(includeSupplier?SUPPLIER_CASH_EVENT_KINDS:[]),...(includeSupplierNoncash?SUPPLIER_NONCASH_EVENT_KINDS:[])];
   if(rows.length!==kinds.length)return g16Fail('G16_FIN_PERIOD_INCOMPLETE');
   const seen=new Set<EventKind>();
   return rows.map(r=>{
@@ -149,6 +150,70 @@ export async function g16HistoricalDueTx(tx:G16Tx,shopId:string,branchId:string,
  * Original issue amounts include later voids; void amounts are separate events.
  * Same date basis as original report export for recorded collections/refunds.
  */
+const METHODS=['CASH','MANUAL_BANK','MANUAL_MOBILE','EXCHANGE_CREDIT'] as const;
+type MethodDetailRow={direction:'COLLECTION'|'REFUND';method:typeof METHODS[number];
+  branchCount:string;branchMinor:string;attributedCount:string;attributedMinor:string;
+  unknownCount:string;unknownMinor:string;shopCount:string;shopMinor:string};
+/** Independent breakdown of the same original event rows, exact across all four scopes. */
+export function reconcilePaymentMethods(rows:readonly MethodDetailRow[],events:ReturnType<typeof reconcileFinancePeriodRows>){
+  const seen=new Set<string>();
+  if(rows.length!==METHODS.length*2)g16Fail('G16_FIN_METHODS_INCOMPLETE');
+  const details=rows.map(r=>{
+    if(!['COLLECTION','REFUND'].includes(r.direction)||!METHODS.includes(r.method)||seen.has(r.direction+':'+r.method))
+      return g16Fail('G16_FIN_METHODS_INCOMPLETE');
+    seen.add(r.direction+':'+r.method);
+    const branch={count:r.branchCount,minor:r.branchMinor},attributed={count:r.attributedCount,minor:r.attributedMinor},
+      unattributed={count:r.unknownCount,minor:r.unknownMinor},shop={count:r.shopCount,minor:r.shopMinor};
+    for(const key of ['count','minor'] as const)
+      if(exact(branch[key])>exact(attributed[key])||exact(attributed[key])+exact(unattributed[key])!==exact(shop[key]))
+        g16Fail('G16_FIN_METHODS_RECONCILIATION_FAILED');
+    return {direction:r.direction,method:r.method,internal:r.method==='EXCHANGE_CREDIT',branch,attributed,unattributed,shop};
+  });
+  for(const direction of ['COLLECTION','REFUND'] as const){
+    const groups=[
+      {methods:['CASH'],kind:direction==='COLLECTION'?'CASH_COLLECTION_RECORDED':'CASH_REFUND_RECORDED'},
+      {methods:['MANUAL_BANK','MANUAL_MOBILE'],kind:direction==='COLLECTION'?'MANUAL_NONCASH_COLLECTION_RECORDED':'MANUAL_NONCASH_REFUND_RECORDED'},
+      {methods:['EXCHANGE_CREDIT'],kind:direction==='COLLECTION'?'EXCHANGE_CREDIT_APPLIED':'EXCHANGE_CREDIT_RELEASED'}
+    ];
+    for(const group of groups){
+      const source=events.find(e=>e.kind===group.kind);
+      if(!source)return g16Fail('G16_FIN_METHODS_INCOMPLETE');
+      const matching=details.filter(d=>d.direction===direction&&group.methods.includes(d.method));
+      for(const scope of ['branch','attributed','unattributed','shop'] as const)
+        for(const key of ['count','minor'] as const)
+          if(matching.reduce((n,d)=>n+exact(d[scope][key]),0n)!==exact(source[scope][key]))
+            g16Fail('G16_FIN_METHODS_RECONCILIATION_FAILED');
+    }
+  }
+  return details;
+}
+async function paymentMethodsTx(tx:G16Tx,shopId:string,branchId:string,from:string,to:string,events:ReturnType<typeof reconcileFinancePeriodRows>){
+  const {rows}=await tx.query<MethodDetailRow>(`
+    WITH source AS (
+      SELECT 'COLLECTION'::text AS direction,p.method,p.collected_branch_id AS branch,p.amount_minor::numeric AS minor
+      FROM invoice_payments p JOIN invoices i ON i.shop_id=p.shop_id AND i.id=p.invoice_id
+      WHERE p.shop_id=$1 AND COALESCE(p.received_on,(i.created_at AT TIME ZONE 'Asia/Dhaka')::date) BETWEEN $3::date AND $4::date
+      UNION ALL
+      SELECT 'REFUND',r.method,r.refund_branch_id,r.amount_minor::numeric FROM refund_records r
+      WHERE r.shop_id=$1 AND r.recorded_at>=($3::date::timestamp AT TIME ZONE 'Asia/Dhaka')
+        AND r.recorded_at<(($4::date+1)::timestamp AT TIME ZONE 'Asia/Dhaka')
+    ), keys AS (
+      SELECT d.direction,m.method FROM unnest(ARRAY['COLLECTION','REFUND']) WITH ORDINALITY d(direction,dord)
+      CROSS JOIN unnest($5::text[]) WITH ORDINALITY m(method,mord)
+    )
+    SELECT k.direction,k.method,
+      COUNT(s.direction) FILTER(WHERE s.branch=$2)::text AS "branchCount",
+      COALESCE(SUM(s.minor) FILTER(WHERE s.branch=$2),0)::text AS "branchMinor",
+      COUNT(s.direction) FILTER(WHERE s.branch IS NOT NULL)::text AS "attributedCount",
+      COALESCE(SUM(s.minor) FILTER(WHERE s.branch IS NOT NULL),0)::text AS "attributedMinor",
+      COUNT(s.direction) FILTER(WHERE s.branch IS NULL)::text AS "unknownCount",
+      COALESCE(SUM(s.minor) FILTER(WHERE s.branch IS NULL),0)::text AS "unknownMinor",
+      COUNT(s.direction)::text AS "shopCount",COALESCE(SUM(s.minor),0)::text AS "shopMinor"
+    FROM keys k LEFT JOIN source s ON s.direction=k.direction AND s.method=k.method
+    GROUP BY k.direction,k.method ORDER BY k.direction,k.method
+  `,[shopId,branchId,from,to,METHODS]);
+  return reconcilePaymentMethods(rows,events);
+}
 export async function g16FinancePeriodTx(tx:G16Tx,p:G16Principal,branchId:string,period:FinancePeriod){
   if(p.actor.role!=='OWNER')return g16Fail('G16_FIN_OWNER_ONLY',403);
   const {from,to}=validateFinancePeriod(period.from,period.to);
@@ -163,7 +228,19 @@ export async function g16FinancePeriodTx(tx:G16Tx,p:G16Principal,branchId:string
       FROM cash_drawer_events d CROSS JOIN bounds b WHERE d.shop_id=$1
        AND (d.supplier_payment_id IS NOT NULL OR d.supplier_refund_receipt_id IS NOT NULL)
        AND d.recorded_at>=b.lo_time AND d.recorded_at<b.hi_time`:'';
-  const kinds=supplierCashEvidenceAvailable?[...FINANCE_EVENT_KINDS,...SUPPLIER_CASH_EVENT_KINDS]:[...FINANCE_EVENT_KINDS];
+  const supplierNoncashBranchAvailable=(await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_supplier_noncash_branch_guard()') IS NOT NULL AS ready")).rows[0]?.ready===true;
+  const noncashSupplierSql=supplierNoncashBranchAvailable?`
+      UNION ALL
+      SELECT CASE WHEN p.method='MANUAL_BANK' THEN 'SUPPLIER_BANK_PAID_RECORDED' ELSE 'SUPPLIER_MOBILE_PAID_RECORDED' END,
+        p.settlement_branch_id,p.amount_minor::numeric
+      FROM purchase_supplier_payments p CROSS JOIN bounds b WHERE p.shop_id=$1 AND p.method IN('MANUAL_BANK','MANUAL_MOBILE')
+        AND p.recorded_at>=b.lo_time AND p.recorded_at<b.hi_time
+      UNION ALL
+      SELECT CASE WHEN r.method='MANUAL_BANK' THEN 'SUPPLIER_BANK_REFUND_RECORDED' ELSE 'SUPPLIER_MOBILE_REFUND_RECORDED' END,
+        r.settlement_branch_id,r.amount_minor::numeric
+      FROM purchase_supplier_refund_receipts r CROSS JOIN bounds b WHERE r.shop_id=$1 AND r.method IN('MANUAL_BANK','MANUAL_MOBILE')
+        AND r.recorded_at>=b.lo_time AND r.recorded_at<b.hi_time`:'';
+  const kinds=[...FINANCE_EVENT_KINDS,...(supplierCashEvidenceAvailable?SUPPLIER_CASH_EVENT_KINDS:[]),...(supplierNoncashBranchAvailable?SUPPLIER_NONCASH_EVENT_KINDS:[])];
   const {rows}=await tx.query<EventRow>(`
     WITH bounds AS (
       SELECT $3::date AS lo,$4::date AS hi,
@@ -218,6 +295,7 @@ export async function g16FinancePeriodTx(tx:G16Tx,p:G16Principal,branchId:string
         AND d.shift_id=p.shift_id AND d.event_kind='CASH_REFUND' AND d.amount_minor=p.amount_minor
       CROSS JOIN bounds b WHERE p.shop_id=$1 AND p.physically_disbursed_at>=b.lo_time AND p.physically_disbursed_at<b.hi_time
       ${supplierSql}
+      ${noncashSupplierSql}
     )
     SELECT k.kind,
       COUNT(e.kind) FILTER(WHERE e.branch=$2)::text AS "branchCount",
@@ -230,9 +308,11 @@ export async function g16FinancePeriodTx(tx:G16Tx,p:G16Principal,branchId:string
     FROM unnest($5::text[]) WITH ORDINALITY k(kind,ord)
     LEFT JOIN events e ON e.kind=k.kind GROUP BY k.kind,k.ord ORDER BY k.ord
   `,[p.actor.shopId,branchId,from,to,kinds]);
+  const events=reconcileFinancePeriodRows(rows,supplierCashEvidenceAvailable,supplierNoncashBranchAvailable);
+  const paymentMethods=await paymentMethodsTx(tx,p.actor.shopId,branchId,from,to,events);
   return {branchId,from,to,timeZone:'Asia/Dhaka' as const,
     basis:'ORIGINAL_EVENT_DATES' as const,bankSettlementVerified:false as const,
     includesHistoricalDue:true as const,includesCogs:false as const,
     historicalDue:await g16HistoricalDueTx(tx,p.actor.shopId,branchId,{from,to}),
-    supplierCashEvidenceAvailable,events:reconcileFinancePeriodRows(rows,supplierCashEvidenceAvailable)};
+    supplierCashEvidenceAvailable,supplierNoncashBranchAvailable,events,paymentMethods};
 }

@@ -52,6 +52,7 @@ export function g16CheckFinanceTotals(row:Record<string,unknown>):G16FinanceTota
   if(BigInt(amounts.grossBeforeDiscountMinor)!==
      BigInt(amounts.issuedMinor)+BigInt(amounts.discountMinor)||
      BigInt(amounts.netSalesMinor)>BigInt(amounts.issuedMinor)||
+     (issues===0n && BigInt(amounts.netSalesMinor)+BigInt(amounts.originalSaleReturnCreditsMinor)!==BigInt(amounts.issuedMinor))||
      BigInt(amounts.cashRefundPayableMinor)>BigInt(amounts.cashRefundRecordedMinor)||
      BigInt(amounts.collectedMinor)!==BigInt(amounts.cashCollectionRecordedMinor)+
        BigInt(amounts.manualNoncashCollectionRecordedMinor)||
@@ -87,7 +88,7 @@ export async function g16FinanceSummaryTx(
         FROM invoice_order_partial_returns WHERE shop_id=$1
       ) q GROUP BY shop_id,invoice_id
     ), per_invoice AS (
-      SELECT i.id,i.status,i.total_minor::numeric AS billed,
+      SELECT i.id,i.status,i.tracked_order,i.total_minor::numeric AS billed,
         i.discount_minor::numeric AS discount,
         i.paid_minor::numeric AS paid,
         COALESCE(c.credit_minor,0)::numeric AS credit,
@@ -95,7 +96,9 @@ export async function g16FinanceSummaryTx(
         COALESCE((SELECT SUM(p.amount_minor::numeric)
           FROM invoice_payments p WHERE p.shop_id=i.shop_id AND p.invoice_id=i.id),0) AS payment_sum,
         COALESCE((SELECT SUM(r.amount_minor::numeric)
-          FROM refund_records r WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id),0) AS refund_sum
+          FROM refund_records r WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id),0) AS refund_sum,
+        (SELECT COUNT(*) FROM refund_records r WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id
+          AND r.partial_return_id IS NULL AND r.method<>'EXCHANGE_CREDIT' AND r.amount_minor=i.total_minor) AS full_immediate_refunds
       FROM invoices i
       LEFT JOIN credits c ON c.shop_id=i.shop_id AND c.invoice_id=i.id
       WHERE i.shop_id=$1 AND i.issue_branch_id=$2
@@ -105,13 +108,19 @@ export async function g16FinanceSummaryTx(
         COALESCE(SUM(discount) FILTER(WHERE status IN('POSTED','REFUNDED')),0) AS discount,
         COALESCE(SUM(billed-credit) FILTER(WHERE status='POSTED'),0) AS net_sales,
         COALESCE(SUM(billed-credit-paid+refund_sum) FILTER(WHERE status='POSTED'),0) AS due,
-        COALESCE(SUM(credit) FILTER(WHERE status IN('POSTED','REFUNDED')),0) AS credits,
+        COALESCE(SUM(CASE WHEN NOT tracked_order AND status='REFUNDED' AND
+          credit=0 AND paid=billed AND refund_sum=billed AND full_immediate_refunds=1
+          THEN billed ELSE credit END) FILTER(WHERE status IN('POSTED','REFUNDED')),0) AS credits,
         COUNT(*) FILTER(WHERE status IN('POSTED','REFUNDED')) AS issued_count,
         COUNT(*) FILTER(WHERE status='VOIDED') AS voided_count,
         COUNT(*) FILTER(
           WHERE payment_sum<>paid OR credit>billed OR refund_sum>paid
             OR (status='POSTED' AND (billed-credit-paid+refund_sum)<0)
-            OR (status='REFUNDED' AND (billed-credit)<>0 AND refund_sum<>paid)
+            OR (status='POSTED' AND refund_sum<>return_refund)
+            OR (status='REFUNDED' AND (refund_sum<>paid OR
+                (tracked_order AND (credit<>billed OR return_refund<>refund_sum)) OR
+                (NOT tracked_order AND (credit<>0 OR return_refund<>0 OR paid<>billed OR full_immediate_refunds<>1))))
+            OR (status='VOIDED' AND (paid<>0 OR credit<>0 OR refund_sum<>0))
             OR credit<return_refund
         ) AS invalid_count
       FROM per_invoice

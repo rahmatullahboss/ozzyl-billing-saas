@@ -51,6 +51,7 @@ export async function returnPartialTrackedOrder(tx:OrderTx,actor:ShopActor,id:st
   if(inv.status!=='POSTED')orderFail('ORDER_CLOSED','আগেই ফেরত বা বাতিল অর্ডার',409);
   const g16=await resolveG16ExistingOrderTx(tx,shop,actor,principal?.sessionHash,id);
   if(g16){
+    if(g16.crossBranch)orderFail('G16_CROSS_BRANCH_PARTIAL_RETURN_NOT_ADMITTED','Use original inspected full return for cross-branch orders',409);
     const special=body.items.some(x=>x.serialNumbers?.length||x.releaseSerialNumbers?.length||x.physicalPackIds?.length||x.releasePhysicalPackIds?.length||x.intactSealsInspected||x.damagedPackSerialNumbers?.length);
     const pack=body.items.some(x=>x.physicalPackIds?.length||x.releasePhysicalPackIds?.length||x.intactSealsInspected||x.damagedPackSerialNumbers?.length);
     if(g10Split||body.items.some(x=>x.originalSaleMovementId||x.originalBatchSaleEventId)||(special&&process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED!=='1')||(pack&&!sealedPackSalesEnabled()))

@@ -13,6 +13,9 @@ import {UNIT_SCALE,isUnitCode,type UnitCode} from '../../shared/quantity-units.j
 import {readTaxPolicy,readInvoiceTaxSnapshot} from '../retail/tax-service.js';
 import {g10LocationAuthorityActive,readG10LocalQuoteStock} from './exchange-g16-authority.js';
 import {g11CouponLedgerPresent} from '../g11-coupon-aware-financial-tx.js';
+import {readExchangeSerialRequirements} from './exchange-serial-evidence.js';
+import {serialPostingEnabled} from '../electronics-serial-canonical.js';
+import {readG10SchemaReadiness,requireG10AllocationSchema} from './exchange-schema-readiness.js';
 import {
   quoteG10SnapshotExchange,G10SnapshotError
 } from './exchange-sale-snapshot.js';
@@ -156,6 +159,7 @@ export async function readG10ExchangeQuoteTx(
   const total=exact(invoice.total_minor);
   if(gross<=0n||gross-exact(invoice.discount_minor)!==total)
     throw new G10QuoteError('G10_IMMUTABLE_DISCOUNT_MISMATCH');
+  requireG10AllocationSchema(await readG10SchemaReadiness(tx));
   const past=await tx.query<{credit:string;refunded:string;returned:string;
     received:string;line_credit:string;collected:string;existing_exchange:boolean}>(`
     SELECT
@@ -281,6 +285,9 @@ export async function readG10ExchangeQuoteTx(
   const isLegacyPosting=!hasSnapshot&&!selectedUnitId&&
     result.difference.manualRefundDueMinor==='0'&&
     unitPrice===product.unit_price_minor&&unitFactor===String(UNIT_SCALE[product.unit_code as UnitCode]);
+  const serial=await readExchangeSerialRequirements(tx,actor.shopId,original.product_id,product.id,original.id);
+  const serialRequired=serial.old_tracked||serial.new_tracked;
+  const serialReady=!serialRequired||(serialPostingEnabled()&&(!serial.old_tracked||original.unit_code==='PCS')&&(!serial.new_tracked||product.unit_code==='PCS'));
   return {
     verified:true as const,
     originalInvoiceId:input.originalInvoiceId,
@@ -300,11 +307,12 @@ export async function readG10ExchangeQuoteTx(
     replacementTotalMinor:result.replacementTotalMinor,
     additionalCollectionMinor:result.difference.additionalCollectionMinor,
     manualRefundDueMinor:result.difference.manualRefundDueMinor,
-    postingAllowed:role==='OWNER'&&!locationActive&&isLegacyPosting&&
+    ...(serialRequired?{serialRequirements:{original:serial.old_tracked,replacement:serial.new_tracked}}:{}),
+    postingAllowed:role==='OWNER'&&!locationActive&&isLegacyPosting&&serialReady&&
       process.env.OZZYL_G10_EXCHANGE_ENABLED==='true',
     downgradeRefundWriterCertified:false,
     reason:role==='CASHIER'?'G10_OWNER_APPROVAL_REQUIRED':
-      locationActive?'G10_ACTIVE_LOCATION_WRITER_PENDING':isLegacyPosting?'LEGACY_SAFE_SUBSET':'G10_MUS_OR_SPLIT_WRITER_A00_PENDING',
+      locationActive?'G10_ACTIVE_LOCATION_WRITER_PENDING':!serialReady?'G10_SERIAL_WRITER_PENDING':isLegacyPosting?'LEGACY_SAFE_SUBSET':'G10_MUS_OR_SPLIT_WRITER_A00_PENDING',
     ...(locationStock?{stockScope:'ORIGINAL_SALEABLE_LOCATION',locationStock}:{}),
     advisoryOnly:true as const
   };

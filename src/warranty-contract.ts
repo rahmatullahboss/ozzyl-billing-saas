@@ -62,6 +62,7 @@ export type WarrantyClaim={
   customerName:string|null;customerPhone:string|null;
   serialNumber:string|null;complaint:string;status:WarrantyClaimStatus;
   createdAt:string;updatedAt:string;
+  serialReplacementRequired?:boolean;
   physicalRepairRequired?:boolean;physicalReceiptLocationId?:string|null;
 };
 export type WarrantyClaimEvent={

@@ -21,6 +21,8 @@ try{
    const proof=(await db.query("SELECT to_regprocedure('public.g16_allocate_original_return_payment(uuid,uuid,uuid,uuid,text,jsonb)') IS NOT NULL AS installed,(SELECT relforcerowsecurity FROM pg_class WHERE oid=to_regclass('public.g16_refund_payment_allocations')) AS rls,has_table_privilege('ozzyl_app','public.g16_refund_payment_allocations','INSERT,UPDATE,DELETE') AS dml")).rows[0];
    assert.deepEqual(proof,{installed:true,rls:true,dml:false});
  }else await db.query(await readFile(new URL('../sql/candidates/g16_original_return_payment_allocation_UNNUMBERED.sql',import.meta.url),'utf8'));
+ const payoutGuard=process.env.AGENT_C_PAYOUT_GUARD_QA==='YES';
+ if(payoutGuard&&!(await db.query("SELECT to_regprocedure('public.g16_assert_cash_refund_principal(uuid,uuid,text,uuid,uuid)') IS NOT NULL AS ready")).rows[0].ready)await db.query(await readFile(new URL('../sql/candidates/agent_c_g16_cash_refund_session_branch_UNNUMBERED.sql',import.meta.url),'utf8'));
  const tx=await db.connect();
  try{
  await tx.query('BEGIN');await tx.query("SELECT set_config('app.shop_id',$1,true)",[shop]);
@@ -115,6 +117,36 @@ try{
  const cash=ok(await send('/orders/'+id2+'/returns',{...cashReturn,refundPaymentAllocations:[{paymentId:o2.payments[0].id,amountMinor:100}]}));
  assert.equal(ok(await send('/cash-shifts/'+shift)).shift.expectedCashMinor,'700');
  const payoutPath='/cash-shifts/'+shift+'/refund-payouts',payout={refundRecordId:cash.refundId,amountMinor:'100',confirmed:true,reason:'Actual cash returned',reference:'QA cash receipt'};
+ if(payoutGuard){
+   const c=new pg.Client({connectionString:process.env.CASH_REFUND_DATABASE_URL});await c.connect();
+   const auth='SELECT public.g16_assert_cash_refund_principal($1,$2,$3,NULL,NULL)';
+   const hash=createHash('sha256').update(token).digest('hex');
+   const original='SELECT * FROM confirm_physical_cash_refund($1,$2,$3,$4,$5,$6,$7)';
+   const args=[shop,cash.refundId,shift,owner,'100','QA original payout','QA'];
+   try{
+     await c.query('BEGIN');await c.query("SELECT set_config('app.shop_id',$1,true)",[shop]);
+     await assert.rejects(c.query(original,args),/G16_CASH_REFUND_PRINCIPAL_DENIED/);
+     await c.query('ROLLBACK');
+     await c.query('BEGIN');await c.query("SELECT set_config('app.shop_id',$1,true)",[shop]);
+     await c.query("SELECT set_config('app.g16_cash_refund_session_hash',$1,true)",['0'.repeat(64)]);
+     await assert.rejects(c.query(original,args),/G16_CASH_REFUND_SESSION_REVOKED/);
+     await c.query('ROLLBACK');
+     await c.query('BEGIN');await c.query("SELECT set_config('app.shop_id',$1,true)",[shop]);
+     await c.query(auth,[shop,owner,hash]);
+     const revoker=await db.connect();
+     try{await revoker.query('BEGIN');await revoker.query("SET LOCAL lock_timeout='100ms'");
+       await assert.rejects(revoker.query('DELETE FROM sessions WHERE token_hash=$1',[hash]),(e:any)=>e.code==='55P03');
+       await revoker.query('ROLLBACK');
+     }finally{revoker.release();}
+     await c.query('ROLLBACK');
+   }finally{await c.end();}
+   const standard=new pg.Client({connectionString:process.env.DATABASE_URL});await standard.connect();
+   try{await standard.query('BEGIN');await standard.query("SELECT set_config('app.shop_id',$1,true)",[shop]);
+     await assert.rejects(standard.query(auth,[shop,owner,hash]),(e:any)=>e.code==='42501');
+     await standard.query('ROLLBACK');
+   }finally{await standard.end();}
+   assert.equal(ok(await send('/cash-shifts/'+shift)).shift.expectedCashMinor,'700');
+ }
  const pk=randomUUID(),p=await Promise.all([send(payoutPath,payout,pk),send(payoutPath,payout,pk)]);
  assert.deepEqual(p.map(x=>x.statusCode).sort(),[200,201],p.map(x=>x.body).join(';'));
  assert.equal(ok(p[0]).payoutId,ok(p[1]).payoutId);
@@ -158,6 +190,24 @@ try{
  const refunded=ok(await send('/orders/'+competingId+'/returns',{...cashReturn,cashShiftId:competingShift,items:[{invoiceLineId:competing.order.lineItems[0].id,quantity:'1',receivedQuantity:'0',inspected:false,restockable:false}],refundPaymentAllocations:[{paymentId:competing.payments[0].id,amountMinor:100}]}));
  const collect={amountMinor:100,method:'CASH',receivedOn:today,branchId:otherBranch,cashShiftId:competingShift};
  const payoutBody={refundRecordId:refunded.refundId,amountMinor:'100',confirmed:true,reason:'Concurrent physical refund',reference:'QA physical refund'};
+ if(payoutGuard){
+   // Revoking the actual drawer cashier's branch grant blocks payout even when
+   // the initiating owner is authorized. No cash effect on either drawer.
+   const admin=await db.connect();try{
+     await admin.query('BEGIN');await admin.query("SELECT set_config('app.shop_id',$1,true)",[shop]);
+     await admin.query("UPDATE branch_memberships SET active=false,revoked_at=now() WHERE shop_id=$1 AND branch_id=$2 AND user_id=$3",[shop,otherBranch,cashier]);
+     await admin.query('COMMIT');
+     const d=await send('/cash-shifts/'+successor.shiftId+'/refund-payouts',payoutBody);
+     assert.equal(d.statusCode,403,d.body);
+     assert.equal((await db.query("SELECT count(*)::int n FROM cash_refund_payouts WHERE shop_id=$1 AND refund_record_id=$2",[shop,refunded.refundId])).rows[0].n,0);
+   }finally{
+     await admin.query('BEGIN');await admin.query("SELECT set_config('app.shop_id',$1,true)",[shop]);
+     await admin.query("UPDATE branch_memberships SET active=true,revoked_at=NULL WHERE shop_id=$1 AND branch_id=$2 AND user_id=$3",[shop,otherBranch,cashier]);
+     await admin.query('COMMIT');admin.release();
+   }
+   assert.equal(ok(await send('/cash-shifts/'+successor.shiftId)).shift.expectedCashMinor,'600');
+   console.log('PASS restricted payout session lock, missing/revoked session denial, ordinary app function denial, revoked actual drawer grant and no cash mutation');
+ }
  const collectionKey=randomUUID(),payoutKey=randomUUID(),closeKey=randomUUID();
  const [collectResult,payoutResult,closeResult]=await Promise.all([
   send('/orders/'+competingId+'/payments',collect,collectionKey),
@@ -180,5 +230,29 @@ try{
  const latePayout=await send('/cash-shifts/'+competingShift+'/refund-payouts',payoutBody);
  assert.ok(!isSuccess(latePayout),latePayout.body);
  console.log('PASS concurrent collection, physical payout and close: exact committed ledger, closed shift denial and no duplicate allocation');
- console.log('AGENT_C_REFUND_ALLOCATION_HTTP 7/7 PASS');
+ if(payoutGuard){
+   const originShift=ok(await send('/cash-shifts/open',{openingFloatMinor:'200',branchId:branch})).shiftId;
+   const cross=ok(await send('/orders',{sourceLocationId:location,customer:{name:'Cross branch payout QA',phone:'01712345678'},
+     lines:[{description:'Synthetic PCS',quantity:'1',unitPriceMinor:100,productId:product,requiresDelivery:true}],
+     handoverMethod:'PICKUP_LATER',expectedDeliveryOn:today,initialPayments:[{amountMinor:100,method:'MANUAL_BANK',receivedOn:today,branchId:branch}]}));
+   const obligation=ok(await send('/orders/'+cross.order.invoiceId+'/returns',{scope:'FULL_UNDELIVERED',confirmed:true,reason:'Cross branch cash obligation QA',expectedCreditMinor:100,refundAmountMinor:100,method:'CASH',branchId:branch,cashShiftId:originShift,refundPaymentAllocations:[{paymentId:cross.payments[0].id,amountMinor:100}]}));
+   const actualBody={refundRecordId:obligation.refundId,amountMinor:'100',confirmed:true,reason:'Cash physically paid at other branch'};
+   const beforeA=await period(branch,today),beforeB=await period(otherBranch,today);
+   const dest='/cash-shifts/'+successor.shiftId+'/refund-payouts',key=randomUUID();
+   const actual=ok(await send(dest,actualBody,key));
+   assert.equal(ok(await send(dest,actualBody,key)).payoutId,actual.payoutId);
+   assert.equal((await send(dest,actualBody)).statusCode,409);
+   const actualProof=(await db.query(`SELECT r.refund_branch_id,d.branch_id,d.cashier_user_id,d.amount_minor::text minor
+      FROM cash_refund_payouts p JOIN refund_records r ON r.shop_id=p.shop_id AND r.id=p.refund_record_id
+      JOIN cash_drawer_events d ON d.shop_id=p.shop_id AND d.id=p.id WHERE p.shop_id=$1 AND p.id=$2`,[shop,actual.payoutId])).rows[0];
+   assert.deepEqual(actualProof,{refund_branch_id:branch,branch_id:otherBranch,cashier_user_id:cashier,minor:'100'});
+   const afterA=await period(branch,today),afterB=await period(otherBranch,today);
+   assert.deepEqual(row(afterA,'CASH_REFUND_RECORDED').branch,row(beforeA,'CASH_REFUND_RECORDED').branch);
+   const drawer=(x:any)=>BigInt(row(x,'DRAWER_REFUND_DISBURSED').branch.minor);
+   assert.equal(drawer(afterA)-drawer(beforeA),0n);assert.equal(drawer(afterB)-drawer(beforeB),100n);
+   assert.equal(ok(await send('/cash-shifts/'+originShift)).shift.expectedCashMinor,'200');
+   assert.equal(ok(await send('/cash-shifts/'+successor.shiftId)).shift.expectedCashMinor,'500');
+   console.log('PASS original refund obligation at A and independent physical cash payout at B by active authorized drawer custodian, exact report and replay');
+ }
+ console.log(payoutGuard?'AGENT_C_REFUND_ALLOCATION_AND_PAYOUT_GUARD_HTTP 9/9 PASS':'AGENT_C_REFUND_ALLOCATION_HTTP 7/7 PASS');
 }finally{if(app)await app.close();await db.end();}

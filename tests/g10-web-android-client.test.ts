@@ -38,6 +38,32 @@ test('G10 Owner post contract demands verified same-draft server quote',()=>{
   assert.equal(blocker({quotedDraftFingerprint:'stale'}),'G10_REQUOTE_REQUIRED');
 });
 
+test('G10 exact serial requirements bind quote fingerprint and canonical POST',()=>{
+  const serialQuote={...quote,serialRequirements:{original:true,replacement:true}};
+  const selected={...draft,originalSerialNumbers:[' old-001 '],replacementSerialNumbers:['new-002']};
+  const check=(d:G10ExchangeDraft)=>blocker({draft:d,quote:serialQuote,quotedDraftFingerprint:g10DraftFingerprint(d)});
+  assert.equal(check(draft),'G10_SERIAL_EXACT_QUANTITY_REQUIRED');
+  assert.equal(check(selected),null);
+  assert.equal(blocker({draft:selected,quote:serialQuote}),'G10_REQUOTE_REQUIRED');
+  assert.equal(check({...selected,replacementSerialNumbers:['OLD-001']}),'G10_SERIAL_REPLACEMENT_REQUIRES_DIFFERENT_UNIT');
+  assert.equal(check({...selected,replacementSerialNumbers:['NEW-002','NEW-002']}),'G10_SERIAL_EXACT_QUANTITY_REQUIRED');
+  const body=g10AtomicBody(selected,serialQuote);
+  assert.deepEqual(body.intent.originalSerialNumbers,['OLD-001']);
+  assert.deepEqual(body.intent.replacementSerialNumbers,['NEW-002']);
+});
+
+test('G10 approved warranty replacement requires explicit terms, equal value, no cash and nonstock return',()=>{
+  const wQuote={...quote,returnedCreditMinor:'5000',replacementTotalMinor:'5000',additionalCollectionMinor:'0',serialRequirements:{original:true,replacement:true}};
+  const wDraft:G10ExchangeDraft={...draft,collectedNowMinor:'0',collectionMethod:undefined,returnRestockable:false,originalSerialNumbers:['OLD-001'],replacementSerialNumbers:['NEW-002'],warrantyReplacement:{claimId:id(9),coveragePolicy:'NEW_SALE_TERMS'}};
+  const verify=(d:G10ExchangeDraft,q:G10ServerQuote=wQuote)=>blocker({draft:d,quote:q,quotedDraftFingerprint:g10DraftFingerprint(d)});
+  assert.equal(verify(wDraft),null);
+  assert.equal(verify({...wDraft,returnRestockable:true}),'G10_WARRANTY_EQUAL_VALUE_NO_CASH_NONSTOCK_REQUIRED');
+  assert.equal(verify({...wDraft,collectedNowMinor:'1',collectionMethod:'CASH'}),'G10_WARRANTY_EQUAL_VALUE_NO_CASH_NONSTOCK_REQUIRED');
+  assert.equal(verify(wDraft,{...wQuote,replacementTotalMinor:'6000',additionalCollectionMinor:'1000'}),'G10_WARRANTY_EQUAL_VALUE_NO_CASH_NONSTOCK_REQUIRED');
+  assert.deepEqual(g10AtomicBody(wDraft,wQuote).intent.warrantyReplacement,wDraft.warrantyReplacement);
+  assert.notEqual(g10DraftFingerprint(wDraft),g10DraftFingerprint({...wDraft,warrantyReplacement:undefined}));
+});
+
 test('G10 no forged money, overcollection or false refund certification',()=>{
   assert.equal(blocker({draft:{...draft,collectedNowMinor:'1001'}}),'G10_OVER_COLLECTION');
   assert.equal(blocker({draft:{...draft,collectionMethod:undefined}}),'G10_COLLECTION_METHOD_REQUIRED');
