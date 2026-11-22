@@ -339,6 +339,44 @@ try{
         assert.equal(ok(await actApi(owner,'/inventory-cutover/activate',proof,k)).replayed,true);
         assert.deepEqual(await snapshot(),original);
         console.log('PASS completed and canceled original reservation certification, substituted actor denial and no reposting');
+        if(process.env.AGENT_D_REMOTE_HISTORY_QA==='YES'){
+          for(const [file,marker] of [
+            ['agent_d_g16_cross_branch_order_UNNUMBERED.sql','g16_cross_branch_order_admitted()'],
+            ['agent_d_g16_cross_branch_partial_return_UNNUMBERED.sql','g16_cross_branch_partial_return_ready()'],
+            ['agent_d_g16_cashier_remote_pickup_UNNUMBERED.sql','g16_cashier_remote_pickup_ready()'],
+            ['agent_d_g16_all_remote_issue_UNNUMBERED.sql','g16_all_remote_issue_ready()']
+          ]){
+            if(!(await admin.query("SELECT to_regprocedure($1) IS NOT NULL ready",['public.'+marker])).rows[0].ready)
+              await admin.query(await readFile(new URL('../sql/candidates/'+file,import.meta.url),'utf8'));
+          }
+          const remoteDraft={branchId:cleanBranch,sourceLocationId:from,
+            customer:{name:'Remote history QA',phone:'01712345678'},
+            lines:[{description:'Clean PCS',quantity:'1',unitPriceMinor:100,productId:cleanProduct,requiresDelivery:true}],
+            lineSources:[{lineNo:1,sourceLocationId:to}],handoverMethod:'PICKUP_LATER',expectedDeliveryOn:'2026-12-01',initialPayments:[]};
+          const remote=ok(await actApi(owner,'/orders',remoteDraft));
+          const remoteId=remote.order.invoiceId,remoteLine=remote.order.lineItems[0].id;
+          const handed=ok(await actApi(owner,'/orders/'+remoteId+'/handovers',
+            {items:[{invoiceLineId:remoteLine,quantity:'1'}],handedOverOn:'2026-11-20'}));
+          const remoteVoid=ok(await actApi(owner,'/orders',remoteDraft));
+          ok(await actApi(owner,'/orders/'+remoteVoid.order.invoiceId+'/cancel',{reason:'Remote original cancellation'}));
+          const exact=await snapshot();
+          await admin.query("UPDATE g16_shop_authority SET mode='SHADOW' WHERE shop_id=$1",[cleanShop]);
+          const remoteProof=await historicalProof(6,3,5,0,8);
+          // Fixture-only attribution corruption: quantities and movements unchanged.
+          await admin.query('UPDATE invoice_handovers SET handover_branch_id=$3 WHERE shop_id=$1 AND id=$2',[cleanShop,handed.newHandoverId,cleanBranch]);
+          try{
+            const denied=await actApi(owner,'/inventory-cutover/activate',remoteProof);
+            assert.equal(denied.statusCode,409,denied.body);
+            assert.match(denied.body,/G16_OPENING_HISTORICAL_CLOSED_RESERVATION_HOLD/);
+          }finally{
+            await admin.query('UPDATE invoice_handovers SET handover_branch_id=$3 WHERE shop_id=$1 AND id=$2',[cleanShop,handed.newHandoverId,destinationBranch]);
+          }
+          const remoteKey=key();
+          assert.equal(ok(await actApi(owner,'/inventory-cutover/activate',remoteProof,remoteKey)).mode,'ACTIVE');
+          assert.equal(ok(await actApi(owner,'/inventory-cutover/activate',remoteProof,remoteKey)).replayed,true);
+          assert.deepEqual(await snapshot(),exact);
+          console.log('PASS all-remote original fulfilled and voided historical proof, wrong handover branch denied, exact reactivation without reposting');
+        }
       }
     });
     if(process.env.AGENT_D_QUARANTINE_QA==='YES'){
