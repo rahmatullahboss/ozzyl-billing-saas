@@ -219,10 +219,8 @@ export function WarrantyManagement({shopId}:{shopId:string}){
       if(physicalRequired&&(!repairConfirmed||repairSerial.trim().toUpperCase()!==selectedNext?.serialNumber?.trim().toUpperCase()||!repairLocation||statusNote.trim().length<12))throw Error(language==='bn'?'প্রকৃত সিরিয়াল, সার্ভিস লোকেশন ও গ্রহণ/ফেরত নিশ্চিত করুন।':'Confirm the actual serial, service location and physical receipt/handover.');
       const encoded=JSON.stringify(body);if(pendingReceipt&&(pendingReceipt.claim!==workingClaim||repairAttempt.current?.key!==pendingReceipt.key||repairAttempt.current.body!==encoded))throw Error(language==='bn'?'আগের অনুরোধের রসিদ আগে যাচাই করুন।':'Check the previous request receipt before posting a different action.');
       if(repairAttempt.current?.shop!==shopId||repairAttempt.current.claim!==workingClaim||repairAttempt.current.body!==encoded)repairAttempt.current={shop:shopId,claim:workingClaim,key:crypto.randomUUID(),body:encoded};
-      if(selectedNext?.physicalRepairRequired){
-       const ptr={claim:workingClaim,key:repairAttempt.current.key};setPendingReceipt(ptr);
-       try{localStorage.setItem(pointerKey,JSON.stringify(ptr));}catch{/* in-memory only */}
-      }
+      const ptr={claim:workingClaim,key:repairAttempt.current.key};setPendingReceipt(ptr);
+      try{localStorage.setItem(pointerKey,JSON.stringify(ptr));}catch{/* in-memory only */}
       try{
        await warrantyApi(shopId,'claims/'+workingClaim+'/status','POST',body,repairAttempt.current.key);repairAttempt.current=null;forgetReceipt();
       }catch(e){

@@ -1387,8 +1387,16 @@ try{
   wBody.intent.warrantyReplacement={claimId,coveragePolicy:'NEW_SALE_TERMS'};
   wBody.collectedNowMinor='0';delete wBody.collectionMethod;wBody.returnRestockable=false;
   assert.equal((await httpPost(ownerBearer,serialRequestKey(),wBody)).json().code,'G10_WARRANTY_APPROVED_CLAIM_REQUIRED');
-  const approve=await warrantyPost('claims/'+claimId+'/status',{status:'REPLACEMENT_APPROVED',note:'Inspected defect; replacement approved'});
-  assert.equal(approve.statusCode,200,approve.body);
+  const approveBody={status:'REPLACEMENT_APPROVED',note:'Inspected defect; replacement approved'},approveKey=serialRequestKey();
+  const approvePair=await Promise.all([warrantyPost('claims/'+claimId+'/status',approveBody,ownerBearer,approveKey),warrantyPost('claims/'+claimId+'/status',approveBody,ownerBearer,approveKey)]);
+  assert.deepEqual(approvePair.map(r=>r.statusCode),[200,200],approvePair.map(r=>r.body).join(' '));
+  assert.equal(approvePair.filter(r=>r.json().replayed===false).length,1);
+  assert.equal(approvePair[0].json().eventId,approvePair[1].json().eventId);
+  const serviceReceipt=await reportApp.inject({method:'GET',url:route+'/warranty/claims/'+claimId+'/receipt',headers:{cookie:'ozzyl_session='+ownerBearer,'idempotency-key':approveKey}});
+  assert.equal(serviceReceipt.statusCode,200,serviceReceipt.body);assert.equal(serviceReceipt.json().committed,true);assert.equal(serviceReceipt.json().eventId,approvePair[0].json().eventId);
+  const alteredApproval=await warrantyPost('claims/'+claimId+'/status',{...approveBody,note:'Another approval note'},ownerBearer,approveKey);
+  assert.equal(alteredApproval.statusCode,409,alteredApproval.body);
+  check('legacy service status: concurrent same-key approval preserves one original event, receipt readback and changed payload denial');
   await failCode(ordinaryClaimReturn(),'SERIAL_OPEN_WARRANTY_CLAIM');
   assert.deepEqual((await pendingState()).rows,beforeClaimReturn.rows);
   check('ordinary legacy partial/full return with open or approved exact claim denied; stock, return and refund state unchanged');
