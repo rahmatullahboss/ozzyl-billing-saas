@@ -1353,10 +1353,24 @@ try{
     handoverMethod:'TAKE_NOW',initialPayments:[{amountMinor:5000,method:'MANUAL_BANK',receivedOn:verifiedDay}]
   },stockPort));
   const warrantyInvoice=warrantySale.order.invoiceId,warrantyLine=warrantySale.order.lineItems[0].id;
-  const warrantyPost=(path,body,bearer=ownerBearer)=>reportApp.inject({method:'POST',url:route+'/warranty/'+path,headers:{cookie:'ozzyl_session='+bearer,'x-ozzyl-client':'1','idempotency-key':serialRequestKey()},payload:body});
-  const claimOpen=await warrantyPost('serial-claims',{serialUnitId:oldUnit.id,complaint:'Synthetic warranty manufacturing defect'});
-  assert.equal(claimOpen.statusCode,201,claimOpen.body);
+  const warrantyPost=(path,body,bearer=ownerBearer,cmdKey=serialRequestKey())=>reportApp.inject({method:'POST',url:route+'/warranty/'+path,headers:{cookie:'ozzyl_session='+bearer,'x-ozzyl-client':'1','idempotency-key':cmdKey},payload:body});
+  const openBody={serialUnitId:oldUnit.id,complaint:'Synthetic warranty manufacturing defect'},openKey=serialRequestKey();
+  const opens=await Promise.all([warrantyPost('serial-claims',openBody,ownerBearer,openKey),warrantyPost('serial-claims',openBody,ownerBearer,openKey)]);
+  assert.deepEqual(opens.map(r=>r.statusCode).sort(),[200,201],opens.map(r=>r.body).join(' '));
+  const claimOpen=opens.find(r=>r.statusCode===201);
   const claimId=claimOpen.json().id;
+  assert.equal(opens.find(r=>r.statusCode===200).json().id,claimId);
+  const getOpening=(key,bearer=ownerBearer)=>reportApp.inject({method:'GET',url:route+'/warranty/claim-opening-receipt',headers:{cookie:'ozzyl_session='+bearer,'x-ozzyl-client':'1','idempotency-key':key}});
+  const openReceipt=await getOpening(openKey);assert.equal(openReceipt.statusCode,200,openReceipt.body);assert.equal(openReceipt.json().id,claimId);assert.equal(openReceipt.json().eventId,claimOpen.json().eventId);
+  assert.equal((await getOpening(openKey,cashierBearer)).statusCode,403);
+  const changedOpening=await warrantyPost('serial-claims',{...openBody,complaint:'Changed complaint'},ownerBearer,openKey);assert.equal(changedOpening.statusCode,409,changedOpening.body);
+  await owner.query("UPDATE idempotency_keys SET response_json=NULL WHERE shop_id=$1 AND action='WARRANTY_LEGACY_OPEN' AND idem_key=$2",[shop,openKey]);
+  const openRecovered=await warrantyPost('serial-claims',openBody,ownerBearer,openKey);assert.equal(openRecovered.statusCode,200,openRecovered.body);assert.equal(openRecovered.json().id,claimId);
+  await owner.query("UPDATE idempotency_keys SET response_json=$3::jsonb WHERE shop_id=$1 AND action='WARRANTY_LEGACY_OPEN' AND idem_key=$2",[shop,openKey,JSON.stringify({id:randomUUID()})]);
+  const openForged=await warrantyPost('serial-claims',openBody,ownerBearer,openKey);assert.equal(openForged.statusCode,409,openForged.body);
+  assert.equal((await getOpening(openKey)).json().id,claimId);
+  await owner.query("UPDATE idempotency_keys SET response_json=NULL WHERE shop_id=$1 AND action='WARRANTY_LEGACY_OPEN' AND idem_key=$2",[shop,openKey]);
+  check('legacy exact warranty OPEN: same-key concurrent replay, immutable original event readback, altered payload and cashier denial, missing or forged cache protection');
   const ordinaryClaimReturn=()=>db.scopedTx(shop,tx=>returnPartialTrackedOrder(tx,actor,warrantyInvoice,{
     scope:'PARTIAL_ITEMS',confirmed:true,reason:'Ordinary refund of unit with pending claim',
     expectedCreditBeforeMinor:0,expectedCreditMinor:5000,refundAmountMinor:5000,method:'MANUAL_BANK',

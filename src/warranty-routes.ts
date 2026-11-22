@@ -53,6 +53,38 @@ async function activeWarehouse(tx:PoolClient,shop:string){
  return !!present&&(await tx.query<{active:boolean}>("SELECT EXISTS(SELECT 1 FROM g16_shop_authority WHERE shop_id=$1 AND mode='ACTIVE') AS active",[shop])).rows[0]?.active===true;
 }
 const claimKey=z.string().regex(/^[A-Za-z0-9_-]{16,100}$/);
+// Existing append-only audit links the legacy OPEN event to the request key.
+ // No protected ACTIVE command key is asserted by the ordinary app writer.
+const LEGACY_OPEN='WARRANTY_LEGACY_OPEN';
+async function readLegacyOpen(tx:PoolClient,actor:ShopActor,key:string){
+ const q=await tx.query<{id:string;eventId:string;serialUnitId:string|null;currentStatus:string;recordedAt:string;digest:string}>(`
+ SELECT c.id,e.id AS "eventId",to_jsonb(c)->>'serial_unit_id' AS "serialUnitId",c.status AS "currentStatus",e.recorded_at AS "recordedAt",a.detail->>'requestHash' AS digest
+ FROM audit_events a JOIN warranty_claims c ON c.shop_id=a.shop_id AND c.id::text=a.target_id::text
+ JOIN warranty_claim_events e ON e.shop_id=c.shop_id AND e.claim_id=c.id AND e.id::text=a.detail->>'eventId'
+ WHERE a.shop_id=$1 AND a.user_id=$2 AND a.action='WARRANTY_LEGACY_OPEN_COMMITTED'
+ AND a.detail->>'commandKey'=$3 AND c.created_by=$2 AND e.actor_user_id=$2 AND e.status='OPEN' AND e.note=c.complaint`,[actor.shopId,actor.id,key]);
+ if(q.rows.length>1)fail(409,'WARRANTY_OPEN_RECEIPT_PROOF_REQUIRED','Ambiguous original opening receipt');
+ return q.rows[0]??null;
+}
+async function beginLegacyOpen(tx:PoolClient,actor:ShopActor,request:FastifyRequest,body:object){
+ const k=claimKey.safeParse(request.headers['idempotency-key']);
+ if(!k.success)fail(422,'IDEMPOTENCY_REQUIRED','Claim requires a durable request key');
+ const key=k.data,digest=createHash('sha256').update(JSON.stringify({actor:actor.id,body})).digest('hex');
+ await tx.query('INSERT INTO idempotency_keys(shop_id,action,idem_key,request_hash) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING',[actor.shopId,LEGACY_OPEN,key,digest]);
+ const prior=(await tx.query('SELECT request_hash,response_json FROM idempotency_keys WHERE shop_id=$1 AND action=$2 AND idem_key=$3 FOR UPDATE',[actor.shopId,LEGACY_OPEN,key])).rows[0];
+ if(prior?.request_hash!==digest)fail(409,'IDEMPOTENCY_MISMATCH','Claim request changed');
+ const proof=await readLegacyOpen(tx,actor,key);
+ if(proof&&(proof.digest!==digest||(prior.response_json&&prior.response_json.id!==proof.id)))fail(409,'WARRANTY_OPEN_RECEIPT_PROOF_REQUIRED','Original opening receipt mismatch');
+ if(!proof&&prior?.response_json)fail(409,'WARRANTY_OPEN_RECEIPT_PROOF_REQUIRED','Original opening proof missing');
+ const replay=proof?{id:proof.id,status:'OPEN',serialUnitId:proof.serialUnitId,eventId:proof.eventId,replayed:true}:null;
+ return {key,digest,replay};
+}
+async function finishLegacyOpen(tx:PoolClient,actor:ShopActor,cmd:Awaited<ReturnType<typeof beginLegacyOpen>>,id:string,eventId:string,serialUnitId:string|null){
+ const result={id,status:'OPEN',serialUnitId,eventId};
+ await audit(tx,actor,'WARRANTY_LEGACY_OPEN_COMMITTED',id,{commandKey:cmd.key,requestHash:cmd.digest,eventId});
+ await tx.query('UPDATE idempotency_keys SET response_json=$4::jsonb WHERE shop_id=$1 AND action=$2 AND idem_key=$3',[actor.shopId,LEGACY_OPEN,cmd.key,JSON.stringify(result)]);
+ return {...result,replayed:false};
+}
 async function openExactClaim(tx:PoolClient,actor:ShopActor,request:FastifyRequest,unitId:string,complaint:string,coverageId:string|null){
  const ready=(await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_open_exact_warranty_claim(uuid,uuid,uuid,text,text,uuid,text)') IS NOT NULL AS ready")).rows[0]?.ready;
  if(!ready)fail(409,'G16_WARRANTY_OPEN_NOT_READY','Exact warranty claim authority is not certified');
@@ -254,6 +286,8 @@ export async function registerWarrantyRoutes(app:FastifyInstance):Promise<void>{
         if(await activeWarehouse(tx,shopId)){
           return openExactClaim(tx,actor,request,body.serialUnitId,body.complaint,null);
         }
+        const cmd=await beginLegacyOpen(tx,actor,request,{kind:'serial',...body});
+        if(cmd.replay)return cmd.replay;
         // Match the ordinary return/exchange lock hierarchy: original invoice,
         // then exact delivered unit, then claim. Revalidate after acquiring locks.
         const source=await tx.query<{invoice_id:string;invoice_line_id:string}>(`SELECT l.invoice_id,u.invoice_line_id FROM electronics_serial_units u
@@ -287,13 +321,13 @@ export async function registerWarrantyRoutes(app:FastifyInstance):Promise<void>{
             complaint,created_by)
           VALUES($1,NULL,$2,$3,$4,$5,$6) RETURNING id,status`,
           [shopId,body.serialUnitId,unit.invoice_line_id,unit.serial_number,body.complaint,actor.id]);
-        await tx.query(`INSERT INTO warranty_claim_events
+        const event=await tx.query<{id:string}>(`INSERT INTO warranty_claim_events
           (shop_id,claim_id,status,note,actor_user_id)
-          VALUES($1,$2,'OPEN',$3,$4)`,
+          VALUES($1,$2,'OPEN',$3,$4) RETURNING id`,
           [shopId,inserted.rows[0].id,body.complaint,actor.id]);
         await audit(tx,actor,'WARRANTY_SERIAL_CLAIM_OPENED',inserted.rows[0].id,
           {serialUnitId:body.serialUnitId,invoiceLineId:unit.invoice_line_id});
-        return {id:inserted.rows[0].id,status:'OPEN',serialUnitId:body.serialUnitId,replayed:false};
+        return finishLegacyOpen(tx,actor,cmd,inserted.rows[0].id,event.rows[0].id,body.serialUnitId);
       });
       return reply.code(result.replayed?200:201).send(result);
     })
@@ -309,6 +343,8 @@ export async function registerWarrantyRoutes(app:FastifyInstance):Promise<void>{
       const response=await scopedTx(shopId,async tx=>{
         await recheckWrite(tx,actor);
         const active=await activeWarehouse(tx,shopId);
+        const cmd=await beginLegacyOpen(tx,actor,request,{kind:'coverage',coverageId:body.coverageId,serial,complaint:body.complaint});
+        if(cmd.replay)return cmd.replay;
         const coverage=await tx.query(
           'SELECT w.id,w.invoice_id,w.invoice_line_id,w.product_id,w.started_at,w.expires_at,'+
           'i.status AS invoice_status FROM warranty_coverages w '+
@@ -381,13 +417,13 @@ export async function registerWarrantyRoutes(app:FastifyInstance):Promise<void>{
           serialFeature?
             [shopId,body.coverageId,serial,body.complaint,actor.id,serialUnitId,serialUnitId?c.invoice_line_id:null]:
             [shopId,body.coverageId,serial,body.complaint,actor.id]);
-        await tx.query(
+        const event=await tx.query<{id:string}>(
           'INSERT INTO warranty_claim_events(shop_id,claim_id,status,note,actor_user_id) '+
-          "VALUES($1,$2,'OPEN',$3,$4)",[shopId,r.rows[0].id,body.complaint,actor.id]);
+          "VALUES($1,$2,'OPEN',$3,$4) RETURNING id",[shopId,r.rows[0].id,body.complaint,actor.id]);
         await audit(tx,actor,'WARRANTY_CLAIM_OPENED',r.rows[0].id,{
           coverageId:body.coverageId,serialNumber:serial,serialUnitId
         });
-        return {id:r.rows[0].id,status:'OPEN'};
+        return finishLegacyOpen(tx,actor,cmd,r.rows[0].id,event.rows[0].id,serialUnitId);
       });
       return reply.code('replayed' in response&&response.replayed?200:201).send(response);
     })
@@ -400,6 +436,8 @@ export async function registerWarrantyRoutes(app:FastifyInstance):Promise<void>{
     const key=claimKey.parse(request.headers['idempotency-key']);
     return scopedTx(shopId,async tx=>{
       const ready=(await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_open_exact_warranty_claim(uuid,uuid,uuid,text,text,uuid,text)') IS NOT NULL AS ready")).rows[0]?.ready;
+      const legacy=await readLegacyOpen(tx,actor,key);
+      if(legacy){const {digest,...receipt}=legacy;return {committed:true,...receipt};}
       if(!ready)return {committed:false};
       const r=await tx.query(`SELECT c.id,e.id AS "eventId",c.serial_unit_id AS "serialUnitId",
         c.status AS "currentStatus",e.recorded_at AS "recordedAt"

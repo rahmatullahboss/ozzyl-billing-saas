@@ -115,7 +115,7 @@ export function WarrantyManagement({shopId}:{shopId:string}){
     const key=pendingOpening.key;openingInFlight.current=true;setOpeningBusy(true);setError('');setNotice('');
     try{const r=await warrantyApi<{committed:boolean;id?:string;eventId?:string;serialUnitId?:string}>(shopId,'claim-opening-receipt','GET',undefined,key);
       if(openingShop.current!==shopId)return;
-      if(r.committed&&r.id&&r.eventId&&r.serialUnitId){forgetOpening(key);setClaimFor(null);setTab('claims');await load('claims');setNotice(language==='bn'?'ক্লেইম খোলার সংরক্ষিত রসিদ যাচাই হয়েছে।':'Committed claim opening receipt verified.');}
+      if(r.committed&&r.id&&r.eventId){forgetOpening(key);setClaimFor(null);setTab('claims');await load('claims');setNotice(language==='bn'?'ক্লেইম খোলার সংরক্ষিত রসিদ যাচাই হয়েছে।':'Committed claim opening receipt verified.');}
       else setError(language==='bn'?'সংরক্ষিত রসিদ পাওয়া যায়নি; ক্লেইম ইতিহাস যাচাই করুন।':'No committed opening receipt found; review claim history.');
     }catch(e){if(openingShop.current===shopId)setError((e as Error).message);}finally{openingInFlight.current=false;setOpeningBusy(false);}
   }
