@@ -3,7 +3,7 @@
   "baseMain": "bf792fff7ca4bcc079bc652b1770ef7f2d347340",
   "status": "QA_ONLY_NOT_ADMITTED",
   "baselineLedgerEntries": 87,
-  "scope": "QA-only 70 candidates including exact warranty receipt and whole-unit local pharmacy FEFO; no production admission",
+  "scope": "QA-only 71 candidates including original whole pharmacy lot transfer; no production admission",
   "g10": {
     "status": "HOLD",
     "reason": "103 embedded BEGIN/COMMIT breaks runner transaction; 102/103 not included in combined QA. Agent E must reconcile operator and installation lineage.",
@@ -429,6 +429,12 @@
       "order": 70,
       "path": "sql/candidates/a00_g16_pharmacy_whole_unit_fefo_UNNUMBERED.sql",
       "sha256": "5e8cfd03b8dfe923855f062d6374c97a6a21a009f3951edcd3d1f0c94afbc13a",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 71,
+      "path": "sql/candidates/a00_g16_pharmacy_whole_lot_transfer_UNNUMBERED.sql",
+      "sha256": "abcde0dee09d4bf09b46ace724d395adf2b41db6966f497adbd8a0a6a00f2284",
       "admission": "NOT_ADMITTED"
     }
   ]

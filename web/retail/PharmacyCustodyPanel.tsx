@@ -3,11 +3,11 @@ import './pharmacy-custody.css';
 
 type Product={id:string;name:string;legal_class:string;enabled:boolean;
   physical_base:string;saleable_base:string;quarantine_base:string;
-  provenanced_saleable_base:string;low_stock?:boolean};
+  provenanced_saleable_base:string;in_transit_base?:string;low_stock?:boolean};
 type Lot={id:string;product_id:string;batch_number:string;expires_on:string;
   purchase_receipt_line_id:string|null;custody_status:string;recalled:boolean;
   saleable_pieces:string;quarantined_pieces:string;evidence_reference:string;
-  source_location_id?:string|null;location_name?:string|null;location_proven?:boolean;days_to_expiry?:number;near_expiry?:boolean};
+  source_location_id?:string|null;location_name?:string|null;location_proven?:boolean;transit_phase?:'FORWARD'|'REVERSE'|null;days_to_expiry?:number;near_expiry?:boolean};
 type TraceEvent={id:string;kind:string;pieces:string;recorded_at:string;stock_movement_id:string;invoice_id:string|null;movement_location_id:string|null};
 type Operator={id:string;name:string;role:'OWNER'|'CASHIER';operator_approved:boolean};
 type Verification={id:string;operator_user_id:string;status:string;
@@ -149,7 +149,7 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
     <div className="pharmacy-summary" role="list">
       {products.map(p=><article key={p.id} role="listitem">
         <strong>{p.name}</strong><small> {p.legal_class} · {p.enabled?'Control configured':'Held'}</small>
-        <p>Physical: {p.physical_base} · GRN-provenanced available: {p.provenanced_saleable_base}</p>
+        <p>Physical: {p.physical_base} · GRN-provenanced available: {p.provenanced_saleable_base}{p.in_transit_base!==undefined?` · In transit: ${p.in_transit_base}`:''}</p>
         <p>Saleable lot quantity: {p.saleable_base} · Quarantine: {p.quarantine_base}</p>
         {p.low_stock&&<p role="status">Low eligible lot stock (configured threshold)</p>}
       </article>)}
@@ -168,7 +168,7 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
         Status: <strong>{chosen.custody_status}</strong></p>
       <p>Saleable: {chosen.saleable_pieces} · Quarantined: {chosen.quarantined_pieces}</p>
       <p>Original GRN: {chosen.purchase_receipt_line_id??'Missing — must remain on hold'}</p>
-      {chosen.location_proven!==undefined&&<p>Original batch location: {chosen.location_proven?chosen.location_name:'Unverified — location dispensing blocked'}</p>}
+      {chosen.location_proven!==undefined&&<p>Batch custody: {chosen.transit_phase==='FORWARD'?'In transit to destination — dispensing blocked':chosen.transit_phase==='REVERSE'?'Returning to origin — dispensing blocked':chosen.location_proven?chosen.location_name:'Unverified — location dispensing blocked'}</p>}
       {held.includes(chosen.custody_status)&&<p>This lot is not eligible for new dispensing.</p>}
     </section>}
     <div className="pharmacy-forms">
