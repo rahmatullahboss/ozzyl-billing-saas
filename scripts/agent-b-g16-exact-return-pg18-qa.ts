@@ -386,7 +386,11 @@ try{
    await assert.rejects(scoped(app,shop,tx=>tx.query("UPDATE warranty_claim_events SET command_key=$3 WHERE shop_id=$1 AND id=$2",[shop,intake.json().eventId,bogus])));
    assert.equal((await receipt(k,cashierToken)).statusCode,403);assert.equal((await receipt(k,foreignToken)).statusCode,403);
    const replay=await post(path,body,ownerToken,k);assert.equal(replay.statusCode,200,replay.body);assert.equal(replay.json().eventId,intake.json().eventId);
-   assert.equal(intake.json().stockChanged,false);assert.equal(intake.json().moneyChanged,false);
+   await scoped(app,shop,tx=>tx.query("UPDATE idempotency_keys SET response_json=NULL WHERE shop_id=$1 AND action=$2 AND idem_key=$3",[shop,'G16_WARRANTY_REPAIR_'+claimId,k]));
+    const recoveredReplay=await post(path,body,ownerToken,k);assert.equal(recoveredReplay.statusCode,200,recoveredReplay.body);assert.equal(recoveredReplay.json().eventId,intake.json().eventId);assert.equal(recoveredReplay.json().replayed,true);
+    const replayedEvents=await scoped(admin,shop,async tx=>(await tx.query("SELECT id FROM warranty_claim_events WHERE shop_id=$1 AND claim_id=$2 AND command_key=$3",[shop,claimId,k])).rows);
+    assert.deepEqual(replayedEvents,[{id:intake.json().eventId}]);
+    assert.equal(intake.json().stockChanged,false);assert.equal(intake.json().moneyChanged,false);
    const retPath='/orders/'+invoice+'/returns';
    const retBody={scope:'PARTIAL_ITEMS',confirmed:true,reason:'Physical customer return after repair',expectedCreditBeforeMinor:0,expectedCreditMinor:100,refundAmountMinor:0,returnLocationId:locationB,items:[{invoiceLineId:line,quantity:'1',receivedQuantity:'1',inspected:true,restockable:true,serialNumbers:[chosen.serialNumber]}]};
    const custodyBlocked=await post(retPath,retBody);assert.equal(custodyBlocked.statusCode,409,custodyBlocked.body);
