@@ -1326,9 +1326,61 @@ try{
   await owner.query("UPDATE idempotency_keys SET response_json=response_json-'serialEvidence' WHERE shop_id=$1 AND action='order_delivery_v1' AND idem_key=$2",[shop,serialIdem]);
   const forged=await inject(route+'/exchanges/'+serialSale.order.invoiceId+'/receipts/'+serialIdem,ownerBearer);
   assert.equal(forged.statusCode,409,forged.body);assert.equal(forged.json().code,'G10_SERIAL_RECEIPT_AUDIT_MISMATCH');
+  const forgedReplay=await httpPost(ownerBearer,serialIdem,serialBody);
+  assert.equal(forgedReplay.statusCode,409,forgedReplay.body);assert.equal(forgedReplay.json().code,'G10_SERIAL_RECEIPT_AUDIT_MISMATCH');
   await owner.query("UPDATE idempotency_keys SET response_json=$3::jsonb WHERE shop_id=$1 AND action='order_delivery_v1' AND idem_key=$2",[shop,serialIdem,JSON.stringify(savedCache.rows[0].response_json)]);
   assert.equal((await httpPost(ownerBearer,serialRequestKey(),serialBody)).statusCode,409);
   check('exact serial HTTP exchange: normalized same-unit, wrong-product and missing serial denial; canonical old/new event attribution, failure rollback and same-key concurrency; immutable GRN');
+  // Approved exact same-product, equal-value warranty replacement, no cash.
+  const warrantySale=await db.scopedTx(shop,tx=>createOrder(tx,shop,ownerId,{
+    customer:{name:'Synthetic Warranty Customer',phone:'+8801712345678'},
+    lines:[{description:'SERIAL ORIGINAL',quantity:'1',unitPriceMinor:5000,productId:serialOld,requiresDelivery:true,serialNumbers:[oldKey]}],
+    handoverMethod:'TAKE_NOW',initialPayments:[{amountMinor:5000,method:'MANUAL_BANK',receivedOn:verifiedDay}]
+  },stockPort));
+  const warrantyInvoice=warrantySale.order.invoiceId,warrantyLine=warrantySale.order.lineItems[0].id;
+  const warrantyPost=(path,body,bearer=ownerBearer)=>reportApp.inject({method:'POST',url:route+'/warranty/'+path,headers:{cookie:'ozzyl_session='+bearer,'x-ozzyl-client':'1','idempotency-key':serialRequestKey()},payload:body});
+  const claimOpen=await warrantyPost('serial-claims',{serialUnitId:oldUnit.id,complaint:'Synthetic warranty manufacturing defect'});
+  assert.equal(claimOpen.statusCode,201,claimOpen.body);
+  const claimId=claimOpen.json().id;
+  const wBody=payload(warrantyInvoice,warrantyLine);
+  wBody.intent.replacementProductId=serialOld;wBody.intent.expectedReplacementUnitPriceMinor=5000;
+  wBody.intent.originalSerialNumbers=[oldKey];wBody.intent.replacementSerialNumbers=[spareKey];
+  wBody.intent.warrantyReplacement={claimId,coveragePolicy:'NEW_SALE_TERMS'};
+  wBody.collectedNowMinor='0';delete wBody.collectionMethod;wBody.returnRestockable=false;
+  assert.equal((await httpPost(ownerBearer,serialRequestKey(),wBody)).json().code,'G10_WARRANTY_APPROVED_CLAIM_REQUIRED');
+  const approve=await warrantyPost('claims/'+claimId+'/status',{status:'REPLACEMENT_APPROVED',note:'Inspected defect; replacement approved'});
+  assert.equal(approve.statusCode,200,approve.body);
+  const fakeClose=await warrantyPost('claims/'+claimId+'/status',{status:'RESOLVED',note:'No actual replacement'});
+  assert.equal(fakeClose.statusCode,409,fakeClose.body);assert.equal(fakeClose.json().code,'WARRANTY_REPLACEMENT_POST_REQUIRED');
+  const normal=structuredClone(wBody);delete normal.intent.warrantyReplacement;
+  assert.equal((await httpPost(ownerBearer,serialRequestKey(),normal)).json().code,'G10_SERIAL_OPEN_WARRANTY_CLAIM');
+  const wrongClaim=structuredClone(wBody);wrongClaim.intent.warrantyReplacement.claimId=randomUUID();
+  assert.equal((await httpPost(ownerBearer,serialRequestKey(),wrongClaim)).json().code,'G10_WARRANTY_APPROVED_CLAIM_REQUIRED');
+  const restock=structuredClone(wBody);restock.returnRestockable=true;
+  assert.equal((await httpPost(ownerBearer,serialRequestKey(),restock)).json().code,'G10_WARRANTY_EQUAL_VALUE_NO_CASH_NONSTOCK_REQUIRED');
+  assert.equal((await httpPost(cashierBearer,serialRequestKey(),wBody)).statusCode,403);
+  const originalTerms=await db.scopedTx(shop,tx=>tx.query("SELECT * FROM electronics_serial_warranties WHERE shop_id=$1 AND unit_id=$2 AND invoice_line_id=$3",[shop,oldUnit.id,warrantyLine]));
+  // Failure of the final claim event rolls back the already staged return, stock, invoice and settlement.
+  await owner.query("CREATE FUNCTION a06_warranty_resolve_fail() RETURNS trigger LANGUAGE plpgsql AS $wfail$ BEGIN IF NEW.claim_id='"+claimId+"'::uuid AND NEW.status='RESOLVED' THEN RAISE EXCEPTION 'SYNTHETIC_WARRANTY_RESOLVE_FAILURE' USING ERRCODE='23514'; END IF; RETURN NEW; END $wfail$");
+  await owner.query("CREATE TRIGGER a06_warranty_resolve_fail BEFORE INSERT ON warranty_claim_events FOR EACH ROW EXECUTE FUNCTION a06_warranty_resolve_fail()");
+  await failCode(invoke(wBody,serialRequestKey()),'23514');
+  await owner.query("DROP TRIGGER a06_warranty_resolve_fail ON warranty_claim_events");
+  await owner.query("DROP FUNCTION a06_warranty_resolve_fail()");
+  const stateAfterFailure=await db.scopedTx(shop,tx=>tx.query("SELECT (SELECT status FROM warranty_claims WHERE shop_id=$1 AND id=$2) claim_status,(SELECT state FROM electronics_serial_units WHERE shop_id=$1 AND id=$3) old_state,(SELECT state FROM electronics_serial_units WHERE shop_id=$1 AND serial_key=$4) new_state,(SELECT count(*)::int FROM g10_exchange_allocations WHERE shop_id=$1 AND original_invoice_id=$5) allocations",[shop,claimId,oldUnit.id,spareKey,warrantyInvoice]));
+  assert.deepEqual(stateAfterFailure.rows[0],{claim_status:'REPLACEMENT_APPROVED',old_state:'DELIVERED',new_state:'AVAILABLE',allocations:0});
+  const wKey=serialRequestKey(),wPair=await Promise.all([httpPost(ownerBearer,wKey,wBody),httpPost(ownerBearer,wKey,wBody)]);
+  assert.deepEqual(wPair.map(r=>r.statusCode).sort(),[200,201],wPair.map(r=>r.body).join('\n'));
+  const wReceipt=wPair.find(r=>r.statusCode===201).json(),wEvidence=wReceipt.serialEvidence.warrantyReplacement;
+  assert.equal(wEvidence.claimId,claimId);assert.equal(wEvidence.originalWarrantyId,originalTerms.rows[0].id);assert.equal(wEvidence.coveragePolicy,'NEW_SALE_TERMS');
+  assert.equal(wEvidence.replacementWarrantyId,wReceipt.serialEvidence.replacement[0].warrantyId);
+  assert.deepEqual(wReceipt.collectionEventIds,[]);assert.deepEqual(wReceipt.refundEventIds,[]);
+  const finalState=await db.scopedTx(shop,tx=>tx.query("SELECT (SELECT status FROM warranty_claims WHERE shop_id=$1 AND id=$2) claim_status,(SELECT state FROM electronics_serial_units WHERE shop_id=$1 AND id=$3) old_state,(SELECT state FROM electronics_serial_units WHERE shop_id=$1 AND serial_key=$4) new_state,(SELECT count(*)::int FROM warranty_claim_events WHERE shop_id=$1 AND claim_id=$2 AND status='RESOLVED') resolutions",[shop,claimId,oldUnit.id,spareKey]));
+  assert.deepEqual(finalState.rows[0],{claim_status:'RESOLVED',old_state:'RETURN_NONSTOCK',new_state:'DELIVERED',resolutions:1});
+  assert.deepEqual((await db.scopedTx(shop,tx=>tx.query("SELECT * FROM electronics_serial_warranties WHERE shop_id=$1 AND unit_id=$2 AND invoice_line_id=$3",[shop,oldUnit.id,warrantyLine]))).rows,originalTerms.rows);
+  assert.equal((await httpPost(ownerBearer,serialRequestKey(),wBody)).statusCode,409);
+  const wRead=await inject(route+'/exchanges/'+warrantyInvoice+'/receipts/'+wKey,ownerBearer);
+  assert.equal(wRead.statusCode,200,wRead.body);assert.deepEqual(wRead.json().receipt.serialEvidence.warrantyReplacement,wEvidence);
+  check('approved equal-value exact warranty replacement: no physical cash, old nonstock and new delivered serial, explicit new-sale warranty, terminal claim event, immutable original entitlement, duplicate and rollback protection');
   process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED='0';
   }
   await owner.query('UPDATE memberships SET active=false WHERE shop_id=$1 AND user_id=$2',[shop,ownerId]);

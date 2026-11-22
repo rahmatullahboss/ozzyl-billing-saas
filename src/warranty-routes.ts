@@ -187,7 +187,7 @@ export async function registerWarrantyRoutes(app:FastifyInstance):Promise<void>{
       const r=await tx.query(
         serialEnabled?
           `SELECT c.id,c.coverage_id,c.serial_number,c.complaint,c.status,c.created_at,c.updated_at,
-            COALESCE(w.product_name,p.name) AS product_name,
+            COALESCE(w.product_name,p.name) AS product_name,(c.serial_unit_id IS NOT NULL) AS serial_replacement_required,
             i.invoice_no,i.customer_name,i.customer_phone
             ${repairReady?`,(c.serial_unit_id IS NOT NULL AND EXISTS(SELECT 1 FROM g16_shop_authority a WHERE a.shop_id=c.shop_id AND a.mode='ACTIVE')) AS physical_repair_required,
             (SELECT e.service_location_id FROM warranty_claim_events e WHERE e.shop_id=c.shop_id AND e.claim_id=c.id AND e.physical_action='RECEIVE') AS physical_receipt_location_id`:''}
@@ -211,6 +211,7 @@ export async function registerWarrantyRoutes(app:FastifyInstance):Promise<void>{
         productName:row.product_name,customerName:row.customer_name,customerPhone:row.customer_phone,
         serialNumber:row.serial_number,complaint:row.complaint,status:row.status,
         createdAt:iso(row.created_at),updatedAt:iso(row.updated_at),
+        serialReplacementRequired:row.serial_replacement_required===true,
         ...(repairReady?{physicalRepairRequired:row.physical_repair_required===true,physicalReceiptLocationId:row.physical_receipt_location_id??null}:{})
       }))};
     },{readOnly:true});
@@ -447,10 +448,12 @@ export async function registerWarrantyRoutes(app:FastifyInstance):Promise<void>{
         }
         if(body.physicalEvidence)fail(409,'G16_WARRANTY_REPAIR_NOT_ACTIVE','Physical repair evidence is not enabled for this claim');
         const c=await tx.query(
-          'SELECT status FROM warranty_claims WHERE shop_id=$1 AND id=$2 FOR UPDATE',
+          'SELECT status'+(schema?.serial?',serial_unit_id':'')+' FROM warranty_claims WHERE shop_id=$1 AND id=$2 FOR UPDATE',
           [shopId,claimId]);
         if(!c.rowCount)fail(404,'CLAIM_NOT_FOUND','ক্লেইম পাওয়া যায়নি');
         const old=c.rows[0].status as WarrantyClaimStatus;
+        if(c.rows[0].serial_unit_id&&old==='REPLACEMENT_APPROVED'&&body.status==='RESOLVED')
+          fail(409,'WARRANTY_REPLACEMENT_POST_REQUIRED','Exact original serial replacement must be handed over through the governed exchange writer');
         if(!mayTransitionWarrantyClaim(old,body.status))
           fail(409,'INVALID_CLAIM_TRANSITION','ক্লেইমের এই স্ট্যাটাস পরিবর্তন অনুমোদিত নয়');
         await tx.query(
