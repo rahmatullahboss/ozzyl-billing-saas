@@ -41,7 +41,7 @@ const asQuantity=(m:bigint)=>String(m/1000n)+(m%1000n===0n?'':'.'+String(m%1000n
  * operator-entered money. Optional manual refund is never a provider transfer.
  */
 export async function returnPartialTrackedOrder(tx:OrderTx,actor:ShopActor,id:string,body:Input,g10Split?:G10RestrictedCashSplit,principal?:G16Principal,warrantyReturn?:SerialWarrantyReturnAuthorization){
-  if(warrantyReturn&&(actor.role!=='OWNER'||String(body.method)!=='EXCHANGE_CREDIT'||body.items.length!==1||body.items[0].invoiceLineId!==warrantyReturn.invoiceLineId||body.items[0].restockable||!body.items[0].inspected||g10Split))orderFail('SERIAL_WARRANTY_RETURN_AUTHORIZATION_MISMATCH','Exact approved warranty return required',409);
+  if(warrantyReturn&&(actor.role!=='OWNER'||String(body.method)!=='EXCHANGE_CREDIT'||body.items.length!==1||body.items[0].invoiceLineId!==warrantyReturn.invoiceLineId||body.items[0].restockable||!body.items[0].inspected))orderFail('SERIAL_WARRANTY_RETURN_AUTHORIZATION_MISMATCH','Exact approved warranty return required',409);
   await recheckOrderActor(tx,actor,true,true);
   const shop=actor.shopId;
   const invoiceQuery=await tx.query(

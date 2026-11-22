@@ -79,7 +79,11 @@ test('G10 warranty substitute or upgrade requires explicit customer agreement an
  assert.notEqual(g10DraftFingerprint(agreed),g10DraftFingerprint(w));
  assert.equal(check({...agreed,collectedNowMinor:'999'}),'G10_WARRANTY_SUBSTITUTION_FULL_DIFFERENCE_REQUIRED');
  assert.equal(check({...agreed,warrantyReplacement:{claimId:id(9),coveragePolicy:'REMAINING_ORIGINAL_TERMS',customerAgreedSubstituteOrUpgrade:true}},{...q,warrantyCarryoverReady:true}),'G10_WARRANTY_SUBSTITUTION_NEW_TERMS_REQUIRED');
- assert.equal(check(agreed,{...q,manualRefundDueMinor:'1000',additionalCollectionMinor:'0',replacementTotalMinor:'4000'}),'G10_WARRANTY_EQUAL_VALUE_NO_CASH_NONSTOCK_REQUIRED');
+ const lower={...q,manualRefundDueMinor:'1000',additionalCollectionMinor:'0',replacementTotalMinor:'4000'};
+ const lowerDraft={...agreed,collectedNowMinor:'0',collectionMethod:undefined};
+ assert.equal(check(lowerDraft,lower),'G10_SPLIT_REFUND_WRITER_NOT_CERTIFIED');
+ assert.equal(check(lowerDraft,{...lower,downgradeRefundWriterCertified:true}),'G10_OWNER_PHYSICAL_CASH_HANDOVER_REQUIRED');
+ assert.equal(check({...lowerDraft,physicalCashShiftId:id(11),ownerConfirmedPhysicalCashHandover:true,physicalCashRefundReference:'Observed refund'},{...lower,downgradeRefundWriterCertified:true}),null);
  assert.equal(g10AtomicBody(agreed,q).intent.warrantyReplacement?.customerAgreedSubstituteOrUpgrade,true);
 });
 

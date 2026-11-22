@@ -216,9 +216,11 @@ export function createCanonicalExchangeWriterPorts():ExistingExchangeWriterPorts
       }]).totalMinor);
       if(body.intent.warrantyReplacement){
         const agreed=body.intent.warrantyReplacement.customerAgreedSubstituteOrUpgrade===true;
-        if(body.returnRestockable||price(body.recordedManualRefundNowMinor)!==0n||body.physicalCashShiftId||body.ownerConfirmedPhysicalCashHandover||body.physicalCashRefundReference)throw new G10PortError('G10_WARRANTY_EQUAL_VALUE_NO_CASH_NONSTOCK_REQUIRED');
-        if(!agreed&&(replacementTotal!==credit||price(body.collectedNowMinor)!==0n||body.collectionMethod))throw new G10PortError('G10_WARRANTY_EQUAL_VALUE_NO_CASH_NONSTOCK_REQUIRED');
-        if(agreed&&(replacementTotal<credit||price(body.collectedNowMinor)!==replacementTotal-credit))throw new G10PortError('G10_WARRANTY_SUBSTITUTION_FULL_DIFFERENCE_REQUIRED');
+        if(body.returnRestockable)throw new G10PortError('G10_WARRANTY_EQUAL_VALUE_NO_CASH_NONSTOCK_REQUIRED');
+        if(!agreed&&(replacementTotal!==credit||price(body.collectedNowMinor)!==0n||body.collectionMethod||price(body.recordedManualRefundNowMinor)!==0n||body.physicalCashShiftId||body.ownerConfirmedPhysicalCashHandover||body.physicalCashRefundReference))throw new G10PortError('G10_WARRANTY_EQUAL_VALUE_NO_CASH_NONSTOCK_REQUIRED');
+        if(agreed&&replacementTotal>=credit&&price(body.collectedNowMinor)!==replacementTotal-credit)throw new G10PortError('G10_WARRANTY_SUBSTITUTION_FULL_DIFFERENCE_REQUIRED');
+        if(agreed&&replacementTotal<credit&&(price(body.collectedNowMinor)!==0n||body.collectionMethod||price(body.recordedManualRefundNowMinor)!==credit-replacementTotal))throw new G10PortError('G10_WARRANTY_SUBSTITUTION_FULL_DIFFERENCE_REQUIRED');
+        // The common exact credit split, owner physical payout and restricted executor checks below still apply.
       }
       const applied=replacementTotal<credit?replacementTotal:credit;
       const physicalCashDue=credit-applied;
