@@ -21,6 +21,10 @@ const disposeBody=z.strictObject({
   locationId:uuid.optional(),locationRevision:z.string().regex(/^(0|[1-9][0-9]{0,18})$/).optional(),
   reason:z.string().trim().min(8).max(300),evidenceReference:evidence
 });
+const relocateBody=z.strictObject({
+ sourceLocationId:uuid,destinationLocationId:uuid,sourceRevision:z.string().regex(/^(0|[1-9][0-9]{0,18})$/),
+ pieces:z.string().regex(/^[1-9][0-9]{0,9}$/),reason:z.string().trim().min(8).max(300),evidenceReference:evidence
+});
 const operatorBody=z.strictObject({credentialReference:z.string().trim().min(8).max(180)});
 
 const fail=(status:number,code:string):never=>{throw new HttpError(status,code,code);};
@@ -214,13 +218,30 @@ export async function registerPharmacyBatchRoutes(app:FastifyInstance){
            AND NOT EXISTS(SELECT 1 FROM product_bundle_components e WHERE e.shop_id=p.shop_id AND e.product_id=p.id)
            AND NOT EXISTS(SELECT 1 FROM catalog_product_variants e WHERE e.shop_id=p.shop_id AND e.product_id=p.id)`,
          [shopId,batches.rows.slice(0,250).map(b=>b.id)])).rows:[];
+       const relocateReady=locationScoped&&(await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.pharmacy_g16_relocate_held_lot(uuid,uuid,uuid,uuid,bigint,bigint,text,text,uuid,text)') IS NOT NULL AS ready")).rows[0]?.ready===true;
+       const relocateRows=relocateReady&&batches.rows.length?(await tx.query(`SELECT v.batch_id,s.revision::text AS "sourceRevision",d.id AS "locationId",d.name AS "locationName",d.code AS "locationCode"
+        FROM g16_pharmacy_lot_location v JOIN inventory_locations l ON l.shop_id=v.shop_id AND l.id=v.source_location_id
+        JOIN location_stock s ON s.shop_id=v.shop_id AND s.location_id=l.id AND s.product_id=v.product_id
+        JOIN inventory_locations d ON d.shop_id=l.shop_id AND d.branch_id IS NOT DISTINCT FROM l.branch_id AND d.kind='QUARANTINE' AND d.active
+        LEFT JOIN location_stock ds ON ds.shop_id=v.shop_id AND ds.location_id=d.id AND ds.product_id=v.product_id
+        WHERE v.shop_id=$1 AND v.batch_id=ANY($2::uuid[]) AND v.batch_id=ANY($3::uuid[])
+         AND l.active AND l.kind='SALEABLE' AND v.saleable_pieces=0 AND v.quarantined_pieces>0
+         AND COALESCE(ds.reserved_base,0)=0 AND COALESCE(ds.physical_base,0)+v.quarantined_pieces<=1000000000
+         AND EXISTS(SELECT 1 FROM pharmacy_lot_custody_actions a WHERE a.shop_id=v.shop_id AND a.batch_id=v.batch_id AND a.product_id=v.product_id AND a.location_id=l.id AND a.kind IN('RECALL','EXPIRE_HOLD','QUARANTINE') AND a.pieces=v.quarantined_pieces)
+         AND NOT EXISTS(SELECT 1 FROM pharmacy_g16_held_relocations r WHERE r.shop_id=v.shop_id AND r.batch_id=v.batch_id)
+        ORDER BY v.batch_id,d.code,d.id`,[shopId,batches.rows.slice(0,250).map(b=>b.id),holdProof.map(x=>x.batch_id)])).rows:[];
+       const relocateByLot=new Map<string,{sourceRevision:string;destinations:{locationId:string;locationName:string;locationCode:string}[]}>();
+       for(const {batch_id,sourceRevision,...destination} of relocateRows){
+         const entry:{sourceRevision:string;destinations:{locationId:string;locationName:string;locationCode:string}[]}=relocateByLot.get(batch_id)??{sourceRevision,destinations:[]};
+         entry.destinations.push(destination);relocateByLot.set(batch_id,entry);
+       }
        const holdable=new Set(holdProof.map(x=>x.batch_id));
        const holdKinds=(b:typeof batches.rows[number]):string[]=>{
          if(!holdable.has(b.id))return [];
          return [...(!b.recalled?['RECALL']:[]),...(BigInt(b.saleable_pieces)>0n?['QUARANTINE',...(b.days_to_expiry<=0?['EXPIRE_HOLD']:[])]:[])];
        };
       return {products:products.rows.slice(0,100).map(p=>{const available=transferSchema?(totalsByProduct.get(p.id)?.ready??'0'):p.provenanced_saleable_base;return {...p,provenanced_saleable_base:available,...(transferSchema?{in_transit_base:totalsByProduct.get(p.id)?.in_transit??'0'}:{}),low_stock:p.low_stock_enabled===true&&BigInt(available)<=BigInt(p.min_stock_pieces)};}),locationScoped,batches:batches.rows.slice(0,250).map(b=>({
-        ...b,location_hold_required:locationScoped,location_hold_ready:locationScoped&&holdKinds(b).length>0,...(locationScoped?{location_hold_kinds:holdKinds(b)}:{}),location_disposal_required:locationScoped,location_disposal_ready:locationScoped&&disposalByLot.has(b.id),
+        ...b,location_relocation:relocateByLot.get(b.id)??null,location_hold_required:locationScoped,location_hold_ready:locationScoped&&holdKinds(b).length>0,...(locationScoped?{location_hold_kinds:holdKinds(b)}:{}),location_disposal_required:locationScoped,location_disposal_ready:locationScoped&&disposalByLot.has(b.id),
          current_locations:locationScoped?(disposalByLot.has(b.id)?[disposalByLot.get(b.id)]:[]):null,original_grn_cost:costs.get(b.id)??null,near_expiry:b.days_to_expiry>0&&b.days_to_expiry<=30&&BigInt(b.saleable_pieces)+BigInt(b.quarantined_pieces)>0n,...(locationScoped?{source_location_id:byBatch.get(b.id)?.source_location_id??null,
           location_name:byBatch.get(b.id)?.location_name??null,location_proven:byBatch.get(b.id)?.location_proven===true,transit_phase:byBatch.get(b.id)?.transit_phase??null,original_grn_location_id:byBatch.get(b.id)?.location_proven===true?byBatch.get(b.id)?.original_grn_location_id??null:null,original_grn_location:byBatch.get(b.id)?.location_proven===true?originalById.get(byBatch.get(b.id)?.original_grn_location_id)??null:null}:{}),
       })),holdReady:locationScoped?capabilities.locatedHold:capabilities.hold,legacyDisposalReady:!locationScoped&&capabilities.legacyDisposal,
@@ -407,7 +428,13 @@ export async function registerPharmacyBatchRoutes(app:FastifyInstance){
         'actor_user_id,recorded_at FROM pharmacy_lot_custody_actions '+
         'WHERE shop_id=$1 AND batch_id=$2 ORDER BY recorded_at DESC,id DESC LIMIT 100',
         [shopId,batchId]);
-      return {batchId,actions:r.rows};
+      const relocationSchema=(await tx.query<{ready:boolean}>("SELECT to_regclass('public.pharmacy_g16_held_relocations') IS NOT NULL AS ready")).rows[0]?.ready;
+      const relocations=relocationSchema?(await tx.query(`SELECT r.id,r.pieces::text,r.recorded_at,r.reason,r.evidence_reference,
+        r.source_location_id,r.destination_location_id,s.name AS source_name,d.name AS destination_name
+        FROM pharmacy_g16_held_relocations r JOIN inventory_locations s ON s.shop_id=r.shop_id AND s.id=r.source_location_id
+        JOIN inventory_locations d ON d.shop_id=r.shop_id AND d.id=r.destination_location_id
+        WHERE r.shop_id=$1 AND r.batch_id=$2`,[shopId,batchId])).rows:[];
+      return {batchId,actions:r.rows,relocations};
     },{readOnly:true,isolation:'REPEATABLE READ'});
   });
 
@@ -434,6 +461,26 @@ export async function registerPharmacyBatchRoutes(app:FastifyInstance){
         [shopId,batchId,body.kind,body.reason,body.evidenceReference,actor.id]);
       const response={actionId:r.rows[0].id,batchId,kind:body.kind,
         physicalStockChanged:false,pharmacySellingEnabled:false,...(active?{locationId:body.locationId,physicalRelocation:false}:{})};
+      await finishMutation(tx,shopId,action,key,response);
+      return {replayed:false,response};
+    }).catch(custodyDbError);
+    return reply.code(result.replayed?200:201).send(result.response);
+  });
+
+  app.post('/api/shops/:shopId/pharmacy/lots/:batchId/relocate-held',async(request,reply)=>{
+    const {shopId,batchId}=batchParams.parse(request.params);
+    const actor=await authorize(request,shopId);
+    const body=relocateBody.parse(request.body),key=mutationKey(request);
+    const action='PHARMACY_HELD_RELOCATION_'+batchId;
+    const result=await scopedTx(shopId,async tx=>{
+      await assertOwnerTx(tx,shopId,actor.id);
+      await requireCustodyFunction(tx,'pharmacy_g16_relocate_held_lot','(uuid,uuid,uuid,uuid,bigint,bigint,text,text,uuid,text)');
+      const existing=await claimMutation(tx,shopId,action,key,{batchId,...body});
+      if(existing)return {replayed:true,response:existing};
+      const token=request.cookies[cookieName];if(!token)fail(401,'NOT_AUTHENTICATED');
+      const r=await tx.query<{id:string}>('SELECT pharmacy_g16_relocate_held_lot($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) AS id',
+        [shopId,batchId,body.sourceLocationId,body.destinationLocationId,body.sourceRevision,body.pieces,body.reason,body.evidenceReference,actor.id,sessionTokenHash(token!)]);
+      const response={relocationId:r.rows[0].id,batchId,sourceLocationId:body.sourceLocationId,destinationLocationId:body.destinationLocationId,pieces:body.pieces,physicalRelocation:true,globalStockChanged:false,pharmacySellingEnabled:false};
       await finishMutation(tx,shopId,action,key,response);
       return {replayed:false,response};
     }).catch(custodyDbError);

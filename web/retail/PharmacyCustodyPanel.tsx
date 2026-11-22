@@ -10,6 +10,7 @@ type Lot={id:string;product_id:string;batch_number:string;expires_on:string;
   source_location_id?:string|null;location_name?:string|null;location_proven?:boolean;transit_phase?:'FORWARD'|'REVERSE'|null;days_to_expiry?:number;near_expiry?:boolean;
   original_grn_location?:{locationId:string;locationName:string;locationCode:string}|null;
   current_locations?:{locationId:string;locationName:string;locationCode:string;physicalBase:string;reservedBase?:string|null;revision:string;active:boolean}[]|null;
+  location_relocation?:{sourceRevision:string;destinations:{locationId:string;locationName:string;locationCode:string}[]}|null;
   location_hold_required?:boolean;location_hold_ready?:boolean;location_hold_kinds?:('RECALL'|'QUARANTINE'|'EXPIRE_HOLD')[];location_disposal_required?:boolean;location_disposal_ready?:boolean;
   in_transit_base?:string|null;original_grn_cost?:{manufacturer:string|null;originalBase:string;originalCostMinor:string;originalMovementId:string}|null};
 type TraceEvent={id:string;kind:string;pieces:string;recorded_at:string;stock_movement_id:string;invoice_id:string|null;movement_location_id:string|null};
@@ -18,6 +19,7 @@ type Operator={id:string;name:string;role:'OWNER'|'CASHIER';operator_approved:bo
 type Verification={id:string;operator_user_id:string;status:string;
   credential_reference:string;authority_reference:string|null;dispensing_approved:boolean};
 type Action={id:string;kind:string;pieces:string;reason:string;recorded_at:string};
+type RelocationTrace={id:string;pieces:string;recorded_at:string;reason:string;evidence_reference:string;source_name:string;destination_name:string};
 type SupplierLotReturn={supplier_return_id:string;purchase_receipt_line_id:string;
   batch_id:string;returned_pieces:string;credit_minor:string;ap_offset_minor:string;
   receivable_minor:string;refund_recorded_minor:string};
@@ -32,7 +34,7 @@ async function api<T>(url:string,method='GET',payload?:unknown,key?:string):Prom
   const data=await response.json().catch(()=>({code:'UNREADABLE_RESPONSE'}));
   if(!response.ok){
     const code=String(data.code||'PHARMACY_REQUEST_FAILED');
-    throw new Error(response.status===503?'Pharmacy custody migration approval pending':code);
+    throw Object.assign(new Error(response.status===503?'Pharmacy custody migration approval pending':code),{status:response.status});
   }
   return data as T;
 }
@@ -50,13 +52,16 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
   const [operators,setOperators]=useState<Operator[]>([]);
   const [verifications,setVerifications]=useState<Verification[]>([]);
   const [supplierReturns,setSupplierReturns]=useState<SupplierLotReturn[]>([]);
-  const [actions,setActions]=useState<Action[]>([]);
+  const [actions,setActions]=useState<Action[]>([]),[relocations,setRelocations]=useState<RelocationTrace[]>([]);
   const [truncated,setTruncated]=useState(false),[trace,setTrace]=useState<TraceEvent[]>([]),[traceError,setTraceError]=useState(''),[traceOffset,setTraceOffset]=useState(0),[traceNext,setTraceNext]=useState<number|null>(null);
   const [transferTrace,setTransferTrace]=useState<TransferTrace[]>([]),[transferOffset,setTransferOffset]=useState(0),[transferNext,setTransferNext]=useState<number|null>(null);
   const [batchId,setBatchId]=useState(''),[kind,setKind]=useState<'RECALL'|'QUARANTINE'|'EXPIRE_HOLD'>('RECALL');
   const [reason,setReason]=useState(''),[evidenceReference,setEvidenceReference]=useState('');
   const [disposePieces,setDisposePieces]=useState(''),[operatorId,setOperatorId]=useState('');
   const [disposalLocation,setDisposalLocation]=useState('');
+  const [relocationDestination,setRelocationDestination]=useState(''),[relocationReason,setRelocationReason]=useState(''),[relocationEvidence,setRelocationEvidence]=useState(''),[relocationConfirmed,setRelocationConfirmed]=useState(false);
+  const [relocationRetry,setRelocationRetry]=useState(false);
+  const relocationAttempt=useRef<{lotId:string;key:string;body:{sourceLocationId:string;destinationLocationId:string;sourceRevision:string;pieces:string;reason:string;evidenceReference:string}}|null>(null);
   const [credentialReference,setCredentialReference]=useState('');
   const [busy,setBusy]=useState(false),[loading,setLoading]=useState(true);
   const [error,setError]=useState(''),[notice,setNotice]=useState('');
@@ -88,10 +93,10 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
     return ()=>{active=false;};
   },[refresh]);
   useEffect(()=>{
-    let active=true;setActions([]);
+    let active=true;setActions([]);setRelocations([]);
     if(!batchId||!custodyReady)return;
-    void api<{actions:Action[]}>(root+'/lots/'+encodeURIComponent(batchId)+'/actions')
-      .then(data=>{if(active)setActions(data.actions);})
+    void api<{actions:Action[];relocations?:RelocationTrace[]}>(root+'/lots/'+encodeURIComponent(batchId)+'/actions')
+      .then(data=>{if(active){setActions(data.actions);setRelocations(data.relocations??[]);}})
       .catch(()=>{if(active)setActions([]);});
     return ()=>{active=false;};
   },[root,batchId,custodyReady]);
@@ -108,7 +113,7 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
   const allowedHold=chosen?.location_hold_required?chosen.location_hold_kinds??[]:['RECALL','QUARANTINE','EXPIRE_HOLD'];
   const holdKindAllowed=allowedHold.includes(kind);
   async function sendMutation(path:string,body:object,success:string){
-    if(submitting.current)return;
+    if(submitting.current||relocationRetry)return;
     submitting.current=true;setBusy(true);setError('');setNotice('');
     const signature=path+JSON.stringify(body);
     try{
@@ -117,8 +122,8 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
       await api(root+path,'POST',body,pending.current.key);
       pending.current=null;setNotice(success);await refresh();
       if(batchId){
-        const r=await api<{actions:Action[]}>(root+'/lots/'+encodeURIComponent(batchId)+'/actions');
-        setActions(r.actions);
+        const r=await api<{actions:Action[];relocations?:RelocationTrace[]}>(root+'/lots/'+encodeURIComponent(batchId)+'/actions');
+        setActions(r.actions);setRelocations(r.relocations??[]);
       }
     }catch(e){setError((e as Error).message);}
     finally{submitting.current=false;setBusy(false);}
@@ -128,6 +133,24 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
     void sendMutation('/lots/'+encodeURIComponent(chosen.id)+'/hold',
       {kind,reason:reason.trim(),evidenceReference:evidenceReference.trim(),...(chosen.location_hold_required?{locationId:chosen.source_location_id}:{})},
       'Lot restriction recorded; this does not create a sale or change physical stock.');
+  }
+  async function relocate(event:React.FormEvent){
+    event.preventDefault();if(submitting.current||!chosen||!custodyReady)return;
+    if(!relocationAttempt.current){
+      if(!chosen.source_location_id||!chosen.location_relocation||!relocationConfirmed||!chosen.location_relocation.destinations.some(d=>d.locationId===relocationDestination)||relocationReason.trim().length<8||relocationEvidence.trim().length<8)return;
+      relocationAttempt.current={lotId:chosen.id,key:makeKey(),body:{sourceLocationId:chosen.source_location_id,destinationLocationId:relocationDestination,sourceRevision:chosen.location_relocation.sourceRevision,pieces:chosen.quarantined_pieces,reason:relocationReason.trim(),evidenceReference:relocationEvidence.trim()}};
+    }
+    const a=relocationAttempt.current;submitting.current=true;setBusy(true);setRelocationRetry(true);setError('');setNotice('');
+    try{
+      const r=await api<{relocationId:string;batchId:string;sourceLocationId:string;destinationLocationId:string;pieces:string;physicalRelocation:boolean;globalStockChanged:boolean;pharmacySellingEnabled:boolean}>(root+'/lots/'+encodeURIComponent(a.lotId)+'/relocate-held','POST',a.body,a.key);
+      if(!r.relocationId||r.batchId!==a.lotId||r.sourceLocationId!==a.body.sourceLocationId||r.destinationLocationId!==a.body.destinationLocationId||r.pieces!==a.body.pieces||r.physicalRelocation!==true||r.globalStockChanged!==false||r.pharmacySellingEnabled!==false)throw Error('Relocation receipt not verified; retry the same request.');
+      relocationAttempt.current=null;setRelocationRetry(false);setRelocationConfirmed(false);setRelocationReason('');setRelocationEvidence('');setRelocationDestination('');
+      setNotice('Quarantine relocation recorded / কোয়ারেন্টাইন স্থানান্তর নথিভুক্ত। Total stock unchanged.');
+      await refresh();
+      const history=await api<{actions:Action[];relocations?:RelocationTrace[]}>(root+'/lots/'+encodeURIComponent(a.lotId)+'/actions');
+      setActions(history.actions);setRelocations(history.relocations??[]);
+    }catch(e){setError((e as Error).message);const status=(e as {status?:number}).status;if(status&&status>=400&&status<500&&status!==408&&status!==429){relocationAttempt.current=null;setRelocationRetry(false);setRelocationConfirmed(false);await refresh().catch(()=>{});}}
+    finally{submitting.current=false;setBusy(false);}
   }
   function dispose(event:React.FormEvent){
     event.preventDefault();if(!chosen||!custodyReady)return;
@@ -169,7 +192,7 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
     </div>
     <h4>Original supplier lots</h4>
     <label>Select batch
-      <select value={batchId} onChange={e=>{setBatchId(e.target.value);pending.current=null;}}>
+      <select value={batchId} disabled={busy||relocationRetry} onChange={e=>{setBatchId(e.target.value);pending.current=null;setRelocationConfirmed(false);setRelocationDestination('');}}>
         <option value="">Select original lot</option>
         {lots.map(l=><option key={l.id} value={l.id}>
           {l.batch_number} · {l.expires_on} · {l.custody_status}{l.near_expiry?' · Near expiry':''}
@@ -207,7 +230,20 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
          {!holdReady&&<small>Location-based hold is not enabled on this schema.</small>}
          {holdReady&&chosen?.location_hold_required&&!chosen.location_hold_ready&&<small>This lot has no currently available restriction action. Check its custody status and physical location.</small>}
       </form>
-      <form onSubmit={dispose}>
+      {(chosen?.location_relocation||relocationRetry)&&<form onSubmit={relocate}>
+         <h4>Move held lot to quarantine / কোয়ারেন্টাইন স্থানান্তর</h4>
+         <p>Move the entire held lot to a verified quarantine shelf in this branch. This records physical segregation, not release for sale.</p>
+         <p>{chosen?.location_name} · {chosen?.quarantined_pieces} pcs</p>
+         <label>Destination quarantine<select required value={relocationDestination} disabled={busy||relocationRetry} onChange={e=>{setRelocationDestination(e.target.value);setRelocationConfirmed(false);}}>
+          <option value="">Select quarantine shelf</option>
+          {chosen?.location_relocation?.destinations.map(d=><option key={d.locationId} value={d.locationId}>{d.locationName} ({d.locationCode})</option>)}
+         </select></label>
+         <label>Relocation reason<textarea required minLength={8} maxLength={300} value={relocationReason} disabled={busy||relocationRetry} onChange={e=>setRelocationReason(e.target.value)}/></label>
+         <label>Physical relocation evidence<input required minLength={8} maxLength={200} value={relocationEvidence} disabled={busy||relocationRetry} onChange={e=>setRelocationEvidence(e.target.value)}/></label>
+         <label><input type="checkbox" required checked={relocationConfirmed} disabled={busy||relocationRetry} onChange={e=>setRelocationConfirmed(e.target.checked)}/> I confirm the whole lot has been physically segregated.</label>
+         <button disabled={busy||!custodyReady||(!relocationRetry&&(!relocationDestination||!relocationConfirmed||relocationReason.trim().length<8||relocationEvidence.trim().length<8))}>{relocationRetry?'Retry same relocation':'Record quarantine relocation'}</button>
+       </form>}
+       <form onSubmit={dispose}>
         <h4>Controlled physical disposal</h4>
         <p>Only verified operators may dispose held, recalled or expired stock;
           disposal reduces the existing physical stock once.</p>
@@ -254,6 +290,8 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
       {' · Transfer '+e.transfer_id}{e.inspection_evidence?' · Inspection: '+e.inspection_evidence:''}</li>)}</ul>
     {transferOffset>0&&<button type="button" onClick={()=>setTransferOffset(n=>Math.max(0,n-50))}>Previous transfer page</button>}
     {transferNext!==null&&<button type="button" onClick={()=>setTransferOffset(transferNext)}>Next transfer page</button>}
+    <h4>Physical quarantine relocation history</h4>
+    <ul>{relocations.map(r=><li key={r.id}>{r.source_name} → {r.destination_name} · {r.pieces} pcs · {new Date(r.recorded_at).toLocaleString()} · {r.reason} · {r.evidence_reference}</li>)}</ul>
     <h4>Selected lot audit</h4>
     <ul>{actions.map(a=><li key={a.id}>
       {a.kind} · {a.pieces} pieces · {new Date(a.recorded_at).toLocaleString()} · {a.reason}

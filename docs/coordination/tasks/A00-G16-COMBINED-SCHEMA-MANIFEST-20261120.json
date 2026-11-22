@@ -3,7 +3,7 @@
   "baseMain": "bf792fff7ca4bcc079bc652b1770ef7f2d347340",
   "status": "QA_ONLY_NOT_ADMITTED",
   "baselineLedgerEntries": 87,
-  "scope": "QA-only 103 candidates; exact located hold and moved/damaged pharmacy supplier returns composed on original authority; no production admission",
+  "scope": "QA-only 104 candidates; original held pharmacy whole-lot physical relocation with matched location events; no production admission",
   "g10": {
     "status": "HOLD",
     "reason": "Original 103 embeds BEGIN/COMMIT; pinned atomic derivative and 102 passed separate populated 73-schema staging/rollback and ACTIVE denial QA. Not included in this ordered manifest or admitted; actual ACTIVE posting and independent certification pending.",
@@ -627,6 +627,12 @@
       "order": 103,
       "path": "sql/candidates/a00_pharmacy_hold_damaged_supplier_compat_UNNUMBERED.sql",
       "sha256": "be14f030e1ea1ae0236210b3e222a55a956853424f6e7f80793fcb0936a5b534",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 104,
+      "path": "sql/candidates/a00_pharmacy_held_lot_relocation_UNNUMBERED.sql",
+      "sha256": "eced8754a5e0fc93427bd260178664d5033ff1b01e4257b6e7bcc4a6988ba363",
       "admission": "NOT_ADMITTED"
     }
   ]

@@ -118,5 +118,34 @@ try{
   const acl=(await admin.query("SELECT has_column_privilege('ozzyl_app','public.pharmacy_batches','recalled','UPDATE') app_recall_write, has_table_privilege('ozzyl_app','public.pharmacy_lot_custody_actions','INSERT,UPDATE,DELETE') app_actions_write, has_function_privilege('ozzyl_g16_executor','public.pharmacy_g16_hold_lot(uuid,uuid,uuid,text,text,text,uuid,text)','EXECUTE') executor_hold, has_function_privilege('ozzyl_app','public.g16_pharmacy_hold_complete()','EXECUTE') app_verify")).rows[0];
   assert.deepEqual(acl,{app_recall_write:false,app_actions_write:false,executor_hold:false,app_verify:false});
   console.log('PHARMACY_LOCATED_HOLD_PG18_PASS exact original batch restriction, cashier/wrong location/future expiry denial, idempotency, recall, no physical or COGS change, unrelated sale safe, restricted ACL');
+  if(process.env.A00_PHARMACY_HELD_RELOCATION_QA==='YES'){
+   const quarantine=randomUUID(),otherBranch=randomUUID(),otherQ=randomUUID();
+   await scope(async tx=>{
+    await tx.query("INSERT INTO branches(shop_id,id,code,name,created_by) VALUES($1,$2,'OTHER','Other branch',$3)",[shop,otherBranch,owner]);
+    await tx.query("INSERT INTO inventory_locations(shop_id,id,branch_id,code,name,kind,created_by) VALUES($1,$2,$3,'QUAR','QA quarantine','QUARANTINE',$4),($1,$5,$6,'OTHERQ','Other quarantine','QUARANTINE',$4)",[shop,quarantine,branch,owner,otherQ,otherBranch]);
+   });
+   const selected=(await read()).batches.find((v:any)=>v.id===b.id);assert.ok(selected.location_relocation);
+   assert.deepEqual(selected.location_relocation.destinations.map((x:any)=>x.locationId),[quarantine]);
+   const command={sourceLocationId:loc,destinationLocationId:quarantine,sourceRevision:selected.location_relocation.sourceRevision,pieces:'4',reason:'Synthetic physically segregated held medicine',evidenceReference:'Synthetic witnessed shelf relocation'};
+   const path='/pharmacy/lots/'+b.id+'/relocate-held',baseline=await facts();
+   const deniedMove=await app.inject({method:'POST',url:'/api/shops/'+shop+path,headers:{cookie:'ozzyl_session='+cashierToken,'x-ozzyl-client':'1','idempotency-key':randomUUID()},payload:command});assert.equal(deniedMove.statusCode,403);
+   for(const bad of [{...command,pieces:'3'},{...command,destinationLocationId:otherQ},{...command,sourceRevision:String(BigInt(command.sourceRevision)+1n)}]){
+    const response=await send('POST',path,bad);assert.equal(response.statusCode,409,response.body);assert.deepEqual(await facts(),baseline);
+   }
+   const key=randomUUID(),pair=await Promise.all([send('POST',path,command,key),send('POST',path,command,key)]);
+   assert.ok(pair.every(r=>r.statusCode===200||r.statusCode===201),pair.map(r=>r.body).join(' '));
+   assert.equal(pair[0].json().relocationId,pair[1].json().relocationId);assert.equal(pair[0].json().globalStockChanged,false);
+   assert.deepEqual(await facts(),{...baseline,local:'0',locations:baseline.locations+2});
+   const moved=(await read()).batches.find((v:any)=>v.id===b.id);
+   assert.equal(moved.source_location_id,quarantine);assert.equal(moved.location_proven,true);assert.equal(moved.recalled,true);assert.equal(moved.quarantined_pieces,'4');assert.equal(moved.location_relocation,null);
+   assert.equal((await send('POST',path,command)).statusCode,409);
+   assert.equal((await send('POST','/bills',bill('1'))).statusCode,409);
+   assert.equal(moved.location_disposal_ready,true);
+   const history=await send('GET','/pharmacy/lots/'+b.id+'/actions');assert.equal(history.statusCode,200,history.body);assert.equal(history.json().relocations.length,1);assert.equal(history.json().relocations[0].id,pair[0].json().relocationId);assert.equal(history.json().relocations[0].destination_location_id,quarantine);
+   const dispose=await send('POST','/pharmacy/lots/'+b.id+'/dispose',{locationId:quarantine,locationRevision:moved.current_locations[0].revision,pieces:'1',reason:'Synthetic witnessed disposal after relocation',evidenceReference:'Synthetic disposal reference'});
+   assert.equal(dispose.statusCode,201,dispose.body);
+   const afterDispose=(await read()).batches.find((v:any)=>v.id===b.id);assert.equal(afterDispose.quarantined_pieces,'3');assert.equal(afterDispose.source_location_id,quarantine);assert.equal(afterDispose.location_proven,true);
+   console.log('PHARMACY_HELD_RELOCATION_PG18_PASS exact one-branch whole held lot, no global stock or money change, immutable replay, original disposal after move');
+  }
  }
 }finally{await app?.close();await admin.end();const {endG16Pool}=await import('../src/branch/g16-db.js');await endG16Pool();}
