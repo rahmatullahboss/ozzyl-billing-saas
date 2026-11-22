@@ -22,7 +22,7 @@ try{
    assert.deepEqual(proof,{installed:true,rls:true,dml:false});
  }else await db.query(await readFile(new URL('../sql/candidates/g16_original_return_payment_allocation_UNNUMBERED.sql',import.meta.url),'utf8'));
  const payoutGuard=process.env.AGENT_C_PAYOUT_GUARD_QA==='YES';
- if(payoutGuard)await db.query(await readFile(new URL('../sql/candidates/agent_c_g16_cash_refund_session_branch_UNNUMBERED.sql',import.meta.url),'utf8'));
+ if(payoutGuard&&!(await db.query("SELECT to_regprocedure('public.g16_assert_cash_refund_principal(uuid,uuid,text,uuid,uuid)') IS NOT NULL AS ready")).rows[0].ready)await db.query(await readFile(new URL('../sql/candidates/agent_c_g16_cash_refund_session_branch_UNNUMBERED.sql',import.meta.url),'utf8'));
  const tx=await db.connect();
  try{
  await tx.query('BEGIN');await tx.query("SELECT set_config('app.shop_id',$1,true)",[shop]);

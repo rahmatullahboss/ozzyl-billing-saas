@@ -5,9 +5,10 @@ import {readFile} from 'node:fs/promises';
 import pg from 'pg';
 for(const key of ['DATABASE_URL','DATABASE_OWNER_URL','G16_DATABASE_URL','CASH_REFUND_DATABASE_URL','PGHOST','PGPORT','PGDATABASE','GITHUB_ACTIONS'])
   if(process.env[key])throw Error('EXISTING_TARGET_DENIED '+key);
-if(process.env.NODE_ENV==='production'||process.env.AGENT_D_CROSS_BRANCH_QA!=='YES'||process.env.G16_QA_PORT!=='55974')
+const combined=process.env.A00_FINAL_COMBINED_QA==='YES';
+if(process.env.NODE_ENV==='production'||process.env.AGENT_D_CROSS_BRANCH_QA!=='YES'||(combined?!/^55\d{3}$/.test(process.env.G16_QA_PORT??''):process.env.G16_QA_PORT!=='55974'))
   throw Error('DISPOSABLE_QA_REQUIRED');
-const target='127.0.0.1:55974/g16qa';
+const target='127.0.0.1:'+process.env.G16_QA_PORT+'/g16qa';
 Object.assign(process.env,{NODE_ENV:'test',DATABASE_URL:'postgres://ozzyl_app@'+target,
   DATABASE_OWNER_URL:'postgres://postgres@'+target,G16_DATABASE_URL:'postgres://g16_writer@'+target,
   CASH_REFUND_DATABASE_URL:'postgres://g16_fin_refund_qa@'+target,DATABASE_APP_PASSWORD:'qa',OZZYL_G16_RUNTIME_ENABLED:'true'});
@@ -22,7 +23,7 @@ async function seed(fn:(tx:pg.PoolClient)=>Promise<void>){
 }
 try{
   const proof=(await db.query("SELECT current_database() db,current_setting('server_version_num')::int v,(SELECT count(*)::int FROM schema_migrations) ledger,to_regprocedure('public.g16_cross_branch_order_admitted()') marker")).rows[0];
-  assert.equal(proof.db,'g16qa');assert.equal(Math.floor(proof.v/10000),18);assert.equal(proof.ledger,87);assert.equal(proof.marker,null);
+  assert.equal(proof.db,'g16qa');assert.equal(Math.floor(proof.v/10000),18);assert.equal(proof.ledger,87);if(combined)assert.ok(proof.marker);else assert.equal(proof.marker,null);
   const functions=['g16_apply_original_tracked_order_line(uuid,uuid,uuid,uuid,uuid,text,text,bigint,text,uuid,text)','g16_restore_original_multilocation_return(uuid,uuid,uuid,uuid,text,bigint,uuid,jsonb)','g16_release_original_paid_unhanded_return(uuid,uuid,uuid,uuid,text,bigint,uuid)'];
   const metadata=async()=> (await db.query(`SELECT p.oid::regprocedure::text signature,pg_get_userbyid(p.proowner) owner,proacl,prosecdef,proconfig FROM pg_proc p
     WHERE p.oid=ANY(ARRAY(SELECT to_regprocedure(x)::oid FROM unnest($1::text[]) x)) ORDER BY signature`,[functions])).rows;
@@ -58,9 +59,11 @@ try{
     handoverMethod:'PICKUP_LATER',expectedDeliveryOn:today,initialPayments:[] as object[]};
   const balances=async()=> (await db.query("SELECT location_id,physical_base::int physical,reserved_base::int reserved FROM location_stock WHERE shop_id=$1 AND product_id=$2 ORDER BY location_id",[shop,sku])).rows;
   const initial=await balances();
-  const before=await send('/orders',draft);assert.equal(before.statusCode,409,before.body);
-  assert.deepEqual(await balances(),initial);
-  await db.query(await readFile(new URL('../sql/candidates/agent_d_g16_cross_branch_order_UNNUMBERED.sql',import.meta.url),'utf8'));
+  if(!combined){
+    const before=await send('/orders',draft);assert.equal(before.statusCode,409,before.body);
+    assert.deepEqual(await balances(),initial);
+    await db.query(await readFile(new URL('../sql/candidates/agent_d_g16_cross_branch_order_UNNUMBERED.sql',import.meta.url),'utf8'));
+  }
   assert.deepEqual(await metadata(),original,'Original writer owner, ACL, search path and security definer unchanged');
   const locations=ok(await send('/inventory-locations'));
   assert.equal(locations.crossBranchOrderReady,true);
