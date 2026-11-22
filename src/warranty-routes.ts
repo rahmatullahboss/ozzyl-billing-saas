@@ -380,6 +380,23 @@ export async function registerWarrantyRoutes(app:FastifyInstance):Promise<void>{
     })
   );
 
+  // Recover a lost opening response by original actor and immutable event, never generic cache.
+  app.get('/api/shops/:shopId/warranty/claim-opening-receipt',(request,reply)=>guarded(reply,async()=>{
+    const {shopId}=shopParams.parse(request.params),actor=await ownerFromRequest(request,shopId);
+    reply.header('cache-control','private, no-store');
+    const key=claimKey.parse(request.headers['idempotency-key']);
+    return scopedTx(shopId,async tx=>{
+      const ready=(await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_open_exact_warranty_claim(uuid,uuid,uuid,text,text,uuid,text)') IS NOT NULL AS ready")).rows[0]?.ready;
+      if(!ready)return {committed:false};
+      const r=await tx.query(`SELECT c.id,e.id AS "eventId",c.serial_unit_id AS "serialUnitId",
+        c.status AS "currentStatus",e.recorded_at AS "recordedAt"
+        FROM warranty_claim_events e JOIN warranty_claims c ON c.shop_id=e.shop_id AND c.id=e.claim_id
+        WHERE e.shop_id=$1 AND e.command_key=$2 AND e.status='OPEN' AND e.actor_user_id=$3
+        AND c.created_by=$3 AND c.serial_unit_id IS NOT NULL`,[shopId,key,actor.id]);
+      return r.rows.length===1?{committed:true,...r.rows[0]}:{committed:false};
+    },{readOnly:true});
+  }));
+
   app.get('/api/shops/:shopId/warranty/claims/:claimId/receipt',(request,reply)=>guarded(reply,async()=>{
     const {shopId,claimId}=claimParams.parse(request.params),actor=await ownerFromRequest(request,shopId);
     reply.header('cache-control','private, no-store');

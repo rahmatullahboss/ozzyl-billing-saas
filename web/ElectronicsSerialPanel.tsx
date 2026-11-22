@@ -17,7 +17,7 @@ const blank=(p:ElectronicsProfile)=>({
  serialTrackingEnabled:p.serialTrackingEnabled,brandWarrantyMonths:p.brandWarrantyMonths,
  shopWarrantyMonths:p.shopWarrantyMonths,brandTerms:p.brandTerms,shopTerms:p.shopTerms
 });
-export function ElectronicsSerialPanel({shopId}:{shopId:string}){
+export function ElectronicsSerialPanel({shopId,postClaimOpening}:{shopId:string;postClaimOpening:(path:'serial-claims',body:object)=>Promise<void>}){
  const {language}=useLanguage(),bn=language==='bn';
  const [section,setSection]=useState<'inventory'|'products'>('inventory');
  const [products,setProducts]=useState<ElectronicsProfile[]>([]);
@@ -30,7 +30,7 @@ export function ElectronicsSerialPanel({shopId}:{shopId:string}){
  const [edit,setEdit]=useState<ReturnType<typeof blank>|null>(null);
  const [claimUnit,setClaimUnit]=useState<ElectronicsSerialRow|null>(null);
  const [complaint,setComplaint]=useState('');
- const claimAttempt=useRef<{shop:string;body:string;key:string}|null>(null);
+
  const api=useCallback(async<T,>(path:string,method='GET',payload?:unknown,key?:string):Promise<T>=>{
    const r=await fetch('/api/shops/'+encodeURIComponent(shopId)+'/warranty/'+path,{
      method,credentials:'same-origin',
@@ -75,9 +75,8 @@ export function ElectronicsSerialPanel({shopId}:{shopId:string}){
    e.preventDefault();
    if(!claimUnit||complaint.trim().length<5)return;
    await run(async()=>{
-     const body={serialUnitId:claimUnit.id,complaint:complaint.trim()},encoded=JSON.stringify(body);
-     if(claimAttempt.current?.shop!==shopId||claimAttempt.current.body!==encoded)claimAttempt.current={shop:shopId,body:encoded,key:crypto.randomUUID()};
-     await api('serial-claims','POST',body,claimAttempt.current.key);claimAttempt.current=null;
+     const body={serialUnitId:claimUnit.id,complaint:complaint.trim()};
+     await postClaimOpening('serial-claims',body);
      const id=claimUnit.id;
      setClaimUnit(null);setComplaint('');
      setHistory(await api<History>('serials/'+id+'/history'));
