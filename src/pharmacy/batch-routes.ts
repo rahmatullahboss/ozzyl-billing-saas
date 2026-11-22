@@ -145,9 +145,26 @@ export async function registerPharmacyBatchRoutes(app:FastifyInstance){
          WHERE shop_id=$1 AND ($2::uuid IS NULL OR product_id=$2)
          ORDER BY product_id,expires_on,id LIMIT 251`,
         [shopId,query.productId??null]);
+      // Original GRN location is immutable evidence, not an inferred current
+      // location after a future transfer. Older deployments remain shop-only.
+      const locationView=await tx.query<{ready:boolean}>(`SELECT
+        to_regclass('public.pharmacy_original_grn_locations') IS NOT NULL AS ready`);
+      const locations=new Map<string,{locationId:string;locationName:string;locationCode:string}>();
+      if(locationView.rows[0]?.ready){
+        const rows=await tx.query(`SELECT v.batch_id,v.location_id,l.name,l.code
+          FROM pharmacy_original_grn_locations v JOIN inventory_locations l
+            ON l.shop_id=v.shop_id AND l.id=v.location_id
+          WHERE v.shop_id=$1 AND v.batch_id=ANY($2::uuid[])`,
+          [shopId,batches.rows.slice(0,250).map(b=>b.id)]);
+        for(const v of rows.rows){
+          if(locations.has(v.batch_id))fail(409,'PHARMACY_ORIGINAL_LOCATION_AMBIGUOUS');
+          locations.set(v.batch_id,{locationId:v.location_id,locationName:v.name,locationCode:v.code});
+        }
+      }
       return {products:products.rows.slice(0,100).map(p=>({...p,
         low_stock:p.low_stock_enabled===true&&BigInt(p.provenanced_saleable_base)<=BigInt(p.min_stock_pieces)})),
         batches:batches.rows.slice(0,250).map(b=>({...b,
+          original_grn_location:locations.get(b.id)??null,
           near_expiry:b.days_to_expiry>0&&b.days_to_expiry<=30&&
             BigInt(b.saleable_pieces)+BigInt(b.quarantined_pieces)>0n})),
         truncated:products.rows.length>100||batches.rows.length>250,
