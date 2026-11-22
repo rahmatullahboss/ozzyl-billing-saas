@@ -23,7 +23,17 @@ try{
   else await db.query(await readFile(new URL('../sql/candidates/agent_c_g16_pcs_disposal_wac_UNNUMBERED.sql',import.meta.url),'utf8'));
  }
  const refundCost=process.env.AGENT_C_IMMEDIATE_REFUND_COST_QA==='YES';
- if(refundCost){assert.ok(disposalWac&&immediateAllocation);await db.query(await readFile(new URL('../sql/candidates/agent_c_g16_supplier_return_wac_UNNUMBERED.sql',import.meta.url),'utf8'));await db.query(await readFile(new URL('../sql/candidates/agent_c_g16_immediate_refund_cost_UNNUMBERED.sql',import.meta.url),'utf8'));}
+ if(refundCost){
+  assert.ok(disposalWac&&immediateAllocation);
+  if(process.env.A00_FINAL_COMBINED_QA==='YES'){
+   const sql=await readFile(new URL('../sql/candidates/agent_c_g16_immediate_refund_cost_UNNUMBERED.sql',import.meta.url),'utf8');
+   const actual=(await db.query("SELECT prosrc FROM pg_proc WHERE oid='public.cogs_record_stock_movement()'::regprocedure")).rows[0].prosrc;
+   assert.equal(actual,sql.split(String.fromCharCode(36,36))[1]);
+  }else{
+   await db.query(await readFile(new URL('../sql/candidates/agent_c_g16_supplier_return_wac_UNNUMBERED.sql',import.meta.url),'utf8'));
+   await db.query(await readFile(new URL('../sql/candidates/agent_c_g16_immediate_refund_cost_UNNUMBERED.sql',import.meta.url),'utf8'));
+  }
+ }
  const [disposalKnown,disposalUnknown]=[randomUUID(),randomUUID()];
  const tx=await db.connect();
  try{

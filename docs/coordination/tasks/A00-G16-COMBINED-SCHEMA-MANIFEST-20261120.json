@@ -3,7 +3,7 @@
   "baseMain": "bf792fff7ca4bcc079bc652b1770ef7f2d347340",
   "status": "QA_ONLY_NOT_ADMITTED",
   "baselineLedgerEntries": 87,
-  "scope": "QA-only 89 candidates including original supplier return carrying cost and governed remote cashier pickup; no production admission",
+  "scope": "QA-only 92 candidates including mixed pack return, exact refund cost, and all-remote fulfillment; no production admission",
   "g10": {
     "status": "HOLD",
     "reason": "Original 103 embeds BEGIN/COMMIT; pinned atomic derivative and 102 passed separate populated 73-schema staging/rollback and ACTIVE denial QA. Not included in this ordered manifest or admitted; actual ACTIVE posting and independent certification pending.",
@@ -549,6 +549,18 @@
       "order": 90,
       "path": "sql/candidates/agent_a_tracked_mixed_pack_return_UNNUMBERED.sql",
       "sha256": "3f83e9b97db437e5a8dadd393988cfb5bf94d84ee04325e01e8f71cb3da8ee99",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 91,
+      "path": "sql/candidates/agent_c_g16_immediate_refund_cost_UNNUMBERED.sql",
+      "sha256": "60a386e69c1840d0378df2574b5bd35b1a8fb0b345982998ed8547277d3cb3e7",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 92,
+      "path": "sql/candidates/agent_d_g16_all_remote_issue_UNNUMBERED.sql",
+      "sha256": "f62cc13a82997b4fbc1f5ac13275d058fd24308f43a3be0045d4d23a509b6c96",
       "admission": "NOT_ADMITTED"
     }
   ]

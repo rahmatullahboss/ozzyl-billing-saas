@@ -75,7 +75,7 @@ try{
     const denied=await send('/orders',bad,randomUUID(),token);
     assert.ok(denied.statusCode>=400&&denied.statusCode<500,denied.body);assert.deepEqual(await balances(),initial);
   }
-  // Direct original definer invocation cannot commit a foreign-only shape.
+  // On the admitted all-remote candidate, the original owner may reserve a remote-only shape; validate deferred constraints then roll back the synthetic order. Earlier schemas must still reject it.
   const direct=new pg.Client({connectionString:process.env.DATABASE_URL});
   await direct.connect();
   try{
@@ -87,7 +87,10 @@ try{
       VALUES($1,$2,1,'Cross branch PCS',1,100,100,$3,'PCS',true) RETURNING id`,[shop,inv,sku])).rows[0].id;
     await direct.query('SELECT public.g16_apply_original_tracked_order_line($1,$2,$3,$4,$5,$6,$7,1,$8,NULL,NULL)',
       [shop,inv,line,shelfB,owner,createHash('sha256').update(ownerToken).digest('hex'),'OWNER','RESERVE']);
-    await assert.rejects(direct.query('COMMIT'),/G16_CROSS_BRANCH_ISSUE_SOURCE_REQUIRED/);
+    if(combined){
+      await direct.query('SET CONSTRAINTS ALL IMMEDIATE');
+      await direct.query('ROLLBACK');
+    }else await assert.rejects(direct.query('COMMIT'),/G16_CROSS_BRANCH_ISSUE_SOURCE_REQUIRED/);
   }finally{await direct.query('ROLLBACK').catch(()=>undefined);await direct.end();}
   assert.deepEqual(await balances(),initial);
   console.log('PASS schema readiness, delegated access, immediate-sale denial, direct invalid commit and insufficient-stock rollback');
@@ -331,9 +334,11 @@ try{
   assert.deepEqual(await balances(),initial);
   console.log('AGENT_D_CASHIER_REMOTE_PICKUP 1/1 PASS: minimal worklist, double grant, wrong line/financial denial, exact concurrent pickup/replay, revoke and original owner return');
   const allRemote={...draft,lines:[{...draft.lines[0],quantity:'3'}],lineSources:[{lineNo:1,sourceLocationId:shelfB}]};
-  assert.equal(ok(await send('/inventory-locations')).allRemoteIssueReady,false);
-  await reject(allRemote);
-  await db.query(await readFile(new URL('../sql/candidates/agent_d_g16_all_remote_issue_UNNUMBERED.sql',import.meta.url),'utf8'));
+  if(!combined){
+    assert.equal(ok(await send('/inventory-locations')).allRemoteIssueReady,false);
+    await reject(allRemote);
+    await db.query(await readFile(new URL('../sql/candidates/agent_d_g16_all_remote_issue_UNNUMBERED.sql',import.meta.url),'utf8'));
+  }
   assert.deepEqual(await metadata(),original);
   assert.equal(ok(await send('/inventory-locations')).allRemoteIssueReady,true);
   assert.equal(ok(await asCashier('/inventory-locations')).allRemoteIssueReady,false);
