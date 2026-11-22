@@ -256,6 +256,24 @@ export async function orderDetailForActor(actor:ShopActor,id:string):Promise<Tra
       to_regprocedure('public.g16_restore_original_full_tracked_return(uuid,uuid,uuid,uuid,text,bigint,uuid,uuid,jsonb)') IS NOT NULL AS ready
       FROM g16_shop_authority WHERE shop_id=$1`,[actor.shopId]);
     if(authority.rows[0]?.mode!=='ACTIVE')return detail;
+    // Pharmacy has a narrower original partial-return writer. Do not admit
+    // FULL_RETURN through the ordinary non-pharmacy location capability.
+    if(authority.rows[0].partialReady&&(await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.pharmacy_g16_verify_customer_return()') IS NOT NULL AS ready")).rows[0]?.ready){
+      const pharmacyLoc=await tx.query<{id:string;name:string;branchId:string}>(`SELECT loc.id,loc.name,loc.branch_id AS "branchId"
+        FROM invoice_lines l JOIN invoices i ON i.shop_id=l.shop_id AND i.id=l.invoice_id
+        JOIN inventory_locations loc ON loc.shop_id=l.shop_id AND loc.id=l.source_location_id
+        JOIN catalog_products p ON p.shop_id=l.shop_id AND p.id=l.product_id
+        WHERE l.shop_id=$1 AND l.invoice_id=$2 AND l.requires_delivery AND l.unit_code='PCS'
+          AND l.bundle_base_factor IS NULL AND l.scale_base_units IS NULL AND p.active AND p.track_stock
+          AND p.unit_code='PCS' AND loc.active AND loc.kind='SALEABLE' AND loc.branch_id=i.issue_branch_id
+          AND NOT EXISTS(SELECT 1 FROM electronics_product_profiles e WHERE e.shop_id=p.shop_id AND e.product_id=p.id AND e.serial_tracking_enabled)
+          AND NOT EXISTS(SELECT 1 FROM electronics_serial_units e WHERE e.shop_id=p.shop_id AND e.product_id=p.id)
+          AND NOT EXISTS(SELECT 1 FROM product_pack_allocations e WHERE e.shop_id=p.shop_id AND e.product_id=p.id)
+        GROUP BY loc.id,loc.name,loc.branch_id
+        HAVING count(*)=(SELECT count(*) FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2)
+          AND bool_or(EXISTS(SELECT 1 FROM pharmacy_product_controls c WHERE c.shop_id=p.shop_id AND c.product_id=p.id))`,[actor.shopId,id]);
+      if(pharmacyLoc.rows.length===1)return {...detail,g16FullReturnLocation:null,g16PartialReturnLocation:pharmacyLoc.rows[0],g16PartialReturnEnabled:true};
+    }
     if(!authority.rows[0].ready)return {...detail,g16FullReturnLocation:null,g16PartialReturnEnabled:false};
     const packReturnReady=sealedPackSalesEnabled()&&Boolean((await tx.query<{ready:boolean}>("SELECT to_regclass('public.electronics_serial_pack_return_inspections') IS NOT NULL AS ready")).rows[0]?.ready);
     const packLines=packReturnReady?detail.order.lineItems.filter(l=>l.sealedPackGroups?.length&&l.sealedPackGroups.length===Number(l.quantity)).map(l=>l.id):[];

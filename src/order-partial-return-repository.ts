@@ -53,7 +53,9 @@ export async function returnPartialTrackedOrder(tx:OrderTx,actor:ShopActor,id:st
   if(g16){
     const special=body.items.some(x=>x.serialNumbers?.length||x.releaseSerialNumbers?.length||x.physicalPackIds?.length||x.releasePhysicalPackIds?.length||x.intactSealsInspected);
     const pack=body.items.some(x=>x.physicalPackIds?.length||x.releasePhysicalPackIds?.length||x.intactSealsInspected);
-    if(g10Split||body.items.some(x=>x.originalSaleMovementId||x.originalBatchSaleEventId)||(special&&process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED!=='1')||(pack&&!sealedPackSalesEnabled()))
+    const pharmacySources=body.items.filter(x=>x.originalSaleMovementId||x.originalBatchSaleEventId);
+    const pharmacyReady=pharmacySources.length>0&&(await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.pharmacy_g16_verify_customer_return()') IS NOT NULL AS ready")).rows[0]?.ready===true;
+    if(g10Split||(pharmacySources.length>0&&(!pharmacyReady||special||pharmacySources.some(x=>!x.originalSaleMovementId||!x.originalBatchSaleEventId||Number(x.receivedQuantity)<=0)))||(special&&process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED!=='1')||(pack&&!sealedPackSalesEnabled()))
       orderFail('G16_PARTIAL_RETURN_SPECIAL_CUSTODY_REQUIRED','Special custody not certified',409);
     if(special&&!(await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_apply_exact_serial_partial_return(uuid,uuid,uuid,uuid,uuid,jsonb)') IS NOT NULL AS ready")).rows[0]?.ready)
       orderFail('G16_PARTIAL_RETURN_SPECIAL_CUSTODY_REQUIRED','Exact partial custody writer unavailable',409);

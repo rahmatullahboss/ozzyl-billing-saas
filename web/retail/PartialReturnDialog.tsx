@@ -38,6 +38,7 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
   const [sourceContext,setSourceContext]=useState<CollectionContext|null>(null),[refundBranch,setRefundBranch]=useState(''),[returnLocation,setReturnLocation]=useState('');
   const [sourceError,setSourceError]=useState('');
   const g16=detail.g16PartialReturnEnabled!==undefined;
+  const partialLocation=detail.g16PartialReturnLocation??detail.g16FullReturnLocation;
   useEffect(()=>{let live=true;setSourceContext(null);setRefundBranch('');setReturnLocation('');setSourceError('');
     if(open&&g16)void getCollectionContext(shopId).then(c=>{if(live)setSourceContext(c);}).catch(e=>{if(live)setSourceError((e as Error).message);});
     return()=>{live=false;};},[open,g16,shopId,detail.order.invoiceId]);
@@ -157,7 +158,7 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
     }
     if(g16){
       if(!sourceContext?.active)return {error:'G16 source not ready'};
-      if(items.some(i=>mills(i.receivedQuantity)>0n)&&(!detail.g16FullReturnLocation||returnLocation!==detail.g16FullReturnLocation.id||items.some(i=>mills(i.receivedQuantity)>0n&&!i.restockable&&!i.serialNumbers?.length)))
+      if(items.some(i=>mills(i.receivedQuantity)>0n)&&(!partialLocation||returnLocation!==partialLocation.id||items.some(i=>mills(i.receivedQuantity)>0n&&!i.restockable&&!i.serialNumbers?.length)))
         return {error:language==='bn'?'মূল গ্রহণের লোকেশন নিশ্চিত করুন। ক্ষতিগ্রস্ত সিরিয়াল পণ্যের সঠিক serial দিন।':'Confirm the original receiving shelf. Damaged serialized items require exact serial identity.'};
       if(refundMinor>0)try{buildTrackedRefundSource(method,sourceContext,refundBranch);}catch(e){return {error:(e as Error).message};}
     }
@@ -356,6 +357,12 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
               </div>;
             })}
           </fieldset>
+          {g16&&partialLocation&&<label>{language==='bn'?'ফেরত গ্রহণের মূল লোকেশন':'Original receiving location'}
+            <select aria-label="Return receiving location" value={returnLocation} disabled={locked||!canEdit} onChange={e=>{setReturnLocation(e.target.value);resetQuote();}}>
+              <option value="">{language==='bn'?'মূল লোকেশনে গ্রহণ নিশ্চিত করুন':'Confirm receipt at original location'}</option>
+              <option value={partialLocation.id}>{partialLocation.name}</option>
+            </select></label>}
+          {g16&&sourceError&&<p role="alert">{sourceError}</p>}
           <label>{t('partial.refundMoney')}
             <input data-autofocus type="text" inputMode="decimal" value={moneyInput}
               disabled={locked||!canEdit} onChange={e=>{setMoneyInput(e.target.value);if(!partialRefundMinor(e.target.value))setAllocation(emptyAllocation());resetQuote();}} aria-label={t('partial.refundMoney')}/></label>
@@ -367,6 +374,11 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
                 <option value="MANUAL_MOBILE">{t('partial.mobile')}</option>
                 <option value="MANUAL_BANK">{t('partial.bank')}</option>
               </select></label>
+            {g16&&(method==='CASH'?<p>{language==='bn'?'রিফান্ড ক্যাশ শিফট':'Refund cash shift'}: {sourceContext?.shift?.id??'—'}</p>:<label>{language==='bn'?'রিফান্ড শাখা':'Refund branch'}
+              <select aria-label="Refund branch" value={refundBranch} disabled={locked||!canEdit} onChange={e=>{setRefundBranch(e.target.value);resetQuote();}}>
+                <option value="">{language==='bn'?'প্রকৃত শাখা নির্বাচন করুন':'Select actual branch'}</option>
+                {sourceContext?.branches.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}
+              </select></label>)}
             <label>{t('partial.reference')}<input maxLength={120} value={reference}
               disabled={locked||!canEdit} onChange={e=>{setReference(e.target.value);resetQuote();}}/></label>
           </>}

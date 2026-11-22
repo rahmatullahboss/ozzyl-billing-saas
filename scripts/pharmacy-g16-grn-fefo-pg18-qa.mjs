@@ -430,6 +430,75 @@ try{
    const final=await read(tx=>tx.query("SELECT reserved_pieces::int FROM catalog_products WHERE shop_id=$1 AND id=$2",[shop,product]));
    assert.equal(final.rows[0].reserved_pieces,0);
    pass('PG18 recalled reserved batch cannot hand over; unpaid cancellation releases its exact claim without releasing hold');
+   const customerReady=(await owner.query("SELECT to_regprocedure('public.pharmacy_g16_verify_customer_return()') IS NOT NULL AS ready")).rows[0].ready;
+   if(customerReady){
+     const lot=await grn(locA,9,day(20),'EXACT-CUSTOMER-RETURN');
+     const order3=await create(6);
+     await deliver(order3,3);
+     const source=(await read(tx=>tx.query("SELECT e.id AS event_id,m.id AS movement_id FROM pharmacy_batch_events e JOIN stock_movements m ON m.shop_id=e.shop_id AND m.id=e.stock_movement_id WHERE e.shop_id=$1 AND m.invoice_line_id=$2 AND e.batch_id=$3 AND e.kind='SALE'",[shop,order3.line,lot]))).rows[0];
+     const ret=async(order,{received=0,unhanded=0,proof=source,refund=0,actorSession=session}={})=>scoped(app,async tx=>{
+       const qty=received+unhanded;
+       const id=(await tx.query("INSERT INTO invoice_order_partial_returns(shop_id,invoice_id,actor_user_id,credit_minor,refund_minor,reason) VALUES($1,$2,$3,$4,$5,'Synthetic exact customer return') RETURNING id",[shop,order.invoice,actor,qty*100,refund])).rows[0].id;
+       if(refund)await tx.query("INSERT INTO refund_records(shop_id,invoice_id,actor_user_id,original_cashier_user_id,partial_return_id,amount_minor,method,reason,refund_branch_id) VALUES($1,$2,$3,$3,$4,$5,'MANUAL_BANK','Synthetic manual refund',$6)",[shop,order.invoice,actor,id,refund,branchA]);
+       const items=[{invoiceLineId:order.line,quantity:String(qty),unhandedQuantity:String(unhanded),receivedQuantity:String(received),inspected:received>0,restockable:received>0,creditMinor:String(qty*100),returnLocationId:received?locA:null,...(received&&proof?{originalSaleMovementId:proof.movement_id,originalBatchSaleEventId:proof.event_id}:{})}];
+       const result=(await tx.query("SELECT g16_apply_original_partial_return($1,$2,$3,$4,$5,1,NULL,$6::jsonb) AS result",[shop,order.invoice,id,actor,actorSession,JSON.stringify(items)])).rows[0].result;
+       if(result.allReturned)await tx.query("UPDATE invoices SET status='REFUNDED',delivery_stage='CANCELLED',updated_at=now() WHERE shop_id=$1 AND id=$2",[shop,order.invoice]);
+       return id;
+     });
+     const before=await totals();
+     await assert.rejects(ret(order3,{received:1,proof:null}),/PHARMACY_G16_CUSTOMER_RETURN_EXACT_SALE_REQUIRED/);
+     await assert.rejects(ret(order3,{received:1,proof:{...source,event_id:randomUUID()}}),/PHARMACY_G16_CUSTOMER_RETURN_EXACT_SALE_REQUIRED/);
+     assert.deepEqual(await totals(),before);
+     assert.deepEqual(await claims(order3.line),{[lot]:3});
+     await ret(order3,{received:1,unhanded:1});
+     assert.deepEqual(await claims(order3.line),{[lot]:2});
+     const b=await read(tx=>tx.query("SELECT saleable_pieces::int AS saleable,quarantined_pieces::int AS held FROM pharmacy_batches WHERE shop_id=$1 AND id=$2",[shop,lot]));
+     assert.deepEqual(b.rows,[{saleable:0,held:7}]);
+     const evidence=await read(tx=>tx.query("SELECT e.original_sale_event_id,e.pieces::int,m.location_id,c.physical_base::int FROM pharmacy_batch_events e JOIN stock_movements m ON m.shop_id=e.shop_id AND m.id=e.stock_movement_id JOIN cogs_stock_events c ON c.shop_id=m.shop_id AND c.stock_movement_id=m.id WHERE e.shop_id=$1 AND e.batch_id=$2 AND e.kind='QUARANTINE_RETURN'",[shop,lot]));
+     assert.deepEqual(evidence.rows,[{original_sale_event_id:source.event_id,pieces:1,location_id:locA,physical_base:1}]);
+     await assert.rejects(ret(order3,{received:3}),/G16_PARTIAL_RETURN_RECEIPT_INVALID|PHARMACY_G16_CUSTOMER_RETURN_EXACT_SALE_REQUIRED/);
+     await ret(order3,{received:2,unhanded:2});
+     assert.deepEqual(await claims(order3.line),{});
+     assert.equal((await read(tx=>tx.query("SELECT status FROM invoices WHERE shop_id=$1 AND id=$2",[shop,order3.invoice]))).rows[0].status,'REFUNDED');
+     pass('PG18 exact customer partial and final return, partial reservation release, whole-lot quarantine and over-return rollback');
+     const paidLot=await grn(locA,5,day(21),'PAID-CANCEL-LOT');
+     const paidOrder=await create(3);
+     assert.deepEqual(await claims(paidOrder.line),{[paidLot]:3});
+     await read(async tx=>{
+       await tx.query("INSERT INTO invoice_payments(shop_id,invoice_id,method,amount_minor,collected_branch_id) VALUES($1,$2,'MANUAL_BANK',300,$3)",[shop,paidOrder.invoice,branchA]);
+       await tx.query("UPDATE invoices SET paid_minor=300 WHERE shop_id=$1 AND id=$2",[shop,paidOrder.invoice]);
+     });
+     const initial=await totals();
+     await assert.rejects(ret(paidOrder,{unhanded:3}),/G16_PARTIAL_RETURN_MONEY_HISTORY_INVALID/);
+     assert.deepEqual(await claims(paidOrder.line),{[paidLot]:3});
+     await ret(paidOrder,{unhanded:3,refund:300});
+     assert.deepEqual(await claims(paidOrder.line),{});
+     assert.deepEqual(await totals(),initial);
+     const refund=await read(tx=>tx.query("SELECT amount_minor::int,method,refund_branch_id FROM refund_records WHERE shop_id=$1 AND invoice_id=$2",[shop,paidOrder.invoice]));
+     assert.deepEqual(refund.rows,[{amount_minor:300,method:'MANUAL_BANK',refund_branch_id:branchA}]);
+     pass('PG18 paid unhanded cancellation through original partial return refund, exact reservation release, no physical movement');
+     const apiOrder=await create(2);
+     await deliver(apiOrder,1);
+     const apiProof=(await read(tx=>tx.query("SELECT e.id AS event_id,m.id AS movement_id FROM pharmacy_batch_events e JOIN stock_movements m ON m.shop_id=e.shop_id AND m.id=e.stock_movement_id WHERE e.shop_id=$1 AND m.invoice_line_id=$2 AND e.kind='SALE'",[shop,apiOrder.line]))).rows[0];
+     process.env.OZZYL_G16_RUNTIME_ENABLED='true';
+     const apiUrl='/api/shops/'+shop+'/orders/'+apiOrder.invoice;
+     const httpHeaders={cookie:'ozzyl_session='+token,'x-ozzyl-client':'1'};
+     const detail=await httpApp.inject({method:'GET',url:apiUrl,headers:httpHeaders});
+     assert.equal(detail.statusCode,200,detail.body);
+     assert.equal(detail.json().g16PartialReturnEnabled,true);
+     assert.equal(detail.json().g16PartialReturnLocation.id,locA);
+     assert.equal(detail.json().g16FullReturnLocation,null);
+     const payload={confirmed:true,scope:'PARTIAL_ITEMS',reason:'Synthetic exact return via API',expectedCreditBeforeMinor:0,expectedCreditMinor:200,refundAmountMinor:0,returnLocationId:locA,
+       items:[{invoiceLineId:apiOrder.line,quantity:'2',receivedQuantity:'1',inspected:true,restockable:true,originalBatchSaleEventId:apiProof.event_id,originalSaleMovementId:apiProof.movement_id}]};
+     const key=randomUUID();
+     const posted=await httpApp.inject({method:'POST',url:apiUrl+'/returns',headers:{...httpHeaders,'idempotency-key':key},payload});
+     assert.equal(posted.statusCode,201,posted.body);
+     const replay=await httpApp.inject({method:'POST',url:apiUrl+'/returns',headers:{...httpHeaders,'idempotency-key':key},payload});
+     assert.equal(replay.statusCode,200,replay.body);assert.equal(replay.json().returnId,posted.json().returnId);
+     assert.deepEqual(await claims(apiOrder.line),{});
+     pass('PG18 authenticated original pharmacy return detail, exact return API and idempotent replay');
+     delete process.env.OZZYL_G16_RUNTIME_ENABLED;
+   }
  }
  console.log(JSON.stringify({status:'PHARMACY_G16_GRN_FEFO_PG18_PASS',groups,realDb:true,activation:'SYNTHETIC_ONLY'}));
 }catch(e){console.error(e);process.exitCode=1;}finally{await httpApp?.close();await owner.end();await app.end();}
