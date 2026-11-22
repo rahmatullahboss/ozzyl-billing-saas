@@ -8,7 +8,7 @@ import {requireShopCommerceCapability} from './commerce-shop-capability-authorit
 import type {PoolClient} from 'pg';
 import {allocateSaleSerials,handoverAllocatedSerials,releaseAllocatedSerials,
   quarantineReturnedSerials,releaseInspectedReturnSerial,verifySerialBatch,
-  SerialIntegrityError,serialPhysicalPieceCount,type SerialPhysicalSnapshot,type SerialWarrantyCarryover,type SerialWarrantyReturnAuthorization} from './electronics-serial-domain.js';
+  SerialIntegrityError,serialPhysicalPieceCount,requireNoTrackedProductsWhenSerialOff,type SerialPhysicalSnapshot,type SerialWarrantyCarryover,type SerialWarrantyReturnAuthorization} from './electronics-serial-domain.js';
 
 import {pinOriginalPackInvoiceTx,resolveOriginalPackHandoverTx,requirePackSelectionForPinnedLineTx,type PackSaleAuthorization} from './commerce/serial-pack-sales.js';
 type Tx=Pick<PoolClient,'query'>;
@@ -64,7 +64,13 @@ export async function allocateCanonicalInvoiceSerials(
    }
  }
  if(carryover&&(packAuth||lines.length!==1))fail('SERIAL_WARRANTY_CARRYOVER_EXACT_HANDOVER_REQUIRED');
- if(!serialPostingEnabled()){if(carryover)fail('SERIAL_FEATURE_DISABLED');rejectIfOff(lines);return;}
+ if(!serialPostingEnabled()){
+    if(carryover)fail('SERIAL_FEATURE_DISABLED');
+    rejectIfOff(lines);
+    // Rollout disable does not authorize anonymous sales of serialized stock.
+    await requireNoTrackedProductsWhenSerialOff(tx,shopId,lines.flatMap(l=>l.productId?[l.productId]:[]));
+    return;
+  }
  // Fail closed for NEW allocations, including preexisting tracked product
  // profiles; revocation must not erase pending historical return obligations.
  if(lines.some(l=>l.serialNumbers?.length||l.physicalPackIds?.length))

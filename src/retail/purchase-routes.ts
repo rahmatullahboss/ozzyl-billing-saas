@@ -15,7 +15,7 @@ import {
 } from './purchase-schema.js';
 import type {UnitCode} from '../../shared/quantity-units.js';
 import {planPurchaseReceiptQuantity} from '../../shared/purchase-receiving-quantity.js';
-import {captureSerialsInReceipt,SerialIntegrityError,verifySerialBatch} from '../electronics-serial-domain.js';
+import {captureSerialsInReceipt,SerialIntegrityError,verifySerialBatch,requireNoTrackedProductsWhenSerialOff} from '../electronics-serial-domain.js';
 import {sealedPackSalesEnabled} from '../commerce/serial-pack-sales.js';
 import {capturePhysicalSerialPackReceiptTx,serialPackPersistenceEnabled,serialPackWritersReadyTx} from '../commerce/serial-physical-pack-persistence.js';
 import {g16RuntimeEnabled} from '../branch/g16-immediate-sale.js';
@@ -340,6 +340,7 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
           fail(422,'PURCHASE_PRODUCT_INACTIVE','শুধু সক্রিয় স্টক ট্র্যাককৃত পণ্য গ্রহণ করা যাবে');
         products.set(productId,r.rows[0]);
       }
+      if(!serialEnabled)await requireNoTrackedProductsWhenSerialOff(tx,shopId,[...products.keys()]);
       // A single supplier receipt may carry multiple separate original lots of
       // the same medicine. Cumulative stock is computed in receipt-line order,
       // not repeatedly from the original locked product row.

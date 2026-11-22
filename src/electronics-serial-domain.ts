@@ -66,6 +66,14 @@ export function serialPhysicalPieceCount(
   }
 }
 type Tx=Pick<PoolClient,'query'>;
+/** Caller holds original catalog locks. Missing pre-serial schema preserves ordinary products. */
+export async function requireNoTrackedProductsWhenSerialOff(tx:Tx,shopId:string,productIds:readonly string[]){
+ const ids=[...new Set(productIds)];if(!ids.length)return;
+ const schema=await tx.query<{ready:boolean}>("SELECT to_regclass('public.electronics_product_profiles') IS NOT NULL AS ready");
+ if(!schema.rows[0]?.ready)return;
+ const required=await tx.query('SELECT 1 FROM electronics_product_profiles WHERE shop_id=$1 AND product_id=ANY($2::uuid[]) AND serial_tracking_enabled LIMIT 1',[shopId,ids]);
+ if(required.rowCount)invalid('SERIAL_FEATURE_DISABLED','Serialized products require exact physical custody; serial runtime is disabled');
+}
 type ProductProfile={
   serial_tracking_enabled:boolean; brand:string;model:string;
   brand_warranty_months:number;shop_warranty_months:number;
