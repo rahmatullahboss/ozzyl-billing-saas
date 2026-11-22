@@ -1,0 +1,7 @@
+# Agent D stock reconciliation evidence gap
+Base: 0f8768f23e586a68394d3149981efed246810ec5 (location lifecycle already implemented and pushed; upstream report records 36/36 PG18).
+A00 integration inspected: c4a44a70e1147dd8ab1b32a0773e41bdcb50f203; no changes to reconciliation service at that baseline.
+- Read-only report now enumerates the union of location balances, original location movement evidence and reservation claim locations, rather than only existing balance rows. A missing balance is flagged, including when offsetting movements net to zero and global totals agree. UI explicitly shows missing original balance.
+- Fresh disposable PG18 + authenticated HTTP reconciliation 4/4 PASS, 87/87 registered migration execution, exit 0 (18.026s), npm run typecheck and git diff --check PASS. Test confirms normal FK rejects orphan events, then injects a deliberately damaged catalog state in the disposable DB only to verify report fails closed. Test DB removed; no SQL candidate or production FK modified.
+- This is defense in depth for restore/schema corruption, not evidence that healthy FK-protected schema accepts orphan records. No correction or automatic balance creation.
+- Still outstanding: same-line and cross-branch allocation/fulfillment, original return/expiry/cost witness coordination and combined independent acceptance. A00 owns shared migration manifest/integration; no merge to main or production operation.

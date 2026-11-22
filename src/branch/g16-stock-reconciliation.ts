@@ -15,7 +15,7 @@ export async function g16StockReconciliationTx(tx:G16Tx,p:G16Principal,productId
     originalMovementBase:string;originalMovementMismatchCount:string;
     reservationMismatchCount:string;transferMismatchCount:string;orphanTransferEventCount:string;
     locations:{locationId:string;locationName:string;kind:string;physicalBase:string;reservedBase:string;
-      eventPhysicalBase:string;eventReservedBase:string;claimedBase:string;balanced:boolean}[];
+      eventPhysicalBase:string;eventReservedBase:string;claimedBase:string;hasBalance:boolean;balanced:boolean}[];
   }>(`
     WITH product AS (
       SELECT id,name,unit_code,track_stock,stock_on_hand,reserved_pieces
@@ -42,14 +42,20 @@ export async function g16StockReconciliationTx(tx:G16Tx,p:G16Principal,productId
       FROM location_stock_events WHERE shop_id=$1 AND product_id=$2 GROUP BY location_id
     ), location_claims AS (
       SELECT source_location_id,sum(reserved_base) AS reserved FROM claims GROUP BY source_location_id
+    ), location_keys AS (
+      SELECT location_id FROM location_stock WHERE shop_id=$1 AND product_id=$2
+      UNION SELECT location_id FROM movements
+      UNION SELECT source_location_id FROM location_claims
     ), local AS (
-      SELECT s.location_id,l.name,l.kind,s.physical_base,s.reserved_base,
+      SELECT k.location_id,l.name,l.kind,coalesce(s.physical_base,0) AS physical_base,
+        coalesce(s.reserved_base,0) AS reserved_base,
+        (s.location_id IS NOT NULL) AS has_balance,
         coalesce(m.physical,0) AS event_physical,coalesce(m.reserved,0) AS event_reserved,
         coalesce(c.reserved,0) AS claimed
-      FROM location_stock s JOIN inventory_locations l ON l.shop_id=s.shop_id AND l.id=s.location_id
-      LEFT JOIN movements m ON m.location_id=s.location_id
-      LEFT JOIN location_claims c ON c.source_location_id=s.location_id
-      WHERE s.shop_id=$1 AND s.product_id=$2
+      FROM location_keys k JOIN inventory_locations l ON l.shop_id=$1 AND l.id=k.location_id
+      LEFT JOIN location_stock s ON s.shop_id=$1 AND s.product_id=$2 AND s.location_id=k.location_id
+      LEFT JOIN movements m ON m.location_id=k.location_id
+      LEFT JOIN location_claims c ON c.source_location_id=k.location_id
     ), transfer_events AS (
       SELECT t.transfer_id,
         coalesce(sum(-e.delta_physical_base) FILTER(WHERE e.source_kind='TRANSFER_DISPATCH'),0) AS dispatched,
@@ -95,7 +101,8 @@ export async function g16StockReconciliationTx(tx:G16Tx,p:G16Principal,productId
       (SELECT coalesce(jsonb_agg(jsonb_build_object('locationId',location_id,'locationName',name,'kind',kind,
         'physicalBase',physical_base::text,'reservedBase',reserved_base::text,'eventPhysicalBase',event_physical::text,
         'eventReservedBase',event_reserved::text,'claimedBase',claimed::text,
-        'balanced',physical_base=event_physical AND reserved_base=event_reserved AND reserved_base=claimed AND (kind<>'QUARANTINE' OR reserved_base=0))
+        'hasBalance',has_balance,
+        'balanced',has_balance AND physical_base=event_physical AND reserved_base=event_reserved AND reserved_base=claimed AND (kind<>'QUARANTINE' OR reserved_base=0))
         ORDER BY location_id),'[]'::jsonb) FROM local) AS locations
     FROM product p LEFT JOIN g16_shop_authority a ON a.shop_id=$1
   `,[shop,productId]);
