@@ -62,7 +62,7 @@ export async function verifyHistoricalExchangeSerials(tx:PoolClient,shop:string,
       WHERE e.shop_id=$1 AND e.id=$2 AND c.id=$3 AND e.status='RESOLVED' AND c.status='RESOLVED' AND e.actor_user_id=$4
       AND c.serial_unit_id=$5 AND old.id=$6 AND old.invoice_line_id=$8 AND next.unit_id=$9 AND next.invoice_line_id=$10
       AND EXISTS(SELECT 1 FROM warranty_claim_events a WHERE a.shop_id=e.shop_id AND a.claim_id=c.id AND a.status='REPLACEMENT_APPROVED' AND a.recorded_at<=e.recorded_at)
-      AND ($12::boolean IS FALSE OR ($11='NEW_SALE_TERMS' AND e.note LIKE 'Customer-agreed substitute/upgrade;%'))
+      AND ($12::boolean = (e.note LIKE 'Customer-agreed substitute/upgrade;%')) AND ($12::boolean IS FALSE OR $11='NEW_SALE_TERMS')
        AND (CASE WHEN $11='REMAINING_ORIGINAL_TERMS' THEN to_jsonb(next)->>'carryover_from_warranty_id'=old.id::text AND to_jsonb(next)->>'carryover_claim_id'=c.id::text ELSE to_jsonb(next)->>'carryover_from_warranty_id' IS NULL END)`,
       [shop,w.resolutionEventId,w.claimId,actorId,old.unitId,w.originalWarrantyId,w.replacementWarrantyId,old.invoiceLineId,next.unitId,next.invoiceLineId,w.coveragePolicy,w.customerAgreedSubstituteOrUpgrade===true]);
     if(q.rowCount!==1)return bad();
