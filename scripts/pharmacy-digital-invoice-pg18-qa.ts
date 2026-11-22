@@ -34,16 +34,18 @@ try{
   await tx.query("INSERT INTO retail_suppliers(shop_id,id,name,created_by) VALUES($1,$2,'Synthetic supplier',$3)",[shop,supplier,owner]);
  });
  const {buildApp}=await import('../src/app.js');app=await buildApp();await app.ready();
- const send=(method:'GET'|'POST',path:string,payload?:object)=>app!.inject({method,url:'/api/shops/'+shop+path,headers:{cookie:'ozzyl_session='+token,'x-ozzyl-client':'1','idempotency-key':randomUUID()},...(payload?{payload}:{})});
+ const send=(method:'GET'|'POST',path:string,payload?:object,idem=randomUUID())=>app!.inject({method,url:'/api/shops/'+shop+path,headers:{cookie:'ozzyl_session='+token,'x-ozzyl-client':'1','idempotency-key':idem},...(payload?{payload}:{})});
  const expectBatch=[];
- for(const [batch,pieces,days] of [['DIGITAL-LOT-A',3,90],['DIGITAL-LOT-B',5,180]] as const){
+ const lots:Array<[string,number,number]>=[['DIGITAL-LOT-A',3,90],['DIGITAL-LOT-B',5,180]];
+ if(process.env.AGENT_E_LOCATED_HOLD_QA==='YES')lots.push(['DIGITAL-LOT-C',2,270]);
+ for(const [batch,pieces,days] of lots){
   const order=randomUUID(),line=randomUUID(),expiresOn=new Date(Date.now()+days*86400000).toISOString().slice(0,10);
   await scope(async tx=>{
    await tx.query("INSERT INTO purchase_orders(shop_id,id,supplier_id,status,total_minor,created_by,confirmed_by,confirmed_at) VALUES($1,$2,$3,'ORDERED',$4,$5,$5,now())",[shop,order,supplier,pieces*75,owner]);
    await tx.query("INSERT INTO purchase_order_lines(shop_id,id,purchase_order_id,product_id,line_no,product_name,sale_unit_code,package_label,base_units_per_pack,pack_quantity,ordered_base_units,unit_cost_minor,line_total_minor) VALUES($1,$2,$3,$4,1,'Synthetic medicine','PCS','Piece',1,$5::bigint,$5::bigint,75,$6)",[shop,line,order,product,pieces,pieces*75]);
   });
   const g=await send('POST','/purchases/'+order+'/receipts',{destinationLocationId:loc,reference:'Synthetic digital invoice lot',lines:[{purchaseOrderLineId:line,receivePacks:String(pieces),pharmacyBatch:{batchNumber:batch,expiresOn,manufacturer:'Maker '+batch,sourceReference:'QA-'+batch}}]});
-  assert.equal(g.statusCode,201,g.body);expectBatch.push({batchNumber:batch,expiresOn,manufacturer:'Maker '+batch,soldBase:batch.endsWith('A')?'3':'1'});
+  assert.equal(g.statusCode,201,g.body);if(!batch.endsWith('C'))expectBatch.push({batchNumber:batch,expiresOn,manufacturer:'Maker '+batch,soldBase:batch.endsWith('A')?'3':'1'});
  }
  const sale=await send('POST','/bills',{sourceLocationId:loc,customer:{name:'Synthetic customer',phone:'01700000000'},lines:[{description:'Synthetic medicine',quantity:'4',unitPriceMinor:100,productId:product}],payments:[{method:'MANUAL_BANK',amountMinor:400}]});
  assert.equal(sale.statusCode,201,sale.body);
@@ -59,4 +61,52 @@ try{
  const {customerInvoicePdfLines}=await import('../web/customer-invoice-pdf.js');
  for(const lang of ['bn','en'] as const){const output=customerInvoicePdfLines(doc,lang).map(v=>v.label).join(' ');assert.ok(output.includes('DIGITAL-LOT-A')&&output.includes('DIGITAL-LOT-B')&&output.includes('Maker DIGITAL-LOT-A'));}
  console.log('PHARMACY_DIGITAL_INVOICE_PG18_PASS original GRN + two-batch FEFO sale + authorized receipt + customer link + BN/EN PDF labels, no internal identifiers');
+ if(process.env.AGENT_E_LOCATED_HOLD_QA==='YES'){
+  const read=async()=>{const r=await send('GET','/pharmacy/batches?productId='+product);assert.equal(r.statusCode,200,r.body);return r.json();};
+  const facts=async()=>{let result:any;await scope(async tx=>{result=(await tx.query(`SELECT
+    (SELECT stock_on_hand::text FROM catalog_products WHERE shop_id=$1 AND id=$2) global,
+    (SELECT physical_base::text FROM location_stock WHERE shop_id=$1 AND product_id=$2 AND location_id=$3) local,
+    (SELECT count(*)::int FROM stock_movements WHERE shop_id=$1) movements,
+    (SELECT count(*)::int FROM location_stock_events WHERE shop_id=$1) locations,
+    (SELECT count(*)::int FROM cogs_stock_events WHERE shop_id=$1) cost,
+    (SELECT count(*)::int FROM invoice_payments WHERE shop_id=$1) payments,
+    (SELECT count(*)::int FROM pharmacy_lot_custody_actions WHERE shop_id=$1) actions`,[shop,product,loc])).rows[0];});return result;};
+  const before=await read();assert.equal(before.holdReady,true);
+  const b=before.batches.find((v:any)=>v.batch_number==='DIGITAL-LOT-B');
+  assert.equal(b.location_hold_ready,true);assert.equal(b.saleable_pieces,'4');
+  const endpoint='/pharmacy/lots/'+b.id+'/hold';
+  const cashier=randomUUID(),cashierToken=randomUUID()+randomUUID();
+  await scope(async tx=>{
+   await tx.query("INSERT INTO users(id,email,display_name,password_hash,email_verified_at) VALUES($1,$2,'Synthetic cashier','synthetic',now())",[cashier,cashier+'@example.invalid']);
+   await tx.query("INSERT INTO memberships(shop_id,user_id,role,active) VALUES($1,$2,'CASHIER',true)",[shop,cashier]);
+   await tx.query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '1 day')",[createHash('sha256').update(cashierToken).digest('hex'),cashier]);
+  });
+  const payload={locationId:loc,kind:'QUARANTINE',reason:'Synthetic verified lot restriction',evidenceReference:'Synthetic QA hold evidence'};
+  const original=await facts();
+  const denied=await app.inject({method:'POST',url:'/api/shops/'+shop+endpoint,headers:{cookie:'ozzyl_session='+cashierToken,'x-ozzyl-client':'1','idempotency-key':randomUUID()},payload});
+  assert.equal(denied.statusCode,403,denied.body);assert.deepEqual(await facts(),original);
+  for(const invalid of [{...payload,locationId:randomUUID()},{...payload,locationId:undefined},{...payload,kind:'EXPIRE_HOLD'}]){
+   const r=await send('POST',endpoint,invalid);assert.ok(r.statusCode>=400&&r.statusCode<500,r.body);
+   assert.deepEqual(await facts(),original);
+  }
+  const idem=randomUUID(),first=await send('POST',endpoint,payload,idem);
+  assert.equal(first.statusCode,201,first.body);assert.equal(first.json().physicalRelocation,false);
+  const replay=await send('POST',endpoint,payload,idem);assert.equal(replay.statusCode,200,replay.body);assert.equal(replay.json().actionId,first.json().actionId);
+  assert.deepEqual(await facts(),{...original,actions:original.actions+1});
+  const after=await read(),held=after.batches.find((v:any)=>v.id===b.id);
+  assert.equal(held.saleable_pieces,'0');assert.equal(held.quarantined_pieces,'4');assert.equal(held.source_location_id,loc);assert.equal(held.location_proven,true);
+  assert.equal(after.products[0].provenanced_saleable_base,'2');
+  assert.equal(held.location_disposal_ready,false);
+  const recall=await send('POST',endpoint,{...payload,kind:'RECALL'});assert.equal(recall.statusCode,201,recall.body);
+  assert.equal((await read()).batches.find((v:any)=>v.id===b.id).recalled,true);
+  assert.equal((await send('POST',endpoint,{...payload,kind:'RECALL'})).statusCode,409);
+  assert.deepEqual(await facts(),{...original,actions:original.actions+2});
+  const bill=(quantity:string)=>({sourceLocationId:loc,customer:{name:'Synthetic customer',phone:'01700000000'},lines:[{description:'Synthetic medicine',quantity,unitPriceMinor:100,productId:product}],payments:[{method:'MANUAL_BANK',amountMinor:Number(quantity)*100}]});
+  const blocked=await send('POST','/bills',bill('3'));assert.equal(blocked.statusCode,409,blocked.body);assert.deepEqual(await facts(),{...original,actions:original.actions+2});
+  const allowed=await send('POST','/bills',bill('2'));assert.equal(allowed.statusCode,201,allowed.body);
+  const remain=await read();assert.equal(remain.products[0].provenanced_saleable_base,'0');assert.equal(remain.batches.find((v:any)=>v.id===b.id).quarantined_pieces,'4');
+  const acl=(await admin.query("SELECT has_column_privilege('ozzyl_app','public.pharmacy_batches','recalled','UPDATE') app_recall_write, has_table_privilege('ozzyl_app','public.pharmacy_lot_custody_actions','INSERT,UPDATE,DELETE') app_actions_write, has_function_privilege('ozzyl_g16_executor','public.pharmacy_g16_hold_lot(uuid,uuid,uuid,text,text,text,uuid,text)','EXECUTE') executor_hold, has_function_privilege('ozzyl_app','public.g16_pharmacy_hold_complete()','EXECUTE') app_verify")).rows[0];
+  assert.deepEqual(acl,{app_recall_write:false,app_actions_write:false,executor_hold:false,app_verify:false});
+  console.log('PHARMACY_LOCATED_HOLD_PG18_PASS exact original batch restriction, cashier/wrong location/future expiry denial, idempotency, recall, no physical or COGS change, unrelated sale safe, restricted ACL');
+ }
 }finally{await app?.close();await admin.end();const {endG16Pool}=await import('../src/branch/g16-db.js');await endG16Pool();}
