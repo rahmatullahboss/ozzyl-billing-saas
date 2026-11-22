@@ -22,7 +22,7 @@ import {
 import {returnUndeliveredOrder} from './order-return-repository.js';
 import {returnFullTrackedOrder} from './order-full-return-repository.js';
 import {returnPartialTrackedOrder} from './order-partial-return-repository.js';
-import {correctionReviewInput,correctionRecordInput,previewPaymentCorrectionTx,recordPaymentCorrectionReviewTx,listPaymentCorrectionReviewsTx} from './branch/g16-payment-correction-review.js';
+import {correctionReviewInput,correctionRecordInput,correctionWithdrawInput,previewPaymentCorrectionTx,recordPaymentCorrectionReviewTx,listPaymentCorrectionReviewsTx,withdrawPaymentCorrectionReviewTx} from './branch/g16-payment-correction-review.js';
 import {resolveTrackedRefundAllocationTx} from './branch/g16-tracked-refund-allocation.js';
 import {previewPartialTrackedReturn} from './order-partial-return-preview.js';
 import {scopedTx} from './db.js';
@@ -120,6 +120,15 @@ export function registerOrderDeliveryRoutes(app:FastifyInstance,deps:OrderRouteD
     const body=correctionRecordInput.parse(req.body),key=keyFrom(req);
     const result=await orderWrite(actor,true,tx=>orderIdempotent(tx,shopId,actor.id,key,'order_payment_correction_review:'+invoiceId,body,
       ()=>recordPaymentCorrectionReviewTx(tx,principal,invoiceId,body)));
+    return reply.header('cache-control','private, no-store').code(result.replayed?200:201).send(result);
+  });
+  app.post('/api/shops/:shopId/orders/:invoiceId/payment-correction-review/:reviewId/withdraw',async(req,reply)=>{
+    const {shopId,invoiceId,reviewId}=invoiceParams.extend({reviewId:orderUuid}).parse(req.params);
+    const actor=await authenticate(req,shopId,deps,true,true),principal=originalPrincipal(req,actor);
+    if(!principal||!g16RuntimeEnabled())return orderFail('G16_CORRECTION_REVIEW_NOT_READY','Correction evidence review unavailable',409);
+    const body=correctionWithdrawInput.parse(req.body),key=keyFrom(req);
+    const result=await orderWrite(actor,true,tx=>orderIdempotent(tx,shopId,actor.id,key,'order_payment_correction_withdraw:'+invoiceId+':'+reviewId,body,
+      ()=>withdrawPaymentCorrectionReviewTx(tx,principal,invoiceId,reviewId,body)));
     return reply.header('cache-control','private, no-store').code(result.replayed?200:201).send(result);
   });
   app.get('/api/shops/:shopId/orders/:invoiceId/payment-correction-review',async(req,reply)=>{

@@ -6,6 +6,7 @@ import {g16PrincipalTx,g16Fail,type G16Principal} from './g16-common.js';
 const input=z.strictObject({paymentId:z.uuid(),amountMinor:z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
  reason:z.string().trim().min(8).max(300)});
 export const correctionReviewInput=input;
+export const correctionWithdrawInput=z.strictObject({reason:z.string().trim().min(8).max(300)});
 export const correctionRecordInput=input.extend({snapshotDigest:z.string().regex(/^[a-f0-9]{64}$/),reviewOnly:z.literal(true)});
 type Input=z.infer<typeof input>;
 type Invoice={id:string;status:string;paid:string;total:string;credit:string;refund:string;collected:string;coverage:boolean;updatedAt:string;branchId:string|null};
@@ -69,12 +70,33 @@ export async function recordPaymentCorrectionReviewTx(tx:PoolClient,p:G16Princip
  [p.actor.shopId,p.actor.id,invoiceId,JSON.stringify(review)]);
  return {...review,reviewId:saved.rows[0].id,recordedAt:saved.rows[0].createdAt.toISOString(),status:'PENDING_CANONICAL_WRITER' as const};
 }
+/** Withdraw only an original pending review, never a payment or money event. */
+export async function withdrawPaymentCorrectionReviewTx(tx:PoolClient,p:G16Principal,invoiceId:string,reviewId:string,body:z.infer<typeof correctionWithdrawInput>){
+ const shop=p.actor.shopId;
+ await g16PrincipalTx(tx,p,true);
+ const locked=await tx.query('SELECT id FROM invoices WHERE shop_id=$1 AND id=$2 AND tracked_order FOR UPDATE',[shop,invoiceId]);
+ if(!locked.rowCount)g16Fail('G16_CORRECTION_INVOICE_NOT_FOUND',404);
+ const original=(await tx.query('SELECT id,detail FROM audit_events WHERE shop_id=$1 AND target_id=$2 AND id=$3 AND action=\'ORDER_PAYMENT_CORRECTION_REVIEW_REQUESTED\'',[shop,invoiceId,reviewId])).rows[0];
+ if(!original)g16Fail('G16_CORRECTION_REVIEW_NOT_FOUND',404);
+ const prior=await tx.query("SELECT id FROM audit_events WHERE shop_id=$1 AND target_id=$2 AND action='ORDER_PAYMENT_CORRECTION_REVIEW_WITHDRAWN' AND detail->>'reviewId'=$3 LIMIT 1",[shop,invoiceId,reviewId]);
+ if(prior.rowCount)g16Fail('G16_CORRECTION_ALREADY_WITHDRAWN');
+ const detail={reviewId,reason:body.reason,snapshotDigest:original.detail.snapshotDigest,postingAllowed:false,reviewOnly:true,physicalCashDisbursed:false,externalReversalExecuted:false};
+ const saved=await tx.query<{id:string;createdAt:Date}>(`INSERT INTO audit_events(shop_id,user_id,action,target_id,detail)
+ VALUES($1,$2,'ORDER_PAYMENT_CORRECTION_REVIEW_WITHDRAWN',$3,$4::jsonb) RETURNING id,created_at AS "createdAt"`,[shop,p.actor.id,invoiceId,JSON.stringify(detail)]);
+ return {...detail,invoiceId,withdrawalId:saved.rows[0].id,withdrawnAt:saved.rows[0].createdAt.toISOString(),status:'WITHDRAWN' as const};
+}
 export async function listPaymentCorrectionReviewsTx(tx:PoolClient,p:G16Principal,invoiceId:string){
  await g16PrincipalTx(tx,p,true);
  const found=await tx.query('SELECT id FROM invoices WHERE shop_id=$1 AND id=$2 AND tracked_order',[p.actor.shopId,invoiceId]);
  if(!found.rowCount)g16Fail('G16_CORRECTION_INVOICE_NOT_FOUND',404);
- const rows=await tx.query(`SELECT id AS "reviewId",created_at AS "recordedAt",user_id AS "actorId",detail
- FROM audit_events WHERE shop_id=$1 AND target_id=$2 AND action='ORDER_PAYMENT_CORRECTION_REVIEW_REQUESTED'
- ORDER BY created_at DESC,id DESC LIMIT 51`,[p.actor.shopId,invoiceId]);
- return {reviews:rows.rows.slice(0,50).map(r=>({...r.detail,reviewId:r.reviewId,recordedAt:r.recordedAt,actorId:r.actorId,status:'PENDING_CANONICAL_WRITER',postingAllowed:false})),hasMore:rows.rows.length>50};
+ const rows=await tx.query(`SELECT a.id AS "reviewId",a.created_at AS "recordedAt",a.user_id AS "actorId",a.detail,
+ w.id AS "withdrawalId",w.created_at AS "withdrawnAt",w.detail->>'reason' AS "withdrawalReason"
+ FROM audit_events a LEFT JOIN LATERAL (
+  SELECT id,created_at,detail FROM audit_events x WHERE x.shop_id=a.shop_id AND x.target_id=a.target_id
+   AND x.action='ORDER_PAYMENT_CORRECTION_REVIEW_WITHDRAWN' AND x.detail->>'reviewId'=a.id::text
+  ORDER BY x.created_at,x.id LIMIT 1
+ ) w ON true
+ WHERE a.shop_id=$1 AND a.target_id=$2 AND a.action='ORDER_PAYMENT_CORRECTION_REVIEW_REQUESTED'
+ ORDER BY a.created_at DESC,a.id DESC LIMIT 51`,[p.actor.shopId,invoiceId]);
+ return {reviews:rows.rows.slice(0,50).map(r=>({...r.detail,reviewId:r.reviewId,recordedAt:r.recordedAt,actorId:r.actorId,status:r.withdrawalId?'WITHDRAWN':'PENDING_CANONICAL_WRITER',postingAllowed:false,...(r.withdrawalId?{withdrawalId:r.withdrawalId,withdrawnAt:r.withdrawnAt,withdrawalReason:r.withdrawalReason}:{})})),hasMore:rows.rows.length>50};
 }

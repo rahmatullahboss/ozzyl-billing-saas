@@ -259,7 +259,18 @@ try{
  const stale=ok(await send(path+'/preview',staleBody));
  await db.query("UPDATE invoices SET updated_at=clock_timestamp() WHERE shop_id=$1 AND id=$2",[shop,invId]);
  assert.equal((await send(path,{...staleBody,snapshotDigest:stale.snapshotDigest,reviewOnly:true})).statusCode,409);
- console.log('PASS durable owner-only payment correction review, exact source/amount, stale denial, replay and no financial mutation');
+ const withdrawPath=path+'/'+receipt.reviewId+'/withdraw',withdrawBody={reason:'Synthetic review withdrawn after checking evidence'};
+ assert.equal((await send(withdrawPath,withdrawBody,randomUUID(),cashierToken)).statusCode,403);
+ assert.equal((await send(path+'/'+randomUUID()+'/withdraw',withdrawBody)).statusCode,404);
+ const withdrawKey=randomUUID();
+ const withdrawalPair=await Promise.all([send(withdrawPath,withdrawBody,withdrawKey),send(withdrawPath,withdrawBody,withdrawKey)]);
+ const withdrawals=withdrawalPair.map(ok);
+ assert.ok(withdrawals.every(w=>w.status==='WITHDRAWN'&&w.reviewId===receipt.reviewId&&w.postingAllowed===false&&w.reviewOnly===true&&w.externalReversalExecuted===false&&w.physicalCashDisbursed===false));
+ assert.equal(withdrawals[0].withdrawalId,withdrawals[1].withdrawalId);
+ assert.equal((await send(withdrawPath,withdrawBody)).statusCode,409);
+ const closed=ok(await send(path));assert.equal(closed.reviews.length,1);assert.equal(closed.reviews[0].status,'WITHDRAWN');assert.equal(closed.reviews[0].withdrawalReason,withdrawBody.reason);assert.equal(closed.reviews[0].withdrawalId,withdrawals[0].withdrawalId);
+ const afterWithdraw=ok(await send('/orders/'+invId));assert.equal(afterWithdraw.order.dueMinor,0);assert.equal(afterWithdraw.order.receivedMinor,200);assert.equal(afterWithdraw.payments.length,1);
+ console.log('PASS durable owner-only payment correction review and withdrawal, exact original, stale denial, replay and no financial mutation');
  if(process.env.AGENT_C_G10_ACTIVE_QA==='YES'||process.env.AGENT_C_G10_SCHEMA_ABSENT_QA==='YES'){
   const original=ok(await send('/orders',{sourceLocationId:location,customer:{name:'Synthetic exchange QA',phone:'01712345678'},
    lines:[{description:'Synthetic PCS',quantity:'1',unitPriceMinor:100,productId:product,requiresDelivery:true}],
