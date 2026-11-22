@@ -858,11 +858,37 @@ try{
   assert.equal(serialProof.rows.length,4);assert.ok(serialProof.rows.filter(u=>badKeys.includes(u.serial_number)).every(u=>u.state==='RETURN_NONSTOCK'));assert.ok(serialProof.rows.filter(u=>goodKeys.includes(u.serial_number)).every(u=>u.state==='AVAILABLE'));
   const qloc=randomUUID();await scope(admin,tx=>tx.query("INSERT INTO inventory_locations(shop_id,id,branch_id,code,name,kind,created_by) VALUES($1,$2,$3,'TMIX','Tracked mixed quarantine','QUARANTINE',$4)",[shop,qloc,branch,owner]));
   const nonstock='/inventory-locations/'+qloc+'/nonstock-serials';
-  for(const u of serialProof.rows.filter(u=>badKeys.includes(u.serial_number))){
+  const damagedMembers=serialProof.rows.filter(u=>badKeys.includes(u.serial_number));
+  const packEndpoint='/inventory-locations/'+qloc+'/nonstock-packs';
+  if(process.env.AGENT_A_NONSTOCK_PACK_OPEN_QA==='YES'){
+   const notYet=await get(packEndpoint+'?rootId='+boxes[1]);assert.equal(notYet.statusCode,200,notYet.body);assert.equal(notYet.json().pack,null);
+  }
+  for(const u of damagedMembers){
     const found=await get(nonstock+'?serialNumber='+encodeURIComponent(u.serial_number));assert.equal(found.statusCode,200,found.body);assert.equal(found.json().units[0].id,u.id);
     const hold={unitId:u.id,originalReturnEventId:u.event_id,serialNumber:u.serial_number,action:'HOLD',reference:'TRACKED-MIX-HOLD',inspectionEvidence:'Original damaged member physically witnessed in quarantine after mixed receipt',confirmed:true};
     const held=await post(nonstock,hold);assert.equal(held.statusCode,200,held.body);
     await certifySalvageInspection(nonstock,hold);
+  }
+  if(process.env.AGENT_A_NONSTOCK_PACK_OPEN_QA==='YES'){
+   const available=await get(packEndpoint+'?rootId='+boxes[1]);assert.equal(available.statusCode,200,available.body);assert.equal(available.json().pack.id,boxes[1]);assert.equal(available.json().pack.members.length,2);
+   const members=damagedMembers.map(u=>({unitId:u.id,serialNumber:u.serial_number,originalReturnEventId:u.event_id}));
+   const open={rootId:boxes[1],confirmed:true,inspectionEvidence:'Physically opened original damaged box and checked every original serial',members};
+   const evidence=async()=>scope(app,async tx=>(await tx.query("SELECT (SELECT count(*)::int FROM stock_movements WHERE shop_id=$1) stock,(SELECT count(*)::int FROM cogs_stock_events WHERE shop_id=$1) cost,(SELECT count(*)::int FROM refund_records WHERE shop_id=$1) refunds,(SELECT count(*)::int FROM electronics_serial_pack_events WHERE shop_id=$1 AND kind='NONSTOCK_OPEN') opens",[shop])).rows[0]);
+   const prior=await evidence();
+   for(const wrong of [{...open,members:members.slice(0,1)},{...open,members:[members[0],members[0]]},{...open,members:[{...members[0],serialNumber:'WRONG'},members[1]]},{...open,members:[{...members[0],originalReturnEventId:randomUUID()},members[1]]},{...open,rootId:boxes[0]}]){
+    const denied=await post(packEndpoint+'/open',wrong);assert.ok(denied.statusCode>=400&&denied.statusCode<500,denied.body);assert.deepEqual(await evidence(),prior);
+   }
+   const keyOpen=key(),opened=await Promise.all([post(packEndpoint+'/open',open,keyOpen),post(packEndpoint+'/open',open,keyOpen)]);
+   for(const r of opened)assert.equal(r.statusCode,200,r.body);
+   assert.equal(opened[0].json().eventId,opened[1].json().eventId);assert.deepEqual(opened.map(r=>r.json().replayed).sort(),[false,true]);
+   assert.deepEqual(await evidence(),{...prior,opens:prior.opens+1});
+   const meta=await scope(app,tx=>tx.query("SELECT c.state,c.location_id,c.origin_location_id,(SELECT count(*)::int FROM electronics_serial_pack_memberships m WHERE m.shop_id=c.shop_id AND m.box_id=c.id) members FROM electronics_serial_pack_containers c WHERE c.shop_id=$1 AND c.id=$2",[shop,boxes[1]]));
+   assert.deepEqual(meta.rows,[{state:'OPEN',location_id:qloc,origin_location_id:location,members:0}]);
+   const detached=await scope(app,tx=>tx.query("SELECT u.state,m.box_id,m.location_id FROM electronics_serial_units u JOIN electronics_serial_pack_memberships m ON m.shop_id=u.shop_id AND m.unit_id=u.id WHERE u.shop_id=$1 AND u.id=ANY($2::uuid[])",[shop,members.map(x=>x.unitId)]));
+   assert.equal(detached.rows.length,2);assert.ok(detached.rows.every(x=>x.state==='RETURN_NONSTOCK'&&x.box_id===null&&x.location_id===location));
+   assert.equal((await post(packEndpoint+'/open',open)).statusCode,409);assert.equal((await get(packEndpoint+'?rootId='+boxes[1])).json().pack,null);
+   assert.deepEqual(await facts(),after);
+   console.log('AGENT_A_NONSTOCK_PACK_OPEN_PASS original physical held member witnesses, duplicate denial, exact metadata, no stock/COGS/refund');
   }
   for(const k of goodKeys){const found=await get(nonstock+'?serialNumber='+encodeURIComponent(k));assert.equal(found.statusCode,200,found.body);assert.deepEqual(found.json().units,[]);}
   assert.equal((await post(path,body)).statusCode,409);assert.deepEqual(await facts(),after);

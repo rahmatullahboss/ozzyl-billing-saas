@@ -32,6 +32,36 @@ export async function g16NonstockSerialsTx(tx:G16Tx,p:G16Principal,locationId:st
  AND ($3::text IS NULL OR u.serial_key=upper(btrim($3))) ORDER BY u.serial_key LIMIT 500`,[p.actor.shopId,locationId,serialNumber??null]);
  return {enabled:true,salvageInspectionEnabled,units:r.rows};
 }
+type NonstockPackMember={unitId:string;originalReturnEventId:string;serialNumber:string};
+export async function g16NonstockPackOptionsTx(tx:G16Tx,p:G16Principal,locationId:string,rootId?:string){
+ const epoch=await authority(tx,p);
+ if(!epoch||!(await tx.query("SELECT to_regprocedure('public.g16_open_nonstock_pack(uuid,uuid,uuid,uuid,text,bigint,text,text,jsonb)') IS NOT NULL AS ready")).rows[0]?.ready)return {enabled:false,pack:null};
+ const loc=await g16LocationTx(tx,p,locationId,'ADMIN');
+ if(loc.kind!=='QUARANTINE')g16Fail('G16_NONSTOCK_PACK_LOCATION_INVALID',422);
+ if(!rootId)return {enabled:true,pack:null};
+ const rows=await tx.query(`SELECT c.id,c.kind,g.invoice_line_id AS "invoiceLineId",g.selling_factor::int AS factor,
+ jsonb_agg(jsonb_build_object('unitId',u.id,'serialNumber',u.serial_number,'originalReturnEventId',e.id) ORDER BY u.id) members
+ FROM electronics_serial_pack_containers c JOIN electronics_serial_pack_invoice_groups g ON g.shop_id=c.shop_id AND g.container_id=c.id AND g.product_id=c.product_id AND g.location_id=c.location_id
+ JOIN electronics_serial_units u ON u.shop_id=g.shop_id AND u.id=ANY(g.unit_ids) AND u.invoice_line_id=g.invoice_line_id AND u.state='RETURN_NONSTOCK'
+ JOIN electronics_serial_pack_memberships m ON m.shop_id=u.shop_id AND m.unit_id=u.id AND m.box_id=ANY(g.box_ids)
+ JOIN electronics_serial_events e ON e.shop_id=u.shop_id AND e.unit_id=u.id AND e.invoice_line_id=u.invoice_line_id AND e.event_type='RETURNED'
+ JOIN electronics_serial_events h ON h.shop_id=e.shop_id AND h.unit_id=e.unit_id AND h.nonstock_origin_event_id=e.id AND h.event_type='NONSTOCK_HELD' AND h.nonstock_location_id=$2
+ WHERE c.shop_id=$1 AND c.id=$3 AND c.state='SEALED' AND c.parent_carton_id IS NULL
+ AND NOT EXISTS(SELECT 1 FROM electronics_serial_events d WHERE d.shop_id=e.shop_id AND d.unit_id=e.unit_id AND d.nonstock_origin_event_id=e.id AND d.event_type='NONSTOCK_DISPOSED')
+ GROUP BY c.id,c.kind,g.invoice_line_id,g.selling_factor
+ HAVING count(DISTINCT u.id)=g.selling_factor AND count(*)=g.selling_factor`,[p.actor.shopId,locationId,rootId]);
+ return {enabled:true,pack:rows.rows.length===1?rows.rows[0]:null};
+}
+export async function g16OpenNonstockPackTx(tx:G16Tx,p:G16Principal,locationId:string,body:{rootId:string;confirmed:true;inspectionEvidence:string;members:NonstockPackMember[]},key:string){
+ const epoch=await authority(tx,p);
+ if(!epoch||!(await tx.query("SELECT to_regprocedure('public.g16_open_nonstock_pack(uuid,uuid,uuid,uuid,text,bigint,text,text,jsonb)') IS NOT NULL AS ready")).rows[0]?.ready)g16Fail('G16_NONSTOCK_PACK_SCHEMA_PENDING');
+ try{
+  const r=await tx.query<{receipt:{eventId:string;rootId:string;locationId:string;unitIds:string[];stockChanged:false;moneyPosted:false;replayed:boolean}}>('SELECT public.g16_open_nonstock_pack($1,$2,$3,$4,$5,$6::bigint,$7,$8,$9::jsonb) AS receipt',[p.actor.shopId,body.rootId,locationId,p.actor.id,p.sessionHash,epoch,key,body.inspectionEvidence,JSON.stringify(body.members)]);
+  const receipt=r.rows[0]?.receipt;
+  if(!receipt?.eventId||receipt.rootId!==body.rootId||receipt.locationId!==locationId||receipt.stockChanged!==false||receipt.moneyPosted!==false||receipt.unitIds.length!==body.members.length||!body.members.every(m=>receipt.unitIds.includes(m.unitId)))g16Fail('G16_NONSTOCK_PACK_RECEIPT_INVALID');
+  return receipt;
+ }catch(e){const x=e as {code?:string;message?:string};if(['42501','23514','23505'].includes(x.code??''))g16Fail(x.message?.startsWith('G16_')?x.message:'G16_NONSTOCK_PACK_CONFLICT',x.code==='42501'?403:409);throw e;}
+}
 export async function g16NonstockDispositionTx(tx:G16Tx,p:G16Principal,body:NonstockCommand,key:string){
  const epoch=await authority(tx,p);if(!epoch)g16Fail('G16_SERIAL_NONSTOCK_NOT_READY');
  if(body.action.startsWith('SALVAGE_')&&!(await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_nonstock_salvage_inspection_ready()') IS NOT NULL AS ready")).rows[0]?.ready)g16Fail('G16_NONSTOCK_SALVAGE_SCHEMA_PENDING');

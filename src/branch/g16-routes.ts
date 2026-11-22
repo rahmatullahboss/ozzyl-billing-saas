@@ -18,7 +18,7 @@ import {loadVerifiedMarginPage,loadVerifiedBranchMarginTotals} from '../retail/r
 import {g16StockReconciliationTx} from './g16-stock-reconciliation.js';
 import {g16ProductAvailabilityTx} from './g16-product-availability.js';
 import {g16QuarantinedSerialOptionsTx,g16ReleaseQuarantinedSerialTx,g16DisposeStockedSerialTx,g16QuarantinedPackOptionsTx,g16OpenQuarantinedPackTx,g16ClassifyQuarantinedPackTx} from './g16-serial-inspection.js';
-import {g16NonstockSerialsTx,g16NonstockDispositionTx} from './g16-serial-nonstock.js';
+import {g16NonstockSerialsTx,g16NonstockDispositionTx,g16NonstockPackOptionsTx,g16OpenNonstockPackTx} from './g16-serial-nonstock.js';
 import {g16HistoricalSerialReleaseOptionsTx,g16ReconcileHistoricalSerialReleaseTx} from './g16-historical-serial-reconciliation.js';
 import {g16PrincipalTx,g16BranchTx} from './g16-common.js';
 import {g16RecordOpeningCountTx,g16WitnessOpeningCountTx,g16OpeningPreviewTx}
@@ -187,6 +187,16 @@ export function registerG16BranchRoutes(app:FastifyInstance):void{
     const body=z.strictObject({unitId:uuid,destinationLocationId:uuid,expectedTransferId:uuid,
       inspectionEvidence:z.string().trim().min(12).max(400)}).parse(request.body);
     return scopedTx(id,tx=>g16ReleaseQuarantinedSerialTx(tx,p,{...body,sourceLocationId:loc},validKey(request.headers['idempotency-key'])));
+  });
+  app.get('/api/shops/:shopId/inventory-locations/:locationId/nonstock-packs',async request=>{
+    const {shopId:id,locationId:loc}=locationId.parse(request.params),p=await principal(request,id);
+    const q=z.strictObject({rootId:uuid.optional()}).parse(request.query);
+    return scopedTx(id,tx=>g16NonstockPackOptionsTx(tx,p,loc,q.rootId));
+  });
+  app.post('/api/shops/:shopId/inventory-locations/:locationId/nonstock-packs/open',async request=>{
+    const {shopId:id,locationId:loc}=locationId.parse(request.params),p=await principal(request,id);
+    const body=z.strictObject({rootId:uuid,confirmed:z.literal(true),inspectionEvidence:z.string().trim().min(12).max(400),members:z.array(z.strictObject({unitId:uuid,originalReturnEventId:uuid,serialNumber:z.string().trim().min(4).max(120)})).min(1).max(500)}).parse(request.body);
+    return scopedTx(id,tx=>g16OpenNonstockPackTx(tx,p,loc,body,validKey(request.headers['idempotency-key'])));
   });
   app.get('/api/shops/:shopId/inventory-locations/:locationId/nonstock-serials',async request=>{
     const {shopId:id,locationId:loc}=locationId.parse(request.params),p=await principal(request,id);

@@ -48,3 +48,27 @@ test('nonstock salvage inspection/rejection never claims saleable stock and unce
  await expect(page.getByRole('button',{name:'Confirm disposal'})).toBeVisible();
  expect(calls).toHaveLength(4);expect(calls[0]).toEqual(calls[1]);expect(calls[1]).toEqual(calls[2]);expect(calls[3].body.action).toBe('SALVAGE_REJECT');
 });
+
+test('physically opening a returned nonstock pack requires every exact serial and original receipt',async({page})=>{
+ const root='18d0147d-0bab-44ee-8b6a-e325914c2af3',members=[{unitId:'unit-a',serialNumber:'SERIAL-A',originalReturnEventId:'return-a'},{unitId:'unit-b',serialNumber:'SERIAL-B',originalReturnEventId:'return-b'}];const calls:any[]=[];
+ await page.route('**/nonstock-packs**',async route=>{
+  if(route.request().method()==='GET')return route.fulfill({json:{enabled:true,pack:new URL(route.request().url()).searchParams.has('rootId')?{id:root,kind:'BOX',factor:2,members}:null}});
+  calls.push({key:route.request().headers()['idempotency-key'],body:route.request().postDataJSON()});
+  if(calls.length===1)return route.fulfill({status:503,json:{code:'Unknown outcome'}});
+  if(calls.length===2)return route.fulfill({json:{eventId:'event',rootId:root,locationId:'quarantine',unitIds:['unit-a'],moneyPosted:false,stockChanged:false}});
+  return route.fulfill({json:{eventId:'event',rootId:root,locationId:'quarantine',unitIds:['unit-a','unit-b'],moneyPosted:false,stockChanged:false,replayed:true}});
+ });
+ await page.goto('/browser-tests/agent-a-custody-harness.html?opening');
+ await page.getByLabel('Physical pack ID').fill(root);
+ await page.getByRole('button',{name:'Find original pack'}).click();
+ await page.getByLabel(/Scan witnessed serial 1/).fill('SERIAL-A');
+ await page.getByLabel(/Scan witnessed serial 2/).fill('WRONG');
+ await page.getByLabel('Opening evidence').fill('Physically opened original box, inspected every member');
+ const confirm=page.getByLabel('I opened the original pack and witnessed every member');const button=page.getByRole('button',{name:'Confirm pack opening'});
+ await confirm.check();await expect(button).toBeDisabled();
+ await page.getByLabel(/Scan witnessed serial 2/).fill('SERIAL-B');await confirm.check();await button.click();
+ await expect(page.getByRole('alert')).toContainText('Unknown outcome');await expect(page.getByLabel(/Scan witnessed serial 1/)).toBeDisabled();
+ await page.getByRole('button',{name:'Retry same opening'}).click();await expect(page.getByRole('alert')).toContainText('Unverified opening receipt');
+ await page.getByRole('button',{name:'Retry same opening'}).click();await expect(page.getByRole('status')).toContainText('Members remain nonstock; stock and money unchanged.');
+ expect(calls).toHaveLength(3);expect(calls[0]).toEqual(calls[1]);expect(calls[1]).toEqual(calls[2]);expect(calls[0].body).toMatchObject({rootId:root,members});
+});
