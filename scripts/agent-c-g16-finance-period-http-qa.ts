@@ -248,13 +248,15 @@ try{
  // Real immediate POS sale/refund must affect original revenue independently
  // of the refund collection channel and the branch recording the return.
  const immediateBeforeA=await period(branch,today),immediateBeforeB=await period(otherBranch,today);
+ const lifetime=async(b:string)=>ok(await send('/reports/branch-summary?branchId='+b)).finance;
+ const lifetimeBefore=await lifetime(branch);
  const immediate=ok(await send('/bills',{sourceLocationId:location,
    customer:{name:'Immediate refund QA',phone:'01712345678'},
    lines:[{description:'Synthetic PCS',quantity:'1',unitPriceMinor:100,productId:product}],
    payments:[{method:'MANUAL_BANK',amountMinor:100}]}));
  const immediateLine=(await db.query('SELECT id FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2',[shop,immediate.id])).rows[0].id;
  const immediateKey=randomUUID(),immediatePath='/bills/'+immediate.id+'/refund';
- const immediateBody={confirmed:true,reason:'Synthetic original POS return',method:'MANUAL_BANK',expectedAmountMinor:100,
+ const immediateBody={confirmed:true,reason:'Synthetic original POS return',method:'MANUAL_MOBILE',expectedAmountMinor:100,
    branchId:otherBranch,receivedItems:[{invoiceLineId:immediateLine,returnLocationId:location,inspected:true}]};
  const immediateRefund=await send(immediatePath,immediateBody,immediateKey);
  assert.equal(immediateRefund.statusCode,201,immediateRefund.body);
@@ -268,6 +270,18 @@ try{
  assert.equal(delta(immediateAfterA,immediateBeforeA,'MANUAL_NONCASH_REFUND_RECORDED'),0n);
  assert.equal(delta(immediateAfterB,immediateBeforeB,'MANUAL_NONCASH_REFUND_RECORDED'),100n);
  assert.equal(delta(immediateAfterA,immediateBeforeA,'RETURN_CREDIT','shop'),100n);
+ const method=(p:any,d:string,m:string)=>p.paymentMethods.find((x:any)=>x.direction===d&&x.method===m);
+ const methodDelta=(after:any,before:any,d:string,m:string,scope='branch')=>BigInt(method(after,d,m)[scope].minor)-BigInt(method(before,d,m)[scope].minor);
+ assert.equal(methodDelta(immediateAfterA,immediateBeforeA,'COLLECTION','MANUAL_BANK'),100n);
+ assert.equal(methodDelta(immediateAfterA,immediateBeforeA,'COLLECTION','MANUAL_MOBILE'),0n);
+ assert.equal(methodDelta(immediateAfterB,immediateBeforeB,'REFUND','MANUAL_MOBILE'),100n);
+ assert.equal(methodDelta(immediateAfterB,immediateBeforeB,'REFUND','MANUAL_BANK'),0n);
+ assert.equal(methodDelta(immediateAfterB,immediateBeforeB,'REFUND','MANUAL_MOBILE','shop'),100n);
+ assert.equal(method(immediateAfterB,'REFUND','EXCHANGE_CREDIT').internal,true);
+ assert.equal(method(immediateAfterB,'REFUND','MANUAL_MOBILE').internal,false);
+ const lifetimeAfter=await lifetime(branch);
+ assert.equal(BigInt(lifetimeAfter.originalSaleReturnCreditsMinor)-BigInt(lifetimeBefore.originalSaleReturnCreditsMinor),100n);
+ assert.equal(lifetimeAfter.netSalesMinor,lifetimeBefore.netSalesMinor);
  console.log('PASS real immediate POS refund revenue attribution, cross-branch refund and replay protection');
  console.log('AGENT_C_FINANCE_PERIOD_HTTP PASS (optional G10 ACTIVE denial '+(process.env.AGENT_C_G10_ACTIVE_QA==='YES'?'tested':'not requested')+')');
 }finally{if(app)await app.close();await db.end();}
