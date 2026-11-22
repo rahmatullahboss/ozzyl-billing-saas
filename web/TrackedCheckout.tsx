@@ -26,7 +26,7 @@ function serialFactorForRow(row:TrackedCheckoutRow,products:SellingUnitProduct[]
 export function TrackedCheckout({shopId,shopName,rows,products,totalMinor,discount,method,onClose,onSaved,onViewOrders,owner,initialCustomer,emiEnabled=false,g16Source}:{
   shopId:string;shopName:string;rows:TrackedCheckoutRow[];products:SellingUnitProduct[];totalMinor:number;discount?:CreateTrackedOrderInput['discount'];
   method:OrderPaymentMethod;owner:boolean;initialCustomer:CustomerDraft;emiEnabled?:boolean;
-  g16Source?:{sourceLocationId:string;branchId:string;shift?:{id:string;branchId:string}|null;locations?:{id:string;name:string;branchId?:string;branchName?:string}[];crossBranchOrderReady?:boolean;reservationExpiryReady?:boolean;reservationAutoExpiryReady?:boolean};
+  g16Source?:{sourceLocationId:string;branchId:string;shift?:{id:string;branchId:string}|null;locations?:{id:string;name:string;branchId?:string;branchName?:string}[];crossBranchOrderReady?:boolean;splitOrderReady?:boolean;reservationExpiryReady?:boolean;reservationAutoExpiryReady?:boolean};
   onClose:()=>void;onSaved:()=>void;onViewOrders:()=>void
 }){
   const {t,language}=useLanguage();
@@ -49,6 +49,25 @@ export function TrackedCheckout({shopId,shopName,rows,products,totalMinor,discou
     return g16Source&&unit&&['BOX','CARTON'].includes(unit.code)?unit.id:undefined;
   };
   const [lineLocations,setLineLocations]=useState<Record<string,string>>({});
+  const [splits,setSplits]=useState<Record<string,{sourceLocationId:string;quantity:string}[]>>({});
+  const splitActive=Object.keys(splits).length>0;
+  const splitEligible=Boolean(g16Source?.splitOrderReady&&owner&&delivery!=='TAKE_NOW'&&
+    rows.every(r=>r.productId&&!r.sellingUnitId&&!r.bundleRecipeId&&!r.scaleBarcode&&!r.serialNumbers?.length&&!r.physicalPackIds?.length&&/^[1-9][0-9]*$/.test(r.quantity)));
+  function changeSplit(rowId:string,index:number,patch:Partial<{sourceLocationId:string;quantity:string}>){
+    setSplits(old=>({...old,[rowId]:old[rowId].map((a,i)=>i===index?{...a,...patch}:a)}));
+  }
+  function toggleSplit(row:TrackedCheckoutRow){
+    setSplits(old=>{
+      const next={...old};
+      if(next[row.id])delete next[row.id];
+      else{
+        const first=lineLocations[row.id]??g16Source!.sourceLocationId;
+        const second=allowedLocations.find(l=>l.id!==first)?.id??'';
+        next[row.id]=[{sourceLocationId:first,quantity:String(Number(row.quantity)-1)},{sourceLocationId:second,quantity:'1'}];
+      }
+      return next;
+    });
+  }
   const allowedLocations=(g16Source?.locations??[]).filter(l=>!l.branchId||l.branchId===g16Source?.branchId||
     owner&&g16Source?.crossBranchOrderReady&&delivery!=='TAKE_NOW');
   const hasRemoteLocation=rows.some(row=>g16Source?.locations?.some(l=>l.id===lineLocations[row.id]&&l.branchId&&l.branchId!==g16Source.branchId));
@@ -72,9 +91,14 @@ export function TrackedCheckout({shopId,shopName,rows,products,totalMinor,discou
     setBusy(true);setError('');
     try{
       if(!attempt.current){
-        if(g16Source&&rows.some(row=>lineLocations[row.id]&&lineLocations[row.id]!==g16Source.sourceLocationId&&!allowedLocations.some(l=>l.id===lineLocations[row.id])))
+        if(splitActive&&(!splitEligible||rows.some(r=>splits[r.id]?.some(a=>!allowedLocations.some(l=>l.id===a.sourceLocationId)||!/^[1-9][0-9]*$/.test(a.quantity))||
+          (splits[r.id]&&(new Set(splits[r.id].map(a=>a.sourceLocationId)).size!==splits[r.id].length||splits[r.id].reduce((n,a)=>n+Number(a.quantity),0)!==Number(r.quantity))))))
+          throw Error(language==='bn'?'লোকেশনভিত্তিক পরিমাণের যোগফল ও অনন্য লোকেশন যাচাই করুন।':'Verify exact total quantity and distinct locations for each split.');
+        if(g16Source&&rows.some(row=>!splits[row.id]&&lineLocations[row.id]&&lineLocations[row.id]!==g16Source.sourceLocationId&&!allowedLocations.some(l=>l.id===lineLocations[row.id])))
           throw Error(language==='bn'?'নির্বাচিত লোকেশন এই ডেলিভারি পদ্ধতিতে অনুমোদিত নয়।':'Selected source is not allowed for this delivery method.');
-        if(hasRemoteLocation&&!rows.some(row=>!lineLocations[row.id]||g16Source?.locations?.some(l=>l.id===lineLocations[row.id]&&l.branchId===g16Source.branchId)))
+        if((hasRemoteLocation||splitActive)&&!rows.some(row=>splits[row.id]?
+          splits[row.id].some(a=>g16Source?.locations?.some(l=>l.id===a.sourceLocationId&&l.branchId===g16Source.branchId)):
+          !lineLocations[row.id]||g16Source?.locations?.some(l=>l.id===lineLocations[row.id]&&l.branchId===g16Source.branchId)))
           throw Error(language==='bn'?'বিলের মূল শাখা থেকে অন্তত একটি লাইন রাখতে হবে।':'At least one line must use the issuing branch.');
         if(rows.some(row=>row.sellingUnitId&&row.sellingUnitQuoteVerified!==true)||
            rows.some(row=>row.bundleRecipeId&&row.bundleQuoteVerified!==true)||
@@ -104,8 +128,9 @@ export function TrackedCheckout({shopId,shopName,rows,products,totalMinor,discou
           method,delivery,expectedDate,paymentDueDate,deliveryNote,totalMinor,discount,g16Source,
           reservationExpiresOn:owner&&g16Source?.reservationExpiryReady&&payment==='DUE'&&downMinor===0&&delivery!=='TAKE_NOW'?reservationExpiresOn||undefined:undefined,
           autoReleaseReservation:owner&&g16Source?.reservationAutoExpiryReady&&payment==='DUE'&&downMinor===0&&delivery!=='TAKE_NOW'&&reservationExpiresOn&&autoReleaseReservation?true:undefined,
-          lineSources:g16Source?rows.flatMap((row,i)=>lineLocations[row.id]&&lineLocations[row.id]!==g16Source.sourceLocationId?
-            [{lineNo:i+1,sourceLocationId:lineLocations[row.id]}]:[]):undefined
+          lineSources:g16Source?rows.flatMap((row,i)=>!splits[row.id]&&lineLocations[row.id]&&lineLocations[row.id]!==g16Source.sourceLocationId?
+            [{lineNo:i+1,sourceLocationId:lineLocations[row.id]}]:[]):undefined,
+          lineAllocations:g16Source?rows.flatMap((row,i)=>splits[row.id]?[{lineNo:i+1,allocations:splits[row.id]}]:[]):undefined
         },today);
         attempt.current={key:newOrderKey(),body};
       }
@@ -148,11 +173,20 @@ export function TrackedCheckout({shopId,shopName,rows,products,totalMinor,discou
             !rows.some(row=>!row.productId||row.bundleRecipeId||row.scaleBarcode||row.serialNumbers?.length)&&
             <details className="tracked-optional"><summary>{language==='bn'?'লাইনভিত্তিক স্টক লোকেশন (সাধারণ PCS)':'Per-line stock shelf (ordinary PCS)'}</summary>
               {g16Source.crossBranchOrderReady&&<p className="tracked-field-note">{language==='bn'?'পরবর্তী পিকআপ বা ডেলিভারিতে ভিন্ন শাখার লোকেশন নির্বাচন করুন। প্রতিটি শাখা আলাদাভাবে হস্তান্তর করতে হবে।':'Select another branch for later pickup or delivery. Handover is recorded separately at each branch.'}</p>}
-              {rows.map(row=><label key={row.id}>{row.description}<select disabled={locked}
+              {rows.map(row=><div key={row.id}><label>{row.description}<select disabled={locked||!!splits[row.id]}
                 value={lineLocations[row.id]??g16Source.sourceLocationId} onChange={e=>{
                   setLineLocations(old=>({...old,[row.id]:e.target.value}));
                   setSerialByRow(old=>({...old,[row.id]:[]}));
-                }}>{allowedLocations.map(l=><option key={l.id} value={l.id}>{l.branchName?l.branchName+' — ':''}{l.name}</option>)}</select></label>)}
+                }}>{allowedLocations.map(l=><option key={l.id} value={l.id}>{l.branchName?l.branchName+' — ':''}{l.name}</option>)}</select></label>
+                {(splits[row.id]||splitEligible&&Number(row.quantity)>1)&&<label><input type="checkbox" disabled={locked} checked={!!splits[row.id]} onChange={()=>toggleSplit(row)}/>{language==='bn'?'একাধিক লোকেশনে পরিমাণ ভাগ করুন':'Split quantity across locations'}</label>}
+                {splits[row.id]?.map((a,i)=><div key={i} className="tracked-fields two">
+                  <label>{language==='bn'?'লোকেশন':'Location'}<select disabled={locked} value={a.sourceLocationId} onChange={e=>changeSplit(row.id,i,{sourceLocationId:e.target.value})}>
+                    <option value="">{language==='bn'?'নির্বাচন করুন':'Select location'}</option>{allowedLocations.map(l=><option key={l.id} value={l.id}>{l.branchName?l.branchName+' — ':''}{l.name}</option>)}</select></label>
+                  <label>{language==='bn'?'পরিমাণ':'Quantity'}<input type="number" min="1" step="1" disabled={locked} value={a.quantity} onChange={e=>changeSplit(row.id,i,{quantity:e.target.value})}/></label>
+                  {splits[row.id].length>2&&<button type="button" disabled={locked} onClick={()=>setSplits(v=>({...v,[row.id]:v[row.id].filter((_,j)=>j!==i)}))}>{language==='bn'?'বাদ দিন':'Remove'}</button>}
+                </div>)}
+                {splits[row.id]&&splits[row.id].length<Math.min(allowedLocations.length,Number(row.quantity))&&<button type="button" disabled={locked} onClick={()=>setSplits(v=>({...v,[row.id]:[...v[row.id],{sourceLocationId:'',quantity:'1'}]}))}>{language==='bn'?'আরেকটি লোকেশন':'Add location'}</button>}
+              </div>)}
             </details>}
           {serialUiEnabled&&rows.filter(row=>row.productId).map(row=><SerialSelection key={row.id}
             shopId={shopId} productId={row.productId!} sourceLocationId={lineLocations[row.id]??g16Source?.sourceLocationId} quantity={row.quantity} sellingFactor={serialFactorForRow(row,products)}
@@ -179,7 +213,7 @@ export function TrackedCheckout({shopId,shopName,rows,products,totalMinor,discou
                 {id:'TAKE_NOW',name:t('checkout.now')},
                 {id:'PICKUP_LATER',name:t('checkout.pickupLater')},
                 {id:'SHIP_LATER',name:t('checkout.shipLater')}
-              ].map(choice=><label key={choice.id} className={delivery===choice.id?'chosen':''}><input type="radio" name="tracked-delivery" disabled={locked||choice.id==='TAKE_NOW'&&hasRemoteLocation} checked={delivery===choice.id} onChange={()=>setDelivery(choice.id as OrderHandoverMethod)}/>{choice.name}</label>)}</div>
+              ].map(choice=><label key={choice.id} className={delivery===choice.id?'chosen':''}><input type="radio" name="tracked-delivery" disabled={locked||choice.id==='TAKE_NOW'&&(hasRemoteLocation||splitActive)} checked={delivery===choice.id} onChange={()=>setDelivery(choice.id as OrderHandoverMethod)}/>{choice.name}</label>)}</div>
               {delivery!=='TAKE_NOW'&&<label className="tracked-extra-label" >{t('checkout.deliveryDate')} <b>*</b><input type="date" required min={today} disabled={locked} value={expectedDate} onChange={e=>setExpectedDate(e.target.value)}/></label>}
               {owner&&g16Source?.reservationExpiryReady&&payment==='DUE'&&paidPreview===0&&delivery!=='TAKE_NOW'&&
                 <label className="tracked-extra-label">{language==='bn'?'রিজার্ভের শেষ দিন (ঐচ্ছিক)':'Reservation valid through (optional)'}

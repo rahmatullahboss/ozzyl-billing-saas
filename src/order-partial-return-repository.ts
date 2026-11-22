@@ -50,8 +50,9 @@ export async function returnPartialTrackedOrder(tx:OrderTx,actor:ShopActor,id:st
   if(!inv?.tracked_order)orderFail('NOT_FOUND','অর্ডার পাওয়া যায়নি',404);
   if(inv.status!=='POSTED')orderFail('ORDER_CLOSED','আগেই ফেরত বা বাতিল অর্ডার',409);
   const g16=await resolveG16ExistingOrderTx(tx,shop,actor,principal?.sessionHash,id);
+  const multiSource=Boolean(g16&&new Set(Object.values(g16.originalLineSources??{})).size>1);
   if(g16){
-    if(g16.crossBranch&&!await g16CrossBranchPartialReturnReadyTx(tx))orderFail('G16_CROSS_BRANCH_PARTIAL_RETURN_NOT_ADMITTED','Use original inspected full return for cross-branch orders',409);
+    if(multiSource&&!await g16CrossBranchPartialReturnReadyTx(tx))orderFail('G16_CROSS_BRANCH_PARTIAL_RETURN_NOT_ADMITTED','Use original inspected full return for cross-branch orders',409);
     const special=body.items.some(x=>x.serialNumbers?.length||x.releaseSerialNumbers?.length||x.physicalPackIds?.length||x.releasePhysicalPackIds?.length||x.intactSealsInspected);
     const pack=body.items.some(x=>x.physicalPackIds?.length||x.releasePhysicalPackIds?.length||x.intactSealsInspected);
     if(g10Split||body.items.some(x=>x.originalSaleMovementId)||(special&&process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED!=='1')||(pack&&!sealedPackSalesEnabled()))
@@ -60,7 +61,7 @@ export async function returnPartialTrackedOrder(tx:OrderTx,actor:ShopActor,id:st
       orderFail('G16_PARTIAL_RETURN_SPECIAL_CUSTODY_REQUIRED','Exact partial custody writer unavailable',409);
     const ready=await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_apply_original_partial_return(uuid,uuid,uuid,uuid,text,bigint,uuid,jsonb)') IS NOT NULL AS ready");
     if(!ready.rows[0]?.ready)orderFail('G16_TRACKED_ORDER_LOCATION_WRITER_REQUIRED','Partial return writer unavailable',409);
-    if(g16.crossBranch){
+    if(multiSource){
       const received=body.items.filter(x=>Number(x.receivedQuantity)>0);
       if(special||body.items.some(x=>Number(x.receivedQuantity)>0&&!x.restockable))
         orderFail('G16_CROSS_BRANCH_ORDINARY_OWNER_REQUIRED','Only inspected restockable ordinary PCS allowed',409);
@@ -254,7 +255,7 @@ export async function returnPartialTrackedOrder(tx:OrderTx,actor:ShopActor,id:st
   let stock=legacyStock;
   if(g16){
     const sources=await tx.query("SELECT DISTINCT source_location_id FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2",[shop,id]);
-    if(!g16.crossBranch&&(sources.rowCount!==1||sources.rows[0]?.source_location_id!==g16.sourceLocationId))
+    if(!multiSource&&(sources.rowCount!==1||sources.rows[0]?.source_location_id!==g16.sourceLocationId))
       orderFail('G16_PARTIAL_RETURN_LOCATION_REQUIRED','Single original source location required',409);
     try{
       const q=await tx.query<{result:{effects:NonNullable<typeof legacyStock>['effects'];allReturned:boolean}}>("SELECT public.g16_apply_original_partial_return($1,$2,$3,$4,$5,$6::bigint,$7,$8::jsonb) AS result",[shop,id,returnId,actor.id,g16.sessionHash,g16.authorityEpoch,body.cashShiftId??null,JSON.stringify(effects.map(e=>{const chosen=requested.get(e.invoiceLineId)!;return {...e,returnLocationId:body.returnLocationId??null,serialNumbers:chosen.serialNumbers,releaseSerialNumbers:chosen.releaseSerialNumbers,physicalPackIds:chosen.physicalPackIds,releasePhysicalPackIds:chosen.releasePhysicalPackIds,intactSealsInspected:chosen.intactSealsInspected};})) ]);

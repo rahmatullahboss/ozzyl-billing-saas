@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {buildTrackedDraft} from '../web/order-delivery-api.js';
+import {expandG16SourceAllocations} from '../src/branch/g16-source-allocation.js';
 
 const lines=[{description:'চাল',quantity:'5',unitPriceMinor:200000,productId:'7b43e8a1-c6bc-4acd-b1c1-38a3a3c1f3d2',requiresDelivery:true}];
 const base={
@@ -65,4 +66,22 @@ test('automatic release requires explicit separate opt-in and deadline',()=>{
  const auto=buildTrackedDraft({...unpaid,reservationExpiresOn:'2026-11-10',autoReleaseReservation:true},'2026-11-06');
  assert.equal(auto.autoReleaseReservation,true);assert.deepEqual(auto.initialPayments,[]);
  assert.throws(()=>buildTrackedDraft({...unpaid,autoReleaseReservation:true},'2026-11-06'));
+});
+
+test('logical row allocation retains exact quantity, price and original sources',()=>{
+  const groups=[{lineNo:1,allocations:[{sourceLocationId:'primary',quantity:'3'},{sourceLocationId:'secondary',quantity:'2'}]}];
+  const draft=buildTrackedDraft({...base,payment:'NONE',delivery:'PICKUP_LATER',expectedDate:'2026-11-16',
+    g16Source:{sourceLocationId:'primary',branchId:'branch'},lineAllocations:groups},'2026-11-06');
+  assert.deepEqual(draft.lineAllocations,groups);
+  const split=expandG16SourceAllocations(draft);
+  assert.equal(split.body.lineAllocations,undefined);
+  assert.deepEqual(split.body.lines.map(l=>[l.productId,l.quantity,l.unitPriceMinor]),[
+    [lines[0].productId,'3',200000],[lines[0].productId,'2',200000]]);
+  assert.deepEqual(split.body.lineSources,[{lineNo:1,sourceLocationId:'primary'},{lineNo:2,sourceLocationId:'secondary'}]);
+  assert.equal(split.groups[0].quantity,'5');
+  assert.deepEqual(draft.lineAllocations,groups,'request not mutated');
+  assert.throws(()=>expandG16SourceAllocations({...draft,handoverMethod:'TAKE_NOW'}));
+  assert.throws(()=>expandG16SourceAllocations({...draft,lines:[{...draft.lines[0],serialNumbers:['1234']}]}));
+  assert.throws(()=>expandG16SourceAllocations({...draft,lineAllocations:[{lineNo:1,allocations:[{sourceLocationId:'primary',quantity:'3'},{sourceLocationId:'primary',quantity:'2'}]}]}));
+  assert.throws(()=>expandG16SourceAllocations({...draft,lines:[...draft.lines,{...draft.lines[0],quantity:'1'}],discount:{mode:'FIXED',amountMinor:1}}));
 });

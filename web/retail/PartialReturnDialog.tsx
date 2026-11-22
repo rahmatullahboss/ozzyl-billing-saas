@@ -38,7 +38,7 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
   const [sourceContext,setSourceContext]=useState<CollectionContext|null>(null),[refundBranch,setRefundBranch]=useState(''),[returnLocation,setReturnLocation]=useState('');
   const [sourceError,setSourceError]=useState('');
   const g16=detail.g16PartialReturnEnabled!==undefined;
-  const crossBranch=Boolean(detail.g16HandoverLineSources?.length);
+  const crossBranch=Boolean(detail.g16FullReturnLineLocations?.length&&detail.g16PartialReturnEnabled);
   const receivingLocations=crossBranch?[...new Map((detail.g16FullReturnLineLocations??[]).map(l=>[l.id,l])).values()]:
     detail.g16FullReturnLocation?[detail.g16FullReturnLocation]:[];
   const hasReceipt=Object.values(choices).some(c=>mills(c.received)>0n);
@@ -307,7 +307,7 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
               const cancel=original-alreadyDelivered-returnedUnhanded;
               return <div className="retail-partial-line" key={l.id}>
                 <strong>{l.description}</strong>
-                {crossBranch&&<small>{detail.g16HandoverLineSources?.find(s=>s.invoiceLineId===l.id)?.branchName} — {detail.g16HandoverLineSources?.find(s=>s.invoiceLineId===l.id)?.locationName}</small>}
+                {crossBranch&&<small>{detail.g16HandoverLineSources?.find(s=>s.invoiceLineId===l.id)?.branchName??''} — {detail.g16FullReturnLineLocations?.find(s=>s.invoiceLineId===l.id)?.name}</small>}
                 <small>{t('partial.total')} {l.quantity} · {t('partial.previous')} {l.returnedQuantity??t('partial.unverified')} · {t('partial.delivered')} {quantityFromMilli(received)} · {t('partial.undelivered')} {quantityFromMilli(cancel)}</small>
                 <div className="retail-partial-line-fields">
                   <label>{t('partial.received')} ({t('partial.max')} {quantityFromMilli(received)})
