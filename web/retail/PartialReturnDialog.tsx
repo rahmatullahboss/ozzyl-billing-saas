@@ -13,6 +13,7 @@ import {SerialSelection} from '../SerialSelection.js';
 import './refund-dialog.css';
 import {formatReturnStockCounts} from './return-stock-summary.js';
 import {useLanguage,getStoredLanguage,translate} from '../i18n.js';
+import {mixedPackRestockBase} from '../../shared/tracked-mixed-pack-return.js';
 
 type Choice={received:string;cancel:string;inspected:boolean;condition:'RESTOCKABLE'|'DAMAGED'|'MIXED';damagedPackSerials?:string;
   originalSaleMovementId?:string;originalBatchSaleEventId?:string};
@@ -132,7 +133,7 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
         return {error:l.description+': '+(language==='bn'?'অক্ষত প্যাক ও বাতিলের জন্য আসল সম্পূর্ণ প্যাক নির্বাচন করুন।':'Select the exact intact returned and reserved whole packs.')};
       const damagedPackSerials=(selected.damagedPackSerials??'').split(/[\r\n,]+/).map(x=>x.trim().toUpperCase()).filter(Boolean);
       if(l.sealedPackGroups?.length&&received>0n&&selected.condition==='DAMAGED'&&(!g16||BigInt(damagedPackSerials.length)!==received/1000n*BigInt(l.sellingFactor??'0')||new Set(damagedPackSerials).size!==damagedPackSerials.length))return {error:l.description+': Scan all exact original serials in the damaged packs'};
-      if(selected.condition==='MIXED'&&received>0n){const factor=BigInt(l.sellingFactor??'0');if(!g16||crossBranch||!l.sealedPackGroups?.length||factor<=1n||damagedPackSerials.length===0||BigInt(damagedPackSerials.length)>=received/1000n*factor||BigInt(damagedPackSerials.length)%factor!==0n||new Set(damagedPackSerials).size!==damagedPackSerials.length)return {error:l.description+': Scan complete damaged groups only; at least one intact group is required'};}
+      if(selected.condition==='MIXED'&&received>0n){if(!g16||crossBranch||!l.sealedPackGroups?.length||mixedPackRestockBase({receivedQuantity:quantityFromMilli(received),sellingFactor:l.sellingFactor??'0',physicalPackIds:receivedSerials[l.id],damagedPackSerialNumbers:damagedPackSerials,intactSealsInspected:true,groups:l.sealedPackGroups})===null)return {error:l.description+': '+(language==='bn'?'শুধু সম্পূর্ণ ক্ষতিগ্রস্ত প্যাকের সিরিয়াল দিন; অন্তত একটি অক্ষত প্যাক প্রয়োজন।':'Scan complete damaged groups only; at least one intact group is required')};}
       const isPharmacy=pharmacySources.pharmacyLineIds.includes(l.id);
       let originalSaleMovementId:string|undefined,originalBatchSaleEventId:string|undefined;
       if(isPharmacy&&received>0n){
@@ -255,7 +256,7 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
       setError('');
       try{
         const result=await returnTrackedOrder(shopId,order.invoiceId,pending.body,pending.key);
-        if(result.scope!=='PARTIAL_ITEMS')
+        if(result.scope!=='PARTIAL_ITEMS'||!quoteBundle||result.effects.some(e=>{const q=quoteBundle.quote.effects.find(x=>x.invoiceLineId===e.invoiceLineId);return !q||e.releasedPieces!==q.releasedPieces||e.restockedPieces!==q.restockedPieces||e.creditMinor!==q.creditMinor;}))
           throw new Error('আংশিক রিটার্নের নিশ্চিত ফল পাওয়া যায়নি');
         attempt.current=null;
         setRecord(result);

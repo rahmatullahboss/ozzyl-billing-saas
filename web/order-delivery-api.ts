@@ -4,6 +4,7 @@ import type {
   OrderHandoverMethod, OrderPaymentInput
 } from '../shared/order-delivery-contract.js';
 import type {PrintPaper} from '../shared/print-profile-contract.js';
+import {mixedPackRestockBase} from '../shared/tracked-mixed-pack-return.js';
 
 // A01's additive detail fields. Older servers omit them and remain fail-closed.
 // Shared DTO/status integration remains owned by A00.
@@ -562,6 +563,8 @@ export function acceptPartialQuote(detail:TrackedOrderDetailResponse,draft:Track
       item.inspected!==wanted.inspected||item.restockable!==wanted.restockable||
        (item.originalSaleMovementId??null)!==(wanted.originalSaleMovementId??null)||
        (item.originalBatchSaleEventId??null)!==(wanted.originalBatchSaleEventId??null))return null;
+    // Quote must echo exact physical witness as well as amount.
+    if(item.intactSealsInspected!==wanted.intactSealsInspected||JSON.stringify(item.physicalPackIds??[])!==JSON.stringify(wanted.physicalPackIds??[])||JSON.stringify(item.releasePhysicalPackIds??[])!==JSON.stringify(wanted.releasePhysicalPackIds??[])||JSON.stringify(item.damagedPackSerialNumbers??[])!==JSON.stringify(wanted.damagedPackSerialNumbers??[])||JSON.stringify(item.serialNumbers??[])!==JSON.stringify(wanted.serialNumbers??[])||JSON.stringify(item.releaseSerialNumbers??[])!==JSON.stringify(wanted.releaseSerialNumbers??[]))return null;
     seen.add(item.invoiceLineId);
     const effect=q.effects.find(e=>e.invoiceLineId===item.invoiceLineId);
     if(!effect||!safe(effect.releasedPieces)||!safe(effect.restockedPieces)||
@@ -570,6 +573,11 @@ export function acceptPartialQuote(detail:TrackedOrderDetailResponse,draft:Track
       (!item.restockable&&effect.restockedPieces!==0)||
       (trackedQuantityMilli(item.receivedQuantity)===0n&&effect.restockedPieces!==0)||
       !/^\d+$/.test(effect.creditMinor))return null;
+    if(item.restockable&&item.damagedPackSerialNumbers?.length){
+      const line=o.lineItems.find(l=>l.id===item.invoiceLineId);
+      const expected=line&&mixedPackRestockBase({receivedQuantity:item.receivedQuantity,sellingFactor:line.sellingFactor??'0',physicalPackIds:item.physicalPackIds,damagedPackSerialNumbers:item.damagedPackSerialNumbers,intactSealsInspected:item.intactSealsInspected,groups:line.sealedPackGroups??[]});
+      if(expected===undefined||expected===null||effect.restockedPieces!==expected)return null;
+    }
     credit+=BigInt(effect.creditMinor);
   }
   return credit===BigInt(q.expectedCreditMinor)?q:null;
