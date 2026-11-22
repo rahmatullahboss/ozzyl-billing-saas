@@ -132,7 +132,7 @@ export function G10ExchangeWorkspace({
     }
   }
   async function commit(){
-    if(blocker||singleFlight.current||!quote||!recoveryReady||uncertain||receipt)return;
+    if(blocker||singleFlight.current||!quote||!recoveryReady||uncertain||receipt||(claimSelection&&!newSaleTerms))return;
     singleFlight.current=true;setBusy(true);setProblem(null);
     const key=crypto.randomUUID(),originalId=draft.originalInvoiceId,
       sourceScope=scope,sourceUiScope=uiScope;

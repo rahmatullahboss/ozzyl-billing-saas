@@ -1326,6 +1326,8 @@ try{
   await owner.query("UPDATE idempotency_keys SET response_json=response_json-'serialEvidence' WHERE shop_id=$1 AND action='order_delivery_v1' AND idem_key=$2",[shop,serialIdem]);
   const forged=await inject(route+'/exchanges/'+serialSale.order.invoiceId+'/receipts/'+serialIdem,ownerBearer);
   assert.equal(forged.statusCode,409,forged.body);assert.equal(forged.json().code,'G10_SERIAL_RECEIPT_AUDIT_MISMATCH');
+  const forgedReplay=await httpPost(ownerBearer,serialIdem,serialBody);
+  assert.equal(forgedReplay.statusCode,409,forgedReplay.body);assert.equal(forgedReplay.json().code,'G10_SERIAL_RECEIPT_AUDIT_MISMATCH');
   await owner.query("UPDATE idempotency_keys SET response_json=$3::jsonb WHERE shop_id=$1 AND action='order_delivery_v1' AND idem_key=$2",[shop,serialIdem,JSON.stringify(savedCache.rows[0].response_json)]);
   assert.equal((await httpPost(ownerBearer,serialRequestKey(),serialBody)).statusCode,409);
   check('exact serial HTTP exchange: normalized same-unit, wrong-product and missing serial denial; canonical old/new event attribution, failure rollback and same-key concurrency; immutable GRN');
