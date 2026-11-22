@@ -1303,7 +1303,7 @@ try{
   assert.equal(oldUnit.state,'DELIVERED');assert.equal(newUnit.state,'AVAILABLE');
   // Force a failure after both physical writers, before exchange allocation:
   // no old/new serial, warranty, money or return event may survive.
-  await owner.query("CREATE FUNCTION a06_serial_exchange_fail() RETURNS trigger LANGUAGE plpgsql AS $ BEGIN IF NEW.original_invoice_id='"+serialSale.order.invoiceId+"'::uuid THEN RAISE EXCEPTION 'SYNTHETIC_SERIAL_ALLOCATION_FAILURE' USING ERRCODE='23514'; END IF; RETURN NEW; END $");
+  await owner.query("CREATE FUNCTION a06_serial_exchange_fail() RETURNS trigger LANGUAGE plpgsql AS $serial_fail$ BEGIN IF NEW.original_invoice_id='"+serialSale.order.invoiceId+"'::uuid THEN RAISE EXCEPTION 'SYNTHETIC_SERIAL_ALLOCATION_FAILURE' USING ERRCODE='23514'; END IF; RETURN NEW; END $serial_fail$");
   await owner.query("CREATE TRIGGER a06_serial_exchange_fail BEFORE INSERT ON g10_exchange_allocations FOR EACH ROW EXECUTE FUNCTION a06_serial_exchange_fail()");
   await failCode(invoke(serialBody,serialRequestKey()),'23514');
   await owner.query('DROP TRIGGER a06_serial_exchange_fail ON g10_exchange_allocations');
