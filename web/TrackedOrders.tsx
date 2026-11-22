@@ -18,6 +18,7 @@ const INVOICE_LINK_UI_ENABLED=commerceDeploymentEnabled('DIGITAL_INVOICE','web',
 import type {PrintPaper} from '../shared/print-profile-contract.js';
 import {PaymentCorrectionReview} from './retail/PaymentCorrectionReview.js';
 import {TrackedReturnDialog} from './retail/RefundDialog.js';
+import {PharmacyInvoiceHistory} from './retail/PharmacyInvoiceHistory.js';
 const PartialReturnDialog=React.lazy(()=>import('./retail/PartialReturnDialog.js').then(m=>({default:m.PartialReturnDialog})));
 import './tracked-orders.css';
 import {useLanguage,type AppLanguage} from './i18n.js';
@@ -441,6 +442,7 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
                 {g16Ui&&collection?.active&&!order!.lineItems.some(l=>!!l.productId||l.requiresDelivery)&&<label>{language==='bn'?'বাতিলের শাখা':'Cancellation branch'}<select aria-label="Cancellation branch" disabled={frozen} value={cancelBranch} onChange={e=>setCancelBranch(e.target.value)}><option value="">{language==='bn'?'নির্বাচন করুন':'Select branch'}</option>{collection.branches.map(b=><option key={b.id} value={b.id}>{b.code} — {b.name}</option>)}</select></label>}
                 <button type="button" className="tracked-cancel-btn" disabled={busy||(frozen&&attempt.current?.kind!=='cancel')} onClick={()=>cancel()}>{t('orders.cancelOrder')}</button>
               </div>}
+            {role==='OWNER'&&<PharmacyInvoiceHistory key={order!.invoiceId} shopId={shopId} invoiceId={order!.invoiceId} revision={order!.updatedAt}/>}
             <div className="tracked-history">
               <h3>{t('orders.paymentHistory')}</h3>
               {selected.payments.length===0&&<p>{t('orders.noPayments')}</p>}

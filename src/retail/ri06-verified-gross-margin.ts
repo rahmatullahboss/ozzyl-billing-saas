@@ -6,6 +6,7 @@
 export type MarginInvoiceEvidence=Readonly<{
   invoiceId:string;invoiceNumber:string;issuedAt:string;
   status:string;originalBilledMinor:string;taxMinor:string;
+  verifiedFullImmediateRefund?:boolean;
   taxSnapshotTotalMinor:string|null;creditMinor:string;refundedMinor:string;
   lineCount:number;untrackedLineCount:number;pendingDeliveryLineCount:number;
   soldLineCount:number;saleEventCount:number;saleCostEventCount:number;
@@ -41,7 +42,8 @@ export function verifiedGrossMargin(e:MarginInvoiceEvidence){
       refunded>credit||recovered>sale||
       e.overReturnedLineCount>0||e.overRecoveredLineCount>0)
     coverage='INVALID_FINANCIAL_EVIDENCE';
-  else if(e.status!=='POSTED')coverage='VOID_OR_REFUNDED';
+  else if(e.status!=='POSTED'&&!(e.status==='REFUNDED'&&e.verifiedFullImmediateRefund===true&&
+      revenue>0n&&tax===0n&&credit===revenue&&refunded===revenue))coverage='VOID_OR_REFUNDED';
   else if(e.lineCount===0)coverage='NO_LINES';
   else if(e.untrackedLineCount>0)coverage='UNTRACKED_ITEM';
   else if(e.pendingDeliveryLineCount>0)coverage='PENDING_DELIVERY';

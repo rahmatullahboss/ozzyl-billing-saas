@@ -133,10 +133,23 @@ try{
    const alloc=await httpApp.inject({method:'GET',url:'/api/shops/'+shop+'/pharmacy/invoices/'+invoiceId+'/batch-allocations',headers:{cookie:'ozzyl_session='+token,'x-ozzyl-client':'1'}});
    assert.equal(alloc.statusCode,200,alloc.body);
    assert.equal(alloc.json().costBasis,'ORIGINAL_GRN_NOT_POSTED_COGS');
+   assert.ok(alloc.json().allocations.every(a=>a.description===name&&a.lineNo===1&&a.invoiceLineId===line&&a.manufacturer==='Synthetic Manufacturer QA'));
+   const first=await httpApp.inject({method:'GET',url:'/api/shops/'+shop+'/pharmacy/invoices/'+invoiceId+'/batch-allocations?limit=1',headers:{cookie:'ozzyl_session='+token,'x-ozzyl-client':'1'}});
+   assert.equal(first.statusCode,200,first.body);assert.equal(first.json().nextOffset,1);
+   const second=await httpApp.inject({method:'GET',url:'/api/shops/'+shop+'/pharmacy/invoices/'+invoiceId+'/batch-allocations?limit=1&offset=1',headers:{cookie:'ozzyl_session='+token,'x-ozzyl-client':'1'}});
+   assert.equal(second.statusCode,200,second.body);assert.equal(second.json().nextOffset,null);
+   assert.notEqual(first.json().allocations[0].batchSaleEventId,second.json().allocations[0].batchSaleEventId);
    assert.deepEqual(new Map(alloc.json().allocations.map(x=>[x.batchId,[x.soldBase,x.originalBase,x.originalCostMinor,x.locationId]])),new Map([[aOld,['5','5','500',locA]],[aNew,['2','10','1000',locA]]]));
    const foreign=await httpApp.inject({method:'GET',url:'/api/shops/'+shop+'/pharmacy/invoices/'+randomUUID()+'/batch-allocations',headers:{cookie:'ozzyl_session='+token,'x-ozzyl-client':'1'}});
    assert.equal(foreign.statusCode,404,foreign.body);
    pass('authenticated historical invoice exact allocation and original receipt cost; unknown invoice denied');
+   const receipt=await httpApp.inject({method:'GET',url:'/api/shops/'+shop+'/bills/'+invoiceId+'/receipt',headers:{cookie:'ozzyl_session='+token,'x-ozzyl-client':'1'}});
+   assert.equal(receipt.statusCode,200,receipt.body);
+   const batches=receipt.json().lines[0].originalBatches;
+   assert.equal(batches.length,2);
+   assert.deepEqual(batches.map(b=>b.soldBase).sort(),['2','5']);
+   assert.ok(batches.every(b=>b.manufacturer==='Synthetic Manufacturer QA'&&b.handoverId===null&&Object.keys(b).sort().join(',')==='batchNumber,expiresOn,handoverId,manufacturer,soldBase'));
+   pass('authenticated receipt carries original medicine batch print facts without acquisition cost or internal location');
  }
  if(transferQa){
   const transferBatch=await grn(locA,12,day(90),'TRANSFER-LOT');
@@ -389,7 +402,8 @@ try{
    });
    const cancel=async order=>scoped(app,async tx=>{
      await tx.query("SELECT g16_apply_original_tracked_order_line($1,$2,$3,$4,$5,$6,'OWNER',1,'RELEASE',NULL,NULL)",[shop,order.invoice,order.line,locA,actor,session]);
-     await tx.query("UPDATE invoices SET status='VOIDED',delivery_stage='CANCELLED',voided_at=now(),voided_by=$3,void_reason='Synthetic cancellation',updated_at=now() WHERE shop_id=$1 AND id=$2",[shop,order.invoice,actor]);
+     const financeReady=(await tx.query("SELECT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid='public.invoices'::regclass AND attname='void_branch_id' AND NOT attisdropped) AS ready")).rows[0].ready;
+     await tx.query("UPDATE invoices SET status='VOIDED',delivery_stage='CANCELLED',voided_at=now(),voided_by=$3,void_reason='Synthetic cancellation',updated_at=now()"+(financeReady?",void_branch_id=$4":"")+" WHERE shop_id=$1 AND id=$2",[shop,order.invoice,actor,...(financeReady?[branchA]:[])]);
    });
    const order1=await create(5);
    assert.deepEqual(await claims(order1.line),{[early]:3,[later]:2});
@@ -430,6 +444,117 @@ try{
    const final=await read(tx=>tx.query("SELECT reserved_pieces::int FROM catalog_products WHERE shop_id=$1 AND id=$2",[shop,product]));
    assert.equal(final.rows[0].reserved_pieces,0);
    pass('PG18 recalled reserved batch cannot hand over; unpaid cancellation releases its exact claim without releasing hold');
+   const customerReady=(await owner.query("SELECT to_regprocedure('public.pharmacy_g16_verify_customer_return()') IS NOT NULL AS ready")).rows[0].ready;
+   if(customerReady){
+     const lot=await grn(locA,9,day(20),'EXACT-CUSTOMER-RETURN');
+     const order3=await create(6);
+     await deliver(order3,3);
+     const source=(await read(tx=>tx.query("SELECT e.id AS event_id,m.id AS movement_id FROM pharmacy_batch_events e JOIN stock_movements m ON m.shop_id=e.shop_id AND m.id=e.stock_movement_id WHERE e.shop_id=$1 AND m.invoice_line_id=$2 AND e.batch_id=$3 AND e.kind='SALE'",[shop,order3.line,lot]))).rows[0];
+     const ret=async(order,{received=0,unhanded=0,proof=source,refund=0,actorSession=session}={})=>scoped(app,async tx=>{
+       const qty=received+unhanded;
+       const id=(await tx.query("INSERT INTO invoice_order_partial_returns(shop_id,invoice_id,actor_user_id,credit_minor,refund_minor,reason) VALUES($1,$2,$3,$4,$5,'Synthetic exact customer return') RETURNING id",[shop,order.invoice,actor,qty*100,refund])).rows[0].id;
+       if(refund)await tx.query("INSERT INTO refund_records(shop_id,invoice_id,actor_user_id,original_cashier_user_id,partial_return_id,amount_minor,method,reason,refund_branch_id) VALUES($1,$2,$3,$3,$4,$5,'MANUAL_BANK','Synthetic manual refund',$6)",[shop,order.invoice,actor,id,refund,branchA]);
+       const items=[{invoiceLineId:order.line,quantity:String(qty),unhandedQuantity:String(unhanded),receivedQuantity:String(received),inspected:received>0,restockable:received>0,creditMinor:String(qty*100),returnLocationId:received?locA:null,...(received&&proof?{originalSaleMovementId:proof.movement_id,originalBatchSaleEventId:proof.event_id}:{})}];
+       const result=(await tx.query("SELECT g16_apply_original_partial_return($1,$2,$3,$4,$5,1,NULL,$6::jsonb) AS result",[shop,order.invoice,id,actor,actorSession,JSON.stringify(items)])).rows[0].result;
+       if(result.allReturned)await tx.query("UPDATE invoices SET status='REFUNDED',delivery_stage='CANCELLED',updated_at=now() WHERE shop_id=$1 AND id=$2",[shop,order.invoice]);
+       return id;
+     });
+     const before=await totals();
+     await assert.rejects(ret(order3,{received:1,proof:null}),/PHARMACY_G16_CUSTOMER_RETURN_EXACT_SALE_REQUIRED/);
+     await assert.rejects(ret(order3,{received:1,proof:{...source,event_id:randomUUID()}}),/PHARMACY_G16_CUSTOMER_RETURN_EXACT_SALE_REQUIRED/);
+     assert.deepEqual(await totals(),before);
+     assert.deepEqual(await claims(order3.line),{[lot]:3});
+     await ret(order3,{received:1,unhanded:1});
+     assert.deepEqual(await claims(order3.line),{[lot]:2});
+     const b=await read(tx=>tx.query("SELECT saleable_pieces::int AS saleable,quarantined_pieces::int AS held FROM pharmacy_batches WHERE shop_id=$1 AND id=$2",[shop,lot]));
+     assert.deepEqual(b.rows,[{saleable:0,held:7}]);
+     const evidence=await read(tx=>tx.query("SELECT e.original_sale_event_id,e.pieces::int,m.location_id,c.physical_base::int FROM pharmacy_batch_events e JOIN stock_movements m ON m.shop_id=e.shop_id AND m.id=e.stock_movement_id JOIN cogs_stock_events c ON c.shop_id=m.shop_id AND c.stock_movement_id=m.id WHERE e.shop_id=$1 AND e.batch_id=$2 AND e.kind='QUARANTINE_RETURN'",[shop,lot]));
+     assert.deepEqual(evidence.rows,[{original_sale_event_id:source.event_id,pieces:1,location_id:locA,physical_base:1}]);
+     await assert.rejects(ret(order3,{received:3}),/G16_PARTIAL_RETURN_RECEIPT_INVALID|PHARMACY_G16_CUSTOMER_RETURN_EXACT_SALE_REQUIRED/);
+     await ret(order3,{received:2,unhanded:2});
+     assert.deepEqual(await claims(order3.line),{});
+     assert.equal((await read(tx=>tx.query("SELECT status FROM invoices WHERE shop_id=$1 AND id=$2",[shop,order3.invoice]))).rows[0].status,'REFUNDED');
+     pass('PG18 exact customer partial and final return, partial reservation release, whole-lot quarantine and over-return rollback');
+     const paidLot=await grn(locA,5,day(21),'PAID-CANCEL-LOT');
+     const paidOrder=await create(3);
+     assert.deepEqual(await claims(paidOrder.line),{[paidLot]:3});
+     await read(async tx=>{
+       await tx.query("INSERT INTO invoice_payments(shop_id,invoice_id,method,amount_minor,collected_branch_id) VALUES($1,$2,'MANUAL_BANK',300,$3)",[shop,paidOrder.invoice,branchA]);
+       await tx.query("UPDATE invoices SET paid_minor=300 WHERE shop_id=$1 AND id=$2",[shop,paidOrder.invoice]);
+     });
+     const initial=await totals();
+     await assert.rejects(ret(paidOrder,{unhanded:3}),/G16_PARTIAL_RETURN_MONEY_HISTORY_INVALID/);
+     assert.deepEqual(await claims(paidOrder.line),{[paidLot]:3});
+     await ret(paidOrder,{unhanded:3,refund:300});
+     assert.deepEqual(await claims(paidOrder.line),{});
+     assert.deepEqual(await totals(),initial);
+     const refund=await read(tx=>tx.query("SELECT amount_minor::int,method,refund_branch_id FROM refund_records WHERE shop_id=$1 AND invoice_id=$2",[shop,paidOrder.invoice]));
+     assert.deepEqual(refund.rows,[{amount_minor:300,method:'MANUAL_BANK',refund_branch_id:branchA}]);
+     pass('PG18 paid unhanded cancellation through original partial return refund, exact reservation release, no physical movement');
+     const apiOrder=await create(2);
+     await deliver(apiOrder,1);
+     const apiProof=(await read(tx=>tx.query("SELECT e.id AS event_id,m.id AS movement_id FROM pharmacy_batch_events e JOIN stock_movements m ON m.shop_id=e.shop_id AND m.id=e.stock_movement_id WHERE e.shop_id=$1 AND m.invoice_line_id=$2 AND e.kind='SALE'",[shop,apiOrder.line]))).rows[0];
+     process.env.OZZYL_G16_RUNTIME_ENABLED='true';
+     const apiUrl='/api/shops/'+shop+'/orders/'+apiOrder.invoice;
+     const httpHeaders={cookie:'ozzyl_session='+token,'x-ozzyl-client':'1'};
+     const detail=await httpApp.inject({method:'GET',url:apiUrl,headers:httpHeaders});
+     assert.equal(detail.statusCode,200,detail.body);
+     assert.equal(detail.json().g16PartialReturnEnabled,true);
+     assert.equal(detail.json().g16PartialReturnLocation.id,locA);
+     assert.equal(detail.json().g16FullReturnLocation,null);
+     const printing=detail.json().order.lineItems.find(l=>l.id===apiOrder.line).originalBatches;
+     assert.equal(printing.length,1);assert.equal(printing[0].soldBase,'1');assert.equal(printing[0].handoverId,detail.json().handovers[0].id);
+     const payload={confirmed:true,scope:'PARTIAL_ITEMS',reason:'Synthetic exact return via API',expectedCreditBeforeMinor:0,expectedCreditMinor:200,refundAmountMinor:0,returnLocationId:locA,
+       items:[{invoiceLineId:apiOrder.line,quantity:'2',receivedQuantity:'1',inspected:true,restockable:true,originalBatchSaleEventId:apiProof.event_id,originalSaleMovementId:apiProof.movement_id}]};
+     const key=randomUUID();
+     const posted=await httpApp.inject({method:'POST',url:apiUrl+'/returns',headers:{...httpHeaders,'idempotency-key':key},payload});
+     assert.equal(posted.statusCode,201,posted.body);
+     const replay=await httpApp.inject({method:'POST',url:apiUrl+'/returns',headers:{...httpHeaders,'idempotency-key':key},payload});
+     assert.equal(replay.statusCode,200,replay.body);assert.equal(replay.json().returnId,posted.json().returnId);
+     assert.deepEqual(await claims(apiOrder.line),{});
+     const history=await httpApp.inject({method:'GET',url:'/api/shops/'+shop+'/pharmacy/invoices/'+apiOrder.invoice+'/batch-allocations',headers:httpHeaders});
+     assert.equal(history.statusCode,200,history.body);
+     assert.deepEqual(history.json().allocations.map(x=>({event:x.batchSaleEventId,sold:x.soldBase,returned:x.returnedBase,remaining:x.remainingBase,description:x.description})),[{event:apiProof.event_id,sold:'1',returned:'1',remaining:'0',description:name}]);
+     const afterPrint=await httpApp.inject({method:'GET',url:apiUrl,headers:httpHeaders});
+     assert.equal(afterPrint.statusCode,200,afterPrint.body);
+     assert.deepEqual(afterPrint.json().order.lineItems.find(l=>l.id===apiOrder.line).originalBatches,printing);
+     pass('PG18 authenticated original pharmacy return detail, exact return API and idempotent replay; original handover print remains unchanged');
+     delete process.env.OZZYL_G16_RUNTIME_ENABLED;
+   }
+ }
+ const expiryReady=(await owner.query("SELECT to_regprocedure('public.g16_authorize_original_auto_expiry(uuid,uuid,uuid,text)') IS NOT NULL AND to_regprocedure('public.g16_assert_expiry_worker_scope(uuid)') IS NOT NULL AS ready")).rows[0].ready;
+ if(expiryReady){
+   const lot=await grn(locA,6,day(25),'AUTO-EXPIRY-LOT');
+   const deadline=(await owner.query("SELECT (clock_timestamp() AT TIME ZONE 'Asia/Dhaka')::date::text AS day")).rows[0].day;
+   const createExpiry=async consent=>scoped(app,async tx=>{
+     const invoice=(await tx.query("INSERT INTO invoices(shop_id,invoice_no,cashier_user_id,status,total_minor,paid_minor,tracked_order,issue_branch_id,delivery_stage,handover_method) VALUES($1,$2,$3,'POSTED',200,0,true,$4,'PENDING','PICKUP_LATER') RETURNING id",[shop,++number,actor,branchA])).rows[0].id;
+     const line=(await tx.query("INSERT INTO invoice_lines(shop_id,invoice_id,line_no,description,quantity,unit_price_minor,total_minor,product_id,requires_delivery,unit_code) VALUES($1,$2,1,$3,2,100,200,$4,true,'PCS') RETURNING id",[shop,invoice,name,product])).rows[0].id;
+     await tx.query("SELECT g16_apply_original_tracked_order_line($1,$2,$3,$4,$5,$6,'OWNER',1,'RESERVE',NULL,NULL)",[shop,invoice,line,locA,actor,session]);
+     assert.equal((await tx.query("SELECT g16_set_original_reservation_expiry($1,$2,$3,$4,$5::date) AS saved",[shop,invoice,actor,session,deadline])).rows[0].saved,true);
+     if(consent)assert.equal((await tx.query("SELECT g16_authorize_original_auto_expiry($1,$2,$3,$4) AS saved",[shop,invoice,actor,session])).rows[0].saved,true);
+     return {invoice,line};
+   });
+   const delegated=await createExpiry(true);
+   const manual=await createExpiry(false);
+   const state=async id=>(await read(tx=>tx.query("SELECT reservation_auto_release_by,reservation_expires_on::text,status FROM invoices WHERE shop_id=$1 AND id=$2",[shop,id]))).rows[0];
+   assert.deepEqual(await state(delegated.invoice),{reservation_auto_release_by:actor,reservation_expires_on:deadline,status:'POSTED'});
+   assert.equal((await state(manual.invoice)).reservation_auto_release_by,null);
+   await assert.rejects(scoped(app,tx=>tx.query("SELECT g16_authorize_original_auto_expiry($1,$2,$3,$4)",[shop,manual.invoice,actor,session])),/G16_AUTO_EXPIRY_ORIGINAL_PCS_REQUIRED/);
+   await assert.rejects(scoped(app,tx=>tx.query("SELECT g16_expire_original_authorized_order($1,$2)",[shop,delegated.invoice])),/permission denied/);
+   const acl=(await owner.query("SELECT has_table_privilege('ozzyl_g16_expiry_executor','pharmacy_g16_reservation_evidence','SELECT,INSERT,UPDATE,DELETE') AS direct,has_function_privilege('ozzyl_g16_expiry_executor','public.g16_apply_original_tracked_order_line(uuid,uuid,uuid,uuid,uuid,text,text,bigint,text,uuid,text)','EXECUTE') AS stock")).rows[0];
+   assert.deepEqual(acl,{direct:false,stock:false});
+   const before=await totals();
+   // Ordinary original cancellation remains permitted and removes exact claims,
+   // even if the batch is subsequently restricted. No clock/worker impersonation.
+   await read(tx=>tx.query("SELECT pharmacy_post094_hold_lot($1,$2,'RECALL','Synthetic recalled expiry stock','QA-EXPIRY-RECALL',$3)",[shop,lot,actor]));
+   for(const order of [delegated,manual])await scoped(app,async tx=>{
+     await tx.query("SELECT g16_apply_original_tracked_order_line($1,$2,$3,$4,$5,$6,'OWNER',1,'RELEASE',NULL,NULL)",[shop,order.invoice,order.line,locA,actor,session]);
+     await tx.query("UPDATE invoices SET status='VOIDED',delivery_stage='CANCELLED',voided_at=now(),voided_by=$3,void_reason='Synthetic expiry cancellation',void_branch_id=$4,updated_at=now() WHERE shop_id=$1 AND id=$2",[shop,order.invoice,actor,branchA]);
+   });
+   assert.deepEqual(await totals(),before);
+   const count=(await read(tx=>tx.query("SELECT count(*)::int n FROM pharmacy_g16_batch_claims WHERE shop_id=$1 AND invoice_line_id=ANY($2::uuid[])",[shop,[delegated.line,manual.line]]))).rows[0].n;
+   assert.equal(count,0);
+   pass('PG18 owner-delegated pharmacy expiry consent, no retroactive delegation or direct worker stock access, exact recalled-claim release');
  }
  console.log(JSON.stringify({status:'PHARMACY_G16_GRN_FEFO_PG18_PASS',groups,realDb:true,activation:'SYNTHETIC_ONLY'}));
 }catch(e){console.error(e);process.exitCode=1;}finally{await httpApp?.close();await owner.end();await app.end();}

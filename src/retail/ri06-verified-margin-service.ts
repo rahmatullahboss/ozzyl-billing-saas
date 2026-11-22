@@ -2,6 +2,7 @@ import type {PoolClient} from 'pg';
 import {verifiedGrossMargin,summarizeVerifiedMarginPage,invalidateVerifiedMargin,type MarginInvoiceEvidence} from './ri06-verified-gross-margin.js';
 import {allocateVerifiedProductMargin,summarizeVerifiedProductsOnPage} from './ri06-product-margin.js';
 import {isUnitCode,quantityToBaseUnits} from '../../shared/quantity-units.js';
+import {verifiedImmediateRefundInvoices} from './ri06-immediate-refund-margin.js';
 
 const MAX_PAGE_ROWS=25;
 const MAX_JOIN_ROWS=5000;
@@ -18,7 +19,7 @@ export function compareMarginScanCursor(a:MarginScanCursor,b:MarginScanCursor):n
 /** Internal 180-day scan only; HTTP pagination still uses bounded page+offset. */
 export type MarginInternalScan=Readonly<{totalInvoices:string;cursor:MarginScanCursor|null}>;
 type InvoiceRow={
- id:string;invoice_no:string;created_at:Date|string;created_at_exact:string;status:string;
+ id:string;invoice_no:string;created_at:Date|string;created_at_exact:string;status:string;tracked_order?:boolean;
  original_minor:string;discount_minor:string;tax_minor:string;tax_total_minor:string|null;credit_minor:string;refunded_minor:string;
  actual_refunded_minor:string;internal_credit_released_minor:string;
 };
@@ -83,7 +84,7 @@ export async function loadVerifiedMarginPage(
    ' AND created_at<'+exclusiveUpper+' AND created_at<=transaction_timestamp()'+
    (branchPeriod?' AND issue_branch_id=$4::uuid':''),scope);
  const q=await tx.query<InvoiceRow>(
-   "SELECT i.id,i.invoice_no::text,i.created_at, to_char(i.created_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS created_at_exact,i.status,"+
+   "SELECT i.id,i.invoice_no::text,i.created_at, to_char(i.created_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS created_at_exact,i.status,i.tracked_order,"+
    " i.total_minor::text AS original_minor,i.discount_minor::text AS discount_minor,"+
    " COALESCE(t.tax_minor,0)::text AS tax_minor,"+
    " t.total_minor::text AS tax_total_minor,"+
@@ -146,7 +147,7 @@ export async function loadVerifiedMarginPage(
    " JOIN invoice_lines l ON l.shop_id=m.shop_id AND l.id=m.invoice_line_id"+
    " LEFT JOIN cogs_stock_events e ON e.shop_id=m.shop_id AND e.stock_movement_id=m.id"+
    " WHERE m.shop_id=$1 AND l.invoice_id=ANY($2::uuid[])"+
-   " AND m.kind IN ('SALE','RETURN')"+
+   " AND m.kind IN ('SALE','RETURN','REFUND')"+
    " ORDER BY l.invoice_id,m.id LIMIT $3",[shopId,ids,MAX_JOIN_ROWS+1]);
  if(events.rowCount!==null&&events.rowCount>MAX_JOIN_ROWS)
    throw Error('RI06_INCOMPLETE_EVENT_SCAN');
@@ -165,7 +166,10 @@ export async function loadVerifiedMarginPage(
    const arr=eventsByInvoice.get(id)??[];
    arr.push(evt);eventsByInvoice.set(id,arr);
  }
- const previews=q.rows.map(invoice=>{
+ const certified=await verifiedImmediateRefundInvoices(tx,shopId,q.rows.filter(i=>i.status==='REFUNDED'&&i.tax_minor==='0'&&i.credit_minor==='0'&&i.refunded_minor===i.original_minor).map(i=>i.id));
+  const previews=q.rows.map(invoice=>{
+    const fullRefund=certified.has(invoice.id);
+    const effectiveCredit=fullRefund?invoice.original_minor:invoice.credit_minor;
    const invoiceLines=linesByInvoice.get(invoice.id)??[];
    const invoiceEvents=eventsByInvoice.get(invoice.id)??[];
    const soldBase=new Map<string,bigint>();
@@ -235,11 +239,14 @@ export async function loadVerifiedMarginPage(
      invoiceId:invoice.id,invoiceNumber:invoice.invoice_no,
      issuedAt:new Date(invoice.created_at).toISOString(),status:invoice.status,
      originalBilledMinor:invoice.original_minor,taxMinor:invoice.tax_minor,
-     taxSnapshotTotalMinor:invoice.tax_total_minor,creditMinor:invoice.credit_minor,
+     taxSnapshotTotalMinor:invoice.tax_total_minor,creditMinor:effectiveCredit,verifiedFullImmediateRefund:fullRefund,
      refundedMinor:invoice.refunded_minor,
      lineCount:invoiceLines.length,
      untrackedLineCount:invoiceLines.filter(x=>!x.tracked).length,
-     pendingDeliveryLineCount:invoiceLines.filter(x=>x.pending).length,
+     // Certified immediate invoices were never tracked delivery orders; the
+      // receipt's complete physical SALE and restoration evidence supersedes
+      // legacy requires_delivery/delivered_quantity defaults.
+      pendingDeliveryLineCount:fullRefund||invoice.tracked_order===false?0:invoiceLines.filter(x=>x.pending).length,
      soldLineCount:fullSoldLineCount,saleEventCount:saleEvents,saleCostEventCount:saleCost,
      verifiedSaleCostEventCount:verifiedSale,saleCostMinor:saleMinor.toString(),
      returnEventCount:returnEvents,returnCostEventCount:returnCost,
@@ -256,7 +263,7 @@ export async function loadVerifiedMarginPage(
    const internalReleased=BigInt(invoice.internal_credit_released_minor??'0');
    if(actualRefund<0n||internalReleased<0n||
       actualRefund+internalReleased!==BigInt(invoice.refunded_minor)||
-      internalReleased>BigInt(invoice.credit_minor))
+      internalReleased>BigInt(effectiveCredit))
      throw Error('RI06_EXCHANGE_RECONCILIATION_FAILED');
    const invoiceMargin={...verifiedGrossMargin(evidence),
      actualRefundRecordedMinor:actualRefund.toString(),
@@ -265,7 +272,7 @@ export async function loadVerifiedMarginPage(
    if(invoiceMargin.coverage!=='KNOWN')return {invoice:invoiceMargin,products:[]};
    const allocation=allocateVerifiedProductMargin({
      invoiceTotalMinor:invoice.original_minor,invoiceDiscountMinor:invoice.discount_minor,
-     invoiceTaxMinor:invoice.tax_minor,invoiceReturnCreditMinor:invoice.credit_minor,
+     invoiceTaxMinor:invoice.tax_minor,invoiceReturnCreditMinor:effectiveCredit,verifiedFullImmediateRefund:fullRefund,
      invoiceMargin,lines:invoiceLines.map(line=>({
        invoiceLineId:line.id,lineNo:line.line_no,productId:line.product_id,
        description:line.description,originalLineGrossMinor:line.original_line_gross_minor,

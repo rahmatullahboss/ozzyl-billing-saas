@@ -73,6 +73,7 @@ export type SealedPackInvoiceGroup={physicalId:string;kind:'BOX'|'CARTON';factor
 export interface TrackedOrderLineDto {
   sealedPackGroups?:SealedPackInvoiceGroup[];
   originalSerials?:import('./serial-invoice-print.js').OriginalInvoiceSerial[];
+  originalBatches?:import('./pharmacy-invoice-print.js').OriginalInvoiceBatch[];
   id:string;
   description:string;
   productId:string|null;
@@ -178,6 +179,7 @@ export interface TrackedOrderDetailResponse {
   /** Read-only original receiving-shelf eligibility. Posting revalidates all evidence. */
   g16PartialReturnEnabled?:boolean;
   g16FullReturnLocation?:{id:string;name:string;branchId:string}|null;
+  g16PartialReturnLocation?:{id:string;name:string;branchId:string}|null;
   g16FullReturnLineLocations?:{invoiceLineId:string;id:string;name:string;branchId:string}[];
   order:TrackedOrderDto;
   payments:TrackedOrderPaymentDto[];

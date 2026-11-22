@@ -113,10 +113,18 @@ export async function postG16LocationMovementTx(
  * this shop-wide balance.
  */
 export async function postG16RecognizedLossTx(
-  tx:StockTransaction,input:{shopId:string;productId:string;actorId:string;quantity:bigint;transferEventId:string}
+  tx:StockTransaction,input:{shopId:string;productId:string;actorId:string;quantity:bigint;transferEventId:string;sessionHash?:string}
 ):Promise<void>{
   const qty=g16Bound(input.quantity,'G16_INVALID_LOSS_QUANTITY');
   if(qty===0n)throw Object.assign(new Error('G16_EMPTY_LOSS'),{code:'G16_EMPTY_LOSS'});
+  const ready=await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_post_original_transfer_loss(uuid,uuid,text,uuid,uuid,bigint)') IS NOT NULL AS ready");
+  if(ready.rows[0]?.ready){
+    if(!input.sessionHash)throw Object.assign(new Error('G16_LOSS_SESSION_REQUIRED'),{code:'G16_LOSS_SESSION_REQUIRED'});
+    const result=await tx.query<{id:string}>('SELECT public.g16_post_original_transfer_loss($1,$2,$3,$4,$5,$6::bigint) AS id',
+      [input.shopId,input.actorId,input.sessionHash,input.transferEventId,input.productId,qty.toString()]);
+    if(!result.rows[0]?.id)throw Object.assign(new Error('G16_LOSS_MOVEMENT_REQUIRED'),{code:'G16_LOSS_MOVEMENT_REQUIRED'});
+    return;
+  }
   const p=await tx.query<{stock_on_hand:string;reserved_pieces:string}>(`
     SELECT stock_on_hand::text,reserved_pieces::text FROM catalog_products
     WHERE shop_id=$1 AND id=$2 FOR UPDATE`,[input.shopId,input.productId]);

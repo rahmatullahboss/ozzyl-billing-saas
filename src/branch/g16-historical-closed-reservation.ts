@@ -61,7 +61,15 @@ export async function historicalClosedReservationsTx(tx:G16Tx,shop:string,events
       COALESCE(l.product_id IS NOT NULL AND l.unit_code='PCS' AND COALESCE(l.selling_factor,1)=1
        AND l.bundle_base_factor IS NULL AND l.scale_base_units IS NULL
        AND l.quantity=trunc(l.quantity) AND l.delivered_quantity=trunc(l.delivered_quantity)
-       AND loc.active AND loc.kind='SALEABLE' AND loc.branch_id=i.issue_branch_id
+       AND loc.active AND loc.kind='SALEABLE' AND loc.branch_id IS NOT NULL AND i.issue_branch_id IS NOT NULL
+       AND (loc.branch_id=i.issue_branch_id OR (
+         to_regprocedure('public.g16_cross_branch_order_admitted()') IS NOT NULL
+         AND i.handover_method IN('PICKUP_LATER','SHIP_LATER')
+         AND (to_regprocedure('public.g16_all_remote_issue_ready()') IS NOT NULL
+           OR EXISTS(SELECT 1 FROM invoice_lines origin_line
+              JOIN inventory_locations origin_loc ON origin_loc.shop_id=origin_line.shop_id AND origin_loc.id=origin_line.source_location_id
+              WHERE origin_line.shop_id=i.shop_id AND origin_line.invoice_id=i.id
+                AND origin_loc.branch_id=i.issue_branch_id AND origin_loc.active AND origin_loc.kind='SALEABLE'))))
        AND NOT EXISTS(SELECT 1 FROM line_location_reservations r WHERE r.shop_id=l.shop_id AND r.invoice_line_id=l.id)
        AND NOT EXISTS(SELECT 1 FROM invoice_order_partial_returns r WHERE r.shop_id=l.shop_id AND r.invoice_id=l.invoice_id)
        AND NOT EXISTS(SELECT 1 FROM invoice_order_returns r WHERE r.shop_id=l.shop_id AND r.invoice_id=l.invoice_id)
@@ -79,12 +87,12 @@ export async function historicalClosedReservationsTx(tx:G16Tx,shop:string,events
   if(lines.length>25000)return reject();
   const handovers=(await tx.query<Handover>(`SELECT h.id,h.invoice_line_id,v.actor_user_id,
       trunc(h.quantity)::text AS quantity_base,m.id AS movement_id,
-      COALESCE(h.quantity=trunc(h.quantity) AND v.invoice_id=l.invoice_id AND v.handover_branch_id=i.issue_branch_id
+      COALESCE(h.quantity=trunc(h.quantity) AND v.invoice_id=l.invoice_id AND v.handover_branch_id=loc.branch_id
         AND m.kind='SALE' AND m.invoice_line_id=l.id AND m.product_id=l.product_id AND m.location_id=l.source_location_id
         AND m.actor_user_id=v.actor_user_id AND m.delta_pieces=-h.quantity
         AND m.before_pieces+m.delta_pieces=m.after_pieces,false) AS valid
     FROM invoice_handover_lines h JOIN invoice_lines l ON l.shop_id=h.shop_id AND l.id=h.invoice_line_id
-    JOIN invoices i ON i.shop_id=l.shop_id AND i.id=l.invoice_id
+    JOIN inventory_locations loc ON loc.shop_id=l.shop_id AND loc.id=l.source_location_id
     JOIN invoice_handovers v ON v.shop_id=h.shop_id AND v.id=h.handover_id AND v.invoice_id=h.invoice_id
     LEFT JOIN stock_movements m ON m.shop_id=h.shop_id AND m.handover_line_id=h.id
     WHERE h.shop_id=$1 AND h.invoice_line_id=ANY($2::uuid[]) ORDER BY h.id,m.id LIMIT 25001`,[shop,lines.map(l=>l.id)])).rows;

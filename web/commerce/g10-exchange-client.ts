@@ -137,11 +137,11 @@ export function g10PostingBlocker(input:{
   if(draft.warrantyReplacement?.coveragePolicy==='REMAINING_ORIGINAL_TERMS'&&quote.warrantyCarryoverReady!==true)return 'G10_WARRANTY_CARRYOVER_SCHEMA_PENDING';
   if(draft.warrantyReplacement){
     const w=draft.warrantyReplacement;
-    if(!uuid.test(w.claimId)||!['NEW_SALE_TERMS','REMAINING_ORIGINAL_TERMS'].includes(w.coveragePolicy)||originalSerials.length!==1||replacementSerials.length!==1||draft.returnRestockable||quote.manualRefundDueMinor!=='0')return 'G10_WARRANTY_EQUAL_VALUE_NO_CASH_NONSTOCK_REQUIRED';
+    if(!uuid.test(w.claimId)||!['NEW_SALE_TERMS','REMAINING_ORIGINAL_TERMS'].includes(w.coveragePolicy)||originalSerials.length!==1||replacementSerials.length!==1||draft.returnRestockable)return 'G10_WARRANTY_EQUAL_VALUE_NO_CASH_NONSTOCK_REQUIRED';
     if(w.customerAgreedSubstituteOrUpgrade){
       if(w.coveragePolicy!=='NEW_SALE_TERMS')return 'G10_WARRANTY_SUBSTITUTION_NEW_TERMS_REQUIRED';
       if(draft.collectedNowMinor!==quote.additionalCollectionMinor)return 'G10_WARRANTY_SUBSTITUTION_FULL_DIFFERENCE_REQUIRED';
-    }else if(draft.collectedNowMinor!=='0'||draft.collectionMethod||quote.returnedCreditMinor!==quote.replacementTotalMinor||quote.additionalCollectionMinor!=='0')return 'G10_WARRANTY_EQUAL_VALUE_NO_CASH_NONSTOCK_REQUIRED';
+    }else if(draft.collectedNowMinor!=='0'||draft.collectionMethod||quote.returnedCreditMinor!==quote.replacementTotalMinor||quote.additionalCollectionMinor!=='0'||quote.manualRefundDueMinor!=='0')return 'G10_WARRANTY_EQUAL_VALUE_NO_CASH_NONSTOCK_REQUIRED';
   }
   if(!validMinor(draft.collectedNowMinor)||!validMinor(quote.returnedCreditMinor)||
      !validMinor(quote.replacementTotalMinor)||!validMinor(quote.additionalCollectionMinor)||
