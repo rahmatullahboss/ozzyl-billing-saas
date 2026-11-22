@@ -7,7 +7,7 @@ type Allocation={selling_unit_id:string;factor:string;sealed:string;loose:string
   enabled:boolean;revision:string;updated_at:string};
 type SerialLocation={id:string;name:string;code:string};
 type SerialHistory={id:string;kind:string;recordedAt:string;affectedContainerIds:string[];affectedUnitIds:string[]};
-type SerialPackRead={locations:SerialLocation[];snapshot:SerialPackSnapshot|null;history:SerialHistory[]};
+type SerialPackRead={locations:SerialLocation[];snapshot:SerialPackSnapshot|null;history:SerialHistory[];availableUnitIds?:string[]};
 type Snapshot={productId:string;physicalBaseUnits:string;reservedBaseUnits:string;
   trackStock:boolean;allocation:Allocation|null;serialPack?:SerialPackRead|null};
 type Event={id:string;kind:string;pack_count:string;reason:string;created_at:string};
@@ -174,12 +174,16 @@ function SerialPackLocationPanel({root,locations,legacyConflict}:{root:string;lo
   const kind:ExactKind|null=!target?null:target.kind==='CARTON'
     ?target.state==='SEALED'?'OPEN_CARTON':'REPACK_CARTON'
     :target.state==='SEALED'?'OPEN_BOX':'REPACK_BOX';
-  const pieces=kind==='REPACK_BOX'&&target?snapshot?.pieces.filter(p=>p.state==='AVAILABLE'&&!p.boxId&&sameLot(p,target))??[]:[];
+  // Older server responses lack current custody proof; fail closed for operations.
+  const custodyReady=Array.isArray(data?.availableUnitIds);
+  const availableIds=new Set(data?.availableUnitIds??[]);
+  const currentlyAvailable=(p:PackPiece)=>p.state==='AVAILABLE'&&availableIds.has(p.unitId);
+  const pieces=kind==='REPACK_BOX'&&target?snapshot?.pieces.filter(p=>currentlyAvailable(p)&&!p.boxId&&sameLot(p,target))??[]:[];
   // Historical sealed packs retain membership, but must not be offered as operable stock.
   function sealedMembersAvailable(c:PackContainer):boolean{
     if(!snapshot||c.state!=='SEALED')return false;
     const members=c.kind==='BOX'?snapshot.pieces.filter(p=>p.boxId===c.id):null;
-    if(members)return members.length===c.capacity&&members.every(p=>p.state==='AVAILABLE');
+    if(members)return members.length===c.capacity&&members.every(currentlyAvailable);
     const children=snapshot.containers.filter(b=>b.parentCartonId===c.id);
     return children.length===c.capacity&&children.every(b=>b.kind==='BOX'&&sealedMembersAvailable(b));
   }
@@ -188,7 +192,7 @@ function SerialPackLocationPanel({root,locations,legacyConflict}:{root:string;lo
   const inaccessible=target?.kind==='BOX'&&target.parentCartonId!==null;
   const terminalOrUnavailable=!!target&&target.state==='SEALED'&&!sealedMembersAvailable(target);
   const eligibleIds=kind==='REPACK_BOX'?pieces.map(p=>p.unitId):boxes.map(b=>b.id);
-  const canSubmit=!!target&&!!kind&&!inaccessible&&!terminalOrUnavailable&&!legacyConflict&&(!repack||(selected.length===target.capacity&&selected.every(id=>eligibleIds.includes(id))))&&reason.trim().length>=8;
+  const canSubmit=custodyReady&&!!target&&!!kind&&!inaccessible&&!terminalOrUnavailable&&!legacyConflict&&(!repack||(selected.length===target.capacity&&selected.every(id=>eligibleIds.includes(id))))&&reason.trim().length>=8;
   function toggle(id:string,checked:boolean){setSelected(prev=>checked?[...new Set([...prev,id])]:prev.filter(x=>x!==id));}
   async function operate(e:React.FormEvent){
     e.preventDefault();
@@ -223,7 +227,8 @@ function SerialPackLocationPanel({root,locations,legacyConflict}:{root:string;lo
     {error&&<p role="alert" className="alert error">{error}</p>}
     {notice&&<p role="status" className="alert success">{notice}</p>}
     {snapshot&&<>
-      <p>{t('এই লোকেশনের নথিভুক্ত সিরিয়াল','Recorded serials at this location')}: {snapshot.pieces.length} · {t('খোলা ও বিক্রয়যোগ্য','Loose available')}: {snapshot.pieces.filter(p=>!p.boxId&&p.state==='AVAILABLE').length}</p>
+      {!custodyReady&&<p role="alert">{t('বর্তমান লোকেশন হেফাজতের প্রমাণ অনুপলব্ধ। অপারেশন বন্ধ।','Current location custody evidence unavailable. Operations blocked.')}</p>}
+      <p>{t('এই লোকেশনের নথিভুক্ত সিরিয়াল','Recorded serials at this location')}: {snapshot.pieces.length} · {t('খোলা ও বিক্রয়যোগ্য','Loose available')}: {custodyReady?snapshot.pieces.filter(p=>!p.boxId&&currentlyAvailable(p)).length:'—'}</p>
       <form className="mus01-form" onSubmit={e=>void operate(e)}>
         <label>{t('প্যাক নির্বাচন করুন','Select physical pack')}
           <select required disabled={disabled} value={containerId} onChange={e=>{setContainerId(e.target.value);setSelected([]);setFilter('');}}>
@@ -247,7 +252,7 @@ function SerialPackLocationPanel({root,locations,legacyConflict}:{root:string;lo
         <button className="primary" disabled={busy||(!uncertain&&!canSubmit)}>{busy?t('সেভ হচ্ছে…','Saving…'):uncertain?t('একই অনুরোধ পুনরায় যাচাই','Retry same request'):kind??t('প্যাক নির্বাচন করুন','Select pack')}</button>
       </form>
       <details><summary>{t('সিরিয়াল সদস্য ও অবস্থা','Serial members and states')}</summary>
-        <ul>{snapshot.pieces.map(p=><li key={p.unitId}>{p.serialKey} · {p.state} · {p.boxId?'Box '+p.boxId.slice(0,8):'Loose'}</li>)}</ul>
+        <ul>{snapshot.pieces.map(p=><li key={p.unitId}>{p.serialKey} · {p.state}{p.state==='AVAILABLE'&&!currentlyAvailable(p)?' · '+t('বর্তমান লোকেশনে অনুপলব্ধ','Unavailable at this location'):''} · {p.boxId?'Box '+p.boxId.slice(0,8):'Loose'}</li>)}</ul>
       </details>
       <details><summary>{t('অপরিবর্তনীয় প্যাক ইতিহাস','Immutable pack history')}</summary>
         <ol>{data?.history.map(h=><li key={h.id}>{h.kind} · {h.affectedUnitIds.length} PCS · {new Date(h.recordedAt).toLocaleString()} · {h.id.slice(0,8)}</li>)}</ol>

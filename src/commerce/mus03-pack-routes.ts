@@ -170,7 +170,7 @@ export async function registerPhysicalPackRoutes(app:FastifyInstance){
          enabled,revision::text AS revision,updated_at
          FROM product_pack_allocations WHERE shop_id=$1 AND product_id=$2`,
         [x.shopId,x.productId]);
-      let serialPack:null|{locations:unknown[];snapshot:unknown;history:unknown[]}=null;
+      let serialPack:null|{locations:unknown[];snapshot:unknown;history:unknown[];availableUnitIds:string[]}=null;
       if(g16RuntimeEnabled()&&await serialPackWritersReadyTx(tx)){
         const ready=await tx.query(`SELECT 1 FROM g16_shop_authority a JOIN electronics_product_profiles p
           ON p.shop_id=a.shop_id WHERE a.shop_id=$1 AND a.mode='ACTIVE' AND p.product_id=$2 AND p.serial_tracking_enabled`,[x.shopId,x.productId]);
@@ -179,9 +179,21 @@ export async function registerPhysicalPackRoutes(app:FastifyInstance){
             WHERE shop_id=$1 AND active AND kind IN ('SALEABLE','WAREHOUSE') ORDER BY code,id LIMIT 500`,[x.shopId]);
           if(query.locationId&&!locations.rows.some(l=>l.id===query.locationId))fail(404,'SERIAL_PACK_LOCATION_INVALID','Invalid location');
           const snapshot=query.locationId?await loadPhysicalSerialPackSnapshotTx(tx,x.shopId,x.productId,query.locationId):null;
+          // Membership is historical provenance, not proof of current custody.
+          // Keep the canonical snapshot intact; derive availability from the same
+          // original serial authority and repeatable-read transaction.
+          const available=query.locationId?await tx.query<{id:string}>(`SELECT u.id
+            FROM electronics_serial_pack_memberships m JOIN electronics_serial_units u
+              ON u.shop_id=m.shop_id AND u.id=m.unit_id AND u.product_id=m.product_id AND u.receipt_line_id=m.receipt_line_id
+            WHERE m.shop_id=$1 AND m.product_id=$2 AND m.location_id=$3
+              AND u.state='AVAILABLE' AND u.custody_phase IN ('ORIGIN','AT_LOCATION')
+              AND COALESCE(u.custody_location_id,m.location_id)=m.location_id ORDER BY u.id`,[x.shopId,x.productId,query.locationId]):null;
           const history=query.locationId?await tx.query(`SELECT id,kind,recorded_at AS "recordedAt",affected_container_ids AS "affectedContainerIds",affected_unit_ids AS "affectedUnitIds"
-            FROM electronics_serial_pack_events WHERE shop_id=$1 AND product_id=$2 AND after_state->>'locationId'=$3 ORDER BY recorded_at DESC,id DESC LIMIT 50`,[x.shopId,x.productId,query.locationId]):null;
-          serialPack={locations:locations.rows,snapshot,history:history?.rows??[]};
+            FROM electronics_serial_pack_events WHERE shop_id=$1 AND product_id=$2
+              AND (after_state->>'locationId'=$3 OR before_state->>'locationId'=$3
+                OR (kind='TRANSFER_LOSS' AND before_state->>'lastKnownLocationId'=$3))
+            ORDER BY recorded_at DESC,id DESC LIMIT 50`,[x.shopId,x.productId,query.locationId]):null;
+          serialPack={locations:locations.rows,snapshot,history:history?.rows??[],availableUnitIds:available?.rows.map(u=>u.id)??[]};
         }
       }
       return {productId:x.productId,physicalBaseUnits:product.rows[0].stock_on_hand,
