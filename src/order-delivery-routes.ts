@@ -150,7 +150,7 @@ export function registerOrderDeliveryRoutes(app:FastifyInstance,deps:OrderRouteD
         if(body.scope==='FULL_RETURN'&&body.returnLocationId&&!body.receivedItems.length)orderFail('G16_FULL_RETURN_RECEIPT_REQUIRED','Return location requires physical receipt',422);
         if(hasSource&&!g16Active)orderFail('G16_FIN_NOT_ACTIVE','Refund source fields require ACTIVE G16',409);
         if(g16Active&&!isSupportedG16Return(body))orderFail('G16_TRACKED_ORDER_LOCATION_WRITER_REQUIRED','Delivered-item return custody not certified',409);
-        const allocations=g16Active?await resolveTrackedRefundAllocationTx(tx,shopId,invoiceId,body.refundAmountMinor,body.refundPaymentAllocations):body.refundPaymentAllocations;
+        const allocations=g16Active?await resolveTrackedRefundAllocationTx(tx,shopId,invoiceId,body.refundAmountMinor,body.refundPaymentAllocations,body.scope==='PARTIAL_ITEMS'?body.expectedCreditBeforeMinor:undefined):body.refundPaymentAllocations;
         const result=body.scope==='FULL_UNDELIVERED'||(g16Active&&body.scope==='FULL_RETURN'&&body.receivedItems.length===0&&body.refundAmountMinor>0)
           ?await returnUndeliveredOrder(tx,actor,invoiceId,body,originalPrincipal(req,actor))
           :body.scope==='FULL_RETURN'

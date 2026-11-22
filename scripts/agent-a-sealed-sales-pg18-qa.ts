@@ -73,6 +73,26 @@ try{
  const post=(url:string,payload:object,id=key())=>fastify!.inject({method:'POST',url:'/api/shops/'+shop+url,headers:{cookie:'ozzyl_session='+token,'x-ozzyl-client':'1','idempotency-key':id},payload});
  const get=(url:string)=>fastify!.inject({method:'GET',url:'/api/shops/'+shop+url,headers:{cookie:'ozzyl_session='+token,'x-ozzyl-client':'1'}});
  const options=(query:string)=>get('/products/'+product+'/physical-packs/sale-options?'+query);
+ const certifySalvageInspection=async(nonstock:string,hold:any)=>{
+   const before=await facts();
+   const ledger=async()=>scope(admin,async tx=>(await tx.query("SELECT (SELECT count(*)::int FROM stock_movements WHERE shop_id=$1) stock,(SELECT count(*)::int FROM cogs_stock_events WHERE shop_id=$1) costs,(SELECT count(*)::int FROM invoice_payments WHERE shop_id=$1) payments,(SELECT count(*)::int FROM refund_records WHERE shop_id=$1) refunds",[shop])).rows[0]);
+   const baseline=await ledger(),lookup=nonstock+'?serialNumber='+encodeURIComponent(hold.serialNumber);
+   const request={...hold,action:'SALVAGE_INSPECT',reference:'SALVAGE-INSPECTION-QA',inspectionEvidence:'Owner independently examined functional condition for proposed salvage'};
+   const notYet=await post(nonstock,{...request,action:'SALVAGE_REJECT'});assert.equal(notYet.statusCode,409,notYet.body);
+   for(const bad of [{...request,originalReturnEventId:randomUUID()},{...request,serialNumber:hold.serialNumber+'-OTHER'}]){
+     const denied=await post(nonstock,bad);assert.ok(denied.statusCode>=400&&denied.statusCode<500,denied.body);
+   }
+   const idem=key(),pair=await Promise.all([post(nonstock,request,idem),post(nonstock,request,idem)]);
+   for(const r of pair)assert.equal(r.statusCode,200,r.body);
+   assert.equal(pair[0].json().eventId,pair[1].json().eventId);assert.deepEqual(pair.map(r=>r.json().replayed).sort(),[false,true]);assert.equal(pair[0].json().globalStockChanged,false);
+   const pending=await get(lookup);assert.equal(pending.statusCode,200,pending.body);assert.equal(pending.json().salvageInspectionEnabled,true);assert.equal(pending.json().units[0].physicalStatus,'SALVAGE_PENDING');assert.equal(pending.json().units[0].salvageInspectionEventId,pair[0].json().eventId);
+   const duplicate=await post(nonstock,request);assert.equal(duplicate.statusCode,409,duplicate.body);
+   const disposal=await post(nonstock,{...request,action:'DISPOSE'});assert.equal(disposal.statusCode,409,disposal.body);
+   const rejected=await post(nonstock,{...request,action:'SALVAGE_REJECT',reference:'SALVAGE-REINSPECT-QA',inspectionEvidence:'Owner witnessed defect on repeat function test; salvage rejected'});assert.equal(rejected.statusCode,200,rejected.body);
+   const rejectedRead=await get(lookup);assert.equal(rejectedRead.json().units[0].physicalStatus,'SALVAGE_REJECTED');
+   assert.equal((await post(nonstock,request)).statusCode,409);
+   assert.deepEqual(await facts(),before);assert.deepEqual(await ledger(),baseline);
+ };
  const invoiceLine=(ids:string[],unit:string)=>({description:name,quantity:String(ids.length),unitPriceMinor:unit===boxUnit?200:400,productId:product,sellingUnitId:unit,physicalPackIds:ids});
  const loose=(serial:string)=>({description:name,quantity:'1',unitPriceMinor:100,productId:product,serialNumbers:[serial]});
  const bill=(lines:object[],total:number)=>({sourceLocationId:location,customer:{name:'Seal QA',phone:'01712345678'},lines,payments:[{method:'MANUAL_BANK',amountMinor:total}]});
@@ -719,6 +739,7 @@ try{
     const found=await get(nonstock+'?serialNumber='+encodeURIComponent(u.serial_number));assert.equal(found.statusCode,200,found.body);assert.equal(found.json().units[0].id,u.id);
     const hold={unitId:u.id,originalReturnEventId:u.event_id,serialNumber:u.serial_number,action:'HOLD',reference:'QA-DAMAGE-HOLD',inspectionEvidence:'Witnessed physical serial in quarantine',confirmed:true};
     const hk=key(),held=await post(nonstock,hold,hk);assert.equal(held.statusCode,200,held.body);assert.equal(held.json().globalStockChanged,false);assert.equal((await post(nonstock,hold,hk)).json().replayed,true);
+    if(process.env.AGENT_A_NONSTOCK_SALVAGE_QA==='YES')await certifySalvageInspection(nonstock,hold);
     const done=await post(nonstock,{...hold,action:'DISPOSE',reference:'QA-DAMAGE-DISPOSE',inspectionEvidence:'Owner witnessed physical disposal of exact damaged serial'});assert.equal(done.statusCode,200,done.body);assert.equal(done.json().moneyChanged,false);
    }
    assert.deepEqual(await facts(),after);assert.equal((await post(op,{kind:'OPEN_BOX',containerId:boxes[2],locationId:location,reason:'Attempt to reopen nonstock historical damaged pack'})).statusCode,409);
@@ -758,6 +779,7 @@ try{
     const found=await get(nonstock+'?serialNumber='+encodeURIComponent(u.serial_number));assert.equal(found.statusCode,200,found.body);assert.equal(found.json().units[0].id,u.id);
     const hold={unitId:u.id,originalReturnEventId:u.event_id,serialNumber:u.serial_number,action:'HOLD',reference:'QA-IMMEDIATE-HOLD',inspectionEvidence:'Witnessed exact damaged unit actual nonstock quarantine',confirmed:true};
     const held=await post(nonstock,hold);assert.equal(held.statusCode,200,held.body);
+    if(process.env.AGENT_A_NONSTOCK_SALVAGE_QA==='YES')await certifySalvageInspection(nonstock,hold);
     const done=await post(nonstock,{...hold,action:'DISPOSE',reference:'QA-IMMEDIATE-DISPOSE',inspectionEvidence:'Witnessed actual physical disposal of exact immediate unit'});assert.equal(done.statusCode,200,done.body);assert.equal(done.json().moneyChanged,false);
    }
    assert.equal((await post(path,payload,randomUUID())).statusCode,409);
@@ -804,6 +826,7 @@ try{
     const found=await get(nonstock+'?serialNumber='+encodeURIComponent(u.serial_number));assert.equal(found.statusCode,200,found.body);assert.equal(found.json().units[0].id,u.id);
     const hold={unitId:u.id,originalReturnEventId:found.json().units[0].originalReturnEventId,serialNumber:u.serial_number,action:'HOLD',reference:'MIX-RETURN-HOLD',inspectionEvidence:'Actual mixed refund damaged serial independently witnessed in quarantine',confirmed:true};
     const h=await post(nonstock,hold);assert.equal(h.statusCode,200,h.body);
+    if(process.env.AGENT_A_NONSTOCK_SALVAGE_QA==='YES')await certifySalvageInspection(nonstock,hold);
     const d=await post(nonstock,{...hold,action:'DISPOSE',reference:'MIX-RETURN-DISPOSE'});assert.equal(d.statusCode,200,d.body);assert.equal(d.json().moneyChanged,false);
    }
    for(const s of good){const found=await get(nonstock+'?serialNumber='+encodeURIComponent(s));assert.equal(found.statusCode,200,found.body);assert.deepEqual(found.json().units,[]);}
