@@ -282,6 +282,27 @@ try{
    assert.deepEqual(await totals(),{[locA]:6,[locB]:3,[qloc]:2});
    await assert.rejects(sale(locA,branchA,1),/PHARMACY_FEFO_BATCH_SHORTFALL/);
    pass('PG18 held lot blocks sibling sales and remains held after reverse receipt, report reconciles');
+   const dispoReady=(await owner.query("SELECT to_regprocedure('public.pharmacy_g16_dispose_lot(uuid,uuid,uuid,bigint,bigint,text,text,uuid,text)') IS NOT NULL AS ready")).rows[0].ready;
+   if(dispoReady){
+     const getReport=async()=>{const r=await httpApp.inject({method:'GET',url:'/api/shops/'+shop+'/pharmacy/batches?productId='+product,headers:{cookie:'ozzyl_session='+token,'x-ozzyl-client':'1'}});assert.equal(r.statusCode,200,r.body);return r.json().batches.find(b=>b.id===lot);};
+     const initial=await getReport();assert.equal(initial.location_disposal_ready,true);
+     const revision=initial.current_locations.find(l=>l.locationId===qloc).revision;
+     const payload={pieces:'1',locationId:qloc,locationRevision:revision,reason:'Synthetic verified destruction',evidenceReference:'SYNTHETIC-DISPOSAL-'+randomUUID()};
+     const dispose=async(body,key=randomUUID())=>httpApp.inject({method:'POST',url:'/api/shops/'+shop+'/pharmacy/lots/'+lot+'/dispose',headers:{cookie:'ozzyl_session='+token,'x-ozzyl-client':'1','idempotency-key':key},payload:body});
+     const noLocation=await dispose({pieces:'1',reason:payload.reason,evidenceReference:payload.evidenceReference});assert.equal(noLocation.statusCode,422,noLocation.body);
+     const shortfall=await dispose({...payload,pieces:'3'});assert.equal(shortfall.statusCode,409,shortfall.body);
+     const stale=await dispose({...payload,locationRevision:String(BigInt(revision)+1n)});assert.equal(stale.statusCode,409,stale.body);
+     assert.deepEqual(await totals(),{[locA]:6,[locB]:3,[qloc]:2});
+     pass('PG18 authenticated exact location disposal rejects missing location, local shortfall and stale revision');
+     const key=randomUUID(),done=await dispose(payload,key);assert.equal(done.statusCode,201,done.body);
+     const replay=await dispose(payload,key);assert.equal(replay.statusCode,200,replay.body);assert.equal(replay.json().actionId,done.json().actionId);
+     const evidence=await read(tx=>tx.query("SELECT a.location_id,a.pieces::int,m.delta_pieces::int,m.kind,c.physical_base::int FROM pharmacy_lot_custody_actions a JOIN stock_movements m ON m.shop_id=a.shop_id AND m.id=a.stock_movement_id JOIN cogs_stock_events c ON c.shop_id=m.shop_id AND c.stock_movement_id=m.id WHERE a.shop_id=$1 AND a.id=$2",[shop,done.json().actionId]));
+     assert.deepEqual(evidence.rows,[{location_id:qloc,pieces:1,delta_pieces:-1,kind:'DAMAGE',physical_base:-1}]);
+     const snapshot=await getReport();assert.equal(snapshot.quarantined_pieces,'7');assert.equal(snapshot.in_transit_base,'0');
+     assert.deepEqual(Object.fromEntries(snapshot.current_locations.map(l=>[l.locationId,l.physicalBase])),{[locA]:'3',[locB]:'3',[qloc]:'1'});
+     assert.deepEqual(await totals(),{[locA]:6,[locB]:3,[qloc]:1});
+     pass('PG18 authenticated exact disposal and idempotent replay preserve global/local/lot conservation and canonical COGS sidecar');
+   }
   }
  }
  console.log(JSON.stringify({status:'PHARMACY_G16_GRN_FEFO_PG18_PASS',groups,realDb:true,activation:'SYNTHETIC_ONLY'}));

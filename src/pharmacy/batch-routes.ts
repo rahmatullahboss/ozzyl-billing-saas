@@ -2,7 +2,7 @@ import type {FastifyInstance,FastifyRequest} from 'fastify';
 import {z} from 'zod';
 import {createHash} from 'node:crypto';
 import type {PoolClient} from 'pg';
-import {actorFromRequest,shopActor,activeSubscription,type ShopActor} from '../auth.js';
+import {actorFromRequest,shopActor,activeSubscription,cookieName,sessionTokenHash,type ShopActor} from '../auth.js';
 import {scopedTx} from '../db.js';
 import {HttpError} from '../http-error.js';
 
@@ -18,6 +18,7 @@ const holdBody=z.strictObject({
 });
 const disposeBody=z.strictObject({
   pieces:z.string().regex(/^[1-9][0-9]{0,9}$/),
+  locationId:uuid.optional(),locationRevision:z.string().regex(/^(0|[1-9][0-9]{0,18})$/).optional(),
   reason:z.string().trim().min(8).max(300),evidenceReference:evidence
 });
 const operatorBody=z.strictObject({credentialReference:z.string().trim().min(8).max(180)});
@@ -178,7 +179,7 @@ export async function registerPharmacyBatchRoutes(app:FastifyInstance){
         WHERE v.shop_id=$1 AND v.product_id=ANY($2::uuid[]) GROUP BY v.product_id`,[shopId,products.rows.slice(0,100).map(p=>p.id)])).rows:[];
       const totalsByProduct=new Map(scopedTotals.map(x=>[x.product_id,x]));
       return {products:products.rows.slice(0,100).map(p=>{const available=transferSchema?(totalsByProduct.get(p.id)?.ready??'0'):p.provenanced_saleable_base;return {...p,provenanced_saleable_base:available,...(transferSchema?{in_transit_base:totalsByProduct.get(p.id)?.in_transit??'0'}:{}),low_stock:p.low_stock_enabled===true&&BigInt(available)<=BigInt(p.min_stock_pieces)};}),locationScoped,batches:batches.rows.slice(0,250).map(b=>({
-        ...b,original_grn_cost:costs.get(b.id)??null,near_expiry:b.days_to_expiry>0&&b.days_to_expiry<=30&&BigInt(b.saleable_pieces)+BigInt(b.quarantined_pieces)>0n,...(locationScoped?{source_location_id:byBatch.get(b.id)?.source_location_id??null,
+        ...b,location_disposal_required:locationScoped,location_disposal_ready:false,original_grn_cost:costs.get(b.id)??null,near_expiry:b.days_to_expiry>0&&b.days_to_expiry<=30&&BigInt(b.saleable_pieces)+BigInt(b.quarantined_pieces)>0n,...(locationScoped?{source_location_id:byBatch.get(b.id)?.source_location_id??null,
           location_name:byBatch.get(b.id)?.location_name??null,location_proven:byBatch.get(b.id)?.location_proven===true,transit_phase:byBatch.get(b.id)?.transit_phase??null,original_grn_location_id:byBatch.get(b.id)?.location_proven===true?byBatch.get(b.id)?.original_grn_location_id??null:null,original_grn_location:byBatch.get(b.id)?.location_proven===true?originalById.get(byBatch.get(b.id)?.original_grn_location_id)??null:null}:{}),
       })),truncated:products.rows.length>100||batches.rows.length>250,scope:locationScoped?'ORIGINAL_LOCATION_PROVENANCE':'SHOP_ONLY',nearExpiryDays:30};
     },{isolation:'REPEATABLE READ',readOnly:true});
@@ -388,12 +389,22 @@ export async function registerPharmacyBatchRoutes(app:FastifyInstance){
         '(uuid,uuid,bigint,text,text,uuid)');
       const existing=await claimMutation(tx,shopId,action,key,{batchId,...body});
       if(existing)return {replayed:true,response:existing};
-      const r=await tx.query<{id:string}>(
-        'SELECT pharmacy_post094_dispose_lot($1::uuid,$2::uuid,$3::bigint,'+
-        '$4::text,$5::text,$6::uuid) AS id',
-        [shopId,batchId,body.pieces,body.reason,body.evidenceReference,actor.id]);
+      const hasAuthority=(await tx.query<{ready:boolean}>(`SELECT to_regclass('public.g16_shop_authority') IS NOT NULL AS ready`)).rows[0]?.ready===true;
+      const active=hasAuthority&&(await tx.query(`SELECT 1 FROM g16_shop_authority WHERE shop_id=$1 AND mode='ACTIVE'`,[shopId])).rowCount===1;
+      if(active&&(!body.locationId||body.locationRevision===undefined))fail(422,'PHARMACY_G16_DISPOSAL_LOCATION_REQUIRED');
+      if(!active&&(body.locationId||body.locationRevision!==undefined))fail(409,'PHARMACY_LOCATION_AUTHORITY_REQUIRED');
+      if(active)await requireCustodyFunction(tx,'pharmacy_g16_dispose_lot','(uuid,uuid,uuid,bigint,bigint,text,text,uuid,text)');
+      const token=request.cookies[cookieName];
+      if(active&&!token)fail(401,'NOT_AUTHENTICATED');
+      const r=active?await tx.query<{id:string}>(
+        'SELECT pharmacy_g16_dispose_lot($1,$2,$3,$4,$5,$6,$7,$8,$9) AS id',
+        [shopId,batchId,body.locationId,body.locationRevision,body.pieces,body.reason,body.evidenceReference,actor.id,sessionTokenHash(token!)]):
+        await tx.query<{id:string}>(
+          'SELECT pharmacy_post094_dispose_lot($1::uuid,$2::uuid,$3::bigint,$4::text,$5::text,$6::uuid) AS id',
+          [shopId,batchId,body.pieces,body.reason,body.evidenceReference,actor.id]);
       const response={actionId:r.rows[0].id,batchId,disposedPieces:body.pieces,
         source:'ORIGINAL_BATCH',physicalStockChanged:true,
+        ...(active?{locationId:body.locationId,valuationStatus:'REVIEW_REQUIRED'}:{}),
         moneyReceived:false,pharmacySellingEnabled:false};
       await finishMutation(tx,shopId,action,key,response);
       return {replayed:false,response};
