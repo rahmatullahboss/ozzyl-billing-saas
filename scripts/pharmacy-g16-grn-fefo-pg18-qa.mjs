@@ -389,7 +389,8 @@ try{
    });
    const cancel=async order=>scoped(app,async tx=>{
      await tx.query("SELECT g16_apply_original_tracked_order_line($1,$2,$3,$4,$5,$6,'OWNER',1,'RELEASE',NULL,NULL)",[shop,order.invoice,order.line,locA,actor,session]);
-     await tx.query("UPDATE invoices SET status='VOIDED',delivery_stage='CANCELLED',voided_at=now(),voided_by=$3,void_reason='Synthetic cancellation',updated_at=now() WHERE shop_id=$1 AND id=$2",[shop,order.invoice,actor]);
+     const financeReady=(await tx.query("SELECT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid='public.invoices'::regclass AND attname='void_branch_id' AND NOT attisdropped) AS ready")).rows[0].ready;
+     await tx.query("UPDATE invoices SET status='VOIDED',delivery_stage='CANCELLED',voided_at=now(),voided_by=$3,void_reason='Synthetic cancellation',updated_at=now()"+(financeReady?",void_branch_id=$4":"")+" WHERE shop_id=$1 AND id=$2",[shop,order.invoice,actor,...(financeReady?[branchA]:[])]);
    });
    const order1=await create(5);
    assert.deepEqual(await claims(order1.line),{[early]:3,[later]:2});
@@ -499,6 +500,40 @@ try{
      pass('PG18 authenticated original pharmacy return detail, exact return API and idempotent replay');
      delete process.env.OZZYL_G16_RUNTIME_ENABLED;
    }
+ }
+ const expiryReady=(await owner.query("SELECT to_regprocedure('public.g16_authorize_original_auto_expiry(uuid,uuid,uuid,text)') IS NOT NULL AND to_regprocedure('public.g16_assert_expiry_worker_scope(uuid)') IS NOT NULL AS ready")).rows[0].ready;
+ if(expiryReady){
+   const lot=await grn(locA,6,day(25),'AUTO-EXPIRY-LOT');
+   const deadline=(await owner.query("SELECT (clock_timestamp() AT TIME ZONE 'Asia/Dhaka')::date::text AS day")).rows[0].day;
+   const createExpiry=async consent=>scoped(app,async tx=>{
+     const invoice=(await tx.query("INSERT INTO invoices(shop_id,invoice_no,cashier_user_id,status,total_minor,paid_minor,tracked_order,issue_branch_id,delivery_stage,handover_method) VALUES($1,$2,$3,'POSTED',200,0,true,$4,'PENDING','PICKUP_LATER') RETURNING id",[shop,++number,actor,branchA])).rows[0].id;
+     const line=(await tx.query("INSERT INTO invoice_lines(shop_id,invoice_id,line_no,description,quantity,unit_price_minor,total_minor,product_id,requires_delivery,unit_code) VALUES($1,$2,1,$3,2,100,200,$4,true,'PCS') RETURNING id",[shop,invoice,name,product])).rows[0].id;
+     await tx.query("SELECT g16_apply_original_tracked_order_line($1,$2,$3,$4,$5,$6,'OWNER',1,'RESERVE',NULL,NULL)",[shop,invoice,line,locA,actor,session]);
+     assert.equal((await tx.query("SELECT g16_set_original_reservation_expiry($1,$2,$3,$4,$5::date) AS saved",[shop,invoice,actor,session,deadline])).rows[0].saved,true);
+     if(consent)assert.equal((await tx.query("SELECT g16_authorize_original_auto_expiry($1,$2,$3,$4) AS saved",[shop,invoice,actor,session])).rows[0].saved,true);
+     return {invoice,line};
+   });
+   const delegated=await createExpiry(true);
+   const manual=await createExpiry(false);
+   const state=async id=>(await read(tx=>tx.query("SELECT reservation_auto_release_by,reservation_expires_on::text,status FROM invoices WHERE shop_id=$1 AND id=$2",[shop,id]))).rows[0];
+   assert.deepEqual(await state(delegated.invoice),{reservation_auto_release_by:actor,reservation_expires_on:deadline,status:'POSTED'});
+   assert.equal((await state(manual.invoice)).reservation_auto_release_by,null);
+   await assert.rejects(scoped(app,tx=>tx.query("SELECT g16_authorize_original_auto_expiry($1,$2,$3,$4)",[shop,manual.invoice,actor,session])),/G16_AUTO_EXPIRY_ORIGINAL_PCS_REQUIRED/);
+   await assert.rejects(scoped(app,tx=>tx.query("SELECT g16_expire_original_authorized_order($1,$2)",[shop,delegated.invoice])),/permission denied/);
+   const acl=(await owner.query("SELECT has_table_privilege('ozzyl_g16_expiry_executor','pharmacy_g16_reservation_evidence','SELECT,INSERT,UPDATE,DELETE') AS direct,has_function_privilege('ozzyl_g16_expiry_executor','public.g16_apply_original_tracked_order_line(uuid,uuid,uuid,uuid,uuid,text,text,bigint,text,uuid,text)','EXECUTE') AS stock")).rows[0];
+   assert.deepEqual(acl,{direct:false,stock:false});
+   const before=await totals();
+   // Ordinary original cancellation remains permitted and removes exact claims,
+   // even if the batch is subsequently restricted. No clock/worker impersonation.
+   await read(tx=>tx.query("SELECT pharmacy_post094_hold_lot($1,$2,'RECALL','Synthetic recalled expiry stock','QA-EXPIRY-RECALL',$3)",[shop,lot,actor]));
+   for(const order of [delegated,manual])await scoped(app,async tx=>{
+     await tx.query("SELECT g16_apply_original_tracked_order_line($1,$2,$3,$4,$5,$6,'OWNER',1,'RELEASE',NULL,NULL)",[shop,order.invoice,order.line,locA,actor,session]);
+     await tx.query("UPDATE invoices SET status='VOIDED',delivery_stage='CANCELLED',voided_at=now(),voided_by=$3,void_reason='Synthetic expiry cancellation',void_branch_id=$4,updated_at=now() WHERE shop_id=$1 AND id=$2",[shop,order.invoice,actor,branchA]);
+   });
+   assert.deepEqual(await totals(),before);
+   const count=(await read(tx=>tx.query("SELECT count(*)::int n FROM pharmacy_g16_batch_claims WHERE shop_id=$1 AND invoice_line_id=ANY($2::uuid[])",[shop,[delegated.line,manual.line]]))).rows[0].n;
+   assert.equal(count,0);
+   pass('PG18 owner-delegated pharmacy expiry consent, no retroactive delegation or direct worker stock access, exact recalled-claim release');
  }
  console.log(JSON.stringify({status:'PHARMACY_G16_GRN_FEFO_PG18_PASS',groups,realDb:true,activation:'SYNTHETIC_ONLY'}));
 }catch(e){console.error(e);process.exitCode=1;}finally{await httpApp?.close();await owner.end();await app.end();}
