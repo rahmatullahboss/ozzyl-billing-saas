@@ -61,10 +61,12 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
   const [busy,setBusy]=useState(false),[loading,setLoading]=useState(true);
   const [error,setError]=useState(''),[notice,setNotice]=useState('');
   const [custodyReady,setCustodyReady]=useState(false);
+  const [holdReady,setHoldReady]=useState(false),[legacyDisposalReady,setLegacyDisposalReady]=useState(false);
   const pending=useRef<{signature:string;key:string}|null>(null);
   const submitting=useRef(false);
   const refresh=useCallback(async()=>{
-    const basic=await api<{products:Product[];batches:Lot[];truncated?:boolean}>(root+'/batches');
+    const basic=await api<{products:Product[];batches:Lot[];truncated?:boolean;holdReady?:boolean;legacyDisposalReady?:boolean}>(root+'/batches');
+    setHoldReady(basic.holdReady===true);setLegacyDisposalReady(basic.legacyDisposalReady===true);
     setTruncated(basic.truncated===true);
     setProducts(basic.products);setLots(basic.batches);
     setBatchId(old=>basic.batches.some(l=>l.id===old)?old:(basic.batches[0]?.id??''));
@@ -120,7 +122,7 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
     finally{submitting.current=false;setBusy(false);}
   }
   function hold(event:React.FormEvent){
-    event.preventDefault();if(!chosen||!custodyReady)return;
+    event.preventDefault();if(!chosen||!custodyReady||!holdReady)return;
     void sendMutation('/lots/'+encodeURIComponent(chosen.id)+'/hold',
       {kind,reason:reason.trim(),evidenceReference:evidenceReference.trim()},
       'Lot restriction recorded; this does not create a sale or change physical stock.');
@@ -128,7 +130,7 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
   function dispose(event:React.FormEvent){
     event.preventDefault();if(!chosen||!custodyReady)return;
     const located=chosen.current_locations?.find(l=>l.locationId===disposalLocation&&l.active);
-    if(chosen.location_disposal_required&&(!chosen.location_disposal_ready||!located))return;
+    if(chosen.location_disposal_required?(!chosen.location_disposal_ready||!located):!legacyDisposalReady)return;
     void sendMutation('/lots/'+encodeURIComponent(chosen.id)+'/dispose',
       {pieces:disposePieces,reason:reason.trim(),evidenceReference:evidenceReference.trim(),...(chosen.location_disposal_required&&located?{locationId:located.locationId,locationRevision:located.revision}:{})},
       'Disposal recorded against the original lot and canonical physical stock.');
@@ -186,7 +188,7 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
     <div className="pharmacy-forms">
       <form onSubmit={hold}>
         <h4>Recall / Quarantine / Expiry Hold</h4>
-        <label>Restriction<select value={kind} disabled={!custodyReady||busy}
+        <label>Restriction<select value={kind} disabled={!custodyReady||!holdReady||busy}
           onChange={e=>setKind(e.target.value as typeof kind)}>
           <option value="RECALL">Recall — irreversible hold</option>
           <option value="QUARANTINE">Quarantine</option>
@@ -198,7 +200,8 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
         <label>External evidence/reference (not patient details)
           <input required minLength={8} maxLength={200} value={evidenceReference}
             onChange={e=>setEvidenceReference(e.target.value)}/></label>
-        <button disabled={!custodyReady||!chosen||busy}>Record restriction</button>
+        <button disabled={!custodyReady||!holdReady||!chosen||busy}>Record restriction</button>
+         {!holdReady&&<small>Location-based hold is not enabled on this schema.</small>}
       </form>
       <form onSubmit={dispose}>
         <h4>Controlled physical disposal</h4>
@@ -208,11 +211,11 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
           onChange={e=>setDisposalLocation(e.target.value)}>
           <option value="">Select location / লোকেশন নির্বাচন</option>
           {chosen.current_locations?.filter(l=>l.active).map(l=><option key={l.locationId} value={l.locationId}>{l.locationName} · {l.physicalBase} pcs</option>)}
-        </select><small>Hold the entire original lot first. Only selected location quantity is removed. Financial valuation remains under review.</small></label>}
+        </select><small>Hold the entire original lot first. Only selected location quantity is removed. Verified original WAC is shown in the finance disposal report; missing cost stays unknown.</small></label>}
         <label>Exact pieces to dispose
           <input required type="text" inputMode="numeric" pattern="[1-9][0-9]{0,9}"
             value={disposePieces} onChange={e=>setDisposePieces(e.target.value)}/></label>
-        <button disabled={!custodyReady||!chosen||busy||!reason||!evidenceReference||(chosen.location_disposal_required&&(!chosen.location_disposal_ready||chosen.saleable_pieces!=='0'||!chosen.current_locations?.some(l=>l.active&&l.locationId===disposalLocation&&BigInt(l.physicalBase)>=BigInt(/^[1-9][0-9]{0,9}$/.test(disposePieces)?disposePieces:'0'))))}>
+        <button disabled={!custodyReady||!chosen||busy||!reason||!evidenceReference||(!chosen.location_disposal_required&&!legacyDisposalReady)||(chosen.location_disposal_required&&(!chosen.location_disposal_ready||chosen.saleable_pieces!=='0'||!chosen.current_locations?.some(l=>l.active&&l.locationId===disposalLocation&&BigInt(l.physicalBase)>=BigInt(/^[1-9][0-9]{0,9}$/.test(disposePieces)?disposePieces:'0'))))}>
           Record verified disposal
         </button>
       </form>
@@ -243,7 +246,7 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
     {traceNext!==null&&<button type="button" onClick={()=>setTraceOffset(traceNext)}>Next trace page</button>}
     <h4>Original transfer custody / স্থানান্তরের প্রমাণ</h4>
     {!traceError&&transferTrace.length===0&&<p>No original transfer receipts on this page.</p>}
-    <ul>{transferTrace.map(e=><li key={e.transfer_event_id}>{e.lane} · {e.pieces} pieces · {new Date(e.recorded_at).toLocaleString()} · {e.location_name??(e.lane==='RETURN_START'?'Reverse transit':'No recorded location')}
+    <ul>{transferTrace.map(e=><li key={e.transfer_event_id}>{e.lane} · {e.pieces} pieces · {new Date(e.recorded_at).toLocaleString()} · {e.location_name??(e.lane==='RETURN_START'?'Reverse transit':e.lane==='LOSS'?'Confirmed transit loss':'No recorded location')}
       {' · Transfer '+e.transfer_id}{e.inspection_evidence?' · Inspection: '+e.inspection_evidence:''}</li>)}</ul>
     {transferOffset>0&&<button type="button" onClick={()=>setTransferOffset(n=>Math.max(0,n-50))}>Previous transfer page</button>}
     {transferNext!==null&&<button type="button" onClick={()=>setTransferOffset(transferNext)}>Next transfer page</button>}

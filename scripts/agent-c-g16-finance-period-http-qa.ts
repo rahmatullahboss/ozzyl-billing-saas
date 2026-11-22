@@ -32,7 +32,9 @@ try{
    const successor=await readFile(new URL('../sql/candidates/agent_c_g16_original_transfer_loss_wac_UNNUMBERED.sql',import.meta.url),'utf8');
    const pharmacy=await readFile(new URL('../sql/candidates/agent_c_g16_pharmacy_whole_lot_loss_wac_UNNUMBERED.sql',import.meta.url),'utf8');
    const pharmacyBody=pharmacy.split('CREATE OR REPLACE FUNCTION public.cogs_record_stock_movement()')[1].split(String.fromCharCode(36,36))[1];
-   assert.ok([base,successor].some(sql=>actual===sql.split(String.fromCharCode(36,36))[1])||actual===pharmacyBody,'expected existing ordered cost writer');
+   const disposal=await readFile(new URL('../sql/candidates/agent_c_g16_pharmacy_located_disposal_wac_UNNUMBERED.sql',import.meta.url),'utf8');
+   const disposalBody=disposal.split('CREATE OR REPLACE FUNCTION public.cogs_record_stock_movement()')[1].split(String.fromCharCode(36,36))[1];
+   assert.ok([base,successor].some(sql=>actual===sql.split(String.fromCharCode(36,36))[1])||actual===pharmacyBody||actual===disposalBody,'expected existing ordered cost writer');
   }else{
    await db.query(await readFile(new URL('../sql/candidates/agent_c_g16_supplier_return_wac_UNNUMBERED.sql',import.meta.url),'utf8'));
    await db.query(await readFile(new URL('../sql/candidates/agent_c_g16_immediate_refund_cost_UNNUMBERED.sql',import.meta.url),'utf8'));

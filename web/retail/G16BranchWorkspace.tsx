@@ -611,7 +611,7 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
             <thead><tr><th>হিসাব</th><th>নিষ্পত্তি</th><th>যাচাইকৃত খরচ</th><th>সম্পূর্ণ খরচ</th></tr></thead>
             <tbody>{(['branch','unattributed','shop'] as const).map(scope=>{const d=report.financePeriod!.inventoryDisposal![scope];return <tr key={scope}><th>{scope==='branch'?'এই শাখা':scope==='shop'?'সম্পূর্ণ দোকান':'শাখা অজ্ঞাত'}</th><td>{d.total} (অজানা {d.unknown})</td><td>{money(d.verifiedWriteOffMinor)}</td><td>{d.exactWriteOffMinor===null?'অজানা':money(d.exactWriteOffMinor)}</td></tr>;})}</tbody>
           </table>
-          <p className="g16-muted">মূল PCS quarantine disposal-এর দোকানভিত্তিক weighted-average cost; নগদ বা ব্যাংক প্রদান নয়, পৃথক শাখার ক্রয়মূল্যও নয়। অন্যান্য inventory loss এতে অন্তর্ভুক্ত নয়।</p>
+          <p className="g16-muted">মূল PCS ও সমর্থিত Pharmacy quarantine disposal-এর দোকানভিত্তিক weighted-average cost; নগদ বা ব্যাংক প্রদান নয়, পৃথক শাখার ক্রয়মূল্যও নয়। অন্যান্য inventory loss এতে অন্তর্ভুক্ত নয়।</p>
         </section>}
         {report.financePeriod.transitLoss&&<section>
           <h3>স্থানান্তরের পথে হারানো পণ্যের মূল্যহ্রাস</h3>
