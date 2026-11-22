@@ -141,8 +141,9 @@ export async function g16ListGrantsTx(tx:G16Tx,principal:G16Principal,branchId:s
 export async function g16ListLocationsTx(tx:G16Tx,principal:G16Principal){
   await g16PrincipalTx(tx,principal);
   const rows=await tx.query(`SELECT l.id,l.branch_id AS "branchId",
-    l.code,l.name,l.kind,l.active,l.revision::text AS revision
-    FROM inventory_locations l
+    l.code,l.name,l.kind,l.active,l.revision::text AS revision,
+    br.name AS "branchName",br.active AS "branchActive"
+    FROM inventory_locations l LEFT JOIN branches br ON br.shop_id=l.shop_id AND br.id=l.branch_id
     WHERE l.shop_id=$1 AND ($3='OWNER' OR
       (l.active AND l.branch_id IS NOT NULL AND EXISTS(
         SELECT 1 FROM branch_memberships b
@@ -151,10 +152,11 @@ export async function g16ListLocationsTx(tx:G16Tx,principal:G16Principal){
           AND b.user_id=$2 AND b.active=true)))
     ORDER BY l.code LIMIT 500`,
     [principal.actor.shopId,principal.actor.id,principal.actor.role]);
-  const capability=await tx.query<{multiLocationOrderReady:boolean;reservationExpiryReady:boolean;reservationAutoExpiryReady:boolean}>(`SELECT
+  const capability=await tx.query<{multiLocationOrderReady:boolean;crossBranchOrderReady:boolean;reservationExpiryReady:boolean;reservationAutoExpiryReady:boolean}>(`SELECT
+    ($1='OWNER' AND to_regprocedure('public.g16_cross_branch_order_admitted()') IS NOT NULL) AS "crossBranchOrderReady",
     to_regprocedure('public.g16_restore_original_multilocation_return(uuid,uuid,uuid,uuid,text,bigint,uuid,jsonb)') IS NOT NULL AS "multiLocationOrderReady",
     to_regprocedure('public.g16_set_original_reservation_expiry(uuid,uuid,uuid,text,date)') IS NOT NULL AS "reservationExpiryReady",
-    (to_regprocedure('public.g16_authorize_original_auto_expiry(uuid,uuid,uuid,text)') IS NOT NULL AND to_regprocedure('public.g16_assert_expiry_worker_scope(uuid)') IS NOT NULL) AS "reservationAutoExpiryReady"`);
+    (to_regprocedure('public.g16_authorize_original_auto_expiry(uuid,uuid,uuid,text)') IS NOT NULL AND to_regprocedure('public.g16_assert_expiry_worker_scope(uuid)') IS NOT NULL) AS "reservationAutoExpiryReady"`,[principal.actor.role]);
   return {locations:rows.rows,...capability.rows[0],reservationAutoExpiryReady:process.env.OZZYL_G16_AUTO_EXPIRY_ENABLED==='true'&&capability.rows[0]?.reservationAutoExpiryReady===true};
 }
 export async function g16CreateLocationTx(tx:G16Tx,principal:G16Principal,key:string,body:{
