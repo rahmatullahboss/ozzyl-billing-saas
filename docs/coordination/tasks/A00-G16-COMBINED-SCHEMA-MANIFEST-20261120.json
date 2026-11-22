@@ -3,7 +3,7 @@
   "baseMain": "bf792fff7ca4bcc079bc652b1770ef7f2d347340",
   "status": "QA_ONLY_NOT_ADMITTED",
   "baselineLedgerEntries": 87,
-  "scope": "QA-only 100 candidates with original whole pharmacy lot loss, located disposal and supplier return; final composed cost writer preserves immediate salvage; no production admission; tenant-scoped supplier return verifier",
+  "scope": "QA-only 103 candidates; exact located hold and moved/damaged pharmacy supplier returns composed on original authority; no production admission",
   "g10": {
     "status": "HOLD",
     "reason": "Original 103 embeds BEGIN/COMMIT; pinned atomic derivative and 102 passed separate populated 73-schema staging/rollback and ACTIVE denial QA. Not included in this ordered manifest or admitted; actual ACTIVE posting and independent certification pending.",
@@ -609,6 +609,24 @@
       "order": 100,
       "path": "sql/candidates/a00_pharmacy_supplier_return_verifier_scope_UNNUMBERED.sql",
       "sha256": "1f2d2244c20b7b0425f8476ac4b3aa54fe4585a7f91b13bc6a8af808121a3591",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 101,
+      "path": "sql/candidates/agent_c_g16_pharmacy_damaged_supplier_return_UNNUMBERED.sql",
+      "sha256": "0ede99ef428850736b75046087c8fec63967a5043f4d938a21f87fafa37a0fa9",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 102,
+      "path": "sql/candidates/agent_e_g16_located_lot_hold_UNNUMBERED.sql",
+      "sha256": "26f2757a61905c2805fbab029f3cfde7a3c40ff0514484345db391c773e7e9d6",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 103,
+      "path": "sql/candidates/a00_pharmacy_hold_damaged_supplier_compat_UNNUMBERED.sql",
+      "sha256": "be14f030e1ea1ae0236210b3e222a55a956853424f6e7f80793fcb0936a5b534",
       "admission": "NOT_ADMITTED"
     }
   ]

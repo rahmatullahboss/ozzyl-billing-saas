@@ -257,7 +257,8 @@ try{
       const heldLot=beforeRead.json().batches.find((x:any)=>x.id===damaged);
       assert.equal(heldLot.location_disposal_ready,true);
       assert.deepEqual(heldLot.current_locations.map((x:any)=>[x.locationId,x.physicalBase,x.revision]),[[qloc,'3',await revision()]]);
-      assert.equal(beforeRead.json().holdReady,false);
+      const holdInstalled=(await admin.query("SELECT to_regprocedure('public.pharmacy_g16_hold_lot(uuid,uuid,uuid,text,text,text,uuid,text)') IS NOT NULL AS ready")).rows[0].ready;
+      assert.equal(beforeRead.json().holdReady,holdInstalled);
       const path='/pharmacy/lots/'+damaged+'/dispose',body={pieces:'1',locationId:qloc,locationRevision:await revision(),reason:'Irreversible synthetic damaged medicine disposal',evidenceReference:'SYNTHETIC QA witnessed disposal manifest'};
       const denied=await send('POST',path,body,key(),cashierToken);assert.equal(denied.statusCode,403,denied.body);
       for(const bad of [{...body,pieces:'4'},{...body,locationId:locB},{...body,locationRevision:String(BigInt(body.locationRevision)+1n)}]){

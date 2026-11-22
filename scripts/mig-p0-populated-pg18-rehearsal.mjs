@@ -113,7 +113,13 @@ function migrate(db,success=true,root=process.cwd(),expectedFailure,targetPort=p
   return JSON.parse(row);
 }
 // Private temporary runner tree: exact canonical runner/config and registered SQL,
- // provisional QA-only filenames (900+) are never checked in or admitted.
+ // Provisional QA-only filenames (700–999) are never checked in or admitted.
+ function qaCandidateFilename(i,item){
+   assert.ok(Number.isInteger(i)&&i>=0&&i<300,'temporary QA migration namespace exhausted');
+   const number=700+i;
+   assert.ok(admission.registered.every(r=>Number(r.filename.slice(0,3))<700),'registered migration collides with temporary QA namespace');
+   return String(number)+'_qa_only_'+item.filename.toLowerCase().replace(/^\d+_/,'');
+ }
  async function stageQaRunner(){
    qaRunnerRoot=await mkdtemp(join(tmpdir(),'ozzyl-mig-p0-runner-'));
    const src=join(qaRunnerRoot,'src'),sql=join(qaRunnerRoot,'sql');
@@ -126,7 +132,7 @@ function migrate(db,success=true,root=process.cwd(),expectedFailure,targetPort=p
    for(const [i,item] of executionCandidates.entries()){
      const original=await candidateBytes(item);
      const bytes=item.filename.startsWith('103_')?prepareAtomic103(original):original;
-     const filename=String(900+i)+'_qa_only_'+item.filename.toLowerCase().replace(/^\d+_/,'');
+     const filename=qaCandidateFilename(i,item);
      await writeFile(join(sql,filename),bytes);
      proposed.push({filename,checksum:sha(bytes)});
    }
@@ -438,7 +444,7 @@ try{
         for(const [i,item] of executionCandidates.entries()){
           const original=await candidateBytes(item);
           const bytes=item.filename.startsWith('103_')?prepareAtomic103(original):original;
-          const filename=String(900+i)+'_qa_only_'+item.filename.toLowerCase().replace(/^\d+_/,'');
+          const filename=qaCandidateFilename(i,item);
           await writeFile(join(sql,filename),bytes);
           extra.push({filename,checksum:sha(bytes)});
         }
