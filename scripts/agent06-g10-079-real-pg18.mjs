@@ -1284,6 +1284,21 @@ try{
     lines:[{description:'SERIAL ORIGINAL',quantity:'1',unitPriceMinor:5000,productId:serialOld,requiresDelivery:true,serialNumbers:[oldKey]}],
     handoverMethod:'TAKE_NOW',initialPayments:[{amountMinor:5000,method:'MANUAL_BANK',receivedOn:verifiedDay}]
   },stockPort));
+  // Disabled runtime must never turn historical serials into count-only returns.
+  process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED='0';
+  const protectedInvoice=serialSale.order.invoiceId,protectedLine=serialSale.order.lineItems[0].id;
+  const readGuardState=()=>db.scopedTx(shop,tx=>tx.query("SELECT (SELECT state FROM electronics_serial_units WHERE shop_id=$1 AND serial_key=$2) state,(SELECT count(*)::int FROM invoice_order_partial_returns WHERE shop_id=$1 AND invoice_id=$3) returns,(SELECT count(*)::int FROM refund_records WHERE shop_id=$1 AND invoice_id=$3) refunds,(SELECT stock_on_hand::text FROM catalog_products WHERE shop_id=$1 AND id=$4) stock",[shop,oldKey,protectedInvoice,serialOld]));
+  const protectedBefore=await readGuardState();
+  await failCode(db.scopedTx(shop,tx=>returnPartialTrackedOrder(tx,actor,protectedInvoice,{
+    scope:'PARTIAL_ITEMS',confirmed:true,reason:'Historical serial disabled guard',
+    expectedCreditBeforeMinor:0,expectedCreditMinor:5000,refundAmountMinor:5000,method:'MANUAL_BANK',
+    items:[{invoiceLineId:protectedLine,quantity:'1',receivedQuantity:'1',inspected:true,restockable:false}]
+  })),'SERIAL_HISTORICAL_CUSTODY_FEATURE_REQUIRED');
+  const serialAdapter=await import('../src/electronics-serial-canonical.js');
+  await failCode(db.scopedTx(shop,tx=>serialAdapter.applyCanonicalFullReturnedSerials(tx,shop,protectedInvoice,ownerId,[])),'SERIAL_HISTORICAL_CUSTODY_FEATURE_REQUIRED');
+  assert.deepEqual((await readGuardState()).rows,protectedBefore.rows);
+  process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED='1';
+  check('runtime-disabled historical serial return: actual nonstock partial return and full return adapter fail closed with original custody, stock and financial rows unchanged');
   const serialBody=payload(serialSale.order.invoiceId,serialSale.order.lineItems[0].id);
   serialBody.intent.replacementProductId=serialNew;
   serialBody.intent.originalSerialNumbers=[oldKey];serialBody.intent.replacementSerialNumbers=[newKey];
