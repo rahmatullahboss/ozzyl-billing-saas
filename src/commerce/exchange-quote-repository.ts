@@ -13,7 +13,8 @@ import {UNIT_SCALE,isUnitCode,type UnitCode} from '../../shared/quantity-units.j
 import {readTaxPolicy,readInvoiceTaxSnapshot} from '../retail/tax-service.js';
 import {g10LocationAuthorityActive,readG10LocalQuoteStock} from './exchange-g16-authority.js';
 import {g11CouponLedgerPresent} from '../g11-coupon-aware-financial-tx.js';
-import {readExchangeSerialRequirements} from './exchange-serial-evidence.js';
+import {readExchangeSerialRequirements,previewExchangeSerials,ExchangeSerialError} from './exchange-serial-evidence.js';
+import {exchangeIntent} from './exchange-preflight.js';
 import {serialPostingEnabled} from '../electronics-serial-canonical.js';
 import {readG10ExactPackQuoteTx,G10PackEvidenceError} from './exchange-pack-evidence.js';
 import {readG10SchemaReadiness,requireG10AllocationSchema} from './exchange-schema-readiness.js';
@@ -31,6 +32,9 @@ export const g10QuoteInput=z.strictObject({
   returnedQuantity:positiveQty,
   replacementProductId:uuid,
   replacementSellingUnitId:uuid.optional(),
+  originalSerialNumbers:exchangeIntent.shape.originalSerialNumbers,
+  replacementSerialNumbers:exchangeIntent.shape.replacementSerialNumbers,
+  warrantyReplacement:exchangeIntent.shape.warrantyReplacement,
   originalPhysicalPackIds:z.array(uuid).min(1).max(500).optional(),
   replacementPhysicalPackIds:z.array(uuid).min(1).max(500).optional(),
   originalPackAfterId:uuid.optional(),replacementPackAfterId:uuid.optional(),
@@ -305,6 +309,13 @@ export async function readG10ExchangeQuoteTx(
     result.difference.manualRefundDueMinor==='0'&&
     unitPrice===product.unit_price_minor&&unitFactor===String(UNIT_SCALE[product.unit_code as UnitCode]);
   const serialRequired=serial.old_tracked||serial.new_tracked;
+  const hasSerialSelection=!!(input.originalSerialNumbers?.length||input.replacementSerialNumbers?.length||input.warrantyReplacement);
+  if(hasSerialSelection&&role!=='OWNER')throw new G10QuoteError('G10_SERIAL_SELECTION_OWNER_REQUIRED',403);
+  let serialSelectionVerified=false;
+  if(hasSerialSelection&&!locationActive&&!hasSnapshot&&!selectedUnitId&&!packQuote){
+    try{await previewExchangeSerials(tx,actor.shopId,original.product_id,original.unit_code as UnitCode,product.unit_code as UnitCode,input);serialSelectionVerified=true;}
+    catch(e){if(e instanceof ExchangeSerialError)throw new G10QuoteError(e.code,e.statusCode);throw e;}
+  }
   const serialReady=!serialRequired||(serialPostingEnabled()&&(!serial.old_tracked||original.unit_code==='PCS')&&(!serial.new_tracked||product.unit_code==='PCS'));
   const warrantyCarryoverReady=role==='OWNER'&&!locationActive&&serialReady&&serial.old_tracked&&serial.new_tracked&&original.product_id===product.id&&isLegacyPosting&&result.returnedCreditMinor===result.replacementTotalMinor&&(await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.serial_warranty_carryover_commit_guard()') IS NOT NULL AS ready")).rows[0]?.ready===true;
   return {
@@ -327,7 +338,7 @@ export async function readG10ExchangeQuoteTx(
     additionalCollectionMinor:result.difference.additionalCollectionMinor,
     manualRefundDueMinor:result.difference.manualRefundDueMinor,
     ...(packQuote?{packQuote:role==='OWNER'?packQuote:{...packQuote,original:{...packQuote.original,selected:[]},replacement:{...packQuote.replacement,selected:[]},selectionVerified:false}}:{}),
-    ...(serialRequired?{serialRequirements:{original:serial.old_tracked,replacement:serial.new_tracked},warrantyCarryoverReady}:{}),
+    ...(serialRequired?{serialRequirements:{original:serial.old_tracked,replacement:serial.new_tracked},warrantyCarryoverReady,serialSelectionVerified}:{}),
     postingAllowed:role==='OWNER'&&!locationActive&&!packQuote&&isLegacyPosting&&serialReady&&
       process.env.OZZYL_G10_EXCHANGE_ENABLED==='true',
     downgradeRefundWriterCertified:false,

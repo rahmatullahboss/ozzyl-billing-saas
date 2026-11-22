@@ -1320,6 +1320,14 @@ try{
   serialBody.intent.originalSerialNumbers=[oldKey];serialBody.intent.replacementSerialNumbers=[newKey];
   const serialQuote=await db.scopedTx(shop,tx=>readG10ExchangeQuoteTx(tx,actor,{...quoteInput(serialSale.order.invoiceId,serialSale.order.lineItems[0].id),replacementProductId:serialNew}),{isolation:'REPEATABLE READ',readOnly:true});
   assert.deepEqual(serialQuote.serialRequirements,{original:true,replacement:true});assert.equal(serialQuote.postingAllowed,true);
+   const exactQuoteBody={...quoteInput(serialSale.order.invoiceId,serialSale.order.lineItems[0].id),replacementProductId:serialNew,originalSerialNumbers:[oldKey],replacementSerialNumbers:[newKey]};
+   const exactQuote=async(body,bearer=ownerBearer)=>reportApp.inject({method:'POST',url:route+'/exchanges/quote',headers:{cookie:'ozzyl_session='+bearer,'x-ozzyl-client':'1'},payload:body});
+   const selectedQuote=await exactQuote(exactQuoteBody);
+   assert.equal(selectedQuote.statusCode,200,selectedQuote.body);assert.equal(selectedQuote.json().serialSelectionVerified,true);
+   const badQuote=await exactQuote({...exactQuoteBody,replacementSerialNumbers:[spareKey]});
+   assert.equal(badQuote.statusCode,409,badQuote.body);assert.equal(badQuote.json().code,'G10_SERIAL_REPLACEMENT_UNAVAILABLE');
+   assert.equal((await exactQuote({...exactQuoteBody,originalSerialNumbers:[]})).statusCode,409);
+   check('owner exact serial quote uses immutable original delivery and current availability, rejects wrong product and missing original before posting');
   const serialRequestKey=()=> 'serial_ex_'+randomUUID().replace(/-/g,'');
   const same=structuredClone(serialBody);
   same.intent.replacementSerialNumbers=[oldKey.toLowerCase()];same.intent.replacementProductId=serialOld;same.intent.expectedReplacementUnitPriceMinor=5000;
@@ -1410,7 +1418,11 @@ try{
   assert.equal(approvePair[0].json().eventId,approvePair[1].json().eventId);
   const serviceReceipt=await reportApp.inject({method:'GET',url:route+'/warranty/claims/'+claimId+'/receipt',headers:{cookie:'ozzyl_session='+ownerBearer,'idempotency-key':approveKey}});
   assert.equal(serviceReceipt.statusCode,200,serviceReceipt.body);assert.equal(serviceReceipt.json().committed,true);assert.equal(serviceReceipt.json().eventId,approvePair[0].json().eventId);
-  const alteredApproval=await warrantyPost('claims/'+claimId+'/status',{...approveBody,note:'Another approval note'},ownerBearer,approveKey);
+  const approvedQuote=await exactQuote({...quoteInput(warrantyInvoice,warrantyLine),replacementProductId:serialOld,returnRestockable:false,originalSerialNumbers:[oldKey],replacementSerialNumbers:[spareKey],warrantyReplacement:wBody.intent.warrantyReplacement});
+   assert.equal(approvedQuote.statusCode,200,approvedQuote.body);assert.equal(approvedQuote.json().serialSelectionVerified,true);
+   const wrongClaimQuote=await exactQuote({...quoteInput(warrantyInvoice,warrantyLine),replacementProductId:serialOld,returnRestockable:false,originalSerialNumbers:[oldKey],replacementSerialNumbers:[spareKey],warrantyReplacement:{claimId:randomUUID(),coveragePolicy:'NEW_SALE_TERMS'}});
+   assert.equal(wrongClaimQuote.statusCode,409,wrongClaimQuote.body);assert.equal(wrongClaimQuote.json().code,'G10_WARRANTY_APPROVED_CLAIM_REQUIRED');
+   const alteredApproval=await warrantyPost('claims/'+claimId+'/status',{...approveBody,note:'Another approval note'},ownerBearer,approveKey);
   assert.equal(alteredApproval.statusCode,409,alteredApproval.body);
   check('legacy service status: concurrent same-key approval preserves one original event, receipt readback and changed payload denial');
   await failCode(ordinaryClaimReturn(),'SERIAL_OPEN_WARRANTY_CLAIM');
