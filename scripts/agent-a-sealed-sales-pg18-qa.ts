@@ -341,6 +341,45 @@ try{
     }
     console.log('A00 PACK QUARANTINE PASS: whole carton and box receipt, explicit unpack, replay, unchanged money/stock, original inspected release and one-unit witnessed disposal');
    }
+   if(process.env.AGENT_A_DAMAGED_SUPPLIER_RETURN_QA==='YES'){
+    const qloc=randomUUID();
+    await scope(admin,tx=>tx.query("INSERT INTO inventory_locations(shop_id,id,branch_id,code,name,kind,created_by) VALUES($1,$2,$3,'QSUP','Supplier damage quarantine','QUARANTINE',$4)",[shop,qloc,otherBranch,owner]));
+    const src=await scope(app,async tx=>(await tx.query("SELECT p.id payable,l.id line FROM purchase_receipt_lines l JOIN purchase_payables p ON p.shop_id=l.shop_id AND p.receipt_id=l.receipt_id WHERE l.shop_id=$1 AND l.product_id=$2",[shop,product])).rows[0]);
+    const path='/purchase-payables/'+src.payable+'/returns';
+    const t=await start(location,destination,4);
+    assert.equal((await post(t.path+'/dispatch',{expectedRevision:2,lines:[{lineId:t.line,dispatchBase:4,dispatchSerialIds:ids}]})).statusCode,200);
+    const recv=await post(t.path+'/receipts',{expectedRevision:3,quarantineLocationId:qloc,inspectionEvidence:'Owner witnessed original damaged carton at destination',lines:[{lineId:t.line,acceptedBase:0,quarantinedBase:4,quarantinedSerialIds:ids,lostBase:0,returnedBase:0}]});assert.equal(recv.statusCode,200,recv.body);
+    const body={purchaseReceiptLineId:src.line,returnBaseUnits:'4',reason:'Original damaged carton returned to supplier',reference:'SUP-QA-1',physicalPackIds:[carton],damagedQuarantineLocationId:qloc,damageInspectionEvidence:'Original supplier carton formally rejected and physically handed over'};
+    const payableRead=await get('/purchases/'+order+'/payables');assert.equal(payableRead.statusCode,200,payableRead.body);
+    assert.deepEqual(payableRead.json().payables[0].lines[0].damagedReturnLocations,[{id:qloc,name:'Supplier damage quarantine'}]);
+    const before=await exact(),prior=await balances();
+    for(const invalid of [{...body,damagedQuarantineLocationId:undefined},{...body,damageInspectionEvidence:undefined},{...body,damagedQuarantineLocationId:destination},{...body,physicalPackIds:[children[0]]},{...body,returnBaseUnits:'3'},{...body,physicalPackIds:undefined,serialNumbers:serials.slice(0,4)}]){
+     const denied=await post(path,invalid);assert.ok(denied.statusCode>=400&&denied.statusCode<500,denied.body);assert.deepEqual(await exact(),before);assert.deepEqual(await balances(),prior);
+    }
+    const cashierReturn=await fastify!.inject({method:'POST',url:'/api/shops/'+shop+path,headers:{cookie:'ozzyl_session='+cashierToken,'x-ozzyl-client':'1','idempotency-key':key()},payload:body});assert.equal(cashierReturn.statusCode,403,cashierReturn.body);
+    const k=key(),pair=await Promise.all([post(path,body,k),post(path,body,k)]);
+    assert.deepEqual(pair.map(r=>r.statusCode).sort(),[200,201],pair.map(r=>r.body).join(' / '));
+    const result=pair[0].json();assert.equal(result.returnId,pair[1].json().returnId);assert.equal(result.creditMinor,'400');assert.equal(result.apOffsetMinor,'400');assert.equal(result.returnedLocationId,qloc);assert.equal(result.receivedMoney,false);assert.equal(result.bankRefundRecorded,false);
+    assert.deepEqual(await balances(),{global:9,src:9,dst:0,transit:0});assert.ok((await exact()).filter(u=>ids.includes(u.id)).every(u=>u.state==='SUPPLIER_RETURNED'&&u.location_id===qloc&&u.box_id!==null));
+    const boxMembers=(await exact()).filter(u=>u.box_id===boxes[0]).map(u=>u.id);
+    const boxT=await start(location,destination,2);
+    assert.equal((await post(boxT.path+'/dispatch',{expectedRevision:2,lines:[{lineId:boxT.line,dispatchBase:2,dispatchSerialIds:boxMembers}]})).statusCode,200);
+    const boxRecv=await post(boxT.path+'/receipts',{expectedRevision:3,quarantineLocationId:qloc,inspectionEvidence:'Owner witnessed original damaged individual box',lines:[{lineId:boxT.line,acceptedBase:0,quarantinedBase:2,quarantinedSerialIds:boxMembers,lostBase:0,returnedBase:0}]});assert.equal(boxRecv.statusCode,200,boxRecv.body);
+    const qbase='/inventory-locations/'+qloc,box=(await get(qbase+'/quarantined-packs?rootId='+boxes[0])).json().packs[0];
+    const opened=await post(qbase+'/open-quarantined-pack',{rootId:boxes[0],productId:product,expectedTransferId:box.expectedTransferId,inspectionEvidence:'Exact original box members inspected before supplier return',confirmed:true});assert.equal(opened.statusCode,200,opened.body);
+    const loose=(await get(qbase+'/quarantined-serials')).json().units.find((u:any)=>u.id===boxMembers[0]);
+    const looseReturn=await post(path,{...body,reference:'SUP-QA-2',returnBaseUnits:'1',physicalPackIds:undefined,serialNumbers:[loose.serialNumber]});assert.equal(looseReturn.statusCode,201,looseReturn.body);assert.equal(looseReturn.json().creditMinor,'100');assert.equal(looseReturn.json().returnedLocationId,qloc);
+    assert.deepEqual(await balances(),{global:8,src:7,dst:0,transit:0});
+    const proof=await scope(admin,tx=>tx.query("SELECT r.returned_base_units::int qty,r.credit_minor::int credit,r.damaged_quarantine_location_id,s.location_id,s.delta_pieces::int delta,a.ap_offset_minor::int ap FROM purchase_supplier_returns r JOIN stock_movements s ON s.shop_id=r.shop_id AND s.purchase_supplier_return_id=r.id JOIN purchase_supplier_return_allocations a ON a.shop_id=r.shop_id AND a.return_id=r.id WHERE r.shop_id=$1 ORDER BY qty DESC",[shop]));
+    assert.deepEqual(proof.rows.map(x=>[x.qty,x.credit,x.delta,x.ap,x.location_id,x.damaged_quarantine_location_id]),[[4,400,-4,400,qloc,qloc],[1,100,-1,100,qloc,qloc]]);
+    const held=(await get(qbase+'/quarantined-serials')).json().units;assert.deepEqual(held.map((u:any)=>u.id),[boxMembers[1]]);
+    assert.ok((await post(path,body)).statusCode>=400);
+    const normal=await post(path,{purchaseReceiptLineId:src.line,returnBaseUnits:'1',reason:'Normal original loose GRN stock return',reference:'SUP-QA-3',serialNumbers:[serials[12]]});assert.equal(normal.statusCode,201,normal.body);assert.equal(normal.json().returnedLocationId,location);assert.equal(normal.json().creditMinor,'100');
+    assert.deepEqual(await balances(),{global:7,src:6,dst:0,transit:0});
+    const money=await scope(admin,tx=>tx.query("SELECT (SELECT count(*)::int FROM purchase_supplier_refund_receipts WHERE shop_id=$1) refunds,(SELECT count(*)::int FROM purchase_supplier_payments WHERE shop_id=$1) payments",[shop]));
+    assert.deepEqual(money.rows,[{refunds:0,payments:0}]);
+    console.log('AGENT_A_DAMAGED_SUPPLIER_RETURN_PASS original quarantine whole carton and loose member, immutable cost and AP, rollback, exact replay, normal GRN return unchanged, no money received');
+   }
    if(process.env.AGENT_A_SEALED_SHORTAGE_QA==='YES'){
     const qloc=randomUUID();
     await scope(admin,tx=>tx.query("INSERT INTO inventory_locations(shop_id,id,branch_id,code,name,kind,created_by) VALUES($1,$2,$3,'QSHORT','Shortage inspection','QUARANTINE',$4)",[shop,qloc,otherBranch,owner]));

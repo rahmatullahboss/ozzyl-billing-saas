@@ -608,10 +608,20 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
           AND (m.role='OWNER' OR (m.role='CASHIER' AND EXISTS(SELECT 1 FROM branch_memberships g
             WHERE g.shop_id=s.shop_id AND g.branch_id=s.branch_id AND g.user_id=s.cashier_user_id AND g.active AND g.revoked_at IS NULL)))
         ORDER BY b.name,u.display_name,s.id`,[shopId])).rows:[];
+      const damageReady=commerceDeploymentEnabled('SERIAL_TRACKING','server',process.env)&&(await tx.query<{ready:boolean}>(`SELECT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid='public.purchase_supplier_returns'::regclass AND attname='damaged_quarantine_location_id' AND NOT attisdropped)
+        AND EXISTS(SELECT 1 FROM g16_shop_authority WHERE shop_id=$1 AND mode='ACTIVE') AS ready`,[shopId])).rows[0]?.ready===true;
+      const damageLocations=damageReady?(await tx.query(`SELECT DISTINCT rl.id AS "receiptLineId",l.id,l.name
+        FROM purchase_payables p JOIN purchase_receipt_lines rl ON rl.shop_id=p.shop_id AND rl.receipt_id=p.receipt_id
+        JOIN electronics_serial_units u ON u.shop_id=rl.shop_id AND u.receipt_line_id=rl.id AND u.product_id=rl.product_id
+        JOIN electronics_serial_pack_memberships m ON m.shop_id=u.shop_id AND m.unit_id=u.id
+        JOIN inventory_locations l ON l.shop_id=u.shop_id AND l.id=u.custody_location_id AND l.id=m.location_id AND l.active AND l.kind='QUARANTINE'
+        JOIN electronics_serial_events e ON e.shop_id=u.shop_id AND e.unit_id=u.id AND e.transfer_event_id=u.custody_event_id AND e.event_type='TRANSFER_QUARANTINED'
+        WHERE p.shop_id=$1 AND p.order_id=$2 AND u.state='AVAILABLE' AND u.custody_phase='AT_LOCATION'
+        ORDER BY l.name,l.id`,[shopId,orderId])).rows:[];
       return {cashSettlementEnabled,drawerEvidenceAvailable:ready,cashShifts,noncashBranchEnabled,noncashBranches,
         settlementHistoryTruncated:history.rows.length>2000,bankSettlementVerified:false,
         payables:r.rows.map(row=>({...row,
-        lines:lines.rows.filter(line=>line.payableId===row.payableId),
+        lines:lines.rows.filter(line=>line.payableId===row.payableId).map(line=>({...line,damagedReturnLocations:damageLocations.filter(d=>d.receiptLineId===line.receiptLineId).map(({receiptLineId:_,...loc})=>loc)})),
         returns:events.rows.filter(e=>e.payableId===row.payableId),
         settlementHistory:history.rows.slice(0,2000).filter(e=>e.payableId===row.payableId)}))};
     },{isolation:'REPEATABLE READ',readOnly:true});
@@ -777,6 +787,13 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
       const tracked=serialPolicy.rows[0]?.tracked===true;
       if(tracked&&(!supplierReturnEpoch||!serialPolicy.rows[0]?.ready))fail(409,'G16_SERIAL_SUPPLIER_RETURN_NOT_CERTIFIED','Exact supplier return custody unavailable');
       if(!tracked&&body.serialNumbers?.length)fail(422,'SERIAL_TRACKING_DISABLED','Untracked product cannot accept serial numbers');
+      const damagedLocation=body.damagedQuarantineLocationId;
+      if(!!damagedLocation!==!!body.damageInspectionEvidence)fail(422,'G16_SUPPLIER_RETURN_DAMAGE_EVIDENCE_REQUIRED','Location and inspection evidence required together');
+      if(damagedLocation){
+        if(!tracked||!supplierReturnEpoch)fail(409,'G16_SUPPLIER_RETURN_QUARANTINE_SERIAL_REQUIRED','Exact quarantine return unavailable');
+        const ready=await tx.query<{ready:boolean}>("SELECT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid='public.purchase_supplier_returns'::regclass AND attname='damaged_quarantine_location_id' AND NOT attisdropped) AS ready");
+        if(!ready.rows[0]?.ready)fail(409,'G16_SUPPLIER_RETURN_DAMAGE_SCHEMA_PENDING','Damaged return writer unavailable');
+      }
       const selectedPacks=body.physicalPackIds??[];
       let physicalKeys:string[]=[];
       if(selectedPacks.length){
@@ -790,18 +807,18 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
           JOIN electronics_serial_units u ON u.shop_id=m.shop_id AND u.id=m.unit_id AND u.product_id=m.product_id AND u.receipt_line_id=m.receipt_line_id
           WHERE m.shop_id=$1 AND m.product_id=$2 AND m.receipt_line_id=$3 AND c.id=ANY($4::uuid[]) AND c.state='SEALED' AND c.parent_carton_id IS NULL
           AND u.state='AVAILABLE' AND u.custody_phase IN ('ORIGIN','AT_LOCATION') AND coalesce(u.custody_location_id,m.location_id)=m.location_id
-           AND EXISTS(SELECT 1 FROM stock_movements s WHERE s.shop_id=m.shop_id AND s.product_id=m.product_id AND s.purchase_receipt_line_id=m.receipt_line_id AND s.kind='PURCHASE' AND s.location_id=m.location_id)
-           ORDER BY u.serial_key`,[shopId,line.rows[0].product_id,body.purchaseReceiptLineId,selectedPacks]);
+           AND (($5::uuid IS NOT NULL AND m.location_id=$5) OR ($5::uuid IS NULL AND EXISTS(SELECT 1 FROM stock_movements s WHERE s.shop_id=m.shop_id AND s.product_id=m.product_id AND s.purchase_receipt_line_id=m.receipt_line_id AND s.kind='PURCHASE' AND s.location_id=m.location_id)))
+           ORDER BY u.serial_key`,[shopId,line.rows[0].product_id,body.purchaseReceiptLineId,selectedPacks,damagedLocation??null]);
         physicalKeys=members.rows.map(x=>x.serial_key);
         if(!physicalKeys.length)fail(409,'G16_SUPPLIER_RETURN_PACK_NOT_AVAILABLE','Original sealed pack unavailable');
       }
       const serialKeys=tracked?verifySerialBatch([...(body.serialNumbers??[]),...physicalKeys],body.returnBaseUnits):[];
       const saved=await tx.query(`INSERT INTO purchase_supplier_returns(
         shop_id,payable_id,receipt_id,purchase_receipt_line_id,product_id,
-        returned_base_units,credit_minor,stock_before,stock_after,reason,reference,recorded_by${tracked?',serial_keys':''}${selectedPacks.length?',physical_pack_ids':''})
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12${tracked?',$13::text[]':''}${selectedPacks.length?',$14::uuid[]':''}) RETURNING id,recorded_at`,
+        returned_base_units,credit_minor,stock_before,stock_after,reason,reference,recorded_by${tracked?',serial_keys':''}${selectedPacks.length?',physical_pack_ids':''}${damagedLocation?',damaged_quarantine_location_id,damage_inspection_evidence':''})
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12${tracked?',$13::text[]':''}${selectedPacks.length?',$14::uuid[]':''}${damagedLocation?selectedPacks.length?',$15::uuid,$16':',$14::uuid,$15':''}) RETURNING id,recorded_at`,
         [shopId,payableId,payable.rows[0].receipt_id,body.purchaseReceiptLineId,line.rows[0].product_id,
-          body.returnBaseUnits,plan.creditMinor,before.toString(),after,body.reason,body.reference,actor.id,...(tracked?[serialKeys]:[]),...(selectedPacks.length?[selectedPacks]:[])]);
+          body.returnBaseUnits,plan.creditMinor,before.toString(),after,body.reason,body.reference,actor.id,...(tracked?[serialKeys]:[]),...(selectedPacks.length?[selectedPacks]:[]),...(damagedLocation?[damagedLocation,body.damageInspectionEvidence]:[])]);
       const allocation=await tx.query(`INSERT INTO purchase_supplier_return_allocations
         (shop_id,return_id,payable_id,ap_offset_minor,receivable_minor,created_by)
         VALUES($1,$2,$3,$4,$5,$6) RETURNING id`,
@@ -835,13 +852,13 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
         payableId,receiptLineId:body.purchaseReceiptLineId,returnedBaseUnits:body.returnBaseUnits,
         creditMinor:plan.creditMinor,priorDueMinor:split.dueBeforeMinor,reason:body.reason,
         apOffsetMinor:split.apOffsetMinor,refundReceivableMinor:split.refundReceivableMinor,
-        refundReceivableId,bankRefundRecorded:false,receivedMoney:false,...(tracked?{serialNumbers:serialKeys}:{}),...(selectedPacks.length?{physicalPackIds:selectedPacks}:{}),...(returnedLocationId?{returnedLocationId}:{})
+        refundReceivableId,bankRefundRecorded:false,receivedMoney:false,...(tracked?{serialNumbers:serialKeys}:{}),...(selectedPacks.length?{physicalPackIds:selectedPacks}:{}),...(returnedLocationId?{returnedLocationId}:{}),...(damagedLocation?{damagedQuarantineLocationId:damagedLocation,damageInspectionEvidence:body.damageInspectionEvidence}:{})
       });
       const result={returnId:saved.rows[0].id,payableId,receiptLineId:body.purchaseReceiptLineId,
         returnedBaseUnits:body.returnBaseUnits,creditMinor:plan.creditMinor,
         apOffsetMinor:split.apOffsetMinor,refundReceivableMinor:split.refundReceivableMinor,
         refundReceivableId,remainingDueMinor:split.remainingDueMinor,
-        receivedMoney:false,bankRefundRecorded:false,returnedAt:saved.rows[0].recorded_at,...(tracked?{serialNumbers:serialKeys}:{}),...(selectedPacks.length?{physicalPackIds:selectedPacks}:{}),...(returnedLocationId?{returnedLocationId}:{})};
+        receivedMoney:false,bankRefundRecorded:false,returnedAt:saved.rows[0].recorded_at,...(tracked?{serialNumbers:serialKeys}:{}),...(selectedPacks.length?{physicalPackIds:selectedPacks}:{}),...(returnedLocationId?{returnedLocationId}:{}),...(damagedLocation?{damagedQuarantineLocationId:damagedLocation,damageInspectionEvidence:body.damageInspectionEvidence}:{})};
       await tx.query('UPDATE idempotency_keys SET response_json=$4::jsonb WHERE shop_id=$1 AND action=$2 AND idem_key=$3',
         [shopId,action,key,JSON.stringify(result)]);
       return {...result,replayed:false};

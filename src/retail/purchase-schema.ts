@@ -110,6 +110,8 @@ export const supplierReturnInput=z.object({
   returnBaseUnits:z.string().regex(/^[1-9][0-9]{0,9}$/),
   serialNumbers:z.array(serialNumberInput).max(500).optional(),
   physicalPackIds:z.array(z.string().uuid()).min(1).max(500).optional(),
+  damagedQuarantineLocationId:z.string().uuid().optional(),
+  damageInspectionEvidence:z.string().trim().min(12).max(400).optional(),
   reason:z.string().trim().min(5).max(300),
   reference:z.string().trim().min(1).max(120).nullable().default(null)
 }).strict();
