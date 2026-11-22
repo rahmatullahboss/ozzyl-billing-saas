@@ -156,6 +156,40 @@ try{
   const final=await facts();assert.equal(final.global,afterBack.global-10);assert.equal(final.a,afterBack.a-3);assert.equal(final.b,afterBack.b-7);
   await assert.rejects(scope(appDb,tx=>tx.query("DELETE FROM g16_pharmacy_transfer_lot_receipts WHERE shop_id=$1",[shop])));
   pass('destination and returned origin FEFO consume exact moved lots to depletion, immutable transfer evidence');
+  if(process.env.A00_PHARMACY_WHOLE_LOT_QUARANTINE_QA==='YES'){
+    const qloc=randomUUID(),wrongLoc=randomUUID();
+    await scope(admin,async tx=>{
+      for(const [loc,branch,code] of [[qloc,branchB,'Q-B'],[wrongLoc,branchA,'Q-A']])await tx.query("INSERT INTO inventory_locations(shop_id,id,branch_id,code,name,kind,created_by) VALUES($1,$2,$3,$4,$4,'QUARANTINE',$5)",[shop,loc,branch,code,owner]);
+    });
+    await grn(locA,'A-QUARANTINE',450,3);await grn(locA,'A-GOOD',460,2);
+    const lots=await scope(appDb,tx=>tx.query("SELECT id,batch_number FROM pharmacy_batches WHERE shop_id=$1 AND batch_number IN('A-QUARANTINE','A-GOOD')",[shop]));
+    const damaged=lots.rows.find(x=>x.batch_number==='A-QUARANTINE').id,good=lots.rows.find(x=>x.batch_number==='A-GOOD').id;
+    const req=await send('POST','/inventory-transfers',{sourceLocationId:locA,destinationLocationId:locB,reason:'Exact original lot damaged delivery QA',lines:[{productId:product,requestedBase:5}]},key(),cashierToken);assert.equal(req.statusCode,200,req.body);
+    const p='/inventory-transfers/'+req.json().transferId;
+    const detail=await send('GET',p);assert.equal(detail.statusCode,200,detail.body);const line=detail.json().lines[0].id;
+    const approval=await send('POST',p+'/approve',{expectedRevision:1,lines:[{lineId:line,approvedBase:5}]});assert.equal(approval.statusCode,200,approval.body);
+    const open=await send('GET',p);assert.equal(open.statusCode,200,open.body);assert.equal(open.json().lines[0].batchOptions.quarantineReady,true);
+    const pre=await facts();
+    const dispatch=await send('POST',p+'/dispatch',{expectedRevision:2,lines:[{lineId:line,dispatchBase:5,dispatchBatchIds:[damaged,good]}]});assert.equal(dispatch.statusCode,200,dispatch.body);
+    const inTransit=await facts();assert.equal(inTransit.a,pre.a-5);assert.equal(inTransit.global,pre.global);
+    const receipt={expectedRevision:3,inspectionEvidence:'Witnessed actual damaged original medicine lot and separate usable lot',quarantineLocationId:qloc,lines:[{lineId:line,acceptedBase:2,acceptedBatchIds:[good],quarantinedBase:3,quarantinedBatchIds:[damaged],lostBase:0,returnedBase:0}]};
+    const noEffect=async()=>{assert.deepEqual(await facts(),inTransit);const evidence=await scope(appDb,tx=>tx.query("SELECT count(*)::int n FROM g16_pharmacy_transfer_lot_receipts WHERE shop_id=$1 AND lane='QUARANTINE'",[shop]));assert.equal(evidence.rows[0].n,0);};
+    for(const b of [{...receipt,quarantineLocationId:wrongLoc},{...receipt,inspectionEvidence:'short evidence'.slice(0,8)},{...receipt,lines:[{...receipt.lines[0],quarantinedBatchIds:[good]}]},{...receipt,lines:[{...receipt.lines[0],quarantinedBase:2}]}]){
+      const denied=await send('POST',p+'/receipts',b);assert.ok(denied.statusCode>=400&&denied.statusCode<500,denied.body);await noEffect();
+    }
+    const deniedOwner=await send('POST',p+'/receipts',receipt,key(),cashierToken);assert.equal(deniedOwner.statusCode,403,deniedOwner.body);await noEffect();
+    const rk=key(),pair=await Promise.all([send('POST',p+'/receipts',receipt,rk),send('POST',p+'/receipts',receipt,rk)]);
+    assert.ok(pair.every(x=>x.statusCode===200),pair.map(x=>x.body).join(' '));
+    const received=await facts();assert.equal(received.global,pre.global);assert.equal(received.movements,pre.movements);assert.equal(received.events,pre.events);assert.equal(received.b,pre.b+2);
+    const qstock=await scope(appDb,tx=>tx.query("SELECT physical_base::int n,reserved_base::int r FROM location_stock WHERE shop_id=$1 AND product_id=$2 AND location_id=$3",[shop,product,qloc]));assert.deepEqual(qstock.rows,[{n:3,r:0}]);
+    const read=await send('GET','/pharmacy/batches?productId='+product);assert.equal(read.statusCode,200,read.body);
+    const held=read.json().batches.find((x:any)=>x.id===damaged);assert.deepEqual([held.source_location_id,held.original_grn_location_id,held.location_proven,held.saleable_pieces,held.quarantined_pieces,held.custody_status],[qloc,locA,true,'0','3','QUARANTINED']);
+    const qproof=await scope(appDb,tx=>tx.query("SELECT lane,pieces::int,location_id,batch_id FROM g16_pharmacy_transfer_lot_receipts WHERE shop_id=$1 AND lane='QUARANTINE'",[shop]));assert.deepEqual(qproof.rows,[{lane:'QUARANTINE',pieces:3,location_id:qloc,batch_id:damaged}]);
+    const deniedSale=await send('POST','/bills',bill(qloc,1));assert.ok(deniedSale.statusCode>=400&&deniedSale.statusCode<500,deniedSale.body);assert.deepEqual(await facts(),received);
+    const goodSale=await send('POST','/bills',bill(locB,2));assert.equal(goodSale.statusCode,201,goodSale.body);const after=await facts();assert.equal(after.global,received.global-2);assert.equal(after.b,received.b-2);
+    await assert.rejects(scope(appDb,tx=>tx.query("UPDATE pharmacy_batches SET saleable_pieces=3,quarantined_pieces=0 WHERE shop_id=$1 AND id=$2",[shop,damaged])));
+    pass('owner-only exact whole-lot quarantine with disjoint usable receipt, original location proof, rejected partial/foreign/duplicate selection, replay and FEFO of unrelated usable lots');
+  }
  }
  console.log('PHARMACY_LOCATION_SUMMARY '+passed+'/'+passed+' PASS');
 }finally{if(app)await app.close();await admin.end();await appDb.end();const {endG16Pool}=await import('../src/branch/g16-db.js');await endG16Pool();}

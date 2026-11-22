@@ -67,7 +67,7 @@ try{
   }
   assert.deepEqual(await metadata(),original,'Original writer owner, ACL, search path and security definer unchanged');
   const locations=ok(await send('/inventory-locations'));
-  assert.equal(locations.crossBranchOrderReady,true);assert.equal(locations.splitOrderReady,false);
+  assert.equal(locations.crossBranchOrderReady,true);assert.equal(locations.splitOrderReady,combined);
   assert.equal(ok(await send('/inventory-locations',undefined,randomUUID(),cashierToken)).crossBranchOrderReady,false);
   ok(await send('/retail/cogs/opening-evidence',{productId:sku,physicalBaseUnits:'10',approvedAssetMinor:'400',affirmative:true,evidenceReference:'Synthetic cross-branch opening valuation'}));
   for(const [bad,token] of [[draft,cashierToken],[{...draft,handoverMethod:'TAKE_NOW'},ownerToken],[{...draft,lineSources:[{lineNo:1,sourceLocationId:shelfB},{lineNo:2,sourceLocationId:shelfB}]},ownerToken],

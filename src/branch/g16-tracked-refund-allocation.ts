@@ -18,8 +18,9 @@ export async function resolveTrackedRefundAllocationTx(tx:PoolClient,shop:string
  if(!refundMinor||explicit)return explicit;
  const required=(await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_tracked_refund_allocation_required()') IS NOT NULL AS ready")).rows[0]?.ready;
  if(!required)return undefined;
- const inv=await tx.query("SELECT id FROM invoices WHERE shop_id=$1 AND id=$2 AND tracked_order FOR UPDATE",[shop,invoiceId]);
+ const inv=await tx.query<{status:string}>("SELECT status FROM invoices WHERE shop_id=$1 AND id=$2 AND tracked_order FOR UPDATE",[shop,invoiceId]);
  if(!inv.rowCount)return orderFail('NOT_FOUND','Order not found',404);
+ if(inv.rows[0].status!=='POSTED')return orderFail('ORDER_CLOSED','Order is already closed',409);
  const history=(await tx.query<{valid:boolean}>(`SELECT i.paid_minor=(SELECT COALESCE(sum(p.amount_minor),0) FROM invoice_payments p WHERE p.shop_id=i.shop_id AND p.invoice_id=i.id)
  AND NOT EXISTS(SELECT 1 FROM refund_records f WHERE f.shop_id=i.shop_id AND f.invoice_id=i.id AND f.amount_minor<>(SELECT COALESCE(sum(a.amount_minor),0) FROM g16_refund_payment_allocations a WHERE a.shop_id=f.shop_id AND a.refund_id=f.id)) AS valid
  FROM invoices i WHERE i.shop_id=$1 AND i.id=$2`,[shop,invoiceId])).rows[0];

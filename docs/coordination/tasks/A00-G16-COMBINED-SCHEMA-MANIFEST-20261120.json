@@ -3,7 +3,7 @@
   "baseMain": "bf792fff7ca4bcc079bc652b1770ef7f2d347340",
   "status": "QA_ONLY_NOT_ADMITTED",
   "baselineLedgerEntries": 87,
-  "scope": "QA-only 81 candidates preserving remote published 78 plus exact pack shortage, warranty carryover and cross-branch partial return; no production admission",
+  "scope": "QA-only 85 candidates including exact whole-lot original quarantine receipt; no production admission",
   "g10": {
     "status": "HOLD",
     "reason": "Original 103 embeds BEGIN/COMMIT; pinned atomic derivative and 102 passed separate populated 73-schema staging/rollback and ACTIVE denial QA. Not included in this ordered manifest or admitted; actual ACTIVE posting and independent certification pending.",
@@ -495,6 +495,30 @@
       "order": 81,
       "path": "sql/candidates/agent_d_g16_cross_branch_partial_return_UNNUMBERED.sql",
       "sha256": "551b31f7cae2a7b2ef5271967a0842280316901025d533ae26cbbfbe73c7ad6c",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 82,
+      "path": "sql/candidates/agent_a_damaged_supplier_return_UNNUMBERED.sql",
+      "sha256": "ac35ef0c11e4701f2b4e7de7e734c6613b20acadf41be75d717de7e01b7c0279",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 83,
+      "path": "sql/candidates/agent_c_g16_required_tracked_refund_allocation_UNNUMBERED.sql",
+      "sha256": "bfefe34bcb3b5072f85cc4269c71d926d96f784a1e44e48bcd5c57695229d554",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 84,
+      "path": "sql/candidates/agent_c_g16_pcs_disposal_wac_UNNUMBERED.sql",
+      "sha256": "eb05f598e74433cadab81815398e715104414dfd5220f7351ac3b0fc1b244877",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 85,
+      "path": "sql/candidates/a00_g16_pharmacy_whole_lot_quarantine_UNNUMBERED.sql",
+      "sha256": "d9e3c1bc99e924d765e09dc08ab1fd51623df324f6c9df04a1b7100f65967989",
       "admission": "NOT_ADMITTED"
     }
   ]
