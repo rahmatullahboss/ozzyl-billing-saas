@@ -179,7 +179,10 @@ export async function executeAtomicExchangeInTx(
             exact(settled.physicallyDisbursedCashMinor??'0')!==exact(body.recordedManualRefundNowMinor)))||
         !Array.isArray(settled.collectionEventIds)||!Array.isArray(settled.refundEventIds)||
         settled.collectionEventIds.some(id=>!uuid.safeParse(id).success)||
-        settled.refundEventIds.some(id=>!uuid.safeParse(id).success))
+        settled.refundEventIds.some(id=>!uuid.safeParse(id).success)||
+        settled.collectionEventIds.length!==(exact(body.collectedNowMinor)>0n?1:0)||
+        settled.refundEventIds.length!==(exact(body.recordedManualRefundNowMinor)>0n?1:0)||
+        settled.collectionEventIds.some(id=>settled.refundEventIds.includes(id)))
         throw new ExchangeAtomicError('EXCHANGE_SETTLEMENT_POST_MISMATCH');
       await tx.query(
         "INSERT INTO audit_events(shop_id,user_id,action,target_id,detail) "+
@@ -207,6 +210,8 @@ export async function executeAtomicExchangeInTx(
         replacementInvoiceId:replacement.replacementInvoiceId,
         ...partial,
         internalCreditAppliedMinor:applied.toString(),
+        collectionEventIds:settled.collectionEventIds,
+        refundEventIds:settled.refundEventIds,
         recordedOnly:!settled.physicalCashPayoutId,externalReversalExecuted:false as const,
          physicalCashPayoutId:settled.physicalCashPayoutId??null,
          physicallyDisbursedCashMinor:settled.physicallyDisbursedCashMinor??'0'
