@@ -12,10 +12,11 @@ export class ExchangeSerialError extends Error{
   constructor(readonly code:string){super(code);}
 }
 type Unit={id:string;serial_key:string;product_id:string;receipt_line_id:string;state:string;invoice_line_id:string|null;handover_line_id:string|null};
-export type LockedExchangeSerials={old:Unit[];replacement:Unit[]};
+export type LockedExchangeSerials={old:Unit[];replacement:Unit[];warrantyClaim?:{id:string;originalWarrantyId:string}};
 export type ExchangeSerialReceipt={
   returned:{unitId:string;receiptLineId:string;invoiceLineId:string;returnEventId:string;restockEventId?:string}[];
   replacement:{unitId:string;receiptLineId:string;invoiceLineId:string;deliveryEventId:string;warrantyId:string}[];
+  warrantyReplacement?:{claimId:string;resolutionEventId:string;originalWarrantyId:string;replacementWarrantyId:string;coveragePolicy:'NEW_SALE_TERMS'};
 };
 const fail=(code:string):never=>{throw new ExchangeSerialError(code);};
 
@@ -35,8 +36,8 @@ export async function readExchangeSerialRequirements(tx:PoolClient,shop:string,o
 export async function lockExchangeSerials(tx:PoolClient,shop:string,originalProduct:string,originalUnit:UnitCode,replacementUnit:UnitCode,intent:ExchangeIntent):Promise<LockedExchangeSerials>{
   const {ready,old_tracked,new_tracked}=await readExchangeSerialRequirements(tx,shop,originalProduct,intent.replacementProductId,intent.originalInvoiceLineId);
   const supplied=Boolean(intent.originalSerialNumbers?.length||intent.replacementSerialNumbers?.length);
-  if(!ready){if(supplied)fail('G10_SERIAL_SCHEMA_REQUIRED');return {old:[],replacement:[]};}
-  if(!old_tracked&&!new_tracked&&!supplied)return {old:[],replacement:[]};
+  if(!ready){if(supplied||intent.warrantyReplacement)fail('G10_SERIAL_SCHEMA_REQUIRED');return {old:[],replacement:[]};}
+  if(!old_tracked&&!new_tracked&&!supplied&&!intent.warrantyReplacement)return {old:[],replacement:[]};
   if(!serialPostingEnabled())fail('G10_SERIAL_FEATURE_REQUIRED');
   if((old_tracked&&originalUnit!=='PCS')||(new_tracked&&replacementUnit!=='PCS'))fail('G10_SERIAL_PIECE_SCOPE_REQUIRED');
   let oldKeys:string[],newKeys:string[];
@@ -54,6 +55,8 @@ export async function lockExchangeSerials(tx:PoolClient,shop:string,originalProd
     fail('G10_SERIAL_ORIGINAL_NOT_DELIVERED');
   if(replacement.some(u=>!u||u.product_id!==intent.replacementProductId||u.state!=='AVAILABLE'||u.invoice_line_id!==null))
     fail('G10_SERIAL_REPLACEMENT_UNAVAILABLE');
+  let warrantyClaim:LockedExchangeSerials['warrantyClaim'];
+  if(intent.warrantyReplacement&&(old.length!==1||replacement.length!==1||originalProduct!==intent.replacementProductId))fail('G10_WARRANTY_SAME_PRODUCT_SINGLE_UNIT_REQUIRED');
   if(old.length){
     const ids=old.map(u=>u!.id);
     const proof=await tx.query<{n:number}>(`SELECT count(*)::int n FROM electronics_serial_warranties w
@@ -61,11 +64,19 @@ export async function lockExchangeSerials(tx:PoolClient,shop:string,originalProd
       AND EXISTS(SELECT 1 FROM electronics_serial_events e WHERE e.shop_id=w.shop_id AND e.unit_id=w.unit_id
         AND e.invoice_line_id=w.invoice_line_id AND e.event_type='DELIVERED')`,[shop,intent.originalInvoiceLineId,ids]);
     if(proof.rows[0].n!==old.length)fail('G10_SERIAL_ORIGINAL_ENTITLEMENT_MISSING');
-    const open=await tx.query(`SELECT 1 FROM warranty_claims WHERE shop_id=$1 AND serial_unit_id=ANY($2::uuid[])
-      AND status NOT IN('RESOLVED','REJECTED') LIMIT 1`,[shop,ids]);
-    if(open.rowCount)fail('G10_SERIAL_OPEN_WARRANTY_CLAIM');
+    const open=await tx.query<{id:string;status:string;serial_invoice_line_id:string}>(`SELECT id,status,serial_invoice_line_id FROM warranty_claims WHERE shop_id=$1 AND serial_unit_id=ANY($2::uuid[])
+      AND status NOT IN('RESOLVED','REJECTED') ORDER BY id FOR UPDATE`,[shop,ids]);
+    if(intent.warrantyReplacement){
+      const claim=open.rows[0];
+      if(open.rowCount!==1||claim.id!==intent.warrantyReplacement.claimId||claim.status!=='REPLACEMENT_APPROVED'||claim.serial_invoice_line_id!==intent.originalInvoiceLineId)fail('G10_WARRANTY_APPROVED_CLAIM_REQUIRED');
+      const entitlement=await tx.query<{id:string}>(`SELECT w.id FROM electronics_serial_warranties w JOIN warranty_claims c ON c.shop_id=w.shop_id AND c.serial_unit_id=w.unit_id AND c.serial_invoice_line_id=w.invoice_line_id
+        WHERE w.shop_id=$1 AND c.id=$2 AND w.started_at<=c.created_at AND (w.brand_expires_at>c.created_at OR w.shop_expires_at>c.created_at)
+        AND EXISTS(SELECT 1 FROM warranty_claim_events e WHERE e.shop_id=c.shop_id AND e.claim_id=c.id AND e.status='REPLACEMENT_APPROVED')`,[shop,claim.id]);
+      if(entitlement.rowCount!==1)fail('G10_WARRANTY_ORIGINAL_ENTITLEMENT_REQUIRED');
+      warrantyClaim={id:claim.id,originalWarrantyId:entitlement.rows[0].id};
+    }else if(open.rowCount)fail('G10_SERIAL_OPEN_WARRANTY_CLAIM');
   }
-  return {old:old as Unit[],replacement:replacement as Unit[]};
+  return {old:old as Unit[],replacement:replacement as Unit[],...(warrantyClaim?{warrantyClaim}:{})};
 }
 
 /** Called after both canonical writers. Only freshly inserted original events
