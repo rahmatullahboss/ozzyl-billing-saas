@@ -13,14 +13,15 @@ export async function g16NonstockSerialsTx(tx:G16Tx,p:G16Principal,locationId:st
  if(!await authority(tx,p))return {enabled:false,units:[]};
  const location=await g16LocationTx(tx,p,locationId,'ADMIN');
  if(location.kind!=='QUARANTINE')g16Fail('G16_SERIAL_NONSTOCK_LOCATION_INVALID',422);
+ const damagedReady=(await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_immediate_damaged_refund_member(uuid,uuid,uuid,boolean)') IS NOT NULL AS ready")).rows[0]?.ready===true;
  const r=await tx.query(`SELECT u.id,u.serial_number AS "serialNumber",u.product_id AS "productId",e.id AS "originalReturnEventId",
   CASE WHEN h.id IS NULL THEN 'UNVERIFIED_LOCATION' WHEN d.id IS NULL THEN 'HELD' ELSE 'DISPOSED' END AS "physicalStatus",
   h.nonstock_location_id AS "verifiedLocationId",h.recorded_at AS "heldAt",d.recorded_at AS "disposedAt",d.nonstock_reference AS "disposalReference"
  FROM electronics_serial_units u JOIN electronics_serial_events e ON e.shop_id=u.shop_id AND e.unit_id=u.id AND e.invoice_line_id=u.invoice_line_id AND e.event_type='RETURNED'
- JOIN invoice_order_partial_return_lines l ON l.shop_id=e.shop_id AND l.partial_return_id=e.order_partial_return_id AND l.invoice_line_id=e.invoice_line_id
+ LEFT JOIN invoice_order_partial_return_lines l ON l.shop_id=e.shop_id AND l.partial_return_id=e.order_partial_return_id AND l.invoice_line_id=e.invoice_line_id
  LEFT JOIN electronics_serial_events h ON h.shop_id=e.shop_id AND h.unit_id=e.unit_id AND h.nonstock_origin_event_id=e.id AND h.event_type='NONSTOCK_HELD'
  LEFT JOIN electronics_serial_events d ON d.shop_id=e.shop_id AND d.unit_id=e.unit_id AND d.nonstock_origin_event_id=e.id AND d.event_type='NONSTOCK_DISPOSED'
- WHERE u.shop_id=$1 AND u.state='RETURN_NONSTOCK' AND NOT l.restockable AND l.restocked_pieces=0 AND EXISTS(SELECT 1 FROM electronics_serial_partial_return_units q WHERE q.shop_id=e.shop_id AND q.partial_return_id=e.order_partial_return_id AND q.invoice_line_id=e.invoice_line_id AND q.unit_id=e.unit_id AND q.action='RECEIVED' AND (q.container_id IS NULL OR EXISTS(SELECT 1 FROM electronics_serial_pack_invoice_groups g WHERE g.shop_id=q.shop_id AND g.invoice_line_id=q.invoice_line_id AND g.container_id=q.container_id AND q.unit_id=ANY(g.unit_ids))) AND q.actor_user_id=e.actor_user_id)
+ WHERE u.shop_id=$1 AND u.state='RETURN_NONSTOCK' AND ((NOT l.restockable AND l.restocked_pieces=0 AND EXISTS(SELECT 1 FROM electronics_serial_partial_return_units q WHERE q.shop_id=e.shop_id AND q.partial_return_id=e.order_partial_return_id AND q.invoice_line_id=e.invoice_line_id AND q.unit_id=e.unit_id AND q.action='RECEIVED' AND (q.container_id IS NULL OR EXISTS(SELECT 1 FROM electronics_serial_pack_invoice_groups g WHERE g.shop_id=q.shop_id AND g.invoice_line_id=q.invoice_line_id AND g.container_id=q.container_id AND q.unit_id=ANY(g.unit_ids))) AND q.actor_user_id=e.actor_user_id)) ${damagedReady?`OR (e.order_partial_return_id IS NULL AND e.handover_line_id IS NULL AND EXISTS(SELECT 1 FROM g16_immediate_refund_lines q WHERE q.shop_id=e.shop_id AND q.invoice_line_id=e.invoice_line_id AND q.damaged_serial_keys IS NOT NULL AND e.unit_id=ANY(q.serial_unit_ids) AND q.actor_user_id=e.actor_user_id))`:''})
  AND (h.nonstock_location_id=$2 OR (h.id IS NULL AND $3::text IS NOT NULL))
  AND ($3::text IS NULL OR u.serial_key=upper(btrim($3))) ORDER BY u.serial_key LIMIT 500`,[p.actor.shopId,locationId,serialNumber??null]);
  return {enabled:true,units:r.rows};

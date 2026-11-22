@@ -3,7 +3,7 @@
   "baseMain": "bf792fff7ca4bcc079bc652b1770ef7f2d347340",
   "status": "QA_ONLY_NOT_ADMITTED",
   "baselineLedgerEntries": 87,
-  "scope": "QA-only 66 candidates: immutable whole pack loss, historical customer return evidence; no production admission",
+  "scope": "QA-only 67 candidates including exact damaged immediate pack nonstock refund; no production admission",
   "g10": {
     "status": "HOLD",
     "reason": "103 embedded BEGIN/COMMIT breaks runner transaction; 102/103 not included in combined QA. Agent E must reconcile operator and installation lineage.",
@@ -405,6 +405,12 @@
       "order": 66,
       "path": "sql/candidates/g16_historical_customer_return_proof_read_UNNUMBERED.sql",
       "sha256": "fe7eb7ff838b519f942d65444dd7651b698953160cd8bf91e3da7d52b932e0f4",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 67,
+      "path": "sql/candidates/a00_immediate_damaged_pack_refund_UNNUMBERED.sql",
+      "sha256": "505d62957be54a91da11d722a6071d14e9b0f0b42cd48895d3e4cfb6b21fdcde",
       "admission": "NOT_ADMITTED"
     }
   ]
