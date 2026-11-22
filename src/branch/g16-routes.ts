@@ -16,7 +16,7 @@ import {g16BranchSummaryTx} from './g16-reports.js';
 import {validateFinancePeriod} from './g16-finance-period.js';
 import {loadVerifiedMarginPage,loadVerifiedBranchMarginTotals} from '../retail/ri06-verified-margin-service.js';
 import {g16StockReconciliationTx} from './g16-stock-reconciliation.js';
-import {g16QuarantinedSerialOptionsTx,g16ReleaseQuarantinedSerialTx,g16DisposeStockedSerialTx,g16QuarantinedPackOptionsTx,g16OpenQuarantinedPackTx} from './g16-serial-inspection.js';
+import {g16QuarantinedSerialOptionsTx,g16ReleaseQuarantinedSerialTx,g16DisposeStockedSerialTx,g16QuarantinedPackOptionsTx,g16OpenQuarantinedPackTx,g16ClassifyQuarantinedPackTx} from './g16-serial-inspection.js';
 import {g16NonstockSerialsTx,g16NonstockDispositionTx} from './g16-serial-nonstock.js';
 import {g16HistoricalSerialReleaseOptionsTx,g16ReconcileHistoricalSerialReleaseTx} from './g16-historical-serial-reconciliation.js';
 import {g16PrincipalTx,g16BranchTx} from './g16-common.js';
@@ -159,6 +159,12 @@ export function registerG16BranchRoutes(app:FastifyInstance):void{
     const {shopId:id,locationId:loc}=locationId.parse(request.params),p=await principal(request,id);
     const body=z.strictObject({rootId:uuid,productId:uuid,expectedTransferId:uuid,inspectionEvidence:z.string().trim().min(12).max(400),confirmed:z.literal(true)}).parse(request.body);
     return scopedTx(id,tx=>g16OpenQuarantinedPackTx(tx,p,loc,body,validKey(request.headers['idempotency-key'])));
+  });
+  app.post('/api/shops/:shopId/inventory-locations/:locationId/classify-quarantined-pack',async request=>{
+    const {shopId:id,locationId:loc}=locationId.parse(request.params),p=await principal(request,id);
+    const body=z.strictObject({rootId:uuid,productId:uuid,expectedTransferId:uuid,inspectionEvidence:z.string().trim().min(12).max(400),confirmed:z.literal(true),destinationLocationId:uuid.optional(),
+      members:z.array(z.strictObject({unitId:uuid,serialNumber:z.string().trim().min(4).max(120),disposition:z.enum(['HOLD','RELEASE'])})).min(1).max(100)}).parse(request.body);
+    return scopedTx(id,tx=>g16ClassifyQuarantinedPackTx(tx,p,loc,body,validKey(request.headers['idempotency-key'])));
   });
   app.get('/api/shops/:shopId/inventory-locations/:locationId/quarantined-serials',async request=>{
     const {shopId:id,locationId:loc}=locationId.parse(request.params),p=await principal(request,id);

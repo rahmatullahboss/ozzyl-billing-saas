@@ -308,9 +308,37 @@ try{
     const boxRecv=await post(boxTransfer.path+'/receipts',{expectedRevision:3,quarantineLocationId:qloc,inspectionEvidence:'Damaged original sealed individual box',lines:[{lineId:boxTransfer.line,acceptedBase:0,quarantinedBase:2,quarantinedSerialIds:boxIds,lostBase:0,returnedBase:0}]});assert.equal(boxRecv.statusCode,200,boxRecv.body);
     const boxed=(await get(base+'/quarantined-packs?rootId='+boxes[0])).json().packs[0];
     assert.equal(boxed.kind,'BOX');assert.deepEqual(boxed.unitIds,boxIds.slice().sort());
-    const boxOpen=await post(base+'/open-quarantined-pack',{...opening,rootId:boxes[0],expectedTransferId:boxed.expectedTransferId});assert.equal(boxOpen.statusCode,200,boxOpen.body);
-    assert.deepEqual((await get(base+'/quarantined-serials')).json().units.map((u:any)=>u.id).sort(),[...ids.slice(2),...boxIds].sort());
-    assert.deepEqual(await balances(),{global:12,src:7,dst:1,transit:0});
+    if(process.env.AGENT_A_PACK_CLASSIFICATION_QA==='YES'){
+     assert.equal(boxed.members.length,2);
+     const body={...opening,rootId:boxes[0],expectedTransferId:boxed.expectedTransferId,destinationLocationId:destination,
+      members:boxed.members.map((m:any,i:number)=>({...m,disposition:i===0?'RELEASE':'HOLD'}))};
+     const before=await exact(),balanceBefore=await balances();
+     const path=base+'/classify-quarantined-pack';
+     for(const invalid of [{...body,members:body.members.slice(0,1)},{...body,members:[body.members[0],body.members[0]]},{...body,members:[body.members[0],{...body.members[1],serialNumber:'INVALID-WITNESS'}]},{...body,destinationLocationId:location}]){
+      const denied=await post(path,invalid);assert.ok(denied.statusCode>=400&&denied.statusCode<500,denied.body);
+      assert.deepEqual(await exact(),before);assert.deepEqual(await balances(),balanceBefore);
+     }
+     const cashier=await fastify!.inject({method:'POST',url:'/api/shops/'+shop+path,headers:{cookie:'ozzyl_session='+cashierToken,'x-ozzyl-client':'1','idempotency-key':key()},payload:body});assert.equal(cashier.statusCode,403,cashier.body);
+     const k=key(),pair=await Promise.all([post(path,body,k),post(path,body,k)]);
+     for(const r of pair)assert.equal(r.statusCode,200,r.body);
+     assert.deepEqual(pair.map(r=>r.json().replayed).sort(),[false,true]);
+     const result=pair[0].json();assert.equal(result.eventId,pair[1].json().eventId);assert.equal(result.heldBase,1);assert.equal(result.releasedBase,1);assert.equal(result.moneyPosted,false);assert.equal(result.globalStockChanged,false);
+     assert.deepEqual(await balances(),{global:12,src:7,dst:2,transit:0});
+     const now=await exact();const good=now.find(u=>u.id===body.members[0].unitId),bad=now.find(u=>u.id===body.members[1].unitId);
+     assert.equal(good.state,'AVAILABLE');assert.equal(good.custody_location_id,destination);assert.equal(good.box_id,null);
+     assert.equal(bad.state,'AVAILABLE');assert.equal(bad.custody_location_id,qloc);assert.equal(bad.box_id,null);
+     const heldAfter=(await get(base+'/quarantined-serials')).json().units;
+     assert.deepEqual(heldAfter.map((u:any)=>u.id).sort(),[...ids.slice(2),bad.id].sort());
+     assert.equal((await post(path,body)).statusCode,409);
+     const heldUnit=heldAfter.find((u:any)=>u.id===bad.id);
+     const disposal=await post(base+'/dispose-serial',{unitId:bad.id,productId:product,expectedTransferId:heldUnit.expectedTransferId,stockRevision:Number(heldUnit.stockRevision),inspectionEvidence:'Separately authorized physical disposal after mixed inspection',confirmed:true});assert.equal(disposal.statusCode,200,disposal.body);
+     assert.deepEqual(await balances(),{global:11,src:7,dst:2,transit:0});
+     console.log('AGENT_A_PACK_CLASSIFICATION_PASS: atomic unpack, exact member witness, release/hold, separate disposal, rollback and concurrency');
+    }else{
+     const boxOpen=await post(base+'/open-quarantined-pack',{...opening,rootId:boxes[0],expectedTransferId:boxed.expectedTransferId});assert.equal(boxOpen.statusCode,200,boxOpen.body);
+     assert.deepEqual((await get(base+'/quarantined-serials')).json().units.map((u:any)=>u.id).sort(),[...ids.slice(2),...boxIds].sort());
+     assert.deepEqual(await balances(),{global:12,src:7,dst:1,transit:0});
+    }
     console.log('A00 PACK QUARANTINE PASS: whole carton and box receipt, explicit unpack, replay, unchanged money/stock, original inspected release and one-unit witnessed disposal');
    }
    if(process.env.AGENT_B_WHOLE_PACK_LOSS_QA==='YES'){
