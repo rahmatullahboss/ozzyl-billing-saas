@@ -8,7 +8,7 @@ import {requireShopCommerceCapability} from './commerce-shop-capability-authorit
 import type {PoolClient} from 'pg';
 import {allocateSaleSerials,handoverAllocatedSerials,releaseAllocatedSerials,
   quarantineReturnedSerials,releaseInspectedReturnSerial,verifySerialBatch,
-  SerialIntegrityError,serialPhysicalPieceCount,type SerialPhysicalSnapshot} from './electronics-serial-domain.js';
+  SerialIntegrityError,serialPhysicalPieceCount,type SerialPhysicalSnapshot,type SerialWarrantyCarryover} from './electronics-serial-domain.js';
 
 import {pinOriginalPackInvoiceTx,resolveOriginalPackHandoverTx,requirePackSelectionForPinnedLineTx,type PackSaleAuthorization} from './commerce/serial-pack-sales.js';
 type Tx=Pick<PoolClient,'query'>;
@@ -30,7 +30,7 @@ async function tracked(tx:Tx,shopId:string,productId:string|null|undefined){
  return r.rows[0]?.serial_tracking_enabled===true;
 }
 export async function allocateCanonicalInvoiceSerials(
- tx:Tx,shopId:string,actorId:string,lines:SerialLine[],reservedUntilHandover:boolean,saleAt:Date,packAuth?:PackSaleAuthorization|null
+ tx:Tx,shopId:string,actorId:string,lines:SerialLine[],reservedUntilHandover:boolean,saleAt:Date,packAuth?:PackSaleAuthorization|null,carryover?:SerialWarrantyCarryover
 ){
  // Active G16 must not silently fall back to shop-wide serial allocation.
  if(process.env.OZZYL_G16_RUNTIME_ENABLED==='true'){
@@ -50,7 +50,8 @@ export async function allocateCanonicalInvoiceSerials(
      }
    }
  }
- if(!serialPostingEnabled()){rejectIfOff(lines);return;}
+ if(carryover&&(packAuth||lines.length!==1))fail('SERIAL_WARRANTY_CARRYOVER_EXACT_HANDOVER_REQUIRED');
+ if(!serialPostingEnabled()){if(carryover)fail('SERIAL_FEATURE_DISABLED');rejectIfOff(lines);return;}
  // Fail closed for NEW allocations, including preexisting tracked product
  // profiles; revocation must not erase pending historical return obligations.
  if(lines.some(l=>l.serialNumbers?.length||l.physicalPackIds?.length))
@@ -65,7 +66,7 @@ export async function allocateCanonicalInvoiceSerials(
       if(packIds?.length&&line.serialNumbers?.length)fail('SERIAL_PACK_MIXED_SELECTION');
       const serials=packIds?.length?await pinOriginalPackInvoiceTx(tx,shopId,line.invoiceLineId,packIds,packAuth):line.serialNumbers??[];
       await allocateSaleSerials(tx,shopId,line.productId,line.invoiceLineId,line.quantity,
-        serials,actorId,reservedUntilHandover,saleAt,Boolean(packIds?.length));
+        serials,actorId,reservedUntilHandover,saleAt,Boolean(packIds?.length),carryover);
    }catch(error){
      const e=error as {code?:string;message?:string};
      if(e.code==='23514'&&e.message&&/^(G16_SERIAL|SERIAL_PACK|SERIAL_SEALED)_[A-Z0-9_]+$/.test(e.message))
@@ -77,9 +78,10 @@ export async function allocateCanonicalInvoiceSerials(
 /** Exact serial subset must match the canonical immutable handover quantity. */
 export async function handoverCanonicalSerials(
  tx:Tx,shopId:string,invoiceId:string,actorId:string,
- lines:SerialHandover[],handedOverOn:string
+ lines:SerialHandover[],handedOverOn:string,carryover?:SerialWarrantyCarryover
 ){
- if(!serialPostingEnabled()){rejectIfOff(lines);return;}
+ if(carryover&&lines.length!==1)fail('SERIAL_WARRANTY_CARRYOVER_EXACT_HANDOVER_REQUIRED');
+ if(!serialPostingEnabled()){if(carryover)fail('SERIAL_FEATURE_DISABLED');rejectIfOff(lines);return;}
  const when=new Date(handedOverOn+'T00:00:00+06:00');
  if(!Number.isFinite(when.getTime()))fail('SERIAL_HANDOVER_DATE_INVALID');
  for(const line of lines){
@@ -105,7 +107,7 @@ export async function handoverCanonicalSerials(
     const selected=line.physicalPackIds?.length?await resolveOriginalPackHandoverTx(tx,shopId,line.invoiceLineId,line.physicalPackIds,line.quantity):line.serialNumbers??[];
     const serials=verifySerialBatch(selected,serialPhysicalPieceCount(r.rows[0],line.quantity));
    await handoverAllocatedSerials(tx,shopId,productId,line.invoiceLineId,
-     line.handoverLineId,when,serials,actorId);
+     line.handoverLineId,when,serials,actorId,carryover);
  }
 }
 /** Release all still-ALLOCATED units on a fully cancelled/refunded order.

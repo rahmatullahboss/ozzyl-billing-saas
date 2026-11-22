@@ -120,10 +120,11 @@ export async function captureSerialsInReceipt(
  * For tracked orders, allocation is held until physical handover.
  * The caller must check sale quantity against requested physical units.
  */
+export type SerialWarrantyCarryover={originalWarrantyId:string;claimId:string;replacementSerial:string};
 export async function allocateSaleSerials(
  tx:Tx,shopId:string,productId:string,invoiceLineId:string,quantity:string,
  serials:readonly string[],actorId:string,trackedDelivery:boolean,
- saleAt:Date,allowPinnedPack=false
+ saleAt:Date,allowPinnedPack=false,carryover?:SerialWarrantyCarryover
 ):Promise<string[]>{
  const cfg=await profile(tx,shopId,productId);
  if(!cfg?.serial_tracking_enabled){
@@ -162,7 +163,12 @@ export async function allocateSaleSerials(
    if(r.rowCount!==1)invalid('SERIAL_UNAVAILABLE','Serial unavailable or already sold');
    const id=r.rows[0].id;
    await record(tx,shopId,id,trackedDelivery?'ALLOCATED':'DELIVERED',actorId,invoiceLineId,null);
-   await tx.query(`INSERT INTO electronics_serial_warranties
+   if(carryover){
+     if(!trackedDelivery||list.length!==1||serial!==normalizeSerialNumber(carryover.replacementSerial)||allowPinnedPack)invalid('SERIAL_WARRANTY_CARRYOVER_EXACT_HANDOVER_REQUIRED');
+     const saved=await tx.query(`INSERT INTO electronics_serial_warranties(shop_id,unit_id,invoice_line_id,brand,model,brand_warranty_months,shop_warranty_months,brand_terms,shop_terms,carryover_from_warranty_id,carryover_claim_id)
+       SELECT shop_id,$2,$3,brand,model,brand_warranty_months,shop_warranty_months,brand_terms,shop_terms,id,$5 FROM electronics_serial_warranties WHERE shop_id=$1 AND id=$4`,[shopId,id,invoiceLineId,carryover.originalWarrantyId,carryover.claimId]);
+     if(saved.rowCount!==1)invalid('SERIAL_WARRANTY_CARRYOVER_SOURCE_REQUIRED');
+   }else await tx.query(`INSERT INTO electronics_serial_warranties
      (shop_id,unit_id,invoice_line_id,brand,model,brand_warranty_months,
       shop_warranty_months,brand_terms,shop_terms,started_at,brand_expires_at,shop_expires_at)
      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,
@@ -180,7 +186,7 @@ export async function allocateSaleSerials(
 /** Exact-unit partial delivery, called inside canonical handover transaction. */
 export async function handoverAllocatedSerials(
  tx:Tx,shopId:string,productId:string,invoiceLineId:string,
- handoverLineId:string,handedOverAt:Date,serials:readonly string[],actorId:string
+ handoverLineId:string,handedOverAt:Date,serials:readonly string[],actorId:string,carryover?:SerialWarrantyCarryover
 ):Promise<string[]>{
  const cfg=await profile(tx,shopId,productId);
  if(!cfg?.serial_tracking_enabled){
@@ -198,7 +204,8 @@ export async function handoverAllocatedSerials(
       [shopId,productId,serial,invoiceLineId,handoverLineId]);
    if(r.rowCount!==1)invalid('SERIAL_NOT_ALLOCATED');
    const id=r.rows[0].id;
-   const updated=await tx.query(`UPDATE electronics_serial_warranties
+   if(carryover&&(list.length!==1||serial!==normalizeSerialNumber(carryover.replacementSerial)))invalid('SERIAL_WARRANTY_CARRYOVER_EXACT_HANDOVER_REQUIRED');
+   const updated=carryover?await tx.query(`UPDATE electronics_serial_warranties n SET started_at=w.started_at,brand_expires_at=w.brand_expires_at,shop_expires_at=w.shop_expires_at FROM electronics_serial_warranties w WHERE n.shop_id=$1 AND n.unit_id=$2 AND n.invoice_line_id=$3 AND n.started_at IS NULL AND w.shop_id=n.shop_id AND w.id=$4 AND n.carryover_from_warranty_id=w.id AND n.carryover_claim_id=$5`,[shopId,id,invoiceLineId,carryover.originalWarrantyId,carryover.claimId]):await tx.query(`UPDATE electronics_serial_warranties
       SET started_at=$4,
         brand_expires_at=CASE WHEN brand_warranty_months=0 THEN NULL
           ELSE $4::timestamptz+make_interval(months=>brand_warranty_months) END,

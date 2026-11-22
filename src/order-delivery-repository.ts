@@ -1,6 +1,7 @@
 import {readOriginalPackInvoiceGroupsTx,sealedPackSalesEnabled} from './commerce/serial-pack-sales.js';
 import {readOriginalInvoiceSerialsTx} from './commerce/serial-invoice-history.js';
 import {createHash} from 'node:crypto';
+import type {SerialWarrantyCarryover} from './electronics-serial-domain.js';
 import {allocateCanonicalInvoiceSerials,handoverCanonicalSerials,releaseAllCanonicalInvoiceSerials} from './electronics-serial-canonical.js';
 import type {PoolClient} from 'pg';
 import {scopedTx} from './db.js';
@@ -329,7 +330,7 @@ async function updateStage(tx:OrderTx,shop:string,id:string){
 }
 async function appendHandover(
   tx:OrderTx,shop:string,actor:string,invoiceId:string,body:TrackedOrderHandoverInput,stock:OrderStockPort,
-  g16?:G16OrderContext|null
+  g16?:G16OrderContext|null,carryover?:SerialWarrantyCarryover
 ){
   const hand=await tx.query(
     `INSERT INTO invoice_handovers(shop_id,invoice_id,handed_over_on,recorded_at,actor_user_id,recipient_name,recipient_phone,note${g16?',handover_branch_id':''}) VALUES($1,$2,$3::date,clock_timestamp(),$4,$5,$6,$7${g16?',$8':''}) RETURNING id`,
@@ -345,7 +346,7 @@ async function appendHandover(
       quantity:record.quantity,
       serialNumbers:body.items.find(item=>item.invoiceLineId===record.invoiceLineId)?.serialNumbers,
       physicalPackIds:body.items.find(item=>item.invoiceLineId===record.invoiceLineId)?.physicalPackIds
-    })),body.handedOverOn);
+    })),body.handedOverOn,carryover);
   if(result.replayed||result.invoiceId!==invoiceId||result.handoverId!==handId||result.items.length!==body.items.length)
     orderFail('HANDOVER_INTEGRITY','হস্তান্তরের তথ্য মিলছে না',409);
   await updateStage(tx,shop,invoiceId);
@@ -354,7 +355,8 @@ async function appendHandover(
 }
 export async function createOrder(tx:OrderTx,shop:string,actor:string,
   body:CreateTrackedOrderInput&{paymentDueOn?:string|null;sourceLocationId?:string},stock:OrderStockPort,
-  authenticated?:ShopActor,principal?:G16Principal){
+  authenticated?:ShopActor,principal?:G16Principal,carryover?:SerialWarrantyCarryover){
+  if(carryover&&(body.handoverMethod!=='TAKE_NOW'||body.lines.length!==1))orderFail('SERIAL_WARRANTY_CARRYOVER_EXACT_HANDOVER_REQUIRED','Exact immediate handover required',409);
   // Serialize tracked posting against tax policy edits. Tax-on tracked
   // receipts are not implemented; never silently post an untaxed credit.
   const policy=await readTaxPolicy(tx,shop,true);
@@ -508,7 +510,7 @@ export async function createOrder(tx:OrderTx,shop:string,actor:string,
   if(g16&&sourceByNumber.size)g16={...g16,originalLineSources};
   const reservation=await stock.reserveTrackedOrderStock(tx,shop,id,g16);
   if(reservation.invoiceId!==id)orderFail('STOCK_RESERVATION_MISMATCH','রিজার্ভ ইনভয়েস মিলছে না',409);
-  await allocateCanonicalInvoiceSerials(tx,shop,actor,serialLines,true,new Date(),g16);
+  await allocateCanonicalInvoiceSerials(tx,shop,actor,serialLines,true,new Date(),g16,carryover);
   if(body.reservationExpiresOn){
     const policy=await tx.query<{saved:boolean}>('SELECT public.g16_set_original_reservation_expiry($1,$2,$3,$4,$5::date) AS saved',
       [shop,id,actor,principal!.sessionHash,body.reservationExpiresOn]);
@@ -531,7 +533,7 @@ export async function createOrder(tx:OrderTx,shop:string,actor:string,
     await appendHandover(tx,shop,actor,id,{
       items:immediateLines,handedOverOn:dhakaToday(),
       recipientName:customer.name,recipientPhone:customer.phone,note:null
-    },stock,g16);
+    },stock,g16,carryover);
   }else await updateStage(tx,shop,id);
   await audit(tx,shop,actor,'ORDER_CREATED',id,{
     customerId:customer.id,lineCount:computed.lines.length,totalMinor:discount.netSubtotalMinor,discountMinor:discount.discountMinor

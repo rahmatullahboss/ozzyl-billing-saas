@@ -61,7 +61,7 @@ export function G10ExchangeWorkspace({
   const [draft,setDraft]=useState<G10ExchangeDraft>(initial);
   const [approvedClaims,setApprovedClaims]=useState<{id:string;serialNumber:string;invoiceNumber:string;productName:string}[]>([]);
   const [claimSelection,setClaimSelection]=useState('');
-  const [newSaleTerms,setNewSaleTerms]=useState(false);
+  const [newSaleTerms,setNewSaleTerms]=useState<''|'NEW_SALE_TERMS'|'REMAINING_ORIGINAL_TERMS'>('');
   const [quoteState,setQuoteState]=useState<{
     quote:G10ServerQuote;fingerprint:string;shopId:string
   }|null>(null);
@@ -91,7 +91,7 @@ export function G10ExchangeWorkspace({
   });
   useEffect(()=>{
     // Switching account/shop must not discard the previous pending key.
-    setDraft(initial());setQuoteState(null);setReceipt(null);setApprovedClaims([]);setClaimSelection('');setNewSaleTerms(false);
+    setDraft(initial());setQuoteState(null);setReceipt(null);setApprovedClaims([]);setClaimSelection('');setNewSaleTerms('');
     setHandoffConfirmed(false);setOwnerHandoffs(null);
     setRecovery(loadRecovery(shopId,actorUserId));setProblem(null);
     // A previous identity's async completion must not leave this view busy.
@@ -321,8 +321,8 @@ export function G10ExchangeWorkspace({
       {role==='OWNER'&&<>
         <fieldset disabled={busy||Boolean(uncertain)}><legend>অনুমোদিত warranty replacement (ঐচ্ছিক)</legend>
           <button type="button" onClick={()=>void loadApprovedClaims()}>অনুমোদিত ক্লেইম দেখুন</button>
-          <label>ক্লেইম নির্বাচন<select value={claimSelection} onChange={e=>{const id=e.target.value;setClaimSelection(id);setNewSaleTerms(false);patch({warrantyReplacement:undefined,...(id?{originalSerialNumbers:[approvedClaims.find(c=>c.id===id)?.serialNumber??''],returnRestockable:false,collectedNowMinor:'0',collectionMethod:undefined}:{})});}}><option value="">সাধারণ এক্সচেঞ্জ</option>{approvedClaims.map(c=><option key={c.id} value={c.id}>{c.invoiceNumber} · {c.productName} · {c.serialNumber}</option>)}</select></label>
-          {claimSelection&&<label><input type="checkbox" checked={newSaleTerms} onChange={e=>{setNewSaleTerms(e.target.checked);patch({warrantyReplacement:e.target.checked?{claimId:claimSelection,coveragePolicy:'NEW_SALE_TERMS'}:undefined});}}/>একই পণ্য, সমমূল্য, নতুন বিক্রয়ের warranty terms প্রযোজ্য হবে। পুরোনো পণ্য পুনরায় বিক্রয়যোগ্য নয়; কোনো নতুন টাকা আদায় বা ফেরত নয়।</label>}
+          <label>ক্লেইম নির্বাচন<select value={claimSelection} onChange={e=>{const id=e.target.value;setClaimSelection(id);setNewSaleTerms('');patch({warrantyReplacement:undefined,...(id?{originalSerialNumbers:[approvedClaims.find(c=>c.id===id)?.serialNumber??''],returnRestockable:false,collectedNowMinor:'0',collectionMethod:undefined}:{})});}}><option value="">সাধারণ এক্সচেঞ্জ</option>{approvedClaims.map(c=><option key={c.id} value={c.id}>{c.invoiceNumber} · {c.productName} · {c.serialNumber}</option>)}</select></label>
+          {claimSelection&&<label>ওয়ারেন্টি নীতি<select value={newSaleTerms} onChange={e=>{const policy=e.target.value as typeof newSaleTerms;setNewSaleTerms(policy);patch({warrantyReplacement:policy?{claimId:claimSelection,coveragePolicy:policy}:undefined});}}><option value="">নীতি নির্বাচন করুন</option><option value="REMAINING_ORIGINAL_TERMS">পুরোনো ওয়ারেন্টির অবশিষ্ট মেয়াদ (মেয়াদ বাড়বে না)</option><option value="NEW_SALE_TERMS">নতুন বিক্রয়ের ওয়ারেন্টি</option></select> একই পণ্য, সমমূল্য; পুরোনো পণ্য পুনরায় বিক্রয়যোগ্য নয়; কোনো নতুন টাকা আদায় বা ফেরত নয়।</label>}
         </fieldset>
         <label>ফেরত পণ্যের Serial / IMEI (প্রতি লাইনে একটি)
           <textarea aria-label="Original serials" rows={3} maxLength={6050} disabled={busy||Boolean(uncertain)} value={(draft.originalSerialNumbers??[]).join('\n')} onChange={e=>patch({originalSerialNumbers:e.target.value.split('\n')})}/>
@@ -439,7 +439,7 @@ export function G10ExchangeWorkspace({
         'Provider reversal কার্যকর হয়েছে এমন দাবি করা হচ্ছে না।'}</p>}
     {receipt?.serialEvidence&&<section aria-label="Verified serial exchange evidence">
       <h3>যাচাইকৃত Serial / IMEI লেনদেন</h3>
-      {receipt.serialEvidence.warrantyReplacement&&<p>সম্পন্ন ক্লেইম: <code>{receipt.serialEvidence.warrantyReplacement.claimId}</code> · নতুন warranty ID: <code>{receipt.serialEvidence.warrantyReplacement.replacementWarrantyId}</code> · নতুন বিক্রয়ের terms</p>}
+      {receipt.serialEvidence.warrantyReplacement&&<p>সম্পন্ন ক্লেইম: <code>{receipt.serialEvidence.warrantyReplacement.claimId}</code> · নতুন warranty ID: <code>{receipt.serialEvidence.warrantyReplacement.replacementWarrantyId}</code> · {receipt.serialEvidence.warrantyReplacement.coveragePolicy==='REMAINING_ORIGINAL_TERMS'?'পুরোনো ওয়ারেন্টির অবশিষ্ট মেয়াদ':'নতুন বিক্রয়ের ওয়ারেন্টি'}</p>}
       {receipt.serialEvidence.returned.map(u=><p key={u.unitId}>ফেরত unit ID: <code>{u.unitId}</code> · Return event: <code>{u.returnEventId}</code></p>)}
       {receipt.serialEvidence.replacement.map(u=><p key={u.unitId}>নতুন unit ID: <code>{u.unitId}</code> · Delivery event: <code>{u.deliveryEventId}</code> · Warranty: <code>{u.warrantyId}</code></p>)}
     </section>}

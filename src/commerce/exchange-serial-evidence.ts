@@ -12,11 +12,11 @@ export class ExchangeSerialError extends Error{
   constructor(readonly code:string){super(code);}
 }
 type Unit={id:string;serial_key:string;product_id:string;receipt_line_id:string;state:string;invoice_line_id:string|null;handover_line_id:string|null};
-export type LockedExchangeSerials={old:Unit[];replacement:Unit[];warrantyClaim?:{id:string;originalWarrantyId:string}};
+export type LockedExchangeSerials={old:Unit[];replacement:Unit[];warrantyClaim?:{id:string;originalWarrantyId:string;coveragePolicy:'NEW_SALE_TERMS'|'REMAINING_ORIGINAL_TERMS'}};
 export type ExchangeSerialReceipt={
   returned:{unitId:string;receiptLineId:string;invoiceLineId:string;returnEventId:string;restockEventId?:string}[];
   replacement:{unitId:string;receiptLineId:string;invoiceLineId:string;deliveryEventId:string;warrantyId:string}[];
-  warrantyReplacement?:{claimId:string;resolutionEventId:string;originalWarrantyId:string;replacementWarrantyId:string;coveragePolicy:'NEW_SALE_TERMS'};
+  warrantyReplacement?:{claimId:string;resolutionEventId:string;originalWarrantyId:string;replacementWarrantyId:string;coveragePolicy:'NEW_SALE_TERMS'|'REMAINING_ORIGINAL_TERMS'};
 };
 const fail=(code:string):never=>{throw new ExchangeSerialError(code);};
 
@@ -73,7 +73,13 @@ export async function lockExchangeSerials(tx:PoolClient,shop:string,originalProd
         WHERE w.shop_id=$1 AND c.id=$2 AND w.started_at<=c.created_at AND (w.brand_expires_at>c.created_at OR w.shop_expires_at>c.created_at)
         AND EXISTS(SELECT 1 FROM warranty_claim_events e WHERE e.shop_id=c.shop_id AND e.claim_id=c.id AND e.status='REPLACEMENT_APPROVED')`,[shop,claim.id]);
       if(entitlement.rowCount!==1)fail('G10_WARRANTY_ORIGINAL_ENTITLEMENT_REQUIRED');
-      warrantyClaim={id:claim.id,originalWarrantyId:entitlement.rows[0].id};
+      if(intent.warrantyReplacement.coveragePolicy==='REMAINING_ORIGINAL_TERMS'){
+        const ready=(await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.serial_warranty_carryover_commit_guard()') IS NOT NULL AS ready")).rows[0]?.ready;
+        if(!ready)fail('G10_WARRANTY_CARRYOVER_SCHEMA_PENDING');
+        const active=await tx.query('SELECT 1 FROM electronics_serial_warranties WHERE shop_id=$1 AND id=$2 AND (brand_expires_at>transaction_timestamp() OR shop_expires_at>transaction_timestamp())',[shop,entitlement.rows[0].id]);
+        if(!active.rowCount)fail('G10_WARRANTY_CARRYOVER_EXPIRED');
+      }
+      warrantyClaim={id:claim.id,originalWarrantyId:entitlement.rows[0].id,coveragePolicy:intent.warrantyReplacement.coveragePolicy};
     }else if(open.rowCount)fail('G10_SERIAL_OPEN_WARRANTY_CLAIM');
   }
   return {old:old as Unit[],replacement:replacement as Unit[],...(warrantyClaim?{warrantyClaim}:{})};
