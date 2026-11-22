@@ -1,0 +1,177 @@
+// A00 78-candidate catalog contract, explicit additions to the strict 70 gate. Not independent F approval; original 70 gate remains untouched.
+// The original strict certification gate remains unchanged and must not be bypassed.
+import assert from 'node:assert/strict';
+import pg from 'pg';
+import {readFile} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
+if(process.env.NODE_ENV==='production'||['DATABASE_URL','DATABASE_OWNER_URL','G16_DATABASE_URL','PGHOST','PGPORT','PGDATABASE','GITHUB_ACTIONS'].some(k=>process.env[k]))throw Error('QA_ONLY');
+const port=process.env.G16_QA_PORT;assert.match(port??'',/^55\d{3}$/);
+const db=new pg.Client({connectionString:`postgres://postgres@127.0.0.1:${port}/g16qa`});
+const P='ozzyl_g16_bill_poster',H='ozzyl_g16_shift_handover_writer',E='ozzyl_g16_executor',A='ozzyl_app',S='ozzyl_g16_authority_reader',C='ozzyl_g16_supplier_cash_writer',R='ozzyl_g16_refund_allocation_writer',X='ozzyl_g16_expiry_executor',V='ozzyl_g16_pharmacy_verifier';
+const expected:Array<[string,string,string[]]>=[
+ ['g16_assert_cash_refund_principal(uuid,uuid,text,uuid,uuid)',S,['ozzyl_cash_refund_executor']],
+ ['g16_pharmacy_location_guard()',V,[]],
+ ['g16_pharmacy_location_complete()',V,[]],
+ ['g16_pharmacy_verify_transfer_event()',V,[]],
+ ['g16_pharmacy_apply_exact_transfer(uuid,uuid,uuid,text,text)',P,[E]],
+  ['g16_open_quarantined_sealed_pack(uuid,uuid,uuid,uuid,uuid,text,bigint,uuid,text,text)',P,[A]],
+ ['g16_assert_expiry_worker_scope(uuid)',S,[P]],
+ ['g16_expire_original_authorized_order_private(uuid,uuid)',P,[]],
+ ['g16_assert_expiry_delegation(uuid,uuid,uuid)',S,[P]],
+ ['g16_authorize_original_auto_expiry(uuid,uuid,uuid,text)',P,[A]],
+ ['g16_due_auto_expiry_orders(uuid,integer)',P,[X]],
+ ['g16_expire_original_authorized_order(uuid,uuid)',P,[X]],
+ ['g16_restore_original_immediate_refund(uuid,uuid,uuid,uuid,text,bigint,uuid,jsonb)',P,[A]],
+ ['g16_dispose_original_pcs_quarantine(uuid,uuid,text,uuid,uuid,bigint,bigint,uuid,uuid,text,uuid)',P,[E]],
+ ['g16_allocate_original_return_payment(uuid,uuid,uuid,uuid,text,jsonb)',R,[A]],
+ ['g16_apply_warranty_repair(uuid,uuid,uuid,text,text,text,text,uuid,boolean)',P,[]],
+ ['g16_apply_warranty_repair(uuid,uuid,uuid,text,text,text,text,uuid,boolean,text)',P,[A]],
+ ['g16_open_exact_warranty_claim(uuid,uuid,uuid,text,text,uuid)',P,[]],
+ ['g16_open_exact_warranty_claim(uuid,uuid,uuid,text,text,uuid,text)',P,[A]],
+ ['g16_reconcile_historical_pack_release(uuid,uuid,uuid,uuid,uuid,uuid,uuid,uuid,text,bigint,text,text,text)',P,[A]],
+ ['g16_dispose_original_pcs_quarantine(uuid,uuid,text,uuid,uuid,bigint,bigint,uuid,uuid,text)',P,[E]],
+ ['g16_restore_original_mixed_full_return(uuid,uuid,uuid,uuid,text,bigint,uuid,uuid,jsonb)',P,[]],
+ ['g16_serial_combined_partial_line_complete()',P,[]],
+ ['g16_serial_nonstock_disposition(uuid,uuid,uuid,uuid,uuid,text,bigint,text,text,text,text,boolean)',P,[A]],
+ ['electronics_pack_pin_original_invoice(uuid,uuid,uuid,text,text,bigint,uuid[])',P,[A]],
+ ['electronics_pack_verify_pinned_invoice()',P,[]],
+ ['electronics_pack_verify_whole_transition()',P,[]],
+ ['g16_apply_original_partial_return(uuid,uuid,uuid,uuid,text,bigint,uuid,jsonb)',P,[A]],
+ ['g16_confirm_original_supplier_cash(uuid,uuid,text,uuid,uuid,uuid)',C,[A]],
+ ['g16_post_original_manual_drawer(uuid,uuid,uuid,text,text,bigint,text,text,text)',H,[A]],
+ ['g16_restore_original_loose_full_return(uuid,uuid,uuid,uuid,text,bigint,uuid,uuid,jsonb)',P,[]],
+ ['g16_restore_original_multilocation_return(uuid,uuid,uuid,uuid,text,bigint,uuid,jsonb)',P,[A]],
+ ['g16_restore_original_sealed_full_return(uuid,uuid,uuid,uuid,text,bigint,uuid,uuid,jsonb)',P,[]],
+ ['g16_serial_release_quarantine(uuid,uuid,uuid,uuid,uuid,text,bigint,uuid,text)',P,[A]],
+ ['g16_set_original_reservation_expiry(uuid,uuid,uuid,text,date)',P,[A]],
+ ['electronics_pack_apply_operation(uuid,uuid,uuid,uuid,text,bigint,text,uuid,uuid[],text,text)',P,[A]],
+ ['electronics_pack_lock_source(uuid,uuid,boolean)',P,[A]],
+ ['electronics_pack_post_original_loose_grn(uuid,uuid,uuid,uuid,uuid,text,bigint,uuid,text,jsonb)',P,[A]],
+ ['electronics_pack_post_original_sealed_grn(uuid,uuid,uuid,uuid,uuid,text,bigint,uuid,text,jsonb)',P,[A]],
+ ['electronics_serial_event_required()',P,[]],
+ ['g16_accept_cash_shift_handover(uuid,uuid,uuid,uuid,text,text)',H,[]],
+ ['g16_apply_original_tracked_order_line(uuid,uuid,uuid,uuid,uuid,text,text,bigint,text,uuid,text)',P,[A]],
+ ['g16_approve_original_location_count(uuid,uuid,uuid,text)',P,[A]],
+ ['g16_assert_actor(uuid,uuid,text,text,boolean)',S,[E,A,P,H,C,R]],
+ ['g16_assert_opening_participant(uuid,uuid,uuid,boolean)',S,[E]],
+ ['g16_assert_target_cashier(uuid,uuid)',S,[E]],
+ ['g16_close_original_cash_shift(uuid,uuid,uuid,text,text,bigint,text,uuid)',H,[A]],
+ ['g16_lock_active_branch(uuid,uuid,uuid,text)',S,[A,E,P,H,C,R]],
+ ['g16_offer_cash_shift_handover(uuid,uuid,uuid,text,text,uuid)',H,[]],
+ ['g16_open_original_cash_shift(uuid,uuid,text,text,uuid,bigint,uuid)',H,[A]],
+ ['g16_post_canonical_grn(uuid,uuid,uuid,uuid,text,text,bigint)',P,[A]],
+ ['g16_post_canonical_immediate_sale(uuid,uuid,uuid,uuid,text,text,bigint)',P,[A]],
+ ['g16_post_canonical_supplier_return(uuid,uuid,uuid,text,text,bigint)',P,[A]],
+ ['g16_release_original_paid_unhanded_return(uuid,uuid,uuid,uuid,text,bigint,uuid)',P,[A]],
+ ['g16_restore_original_full_tracked_return(uuid,uuid,uuid,uuid,text,bigint,uuid,uuid,jsonb)',P,[A]],
+ ['g16_serial_apply_exact_transfer(uuid,uuid,uuid,text,text)',P,[E]],
+ ['g16_serial_verify_location_event()',P,[]],
+ ['g16_serial_verify_original_transfer_event()',P,[]],
+ ['g16_stamp_canonical_invoice_payment(uuid,uuid,uuid,uuid,text,text,bigint)',P,[A]],
+];
+try{
+ await db.connect();await db.query('BEGIN READ ONLY');
+ const proof=(await db.query("SELECT current_database() db,current_setting('server_version_num')::int v,(SELECT count(*)::int FROM schema_migrations) ledger")).rows[0];assert.deepEqual([proof.db,Math.floor(proof.v/10000),proof.ledger],['g16qa',18,87]);
+ const rows=(await db.query(`SELECT p.oid::regprocedure::text signature,pg_get_userbyid(p.proowner) owner,p.proconfig,
+ has_function_privilege('ozzyl_app',p.oid,'EXECUTE') app_exec,
+ (SELECT jsonb_agg(jsonb_build_object('grantee',CASE WHEN a.grantee=0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee) END,'grantor',pg_get_userbyid(a.grantor),'type',a.privilege_type,'option',a.is_grantable)) FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a) acl
+ FROM pg_proc p WHERE p.pronamespace='public'::regnamespace AND p.prosecdef AND (p.proname LIKE 'g16_%' OR p.proname LIKE 'electronics_%')`)).rows;
+ assert.deepEqual(rows.map(x=>x.signature).sort(),expected.map(x=>x[0]).sort());
+ for(const [signature,owner,grants] of expected){const r=rows.find(x=>x.signature===signature);assert.ok(r,signature);assert.equal(r.owner,owner,signature);assert.deepEqual(r.proconfig,['search_path=pg_catalog, public'],signature);assert.equal(r.app_exec,grants.includes(A),signature);assert.deepEqual(r.acl.map((x:any)=>x.grantee).sort(),[owner,...grants].sort(),signature);assert.ok(r.acl.every((x:any)=>x.grantor===owner&&x.type==='EXECUTE'&&!x.option),signature);}
+ console.log('CATALOG PASS: 59 exact signatures, owners, pinned search_path and exact execution grants; not release approval');
+
+ // Compare the installed body with the latest exact source definition, including
+ // ALTER ... RENAME, not with a hash copied from the installed database.
+ const manifest=JSON.parse(await readFile(new URL('../docs/coordination/tasks/A00-G16-COMBINED-SCHEMA-MANIFEST-20261120.json',import.meta.url),'utf8'));
+ assert.equal(manifest.candidates.length,78);assert.equal(manifest.status,'QA_ONLY_NOT_ADMITTED');
+ const sourceBodies=new Map<string,{path:string;body:string}>();
+ const sha=(v:Buffer|string)=>createHash('sha256').update(v).digest('hex');
+ const signatureKey=(sig:string)=>sig.slice(0,sig.indexOf('('))+'/'+(sig.slice(sig.indexOf('(')+1,-1).trim()?sig.slice(sig.indexOf('(')+1,-1).split(',').length:0);
+ for(const [i,m] of manifest.candidates.entries()){
+  assert.equal(m.order,i+1);assert.equal(m.admission,'NOT_ADMITTED');assert.match(m.path,/^sql\/candidates\/[a-z0-9_]+_UNNUMBERED\.sql$/);
+  const bytes=await readFile(new URL('../'+m.path,import.meta.url));assert.equal(sha(bytes),m.sha256,m.path);
+  const sql=bytes.toString('utf8');
+  const changes=sql.matchAll(/\bCREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+public\.([a-z0-9_]+)\s*\(([^)]*)\)[\s\S]*?\bAS\s+(\$[a-zA-Z0-9_]*\$)|\bALTER\s+FUNCTION\s+public\.([a-z0-9_]+)\s*\(([^)]*)\)\s+RENAME\s+TO\s+([a-z0-9_]+)/gi);
+  // CREATE bodies may themselves contain SQL. Advance past their dollar string
+  // rather than scanning embedded DDL or comments as new definitions.
+  let consumed=0;
+  for(const match of changes){
+   if(match.index!<consumed)continue;
+   if(match[4]){
+    const key=signatureKey(match[4]+'('+match[5]+')'),next=signatureKey(match[6]+'('+match[5]+')');
+    const prior=sourceBodies.get(key);assert.ok(prior,m.path+' missing rename source '+key);
+    sourceBodies.delete(key);sourceBodies.set(next,prior);continue;
+   }
+   const start=match.index!+match[0].length,end=sql.indexOf(match[3],start);assert.ok(end>=start,m.path+' missing dollar terminator');
+   const key=signatureKey(match[1]+'('+match[2]+')');
+   sourceBodies.set(key,{path:m.path,body:sql.slice(start,end)});consumed=end+match[3].length;
+  }
+ }
+ const installed=(await db.query("SELECT p.oid::regprocedure::text signature,p.prosrc body FROM pg_proc p WHERE p.pronamespace='public'::regnamespace AND p.prosecdef AND (p.proname LIKE 'g16_%' OR p.proname LIKE 'electronics_%')")).rows;
+ for(const row of installed){const pinned=sourceBodies.get(signatureKey(row.signature));assert.ok(pinned,row.signature+' source body absent');assert.equal(sha(row.body),sha(pinned.body),row.signature+' source body differs from '+pinned.path);}
+ console.log('CATALOG PASS: all 59 installed definer bodies match exact ordered candidate SQL, including renamed private writer');
+
+ for(const role of [H,C,P,R,S,X,V]){const r=(await db.query(`SELECT rolcanlogin,rolinherit,rolsuper,rolbypassrls,rolcreatedb,rolcreaterole,rolreplication,(SELECT count(*)::int FROM pg_auth_members m WHERE m.roleid=r.oid OR m.member=r.oid) memberships FROM pg_roles r WHERE rolname=$1`,[role])).rows[0];assert.deepEqual(r,{rolcanlogin:false,rolinherit:false,rolsuper:false,rolbypassrls:false,rolcreatedb:false,rolcreaterole:false,rolreplication:false,memberships:0},role);}
+ const t=(await db.query(`SELECT relname,relrowsecurity,relforcerowsecurity,has_any_column_privilege('ozzyl_app',oid,'INSERT') ins,has_any_column_privilege('ozzyl_app',oid,'UPDATE') upd,has_table_privilege('ozzyl_app',oid,'DELETE') del,has_table_privilege('ozzyl_app',oid,'TRUNCATE') trunc FROM pg_class WHERE relnamespace='public'::regnamespace AND relkind='r' AND (relname LIKE 'g16_%' OR relname LIKE 'electronics_serial_pack%' OR relname='electronics_serial_partial_return_units')`)).rows;assert.equal(t.length,19);for(const x of t)assert.deepEqual([x.relrowsecurity,x.relforcerowsecurity,x.ins,x.upd,x.del,x.trunc],[true,true,false,false,false,false],x.relname);
+ for(const table of ['g16_expiry_worker_assignments','g16_expiry_attempt_state']){
+  const perms=(await db.query("SELECT has_table_privilege($1,$2,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER,REFERENCES') broad,has_any_column_privilege($1,$2,'SELECT,INSERT,UPDATE,REFERENCES') column_grant",[X,'public.'+table])).rows[0];
+  assert.deepEqual(perms,{broad:false,column_grant:false},table);
+ }
+ const a=(await db.query("SELECT has_function_privilege('ozzyl_app','public.g16_guard_location_count_resolution()','EXECUTE') app_exec, EXISTS(SELECT 1 FROM pg_proc p CROSS JOIN LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) acl WHERE p.oid='public.g16_guard_location_count_resolution()'::regprocedure AND acl.grantee=0) public_exec")).rows[0];assert.deepEqual(a,{app_exec:false,public_exec:false});
+ console.log('CATALOG PASS: four writer roles, one authority reader, one pharmacy verifier and one unprovisioned worker role isolated; 19 metadata tables FORCE RLS with no app DML, and count trigger ACL fixed');const schema=(await db.query("SELECT has_schema_privilege('ozzyl_app','public','CREATE') app_create, has_schema_privilege('ozzyl_app','public','USAGE') app_usage")).rows[0];assert.deepEqual(schema,{app_create:false,app_usage:true});
+ const triggers=['g16_guard_cross_branch_order_shape()','g16_cash_refund_payout_principal_guard()','g16_pharmacy_location_guard()','g16_pharmacy_location_complete()','g16_pharmacy_verify_transfer_event()','g16_guard_location_count_resolution()','g16_guard_original_manual_drawer()','g16_supplier_cash_source_guard()','g16_guard_original_expiry()','electronics_pack_verify_pinned_invoice()','electronics_pack_verify_whole_transition()','g16_serial_verify_location_event()','g16_serial_verify_original_transfer_event()','g16_serial_combined_partial_line_complete()','g16_serial_partial_return_evidence_guard()','g16_serial_partial_return_event_guard()','g16_historical_pack_event_guard()','g16_warranty_open_guard()','g16_warranty_command_key_guard()','g16_warranty_repair_status_guard()','g16_warranty_repair_event_guard()','g16_warranty_serial_event_guard()','g16_serial_open_claim_return_guard()','g16_serial_nonstock_event_guard()','g16_serial_stock_disposal_guard()','g16_immediate_refund_complete()','g16_guard_auto_expiry_delegation()','g16_pack_inspection_event_guard()','g16_pack_transfer_event_guard()','electronics_pack_metadata_guard()'];
+ for(const sig of triggers){const row=(await db.query(`SELECT has_function_privilege('ozzyl_app',p.oid,'EXECUTE') app_exec, EXISTS(SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee=0) public_exec, EXISTS(SELECT 1 FROM pg_trigger t WHERE t.tgfoid=p.oid AND NOT t.tgisinternal AND t.tgenabled<>'D') bound FROM pg_proc p WHERE p.oid=to_regprocedure($1)`,['public.'+sig])).rows[0];assert.deepEqual(row,{app_exec:false,public_exec:false,bound:true},sig);}
+ console.log('CATALOG PASS: app cannot create in public; 30 private triggers installed and non-callable');const helper=(await db.query("SELECT NOT p.prosecdef AS invoker,pg_get_userbyid(p.proowner) AS owner,p.proconfig,has_function_privilege('ozzyl_app',p.oid,'EXECUTE') AS app_exec,has_function_privilege('ozzyl_g16_executor',p.oid,'EXECUTE') AS executor_exec,EXISTS(SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee=0 AND a.privilege_type='EXECUTE') AS public_exec FROM pg_proc p WHERE p.oid=to_regprocedure('public.g16_apply_exact_serial_partial_return(uuid,uuid,uuid,uuid,uuid,jsonb)')")).rows[0];assert.deepEqual(helper,{invoker:true,owner:P,proconfig:['search_path=pg_catalog, public'],app_exec:false,executor_exec:false,public_exec:false});console.log('CATALOG PASS: one exact serialized partial unit helper, invoker-only and restricted to bill poster');
+ for(const sig of ['g16_immediate_damaged_refund_member(uuid,uuid,uuid,boolean)','g16_sealed_transfer_group_units(uuid,uuid,uuid)','g16_exact_sealed_transfer_roots(uuid,uuid,uuid[],text)','g16_move_received_sealed_pack(uuid,uuid,uuid,uuid,uuid)','g16_move_received_open_loose(uuid,uuid,uuid,uuid,uuid)','g16_whole_pack_loss_source(uuid,uuid,uuid,uuid,uuid)','g16_whole_pack_loss_receipt_proven(uuid,uuid,uuid,uuid,uuid,uuid,uuid,uuid[],uuid[])','g16_record_whole_pack_loss(uuid,uuid,uuid,uuid,uuid,uuid)','g16_historical_pack_release_proven(uuid,uuid,uuid,uuid,uuid,uuid,uuid)','g16_pack_release_proven(uuid,uuid,uuid,uuid,uuid,uuid,uuid)','g16_move_released_open_loose(uuid,uuid,uuid,uuid,uuid,uuid,uuid)']){
+  const row=(await db.query(`SELECT NOT p.prosecdef invoker,pg_get_userbyid(p.proowner) owner,p.proconfig,
+   has_function_privilege('ozzyl_app',p.oid,'EXECUTE') app_exec,has_function_privilege('ozzyl_g16_executor',p.oid,'EXECUTE') executor_exec,
+   EXISTS(SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee=0) public_exec
+   FROM pg_proc p WHERE p.oid=to_regprocedure($1)`,['public.'+sig])).rows[0];
+  assert.deepEqual(row,{invoker:true,owner:P,proconfig:['search_path=pg_catalog, public'],app_exec:false,executor_exec:false,public_exec:false},sig);
+ }
+ for(const table of ['electronics_serial_pack_containers','electronics_serial_pack_memberships']){
+  const policy=(await db.query(`SELECT has_column_privilege('ozzyl_app',$1,'origin_location_id','UPDATE') app_edit,
+   has_column_privilege('ozzyl_g16_executor',$1,'location_id','UPDATE') executor_edit,
+   has_column_privilege('ozzyl_g16_bill_poster',$1,'location_id','UPDATE') poster_edit`,[table])).rows[0];
+  assert.deepEqual(policy,{app_edit:false,executor_edit:false,poster_edit:true},table);
+ }
+ console.log('CATALOG PASS: exact pack group and move helpers are private invoker-only; no direct app or executor location DML');
+
+
+  // New whole-lot verification reads are distinct from the original posting role.
+  for(const [sig,owner,grants] of [
+    ['g16_pharmacy_transfer_lanes(uuid,uuid)',P,[V]],
+    ['g16_pharmacy_verify_product(uuid,uuid)',V,[]],
+  ] as Array<[string,string,string[]]>){
+   const x=(await db.query(`SELECT NOT p.prosecdef invoker,pg_get_userbyid(p.proowner) owner,p.proconfig,
+    (SELECT jsonb_agg(jsonb_build_object('grantee',CASE WHEN a.grantee=0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee) END,'grantor',pg_get_userbyid(a.grantor),'type',a.privilege_type,'option',a.is_grantable)) FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a) acl
+    FROM pg_proc p WHERE p.oid=to_regprocedure($1)`,['public.'+sig])).rows[0];
+   assert.ok(x,sig);assert.equal(x.invoker,true,sig);assert.equal(x.owner,owner,sig);assert.deepEqual(x.proconfig,['search_path=pg_catalog, public'],sig);
+   assert.deepEqual(x.acl.map((a:any)=>a.grantee).sort(),[owner,...grants].sort(),sig);assert.ok(x.acl.every((a:any)=>a.grantor===owner&&a.type==='EXECUTE'&&!a.option),sig);
+  }
+  const owned=(await db.query("SELECT oid::regprocedure::text sig FROM pg_proc WHERE proowner=(SELECT oid FROM pg_roles WHERE rolname=$1) ORDER BY 1",[V])).rows.map(r=>r.sig);
+  assert.deepEqual(owned,['g16_pharmacy_location_complete()','g16_pharmacy_location_guard()','g16_pharmacy_verify_product(uuid,uuid)','g16_pharmacy_verify_transfer_event()','pharmacy_grn_manufacturer_guard()','pharmacy_original_grn_line_immutable()'].sort());
+  for(const [sig,definer] of [['pharmacy_grn_manufacturer_guard()',false],['pharmacy_original_grn_line_immutable()',true]] as const){
+   const guard=(await db.query("SELECT pg_get_userbyid(proowner) owner,prosecdef,proconfig,has_function_privilege('ozzyl_app',oid,'EXECUTE') app_exec,has_function_privilege('ozzyl_g16_executor',oid,'EXECUTE') executor_exec,EXISTS(SELECT 1 FROM aclexplode(coalesce(proacl,acldefault('f',proowner))) a WHERE a.grantee=0) public_exec FROM pg_proc WHERE oid=to_regprocedure($1)",['public.'+sig])).rows[0];
+   assert.deepEqual(guard,{owner:V,prosecdef:definer,proconfig:['search_path=pg_catalog, public'],app_exec:false,executor_exec:false,public_exec:false},sig);
+  }
+  assert.deepEqual((await db.query("SELECT reloptions FROM pg_class WHERE oid='public.pharmacy_original_grn_cost_evidence'::regclass")).rows[0].reloptions.sort(),['security_barrier=true','security_invoker=true']);
+  const grants=(await db.query(`SELECT c.relname,
+    has_table_privilege($1,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER,REFERENCES') dml,
+    has_any_column_privilege($1,c.oid,'INSERT,UPDATE,REFERENCES') column_dml
+    FROM pg_class c WHERE c.relnamespace='public'::regnamespace AND c.relkind IN('r','p','v','m','f')`,[V])).rows;
+  assert.ok(grants.every(r=>!r.dml&&!r.column_dml),'verifier must never own a physical or money writer');
+  assert.deepEqual((await db.query("SELECT pg_has_role('ozzyl_app',$1,'MEMBER') app_member,pg_has_role('ozzyl_g16_executor',$1,'MEMBER') executor_member,has_schema_privilege($1,'public','CREATE') schema_create",[V])).rows[0],{app_member:false,executor_member:false,schema_create:false});
+  assert.deepEqual((await db.query("SELECT reloptions FROM pg_class WHERE oid='public.g16_pharmacy_lot_location'::regclass")).rows[0].reloptions.sort(),['security_barrier=true','security_invoker=true']);
+  const example=(await db.query("SELECT shop_id FROM public.g16_pharmacy_transfer_lot_receipts LIMIT 1")).rows[0];assert.ok(example,'run whole-lot fixture before catalog');
+  await db.query('SET LOCAL ROLE ozzyl_g16_pharmacy_verifier');
+  await db.query("SELECT set_config('app.shop_id','',true)");
+  assert.equal((await db.query("SELECT count(*)::int n FROM public.g16_pharmacy_lot_location")).rows[0].n,0);
+  await db.query("SELECT set_config('app.shop_id',$1,true)",[example.shop_id]);
+  assert.ok((await db.query("SELECT count(*)::int n FROM public.g16_pharmacy_lot_location")).rows[0].n>0);
+  assert.equal((await db.query("SELECT count(*)::int n FROM public.g16_pharmacy_lot_location WHERE shop_id<>$1",[example.shop_id])).rows[0].n,0);
+  await db.query('RESET ROLE');
+  console.log('CATALOG PASS: dedicated pharmacy verifier owns only six functions, has no relation DML or caller membership, and exact tenant-scoped read visibility');
+
+ await db.query('ROLLBACK');
+}finally{await db.end();}
