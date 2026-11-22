@@ -535,6 +535,34 @@ export async function g16TransferDetailTx(tx:G16Tx,principal:G16Principal,id:str
       serialOptions.set(line.id,{tracked:true,dispatch:laneOptions('dispatch'),forward:laneOptions('forward'),reverse:laneOptions('reverse')});
     }
   }
+  const pharmacyOptions=new Map<string,{tracked:true;ready:boolean;quarantineReady:boolean;
+    boundBatchId:string|null;boundBatchNumber:string|null;dispatch:{id:string;batchNumber:string;expiresOn:string;availableBase:string}[]}>();
+  const pharmacyReady=await tx.query<{ready:boolean;quarantine_ready:boolean}>(`SELECT
+    to_regclass('public.pharmacy_g16_transfer_evidence') IS NOT NULL AS ready,
+    to_regclass('public.pharmacy_g16_quarantine_receipts') IS NOT NULL AS quarantine_ready`);
+  for(const line of info.lines){
+    const tracked=await tx.query(`SELECT 1 FROM pharmacy_product_controls WHERE shop_id=$1 AND product_id=$2`,
+      [principal.actor.shopId,line.product_id]);
+    if(!tracked.rowCount)continue;
+    const state=pharmacyReady.rows[0];
+    let boundBatchId:string|null=null,boundBatchNumber:string|null=null;
+    let dispatch:{id:string;batchNumber:string;expiresOn:string;availableBase:string}[]=[];
+    if(state?.ready){
+      const bound=await tx.query<{id:string;batch_number:string}>(`SELECT DISTINCT b.id,b.batch_number
+        FROM pharmacy_g16_transfer_evidence e JOIN pharmacy_batches b ON b.shop_id=e.shop_id AND b.id=e.batch_id
+        WHERE e.shop_id=$1 AND e.line_id=$2 AND e.action='DISPATCH'`,[principal.actor.shopId,line.id]);
+      if(bound.rows.length>1)g16Fail('PHARMACY_G16_TRANSFER_BATCH_CHANGED');
+      boundBatchId=bound.rows[0]?.id??null;boundBatchNumber=bound.rows[0]?.batch_number??null;
+      dispatch=(await tx.query<{id:string;batchNumber:string;expiresOn:string;availableBase:string}>(`SELECT b.id,b.batch_number AS "batchNumber",
+        b.expires_on::text AS "expiresOn",LEAST(v.physical_base,b.saleable_pieces)::text AS "availableBase"
+        FROM pharmacy_g16_lot_locations v JOIN pharmacy_batches b ON b.shop_id=v.shop_id AND b.id=v.batch_id
+        WHERE v.shop_id=$1 AND v.product_id=$2 AND v.location_id=$3
+          AND ($4::uuid IS NULL OR b.id=$4) AND v.physical_base>0 AND b.saleable_pieces>0
+          AND b.quarantined_pieces=0 AND NOT b.recalled AND b.expires_on>(transaction_timestamp() AT TIME ZONE 'Asia/Dhaka')::date
+          ORDER BY b.expires_on,b.id LIMIT 250`,[principal.actor.shopId,line.product_id,info.header.source_location_id,boundBatchId])).rows;
+    }
+    pharmacyOptions.set(line.id,{tracked:true,ready:state?.ready===true,quarantineReady:state?.quarantine_ready===true,boundBatchId,boundBatchNumber,dispatch});
+  }
   const events=await tx.query(`SELECT id,action,actor_user_id AS "actorUserId",
     created_at AS "createdAt",event_detail AS "detail"
     FROM branch_transfer_events WHERE shop_id=$1 AND transfer_id=$2
@@ -543,6 +571,7 @@ export async function g16TransferDetailTx(tx:G16Tx,principal:G16Principal,id:str
     lines:info.lines.map(l=>({
       id:l.id,productId:l.product_id,unitCode:l.unit_code_snapshot,
       ...(serialOptions.has(l.id)?{serialOptions:serialOptions.get(l.id)}:{}),
+      ...(pharmacyOptions.has(l.id)?{pharmacyOptions:pharmacyOptions.get(l.id)}:{}),
       progress:{...progression(l),returnReceivedBase:n(l.return_received_base)},
       forwardInTransitBase:g16AssertProgress(progression(l)),
       returnInTransitBase:returnPending(l),inTransitBase:totalTransit(l)

@@ -183,7 +183,7 @@ export async function registerPharmacyBatchRoutes(app:FastifyInstance){
           }
           const inTransit=await tx.query(`SELECT v.batch_id,
             sum(CASE v.action WHEN 'DISPATCH' THEN (v.item->>'dispatchBase')::bigint
-                 WHEN 'RECEIVE' THEN -(v.item->>'acceptedBase')::bigint
+                 WHEN 'RECEIVE' THEN -(v.item->>'acceptedBase')::bigint-COALESCE((v.item->>'quarantinedBase')::bigint,0)
                  ELSE -(v.item->>'receivedBackBase')::bigint END)::text AS physical
             FROM pharmacy_g16_transfer_evidence v
             WHERE v.shop_id=$1 AND v.batch_id=ANY($2::uuid[]) GROUP BY v.batch_id`,[shopId,ids]);
