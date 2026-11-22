@@ -104,20 +104,22 @@ async function openExactClaim(tx:PoolClient,actor:ShopActor,request:FastifyReque
  await tx.query('INSERT INTO idempotency_keys(shop_id,action,idem_key,request_hash) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING',[shop,action,key.data,digest]);
  const prior=(await tx.query('SELECT request_hash,response_json FROM idempotency_keys WHERE shop_id=$1 AND action=$2 AND idem_key=$3 FOR UPDATE',[shop,action,key.data])).rows[0];
  if(prior?.request_hash!==digest)fail(409,'IDEMPOTENCY_MISMATCH','Claim request changed');
- const proof=await tx.query<{id:string}>(`SELECT c.id FROM warranty_claim_events e JOIN warranty_claims c ON c.shop_id=e.shop_id AND c.id=e.claim_id
+ const proof=await tx.query<{id:string;eventId:string}>(`SELECT c.id,e.id AS "eventId" FROM warranty_claim_events e JOIN warranty_claims c ON c.shop_id=e.shop_id AND c.id=e.claim_id
    WHERE e.shop_id=$1 AND e.status='OPEN' AND e.command_key=$2 AND e.actor_user_id=$3
    AND c.created_by=$3 AND c.serial_unit_id=$4 AND c.complaint=$5 AND e.note=$5
    AND c.coverage_id IS NOT DISTINCT FROM $6::uuid`,[shop,key.data,actor.id,unitId,complaint.trim(),coverageId]);
  if(proof.rows[0]){
   if(prior?.response_json&&prior.response_json.id!==proof.rows[0].id)fail(409,'G16_WARRANTY_OPEN_RECEIPT_PROOF_REQUIRED','Committed claim receipt proof does not match');
-  const recovered={id:proof.rows[0].id,status:'OPEN',serialUnitId:unitId};
+  const recovered={id:proof.rows[0].id,status:'OPEN',serialUnitId:unitId,eventId:proof.rows[0].eventId};
   await tx.query('UPDATE idempotency_keys SET response_json=$4::jsonb WHERE shop_id=$1 AND action=$2 AND idem_key=$3',[shop,action,key.data,JSON.stringify(recovered)]);
   return {...recovered,replayed:true};
  }
  if(prior?.response_json)fail(409,'G16_WARRANTY_OPEN_RECEIPT_PROOF_REQUIRED','Committed claim receipt proof is unavailable');
  try{
   const q=await tx.query<{id:string}>('SELECT public.g16_open_exact_warranty_claim($1,$2,$3,$4,$5,$6,$7) AS id',[shop,unitId,actor.id,sessionTokenHash(token),complaint,coverageId,key.data]);
-  const result={id:q.rows[0].id,status:'OPEN',serialUnitId:unitId};
+  const event=await tx.query<{id:string}>("SELECT id FROM warranty_claim_events WHERE shop_id=$1 AND claim_id=$2 AND status='OPEN' AND actor_user_id=$3 AND command_key=$4",[shop,q.rows[0].id,actor.id,key.data]);
+   if(event.rows.length!==1)fail(409,'G16_WARRANTY_OPEN_RECEIPT_PROOF_REQUIRED','Original opening event is required');
+   const result={id:q.rows[0].id,status:'OPEN',serialUnitId:unitId,eventId:event.rows[0].id};
   await audit(tx,actor,'WARRANTY_SERIAL_CLAIM_OPENED',result.id,{serialUnitId:unitId,coverageId});
   await tx.query('UPDATE idempotency_keys SET response_json=$4::jsonb WHERE shop_id=$1 AND action=$2 AND idem_key=$3',[shop,action,key.data,JSON.stringify(result)]);
   return {...result,replayed:false};
@@ -355,11 +357,23 @@ export async function registerWarrantyRoutes(app:FastifyInstance):Promise<void>{
         const active=await activeWarehouse(tx,shopId);
         const cmd=await beginLegacyOpen(tx,actor,request,{kind:'coverage',coverageId:body.coverageId,serial,complaint:body.complaint});
         if(cmd.replay)return cmd.replay;
+        // Recover an already committed coverage-based exact claim before any
+        // mutable eligibility checks. The existing protected command receipt
+        // and original actor/coverage/serial/complaint are the authority.
+        if(active&&(await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_open_exact_warranty_claim(uuid,uuid,uuid,text,text,uuid,text)') IS NOT NULL AS ready")).rows[0]?.ready){
+          const prior=await tx.query<{unitId:string}>(`SELECT c.serial_unit_id AS "unitId" FROM warranty_claim_events e
+            JOIN warranty_claims c ON c.shop_id=e.shop_id AND c.id=e.claim_id
+            WHERE e.shop_id=$1 AND e.command_key=$2 AND e.status='OPEN' AND e.actor_user_id=$3
+              AND c.created_by=$3 AND c.coverage_id=$4 AND upper(btrim(c.serial_number))=$5
+              AND c.complaint=$6 AND e.note=$6 AND c.serial_unit_id IS NOT NULL`,
+            [shopId,cmd.key,actor.id,body.coverageId,serial,body.complaint]);
+          if(prior.rows.length===1)return openExactClaim(tx,actor,request,prior.rows[0].unitId,body.complaint,body.coverageId);
+        }
         const coverage=await tx.query(
           'SELECT w.id,w.invoice_id,w.invoice_line_id,w.product_id,w.started_at,w.expires_at,'+
           'i.status AS invoice_status FROM warranty_coverages w '+
           'JOIN invoices i ON i.shop_id=w.shop_id AND i.id=w.invoice_id '+
-          'WHERE w.shop_id=$1 AND w.id=$2 '+(active?'FOR UPDATE OF i':'FOR SHARE OF i'),
+          'WHERE w.shop_id=$1 AND w.id=$2 FOR UPDATE OF i',
           [shopId,body.coverageId]);
         const c=coverage.rows[0];
         if(!c)fail(404,'COVERAGE_NOT_FOUND','ওয়ারেন্টি রেকর্ড পাওয়া যায়নি');
@@ -386,15 +400,14 @@ export async function registerWarrantyRoutes(app:FastifyInstance):Promise<void>{
         if(returned.rowCount)fail(409,'RETURN_REVIEW_REQUIRED','এই লাইনে রিটার্ন আছে; ম্যানুয়াল পর্যালোচনা প্রয়োজন');
         let serialUnitId:string|null=null;
         const serialSchema=(await tx.query<{ready:boolean}>("SELECT to_regclass('public.electronics_serial_warranties') IS NOT NULL AS ready")).rows[0]?.ready;
-        if(serialSchema&&!commerceDeploymentEnabled('SERIAL_TRACKING','server',process.env)){
-          const witnessed=await tx.query('SELECT 1 FROM electronics_serial_warranties WHERE shop_id=$1 AND invoice_line_id=$2 LIMIT 1',[shopId,c.invoice_line_id]);
-          if(witnessed.rowCount)fail(409,'SERIAL_HISTORICAL_CUSTODY_FEATURE_REQUIRED','Historical serialized warranty requires exact serial claim authority');
-        }
+        const witnessed=serialSchema&&!!(await tx.query('SELECT 1 FROM electronics_serial_warranties WHERE shop_id=$1 AND invoice_line_id=$2 LIMIT 1',[shopId,c.invoice_line_id])).rowCount;
+        if(witnessed&&!commerceDeploymentEnabled('SERIAL_TRACKING','server',process.env))
+          fail(409,'SERIAL_HISTORICAL_CUSTODY_FEATURE_REQUIRED','Historical serialized warranty requires exact serial claim authority');
         if(commerceDeploymentEnabled('SERIAL_TRACKING','server',process.env)){
           const policy=await tx.query<{serial_tracking_enabled:boolean}>(
             'SELECT serial_tracking_enabled FROM electronics_product_profiles WHERE shop_id=$1 AND product_id=$2',
             [shopId,c.product_id]);
-          if(policy.rows[0]?.serial_tracking_enabled){
+          if(witnessed||policy.rows[0]?.serial_tracking_enabled){
             if(!serial)fail(422,'SERIAL_REQUIRED','Tracked electronics claims require the original sold serial');
             const source=await tx.query<{id:string;started_at:string|null;
               brand_expires_at:string|null;shop_expires_at:string|null}>(
@@ -403,7 +416,7 @@ export async function registerWarrantyRoutes(app:FastifyInstance):Promise<void>{
                JOIN electronics_serial_warranties w ON w.shop_id=u.shop_id
                  AND w.unit_id=u.id AND w.invoice_line_id=$3
                WHERE u.shop_id=$1 AND u.serial_key=$2 AND u.invoice_line_id=$3
-                 AND u.product_id=$4 AND u.state='DELIVERED' FOR SHARE OF u`,
+                 AND u.product_id=$4 AND u.state='DELIVERED' FOR UPDATE OF u`,
               [shopId,serial,c.invoice_line_id,c.product_id]);
             const s=source.rows[0];
             if(!s)fail(409,'SERIAL_NOT_SOLD_ON_INVOICE',

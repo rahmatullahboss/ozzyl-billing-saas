@@ -1,5 +1,6 @@
 import React from 'react';
 import {originalSerialPrintLines} from '../shared/serial-invoice-print.js';
+import {originalBatchPrintLines} from '../shared/pharmacy-invoice-print.js';
 import {formatBDT} from '../src/money.js';
 import {sellingQuantityLabel,remainingSellingQuantity} from './selling-unit-display.js';
 import type {TrackedOrderDetailResponse} from '../shared/order-delivery-contract.js';
@@ -44,13 +45,13 @@ export function TrackedOrderPrint({detail,mode='invoice',eventId,shopName,paper=
         <div className="tracked-voucher-line"><span>{t('voucher.handoverDate')}</span><span>{handover.handedOverOn}</span></div>
         <div className="tracked-voucher-line"><span>{t('voucher.recipient')}</span><span>{handover.recipientName||order.customerName}</span></div>
         <table><thead><tr><th>{t('voucher.product')}</th><th>{t('voucher.deliveredNow')}</th><th>{t('voucher.remainAfter')}</th></tr></thead><tbody>
-          {delivery!.items.map(item=>{const sold=order.lineItems.find(l=>l.id===item.invoiceLineId);return <tr key={item.invoiceLineId}><td>{item.description}{originalSerialPrintLines(sold?.originalSerials,language,handover.id).map((s,j)=><small key={j} style={{display:'block',overflowWrap:'anywhere'}}>{s}</small>)}</td><td>{sellingQuantityLabel({quantity:item.quantity,unitCode:sold?.unitCode,sellingUnitCode:sold?.sellingUnitCode})}</td><td>{sellingQuantityLabel({quantity:item.remainingQuantity,unitCode:sold?.unitCode,sellingUnitCode:sold?.sellingUnitCode})}</td></tr>;})}
+          {delivery!.items.map(item=>{const sold=order.lineItems.find(l=>l.id===item.invoiceLineId);return <tr key={item.invoiceLineId}><td>{item.description}{originalSerialPrintLines(sold?.originalSerials,language,handover.id).map((s,j)=><small key={j} style={{display:'block',overflowWrap:'anywhere'}}>{s}</small>)}{originalBatchPrintLines(sold?.originalBatches,language,handover.id).map((s,j)=><small key={'batch-'+j} style={{display:'block',overflowWrap:'anywhere'}}>{s}</small>)}</td><td>{sellingQuantityLabel({quantity:item.quantity,unitCode:sold?.unitCode,sellingUnitCode:sold?.sellingUnitCode})}</td><td>{sellingQuantityLabel({quantity:item.remainingQuantity,unitCode:sold?.unitCode,sellingUnitCode:sold?.sellingUnitCode})}</td></tr>;})}
         </tbody></table>
         {handover.note&&<p>{handover.note}</p>}
         <p>{t('voucher.deliveryDisclaimer')}</p>
       </React.Fragment>:<React.Fragment>
         <table><thead><tr><th>{t('bill.productService')}</th><th>{t('bill.quantity')}</th><th>{t('voucher.price')}</th></tr></thead><tbody>
-          {order.lineItems.map(l=><tr key={l.id}><td>{l.description}{l.sealedPackGroups?.map(g=><small key={g.physicalId} style={{display:'block',overflowWrap:'anywhere'}}>{g.kind} {g.physicalId} · {g.serialKeys.join(', ')}</small>)}{originalSerialPrintLines(l.originalSerials,language).map((s,j)=><small key={j} style={{display:'block',overflowWrap:'anywhere'}}>{s}</small>)}</td><td>{sellingQuantityLabel(l)}</td><td>{formatBDT(l.lineTotalMinor)}</td></tr>)}
+          {order.lineItems.map(l=><tr key={l.id}><td>{l.description}{l.sealedPackGroups?.map(g=><small key={g.physicalId} style={{display:'block',overflowWrap:'anywhere'}}>{g.kind} {g.physicalId} · {g.serialKeys.join(', ')}</small>)}{originalSerialPrintLines(l.originalSerials,language).map((s,j)=><small key={j} style={{display:'block',overflowWrap:'anywhere'}}>{s}</small>)}{originalBatchPrintLines(l.originalBatches,language).map((s,j)=><small key={'batch-'+j} style={{display:'block',overflowWrap:'anywhere'}}>{s}</small>)}</td><td>{sellingQuantityLabel(l)}</td><td>{formatBDT(l.lineTotalMinor)}</td></tr>)}
         </tbody></table>
         {order.discountMinor>0&&<><div className="tracked-voucher-line"><span>{t('receipt.subtotal')}</span><strong>{formatBDT(order.totalMinor+order.discountMinor)}</strong></div><div className="tracked-voucher-line"><span>{t('bill.discount')}{order.discountMode==='PERCENT'?' ('+(order.discountRateBps/100).toFixed(2)+'%)':''}</span><strong>−{formatBDT(order.discountMinor)}</strong></div></>}
         {order.status==='VOIDED'&&<p className="tracked-cancelled">{t('voucher.memoVoided')}</p>}

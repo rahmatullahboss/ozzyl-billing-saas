@@ -356,7 +356,8 @@ export function registerCogsEvidenceRoutes(app:FastifyInstance):void{
         }>(`
           SELECT COALESCE(SUM(e.cost_minor),0)::text AS returned_minor,
             COUNT(*)::text AS physical_events,COUNT(e.id)::text AS matched_events,
-            COUNT(e.cost_minor)::text AS known_events
+            COUNT(e.cost_minor) FILTER(WHERE e.unknown_before=0 AND e.unknown_after=0 AND e.unknown_reason IS NULL
+              AND e.asset_after-e.asset_before=e.cost_minor AND e.physical_base=m.delta_pieces AND m.delta_pieces>0)::text AS known_events
           FROM stock_movements m
           LEFT JOIN cogs_stock_events e ON e.shop_id=m.shop_id
             AND e.stock_movement_id=m.id AND e.kind=m.kind AND e.product_id=m.product_id
@@ -374,6 +375,7 @@ export function registerCogsEvidenceRoutes(app:FastifyInstance):void{
           &&(original.originalPhysicalExitCostMinor===null||BigInt(returnedRow.returned_minor)<=BigInt(original.originalPhysicalExitCostMinor));
         const recovered=returnCovered?returnedRow.returned_minor:null;
         const net=original.originalPhysicalExitCostMinor!==null && recovered!==null
+          && BigInt(original.originalPhysicalExitCostMinor)>=BigInt(recovered)
           ?(BigInt(original.originalPhysicalExitCostMinor)-BigInt(recovered)).toString():null;
         return {...original,invoiceStatus:invoice.rows[0].status,
           physicalReturnCostRecoveredMinor:recovered,

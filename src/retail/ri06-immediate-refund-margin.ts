@@ -77,8 +77,38 @@ export async function verifiedImmediateRefundInvoices(tx:PoolClient,shop:string,
         AND e.event_type='RETURNED' AND e.actor_user_id=r.actor_user_id AND e.handover_line_id IS NULL))
    )
    AND (SELECT count(*) FROM stock_movements x WHERE x.shop_id=l.shop_id AND x.invoice_line_id=l.id AND x.kind='SALE')=1
+   -- A later documented salvage is a physical recovery, never another credit.
    AND NOT EXISTS(SELECT 1 FROM stock_movements x WHERE x.shop_id=l.shop_id AND x.invoice_line_id=l.id
-    AND x.kind IN('VOID','RETURN','REFUND') AND x.id IS DISTINCT FROM q.reversal_movement_id)
+    AND x.kind IN('VOID','RETURN','REFUND') AND x.id IS DISTINCT FROM q.reversal_movement_id
+    AND NOT (x.kind='RETURN' AND x.delta_pieces=1 AND x.location_id=q.location_id
+      AND x.product_id=l.product_id AND x.before_pieces+1=x.after_pieces
+      AND EXISTS(SELECT 1 FROM electronics_serial_events se
+        JOIN electronics_serial_events o ON o.shop_id=se.shop_id AND o.id::text=to_jsonb(se)->>'nonstock_origin_event_id'
+          AND o.unit_id=se.unit_id AND o.invoice_line_id=l.id AND o.event_type='RETURNED'
+        JOIN electronics_serial_units u ON u.shop_id=se.shop_id AND u.id=se.unit_id AND u.product_id=l.product_id
+        JOIN cogs_stock_events v2 ON v2.shop_id=x.shop_id AND v2.stock_movement_id=x.id
+          AND v2.product_id=x.product_id AND v2.invoice_line_id=l.id AND v2.kind='RETURN'
+        WHERE se.shop_id=x.shop_id AND se.id::text=to_jsonb(x)->>'nonstock_salvage_event_id'
+          AND se.event_type='NONSTOCK_SALVAGED' AND se.invoice_line_id=l.id
+          AND se.actor_user_id=x.actor_user_id AND to_jsonb(se)->>'nonstock_destination_id'=x.location_id::text
+          AND o.handover_line_id IS NULL AND o.order_partial_return_id IS NULL AND o.order_return_id IS NULL
+          AND o.actor_user_id=r.actor_user_id
+          AND se.unit_id=ANY(CASE WHEN q.reversal_movement_id IS NULL THEN q.serial_unit_ids ELSE q.damaged_unit_ids END)
+          AND v2.physical_base=1 AND v2.on_hand_before=x.before_pieces AND v2.on_hand_after=x.after_pieces
+          AND v2.unknown_before=0 AND v2.unknown_after=0 AND v2.unknown_reason IS NULL
+          AND v2.cost_minor>=0 AND v2.asset_after-v2.asset_before=v2.cost_minor
+          AND v2.source_evidence @> c.source_evidence AND c.source_evidence @> v2.source_evidence
+          AND EXISTS(SELECT 1 FROM location_stock_events le WHERE le.shop_id=x.shop_id
+            AND le.source_id=x.id AND le.source_kind='RETURN' AND le.product_id=x.product_id
+            AND le.location_id=x.location_id AND le.actor_user_id=x.actor_user_id
+            AND le.delta_physical_base=1 AND le.delta_reserved_base=0))))
+   AND (SELECT COALESCE(sum(x.delta_pieces),0) FROM stock_movements x
+     WHERE x.shop_id=l.shop_id AND x.invoice_line_id=l.id AND x.kind IN('RETURN','REFUND'))<=-s.delta_pieces
+   AND (SELECT COALESCE(sum(v3.cost_minor),0) FROM stock_movements x JOIN cogs_stock_events v3
+      ON v3.shop_id=x.shop_id AND v3.stock_movement_id=x.id WHERE x.shop_id=l.shop_id AND x.invoice_line_id=l.id
+      AND x.kind IN('RETURN','REFUND'))=floor((2::numeric*c.cost_minor*
+      (SELECT COALESCE(sum(x.delta_pieces),0) FROM stock_movements x WHERE x.shop_id=l.shop_id
+        AND x.invoice_line_id=l.id AND x.kind IN('RETURN','REFUND'))+(-s.delta_pieces))/(2::numeric*(-s.delta_pieces)))
   ))
  AND NOT EXISTS(SELECT 1 FROM g16_immediate_refund_lines q
    WHERE q.shop_id=i.shop_id AND q.refund_id=r.id AND NOT EXISTS(SELECT 1 FROM invoice_lines l

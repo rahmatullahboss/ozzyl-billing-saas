@@ -3,6 +3,7 @@ import {getStoredLanguage,translate,type AppLanguage} from './i18n.js';
 import {receiptUnitDisplay} from './commerce/selling-unit-presentation.js';
 import type {PrintableInvoice} from './InvoiceTemplates.js';
 import {originalSerialPrintLines} from '../shared/serial-invoice-print.js';
+import {originalBatchPrintLines} from '../shared/pharmacy-invoice-print.js';
 import {resolvedTemplateForPaper,type ReceiptTemplate} from '../shared/print-profile-contract.js';
 import {THERMAL_DOTS,escPosRasterStrips} from './escpos-raster.js';
 import {receiptQrMatrix} from './receipt-qr.js';
@@ -159,6 +160,7 @@ export async function renderThermalReceipt(bill:PrintableInvoice,paper:Paper,tem
       y+=3;
       put(receiptUnitDisplay(line).quantity+' × '+receiptUnitDisplay(line).price,sz.rate,700);
       for(const s of originalSerialPrintLines(line.originalSerials,language))put(s,sz.rate,550);
+      for(const s of originalBatchPrintLines(line.originalBatches,language))put(s,sz.rate,550);
       y+=gap;
     }
     rule();
@@ -220,6 +222,7 @@ export async function renderThermalReceipt(bill:PrintableInvoice,paper:Paper,tem
       put(unitDisplay.quantity+' × '+unitDisplay.price,20,650);
       if(unitDisplay.conversion)put(unitDisplay.conversion,18,550);
       for(const s of originalSerialPrintLines(line.originalSerials,language))put(s,18,550);
+      for(const s of originalBatchPrintLines(line.originalBatches,language))put(s,18,550);
       y+=12;
     }
     if(bill.discountMinor&&bill.discountMinor>0){
@@ -270,6 +273,7 @@ export async function renderThermalReceipt(bill:PrintableInvoice,paper:Paper,tem
     put((i+1)+'. '+line.description,compact?17:19,700);
     pair(receiptUnitDisplay(line).quantity+' × '+receiptUnitDisplay(line).price,formatBDT(line.lineTotalMinor),compact?15:17,700);
     for(const s of originalSerialPrintLines(line.originalSerials,language))put(s,compact?15:17,550);
+      for(const s of originalBatchPrintLines(line.originalBatches,language))put(s,compact?15:17,550);
     y+=compact?3:8;
   }
   rule();

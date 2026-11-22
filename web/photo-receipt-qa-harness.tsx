@@ -17,7 +17,7 @@ const sample:PrintableInvoice={
     {description:'Demo',quantity:'1',unitPriceMinor:100000,lineTotalMinor:100000}],
   payments:[{method:'CASH',amountMinor:101330}]
 };
-export function mountPhotoReceipt(paper:PrintPaper,template:ReceiptTemplate,due=0){
+export function mountPhotoReceipt(paper:PrintPaper,template:ReceiptTemplate,due=0,originalBatches?:PrintableInvoice['lines'][number]['originalBatches']){
   let host=document.querySelector<HTMLElement>('#photo-thermal-test-root');
   if(!host){
     host=document.createElement('div');
@@ -25,7 +25,7 @@ export function mountPhotoReceipt(paper:PrintPaper,template:ReceiptTemplate,due=
     document.body.replaceChildren(host);
   }
   if(!root)root=createRoot(host);
-  const bill={...sample,dueMinor:due,
+  const bill={...sample,dueMinor:due,lines:sample.lines.map((l,i)=>i===1&&originalBatches?{...l,originalBatches}:l),
     payments:[{method:'CASH',amountMinor:sample.totalMinor-due}]};
   root.render(
     <LanguageProvider>

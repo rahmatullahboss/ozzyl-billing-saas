@@ -5,6 +5,7 @@ import {G16StockReconciliation} from './G16StockReconciliation.js';
 import {G16ProductAvailability} from './G16ProductAvailability.js';
 import {G16SerialInspection} from './G16SerialInspection.js';
 import {G16NonstockSerials} from './G16NonstockSerials.js';
+import {G16NonstockPackOpen} from './G16NonstockPackOpen.js';
 import {G16HistoricalSerialRelease} from './G16HistoricalSerialRelease.js';
 import {G16SealedShortage} from './G16SealedShortage.js';
 import {G16TransferSerialPicker} from './G16TransferSerialPicker.js';
@@ -370,7 +371,7 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
             <td>{s.physicalBase}</td><td>{s.reservedBase}</td><td>{s.availableBase}</td></tr>)}
           {!stock.length&&<tr><td colSpan={4}>এই লোকেশনে যাচাইকৃত স্টক নেই</td></tr>}</tbody></table></div>
         {owner&&locations.find(l=>l.id===selectedLocation&&l.kind!=='QUARANTINE')&&<G16HistoricalSerialRelease key={shopId+':historical:'+selectedLocation} shopId={shopId} locationId={selectedLocation}/>}
-        {owner&&locations.find(l=>l.id===selectedLocation&&l.active&&l.kind==='QUARANTINE')&&<G16NonstockSerials key={shopId+':nonstock:'+selectedLocation} shopId={shopId} locationId={selectedLocation}/>}
+        {owner&&locations.find(l=>l.id===selectedLocation&&l.active&&l.kind==='QUARANTINE')&&<React.Fragment key={shopId+':nonstock:'+selectedLocation}><G16NonstockSerials shopId={shopId} locationId={selectedLocation}/><G16NonstockPackOpen shopId={shopId} locationId={selectedLocation}/></React.Fragment>}
         {owner&&locations.find(l=>l.id===selectedLocation&&l.active&&l.kind==='QUARANTINE')&&<G16SerialInspection
           key={shopId+':'+selectedLocation} shopId={shopId} source={locations.find(l=>l.id===selectedLocation)!}
           locations={locations} onReleased={refresh}/>}

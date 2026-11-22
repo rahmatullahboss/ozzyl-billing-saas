@@ -345,6 +345,7 @@ try{
  await pass('physical warranty intake, handback and claim guard on exact delivered serial',async()=>{
    const available=(await pick(locationB)).json().units;assert.ok(available.length===2);
    const chosen=available[0];
+   const policy=await http.inject({method:'PUT',url:'/api/shops/'+shop+'/warranty/policies/'+product,headers:{cookie:'ozzyl_session='+ownerToken,'x-ozzyl-client':'1'},payload:{durationMonths:12,provider:'SHOP',terms:'Synthetic exact coverage'}});assert.equal(policy.statusCode,200,policy.body);
    const created=await post('/orders',orderBody([chosen.serialNumber],0));assert.equal(created.statusCode,201,created.body);
    const invoice=created.json().order.invoiceId,line=created.json().order.lineItems[0].id;
    const hand=await post('/orders/'+invoice+'/handovers',{items:[{invoiceLineId:line,quantity:'1',serialNumbers:[chosen.serialNumber]}],handedOverOn:today});assert.ok(hand.statusCode>=200&&hand.statusCode<300,hand.body);
@@ -403,13 +404,20 @@ try{
    await balance(1,0,1,0,0);assert.deepEqual(await warranties(line),history);
    const ev=await scoped(admin,shop,async tx=>(await tx.query("SELECT physical_action FROM warranty_claim_events WHERE shop_id=$1 AND claim_id=$2 AND physical_action IS NOT NULL ORDER BY recorded_at",[shop,claimId])).rows);
    assert.deepEqual(ev,[{physical_action:'RECEIVE'},{physical_action:'HAND_BACK'}]);
-   const claim2=await post('/warranty/serial-claims',{serialUnitId:chosen.id,complaint:'Synthetic replacement requested'});assert.equal(claim2.statusCode,201,claim2.body);
+   const coverage=await scoped(admin,shop,async tx=>(await tx.query("SELECT id FROM warranty_coverages WHERE shop_id=$1 AND invoice_line_id=$2",[shop,line])).rows[0]);
+   assert.ok(coverage?.id);
+   const coverageBody={coverageId:coverage.id,serialNumber:chosen.serialNumber,complaint:'Synthetic replacement requested'},coverageKey=key();
+   const claim2=await post('/warranty/claims',coverageBody,ownerToken,coverageKey);assert.equal(claim2.statusCode,201,claim2.body);assert.ok(claim2.json().eventId);
+   assert.equal((await getOpening(coverageKey)).json().eventId,claim2.json().eventId);
    const path2='/warranty/claims/'+claim2.json().id+'/status';
    assert.equal((await post(path2,{status:'REPLACEMENT_APPROVED',note:'Replacement approved, physical issue pending'})).statusCode,200);
    const fakeDone=await post(path2,{status:'RESOLVED',note:'Replacement not physically issued'});assert.equal(fakeDone.statusCode,409,fakeDone.body);
    assert.equal((await post(path2,{status:'REJECTED',note:'Customer declined replacement'})).statusCode,200);
    const returned=await post(retPath,retBody);assert.equal(returned.statusCode,201,returned.body);await balance(2,0,2,0,0);
    assert.equal((await post('/warranty/serial-claims',{serialUnitId:chosen.id,complaint:'Returned item no longer eligible'})).statusCode,404);
+   const oldCoverageReplay=await post('/warranty/claims',coverageBody,ownerToken,coverageKey);assert.equal(oldCoverageReplay.statusCode,200,oldCoverageReplay.body);assert.equal(oldCoverageReplay.json().eventId,claim2.json().eventId);
+   assert.equal((await post('/warranty/claims',coverageBody)).statusCode,409);
+   assert.equal((await post('/warranty/claims',{...coverageBody,complaint:'Changed old coverage complaint'},ownerToken,coverageKey)).statusCode,409);
  });
  await pass('historical invoice and event-specific handover serial/warranty receipts survive return and resale',async()=>{
    const history=await scoped(admin,shop,async tx=>(await tx.query(`SELECT w.invoice_line_id,l.invoice_id,i.tracked_order,w.brand_warranty_months,w.started_at,

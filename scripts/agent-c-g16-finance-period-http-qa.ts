@@ -31,10 +31,10 @@ try{
    const base=await readFile(new URL('../sql/candidates/agent_c_g16_immediate_refund_cost_UNNUMBERED.sql',import.meta.url),'utf8');
    const successor=await readFile(new URL('../sql/candidates/agent_c_g16_original_transfer_loss_wac_UNNUMBERED.sql',import.meta.url),'utf8');
    const pharmacy=await readFile(new URL('../sql/candidates/agent_c_g16_pharmacy_whole_lot_loss_wac_UNNUMBERED.sql',import.meta.url),'utf8');
-   const pharmacyBody=pharmacy.split('CREATE OR REPLACE FUNCTION public.cogs_record_stock_movement()')[1].split(String.fromCharCode(36,36))[1];
    const disposal=await readFile(new URL('../sql/candidates/agent_c_g16_pharmacy_located_disposal_wac_UNNUMBERED.sql',import.meta.url),'utf8');
-   const disposalBody=disposal.split('CREATE OR REPLACE FUNCTION public.cogs_record_stock_movement()')[1].split(String.fromCharCode(36,36))[1];
-   assert.ok([base,successor].some(sql=>actual===sql.split(String.fromCharCode(36,36))[1])||actual===pharmacyBody||actual===disposalBody,'expected existing ordered cost writer');
+   const salvage=await readFile(new URL('../sql/candidates/agent_a_immediate_nonstock_salvage_UNNUMBERED.sql',import.meta.url),'utf8');
+   const costBody=(sql:string)=>sql.split('CREATE OR REPLACE FUNCTION public.cogs_record_stock_movement()')[1].split(String.fromCharCode(36,36))[1];
+   assert.ok([base,successor,pharmacy,disposal,salvage].some(sql=>actual===costBody(sql)),'expected existing ordered cost writer');
   }else{
    await db.query(await readFile(new URL('../sql/candidates/agent_c_g16_supplier_return_wac_UNNUMBERED.sql',import.meta.url),'utf8'));
    await db.query(await readFile(new URL('../sql/candidates/agent_c_g16_immediate_refund_cost_UNNUMBERED.sql',import.meta.url),'utf8'));
@@ -42,7 +42,11 @@ try{
  }
  if(transferLossWac){
   assert.ok(refundCost);
-  if(process.env.AGENT_C_PHARMACY_LOSS_PREINSTALLED==='YES'){
+  if(process.env.A00_FINAL_COMBINED_QA==='YES'){
+   const sql=await readFile(new URL('../sql/candidates/agent_a_immediate_nonstock_salvage_UNNUMBERED.sql',import.meta.url),'utf8');
+   const actual=(await db.query("SELECT prosrc FROM pg_proc WHERE oid='public.cogs_record_stock_movement()'::regprocedure")).rows[0].prosrc;
+   assert.equal(actual,sql.split('CREATE OR REPLACE FUNCTION public.cogs_record_stock_movement()')[1].split(String.fromCharCode(36,36))[1]);
+  }else if(process.env.AGENT_C_PHARMACY_LOSS_PREINSTALLED==='YES'){
    assert.equal((await db.query("SELECT to_regprocedure('public.g16_pharmacy_loss_admitted()') IS NOT NULL AS ready")).rows[0].ready,true);
   }else await db.query(await readFile(new URL('../sql/candidates/agent_c_g16_original_transfer_loss_wac_UNNUMBERED.sql',import.meta.url),'utf8'));
  }

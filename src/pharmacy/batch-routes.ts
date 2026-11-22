@@ -258,7 +258,7 @@ export async function registerPharmacyBatchRoutes(app:FastifyInstance){
       const result=await tx.query(`SELECT e.id AS "batchSaleEventId",e.batch_id AS "batchId",b.batch_number AS "batchNumber",
         b.expires_on::text AS "expiresOn",to_jsonb(b)->>'manufacturer_snapshot' AS "manufacturer",
         b.purchase_receipt_line_id AS "originalReceiptLineId",e.pieces::text AS "soldBase",
-        m.id AS "stockMovementId",l.id AS "invoiceLineId",e.recorded_at AS "recordedAt",
+        m.id AS "stockMovementId",l.id AS "invoiceLineId",l.description AS "description",l.line_no AS "lineNo",e.recorded_at AS "recordedAt",
         to_jsonb(m)->>'location_id' AS "locationId",
         COALESCE((SELECT SUM(r.pieces) FROM pharmacy_batch_events r WHERE r.shop_id=e.shop_id AND r.original_sale_event_id=e.id),0)::text AS "returnedBase"
         ${ready?',c.original_base::text AS "originalBase",c.original_cost_minor::text AS "originalCostMinor"':',NULL::text AS "originalBase",NULL::text AS "originalCostMinor"'}
