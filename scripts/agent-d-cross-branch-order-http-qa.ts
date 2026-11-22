@@ -13,7 +13,7 @@ Object.assign(process.env,{NODE_ENV:'test',DATABASE_URL:'postgres://ozzyl_app@'+
   DATABASE_OWNER_URL:'postgres://postgres@'+target,G16_DATABASE_URL:'postgres://g16_writer@'+target,
   CASH_REFUND_DATABASE_URL:'postgres://g16_fin_refund_qa@'+target,DATABASE_APP_PASSWORD:'qa',OZZYL_G16_RUNTIME_ENABLED:'true',OZZYL_G16_AUTO_EXPIRY_ENABLED:'true'});
 const db=new pg.Pool({connectionString:process.env.DATABASE_OWNER_URL,max:3});
-const [shop,owner,cashier,branchA,branchB,shelfA,shelfB,sku]=Array.from({length:8},()=>randomUUID());
+const [shop,owner,cashier,branchA,branchB,shelfA,shelfB,sku,shelfC]=Array.from({length:9},()=>randomUUID());
 const [ownerToken,cashierToken]=[randomUUID()+randomUUID(),randomUUID()+randomUUID()];
 let app:Awaited<ReturnType<typeof import('../src/app.js')['buildApp']>>|undefined;
 async function seed(fn:(tx:pg.PoolClient)=>Promise<void>){
@@ -40,8 +40,9 @@ try{
       await tx.query("INSERT INTO branch_memberships(shop_id,branch_id,user_id,active,granted_by,grant_revision) VALUES($1,$2,$3,true,$4,1)",[shop,branch,cashier,owner]);
       await tx.query("INSERT INTO inventory_locations(shop_id,id,branch_id,code,name,kind,created_by) VALUES($1,$2,$3,$4,$4,'SALEABLE',$5)",[shop,shelf,branch,code,owner]);
     }
+    await tx.query("INSERT INTO inventory_locations(shop_id,id,branch_id,code,name,kind,created_by) VALUES($1,$2,$3,'ISSUE2','Issue second shelf','SALEABLE',$4)",[shop,shelfC,branchA,owner]);
     await tx.query("INSERT INTO catalog_products(shop_id,id,name,unit_price_minor,active,track_stock,stock_on_hand,reserved_pieces) VALUES($1,$2,'Cross branch PCS',100,true,true,10,0)",[shop,sku]);
-    for(const [shelf,qty] of [[shelfA,6],[shelfB,4]]){
+    for(const [shelf,qty] of [[shelfA,4],[shelfB,4],[shelfC,2]]){
       await tx.query("INSERT INTO location_stock(shop_id,location_id,product_id,physical_base,reserved_base) VALUES($1,$2,$3,$4,0)",[shop,shelf,sku,qty]);
       await tx.query("INSERT INTO location_stock_events(shop_id,location_id,product_id,source_kind,source_id,before_physical_base,delta_physical_base,after_physical_base,before_reserved_base,delta_reserved_base,after_reserved_base,actor_user_id) VALUES($1,$2,$3,'CUTOVER',$4,0,$5,$5,0,0,0,$6)",[shop,shelf,sku,randomUUID(),qty,owner]);
     }
@@ -66,7 +67,7 @@ try{
   }
   assert.deepEqual(await metadata(),original,'Original writer owner, ACL, search path and security definer unchanged');
   const locations=ok(await send('/inventory-locations'));
-  assert.equal(locations.crossBranchOrderReady,true);
+  assert.equal(locations.crossBranchOrderReady,true);assert.equal(locations.splitOrderReady,false);
   assert.equal(ok(await send('/inventory-locations',undefined,randomUUID(),cashierToken)).crossBranchOrderReady,false);
   ok(await send('/retail/cogs/opening-evidence',{productId:sku,physicalBaseUnits:'10',approvedAssetMinor:'400',affirmative:true,evidenceReference:'Synthetic cross-branch opening valuation'}));
   for(const [bad,token] of [[draft,cashierToken],[{...draft,handoverMethod:'TAKE_NOW'},ownerToken],[{...draft,lineSources:[{lineNo:1,sourceLocationId:shelfB},{lineNo:2,sourceLocationId:shelfB}]},ownerToken],
@@ -235,4 +236,51 @@ try{
     assert.equal((await db.query("SELECT count(*)::int n FROM refund_records WHERE shop_id=$1 AND invoice_id=$2",[shop,expiryId])).rows[0].n,0);
     console.log('AGENT_D_CROSS_BRANCH_EXPIRY 1/1 PASS: both reservations rollback on second-shelf failure, cooldown, concurrent retry, exact single release and canonical void');
   }finally{await w.end();await db.query('DROP ROLE IF EXISTS '+login);}
+  assert.equal(ok(await send('/inventory-locations')).splitOrderReady,true);
+  assert.equal(ok(await send('/inventory-locations',undefined,randomUUID(),cashierToken)).splitOrderReady,false);
+  const split={...draft,lineSources:undefined,lines:[{...draft.lines[0],quantity:'5'}],
+    lineAllocations:[{lineNo:1,allocations:[{sourceLocationId:shelfA,quantity:'3'},{sourceLocationId:shelfB,quantity:'2'}]}]};
+  const reject=async(body:object,token=ownerToken)=>{
+    const denied=await send('/orders',body,randomUUID(),token);
+    assert.ok(denied.statusCode>=400&&denied.statusCode<500,denied.body);
+    assert.deepEqual(await balances(),initial);
+  };
+  await reject(split,cashierToken);
+  await reject({...split,handoverMethod:'TAKE_NOW'});
+  await reject({...split,lineAllocations:[{lineNo:1,allocations:[{sourceLocationId:shelfA,quantity:'3'},{sourceLocationId:shelfA,quantity:'2'}]}]});
+  await reject({...split,lineAllocations:[{lineNo:1,allocations:[{sourceLocationId:shelfA,quantity:'3'},{sourceLocationId:shelfB,quantity:'1'}]}]});
+  await reject({...split,lineSources:[{lineNo:1,sourceLocationId:shelfA}]});
+  await reject({...split,lines:[{...split.lines[0],quantity:'6'}],lineAllocations:[{lineNo:1,allocations:[{sourceLocationId:shelfA,quantity:'5'},{sourceLocationId:shelfB,quantity:'1'}]}]});
+  await reject({...split,lines:[...split.lines,{...draft.lines[0],quantity:'1'}],discount:{mode:'FIXED',amountMinor:1}});
+  const splitKey=randomUUID(),splitPair=await Promise.all([send('/orders',split,splitKey),send('/orders',split,splitKey)]);
+  assert.deepEqual(splitPair.map(r=>r.statusCode).sort(),[200,201]);
+  const logical=ok(splitPair[0]),logicalId=logical.order.invoiceId,logicalLines=logical.order.lineItems;
+  assert.equal(ok(splitPair[1]).order.invoiceId,logicalId);
+  assert.equal(logical.order.totalMinor,500);assert.equal(logicalLines.length,2);
+  const expectedGroup={inputLineNo:1,productId:sku,quantity:'5',unitPriceMinor:100,parts:[
+    {invoiceLineId:logicalLines[0].id,sourceLocationId:shelfA,quantity:'3'},
+    {invoiceLineId:logicalLines[1].id,sourceLocationId:shelfB,quantity:'2'}]};
+  assert.deepEqual(logical.g16SourceAllocationGroups,[expectedGroup]);
+  assert.deepEqual(ok(await send('/orders/'+logicalId)).g16SourceAllocationGroups,[expectedGroup]);
+  assert.equal((await db.query("SELECT count(*)::int n FROM line_location_reservations WHERE shop_id=$1 AND invoice_id=$2",[shop,logicalId])).rows[0].n,2);
+  ok(await send('/orders/'+logicalId+'/handovers',{handedOverOn:today,items:[{invoiceLineId:logicalLines[1].id,quantity:'2'}]}));
+  ok(await send('/orders/'+logicalId+'/handovers',{handedOverOn:today,items:[{invoiceLineId:logicalLines[0].id,quantity:'1'}]}));
+  const splitReturn={scope:'PARTIAL_ITEMS',confirmed:true,reason:'Original split allocation inspected return',expectedCreditBeforeMinor:0,expectedCreditMinor:200,refundAmountMinor:0,returnLocationId:shelfB,
+    items:[{invoiceLineId:logicalLines[1].id,quantity:'2',receivedQuantity:'2',inspected:true,restockable:true}]};
+  assert.equal(ok(await send('/orders/'+logicalId+'/returns',splitReturn)).effects[0].restockedPieces,2);
+  const closedSplit=ok(await send('/orders/'+logicalId+'/returns',{...splitReturn,expectedCreditBeforeMinor:200,expectedCreditMinor:300,returnLocationId:shelfA,
+    items:[{invoiceLineId:logicalLines[0].id,quantity:'3',receivedQuantity:'1',inspected:true,restockable:true}]}));
+  assert.equal(closedSplit.allReturned,true);assert.deepEqual(await balances(),initial);
+  assert.deepEqual(ok(await send('/orders/'+logicalId)).g16SourceAllocationGroups,[expectedGroup]);
+  const same={...split,lineAllocations:[{lineNo:1,allocations:[{sourceLocationId:shelfA,quantity:'3'},{sourceLocationId:shelfC,quantity:'2'}]}]};
+  const sameOrder=ok(await send('/orders',same)),sameId=sameOrder.order.invoiceId;
+  const sameLines=sameOrder.order.lineItems;
+  assert.equal(ok(await send('/orders/'+sameId)).g16PartialReturnEnabled,true);
+  ok(await send('/orders/'+sameId+'/handovers',{handedOverOn:today,items:[{invoiceLineId:sameLines[1].id,quantity:'2'}]}));
+  ok(await send('/orders/'+sameId+'/returns',{...splitReturn,returnLocationId:shelfC,items:[{invoiceLineId:sameLines[1].id,quantity:'2',receivedQuantity:'2',inspected:true,restockable:true}]}));
+  const sameFinal=ok(await send('/orders/'+sameId+'/returns',{...splitReturn,returnLocationId:undefined,expectedCreditBeforeMinor:200,expectedCreditMinor:300,
+    items:[{invoiceLineId:sameLines[0].id,quantity:'3',receivedQuantity:'0',inspected:false,restockable:false}]}));
+  assert.equal(sameFinal.allReturned,true);assert.deepEqual(await balances(),initial);
+  assert.deepEqual((await db.query("SELECT on_hand_base::int physical,unknown_base::int unknown,known_asset_minor::int asset FROM cogs_product_valuations WHERE shop_id=$1 AND product_id=$2",[shop,sku])).rows[0],{physical:10,unknown:0,asset:400});
+  console.log('AGENT_D_LOGICAL_LINE_SPLIT 1/1 PASS: exact sub-lines, immutable provenance, duplicate/insufficient/rounding denial, concurrent create, cross-branch and same-branch return, COGS conservation');
 }finally{if(app)await app.close();await db.end();}

@@ -29,6 +29,8 @@ export const createOrderInput=z.strictObject({
   })).min(1).max(50),
   sourceLocationId:orderUuid.optional(), // G16 ACTIVE: original SALEABLE stock source, never inferred.
   lineSources:z.array(z.strictObject({lineNo:z.number().int().min(1).max(50),sourceLocationId:orderUuid})).min(1).max(50).optional(),
+  lineAllocations:z.array(z.strictObject({lineNo:z.number().int().min(1).max(50),
+    allocations:z.array(z.strictObject({sourceLocationId:orderUuid,quantity:z.string().regex(/^[1-9][0-9]{0,6}$/)})).min(2).max(50)})).min(1).max(25).optional(),
   handoverMethod:z.enum(['TAKE_NOW','PICKUP_LATER','SHIP_LATER']),
   expectedDeliveryOn:orderDate.nullable().optional(),
   reservationExpiresOn:orderDate.optional(),
@@ -53,6 +55,14 @@ export const createOrderInput=z.strictObject({
       new Set(x.lineSources.map(l=>l.lineNo)).size!==x.lineSources.length||
       x.lineSources.some(l=>!x.lines[l.lineNo-1]?.productId||!x.lines[l.lineNo-1]?.requiresDelivery))
       ctx.addIssue({code:'custom',path:['lineSources'],message:'Explicit original product line and issuing location required'});
+  }
+  if(x.lineAllocations){
+    const groups=x.lineAllocations;
+    if(!x.sourceLocationId||x.handoverMethod==='TAKE_NOW'||new Set(groups.map(g=>g.lineNo)).size!==groups.length||
+      groups.some(g=>!x.lines[g.lineNo-1]?.productId||x.lineSources?.some(s=>s.lineNo===g.lineNo)||
+        new Set(g.allocations.map(a=>a.sourceLocationId.toLowerCase())).size!==g.allocations.length)||
+      x.lines.length+groups.reduce((n,g)=>n+g.allocations.length-1,0)>50)
+      ctx.addIssue({code:'custom',path:['lineAllocations'],message:'Explicit unique delayed original allocation locations required'});
   }
   for(const [index,line] of x.lines.entries())
     if((line.productId||line.bundleRecipeId)&&!line.requiresDelivery)
