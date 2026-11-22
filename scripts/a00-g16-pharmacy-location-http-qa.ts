@@ -188,7 +188,18 @@ try{
   const reverse=await detail();assert.equal(reverse.statusCode,200,reverse.body);assert.deepEqual(reverse.json().lines[0].batchOptions.reverse.map((x:any)=>x.id),[id2]);
   const back={expectedRevision:4,inspectionEvidence:'Original source independently inspected returning lot',lines:[{lineId:line,receivedBackBase:3,receivedBackBatchIds:[id2]}]};
   const backBad=await send('POST',path+'/return-receipts',{...back,lines:[{...back.lines[0],receivedBackBatchIds:[id1]}]});assert.equal(backBad.statusCode,409,backBad.body);assert.deepEqual(await facts(),afterAccept);
-  const backOk=await send('POST',path+'/return-receipts',back);assert.equal(backOk.statusCode,200,backOk.body);assert.equal(backOk.json().status,'RECEIVED');
+  const recovery=process.env.AGENT_D_ORIGIN_RECOVERY_QA==='YES';
+  if(recovery){
+    await scope(admin,tx=>tx.query("UPDATE branch_memberships SET active=false WHERE shop_id=$1 AND branch_id=$2 AND user_id=$3",[shop,branchB,cashier]));
+    const denied=await send('GET',path,undefined,key(),cashierToken);assert.equal(denied.statusCode,403,denied.body);
+    const only=await send('GET',path+'?originRecovery=1',undefined,key(),cashierToken);assert.equal(only.statusCode,200,only.body);
+    const opts=only.json().lines[0].batchOptions;
+    assert.deepEqual(opts.dispatch,[]);assert.deepEqual(opts.forward,[]);assert.deepEqual(opts.reverse.map((x:any)=>x.id),[id2]);
+    const wrong=await send('POST',path+'/return-receipts',{...back,lines:[{...back.lines[0],receivedBackBatchIds:[id1]}]},key(),cashierToken);
+    assert.equal(wrong.statusCode,409,wrong.body);
+  }
+  const backOk=await send('POST',path+'/return-receipts',back,key(),recovery?cashierToken:token);assert.equal(backOk.statusCode,200,backOk.body);assert.equal(backOk.json().status,'RECEIVED');
+  if(recovery)await scope(admin,tx=>tx.query("UPDATE branch_memberships SET active=true WHERE shop_id=$1 AND branch_id=$2 AND user_id=$3",[shop,branchB,cashier]));
   const afterBack=await facts();assert.equal(afterBack.a,before.a-3);assert.equal(afterBack.b,before.b+3);assert.equal(afterBack.global,before.global);assert.equal(afterBack.movements,before.movements);
   const moved=await send('GET','/pharmacy/batches?productId='+product);assert.equal(moved.statusCode,200,moved.body);
   const m=moved.json().batches.find((x:any)=>x.id===id1),b=moved.json().batches.find((x:any)=>x.id===id2);

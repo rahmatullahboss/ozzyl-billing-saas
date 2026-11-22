@@ -168,8 +168,22 @@ try{
  await pass('reverse transit requires separate inspected origin receipt',async()=>{
    const r=await rec(4,[],[],[],[ids[1]]);assert.equal(r.statusCode,200,r.body);
    await balance(4,0,3,0,1);
-   const rr=await post(tr.path+'/return-receipts',{expectedRevision:5,inspectionEvidence:'Verified returned original serial',lines:[{lineId:tr.line,receivedBackBase:1,receivedBackSerialIds:[ids[1]]}]});
+   const body={expectedRevision:5,inspectionEvidence:'Verified returned original serial',lines:[{lineId:tr.line,receivedBackBase:1,receivedBackSerialIds:[ids[1]]}]};
+   const recovery=process.env.AGENT_D_ORIGIN_RECOVERY_QA==='YES';
+   if(recovery){
+     await scoped(admin,shop,tx=>tx.query("UPDATE branch_memberships SET active=false WHERE shop_id=$1 AND branch_id=$2 AND user_id=$3",[shop,branchB,cashier]));
+     const get=(path:string)=>http.inject({method:'GET',url:'/api/shops/'+shop+path,headers:{cookie:'ozzyl_session='+cashierToken}});
+     assert.equal((await get(tr.path)).statusCode,403);
+     const only=await get(tr.path+'?originRecovery=1');assert.equal(only.statusCode,200,only.body);
+     const options=only.json().lines[0].serialOptions;
+     assert.deepEqual(options.dispatch,[]);assert.deepEqual(options.forward,[]);assert.deepEqual(options.reverse.map((x:{id:string})=>x.id),[ids[1]]);
+     const scan=await get(tr.path+'/serial-scan?'+new URLSearchParams({lineId:tr.line,lane:'reverse',expectedRevision:'5',serialNumber:serials[1]}));
+     assert.equal(scan.statusCode,200,scan.body);assert.equal(scan.json().units[0].id,ids[1]);
+     assert.equal((await post(tr.path+'/return-receipts',{...body,lines:[{...body.lines[0],receivedBackSerialIds:[ids[0]]}]},cashierToken)).statusCode,409);
+   }
+   const rr=await post(tr.path+'/return-receipts',body,recovery?cashierToken:ownerToken);
    assert.equal(rr.statusCode,200,rr.body);assert.equal(rr.json().status,'RECEIVED');
+   if(recovery)await scoped(admin,shop,tx=>tx.query("UPDATE branch_memberships SET active=true WHERE shop_id=$1 AND branch_id=$2 AND user_id=$3",[shop,branchB,cashier]));
    await balance(4,1,3,0,0);
  });
  await pass('destination sale of moved serial commits once with original GRN preserved',async()=>{

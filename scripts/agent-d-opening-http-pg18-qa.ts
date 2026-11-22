@@ -454,6 +454,52 @@ try{
         }
       }
     });
+    if(process.env.AGENT_D_ORIGIN_RECOVERY_QA==='YES')await pass('source-only cashier sees redacted pending reverse custody and can receive after destination revoke',async()=>{
+      const metadata=async()=> (await admin.query(`SELECT p.oid::regprocedure::text signature,p.proowner::text,p.proacl::text,p.prosecdef,p.proconfig
+        FROM pg_proc p WHERE p.oid IN('public.g16_serial_apply_exact_transfer(uuid,uuid,uuid,text,text)'::regprocedure,
+        'public.g16_pharmacy_apply_exact_transfer(uuid,uuid,uuid,text,text)'::regprocedure) ORDER BY signature`)).rows;
+      const oldMetadata=await metadata();
+      if(!(await admin.query("SELECT to_regprocedure('public.g16_reverse_origin_custody_ready()') IS NOT NULL AS ready")).rows[0].ready)
+        await admin.query(await readFile(new URL('../sql/candidates/agent_d_g16_reverse_origin_custody_UNNUMBERED.sql',import.meta.url),'utf8'));
+      assert.deepEqual(await metadata(),oldMetadata);
+      const tr=ok(await actApi(witness,'/inventory-transfers',{sourceLocationId:from,destinationLocationId:to,
+        reason:'Synthetic reverse recovery fixture',lines:[{productId:cleanProduct,requestedBase:1}]}));
+      const path='/inventory-transfers/'+tr.transferId;
+      const lid=(await admin.query('SELECT id FROM branch_transfer_lines WHERE shop_id=$1 AND transfer_id=$2',[cleanShop,tr.transferId])).rows[0].id;
+      const approved=ok(await actApi(owner,path+'/approve',{expectedRevision:tr.revision,lines:[{lineId:lid,approvedBase:1}]}));
+      const dispatched=ok(await actApi(witness,path+'/dispatch',{expectedRevision:approved.revision,lines:[{lineId:lid,dispatchBase:1}]}));
+      const returned=ok(await actApi(witness,path+'/receipts',{expectedRevision:dispatched.revision,inspectionEvidence:'Original return to source inspected',lines:[{lineId:lid,acceptedBase:0,quarantinedBase:0,lostBase:0,returnedBase:1}]}));
+      const get=(user:string,route:string)=>fastify.inject({method:'GET',url:'/api/shops/'+cleanShop+route,headers:{cookie:'ozzyl_session='+tokens.get(user),'x-ozzyl-client':'1'}});
+      const balance=async()=> (await admin.query(`SELECT stock_on_hand::int global,
+        (SELECT sum(physical_base)::int FROM location_stock WHERE shop_id=$1 AND product_id=$2) physical,
+        (SELECT count(*)::int FROM location_stock_events WHERE shop_id=$1) events
+        FROM catalog_products WHERE shop_id=$1 AND id=$2`,[cleanShop,cleanProduct])).rows[0];
+      const before=await balance();assert.equal(before.global,before.physical+1);
+      const g=ok(await actApi(owner,'/branches/'+destinationBranch+'/grants/'+witness,{active:false,expectedRevision:1},key(),'PUT'));
+      const list=ok(await get(witness,'/inventory-transfers'));
+      assert.ok(!list.transfers.some((x:any)=>x.id===tr.transferId));
+      const redacted=list.originRecoveries.find((x:any)=>x.id===tr.transferId);
+      assert.ok(redacted);assert.equal(redacted.originRecoveryOnly,true);assert.equal(redacted.destinationCode,null);assert.equal(redacted.inTransitBase,'1');
+      assert.equal((await get(witness,path)).statusCode,403);
+      const only=ok(await get(witness,path+'?originRecovery=1'));
+      assert.deepEqual(Object.keys(only.transfer).sort(),['id','revision','status']);
+      assert.deepEqual(only.events,[]);assert.equal(only.originRecoveryOnly,true);
+      assert.equal(only.lines.length,1);assert.equal(only.lines[0].returnInTransitBase,1);
+      assert.equal(only.lines[0].forwardInTransitBase,0);
+      assert.equal((await get(foreignOwner,path+'?originRecovery=1')).statusCode,403);
+      const body={expectedRevision:returned.revision,inspectionEvidence:'Physically received original reverse custody',lines:[{lineId:lid,receivedBackBase:1}]};
+      const idem=key();
+      const receive=ok(await actApi(witness,path+'/return-receipts',body,idem));assert.equal(receive.status,'RECEIVED');
+      assert.equal(ok(await actApi(witness,path+'/return-receipts',body,idem)).replayed,true);
+      const after=await balance();assert.equal(after.global,before.global);assert.equal(after.physical,after.global);assert.equal(after.events,before.events+1);
+      assert.ok(!ok(await get(witness,'/inventory-transfers')).originRecoveries.some((x:any)=>x.id===tr.transferId));
+      assert.equal((await get(witness,path+'?originRecovery=1')).statusCode,409);
+      ok(await actApi(owner,'/branches/'+cleanBranch+'/grants/'+witness,{active:false,expectedRevision:1},key(),'PUT'));
+      assert.equal((await get(witness,path+'?originRecovery=1')).statusCode,403);
+      assert.equal((await actApi(witness,path+'/return-receipts',body,idem)).statusCode,403);
+      ok(await actApi(owner,'/branches/'+cleanBranch+'/grants/'+witness,{active:true,expectedRevision:2},key(),'PUT'));
+      ok(await actApi(owner,'/branches/'+destinationBranch+'/grants/'+witness,{active:true,expectedRevision:2},key(),'PUT'));
+    });
     if(process.env.AGENT_D_QUARANTINE_QA==='YES'){
       assert.equal(process.env.A00_COMBINED_DISPOSABLE_QA,'YES');
       if(process.env.A00_FINAL_COMBINED_QA==='YES') assert.ok((await admin.query("SELECT to_regclass('public.g16_pcs_quarantine_events') AS ready")).rows[0].ready,'combined PCS quarantine candidate must already be installed');

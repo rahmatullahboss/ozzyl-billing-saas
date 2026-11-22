@@ -12,7 +12,7 @@ import {G16TransferSerialPicker} from './G16TransferSerialPicker.js';
 
 type Branch={id:string;code:string;name:string;active:boolean;revision:string};
 type Location={id:string;branchId:string|null;code:string;name:string;kind:'SALEABLE'|'WAREHOUSE'|'QUARANTINE';active:boolean;revision:string};
-type Transfer={id:string;status:string;revision:string;sourceCode:string;destinationCode:string;
+type Transfer={id:string;status:string;revision:string;sourceCode:string;destinationCode:string|null;originRecoveryOnly?:boolean;
   inTransitBase:string;requestedAt:string};
 type Progress={requestedBase:number;approvedBase:number;dispatchedBase:number;
   acceptedBase:number;quarantinedBase:number;lostBase:number;returnedBase:number;returnReceivedBase?:number};
@@ -23,7 +23,7 @@ type Line={id:string;productId:string;unitCode:string;progress:Progress;
   serialOptions?:{tracked:boolean;dispatch:SerialOption[];forward:SerialOption[];reverse:SerialOption[]};
   batchOptions?:{tracked:boolean;dispatch:BatchOption[];forward:BatchOption[];reverse:BatchOption[];quarantineReady?:boolean;lossReady?:boolean;truncated:boolean};
   inTransitBase:number;forwardInTransitBase?:number;returnInTransitBase?:number};
-type TransferDetail={transfer:{id:string;status:string;revision:string;reason:string;destination_location_id?:string};
+type TransferDetail={originRecoveryOnly?:boolean;transfer:{id:string;status:string;revision:string;reason?:string;destination_location_id?:string};
   lines:Line[];events:{id:string;action:string;createdAt:string;detail:unknown}[]};
 type Stock={productId:string;productName:string;physicalBase:string;reservedBase:string;availableBase:string};
 type HistoricalDueBucket={knownDueMinor:string;knownInvoices:string;unknownInvoices:string;unknownOriginalMinor:string;exactDueMinor:string|null};
@@ -215,19 +215,20 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
     const [b,l,t]=await Promise.all([
       requestJson<{branches:Branch[]}>(shopId,'/branches'),
       requestJson<{locations:Location[]}>(shopId,'/inventory-locations'),
-      requestJson<{transfers:Transfer[]}>(shopId,'/inventory-transfers')
+      requestJson<{transfers:Transfer[];originRecoveries?:Transfer[]}>(shopId,'/inventory-transfers')
     ]);
-    setBranches(b.branches);setLocations(l.locations);setTransfers(t.transfers);
+    const visibleTransfers=[...t.transfers,...(t.originRecoveries??[])];
+    setBranches(b.branches);setLocations(l.locations);setTransfers(visibleTransfers);
     setSelectedBranch(old=>b.branches.some(x=>x.id===old)?old:b.branches[0]?.id??'');
     setSelectedLocation(old=>l.locations.some(x=>x.id===old)?old:l.locations[0]?.id??'');
     setSourceLocation(old=>l.locations.some(x=>x.id===old&&x.active&&x.kind!=='QUARANTINE')?old:l.locations.find(x=>x.active&&x.kind!=='QUARANTINE')?.id??'');
     setDestinationLocation(old=>l.locations.some(x=>x.id===old&&x.active&&x.kind!=='QUARANTINE')?old:l.locations.find(x=>x.active&&x.kind!=='QUARANTINE')?.id??'');
-    setSelectedTransfer(old=>t.transfers.some(x=>x.id===old)?old:t.transfers[0]?.id??'');
+    setSelectedTransfer(old=>visibleTransfers.some(x=>x.id===old)?old:visibleTransfers[0]?.id??'');
   },[shopId]);
   useEffect(()=>{let live=true;void refresh().catch(e=>{if(live)setError((e as Error).message);});
     return()=>{live=false;};},[refresh]);
   useEffect(()=>{let live=true;setDetail(null);setSerialSelection({});
-    if(selectedTransfer)void requestJson<TransferDetail>(shopId,'/inventory-transfers/'+selectedTransfer)
+    if(selectedTransfer)void requestJson<TransferDetail>(shopId,'/inventory-transfers/'+selectedTransfer+(transfers.find(t=>t.id===selectedTransfer)?.originRecoveryOnly?'?originRecovery=1':''))
       .then(x=>{if(live){setDetail(x);setDispatchAmount(Object.fromEntries(
         x.lines.map(l=>[l.id,String(l.batchOptions?.tracked?0:Math.max(0,l.progress.approvedBase-l.progress.dispatchedBase))])));
         setReceiptAmount(Object.fromEntries(x.lines.map(l=>[l.id,{
@@ -436,24 +437,24 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
       <div className="g16-scroll"><table><thead><tr><th>তারিখ</th><th>উৎস</th><th>গন্তব্য</th><th>অবস্থা</th><th>পথে</th><th>বিস্তারিত</th></tr></thead>
         <tbody>{transfers.map(tr=><tr key={tr.id}>
           <td>{new Date(tr.requestedAt).toLocaleDateString('bn-BD')}</td>
-          <td>{tr.sourceCode}</td><td>{tr.destinationCode}</td><td>{tr.status}</td>
+          <td>{tr.sourceCode}</td><td>{tr.originRecoveryOnly?'—':tr.destinationCode}</td><td>{tr.originRecoveryOnly?'উৎসে ফেরত গ্রহণ / Origin recovery':tr.status}</td>
           <td>{tr.inTransitBase}</td><td><button type="button" className="secondary" onClick={()=>setSelectedTransfer(tr.id)}>খুলুন</button></td>
         </tr>)}</tbody></table></div>
       {detail&&<div className="g16-transfer-detail">
-        <h3>Transfer · {detail.transfer.status}</h3>
+        <h3>{detail.originRecoveryOnly?'উৎসে ফেরত গ্রহণ / Origin return recovery':'Transfer · '+detail.transfer.status}</h3>
         <p>Revision {detail.transfer.revision} · {detail.transfer.reason}</p>
-        <div className="g16-scroll"><table><thead><tr><th>SKU</th><th>অনুরোধ</th><th>অনুমোদিত</th><th>পাঠানো</th><th>গ্রহণ</th><th>ফেরত পথে</th><th>পথে</th></tr></thead>
+        {detail.originRecoveryOnly?<p className="g16-muted">শুধু আপনার উৎস লোকেশনে ফেরত আসা মাল গ্রহণ করা যাবে। Only pending original return custody is visible.</p>:<div className="g16-scroll"><table><thead><tr><th>SKU</th><th>অনুরোধ</th><th>অনুমোদিত</th><th>পাঠানো</th><th>গ্রহণ</th><th>ফেরত পথে</th><th>পথে</th></tr></thead>
           <tbody>{detail.lines.map(l=><tr key={l.id}><td>{products.find(p=>p.id===l.productId)?.name??l.productId}</td>
             <td>{l.progress.requestedBase}</td><td>{l.progress.approvedBase}</td>
             <td>{l.progress.dispatchedBase}</td>
             <td>{l.progress.acceptedBase} + Q {l.progress.quarantinedBase}</td>
-            <td>{l.returnInTransitBase??0}</td><td>{l.inTransitBase}</td></tr>)}</tbody></table></div>
+            <td>{l.returnInTransitBase??0}</td><td>{l.inTransitBase}</td></tr>)}</tbody></table></div>}
         {owner&&transferStatus==='REQUESTED'&&<button className="primary" disabled={pending} onClick={()=>
           void action(()=>requestJson(shopId,'/inventory-transfers/'+selectedTransfer+'/approve','POST',{
             expectedRevision:number(detail.transfer.revision),
             lines:detail.lines.map(l=>({lineId:l.id,approvedBase:l.progress.requestedBase}))
           }))}>অনুমোদন দিন</button>}
-        {['APPROVED','DISPATCHED','PARTIALLY_RECEIVED'].includes(transferStatus)&&<form onSubmit={e=>{e.preventDefault();
+        {!detail.originRecoveryOnly&&['APPROVED','DISPATCHED','PARTIALLY_RECEIVED'].includes(transferStatus)&&<form onSubmit={e=>{e.preventDefault();
           const lines=detail.lines.filter(l=>number(dispatchAmount[l.id]??'')>0).map(l=>({
             lineId:l.id,dispatchBase:inputNumber(dispatchAmount[l.id]),
             ...(l.serialOptions?.tracked?{dispatchSerialIds:selectedIds(l,'dispatch')}:{}) ,
@@ -470,7 +471,7 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
           <button className="secondary" disabled={pending||!detail.lines.some(l=>
             number(dispatchAmount[l.id]??'')>0)}>Dispatch</button>
         </form>}
-        {['DISPATCHED','PARTIALLY_RECEIVED'].includes(transferStatus)&&<form onSubmit={e=>{e.preventDefault();
+        {!detail.originRecoveryOnly&&['DISPATCHED','PARTIALLY_RECEIVED'].includes(transferStatus)&&<form onSubmit={e=>{e.preventDefault();
           const lines=detail.lines.map(l=>{
             const amount=receiptAmount[l.id]??{accepted:'0',quarantine:'0',lost:'0',returned:'0'};
             return {lineId:l.id,acceptedBase:inputNumber(amount.accepted),
@@ -546,8 +547,8 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
           onClick={()=>void action(()=>requestJson(shopId,'/inventory-transfers/'+selectedTransfer+'/cancel','POST',{
             expectedRevision:number(detail.transfer.revision),reason:'Owner cancelled before dispatch'
           }))} disabled={pending}>অনুরোধ বাতিল</button>}
-        <details><summary>অপরিবর্তনীয় event history</summary><ol>{detail.events.map(e=>
-          <li key={e.id}>{e.action} · {new Date(e.createdAt).toLocaleString('bn-BD')}</li>)}</ol></details>
+        {!detail.originRecoveryOnly&&<details><summary>অপরিবর্তনীয় event history</summary><ol>{detail.events.map(e=>
+          <li key={e.id}>{e.action} · {new Date(e.createdAt).toLocaleString('bn-BD')}</li>)}</ol></details>}
       </div>}
     </section>
     {owner&&<G16PcsQuarantine key={'quarantine:'+shopId} shopId={shopId} products={products}

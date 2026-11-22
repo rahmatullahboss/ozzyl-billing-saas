@@ -275,7 +275,8 @@ export function registerG16BranchRoutes(app:FastifyInstance):void{
   });
   app.get('/api/shops/:shopId/inventory-transfers/:transferId',async request=>{
     const {shopId:id,transferId:tr}=transferId.parse(request.params),p=await principal(request,id);
-    return scopedTx(id,tx=>g16TransferDetailTx(tx,p,tr));
+    const q=z.strictObject({originRecovery:z.literal('1').optional()}).parse(request.query);
+    return scopedTx(id,tx=>g16TransferDetailTx(tx,p,tr,q.originRecovery==='1'));
   });
   app.get('/api/shops/:shopId/inventory-transfers/:transferId/serial-scan',async request=>{
     const {shopId:id,transferId:tr}=transferId.parse(request.params),p=await principal(request,id);

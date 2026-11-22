@@ -548,10 +548,20 @@ async function sealedTransferOptionsTx(tx:G16Tx,shopId:string,productId:string,s
   return rows.rows.map(row=>({...row,quarantineAllowed:available.rows[0]?.quarantineAllowed===true,lossAllowed:available.rows[0]?.lossAllowed===true,shortageAllowed:available.rows[0]?.shortageAllowed===true&&row.lane==='forward',members:available.rows[0]?.shortageAllowed===true&&row.lane==='forward'?row.members:undefined}));
 }
 type BatchTransferOption={id:string;batchNumber:string;expiresOn:string;pieces:string;recalled:boolean;canAccept:boolean};
-export async function g16TransferDetailTx(tx:G16Tx,principal:G16Principal,id:string){
+export async function g16TransferDetailTx(tx:G16Tx,principal:G16Principal,id:string,originRecovery=false){
   await g16PrincipalTx(tx,principal);
   const info=await transfer(tx,principal.actor.shopId,id,false);
-  await permittedLocations(tx,principal,info.header,'SOURCE','TRANSFER_REQUEST');
+  if(originRecovery){
+    const ready=await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_reverse_origin_custody_ready()') IS NOT NULL AS ready");
+    if(!ready.rows[0]?.ready)g16Fail('G16_ORIGIN_RECOVERY_NOT_ADMITTED');
+    const src=await g16LocationTx(tx,principal,info.header.source_location_id,'TRANSFER_RECEIVE');
+    if(src.kind==='QUARANTINE'||!['DISPATCHED','PARTIALLY_RECEIVED'].includes(info.header.status))
+      g16Fail('G16_NO_OPEN_REVERSE_TRANSIT');
+    const mode=await tx.query<{mode:string}>('SELECT mode FROM g16_shop_authority WHERE shop_id=$1',[principal.actor.shopId]);
+    if(mode.rows[0]?.mode!=='ACTIVE')g16Fail('G16_AUTHORITY_NOT_ACTIVE');
+    info.lines=info.lines.filter(l=>returnPending(l)>0);
+    if(!info.lines.length)g16Fail('G16_NO_OPEN_REVERSE_TRANSIT');
+  }else await permittedLocations(tx,principal,info.header,'SOURCE','TRANSFER_REQUEST');
   const custody=await tx.query<{ready:boolean}>(`SELECT to_regprocedure('public.g16_serial_apply_exact_transfer(uuid,uuid,uuid,text,text)') IS NOT NULL AS ready`);
   const serialOptions=new Map<string,{tracked:boolean;dispatch:TransferOption[];forward:TransferOption[];reverse:TransferOption[]}>();
   if(custody.rows[0]?.ready&&['APPROVED','DISPATCHED','PARTIALLY_RECEIVED'].includes(info.header.status)){
@@ -563,8 +573,9 @@ export async function g16TransferDetailTx(tx:G16Tx,principal:G16Principal,id:str
         WHERE u.shop_id=$1 AND u.product_id=$2 AND u.state='AVAILABLE' AND m.box_id IS NULL AND
           ((u.custody_phase IN('ORIGIN','AT_LOCATION') AND COALESCE(u.custody_location_id,m.location_id)=$3)
           OR (u.custody_phase IN('FORWARD_TRANSIT','REVERSE_TRANSIT') AND u.custody_transfer_line_id=$4))
-        ORDER BY CASE WHEN u.custody_transfer_line_id=$4 THEN 0 ELSE 1 END,u.serial_key LIMIT 1500`,[principal.actor.shopId,line.product_id,info.header.source_location_id,line.id]);
-      const packs=await sealedTransferOptionsTx(tx,principal.actor.shopId,line.product_id,info.header.source_location_id,line.id);
+        AND (NOT $5::boolean OR (u.custody_phase='REVERSE_TRANSIT' AND u.custody_transfer_line_id=$4))
+        ORDER BY CASE WHEN u.custody_transfer_line_id=$4 THEN 0 ELSE 1 END,u.serial_key LIMIT 1500`,[principal.actor.shopId,line.product_id,info.header.source_location_id,line.id,originRecovery]);
+      const packs=await sealedTransferOptionsTx(tx,principal.actor.shopId,line.product_id,info.header.source_location_id,line.id,originRecovery?'reverse':undefined);
       const laneOptions=(lane:'dispatch'|'forward'|'reverse')=>[...opts.rows.filter(x=>x.lane===lane),...packs.filter(x=>x.lane===lane).map(({lane:_,...o})=>o)];
       serialOptions.set(line.id,{tracked:true,dispatch:laneOptions('dispatch'),forward:laneOptions('forward'),reverse:laneOptions('reverse')});
     }
@@ -580,11 +591,21 @@ export async function g16TransferDetailTx(tx:G16Tx,principal:G16Principal,id:str
        FROM g16_pharmacy_lot_location v JOIN pharmacy_batches b ON b.shop_id=v.shop_id AND b.id=v.batch_id AND b.product_id=v.product_id
        WHERE v.shop_id=$1 AND v.product_id=$2 AND v.location_proven AND v.saleable_pieces>0 AND v.quarantined_pieces=0
        AND ((v.transit_line_id=$4 AND v.transit_phase IN('FORWARD','REVERSE')) OR (v.transit_line_id IS NULL AND v.source_location_id=$3 AND NOT b.recalled AND b.expires_on>(transaction_timestamp() AT TIME ZONE 'Asia/Dhaka')::date))
-       ORDER BY b.expires_on,b.id LIMIT 501`,[principal.actor.shopId,line.product_id,info.header.source_location_id,line.id]);
+       AND (NOT $5::boolean OR (v.transit_phase='REVERSE' AND v.transit_line_id=$4))
+        ORDER BY b.expires_on,b.id LIMIT 501`,[principal.actor.shopId,line.product_id,info.header.source_location_id,line.id,originRecovery]);
       const options=(lane:'dispatch'|'forward'|'reverse')=>lots.rows.slice(0,500).filter(x=>x.lane===lane).map(({lane:_,...lot})=>lot);
       batchOptions.set(line.id,{tracked:true,dispatch:options('dispatch'),forward:options('forward'),reverse:options('reverse'),quarantineReady:pharmacyReady.rows[0]?.quarantine_ready===true&&principal.actor.role==='OWNER',lossReady:pharmacyReady.rows[0]?.loss_ready===true&&principal.actor.role==='OWNER',truncated:lots.rows.length>500});
     }
   }
+  if(originRecovery)return {
+    originRecoveryOnly:true,
+    transfer:{id:info.header.id,status:info.header.status,revision:info.header.revision},
+    lines:info.lines.map(l=>({id:l.id,productId:l.product_id,unitCode:l.unit_code_snapshot,
+      ...(serialOptions.has(l.id)?{serialOptions:serialOptions.get(l.id)}:{}),
+      ...(batchOptions.has(l.id)?{batchOptions:batchOptions.get(l.id)}:{}),
+      progress:{requestedBase:0,approvedBase:0,dispatchedBase:0,acceptedBase:0,quarantinedBase:0,lostBase:0,returnedBase:0,returnReceivedBase:0},
+      forwardInTransitBase:0,returnInTransitBase:returnPending(l),inTransitBase:returnPending(l)})),events:[]
+  };
   const events=await tx.query(`SELECT id,action,actor_user_id AS "actorUserId",
     created_at AS "createdAt",event_detail AS "detail"
     FROM branch_transfer_events WHERE shop_id=$1 AND transfer_id=$2
@@ -603,7 +624,14 @@ export async function g16TransferDetailTx(tx:G16Tx,principal:G16Principal,id:str
 export async function g16TransferSerialScanTx(tx:G16Tx,principal:G16Principal,id:string,body:{lineId:string;lane:'dispatch'|'forward'|'reverse';expectedRevision:number;serialNumber:string}){
   await g16PrincipalTx(tx,principal);
   const info=await transfer(tx,principal.actor.shopId,id,false);
-  await permittedLocations(tx,principal,info.header,body.lane==='forward'?'DESTINATION':'SOURCE',body.lane==='forward'?'TRANSFER_RECEIVE':body.lane==='dispatch'?'TRANSFER_DISPATCH':'TRANSFER_REQUEST');
+  const reverseReady=body.lane==='reverse'&&(await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_reverse_origin_custody_ready()') IS NOT NULL AS ready")).rows[0]?.ready;
+  if(reverseReady){
+    const src=await g16LocationTx(tx,principal,info.header.source_location_id,'TRANSFER_RECEIVE');
+    if(src.kind==='QUARANTINE'||!info.lines.some(l=>l.id===body.lineId&&returnPending(l)>0))
+      g16Fail('G16_NO_OPEN_REVERSE_TRANSIT');
+    const mode=await tx.query<{mode:string}>('SELECT mode FROM g16_shop_authority WHERE shop_id=$1',[principal.actor.shopId]);
+    if(mode.rows[0]?.mode!=='ACTIVE')g16Fail('G16_AUTHORITY_NOT_ACTIVE');
+  }else await permittedLocations(tx,principal,info.header,body.lane==='forward'?'DESTINATION':'SOURCE',body.lane==='forward'?'TRANSFER_RECEIVE':body.lane==='dispatch'?'TRANSFER_DISPATCH':'TRANSFER_REQUEST');
   verifyRevision(info.header,body.expectedRevision);
   const ready=await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_serial_apply_exact_transfer(uuid,uuid,uuid,text,text)') IS NOT NULL AS ready");
   if(!ready.rows[0]?.ready||!['APPROVED','DISPATCHED','PARTIALLY_RECEIVED'].includes(info.header.status))g16Fail('G16_SERIAL_TRANSFER_SCAN_UNAVAILABLE');
@@ -643,7 +671,24 @@ export async function g16TransfersTx(tx:G16Tx,principal:G16Principal){
          WHERE m.shop_id=t.shop_id AND m.branch_id=dst.branch_id AND m.user_id=$2 AND m.active)))
     GROUP BY t.shop_id,t.id,src.code,dst.code ORDER BY t.requested_at DESC LIMIT 100`,
     [principal.actor.shopId,principal.actor.id,principal.actor.role]);
-  return {transfers:r.rows};
+  const recoveries=await tx.query(`SELECT t.id,t.status,t.revision::text AS revision,t.requested_at AS "requestedAt",
+      src.code AS "sourceCode",NULL::text AS "destinationCode",
+      SUM(l.returned_base-l.return_received_base)::text AS "inTransitBase",true AS "originRecoveryOnly"
+    FROM branch_transfers t
+    JOIN inventory_locations src ON src.shop_id=t.shop_id AND src.id=t.source_location_id
+    JOIN inventory_locations dst ON dst.shop_id=t.shop_id AND dst.id=t.destination_location_id
+    JOIN branch_transfer_lines l ON l.shop_id=t.shop_id AND l.transfer_id=t.id
+    JOIN g16_shop_authority a ON a.shop_id=t.shop_id AND a.mode='ACTIVE'
+    WHERE t.shop_id=$1 AND $3='CASHIER' AND to_regprocedure('public.g16_reverse_origin_custody_ready()') IS NOT NULL
+      AND t.status IN('DISPATCHED','PARTIALLY_RECEIVED')
+      AND src.active AND src.kind<>'QUARANTINE' AND l.returned_base>l.return_received_base
+      AND EXISTS(SELECT 1 FROM branch_memberships m JOIN branches b ON b.shop_id=m.shop_id AND b.id=m.branch_id AND b.active
+        WHERE m.shop_id=t.shop_id AND m.branch_id=src.branch_id AND m.user_id=$2 AND m.active)
+      AND NOT (dst.active AND EXISTS(SELECT 1 FROM branch_memberships m JOIN branches b ON b.shop_id=m.shop_id AND b.id=m.branch_id AND b.active
+        WHERE m.shop_id=t.shop_id AND m.branch_id=dst.branch_id AND m.user_id=$2 AND m.active))
+    GROUP BY t.shop_id,t.id,src.code ORDER BY t.requested_at DESC LIMIT 100`,
+    [principal.actor.shopId,principal.actor.id,principal.actor.role]);
+  return {transfers:r.rows,originRecoveries:recoveries.rows};
 }
 
 /** Ordinary PCS quarantine only; no global stock or money posting. */

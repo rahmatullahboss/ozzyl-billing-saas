@@ -289,7 +289,26 @@ try{
    const sentBack=await post(back.path+'/dispatch',{expectedRevision:2,lines:[{lineId:back.line,dispatchBase:4,dispatchSerialIds:ids}]});assert.equal(sentBack.statusCode,200,sentBack.body);
    const reversed=await post(back.path+'/receipts',{expectedRevision:3,inspectionEvidence:'Whole carton return to dispatch source',lines:[{lineId:back.line,acceptedBase:0,returnedBase:4,returnedSerialIds:ids,quarantinedBase:0,lostBase:0}]});assert.equal(reversed.statusCode,200,reversed.body);
    assert.deepEqual((await packRead(destination)).availableUnitIds,[]);
-   const returned=await post(back.path+'/return-receipts',{expectedRevision:4,inspectionEvidence:'Intact reverse return physically received',lines:[{lineId:back.line,receivedBackBase:4,receivedBackSerialIds:ids}]});assert.equal(returned.statusCode,200,returned.body);
+   const returnBody={expectedRevision:4,inspectionEvidence:'Intact reverse return physically received',lines:[{lineId:back.line,receivedBackBase:4,receivedBackSerialIds:ids}]};
+   const recovery=process.env.AGENT_D_ORIGIN_RECOVERY_QA==='YES';
+   let returned:Awaited<ReturnType<typeof post>>;
+   if(recovery){
+     await scope(admin,tx=>tx.query("UPDATE branch_memberships SET active=false WHERE shop_id=$1 AND branch_id=$2 AND user_id=$3",[shop,branch,cashier]));
+     const getAsCashier=(p:string)=>fastify!.inject({method:'GET',url:'/api/shops/'+shop+p,headers:{cookie:'ozzyl_session='+cashierToken,'x-ozzyl-client':'1'}});
+     assert.equal((await getAsCashier(back.path)).statusCode,403);
+     const only=await getAsCashier(back.path+'?originRecovery=1');assert.equal(only.statusCode,200,only.body);
+     const opts=only.json().lines[0].serialOptions;
+     assert.deepEqual(opts.dispatch,[]);assert.deepEqual(opts.forward,[]);assert.equal(opts.reverse.length,1);
+     assert.equal(opts.reverse[0].id,carton);assert.deepEqual(opts.reverse[0].memberIds.slice().sort(),ids.slice().sort());
+     const scan=await getAsCashier(back.path+'/serial-scan?'+new URLSearchParams({lineId:back.line,lane:'reverse',expectedRevision:'4',serialNumber:carton}));
+     assert.equal(scan.statusCode,200,scan.body);assert.equal(scan.json().units[0].id,carton);
+     const receiveAsCashier=(body:object,idem=key())=>fastify!.inject({method:'POST',url:'/api/shops/'+shop+back.path+'/return-receipts',headers:{cookie:'ozzyl_session='+cashierToken,'x-ozzyl-client':'1','idempotency-key':idem},payload:body});
+     const split=await receiveAsCashier({...returnBody,lines:[{...returnBody.lines[0],receivedBackBase:2,receivedBackSerialIds:ids.slice(0,2)}]});assert.equal(split.statusCode,409,split.body);
+     const idem=key();returned=await receiveAsCashier(returnBody,idem);assert.equal(returned.statusCode,200,returned.body);
+     assert.equal((await receiveAsCashier(returnBody,idem)).json().replayed,true);
+     await scope(admin,tx=>tx.query("UPDATE branch_memberships SET active=true WHERE shop_id=$1 AND branch_id=$2 AND user_id=$3",[shop,branch,cashier]));
+   }else returned=await post(back.path+'/return-receipts',returnBody);
+   assert.equal(returned.statusCode,200,returned.body);
    assert.deepEqual(await balances(),{global:13,src:9,dst:4,transit:0});
    assert.deepEqual((await packRead(destination)).availableUnitIds.slice().sort(),ids.slice().sort());
    const final=await start(destination,location);
