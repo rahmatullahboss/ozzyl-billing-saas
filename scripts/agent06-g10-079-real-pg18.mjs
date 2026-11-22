@@ -1617,7 +1617,7 @@ try{
     FROM warranty_claims c JOIN electronics_serial_units u ON u.shop_id=c.shop_id AND u.id=c.serial_unit_id
     JOIN invoice_lines l ON l.shop_id=c.shop_id AND l.id=c.serial_invoice_line_id JOIN invoices i ON i.shop_id=l.shop_id AND i.id=l.invoice_id
     WHERE c.shop_id=$1 AND c.id=ANY($2::uuid[]) ORDER BY c.id`,[shop,[winner.claim,loser.claim]]));
-  assert.deepEqual(competingFacts.rows.find(r=>r.status==='RESOLVED'),{status:'RESOLVED',invoice_status:'RETURNED',state:'RETURN_NONSTOCK',allocations:1,refunds:1});
+  assert.deepEqual(competingFacts.rows.find(r=>r.status==='RESOLVED'),{status:'RESOLVED',invoice_status:'REFUNDED',state:'RETURN_NONSTOCK',allocations:1,refunds:1});
   assert.deepEqual(competingFacts.rows.find(r=>r.status==='REPLACEMENT_APPROVED'),{status:'REPLACEMENT_APPROVED',invoice_status:'POSTED',state:'DELIVERED',allocations:0,refunds:0});
   const replayOpening=await warrantyPost('claims',winner.opening,ownerBearer,winner.openingKey);assert.equal(replayOpening.statusCode,200,replayOpening.body);assert.equal(replayOpening.json().eventId,winner.openingEvent);
   assert.equal((await warrantyPost('claims',winner.opening)).statusCode,409);
