@@ -38,6 +38,11 @@ try{
    const ready=await admin.query("SELECT to_regprocedure('public.pharmacy_g16_dispose_lot(uuid,uuid,uuid,bigint,bigint,text,text,uuid,text)') IS NOT NULL AS ready");
    if(!ready.rows[0].ready)await admin.query(await readFile(new URL('../sql/candidates/agent_c_g16_pharmacy_located_disposal_wac_UNNUMBERED.sql',import.meta.url),'utf8'));
  }
+ if(process.env.AGENT_C_PHARMACY_SUPPLIER_RETURN_QA==='YES'){
+   assert.equal(process.env.AGENT_C_PHARMACY_DISPOSAL_QA,'YES');
+   if(!(await admin.query("SELECT to_regprocedure('public.g16_pharmacy_supplier_return_complete()') IS NOT NULL AS ready")).rows[0].ready)
+     await admin.query(await readFile(new URL('../sql/candidates/agent_c_g16_pharmacy_supplier_return_salvage_wac_UNNUMBERED.sql',import.meta.url),'utf8'));
+ }
  await scope(admin,async tx=>{
    for(const id of [owner,cashier])await tx.query("INSERT INTO users(id,email,display_name,password_hash,email_verified_at) VALUES($1,$2,'QA','synthetic',now())",[id,id+'@example.invalid']);
    await tx.query("INSERT INTO shops(id,slug,name,owner_user_id,active_until) VALUES($1,$2,'Pharmacy QA',$3,now()+interval '30 days')",[shop,'pharmqa-'+shop.slice(0,12),owner]);
@@ -80,6 +85,7 @@ try{
   }
   const qualified={...request,lines:request.lines.map(x=>({...x,pharmacyBatch:{...x.pharmacyBatch,...(manufacturerReady?{manufacturer:'Synthetic Manufacturer '+batch}:{})}}))};
   const r=await send('POST','/purchases/'+order+'/receipts',qualified);assert.equal(r.statusCode,201,r.body);
+   return {order,payableId:r.json().payableId};
  };
  await grn(locB,'B-EARLIEST',100,6);await grn(locA,'A-EARLY',200,3);await grn(locA,'A-LATE',300,5);
  const read=await send('GET','/pharmacy/batches?productId='+product);assert.equal(read.statusCode,200,read.body);assert.equal(read.json().locationScoped,true);
@@ -314,6 +320,36 @@ try{
       assert.equal(report.statusCode,200,report.body);assert.deepEqual(report.json().financePeriod.transitLoss.branch,{total:'1',known:'1',unknown:'0',verifiedWriteOffMinor:String(expected),exactWriteOffMinor:String(expected)});
       assert.equal((await send('POST',path+'/receipts',body)).statusCode,409);
       pass('exact original pharmacy whole-lot transit loss linked to one canonical WAC write-off and destination report, rollback and concurrency');
+      if(process.env.AGENT_C_PHARMACY_SUPPLIER_RETURN_QA==='YES'){
+        const next=await grn(locA,'A-SUPPLIER-RETURN',600,5);
+        const payables=await send('GET','/purchases/'+next.order+'/payables');assert.equal(payables.statusCode,200,payables.body);
+        const line=payables.json().payables.find((x:any)=>x.payableId===next.payableId).lines[0].receiptLineId;
+        const before=await value(),path='/purchase-payables/'+next.payableId+'/returns';
+        const req={purchaseReceiptLineId:line,returnBaseUnits:'2',reason:'Synthetic original medicine supplier return'};
+        const bad=await send('POST',path,{...req,returnBaseUnits:'6'});assert.ok(bad.statusCode>=400&&bad.statusCode<500,bad.body);
+        assert.deepEqual(await value(),before);
+        const denied=await send('POST',path,req,key(),cashierToken);assert.equal(denied.statusCode,403,denied.body);
+        const pay=await send('POST','/purchase-payables/'+next.payableId+'/payments',{amountMinor:400,method:'MANUAL_BANK',reference:'Synthetic partial supplier payment'});
+        assert.equal(pay.statusCode,201,pay.body);
+        await scope(admin,tx=>tx.query("UPDATE pharmacy_operator_approvals SET active=false WHERE shop_id=$1 AND user_id=$2",[shop,owner]));
+        const revoked=await send('POST',path,req);assert.equal(revoked.statusCode,403,revoked.body);assert.deepEqual(await value(),before);
+        const noCredit=await scope(appDb,tx=>tx.query("SELECT count(*)::int n FROM purchase_supplier_returns WHERE shop_id=$1 AND payable_id=$2",[shop,next.payableId]));assert.equal(noCredit.rows[0].n,0);
+        await scope(admin,tx=>tx.query("UPDATE pharmacy_operator_approvals SET active=true WHERE shop_id=$1 AND user_id=$2",[shop,owner]));
+        const idem=key(),pair=await Promise.all([send('POST',path,req,idem),send('POST',path,req,idem)]);
+        assert.ok(pair.every(x=>x.statusCode>=200&&x.statusCode<300),pair.map(x=>x.body).join(' '));
+        assert.equal(pair[0].json().apOffsetMinor,'100');assert.equal(pair[0].json().refundReceivableMinor,'100');
+        assert.equal(pair[0].json().returnId,pair[1].json().returnId);assert.equal(pair[0].json().receivedMoney,false);assert.equal(pair[0].json().bankRefundRecorded,false);
+        const qty=BigInt(before.physical),expected=(2n*BigInt(before.asset)*2n+qty)/(2n*qty);
+        assert.deepEqual(await value(),{physical:String(qty-2n),asset:String(BigInt(before.asset)-expected),unknown:'0'});
+        const proof=await scope(appDb,tx=>tx.query("SELECT r.returned_pieces::text,r.from_saleable::text,r.from_quarantine::text,r.credit_minor::text,c.cost_minor::text FROM pharmacy_supplier_lot_return_evidence r JOIN cogs_stock_events c ON c.shop_id=r.shop_id AND c.stock_movement_id=r.stock_movement_id WHERE r.shop_id=$1 AND r.purchase_receipt_line_id=$2",[shop,line]));
+        assert.deepEqual(proof.rows,[{returned_pieces:'2',from_saleable:'2',from_quarantine:'0',credit_minor:'200',cost_minor:String(expected)}]);
+        const lotRead=await send('GET','/pharmacy/batches?productId='+product);const batch=lotRead.json().batches.find((x:any)=>x.batch_number==='A-SUPPLIER-RETURN');
+        assert.deepEqual([batch.saleable_pieces,batch.location_proven],['3',true]);
+        const fin=await send('GET','/reports/branch-summary?branchId='+branchA+'&from='+day+'&to='+day);assert.equal(fin.statusCode,200,fin.body);
+        assert.equal(fin.json().financePeriod.supplierReturnCost.shop.exactVarianceMinor,String(200n-expected));
+        const history=await send('GET','/pharmacy/supplier-lot-returns');assert.equal(history.statusCode,200,history.body);assert.equal(history.json().returns.length,1);
+        pass('original pharmacy supplier return, original batch, AP offset and receivable, canonical WAC, replay and report parity');
+      }
     }
   }
  }
