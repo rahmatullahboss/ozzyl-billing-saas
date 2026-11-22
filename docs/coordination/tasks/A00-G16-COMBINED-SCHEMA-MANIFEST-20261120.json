@@ -478,6 +478,12 @@
       "path": "sql/candidates/agent_a_sealed_pack_shortage_UNNUMBERED.sql",
       "sha256": "d8411ae4e7dcea146ad68fbfef6554a2c6430700cf2700b945b849bbf0509157",
       "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 79,
+      "path": "sql/candidates/agent_a_damaged_supplier_return_UNNUMBERED.sql",
+      "sha256": "ac35ef0c11e4701f2b4e7de7e734c6613b20acadf41be75d717de7e01b7c0279",
+      "admission": "NOT_ADMITTED"
     }
   ]
 }

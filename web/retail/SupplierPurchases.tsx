@@ -25,7 +25,7 @@ type OrderDetails=Order&{note:string|null;receiving?:ReceivingAuthority;lines:Ar
   packageLabel:string;packQuantity:string;baseUnitsPerPack:string;
   orderedBaseUnits:string;receivedBaseUnits:string;lineTotalMinor:string
 }>};
-type PayableLine={payableId:string;receiptLineId:string;productName:string;saleUnitCode:UnitCode;productId?:string;serialTracked?:boolean;
+type PayableLine={payableId:string;receiptLineId:string;productName:string;saleUnitCode:UnitCode;productId?:string;serialTracked?:boolean;damagedReturnLocations?:{id:string;name:string}[];
   receivedBaseUnits:string;receivedCostMinor:string;returnedBaseUnits:string};
 type SupplierReturnEvidence={returnId:string;allocationId:string;creditMinor:string;
   apOffsetMinor:string;refundReceivableMinor:string;receivableId:string|null;
@@ -110,6 +110,7 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
   const [serialText,setSerialText]=useState<Record<string,string>>({});
   const [supplierReturnSerials,setSupplierReturnSerials]=useState<Record<string,string>>({});
   const [supplierReturnPacks,setSupplierReturnPacks]=useState<Record<string,string>>({});
+  const [supplierDamageLocation,setSupplierDamageLocation]=useState<Record<string,string>>({}),[supplierDamageEvidence,setSupplierDamageEvidence]=useState<Record<string,string>>({});
   const [packDrafts,setPackDrafts]=useState<Record<string,SerialPackReceiptDraft>>({});
   const [destination,setDestination]=useState('');
   const [serialCapability,setSerialCapability]=useState(false);
@@ -312,9 +313,11 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
         const packs=line.serialTracked?(supplierReturnPacks[line.receiptLineId]??'').split(/[\r\n,]+/).map(x=>x.trim().toLowerCase()).filter(Boolean):[];
         if(packs.length&&(packs.length>500||new Set(packs).size!==packs.length||packs.some(x=>!(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/).test(x))))throw Error('Invalid or duplicate physical pack ID');
         if(line.serialTracked&&((packs.length?serials.length>=baseUnits:serials.length!==baseUnits)||new Set(serials).size!==serials.length||serials.length>500))throw Error('প্রতিটি খোলা পণ্যের সঠিক সিরিয়াল / IMEI দিন');
+        const damagedLocation=supplierDamageLocation[line.receiptLineId]??'',damageEvidence=supplierDamageEvidence[line.receiptLineId]?.trim()??'';
+        if(damagedLocation&&(!line.damagedReturnLocations?.some(l=>l.id===damagedLocation)||damageEvidence.length<12))throw Error('Quarantine location and physical damage evidence required');
         pending={key:crypto.randomUUID(),payableId:payable.payableId,
           body:{purchaseReceiptLineId:line.receiptLineId,returnBaseUnits:String(baseUnits),
-            reason,reference:returnReference[line.receiptLineId]?.trim()||null,...(line.serialTracked?{serialNumbers:serials}:{}),...(packs.length?{physicalPackIds:packs}:{})}};
+            reason,reference:returnReference[line.receiptLineId]?.trim()||null,...(line.serialTracked?{serialNumbers:serials}:{}),...(packs.length?{physicalPackIds:packs}:{}),...(damagedLocation?{damagedQuarantineLocationId:damagedLocation,damageInspectionEvidence:damageEvidence}:{})}};
         returnRetry.current=pending;
       }
       if(pending.payableId!==payable.payableId||pending.body.purchaseReceiptLineId!==line.receiptLineId)
@@ -327,6 +330,7 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
         setReturnQuantity(previous=>({...previous,[line.receiptLineId]:''}));
         setSupplierReturnSerials(previous=>({...previous,[line.receiptLineId]:''}));
         setSupplierReturnPacks(previous=>({...previous,[line.receiptLineId]:''}));
+        setSupplierDamageLocation(previous=>({...previous,[line.receiptLineId]:''}));setSupplierDamageEvidence(previous=>({...previous,[line.receiptLineId]:''}));
         setReturnReason(previous=>({...previous,[line.receiptLineId]:''}));
         setReturnReference(previous=>({...previous,[line.receiptLineId]:''}));
         if(details)await openOrder(details.id);
@@ -641,7 +645,11 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
                         value={returnQuantity[line.receiptLineId]||''}
                         onChange={e=>setReturnQuantity(previous=>({...previous,[line.receiptLineId]:e.target.value}))}/>
                     </label>
-                    {line.serialTracked&&import.meta.env.VITE_G16_BRANCH_UI_ENABLED==='true'&&<label>{language==='bn'?'অক্ষত Box / Carton-এর আসল ID স্ক্যান করুন (এক লাইনে একটি)':'Scan intact original Box / Carton IDs (one per line)'}<textarea aria-label={'Supplier return packs '+line.receiptLineId} disabled={busy||!active||!!returnRetry.current} value={supplierReturnPacks[line.receiptLineId]??''} onChange={e=>setSupplierReturnPacks(previous=>({...previous,[line.receiptLineId]:e.target.value}))}/></label>}
+                    {line.serialTracked&&!!line.damagedReturnLocations?.length&&import.meta.env.VITE_G16_BRANCH_UI_ENABLED==='true'&&<>
+                      <label>{language==='bn'?'ক্ষতিগ্রস্ত পণ্যের বর্তমান উৎস':'Damaged goods source'}<select aria-label={'Damaged supplier return location '+line.receiptLineId} disabled={busy||!active||!!returnRetry.current} value={supplierDamageLocation[line.receiptLineId]??''} onChange={e=>setSupplierDamageLocation(s=>({...s,[line.receiptLineId]:e.target.value}))}><option value="">{language==='bn'?'মূল GRN লোকেশন (সাধারণ রিটার্ন)':'Original GRN location (normal return)'}</option>{line.damagedReturnLocations.map(loc=><option key={loc.id} value={loc.id}>{loc.name}</option>)}</select></label>
+                      {supplierDamageLocation[line.receiptLineId]&&<label>{language==='bn'?'ক্ষতি ও সাপ্লায়ারকে হস্তান্তরের প্রমাণ':'Physical damage and supplier handover evidence'}<textarea required minLength={12} maxLength={400} aria-label={'Damage inspection evidence '+line.receiptLineId} disabled={busy||!active||!!returnRetry.current} value={supplierDamageEvidence[line.receiptLineId]??''} onChange={e=>setSupplierDamageEvidence(s=>({...s,[line.receiptLineId]:e.target.value}))}/></label>}
+                    </>}
+                    {line.serialTracked&&import.meta.env.VITE_G16_BRANCH_UI_ENABLED==='true'&&<label>{supplierDamageLocation[line.receiptLineId]?(language==='bn'?'সম্পূর্ণ ক্ষতিগ্রস্ত সিল করা প্যাকের ID স্ক্যান করুন':'Scan complete damaged sealed pack IDs'):(language==='bn'?'অক্ষত Box / Carton-এর আসল ID স্ক্যান করুন (এক লাইনে একটি)':'Scan intact original Box / Carton IDs (one per line)')}<textarea aria-label={'Supplier return packs '+line.receiptLineId} disabled={busy||!active||!!returnRetry.current} value={supplierReturnPacks[line.receiptLineId]??''} onChange={e=>setSupplierReturnPacks(previous=>({...previous,[line.receiptLineId]:e.target.value}))}/></label>}
                     {line.serialTracked&&<label>Exact loose serial / IMEI (এক লাইনে একটি)<textarea aria-label={'Supplier return serials '+line.receiptLineId} required={!supplierReturnPacks[line.receiptLineId]?.trim()} disabled={busy||!active||!!returnRetry.current}
                       value={supplierReturnSerials[line.receiptLineId]??''} onChange={e=>setSupplierReturnSerials(previous=>({...previous,[line.receiptLineId]:e.target.value}))}/></label>}
                     <label>{t('purchase.returnReason')}
