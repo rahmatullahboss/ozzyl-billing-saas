@@ -496,6 +496,12 @@
       "path": "sql/candidates/agent_d_g16_cross_branch_partial_return_UNNUMBERED.sql",
       "sha256": "551b31f7cae2a7b2ef5271967a0842280316901025d533ae26cbbfbe73c7ad6c",
       "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 82,
+      "path": "sql/candidates/agent_a_damaged_supplier_return_UNNUMBERED.sql",
+      "sha256": "ac35ef0c11e4701f2b4e7de7e734c6613b20acadf41be75d717de7e01b7c0279",
+      "admission": "NOT_ADMITTED"
     }
   ]
 }
