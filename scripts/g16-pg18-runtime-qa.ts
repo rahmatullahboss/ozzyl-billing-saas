@@ -363,9 +363,9 @@ try{
     assert.equal(Number(onHand.rows[0].stock_on_hand),100);
   });
   const receiptReplayKey=testKey();
-  const receiptReplayBody={expectedRevision:revision,quarantineLocationId:quarantine,
-    inspectionEvidence:'Synthetic 55 physical units inspected',
-    lines:[{lineId,acceptedBase:40,quarantinedBase:10,lostBase:0,returnedBase:5}]};
+  const receiptReplayBody={expectedRevision:revision,
+    lines:[{lineId,acceptedBase:40,quarantinedBase:10,lostBase:0,returnedBase:5}],
+    quarantineLocationId:quarantine,inspectionEvidence:'Synthetic 55 physical units inspected'};
   await pass('partial receipt, quarantine and return-to-origin',async()=>{
     const r=await scopedG16Tx(shopId,tx=>transfers.g16ReceiveTransferTx(
       tx,cashier,receiptReplayKey,transferId,receiptReplayBody));
@@ -385,15 +385,20 @@ try{
     assert.equal(Number(sourceBalance.rows[0].physical_base),20,
       'destination cannot credit origin before physical receipt');
   });
+  const reverseReplayKey=testKey();
+  const reverseReplayBody={expectedRevision:revision,
+    inspectionEvidence:'Three of five return units physically counted',
+    lines:[{lineId,receivedBackBase:3}]};
   await pass('origin return requires independent physical receipt and supports partial',async()=>{
     await assert.rejects(scopedG16Tx(shopId,tx=>transfers.g16ReceiveReturnAtOriginTx(
       tx,cashier,testKey(),transferId,{expectedRevision:revision,
         inspectionEvidence:'Origin physical inspection documented',
         lines:[{lineId,receivedBackBase:6}]})),hasCode('G16_OVER_RETURN_RECEIPT'));
     const restored=await scopedG16Tx(shopId,tx=>transfers.g16ReceiveReturnAtOriginTx(
-      tx,cashier,testKey(),transferId,{expectedRevision:revision,
-        inspectionEvidence:'Three of five return units physically counted',
-        lines:[{lineId,receivedBackBase:3}]}));
+      tx,cashier,reverseReplayKey,transferId,reverseReplayBody));
+    const retry=await scopedG16Tx(shopId,tx=>transfers.g16ReceiveReturnAtOriginTx(
+      tx,cashier,reverseReplayKey,transferId,reverseReplayBody));
+    assert.deepEqual(retry,{...restored,replayed:true});
     revision=restored.revision;
     const d=await scopedApp(shopId,tx=>transfers.g16TransferDetailTx(tx,cashier,transferId));
     assert.equal(d.lines[0].forwardInTransitBase,25);
@@ -1037,11 +1042,13 @@ try{
         amount_minor,method,reason,refund_branch_id)
         VALUES($1,$2,$3,$4,500,'CASH','Verified synthetic physical refund',$5)
         RETURNING id`,[shopId,invoiceId,ownerId,cashierId,sourceBranch]);
-      const shift=await tx.query<{id:string}>(`INSERT INTO cash_shifts(
-        shop_id,cashier_user_id,opened_by,opening_float_minor,branch_id)
-        VALUES($1,$2,$2,700,$3) RETURNING id`,[shopId,ownerId,destBranch]);
-      return {invoiceId,refundId:refund.rows[0].id,shiftId:shift.rows[0].id};
+      return {invoiceId,refundId:refund.rows[0].id};
     });
+    // Open through the original authenticated writer; ACTIVE direct DML is forbidden.
+    const shift=await scopedApp(shopId,tx=>tx.query<{id:string}>(
+      'SELECT id FROM public.g16_open_original_cash_shift($1,$2,$3,$4,$5,700,NULL)',
+      [shopId,ownerId,owner.sessionHash,owner.actor.role,destBranch]));
+    const sourceWithShift={...sourceEvent,shiftId:shift.rows[0].id};
     const {g16FinanceSummaryTx}=await import('../src/branch/g16-finance-report.js');
     const beforeRefund=await scopedApp(shopId,tx=>g16FinanceSummaryTx(tx,owner,sourceBranch));
     const beforeDrawer=await scopedApp(shopId,tx=>g16FinanceSummaryTx(tx,owner,destBranch));
@@ -1057,7 +1064,7 @@ try{
         const posted=await c.query<{payout_id:string}>(`
           SELECT payout_id FROM confirm_physical_cash_refund(
             $1,$2,$3,$4,$5::bigint,$6,$7)`,
-          [shopId,sourceEvent.refundId,sourceEvent.shiftId,ownerId,500,
+          [shopId,sourceEvent.refundId,sourceWithShift.shiftId,ownerId,500,
             'Physically returned from authorized branch drawer',null]);
         await c.query('COMMIT');
         return posted.rows[0].payout_id;
@@ -1067,7 +1074,7 @@ try{
     try{
       await assert.rejects(scopedApp(shopId,tx=>tx.query(`
         SELECT confirm_physical_cash_refund($1,$2,$3,$4,$5::bigint,$6,$7)`,
-        [shopId,sourceEvent.refundId,sourceEvent.shiftId,ownerId,500,
+        [shopId,sourceEvent.refundId,sourceWithShift.shiftId,ownerId,500,
           'Unauthorized generic app payout',null])),
         (e:unknown)=>(e as {code?:string}).code==='42501');
       const payoutId=await doPayout();
@@ -1086,7 +1093,7 @@ try{
         JOIN cash_shifts s ON s.shop_id=p.shop_id AND s.id=p.shift_id
         JOIN cash_drawer_events d ON d.shop_id=p.shop_id AND d.id=p.id
         WHERE r.shop_id=$1 AND r.id=$2 AND s.id=$3 AND i.id=$4`,
-        [shopId,sourceEvent.refundId,sourceEvent.shiftId,sourceEvent.invoiceId,payoutId]));
+        [shopId,sourceEvent.refundId,sourceWithShift.shiftId,sourceEvent.invoiceId,payoutId]));
       assert.deepEqual(original.rows[0],{
         issue_branch_id:sourceBranch,refund_branch_id:sourceBranch,
         shift_branch:destBranch,drawer_branch:destBranch,amount:'500',
@@ -1237,6 +1244,23 @@ try{
       assert.equal((await read('/api/shops/'+shopB+'/branches',ownerToken)).status,403);
       const denied=await read('/api/shops/'+shopId+'/branches/'+destBranch+'/access',cashierToken);
       assert.equal(denied.status,403,'revoked cashier grant must block branch');
+      const replayPost=(suffix:string,key:string,body:object)=>fetch(root+'/api/shops/'+shopId+'/inventory-transfers/'+transferId+'/'+suffix,{
+        method:'POST',headers:{cookie:'ozzyl_session='+cashierToken,'x-ozzyl-client':'1',
+          'idempotency-key':key,'content-type':'application/json'},body:JSON.stringify(body)});
+      const beforeReplay=await admin.query('SELECT COUNT(*)::int AS n FROM location_stock_events WHERE shop_id=$1',[shopId]);
+      const deniedDispatch=await replayPost('dispatch',dispatchReplayKey,dispatchReplayBody);
+      assert.equal(deniedDispatch.status,403,await deniedDispatch.text());
+      const deniedReceipt=await replayPost('receipts',receiptReplayKey,receiptReplayBody);
+      assert.equal(deniedReceipt.status,403,await deniedReceipt.text());
+      const originReplay=await replayPost('return-receipts',reverseReplayKey,reverseReplayBody);
+      assert.equal(originReplay.status,200,await originReplay.clone().text());
+      assert.equal((await originReplay.json() as {replayed:boolean}).replayed,true);
+      await scopedG16Tx(shopId,tx=>authority.g16GrantTx(tx,owner,testKey(),
+        {branchId:sourceBranch,userId:cashierId,active:false,expectedRevision:1}));
+      const deniedOrigin=await replayPost('return-receipts',reverseReplayKey,reverseReplayBody);
+      assert.equal(deniedOrigin.status,403,await deniedOrigin.text());
+      const afterReplay=await admin.query('SELECT COUNT(*)::int AS n FROM location_stock_events WHERE shop_id=$1',[shopId]);
+      assert.equal(afterReplay.rows[0].n,beforeReplay.rows[0].n);
       const posted=await fetch(root+'/api/shops/'+shopId+'/inventory-transfers',{
         method:'POST',headers:{cookie:'ozzyl_session='+ownerToken,
           'x-ozzyl-client':'1','idempotency-key':testKey(),

@@ -148,14 +148,22 @@ export async function registerPharmacyBatchRoutes(app:FastifyInstance){
       const locationSchema=(await tx.query<{ready:boolean}>("SELECT to_regclass('public.g16_pharmacy_lot_location') IS NOT NULL AS ready")).rows[0]?.ready===true;
       const mode=locationSchema?(await tx.query<{mode:string}>("SELECT mode FROM g16_shop_authority WHERE shop_id=$1",[shopId])).rows[0]?.mode:null;
       const locationScoped=mode==='ACTIVE';
+      const transferSchema=locationScoped&&(await tx.query<{ready:boolean}>("SELECT to_regclass('public.g16_pharmacy_transfer_lot_receipts') IS NOT NULL AS ready")).rows[0]?.ready===true;
       const locations=locationScoped&&batches.rows.length?(await tx.query(
         `SELECT batch_id,source_location_id,location_name,location_proven
+           ,${transferSchema?'transit_phase,transit_line_id,original_grn_location_id':'NULL::text AS transit_phase,NULL::uuid AS transit_line_id,source_location_id AS original_grn_location_id'}
           FROM g16_pharmacy_lot_location WHERE shop_id=$1 AND batch_id=ANY($2::uuid[])`,
         [shopId,batches.rows.slice(0,250).map(b=>b.id)])).rows:[];
       const byBatch=new Map(locations.map(l=>[l.batch_id,l]));
-      return {products:products.rows.slice(0,100).map(p=>({...p,low_stock:p.low_stock_enabled===true&&BigInt(p.provenanced_saleable_base)<=BigInt(p.min_stock_pieces)})),locationScoped,batches:batches.rows.slice(0,250).map(b=>({
+      const scopedTotals=transferSchema?(await tx.query(`SELECT v.product_id,
+        COALESCE(sum(v.saleable_pieces) FILTER(WHERE v.location_proven AND v.transit_line_id IS NULL AND NOT b.recalled AND b.expires_on>(transaction_timestamp() AT TIME ZONE 'Asia/Dhaka')::date),0)::text AS ready,
+        COALESCE(sum(v.transit_pieces) FILTER(WHERE v.location_proven),0)::text AS in_transit
+        FROM g16_pharmacy_lot_location v JOIN pharmacy_batches b ON b.shop_id=v.shop_id AND b.id=v.batch_id
+        WHERE v.shop_id=$1 AND v.product_id=ANY($2::uuid[]) GROUP BY v.product_id`,[shopId,products.rows.slice(0,100).map(p=>p.id)])).rows:[];
+      const totalsByProduct=new Map(scopedTotals.map(x=>[x.product_id,x]));
+      return {products:products.rows.slice(0,100).map(p=>{const available=transferSchema?(totalsByProduct.get(p.id)?.ready??'0'):p.provenanced_saleable_base;return {...p,provenanced_saleable_base:available,...(transferSchema?{in_transit_base:totalsByProduct.get(p.id)?.in_transit??'0'}:{}),low_stock:p.low_stock_enabled===true&&BigInt(available)<=BigInt(p.min_stock_pieces)};}),locationScoped,batches:batches.rows.slice(0,250).map(b=>({
         ...b,near_expiry:b.days_to_expiry>0&&b.days_to_expiry<=30&&BigInt(b.saleable_pieces)+BigInt(b.quarantined_pieces)>0n,...(locationScoped?{source_location_id:byBatch.get(b.id)?.source_location_id??null,
-          location_name:byBatch.get(b.id)?.location_name??null,location_proven:byBatch.get(b.id)?.location_proven===true}:{}),
+          location_name:byBatch.get(b.id)?.location_name??null,location_proven:byBatch.get(b.id)?.location_proven===true,transit_phase:byBatch.get(b.id)?.transit_phase??null,original_grn_location_id:byBatch.get(b.id)?.original_grn_location_id??null}:{}),
       })),truncated:products.rows.length>100||batches.rows.length>250,scope:locationScoped?'ORIGINAL_LOCATION_PROVENANCE':'SHOP_ONLY',nearExpiryDays:30};
     },{isolation:'REPEATABLE READ',readOnly:true});
   });
