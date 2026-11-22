@@ -241,3 +241,10 @@ test('MUS original receipt pack conversion is exact and never creates bundle COG
   assert.equal(impossible.verifiedPhysicalCostMinor,null);
   assert.equal(impossible.exactSaleLotAttributed,false);
 });
+
+test('Nonstock salvage needs exact immutable physical receipt and cost evidence, not a second refund',()=>{
+ const row=base({kind:'RETURN',delta_pieces:'1',cost_minor:'100',nonstock_salvage_event_id:movement,nonstock_salvage_proven:true,exact_asset_delta:true});
+ const [good,bad,cost,legacy]=classifyOriginalCogsEvidence([row,{...row,nonstock_salvage_proven:false},{...row,exact_asset_delta:false},{...row,order_partial_return_id:opening,nonstock_salvage_proven:false}],sources);
+ assert.equal(good.status,'INSPECTED_RETURN_COST_VERIFIED');assert.equal(good.verifiedPhysicalCostMinor,'100');assert.equal(good.inventoryAssetDeltaVerified,true);
+ for(const r of [bad,cost,legacy]){assert.equal(r.status,'UNKNOWN_PHYSICAL_COST');assert.equal(r.inventoryAssetDeltaVerified,false);}
+});

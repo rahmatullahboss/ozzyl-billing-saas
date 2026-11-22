@@ -16,6 +16,7 @@ type MovementRow={
   evidence_id:string|null;valuation_version:string|null;
   cost_minor:string|null;unknown_reason:string|null;source_evidence:unknown;
   exact_asset_delta?:boolean;refund_sources_equal?:boolean;
+  nonstock_salvage_event_id?:string|null;nonstock_salvage_proven?:boolean;
   source_purchase_receipt_line_id:string|null;
   receipt_id:string|null;receipt_base:string|null;receipt_cost_minor:string|null;
   receipt_pack_quantity:string|null;receipt_base_per_pack:string|null;
@@ -82,8 +83,17 @@ export const COGS_PHYSICAL_PROOF_SQL=`
   COALESCE(e.physical_base=m.delta_pieces AND e.on_hand_before=m.before_pieces AND e.on_hand_after=m.after_pieces
     AND e.unknown_before=0 AND e.unknown_after=0 AND e.unknown_reason IS NULL AND e.cost_minor IS NOT NULL
     AND CASE WHEN m.kind IN('DAMAGE','SUPPLIER_RETURN') THEN m.delta_pieces<0 AND e.asset_before-e.asset_after=e.cost_minor
-             WHEN m.kind='REFUND' THEN m.delta_pieces>0 AND e.asset_after-e.asset_before=e.cost_minor ELSE false END,false) AS exact_asset_delta,
+             WHEN m.kind IN('REFUND','RETURN') THEN m.delta_pieces>0 AND e.asset_after-e.asset_before=e.cost_minor ELSE false END,false) AS exact_asset_delta,
   COALESCE(e.source_evidence=original.source_evidence,false) AS refund_sources_equal,
+  to_jsonb(m)->>'nonstock_salvage_event_id' AS nonstock_salvage_event_id,
+  COALESCE(EXISTS(SELECT 1 FROM electronics_serial_events se
+    JOIN electronics_serial_events origin ON origin.shop_id=se.shop_id AND origin.id::text=to_jsonb(se)->>'nonstock_origin_event_id'
+      AND origin.unit_id=se.unit_id AND origin.event_type='RETURNED'
+    JOIN electronics_serial_units u ON u.shop_id=se.shop_id AND u.id=se.unit_id AND u.product_id=m.product_id
+    WHERE se.shop_id=m.shop_id AND se.id::text=to_jsonb(m)->>'nonstock_salvage_event_id'
+      AND se.event_type='NONSTOCK_SALVAGED' AND se.invoice_line_id=m.invoice_line_id AND origin.invoice_line_id=m.invoice_line_id
+      AND se.actor_user_id=m.actor_user_id AND to_jsonb(se)->>'nonstock_destination_id'=m.location_id::text
+      AND m.kind='RETURN' AND m.delta_pieces=1),false) AS nonstock_salvage_proven,
   pr.id AS receipt_id,pr.received_base_units::text AS receipt_base,
   pr.received_cost_minor::text AS receipt_cost_minor,
   pr.received_pack_quantity::text AS receipt_pack_quantity,
@@ -260,7 +270,9 @@ export function classifyOriginalCogsEvidence(
       provenCost=r.cost_minor;
     }else if(r.kind==='DAMAGE'&&r.exact_asset_delta===true){
       status='DISPOSAL_CARRYING_COST_VERIFIED';provenCost=r.cost_minor;
-    }else if(r.kind==='RETURN'&&(r.order_return_id||r.order_partial_return_id)&&
+    }else if(r.kind==='RETURN'&&(r.nonstock_salvage_event_id
+      ?r.nonstock_salvage_proven===true&&r.exact_asset_delta===true
+      :Boolean(r.order_return_id||r.order_partial_return_id))&&
       signed.test(r.delta_pieces)&&BigInt(r.delta_pieces)>0n&&r.invoice_line_id){
       status='INSPECTED_RETURN_COST_VERIFIED';provenCost=r.cost_minor;
     }else status='UNKNOWN_PHYSICAL_COST';
