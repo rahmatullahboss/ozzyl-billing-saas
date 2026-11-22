@@ -25,6 +25,7 @@ import {createOrder,recheckOrderActor,type OrderStockPort} from '../order-delive
 import {reserveTrackedOrderStock,handoverTrackedOrderStock,
   releaseUnpaidUndeliveredOrderStock} from '../order-stock-engine.js';
 import {calculateLines} from '../money.js';
+import {lockExchangeSerials,proveExchangeSerials,type LockedExchangeSerials} from './exchange-serial-evidence.js';
 import type {OrderPaymentMethod} from '../../shared/order-delivery-contract.js';
 import type {ExistingExchangeWriterPorts,AtomicExchangeRequest,
   LockedExchangeEvidence,ExchangeSettlement} from './exchange-atomic-workflow.js';
@@ -72,7 +73,7 @@ type Context={original:Original;line:Line;replacement:Product;credit:bigint;
   shopId:string;collected:bigint;collectionMethod:OrderPaymentMethod|null;
   refundId?:string;physicalCashRefundId?:string;physicalCashPayoutId?:string;
   returnId?:string;replacementId?:string;creditPaymentId?:string;
-  collectionPaymentIds?:string[]};
+  collectionPaymentIds?:string[];serials:LockedExchangeSerials};
 
 /** Only trust the exact restricted LOGIN—not an HTTP body or app-role GUC. */
 export async function assertG10ExecutorTx(tx:PoolClient){
@@ -203,6 +204,7 @@ export function createCanonicalExchangeWriterPorts():ExistingExchangeWriterPorts
       const product=products.get(body.intent.replacementProductId)!;
       if(!product.active||!product.track_stock)
         throw new G10PortError('G10_REPLACEMENT_NOT_TRACKED_ACTIVE');
+      const serials=await lockExchangeSerials(tx,actor.shopId,line.product_id,line.unit_code,product.unit_code,body.intent);
       const available=price(product.stock_on_hand)-price(product.reserved_pieces);
       if(available<0n||available>MAX)
         throw new G10PortError('G10_STOCK_INTEGRITY');
@@ -256,7 +258,7 @@ export function createCanonicalExchangeWriterPorts():ExistingExchangeWriterPorts
       };
       byTx.set(tx,{original,line,replacement:product,credit,applied,
         physicalCashDue,previousCredit,expectedNet:replacementTotal,
-        shopId:actor.shopId,collected:received,collectionMethod:method});
+        shopId:actor.shopId,collected:received,collectionMethod:method,serials});
       return evidence;
     },
     async postOriginalReturn(tx,actor,body,creditMinor){
@@ -370,6 +372,7 @@ export function createCanonicalExchangeWriterPorts():ExistingExchangeWriterPorts
            price(proof.rows[0].drawer_minor)!==ctx.physicalCashDue)
           throw new G10PortError('G10_CASH_DRAWER_EVIDENCE_MISMATCH');
       }
+      const serialEvidence=await proveExchangeSerials(tx,actor.shopId,actor.id,ctx.serials,ctx.replacementId,params.request.returnRestockable);
       const receipt=await tx.query<{id:string}>(`
         INSERT INTO g10_exchange_allocations
           (shop_id,original_invoice_id,original_return_id,original_refund_id,
@@ -390,7 +393,7 @@ export function createCanonicalExchangeWriterPorts():ExistingExchangeWriterPorts
         if(linked.rowCount!==1)
           throw new G10PortError('G10_PHYSICAL_REFUND_LINK_MISSING');
       }
-      return {internalCreditAppliedMinor:ctx.applied.toString(),
+      return {...(serialEvidence?{serialEvidence}:{}),internalCreditAppliedMinor:ctx.applied.toString(),
         collectedNowMinor:ctx.collected.toString(),
         recordedManualRefundNowMinor:ctx.physicalCashDue.toString(),
         collectionEventIds:ctx.collectionPaymentIds??[],
@@ -416,13 +419,13 @@ export async function readCommittedG10ReceiptTx(
   if(!idempotency.rows[0]?.response_json)return {committed:false as const};
   const response=idempotency.rows[0].response_json as {
     originalInvoiceId?:string;originalReturnEventId?:string;
-    replacementInvoiceId?:string;internalCreditAppliedMinor?:string
+    replacementInvoiceId?:string;internalCreditAppliedMinor?:string;serialEvidence?:unknown
   };
   if(response.originalInvoiceId!==originalInvoiceId||
     !response.originalReturnEventId||!response.replacementInvoiceId)
     throw new G10PortError('G10_RECEIPT_IDENTITY_MISMATCH');
   const saved=await tx.query(`
-    SELECT id,allocated_minor::text FROM g10_exchange_allocations
+    SELECT id,allocated_minor::text,actor_user_id FROM g10_exchange_allocations
     WHERE shop_id=$1 AND original_invoice_id=$2 AND original_return_id=$3
       AND replacement_invoice_id=$4`,
     [actor.shopId,response.originalInvoiceId,
@@ -430,5 +433,16 @@ export async function readCommittedG10ReceiptTx(
   if(saved.rowCount!==1||
     saved.rows[0].allocated_minor!==response.internalCreditAppliedMinor)
     throw new G10PortError('G10_RECEIPT_LEDGER_MISMATCH');
+  // New serial attribution must also match the original, transaction-written
+  // audit event. Legacy nonspecific receipts remain readable without invented IDs.
+  const serialAudit=await tx.query<{matches:boolean}>(`SELECT detail->'serialEvidence'=$6::jsonb AS matches
+    FROM audit_events WHERE shop_id=$1 AND action='EXCHANGE_ATOMIC_POSTED' AND target_id=$2
+      AND detail->>'returnEventId'=$3 AND detail->>'replacementInvoiceId'=$4
+      AND user_id=$5 AND detail ? 'serialEvidence'`,
+    [actor.shopId,originalInvoiceId,response.originalReturnEventId,response.replacementInvoiceId,
+      saved.rows[0].actor_user_id,JSON.stringify(response.serialEvidence??null)]);
+  if((response.serialEvidence!==undefined||serialAudit.rowCount)&&
+    (serialAudit.rowCount!==1||serialAudit.rows[0].matches!==true))
+    throw new G10PortError('G10_SERIAL_RECEIPT_AUDIT_MISMATCH');
   return {committed:true as const,receipt:response,allocationId:saved.rows[0].id};
 }
