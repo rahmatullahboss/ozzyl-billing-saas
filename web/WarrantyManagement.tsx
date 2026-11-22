@@ -115,7 +115,7 @@ export function WarrantyManagement({shopId}:{shopId:string}){
     const key=pendingOpening.key;openingInFlight.current=true;setOpeningBusy(true);setError('');setNotice('');
     try{const r=await warrantyApi<{committed:boolean;id?:string;eventId?:string;serialUnitId?:string}>(shopId,'claim-opening-receipt','GET',undefined,key);
       if(openingShop.current!==shopId)return;
-      if(r.committed&&r.id&&r.eventId&&r.serialUnitId){forgetOpening(key);setClaimFor(null);setTab('claims');await load('claims');setNotice(language==='bn'?'ক্লেইম খোলার সংরক্ষিত রসিদ যাচাই হয়েছে।':'Committed claim opening receipt verified.');}
+      if(r.committed&&r.id&&r.eventId){forgetOpening(key);setClaimFor(null);setTab('claims');await load('claims');setNotice(language==='bn'?'ক্লেইম খোলার সংরক্ষিত রসিদ যাচাই হয়েছে।':'Committed claim opening receipt verified.');}
       else setError(language==='bn'?'সংরক্ষিত রসিদ পাওয়া যায়নি; ক্লেইম ইতিহাস যাচাই করুন।':'No committed opening receipt found; review claim history.');
     }catch(e){if(openingShop.current===shopId)setError((e as Error).message);}finally{openingInFlight.current=false;setOpeningBusy(false);}
   }
@@ -219,10 +219,8 @@ export function WarrantyManagement({shopId}:{shopId:string}){
       if(physicalRequired&&(!repairConfirmed||repairSerial.trim().toUpperCase()!==selectedNext?.serialNumber?.trim().toUpperCase()||!repairLocation||statusNote.trim().length<12))throw Error(language==='bn'?'প্রকৃত সিরিয়াল, সার্ভিস লোকেশন ও গ্রহণ/ফেরত নিশ্চিত করুন।':'Confirm the actual serial, service location and physical receipt/handover.');
       const encoded=JSON.stringify(body);if(pendingReceipt&&(pendingReceipt.claim!==workingClaim||repairAttempt.current?.key!==pendingReceipt.key||repairAttempt.current.body!==encoded))throw Error(language==='bn'?'আগের অনুরোধের রসিদ আগে যাচাই করুন।':'Check the previous request receipt before posting a different action.');
       if(repairAttempt.current?.shop!==shopId||repairAttempt.current.claim!==workingClaim||repairAttempt.current.body!==encoded)repairAttempt.current={shop:shopId,claim:workingClaim,key:crypto.randomUUID(),body:encoded};
-      if(selectedNext?.physicalRepairRequired){
-       const ptr={claim:workingClaim,key:repairAttempt.current.key};setPendingReceipt(ptr);
-       try{localStorage.setItem(pointerKey,JSON.stringify(ptr));}catch{/* in-memory only */}
-      }
+      const ptr={claim:workingClaim,key:repairAttempt.current.key};setPendingReceipt(ptr);
+      try{localStorage.setItem(pointerKey,JSON.stringify(ptr));}catch{/* in-memory only */}
       try{
        await warrantyApi(shopId,'claims/'+workingClaim+'/status','POST',body,repairAttempt.current.key);repairAttempt.current=null;forgetReceipt();
       }catch(e){

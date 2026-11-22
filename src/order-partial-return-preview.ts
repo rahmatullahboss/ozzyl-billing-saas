@@ -5,6 +5,7 @@ import {orderFail,type OrderTx} from './order-delivery-repository.js';
 import {MAX_PIECES} from './stock.js';
 import {type UnitCode} from '../shared/quantity-units.js';
 import {canonicalSellingBaseUnits} from './selling-unit-stock.js';
+import {mixedPackRestockBase,type OriginalReturnPack} from '../shared/tracked-mixed-pack-return.js';
 
 type Draft=z.infer<typeof partialReturnPreviewInput>;
 const MAX=BigInt(Number.MAX_SAFE_INTEGER);
@@ -180,6 +181,21 @@ export async function previewPartialTrackedReturn(tx:OrderTx,actor:ShopActor,id:
       if(received===0n||!line.product_id||sold===0)
         orderFail('PHYSICAL_RESTOCK_UNSUPPORTED','বিক্রিত স্টক বা inspection প্রমাণ নেই');
       restore=canonicalSellingBaseUnits(asQty(received),products.get(line.product_id)!.unitCode,line.selling_factor,line.selling_unit_id);
+      if(selected.damagedPackSerialNumbers?.length){
+        const ready=(await tx.query<{ready:boolean}>("SELECT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid='public.invoice_order_partial_return_lines'::regclass AND attname='damaged_unit_ids' AND NOT attisdropped) AS ready")).rows[0]?.ready;
+        if(!ready)orderFail('G16_PARTIAL_MIXED_PACK_SCHEMA_PENDING','Mixed condition return unavailable',409);
+        const groups=await tx.query<OriginalReturnPack>(`SELECT g.container_id AS "physicalId",g.selling_factor::int AS factor,g.serial_keys AS "serialKeys"
+          FROM electronics_serial_pack_invoice_groups g JOIN electronics_serial_pack_containers c ON c.shop_id=g.shop_id AND c.id=g.container_id
+          WHERE g.shop_id=$1 AND g.invoice_line_id=$2 AND g.container_id=ANY($3::uuid[]) AND g.source_kind='RESERVE'
+          AND c.state='SEALED' AND c.parent_carton_id IS NULL AND g.selling_factor=(SELECT selling_factor FROM invoice_lines WHERE shop_id=$1 AND id=$2)
+          AND g.selling_factor=(SELECT count(*) FROM electronics_serial_units u JOIN electronics_serial_pack_memberships m
+           ON m.shop_id=u.shop_id AND m.unit_id=u.id AND m.product_id=u.product_id AND m.receipt_line_id=u.receipt_line_id
+           WHERE u.shop_id=g.shop_id AND u.id=ANY(g.unit_ids) AND u.invoice_line_id=g.invoice_line_id AND u.state='DELIVERED'
+           AND u.custody_phase IN('ORIGIN','AT_LOCATION') AND coalesce(u.custody_location_id,m.location_id)=g.location_id AND m.location_id=g.location_id AND m.box_id=ANY(g.box_ids))`,[shop,line.id,selected.physicalPackIds??[]]);
+        const actual=mixedPackRestockBase({receivedQuantity:selected.receivedQuantity,sellingFactor:line.selling_factor,physicalPackIds:selected.physicalPackIds,damagedPackSerialNumbers:selected.damagedPackSerialNumbers,intactSealsInspected:selected.intactSealsInspected,groups:groups.rows});
+        if(actual===null||actual>=restore)orderFail('SERIAL_PARTIAL_MIXED_PARTITION_INVALID','Exact original damaged and intact groups required',409);
+        restore=actual;
+      }
     }
     if(sold>0&&(prevReceived+received)>0n&&BigInt(canonicalSellingBaseUnits(asQty(prevReceived+received),products.get(line.product_id!)!.unitCode,line.selling_factor,line.selling_unit_id))>BigInt(sold))
       orderFail('OVER_RESTOCK','মূল বিক্রয়ের চেয়ে বেশি ফেরত');

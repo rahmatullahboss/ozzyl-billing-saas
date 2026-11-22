@@ -14,7 +14,7 @@ import {validateScaleInvoiceLineTx} from './commerce/mus04-scale-scan.js';
 import {calculateBillDiscount} from './bill-discount.js';
 import {readTaxPolicy} from './retail/tax-service.js';
 import {attributePostedCashPayment} from './retail/cash-shift-repository.js';
-import {prepareG16NewOrderTx,resolveG16ExistingOrderTx,g16CrossBranchOrderReadyTx,g16CrossBranchPartialReturnReadyTx,type G16OrderContext} from './branch/g16-tracked-order.js';
+import {prepareG16NewOrderTx,resolveG16ExistingOrderTx,g16CrossBranchOrderReadyTx,g16CrossBranchPartialReturnReadyTx,g16AllRemoteIssueReadyTx,type G16OrderContext} from './branch/g16-tracked-order.js';
 import type {ShopActor} from './auth.js';
 import type {G16Principal} from './branch/g16-common.js';
 import {g16OriginalPostingBranchTx} from './branch/g16-finance-original-posting.js';
@@ -317,7 +317,8 @@ export async function orderDetailForActor(actor:ShopActor,id:string):Promise<Tra
       AND NOT EXISTS(SELECT 1 FROM product_bundle_components WHERE shop_id=p.shop_id AND product_id=p.id)
       AND NOT EXISTS(SELECT 1 FROM product_selling_units WHERE shop_id=p.shop_id AND product_id=p.id AND base_units_per_unit<>1)
       ORDER BY l.id`,[actor.shopId,id,crossBranchReady]);
-    const originalShelves=shelves.rows.length===detail.order.lineItems.length&&new Set(shelves.rows.map(x=>x.id)).size>1?shelves.rows:undefined;
+    const originalShelves=shelves.rows.length===detail.order.lineItems.length&&
+      (new Set(shelves.rows.map(x=>x.id)).size>1||Boolean(detail.g16HandoverLineSources?.length&&await g16AllRemoteIssueReadyTx(tx)))?shelves.rows:undefined;
     const crossPartialReady=Boolean(originalShelves&&authority.rows[0].partialReady&&await g16CrossBranchPartialReturnReadyTx(tx));
     return {...detail,g16FullReturnLocation:null,g16PartialReturnEnabled:crossPartialReady,g16FullReturnLineLocations:originalShelves};
   });
@@ -347,7 +348,7 @@ async function updateStage(tx:OrderTx,shop:string,id:string){
     state==='PARTIAL'?'PARTIAL':null;
   if(stage)await tx.query('UPDATE invoices SET delivery_stage=$3,updated_at=now() WHERE shop_id=$1 AND id=$2',[shop,id,stage]);
 }
-async function appendHandover(
+export async function appendHandover(
   tx:OrderTx,shop:string,actor:string,invoiceId:string,body:TrackedOrderHandoverInput,stock:OrderStockPort,
   g16?:G16OrderContext|null,carryover?:SerialWarrantyCarryover
 ){
@@ -476,7 +477,7 @@ export async function createOrder(tx:OrderTx,shop:string,actor:string,
       sourceByNumber.set(item.lineNo,item.sourceLocationId);
       branchByNumber.set(item.lineNo,selected!.issueBranchId);
     }
-    if(crossBranch&&!effectiveLines.some((_,i)=>(branchByNumber.get(i+1)??g16!.issueBranchId)===g16!.issueBranchId))
+    if(crossBranch&&!effectiveLines.some((_,i)=>(branchByNumber.get(i+1)??g16!.issueBranchId)===g16!.issueBranchId)&&!await g16AllRemoteIssueReadyTx(tx))
       orderFail('G16_ISSUING_BRANCH_LINE_REQUIRED','At least one line must originate at the issuing branch',422);
   }
   const originalLineSources:Record<string,string>={};

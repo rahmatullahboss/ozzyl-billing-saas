@@ -45,6 +45,7 @@ const messages = {
   'nav.shifts': {bn:'ক্যাশ শিফট', en:'Cash shifts'},
   'nav.customers': {bn:'গ্রাহক ব্যবস্থাপনা', en:'Customers'},
   'nav.orders': {bn:'বাকি ও ডেলিভারি', en:'Dues & delivery'},
+  'nav.branchPickup': {bn:'শাখা পিকআপ', en:'Branch pickup'},
   'nav.reports': {bn:'সম্পূর্ণ রিপোর্ট', en:'Reports'},
   'nav.expenses': {bn:'খরচ ব্যবস্থাপনা', en:'Expenses'},
   'nav.purchases': {bn:'সরবরাহকারী ও ক্রয়', en:'Suppliers & purchases'},

@@ -6,9 +6,9 @@ import './mobile-experience.css';
 import {useLanguage, type TranslationKey} from './i18n.js';
 import {LanguageSwitcher} from './LanguageSwitcher.js';
 
-export type MobileView='dashboard'|'billing'|'orders'|'today'|'shifts'|'reports'|'expenses'|'purchases'|'customers'|'staff'|'catalog'|'online-store'|'warranty'|'emi'|'stock'|'branches'|'audit'|'branding'|'instant-print'|'settings'|'platform';
+export type MobileView='dashboard'|'billing'|'orders'|'branch-pickup'|'today'|'shifts'|'reports'|'expenses'|'purchases'|'customers'|'staff'|'catalog'|'online-store'|'warranty'|'emi'|'stock'|'branches'|'audit'|'branding'|'instant-print'|'settings'|'platform';
 
-type Item={id:MobileView;labelKey:TranslationKey;icon:React.ReactNode;ownerOnly?:boolean;adminOnly?:boolean};
+type Item={id:MobileView;labelKey:TranslationKey;icon:React.ReactNode;ownerOnly?:boolean;cashierOnly?:boolean;adminOnly?:boolean};
 const items:Item[]=[
   {id:'dashboard',labelKey:'nav.dashboard',icon:<LayoutDashboard size={21}/>,ownerOnly:true},
   {id:'billing',labelKey:'nav.billing',icon:<Plus size={22}/>},
@@ -24,7 +24,7 @@ const items:Item[]=[
   {id:'online-store',labelKey:'nav.onlineStore',icon:<ShoppingBag size={21}/>,ownerOnly:true},
   {id:'stock',labelKey:'nav.stock',icon:<Package size={21}/>,ownerOnly:true},
   ...(import.meta.env.VITE_G16_BRANCH_UI_ENABLED==='true'?
-    [{id:'branches' as const,labelKey:'nav.branches' as const,icon:<Package size={21}/>}]:[]),
+    [{id:'branches' as const,labelKey:'nav.branches' as const,icon:<Package size={21}/>},{id:'branch-pickup' as const,labelKey:'nav.branchPickup' as const,icon:<Package size={21}/>,cashierOnly:true}]:[]),
   {id:'warranty',labelKey:'nav.warranty',icon:<Shield size={21}/>,ownerOnly:true},
   {id:'emi',labelKey:'nav.emi',icon:<Wallet size={21}/>,ownerOnly:true},
   {id:'audit',labelKey:'nav.audit',icon:<Shield size={21}/>,ownerOnly:true},
@@ -39,7 +39,7 @@ export function MobileAppNavigation({view,shopName,userName,owner,admin,onNaviga
 }){
   const [open,setOpen]=useState(false);
   const {t}=useLanguage();
-  const available=items.filter(i=>(!i.ownerOnly||owner)&&(!i.adminOnly||admin)&&
+  const available=items.filter(i=>(!i.ownerOnly||owner)&&(!i.cashierOnly||!owner)&&(!i.adminOnly||admin)&&
     (i.id!=='emi'||commerceDeploymentEnabled('INSTALLMENTS','web',import.meta.env)));
   const showMore=!['dashboard','billing','today','reports'].includes(view);
   const openView=(v:MobileView)=>{setOpen(false);onNavigate(v);};

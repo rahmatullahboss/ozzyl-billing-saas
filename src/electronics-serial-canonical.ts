@@ -8,7 +8,7 @@ import {requireShopCommerceCapability} from './commerce-shop-capability-authorit
 import type {PoolClient} from 'pg';
 import {allocateSaleSerials,handoverAllocatedSerials,releaseAllocatedSerials,
   quarantineReturnedSerials,releaseInspectedReturnSerial,verifySerialBatch,
-  SerialIntegrityError,serialPhysicalPieceCount,type SerialPhysicalSnapshot,type SerialWarrantyCarryover} from './electronics-serial-domain.js';
+  SerialIntegrityError,serialPhysicalPieceCount,type SerialPhysicalSnapshot,type SerialWarrantyCarryover,type SerialWarrantyReturnAuthorization} from './electronics-serial-domain.js';
 
 import {pinOriginalPackInvoiceTx,resolveOriginalPackHandoverTx,requirePackSelectionForPinnedLineTx,type PackSaleAuthorization} from './commerce/serial-pack-sales.js';
 type Tx=Pick<PoolClient,'query'>;
@@ -145,9 +145,10 @@ export async function releaseAllCanonicalInvoiceSerials(
  * One received serialized unit may not be accepted without its actual serial.
  */
 export async function applyCanonicalReturnedSerials(
- tx:Tx,shopId:string,invoiceId:string,actorId:string,items:SerialReturned[]
+ tx:Tx,shopId:string,invoiceId:string,actorId:string,items:SerialReturned[],warrantyReturn?:SerialWarrantyReturnAuthorization
 ){
- if(!serialPostingEnabled()){rejectIfOff(items);await requireHistoricalSerialFeature(tx,shopId,invoiceId,items.map(l=>l.invoiceLineId));return;}
+ if(warrantyReturn&&(items.length!==1||items[0].invoiceLineId!==warrantyReturn.invoiceLineId))fail('SERIAL_WARRANTY_RETURN_AUTHORIZATION_MISMATCH');
+ if(!serialPostingEnabled()){if(warrantyReturn)fail('SERIAL_FEATURE_DISABLED');rejectIfOff(items);await requireHistoricalSerialFeature(tx,shopId,invoiceId,items.map(l=>l.invoiceLineId));return;}
  for(const item of items){
    const r=await tx.query<SerialPhysicalSnapshot&{product_id:string|null}>(`
      SELECT product_id,quantity::text,unit_code,selling_unit_id,
@@ -171,7 +172,7 @@ export async function applyCanonicalReturnedSerials(
      fail('SERIAL_DUPLICATE_IN_RETURN');
    if(released.length)await releaseAllocatedSerials(tx,shopId,item.invoiceLineId,released,actorId);
    if(received.length){
-     await quarantineReturnedSerials(tx,shopId,item.invoiceLineId,received,actorId,item.restockable);
+     await quarantineReturnedSerials(tx,shopId,item.invoiceLineId,received,actorId,item.restockable,warrantyReturn);
      if(item.restockable){
        for(const serial of received)
          await releaseInspectedReturnSerial(tx,shopId,serial,actorId,

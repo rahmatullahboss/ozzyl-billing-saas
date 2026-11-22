@@ -1,0 +1,8 @@
+# Agent E — exact original-location supplier return (2026-11-22)
+
+Parent b17ba86bb33bd2cca3153c01557ab0123f801cb4. Latest fetch: main bf792fff7ca4bcc079bc652b1770ef7f2d347340, D 6b473c758ede94bff1de4e33831e31a6be9cd32c, A 3872758b532b5989643f0022d084f077226c6974, C 88ee15e4d31f5bee681fc6e9beca0821e94d4421. Not merged.
+
+- UNNUMBERED_PHARMACY_G16_SUPPLIER_RETURN.sql after exact transit loss and original G16 supplier return owner. Reuses original AP allocation, physical writer, supplier batch evidence and exact original GRN. Requires independently verified owner, exact original location, sufficient exact local lot, wholly saleable or wholly held. No new financial authority. Deferred local movement and COGS physical evidence; immutable original supplier return; no money received.
+- Candidate admits only exact pharmacy GRN location through the existing function's unique exclusion expression; A00 must reconcile against final combined serial/pack owner. Tested ordinary G16 supplier owner candidate only, not newer combined specialized function.
+- Fresh isolated PG18: 87 numbered and 13 unnumbered including original supplier owner, all applied. G16 PG18 26/26 including authenticated supplier shortfall rollback, exact partial saleable/recalled lot, same-key replay, correct AP credit and COGS physical event, original location report. Legacy PG18 23/23, source 49/49. Previous build passed; no TS/UI edits in this checkpoint.
+- G16 paid supplier refund receivable path not specifically re-tested, legacy tested. Transferred stock cannot be returned from destination, only original GRN location. Mixed held/saleable lot, packs and reservations remain blocked. No production changes.

@@ -69,6 +69,20 @@ test('G10 approved warranty replacement requires explicit terms, equal value, no
   assert.notEqual(g10DraftFingerprint(wDraft),g10DraftFingerprint({...wDraft,warrantyReplacement:undefined}));
 });
 
+test('G10 warranty substitute or upgrade requires explicit customer agreement and full difference',()=>{
+ const q={...quote,serialRequirements:{original:true,replacement:true}};
+ const w:G10ExchangeDraft={...draft,returnRestockable:false,originalSerialNumbers:['OLD-001'],replacementSerialNumbers:['NEW-002'],warrantyReplacement:{claimId:id(9),coveragePolicy:'NEW_SALE_TERMS'}};
+ const check=(d:G10ExchangeDraft,serverQuote:G10ServerQuote=q)=>blocker({draft:d,quote:serverQuote,quotedDraftFingerprint:g10DraftFingerprint(d)});
+ assert.equal(check(w),'G10_WARRANTY_EQUAL_VALUE_NO_CASH_NONSTOCK_REQUIRED');
+ const agreed:G10ExchangeDraft={...w,warrantyReplacement:{claimId:id(9),coveragePolicy:'NEW_SALE_TERMS',customerAgreedSubstituteOrUpgrade:true}};
+ assert.equal(check(agreed),null);
+ assert.notEqual(g10DraftFingerprint(agreed),g10DraftFingerprint(w));
+ assert.equal(check({...agreed,collectedNowMinor:'999'}),'G10_WARRANTY_SUBSTITUTION_FULL_DIFFERENCE_REQUIRED');
+ assert.equal(check({...agreed,warrantyReplacement:{claimId:id(9),coveragePolicy:'REMAINING_ORIGINAL_TERMS',customerAgreedSubstituteOrUpgrade:true}},{...q,warrantyCarryoverReady:true}),'G10_WARRANTY_SUBSTITUTION_NEW_TERMS_REQUIRED');
+ assert.equal(check(agreed,{...q,manualRefundDueMinor:'1000',additionalCollectionMinor:'0',replacementTotalMinor:'4000'}),'G10_WARRANTY_EQUAL_VALUE_NO_CASH_NONSTOCK_REQUIRED');
+ assert.equal(g10AtomicBody(agreed,q).intent.warrantyReplacement?.customerAgreedSubstituteOrUpgrade,true);
+});
+
 test('G10 no forged money, overcollection or false refund certification',()=>{
   assert.equal(blocker({draft:{...draft,collectedNowMinor:'1001'}}),'G10_OVER_COLLECTION');
   assert.equal(blocker({draft:{...draft,collectionMethod:undefined}}),'G10_COLLECTION_METHOD_REQUIRED');

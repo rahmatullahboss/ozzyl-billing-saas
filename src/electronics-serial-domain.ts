@@ -235,12 +235,22 @@ export async function releaseAllocatedSerials(
  }
 }
 
+/** Internal-only exact approved claim identity. Never parsed from ordinary return input. */
+export type SerialWarrantyReturnAuthorization={claimId:string;unitId:string;invoiceLineId:string};
 /** Return is quarantined until canonical return, refund and inspection agree. */
 export async function quarantineReturnedSerials(
  tx:Tx,shopId:string,invoiceLineId:string,serials:readonly string[],actorId:string,
- restockable=true
+ restockable=true,warrantyReturn?:SerialWarrantyReturnAuthorization
 ):Promise<void>{
  const list=verifySerialBatch(serials,serials.length);
+ if(warrantyReturn&&(restockable||list.length!==1||warrantyReturn.invoiceLineId!==invoiceLineId))invalid('SERIAL_WARRANTY_RETURN_AUTHORIZATION_MISMATCH');
+ // Lock original units before claims, matching the canonical G10 lock order.
+ const selected=await tx.query<{id:string}>(`SELECT id FROM electronics_serial_units WHERE shop_id=$1 AND invoice_line_id=$2 AND serial_key=ANY($3::text[]) AND state='DELIVERED' ORDER BY id FOR UPDATE`,[shopId,invoiceLineId,list]);
+ if(selected.rows.length!==list.length)invalid('SERIAL_NOT_DELIVERED');
+ const claims=await tx.query<{id:string;serial_unit_id:string;status:string}>(`SELECT id,serial_unit_id,status FROM warranty_claims WHERE shop_id=$1 AND serial_invoice_line_id=$2 AND serial_unit_id=ANY($3::uuid[]) AND status IN('OPEN','IN_REPAIR','REPLACEMENT_APPROVED') ORDER BY id FOR UPDATE`,[shopId,invoiceLineId,selected.rows.map(u=>u.id)]);
+ if(warrantyReturn){
+   if(claims.rows.length!==1||claims.rows[0].id!==warrantyReturn.claimId||claims.rows[0].serial_unit_id!==warrantyReturn.unitId||claims.rows[0].status!=='REPLACEMENT_APPROVED')invalid('SERIAL_WARRANTY_RETURN_AUTHORIZATION_MISMATCH');
+ }else if(claims.rows.length)invalid('SERIAL_OPEN_WARRANTY_CLAIM');
  for(const serial of list){
    const r=await tx.query<{id:string;handover_line_id:string|null}>(`UPDATE electronics_serial_units
       SET state=$4 WHERE shop_id=$1 AND serial_key=$2

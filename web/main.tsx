@@ -72,6 +72,7 @@ import {appPath,appViewFromPath,canOpenAppView,type AppView} from './retail/app-
 const ExpenseManagement=React.lazy(async()=>({default:(await import('./ExpenseManagement.js')).ExpenseManagement}));
 const CustomerManagement=React.lazy(async()=>({default:(await import('./CustomerManagement.js')).CustomerManagement}));
 const TrackedCheckout=React.lazy(async()=>({default:(await import('./TrackedCheckout.js')).TrackedCheckout}));
+const G16CashierPickup=React.lazy(()=>import('./G16CashierPickup.js'));
 const TrackedOrders=React.lazy(async()=>({default:(await import('./TrackedOrders.js')).TrackedOrders}));
 const SupplierPurchases=React.lazy(async()=>({default:(await import('./retail/SupplierPurchases.js')).default}));
 const CashShifts=React.lazy(async()=>({default:(await import('./retail/CashShifts.js')).default}));
@@ -112,7 +113,7 @@ import './photo-thermal-receipts.css';
 import './receipt-raster-parity.css';
 
 const viewLabels:Record<AppView,TranslationKey>={dashboard:'nav.dashboard',billing:'nav.billing',
-  orders:'nav.orders',today:'nav.todayMine','instant-print':'nav.instantPrint',shifts:'nav.shifts',reports:'nav.reports',
+  orders:'nav.orders','branch-pickup':'nav.branchPickup',today:'nav.todayMine','instant-print':'nav.instantPrint',shifts:'nav.shifts',reports:'nav.reports',
   expenses:'nav.expenses',purchases:'nav.purchases',customers:'nav.customers',
   staff:'nav.staff',catalog:'nav.catalog','online-store':'nav.onlineStore',warranty:'nav.warranty',emi:'nav.emi',stock:'nav.stock',branches:'nav.branches',audit:'nav.audit',
   branding:'nav.branding',settings:'nav.settings',platform:'nav.platform'};
@@ -232,7 +233,7 @@ function App(){
   type G16LocationOption={id:string;branchId:string;branchName?:string;branchActive?:boolean;code:string;name:string;kind:string;active:boolean};
   type G16ShiftOption={id:string;branchId:string};
   const g16Scope=(session?.user.id??'')+':'+(shop?.id??'');
-  const [g16Checkout,setG16Checkout]=useState<{scope:string;active:boolean;locations:G16LocationOption[];shift:G16ShiftOption|null;multiLocationOrderReady:boolean;crossBranchOrderReady:boolean;splitOrderReady:boolean;reservationExpiryReady:boolean;reservationAutoExpiryReady:boolean}|null>(null);
+  const [g16Checkout,setG16Checkout]=useState<{scope:string;active:boolean;locations:G16LocationOption[];shift:G16ShiftOption|null;multiLocationOrderReady:boolean;crossBranchOrderReady:boolean;splitOrderReady:boolean;allRemoteIssueReady:boolean;reservationExpiryReady:boolean;reservationAutoExpiryReady:boolean}|null>(null);
   const [g16SourceLocation,setG16SourceLocation]=useState('');
   const [g16CheckoutError,setG16CheckoutError]=useState('');
   const [g16Refresh,setG16Refresh]=useState(0);
@@ -245,14 +246,14 @@ function App(){
       try{
         const current=await api<{g16Active?:boolean;shift:G16ShiftOption|null}>('/shops/'+target+'/cash-shifts/current');
         const available=current.g16Active===true
-          ?await api<{locations:G16LocationOption[];multiLocationOrderReady?:boolean;crossBranchOrderReady?:boolean;splitOrderReady?:boolean;reservationExpiryReady?:boolean;reservationAutoExpiryReady?:boolean}>('/shops/'+target+'/inventory-locations')
-          :{locations:[],multiLocationOrderReady:false,crossBranchOrderReady:false,splitOrderReady:false,reservationExpiryReady:false,reservationAutoExpiryReady:false};
+          ?await api<{locations:G16LocationOption[];multiLocationOrderReady?:boolean;crossBranchOrderReady?:boolean;splitOrderReady?:boolean;allRemoteIssueReady?:boolean;reservationExpiryReady?:boolean;reservationAutoExpiryReady?:boolean}>('/shops/'+target+'/inventory-locations')
+          :{locations:[],multiLocationOrderReady:false,crossBranchOrderReady:false,splitOrderReady:false,allRemoteIssueReady:false,reservationExpiryReady:false,reservationAutoExpiryReady:false};
         const locations=available.locations.filter(l=>l.active&&l.branchActive!==false&&l.kind==='SALEABLE'&&!!l.branchId);
         if(!cancelled){
           if(current.g16Active===true)setRows(previous=>previous.map(row=>row.serialNumbers?.length||row.physicalPackIds?.length?{...row,serialNumbers:[],physicalPackIds:[]}:row));
           setG16Checkout({scope:g16Scope,active:current.g16Active===true,locations,
             shift:current.shift?.id&&current.shift?.branchId?current.shift:null,
-            multiLocationOrderReady:available.multiLocationOrderReady===true,crossBranchOrderReady:available.crossBranchOrderReady===true,splitOrderReady:available.splitOrderReady===true,reservationExpiryReady:available.reservationExpiryReady===true,reservationAutoExpiryReady:available.reservationAutoExpiryReady===true});
+            multiLocationOrderReady:available.multiLocationOrderReady===true,crossBranchOrderReady:available.crossBranchOrderReady===true,splitOrderReady:available.splitOrderReady===true,allRemoteIssueReady:available.allRemoteIssueReady===true,reservationExpiryReady:available.reservationExpiryReady===true,reservationAutoExpiryReady:available.reservationAutoExpiryReady===true});
         }
       }catch{
         if(!cancelled)setG16CheckoutError('G16 checkout source could not be verified.');
@@ -263,7 +264,7 @@ function App(){
   const g16Current=g16Checkout?.scope===g16Scope?g16Checkout:null;
   const g16Location=g16Current?.active?g16Current.locations.find(l=>l.id===g16SourceLocation):undefined;
   const g16OrderSource=g16Location?{sourceLocationId:g16Location.id,branchId:g16Location.branchId,
-    shift:g16Current?.shift??null,locations:g16Current?.multiLocationOrderReady?g16Current.locations.filter(l=>l.branchId===g16Location.branchId||g16Current.crossBranchOrderReady&&shop?.role==='OWNER'):[],crossBranchOrderReady:g16Current?.crossBranchOrderReady===true&&shop?.role==='OWNER',splitOrderReady:g16Current?.splitOrderReady===true&&shop?.role==='OWNER',reservationExpiryReady:g16Current?.reservationExpiryReady===true,reservationAutoExpiryReady:g16Current?.reservationAutoExpiryReady===true}:undefined;
+    shift:g16Current?.shift??null,locations:g16Current?.multiLocationOrderReady?g16Current.locations.filter(l=>l.branchId===g16Location.branchId||g16Current.crossBranchOrderReady&&shop?.role==='OWNER'):[],crossBranchOrderReady:g16Current?.crossBranchOrderReady===true&&shop?.role==='OWNER',splitOrderReady:g16Current?.splitOrderReady===true&&shop?.role==='OWNER',allRemoteIssueReady:g16Current?.allRemoteIssueReady===true&&shop?.role==='OWNER',reservationExpiryReady:g16Current?.reservationExpiryReady===true,reservationAutoExpiryReady:g16Current?.reservationAutoExpiryReady===true}:undefined;
   const g16CheckoutReady=!g16Ui||!!g16Current&&(!g16Current.active||!!g16Location);
   // Guard pending native scanner API responses against shop/tenant switches.
   const activeScanShopId=useRef<string>('');
@@ -1233,6 +1234,7 @@ function App(){
         <button className={view==='shifts'?'active':''} onClick={()=>setView('shifts')}><Wallet size={18}/>{t('nav.shifts')}</button>
         {import.meta.env.VITE_G16_BRANCH_UI_ENABLED==='true'&&<button className={view==='branches'?'active':''} onClick={()=>setView('branches')}><Package size={18}/>{t('nav.branches')}</button>}
         <button className={view==='customers'?'active':''} onClick={()=>setView('customers')}><Users size={18}/>{t('nav.customers')}</button>
+        {!owner&&import.meta.env.VITE_G16_BRANCH_UI_ENABLED==='true'&&<button className={view==='branch-pickup'?'active':''} onClick={()=>setView('branch-pickup')}><Package size={18}/>{language==='bn'?'শাখা পিকআপ':'Branch pickup'}</button>}
         {owner&&<button className={view==='orders'?'active':''} onClick={()=>setView('orders')}><Wallet size={18}/>{t('nav.orders')}</button>}
         {owner&&<><button className={view==='reports'?'active':''} onClick={()=>setView('reports')}><BarChart3 size={18}/>{t('nav.reports')}</button>
           <button className={view==='expenses'?'active':''} onClick={()=>setView('expenses')}><Wallet size={18}/>{t('nav.expenses')}</button>
@@ -1434,6 +1436,7 @@ function App(){
         {view==='branches'&&import.meta.env.VITE_G16_BRANCH_UI_ENABLED==='true'&&<React.Suspense fallback={<p role="status">{t('common.loading')}</p>}><G16BranchWorkspace key={shop.id} shopId={shop.id} owner={!!owner} products={products} staff={staff}/></React.Suspense>}
         {view==='customers'&&<React.Suspense fallback={<p role="status">{t('app.loadingCustomers')}</p>}><CustomerManagement key={shop.id} shopId={shop.id} owner={!!owner} onStartBill={c=>{setRows([mkRow()]);setDiscountMode('NONE');setDiscountValue('');setCustomer(fromCustomer(c));setView('billing');}}
           onOpenEmi={SHOWROOM_EMI_UI_ENABLED&&owner?(invoiceId)=>{setEmiFocus({shopId:shop.id,invoiceId});setView('emi');}:undefined}/></React.Suspense>}
+        {view==='branch-pickup'&&!owner&&import.meta.env.VITE_G16_BRANCH_UI_ENABLED==='true'&&<React.Suspense fallback={<p role="status">{t('common.loading')}</p>}><G16CashierPickup key={shop.id} shopId={shop.id} active={subscriptionCanBill(shop)}/></React.Suspense>}
         {view==='orders'&&owner&&<React.Suspense fallback={<p role="status">{t('app.loadingDues')}</p>}><TrackedOrders key={shop.id} shopId={shop.id} shopName={shop.name} active={subscriptionCanBill(shop)}/></React.Suspense>}
         {view==='expenses'&&owner&&<React.Suspense fallback={<p role="status">{t('app.loadingExpenses')}</p>}><ExpenseManagement key={shop.id} shopId={shop.id} active={subscriptionCanBill(shop)} shopName={shop.name}/></React.Suspense>}
         {view==='purchases'&&owner&&<React.Suspense fallback={<p role="status">{t('app.loadingPurchases')}</p>}><SupplierPurchases key={shop.id} shopId={shop.id} active={subscriptionCanBill(shop)}/></React.Suspense>}

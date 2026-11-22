@@ -7,6 +7,7 @@ import {resolveG16ExistingOrderTx,g16CrossBranchPartialReturnReadyTx} from './br
 import {g16OriginalPostingBranchTx} from './branch/g16-finance-original-posting.js';
 import type {G16Principal} from './branch/g16-common.js';
 import {applyCanonicalReturnedSerials} from './electronics-serial-canonical.js';
+import type {SerialWarrantyReturnAuthorization} from './electronics-serial-domain.js';
 import {sealedPackSalesEnabled} from './commerce/serial-pack-sales.js';
 
 type Input=Extract<z.infer<typeof orderReturnInput>,{scope:'PARTIAL_ITEMS'}>;
@@ -39,7 +40,8 @@ const asQuantity=(m:bigint)=>String(m/1000n)+(m%1000n===0n?'':'.'+String(m%1000n
  * Credit is allocated from the original discounted line totals, not arbitrary
  * operator-entered money. Optional manual refund is never a provider transfer.
  */
-export async function returnPartialTrackedOrder(tx:OrderTx,actor:ShopActor,id:string,body:Input,g10Split?:G10RestrictedCashSplit,principal?:G16Principal){
+export async function returnPartialTrackedOrder(tx:OrderTx,actor:ShopActor,id:string,body:Input,g10Split?:G10RestrictedCashSplit,principal?:G16Principal,warrantyReturn?:SerialWarrantyReturnAuthorization){
+  if(warrantyReturn&&(actor.role!=='OWNER'||String(body.method)!=='EXCHANGE_CREDIT'||body.items.length!==1||body.items[0].invoiceLineId!==warrantyReturn.invoiceLineId||body.items[0].restockable||!body.items[0].inspected||g10Split))orderFail('SERIAL_WARRANTY_RETURN_AUTHORIZATION_MISMATCH','Exact approved warranty return required',409);
   await recheckOrderActor(tx,actor,true,true);
   const shop=actor.shopId;
   const invoiceQuery=await tx.query(
@@ -50,7 +52,8 @@ export async function returnPartialTrackedOrder(tx:OrderTx,actor:ShopActor,id:st
   if(!inv?.tracked_order)orderFail('NOT_FOUND','অর্ডার পাওয়া যায়নি',404);
   if(inv.status!=='POSTED')orderFail('ORDER_CLOSED','আগেই ফেরত বা বাতিল অর্ডার',409);
   const g16=await resolveG16ExistingOrderTx(tx,shop,actor,principal?.sessionHash,id);
-  const multiSource=Boolean(g16&&new Set(Object.values(g16.originalLineSources??{})).size>1);
+  if(g16&&warrantyReturn)orderFail('G10_ACTIVE_LOCATION_WRITER_PENDING','Active warranty exchange requires original location authority',409);
+  const multiSource=Boolean(g16&&(g16.crossBranch||new Set(Object.values(g16.originalLineSources??{})).size>1));
   if(g16){
     if(multiSource&&!await g16CrossBranchPartialReturnReadyTx(tx))orderFail('G16_CROSS_BRANCH_PARTIAL_RETURN_NOT_ADMITTED','Use original inspected full return for cross-branch orders',409);
     const special=body.items.some(x=>x.serialNumbers?.length||x.releaseSerialNumbers?.length||x.physicalPackIds?.length||x.releasePhysicalPackIds?.length||x.intactSealsInspected||x.damagedPackSerialNumbers?.length);
@@ -59,6 +62,7 @@ export async function returnPartialTrackedOrder(tx:OrderTx,actor:ShopActor,id:st
       orderFail('G16_PARTIAL_RETURN_SPECIAL_CUSTODY_REQUIRED','Special custody not certified',409);
     if(special&&!(await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_apply_exact_serial_partial_return(uuid,uuid,uuid,uuid,uuid,jsonb)') IS NOT NULL AS ready")).rows[0]?.ready)
       orderFail('G16_PARTIAL_RETURN_SPECIAL_CUSTODY_REQUIRED','Exact partial custody writer unavailable',409);
+    if(body.items.some(x=>x.restockable&&x.damagedPackSerialNumbers?.length)&&!(await tx.query<{ready:boolean}>("SELECT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid='public.invoice_order_partial_return_lines'::regclass AND attname='damaged_unit_ids' AND NOT attisdropped) AS ready")).rows[0]?.ready)orderFail('G16_PARTIAL_MIXED_PACK_SCHEMA_PENDING','Mixed condition return unavailable',409);
     const ready=await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_apply_original_partial_return(uuid,uuid,uuid,uuid,text,bigint,uuid,jsonb)') IS NOT NULL AS ready");
     if(!ready.rows[0]?.ready)orderFail('G16_TRACKED_ORDER_LOCATION_WRITER_REQUIRED','Partial return writer unavailable',409);
     if(multiSource){
@@ -217,7 +221,7 @@ export async function returnPartialTrackedOrder(tx:OrderTx,actor:ShopActor,id:st
     invoiceLineId:item.invoiceLineId,quantity:item.quantity,
     receivedQuantity:item.receivedQuantity,serialNumbers:item.serialNumbers,
     releaseSerialNumbers:item.releaseSerialNumbers,restockable:item.restockable
-  })));
+  })),warrantyReturn);
   let refundId:string|null=null;
   let physicalCashRefundId:string|null=null;
   let physicalCashPayoutId:string|null=null;

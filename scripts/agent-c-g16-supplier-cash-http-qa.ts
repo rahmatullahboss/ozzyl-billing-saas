@@ -24,7 +24,12 @@ try{
   if(noncashCandidate&&!(await db.query("SELECT to_regprocedure('public.g16_supplier_noncash_branch_guard()') IS NOT NULL AS ready")).rows[0].ready)await db.query(await readFile(new URL('../sql/candidates/agent_c_g16_supplier_noncash_branch_UNNUMBERED.sql',import.meta.url),'utf8'));
   const returnWac=process.env.AGENT_C_SUPPLIER_RETURN_WAC_QA==='YES';
   if(returnWac){
-    if(process.env.AGENT_C_REFUND_COST_PREINSTALLED==='YES'){
+    if(process.env.A00_FINAL_COMBINED_QA==='YES'){
+      const actual=(await db.query("SELECT prosrc FROM pg_proc WHERE oid='public.cogs_record_stock_movement()'::regprocedure")).rows[0].prosrc;
+      const file=process.env.AGENT_C_REFUND_COST_PREINSTALLED==='YES'?'agent_c_g16_immediate_refund_cost_UNNUMBERED.sql':'agent_c_g16_supplier_return_wac_UNNUMBERED.sql';
+      const sql=await readFile(new URL('../sql/candidates/'+file,import.meta.url),'utf8');
+      assert.equal(actual,sql.split(String.fromCharCode(36,36))[1],'combined exact original cost writer required');
+    }else if(process.env.AGENT_C_REFUND_COST_PREINSTALLED==='YES'){
       const proof=await db.query("SELECT position('NEW.kind=''REFUND'' AND current_user' in pg_get_functiondef('public.cogs_record_stock_movement()'::regprocedure))>0 AS ready");
       assert.equal(proof.rows[0].ready,true,'refund cost successor required');
     }else await db.query(await readFile(new URL('../sql/candidates/agent_c_g16_supplier_return_wac_UNNUMBERED.sql',import.meta.url),'utf8'));
