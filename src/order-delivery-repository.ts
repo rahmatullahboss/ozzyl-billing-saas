@@ -14,7 +14,7 @@ import {validateScaleInvoiceLineTx} from './commerce/mus04-scale-scan.js';
 import {calculateBillDiscount} from './bill-discount.js';
 import {readTaxPolicy} from './retail/tax-service.js';
 import {attributePostedCashPayment} from './retail/cash-shift-repository.js';
-import {prepareG16NewOrderTx,type G16OrderContext} from './branch/g16-tracked-order.js';
+import {prepareG16NewOrderTx,resolveG16ExistingOrderTx,g16CrossBranchOrderReadyTx,type G16OrderContext} from './branch/g16-tracked-order.js';
 import type {ShopActor} from './auth.js';
 import type {G16Principal} from './branch/g16-common.js';
 import {g16OriginalPostingBranchTx} from './branch/g16-finance-original-posting.js';
@@ -211,7 +211,16 @@ export async function orderDetail(tx:OrderTx,shop:string,id:string):Promise<Trac
     actorUserId:h.actor_user_id,recipientName:h.recipient_name,note:h.note,
     items:handLines.rows.filter(l=>l.handover_id===h.id).map(l=>({invoiceLineId:l.invoice_line_id,quantity:l.quantity}))
   }));
-  return {order:orderDto(invoice,lines),payments,handovers:handoversDto,
+  let g16HandoverLineSources:TrackedOrderDetailResponse['g16HandoverLineSources'];
+  if(g16RuntimeEnabled()&&invoice.issue_branch_id&&lines.some(l=>l.sourceLocationId)&&await g16CrossBranchOrderReadyTx(tx)){
+    const sources=await tx.query<NonNullable<TrackedOrderDetailResponse['g16HandoverLineSources']>[number]>(`SELECT l.id AS "invoiceLineId",
+      loc.id AS "locationId",loc.name AS "locationName",b.id AS "branchId",b.name AS "branchName"
+      FROM invoice_lines l JOIN inventory_locations loc ON loc.shop_id=l.shop_id AND loc.id=l.source_location_id
+      JOIN branches b ON b.shop_id=loc.shop_id AND b.id=loc.branch_id
+      WHERE l.shop_id=$1 AND l.invoice_id=$2 AND l.requires_delivery ORDER BY l.line_no`,[shop,id]);
+    if(sources.rows.some(s=>s.branchId!==invoice.issue_branch_id))g16HandoverLineSources=sources.rows;
+  }
+  return {order:orderDto(invoice,lines),payments,handovers:handoversDto,...(g16HandoverLineSources?{g16HandoverLineSources}:{}),
     audit:audits.rows.map(a=>({id:a.id,action:a.action,actorUserId:a.user_id,createdAt:iso(a.created_at),reason:a.detail?.reason??null,...(a.detail?.reservationExpired===true?{reservationExpired:true,expiresOn:a.detail.expiresOn}:{})}))};
 }
 /** Owner can view all orders. A cashier may view only their own invoices issued today;
@@ -285,12 +294,13 @@ export async function orderDetailForActor(actor:ShopActor,id:string):Promise<Tra
     if(loc.rows.length===1)return {...detail,g16FullReturnLocation:loc.rows[0],g16PartialReturnEnabled:authority.rows[0].partialReady&&loc.rows.length===1&&((authority.rows[0].partialSerialReady&&process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED==='1')||(!packLines.length&&!(await tx.query<{special:boolean}>(`SELECT EXISTS(SELECT 1 FROM invoice_lines l WHERE l.shop_id=$1 AND l.invoice_id=$2 AND (EXISTS(SELECT 1 FROM electronics_product_profiles x WHERE x.shop_id=l.shop_id AND x.product_id=l.product_id AND x.serial_tracking_enabled) OR EXISTS(SELECT 1 FROM electronics_serial_units x WHERE x.shop_id=l.shop_id AND x.product_id=l.product_id))) AS special`,[actor.shopId,id])).rows[0]?.special))};
     const multi=await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_restore_original_multilocation_return(uuid,uuid,uuid,uuid,text,bigint,uuid,jsonb)') IS NOT NULL AS ready");
     if(!multi.rows[0]?.ready)return {...detail,g16FullReturnLocation:null,g16PartialReturnEnabled:false};
+    const crossBranchReady=actor.role==='OWNER'&&await g16CrossBranchOrderReadyTx(tx);
     const shelves=await tx.query<{invoiceLineId:string;id:string;name:string;branchId:string}>(`SELECT l.id AS "invoiceLineId",loc.id,loc.name,loc.branch_id AS "branchId"
       FROM invoice_lines l JOIN invoices i ON i.shop_id=l.shop_id AND i.id=l.invoice_id
       JOIN inventory_locations loc ON loc.shop_id=l.shop_id AND loc.id=l.source_location_id
       JOIN catalog_products p ON p.shop_id=l.shop_id AND p.id=l.product_id
       WHERE l.shop_id=$1 AND l.invoice_id=$2 AND l.requires_delivery AND l.unit_code='PCS'
-      AND l.bundle_base_factor IS NULL AND l.scale_base_units IS NULL AND loc.active AND loc.kind='SALEABLE' AND loc.branch_id=i.issue_branch_id
+      AND l.bundle_base_factor IS NULL AND l.scale_base_units IS NULL AND loc.active AND loc.kind='SALEABLE' AND (loc.branch_id=i.issue_branch_id OR $3::boolean)
       AND p.active AND p.track_stock AND p.unit_code='PCS'
       AND NOT EXISTS(SELECT 1 FROM electronics_product_profiles WHERE shop_id=p.shop_id AND product_id=p.id AND serial_tracking_enabled)
       AND NOT EXISTS(SELECT 1 FROM electronics_serial_units WHERE shop_id=p.shop_id AND product_id=p.id)
@@ -299,7 +309,7 @@ export async function orderDetailForActor(actor:ShopActor,id:string):Promise<Tra
       AND NOT EXISTS(SELECT 1 FROM catalog_product_variants WHERE shop_id=p.shop_id AND product_id=p.id)
       AND NOT EXISTS(SELECT 1 FROM product_bundle_components WHERE shop_id=p.shop_id AND product_id=p.id)
       AND NOT EXISTS(SELECT 1 FROM product_selling_units WHERE shop_id=p.shop_id AND product_id=p.id AND base_units_per_unit<>1)
-      ORDER BY l.id`,[actor.shopId,id]);
+      ORDER BY l.id`,[actor.shopId,id,crossBranchReady]);
     return {...detail,g16FullReturnLocation:null,g16PartialReturnEnabled:false,g16FullReturnLineLocations:shelves.rows.length===detail.order.lineItems.length&&new Set(shelves.rows.map(x=>x.id)).size>1?shelves.rows:undefined};
   });
 }
@@ -332,9 +342,16 @@ async function appendHandover(
   tx:OrderTx,shop:string,actor:string,invoiceId:string,body:TrackedOrderHandoverInput,stock:OrderStockPort,
   g16?:G16OrderContext|null,carryover?:SerialWarrantyCarryover
 ){
+  let handoverBranch=g16?.issueBranchId;
+  if(g16?.crossBranch){
+    const branches=new Set(body.items.map(item=>g16.originalLineBranches?.[item.invoiceLineId]));
+    if(branches.size!==1||branches.has(undefined))
+      orderFail('G16_HANDOVER_ONE_PHYSICAL_BRANCH_REQUIRED','একবারে একটি শাখার পণ্য হস্তান্তর করুন',422);
+    handoverBranch=[...branches][0];
+  }
   const hand=await tx.query(
     `INSERT INTO invoice_handovers(shop_id,invoice_id,handed_over_on,recorded_at,actor_user_id,recipient_name,recipient_phone,note${g16?',handover_branch_id':''}) VALUES($1,$2,$3::date,clock_timestamp(),$4,$5,$6,$7${g16?',$8':''}) RETURNING id`,
-    [shop,invoiceId,body.handedOverOn,actor,body.recipientName??null,body.recipientPhone??null,body.note??null,...(g16?[g16.issueBranchId]:[])]
+    [shop,invoiceId,body.handedOverOn,actor,body.recipientName??null,body.recipientPhone??null,body.note??null,...(g16?[handoverBranch]:[])]
   );
   const handId=hand.rows[0].id as string;
   // The stock engine alone inserts each handover line, updates quantities and
@@ -412,6 +429,8 @@ export async function createOrder(tx:OrderTx,shop:string,actor:string,
     if(body.reservationExpiresOn<dhakaToday())orderFail('G16_EXPIRY_DATE_INVALID','Reservation expiry cannot be in the past',422);
   }
   const sourceByNumber=new Map<number,string>();
+  const branchByNumber=new Map<number,string>();
+  let crossBranch=false;
   if(body.lineSources){
     if(!g16||!authenticated||!principal||expanded.groups.length)
       orderFail('G16_LINE_LOCATION_NOT_ACTIVE','Original line location assignment requires ACTIVE G16',409);
@@ -433,10 +452,18 @@ export async function createOrder(tx:OrderTx,shop:string,actor:string,
     // branch and authenticated principal. Original SQL writer rechecks again.
     for(const item of body.lineSources){
       const selected=await prepareG16NewOrderTx(tx,shop,authenticated!,principal!.sessionHash,item.sourceLocationId,body.initialPayments.length);
-      if(!selected||selected.issueBranchId!==g16!.issueBranchId||selected.authorityEpoch!==g16!.authorityEpoch)
-        orderFail('G16_LINE_LOCATION_BRANCH_MISMATCH','Line stock source must be in the original issuing branch',409);
+      if(!selected||selected.authorityEpoch!==g16!.authorityEpoch)
+        orderFail('G16_LINE_LOCATION_BRANCH_MISMATCH','Line stock authority does not match',409);
+      if(selected!.issueBranchId!==g16!.issueBranchId){
+        if(authenticated!.role!=='OWNER'||body.handoverMethod==='TAKE_NOW'||!await g16CrossBranchOrderReadyTx(tx))
+          orderFail('G16_LINE_LOCATION_BRANCH_MISMATCH','Cross-branch stock requires admitted owner-controlled delayed fulfillment',409);
+        crossBranch=true;
+      }
       sourceByNumber.set(item.lineNo,item.sourceLocationId);
+      branchByNumber.set(item.lineNo,selected!.issueBranchId);
     }
+    if(crossBranch&&!effectiveLines.some((_,i)=>(branchByNumber.get(i+1)??g16!.issueBranchId)===g16!.issueBranchId))
+      orderFail('G16_ISSUING_BRANCH_LINE_REQUIRED','At least one line must originate at the issuing branch',422);
   }
   const originalLineSources:Record<string,string>={};
   const customer=await resolveCheckoutCustomer(tx,shop,body.customer);
@@ -507,7 +534,7 @@ export async function createOrder(tx:OrderTx,shop:string,actor:string,
       quantity:l.quantity,serialNumbers:input.serialNumbers,physicalPackIds:input.physicalPackIds});
   }
   // Agent 02 alone writes catalog and invoice-line reservations, in this transaction.
-  if(g16&&sourceByNumber.size)g16={...g16,originalLineSources};
+  if(g16&&sourceByNumber.size)g16={...g16,originalLineSources,crossBranch};
   const reservation=await stock.reserveTrackedOrderStock(tx,shop,id,g16);
   if(reservation.invoiceId!==id)orderFail('STOCK_RESERVATION_MISMATCH','রিজার্ভ ইনভয়েস মিলছে না',409);
   await allocateCanonicalInvoiceSerials(tx,shop,actor,serialLines,true,new Date(),g16,carryover);
@@ -556,8 +583,10 @@ export async function collectOrder(tx:OrderTx,shop:string,actor:string,id:string
           AND (l.product_id IS NOT NULL OR l.requires_delivery=true)
           AND (l.source_location_id IS NULL OR loc.branch_id IS DISTINCT FROM $3::uuid
             OR $3::uuid IS NULL) LIMIT 1`,[shop,id,inv.issue_branch_id??null]);
-      if(unproven.rowCount)
-        orderFail('G16_ORDER_ORIGINAL_SOURCE_UNPROVEN','পণ্যের মূল শাখা যাচাই হয়নি',409);
+      if(unproven.rowCount){
+        if(!principal||!(await resolveG16ExistingOrderTx(tx,shop,principal.actor,principal.sessionHash,id))?.crossBranch)
+          orderFail('G16_ORDER_ORIGINAL_SOURCE_UNPROVEN','পণ্যের মূল শাখা যাচাই হয়নি',409);
+      }
     }
   }
   // A credit adjustment lowers the receivable; a manual refund lowers the

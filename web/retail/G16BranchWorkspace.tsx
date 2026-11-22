@@ -2,6 +2,7 @@ import React,{useEffect,useState,useCallback,useRef} from 'react';
 import './g16-branch-workspace.css';
 import {G16PcsQuarantine} from './G16PcsQuarantine.js';
 import {G16StockReconciliation} from './G16StockReconciliation.js';
+import {G16ProductAvailability} from './G16ProductAvailability.js';
 import {G16SerialInspection} from './G16SerialInspection.js';
 import {G16NonstockSerials} from './G16NonstockSerials.js';
 import {G16HistoricalSerialRelease} from './G16HistoricalSerialRelease.js';
@@ -35,7 +36,9 @@ const financeEventLabels:Record<string,string>={
   EXCHANGE_CREDIT_APPLIED:'এক্সচেঞ্জ ক্রেডিট প্রয়োগ',CASH_REFUND_RECORDED:'নগদ রিফান্ড রেকর্ড',
   MANUAL_NONCASH_REFUND_RECORDED:'ম্যানুয়াল ব্যাংক/মোবাইল রিফান্ড',EXCHANGE_CREDIT_RELEASED:'এক্সচেঞ্জ ক্রেডিট ফেরত',
   DRAWER_COLLECTION:'প্রকৃত ড্রয়ার আদায়',DRAWER_REFUND_DISBURSED:'প্রকৃত ড্রয়ার রিফান্ড',
-  SUPPLIER_CASH_PAID:'সাপ্লায়ারকে প্রকৃত নগদ প্রদান',SUPPLIER_CASH_RECEIVED:'সাপ্লায়ারের প্রকৃত নগদ ফেরত'};
+  SUPPLIER_CASH_PAID:'সাপ্লায়ারকে প্রকৃত নগদ প্রদান',SUPPLIER_CASH_RECEIVED:'সাপ্লায়ারের প্রকৃত নগদ ফেরত',
+  SUPPLIER_BANK_PAID_RECORDED:'সাপ্লায়ার ব্যাংক প্রদান (রেকর্ড)',SUPPLIER_MOBILE_PAID_RECORDED:'সাপ্লায়ার মোবাইল প্রদান (রেকর্ড)',
+  SUPPLIER_BANK_REFUND_RECORDED:'সাপ্লায়ার ব্যাংক ফেরত (রেকর্ড)',SUPPLIER_MOBILE_REFUND_RECORDED:'সাপ্লায়ার মোবাইল ফেরত (রেকর্ড)'};
 type BranchMarginTotals={state:'TOO_LARGE'|'COMPLETE_SCAN';totalInvoices:string;scanLimit:number;
   verifiedInvoices:number|null;unknownInvoices:number|null;verifiedOnlyTotals:BranchMargin['verifiedOnlyTotalsOnPage']|null;
   fullPeriodGrossMarginMinor:string|null;asOf:string};
@@ -198,6 +201,7 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
   const [requestedBase,setRequestedBase]=useState('1');
   const [dispatchAmount,setDispatchAmount]=useState<Record<string,string>>({});
   const [serialSelection,setSerialSelection]=useState<Record<string,string[]>>({});
+
   const [receiptAmount,setReceiptAmount]=useState<Record<string,{accepted:string;quarantine:string;lost:string;returned:string}>>({});
   const [inspection,setInspection]=useState('');
   const [originReturnAmounts,setOriginReturnAmounts]=useState<Record<string,string>>({});
@@ -263,6 +267,8 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
       throw Error('G16_INVALID_BASE_QUANTITY');
     return Number(raw);
   };
+
+
   const selectedIds=(line:Line,lane:SerialLane)=>serialSelection[line.id+':'+lane]??[];
   const serialPicker=(line:Line,lane:SerialLane,options:SerialOption[],expected:number)=>{
     if(!line.serialOptions?.tracked)return null;
@@ -489,6 +495,7 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
               <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>
           <label>পরিদর্শন / ক্ষতি প্রমাণ<input value={inspection} onChange={e=>setInspection(e.target.value)}
             placeholder="অনুমোদিত physical inspection evidence"/></label>
+
           <button className="primary" disabled={pending}>Receive / Reconcile</button>
         </form>}
         {['DISPATCHED','PARTIALLY_RECEIVED'].includes(transferStatus)&&
@@ -536,6 +543,7 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
     </section>
     {owner&&<G16PcsQuarantine key={'quarantine:'+shopId} shopId={shopId} products={products}
       locations={locations} active={report?.authority.mode==='ACTIVE'} onChanged={refresh}/>}
+    <G16ProductAvailability key={shopId} shopId={shopId} products={products}/>
     {owner&&<G16StockReconciliation key={shopId} products={products}
       load={id=>requestJson(shopId,'/inventory-reconciliation/'+encodeURIComponent(id))}/>}
     {owner&&selectedBranch&&<section className="g16-panel">

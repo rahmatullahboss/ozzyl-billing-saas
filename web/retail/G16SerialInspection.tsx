@@ -63,7 +63,7 @@ export function G16SerialInspection({shopId,source,locations,onReleased}:{shopId
  if(!enabled&&!error&&!loading)return null;
  return <section aria-label="Serial quarantine inspection">
   <h3>কোয়ারেন্টাইন সিরিয়াল পরীক্ষা ও ছাড়</h3>
-  <G16QuarantinedPacks key={endpoint} shopId={shopId} sourceId={source.id} disabled={locked} onOpened={async()=>{await load();await onReleased();}}/>
+  <G16QuarantinedPacks key={endpoint} shopId={shopId} sourceId={source.id} destinations={eligible} disabled={locked} onOpened={async()=>{await load();await onReleased();}}/>
   {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
   {loading&&<p role="status">Loading serial custody…</p>}
   {enabled&&<form onSubmit={submit}>

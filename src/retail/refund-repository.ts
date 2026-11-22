@@ -43,6 +43,22 @@ const toResult=(r:StoredRefund):RefundResult=>({
   recordedOnly:true,externalReversalExecuted:false
 });
 
+async function immediateAllocationInstalled(tx:PoolClient):Promise<boolean>{
+  return (await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_allocate_original_immediate_refund_payment(uuid,uuid,uuid,uuid,text)') IS NOT NULL AS ready")).rows[0]?.ready===true;
+}
+async function immediatePaymentSources(tx:PoolClient,shopId:string,invoiceId:string,total:number){
+  const {rows}=await tx.query<{id:string;amountMinor:string;method:string;valid:boolean}>(`
+    SELECT p.id,p.amount_minor::text AS "amountMinor",p.method,
+      (p.collected_branch_id=i.issue_branch_id AND p.received_by=i.cashier_user_id AND
+       p.received_at IS NOT NULL AND p.received_at>=i.created_at AND p.received_at<=clock_timestamp()
+       AND p.received_on=(p.received_at AT TIME ZONE 'Asia/Dhaka')::date
+       AND p.method IN('CASH','MANUAL_BANK','MANUAL_MOBILE')) IS TRUE AS valid
+    FROM invoice_payments p JOIN invoices i ON i.shop_id=p.shop_id AND i.id=p.invoice_id
+    WHERE p.shop_id=$1 AND p.invoice_id=$2 ORDER BY p.id`,[shopId,invoiceId]);
+  const valid=rows.length>0&&rows.length<=50&&rows.every(p=>p.valid&&/^[1-9][0-9]*$/.test(p.amountMinor))
+    &&rows.reduce((n,p)=>n+BigInt(p.amountMinor),0n)===BigInt(total);
+  return {valid,sources:valid?rows.map(p=>({paymentId:p.id,amountMinor:safeMinor(p.amountMinor),method:p.method})):[]};
+}
 async function recheckMember(tx:PoolClient,actor:RefundActor){
   const row=await tx.query<MembershipRow>(
     'SELECT role,active FROM memberships WHERE shop_id=$1 AND user_id=$2 AND invite_revoked_at IS NULL FOR SHARE',
@@ -148,6 +164,7 @@ export async function performFullRefundTx(
     const authority=g16RuntimeEnabled()?(await tx.query<{mode:string;epoch:string}>("SELECT mode,epoch::text FROM g16_shop_authority WHERE shop_id=$1",[actor.shopId])).rows[0]:undefined;
     const active=authority?.mode==='ACTIVE';
     let refundBranch:string|null=null;
+    const allocationRequired=active&&await immediateAllocationInstalled(tx);
     if(active){
       if(actor.role!=='OWNER'||!principal)fail(403,'G16_IMMEDIATE_REFUND_OWNER_REQUIRED','Owner and authenticated session required');
       if(!input.receivedItems?.length||input.receivedSerials||!input.branchId)fail(422,'G16_IMMEDIATE_REFUND_INSPECTION_REQUIRED','Confirm every original line, actual receiving shelf and refund branch');
@@ -158,6 +175,8 @@ export async function performFullRefundTx(
       if(input.receivedItems!.some(x=>x.damagedPackSerialNumbers!==undefined)&&!(await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_immediate_damaged_refund_member(uuid,uuid,uuid,boolean)') IS NOT NULL AS ready")).rows[0]?.ready)fail(409,'G16_IMMEDIATE_DAMAGED_PACK_SCHEMA_PENDING','Damaged pack inspection unavailable');
       if(input.receivedItems!.some(x=>x.damagedPackSerialNumbers!==undefined&&x.intactSealsInspected===true)&&!(await tx.query<{ready:boolean}>("SELECT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('public.g16_immediate_refund_lines') AND attname='damaged_unit_ids' AND NOT attisdropped) AS ready")).rows[0]?.ready)fail(409,'G16_IMMEDIATE_MIXED_PACK_SCHEMA_PENDING','Mixed pack inspection unavailable');
       refundBranch=await g16OriginalPostingBranchTx(tx,actor.shopId,principal,{kind:'REFUND',branchId:input.branchId!,method:input.method,cashShiftId:input.cashShiftId});
+      if(allocationRequired&&!(await immediatePaymentSources(tx,actor.shopId,invoiceId,total)).valid)
+        fail(409,'G16_IMMEDIATE_PAYMENT_EVIDENCE_INCOMPLETE','Original payment collector, date, branch or amount evidence incomplete');
     }else if(input.branchId||input.cashShiftId||input.receivedItems)fail(409,'G16_IMMEDIATE_REFUND_NOT_ACTIVE','Location refund authority not active');
     const record=await tx.query<StoredRefund>(
       `INSERT INTO refund_records
@@ -205,6 +224,20 @@ export async function performFullRefundTx(
         ...(active?{stockLinesNonrestockable:input.receivedItems!.filter(x=>x.damagedPackSerialNumbers!==undefined&&!x.intactSealsInspected).length,stockLinesMixedCondition:input.receivedItems!.filter(x=>x.damagedPackSerialNumbers!==undefined&&x.intactSealsInspected).length}:{}),reason:redactAuditText(input.reason)
       }),ipAddress]);
     const output=toResult(record.rows[0]);
+    if(allocationRequired){
+        try{
+          const proof=await tx.query<{result:NonNullable<RefundResult['paymentAllocations']>}>(
+            'SELECT public.g16_allocate_original_immediate_refund_payment($1,$2,$3,$4,$5) AS result',
+            [actor.shopId,invoiceId,record.rows[0].id,actor.id,principal!.sessionHash]);
+          const allocations=proof.rows[0]?.result;
+          if(!Array.isArray(allocations)||!allocations.length||new Set(allocations.map(a=>a.paymentId)).size!==allocations.length||
+             allocations.some(a=>!Number.isSafeInteger(a.amountMinor)||a.amountMinor<=0)||
+             allocations.reduce((n,a)=>n+BigInt(a.amountMinor),0n)!==BigInt(total))
+            fail(409,'G16_IMMEDIATE_REFUND_ALLOCATION_UNPROVEN','Original payment allocation mismatch');
+          output.paymentAllocations=allocations;
+          output.paymentAllocationStatus='COMPLETE';
+        }catch(error){const e=error as {code?:string};if(e.code==='42501'||e.code==='23514'||e.code==='23505')fail(e.code==='42501'?403:409,'G16_IMMEDIATE_REFUND_ALLOCATION_CONFLICT','Original payment allocation failed');throw error;}
+    }
     await tx.query(
       'UPDATE idempotency_keys SET response_json=$1 WHERE shop_id=$2 AND action=$3 AND idem_key=$4',
       [JSON.stringify(output),actor.shopId,action,key]);
@@ -221,13 +254,17 @@ export async function recordFullRefund(
 export async function readImmediateRefundContext(actor:RefundActor,invoiceId:string){
   if(!g16RuntimeEnabled())return {active:false};
   return scopedTx(actor.shopId,async tx=>{
+    await recheckMember(tx,actor);
     const mode=await tx.query<{mode:string}>("SELECT mode FROM g16_shop_authority WHERE shop_id=$1",[actor.shopId]);
     if(mode.rows[0]?.mode!=='ACTIVE')return {active:false};
     if(actor.role!=='OWNER')return {active:true,eligible:false,lines:[]};
     const ready=await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_restore_original_immediate_refund(uuid,uuid,uuid,uuid,text,bigint,uuid,jsonb)') IS NOT NULL AS ready");
     if(!ready.rows[0]?.ready)return {active:true,eligible:false,lines:[]};
-    const bill=await tx.query("SELECT id FROM invoices WHERE shop_id=$1 AND id=$2 AND NOT tracked_order AND status='POSTED' AND total_minor>0 AND total_minor=paid_minor AND issue_branch_id IS NOT NULL",[actor.shopId,invoiceId]);
+    const bill=await tx.query<{id:string;total:string}>("SELECT id,total_minor::text AS total FROM invoices WHERE shop_id=$1 AND id=$2 AND NOT tracked_order AND status='POSTED' AND total_minor>0 AND total_minor=paid_minor AND issue_branch_id IS NOT NULL",[actor.shopId,invoiceId]);
     if(!bill.rowCount)return {active:true,eligible:false,lines:[]};
+    const allocationRequired=await immediateAllocationInstalled(tx);
+    const paymentEvidence=allocationRequired?await immediatePaymentSources(tx,actor.shopId,invoiceId,safeMinor(bill.rows[0].total)):null;
+    if(paymentEvidence&&!paymentEvidence.valid)return {active:true,eligible:false,lines:[],allocationRequired:true,allocationBlocker:'G16_IMMEDIATE_PAYMENT_EVIDENCE_INCOMPLETE'};
     const rows=await tx.query<{invoiceLineId:string;productId:string;description:string;quantity:string;sourceLocationId:string;locationName:string;serialCount:number;packCount:number;eligible:boolean}>(`
       SELECT l.id AS "invoiceLineId",l.product_id AS "productId",l.description,l.quantity::text AS quantity,
         l.source_location_id AS "sourceLocationId",loc.name AS "locationName",
@@ -245,8 +282,8 @@ export async function readImmediateRefundContext(actor:RefundActor,invoiceId:str
     const lines=rows.rows;
     const damagedPackAvailable=(await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_immediate_damaged_refund_member(uuid,uuid,uuid,boolean)') IS NOT NULL AS ready")).rows[0]?.ready===true;
     const mixedPackAvailable=damagedPackAvailable&&(await tx.query<{ready:boolean}>("SELECT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('public.g16_immediate_refund_lines') AND attname='damaged_unit_ids' AND NOT attisdropped) AS ready")).rows[0]?.ready===true;
-    return {active:true,damagedPackAvailable,mixedPackAvailable,eligible:lines.length>0&&lines.every(l=>l.eligible&&(!l.packCount||sealedPackSalesEnabled())&&(!l.serialCount||process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED==='1')),lines};
-  },{readOnly:true});
+    return {active:true,damagedPackAvailable,mixedPackAvailable,allocationRequired,...(paymentEvidence?{originalPayments:paymentEvidence.sources}:{}),eligible:lines.length>0&&lines.every(l=>l.eligible&&(!l.packCount||sealedPackSalesEnabled())&&(!l.serialCount||process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED==='1')),lines};
+  },{isolation:'REPEATABLE READ'});
 }
 export async function readRefundPolicy(shopId:string,ownerId:string){
   return scopedTx(shopId,async tx=>{
@@ -289,11 +326,25 @@ export async function readInvoiceRefund(
     const r=await tx.query<StoredRefund>(
       `SELECT r.id,r.invoice_id,r.amount_minor::text,r.method,r.reason,r.reference,r.recorded_at
        FROM refund_records r JOIN invoices i ON i.shop_id=r.shop_id AND i.id=r.invoice_id
-       WHERE r.shop_id=$1 AND r.invoice_id=$2
+       WHERE r.shop_id=$1 AND r.invoice_id=$2 AND NOT i.tracked_order AND i.status='REFUNDED'
+         AND r.partial_return_id IS NULL
          AND ($3='OWNER' OR (i.cashier_user_id=$4
            AND (i.created_at AT TIME ZONE 'Asia/Dhaka')::date =
                (transaction_timestamp() AT TIME ZONE 'Asia/Dhaka')::date))`,
       [actor.shopId,invoiceId,actor.role,actor.id]);
-    return r.rows[0]?toResult(r.rows[0]):null;
-  });
+    if(!r.rows[0])return null;
+    const output=toResult(r.rows[0]);
+    if(actor.role==='OWNER'&&await immediateAllocationInstalled(tx)){
+      const {rows}=await tx.query<{paymentId:string;amountMinor:string;valid:boolean}>(`
+        SELECT a.payment_id AS "paymentId",a.amount_minor::text AS "amountMinor",
+          (a.invoice_id=$2 AND p.invoice_id=$2 AND a.amount_minor=p.amount_minor) IS TRUE AS valid
+        FROM g16_refund_payment_allocations a JOIN invoice_payments p ON p.shop_id=a.shop_id AND p.id=a.payment_id
+        WHERE a.shop_id=$1 AND a.refund_id=$3 ORDER BY a.payment_id`,[actor.shopId,invoiceId,output.id]);
+      const complete=rows.length>0&&rows.every(a=>a.valid&&/^[1-9][0-9]*$/.test(a.amountMinor))
+        &&rows.reduce((n,a)=>n+BigInt(a.amountMinor),0n)===BigInt(output.amountMinor);
+      output.paymentAllocationStatus=complete?'COMPLETE':'UNKNOWN_OR_INCOMPLETE';
+      if(complete)output.paymentAllocations=rows.map(a=>({paymentId:a.paymentId,amountMinor:safeMinor(a.amountMinor)}));
+    }
+    return output;
+  },{isolation:'REPEATABLE READ'});
 }

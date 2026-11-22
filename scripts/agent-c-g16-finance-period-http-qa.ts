@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import {randomUUID,createHash} from 'node:crypto';
 import pg from 'pg';
+import {readFile} from 'node:fs/promises';
 for(const k of ['DATABASE_URL','DATABASE_OWNER_URL','G16_DATABASE_URL','CASH_REFUND_DATABASE_URL','PGHOST','PGPORT','PGDATABASE','GITHUB_ACTIONS'])if(process.env[k])throw Error('EXISTING_TARGET_DENIED '+k);
 if(process.env.NODE_ENV==='production'||process.env.A00_COMBINED_DISPOSABLE_QA!=='YES')throw Error('DISPOSABLE_QA_REQUIRED');
 const port=process.env.G16_QA_PORT;assert.match(port??'',/^55\d{3}$/);
@@ -14,6 +15,8 @@ let app:Awaited<ReturnType<typeof import('../src/app.js')['buildApp']>>|undefine
 try{
  const proof=(await db.query("SELECT current_database() db,current_setting('server_version_num')::int v,(SELECT count(*)::int FROM schema_migrations) ledger,to_regclass('public.g16_cash_shift_handover_receipts') handover")).rows[0];
  assert.equal(proof.db,'g16qa');assert.equal(Math.floor(proof.v/10000),18);assert.equal(proof.ledger,87);assert.ok(proof.handover);
+ const immediateAllocation=process.env.AGENT_C_IMMEDIATE_ALLOCATION_QA==='YES';
+ if(immediateAllocation&&!(await db.query("SELECT to_regprocedure('public.g16_allocate_original_immediate_refund_payment(uuid,uuid,uuid,uuid,text)') IS NOT NULL AS ready")).rows[0].ready)await db.query(await readFile(new URL('../sql/candidates/agent_c_g16_immediate_refund_allocation_UNNUMBERED.sql',import.meta.url),'utf8'));
  const tx=await db.connect();
  try{
  await tx.query('BEGIN');await tx.query("SELECT set_config('app.shop_id',$1,true)",[shop]);
@@ -270,11 +273,17 @@ try{
  const immediate=ok(await send('/bills',{sourceLocationId:location,
    customer:{name:'Immediate refund QA',phone:'01712345678'},
    lines:[{description:'Synthetic PCS',quantity:'1',unitPriceMinor:100,productId:product}],
-   payments:[{method:'MANUAL_BANK',amountMinor:100}]}));
+   payments:immediateAllocation?[{method:'MANUAL_BANK',amountMinor:60},{method:'MANUAL_MOBILE',amountMinor:40}]:[{method:'MANUAL_BANK',amountMinor:100}]}));
  const immediateLine=(await db.query('SELECT id FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2',[shop,immediate.id])).rows[0].id;
  const immediateKey=randomUUID(),immediatePath='/bills/'+immediate.id+'/refund';
  const immediateBody={confirmed:true,reason:'Synthetic original POS return',method:'MANUAL_MOBILE',expectedAmountMinor:100,
    branchId:otherBranch,receivedItems:[{invoiceLineId:immediateLine,returnLocationId:location,inspected:true}]};
+ if(immediateAllocation){
+   const context=ok(await send(immediatePath+'-context'));
+   assert.equal(context.eligible,true);assert.equal(context.allocationRequired,true);
+   assert.deepEqual(context.originalPayments.map((p:any)=>[p.method,p.amountMinor]).sort(),[['MANUAL_BANK',60],['MANUAL_MOBILE',40]]);
+   assert.equal(ok(await send(immediatePath+'-context',undefined,randomUUID(),cashierToken)).eligible,false);
+ }
  const immediateRefund=await send(immediatePath,immediateBody,immediateKey);
  assert.equal(immediateRefund.statusCode,201,immediateRefund.body);
  const immediateReplay=await send(immediatePath,immediateBody,immediateKey);
@@ -289,8 +298,8 @@ try{
  assert.equal(delta(immediateAfterA,immediateBeforeA,'RETURN_CREDIT','shop'),100n);
  const method=(p:any,d:string,m:string)=>p.paymentMethods.find((x:any)=>x.direction===d&&x.method===m);
  const methodDelta=(after:any,before:any,d:string,m:string,scope='branch')=>BigInt(method(after,d,m)[scope].minor)-BigInt(method(before,d,m)[scope].minor);
- assert.equal(methodDelta(immediateAfterA,immediateBeforeA,'COLLECTION','MANUAL_BANK'),100n);
- assert.equal(methodDelta(immediateAfterA,immediateBeforeA,'COLLECTION','MANUAL_MOBILE'),0n);
+ assert.equal(methodDelta(immediateAfterA,immediateBeforeA,'COLLECTION','MANUAL_BANK'),immediateAllocation?60n:100n);
+ assert.equal(methodDelta(immediateAfterA,immediateBeforeA,'COLLECTION','MANUAL_MOBILE'),immediateAllocation?40n:0n);
  assert.equal(methodDelta(immediateAfterB,immediateBeforeB,'REFUND','MANUAL_MOBILE'),100n);
  assert.equal(methodDelta(immediateAfterB,immediateBeforeB,'REFUND','MANUAL_BANK'),0n);
  assert.equal(methodDelta(immediateAfterB,immediateBeforeB,'REFUND','MANUAL_MOBILE','shop'),100n);
@@ -300,5 +309,72 @@ try{
  assert.equal(BigInt(lifetimeAfter.originalSaleReturnCreditsMinor)-BigInt(lifetimeBefore.originalSaleReturnCreditsMinor),100n);
  assert.equal(lifetimeAfter.netSalesMinor,lifetimeBefore.netSalesMinor);
  console.log('PASS real immediate POS refund revenue attribution, cross-branch refund and replay protection');
+ if(immediateAllocation){
+    const receipt=immediateRefund.json();
+    assert.equal(receipt.paymentAllocations.length,2);
+    assert.deepEqual(immediateReplay.json().paymentAllocations,receipt.paymentAllocations);
+    assert.equal(receipt.paymentAllocationStatus,'COMPLETE');
+    const readback=ok(await send(immediatePath));
+    assert.deepEqual(readback,receipt);
+    assert.equal((await send(immediatePath,undefined,randomUUID(),cashierToken)).statusCode,404);
+    const historicalReceipt=ok(await send('/bills/'+ordinaryRefund+'/refund'));
+    assert.equal(historicalReceipt.paymentAllocationStatus,'UNKNOWN_OR_INCOMPLETE');
+    assert.equal(historicalReceipt.paymentAllocations,undefined);
+    assert.equal((await send('/bills/'+id+'/refund')).statusCode,404);
+    const evidence=(await db.query(`SELECT a.payment_id AS "paymentId",a.amount_minor::int AS "amountMinor",p.method
+      FROM g16_refund_payment_allocations a JOIN invoice_payments p ON p.shop_id=a.shop_id AND p.id=a.payment_id
+      WHERE a.shop_id=$1 AND a.refund_id=$2 ORDER BY p.method`,[shop,receipt.id])).rows;
+    assert.deepEqual(evidence.map(x=>[x.method,x.amountMinor]),[['MANUAL_BANK',60],['MANUAL_MOBILE',40]]);
+    assert.deepEqual(evidence.map(({method,...x})=>x).sort((a,b)=>a.paymentId.localeCompare(b.paymentId)),receipt.paymentAllocations);
+    const c=new pg.Client({connectionString:process.env.DATABASE_URL});await c.connect();
+    try{await c.query('BEGIN');await c.query("SELECT set_config('app.shop_id',$1,true)",[shop]);
+      await assert.rejects(c.query('SELECT public.g16_allocate_original_immediate_refund_payment($1,$2,$3,$4,$5)',[shop,immediate.id,receipt.id,owner,createHash('sha256').update(token).digest('hex')]),/G16_REFUND_ALLOCATION_SOURCE_INVALID/);
+      await c.query('ROLLBACK');
+      await c.query('BEGIN');await c.query("SELECT set_config('app.shop_id',$1,true)",[shop]);
+      await assert.rejects(c.query('INSERT INTO g16_refund_payment_allocations(shop_id,invoice_id,refund_id,payment_id,amount_minor,actor_user_id) VALUES($1,$2,$3,$4,1,$5)',[shop,immediate.id,receipt.id,evidence[0].paymentId,owner]));
+      await c.query('ROLLBACK');
+    }finally{await c.end();}
+    // Inject a disposable DB-only rejection after physical return writes. The
+    // entire original invoice/refund/stock/allocation transaction must roll back.
+    const next=ok(await send('/bills',{sourceLocationId:location,
+      customer:{name:'Immediate rollback QA',phone:'01712345678'},
+      lines:[{description:'Synthetic PCS',quantity:'1',unitPriceMinor:100,productId:product}],
+      payments:[{method:'MANUAL_BANK',amountMinor:100}]}));
+    const line=(await db.query('SELECT id FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2',[shop,next.id])).rows[0].id;
+    const facts=async()=> (await db.query(`SELECT i.status,
+      (SELECT count(*)::int FROM refund_records f WHERE f.shop_id=i.shop_id AND f.invoice_id=i.id) refunds,
+      (SELECT count(*)::int FROM g16_refund_payment_allocations a WHERE a.shop_id=i.shop_id AND a.invoice_id=i.id) allocations,
+      (SELECT count(*)::int FROM stock_movements s WHERE s.shop_id=i.shop_id AND s.invoice_line_id=$3 AND s.kind='REFUND') reversals,
+      (SELECT physical_base::text FROM location_stock WHERE shop_id=i.shop_id AND location_id=$4 AND product_id=$5) stock
+      FROM invoices i WHERE i.shop_id=$1 AND i.id=$2`,[shop,next.id,line,location,product])).rows[0];
+    const before=await facts();
+    await db.query("CREATE FUNCTION public.agent_c_qa_deny_allocation() RETURNS trigger LANGUAGE plpgsql AS $qa$ BEGIN RAISE EXCEPTION 'QA_FORCED_ALLOCATION_ROLLBACK' USING ERRCODE='23514'; END $qa$");
+    await db.query('CREATE TRIGGER agent_c_qa_deny_allocation BEFORE INSERT ON public.g16_refund_payment_allocations FOR EACH ROW EXECUTE FUNCTION public.agent_c_qa_deny_allocation()');
+    const path='/bills/'+next.id+'/refund',key=randomUUID(),body={...immediateBody,receivedItems:[{invoiceLineId:line,returnLocationId:location,inspected:true}]};
+    try{
+      const denied=await send(path,body,key);assert.equal(denied.statusCode,409,denied.body);
+      assert.deepEqual(await facts(),before);
+    }finally{
+      await db.query('DROP TRIGGER agent_c_qa_deny_allocation ON public.g16_refund_payment_allocations');
+      await db.query('DROP FUNCTION public.agent_c_qa_deny_allocation()');
+    }
+    const retried=await send(path,body,key);assert.equal(retried.statusCode,201,retried.body);
+    const after=await facts();assert.equal(after.status,'REFUNDED');assert.equal(after.refunds,1);assert.equal(after.allocations,1);assert.equal(after.reversals,1);assert.equal(BigInt(after.stock),BigInt(before.stock)+1n);
+    const incomplete=randomUUID();
+    const seed=await db.connect();try{
+      await seed.query('BEGIN');await seed.query("SELECT set_config('app.shop_id',$1,true)",[shop]);
+      await seed.query("INSERT INTO invoices(id,shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,issue_branch_id) VALUES($1,$2,999999,$3,100,100,$4)",[incomplete,shop,owner,branch]);
+      await seed.query("INSERT INTO invoice_payments(shop_id,invoice_id,method,amount_minor,collected_branch_id) VALUES($1,$2,'MANUAL_BANK',100,$3)",[shop,incomplete,branch]);
+      await seed.query('COMMIT');
+    }catch(e){await seed.query('ROLLBACK');throw e;}finally{seed.release();}
+    const incompletePath='/bills/'+incomplete+'/refund';
+    const incompleteCtx=ok(await send(incompletePath+'-context'));
+    assert.equal(incompleteCtx.eligible,false);
+    assert.equal(incompleteCtx.allocationBlocker,'G16_IMMEDIATE_PAYMENT_EVIDENCE_INCOMPLETE');
+    const denied=await send(incompletePath,immediateBody);
+    assert.equal(denied.statusCode,409,denied.body);assert.equal(denied.json().code,'G16_IMMEDIATE_PAYMENT_EVIDENCE_INCOMPLETE');
+    assert.equal((await db.query("SELECT count(*)::int AS n FROM refund_records WHERE shop_id=$1 AND invoice_id=$2",[shop,incomplete])).rows[0].n,0);
+    console.log('PASS immediate full refund original split payment allocation, immutable readback, duplicate writer and direct DML denial, rollback and retry, historical missing payment rejected before mutation');
+ }
  console.log('AGENT_C_FINANCE_PERIOD_HTTP PASS (optional G10 ACTIVE denial '+(process.env.AGENT_C_G10_ACTIVE_QA==='YES'?'tested':'not requested')+')');
 }finally{if(app)await app.close();await db.end();}

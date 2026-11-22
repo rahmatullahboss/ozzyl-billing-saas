@@ -20,7 +20,7 @@ type Order={
   reference:string|null;totalMinor:string;createdAt:string
 };
 type OrderDetails=Order&{note:string|null;receiving?:ReceivingAuthority;lines:Array<{
-  purchaseOrderLineId:string;productId:string;pharmacyBatchRequired:boolean;serialPackRequired?:boolean;
+  purchaseOrderLineId:string;productId:string;pharmacyBatchRequired:boolean;manufacturerRequired?:boolean;serialPackRequired?:boolean;
   lineNo:number;productName:string;saleUnitCode:UnitCode;
   packageLabel:string;packQuantity:string;baseUnitsPerPack:string;
   orderedBaseUnits:string;receivedBaseUnits:string;lineTotalMinor:string
@@ -38,10 +38,10 @@ type Payable={payableId:string;receiptId:string;originalMinor:string;paidMinor:s
 type SupplierSettlementHistory={sourceId:string;kind:'PAYMENT'|'REFUND_RECEIPT';method:string;amountMinor:string;reference:string|null;recordedAt:string;eventAt:string;recordedBy:string;drawerEventId:string|null;shiftId:string|null;branchId:string|null;cashierUserId:string|null;actorUserId:string|null;settledAt:string|null};
 type SupplierCashShift={id:string;branchId:string;branchName:string;cashierUserId:string;cashierName:string};
 type PhysicalCash={shiftId:string;confirmed:true};
-type SupplierPaymentPayload={amountMinor:number;method:'CASH'|'MANUAL_MOBILE'|'MANUAL_BANK';reference:string|null;physicalCash?:PhysicalCash};
+type SupplierPaymentPayload={amountMinor:number;method:'CASH'|'MANUAL_MOBILE'|'MANUAL_BANK';reference:string|null;physicalCash?:PhysicalCash;settlementBranchId?:string};
 type SupplierReturnPayload=SupplierReturnRequest;
 type SupplierRefundReceiptPayload={amountMinor:string;method:'CASH'|'MANUAL_MOBILE'|'MANUAL_BANK';
-  reference:string;receivedAt:string;physicalCash?:PhysicalCash};
+  reference:string;receivedAt:string;physicalCash?:PhysicalCash;settlementBranchId?:string};
 type SupplierCreditNotePayload={supplierNoteReference:string;status:'ACKNOWLEDGED'|'DISPUTED'|'VOIDED';
   issuedOn:null;detail:null};
 const emptyLine=():PurchaseLine=>({productId:'',packageLabel:'কার্টন',packQuantity:'1',
@@ -121,6 +121,9 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
   const [paymentReference,setPaymentReference]=useState('');
   const [cashSettlementEnabled,setCashSettlementEnabled]=useState(false);
   const [cashShifts,setCashShifts]=useState<SupplierCashShift[]>([]);
+  const [noncashBranchEnabled,setNoncashBranchEnabled]=useState(false);
+  const [noncashBranches,setNoncashBranches]=useState<{id:string;name:string}[]>([]);
+  const [paymentBranch,setPaymentBranch]=useState(''),[refundBranch,setRefundBranch]=useState('');
   const [paymentShift,setPaymentShift]=useState(''),[refundShift,setRefundShift]=useState('');
   const [historyTruncated,setHistoryTruncated]=useState(false);
   const paymentRetry=useRef<{key:string;payableId:string;body:SupplierPaymentPayload}|null>(null);
@@ -216,14 +219,15 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
     if(receiptRetry.current)throw Error(language==='bn'?'অনিশ্চিত Receipt একই অনুরোধে আগে সম্পন্ন করুন।':'Resolve the uncertain receipt using the same request first.');
     const [result,dues]=await Promise.all([
       request<{order:OrderDetails}>(base+'/purchases/'+id),
-      request<{payables:Payable[];cashSettlementEnabled?:boolean;cashShifts?:SupplierCashShift[];settlementHistoryTruncated?:boolean}>(base+'/purchases/'+id+'/payables')
+      request<{payables:Payable[];cashSettlementEnabled?:boolean;cashShifts?:SupplierCashShift[];settlementHistoryTruncated?:boolean;noncashBranchEnabled?:boolean;noncashBranches?:{id:string;name:string}[]}>(base+'/purchases/'+id+'/payables')
     ]);
     if(details?.id!==id&&!receiptRetry.current){
       setReceivePacks({});setReceiptReference('');setPharmacyReceipt({});setPackDrafts({});setSerialText({});setDestination('');
     }
     setDetails(result.order);setPayables(dues.payables);setCashSettlementEnabled(dues.cashSettlementEnabled===true);
     setCashShifts(dues.cashShifts??[]);setHistoryTruncated(dues.settlementHistoryTruncated===true);
-    setPaymentShift('');setRefundShift('');
+    setPaymentShift('');setRefundShift('');setPaymentBranch('');setRefundBranch('');
+    setNoncashBranchEnabled(dues.noncashBranchEnabled===true);setNoncashBranches(dues.noncashBranches??[]);
   }
   async function receiveOrder(event:React.FormEvent){
     event.preventDefault();
@@ -273,6 +277,7 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
           throw Error('পরিশোধের পরিমাণ বাকি পাওনার মধ্যে হতে হবে');
         pending={key:crypto.randomUUID(),payableId:payable.payableId,
           body:{amountMinor,method:paymentMethod,reference:paymentReference.trim()||null,
+            ...(paymentMethod!=='CASH'&&noncashBranchEnabled&&paymentBranch?{settlementBranchId:paymentBranch}:{}),
             ...(paymentMethod==='CASH'&&paymentShift?{physicalCash:{shiftId:paymentShift,confirmed:true as const}}:{})}};
         paymentRetry.current=pending;
       }
@@ -350,6 +355,7 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
           throw Error('রেকর্ডের পরিমাণ অবশিষ্ট ফেরত পাওনার মধ্যে হতে হবে');
         pending={key:crypto.randomUUID(),receivableId:claimId,
           body:{amountMinor:minor,method:refundMethod,reference,receivedAt:new Date().toISOString(),
+            ...(refundMethod!=='CASH'&&noncashBranchEnabled&&refundBranch?{settlementBranchId:refundBranch}:{}),
             ...(refundMethod==='CASH'&&refundShift?{physicalCash:{shiftId:refundShift,confirmed:true as const}}:{})}};
         refundRetry.current=pending;
       }
@@ -488,12 +494,23 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
                 {line.pharmacyBatchRequired===true&&!!receivePacks[line.purchaseOrderLineId]?.trim()&&<fieldset>
                   <legend>Pharmacy: Supplier GRN-এর মূল Batch পরিচয়</legend>
                   <p className="purchase-hint">মেয়াদোত্তীর্ণ বা Batch ছাড়া ওষুধের Stock Entry হবে না। এই তথ্য Original Lot হিসেবেই সংরক্ষিত হবে।</p>
+                  {line.manufacturerRequired&&<label>{language==='bn'?'প্রস্তুতকারক (মূল প্যাকেট অনুযায়ী)':'Manufacturer (original package)'}
+                    <input maxLength={160} minLength={2} required disabled={busy||!active||!!receiptRetry.current}
+                      value={pharmacyReceipt[line.purchaseOrderLineId]?.manufacturer??''}
+                      onChange={e=>setPharmacyReceipt(prev=>({...prev,[line.purchaseOrderLineId]:{
+                        batchNumber:prev[line.purchaseOrderLineId]?.batchNumber??'',
+                        expiresOn:prev[line.purchaseOrderLineId]?.expiresOn??'',
+                        sourceReference:prev[line.purchaseOrderLineId]?.sourceReference??'',
+                        manufacturer:e.target.value
+                      }}))}/>
+                   </label>}
                   <label>Batch / Lot number
                     <input maxLength={80} required
                       disabled={busy||!active||!!receiptRetry.current}
                       value={pharmacyReceipt[line.purchaseOrderLineId]?.batchNumber??''}
                       onChange={e=>setPharmacyReceipt(prev=>({...prev,
                         [line.purchaseOrderLineId]:{
+                          manufacturer:prev[line.purchaseOrderLineId]?.manufacturer??'',
                           batchNumber:e.target.value,
                           expiresOn:prev[line.purchaseOrderLineId]?.expiresOn??'',
                           sourceReference:prev[line.purchaseOrderLineId]?.sourceReference??''
@@ -505,6 +522,7 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
                       value={pharmacyReceipt[line.purchaseOrderLineId]?.expiresOn??''}
                       onChange={e=>setPharmacyReceipt(prev=>({...prev,
                         [line.purchaseOrderLineId]:{
+                          manufacturer:prev[line.purchaseOrderLineId]?.manufacturer??'',
                           batchNumber:prev[line.purchaseOrderLineId]?.batchNumber??'',
                           expiresOn:e.target.value,
                           sourceReference:prev[line.purchaseOrderLineId]?.sourceReference??''
@@ -516,6 +534,7 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
                       value={pharmacyReceipt[line.purchaseOrderLineId]?.sourceReference??''}
                       onChange={e=>setPharmacyReceipt(prev=>({...prev,
                         [line.purchaseOrderLineId]:{
+                          manufacturer:prev[line.purchaseOrderLineId]?.manufacturer??'',
                           batchNumber:prev[line.purchaseOrderLineId]?.batchNumber??'',
                           expiresOn:prev[line.purchaseOrderLineId]?.expiresOn??'',
                           sourceReference:e.target.value
@@ -577,6 +596,10 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
                     <option value="MANUAL_BANK">{t('purchase.manualBank')}</option>
                   </select>
                 </label>
+                {noncashBranchEnabled&&paymentMethod!=='CASH'&&<label>{language==='bn'?'পেমেন্ট রেকর্ডের শাখা':'Payment recording branch'}
+                  <select aria-label="Supplier payment recording branch" required disabled={busy||!active||!!paymentRetry.current} value={paymentBranch} onChange={e=>setPaymentBranch(e.target.value)}>
+                    <option value="">{language==='bn'?'শাখা নির্বাচন করুন':'Select branch'}</option>{noncashBranches.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}
+                  </select></label>}
                 {cashSettlementEnabled&&paymentMethod==='CASH'&&<label>{language==='bn'?'প্রকৃত নগদ প্রদান (ড্রয়ার)':'Actual cash payment (drawer)'}
                    <select aria-label="Supplier payment cash shift" disabled={busy||!active||!!paymentRetry.current} value={paymentShift} onChange={e=>setPaymentShift(e.target.value)}>
                      <option value="">{language==='bn'?'শুধু রেকর্ড — ড্রয়ার পরিবর্তন নয়':'Record only — no drawer change'}</option>
@@ -599,7 +622,8 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
                  {payable.settlementHistory.map(e=><div key={e.sourceId} className="purchase-payment-record">
                    <p><strong>{e.kind==='PAYMENT'?(language==='bn'?'প্রদান':'Payment'):(language==='bn'?'ফেরত গ্রহণ':'Refund receipt')} · {amount(e.amountMinor)}</strong> · {e.method}</p>
                    <p className="purchase-hint">{new Date(e.eventAt).toLocaleString(language==='bn'?'bn-BD':'en-BD',{timeZone:'Asia/Dhaka'})} · {e.reference??'—'} · {e.sourceId}</p>
-                   {e.drawerEventId?<p>{language==='bn'?'ড্রয়ার নিশ্চিত':'Drawer confirmed'} · {e.drawerEventId} · {language==='bn'?'শাখা':'Branch'} {e.branchId} · {language==='bn'?'ক্যাশিয়ার':'Cashier'} {e.cashierUserId} · {language==='bn'?'শিফট':'Shift'} {e.shiftId} · {language==='bn'?'নিশ্চিতকারী':'Confirmed by'} {e.actorUserId} · {e.settledAt&&new Date(e.settledAt).toLocaleString(language==='bn'?'bn-BD':'en-BD',{timeZone:'Asia/Dhaka'})}</p>:<p className="purchase-hint">{language==='bn'?'শুধু রেকর্ড; ব্যাংক বা ড্রয়ার settlement যাচাই করা হয়নি।':'Recorded only; no verified bank or drawer settlement.'}</p>}
+                   {!e.drawerEventId&&e.branchId&&<p>{language==='bn'?'রেকর্ডের শাখা':'Recording branch'}: {noncashBranches.find(b=>b.id===e.branchId)?.name??e.branchId}</p>}
+                    {e.drawerEventId?<p>{language==='bn'?'ড্রয়ার নিশ্চিত':'Drawer confirmed'} · {e.drawerEventId} · {language==='bn'?'শাখা':'Branch'} {e.branchId} · {language==='bn'?'ক্যাশিয়ার':'Cashier'} {e.cashierUserId} · {language==='bn'?'শিফট':'Shift'} {e.shiftId} · {language==='bn'?'নিশ্চিতকারী':'Confirmed by'} {e.actorUserId} · {e.settledAt&&new Date(e.settledAt).toLocaleString(language==='bn'?'bn-BD':'en-BD',{timeZone:'Asia/Dhaka'})}</p>:<p className="purchase-hint">{language==='bn'?'শুধু রেকর্ড; ব্যাংক বা ড্রয়ার settlement যাচাই করা হয়নি।':'Recorded only; no verified bank or drawer settlement.'}</p>}
                  </div>)}
                </details>}
               {payable.lines.map(line=>{
@@ -686,6 +710,10 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
                         <option value="MANUAL_MOBILE">{t('purchase.manualMobile')}</option>
                       </select>
                     </label>
+                    {noncashBranchEnabled&&refundMethod!=='CASH'&&<label>{language==='bn'?'ফেরত রেকর্ডের শাখা':'Refund recording branch'}
+                      <select aria-label="Supplier refund recording branch" required disabled={busy||!active||!!refundRetry.current} value={refundBranch} onChange={e=>setRefundBranch(e.target.value)}>
+                        <option value="">{language==='bn'?'শাখা নির্বাচন করুন':'Select branch'}</option>{noncashBranches.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}
+                      </select></label>}
                     {cashSettlementEnabled&&refundMethod==='CASH'&&<label>{language==='bn'?'প্রকৃত নগদ ফেরত গ্রহণ (ড্রয়ার)':'Actual cash refund received (drawer)'}
                        <select aria-label="Supplier refund cash shift" disabled={busy||!active||!!refundRetry.current} value={refundShift} onChange={e=>setRefundShift(e.target.value)}>
                          <option value="">{language==='bn'?'শুধু রেকর্ড — ড্রয়ার পরিবর্তন নয়':'Record only — no drawer change'}</option>
