@@ -19,18 +19,23 @@ export type ExchangeSerialReceipt={
 };
 const fail=(code:string):never=>{throw new ExchangeSerialError(code);};
 
-export async function lockExchangeSerials(tx:PoolClient,shop:string,originalProduct:string,originalUnit:UnitCode,replacementUnit:UnitCode,intent:ExchangeIntent):Promise<LockedExchangeSerials>{
+export async function readExchangeSerialRequirements(tx:PoolClient,shop:string,originalProduct:string,replacementProduct:string,originalLine:string){
   const ready=(await tx.query<{ready:boolean}>("SELECT to_regclass('public.electronics_serial_units') IS NOT NULL AS ready")).rows[0]?.ready;
-  const supplied=Boolean(intent.originalSerialNumbers?.length||intent.replacementSerialNumbers?.length);
-  if(!ready){if(supplied)fail('G10_SERIAL_SCHEMA_REQUIRED');return {old:[],replacement:[]};}
+  if(!ready)return {ready:false,old_tracked:false,new_tracked:false};
   const flags=await tx.query<{old_tracked:boolean;new_tracked:boolean}>(`
     SELECT (EXISTS(SELECT 1 FROM electronics_product_profiles WHERE shop_id=$1 AND product_id=$2 AND serial_tracking_enabled)
        OR EXISTS(SELECT 1 FROM electronics_serial_warranties WHERE shop_id=$1 AND invoice_line_id=$4)
        OR EXISTS(SELECT 1 FROM electronics_serial_units WHERE shop_id=$1 AND invoice_line_id=$4)) AS old_tracked,
       (EXISTS(SELECT 1 FROM electronics_product_profiles WHERE shop_id=$1 AND product_id=$3 AND serial_tracking_enabled)
        OR EXISTS(SELECT 1 FROM electronics_serial_units WHERE shop_id=$1 AND product_id=$3 AND state='AVAILABLE')) AS new_tracked
-  `,[shop,originalProduct,intent.replacementProductId,intent.originalInvoiceLineId]);
-  const {old_tracked,new_tracked}=flags.rows[0];
+  `,[shop,originalProduct,replacementProduct,originalLine]);
+  return {ready:true,...flags.rows[0]};
+}
+
+export async function lockExchangeSerials(tx:PoolClient,shop:string,originalProduct:string,originalUnit:UnitCode,replacementUnit:UnitCode,intent:ExchangeIntent):Promise<LockedExchangeSerials>{
+  const {ready,old_tracked,new_tracked}=await readExchangeSerialRequirements(tx,shop,originalProduct,intent.replacementProductId,intent.originalInvoiceLineId);
+  const supplied=Boolean(intent.originalSerialNumbers?.length||intent.replacementSerialNumbers?.length);
+  if(!ready){if(supplied)fail('G10_SERIAL_SCHEMA_REQUIRED');return {old:[],replacement:[]};}
   if(!old_tracked&&!new_tracked&&!supplied)return {old:[],replacement:[]};
   if(!serialPostingEnabled())fail('G10_SERIAL_FEATURE_REQUIRED');
   if((old_tracked&&originalUnit!=='PCS')||(new_tracked&&replacementUnit!=='PCS'))fail('G10_SERIAL_PIECE_SCOPE_REQUIRED');

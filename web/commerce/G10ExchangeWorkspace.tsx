@@ -98,7 +98,7 @@ export function G10ExchangeWorkspace({
     setDraft(previous=>({...previous,...fields}));
     const quoteInputs=['originalInvoiceId','originalInvoiceLineId',
       'returnedQuantity','replacementProductId','replacementSellingUnitId',
-      'replacementQuantity',
+      'replacementQuantity','originalSerialNumbers','replacementSerialNumbers',
       'reason','returnRestockable','originalReturnInspected'];
     if(quoteInputs.some(key=>key in fields))setQuoteState(null);
     setProblem(null);setHandoffConfirmed(false);
@@ -267,14 +267,14 @@ export function G10ExchangeWorkspace({
     <div className="g10-exchange-grid">
       <label>মূল মেমো
         <select value={draft.originalInvoiceId} disabled={busy||Boolean(uncertain)}
-          onChange={e=>patch({originalInvoiceId:e.target.value,originalInvoiceLineId:''})}>
+          onChange={e=>patch({originalInvoiceId:e.target.value,originalInvoiceLineId:'',originalSerialNumbers:undefined})}>
           <option value="">মেমো নির্বাচন</option>
           {originalInvoices.map(x=><option key={x.id} value={x.id}>{x.label}</option>)}
         </select>
       </label>
       <label>ফেরত দেওয়া পণ্য
         <select value={draft.originalInvoiceLineId} disabled={busy||Boolean(uncertain)}
-          onChange={e=>patch({originalInvoiceLineId:e.target.value})}>
+          onChange={e=>patch({originalInvoiceLineId:e.target.value,originalSerialNumbers:undefined})}>
           <option value="">লাইন নির্বাচন</option>
           {invoice?.lines.map(x=><option key={x.id} value={x.id}>{x.label}</option>)}
         </select>
@@ -287,7 +287,7 @@ export function G10ExchangeWorkspace({
       <label>নতুন পণ্য
         <select value={draft.replacementProductId} disabled={busy||Boolean(uncertain)}
           onChange={e=>patch({replacementProductId:e.target.value,
-            replacementSellingUnitId:undefined})}>
+            replacementSellingUnitId:undefined,replacementSerialNumbers:undefined})}>
           <option value="">পণ্য নির্বাচন</option>
           {replacementProducts.map(x=><option key={x.id} value={x.id}>{x.label}</option>)}
         </select>
@@ -307,6 +307,14 @@ export function G10ExchangeWorkspace({
           disabled={busy||Boolean(uncertain)}
           onChange={e=>patch({replacementQuantity:e.target.value})}/>
       </label>
+      {role==='OWNER'&&<>
+        <label>ফেরত পণ্যের Serial / IMEI (প্রতি লাইনে একটি)
+          <textarea aria-label="Original serials" rows={3} maxLength={6050} disabled={busy||Boolean(uncertain)} value={(draft.originalSerialNumbers??[]).join('\n')} onChange={e=>patch({originalSerialNumbers:e.target.value.split('\n')})}/>
+        </label>
+        <label>নতুন পণ্যের Serial / IMEI (প্রতি লাইনে একটি)
+          <textarea aria-label="Replacement serials" rows={3} maxLength={6050} disabled={busy||Boolean(uncertain)} value={(draft.replacementSerialNumbers??[]).join('\n')} onChange={e=>patch({replacementSerialNumbers:e.target.value.split('\n')})}/>
+        </label>
+      </>}
       <label>কারণ
         <textarea value={draft.reason} maxLength={300}
           disabled={busy||Boolean(uncertain)}
@@ -333,6 +341,7 @@ export function G10ExchangeWorkspace({
         ফেরত প্রদেয়: {money(quote.manualRefundDueMinor)}</p>
       {quote.stockScope==='ORIGINAL_SALEABLE_LOCATION'&&quote.locationStock&&
         <p>মূল বিক্রয়ের লোকেশন: {quote.locationStock.locationName} · অবশিষ্ট base stock {quote.locationStock.availableBase}</p>}
+      {quote.serialRequirements&&<p role="status">{quote.serialRequirements.original?'ফেরত পণ্যের সঠিক Serial / IMEI আবশ্যক। ':''}{quote.serialRequirements.replacement?'নতুন পণ্যের সঠিক Serial / IMEI আবশ্যক।':''}</p>}
       {quote.reason==='G10_ACTIVE_LOCATION_WRITER_PENDING'&&
         <p role="status">শাখার মূল custody অনুযায়ী quotation; ACTIVE exchange writer অনুমোদিত না হওয়া পর্যন্ত লেনদেন বন্ধ।</p>}
       {quote.reason==='G10_MUS_OR_SPLIT_WRITER_A00_PENDING'&&
@@ -412,6 +421,11 @@ export function G10ExchangeWorkspace({
         `প্রকৃত ক্যাশ ফেরত: ${money(receipt.physicallyDisbursedCashMinor??'0')}
           (পেআউট: ${receipt.physicalCashPayoutId})।`:
         'Provider reversal কার্যকর হয়েছে এমন দাবি করা হচ্ছে না।'}</p>}
+    {receipt?.serialEvidence&&<section aria-label="Verified serial exchange evidence">
+      <h3>যাচাইকৃত Serial / IMEI লেনদেন</h3>
+      {receipt.serialEvidence.returned.map(u=><p key={u.unitId}>ফেরত unit ID: <code>{u.unitId}</code> · Return event: <code>{u.returnEventId}</code></p>)}
+      {receipt.serialEvidence.replacement.map(u=><p key={u.unitId}>নতুন unit ID: <code>{u.unitId}</code> · Delivery event: <code>{u.deliveryEventId}</code> · Warranty: <code>{u.warrantyId}</code></p>)}
+    </section>}
     {problem&&<p role="alert">{problem}</p>}
   </section>;
 }

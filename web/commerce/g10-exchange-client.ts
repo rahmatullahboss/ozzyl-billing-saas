@@ -13,6 +13,8 @@ export type G10ExchangeDraft={
   /** A00 MUS profile identity; selected unit price is NEVER client-authoritative. */
   replacementSellingUnitId?:string;
   replacementQuantity:string;
+  originalSerialNumbers?:string[];
+  replacementSerialNumbers?:string[];
   reason:string;
   returnRestockable:boolean;
   originalReturnInspected:boolean;
@@ -46,6 +48,7 @@ export type G10ServerQuote={
   manualRefundDueMinor:string;
   postingAllowed:boolean;
   downgradeRefundWriterCertified:boolean;
+  serialRequirements?:{original:boolean;replacement:boolean};
 };
 export type G10CommitReceipt={
   originalInvoiceId:string;
@@ -55,6 +58,7 @@ export type G10CommitReceipt={
   /** Optional on older immutable receipts; new receipts include canonical event IDs. */
   collectionEventIds?:string[];
   refundEventIds?:string[];
+  serialEvidence?:{returned:{unitId:string;receiptLineId:string;invoiceLineId:string;returnEventId:string;restockEventId?:string}[];replacement:{unitId:string;receiptLineId:string;invoiceLineId:string;deliveryEventId:string;warrantyId:string}[]};
   remainingCollectionMinor:string;
   remainingRefundDueMinor:string;
   recordedOnly:boolean;
@@ -75,6 +79,7 @@ export class G10ClientError extends Error{
     super(code);this.name='G10ClientError';
   }
 }
+const serialKeys=(values?:string[])=> (values??[]).map(s=>s.trim().toUpperCase()).filter(Boolean);
 export function g10DraftFingerprint(draft:G10ExchangeDraft):string{
   // A changed form invalidates the server quote, even after switching shops.
   return JSON.stringify([
@@ -82,7 +87,8 @@ export function g10DraftFingerprint(draft:G10ExchangeDraft):string{
     draft.returnedQuantity,draft.replacementProductId,
     draft.replacementSellingUnitId??null,
     draft.replacementQuantity,draft.reason,
-    draft.returnRestockable,draft.originalReturnInspected
+    draft.returnRestockable,draft.originalReturnInspected,
+    serialKeys(draft.originalSerialNumbers),serialKeys(draft.replacementSerialNumbers)
   ]);
 }
 export function g10PostingBlocker(input:{
@@ -113,6 +119,10 @@ export function g10PostingBlocker(input:{
      quote.returnedQuantity!==draft.returnedQuantity||
      quote.replacementQuantity!==draft.replacementQuantity)
     return 'G10_REQUOTE_REQUIRED';
+  const originalSerials=serialKeys(draft.originalSerialNumbers),replacementSerials=serialKeys(draft.replacementSerialNumbers);
+  const validSet=(keys:string[],required:boolean,quantity:string)=>keys.length===(required?Number(quantity):0)&&keys.length<=50&&keys.every(s=>s.length>=4&&s.length<=120&&[...s].every(c=>c.charCodeAt(0)>=32&&c.charCodeAt(0)!==127))&&new Set(keys).size===keys.length;
+  if(!validSet(originalSerials,quote.serialRequirements?.original===true,draft.returnedQuantity)||!validSet(replacementSerials,quote.serialRequirements?.replacement===true,draft.replacementQuantity))return 'G10_SERIAL_EXACT_QUANTITY_REQUIRED';
+  if(originalSerials.some(s=>replacementSerials.includes(s)))return 'G10_SERIAL_REPLACEMENT_REQUIRES_DIFFERENT_UNIT';
   if(!validMinor(draft.collectedNowMinor)||!validMinor(quote.returnedCreditMinor)||
      !validMinor(quote.replacementTotalMinor)||!validMinor(quote.additionalCollectionMinor)||
      !validMinor(quote.manualRefundDueMinor)||!validMinor(quote.expectedReturnCreditBeforeMinor)||
@@ -159,7 +169,9 @@ export function g10AtomicBody(draft:G10ExchangeDraft,quote:G10ServerQuote){
       replacementProductId:draft.replacementProductId,
       replacementQuantity:draft.replacementQuantity,
       expectedReplacementUnitPriceMinor:quote.expectedReplacementUnitPriceMinor,
-      confirmed:true as const,reason:draft.reason.trim()
+      confirmed:true as const,reason:draft.reason.trim(),
+      ...(serialKeys(draft.originalSerialNumbers).length?{originalSerialNumbers:serialKeys(draft.originalSerialNumbers)}:{}),
+      ...(serialKeys(draft.replacementSerialNumbers).length?{replacementSerialNumbers:serialKeys(draft.replacementSerialNumbers)}:{})
     },
     collectedNowMinor:draft.collectedNowMinor,
     ...(draft.collectionMethod?{collectionMethod:draft.collectionMethod}:{}),

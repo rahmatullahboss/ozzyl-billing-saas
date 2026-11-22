@@ -1287,6 +1287,8 @@ try{
   const serialBody=payload(serialSale.order.invoiceId,serialSale.order.lineItems[0].id);
   serialBody.intent.replacementProductId=serialNew;
   serialBody.intent.originalSerialNumbers=[oldKey];serialBody.intent.replacementSerialNumbers=[newKey];
+  const serialQuote=await db.scopedTx(shop,tx=>readG10ExchangeQuoteTx(tx,actor,{...quoteInput(serialSale.order.invoiceId,serialSale.order.lineItems[0].id),replacementProductId:serialNew}),{isolation:'REPEATABLE READ',readOnly:true});
+  assert.deepEqual(serialQuote.serialRequirements,{original:true,replacement:true});assert.equal(serialQuote.postingAllowed,true);
   const serialRequestKey=()=> 'serial_ex_'+randomUUID().replace(/-/g,'');
   const same=structuredClone(serialBody);
   same.intent.replacementSerialNumbers=[oldKey.toLowerCase()];same.intent.replacementProductId=serialOld;same.intent.expectedReplacementUnitPriceMinor=5000;
@@ -1320,6 +1322,11 @@ try{
   assert.equal(persisted.rowCount,1);assert.deepEqual(persisted.rows[0].detail.serialEvidence,posted.serialEvidence);
   const readback=await inject(route+'/exchanges/'+serialSale.order.invoiceId+'/receipts/'+serialIdem,ownerBearer);
   assert.equal(readback.statusCode,200,readback.body);assert.deepEqual(readback.json().receipt.serialEvidence,posted.serialEvidence);
+  const savedCache=await owner.query("SELECT response_json FROM idempotency_keys WHERE shop_id=$1 AND action='order_delivery_v1' AND idem_key=$2",[shop,serialIdem]);
+  await owner.query("UPDATE idempotency_keys SET response_json=response_json-'serialEvidence' WHERE shop_id=$1 AND action='order_delivery_v1' AND idem_key=$2",[shop,serialIdem]);
+  const forged=await inject(route+'/exchanges/'+serialSale.order.invoiceId+'/receipts/'+serialIdem,ownerBearer);
+  assert.equal(forged.statusCode,409,forged.body);assert.equal(forged.json().code,'G10_SERIAL_RECEIPT_AUDIT_MISMATCH');
+  await owner.query("UPDATE idempotency_keys SET response_json=$3::jsonb WHERE shop_id=$1 AND action='order_delivery_v1' AND idem_key=$2",[shop,serialIdem,JSON.stringify(savedCache.rows[0].response_json)]);
   assert.equal((await httpPost(ownerBearer,serialRequestKey(),serialBody)).statusCode,409);
   check('exact serial HTTP exchange: normalized same-unit, wrong-product and missing serial denial; canonical old/new event attribution, failure rollback and same-key concurrency; immutable GRN');
   process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED='0';

@@ -419,13 +419,13 @@ export async function readCommittedG10ReceiptTx(
   if(!idempotency.rows[0]?.response_json)return {committed:false as const};
   const response=idempotency.rows[0].response_json as {
     originalInvoiceId?:string;originalReturnEventId?:string;
-    replacementInvoiceId?:string;internalCreditAppliedMinor?:string
+    replacementInvoiceId?:string;internalCreditAppliedMinor?:string;serialEvidence?:unknown
   };
   if(response.originalInvoiceId!==originalInvoiceId||
     !response.originalReturnEventId||!response.replacementInvoiceId)
     throw new G10PortError('G10_RECEIPT_IDENTITY_MISMATCH');
   const saved=await tx.query(`
-    SELECT id,allocated_minor::text FROM g10_exchange_allocations
+    SELECT id,allocated_minor::text,actor_user_id FROM g10_exchange_allocations
     WHERE shop_id=$1 AND original_invoice_id=$2 AND original_return_id=$3
       AND replacement_invoice_id=$4`,
     [actor.shopId,response.originalInvoiceId,
@@ -433,5 +433,16 @@ export async function readCommittedG10ReceiptTx(
   if(saved.rowCount!==1||
     saved.rows[0].allocated_minor!==response.internalCreditAppliedMinor)
     throw new G10PortError('G10_RECEIPT_LEDGER_MISMATCH');
+  // New serial attribution must also match the original, transaction-written
+  // audit event. Legacy nonspecific receipts remain readable without invented IDs.
+  const serialAudit=await tx.query<{matches:boolean}>(`SELECT detail->'serialEvidence'=$6::jsonb AS matches
+    FROM audit_events WHERE shop_id=$1 AND action='EXCHANGE_ATOMIC_POSTED' AND target_id=$2
+      AND detail->>'returnEventId'=$3 AND detail->>'replacementInvoiceId'=$4
+      AND user_id=$5 AND detail ? 'serialEvidence'`,
+    [actor.shopId,originalInvoiceId,response.originalReturnEventId,response.replacementInvoiceId,
+      saved.rows[0].actor_user_id,JSON.stringify(response.serialEvidence??null)]);
+  if((response.serialEvidence!==undefined||serialAudit.rowCount)&&
+    (serialAudit.rowCount!==1||serialAudit.rows[0].matches!==true))
+    throw new G10PortError('G10_SERIAL_RECEIPT_AUDIT_MISMATCH');
   return {committed:true as const,receipt:response,allocationId:saved.rows[0].id};
 }

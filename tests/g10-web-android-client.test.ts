@@ -38,6 +38,20 @@ test('G10 Owner post contract demands verified same-draft server quote',()=>{
   assert.equal(blocker({quotedDraftFingerprint:'stale'}),'G10_REQUOTE_REQUIRED');
 });
 
+test('G10 exact serial requirements bind quote fingerprint and canonical POST',()=>{
+  const serialQuote={...quote,serialRequirements:{original:true,replacement:true}};
+  const selected={...draft,originalSerialNumbers:[' old-001 '],replacementSerialNumbers:['new-002']};
+  const check=(d:G10ExchangeDraft)=>blocker({draft:d,quote:serialQuote,quotedDraftFingerprint:g10DraftFingerprint(d)});
+  assert.equal(check(draft),'G10_SERIAL_EXACT_QUANTITY_REQUIRED');
+  assert.equal(check(selected),null);
+  assert.equal(blocker({draft:selected,quote:serialQuote}),'G10_REQUOTE_REQUIRED');
+  assert.equal(check({...selected,replacementSerialNumbers:['OLD-001']}),'G10_SERIAL_REPLACEMENT_REQUIRES_DIFFERENT_UNIT');
+  assert.equal(check({...selected,replacementSerialNumbers:['NEW-002','NEW-002']}),'G10_SERIAL_EXACT_QUANTITY_REQUIRED');
+  const body=g10AtomicBody(selected,serialQuote);
+  assert.deepEqual(body.intent.originalSerialNumbers,['OLD-001']);
+  assert.deepEqual(body.intent.replacementSerialNumbers,['NEW-002']);
+});
+
 test('G10 no forged money, overcollection or false refund certification',()=>{
   assert.equal(blocker({draft:{...draft,collectedNowMinor:'1001'}}),'G10_OVER_COLLECTION');
   assert.equal(blocker({draft:{...draft,collectionMethod:undefined}}),'G10_COLLECTION_METHOD_REQUIRED');
