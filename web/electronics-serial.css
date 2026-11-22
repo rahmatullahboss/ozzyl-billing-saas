@@ -20,7 +20,14 @@
 .electronics-profile .electronics-check input{width:auto}
 .electronics-history ol{padding-left:20px}
 @media(max-width:600px){.electronics-profile{grid-template-columns:1fr}.electronics-tools button{flex:1}.electronics-units{grid-template-columns:1fr}}
+ .serial-warranty-certificate{border:1px solid color-mix(in srgb,currentColor 18%,transparent);border-radius:8px;padding:12px;margin:10px 0;overflow-wrap:anywhere}
+.serial-warranty-certificate[data-selected=true]{outline:2px solid currentColor}
+.serial-certificate-print-root{display:none}
 @media print{
+ body.serial-certificate-print > :not(.serial-certificate-print-root){display:none!important}
+ body.serial-certificate-print .serial-certificate-print-root{display:block!important;position:static;color:#111;background:#fff;width:100%;max-width:100%;overflow-wrap:anywhere;font:14px/1.5 sans-serif}
+ .serial-certificate-print-root h1{font-size:20px;margin:0 0 16px}
+ .serial-certificate-print-root p{margin:6px 0;break-inside:avoid}
  .electronics-tabs,.electronics-tools,.electronics-profile,.electronics-actions,.electronics-history,.electronics-units button{display:none!important}
  .electronics-units{display:block}.electronics-units article{break-inside:avoid;border:1px solid #777;margin:8px 0}
 }
