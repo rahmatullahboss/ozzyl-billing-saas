@@ -3,7 +3,7 @@
   "baseMain": "bf792fff7ca4bcc079bc652b1770ef7f2d347340",
   "status": "QA_ONLY_NOT_ADMITTED",
   "baselineLedgerEntries": 87,
-  "scope": "QA-only 57 candidates including opened member transfers, intact pack quarantine and original inspected release; not admitted.",
+  "scope": "QA-only 68 candidates including original pharmacy GRN and local FEFO; no production admission",
   "g10": {
     "status": "HOLD",
     "reason": "103 embedded BEGIN/COMMIT breaks runner transaction; 102/103 not included in combined QA. Agent E must reconcile operator and installation lineage.",
@@ -351,6 +351,72 @@
       "order": 57,
       "path": "sql/candidates/a00_pack_inspected_release_custody_UNNUMBERED.sql",
       "sha256": "88e14458776ba47191d0b26067d65a9561d07ed60f323df8eee8fdcf6bc0032e",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 58,
+      "path": "sql/candidates/agent_a_damaged_pack_nonstock_return_UNNUMBERED.sql",
+      "sha256": "42ec36354ac9daef9d932350ea09faa5bc5adfd2399389421608e784d828a1e9",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 59,
+      "path": "sql/candidates/serial_p0_g16_warranty_claim_authority_UNNUMBERED.sql",
+      "sha256": "5f072efd48a86a21e3aea867b9861d2172a67619de7fa0b6c01a196f8137c63b",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 60,
+      "path": "sql/candidates/serial_p0_g16_warranty_receipt_key_UNNUMBERED.sql",
+      "sha256": "dc3e1ab61234cd81fcc01a92a639f3ae4db1823047a6468c418c537758c7b7dd",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 61,
+      "path": "sql/candidates/serial_p0_historical_release_metadata_reconciliation_UNNUMBERED.sql",
+      "sha256": "d00abb0e6e64a482a567c221869013cdd4dd4e1662e14f5f88d01a4805bb470f",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 62,
+      "path": "sql/candidates/g16_historical_procurement_proof_read_UNNUMBERED.sql",
+      "sha256": "0ae083a8e599b6573f341a33ba6d4755f0ecdbd97c2bb791d886bbf4b0b34897",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 63,
+      "path": "sql/candidates/g16_historical_quarantine_proof_read_UNNUMBERED.sql",
+      "sha256": "a95bb2cee14eb37d48333bb6eadd1600ad0a4913afc34c23508b26c11b6f23e7",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 64,
+      "path": "sql/candidates/g16_historical_cycle_count_proof_read_UNNUMBERED.sql",
+      "sha256": "2733cad66753158a17b96066b3d7418c765be8e5de1c40a14940bd2ed6a02608",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 65,
+      "path": "sql/candidates/serial_p0_whole_pack_transfer_loss_UNNUMBERED.sql",
+      "sha256": "72a429ff69da69b7dc009f2a8b8207b44fdb0db16a3470614f5802696868d445",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 66,
+      "path": "sql/candidates/g16_historical_customer_return_proof_read_UNNUMBERED.sql",
+      "sha256": "fe7eb7ff838b519f942d65444dd7651b698953160cd8bf91e3da7d52b932e0f4",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 67,
+      "path": "sql/candidates/a00_immediate_damaged_pack_refund_UNNUMBERED.sql",
+      "sha256": "505d62957be54a91da11d722a6071d14e9b0f0b42cd48895d3e4cfb6b21fdcde",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 68,
+      "path": "sql/candidates/a00_g16_pharmacy_origin_location_fefo_UNNUMBERED.sql",
+      "sha256": "c0a904a596cfffa3fbd651339c8ff5dd6cf5f635aac0a684a7e49dddc5166120",
       "admission": "NOT_ADMITTED"
     }
   ]

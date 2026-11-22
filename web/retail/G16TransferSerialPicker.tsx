@@ -1,5 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
-type Option={id:string;serialNumber:string;packKind?:'BOX'|'CARTON';memberIds?:string[];quarantineAllowed?:boolean};
+type Option={id:string;serialNumber:string;packKind?:'BOX'|'CARTON';memberIds?:string[];quarantineAllowed?:boolean;lossAllowed?:boolean};
 const members=(o:Option)=>o.memberIds??[o.id];
 export function G16TransferSerialPicker({shopId,transferId,lineId,revision,lane,options,selected,expected,disabled,onChange}:{
  shopId:string;transferId:string;lineId:string;revision:string;lane:'dispatch'|'accepted'|'quarantine'|'lost'|'returned'|'reverse';
@@ -9,7 +9,7 @@ export function G16TransferSerialPicker({shopId,transferId,lineId,revision,lane,
  const seq=useRef(0),latest=useRef({selected,expected,disabled,onChange});
  latest.current={selected,expected,disabled,onChange};
  useEffect(()=>()=>{++seq.current;},[]);
- const packAllowed=(o:Option)=>lane!=='lost'&&(lane!=='quarantine'||o.quarantineAllowed===true);
+ const packAllowed=(o:Option)=>(lane!=='lost'||o.lossAllowed===true)&&(lane!=='quarantine'||o.quarantineAllowed===true);
  const merged=[...new Map([...options,...found].filter(o=>packAllowed(o)||!o.memberIds).map(o=>[o.id,o])).values()];
  async function search(){
   const exact=scan.trim();if(disabled||busy||exact.length<4)return;

@@ -155,6 +155,7 @@ export async function performFullRefundTx(
       if(input.receivedItems!.some(x=>x.serialNumbers?.length)&&process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED!=='1')fail(409,'G16_IMMEDIATE_REFUND_SERIAL_DISABLED','Serial refund not enabled');
       const ready=await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_restore_original_immediate_refund(uuid,uuid,uuid,uuid,text,bigint,uuid,jsonb)') IS NOT NULL AS ready");
       if(!ready.rows[0]?.ready)fail(409,'G16_IMMEDIATE_REFUND_SCHEMA_PENDING','Original location refund writer unavailable');
+      if(input.receivedItems!.some(x=>x.damagedPackSerialNumbers!==undefined)&&!(await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_immediate_damaged_refund_member(uuid,uuid,uuid,boolean)') IS NOT NULL AS ready")).rows[0]?.ready)fail(409,'G16_IMMEDIATE_DAMAGED_PACK_SCHEMA_PENDING','Damaged pack inspection unavailable');
       refundBranch=await g16OriginalPostingBranchTx(tx,actor.shopId,principal,{kind:'REFUND',branchId:input.branchId!,method:input.method,cashShiftId:input.cashShiftId});
     }else if(input.branchId||input.cashShiftId||input.receivedItems)fail(409,'G16_IMMEDIATE_REFUND_NOT_ACTIVE','Location refund authority not active');
     const record=await tx.query<StoredRefund>(
@@ -199,7 +200,8 @@ export async function performFullRefundTx(
       'INSERT INTO audit_events(shop_id,user_id,action,target_id,detail,ip_address) VALUES($1,$2,$3,$4,$5,$6)',
       [actor.shopId,actor.id,'BILL_REFUNDED',invoiceId,JSON.stringify({
         refundId:record.rows[0].id,amountMinor:total,method:input.method,recordedOnly:true,
-        stockLinesRestored:restoredLines,reason:redactAuditText(input.reason)
+        stockLinesRestored:restoredLines-(active?input.receivedItems!.filter(x=>x.damagedPackSerialNumbers!==undefined).length:0),
+        ...(active?{stockLinesNonrestockable:input.receivedItems!.filter(x=>x.damagedPackSerialNumbers!==undefined).length}:{}),reason:redactAuditText(input.reason)
       }),ipAddress]);
     const output=toResult(record.rows[0]);
     await tx.query(
@@ -240,7 +242,8 @@ export async function readImmediateRefundContext(actor:RefundActor,invoiceId:str
       LEFT JOIN catalog_products p ON p.shop_id=l.shop_id AND p.id=l.product_id
       WHERE l.shop_id=$1 AND l.invoice_id=$2 ORDER BY l.line_no`,[actor.shopId,invoiceId]);
     const lines=rows.rows;
-    return {active:true,eligible:lines.length>0&&lines.every(l=>l.eligible&&(!l.packCount||sealedPackSalesEnabled())&&(!l.serialCount||process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED==='1')),lines};
+    const damagedPackAvailable=(await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_immediate_damaged_refund_member(uuid,uuid,uuid,boolean)') IS NOT NULL AS ready")).rows[0]?.ready===true;
+    return {active:true,damagedPackAvailable,eligible:lines.length>0&&lines.every(l=>l.eligible&&(!l.packCount||sealedPackSalesEnabled())&&(!l.serialCount||process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED==='1')),lines};
   },{readOnly:true});
 }
 export async function readRefundPolicy(shopId:string,ownerId:string){

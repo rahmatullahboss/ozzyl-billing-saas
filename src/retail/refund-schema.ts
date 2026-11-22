@@ -15,7 +15,7 @@ export const RefundInput=z.strictObject({
     serialNumbers:z.array(z.string().trim().min(4).max(120)).max(50),
     inspected:z.literal(true)})).max(50).optional(),
   branchId:z.string().uuid().optional(),cashShiftId:z.string().uuid().optional(),
-  receivedItems:z.array(z.strictObject({invoiceLineId:z.string().uuid(),returnLocationId:z.string().uuid(),inspected:z.literal(true),serialNumbers:z.array(z.string().trim().min(4).max(120)).max(500).optional(),physicalPackIds:z.array(z.string().uuid()).min(1).max(500).optional(),intactSealsInspected:z.literal(true).optional()})).min(1).max(50).optional(),
+  receivedItems:z.array(z.strictObject({invoiceLineId:z.string().uuid(),returnLocationId:z.string().uuid(),inspected:z.literal(true),serialNumbers:z.array(z.string().trim().min(4).max(120)).max(500).optional(),physicalPackIds:z.array(z.string().uuid()).min(1).max(500).optional(),intactSealsInspected:z.literal(true).optional(),damagedPackSerialNumbers:z.array(z.string().trim().min(4).max(120)).min(1).max(500).optional()})).min(1).max(50).optional(),
   reference:z.string().trim().min(1).max(120).optional()
 });
 export type RefundRequest=z.infer<typeof RefundInput>;

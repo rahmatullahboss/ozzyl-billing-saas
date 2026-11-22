@@ -15,6 +15,11 @@ import {prepareAtomic103,inspectAdmission} from './mig-p0-candidate-admission.mj
 import {inspectPending,pendingBytes} from './mig-p0-pending-agent-batches.mjs';
 import {canonicalExpanded} from './mig-p0-canonical-expanded-inventory.mjs';
 import {finalExtensions} from './mig-p0-final-extension-inventory.mjs';
+import {unified54} from './mig-p0-unified54-inventory.mjs';
+import {unified59} from './mig-p0-unified59-inventory.mjs';
+import {unified61} from './mig-p0-unified61-inventory.mjs';
+import {unified64} from './mig-p0-unified64-inventory.mjs';
+import {legacyBridgeProposal} from './mig-p0-legacy-bridge-proposal.mjs';
 
 if(process.env.MIG_P0_DISPOSABLE_QA!=='YES' || process.env.NODE_ENV==='production' || process.env.GITHUB_ACTIONS)
   throw Error('DISPOSABLE_PG18_EXPLICIT_OPT_IN_REQUIRED');
@@ -23,19 +28,20 @@ assert.equal(MIGRATION_FILES[71],'086_auth_session_delete_lockdown.sql');
 assert.equal(MIGRATION_FILES[86],'101_commerce_shop_capability_authority.sql');
 const admission=inspectAdmission();
 const batch=process.env.MIG_P0_QA_BATCH??'baseline';
-assert.ok(['baseline','sealed','loose','combined','canonical','pack','repair','latestPack','latestRepair'].includes(batch),'unknown or conflicting candidate batch');
+assert.ok(['baseline','sealed','loose','combined','canonical','pack','repair','latestPack','latestRepair','opened54','quarantine54','unified56','unified59','unified60','unified61','unified64'].includes(batch),'unknown or conflicting candidate batch');
 const latest=['latestPack','latestRepair'].includes(batch);
 const packVariant=['pack','latestPack'].includes(batch);
 const repairVariant=['repair','latestRepair'].includes(batch);
 const expanded=['canonical','pack','repair','latestPack','latestRepair'].includes(batch);
-const combined=batch==='combined'||expanded;
+const pinned54=['opened54','quarantine54','unified56','unified59','unified60','unified61','unified64'].includes(batch);
+const combined=batch==='combined'||expanded||pinned54;
 const hasG10=batch!=='combined';
 const pending=batch==='baseline'||combined?[]:inspectPending().batches[batch];
 const combinedManifest=combined?JSON.parse(await readFile(new URL('../docs/coordination/tasks/A00-G16-COMBINED-SCHEMA-MANIFEST-20261120.json',import.meta.url),'utf8')):null;
 if(combined){assert.equal(combinedManifest.status,'QA_ONLY_NOT_ADMITTED');assert.equal(combinedManifest.baselineLedgerEntries,87);assert.ok(combinedManifest.candidates.every((x,i)=>x.order===i+1&&x.admission==='NOT_ADMITTED'&&/^sql\/candidates\/[a-z0-9_]+_UNNUMBERED\.sql$/.test(x.path)));}
-const executionCandidates=latest?finalExtensions().variants[batch]:expanded?canonicalExpanded().variants[batch]:combined?combinedManifest.candidates.map(x=>({filename:x.path.split('/').at(-1),sha256:x.sha256})):[...admission.candidates,...pending];
+const executionCandidates=batch==='unified64'?unified64().sequence:batch==='unified61'?unified61().sequence:batch==='unified60'?unified59().extended:batch==='unified59'?unified59().sequence:batch==='unified56'?unified54().unified:pinned54?unified54().variants[batch==='opened54'?'opened':'quarantine']:latest?finalExtensions().variants[batch]:expanded?canonicalExpanded().variants[batch]:combined?combinedManifest.candidates.map(x=>({filename:x.path.split('/').at(-1),sha256:x.sha256})):[...admission.candidates,...pending];
 const finalCount=87+executionCandidates.length;
-const unifiedLifecycle=batch==='combined'&&executionCandidates.some(c=>c.filename==='a00_exact_partial_nonstock_compat_UNNUMBERED.sql');
+const unifiedLifecycle=(batch==='combined'||pinned54)&&executionCandidates.some(c=>c.filename==='a00_exact_partial_nonstock_compat_UNNUMBERED.sql');
 const unifiedStockDisposal=unifiedLifecycle&&executionCandidates.some(c=>c.filename==='serial_p0_joint_stock_disposal_UNNUMBERED.sql');
 const unifiedAuthorityReader=unifiedLifecycle&&executionCandidates.some(c=>c.filename==='g16_authorization_helper_least_privilege_UNNUMBERED.sql');
 const unifiedSerialEventColumns=['order_partial_return_id','warranty_service_event_id','nonstock_origin_event_id','nonstock_location_id','nonstock_reference',...(unifiedStockDisposal?['stock_disposal_id']:[])];
@@ -56,32 +62,32 @@ for(const item of admission.candidates){
 }
 const explicitPort=process.env.MIG_P0_QA_PORT;
 if(explicitPort!==undefined)assert.match(explicitPort,/^55\d{3}$/,'isolated QA port 55000–55999 required');
-const port=explicitPort===undefined?{baseline:55673,sealed:55674,loose:55675,combined:55676,canonical:55677,pack:55678,repair:55679,latestPack:55680,latestRepair:55681}[batch]:Number(explicitPort);
+const port=explicitPort===undefined?{baseline:55673,sealed:55674,loose:55675,combined:55676,canonical:55677,pack:55678,repair:55679,latestPack:55680,latestRepair:55681,opened54:55682,quarantine54:55683,unified56:55684,unified59:55685,unified60:55686,unified61:55687,unified64:55689}[batch]:Number(explicitPort);
 const ownerPass=randomBytes(24).toString('hex'),appPass=randomBytes(24).toString('hex');
 const container='mig-p0-rehearsal-'+randomBytes(5).toString('hex');
-const ownerUrl=(db)=>'postgres://ozzyl_owner:'+ownerPass+'@127.0.0.1:'+port+'/'+db;
-const appUrl=(db)=>'postgres://ozzyl_app:'+appPass+'@127.0.0.1:'+port+'/'+db;
+const ownerUrl=(db,targetPort=port)=>'postgres://ozzyl_owner:'+ownerPass+'@127.0.0.1:'+targetPort+'/'+db;
+const appUrl=(db,targetPort=port)=>'postgres://ozzyl_app:'+appPass+'@127.0.0.1:'+targetPort+'/'+db;
 const sha=(bytes)=>createHash('sha256').update(bytes).digest('hex');
-let started=false,qaRunnerRoot=null;
+let started=false,qaRunnerRoot=null,legacyFull=null,legacyFullRoot=null;
 function docker(args,input){
   const r=spawnSync('docker',args,{encoding:null,timeout:120000,maxBuffer:64*1024*1024,input});
   if(r.status!==0||r.error)throw Error('DISPOSABLE_DOCKER_COMMAND_FAILED '+String(r.status));
   return r.stdout;
 }
-async function freePort(){
+async function freePort(targetPort=port){
   const s=createServer();
   await new Promise((resolve,reject)=>{
-    s.once('error',reject);s.listen(port,'127.0.0.1',resolve);
+    s.once('error',reject);s.listen(targetPort,'127.0.0.1',resolve);
   }).catch(()=>{throw Error('DISPOSABLE_QA_PORT_OCCUPIED');});
   await new Promise((resolve,reject)=>s.close(e=>e?reject(e):resolve()));
 }
-async function using(db,fn){
-  const c=new pg.Client({connectionString:ownerUrl(db),connectionTimeoutMillis:1500});
+async function using(db,fn,targetPort=port){
+  const c=new pg.Client({connectionString:ownerUrl(db,targetPort),connectionTimeoutMillis:1500});
   await c.connect();try{return await fn(c);}finally{await c.end();}
 }
 async function ready(){
   let last='UNKNOWN';
-  for(let i=0;i<25;i++){
+  for(let i=0;i<80;i++){
     try{await using('migp0_source',async c=>{
       const v=(await c.query("SHOW server_version_num")).rows[0].server_version_num;
       assert.equal(Math.floor(Number(v)/10000),18);
@@ -90,9 +96,9 @@ async function ready(){
   const status=docker(['inspect','-f','{{.State.Status}}|{{.State.ExitCode}}',container]).toString().trim();
   throw Error('DISPOSABLE_PG18_NOT_READY '+last+' status='+status);
 }
-function migrate(db,success=true,root=process.cwd(),expectedFailure){
-  const env={...process.env,NODE_ENV:'test',DATABASE_OWNER_URL:ownerUrl(db),
-    DATABASE_URL:appUrl(db),DATABASE_APP_PASSWORD:appPass,
+function migrate(db,success=true,root=process.cwd(),expectedFailure,targetPort=port){
+  const env={...process.env,NODE_ENV:'test',DATABASE_OWNER_URL:ownerUrl(db,targetPort),
+    DATABASE_URL:appUrl(db,targetPort),DATABASE_APP_PASSWORD:appPass,
     OZZYL_SHOWROOM_EMI_ENABLED:'false',OZZYL_CUSTOMER_INVOICE_ENABLED:'false',
     OZZYL_ELECTRONICS_SERIAL_ENABLED:'false',POS_SMS_LIVE_ENABLED:'false'};
   const r=spawnSync(process.execPath,['--import','tsx','src/migrate.ts'],
@@ -131,9 +137,9 @@ function migrate(db,success=true,root=process.cwd(),expectedFailure){
      "'101_commerce_shop_capability_authority.sql',\n"+proposed.map(x=>"  '"+x.filename+"'").join(',\n')+'\n] as const;'));
    return proposed;
  }
- async function ledger(db){return using(db,async c=>(await c.query(
-  'SELECT filename,checksum FROM schema_migrations ORDER BY filename')).rows);}
-async function fingerprint(db){
+ async function ledger(db,targetPort=port){return using(db,async c=>(await c.query(
+  'SELECT filename,checksum FROM schema_migrations ORDER BY filename')).rows,targetPort);}
+async function fingerprint(db,targetPort=port){
   return using(db,async c=>{
     const out={};
     for(const table of ['users','shops','memberships','customers']){
@@ -154,7 +160,7 @@ async function fingerprint(db){
       out[table]=(await c.query(sql)).rows[0];
     }
     return out;
-  });
+  },targetPort);
 }
 async function createDb(name){docker(['exec',container,'createdb','-U','ozzyl_owner',name]);}
 function backup(db){
@@ -193,6 +199,69 @@ async function seed72(){
       await c.query('COMMIT');
     }catch(err){await c.query('ROLLBACK').catch(()=>{});throw err;}
   });
+}
+// Reconstruct global roles as well as a database in a distinct PG18 cluster.
+// Never reads real installations, never dumps role passwords.
+async function crossClusterRestore(db,expectedLedger,expectedFingerprint){
+  const targetPort=55688, target='mig-p0-restore-'+randomBytes(5).toString('hex');
+  assert.notEqual(targetPort,port);await freePort(targetPort);
+  const admin='migp0_restore_admin',adminPass=randomBytes(24).toString('hex');
+  const roleSql=docker(['exec',container,'pg_dumpall','-U','ozzyl_owner','--roles-only','--no-role-passwords']);
+  assert.doesNotMatch(roleSql.toString(),/PASSWORD\s+'|SCRAM-SHA-256\$|md5[0-9a-f]{32}/i);
+  const archive=backup(db);
+  const catalog=async (name,p=port)=>using(name,async c=>{
+    const out={};
+    const queries={
+      roles:"SELECT rolname,rolsuper,rolinherit,rolcreaterole,rolcreatedb,rolcanlogin,rolreplication,rolbypassrls FROM pg_roles WHERE rolname LIKE 'ozzyl_%' ORDER BY rolname",
+      members:"SELECT pg_get_userbyid(roleid) role,pg_get_userbyid(member) member,admin_option,inherit_option,set_option FROM pg_auth_members WHERE pg_get_userbyid(roleid) LIKE 'ozzyl_%' OR pg_get_userbyid(member) LIKE 'ozzyl_%' ORDER BY 1,2",
+      routines:"SELECT p.oid::regprocedure::text signature,pg_get_userbyid(p.proowner) owner,p.prosecdef,p.proconfig,md5(pg_get_functiondef(p.oid)) body,coalesce((SELECT string_agg(x::text,',' ORDER BY x::text) FROM unnest(coalesce(p.proacl,acldefault('f',p.proowner))) x),'') acl FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND p.prokind IN ('f','p') ORDER BY 1",
+      relations:"SELECT relname,relkind,pg_get_userbyid(relowner) owner,relrowsecurity,relforcerowsecurity,coalesce((SELECT string_agg(x::text,',' ORDER BY x::text) FROM unnest(coalesce(relacl,acldefault((CASE WHEN relkind='S' THEN 's' ELSE 'r' END)::\"char\",relowner))) x),'') acl FROM pg_class WHERE relnamespace='public'::regnamespace AND relkind IN ('r','p','v','S','m') ORDER BY relname",
+      columns:"SELECT c.relname,a.attname,coalesce((SELECT string_agg(x::text,',' ORDER BY x::text) FROM unnest(a.attacl) x),'') acl FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid WHERE c.relnamespace='public'::regnamespace AND a.attnum>0 AND NOT a.attisdropped AND a.attacl IS NOT NULL ORDER BY 1,2",
+      policies:"SELECT schemaname,tablename,policyname,permissive,roles,cmd,qual,with_check FROM pg_policies WHERE schemaname='public' ORDER BY tablename,policyname",
+      triggers:"SELECT tgrelid::regclass::text relation,tgname,tgenabled,pg_get_triggerdef(oid) def FROM pg_trigger WHERE NOT tgisinternal AND tgrelid IN (SELECT oid FROM pg_class WHERE relnamespace='public'::regnamespace) ORDER BY 1,2"
+    };
+    for(const [key,sql] of Object.entries(queries))out[key]=(await c.query(sql)).rows;
+    return out;
+  },p);
+  const original=await catalog(db);
+  let running=false;
+  try{
+    docker(['run','--detach','--rm','--pull=never','--name',target,'--label','ozzyl.qa=mig-p0-disposable-restore',
+      '--publish','127.0.0.1:'+targetPort+':5432','--tmpfs','/var/lib/postgresql:rw,size=1536m',
+      '--env','POSTGRES_USER='+admin,'--env','POSTGRES_DB=postgres','--env','POSTGRES_PASSWORD='+adminPass,'postgres:18-alpine']);
+    running=true;
+    assert.equal(docker(['inspect','-f','{{index .Config.Labels "ozzyl.qa"}}',target]).toString().trim(),'mig-p0-disposable-restore');
+    for(let i=0;i<80;i++){
+      const c=new pg.Client({connectionString:'postgres://'+admin+':'+adminPass+'@127.0.0.1:'+targetPort+'/postgres',connectionTimeoutMillis:1500});
+      try{await c.connect();assert.equal(Math.floor(Number((await c.query('SHOW server_version_num')).rows[0].server_version_num)/10000),18);await c.end();break;}
+      catch(err){await c.end().catch(()=>{});if(i===79)throw err;await new Promise(r=>setTimeout(r,250));}
+    }
+    docker(['exec','-i',target,'psql','-X','-v','ON_ERROR_STOP=1','-U',admin,'-d','postgres'],roleSql);
+    // Credentials are freshly generated synthetic values, never copied from backup.
+    docker(['exec','-i',target,'psql','-X','-v','ON_ERROR_STOP=1','-U',admin,'-d','postgres'],Buffer.from("ALTER ROLE ozzyl_owner PASSWORD '"+ownerPass+"'; ALTER ROLE ozzyl_app PASSWORD '"+appPass+"';"));
+    docker(['exec',target,'createdb','-U',admin,'-O','ozzyl_owner','migp0_cross_restore']);
+    docker(['exec','-i',target,'pg_restore','--exit-on-error','-U','ozzyl_owner','-d','migp0_cross_restore'],archive);
+    assert.deepEqual(await ledger('migp0_cross_restore',targetPort),expectedLedger);
+    assert.deepEqual(await fingerprint('migp0_cross_restore',targetPort),expectedFingerprint);
+    const recovered=await catalog('migp0_cross_restore',targetPort);
+    for(const key of Object.keys(original)){
+      // ACL storage order and explicit default ACL are not authority. The queries sort complete ACL
+      // entries (grantee, grantor, privilege and grant option) before comparison.
+      assert.equal(recovered[key].length,original[key].length,'cross-cluster '+key+' count drift');
+      for(let i=0;i<original[key].length;i++){
+        const before=original[key][i],after=recovered[key][i];
+        assert.deepEqual(after,before,'cross-cluster '+key+' '+(before.relname??before.signature??before.rolname??before.table??i)+' drift');
+      }
+    }
+    assert.equal(migrate('migp0_cross_restore',true,qaRunnerRoot,undefined,targetPort).applied,0);
+    assert.deepEqual(await ledger('migp0_cross_restore',targetPort),expectedLedger);
+    console.log('PASS MIG_P0_CROSS_CLUSTER_ROLE_SCHEMA_RESTORE_AND_REPLAY');
+  }finally{
+    if(running){
+      assert.equal(docker(['inspect','-f','{{index .Config.Labels "ozzyl.qa"}}',target]).toString().trim(),'mig-p0-disposable-restore');
+      docker(['stop',target]);console.log('MIG_P0_CROSS_CLUSTER_RESTORE_CLEANED');
+    }
+  }
 }
 try{
   await freePort();
@@ -279,6 +348,134 @@ try{
     assert.ok(r.original);assert.equal(r.conflicting,null);
   });
   console.log('PASS MIG_P0_REAL_LEGACY_ELECTRONICS_087_092_FAIL_CLOSED ledger=78 unchanged=true bridge_approved=false');
+  if(process.env.MIG_P0_QA_LEGACY_BRIDGE==='YES'){
+    const plan=legacyBridgeProposal();
+    const bridgeRoot=await mkdtemp(join(tmpdir(),'ozzyl-mig-p0-legacy-bridge-'));
+    try{
+      const src=join(bridgeRoot,'src'),sql=join(bridgeRoot,'sql');
+      await mkdir(src);await mkdir(sql);
+      await symlink(resolve('node_modules'),join(bridgeRoot,'node_modules'),'dir');
+      await writeFile(join(bridgeRoot,'package.json'),'{"type":"module"}');
+      for(const f of ['migrate.ts','config.ts'])await copyFile(resolve('src',f),join(src,f));
+      for(const item of plan.sequence){
+        const bytes=execFileSync('git',['show',item.source+':sql/'+item.sourceFilename]);
+        assert.equal(sha(bytes),item.sha256);
+        await writeFile(join(sql,item.filename),bytes);
+      }
+      const manifest=await readFile(resolve('src','migration-manifest.ts'),'utf8');
+      assert.match(manifest,/export const MIGRATION_FILES=\[[\s\S]*?\] as const;/);
+      await writeFile(join(src,'migration-manifest.ts'),manifest.replace(/export const MIGRATION_FILES=\[[\s\S]*?\] as const;/,'export const MIGRATION_FILES=['+plan.sequence.map(x=>JSON.stringify(x.filename)).join(',')+'] as const;'));
+      const db='migp0_divergent72';
+      // Original timestamps/baseline bits and original historical receipt/link evidence.
+      const history=()=>using(db,async c=>(await c.query('SELECT * FROM schema_migrations ORDER BY filename')).rows);
+      const historicalRows=await history();
+      await using(db,async c=>{
+        const inv=(await c.query('SELECT shop_id,id,cashier_user_id FROM invoices ORDER BY shop_id LIMIT 1')).rows[0];
+        await c.query("INSERT INTO customer_invoice_shares(shop_id,invoice_id,token_hash,created_by,expires_at) VALUES($1,$2,$3,$4,now()+interval '1 day')",[inv.shop_id,inv.id,'a'.repeat(64),inv.cashier_user_id]);
+        await c.query("INSERT INTO showroom_emi_plans(shop_id,invoice_id,original_total_minor,original_paid_minor,original_principal_minor,original_frequency,original_first_due_on,original_installment_count,created_by) VALUES($1,$2,250,0,250,'MONTHLY',current_date+30,2,$3)",[inv.shop_id,inv.id,inv.cashier_user_id]);
+      });
+      const legacyData=()=>using(db,async c=>{
+        const out={};
+        for(const t of ['customer_invoice_shares','showroom_emi_plans']){
+          out[t]=(await c.query("SELECT count(*)::int n,md5(string_agg(to_jsonb(t)::text,'|' ORDER BY id)) hash FROM "+t+" t")).rows[0];
+          assert.equal(out[t].n,1);
+        }
+        return out;
+      });
+      const oldLegacyData=await legacyData();
+      const oldBusiness=await fingerprint(db);
+      const last=join(sql,plan.forward.at(-1).filename),bytes=await readFile(last);
+      await writeFile(last,Buffer.concat([bytes,Buffer.from('\nSELECT 1/0;\n')]));
+      migrate(db,false,bridgeRoot,/22012|division by zero/);
+      assert.deepEqual(await history(),historicalRows);
+      assert.deepEqual(await legacyData(),oldLegacyData);
+      assert.deepEqual(await fingerprint(db),oldBusiness);
+      await writeFile(last,bytes);
+      const receipt=migrate(db,true,bridgeRoot);
+      assert.deepEqual([receipt.applied,receipt.skipped,receipt.ledgerEntries],[9,78,87]);
+      const after=await history();
+      assert.deepEqual(after.filter(x=>historicalRows.some(y=>y.filename===x.filename)),historicalRows);
+      assert.deepEqual(await legacyData(),oldLegacyData);
+      assert.deepEqual(await fingerprint(db),oldBusiness);
+      const replay=migrate(db,true,bridgeRoot);
+      assert.deepEqual([replay.applied,replay.skipped,replay.ledgerEntries],[0,87,87]);
+      // The standard canonical runner remains deliberately incompatible.
+      migrate(db,false,process.cwd(),/MIGRATION_NAMESPACE_CONFLICT|Incompatible migration/);
+      assert.deepEqual(await history(),after);
+      console.log('PASS MIG_P0_LEGACY_FORWARD_BRIDGE_78_TO_87_ROLLBACK_REPLAY_ORIGINAL_ROWS');
+      const schema=async name=>using(name,async c=>{
+        const out={};
+        const queries={
+          columns:"SELECT table_name,column_name,data_type,udt_name,is_nullable,column_default,is_generated,generation_expression FROM information_schema.columns WHERE table_schema='public' ORDER BY table_name,column_name",
+          constraints:"SELECT conrelid::regclass::text relation,conname,pg_get_constraintdef(oid) definition,convalidated FROM pg_constraint WHERE connamespace='public'::regnamespace ORDER BY 1,2",
+          policies:"SELECT tablename,policyname,permissive,roles,cmd,qual,with_check FROM pg_policies WHERE schemaname='public' ORDER BY tablename,policyname",
+          functions:"SELECT p.oid::regprocedure::text signature,md5(pg_get_functiondef(p.oid)) body,pg_get_userbyid(p.proowner) owner,prosecdef,proconfig,coalesce((SELECT string_agg(x::text,',' ORDER BY x::text) FROM unnest(coalesce(p.proacl,acldefault('f',p.proowner))) x),'') acl FROM pg_proc p WHERE p.pronamespace='public'::regnamespace AND p.prokind IN ('f','p') ORDER BY 1",
+          relations:"SELECT relname,relkind,relrowsecurity,relforcerowsecurity,pg_get_userbyid(relowner) owner,coalesce((SELECT string_agg(x::text,',' ORDER BY x::text) FROM unnest(coalesce(relacl,acldefault((CASE WHEN relkind='S' THEN 's' ELSE 'r' END)::\"char\",relowner))) x),'') acl FROM pg_class WHERE relnamespace='public'::regnamespace AND relkind IN ('r','p','v','S','m') ORDER BY relname",
+          columnGrants:"SELECT c.relname,a.attname,coalesce((SELECT string_agg(x::text,',' ORDER BY x::text) FROM unnest(a.attacl) x),'') acl FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid WHERE c.relnamespace='public'::regnamespace AND a.attnum>0 AND NOT a.attisdropped AND a.attacl IS NOT NULL ORDER BY 1,2",
+          triggers:"SELECT tgrelid::regclass::text relation,tgname,tgenabled,pg_get_triggerdef(oid) definition FROM pg_trigger WHERE NOT tgisinternal AND tgrelid IN (SELECT oid FROM pg_class WHERE relnamespace='public'::regnamespace) ORDER BY 1,2",
+          indexes:"SELECT tablename,indexname,indexdef FROM pg_indexes WHERE schemaname='public' ORDER BY tablename,indexname"
+        };
+        for(const [key,q] of Object.entries(queries))out[key]=(await c.query(q)).rows;
+        return out;
+      });
+      // Compare equally dump/restored schemas; pg_dump can reassociate Boolean checks.
+      await restore('migp0_bridge_restored87',backup(db));
+      assert.deepEqual(await ledger('migp0_bridge_restored87'),await ledger(db));
+      assert.deepEqual(await fingerprint('migp0_bridge_restored87'),oldBusiness);
+      const canonical=await schema('migp0_restored87'),actual=await schema('migp0_bridge_restored87');
+      for(const key of Object.keys(canonical)){
+        assert.equal(actual[key].length,canonical[key].length,'legacy bridge '+key+' count');
+        for(let i=0;i<canonical[key].length;i++){
+          if(JSON.stringify(actual[key][i])!==JSON.stringify(canonical[key][i]))console.log('LEGACY_BRIDGE_SCHEMA_DIFFERENCE '+key+' '+JSON.stringify({reference:canonical[key][i],bridge:actual[key][i]}));
+          assert.deepEqual(actual[key][i],canonical[key][i],'legacy bridge '+key+' '+JSON.stringify(canonical[key][i]).slice(0,100));
+        }
+      }
+      console.log('PASS MIG_P0_LEGACY_FORWARD_BRIDGE_SCHEMA_ACL_PARITY');
+      if(process.env.MIG_P0_QA_LEGACY_FULL==='YES'){
+        legacyFullRoot=bridgeRoot;
+        legacyFull=async()=>{
+        const extra=[];
+        for(const [i,item] of executionCandidates.entries()){
+          const original=await candidateBytes(item);
+          const bytes=item.filename.startsWith('103_')?prepareAtomic103(original):original;
+          const filename=String(900+i)+'_qa_only_'+item.filename.toLowerCase().replace(/^\d+_/,'');
+          await writeFile(join(sql,filename),bytes);
+          extra.push({filename,checksum:sha(bytes)});
+        }
+        await writeFile(join(src,'migration-manifest.ts'),manifest.replace(/export const MIGRATION_FILES=\[[\s\S]*?\] as const;/,'export const MIGRATION_FILES=['+[...plan.sequence,...extra].map(x=>JSON.stringify(x.filename)).join(',')+'] as const;'));
+        const last=join(sql,extra.at(-1).filename),lastBytes=await readFile(last);
+        await writeFile(last,Buffer.concat([lastBytes,Buffer.from('\nSELECT 1/0;\n')]));
+        migrate(db,false,bridgeRoot,/22012|division by zero/);
+        assert.deepEqual(await history(),after);
+        assert.deepEqual(await legacyData(),oldLegacyData);
+        assert.deepEqual(await fingerprint(db),oldBusiness);
+        await writeFile(last,lastBytes);
+        const receipt=migrate(db,true,bridgeRoot);
+        assert.deepEqual([receipt.applied,receipt.skipped,receipt.ledgerEntries],[extra.length,87,87+extra.length]);
+        const complete=await history();
+        assert.deepEqual(complete.filter(x=>after.some(y=>y.filename===x.filename)),after);
+        assert.deepEqual(await legacyData(),oldLegacyData);
+        assert.deepEqual(await fingerprint(db),oldBusiness);
+        assert.equal(migrate(db,true,bridgeRoot).applied,0);
+        await restore('migp0_bridge_full_restore',backup(db));
+        assert.deepEqual(await ledger('migp0_bridge_full_restore'),await ledger(db));
+        assert.deepEqual(await fingerprint('migp0_bridge_full_restore'),oldBusiness);
+        assert.equal(migrate('migp0_bridge_full_restore',true,bridgeRoot).applied,0);
+        const canonicalFull=await schema('migp0_final_restore'),bridgeFull=await schema('migp0_bridge_full_restore');
+        for(const key of Object.keys(canonicalFull)){
+          assert.equal(bridgeFull[key].length,canonicalFull[key].length,'full bridge '+key+' count');
+          for(let i=0;i<canonicalFull[key].length;i++)assert.deepEqual(bridgeFull[key][i],canonicalFull[key][i],'full bridge '+key+' '+JSON.stringify(canonicalFull[key][i]).slice(0,120));
+        }
+        console.log('PASS MIG_P0_LEGACY_FORWARD_BRIDGE_FULL_SCHEMA_ACL_PARITY');
+        migrate(db,false,process.cwd(),/MIGRATION_NAMESPACE_CONFLICT|Incompatible migration/);
+        assert.deepEqual(await history(),complete);
+        console.log('PASS MIG_P0_LEGACY_FORWARD_BRIDGE_FULL_UPGRADE_ROLLBACK_REPLAY_RESTORE ledger='+complete.length);
+        };
+      }
+
+    }finally{if(legacyFullRoot!==bridgeRoot)await rm(bridgeRoot,{recursive:true,force:true});}
+  }
+
 
   // Demonstrate why the unpublished G10 103 cannot be enrolled byte-for-byte:
   // an embedded COMMIT ends the outer migration transaction and releases its
@@ -495,6 +692,29 @@ try{
       assert.equal((await c.query("SELECT count(*)::int AS n FROM g16_refund_payment_allocations")).rows[0].n,0);
       console.log('PASS MIG_P0_NEW_REFUND_DISPOSAL_NONSTOCK_CATALOG');
     }
+    if(['unified59','unified60','unified61','unified64'].includes(batch)){
+      for(const [signature,allowed] of [
+        ['g16_open_exact_warranty_claim(uuid,uuid,uuid,text,text,uuid)',true],
+        ['g16_apply_warranty_repair(uuid,uuid,uuid,text,text,text,text,uuid,boolean,text)',true],
+        ['g16_apply_warranty_repair(uuid,uuid,uuid,text,text,text,text,uuid,boolean)',false]
+      ]){
+        const row=(await c.query("SELECT prosecdef,pg_get_userbyid(proowner) own,proconfig,has_function_privilege('ozzyl_app',oid,'EXECUTE') app,EXISTS(SELECT 1 FROM aclexplode(coalesce(proacl,acldefault('f',proowner))) a WHERE a.grantee=0 AND a.privilege_type='EXECUTE') pub FROM pg_proc WHERE oid=to_regprocedure($1)",['public.'+signature])).rows[0];
+        assert.ok(row&&row.prosecdef&&row.own==='ozzyl_g16_bill_poster'&&row.app===allowed&&!row.pub&&row.proconfig?.some(v=>v.replaceAll(' ','')==='search_path=pg_catalog,public'),signature);
+      }
+      for(const table of ['purchase_receipts','purchase_receipt_lines','purchase_order_lines','purchase_orders','purchase_supplier_returns']){
+        const row=(await c.query("SELECT relrowsecurity,relforcerowsecurity,has_any_column_privilege('ozzyl_g16_executor',oid,'SELECT') rd,has_table_privilege('ozzyl_g16_executor',oid,'INSERT,UPDATE,DELETE,TRUNCATE') mut FROM pg_class WHERE oid=to_regclass($1)",['public.'+table])).rows[0];
+        assert.deepEqual(row,{relrowsecurity:true,relforcerowsecurity:true,rd:true,mut:false});
+      }
+      assert.equal((await c.query('SELECT count(*)::int n FROM warranty_claim_events WHERE command_key IS NOT NULL')).rows[0].n,0);
+      console.log('PASS MIG_P0_WARRANTY_RECEIPT_AUTHORITY_PROCUREMENT_READ');
+    }
+    if(['unified61','unified64'].includes(batch)){
+      const q=(await c.query("SELECT relrowsecurity,relforcerowsecurity,has_any_column_privilege('ozzyl_g16_executor',oid,'INSERT') ins,has_any_column_privilege('ozzyl_g16_executor',oid,'UPDATE') upd,has_table_privilege('ozzyl_g16_executor',oid,'DELETE,TRUNCATE') del,has_column_privilege('ozzyl_g16_executor',oid,'cost_minor','SELECT') cost FROM pg_class WHERE oid='public.cogs_stock_events'::regclass")).rows[0];
+      assert.deepEqual(q,{relrowsecurity:true,relforcerowsecurity:true,ins:false,upd:false,del:false,cost:false});
+      const cols=(await c.query("SELECT attname FROM pg_attribute WHERE attrelid='public.cogs_stock_events'::regclass AND attnum>0 AND NOT attisdropped AND has_column_privilege('ozzyl_g16_executor',attrelid,attnum,'SELECT') ORDER BY attname")).rows.map(x=>x.attname);
+      assert.deepEqual(cols,['on_hand_after','on_hand_before','physical_base','product_id','shop_id','stock_movement_id']);
+      console.log('PASS MIG_P0_HISTORICAL_QUARANTINE_PHYSICAL_ONLY_GRANT');
+    }
     const roleLinks=(await c.query(`SELECT count(*)::int AS n FROM pg_auth_members
       WHERE roleid=(SELECT oid FROM pg_roles WHERE rolname='ozzyl_g16_shift_handover_writer')
         OR member=(SELECT oid FROM pg_roles WHERE rolname='ozzyl_g16_shift_handover_writer')`)).rows[0];
@@ -553,11 +773,17 @@ try{
     assert.equal(migrate('migp0_final_restore',true,qaRunnerRoot).applied,0);
     console.log('PASS MIG_P0_FINAL_CHECKSUM_DRIFT_DENIED_UNCHANGED');
   }
+  if(legacyFull)await legacyFull();
+  if(['unified61','unified64'].includes(batch)){
+    if(process.env.MIG_P0_QA_SKIP_CROSS_CLUSTER==='YES')console.log('MIG_P0_CROSS_CLUSTER_SKIPPED_EXPLICIT_SCOPE');
+    else await crossClusterRestore('migp0_restored87',proposedLedger,priorCandidates);
+  }
   console.log('MIG_P0_DISPOSABLE_PG18_REHEARSAL_PASS unapproved_sql_enrolled=false live_write=false');
 }catch(err){
   console.error('MIG_P0_DISPOSABLE_QA_FAILED '+String(err.message||'UNKNOWN').slice(0,220));
   process.exitCode=1;
 }finally{
+  if(legacyFullRoot)await rm(legacyFullRoot,{recursive:true,force:true});
   if(qaRunnerRoot){
     try{await rm(qaRunnerRoot,{recursive:true,force:true});}
     catch{console.error("MIG_P0_QA_RUNNER_CLEANUP_UNVERIFIED");process.exitCode=1;}

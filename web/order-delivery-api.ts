@@ -21,7 +21,7 @@ export type TrackedPartialItem={
   invoiceLineId:string;quantity:string;receivedQuantity:string;
   inspected:boolean;restockable:boolean;
   originalSaleMovementId?:string;
-  serialNumbers?:string[];releaseSerialNumbers?:string[];physicalPackIds?:string[];releasePhysicalPackIds?:string[];intactSealsInspected?:true;
+  serialNumbers?:string[];releaseSerialNumbers?:string[];physicalPackIds?:string[];releasePhysicalPackIds?:string[];intactSealsInspected?:true;damagedPackSerialNumbers?:string[];
 };
 export type RefundPaymentAllocation={paymentId:string;amountMinor:number};
 export type TrackedPartialReturnInput={

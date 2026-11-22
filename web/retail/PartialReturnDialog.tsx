@@ -14,7 +14,7 @@ import './refund-dialog.css';
 import {formatReturnStockCounts} from './return-stock-summary.js';
 import {useLanguage,getStoredLanguage,translate} from '../i18n.js';
 
-type Choice={received:string;cancel:string;inspected:boolean;condition:'RESTOCKABLE'|'DAMAGED';
+type Choice={received:string;cancel:string;inspected:boolean;condition:'RESTOCKABLE'|'DAMAGED';damagedPackSerials?:string;
   originalSaleMovementId?:string};
 type Props={
   open:boolean;shopId:string;detail:TrackedOrderDetailResponse;active:boolean;role:'OWNER'|'CASHIER';
@@ -124,8 +124,10 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
       if(received+cancel===0n)continue;
       if(received>0n&&!selected.inspected)
         return {error:l.description+': '+t('partial.requireInspection')};
-      if(l.sealedPackGroups?.length&&(received%1000n!==0n||cancel%1000n!==0n||(received>0n&&(selected.condition!=='RESTOCKABLE'||BigInt(receivedSerials[l.id]?.length??0)!==received/1000n))||(cancel>0n&&BigInt(reservedSerials[l.id]?.length??0)!==cancel/1000n)))
+      if(l.sealedPackGroups?.length&&(received%1000n!==0n||cancel%1000n!==0n||(received>0n&&(BigInt(receivedSerials[l.id]?.length??0)!==received/1000n))||(cancel>0n&&BigInt(reservedSerials[l.id]?.length??0)!==cancel/1000n)))
         return {error:l.description+': '+(language==='bn'?'অক্ষত প্যাক ও বাতিলের জন্য আসল সম্পূর্ণ প্যাক নির্বাচন করুন।':'Select the exact intact returned and reserved whole packs.')};
+      const damagedPackSerials=(selected.damagedPackSerials??'').split(/[\r\n,]+/).map(x=>x.trim().toUpperCase()).filter(Boolean);
+      if(l.sealedPackGroups?.length&&received>0n&&selected.condition==='DAMAGED'&&(!g16||BigInt(damagedPackSerials.length)!==received/1000n*BigInt(l.sellingFactor??'0')||new Set(damagedPackSerials).size!==damagedPackSerials.length))return {error:l.description+': Scan all exact original serials in the damaged packs'};
       const isPharmacy=pharmacySources.pharmacyLineIds.includes(l.id);
       let originalSaleMovementId:string|undefined;
       if(isPharmacy&&received>0n){
@@ -146,7 +148,7 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
         restockable:received>0n&&(isPharmacy||selected.condition==='RESTOCKABLE'),
         ...(originalSaleMovementId?{originalSaleMovementId}:{}),
         ...(l.sealedPackGroups?.length?{
-          ...(received>0n?{physicalPackIds:receivedSerials[l.id]??[],intactSealsInspected:true as const}:{}),
+          ...(received>0n?{physicalPackIds:receivedSerials[l.id]??[],...(selected.condition==='RESTOCKABLE'?{intactSealsInspected:true as const}:{damagedPackSerialNumbers:damagedPackSerials})}:{}),
           ...(cancel>0n?{releasePhysicalPackIds:reservedSerials[l.id]??[]}:{}),
         }:{
           ...(receivedSerials[l.id]?.length?{serialNumbers:receivedSerials[l.id]}:{}),
@@ -155,7 +157,7 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
     }
     if(g16){
       if(!sourceContext?.active)return {error:'G16 source not ready'};
-      if(items.some(i=>mills(i.receivedQuantity)>0n)&&(!detail.g16FullReturnLocation||returnLocation!==detail.g16FullReturnLocation.id||items.some(i=>mills(i.receivedQuantity)>0n&&!i.restockable&&!i.serialNumbers?.length)))
+      if(items.some(i=>mills(i.receivedQuantity)>0n)&&(!detail.g16FullReturnLocation||returnLocation!==detail.g16FullReturnLocation.id||items.some(i=>mills(i.receivedQuantity)>0n&&!i.restockable&&!i.serialNumbers?.length&&!i.damagedPackSerialNumbers?.length)))
         return {error:language==='bn'?'মূল গ্রহণের লোকেশন নিশ্চিত করুন। ক্ষতিগ্রস্ত সিরিয়াল পণ্যের সঠিক serial দিন।':'Confirm the original receiving shelf. Damaged serialized items require exact serial identity.'};
       if(refundMinor>0)try{buildTrackedRefundSource(method,sourceContext,refundBranch);}catch(e){return {error:(e as Error).message};}
     }
@@ -326,7 +328,7 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
                 {mills(v.received)>0n&&<>
                   <label className="retail-refund-check"><input type="checkbox"
                     checked={v.inspected} onChange={e=>changeChoice(l.id,{inspected:e.target.checked})}/>
-                    {t('partial.inspected')} ({v.received}) {l.sealedPackGroups?.length?(language==='bn'?' · আসল প্যাকের সিল অক্ষত':' · Original pack seals intact'):''}
+                    {t('partial.inspected')} ({v.received}) {l.sealedPackGroups?.length&&v.condition==='RESTOCKABLE'?(language==='bn'?' · আসল প্যাকের সিল অক্ষত':' · Original pack seals intact'):''}
                   </label>
                   {pharmacySources?.pharmacyLineIds.includes(l.id)?<>
                     <p className="retail-refund-notice">Pharmacy return: শারীরিকভাবে গ্রহণ করা ওষুধ সবসময় আসল Batch-এর QUARANTINE-এ যাবে; সরাসরি বিক্রয়যোগ্য নয়।</p>
@@ -351,6 +353,7 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
                       <option value="RESTOCKABLE">{t('partial.good')}</option>
                     </select>
                   </label>}
+                  {l.sealedPackGroups?.length&&v.condition==='DAMAGED'&&<label>{language==='bn'?'ক্ষতিগ্রস্ত প্যাকের প্রতিটি আসল serial/IMEI স্ক্যান করুন (এক লাইনে একটি); বিক্রয়যোগ্য স্টকে যোগ হবে না।':'Scan every original serial/IMEI inside damaged packs (one per line); no saleable restock.'}<textarea value={v.damagedPackSerials??''} onChange={e=>changeChoice(l.id,{damagedPackSerials:e.target.value})} disabled={locked||!canEdit}/></label>}
                 </>}
               </div>;
             })}

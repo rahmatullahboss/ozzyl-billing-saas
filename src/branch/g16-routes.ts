@@ -18,6 +18,7 @@ import {loadVerifiedMarginPage,loadVerifiedBranchMarginTotals} from '../retail/r
 import {g16StockReconciliationTx} from './g16-stock-reconciliation.js';
 import {g16QuarantinedSerialOptionsTx,g16ReleaseQuarantinedSerialTx,g16DisposeStockedSerialTx,g16QuarantinedPackOptionsTx,g16OpenQuarantinedPackTx} from './g16-serial-inspection.js';
 import {g16NonstockSerialsTx,g16NonstockDispositionTx} from './g16-serial-nonstock.js';
+import {g16HistoricalSerialReleaseOptionsTx,g16ReconcileHistoricalSerialReleaseTx} from './g16-historical-serial-reconciliation.js';
 import {g16PrincipalTx,g16BranchTx} from './g16-common.js';
 import {g16RecordOpeningCountTx,g16WitnessOpeningCountTx,g16OpeningPreviewTx}
   from './g16-opening-certification.js';
@@ -137,6 +138,17 @@ export function registerG16BranchRoutes(app:FastifyInstance):void{
   app.get('/api/shops/:shopId/inventory-locations/:locationId/stock',async request=>{
     const {shopId:id,locationId:loc}=locationId.parse(request.params),p=await principal(request,id);
     return scopedTx(id,tx=>g16StockByLocationTx(tx,p,loc));
+  });
+  app.get('/api/shops/:shopId/inventory-locations/:locationId/historical-serial-release',async request=>{
+    const {shopId:id,locationId:loc}=locationId.parse(request.params),p=await principal(request,id);
+    const q=z.strictObject({serialNumber:z.string().trim().min(4).max(120).optional()}).parse(request.query);
+    return scopedTx(id,tx=>g16HistoricalSerialReleaseOptionsTx(tx,p,loc,q.serialNumber));
+  });
+  app.post('/api/shops/:shopId/inventory-locations/:locationId/historical-serial-release',async request=>{
+    const {shopId:id,locationId:loc}=locationId.parse(request.params),p=await principal(request,id);
+    const body=z.strictObject({unitId:uuid,productId:uuid,sourceLocationId:uuid,priorEventId:uuid,inspectionEventId:uuid,
+      serialNumber:z.string().trim().min(4).max(120),inspectionEvidence:z.string().trim().min(12).max(400),confirmed:z.literal(true)}).parse(request.body);
+    return scopedTx(id,tx=>g16ReconcileHistoricalSerialReleaseTx(tx,p,loc,body,validKey(request.headers['idempotency-key'])));
   });
   app.get('/api/shops/:shopId/inventory-locations/:locationId/quarantined-packs',async request=>{
     const {shopId:id,locationId:loc}=locationId.parse(request.params),p=await principal(request,id);

@@ -93,7 +93,10 @@ export function RefundDialog({open,shopId,invoiceId,invoiceNumber,status,totalMi
   const [serialReady,setSerialReady]=useState(false);
   const g16Ui=import.meta.env.VITE_G16_BRANCH_UI_ENABLED==='true';
   type ImmediateLine={invoiceLineId:string;productId:string;description:string;quantity:string;sourceLocationId:string;locationName:string;serialCount:number;packCount:number};
-  const [original,setOriginal]=useState<{active:boolean;eligible?:boolean;lines?:ImmediateLine[]}|null>(null);
+  const [original,setOriginal]=useState<{active:boolean;eligible?:boolean;lines?:ImmediateLine[];damagedPackAvailable?:boolean}|null>(null);
+  const [damaged,setDamaged]=useState<Record<string,string>>({});
+  const [damagedSelected,setDamagedSelected]=useState<Record<string,boolean>>({});
+  const damagedKeys=(lineId:string)=>(damaged[lineId]??'').split(/[\s,;]+/).map(x=>x.trim()).filter(Boolean);
   const [refundContext,setRefundContext]=useState<CollectionContext|null>(null),[refundBranch,setRefundBranch]=useState('');
   const [inspections,setInspections]=useState<Record<string,boolean>>({});
   const immediate=original?.active===true;
@@ -104,12 +107,12 @@ export function RefundDialog({open,shopId,invoiceId,invoiceNumber,status,totalMi
   const dialog=useRefundFocus(open,locked,onClose);
   useEffect(()=>{
     let active=true;
-    setSerialLines([]);setSerialByLine({});setSerialReady(false);setSerialError('');setOriginal(null);setRefundContext(null);setRefundBranch('');setInspections({});frozen.current=null;
+    setSerialLines([]);setSerialByLine({});setSerialReady(false);setSerialError('');setOriginal(null);setRefundContext(null);setRefundBranch('');setInspections({});setDamaged({});setDamagedSelected({});frozen.current=null;
     if(open){
       setReason('');setReference('');setMethod('CASH');setConfirmed(false);setError('');key.current=null;
       void (async()=>{
         if(g16Ui){
-          const context=await api<{active:boolean;eligible?:boolean;lines?:ImmediateLine[]}>('/api/shops/'+encodeURIComponent(shopId)+'/bills/'+encodeURIComponent(invoiceId)+'/refund-context');
+          const context=await api<{active:boolean;eligible?:boolean;lines?:ImmediateLine[];damagedPackAvailable?:boolean}>('/api/shops/'+encodeURIComponent(shopId)+'/bills/'+encodeURIComponent(invoiceId)+'/refund-context');
           if(!active)return;
           setOriginal(context);
           if(context.active){
@@ -126,7 +129,7 @@ export function RefundDialog({open,shopId,invoiceId,invoiceNumber,status,totalMi
   if(!open)return null;
   const eligible=status==='POSTED'&&Number.isSafeInteger(totalMinor)&&totalMinor>0&&(!g16Ui||original!==null)&&(!immediate||(role==='OWNER'&&original?.eligible===true&&refundContext?.active===true));
   const originalLines=original?.lines??[];
-  const inspectionReady=!immediate||originalLines.every(l=>inspections[l.invoiceLineId]===true&&((l.packCount||l.serialCount)===0||(serialByLine[l.invoiceLineId]?.length??0)===(l.packCount||l.serialCount)));
+  const inspectionReady=!immediate||originalLines.every(l=>inspections[l.invoiceLineId]===true&&((l.packCount||l.serialCount)===0||(serialByLine[l.invoiceLineId]?.length??0)===(l.packCount||l.serialCount))&&(!damagedSelected[l.invoiceLineId]||(damagedKeys(l.invoiceLineId).length===l.serialCount&&new Set(damagedKeys(l.invoiceLineId).map(x=>x.toUpperCase())).size===l.serialCount&&damagedKeys(l.invoiceLineId).every(x=>x.length>=4&&x.length<=120))));
   const sourceReady=!immediate||(method==='CASH'?!!refundContext?.shift:!!refundContext?.branches.some(b=>b.id===refundBranch));
   function resetKey(){key.current=null;frozen.current=null;setError('');}
   async function submit(event:FormEvent){
@@ -145,7 +148,7 @@ export function RefundDialog({open,shopId,invoiceId,invoiceNumber,status,totalMi
         const source=immediate?buildTrackedRefundSource(method,refundContext,refundBranch):{};
         const body=JSON.stringify({confirmed:true,reason:requested.reason,method,expectedAmountMinor:totalMinor,
           ...(immediate?{...source,receivedItems:originalLines.map(l=>({invoiceLineId:l.invoiceLineId,returnLocationId:l.sourceLocationId,inspected:true,
-             ...(l.packCount?{physicalPackIds:serialByLine[l.invoiceLineId],intactSealsInspected:true}:l.serialCount?{serialNumbers:serialByLine[l.invoiceLineId]}:{})}))}:{}),
+             ...(l.packCount?{physicalPackIds:serialByLine[l.invoiceLineId],...(damagedSelected[l.invoiceLineId]?{damagedPackSerialNumbers:damagedKeys(l.invoiceLineId)}:{intactSealsInspected:true})}:l.serialCount?{serialNumbers:serialByLine[l.invoiceLineId]}:{})}))}:{}),
           ...(!immediate&&serialLines.length?{receivedSerials:serialLines.map(l=>({invoiceLineId:l.invoiceLineId,serialNumbers:serialByLine[l.invoiceLineId]??[],inspected:true}))}:{}),
           ...(requested.reference?{reference:requested.reference}:{})});
         frozen.current={requested,body};
@@ -195,7 +198,8 @@ export function RefundDialog({open,shopId,invoiceId,invoiceNumber,status,totalMi
           {method==='CASH'?<p>{language==='bn'?'রিফান্ড ক্যাশ শিফট':'Refund cash shift'}: {refundContext?.shift?.id??'—'}</p>:<label>{language==='bn'?'রিফান্ড শাখা':'Refund branch'}<select aria-label="Refund branch" value={refundBranch} disabled={locked} onChange={e=>{setRefundBranch(e.target.value);setConfirmed(false);resetKey();}}><option value="">{language==='bn'?'প্রকৃত শাখা নির্বাচন করুন':'Select actual branch'}</option>{refundContext?.branches.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select></label>}
           {originalLines.map(line=><div key={line.invoiceLineId} className="retail-partial-line">
             <strong>{line.description} · {line.quantity}</strong>
-            <label className="retail-refund-check"><input type="checkbox" checked={inspections[line.invoiceLineId]===true} disabled={locked} onChange={e=>{setInspections(prev=>({...prev,[line.invoiceLineId]:e.target.checked}));setConfirmed(false);resetKey();}}/> {language==='bn'?'গ্রহণ ও পরিদর্শন সম্পন্ন':'Received and inspected at'} {line.locationName}{line.packCount?(language==='bn'?' · আসল সিল অক্ষত':' · Original seals intact'):''}</label>
+            <label className="retail-refund-check"><input type="checkbox" checked={inspections[line.invoiceLineId]===true} disabled={locked} onChange={e=>{setInspections(prev=>({...prev,[line.invoiceLineId]:e.target.checked}));setConfirmed(false);resetKey();}}/> {damagedSelected[line.invoiceLineId]?(language==='bn'?'মূল বিক্রয় সূত্র যাচাই ও ক্ষতিগ্রস্ত পণ্য গ্রহণ করেছি; স্টকে ফিরবে না':'Original sale source verified and damaged goods received; no restock'):(language==='bn'?'গ্রহণ ও পরিদর্শন সম্পন্ন':'Received and inspected at')} {line.locationName}{line.packCount&&!damagedSelected[line.invoiceLineId]?(language==='bn'?' · আসল সিল অক্ষত':' · Original seals intact'):''}</label>
+            {line.packCount>0&&original?.damagedPackAvailable&&<><label>{language==='bn'?'প্যাকের অবস্থা':'Pack condition'}<select disabled={locked} value={damagedSelected[line.invoiceLineId]?'DAMAGED':'INTACT'} onChange={e=>{setDamagedSelected(p=>({...p,[line.invoiceLineId]:e.target.value==='DAMAGED'}));setInspections(p=>({...p,[line.invoiceLineId]:false}));setConfirmed(false);resetKey();}}><option value="INTACT">{language==='bn'?'অক্ষত সিল':'Intact seals'}</option><option value="DAMAGED">{language==='bn'?'ক্ষতিগ্রস্ত — স্টকে ফিরবে না':'Damaged — no restock'}</option></select></label>{damagedSelected[line.invoiceLineId]&&<p>{language==='bn'?'পণ্য আলাদা রাখুন। রিফান্ডের পরে কোয়ারেন্টাইন স্ক্রিনে প্রকৃত অবস্থান এবং নিষ্পত্তি রেকর্ড করুন।':'Keep goods separate. Record physical hold and disposal in the quarantine workspace after refund.'}</p>}{damagedSelected[line.invoiceLineId]&&<label>{language==='bn'?'প্রত্যক্ষভাবে যাচাই করা সব সিরিয়াল':'All physically witnessed serials'} ({line.serialCount})<textarea disabled={locked} value={damaged[line.invoiceLineId]??''} onChange={e=>{setDamaged(p=>({...p,[line.invoiceLineId]:e.target.value}));setConfirmed(false);resetKey();}}/></label>}</>}
             {(line.packCount>0||line.serialCount>0)&&<SerialSelection shopId={shopId} productId={line.productId} invoiceLineId={line.invoiceLineId} state="DELIVERED" packInvoice={line.packCount>0} quantity={String(line.packCount||line.serialCount)} value={serialByLine[line.invoiceLineId]??[]} disabled={locked} label={line.description+' · '+(line.packCount?'Original returned packs':'Original returned serials')} onChange={ids=>{setSerialByLine(prev=>({...prev,[line.invoiceLineId]:ids}));setConfirmed(false);resetKey();}}/>}
           </div>)}
         </>}

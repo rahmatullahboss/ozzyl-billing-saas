@@ -1,0 +1,11 @@
+# Independent SEC-P0 — historical finding (superseded)
+
+This report records the original 18-candidate failure only. Subsequent independent 54/56-candidate acceptance (`AGENT-F-INDEPENDENT-56-CANDIDATE-20261121.md`) confirms the direct shift and drawer forgery regressions were denied with SQLSTATE 42501. Do not interpret this historical finding as an unresolved defect on those later candidates; exact newer runtime must still be checked.
+
+Audited exact combined source d5d7f9877225d3e5e91293ba881141ecf6aad9ee, own PG18 QA instance 55946. All 18 candidate hashes match; 87 original ledger rows unchanged. Existing cash handover HTTP 5/5 PASS, cycle-count trigger app execution revoked. Both new definer exact signatures reviewed: g16_offer_cash_shift_handover(uuid,uuid,uuid,text,text,uuid), g16_accept_cash_shift_handover(uuid,uuid,uuid,uuid,text,text). Dedicated NOLOGIN NOINHERIT NOBYPASSRLS non-superuser writer, fixed search_path, metadata tables FORCE RLS, no generic app metadata DML. These are insufficient for provenance.
+
+**FAIL:** independent `scripts/agent-f-shift-origin-adversarial-pg18-qa.ts` demonstrated that the app role can create an original cash shift row directly and obtain a privileged offer without the authenticated original close workflow. Transaction was rolled back. Same-transaction xmin does not establish original writer authority while generic application role can mutate source rows. Existing tests deny OLD-source direct calls only and miss this case. No live records involved.
+
+A00/C: enforce restricted authoritative open/close operations on the original cash_shifts owner path, remove generic source DML applicable to active shops, independently derive close aggregates from immutable original drawer events and preserve legacy compatibility. Prove same-transaction forged source AND destination denial, cross-actor/revocation, replay, concurrency, rollback and original close/open HTTP. Do not simply add signatures to allowlist or suppress this regression. Coordinate exact forward-only candidate with E. F does not edit runtime ownership in independent certification branch.
+
+Strict final certification withheld; sealed sale planner not a runtime implementation, physical transfers/returns/warranty and migration admission remain outstanding on this exact candidate. No main merge or production changes by F.

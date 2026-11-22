@@ -3,12 +3,16 @@ import type {G16CutoverEvidence} from '../../shared/g16-branch-warehouse-contrac
 import {g16Fail,type G16Tx} from './g16-common.js';
 import {historicalTransferProofTx} from './g16-historical-transfer-proof.js';
 import {historicalClosedReservationsTx} from './g16-historical-closed-reservation.js';
+import {historicalProcurementProofTx} from './g16-historical-procurement.js';
+import {historicalQuarantineProofTx} from './g16-historical-quarantine.js';
+import {historicalCountProofTx} from './g16-historical-cycle-count.js';
+import {historicalCustomerReturnProofTx} from './g16-historical-customer-return.js';
 
 /**
  * Adopt an intact, previously witnessed PCS location ledger without posting
  * another opening or reserve. The caller holds the exclusive opening epoch
  * fence and has independently certified the current original invoice lines.
- * Accepts only exactly replayed completed lossless original PCS transfers.
+ * Accepts only exactly replayed completed original PCS transfers.
  * Unsupported historical writers and unknown legacy reservations remain held.
  */
 export async function g16HistoricalOpeningProofTx(tx:G16Tx,shop:string,epoch:number,evidence:G16CutoverEvidence){
@@ -50,10 +54,11 @@ export async function g16HistoricalOpeningProofTx(tx:G16Tx,shop:string,epoch:num
   const transfers=state.transfers?await historicalTransferProofTx(tx,shop,new Set(wanted.keys())):null;
   const events=await tx.query<{id:string;product_id:string;location_id:string;source_kind:string;source_id:string;
     before_physical_base:string;delta_physical_base:string;after_physical_base:string;
-    before_reserved_base:string;delta_reserved_base:string;after_reserved_base:string;actor_user_id:string;valid:boolean}>(`
+    before_reserved_base:string;delta_reserved_base:string;after_reserved_base:string;actor_user_id:string;recorded:string;valid:boolean}>(`
     SELECT e.id,e.product_id,e.location_id,e.source_kind,e.source_id,
       e.before_physical_base::text,e.delta_physical_base::text,e.after_physical_base::text,
       e.before_reserved_base::text,e.delta_reserved_base::text,e.after_reserved_base::text,e.actor_user_id,
+      to_char(e.recorded_at AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS.US') AS recorded,
       CASE e.source_kind
         WHEN 'CUTOVER' THEN e.before_physical_base=0 AND e.before_reserved_base=0 AND e.delta_reserved_base=0 AND e.delta_physical_base>0
           AND EXISTS(SELECT 1 FROM g16_opening_counts c JOIN g16_opening_witnesses w ON w.shop_id=c.shop_id AND w.count_id=c.id
@@ -72,23 +77,44 @@ export async function g16HistoricalOpeningProofTx(tx:G16Tx,shop:string,epoch:num
         ELSE false END AS valid
     FROM location_stock_events e WHERE e.shop_id=$1 ORDER BY e.id LIMIT 25001`,[shop,epoch]);
   if(events.rows.length>25000)g16Fail('G16_OPENING_HISTORICAL_LEDGER_REVIEW_REQUIRED');
-  const closed=await historicalClosedReservationsTx(tx,shop,events.rows);
+  const returned=await historicalCustomerReturnProofTx(tx,shop,events.rows);
+  const closed=await historicalClosedReservationsTx(tx,shop,events.rows,returned?.lineIds??[]);
+  const procurement=await historicalProcurementProofTx(tx,shop,events.rows);
+  const quarantine=await historicalQuarantineProofTx(tx,shop,events.rows,transfers?.quarantineOrigins??[]);
+  const counts=await historicalCountProofTx(tx,shop,epoch,events.rows);
   const sums=new Map<string,{physical:bigint;reserved:bigint;openings:number}>();
+  const chains=new Map<string,typeof events.rows>();
   for(const e of events.rows){
     const k=e.product_id+':'+e.location_id;
-    if((!e.valid&&!transfers?.used.has(e.id)&&!closed?.used.has(e.id))||!wanted.has(k))g16Fail('G16_OPENING_HISTORICAL_EVENT_UNPROVEN');
+    if((!e.valid&&!transfers?.used.has(e.id)&&!closed?.used.has(e.id)&&!procurement?.used.has(e.id)&&!quarantine?.used.has(e.id)&&!counts?.used.has(e.id)&&!returned?.used.has(e.id))||!wanted.has(k))g16Fail('G16_OPENING_HISTORICAL_EVENT_UNPROVEN');
     const sum=sums.get(k)??{physical:0n,reserved:0n,openings:0};
     sum.physical+=BigInt(e.delta_physical_base);sum.reserved+=BigInt(e.delta_reserved_base);
     if(e.source_kind==='CUTOVER')sum.openings++;
     sums.set(k,sum);
+    const chain=chains.get(k)??[];chain.push(e);chains.set(k,chain);
   }
   for(const row of rows.rows){
     const k=row.product_id+':'+row.location_id;
     const w=wanted.get(k),sum=sums.get(k)??{physical:0n,reserved:0n,openings:0};
     if(!w||row.physical_base!==w.physical||BigInt(row.reserved_base)!==w.reserved||
        sum.physical!==BigInt(row.physical_base)||sum.reserved!==BigInt(row.reserved_base)||
-       sum.openings>1||(sum.openings===0&&(sum.physical!==0n||sum.reserved!==0n)))
+       sum.openings>1)
       g16Fail('G16_OPENING_HISTORICAL_BALANCE_MISMATCH');
+    // A location created after cutover requires a proved zero-origin inbound
+    // movement and an uninterrupted exact local event chain.
+    if(sum.openings===0){
+      const chain=(chains.get(k)??[]).sort((a,b)=>a.recorded.localeCompare(b.recorded)||a.id.localeCompare(b.id));
+      let physical='0',reserved='0',time='';
+      for(const [index,e] of chain.entries()){
+        if(index===0&&(!['GRN','TRANSFER_ACCEPT','TRANSFER_QUARANTINE','TRANSFER_RETURN'].includes(e.source_kind)&&
+          !(e.source_kind==='ADJUST'&&quarantine?.used.has(e.id))||BigInt(e.delta_physical_base)<=0n))
+          g16Fail('G16_OPENING_HISTORICAL_DYNAMIC_ORIGIN_UNPROVEN');
+        if(e.before_physical_base!==physical||e.before_reserved_base!==reserved||!e.recorded||e.recorded<=time)
+          g16Fail('G16_OPENING_HISTORICAL_DYNAMIC_ORIGIN_UNPROVEN');
+        physical=e.after_physical_base;reserved=e.after_reserved_base;time=e.recorded;
+      }
+      if(physical!==row.physical_base||reserved!==row.reserved_base)g16Fail('G16_OPENING_HISTORICAL_DYNAMIC_ORIGIN_UNPROVEN');
+    }
   }
-  return createHash('sha256').update(JSON.stringify({rows:rows.rows,claims:saved.rows,events:events.rows,...(transfers?{transfers:transfers.evidence}:{}),...(closed?{closed:closed.evidence}:{})})).digest('hex');
+  return createHash('sha256').update(JSON.stringify({rows:rows.rows,claims:saved.rows,events:events.rows,...(transfers?{transfers:transfers.evidence}:{}),...(closed?{closed:closed.evidence}:{}),...(procurement?{procurement:procurement.evidence}:{}),...(quarantine?{quarantine:quarantine.evidence}:{}),...(counts?{counts:counts.evidence}:{}),...(returned?{returned:returned.evidence}:{})})).digest('hex');
 }
