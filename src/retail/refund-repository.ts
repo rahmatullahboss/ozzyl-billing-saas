@@ -204,6 +204,22 @@ export async function performFullRefundTx(
         ...(active?{stockLinesNonrestockable:input.receivedItems!.filter(x=>x.damagedPackSerialNumbers!==undefined).length}:{}),reason:redactAuditText(input.reason)
       }),ipAddress]);
     const output=toResult(record.rows[0]);
+    if(active){
+      const ready=await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_allocate_original_immediate_refund_payment(uuid,uuid,uuid,uuid,text)') IS NOT NULL AS ready");
+      if(ready.rows[0]?.ready){
+        try{
+          const proof=await tx.query<{result:NonNullable<RefundResult['paymentAllocations']>}>(
+            'SELECT public.g16_allocate_original_immediate_refund_payment($1,$2,$3,$4,$5) AS result',
+            [actor.shopId,invoiceId,record.rows[0].id,actor.id,principal!.sessionHash]);
+          const allocations=proof.rows[0]?.result;
+          if(!Array.isArray(allocations)||!allocations.length||new Set(allocations.map(a=>a.paymentId)).size!==allocations.length||
+             allocations.some(a=>!Number.isSafeInteger(a.amountMinor)||a.amountMinor<=0)||
+             allocations.reduce((n,a)=>n+BigInt(a.amountMinor),0n)!==BigInt(total))
+            fail(409,'G16_IMMEDIATE_REFUND_ALLOCATION_UNPROVEN','Original payment allocation mismatch');
+          output.paymentAllocations=allocations;
+        }catch(error){const e=error as {code?:string};if(e.code==='42501'||e.code==='23514'||e.code==='23505')fail(e.code==='42501'?403:409,'G16_IMMEDIATE_REFUND_ALLOCATION_CONFLICT','Original payment allocation failed');throw error;}
+      }
+    }
     await tx.query(
       'UPDATE idempotency_keys SET response_json=$1 WHERE shop_id=$2 AND action=$3 AND idem_key=$4',
       [JSON.stringify(output),actor.shopId,action,key]);

@@ -1781,9 +1781,9 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
         const paymentValues=[shopId,billId,payment.method,payment.amountMinor];
         const saved=await tx.query(
           g16Source
-            ?'INSERT INTO invoice_payments(shop_id,invoice_id,method,amount_minor,collected_branch_id) VALUES($1,$2,$3,$4,$5) RETURNING id'
+            ?'INSERT INTO invoice_payments(shop_id,invoice_id,method,amount_minor,collected_branch_id,received_by,received_at,received_on) VALUES($1,$2,$3,$4,$5,$6,transaction_timestamp(),(transaction_timestamp() AT TIME ZONE \'Asia/Dhaka\')::date) RETURNING id'
             :'INSERT INTO invoice_payments(shop_id,invoice_id,method,amount_minor) VALUES($1,$2,$3,$4) RETURNING id',
-          g16Source?[...paymentValues,g16Source.branchId]:paymentValues);
+          g16Source?[...paymentValues,g16Source.branchId,actor.id]:paymentValues);
         await stampG16OriginalPaymentTx(tx,shopId,saved.rows[0].id,g16Context);
         if(payment.method==='CASH'&&payment.amountMinor>0)
           await attributePostedCashPayment(tx,shopId,actor.id,saved.rows[0].id,payment.amountMinor,'CASH_SALE');
