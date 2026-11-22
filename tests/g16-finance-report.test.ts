@@ -37,6 +37,8 @@ test('unknown or drifted evidence prevents verified revenue, never guesses',()=>
   const drift=g16CheckFinanceTotals({...BASE,invalidInvoiceCount:'1'});
   assert.equal(drift.financeVerification,'INCOMPLETE');
   assert.equal(drift.verifiedRevenueMinor,null);
+  assert.throws(()=>g16CheckFinanceTotals({...BASE,originalSaleReturnCreditsMinor:'3999'}),
+    /G16_FIN_REPORT_RECONCILIATION_FAILED/);
   assert.throws(()=>g16CheckFinanceTotals({...BASE,discountMinor:'2001'}),
     /G16_FIN_REPORT_RECONCILIATION_FAILED/);
   assert.throws(()=>g16CheckFinanceTotals({...BASE,manualNoncashCollectionRecordedMinor:'1501'}),

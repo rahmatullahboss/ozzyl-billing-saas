@@ -23,7 +23,9 @@ type TransferDetail={transfer:{id:string;status:string;revision:string;reason:st
 type Stock={productId:string;productName:string;physicalBase:string;reservedBase:string;availableBase:string};
 type HistoricalDueBucket={knownDueMinor:string;knownInvoices:string;unknownInvoices:string;unknownOriginalMinor:string;exactDueMinor:string|null};
 type HistoricalDueSnapshot={cutoffAt?:string;completeDay?:boolean;branch:HistoricalDueBucket;attributed:HistoricalDueBucket;unattributed:HistoricalDueBucket;shop:HistoricalDueBucket};
-type FinancePeriodReport={historicalDue?:{opening:HistoricalDueSnapshot;closing:HistoricalDueSnapshot};branchId:string;from:string;to:string;events:{kind:string;
+type MethodBucket={count:string;minor:string};
+type PaymentMethodDetail={direction:'COLLECTION'|'REFUND';method:string;internal:boolean;branch:MethodBucket;unattributed:MethodBucket;shop:MethodBucket};
+type FinancePeriodReport={paymentMethods?:PaymentMethodDetail[];historicalDue?:{opening:HistoricalDueSnapshot;closing:HistoricalDueSnapshot};branchId:string;from:string;to:string;events:{kind:string;
   branch:{count:string;minor:string};shop:{count:string;minor:string};unattributed:{count:string;minor:string}}[]};
 const financeEventLabels:Record<string,string>={
   INVOICE_ISSUED:'মূল বিল ইস্যু',INVOICE_VOIDED:'বিল বাতিল',RETURN_CREDIT:'রিটার্ন ক্রেডিট',
@@ -502,6 +504,18 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
             <td>{money(event.shop.minor)} ({event.shop.count})</td>
           </tr>)}</tbody>
         </table>
+        {report.financePeriod.paymentMethods&&<section>
+          <h3>পেমেন্ট পদ্ধতিভিত্তিক আদায় ও রিফান্ড</h3>
+          <table aria-label="Branch payment method reconciliation" style={{width:'100%',textAlign:'left'}}>
+            <thead><tr><th>লেনদেন</th><th>পদ্ধতি</th><th>এই শাখা</th><th>শাখা অজ্ঞাত</th><th>সম্পূর্ণ দোকান</th></tr></thead>
+            <tbody>{report.financePeriod.paymentMethods.map(d=><tr key={d.direction+':'+d.method}>
+              <th scope="row">{d.direction==='COLLECTION'?'আদায়':'রিফান্ড'}</th>
+              <td>{{CASH:'নগদ',MANUAL_BANK:'ম্যানুয়াল ব্যাংক',MANUAL_MOBILE:'ম্যানুয়াল মোবাইল',EXCHANGE_CREDIT:'অভ্যন্তরীণ এক্সচেঞ্জ ক্রেডিট'}[d.method]??d.method}</td>
+              <td>{money(d.branch.minor)} ({d.branch.count})</td><td>{money(d.unattributed.minor)} ({d.unattributed.count})</td><td>{money(d.shop.minor)} ({d.shop.count})</td>
+            </tr>)}</tbody>
+          </table>
+          <p className="g16-muted">এক্সচেঞ্জ ক্রেডিট প্রকৃত টাকা আদায় বা ফেরত নয়। নগদ রিফান্ড রেকর্ড প্রকৃত ড্রয়ার পেআউট থেকে আলাদা। ব্যাংক ও মোবাইল রেকর্ড provider settlement যাচাই করে না।</p>
+        </section>}
         {report.financePeriod.historicalDue&&<section>
           <h3>ঐতিহাসিক বকেয়া — রেকর্ডের সময় অনুযায়ী</h3>
           <table aria-label="Historical recorded receivables" style={{width:'100%',textAlign:'left'}}>
