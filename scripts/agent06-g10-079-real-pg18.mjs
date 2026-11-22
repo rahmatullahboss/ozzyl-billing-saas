@@ -1357,6 +1357,16 @@ try{
   const claimOpen=await warrantyPost('serial-claims',{serialUnitId:oldUnit.id,complaint:'Synthetic warranty manufacturing defect'});
   assert.equal(claimOpen.statusCode,201,claimOpen.body);
   const claimId=claimOpen.json().id;
+  const ordinaryClaimReturn=()=>db.scopedTx(shop,tx=>returnPartialTrackedOrder(tx,actor,warrantyInvoice,{
+    scope:'PARTIAL_ITEMS',confirmed:true,reason:'Ordinary refund of unit with pending claim',
+    expectedCreditBeforeMinor:0,expectedCreditMinor:5000,refundAmountMinor:5000,method:'MANUAL_BANK',
+    items:[{invoiceLineId:warrantyLine,quantity:'1',receivedQuantity:'1',inspected:true,restockable:false,serialNumbers:[oldKey]}]
+  }));
+  const pendingState=()=>db.scopedTx(shop,tx=>tx.query("SELECT (SELECT state FROM electronics_serial_units WHERE shop_id=$1 AND id=$2) state,(SELECT count(*)::int FROM invoice_order_partial_returns WHERE shop_id=$1 AND invoice_id=$3) returns,(SELECT count(*)::int FROM refund_records WHERE shop_id=$1 AND invoice_id=$3) refunds,(SELECT stock_on_hand::text FROM catalog_products WHERE shop_id=$1 AND id=$4) stock",[shop,oldUnit.id,warrantyInvoice,serialOld]));
+  const beforeClaimReturn=await pendingState();
+  await failCode(ordinaryClaimReturn(),'SERIAL_OPEN_WARRANTY_CLAIM');
+  await failCode(db.scopedTx(shop,tx=>serialAdapter.applyCanonicalFullReturnedSerials(tx,shop,warrantyInvoice,ownerId,[{invoiceLineId:warrantyLine,quantity:'1',serialNumbers:[oldKey]}])),'SERIAL_OPEN_WARRANTY_CLAIM');
+  assert.deepEqual((await pendingState()).rows,beforeClaimReturn.rows);
   const wBody=payload(warrantyInvoice,warrantyLine);
   wBody.intent.replacementProductId=serialOld;wBody.intent.expectedReplacementUnitPriceMinor=5000;
   wBody.intent.originalSerialNumbers=[oldKey];wBody.intent.replacementSerialNumbers=[spareKey];
@@ -1365,6 +1375,9 @@ try{
   assert.equal((await httpPost(ownerBearer,serialRequestKey(),wBody)).json().code,'G10_WARRANTY_APPROVED_CLAIM_REQUIRED');
   const approve=await warrantyPost('claims/'+claimId+'/status',{status:'REPLACEMENT_APPROVED',note:'Inspected defect; replacement approved'});
   assert.equal(approve.statusCode,200,approve.body);
+  await failCode(ordinaryClaimReturn(),'SERIAL_OPEN_WARRANTY_CLAIM');
+  assert.deepEqual((await pendingState()).rows,beforeClaimReturn.rows);
+  check('ordinary legacy partial/full return with open or approved exact claim denied; stock, return and refund state unchanged');
   const fakeClose=await warrantyPost('claims/'+claimId+'/status',{status:'RESOLVED',note:'No actual replacement'});
   assert.equal(fakeClose.statusCode,409,fakeClose.body);assert.equal(fakeClose.json().code,'WARRANTY_REPLACEMENT_POST_REQUIRED');
   const normal=structuredClone(wBody);delete normal.intent.warrantyReplacement;
