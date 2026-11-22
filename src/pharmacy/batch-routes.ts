@@ -178,10 +178,30 @@ export async function registerPharmacyBatchRoutes(app:FastifyInstance){
         FROM g16_pharmacy_lot_location v JOIN pharmacy_batches b ON b.shop_id=v.shop_id AND b.id=v.batch_id
         WHERE v.shop_id=$1 AND v.product_id=ANY($2::uuid[]) GROUP BY v.product_id`,[shopId,products.rows.slice(0,100).map(p=>p.id)])).rows:[];
       const totalsByProduct=new Map(scopedTotals.map(x=>[x.product_id,x]));
+       const capabilities=(await tx.query<{disposal:boolean;hold:boolean;legacyDisposal:boolean}>(`SELECT
+         to_regprocedure('public.pharmacy_g16_dispose_lot(uuid,uuid,uuid,bigint,bigint,text,text,uuid,text)') IS NOT NULL AS disposal,
+         to_regprocedure('public.pharmacy_post094_hold_lot(uuid,uuid,text,text,text,uuid)') IS NOT NULL AS hold,
+         to_regprocedure('public.pharmacy_post094_dispose_lot(uuid,uuid,bigint,text,text,uuid)') IS NOT NULL AS "legacyDisposal"`)).rows[0];
+       const eligible=locationScoped&&capabilities.disposal&&batches.rows.length?(await tx.query(`SELECT v.batch_id,l.id AS "locationId",l.name AS "locationName",l.code AS "locationCode",
+          v.quarantined_pieces::text AS "physicalBase",s.reserved_base::text AS "reservedBase",s.revision::text,l.active
+          FROM g16_pharmacy_lot_location v JOIN inventory_locations l ON l.shop_id=v.shop_id AND l.id=v.source_location_id
+          JOIN location_stock s ON s.shop_id=v.shop_id AND s.location_id=l.id AND s.product_id=v.product_id
+          WHERE v.shop_id=$1 AND v.batch_id=ANY($2::uuid[]) AND v.location_proven AND v.transit_line_id IS NULL
+          AND v.saleable_pieces=0 AND v.quarantined_pieces>0 AND l.active AND l.kind='QUARANTINE'
+          AND s.reserved_base=0 AND s.physical_base>=v.quarantined_pieces
+          AND EXISTS(SELECT 1 FROM pharmacy_original_grn_cost_evidence c WHERE c.shop_id=v.shop_id AND c.batch_id=v.batch_id AND c.product_id=v.product_id)
+          AND EXISTS(SELECT 1 FROM pharmacy_operator_approvals a JOIN pharmacy_operator_verification_requests r ON r.shop_id=a.shop_id AND r.operator_user_id=a.user_id
+            WHERE a.shop_id=v.shop_id AND a.user_id=$3 AND a.active AND r.status='VERIFIED' AND r.verified_at IS NOT NULL
+            AND r.verified_by<>r.operator_user_id AND r.verified_by<>r.requested_by
+            AND NOT EXISTS(SELECT 1 FROM pharmacy_operator_verification_requests later WHERE later.shop_id=r.shop_id AND later.operator_user_id=r.operator_user_id
+                AND (later.requested_at,later.id)>(r.requested_at,r.id)))`,[shopId,batches.rows.slice(0,250).map(b=>b.id),actor.id])).rows:[];
+       const disposalByLot=new Map(eligible.map(({batch_id,...loc})=>[batch_id,loc]));
       return {products:products.rows.slice(0,100).map(p=>{const available=transferSchema?(totalsByProduct.get(p.id)?.ready??'0'):p.provenanced_saleable_base;return {...p,provenanced_saleable_base:available,...(transferSchema?{in_transit_base:totalsByProduct.get(p.id)?.in_transit??'0'}:{}),low_stock:p.low_stock_enabled===true&&BigInt(available)<=BigInt(p.min_stock_pieces)};}),locationScoped,batches:batches.rows.slice(0,250).map(b=>({
-        ...b,location_disposal_required:locationScoped,location_disposal_ready:false,original_grn_cost:costs.get(b.id)??null,near_expiry:b.days_to_expiry>0&&b.days_to_expiry<=30&&BigInt(b.saleable_pieces)+BigInt(b.quarantined_pieces)>0n,...(locationScoped?{source_location_id:byBatch.get(b.id)?.source_location_id??null,
+        ...b,location_disposal_required:locationScoped,location_disposal_ready:locationScoped&&disposalByLot.has(b.id),
+         current_locations:locationScoped?(disposalByLot.has(b.id)?[disposalByLot.get(b.id)]:[]):null,original_grn_cost:costs.get(b.id)??null,near_expiry:b.days_to_expiry>0&&b.days_to_expiry<=30&&BigInt(b.saleable_pieces)+BigInt(b.quarantined_pieces)>0n,...(locationScoped?{source_location_id:byBatch.get(b.id)?.source_location_id??null,
           location_name:byBatch.get(b.id)?.location_name??null,location_proven:byBatch.get(b.id)?.location_proven===true,transit_phase:byBatch.get(b.id)?.transit_phase??null,original_grn_location_id:byBatch.get(b.id)?.location_proven===true?byBatch.get(b.id)?.original_grn_location_id??null:null,original_grn_location:byBatch.get(b.id)?.location_proven===true?originalById.get(byBatch.get(b.id)?.original_grn_location_id)??null:null}:{}),
-      })),truncated:products.rows.length>100||batches.rows.length>250,scope:locationScoped?'ORIGINAL_LOCATION_PROVENANCE':'SHOP_ONLY',nearExpiryDays:30};
+      })),holdReady:!locationScoped&&capabilities.hold,legacyDisposalReady:!locationScoped&&capabilities.legacyDisposal,
+         truncated:products.rows.length>100||batches.rows.length>250,scope:locationScoped?'ORIGINAL_LOCATION_PROVENANCE':'SHOP_ONLY',nearExpiryDays:30};
     },{isolation:'REPEATABLE READ',readOnly:true});
   });
   // Immutable original-lot movement trace, including affected invoice lines for recalls.
@@ -398,8 +418,6 @@ export async function registerPharmacyBatchRoutes(app:FastifyInstance){
     const action='PHARMACY_LOT_DISPOSE_'+batchId;
     const result=await scopedTx(shopId,async tx=>{
       await assertOwnerTx(tx,shopId,actor.id);
-      await requireCustodyFunction(tx,'pharmacy_post094_dispose_lot',
-        '(uuid,uuid,bigint,text,text,uuid)');
       const existing=await claimMutation(tx,shopId,action,key,{batchId,...body});
       if(existing)return {replayed:true,response:existing};
       const hasAuthority=(await tx.query<{ready:boolean}>(`SELECT to_regclass('public.g16_shop_authority') IS NOT NULL AS ready`)).rows[0]?.ready===true;
@@ -407,6 +425,7 @@ export async function registerPharmacyBatchRoutes(app:FastifyInstance){
       if(active&&(!body.locationId||body.locationRevision===undefined))fail(422,'PHARMACY_G16_DISPOSAL_LOCATION_REQUIRED');
       if(!active&&(body.locationId||body.locationRevision!==undefined))fail(409,'PHARMACY_LOCATION_AUTHORITY_REQUIRED');
       if(active)await requireCustodyFunction(tx,'pharmacy_g16_dispose_lot','(uuid,uuid,uuid,bigint,bigint,text,text,uuid,text)');
+      else await requireCustodyFunction(tx,'pharmacy_post094_dispose_lot','(uuid,uuid,bigint,text,text,uuid)');
       const token=request.cookies[cookieName];
       if(active&&!token)fail(401,'NOT_AUTHENTICATED');
       const r=active?await tx.query<{id:string}>(

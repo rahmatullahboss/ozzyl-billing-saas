@@ -9,8 +9,17 @@ export async function g16DisposalFinanceTx(tx:G16Tx,shop:string,branch:string,fr
  AND attname='stock_movement_id' AND NOT attisdropped
  AND has_column_privilege(current_user,attrelid,attnum,'SELECT')) AS ready`)).rows[0]?.ready;
  if(!ready)return null;
+ const pharmacyReady=(await tx.query<{ready:boolean}>(`SELECT to_regclass('public.pharmacy_lot_custody_actions') IS NOT NULL
+ AND EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('public.pharmacy_lot_custody_actions')
+ AND attname='location_id' AND NOT attisdropped AND has_column_privilege(current_user,attrelid,attnum,'SELECT')) AS ready`)).rows[0]?.ready===true;
  const {rows}=await tx.query<Row>(`
- WITH evidence AS (
+ WITH receipts AS (
+ SELECT q.shop_id,q.product_id,q.actor_user_id,q.source_location_id,q.quantity_base,q.stock_movement_id,q.recorded_at
+ FROM g16_pcs_quarantine_events q WHERE q.shop_id=$1 AND q.action='DISPOSE'
+ ${pharmacyReady?`UNION ALL
+ SELECT a.shop_id,a.product_id,a.actor_user_id,a.location_id,a.pieces,a.stock_movement_id,a.recorded_at
+ FROM pharmacy_lot_custody_actions a WHERE a.shop_id=$1 AND a.kind='DISPOSE' AND a.location_id IS NOT NULL`:''}
+ ), evidence AS (
  SELECT loc.branch_id AS branch,
  CASE WHEN m.kind='DAMAGE' AND m.product_id=q.product_id AND m.actor_user_id=q.actor_user_id AND m.location_id=q.source_location_id
    AND m.delta_pieces=-q.quantity_base AND m.before_pieces+m.delta_pieces=m.after_pieces
@@ -31,13 +40,13 @@ export async function g16DisposalFinanceTx(tx:G16Tx,shop:string,branch:string,fr
             AND sm.delta_pieces=r.received_base_units AND sm.before_pieces=r.stock_before AND sm.after_pieces=r.stock_after
           WHERE p.shop_id=m.shop_id AND p.product_id=m.product_id AND p.kind='PURCHASE'
             AND r.id::text=s->>'referenceId' AND p.valuation_version::text=s->>'sourceVersion')),false))
-   AND (SELECT count(*) FROM g16_pcs_quarantine_events x WHERE x.shop_id=q.shop_id AND x.stock_movement_id=q.stock_movement_id)=1
+   AND (SELECT count(*) FROM receipts x WHERE x.shop_id=q.shop_id AND x.stock_movement_id=q.stock_movement_id)=1
  THEN c.cost_minor::numeric ELSE NULL END AS cost
- FROM g16_pcs_quarantine_events q
+ FROM receipts q
  LEFT JOIN inventory_locations loc ON loc.shop_id=q.shop_id AND loc.id=q.source_location_id
  LEFT JOIN stock_movements m ON m.shop_id=q.shop_id AND m.id=q.stock_movement_id
  LEFT JOIN cogs_stock_events c ON c.shop_id=m.shop_id AND c.stock_movement_id=m.id
- WHERE q.shop_id=$1 AND q.action='DISPOSE'
+ WHERE q.shop_id=$1
  AND q.recorded_at>=($3::date::timestamp AT TIME ZONE 'Asia/Dhaka')
  AND q.recorded_at<(($4::date+1)::timestamp AT TIME ZONE 'Asia/Dhaka')
  ), scopes AS (SELECT unnest(ARRAY['branch','attributed','unattributed','shop']) AS scope)
@@ -56,6 +65,6 @@ export async function g16DisposalFinanceTx(tx:G16Tx,shop:string,branch:string,fr
      return g16Fail('G16_DISPOSAL_FINANCE_RECONCILIATION_FAILED');
  }
  const bucket=(r:Row)=>({total:r.total,known:r.known,unknown:r.unknown,verifiedWriteOffMinor:r.minor,exactWriteOffMinor:r.unknown==='0'?r.minor:null});
- return {basis:'ORIGINAL_PCS_QUARANTINE_DISPOSAL_SHOP_WAC' as const,cashPosted:false as const,
+ return {basis:pharmacyReady?'ORIGINAL_PCS_AND_PHARMACY_QUARANTINE_DISPOSAL_SHOP_WAC' as const:'ORIGINAL_PCS_QUARANTINE_DISPOSAL_SHOP_WAC' as const,cashPosted:false as const,
    branch:bucket(by.branch),attributed:bucket(by.attributed),unattributed:bucket(by.unattributed),shop:bucket(by.shop)};
 }
