@@ -3,10 +3,10 @@
   "baseMain": "bf792fff7ca4bcc079bc652b1770ef7f2d347340",
   "status": "QA_ONLY_NOT_ADMITTED",
   "baselineLedgerEntries": 87,
-  "scope": "QA-only 73 candidates including original whole pharmacy lot transfer, mixed-condition immediate refund and least-privilege pharmacy conservation verifier; no production admission",
+  "scope": "QA-only 76 candidates: prior 73 plus original cross-branch order, supplier noncash branch and immediate refund allocation; no production admission",
   "g10": {
     "status": "HOLD",
-    "reason": "103 embedded BEGIN/COMMIT breaks runner transaction; 102/103 not included in combined QA. Agent E must reconcile operator and installation lineage.",
+    "reason": "Original 103 embeds BEGIN/COMMIT; pinned atomic derivative and 102 passed separate populated 73-schema staging/rollback and ACTIVE denial QA. Not included in this ordered manifest or admitted; actual ACTIVE posting and independent certification pending.",
     "original103Sha256": "1e35d976c1379519cdb36a88bd56009572d07339253d3ac4f7b310ba5f662a96",
     "qaDerivative103Sha256": "47457a0fcdd58611ee49d7496a2a481df6281a2c66132deb848ef3f03b92144f"
   },
@@ -447,6 +447,24 @@
       "order": 73,
       "path": "sql/candidates/a00_g16_pharmacy_verifier_least_privilege_UNNUMBERED.sql",
       "sha256": "8cd6e581985a811cf6453e339e3ef2d3271d74d0411bec670a29ac1cb7f3173a",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 74,
+      "path": "sql/candidates/agent_d_g16_cross_branch_order_UNNUMBERED.sql",
+      "sha256": "e575244afe3e96090acb3f97a2b7b57d52ee75949815e64fc5fa07e0302f662e",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 75,
+      "path": "sql/candidates/agent_c_g16_supplier_noncash_branch_UNNUMBERED.sql",
+      "sha256": "f86d0b32c7c4df0cc2331849db6179af8534c41f21dc37ce0499801b6d844f3e",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 76,
+      "path": "sql/candidates/agent_c_g16_immediate_refund_allocation_UNNUMBERED.sql",
+      "sha256": "d11aa41bc278af7253fd0b08f65bfa3b4bcfddbb784b524c6b5e7c5301b73b1c",
       "admission": "NOT_ADMITTED"
     }
   ]

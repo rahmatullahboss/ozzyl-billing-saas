@@ -5,9 +5,10 @@ import {readFile} from 'node:fs/promises';
 import pg from 'pg';
 for(const key of ['DATABASE_URL','DATABASE_OWNER_URL','G16_DATABASE_URL','CASH_REFUND_DATABASE_URL','PGHOST','PGPORT','PGDATABASE','GITHUB_ACTIONS'])
   if(process.env[key])throw Error('EXISTING_TARGET_DENIED '+key);
-if(process.env.NODE_ENV==='production'||process.env.AGENT_D_CROSS_BRANCH_QA!=='YES'||process.env.G16_QA_PORT!=='55974')
+const port=process.env.G16_QA_PORT;
+if(process.env.NODE_ENV==='production'||process.env.AGENT_D_CROSS_BRANCH_QA!=='YES'||!/^55\d{3}$/.test(port??''))
   throw Error('DISPOSABLE_QA_REQUIRED');
-const target='127.0.0.1:55974/g16qa';
+const target='127.0.0.1:'+port+'/g16qa';
 Object.assign(process.env,{NODE_ENV:'test',DATABASE_URL:'postgres://ozzyl_app@'+target,
   DATABASE_OWNER_URL:'postgres://postgres@'+target,G16_DATABASE_URL:'postgres://g16_writer@'+target,
   CASH_REFUND_DATABASE_URL:'postgres://g16_fin_refund_qa@'+target,DATABASE_APP_PASSWORD:'qa',OZZYL_G16_RUNTIME_ENABLED:'true'});
