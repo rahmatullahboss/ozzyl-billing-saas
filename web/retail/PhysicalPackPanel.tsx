@@ -175,10 +175,20 @@ function SerialPackLocationPanel({root,locations,legacyConflict}:{root:string;lo
     ?target.state==='SEALED'?'OPEN_CARTON':'REPACK_CARTON'
     :target.state==='SEALED'?'OPEN_BOX':'REPACK_BOX';
   const pieces=kind==='REPACK_BOX'&&target?snapshot?.pieces.filter(p=>p.state==='AVAILABLE'&&!p.boxId&&sameLot(p,target))??[]:[];
-  const boxes=kind==='REPACK_CARTON'&&target?snapshot?.containers.filter(c=>c.kind==='BOX'&&c.state==='SEALED'&&!c.parentCartonId&&sameLot(c,target))??[]:[];
+  // Historical sealed packs retain membership, but must not be offered as operable stock.
+  function sealedMembersAvailable(c:PackContainer):boolean{
+    if(!snapshot||c.state!=='SEALED')return false;
+    const members=c.kind==='BOX'?snapshot.pieces.filter(p=>p.boxId===c.id):null;
+    if(members)return members.length===c.capacity&&members.every(p=>p.state==='AVAILABLE');
+    const children=snapshot.containers.filter(b=>b.parentCartonId===c.id);
+    return children.length===c.capacity&&children.every(b=>b.kind==='BOX'&&sealedMembersAvailable(b));
+  }
+  const boxes=kind==='REPACK_CARTON'&&target?snapshot?.containers.filter(c=>c.kind==='BOX'&&!c.parentCartonId&&sameLot(c,target)&&sealedMembersAvailable(c))??[]:[];
   const repack=kind==='REPACK_BOX'||kind==='REPACK_CARTON';
   const inaccessible=target?.kind==='BOX'&&target.parentCartonId!==null;
-  const canSubmit=!!target&&!!kind&&!inaccessible&&!legacyConflict&&(!repack||selected.length===target.capacity)&&reason.trim().length>=8;
+  const terminalOrUnavailable=!!target&&target.state==='SEALED'&&!sealedMembersAvailable(target);
+  const eligibleIds=kind==='REPACK_BOX'?pieces.map(p=>p.unitId):boxes.map(b=>b.id);
+  const canSubmit=!!target&&!!kind&&!inaccessible&&!terminalOrUnavailable&&!legacyConflict&&(!repack||(selected.length===target.capacity&&selected.every(id=>eligibleIds.includes(id))))&&reason.trim().length>=8;
   function toggle(id:string,checked:boolean){setSelected(prev=>checked?[...new Set([...prev,id])]:prev.filter(x=>x!==id));}
   async function operate(e:React.FormEvent){
     e.preventDefault();
@@ -218,7 +228,7 @@ function SerialPackLocationPanel({root,locations,legacyConflict}:{root:string;lo
         <label>{t('প্যাক নির্বাচন করুন','Select physical pack')}
           <select required disabled={disabled} value={containerId} onChange={e=>{setContainerId(e.target.value);setSelected([]);setFilter('');}}>
             <option value="">{t('প্যাক বেছে নিন','Choose pack')}</option>
-            {snapshot.containers.map(c=><option key={c.id} value={c.id}>{c.kind} · {c.state} · {c.capacity} · {c.id.slice(0,8)}</option>)}
+            {snapshot.containers.map(c=><option key={c.id} value={c.id} disabled={c.state==='SEALED'&&!sealedMembersAvailable(c)}>{c.kind} · {c.state} · {c.capacity} · {c.id.slice(0,8)}{c.state==='SEALED'&&!sealedMembersAvailable(c)?' · '+t('অপারেশন অনুপলব্ধ','Operation unavailable'):''}</option>)}
           </select>
         </label>
         {target&&<p><small>{target.id} · {target.batchKey||'—'} · {target.expiryDate||'—'}</small></p>}
