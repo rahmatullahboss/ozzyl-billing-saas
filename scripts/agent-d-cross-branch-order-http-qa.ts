@@ -23,7 +23,8 @@ async function seed(fn:(tx:pg.PoolClient)=>Promise<void>){
 }
 try{
   const proof=(await db.query("SELECT current_database() db,current_setting('server_version_num')::int v,(SELECT count(*)::int FROM schema_migrations) ledger,to_regprocedure('public.g16_cross_branch_order_admitted()') marker")).rows[0];
-  assert.equal(proof.db,'g16qa');assert.equal(Math.floor(proof.v/10000),18);assert.equal(proof.ledger,87);assert.equal(proof.marker,null);
+  const combined=process.env.A00_FINAL_COMBINED_QA==='YES';
+  assert.equal(proof.db,'g16qa');assert.equal(Math.floor(proof.v/10000),18);assert.equal(proof.ledger,87);if(combined){assert.ok(proof.marker);assert.ok((await db.query("SELECT to_regprocedure('public.g16_cross_branch_partial_return_ready()') AS marker")).rows[0].marker);}else assert.equal(proof.marker,null);
   const functions=['g16_apply_original_tracked_order_line(uuid,uuid,uuid,uuid,uuid,text,text,bigint,text,uuid,text)','g16_restore_original_multilocation_return(uuid,uuid,uuid,uuid,text,bigint,uuid,jsonb)','g16_release_original_paid_unhanded_return(uuid,uuid,uuid,uuid,text,bigint,uuid)'];
   const metadata=async()=> (await db.query(`SELECT p.oid::regprocedure::text signature,pg_get_userbyid(p.proowner) owner,proacl,prosecdef,proconfig FROM pg_proc p
     WHERE p.oid=ANY(ARRAY(SELECT to_regprocedure(x)::oid FROM unnest($1::text[]) x)) ORDER BY signature`,[functions])).rows;
@@ -59,9 +60,11 @@ try{
     handoverMethod:'PICKUP_LATER',expectedDeliveryOn:today,initialPayments:[] as object[]};
   const balances=async()=> (await db.query("SELECT location_id,physical_base::int physical,reserved_base::int reserved FROM location_stock WHERE shop_id=$1 AND product_id=$2 ORDER BY location_id",[shop,sku])).rows;
   const initial=await balances();
-  const before=await send('/orders',draft);assert.equal(before.statusCode,409,before.body);
-  assert.deepEqual(await balances(),initial);
-  await db.query(await readFile(new URL('../sql/candidates/agent_d_g16_cross_branch_order_UNNUMBERED.sql',import.meta.url),'utf8'));
+  if(!combined){
+   const before=await send('/orders',draft);assert.equal(before.statusCode,409,before.body);
+   assert.deepEqual(await balances(),initial);
+   await db.query(await readFile(new URL('../sql/candidates/agent_d_g16_cross_branch_order_UNNUMBERED.sql',import.meta.url),'utf8'));
+  }
   assert.deepEqual(await metadata(),original,'Original writer owner, ACL, search path and security definer unchanged');
   const locations=ok(await send('/inventory-locations'));
   assert.equal(locations.crossBranchOrderReady,true);
@@ -119,7 +122,7 @@ try{
   assert.equal((await db.query("SELECT collected_branch_id FROM invoice_payments WHERE shop_id=$1 AND invoice_id=$2",[shop,pid])).rows[0].collected_branch_id,branchB);
   console.log('PASS distinct physical handover branches, immutable issue/collection and same-key replay');
   const detail=ok(await send('/orders/'+pid));
-  assert.equal(detail.g16FullReturnLineLocations.length,2);assert.equal(detail.g16PartialReturnEnabled,false);
+  assert.equal(detail.g16FullReturnLineLocations.length,2);assert.equal(detail.g16PartialReturnEnabled,combined);
   const ret={scope:'FULL_RETURN',confirmed:true,reason:'Inspected physical cross-branch return',expectedCreditMinor:500,refundAmountMinor:150,
     method:'MANUAL_BANK',branchId:branchB,receivedItems:[{invoiceLineId:l1.id,quantity:'1',inspected:true,returnLocationId:shelfA},{invoiceLineId:l2.id,quantity:'2',inspected:true,returnLocationId:shelfB}]};
   const returnPath='/orders/'+pid+'/returns';
@@ -146,15 +149,17 @@ try{
   const partialBase={scope:'PARTIAL_ITEMS',confirmed:true,reason:'Inspected cross-branch partial return',expectedCreditBeforeMinor:0,
     expectedCreditMinor:100,refundAmountMinor:0,returnLocationId:shelfB,
     items:[{invoiceLineId:bLine.id,quantity:'1',receivedQuantity:'1',inspected:true,restockable:true}]};
-  assert.equal(ok(await send(path)).g16PartialReturnEnabled,false);
   const beforePartial=await balances();
-  const notReady=await send(path+'/returns',partialBase);
-  assert.equal(notReady.statusCode,409,notReady.body);
-  assert.deepEqual(await balances(),beforePartial);
+  if(!combined){
+   assert.equal(ok(await send(path)).g16PartialReturnEnabled,false);
+   const notReady=await send(path+'/returns',partialBase);
+   assert.equal(notReady.statusCode,409,notReady.body);
+   assert.deepEqual(await balances(),beforePartial);
+  }
   const signature='public.g16_apply_original_partial_return(uuid,uuid,uuid,uuid,text,bigint,uuid,jsonb)';
   const partialACL=async()=> (await db.query("SELECT pg_get_userbyid(proowner) owner,proacl,prosecdef,proconfig FROM pg_proc WHERE oid=to_regprocedure($1)",[signature])).rows[0];
   const originalPartialACL=await partialACL();assert.ok(originalPartialACL);
-  await db.query(await readFile(new URL('../sql/candidates/agent_d_g16_cross_branch_partial_return_UNNUMBERED.sql',import.meta.url),'utf8'));
+  if(!combined)await db.query(await readFile(new URL('../sql/candidates/agent_d_g16_cross_branch_partial_return_UNNUMBERED.sql',import.meta.url),'utf8'));
   assert.deepEqual(await partialACL(),originalPartialACL);
   assert.equal(ok(await send(path)).g16PartialReturnEnabled,true);
   for(const bad of [{...partialBase,returnLocationId:shelfA},{...partialBase,returnLocationId:undefined},

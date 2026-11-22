@@ -3,7 +3,7 @@
   "baseMain": "bf792fff7ca4bcc079bc652b1770ef7f2d347340",
   "status": "QA_ONLY_NOT_ADMITTED",
   "baselineLedgerEntries": 87,
-  "scope": "QA-only 76 candidates: prior 73 plus original cross-branch order, supplier noncash branch and immediate refund allocation; no production admission",
+  "scope": "QA-only 81 candidates: prior 76 plus exact pack shortage, warranty carryover, cash payout principal guard, cross-branch partial return and least-privilege manufacturer/original GRN evidence. No production admission.",
   "g10": {
     "status": "HOLD",
     "reason": "Original 103 embeds BEGIN/COMMIT; pinned atomic derivative and 102 passed separate populated 73-schema staging/rollback and ACTIVE denial QA. Not included in this ordered manifest or admitted; actual ACTIVE posting and independent certification pending.",
@@ -471,6 +471,30 @@
       "order": 77,
       "path": "sql/candidates/agent_a_sealed_pack_shortage_UNNUMBERED.sql",
       "sha256": "d8411ae4e7dcea146ad68fbfef6554a2c6430700cf2700b945b849bbf0509157",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 78,
+      "path": "sql/candidates/serial_p0_warranty_carryover_UNNUMBERED.sql",
+      "sha256": "573dae6cb867ef84f6c687898749132fa6f8ddfdd8c0d8963ec223efae6ca880",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 79,
+      "path": "sql/candidates/agent_c_g16_cash_refund_session_branch_UNNUMBERED.sql",
+      "sha256": "38b0fb6606a442b3dd876b888b308263a9318f10314bf2fb2121f5d654b5ff62",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 80,
+      "path": "sql/candidates/agent_d_g16_cross_branch_partial_return_UNNUMBERED.sql",
+      "sha256": "551b31f7cae2a7b2ef5271967a0842280316901025d533ae26cbbfbe73c7ad6c",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 81,
+      "path": "sql/candidates/a00_pharmacy_manufacturer_grn_cost_UNNUMBERED.sql",
+      "sha256": "ffe372d10907bd4f77ac2cbee0f6dd4313aacccfb5ce42bf204facb67b60bb34",
       "admission": "NOT_ADMITTED"
     }
   ]
