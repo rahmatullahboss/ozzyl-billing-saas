@@ -20,6 +20,13 @@ test('selected medicine requires actual lot, unselected serial line is not submi
  const r=buildPurchaseReceiptDraft({...draft,pharmacyReceipt:{medicine:{batchNumber:' LOT-A ',expiresOn:'2027-01-01',sourceReference:' SUPPLIER-01 '}}});
  assert.equal(r.lines.length,1);assert.equal(r.lines[0].receivePacks,'0.5');assert.equal(r.lines[0].pharmacyBatch?.batchNumber,'LOT-A');
 });
+test('manufacturer-required receipt preserves immutable label input and rejects omission',()=>{
+ const draft={...input,lines:[{...medicine,manufacturerRequired:true}],receivePacks:{medicine:'1'},serialText:{},packDrafts:{}};
+ const batch={batchNumber:'LOT-A',expiresOn:'2027-01-01',sourceReference:'SUPPLIER-01'};
+ assert.throws(()=>buildPurchaseReceiptDraft({...draft,pharmacyReceipt:{medicine:batch}}),/Manufacturer/);
+ const result=buildPurchaseReceiptDraft({...draft,pharmacyReceipt:{medicine:{...batch,manufacturer:'  Synthetic Manufacturer  '}}});
+ assert.equal(result.lines[0].pharmacyBatch?.manufacturer,'Synthetic Manufacturer');
+});
 test('reject missing/unlisted location, absent writer, overreceipt, fractional physical pieces and mismatched serial count',()=>{
  for(const x of [{...input,destination:''},{...input,destination:'foreign'},{...input,serialCapability:false},{...input,receivePacks:{serial:'3'}},{...input,receivePacks:{serial:'0.1'}},{...input,receivePacks:{serial:'2'}}])
    assert.throws(()=>buildPurchaseReceiptDraft(x));

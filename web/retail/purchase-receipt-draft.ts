@@ -2,10 +2,10 @@ import {planPurchaseReceiptQuantity} from '../../shared/purchase-receiving-quant
 import {physicalPackReceipt,emptySerialPackReceipt,type SerialPackReceiptDraft} from './SerialPackReceiptEditor.js';
 import type {ExplicitSerialPackReceipt} from '../../src/commerce/serial-physical-pack-persistence.js';
 
-export type PharmacyReceiptBatch={batchNumber:string;expiresOn:string;sourceReference:string};
+export type PharmacyReceiptBatch={batchNumber:string;expiresOn:string;sourceReference:string;manufacturer?:string};
 export type ReceivingAuthority={locations:{id:string;name:string;code:string}[];packRequired:boolean;packReady:boolean};
 export type ReceiptLineDraftSource={purchaseOrderLineId:string;productName:string;packQuantity:string;baseUnitsPerPack:string;
-  receivedBaseUnits:string;pharmacyBatchRequired:boolean;serialPackRequired?:boolean};
+  receivedBaseUnits:string;pharmacyBatchRequired:boolean;manufacturerRequired?:boolean;serialPackRequired?:boolean};
 export type ReceiptPayload={reference:string|null;destinationLocationId?:string;lines:Array<{
   purchaseOrderLineId:string;receivePacks:string;pharmacyBatch?:PharmacyReceiptBatch;serialNumbers?:string[];physicalPack?:ExplicitSerialPackReceipt}>};
 
@@ -33,7 +33,10 @@ export function buildPurchaseReceiptDraft(input:{
       const batch=input.pharmacyReceipt[id];
       if(!batch||batch.batchNumber.trim().length<2||batch.sourceReference.trim().length<8||
         !/^\d{4}-\d{2}-\d{2}$/.test(batch.expiresOn))throw Error(line.productName+': Medicine Batch, Expiry ও Supplier Lot Reference বাধ্যতামূলক');
-      selected.pharmacyBatch={batchNumber:batch.batchNumber.trim(),expiresOn:batch.expiresOn,sourceReference:batch.sourceReference.trim()};
+      const manufacturer=batch.manufacturer?.trim();
+      if(line.manufacturerRequired&&(!manufacturer||manufacturer.length<2||manufacturer.length>160))
+        throw Error(line.productName+': Manufacturer / প্রস্তুতকারক বাধ্যতামূলক');
+      selected.pharmacyBatch={batchNumber:batch.batchNumber.trim(),expiresOn:batch.expiresOn,sourceReference:batch.sourceReference.trim(),...(line.manufacturerRequired?{manufacturer}: {})};
     }
     if(line.serialPackRequired){
       if(!receiving?.packReady||!input.serialCapability)throw Error('Serial pack writer is not available');

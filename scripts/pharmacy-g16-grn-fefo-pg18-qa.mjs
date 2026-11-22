@@ -23,13 +23,14 @@ async function scoped(pool,fn,scope=shop){
   const v=await fn(tx);await tx.query('COMMIT');return v;
  }catch(e){await tx.query('ROLLBACK');throw e;}finally{tx.release();}
 }
-async function grn(location,qty,expiry,label){
+async function grn(location,qty,expiry,label,manufacturer='Synthetic Manufacturer QA'){
  return scoped(app,async tx=>{
   // Take original product lock before calculating receipt before/after.
   const before=Number((await tx.query('SELECT stock_on_hand FROM catalog_products WHERE shop_id=$1 AND id=$2 FOR UPDATE',[shop,product])).rows[0].stock_on_hand);
   const receipt=(await tx.query("INSERT INTO purchase_receipts(shop_id,order_id,received_by,reference,total_minor) VALUES($1,$2,$3,$4,$5) RETURNING id",[shop,order,actor,label,qty*100])).rows[0].id;
   const line=(await tx.query("INSERT INTO purchase_receipt_lines(shop_id,receipt_id,order_id,purchase_order_line_id,product_id,received_pack_quantity,received_base_units,received_cost_minor,stock_before,stock_after) VALUES($1,$2,$3,$4,$5,$6::bigint::numeric,$6::bigint,$7,$8,$9) RETURNING id",[shop,receipt,order,purchaseLine,product,String(qty),qty*100,before,before+qty])).rows[0].id;
-  const batch=(await tx.query("INSERT INTO pharmacy_batches(shop_id,product_id,batch_number,expires_on,evidence_reference,created_by,purchase_receipt_line_id) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id",[shop,product,label,expiry,'GRN-'+randomUUID(),actor,line])).rows[0].id;
+   const ready=(await tx.query("SELECT to_regclass('public.pharmacy_original_grn_cost_evidence') IS NOT NULL AS ready")).rows[0].ready;
+   const batch=(await tx.query("INSERT INTO pharmacy_batches(shop_id,product_id,batch_number,expires_on,evidence_reference,created_by,purchase_receipt_line_id"+(ready?",manufacturer_snapshot":"")+") VALUES($1,$2,$3,$4,$5,$6,$7"+(ready?",$8":"")+") RETURNING id",[shop,product,label,expiry,'GRN-'+randomUUID(),actor,line,...(ready?[manufacturer]:[])])).rows[0].id;
   await tx.query("SELECT g16_post_canonical_grn($1,$2,$3,$4,$5,'OWNER',1)",[shop,line,location,actor,session]);
   return batch;
  });
@@ -119,6 +120,23 @@ try{
  assert.equal(report.json().batches.find(x=>x.id===bOld).original_grn_location.locationId,locB);
  assert.equal(report.json().batches.find(x=>x.id===aNew).original_grn_location.locationId,locA);
  pass('authenticated pharmacy report displays original location without inventing current custody');
+ const costReady=(await owner.query("SELECT to_regclass('public.pharmacy_original_grn_cost_evidence') IS NOT NULL AS ready")).rows[0].ready;
+ if(costReady){
+   await assert.rejects(grn(locA,1,day(100),'NO-MANUFACTURER',null),/PHARMACY_GRN_MANUFACTURER_REQUIRED/);
+   await assert.rejects(read(tx=>tx.query("UPDATE pharmacy_batches SET manufacturer_snapshot='Changed' WHERE shop_id=$1 AND id=$2",[shop,aOld])),/PHARMACY_GRN_MANUFACTURER_IMMUTABLE/);
+   await assert.rejects(read(tx=>tx.query("UPDATE purchase_receipt_lines SET received_cost_minor=received_cost_minor+1 WHERE shop_id=$1 AND id=(SELECT purchase_receipt_line_id FROM pharmacy_batches WHERE shop_id=$1 AND id=$2)",[shop,aOld])),/PHARMACY_GRN_COST_SOURCE_IMMUTABLE/);
+   const evidence=report.json().batches.find(x=>x.id===aOld).original_grn_cost;
+   assert.equal(evidence.originalBase,'5');assert.equal(evidence.originalCostMinor,'500');assert.equal(evidence.manufacturer,'Synthetic Manufacturer QA');
+   pass('immutable manufacturer, exact original GRN cost, missing manufacturer rollback');
+   const invoiceId=(await read(tx=>tx.query("SELECT invoice_id FROM invoice_lines WHERE shop_id=$1 AND id=$2",[shop,line]))).rows[0].invoice_id;
+   const alloc=await httpApp.inject({method:'GET',url:'/api/shops/'+shop+'/pharmacy/invoices/'+invoiceId+'/batch-allocations',headers:{cookie:'ozzyl_session='+token,'x-ozzyl-client':'1'}});
+   assert.equal(alloc.statusCode,200,alloc.body);
+   assert.equal(alloc.json().costBasis,'ORIGINAL_GRN_NOT_POSTED_COGS');
+   assert.deepEqual(new Map(alloc.json().allocations.map(x=>[x.batchId,[x.soldBase,x.originalBase,x.originalCostMinor,x.locationId]])),new Map([[aOld,['5','5','500',locA]],[aNew,['2','10','1000',locA]]]));
+   const foreign=await httpApp.inject({method:'GET',url:'/api/shops/'+shop+'/pharmacy/invoices/'+randomUUID()+'/batch-allocations',headers:{cookie:'ozzyl_session='+token,'x-ozzyl-client':'1'}});
+   assert.equal(foreign.statusCode,404,foreign.body);
+   pass('authenticated historical invoice exact allocation and original receipt cost; unknown invoice denied');
+ }
  if(transferQa){
   const transferBatch=await grn(locA,12,day(90),'TRANSFER-LOT');
   const requestToken=randomBytes(32).toString('base64url');
