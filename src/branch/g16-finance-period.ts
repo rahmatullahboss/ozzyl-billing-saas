@@ -185,6 +185,17 @@ export async function g16FinancePeriodTx(tx:G16Tx,p:G16Principal,branchId:string
       FROM invoice_order_partial_returns r JOIN invoices i ON i.shop_id=r.shop_id AND i.id=r.invoice_id
       CROSS JOIN bounds b WHERE r.shop_id=$1 AND r.recorded_at>=b.lo_time AND r.recorded_at<b.hi_time
       UNION ALL
+      -- Ordinary immediate retail full refunds have no tracked return header.
+      -- Reverse revenue at the original issue branch; the separate refund
+      -- event still belongs to the branch that actually recorded the refund.
+      SELECT 'RETURN_CREDIT',i.issue_branch_id,r.amount_minor::numeric
+      FROM refund_records r JOIN invoices i ON i.shop_id=r.shop_id AND i.id=r.invoice_id
+      CROSS JOIN bounds b WHERE r.shop_id=$1 AND NOT i.tracked_order
+        AND i.status='REFUNDED' AND r.partial_return_id IS NULL
+        AND r.amount_minor=i.total_minor AND i.paid_minor=i.total_minor
+        AND r.method<>'EXCHANGE_CREDIT'
+        AND r.recorded_at>=b.lo_time AND r.recorded_at<b.hi_time
+      UNION ALL
       SELECT CASE p.method WHEN 'EXCHANGE_CREDIT' THEN 'EXCHANGE_CREDIT_APPLIED'
         WHEN 'CASH' THEN 'CASH_COLLECTION_RECORDED' ELSE 'MANUAL_NONCASH_COLLECTION_RECORDED' END,
         p.collected_branch_id,p.amount_minor::numeric
