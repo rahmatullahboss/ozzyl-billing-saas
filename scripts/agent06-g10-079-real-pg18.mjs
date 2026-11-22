@@ -1275,6 +1275,15 @@ try{
   await owner.query("INSERT INTO purchase_orders(shop_id,id,supplier_id,status,total_minor,created_by,confirmed_by,confirmed_at) VALUES($1,$2,$3,'ORDERED',700,$4,$4,now())",[shop,serialPO,serialSupplier,ownerId]);
   for(const [line,p,qty,lineNo] of [[oldPOLine,serialOld,5,1],[newPOLine,serialNew,2,2]])
     await owner.query("INSERT INTO purchase_order_lines(shop_id,id,purchase_order_id,product_id,line_no,product_name,sale_unit_code,package_label,base_units_per_pack,pack_quantity,ordered_base_units,unit_cost_minor,line_total_minor) VALUES($1,$2,$3,$4,$5,'Synthetic serial','PCS','Piece',1,$6::integer,$6::integer,100,$7)",[shop,line,serialPO,p,lineNo,qty,qty*100]);
+  // An existing serialized profile remains authoritative when the feature is disabled.
+  process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED='0';
+  const deniedReceipt=await reportApp.inject({method:'POST',url:route+'/purchases/'+serialPO+'/receipts',
+    headers:{cookie:'ozzyl_session='+ownerBearer,'x-ozzyl-client':'1','idempotency-key':'serial_grn_'+randomUUID().replace(/-/g,'')},
+    payload:{reference:'Synthetic count-only GRN',lines:[{purchaseOrderLineId:oldPOLine,receivePacks:'1'}]}});
+  assert.equal(deniedReceipt.statusCode,409,deniedReceipt.body);assert.equal(deniedReceipt.json().code,'SERIAL_FEATURE_DISABLED');
+  const deniedReceiptProof=await db.scopedTx(shop,tx=>tx.query("SELECT (SELECT count(*)::int FROM purchase_receipt_lines WHERE shop_id=$1 AND order_id=$2) receipts,(SELECT stock_on_hand::text FROM catalog_products WHERE shop_id=$1 AND id=$3) stock",[shop,serialPO,serialOld]));
+  assert.deepEqual(deniedReceiptProof.rows,[{receipts:0,stock:'0'}]);
+  process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED='1';
   const receipt=await reportApp.inject({method:'POST',url:route+'/purchases/'+serialPO+'/receipts',
     headers:{cookie:'ozzyl_session='+ownerBearer,'x-ozzyl-client':'1','idempotency-key':'serial_grn_'+randomUUID().replace(/-/g,'')},
     payload:{reference:'Synthetic original GRN',lines:[{purchaseOrderLineId:oldPOLine,receivePacks:'5',serialNumbers:[oldKey,spareKey,carryKey,upgradeOldKey,lowerKey]},{purchaseOrderLineId:newPOLine,receivePacks:'2',serialNumbers:[newKey,upgradeNewKey]}]}});
@@ -1289,6 +1298,13 @@ try{
   const protectedInvoice=serialSale.order.invoiceId,protectedLine=serialSale.order.lineItems[0].id;
   const readGuardState=()=>db.scopedTx(shop,tx=>tx.query("SELECT (SELECT state FROM electronics_serial_units WHERE shop_id=$1 AND serial_key=$2) state,(SELECT count(*)::int FROM invoice_order_partial_returns WHERE shop_id=$1 AND invoice_id=$3) returns,(SELECT count(*)::int FROM refund_records WHERE shop_id=$1 AND invoice_id=$3) refunds,(SELECT stock_on_hand::text FROM catalog_products WHERE shop_id=$1 AND id=$4) stock",[shop,oldKey,protectedInvoice,serialOld]));
   const protectedBefore=await readGuardState();
+  await failCode(db.scopedTx(shop,tx=>createOrder(tx,shop,ownerId,{
+    customer:{name:'Synthetic disabled-mode customer',phone:'+8801712345678'},
+    lines:[{description:'SERIAL ORIGINAL',quantity:'1',unitPriceMinor:5000,productId:serialOld,requiresDelivery:true}],
+    handoverMethod:'TAKE_NOW',initialPayments:[{amountMinor:5000,method:'MANUAL_BANK',receivedOn:verifiedDay}]
+  },stockPort)),'SERIAL_FEATURE_DISABLED');
+  assert.deepEqual((await readGuardState()).rows,protectedBefore.rows);
+  check('runtime-disabled serialized product: count-only GRN and new sale refused; original stock and receipt state unchanged');
   await failCode(db.scopedTx(shop,tx=>returnPartialTrackedOrder(tx,actor,protectedInvoice,{
     scope:'PARTIAL_ITEMS',confirmed:true,reason:'Historical serial disabled guard',
     expectedCreditBeforeMinor:0,expectedCreditMinor:5000,refundAmountMinor:5000,method:'MANUAL_BANK',
