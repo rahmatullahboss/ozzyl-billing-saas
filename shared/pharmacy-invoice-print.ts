@@ -1,0 +1,14 @@
+/** Original physical SALE evidence, never current available stock or acquisition cost. */
+export type OriginalInvoiceBatch={
+  batchNumber:string;expiresOn:string;manufacturer:string|null;soldBase:string;handoverId:string|null;
+};
+export function originalBatchPrintLines(batches:readonly OriginalInvoiceBatch[]|undefined,language:'bn'|'en',handoverId?:string):string[]{
+  const bn=language==='bn',out:string[]=[];
+  for(const b of batches??[]){
+    if(handoverId!==undefined&&b.handoverId!==handoverId)continue;
+    if(!b.batchNumber||!/^\d{4}-\d{2}-\d{2}$/.test(b.expiresOn)||! /^[1-9]\d*$/.test(b.soldBase))continue;
+    out.push((bn?'মূল ব্যাচ: ':'Original batch: ')+b.batchNumber+' · '+(bn?'মেয়াদ: ':'Expiry: ')+b.expiresOn+' · '+b.soldBase+(bn?' পিস':' pcs'));
+    if(b.manufacturer)out.push((bn?'প্রস্তুতকারক: ':'Manufacturer: ')+b.manufacturer);
+  }
+  return out;
+}

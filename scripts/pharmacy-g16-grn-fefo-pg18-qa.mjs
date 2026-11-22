@@ -143,6 +143,13 @@ try{
    const foreign=await httpApp.inject({method:'GET',url:'/api/shops/'+shop+'/pharmacy/invoices/'+randomUUID()+'/batch-allocations',headers:{cookie:'ozzyl_session='+token,'x-ozzyl-client':'1'}});
    assert.equal(foreign.statusCode,404,foreign.body);
    pass('authenticated historical invoice exact allocation and original receipt cost; unknown invoice denied');
+   const receipt=await httpApp.inject({method:'GET',url:'/api/shops/'+shop+'/bills/'+invoiceId+'/receipt',headers:{cookie:'ozzyl_session='+token,'x-ozzyl-client':'1'}});
+   assert.equal(receipt.statusCode,200,receipt.body);
+   const batches=receipt.json().lines[0].originalBatches;
+   assert.equal(batches.length,2);
+   assert.deepEqual(batches.map(b=>b.soldBase).sort(),['2','5']);
+   assert.ok(batches.every(b=>b.manufacturer==='Synthetic Manufacturer QA'&&b.handoverId===null&&Object.keys(b).sort().join(',')==='batchNumber,expiresOn,handoverId,manufacturer,soldBase'));
+   pass('authenticated receipt carries original medicine batch print facts without acquisition cost or internal location');
  }
  if(transferQa){
   const transferBatch=await grn(locA,12,day(90),'TRANSFER-LOT');
@@ -495,6 +502,8 @@ try{
      assert.equal(detail.json().g16PartialReturnEnabled,true);
      assert.equal(detail.json().g16PartialReturnLocation.id,locA);
      assert.equal(detail.json().g16FullReturnLocation,null);
+     const printing=detail.json().order.lineItems.find(l=>l.id===apiOrder.line).originalBatches;
+     assert.equal(printing.length,1);assert.equal(printing[0].soldBase,'1');assert.equal(printing[0].handoverId,detail.json().handovers[0].id);
      const payload={confirmed:true,scope:'PARTIAL_ITEMS',reason:'Synthetic exact return via API',expectedCreditBeforeMinor:0,expectedCreditMinor:200,refundAmountMinor:0,returnLocationId:locA,
        items:[{invoiceLineId:apiOrder.line,quantity:'2',receivedQuantity:'1',inspected:true,restockable:true,originalBatchSaleEventId:apiProof.event_id,originalSaleMovementId:apiProof.movement_id}]};
      const key=randomUUID();
@@ -506,7 +515,10 @@ try{
      const history=await httpApp.inject({method:'GET',url:'/api/shops/'+shop+'/pharmacy/invoices/'+apiOrder.invoice+'/batch-allocations',headers:httpHeaders});
      assert.equal(history.statusCode,200,history.body);
      assert.deepEqual(history.json().allocations.map(x=>({event:x.batchSaleEventId,sold:x.soldBase,returned:x.returnedBase,remaining:x.remainingBase,description:x.description})),[{event:apiProof.event_id,sold:'1',returned:'1',remaining:'0',description:name}]);
-     pass('PG18 authenticated original pharmacy return detail, exact return API and idempotent replay');
+     const afterPrint=await httpApp.inject({method:'GET',url:apiUrl,headers:httpHeaders});
+     assert.equal(afterPrint.statusCode,200,afterPrint.body);
+     assert.deepEqual(afterPrint.json().order.lineItems.find(l=>l.id===apiOrder.line).originalBatches,printing);
+     pass('PG18 authenticated original pharmacy return detail, exact return API and idempotent replay; original handover print remains unchanged');
      delete process.env.OZZYL_G16_RUNTIME_ENABLED;
    }
  }

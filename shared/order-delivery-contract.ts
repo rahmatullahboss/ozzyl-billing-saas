@@ -71,6 +71,7 @@ export type SealedPackInvoiceGroup={physicalId:string;kind:'BOX'|'CARTON';factor
 export interface TrackedOrderLineDto {
   sealedPackGroups?:SealedPackInvoiceGroup[];
   originalSerials?:import('./serial-invoice-print.js').OriginalInvoiceSerial[];
+  originalBatches?:import('./pharmacy-invoice-print.js').OriginalInvoiceBatch[];
   id:string;
   description:string;
   productId:string|null;

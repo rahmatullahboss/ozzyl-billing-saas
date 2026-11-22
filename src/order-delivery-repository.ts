@@ -1,5 +1,6 @@
 import {readOriginalPackInvoiceGroupsTx,sealedPackSalesEnabled} from './commerce/serial-pack-sales.js';
 import {readOriginalInvoiceSerialsTx} from './commerce/serial-invoice-history.js';
+import {readOriginalInvoiceBatchesTx} from './pharmacy/invoice-batch-history.js';
 import {createHash} from 'node:crypto';
 import {allocateCanonicalInvoiceSerials,handoverCanonicalSerials,releaseAllCanonicalInvoiceSerials} from './electronics-serial-canonical.js';
 import type {PoolClient} from 'pg';
@@ -193,7 +194,8 @@ async function invoiceLines(tx:OrderTx,shop:string,id:string){
     FROM invoice_lines l WHERE l.shop_id=$1 AND l.invoice_id=$2 ORDER BY l.line_no`,[shop,id]);
   const groups=await readOriginalPackInvoiceGroupsTx(tx,shop,id);
   const serialHistory=await readOriginalInvoiceSerialsTx(tx,shop,id);
-  return r.rows.map(row=>({...lineDto(row),...(groups.has(row.id)?{sealedPackGroups:groups.get(row.id)}:{}),...(serialHistory.has(row.id)?{originalSerials:serialHistory.get(row.id)}:{})}));
+  const batchHistory=await readOriginalInvoiceBatchesTx(tx,shop,id);
+  return r.rows.map(row=>({...lineDto(row),...(groups.has(row.id)?{sealedPackGroups:groups.get(row.id)}:{}),...(serialHistory.has(row.id)?{originalSerials:serialHistory.get(row.id)}:{}),...(batchHistory.has(row.id)?{originalBatches:batchHistory.get(row.id)}:{})}));
 }
 export async function orderDetail(tx:OrderTx,shop:string,id:string):Promise<TrackedOrderDetailResponse>{
   const invoice=await requiredInvoice(tx,shop,id),lines=await invoiceLines(tx,shop,id);
