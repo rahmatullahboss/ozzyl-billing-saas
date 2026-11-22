@@ -261,6 +261,12 @@ try{
  const immediateKey=randomUUID(),immediatePath='/bills/'+immediate.id+'/refund';
  const immediateBody={confirmed:true,reason:'Synthetic original POS return',method:'MANUAL_MOBILE',expectedAmountMinor:100,
    branchId:otherBranch,receivedItems:[{invoiceLineId:immediateLine,returnLocationId:location,inspected:true}]};
+ if(immediateAllocation){
+   const context=ok(await send(immediatePath+'-context'));
+   assert.equal(context.eligible,true);assert.equal(context.allocationRequired,true);
+   assert.deepEqual(context.originalPayments.map((p:any)=>[p.method,p.amountMinor]).sort(),[['MANUAL_BANK',60],['MANUAL_MOBILE',40]]);
+   assert.equal(ok(await send(immediatePath+'-context',undefined,randomUUID(),cashierToken)).eligible,false);
+ }
  const immediateRefund=await send(immediatePath,immediateBody,immediateKey);
  assert.equal(immediateRefund.statusCode,201,immediateRefund.body);
  const immediateReplay=await send(immediatePath,immediateBody,immediateKey);
@@ -290,6 +296,14 @@ try{
     const receipt=immediateRefund.json();
     assert.equal(receipt.paymentAllocations.length,2);
     assert.deepEqual(immediateReplay.json().paymentAllocations,receipt.paymentAllocations);
+    assert.equal(receipt.paymentAllocationStatus,'COMPLETE');
+    const readback=ok(await send(immediatePath));
+    assert.deepEqual(readback,receipt);
+    assert.equal((await send(immediatePath,undefined,randomUUID(),cashierToken)).statusCode,404);
+    const historicalReceipt=ok(await send('/bills/'+ordinaryRefund+'/refund'));
+    assert.equal(historicalReceipt.paymentAllocationStatus,'UNKNOWN_OR_INCOMPLETE');
+    assert.equal(historicalReceipt.paymentAllocations,undefined);
+    assert.equal((await send('/bills/'+id+'/refund')).statusCode,404);
     const evidence=(await db.query(`SELECT a.payment_id AS "paymentId",a.amount_minor::int AS "amountMinor",p.method
       FROM g16_refund_payment_allocations a JOIN invoice_payments p ON p.shop_id=a.shop_id AND p.id=a.payment_id
       WHERE a.shop_id=$1 AND a.refund_id=$2 ORDER BY p.method`,[shop,receipt.id])).rows;
@@ -329,7 +343,21 @@ try{
     }
     const retried=await send(path,body,key);assert.equal(retried.statusCode,201,retried.body);
     const after=await facts();assert.equal(after.status,'REFUNDED');assert.equal(after.refunds,1);assert.equal(after.allocations,1);assert.equal(after.reversals,1);assert.equal(BigInt(after.stock),BigInt(before.stock)+1n);
-    console.log('PASS immediate full refund original split payment allocation, immutable receipt, duplicate writer and direct DML denial, injected rejection rolls back refund and stock; retry once');
+    const incomplete=randomUUID();
+    const seed=await db.connect();try{
+      await seed.query('BEGIN');await seed.query("SELECT set_config('app.shop_id',$1,true)",[shop]);
+      await seed.query("INSERT INTO invoices(id,shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,issue_branch_id) VALUES($1,$2,999999,$3,100,100,$4)",[incomplete,shop,owner,branch]);
+      await seed.query("INSERT INTO invoice_payments(shop_id,invoice_id,method,amount_minor,collected_branch_id) VALUES($1,$2,'MANUAL_BANK',100,$3)",[shop,incomplete,branch]);
+      await seed.query('COMMIT');
+    }catch(e){await seed.query('ROLLBACK');throw e;}finally{seed.release();}
+    const incompletePath='/bills/'+incomplete+'/refund';
+    const incompleteCtx=ok(await send(incompletePath+'-context'));
+    assert.equal(incompleteCtx.eligible,false);
+    assert.equal(incompleteCtx.allocationBlocker,'G16_IMMEDIATE_PAYMENT_EVIDENCE_INCOMPLETE');
+    const denied=await send(incompletePath,immediateBody);
+    assert.equal(denied.statusCode,409,denied.body);assert.equal(denied.json().code,'G16_IMMEDIATE_PAYMENT_EVIDENCE_INCOMPLETE');
+    assert.equal((await db.query("SELECT count(*)::int AS n FROM refund_records WHERE shop_id=$1 AND invoice_id=$2",[shop,incomplete])).rows[0].n,0);
+    console.log('PASS immediate full refund original split payment allocation, immutable readback, duplicate writer and direct DML denial, rollback and retry, historical missing payment rejected before mutation');
  }
  console.log('AGENT_C_FINANCE_PERIOD_HTTP PASS (optional G10 ACTIVE denial '+(process.env.AGENT_C_G10_ACTIVE_QA==='YES'?'tested':'not requested')+')');
 }finally{if(app)await app.close();await db.end();}

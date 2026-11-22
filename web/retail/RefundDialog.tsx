@@ -7,11 +7,14 @@ import {SerialSelection} from '../SerialSelection.js';
 import {formatReturnStockCounts} from './return-stock-summary.js';
 import {useLanguage,translate,getStoredLanguage} from '../i18n.js';
 
+import {verifyImmediateRefundAllocations,type OriginalPaymentAllocation} from './immediate-refund-allocation-evidence.js';
+type ImmediatePaymentSource=OriginalPaymentAllocation&{method:string};
 export type RefundView={
   id:string;invoiceId:string;status:'REFUNDED';amountMinor:number;
   method:'CASH'|'MANUAL_MOBILE'|'MANUAL_BANK';
   reason:string;reference:string|null;recordedAt:string;
   recordedOnly:true;externalReversalExecuted:false;replayed?:boolean;
+  paymentAllocations?:OriginalPaymentAllocation[];paymentAllocationStatus?:'COMPLETE'|'UNKNOWN_OR_INCOMPLETE';
 };
 type RefundDialogProps={
   open:boolean;shopId:string;invoiceId:string;invoiceNumber:string;
@@ -62,9 +65,10 @@ async function api<T>(url:string,init?:RequestInit):Promise<T>{
 
 // An HTTP 2xx alone does not prove a financial write belongs to this invoice.
 // If the response is incomplete/mismatched, preserve the original key and retry.
+
 function validRefundResponse(value:unknown,expected:{
   invoiceId:string;amountMinor:number;method:RefundView['method'];
-  reason:string;reference:string|null;
+  reason:string;reference:string|null;originalPayments?:readonly OriginalPaymentAllocation[];
 }):value is RefundView{
   if(!value||typeof value!=='object')return false;
   const response=value as Partial<RefundView>;
@@ -74,7 +78,8 @@ function validRefundResponse(value:unknown,expected:{
     response.reason===expected.reason&&response.reference===expected.reference&&
     typeof response.recordedAt==='string'&&Number.isFinite(Date.parse(response.recordedAt))&&
     response.recordedOnly===true&&response.externalReversalExecuted===false&&
-    (response.replayed===undefined||typeof response.replayed==='boolean');
+    (response.replayed===undefined||typeof response.replayed==='boolean')&&
+    (expected.originalPayments===undefined||(response.paymentAllocationStatus==='COMPLETE'&&verifyImmediateRefundAllocations(response.paymentAllocations,expected.originalPayments,expected.amountMinor)));
 }
 
 export function RefundDialog({open,shopId,invoiceId,invoiceNumber,status,totalMinor,role,onClose,onRecorded}:RefundDialogProps){
@@ -93,14 +98,15 @@ export function RefundDialog({open,shopId,invoiceId,invoiceNumber,status,totalMi
   const [serialReady,setSerialReady]=useState(false);
   const g16Ui=import.meta.env.VITE_G16_BRANCH_UI_ENABLED==='true';
   type ImmediateLine={invoiceLineId:string;productId:string;description:string;quantity:string;sourceLocationId:string;locationName:string;serialCount:number;packCount:number};
-  const [original,setOriginal]=useState<{active:boolean;eligible?:boolean;lines?:ImmediateLine[];damagedPackAvailable?:boolean}|null>(null);
+  type ImmediateContext={active:boolean;eligible?:boolean;lines?:ImmediateLine[];damagedPackAvailable?:boolean;allocationRequired?:boolean;allocationBlocker?:string;originalPayments?:ImmediatePaymentSource[]};
+  const [original,setOriginal]=useState<ImmediateContext|null>(null);
   const [damaged,setDamaged]=useState<Record<string,string>>({});
   const [damagedSelected,setDamagedSelected]=useState<Record<string,boolean>>({});
   const damagedKeys=(lineId:string)=>(damaged[lineId]??'').split(/[\s,;]+/).map(x=>x.trim()).filter(Boolean);
   const [refundContext,setRefundContext]=useState<CollectionContext|null>(null),[refundBranch,setRefundBranch]=useState('');
   const [inspections,setInspections]=useState<Record<string,boolean>>({});
   const immediate=original?.active===true;
-  const frozen=useRef<{body:string;requested:{invoiceId:string;amountMinor:number;method:RefundView['method'];reason:string;reference:string|null}}|null>(null);
+  const frozen=useRef<{body:string;requested:{invoiceId:string;amountMinor:number;method:RefundView['method'];reason:string;reference:string|null;originalPayments?:readonly OriginalPaymentAllocation[]}}|null>(null);
   const key=useRef<string|null>(null);
   const sending=useRef(false);
   const locked=busy||Boolean(key.current);
@@ -112,7 +118,7 @@ export function RefundDialog({open,shopId,invoiceId,invoiceNumber,status,totalMi
       setReason('');setReference('');setMethod('CASH');setConfirmed(false);setError('');key.current=null;
       void (async()=>{
         if(g16Ui){
-          const context=await api<{active:boolean;eligible?:boolean;lines?:ImmediateLine[];damagedPackAvailable?:boolean}>('/api/shops/'+encodeURIComponent(shopId)+'/bills/'+encodeURIComponent(invoiceId)+'/refund-context');
+          const context=await api<ImmediateContext>('/api/shops/'+encodeURIComponent(shopId)+'/bills/'+encodeURIComponent(invoiceId)+'/refund-context');
           if(!active)return;
           setOriginal(context);
           if(context.active){
@@ -127,7 +133,8 @@ export function RefundDialog({open,shopId,invoiceId,invoiceNumber,status,totalMi
     return()=>{active=false;};
   },[open,shopId,invoiceId]);
   if(!open)return null;
-  const eligible=status==='POSTED'&&Number.isSafeInteger(totalMinor)&&totalMinor>0&&(!g16Ui||original!==null)&&(!immediate||(role==='OWNER'&&original?.eligible===true&&refundContext?.active===true));
+  const allocationReady=!original?.allocationRequired||verifyImmediateRefundAllocations(original.originalPayments,original.originalPayments??[],totalMinor);
+  const eligible=allocationReady&&status==='POSTED'&&Number.isSafeInteger(totalMinor)&&totalMinor>0&&(!g16Ui||original!==null)&&(!immediate||(role==='OWNER'&&original?.eligible===true&&refundContext?.active===true));
   const originalLines=original?.lines??[];
   const inspectionReady=!immediate||originalLines.every(l=>inspections[l.invoiceLineId]===true&&((l.packCount||l.serialCount)===0||(serialByLine[l.invoiceLineId]?.length??0)===(l.packCount||l.serialCount))&&(!damagedSelected[l.invoiceLineId]||(damagedKeys(l.invoiceLineId).length===l.serialCount&&new Set(damagedKeys(l.invoiceLineId).map(x=>x.toUpperCase())).size===l.serialCount&&damagedKeys(l.invoiceLineId).every(x=>x.length>=4&&x.length<=120))));
   const sourceReady=!immediate||(method==='CASH'?!!refundContext?.shift:!!refundContext?.branches.some(b=>b.id===refundBranch));
@@ -144,7 +151,8 @@ export function RefundDialog({open,shopId,invoiceId,invoiceNumber,status,totalMi
     setBusy(true);setError('');
     try{
       if(!frozen.current){
-        const requested={invoiceId,amountMinor:totalMinor,method,reason:reason.trim(),reference:reference.trim()||null};
+        const requested={invoiceId,amountMinor:totalMinor,method,reason:reason.trim(),reference:reference.trim()||null,
+          ...(original?.allocationRequired?{originalPayments:original.originalPayments!.map(({paymentId,amountMinor})=>({paymentId,amountMinor}))}:{})};
         const source=immediate?buildTrackedRefundSource(method,refundContext,refundBranch):{};
         const body=JSON.stringify({confirmed:true,reason:requested.reason,method,expectedAmountMinor:totalMinor,
           ...(immediate?{...source,receivedItems:originalLines.map(l=>({invoiceLineId:l.invoiceLineId,returnLocationId:l.sourceLocationId,inspected:true,
@@ -195,6 +203,8 @@ export function RefundDialog({open,shopId,invoiceId,invoiceNumber,status,totalMi
             placeholder={t('refund.referenceHint')}/>
         </label>
         {immediate&&<>
+          {original?.allocationBlocker&&<p role="alert">{language==='bn'?'মূল পেমেন্টের শাখা, আদায়কারী, সময় বা পরিমাণের প্রমাণ অসম্পূর্ণ। অর্থের ইতিহাস যাচাই ছাড়া রিফান্ড করা যাবে না।':'Original payment provenance is incomplete. Refund is blocked pending verified financial history.'}</p>}
+          {original?.allocationRequired&&!!original.originalPayments?.length&&<div className="retail-refund-notice"><strong>{language==='bn'?'মূল পেমেন্ট বরাদ্দ':'Original payment allocation'}</strong>{original.originalPayments.map(p=><p key={p.paymentId}>{p.method==='CASH'?t('refund.cash'):p.method==='MANUAL_BANK'?t('refund.bank'):t('refund.mobile')}: {money(p.amountMinor)}</p>)}</div>}
           {method==='CASH'?<p>{language==='bn'?'রিফান্ড ক্যাশ শিফট':'Refund cash shift'}: {refundContext?.shift?.id??'—'}</p>:<label>{language==='bn'?'রিফান্ড শাখা':'Refund branch'}<select aria-label="Refund branch" value={refundBranch} disabled={locked} onChange={e=>{setRefundBranch(e.target.value);setConfirmed(false);resetKey();}}><option value="">{language==='bn'?'প্রকৃত শাখা নির্বাচন করুন':'Select actual branch'}</option>{refundContext?.branches.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select></label>}
           {originalLines.map(line=><div key={line.invoiceLineId} className="retail-partial-line">
             <strong>{line.description} · {line.quantity}</strong>
