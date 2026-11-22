@@ -143,7 +143,18 @@ export async function registerPharmacyBatchRoutes(app:FastifyInstance){
          WHERE shop_id=$1 AND ($2::uuid IS NULL OR product_id=$2)
          ORDER BY product_id,expires_on,id LIMIT 250`,
         [shopId,query.productId??null]);
-      return {products:products.rows,batches:batches.rows};
+      const locationSchema=(await tx.query<{ready:boolean}>("SELECT to_regclass('public.g16_pharmacy_lot_location') IS NOT NULL AS ready")).rows[0]?.ready===true;
+      const mode=locationSchema?(await tx.query<{mode:string}>("SELECT mode FROM g16_shop_authority WHERE shop_id=$1",[shopId])).rows[0]?.mode:null;
+      const locationScoped=mode==='ACTIVE';
+      const locations=locationScoped&&batches.rows.length?(await tx.query(
+        `SELECT batch_id,source_location_id,location_name,location_proven
+          FROM g16_pharmacy_lot_location WHERE shop_id=$1 AND batch_id=ANY($2::uuid[])`,
+        [shopId,batches.rows.map(b=>b.id)])).rows:[];
+      const byBatch=new Map(locations.map(l=>[l.batch_id,l]));
+      return {products:products.rows,locationScoped,batches:batches.rows.map(b=>({
+        ...b,...(locationScoped?{source_location_id:byBatch.get(b.id)?.source_location_id??null,
+          location_name:byBatch.get(b.id)?.location_name??null,location_proven:byBatch.get(b.id)?.location_proven===true}:{}),
+      }))};
     },{isolation:'REPEATABLE READ',readOnly:true});
   });
   // Legacy standalone stock-in is intentionally retired. Its old handler

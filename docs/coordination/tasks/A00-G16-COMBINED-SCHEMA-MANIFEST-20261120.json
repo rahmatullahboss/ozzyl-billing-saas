@@ -3,7 +3,7 @@
   "baseMain": "bf792fff7ca4bcc079bc652b1770ef7f2d347340",
   "status": "QA_ONLY_NOT_ADMITTED",
   "baselineLedgerEntries": 87,
-  "scope": "QA-only 67 candidates including exact damaged immediate pack nonstock refund; no production admission",
+  "scope": "QA-only 68 candidates including original pharmacy GRN and local FEFO; no production admission",
   "g10": {
     "status": "HOLD",
     "reason": "103 embedded BEGIN/COMMIT breaks runner transaction; 102/103 not included in combined QA. Agent E must reconcile operator and installation lineage.",
@@ -411,6 +411,12 @@
       "order": 67,
       "path": "sql/candidates/a00_immediate_damaged_pack_refund_UNNUMBERED.sql",
       "sha256": "505d62957be54a91da11d722a6071d14e9b0f0b42cd48895d3e4cfb6b21fdcde",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 68,
+      "path": "sql/candidates/a00_g16_pharmacy_origin_location_fefo_UNNUMBERED.sql",
+      "sha256": "c0a904a596cfffa3fbd651339c8ff5dd6cf5f635aac0a684a7e49dddc5166120",
       "admission": "NOT_ADMITTED"
     }
   ]

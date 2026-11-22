@@ -6,7 +6,8 @@ type Product={id:string;name:string;legal_class:string;enabled:boolean;
   provenanced_saleable_base:string};
 type Lot={id:string;product_id:string;batch_number:string;expires_on:string;
   purchase_receipt_line_id:string|null;custody_status:string;recalled:boolean;
-  saleable_pieces:string;quarantined_pieces:string;evidence_reference:string};
+  saleable_pieces:string;quarantined_pieces:string;evidence_reference:string;
+  source_location_id?:string|null;location_name?:string|null;location_proven?:boolean};
 type Operator={id:string;name:string;role:'OWNER'|'CASHIER';operator_approved:boolean};
 type Verification={id:string;operator_user_id:string;status:string;
   credential_reference:string;authority_reference:string|null;dispensing_approved:boolean};
@@ -152,6 +153,7 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
         Status: <strong>{chosen.custody_status}</strong></p>
       <p>Saleable: {chosen.saleable_pieces} · Quarantined: {chosen.quarantined_pieces}</p>
       <p>Original GRN: {chosen.purchase_receipt_line_id??'Missing — must remain on hold'}</p>
+      {chosen.location_proven!==undefined&&<p>Original batch location: {chosen.location_proven?chosen.location_name:'Unverified — location dispensing blocked'}</p>}
       {held.includes(chosen.custody_status)&&<p>This lot is not eligible for new dispensing.</p>}
     </section>}
     <div className="pharmacy-forms">
