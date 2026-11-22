@@ -175,7 +175,7 @@ export async function registerPharmacyBatchRoutes(app:FastifyInstance){
       }
       const transferView=await tx.query<{ready:boolean}>(`SELECT
         to_regclass('public.pharmacy_g16_lot_locations') IS NOT NULL AS ready`);
-      const current=new Map<string,{locationId:string;locationName:string;locationCode:string;physicalBase:string;revision:string;active:boolean}[]>();
+      const current=new Map<string,{locationId:string;locationName:string;locationCode:string;physicalBase:string;reservedBase:string|null;revision:string;active:boolean}[]>();
       const transit=new Map<string,string>();
       let activeLocationProjection=false;
       const disposalReady=(await tx.query<{ready:boolean}>(`SELECT to_regprocedure('public.pharmacy_g16_dispose_lot(uuid,uuid,uuid,bigint,bigint,text,text,uuid,text)') IS NOT NULL AS ready`)).rows[0]?.ready===true;
@@ -185,14 +185,16 @@ export async function registerPharmacyBatchRoutes(app:FastifyInstance){
         activeLocationProjection=active.rows[0]?.ready===true;
         if(activeLocationProjection){
           const ids=batches.rows.slice(0,250).map(b=>b.id);
-          const rows=await tx.query(`SELECT v.batch_id,v.location_id,l.name,l.code,l.active,s.revision::text,v.physical_base::text
+          const claimReady=(await tx.query<{ready:boolean}>(`SELECT to_regclass('public.pharmacy_g16_batch_claims') IS NOT NULL AS ready`)).rows[0]?.ready===true;
+          const rows=await tx.query(`SELECT v.batch_id,v.location_id,l.name,l.code,l.active,s.revision::text,v.physical_base::text,
+            ${claimReady?`COALESCE((SELECT sum(c.reserved_base) FROM pharmacy_g16_batch_claims c WHERE c.shop_id=v.shop_id AND c.batch_id=v.batch_id AND c.location_id=v.location_id),0)::text`:'NULL::text'} AS reserved_base
             FROM pharmacy_g16_lot_locations v JOIN inventory_locations l ON l.shop_id=v.shop_id AND l.id=v.location_id
             JOIN location_stock s ON s.shop_id=v.shop_id AND s.location_id=v.location_id AND s.product_id=v.product_id
             WHERE v.shop_id=$1 AND v.batch_id=ANY($2::uuid[]) AND v.physical_base<>0
             ORDER BY v.batch_id,l.name,l.id`,[shopId,ids]);
           for(const row of rows.rows){
             const list=current.get(row.batch_id)??[];
-            list.push({locationId:row.location_id,locationName:row.name,locationCode:row.code,physicalBase:row.physical_base,revision:row.revision,active:row.active});
+            list.push({locationId:row.location_id,locationName:row.name,locationCode:row.code,physicalBase:row.physical_base,reservedBase:row.reserved_base,revision:row.revision,active:row.active});
             current.set(row.batch_id,list);
           }
           const inTransit=await tx.query(`SELECT v.batch_id,

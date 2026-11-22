@@ -543,10 +543,11 @@ export async function g16TransferDetailTx(tx:G16Tx,principal:G16Principal,id:str
   }
   const pharmacyOptions=new Map<string,{tracked:true;ready:boolean;quarantineReady:boolean;lossReady:boolean;
     boundBatchId:string|null;boundBatchNumber:string|null;dispatch:{id:string;batchNumber:string;expiresOn:string;availableBase:string}[]}>();
-  const pharmacyReady=await tx.query<{ready:boolean;quarantine_ready:boolean;loss_ready:boolean}>(`SELECT
+  const pharmacyReady=await tx.query<{ready:boolean;quarantine_ready:boolean;loss_ready:boolean;claim_ready:boolean}>(`SELECT
     to_regclass('public.pharmacy_g16_transfer_evidence') IS NOT NULL AS ready,
     to_regclass('public.pharmacy_g16_quarantine_receipts') IS NOT NULL AS quarantine_ready,
-    to_regprocedure('public.pharmacy_g16_post_transfer_loss(uuid,uuid,uuid,text,bigint,uuid)') IS NOT NULL AS loss_ready`);
+    to_regprocedure('public.pharmacy_g16_post_transfer_loss(uuid,uuid,uuid,text,bigint,uuid)') IS NOT NULL AS loss_ready,
+    to_regclass('public.pharmacy_g16_batch_claims') IS NOT NULL AS claim_ready`);
   for(const line of info.lines){
     const tracked=await tx.query(`SELECT 1 FROM pharmacy_product_controls WHERE shop_id=$1 AND product_id=$2`,
       [principal.actor.shopId,line.product_id]);
@@ -560,11 +561,13 @@ export async function g16TransferDetailTx(tx:G16Tx,principal:G16Principal,id:str
         WHERE e.shop_id=$1 AND e.line_id=$2 AND e.action='DISPATCH'`,[principal.actor.shopId,line.id]);
       if(bound.rows.length>1)g16Fail('PHARMACY_G16_TRANSFER_BATCH_CHANGED');
       boundBatchId=bound.rows[0]?.id??null;boundBatchNumber=bound.rows[0]?.batch_number??null;
+      const available=state.claim_ready?`GREATEST(LEAST(v.physical_base,b.saleable_pieces)-COALESCE((SELECT sum(c.reserved_base)
+        FROM pharmacy_g16_batch_claims c WHERE c.shop_id=v.shop_id AND c.batch_id=v.batch_id AND c.location_id=v.location_id),0),0)`:'LEAST(v.physical_base,b.saleable_pieces)';
       dispatch=(await tx.query<{id:string;batchNumber:string;expiresOn:string;availableBase:string}>(`SELECT b.id,b.batch_number AS "batchNumber",
-        b.expires_on::text AS "expiresOn",LEAST(v.physical_base,b.saleable_pieces)::text AS "availableBase"
+        b.expires_on::text AS "expiresOn",${available}::text AS "availableBase"
         FROM pharmacy_g16_lot_locations v JOIN pharmacy_batches b ON b.shop_id=v.shop_id AND b.id=v.batch_id
         WHERE v.shop_id=$1 AND v.product_id=$2 AND v.location_id=$3
-          AND ($4::uuid IS NULL OR b.id=$4) AND v.physical_base>0 AND b.saleable_pieces>0
+          AND ($4::uuid IS NULL OR b.id=$4) AND ${available}>0 AND b.saleable_pieces>0
           AND b.quarantined_pieces=0 AND NOT b.recalled AND b.expires_on>(transaction_timestamp() AT TIME ZONE 'Asia/Dhaka')::date
           ORDER BY b.expires_on,b.id LIMIT 250`,[principal.actor.shopId,line.product_id,info.header.source_location_id,boundBatchId])).rows;
     }

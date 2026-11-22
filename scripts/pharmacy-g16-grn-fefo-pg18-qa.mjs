@@ -372,5 +372,64 @@ try{
    }
   }
  }
+ const reservationReady=(await owner.query("SELECT to_regclass('public.pharmacy_g16_batch_claims') IS NOT NULL AS ready")).rows[0].ready;
+ if(reservationReady){
+   const early=await grn(locA,3,day(10),'RESERVE-LOT-EARLY');
+   const later=await grn(locA,4,day(15),'RESERVE-LOT-LATER');
+   const create=async qty=>scoped(app,async tx=>{
+     const invoice=(await tx.query("INSERT INTO invoices(shop_id,invoice_no,cashier_user_id,status,total_minor,paid_minor,tracked_order,issue_branch_id,delivery_stage) VALUES($1,$2,$3,'POSTED',$4,0,true,$5,'PENDING') RETURNING id",[shop,++number,actor,qty*100,branchA])).rows[0].id;
+     const line=(await tx.query("INSERT INTO invoice_lines(shop_id,invoice_id,line_no,description,quantity,unit_price_minor,total_minor,product_id,requires_delivery,unit_code) VALUES($1,$2,1,$3,$4,100,$5,$6,true,'PCS') RETURNING id",[shop,invoice,name,qty,qty*100,product])).rows[0].id;
+     await tx.query("SELECT g16_apply_original_tracked_order_line($1,$2,$3,$4,$5,$6,'OWNER',1,'RESERVE',NULL,NULL)",[shop,invoice,line,locA,actor,session]);
+     return {invoice,line};
+   });
+   const claims=async line=>read(tx=>tx.query("SELECT batch_id,reserved_base::int AS qty FROM pharmacy_g16_batch_claims WHERE shop_id=$1 AND invoice_line_id=$2",[shop,line])).then(r=>Object.fromEntries(r.rows.map(x=>[x.batch_id,x.qty])));
+   const deliver=async(order,qty)=>scoped(app,async tx=>{
+     const h=(await tx.query("INSERT INTO invoice_handovers(shop_id,invoice_id,handed_over_on,actor_user_id,handover_branch_id) VALUES($1,$2,current_date,$3,$4) RETURNING id",[shop,order.invoice,actor,branchA])).rows[0].id;
+     return tx.query("SELECT g16_apply_original_tracked_order_line($1,$2,$3,$4,$5,$6,'OWNER',1,'HANDOVER',$7,$8)",[shop,order.invoice,order.line,locA,actor,session,h,String(qty)]);
+   });
+   const cancel=async order=>scoped(app,async tx=>{
+     await tx.query("SELECT g16_apply_original_tracked_order_line($1,$2,$3,$4,$5,$6,'OWNER',1,'RELEASE',NULL,NULL)",[shop,order.invoice,order.line,locA,actor,session]);
+     await tx.query("UPDATE invoices SET status='VOIDED',delivery_stage='CANCELLED',voided_at=now(),voided_by=$3,void_reason='Synthetic cancellation',updated_at=now() WHERE shop_id=$1 AND id=$2",[shop,order.invoice,actor]);
+   });
+   const order1=await create(5);
+   assert.deepEqual(await claims(order1.line),{[early]:3,[later]:2});
+   const reservedReport=await httpApp.inject({method:'GET',url:'/api/shops/'+shop+'/pharmacy/batches?productId='+product,headers:{cookie:'ozzyl_session='+token,'x-ozzyl-client':'1'}});
+   assert.equal(reservedReport.statusCode,200,reservedReport.body);
+   const byBatch=new Map(reservedReport.json().batches.map(b=>[b.id,b]));
+   assert.equal(byBatch.get(early).current_locations.find(l=>l.locationId===locA).reservedBase,'3');
+   assert.equal(byBatch.get(later).current_locations.find(l=>l.locationId===locA).reservedBase,'2');
+   await assert.rejects(create(3),/PHARMACY_G16_BATCH_CLAIM_SHORTFALL|G16_ORDER_SOURCE_INSUFFICIENT/);
+   const rt=randomUUID(),rl=randomUUID();
+   await read(async tx=>{
+     await tx.query("INSERT INTO branch_transfers(shop_id,id,source_location_id,destination_location_id,requested_by,approved_by,status,reason,approved_at) VALUES($1,$2,$3,$4,$5,$6,'APPROVED','Synthetic reserved transfer',now())",[shop,rt,locA,locB,reviewer,actor]);
+     await tx.query("INSERT INTO branch_transfer_lines(shop_id,transfer_id,id,product_id,unit_code_snapshot,requested_base,approved_base) VALUES($1,$2,$3,$4,'PCS',2,2)",[shop,rt,rl,product]);
+   });
+   const {g16TransferDetailTx}=await import('../src/branch/g16-transfers.js');
+   const choices=await scoped(app,tx=>g16TransferDetailTx(tx,{actor:{id:actor,shopId:shop,role:'OWNER'},sessionHash:session},rt));
+   assert.deepEqual(choices.lines[0].pharmacyOptions.dispatch,[{id:later,batchNumber:'RESERVE-LOT-LATER',expiresOn:day(15),availableBase:'2'}]);
+   await assert.rejects(read(tx=>tx.query("INSERT INTO branch_transfer_events(shop_id,transfer_id,actor_user_id,action,request_key,event_detail) VALUES($1,$2,$3,'DISPATCH',$4,$5::jsonb)",[shop,rt,actor,randomUUID(),JSON.stringify({lines:[{lineId:rl,pharmacyBatchId:early,dispatchBase:1}]})])),/PHARMACY_G16_TRANSFER_LOCAL_BATCH_INSUFFICIENT_OR_HELD/);
+   const immediate=await sale(locA,branchA,1);
+   const sold=await read(tx=>tx.query("SELECT e.batch_id,e.pieces::int FROM pharmacy_batch_events e JOIN stock_movements m ON m.shop_id=e.shop_id AND m.id=e.stock_movement_id WHERE e.shop_id=$1 AND m.invoice_line_id=$2 AND e.kind='SALE'",[shop,immediate]));
+   assert.deepEqual(sold.rows,[{batch_id:later,pieces:1}]);
+   assert.deepEqual(await claims(order1.line),{[early]:3,[later]:2});
+   pass('PG18 exact multi-lot FEFO reservation, competing reservation denied and immediate sale skips reserved pieces');
+   await deliver(order1,4);
+   assert.deepEqual(await claims(order1.line),{[later]:1});
+   await deliver(order1,1);
+   assert.deepEqual(await claims(order1.line),{});
+   const shipped=await read(tx=>tx.query("SELECT e.batch_id,sum(e.pieces)::int AS qty FROM pharmacy_batch_events e JOIN stock_movements m ON m.shop_id=e.shop_id AND m.id=e.stock_movement_id WHERE e.shop_id=$1 AND m.invoice_line_id=$2 AND e.kind='SALE' GROUP BY e.batch_id",[shop,order1.line]));
+   assert.deepEqual(Object.fromEntries(shipped.rows.map(x=>[x.batch_id,x.qty])),{[early]:3,[later]:2});
+   pass('PG18 partial and final handover consume only original reserved batches');
+   const order2=await create(1);
+   assert.deepEqual(await claims(order2.line),{[later]:1});
+   await read(tx=>tx.query("SELECT pharmacy_post094_hold_lot($1,$2,'RECALL','QA recall after reservation','QA-RESERVATION-RECALL',$3)",[shop,later,actor]));
+   await assert.rejects(deliver(order2,1),/PHARMACY_G16_RESERVED_BATCH_HELD_OR_INSUFFICIENT/);
+   assert.deepEqual(await claims(order2.line),{[later]:1});
+   await cancel(order2);
+   assert.deepEqual(await claims(order2.line),{});
+   const final=await read(tx=>tx.query("SELECT reserved_pieces::int FROM catalog_products WHERE shop_id=$1 AND id=$2",[shop,product]));
+   assert.equal(final.rows[0].reserved_pieces,0);
+   pass('PG18 recalled reserved batch cannot hand over; unpaid cancellation releases its exact claim without releasing hold');
+ }
  console.log(JSON.stringify({status:'PHARMACY_G16_GRN_FEFO_PG18_PASS',groups,realDb:true,activation:'SYNTHETIC_ONLY'}));
 }catch(e){console.error(e);process.exitCode=1;}finally{await httpApp?.close();await owner.end();await app.end();}

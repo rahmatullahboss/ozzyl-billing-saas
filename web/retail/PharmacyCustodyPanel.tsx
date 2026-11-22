@@ -8,7 +8,7 @@ type Lot={id:string;product_id:string;batch_number:string;expires_on:string;
   purchase_receipt_line_id:string|null;custody_status:string;recalled:boolean;
   saleable_pieces:string;quarantined_pieces:string;evidence_reference:string;days_to_expiry?:number;near_expiry?:boolean;
   original_grn_location?:{locationId:string;locationName:string;locationCode:string}|null;
-  current_locations?:{locationId:string;locationName:string;locationCode:string;physicalBase:string;revision:string;active:boolean}[]|null;
+  current_locations?:{locationId:string;locationName:string;locationCode:string;physicalBase:string;reservedBase?:string|null;revision:string;active:boolean}[]|null;
   location_disposal_required?:boolean;location_disposal_ready?:boolean;
   in_transit_base?:string|null;original_grn_cost?:{manufacturer:string|null;originalBase:string;originalCostMinor:string;originalMovementId:string}|null};
 type TraceEvent={id:string;kind:string;pieces:string;recorded_at:string;stock_movement_id:string;invoice_id:string|null;movement_location_id:string|null};
@@ -179,7 +179,7 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
       <p>Original GRN location: {chosen.original_grn_location?chosen.original_grn_location.locationName+' ('+chosen.original_grn_location.locationCode+')':'Not proven'}</p>
       {chosen.current_locations!=null&&<section aria-label="Batch location evidence">
         <p>Current physical custody (includes held stock, not necessarily sellable):</p>
-        <ul>{chosen.current_locations.map(l=><li key={l.locationId}>{l.locationName} ({l.locationCode}): {l.physicalBase} pcs</li>)}</ul>
+        <ul>{chosen.current_locations.map(l=><li key={l.locationId}>{l.locationName} ({l.locationCode}): {l.physicalBase} pcs{l.reservedBase!=null&&<> · Reserved / রিজার্ভ: {l.reservedBase}</>}</li>)}</ul>
         <p>Forward or reverse transit: {chosen.in_transit_base??'Not proven'} pcs</p>
       </section>}
       {held.includes(chosen.custody_status)&&<p>This lot is not eligible for new dispensing.</p>}
