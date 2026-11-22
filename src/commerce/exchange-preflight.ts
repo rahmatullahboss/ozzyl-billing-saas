@@ -22,7 +22,7 @@ export const exchangeIntent=z.strictObject({
   reason:z.string().trim().min(8).max(300),
   originalSerialNumbers:z.array(z.string().trim().min(4).max(120)).max(50).optional(),
   replacementSerialNumbers:z.array(z.string().trim().min(4).max(120)).max(50).optional(),
-  warrantyReplacement:z.strictObject({claimId:z.string().uuid(),coveragePolicy:z.enum(['NEW_SALE_TERMS','REMAINING_ORIGINAL_TERMS'])}).optional()
+  warrantyReplacement:z.strictObject({claimId:z.string().uuid(),coveragePolicy:z.enum(['NEW_SALE_TERMS','REMAINING_ORIGINAL_TERMS']),customerAgreedSubstituteOrUpgrade:z.literal(true).optional()}).optional()
 });
 export type ExchangeIntent=z.infer<typeof exchangeIntent>;
 

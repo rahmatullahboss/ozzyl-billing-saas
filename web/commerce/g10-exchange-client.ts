@@ -13,7 +13,7 @@ export type G10ExchangeDraft={
   /** A00 MUS profile identity; selected unit price is NEVER client-authoritative. */
   replacementSellingUnitId?:string;
   replacementQuantity:string;
-  warrantyReplacement?:{claimId:string;coveragePolicy:'NEW_SALE_TERMS'|'REMAINING_ORIGINAL_TERMS'};
+  warrantyReplacement?:{claimId:string;coveragePolicy:'NEW_SALE_TERMS'|'REMAINING_ORIGINAL_TERMS';customerAgreedSubstituteOrUpgrade?:true};
   originalSerialNumbers?:string[];
   replacementSerialNumbers?:string[];
   reason:string;
@@ -60,7 +60,7 @@ export type G10CommitReceipt={
   /** Optional on older immutable receipts; new receipts include canonical event IDs. */
   collectionEventIds?:string[];
   refundEventIds?:string[];
-  serialEvidence?:{warrantyReplacement?:{claimId:string;resolutionEventId:string;originalWarrantyId:string;replacementWarrantyId:string;coveragePolicy:'NEW_SALE_TERMS'|'REMAINING_ORIGINAL_TERMS'};returned:{unitId:string;receiptLineId:string;invoiceLineId:string;returnEventId:string;restockEventId?:string}[];replacement:{unitId:string;receiptLineId:string;invoiceLineId:string;deliveryEventId:string;warrantyId:string}[]};
+  serialEvidence?:{warrantyReplacement?:{claimId:string;resolutionEventId:string;originalWarrantyId:string;replacementWarrantyId:string;coveragePolicy:'NEW_SALE_TERMS'|'REMAINING_ORIGINAL_TERMS';customerAgreedSubstituteOrUpgrade?:true};returned:{unitId:string;receiptLineId:string;invoiceLineId:string;returnEventId:string;restockEventId?:string}[];replacement:{unitId:string;receiptLineId:string;invoiceLineId:string;deliveryEventId:string;warrantyId:string}[]};
   remainingCollectionMinor:string;
   remainingRefundDueMinor:string;
   recordedOnly:boolean;
@@ -126,7 +126,14 @@ export function g10PostingBlocker(input:{
   if(!validSet(originalSerials,quote.serialRequirements?.original===true,draft.returnedQuantity)||!validSet(replacementSerials,quote.serialRequirements?.replacement===true,draft.replacementQuantity))return 'G10_SERIAL_EXACT_QUANTITY_REQUIRED';
   if(originalSerials.some(s=>replacementSerials.includes(s)))return 'G10_SERIAL_REPLACEMENT_REQUIRES_DIFFERENT_UNIT';
   if(draft.warrantyReplacement?.coveragePolicy==='REMAINING_ORIGINAL_TERMS'&&quote.warrantyCarryoverReady!==true)return 'G10_WARRANTY_CARRYOVER_SCHEMA_PENDING';
-  if(draft.warrantyReplacement&&(!uuid.test(draft.warrantyReplacement.claimId)||!['NEW_SALE_TERMS','REMAINING_ORIGINAL_TERMS'].includes(draft.warrantyReplacement.coveragePolicy)||originalSerials.length!==1||replacementSerials.length!==1||draft.returnRestockable||draft.collectedNowMinor!=='0'||draft.collectionMethod||quote.returnedCreditMinor!==quote.replacementTotalMinor||quote.manualRefundDueMinor!=='0'||quote.additionalCollectionMinor!=='0'))return 'G10_WARRANTY_EQUAL_VALUE_NO_CASH_NONSTOCK_REQUIRED';
+  if(draft.warrantyReplacement){
+    const w=draft.warrantyReplacement;
+    if(!uuid.test(w.claimId)||!['NEW_SALE_TERMS','REMAINING_ORIGINAL_TERMS'].includes(w.coveragePolicy)||originalSerials.length!==1||replacementSerials.length!==1||draft.returnRestockable||quote.manualRefundDueMinor!=='0')return 'G10_WARRANTY_EQUAL_VALUE_NO_CASH_NONSTOCK_REQUIRED';
+    if(w.customerAgreedSubstituteOrUpgrade){
+      if(w.coveragePolicy!=='NEW_SALE_TERMS')return 'G10_WARRANTY_SUBSTITUTION_NEW_TERMS_REQUIRED';
+      if(draft.collectedNowMinor!==quote.additionalCollectionMinor)return 'G10_WARRANTY_SUBSTITUTION_FULL_DIFFERENCE_REQUIRED';
+    }else if(draft.collectedNowMinor!=='0'||draft.collectionMethod||quote.returnedCreditMinor!==quote.replacementTotalMinor||quote.additionalCollectionMinor!=='0')return 'G10_WARRANTY_EQUAL_VALUE_NO_CASH_NONSTOCK_REQUIRED';
+  }
   if(!validMinor(draft.collectedNowMinor)||!validMinor(quote.returnedCreditMinor)||
      !validMinor(quote.replacementTotalMinor)||!validMinor(quote.additionalCollectionMinor)||
      !validMinor(quote.manualRefundDueMinor)||!validMinor(quote.expectedReturnCreditBeforeMinor)||
