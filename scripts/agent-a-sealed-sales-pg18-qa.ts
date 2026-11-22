@@ -117,18 +117,26 @@ try{
    const scan=await get(current.path+'/serial-scan?'+new URLSearchParams({lineId:current.line,lane:'dispatch',expectedRevision:'2',serialNumber:carton}));
    assert.equal(scan.statusCode,200,scan.body);assert.deepEqual(scan.json().units[0].memberIds.slice().sort(),ids.slice().sort());
    const before=await exact();
+   const packRead=async(loc:string)=>{const r=await get('/products/'+product+'/physical-packs?locationId='+loc);assert.equal(r.statusCode,200,r.body);return r.json().serialPack;};
+   assert.deepEqual((await packRead(location)).availableUnitIds.slice().sort(),before.map(u=>u.id).sort());
    const partial=await post(current.path+'/dispatch',{expectedRevision:2,lines:[{lineId:current.line,dispatchBase:2,dispatchSerialIds:ids.slice(0,2)}]});
    assert.equal(partial.statusCode,409,partial.body);assert.deepEqual(await exact(),before);
    const dispatch={expectedRevision:2,lines:[{lineId:current.line,dispatchBase:4,dispatchSerialIds:ids}]};
    const idem=key();const sent=await post(current.path+'/dispatch',dispatch,idem);assert.equal(sent.statusCode,200,sent.body);
    assert.equal((await post(current.path+'/dispatch',dispatch,idem)).json().replayed,true);
    assert.deepEqual(await balances(),{global:13,src:9,dst:0,transit:4});
+   const inTransit=await packRead(location);
+   assert.deepEqual(inTransit.availableUnitIds.slice().sort(),before.filter(u=>!ids.includes(u.id)).map(u=>u.id).sort());
+   assert.equal(inTransit.snapshot.pieces.filter((p:any)=>ids.includes(p.unitId)&&p.state==='AVAILABLE').length,4);
+   assert.deepEqual((await packRead(destination)).availableUnitIds,[]);
    assert.deepEqual((await options('locationId='+location+'&sellingUnitId='+cartonUnit)).json().units,[]);
    assert.equal((await post('/products/'+product+'/physical-packs/operations',{kind:'OPEN_CARTON',containerId:carton,locationId:location,reason:'Reject opening during original transit'})).statusCode,409);
    const split=await post(current.path+'/receipts',{expectedRevision:3,inspectionEvidence:'Intact carton physical inspection',lines:[{lineId:current.line,acceptedBase:2,acceptedSerialIds:ids.slice(0,2),returnedBase:2,returnedSerialIds:ids.slice(2),quarantinedBase:0,lostBase:0}]});
    assert.equal(split.statusCode,409,split.body);assert.deepEqual(await balances(),{global:13,src:9,dst:0,transit:4});
    const receive=await post(current.path+'/receipts',{expectedRevision:3,inspectionEvidence:'Intact carton physically received',lines:[{lineId:current.line,acceptedBase:4,acceptedSerialIds:ids,returnedBase:0,quarantinedBase:0,lostBase:0}]});
    assert.equal(receive.statusCode,200,receive.body);assert.deepEqual(await balances(),{global:13,src:9,dst:4,transit:0});
+   assert.deepEqual((await packRead(destination)).availableUnitIds.slice().sort(),ids.slice().sort());
+   assert.ok(!(await packRead(location)).availableUnitIds.some((id:string)=>ids.includes(id)));
    const moved=(await exact()).filter(u=>ids.includes(u.id));assert.ok(moved.every(u=>u.origin_location_id===location&&u.location_id===destination&&u.custody_location_id===destination));
    assert.equal((await options('locationId='+destination+'&sellingUnitId='+cartonUnit)).json().units[0].id,carton);
    if(process.env.A00_SEALED_TRANSFER_ONLY_QA==='YES'){
@@ -143,8 +151,10 @@ try{
    const back=await start(destination,location);
    const sentBack=await post(back.path+'/dispatch',{expectedRevision:2,lines:[{lineId:back.line,dispatchBase:4,dispatchSerialIds:ids}]});assert.equal(sentBack.statusCode,200,sentBack.body);
    const reversed=await post(back.path+'/receipts',{expectedRevision:3,inspectionEvidence:'Whole carton return to dispatch source',lines:[{lineId:back.line,acceptedBase:0,returnedBase:4,returnedSerialIds:ids,quarantinedBase:0,lostBase:0}]});assert.equal(reversed.statusCode,200,reversed.body);
+   assert.deepEqual((await packRead(destination)).availableUnitIds,[]);
    const returned=await post(back.path+'/return-receipts',{expectedRevision:4,inspectionEvidence:'Intact reverse return physically received',lines:[{lineId:back.line,receivedBackBase:4,receivedBackSerialIds:ids}]});assert.equal(returned.statusCode,200,returned.body);
    assert.deepEqual(await balances(),{global:13,src:9,dst:4,transit:0});
+   assert.deepEqual((await packRead(destination)).availableUnitIds.slice().sort(),ids.slice().sort());
    const final=await start(destination,location);
    assert.equal((await post(final.path+'/dispatch',{expectedRevision:2,lines:[{lineId:final.line,dispatchBase:4,dispatchSerialIds:ids}]})).statusCode,200);
    const receivedBack=await post(final.path+'/receipts',{expectedRevision:3,inspectionEvidence:'Intact carton back at original shelf',lines:[{lineId:final.line,acceptedBase:4,acceptedSerialIds:ids,returnedBase:0,quarantinedBase:0,lostBase:0}]});assert.equal(receivedBack.statusCode,200,receivedBack.body);
@@ -337,6 +347,9 @@ try{
     assert.equal(historical.statusCode,200,historical.body);
     const hist=historical.json().serialPack.snapshot;
     const lostIds=[...ids,...boxMembers].sort();
+    const packHistory=historical.json().serialPack;
+    assert.deepEqual(packHistory.history.filter((h:any)=>h.kind==='TRANSFER_LOSS').flatMap((h:any)=>h.affectedUnitIds).sort(),lostIds);
+    assert.deepEqual(packHistory.availableUnitIds.slice().sort(),(await exact()).filter(u=>!lostIds.includes(u.id)).map(u=>u.id).sort());
     assert.deepEqual(hist.pieces.filter((p:any)=>p.state==='TRANSFER_LOST').map((p:any)=>p.unitId).sort(),lostIds);
     const beforeSibling=await balances(),lostBefore=(await exact()).filter(u=>lostIds.includes(u.id));
     const opened=await post(op,{kind:'OPEN_BOX',containerId:boxes[1],locationId:location,reason:'Open unaffected box beside original lost packs'});
