@@ -142,10 +142,11 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
   const [newBranch,setNewBranch]=useState({code:'',name:''});
   const [branchName,setBranchName]=useState('');
   const [locationName,setLocationName]=useState('');
+  const [locationStateReason,setLocationStateReason]=useState('');
   const selectedBranchRecord=branches.find(b=>b.id===selectedBranch);
   const selectedLocationRecord=locations.find(l=>l.id===selectedLocation);
   useEffect(()=>{setBranchName(selectedBranchRecord?.name??'');},[shopId,selectedBranch,selectedBranchRecord?.name,selectedBranchRecord?.revision]);
-  useEffect(()=>{setLocationName(selectedLocationRecord?.name??'');},[shopId,selectedLocation,selectedLocationRecord?.name,selectedLocationRecord?.revision]);
+  useEffect(()=>{setLocationName(selectedLocationRecord?.name??'');setLocationStateReason('');},[shopId,selectedLocation,selectedLocationRecord?.name,selectedLocationRecord?.revision]);
   const [newLocation,setNewLocation]=useState({code:'',name:'',kind:'SALEABLE' as Location['kind'],branchId:''});
   const [grantUser,setGrantUser]=useState('');
   const [grants,setGrants]=useState<Grant[]>([]);
@@ -173,8 +174,8 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
     setBranches(b.branches);setLocations(l.locations);setTransfers(t.transfers);
     setSelectedBranch(old=>b.branches.some(x=>x.id===old)?old:b.branches[0]?.id??'');
     setSelectedLocation(old=>l.locations.some(x=>x.id===old)?old:l.locations[0]?.id??'');
-    setSourceLocation(old=>l.locations.some(x=>x.id===old)?old:l.locations.find(x=>x.kind!=='QUARANTINE')?.id??'');
-    setDestinationLocation(old=>l.locations.some(x=>x.id===old)?old:l.locations.find(x=>x.kind!=='QUARANTINE')?.id??'');
+    setSourceLocation(old=>l.locations.some(x=>x.id===old&&x.active&&x.kind!=='QUARANTINE')?old:l.locations.find(x=>x.active&&x.kind!=='QUARANTINE')?.id??'');
+    setDestinationLocation(old=>l.locations.some(x=>x.id===old&&x.active&&x.kind!=='QUARANTINE')?old:l.locations.find(x=>x.active&&x.kind!=='QUARANTINE')?.id??'');
     setSelectedTransfer(old=>t.transfers.some(x=>x.id===old)?old:t.transfers[0]?.id??'');
   },[shopId]);
   useEffect(()=>{let live=true;void refresh().catch(e=>{if(live)setError((e as Error).message);});
@@ -191,10 +192,10 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
       }}).catch(e=>{if(live)setError((e as Error).message);});
     return()=>{live=false;};},[shopId,selectedTransfer,transfers]);
   useEffect(()=>{let live=true;setStock([]);
-    if(selectedLocation)void requestJson<{stock:Stock[]}>(shopId,
+    if(selectedLocation&&selectedLocationRecord?.active)void requestJson<{stock:Stock[]}>(shopId,
       '/inventory-locations/'+selectedLocation+'/stock')
       .then(x=>{if(live)setStock(x.stock);}).catch(e=>{if(live)setError((e as Error).message);});
-    return()=>{live=false;};},[shopId,selectedLocation,transfers]);
+    return()=>{live=false;};},[shopId,selectedLocation,selectedLocationRecord?.active,transfers]);
   useEffect(()=>{let live=true;setReport(null);
     if(selectedBranch)void requestJson<BranchReport>(shopId,
       '/reports/branch-summary?branchId='+selectedBranch+(owner&&financeRange?
@@ -293,14 +294,14 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
         <h2>স্টক লোকেশন</h2>
         <label>লোকেশন<select value={selectedLocation} onChange={e=>setSelectedLocation(e.target.value)}>
           <option value="">লোকেশন নেই</option>{locations.map(l=><option key={l.id} value={l.id}>
-            {l.name} · {l.kind}</option>)}
+            {l.name} · {l.kind} · {l.active?'সক্রিয়':'বন্ধ'}</option>)}
         </select></label>
         <div className="g16-scroll"><table><thead><tr><th>পণ্য</th><th>মজুত</th><th>রিজার্ভ</th><th>বিক্রয়যোগ্য</th></tr></thead>
           <tbody>{stock.map(s=><tr key={s.productId}><td>{s.productName}</td>
             <td>{s.physicalBase}</td><td>{s.reservedBase}</td><td>{s.availableBase}</td></tr>)}
           {!stock.length&&<tr><td colSpan={4}>এই লোকেশনে যাচাইকৃত স্টক নেই</td></tr>}</tbody></table></div>
-        {owner&&locations.find(l=>l.id===selectedLocation&&l.kind==='QUARANTINE')&&<G16NonstockSerials key={shopId+':nonstock:'+selectedLocation} shopId={shopId} locationId={selectedLocation}/>}
-        {owner&&locations.find(l=>l.id===selectedLocation&&l.kind==='QUARANTINE')&&<G16SerialInspection
+        {owner&&locations.find(l=>l.id===selectedLocation&&l.active&&l.kind==='QUARANTINE')&&<G16NonstockSerials key={shopId+':nonstock:'+selectedLocation} shopId={shopId} locationId={selectedLocation}/>}
+        {owner&&locations.find(l=>l.id===selectedLocation&&l.active&&l.kind==='QUARANTINE')&&<G16SerialInspection
           key={shopId+':'+selectedLocation} shopId={shopId} source={locations.find(l=>l.id===selectedLocation)!}
           locations={locations} onReleased={refresh}/>}
         {owner&&selectedLocationRecord&&<form onSubmit={e=>{e.preventDefault();void action(()=>requestJson(
@@ -310,6 +311,14 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
           <label>নাম<input required minLength={2} maxLength={120} value={locationName} onChange={e=>setLocationName(e.target.value)}/></label>
           <button className="secondary" disabled={pending||locationName.trim().length<2||locationName.trim()===selectedLocationRecord.name}>নাম সংরক্ষণ</button>
           <p className="g16-muted">মূল লোকেশন, কোড, শাখা ও স্টক অপরিবর্তিত থাকবে।</p>
+        </form>}
+        {owner&&selectedLocationRecord&&<form onSubmit={e=>{e.preventDefault();void action(()=>requestJson(
+          shopId,'/inventory-locations/'+selectedLocationRecord.id+'/state','PATCH',
+          {active:!selectedLocationRecord.active,expectedRevision:Number(selectedLocationRecord.revision),reason:locationStateReason.trim()}));}}>
+          <h3>লোকেশনের সক্রিয়তা</h3>
+          <label>কারণ<input required minLength={12} maxLength={300} value={locationStateReason} onChange={e=>setLocationStateReason(e.target.value)}/></label>
+          <button className="secondary" disabled={pending||locationStateReason.trim().length<12}>{selectedLocationRecord.active?'লোকেশন বন্ধ করুন':'পুনরায় সক্রিয় করুন'}</button>
+          <p className="g16-muted">স্টক, স্থানান্তর বা পূর্বের custody evidence থাকলে বন্ধ করা যাবে না।</p>
         </form>}
         {owner&&<form onSubmit={e=>{e.preventDefault();void action(()=>requestJson(
           shopId,'/inventory-locations','POST',{
