@@ -166,7 +166,7 @@ async function applySerialTransferTx(tx:G16Tx,principal:G16Principal,eventId:str
       [principal.actor.shopId,eventId,principal.actor.id,principal.sessionHash,principal.actor.role]);
   }catch(error){
     const e=error as {code?:string;message?:string};
-    if(e.code==='23514'&&e.message?.startsWith('SERIAL_'))g16Fail(e.message);
+    if(e.code==='23514'&&(e.message?.startsWith('SERIAL_')||e.message?.startsWith('G16_PACK_SHORTAGE_')))g16Fail(e.message);
     if(e.code==='42501')g16Fail('G16_SERIAL_TRANSFER_DENIED',403);
     throw error;
   }
@@ -303,7 +303,7 @@ export async function g16DispatchTransferTx(tx:G16Tx,principal:G16Principal,key:
 }
 export async function g16ReceiveTransferTx(tx:G16Tx,principal:G16Principal,key:string,
   id:string,body:{expectedRevision:number;lines:G16ReceiptLine[];
-    quarantineLocationId?:string;inspectionEvidence:string}){
+    quarantineLocationId?:string;damagedShortageRootIds?:string[];inspectionEvidence:string}){
   await g16PrincipalTx(tx,principal);
   await g16AuthorityTx(tx,principal.actor.shopId,'ACTIVE');
   return g16Once(tx,principal,'G16_TRANSFER_RECEIVE',key,{id,...body},async()=>{
@@ -334,8 +334,9 @@ export async function g16ReceiveTransferTx(tx:G16Tx,principal:G16Principal,key:s
       if(lineInput.quarantinedBase>0)locKeys.push({productId,locationId:quarantine!.id,allowOpening:true});
     }
     await locationLocks(tx,principal.actor.shopId,locKeys);
+    if(body.damagedShortageRootIds&&!(await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_pack_shortage_partition(uuid,uuid,uuid)') IS NOT NULL AS ready")).rows[0]?.ready)g16Fail('G16_PACK_SHORTAGE_SCHEMA_PENDING');
     const ev=await event(tx,principal,id,'RECEIVE',key,{lines:body.lines,
-      inspectionEvidence:body.inspectionEvidence,quarantineLocationId:quarantine?.id??null});
+      inspectionEvidence:body.inspectionEvidence,quarantineLocationId:quarantine?.id??null,...(body.damagedShortageRootIds?{damagedShortageRootIds:body.damagedShortageRootIds}:{})});
     await applySerialTransferTx(tx,principal,ev);
     await applyPharmacyTransferTx(tx,principal,ev);
     for(const item of body.lines){
@@ -511,15 +512,15 @@ export async function g16ReconcileShortageTx(tx:G16Tx,principal:G16Principal,key
       revision,undeliveredApprovedBase:pendingApproved};
   });
 }
-type TransferOption={id:string;serialNumber:string;packKind?:'BOX'|'CARTON';memberIds?:string[];quarantineAllowed?:boolean;lossAllowed?:boolean};
+type TransferOption={id:string;serialNumber:string;packKind?:'BOX'|'CARTON';memberIds?:string[];quarantineAllowed?:boolean;lossAllowed?:boolean;shortageAllowed?:boolean;members?:{unitId:string;serialNumber:string}[]};
 /** A selectable group uses the original exact serial IDs, never an extra stock quantity.
  * Only full top-level sealed groups in the requested physical lane are offered. */
 async function sealedTransferOptionsTx(tx:G16Tx,shopId:string,productId:string,sourceId:string,lineId:string,lane?:'dispatch'|'forward'|'reverse',exact?:string){
-  const available=await tx.query<{ready:boolean;quarantineAllowed:boolean;lossAllowed:boolean}>("SELECT to_regprocedure('public.g16_exact_sealed_transfer_roots(uuid,uuid,uuid[],text)') IS NOT NULL AS ready,to_regprocedure('public.g16_open_quarantined_sealed_pack(uuid,uuid,uuid,uuid,uuid,text,bigint,uuid,text,text)') IS NOT NULL AS \"quarantineAllowed\",to_regprocedure('public.g16_whole_pack_loss_source(uuid,uuid,uuid,uuid,uuid)') IS NOT NULL AS \"lossAllowed\"");
+  const available=await tx.query<{ready:boolean;quarantineAllowed:boolean;lossAllowed:boolean;shortageAllowed:boolean}>("SELECT to_regprocedure('public.g16_exact_sealed_transfer_roots(uuid,uuid,uuid[],text)') IS NOT NULL AS ready,to_regprocedure('public.g16_open_quarantined_sealed_pack(uuid,uuid,uuid,uuid,uuid,text,bigint,uuid,text,text)') IS NOT NULL AS \"quarantineAllowed\",to_regprocedure('public.g16_whole_pack_loss_source(uuid,uuid,uuid,uuid,uuid)') IS NOT NULL AS \"lossAllowed\",to_regprocedure('public.g16_pack_shortage_partition(uuid,uuid,uuid)') IS NOT NULL AS \"shortageAllowed\"");
   if(!available.rows[0]?.ready)return [];
   const rows=await tx.query<TransferOption&{lane:'dispatch'|'forward'|'reverse'}>(`
     WITH members AS (
-      SELECT c.id,c.kind,c.capacity,c.location_id,u.id AS unit_id,
+      SELECT c.id,c.kind,c.capacity,c.location_id,u.id AS unit_id,u.serial_number,
         CASE WHEN u.state<>'AVAILABLE' THEN NULL
              WHEN u.custody_phase IN ('ORIGIN','AT_LOCATION') AND coalesce(u.custody_location_id,m.location_id)=$3 AND c.location_id=$3 THEN 'dispatch'
              WHEN u.custody_transfer_line_id=$4 AND u.custody_phase='FORWARD_TRANSIT' THEN 'forward'
@@ -533,11 +534,11 @@ async function sealedTransferOptionsTx(tx:G16Tx,shopId:string,productId:string,s
       WHERE c.shop_id=$1 AND c.product_id=$2 AND c.state='SEALED' AND c.parent_carton_id IS NULL
         AND ($5::text IS NULL OR upper(c.id::text)=upper($5))
     )
-    SELECT id,id::text AS "serialNumber",kind AS "packKind",array_agg(unit_id ORDER BY unit_id) AS "memberIds",min(lane) lane
+    SELECT id,id::text AS "serialNumber",kind AS "packKind",array_agg(unit_id ORDER BY unit_id) AS "memberIds",jsonb_agg(jsonb_build_object('unitId',unit_id,'serialNumber',serial_number) ORDER BY unit_id) AS members,min(lane) lane
     FROM members GROUP BY id,kind HAVING count(*) BETWEEN 1 AND 500 AND count(lane)=count(*) AND min(lane)=max(lane)
       AND ($6::text IS NULL OR min(lane)=$6)
     ORDER BY id LIMIT 500`,[shopId,productId,sourceId,lineId,exact??null,lane??null]);
-  return rows.rows.map(row=>({...row,quarantineAllowed:available.rows[0]?.quarantineAllowed===true,lossAllowed:available.rows[0]?.lossAllowed===true}));
+  return rows.rows.map(row=>({...row,quarantineAllowed:available.rows[0]?.quarantineAllowed===true,lossAllowed:available.rows[0]?.lossAllowed===true,shortageAllowed:available.rows[0]?.shortageAllowed===true&&row.lane==='forward',members:available.rows[0]?.shortageAllowed===true&&row.lane==='forward'?row.members:undefined}));
 }
 type BatchTransferOption={id:string;batchNumber:string;expiresOn:string;pieces:string;recalled:boolean;canAccept:boolean};
 export async function g16TransferDetailTx(tx:G16Tx,principal:G16Principal,id:string){

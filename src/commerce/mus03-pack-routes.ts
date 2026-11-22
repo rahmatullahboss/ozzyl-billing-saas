@@ -191,7 +191,8 @@ export async function registerPhysicalPackRoutes(app:FastifyInstance){
           const history=query.locationId?await tx.query(`SELECT id,kind,recorded_at AS "recordedAt",affected_container_ids AS "affectedContainerIds",affected_unit_ids AS "affectedUnitIds"
             FROM electronics_serial_pack_events WHERE shop_id=$1 AND product_id=$2
               AND (after_state->>'locationId'=$3 OR before_state->>'locationId'=$3
-                OR (kind='TRANSFER_LOSS' AND before_state->>'lastKnownLocationId'=$3))
+                OR (kind='TRANSFER_LOSS' AND before_state->>'lastKnownLocationId'=$3)
+                OR (kind='TRANSFER_SHORTAGE_OPEN' AND $3 IN (before_state->>'sourceLocationId',before_state->>'quarantineLocationId')))
             ORDER BY recorded_at DESC,id DESC LIMIT 50`,[x.shopId,x.productId,query.locationId]):null;
           serialPack={locations:locations.rows,snapshot,history:history?.rows??[],availableUnitIds:available?.rows.map(u=>u.id)??[]};
         }
