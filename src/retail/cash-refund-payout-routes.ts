@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 import type {FastifyInstance,FastifyRequest} from 'fastify';
 import {z} from 'zod';
-import {actorFromRequest,shopActor,activeSubscription,type ShopActor} from '../auth.js';
+import {actorFromRequest,shopActor,activeSubscription,sessionTokenHash,cookieName,type ShopActor} from '../auth.js';
 import {scopedTx,scopedCashRefundTx} from '../db.js';
 import {HttpError} from '../http-error.js';
 
@@ -71,7 +71,14 @@ export function registerCashRefundPayoutRoutes(app:FastifyInstance):void{
           // Recheck owner and mutable subscription within the same financial transaction.
           // SECURITY DEFINER lock helper is granted only to the executor role;
           // avoids giving the payout login direct control of shop membership.
-          await tx.query('SELECT assert_cash_refund_owner($1,$2)',[shopId,actor.id]);
+          const ready=(await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_assert_cash_refund_principal(uuid,uuid,text,uuid,uuid)') IS NOT NULL AS ready")).rows[0]?.ready===true;
+          if(ready){
+            const token=request.cookies[cookieName];
+            if(!token)fail(401,'NOT_AUTHENTICATED','লগইন করুন');
+            const sessionHash=sessionTokenHash(token!);
+            await tx.query('SELECT public.g16_assert_cash_refund_principal($1,$2,$3,NULL,NULL)',[shopId,actor.id,sessionHash]);
+            await tx.query("SELECT set_config('app.g16_cash_refund_session_hash',$1,true)",[sessionHash]);
+          }else await tx.query('SELECT assert_cash_refund_owner($1,$2)',[shopId,actor.id]);
           const action='CASH_REFUND_PHYSICAL_DISBURSE';
           await tx.query(
             'INSERT INTO idempotency_keys(shop_id,action,idem_key,request_hash) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING',
