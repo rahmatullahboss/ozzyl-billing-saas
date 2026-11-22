@@ -4,7 +4,7 @@ import {
   normalizeSerialNumber,verifySerialBatch,captureSerialsInReceipt,allocateSaleSerials,
   handoverAllocatedSerials,releaseAllocatedSerials,quarantineReturnedSerials,
   releaseInspectedReturnSerial,bindExchangeSerialUnits,SerialIntegrityError,
-  serialPhysicalPieceCount
+  serialPhysicalPieceCount,requireNoTrackedProductsWhenSerialOff
 } from '../src/electronics-serial-domain.js';
 
 const SHOP='11111111-1111-4111-8111-111111111111';
@@ -47,6 +47,19 @@ const policy={
  brand_warranty_months:24,shop_warranty_months:12,
  brand_terms:'Brand covers manufacturing',shop_terms:'Showroom service terms'
 };
+test('disabled runtime preserves ordinary products and requires exact tracked custody',async()=>{
+  const absent=queryMock(()=>row({ready:false}));
+  await requireNoTrackedProductsWhenSerialOff(absent.tx as never,SHOP,[PRODUCT]);
+  assert.equal(absent.calls.length,1);
+  const ordinary=queryMock(sql=>sql.includes('to_regclass')?row({ready:true}):row());
+  await requireNoTrackedProductsWhenSerialOff(ordinary.tx as never,SHOP,[PRODUCT,PRODUCT]);
+  assert.deepEqual(ordinary.calls[1].values,[SHOP,[PRODUCT]]);
+  const tracked=queryMock(sql=>sql.includes('to_regclass')?row({ready:true}):row({exists:1}));
+  await assert.rejects(requireNoTrackedProductsWhenSerialOff(tracked.tx as never,SHOP,[PRODUCT]),{code:'SERIAL_FEATURE_DISABLED'});
+  const empty=queryMock(()=>{throw Error('No product means no custody query');});
+  await requireNoTrackedProductsWhenSerialOff(empty.tx as never,SHOP,[]);
+});
+
 test('GRN uses original purchase receipt line and recorded serial events, not stock ledger',async()=>{
  let n=0;
  const m=queryMock((sql,values)=>{
