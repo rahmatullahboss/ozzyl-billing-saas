@@ -36,7 +36,9 @@ const financeEventLabels:Record<string,string>={
   EXCHANGE_CREDIT_APPLIED:'এক্সচেঞ্জ ক্রেডিট প্রয়োগ',CASH_REFUND_RECORDED:'নগদ রিফান্ড রেকর্ড',
   MANUAL_NONCASH_REFUND_RECORDED:'ম্যানুয়াল ব্যাংক/মোবাইল রিফান্ড',EXCHANGE_CREDIT_RELEASED:'এক্সচেঞ্জ ক্রেডিট ফেরত',
   DRAWER_COLLECTION:'প্রকৃত ড্রয়ার আদায়',DRAWER_REFUND_DISBURSED:'প্রকৃত ড্রয়ার রিফান্ড',
-  SUPPLIER_CASH_PAID:'সাপ্লায়ারকে প্রকৃত নগদ প্রদান',SUPPLIER_CASH_RECEIVED:'সাপ্লায়ারের প্রকৃত নগদ ফেরত'};
+  SUPPLIER_CASH_PAID:'সাপ্লায়ারকে প্রকৃত নগদ প্রদান',SUPPLIER_CASH_RECEIVED:'সাপ্লায়ারের প্রকৃত নগদ ফেরত',
+  SUPPLIER_BANK_PAID_RECORDED:'সাপ্লায়ার ব্যাংক প্রদান (রেকর্ড)',SUPPLIER_MOBILE_PAID_RECORDED:'সাপ্লায়ার মোবাইল প্রদান (রেকর্ড)',
+  SUPPLIER_BANK_REFUND_RECORDED:'সাপ্লায়ার ব্যাংক ফেরত (রেকর্ড)',SUPPLIER_MOBILE_REFUND_RECORDED:'সাপ্লায়ার মোবাইল ফেরত (রেকর্ড)'};
 type BranchMarginTotals={state:'TOO_LARGE'|'COMPLETE_SCAN';totalInvoices:string;scanLimit:number;
   verifiedInvoices:number|null;unknownInvoices:number|null;verifiedOnlyTotals:BranchMargin['verifiedOnlyTotalsOnPage']|null;
   fullPeriodGrossMarginMinor:string|null;asOf:string};

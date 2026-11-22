@@ -32,6 +32,8 @@ export type RefundResult={
   id:string;invoiceId:string;status:'REFUNDED';amountMinor:number;
   method:RefundMethodType;reason:string;reference:string|null;
   recordedAt:string;recordedOnly:true;externalReversalExecuted:false;
+  paymentAllocations?:{paymentId:string;amountMinor:number}[];
+  paymentAllocationStatus?:'COMPLETE'|'UNKNOWN_OR_INCOMPLETE';
   replayed?:boolean;
 };
 export class RefundError extends Error{

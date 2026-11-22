@@ -20,7 +20,9 @@ try{
  assert.equal(proof.db,'g16qa');assert.equal(Math.floor(proof.v/10000),18);assert.equal(proof.ledger,87);assert.ok(proof.pack);
  if(process.env.A00_FINAL_COMBINED_QA==='YES')assert.equal((await db.query("SELECT to_regprocedure('public.g16_confirm_original_supplier_cash(uuid,uuid,text,uuid,uuid,uuid)') IS NOT NULL AS installed")).rows[0].installed,true,'combined installed original writer required');
  else await db.query(await readFile(new URL('../sql/candidates/g16_original_supplier_cash_settlement_UNNUMBERED.sql',import.meta.url),'utf8'));
- // Explicit synthetic initial stock provenance; not a claim of production opening certification.
+ const noncashCandidate=process.env.AGENT_C_SUPPLIER_NONCASH_QA==='YES';
+  if(noncashCandidate)await db.query(await readFile(new URL('../sql/candidates/agent_c_g16_supplier_noncash_branch_UNNUMBERED.sql',import.meta.url),'utf8'));
+  // Explicit synthetic initial stock provenance; not a claim of production opening certification.
  const tx=await db.connect();
  try{
   await tx.query('BEGIN');await tx.query("SELECT set_config('app.shop_id',$1,true)",[shop]);
@@ -63,8 +65,19 @@ try{
  assert.equal((await send(paymentPath,{amountMinor:100,method:'MANUAL_BANK',reference:'Not a cash event',physicalCash})).statusCode,422);
  const wrongShift=await send(paymentPath,{amountMinor:100,method:'CASH',physicalCash:{shiftId:randomUUID(),confirmed:true}});
  assert.equal(wrongShift.statusCode,409,wrongShift.body);
- const manual=ok(await send(paymentPath,{amountMinor:100,method:'MANUAL_BANK',reference:'Manual bank evidence only'}));
- assert.equal(manual.drawerPosted,undefined);assert.equal(manual.recordedOnly,true);
+ const manualBody={amountMinor:100,method:'MANUAL_BANK',reference:'Manual bank evidence only',...(noncashCandidate?{settlementBranchId:settlementBranch}:{})};
+ const manualKey=randomUUID();
+ if(noncashCandidate){
+   assert.equal(available.noncashBranchEnabled,true);assert.ok(available.noncashBranches.some((b:any)=>b.id===settlementBranch));
+   assert.equal((await send(paymentPath,{...manualBody,settlementBranchId:randomUUID()})).statusCode,403);
+   assert.equal((await send(paymentPath,{...manualBody,method:'CASH'})).statusCode,422);
+ }
+ const manual=ok(await send(paymentPath,manualBody,manualKey));
+ assert.equal(manual.drawerPosted,noncashCandidate?false:undefined);assert.equal(manual.recordedOnly,true);
+ if(noncashCandidate){
+   assert.equal(manual.settlementBranchId,settlementBranch);assert.equal(manual.bankPosted,false);
+   assert.equal(ok(await send(paymentPath,manualBody,manualKey)).paymentId,manual.paymentId);
+ }
  const actual={amountMinor:200,method:'CASH',reference:'Cash paid in person',physicalCash};
  const key=randomUUID(),pair=await Promise.all([send(paymentPath,actual,key),send(paymentPath,actual,key)]);
  assert.deepEqual(pair.map(x=>x.statusCode).sort(),[200,201],pair.map(x=>x.body).join('\n'));
@@ -123,5 +136,33 @@ try{
  await c.query('ROLLBACK');
  }finally{c.release();}}finally{await client.end();}
  console.log('PASS direct replay and forged source rejected');
- console.log('AGENT_C_SUPPLIER_CASH_HTTP 4/4 PASS');
+ if(noncashCandidate){
+   const more=ok(await send(path,{...originalReturn,returnBaseUnits:'2'}));
+   assert.equal(more.refundReceivableMinor,'100');
+   const mp='/supplier-refund-receivables/'+more.refundReceivableId+'/receipts';
+   const body={amountMinor:'100',method:'MANUAL_MOBILE',reference:'Recorded mobile supplier refund',receivedAt:new Date().toISOString(),settlementBranchId:branch};
+   const key=randomUUID(),pair=await Promise.all([send(mp,body,key),send(mp,body,key)]);
+   assert.deepEqual(pair.map(x=>x.statusCode).sort(),[200,201],pair.map(x=>x.body).join('\n'));
+   const mobile=ok(pair[0]);assert.equal(mobile.settlementBranchId,branch);assert.equal(mobile.bankPosted,false);assert.equal(mobile.drawerPosted,false);assert.equal(mobile.remainingRefundDueMinor,'0');
+   const history=ok(await send('/purchases/'+po+'/payables')).payables.find((x:any)=>x.payableId===ap).settlementHistory;
+   assert.equal(history.find((x:any)=>x.sourceId===manual.paymentId).branchId,settlementBranch);
+   assert.equal(history.find((x:any)=>x.sourceId===mobile.refundReceiptId).branchId,branch);
+   const report=(b:string)=>send('/reports/branch-summary?branchId='+b+'&from='+today+'&to='+today);
+   const a=ok(await report(branch)).financePeriod,b=ok(await report(settlementBranch)).financePeriod;
+   assert.equal(a.supplierNoncashBranchAvailable,true);
+   assert.deepEqual(b.events.find((x:any)=>x.kind==='SUPPLIER_BANK_PAID_RECORDED').branch,{count:'1',minor:'100'});
+   assert.deepEqual(a.events.find((x:any)=>x.kind==='SUPPLIER_BANK_PAID_RECORDED').branch,{count:'0',minor:'0'});
+   assert.deepEqual(a.events.find((x:any)=>x.kind==='SUPPLIER_MOBILE_REFUND_RECORDED').branch,{count:'1',minor:'100'});
+   assert.deepEqual(b.events.find((x:any)=>x.kind==='SUPPLIER_MOBILE_REFUND_RECORDED').branch,{count:'0',minor:'0'});
+   const c=new pg.Client({connectionString:process.env.DATABASE_URL});await c.connect();
+   try{await c.query('BEGIN');await c.query("SELECT set_config('app.shop_id',$1,true)",[shop]);
+     await assert.rejects(c.query("INSERT INTO purchase_supplier_payments(shop_id,payable_id,recorded_by,amount_minor,method,settlement_branch_id) VALUES($1,$2,$3,1,'MANUAL_BANK',$4)",[shop,ap,owner,branch]));
+     await c.query('ROLLBACK');
+     await c.query('BEGIN');await c.query("SELECT set_config('app.shop_id',$1,true)",[shop]);
+     await assert.rejects(c.query("UPDATE purchase_supplier_payments SET settlement_branch_id=$3 WHERE shop_id=$1 AND id=$2",[shop,manual.paymentId,branch]));
+     await c.query('ROLLBACK');
+   }finally{await c.end();}
+   console.log('PASS noncash supplier original posting, exact branch report and receipt replay, no drawer or provider claim, forged and mutable source denied');
+ }
+ console.log(noncashCandidate?'AGENT_C_SUPPLIER_CASH_AND_NONCASH_HTTP 5/5 PASS':'AGENT_C_SUPPLIER_CASH_HTTP 4/4 PASS');
 }finally{if(app)await app.close();await db.end();}

@@ -97,8 +97,9 @@ export const supplierPaymentInput=z.object({
   amountMinor:z.number().int().safe().positive().max(10_000_000_000),
   method:z.enum(['CASH','MANUAL_MOBILE','MANUAL_BANK']),
   reference:z.string().trim().min(1).max(120).nullable().default(null),
-  physicalCash:physicalCash.optional()
-}).strict().refine(x=>!x.physicalCash||x.method==='CASH','Physical drawer confirmation requires CASH');
+  physicalCash:physicalCash.optional(),
+  settlementBranchId:z.string().uuid().optional()
+}).strict().refine(x=>(!x.physicalCash||x.method==='CASH')&&(!x.settlementBranchId||x.method!=='CASH'),'Physical drawer confirmation requires CASH; explicit settlement branch requires noncash');
 
 /** Physical stock supplier return; paid portion creates an independent supplier refund claim.
  * Values are exact canonical base units (PCS/gram/ml/centimetre) as integers.
@@ -118,8 +119,9 @@ export const supplierRefundReceiptInput=z.object({
   method:z.enum(['CASH','MANUAL_MOBILE','MANUAL_BANK']),
   reference:z.string().trim().min(1).max(120),
   receivedAt:z.string().datetime({offset:true}),
-  physicalCash:physicalCash.optional()
-}).strict().refine(x=>!x.physicalCash||x.method==='CASH','Physical drawer confirmation requires CASH');
+  physicalCash:physicalCash.optional(),
+  settlementBranchId:z.string().uuid().optional()
+}).strict().refine(x=>(!x.physicalCash||x.method==='CASH')&&(!x.settlementBranchId||x.method!=='CASH'),'Physical drawer confirmation requires CASH; explicit settlement branch requires noncash');
 export const supplierCreditNoteInput=z.object({
   supplierNoteReference:z.string().trim().min(1).max(120),
   status:z.enum(['ACKNOWLEDGED','DISPUTED','VOIDED']),
