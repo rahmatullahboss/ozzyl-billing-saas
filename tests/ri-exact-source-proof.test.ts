@@ -106,6 +106,11 @@ test('Ordinary full refund reverses one original immutable SALE cost, without in
   assert.equal(verified.verifiedPhysicalCostMinor,'3000');
   assert.deepEqual(verified.originalSources,sourceProofs);
   assert.equal(verified.inventoryAssetDeltaVerified,false);
+  const exact=classifyOriginalCogsEvidence([{...fullRefund,cost_minor:'3000',unknown_reason:null,
+    source_evidence:sourceProofs,exact_asset_delta:true,refund_sources_equal:true}],sources)[0];
+  assert.equal(exact.inventoryAssetDeltaVerified,true);
+  assert.equal(classifyOriginalCogsEvidence([{...fullRefund,cost_minor:'2999',unknown_reason:null,
+    exact_asset_delta:true,refund_sources_equal:true}],sources)[0].inventoryAssetDeltaVerified,false);
   assert.equal(verified.providerSettlementIncluded,false);
   assert.equal(verified.netProfitMinor,null);
   const [duplicate,mismatched,foreign,unknown]=classifyOriginalCogsEvidence([
@@ -118,6 +123,18 @@ test('Ordinary full refund reverses one original immutable SALE cost, without in
     x.status==='UNKNOWN_PHYSICAL_COST'&&x.verifiedPhysicalCostMinor===null));
   assert.equal(unknown.status,'UNKNOWN_SOURCE_LINK');
   assert.equal(unknown.verifiedPhysicalCostMinor,null);
+});
+test('Verified disposal and supplier return carrying costs require exact immutable asset and source proof',()=>{
+  const supplier=base({kind:'SUPPLIER_RETURN',delta_pieces:'-2',invoice_line_id:null,
+    supplier_source_receipt_line_id:receipt,source_base:'10',source_cost_minor:'2000',
+    source_pack_quantity:'2',source_base_per_pack:'5',exact_asset_delta:true});
+  const disposal=base({kind:'DAMAGE',delta_pieces:'-2',invoice_line_id:null,exact_asset_delta:true});
+  const [a,b,c,d]=classifyOriginalCogsEvidence([supplier,disposal,{...supplier,exact_asset_delta:false},
+    {...disposal,source_evidence:[{...sourceProofs[0],sourceVersion:'99'}]}],sources);
+  assert.equal(a.status,'SUPPLIER_RETURN_CARRYING_COST_VERIFIED');assert.equal(a.originalReceiptCostMinor,'2000');
+  assert.equal(a.verifiedPhysicalCostMinor,'3000');assert.equal(a.inventoryAssetDeltaVerified,true);
+  assert.equal(b.status,'DISPOSAL_CARRYING_COST_VERIFIED');assert.equal(b.inventoryAssetDeltaVerified,true);
+  assert.equal(c.verifiedPhysicalCostMinor,null);assert.equal(d.verifiedPhysicalCostMinor,null);
 });
 test('Missing snapshots, forged receipt IDs, stale versions and sidecar holes always fail closed',()=>{
   const rows=[
@@ -223,4 +240,11 @@ test('MUS original receipt pack conversion is exact and never creates bundle COG
   assert.equal(impossible.status,'UNKNOWN_ORIGINAL_RECEIPT');
   assert.equal(impossible.verifiedPhysicalCostMinor,null);
   assert.equal(impossible.exactSaleLotAttributed,false);
+});
+
+test('Nonstock salvage needs exact immutable physical receipt and cost evidence, not a second refund',()=>{
+ const row=base({kind:'RETURN',delta_pieces:'1',cost_minor:'100',nonstock_salvage_event_id:movement,nonstock_salvage_proven:true,exact_asset_delta:true});
+ const [good,bad,cost,legacy]=classifyOriginalCogsEvidence([row,{...row,nonstock_salvage_proven:false},{...row,exact_asset_delta:false},{...row,order_partial_return_id:opening,nonstock_salvage_proven:false}],sources);
+ assert.equal(good.status,'INSPECTED_RETURN_COST_VERIFIED');assert.equal(good.verifiedPhysicalCostMinor,'100');assert.equal(good.inventoryAssetDeltaVerified,true);
+ for(const r of [bad,cost,legacy]){assert.equal(r.status,'UNKNOWN_PHYSICAL_COST');assert.equal(r.inventoryAssetDeltaVerified,false);}
 });

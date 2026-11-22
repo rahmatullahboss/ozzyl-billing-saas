@@ -801,6 +801,27 @@ try{
    assert.deepEqual(proof.rows.find(x=>x.container_id===carton),{container_id:carton,nonstock:true,n:4,delta:null});
    assert.deepEqual(proof.rows.find(x=>x.container_id===boxes[0]),{container_id:boxes[0],nonstock:false,n:2,delta:2});
    assert.equal((await post('/bills/'+invoice+'/refund',body,randomUUID())).statusCode,409);
+   if(process.env.AGENT_A_IMMEDIATE_CARTON_NONSTOCK_QA==='YES'){
+    const damagedLine=lines.find(l=>l.container_id===carton)!.id,qloc=randomUUID();
+    await scope(admin,tx=>tx.query("INSERT INTO inventory_locations(shop_id,id,branch_id,code,name,kind,created_by) VALUES($1,$2,$3,'CARTON-DAMAGE','Carton quarantine','QUARANTINE',$4)",[shop,qloc,branch,owner]));
+    const endpoint='/inventory-locations/'+qloc+'/nonstock-serials',pack='/inventory-locations/'+qloc+'/nonstock-packs';
+    const members=(await scope(app,tx=>tx.query("SELECT u.id AS \"unitId\",u.serial_number AS \"serialNumber\",e.id AS \"originalReturnEventId\" FROM electronics_serial_units u JOIN electronics_serial_events e ON e.shop_id=u.shop_id AND e.unit_id=u.id AND e.invoice_line_id=u.invoice_line_id AND e.event_type='RETURNED' WHERE u.shop_id=$1 AND u.invoice_line_id=$2 AND u.state='RETURN_NONSTOCK' ORDER BY u.serial_number",[shop,damagedLine]))).rows;
+    assert.equal(members.length,4);
+    for(const m of members){
+     const hold=await post(endpoint,{...m,action:'HOLD',reference:'CARTON-HOLD',inspectionEvidence:'Witnessed member physically held in original damaged carton',confirmed:true});assert.equal(hold.statusCode,200,hold.body);
+    }
+    const lookup=await get(pack+'?rootId='+carton);assert.equal(lookup.statusCode,200,lookup.body);assert.equal(lookup.json().pack.factor,4);
+    const opened=await post(pack+'/open',{rootId:carton,members,confirmed:true,inspectionEvidence:'Physically opened original carton and both nested boxes; verified every member'});assert.equal(opened.statusCode,200,opened.body);
+    const containers=await scope(app,tx=>tx.query("SELECT state,location_id,parent_carton_id FROM electronics_serial_pack_containers WHERE shop_id=$1 AND id=ANY($2::uuid[])",[shop,[carton,...children]]));assert.equal(containers.rows.length,3);assert.ok(containers.rows.every(x=>x.state==='OPEN'&&x.location_id===qloc&&x.parent_carton_id===null));
+    const m=members[0],restore={...m,destinationLocationId:location,reference:'CARTON-RESTORE',inspectionEvidence:'One physically verified functional member moved to original shelf',confirmed:true};
+    const beforeRestore=await facts();assert.equal((await post(endpoint+'/restore',restore)).statusCode,409);assert.deepEqual(await facts(),beforeRestore);
+    const inspected=await post(endpoint,{...m,action:'SALVAGE_INSPECT',reference:'CARTON-INSPECT',inspectionEvidence:'Owner verified individual functional condition after unpacking',confirmed:true});assert.equal(inspected.statusCode,200,inspected.body);
+    const restored=await post(endpoint+'/restore',restore);assert.equal(restored.statusCode,200,restored.body);assert.equal(restored.json().recoveredCogsMinor,'100');
+    const final=await facts();assert.equal(final.physical,after.physical+1);assert.equal(final.available,after.available+1);assert.equal(final.payments,after.payments);
+    const net=await get('/retail/cogs/invoices/'+invoice);assert.equal(net.statusCode,200,net.body);assert.equal(net.json().originalPhysicalExitCostMinor,'600');assert.equal(net.json().physicalReturnCostRecoveredMinor,'300');assert.equal(net.json().netPhysicalCogsMinor,'300');
+    const siblings=await scope(app,tx=>tx.query("SELECT state,count(*)::int n FROM electronics_serial_units WHERE shop_id=$1 AND id=ANY($2::uuid[]) GROUP BY state ORDER BY state",[shop,members.map(x=>x.unitId)]));assert.deepEqual(siblings.rows,[{state:'AVAILABLE',n:1},{state:'RETURN_NONSTOCK',n:3}]);
+    console.log('AGENT_A_IMMEDIATE_CARTON_NONSTOCK_PASS original nested carton opening, one exact member recovered, three held, bounded historical cost');
+   }
  });
  if(process.env.AGENT_A_MIXED_LINE_QA==='YES')await pass('same invoice line mixed packs, exact disjoint stock and nonstock, replay and later operations',async()=>{
    const original=await post('/bills',bill([invoiceLine([boxes[1],boxes[2]],boxUnit)],400));assert.equal(original.statusCode,201,original.body);
@@ -822,10 +843,17 @@ try{
    assert.ok(states.filter(u=>good.includes(u.serial_number)).every(u=>u.state==='AVAILABLE'&&u.invoice_line_id===null));assert.ok(states.filter(u=>badKeys.includes(u.serial_number)).every(u=>u.state==='RETURN_NONSTOCK'&&u.invoice_line_id===line));
    const qloc=randomUUID();await scope(admin,tx=>tx.query("INSERT INTO inventory_locations(shop_id,id,branch_id,code,name,kind,created_by) VALUES($1,$2,$3,'MIXDAMAGE','Mixed pack damage quarantine','QUARANTINE',$4)",[shop,qloc,branch,owner]));
    const nonstock='/inventory-locations/'+qloc+'/nonstock-serials';
+   const recoverImmediate=process.env.AGENT_A_IMMEDIATE_NONSTOCK_RESTORE_QA==='YES';
+   const immediateMembers:Array<{unitId:string;originalReturnEventId:string;serialNumber:string}>=[];
    for(const u of states.filter(u=>badKeys.includes(u.serial_number))){
     const found=await get(nonstock+'?serialNumber='+encodeURIComponent(u.serial_number));assert.equal(found.statusCode,200,found.body);assert.equal(found.json().units[0].id,u.id);
     const hold={unitId:u.id,originalReturnEventId:found.json().units[0].originalReturnEventId,serialNumber:u.serial_number,action:'HOLD',reference:'MIX-RETURN-HOLD',inspectionEvidence:'Actual mixed refund damaged serial independently witnessed in quarantine',confirmed:true};
     const h=await post(nonstock,hold);assert.equal(h.statusCode,200,h.body);
+    if(recoverImmediate){
+      immediateMembers.push({unitId:hold.unitId,originalReturnEventId:hold.originalReturnEventId,serialNumber:hold.serialNumber});
+      const inspect=await post(nonstock,{...hold,action:'SALVAGE_INSPECT',reference:'MIX-RETURN-INSPECT'});assert.equal(inspect.statusCode,200,inspect.body);
+      continue;
+    }
     if(process.env.AGENT_A_NONSTOCK_SALVAGE_QA==='YES')await certifySalvageInspection(nonstock,hold);
     const d=await post(nonstock,{...hold,action:'DISPOSE',reference:'MIX-RETURN-DISPOSE'});assert.equal(d.statusCode,200,d.body);assert.equal(d.json().moneyChanged,false);
    }
@@ -834,6 +862,38 @@ try{
    const opened=await post(op,{kind:'OPEN_BOX',containerId:boxes[1],locationId:location,reason:'Open inspected intact refunded box'});assert.equal(opened.statusCode,201,opened.body);
    assert.equal((await post(op,{kind:'OPEN_BOX',containerId:boxes[2],locationId:location,reason:'Deny reopening mixed damaged box'})).statusCode,409);
    assert.equal((await post(path,body,randomUUID())).statusCode,409);assert.deepEqual(await facts(),after);
+   if(recoverImmediate){
+    const endpoint=nonstock+'/restore',packEndpoint='/inventory-locations/'+qloc+'/nonstock-packs';
+    const original=await scope(app,tx=>tx.query("SELECT s.id sale_id,e.cost_minor::int cost,q.reversal_movement_id,v.cost_minor::int restored FROM g16_immediate_refund_lines q JOIN stock_movements s ON s.shop_id=q.shop_id AND s.id=q.sale_movement_id JOIN cogs_stock_events e ON e.shop_id=s.shop_id AND e.stock_movement_id=s.id JOIN cogs_stock_events v ON v.shop_id=q.shop_id AND v.stock_movement_id=q.reversal_movement_id WHERE q.shop_id=$1 AND q.refund_id=$2",[shop,refund.id]));
+    assert.equal(original.rows[0].cost,400);assert.equal(original.rows[0].restored,200);
+    const makeRecovery=(m:typeof immediateMembers[number])=>({...m,destinationLocationId:location,confirmed:true,reference:'MIX-RETURN-RESTORE',inspectionEvidence:'Confirmed usable inspected actual item at original saleable shelf'});
+    const first=makeRecovery(immediateMembers[0]);
+    const notOpened=await post(endpoint,first);assert.equal(notOpened.statusCode,409,notOpened.body);assert.deepEqual(await facts(),after);
+    const eligible=await get(packEndpoint+'?rootId='+boxes[2]);assert.equal(eligible.statusCode,200,eligible.body);assert.equal(eligible.json().pack.members.length,2);
+    const payload={rootId:boxes[2],members:immediateMembers,confirmed:true,inspectionEvidence:'Physically opened damaged original box and verified all serial members'};
+    const unpack=await post(packEndpoint+'/open',payload);assert.equal(unpack.statusCode,200,unpack.body);
+    const read=await get(nonstock+'?serialNumber='+encodeURIComponent(first.serialNumber));assert.equal(read.json().units[0].salvageDestinationId,location);
+    const counts=async()=>scope(app,async tx=>(await tx.query("SELECT (SELECT count(*)::int FROM refund_records WHERE shop_id=$1) refunds,(SELECT count(*)::int FROM invoice_payments WHERE shop_id=$1) payments,(SELECT count(*)::int FROM invoice_order_partial_returns WHERE shop_id=$1) partials,(SELECT count(*)::int FROM stock_movements WHERE shop_id=$1) stocks,(SELECT count(*)::int FROM cogs_stock_events WHERE shop_id=$1) costs",[shop])).rows[0]);
+    const prior=await counts();
+    for(const wrong of [{...first,serialNumber:'WRONG'},{...first,destinationLocationId:qloc},{...first,originalReturnEventId:randomUUID()}]){
+      const denied=await post(endpoint,wrong);assert.ok(denied.statusCode>=400&&denied.statusCode<500,denied.body);assert.deepEqual(await counts(),prior);assert.deepEqual(await facts(),after);
+    }
+    const k=key(),actual=await Promise.all([post(endpoint,first,k),post(endpoint,first,k)]);
+    for(const r of actual)assert.equal(r.statusCode,200,r.body);assert.equal(actual[0].json().eventId,actual[1].json().eventId);assert.deepEqual(actual.map(r=>r.json().replayed).sort(),[false,true]);assert.equal(actual[0].json().recoveredCogsMinor,'100');
+    const second=await post(endpoint,makeRecovery(immediateMembers[1]));assert.equal(second.statusCode,200,second.body);assert.equal(second.json().recoveredCogsMinor,'100');
+    assert.deepEqual(await counts(),{...prior,stocks:prior.stocks+2,costs:prior.costs+2});
+    const final=await facts();assert.equal(final.physical,after.physical+2);assert.equal(final.location,after.location+2);assert.equal(final.available,after.available+2);
+    assert.equal((await post(endpoint,first)).statusCode,409);assert.deepEqual(await facts(),final);
+    const receipt=await scope(app,tx=>tx.query("SELECT sum(m.delta_pieces)::int physical,sum(c.cost_minor)::int value,count(*)::int count FROM stock_movements m JOIN cogs_stock_events c ON c.shop_id=m.shop_id AND c.stock_movement_id=m.id WHERE m.shop_id=$1 AND m.invoice_line_id=$2 AND m.kind IN('RETURN','REFUND')",[shop,line]));
+    assert.deepEqual(receipt.rows,[{physical:4,value:400,count:3}]);
+    const invoiceCost=await get('/retail/cogs/invoices/'+invoice);assert.equal(invoiceCost.statusCode,200,invoiceCost.body);
+    assert.equal(invoiceCost.json().originalPhysicalExitCostMinor,'400');assert.equal(invoiceCost.json().physicalReturnCostRecoveredMinor,'400');assert.equal(invoiceCost.json().netPhysicalCogsMinor,'0');
+    const physicalProof=await get('/retail/cogs/physical-evidence?productId='+product+'&limit=50');assert.equal(physicalProof.statusCode,200,physicalProof.body);
+    const proofEvents=physicalProof.json().events.filter((e:any)=>e.invoiceLineId===line&&e.movementKind==='RETURN');assert.equal(proofEvents.length,2);
+    for(const proof of proofEvents){assert.equal(proof.status,'INSPECTED_RETURN_COST_VERIFIED');assert.equal(proof.inventoryAssetDeltaVerified,true);assert.equal(proof.verifiedPhysicalCostMinor,'100');}
+    const resold=await post('/bills',bill([loose(first.serialNumber)],100));assert.equal(resold.statusCode,201,resold.body);
+    console.log('AGENT_A_IMMEDIATE_NONSTOCK_RESTORE_PASS historical mixed refund +2 PCS, exact bounded total cost, duplicate denial, resale; no extra cash or credit');
+   }
  });
  if(process.env.AGENT_A_TRACKED_MIXED_PACK_QA==='YES')await pass('tracked same-line mixed whole packs and remaining reservation cancellation',async()=>{
   const paidMixed=process.env.AGENT_A_TRACKED_MIXED_PAID_QA==='YES';
@@ -906,7 +966,25 @@ try{
    for(const bad of [{...recovery,serialNumber:'WRONG'},{...recovery,originalReturnEventId:randomUUID()},{...recovery,destinationLocationId:qloc},{...recovery,unitId:other.id,serialNumber:other.serial_number,originalReturnEventId:other.event_id}]){
     const denied=await post(ep,bad);assert.ok(denied.statusCode>=400&&denied.statusCode<500,denied.body);assert.deepEqual(await counts(),original);assert.deepEqual(await facts(),after);
    }
-   const idem=key(),pair=await Promise.all([post(ep,recovery,idem),post(ep,recovery,idem)]);
+   if(process.env.AGENT_A_TRACKED_NONSTOCK_UNKNOWN_COST_QA==='YES'){
+     // Genuine legacy immediate refund without newer COGS successor, not direct valuation DML.
+     const sold=await post('/bills',bill([invoiceLine([boxes[3]],boxUnit)],200));assert.equal(sold.statusCode,201,sold.body);
+     const saleInvoice=sold.json().id;
+     const saleLine=(await scope(app,tx=>tx.query("SELECT id FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2",[shop,saleInvoice]))).rows[0].id;
+     const legacyRefund=await post('/bills/'+saleInvoice+'/refund',{confirmed:true,reason:'Original legacy immediate refund without certified carrying-cost successor',method:'MANUAL_BANK',expectedAmountMinor:200,branchId:branch,receivedItems:[{invoiceLineId:saleLine,returnLocationId:location,inspected:true,physicalPackIds:[boxes[3]],intactSealsInspected:true}]},randomUUID());
+     assert.equal(legacyRefund.statusCode,201,legacyRefund.body);
+     const valuation=async()=>scope(app,async tx=>(await tx.query("SELECT on_hand_base,unknown_base,known_asset_minor,version FROM cogs_product_valuations WHERE shop_id=$1 AND product_id=$2",[shop,product])).rows[0]);
+     const v=await valuation();assert.ok(Number(v.unknown_base)>0,JSON.stringify(v));
+     const initial=await counts(),balance=await facts(),failedKey=key();
+     const rejected=await post(ep,recovery,failedKey);assert.equal(rejected.statusCode,409,rejected.body);assert.equal(rejected.json().code,'G16_NONSTOCK_SALVAGE_COST_UNPROVEN');
+     assert.deepEqual(await counts(),initial);assert.deepEqual(await facts(),balance);assert.deepEqual(await valuation(),v);
+     const idemCount=(await scope(app,tx=>tx.query("SELECT count(*)::int n FROM idempotency_keys WHERE shop_id=$1 AND action='G16_NONSTOCK_SALVAGE_RESTORE' AND idem_key=$2",[shop,failedKey]))).rows[0].n;
+     assert.equal(idemCount,0);
+     const pending=await get(nonstock+'?serialNumber='+encodeURIComponent(unit.serial_number));assert.equal(pending.json().units[0].physicalStatus,'SALVAGE_PENDING');
+     console.log('AGENT_A_TRACKED_NONSTOCK_UNKNOWN_COST_PASS genuine legacy immediate refund taints cost; recovery and idempotency fully roll back');
+     return;
+    }
+    const idem=key(),pair=await Promise.all([post(ep,recovery,idem),post(ep,recovery,idem)]);
    for(const r of pair)assert.equal(r.statusCode,200,r.body);
    assert.equal(pair[0].json().eventId,pair[1].json().eventId);assert.deepEqual(pair.map(r=>r.json().replayed).sort(),[false,true]);assert.equal(pair[0].json().recoveredCogsMinor,'100');
    assert.deepEqual(await counts(),{...original,stocks:original.stocks+1,costs:original.costs+1});

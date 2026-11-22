@@ -3,7 +3,7 @@
   "baseMain": "bf792fff7ca4bcc079bc652b1770ef7f2d347340",
   "status": "QA_ONLY_NOT_ADMITTED",
   "baselineLedgerEntries": 87,
-  "scope": "QA-only 90 candidates including exact tracked nonstock asset recovery",
+  "scope": "QA-only 94 candidates with original WAC successors and exact immediate nonstock asset recovery",
   "g10": {
     "status": "HOLD",
     "reason": "Original 103 embeds BEGIN/COMMIT; pinned atomic derivative and 102 passed separate populated 73-schema staging/rollback and ACTIVE denial QA. Not included in this ordered manifest or admitted; actual ACTIVE posting and independent certification pending.",
@@ -549,6 +549,30 @@
       "order": 90,
       "path": "sql/candidates/agent_a_tracked_nonstock_salvage_UNNUMBERED.sql",
       "sha256": "fd96ddcf0af051b3aecc1ba0723209161f8663871599944225c8df75263f59a5",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 91,
+      "path": "sql/candidates/agent_c_g16_supplier_return_wac_UNNUMBERED.sql",
+      "sha256": "543b53f296a7021f22fb98c503712c8b90a368b2b150ea0eefcc57befd84823d",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 92,
+      "path": "sql/candidates/agent_c_g16_immediate_refund_cost_UNNUMBERED.sql",
+      "sha256": "60a386e69c1840d0378df2574b5bd35b1a8fb0b345982998ed8547277d3cb3e7",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 93,
+      "path": "sql/candidates/agent_c_g16_original_transfer_loss_wac_UNNUMBERED.sql",
+      "sha256": "87eec2d2a2b63b58f446e96f0d45de4ea55467827a8f03a01d0a1d2409a85515",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 94,
+      "path": "sql/candidates/agent_a_immediate_nonstock_salvage_UNNUMBERED.sql",
+      "sha256": "5a1d2b264f1d18b0c030ce409f36a3b5a660bc935463e5f00e4676d8589bb318",
       "admission": "NOT_ADMITTED"
     }
   ]
