@@ -232,7 +232,7 @@ export async function registerWarrantyRoutes(app:FastifyInstance):Promise<void>{
         serialEnabled?
           `SELECT c.id,c.coverage_id,c.serial_number,c.complaint,c.status,c.created_at,c.updated_at,
             COALESCE(w.product_name,p.name) AS product_name,(c.serial_unit_id IS NOT NULL) AS serial_replacement_required,
-            i.invoice_no,i.customer_name,i.customer_phone
+            i.id AS invoice_id,COALESCE(c.serial_invoice_line_id,w.invoice_line_id) AS invoice_line_id,i.invoice_no,i.customer_name,i.customer_phone
             ${repairReady?`,(c.serial_unit_id IS NOT NULL AND EXISTS(SELECT 1 FROM g16_shop_authority a WHERE a.shop_id=c.shop_id AND a.mode='ACTIVE')) AS physical_repair_required,
             (SELECT e.service_location_id FROM warranty_claim_events e WHERE e.shop_id=c.shop_id AND e.claim_id=c.id AND e.physical_action='RECEIVE') AS physical_receipt_location_id`:''}
            FROM warranty_claims c LEFT JOIN warranty_coverages w
@@ -244,14 +244,14 @@ export async function registerWarrantyRoutes(app:FastifyInstance):Promise<void>{
            WHERE c.shop_id=$1 AND ($2::text IS NULL OR c.status=$2)
            ORDER BY c.updated_at DESC,c.id DESC LIMIT 100`:
           'SELECT c.id,c.coverage_id,c.serial_number,c.complaint,c.status,c.created_at,c.updated_at,'+
-          'w.product_name,i.invoice_no,i.customer_name,i.customer_phone '+
+          'w.product_name,i.id AS invoice_id,w.invoice_line_id,i.invoice_no,i.customer_name,i.customer_phone '+
           'FROM warranty_claims c JOIN warranty_coverages w ON w.shop_id=c.shop_id AND w.id=c.coverage_id '+
           'JOIN invoices i ON i.shop_id=w.shop_id AND i.id=w.invoice_id '+
           'WHERE c.shop_id=$1 AND ($2::text IS NULL OR c.status=$2) '+
           'ORDER BY c.updated_at DESC,c.id DESC LIMIT 100',
         [shopId,status??null]);
       return {claims:r.rows.map(row=>({
-        id:row.id,coverageId:row.coverage_id,invoiceNumber:number(row.invoice_no),
+        id:row.id,coverageId:row.coverage_id,invoiceId:row.invoice_id,invoiceLineId:row.invoice_line_id,invoiceNumber:number(row.invoice_no),
         productName:row.product_name,customerName:row.customer_name,customerPhone:row.customer_phone,
         serialNumber:row.serial_number,complaint:row.complaint,status:row.status,
         createdAt:iso(row.created_at),updatedAt:iso(row.updated_at),

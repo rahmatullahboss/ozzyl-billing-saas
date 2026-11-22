@@ -397,7 +397,7 @@ try{
    const custodyBlocked=await post(retPath,retBody);assert.equal(custodyBlocked.statusCode,409,custodyBlocked.body);
    assert.equal(custodyBlocked.json().code,'G16_SERIAL_OPEN_WARRANTY_CLAIM');
    const list=await http.inject({method:'GET',url:'/api/shops/'+shop+'/warranty/claims',headers:{cookie:'ozzyl_session='+ownerToken}});assert.equal(list.statusCode,200,list.body);
-   const c=list.json().claims.find((x:any)=>x.id===claimId);assert.equal(c.physicalRepairRequired,true);assert.equal(c.physicalReceiptLocationId,quarantine);
+   const c=list.json().claims.find((x:any)=>x.id===claimId);assert.equal(c.invoiceId,invoice);assert.equal(c.invoiceLineId,line);assert.equal(c.physicalRepairRequired,true);assert.equal(c.physicalReceiptLocationId,quarantine);
    const back={...body,status:'RESOLVED',note:'Exact repaired serial physically handed back to customer'};
    assert.equal((await post(path,{status:'RESOLVED',note:back.note})).statusCode,409);
    const released=await post(path,back);assert.equal(released.statusCode,200,released.body);assert.equal(released.json().stockChanged,false);
