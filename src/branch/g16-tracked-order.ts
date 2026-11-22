@@ -135,7 +135,7 @@ export async function resolveG16ExistingOrderTx(
   if(verified?.branchId!==branchId)fail('G16_ORDER_BRANCH_AUTHORITY_MISMATCH',403);
   return {actorId:actor.id,actorRole:actor.role,sessionHash:sessionHash!,
     issueBranchId:branchId!,authorityEpoch:authority.epoch,
-    sourceLocationId:source.rows[0].source_location_id!};
+    sourceLocationId:source.rows[0].source_location_id!,originalLineSources:Object.fromEntries(source.rows.map(l=>[l.id,l.source_location_id!]))};
 }
 async function invoke(
   tx:Tx,shopId:string,invoiceId:string,lineId:string,locationId:string,

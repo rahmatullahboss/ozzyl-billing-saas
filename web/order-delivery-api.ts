@@ -205,7 +205,31 @@ export async function createTrackedOrder(shopId:string,body:CreateTrackedOrderIn
   if(body.autoReleaseReservation&&result?.order?.autoReleaseReservation!==true)throw Error('Automatic reservation release was not confirmed.');
   if(body.reservationExpiresOn&&result?.order?.reservationExpiresOn!==body.reservationExpiresOn)
     throw Error('Original reservation deadline outcome not verified. Retry the original request.');
-  if(body.lineSources?.length){
+  if(body.lineAllocations?.length){
+    const groups=result?.g16SourceAllocationGroups,lines=result?.order?.lineItems;
+    if(!Array.isArray(groups)||groups.length!==body.lineAllocations.length||!Array.isArray(lines))
+      throw Error('Original split source outcome not verified. Retry the original request.');
+    const expectedSources=new Map((body.lineSources??[]).map(s=>[s.lineNo,s.sourceLocationId]));
+    let offset=0;
+    for(const [i,row] of body.lines.entries()){
+      const alloc=body.lineAllocations.find(g=>g.lineNo===i+1);
+      if(!alloc){
+        const l=lines[offset++];
+        if(!l||l.productId!==row.productId||l.sourceLocationId!==(expectedSources.get(i+1)??body.sourceLocationId)||Number(l.quantity)!==Number(row.quantity)||l.unitPriceMinor!==row.unitPriceMinor)
+          throw Error('Original unsplit source outcome not verified. Retry the original request.');
+        continue;
+      }
+      const g=groups.find(x=>x.inputLineNo===i+1);
+      if(!g||g.productId!==row.productId||g.unitPriceMinor!==row.unitPriceMinor||Number(g.quantity)!==Number(row.quantity)||g.parts.length!==alloc.allocations.length)
+        throw Error('Original split group outcome not verified. Retry the original request.');
+      for(const [j,a] of alloc.allocations.entries()){
+        const l=lines[offset++],part=g.parts[j];
+        if(!l||!part||l.id!==part.invoiceLineId||l.productId!==row.productId||l.unitPriceMinor!==row.unitPriceMinor||l.sourceLocationId!==a.sourceLocationId||part.sourceLocationId!==a.sourceLocationId||Number(l.quantity)!==Number(a.quantity)||Number(part.quantity)!==Number(a.quantity))
+          throw Error('Original split allocation receipt mismatch. Retry the original request.');
+      }
+    }
+    if(offset!==lines.length)throw Error('Original split line count mismatch. Retry the original request.');
+  }else if(body.lineSources?.length){
     const lines=result?.order?.lineItems;
     const sources=new Map(body.lineSources.map(l=>[l.lineNo,l.sourceLocationId]));
     if(!Array.isArray(lines)||lines.length!==body.lines.length||lines.some((l,i)=>
@@ -310,6 +334,7 @@ export type DraftChoice={
   discount?:CreateTrackedOrderInput['discount'];
   g16Source?:{sourceLocationId:string;branchId:string;shift?:{id:string;branchId:string}|null};
   lineSources?:CreateTrackedOrderInput['lineSources'];
+  lineAllocations?:CreateTrackedOrderInput['lineAllocations'];
   reservationExpiresOn?:string;
   autoReleaseReservation?:true;
 };
@@ -335,6 +360,7 @@ export function buildTrackedDraft(draft:DraftChoice,today:string):CreateTrackedO
     customer:{...(draft.customerId?{id:draft.customerId}:{}),name:draft.customerName.trim(),phone:draft.customerPhone.trim(),address:draft.customerAddress?.trim()||null},
     lines:draft.lines,
     ...(draft.lineSources?.length?{lineSources:draft.lineSources}:{}),
+    ...(draft.lineAllocations?.length?{lineAllocations:draft.lineAllocations}:{}),
     ...(draft.discount?{discount:draft.discount}:{}),
     handoverMethod:draft.delivery,
     ...(draft.delivery==='TAKE_NOW'?{}:{expectedDeliveryOn:draft.expectedDate}),
