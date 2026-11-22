@@ -170,6 +170,13 @@ try{
   assert.equal([a,b].filter(x=>x.replayed===true).length,1);
   assert.equal(a.internalCreditAppliedMinor,'5000');
   assert.equal(a.remainingCollectionMinor,'0');
+  assert.equal(a.collectionEventIds.length,1);
+  assert.deepEqual(b.collectionEventIds,a.collectionEventIds);
+  assert.deepEqual(a.refundEventIds,[]);
+  const actualCollection=await db.scopedTx(shop,tx=>tx.query(
+    'SELECT invoice_id,method,amount_minor::text FROM invoice_payments WHERE shop_id=$1 AND id=$2',
+    [shop,a.collectionEventIds[0]]));
+  assert.deepEqual(actualCollection.rows,[{invoice_id:a.replacementInvoiceId,method:'MANUAL_MOBILE',amount_minor:'1000'}]);
   const credited=await db.scopedTx(shop,tx=>tx.query(`
     SELECT a.original_invoice_id,a.replacement_invoice_id,a.allocated_minor::text,
       op.method AS payment_method,r.method AS refund_method,
