@@ -544,6 +544,12 @@
       "path": "sql/candidates/agent_d_g16_cashier_remote_pickup_UNNUMBERED.sql",
       "sha256": "b903c2ead42a332c18d1555992387e32a8ace77d9004471a4028c842aa718d4f",
       "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 90,
+      "path": "sql/candidates/agent_a_tracked_mixed_pack_return_UNNUMBERED.sql",
+      "sha256": "3f83e9b97db437e5a8dadd393988cfb5bf94d84ee04325e01e8f71cb3da8ee99",
+      "admission": "NOT_ADMITTED"
     }
   ]
 }
