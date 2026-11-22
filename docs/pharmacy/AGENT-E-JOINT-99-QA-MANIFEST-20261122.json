@@ -1,0 +1,27 @@
+{
+  "status": "QA_ONLY_NOT_ADMITTED",
+  "baseSourceSha": "39803ea0c67b219c96d32acf7b9fa1858a619ef3",
+  "baseManifest": "docs/coordination/tasks/A00-G16-COMBINED-SCHEMA-MANIFEST-20261120.json",
+  "baselineLedgerEntries": 87,
+  "baseCandidates": 96,
+  "candidates": [
+    {
+      "order": 97,
+      "path": "sql/candidates/agent_c_g16_pharmacy_whole_lot_loss_wac_UNNUMBERED.sql",
+      "sha256": "648b5a57fd21c01aa55349804b5f17eb0b9a8ac55eb8c881aea2d6e542a72b43",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 98,
+      "path": "sql/candidates/agent_c_g16_pharmacy_located_disposal_wac_UNNUMBERED.sql",
+      "sha256": "6b6667958fdfe0c25bcd5e995c5e6b185bc3985f07fe8cbf546d803dad061af0",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 99,
+      "path": "sql/candidates/agent_e_g16_joint_pharmacy_cost_salvage_UNNUMBERED.sql",
+      "sha256": "063634539a266d9927fe793c495a975227d4e01e99fb5945a03b5945ead177fd",
+      "admission": "NOT_ADMITTED"
+    }
+  ]
+}
