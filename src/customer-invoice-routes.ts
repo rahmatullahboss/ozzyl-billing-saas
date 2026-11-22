@@ -142,19 +142,19 @@ async function publicProjection(tx:PoolClient,shopId:string,invoiceId:string,
   const row=inv.rows[0];
   if(!row||!['POSTED','VOIDED','REFUNDED'].includes(row.status))return null;
   const taxSnapshot=await readInvoiceTaxSnapshot(tx,shopId,invoiceId);
-  const [lineResult,paymentResult,refundResult,creditResult,batchHistory]=await Promise.all([
-    tx.query('SELECT id,description,quantity::text,unit_price_minor::text,total_minor::text,unit_code '+
-      'FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2 ORDER BY line_no',[shopId,invoiceId]),
-    tx.query('SELECT method,amount_minor::text,received_at FROM invoice_payments '+
-      'WHERE shop_id=$1 AND invoice_id=$2 ORDER BY received_at NULLS FIRST,id',[shopId,invoiceId]),
-    tx.query('SELECT amount_minor::text,method FROM refund_records '+
-      'WHERE shop_id=$1 AND invoice_id=$2',[shopId,invoiceId]),
-    tx.query('SELECT credit_minor::text FROM invoice_order_returns '+
+  // One transaction owns a single pg client. Do not queue concurrent queries
+  // on that client: pg 9 removes the legacy implicit query queue.
+  const lineResult=await tx.query('SELECT id,description,quantity::text,unit_price_minor::text,total_minor::text,unit_code '+
+      'FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2 ORDER BY line_no',[shopId,invoiceId]);
+  const paymentResult=await tx.query('SELECT method,amount_minor::text,received_at FROM invoice_payments '+
+      'WHERE shop_id=$1 AND invoice_id=$2 ORDER BY received_at NULLS FIRST,id',[shopId,invoiceId]);
+  const refundResult=await tx.query('SELECT amount_minor::text,method FROM refund_records '+
+      'WHERE shop_id=$1 AND invoice_id=$2',[shopId,invoiceId]);
+  const creditResult=await tx.query('SELECT credit_minor::text FROM invoice_order_returns '+
       'WHERE shop_id=$1 AND invoice_id=$2 UNION ALL '+
       'SELECT credit_minor::text FROM invoice_order_partial_returns WHERE shop_id=$1 AND invoice_id=$2',
-      [shopId,invoiceId]),
-    readOriginalInvoiceBatchesTx(tx,shopId,invoiceId)
-  ]);
+      [shopId,invoiceId]);
+  const batchHistory=await readOriginalInvoiceBatchesTx(tx,shopId,invoiceId);
   const total=BigInt(row.total_minor);
   if(taxSnapshot&&BigInt(taxSnapshot.totalMinor)!==total)throw new Error('PUBLIC_TAX_EVIDENCE_MISMATCH');
   const collected=paymentResult.rows.reduce<bigint>((n,r)=>n+BigInt(r.amount_minor),0n);

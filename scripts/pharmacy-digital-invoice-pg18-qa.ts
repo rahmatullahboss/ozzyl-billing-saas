@@ -58,5 +58,15 @@ try{
  assert.equal(doc.invoice.totalMinor,400);assert.equal(doc.current.outstandingMinor,0);
  const {customerInvoicePdfLines}=await import('../web/customer-invoice-pdf.js');
  for(const lang of ['bn','en'] as const){const output=customerInvoicePdfLines(doc,lang).map(v=>v.label).join(' ');assert.ok(output.includes('DIGITAL-LOT-A')&&output.includes('DIGITAL-LOT-B')&&output.includes('Maker DIGITAL-LOT-A'));}
- console.log('PHARMACY_DIGITAL_INVOICE_PG18_PASS original GRN + two-batch FEFO sale + authorized receipt + customer link + BN/EN PDF labels, no internal identifiers');
+ // Verify the public receipt cannot be reopened after the merchant revokes it.
+ const revoke=await send('POST','/bills/'+invoice+'/customer-link/revoke',{});
+ assert.equal(revoke.statusCode,200,revoke.body);
+ assert.equal(revoke.json().revoked,true);
+ const revoked=await app.inject({method:'POST',url:'/api/public/customer-invoices/'+shop+'/view',headers:{'x-ozzyl-client':'1'},payload:{token:capability}});
+ assert.equal(revoked.statusCode,404);
+ assert.equal(JSON.stringify(revoked.json()).includes('DIGITAL-LOT-A'),false);
+ const merchant=await send('GET','/bills/'+invoice+'/receipt');
+ assert.equal(merchant.statusCode,200,merchant.body);
+ assert.deepEqual(merchant.json().lines[0].originalBatches.map(({handoverId,...b}:any)=>b).sort((a:any,b:any)=>a.batchNumber.localeCompare(b.batchNumber)),expectBatch);
+ console.log('PHARMACY_DIGITAL_INVOICE_PG18_PASS original GRN + two-batch FEFO sale + authorized receipt + customer link + BN/EN PDF labels + revoke isolation, no internal identifiers');
 }finally{await app?.close();await admin.end();const {endG16Pool}=await import('../src/branch/g16-db.js');await endG16Pool();}
