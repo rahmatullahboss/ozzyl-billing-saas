@@ -67,6 +67,16 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
     return()=>{cancelled=true;};
   },[shopId,role,g16Ui,collectionRefresh]);
   const [recipient,setRecipient]=useState('');
+  const [handoverBranch,setHandoverBranch]=useState('');
+  const crossSources=selected?.g16HandoverLineSources??[];
+  const handoverBranches=[...new Map(crossSources.filter(s=>selected?.order.lineItems.some(l=>l.id===s.invoiceLineId&&remaining(l)>0))
+    .map(s=>[s.branchId,s.branchName])).entries()];
+  const handoverLineAllowed=(id:string)=>!crossSources.length||crossSources.some(s=>s.invoiceLineId===id&&s.branchId===handoverBranch);
+  function chooseHandoverBranch(branch:string){
+    setHandoverBranch(branch);setSerialByLine({});
+    setQuantities(Object.fromEntries((selected?.order.lineItems??[]).filter(l=>l.requiresDelivery).map(l=>[l.id,
+      crossSources.some(s=>s.invoiceLineId===l.id&&s.branchId===branch)?numberText(remaining(l)):'0'])));
+  }
   const [quantities,setQuantities]=useState<Record<string,string>>({});
   const [serialByLine,setSerialByLine]=useState<Record<string,string[]>>({});
   const [printTarget,setPrintTarget]=useState<PrintTarget|null>(null);
@@ -104,7 +114,7 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
       const detail=await getTrackedOrder(shopId,id);
       setReturnBlockedId(null);setSelected(detail);setPaymentAmount('');setReference('');setHandoverPayment('');setRecipient(detail.order.customerName);
       setSerialByLine({});
-      setQuantities(Object.fromEntries(detail.order.lineItems.filter(l=>l.requiresDelivery).map(l=>[l.id,numberText(remaining(l))])));
+      setHandoverBranch('');setQuantities(Object.fromEntries(detail.order.lineItems.filter(l=>l.requiresDelivery).map(l=>[l.id,detail.g16HandoverLineSources?.length?'0':numberText(remaining(l))])));
     }catch(e){setError((e as Error).message);}
     finally{setLoading(false);}
   }
@@ -129,7 +139,7 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
       verifyOrderMutationReply(shopId,selected,pending,detail);
       setSelected(detail);
       setPaymentAmount('');setReference('');setHandoverPayment('');setSerialByLine({});
-      setQuantities(Object.fromEntries(detail.order.lineItems.filter(l=>l.requiresDelivery).map(l=>[l.id,numberText(remaining(l))])));
+      setHandoverBranch('');setQuantities(Object.fromEntries(detail.order.lineItems.filter(l=>l.requiresDelivery).map(l=>[l.id,detail.g16HandoverLineSources?.length?'0':numberText(remaining(l))])));
       const mode=pending.kind==='payment'?'payment':pending.kind==='handover'?'handover':null;
       // Use the actual committed event ID, never assume the last ordered row
       // belongs to this request when another installment arrives concurrently.
@@ -182,7 +192,8 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
   function handoverSubmit(e:React.FormEvent){
     e.preventDefault();if(!selected)return;
     if(attempt.current?.kind==='handover'){void execute('handover',attempt.current.body);return;}
-    const lines=selected.order.lineItems.filter(l=>l.requiresDelivery&&remaining(l)>0);
+    if(crossSources.length&&!handoverBranch){setError(language==='bn'?'হস্তান্তরের শাখা নির্বাচন করুন।':'Select the physical handover branch.');return;}
+    const lines=selected.order.lineItems.filter(l=>l.requiresDelivery&&remaining(l)>0&&handoverLineAllowed(l.id));
     const items:TrackedOrderHandoverInput['items']=[];
     for(const line of lines){
       const value=quantities[line.id]??'0';
@@ -401,8 +412,14 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
               {order!.lineItems.some(l=>l.requiresDelivery&&remaining(l)>0)&&editable&&<form className="tracked-action-panel" onSubmit={handoverSubmit}>
                 <h3><PackageCheck size={16}/>{t('orders.handoverTitle')}</h3>
                 <p className="tracked-field-note">{t('orders.handoverNote')}</p>
-                {order!.lineItems.filter(l=>l.requiresDelivery&&remaining(l)>0).map(l=><div key={l.id}>
-                  <label>{l.description} (বাকি {numberText(remaining(l))})
+                {!!crossSources.length&&<label>{language==='bn'?'প্রকৃত হস্তান্তরের শাখা':'Physical handover branch'}
+                  <select required disabled={frozen} value={handoverBranch} onChange={e=>chooseHandoverBranch(e.target.value)}>
+                    <option value="">{language==='bn'?'শাখা নির্বাচন করুন':'Select branch'}</option>
+                    {handoverBranches.map(([id,name])=><option key={id} value={id}>{name}</option>)}
+                  </select>
+                </label>}
+                {order!.lineItems.filter(l=>l.requiresDelivery&&remaining(l)>0&&handoverLineAllowed(l.id)).map(l=><div key={l.id}>
+                  <label>{l.description} {crossSources.find(s=>s.invoiceLineId===l.id)?.locationName&&' · '+crossSources.find(s=>s.invoiceLineId===l.id)?.locationName} (বাকি {numberText(remaining(l))})
                     <input type="number" min="0" max={remaining(l)} step={l.reservedPieces>0?'1':'0.001'}
                       disabled={frozen} value={quantities[l.id]??numberText(remaining(l))}
                       onChange={e=>setQuantities(v=>({...v,[l.id]:e.target.value,}))}/>
@@ -415,7 +432,7 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
                 </div>)}
                 <label>{t('orders.recipient')}<input disabled={frozen} value={recipient} onChange={e=>setRecipient(e.target.value)} maxLength={120}/></label>
                 {g16Ui&&collection?.active&&order!.dueMinor>0&&<label>{language==='bn'?'ডেলিভারির সঙ্গে আদায় (ঐচ্ছিক)':'Collect with handover (optional)'}<input aria-label="Handover payment" type="number" min="0.01" step="0.01" max={(order!.dueMinor/100).toFixed(2)} disabled={frozen} value={handoverPayment} onChange={e=>setHandoverPayment(e.target.value)}/><small>{language==='bn'?'উপরের আদায় পদ্ধতি ও শাখা ব্যবহার হবে।':'Uses the collection method and source above.'}</small></label>}
-                <button className="primary" type="submit" disabled={busy}>{t(attempt.current?.kind==='handover'?'orders.handoverRetry':'orders.handover')}</button>
+                <button className="primary" type="submit" disabled={busy||!!crossSources.length&&!handoverBranch&&!attempt.current}>{t(attempt.current?.kind==='handover'?'orders.handoverRetry':'orders.handover')}</button>
                 {order!.deliveryStage==='PENDING'&&<button className="secondary" type="button" disabled={frozen} onClick={()=>void execute('ready',{})}><Check size={14}/>{t('orders.ready')}</button>}
               </form>}
             </div>

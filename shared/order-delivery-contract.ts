@@ -52,7 +52,7 @@ export interface CreateTrackedOrderInput {
   branchId?:string;
   /** Explicit SALEABLE location for G16 ACTIVE checkout. */
   sourceLocationId?:string;
-  /** Explicit original line sources within the same issuing branch. 1-based line numbers. */
+  /** Explicit original line sources. Cross-branch requires admitted owner-controlled delayed ordinary PCS. 1-based line numbers. */
   lineSources?:{lineNo:number;sourceLocationId:string}[];
   customer:OrderCustomerInput;
   lines:OrderLineInput[];
@@ -168,6 +168,8 @@ export type RefundAllocationEvidence={
   history:Array<RefundPaymentAllocation&{refundId:string;actorUserId:string;recordedAt:string}>;
 };
 export interface TrackedOrderDetailResponse {
+  /** Original physical branches per line for an admitted cross-branch order. */
+  g16HandoverLineSources?:{invoiceLineId:string;locationId:string;locationName:string;branchId:string;branchName:string}[];
   g16RefundAllocation?:RefundAllocationEvidence;
   /** Read-only original receiving-shelf eligibility. Posting revalidates all evidence. */
   g16PartialReturnEnabled?:boolean;

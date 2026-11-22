@@ -23,6 +23,9 @@ export type G16OrderContext=Readonly<{
   sourceLocationId:string;
   /** Server-generated map of original inserted line IDs, never historical rewrite. */
   originalLineSources?:Readonly<Record<string,string>>;
+  /** Only for admitted original delayed ordinary PCS cross-branch orders. */
+  crossBranch?:boolean;
+  originalLineBranches?:Readonly<Record<string,string>>;
 }>;
 type Effect={productId:string;stockPieces:number;handoverLineId?:string};
 
@@ -50,6 +53,10 @@ async function modeTx(tx:Tx,shopId:string):Promise<{mode:string;epoch:string}|nu
     if(!writer.rows[0]?.writer)fail('G16_ORDER_STOCK_WRITER_SCHEMA_PENDING');
   }
   return a.rows[0]??null;
+}
+export async function g16CrossBranchOrderReadyTx(tx:Tx):Promise<boolean>{
+  const r=await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_cross_branch_order_admitted()') IS NOT NULL AS ready");
+  return r.rows[0]?.ready===true;
 }
 /** Reuse the G16 original immediate-sale actor/location/branch Finance preflight.
  * A source-picked branch is *not* an authorization grant.
@@ -86,9 +93,9 @@ export async function resolveG16ExistingOrderTx(
   const authority=await modeTx(tx,shopId);
   if(authority?.mode!=='ACTIVE')return null;
   if(!sessionHash||sessionHash.length<16)fail('G16_ORDER_PRINCIPAL_REQUIRED',403);
-  const source=await tx.query<{issue_branch_id:string|null;source_location_id:string|null;
+  const source=await tx.query<{id:string;issue_branch_id:string|null;source_location_id:string|null;
     branch_id:string|null;kind:string|null;active:boolean|null}>(`
-    SELECT i.issue_branch_id,l.source_location_id,loc.branch_id,loc.kind,loc.active
+    SELECT l.id,i.issue_branch_id,l.source_location_id,loc.branch_id,loc.kind,loc.active
     FROM invoices i JOIN invoice_lines l
       ON l.shop_id=i.shop_id AND l.invoice_id=i.id
     LEFT JOIN inventory_locations loc
@@ -98,9 +105,24 @@ export async function resolveG16ExistingOrderTx(
   if(!source.rows.length)fail('G16_ORDER_ORIGINAL_LINES_REQUIRED');
   const branchId=source.rows[0].issue_branch_id;
   if(!branchId||source.rows.some(l=>!l.source_location_id||
-      l.kind!=='SALEABLE'||!l.active||l.branch_id!==branchId||
+      l.kind!=='SALEABLE'||!l.active||!l.branch_id||
       l.issue_branch_id!==branchId))
     fail('G16_ORDER_ORIGINAL_SOURCE_UNPROVEN');
+  const crossBranch=source.rows.some(l=>l.branch_id!==branchId);
+  if(crossBranch){
+    if(actor.role!=='OWNER'||!await g16CrossBranchOrderReadyTx(tx))
+      fail('G16_CROSS_BRANCH_ORDINARY_OWNER_REQUIRED',403);
+    if(!source.rows.some(l=>l.branch_id===branchId))
+      fail('G16_ORDER_ORIGINAL_SOURCE_UNPROVEN');
+    for(const l of source.rows){
+      const verified=await prepareG16ImmediateFinanceSourceTx(tx,shopId,actor,sessionHash!,l.source_location_id!);
+      if(verified?.branchId!==l.branch_id)fail('G16_ORDER_BRANCH_AUTHORITY_MISMATCH',403);
+    }
+    return {actorId:actor.id,actorRole:actor.role,sessionHash:sessionHash!,
+      issueBranchId:branchId!,authorityEpoch:authority.epoch,
+      sourceLocationId:source.rows.find(l=>l.branch_id===branchId)!.source_location_id!,
+      crossBranch:true,originalLineBranches:Object.fromEntries(source.rows.map(l=>[l.id,l.branch_id!]))};
+  }
   // The current session and grant are revalidated inside EACH security
   // definer call at commit; this early check avoids writing the event header
   // from an unchecked browser-selected branch.

@@ -80,7 +80,32 @@ try{
  const legacy=ok(await get(foreignShop,foreignProduct,2));
  assert.equal(legacy.balanced,false);assert.ok(legacy.issues.includes('NOT_ACTIVE_TRACKED_STOCK'));
  console.log('PASS owner-only, both tenant boundaries and legacy not certified');
- // Inject two mismatch types in disposable fixture only, never in production.
+ // Zero-net events at an absent balance must not certify, even if global totals match.
+ const missing=randomUUID();
+ await seed(shop,async tx=>{
+  await tx.query("INSERT INTO inventory_locations(shop_id,id,branch_id,code,name,kind,created_by) VALUES($1,$2,$3,'MISSING','Missing balance','WAREHOUSE',$4)",[shop,missing,branch,owner]);
+  // Healthy schema prohibits this. Simulate a damaged restore ONLY in the
+  // disposable database after recording the original FK denial.
+  const insertEvents=()=>tx.query(`INSERT INTO location_stock_events(shop_id,location_id,product_id,source_kind,source_id,
+   before_physical_base,delta_physical_base,after_physical_base,before_reserved_base,delta_reserved_base,after_reserved_base,actor_user_id)
+   VALUES($1,$2,$3,'ADJUST',$4,0,1,1,0,0,0,$6),($1,$2,$3,'ADJUST',$5,1,-1,0,0,0,0,$6)`,
+   [shop,missing,product,randomUUID(),randomUUID(),owner]);
+  await tx.query('SAVEPOINT verify_fk');
+  await assert.rejects(insertEvents(),{code:'23503'});
+  await tx.query('ROLLBACK TO SAVEPOINT verify_fk');
+  await tx.query('ALTER TABLE location_stock_events DROP CONSTRAINT location_stock_events_shop_id_location_id_product_id_fkey');
+  await insertEvents();
+ });
+ const missingReport=ok(await get());
+ assert.equal(missingReport.globalPhysicalBase,'12');
+ assert.equal(missingReport.locationPhysicalBase,'10');
+ assert.equal(missingReport.globalReservedBase,'2');
+ assert.equal(missingReport.balanced,false);
+ assert.deepEqual(missingReport.issues,['LOCATION_EVIDENCE_MISMATCH']);
+ const absent=missingReport.locations.find((l:any)=>l.locationId===missing);
+ assert.equal(absent.hasBalance,false);assert.equal(absent.eventPhysicalBase,'0');assert.equal(absent.balanced,false);
+ console.log('PASS missing balance with zero-net evidence fails closed without aggregate drift');
+ // Inject further mismatches in disposable fixture only, never in production.
  await seed(shop,async tx=>{
   await tx.query("INSERT INTO stock_movements(shop_id,product_id,actor_user_id,kind,delta_pieces,before_pieces,after_pieces,reason) VALUES($1,$2,$3,'CORRECTION',1,12,13,'Synthetic QA injected original ledger drift')",[shop,product,owner]);
   await tx.query("UPDATE branch_transfer_lines SET accepted_base=1 WHERE shop_id=$1 AND id=$2",[shop,transferLine]);
@@ -95,5 +120,5 @@ try{
  console.log('PASS drift detection and read-only repeated report');
  const acl=(await db.query("SELECT has_table_privilege('ozzyl_app','public.location_stock','UPDATE') AS writes")).rows[0];
  assert.equal(acl.writes,false);
- console.log('AGENT_D_STOCK_RECONCILIATION 3/3 PASS');
+ console.log('AGENT_D_STOCK_RECONCILIATION 4/4 PASS');
 }finally{if(app)await app.close();await db.end();}

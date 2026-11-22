@@ -6,7 +6,7 @@ type Result={
   locationPhysicalBase:string;locationReservedBase:string;inTransitBase:string;claimedBase:string;originalReservedBase:string;
   reservationMismatchCount:string;transferMismatchCount:string;orphanTransferEventCount:string;
   locations:{locationId:string;locationName:string;kind:string;physicalBase:string;reservedBase:string;
-    eventPhysicalBase:string;eventReservedBase:string;claimedBase:string;balanced:boolean}[];
+    eventPhysicalBase:string;eventReservedBase:string;claimedBase:string;hasBalance:boolean;balanced:boolean}[];
 };
 const issueLabels:Record<string,string>={
   NOT_ACTIVE_TRACKED_STOCK:'ACTIVE tracked inventory নয়',
@@ -56,7 +56,7 @@ export function G16StockReconciliation({products,load}:{
       </div>
       {!!result.issues.length&&<ul>{result.issues.map(i=><li key={i}>{issueLabels[i]??i}</li>)}</ul>}
       <div className="g16-summary">{result.locations.map(l=><div key={l.locationId}>
-        <strong>{l.locationName} · {l.kind}</strong><span>{l.balanced?'মিলেছে':'অমিল'}</span>
+        <strong>{l.locationName} · {l.kind}</strong><span>{l.hasBalance===false?'মূল লোকেশন ব্যালেন্স অনুপস্থিত':l.balanced?'মিলেছে':'অমিল'}</span>
         <span>Physical {l.physicalBase} / Event {l.eventPhysicalBase}</span>
         <span>Reserved {l.reservedBase} / Event {l.eventReservedBase} / Claim {l.claimedBase}</span>
       </div>)}</div>

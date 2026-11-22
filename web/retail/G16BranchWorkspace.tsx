@@ -2,6 +2,7 @@ import React,{useEffect,useState,useCallback,useRef} from 'react';
 import './g16-branch-workspace.css';
 import {G16PcsQuarantine} from './G16PcsQuarantine.js';
 import {G16StockReconciliation} from './G16StockReconciliation.js';
+import {G16ProductAvailability} from './G16ProductAvailability.js';
 import {G16SerialInspection} from './G16SerialInspection.js';
 import {G16NonstockSerials} from './G16NonstockSerials.js';
 import {G16HistoricalSerialRelease} from './G16HistoricalSerialRelease.js';
@@ -536,6 +537,7 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
     </section>
     {owner&&<G16PcsQuarantine key={'quarantine:'+shopId} shopId={shopId} products={products}
       locations={locations} active={report?.authority.mode==='ACTIVE'} onChanged={refresh}/>}
+    <G16ProductAvailability key={shopId} shopId={shopId} products={products}/>
     {owner&&<G16StockReconciliation key={shopId} products={products}
       load={id=>requestJson(shopId,'/inventory-reconciliation/'+encodeURIComponent(id))}/>}
     {owner&&selectedBranch&&<section className="g16-panel">
