@@ -471,7 +471,7 @@ export async function applyPartialOrderReturnStock(
   tx:OrderStockTransaction,shopId:string,invoiceId:string,eventId:string,actorId:string,
   items:Array<{invoiceLineId:string;quantity:string;unhandedQuantity:string;
     receivedQuantity:string;inspected:boolean;restockable:boolean;creditMinor:string;
-    originalSaleMovementId?:string}>
+    originalSaleMovementId?:string;originalBatchSaleEventId?:string}>
 ){
   const invoice=await lockInvoice(tx,shopId,invoiceId);
   assertPosted(invoice);
@@ -556,7 +556,7 @@ export async function applyPartialOrderReturnStock(
       if((originalCount.get(line.id)??0)!==1&&!item.originalSaleMovementId)
         error('PHARMACY_EXACT_HANDOVER_REQUIRED',
           'একাধিক হ্যান্ডওভারের মধ্যে কোন SALE থেকে ওষুধ ফেরত এসেছে তা নির্বাচন করুন',422);
-    }else if(item.originalSaleMovementId){
+    }else if(item.originalSaleMovementId||item.originalBatchSaleEventId){
       error('PHARMACY_ORIGINAL_SOURCE_NOT_APPLICABLE',
         'এই ফেরত লাইনে Pharmacy original SALE সূত্র দেওয়া যাবে না',422);
     }
@@ -573,6 +573,37 @@ export async function applyPartialOrderReturnStock(
       if(received===0n||!line.product_id||soldPieces===0)
         error('PHYSICAL_RESTOCK_UNSUPPORTED','বিক্রিত স্টক ও প্রকৃত ফেরতের প্রমাণ নেই');
       restore=canonicalSellingBaseUnits(item.receivedQuantity,products.get(line.product_id)!.unit_code,line.selling_factor,line.selling_unit_id);
+    }
+    let originalSaleMovementId=item.originalSaleMovementId;
+    if(isPharmacy&&restore>0){
+      const origins=await tx.query<{id:string;movement_id:string;remaining:string}>(
+        `SELECT e.id,e.stock_movement_id AS movement_id,
+           (e.pieces-COALESCE((SELECT SUM(r.pieces) FROM pharmacy_batch_events r
+             WHERE r.shop_id=e.shop_id AND r.original_sale_event_id=e.id),0))::text AS remaining
+         FROM pharmacy_batch_events e JOIN stock_movements m
+           ON m.shop_id=e.shop_id AND m.id=e.stock_movement_id
+         WHERE e.shop_id=$1 AND e.product_id=$2 AND m.invoice_line_id=$3
+           AND e.kind='SALE' AND m.kind='SALE'
+           AND ($4::uuid IS NULL OR m.id=$4) ORDER BY e.id`,
+        [shopId,line.product_id,line.id,item.originalSaleMovementId??null]);
+      if(origins.rows.some(o=>BigInt(o.remaining)<0n))error('PHARMACY_RETURN_HISTORY_DRIFT','মূল ব্যাচের ফেরতের হিসাব অসঙ্গত',409);
+      const available=origins.rows.filter(o=>BigInt(o.remaining)>0n);
+      if(item.originalBatchSaleEventId){
+        const target=available.find(o=>o.id===item.originalBatchSaleEventId);
+        if(!target||BigInt(target.remaining)<BigInt(restore))error('PHARMACY_BATCH_RETURN_SOURCE_INVALID','সঠিক মূল ব্যাচ ও পরিমাণ নির্বাচন করুন',409);
+        originalSaleMovementId=target!.movement_id;
+        const installed=await tx.query<{ready:boolean}>(`SELECT EXISTS(SELECT 1 FROM pg_attribute
+          WHERE attrelid='public.stock_movements'::regclass AND attname='pharmacy_original_batch_sale_event_id'
+            AND NOT attisdropped) AS ready`);
+        if(!installed.rows[0]?.ready)error('PHARMACY_EXACT_BATCH_MIGRATION_REQUIRED','মূল ব্যাচ ফেরত মাইগ্রেশন প্রয়োজন',503);
+      }else{
+        // Legacy clients may return an entire original handover or an unambiguous single remaining batch.
+        const capacity=available.reduce((sum,o)=>sum+BigInt(o.remaining),0n);
+        if(!available.length||new Set(available.map(o=>o.movement_id)).size!==1||
+           BigInt(restore)>capacity||(available.length>1&&BigInt(restore)!==capacity))
+          error('PHARMACY_EXACT_BATCH_REQUIRED','একাধিক মূল ব্যাচ থেকে সঠিক ব্যাচ নির্বাচন করুন',409);
+        originalSaleMovementId=available[0].movement_id;
+      }
     }
     if(soldPieces>0&&soldPieces!==canonicalSellingBaseUnits(line.delivered_quantity,products.get(line.product_id!)!.unit_code,line.selling_factor,line.selling_unit_id))
       error('STOCK_HISTORY_MISMATCH','বিক্রিত পণ্যের মূল পরিমাণ মেলেনি');
@@ -617,11 +648,11 @@ export async function applyPartialOrderReturnStock(
       await tx.query(
         `INSERT INTO stock_movements
          (shop_id,product_id,actor_user_id,kind,delta_pieces,before_pieces,after_pieces,
-          reason,invoice_line_id,order_partial_return_id,pharmacy_original_sale_movement_id)
-         VALUES($1,$2,$3,'RETURN',$4,$5,$6,$7,$8,$9,$10)`,
+          reason,invoice_line_id,order_partial_return_id,pharmacy_original_sale_movement_id${item.originalBatchSaleEventId?',pharmacy_original_batch_sale_event_id':''})
+         VALUES($1,$2,$3,'RETURN',$4,$5,$6,$7,$8,$9,$10${item.originalBatchSaleEventId?',$11':''})`,
         [shopId,line.product_id,actorId,restore,after-restore,after,
           'Partial return: physically received, inspected and restockable',line.id,eventId,
-           item.originalSaleMovementId??null]);
+           originalSaleMovementId??null,...(item.originalBatchSaleEventId?[item.originalBatchSaleEventId]:[])]);
     }
     effects.push({invoiceLineId:line.id,releasedPieces:release,restockedPieces:restore,
       returnedQuantity:item.quantity,receivedQuantity:item.receivedQuantity,creditMinor:item.creditMinor});

@@ -333,6 +333,22 @@ try{
   assert(held[0].saleable===0&&held[0].held===9&&held[0].recalled&&
     held[0].physical===9,'recall holds original lot without changing physical balance');
   pass('PG18_recall_original_lot_hold_zero_physical_delta');
+  const report=await shopPost('GET','/pharmacy/batches?productId='+product);
+  httpOk(report,200,'shop-level pharmacy report');
+  assert(report.json().scope==='SHOP_ONLY'&&report.json().truncated===false&&
+    report.json().batches.some(x=>x.id===newer.id&&x.custody_status==='RECALLED'&&Number.isInteger(x.days_to_expiry)),
+    'report holds recalled lot and distinguishes shop-only scope');
+  const trace=await shopPost('GET','/pharmacy/lots/'+newer.id+'/trace?limit=1');
+  httpOk(trace,200,'original lot trace first page');
+  assert(trace.json().events.length===1&&trace.json().nextOffset===1&&!trace.json().currentLocationVerified,
+    'paged trace never claims a current location');
+  const nextTrace=await shopPost('GET','/pharmacy/lots/'+newer.id+'/trace?limit=1&offset=1');
+  httpOk(nextTrace,200,'original lot trace second page');
+  assert(nextTrace.json().events[0].kind==='SALE'&&nextTrace.json().events[0].invoice_id,
+    'recall trace includes original invoice identity');
+  const deniedTrace=await httpApp.inject({method:'GET',url:'/api/shops/'+b.shop+'/pharmacy/lots/'+newer.id+'/trace',headers});
+  assert(deniedTrace.statusCode===403,'foreign shop trace must deny');
+  pass('PG18_authenticated_shop_report_paginated_recall_invoice_trace_foreign_denial');
 
   const disposalBody={pieces:'4',reason:'Synthetic physically verified disposal evidence',
     evidenceReference:'SYNTHETIC-DISPOSAL-'+unique()};
@@ -443,7 +459,11 @@ try{
     "WHERE m.shop_id=$1 AND m.product_id=$2 AND m.kind='SALE'",
     [a.shop,product]);
   assert(sourceSale.length===1,'one immutable original SALE source');
-  async function originalSaleReturn(pieces,before){
+  const hasExactBatch=(await owner.query("SELECT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid='public.stock_movements'::regclass AND attname='pharmacy_original_batch_sale_event_id' AND NOT attisdropped) AS ready")).rows[0].ready;
+  const saleLots=await shopRead("SELECT id,batch_id FROM pharmacy_batch_events WHERE shop_id=$1 AND stock_movement_id=$2 AND kind='SALE'",[a.shop,sourceSale[0].movement_id]);
+  const olderSaleEvent=saleLots.find(x=>x.batch_id===lotRows[0].id).id;
+  const newerSaleEvent=saleLots.find(x=>x.batch_id===lotRows[1].id).id;
+  async function originalSaleReturn(pieces,before,exactEvent){
     const credit=pieces*100;
     const event=(await owner.query(
       "INSERT INTO invoice_order_partial_returns "+
@@ -464,17 +484,28 @@ try{
     await owner.query(
       "INSERT INTO stock_movements(shop_id,product_id,actor_user_id,kind,"+
       "delta_pieces,before_pieces,after_pieces,reason,invoice_line_id,"+
-      "order_partial_return_id,pharmacy_original_sale_movement_id) "+
+      "order_partial_return_id,pharmacy_original_sale_movement_id"+
+      (exactEvent?",pharmacy_original_batch_sale_event_id":"")+") "+
       "VALUES($1,$2,$3,'RETURN',$4,$5,$6,'Return original sold lot to quarantine',"+
-      "$7,$8,$9)",
+      "$7,$8,$9"+(exactEvent?",$10":"")+")",
       [a.shop,product,a.user,pieces,before,before+pieces,
-        sourceSale[0].invoice_line_id,event,sourceSale[0].movement_id]);
+        sourceSale[0].invoice_line_id,event,sourceSale[0].movement_id,...(exactEvent?[exactEvent]:[])]);
     return event;
   }
   await owner.query('BEGIN');
   await owner.query("SELECT set_config('app.shop_id',$1,true)",[a.shop]);
-  await originalSaleReturn(8,0);
-  await originalSaleReturn(6,8);
+  if(hasExactBatch){
+    await failExpected(owner,()=>originalSaleReturn(2,0),
+      'ambiguous original sale must not guess a batch','23514');
+    await originalSaleReturn(2,0,newerSaleEvent);
+    await failExpected(owner,()=>originalSaleReturn(2,2,newerSaleEvent),
+      'exact newer batch over-return must roll back','23514');
+    await originalSaleReturn(12,2,olderSaleEvent);
+    pass('PG18_exact_batch_selection_newer_before_older_ambiguous_and_overreturn_denial');
+  }else{
+    await originalSaleReturn(8,0);
+    await originalSaleReturn(6,8);
+  }
   await owner.query('COMMIT');
   const originalReturns=await shopRead(
     "SELECT e.batch_id,COALESCE(SUM(e.pieces),0)::int AS pieces "+

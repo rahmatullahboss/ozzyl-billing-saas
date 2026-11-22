@@ -15,7 +15,7 @@ import {formatReturnStockCounts} from './return-stock-summary.js';
 import {useLanguage,getStoredLanguage,translate} from '../i18n.js';
 
 type Choice={received:string;cancel:string;inspected:boolean;condition:'RESTOCKABLE'|'DAMAGED';damagedPackSerials?:string;
-  originalSaleMovementId?:string};
+  originalSaleMovementId?:string;originalBatchSaleEventId?:string};
 type Props={
   open:boolean;shopId:string;detail:TrackedOrderDetailResponse;active:boolean;role:'OWNER'|'CASHIER';
   onClose:()=>void;onRecorded:(result:TrackedReturnRecord)=>void;onUnavailable?:()=>void;
@@ -129,17 +129,18 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
       const damagedPackSerials=(selected.damagedPackSerials??'').split(/[\r\n,]+/).map(x=>x.trim().toUpperCase()).filter(Boolean);
       if(l.sealedPackGroups?.length&&received>0n&&selected.condition==='DAMAGED'&&(!g16||BigInt(damagedPackSerials.length)!==received/1000n*BigInt(l.sellingFactor??'0')||new Set(damagedPackSerials).size!==damagedPackSerials.length))return {error:l.description+': Scan all exact original serials in the damaged packs'};
       const isPharmacy=pharmacySources.pharmacyLineIds.includes(l.id);
-      let originalSaleMovementId:string|undefined;
+      let originalSaleMovementId:string|undefined,originalBatchSaleEventId:string|undefined;
       if(isPharmacy&&received>0n){
-        const sources=pharmacySources.sources.filter(x=>
-          x.invoiceLineId===l.id&&BigInt(x.remainingBase)>0n);
-        const chosen=selected.originalSaleMovementId||
-          (sources.length===1?sources[0].originalSaleMovementId:'');
-        const source=sources.find(x=>x.originalSaleMovementId===chosen);
-        if(!source)return {error:l.description+': সঠিক মূল হ্যান্ডওভার নির্বাচন করুন'};
-        if(received%1000n!==0n||received/1000n>BigInt(source.remainingBase))
-          return {error:l.description+': মূল handover-এ এত ওষুধ ফেরত দেওয়ার অবশিষ্ট নেই'};
-        originalSaleMovementId=chosen;
+        const lots=(pharmacySources.exactBatchSources??[]).filter(x=>x.invoiceLineId===l.id&&BigInt(x.remainingBase)>0n);
+        const lot=lots.find(x=>x.originalBatchSaleEventId===selected.originalBatchSaleEventId)|| (lots.length===1?lots[0]:undefined);
+        if(!lot)return {error:l.description+': সঠিক মূল ব্যাচ নির্বাচন করুন'};
+        const factor=l.sellingUnitId?BigInt(l.sellingFactor??'0'):1n;
+        if(factor<=0n||received*factor%1000n!==0n||received*factor/1000n>BigInt(lot.remainingBase))
+          return {error:l.description+': মূল ব্যাচে এত ওষুধ ফেরত দেওয়ার অবশিষ্ট নেই'};
+        if(lots.length>1&&!pharmacySources.exactBatchReturnReady)
+          return {error:l.description+': মূল ব্যাচ ফেরত মাইগ্রেশন প্রয়োজন'};
+        originalSaleMovementId=lot.originalSaleMovementId;
+        if(pharmacySources.exactBatchReturnReady)originalBatchSaleEventId=lot.originalBatchSaleEventId;
       }
       items.push({invoiceLineId:l.id,quantity:quantityFromMilli(received+cancel),
         receivedQuantity:quantityFromMilli(received),inspected:received>0n,
@@ -147,6 +148,7 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
         // database triggers force original-lot QUARANTINE.
         restockable:received>0n&&(isPharmacy||selected.condition==='RESTOCKABLE'),
         ...(originalSaleMovementId?{originalSaleMovementId}:{}),
+        ...(originalBatchSaleEventId?{originalBatchSaleEventId}:{}),
         ...(l.sealedPackGroups?.length?{
           ...(received>0n?{physicalPackIds:receivedSerials[l.id]??[],...(selected.condition==='RESTOCKABLE'?{intactSealsInspected:true as const}:{damagedPackSerialNumbers:damagedPackSerials})}:{}),
           ...(cancel>0n?{releasePhysicalPackIds:reservedSerials[l.id]??[]}:{}),
@@ -333,19 +335,18 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
                   {pharmacySources?.pharmacyLineIds.includes(l.id)?<>
                     <p className="retail-refund-notice">Pharmacy return: শারীরিকভাবে গ্রহণ করা ওষুধ সবসময় আসল Batch-এর QUARANTINE-এ যাবে; সরাসরি বিক্রয়যোগ্য নয়।</p>
                     {(()=>{
-                      const sources=(pharmacySources.sources.filter(s=>s.invoiceLineId===l.id&&
-                        BigInt(s.remainingBase)>0n));
-                      return sources.length>1?<label>ওষুধটি কোন Original Handover থেকে ফেরত এসেছে?
-                        <select required value={v.originalSaleMovementId??''}
-                          onChange={e=>changeChoice(l.id,{originalSaleMovementId:e.target.value})}>
-                          <option value="">মূল হ্যান্ডওভার নির্বাচন করুন</option>
-                          {sources.map(s=><option key={s.originalSaleMovementId} value={s.originalSaleMovementId}>
-                            {s.handoverOn??'Original Sale'} · অবশিষ্ট {s.remainingBase} পিস · {s.originalSaleMovementId.slice(0,8)}
+                      const sources=(pharmacySources.exactBatchSources??[]).filter(s=>s.invoiceLineId===l.id&&BigInt(s.remainingBase)>0n);
+                      return sources.length>1?<label>ওষুধটির মূল ব্যাচ নির্বাচন করুন
+                        <select required value={v.originalBatchSaleEventId??''}
+                          onChange={e=>changeChoice(l.id,{originalBatchSaleEventId:e.target.value})}>
+                          <option value="">মূল ব্যাচ নির্বাচন করুন</option>
+                          {sources.map(s=><option key={s.originalBatchSaleEventId} value={s.originalBatchSaleEventId}>
+                            {s.batchNumber} · {s.expiresOn} · অবশিষ্ট {s.remainingBase} পিস · {s.originalBatchSaleEventId.slice(0,8)}
                           </option>)}
                         </select>
                       </label>:sources.length===1?
-                        <small>Original Handover: {sources[0].handoverOn??'Sale'} · অবশিষ্ট {sources[0].remainingBase} পিস</small>:
-                        <p role="alert">মূল হ্যান্ডওভারে ফেরত নেওয়ার মতো ওষুধ নেই</p>;
+                        <small>Batch: {sources[0].batchNumber} · {sources[0].expiresOn} · অবশিষ্ট {sources[0].remainingBase} পিস</small>:
+                        <p role="alert">মূল ব্যাচে ফেরত নেওয়ার মতো ওষুধ নেই</p>;
                     })()}
                   </>:<label>{t('partial.condition')}
                     <select value={v.condition} onChange={e=>changeChoice(l.id,{condition:e.target.value as Choice['condition']})}>
