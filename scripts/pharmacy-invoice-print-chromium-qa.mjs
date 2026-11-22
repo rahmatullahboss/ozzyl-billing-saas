@@ -65,4 +65,20 @@ try{
  }
  assert.equal(pageGroups,16);
  console.log(JSON.stringify({status:'PHARMACY_PAGE_CHROMIUM_PASS',groups:pageGroups,device:false}));
+ const pdfProof=await page.evaluate(async()=>{
+   const {createCustomerInvoicePdf}=await import('/customer-invoice-pdf.ts');
+   const sample={invoice:{number:'QA-123',issuedAt:'2026-11-22T10:00:00+06:00',status:'POSTED',storeName:'Synthetic pharmacy',customerName:'Synthetic customer',lines:[{description:'Synthetic medicine',quantity:'4',lineTotalMinor:400,originalBatches:[{batchNumber:'PDF-LOT-A',expiresOn:'2027-01-10',manufacturer:'PDF-Maker-A',soldBase:'3'},{batchNumber:'PDF-LOT-B',expiresOn:'2027-02-20',manufacturer:'PDF-Maker-B',soldBase:'1'}]}]},original:{totalMinor:400,initialPaidMinor:400},current:{status:'POSTED',collectedMinor:400,refundedMinor:0,creditMinor:0,internalCreditAppliedMinor:0,internalCreditReleasedMinor:0,outstandingMinor:0,payments:[]},installments:[]};
+   const proto=CanvasRenderingContext2D.prototype,original=proto.fillText;
+   const results=[];let text=[];
+   proto.fillText=function(value,...args){text.push(String(value));return original.call(this,value,...args)};
+   try{
+     for(const lang of ['bn','en']){
+       text=[];const bytes=await createCustomerInvoicePdf(sample,lang);
+       results.push({lang,bytes:bytes.length,validHeader:String.fromCharCode(...bytes.slice(0,5))==='%PDF-',exact:['PDF-LOT-A','PDF-LOT-B','PDF-Maker-A','PDF-Maker-B','2027-01-10','2027-02-20',lang==='bn'?'3 পিস':'3 pcs',lang==='bn'?'1 পিস':'1 pcs'].every(value=>text.join(' ').includes(value))});
+     }
+   }finally{proto.fillText=original}
+   return results;
+ });
+ for(const proof of pdfProof){assert.ok(proof.validHeader&&proof.exact&&proof.bytes>0,JSON.stringify(proof));console.log('PHARMACY_DIGITAL_PDF_PASS',proof.lang,proof.bytes);}
+ assert.equal(pdfProof.length,2);
 }finally{await browser?.close();await server?.close()}

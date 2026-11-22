@@ -13,7 +13,7 @@ process.env.OZZYL_CUSTOMER_INVOICE_ENABLED='true';
 const SHOP=randomUUID(),OTHER=randomUUID(),BILL=randomUUID(),OWNER=randomUUID();
 const NOW=new Date('2026-11-15T09:00:00Z');
 type Link={id:string;shop:string;invoice:string;hash:string;expires:Date;revoked:boolean};
-async function setup(opts:{status?:string;expired?:boolean;tracked?:boolean;refund?:boolean;membership?:boolean;exchange?:boolean;shopOptedIn?:boolean}={}){
+async function setup(opts:{status?:string;expired?:boolean;tracked?:boolean;refund?:boolean;membership?:boolean;exchange?:boolean;shopOptedIn?:boolean;pharmacy?:boolean;batchSchema?:boolean}={}){
  const seed=createInvoiceShareToken();
  const links:Link[]=[{id:randomUUID(),shop:SHOP,invoice:BILL,hash:seed.tokenHashHex,
   expires:new Date(NOW.getTime()+(opts.expired?-1000:60000)),revoked:false}];
@@ -45,7 +45,9 @@ async function setup(opts:{status?:string;expired?:boolean;tracked?:boolean;refu
    name:'Showroom',receipt_address:'Market',receipt_phone:'Shop contact',
    receipt_footer:'Thank you',internal_note:'HIDDEN_VALUE'
   }]);
-  if(sql.includes('FROM invoice_lines WHERE'))return rows([{
+  if(sql.includes("to_regclass('public.pharmacy_batch_events')"))return rows([{ready:opts.batchSchema!==false}]);
+  if(sql.includes('JOIN public.pharmacy_batch_events'))return rows(opts.pharmacy?[{invoiceLineId:'line-qa',batchNumber:'QA-LOT-01',expiresOn:'2027-01-10',manufacturer:'Synthetic manufacturer',soldBase:'1',handoverId:'HIDDEN_VALUE',locationId:'HIDDEN_VALUE',costMinor:'HIDDEN_VALUE'}]:[]);
+  if(sql.includes('FROM invoice_lines WHERE'))return rows([{id:'line-qa',
    description:'Refrigerator',quantity:'1',unit_price_minor:'20000',
    total_minor:'20000',unit_code:'PCS',supplier_cost_minor:'HIDDEN_VALUE'
   }]);
@@ -101,6 +103,13 @@ test('valid public invoice is redacted, audited and non-cacheable',async()=>{
   assert.equal(r.body.includes('HIDDEN_VALUE'),false);
   assert.equal(h.reads,1);
  }finally{await h.app.close();}
+});
+test('authorized customer invoice shares original batch print facts only; old schema remains compatible',async()=>{
+ const h=await setup({pharmacy:true,refund:true});
+ try{const r=await h.view(h.seed.token);assert.equal(r.statusCode,200,r.body);assert.deepEqual(r.json().invoice.lines[0].originalBatches,[{batchNumber:'QA-LOT-01',expiresOn:'2027-01-10',manufacturer:'Synthetic manufacturer',soldBase:'1'}]);assert.ok(!r.body.includes('HIDDEN_VALUE'));}
+ finally{await h.app.close();}
+ const legacy=await setup({pharmacy:true,batchSchema:false});
+ try{const r=await legacy.view(legacy.seed.token);assert.equal(r.statusCode,200,r.body);assert.equal(r.json().invoice.lines[0].originalBatches,undefined);}finally{await legacy.app.close();}
 });
 test('forged, malformed, cross-shop and expired access fails closed',async()=>{
  const h=await setup();
