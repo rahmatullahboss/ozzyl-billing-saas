@@ -57,6 +57,7 @@ export type G10ServerQuote={
   downgradeRefundWriterCertified:boolean;
   serialRequirements?:{original:boolean;replacement:boolean};
   warrantyCarryoverReady?:boolean;
+  serialSelectionVerified?:boolean;
 };
 export type G10CommitReceipt={
   originalInvoiceId:string;
@@ -134,6 +135,7 @@ export function g10PostingBlocker(input:{
   const validSet=(keys:string[],required:boolean,quantity:string)=>keys.length===(required?Number(quantity):0)&&keys.length<=50&&keys.every(s=>s.length>=4&&s.length<=120&&[...s].every(c=>c.charCodeAt(0)>=32&&c.charCodeAt(0)!==127))&&new Set(keys).size===keys.length;
   if(!validSet(originalSerials,quote.serialRequirements?.original===true,draft.returnedQuantity)||!validSet(replacementSerials,quote.serialRequirements?.replacement===true,draft.replacementQuantity))return 'G10_SERIAL_EXACT_QUANTITY_REQUIRED';
   if(originalSerials.some(s=>replacementSerials.includes(s)))return 'G10_SERIAL_REPLACEMENT_REQUIRES_DIFFERENT_UNIT';
+  if(quote.serialSelectionVerified===false&&(originalSerials.length||replacementSerials.length))return 'G10_SERIAL_REQUOTE_REQUIRED';
   if(draft.warrantyReplacement?.coveragePolicy==='REMAINING_ORIGINAL_TERMS'&&quote.warrantyCarryoverReady!==true)return 'G10_WARRANTY_CARRYOVER_SCHEMA_PENDING';
   if(draft.warrantyReplacement){
     const w=draft.warrantyReplacement;
@@ -258,6 +260,9 @@ export function g10QuoteRequestBody(draft:G10ExchangeDraft){
     replacementProductId:draft.replacementProductId,
     ...(draft.replacementSellingUnitId?
       {replacementSellingUnitId:draft.replacementSellingUnitId}:{}),
+    ...(serialKeys(draft.originalSerialNumbers).length?{originalSerialNumbers:serialKeys(draft.originalSerialNumbers)}:{}),
+    ...(serialKeys(draft.replacementSerialNumbers).length?{replacementSerialNumbers:serialKeys(draft.replacementSerialNumbers)}:{}),
+    ...(draft.warrantyReplacement?{warrantyReplacement:draft.warrantyReplacement}:{}),
     ...(packIds(draft.originalPhysicalPackIds).length?{originalPhysicalPackIds:packIds(draft.originalPhysicalPackIds)}:{}),
     ...(packIds(draft.replacementPhysicalPackIds).length?{replacementPhysicalPackIds:packIds(draft.replacementPhysicalPackIds)}:{}),
     replacementQuantity:draft.replacementQuantity,

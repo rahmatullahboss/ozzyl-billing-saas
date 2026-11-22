@@ -82,7 +82,15 @@ export async function readExchangeSerialRequirements(tx:PoolClient,shop:string,o
   return {ready:true,...flags.rows[0]};
 }
 
+type SerialSelectionIntent=Pick<ExchangeIntent,'originalInvoiceLineId'|'replacementProductId'|'returnedQuantity'|'replacementQuantity'|'originalSerialNumbers'|'replacementSerialNumbers'|'warrantyReplacement'>;
 export async function lockExchangeSerials(tx:PoolClient,shop:string,originalProduct:string,originalUnit:UnitCode,replacementUnit:UnitCode,intent:ExchangeIntent):Promise<LockedExchangeSerials>{
+  return inspectExchangeSerials(tx,shop,originalProduct,originalUnit,replacementUnit,intent,true);
+}
+/** Advisory legacy quote only. No row locks or writes; canonical POST independently locks and revalidates. */
+export async function previewExchangeSerials(tx:PoolClient,shop:string,originalProduct:string,originalUnit:UnitCode,replacementUnit:UnitCode,intent:SerialSelectionIntent):Promise<void>{
+  await inspectExchangeSerials(tx,shop,originalProduct,originalUnit,replacementUnit,intent,false);
+}
+async function inspectExchangeSerials(tx:PoolClient,shop:string,originalProduct:string,originalUnit:UnitCode,replacementUnit:UnitCode,intent:SerialSelectionIntent,lock:boolean):Promise<LockedExchangeSerials>{
   const {ready,old_tracked,new_tracked}=await readExchangeSerialRequirements(tx,shop,originalProduct,intent.replacementProductId,intent.originalInvoiceLineId);
   const supplied=Boolean(intent.originalSerialNumbers?.length||intent.replacementSerialNumbers?.length);
   if(!ready){if(supplied||intent.warrantyReplacement)fail('G10_SERIAL_SCHEMA_REQUIRED');return {old:[],replacement:[]};}
@@ -96,7 +104,7 @@ export async function lockExchangeSerials(tx:PoolClient,shop:string,originalProd
   }catch{throw new ExchangeSerialError('G10_SERIAL_EXACT_QUANTITY_REQUIRED');}
   if(oldKeys.some(k=>newKeys.includes(k)))fail('G10_SERIAL_REPLACEMENT_REQUIRES_DIFFERENT_UNIT');
   const selected=await tx.query<Unit>(`SELECT id,serial_key,product_id,receipt_line_id,state,invoice_line_id,handover_line_id
-      FROM electronics_serial_units WHERE shop_id=$1 AND serial_key=ANY($2::text[]) ORDER BY id FOR UPDATE`,
+      FROM electronics_serial_units WHERE shop_id=$1 AND serial_key=ANY($2::text[]) ORDER BY id ${lock?'FOR UPDATE':''}`,
     [shop,[...oldKeys,...newKeys]]);
   const byKey=new Map(selected.rows.map(u=>[u.serial_key,u]));
   const old=oldKeys.map(k=>byKey.get(k)),replacement=newKeys.map(k=>byKey.get(k));
@@ -115,7 +123,7 @@ export async function lockExchangeSerials(tx:PoolClient,shop:string,originalProd
         AND e.invoice_line_id=w.invoice_line_id AND e.event_type='DELIVERED')`,[shop,intent.originalInvoiceLineId,ids]);
     if(proof.rows[0].n!==old.length)fail('G10_SERIAL_ORIGINAL_ENTITLEMENT_MISSING');
     const open=await tx.query<{id:string;status:string;serial_invoice_line_id:string}>(`SELECT id,status,serial_invoice_line_id FROM warranty_claims WHERE shop_id=$1 AND serial_unit_id=ANY($2::uuid[])
-      AND status NOT IN('RESOLVED','REJECTED') ORDER BY id FOR UPDATE`,[shop,ids]);
+      AND status NOT IN('RESOLVED','REJECTED') ORDER BY id ${lock?'FOR UPDATE':''}`,[shop,ids]);
     if(intent.warrantyReplacement){
       const claim=open.rows[0];
       if(open.rowCount!==1||claim.id!==intent.warrantyReplacement.claimId||claim.status!=='REPLACEMENT_APPROVED'||claim.serial_invoice_line_id!==intent.originalInvoiceLineId)fail('G10_WARRANTY_APPROVED_CLAIM_REQUIRED');

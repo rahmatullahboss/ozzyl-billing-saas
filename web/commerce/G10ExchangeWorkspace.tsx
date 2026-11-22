@@ -100,7 +100,7 @@ export function G10ExchangeWorkspace({
   const patch=(fields:Partial<G10ExchangeDraft>)=>{
     if('originalInvoiceId' in fields||'originalInvoiceLineId' in fields){
       setClaimSelection('');setNewSaleTerms('');
-      fields={...fields,warrantyReplacement:undefined};
+      fields={...fields,warrantyReplacement:undefined,ownerConfirmedPhysicalCashHandover:false,physicalCashShiftId:undefined,physicalCashRefundReference:undefined,originalReturnInspected:false};
     }
     setDraft(previous=>({...previous,...fields}));
     const quoteInputs=['originalInvoiceId','originalInvoiceLineId',
@@ -388,6 +388,7 @@ export function G10ExchangeWorkspace({
           </details>;
         })}
       </div>}
+      {quote.serialSelectionVerified&&<p role="status">সার্ভারে নির্বাচিত মূল ও নতুন Serial যাচাই হয়েছে; পোস্ট করার সময় আবার যাচাই হবে।</p>}
       {quote.serialRequirements&&<p role="status">{quote.serialRequirements.original?'ফেরত পণ্যের সঠিক Serial / IMEI আবশ্যক। ':''}{quote.serialRequirements.replacement?'নতুন পণ্যের সঠিক Serial / IMEI আবশ্যক।':''}</p>}
       {quote.reason==='G10_ACTIVE_LOCATION_WRITER_PENDING'&&
         <p role="status">শাখার মূল custody অনুযায়ী quotation; ACTIVE exchange writer অনুমোদিত না হওয়া পর্যন্ত লেনদেন বন্ধ।</p>}
