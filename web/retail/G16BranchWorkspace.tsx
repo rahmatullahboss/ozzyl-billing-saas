@@ -6,6 +6,7 @@ import {G16ProductAvailability} from './G16ProductAvailability.js';
 import {G16SerialInspection} from './G16SerialInspection.js';
 import {G16NonstockSerials} from './G16NonstockSerials.js';
 import {G16HistoricalSerialRelease} from './G16HistoricalSerialRelease.js';
+import {G16SealedShortage} from './G16SealedShortage.js';
 import {G16TransferSerialPicker} from './G16TransferSerialPicker.js';
 
 type Branch={id:string;code:string;name:string;active:boolean;revision:string};
@@ -14,7 +15,7 @@ type Transfer={id:string;status:string;revision:string;sourceCode:string;destina
   inTransitBase:string;requestedAt:string};
 type Progress={requestedBase:number;approvedBase:number;dispatchedBase:number;
   acceptedBase:number;quarantinedBase:number;lostBase:number;returnedBase:number;returnReceivedBase?:number};
-type SerialOption={id:string;serialNumber:string;packKind?:'BOX'|'CARTON';memberIds?:string[];quarantineAllowed?:boolean;lossAllowed?:boolean};
+type SerialOption={id:string;serialNumber:string;packKind?:'BOX'|'CARTON';memberIds?:string[];quarantineAllowed?:boolean;lossAllowed?:boolean;shortageAllowed?:boolean;members?:{unitId:string;serialNumber:string}[]};
 type BatchOption={id:string;batchNumber:string;expiresOn:string;pieces:string;recalled:boolean;canAccept:boolean};
 type SerialLane='dispatch'|'accepted'|'quarantine'|'lost'|'returned'|'reverse';
 type Line={id:string;productId:string;unitCode:string;progress:Progress;
@@ -498,6 +499,9 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
 
           <button className="primary" disabled={pending}>Receive / Reconcile</button>
         </form>}
+        {owner&&['DISPATCHED','PARTIALLY_RECEIVED'].includes(transferStatus)&&<G16SealedShortage key={shopId+':'+detail.transfer.id+':'+detail.transfer.revision} shopId={shopId} transferId={detail.transfer.id} revision={detail.transfer.revision} disabled={pending}
+          roots={detail.lines.flatMap(l=>(l.serialOptions?.forward??[]).flatMap(p=>p.shortageAllowed&&p.packKind&&p.members&&p.members.length>1&&p.members.length===p.memberIds?.length?[{id:p.id,lineId:l.id,packKind:p.packKind,members:p.members}]:[]))}
+          locations={locations.filter(l=>l.active&&l.kind==='QUARANTINE'&&l.branchId===locations.find(d=>d.id===detail.transfer.destination_location_id)?.branchId)} onRecorded={refresh}/>}
         {['DISPATCHED','PARTIALLY_RECEIVED'].includes(transferStatus)&&
           detail.lines.some(l=>(l.returnInTransitBase??0)>0)&&<form onSubmit={e=>{e.preventDefault();
             const lines=detail.lines.filter(l=>number(originReturnAmounts[l.id]??'0')>0).map(l=>({

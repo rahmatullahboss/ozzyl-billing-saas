@@ -466,6 +466,12 @@
       "path": "sql/candidates/agent_c_g16_immediate_refund_allocation_UNNUMBERED.sql",
       "sha256": "d11aa41bc278af7253fd0b08f65bfa3b4bcfddbb784b524c6b5e7c5301b73b1c",
       "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 77,
+      "path": "sql/candidates/agent_a_sealed_pack_shortage_UNNUMBERED.sql",
+      "sha256": "d8411ae4e7dcea146ad68fbfef6554a2c6430700cf2700b945b849bbf0509157",
+      "admission": "NOT_ADMITTED"
     }
   ]
 }

@@ -61,7 +61,7 @@ const disposition=z.strictObject({lineId:uuid,acceptedBase:nonnegative,
   acceptedSerialIds:serialIds,quarantinedSerialIds:serialIds,lostSerialIds:serialIds,returnedSerialIds:serialIds,acceptedBatchIds:serialIds,returnedBatchIds:serialIds});
 const receiptInput=z.strictObject({expectedRevision:revision,
   lines:z.array(disposition).min(1).max(100),
-  quarantineLocationId:uuid.optional(),inspectionEvidence:z.string().trim().min(5).max(1000)});
+  quarantineLocationId:uuid.optional(),damagedShortageRootIds:z.array(uuid).min(1).max(100).optional(),inspectionEvidence:z.string().trim().min(5).max(1000)});
 const returnReceiptInput=z.strictObject({expectedRevision:revision,
   inspectionEvidence:z.string().trim().min(12).max(1000),
   lines:z.array(z.strictObject({lineId:uuid,receivedBackBase:base,receivedBackSerialIds:serialIds,receivedBackBatchIds:serialIds})).min(1).max(100)});

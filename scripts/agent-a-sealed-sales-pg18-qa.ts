@@ -341,6 +341,31 @@ try{
     }
     console.log('A00 PACK QUARANTINE PASS: whole carton and box receipt, explicit unpack, replay, unchanged money/stock, original inspected release and one-unit witnessed disposal');
    }
+   if(process.env.AGENT_A_SEALED_SHORTAGE_QA==='YES'){
+    const qloc=randomUUID();
+    await scope(admin,tx=>tx.query("INSERT INTO inventory_locations(shop_id,id,branch_id,code,name,kind,created_by) VALUES($1,$2,$3,'QSHORT','Shortage inspection','QUARANTINE',$4)",[shop,qloc,otherBranch,owner]));
+    const t=await start(location,destination,4);
+    assert.equal((await post(t.path+'/dispatch',{expectedRevision:2,lines:[{lineId:t.line,dispatchBase:4,dispatchSerialIds:ids}]})).statusCode,200);
+    const before=await exact(),balanceBefore=await balances(),qids=ids.slice(0,3),lost=ids.slice(3);
+    const line={lineId:t.line,acceptedBase:0,quarantinedBase:3,quarantinedSerialIds:qids,lostBase:1,lostSerialIds:lost,returnedBase:0};
+    const body={expectedRevision:3,quarantineLocationId:qloc,inspectionEvidence:'Owner witnessed damaged opened carton and missing exact serial',damagedShortageRootIds:[carton],lines:[line]};
+    for(const invalid of [{...body,damagedShortageRootIds:undefined},{...body,damagedShortageRootIds:[children[0]]},{...body,damagedShortageRootIds:[carton,carton]},{...body,lines:[{...line,lostBase:0,lostSerialIds:[]}]},{...body,lines:[{...line,acceptedBase:1,acceptedSerialIds:[qids[0]],quarantinedBase:2,quarantinedSerialIds:qids.slice(1)}]}]){
+     const denied=await post(t.path+'/receipts',invalid);assert.ok(denied.statusCode>=400&&denied.statusCode<500,denied.body);assert.deepEqual(await exact(),before);assert.deepEqual(await balances(),balanceBefore);
+    }
+    const cashier=await fastify!.inject({method:'POST',url:'/api/shops/'+shop+t.path+'/receipts',headers:{cookie:'ozzyl_session='+cashierToken,'x-ozzyl-client':'1','idempotency-key':key()},payload:body});assert.equal(cashier.statusCode,403,cashier.body);
+    const idem=key(),pair=await Promise.all([post(t.path+'/receipts',body,idem),post(t.path+'/receipts',body,idem)]);
+    for(const r of pair)assert.equal(r.statusCode,200,r.body);
+    assert.deepEqual(pair.map(r=>r.json().replayed).sort(),[false,true]);assert.deepEqual(await balances(),{global:12,src:9,dst:0,transit:0});
+    const states=await exact();assert.ok(states.filter(u=>qids.includes(u.id)).every(u=>u.state==='AVAILABLE'&&u.custody_location_id===qloc&&u.location_id===qloc&&u.box_id===null));
+    assert.ok(states.filter(u=>lost.includes(u.id)).every(u=>u.state==='TRANSFER_LOST'&&u.custody_phase==='LOST'&&u.custody_location_id===null&&u.box_id===null));
+    const proof=await scope(admin,tx=>tx.query("SELECT e.before_state,e.affected_unit_ids,s.delta_pieces::int delta FROM electronics_serial_pack_events e JOIN stock_movements s ON s.shop_id=e.shop_id AND s.product_id=e.product_id AND s.reason='G16 approved transfer loss '||e.transfer_event_id::text WHERE e.shop_id=$1 AND e.kind='TRANSFER_SHORTAGE_OPEN'",[shop]));
+    assert.equal(proof.rows.length,1);assert.equal(proof.rows[0].delta,-1);assert.deepEqual(proof.rows[0].affected_unit_ids,ids.slice().sort());
+    const opts=(await get('/inventory-locations/'+qloc+'/quarantined-serials')).json().units;assert.deepEqual(opts.map((u:any)=>u.id).sort(),qids.slice().sort());
+    const release=await post('/inventory-locations/'+qloc+'/release-serial',{unitId:opts[0].id,destinationLocationId:destination,expectedTransferId:opts[0].expectedTransferId,inspectionEvidence:'Exact present member physically verified after shortage'});assert.equal(release.statusCode,200,release.body);
+    assert.deepEqual(await balances(),{global:12,src:9,dst:1,transit:0});
+    assert.equal((await post(t.path+'/receipts',body)).statusCode,409);
+    console.log('AGENT_A_SEALED_SHORTAGE_PASS exact missing and quarantine members, rollback, parallel replay, recognized loss and subsequent salvage');
+   }
    if(process.env.AGENT_B_WHOLE_PACK_LOSS_QA==='YES'){
     assert.equal(process.env.A00_PACK_QUARANTINE_QA,undefined);
     const boxMembers=(await exact()).filter(u=>u.box_id===boxes[0]).map(u=>u.id);
