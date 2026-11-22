@@ -44,7 +44,7 @@ const finalCount=87+executionCandidates.length;
 const unifiedLifecycle=(batch==='combined'||pinned54)&&executionCandidates.some(c=>c.filename==='a00_exact_partial_nonstock_compat_UNNUMBERED.sql');
 const unifiedStockDisposal=unifiedLifecycle&&executionCandidates.some(c=>c.filename==='serial_p0_joint_stock_disposal_UNNUMBERED.sql');
 const unifiedAuthorityReader=unifiedLifecycle&&executionCandidates.some(c=>c.filename==='g16_authorization_helper_least_privilege_UNNUMBERED.sql');
-const unifiedSerialEventColumns=['order_partial_return_id','warranty_service_event_id','nonstock_origin_event_id','nonstock_location_id','nonstock_reference',...(unifiedStockDisposal?['stock_disposal_id']:[])];
+const unifiedSerialEventColumns=['order_partial_return_id','warranty_service_event_id','nonstock_origin_event_id','nonstock_location_id','nonstock_reference',...(unifiedStockDisposal?['stock_disposal_id']:[]),...(combinedManifest?.candidates.some(c=>c.path.endsWith('/agent_a_tracked_nonstock_salvage_UNNUMBERED.sql'))?['nonstock_destination_id']:[])];
 const candidateBytes=async item=>{
   const bytes=item.source?pendingBytes(item):await readFile(new URL('../sql/candidates/'+item.filename,import.meta.url));
   assert.equal(createHash('sha256').update(bytes).digest('hex'),item.sha256,item.filename+' exact-byte drift');
