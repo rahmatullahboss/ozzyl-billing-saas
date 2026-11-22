@@ -83,7 +83,7 @@ try{
     (SELECT count(*)::int FROM pharmacy_lot_custody_actions WHERE shop_id=$1) actions`,[shop,product,loc])).rows[0];});return result;};
   const before=await read();assert.equal(before.holdReady,true);
   const b=before.batches.find((v:any)=>v.batch_number==='DIGITAL-LOT-B');
-  assert.equal(b.location_hold_ready,true);assert.equal(b.saleable_pieces,'4');
+  assert.equal(b.location_hold_ready,true);assert.deepEqual(b.location_hold_kinds,['RECALL','QUARANTINE']);assert.equal(b.saleable_pieces,'4');
   const endpoint='/pharmacy/lots/'+b.id+'/hold';
   const cashier=randomUUID(),cashierToken=randomUUID()+randomUUID();
   await scope(async tx=>{
@@ -106,9 +106,9 @@ try{
   const after=await read(),held=after.batches.find((v:any)=>v.id===b.id);
   assert.equal(held.saleable_pieces,'0');assert.equal(held.quarantined_pieces,'4');assert.equal(held.source_location_id,loc);assert.equal(held.location_proven,true);
   assert.equal(after.products[0].provenanced_saleable_base,'2');
-  assert.equal(held.location_disposal_ready,false);
+  assert.equal(held.location_disposal_ready,false);assert.deepEqual(held.location_hold_kinds,['RECALL']);
   const recall=await send('POST',endpoint,{...payload,kind:'RECALL'});assert.equal(recall.statusCode,201,recall.body);
-  assert.equal((await read()).batches.find((v:any)=>v.id===b.id).recalled,true);
+  const recalled=(await read()).batches.find((v:any)=>v.id===b.id);assert.equal(recalled.recalled,true);assert.equal(recalled.location_hold_ready,false);assert.deepEqual(recalled.location_hold_kinds,[]);
   assert.equal((await send('POST',endpoint,{...payload,kind:'RECALL'})).statusCode,409);
   assert.deepEqual(await facts(),{...original,actions:original.actions+2});
   const bill=(quantity:string)=>({sourceLocationId:loc,customer:{name:'Synthetic customer',phone:'01700000000'},lines:[{description:'Synthetic medicine',quantity,unitPriceMinor:100,productId:product}],payments:[{method:'MANUAL_BANK',amountMinor:Number(quantity)*100}]});

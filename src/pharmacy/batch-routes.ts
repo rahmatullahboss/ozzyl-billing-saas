@@ -197,8 +197,30 @@ export async function registerPharmacyBatchRoutes(app:FastifyInstance){
             AND NOT EXISTS(SELECT 1 FROM pharmacy_operator_verification_requests later WHERE later.shop_id=r.shop_id AND later.operator_user_id=r.operator_user_id
                 AND (later.requested_at,later.id)>(r.requested_at,r.id)))`,[shopId,batches.rows.slice(0,250).map(b=>b.id),actor.id])).rows:[];
        const disposalByLot=new Map(eligible.map(({batch_id,...loc})=>[batch_id,loc]));
+       // Advisory eligibility mirrors the original hold writer. It is not a
+       // dispensing approval; the writer rechecks locks and state at submission.
+       const holdProof=locationScoped&&capabilities.locatedHold&&batches.rows.length?(await tx.query<{batch_id:string}>(`SELECT v.batch_id
+         FROM g16_pharmacy_lot_location v JOIN inventory_locations l ON l.shop_id=v.shop_id AND l.id=v.source_location_id
+         JOIN location_stock s ON s.shop_id=v.shop_id AND s.location_id=l.id AND s.product_id=v.product_id
+         JOIN catalog_products p ON p.shop_id=v.shop_id AND p.id=v.product_id
+         WHERE v.shop_id=$1 AND v.batch_id=ANY($2::uuid[]) AND v.location_proven AND v.transit_line_id IS NULL
+           AND l.active AND l.kind IN('SALEABLE','QUARANTINE')
+           AND (l.branch_id IS NULL OR EXISTS(SELECT 1 FROM branches br WHERE br.shop_id=l.shop_id AND br.id=l.branch_id AND br.active))
+           AND p.track_stock AND p.unit_code='PCS' AND p.reserved_pieces=0 AND s.reserved_base=0
+           AND v.saleable_pieces+v.quarantined_pieces>0 AND (v.saleable_pieces=0 OR v.quarantined_pieces=0)
+           AND s.physical_base>=v.saleable_pieces+v.quarantined_pieces
+           AND NOT EXISTS(SELECT 1 FROM electronics_serial_units e WHERE e.shop_id=p.shop_id AND e.product_id=p.id)
+           AND NOT EXISTS(SELECT 1 FROM product_pack_allocations e WHERE e.shop_id=p.shop_id AND e.product_id=p.id)
+           AND NOT EXISTS(SELECT 1 FROM product_bundle_components e WHERE e.shop_id=p.shop_id AND e.product_id=p.id)
+           AND NOT EXISTS(SELECT 1 FROM catalog_product_variants e WHERE e.shop_id=p.shop_id AND e.product_id=p.id)`,
+         [shopId,batches.rows.slice(0,250).map(b=>b.id)])).rows:[];
+       const holdable=new Set(holdProof.map(x=>x.batch_id));
+       const holdKinds=(b:typeof batches.rows[number]):string[]=>{
+         if(!holdable.has(b.id))return [];
+         return [...(!b.recalled?['RECALL']:[]),...(BigInt(b.saleable_pieces)>0n?['QUARANTINE',...(b.days_to_expiry<=0?['EXPIRE_HOLD']:[])]:[])];
+       };
       return {products:products.rows.slice(0,100).map(p=>{const available=transferSchema?(totalsByProduct.get(p.id)?.ready??'0'):p.provenanced_saleable_base;return {...p,provenanced_saleable_base:available,...(transferSchema?{in_transit_base:totalsByProduct.get(p.id)?.in_transit??'0'}:{}),low_stock:p.low_stock_enabled===true&&BigInt(available)<=BigInt(p.min_stock_pieces)};}),locationScoped,batches:batches.rows.slice(0,250).map(b=>({
-        ...b,location_hold_required:locationScoped,location_hold_ready:locationScoped&&capabilities.locatedHold&&byBatch.get(b.id)?.location_proven===true&&!!byBatch.get(b.id)?.source_location_id&&!byBatch.get(b.id)?.transit_line_id&&BigInt(b.saleable_pieces)+BigInt(b.quarantined_pieces)>0n,location_disposal_required:locationScoped,location_disposal_ready:locationScoped&&disposalByLot.has(b.id),
+        ...b,location_hold_required:locationScoped,location_hold_ready:locationScoped&&holdKinds(b).length>0,...(locationScoped?{location_hold_kinds:holdKinds(b)}:{}),location_disposal_required:locationScoped,location_disposal_ready:locationScoped&&disposalByLot.has(b.id),
          current_locations:locationScoped?(disposalByLot.has(b.id)?[disposalByLot.get(b.id)]:[]):null,original_grn_cost:costs.get(b.id)??null,near_expiry:b.days_to_expiry>0&&b.days_to_expiry<=30&&BigInt(b.saleable_pieces)+BigInt(b.quarantined_pieces)>0n,...(locationScoped?{source_location_id:byBatch.get(b.id)?.source_location_id??null,
           location_name:byBatch.get(b.id)?.location_name??null,location_proven:byBatch.get(b.id)?.location_proven===true,transit_phase:byBatch.get(b.id)?.transit_phase??null,original_grn_location_id:byBatch.get(b.id)?.location_proven===true?byBatch.get(b.id)?.original_grn_location_id??null:null,original_grn_location:byBatch.get(b.id)?.location_proven===true?originalById.get(byBatch.get(b.id)?.original_grn_location_id)??null:null}:{}),
       })),holdReady:locationScoped?capabilities.locatedHold:capabilities.hold,legacyDisposalReady:!locationScoped&&capabilities.legacyDisposal,

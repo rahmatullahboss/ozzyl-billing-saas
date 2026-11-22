@@ -10,7 +10,7 @@ type Lot={id:string;product_id:string;batch_number:string;expires_on:string;
   source_location_id?:string|null;location_name?:string|null;location_proven?:boolean;transit_phase?:'FORWARD'|'REVERSE'|null;days_to_expiry?:number;near_expiry?:boolean;
   original_grn_location?:{locationId:string;locationName:string;locationCode:string}|null;
   current_locations?:{locationId:string;locationName:string;locationCode:string;physicalBase:string;reservedBase?:string|null;revision:string;active:boolean}[]|null;
-  location_hold_required?:boolean;location_hold_ready?:boolean;location_disposal_required?:boolean;location_disposal_ready?:boolean;
+  location_hold_required?:boolean;location_hold_ready?:boolean;location_hold_kinds?:('RECALL'|'QUARANTINE'|'EXPIRE_HOLD')[];location_disposal_required?:boolean;location_disposal_ready?:boolean;
   in_transit_base?:string|null;original_grn_cost?:{manufacturer:string|null;originalBase:string;originalCostMinor:string;originalMovementId:string}|null};
 type TraceEvent={id:string;kind:string;pieces:string;recorded_at:string;stock_movement_id:string;invoice_id:string|null;movement_location_id:string|null};
 type TransferTrace={transfer_event_id:string;transfer_line_id:string;transfer_id:string;lane:string;pieces:string;location_id:string|null;location_name:string|null;recorded_at:string;actor_user_id:string;inspection_evidence:string|null};
@@ -105,6 +105,8 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
     return ()=>{active=false;};
   },[root,batchId,traceOffset,transferOffset,lots]);
   const chosen=lots.find(l=>l.id===batchId);
+  const allowedHold=chosen?.location_hold_required?chosen.location_hold_kinds??[]:['RECALL','QUARANTINE','EXPIRE_HOLD'];
+  const holdKindAllowed=allowedHold.includes(kind);
   async function sendMutation(path:string,body:object,success:string){
     if(submitting.current)return;
     submitting.current=true;setBusy(true);setError('');setNotice('');
@@ -122,7 +124,7 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
     finally{submitting.current=false;setBusy(false);}
   }
   function hold(event:React.FormEvent){
-    event.preventDefault();if(!chosen||!custodyReady||!holdReady||(chosen.location_hold_required&&!chosen.location_hold_ready))return;
+    event.preventDefault();if(!chosen||!custodyReady||!holdReady||(chosen.location_hold_required&&(!chosen.location_hold_ready||!holdKindAllowed)))return;
     void sendMutation('/lots/'+encodeURIComponent(chosen.id)+'/hold',
       {kind,reason:reason.trim(),evidenceReference:evidenceReference.trim(),...(chosen.location_hold_required?{locationId:chosen.source_location_id}:{})},
       'Lot restriction recorded; this does not create a sale or change physical stock.');
@@ -190,9 +192,9 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
         <h4>Recall / Quarantine / Expiry Hold</h4>
         <label>Restriction<select value={kind} disabled={!custodyReady||!holdReady||busy}
           onChange={e=>setKind(e.target.value as typeof kind)}>
-          <option value="RECALL">Recall — irreversible hold</option>
-          <option value="QUARANTINE">Quarantine</option>
-          <option value="EXPIRE_HOLD">Expired stock hold</option>
+          <option value="RECALL" disabled={!allowedHold.includes('RECALL')}>Recall — irreversible hold</option>
+          <option value="QUARANTINE" disabled={!allowedHold.includes('QUARANTINE')}>Quarantine</option>
+          <option value="EXPIRE_HOLD" disabled={!allowedHold.includes('EXPIRE_HOLD')}>Expired stock hold</option>
         </select></label>
         <label>Inspection / restriction reason
           <textarea required minLength={8} maxLength={300} value={reason}
@@ -201,8 +203,9 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
           <input required minLength={8} maxLength={200} value={evidenceReference}
             onChange={e=>setEvidenceReference(e.target.value)}/></label>
         {chosen?.location_hold_required&&<p>Restrict dispensing at {chosen.location_name??'unverified location'}; this does not move the physical lot. Physically segregate stock according to approved procedure.</p>}
-        <button disabled={!custodyReady||!holdReady||!chosen||busy||!!(chosen.location_hold_required&&!chosen.location_hold_ready)}>Record restriction</button>
+        <button disabled={!custodyReady||!holdReady||!chosen||busy||!!(chosen.location_hold_required&&(!chosen.location_hold_ready||!holdKindAllowed))}>Record restriction</button>
          {!holdReady&&<small>Location-based hold is not enabled on this schema.</small>}
+         {holdReady&&chosen?.location_hold_required&&!chosen.location_hold_ready&&<small>This lot has no currently available restriction action. Check its custody status and physical location.</small>}
       </form>
       <form onSubmit={dispose}>
         <h4>Controlled physical disposal</h4>
