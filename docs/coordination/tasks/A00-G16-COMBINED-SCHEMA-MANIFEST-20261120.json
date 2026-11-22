@@ -490,6 +490,12 @@
       "path": "sql/candidates/agent_a_damaged_supplier_return_UNNUMBERED.sql",
       "sha256": "ac35ef0c11e4701f2b4e7de7e734c6613b20acadf41be75d717de7e01b7c0279",
       "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 81,
+      "path": "sql/candidates/agent_a_nonstock_salvage_inspection_UNNUMBERED.sql",
+      "sha256": "5b1397360588ae7dd97c02feda8e166cf29eb50feb01acdfe211c47b3fd831bf",
+      "admission": "NOT_ADMITTED"
     }
   ]
 }

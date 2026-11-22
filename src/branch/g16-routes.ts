@@ -195,7 +195,7 @@ export function registerG16BranchRoutes(app:FastifyInstance):void{
   });
   app.post('/api/shops/:shopId/inventory-locations/:locationId/nonstock-serials',async request=>{
     const {shopId:id,locationId:loc}=locationId.parse(request.params),p=await principal(request,id);
-    const body=z.strictObject({unitId:uuid,originalReturnEventId:uuid,serialNumber:z.string().trim().min(4).max(120),action:z.enum(['HOLD','DISPOSE']),
+    const body=z.strictObject({unitId:uuid,originalReturnEventId:uuid,serialNumber:z.string().trim().min(4).max(120),action:z.enum(['HOLD','DISPOSE','SALVAGE_INSPECT','SALVAGE_REJECT']),
       reference:z.string().trim().min(5).max(120),inspectionEvidence:z.string().trim().min(12).max(400),confirmed:z.literal(true)}).parse(request.body);
     return scopedTx(id,tx=>g16NonstockDispositionTx(tx,p,{...body,locationId:loc},validKey(request.headers['idempotency-key'])));
   });
