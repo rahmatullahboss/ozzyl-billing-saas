@@ -1261,6 +1261,7 @@ try{
   }
   check('real PG18 optional A00 087/088 PACK BOX CARTON snapshot quote factors and cross-shop denial; posting blocked');
 
+  {
   // Exact serial exchange through original purchase, checkout, return and settlement writers.
   process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED='1';
   const serialOld=randomUUID(),serialNew=randomUUID(),serialSupplier=randomUUID(),serialPO=randomUUID(),oldPOLine=randomUUID(),newPOLine=randomUUID();
@@ -1322,6 +1323,7 @@ try{
   assert.equal((await httpPost(ownerBearer,serialRequestKey(),serialBody)).statusCode,409);
   check('exact serial HTTP exchange: normalized same-unit, wrong-product and missing serial denial; canonical old/new event attribution, failure rollback and same-key concurrency; immutable GRN');
   process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED='0';
+  }
   await owner.query('UPDATE memberships SET active=false WHERE shop_id=$1 AND user_id=$2',[shop,ownerId]);
   await failCode(invoke(payload(nextId,nextLine),
     'agent06G10'+randomUUID().replace(/-/g,'')),'FORBIDDEN');
