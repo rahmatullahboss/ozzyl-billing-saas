@@ -16,6 +16,7 @@ import {orderIdempotent,recheckOrderActor} from '../order-delivery-repository.js
 import {previewVerifiedExchange,exchangeIntent,type VerifiedExchangeEvidence}
   from './exchange-preflight.js';
 import {quotePartialExchangeSettlement} from './agent06-preflight.js';
+import type {ExchangeSerialReceipt} from './exchange-serial-evidence.js';
 
 const uuid=z.string().uuid();
 const minor=z.string().regex(/^(?:0|[1-9][0-9]{0,15})$/);
@@ -64,6 +65,7 @@ export type ExchangeSettlement={
   /** Exact evidence from cash_refund_payouts, not a recorded-only refund. */
   physicalCashPayoutId?:string;
   physicallyDisbursedCashMinor?:string;
+  serialEvidence?:ExchangeSerialReceipt;
 };
 /**
  * Adapter MUST be implemented by the existing writers, never a new cash/
@@ -201,6 +203,7 @@ export async function executeAtomicExchangeInTx(
           refundEventIds:settled.refundEventIds,
            physicalCashPayoutId:settled.physicalCashPayoutId??null,
            physicallyDisbursedCashMinor:settled.physicallyDisbursedCashMinor??'0',
+          ...(settled.serialEvidence?{serialEvidence:settled.serialEvidence}:{}),
           financialWriter:'EXISTING_RETAIL_ORDER_REFUND_AND_CHECKOUT'
         })]
       );
@@ -212,6 +215,7 @@ export async function executeAtomicExchangeInTx(
         internalCreditAppliedMinor:applied.toString(),
         collectionEventIds:settled.collectionEventIds,
         refundEventIds:settled.refundEventIds,
+        ...(settled.serialEvidence?{serialEvidence:settled.serialEvidence}:{}),
         recordedOnly:!settled.physicalCashPayoutId,externalReversalExecuted:false as const,
          physicalCashPayoutId:settled.physicalCashPayoutId??null,
          physicallyDisbursedCashMinor:settled.physicallyDisbursedCashMinor??'0'

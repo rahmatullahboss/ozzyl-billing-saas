@@ -1261,6 +1261,67 @@ try{
   }
   check('real PG18 optional A00 087/088 PACK BOX CARTON snapshot quote factors and cross-shop denial; posting blocked');
 
+  // Exact serial exchange through original purchase, checkout, return and settlement writers.
+  process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED='1';
+  const serialOld=randomUUID(),serialNew=randomUUID(),serialSupplier=randomUUID(),serialPO=randomUUID(),oldPOLine=randomUUID(),newPOLine=randomUUID();
+  const oldKey='OLD-EXACT-'+token,newKey='NEW-EXACT-'+token,spareKey='SPARE-EXACT-'+token;
+  await owner.query("INSERT INTO commerce_shop_capabilities(shop_id,capability,enabled,version,changed_by,change_reason) VALUES($1,'SERIAL_TRACKING',true,1,$2,'Synthetic acceptance only')",[shop,ownerId]);
+  for(const [p,name,price] of [[serialOld,'SERIAL ORIGINAL',5000],[serialNew,'SERIAL REPLACEMENT',6000]]){
+    await owner.query("INSERT INTO catalog_products(shop_id,id,name,unit_price_minor,active,track_stock,stock_on_hand,unit_code) VALUES($1,$2,$3,$4,true,true,0,'PCS')",[shop,p,name,price]);
+    await owner.query("INSERT INTO electronics_product_profiles(shop_id,product_id,serial_tracking_enabled,brand_warranty_months,shop_warranty_months,updated_by) VALUES($1,$2,true,12,6,$3)",[shop,p,ownerId]);
+  }
+  await owner.query("INSERT INTO retail_suppliers(shop_id,id,name,created_by) VALUES($1,$2,'Synthetic serial supplier',$3)",[shop,serialSupplier,ownerId]);
+  await owner.query("INSERT INTO purchase_orders(shop_id,id,supplier_id,status,total_minor,created_by,confirmed_by,confirmed_at) VALUES($1,$2,$3,'ORDERED',300,$4,$4,now())",[shop,serialPO,serialSupplier,ownerId]);
+  for(const [line,p,qty,lineNo] of [[oldPOLine,serialOld,2,1],[newPOLine,serialNew,1,2]])
+    await owner.query("INSERT INTO purchase_order_lines(shop_id,id,purchase_order_id,product_id,line_no,product_name,sale_unit_code,package_label,base_units_per_pack,pack_quantity,ordered_base_units,unit_cost_minor,line_total_minor) VALUES($1,$2,$3,$4,$5,'Synthetic serial','PCS','Piece',1,$6,$6,100,$7)",[shop,line,serialPO,p,lineNo,qty,qty*100]);
+  const receipt=await reportApp.inject({method:'POST',url:route+'/purchases/'+serialPO+'/receipts',
+    headers:{cookie:'ozzyl_session='+ownerBearer,'x-ozzyl-client':'1','idempotency-key':'serial_grn_'+randomUUID().replace(/-/g,'')},
+    payload:{reference:'Synthetic original GRN',lines:[{purchaseOrderLineId:oldPOLine,receivePacks:'2',serialNumbers:[oldKey,spareKey]},{purchaseOrderLineId:newPOLine,receivePacks:'1',serialNumbers:[newKey]}]}});
+  assert.equal(receipt.statusCode,201,receipt.body);
+  const serialSale=await db.scopedTx(shop,tx=>createOrder(tx,shop,ownerId,{
+    customer:{name:'Synthetic Customer',phone:'+8801712345678'},
+    lines:[{description:'SERIAL ORIGINAL',quantity:'1',unitPriceMinor:5000,productId:serialOld,requiresDelivery:true,serialNumbers:[oldKey]}],
+    handoverMethod:'TAKE_NOW',initialPayments:[{amountMinor:5000,method:'MANUAL_BANK',receivedOn:verifiedDay}]
+  },stockPort));
+  const serialBody=payload(serialSale.order.invoiceId,serialSale.order.lineItems[0].id);
+  serialBody.intent.replacementProductId=serialNew;
+  serialBody.intent.originalSerialNumbers=[oldKey];serialBody.intent.replacementSerialNumbers=[newKey];
+  const serialRequestKey=()=> 'serial_ex_'+randomUUID().replace(/-/g,'');
+  const same=structuredClone(serialBody);
+  same.intent.replacementSerialNumbers=[oldKey.toLowerCase()];same.intent.replacementProductId=serialOld;same.intent.expectedReplacementUnitPriceMinor=5000;
+  same.collectedNowMinor='0';delete same.collectionMethod;
+  const deniedSame=await httpPost(ownerBearer,serialRequestKey(),same);
+  assert.equal(deniedSame.statusCode,409,deniedSame.body);
+  assert.equal(deniedSame.json().code,'G10_SERIAL_REPLACEMENT_REQUIRES_DIFFERENT_UNIT');
+  const wrong=structuredClone(serialBody);wrong.intent.replacementSerialNumbers=[spareKey];
+  assert.equal((await httpPost(ownerBearer,serialRequestKey(),wrong)).json().code,'G10_SERIAL_REPLACEMENT_UNAVAILABLE');
+  const missing=structuredClone(serialBody);delete missing.intent.originalSerialNumbers;
+  assert.equal((await httpPost(ownerBearer,serialRequestKey(),missing)).json().code,'G10_SERIAL_EXACT_QUANTITY_REQUIRED');
+  const beforeSerial=await db.scopedTx(shop,tx=>tx.query("SELECT id,serial_number,state,receipt_line_id FROM electronics_serial_units WHERE shop_id=$1 AND serial_number=ANY($2::text[]) ORDER BY serial_number",[shop,[oldKey,newKey]]));
+  const oldUnit=beforeSerial.rows.find(x=>x.serial_number===oldKey),newUnit=beforeSerial.rows.find(x=>x.serial_number===newKey);
+  assert.equal(oldUnit.state,'DELIVERED');assert.equal(newUnit.state,'AVAILABLE');
+  // Force a failure after both physical writers, before exchange allocation:
+  // no old/new serial, warranty, money or return event may survive.
+  await owner.query("CREATE FUNCTION a06_serial_exchange_fail() RETURNS trigger LANGUAGE plpgsql AS $ BEGIN IF NEW.original_invoice_id='"+serialSale.order.invoiceId+"'::uuid THEN RAISE EXCEPTION 'SYNTHETIC_SERIAL_ALLOCATION_FAILURE' USING ERRCODE='23514'; END IF; RETURN NEW; END $");
+  await owner.query("CREATE TRIGGER a06_serial_exchange_fail BEFORE INSERT ON g10_exchange_allocations FOR EACH ROW EXECUTE FUNCTION a06_serial_exchange_fail()");
+  await failCode(invoke(serialBody,serialRequestKey()),'23514');
+  await owner.query('DROP TRIGGER a06_serial_exchange_fail ON g10_exchange_allocations');
+  await owner.query('DROP FUNCTION a06_serial_exchange_fail()');
+  const afterFail=await db.scopedTx(shop,tx=>tx.query("SELECT id,serial_number,state,receipt_line_id FROM electronics_serial_units WHERE shop_id=$1 AND serial_number=ANY($2::text[]) ORDER BY serial_number",[shop,[oldKey,newKey]]));
+  assert.deepEqual(afterFail.rows,beforeSerial.rows);
+  const serialIdem=serialRequestKey(),pair=await Promise.all([httpPost(ownerBearer,serialIdem,serialBody),httpPost(ownerBearer,serialIdem,serialBody)]);
+  assert.deepEqual(pair.map(r=>r.statusCode).sort(),[200,201],pair.map(r=>r.body).join('\n'));
+  const posted=pair.find(r=>r.statusCode===201).json(),replay=pair.find(r=>r.statusCode===200).json();
+  assert.deepEqual(posted.serialEvidence,replay.serialEvidence);
+  assert.equal(posted.serialEvidence.returned[0].unitId,oldUnit.id);assert.equal(posted.serialEvidence.replacement[0].unitId,newUnit.id);
+  assert.equal(posted.serialEvidence.returned[0].receiptLineId,oldUnit.receipt_line_id);assert.equal(posted.serialEvidence.replacement[0].receiptLineId,newUnit.receipt_line_id);
+  const persisted=await db.scopedTx(shop,tx=>tx.query("SELECT detail FROM audit_events WHERE shop_id=$1 AND action='EXCHANGE_ATOMIC_POSTED' AND target_id=$2",[shop,serialSale.order.invoiceId]));
+  assert.equal(persisted.rowCount,1);assert.deepEqual(persisted.rows[0].detail.serialEvidence,posted.serialEvidence);
+  const readback=await inject(route+'/exchanges/'+serialSale.order.invoiceId+'/receipts/'+serialIdem,ownerBearer);
+  assert.equal(readback.statusCode,200,readback.body);assert.deepEqual(readback.json().receipt.serialEvidence,posted.serialEvidence);
+  assert.equal((await httpPost(ownerBearer,serialRequestKey(),serialBody)).statusCode,409);
+  check('exact serial HTTP exchange: normalized same-unit, wrong-product and missing serial denial; canonical old/new event attribution, failure rollback and same-key concurrency; immutable GRN');
+  process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED='0';
   await owner.query('UPDATE memberships SET active=false WHERE shop_id=$1 AND user_id=$2',[shop,ownerId]);
   await failCode(invoke(payload(nextId,nextLine),
     'agent06G10'+randomUUID().replace(/-/g,'')),'FORBIDDEN');
