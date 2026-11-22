@@ -8,7 +8,8 @@ export const FINANCE_EVENT_KINDS=[
   'DRAWER_COLLECTION','DRAWER_REFUND_DISBURSED'
 ] as const;
 export const SUPPLIER_CASH_EVENT_KINDS=['SUPPLIER_CASH_PAID','SUPPLIER_CASH_RECEIVED'] as const;
-type EventKind=typeof FINANCE_EVENT_KINDS[number]|typeof SUPPLIER_CASH_EVENT_KINDS[number];
+export const SUPPLIER_NONCASH_EVENT_KINDS=['SUPPLIER_BANK_PAID_RECORDED','SUPPLIER_MOBILE_PAID_RECORDED','SUPPLIER_BANK_REFUND_RECORDED','SUPPLIER_MOBILE_REFUND_RECORDED'] as const;
+type EventKind=typeof FINANCE_EVENT_KINDS[number]|typeof SUPPLIER_CASH_EVENT_KINDS[number]|typeof SUPPLIER_NONCASH_EVENT_KINDS[number];
 export type FinancePeriod={from:string;to:string};
 type Bucket={count:string;minor:string};
 type EventRow={kind:EventKind;branchCount:string;branchMinor:string;attributedCount:string;
@@ -31,8 +32,8 @@ const exact=(v:string)=>{
   if(typeof v!=='string'||!/^(0|[1-9]\d*)$/.test(v))return g16Fail('G16_FIN_PERIOD_INVALID_TOTAL');
   return BigInt(v);
 };
-export function reconcileFinancePeriodRows(rows:readonly EventRow[],includeSupplier=false){
-  const kinds:readonly EventKind[]=includeSupplier?[...FINANCE_EVENT_KINDS,...SUPPLIER_CASH_EVENT_KINDS]:FINANCE_EVENT_KINDS;
+export function reconcileFinancePeriodRows(rows:readonly EventRow[],includeSupplier=false,includeSupplierNoncash=false){
+  const kinds:readonly EventKind[]=[...FINANCE_EVENT_KINDS,...(includeSupplier?SUPPLIER_CASH_EVENT_KINDS:[]),...(includeSupplierNoncash?SUPPLIER_NONCASH_EVENT_KINDS:[])];
   if(rows.length!==kinds.length)return g16Fail('G16_FIN_PERIOD_INCOMPLETE');
   const seen=new Set<EventKind>();
   return rows.map(r=>{
@@ -227,7 +228,19 @@ export async function g16FinancePeriodTx(tx:G16Tx,p:G16Principal,branchId:string
       FROM cash_drawer_events d CROSS JOIN bounds b WHERE d.shop_id=$1
        AND (d.supplier_payment_id IS NOT NULL OR d.supplier_refund_receipt_id IS NOT NULL)
        AND d.recorded_at>=b.lo_time AND d.recorded_at<b.hi_time`:'';
-  const kinds=supplierCashEvidenceAvailable?[...FINANCE_EVENT_KINDS,...SUPPLIER_CASH_EVENT_KINDS]:[...FINANCE_EVENT_KINDS];
+  const supplierNoncashBranchAvailable=(await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_supplier_noncash_branch_guard()') IS NOT NULL AS ready")).rows[0]?.ready===true;
+  const noncashSupplierSql=supplierNoncashBranchAvailable?`
+      UNION ALL
+      SELECT CASE WHEN p.method='MANUAL_BANK' THEN 'SUPPLIER_BANK_PAID_RECORDED' ELSE 'SUPPLIER_MOBILE_PAID_RECORDED' END,
+        p.settlement_branch_id,p.amount_minor::numeric
+      FROM purchase_supplier_payments p CROSS JOIN bounds b WHERE p.shop_id=$1 AND p.method IN('MANUAL_BANK','MANUAL_MOBILE')
+        AND p.recorded_at>=b.lo_time AND p.recorded_at<b.hi_time
+      UNION ALL
+      SELECT CASE WHEN r.method='MANUAL_BANK' THEN 'SUPPLIER_BANK_REFUND_RECORDED' ELSE 'SUPPLIER_MOBILE_REFUND_RECORDED' END,
+        r.settlement_branch_id,r.amount_minor::numeric
+      FROM purchase_supplier_refund_receipts r CROSS JOIN bounds b WHERE r.shop_id=$1 AND r.method IN('MANUAL_BANK','MANUAL_MOBILE')
+        AND r.recorded_at>=b.lo_time AND r.recorded_at<b.hi_time`:'';
+  const kinds=[...FINANCE_EVENT_KINDS,...(supplierCashEvidenceAvailable?SUPPLIER_CASH_EVENT_KINDS:[]),...(supplierNoncashBranchAvailable?SUPPLIER_NONCASH_EVENT_KINDS:[])];
   const {rows}=await tx.query<EventRow>(`
     WITH bounds AS (
       SELECT $3::date AS lo,$4::date AS hi,
@@ -282,6 +295,7 @@ export async function g16FinancePeriodTx(tx:G16Tx,p:G16Principal,branchId:string
         AND d.shift_id=p.shift_id AND d.event_kind='CASH_REFUND' AND d.amount_minor=p.amount_minor
       CROSS JOIN bounds b WHERE p.shop_id=$1 AND p.physically_disbursed_at>=b.lo_time AND p.physically_disbursed_at<b.hi_time
       ${supplierSql}
+      ${noncashSupplierSql}
     )
     SELECT k.kind,
       COUNT(e.kind) FILTER(WHERE e.branch=$2)::text AS "branchCount",
@@ -294,11 +308,11 @@ export async function g16FinancePeriodTx(tx:G16Tx,p:G16Principal,branchId:string
     FROM unnest($5::text[]) WITH ORDINALITY k(kind,ord)
     LEFT JOIN events e ON e.kind=k.kind GROUP BY k.kind,k.ord ORDER BY k.ord
   `,[p.actor.shopId,branchId,from,to,kinds]);
-  const events=reconcileFinancePeriodRows(rows,supplierCashEvidenceAvailable);
+  const events=reconcileFinancePeriodRows(rows,supplierCashEvidenceAvailable,supplierNoncashBranchAvailable);
   const paymentMethods=await paymentMethodsTx(tx,p.actor.shopId,branchId,from,to,events);
   return {branchId,from,to,timeZone:'Asia/Dhaka' as const,
     basis:'ORIGINAL_EVENT_DATES' as const,bankSettlementVerified:false as const,
     includesHistoricalDue:true as const,includesCogs:false as const,
     historicalDue:await g16HistoricalDueTx(tx,p.actor.shopId,branchId,{from,to}),
-    supplierCashEvidenceAvailable,events,paymentMethods};
+    supplierCashEvidenceAvailable,supplierNoncashBranchAvailable,events,paymentMethods};
 }

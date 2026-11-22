@@ -1,4 +1,4 @@
-type SettlementRequest={amountMinor:number|string;method:string;physicalCash?:{shiftId:string;confirmed:true}};
+type SettlementRequest={amountMinor:number|string;method:string;settlementBranchId?:string;physicalCash?:{shiftId:string;confirmed:true}};
 const uuid=(v:unknown):v is string=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 const unsigned=(v:unknown):v is string=>typeof v==='string'&&/^(0|[1-9]\d*)$/.test(v);
 const time=(v:unknown)=>typeof v==='string'&&Number.isFinite(Date.parse(v));
@@ -12,6 +12,8 @@ export function verifySupplierSettlementReply(raw:unknown,kind:'PAYMENT'|'REFUND
     r[payment?'paidMinor':'receivedMinor']!==String(request.amountMinor)||
     !unsigned(r[payment?'remainingDueMinor':'remainingRefundDueMinor'])||
     r.recordedOnly!==true||!time(r.recordedAt)||r.bankPosted===true)invalid();
+  if(request.settlementBranchId&&(r.settlementBranchId!==request.settlementBranchId||r.bankPosted!==false||r.drawerPosted!==false))invalid();
+  if(!request.settlementBranchId&&r.settlementBranchId!=null)invalid();
   if(request.physicalCash){
     if(!r.cashSettlement||typeof r.cashSettlement!=='object'||r.drawerPosted!==true||r.bankPosted!==false)invalid();
     const v=r.cashSettlement as Record<string,unknown>;
