@@ -3,7 +3,7 @@
   "baseMain": "bf792fff7ca4bcc079bc652b1770ef7f2d347340",
   "status": "QA_ONLY_NOT_ADMITTED",
   "baselineLedgerEntries": 87,
-  "scope": "QA-only 85 candidates including exact whole-lot original quarantine receipt; no production admission",
+  "scope": "QA-only 87 candidates preserving original quarantine, salvage inspection, and reconciled damaged-pack/cross-branch partial return; no production admission",
   "g10": {
     "status": "HOLD",
     "reason": "Original 103 embeds BEGIN/COMMIT; pinned atomic derivative and 102 passed separate populated 73-schema staging/rollback and ACTIVE denial QA. Not included in this ordered manifest or admitted; actual ACTIVE posting and independent certification pending.",
@@ -525,6 +525,12 @@
       "order": 86,
       "path": "sql/candidates/agent_a_nonstock_salvage_inspection_UNNUMBERED.sql",
       "sha256": "5b1397360588ae7dd97c02feda8e166cf29eb50feb01acdfe211c47b3fd831bf",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 87,
+      "path": "sql/candidates/a00_cross_branch_damaged_pack_partial_return_UNNUMBERED.sql",
+      "sha256": "4c1b34bf590da1503a1089c1645596e03337e48e9d45ac2d8ab0f3caed7fb71c",
       "admission": "NOT_ADMITTED"
     }
   ]
