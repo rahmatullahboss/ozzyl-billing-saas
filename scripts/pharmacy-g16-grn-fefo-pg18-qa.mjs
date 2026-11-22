@@ -210,7 +210,8 @@ try{
   pass('PG18 exact transfer event dispatch, wrong-lot and missing-location-post denial');
   const receipt=(acceptedBase,returnedBase,batch=lot)=>({acceptedBase,returnedBase,quarantinedBase:0,lostBase:0,pharmacyBatchId:batch});
   await assert.rejects(postEvent('RECEIVE',receipt(2,0,bOld)),/PHARMACY_G16_TRANSFER_BATCH_CHANGED/);
-  await assert.rejects(postEvent('RECEIVE',{...receipt(0,0),lostBase:1}),/PHARMACY_G16_TRANSFER_RECEIPT_DISPOSITION_UNSUPPORTED/);
+  const lossReady=(await owner.query("SELECT to_regprocedure('public.pharmacy_g16_post_transfer_loss(uuid,uuid,uuid,text,bigint,uuid)') IS NOT NULL AS ready")).rows[0].ready;
+  await assert.rejects(postEvent('RECEIVE',{...receipt(0,0),lostBase:1}),/PHARMACY_G16_TRANSFER_RECEIPT_DISPOSITION_UNSUPPORTED|PHARMACY_G16_LOSS_ORIGINAL_MOVEMENT_MISSING|PHARMACY_G16_BATCH_LOCATION_DRIFT/);
   await postEvent('RECEIVE',receipt(2,2));
   assert.deepEqual(await totals(),{[locA]:7,[locB]:9});
   const during=await httpApp.inject({method:'GET',url:'/api/shops/'+shop+'/pharmacy/batches?productId='+product,headers:{cookie:'ozzyl_session='+token,'x-ozzyl-client':'1'}});
@@ -302,6 +303,43 @@ try{
      assert.deepEqual(Object.fromEntries(snapshot.current_locations.map(l=>[l.locationId,l.physicalBase])),{[locA]:'3',[locB]:'3',[qloc]:'1'});
      assert.deepEqual(await totals(),{[locA]:6,[locB]:3,[qloc]:1});
      pass('PG18 authenticated exact disposal and idempotent replay preserve global/local/lot conservation and canonical COGS sidecar');
+     if(lossReady){
+       const lossLot=await grn(locA,6,day(100),'EXACT-TRANSIT-LOSS');
+       const lossTransfer=randomUUID(),lossLine=randomUUID();
+       await read(async tx=>{
+         await tx.query("INSERT INTO branch_transfers(shop_id,id,source_location_id,destination_location_id,requested_by,approved_by,status,reason,approved_at) VALUES($1,$2,$3,$4,$5,$6,'APPROVED','Synthetic loss transfer',now())",[shop,lossTransfer,locA,locB,reviewer,actor]);
+         await tx.query("INSERT INTO branch_transfer_lines(shop_id,transfer_id,id,product_id,unit_code_snapshot,requested_base,approved_base) VALUES($1,$2,$3,$4,'PCS',4,4)",[shop,lossTransfer,lossLine,product]);
+       });
+       const move=async(action,item,{who=actor,evidence='Synthetic physical shortage verification',postLoss=true,postQty=item.lostBase,sessionProof=session}={})=>read(async tx=>{
+         const ev=(await tx.query("INSERT INTO branch_transfer_events(shop_id,transfer_id,actor_user_id,action,request_key,event_detail) VALUES($1,$2,$3,$4,$5,$6::jsonb) RETURNING id",[shop,lossTransfer,who,action,randomUUID(),JSON.stringify({lines:[{lineId:lossLine,pharmacyBatchId:lossLot,...item}],inspectionEvidence:evidence})])).rows[0].id;
+         const effects=action==='DISPATCH'?[['TRANSFER_DISPATCH',locA,-item.dispatchBase]]:action==='RETURN_RECEIVE'?[['TRANSFER_RETURN',locA,item.receivedBackBase]]:[['TRANSFER_ACCEPT',locB,item.acceptedBase]];
+         for(const [sourceKind,locationId,delta] of effects)if(delta)await postG16LocationMovementTx(tx,{shopId:shop,locationId,productId:product,actorId:who,sourceKind,sourceId:ev,physicalDelta:BigInt(delta),reservedDelta:0n});
+         if(item.lostBase&&postLoss)await tx.query("SELECT pharmacy_g16_post_transfer_loss($1,$2,$3,$4,$5,$6)",[shop,product,who,sessionProof,String(postQty),ev]);
+         await tx.query("UPDATE branch_transfer_lines SET dispatched_base=dispatched_base+$3,accepted_base=accepted_base+$4,lost_base=lost_base+$5,returned_base=returned_base+$6,return_received_base=return_received_base+$7 WHERE shop_id=$1 AND id=$2",[shop,lossLine,item.dispatchBase??0,item.acceptedBase??0,item.lostBase??0,item.returnedBase??0,item.receivedBackBase??0]);
+         return ev;
+       });
+       await move('DISPATCH',{dispatchBase:4});
+       const shortage={acceptedBase:2,quarantinedBase:0,lostBase:1,returnedBase:1};
+       const before=await totals();
+       await assert.rejects(move('RECEIVE',shortage,{who:reviewer}),/PHARMACY_G16_LOSS_OWNER_REQUIRED/);
+       await assert.rejects(move('RECEIVE',shortage,{evidence:'short'}),/PHARMACY_G16_LOSS_INSPECTION_REQUIRED/);
+       await assert.rejects(move('RECEIVE',shortage,{postLoss:false}),/PHARMACY_G16_LOSS_ORIGINAL_MOVEMENT_MISSING|PHARMACY_G16_BATCH_LOCATION_DRIFT/);
+       await assert.rejects(move('RECEIVE',shortage,{postQty:2}),/PHARMACY_G16_LOSS_ORIGINAL_EVENT_REQUIRED/);
+       await assert.rejects(move('RECEIVE',shortage,{sessionProof:'invalid-synthetic-session-proof'}),/G16_SESSION_REVOKED/);
+       assert.deepEqual(await totals(),before);
+       pass('PG18 transit loss rejects nonowner, missing evidence, missing/mismatched OUT, invalid session and rolls back');
+       const ev=await move('RECEIVE',shortage);
+       const lossEvidence=await read(tx=>tx.query("SELECT v.batch_id,v.lost_base::int,m.location_id,c.physical_base::int FROM pharmacy_g16_transfer_loss_evidence v JOIN stock_movements m ON m.shop_id=v.shop_id AND m.id=v.stock_movement_id JOIN cogs_stock_events c ON c.shop_id=m.shop_id AND c.stock_movement_id=m.id WHERE v.shop_id=$1 AND v.event_id=$2",[shop,ev]));
+       assert.deepEqual(lossEvidence.rows,[{batch_id:lossLot,lost_base:1,location_id:null,physical_base:-1}]);
+       await assert.rejects(read(tx=>tx.query("SELECT pharmacy_g16_post_transfer_loss($1,$2,$3,$4,$5,$6)",[shop,product,actor,session,'1',ev])),/PHARMACY_G16_LOSS_ORIGINAL_EVENT_REQUIRED|duplicate key/);
+       await move('RETURN_RECEIVE',{receivedBackBase:1});
+       const rr=await httpApp.inject({method:'GET',url:'/api/shops/'+shop+'/pharmacy/batches?productId='+product,headers:{cookie:'ozzyl_session='+token,'x-ozzyl-client':'1'}});
+       assert.equal(rr.statusCode,200,rr.body);
+       const reconciled=rr.json().batches.find(b=>b.id===lossLot);
+       assert.equal(reconciled.saleable_pieces,'5');assert.equal(reconciled.in_transit_base,'0');
+       assert.deepEqual(Object.fromEntries(reconciled.current_locations.map(l=>[l.locationId,l.physicalBase])),{[locA]:'3',[locB]:'2'});
+       pass('PG18 exact transit loss with partial acceptance/reverse return, no location debit, duplicate denial and reconciled report');
+     }
    }
   }
  }
