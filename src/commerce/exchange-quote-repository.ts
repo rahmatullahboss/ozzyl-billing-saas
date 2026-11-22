@@ -288,6 +288,7 @@ export async function readG10ExchangeQuoteTx(
   const serial=await readExchangeSerialRequirements(tx,actor.shopId,original.product_id,product.id,original.id);
   const serialRequired=serial.old_tracked||serial.new_tracked;
   const serialReady=!serialRequired||(serialPostingEnabled()&&(!serial.old_tracked||original.unit_code==='PCS')&&(!serial.new_tracked||product.unit_code==='PCS'));
+  const warrantyCarryoverReady=role==='OWNER'&&!locationActive&&serialReady&&serial.old_tracked&&serial.new_tracked&&original.product_id===product.id&&isLegacyPosting&&result.returnedCreditMinor===result.replacementTotalMinor&&(await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.serial_warranty_carryover_commit_guard()') IS NOT NULL AS ready")).rows[0]?.ready===true;
   return {
     verified:true as const,
     originalInvoiceId:input.originalInvoiceId,
@@ -307,7 +308,7 @@ export async function readG10ExchangeQuoteTx(
     replacementTotalMinor:result.replacementTotalMinor,
     additionalCollectionMinor:result.difference.additionalCollectionMinor,
     manualRefundDueMinor:result.difference.manualRefundDueMinor,
-    ...(serialRequired?{serialRequirements:{original:serial.old_tracked,replacement:serial.new_tracked}}:{}),
+    ...(serialRequired?{serialRequirements:{original:serial.old_tracked,replacement:serial.new_tracked},warrantyCarryoverReady}:{}),
     postingAllowed:role==='OWNER'&&!locationActive&&isLegacyPosting&&serialReady&&
       process.env.OZZYL_G10_EXCHANGE_ENABLED==='true',
     downgradeRefundWriterCertified:false,

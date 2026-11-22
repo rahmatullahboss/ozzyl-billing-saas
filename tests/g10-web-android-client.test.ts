@@ -60,6 +60,11 @@ test('G10 approved warranty replacement requires explicit terms, equal value, no
   assert.equal(verify({...wDraft,returnRestockable:true}),'G10_WARRANTY_EQUAL_VALUE_NO_CASH_NONSTOCK_REQUIRED');
   assert.equal(verify({...wDraft,collectedNowMinor:'1',collectionMethod:'CASH'}),'G10_WARRANTY_EQUAL_VALUE_NO_CASH_NONSTOCK_REQUIRED');
   assert.equal(verify(wDraft,{...wQuote,replacementTotalMinor:'6000',additionalCollectionMinor:'1000'}),'G10_WARRANTY_EQUAL_VALUE_NO_CASH_NONSTOCK_REQUIRED');
+  const carry:G10ExchangeDraft={...wDraft,warrantyReplacement:{claimId:id(9),coveragePolicy:'REMAINING_ORIGINAL_TERMS'}};
+  assert.equal(verify(carry),'G10_WARRANTY_CARRYOVER_SCHEMA_PENDING');
+  assert.equal(verify(carry,{...wQuote,warrantyCarryoverReady:true}),null);
+  assert.deepEqual(g10AtomicBody(carry,wQuote).intent.warrantyReplacement,carry.warrantyReplacement);
+  assert.notEqual(g10DraftFingerprint(carry),g10DraftFingerprint(wDraft));
   assert.deepEqual(g10AtomicBody(wDraft,wQuote).intent.warrantyReplacement,wDraft.warrantyReplacement);
   assert.notEqual(g10DraftFingerprint(wDraft),g10DraftFingerprint({...wDraft,warrantyReplacement:undefined}));
 });
