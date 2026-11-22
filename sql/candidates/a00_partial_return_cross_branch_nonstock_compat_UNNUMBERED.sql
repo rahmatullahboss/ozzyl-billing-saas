@@ -1,5 +1,5 @@
--- QA-only reconciliation of candidate 81 with earlier original exact damaged-pack nonstock return.
--- Preserve cross-branch ordinary PCS restriction, owner/ACL and original custody helper.
+-- QA-only: preserve the original exact same-source damaged-pack receipt and cross-branch ordinary-only gate.
+-- Both original writers and immutable evidence checks remain authoritative.
 CREATE OR REPLACE FUNCTION public.g16_apply_original_partial_return(
  p_shop uuid,p_invoice uuid,p_return uuid,p_actor uuid,p_session text,p_epoch bigint,p_shift uuid,p_items jsonb
 ) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public AS $$

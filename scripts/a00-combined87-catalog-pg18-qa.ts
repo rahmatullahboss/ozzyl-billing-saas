@@ -180,5 +180,3 @@ try{
  console.log('CATALOG PASS: exact original pharmacy FEFO body, protected two-counter update only, no app/executor/verifier update');
  await db.query('ROLLBACK');
 }finally{await db.end();}
-
-
