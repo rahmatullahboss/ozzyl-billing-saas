@@ -3,6 +3,7 @@ import {registerCommerceShopCapabilityRoutes} from './commerce-shop-capability-r
 import {shopCommerceCapabilityEnabled} from './commerce-shop-capability-authority.js';
 import {readOriginalPackInvoiceGroupsTx} from './commerce/serial-pack-sales.js';
 import {readOriginalInvoiceSerialsTx} from './commerce/serial-invoice-history.js';
+import {readOriginalInvoiceBatchesTx} from './pharmacy/invoice-batch-history.js';
 import Fastify, { type FastifyRequest } from 'fastify';
 import cookie from '@fastify/cookie';
 import rateLimit from '@fastify/rate-limit';
@@ -306,6 +307,7 @@ async function loadBill(member: ShopActor, billId: string) {
       FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2 ORDER BY line_no`,[member.shopId,billId]);
     const packGroups=await readOriginalPackInvoiceGroupsTx(tx,member.shopId,billId);
     const serialHistory=await readOriginalInvoiceSerialsTx(tx,member.shopId,billId);
+    const batchHistory=await readOriginalInvoiceBatchesTx(tx,member.shopId,billId);
     const bundleReady=await tx.query<{ready:boolean}>(
       "SELECT to_regclass('public.bundle_invoice_groups') IS NOT NULL AS ready");
     const bundleRows=bundleReady.rows[0]?.ready?await tx.query<{
@@ -390,6 +392,7 @@ async function loadBill(member: ShopActor, billId: string) {
         return {description:group?group.name+' / '+x.description:x.description,
           ...(packGroups.has(x.id)?{sealedPackGroups:packGroups.get(x.id)}:{}),
           ...(serialHistory.has(x.id)?{originalSerials:serialHistory.get(x.id)}:{}),
+          ...(batchHistory.has(x.id)?{originalBatches:batchHistory.get(x.id)}:{}),
           bundleGroupId:x.bundle_group_id??null,
           bundleComponentIndex:x.bundle_component_index==null?null:Number(x.bundle_component_index),
           quantity:x.quantity,unitCode:x.unit_code,
