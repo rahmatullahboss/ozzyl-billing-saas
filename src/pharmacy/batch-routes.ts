@@ -13,7 +13,7 @@ const operatorParams=params.extend({operatorId:uuid});
 const operatorRequestParams=params.extend({requestId:uuid});
 const evidence=z.string().trim().min(8).max(200);
 const holdBody=z.strictObject({
-  kind:z.enum(['RECALL','EXPIRE_HOLD','QUARANTINE']),
+  kind:z.enum(['RECALL','EXPIRE_HOLD','QUARANTINE']),locationId:uuid.optional(),
   reason:z.string().trim().min(8).max(300),evidenceReference:evidence
 });
 const disposeBody=z.strictObject({
@@ -178,9 +178,10 @@ export async function registerPharmacyBatchRoutes(app:FastifyInstance){
         FROM g16_pharmacy_lot_location v JOIN pharmacy_batches b ON b.shop_id=v.shop_id AND b.id=v.batch_id
         WHERE v.shop_id=$1 AND v.product_id=ANY($2::uuid[]) GROUP BY v.product_id`,[shopId,products.rows.slice(0,100).map(p=>p.id)])).rows:[];
       const totalsByProduct=new Map(scopedTotals.map(x=>[x.product_id,x]));
-       const capabilities=(await tx.query<{disposal:boolean;hold:boolean;legacyDisposal:boolean}>(`SELECT
+       const capabilities=(await tx.query<{disposal:boolean;hold:boolean;locatedHold:boolean;legacyDisposal:boolean}>(`SELECT
          to_regprocedure('public.pharmacy_g16_dispose_lot(uuid,uuid,uuid,bigint,bigint,text,text,uuid,text)') IS NOT NULL AS disposal,
          to_regprocedure('public.pharmacy_post094_hold_lot(uuid,uuid,text,text,text,uuid)') IS NOT NULL AS hold,
+         to_regprocedure('public.pharmacy_g16_hold_lot(uuid,uuid,uuid,text,text,text,uuid,text)') IS NOT NULL AS "locatedHold",
          to_regprocedure('public.pharmacy_post094_dispose_lot(uuid,uuid,bigint,text,text,uuid)') IS NOT NULL AS "legacyDisposal"`)).rows[0];
        const eligible=locationScoped&&capabilities.disposal&&batches.rows.length?(await tx.query(`SELECT v.batch_id,l.id AS "locationId",l.name AS "locationName",l.code AS "locationCode",
           v.quarantined_pieces::text AS "physicalBase",s.reserved_base::text AS "reservedBase",s.revision::text,l.active
@@ -197,10 +198,10 @@ export async function registerPharmacyBatchRoutes(app:FastifyInstance){
                 AND (later.requested_at,later.id)>(r.requested_at,r.id)))`,[shopId,batches.rows.slice(0,250).map(b=>b.id),actor.id])).rows:[];
        const disposalByLot=new Map(eligible.map(({batch_id,...loc})=>[batch_id,loc]));
       return {products:products.rows.slice(0,100).map(p=>{const available=transferSchema?(totalsByProduct.get(p.id)?.ready??'0'):p.provenanced_saleable_base;return {...p,provenanced_saleable_base:available,...(transferSchema?{in_transit_base:totalsByProduct.get(p.id)?.in_transit??'0'}:{}),low_stock:p.low_stock_enabled===true&&BigInt(available)<=BigInt(p.min_stock_pieces)};}),locationScoped,batches:batches.rows.slice(0,250).map(b=>({
-        ...b,location_disposal_required:locationScoped,location_disposal_ready:locationScoped&&disposalByLot.has(b.id),
+        ...b,location_hold_required:locationScoped,location_hold_ready:locationScoped&&capabilities.locatedHold&&byBatch.get(b.id)?.location_proven===true&&!!byBatch.get(b.id)?.source_location_id&&!byBatch.get(b.id)?.transit_line_id&&BigInt(b.saleable_pieces)+BigInt(b.quarantined_pieces)>0n,location_disposal_required:locationScoped,location_disposal_ready:locationScoped&&disposalByLot.has(b.id),
          current_locations:locationScoped?(disposalByLot.has(b.id)?[disposalByLot.get(b.id)]:[]):null,original_grn_cost:costs.get(b.id)??null,near_expiry:b.days_to_expiry>0&&b.days_to_expiry<=30&&BigInt(b.saleable_pieces)+BigInt(b.quarantined_pieces)>0n,...(locationScoped?{source_location_id:byBatch.get(b.id)?.source_location_id??null,
           location_name:byBatch.get(b.id)?.location_name??null,location_proven:byBatch.get(b.id)?.location_proven===true,transit_phase:byBatch.get(b.id)?.transit_phase??null,original_grn_location_id:byBatch.get(b.id)?.location_proven===true?byBatch.get(b.id)?.original_grn_location_id??null:null,original_grn_location:byBatch.get(b.id)?.location_proven===true?originalById.get(byBatch.get(b.id)?.original_grn_location_id)??null:null}:{}),
-      })),holdReady:!locationScoped&&capabilities.hold,legacyDisposalReady:!locationScoped&&capabilities.legacyDisposal,
+      })),holdReady:locationScoped?capabilities.locatedHold:capabilities.hold,legacyDisposalReady:!locationScoped&&capabilities.legacyDisposal,
          truncated:products.rows.length>100||batches.rows.length>250,scope:locationScoped?'ORIGINAL_LOCATION_PROVENANCE':'SHOP_ONLY',nearExpiryDays:30};
     },{isolation:'REPEATABLE READ',readOnly:true});
   });
@@ -395,16 +396,22 @@ export async function registerPharmacyBatchRoutes(app:FastifyInstance){
     const action='PHARMACY_LOT_HOLD_'+batchId;
     const result=await scopedTx(shopId,async tx=>{
       await assertOwnerTx(tx,shopId,actor.id);
-      await requireCustodyFunction(tx,'pharmacy_post094_hold_lot',
-        '(uuid,uuid,text,text,text,uuid)');
       const existing=await claimMutation(tx,shopId,action,key,{batchId,...body});
       if(existing)return {replayed:true,response:existing};
-      const r=await tx.query<{id:string}>(
-        'SELECT pharmacy_post094_hold_lot($1::uuid,$2::uuid,$3::text,'+
-        '$4::text,$5::text,$6::uuid) AS id',
+      const authority=(await tx.query<{ready:boolean}>("SELECT to_regclass('public.g16_shop_authority') IS NOT NULL AS ready")).rows[0]?.ready;
+      const active=authority&&(await tx.query("SELECT 1 FROM g16_shop_authority WHERE shop_id=$1 AND mode='ACTIVE'",[shopId])).rowCount===1;
+      if(active&&!body.locationId)fail(422,'PHARMACY_HOLD_LOCATION_REQUIRED');
+      if(!active&&body.locationId)fail(409,'PHARMACY_LOCATION_AUTHORITY_REQUIRED');
+      if(active)await requireCustodyFunction(tx,'pharmacy_g16_hold_lot','(uuid,uuid,uuid,text,text,text,uuid,text)');
+      else await requireCustodyFunction(tx,'pharmacy_post094_hold_lot','(uuid,uuid,text,text,text,uuid)');
+      const token=request.cookies[cookieName];
+      if(active&&!token)fail(401,'NOT_AUTHENTICATED');
+      const r=active?await tx.query<{id:string}>('SELECT pharmacy_g16_hold_lot($1,$2,$3,$4,$5,$6,$7,$8) AS id',
+        [shopId,batchId,body.locationId,body.kind,body.reason,body.evidenceReference,actor.id,sessionTokenHash(token!)]):
+        await tx.query<{id:string}>('SELECT pharmacy_post094_hold_lot($1::uuid,$2::uuid,$3::text,$4::text,$5::text,$6::uuid) AS id',
         [shopId,batchId,body.kind,body.reason,body.evidenceReference,actor.id]);
       const response={actionId:r.rows[0].id,batchId,kind:body.kind,
-        physicalStockChanged:false,pharmacySellingEnabled:false};
+        physicalStockChanged:false,pharmacySellingEnabled:false,...(active?{locationId:body.locationId,physicalRelocation:false}:{})};
       await finishMutation(tx,shopId,action,key,response);
       return {replayed:false,response};
     }).catch(custodyDbError);
