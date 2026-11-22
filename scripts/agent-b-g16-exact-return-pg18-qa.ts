@@ -358,6 +358,12 @@ try{
    const claim=sameOpen.find(x=>x.statusCode===201)!;
    assert.equal((await post('/warranty/serial-claims',{...openBody,complaint:'Changed same key complaint'},ownerToken,openKey)).statusCode,409);
    const claimId=claim.json().id,path='/warranty/claims/'+claimId+'/status';
+   const forgedOpen=key(),openDigest=hash(JSON.stringify({actor:owner,unitId:chosen.id,complaint:openBody.complaint,coverageId:null}));
+   await scoped(app,shop,tx=>tx.query("INSERT INTO idempotency_keys(shop_id,action,idem_key,request_hash,response_json) VALUES($1,'G16_WARRANTY_OPEN',$2,$3,$4::jsonb)",[shop,forgedOpen,openDigest,JSON.stringify(claim.json())]));
+   const forgedReplay=await post('/warranty/serial-claims',openBody,ownerToken,forgedOpen);assert.equal(forgedReplay.statusCode,409,forgedReplay.body);assert.equal(forgedReplay.json().code,'G16_WARRANTY_OPEN_RECEIPT_PROOF_REQUIRED');
+   assert.equal((await post('/warranty/serial-claims',openBody,foreignToken,openKey)).statusCode,403);
+   const openingProof=await scoped(admin,shop,async tx=>(await tx.query("SELECT command_key,actor_user_id FROM warranty_claim_events WHERE shop_id=$1 AND claim_id=$2 AND status='OPEN'",[shop,claimId])).rows);
+   assert.deepEqual(openingProof,[{command_key:openKey,actor_user_id:owner}]);
    assert.equal((await post('/warranty/serial-claims',{serialUnitId:chosen.id,complaint:'Duplicate warranty service request'})).statusCode,409);
    const body={status:'IN_REPAIR',note:'Physically received exact serial from customer',physicalEvidence:{serialNumber:chosen.serialNumber,locationId:quarantine,confirmed:true}};
    for(const x of [{status:'IN_REPAIR',note:body.note},{...body,physicalEvidence:{...body.physicalEvidence,serialNumber:serials[0]}},{...body,physicalEvidence:{...body.physicalEvidence,locationId:locationB}}]){

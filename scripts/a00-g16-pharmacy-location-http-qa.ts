@@ -65,6 +65,18 @@ try{
  await scope(admin,tx=>tx.query("UPDATE pharmacy_batches SET recalled=true WHERE shop_id=$1 AND batch_number='A-LATE'",[shop]));
  const held=await send('POST','/bills',bill(locA,1));assert.equal(held.statusCode,409,held.body);assert.deepEqual(await facts(),beforeReplay);
  const other=await send('POST','/bills',bill(locB,2));assert.equal(other.statusCode,201,other.body);assert.equal((await facts()).b,4);pass('recalled local batch blocked; approved separate location remains valid');
+ const strip=randomUUID();
+ await scope(admin,tx=>tx.query("INSERT INTO product_selling_units(id,shop_id,product_id,code,label,base_units_per_unit,retail_price_minor) VALUES($1,$2,$3,'STRIP','Strip',4,400)",[strip,shop,product]));
+ await grn(locA,'A-SMALL1',350,3);await grn(locA,'A-SMALL2',360,3);
+ const stripBill=(n:string,total:number)=>({sourceLocationId:locA,customer:{name:'Synthetic QA',phone:'01712345678'},lines:[{description:name,quantity:n,unitPriceMinor:400,productId:product,sellingUnitId:strip}],payments:[{method:'MANUAL_BANK',amountMinor:total}]});
+ const prePack=await facts();
+ const split=await send('POST','/bills',stripBill('1',400));assert.equal(split.statusCode,409,split.body);assert.deepEqual(await facts(),prePack);
+ await grn(locA,'A-COMPLETE',400,8);
+ const preFraction=await facts();
+ const fraction=await send('POST','/bills',stripBill('0.5',200));assert.ok(fraction.statusCode>=400&&fraction.statusCode<500,fraction.body);assert.deepEqual(await facts(),preFraction);
+ const whole=await send('POST','/bills',stripBill('2',800));assert.equal(whole.statusCode,201,whole.body);
+ const packEvidence=await scope(appDb,tx=>tx.query("SELECT b.batch_number,e.pieces::int FROM pharmacy_batch_events e JOIN pharmacy_batches b ON b.shop_id=e.shop_id AND b.id=e.batch_id JOIN stock_movements m ON m.shop_id=e.shop_id AND m.id=e.stock_movement_id JOIN invoice_lines l ON l.shop_id=m.shop_id AND l.id=m.invoice_line_id WHERE e.shop_id=$1 AND e.kind='SALE' AND l.invoice_id=$2",[shop,whole.json().id]));
+ assert.deepEqual(packEvidence.rows,[{batch_number:'A-COMPLETE',pieces:8}]);const postPack=await facts();assert.equal(postPack.a,preFraction.a-8);assert.equal(postPack.global,preFraction.global-8);pass('whole-unit FEFO skips incomplete lots, denies mixed and fractional packs, preserves exact original unit snapshot');
  const denied=await send('GET','/pharmacy/batches?productId='+product,undefined,key(),cashierToken);assert.equal(denied.statusCode,403,denied.body);
  const acl=await admin.query("SELECT has_function_privilege('ozzyl_app','g16_pharmacy_location_complete()','EXECUTE') app_exec,has_table_privilege('ozzyl_app','g16_pharmacy_lot_location','INSERT,UPDATE,DELETE') view_dml");
  assert.deepEqual(acl.rows[0],{app_exec:false,view_dml:false});

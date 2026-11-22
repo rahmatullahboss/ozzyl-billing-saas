@@ -3,11 +3,12 @@ import './pharmacy-custody.css';
 
 type Product={id:string;name:string;legal_class:string;enabled:boolean;
   physical_base:string;saleable_base:string;quarantine_base:string;
-  provenanced_saleable_base:string};
+  provenanced_saleable_base:string;low_stock?:boolean};
 type Lot={id:string;product_id:string;batch_number:string;expires_on:string;
   purchase_receipt_line_id:string|null;custody_status:string;recalled:boolean;
   saleable_pieces:string;quarantined_pieces:string;evidence_reference:string;
-  source_location_id?:string|null;location_name?:string|null;location_proven?:boolean};
+  source_location_id?:string|null;location_name?:string|null;location_proven?:boolean;days_to_expiry?:number;near_expiry?:boolean};
+type TraceEvent={id:string;kind:string;pieces:string;recorded_at:string;stock_movement_id:string;invoice_id:string|null;movement_location_id:string|null};
 type Operator={id:string;name:string;role:'OWNER'|'CASHIER';operator_approved:boolean};
 type Verification={id:string;operator_user_id:string;status:string;
   credential_reference:string;authority_reference:string|null;dispensing_approved:boolean};
@@ -45,6 +46,7 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
   const [verifications,setVerifications]=useState<Verification[]>([]);
   const [supplierReturns,setSupplierReturns]=useState<SupplierLotReturn[]>([]);
   const [actions,setActions]=useState<Action[]>([]);
+  const [truncated,setTruncated]=useState(false),[trace,setTrace]=useState<TraceEvent[]>([]),[traceError,setTraceError]=useState(''),[traceOffset,setTraceOffset]=useState(0),[traceNext,setTraceNext]=useState<number|null>(null);
   const [batchId,setBatchId]=useState(''),[kind,setKind]=useState<'RECALL'|'QUARANTINE'|'EXPIRE_HOLD'>('RECALL');
   const [reason,setReason]=useState(''),[evidenceReference,setEvidenceReference]=useState('');
   const [disposePieces,setDisposePieces]=useState(''),[operatorId,setOperatorId]=useState('');
@@ -55,7 +57,8 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
   const pending=useRef<{signature:string;key:string}|null>(null);
   const submitting=useRef(false);
   const refresh=useCallback(async()=>{
-    const basic=await api<{products:Product[];batches:Lot[]}>(root+'/batches');
+    const basic=await api<{products:Product[];batches:Lot[];truncated?:boolean}>(root+'/batches');
+    setTruncated(basic.truncated===true);
     setProducts(basic.products);setLots(basic.batches);
     setBatchId(old=>basic.batches.some(l=>l.id===old)?old:(basic.batches[0]?.id??''));
     const results=await Promise.allSettled([
@@ -83,6 +86,15 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
       .catch(()=>{if(active)setActions([]);});
     return ()=>{active=false;};
   },[root,batchId,custodyReady]);
+  useEffect(()=>{setTraceOffset(0);},[root,batchId]);
+  useEffect(()=>{
+    let active=true;setTrace([]);setTraceError('');setTraceNext(null);
+    if(!batchId)return;
+    void api<{events:TraceEvent[];nextOffset:number|null}>(root+'/lots/'+encodeURIComponent(batchId)+'/trace?offset='+traceOffset)
+      .then(data=>{if(active){setTrace(data.events);setTraceNext(data.nextOffset);}})
+      .catch(e=>{if(active)setTraceError((e as Error).message);});
+    return ()=>{active=false;};
+  },[root,batchId,traceOffset,lots]);
   const chosen=lots.find(l=>l.id===batchId);
   async function sendMutation(path:string,body:object,success:string){
     if(submitting.current)return;
@@ -132,11 +144,14 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
       Advanced custody/disposal and verification writes are unavailable until A00
       approves the forward-only migration. Current balances are read-only.
     </p>}
+    {truncated&&<p role="alert">Report limited to first 100 products / 250 lots. This is not a complete inventory list.</p>}
+    <p>Shop-wide inventory; current location-specific lot custody is not yet certified. Near-expiry window: 30 days.</p>
     <div className="pharmacy-summary" role="list">
       {products.map(p=><article key={p.id} role="listitem">
         <strong>{p.name}</strong><small> {p.legal_class} · {p.enabled?'Control configured':'Held'}</small>
         <p>Physical: {p.physical_base} · GRN-provenanced available: {p.provenanced_saleable_base}</p>
         <p>Saleable lot quantity: {p.saleable_base} · Quarantine: {p.quarantine_base}</p>
+        {p.low_stock&&<p role="status">Low eligible lot stock (configured threshold)</p>}
       </article>)}
     </div>
     <h4>Original supplier lots</h4>
@@ -144,7 +159,7 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
       <select value={batchId} onChange={e=>{setBatchId(e.target.value);pending.current=null;}}>
         <option value="">Select original lot</option>
         {lots.map(l=><option key={l.id} value={l.id}>
-          {l.batch_number} · {l.expires_on} · {l.custody_status}
+          {l.batch_number} · {l.expires_on} · {l.custody_status}{l.near_expiry?' · Near expiry':''}
         </option>)}
       </select>
     </label>
@@ -203,6 +218,12 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
       {operators.find(o=>o.id===v.operator_user_id)?.name??v.operator_user_id}:
       {' '}{v.status} · Dispensing approval: {v.dispensing_approved?'recorded independently':'NO'}
     </li>)}</ul>
+    <h4>Original lot invoice and movement trace</h4>
+    {traceError&&<p role="alert">{traceError}</p>}
+    <ul>{trace.map(e=><li key={e.id}>{e.kind} · {e.pieces} pieces · {new Date(e.recorded_at).toLocaleString()} · Movement {e.stock_movement_id}
+      {e.invoice_id?' · Invoice '+e.invoice_id:''}{e.movement_location_id?' · Historical movement location '+e.movement_location_id:''}</li>)}</ul>
+    {traceOffset>0&&<button type="button" onClick={()=>setTraceOffset(n=>Math.max(0,n-50))}>Previous trace page</button>}
+    {traceNext!==null&&<button type="button" onClick={()=>setTraceOffset(traceNext)}>Next trace page</button>}
     <h4>Selected lot audit</h4>
     <ul>{actions.map(a=><li key={a.id}>
       {a.kind} · {a.pieces} pieces · {new Date(a.recorded_at).toLocaleString()} · {a.reason}

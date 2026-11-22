@@ -95,7 +95,8 @@ export async function g16AuthorityTx(tx:G16Tx,shopId:string,mode:'ACTIVE'|'SHADO
 }
 export async function g16Once<T extends object>(
   tx:G16Tx,principal:G16Principal,action:string,key:string,body:unknown,
-  operation:()=>Promise<T>
+  operation:()=>Promise<T>,
+  authorizeReplay?:()=>Promise<unknown>
 ):Promise<T&{replayed:boolean}>{
   const digest=createHash('sha256').update(JSON.stringify({action,body})).digest('hex');
   const shopId=principal.actor.shopId;
@@ -108,7 +109,12 @@ export async function g16Once<T extends object>(
   const row=claim.rows[0];
   if(!row||row.actor_user_id!==principal.actor.id||row.request_digest!==digest)
     g16Fail('G16_IDEMPOTENCY_MISMATCH');
-  if(row.response_json)return {...row.response_json,replayed:true};
+  if(row.response_json){
+    // A committed receipt is not a current branch grant. Recheck access
+    // before returning its stored response without replaying any movement.
+    if(authorizeReplay)await authorizeReplay();
+    return {...row.response_json,replayed:true};
+  }
   const response=await operation();
   const done=await tx.query(`UPDATE g16_command_replays SET response_json=$4::jsonb
     WHERE shop_id=$1 AND action=$2 AND request_key=$3 AND response_json IS NULL RETURNING action`,

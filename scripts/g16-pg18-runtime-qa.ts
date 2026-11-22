@@ -348,22 +348,30 @@ try{
     const r=await admin.query('SELECT physical_base FROM location_stock WHERE location_id=$1',[source]);
     assert.equal(Number(r.rows[0].physical_base),100);
   });
+  const dispatchReplayKey=testKey();
+  const dispatchReplayBody={expectedRevision:revision,lines:[{lineId,dispatchBase:80}]};
   await pass('dispatch 80, in-transit conserved',async()=>{
     const r=await scopedG16Tx(shopId,tx=>transfers.g16DispatchTransferTx(
-      tx,cashier,testKey(),transferId,{expectedRevision:revision,
-        lines:[{lineId,dispatchBase:80}]}));
+      tx,cashier,dispatchReplayKey,transferId,dispatchReplayBody));
+    const replay=await scopedG16Tx(shopId,tx=>transfers.g16DispatchTransferTx(
+      tx,cashier,dispatchReplayKey,transferId,dispatchReplayBody));
+    assert.deepEqual(replay,{...r,replayed:true});
     revision=r.revision;
     const d=await scopedApp(shopId,tx=>transfers.g16TransferDetailTx(tx,cashier,transferId));
     assert.equal(d.lines[0].inTransitBase,80);
     const onHand=await admin.query('SELECT stock_on_hand FROM catalog_products WHERE id=$1',[productId]);
     assert.equal(Number(onHand.rows[0].stock_on_hand),100);
   });
+  const receiptReplayKey=testKey();
+  const receiptReplayBody={expectedRevision:revision,quarantineLocationId:quarantine,
+    inspectionEvidence:'Synthetic 55 physical units inspected',
+    lines:[{lineId,acceptedBase:40,quarantinedBase:10,lostBase:0,returnedBase:5}]};
   await pass('partial receipt, quarantine and return-to-origin',async()=>{
     const r=await scopedG16Tx(shopId,tx=>transfers.g16ReceiveTransferTx(
-      tx,cashier,testKey(),transferId,{
-        expectedRevision:revision,quarantineLocationId:quarantine,
-        inspectionEvidence:'Synthetic 55 physical units inspected',
-        lines:[{lineId,acceptedBase:40,quarantinedBase:10,lostBase:0,returnedBase:5}]}));
+      tx,cashier,receiptReplayKey,transferId,receiptReplayBody));
+    const replay=await scopedG16Tx(shopId,tx=>transfers.g16ReceiveTransferTx(
+      tx,cashier,receiptReplayKey,transferId,receiptReplayBody));
+    assert.deepEqual(replay,{...r,replayed:true});
     revision=r.revision;
     const d=await scopedApp(shopId,tx=>transfers.g16TransferDetailTx(tx,cashier,transferId));
     assert.equal(d.lines[0].forwardInTransitBase,25);
@@ -412,6 +420,14 @@ try{
         expectedRevision:revision,inspectionEvidence:'After permission revoked',
         lines:[{lineId,acceptedBase:1,quarantinedBase:0,lostBase:0,returnedBase:0}]})),
       hasCode('G16_BRANCH_GRANT_REQUIRED'));
+    // A committed key must not bypass newly revoked branch permission.
+    const before=await admin.query('SELECT COUNT(*)::int AS n FROM location_stock_events WHERE shop_id=$1',[shopId]);
+    await assert.rejects(scopedG16Tx(shopId,tx=>transfers.g16DispatchTransferTx(
+      tx,cashier,dispatchReplayKey,transferId,dispatchReplayBody)),hasCode('G16_BRANCH_GRANT_REQUIRED'));
+    await assert.rejects(scopedG16Tx(shopId,tx=>transfers.g16ReceiveTransferTx(
+      tx,cashier,receiptReplayKey,transferId,receiptReplayBody)),hasCode('G16_BRANCH_GRANT_REQUIRED'));
+    const after=await admin.query('SELECT COUNT(*)::int AS n FROM location_stock_events WHERE shop_id=$1',[shopId]);
+    assert.equal(after.rows[0].n,before.rows[0].n);
   });
   await pass('owner loss creates canonical shop movement once',async()=>{
     const r=await scopedG16Tx(shopId,tx=>transfers.g16ReceiveTransferTx(

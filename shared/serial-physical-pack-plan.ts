@@ -16,7 +16,7 @@ export type PackPiece={
   unitId:string;serialKey:string;shopId:string;productId:string;
   locationId:string;receiptLineId:string;batchKey:string|null;
   expiryDate:string|null;boxId:string|null;
-  state:'AVAILABLE'|'ALLOCATED'|'DELIVERED'|'RETURN_QUARANTINE'|'RETURN_NONSTOCK'|'SUPPLIER_RETURNED';
+  state:'AVAILABLE'|'ALLOCATED'|'DELIVERED'|'RETURN_QUARANTINE'|'RETURN_NONSTOCK'|'SUPPLIER_RETURNED'|'TRANSFER_LOST'|'STOCK_DISPOSED';
 };
 export type SerialPackSnapshot={
   shopId:string;productId:string;locationId:string;
@@ -95,7 +95,9 @@ function verify(snapshot:SerialPackSnapshot,allowCustodiedSealed=false):void{
       const assigned=snapshot.pieces.filter(p=>p.boxId===c.id);
       if(c.state==='SEALED'){
         if(assigned.length!==c.capacity||assigned.some(p=>!sameSource(p,c))||
-           (allowCustodiedSealed?(!['AVAILABLE','ALLOCATED','DELIVERED','SUPPLIER_RETURNED','RETURN_NONSTOCK'].includes(assigned[0]?.state)||
+           // A whole-pack transfer loss deliberately retains the original sealed membership.
+           // It is valid history, not available stock. Mixed member states still fail closed.
+           (allowCustodiedSealed?(!['AVAILABLE','ALLOCATED','DELIVERED','SUPPLIER_RETURNED','RETURN_NONSTOCK','TRANSFER_LOST'].includes(assigned[0]?.state)||
              assigned.some(p=>p.state!==assigned[0].state)):assigned.some(p=>p.state!=='AVAILABLE')))
           deny('SERIAL_PACK_BOX_CONTENTS');
       }else if(assigned.length!==0)deny('SERIAL_PACK_OPEN_BOX_NOT_EMPTY');

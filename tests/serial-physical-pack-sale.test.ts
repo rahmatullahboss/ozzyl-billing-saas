@@ -65,6 +65,17 @@ test('partial handover and release require complete original allocated packs',()
   rejects(()=>selectExactSerialPackHandover(original,['b3','b3'],2,['5','6']),'SERIAL_PACK_HANDOVER_SELECTION_COUNT');
   rejects(()=>selectExactSerialPackHandover(original,['b3'],1,['5','5','6']),'SERIAL_PACK_HANDOVER_DUPLICATE_ALLOCATION');
 });
+test('lost packs and disposed loose members are preserved but excluded from sale and mixed selections',()=>{
+  const s=fixture();
+  const history:SerialPackSnapshot={...s,pieces:s.pieces.map(p=>p.boxId==='b1'||p.boxId==='b2'||p.boxId==='b3'?{...p,state:'TRANSFER_LOST'}:p.unitId==='9'?{...p,state:'STOCK_DISPOSED'}:p)};
+  assert.deepEqual(planExactSerialPackSale(history,[line('a','BOX',2,'b4')])[0].groups[0].unitIds,['7','8']);
+  rejects(()=>planExactSerialPackSale(history,[line('a','CARTON',4,'c')]),'SERIAL_PACK_SALE_FACTOR_OR_AVAILABILITY_MISMATCH');
+  rejects(()=>planExactSerialPackSale(history,[line('a','BOX',2,'b3','b4')]),'SERIAL_PACK_SALE_FACTOR_OR_AVAILABILITY_MISMATCH');
+  rejects(()=>planExactSerialPackSale(history,[line('a','PIECE',1,'9')]),'SERIAL_PACK_PIECE_NOT_LOOSE_AVAILABLE');
+  const broken:SerialPackSnapshot={...history,pieces:history.pieces.map(p=>p.unitId==='5'?{...p,state:'AVAILABLE'}:p)};
+  rejects(()=>planExactSerialPackSale(broken,[line('a','BOX',2,'b4')]),'SERIAL_PACK_BOX_CONTENTS');
+});
+
 test('reserved or delivered intact packs remain unselectable without disabling sibling sales',()=>{
   const s=fixture();
   const occupied:SerialPackSnapshot={...s,pieces:s.pieces.map(p=>
