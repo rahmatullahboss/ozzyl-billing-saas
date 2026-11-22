@@ -526,6 +526,12 @@
       "path": "sql/candidates/agent_a_nonstock_salvage_inspection_UNNUMBERED.sql",
       "sha256": "5b1397360588ae7dd97c02feda8e166cf29eb50feb01acdfe211c47b3fd831bf",
       "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 87,
+      "path": "sql/candidates/agent_a_tracked_mixed_pack_return_UNNUMBERED.sql",
+      "sha256": "3f83e9b97db437e5a8dadd393988cfb5bf94d84ee04325e01e8f71cb3da8ee99",
+      "admission": "NOT_ADMITTED"
     }
   ]
 }
