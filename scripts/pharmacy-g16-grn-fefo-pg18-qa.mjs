@@ -133,6 +133,12 @@ try{
    const alloc=await httpApp.inject({method:'GET',url:'/api/shops/'+shop+'/pharmacy/invoices/'+invoiceId+'/batch-allocations',headers:{cookie:'ozzyl_session='+token,'x-ozzyl-client':'1'}});
    assert.equal(alloc.statusCode,200,alloc.body);
    assert.equal(alloc.json().costBasis,'ORIGINAL_GRN_NOT_POSTED_COGS');
+   assert.ok(alloc.json().allocations.every(a=>a.description===name&&a.lineNo===1&&a.invoiceLineId===line&&a.manufacturer==='Synthetic Manufacturer QA'));
+   const first=await httpApp.inject({method:'GET',url:'/api/shops/'+shop+'/pharmacy/invoices/'+invoiceId+'/batch-allocations?limit=1',headers:{cookie:'ozzyl_session='+token,'x-ozzyl-client':'1'}});
+   assert.equal(first.statusCode,200,first.body);assert.equal(first.json().nextOffset,1);
+   const second=await httpApp.inject({method:'GET',url:'/api/shops/'+shop+'/pharmacy/invoices/'+invoiceId+'/batch-allocations?limit=1&offset=1',headers:{cookie:'ozzyl_session='+token,'x-ozzyl-client':'1'}});
+   assert.equal(second.statusCode,200,second.body);assert.equal(second.json().nextOffset,null);
+   assert.notEqual(first.json().allocations[0].batchSaleEventId,second.json().allocations[0].batchSaleEventId);
    assert.deepEqual(new Map(alloc.json().allocations.map(x=>[x.batchId,[x.soldBase,x.originalBase,x.originalCostMinor,x.locationId]])),new Map([[aOld,['5','5','500',locA]],[aNew,['2','10','1000',locA]]]));
    const foreign=await httpApp.inject({method:'GET',url:'/api/shops/'+shop+'/pharmacy/invoices/'+randomUUID()+'/batch-allocations',headers:{cookie:'ozzyl_session='+token,'x-ozzyl-client':'1'}});
    assert.equal(foreign.statusCode,404,foreign.body);
@@ -497,6 +503,9 @@ try{
      const replay=await httpApp.inject({method:'POST',url:apiUrl+'/returns',headers:{...httpHeaders,'idempotency-key':key},payload});
      assert.equal(replay.statusCode,200,replay.body);assert.equal(replay.json().returnId,posted.json().returnId);
      assert.deepEqual(await claims(apiOrder.line),{});
+     const history=await httpApp.inject({method:'GET',url:'/api/shops/'+shop+'/pharmacy/invoices/'+apiOrder.invoice+'/batch-allocations',headers:httpHeaders});
+     assert.equal(history.statusCode,200,history.body);
+     assert.deepEqual(history.json().allocations.map(x=>({event:x.batchSaleEventId,sold:x.soldBase,returned:x.returnedBase,remaining:x.remainingBase,description:x.description})),[{event:apiProof.event_id,sold:'1',returned:'1',remaining:'0',description:name}]);
      pass('PG18 authenticated original pharmacy return detail, exact return API and idempotent replay');
      delete process.env.OZZYL_G16_RUNTIME_ENABLED;
    }
