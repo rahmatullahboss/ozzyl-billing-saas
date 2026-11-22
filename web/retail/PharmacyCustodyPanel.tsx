@@ -7,7 +7,8 @@ type Product={id:string;name:string;legal_class:string;enabled:boolean;
 type Lot={id:string;product_id:string;batch_number:string;expires_on:string;
   purchase_receipt_line_id:string|null;custody_status:string;recalled:boolean;
   saleable_pieces:string;quarantined_pieces:string;evidence_reference:string;
-  source_location_id?:string|null;location_name?:string|null;location_proven?:boolean;transit_phase?:'FORWARD'|'REVERSE'|null;days_to_expiry?:number;near_expiry?:boolean};
+  source_location_id?:string|null;location_name?:string|null;location_proven?:boolean;transit_phase?:'FORWARD'|'REVERSE'|null;days_to_expiry?:number;near_expiry?:boolean;
+  original_grn_location?:{locationId:string;locationName:string;locationCode:string}|null};
 type TraceEvent={id:string;kind:string;pieces:string;recorded_at:string;stock_movement_id:string;invoice_id:string|null;movement_location_id:string|null};
 type Operator={id:string;name:string;role:'OWNER'|'CASHIER';operator_approved:boolean};
 type Verification={id:string;operator_user_id:string;status:string;
@@ -145,7 +146,7 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
       approves the forward-only migration. Current balances are read-only.
     </p>}
     {truncated&&<p role="alert">Report limited to first 100 products / 250 lots. This is not a complete inventory list.</p>}
-    <p>Shop-wide inventory; current location-specific lot custody is not yet certified. Near-expiry window: 30 days.</p>
+    <p>Shop-wide inventory. Original GRN location is shown where proven; transfers may require separate custody evidence. Near-expiry window: 30 days.</p>
     <div className="pharmacy-summary" role="list">
       {products.map(p=><article key={p.id} role="listitem">
         <strong>{p.name}</strong><small> {p.legal_class} · {p.enabled?'Control configured':'Held'}</small>
@@ -169,6 +170,7 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
       <p>Saleable: {chosen.saleable_pieces} · Quarantined: {chosen.quarantined_pieces}</p>
       <p>Original GRN: {chosen.purchase_receipt_line_id??'Missing — must remain on hold'}</p>
       {chosen.location_proven!==undefined&&<p>Batch custody: {chosen.transit_phase==='FORWARD'?'In transit to destination — dispensing blocked':chosen.transit_phase==='REVERSE'?'Returning to origin — dispensing blocked':chosen.location_proven?chosen.location_name:'Unverified — location dispensing blocked'}</p>}
+      {chosen.location_proven!==undefined&&<p>Original GRN location: {chosen.original_grn_location?chosen.original_grn_location.locationName+' ('+chosen.original_grn_location.locationCode+')':'Not proven'}</p>}
       {held.includes(chosen.custody_status)&&<p>This lot is not eligible for new dispensing.</p>}
     </section>}
     <div className="pharmacy-forms">
