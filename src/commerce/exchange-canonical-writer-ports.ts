@@ -288,7 +288,8 @@ export function createCanonicalExchangeWriterPorts():ExistingExchangeWriterPorts
         cashReference:body.physicalCashRefundReference!
       }:undefined;
       const result=await returnPartialTrackedOrder(tx,actor,ctx.original.id,
-        raw as unknown as Parameters<typeof returnPartialTrackedOrder>[3],split);
+        raw as unknown as Parameters<typeof returnPartialTrackedOrder>[3],split,undefined,
+         ctx.serials.warrantyClaim?{claimId:ctx.serials.warrantyClaim.id,unitId:ctx.serials.old[0].id,invoiceLineId:ctx.line.id}:undefined);
       if(!result.refundId||result.creditMinor!==n(ctx.credit)||
          result.refundAmountMinor!==n(ctx.credit))
         throw new G10PortError('G10_RETURN_WRITER_RECEIPT_MISMATCH');

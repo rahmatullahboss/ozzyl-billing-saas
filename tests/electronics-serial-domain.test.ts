@@ -170,6 +170,8 @@ test('G10 exchange binds original returned serial and replacement sale in the ca
   const m=queryMock((sql,values)=>{
     if(sql.includes('FROM electronics_product_profiles'))return row(policy);
     if(sql.includes('FROM invoice_lines'))return row({...legacySnapshot});
+    if(sql.includes('FROM warranty_claims'))return row();
+    if(sql.includes('SELECT id FROM electronics_serial_units'))return row({id:UNIT});
     if(sql.includes('UPDATE electronics_serial_units')){
       called.push(String(sql.includes("AND state='DELIVERED'")?values[1]:values[2]));
       return row({id:UNIT,handover_line_id:HANDOVER});
@@ -186,8 +188,31 @@ test('G10 exchange binds original returned serial and replacement sale in the ca
     e=>e instanceof SerialIntegrityError&&e.code==='SERIAL_REPLACEMENT_REQUIRES_DIFFERENT_UNIT');
 });
 
+test('ordinary return never consumes an open claim; exact approved nonstock authorization only',async()=>{
+ const claim='88888888-8888-4888-8888-888888888888';
+ for(const status of ['OPEN','IN_REPAIR','REPLACEMENT_APPROVED']){
+  const m=queryMock(sql=>{
+   if(sql.includes('FROM warranty_claims'))return row({id:claim,serial_unit_id:UNIT,status});
+   if(sql.includes('SELECT id FROM electronics_serial_units'))return row({id:UNIT});
+   return row({id:UNIT,handover_line_id:HANDOVER});
+  });
+  await assert.rejects(quarantineReturnedSerials(m.tx as never,SHOP,LINE,['AB-1023'],ACTOR,false),{code:'SERIAL_OPEN_WARRANTY_CLAIM'});
+  assert.equal(m.calls.some(c=>c.sql.includes('UPDATE electronics_serial_units')),false);
+  const auth={claimId:claim,unitId:UNIT,invoiceLineId:LINE};
+  await assert.rejects(quarantineReturnedSerials(m.tx as never,SHOP,LINE,['AB-1023'],ACTOR,true,auth),{code:'SERIAL_WARRANTY_RETURN_AUTHORIZATION_MISMATCH'});
+  if(status!=='REPLACEMENT_APPROVED')await assert.rejects(quarantineReturnedSerials(m.tx as never,SHOP,LINE,['AB-1023'],ACTOR,false,auth),{code:'SERIAL_WARRANTY_RETURN_AUTHORIZATION_MISMATCH'});
+  else{
+   await assert.rejects(quarantineReturnedSerials(m.tx as never,SHOP,LINE,['AB-1023'],ACTOR,false,{...auth,unitId:RECEIPT}),{code:'SERIAL_WARRANTY_RETURN_AUTHORIZATION_MISMATCH'});
+   await quarantineReturnedSerials(m.tx as never,SHOP,LINE,['AB-1023'],ACTOR,false,auth);
+   assert.equal(m.calls.find(c=>c.sql.includes('UPDATE electronics_serial_units'))?.values[3],'RETURN_NONSTOCK');
+  }
+ }
+});
+
 test('release reserved, quarantine returned and inspected restock never alter canonical stock ledger',async()=>{
  const m=queryMock(sql=>{
+  if(sql.includes('FROM warranty_claims'))return row();
+  if(sql.includes('SELECT id FROM electronics_serial_units'))return row({id:UNIT});
   if(sql.includes('UPDATE electronics_serial_units'))return row({id:UNIT,invoice_line_id:LINE,handover_line_id:HANDOVER});
   return row({});
  });
