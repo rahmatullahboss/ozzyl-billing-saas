@@ -3,7 +3,7 @@
   "baseMain": "bf792fff7ca4bcc079bc652b1770ef7f2d347340",
   "status": "QA_ONLY_NOT_ADMITTED",
   "baselineLedgerEntries": 87,
-  "scope": "QA-only 77 candidates including ordinary cross-branch orders, original refund allocations, supplier branch and payout principal; not admitted",
+  "scope": "QA-only 78 candidates including original GRN manufacturer and acquisition evidence; no production admission",
   "g10": {
     "status": "HOLD",
     "reason": "Original 103 embeds BEGIN/COMMIT; pinned atomic derivative and 102 passed separate populated 73-schema staging/rollback and ACTIVE denial QA. Not included in this ordered manifest or admitted; actual ACTIVE posting and independent certification pending.",
@@ -475,12 +475,18 @@
     },
     {
       "order": 78,
+      "path": "sql/candidates/a00_pharmacy_manufacturer_grn_cost_UNNUMBERED.sql",
+      "sha256": "bc53e0e641d0c43cced6ac0c30ad88d8ad1e7be8eeacdc66531618c49f464779",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 79,
       "path": "sql/candidates/agent_a_sealed_pack_shortage_UNNUMBERED.sql",
       "sha256": "d8411ae4e7dcea146ad68fbfef6554a2c6430700cf2700b945b849bbf0509157",
       "admission": "NOT_ADMITTED"
     },
     {
-      "order": 79,
+      "order": 80,
       "path": "sql/candidates/agent_a_damaged_supplier_return_UNNUMBERED.sql",
       "sha256": "ac35ef0c11e4701f2b4e7de7e734c6613b20acadf41be75d717de7e01b7c0279",
       "admission": "NOT_ADMITTED"

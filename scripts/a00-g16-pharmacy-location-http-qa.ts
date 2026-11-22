@@ -41,6 +41,8 @@ try{
    await tx.query("INSERT INTO retail_suppliers(shop_id,id,name,created_by) VALUES($1,$2,'QA Supplier',$3)",[shop,supplier,owner]);
  });
  const {buildApp}=await import('../src/app.js');app=await buildApp();await app.ready();
+ const manufacturerReady=(await admin.query("SELECT to_regclass('public.pharmacy_original_grn_cost_evidence') IS NOT NULL AS ready")).rows[0].ready===true;
+ if(process.env.A00_PHARMACY_MANUFACTURER_QA==='YES')assert.equal(manufacturerReady,true);
  const grn=async(loc:string,batch:string,days:number,pieces:number)=>{
   const order=randomUUID(),line=randomUUID();
   await scope(admin,async tx=>{
@@ -48,8 +50,13 @@ try{
    await tx.query("INSERT INTO purchase_order_lines(shop_id,id,purchase_order_id,product_id,line_no,product_name,sale_unit_code,package_label,base_units_per_pack,pack_quantity,ordered_base_units,unit_cost_minor,line_total_minor) VALUES($1,$2,$3,$4,1,$5,'PCS','Piece',1,$6::bigint,$6::bigint,100,$7)",[shop,line,order,product,name,pieces,pieces*100]);
   });
   const expiresOn=new Date(Date.now()+days*86400000).toISOString().slice(0,10);
-  const r=await send('POST','/purchases/'+order+'/receipts',{destinationLocationId:loc,reference:'Synthetic exact local pharmacy GRN',lines:[{purchaseOrderLineId:line,receivePacks:String(pieces),pharmacyBatch:{batchNumber:batch,expiresOn,sourceReference:'QA-LOT-'+batch+'-'+randomUUID()}}]});
-  assert.equal(r.statusCode,201,r.body);
+  const request={destinationLocationId:loc,reference:'Synthetic exact local pharmacy GRN',lines:[{purchaseOrderLineId:line,receivePacks:String(pieces),pharmacyBatch:{batchNumber:batch,expiresOn,sourceReference:'QA-LOT-'+batch+'-'+randomUUID()}}]};
+  if(manufacturerReady){
+    const before=await facts();
+    const missing=await send('POST','/purchases/'+order+'/receipts',request);assert.equal(missing.statusCode,422,missing.body);assert.deepEqual(await facts(),before);
+  }
+  const qualified={...request,lines:request.lines.map(x=>({...x,pharmacyBatch:{...x.pharmacyBatch,...(manufacturerReady?{manufacturer:'Synthetic Manufacturer '+batch}:{})}}))};
+  const r=await send('POST','/purchases/'+order+'/receipts',qualified);assert.equal(r.statusCode,201,r.body);
  };
  await grn(locB,'B-EARLIEST',100,6);await grn(locA,'A-EARLY',200,3);await grn(locA,'A-LATE',300,5);
  const read=await send('GET','/pharmacy/batches?productId='+product);assert.equal(read.statusCode,200,read.body);assert.equal(read.json().locationScoped,true);
@@ -58,6 +65,20 @@ try{
  assert.deepEqual(await facts(),{global:14,a:8,b:6,invoices:0,movements:3,events:3});pass('three immutable GRN lot+location sources, exact local and global stock, owner API');
  const bill=(loc:string,n:number)=>({sourceLocationId:loc,customer:{name:'Synthetic QA',phone:'01712345678'},lines:[{description:name,quantity:String(n),unitPriceMinor:100,productId:product}],payments:[{method:'MANUAL_BANK',amountMinor:100*n}]});
  const id=key(),r=await send('POST','/bills',bill(locA,4),id);assert.equal(r.statusCode,201,r.body);
+ if(manufacturerReady){
+   const recorded=read.json().batches as Array<any>;
+   assert.deepEqual(recorded.map(x=>[x.original_grn_cost.manufacturer,x.original_grn_cost.originalBase,x.original_grn_cost.originalCostMinor]),[['Synthetic Manufacturer B-EARLIEST','6','600'],['Synthetic Manufacturer A-EARLY','3','300'],['Synthetic Manufacturer A-LATE','5','500']]);
+   const allocation=await send('GET','/pharmacy/invoices/'+r.json().id+'/batch-allocations');assert.equal(allocation.statusCode,200,allocation.body);
+   assert.equal(allocation.json().costBasis,'ORIGINAL_GRN_NOT_POSTED_COGS');
+   const sold=allocation.json().allocations.sort((a:any,b:any)=>a.batchNumber.localeCompare(b.batchNumber));
+   assert.deepEqual(sold.map((x:any)=>[x.batchNumber,x.manufacturer,x.soldBase,x.originalBase,x.originalCostMinor]),[['A-EARLY','Synthetic Manufacturer A-EARLY','3','3','300'],['A-LATE','Synthetic Manufacturer A-LATE','1','5','500']]);
+   await assert.rejects(scope(admin,tx=>tx.query("UPDATE pharmacy_batches SET manufacturer_snapshot='Invented label' WHERE shop_id=$1 AND product_id=$2",[shop,product])),/PHARMACY_GRN_MANUFACTURER_IMMUTABLE/);
+   await assert.rejects(scope(admin,tx=>tx.query("UPDATE purchase_receipt_lines SET received_cost_minor=0 WHERE shop_id=$1 AND product_id=$2",[shop,product])),/PHARMACY_GRN_COST_SOURCE_IMMUTABLE/);
+   assert.equal((await appDb.query("SELECT count(*)::int n FROM pharmacy_original_grn_cost_evidence")).rows[0].n,0);
+   const guardAcl=(await admin.query("SELECT pg_get_userbyid(proowner) owner,prosecdef,has_function_privilege('ozzyl_app',oid,'EXECUTE') app_exec FROM pg_proc WHERE oid IN('public.pharmacy_grn_manufacturer_guard()'::regprocedure,'public.pharmacy_original_grn_line_immutable()'::regprocedure) ORDER BY proname")).rows;
+   assert.deepEqual(guardAcl,[{owner:'ozzyl_g16_pharmacy_verifier',prosecdef:false,app_exec:false},{owner:'ozzyl_g16_pharmacy_verifier',prosecdef:true,app_exec:false}]);
+   pass('mandatory new manufacturer, exact original rational purchase basis, historical sale allocation, immutable original evidence and no cross-tenant read');
+ }
  const beforeReplay=await facts();const replay=await send('POST','/bills',bill(locA,4),id);assert.equal(replay.statusCode,200,replay.body);assert.deepEqual(await facts(),beforeReplay);
  const evidence=await scope(appDb,tx=>tx.query("SELECT b.batch_number,e.pieces::int,m.location_id FROM pharmacy_batch_events e JOIN pharmacy_batches b ON b.shop_id=e.shop_id AND b.id=e.batch_id JOIN stock_movements m ON m.shop_id=e.shop_id AND m.id=e.stock_movement_id WHERE e.shop_id=$1 AND e.kind='SALE' ORDER BY b.expires_on",[shop]));
  assert.deepEqual(evidence.rows,[{batch_number:'A-EARLY',pieces:3,location_id:locA},{batch_number:'A-LATE',pieces:1,location_id:locA}]);
