@@ -1265,7 +1265,7 @@ try{
   // Exact serial exchange through original purchase, checkout, return and settlement writers.
   process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED='1';
   const serialOld=randomUUID(),serialNew=randomUUID(),serialSupplier=randomUUID(),serialPO=randomUUID(),oldPOLine=randomUUID(),newPOLine=randomUUID();
-  const oldKey='OLD-EXACT-'+token,newKey='NEW-EXACT-'+token,spareKey='SPARE-EXACT-'+token;
+  const oldKey='OLD-EXACT-'+token.toUpperCase(),newKey='NEW-EXACT-'+token.toUpperCase(),spareKey='SPARE-EXACT-'+token.toUpperCase();
   await owner.query("INSERT INTO commerce_shop_capabilities(shop_id,capability,enabled,version,changed_by,change_reason) VALUES($1,'SERIAL_TRACKING',true,1,$2,'Synthetic acceptance only')",[shop,ownerId]);
   for(const [p,name,price] of [[serialOld,'SERIAL ORIGINAL',5000],[serialNew,'SERIAL REPLACEMENT',6000]]){
     await owner.query("INSERT INTO catalog_products(shop_id,id,name,unit_price_minor,active,track_stock,stock_on_hand,unit_code) VALUES($1,$2,$3,$4,true,true,0,'PCS')",[shop,p,name,price]);
