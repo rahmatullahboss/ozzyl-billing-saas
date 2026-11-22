@@ -397,7 +397,7 @@ try{
    const custodyBlocked=await post(retPath,retBody);assert.equal(custodyBlocked.statusCode,409,custodyBlocked.body);
    assert.equal(custodyBlocked.json().code,'G16_SERIAL_OPEN_WARRANTY_CLAIM');
    const list=await http.inject({method:'GET',url:'/api/shops/'+shop+'/warranty/claims',headers:{cookie:'ozzyl_session='+ownerToken}});assert.equal(list.statusCode,200,list.body);
-   const c=list.json().claims.find((x:any)=>x.id===claimId);assert.equal(c.physicalRepairRequired,true);assert.equal(c.physicalReceiptLocationId,quarantine);
+   const c=list.json().claims.find((x:any)=>x.id===claimId);assert.equal(c.invoiceId,invoice);assert.equal(c.invoiceLineId,line);assert.equal(c.physicalRepairRequired,true);assert.equal(c.physicalReceiptLocationId,quarantine);
    const back={...body,status:'RESOLVED',note:'Exact repaired serial physically handed back to customer'};
    assert.equal((await post(path,{status:'RESOLVED',note:back.note})).statusCode,409);
    const released=await post(path,back);assert.equal(released.statusCode,200,released.body);assert.equal(released.json().stockChanged,false);
@@ -495,7 +495,8 @@ try{
    assert.equal((await post(path,body)).statusCode,409);
    const after=await facts();assert.equal(after.global,before.global-1);assert.equal(after.b,before.b);
    const proof=await scoped(admin,shop,async tx=>(await tx.query("SELECT u.state,s.kind,s.delta_pieces::int AS delta,c.physical_base::int AS cost_qty,c.cost_minor FROM electronics_serial_units u JOIN electronics_serial_events e ON e.shop_id=u.shop_id AND e.unit_id=u.id JOIN g16_pcs_quarantine_events q ON q.shop_id=e.shop_id AND q.id=e.stock_disposal_id JOIN stock_movements s ON s.shop_id=q.shop_id AND s.id=q.stock_movement_id JOIN cogs_stock_events c ON c.shop_id=s.shop_id AND c.stock_movement_id=s.id WHERE u.shop_id=$1 AND u.id=$2",[shop,u.id])).rows[0]);
-   assert.deepEqual(proof,{state:'STOCK_DISPOSED',kind:'DAMAGE',delta:-1,cost_qty:-1,cost_minor:null});
+   // Combined #95 preserves exact original GRN WAC (100 minor per physical unit).
+   assert.deepEqual(proof,{state:'STOCK_DISPOSED',kind:'DAMAGE',delta:-1,cost_qty:-1,cost_minor:'100'});
    assert.equal((await post(base+'/release-serial',{unitId:u.id,expectedTransferId:u.expectedTransferId,destinationLocationId:locationA,inspectionEvidence:'Invalid release after disposal'})).statusCode,409);
    assert.equal((await post('/bills',bill([chosen.serialNumber],locationA))).statusCode,409);
  });

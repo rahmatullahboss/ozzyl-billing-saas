@@ -59,7 +59,7 @@ export function G10ExchangeWorkspace({
   availableCashShifts=[],quoteOnServer,onCashierHandoff
 }:G10ExchangeWorkspaceProps){
   const [draft,setDraft]=useState<G10ExchangeDraft>(initial);
-  const [approvedClaims,setApprovedClaims]=useState<{id:string;serialNumber:string;invoiceNumber:string;productName:string}[]>([]);
+  const [approvedClaims,setApprovedClaims]=useState<{id:string;serialNumber:string;invoiceId:string;invoiceLineId:string;invoiceNumber:string;productName:string}[]>([]);
   const [claimSelection,setClaimSelection]=useState('');
   const [newSaleTerms,setNewSaleTerms]=useState<''|'NEW_SALE_TERMS'|'REMAINING_ORIGINAL_TERMS'>('');
   const [quoteState,setQuoteState]=useState<{
@@ -98,6 +98,10 @@ export function G10ExchangeWorkspace({
     setBusy(false);
   },[shopId,actorUserId,role]);
   const patch=(fields:Partial<G10ExchangeDraft>)=>{
+    if('originalInvoiceId' in fields||'originalInvoiceLineId' in fields){
+      setClaimSelection('');setNewSaleTerms('');
+      fields={...fields,warrantyReplacement:undefined};
+    }
     setDraft(previous=>({...previous,...fields}));
     const quoteInputs=['originalInvoiceId','originalInvoiceLineId',
       'returnedQuantity','replacementProductId','replacementSellingUnitId',
@@ -111,7 +115,7 @@ export function G10ExchangeWorkspace({
     try{const r=await fetch('/api/shops/'+encodeURIComponent(shopId)+'/warranty/claims?status=REPLACEMENT_APPROVED',{credentials:'same-origin',cache:'no-store'});
       if(!r.ok)throw Error('G10_WARRANTY_CLAIMS_UNAVAILABLE');
       const data=await r.json();if(activeScope.current!==source)return;
-      setApprovedClaims(data.claims.filter((c:{status:string;serialReplacementRequired?:boolean;serialNumber?:string})=>c.status==='REPLACEMENT_APPROVED'&&c.serialReplacementRequired===true&&Boolean(c.serialNumber)));
+      setApprovedClaims(data.claims.filter((c:{status:string;serialReplacementRequired?:boolean;serialNumber?:string;invoiceId?:string;invoiceLineId?:string})=>c.status==='REPLACEMENT_APPROVED'&&c.serialReplacementRequired===true&&Boolean(c.serialNumber)&&originalInvoices.some(i=>i.id===c.invoiceId&&i.lines.some(l=>l.id===c.invoiceLineId))));
     }catch(e){if(activeScope.current===source)setProblem((e as Error).message);}
   }
   async function preview(page:G10PackPageCursor={}){
@@ -277,14 +281,14 @@ export function G10ExchangeWorkspace({
     </div>}
     <div className="g10-exchange-grid">
       <label>মূল মেমো
-        <select value={draft.originalInvoiceId} disabled={busy||Boolean(uncertain)}
+        <select aria-label="মূল মেমো" value={draft.originalInvoiceId} disabled={busy||Boolean(uncertain)}
           onChange={e=>patch({originalInvoiceId:e.target.value,originalInvoiceLineId:'',originalSerialNumbers:undefined,originalPhysicalPackIds:undefined})}>
           <option value="">মেমো নির্বাচন</option>
           {originalInvoices.map(x=><option key={x.id} value={x.id}>{x.label}</option>)}
         </select>
       </label>
       <label>ফেরত দেওয়া পণ্য
-        <select value={draft.originalInvoiceLineId} disabled={busy||Boolean(uncertain)}
+        <select aria-label="ফেরত দেওয়া পণ্য" value={draft.originalInvoiceLineId} disabled={busy||Boolean(uncertain)}
           onChange={e=>patch({originalInvoiceLineId:e.target.value,originalSerialNumbers:undefined,originalPhysicalPackIds:undefined})}>
           <option value="">লাইন নির্বাচন</option>
           {invoice?.lines.map(x=><option key={x.id} value={x.id}>{x.label}</option>)}
@@ -296,7 +300,7 @@ export function G10ExchangeWorkspace({
           onChange={e=>patch({returnedQuantity:e.target.value})}/>
       </label>
       <label>নতুন পণ্য
-        <select value={draft.replacementProductId} disabled={busy||Boolean(uncertain)}
+        <select aria-label="নতুন পণ্য" value={draft.replacementProductId} disabled={busy||Boolean(uncertain)}
           onChange={e=>patch({replacementProductId:e.target.value,
             replacementSellingUnitId:undefined,replacementSerialNumbers:undefined,replacementPhysicalPackIds:undefined})}>
           <option value="">পণ্য নির্বাচন</option>
@@ -321,7 +325,7 @@ export function G10ExchangeWorkspace({
       {role==='OWNER'&&<>
         <fieldset disabled={busy||Boolean(uncertain)}><legend>অনুমোদিত warranty replacement (ঐচ্ছিক)</legend>
           <button type="button" onClick={()=>void loadApprovedClaims()}>অনুমোদিত ক্লেইম দেখুন</button>
-          <label>ক্লেইম নির্বাচন<select value={claimSelection} onChange={e=>{const id=e.target.value;setClaimSelection(id);setNewSaleTerms('');patch({warrantyReplacement:undefined,...(id?{originalSerialNumbers:[approvedClaims.find(c=>c.id===id)?.serialNumber??''],returnRestockable:false,collectedNowMinor:'0',collectionMethod:undefined}:{})});}}><option value="">সাধারণ এক্সচেঞ্জ</option>{approvedClaims.map(c=><option key={c.id} value={c.id}>{c.invoiceNumber} · {c.productName} · {c.serialNumber}</option>)}</select></label>
+          <label>ক্লেইম নির্বাচন<select value={claimSelection} onChange={e=>{const id=e.target.value;const claim=approvedClaims.find(c=>c.id===id);patch({warrantyReplacement:undefined,...(claim?{originalInvoiceId:claim.invoiceId,originalInvoiceLineId:claim.invoiceLineId,returnedQuantity:'1',replacementQuantity:'1',originalSerialNumbers:[claim.serialNumber],returnRestockable:false,originalReturnInspected:false,collectedNowMinor:'0',collectionMethod:undefined,physicalCashShiftId:undefined,ownerConfirmedPhysicalCashHandover:false,physicalCashRefundReference:undefined}:{originalSerialNumbers:undefined})});setClaimSelection(id);setNewSaleTerms('');}}><option value="">সাধারণ এক্সচেঞ্জ</option>{approvedClaims.map(c=><option key={c.id} value={c.id}>{c.invoiceNumber} · {c.productName} · {c.serialNumber}</option>)}</select></label>
           {claimSelection&&<label>ওয়ারেন্টি নীতি<select value={newSaleTerms} onChange={e=>{const policy=e.target.value as typeof newSaleTerms;setNewSaleTerms(policy);patch({warrantyReplacement:policy?{claimId:claimSelection,coveragePolicy:policy}:undefined});}}><option value="">নীতি নির্বাচন করুন</option><option value="REMAINING_ORIGINAL_TERMS">পুরোনো ওয়ারেন্টির অবশিষ্ট মেয়াদ (মেয়াদ বাড়বে না)</option><option value="NEW_SALE_TERMS">নতুন বিক্রয়ের ওয়ারেন্টি</option></select> সাধারণ replacement: একই পণ্য, সমমূল্য; পুরোনো পণ্য পুনরায় বিক্রয়যোগ্য নয়।</label>}
           {claimSelection&&newSaleTerms==='NEW_SALE_TERMS'&&<label><input type="checkbox" checked={draft.warrantyReplacement?.customerAgreedSubstituteOrUpgrade===true} onChange={e=>patch({warrantyReplacement:{claimId:claimSelection,coveragePolicy:'NEW_SALE_TERMS',...(e.target.checked?{customerAgreedSubstituteOrUpgrade:true as const}:{})}})}/> গ্রাহকের সম্মতিতে বিকল্প পণ্য; সম্পূর্ণ মূল্য পার্থক্য বাস্তবে আদায় বা অনুমোদিত নগদ ফেরতের মাধ্যমে সমন্বয় করুন। নগদ ফেরত কেবল অনুমোদিত writer ও প্রকৃত OPEN cash shift-এর ক্ষেত্রে।</label>}
         </fieldset>
