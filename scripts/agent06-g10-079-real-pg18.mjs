@@ -1265,19 +1265,19 @@ try{
   // Exact serial exchange through original purchase, checkout, return and settlement writers.
   process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED='1';
   const serialOld=randomUUID(),serialNew=randomUUID(),serialSupplier=randomUUID(),serialPO=randomUUID(),oldPOLine=randomUUID(),newPOLine=randomUUID();
-  const oldKey='OLD-EXACT-'+token.toUpperCase(),newKey='NEW-EXACT-'+token.toUpperCase(),spareKey='SPARE-EXACT-'+token.toUpperCase(),carryKey='CARRY-EXACT-'+token.toUpperCase();
+  const oldKey='OLD-EXACT-'+token.toUpperCase(),newKey='NEW-EXACT-'+token.toUpperCase(),spareKey='SPARE-EXACT-'+token.toUpperCase(),carryKey='CARRY-EXACT-'+token.toUpperCase(),upgradeOldKey='UPGRADE-OLD-'+token.toUpperCase(),upgradeNewKey='UPGRADE-NEW-'+token.toUpperCase();
   await owner.query("INSERT INTO commerce_shop_capabilities(shop_id,capability,enabled,version,changed_by,change_reason) VALUES($1,'SERIAL_TRACKING',true,1,$2,'Synthetic acceptance only')",[shop,ownerId]);
   for(const [p,name,price] of [[serialOld,'SERIAL ORIGINAL',5000],[serialNew,'SERIAL REPLACEMENT',6000]]){
     await owner.query("INSERT INTO catalog_products(shop_id,id,name,unit_price_minor,active,track_stock,stock_on_hand,unit_code) VALUES($1,$2,$3,$4,true,true,0,'PCS')",[shop,p,name,price]);
     await owner.query("INSERT INTO electronics_product_profiles(shop_id,product_id,serial_tracking_enabled,brand_warranty_months,shop_warranty_months,updated_by) VALUES($1,$2,true,12,6,$3)",[shop,p,ownerId]);
   }
   await owner.query("INSERT INTO retail_suppliers(shop_id,id,name,created_by) VALUES($1,$2,'Synthetic serial supplier',$3)",[shop,serialSupplier,ownerId]);
-  await owner.query("INSERT INTO purchase_orders(shop_id,id,supplier_id,status,total_minor,created_by,confirmed_by,confirmed_at) VALUES($1,$2,$3,'ORDERED',400,$4,$4,now())",[shop,serialPO,serialSupplier,ownerId]);
-  for(const [line,p,qty,lineNo] of [[oldPOLine,serialOld,3,1],[newPOLine,serialNew,1,2]])
+  await owner.query("INSERT INTO purchase_orders(shop_id,id,supplier_id,status,total_minor,created_by,confirmed_by,confirmed_at) VALUES($1,$2,$3,'ORDERED',600,$4,$4,now())",[shop,serialPO,serialSupplier,ownerId]);
+  for(const [line,p,qty,lineNo] of [[oldPOLine,serialOld,4,1],[newPOLine,serialNew,2,2]])
     await owner.query("INSERT INTO purchase_order_lines(shop_id,id,purchase_order_id,product_id,line_no,product_name,sale_unit_code,package_label,base_units_per_pack,pack_quantity,ordered_base_units,unit_cost_minor,line_total_minor) VALUES($1,$2,$3,$4,$5,'Synthetic serial','PCS','Piece',1,$6::integer,$6::integer,100,$7)",[shop,line,serialPO,p,lineNo,qty,qty*100]);
   const receipt=await reportApp.inject({method:'POST',url:route+'/purchases/'+serialPO+'/receipts',
     headers:{cookie:'ozzyl_session='+ownerBearer,'x-ozzyl-client':'1','idempotency-key':'serial_grn_'+randomUUID().replace(/-/g,'')},
-    payload:{reference:'Synthetic original GRN',lines:[{purchaseOrderLineId:oldPOLine,receivePacks:'3',serialNumbers:[oldKey,spareKey,carryKey]},{purchaseOrderLineId:newPOLine,receivePacks:'1',serialNumbers:[newKey]}]}});
+    payload:{reference:'Synthetic original GRN',lines:[{purchaseOrderLineId:oldPOLine,receivePacks:'4',serialNumbers:[oldKey,spareKey,carryKey,upgradeOldKey]},{purchaseOrderLineId:newPOLine,receivePacks:'2',serialNumbers:[newKey,upgradeNewKey]}]}});
   assert.equal(receipt.statusCode,201,receipt.body);
   const serialSale=await db.scopedTx(shop,tx=>createOrder(tx,shop,ownerId,{
     customer:{name:'Synthetic Customer',phone:'+8801712345678'},
@@ -1494,6 +1494,35 @@ try{
   const raceState=(await db.scopedTx(shop,tx=>tx.query("SELECT (SELECT state FROM electronics_serial_units WHERE shop_id=$1 AND id=$2) state,(SELECT count(*)::int FROM warranty_claims WHERE shop_id=$1 AND serial_unit_id=$2 AND status='OPEN') open_claims,(SELECT count(*)::int FROM invoice_order_partial_returns WHERE shop_id=$1 AND invoice_id=$3) returns",[shop,carryPrint.unitId,carryInvoice]))).rows[0];
   assert.deepEqual(raceState,claimRace.statusCode===201?{state:'DELIVERED',open_claims:1,returns:0}:{state:'RETURN_NONSTOCK',open_claims:0,returns:1});
   check('concurrent real authenticated claim opening versus ordinary return serializes exact historical entitlement; only one commits');
+  const upgradeSale=await db.scopedTx(shop,tx=>createOrder(tx,shop,ownerId,{
+    customer:{name:'Synthetic substitute warranty customer',phone:'+8801712345678'},
+    lines:[{description:'Original for upgrade',quantity:'1',unitPriceMinor:5000,productId:serialOld,requiresDelivery:true,serialNumbers:[upgradeOldKey]}],
+    handoverMethod:'TAKE_NOW',initialPayments:[{amountMinor:5000,method:'MANUAL_BANK',receivedOn:verifiedDay}]
+  },stockPort));
+  const upgradeInvoice=upgradeSale.order.invoiceId,upgradeLine=upgradeSale.order.lineItems[0].id;
+  const upgradeUnit=(await db.scopedTx(shop,tx=>tx.query("SELECT id FROM electronics_serial_units WHERE shop_id=$1 AND serial_key=$2",[shop,upgradeOldKey]))).rows[0];
+  const upgradeClaimOpen=await warrantyPost('serial-claims',{serialUnitId:upgradeUnit.id,complaint:'Synthetic customer agreed alternative model'});
+  assert.equal(upgradeClaimOpen.statusCode,201,upgradeClaimOpen.body);
+  const upgradeClaim=upgradeClaimOpen.json().id;
+  assert.equal((await warrantyPost('claims/'+upgradeClaim+'/status',{status:'REPLACEMENT_APPROVED',note:'Approved customer agreed alternative model'})).statusCode,200);
+  const upgrade=payload(upgradeInvoice,upgradeLine);
+  upgrade.intent.replacementProductId=serialNew;upgrade.intent.expectedReplacementUnitPriceMinor=6000;
+  upgrade.intent.originalSerialNumbers=[upgradeOldKey];upgrade.intent.replacementSerialNumbers=[upgradeNewKey];
+  upgrade.intent.warrantyReplacement={claimId:upgradeClaim,coveragePolicy:'NEW_SALE_TERMS'};
+  upgrade.returnRestockable=false;upgrade.collectedNowMinor='1000';upgrade.collectionMethod='MANUAL_BANK';
+  const consentAbsent=await httpPost(ownerBearer,serialRequestKey(),upgrade);assert.equal(consentAbsent.statusCode,409,consentAbsent.body);
+  upgrade.intent.warrantyReplacement.customerAgreedSubstituteOrUpgrade=true;
+  const underpaid=structuredClone(upgrade);underpaid.collectedNowMinor='999';
+  const deniedUnderpaid=await httpPost(ownerBearer,serialRequestKey(),underpaid);assert.equal(deniedUnderpaid.statusCode,409,deniedUnderpaid.body);assert.equal(deniedUnderpaid.json().code,'G10_WARRANTY_SUBSTITUTION_FULL_DIFFERENCE_REQUIRED');
+  const wrongTerms=structuredClone(upgrade);wrongTerms.intent.warrantyReplacement.coveragePolicy='REMAINING_ORIGINAL_TERMS';
+  const deniedTerms=await httpPost(ownerBearer,serialRequestKey(),wrongTerms);assert.equal(deniedTerms.statusCode,409,deniedTerms.body);
+  const upgradeKey=serialRequestKey(),upgradeResult=await httpPost(ownerBearer,upgradeKey,upgrade);assert.equal(upgradeResult.statusCode,201,upgradeResult.body);
+  const upgradeReceipt=upgradeResult.json();assert.equal(upgradeReceipt.serialEvidence.warrantyReplacement.customerAgreedSubstituteOrUpgrade,true);assert.equal(upgradeReceipt.remainingCollectionMinor,'0');assert.equal(upgradeReceipt.internalCreditAppliedMinor,'5000');assert.equal(upgradeReceipt.collectionEventIds.length,1);assert.equal(upgradeReceipt.refundEventIds.length,0);
+  const upgradeProof=(await db.scopedTx(shop,tx=>tx.query("SELECT (SELECT status FROM warranty_claims WHERE shop_id=$1 AND id=$2) status,(SELECT state FROM electronics_serial_units WHERE shop_id=$1 AND serial_key=$3) old_state,(SELECT state FROM electronics_serial_units WHERE shop_id=$1 AND serial_key=$4) new_state,(SELECT amount_minor::text FROM invoice_payments WHERE shop_id=$1 AND id=$5 AND method='MANUAL_BANK') collected",[shop,upgradeClaim,upgradeOldKey,upgradeNewKey,upgradeReceipt.collectionEventIds[0]]))).rows[0];
+  assert.deepEqual(upgradeProof,{status:'RESOLVED',old_state:'RETURN_NONSTOCK',new_state:'DELIVERED',collected:'1000'});
+  const upgradeRead=await inject(route+'/exchanges/'+upgradeInvoice+'/receipts/'+upgradeKey,ownerBearer);assert.equal(upgradeRead.statusCode,200,upgradeRead.body);assert.deepEqual(upgradeRead.json().receipt.serialEvidence,upgradeReceipt.serialEvidence);
+  assert.equal((await httpPost(ownerBearer,serialRequestKey(),upgrade)).statusCode,409);
+  check('customer-agreed exact warranty substitute/upgrade: different model, actual full additional collection, old nonstock, new warranty terms, consent/underpayment/wrong-policy denial and committed readback');
   process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED='0';
   }
   await owner.query('UPDATE memberships SET active=false WHERE shop_id=$1 AND user_id=$2',[shop,ownerId]);
