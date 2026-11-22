@@ -62,6 +62,10 @@ export async function g16CrossBranchPartialReturnReadyTx(tx:Tx):Promise<boolean>
   const r=await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_cross_branch_partial_return_ready()') IS NOT NULL AS ready");
   return r.rows[0]?.ready===true;
 }
+export async function g16AllRemoteIssueReadyTx(tx:Tx):Promise<boolean>{
+  const r=await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_all_remote_issue_ready()') IS NOT NULL AS ready");
+  return r.rows[0]?.ready===true;
+}
 /** Reuse the G16 original immediate-sale actor/location/branch Finance preflight.
  * A source-picked branch is *not* an authorization grant.
  */
@@ -116,15 +120,17 @@ export async function resolveG16ExistingOrderTx(
   if(crossBranch){
     if(actor.role!=='OWNER'||!await g16CrossBranchOrderReadyTx(tx))
       fail('G16_CROSS_BRANCH_ORDINARY_OWNER_REQUIRED',403);
-    if(!source.rows.some(l=>l.branch_id===branchId))
+    if(!source.rows.some(l=>l.branch_id===branchId)&&!await g16AllRemoteIssueReadyTx(tx))
       fail('G16_ORDER_ORIGINAL_SOURCE_UNPROVEN');
+    try{await tx.query('SELECT public.g16_lock_active_branch($1,$2,$3,$4)',[shopId,branchId,actor.id,actor.role]);}
+    catch(error){return dbError(error);}
     for(const l of source.rows){
       const verified=await prepareG16ImmediateFinanceSourceTx(tx,shopId,actor,sessionHash!,l.source_location_id!);
       if(verified?.branchId!==l.branch_id)fail('G16_ORDER_BRANCH_AUTHORITY_MISMATCH',403);
     }
     return {actorId:actor.id,actorRole:actor.role,sessionHash:sessionHash!,
       issueBranchId:branchId!,authorityEpoch:authority.epoch,
-      sourceLocationId:source.rows.find(l=>l.branch_id===branchId)!.source_location_id!,
+      sourceLocationId:(source.rows.find(l=>l.branch_id===branchId)??source.rows[0]).source_location_id!,
       crossBranch:true,originalLineBranches:Object.fromEntries(source.rows.map(l=>[l.id,l.branch_id!])),originalLineSources:Object.fromEntries(source.rows.map(l=>[l.id,l.source_location_id!]))};
   }
   // The current session and grant are revalidated inside EACH security
