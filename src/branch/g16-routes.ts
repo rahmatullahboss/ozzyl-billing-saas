@@ -16,6 +16,7 @@ import {g16BranchSummaryTx} from './g16-reports.js';
 import {validateFinancePeriod} from './g16-finance-period.js';
 import {loadVerifiedMarginPage,loadVerifiedBranchMarginTotals} from '../retail/ri06-verified-margin-service.js';
 import {g16StockReconciliationTx} from './g16-stock-reconciliation.js';
+import {g16ProductAvailabilityTx} from './g16-product-availability.js';
 import {g16QuarantinedSerialOptionsTx,g16ReleaseQuarantinedSerialTx,g16DisposeStockedSerialTx,g16QuarantinedPackOptionsTx,g16OpenQuarantinedPackTx} from './g16-serial-inspection.js';
 import {g16NonstockSerialsTx,g16NonstockDispositionTx} from './g16-serial-nonstock.js';
 import {g16PrincipalTx,g16BranchTx} from './g16-common.js';
@@ -276,6 +277,11 @@ export function registerG16BranchRoutes(app:FastifyInstance):void{
     const {shopId:id,transferId:tr}=transferId.parse(request.params),p=await principal(request,id);
     const body=cancelInput.parse(request.body),key=validKey(request.headers['idempotency-key']);
     return scopedG16Tx(id,tx=>g16ReconcileShortageTx(tx,p,key,tr,body));
+  });
+  app.get('/api/shops/:shopId/inventory-availability/:productId',async request=>{
+    const {shopId:id,productId:product}=shopId.extend({productId:uuid}).parse(request.params);
+    const p=await principal(request,id);
+    return scopedTx(id,tx=>g16ProductAvailabilityTx(tx,p,product),{isolation:'REPEATABLE READ'});
   });
   app.get('/api/shops/:shopId/inventory-reconciliation/:productId',async request=>{
     const {shopId:id,productId:product}=shopId.extend({productId:uuid}).parse(request.params);
