@@ -286,6 +286,9 @@ export async function g16DispatchTransferTx(tx:G16Tx,principal:G16Principal,key:
     const revision=await updateState(tx,principal.actor.shopId,id,body.expectedRevision,status);
     await g16Audit(tx,principal,'G16_TRANSFER_DISPATCHED',id,{revision,lines:body.lines});
     return {transferId:id,status,revision};
+  },async()=>{
+    const {header}=await transfer(tx,principal.actor.shopId,id,false);
+    await permittedLocations(tx,principal,header,'SOURCE','TRANSFER_DISPATCH');
   });
 }
 export async function g16ReceiveTransferTx(tx:G16Tx,principal:G16Principal,key:string,
@@ -372,6 +375,17 @@ export async function g16ReceiveTransferTx(tx:G16Tx,principal:G16Principal,key:s
     await g16Audit(tx,principal,'G16_TRANSFER_RECEIVED',id,{revision,status,
       lineCount:body.lines.length});
     return {transferId:id,status,revision};
+  },async()=>{
+    const {header}=await transfer(tx,principal.actor.shopId,id,false);
+    const {dest}=await permittedLocations(tx,principal,header,'DESTINATION','TRANSFER_RECEIVE');
+    if(body.lines.some(l=>l.lostBase>0)&&principal.actor.role!=='OWNER')
+      g16Fail('G16_LOSS_REQUIRES_OWNER',403);
+    if(body.lines.some(l=>l.quarantinedBase>0)){
+      if(!body.quarantineLocationId)g16Fail('G16_QUARANTINE_LOCATION_REQUIRED',422);
+      const quarantine=await g16LocationTx(tx,principal,body.quarantineLocationId!,'TRANSFER_RECEIVE');
+      if(quarantine.kind!=='QUARANTINE'||quarantine.branch_id!==dest.branch_id)
+        g16Fail('G16_INVALID_QUARANTINE_LOCATION');
+    }
   });
 }
 /**
@@ -431,6 +445,10 @@ export async function g16ReceiveReturnAtOriginTx(
       revision,status,sourceLocationId:src.id,lines:body.lines
     });
     return {transferId:id,status,revision};
+  },async()=>{
+    const {header}=await transfer(tx,principal.actor.shopId,id,false);
+    const src=await g16LocationTx(tx,principal,header.source_location_id,'TRANSFER_RECEIVE');
+    if(src.kind==='QUARANTINE')g16Fail('G16_RETURN_NOT_SALEABLE');
   });
 }
 export async function g16CancelTransferTx(tx:G16Tx,principal:G16Principal,key:string,

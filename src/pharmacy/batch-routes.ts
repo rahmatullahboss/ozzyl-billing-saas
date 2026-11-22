@@ -111,6 +111,7 @@ export async function registerPharmacyBatchRoutes(app:FastifyInstance){
       const products=await tx.query(
         `SELECT p.id,p.name,c.legal_class,c.enabled,c.regulatory_reference,
           p.stock_on_hand::text AS physical_base,
+          p.min_stock_pieces::text AS min_stock_pieces,p.low_stock_enabled,
           COALESCE((SELECT SUM(b.saleable_pieces) FROM pharmacy_batches b
              WHERE b.shop_id=p.shop_id AND b.product_id=p.id),0)::text AS saleable_base,
           COALESCE((SELECT SUM(b.quarantined_pieces) FROM pharmacy_batches b
@@ -124,12 +125,13 @@ export async function registerPharmacyBatchRoutes(app:FastifyInstance){
          FROM pharmacy_product_controls c
           JOIN catalog_products p ON p.shop_id=c.shop_id AND p.id=c.product_id
          WHERE c.shop_id=$1 AND ($2::uuid IS NULL OR c.product_id=$2)
-         ORDER BY p.name,p.id LIMIT 100`,
+         ORDER BY p.name,p.id LIMIT 101`,
         [shopId,query.productId??null]);
       const batches=await tx.query(
         `SELECT id,product_id,batch_number,expires_on::text,
           saleable_pieces::text,quarantined_pieces::text,recalled,
           evidence_reference,created_at,purchase_receipt_line_id,
+          (expires_on-(transaction_timestamp() AT TIME ZONE 'Asia/Dhaka')::date) AS days_to_expiry,
           CASE
             WHEN purchase_receipt_line_id IS NULL THEN 'NO_ORIGINAL_GRN'
             WHEN recalled THEN 'RECALLED'
@@ -141,7 +143,7 @@ export async function registerPharmacyBatchRoutes(app:FastifyInstance){
           END AS custody_status
          FROM pharmacy_batches
          WHERE shop_id=$1 AND ($2::uuid IS NULL OR product_id=$2)
-         ORDER BY product_id,expires_on,id LIMIT 250`,
+         ORDER BY product_id,expires_on,id LIMIT 251`,
         [shopId,query.productId??null]);
       const locationSchema=(await tx.query<{ready:boolean}>("SELECT to_regclass('public.g16_pharmacy_lot_location') IS NOT NULL AS ready")).rows[0]?.ready===true;
       const mode=locationSchema?(await tx.query<{mode:string}>("SELECT mode FROM g16_shop_authority WHERE shop_id=$1",[shopId])).rows[0]?.mode:null;
@@ -149,14 +151,40 @@ export async function registerPharmacyBatchRoutes(app:FastifyInstance){
       const locations=locationScoped&&batches.rows.length?(await tx.query(
         `SELECT batch_id,source_location_id,location_name,location_proven
           FROM g16_pharmacy_lot_location WHERE shop_id=$1 AND batch_id=ANY($2::uuid[])`,
-        [shopId,batches.rows.map(b=>b.id)])).rows:[];
+        [shopId,batches.rows.slice(0,250).map(b=>b.id)])).rows:[];
       const byBatch=new Map(locations.map(l=>[l.batch_id,l]));
-      return {products:products.rows,locationScoped,batches:batches.rows.map(b=>({
-        ...b,...(locationScoped?{source_location_id:byBatch.get(b.id)?.source_location_id??null,
+      return {products:products.rows.slice(0,100).map(p=>({...p,low_stock:p.low_stock_enabled===true&&BigInt(p.provenanced_saleable_base)<=BigInt(p.min_stock_pieces)})),locationScoped,batches:batches.rows.slice(0,250).map(b=>({
+        ...b,near_expiry:b.days_to_expiry>0&&b.days_to_expiry<=30&&BigInt(b.saleable_pieces)+BigInt(b.quarantined_pieces)>0n,...(locationScoped?{source_location_id:byBatch.get(b.id)?.source_location_id??null,
           location_name:byBatch.get(b.id)?.location_name??null,location_proven:byBatch.get(b.id)?.location_proven===true}:{}),
-      }))};
+      })),truncated:products.rows.length>100||batches.rows.length>250,scope:locationScoped?'ORIGINAL_LOCATION_PROVENANCE':'SHOP_ONLY',nearExpiryDays:30};
     },{isolation:'REPEATABLE READ',readOnly:true});
   });
+  // Immutable original-lot movement trace, including affected invoice lines for recalls.
+  // A location on a historical movement is not proof of current lot location.
+  app.get('/api/shops/:shopId/pharmacy/lots/:batchId/trace',async request=>{
+    const {shopId,batchId}=batchParams.parse(request.params);
+    const actor=await authorize(request,shopId);
+    const {offset,limit}=z.strictObject({offset:z.coerce.number().int().min(0).max(100000).default(0),
+      limit:z.coerce.number().int().min(1).max(200).default(50)}).parse(request.query);
+    return scopedTx(shopId,async tx=>{
+      await assertOwnerTx(tx,shopId,actor.id,false);
+      const batch=await tx.query(`SELECT id,product_id,batch_number,expires_on::text,recalled,
+        purchase_receipt_line_id,saleable_pieces::text,quarantined_pieces::text
+        FROM pharmacy_batches WHERE shop_id=$1 AND id=$2`,[shopId,batchId]);
+      if(batch.rowCount!==1)fail(404,'PHARMACY_BATCH_NOT_FOUND');
+      const events=await tx.query(`SELECT e.id,e.kind,e.pieces::text,e.recorded_at,e.stock_movement_id,
+        e.original_sale_event_id,m.invoice_line_id,l.invoice_id,
+        to_jsonb(m)->>'location_id' AS movement_location_id
+        FROM pharmacy_batch_events e JOIN stock_movements m
+          ON m.shop_id=e.shop_id AND m.id=e.stock_movement_id
+        LEFT JOIN invoice_lines l ON l.shop_id=m.shop_id AND l.id=m.invoice_line_id
+        WHERE e.shop_id=$1 AND e.batch_id=$2
+        ORDER BY e.recorded_at,e.id LIMIT $3 OFFSET $4`,[shopId,batchId,limit+1,offset]);
+      return {batch:batch.rows[0],events:events.rows.slice(0,limit),
+        nextOffset:events.rows.length>limit?offset+limit:null,currentLocationVerified:false};
+    },{isolation:'REPEATABLE READ',readOnly:true});
+  });
+
   // Legacy standalone stock-in is intentionally retired. Its old handler
   // fabricated an original pharmacy lot using only merchant-entered evidence,
   // bypassing SQL 093's immutable supplier Purchase Receipt Line provenance.
@@ -214,7 +242,32 @@ export async function registerPharmacyBatchRoutes(app:FastifyInstance){
          ORDER BY m.invoice_line_id,h.handed_over_on,m.id LIMIT 201`,
         [shopId,invoiceId]);
       if(sources.rows.length>200)fail(409,'PHARMACY_SOURCE_HISTORY_TOO_LARGE');
+      const lots=await tx.query<{
+        invoice_line_id:string;movement_id:string;event_id:string;batch_id:string;
+        batch_number:string;expires_on:string;sold_base:string;returned_base:string
+      }>(`SELECT m.invoice_line_id,m.id AS movement_id,e.id AS event_id,b.id AS batch_id,
+          b.batch_number,b.expires_on::text,e.pieces::text AS sold_base,
+          COALESCE((SELECT SUM(r.pieces) FROM pharmacy_batch_events r
+            WHERE r.shop_id=e.shop_id AND r.original_sale_event_id=e.id),0)::text AS returned_base
+         FROM pharmacy_batch_events e JOIN pharmacy_batches b
+           ON b.shop_id=e.shop_id AND b.id=e.batch_id AND b.product_id=e.product_id
+         JOIN stock_movements m ON m.shop_id=e.shop_id AND m.id=e.stock_movement_id
+         JOIN invoice_lines l ON l.shop_id=m.shop_id AND l.id=m.invoice_line_id
+         WHERE e.shop_id=$1 AND l.invoice_id=$2 AND e.kind='SALE' AND m.kind='SALE'
+         ORDER BY m.invoice_line_id,b.expires_on,e.id LIMIT 1001`,[shopId,invoiceId]);
+      if(lots.rows.length>1000)fail(409,'PHARMACY_SOURCE_HISTORY_TOO_LARGE');
+      const exactBatchSources=lots.rows.map(x=>{
+        const remaining=BigInt(x.sold_base)-BigInt(x.returned_base);
+        if(remaining<0n)fail(409,'PHARMACY_SOURCE_RETURN_HISTORY_DRIFT');
+        return {invoiceLineId:x.invoice_line_id,originalSaleMovementId:x.movement_id,
+          originalBatchSaleEventId:x.event_id,batchId:x.batch_id,batchNumber:x.batch_number,
+          expiresOn:x.expires_on,soldBase:x.sold_base,returnedBase:x.returned_base,remainingBase:remaining.toString()};
+      });
+      const migration=await tx.query<{ready:boolean}>(`SELECT EXISTS(SELECT 1 FROM pg_attribute
+        WHERE attrelid='public.stock_movements'::regclass AND attname='pharmacy_original_batch_sale_event_id'
+          AND NOT attisdropped) AS ready`);
       return {invoiceId,pharmacyLineIds:lines.rows.map(x=>x.id),
+        exactBatchSources,exactBatchReturnReady:migration.rows[0]?.ready===true,
         sources:sources.rows.map(x=>{
           const rest=BigInt(x.sold_base)-BigInt(x.returned_base);
           if(rest<0n)fail(409,'PHARMACY_SOURCE_RETURN_HISTORY_DRIFT');

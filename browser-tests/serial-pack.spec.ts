@@ -7,9 +7,14 @@ const unitA='66666666-6666-4666-8666-666666666666',unitB='77777777-7777-4777-877
 const scope={shopId:shop,productId:product,locationId:location,receiptLineId:'88888888-8888-4888-8888-888888888888',batchKey:'LOT-A',expiryDate:null};
 const seed=():SerialPackSnapshot=>({shopId:shop,productId:product,locationId:location,
  containers:[{...scope,id:carton,kind:'CARTON',state:'SEALED',capacity:1,parentCartonId:null},
- {...scope,id:box,kind:'BOX',state:'SEALED',capacity:2,parentCartonId:carton}],
+ {...scope,id:box,kind:'BOX',state:'SEALED',capacity:2,parentCartonId:carton},
+ {...scope,id:'99999999-9999-4999-8999-999999999999',kind:'BOX',state:'SEALED',capacity:1,parentCartonId:null},
+ {...scope,id:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',kind:'BOX',state:'SEALED',capacity:1,parentCartonId:null}],
  pieces:[{...scope,unitId:unitA,serialKey:'IMEI-A001',boxId:box,state:'AVAILABLE'},
- {...scope,unitId:unitB,serialKey:'IMEI-B002',boxId:box,state:'AVAILABLE'}]});
+ {...scope,unitId:unitB,serialKey:'IMEI-B002',boxId:box,state:'AVAILABLE'},
+ {...scope,unitId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',serialKey:'IMEI-LOST',boxId:'99999999-9999-4999-8999-999999999999',state:'TRANSFER_LOST'},
+ {...scope,unitId:'cccccccc-cccc-4ccc-8ccc-cccccccccccc',serialKey:'IMEI-TRANSIT-BOX',boxId:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',state:'AVAILABLE'},
+ {...scope,unitId:'dddddddd-dddd-4ddd-8ddd-dddddddddddd',serialKey:'IMEI-TRANSIT-LOOSE',boxId:null,state:'AVAILABLE'}]});
 test.beforeEach(async({page})=>{
  let snapshot=seed();const history:any[]=[];
  await page.route('**/api/shops/*/products/*/physical-packs**',async route=>{
@@ -25,7 +30,7 @@ test.beforeEach(async({page})=>{
   if(url.pathname.endsWith('/events'))return route.fulfill({json:{events:[],automaticEvents:[]}});
   return route.fulfill({json:{productId:product,physicalBaseUnits:'2',reservedBaseUnits:'0',trackStock:true,allocation:null,
    serialPack:{locations:[{id:location,name:'Warehouse QA',code:'MAIN'}],
-    snapshot:url.searchParams.has('locationId')?snapshot:null,history}}});
+    snapshot:url.searchParams.has('locationId')?snapshot:null,history,availableUnitIds:[unitA,unitB]}}});
  });
  await page.goto(path);
 });
@@ -49,6 +54,9 @@ test('mobile 390px pack lifecycle uses existing shared panel and exact members',
  await page.setViewportSize({width:390,height:844});
  await page.getByRole('button',{name:'English',exact:true}).click();
  await page.getByRole('combobox',{name:'Location',exact:true}).selectOption(location);
+ await expect(page.getByRole('option',{name:/99999999.*Operation unavailable/})).toHaveAttribute('disabled','');
+ await expect(page.getByRole('option',{name:/bbbbbbbb.*Operation unavailable/})).toHaveAttribute('disabled','');
+ await expect(page.getByText(/Loose available: 0/)).toBeVisible();
  await page.getByRole('combobox',{name:'Select physical pack'}).selectOption(carton);
  await page.getByLabel('Reason',{exact:true}).fill('Open original carton');
  await page.getByRole('button',{name:'OPEN_CARTON',exact:true}).click();
@@ -57,6 +65,7 @@ test('mobile 390px pack lifecycle uses existing shared panel and exact members',
  await page.getByLabel('Reason',{exact:true}).fill('Open original box');
  await page.getByRole('button',{name:'OPEN_BOX',exact:true}).click();
  await expect(page.getByLabel('IMEI-A001',{exact:true})).toBeVisible();
+ await expect(page.getByLabel('IMEI-TRANSIT-LOOSE',{exact:true})).toHaveCount(0);
  await page.getByLabel('IMEI-A001',{exact:true}).check();
  await page.getByLabel('IMEI-B002',{exact:true}).check();
  await page.getByLabel('Reason',{exact:true}).fill('Repack exact two units');
