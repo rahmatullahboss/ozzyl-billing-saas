@@ -4,7 +4,7 @@ import {
   readG10CommittedReceipt,requestG10Quote,requestG10CashierHandoff,
   readG10OwnerHandoffs,g10DraftFromHandoff,G10ClientError,
   type G10CommitReceipt,type G10ExchangeDraft,type G10ExchangeRole,
-  type G10ServerQuote,type G10OwnerHandoff
+  type G10ServerQuote,type G10OwnerHandoff,type G10PackPageCursor
 } from './g10-exchange-client.js';
 import {
   g10RecoveryPointer,readG10PendingReceipt,saveG10PendingReceipt,
@@ -30,7 +30,7 @@ export type G10ExchangeWorkspaceProps={
   /** A00 must supply owner-authorized OPEN shifts; never accept arbitrary shop shifts. */
   availableCashShifts?:readonly {id:string;label:string}[];
   /** Defaults to the authenticated read-only server quote; no client price computation. */
-  quoteOnServer?:(draft:G10ExchangeDraft)=>Promise<G10ServerQuote>;
+  quoteOnServer?:(draft:G10ExchangeDraft,page?:G10PackPageCursor)=>Promise<G10ServerQuote>;
   onCashierHandoff?:(draft:G10ExchangeDraft)=>void|Promise<void>;
 };
 const initial=():G10ExchangeDraft=>({
@@ -114,13 +114,13 @@ export function G10ExchangeWorkspace({
       setApprovedClaims(data.claims.filter((c:{status:string;serialReplacementRequired?:boolean;serialNumber?:string})=>c.status==='REPLACEMENT_APPROVED'&&c.serialReplacementRequired===true&&Boolean(c.serialNumber)));
     }catch(e){if(activeScope.current===source)setProblem((e as Error).message);}
   }
-  async function preview(){
+  async function preview(page:G10PackPageCursor={}){
     if(singleFlight.current||uncertain)return;
     singleFlight.current=true;setBusy(true);setProblem(null);setQuoteState(null);
     const snapshot=g10DraftFingerprint(draft),sourceShop=shopId,
       sourceUiScope=uiScope;
     try{
-      const fresh=await (quoteOnServer??(d=>requestG10Quote(shopId,d)))(draft);
+      const fresh=await (quoteOnServer??((d,p)=>requestG10Quote(shopId,d,p)))(draft,page);
       if(activeScope.current!==sourceUiScope)return;
       setQuoteState({quote:fresh,fingerprint:snapshot,shopId:sourceShop});
     }catch(e){
@@ -372,6 +372,17 @@ export function G10ExchangeWorkspace({
         {quote.packQuote.original.required&&<p>মূল ফেরতযোগ্য whole pack: {quote.packQuote.original.eligibleCount}; নির্বাচিত {quote.packQuote.original.selected.length}/{quote.packQuote.original.requestedCount}।</p>}
         {quote.packQuote.replacement.required&&<p>মূল লোকেশনে বিক্রয়যোগ্য sealed pack: {quote.packQuote.replacement.eligibleCount}; নির্বাচিত {quote.packQuote.replacement.selected.length}/{quote.packQuote.replacement.requestedCount}।</p>}
         <p>{quote.packQuote.selectionVerified?'নির্বাচিত exact pack প্রমাণ যাচাই হয়েছে।':'প্রতিটি actual pack ID স্ক্যান করে পুনরায় quote যাচাই করুন।'} Posting এখনো অনুমোদিত নয়।</p>
+        {role==='OWNER'&&(['original','replacement'] as const).map(lane=>{
+          const proof=quote.packQuote![lane],page=proof.page;
+          if(!proof.required||!page)return null;
+          return <details key={lane}>
+            <summary>{lane==='original'?'মূল প্যাকের তালিকা':'নতুন প্যাকের তালিকা'} ({page.options.length}/{proof.eligibleCount})</summary>
+            {page.options.length===0?<p>এই পাতায় আর কোনো প্যাক নেই।</p>:<ul>{page.options.map(p=><li key={p.physicalId}><code>{p.physicalId}</code> · {p.kind} · {p.factor} PCS</li>)}</ul>}
+            <button type="button" disabled={busy||Boolean(uncertain)} onClick={()=>void preview()}>প্রথম পাতা</button>
+            {page.nextAfterId&&<button type="button" disabled={busy||Boolean(uncertain)}
+              onClick={()=>void preview(lane==='original'?{originalPackAfterId:page.nextAfterId!}:{replacementPackAfterId:page.nextAfterId!})}>পরবর্তী পাতা</button>}
+          </details>;
+        })}
       </div>}
       {quote.serialRequirements&&<p role="status">{quote.serialRequirements.original?'ফেরত পণ্যের সঠিক Serial / IMEI আবশ্যক। ':''}{quote.serialRequirements.replacement?'নতুন পণ্যের সঠিক Serial / IMEI আবশ্যক।':''}</p>}
       {quote.reason==='G10_ACTIVE_LOCATION_WRITER_PENDING'&&

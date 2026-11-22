@@ -34,6 +34,15 @@ test('Exact pack scan invalidates advisory quote and never enables legacy exchan
   await x.getByLabel('Replacement physical pack IDs').fill('00000000-0000-4000-8000-000000000021');
   await x.getByRole('button',{name:'মূল্য ও স্টক যাচাই'}).click();
   await expect(x.getByText('নির্বাচিত exact pack প্রমাণ', {exact:false})).toBeVisible();
+  await x.locator('summary').filter({hasText:'নতুন প্যাকের তালিকা'}).click();
+  const panel=x.locator('details').filter({has:page.locator('summary').filter({hasText:'নতুন প্যাকের তালিকা'})});
+  await panel.getByRole('button',{name:'পরবর্তী পাতা'}).click();
+  await expect(x.locator('summary').filter({hasText:'নতুন প্যাকের তালিকা'})).toContainText('1/3');
+  await x.locator('summary').filter({hasText:'নতুন প্যাকের তালিকা'}).click();
+  await expect(panel.getByText('00000000-0000-4000-8000-000000000022',{exact:true})).toBeVisible();
+  await expect(x.getByLabel('Replacement physical pack IDs')).toHaveValue('00000000-0000-4000-8000-000000000021');
+  await panel.getByRole('button',{name:'প্রথম পাতা'}).click();
+  await expect(x.locator('summary').filter({hasText:'নতুন প্যাকের তালিকা'})).toContainText('2/3');
   await expect(x.getByRole('button',{name:'যাচাইকৃত এক্সচেঞ্জ সম্পন্ন করুন'})).toBeDisabled();
   expect(posts).toBe(0);
 });

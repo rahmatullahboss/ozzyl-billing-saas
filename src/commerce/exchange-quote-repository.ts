@@ -33,6 +33,7 @@ export const g10QuoteInput=z.strictObject({
   replacementSellingUnitId:uuid.optional(),
   originalPhysicalPackIds:z.array(uuid).min(1).max(500).optional(),
   replacementPhysicalPackIds:z.array(uuid).min(1).max(500).optional(),
+  originalPackAfterId:uuid.optional(),replacementPackAfterId:uuid.optional(),
   replacementQuantity:positiveQty,
   reason:z.string().trim().min(8).max(300),
   originalReturnInspected:z.literal(true),
@@ -125,7 +126,7 @@ export async function readG10ExchangeQuoteTx(
   if(!actor.shopId||!actor.id)
     throw new G10QuoteError('G10_SHOP_PERMISSION_DENIED',403);
   const role=await verifyActor(tx,actor);
-  if(role!=='OWNER'&&(input.originalPhysicalPackIds||input.replacementPhysicalPackIds))throw new G10QuoteError('G10_PACK_SELECTION_OWNER_REQUIRED',403);
+  if(role!=='OWNER'&&(input.originalPhysicalPackIds||input.replacementPhysicalPackIds||input.originalPackAfterId||input.replacementPackAfterId))throw new G10QuoteError('G10_PACK_SELECTION_OWNER_REQUIRED',403);
   const locationActive=await g10LocationAuthorityActive(tx,actor.shopId);
   const old=await tx.query<Original>(`
     SELECT i.id,i.status,i.tracked_order,i.total_minor::text,
@@ -264,13 +265,13 @@ export async function readG10ExchangeQuoteTx(
       packQuote=await readG10ExactPackQuoteTx(tx,{shopId:actor.shopId,lineId:original.id,originalProductId:original.product_id,replacementProductId:product.id,
         sourceLocationId:locationStock.locationId,originalFactor:soldFactor,replacementFactor:unitFactor,originalCode:postedCode,replacementCode:unitCode,
         originalQuantity:input.returnedQuantity,replacementQuantity:input.replacementQuantity,originalSerialTracked:serial.old_tracked,replacementSerialTracked:serial.new_tracked,
-        replacementSellingUnitId:selectedUnitId,originalIds:input.originalPhysicalPackIds,replacementIds:input.replacementPhysicalPackIds});
+        replacementSellingUnitId:selectedUnitId,originalIds:input.originalPhysicalPackIds,replacementIds:input.replacementPhysicalPackIds,originalAfterId:input.originalPackAfterId,replacementAfterId:input.replacementPackAfterId,includePage:role==='OWNER'});
     }catch(e){if(e instanceof G10PackEvidenceError)throw new G10QuoteError(e.code,e.statusCode);throw e;}
     if(packQuote?.replacement.required){
       const sealed=BigInt(packQuote.replacement.eligibleCount)*exact(unitFactor);
       if(sealed<available)available=sealed;
     }
-  }else if(input.originalPhysicalPackIds||input.replacementPhysicalPackIds)throw new G10QuoteError('G10_PACK_ACTIVE_LOCATION_REQUIRED');
+  }else if(input.originalPhysicalPackIds||input.replacementPhysicalPackIds||input.originalPackAfterId||input.replacementPackAfterId)throw new G10QuoteError('G10_PACK_ACTIVE_LOCATION_REQUIRED');
   let result;
   try{
     result=quoteG10SnapshotExchange({

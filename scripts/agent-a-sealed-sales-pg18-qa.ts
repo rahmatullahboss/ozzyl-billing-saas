@@ -130,6 +130,34 @@ try{
    await assert.rejects(quote(selected),(e:any)=>e.code==='G10_PACK_EXACT_SELECTION_REQUIRED');
    await assert.rejects(quote({...draft,replacementQuantity:'3'}),(e:any)=>e.code==='G10_PACK_EXACT_STOCK_SHORTAGE');
    const exact=await quote({...selected,replacementPhysicalPackIds:[boxes[2]]});assert.equal(exact.packQuote?.replacement.eligibleCount,2);assert.equal(exact.packQuote?.selectionVerified,true);assert.deepEqual(await facts(),after);
+   if(process.env.AGENT_A_LARGE_PACK_EXCHANGE_QUOTE_QA==='YES'){
+     const largerOrder=randomUUID(),largerLine=randomUUID(),largeBoxes=Array.from({length:510},()=>({id:randomUUID(),serialNumbers:[randomUUID(),randomUUID()]}));
+     await scope(admin,async tx=>{
+       await tx.query("INSERT INTO purchase_orders(shop_id,id,supplier_id,status,total_minor,created_by,confirmed_by,confirmed_at) VALUES($1,$2,$3,'ORDERED',102000,$4,$4,now())",[shop,largerOrder,supplier,owner]);
+       await tx.query("INSERT INTO purchase_order_lines(shop_id,id,purchase_order_id,product_id,line_no,product_name,sale_unit_code,package_label,base_units_per_pack,pack_quantity,ordered_base_units,unit_cost_minor,line_total_minor) VALUES($1,$2,$3,$4,1,$5,'PCS','Piece',1,1020,1020,100,102000)",[shop,largerLine,largerOrder,product,name]);
+     });
+     // Original authenticated GRN, not artificial stock or membership DML.
+     for(let i=0;i<largeBoxes.length;i+=170){
+       const chunk=largeBoxes.slice(i,i+170),received=await post('/purchases/'+largerOrder+'/receipts',{destinationLocationId:location,reference:'Large exact pack GRN '+i,lines:[{purchaseOrderLineId:largerLine,receivePacks:String(chunk.length*2),serialNumbers:chunk.flatMap(x=>x.serialNumbers),physicalPack:{locationId:location,cartons:[],boxes:chunk,looseSerialNumbers:[]}}]});
+       assert.equal(received.statusCode,201,received.body);
+     }
+     const stock=await facts();assert.equal(stock.physical,after.physical+1020);
+     const all=[boxes[2],boxes[3],...largeBoxes.map(x=>x.id)].sort();
+     const last=all[all.length-1],scan={...selected,replacementPhysicalPackIds:[last]};
+     const firstPage=await quote(scan);assert.equal(firstPage.packQuote?.replacement.eligibleCount,512);assert.equal(firstPage.packQuote?.replacement.selected[0].physicalId,last);assert.equal(firstPage.packQuote?.selectionVerified,true);
+     assert.deepEqual(firstPage.packQuote?.replacement.page?.options.map(x=>x.physicalId),all.slice(0,50));
+     const visited:string[]=[];let cursor:string|undefined;let pages=0;
+     do{
+       const response=await quote({...scan,...(cursor?{replacementPackAfterId:cursor}:{})});
+       assert.equal(response.packQuote?.replacement.eligibleCount,512);assert.equal(response.packQuote?.selectionVerified,true);assert.equal(response.postingAllowed,false);
+       const page=response.packQuote?.replacement.page;assert.ok(page);assert.ok(page.options.length<=50);visited.push(...page.options.map(x=>x.physicalId));
+       cursor=page.nextAfterId??undefined;assert.ok(++pages<=11);
+     }while(cursor);
+     assert.deepEqual(visited,all);assert.equal(pages,11);
+     const beyond=await quote({...scan,replacementPackAfterId:last});assert.equal(beyond.packQuote?.replacement.page?.options.length,0);assert.equal(beyond.packQuote?.replacement.page?.nextAfterId,null);assert.equal(beyond.packQuote?.selectionVerified,true);
+     assert.deepEqual(await facts(),stock);
+     console.log('AGENT_A_LARGE_PACK_EXCHANGE_QUOTE_PASS 512 eligible actual sealed roots, 11 bounded pages, exact selected last-root proof independent of page, immutable facts');
+   }
    console.log('AGENT_A_EXACT_PACK_EXCHANGE_QUOTE_PASS original selected delivered pack, same-location sealed replacements only, stale open box/nested/foreign/duplicate denied, no mutation or posting');
  });
  if(process.env.A00_SEALED_TRANSFER_QA==='YES'){

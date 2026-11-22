@@ -28,6 +28,9 @@ export type G10ExchangeDraft={
   ownerConfirmedPhysicalCashHandover?:boolean;
   physicalCashRefundReference?:string;
 };
+export type G10PackOption={physicalId:string;factor:number;kind:'BOX'|'CARTON'};
+export type G10PackPageCursor={originalPackAfterId?:string;replacementPackAfterId?:string};
+export type G10PackSelection={required:boolean;eligibleCount:number;requestedCount:number;selectionVerified:boolean;selected:G10PackOption[];page?:{options:G10PackOption[];nextAfterId:string|null}};
 export type G10ServerQuote={
   verified:true;
   originalInvoiceId:string;
@@ -39,7 +42,7 @@ export type G10ServerQuote={
   originalCOGSMinor?:string|null;
   reason?:string;
   advisoryOnly?:true;
-  packQuote?:{original:{required:boolean;eligibleCount:number;requestedCount:number;selectionVerified:boolean;selected:{physicalId:string;factor:number;kind:'BOX'|'CARTON'}[]};replacement:{required:boolean;eligibleCount:number;requestedCount:number;selectionVerified:boolean;selected:{physicalId:string;factor:number;kind:'BOX'|'CARTON'}[]};selectionVerified:boolean;advisoryOnly:true};
+  packQuote?:{original:G10PackSelection;replacement:G10PackSelection;selectionVerified:boolean;advisoryOnly:true};
   stockScope?:'ORIGINAL_SALEABLE_LOCATION';
   locationStock?:{locationId:string;branchId:string;locationName:string;availableBase:string};
   returnedQuantity:string;
@@ -265,7 +268,7 @@ export function g10QuoteRequestBody(draft:G10ExchangeDraft){
 }
 
 export async function requestG10Quote(
-  shopId:string,draft:G10ExchangeDraft
+  shopId:string,draft:G10ExchangeDraft,page:G10PackPageCursor={}
 ):Promise<G10ServerQuote>{
   if(!uuid.test(shopId)||!uuid.test(draft.originalInvoiceId)||
      !uuid.test(draft.originalInvoiceLineId)||
@@ -277,10 +280,11 @@ export async function requestG10Quote(
      draft.reason.trim().length<8||draft.reason.trim().length>300||
      draft.originalReturnInspected!==true)
     throw new G10ClientError('G10_QUOTE_INPUT_INVALID',422);
+  if((page.originalPackAfterId!==undefined&&!uuid.test(page.originalPackAfterId))||(page.replacementPackAfterId!==undefined&&!uuid.test(page.replacementPackAfterId)))throw new G10ClientError('G10_QUOTE_INPUT_INVALID',422);
   const r=await fetch(requestPath(shopId)+'/quote',{
     method:'POST',credentials:'same-origin',cache:'no-store',
     headers:{'content-type':'application/json','x-ozzyl-client':'1'},
-    body:JSON.stringify(g10QuoteRequestBody(draft))
+    body:JSON.stringify({...g10QuoteRequestBody(draft),...(page.originalPackAfterId?{originalPackAfterId:page.originalPackAfterId}:{}),...(page.replacementPackAfterId?{replacementPackAfterId:page.replacementPackAfterId}:{})})
   });
   const value=await parseResponse(r);
   if(!value||typeof value!=='object'||(value as G10ServerQuote).verified!==true)
