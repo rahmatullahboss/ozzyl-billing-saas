@@ -989,6 +989,53 @@ try{
   check('insufficient replacement stock rejects before return/financial mutation');
   await owner.query('UPDATE catalog_products SET stock_on_hand=11 WHERE shop_id=$1 AND id=$2',[shop,newProduct]);
 
+  // Test the actual mounted HTTP financial route, not just the canonical
+  // function. Use independent disposable fixture stock so later tests stay stable.
+  const httpOld=randomUUID(),httpNew=randomUUID();
+  for(const [id,name,price] of [[httpOld,'HTTP ORIGINAL',5000],[httpNew,'HTTP REPLACEMENT',6000]])
+    await owner.query(`INSERT INTO catalog_products
+      (shop_id,id,name,unit_price_minor,active,track_stock,stock_on_hand,unit_code)
+      VALUES($1,$2,$3,$4,true,true,10,'PCS')`,[shop,id,name,price]);
+  const httpOriginal=await db.scopedTx(shop,tx=>createOrder(tx,shop,ownerId,{
+    customer:{name:'Synthetic Customer',phone:'+8801712345678'},
+    lines:[{description:'HTTP ORIGINAL',quantity:'2',unitPriceMinor:5000,
+      productId:httpOld,requiresDelivery:true}],
+    handoverMethod:'TAKE_NOW',
+    initialPayments:[{amountMinor:10000,method:'MANUAL_BANK',receivedOn:verifiedDay}]
+  },stockPort));
+  const httpOrigId=httpOriginal.order.invoiceId;
+  const httpBody=payload(httpOrigId,httpOriginal.order.lineItems[0].id);
+  httpBody.intent.replacementProductId=httpNew;
+  httpBody.collectionMethod='MANUAL_BANK';
+  const httpKey='g10_http_'+randomUUID().replace(/-/g,'');
+  const httpPost=(bearer,k=httpKey,body=httpBody)=>reportApp.inject({
+    method:'POST',url:route+'/exchanges',
+    headers:{cookie:'ozzyl_session='+bearer,'x-ozzyl-client':'1','idempotency-key':k},
+    payload:body
+  });
+  assert.equal((await httpPost(cashierBearer)).statusCode,403);
+  const httpPair=await Promise.all([httpPost(ownerBearer),httpPost(ownerBearer)]);
+  assert.deepEqual(httpPair.map(r=>r.statusCode).sort(),[200,201],httpPair.map(r=>r.body).join('\n'));
+  const httpReceipt=httpPair.find(r=>r.statusCode===201).json();
+  const httpReplay=httpPair.find(r=>r.statusCode===200).json();
+  assert.equal(httpReplay.replayed,true);
+  assert.deepEqual(httpReplay.collectionEventIds,httpReceipt.collectionEventIds);
+  assert.equal(httpReceipt.collectionEventIds.length,1);
+  assert.deepEqual(httpReceipt.refundEventIds,[]);
+  const httpMoney=await db.scopedTx(shop,tx=>tx.query(
+    'SELECT invoice_id,method,amount_minor::text FROM invoice_payments WHERE shop_id=$1 AND id=$2',
+    [shop,httpReceipt.collectionEventIds[0]]));
+  assert.deepEqual(httpMoney.rows,[{invoice_id:httpReceipt.replacementInvoiceId,method:'MANUAL_BANK',amount_minor:'1000'}]);
+  assert.equal((await httpPost(ownerBearer,'g10_http_'+randomUUID().replace(/-/g,''))).statusCode,409);
+  const httpLookup=await inject(route+'/exchanges/'+httpOrigId+'/receipts/'+httpKey,ownerBearer);
+  assert.equal(httpLookup.statusCode,200,httpLookup.body);
+  assert.deepEqual(httpLookup.json().receipt.collectionEventIds,httpReceipt.collectionEventIds);
+  const httpAllocation=await db.scopedTx(shop,tx=>tx.query(
+    'SELECT count(*)::int AS n FROM g10_exchange_allocations WHERE shop_id=$1 AND original_invoice_id=$2',
+    [shop,httpOrigId]));
+  assert.equal(httpAllocation.rows[0].n,1);
+  check('actual authenticated Fastify POST canonical settlement, same-key race, bank method evidence, cashier/distinct-key denial and committed receipt recovery');
+
   // Two historical partial batches, each with original discounted credit.
   // The third batch is the exchange, and must preserve both old refund events.
   const {returnPartialTrackedOrder}=await import('../src/order-partial-return-repository.js');
