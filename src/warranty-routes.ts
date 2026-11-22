@@ -254,6 +254,13 @@ export async function registerWarrantyRoutes(app:FastifyInstance):Promise<void>{
         if(await activeWarehouse(tx,shopId)){
           return openExactClaim(tx,actor,request,body.serialUnitId,body.complaint,null);
         }
+        // Match the ordinary return/exchange lock hierarchy: original invoice,
+        // then exact delivered unit, then claim. Revalidate after acquiring locks.
+        const source=await tx.query<{invoice_id:string;invoice_line_id:string}>(`SELECT l.invoice_id,u.invoice_line_id FROM electronics_serial_units u
+          JOIN invoice_lines l ON l.shop_id=u.shop_id AND l.id=u.invoice_line_id
+          WHERE u.shop_id=$1 AND u.id=$2 AND u.state='DELIVERED'`,[shopId,body.serialUnitId]);
+        if(!source.rows[0])fail(404,'SERIAL_NOT_DELIVERED','Serial unit is not currently delivered');
+        await tx.query('SELECT id FROM invoices WHERE shop_id=$1 AND id=$2 FOR UPDATE',[shopId,source.rows[0].invoice_id]);
         const r=await tx.query<{
           id:string;serial_number:string;invoice_line_id:string;
           started_at:string|null;brand_expires_at:string|null;shop_expires_at:string|null;
@@ -264,8 +271,8 @@ export async function registerWarrantyRoutes(app:FastifyInstance):Promise<void>{
            ON w.shop_id=u.shop_id AND w.unit_id=u.id AND w.invoice_line_id=u.invoice_line_id
           JOIN invoice_lines il ON il.shop_id=u.shop_id AND il.id=u.invoice_line_id
           JOIN invoices i ON i.shop_id=il.shop_id AND i.id=il.invoice_id
-          WHERE u.shop_id=$1 AND u.id=$2 AND u.state='DELIVERED'
-          FOR SHARE OF u,i`,[shopId,body.serialUnitId]);
+          WHERE u.shop_id=$1 AND u.id=$2 AND u.state='DELIVERED' AND u.invoice_line_id=$3
+          FOR UPDATE OF u`,[shopId,body.serialUnitId,source.rows[0].invoice_line_id]);
         const unit=r.rows[0];
         if(!unit)fail(404,'SERIAL_NOT_DELIVERED','Serial unit is not currently delivered');
         if(unit.invoice_status!=='POSTED')
