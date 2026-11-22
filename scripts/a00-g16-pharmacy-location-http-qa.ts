@@ -185,6 +185,17 @@ try{
     const read=await send('GET','/pharmacy/batches?productId='+product);assert.equal(read.statusCode,200,read.body);
     const held=read.json().batches.find((x:any)=>x.id===damaged);assert.deepEqual([held.source_location_id,held.original_grn_location_id,held.location_proven,held.saleable_pieces,held.quarantined_pieces,held.custody_status],[qloc,locA,true,'0','3','QUARANTINED']);
     const qproof=await scope(appDb,tx=>tx.query("SELECT lane,pieces::int,location_id,batch_id FROM g16_pharmacy_transfer_lot_receipts WHERE shop_id=$1 AND lane='QUARANTINE'",[shop]));assert.deepEqual(qproof.rows,[{lane:'QUARANTINE',pieces:3,location_id:qloc,batch_id:damaged}]);
+    // Original receipt trace has separate pagination; transfer is not a stock movement.
+    const tracePath='/pharmacy/lots/'+damaged+'/trace?limit=1';
+    const firstPage=await send('GET',tracePath);assert.equal(firstPage.statusCode,200,firstPage.body);
+    assert.equal(firstPage.json().events[0].kind,'RECEIVE');assert.equal(firstPage.json().nextOffset,null);
+    assert.equal(firstPage.json().transfers[0].lane,'DISPATCH');assert.equal(firstPage.json().transferNextOffset,1);
+    const nextPage=await send('GET',tracePath+'&transferOffset=1');assert.equal(nextPage.statusCode,200,nextPage.body);
+    const t=nextPage.json().transfers[0];assert.equal(t.lane,'QUARANTINE');assert.equal(t.location_id,qloc);assert.equal(t.location_name,'Q-B');assert.equal(t.pieces,'3');assert.equal(t.transfer_id,req.json().transferId);assert.equal(t.actor_user_id,owner);assert.equal(t.inspection_evidence,receipt.inspectionEvidence);assert.equal(nextPage.json().transferNextOffset,null);
+    assert.equal((await send('GET',tracePath,undefined,key(),cashierToken)).statusCode,403);
+    assert.equal((await send('GET','/pharmacy/lots/'+randomUUID()+'/trace')).statusCode,404);
+    assert.equal((await send('GET',tracePath+'&transferOffset=-1')).statusCode,422);
+    pass('owner lot history links immutable dispatch/quarantine receipt and exact inspection evidence, separate pagination and denied foreign/cashier');
     const deniedSale=await send('POST','/bills',bill(qloc,1));assert.ok(deniedSale.statusCode>=400&&deniedSale.statusCode<500,deniedSale.body);assert.deepEqual(await facts(),received);
     const goodSale=await send('POST','/bills',bill(locB,2));assert.equal(goodSale.statusCode,201,goodSale.body);const after=await facts();assert.equal(after.global,received.global-2);assert.equal(after.b,received.b-2);
     await assert.rejects(scope(appDb,tx=>tx.query("UPDATE pharmacy_batches SET saleable_pieces=3,quarantined_pieces=0 WHERE shop_id=$1 AND id=$2",[shop,damaged])));

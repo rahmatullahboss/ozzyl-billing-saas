@@ -189,7 +189,8 @@ export async function registerPharmacyBatchRoutes(app:FastifyInstance){
   app.get('/api/shops/:shopId/pharmacy/lots/:batchId/trace',async request=>{
     const {shopId,batchId}=batchParams.parse(request.params);
     const actor=await authorize(request,shopId);
-    const {offset,limit}=z.strictObject({offset:z.coerce.number().int().min(0).max(100000).default(0),
+    const {offset,limit,transferOffset}=z.strictObject({offset:z.coerce.number().int().min(0).max(100000).default(0),
+      transferOffset:z.coerce.number().int().min(0).max(100000).default(0),
       limit:z.coerce.number().int().min(1).max(200).default(50)}).parse(request.query);
     return scopedTx(shopId,async tx=>{
       await assertOwnerTx(tx,shopId,actor.id,false);
@@ -205,8 +206,20 @@ export async function registerPharmacyBatchRoutes(app:FastifyInstance){
         LEFT JOIN invoice_lines l ON l.shop_id=m.shop_id AND l.id=m.invoice_line_id
         WHERE e.shop_id=$1 AND e.batch_id=$2
         ORDER BY e.recorded_at,e.id LIMIT $3 OFFSET $4`,[shopId,batchId,limit+1,offset]);
+      // Transfer receipts are not stock movements; expose them separately without
+      // inventing a movement or implying that historical location is current.
+      const transferReady=(await tx.query<{ready:boolean}>("SELECT to_regclass('public.g16_pharmacy_transfer_lot_receipts') IS NOT NULL AS ready")).rows[0]?.ready===true;
+      const transfers=transferReady?await tx.query(`SELECT r.transfer_event_id,r.transfer_line_id,e.transfer_id,r.lane,r.pieces::text,
+        r.location_id,l.name AS location_name,e.created_at AS recorded_at,e.actor_user_id,
+        e.event_detail->>'inspectionEvidence' AS inspection_evidence
+        FROM g16_pharmacy_transfer_lot_receipts r
+        JOIN branch_transfer_events e ON e.shop_id=r.shop_id AND e.id=r.transfer_event_id
+        LEFT JOIN inventory_locations l ON l.shop_id=r.shop_id AND l.id=r.location_id
+        WHERE r.shop_id=$1 AND r.batch_id=$2
+        ORDER BY e.created_at,r.transfer_event_id LIMIT $3 OFFSET $4`,[shopId,batchId,limit+1,transferOffset]):{rows:[]};
       return {batch:batch.rows[0],events:events.rows.slice(0,limit),
-        nextOffset:events.rows.length>limit?offset+limit:null,currentLocationVerified:false};
+        nextOffset:events.rows.length>limit?offset+limit:null,currentLocationVerified:false,
+        transfers:transfers.rows.slice(0,limit),transferNextOffset:transfers.rows.length>limit?transferOffset+limit:null};
     },{isolation:'REPEATABLE READ',readOnly:true});
   });
 

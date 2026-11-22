@@ -13,6 +13,7 @@ type Lot={id:string;product_id:string;batch_number:string;expires_on:string;
   location_disposal_required?:boolean;location_disposal_ready?:boolean;
   in_transit_base?:string|null;original_grn_cost?:{manufacturer:string|null;originalBase:string;originalCostMinor:string;originalMovementId:string}|null};
 type TraceEvent={id:string;kind:string;pieces:string;recorded_at:string;stock_movement_id:string;invoice_id:string|null;movement_location_id:string|null};
+type TransferTrace={transfer_event_id:string;transfer_line_id:string;transfer_id:string;lane:string;pieces:string;location_id:string|null;location_name:string|null;recorded_at:string;actor_user_id:string;inspection_evidence:string|null};
 type Operator={id:string;name:string;role:'OWNER'|'CASHIER';operator_approved:boolean};
 type Verification={id:string;operator_user_id:string;status:string;
   credential_reference:string;authority_reference:string|null;dispensing_approved:boolean};
@@ -51,6 +52,7 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
   const [supplierReturns,setSupplierReturns]=useState<SupplierLotReturn[]>([]);
   const [actions,setActions]=useState<Action[]>([]);
   const [truncated,setTruncated]=useState(false),[trace,setTrace]=useState<TraceEvent[]>([]),[traceError,setTraceError]=useState(''),[traceOffset,setTraceOffset]=useState(0),[traceNext,setTraceNext]=useState<number|null>(null);
+  const [transferTrace,setTransferTrace]=useState<TransferTrace[]>([]),[transferOffset,setTransferOffset]=useState(0),[transferNext,setTransferNext]=useState<number|null>(null);
   const [batchId,setBatchId]=useState(''),[kind,setKind]=useState<'RECALL'|'QUARANTINE'|'EXPIRE_HOLD'>('RECALL');
   const [reason,setReason]=useState(''),[evidenceReference,setEvidenceReference]=useState('');
   const [disposePieces,setDisposePieces]=useState(''),[operatorId,setOperatorId]=useState('');
@@ -91,15 +93,15 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
       .catch(()=>{if(active)setActions([]);});
     return ()=>{active=false;};
   },[root,batchId,custodyReady]);
-  useEffect(()=>{setTraceOffset(0);},[root,batchId]);
+  useEffect(()=>{setTraceOffset(0);setTransferOffset(0);},[root,batchId]);
   useEffect(()=>{
-    let active=true;setTrace([]);setTraceError('');setTraceNext(null);
+    let active=true;setTrace([]);setTransferTrace([]);setTraceError('');setTraceNext(null);setTransferNext(null);
     if(!batchId)return;
-    void api<{events:TraceEvent[];nextOffset:number|null}>(root+'/lots/'+encodeURIComponent(batchId)+'/trace?offset='+traceOffset)
-      .then(data=>{if(active){setTrace(data.events);setTraceNext(data.nextOffset);}})
+    void api<{events:TraceEvent[];nextOffset:number|null;transfers?:TransferTrace[];transferNextOffset?:number|null}>(root+'/lots/'+encodeURIComponent(batchId)+'/trace?offset='+traceOffset+'&transferOffset='+transferOffset)
+      .then(data=>{if(active){setTrace(data.events);setTraceNext(data.nextOffset);setTransferTrace(data.transfers??[]);setTransferNext(data.transferNextOffset??null);}})
       .catch(e=>{if(active)setTraceError((e as Error).message);});
     return ()=>{active=false;};
-  },[root,batchId,traceOffset,lots]);
+  },[root,batchId,traceOffset,transferOffset,lots]);
   const chosen=lots.find(l=>l.id===batchId);
   async function sendMutation(path:string,body:object,success:string){
     if(submitting.current)return;
@@ -239,6 +241,12 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
       {e.invoice_id?' · Invoice '+e.invoice_id:''}{e.movement_location_id?' · Historical movement location '+e.movement_location_id:''}</li>)}</ul>
     {traceOffset>0&&<button type="button" onClick={()=>setTraceOffset(n=>Math.max(0,n-50))}>Previous trace page</button>}
     {traceNext!==null&&<button type="button" onClick={()=>setTraceOffset(traceNext)}>Next trace page</button>}
+    <h4>Original transfer custody / স্থানান্তরের প্রমাণ</h4>
+    {!traceError&&transferTrace.length===0&&<p>No original transfer receipts on this page.</p>}
+    <ul>{transferTrace.map(e=><li key={e.transfer_event_id}>{e.lane} · {e.pieces} pieces · {new Date(e.recorded_at).toLocaleString()} · {e.location_name??(e.lane==='RETURN_START'?'Reverse transit':'No recorded location')}
+      {' · Transfer '+e.transfer_id}{e.inspection_evidence?' · Inspection: '+e.inspection_evidence:''}</li>)}</ul>
+    {transferOffset>0&&<button type="button" onClick={()=>setTransferOffset(n=>Math.max(0,n-50))}>Previous transfer page</button>}
+    {transferNext!==null&&<button type="button" onClick={()=>setTransferOffset(transferNext)}>Next transfer page</button>}
     <h4>Selected lot audit</h4>
     <ul>{actions.map(a=><li key={a.id}>
       {a.kind} · {a.pieces} pieces · {new Date(a.recorded_at).toLocaleString()} · {a.reason}
