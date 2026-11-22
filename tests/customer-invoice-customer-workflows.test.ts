@@ -87,6 +87,9 @@ test('PDF lines preserve immutable original vs current returned/voided positions
  assert(lines.some(x=>x.label==='Recorded refunds'&&x.value?.includes('300')));
  assert(lines.some(x=>x.label==='Current outstanding'&&x.value?.includes('0')));
  assert(lines.some(x=>x.label==='Original invoice status'&&x.value==='REFUNDED'));
- sample.current.status='VOIDED';
+ sample.invoice.lines[0].originalBatches=[{batchNumber:'LOT-01',expiresOn:'2027-01-10',manufacturer:'Maker',soldBase:'1'}];
+  assert(customerInvoicePdfLines(sample,'en').some(x=>x.label==='Original batch: LOT-01 · Expiry: 2027-01-10 · 1 pcs'));
+  assert(customerInvoicePdfLines(sample,'bn').some(x=>x.label==='প্রস্তুতকারক: Maker'));
+  sample.current.status='VOIDED';
  assert(customerInvoicePdfLines(sample,'bn').some(x=>x.value==='VOIDED'));
 });

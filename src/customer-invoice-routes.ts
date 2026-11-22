@@ -9,6 +9,8 @@ import type {PoolClient} from 'pg';
 import {z} from 'zod';
 import {createInvoiceShareToken,hashInvoiceShareToken,verifyInvoiceShareToken} from './customer-invoice-token.js';
 import {readInvoiceTaxSnapshot} from './retail/tax-service.js';
+import {readOriginalInvoiceBatchesTx} from './pharmacy/invoice-batch-history.js';
+import type {PublicInvoiceBatch} from '../shared/pharmacy-invoice-print.js';
 
 const uuid=z.string().uuid();
 const scoped=z.object({shopId:uuid});
@@ -24,7 +26,7 @@ export type CustomerPublicInvoice={
     number:string;issuedAt:string;status:string;totalMinor:number;
     storeName:string;storeAddress:string;storePhone:string;storeLogoDataUrl:null;footer:string;
     customerName:string|null;customerPhone:null;customerAddress:null;
-    lines:{description:string;quantity:string;unitPriceMinor:number;lineTotalMinor:number;unitCode?:string}[];
+    lines:{description:string;quantity:string;unitPriceMinor:number;lineTotalMinor:number;unitCode?:string;originalBatches?:PublicInvoiceBatch[]}[];
     payments:{method:string;amountMinor:number}[];
     discountMinor:number;discountMode:'NONE'|'FIXED'|'PERCENT';discountRateBps:number;
     subtotalMinor?:number;taxMinor?:number;taxRateBps?:number;
@@ -140,8 +142,8 @@ async function publicProjection(tx:PoolClient,shopId:string,invoiceId:string,
   const row=inv.rows[0];
   if(!row||!['POSTED','VOIDED','REFUNDED'].includes(row.status))return null;
   const taxSnapshot=await readInvoiceTaxSnapshot(tx,shopId,invoiceId);
-  const [lineResult,paymentResult,refundResult,creditResult]=await Promise.all([
-    tx.query('SELECT description,quantity::text,unit_price_minor::text,total_minor::text,unit_code '+
+  const [lineResult,paymentResult,refundResult,creditResult,batchHistory]=await Promise.all([
+    tx.query('SELECT id,description,quantity::text,unit_price_minor::text,total_minor::text,unit_code '+
       'FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2 ORDER BY line_no',[shopId,invoiceId]),
     tx.query('SELECT method,amount_minor::text,received_at FROM invoice_payments '+
       'WHERE shop_id=$1 AND invoice_id=$2 ORDER BY received_at NULLS FIRST,id',[shopId,invoiceId]),
@@ -150,7 +152,8 @@ async function publicProjection(tx:PoolClient,shopId:string,invoiceId:string,
     tx.query('SELECT credit_minor::text FROM invoice_order_returns '+
       'WHERE shop_id=$1 AND invoice_id=$2 UNION ALL '+
       'SELECT credit_minor::text FROM invoice_order_partial_returns WHERE shop_id=$1 AND invoice_id=$2',
-      [shopId,invoiceId])
+      [shopId,invoiceId]),
+    readOriginalInvoiceBatchesTx(tx,shopId,invoiceId)
   ]);
   const total=BigInt(row.total_minor);
   if(taxSnapshot&&BigInt(taxSnapshot.totalMinor)!==total)throw new Error('PUBLIC_TAX_EVIDENCE_MISMATCH');
@@ -183,7 +186,8 @@ async function publicProjection(tx:PoolClient,shopId:string,invoiceId:string,
       lines:lineResult.rows.map(r=>({
         description:String(r.description),quantity:String(r.quantity),
         unitPriceMinor:finiteMinor(r.unit_price_minor),lineTotalMinor:finiteMinor(r.total_minor),
-        unitCode:r.unit_code??undefined
+        unitCode:r.unit_code??undefined,
+        ...(batchHistory.has(r.id)?{originalBatches:batchHistory.get(r.id)!.map(({batchNumber,expiresOn,manufacturer,soldBase})=>({batchNumber,expiresOn,manufacturer,soldBase}))}:{})
       })),
       payments:initialRows.filter(r=>r.method!=='EXCHANGE_CREDIT').map(r=>({
         method:String(r.method),amountMinor:finiteMinor(r.amount_minor)})),

@@ -1,5 +1,6 @@
 import {PDFDocument} from 'pdf-lib';
 import type {CustomerPublicInvoice} from '../src/customer-invoice-routes.js';
+import {originalBatchPrintLines} from '../shared/pharmacy-invoice-print.js';
 
 export type InvoicePdfLine={label:string;value?:string;kind:'title'|'heading'|'normal'|'item'|'divider'};
 const cash=(v:number,lang:'bn'|'en')=>new Intl.NumberFormat(lang==='bn'?'bn-BD':'en-BD',{
@@ -22,6 +23,7 @@ export function customerInvoicePdfLines(doc:CustomerPublicInvoice,lang:'bn'|'en'
   ];
   for(const line of doc.invoice.lines){
     lines.push(item(line.description+' × '+line.quantity,cash(line.lineTotalMinor,lang)));
+    for(const detail of originalBatchPrintLines(line.originalBatches,lang))lines.push(text(detail));
   }
   lines.push(h(bn?'মূল ইনভয়েস':'Original invoice'),
     text(bn?'মূল মোট':'Original total',cash(doc.original.totalMinor,lang)),
