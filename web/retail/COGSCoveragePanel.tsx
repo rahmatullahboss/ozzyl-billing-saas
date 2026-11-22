@@ -19,7 +19,10 @@ type ProofEvent={
   originalSources:{kind:string;referenceId:string;sourceVersion:string}[];
   exactSaleLotAttributed:false;providerSettlementIncluded:false;
 };
-type ProofResponse={productId:string;events:ProofEvent[];
+type PharmacyCostProof={state:'COMPLETE_SCAN'|'TOO_LARGE';movements:{movementId:string;originalSoldBase:string;
+  acquisition:{numeratorMinor:string;denominator:string;roundedComparisonMinor:string}|null;postedWacMinor:string|null;
+  roundedAcquisitionMinusWacMinor:string|null;lots:{batchId:string;batchNumber:string;manufacturer:string|null;pieces:string;valid:boolean;originalBase:string|null;originalCostMinor:string|null}[]}[]};
+type ProofResponse={productId:string;events:ProofEvent[];pharmacySaleCost?:PharmacyCostProof|null;
   moreHistoricalMovementsAvailable:boolean;recordedEventPageExhausted:boolean;
   exactSaleLotAttributionCertified:false;providerSettlementIncluded:false;netProfitMinor:null;};
 const statusLabel=(status:string)=>({
@@ -27,6 +30,10 @@ const statusLabel=(status:string)=>({
   APPROVED_OPENING_SOURCE:'অনুমোদিত opening থেকে প্রমাণিত WAC',
   POOLED_WAC_SOURCE_VERIFIED:'মূল receipt উৎস প্রমাণিত; exact sale lot নয়',
   INSPECTED_RETURN_COST_VERIFIED:'মূল বিক্রির COGS থেকে যাচাইকৃত ফেরত',
+  ORIGINAL_SALE_REFUND_COST_VERIFIED:'মূল সম্পূর্ণ বিক্রির ফেরত খরচ',
+  MIXED_REFUND_RESTORED_COST_VERIFIED:'মূল মিশ্র ফেরতে পুনরুদ্ধার করা খরচ',
+  SUPPLIER_RETURN_CARRYING_COST_VERIFIED:'সাপ্লায়ার রিটার্নের যাচাইকৃত বহনমূল্য',
+  DISPOSAL_CARRYING_COST_VERIFIED:'নিষ্পত্তির যাচাইকৃত বহনমূল্য',
   UNKNOWN_ORIGINAL_RECEIPT:'মূল receipt অনুপস্থিত/অসঙ্গত',
   UNKNOWN_SOURCE_LINK:'মূল receipt/opening প্রমাণ মেলে না',
   UNKNOWN_PHYSICAL_COST:'Physical stock cost UNKNOWN',
@@ -106,7 +113,8 @@ export function COGSCoveragePanel({shopId}:{shopId:string}){
           !Array.isArray(result.events)||result.events.length>50||
           result.events.some(event=>{
             const known=['APPROVED_OPENING_SOURCE','POOLED_WAC_SOURCE_VERIFIED',
-              'INSPECTED_RETURN_COST_VERIFIED'].includes(event.status);
+              'INSPECTED_RETURN_COST_VERIFIED','ORIGINAL_SALE_REFUND_COST_VERIFIED','MIXED_REFUND_RESTORED_COST_VERIFIED',
+               'SUPPLIER_RETURN_CARRYING_COST_VERIFIED','DISPOSAL_CARRYING_COST_VERIFIED'].includes(event.status);
             const cost=event.verifiedPhysicalCostMinor;
             const receiptCost=event.originalReceiptCostMinor;
             return event.exactSaleLotAttributed!==false||
@@ -187,6 +195,18 @@ export function COGSCoveragePanel({shopId}:{shopId:string}){
         এর আগের ইতিহাসও আছে। এই তালিকা সম্পূর্ণ historical cost certification নয়।</p>}
       {!proof.events.length&&<p>এই পণ্যের নির্ভরযোগ্য historical physical stock movement পাওয়া যায়নি;
         কোনো শূন্য-খরচ বা লাভ অনুমান করা হয়নি।</p>}
+      {proof.pharmacySaleCost?.state==='TOO_LARGE'&&<p role="note">ওষুধের ব্যাচ উৎসের সংখ্যা যাচাইসীমার বাইরে।</p>}
+      {proof.pharmacySaleCost?.movements.length? <section aria-label="Pharmacy sale acquisition and COGS">
+        <h3>ওষুধের মূল ব্যাচ ক্রয়মূল্য ও পোস্ট করা COGS</h3>
+        <p>নির্দিষ্ট GRN-এর আনুপাতিক ক্রয়মূল্য তুলনার জন্য। পোস্ট করা COGS দোকানের মূল WAC থেকে আসে; দুইটি যোগ করবেন না।</p>
+        {proof.pharmacySaleCost.movements.map(m=><article key={m.movementId} className="cogs-proof-item">
+          <strong>মূল বিক্রি: {m.originalSoldBase} base unit</strong>
+          <small>Movement: {m.movementId}</small>
+          <div>পোস্ট করা যাচাইকৃত WAC: {m.postedWacMinor===null?'অজানা':minorToBDT(m.postedWacMinor)}</div>
+          <div>ব্যাচ acquisition তুলনা: {m.acquisition===null?'অজানা':minorToBDT(m.acquisition.roundedComparisonMinor)}</div>
+          {m.lots.map(l=><small key={l.batchId}>{l.batchNumber} · {l.manufacturer??'Manufacturer অজানা'} · {l.pieces} base unit · {l.valid&&l.originalCostMinor!==null?minorToBDT(l.originalCostMinor)+' / '+l.originalBase+' base unit':'মূল ক্রয়মূল্য অজানা'}</small>)}
+        </article>)}
+      </section>:null}
       <div className="cogs-proof-list">{proof.events.map(event=>
         <article key={event.movementId} className="cogs-proof-item">
           <strong>{event.movementKind} · {event.movementBase} base unit</strong>

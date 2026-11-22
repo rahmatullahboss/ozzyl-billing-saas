@@ -92,6 +92,9 @@ try{
    const v=r.json().invoices.find((x:any)=>x.invoiceId===id);
    assert.ok(v,r.body);
    assert.deepEqual([v.coverage,v.netRevenueMinor,v.netPhysicalCogsMinor,v.grossMarginMinor],['KNOWN','0',netCost,String(-BigInt(netCost))],JSON.stringify(v));
+   const detail=await get('/retail/cogs/invoices/'+id);
+   assert.equal(detail.statusCode,200,detail.body);
+   assert.equal(detail.json().netPhysicalCogsMinor,netCost,detail.body);
  };
  await pass('known original Carton Box loose sale returns exact WAC without second cost writer',async()=>{
    assert.deepEqual(await valuation(),{physical:'13',asset:'1300',unknown:'0'});
