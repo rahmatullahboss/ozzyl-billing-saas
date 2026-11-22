@@ -20,7 +20,7 @@ type Order={
   reference:string|null;totalMinor:string;createdAt:string
 };
 type OrderDetails=Order&{note:string|null;receiving?:ReceivingAuthority;lines:Array<{
-  purchaseOrderLineId:string;productId:string;pharmacyBatchRequired:boolean;serialPackRequired?:boolean;
+  purchaseOrderLineId:string;productId:string;pharmacyBatchRequired:boolean;manufacturerRequired?:boolean;serialPackRequired?:boolean;
   lineNo:number;productName:string;saleUnitCode:UnitCode;
   packageLabel:string;packQuantity:string;baseUnitsPerPack:string;
   orderedBaseUnits:string;receivedBaseUnits:string;lineTotalMinor:string
@@ -494,12 +494,23 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
                 {line.pharmacyBatchRequired===true&&!!receivePacks[line.purchaseOrderLineId]?.trim()&&<fieldset>
                   <legend>Pharmacy: Supplier GRN-এর মূল Batch পরিচয়</legend>
                   <p className="purchase-hint">মেয়াদোত্তীর্ণ বা Batch ছাড়া ওষুধের Stock Entry হবে না। এই তথ্য Original Lot হিসেবেই সংরক্ষিত হবে।</p>
+                  {line.manufacturerRequired&&<label>{language==='bn'?'প্রস্তুতকারক (মূল প্যাকেট অনুযায়ী)':'Manufacturer (original package)'}
+                    <input maxLength={160} minLength={2} required disabled={busy||!active||!!receiptRetry.current}
+                      value={pharmacyReceipt[line.purchaseOrderLineId]?.manufacturer??''}
+                      onChange={e=>setPharmacyReceipt(prev=>({...prev,[line.purchaseOrderLineId]:{
+                        batchNumber:prev[line.purchaseOrderLineId]?.batchNumber??'',
+                        expiresOn:prev[line.purchaseOrderLineId]?.expiresOn??'',
+                        sourceReference:prev[line.purchaseOrderLineId]?.sourceReference??'',
+                        manufacturer:e.target.value
+                      }}))}/>
+                   </label>}
                   <label>Batch / Lot number
                     <input maxLength={80} required
                       disabled={busy||!active||!!receiptRetry.current}
                       value={pharmacyReceipt[line.purchaseOrderLineId]?.batchNumber??''}
                       onChange={e=>setPharmacyReceipt(prev=>({...prev,
                         [line.purchaseOrderLineId]:{
+                          manufacturer:prev[line.purchaseOrderLineId]?.manufacturer??'',
                           batchNumber:e.target.value,
                           expiresOn:prev[line.purchaseOrderLineId]?.expiresOn??'',
                           sourceReference:prev[line.purchaseOrderLineId]?.sourceReference??''
@@ -511,6 +522,7 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
                       value={pharmacyReceipt[line.purchaseOrderLineId]?.expiresOn??''}
                       onChange={e=>setPharmacyReceipt(prev=>({...prev,
                         [line.purchaseOrderLineId]:{
+                          manufacturer:prev[line.purchaseOrderLineId]?.manufacturer??'',
                           batchNumber:prev[line.purchaseOrderLineId]?.batchNumber??'',
                           expiresOn:e.target.value,
                           sourceReference:prev[line.purchaseOrderLineId]?.sourceReference??''
@@ -522,6 +534,7 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
                       value={pharmacyReceipt[line.purchaseOrderLineId]?.sourceReference??''}
                       onChange={e=>setPharmacyReceipt(prev=>({...prev,
                         [line.purchaseOrderLineId]:{
+                          manufacturer:prev[line.purchaseOrderLineId]?.manufacturer??'',
                           batchNumber:prev[line.purchaseOrderLineId]?.batchNumber??'',
                           expiresOn:prev[line.purchaseOrderLineId]?.expiresOn??'',
                           sourceReference:e.target.value

@@ -495,7 +495,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     // every bill writer. Convert only its known fail-closed violations to safe
     // client-facing errors; never hide an unrelated SQL failure as validation.
     if(error&&typeof error==='object'&&(error as {code?:string}).code==='23514'&&
-       /^PHARMACY_[A-Z_]+$/.test(String((error as Error).message))){
+       /^PHARMACY_(?:G16_)?[A-Z_]+$/.test(String((error as Error).message))){
       const blocked=String((error as Error).message);
       const forbidden=blocked==='PHARMACY_REGULATORY_APPROVAL_MISSING'||
         blocked==='PHARMACY_DISPENSER_NOT_AUTHORIZED'||

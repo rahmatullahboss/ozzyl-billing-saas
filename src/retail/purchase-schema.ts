@@ -82,6 +82,7 @@ export const purchaseReceiptInput=z.object({
     // non-pharmacy products must not submit or silently ignore this evidence.
     pharmacyBatch:z.strictObject({
       batchNumber:z.string().trim().min(2).max(80),
+      manufacturer:z.string().trim().min(2).max(160).optional(),
       expiresOn:z.iso.date(),
       sourceReference:z.string().trim().min(8).max(160)
     }).optional(),

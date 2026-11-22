@@ -201,6 +201,7 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
   const [requestedBase,setRequestedBase]=useState('1');
   const [dispatchAmount,setDispatchAmount]=useState<Record<string,string>>({});
   const [serialSelection,setSerialSelection]=useState<Record<string,string[]>>({});
+
   const [receiptAmount,setReceiptAmount]=useState<Record<string,{accepted:string;quarantine:string;lost:string;returned:string}>>({});
   const [inspection,setInspection]=useState('');
   const [originReturnAmounts,setOriginReturnAmounts]=useState<Record<string,string>>({});
@@ -266,6 +267,8 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
       throw Error('G16_INVALID_BASE_QUANTITY');
     return Number(raw);
   };
+
+
   const selectedIds=(line:Line,lane:SerialLane)=>serialSelection[line.id+':'+lane]??[];
   const serialPicker=(line:Line,lane:SerialLane,options:SerialOption[],expected:number)=>{
     if(!line.serialOptions?.tracked)return null;
@@ -492,6 +495,7 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
               <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>
           <label>পরিদর্শন / ক্ষতি প্রমাণ<input value={inspection} onChange={e=>setInspection(e.target.value)}
             placeholder="অনুমোদিত physical inspection evidence"/></label>
+
           <button className="primary" disabled={pending}>Receive / Reconcile</button>
         </form>}
         {['DISPATCHED','PARTIALLY_RECEIVED'].includes(transferStatus)&&

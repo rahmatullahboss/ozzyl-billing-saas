@@ -152,6 +152,7 @@ async function locationBalance(tx:G16Tx,shopId:string,locationId:string,productI
 }
 async function event(tx:G16Tx,principal:G16Principal,id:string,action:string,key:string,
   detail:object):Promise<string>{
+
   const e=await tx.query<{id:string}>(`INSERT INTO branch_transfer_events(
     shop_id,transfer_id,actor_user_id,action,request_key,event_detail)
     VALUES($1,$2,$3,$4,$5,$6::jsonb) RETURNING id`,

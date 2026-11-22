@@ -8,7 +8,8 @@ type Lot={id:string;product_id:string;batch_number:string;expires_on:string;
   purchase_receipt_line_id:string|null;custody_status:string;recalled:boolean;
   saleable_pieces:string;quarantined_pieces:string;evidence_reference:string;
   source_location_id?:string|null;location_name?:string|null;location_proven?:boolean;transit_phase?:'FORWARD'|'REVERSE'|null;days_to_expiry?:number;near_expiry?:boolean;
-  original_grn_location?:{locationId:string;locationName:string;locationCode:string}|null};
+  original_grn_location?:{locationId:string;locationName:string;locationCode:string}|null;
+  original_grn_cost?:{manufacturer:string|null;originalBase:string;originalCostMinor:string;originalMovementId:string}|null};
 type TraceEvent={id:string;kind:string;pieces:string;recorded_at:string;stock_movement_id:string;invoice_id:string|null;movement_location_id:string|null};
 type Operator={id:string;name:string;role:'OWNER'|'CASHIER';operator_approved:boolean};
 type Verification={id:string;operator_user_id:string;status:string;
@@ -169,6 +170,8 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
         Status: <strong>{chosen.custody_status}</strong></p>
       <p>Saleable: {chosen.saleable_pieces} · Quarantined: {chosen.quarantined_pieces}</p>
       <p>Original GRN: {chosen.purchase_receipt_line_id??'Missing — must remain on hold'}</p>
+      <p>Manufacturer / প্রস্তুতকারক: {chosen.original_grn_cost?.manufacturer??'Historical manufacturer not recorded'}</p>
+      {chosen.original_grn_cost&&<p>Original receipt cost: ৳{(BigInt(chosen.original_grn_cost.originalCostMinor)/100n).toString()}.{(BigInt(chosen.original_grn_cost.originalCostMinor)%100n).toString().padStart(2,'0')} / {chosen.original_grn_cost.originalBase} pcs (acquisition evidence, not posted COGS)</p>}
       {chosen.location_proven!==undefined&&<p>Batch custody: {chosen.transit_phase==='FORWARD'?'In transit to destination — dispensing blocked':chosen.transit_phase==='REVERSE'?'Returning to origin — dispensing blocked':chosen.location_proven?chosen.location_name:'Unverified — location dispensing blocked'}</p>}
       {chosen.location_proven!==undefined&&<p>Original GRN location: {chosen.original_grn_location?chosen.original_grn_location.locationName+' ('+chosen.original_grn_location.locationCode+')':'Not proven'}</p>}
       {held.includes(chosen.custody_status)&&<p>This lot is not eligible for new dispensing.</p>}
