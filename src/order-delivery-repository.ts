@@ -14,7 +14,7 @@ import {validateScaleInvoiceLineTx} from './commerce/mus04-scale-scan.js';
 import {calculateBillDiscount} from './bill-discount.js';
 import {readTaxPolicy} from './retail/tax-service.js';
 import {attributePostedCashPayment} from './retail/cash-shift-repository.js';
-import {prepareG16NewOrderTx,resolveG16ExistingOrderTx,g16CrossBranchOrderReadyTx,type G16OrderContext} from './branch/g16-tracked-order.js';
+import {prepareG16NewOrderTx,resolveG16ExistingOrderTx,g16CrossBranchOrderReadyTx,g16CrossBranchPartialReturnReadyTx,type G16OrderContext} from './branch/g16-tracked-order.js';
 import type {ShopActor} from './auth.js';
 import type {G16Principal} from './branch/g16-common.js';
 import {g16OriginalPostingBranchTx} from './branch/g16-finance-original-posting.js';
@@ -310,7 +310,9 @@ export async function orderDetailForActor(actor:ShopActor,id:string):Promise<Tra
       AND NOT EXISTS(SELECT 1 FROM product_bundle_components WHERE shop_id=p.shop_id AND product_id=p.id)
       AND NOT EXISTS(SELECT 1 FROM product_selling_units WHERE shop_id=p.shop_id AND product_id=p.id AND base_units_per_unit<>1)
       ORDER BY l.id`,[actor.shopId,id,crossBranchReady]);
-    return {...detail,g16FullReturnLocation:null,g16PartialReturnEnabled:false,g16FullReturnLineLocations:shelves.rows.length===detail.order.lineItems.length&&new Set(shelves.rows.map(x=>x.id)).size>1?shelves.rows:undefined};
+    const originalShelves=shelves.rows.length===detail.order.lineItems.length&&new Set(shelves.rows.map(x=>x.id)).size>1?shelves.rows:undefined;
+    const crossPartialReady=Boolean(detail.g16HandoverLineSources?.length&&originalShelves&&authority.rows[0].partialReady&&await g16CrossBranchPartialReturnReadyTx(tx));
+    return {...detail,g16FullReturnLocation:null,g16PartialReturnEnabled:crossPartialReady,g16FullReturnLineLocations:originalShelves};
   });
 }
 async function appendPayment(tx:OrderTx,shop:string,invoice:string,actor:string,

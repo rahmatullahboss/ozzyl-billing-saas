@@ -38,6 +38,10 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
   const [sourceContext,setSourceContext]=useState<CollectionContext|null>(null),[refundBranch,setRefundBranch]=useState(''),[returnLocation,setReturnLocation]=useState('');
   const [sourceError,setSourceError]=useState('');
   const g16=detail.g16PartialReturnEnabled!==undefined;
+  const crossBranch=Boolean(detail.g16HandoverLineSources?.length);
+  const receivingLocations=crossBranch?[...new Map((detail.g16FullReturnLineLocations??[]).map(l=>[l.id,l])).values()]:
+    detail.g16FullReturnLocation?[detail.g16FullReturnLocation]:[];
+  const hasReceipt=Object.values(choices).some(c=>mills(c.received)>0n);
   useEffect(()=>{let live=true;setSourceContext(null);setRefundBranch('');setReturnLocation('');setSourceError('');
     if(open&&g16)void getCollectionContext(shopId).then(c=>{if(live)setSourceContext(c);}).catch(e=>{if(live)setSourceError((e as Error).message);});
     return()=>{live=false;};},[open,g16,shopId,detail.order.invoiceId]);
@@ -159,7 +163,10 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
     }
     if(g16){
       if(!sourceContext?.active)return {error:'G16 source not ready'};
-      if(items.some(i=>mills(i.receivedQuantity)>0n)&&(!detail.g16FullReturnLocation||returnLocation!==detail.g16FullReturnLocation.id||items.some(i=>mills(i.receivedQuantity)>0n&&!i.restockable&&!i.serialNumbers?.length&&!i.damagedPackSerialNumbers?.length)))
+      if(items.some(i=>mills(i.receivedQuantity)>0n&&(
+        (crossBranch?detail.g16FullReturnLineLocations?.find(s=>s.invoiceLineId===i.invoiceLineId)?.id!==returnLocation:
+          detail.g16FullReturnLocation?.id!==returnLocation)||
+        !returnLocation||!i.restockable&&(crossBranch||(!i.serialNumbers?.length&&!i.damagedPackSerialNumbers?.length)))))
         return {error:language==='bn'?'মূল গ্রহণের লোকেশন নিশ্চিত করুন। ক্ষতিগ্রস্ত সিরিয়াল পণ্যের সঠিক serial দিন।':'Confirm the original receiving shelf. Damaged serialized items require exact serial identity.'};
       if(refundMinor>0)try{buildTrackedRefundSource(method,sourceContext,refundBranch);}catch(e){return {error:(e as Error).message};}
     }
@@ -216,7 +223,7 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
           items:quoteBundle.draft.items,
            ...(allocation.enabled?{refundPaymentAllocations:allocationPayload(detail.g16RefundAllocation,allocation,q.refundAmountMinor)!}:{}),
            ...(g16&&q.refundAmountMinor>0?buildTrackedRefundSource(method,sourceContext,refundBranch):{}),
-           ...(g16&&returnLocation?{returnLocationId:returnLocation}:{}),
+           ...(g16&&returnLocation&&(!crossBranch||hasReceipt)?{returnLocationId:returnLocation}:{}),
           ...(q.refundAmountMinor>0?{method}:{}),
           ...(q.refundAmountMinor>0&&reference.trim()?{reference:reference.trim()}:{}),
         };
@@ -304,6 +311,7 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
               const cancel=original-alreadyDelivered-returnedUnhanded;
               return <div className="retail-partial-line" key={l.id}>
                 <strong>{l.description}</strong>
+                {crossBranch&&<small>{detail.g16HandoverLineSources?.find(s=>s.invoiceLineId===l.id)?.branchName} — {detail.g16HandoverLineSources?.find(s=>s.invoiceLineId===l.id)?.locationName}</small>}
                 <small>{t('partial.total')} {l.quantity} · {t('partial.previous')} {l.returnedQuantity??t('partial.unverified')} · {t('partial.delivered')} {quantityFromMilli(received)} · {t('partial.undelivered')} {quantityFromMilli(cancel)}</small>
                 <div className="retail-partial-line-fields">
                   <label>{t('partial.received')} ({t('partial.max')} {quantityFromMilli(received)})
@@ -359,6 +367,15 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
               </div>;
             })}
           </fieldset>
+          {g16&&hasReceipt&&<label>{language==='bn'?'ফেরত গ্রহণের মূল লোকেশন':'Original receiving location'}
+            <select required disabled={locked||!canEdit} value={returnLocation}
+              onChange={e=>{setReturnLocation(e.target.value);resetQuote();}}>
+              <option value="">{language==='bn'?'লোকেশন নির্বাচন করুন':'Select location'}</option>
+              {receivingLocations.map(l=><option key={l.id} value={l.id}>{l.name} {sourceContext?.branches.find(b=>b.id===l.branchId)?.name??''}</option>)}
+            </select>
+            {crossBranch&&<small>{language==='bn'?'একবারে একটি মূল লোকেশনে গ্রহণ করুন। অন্য লোকেশনের জন্য আলাদা রিটার্ন করুন।':'Receive at one original location per event; create a separate return for another location.'}</small>}
+          </label>}
+          {g16&&sourceError&&<p role="alert">{sourceError}</p>}
           <label>{t('partial.refundMoney')}
             <input data-autofocus type="text" inputMode="decimal" value={moneyInput}
               disabled={locked||!canEdit} onChange={e=>{setMoneyInput(e.target.value);if(!partialRefundMinor(e.target.value))setAllocation(emptyAllocation());resetQuote();}} aria-label={t('partial.refundMoney')}/></label>
@@ -370,6 +387,14 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
                 <option value="MANUAL_MOBILE">{t('partial.mobile')}</option>
                 <option value="MANUAL_BANK">{t('partial.bank')}</option>
               </select></label>
+            {g16&&sourceContext?.active&&(method==='CASH'?
+              <p>{language==='bn'?'খোলা ক্যাশ শিফট: ':'Open cash shift: '}{sourceContext.shift?.id.slice(0,8)??'—'}</p>:
+              <label>{language==='bn'?'রিফান্ডের শাখা':'Refund branch'}
+                <select required value={refundBranch} disabled={locked||!canEdit} onChange={e=>{setRefundBranch(e.target.value);resetQuote();}}>
+                  <option value="">{language==='bn'?'শাখা নির্বাচন করুন':'Select branch'}</option>
+                  {sourceContext.branches.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}
+                </select>
+              </label>)}
             <label>{t('partial.reference')}<input maxLength={120} value={reference}
               disabled={locked||!canEdit} onChange={e=>{setReference(e.target.value);resetQuote();}}/></label>
           </>}

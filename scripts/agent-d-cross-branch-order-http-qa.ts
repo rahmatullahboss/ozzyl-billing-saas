@@ -11,7 +11,7 @@ if(process.env.NODE_ENV==='production'||process.env.AGENT_D_CROSS_BRANCH_QA!=='Y
 const target='127.0.0.1:'+port+'/g16qa';
 Object.assign(process.env,{NODE_ENV:'test',DATABASE_URL:'postgres://ozzyl_app@'+target,
   DATABASE_OWNER_URL:'postgres://postgres@'+target,G16_DATABASE_URL:'postgres://g16_writer@'+target,
-  CASH_REFUND_DATABASE_URL:'postgres://g16_fin_refund_qa@'+target,DATABASE_APP_PASSWORD:'qa',OZZYL_G16_RUNTIME_ENABLED:'true'});
+  CASH_REFUND_DATABASE_URL:'postgres://g16_fin_refund_qa@'+target,DATABASE_APP_PASSWORD:'qa',OZZYL_G16_RUNTIME_ENABLED:'true',OZZYL_G16_AUTO_EXPIRY_ENABLED:'true'});
 const db=new pg.Pool({connectionString:process.env.DATABASE_OWNER_URL,max:3});
 const [shop,owner,cashier,branchA,branchB,shelfA,shelfB,sku]=Array.from({length:8},()=>randomUUID());
 const [ownerToken,cashierToken]=[randomUUID()+randomUUID(),randomUUID()+randomUUID()];
@@ -138,4 +138,97 @@ try{
   assert.deepEqual(await balances(),initial);
   console.log('PASS paid undelivered original reservation release and refund');
   console.log('AGENT_D_CROSS_BRANCH_ORDER 5/5 PASS');
+  const partially=ok(await send('/orders',{...draft,initialPayments:[payment]})),partialId=partially.order.invoiceId;
+  const [aLine,bLine]=partially.order.lineItems;
+  const path='/orders/'+partialId;
+  ok(await send(path+'/handovers',{items:[{invoiceLineId:aLine.id,quantity:'1'}],handedOverOn:today}));
+  ok(await send(path+'/handovers',{items:[{invoiceLineId:bLine.id,quantity:'2'}],handedOverOn:today}));
+  const partialBase={scope:'PARTIAL_ITEMS',confirmed:true,reason:'Inspected cross-branch partial return',expectedCreditBeforeMinor:0,
+    expectedCreditMinor:100,refundAmountMinor:0,returnLocationId:shelfB,
+    items:[{invoiceLineId:bLine.id,quantity:'1',receivedQuantity:'1',inspected:true,restockable:true}]};
+  assert.equal(ok(await send(path)).g16PartialReturnEnabled,false);
+  const beforePartial=await balances();
+  const notReady=await send(path+'/returns',partialBase);
+  assert.equal(notReady.statusCode,409,notReady.body);
+  assert.deepEqual(await balances(),beforePartial);
+  const signature='public.g16_apply_original_partial_return(uuid,uuid,uuid,uuid,text,bigint,uuid,jsonb)';
+  const partialACL=async()=> (await db.query("SELECT pg_get_userbyid(proowner) owner,proacl,prosecdef,proconfig FROM pg_proc WHERE oid=to_regprocedure($1)",[signature])).rows[0];
+  const originalPartialACL=await partialACL();assert.ok(originalPartialACL);
+  await db.query(await readFile(new URL('../sql/candidates/agent_d_g16_cross_branch_partial_return_UNNUMBERED.sql',import.meta.url),'utf8'));
+  assert.deepEqual(await partialACL(),originalPartialACL);
+  assert.equal(ok(await send(path)).g16PartialReturnEnabled,true);
+  for(const bad of [{...partialBase,returnLocationId:shelfA},{...partialBase,returnLocationId:undefined},
+    {...partialBase,expectedCreditMinor:200,items:[...partialBase.items,{invoiceLineId:aLine.id,quantity:'1',receivedQuantity:'1',inspected:true,restockable:true}]}]){
+    const denied=await send(path+'/returns',bad);assert.equal(denied.statusCode,422,denied.body);assert.deepEqual(await balances(),beforePartial);
+  }
+  const quote=ok(await send(path+'/returns/preview',{scope:'PARTIAL_ITEMS',refundAmountMinor:0,items:partialBase.items}));
+  assert.equal(quote.expectedCreditMinor,100);
+  const k=randomUUID(),pair=await Promise.all([send(path+'/returns',partialBase,k),send(path+'/returns',partialBase,k)]);
+  const first=ok(pair[0]);assert.equal(ok(pair[1]).returnId,first.returnId);
+  assert.deepEqual(pair.map(x=>x.statusCode).sort(),[200,201]);
+  assert.equal(first.effects[0].restockedPieces,1);
+  assert.equal((await send(path+'/returns',partialBase)).statusCode,409);
+  const localB=await balances();assert.equal(localB.find(x=>x.location_id===shelfB).physical,3);
+  const second={...partialBase,expectedCreditBeforeMinor:100,expectedCreditMinor:300,refundAmountMinor:50,method:'MANUAL_BANK',branchId:branchA,returnLocationId:shelfA,
+    items:[{invoiceLineId:aLine.id,quantity:'3',receivedQuantity:'1',inspected:true,restockable:true}]};
+  assert.equal(ok(await send(path+'/returns',second)).effects[0].releasedPieces,2);
+  const last={...partialBase,expectedCreditBeforeMinor:400,refundAmountMinor:100,method:'MANUAL_BANK',branchId:branchA};
+  const terminal=ok(await send(path+'/returns',last));
+  assert.equal(terminal.status,'REFUNDED');assert.equal(terminal.cumulativeCreditMinor,500);assert.equal(terminal.cumulativeRefundMinor,150);
+  assert.equal(terminal.refundBranchId,branchA);assert.equal(terminal.allReturned,true);
+  assert.deepEqual(await balances(),initial);
+  assert.deepEqual((await db.query("SELECT on_hand_base::int physical,unknown_base::int unknown,known_asset_minor::int asset FROM cogs_product_valuations WHERE shop_id=$1 AND product_id=$2",[shop,sku])).rows[0],{physical:10,unknown:0,asset:400});
+  const partialMovements=(await db.query(`SELECT l.source_location_id,m.location_id,m.delta_pieces::int quantity
+    FROM stock_movements m JOIN invoice_lines l ON l.shop_id=m.shop_id AND l.id=m.invoice_line_id
+    WHERE m.shop_id=$1 AND l.invoice_id=$2 AND m.kind='RETURN' AND m.order_partial_return_id IS NOT NULL`,[shop,partialId])).rows;
+  assert.equal(partialMovements.length,3);assert.ok(partialMovements.every(m=>m.source_location_id===m.location_id&&m.quantity===1));
+  console.log('AGENT_D_CROSS_BRANCH_PARTIAL_RETURN 1/1 PASS: readiness, quote, wrong shelf/mixed denial, concurrent replay, repeated return and cancellation, terminal refund, exact original stock/COGS');
+  const {runAuthorizedReservationExpiry}=await import('../src/branch/g16-expiry-worker.js');
+  const expiryOrder=ok(await send('/orders',{...draft,reservationExpiresOn:today,autoReleaseReservation:true}));
+  assert.equal(expiryOrder.order.autoReleaseReservation,true);
+  const expiryId=expiryOrder.order.invoiceId;
+  const orderedLines=expiryOrder.order.lineItems.map((l:{id:string})=>l.id).sort() as string[];
+  const beforeExpiry=await balances();
+  const login='g16_expiry_qa_'+randomUUID().replaceAll('-','').slice(0,12);
+  await db.query('CREATE ROLE '+login+' LOGIN INHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION');
+  await db.query('GRANT ozzyl_g16_expiry_executor TO '+login+' WITH INHERIT TRUE');
+  const w=new pg.Pool({connectionString:'postgres://'+login+'@'+target,max:3});
+  try{
+    await db.query("INSERT INTO g16_expiry_worker_assignments(shop_id,login_oid,login_name,valid_until,approval_reference) SELECT $1,oid,rolname,now()+interval '1 day','Synthetic cross-branch operator grant' FROM pg_roles WHERE rolname=$2",[shop,login]);
+    assert.deepEqual(await runAuthorizedReservationExpiry(w,shop,10),[]);
+    await seed(async tx=>{
+      await tx.query('ALTER TABLE invoices DISABLE TRIGGER g16_original_expiry_guard');
+      await tx.query("UPDATE invoices SET reservation_expires_on=((now() AT TIME ZONE 'Asia/Dhaka')::date-1) WHERE shop_id=$1 AND id=$2",[shop,expiryId]);
+      await tx.query('ALTER TABLE invoices ENABLE TRIGGER g16_original_expiry_guard');
+    });
+    // The second ORIGINAL release deliberately fails; both shelves must remain reserved.
+    await db.query("CREATE FUNCTION public.qa_cross_expiry_fail_second() RETURNS trigger LANGUAGE plpgsql AS $qa$ BEGIN IF NEW.source_kind='RELEASE' AND NEW.source_id::text=TG_ARGV[0] THEN RAISE EXCEPTION 'G16_QA_CROSS_BRANCH_SECOND_LINE' USING ERRCODE='23514'; END IF; RETURN NEW; END $qa$");
+    try{
+      assert.match(orderedLines[1],/^[0-9a-f-]{36}$/);
+      await db.query("CREATE TRIGGER qa_cross_expiry_fail_second BEFORE INSERT ON public.location_stock_events FOR EACH ROW EXECUTE FUNCTION public.qa_cross_expiry_fail_second('"+orderedLines[1]+"')");
+      assert.deepEqual(await runAuthorizedReservationExpiry(w,shop,1),[{invoiceId:expiryId,result:'ERROR',code:'G16_QA_CROSS_BRANCH_SECOND_LINE'}]);
+      assert.deepEqual(await balances(),beforeExpiry);
+      assert.equal((await db.query("SELECT status FROM invoices WHERE shop_id=$1 AND id=$2",[shop,expiryId])).rows[0].status,'POSTED');
+      assert.equal((await db.query("SELECT count(*)::int n FROM location_stock_events WHERE shop_id=$1 AND source_kind='RELEASE' AND source_id=ANY($2::uuid[])",[shop,orderedLines])).rows[0].n,0);
+      assert.equal((await db.query("SELECT count(*)::int n FROM audit_events WHERE shop_id=$1 AND target_id=$2 AND action='ORDER_CANCELLED'",[shop,expiryId])).rows[0].n,0);
+      assert.equal((await db.query("SELECT attempts FROM g16_expiry_attempt_state WHERE shop_id=$1 AND invoice_id=$2",[shop,expiryId])).rows[0].attempts,1);
+    }finally{
+      await db.query('DROP TRIGGER IF EXISTS qa_cross_expiry_fail_second ON public.location_stock_events');
+      await db.query('DROP FUNCTION public.qa_cross_expiry_fail_second()');
+    }
+    assert.deepEqual(await runAuthorizedReservationExpiry(w,shop,1),[],'retry cooldown enforced');
+    await seed(async tx=>{await tx.query("UPDATE g16_expiry_attempt_state SET last_attempt_at=now()-interval '1 hour',retry_after=now()-interval '1 minute' WHERE shop_id=$1 AND invoice_id=$2",[shop,expiryId]);});
+    const call=async()=>{const c=await w.connect();try{await c.query('BEGIN');await c.query("SELECT set_config('app.shop_id',$1,true)",[shop]);
+      const result=await c.query("SELECT public.g16_expire_original_authorized_order($1,$2) AS result",[shop,expiryId]);await c.query('COMMIT');return result.rows[0].result;
+    }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}};
+    assert.deepEqual((await Promise.all([call(),call()])).sort(),['CLOSED','EXPIRED']);
+    assert.deepEqual(await balances(),initial);
+    assert.deepEqual((await db.query("SELECT status,void_branch_id,paid_minor::int paid FROM invoices WHERE shop_id=$1 AND id=$2",[shop,expiryId])).rows[0],
+      {status:'VOIDED',void_branch_id:branchA,paid:0});
+    const events=(await db.query("SELECT location_id,source_id,delta_reserved_base::int delta,delta_physical_base::int physical FROM location_stock_events WHERE shop_id=$1 AND source_kind='RELEASE' AND source_id=ANY($2::uuid[])",[shop,orderedLines])).rows;
+    assert.equal(events.length,2);
+    assert.deepEqual(new Map(events.map(e=>[e.location_id,[e.delta,e.physical]])),new Map([[shelfA,[-3,0]],[shelfB,[-2,0]]]));
+    assert.equal((await db.query("SELECT count(*)::int n FROM refund_records WHERE shop_id=$1 AND invoice_id=$2",[shop,expiryId])).rows[0].n,0);
+    console.log('AGENT_D_CROSS_BRANCH_EXPIRY 1/1 PASS: both reservations rollback on second-shelf failure, cooldown, concurrent retry, exact single release and canonical void');
+  }finally{await w.end();await db.query('DROP ROLE IF EXISTS '+login);}
 }finally{if(app)await app.close();await db.end();}
