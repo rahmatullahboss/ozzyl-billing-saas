@@ -3,7 +3,7 @@
   "baseMain": "bf792fff7ca4bcc079bc652b1770ef7f2d347340",
   "status": "QA_ONLY_NOT_ADMITTED",
   "baselineLedgerEntries": 87,
-  "scope": "QA-only 68 candidates including original pharmacy GRN and local FEFO; no production admission",
+  "scope": "QA-only 71 candidates including original whole pharmacy lot transfer; no production admission",
   "g10": {
     "status": "HOLD",
     "reason": "103 embedded BEGIN/COMMIT breaks runner transaction; 102/103 not included in combined QA. Agent E must reconcile operator and installation lineage.",
@@ -421,6 +421,24 @@
     },
     {
       "order": 69,
+      "path": "sql/candidates/serial_p0_g16_warranty_open_receipt_UNNUMBERED.sql",
+      "sha256": "7a789e95725e9a55a1ee94fb630ffef56810875d4b7c1bc4c45d2c3a992eb624",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 70,
+      "path": "sql/candidates/a00_g16_pharmacy_whole_unit_fefo_UNNUMBERED.sql",
+      "sha256": "5e8cfd03b8dfe923855f062d6374c97a6a21a009f3951edcd3d1f0c94afbc13a",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 71,
+      "path": "sql/candidates/a00_g16_pharmacy_whole_lot_transfer_UNNUMBERED.sql",
+      "sha256": "abcde0dee09d4bf09b46ace724d395adf2b41db6966f497adbd8a0a6a00f2284",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 72,
       "path": "sql/candidates/agent_a_immediate_mixed_condition_refund_UNNUMBERED.sql",
       "sha256": "6c903a5efb1e6b717fae444bfbe8f003f4eb6ec008387d9e38d8f35381af7a24",
       "admission": "NOT_ADMITTED"

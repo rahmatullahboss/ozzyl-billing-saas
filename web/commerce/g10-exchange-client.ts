@@ -52,6 +52,9 @@ export type G10CommitReceipt={
   originalReturnEventId:string;
   replacementInvoiceId:string;
   internalCreditAppliedMinor:string;
+  /** Optional on older immutable receipts; new receipts include canonical event IDs. */
+  collectionEventIds?:string[];
+  refundEventIds?:string[];
   remainingCollectionMinor:string;
   remainingRefundDueMinor:string;
   recordedOnly:boolean;

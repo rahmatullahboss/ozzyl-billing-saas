@@ -25,6 +25,7 @@ const raw=(p:{credit?:string;price?:number;collected?:string;refund?:string}={})
 type StubRow={request_hash:string;response_json:unknown};
 function harness(price=6000,credit='5000',override:{
   taxEnabled?:boolean;settlementCredit?:string;physicalPayout?:boolean;
+  collectionEventIds?:string[];refundEventIds?:string[];
   failAt?:'RETURN'|'CHECKOUT'|'SETTLE'
 }={}){
   const idem=new Map<string,StubRow>(),steps:string[]=[],audits:unknown[]=[];
@@ -83,8 +84,8 @@ function harness(price=6000,credit='5000',override:{
         internalCreditAppliedMinor:override.settlementCredit??params.internalCreditMinor,
         collectedNowMinor:params.request.collectedNowMinor,
         recordedManualRefundNowMinor:params.request.recordedManualRefundNowMinor,
-        collectionEventIds:params.request.collectedNowMinor==='0'?[]:[randomUUID()],
-        refundEventIds:params.request.recordedManualRefundNowMinor==='0'?[]:[randomUUID()],
+        collectionEventIds:override.collectionEventIds??(params.request.collectedNowMinor==='0'?[]:[randomUUID()]),
+        refundEventIds:override.refundEventIds??(params.request.recordedManualRefundNowMinor==='0'?[]:[randomUUID()]),
         physicalCashPayoutId:override.physicalPayout?randomUUID():undefined,
         physicallyDisbursedCashMinor:override.physicalPayout?
           params.request.recordedManualRefundNowMinor:undefined
@@ -118,6 +119,19 @@ test('G10 same-key exact replay skips all financial ports and duplicate audit',a
   const first=await run(h,raw()),second=await run(h,raw());
   assert.equal(first.replayed,false);assert.equal(second.replayed,true);
   assert.equal(h.steps.length,4);assert.equal(h.getTxWrites(),1);
+  assert.equal(first.collectionEventIds.length,1);
+  assert.deepEqual(second.collectionEventIds,first.collectionEventIds);
+  assert.deepEqual(second.refundEventIds,[]);
+});
+
+test('G10 rejects missing, extra or duplicate collection and phantom refund evidence',async()=>{
+  const event=randomUUID();
+  for(const override of [{collectionEventIds:[]},{collectionEventIds:[event,event]},
+    {refundEventIds:[event]}]){
+    const h=harness(6000,'5000',override);
+    await assert.rejects(run(h,raw()),/EXCHANGE_SETTLEMENT_POST_MISMATCH/);
+    assert.equal(h.getTxWrites(),0);
+  }
 });
 
 test('G10 same-key changed amount fails without a second posting',async()=>{

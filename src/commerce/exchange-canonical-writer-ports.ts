@@ -325,9 +325,16 @@ export function createCanonicalExchangeWriterPorts():ExistingExchangeWriterPorts
       const creditPay=order.payments.filter(p=>String(p.method)==='EXCHANGE_CREDIT');
       if(creditPay.length!==1||creditPay[0].amountMinor!==n(ctx.applied))
         throw new G10PortError('G10_PAYMENT_WRITER_RECEIPT_MISMATCH');
+      // The replacement invoice's canonical payment rows, not the request or
+      // internal credit allocation, prove the actual additional collection.
+      const physical=order.payments.filter(p=>String(p.method)!=='EXCHANGE_CREDIT');
+      if(physical.length!==(ctx.collected>0n?1:0)||
+        physical.some(p=>p.method!==ctx.collectionMethod||
+          price(p.amountMinor)!==ctx.collected||p.id===creditPay[0].id))
+        throw new G10PortError('G10_COLLECTION_WRITER_RECEIPT_MISMATCH');
       ctx.replacementId=order.order.invoiceId;
       ctx.creditPaymentId=creditPay[0].id;
-      ctx.collectionPaymentIds=order.payments.filter(p=>String(p.method)!=='EXCHANGE_CREDIT').map(p=>p.id);
+      ctx.collectionPaymentIds=physical.map(p=>p.id);
       return {replacementInvoiceId:order.order.invoiceId,
         replacementTotalMinor:String(order.order.totalMinor)};
     },

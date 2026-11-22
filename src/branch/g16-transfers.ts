@@ -17,7 +17,7 @@ export type G16Transfer={id:string;shop_id:string;source_location_id:string;
   status:G16TransferStatus;revision:string;reason:string;requested_at:string};
 export type G16ReceiptLine={lineId:string;acceptedBase:number;quarantinedBase:number;
   lostBase:number;returnedBase:number;acceptedSerialIds?:string[];quarantinedSerialIds?:string[];
-  lostSerialIds?:string[];returnedSerialIds?:string[]};
+  lostSerialIds?:string[];returnedSerialIds?:string[];acceptedBatchIds?:string[];returnedBatchIds?:string[]};
 const n=(raw:string)=>Number(raw);
 const returnPending=(line:G16TransferLine)=>{
   const value=n(line.returned_base)-n(line.return_received_base);
@@ -171,6 +171,15 @@ async function applySerialTransferTx(tx:G16Tx,principal:G16Principal,eventId:str
     throw error;
   }
 }
+async function applyPharmacyTransferTx(tx:G16Tx,principal:G16Principal,eventId:string){
+  const ready=await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_pharmacy_apply_exact_transfer(uuid,uuid,uuid,text,text)') IS NOT NULL AS ready");
+  if(!ready.rows[0]?.ready)return; // previous SQL custody guard remains fail closed
+  try{await tx.query('SELECT public.g16_pharmacy_apply_exact_transfer($1,$2,$3,$4,$5)',
+    [principal.actor.shopId,eventId,principal.actor.id,principal.sessionHash,principal.actor.role]);}
+  catch(error){const e=error as {code?:string;message?:string};
+    if(e.code==='23514'&&e.message?.startsWith('G16_PHARMACY_'))g16Fail(e.message);
+    if(e.code==='42501')g16Fail('G16_PHARMACY_TRANSFER_DENIED',403);throw error;}
+}
 async function updateState(tx:G16Tx,shopId:string,id:string,fromRevision:number,
   status:G16TransferStatus){
   const u=await tx.query<{revision:string}>(`UPDATE branch_transfers
@@ -246,7 +255,7 @@ export async function g16ApproveTransferTx(tx:G16Tx,principal:G16Principal,key:s
   });
 }
 export async function g16DispatchTransferTx(tx:G16Tx,principal:G16Principal,key:string,
-  id:string,body:{expectedRevision:number;lines:{lineId:string;dispatchBase:number;dispatchSerialIds?:string[]}[]}){
+  id:string,body:{expectedRevision:number;lines:{lineId:string;dispatchBase:number;dispatchSerialIds?:string[];dispatchBatchIds?:string[]}[]}){
   await g16PrincipalTx(tx,principal);
   await g16AuthorityTx(tx,principal.actor.shopId,'ACTIVE');
   return g16Once(tx,principal,'G16_TRANSFER_DISPATCH',key,{id,...body},async()=>{
@@ -265,6 +274,7 @@ export async function g16DispatchTransferTx(tx:G16Tx,principal:G16Principal,key:
     })));
     const ev=await event(tx,principal,id,'DISPATCH',key,{lines:body.lines});
     await applySerialTransferTx(tx,principal,ev);
+    await applyPharmacyTransferTx(tx,principal,ev);
     for(const lineRequest of body.lines){
       const line=lines.find(l=>l.id===lineRequest.lineId)!;
       const balance=await locationBalance(tx,principal.actor.shopId,header.source_location_id,line.product_id);
@@ -286,6 +296,9 @@ export async function g16DispatchTransferTx(tx:G16Tx,principal:G16Principal,key:
     const revision=await updateState(tx,principal.actor.shopId,id,body.expectedRevision,status);
     await g16Audit(tx,principal,'G16_TRANSFER_DISPATCHED',id,{revision,lines:body.lines});
     return {transferId:id,status,revision};
+  },async()=>{
+    const {header}=await transfer(tx,principal.actor.shopId,id,false);
+    await permittedLocations(tx,principal,header,'SOURCE','TRANSFER_DISPATCH');
   });
 }
 export async function g16ReceiveTransferTx(tx:G16Tx,principal:G16Principal,key:string,
@@ -324,6 +337,7 @@ export async function g16ReceiveTransferTx(tx:G16Tx,principal:G16Principal,key:s
     const ev=await event(tx,principal,id,'RECEIVE',key,{lines:body.lines,
       inspectionEvidence:body.inspectionEvidence,quarantineLocationId:quarantine?.id??null});
     await applySerialTransferTx(tx,principal,ev);
+    await applyPharmacyTransferTx(tx,principal,ev);
     for(const item of body.lines){
       const line=lines.find(l=>l.id===item.lineId)!;
       for(const qty of [item.acceptedBase,item.quarantinedBase,item.lostBase,item.returnedBase])
@@ -372,6 +386,17 @@ export async function g16ReceiveTransferTx(tx:G16Tx,principal:G16Principal,key:s
     await g16Audit(tx,principal,'G16_TRANSFER_RECEIVED',id,{revision,status,
       lineCount:body.lines.length});
     return {transferId:id,status,revision};
+  },async()=>{
+    const {header}=await transfer(tx,principal.actor.shopId,id,false);
+    const {dest}=await permittedLocations(tx,principal,header,'DESTINATION','TRANSFER_RECEIVE');
+    if(body.lines.some(l=>l.lostBase>0)&&principal.actor.role!=='OWNER')
+      g16Fail('G16_LOSS_REQUIRES_OWNER',403);
+    if(body.lines.some(l=>l.quarantinedBase>0)){
+      if(!body.quarantineLocationId)g16Fail('G16_QUARANTINE_LOCATION_REQUIRED',422);
+      const quarantine=await g16LocationTx(tx,principal,body.quarantineLocationId!,'TRANSFER_RECEIVE');
+      if(quarantine.kind!=='QUARANTINE'||quarantine.branch_id!==dest.branch_id)
+        g16Fail('G16_INVALID_QUARANTINE_LOCATION');
+    }
   });
 }
 /**
@@ -382,7 +407,7 @@ export async function g16ReceiveTransferTx(tx:G16Tx,principal:G16Principal,key:s
 export async function g16ReceiveReturnAtOriginTx(
   tx:G16Tx,principal:G16Principal,key:string,id:string,
   body:{expectedRevision:number;inspectionEvidence:string;
-    lines:{lineId:string;receivedBackBase:number;receivedBackSerialIds?:string[]}[]}
+    lines:{lineId:string;receivedBackBase:number;receivedBackSerialIds?:string[];receivedBackBatchIds?:string[]}[]}
 ){
   await g16PrincipalTx(tx,principal);
   await g16AuthorityTx(tx,principal.actor.shopId,'ACTIVE');
@@ -409,6 +434,7 @@ export async function g16ReceiveReturnAtOriginTx(
       sourceLocationId:src.id
     });
     await applySerialTransferTx(tx,principal,ev);
+    await applyPharmacyTransferTx(tx,principal,ev);
     for(const item of qtyInputs){
       const pending=returnPending(item.line);
       if(item.qty>pending)g16Fail('G16_OVER_RETURN_RECEIPT');
@@ -431,6 +457,10 @@ export async function g16ReceiveReturnAtOriginTx(
       revision,status,sourceLocationId:src.id,lines:body.lines
     });
     return {transferId:id,status,revision};
+  },async()=>{
+    const {header}=await transfer(tx,principal.actor.shopId,id,false);
+    const src=await g16LocationTx(tx,principal,header.source_location_id,'TRANSFER_RECEIVE');
+    if(src.kind==='QUARANTINE')g16Fail('G16_RETURN_NOT_SALEABLE');
   });
 }
 export async function g16CancelTransferTx(tx:G16Tx,principal:G16Principal,key:string,
@@ -509,6 +539,7 @@ async function sealedTransferOptionsTx(tx:G16Tx,shopId:string,productId:string,s
     ORDER BY id LIMIT 500`,[shopId,productId,sourceId,lineId,exact??null,lane??null]);
   return rows.rows.map(row=>({...row,quarantineAllowed:available.rows[0]?.quarantineAllowed===true,lossAllowed:available.rows[0]?.lossAllowed===true}));
 }
+type BatchTransferOption={id:string;batchNumber:string;expiresOn:string;pieces:string;recalled:boolean;canAccept:boolean};
 export async function g16TransferDetailTx(tx:G16Tx,principal:G16Principal,id:string){
   await g16PrincipalTx(tx,principal);
   const info=await transfer(tx,principal.actor.shopId,id,false);
@@ -530,6 +561,22 @@ export async function g16TransferDetailTx(tx:G16Tx,principal:G16Principal,id:str
       serialOptions.set(line.id,{tracked:true,dispatch:laneOptions('dispatch'),forward:laneOptions('forward'),reverse:laneOptions('reverse')});
     }
   }
+  const batchOptions=new Map<string,{tracked:boolean;dispatch:BatchTransferOption[];forward:BatchTransferOption[];reverse:BatchTransferOption[];truncated:boolean}>();
+  const pharmacyReady=await tx.query<{ready:boolean}>("SELECT to_regclass('public.g16_pharmacy_transfer_lot_receipts') IS NOT NULL AS ready");
+  if(pharmacyReady.rows[0]?.ready&&['APPROVED','DISPATCHED','PARTIALLY_RECEIVED'].includes(info.header.status)){
+    for(const line of info.lines){
+      const tracked=await tx.query<{tracked:boolean}>("SELECT EXISTS(SELECT 1 FROM pharmacy_product_controls WHERE shop_id=$1 AND product_id=$2) AS tracked",[principal.actor.shopId,line.product_id]);
+      if(!tracked.rows[0]?.tracked)continue;
+      const lots=await tx.query<BatchTransferOption&{lane:'dispatch'|'forward'|'reverse'}>(`SELECT b.id,b.batch_number AS "batchNumber",b.expires_on::text AS "expiresOn",v.saleable_pieces::text AS pieces,
+       b.recalled,(NOT b.recalled AND b.expires_on>(transaction_timestamp() AT TIME ZONE 'Asia/Dhaka')::date) AS "canAccept",CASE WHEN v.transit_phase='FORWARD' THEN 'forward' WHEN v.transit_phase='REVERSE' THEN 'reverse' ELSE 'dispatch' END AS lane
+       FROM g16_pharmacy_lot_location v JOIN pharmacy_batches b ON b.shop_id=v.shop_id AND b.id=v.batch_id AND b.product_id=v.product_id
+       WHERE v.shop_id=$1 AND v.product_id=$2 AND v.location_proven AND v.saleable_pieces>0 AND v.quarantined_pieces=0
+       AND ((v.transit_line_id=$4 AND v.transit_phase IN('FORWARD','REVERSE')) OR (v.transit_line_id IS NULL AND v.source_location_id=$3 AND NOT b.recalled AND b.expires_on>(transaction_timestamp() AT TIME ZONE 'Asia/Dhaka')::date))
+       ORDER BY b.expires_on,b.id LIMIT 501`,[principal.actor.shopId,line.product_id,info.header.source_location_id,line.id]);
+      const options=(lane:'dispatch'|'forward'|'reverse')=>lots.rows.slice(0,500).filter(x=>x.lane===lane).map(({lane:_,...lot})=>lot);
+      batchOptions.set(line.id,{tracked:true,dispatch:options('dispatch'),forward:options('forward'),reverse:options('reverse'),truncated:lots.rows.length>500});
+    }
+  }
   const events=await tx.query(`SELECT id,action,actor_user_id AS "actorUserId",
     created_at AS "createdAt",event_detail AS "detail"
     FROM branch_transfer_events WHERE shop_id=$1 AND transfer_id=$2
@@ -538,6 +585,7 @@ export async function g16TransferDetailTx(tx:G16Tx,principal:G16Principal,id:str
     lines:info.lines.map(l=>({
       id:l.id,productId:l.product_id,unitCode:l.unit_code_snapshot,
       ...(serialOptions.has(l.id)?{serialOptions:serialOptions.get(l.id)}:{}),
+      ...(batchOptions.has(l.id)?{batchOptions:batchOptions.get(l.id)}:{}),
       progress:{...progression(l),returnReceivedBase:n(l.return_received_base)},
       forwardInTransitBase:g16AssertProgress(progression(l)),
       returnInTransitBase:returnPending(l),inTransitBase:totalTransit(l)

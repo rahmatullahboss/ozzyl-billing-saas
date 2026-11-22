@@ -83,6 +83,42 @@ export function WarrantyManagement({shopId}:{shopId:string}){
   const [repairSerial,setRepairSerial]=useState(''),[repairLocation,setRepairLocation]=useState(''),[repairConfirmed,setRepairConfirmed]=useState(false);
   const repairAttempt=useRef<{shop:string;claim:string;key:string;body:string}|null>(null);
   const claimAttempt=useRef<{shop:string;body:string;key:string}|null>(null);
+  const openingPointerKey='ozzyl:warranty-opening:'+shopId;
+  const [pendingOpening,setPendingOpening]=useState<{shop:string;key:string}|null>(null);
+  const [openingBusy,setOpeningBusy]=useState(false);
+  const openingInFlight=useRef(false),openingShop=useRef(shopId);openingShop.current=shopId;
+  useEffect(()=>{claimAttempt.current=null;setPendingOpening(null);
+    try{const key=localStorage.getItem(openingPointerKey);if(key&&/^[A-Za-z0-9_-]{16,100}$/.test(key))setPendingOpening({shop:shopId,key});}catch{/* no persistence */}
+  },[openingPointerKey,shopId]);
+  function forgetOpening(key:string){
+    try{if(localStorage.getItem(openingPointerKey)===key)localStorage.removeItem(openingPointerKey);}catch{/* no persistence */}
+    setPendingOpening(p=>p?.shop===shopId&&p.key===key?null:p);
+    if(claimAttempt.current?.shop===shopId&&claimAttempt.current.key===key)claimAttempt.current=null;
+  }
+  async function postClaimOpening(path:'claims'|'serial-claims',body:object){
+    if(openingInFlight.current)throw Error(language==='bn'?'আগের ক্লেইমের ফল যাচাই হচ্ছে।':'A claim opening or receipt check is in progress.');
+    const encoded=JSON.stringify({path,body});
+    let stored:string|null=null;try{stored=localStorage.getItem(openingPointerKey);}catch{/* use in-memory state */}
+    const previous=stored??(pendingOpening?.shop===shopId?pendingOpening.key:null);
+    if(previous&&(claimAttempt.current?.shop!==shopId||claimAttempt.current.key!==previous||claimAttempt.current.body!==encoded))
+      throw Error(language==='bn'?'আগের ক্লেইমের রসিদ আগে যাচাই করুন।':'Check the previous claim opening receipt first.');
+    if(claimAttempt.current?.shop!==shopId||claimAttempt.current.body!==encoded)claimAttempt.current={shop:shopId,body:encoded,key:crypto.randomUUID()};
+    const key=claimAttempt.current.key;
+    setPendingOpening({shop:shopId,key});try{localStorage.setItem(openingPointerKey,key);}catch{/* in-memory only */}
+    openingInFlight.current=true;setOpeningBusy(true);
+    try{await warrantyApi(shopId,path,'POST',body,key);forgetOpening(key);}
+    catch(e){if(!previous&&e instanceof WarrantyRequestError&&[400,401,403,404,422].includes(e.status))forgetOpening(key);throw e;}
+    finally{openingInFlight.current=false;setOpeningBusy(false);}
+  }
+  async function checkOpening(){
+    if(pendingOpening?.shop!==shopId||openingInFlight.current)return;
+    const key=pendingOpening.key;openingInFlight.current=true;setOpeningBusy(true);setError('');setNotice('');
+    try{const r=await warrantyApi<{committed:boolean;id?:string;eventId?:string;serialUnitId?:string}>(shopId,'claim-opening-receipt','GET',undefined,key);
+      if(openingShop.current!==shopId)return;
+      if(r.committed&&r.id&&r.eventId&&r.serialUnitId){forgetOpening(key);setClaimFor(null);setTab('claims');await load('claims');setNotice(language==='bn'?'ক্লেইম খোলার সংরক্ষিত রসিদ যাচাই হয়েছে।':'Committed claim opening receipt verified.');}
+      else setError(language==='bn'?'সংরক্ষিত রসিদ পাওয়া যায়নি; ক্লেইম ইতিহাস যাচাই করুন।':'No committed opening receipt found; review claim history.');
+    }catch(e){if(openingShop.current===shopId)setError((e as Error).message);}finally{openingInFlight.current=false;setOpeningBusy(false);}
+  }
   const pointerKey='ozzyl:warranty-receipt:'+shopId;
   // Only opaque IDs are stored. Never persist complaint, note, serial or physical evidence.
   const [pendingReceipt,setPendingReceipt]=useState<{claim:string;key:string}|null>(null);
@@ -170,9 +206,8 @@ export function WarrantyManagement({shopId}:{shopId:string}){
     e.preventDefault();if(!claimFor||busy)return;
     setBusy(true);setError('');setNotice('');
     try{
-      const body={coverageId:claimFor.id,serialNumber:serial.trim()||null,complaint:complaint.trim()},encoded=JSON.stringify(body);
-      if(claimAttempt.current?.shop!==shopId||claimAttempt.current.body!==encoded)claimAttempt.current={shop:shopId,body:encoded,key:crypto.randomUUID()};
-      await warrantyApi(shopId,'claims','POST',body,claimAttempt.current.key);claimAttempt.current=null;
+      const body={coverageId:claimFor.id,serialNumber:serial.trim()||null,complaint:complaint.trim()};
+      await postClaimOpening('claims',body);
       setClaimFor(null);setSerial('');setComplaint('');setTab('claims');setNotice(w.claimDone);
     }catch(e){setError((e as Error).message);}finally{setBusy(false);}
   }
@@ -218,7 +253,14 @@ export function WarrantyManagement({shopId}:{shopId:string}){
           {item==='serials'?(language==='bn'?'সিরিয়াল / IMEI':'Serial / IMEI'):w[item]}
         </button>)}
     </nav>
-    {tab==='serials'&&serialEnabled&&<ElectronicsSerialPanel shopId={shopId}/>}
+    {pendingOpening?.shop===shopId&&<aside className="panel" role="status">
+      <p>{language==='bn'?'আগের ক্লেইম খোলার ফল যাচাই করুন। স্বয়ংক্রিয়ভাবে আবার পাঠানো হবে না।':'Verify the previous claim opening. Nothing will be replayed automatically.'}</p>
+      <button type="button" className="secondary" disabled={openingBusy||busy} onClick={()=>void checkOpening()}>{language==='bn'?'ক্লেইম খোলার রসিদ যাচাই':'Check claim opening receipt'}</button>
+      <button type="button" className="secondary" disabled={openingBusy||busy} onClick={()=>{setTab('claims');void load('claims');}}>{w.history}</button>
+      <button type="button" className="secondary" disabled={openingBusy||busy} onClick={()=>{if(window.confirm(language==='bn'?'সার্ভারের ইতিহাস যাচাই করে স্থানীয় রেফারেন্স বাদ দিতে চান?':'Discard local opening reference after reviewing server history?'))forgetOpening(pendingOpening.key);}}>{language==='bn'?'যাচাই শেষে রেফারেন্স বাদ দিন':'Discard opening reference after review'}</button>
+    </aside>}
+    {tab==='serials'&&serialEnabled&&<ElectronicsSerialPanel shopId={shopId} postClaimOpening={postClaimOpening}/>}
+
     {error&&<div className="alert error" role="alert">{error}<button type="button" onClick={()=>setError('')}>×</button></div>}
     {notice&&<div className="alert success" role="status">{notice}</div>}
     {loading&&<p role="status">{language==='bn'?'লোড হচ্ছে…':'Loading…'}</p>}

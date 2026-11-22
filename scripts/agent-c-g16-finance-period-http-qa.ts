@@ -116,6 +116,13 @@ try{
  assert.equal((await period(branch,'2026-11-19')).historicalDue.closing.branch.exactDueMinor,'90');
  assert.equal(cutoff.historicalDue.closing.branch.exactDueMinor,'40');
  assert.equal(cutoff.historicalDue.closing.shop.exactDueMinor,null);
+ const ordinaryRefundDay=await period(branch,'2026-11-20');
+ const ordinaryRefundOrigin=await period(otherBranch,'2026-11-20');
+ assert.equal(row(ordinaryRefundDay,'RETURN_CREDIT').branch.minor,'50');
+ assert.equal(row(ordinaryRefundDay,'RETURN_CREDIT').shop.minor,'50');
+ assert.equal(row(ordinaryRefundOrigin,'RETURN_CREDIT').branch.minor,'0');
+ assert.equal(row(ordinaryRefundOrigin,'MANUAL_NONCASH_REFUND_RECORDED').branch.minor,'50');
+ assert.equal(row(ordinaryRefundDay,'MANUAL_NONCASH_REFUND_RECORDED').branch.minor,'0');
  assert.equal((await period(otherBranch,'2026-11-19','2026-11-20')).historicalDue.closing.branch.exactDueMinor,'0');
  const future=new Date(Date.parse(today+'T00:00:00Z')+86400000).toISOString().slice(0,10);
  const nowDue=await period(branch,today);
@@ -238,5 +245,29 @@ try{
   assert.equal((await db.query('SELECT count(*)::int n FROM g10_exchange_allocations WHERE shop_id=$1',[shop])).rows[0].n,0);
   console.log('PASS G10 ACTIVE original location quote, local shortage despite global stock, dedicated legacy executor denied');
  }
- console.log('AGENT_C_FINANCE_PERIOD_HTTP 10/10 PASS');
+ // Real immediate POS sale/refund must affect original revenue independently
+ // of the refund collection channel and the branch recording the return.
+ const immediateBeforeA=await period(branch,today),immediateBeforeB=await period(otherBranch,today);
+ const immediate=ok(await send('/bills',{sourceLocationId:location,
+   customer:{name:'Immediate refund QA',phone:'01712345678'},
+   lines:[{description:'Synthetic PCS',quantity:'1',unitPriceMinor:100,productId:product}],
+   payments:[{method:'MANUAL_BANK',amountMinor:100}]}));
+ const immediateLine=(await db.query('SELECT id FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2',[shop,immediate.id])).rows[0].id;
+ const immediateKey=randomUUID(),immediatePath='/bills/'+immediate.id+'/refund';
+ const immediateBody={confirmed:true,reason:'Synthetic original POS return',method:'MANUAL_BANK',expectedAmountMinor:100,
+   branchId:otherBranch,receivedItems:[{invoiceLineId:immediateLine,returnLocationId:location,inspected:true}]};
+ const immediateRefund=await send(immediatePath,immediateBody,immediateKey);
+ assert.equal(immediateRefund.statusCode,201,immediateRefund.body);
+ const immediateReplay=await send(immediatePath,immediateBody,immediateKey);
+ assert.equal(immediateReplay.statusCode,200,immediateReplay.body);
+ assert.equal((await send(immediatePath,immediateBody)).statusCode,409);
+ const immediateAfterA=await period(branch,today),immediateAfterB=await period(otherBranch,today);
+ assert.equal(delta(immediateAfterA,immediateBeforeA,'INVOICE_ISSUED'),100n);
+ assert.equal(delta(immediateAfterA,immediateBeforeA,'RETURN_CREDIT'),100n);
+ assert.equal(delta(immediateAfterB,immediateBeforeB,'RETURN_CREDIT'),0n);
+ assert.equal(delta(immediateAfterA,immediateBeforeA,'MANUAL_NONCASH_REFUND_RECORDED'),0n);
+ assert.equal(delta(immediateAfterB,immediateBeforeB,'MANUAL_NONCASH_REFUND_RECORDED'),100n);
+ assert.equal(delta(immediateAfterA,immediateBeforeA,'RETURN_CREDIT','shop'),100n);
+ console.log('PASS real immediate POS refund revenue attribution, cross-branch refund and replay protection');
+ console.log('AGENT_C_FINANCE_PERIOD_HTTP PASS (optional G10 ACTIVE denial '+(process.env.AGENT_C_G10_ACTIVE_QA==='YES'?'tested':'not requested')+')');
 }finally{if(app)await app.close();await db.end();}
