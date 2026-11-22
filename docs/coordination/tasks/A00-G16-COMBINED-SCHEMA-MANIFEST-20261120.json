@@ -418,6 +418,12 @@
       "path": "sql/candidates/a00_g16_pharmacy_origin_location_fefo_UNNUMBERED.sql",
       "sha256": "c0a904a596cfffa3fbd651339c8ff5dd6cf5f635aac0a684a7e49dddc5166120",
       "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 69,
+      "path": "sql/candidates/agent_a_immediate_mixed_condition_refund_UNNUMBERED.sql",
+      "sha256": "6c903a5efb1e6b717fae444bfbe8f003f4eb6ec008387d9e38d8f35381af7a24",
+      "admission": "NOT_ADMITTED"
     }
   ]
 }
