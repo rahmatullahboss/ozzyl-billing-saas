@@ -27,7 +27,10 @@ try{
   else await db.query(await readFile(new URL('../sql/candidates/agent_c_g16_cash_refund_session_branch_UNNUMBERED.sql',import.meta.url),'utf8'));
  }
  const strictAllocation=process.env.AGENT_C_REQUIRED_ALLOCATION_QA==='YES';
- if(strictAllocation&&!(await db.query("SELECT to_regprocedure('public.g16_tracked_refund_allocation_required()') IS NOT NULL AS ready")).rows[0].ready)await db.query(await readFile(new URL('../sql/candidates/agent_c_g16_required_tracked_refund_allocation_UNNUMBERED.sql',import.meta.url),'utf8'));
+ if(strictAllocation){
+  if(process.env.A00_FINAL_COMBINED_QA==='YES')assert.ok((await db.query("SELECT to_regprocedure('public.g16_tracked_refund_allocation_required()') AS installed")).rows[0].installed);
+  else if(!(await db.query("SELECT to_regprocedure('public.g16_tracked_refund_allocation_required()') IS NOT NULL AS ready")).rows[0].ready)await db.query(await readFile(new URL('../sql/candidates/agent_c_g16_required_tracked_refund_allocation_UNNUMBERED.sql',import.meta.url),'utf8'));
+ }
  const tx=await db.connect();
  try{
  await tx.query('BEGIN');await tx.query("SELECT set_config('app.shop_id',$1,true)",[shop]);

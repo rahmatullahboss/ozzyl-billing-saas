@@ -138,7 +138,7 @@ try{
  }
  console.log('CATALOG PASS: exact pack group and move helpers are private invoker-only; no direct app or executor location DML');
 
-
+ 
   // New whole-lot verification reads are distinct from the original posting role.
   for(const [sig,owner,grants] of [
     ['g16_pharmacy_transfer_lanes(uuid,uuid)',P,[V]],
@@ -171,3 +171,6 @@ try{
 
  await db.query('ROLLBACK');
 }finally{await db.end();}
+
+
+
