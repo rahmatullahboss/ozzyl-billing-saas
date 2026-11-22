@@ -3,7 +3,7 @@
   "baseMain": "bf792fff7ca4bcc079bc652b1770ef7f2d347340",
   "status": "QA_ONLY_NOT_ADMITTED",
   "baselineLedgerEntries": 87,
-  "scope": "QA-only 96 candidates with exact original nonstock recovery and transfer loss WAC; no production admission",
+  "scope": "QA-only 100 candidates with original whole pharmacy lot loss, located disposal and supplier return; final composed cost writer preserves immediate salvage; no production admission; tenant-scoped supplier return verifier",
   "g10": {
     "status": "HOLD",
     "reason": "Original 103 embeds BEGIN/COMMIT; pinned atomic derivative and 102 passed separate populated 73-schema staging/rollback and ACTIVE denial QA. Not included in this ordered manifest or admitted; actual ACTIVE posting and independent certification pending.",
@@ -585,6 +585,30 @@
       "order": 96,
       "path": "sql/candidates/agent_a_immediate_nonstock_salvage_UNNUMBERED.sql",
       "sha256": "5a1d2b264f1d18b0c030ce409f36a3b5a660bc935463e5f00e4676d8589bb318",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 97,
+      "path": "sql/candidates/agent_c_g16_pharmacy_whole_lot_loss_wac_UNNUMBERED.sql",
+      "sha256": "648b5a57fd21c01aa55349804b5f17eb0b9a8ac55eb8c881aea2d6e542a72b43",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 98,
+      "path": "sql/candidates/agent_c_g16_pharmacy_located_disposal_wac_UNNUMBERED.sql",
+      "sha256": "6b6667958fdfe0c25bcd5e995c5e6b185bc3985f07fe8cbf546d803dad061af0",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 99,
+      "path": "sql/candidates/agent_c_g16_pharmacy_supplier_return_salvage_wac_UNNUMBERED.sql",
+      "sha256": "f584e46df7f504261de9b52bfa9978f96fce1d3d4382e0585a1606a8d44bf407",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 100,
+      "path": "sql/candidates/a00_pharmacy_supplier_return_verifier_scope_UNNUMBERED.sql",
+      "sha256": "1f2d2244c20b7b0425f8476ac4b3aa54fe4585a7f91b13bc6a8af808121a3591",
       "admission": "NOT_ADMITTED"
     }
   ]
