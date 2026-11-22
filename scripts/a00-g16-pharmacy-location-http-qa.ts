@@ -54,6 +54,7 @@ try{
  await grn(locB,'B-EARLIEST',100,6);await grn(locA,'A-EARLY',200,3);await grn(locA,'A-LATE',300,5);
  const read=await send('GET','/pharmacy/batches?productId='+product);assert.equal(read.statusCode,200,read.body);assert.equal(read.json().locationScoped,true);
  assert.deepEqual(read.json().batches.map((x:any)=>[x.batch_number,x.source_location_id,x.location_proven]),[['B-EARLIEST',locB,true],['A-EARLY',locA,true],['A-LATE',locA,true]]);
+ assert.deepEqual(read.json().batches.map((x:any)=>[x.original_grn_location?.locationId,x.original_grn_location?.locationCode]),[[locB,'BR-B'],[locA,'BR-A'],[locA,'BR-A']]);
  assert.deepEqual(await facts(),{global:14,a:8,b:6,invoices:0,movements:3,events:3});pass('three immutable GRN lot+location sources, exact local and global stock, owner API');
  const bill=(loc:string,n:number)=>({sourceLocationId:loc,customer:{name:'Synthetic QA',phone:'01712345678'},lines:[{description:name,quantity:String(n),unitPriceMinor:100,productId:product}],payments:[{method:'MANUAL_BANK',amountMinor:100*n}]});
  const id=key(),r=await send('POST','/bills',bill(locA,4),id);assert.equal(r.statusCode,201,r.body);
@@ -123,6 +124,7 @@ try{
   const moved=await send('GET','/pharmacy/batches?productId='+product);assert.equal(moved.statusCode,200,moved.body);
   const m=moved.json().batches.find((x:any)=>x.id===id1),b=moved.json().batches.find((x:any)=>x.id===id2);
   assert.deepEqual([m.source_location_id,m.original_grn_location_id,m.transit_phase,b.source_location_id,b.transit_phase],[locB,locA,null,locA,null]);
+  assert.deepEqual([m.original_grn_location?.locationId,m.original_grn_location?.locationCode,b.original_grn_location?.locationId],[locA,'BR-A',locA]);
   const exact=await scope(appDb,tx=>tx.query("SELECT lane,pieces::int,batch_id FROM g16_pharmacy_transfer_lot_receipts WHERE shop_id=$1 ORDER BY lane,batch_id",[shop]));
   assert.equal(exact.rows.length,5);assert.ok(exact.rows.every(x=>x.pieces===3));
   pass('partial transfer receipt of separate whole lots, distinct reverse transit, origin-confirmed receipt, unchanged global stock and original GRN');
