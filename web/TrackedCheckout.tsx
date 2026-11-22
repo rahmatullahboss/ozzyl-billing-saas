@@ -26,7 +26,7 @@ function serialFactorForRow(row:TrackedCheckoutRow,products:SellingUnitProduct[]
 export function TrackedCheckout({shopId,shopName,rows,products,totalMinor,discount,method,onClose,onSaved,onViewOrders,owner,initialCustomer,emiEnabled=false,g16Source}:{
   shopId:string;shopName:string;rows:TrackedCheckoutRow[];products:SellingUnitProduct[];totalMinor:number;discount?:CreateTrackedOrderInput['discount'];
   method:OrderPaymentMethod;owner:boolean;initialCustomer:CustomerDraft;emiEnabled?:boolean;
-  g16Source?:{sourceLocationId:string;branchId:string;shift?:{id:string;branchId:string}|null;locations?:{id:string;name:string;branchId?:string;branchName?:string}[];crossBranchOrderReady?:boolean;splitOrderReady?:boolean;reservationExpiryReady?:boolean;reservationAutoExpiryReady?:boolean};
+  g16Source?:{sourceLocationId:string;branchId:string;shift?:{id:string;branchId:string}|null;locations?:{id:string;name:string;branchId?:string;branchName?:string}[];crossBranchOrderReady?:boolean;splitOrderReady?:boolean;allRemoteIssueReady?:boolean;reservationExpiryReady?:boolean;reservationAutoExpiryReady?:boolean};
   onClose:()=>void;onSaved:()=>void;onViewOrders:()=>void
 }){
   const {t,language}=useLanguage();
@@ -96,7 +96,7 @@ export function TrackedCheckout({shopId,shopName,rows,products,totalMinor,discou
           throw Error(language==='bn'?'লোকেশনভিত্তিক পরিমাণের যোগফল ও অনন্য লোকেশন যাচাই করুন।':'Verify exact total quantity and distinct locations for each split.');
         if(g16Source&&rows.some(row=>!splits[row.id]&&lineLocations[row.id]&&lineLocations[row.id]!==g16Source.sourceLocationId&&!allowedLocations.some(l=>l.id===lineLocations[row.id])))
           throw Error(language==='bn'?'নির্বাচিত লোকেশন এই ডেলিভারি পদ্ধতিতে অনুমোদিত নয়।':'Selected source is not allowed for this delivery method.');
-        if((hasRemoteLocation||splitActive)&&!rows.some(row=>splits[row.id]?
+        if(!g16Source?.allRemoteIssueReady&&(hasRemoteLocation||splitActive)&&!rows.some(row=>splits[row.id]?
           splits[row.id].some(a=>g16Source?.locations?.some(l=>l.id===a.sourceLocationId&&l.branchId===g16Source.branchId)):
           !lineLocations[row.id]||g16Source?.locations?.some(l=>l.id===lineLocations[row.id]&&l.branchId===g16Source.branchId)))
           throw Error(language==='bn'?'বিলের মূল শাখা থেকে অন্তত একটি লাইন রাখতে হবে।':'At least one line must use the issuing branch.');
@@ -172,6 +172,7 @@ export function TrackedCheckout({shopId,shopName,rows,products,totalMinor,discou
           {g16Source&&allowedLocations.length>1&&
             !rows.some(row=>!row.productId||row.bundleRecipeId||row.scaleBarcode||row.serialNumbers?.length)&&
             <details className="tracked-optional"><summary>{language==='bn'?'লাইনভিত্তিক স্টক লোকেশন (সাধারণ PCS)':'Per-line stock shelf (ordinary PCS)'}</summary>
+              {g16Source.allRemoteIssueReady&&<p className="tracked-field-note">{language==='bn'?'বিলের মূল শাখা অপরিবর্তিত থাকবে। সব পণ্য অন্য অনুমোদিত শাখা থেকেও সরবরাহ করা যাবে।':'The issuing branch remains unchanged. All items may be supplied from other authorized branches.'}</p>}
               {g16Source.crossBranchOrderReady&&<p className="tracked-field-note">{language==='bn'?'পরবর্তী পিকআপ বা ডেলিভারিতে ভিন্ন শাখার লোকেশন নির্বাচন করুন। প্রতিটি শাখা আলাদাভাবে হস্তান্তর করতে হবে।':'Select another branch for later pickup or delivery. Handover is recorded separately at each branch.'}</p>}
               {rows.map(row=><div key={row.id}><label>{row.description}<select disabled={locked||!!splits[row.id]}
                 value={lineLocations[row.id]??g16Source.sourceLocationId} onChange={e=>{

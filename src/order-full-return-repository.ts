@@ -106,7 +106,7 @@ export async function returnFullTrackedOrder(tx:OrderTx,actor:ShopActor,id:strin
     if(!writer.rows[0]?.ready)orderFail('G16_TRACKED_ORDER_LOCATION_WRITER_REQUIRED','G16 full return writer unavailable',409);
     const sourceRows=await tx.query<{id:string;source_location_id:string}>(
       'SELECT id,source_location_id FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2',[shop,id]);
-    if(new Set(sourceRows.rows.map(l=>l.source_location_id)).size>1){
+    if(g16.crossBranch||new Set(sourceRows.rows.map(l=>l.source_location_id)).size>1){
       const multi=await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_restore_original_multilocation_return(uuid,uuid,uuid,uuid,text,bigint,uuid,jsonb)') IS NOT NULL AS ready");
       if(!multi.rows[0]?.ready)orderFail('G16_MULTILOCATION_RETURN_WRITER_REQUIRED','Multi-location return authority unavailable',409);
       multiSources=new Map(sourceRows.rows.map(l=>[l.id,l.source_location_id]));
