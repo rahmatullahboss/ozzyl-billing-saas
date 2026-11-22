@@ -25,7 +25,7 @@ type OrderDetails=Order&{note:string|null;receiving?:ReceivingAuthority;lines:Ar
   packageLabel:string;packQuantity:string;baseUnitsPerPack:string;
   orderedBaseUnits:string;receivedBaseUnits:string;lineTotalMinor:string
 }>};
-type PayableLine={payableId:string;receiptLineId:string;productName:string;saleUnitCode:UnitCode;productId?:string;serialTracked?:boolean;damagedReturnLocations?:{id:string;name:string}[];
+type PayableLine={payableId:string;receiptLineId:string;productName:string;saleUnitCode:UnitCode;productId?:string;serialTracked?:boolean;pharmacyReturnLocation?:{id:string;name:string;availableBaseUnits:string}|null;damagedReturnLocations?:{id:string;name:string}[];
   receivedBaseUnits:string;receivedCostMinor:string;returnedBaseUnits:string};
 type SupplierReturnEvidence={returnId:string;allocationId:string;creditMinor:string;
   apOffsetMinor:string;refundReceivableMinor:string;receivableId:string|null;
@@ -317,7 +317,7 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
         if(damagedLocation&&(!line.damagedReturnLocations?.some(l=>l.id===damagedLocation)||damageEvidence.length<12))throw Error('Quarantine location and physical damage evidence required');
         pending={key:crypto.randomUUID(),payableId:payable.payableId,
           body:{purchaseReceiptLineId:line.receiptLineId,returnBaseUnits:String(baseUnits),
-            reason,reference:returnReference[line.receiptLineId]?.trim()||null,...(line.serialTracked?{serialNumbers:serials}:{}),...(packs.length?{physicalPackIds:packs}:{}),...(damagedLocation?{damagedQuarantineLocationId:damagedLocation,damageInspectionEvidence:damageEvidence}:{})}};
+            reason,reference:returnReference[line.receiptLineId]?.trim()||null,...(line.serialTracked?{serialNumbers:serials}:{}),...(packs.length?{physicalPackIds:packs}:{}),...(damagedLocation?{damagedQuarantineLocationId:damagedLocation,damageInspectionEvidence:damageEvidence}:line.pharmacyReturnLocation?{pharmacySourceLocationId:line.pharmacyReturnLocation.id}:{})}};
         returnRetry.current=pending;
       }
       if(pending.payableId!==payable.payableId||pending.body.purchaseReceiptLineId!==line.receiptLineId)
@@ -639,14 +639,15 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
                   </summary>
                   {left>0n?<form onSubmit={event=>void recordSupplierReturn(event,payable,line)}>
                     <p className="purchase-hint">{t('purchase.returnEligible')}: {baseUnitsToQuantity(Number(left),line.saleUnitCode)} {UNIT_LABEL[line.saleUnitCode]}. {t('purchase.returnPhysical')}</p>
-                    <label>{t('purchase.returnQty')} ({UNIT_LABEL[line.saleUnitCode]})
+                    {line.pharmacyReturnLocation&&<p className="purchase-hint">{language==='bn'?'বর্তমান যাচাইকৃত ব্যাচ লোকেশন':'Current verified batch location'}: {line.pharmacyReturnLocation.name} · {line.pharmacyReturnLocation.availableBaseUnits} base units</p>}
+                     <label>{t('purchase.returnQty')} ({UNIT_LABEL[line.saleUnitCode]})
                       <input aria-label={'Supplier Return Quantity '+line.receiptLineId} type="number" step=".001" min=".001"
                         required disabled={busy||!active||!!returnRetry.current}
                         value={returnQuantity[line.receiptLineId]||''}
                         onChange={e=>setReturnQuantity(previous=>({...previous,[line.receiptLineId]:e.target.value}))}/>
                     </label>
-                    {line.serialTracked&&!!line.damagedReturnLocations?.length&&import.meta.env.VITE_G16_BRANCH_UI_ENABLED==='true'&&<>
-                      <label>{language==='bn'?'ক্ষতিগ্রস্ত পণ্যের বর্তমান উৎস':'Damaged goods source'}<select aria-label={'Damaged supplier return location '+line.receiptLineId} disabled={busy||!active||!!returnRetry.current} value={supplierDamageLocation[line.receiptLineId]??''} onChange={e=>setSupplierDamageLocation(s=>({...s,[line.receiptLineId]:e.target.value}))}><option value="">{language==='bn'?'মূল GRN লোকেশন (সাধারণ রিটার্ন)':'Original GRN location (normal return)'}</option>{line.damagedReturnLocations.map(loc=><option key={loc.id} value={loc.id}>{loc.name}</option>)}</select></label>
+                    {!!line.damagedReturnLocations?.length&&import.meta.env.VITE_G16_BRANCH_UI_ENABLED==='true'&&<>
+                      <label>{language==='bn'?'ক্ষতিগ্রস্ত পণ্যের বর্তমান উৎস':'Damaged goods source'}<select aria-label={'Damaged supplier return location '+line.receiptLineId} disabled={busy||!active||!!returnRetry.current} value={supplierDamageLocation[line.receiptLineId]??''} onChange={e=>setSupplierDamageLocation(s=>({...s,[line.receiptLineId]:e.target.value}))}><option value="">{language==='bn'?'যাচাইকৃত স্বাভাবিক উৎস (সাধারণ রিটার্ন)':'Verified normal source (normal return)'}</option>{line.damagedReturnLocations.map(loc=><option key={loc.id} value={loc.id}>{loc.name}</option>)}</select></label>
                       {supplierDamageLocation[line.receiptLineId]&&<label>{language==='bn'?'ক্ষতি ও সাপ্লায়ারকে হস্তান্তরের প্রমাণ':'Physical damage and supplier handover evidence'}<textarea required minLength={12} maxLength={400} aria-label={'Damage inspection evidence '+line.receiptLineId} disabled={busy||!active||!!returnRetry.current} value={supplierDamageEvidence[line.receiptLineId]??''} onChange={e=>setSupplierDamageEvidence(s=>({...s,[line.receiptLineId]:e.target.value}))}/></label>}
                     </>}
                     {line.serialTracked&&import.meta.env.VITE_G16_BRANCH_UI_ENABLED==='true'&&<label>{supplierDamageLocation[line.receiptLineId]?(language==='bn'?'সম্পূর্ণ ক্ষতিগ্রস্ত সিল করা প্যাকের ID স্ক্যান করুন':'Scan complete damaged sealed pack IDs'):(language==='bn'?'অক্ষত Box / Carton-এর আসল ID স্ক্যান করুন (এক লাইনে একটি)':'Scan intact original Box / Carton IDs (one per line)')}<textarea aria-label={'Supplier return packs '+line.receiptLineId} disabled={busy||!active||!!returnRetry.current} value={supplierReturnPacks[line.receiptLineId]??''} onChange={e=>setSupplierReturnPacks(previous=>({...previous,[line.receiptLineId]:e.target.value}))}/></label>}

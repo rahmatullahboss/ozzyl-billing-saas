@@ -3,7 +3,7 @@
  * uncertain result, so callers must retain the original idempotency key.
  */
 export type SupplierReturnRequest={
-  purchaseReceiptLineId:string;returnBaseUnits:string;reason:string;reference:string|null;serialNumbers?:string[];physicalPackIds?:string[];damagedQuarantineLocationId?:string;damageInspectionEvidence?:string
+  purchaseReceiptLineId:string;returnBaseUnits:string;reason:string;reference:string|null;serialNumbers?:string[];physicalPackIds?:string[];damagedQuarantineLocationId?:string;damageInspectionEvidence?:string;pharmacySourceLocationId?:string
 };
 export type SupplierReturnReply={
   returnId:string;payableId:string;receiptLineId:string;returnedBaseUnits:string;
@@ -22,6 +22,7 @@ export function verifySupplierReturnReply(payableId:string,body:SupplierReturnRe
      !minor(r.refundReceivableMinor)||!minor(r.remainingDueMinor)||
      r.receivedMoney!==false||r.bankRefundRecorded!==false||typeof r.replayed!=='boolean'||
      (r.returnedLocationId!==undefined&&!uuid(r.returnedLocationId)))return fail();
+  if(body.pharmacySourceLocationId&&r.returnedLocationId!==body.pharmacySourceLocationId)return fail();
   if(body.damagedQuarantineLocationId&&(r.returnedLocationId!==body.damagedQuarantineLocationId||r.damagedQuarantineLocationId!==body.damagedQuarantineLocationId||r.damageInspectionEvidence!==body.damageInspectionEvidence))return fail();
   if(body.physicalPackIds?.length){
     if(!Array.isArray(r.physicalPackIds)||JSON.stringify([...r.physicalPackIds].sort())!==JSON.stringify([...body.physicalPackIds].sort())||!Array.isArray(r.serialNumbers)||String(r.serialNumbers.length)!==body.returnBaseUnits||new Set(r.serialNumbers).size!==r.serialNumbers.length||!body.serialNumbers?.every(x=>r.serialNumbers!.includes(x.trim().toUpperCase()))&&!!body.serialNumbers?.length)return fail();

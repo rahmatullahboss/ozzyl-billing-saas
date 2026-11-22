@@ -37,7 +37,8 @@ try{
    const joint=await readFile(new URL('../sql/candidates/agent_e_g16_joint_pharmacy_cost_salvage_UNNUMBERED.sql',import.meta.url),'utf8');
    const costBody=(sql:string)=>sql.split('CREATE OR REPLACE FUNCTION public.cogs_record_stock_movement()')[1].split(String.fromCharCode(36,36))[1];
    const pharmacySupplier=await readFile(new URL('../sql/candidates/agent_c_g16_pharmacy_supplier_return_salvage_wac_UNNUMBERED.sql',import.meta.url),'utf8');
-   assert.ok([base,successor,pharmacy,disposal,salvage,pharmacySupplier,joint].some(sql=>actual===costBody(sql)),'expected existing ordered cost writer');
+   const damagedSupplier=await readFile(new URL('../sql/candidates/agent_c_g16_pharmacy_damaged_supplier_return_UNNUMBERED.sql',import.meta.url),'utf8');
+   assert.ok([base,successor,pharmacy,disposal,salvage,pharmacySupplier,joint,damagedSupplier].some(sql=>actual===costBody(sql)),'expected existing ordered cost writer');
   }else{
    await db.query(await readFile(new URL('../sql/candidates/agent_c_g16_supplier_return_wac_UNNUMBERED.sql',import.meta.url),'utf8'));
    await db.query(await readFile(new URL('../sql/candidates/agent_c_g16_immediate_refund_cost_UNNUMBERED.sql',import.meta.url),'utf8'));
@@ -46,7 +47,7 @@ try{
  if(transferLossWac){
   assert.ok(refundCost);
   if(process.env.A00_FINAL_COMBINED_QA==='YES'){
-   const file=process.env.AGENT_C_PHARMACY_SUPPLIER_RETURN_PREINSTALLED==='YES'?'agent_c_g16_pharmacy_supplier_return_salvage_wac_UNNUMBERED.sql':process.env.AGENT_E_JOINT_COST_QA==='YES'?'agent_e_g16_joint_pharmacy_cost_salvage_UNNUMBERED.sql':'agent_a_immediate_nonstock_salvage_UNNUMBERED.sql';
+   const file=process.env.AGENT_C_PHARMACY_DAMAGED_SUPPLIER_QA==='YES'?'agent_c_g16_pharmacy_damaged_supplier_return_UNNUMBERED.sql':process.env.AGENT_C_PHARMACY_SUPPLIER_RETURN_PREINSTALLED==='YES'?'agent_c_g16_pharmacy_supplier_return_salvage_wac_UNNUMBERED.sql':process.env.AGENT_E_JOINT_COST_QA==='YES'?'agent_e_g16_joint_pharmacy_cost_salvage_UNNUMBERED.sql':'agent_a_immediate_nonstock_salvage_UNNUMBERED.sql';
     const sql=await readFile(new URL('../sql/candidates/'+file,import.meta.url),'utf8');
    const actual=(await db.query("SELECT prosrc FROM pg_proc WHERE oid='public.cogs_record_stock_movement()'::regprocedure")).rows[0].prosrc;
    assert.equal(actual,sql.split('CREATE OR REPLACE FUNCTION public.cogs_record_stock_movement()')[1].split(String.fromCharCode(36,36))[1]);

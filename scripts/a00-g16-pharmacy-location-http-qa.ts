@@ -43,6 +43,11 @@ try{
    if(!(await admin.query("SELECT to_regprocedure('public.g16_pharmacy_supplier_return_complete()') IS NOT NULL AS ready")).rows[0].ready)
      await admin.query(await readFile(new URL('../sql/candidates/agent_c_g16_pharmacy_supplier_return_salvage_wac_UNNUMBERED.sql',import.meta.url),'utf8'));
  }
+ if(process.env.AGENT_C_PHARMACY_DAMAGED_SUPPLIER_QA==='YES'){
+   assert.equal(process.env.AGENT_C_PHARMACY_SUPPLIER_RETURN_QA,'YES');
+   if(!(await admin.query("SELECT to_regprocedure('public.g16_pharmacy_damaged_supplier_return_ready()') IS NOT NULL AS ready")).rows[0].ready)
+     await admin.query(await readFile(new URL('../sql/candidates/agent_c_g16_pharmacy_damaged_supplier_return_UNNUMBERED.sql',import.meta.url),'utf8'));
+ }
  await scope(admin,async tx=>{
    for(const id of [owner,cashier])await tx.query("INSERT INTO users(id,email,display_name,password_hash,email_verified_at) VALUES($1,$2,'QA','synthetic',now())",[id,id+'@example.invalid']);
    await tx.query("INSERT INTO shops(id,slug,name,owner_user_id,active_until) VALUES($1,$2,'Pharmacy QA',$3,now()+interval '30 days')",[shop,'pharmqa-'+shop.slice(0,12),owner]);
@@ -349,6 +354,58 @@ try{
         assert.equal(fin.json().financePeriod.supplierReturnCost.shop.exactVarianceMinor,String(200n-expected));
         const history=await send('GET','/pharmacy/supplier-lot-returns');assert.equal(history.statusCode,200,history.body);assert.equal(history.json().returns.length,1);
         pass('original pharmacy supplier return, original batch, AP offset and receivable, canonical WAC, replay and report parity');
+        if(process.env.AGENT_C_PHARMACY_DAMAGED_SUPPLIER_QA==='YES'){
+          const source=await grn(locA,'A-DAMAGED-SUPPLIER',620,4);
+          const lot=(await scope(appDb,tx=>tx.query("SELECT id FROM pharmacy_batches WHERE shop_id=$1 AND batch_number='A-DAMAGED-SUPPLIER'",[shop]))).rows[0].id;
+          const create=await send('POST','/inventory-transfers',{sourceLocationId:locA,destinationLocationId:locB,reason:'Synthetic damaged supplier medicine custody',lines:[{productId:product,requestedBase:4}]},key(),cashierToken);assert.equal(create.statusCode,200,create.body);
+          const tp='/inventory-transfers/'+create.json().transferId,td=await send('GET',tp),lid=td.json().lines[0].id;
+          assert.equal((await send('POST',tp+'/approve',{expectedRevision:1,lines:[{lineId:lid,approvedBase:4}]})).statusCode,200);
+          assert.equal((await send('POST',tp+'/dispatch',{expectedRevision:2,lines:[{lineId:lid,dispatchBase:4,dispatchBatchIds:[lot]}]})).statusCode,200);
+          const received=await send('POST',tp+'/receipts',{expectedRevision:3,inspectionEvidence:'Witnessed damaged original supplier medicine batch',quarantineLocationId:qloc,lines:[{lineId:lid,acceptedBase:0,quarantinedBase:4,quarantinedBatchIds:[lot],lostBase:0,returnedBase:0}]});assert.equal(received.statusCode,200,received.body);
+          const payable=await send('GET','/purchases/'+source.order+'/payables');assert.equal(payable.statusCode,200,payable.body);
+          const original=payable.json().payables.find((x:any)=>x.payableId===source.payableId).lines[0];assert.deepEqual(original.damagedReturnLocations.map((l:any)=>l.id),[qloc]);
+          const actualBefore=await value(),returnPath='/purchase-payables/'+source.payableId+'/returns';
+          const damagedReq={purchaseReceiptLineId:original.receiptLineId,returnBaseUnits:'2',reason:'Supplier accepts damaged original batch',damagedQuarantineLocationId:qloc,damageInspectionEvidence:'Original damaged medicine physically returned to supplier'};
+          for(const bad of [{...damagedReq,damagedQuarantineLocationId:wrongLoc},{...damagedReq,returnBaseUnits:'5'},{...damagedReq,damagedQuarantineLocationId:undefined,damageInspectionEvidence:undefined}]){
+            const denied=await send('POST',returnPath,bad);assert.ok(denied.statusCode>=400&&denied.statusCode<500,denied.body);assert.deepEqual(await value(),actualBefore);
+          }
+          const replay=key(),pair=await Promise.all([send('POST',returnPath,damagedReq,replay),send('POST',returnPath,damagedReq,replay)]);
+          assert.ok(pair.every(x=>x.statusCode>=200&&x.statusCode<300),pair.map(x=>x.body).join(' '));assert.equal(pair[0].json().returnId,pair[1].json().returnId);assert.equal(pair[0].json().apOffsetMinor,'200');
+          const q=BigInt(actualBefore.physical),c=(2n*BigInt(actualBefore.asset)*2n+q)/(2n*q);
+          assert.deepEqual(await value(),{physical:String(q-2n),asset:String(BigInt(actualBefore.asset)-c),unknown:'0'});
+          const current=await send('GET','/pharmacy/batches?productId='+product);const held=current.json().batches.find((x:any)=>x.id===lot);
+          assert.deepEqual([held.saleable_pieces,held.quarantined_pieces,held.source_location_id,held.location_proven],['0','2',qloc,true]);
+          const finalReturn=await send('POST',returnPath,damagedReq);assert.equal(finalReturn.statusCode,201,finalReturn.body);
+          const depleted=await send('GET','/pharmacy/batches?productId='+product);const empty=depleted.json().batches.find((x:any)=>x.id===lot);
+          assert.deepEqual([empty.saleable_pieces,empty.quarantined_pieces,empty.location_proven],['0','0',true]);
+          const facts=await scope(appDb,tx=>tx.query("SELECT sum(from_quarantine)::text n,sum(credit_minor)::text credit,count(*)::int count FROM pharmacy_supplier_lot_return_evidence WHERE shop_id=$1 AND batch_id=$2",[shop,lot]));
+          assert.deepEqual(facts.rows,[{n:'4',credit:'400',count:2}]);
+          const report=await send('GET','/reports/branch-summary?branchId='+branchB+'&from='+day+'&to='+day);assert.equal(report.statusCode,200,report.body);assert.equal(report.json().financePeriod.supplierReturnCost.branch.total,'2');assert.equal(report.json().financePeriod.supplierReturnCost.branch.known,'2');
+          pass('damaged pharmacy original GRN return from quarantine, partial/full exact AP and WAC, location worklist and replay');
+          const moved=await grn(locA,'A-MOVED-SUPPLIER',640,3);
+          const movedLot=(await scope(appDb,tx=>tx.query("SELECT id FROM pharmacy_batches WHERE shop_id=$1 AND batch_number='A-MOVED-SUPPLIER'",[shop]))).rows[0].id;
+          const opened=await send('POST','/inventory-transfers',{sourceLocationId:locA,destinationLocationId:locB,reason:'Synthetic verified moved supplier lot',lines:[{productId:product,requestedBase:3}]},key(),cashierToken);assert.equal(opened.statusCode,200,opened.body);
+          const mp='/inventory-transfers/'+opened.json().transferId,md=await send('GET',mp),ml=md.json().lines[0].id;
+          assert.equal((await send('POST',mp+'/approve',{expectedRevision:1,lines:[{lineId:ml,approvedBase:3}]})).statusCode,200);
+          assert.equal((await send('POST',mp+'/dispatch',{expectedRevision:2,lines:[{lineId:ml,dispatchBase:3,dispatchBatchIds:[movedLot]}]})).statusCode,200);
+          const locRead=await send('GET','/purchases/'+moved.order+'/payables'),mline=locRead.json().payables.find((x:any)=>x.payableId===moved.payableId).lines[0];
+          const movedPath='/purchase-payables/'+moved.payableId+'/returns',movedBody={purchaseReceiptLineId:mline.receiptLineId,returnBaseUnits:'1',reason:'Synthetic actual supplier return from moved lot',pharmacySourceLocationId:locB};
+          const inTransitValue=await value();assert.equal(mline.pharmacyReturnLocation,null);
+          assert.equal((await send('POST',movedPath,movedBody)).statusCode,409);assert.deepEqual(await value(),inTransitValue);
+          const rec=await send('POST',mp+'/receipts',{expectedRevision:3,inspectionEvidence:'Witnessed intact original moved supplier batch',lines:[{lineId:ml,acceptedBase:3,acceptedBatchIds:[movedLot],quarantinedBase:0,lostBase:0,returnedBase:0}]});assert.equal(rec.statusCode,200,rec.body);
+          const confirmed=await send('GET','/purchases/'+moved.order+'/payables');const confirmedLine=confirmed.json().payables.find((x:any)=>x.payableId===moved.payableId).lines[0];
+          assert.equal(confirmedLine.pharmacyReturnLocation.id,locB);assert.equal(confirmedLine.pharmacyReturnLocation.availableBaseUnits,'3');
+          const movedBefore=await value();
+          for(const body of [{...movedBody,pharmacySourceLocationId:undefined},{...movedBody,pharmacySourceLocationId:locA}]){
+            assert.equal((await send('POST',movedPath,body)).statusCode,409);assert.deepEqual(await value(),movedBefore);
+          }
+          const ret=await send('POST',movedPath,movedBody);assert.equal(ret.statusCode,201,ret.body);assert.equal(ret.json().returnedLocationId,locB);
+          const mq=BigInt(movedBefore.physical),mc=(2n*BigInt(movedBefore.asset)+mq)/(2n*mq);
+          assert.deepEqual(await value(),{physical:String(mq-1n),asset:String(BigInt(movedBefore.asset)-mc),unknown:'0'});
+          const moveProof=await scope(appDb,tx=>tx.query("SELECT r.from_saleable::text,r.from_quarantine::text,m.location_id,c.cost_minor::text FROM pharmacy_supplier_lot_return_evidence r JOIN stock_movements m ON m.shop_id=r.shop_id AND m.id=r.stock_movement_id JOIN cogs_stock_events c ON c.shop_id=m.shop_id AND c.stock_movement_id=m.id WHERE r.shop_id=$1 AND r.batch_id=$2",[shop,movedLot]));
+          assert.deepEqual(moveProof.rows,[{from_saleable:'1',from_quarantine:'0',location_id:locB,cost_minor:String(mc)}]);
+          pass('moved saleable pharmacy lot supplier return requires explicit current proven location, transit and stale original source denied, exact WAC');
+        }
       }
     }
   }
