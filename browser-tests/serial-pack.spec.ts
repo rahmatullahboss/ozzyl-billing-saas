@@ -7,9 +7,11 @@ const unitA='66666666-6666-4666-8666-666666666666',unitB='77777777-7777-4777-877
 const scope={shopId:shop,productId:product,locationId:location,receiptLineId:'88888888-8888-4888-8888-888888888888',batchKey:'LOT-A',expiryDate:null};
 const seed=():SerialPackSnapshot=>({shopId:shop,productId:product,locationId:location,
  containers:[{...scope,id:carton,kind:'CARTON',state:'SEALED',capacity:1,parentCartonId:null},
- {...scope,id:box,kind:'BOX',state:'SEALED',capacity:2,parentCartonId:carton}],
+ {...scope,id:box,kind:'BOX',state:'SEALED',capacity:2,parentCartonId:carton},
+ {...scope,id:'99999999-9999-4999-8999-999999999999',kind:'BOX',state:'SEALED',capacity:1,parentCartonId:null}],
  pieces:[{...scope,unitId:unitA,serialKey:'IMEI-A001',boxId:box,state:'AVAILABLE'},
- {...scope,unitId:unitB,serialKey:'IMEI-B002',boxId:box,state:'AVAILABLE'}]});
+ {...scope,unitId:unitB,serialKey:'IMEI-B002',boxId:box,state:'AVAILABLE'},
+ {...scope,unitId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',serialKey:'IMEI-LOST',boxId:'99999999-9999-4999-8999-999999999999',state:'TRANSFER_LOST'}]});
 test.beforeEach(async({page})=>{
  let snapshot=seed();const history:any[]=[];
  await page.route('**/api/shops/*/products/*/physical-packs**',async route=>{
@@ -49,6 +51,7 @@ test('mobile 390px pack lifecycle uses existing shared panel and exact members',
  await page.setViewportSize({width:390,height:844});
  await page.getByRole('button',{name:'English',exact:true}).click();
  await page.getByRole('combobox',{name:'Location',exact:true}).selectOption(location);
+ await expect(page.getByRole('option',{name:/99999999.*Operation unavailable/})).toHaveAttribute('disabled','');
  await page.getByRole('combobox',{name:'Select physical pack'}).selectOption(carton);
  await page.getByLabel('Reason',{exact:true}).fill('Open original carton');
  await page.getByRole('button',{name:'OPEN_CARTON',exact:true}).click();

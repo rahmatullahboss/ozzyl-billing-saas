@@ -107,6 +107,20 @@ test('unknown or cross-container pieces cannot be repacked',()=>{
     unitIds:['unit-1','unit-1']}),'SERIAL_PACK_REPACK_PIECE_COUNT');
 });
 
+test('lost whole carton remains historical without blocking an unrelated box operation',()=>{
+  const start=fixture();
+  const extra:PackContainer={...origin,id:'box-c',kind:'BOX',state:'SEALED',capacity:2,parentCartonId:null};
+  const history:SerialPackSnapshot={...start,containers:[...start.containers,extra],pieces:[...start.pieces.map(p=>({...p,state:'TRANSFER_LOST' as const})),...['unit-5','unit-6'].map(unitId=>({...origin,unitId,serialKey:unitId,boxId:extra.id,state:'AVAILABLE' as const}))]};
+  assertSerialPackSnapshot(history);
+  fail(()=>planSerialPackOperation(history,{kind:'OPEN_CARTON',containerId:'carton-a'}),'SERIAL_PACK_SERIAL_NOT_AVAILABLE');
+  const open=planSerialPackOperation(history,{kind:'OPEN_BOX',containerId:extra.id});
+  assert.equal(open.canonicalStockDelta,'0');
+  assert.deepEqual(open.after.pieces.slice(0,4),history.pieces.slice(0,4));
+  assert.deepEqual(open.affectedUnitIds,['unit-5','unit-6']);
+  const corrupt:SerialPackSnapshot={...history,pieces:history.pieces.map(p=>p.unitId==='unit-1'?{...p,state:'AVAILABLE'}:p)};
+  fail(()=>assertSerialPackSnapshot(corrupt),'SERIAL_PACK_CARTON_CONTENTS');
+});
+
 test('returned whole pack remains historical and cannot open or resell, while unrelated available box can open',()=>{
  const a=planSerialPackOperation(fixture(),{kind:'OPEN_CARTON',containerId:'carton-a'}).after;
  const history:SerialPackSnapshot={...a,pieces:a.pieces.map(p=>p.boxId==='box-a'?{...p,state:'SUPPLIER_RETURNED' as const}:p)};

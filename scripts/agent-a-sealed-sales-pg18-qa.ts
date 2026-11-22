@@ -333,7 +333,19 @@ try{
      assert.equal((await post(op,{kind:root===carton?'OPEN_CARTON':'OPEN_BOX',containerId:root,locationId:location,reason:'Cannot open original lost pack'})).statusCode,409);
      const duplicate=await post(t.path+'/receipts',payload);assert.equal(duplicate.statusCode,409,duplicate.body);
     }
-    console.log('WHOLE_PACK_LOSS_PASS exact carton and box, original loss receipt, replay and no cash movement');
+    const historical=await get('/products/'+product+'/physical-packs?locationId='+location);
+    assert.equal(historical.statusCode,200,historical.body);
+    const hist=historical.json().serialPack.snapshot;
+    const lostIds=[...ids,...boxMembers].sort();
+    assert.deepEqual(hist.pieces.filter((p:any)=>p.state==='TRANSFER_LOST').map((p:any)=>p.unitId).sort(),lostIds);
+    const beforeSibling=await balances(),lostBefore=(await exact()).filter(u=>lostIds.includes(u.id));
+    const opened=await post(op,{kind:'OPEN_BOX',containerId:boxes[1],locationId:location,reason:'Open unaffected box beside original lost packs'});
+    assert.equal(opened.statusCode,201,opened.body);
+    const repacked=await post(op,{kind:'REPACK_BOX',containerId:boxes[1],locationId:location,unitIds:opened.json().plan.affectedUnitIds,reason:'Restore unaffected box beside original lost packs'});
+    assert.equal(repacked.statusCode,201,repacked.body);
+    assert.deepEqual(await balances(),beforeSibling);
+    assert.deepEqual((await exact()).filter(u=>lostIds.includes(u.id)),lostBefore);
+    console.log('WHOLE_PACK_LOSS_PASS exact carton and box, original loss receipt, replay, historical snapshot and unaffected sibling open/repack, no cash movement');
    }
   });
  }
