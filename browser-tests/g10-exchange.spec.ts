@@ -21,6 +21,22 @@ async function form(page:import('@playwright/test').Page){
   await expect(x.getByRole('region',{name:'Verified exchange quote'})).toBeVisible();
   return x;
 }
+test('Exact pack scan invalidates advisory quote and never enables legacy exchange POST',async({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  let posts=0;await page.route('**/api/shops/**',route=>{if(route.request().method()==='POST')posts++;return route.fulfill({status:404,body:'{}'});});
+  await page.goto(url('?enabled=1&pack=1'));
+  const x=await form(page);
+  await expect(x.getByText('প্রতিটি actual pack ID', {exact:false})).toBeVisible();
+  await x.getByLabel('Original physical pack IDs').fill('00000000-0000-4000-8000-000000000020');
+  await expect(x.getByRole('region',{name:'Verified exchange quote'})).toHaveCount(0);
+  // The details panel remains user-openable after invalidating the quote.
+  if(!await x.getByLabel('Replacement physical pack IDs').isVisible())await x.locator('summary').filter({hasText:'Sealed Box'}).click();
+  await x.getByLabel('Replacement physical pack IDs').fill('00000000-0000-4000-8000-000000000021');
+  await x.getByRole('button',{name:'মূল্য ও স্টক যাচাই'}).click();
+  await expect(x.getByText('নির্বাচিত exact pack প্রমাণ', {exact:false})).toBeVisible();
+  await expect(x.getByRole('button',{name:'যাচাইকৃত এক্সচেঞ্জ সম্পন্ন করুন'})).toBeDisabled();
+  expect(posts).toBe(0);
+});
 test('Owner on 390px Web/Android shared UI: gated until enabled, no financial POST',async({page})=>{
   await page.setViewportSize({width:390,height:844});
   let posts=0;

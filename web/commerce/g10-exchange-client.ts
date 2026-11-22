@@ -12,6 +12,8 @@ export type G10ExchangeDraft={
   replacementProductId:string;
   /** A00 MUS profile identity; selected unit price is NEVER client-authoritative. */
   replacementSellingUnitId?:string;
+  originalPhysicalPackIds?:string[];
+  replacementPhysicalPackIds?:string[];
   replacementQuantity:string;
   warrantyReplacement?:{claimId:string;coveragePolicy:'NEW_SALE_TERMS'|'REMAINING_ORIGINAL_TERMS';customerAgreedSubstituteOrUpgrade?:true};
   originalSerialNumbers?:string[];
@@ -37,6 +39,7 @@ export type G10ServerQuote={
   originalCOGSMinor?:string|null;
   reason?:string;
   advisoryOnly?:true;
+  packQuote?:{original:{required:boolean;eligibleCount:number;requestedCount:number;selectionVerified:boolean;selected:{physicalId:string;factor:number;kind:'BOX'|'CARTON'}[]};replacement:{required:boolean;eligibleCount:number;requestedCount:number;selectionVerified:boolean;selected:{physicalId:string;factor:number;kind:'BOX'|'CARTON'}[]};selectionVerified:boolean;advisoryOnly:true};
   stockScope?:'ORIGINAL_SALEABLE_LOCATION';
   locationStock?:{locationId:string;branchId:string;locationName:string;availableBase:string};
   returnedQuantity:string;
@@ -81,6 +84,8 @@ export class G10ClientError extends Error{
     super(code);this.name='G10ClientError';
   }
 }
+const packIds=(values?:string[])=> (values??[]).map(s=>s.trim().toLowerCase()).filter(Boolean);
+const validPackIds=(values?:string[])=>{const ids=packIds(values);return ids.length<=500&&ids.every(id=>uuid.test(id))&&new Set(ids).size===ids.length;};
 const serialKeys=(values?:string[])=> (values??[]).map(s=>s.trim().toUpperCase()).filter(Boolean);
 export function g10DraftFingerprint(draft:G10ExchangeDraft):string{
   // A changed form invalidates the server quote, even after switching shops.
@@ -88,6 +93,7 @@ export function g10DraftFingerprint(draft:G10ExchangeDraft):string{
     draft.originalInvoiceId,draft.originalInvoiceLineId,
     draft.returnedQuantity,draft.replacementProductId,
     draft.replacementSellingUnitId??null,
+    packIds(draft.originalPhysicalPackIds),packIds(draft.replacementPhysicalPackIds),
     draft.replacementQuantity,draft.reason,
     draft.returnRestockable,draft.originalReturnInspected,
     serialKeys(draft.originalSerialNumbers),serialKeys(draft.replacementSerialNumbers),draft.warrantyReplacement??null
@@ -145,6 +151,8 @@ export function g10PostingBlocker(input:{
   if((BigInt(draft.collectedNowMinor)>0n)!==Boolean(draft.collectionMethod))
     return 'G10_COLLECTION_METHOD_REQUIRED';
   // The present canonical POST writer cannot encode a selected MUS profile.
+  if(quote.packQuote||packIds(draft.originalPhysicalPackIds).length||packIds(draft.replacementPhysicalPackIds).length)
+    return 'G10_PACK_POST_WRITER_NOT_CERTIFIED';
   if(draft.replacementSellingUnitId)
     return 'G10_MUS_POST_WRITER_NOT_CERTIFIED';
   // The A00 quote flag is a UI prerequisite only. Real Owner authority,
@@ -171,6 +179,8 @@ export function g10PostingBlocker(input:{
   return null;
 }
 export function g10AtomicBody(draft:G10ExchangeDraft,quote:G10ServerQuote){
+  if(quote.packQuote||packIds(draft.originalPhysicalPackIds).length||packIds(draft.replacementPhysicalPackIds).length)
+    throw new G10ClientError('G10_PACK_POST_WRITER_NOT_CERTIFIED',409);
   return {
     intent:{
       originalInvoiceId:draft.originalInvoiceId,
@@ -245,6 +255,8 @@ export function g10QuoteRequestBody(draft:G10ExchangeDraft){
     replacementProductId:draft.replacementProductId,
     ...(draft.replacementSellingUnitId?
       {replacementSellingUnitId:draft.replacementSellingUnitId}:{}),
+    ...(packIds(draft.originalPhysicalPackIds).length?{originalPhysicalPackIds:packIds(draft.originalPhysicalPackIds)}:{}),
+    ...(packIds(draft.replacementPhysicalPackIds).length?{replacementPhysicalPackIds:packIds(draft.replacementPhysicalPackIds)}:{}),
     replacementQuantity:draft.replacementQuantity,
     reason:draft.reason.trim(),
     originalReturnInspected:true as const,
@@ -259,6 +271,7 @@ export async function requestG10Quote(
      !uuid.test(draft.originalInvoiceLineId)||
      !uuid.test(draft.replacementProductId)||
      (draft.replacementSellingUnitId!==undefined&&!uuid.test(draft.replacementSellingUnitId))||
+     !validPackIds(draft.originalPhysicalPackIds)||!validPackIds(draft.replacementPhysicalPackIds)||
      !positiveQuantity(draft.returnedQuantity)||
      !positiveQuantity(draft.replacementQuantity)||
      draft.reason.trim().length<8||draft.reason.trim().length>300||

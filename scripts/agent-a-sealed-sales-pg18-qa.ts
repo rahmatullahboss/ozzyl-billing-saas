@@ -103,6 +103,35 @@ try{
  boxes:boxes.map((id,i)=>({id,serialNumbers:serials.slice(4+i*2,6+i*2)})),looseSerialNumbers:[serials[12]]}}]});assert.equal(r.statusCode,201,r.body);
  assert.equal((await facts()).physical,13);
  });
+ if(process.env.AGENT_A_EXACT_PACK_EXCHANGE_QUOTE_QA==='YES')await pass('exact G10 original and replacement sealed physical pack quote evidence',async()=>{
+   // Provisional G10 allocation read schema only in this isolated test, never
+   // admitted to the combined manifest and never activates posting.
+   if((await admin.query("SELECT to_regclass('public.g10_exchange_allocations') IS NULL absent")).rows[0].absent){
+     const {readFile}=await import('node:fs/promises');
+     await admin.query(await readFile(new URL('../sql/candidates/102_g10_non_cash_exchange_allocation.sql',import.meta.url),'utf8'));
+   }
+   const created=await post('/orders',{...orderBody([boxes[0]]),initialPayments:[{amountMinor:200,method:'MANUAL_BANK',receivedOn:'2026-11-21',branchId:branch}]});assert.equal(created.statusCode,201,created.body);
+   const invoice=created.json().order.invoiceId,line=created.json().order.lineItems[0].id;
+   const hand=await post('/orders/'+invoice+'/handovers',{items:[{invoiceLineId:line,quantity:'1',physicalPackIds:[boxes[0]]}],handedOverOn:'2026-11-21'});assert.equal(hand.statusCode,200,hand.body);
+   const {readG10ExchangeQuoteTx}=await import('../src/commerce/exchange-quote-repository.js');
+   const {scopedTx}=await import('../src/db.js');
+   const actor={id:owner,shopId:shop,role:'OWNER',name:'Synthetic owner',email:owner+'@example.invalid',shopName:'QA',activeUntil:new Date('2099-01-01'),subscriptionMode:'ONGOING',subscriptionDisabledAt:null} as const;
+   const quote=(body:object)=>scopedTx(shop,tx=>readG10ExchangeQuoteTx(tx,actor as any,body),{isolation:'REPEATABLE READ',readOnly:true});
+   const draft={originalInvoiceId:invoice,originalInvoiceLineId:line,returnedQuantity:'1',replacementProductId:product,replacementSellingUnitId:boxUnit,replacementQuantity:'1',reason:'Original exact sealed pack exchange quotation',originalReturnInspected:true,returnRestockable:true};
+   const before=await facts();
+   const advisory=await quote(draft);assert.equal(advisory.postingAllowed,false);assert.equal(advisory.packQuote?.selectionVerified,false);assert.equal(advisory.packQuote?.original.eligibleCount,1);assert.equal(advisory.packQuote?.replacement.eligibleCount,3);
+   const selected={...draft,originalPhysicalPackIds:[boxes[0]],replacementPhysicalPackIds:[boxes[1]]};
+   const verified=await quote(selected);assert.equal(verified.packQuote?.selectionVerified,true);assert.equal(verified.packQuote?.original.selected[0].physicalId,boxes[0]);assert.equal(verified.packQuote?.replacement.selected[0].physicalId,boxes[1]);assert.equal(verified.postingAllowed,false);assert.equal(verified.returnedCreditMinor,'200');assert.equal(verified.replacementTotalMinor,'200');
+   for(const wrong of [{...selected,originalPhysicalPackIds:[boxes[2]]},{...selected,replacementPhysicalPackIds:[children[0]]},{...selected,replacementPhysicalPackIds:[boxes[0]]},{...selected,replacementPhysicalPackIds:[randomUUID()]},{...selected,replacementPhysicalPackIds:[boxes[1],boxes[1]],replacementQuantity:'2'},{...selected,returnedQuantity:'0.5'},{...selected,replacementQuantity:'4',replacementPhysicalPackIds:undefined}]){
+     await assert.rejects(quote(wrong),(e:any)=>typeof e.code==='string'&&e.code.startsWith('G10_PACK_'));assert.deepEqual(await facts(),before);
+   }
+   const opened=await post('/products/'+product+'/physical-packs/operations',{kind:'OPEN_BOX',containerId:boxes[1],locationId:location,reason:'Original physical box opened into individual pieces'});assert.equal(opened.statusCode,201,opened.body);
+   const after=await facts();assert.equal(after.physical,before.physical);
+   await assert.rejects(quote(selected),(e:any)=>e.code==='G10_PACK_EXACT_SELECTION_REQUIRED');
+   await assert.rejects(quote({...draft,replacementQuantity:'3'}),(e:any)=>e.code==='G10_PACK_EXACT_STOCK_SHORTAGE');
+   const exact=await quote({...selected,replacementPhysicalPackIds:[boxes[2]]});assert.equal(exact.packQuote?.replacement.eligibleCount,2);assert.equal(exact.packQuote?.selectionVerified,true);assert.deepEqual(await facts(),after);
+   console.log('AGENT_A_EXACT_PACK_EXCHANGE_QUOTE_PASS original selected delivered pack, same-location sealed replacements only, stale open box/nested/foreign/duplicate denied, no mutation or posting');
+ });
  if(process.env.A00_SEALED_TRANSFER_QA==='YES'){
   await pass('intact carton transfer, original receipt identity, split denial and reverse transit',async()=>{
    const destination=randomUUID(),otherBranch=randomUUID(),cashier=randomUUID(),cashierToken=randomUUID()+randomUUID();

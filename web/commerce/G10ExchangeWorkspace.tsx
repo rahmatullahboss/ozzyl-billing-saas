@@ -101,7 +101,7 @@ export function G10ExchangeWorkspace({
     setDraft(previous=>({...previous,...fields}));
     const quoteInputs=['originalInvoiceId','originalInvoiceLineId',
       'returnedQuantity','replacementProductId','replacementSellingUnitId',
-      'replacementQuantity','originalSerialNumbers','replacementSerialNumbers','warrantyReplacement',
+      'replacementQuantity','originalSerialNumbers','replacementSerialNumbers','originalPhysicalPackIds','replacementPhysicalPackIds','warrantyReplacement',
       'reason','returnRestockable','originalReturnInspected'];
     if(quoteInputs.some(key=>key in fields))setQuoteState(null);
     setProblem(null);setHandoffConfirmed(false);
@@ -278,14 +278,14 @@ export function G10ExchangeWorkspace({
     <div className="g10-exchange-grid">
       <label>মূল মেমো
         <select value={draft.originalInvoiceId} disabled={busy||Boolean(uncertain)}
-          onChange={e=>patch({originalInvoiceId:e.target.value,originalInvoiceLineId:'',originalSerialNumbers:undefined})}>
+          onChange={e=>patch({originalInvoiceId:e.target.value,originalInvoiceLineId:'',originalSerialNumbers:undefined,originalPhysicalPackIds:undefined})}>
           <option value="">মেমো নির্বাচন</option>
           {originalInvoices.map(x=><option key={x.id} value={x.id}>{x.label}</option>)}
         </select>
       </label>
       <label>ফেরত দেওয়া পণ্য
         <select value={draft.originalInvoiceLineId} disabled={busy||Boolean(uncertain)}
-          onChange={e=>patch({originalInvoiceLineId:e.target.value,originalSerialNumbers:undefined})}>
+          onChange={e=>patch({originalInvoiceLineId:e.target.value,originalSerialNumbers:undefined,originalPhysicalPackIds:undefined})}>
           <option value="">লাইন নির্বাচন</option>
           {invoice?.lines.map(x=><option key={x.id} value={x.id}>{x.label}</option>)}
         </select>
@@ -298,7 +298,7 @@ export function G10ExchangeWorkspace({
       <label>নতুন পণ্য
         <select value={draft.replacementProductId} disabled={busy||Boolean(uncertain)}
           onChange={e=>patch({replacementProductId:e.target.value,
-            replacementSellingUnitId:undefined,replacementSerialNumbers:undefined})}>
+            replacementSellingUnitId:undefined,replacementSerialNumbers:undefined,replacementPhysicalPackIds:undefined})}>
           <option value="">পণ্য নির্বাচন</option>
           {replacementProducts.map(x=><option key={x.id} value={x.id}>{x.label}</option>)}
         </select>
@@ -307,7 +307,7 @@ export function G10ExchangeWorkspace({
         <label>বিক্রয় ইউনিট (Piece / Pack / Box / Carton)
           <select value={draft.replacementSellingUnitId??''}
             disabled={busy||Boolean(uncertain)}
-            onChange={e=>patch({replacementSellingUnitId:e.target.value||undefined})}>
+            onChange={e=>patch({replacementSellingUnitId:e.target.value||undefined,replacementPhysicalPackIds:undefined})}>
             <option value="">Default product unit</option>
             {selectedProduct.units.map(unit=>
               <option key={unit.id} value={unit.id}>{unit.label} ({unit.code})</option>)}
@@ -325,6 +325,16 @@ export function G10ExchangeWorkspace({
           {claimSelection&&<label>ওয়ারেন্টি নীতি<select value={newSaleTerms} onChange={e=>{const policy=e.target.value as typeof newSaleTerms;setNewSaleTerms(policy);patch({warrantyReplacement:policy?{claimId:claimSelection,coveragePolicy:policy}:undefined});}}><option value="">নীতি নির্বাচন করুন</option><option value="REMAINING_ORIGINAL_TERMS">পুরোনো ওয়ারেন্টির অবশিষ্ট মেয়াদ (মেয়াদ বাড়বে না)</option><option value="NEW_SALE_TERMS">নতুন বিক্রয়ের ওয়ারেন্টি</option></select> সাধারণ replacement: একই পণ্য, সমমূল্য; পুরোনো পণ্য পুনরায় বিক্রয়যোগ্য নয়।</label>}
           {claimSelection&&newSaleTerms==='NEW_SALE_TERMS'&&<label><input type="checkbox" checked={draft.warrantyReplacement?.customerAgreedSubstituteOrUpgrade===true} onChange={e=>patch({warrantyReplacement:{claimId:claimSelection,coveragePolicy:'NEW_SALE_TERMS',...(e.target.checked?{customerAgreedSubstituteOrUpgrade:true as const}:{})}})}/> গ্রাহকের সম্মতিতে বিকল্প পণ্য বা বেশি মূল্যের পণ্য; সম্পূর্ণ পার্থক্য বাস্তবে আদায় করতে হবে। কম মূল্যের পণ্যের ফেরত এখানে অনুমোদিত নয়।</label>}
         </fieldset>
+        <details open={quote?.packQuote?true:undefined}>
+          <summary>Sealed Box / Carton এক্সচেঞ্জ যাচাই</summary>
+          <p>মূল প্যাকের ID ও নতুন প্যাকের ID স্ক্যান করুন; loose পণ্যকে sealed pack হিসেবে গণনা করা হবে না। যাচাইটি এখনো posting নয়।</p>
+          <label>ফেরত প্যাকের ID (প্রতি লাইনে একটি)
+            <textarea aria-label="Original physical pack IDs" rows={3} maxLength={18500} disabled={busy||Boolean(uncertain)} value={(draft.originalPhysicalPackIds??[]).join('\n')} onChange={e=>patch({originalPhysicalPackIds:e.target.value.split('\n')})}/>
+          </label>
+          <label>নতুন প্যাকের ID (প্রতি লাইনে একটি)
+            <textarea aria-label="Replacement physical pack IDs" rows={3} maxLength={18500} disabled={busy||Boolean(uncertain)} value={(draft.replacementPhysicalPackIds??[]).join('\n')} onChange={e=>patch({replacementPhysicalPackIds:e.target.value.split('\n')})}/>
+          </label>
+        </details>
         <label>ফেরত পণ্যের Serial / IMEI (প্রতি লাইনে একটি)
           <textarea aria-label="Original serials" rows={3} maxLength={6050} disabled={busy||Boolean(uncertain)} value={(draft.originalSerialNumbers??[]).join('\n')} onChange={e=>patch({originalSerialNumbers:e.target.value.split('\n')})}/>
         </label>
@@ -358,6 +368,11 @@ export function G10ExchangeWorkspace({
         ফেরত প্রদেয়: {money(quote.manualRefundDueMinor)}</p>
       {quote.stockScope==='ORIGINAL_SALEABLE_LOCATION'&&quote.locationStock&&
         <p>মূল বিক্রয়ের লোকেশন: {quote.locationStock.locationName} · অবশিষ্ট base stock {quote.locationStock.availableBase}</p>}
+      {quote.packQuote&&<div role="status">
+        {quote.packQuote.original.required&&<p>মূল ফেরতযোগ্য whole pack: {quote.packQuote.original.eligibleCount}; নির্বাচিত {quote.packQuote.original.selected.length}/{quote.packQuote.original.requestedCount}।</p>}
+        {quote.packQuote.replacement.required&&<p>মূল লোকেশনে বিক্রয়যোগ্য sealed pack: {quote.packQuote.replacement.eligibleCount}; নির্বাচিত {quote.packQuote.replacement.selected.length}/{quote.packQuote.replacement.requestedCount}।</p>}
+        <p>{quote.packQuote.selectionVerified?'নির্বাচিত exact pack প্রমাণ যাচাই হয়েছে।':'প্রতিটি actual pack ID স্ক্যান করে পুনরায় quote যাচাই করুন।'} Posting এখনো অনুমোদিত নয়।</p>
+      </div>}
       {quote.serialRequirements&&<p role="status">{quote.serialRequirements.original?'ফেরত পণ্যের সঠিক Serial / IMEI আবশ্যক। ':''}{quote.serialRequirements.replacement?'নতুন পণ্যের সঠিক Serial / IMEI আবশ্যক।':''}</p>}
       {quote.reason==='G10_ACTIVE_LOCATION_WRITER_PENDING'&&
         <p role="status">শাখার মূল custody অনুযায়ী quotation; ACTIVE exchange writer অনুমোদিত না হওয়া পর্যন্ত লেনদেন বন্ধ।</p>}

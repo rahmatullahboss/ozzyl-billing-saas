@@ -155,6 +155,20 @@ test('G10 MUS profile preview invalidates old quote and forbids unintegrated pac
   assert.equal(blocker({quote:{...quote,replacementSellingUnitId:sellingUnitId}}),
     'G10_REQUOTE_REQUIRED');
 });
+test('Exact physical pack identities invalidate quote, travel only in advisory request and cannot be stripped into a legacy mutation',async()=>{
+  const exact={...draft,originalPhysicalPackIds:[id(20)],replacementPhysicalPackIds:[id(21)]};
+  assert.notEqual(g10DraftFingerprint(exact),g10DraftFingerprint(draft));
+  assert.equal(blocker({draft:exact}),'G10_REQUOTE_REQUIRED');
+  assert.equal(blocker({draft:exact,quotedDraftFingerprint:g10DraftFingerprint(exact)}),'G10_PACK_POST_WRITER_NOT_CERTIFIED');
+  assert.throws(()=>g10AtomicBody(exact,quote),(e:any)=>e.code==='G10_PACK_POST_WRITER_NOT_CERTIFIED');
+  const previous=globalThis.fetch;let sent:any;
+  globalThis.fetch=(async(_url,opts)=>{sent=JSON.parse(String(opts?.body));return Response.json({...quote,postingAllowed:false});}) as typeof fetch;
+  try{
+    await requestG10Quote(shopId,exact);
+    assert.deepEqual(sent.originalPhysicalPackIds,[id(20)]);assert.deepEqual(sent.replacementPhysicalPackIds,[id(21)]);
+    await assert.rejects(()=>requestG10Quote(shopId,{...exact,replacementPhysicalPackIds:[id(21),id(21)]}),(e:any)=>e.code==='G10_QUOTE_INPUT_INVALID');
+  }finally{globalThis.fetch=previous;}
+});
 test('G10 quote transmits only authenticated IDs, quantities and inspection; never client money',async()=>{
   const previous=globalThis.fetch;
   const requests:Array<{url:string;method:string;body:string;credentials:string|undefined}>=[];

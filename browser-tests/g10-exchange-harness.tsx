@@ -22,6 +22,8 @@ function Page(){
         if(p.get('slowQuote')==='1')
           await new Promise(resolve=>setTimeout(resolve,450));
         const cheaper=p.get('downgrade')==='1';
+        const packMode=p.get('pack')==='1';
+        const pack=(ids:string[]|undefined)=>({required:true,eligibleCount:3,requestedCount:1,selectionVerified:ids?.length===1,selected:(ids??[]).filter(Boolean).map(physicalId=>({physicalId,kind:'BOX' as const,factor:2}))});
         return {
           verified:true,originalInvoiceId:draft.originalInvoiceId,
           originalInvoiceLineId:draft.originalInvoiceLineId,
@@ -34,7 +36,8 @@ function Page(){
           returnedCreditMinor:'5000',replacementTotalMinor:cheaper?'4000':'6000',
           additionalCollectionMinor:cheaper?'0':'1000',
           manualRefundDueMinor:cheaper?'1000':'0',
-          downgradeRefundWriterCertified:false,postingAllowed:!Boolean(draft.replacementSellingUnitId)
+          ...(packMode?{packQuote:{original:pack(draft.originalPhysicalPackIds),replacement:pack(draft.replacementPhysicalPackIds),selectionVerified:draft.originalPhysicalPackIds?.length===1&&draft.replacementPhysicalPackIds?.length===1,advisoryOnly:true as const}}:{}),
+          downgradeRefundWriterCertified:false,postingAllowed:!packMode&&!Boolean(draft.replacementSellingUnitId)
         } satisfies G10ServerQuote;
       }}
       onCashierHandoff={()=>setHandoff(true)}/>
