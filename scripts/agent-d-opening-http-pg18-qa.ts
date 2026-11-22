@@ -230,7 +230,7 @@ try{
         (SELECT count(*)::int FROM location_stock_events WHERE shop_id=$1) events,
         (SELECT count(*)::int FROM line_location_reservations WHERE shop_id=$1) claims`,[cleanShop]);
       await admin.query("UPDATE g16_shop_authority SET mode='SHADOW' WHERE shop_id=$1",[cleanShop]);
-      async function historicalProof(epoch:number,fromCount=7,toCount=4,reservedBase=2,physicalBase=11){
+      async function historicalProof(epoch:number,fromCount=7,toCount=4,reservedBase=2,physicalBase=11,claimLine=line,claimLocation=from){
         for(const [loc,qty] of [[from,fromCount],[to,toCount]] as const){
           const c=ok(await actApi(owner,'/inventory-cutover/opening-counts',{
             productId:cleanProduct,locationId:loc,countedBase:qty,photoEvidenceDigest:sha('historical primary '+epoch+loc)}));
@@ -242,7 +242,7 @@ try{
           ...actEvidence.products[0],legacyPhysicalBase:physicalBase,legacyReservedBase:reservedBase,
           locationCounts:actEvidence.products[0].locationCounts.map((l:{locationId:string;countedPhysicalBase:number})=>
             ({...l,countedPhysicalBase:l.locationId===from?fromCount:toCount})),
-          openReservations:reservedBase?[{invoiceLineId:line,locationId:from,reservedBase,originalSourceVerified:true}]:[]}]};
+          openReservations:reservedBase?[{invoiceLineId:claimLine,locationId:claimLocation,reservedBase,originalSourceVerified:true}]:[]}]};
         const proven=ok(await actApi(owner,'/inventory-cutover/opening-proof',candidate));
         assert.match(proven.historicalDigest,/^[a-f0-9]{64}$/);
         const staged={...candidate,sourceEventWatermark:proven.sourceEventWatermark,
@@ -404,6 +404,53 @@ try{
           assert.equal(ok(await actApi(owner,'/inventory-cutover/activate',remoteProof,remoteKey)).replayed,true);
           assert.deepEqual(await snapshot(),exact);
           console.log('PASS all-remote original fulfilled and voided historical proof, wrong handover branch denied, exact reactivation without reposting');
+          if(process.env.AGENT_D_REMOTE_RETURN_HISTORY_QA==='YES'){
+            await admin.query(await readFile(new URL('../sql/candidates/g16_historical_customer_return_proof_read_UNNUMBERED.sql',import.meta.url),'utf8'));
+            const nextEpoch=async()=>Number((await admin.query('SELECT epoch FROM g16_shop_authority WHERE shop_id=$1',[cleanShop])).rows[0].epoch)+1;
+            const today=new Date(Date.now()+6*3600000).toISOString().slice(0,10);
+            const two={...remoteDraft,lines:[{...remoteDraft.lines[0],quantity:'2'}]};
+            const pending=ok(await actApi(owner,'/orders',two));
+            const pendingId=pending.order.invoiceId,pendingLine=pending.order.lineItems[0].id;
+            const ph=ok(await actApi(owner,'/orders/'+pendingId+'/handovers',{items:[{invoiceLineId:pendingLine,quantity:'1'}],handedOverOn:today}));
+            const beforeOpen=await snapshot();
+            await admin.query("UPDATE g16_shop_authority SET mode='SHADOW' WHERE shop_id=$1",[cleanShop]);
+            const openProof=await historicalProof(await nextEpoch(),3,4,1,7,pendingLine,to);
+            await admin.query('UPDATE invoice_handovers SET handover_branch_id=$3 WHERE shop_id=$1 AND id=$2',[cleanShop,ph.newHandoverId,cleanBranch]);
+            try{
+              const denied=await actApi(owner,'/inventory-cutover/activate',openProof);
+              assert.equal(denied.statusCode,409,denied.body);
+              assert.match(denied.body,/G16_OPENING_ORIGINAL_RESERVATION_MISMATCH/);
+            }finally{
+              await admin.query('UPDATE invoice_handovers SET handover_branch_id=$3 WHERE shop_id=$1 AND id=$2',[cleanShop,ph.newHandoverId,destinationBranch]);
+            }
+            assert.equal(ok(await actApi(owner,'/inventory-cutover/activate',openProof)).mode,'ACTIVE');
+            assert.deepEqual(await snapshot(),beforeOpen);
+            const returned=ok(await actApi(owner,'/orders/'+pendingId+'/returns',{scope:'FULL_RETURN',confirmed:true,reason:'Original remote full return',expectedCreditMinor:200,refundAmountMinor:0,
+              receivedItems:[{invoiceLineId:pendingLine,quantity:'1',inspected:true,returnLocationId:to}]}));
+            assert.equal(returned.physicalRestockedPieces,1);
+            const partial=ok(await actApi(owner,'/orders',two)),pid=partial.order.invoiceId,pl=partial.order.lineItems[0].id;
+            const hp=ok(await actApi(owner,'/orders/'+pid+'/handovers',{items:[{invoiceLineId:pl,quantity:'1'}],handedOverOn:today}));
+            const rb={scope:'PARTIAL_ITEMS',confirmed:true,reason:'Original remote partial return',expectedCreditBeforeMinor:0,expectedCreditMinor:100,refundAmountMinor:0};
+            ok(await actApi(owner,'/orders/'+pid+'/returns',{...rb,returnLocationId:to,items:[{invoiceLineId:pl,quantity:'1',receivedQuantity:'1',inspected:true,restockable:true}]}));
+            assert.equal(ok(await actApi(owner,'/orders/'+pid+'/returns',{...rb,expectedCreditBeforeMinor:100,items:[{invoiceLineId:pl,quantity:'1',receivedQuantity:'0',inspected:false,restockable:false}]})).allReturned,true);
+            const beforeReturns=await snapshot();
+            await admin.query("UPDATE g16_shop_authority SET mode='SHADOW' WHERE shop_id=$1",[cleanShop]);
+            const returnProof=await historicalProof(await nextEpoch(),3,5,0,8);
+            // Preserve physical counts and finance while simulating a bad original source.
+            await admin.query('UPDATE invoice_handovers SET handover_branch_id=$3 WHERE shop_id=$1 AND id=$2',[cleanShop,hp.newHandoverId,cleanBranch]);
+            try{
+              const denied=await actApi(owner,'/inventory-cutover/activate',returnProof);
+              assert.equal(denied.statusCode,409,denied.body);
+              assert.match(denied.body,/G16_OPENING_HISTORICAL_CUSTOMER_RETURN_HOLD/);
+            }finally{
+              await admin.query('UPDATE invoice_handovers SET handover_branch_id=$3 WHERE shop_id=$1 AND id=$2',[cleanShop,hp.newHandoverId,destinationBranch]);
+            }
+            const keyReturn=key();
+            assert.equal(ok(await actApi(owner,'/inventory-cutover/activate',returnProof,keyReturn)).mode,'ACTIVE');
+            assert.equal(ok(await actApi(owner,'/inventory-cutover/activate',returnProof,keyReturn)).replayed,true);
+            assert.deepEqual(await snapshot(),beforeReturns);
+            console.log('PASS remote outstanding reservation and returned original full/partial history, actual physical branch denial and no duplicate stock');
+          }
         }
       }
     });

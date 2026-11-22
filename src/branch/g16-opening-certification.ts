@@ -170,14 +170,22 @@ export async function g16CertifiedOpeningProofTx(tx:G16Tx,shop:string,epoch:numb
     const originals=await tx.query<{
       invoice_line_id:string;invoice_id:string;source_location_id:string|null;
       line_location_id:string|null;reserved_base:string|null;source_reserved:string;
-      provenance_digest:string|null;branch_matches:boolean;
+      provenance_digest:string|null;branch_matches:boolean;remote_source:boolean;
       reserve_events:string;reserve_base:string;reserve_source_valid:boolean;
       release_events:string;handed_base:string;handover_source_valid:boolean;
     }>(`SELECT l.id AS invoice_line_id,l.invoice_id,r.source_location_id,
         l.source_location_id AS line_location_id,r.reserved_base::text,
         l.reserved_pieces::text AS source_reserved,r.provenance_digest,
-        COALESCE(loc.active AND loc.kind='SALEABLE'
-          AND loc.branch_id=i.issue_branch_id,false) AS branch_matches,
+        COALESCE(loc.active AND loc.kind='SALEABLE' AND loc.branch_id IS NOT NULL AND i.issue_branch_id IS NOT NULL
+       AND (loc.branch_id=i.issue_branch_id OR (
+         to_regprocedure('public.g16_cross_branch_order_admitted()') IS NOT NULL
+         AND i.handover_method IN('PICKUP_LATER','SHIP_LATER')
+         AND (to_regprocedure('public.g16_all_remote_issue_ready()') IS NOT NULL
+           OR EXISTS(SELECT 1 FROM invoice_lines origin_line
+              JOIN inventory_locations origin_loc ON origin_loc.shop_id=origin_line.shop_id AND origin_loc.id=origin_line.source_location_id
+              WHERE origin_line.shop_id=i.shop_id AND origin_line.invoice_id=i.id
+                AND origin_loc.branch_id=i.issue_branch_id AND origin_loc.active AND origin_loc.kind='SALEABLE')))),false) AS branch_matches,
+        COALESCE(loc.branch_id<>i.issue_branch_id,false) AS remote_source,
         re.events::text AS reserve_events,re.base::text AS reserve_base,
         re.valid AS reserve_source_valid,
         (SELECT count(*) FROM location_stock_events e
@@ -215,6 +223,25 @@ export async function g16CertifiedOpeningProofTx(tx:G16Tx,shop:string,epoch:numb
       [shop,sku.productId]);
     if(originals.rows.length!==sku.openReservations.length)
       g16Fail('G16_OPENING_ORIGINAL_RESERVATION_MISSING');
+    // Old same-branch proof grants stay sufficient. Remote handover evidence
+    // requires the original restricted receipt reader, never a guess from issue branch.
+    const remoteIds=originals.rows.filter(row=>row.remote_source).map(row=>row.invoice_line_id);
+    if(remoteIds.length){
+      const ready=(await tx.query<{ready:boolean}>(`SELECT
+        has_column_privilege(current_user,'public.invoice_handovers','handover_branch_id','SELECT')
+        AND has_column_privilege(current_user,'public.invoice_handover_lines','invoice_line_id','SELECT') AS ready`)).rows[0]?.ready;
+      if(!ready)g16Fail('G16_OPENING_ORIGINAL_RESERVATION_MISMATCH');
+      const invalid=(await tx.query<{bad:boolean}>(`SELECT EXISTS(
+        SELECT 1 FROM invoice_lines l
+        JOIN inventory_locations loc ON loc.shop_id=l.shop_id AND loc.id=l.source_location_id
+        JOIN stock_movements m ON m.shop_id=l.shop_id AND m.invoice_line_id=l.id AND m.kind='SALE'
+        LEFT JOIN invoice_handover_lines h ON h.shop_id=m.shop_id AND h.id=m.handover_line_id AND h.invoice_id=l.invoice_id AND h.invoice_line_id=l.id
+        LEFT JOIN invoice_handovers v ON v.shop_id=h.shop_id AND v.id=h.handover_id AND v.invoice_id=l.invoice_id
+        WHERE l.shop_id=$1 AND l.id=ANY($2::uuid[])
+          AND (h.id IS NULL OR v.id IS NULL OR v.handover_branch_id IS DISTINCT FROM loc.branch_id
+            OR v.actor_user_id IS DISTINCT FROM m.actor_user_id OR h.quantity IS DISTINCT FROM -m.delta_pieces)) AS bad`,[shop,remoteIds])).rows[0]?.bad;
+      if(invalid!==false)g16Fail('G16_OPENING_ORIGINAL_RESERVATION_MISMATCH');
+    }
     const expected=new Map(sku.openReservations.map(x=>[x.invoiceLineId,x]));
     for(const row of originals.rows){
       const want=expected.get(row.invoice_line_id);
