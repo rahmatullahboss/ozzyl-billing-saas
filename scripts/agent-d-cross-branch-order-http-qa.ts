@@ -5,9 +5,9 @@ import {readFile} from 'node:fs/promises';
 import pg from 'pg';
 for(const key of ['DATABASE_URL','DATABASE_OWNER_URL','G16_DATABASE_URL','CASH_REFUND_DATABASE_URL','PGHOST','PGPORT','PGDATABASE','GITHUB_ACTIONS'])
   if(process.env[key])throw Error('EXISTING_TARGET_DENIED '+key);
-if(process.env.NODE_ENV==='production'||process.env.AGENT_D_CROSS_BRANCH_QA!=='YES'||process.env.G16_QA_PORT!=='55974')
+if(process.env.NODE_ENV==='production'||process.env.AGENT_D_CROSS_BRANCH_QA!=='YES'||!['55974','55975'].includes(process.env.G16_QA_PORT??''))
   throw Error('DISPOSABLE_QA_REQUIRED');
-const target='127.0.0.1:55974/g16qa';
+const target='127.0.0.1:'+process.env.G16_QA_PORT+'/g16qa';
 Object.assign(process.env,{NODE_ENV:'test',DATABASE_URL:'postgres://ozzyl_app@'+target,
   DATABASE_OWNER_URL:'postgres://postgres@'+target,G16_DATABASE_URL:'postgres://g16_writer@'+target,
   CASH_REFUND_DATABASE_URL:'postgres://g16_fin_refund_qa@'+target,DATABASE_APP_PASSWORD:'qa',OZZYL_G16_RUNTIME_ENABLED:'true',OZZYL_G16_AUTO_EXPIRY_ENABLED:'true'});
@@ -278,4 +278,47 @@ try{
   assert.equal(sameFinal.allReturned,true);assert.deepEqual(await balances(),initial);
   assert.deepEqual((await db.query("SELECT on_hand_base::int physical,unknown_base::int unknown,known_asset_minor::int asset FROM cogs_product_valuations WHERE shop_id=$1 AND product_id=$2",[shop,sku])).rows[0],{physical:10,unknown:0,asset:400});
   console.log('AGENT_D_LOGICAL_LINE_SPLIT 1/1 PASS: exact sub-lines, immutable provenance, duplicate/insufficient/rounding denial, concurrent create, cross-branch and same-branch return, COGS conservation');
+  const asCashier=(path:string,body?:object,key=randomUUID())=>send(path,body,key,cashierToken);
+  assert.equal((await asCashier('/branch-pickups?branchId='+branchB)).statusCode,409);
+  assert.equal(ok(await asCashier('/inventory-locations')).cashierRemotePickupReady,false);
+  await db.query(await readFile(new URL('../sql/candidates/agent_d_g16_cashier_remote_pickup_UNNUMBERED.sql',import.meta.url),'utf8'));
+  assert.deepEqual(await metadata(),original);
+  assert.equal(ok(await asCashier('/inventory-locations')).cashierRemotePickupReady,true);
+  const pickup=ok(await send('/orders',split)),pickupId=pickup.order.invoiceId;
+  const pickupLines=pickup.order.lineItems;
+  const worklist='/branch-pickups?branchId='+branchB,command='/branch-pickups/'+pickupId+'/handovers';
+  const payload={branchId:branchB,handedOverOn:today,items:[{invoiceLineId:pickupLines[1].id,quantity:'1'}]};
+  const work=ok(await asCashier(worklist));
+  assert.equal(work.items.length,1);
+  assert.deepEqual(work.items[0],{invoiceId:pickupId,invoiceNumber:String(Number(pickup.order.invoiceNumber)),invoiceLineId:pickupLines[1].id,description:'Cross branch PCS',locationName:'PICKUP',remainingQuantity:'2'});
+  assert.equal((await asCashier('/orders/'+pickupId)).statusCode,404,'full invoice not granted');
+  assert.equal((await asCashier('/orders/'+pickupId+'/handovers',{handedOverOn:today,items:payload.items})).statusCode,403,'owner command remains restricted');
+  assert.equal((await asCashier(command,{...payload,items:[{invoiceLineId:pickupLines[0].id,quantity:'1'}]})).statusCode,403);
+  assert.equal((await asCashier(command,{...payload,payment:{amountMinor:100,method:'MANUAL_BANK'}})).statusCode,422);
+  assert.equal((await asCashier(command,{...payload,handedOverOn:'2000-01-01'})).statusCode,422);
+  const initialPickup=await balances();
+  await db.query("UPDATE branch_memberships SET active=false,revoked_at=now() WHERE shop_id=$1 AND branch_id=$2 AND user_id=$3",[shop,branchA,cashier]);
+  assert.equal(ok(await asCashier(worklist)).items.length,0);
+  assert.equal((await asCashier(command,payload)).statusCode,403);
+  assert.deepEqual(await balances(),initialPickup);
+  await db.query("UPDATE branch_memberships SET active=true,revoked_at=NULL WHERE shop_id=$1 AND branch_id=$2 AND user_id=$3",[shop,branchA,cashier]);
+  const pk=randomUUID(),pr=await Promise.all([asCashier(command,payload,pk),asCashier(command,payload,pk)]);
+  assert.deepEqual(pr.map(x=>x.statusCode).sort(),[200,201]);
+  const receipt=ok(pr[0]);assert.equal(ok(pr[1]).handoverId,receipt.handoverId);
+  assert.deepEqual(Object.keys(receipt).sort(),['branchId','handoverId','invoiceId','items','replayed']);
+  assert.deepEqual((await db.query("SELECT actor_user_id,handover_branch_id FROM invoice_handovers WHERE shop_id=$1 AND id=$2",[shop,receipt.handoverId])).rows[0],{actor_user_id:cashier,handover_branch_id:branchB});
+  assert.equal(ok(await asCashier(worklist)).items[0].remainingQuantity,'1');
+  await db.query("UPDATE branch_memberships SET active=false,revoked_at=now() WHERE shop_id=$1 AND branch_id=$2 AND user_id=$3",[shop,branchB,cashier]);
+  assert.equal((await asCashier(command,payload,pk)).statusCode,403,'revocation blocks stored receipt replay');
+  assert.equal((await asCashier(worklist)).statusCode,403);
+  await db.query("UPDATE branch_memberships SET active=true,revoked_at=NULL WHERE shop_id=$1 AND branch_id=$2 AND user_id=$3",[shop,branchB,cashier]);
+  assert.equal(ok(await asCashier(command,payload,pk)).handoverId,receipt.handoverId);
+  assert.equal((await db.query("SELECT count(*)::int n FROM invoice_payments WHERE shop_id=$1 AND invoice_id=$2",[shop,pickupId])).rows[0].n,0);
+  ok(await asCashier(command,payload));
+  assert.equal(ok(await asCashier(worklist)).items.length,0);
+  const finalReturn={...splitReturn,expectedCreditMinor:200,items:[{invoiceLineId:pickupLines[1].id,quantity:'2',receivedQuantity:'2',inspected:true,restockable:true}]};
+  ok(await send('/orders/'+pickupId+'/returns',finalReturn));
+  ok(await send('/orders/'+pickupId+'/returns',{...finalReturn,expectedCreditBeforeMinor:200,expectedCreditMinor:300,returnLocationId:undefined,items:[{invoiceLineId:pickupLines[0].id,quantity:'3',receivedQuantity:'0',inspected:false,restockable:false}]}));
+  assert.deepEqual(await balances(),initial);
+  console.log('AGENT_D_CASHIER_REMOTE_PICKUP 1/1 PASS: minimal worklist, double grant, wrong line/financial denial, exact concurrent pickup/replay, revoke and original owner return');
 }finally{if(app)await app.close();await db.end();}

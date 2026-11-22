@@ -346,7 +346,7 @@ async function updateStage(tx:OrderTx,shop:string,id:string){
     state==='PARTIAL'?'PARTIAL':null;
   if(stage)await tx.query('UPDATE invoices SET delivery_stage=$3,updated_at=now() WHERE shop_id=$1 AND id=$2',[shop,id,stage]);
 }
-async function appendHandover(
+export async function appendHandover(
   tx:OrderTx,shop:string,actor:string,invoiceId:string,body:TrackedOrderHandoverInput,stock:OrderStockPort,
   g16?:G16OrderContext|null
 ){

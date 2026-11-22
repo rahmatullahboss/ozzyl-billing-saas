@@ -6,10 +6,11 @@ import {z} from 'zod';
 import {cookieName,sessionTokenHash,type ShopActor} from './auth.js';
 import {resolveG16ExistingOrderTx} from './branch/g16-tracked-order.js';
 import {g16RuntimeEnabled} from './branch/g16-immediate-sale.js';
+import {listCashierPickupsTx,postCashierPickupTx} from './branch/g16-cashier-pickup.js';
 import type {G16Principal} from './branch/g16-common.js';
 import {makeCsv} from './csv.js';
 import {
-  orderUuid,createOrderInput,laterPaymentInput,handoverInput,readyInput,cancelInput,
+  orderUuid,orderDate,createOrderInput,laterPaymentInput,handoverInput,readyInput,cancelInput,
   orderListQuery,orderReportQuery,validateOrderRange,orderReturnInput,partialReturnPreviewInput,expireReservationBatchInput
 } from './order-delivery-schema.js';
 import {
@@ -166,6 +167,23 @@ export function registerOrderDeliveryRoutes(app:FastifyInstance,deps:OrderRouteD
         await enqueueSaleConfirmation(tx,shopId,created.order.invoiceId);
       return created;
     });
+    return reply.code(result.replayed?200:201).send(result);
+  });
+  app.get('/api/shops/:shopId/branch-pickups',async req=>{
+    const {shopId}=params.parse(req.params),actor=await authenticate(req,shopId,deps,false,true);
+    const {branchId}=z.strictObject({branchId:orderUuid}).parse(req.query);
+    const principal=originalPrincipal(req,actor);
+    if(!principal)orderFail('G16_PICKUP_SESSION_REQUIRED','Authenticated session required',403);
+    return orderWrite(actor,false,tx=>listCashierPickupsTx(tx,principal!,branchId));
+  });
+  app.post('/api/shops/:shopId/branch-pickups/:invoiceId/handovers',async(req,reply:FastifyReply)=>{
+    const {shopId,invoiceId}=invoiceParams.parse(req.params),actor=await authenticate(req,shopId,deps,false,true);
+    const principal=originalPrincipal(req,actor),key=keyFrom(req);
+    if(!principal)orderFail('G16_PICKUP_SESSION_REQUIRED','Authenticated session required',403);
+    const body=z.strictObject({branchId:orderUuid,handedOverOn:orderDate,
+      items:z.array(z.strictObject({invoiceLineId:orderUuid,quantity:z.string().regex(/^[1-9][0-9]{0,6}$/)})).min(1).max(50)})
+      .refine(x=>new Set(x.items.map(i=>i.invoiceLineId)).size===x.items.length,'Duplicate pickup line').parse(req.body);
+    const result=await orderWrite(actor,false,tx=>postCashierPickupTx(tx,principal!,invoiceId,key,body,deps.stock));
     return reply.code(result.replayed?200:201).send(result);
   });
   app.get('/api/shops/:shopId/orders',async req=>{
