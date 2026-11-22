@@ -9,7 +9,9 @@ type Lot={id:string;product_id:string;batch_number:string;expires_on:string;
   saleable_pieces:string;quarantined_pieces:string;evidence_reference:string;
   source_location_id?:string|null;location_name?:string|null;location_proven?:boolean;transit_phase?:'FORWARD'|'REVERSE'|null;days_to_expiry?:number;near_expiry?:boolean;
   original_grn_location?:{locationId:string;locationName:string;locationCode:string}|null;
-  original_grn_cost?:{manufacturer:string|null;originalBase:string;originalCostMinor:string;originalMovementId:string}|null};
+  current_locations?:{locationId:string;locationName:string;locationCode:string;physicalBase:string;revision:string;active:boolean}[]|null;
+  location_disposal_required?:boolean;location_disposal_ready?:boolean;
+  in_transit_base?:string|null;original_grn_cost?:{manufacturer:string|null;originalBase:string;originalCostMinor:string;originalMovementId:string}|null};
 type TraceEvent={id:string;kind:string;pieces:string;recorded_at:string;stock_movement_id:string;invoice_id:string|null;movement_location_id:string|null};
 type Operator={id:string;name:string;role:'OWNER'|'CASHIER';operator_approved:boolean};
 type Verification={id:string;operator_user_id:string;status:string;
@@ -52,6 +54,7 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
   const [batchId,setBatchId]=useState(''),[kind,setKind]=useState<'RECALL'|'QUARANTINE'|'EXPIRE_HOLD'>('RECALL');
   const [reason,setReason]=useState(''),[evidenceReference,setEvidenceReference]=useState('');
   const [disposePieces,setDisposePieces]=useState(''),[operatorId,setOperatorId]=useState('');
+  const [disposalLocation,setDisposalLocation]=useState('');
   const [credentialReference,setCredentialReference]=useState('');
   const [busy,setBusy]=useState(false),[loading,setLoading]=useState(true);
   const [error,setError]=useState(''),[notice,setNotice]=useState('');
@@ -122,8 +125,10 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
   }
   function dispose(event:React.FormEvent){
     event.preventDefault();if(!chosen||!custodyReady)return;
+    const located=chosen.current_locations?.find(l=>l.locationId===disposalLocation&&l.active);
+    if(chosen.location_disposal_required&&(!chosen.location_disposal_ready||!located))return;
     void sendMutation('/lots/'+encodeURIComponent(chosen.id)+'/dispose',
-      {pieces:disposePieces,reason:reason.trim(),evidenceReference:evidenceReference.trim()},
+      {pieces:disposePieces,reason:reason.trim(),evidenceReference:evidenceReference.trim(),...(chosen.location_disposal_required&&located?{locationId:located.locationId,locationRevision:located.revision}:{})},
       'Disposal recorded against the original lot and canonical physical stock.');
   }
   function requestOperator(event:React.FormEvent){
@@ -197,10 +202,15 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
         <h4>Controlled physical disposal</h4>
         <p>Only verified operators may dispose held, recalled or expired stock;
           disposal reduces the existing physical stock once.</p>
+        {chosen?.location_disposal_required&&<label>Original batch location<select required value={disposalLocation} disabled={busy||!chosen.location_disposal_ready}
+          onChange={e=>setDisposalLocation(e.target.value)}>
+          <option value="">Select location / লোকেশন নির্বাচন</option>
+          {chosen.current_locations?.filter(l=>l.active).map(l=><option key={l.locationId} value={l.locationId}>{l.locationName} · {l.physicalBase} pcs</option>)}
+        </select><small>Hold the entire original lot first. Only selected location quantity is removed. Financial valuation remains under review.</small></label>}
         <label>Exact pieces to dispose
           <input required type="text" inputMode="numeric" pattern="[1-9][0-9]{0,9}"
             value={disposePieces} onChange={e=>setDisposePieces(e.target.value)}/></label>
-        <button disabled={!custodyReady||!chosen||busy||!reason||!evidenceReference}>
+        <button disabled={!custodyReady||!chosen||busy||!reason||!evidenceReference||(chosen.location_disposal_required&&(!chosen.location_disposal_ready||chosen.saleable_pieces!=='0'||!chosen.current_locations?.some(l=>l.active&&l.locationId===disposalLocation&&BigInt(l.physicalBase)>=BigInt(/^[1-9][0-9]{0,9}$/.test(disposePieces)?disposePieces:'0'))))}>
           Record verified disposal
         </button>
       </form>

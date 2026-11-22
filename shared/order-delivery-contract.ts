@@ -54,6 +54,8 @@ export interface CreateTrackedOrderInput {
   sourceLocationId?:string;
   /** Explicit original line sources. Cross-branch requires admitted owner-controlled delayed ordinary PCS. 1-based line numbers. */
   lineSources?:{lineNo:number;sourceLocationId:string}[];
+  /** Checkout-row split into immutable original invoice sub-lines, not multiple claims on one persisted line. */
+  lineAllocations?:{lineNo:number;allocations:{sourceLocationId:string;quantity:string}[]}[];
   customer:OrderCustomerInput;
   lines:OrderLineInput[];
   handoverMethod:OrderHandoverMethod;
@@ -169,6 +171,8 @@ export type RefundAllocationEvidence={
 };
 export interface TrackedOrderDetailResponse {
   /** Original physical branches per line for an admitted cross-branch order. */
+  /** Original checkout-row provenance for split physical sub-lines. */
+  g16SourceAllocationGroups?:{inputLineNo:number;productId:string;quantity:string;unitPriceMinor:number;parts:{invoiceLineId:string;sourceLocationId:string;quantity:string}[]}[];
   g16HandoverLineSources?:{invoiceLineId:string;locationId:string;locationName:string;branchId:string;branchName:string}[];
   g16RefundAllocation?:RefundAllocationEvidence;
   /** Read-only original receiving-shelf eligibility. Posting revalidates all evidence. */

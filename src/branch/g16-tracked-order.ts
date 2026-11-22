@@ -58,6 +58,10 @@ export async function g16CrossBranchOrderReadyTx(tx:Tx):Promise<boolean>{
   const r=await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_cross_branch_order_admitted()') IS NOT NULL AS ready");
   return r.rows[0]?.ready===true;
 }
+export async function g16CrossBranchPartialReturnReadyTx(tx:Tx):Promise<boolean>{
+  const r=await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_cross_branch_partial_return_ready()') IS NOT NULL AS ready");
+  return r.rows[0]?.ready===true;
+}
 /** Reuse the G16 original immediate-sale actor/location/branch Finance preflight.
  * A source-picked branch is *not* an authorization grant.
  */
@@ -121,7 +125,7 @@ export async function resolveG16ExistingOrderTx(
     return {actorId:actor.id,actorRole:actor.role,sessionHash:sessionHash!,
       issueBranchId:branchId!,authorityEpoch:authority.epoch,
       sourceLocationId:source.rows.find(l=>l.branch_id===branchId)!.source_location_id!,
-      crossBranch:true,originalLineBranches:Object.fromEntries(source.rows.map(l=>[l.id,l.branch_id!]))};
+      crossBranch:true,originalLineBranches:Object.fromEntries(source.rows.map(l=>[l.id,l.branch_id!])),originalLineSources:Object.fromEntries(source.rows.map(l=>[l.id,l.source_location_id!]))};
   }
   // The current session and grant are revalidated inside EACH security
   // definer call at commit; this early check avoids writing the event header
@@ -131,7 +135,7 @@ export async function resolveG16ExistingOrderTx(
   if(verified?.branchId!==branchId)fail('G16_ORDER_BRANCH_AUTHORITY_MISMATCH',403);
   return {actorId:actor.id,actorRole:actor.role,sessionHash:sessionHash!,
     issueBranchId:branchId!,authorityEpoch:authority.epoch,
-    sourceLocationId:source.rows[0].source_location_id!};
+    sourceLocationId:source.rows[0].source_location_id!,originalLineSources:Object.fromEntries(source.rows.map(l=>[l.id,l.source_location_id!]))};
 }
 async function invoke(
   tx:Tx,shopId:string,invoiceId:string,lineId:string,locationId:string,

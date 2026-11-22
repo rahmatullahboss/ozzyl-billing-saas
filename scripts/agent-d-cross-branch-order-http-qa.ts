@@ -11,9 +11,9 @@ if(process.env.NODE_ENV==='production'||process.env.AGENT_D_CROSS_BRANCH_QA!=='Y
 const target='127.0.0.1:'+process.env.G16_QA_PORT+'/g16qa';
 Object.assign(process.env,{NODE_ENV:'test',DATABASE_URL:'postgres://ozzyl_app@'+target,
   DATABASE_OWNER_URL:'postgres://postgres@'+target,G16_DATABASE_URL:'postgres://g16_writer@'+target,
-  CASH_REFUND_DATABASE_URL:'postgres://g16_fin_refund_qa@'+target,DATABASE_APP_PASSWORD:'qa',OZZYL_G16_RUNTIME_ENABLED:'true'});
+  CASH_REFUND_DATABASE_URL:'postgres://g16_fin_refund_qa@'+target,DATABASE_APP_PASSWORD:'qa',OZZYL_G16_RUNTIME_ENABLED:'true',OZZYL_G16_AUTO_EXPIRY_ENABLED:'true'});
 const db=new pg.Pool({connectionString:process.env.DATABASE_OWNER_URL,max:3});
-const [shop,owner,cashier,branchA,branchB,shelfA,shelfB,sku]=Array.from({length:8},()=>randomUUID());
+const [shop,owner,cashier,branchA,branchB,shelfA,shelfB,sku,shelfC]=Array.from({length:9},()=>randomUUID());
 const [ownerToken,cashierToken]=[randomUUID()+randomUUID(),randomUUID()+randomUUID()];
 let app:Awaited<ReturnType<typeof import('../src/app.js')['buildApp']>>|undefined;
 async function seed(fn:(tx:pg.PoolClient)=>Promise<void>){
@@ -23,7 +23,7 @@ async function seed(fn:(tx:pg.PoolClient)=>Promise<void>){
 }
 try{
   const proof=(await db.query("SELECT current_database() db,current_setting('server_version_num')::int v,(SELECT count(*)::int FROM schema_migrations) ledger,to_regprocedure('public.g16_cross_branch_order_admitted()') marker")).rows[0];
-  assert.equal(proof.db,'g16qa');assert.equal(Math.floor(proof.v/10000),18);assert.equal(proof.ledger,87);if(combined)assert.ok(proof.marker);else assert.equal(proof.marker,null);
+  assert.equal(proof.db,'g16qa');assert.equal(Math.floor(proof.v/10000),18);assert.equal(proof.ledger,87);if(combined){assert.ok(proof.marker);assert.ok((await db.query("SELECT to_regprocedure('public.g16_cross_branch_partial_return_ready()') AS marker")).rows[0].marker);}else assert.equal(proof.marker,null);
   const functions=['g16_apply_original_tracked_order_line(uuid,uuid,uuid,uuid,uuid,text,text,bigint,text,uuid,text)','g16_restore_original_multilocation_return(uuid,uuid,uuid,uuid,text,bigint,uuid,jsonb)','g16_release_original_paid_unhanded_return(uuid,uuid,uuid,uuid,text,bigint,uuid)'];
   const metadata=async()=> (await db.query(`SELECT p.oid::regprocedure::text signature,pg_get_userbyid(p.proowner) owner,proacl,prosecdef,proconfig FROM pg_proc p
     WHERE p.oid=ANY(ARRAY(SELECT to_regprocedure(x)::oid FROM unnest($1::text[]) x)) ORDER BY signature`,[functions])).rows;
@@ -40,8 +40,9 @@ try{
       await tx.query("INSERT INTO branch_memberships(shop_id,branch_id,user_id,active,granted_by,grant_revision) VALUES($1,$2,$3,true,$4,1)",[shop,branch,cashier,owner]);
       await tx.query("INSERT INTO inventory_locations(shop_id,id,branch_id,code,name,kind,created_by) VALUES($1,$2,$3,$4,$4,'SALEABLE',$5)",[shop,shelf,branch,code,owner]);
     }
+    await tx.query("INSERT INTO inventory_locations(shop_id,id,branch_id,code,name,kind,created_by) VALUES($1,$2,$3,'ISSUE2','Issue second shelf','SALEABLE',$4)",[shop,shelfC,branchA,owner]);
     await tx.query("INSERT INTO catalog_products(shop_id,id,name,unit_price_minor,active,track_stock,stock_on_hand,reserved_pieces) VALUES($1,$2,'Cross branch PCS',100,true,true,10,0)",[shop,sku]);
-    for(const [shelf,qty] of [[shelfA,6],[shelfB,4]]){
+    for(const [shelf,qty] of [[shelfA,4],[shelfB,4],[shelfC,2]]){
       await tx.query("INSERT INTO location_stock(shop_id,location_id,product_id,physical_base,reserved_base) VALUES($1,$2,$3,$4,0)",[shop,shelf,sku,qty]);
       await tx.query("INSERT INTO location_stock_events(shop_id,location_id,product_id,source_kind,source_id,before_physical_base,delta_physical_base,after_physical_base,before_reserved_base,delta_reserved_base,after_reserved_base,actor_user_id) VALUES($1,$2,$3,'CUTOVER',$4,0,$5,$5,0,0,0,$6)",[shop,shelf,sku,randomUUID(),qty,owner]);
     }
@@ -60,13 +61,13 @@ try{
   const balances=async()=> (await db.query("SELECT location_id,physical_base::int physical,reserved_base::int reserved FROM location_stock WHERE shop_id=$1 AND product_id=$2 ORDER BY location_id",[shop,sku])).rows;
   const initial=await balances();
   if(!combined){
-    const before=await send('/orders',draft);assert.equal(before.statusCode,409,before.body);
-    assert.deepEqual(await balances(),initial);
-    await db.query(await readFile(new URL('../sql/candidates/agent_d_g16_cross_branch_order_UNNUMBERED.sql',import.meta.url),'utf8'));
+   const before=await send('/orders',draft);assert.equal(before.statusCode,409,before.body);
+   assert.deepEqual(await balances(),initial);
+   await db.query(await readFile(new URL('../sql/candidates/agent_d_g16_cross_branch_order_UNNUMBERED.sql',import.meta.url),'utf8'));
   }
   assert.deepEqual(await metadata(),original,'Original writer owner, ACL, search path and security definer unchanged');
   const locations=ok(await send('/inventory-locations'));
-  assert.equal(locations.crossBranchOrderReady,true);
+  assert.equal(locations.crossBranchOrderReady,true);assert.equal(locations.splitOrderReady,combined);
   assert.equal(ok(await send('/inventory-locations',undefined,randomUUID(),cashierToken)).crossBranchOrderReady,false);
   ok(await send('/retail/cogs/opening-evidence',{productId:sku,physicalBaseUnits:'10',approvedAssetMinor:'400',affirmative:true,evidenceReference:'Synthetic cross-branch opening valuation'}));
   for(const [bad,token] of [[draft,cashierToken],[{...draft,handoverMethod:'TAKE_NOW'},ownerToken],[{...draft,lineSources:[{lineNo:1,sourceLocationId:shelfB},{lineNo:2,sourceLocationId:shelfB}]},ownerToken],
@@ -121,7 +122,7 @@ try{
   assert.equal((await db.query("SELECT collected_branch_id FROM invoice_payments WHERE shop_id=$1 AND invoice_id=$2",[shop,pid])).rows[0].collected_branch_id,branchB);
   console.log('PASS distinct physical handover branches, immutable issue/collection and same-key replay');
   const detail=ok(await send('/orders/'+pid));
-  assert.equal(detail.g16FullReturnLineLocations.length,2);assert.equal(detail.g16PartialReturnEnabled,false);
+  assert.equal(detail.g16FullReturnLineLocations.length,2);assert.equal(detail.g16PartialReturnEnabled,combined);
   const ret={scope:'FULL_RETURN',confirmed:true,reason:'Inspected physical cross-branch return',expectedCreditMinor:500,refundAmountMinor:150,
     method:'MANUAL_BANK',branchId:branchB,receivedItems:[{invoiceLineId:l1.id,quantity:'1',inspected:true,returnLocationId:shelfA},{invoiceLineId:l2.id,quantity:'2',inspected:true,returnLocationId:shelfB}]};
   const returnPath='/orders/'+pid+'/returns';
@@ -140,4 +141,146 @@ try{
   assert.deepEqual(await balances(),initial);
   console.log('PASS paid undelivered original reservation release and refund');
   console.log('AGENT_D_CROSS_BRANCH_ORDER 5/5 PASS');
+  const partially=ok(await send('/orders',{...draft,initialPayments:[payment]})),partialId=partially.order.invoiceId;
+  const [aLine,bLine]=partially.order.lineItems;
+  const path='/orders/'+partialId;
+  ok(await send(path+'/handovers',{items:[{invoiceLineId:aLine.id,quantity:'1'}],handedOverOn:today}));
+  ok(await send(path+'/handovers',{items:[{invoiceLineId:bLine.id,quantity:'2'}],handedOverOn:today}));
+  const partialBase={scope:'PARTIAL_ITEMS',confirmed:true,reason:'Inspected cross-branch partial return',expectedCreditBeforeMinor:0,
+    expectedCreditMinor:100,refundAmountMinor:0,returnLocationId:shelfB,
+    items:[{invoiceLineId:bLine.id,quantity:'1',receivedQuantity:'1',inspected:true,restockable:true}]};
+  const beforePartial=await balances();
+  if(!combined){
+   assert.equal(ok(await send(path)).g16PartialReturnEnabled,false);
+   const notReady=await send(path+'/returns',partialBase);
+   assert.equal(notReady.statusCode,409,notReady.body);
+   assert.deepEqual(await balances(),beforePartial);
+  }
+  const signature='public.g16_apply_original_partial_return(uuid,uuid,uuid,uuid,text,bigint,uuid,jsonb)';
+  const partialACL=async()=> (await db.query("SELECT pg_get_userbyid(proowner) owner,proacl,prosecdef,proconfig FROM pg_proc WHERE oid=to_regprocedure($1)",[signature])).rows[0];
+  const originalPartialACL=await partialACL();assert.ok(originalPartialACL);
+  if(!combined)await db.query(await readFile(new URL('../sql/candidates/agent_d_g16_cross_branch_partial_return_UNNUMBERED.sql',import.meta.url),'utf8'));
+  assert.deepEqual(await partialACL(),originalPartialACL);
+  assert.equal(ok(await send(path)).g16PartialReturnEnabled,true);
+  for(const bad of [{...partialBase,returnLocationId:shelfA},{...partialBase,returnLocationId:undefined},
+    {...partialBase,expectedCreditMinor:200,items:[...partialBase.items,{invoiceLineId:aLine.id,quantity:'1',receivedQuantity:'1',inspected:true,restockable:true}]}]){
+    const denied=await send(path+'/returns',bad);assert.equal(denied.statusCode,422,denied.body);assert.deepEqual(await balances(),beforePartial);
+  }
+  const quote=ok(await send(path+'/returns/preview',{scope:'PARTIAL_ITEMS',refundAmountMinor:0,items:partialBase.items}));
+  assert.equal(quote.expectedCreditMinor,100);
+  const k=randomUUID(),pair=await Promise.all([send(path+'/returns',partialBase,k),send(path+'/returns',partialBase,k)]);
+  const first=ok(pair[0]);assert.equal(ok(pair[1]).returnId,first.returnId);
+  assert.deepEqual(pair.map(x=>x.statusCode).sort(),[200,201]);
+  assert.equal(first.effects[0].restockedPieces,1);
+  assert.equal((await send(path+'/returns',partialBase)).statusCode,409);
+  const localB=await balances();assert.equal(localB.find(x=>x.location_id===shelfB).physical,3);
+  const second={...partialBase,expectedCreditBeforeMinor:100,expectedCreditMinor:300,refundAmountMinor:50,method:'MANUAL_BANK',branchId:branchA,returnLocationId:shelfA,
+    items:[{invoiceLineId:aLine.id,quantity:'3',receivedQuantity:'1',inspected:true,restockable:true}]};
+  assert.equal(ok(await send(path+'/returns',second)).effects[0].releasedPieces,2);
+  const last={...partialBase,expectedCreditBeforeMinor:400,refundAmountMinor:100,method:'MANUAL_BANK',branchId:branchA};
+  const terminal=ok(await send(path+'/returns',last));
+  assert.equal(terminal.status,'REFUNDED');assert.equal(terminal.cumulativeCreditMinor,500);assert.equal(terminal.cumulativeRefundMinor,150);
+  assert.equal(terminal.refundBranchId,branchA);assert.equal(terminal.allReturned,true);
+  assert.deepEqual(await balances(),initial);
+  assert.deepEqual((await db.query("SELECT on_hand_base::int physical,unknown_base::int unknown,known_asset_minor::int asset FROM cogs_product_valuations WHERE shop_id=$1 AND product_id=$2",[shop,sku])).rows[0],{physical:10,unknown:0,asset:400});
+  const partialMovements=(await db.query(`SELECT l.source_location_id,m.location_id,m.delta_pieces::int quantity
+    FROM stock_movements m JOIN invoice_lines l ON l.shop_id=m.shop_id AND l.id=m.invoice_line_id
+    WHERE m.shop_id=$1 AND l.invoice_id=$2 AND m.kind='RETURN' AND m.order_partial_return_id IS NOT NULL`,[shop,partialId])).rows;
+  assert.equal(partialMovements.length,3);assert.ok(partialMovements.every(m=>m.source_location_id===m.location_id&&m.quantity===1));
+  console.log('AGENT_D_CROSS_BRANCH_PARTIAL_RETURN 1/1 PASS: readiness, quote, wrong shelf/mixed denial, concurrent replay, repeated return and cancellation, terminal refund, exact original stock/COGS');
+  const {runAuthorizedReservationExpiry}=await import('../src/branch/g16-expiry-worker.js');
+  const expiryOrder=ok(await send('/orders',{...draft,reservationExpiresOn:today,autoReleaseReservation:true}));
+  assert.equal(expiryOrder.order.autoReleaseReservation,true);
+  const expiryId=expiryOrder.order.invoiceId;
+  const orderedLines=expiryOrder.order.lineItems.map((l:{id:string})=>l.id).sort() as string[];
+  const beforeExpiry=await balances();
+  const login='g16_expiry_qa_'+randomUUID().replaceAll('-','').slice(0,12);
+  await db.query('CREATE ROLE '+login+' LOGIN INHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION');
+  await db.query('GRANT ozzyl_g16_expiry_executor TO '+login+' WITH INHERIT TRUE');
+  const w=new pg.Pool({connectionString:'postgres://'+login+'@'+target,max:3});
+  try{
+    await db.query("INSERT INTO g16_expiry_worker_assignments(shop_id,login_oid,login_name,valid_until,approval_reference) SELECT $1,oid,rolname,now()+interval '1 day','Synthetic cross-branch operator grant' FROM pg_roles WHERE rolname=$2",[shop,login]);
+    assert.deepEqual(await runAuthorizedReservationExpiry(w,shop,10),[]);
+    await seed(async tx=>{
+      await tx.query('ALTER TABLE invoices DISABLE TRIGGER g16_original_expiry_guard');
+      await tx.query("UPDATE invoices SET reservation_expires_on=((now() AT TIME ZONE 'Asia/Dhaka')::date-1) WHERE shop_id=$1 AND id=$2",[shop,expiryId]);
+      await tx.query('ALTER TABLE invoices ENABLE TRIGGER g16_original_expiry_guard');
+    });
+    // The second ORIGINAL release deliberately fails; both shelves must remain reserved.
+    await db.query("CREATE FUNCTION public.qa_cross_expiry_fail_second() RETURNS trigger LANGUAGE plpgsql AS $qa$ BEGIN IF NEW.source_kind='RELEASE' AND NEW.source_id::text=TG_ARGV[0] THEN RAISE EXCEPTION 'G16_QA_CROSS_BRANCH_SECOND_LINE' USING ERRCODE='23514'; END IF; RETURN NEW; END $qa$");
+    try{
+      assert.match(orderedLines[1],/^[0-9a-f-]{36}$/);
+      await db.query("CREATE TRIGGER qa_cross_expiry_fail_second BEFORE INSERT ON public.location_stock_events FOR EACH ROW EXECUTE FUNCTION public.qa_cross_expiry_fail_second('"+orderedLines[1]+"')");
+      assert.deepEqual(await runAuthorizedReservationExpiry(w,shop,1),[{invoiceId:expiryId,result:'ERROR',code:'G16_QA_CROSS_BRANCH_SECOND_LINE'}]);
+      assert.deepEqual(await balances(),beforeExpiry);
+      assert.equal((await db.query("SELECT status FROM invoices WHERE shop_id=$1 AND id=$2",[shop,expiryId])).rows[0].status,'POSTED');
+      assert.equal((await db.query("SELECT count(*)::int n FROM location_stock_events WHERE shop_id=$1 AND source_kind='RELEASE' AND source_id=ANY($2::uuid[])",[shop,orderedLines])).rows[0].n,0);
+      assert.equal((await db.query("SELECT count(*)::int n FROM audit_events WHERE shop_id=$1 AND target_id=$2 AND action='ORDER_CANCELLED'",[shop,expiryId])).rows[0].n,0);
+      assert.equal((await db.query("SELECT attempts FROM g16_expiry_attempt_state WHERE shop_id=$1 AND invoice_id=$2",[shop,expiryId])).rows[0].attempts,1);
+    }finally{
+      await db.query('DROP TRIGGER IF EXISTS qa_cross_expiry_fail_second ON public.location_stock_events');
+      await db.query('DROP FUNCTION public.qa_cross_expiry_fail_second()');
+    }
+    assert.deepEqual(await runAuthorizedReservationExpiry(w,shop,1),[],'retry cooldown enforced');
+    await seed(async tx=>{await tx.query("UPDATE g16_expiry_attempt_state SET last_attempt_at=now()-interval '1 hour',retry_after=now()-interval '1 minute' WHERE shop_id=$1 AND invoice_id=$2",[shop,expiryId]);});
+    const call=async()=>{const c=await w.connect();try{await c.query('BEGIN');await c.query("SELECT set_config('app.shop_id',$1,true)",[shop]);
+      const result=await c.query("SELECT public.g16_expire_original_authorized_order($1,$2) AS result",[shop,expiryId]);await c.query('COMMIT');return result.rows[0].result;
+    }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}};
+    assert.deepEqual((await Promise.all([call(),call()])).sort(),['CLOSED','EXPIRED']);
+    assert.deepEqual(await balances(),initial);
+    assert.deepEqual((await db.query("SELECT status,void_branch_id,paid_minor::int paid FROM invoices WHERE shop_id=$1 AND id=$2",[shop,expiryId])).rows[0],
+      {status:'VOIDED',void_branch_id:branchA,paid:0});
+    const events=(await db.query("SELECT location_id,source_id,delta_reserved_base::int delta,delta_physical_base::int physical FROM location_stock_events WHERE shop_id=$1 AND source_kind='RELEASE' AND source_id=ANY($2::uuid[])",[shop,orderedLines])).rows;
+    assert.equal(events.length,2);
+    assert.deepEqual(new Map(events.map(e=>[e.location_id,[e.delta,e.physical]])),new Map([[shelfA,[-3,0]],[shelfB,[-2,0]]]));
+    assert.equal((await db.query("SELECT count(*)::int n FROM refund_records WHERE shop_id=$1 AND invoice_id=$2",[shop,expiryId])).rows[0].n,0);
+    console.log('AGENT_D_CROSS_BRANCH_EXPIRY 1/1 PASS: both reservations rollback on second-shelf failure, cooldown, concurrent retry, exact single release and canonical void');
+  }finally{await w.end();await db.query('DROP ROLE IF EXISTS '+login);}
+  assert.equal(ok(await send('/inventory-locations')).splitOrderReady,true);
+  assert.equal(ok(await send('/inventory-locations',undefined,randomUUID(),cashierToken)).splitOrderReady,false);
+  const split={...draft,lineSources:undefined,lines:[{...draft.lines[0],quantity:'5'}],
+    lineAllocations:[{lineNo:1,allocations:[{sourceLocationId:shelfA,quantity:'3'},{sourceLocationId:shelfB,quantity:'2'}]}]};
+  const reject=async(body:object,token=ownerToken)=>{
+    const denied=await send('/orders',body,randomUUID(),token);
+    assert.ok(denied.statusCode>=400&&denied.statusCode<500,denied.body);
+    assert.deepEqual(await balances(),initial);
+  };
+  await reject(split,cashierToken);
+  await reject({...split,handoverMethod:'TAKE_NOW'});
+  await reject({...split,lineAllocations:[{lineNo:1,allocations:[{sourceLocationId:shelfA,quantity:'3'},{sourceLocationId:shelfA,quantity:'2'}]}]});
+  await reject({...split,lineAllocations:[{lineNo:1,allocations:[{sourceLocationId:shelfA,quantity:'3'},{sourceLocationId:shelfB,quantity:'1'}]}]});
+  await reject({...split,lineSources:[{lineNo:1,sourceLocationId:shelfA}]});
+  await reject({...split,lines:[{...split.lines[0],quantity:'6'}],lineAllocations:[{lineNo:1,allocations:[{sourceLocationId:shelfA,quantity:'5'},{sourceLocationId:shelfB,quantity:'1'}]}]});
+  await reject({...split,lines:[...split.lines,{...draft.lines[0],quantity:'1'}],discount:{mode:'FIXED',amountMinor:1}});
+  const splitKey=randomUUID(),splitPair=await Promise.all([send('/orders',split,splitKey),send('/orders',split,splitKey)]);
+  assert.deepEqual(splitPair.map(r=>r.statusCode).sort(),[200,201]);
+  const logical=ok(splitPair[0]),logicalId=logical.order.invoiceId,logicalLines=logical.order.lineItems;
+  assert.equal(ok(splitPair[1]).order.invoiceId,logicalId);
+  assert.equal(logical.order.totalMinor,500);assert.equal(logicalLines.length,2);
+  const expectedGroup={inputLineNo:1,productId:sku,quantity:'5',unitPriceMinor:100,parts:[
+    {invoiceLineId:logicalLines[0].id,sourceLocationId:shelfA,quantity:'3'},
+    {invoiceLineId:logicalLines[1].id,sourceLocationId:shelfB,quantity:'2'}]};
+  assert.deepEqual(logical.g16SourceAllocationGroups,[expectedGroup]);
+  assert.deepEqual(ok(await send('/orders/'+logicalId)).g16SourceAllocationGroups,[expectedGroup]);
+  assert.equal((await db.query("SELECT count(*)::int n FROM line_location_reservations WHERE shop_id=$1 AND invoice_id=$2",[shop,logicalId])).rows[0].n,2);
+  ok(await send('/orders/'+logicalId+'/handovers',{handedOverOn:today,items:[{invoiceLineId:logicalLines[1].id,quantity:'2'}]}));
+  ok(await send('/orders/'+logicalId+'/handovers',{handedOverOn:today,items:[{invoiceLineId:logicalLines[0].id,quantity:'1'}]}));
+  const splitReturn={scope:'PARTIAL_ITEMS',confirmed:true,reason:'Original split allocation inspected return',expectedCreditBeforeMinor:0,expectedCreditMinor:200,refundAmountMinor:0,returnLocationId:shelfB,
+    items:[{invoiceLineId:logicalLines[1].id,quantity:'2',receivedQuantity:'2',inspected:true,restockable:true}]};
+  assert.equal(ok(await send('/orders/'+logicalId+'/returns',splitReturn)).effects[0].restockedPieces,2);
+  const closedSplit=ok(await send('/orders/'+logicalId+'/returns',{...splitReturn,expectedCreditBeforeMinor:200,expectedCreditMinor:300,returnLocationId:shelfA,
+    items:[{invoiceLineId:logicalLines[0].id,quantity:'3',receivedQuantity:'1',inspected:true,restockable:true}]}));
+  assert.equal(closedSplit.allReturned,true);assert.deepEqual(await balances(),initial);
+  assert.deepEqual(ok(await send('/orders/'+logicalId)).g16SourceAllocationGroups,[expectedGroup]);
+  const same={...split,lineAllocations:[{lineNo:1,allocations:[{sourceLocationId:shelfA,quantity:'3'},{sourceLocationId:shelfC,quantity:'2'}]}]};
+  const sameOrder=ok(await send('/orders',same)),sameId=sameOrder.order.invoiceId;
+  const sameLines=sameOrder.order.lineItems;
+  assert.equal(ok(await send('/orders/'+sameId)).g16PartialReturnEnabled,true);
+  ok(await send('/orders/'+sameId+'/handovers',{handedOverOn:today,items:[{invoiceLineId:sameLines[1].id,quantity:'2'}]}));
+  ok(await send('/orders/'+sameId+'/returns',{...splitReturn,returnLocationId:shelfC,items:[{invoiceLineId:sameLines[1].id,quantity:'2',receivedQuantity:'2',inspected:true,restockable:true}]}));
+  const sameFinal=ok(await send('/orders/'+sameId+'/returns',{...splitReturn,returnLocationId:undefined,expectedCreditBeforeMinor:200,expectedCreditMinor:300,
+    items:[{invoiceLineId:sameLines[0].id,quantity:'3',receivedQuantity:'0',inspected:false,restockable:false}]}));
+  assert.equal(sameFinal.allReturned,true);assert.deepEqual(await balances(),initial);
+  assert.deepEqual((await db.query("SELECT on_hand_base::int physical,unknown_base::int unknown,known_asset_minor::int asset FROM cogs_product_valuations WHERE shop_id=$1 AND product_id=$2",[shop,sku])).rows[0],{physical:10,unknown:0,asset:400});
+  console.log('AGENT_D_LOGICAL_LINE_SPLIT 1/1 PASS: exact sub-lines, immutable provenance, duplicate/insufficient/rounding denial, concurrent create, cross-branch and same-branch return, COGS conservation');
 }finally{if(app)await app.close();await db.end();}

@@ -1265,25 +1265,40 @@ try{
   // Exact serial exchange through original purchase, checkout, return and settlement writers.
   process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED='1';
   const serialOld=randomUUID(),serialNew=randomUUID(),serialSupplier=randomUUID(),serialPO=randomUUID(),oldPOLine=randomUUID(),newPOLine=randomUUID();
-  const oldKey='OLD-EXACT-'+token.toUpperCase(),newKey='NEW-EXACT-'+token.toUpperCase(),spareKey='SPARE-EXACT-'+token.toUpperCase();
+  const oldKey='OLD-EXACT-'+token.toUpperCase(),newKey='NEW-EXACT-'+token.toUpperCase(),spareKey='SPARE-EXACT-'+token.toUpperCase(),carryKey='CARRY-EXACT-'+token.toUpperCase();
   await owner.query("INSERT INTO commerce_shop_capabilities(shop_id,capability,enabled,version,changed_by,change_reason) VALUES($1,'SERIAL_TRACKING',true,1,$2,'Synthetic acceptance only')",[shop,ownerId]);
   for(const [p,name,price] of [[serialOld,'SERIAL ORIGINAL',5000],[serialNew,'SERIAL REPLACEMENT',6000]]){
     await owner.query("INSERT INTO catalog_products(shop_id,id,name,unit_price_minor,active,track_stock,stock_on_hand,unit_code) VALUES($1,$2,$3,$4,true,true,0,'PCS')",[shop,p,name,price]);
     await owner.query("INSERT INTO electronics_product_profiles(shop_id,product_id,serial_tracking_enabled,brand_warranty_months,shop_warranty_months,updated_by) VALUES($1,$2,true,12,6,$3)",[shop,p,ownerId]);
   }
   await owner.query("INSERT INTO retail_suppliers(shop_id,id,name,created_by) VALUES($1,$2,'Synthetic serial supplier',$3)",[shop,serialSupplier,ownerId]);
-  await owner.query("INSERT INTO purchase_orders(shop_id,id,supplier_id,status,total_minor,created_by,confirmed_by,confirmed_at) VALUES($1,$2,$3,'ORDERED',300,$4,$4,now())",[shop,serialPO,serialSupplier,ownerId]);
-  for(const [line,p,qty,lineNo] of [[oldPOLine,serialOld,2,1],[newPOLine,serialNew,1,2]])
+  await owner.query("INSERT INTO purchase_orders(shop_id,id,supplier_id,status,total_minor,created_by,confirmed_by,confirmed_at) VALUES($1,$2,$3,'ORDERED',400,$4,$4,now())",[shop,serialPO,serialSupplier,ownerId]);
+  for(const [line,p,qty,lineNo] of [[oldPOLine,serialOld,3,1],[newPOLine,serialNew,1,2]])
     await owner.query("INSERT INTO purchase_order_lines(shop_id,id,purchase_order_id,product_id,line_no,product_name,sale_unit_code,package_label,base_units_per_pack,pack_quantity,ordered_base_units,unit_cost_minor,line_total_minor) VALUES($1,$2,$3,$4,$5,'Synthetic serial','PCS','Piece',1,$6::integer,$6::integer,100,$7)",[shop,line,serialPO,p,lineNo,qty,qty*100]);
   const receipt=await reportApp.inject({method:'POST',url:route+'/purchases/'+serialPO+'/receipts',
     headers:{cookie:'ozzyl_session='+ownerBearer,'x-ozzyl-client':'1','idempotency-key':'serial_grn_'+randomUUID().replace(/-/g,'')},
-    payload:{reference:'Synthetic original GRN',lines:[{purchaseOrderLineId:oldPOLine,receivePacks:'2',serialNumbers:[oldKey,spareKey]},{purchaseOrderLineId:newPOLine,receivePacks:'1',serialNumbers:[newKey]}]}});
+    payload:{reference:'Synthetic original GRN',lines:[{purchaseOrderLineId:oldPOLine,receivePacks:'3',serialNumbers:[oldKey,spareKey,carryKey]},{purchaseOrderLineId:newPOLine,receivePacks:'1',serialNumbers:[newKey]}]}});
   assert.equal(receipt.statusCode,201,receipt.body);
   const serialSale=await db.scopedTx(shop,tx=>createOrder(tx,shop,ownerId,{
     customer:{name:'Synthetic Customer',phone:'+8801712345678'},
     lines:[{description:'SERIAL ORIGINAL',quantity:'1',unitPriceMinor:5000,productId:serialOld,requiresDelivery:true,serialNumbers:[oldKey]}],
     handoverMethod:'TAKE_NOW',initialPayments:[{amountMinor:5000,method:'MANUAL_BANK',receivedOn:verifiedDay}]
   },stockPort));
+  // Disabled runtime must never turn historical serials into count-only returns.
+  process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED='0';
+  const protectedInvoice=serialSale.order.invoiceId,protectedLine=serialSale.order.lineItems[0].id;
+  const readGuardState=()=>db.scopedTx(shop,tx=>tx.query("SELECT (SELECT state FROM electronics_serial_units WHERE shop_id=$1 AND serial_key=$2) state,(SELECT count(*)::int FROM invoice_order_partial_returns WHERE shop_id=$1 AND invoice_id=$3) returns,(SELECT count(*)::int FROM refund_records WHERE shop_id=$1 AND invoice_id=$3) refunds,(SELECT stock_on_hand::text FROM catalog_products WHERE shop_id=$1 AND id=$4) stock",[shop,oldKey,protectedInvoice,serialOld]));
+  const protectedBefore=await readGuardState();
+  await failCode(db.scopedTx(shop,tx=>returnPartialTrackedOrder(tx,actor,protectedInvoice,{
+    scope:'PARTIAL_ITEMS',confirmed:true,reason:'Historical serial disabled guard',
+    expectedCreditBeforeMinor:0,expectedCreditMinor:5000,refundAmountMinor:5000,method:'MANUAL_BANK',
+    items:[{invoiceLineId:protectedLine,quantity:'1',receivedQuantity:'1',inspected:true,restockable:false}]
+  })),'SERIAL_HISTORICAL_CUSTODY_FEATURE_REQUIRED');
+  const serialAdapter=await import('../src/electronics-serial-canonical.js');
+  await failCode(db.scopedTx(shop,tx=>serialAdapter.applyCanonicalFullReturnedSerials(tx,shop,protectedInvoice,ownerId,[])),'SERIAL_HISTORICAL_CUSTODY_FEATURE_REQUIRED');
+  assert.deepEqual((await readGuardState()).rows,protectedBefore.rows);
+  process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED='1';
+  check('runtime-disabled historical serial return: actual nonstock partial return and full return adapter fail closed with original custody, stock and financial rows unchanged');
   const serialBody=payload(serialSale.order.invoiceId,serialSale.order.lineItems[0].id);
   serialBody.intent.replacementProductId=serialNew;
   serialBody.intent.originalSerialNumbers=[oldKey];serialBody.intent.replacementSerialNumbers=[newKey];
@@ -1381,6 +1396,69 @@ try{
   const wRead=await inject(route+'/exchanges/'+warrantyInvoice+'/receipts/'+wKey,ownerBearer);
   assert.equal(wRead.statusCode,200,wRead.body);assert.deepEqual(wRead.json().receipt.serialEvidence.warrantyReplacement,wEvidence);
   check('approved equal-value exact warranty replacement: no physical cash, old nonstock and new delivered serial, explicit new-sale warranty, terminal claim event, immutable original entitlement, duplicate and rollback protection');
+  // Carryover from the exact replacement sale: new catalog policy MUST NOT extend the original expiry.
+  const cUnit=await db.scopedTx(shop,tx=>tx.query("SELECT id,invoice_line_id FROM electronics_serial_units WHERE shop_id=$1 AND serial_key=$2",[shop,spareKey]));
+  const cOpen=await warrantyPost('serial-claims',{serialUnitId:cUnit.rows[0].id,complaint:'Synthetic subsequent defect; original terms retained'});
+  assert.equal(cOpen.statusCode,201,cOpen.body);
+  const cClaim=cOpen.json().id;
+  const cApprove=await warrantyPost('claims/'+cClaim+'/status',{status:'REPLACEMENT_APPROVED',note:'Exact same product replacement approved'});
+  assert.equal(cApprove.statusCode,200,cApprove.body);
+  const cBody=payload(wReceipt.replacementInvoiceId,cUnit.rows[0].invoice_line_id);
+  cBody.intent.replacementProductId=serialOld;cBody.intent.expectedReplacementUnitPriceMinor=5000;
+  cBody.intent.originalSerialNumbers=[spareKey];cBody.intent.replacementSerialNumbers=[carryKey];
+  cBody.intent.warrantyReplacement={claimId:cClaim,coveragePolicy:'REMAINING_ORIGINAL_TERMS'};
+  cBody.collectedNowMinor='0';delete cBody.collectionMethod;cBody.returnRestockable=false;
+  const notInstalled=await httpPost(ownerBearer,serialRequestKey(),cBody);
+  assert.equal(notInstalled.statusCode,409,notInstalled.body);assert.equal(notInstalled.json().code,'G10_WARRANTY_CARRYOVER_SCHEMA_PENDING');
+  await owner.query(sqlRead('../sql/candidates/serial_p0_warranty_carryover_UNNUMBERED.sql'));
+  await owner.query("UPDATE electronics_product_profiles SET brand_warranty_months=24,shop_warranty_months=18,brand_terms='Changed brand terms',shop_terms='Changed shop terms' WHERE shop_id=$1 AND product_id=$2",[shop,serialOld]);
+  const cOriginal=await db.scopedTx(shop,tx=>tx.query("SELECT * FROM electronics_serial_warranties WHERE shop_id=$1 AND id=$2",[shop,wEvidence.replacementWarrantyId]));
+  assert.equal(cOriginal.rows[0].brand_warranty_months,12);assert.equal(cOriginal.rows[0].shop_warranty_months,6);
+  // The generic app cannot mint carryover; even the dedicated executor cannot
+  // commit an invented link without the actual old return, new delivery and allocation.
+  const carryUnit=await db.scopedTx(shop,tx=>tx.query("SELECT id FROM electronics_serial_units WHERE shop_id=$1 AND serial_key=$2",[shop,carryKey]));
+  const forgedCarry=tx=>tx.query(`INSERT INTO electronics_serial_warranties(shop_id,unit_id,invoice_line_id,brand,model,brand_warranty_months,shop_warranty_months,brand_terms,shop_terms,carryover_from_warranty_id,carryover_claim_id)
+     SELECT shop_id,$2,$3,brand,model,brand_warranty_months,shop_warranty_months,brand_terms,shop_terms,id,$5 FROM electronics_serial_warranties WHERE shop_id=$1 AND id=$4`,[shop,carryUnit.rows[0].id,warrantyLine,cOriginal.rows[0].id,cClaim]);
+  await failCode(db.scopedTx(shop,forgedCarry),'42501');
+  await failCode(scopedG10ExchangeTx(shop,forgedCarry),'23514');
+  const cQuote=await db.scopedTx(shop,tx=>readG10ExchangeQuoteTx(tx,actor,{...quoteInput(wReceipt.replacementInvoiceId,cUnit.rows[0].invoice_line_id),replacementProductId:serialOld,returnRestockable:false}),{isolation:'REPEATABLE READ',readOnly:true});
+  assert.equal(cQuote.warrantyCarryoverReady,true);
+  const cKey=serialRequestKey(),cResult=await httpPost(ownerBearer,cKey,cBody);
+  assert.equal(cResult.statusCode,201,cResult.body);
+  const cEvidence=cResult.json().serialEvidence.warrantyReplacement;
+  assert.equal(cEvidence.coveragePolicy,'REMAINING_ORIGINAL_TERMS');
+  assert.equal(cEvidence.originalWarrantyId,cOriginal.rows[0].id);
+  const cNew=await db.scopedTx(shop,tx=>tx.query("SELECT * FROM electronics_serial_warranties WHERE shop_id=$1 AND id=$2",[shop,cEvidence.replacementWarrantyId]));
+  assert.equal(cNew.rows[0].carryover_from_warranty_id,cOriginal.rows[0].id);assert.equal(cNew.rows[0].carryover_claim_id,cClaim);
+  for(const field of ['brand','model','brand_warranty_months','shop_warranty_months','brand_terms','shop_terms','started_at','brand_expires_at','shop_expires_at'])assert.deepEqual(cNew.rows[0][field],cOriginal.rows[0][field],field);
+  assert.deepEqual((await db.scopedTx(shop,tx=>tx.query("SELECT * FROM electronics_serial_warranties WHERE shop_id=$1 AND id=$2",[shop,cEvidence.originalWarrantyId]))).rows,cOriginal.rows);
+  const cRecovered=await inject(route+'/exchanges/'+wReceipt.replacementInvoiceId+'/receipts/'+cKey,ownerBearer);
+  assert.equal(cRecovered.statusCode,200,cRecovered.body);assert.deepEqual(cRecovered.json().receipt.serialEvidence.warrantyReplacement,cEvidence);
+  assert.equal((await httpPost(ownerBearer,serialRequestKey(),cBody)).statusCode,409);
+  await assert.rejects(db.scopedTx(shop,tx=>tx.query("UPDATE electronics_serial_warranties SET started_at=started_at+interval '1 month' WHERE shop_id=$1 AND id=$2",[shop,cEvidence.replacementWarrantyId])),/SERIAL_WARRANTY/);
+  check('exact remaining-original warranty terms: staged schema denial, actual carryover on subsequent replacement, changed catalog terms ignored, immutable original dates, duplicate protection and receipt');
+  const carryReceipt=cResult.json(),carryInvoice=carryReceipt.replacementInvoiceId;
+  const carryBill=await inject(route+'/bills/'+carryInvoice+'/receipt',ownerBearer);
+  assert.equal(carryBill.statusCode,200,carryBill.body);
+  const carryPrint=carryBill.json().lines.flatMap(l=>l.originalSerials??[]).find(s=>s.warrantyId===cEvidence.replacementWarrantyId);
+  assert.ok(carryPrint);assert.equal(carryPrint.serialNumber,carryKey);assert.equal(carryPrint.carryoverSerialNumber,spareKey);
+  assert.equal(carryPrint.carryoverFromWarrantyId,cEvidence.originalWarrantyId);assert.equal(carryPrint.carryoverClaimId,cClaim);
+  assert.ok(carryPrint.handedOverOn);assert.ok(carryPrint.deliveredRecordedAt);assert.ok(carryPrint.carryoverInvoiceNumber);
+  const {originalSerialPrintLines}=await import('../shared/serial-invoice-print.ts');
+  const en=originalSerialPrintLines([carryPrint],'en').join('\n'),bn=originalSerialPrintLines([carryPrint],'bn').join('\n');
+  assert.match(en,/Physical handover:/);assert.match(en,/remaining original warranty \(no restart\)/);assert.ok(en.includes(spareKey));assert.match(bn,/মেয়াদ পুনরায় শুরু হয়নি/);
+  assert.deepEqual(originalSerialPrintLines([carryPrint],'en',randomUUID()),[]);
+  const h=await inject(route+'/warranty/serials/'+carryPrint.unitId+'/history',ownerBearer);
+  assert.equal(h.statusCode,200,h.body);assert.equal(h.json().warranties[0].carryoverFromWarrantyId,cEvidence.originalWarrantyId);
+  assert.equal((await inject(route+'/warranty/serials/'+carryPrint.unitId+'/history',cashierBearer)).statusCode,403);
+  const {verifyHistoricalExchangeSerials}=await import('../src/commerce/exchange-serial-evidence.ts');
+  const inspect=raw=>db.scopedTx(shop,tx=>verifyHistoricalExchangeSerials(tx,shop,ownerId,carryReceipt.originalInvoiceId,carryReceipt.originalReturnEventId,carryInvoice,raw));
+  await inspect(carryReceipt.serialEvidence);
+  const fake=structuredClone(carryReceipt.serialEvidence);fake.replacement[0].deliveryEventId=randomUUID();
+  await failCode(inspect(fake),'G10_SERIAL_RECEIPT_ORIGINAL_PROOF_REQUIRED');
+  const badPolicy=structuredClone(carryReceipt.serialEvidence);badPolicy.warrantyReplacement.coveragePolicy='NEW_SALE_TERMS';
+  await failCode(inspect(badPolicy),'G10_SERIAL_RECEIPT_ORIGINAL_PROOF_REQUIRED');
+  check('historical carryover invoice and certificate: actual handover and original effective dates, previous serial/invoice, BN/EN print, owner-only history, original event proof rejects invented ID and wrong policy');
   process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED='0';
   }
   await owner.query('UPDATE memberships SET active=false WHERE shop_id=$1 AND user_id=$2',[shop,ownerId]);

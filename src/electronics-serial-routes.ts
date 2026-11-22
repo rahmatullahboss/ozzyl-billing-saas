@@ -5,6 +5,7 @@
 import {commerceDeploymentEnabled} from '../shared/commerce-capability-policy.js';
 import {requireShopCommerceCapability} from './commerce-shop-capability-authority.js';
 import type {FastifyInstance,FastifyRequest} from 'fastify';
+import {readOriginalUnitWarrantyHistoryTx} from './commerce/serial-invoice-history.js';
 import type {PoolClient} from 'pg';
 import {z,ZodError} from 'zod';
 import {shopActor,activeSubscription,cookieName,sessionTokenHash,type ShopActor} from './auth.js';
@@ -294,16 +295,10 @@ export function registerElectronicsSerialRoutes(app:FastifyInstance){
        handover_line_id AS "handoverLineId",note,recorded_at AS "recordedAt"
        FROM electronics_serial_events WHERE shop_id=$1 AND unit_id=$2
        ORDER BY recorded_at,id LIMIT 300`,[shopId,unitId]);
-     const warranties=await tx.query(`SELECT invoice_line_id AS "invoiceLineId",brand,model,
-       brand_warranty_months AS "brandWarrantyMonths",shop_warranty_months AS "shopWarrantyMonths",
-       brand_terms AS "brandTerms",shop_terms AS "shopTerms",
-       started_at AS "startedAt",brand_expires_at AS "brandExpiresAt",
-       shop_expires_at AS "shopExpiresAt"
-       FROM electronics_serial_warranties WHERE shop_id=$1 AND unit_id=$2
-       ORDER BY recorded_at,id`,[shopId,unitId]);
+     const warranties=await readOriginalUnitWarrantyHistoryTx(tx,shopId,unitId);
      const claims=await tx.query(`SELECT id,status,complaint,created_at AS "createdAt"
        FROM warranty_claims WHERE shop_id=$1 AND serial_unit_id=$2 ORDER BY created_at,id`,[shopId,unitId]);
-     return {unit:u.rows[0],events:events.rows,warranties:warranties.rows,claims:claims.rows};
+     return {unit:u.rows[0],events:events.rows,warranties,claims:claims.rows};
    },{readOnly:true});
  }));
 }

@@ -20,7 +20,7 @@ type BatchOption={id:string;batchNumber:string;expiresOn:string;pieces:string;re
 type SerialLane='dispatch'|'accepted'|'quarantine'|'lost'|'returned'|'reverse';
 type Line={id:string;productId:string;unitCode:string;progress:Progress;
   serialOptions?:{tracked:boolean;dispatch:SerialOption[];forward:SerialOption[];reverse:SerialOption[]};
-  batchOptions?:{tracked:boolean;dispatch:BatchOption[];forward:BatchOption[];reverse:BatchOption[];truncated:boolean};
+  batchOptions?:{tracked:boolean;dispatch:BatchOption[];forward:BatchOption[];reverse:BatchOption[];quarantineReady?:boolean;truncated:boolean};
   inTransitBase:number;forwardInTransitBase?:number;returnInTransitBase?:number};
 type TransferDetail={transfer:{id:string;status:string;revision:string;reason:string;destination_location_id?:string};
   lines:Line[];events:{id:string;action:string;createdAt:string;detail:unknown}[]};
@@ -29,7 +29,8 @@ type HistoricalDueBucket={knownDueMinor:string;knownInvoices:string;unknownInvoi
 type HistoricalDueSnapshot={cutoffAt?:string;completeDay?:boolean;branch:HistoricalDueBucket;attributed:HistoricalDueBucket;unattributed:HistoricalDueBucket;shop:HistoricalDueBucket};
 type MethodBucket={count:string;minor:string};
 type PaymentMethodDetail={direction:'COLLECTION'|'REFUND';method:string;internal:boolean;branch:MethodBucket;unattributed:MethodBucket;shop:MethodBucket};
-type FinancePeriodReport={paymentMethods?:PaymentMethodDetail[];historicalDue?:{opening:HistoricalDueSnapshot;closing:HistoricalDueSnapshot};branchId:string;from:string;to:string;events:{kind:string;
+type DisposalBucket={total:string;known:string;unknown:string;verifiedWriteOffMinor:string;exactWriteOffMinor:string|null};
+type FinancePeriodReport={inventoryDisposal?:{branch:DisposalBucket;attributed:DisposalBucket;unattributed:DisposalBucket;shop:DisposalBucket;basis:string;cashPosted:false}|null;paymentMethods?:PaymentMethodDetail[];historicalDue?:{opening:HistoricalDueSnapshot;closing:HistoricalDueSnapshot};branchId:string;from:string;to:string;events:{kind:string;
   branch:{count:string;minor:string};shop:{count:string;minor:string};unattributed:{count:string;minor:string}}[]};
 const financeEventLabels:Record<string,string>={
   INVOICE_ISSUED:'মূল বিল ইস্যু',INVOICE_VOIDED:'বিল বাতিল',RETURN_CREDIT:'রিটার্ন ক্রেডিট',
@@ -282,10 +283,10 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
   const batchSelected=(line:Line,lane:SerialLane)=>serialSelection['batch:'+line.id+':'+lane]??[];
   const batchPicker=(line:Line,lane:SerialLane)=>{
     const batch=line.batchOptions;if(!batch?.tracked)return null;
-    if(lane==='lost'||lane==='quarantine')return <small>Batch disposition pending</small>;
+    if(lane==='lost'||(lane==='quarantine'&&!batch.quarantineReady))return <small>Batch disposition pending</small>;
     const options=lane==='dispatch'?batch.dispatch:lane==='reverse'?batch.reverse:batch.forward;
-    const other=lane==='accepted'?'returned':lane==='returned'?'accepted':null;
-    const choices=options.filter(x=>!other||!batchSelected(line,other).includes(x.id));
+    const otherLanes:SerialLane[]=['accepted','quarantine','returned'];
+    const choices=options.filter(x=>!otherLanes.includes(lane)||!otherLanes.some(other=>other!==lane&&batchSelected(line,other).includes(x.id)));
     return <div className="g16-serial-picker"><label>সম্পূর্ণ অবশিষ্ট ব্যাচ / Whole lot
       <select aria-label={'Batch '+lane+' '+line.id} multiple disabled={pending} value={batchSelected(line,lane)} onChange={e=>{
         const ids=Array.from(e.currentTarget.selectedOptions,x=>x.value);
@@ -472,7 +473,7 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
               quarantinedBase:inputNumber(amount.quarantine),
               lostBase:inputNumber(amount.lost),returnedBase:inputNumber(amount.returned),
               ...(l.serialOptions?.tracked?{acceptedSerialIds:selectedIds(l,'accepted'),quarantinedSerialIds:selectedIds(l,'quarantine'),lostSerialIds:selectedIds(l,'lost'),returnedSerialIds:selectedIds(l,'returned')}:{}) ,
-              ...(l.batchOptions?.tracked?{acceptedBatchIds:batchSelected(l,'accepted'),returnedBatchIds:batchSelected(l,'returned')}:{})};
+              ...(l.batchOptions?.tracked?{acceptedBatchIds:batchSelected(l,'accepted'),returnedBatchIds:batchSelected(l,'returned'),...(l.batchOptions.quarantineReady?{quarantinedBatchIds:batchSelected(l,'quarantine')}:{})}:{})};
           }).filter(l=>l.acceptedBase+l.quarantinedBase+l.lostBase+l.returnedBase>0);
           void action(()=>requestJson(shopId,'/inventory-transfers/'+selectedTransfer+'/receipts','POST',{
             expectedRevision:number(detail.transfer.revision),lines,
@@ -484,7 +485,7 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
             {detail.lines.map(l=><tr key={l.id}><td>{products.find(p=>p.id===l.productId)?.name??l.productId}</td>
               {(['accepted','quarantine','lost','returned'] as const).map(field=><td key={field}>
                 <input aria-label={field+' '+l.id} inputMode="numeric" value={receiptAmount[l.id]?.[field]??'0'}
-                  readOnly={!!l.batchOptions?.tracked} disabled={(field==='lost'&&!owner)||!!l.batchOptions?.tracked&&(field==='lost'||field==='quarantine')}
+                  readOnly={!!l.batchOptions?.tracked} disabled={(field==='lost'&&!owner)||!!l.batchOptions?.tracked&&(field==='lost'||(field==='quarantine'&&!l.batchOptions.quarantineReady))}
                   onChange={e=>setReceiptAmount(s=>({...s,[l.id]:{
                     ...(s[l.id]??{accepted:'0',quarantine:'0',lost:'0',returned:'0'}),
                     [field]:e.target.value
@@ -497,7 +498,7 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
           <label>পরিদর্শন / ক্ষতি প্রমাণ<input value={inspection} onChange={e=>setInspection(e.target.value)}
             placeholder="অনুমোদিত physical inspection evidence"/></label>
 
-          <button className="primary" disabled={pending}>Receive / Reconcile</button>
+          <button className="primary" disabled={pending||detail.lines.some(l=>l.batchOptions?.tracked&&number(receiptAmount[l.id]?.quarantine??'0')>0&&(!l.batchOptions.quarantineReady||!quarantineLocation||inspection.trim().length<12))}>Receive / Reconcile</button>
         </form>}
         {owner&&['DISPATCHED','PARTIALLY_RECEIVED'].includes(transferStatus)&&<G16SealedShortage key={shopId+':'+detail.transfer.id+':'+detail.transfer.revision} shopId={shopId} transferId={detail.transfer.id} revision={detail.transfer.revision} disabled={pending}
           roots={detail.lines.flatMap(l=>(l.serialOptions?.forward??[]).flatMap(p=>p.shortageAllowed&&p.packKind&&p.members&&p.members.length>1&&p.members.length===p.memberIds?.length?[{id:p.id,lineId:l.id,packKind:p.packKind,members:p.members}]:[]))}
@@ -582,6 +583,14 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
             </tr>)}</tbody>
           </table>
           <p className="g16-muted">এক্সচেঞ্জ ক্রেডিট প্রকৃত টাকা আদায় বা ফেরত নয়। নগদ রিফান্ড রেকর্ড প্রকৃত ড্রয়ার পেআউট থেকে আলাদা। ব্যাংক ও মোবাইল রেকর্ড provider settlement যাচাই করে না।</p>
+        </section>}
+        {report.financePeriod.inventoryDisposal&&<section>
+          <h3>কোয়ারেন্টাইন পণ্য নিষ্পত্তির মূল্যহ্রাস (Inventory write-off)</h3>
+          <table aria-label="Inventory disposal valuation" style={{width:'100%',textAlign:'left'}}>
+            <thead><tr><th>হিসাব</th><th>নিষ্পত্তি</th><th>যাচাইকৃত খরচ</th><th>সম্পূর্ণ খরচ</th></tr></thead>
+            <tbody>{(['branch','unattributed','shop'] as const).map(scope=>{const d=report.financePeriod!.inventoryDisposal![scope];return <tr key={scope}><th>{scope==='branch'?'এই শাখা':scope==='shop'?'সম্পূর্ণ দোকান':'শাখা অজ্ঞাত'}</th><td>{d.total} (অজানা {d.unknown})</td><td>{money(d.verifiedWriteOffMinor)}</td><td>{d.exactWriteOffMinor===null?'অজানা':money(d.exactWriteOffMinor)}</td></tr>;})}</tbody>
+          </table>
+          <p className="g16-muted">মূল PCS quarantine disposal-এর দোকানভিত্তিক weighted-average cost; নগদ বা ব্যাংক প্রদান নয়, পৃথক শাখার ক্রয়মূল্যও নয়। অন্যান্য inventory loss এতে অন্তর্ভুক্ত নয়।</p>
         </section>}
         {report.financePeriod.historicalDue&&<section>
           <h3>ঐতিহাসিক বকেয়া — রেকর্ডের সময় অনুযায়ী</h3>

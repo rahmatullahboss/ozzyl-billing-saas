@@ -1,6 +1,7 @@
 import {readOriginalPackInvoiceGroupsTx,sealedPackSalesEnabled} from './commerce/serial-pack-sales.js';
 import {readOriginalInvoiceSerialsTx} from './commerce/serial-invoice-history.js';
 import {createHash} from 'node:crypto';
+import type {SerialWarrantyCarryover} from './electronics-serial-domain.js';
 import {allocateCanonicalInvoiceSerials,handoverCanonicalSerials,releaseAllCanonicalInvoiceSerials} from './electronics-serial-canonical.js';
 import type {PoolClient} from 'pg';
 import {scopedTx} from './db.js';
@@ -13,11 +14,12 @@ import {validateScaleInvoiceLineTx} from './commerce/mus04-scale-scan.js';
 import {calculateBillDiscount} from './bill-discount.js';
 import {readTaxPolicy} from './retail/tax-service.js';
 import {attributePostedCashPayment} from './retail/cash-shift-repository.js';
-import {prepareG16NewOrderTx,resolveG16ExistingOrderTx,g16CrossBranchOrderReadyTx,type G16OrderContext} from './branch/g16-tracked-order.js';
+import {prepareG16NewOrderTx,resolveG16ExistingOrderTx,g16CrossBranchOrderReadyTx,g16CrossBranchPartialReturnReadyTx,type G16OrderContext} from './branch/g16-tracked-order.js';
 import type {ShopActor} from './auth.js';
 import type {G16Principal} from './branch/g16-common.js';
 import {g16OriginalPostingBranchTx} from './branch/g16-finance-original-posting.js';
 import {g16RuntimeEnabled} from './branch/g16-immediate-sale.js';
+import {expandG16SourceAllocations} from './branch/g16-source-allocation.js';
 import type {
   CreateTrackedOrderInput,OrderPaymentInput,TrackedOrderDto,TrackedOrderLineDto,
   TrackedOrderDetailResponse,TrackedOrderPaymentDto,TrackedOrderHandoverDto,
@@ -219,7 +221,13 @@ export async function orderDetail(tx:OrderTx,shop:string,id:string):Promise<Trac
       WHERE l.shop_id=$1 AND l.invoice_id=$2 AND l.requires_delivery ORDER BY l.line_no`,[shop,id]);
     if(sources.rows.some(s=>s.branchId!==invoice.issue_branch_id))g16HandoverLineSources=sources.rows;
   }
+  const sourceAllocationGroups=audits.rows.find(a=>a.action==='ORDER_CREATED')?.detail?.sourceAllocationGroups as TrackedOrderDetailResponse['g16SourceAllocationGroups'];
+  const validGroups=Array.isArray(sourceAllocationGroups)&&sourceAllocationGroups.length>0&&sourceAllocationGroups.every(g=>
+    Array.isArray(g.parts)&&g.parts.length>1&&g.parts.every(p=>lines.some(l=>l.id===p.invoiceLineId&&l.productId===g.productId&&
+      l.unitPriceMinor===g.unitPriceMinor&&l.sourceLocationId===p.sourceLocationId&&Number(l.quantity)===Number(p.quantity)))&&
+      g.parts.reduce((n,p)=>n+quantityMills(p.quantity),0n)===quantityMills(g.quantity));
   return {order:orderDto(invoice,lines),payments,handovers:handoversDto,...(g16HandoverLineSources?{g16HandoverLineSources}:{}),
+    ...(validGroups?{g16SourceAllocationGroups:sourceAllocationGroups}:{}),
     audit:audits.rows.map(a=>({id:a.id,action:a.action,actorUserId:a.user_id,createdAt:iso(a.created_at),reason:a.detail?.reason??null,...(a.detail?.reservationExpired===true?{reservationExpired:true,expiresOn:a.detail.expiresOn}:{})}))};
 }
 /** Owner can view all orders. A cashier may view only their own invoices issued today;
@@ -309,7 +317,9 @@ export async function orderDetailForActor(actor:ShopActor,id:string):Promise<Tra
       AND NOT EXISTS(SELECT 1 FROM product_bundle_components WHERE shop_id=p.shop_id AND product_id=p.id)
       AND NOT EXISTS(SELECT 1 FROM product_selling_units WHERE shop_id=p.shop_id AND product_id=p.id AND base_units_per_unit<>1)
       ORDER BY l.id`,[actor.shopId,id,crossBranchReady]);
-    return {...detail,g16FullReturnLocation:null,g16PartialReturnEnabled:false,g16FullReturnLineLocations:shelves.rows.length===detail.order.lineItems.length&&new Set(shelves.rows.map(x=>x.id)).size>1?shelves.rows:undefined};
+    const originalShelves=shelves.rows.length===detail.order.lineItems.length&&new Set(shelves.rows.map(x=>x.id)).size>1?shelves.rows:undefined;
+    const crossPartialReady=Boolean(originalShelves&&authority.rows[0].partialReady&&await g16CrossBranchPartialReturnReadyTx(tx));
+    return {...detail,g16FullReturnLocation:null,g16PartialReturnEnabled:crossPartialReady,g16FullReturnLineLocations:originalShelves};
   });
 }
 async function appendPayment(tx:OrderTx,shop:string,invoice:string,actor:string,
@@ -339,7 +349,7 @@ async function updateStage(tx:OrderTx,shop:string,id:string){
 }
 async function appendHandover(
   tx:OrderTx,shop:string,actor:string,invoiceId:string,body:TrackedOrderHandoverInput,stock:OrderStockPort,
-  g16?:G16OrderContext|null
+  g16?:G16OrderContext|null,carryover?:SerialWarrantyCarryover
 ){
   let handoverBranch=g16?.issueBranchId;
   if(g16?.crossBranch){
@@ -362,7 +372,7 @@ async function appendHandover(
       quantity:record.quantity,
       serialNumbers:body.items.find(item=>item.invoiceLineId===record.invoiceLineId)?.serialNumbers,
       physicalPackIds:body.items.find(item=>item.invoiceLineId===record.invoiceLineId)?.physicalPackIds
-    })),body.handedOverOn);
+    })),body.handedOverOn,carryover);
   if(result.replayed||result.invoiceId!==invoiceId||result.handoverId!==handId||result.items.length!==body.items.length)
     orderFail('HANDOVER_INTEGRITY','হস্তান্তরের তথ্য মিলছে না',409);
   await updateStage(tx,shop,invoiceId);
@@ -371,13 +381,19 @@ async function appendHandover(
 }
 export async function createOrder(tx:OrderTx,shop:string,actor:string,
   body:CreateTrackedOrderInput&{paymentDueOn?:string|null;sourceLocationId?:string},stock:OrderStockPort,
-  authenticated?:ShopActor,principal?:G16Principal){
+  authenticated?:ShopActor,principal?:G16Principal,carryover?:SerialWarrantyCarryover){
+  if(carryover&&(body.handoverMethod!=='TAKE_NOW'||body.lines.length!==1))orderFail('SERIAL_WARRANTY_CARRYOVER_EXACT_HANDOVER_REQUIRED','Exact immediate handover required',409);
   // Serialize tracked posting against tax policy edits. Tax-on tracked
   // receipts are not implemented; never silently post an untaxed credit.
   const policy=await readTaxPolicy(tx,shop,true);
   if(policy.enabled)
     orderFail('TRACKED_ORDER_TAX_UNSUPPORTED',
       'কর চালু থাকলে বাকি বা পরবর্তী ডেলিভারির মেমো তৈরি করা যাবে না',409);
+  if(body.lineAllocations?.length&&(!g16RuntimeEnabled()||authenticated?.role!=='OWNER'||!principal||
+      !await g16CrossBranchOrderReadyTx(tx)||!await g16CrossBranchPartialReturnReadyTx(tx)))
+    orderFail('G16_SPLIT_ORDER_NOT_ADMITTED','Source allocation requires admitted owner-controlled G16',409);
+  const allocation=expandG16SourceAllocations(body);
+  body=allocation.body;
   if(body.lines.some(line=>line.bundleRecipeId)&&body.discount)
     orderFail('BUNDLE_DISCOUNT_CONFLICT','Bundle-এর সঙ্গে manual discount আপাতত অনুমোদিত নয়',422);
   if(body.lines.some(line=>line.bundleRecipeId)&&!authenticated)
@@ -464,6 +480,7 @@ export async function createOrder(tx:OrderTx,shop:string,actor:string,
       orderFail('G16_ISSUING_BRANCH_LINE_REQUIRED','At least one line must originate at the issuing branch',422);
   }
   const originalLineSources:Record<string,string>={};
+  const persistedIds:string[]=[];
   const customer=await resolveCheckoutCustomer(tx,shop,body.customer);
   const seq=await tx.query('INSERT INTO invoice_sequences(shop_id,last_number) VALUES($1,1) ON CONFLICT(shop_id) DO UPDATE SET last_number=invoice_sequences.last_number+1 RETURNING last_number',[shop]);
   const num=seq.rows[0].last_number;
@@ -524,6 +541,7 @@ export async function createOrder(tx:OrderTx,shop:string,actor:string,
     ):await tx.query(
       'INSERT INTO invoice_lines(shop_id,invoice_id,line_no,description,quantity,unit_price_minor,total_minor,product_id,requires_delivery,unit_code) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,COALESCE((SELECT unit_code FROM catalog_products WHERE shop_id=$1 AND id=$8),\'PCS\')) RETURNING id',
       [shop,id,i+1,l.description,l.quantity,l.unitPriceMinor,l.lineTotalMinor,input.productId??null,input.requiresDelivery??true]);
+    persistedIds.push(saved.rows[0].id);
     const explicit=sourceByNumber.get(i+1);
     if(explicit)originalLineSources[saved.rows[0].id]=explicit;
     serialLines.push({invoiceLineId:saved.rows[0].id,productId:input.productId,
@@ -535,7 +553,7 @@ export async function createOrder(tx:OrderTx,shop:string,actor:string,
   if(g16&&sourceByNumber.size)g16={...g16,originalLineSources,crossBranch};
   const reservation=await stock.reserveTrackedOrderStock(tx,shop,id,g16);
   if(reservation.invoiceId!==id)orderFail('STOCK_RESERVATION_MISMATCH','রিজার্ভ ইনভয়েস মিলছে না',409);
-  await allocateCanonicalInvoiceSerials(tx,shop,actor,serialLines,true,new Date(),g16);
+  await allocateCanonicalInvoiceSerials(tx,shop,actor,serialLines,true,new Date(),g16,carryover);
   if(body.reservationExpiresOn){
     const policy=await tx.query<{saved:boolean}>('SELECT public.g16_set_original_reservation_expiry($1,$2,$3,$4,$5::date) AS saved',
       [shop,id,actor,principal!.sessionHash,body.reservationExpiresOn]);
@@ -558,10 +576,13 @@ export async function createOrder(tx:OrderTx,shop:string,actor:string,
     await appendHandover(tx,shop,actor,id,{
       items:immediateLines,handedOverOn:dhakaToday(),
       recipientName:customer.name,recipientPhone:customer.phone,note:null
-    },stock,g16);
+    },stock,g16,carryover);
   }else await updateStage(tx,shop,id);
   await audit(tx,shop,actor,'ORDER_CREATED',id,{
-    customerId:customer.id,lineCount:computed.lines.length,totalMinor:discount.netSubtotalMinor,discountMinor:discount.discountMinor
+    customerId:customer.id,lineCount:computed.lines.length,totalMinor:discount.netSubtotalMinor,discountMinor:discount.discountMinor,
+    ...(allocation.groups.length?{sourceAllocationGroups:allocation.groups.map(g=>({...g,parts:g.parts.map(part=>({
+      invoiceLineId:persistedIds[part.lineNo-1],sourceLocationId:part.sourceLocationId,quantity:part.quantity
+    }))}))}:{})
   });
   return orderDetail(tx,shop,id);
 }

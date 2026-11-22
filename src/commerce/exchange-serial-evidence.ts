@@ -12,13 +12,61 @@ export class ExchangeSerialError extends Error{
   constructor(readonly code:string){super(code);}
 }
 type Unit={id:string;serial_key:string;product_id:string;receipt_line_id:string;state:string;invoice_line_id:string|null;handover_line_id:string|null};
-export type LockedExchangeSerials={old:Unit[];replacement:Unit[];warrantyClaim?:{id:string;originalWarrantyId:string}};
+export type LockedExchangeSerials={old:Unit[];replacement:Unit[];warrantyClaim?:{id:string;originalWarrantyId:string;coveragePolicy:'NEW_SALE_TERMS'|'REMAINING_ORIGINAL_TERMS'}};
 export type ExchangeSerialReceipt={
   returned:{unitId:string;receiptLineId:string;invoiceLineId:string;returnEventId:string;restockEventId?:string}[];
   replacement:{unitId:string;receiptLineId:string;invoiceLineId:string;deliveryEventId:string;warrantyId:string}[];
-  warrantyReplacement?:{claimId:string;resolutionEventId:string;originalWarrantyId:string;replacementWarrantyId:string;coveragePolicy:'NEW_SALE_TERMS'};
+  warrantyReplacement?:{claimId:string;resolutionEventId:string;originalWarrantyId:string;replacementWarrantyId:string;coveragePolicy:'NEW_SALE_TERMS'|'REMAINING_ORIGINAL_TERMS'};
 };
 const fail=(code:string):never=>{throw new ExchangeSerialError(code);};
+
+/** Recheck historical immutable identities, never the unit's current sale/state.
+ * Audit + cache equivalence alone cannot certify invented original events.
+ */
+export async function verifyHistoricalExchangeSerials(tx:PoolClient,shop:string,actorId:string,originalInvoice:string,originalReturn:string,replacementInvoice:string,raw:unknown){
+  const receipt=raw as ExchangeSerialReceipt;
+  const valid=(s:unknown)=>typeof s==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
+  const bad=()=>fail('G10_SERIAL_RECEIPT_ORIGINAL_PROOF_REQUIRED');
+  if(!receipt||!Array.isArray(receipt.returned)||!Array.isArray(receipt.replacement)||receipt.returned.length+receipt.replacement.length===0||receipt.returned.length>50||receipt.replacement.length>50)return bad();
+  const all=[...receipt.returned,...receipt.replacement];
+  if(all.some(u=>!u||![u.unitId,u.receiptLineId,u.invoiceLineId].every(valid))||new Set(all.map(u=>u.unitId)).size!==all.length)return bad();
+  for(const u of receipt.returned){
+    if(!valid(u.returnEventId)||(u.restockEventId!==undefined&&!valid(u.restockEventId)))return bad();
+    const q=await tx.query(`SELECT 1 FROM electronics_serial_events e
+      JOIN electronics_serial_units u ON u.shop_id=e.shop_id AND u.id=e.unit_id
+      JOIN invoice_order_partial_return_lines l ON l.shop_id=e.shop_id AND l.invoice_line_id=e.invoice_line_id AND l.partial_return_id=$7 AND l.invoice_id=$8
+      WHERE e.shop_id=$1 AND e.id=$2 AND e.unit_id=$3 AND e.invoice_line_id=$4 AND e.actor_user_id=$5 AND u.receipt_line_id=$6
+      AND e.event_type='RETURNED' AND l.inspected AND l.received_quantity>0 AND l.restockable=($9::uuid IS NOT NULL)
+      AND EXISTS(SELECT 1 FROM electronics_serial_warranties w WHERE w.shop_id=e.shop_id AND w.unit_id=e.unit_id AND w.invoice_line_id=e.invoice_line_id)
+      AND ($9::uuid IS NULL OR EXISTS(SELECT 1 FROM electronics_serial_events s WHERE s.shop_id=e.shop_id AND s.id=$9 AND s.unit_id=e.unit_id AND s.invoice_line_id=e.invoice_line_id AND s.actor_user_id=e.actor_user_id AND s.event_type='RESTOCKED' AND s.recorded_at>=e.recorded_at))`,
+      [shop,u.returnEventId,u.unitId,u.invoiceLineId,actorId,u.receiptLineId,originalReturn,originalInvoice,u.restockEventId??null]);
+    if(q.rowCount!==1)return bad();
+  }
+  for(const u of receipt.replacement){
+    if(!valid(u.deliveryEventId)||!valid(u.warrantyId))return bad();
+    const q=await tx.query(`SELECT 1 FROM electronics_serial_events e
+      JOIN electronics_serial_units u ON u.shop_id=e.shop_id AND u.id=e.unit_id
+      JOIN invoice_lines l ON l.shop_id=e.shop_id AND l.id=e.invoice_line_id
+      JOIN electronics_serial_warranties w ON w.shop_id=e.shop_id AND w.unit_id=e.unit_id AND w.invoice_line_id=e.invoice_line_id
+      WHERE e.shop_id=$1 AND e.id=$2 AND e.unit_id=$3 AND e.invoice_line_id=$4 AND e.actor_user_id=$5 AND u.receipt_line_id=$6
+      AND l.invoice_id=$7 AND w.id=$8 AND e.event_type='DELIVERED' AND w.started_at IS NOT NULL`,[shop,u.deliveryEventId,u.unitId,u.invoiceLineId,actorId,u.receiptLineId,replacementInvoice,u.warrantyId]);
+    if(q.rowCount!==1)return bad();
+  }
+  if(receipt.warrantyReplacement){
+    const w=receipt.warrantyReplacement,old=receipt.returned[0],next=receipt.replacement[0];
+    if(receipt.returned.length!==1||receipt.replacement.length!==1||![w.claimId,w.resolutionEventId,w.originalWarrantyId,w.replacementWarrantyId].every(valid)||w.replacementWarrantyId!==next.warrantyId||!['NEW_SALE_TERMS','REMAINING_ORIGINAL_TERMS'].includes(w.coveragePolicy))return bad();
+    const q=await tx.query(`SELECT 1 FROM warranty_claim_events e
+      JOIN warranty_claims c ON c.shop_id=e.shop_id AND c.id=e.claim_id
+      JOIN electronics_serial_warranties old ON old.shop_id=c.shop_id AND old.unit_id=c.serial_unit_id AND old.invoice_line_id=c.serial_invoice_line_id
+      JOIN electronics_serial_warranties next ON next.shop_id=old.shop_id AND next.id=$7
+      WHERE e.shop_id=$1 AND e.id=$2 AND c.id=$3 AND e.status='RESOLVED' AND c.status='RESOLVED' AND e.actor_user_id=$4
+      AND c.serial_unit_id=$5 AND old.id=$6 AND old.invoice_line_id=$8 AND next.unit_id=$9 AND next.invoice_line_id=$10
+      AND EXISTS(SELECT 1 FROM warranty_claim_events a WHERE a.shop_id=e.shop_id AND a.claim_id=c.id AND a.status='REPLACEMENT_APPROVED' AND a.recorded_at<=e.recorded_at)
+      AND (CASE WHEN $11='REMAINING_ORIGINAL_TERMS' THEN to_jsonb(next)->>'carryover_from_warranty_id'=old.id::text AND to_jsonb(next)->>'carryover_claim_id'=c.id::text ELSE to_jsonb(next)->>'carryover_from_warranty_id' IS NULL END)`,
+      [shop,w.resolutionEventId,w.claimId,actorId,old.unitId,w.originalWarrantyId,w.replacementWarrantyId,old.invoiceLineId,next.unitId,next.invoiceLineId,w.coveragePolicy]);
+    if(q.rowCount!==1)return bad();
+  }
+}
 
 export async function readExchangeSerialRequirements(tx:PoolClient,shop:string,originalProduct:string,replacementProduct:string,originalLine:string){
   const ready=(await tx.query<{ready:boolean}>("SELECT to_regclass('public.electronics_serial_units') IS NOT NULL AS ready")).rows[0]?.ready;
@@ -73,7 +121,13 @@ export async function lockExchangeSerials(tx:PoolClient,shop:string,originalProd
         WHERE w.shop_id=$1 AND c.id=$2 AND w.started_at<=c.created_at AND (w.brand_expires_at>c.created_at OR w.shop_expires_at>c.created_at)
         AND EXISTS(SELECT 1 FROM warranty_claim_events e WHERE e.shop_id=c.shop_id AND e.claim_id=c.id AND e.status='REPLACEMENT_APPROVED')`,[shop,claim.id]);
       if(entitlement.rowCount!==1)fail('G10_WARRANTY_ORIGINAL_ENTITLEMENT_REQUIRED');
-      warrantyClaim={id:claim.id,originalWarrantyId:entitlement.rows[0].id};
+      if(intent.warrantyReplacement.coveragePolicy==='REMAINING_ORIGINAL_TERMS'){
+        const ready=(await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.serial_warranty_carryover_commit_guard()') IS NOT NULL AS ready")).rows[0]?.ready;
+        if(!ready)fail('G10_WARRANTY_CARRYOVER_SCHEMA_PENDING');
+        const active=await tx.query('SELECT 1 FROM electronics_serial_warranties WHERE shop_id=$1 AND id=$2 AND (brand_expires_at>transaction_timestamp() OR shop_expires_at>transaction_timestamp())',[shop,entitlement.rows[0].id]);
+        if(!active.rowCount)fail('G10_WARRANTY_CARRYOVER_EXPIRED');
+      }
+      warrantyClaim={id:claim.id,originalWarrantyId:entitlement.rows[0].id,coveragePolicy:intent.warrantyReplacement.coveragePolicy};
     }else if(open.rowCount)fail('G10_SERIAL_OPEN_WARRANTY_CLAIM');
   }
   return {old:old as Unit[],replacement:replacement as Unit[],...(warrantyClaim?{warrantyClaim}:{})};
