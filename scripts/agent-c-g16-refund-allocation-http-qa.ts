@@ -26,6 +26,8 @@ try{
   if(process.env.A00_FINAL_COMBINED_QA==='YES')assert.ok((await db.query("SELECT to_regprocedure('public.g16_assert_cash_refund_principal(uuid,uuid,text,uuid,uuid)') AS installed")).rows[0].installed);
   else await db.query(await readFile(new URL('../sql/candidates/agent_c_g16_cash_refund_session_branch_UNNUMBERED.sql',import.meta.url),'utf8'));
  }
+ const strictAllocation=process.env.AGENT_C_REQUIRED_ALLOCATION_QA==='YES';
+ if(strictAllocation&&!(await db.query("SELECT to_regprocedure('public.g16_tracked_refund_allocation_required()') IS NOT NULL AS ready")).rows[0].ready)await db.query(await readFile(new URL('../sql/candidates/agent_c_g16_required_tracked_refund_allocation_UNNUMBERED.sql',import.meta.url),'utf8'));
  const tx=await db.connect();
  try{
  await tx.query('BEGIN');await tx.query("SELECT set_config('app.shop_id',$1,true)",[shop]);
@@ -83,6 +85,12 @@ try{
  assert.equal((await send(path,base)).statusCode,409);
  const cancel={...base,expectedCreditBeforeMinor:100,expectedCreditMinor:100,refundAmountMinor:100,method:'MANUAL_BANK',branchId:otherBranch,items:[{invoiceLineId:line,quantity:'1',receivedQuantity:'0',inspected:false,restockable:false}]};
  const original=ok(await send('/orders/'+id));assert.equal(original.g16RefundAllocation.available,true);const [p1,p2]=original.payments;
+ if(strictAllocation){
+   const ambiguous=await send(path,cancel);
+   assert.equal(ambiguous.statusCode,422,ambiguous.body);
+   assert.equal(ambiguous.json().code,'G16_REFUND_ALLOCATION_SELECTION_REQUIRED');
+   assert.equal(ok(await send('/orders/'+id)).order.refundedMinor,0);
+ }
  assert.equal(p1.amountMinor,200);assert.equal(p2.amountMinor,100);
  assert.equal((await send(path,{...cancel,refundPaymentAllocations:[{paymentId:randomUUID(),amountMinor:100}]})).statusCode,422);
  assert.equal((await send(path,{...cancel,refundPaymentAllocations:[{paymentId:p1.id,amountMinor:99}]})).statusCode,422);
@@ -176,12 +184,37 @@ try{
  const old=ok(await send('/orders/'+id2+'/returns',{...cashReturn,expectedCreditBeforeMinor:100,branchId:branch,method:'MANUAL_BANK',cashShiftId:undefined}));
  assert.equal(old.status,'REFUNDED');
  const unproven=ok(await send('/orders/'+id2));
- assert.equal(unproven.g16RefundAllocation.historyComplete,false);assert.equal(unproven.g16RefundAllocation.unallocatedRefundMinor,'100');
+ assert.equal(unproven.g16RefundAllocation.historyComplete,strictAllocation);assert.equal(unproven.g16RefundAllocation.unallocatedRefundMinor,strictAllocation?'0':'100');
+ if(strictAllocation)assert.deepEqual(old.refundPaymentAllocations,[{paymentId:o2.payments[0].id,amountMinor:100}]);
  const links=(await db.query("SELECT payment_id,sum(amount_minor)::int amount FROM g16_refund_payment_allocations WHERE shop_id=$1 AND invoice_id=$2 GROUP BY payment_id ORDER BY amount DESC",[shop,id])).rows;
  assert.deepEqual(links,[{payment_id:p1.id,amount:200},{payment_id:p2.id,amount:100}]);
  assert.equal((await db.query("SELECT has_table_privilege('ozzyl_app','g16_refund_payment_allocations','INSERT,UPDATE,DELETE') AS allowed")).rows[0].allowed,false);
  console.log('PASS original payment allocation, exact partial/terminal amounts, cross-branch, no duplicate, rejected foreign and excess; physical payout separate');
- console.log('PASS owner read history, exact paid cancellation and prior unlinked refund remains unknown');
+ console.log('PASS owner read history, exact paid cancellation and allocation coverage');
+ if(strictAllocation){
+   const split=ok(await send('/orders',{sourceLocationId:location,customer:{name:'Exact all-source QA',phone:'01712345678'},
+     lines:[{description:'Synthetic PCS',quantity:'1',unitPriceMinor:100,productId:product,requiresDelivery:true}],
+     handoverMethod:'PICKUP_LATER',expectedDeliveryOn:today,initialPayments:[{amountMinor:60,method:'MANUAL_BANK',receivedOn:today,branchId:branch},{amountMinor:40,method:'MANUAL_MOBILE',receivedOn:today,branchId:otherBranch}]}));
+   const splitBody={scope:'FULL_UNDELIVERED',confirmed:true,reason:'Exact total of original split payments',expectedCreditMinor:100,refundAmountMinor:100,method:'MANUAL_BANK',branchId:otherBranch};
+   const splitPath='/orders/'+split.order.invoiceId+'/returns',splitKey=randomUUID();
+   const attempts=await Promise.all([send(splitPath,splitBody,splitKey),send(splitPath,splitBody,splitKey)]);
+   assert.deepEqual(attempts.map(x=>x.statusCode).sort(),[200,201],attempts.map(x=>x.body).join(';'));
+   const receipt=ok(attempts[0]);
+   assert.deepEqual(receipt.refundPaymentAllocations.sort((a:any,b:any)=>a.paymentId.localeCompare(b.paymentId)),split.payments.map((p:any)=>({paymentId:p.id,amountMinor:p.amountMinor})).sort((a:any,b:any)=>a.paymentId.localeCompare(b.paymentId)));
+   assert.deepEqual(ok(attempts[1]).refundPaymentAllocations,receipt.refundPaymentAllocations);
+   const direct=new pg.Client({connectionString:process.env.DATABASE_URL});await direct.connect();
+   try{
+     // Force just the new constraint inside a disposable rollback-only
+     // transaction to prove the original refund row cannot escape unlinked.
+     await direct.query('BEGIN');await direct.query("SELECT set_config('app.shop_id',$1,true)",[shop]);
+     const inv=ok(await send('/orders',{sourceLocationId:location,customer:{name:'Unlinked guard QA',phone:'01712345678'},
+       lines:[{description:'Synthetic PCS',quantity:'1',unitPriceMinor:100,productId:product,requiresDelivery:true}],
+       handoverMethod:'PICKUP_LATER',expectedDeliveryOn:today,initialPayments:[{amountMinor:100,method:'MANUAL_BANK',receivedOn:today,branchId:branch}]}));
+     await direct.query("INSERT INTO refund_records(shop_id,invoice_id,actor_user_id,original_cashier_user_id,amount_minor,method,reason,refund_branch_id) VALUES($1,$2,$3,$3,100,'MANUAL_BANK','QA rollback only',$4)",[shop,inv.order.invoiceId,owner,branch]);
+     await assert.rejects(direct.query('SET CONSTRAINTS g16_tracked_refund_allocation_complete_guard IMMEDIATE'),/G16_TRACKED_REFUND_ALLOCATION_REQUIRED/);
+   }finally{await direct.query('ROLLBACK');await direct.end();}
+   console.log('PASS mandatory tracked refund allocation: no ambiguous auto-selection, single source and full split exact, direct unlinked write rejected');
+ }
  // Real competing original collection, independently confirmed physical payout,
  // and close against one shift. Each successful event must be included exactly
  // once in the immutable closing snapshot, no matter which request wins.
@@ -257,5 +290,6 @@ try{
    assert.equal(ok(await send('/cash-shifts/'+successor.shiftId)).shift.expectedCashMinor,'500');
    console.log('PASS original refund obligation at A and independent physical cash payout at B by active authorized drawer custodian, exact report and replay');
  }
- console.log(payoutGuard?'AGENT_C_REFUND_ALLOCATION_AND_PAYOUT_GUARD_HTTP 9/9 PASS':'AGENT_C_REFUND_ALLOCATION_HTTP 7/7 PASS');
+ const groups=7+(payoutGuard?2:0)+(strictAllocation?1:0);
+ console.log('AGENT_C_REFUND_ALLOCATION_HTTP '+groups+'/'+groups+' PASS');
 }finally{if(app)await app.close();await db.end();}
