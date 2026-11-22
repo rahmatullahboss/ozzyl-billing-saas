@@ -30,7 +30,8 @@ type HistoricalDueSnapshot={cutoffAt?:string;completeDay?:boolean;branch:Histori
 type MethodBucket={count:string;minor:string};
 type PaymentMethodDetail={direction:'COLLECTION'|'REFUND';method:string;internal:boolean;branch:MethodBucket;unattributed:MethodBucket;shop:MethodBucket};
 type DisposalBucket={total:string;known:string;unknown:string;verifiedWriteOffMinor:string;exactWriteOffMinor:string|null};
-type FinancePeriodReport={inventoryDisposal?:{branch:DisposalBucket;attributed:DisposalBucket;unattributed:DisposalBucket;shop:DisposalBucket;basis:string;cashPosted:false}|null;paymentMethods?:PaymentMethodDetail[];historicalDue?:{opening:HistoricalDueSnapshot;closing:HistoricalDueSnapshot};branchId:string;from:string;to:string;events:{kind:string;
+type SupplierReturnCostBucket={total:string;known:string;unknown:string;creditMinor:string;verifiedCreditMinor:string;verifiedCarryingCostMinor:string;exactCarryingCostMinor:string|null;verifiedVarianceMinor:string;exactVarianceMinor:string|null};
+type FinancePeriodReport={supplierReturnCost?:{branch:SupplierReturnCostBucket;unattributed:SupplierReturnCostBucket;shop:SupplierReturnCostBucket;basis:string;cashIncluded:false};inventoryDisposal?:{branch:DisposalBucket;attributed:DisposalBucket;unattributed:DisposalBucket;shop:DisposalBucket;basis:string;cashPosted:false}|null;paymentMethods?:PaymentMethodDetail[];historicalDue?:{opening:HistoricalDueSnapshot;closing:HistoricalDueSnapshot};branchId:string;from:string;to:string;events:{kind:string;
   branch:{count:string;minor:string};shop:{count:string;minor:string};unattributed:{count:string;minor:string}}[]};
 const financeEventLabels:Record<string,string>={
   INVOICE_ISSUED:'মূল বিল ইস্যু',INVOICE_VOIDED:'বিল বাতিল',RETURN_CREDIT:'রিটার্ন ক্রেডিট',
@@ -308,6 +309,7 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
   const reloading=()=>void action(async()=>{await refresh();});
   const money=(minor:string)=>{if(!/^\d+$/.test(minor))return '—';const amount=BigInt(minor);
     return '৳'+(amount/100n).toLocaleString('en-BD')+'.'+String(amount%100n).padStart(2,'0');};
+  const signedMoney=(minor:string)=>minor.startsWith('-')&&/^[1-9]\d*$/.test(minor.slice(1))?'−'+money(minor.slice(1)):money(minor);
   return <section className="g16-workspace" aria-label="Multi-branch and warehouse management">
     <div className="g16-head">
       <div><h1>শাখা ও গুদাম ব্যবস্থাপনা</h1><p>Shop-level হিসাব অপরিবর্তিত রেখে শাখা, গুদাম, স্টক ও স্থানান্তর পর্যবেক্ষণ</p></div>
@@ -591,6 +593,14 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
             <tbody>{(['branch','unattributed','shop'] as const).map(scope=>{const d=report.financePeriod!.inventoryDisposal![scope];return <tr key={scope}><th>{scope==='branch'?'এই শাখা':scope==='shop'?'সম্পূর্ণ দোকান':'শাখা অজ্ঞাত'}</th><td>{d.total} (অজানা {d.unknown})</td><td>{money(d.verifiedWriteOffMinor)}</td><td>{d.exactWriteOffMinor===null?'অজানা':money(d.exactWriteOffMinor)}</td></tr>;})}</tbody>
           </table>
           <p className="g16-muted">মূল PCS quarantine disposal-এর দোকানভিত্তিক weighted-average cost; নগদ বা ব্যাংক প্রদান নয়, পৃথক শাখার ক্রয়মূল্যও নয়। অন্যান্য inventory loss এতে অন্তর্ভুক্ত নয়।</p>
+        </section>}
+        {report.financePeriod.supplierReturnCost&&<section>
+          <h3>সাপ্লায়ার রিটার্ন — ক্রেডিট ও মজুতের বহনমূল্য</h3>
+          <table aria-label="Supplier return carrying cost and credit" style={{width:'100%',textAlign:'left'}}>
+            <thead><tr><th>হিসাব</th><th>রিটার্ন</th><th>সাপ্লায়ার ক্রেডিট</th><th>যাচাইকৃত বহনমূল্য</th><th>সম্পূর্ণ ক্রেডিট-মূল্য পার্থক্য</th></tr></thead>
+            <tbody>{(['branch','unattributed','shop'] as const).map(scope=>{const d=report.financePeriod!.supplierReturnCost![scope];return <tr key={scope}><th>{scope==='branch'?'এই শাখা':scope==='shop'?'সম্পূর্ণ দোকান':'শাখা অজ্ঞাত'}</th><td>{d.total} (অজানা {d.unknown})</td><td>{money(d.creditMinor)}</td><td>{money(d.verifiedCarryingCostMinor)}{d.exactCarryingCostMinor===null&&' (আংশিক)'}</td><td>{d.exactVarianceMinor===null?'অজানা':signedMoney(d.exactVarianceMinor)}</td></tr>;})}</tbody>
+          </table>
+          <p className="g16-muted">মূল supplier return credit থেকে যাচাইকৃত shop carrying cost বাদ দেওয়ার পার্থক্য। এটি টাকা গ্রহণ, ব্যাংক settlement বা সম্পূর্ণ নিট লাভ নয়; অজানা cost থাকলে পূর্ণ পার্থক্য দেখানো হয় না।</p>
         </section>}
         {report.financePeriod.historicalDue&&<section>
           <h3>ঐতিহাসিক বকেয়া — রেকর্ডের সময় অনুযায়ী</h3>
