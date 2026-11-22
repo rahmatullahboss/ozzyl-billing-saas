@@ -151,7 +151,7 @@ try{
    assert.deepEqual(x.acl.map((a:any)=>a.grantee).sort(),[owner,...grants].sort(),sig);assert.ok(x.acl.every((a:any)=>a.grantor===owner&&a.type==='EXECUTE'&&!a.option),sig);
   }
   const owned=(await db.query("SELECT oid::regprocedure::text sig FROM pg_proc WHERE proowner=(SELECT oid FROM pg_roles WHERE rolname=$1) ORDER BY 1",[V])).rows.map(r=>r.sig);
-  assert.deepEqual(owned,['g16_pharmacy_location_complete()','g16_pharmacy_location_guard()','g16_pharmacy_verify_product(uuid,uuid)','g16_pharmacy_verify_transfer_event()','pharmacy_original_grn_line_immutable()'].sort());
+  assert.deepEqual(owned,['g16_pharmacy_location_complete()','g16_pharmacy_location_guard()','g16_pharmacy_verify_product(uuid,uuid)','g16_pharmacy_verify_transfer_event()','pharmacy_original_grn_line_immutable()','pharmacy_grn_manufacturer_guard()'].sort());
   const grants=(await db.query(`SELECT c.relname,
     has_table_privilege($1,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER,REFERENCES') dml,
     has_any_column_privilege($1,c.oid,'INSERT,UPDATE,REFERENCES') column_dml
@@ -167,7 +167,7 @@ try{
   assert.ok((await db.query("SELECT count(*)::int n FROM public.g16_pharmacy_lot_location")).rows[0].n>0);
   assert.equal((await db.query("SELECT count(*)::int n FROM public.g16_pharmacy_lot_location WHERE shop_id<>$1",[example.shop_id])).rows[0].n,0);
   await db.query('RESET ROLE');
-  console.log('CATALOG PASS: dedicated pharmacy verifier owns only five functions, has no relation DML or caller membership, and exact tenant-scoped read visibility');
+  console.log('CATALOG PASS: dedicated pharmacy verifier owns only six functions, has no relation DML or caller membership, and exact tenant-scoped read visibility');
 
  await db.query('ROLLBACK');
 }finally{await db.end();}

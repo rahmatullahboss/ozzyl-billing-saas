@@ -21,7 +21,7 @@ try{
  if(process.env.A00_FINAL_COMBINED_QA==='YES')assert.equal((await db.query("SELECT to_regprocedure('public.g16_confirm_original_supplier_cash(uuid,uuid,text,uuid,uuid,uuid)') IS NOT NULL AS installed")).rows[0].installed,true,'combined installed original writer required');
  else await db.query(await readFile(new URL('../sql/candidates/g16_original_supplier_cash_settlement_UNNUMBERED.sql',import.meta.url),'utf8'));
  const noncashCandidate=process.env.AGENT_C_SUPPLIER_NONCASH_QA==='YES';
-  if(noncashCandidate)await db.query(await readFile(new URL('../sql/candidates/agent_c_g16_supplier_noncash_branch_UNNUMBERED.sql',import.meta.url),'utf8'));
+  if(noncashCandidate&&!(await db.query("SELECT to_regprocedure('public.g16_supplier_noncash_branch_guard()') IS NOT NULL AS ready")).rows[0].ready)await db.query(await readFile(new URL('../sql/candidates/agent_c_g16_supplier_noncash_branch_UNNUMBERED.sql',import.meta.url),'utf8'));
   // Explicit synthetic initial stock provenance; not a claim of production opening certification.
  const tx=await db.connect();
  try{
