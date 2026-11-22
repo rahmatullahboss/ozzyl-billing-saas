@@ -18,7 +18,10 @@ try{
  const immediateAllocation=process.env.AGENT_C_IMMEDIATE_ALLOCATION_QA==='YES';
  if(immediateAllocation&&!(await db.query("SELECT to_regprocedure('public.g16_allocate_original_immediate_refund_payment(uuid,uuid,uuid,uuid,text)') IS NOT NULL AS ready")).rows[0].ready)await db.query(await readFile(new URL('../sql/candidates/agent_c_g16_immediate_refund_allocation_UNNUMBERED.sql',import.meta.url),'utf8'));
  const disposalWac=process.env.AGENT_C_DISPOSAL_WAC_QA==='YES';
- if(disposalWac)await db.query(await readFile(new URL('../sql/candidates/agent_c_g16_pcs_disposal_wac_UNNUMBERED.sql',import.meta.url),'utf8'));
+ if(disposalWac){
+  if(process.env.A00_FINAL_COMBINED_QA==='YES')assert.ok((await db.query("SELECT has_column_privilege('ozzyl_app','public.g16_pcs_quarantine_events','stock_movement_id','SELECT') AS ready")).rows[0].ready,'combined WAC candidate required');
+  else await db.query(await readFile(new URL('../sql/candidates/agent_c_g16_pcs_disposal_wac_UNNUMBERED.sql',import.meta.url),'utf8'));
+ }
  const [disposalKnown,disposalUnknown]=[randomUUID(),randomUUID()];
  const tx=await db.connect();
  try{
