@@ -21,6 +21,7 @@ export type TrackedPartialItem={
   invoiceLineId:string;quantity:string;receivedQuantity:string;
   inspected:boolean;restockable:boolean;
   originalSaleMovementId?:string;
+  originalBatchSaleEventId?:string;
   serialNumbers?:string[];releaseSerialNumbers?:string[];physicalPackIds?:string[];releasePhysicalPackIds?:string[];intactSealsInspected?:true;
 };
 export type RefundPaymentAllocation={paymentId:string;amountMinor:number};
@@ -222,6 +223,9 @@ export function getTrackedOrder(shopId:string,id:string){
 }
 export type PharmacyReturnSources={
   invoiceId:string;pharmacyLineIds:string[];
+  exactBatchReturnReady?:boolean;
+  exactBatchSources?:Array<{invoiceLineId:string;originalSaleMovementId:string;originalBatchSaleEventId:string;
+    batchId:string;batchNumber:string;expiresOn:string;soldBase:string;returnedBase:string;remainingBase:string}>;
   sources:Array<{
     invoiceLineId:string;originalSaleMovementId:string;handoverOn:string|null;
     soldBase:string;returnedBase:string;remainingBase:string
@@ -530,7 +534,8 @@ export function acceptPartialQuote(detail:TrackedOrderDetailResponse,draft:Track
       trackedQuantityMilli(item.quantity)!==trackedQuantityMilli(wanted.quantity)||
       trackedQuantityMilli(item.receivedQuantity)!==trackedQuantityMilli(wanted.receivedQuantity)||
       item.inspected!==wanted.inspected||item.restockable!==wanted.restockable||
-       (item.originalSaleMovementId??null)!==(wanted.originalSaleMovementId??null))return null;
+       (item.originalSaleMovementId??null)!==(wanted.originalSaleMovementId??null)||
+       (item.originalBatchSaleEventId??null)!==(wanted.originalBatchSaleEventId??null))return null;
     seen.add(item.invoiceLineId);
     const effect=q.effects.find(e=>e.invoiceLineId===item.invoiceLineId);
     if(!effect||!safe(effect.releasedPieces)||!safe(effect.restockedPieces)||

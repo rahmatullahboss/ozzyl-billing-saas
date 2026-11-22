@@ -53,7 +53,7 @@ export async function returnPartialTrackedOrder(tx:OrderTx,actor:ShopActor,id:st
   if(g16){
     const special=body.items.some(x=>x.serialNumbers?.length||x.releaseSerialNumbers?.length||x.physicalPackIds?.length||x.releasePhysicalPackIds?.length||x.intactSealsInspected);
     const pack=body.items.some(x=>x.physicalPackIds?.length||x.releasePhysicalPackIds?.length||x.intactSealsInspected);
-    if(g10Split||body.items.some(x=>x.originalSaleMovementId)||(special&&process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED!=='1')||(pack&&!sealedPackSalesEnabled()))
+    if(g10Split||body.items.some(x=>x.originalSaleMovementId||x.originalBatchSaleEventId)||(special&&process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED!=='1')||(pack&&!sealedPackSalesEnabled()))
       orderFail('G16_PARTIAL_RETURN_SPECIAL_CUSTODY_REQUIRED','Special custody not certified',409);
     if(special&&!(await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_apply_exact_serial_partial_return(uuid,uuid,uuid,uuid,uuid,jsonb)') IS NOT NULL AS ready")).rows[0]?.ready)
       orderFail('G16_PARTIAL_RETURN_SPECIAL_CUSTODY_REQUIRED','Exact partial custody writer unavailable',409);
@@ -126,7 +126,7 @@ export async function returnPartialTrackedOrder(tx:OrderTx,actor:ShopActor,id:st
   let credit=0n;
   const effects:Array<{invoiceLineId:string;quantity:string;unhandedQuantity:string;
     receivedQuantity:string;inspected:boolean;restockable:boolean;creditMinor:string;
-    originalSaleMovementId?:string}>=[];
+    originalSaleMovementId?:string;originalBatchSaleEventId?:string}>=[];
   let allReturned=true;
   for(const l of original.rows){
     const old=pastById.get(l.id);
@@ -148,6 +148,7 @@ export async function returnPartialTrackedOrder(tx:OrderTx,actor:ShopActor,id:st
         receivedQuantity:chosen.receivedQuantity,
         inspected:chosen.inspected===true,restockable:chosen.restockable,
         originalSaleMovementId:chosen.originalSaleMovementId,
+        originalBatchSaleEventId:chosen.originalBatchSaleEventId,
         creditMinor:lineCredit.toString()});
       if(prevQty+qty<originalQty)allReturned=false;
     }else if(prevQty<originalQty)allReturned=false;

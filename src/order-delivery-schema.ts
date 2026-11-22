@@ -118,6 +118,7 @@ export const orderReturnInput=z.discriminatedUnion('scope',[
       receivedQuantity:z.string().regex(/^(?:0|[1-9]\d{0,6})(?:\.\d{1,3})?$/),
       // Pharmacy: exact original physical SALE/handover source (immutable).
       originalSaleMovementId:orderUuid.optional(),
+      originalBatchSaleEventId:orderUuid.optional(),
       inspected:z.boolean().optional(),
       restockable:z.boolean(),
       serialNumbers:z.array(z.string().trim().min(4).max(120)).max(50).optional(),
@@ -144,6 +145,7 @@ export const partialReturnPreviewInput=z.strictObject({
     receivedQuantity:z.string().regex(/^(?:0|[1-9]\d{0,6})(?:\.\d{1,3})?$/),
     inspected:z.boolean(),restockable:z.boolean(),
     originalSaleMovementId:orderUuid.optional(),
+      originalBatchSaleEventId:orderUuid.optional(),
     serialNumbers:z.array(z.string().trim().min(4).max(120)).max(50).optional(),
     releaseSerialNumbers:z.array(z.string().trim().min(4).max(120)).max(50).optional(),
       physicalPackIds:z.array(orderUuid).min(1).max(500).optional(),releasePhysicalPackIds:z.array(orderUuid).min(1).max(500).optional(),intactSealsInspected:z.literal(true).optional()
