@@ -2,7 +2,7 @@ import type {FastifyInstance,FastifyRequest} from 'fastify';
 import {z} from 'zod';
 import {createHash} from 'node:crypto';
 import type {PoolClient} from 'pg';
-import {actorFromRequest,shopActor,activeSubscription,type ShopActor} from '../auth.js';
+import {actorFromRequest,shopActor,activeSubscription,cookieName,sessionTokenHash,type ShopActor} from '../auth.js';
 import {scopedTx} from '../db.js';
 import {HttpError} from '../http-error.js';
 
@@ -18,6 +18,7 @@ const holdBody=z.strictObject({
 });
 const disposeBody=z.strictObject({
   pieces:z.string().regex(/^[1-9][0-9]{0,9}$/),
+  locationId:uuid.optional(),locationRevision:z.string().regex(/^(0|[1-9][0-9]{0,18})$/).optional(),
   reason:z.string().trim().min(8).max(300),evidenceReference:evidence
 });
 const operatorBody=z.strictObject({credentialReference:z.string().trim().min(8).max(180)});
@@ -174,22 +175,24 @@ export async function registerPharmacyBatchRoutes(app:FastifyInstance){
       }
       const transferView=await tx.query<{ready:boolean}>(`SELECT
         to_regclass('public.pharmacy_g16_lot_locations') IS NOT NULL AS ready`);
-      const current=new Map<string,{locationId:string;locationName:string;locationCode:string;physicalBase:string}[]>();
+      const current=new Map<string,{locationId:string;locationName:string;locationCode:string;physicalBase:string;revision:string;active:boolean}[]>();
       const transit=new Map<string,string>();
       let activeLocationProjection=false;
+      const disposalReady=(await tx.query<{ready:boolean}>(`SELECT to_regprocedure('public.pharmacy_g16_dispose_lot(uuid,uuid,uuid,bigint,bigint,text,text,uuid,text)') IS NOT NULL AS ready`)).rows[0]?.ready===true;
       if(transferView.rows[0]?.ready){
         const active=await tx.query<{ready:boolean}>(`SELECT EXISTS(
           SELECT 1 FROM g16_shop_authority WHERE shop_id=$1 AND mode='ACTIVE') AS ready`,[shopId]);
         activeLocationProjection=active.rows[0]?.ready===true;
         if(activeLocationProjection){
           const ids=batches.rows.slice(0,250).map(b=>b.id);
-          const rows=await tx.query(`SELECT v.batch_id,v.location_id,l.name,l.code,v.physical_base::text
+          const rows=await tx.query(`SELECT v.batch_id,v.location_id,l.name,l.code,l.active,s.revision::text,v.physical_base::text
             FROM pharmacy_g16_lot_locations v JOIN inventory_locations l ON l.shop_id=v.shop_id AND l.id=v.location_id
+            JOIN location_stock s ON s.shop_id=v.shop_id AND s.location_id=v.location_id AND s.product_id=v.product_id
             WHERE v.shop_id=$1 AND v.batch_id=ANY($2::uuid[]) AND v.physical_base<>0
             ORDER BY v.batch_id,l.name,l.id`,[shopId,ids]);
           for(const row of rows.rows){
             const list=current.get(row.batch_id)??[];
-            list.push({locationId:row.location_id,locationName:row.name,locationCode:row.code,physicalBase:row.physical_base});
+            list.push({locationId:row.location_id,locationName:row.name,locationCode:row.code,physicalBase:row.physical_base,revision:row.revision,active:row.active});
             current.set(row.batch_id,list);
           }
           const inTransit=await tx.query(`SELECT v.batch_id,
@@ -211,6 +214,7 @@ export async function registerPharmacyBatchRoutes(app:FastifyInstance){
             physical.reduce((n,l)=>n+BigInt(l.physicalBase),BigInt(inTransit))===quantity;
           return {...b,original_grn_cost:costs.get(b.id)??null,original_grn_location:locations.get(b.id)??null,
             current_locations:reconciled?physical:null,in_transit_base:reconciled?inTransit:null,
+             location_disposal_required:activeLocationProjection,location_disposal_ready:activeLocationProjection&&disposalReady&&reconciled,
             near_expiry:b.days_to_expiry>0&&b.days_to_expiry<=30&&quantity>0n};
         }),
         truncated:products.rows.length>100||batches.rows.length>250,
@@ -422,12 +426,22 @@ export async function registerPharmacyBatchRoutes(app:FastifyInstance){
         '(uuid,uuid,bigint,text,text,uuid)');
       const existing=await claimMutation(tx,shopId,action,key,{batchId,...body});
       if(existing)return {replayed:true,response:existing};
-      const r=await tx.query<{id:string}>(
-        'SELECT pharmacy_post094_dispose_lot($1::uuid,$2::uuid,$3::bigint,'+
-        '$4::text,$5::text,$6::uuid) AS id',
-        [shopId,batchId,body.pieces,body.reason,body.evidenceReference,actor.id]);
+      const hasAuthority=(await tx.query<{ready:boolean}>(`SELECT to_regclass('public.g16_shop_authority') IS NOT NULL AS ready`)).rows[0]?.ready===true;
+      const active=hasAuthority&&(await tx.query(`SELECT 1 FROM g16_shop_authority WHERE shop_id=$1 AND mode='ACTIVE'`,[shopId])).rowCount===1;
+      if(active&&(!body.locationId||body.locationRevision===undefined))fail(422,'PHARMACY_G16_DISPOSAL_LOCATION_REQUIRED');
+      if(!active&&(body.locationId||body.locationRevision!==undefined))fail(409,'PHARMACY_LOCATION_AUTHORITY_REQUIRED');
+      if(active)await requireCustodyFunction(tx,'pharmacy_g16_dispose_lot','(uuid,uuid,uuid,bigint,bigint,text,text,uuid,text)');
+      const token=request.cookies[cookieName];
+      if(active&&!token)fail(401,'NOT_AUTHENTICATED');
+      const r=active?await tx.query<{id:string}>(
+        'SELECT pharmacy_g16_dispose_lot($1,$2,$3,$4,$5,$6,$7,$8,$9) AS id',
+        [shopId,batchId,body.locationId,body.locationRevision,body.pieces,body.reason,body.evidenceReference,actor.id,sessionTokenHash(token!)]):
+        await tx.query<{id:string}>(
+          'SELECT pharmacy_post094_dispose_lot($1::uuid,$2::uuid,$3::bigint,$4::text,$5::text,$6::uuid) AS id',
+          [shopId,batchId,body.pieces,body.reason,body.evidenceReference,actor.id]);
       const response={actionId:r.rows[0].id,batchId,disposedPieces:body.pieces,
         source:'ORIGINAL_BATCH',physicalStockChanged:true,
+        ...(active?{locationId:body.locationId,valuationStatus:'REVIEW_REQUIRED'}:{}),
         moneyReceived:false,pharmacySellingEnabled:false};
       await finishMutation(tx,shopId,action,key,response);
       return {replayed:false,response};
