@@ -149,7 +149,7 @@ export function WarrantyManagement({shopId}:{shopId:string}){
     return eligible(c)?w.active:w.expires;
   };
   const selectedNext=useMemo(()=>claims.find(c=>c.id===workingClaim),[claims,workingClaim]);
-  const nextStatuses=selectedNext?allStatuses.filter(s=>mayTransitionWarrantyClaim(selectedNext.status,s)&&!(selectedNext.physicalRepairRequired&&selectedNext.status==='REPLACEMENT_APPROVED'&&s==='RESOLVED')):[];
+  const nextStatuses=selectedNext?allStatuses.filter(s=>mayTransitionWarrantyClaim(selectedNext.status,s)&&!((selectedNext.physicalRepairRequired||selectedNext.serialReplacementRequired)&&selectedNext.status==='REPLACEMENT_APPROVED'&&s==='RESOLVED')):[];
   const physicalRequired=!!selectedNext?.physicalRepairRequired&&(statusTo==='IN_REPAIR'||(!!selectedNext.physicalReceiptLocationId&&['RESOLVED','REJECTED'].includes(statusTo)));
   useEffect(()=>{let current=true;setRepairLocations([]);setRepairSerial('');setRepairConfirmed(false);setRepairLocation(selectedNext?.physicalReceiptLocationId??'');
     if(selectedNext?.physicalRepairRequired)void fetch('/api/shops/'+encodeURIComponent(shopId)+'/inventory-locations',{credentials:'same-origin',headers:{'x-ozzyl-client':'1'}}).then(async r=>{if(!r.ok)throw Error('Service location unavailable');return await r.json();}).then(x=>{if(current)setRepairLocations(x.locations.filter((l:{kind:string;active:boolean})=>l.active&&['WAREHOUSE','QUARANTINE'].includes(l.kind)));}).catch(e=>{if(current)setError(e.message);});
@@ -327,7 +327,7 @@ export function WarrantyManagement({shopId}:{shopId:string}){
             <button className="secondary" type="button" onClick={()=>void showHistory(c.id)}>{w.history}</button>
             {allStatuses.some(s=>mayTransitionWarrantyClaim(c.status,s))&&
               <button className="primary" type="button" onClick={()=>{
-                setWorkingClaim(c.id);setStatusTo(allStatuses.find(s=>mayTransitionWarrantyClaim(c.status,s)&&!(c.physicalRepairRequired&&c.status==='REPLACEMENT_APPROVED'&&s==='RESOLVED'))!);
+                setWorkingClaim(c.id);setStatusTo(allStatuses.find(s=>mayTransitionWarrantyClaim(c.status,s)&&!((c.physicalRepairRequired||c.serialReplacementRequired)&&c.status==='REPLACEMENT_APPROVED'&&s==='RESOLVED'))!);
                 setStatusNote('');
               }}>{w.update}</button>}
           </div>
@@ -343,7 +343,7 @@ export function WarrantyManagement({shopId}:{shopId:string}){
                 </select></label>
                 <label><input type="checkbox" checked={repairConfirmed} onChange={e=>setRepairConfirmed(e.target.checked)}/>{language==='bn'?'প্রকৃত সিরিয়াল ও পণ্য হাতে যাচাই করেছি':'I physically verified the exact serial and item'}</label>
               </fieldset>}
-              {selectedNext?.physicalRepairRequired&&selectedNext.status==='REPLACEMENT_APPROVED'&&<p role="status">{language==='bn'?'Replacement হস্তান্তর আলাদা অনুমোদিত stock/exchange workflow ছাড়া সম্পন্ন করা যাবে না।':'Replacement handover requires the separate governed stock/exchange workflow.'}</p>}
+              {(selectedNext?.physicalRepairRequired||selectedNext?.serialReplacementRequired)&&selectedNext.status==='REPLACEMENT_APPROVED'&&<p role="status">{language==='bn'?'Replacement হস্তান্তর আলাদা অনুমোদিত stock/exchange workflow ছাড়া সম্পন্ন করা যাবে না।':'Replacement handover requires the separate governed stock/exchange workflow.'}</p>}
               <p className="warranty-muted">{w.noFinancial}</p>
               <div className="warranty-actions"><button className="primary" disabled={busy}>{w.save}</button>
                 <button type="button" className="secondary" onClick={()=>setWorkingClaim(null)}>✕</button></div></>:<p>{w.noMore}</p>}

@@ -214,6 +214,7 @@ export function createCanonicalExchangeWriterPorts():ExistingExchangeWriterPorts
         description:product.name,quantity:body.intent.replacementQuantity,
         unitPriceMinor:n(price(product.unit_price_minor))
       }]).totalMinor);
+      if(body.intent.warrantyReplacement&&(replacementTotal!==credit||body.returnRestockable||price(body.collectedNowMinor)!==0n||price(body.recordedManualRefundNowMinor)!==0n||body.collectionMethod||body.physicalCashShiftId||body.ownerConfirmedPhysicalCashHandover||body.physicalCashRefundReference))throw new G10PortError('G10_WARRANTY_EQUAL_VALUE_NO_CASH_NONSTOCK_REQUIRED');
       const applied=replacementTotal<credit?replacementTotal:credit;
       const physicalCashDue=credit-applied;
       const proposedCash=price(body.recordedManualRefundNowMinor);
@@ -395,6 +396,15 @@ export function createCanonicalExchangeWriterPorts():ExistingExchangeWriterPorts
             ctx.physicalCashDue.toString()]);
         if(linked.rowCount!==1)
           throw new G10PortError('G10_PHYSICAL_REFUND_LINK_MISSING');
+      }
+      if(ctx.serials.warrantyClaim){
+        if(!serialEvidence||serialEvidence.returned.length!==1||serialEvidence.replacement.length!==1)throw new G10PortError('G10_WARRANTY_SERIAL_PROOF_REQUIRED');
+        const claim=ctx.serials.warrantyClaim;
+        const updated=await tx.query("UPDATE warranty_claims SET status='RESOLVED',updated_at=clock_timestamp() WHERE shop_id=$1 AND id=$2 AND status='REPLACEMENT_APPROVED' RETURNING id",[actor.shopId,claim.id]);
+        if(updated.rowCount!==1)throw new G10PortError('G10_WARRANTY_CLAIM_RACE');
+        const event=await tx.query<{id:string}>("INSERT INTO warranty_claim_events(shop_id,claim_id,status,note,actor_user_id) VALUES($1,$2,'RESOLVED',$3,$4) RETURNING id",[actor.shopId,claim.id,'Exact equal-value replacement delivered; new sale terms explicitly selected; original unit '+serialEvidence.returned[0].unitId+'; new unit '+serialEvidence.replacement[0].unitId+'; invoice '+ctx.replacementId,actor.id]);
+        if(event.rowCount!==1)throw new G10PortError('G10_WARRANTY_RESOLUTION_EVENT_REQUIRED');
+        serialEvidence.warrantyReplacement={claimId:claim.id,resolutionEventId:event.rows[0].id,originalWarrantyId:claim.originalWarrantyId,replacementWarrantyId:serialEvidence.replacement[0].warrantyId,coveragePolicy:'NEW_SALE_TERMS'};
       }
       return {...(serialEvidence?{serialEvidence}:{}),internalCreditAppliedMinor:ctx.applied.toString(),
         collectedNowMinor:ctx.collected.toString(),

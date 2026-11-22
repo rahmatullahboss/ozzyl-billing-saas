@@ -84,8 +84,16 @@ export function registerG10AtomicExchangeRoutes(app:FastifyInstance,deps:G10Exch
       const key=req.headers['idempotency-key'];
       if(typeof key!=='string'||!/^[A-Za-z0-9_-]{16,100}$/.test(key))
         return reply.code(422).send({code:'IDEMPOTENCY_REQUIRED'});
-      const result=await scopedG10ExchangeTx(shopId,tx=>
-        executeAtomicExchangeInTx(tx,actor,req.body,key,ports));
+      const result=await scopedG10ExchangeTx(shopId,async tx=>{
+        const result=await executeAtomicExchangeInTx(tx,actor,req.body,key,ports);
+        // Same-key replay is also a committed receipt read; cache alone is not proof.
+        if(result.replayed){
+          const originalInvoiceId=z.object({intent:z.object({originalInvoiceId:uuid})}).parse(req.body).intent.originalInvoiceId;
+          const proof=await readCommittedG10ReceiptTx(tx,actor,originalInvoiceId,key);
+          if(!proof.committed)throw Object.assign(new Error('G10_COMMITTED_RECEIPT_REQUIRED'),{statusCode:409,code:'G10_COMMITTED_RECEIPT_REQUIRED'});
+        }
+        return result;
+      });
       return reply.code(result.replayed?200:201).send(result);
     }catch(e){return dispatchError(e,reply);}
   });

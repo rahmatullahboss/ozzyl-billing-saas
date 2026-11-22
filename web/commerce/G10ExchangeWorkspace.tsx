@@ -59,6 +59,9 @@ export function G10ExchangeWorkspace({
   availableCashShifts=[],quoteOnServer,onCashierHandoff
 }:G10ExchangeWorkspaceProps){
   const [draft,setDraft]=useState<G10ExchangeDraft>(initial);
+  const [approvedClaims,setApprovedClaims]=useState<{id:string;serialNumber:string;invoiceNumber:string;productName:string}[]>([]);
+  const [claimSelection,setClaimSelection]=useState('');
+  const [newSaleTerms,setNewSaleTerms]=useState(false);
   const [quoteState,setQuoteState]=useState<{
     quote:G10ServerQuote;fingerprint:string;shopId:string
   }|null>(null);
@@ -88,7 +91,7 @@ export function G10ExchangeWorkspace({
   });
   useEffect(()=>{
     // Switching account/shop must not discard the previous pending key.
-    setDraft(initial());setQuoteState(null);setReceipt(null);
+    setDraft(initial());setQuoteState(null);setReceipt(null);setApprovedClaims([]);setClaimSelection('');setNewSaleTerms(false);
     setHandoffConfirmed(false);setOwnerHandoffs(null);
     setRecovery(loadRecovery(shopId,actorUserId));setProblem(null);
     // A previous identity's async completion must not leave this view busy.
@@ -98,11 +101,19 @@ export function G10ExchangeWorkspace({
     setDraft(previous=>({...previous,...fields}));
     const quoteInputs=['originalInvoiceId','originalInvoiceLineId',
       'returnedQuantity','replacementProductId','replacementSellingUnitId',
-      'replacementQuantity','originalSerialNumbers','replacementSerialNumbers',
+      'replacementQuantity','originalSerialNumbers','replacementSerialNumbers','warrantyReplacement',
       'reason','returnRestockable','originalReturnInspected'];
     if(quoteInputs.some(key=>key in fields))setQuoteState(null);
     setProblem(null);setHandoffConfirmed(false);
   };
+  async function loadApprovedClaims(){
+    const source=uiScope;
+    try{const r=await fetch('/api/shops/'+encodeURIComponent(shopId)+'/warranty/claims?status=REPLACEMENT_APPROVED',{credentials:'same-origin',cache:'no-store'});
+      if(!r.ok)throw Error('G10_WARRANTY_CLAIMS_UNAVAILABLE');
+      const data=await r.json();if(activeScope.current!==source)return;
+      setApprovedClaims(data.claims.filter((c:{status:string;serialReplacementRequired?:boolean;serialNumber?:string})=>c.status==='REPLACEMENT_APPROVED'&&c.serialReplacementRequired===true&&Boolean(c.serialNumber)));
+    }catch(e){if(activeScope.current===source)setProblem((e as Error).message);}
+  }
   async function preview(){
     if(singleFlight.current||uncertain)return;
     singleFlight.current=true;setBusy(true);setProblem(null);setQuoteState(null);
@@ -121,7 +132,7 @@ export function G10ExchangeWorkspace({
     }
   }
   async function commit(){
-    if(blocker||singleFlight.current||!quote||!recoveryReady||uncertain||receipt)return;
+    if(blocker||singleFlight.current||!quote||!recoveryReady||uncertain||receipt||(claimSelection&&!newSaleTerms))return;
     singleFlight.current=true;setBusy(true);setProblem(null);
     const key=crypto.randomUUID(),originalId=draft.originalInvoiceId,
       sourceScope=scope,sourceUiScope=uiScope;
@@ -308,6 +319,11 @@ export function G10ExchangeWorkspace({
           onChange={e=>patch({replacementQuantity:e.target.value})}/>
       </label>
       {role==='OWNER'&&<>
+        <fieldset disabled={busy||Boolean(uncertain)}><legend>অনুমোদিত warranty replacement (ঐচ্ছিক)</legend>
+          <button type="button" onClick={()=>void loadApprovedClaims()}>অনুমোদিত ক্লেইম দেখুন</button>
+          <label>ক্লেইম নির্বাচন<select value={claimSelection} onChange={e=>{const id=e.target.value;setClaimSelection(id);setNewSaleTerms(false);patch({warrantyReplacement:undefined,...(id?{originalSerialNumbers:[approvedClaims.find(c=>c.id===id)?.serialNumber??''],returnRestockable:false,collectedNowMinor:'0',collectionMethod:undefined}:{})});}}><option value="">সাধারণ এক্সচেঞ্জ</option>{approvedClaims.map(c=><option key={c.id} value={c.id}>{c.invoiceNumber} · {c.productName} · {c.serialNumber}</option>)}</select></label>
+          {claimSelection&&<label><input type="checkbox" checked={newSaleTerms} onChange={e=>{setNewSaleTerms(e.target.checked);patch({warrantyReplacement:e.target.checked?{claimId:claimSelection,coveragePolicy:'NEW_SALE_TERMS'}:undefined});}}/>একই পণ্য, সমমূল্য, নতুন বিক্রয়ের warranty terms প্রযোজ্য হবে। পুরোনো পণ্য পুনরায় বিক্রয়যোগ্য নয়; কোনো নতুন টাকা আদায় বা ফেরত নয়।</label>}
+        </fieldset>
         <label>ফেরত পণ্যের Serial / IMEI (প্রতি লাইনে একটি)
           <textarea aria-label="Original serials" rows={3} maxLength={6050} disabled={busy||Boolean(uncertain)} value={(draft.originalSerialNumbers??[]).join('\n')} onChange={e=>patch({originalSerialNumbers:e.target.value.split('\n')})}/>
         </label>
@@ -404,7 +420,7 @@ export function G10ExchangeWorkspace({
       এটি অনুমোদন বা এক্সচেঞ্জ পোস্ট নয়; মালিক নতুন quote যাচাই করবেন।
     </p>}
     {role==='OWNER'&&<button type="button" onClick={()=>void commit()}
-      disabled={busy||!recoveryReady||Boolean(blocker)||Boolean(uncertain)||Boolean(receipt)}>
+      disabled={busy||!recoveryReady||Boolean(blocker)||Boolean(uncertain)||Boolean(receipt)||Boolean(claimSelection&&!newSaleTerms)}>
       যাচাইকৃত এক্সচেঞ্জ সম্পন্ন করুন
     </button>}
     {role==='OWNER'&&blocker&&quote&&<p role="status">প্রকাশ/পোস্ট বন্ধ: {blocker}</p>}
@@ -423,6 +439,7 @@ export function G10ExchangeWorkspace({
         'Provider reversal কার্যকর হয়েছে এমন দাবি করা হচ্ছে না।'}</p>}
     {receipt?.serialEvidence&&<section aria-label="Verified serial exchange evidence">
       <h3>যাচাইকৃত Serial / IMEI লেনদেন</h3>
+      {receipt.serialEvidence.warrantyReplacement&&<p>সম্পন্ন ক্লেইম: <code>{receipt.serialEvidence.warrantyReplacement.claimId}</code> · নতুন warranty ID: <code>{receipt.serialEvidence.warrantyReplacement.replacementWarrantyId}</code> · নতুন বিক্রয়ের terms</p>}
       {receipt.serialEvidence.returned.map(u=><p key={u.unitId}>ফেরত unit ID: <code>{u.unitId}</code> · Return event: <code>{u.returnEventId}</code></p>)}
       {receipt.serialEvidence.replacement.map(u=><p key={u.unitId}>নতুন unit ID: <code>{u.unitId}</code> · Delivery event: <code>{u.deliveryEventId}</code> · Warranty: <code>{u.warrantyId}</code></p>)}
     </section>}
