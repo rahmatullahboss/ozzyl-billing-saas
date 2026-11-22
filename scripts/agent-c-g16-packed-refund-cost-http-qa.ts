@@ -126,5 +126,56 @@ try{
    const proof=response.json().events.find((e:any)=>e.invoiceLineId===line&&e.movementKind==='REFUND');
    assert.equal(proof.status,'MIXED_REFUND_RESTORED_COST_VERIFIED');assert.equal(proof.verifiedPhysicalCostMinor,'200');assert.equal(proof.inventoryAssetDeltaVerified,true);
  });
+ if(process.env.AGENT_C_SPECIAL_LOSS_WAC_QA==='YES'){
+ await pass('exact serial and whole carton transit loss, inspected stocked serial disposal, original GRN return maintain shop WAC',async()=>{
+   const [destination,otherBranch,qloc,cashier]=Array.from({length:4},()=>randomUUID()),cashierToken=randomUUID()+randomUUID();
+   await scope(admin,async tx=>{
+     await tx.query("INSERT INTO users(id,email,display_name,password_hash,email_verified_at) VALUES($1,$2,'Loss QA','synthetic',now())",[cashier,cashier+'@example.invalid']);
+     await tx.query("INSERT INTO memberships(shop_id,user_id,role,active) VALUES($1,$2,'CASHIER',true)",[shop,cashier]);
+     await tx.query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '1 day')",[createHash('sha256').update(cashierToken).digest('hex'),cashier]);
+     await tx.query("INSERT INTO branches(shop_id,id,code,name,created_by) VALUES($1,$2,'DEST','Destination QA',$3)",[shop,otherBranch,owner]);
+     await tx.query("INSERT INTO branch_memberships(shop_id,branch_id,user_id,granted_by) VALUES($1,$2,$4,$5),($1,$3,$4,$5)",[shop,branch,otherBranch,cashier,owner]);
+     await tx.query("INSERT INTO inventory_locations(shop_id,id,branch_id,code,name,kind,created_by) VALUES($1,$2,$3,'DEST','Destination shelf','SALEABLE',$4),($1,$5,$3,'QLOC','QA quarantine','QUARANTINE',$4)",[shop,destination,otherBranch,owner,qloc]);
+   });
+   const exact=async(keys:string[])=>scope(admin,async tx=>(await tx.query("SELECT id,serial_number FROM electronics_serial_units WHERE shop_id=$1 AND product_id=$2 AND serial_number=ANY($3::text[]) ORDER BY id",[shop,product,keys])).rows.map(x=>x.id));
+   const move=async(ids:string[],loss:boolean)=>{
+     const request=await fastify!.inject({method:'POST',url:'/api/shops/'+shop+'/inventory-transfers',headers:{cookie:'ozzyl_session='+cashierToken,'x-ozzyl-client':'1','idempotency-key':key()},payload:{sourceLocationId:location,destinationLocationId:destination,reason:'Synthetic exact original transfer',lines:[{productId:product,requestedBase:ids.length}]}});
+     assert.equal(request.statusCode,200,request.body);
+     const path='/inventory-transfers/'+request.json().transferId,line=(await get(path)).json().lines[0].id;
+     const approve=await post(path+'/approve',{expectedRevision:1,lines:[{lineId:line,approvedBase:ids.length}]});assert.equal(approve.statusCode,200,approve.body);
+     const before=await valuation();
+     const dispatch=await post(path+'/dispatch',{expectedRevision:2,lines:[{lineId:line,dispatchBase:ids.length,dispatchSerialIds:ids}]});assert.equal(dispatch.statusCode,200,dispatch.body);
+     assert.deepEqual(await valuation(),before);
+     const result=await post(path+'/receipts',{expectedRevision:3,inspectionEvidence:'Exact witnessed original physical serial custody',...(loss?{}:{quarantineLocationId:qloc}),lines:[{lineId:line,acceptedBase:0,quarantinedBase:loss?0:ids.length,...(loss?{}:{quarantinedSerialIds:ids}),lostBase:loss?ids.length:0,...(loss?{lostSerialIds:ids}:{}),returnedBase:0}]});assert.equal(result.statusCode,200,result.body);
+   };
+   assert.deepEqual(await valuation(),{physical:'9',asset:'900',unknown:'0'});
+   await move(await exact(serials.slice(0,4)),true);
+   assert.deepEqual(await valuation(),{physical:'5',asset:'500',unknown:'0'});
+   const originalLoss=await scope(admin,async tx=>(await tx.query("SELECT c.cost_minor::text cost,c.unknown_reason FROM cogs_stock_events c JOIN stock_movements m ON m.shop_id=c.shop_id AND m.id=c.stock_movement_id WHERE c.shop_id=$1 AND c.product_id=$2 AND m.kind='OUT'",[shop,product])).rows);
+   assert.deepEqual(originalLoss,[{cost:'400',unknown_reason:null}]);
+   const [looseId]=await exact([serials[12]]);
+   await move([looseId],false);
+   assert.deepEqual(await valuation(),{physical:'5',asset:'500',unknown:'0'});
+   const options=(await get('/inventory-locations/'+qloc+'/quarantined-serials')).json().units;
+   const held=options.find((u:any)=>u.id===looseId);assert.ok(held);
+   const disposal=await post('/inventory-locations/'+qloc+'/dispose-serial',{unitId:looseId,productId:product,expectedTransferId:held.expectedTransferId,stockRevision:Number(held.stockRevision),inspectionEvidence:'Owner witnessed irreversible exact serial disposal',confirmed:true});assert.equal(disposal.statusCode,200,disposal.body);
+   assert.deepEqual(await valuation(),{physical:'4',asset:'400',unknown:'0'});
+   const proof=await scope(admin,async tx=>(await tx.query("SELECT cost_minor::text cost,unknown_reason FROM cogs_stock_events WHERE shop_id=$1 AND stock_movement_id=$2",[shop,disposal.json().stockMovementId])).rows);
+   assert.deepEqual(proof,[{cost:'100',unknown_reason:null}]);
+   const source=await scope(admin,async tx=>(await tx.query("SELECT p.id payable,l.id line FROM purchase_receipt_lines l JOIN purchase_payables p ON p.shop_id=l.shop_id AND p.receipt_id=l.receipt_id WHERE l.shop_id=$1 AND l.product_id=$2",[shop,product])).rows[0]);
+   const ret=await post('/purchase-payables/'+source.payable+'/returns',{purchaseReceiptLineId:source.line,returnBaseUnits:'2',reason:'Exact inspected original sealed supplier return',physicalPackIds:[boxes[0]]},randomUUID());assert.equal(ret.statusCode,201,ret.body);
+   assert.deepEqual(await valuation(),{physical:'2',asset:'200',unknown:'0'});
+   const supplier=await scope(admin,async tx=>(await tx.query("SELECT c.cost_minor::text cost,c.unknown_reason FROM cogs_stock_events c JOIN stock_movements m ON m.shop_id=c.shop_id AND m.id=c.stock_movement_id WHERE c.shop_id=$1 AND m.purchase_supplier_return_id=$2",[shop,ret.json().returnId])).rows);
+   assert.deepEqual(supplier,[{cost:'200',unknown_reason:null}]);
+   await move(await exact(serials.slice(8,10)),false);
+   assert.deepEqual(await valuation(),{physical:'2',asset:'200',unknown:'0'});
+   const damagedBody={purchaseReceiptLineId:source.line,returnBaseUnits:'2',reason:'Witnessed damaged sealed supplier return',physicalPackIds:[boxes[2]],damagedQuarantineLocationId:qloc,damageInspectionEvidence:'Exact inspected original supplier box physically returned'};
+   const damaged=await post('/purchase-payables/'+source.payable+'/returns',damagedBody,randomUUID());assert.equal(damaged.statusCode,201,damaged.body);
+   assert.equal(damaged.json().receivedMoney,false);assert.equal(damaged.json().creditMinor,'200');
+   assert.deepEqual(await valuation(),{physical:'0',asset:'0',unknown:'0'});
+   const damagedProof=await scope(admin,async tx=>(await tx.query("SELECT c.cost_minor::text cost,c.unknown_reason FROM cogs_stock_events c JOIN stock_movements m ON m.shop_id=c.shop_id AND m.id=c.stock_movement_id WHERE c.shop_id=$1 AND m.purchase_supplier_return_id=$2",[shop,damaged.json().returnId])).rows);
+   assert.deepEqual(damagedProof,[{cost:'200',unknown_reason:null}]);
+ });
+ }
  console.log('AGENT_C_PACK_COST_SUMMARY '+passed+'/'+passed+' PASS');
 }finally{if(fastify)await fastify.close();await admin.end();await app.end();const {endG16Pool}=await import('../src/branch/g16-db.js');await endG16Pool();}

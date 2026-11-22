@@ -1,6 +1,7 @@
 import type {G16Principal,G16Tx} from './g16-common.js';
 import {g16DisposalFinanceTx} from './g16-disposal-finance.js';
 import {g16SupplierReturnFinanceTx} from './g16-supplier-return-finance.js';
+import {g16TransitLossFinanceTx} from './g16-transit-loss-finance.js';
 import {g16BranchTx,g16Fail,g16PrincipalTx} from './g16-common.js';
 
 export const FINANCE_EVENT_KINDS=[
@@ -318,5 +319,6 @@ export async function g16FinancePeriodTx(tx:G16Tx,p:G16Principal,branchId:string
     historicalDue:await g16HistoricalDueTx(tx,p.actor.shopId,branchId,{from,to}),
     supplierCashEvidenceAvailable,supplierNoncashBranchAvailable,events,paymentMethods,
     inventoryDisposal:await g16DisposalFinanceTx(tx,p.actor.shopId,branchId,from,to),
-    supplierReturnCost:await g16SupplierReturnFinanceTx(tx,p.actor.shopId,branchId,from,to)};
+    supplierReturnCost:await g16SupplierReturnFinanceTx(tx,p.actor.shopId,branchId,from,to),
+    transitLoss:await g16TransitLossFinanceTx(tx,p.actor.shopId,branchId,from,to)};
 }

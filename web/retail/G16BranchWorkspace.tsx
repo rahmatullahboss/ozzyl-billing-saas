@@ -31,7 +31,7 @@ type MethodBucket={count:string;minor:string};
 type PaymentMethodDetail={direction:'COLLECTION'|'REFUND';method:string;internal:boolean;branch:MethodBucket;unattributed:MethodBucket;shop:MethodBucket};
 type DisposalBucket={total:string;known:string;unknown:string;verifiedWriteOffMinor:string;exactWriteOffMinor:string|null};
 type SupplierReturnCostBucket={total:string;known:string;unknown:string;creditMinor:string;verifiedCreditMinor:string;verifiedCarryingCostMinor:string;exactCarryingCostMinor:string|null;verifiedVarianceMinor:string;exactVarianceMinor:string|null};
-type FinancePeriodReport={supplierReturnCost?:{branch:SupplierReturnCostBucket;unattributed:SupplierReturnCostBucket;shop:SupplierReturnCostBucket;basis:string;cashIncluded:false};inventoryDisposal?:{branch:DisposalBucket;attributed:DisposalBucket;unattributed:DisposalBucket;shop:DisposalBucket;basis:string;cashPosted:false}|null;paymentMethods?:PaymentMethodDetail[];historicalDue?:{opening:HistoricalDueSnapshot;closing:HistoricalDueSnapshot};branchId:string;from:string;to:string;events:{kind:string;
+type FinancePeriodReport={transitLoss?:{branch:DisposalBucket;attributed:DisposalBucket;unattributed:DisposalBucket;shop:DisposalBucket;basis:string;cashPosted:false};supplierReturnCost?:{branch:SupplierReturnCostBucket;unattributed:SupplierReturnCostBucket;shop:SupplierReturnCostBucket;basis:string;cashIncluded:false};inventoryDisposal?:{branch:DisposalBucket;attributed:DisposalBucket;unattributed:DisposalBucket;shop:DisposalBucket;basis:string;cashPosted:false}|null;paymentMethods?:PaymentMethodDetail[];historicalDue?:{opening:HistoricalDueSnapshot;closing:HistoricalDueSnapshot};branchId:string;from:string;to:string;events:{kind:string;
   branch:{count:string;minor:string};shop:{count:string;minor:string};unattributed:{count:string;minor:string}}[]};
 const financeEventLabels:Record<string,string>={
   INVOICE_ISSUED:'মূল বিল ইস্যু',INVOICE_VOIDED:'বিল বাতিল',RETURN_CREDIT:'রিটার্ন ক্রেডিট',
@@ -593,6 +593,14 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
             <tbody>{(['branch','unattributed','shop'] as const).map(scope=>{const d=report.financePeriod!.inventoryDisposal![scope];return <tr key={scope}><th>{scope==='branch'?'এই শাখা':scope==='shop'?'সম্পূর্ণ দোকান':'শাখা অজ্ঞাত'}</th><td>{d.total} (অজানা {d.unknown})</td><td>{money(d.verifiedWriteOffMinor)}</td><td>{d.exactWriteOffMinor===null?'অজানা':money(d.exactWriteOffMinor)}</td></tr>;})}</tbody>
           </table>
           <p className="g16-muted">মূল PCS quarantine disposal-এর দোকানভিত্তিক weighted-average cost; নগদ বা ব্যাংক প্রদান নয়, পৃথক শাখার ক্রয়মূল্যও নয়। অন্যান্য inventory loss এতে অন্তর্ভুক্ত নয়।</p>
+        </section>}
+        {report.financePeriod.transitLoss&&<section>
+          <h3>স্থানান্তরের পথে হারানো পণ্যের মূল্যহ্রাস</h3>
+          <table aria-label="Transit loss valuation" style={{width:'100%',textAlign:'left'}}>
+            <thead><tr><th>হিসাব</th><th>ক্ষতির ঘটনা</th><th>যাচাইকৃত খরচ</th><th>সম্পূর্ণ খরচ</th></tr></thead>
+            <tbody>{(['branch','unattributed','shop'] as const).map(scope=>{const d=report.financePeriod!.transitLoss![scope];return <tr key={scope}><th>{scope==='branch'?'এই গ্রহণকারী শাখা':scope==='shop'?'সম্পূর্ণ দোকান':'শাখা অজ্ঞাত'}</th><td>{d.total} (অজানা {d.unknown})</td><td>{money(d.verifiedWriteOffMinor)}</td><td>{d.exactWriteOffMinor===null?'অজানা':money(d.exactWriteOffMinor)}</td></tr>;})}</tbody>
+          </table>
+          <p className="g16-muted">প্রাপ্তি রেকর্ডের তারিখ ও গ্রহণকারী শাখা অনুযায়ী shop carrying cost। এটি নগদ প্রদান, পৃথক শাখার ক্রয়মূল্য বা চূড়ান্ত শাখাভিত্তিক লাভ নয়।</p>
         </section>}
         {report.financePeriod.supplierReturnCost&&<section>
           <h3>সাপ্লায়ার রিটার্ন — ক্রেডিট ও মজুতের বহনমূল্য</h3>

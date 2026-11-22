@@ -367,11 +367,17 @@ export async function g16ReceiveTransferTx(tx:G16Tx,principal:G16Principal,key:s
           productId:line.product_id,actorId:principal.actor.id,sourceId:ev,
           sourceKind:effect.kind,physicalDelta:BigInt(effect.qty),reservedDelta:0n
         });
-      if(item.lostBase>0)
-        await postG16RecognizedLossTx(tx,{
+      if(item.lostBase>0){
+        try{await postG16RecognizedLossTx(tx,{
           shopId:principal.actor.shopId,productId:line.product_id,
-          actorId:principal.actor.id,quantity:BigInt(item.lostBase),transferEventId:ev
-        });
+          actorId:principal.actor.id,quantity:BigInt(item.lostBase),transferEventId:ev,sessionHash:principal.sessionHash
+        });}catch(error){
+          const e=error as {code?:string;message?:string};
+          if(e.code==='42501'||e.code==='23514'||e.code==='23505')
+            g16Fail(e.message?.startsWith('G16_')?e.message:'G16_LOSS_POSTING_CONFLICT',e.code==='42501'?403:409);
+          throw error;
+        }
+      }
       line.accepted_base=String(plan.progress.acceptedBase);
       line.quarantined_base=String(plan.progress.quarantinedBase);
       line.lost_base=String(plan.progress.lostBase);
