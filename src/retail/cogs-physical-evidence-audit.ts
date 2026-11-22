@@ -5,7 +5,7 @@ import type {PoolClient} from 'pg';
 export type CostProofStatus=
   'ORIGINAL_RECEIPT_VERIFIED'|'APPROVED_OPENING_SOURCE'|
   'POOLED_WAC_SOURCE_VERIFIED'|'INSPECTED_RETURN_COST_VERIFIED'|
-  'ORIGINAL_SALE_REFUND_COST_VERIFIED'|
+  'ORIGINAL_SALE_REFUND_COST_VERIFIED'|'MIXED_REFUND_RESTORED_COST_VERIFIED'|'SUPPLIER_RETURN_CARRYING_COST_VERIFIED'|'DISPOSAL_CARRYING_COST_VERIFIED'|
   'UNKNOWN_ORIGINAL_RECEIPT'|'UNKNOWN_SOURCE_LINK'|'UNKNOWN_PHYSICAL_COST'|
   'UNKNOWN_STOCK_MOVEMENT'|'UNKNOWN_SOURCE_COUNT'|'UNKNOWN_COST_DIRECTION';
 type MovementRow={
@@ -15,6 +15,7 @@ type MovementRow={
   order_partial_return_id:string|null;created_at:Date|string;
   evidence_id:string|null;valuation_version:string|null;
   cost_minor:string|null;unknown_reason:string|null;source_evidence:unknown;
+  exact_asset_delta?:boolean;refund_sources_equal?:boolean;
   source_purchase_receipt_line_id:string|null;
   receipt_id:string|null;receipt_base:string|null;receipt_cost_minor:string|null;
   receipt_pack_quantity:string|null;receipt_base_per_pack:string|null;
@@ -78,6 +79,11 @@ export const COGS_PHYSICAL_PROOF_SQL=`
   m.order_return_id,m.order_partial_return_id,m.created_at,
   e.id AS evidence_id,e.valuation_version::text,e.cost_minor::text,
   e.unknown_reason,e.source_evidence,e.source_purchase_receipt_line_id,
+  COALESCE(e.physical_base=m.delta_pieces AND e.on_hand_before=m.before_pieces AND e.on_hand_after=m.after_pieces
+    AND e.unknown_before=0 AND e.unknown_after=0 AND e.unknown_reason IS NULL AND e.cost_minor IS NOT NULL
+    AND CASE WHEN m.kind IN('DAMAGE','SUPPLIER_RETURN') THEN m.delta_pieces<0 AND e.asset_before-e.asset_after=e.cost_minor
+             WHEN m.kind='REFUND' THEN m.delta_pieces>0 AND e.asset_after-e.asset_before=e.cost_minor ELSE false END,false) AS exact_asset_delta,
+  COALESCE(e.source_evidence=original.source_evidence,false) AS refund_sources_equal,
   pr.id AS receipt_id,pr.received_base_units::text AS receipt_base,
   pr.received_cost_minor::text AS receipt_cost_minor,
   pr.received_pack_quantity::text AS receipt_pack_quantity,
@@ -163,12 +169,12 @@ export function classifyOriginalCogsEvidence(
   return rows.map(r=>{
     const hasValidDirection=signed.test(r.delta_pieces)&&
       BigInt(r.delta_pieces)!==0n&&
-      ((r.kind==='SALE'||r.kind==='SUPPLIER_RETURN')
+      ((r.kind==='SALE'||r.kind==='SUPPLIER_RETURN'||r.kind==='DAMAGE')
         ?BigInt(r.delta_pieces)<0n
         :r.kind==='RETURN'||r.kind==='REFUND'||r.kind==='PURCHASE'
           ?BigInt(r.delta_pieces)>0n:true);
-    // Ordinary REFUND has no verified sidecar asset delta under SQL 055.
-    // The immutable SALE may prove original COGS only, never restored WAC.
+    // Original SALE can prove COGS even where historical REFUND sidecar
+    // coverage is unknown. Mark asset restoration only with matching snapshot.
     const rawSources=r.kind==='REFUND'
       ?r.reversed_sale_source_evidence:r.source_evidence;
     const validArray=Array.isArray(rawSources)&&rawSources.length>0&&
@@ -206,17 +212,20 @@ export function classifyOriginalCogsEvidence(
       receiptBase=r.source_base;
       receiptCost=r.source_cost_minor;
       packQuantity=r.source_pack_quantity;basePerPack=r.source_base_per_pack;
-      // This is only the source receipt identity. SQL 055 does NOT prove how
-      // a physically returned unit should reduce pooled WAC inventory assets.
+      // Original receipt cost and actual carrying cost are different facts.
       status=receiptLineId&&receiptBase&&receiptCost!==null&&
         hasExactReceiptPackEvidence(packQuantity,basePerPack,receiptBase)
         ?'UNKNOWN_PHYSICAL_COST':'UNKNOWN_ORIGINAL_RECEIPT';
+      if(status==='UNKNOWN_PHYSICAL_COST'&&hasValidDirection&&r.exact_asset_delta===true&&r.evidence_id&&
+        r.cost_minor!==null&&unsigned.test(r.cost_minor)&&r.unknown_reason===null&&provenanceVerified){
+        status='SUPPLIER_RETURN_CARRYING_COST_VERIFIED';provenCost=r.cost_minor;
+      }
     }else if(r.kind==='REFUND'){
       if(!hasValidDirection)status='UNKNOWN_COST_DIRECTION';
       else if(!r.reverses_id||r.reverses_id!==r.reversed_sale_movement_id||
         !r.invoice_line_id||r.refund_reversal_count!=='1'||
         !signed.test(r.reversed_sale_delta_pieces??'')||
-        BigInt(r.reversed_sale_delta_pieces!)!==-BigInt(r.delta_pieces)||
+        -BigInt(r.reversed_sale_delta_pieces!)<BigInt(r.delta_pieces)||
         !r.reversed_sale_evidence_id||
         r.reversed_sale_unknown_reason!==null||
         r.reversed_sale_cost_minor===null||
@@ -224,8 +233,19 @@ export function classifyOriginalCogsEvidence(
         status='UNKNOWN_PHYSICAL_COST';
       else if(!validArray||!provenanceVerified)status='UNKNOWN_SOURCE_LINK';
       else{
-        status='ORIGINAL_SALE_REFUND_COST_VERIFIED';
-        provenCost=r.reversed_sale_cost_minor;
+        const sold=-BigInt(r.reversed_sale_delta_pieces!),restored=BigInt(r.delta_pieces);
+        if(sold===restored){
+          status='ORIGINAL_SALE_REFUND_COST_VERIFIED';provenCost=r.reversed_sale_cost_minor;
+        }else{
+          const expected=(2n*BigInt(r.reversed_sale_cost_minor)*restored+sold)/(2n*sold);
+          // Original protected mixed receipt writer is the only path producing
+          // this exact cost snapshot. Historical partial reversal without the
+          // actual immutable restoration remains unknown.
+          if(r.exact_asset_delta===true&&r.refund_sources_equal===true&&r.evidence_id&&
+            r.unknown_reason===null&&r.cost_minor===String(expected)){
+            status='MIXED_REFUND_RESTORED_COST_VERIFIED';provenCost=r.cost_minor;
+          }
+        }
       }
     }else if(!hasValidDirection)status='UNKNOWN_COST_DIRECTION';
     else if(r.evidence_id===null)status='UNKNOWN_STOCK_MOVEMENT';
@@ -238,6 +258,8 @@ export function classifyOriginalCogsEvidence(
       status=originalSources.length===1&&originalSources[0].kind==='APPROVED_OPENING'
         ?'APPROVED_OPENING_SOURCE':'POOLED_WAC_SOURCE_VERIFIED';
       provenCost=r.cost_minor;
+    }else if(r.kind==='DAMAGE'&&r.exact_asset_delta===true){
+      status='DISPOSAL_CARRYING_COST_VERIFIED';provenCost=r.cost_minor;
     }else if(r.kind==='RETURN'&&(r.order_return_id||r.order_partial_return_id)&&
       signed.test(r.delta_pieces)&&BigInt(r.delta_pieces)>0n&&r.invoice_line_id){
       status='INSPECTED_RETURN_COST_VERIFIED';provenCost=r.cost_minor;
@@ -251,10 +273,12 @@ export function classifyOriginalCogsEvidence(
       originalReceiptCostMinor:receiptCost,originalReceiptPackQuantity:packQuantity,
       originalReceiptBasePerPack:basePerPack,
       verifiedPhysicalCostMinor:provenCost,
-      inventoryAssetDeltaVerified:r.kind==='SALE'||r.kind==='RETURN'
-        ?status==='POOLED_WAC_SOURCE_VERIFIED'||
-          status==='APPROVED_OPENING_SOURCE'||status==='INSPECTED_RETURN_COST_VERIFIED'
-        :false,
+      inventoryAssetDeltaVerified:status==='POOLED_WAC_SOURCE_VERIFIED'||
+        status==='APPROVED_OPENING_SOURCE'||status==='INSPECTED_RETURN_COST_VERIFIED'||
+        status==='SUPPLIER_RETURN_CARRYING_COST_VERIFIED'||status==='DISPOSAL_CARRYING_COST_VERIFIED'||
+        status==='MIXED_REFUND_RESTORED_COST_VERIFIED'||
+        (status==='ORIGINAL_SALE_REFUND_COST_VERIFIED'&&r.exact_asset_delta===true&&r.refund_sources_equal===true&&
+          r.evidence_id!==null&&r.cost_minor===provenCost&&r.unknown_reason===null),
       underlyingUnknownReason:r.unknown_reason,
       originalSources:provenanceVerified?originalSources:[],
       exactSaleLotAttributed:false as const,
