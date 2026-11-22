@@ -11,6 +11,8 @@ import {loadVerifiedDailyMonthlyMargins,serializeVerifiedMarginsCsv}
 import {loadHistoricalProductValuation,loadHistoricalShopValuation} from './cogs-historical-valuation.js';
 import {loadHistoricalBranchProductValuation} from './cogs-historical-branch-valuation.js';
 import {loadPhysicalCogsEvidence} from './cogs-physical-evidence-audit.js';
+import {loadPharmacySaleCostProof} from './pharmacy-sale-cost-proof.js';
+import {verifiedImmediateRefundInvoices} from './ri06-immediate-refund-margin.js';
 
 export class CogsHttpError extends Error{
   constructor(readonly statusCode:number,readonly code:string,message:string){
@@ -163,7 +165,9 @@ export function registerCogsEvidenceRoutes(app:FastifyInstance):void{
       const {productId,limit}=physicalProofQuery.parse(request.query);
       return scopedTx(shopId,async tx=>{
         await enforceOwnerInTx(tx,shopId,actor.id);
-        return loadPhysicalCogsEvidence(tx,shopId,productId,limit);
+        const proof=await loadPhysicalCogsEvidence(tx,shopId,productId,limit);
+         const pharmacySaleCost=await loadPharmacySaleCostProof(tx,shopId,productId,proof.events);
+         return {...proof,pharmacySaleCost};
       },{isolation:'REPEATABLE READ',readOnly:true});
     }catch(error){return failure(reply,error);}
   });
@@ -303,7 +307,7 @@ export function registerCogsEvidenceRoutes(app:FastifyInstance):void{
       const actor=await owner(request,shopId);
       return scopedTx(shopId,async tx=>{
         await enforceOwnerInTx(tx,shopId,actor.id);
-        const invoice=await tx.query('SELECT status FROM invoices WHERE shop_id=$1 AND id=$2',
+        const invoice=await tx.query('SELECT status,tracked_order FROM invoices WHERE shop_id=$1 AND id=$2',
           [shopId,invoiceId]);
         if(invoice.rowCount===0)
           throw new CogsHttpError(404,'INVOICE_NOT_FOUND','বিল পাওয়া যায়নি');
@@ -345,6 +349,8 @@ export function registerCogsEvidenceRoutes(app:FastifyInstance):void{
           actor:{shopId,role:'OWNER'}},preview);
         // Return recognition is a different physical event. Do not silently
         // label original stock exit cost as NET COGS after a partial return.
+        const immediateRefund=invoice.rows[0].status==='REFUNDED'&&invoice.rows[0].tracked_order===false;
+        const certifiedImmediateRefund=immediateRefund&&(await verifiedImmediateRefundInvoices(tx,shopId,[invoiceId])).has(invoiceId);
         const returned=await tx.query<{
           returned_minor:string;physical_events:string;matched_events:string;known_events:string
         }>(`
@@ -354,14 +360,19 @@ export function registerCogsEvidenceRoutes(app:FastifyInstance):void{
               AND e.asset_after-e.asset_before=e.cost_minor AND e.physical_base=m.delta_pieces AND m.delta_pieces>0)::text AS known_events
           FROM stock_movements m
           LEFT JOIN cogs_stock_events e ON e.shop_id=m.shop_id
-            AND e.stock_movement_id=m.id AND e.kind=m.kind
+            AND e.stock_movement_id=m.id AND e.kind=m.kind AND e.product_id=m.product_id
+            AND e.invoice_line_id=m.invoice_line_id AND e.physical_base=m.delta_pieces
+            AND e.on_hand_before=m.before_pieces AND e.on_hand_after=m.after_pieces
+            AND e.unknown_before=0 AND e.unknown_after=0 AND e.unknown_reason IS NULL
+            AND m.delta_pieces>0 AND e.asset_after-e.asset_before=e.cost_minor
           WHERE m.shop_id=$1 AND m.kind IN('RETURN','REFUND')
             AND m.invoice_line_id IN (
               SELECT id FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2
             )`,[shopId,invoiceId]);
         const returnedRow=returned.rows[0];
-        const returnCovered=returnedRow.physical_events===returnedRow.matched_events
-          &&returnedRow.physical_events===returnedRow.known_events;
+        const returnCovered=(!immediateRefund||certifiedImmediateRefund)&&returnedRow.physical_events===returnedRow.matched_events
+          &&returnedRow.physical_events===returnedRow.known_events
+          &&(original.originalPhysicalExitCostMinor===null||BigInt(returnedRow.returned_minor)<=BigInt(original.originalPhysicalExitCostMinor));
         const recovered=returnCovered?returnedRow.returned_minor:null;
         const net=original.originalPhysicalExitCostMinor!==null && recovered!==null
           && BigInt(original.originalPhysicalExitCostMinor)>=BigInt(recovered)

@@ -24,6 +24,7 @@ export type ProductMarginInvoiceSource=Readonly<{
   invoiceTaxMinor:string;
   invoiceReturnCreditMinor:string;
   invoiceMargin:VerifiedInvoiceMargin;
+  verifiedFullImmediateRefund?:boolean;
   lines:readonly ProductMarginLineSource[];
 }>;
 export type AllocatedProductMargin=Readonly<{
@@ -90,7 +91,8 @@ export function allocateVerifiedProductMargin(
     });
     if(gross===0n||discount>gross||gross-discount+tax!==total)
       throw Error('GROSS_DISCOUNT_TAX_MISMATCH');
-    if(priorCredit!==credited)
+    const fullRefund=source.verifiedFullImmediateRefund===true&&invoice.status==='REFUNDED'&&tax===0n&&credited===total&&priorCredit===0n;
+    if(!fullRefund&&priorCredit!==credited)
       throw Error('LINE_CREDIT_MISMATCH');
     const subtotal=gross-discount;
     const netRevenue=subtotal-credited;
@@ -111,14 +113,15 @@ export function allocateVerifiedProductMargin(
         ?subtotal-allocated:original*subtotal/gross;
       allocated+=lineNet;
       if(lineNet>original)throw Error('LINE_DISCOUNT_OVER_ALLOCATION');
-      if(credit>lineNet)throw Error('LINE_CREDIT_EXCEEDS_DISCOUNTED_SHARE');
-      returnTotal+=credit;
+      const exactCredit=fullRefund?lineNet:credit;
+      if(exactCredit>lineNet)throw Error('LINE_CREDIT_EXCEEDS_DISCOUNTED_SHARE');
+      returnTotal+=exactCredit;
       const p=products.get(line.productId!)??{
         productId:line.productId!,historicalLineDescription:line.description,
         lineCount:0,revenue:0n,cogs:0n
       };
       p.lineCount++;
-      p.revenue+=lineNet-credit;
+      p.revenue+=lineNet-exactCredit;
       p.cogs+=sale-returned;
       products.set(line.productId!,p);
     });

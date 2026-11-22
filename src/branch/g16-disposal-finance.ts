@@ -20,8 +20,17 @@ export async function g16DisposalFinanceTx(tx:G16Tx,shop:string,branch:string,fr
    AND c.cost_minor>=0 AND c.asset_before-c.asset_after=c.cost_minor
    AND jsonb_array_length(c.source_evidence) BETWEEN 1 AND 500
    AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements(c.source_evidence) s
-     WHERE (s->>'kind' IN ('APPROVED_OPENING','VERIFIED_RECEIPT')
-     AND length(s->>'referenceId')>0 AND length(s->>'sourceVersion')>0) IS NOT TRUE)
+     WHERE NOT COALESCE(
+        (s->>'kind'='APPROVED_OPENING' AND EXISTS(SELECT 1 FROM cogs_opening_evidence o
+          WHERE o.shop_id=m.shop_id AND o.product_id=m.product_id
+          AND o.id::text=s->>'referenceId' AND o.recorded_at::text=s->>'sourceVersion'))
+        OR (s->>'kind'='VERIFIED_RECEIPT' AND EXISTS(SELECT 1 FROM cogs_stock_events p
+          JOIN purchase_receipt_lines r ON r.shop_id=p.shop_id AND r.id=p.source_purchase_receipt_line_id AND r.product_id=p.product_id
+          JOIN stock_movements sm ON sm.shop_id=p.shop_id AND sm.id=p.stock_movement_id AND sm.kind='PURCHASE'
+            AND sm.product_id=p.product_id AND sm.purchase_receipt_line_id=r.id
+            AND sm.delta_pieces=r.received_base_units AND sm.before_pieces=r.stock_before AND sm.after_pieces=r.stock_after
+          WHERE p.shop_id=m.shop_id AND p.product_id=m.product_id AND p.kind='PURCHASE'
+            AND r.id::text=s->>'referenceId' AND p.valuation_version::text=s->>'sourceVersion')),false))
    AND (SELECT count(*) FROM g16_pcs_quarantine_events x WHERE x.shop_id=q.shop_id AND x.stock_movement_id=q.stock_movement_id)=1
  THEN c.cost_minor::numeric ELSE NULL END AS cost
  FROM g16_pcs_quarantine_events q

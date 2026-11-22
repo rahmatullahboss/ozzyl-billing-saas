@@ -64,6 +64,16 @@ test('RI06 REFUNDED/VOIDED cannot show net profit or gross margin',()=>{
   assert.equal(r.grossMarginMinor,null);
  }
 });
+test('RI06 certified full immediate return includes unrecovered COGS, not double refund expense',()=>{
+ const e={...baseline,status:'REFUNDED',verifiedFullImmediateRefund:true,creditMinor:'10000',refundedMinor:'10000'};
+ const full=verifiedGrossMargin({...e,returnCostMinor:'5000'});
+ assert.equal(full.coverage,'KNOWN');assert.equal(full.netRevenueMinor,'0');assert.equal(full.grossMarginMinor,'0');
+ const mixed=verifiedGrossMargin({...e,returnCostMinor:'3000'});
+ assert.equal(mixed.coverage,'KNOWN');assert.equal(mixed.netPhysicalCogsMinor,'2000');assert.equal(mixed.grossMarginMinor,'-2000');
+ assert.equal(verifiedGrossMargin({...e,verifiedFullImmediateRefund:false}).grossMarginMinor,null);
+ assert.equal(verifiedGrossMargin({...e,creditMinor:'9999',refundedMinor:'9999'}).grossMarginMinor,null);
+ assert.equal(verifiedGrossMargin({...e,taxMinor:'100'}).grossMarginMinor,null);
+});
 test('RI06 corrupt credits, tax, gross snapshot and impossible cost recovery fail closed',()=>{
  for(const input of [
   {creditMinor:'10001'},
