@@ -264,6 +264,8 @@ try{
   httpOk(await shopPost('POST','/purchases/'+orderId+'/confirm',{}),200,
     'supplier order confirm');
   const root='/purchases/'+orderId+'/receipts';
+  const manufacturerReady=poRead.json().order.lines[0].manufacturerRequired===true;
+  const manufacturer=manufacturerReady?{manufacturer:'Synthetic Manufacturer QA'}:{};
   const missing=await shopPost('POST',root,{
     reference:'NO-BATCH-'+unique(),
     lines:[{purchaseOrderLineId:poLine,receivePacks:'1'}]
@@ -274,7 +276,7 @@ try{
   const expired=await shopPost('POST',root,{
     reference:'EXPIRED-'+unique(),
     lines:[{purchaseOrderLineId:poLine,receivePacks:'1',pharmacyBatch:{
-      batchNumber:'EXPIRED-LOT',expiresOn:dateFromNow(-2),
+      ...manufacturer,batchNumber:'EXPIRED-LOT',expiresOn:dateFromNow(-2),
       sourceReference:'EXPIRED-EVIDENCE-'+unique()}}]
   },randomUUID());
   assert(expired.statusCode===422,'expired original GRN receipt must reject');
@@ -282,8 +284,13 @@ try{
 
   const firstBody={reference:'LOT-OLDER-'+unique(),lines:[{
     purchaseOrderLineId:poLine,receivePacks:'1',pharmacyBatch:{
-      batchNumber:'PHARMA-OLDER-'+unique(),expiresOn:dateFromNow(180),
+      ...manufacturer,batchNumber:'PHARMA-OLDER-'+unique(),expiresOn:dateFromNow(180),
       sourceReference:'ORIGINAL-GRN-OLDER-'+unique()}}]};
+  if(manufacturerReady){
+   const missingManufacturer=structuredClone(firstBody);delete missingManufacturer.lines[0].pharmacyBatch.manufacturer;
+   const denied=await shopPost('POST',root,missingManufacturer,randomUUID());
+   assert(denied.statusCode===422&&denied.json().code==='PHARMACY_GRN_MANUFACTURER_REQUIRED','new GRN requires manufacturer');
+  }
   const firstKey=randomUUID();
   const first=await shopPost('POST',root,firstBody,firstKey);
   httpOk(first,201,'original lot one receipt');
@@ -293,7 +300,7 @@ try{
   const second=await shopPost('POST',root,{
     reference:'LOT-NEWER-'+unique(),lines:[{
       purchaseOrderLineId:poLine,receivePacks:'1',pharmacyBatch:{
-        batchNumber:'PHARMA-NEWER-'+unique(),expiresOn:dateFromNow(360),
+        ...manufacturer,batchNumber:'PHARMA-NEWER-'+unique(),expiresOn:dateFromNow(360),
         sourceReference:'ORIGINAL-GRN-NEWER-'+unique()}}]
   },randomUUID());
   httpOk(second,201,'original lot two receipt');

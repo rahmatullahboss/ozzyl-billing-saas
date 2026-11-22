@@ -111,6 +111,8 @@ async function getOrder(tx:PoolClient,shopId:string,orderId:string){
     EXISTS(SELECT 1 FROM pharmacy_product_controls pc
        WHERE pc.shop_id=l.shop_id AND pc.product_id=l.product_id)
        AS "pharmacyBatchRequired",
+     EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid='public.pharmacy_batches'::regclass
+       AND attname='manufacturer_snapshot' AND NOT attisdropped) AS "manufacturerRequired",
      COALESCE(received.base_units,0)::text AS "receivedBaseUnits"
     FROM purchase_order_lines l LEFT JOIN (
       SELECT purchase_order_line_id,SUM(received_base_units) AS base_units
@@ -361,6 +363,7 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
         if(global.rows[0]?.approved!==true)
           fail(403,'PHARMACY_INDEPENDENT_APPROVAL_REQUIRED','Pharmacy approval নেই');
       }
+      const manufacturerReady=pharmacyNeeded&&(await tx.query<{ready:boolean}>(`SELECT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid='public.pharmacy_batches'::regclass AND attname='manufacturer_snapshot' AND NOT attisdropped) AS ready`)).rows[0]?.ready===true;
       const today=(await tx.query<{today:string}>(
         "SELECT (transaction_timestamp() AT TIME ZONE 'Asia/Dhaka')::date::text AS today")).rows[0].today;
       for(const {input,line} of chosen){
@@ -381,6 +384,8 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
           fail(422,'PHARMACY_GRN_ORIGINAL_BATCH_REQUIRED',
             'Medicine purchase must be measured in whole tablet/base pieces');
         const batchInput=input.pharmacyBatch!;
+        if(manufacturerReady&&!batchInput.manufacturer)fail(422,'PHARMACY_GRN_MANUFACTURER_REQUIRED','মূল প্যাকেটের প্রস্তুতকারকের নাম দিন');
+        if(!manufacturerReady&&batchInput.manufacturer)fail(409,'PHARMACY_MANUFACTURER_MIGRATION_REQUIRED','Manufacturer evidence schema is not ready');
         const d=new Date(batchInput.expiresOn+'T00:00:00Z');
         if(!Number.isFinite(d.getTime())||
            d.toISOString().slice(0,10)!==batchInput.expiresOn||
@@ -426,11 +431,11 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
           const batch=await tx.query<{id:string}>(
             `INSERT INTO pharmacy_batches
               (shop_id,product_id,batch_number,expires_on,evidence_reference,
-               created_by,purchase_receipt_line_id)
-             VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
+               created_by,purchase_receipt_line_id${manufacturerReady?',manufacturer_snapshot':''})
+             VALUES($1,$2,$3,$4,$5,$6,$7${manufacturerReady?',$8':''}) RETURNING id`,
             [shopId,line.product_id,input.pharmacyBatch.batchNumber,
              input.pharmacyBatch.expiresOn,input.pharmacyBatch.sourceReference,
-             actor.id,received.rows[0].id]);
+             actor.id,received.rows[0].id,...(manufacturerReady?[input.pharmacyBatch.manufacturer]:[])]);
           if(batch.rowCount!==1)fail(409,'PHARMACY_GRN_LOT_INSERT_FAILED',
             'Supplier GRN থেকে medicine batch তৈরি হয়নি');
         }

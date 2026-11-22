@@ -6,7 +6,7 @@
   "scope": "QA-only 77 candidates including ordinary cross-branch orders, original refund allocations, supplier branch and payout principal; not admitted",
   "g10": {
     "status": "HOLD",
-    "reason": "103 embedded BEGIN/COMMIT breaks runner transaction; 102/103 not included in combined QA. Agent E must reconcile operator and installation lineage.",
+    "reason": "Original 103 embeds BEGIN/COMMIT; pinned atomic derivative and 102 passed separate populated 73-schema staging/rollback and ACTIVE denial QA. Not included in this ordered manifest or admitted; actual ACTIVE posting and independent certification pending.",
     "original103Sha256": "1e35d976c1379519cdb36a88bd56009572d07339253d3ac4f7b310ba5f662a96",
     "qaDerivative103Sha256": "47457a0fcdd58611ee49d7496a2a481df6281a2c66132deb848ef3f03b92144f"
   },
