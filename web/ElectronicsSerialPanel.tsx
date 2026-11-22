@@ -3,13 +3,12 @@ import {FileDown,RefreshCw,Search,ShieldCheck} from 'lucide-react';
 import {useLanguage} from './i18n.js';
 import type {ElectronicsProfile,ElectronicsSerialRow} from '../src/electronics-serial-contract.js';
 import './electronics-serial.css';
+import {originalSerialPrintLines,type OriginalInvoiceSerial} from '../shared/serial-invoice-print.js';
 
 type History={
  unit:{id:string;serial_number:string;state:string};
  events:Array<{eventType:string;invoiceLineId:string|null;recordedAt:string;note:string}>;
- warranties:Array<{brand:string;model:string;brandWarrantyMonths:number;shopWarrantyMonths:number;
-   brandTerms:string;shopTerms:string;startedAt:string|null;
-   brandExpiresAt:string|null;shopExpiresAt:string|null}>;
+ warranties:OriginalInvoiceSerial[];
  claims:Array<{id:string;status:string;complaint:string;createdAt:string}>;
 };
 const blank=(p:ElectronicsProfile)=>({
@@ -26,6 +25,9 @@ export function ElectronicsSerialPanel({shopId,postClaimOpening}:{shopId:string;
  const [search,setSearch]=useState(''),[productSearch,setProductSearch]=useState('');
  const [status,setStatus]=useState('ALL');
  const [history,setHistory]=useState<History|null>(null);
+ const [certificate,setCertificate]=useState<string|null>(null);
+ const currentShop=useRef(shopId);currentShop.current=shopId;
+ useEffect(()=>{setCertificate(null);return()=>{document.body.classList.remove('serial-certificate-print');document.querySelector('.serial-certificate-print-root')?.remove();};},[shopId]);
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const [edit,setEdit]=useState<ReturnType<typeof blank>|null>(null);
  const [claimUnit,setClaimUnit]=useState<ElectronicsSerialRow|null>(null);
@@ -85,7 +87,19 @@ export function ElectronicsSerialPanel({shopId,postClaimOpening}:{shopId:string;
    });
  }
  async function showHistory(id:string){
-   await run(async()=>setHistory(await api<History>('serials/'+id+'/history')));
+   const scope=shopId;
+   await run(async()=>{const result=await api<History>('serials/'+id+'/history');if(currentShop.current===scope){setCertificate(null);setHistory(result);}});
+ }
+ function printCertificate(w:OriginalInvoiceSerial){
+   // DOM text only; no HTML interpolation and never print the surrounding owner history/PII.
+   document.querySelector('.serial-certificate-print-root')?.remove();
+   const root=document.createElement('section');root.className='serial-certificate-print-root';
+   const heading=document.createElement('h1');heading.textContent=(bn?'ওয়ারেন্টি সনদ · বিল ':'Warranty certificate · Invoice ')+(w.invoiceNumber??'—');root.append(heading);
+   for(const line of originalSerialPrintLines([w],language)){const p=document.createElement('p');p.textContent=line;root.append(p);}
+   document.body.append(root);document.body.classList.add('serial-certificate-print');
+   const cleanup=()=>{root.remove();document.body.classList.remove('serial-certificate-print');};
+   window.addEventListener('afterprint',cleanup,{once:true});
+   try{window.print();}finally{window.removeEventListener('afterprint',cleanup);cleanup();}
  }
  const txt=bn?{
    title:'সিরিয়াল/IMEI ও ওয়ারেন্টি ব্যবস্থাপনা',hint:'প্রতি ইউনিটের সিরিয়াল, মূল GRN, বিক্রয় ও ওয়ারেন্টি তথ্য',
@@ -159,8 +173,15 @@ export function ElectronicsSerialPanel({shopId,postClaimOpening}:{shopId:string;
      </form>}
      {history&&<div className="panel warranty-card electronics-history" role="region" aria-label={txt.history}>
        <div className="warranty-card-head"><h3>{history.unit.serial_number}</h3>
-         <button type="button" className="secondary" onClick={()=>setHistory(null)}>{txt.close}</button></div>
-       <h4>{txt.events}</h4>
+         <button type="button" className="secondary" onClick={()=>{setCertificate(null);setHistory(null);}}>{txt.close}</button></div>
+       <h4>{bn?'বিক্রয়ভিত্তিক ওয়ারেন্টি সনদ':'Sale-specific warranty certificates'}</h4>
+        {history.warranties.map((w,i)=><article key={w.warrantyId??i} className="serial-warranty-certificate" data-selected={certificate===w.warrantyId?'true':undefined}>
+          <h4>{bn?'ওয়ারেন্টি সনদ':'Warranty certificate'} · {txt.invoice} {w.invoiceNumber??'—'}</h4>
+          {originalSerialPrintLines([w],language).map((line,j)=><p key={j}>{line}</p>)}
+          {w.warrantyId&&<button type="button" className="secondary" onClick={()=>setCertificate(w.warrantyId!)}>{bn?'সনদ নির্বাচন':'Select certificate'}</button>}
+        </article>)}
+        {certificate&&history.warranties.some(w=>w.warrantyId===certificate)&&<button type="button" onClick={()=>{const w=history.warranties.find(w=>w.warrantyId===certificate);if(w)printCertificate(w);}}>{bn?'নির্বাচিত সনদ প্রিন্ট / PDF':'Print selected certificate / PDF'}</button>}
+        <h4>{txt.events}</h4>
        <ol>{history.events.map((e,i)=><li key={i}>{e.eventType} · {fmt(e.recordedAt)} {e.note}</li>)}</ol>
        <h4>{txt.claims}</h4><ol>{history.claims.map(c=><li key={c.id}>{c.status}: {c.complaint}</li>)}</ol>
      </div>}

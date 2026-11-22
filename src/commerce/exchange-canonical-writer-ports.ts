@@ -26,7 +26,7 @@ import {createOrder,recheckOrderActor,type OrderStockPort} from '../order-delive
 import {reserveTrackedOrderStock,handoverTrackedOrderStock,
   releaseUnpaidUndeliveredOrderStock} from '../order-stock-engine.js';
 import {calculateLines} from '../money.js';
-import {lockExchangeSerials,proveExchangeSerials,type LockedExchangeSerials} from './exchange-serial-evidence.js';
+import {lockExchangeSerials,proveExchangeSerials,verifyHistoricalExchangeSerials,type LockedExchangeSerials} from './exchange-serial-evidence.js';
 import type {OrderPaymentMethod} from '../../shared/order-delivery-contract.js';
 import type {ExistingExchangeWriterPorts,AtomicExchangeRequest,
   LockedExchangeEvidence,ExchangeSettlement} from './exchange-atomic-workflow.js';
@@ -458,5 +458,6 @@ export async function readCommittedG10ReceiptTx(
   if((response.serialEvidence!==undefined||serialAudit.rowCount)&&
     (serialAudit.rowCount!==1||serialAudit.rows[0].matches!==true))
     throw new G10PortError('G10_SERIAL_RECEIPT_AUDIT_MISMATCH');
+  if(response.serialEvidence!==undefined)await verifyHistoricalExchangeSerials(tx,actor.shopId,saved.rows[0].actor_user_id,originalInvoiceId,response.originalReturnEventId,response.replacementInvoiceId,response.serialEvidence);
   return {committed:true as const,receipt:response,allocationId:saved.rows[0].id};
 }

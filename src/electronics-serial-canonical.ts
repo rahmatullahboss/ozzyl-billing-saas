@@ -22,6 +22,19 @@ function rejectIfOff(lines:readonly {serialNumbers?:string[];releaseSerialNumber
  if(lines.some(l=>l.serialNumbers?.length||l.releaseSerialNumbers?.length||l.physicalPackIds?.length))
    fail('SERIAL_FEATURE_DISABLED');
 }
+/** Feature disable is a rollout control, not permission to erase historical custody.
+ * The caller already holds the original invoice lock. Missing legacy schema is
+ * allowed only when no serial input was supplied. Scope to selected lines. */
+async function requireHistoricalSerialFeature(tx:Tx,shopId:string,invoiceId:string,lineIds?:string[],states:string[]=['ALLOCATED','DELIVERED']){
+  const schema=await tx.query<{ready:boolean}>("SELECT to_regclass('public.electronics_serial_units') IS NOT NULL AS ready");
+  if(!schema.rows[0]?.ready)return;
+  const history=await tx.query(`SELECT 1 FROM electronics_serial_units u
+    JOIN invoice_lines l ON l.shop_id=u.shop_id AND l.id=u.invoice_line_id
+    WHERE u.shop_id=$1 AND l.invoice_id=$2 AND u.state=ANY($3::text[])
+      AND ($4::uuid[] IS NULL OR l.id=ANY($4::uuid[])) LIMIT 1`,
+    [shopId,invoiceId,states,lineIds??null]);
+  if(history.rowCount)fail('SERIAL_HISTORICAL_CUSTODY_FEATURE_REQUIRED');
+}
 async function tracked(tx:Tx,shopId:string,productId:string|null|undefined){
  if(!productId)return false;
  const r=await tx.query<{serial_tracking_enabled:boolean}>(
@@ -81,7 +94,7 @@ export async function handoverCanonicalSerials(
  lines:SerialHandover[],handedOverOn:string,carryover?:SerialWarrantyCarryover
 ){
  if(carryover&&lines.length!==1)fail('SERIAL_WARRANTY_CARRYOVER_EXACT_HANDOVER_REQUIRED');
- if(!serialPostingEnabled()){if(carryover)fail('SERIAL_FEATURE_DISABLED');rejectIfOff(lines);return;}
+ if(!serialPostingEnabled()){if(carryover)fail('SERIAL_FEATURE_DISABLED');rejectIfOff(lines);await requireHistoricalSerialFeature(tx,shopId,invoiceId,lines.map(l=>l.invoiceLineId),['ALLOCATED']);return;}
  const when=new Date(handedOverOn+'T00:00:00+06:00');
  if(!Number.isFinite(when.getTime()))fail('SERIAL_HANDOVER_DATE_INVALID');
  for(const line of lines){
@@ -116,7 +129,7 @@ export async function handoverCanonicalSerials(
 export async function releaseAllCanonicalInvoiceSerials(
  tx:Tx,shopId:string,invoiceId:string,actorId:string
 ){
- if(!serialPostingEnabled())return;
+ if(!serialPostingEnabled()){await requireHistoricalSerialFeature(tx,shopId,invoiceId,undefined,['ALLOCATED']);return;}
  const r=await tx.query<{invoice_line_id:string;serial_number:string}>(`
    SELECT u.invoice_line_id,u.serial_number FROM electronics_serial_units u
    JOIN invoice_lines l ON l.shop_id=u.shop_id AND l.id=u.invoice_line_id
@@ -134,7 +147,7 @@ export async function releaseAllCanonicalInvoiceSerials(
 export async function applyCanonicalReturnedSerials(
  tx:Tx,shopId:string,invoiceId:string,actorId:string,items:SerialReturned[]
 ){
- if(!serialPostingEnabled()){rejectIfOff(items);return;}
+ if(!serialPostingEnabled()){rejectIfOff(items);await requireHistoricalSerialFeature(tx,shopId,invoiceId,items.map(l=>l.invoiceLineId));return;}
  for(const item of items){
    const r=await tx.query<SerialPhysicalSnapshot&{product_id:string|null}>(`
      SELECT product_id,quantity::text,unit_code,selling_unit_id,
@@ -174,7 +187,7 @@ export async function applyCanonicalFullReturnedSerials(
  tx:Tx,shopId:string,invoiceId:string,actorId:string,
  received:Array<{invoiceLineId:string;quantity:string;serialNumbers?:string[]}>
 ){
- if(!serialPostingEnabled()){rejectIfOff(received);return;}
+ if(!serialPostingEnabled()){rejectIfOff(received);await requireHistoricalSerialFeature(tx,shopId,invoiceId);return;}
  // Full return (including ordinary retail refund) must identify every
  // previously delivered serialized physical unit, not just whichever ones
  // the operator lists. Count is proved against the serial's original invoice.
