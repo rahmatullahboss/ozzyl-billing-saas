@@ -218,7 +218,7 @@ try{
  await db.query("UPDATE invoices SET updated_at=clock_timestamp() WHERE shop_id=$1 AND id=$2",[shop,invId]);
  assert.equal((await send(path,{...staleBody,snapshotDigest:stale.snapshotDigest,reviewOnly:true})).statusCode,409);
  console.log('PASS durable owner-only payment correction review, exact source/amount, stale denial, replay and no financial mutation');
- if(process.env.AGENT_C_G10_ACTIVE_QA==='YES'){
+ if(process.env.AGENT_C_G10_ACTIVE_QA==='YES'||process.env.AGENT_C_G10_SCHEMA_ABSENT_QA==='YES'){
   const original=ok(await send('/orders',{sourceLocationId:location,customer:{name:'Synthetic exchange QA',phone:'01712345678'},
    lines:[{description:'Synthetic PCS',quantity:'1',unitPriceMinor:100,productId:product,requiresDelivery:true}],
    handoverMethod:'TAKE_NOW',initialPayments:[{amountMinor:100,method:'MANUAL_BANK',receivedOn:today,branchId:branch}]}));
@@ -230,6 +230,22 @@ try{
   const actor={id:owner,shopId:shop,role:'OWNER',name:'Synthetic owner',email:owner+'@example.invalid',shopName:'QA',activeUntil:new Date('2099-01-01'),subscriptionMode:'ONGOING',subscriptionDisabledAt:null} as const;
   const quote=(body:object)=>scopedTx(shop,tx=>readG10ExchangeQuoteTx(tx,actor as any,body),{isolation:'REPEATABLE READ',readOnly:true});
   process.env.OZZYL_G10_EXCHANGE_ENABLED='true';
+  if(process.env.AGENT_C_G10_SCHEMA_ABSENT_QA==='YES'){
+   assert.equal((await db.query("SELECT to_regclass('public.g10_exchange_allocations') IS NULL AS absent")).rows[0].absent,true);
+   const facts=async()=>(await db.query(`SELECT
+     (SELECT count(*) FROM invoices WHERE shop_id=$1)::text invoices,
+     (SELECT count(*) FROM refund_records WHERE shop_id=$1)::text refunds,
+     (SELECT count(*) FROM invoice_payments WHERE shop_id=$1)::text payments,
+     (SELECT count(*) FROM stock_movements WHERE shop_id=$1)::text movements,
+     (SELECT count(*) FROM location_stock_events WHERE shop_id=$1)::text locations`,[shop])).rows[0];
+   const before=await facts();
+   await assert.rejects(quote(draft),(e:any)=>e.code==='G10_ALLOCATION_SCHEMA_UNAVAILABLE'&&e.statusCode===503);
+   const {readCommittedG10ReceiptTx}=await import('../src/commerce/exchange-canonical-writer-ports.js');
+   await assert.rejects(scopedTx(shop,tx=>readCommittedG10ReceiptTx(tx,actor as any,draft.originalInvoiceId,randomUUID())),(e:any)=>e.code==='G10_ALLOCATION_SCHEMA_UNAVAILABLE'&&e.statusCode===503);
+   await assert.rejects(scopedTx(shop,tx=>createCanonicalExchangeWriterPorts().readLockedEvidence(tx,actor as any,{} as any)),(e:any)=>e.code==='G10_ALLOCATION_SCHEMA_UNAVAILABLE'&&e.statusCode===503);
+   assert.deepEqual(await facts(),before);
+   console.log('PASS G10 missing original allocation evidence returns 503 on quote, receipt and writer without stock or money mutation');
+  }else{
   const q=await quote(draft);assert.equal(q.postingAllowed,false);assert.equal(q.reason,'G10_ACTIVE_LOCATION_WRITER_PENDING');
   assert.equal(q.stockScope,'ORIGINAL_SALEABLE_LOCATION');assert.equal(q.locationStock?.locationId,location);assert.equal(q.locationStock?.availableBase,'3');
   await assert.rejects(quote({...draft,replacementQuantity:'4'}),(e:any)=>e.code==='G10_STOCK_SHORTAGE');
@@ -244,6 +260,7 @@ try{
   }finally{await g10.end();}
   assert.equal((await db.query('SELECT count(*)::int n FROM g10_exchange_allocations WHERE shop_id=$1',[shop])).rows[0].n,0);
   console.log('PASS G10 ACTIVE original location quote, local shortage despite global stock, dedicated legacy executor denied');
+  }
  }
  // Real immediate POS sale/refund must affect original revenue independently
  // of the refund collection channel and the branch recording the return.
