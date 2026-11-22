@@ -23,7 +23,13 @@ try{
  const noncashCandidate=process.env.AGENT_C_SUPPLIER_NONCASH_QA==='YES';
   if(noncashCandidate&&!(await db.query("SELECT to_regprocedure('public.g16_supplier_noncash_branch_guard()') IS NOT NULL AS ready")).rows[0].ready)await db.query(await readFile(new URL('../sql/candidates/agent_c_g16_supplier_noncash_branch_UNNUMBERED.sql',import.meta.url),'utf8'));
   const returnWac=process.env.AGENT_C_SUPPLIER_RETURN_WAC_QA==='YES';
-  if(returnWac)await db.query(await readFile(new URL('../sql/candidates/agent_c_g16_supplier_return_wac_UNNUMBERED.sql',import.meta.url),'utf8'));
+  if(returnWac){
+    if(process.env.A00_FINAL_COMBINED_QA==='YES'){
+      const actual=(await db.query("SELECT prosrc FROM pg_proc WHERE oid='public.cogs_record_stock_movement()'::regprocedure")).rows[0].prosrc;
+      const sql=await readFile(new URL('../sql/candidates/agent_c_g16_supplier_return_wac_UNNUMBERED.sql',import.meta.url),'utf8');
+      assert.equal(actual,sql.split(String.fromCharCode(36,36))[1],'combined exact original cost writer required');
+    }else await db.query(await readFile(new URL('../sql/candidates/agent_c_g16_supplier_return_wac_UNNUMBERED.sql',import.meta.url),'utf8'));
+  }
   // Explicit synthetic initial stock provenance; not a claim of production opening certification.
  const tx=await db.connect();
  try{

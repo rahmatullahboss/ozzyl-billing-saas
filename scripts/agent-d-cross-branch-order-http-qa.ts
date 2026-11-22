@@ -284,9 +284,13 @@ try{
   assert.deepEqual((await db.query("SELECT on_hand_base::int physical,unknown_base::int unknown,known_asset_minor::int asset FROM cogs_product_valuations WHERE shop_id=$1 AND product_id=$2",[shop,sku])).rows[0],{physical:10,unknown:0,asset:400});
   console.log('AGENT_D_LOGICAL_LINE_SPLIT 1/1 PASS: exact sub-lines, immutable provenance, duplicate/insufficient/rounding denial, concurrent create, cross-branch and same-branch return, COGS conservation');
   const asCashier=(path:string,body?:object,key=randomUUID())=>send(path,body,key,cashierToken);
-  assert.equal((await asCashier('/branch-pickups?branchId='+branchB)).statusCode,409);
-  assert.equal(ok(await asCashier('/inventory-locations')).cashierRemotePickupReady,false);
-  await db.query(await readFile(new URL('../sql/candidates/agent_d_g16_cashier_remote_pickup_UNNUMBERED.sql',import.meta.url),'utf8'));
+  if(combined){
+    assert.ok((await db.query("SELECT to_regprocedure('public.g16_cashier_remote_pickup_ready()') AS marker")).rows[0].marker);
+  }else{
+    assert.equal((await asCashier('/branch-pickups?branchId='+branchB)).statusCode,409);
+    assert.equal(ok(await asCashier('/inventory-locations')).cashierRemotePickupReady,false);
+    await db.query(await readFile(new URL('../sql/candidates/agent_d_g16_cashier_remote_pickup_UNNUMBERED.sql',import.meta.url),'utf8'));
+  }
   assert.deepEqual(await metadata(),original);
   assert.equal(ok(await asCashier('/inventory-locations')).cashierRemotePickupReady,true);
   const pickup=ok(await send('/orders',split)),pickupId=pickup.order.invoiceId;
