@@ -520,6 +520,12 @@
       "path": "sql/candidates/a00_g16_pharmacy_whole_lot_quarantine_UNNUMBERED.sql",
       "sha256": "d9e3c1bc99e924d765e09dc08ab1fd51623df324f6c9df04a1b7100f65967989",
       "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 86,
+      "path": "sql/candidates/agent_a_nonstock_salvage_inspection_UNNUMBERED.sql",
+      "sha256": "5b1397360588ae7dd97c02feda8e166cf29eb50feb01acdfe211c47b3fd831bf",
+      "admission": "NOT_ADMITTED"
     }
   ]
 }
