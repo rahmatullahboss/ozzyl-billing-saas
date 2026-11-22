@@ -454,7 +454,11 @@ try{
    const unknownCost=(await db.query('SELECT cost_minor,unknown_reason FROM cogs_stock_events WHERE shop_id=$1 AND stock_movement_id=$2',[lossShop,u.stockMovementId])).rows[0];
    assert.equal(unknownCost.cost_minor,null);assert.ok(unknownCost.unknown_reason);
    const report=await http.inject({method:'GET',url:'/api/shops/'+lossShop+'/reports/branch-summary?branchId='+lossBranch+'&from='+today+'&to='+today,remoteAddress:'10.235.0.'+(++seq),headers:{cookie:'ozzyl_session='+token,'x-ozzyl-client':'1'}});
-   const disposal=ok(report).financePeriod.inventoryDisposal;
+   const financial=ok(report).financePeriod;
+    const disposal=financial.inventoryDisposal;
+    assert.equal(financial.shopOperatingResult.coverage,'INCOMPLETE_UNKNOWN');
+    assert.equal(financial.shopOperatingResult.recordedOperatingResultMinor,null);
+    assert.ok(financial.shopOperatingResult.blockers.includes('INVENTORY_LOSS_COST_UNKNOWN'));
    assert.deepEqual(disposal.branch,{total:'3',known:'2',unknown:'1',verifiedWriteOffMinor:'100',exactWriteOffMinor:null});
    assert.deepEqual(disposal.shop,disposal.branch);assert.equal(disposal.unattributed.total,'0');assert.equal(disposal.cashPosted,false);
    console.log('PASS original ordinary PCS disposal consumes verified WAC once, exact rounding conservation, unknown costs remain unknown, branch write-off report reconciles');

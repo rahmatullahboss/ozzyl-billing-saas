@@ -31,7 +31,8 @@ type MethodBucket={count:string;minor:string};
 type PaymentMethodDetail={direction:'COLLECTION'|'REFUND';method:string;internal:boolean;branch:MethodBucket;unattributed:MethodBucket;shop:MethodBucket};
 type DisposalBucket={total:string;known:string;unknown:string;verifiedWriteOffMinor:string;exactWriteOffMinor:string|null};
 type SupplierReturnCostBucket={total:string;known:string;unknown:string;creditMinor:string;verifiedCreditMinor:string;verifiedCarryingCostMinor:string;exactCarryingCostMinor:string|null;verifiedVarianceMinor:string;exactVarianceMinor:string|null};
-type FinancePeriodReport={transitLoss?:{branch:DisposalBucket;attributed:DisposalBucket;unattributed:DisposalBucket;shop:DisposalBucket;basis:string;cashPosted:false};supplierReturnCost?:{branch:SupplierReturnCostBucket;unattributed:SupplierReturnCostBucket;shop:SupplierReturnCostBucket;basis:string;cashIncluded:false};inventoryDisposal?:{branch:DisposalBucket;attributed:DisposalBucket;unattributed:DisposalBucket;shop:DisposalBucket;basis:string;cashPosted:false}|null;paymentMethods?:PaymentMethodDetail[];historicalDue?:{opening:HistoricalDueSnapshot;closing:HistoricalDueSnapshot};branchId:string;from:string;to:string;events:{kind:string;
+type OperatingResult={scope:'SHOP';coverage:'COMPLETE_RECORDED_SOURCES'|'INCOMPLETE_UNKNOWN';blockers:string[];netRevenueMinor:string|null;physicalCogsMinor:string|null;grossMarginMinor:string|null;expenseIncurredMinor:string;expensePaidMinor:string;disposalWriteOffMinor:string|null;transitWriteOffMinor:string|null;supplierReturnVarianceMinor:string|null;recordedOperatingResultMinor:string|null;auditedNetProfit:false};
+type FinancePeriodReport={shopOperatingResult?:OperatingResult;transitLoss?:{branch:DisposalBucket;attributed:DisposalBucket;unattributed:DisposalBucket;shop:DisposalBucket;basis:string;cashPosted:false};supplierReturnCost?:{branch:SupplierReturnCostBucket;unattributed:SupplierReturnCostBucket;shop:SupplierReturnCostBucket;basis:string;cashIncluded:false};inventoryDisposal?:{branch:DisposalBucket;attributed:DisposalBucket;unattributed:DisposalBucket;shop:DisposalBucket;basis:string;cashPosted:false}|null;paymentMethods?:PaymentMethodDetail[];historicalDue?:{opening:HistoricalDueSnapshot;closing:HistoricalDueSnapshot};branchId:string;from:string;to:string;events:{kind:string;
   branch:{count:string;minor:string};shop:{count:string;minor:string};unattributed:{count:string;minor:string}}[]};
 const financeEventLabels:Record<string,string>={
   INVOICE_ISSUED:'মূল বিল ইস্যু',INVOICE_VOIDED:'বিল বাতিল',RETURN_CREDIT:'রিটার্ন ক্রেডিট',
@@ -585,6 +586,24 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
             </tr>)}</tbody>
           </table>
           <p className="g16-muted">এক্সচেঞ্জ ক্রেডিট প্রকৃত টাকা আদায় বা ফেরত নয়। নগদ রিফান্ড রেকর্ড প্রকৃত ড্রয়ার পেআউট থেকে আলাদা। ব্যাংক ও মোবাইল রেকর্ড provider settlement যাচাই করে না।</p>
+        </section>}
+        {report.financePeriod.shopOperatingResult&&<section>
+          <h3>সমগ্র দোকানের রেকর্ডভিত্তিক পরিচালন লাভ/ক্ষতি</h3>
+          <table aria-label="Shop recorded operating result" style={{width:'100%',textAlign:'left'}}>
+            <thead><tr><th>উপাদান</th><th>পরিমাণ</th></tr></thead>
+            <tbody>{([
+              ['নিট বিক্রয়',report.financePeriod.shopOperatingResult.netRevenueMinor],
+              ['নিট পণ্যব্যয় (COGS)',report.financePeriod.shopOperatingResult.physicalCogsMinor],
+              ['Gross margin',report.financePeriod.shopOperatingResult.grossMarginMinor],
+              ['সংঘটিত পরিচালন ব্যয়',report.financePeriod.shopOperatingResult.expenseIncurredMinor],
+              ['কোয়ারেন্টাইন নিষ্পত্তি',report.financePeriod.shopOperatingResult.disposalWriteOffMinor],
+              ['স্থানান্তরে ক্ষতি',report.financePeriod.shopOperatingResult.transitWriteOffMinor],
+              ['Supplier credit ও বহনমূল্যের পার্থক্য',report.financePeriod.shopOperatingResult.supplierReturnVarianceMinor],
+              ['রেকর্ডভিত্তিক পরিচালন ফল',report.financePeriod.shopOperatingResult.recordedOperatingResultMinor]
+            ] as [string,string|null][]).map(([label,value])=><tr key={label}><th>{label}</th><td>{value===null?'অজানা':signedMoney(value)}</td></tr>)}</tbody>
+          </table>
+          {report.financePeriod.shopOperatingResult.coverage==='INCOMPLETE_UNKNOWN'&&<p role="status">মূল হিসাবের প্রমাণ অসম্পূর্ণ; সম্পূর্ণ পরিচালন ফল দেখানো হচ্ছে না। ({report.financePeriod.shopOperatingResult.blockers.join(', ')})</p>}
+          <p className="g16-muted">বিল ইস্যু, ক্রেডিট ও পণ্যের ব্যয় মূল ঘটনার তারিখে; পরিচালন ব্যয় বর্তমান রেকর্ডে সংঘটিত তারিখ অনুযায়ী। ব্যয়ের পরিশোধ আবার বাদ দেওয়া হয় না। এটি সম্পূর্ণ দোকানের হিসাব, কোনো শাখায় কৃত্রিম খরচ বণ্টন বা নিরীক্ষিত নিট লাভ নয়।</p>
         </section>}
         {report.financePeriod.inventoryDisposal&&<section>
           <h3>কোয়ারেন্টাইন পণ্য নিষ্পত্তির মূল্যহ্রাস (Inventory write-off)</h3>
