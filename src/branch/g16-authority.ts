@@ -146,7 +146,8 @@ export async function g16ListLocationsTx(tx:G16Tx,principal:G16Principal){
     WHERE l.shop_id=$1 AND ($3='OWNER' OR
       (l.active AND l.branch_id IS NOT NULL AND EXISTS(
         SELECT 1 FROM branch_memberships b
-        WHERE b.shop_id=l.shop_id AND b.branch_id=l.branch_id
+        JOIN branches br ON br.shop_id=b.shop_id AND br.id=b.branch_id AND br.active=true
+         WHERE b.shop_id=l.shop_id AND b.branch_id=l.branch_id
           AND b.user_id=$2 AND b.active=true)))
     ORDER BY l.code LIMIT 500`,
     [principal.actor.shopId,principal.actor.id,principal.actor.role]);
@@ -167,6 +168,30 @@ export async function g16CreateLocationTx(tx:G16Tx,principal:G16Principal,key:st
       [principal.actor.shopId,body.branchId,body.code,body.name,body.kind,principal.actor.id]);
     await g16Audit(tx,principal,'G16_LOCATION_CREATED',r.rows[0].id,body);
     return {locationId:r.rows[0].id};
+  });
+}
+/** Metadata correction only: the original physical location identity stays immutable. */
+export async function g16RenameLocationTx(tx:G16Tx,principal:G16Principal,key:string,
+  locationId:string,body:{name:string;expectedRevision:number}){
+  await g16PrincipalTx(tx,principal,true);
+  const name=body.name.trim();
+  if(name.length<2||name.length>120)g16Fail('G16_INVALID_LOCATION_NAME',422);
+  return g16Once(tx,principal,'G16_LOCATION_RENAME',key,{locationId,...body},async()=>{
+    const shopId=principal.actor.shopId;
+    const prior=await tx.query<{name:string;revision:string}>(`SELECT name,revision::text
+      FROM inventory_locations WHERE shop_id=$1 AND id=$2 FOR UPDATE`,[shopId,locationId]);
+    if(!prior.rows[0])g16Fail('G16_LOCATION_NOT_FOUND',404);
+    const before=prior.rows[0];
+    if(Number(before.revision)!==body.expectedRevision)g16Fail('G16_STALE_LOCATION_REVISION');
+    if(before.name===name)g16Fail('G16_NO_LOCATION_CHANGE',422);
+    const saved=await tx.query<{revision:string}>(`UPDATE inventory_locations SET name=$3,revision=revision+1
+      WHERE shop_id=$1 AND id=$2 AND revision=$4 RETURNING revision::text`,
+      [shopId,locationId,name,before.revision]);
+    if(saved.rowCount!==1)g16Fail('G16_STALE_LOCATION_REVISION');
+    await g16Audit(tx,principal,'G16_LOCATION_RENAMED',locationId,{
+      originalName:before.name,name,priorRevision:before.revision,newRevision:saved.rows[0].revision
+    });
+    return {locationId,revision:saved.rows[0].revision};
   });
 }
 export async function g16StockByLocationTx(tx:G16Tx,principal:G16Principal,locationId:string){

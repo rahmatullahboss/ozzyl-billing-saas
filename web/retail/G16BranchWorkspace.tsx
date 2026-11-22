@@ -7,7 +7,7 @@ import {G16NonstockSerials} from './G16NonstockSerials.js';
 import {G16TransferSerialPicker} from './G16TransferSerialPicker.js';
 
 type Branch={id:string;code:string;name:string;active:boolean;revision:string};
-type Location={id:string;branchId:string|null;code:string;name:string;kind:'SALEABLE'|'WAREHOUSE'|'QUARANTINE';active:boolean};
+type Location={id:string;branchId:string|null;code:string;name:string;kind:'SALEABLE'|'WAREHOUSE'|'QUARANTINE';active:boolean;revision:string};
 type Transfer={id:string;status:string;revision:string;sourceCode:string;destinationCode:string;
   inTransitBase:string;requestedAt:string};
 type Progress={requestedBase:number;approvedBase:number;dispatchedBase:number;
@@ -140,6 +140,12 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
   },[shopId,owner,selectedBranch,financeRange,marginPage,transfers]);
 
   const [newBranch,setNewBranch]=useState({code:'',name:''});
+  const [branchName,setBranchName]=useState('');
+  const [locationName,setLocationName]=useState('');
+  const selectedBranchRecord=branches.find(b=>b.id===selectedBranch);
+  const selectedLocationRecord=locations.find(l=>l.id===selectedLocation);
+  useEffect(()=>{setBranchName(selectedBranchRecord?.name??'');},[shopId,selectedBranch,selectedBranchRecord?.name,selectedBranchRecord?.revision]);
+  useEffect(()=>{setLocationName(selectedLocationRecord?.name??'');},[shopId,selectedLocation,selectedLocationRecord?.name,selectedLocationRecord?.revision]);
   const [newLocation,setNewLocation]=useState({code:'',name:'',kind:'SALEABLE' as Location['kind'],branchId:''});
   const [grantUser,setGrantUser]=useState('');
   const [grants,setGrants]=useState<Grant[]>([]);
@@ -258,6 +264,12 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
           <label>নাম<input value={newBranch.name} onChange={e=>setNewBranch(s=>({...s,name:e.target.value}))} required/></label>
           <button className="primary" disabled={pending}>শাখা তৈরি</button>
         </form>}
+        {owner&&selectedBranchRecord&&<form onSubmit={e=>{e.preventDefault();void action(()=>requestJson(
+          shopId,'/branches/'+selectedBranchRecord.id,'PATCH',{name:branchName.trim(),expectedRevision:Number(selectedBranchRecord.revision)}));}}>
+          <h3>শাখার নাম সংশোধন</h3>
+          <label>নাম<input required minLength={2} maxLength={120} value={branchName} onChange={e=>setBranchName(e.target.value)}/></label>
+          <button className="secondary" disabled={pending||branchName.trim().length<2||branchName.trim()===selectedBranchRecord.name}>নাম সংরক্ষণ</button>
+        </form>}
         {owner&&selectedBranch&&<form onSubmit={e=>{e.preventDefault();void action(async()=>{
           try{
             await requestJson(shopId,'/branches/'+selectedBranch+'/grants/'+grantUser,'PUT',{
@@ -291,6 +303,14 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
         {owner&&locations.find(l=>l.id===selectedLocation&&l.kind==='QUARANTINE')&&<G16SerialInspection
           key={shopId+':'+selectedLocation} shopId={shopId} source={locations.find(l=>l.id===selectedLocation)!}
           locations={locations} onReleased={refresh}/>}
+        {owner&&selectedLocationRecord&&<form onSubmit={e=>{e.preventDefault();void action(()=>requestJson(
+          shopId,'/inventory-locations/'+selectedLocationRecord.id,'PATCH',
+          {name:locationName.trim(),expectedRevision:Number(selectedLocationRecord.revision)}));}}>
+          <h3>লোকেশনের নাম সংশোধন</h3>
+          <label>নাম<input required minLength={2} maxLength={120} value={locationName} onChange={e=>setLocationName(e.target.value)}/></label>
+          <button className="secondary" disabled={pending||locationName.trim().length<2||locationName.trim()===selectedLocationRecord.name}>নাম সংরক্ষণ</button>
+          <p className="g16-muted">মূল লোকেশন, কোড, শাখা ও স্টক অপরিবর্তিত থাকবে।</p>
+        </form>}
         {owner&&<form onSubmit={e=>{e.preventDefault();void action(()=>requestJson(
           shopId,'/inventory-locations','POST',{
             ...newLocation,branchId:newLocation.branchId||null

@@ -1244,6 +1244,12 @@ try{
       assert.equal((await read('/api/shops/'+shopB+'/branches',ownerToken)).status,403);
       const denied=await read('/api/shops/'+shopId+'/branches/'+destBranch+'/access',cashierToken);
       assert.equal(denied.status,403,'revoked cashier grant must block branch');
+      const visibleTransfers=await read('/api/shops/'+shopId+'/inventory-transfers',cashierToken);
+      assert.equal(visibleTransfers.status,200);
+      assert.ok(!(await visibleTransfers.json() as {transfers:{id:string}[]}).transfers.some(t=>t.id===transferId),
+        'List must not disclose a transfer after either required branch grant is revoked');
+      const ownerTransfers=await read('/api/shops/'+shopId+'/inventory-transfers',ownerToken);
+      assert.ok((await ownerTransfers.json() as {transfers:{id:string}[]}).transfers.some(t=>t.id===transferId));
       const replayPost=(suffix:string,key:string,body:object)=>fetch(root+'/api/shops/'+shopId+'/inventory-transfers/'+transferId+'/'+suffix,{
         method:'POST',headers:{cookie:'ozzyl_session='+cashierToken,'x-ozzyl-client':'1',
           'idempotency-key':key,'content-type':'application/json'},body:JSON.stringify(body)});
@@ -1261,6 +1267,24 @@ try{
       assert.equal(deniedOrigin.status,403,await deniedOrigin.text());
       const afterReplay=await admin.query('SELECT COUNT(*)::int AS n FROM location_stock_events WHERE shop_id=$1',[shopId]);
       assert.equal(afterReplay.rows[0].n,beforeReplay.rows[0].n);
+      const originalLoc=await admin.query('SELECT id,code,name,kind,branch_id,active,revision::text FROM inventory_locations WHERE shop_id=$1 AND id=$2',[shopId,source]);
+      const originalStock=await admin.query('SELECT * FROM location_stock WHERE shop_id=$1 AND location_id=$2 ORDER BY product_id',[shopId,source]);
+      const renameKey=testKey(), renameBody={name:'Renamed source location',expectedRevision:Number(originalLoc.rows[0].revision)};
+      const rename=(token:string,loc:string,key:string,body:object)=>fetch(root+'/api/shops/'+shopId+'/inventory-locations/'+loc,{
+        method:'PATCH',headers:{cookie:'ozzyl_session='+token,'x-ozzyl-client':'1','idempotency-key':key,'content-type':'application/json'},
+        body:JSON.stringify(body)});
+      assert.equal((await rename(cashierToken,source,testKey(),renameBody)).status,403);
+      assert.equal((await rename(ownerToken,randomUUID(),testKey(),renameBody)).status,404);
+      const renamed=await rename(ownerToken,source,renameKey,renameBody);
+      assert.equal(renamed.status,200,await renamed.clone().text());
+      const renamedReplay=await rename(ownerToken,source,renameKey,renameBody);
+      assert.equal(renamedReplay.status,200);
+      assert.equal((await renamedReplay.json() as {replayed:boolean}).replayed,true);
+      assert.equal((await rename(ownerToken,source,testKey(),{...renameBody,name:'Stale rename'})).status,409);
+      assert.equal((await rename(ownerToken,source,testKey(),{...renameBody,branchId:destBranch})).status,422);
+      const newLoc=await admin.query('SELECT id,code,name,kind,branch_id,active,revision::text FROM inventory_locations WHERE shop_id=$1 AND id=$2',[shopId,source]);
+      assert.deepEqual(newLoc.rows[0],{...originalLoc.rows[0],name:renameBody.name,revision:String(renameBody.expectedRevision+1)});
+      assert.deepEqual((await admin.query('SELECT * FROM location_stock WHERE shop_id=$1 AND location_id=$2 ORDER BY product_id',[shopId,source])).rows,originalStock.rows);
       const posted=await fetch(root+'/api/shops/'+shopId+'/inventory-transfers',{
         method:'POST',headers:{cookie:'ozzyl_session='+ownerToken,
           'x-ozzyl-client':'1','idempotency-key':testKey(),
