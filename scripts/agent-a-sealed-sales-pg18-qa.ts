@@ -672,7 +672,7 @@ try{
    assert.equal((await post(op,{kind:'OPEN_BOX',containerId:newBox,locationId:location,reason:'Reject reopening original nonstock damaged pack'})).statusCode,409);
    assert.deepEqual(await facts(),after);
  });
- if(process.env.A00_IMMEDIATE_DAMAGED_ONLY_QA==='YES')await pass('mixed damaged immediate carton and intact box preserves original financial and physical classification',async()=>{
+ if(process.env.A00_IMMEDIATE_DAMAGED_ONLY_QA==='YES'&&process.env.AGENT_A_MIXED_LINE_QA!=='YES')await pass('mixed damaged immediate carton and intact box preserves original financial and physical classification',async()=>{
    const created=await post('/bills',bill([invoiceLine([carton],cartonUnit),invoiceLine([boxes[0]],boxUnit)],600));assert.equal(created.statusCode,201,created.body);
    const invoice=created.json().id;
    const lines=(await scope(app,tx=>tx.query("SELECT l.id,g.container_id FROM invoice_lines l JOIN electronics_serial_pack_invoice_groups g ON g.shop_id=l.shop_id AND g.invoice_line_id=l.id WHERE l.shop_id=$1 AND l.invoice_id=$2 ORDER BY l.line_no",[shop,invoice]))).rows;
@@ -687,6 +687,38 @@ try{
    assert.deepEqual(proof.rows.find(x=>x.container_id===carton),{container_id:carton,nonstock:true,n:4,delta:null});
    assert.deepEqual(proof.rows.find(x=>x.container_id===boxes[0]),{container_id:boxes[0],nonstock:false,n:2,delta:2});
    assert.equal((await post('/bills/'+invoice+'/refund',body,randomUUID())).statusCode,409);
+ });
+ if(process.env.AGENT_A_MIXED_LINE_QA==='YES')await pass('same invoice line mixed packs, exact disjoint stock and nonstock, replay and later operations',async()=>{
+   const original=await post('/bills',bill([invoiceLine([boxes[1],boxes[2]],boxUnit)],400));assert.equal(original.statusCode,201,original.body);
+   const invoice=original.json().id,line=(await scope(app,tx=>tx.query("SELECT id FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2",[shop,invoice]))).rows[0].id;
+   const context=await get('/bills/'+invoice+'/refund-context');assert.equal(context.statusCode,200,context.body);assert.equal(context.json().mixedPackAvailable,true);
+   const good=serials.slice(6,8),badKeys=serials.slice(8,10);
+   const item={invoiceLineId:line,returnLocationId:location,inspected:true,physicalPackIds:[boxes[1],boxes[2]],intactSealsInspected:true,damagedPackSerialNumbers:badKeys};
+   const body={confirmed:true,reason:'Physically verified original intact box and damaged box on one line',method:'MANUAL_BANK',expectedAmountMinor:400,branchId:branch,receivedItems:[item]};
+   const path='/bills/'+invoice+'/refund',before=await facts();
+   for(const wrong of [{...item,damagedPackSerialNumbers:[badKeys[0]]},{...item,damagedPackSerialNumbers:[badKeys[0],good[0]]},{...item,damagedPackSerialNumbers:[badKeys[0],badKeys[0]]},{...item,damagedPackSerialNumbers:[badKeys[0],serials[12]]},{...item,damagedPackSerialNumbers:[...badKeys,...good]},{...item,physicalPackIds:[boxes[2]]},{...item,intactSealsInspected:undefined}]){
+    const denied=await post(path,{...body,receivedItems:[wrong]},randomUUID());assert.equal(denied.statusCode,409,denied.body);assert.deepEqual(await facts(),before);
+   }
+   const idem=randomUUID(),pair=await Promise.all([post(path,body,idem),post(path,body,idem)]);assert.deepEqual(pair.map(r=>r.statusCode).sort(),[200,201],pair.map(r=>r.body).join(' / '));
+   const refund=pair[0].json();assert.equal(refund.amountMinor,400);assert.equal(refund.externalReversalExecuted,false);
+   const after=await facts();assert.equal(after.physical,before.physical+2);assert.equal(after.location,before.location+2);assert.equal(after.available,before.available+2);assert.equal(after.delivered,before.delivered-4);
+   const proof=(await scope(app,tx=>tx.query("SELECT q.damaged_serial_keys,cardinality(q.serial_unit_ids)::int good,cardinality(q.damaged_unit_ids)::int damaged,s.delta_pieces::int restored,(SELECT count(*)::int FROM stock_movements x WHERE x.shop_id=q.shop_id AND x.reverses_id=q.sale_movement_id) reversals FROM g16_immediate_refund_lines q JOIN stock_movements s ON s.shop_id=q.shop_id AND s.id=q.reversal_movement_id WHERE q.shop_id=$1 AND q.refund_id=$2",[shop,refund.id]))).rows;
+   assert.deepEqual(proof,[{damaged_serial_keys:badKeys.slice().sort(),good:2,damaged:2,restored:2,reversals:1}]);
+   const states=(await scope(app,tx=>tx.query("SELECT id,serial_number,state,invoice_line_id FROM electronics_serial_units WHERE shop_id=$1 AND serial_number=ANY($2::text[]) ORDER BY serial_number",[shop,[...good,...badKeys]]))).rows;
+   assert.ok(states.filter(u=>good.includes(u.serial_number)).every(u=>u.state==='AVAILABLE'&&u.invoice_line_id===null));assert.ok(states.filter(u=>badKeys.includes(u.serial_number)).every(u=>u.state==='RETURN_NONSTOCK'&&u.invoice_line_id===line));
+   const qloc=randomUUID();await scope(admin,tx=>tx.query("INSERT INTO inventory_locations(shop_id,id,branch_id,code,name,kind,created_by) VALUES($1,$2,$3,'MIXDAMAGE','Mixed pack damage quarantine','QUARANTINE',$4)",[shop,qloc,branch,owner]));
+   const nonstock='/inventory-locations/'+qloc+'/nonstock-serials';
+   for(const u of states.filter(u=>badKeys.includes(u.serial_number))){
+    const found=await get(nonstock+'?serialNumber='+encodeURIComponent(u.serial_number));assert.equal(found.statusCode,200,found.body);assert.equal(found.json().units[0].id,u.id);
+    const hold={unitId:u.id,originalReturnEventId:found.json().units[0].originalReturnEventId,serialNumber:u.serial_number,action:'HOLD',reference:'MIX-RETURN-HOLD',inspectionEvidence:'Actual mixed refund damaged serial independently witnessed in quarantine',confirmed:true};
+    const h=await post(nonstock,hold);assert.equal(h.statusCode,200,h.body);
+    const d=await post(nonstock,{...hold,action:'DISPOSE',reference:'MIX-RETURN-DISPOSE'});assert.equal(d.statusCode,200,d.body);assert.equal(d.json().moneyChanged,false);
+   }
+   for(const s of good){const found=await get(nonstock+'?serialNumber='+encodeURIComponent(s));assert.equal(found.statusCode,200,found.body);assert.deepEqual(found.json().units,[]);}
+   const op='/products/'+product+'/physical-packs/operations';
+   const opened=await post(op,{kind:'OPEN_BOX',containerId:boxes[1],locationId:location,reason:'Open inspected intact refunded box'});assert.equal(opened.statusCode,201,opened.body);
+   assert.equal((await post(op,{kind:'OPEN_BOX',containerId:boxes[2],locationId:location,reason:'Deny reopening mixed damaged box'})).statusCode,409);
+   assert.equal((await post(path,body,randomUUID())).statusCode,409);assert.deepEqual(await facts(),after);
  });
  console.log('AGENT_A_SEALED_SUMMARY '+passed+'/'+passed+' PASS');
 }finally{if(fastify)await fastify.close();await admin.end();await app.end();const {endG16Pool}=await import('../src/branch/g16-db.js');await endG16Pool();}
