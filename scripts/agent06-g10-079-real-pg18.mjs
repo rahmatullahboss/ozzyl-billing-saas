@@ -1274,7 +1274,7 @@ try{
   await owner.query("INSERT INTO retail_suppliers(shop_id,id,name,created_by) VALUES($1,$2,'Synthetic serial supplier',$3)",[shop,serialSupplier,ownerId]);
   await owner.query("INSERT INTO purchase_orders(shop_id,id,supplier_id,status,total_minor,created_by,confirmed_by,confirmed_at) VALUES($1,$2,$3,'ORDERED',300,$4,$4,now())",[shop,serialPO,serialSupplier,ownerId]);
   for(const [line,p,qty,lineNo] of [[oldPOLine,serialOld,2,1],[newPOLine,serialNew,1,2]])
-    await owner.query("INSERT INTO purchase_order_lines(shop_id,id,purchase_order_id,product_id,line_no,product_name,sale_unit_code,package_label,base_units_per_pack,pack_quantity,ordered_base_units,unit_cost_minor,line_total_minor) VALUES($1,$2,$3,$4,$5,'Synthetic serial','PCS','Piece',1,$6,$6,100,$7)",[shop,line,serialPO,p,lineNo,qty,qty*100]);
+    await owner.query("INSERT INTO purchase_order_lines(shop_id,id,purchase_order_id,product_id,line_no,product_name,sale_unit_code,package_label,base_units_per_pack,pack_quantity,ordered_base_units,unit_cost_minor,line_total_minor) VALUES($1,$2,$3,$4,$5,'Synthetic serial','PCS','Piece',1,$6::integer,$6::integer,100,$7)",[shop,line,serialPO,p,lineNo,qty,qty*100]);
   const receipt=await reportApp.inject({method:'POST',url:route+'/purchases/'+serialPO+'/receipts',
     headers:{cookie:'ozzyl_session='+ownerBearer,'x-ozzyl-client':'1','idempotency-key':'serial_grn_'+randomUUID().replace(/-/g,'')},
     payload:{reference:'Synthetic original GRN',lines:[{purchaseOrderLineId:oldPOLine,receivePacks:'2',serialNumbers:[oldKey,spareKey]},{purchaseOrderLineId:newPOLine,receivePacks:'1',serialNumbers:[newKey]}]}});
