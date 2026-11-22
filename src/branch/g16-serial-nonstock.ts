@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 import {g16Fail,g16PrincipalTx,g16LocationTx,type G16Principal,type G16Tx} from './g16-common.js';
 import {commerceDeploymentEnabled} from '../../shared/commerce-capability-policy.js';
-export type NonstockCommand={unitId:string;originalReturnEventId:string;serialNumber:string;locationId:string;action:'HOLD'|'DISPOSE';reference:string;inspectionEvidence:string;confirmed:true};
+export type NonstockCommand={unitId:string;originalReturnEventId:string;serialNumber:string;locationId:string;action:'HOLD'|'DISPOSE'|'SALVAGE_INSPECT'|'SALVAGE_REJECT';reference:string;inspectionEvidence:string;confirmed:true};
 async function authority(tx:G16Tx,p:G16Principal){
  await g16PrincipalTx(tx,p,true);
  if(!commerceDeploymentEnabled('SERIAL_TRACKING','server',process.env))return null;
@@ -15,20 +15,25 @@ export async function g16NonstockSerialsTx(tx:G16Tx,p:G16Principal,locationId:st
  if(location.kind!=='QUARANTINE')g16Fail('G16_SERIAL_NONSTOCK_LOCATION_INVALID',422);
  const damagedReady=(await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_immediate_damaged_refund_member(uuid,uuid,uuid,boolean)') IS NOT NULL AS ready")).rows[0]?.ready===true;
  const mixedReady=damagedReady&&(await tx.query<{ready:boolean}>("SELECT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('public.g16_immediate_refund_lines') AND attname='damaged_unit_ids' AND NOT attisdropped) AS ready")).rows[0]?.ready===true;
+ const salvageInspectionEnabled=(await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_nonstock_salvage_inspection_ready()') IS NOT NULL AS ready")).rows[0]?.ready===true;
  const r=await tx.query(`SELECT u.id,u.serial_number AS "serialNumber",u.product_id AS "productId",e.id AS "originalReturnEventId",
-  CASE WHEN h.id IS NULL THEN 'UNVERIFIED_LOCATION' WHEN d.id IS NULL THEN 'HELD' ELSE 'DISPOSED' END AS "physicalStatus",
+  CASE WHEN h.id IS NULL THEN 'UNVERIFIED_LOCATION' WHEN d.id IS NOT NULL THEN 'DISPOSED' ${salvageInspectionEnabled?"WHEN j.id IS NOT NULL THEN 'SALVAGE_REJECTED' WHEN i.id IS NOT NULL THEN 'SALVAGE_PENDING'":""} ELSE 'HELD' END AS "physicalStatus",
+  ${salvageInspectionEnabled?'i.id AS "salvageInspectionEventId",i.nonstock_reference AS "salvageInspectionReference",i.note AS "salvageInspectionEvidence",j.id AS "salvageRejectionEventId",j.nonstock_reference AS "salvageRejectionReference",':''}
   h.nonstock_location_id AS "verifiedLocationId",h.recorded_at AS "heldAt",d.recorded_at AS "disposedAt",d.nonstock_reference AS "disposalReference"
  FROM electronics_serial_units u JOIN electronics_serial_events e ON e.shop_id=u.shop_id AND e.unit_id=u.id AND e.invoice_line_id=u.invoice_line_id AND e.event_type='RETURNED'
  LEFT JOIN invoice_order_partial_return_lines l ON l.shop_id=e.shop_id AND l.partial_return_id=e.order_partial_return_id AND l.invoice_line_id=e.invoice_line_id
  LEFT JOIN electronics_serial_events h ON h.shop_id=e.shop_id AND h.unit_id=e.unit_id AND h.nonstock_origin_event_id=e.id AND h.event_type='NONSTOCK_HELD'
  LEFT JOIN electronics_serial_events d ON d.shop_id=e.shop_id AND d.unit_id=e.unit_id AND d.nonstock_origin_event_id=e.id AND d.event_type='NONSTOCK_DISPOSED'
+ ${salvageInspectionEnabled?`LEFT JOIN electronics_serial_events i ON i.shop_id=e.shop_id AND i.unit_id=e.unit_id AND i.nonstock_origin_event_id=e.id AND i.event_type='NONSTOCK_SALVAGE_INSPECTED'
+ LEFT JOIN electronics_serial_events j ON j.shop_id=e.shop_id AND j.unit_id=e.unit_id AND j.nonstock_origin_event_id=e.id AND j.event_type='NONSTOCK_SALVAGE_REJECTED'`:''}
  WHERE u.shop_id=$1 AND u.state='RETURN_NONSTOCK' AND ((NOT l.restockable AND l.restocked_pieces=0 AND EXISTS(SELECT 1 FROM electronics_serial_partial_return_units q WHERE q.shop_id=e.shop_id AND q.partial_return_id=e.order_partial_return_id AND q.invoice_line_id=e.invoice_line_id AND q.unit_id=e.unit_id AND q.action='RECEIVED' AND (q.container_id IS NULL OR EXISTS(SELECT 1 FROM electronics_serial_pack_invoice_groups g WHERE g.shop_id=q.shop_id AND g.invoice_line_id=q.invoice_line_id AND g.container_id=q.container_id AND q.unit_id=ANY(g.unit_ids))) AND q.actor_user_id=e.actor_user_id)) ${damagedReady?`OR (e.order_partial_return_id IS NULL AND e.handover_line_id IS NULL AND EXISTS(SELECT 1 FROM g16_immediate_refund_lines q WHERE q.shop_id=e.shop_id AND q.invoice_line_id=e.invoice_line_id AND q.damaged_serial_keys IS NOT NULL AND e.unit_id=ANY(${mixedReady?'COALESCE(q.damaged_unit_ids,q.serial_unit_ids)':'q.serial_unit_ids'}) AND q.actor_user_id=e.actor_user_id))`:''})
  AND (h.nonstock_location_id=$2 OR (h.id IS NULL AND $3::text IS NOT NULL))
  AND ($3::text IS NULL OR u.serial_key=upper(btrim($3))) ORDER BY u.serial_key LIMIT 500`,[p.actor.shopId,locationId,serialNumber??null]);
- return {enabled:true,units:r.rows};
+ return {enabled:true,salvageInspectionEnabled,units:r.rows};
 }
 export async function g16NonstockDispositionTx(tx:G16Tx,p:G16Principal,body:NonstockCommand,key:string){
  const epoch=await authority(tx,p);if(!epoch)g16Fail('G16_SERIAL_NONSTOCK_NOT_READY');
+ if(body.action.startsWith('SALVAGE_')&&!(await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_nonstock_salvage_inspection_ready()') IS NOT NULL AS ready")).rows[0]?.ready)g16Fail('G16_NONSTOCK_SALVAGE_SCHEMA_PENDING');
  const shop=p.actor.shopId,action='G16_SERIAL_NONSTOCK',digest=createHash('sha256').update(JSON.stringify({actor:p.actor.id,body})).digest('hex');
  await tx.query('INSERT INTO idempotency_keys(shop_id,action,idem_key,request_hash) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING',[shop,action,key,digest]);
  const prior=(await tx.query('SELECT request_hash,response_json FROM idempotency_keys WHERE shop_id=$1 AND action=$2 AND idem_key=$3 FOR UPDATE',[shop,action,key])).rows[0];
