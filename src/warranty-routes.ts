@@ -182,7 +182,7 @@ export async function registerWarrantyRoutes(app:FastifyInstance):Promise<void>{
     await ownerFromRequest(request,shopId);
     const {status}=warrantyClaimFilter.parse(request.query);
     return scopedTx(shopId,async tx=>{
-      const serialEnabled=commerceDeploymentEnabled('SERIAL_TRACKING','server',process.env);
+      const serialEnabled=(await tx.query<{ready:boolean}>("SELECT to_regclass('public.electronics_serial_warranties') IS NOT NULL AS ready")).rows[0]?.ready===true;
       const repairReady=serialEnabled&&(await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_apply_warranty_repair(uuid,uuid,uuid,text,text,text,text,uuid,boolean)') IS NOT NULL AS ready")).rows[0]?.ready;
       const r=await tx.query(
         serialEnabled?
@@ -332,6 +332,11 @@ export async function registerWarrantyRoutes(app:FastifyInstance):Promise<void>{
           [shopId,c.invoice_line_id]);
         if(returned.rowCount)fail(409,'RETURN_REVIEW_REQUIRED','এই লাইনে রিটার্ন আছে; ম্যানুয়াল পর্যালোচনা প্রয়োজন');
         let serialUnitId:string|null=null;
+        const serialSchema=(await tx.query<{ready:boolean}>("SELECT to_regclass('public.electronics_serial_warranties') IS NOT NULL AS ready")).rows[0]?.ready;
+        if(serialSchema&&!commerceDeploymentEnabled('SERIAL_TRACKING','server',process.env)){
+          const witnessed=await tx.query('SELECT 1 FROM electronics_serial_warranties WHERE shop_id=$1 AND invoice_line_id=$2 LIMIT 1',[shopId,c.invoice_line_id]);
+          if(witnessed.rowCount)fail(409,'SERIAL_HISTORICAL_CUSTODY_FEATURE_REQUIRED','Historical serialized warranty requires exact serial claim authority');
+        }
         if(commerceDeploymentEnabled('SERIAL_TRACKING','server',process.env)){
           const policy=await tx.query<{serial_tracking_enabled:boolean}>(
             'SELECT serial_tracking_enabled FROM electronics_product_profiles WHERE shop_id=$1 AND product_id=$2',
