@@ -367,7 +367,8 @@ try{
           assert.equal(ok(await actApi(owner,'/inventory-cutover/activate',proof,idem)).replayed,true);
           assert.deepEqual(await snapshot(),before);
           console.log('PASS exact original historical GRN and supplier return, substituted actor denial, reactivation without posting');
-        } else if(process.env.AGENT_D_REMOTE_HISTORY_QA==='YES'){
+        }
+        if(process.env.AGENT_D_REMOTE_HISTORY_QA==='YES'){
           for(const [file,marker] of [
             ['agent_d_g16_cross_branch_order_UNNUMBERED.sql','g16_cross_branch_order_admitted()'],
             ['agent_d_g16_cross_branch_partial_return_UNNUMBERED.sql','g16_cross_branch_partial_return_ready()'],
@@ -389,7 +390,7 @@ try{
           ok(await actApi(owner,'/orders/'+remoteVoid.order.invoiceId+'/cancel',{reason:'Remote original cancellation'}));
           const exact=await snapshot();
           await admin.query("UPDATE g16_shop_authority SET mode='SHADOW' WHERE shop_id=$1",[cleanShop]);
-          const remoteProof=await historicalProof(6,3,5,0,8);
+          const remoteProof=await historicalProof(process.env.AGENT_D_HISTORICAL_PROCUREMENT_QA==='YES'?7:6,3,5,0,8);
           // Fixture-only attribution corruption: quantities and movements unchanged.
           await admin.query('UPDATE invoice_handovers SET handover_branch_id=$3 WHERE shop_id=$1 AND id=$2',[cleanShop,handed.newHandoverId,cleanBranch]);
           try{
