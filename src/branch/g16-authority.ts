@@ -152,9 +152,11 @@ export async function g16ListLocationsTx(tx:G16Tx,principal:G16Principal){
           AND b.user_id=$2 AND b.active=true)))
     ORDER BY l.code LIMIT 500`,
     [principal.actor.shopId,principal.actor.id,principal.actor.role]);
-  const capability=await tx.query<{multiLocationOrderReady:boolean;crossBranchOrderReady:boolean;splitOrderReady:boolean;reservationExpiryReady:boolean;reservationAutoExpiryReady:boolean}>(`SELECT
+  const capability=await tx.query<{multiLocationOrderReady:boolean;crossBranchOrderReady:boolean;splitOrderReady:boolean;cashierRemotePickupReady:boolean;allRemoteIssueReady:boolean;reservationExpiryReady:boolean;reservationAutoExpiryReady:boolean}>(`SELECT
     ($1='OWNER' AND to_regprocedure('public.g16_cross_branch_order_admitted()') IS NOT NULL) AS "crossBranchOrderReady",
     ($1='OWNER' AND to_regprocedure('public.g16_cross_branch_order_admitted()') IS NOT NULL AND to_regprocedure('public.g16_cross_branch_partial_return_ready()') IS NOT NULL) AS "splitOrderReady",
+    ($1='CASHIER' AND to_regprocedure('public.g16_cashier_remote_pickup_ready()') IS NOT NULL) AS "cashierRemotePickupReady",
+    ($1='OWNER' AND to_regprocedure('public.g16_all_remote_issue_ready()') IS NOT NULL AND to_regprocedure('public.g16_cross_branch_order_admitted()') IS NOT NULL AND to_regprocedure('public.g16_cross_branch_partial_return_ready()') IS NOT NULL) AS "allRemoteIssueReady",
     to_regprocedure('public.g16_restore_original_multilocation_return(uuid,uuid,uuid,uuid,text,bigint,uuid,jsonb)') IS NOT NULL AS "multiLocationOrderReady",
     to_regprocedure('public.g16_set_original_reservation_expiry(uuid,uuid,uuid,text,date)') IS NOT NULL AS "reservationExpiryReady",
     (to_regprocedure('public.g16_authorize_original_auto_expiry(uuid,uuid,uuid,text)') IS NOT NULL AND to_regprocedure('public.g16_assert_expiry_worker_scope(uuid)') IS NOT NULL) AS "reservationAutoExpiryReady"`,[principal.actor.role]);

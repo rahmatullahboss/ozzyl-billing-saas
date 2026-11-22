@@ -21,9 +21,12 @@ export async function resolveTrackedRefundAllocationTx(tx:PoolClient,shop:string
  const inv=await tx.query<{status:string}>("SELECT status FROM invoices WHERE shop_id=$1 AND id=$2 AND tracked_order FOR UPDATE",[shop,invoiceId]);
  if(!inv.rowCount)return orderFail('NOT_FOUND','Order not found',404);
  if(inv.rows[0].status!=='POSTED')return orderFail('ORDER_CLOSED','Order is already closed',409);
+ // Preserve canonical stale return rejection before auto-selecting funds.
+ // Same invoice lock covers this check and the original return writer.
  if(expectedCreditBeforeMinor!==undefined){
-   const previous=(await tx.query<{credit:string}>("SELECT COALESCE(sum(credit_minor),0)::text AS credit FROM invoice_order_partial_returns WHERE shop_id=$1 AND invoice_id=$2",[shop,invoiceId])).rows[0];
-   if(BigInt(previous.credit)!==BigInt(expectedCreditBeforeMinor))return orderFail('STALE_RETURN_VERSION','এর মধ্যে আরেকটি রিটার্ন হয়েছে; নতুন হিসাব দেখে আবার নিশ্চিত করুন');
+   const credit=(await tx.query<{credit:string}>(`SELECT COALESCE(sum(credit_minor),0)::text AS credit FROM invoice_order_partial_returns WHERE shop_id=$1 AND invoice_id=$2`,[shop,invoiceId])).rows[0];
+   if(!credit||BigInt(credit.credit)!==BigInt(expectedCreditBeforeMinor))
+     return orderFail('STALE_RETURN_VERSION','এর মধ্যে আরেকটি রিটার্ন হয়েছে; নতুন হিসাব দেখে আবার নিশ্চিত করুন',409);
  }
  const history=(await tx.query<{valid:boolean}>(`SELECT i.paid_minor=(SELECT COALESCE(sum(p.amount_minor),0) FROM invoice_payments p WHERE p.shop_id=i.shop_id AND p.invoice_id=i.id)
  AND NOT EXISTS(SELECT 1 FROM refund_records f WHERE f.shop_id=i.shop_id AND f.invoice_id=i.id AND f.amount_minor<>(SELECT COALESCE(sum(a.amount_minor),0) FROM g16_refund_payment_allocations a WHERE a.shop_id=f.shop_id AND a.refund_id=f.id)) AS valid

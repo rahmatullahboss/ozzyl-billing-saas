@@ -1,0 +1,130 @@
+/** Requires the preceding combined G16/serial candidates on a private PG18
+ * g16qa DB, then the two Agent A sealed-sale overlays. Never production. */
+import assert from 'node:assert/strict';
+import {randomUUID,createHash} from 'node:crypto';
+import pg,{type PoolClient} from 'pg';
+if(process.env.NODE_ENV==='production'||process.env.DATABASE_URL||process.env.DATABASE_OWNER_URL||
+   process.env.G16_DATABASE_URL||process.env.PGHOST||process.env.PGPORT||process.env.PGDATABASE||process.env.GITHUB_ACTIONS)
+ throw Error('DISPOSABLE_ONLY');
+if(process.env.A00_COMBINED_DISPOSABLE_QA!=='YES')throw Error('DISPOSABLE_ONLY');
+const port=process.env.G16_QA_PORT;
+if(!port||!/^55\d{3}$/.test(port))throw Error('EXPLICIT_LOOPBACK_QA_PORT_REQUIRED');
+const target='127.0.0.1:'+port+'/g16qa';
+Object.assign(process.env,{NODE_ENV:'test',DATABASE_OWNER_URL:'postgres://postgres@'+target,
+ DATABASE_URL:'postgres://ozzyl_app@'+target,G16_DATABASE_URL:'postgres://g16_writer@'+target,
+ DATABASE_APP_PASSWORD:'qa',OZZYL_G16_RUNTIME_ENABLED:'true',OZZYL_ELECTRONICS_SERIAL_ENABLED:'1',
+ OZZYL_SERIAL_PACK_PERSISTENCE_ENABLED:'true',OZZYL_SERIAL_PACK_SALES_ENABLED:'true',
+ OZZYL_MULTI_UNIT_SELLING_ENABLED:'true'});
+const admin=new pg.Pool({connectionString:process.env.DATABASE_OWNER_URL,max:3});
+const app=new pg.Pool({connectionString:process.env.DATABASE_URL,max:3});
+const [shop,owner,product,branch,location,supplier,order,poLine,boxUnit,cartonUnit]=Array.from({length:10},()=>randomUUID());
+const token=randomUUID()+randomUUID(),hash=createHash('sha256').update(token).digest('hex'),key=()=>randomUUID().replaceAll('-','');
+const name='Agent C original packed refund cost QA';
+const serials=Array.from({length:13},(_,i)=>'AGENT-A-PACK-'+i+'-'+randomUUID().toUpperCase());
+const carton=randomUUID(),children=[randomUUID(),randomUUID()],boxes=Array.from({length:4},()=>randomUUID());
+let passed=0;
+const pass=async(label:string,fn:()=>Promise<void>)=>{await fn();console.log('AGENT_C_PACK_COST_PASS',++passed,label);};
+async function scope<T>(pool:pg.Pool,fn:(tx:PoolClient)=>Promise<T>){
+ const tx=await pool.connect();try{await tx.query('BEGIN');await tx.query("SELECT set_config('app.shop_id',$1,true)",[shop]);
+ const value=await fn(tx);await tx.query('COMMIT');return value;}
+ catch(e){await tx.query('ROLLBACK').catch(()=>undefined);throw e;}finally{tx.release();}
+}
+async function facts(){return scope(admin,async tx=>(await tx.query(`SELECT
+ (SELECT stock_on_hand::int FROM catalog_products WHERE shop_id=$1 AND id=$2) physical,
+ (SELECT reserved_pieces::int FROM catalog_products WHERE shop_id=$1 AND id=$2) reserved,
+ (SELECT physical_base::int FROM location_stock WHERE shop_id=$1 AND product_id=$2 AND location_id=$3) location,
+ (SELECT reserved_base::int FROM location_stock WHERE shop_id=$1 AND product_id=$2 AND location_id=$3) location_reserved,
+ (SELECT count(*)::int FROM electronics_serial_units WHERE shop_id=$1 AND product_id=$2 AND state='AVAILABLE') available,
+ (SELECT count(*)::int FROM electronics_serial_units WHERE shop_id=$1 AND product_id=$2 AND state='ALLOCATED') allocated,
+ (SELECT count(*)::int FROM electronics_serial_units WHERE shop_id=$1 AND product_id=$2 AND state='DELIVERED') delivered,
+ (SELECT count(*)::int FROM electronics_serial_pack_invoice_groups WHERE shop_id=$1) groups,
+ (SELECT count(*)::int FROM invoices WHERE shop_id=$1) invoices,
+ (SELECT count(*)::int FROM invoice_payments WHERE shop_id=$1) payments,
+ (SELECT count(*)::int FROM electronics_serial_warranties WHERE shop_id=$1 AND started_at IS NOT NULL) warranty
+ `,[shop,product,location])).rows[0]);}
+let fastify:Awaited<ReturnType<typeof import('../src/app.js')['buildApp']>>|undefined;
+try{
+ const proof=await admin.query("SELECT current_database() db,current_setting('server_version_num')::int version,(SELECT count(*)::int FROM schema_migrations) ledger");
+ assert.equal(proof.rows[0].db,'g16qa');assert.equal(Math.floor(proof.rows[0].version/10000),18);assert.equal(proof.rows[0].ledger,87);
+ await pass('new group metadata FORCE RLS, app no DML, definer restricted',async()=>{
+ const acl=await admin.query(`SELECT relforcerowsecurity rls,
+ has_table_privilege('ozzyl_app',oid,'INSERT,UPDATE,DELETE') dml,
+ has_function_privilege('ozzyl_app','electronics_pack_verify_whole_transition()','EXECUTE') helper
+ FROM pg_class WHERE oid='electronics_serial_pack_invoice_groups'::regclass`);
+ assert.deepEqual(acl.rows[0],{rls:true,dml:false,helper:false});
+ });
+ await scope(admin,async tx=>{
+ await tx.query("INSERT INTO users(id,email,display_name,password_hash,email_verified_at) VALUES($1,$2,'QA','synthetic',now())",[owner,owner+'@example.invalid']);
+ await tx.query("INSERT INTO shops(id,slug,name,owner_user_id,active_until) VALUES($1,$2,'Seal QA',$3,now()+interval '30 days')",[shop,'sealqa-'+shop.slice(0,12),owner]);
+ await tx.query("INSERT INTO memberships(shop_id,user_id,role,active) VALUES($1,$2,'OWNER',true)",[shop,owner]);
+ await tx.query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '1 day')",[hash,owner]);
+ await tx.query("INSERT INTO commerce_shop_capabilities(shop_id,capability,enabled,version,changed_by,change_reason) VALUES($1,'SERIAL_TRACKING',true,1,$2,'Disposable sealed sales fixture')",[shop,owner]);
+ await tx.query("INSERT INTO catalog_products(shop_id,id,name,unit_price_minor,track_stock,active,stock_on_hand,reserved_pieces,unit_code) VALUES($1,$2,$3,100,true,true,0,0,'PCS')",[shop,product,name]);
+ await tx.query("INSERT INTO electronics_product_profiles(shop_id,product_id,serial_tracking_enabled,brand_warranty_months,updated_by) VALUES($1,$2,true,12,$3)",[shop,product,owner]);
+ await tx.query("INSERT INTO product_selling_units(id,shop_id,product_id,code,label,base_units_per_unit,retail_price_minor) VALUES($3,$1,$2,'BOX','Box',2,200),($4,$1,$2,'CARTON','Carton',4,400)",[shop,product,boxUnit,cartonUnit]);
+ await tx.query("INSERT INTO branches(shop_id,id,code,name,created_by) VALUES($1,$2,'MAIN','QA branch',$3)",[shop,branch,owner]);
+ await tx.query("INSERT INTO inventory_locations(shop_id,id,branch_id,code,name,kind,created_by) VALUES($1,$2,$3,'MAIN','QA location','SALEABLE',$4)",[shop,location,branch,owner]);
+ await tx.query("INSERT INTO g16_shop_authority(shop_id,mode,epoch,source_watermark,count_digest) VALUES($1,'ACTIVE',1,'qa-origin-empty','qa-origin-evidence')",[shop]);
+ await tx.query("INSERT INTO location_stock(shop_id,location_id,product_id) VALUES($1,$2,$3)",[shop,location,product]);
+ await tx.query("INSERT INTO retail_suppliers(shop_id,id,name,created_by) VALUES($1,$2,'QA Supplier',$3)",[shop,supplier,owner]);
+ await tx.query("INSERT INTO purchase_orders(shop_id,id,supplier_id,status,total_minor,created_by,confirmed_by,confirmed_at) VALUES($1,$2,$3,'ORDERED',1300,$4,$4,now())",[shop,order,supplier,owner]);
+ await tx.query("INSERT INTO purchase_order_lines(shop_id,id,purchase_order_id,product_id,line_no,product_name,sale_unit_code,package_label,base_units_per_pack,pack_quantity,ordered_base_units,unit_cost_minor,line_total_minor) VALUES($1,$2,$3,$4,1,$5,'PCS','Piece',1,13,13,100,1300)",[shop,poLine,order,product,name]);
+ });
+ const {buildApp}=await import('../src/app.js');fastify=await buildApp();await fastify.ready();
+ const post=(url:string,payload:object,id=key())=>fastify!.inject({method:'POST',url:'/api/shops/'+shop+url,headers:{cookie:'ozzyl_session='+token,'x-ozzyl-client':'1','idempotency-key':id},payload});
+ const get=(url:string)=>fastify!.inject({method:'GET',url:'/api/shops/'+shop+url,headers:{cookie:'ozzyl_session='+token,'x-ozzyl-client':'1'}});
+ const options=(query:string)=>get('/products/'+product+'/physical-packs/sale-options?'+query);
+ const invoiceLine=(ids:string[],unit:string)=>({description:name,quantity:String(ids.length),unitPriceMinor:unit===boxUnit?200:400,productId:product,sellingUnitId:unit,physicalPackIds:ids});
+ const loose=(serial:string)=>({description:name,quantity:'1',unitPriceMinor:100,productId:product,serialNumbers:[serial]});
+ const bill=(lines:object[],total:number)=>({sourceLocationId:location,customer:{name:'Seal QA',phone:'01712345678'},lines,payments:[{method:'MANUAL_BANK',amountMinor:total}]});
+ const orderBody=(ids:string[])=>({sourceLocationId:location,customer:{name:'Seal QA',phone:'01712345678'},lines:[{...invoiceLine(ids,boxUnit),requiresDelivery:true}],handoverMethod:'PICKUP_LATER',expectedDeliveryOn:'2026-12-01',initialPayments:[]});
+ await pass('authentic sealed carton, four boxes, and loose GRN',async()=>{
+ const r=await post('/purchases/'+order+'/receipts',{destinationLocationId:location,reference:'Synthetic exact packs',lines:[{purchaseOrderLineId:poLine,receivePacks:'13',serialNumbers:serials,physicalPack:{
+ locationId:location,cartons:[{id:carton,boxes:children.map((id,i)=>({id,serialNumbers:serials.slice(i*2,i*2+2)}))}],
+ boxes:boxes.map((id,i)=>({id,serialNumbers:serials.slice(4+i*2,6+i*2)})),looseSerialNumbers:[serials[12]]}}]});assert.equal(r.statusCode,201,r.body);
+ assert.equal((await facts()).physical,13);
+ });
+ const valuation=async()=>scope(admin,async tx=>(await tx.query("SELECT on_hand_base::text physical,known_asset_minor::text asset,unknown_base::text unknown FROM cogs_product_valuations WHERE shop_id=$1 AND product_id=$2",[shop,product])).rows[0]);
+ await pass('known original Carton Box loose sale returns exact WAC without second cost writer',async()=>{
+   assert.deepEqual(await valuation(),{physical:'13',asset:'1300',unknown:'0'});
+   const sold=await post('/bills',bill([invoiceLine([carton],cartonUnit),invoiceLine([boxes[0]],boxUnit),loose(serials[12])],700));
+   assert.equal(sold.statusCode,201,sold.body);
+   assert.deepEqual(await valuation(),{physical:'6',asset:'600',unknown:'0'});
+   const id=sold.json().id;
+   const items=await scope(app,async tx=>(await tx.query("SELECT l.id,l.source_location_id,g.container_id FROM invoice_lines l LEFT JOIN electronics_serial_pack_invoice_groups g ON g.shop_id=l.shop_id AND g.invoice_line_id=l.id WHERE l.shop_id=$1 AND l.invoice_id=$2 ORDER BY l.line_no",[shop,id])).rows.map(l=>({invoiceLineId:l.id,returnLocationId:l.source_location_id,inspected:true,...(l.container_id?{physicalPackIds:[l.container_id],intactSealsInspected:true}:{serialNumbers:[serials[12]]})})));
+   const path='/bills/'+id+'/refund',body={confirmed:true,reason:'Exact fully inspected original pack refund',method:'MANUAL_BANK',expectedAmountMinor:700,branchId:branch,receivedItems:items};
+   const invalid=await post(path,{...body,receivedItems:items.slice(1)},randomUUID());assert.equal(invalid.statusCode,409,invalid.body);
+   assert.deepEqual(await valuation(),{physical:'6',asset:'600',unknown:'0'});
+   const idem=randomUUID(),pair=await Promise.all([post(path,body,idem),post(path,body,idem)]);
+   assert.deepEqual(pair.map(x=>x.statusCode).sort(),[200,201],pair.map(x=>x.body).join(';'));
+   assert.deepEqual(await valuation(),{physical:'13',asset:'1300',unknown:'0'});
+   const proof=await scope(admin,async tx=>(await tx.query("SELECT c.cost_minor::text cost,o.cost_minor::text original,c.source_evidence=o.source_evidence same FROM stock_movements r JOIN cogs_stock_events c ON c.shop_id=r.shop_id AND c.stock_movement_id=r.id JOIN cogs_stock_events o ON o.shop_id=r.shop_id AND o.stock_movement_id=r.reverses_id JOIN invoice_lines l ON l.shop_id=r.shop_id AND l.id=r.invoice_line_id WHERE r.shop_id=$1 AND l.invoice_id=$2 AND r.kind='REFUND' ORDER BY c.cost_minor",[shop,id])).rows);
+   assert.deepEqual(proof,[{cost:'100',original:'100',same:true},{cost:'200',original:'200',same:true},{cost:'400',original:'400',same:true}]);
+   assert.equal((await post(path,body,randomUUID())).statusCode,409);
+ });
+ await pass('fully damaged original pack does not restore physical assets or cost',async()=>{
+   const sold=await post('/bills',bill([invoiceLine([boxes[1]],boxUnit)],200));assert.equal(sold.statusCode,201,sold.body);
+   const id=sold.json().id,line=(await scope(app,tx=>tx.query("SELECT id FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2",[shop,id]))).rows[0].id;
+   const before=await valuation();assert.deepEqual(before,{physical:'11',asset:'1100',unknown:'0'});
+   const res=await post('/bills/'+id+'/refund',{confirmed:true,reason:'Witnessed damaged original box not restockable',method:'MANUAL_BANK',expectedAmountMinor:200,branchId:branch,receivedItems:[{invoiceLineId:line,returnLocationId:location,inspected:true,physicalPackIds:[boxes[1]],damagedPackSerialNumbers:serials.slice(6,8).sort()}]},randomUUID());
+   assert.equal(res.statusCode,201,res.body);assert.deepEqual(await valuation(),before);
+   const receipts=await scope(admin,async tx=>(await tx.query("SELECT reversal_movement_id,cardinality(serial_unit_ids)::int n FROM g16_immediate_refund_lines WHERE shop_id=$1 AND invoice_line_id=$2",[shop,line])).rows);
+   assert.deepEqual(receipts,[{reversal_movement_id:null,n:2}]);
+ });
+ await pass('mixed same line restores only original intact partition cost',async()=>{
+   const before=await valuation();assert.deepEqual(before,{physical:'11',asset:'1100',unknown:'0'});
+   const sold=await post('/bills',bill([invoiceLine([boxes[2],boxes[3]],boxUnit)],400));assert.equal(sold.statusCode,201,sold.body);
+   const id=sold.json().id,line=(await scope(app,tx=>tx.query("SELECT id FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2",[shop,id]))).rows[0].id;
+   assert.deepEqual(await valuation(),{physical:'7',asset:'700',unknown:'0'});
+   const body={confirmed:true,reason:'Exact mixed original intact and damaged box',method:'MANUAL_BANK',expectedAmountMinor:400,branchId:branch,receivedItems:[{invoiceLineId:line,returnLocationId:location,inspected:true,physicalPackIds:[boxes[2],boxes[3]],intactSealsInspected:true,damagedPackSerialNumbers:serials.slice(10,12).sort()}]};
+   const path='/bills/'+id+'/refund',idem=randomUUID(),pair=await Promise.all([post(path,body,idem),post(path,body,idem)]);
+   assert.deepEqual(pair.map(x=>x.statusCode).sort(),[200,201],pair.map(x=>x.body).join(';'));
+   assert.deepEqual(await valuation(),{physical:'9',asset:'900',unknown:'0'});
+   const q=await scope(admin,async tx=>(await tx.query("SELECT c.cost_minor::text cost,o.cost_minor::text original,c.source_evidence=o.source_evidence same,cardinality(q.serial_unit_ids)::int restored,cardinality(q.damaged_unit_ids)::int damaged FROM g16_immediate_refund_lines q JOIN cogs_stock_events c ON c.shop_id=q.shop_id AND c.stock_movement_id=q.reversal_movement_id JOIN cogs_stock_events o ON o.shop_id=q.shop_id AND o.stock_movement_id=q.sale_movement_id WHERE q.shop_id=$1 AND q.invoice_line_id=$2",[shop,line])).rows);
+   assert.deepEqual(q,[{cost:'200',original:'400',same:true,restored:2,damaged:2}]);
+   const response=await get('/retail/cogs/physical-evidence?productId='+product+'&limit=30');assert.equal(response.statusCode,200,response.body);
+   const proof=response.json().events.find((e:any)=>e.invoiceLineId===line&&e.movementKind==='REFUND');
+   assert.equal(proof.status,'MIXED_REFUND_RESTORED_COST_VERIFIED');assert.equal(proof.verifiedPhysicalCostMinor,'200');assert.equal(proof.inventoryAssetDeltaVerified,true);
+ });
+ console.log('AGENT_C_PACK_COST_SUMMARY '+passed+'/'+passed+' PASS');
+}finally{if(fastify)await fastify.close();await admin.end();await app.end();const {endG16Pool}=await import('../src/branch/g16-db.js');await endG16Pool();}

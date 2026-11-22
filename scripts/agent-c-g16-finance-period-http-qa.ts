@@ -22,6 +22,18 @@ try{
   if(process.env.A00_FINAL_COMBINED_QA==='YES')assert.ok((await db.query("SELECT has_column_privilege('ozzyl_app','public.g16_pcs_quarantine_events','stock_movement_id','SELECT') AS ready")).rows[0].ready,'combined WAC candidate required');
   else await db.query(await readFile(new URL('../sql/candidates/agent_c_g16_pcs_disposal_wac_UNNUMBERED.sql',import.meta.url),'utf8'));
  }
+ const refundCost=process.env.AGENT_C_IMMEDIATE_REFUND_COST_QA==='YES';
+ if(refundCost){
+  assert.ok(disposalWac&&immediateAllocation);
+  if(process.env.A00_FINAL_COMBINED_QA==='YES'){
+   const sql=await readFile(new URL('../sql/candidates/agent_c_g16_immediate_refund_cost_UNNUMBERED.sql',import.meta.url),'utf8');
+   const actual=(await db.query("SELECT prosrc FROM pg_proc WHERE oid='public.cogs_record_stock_movement()'::regprocedure")).rows[0].prosrc;
+   assert.equal(actual,sql.split(String.fromCharCode(36,36))[1]);
+  }else{
+   await db.query(await readFile(new URL('../sql/candidates/agent_c_g16_supplier_return_wac_UNNUMBERED.sql',import.meta.url),'utf8'));
+   await db.query(await readFile(new URL('../sql/candidates/agent_c_g16_immediate_refund_cost_UNNUMBERED.sql',import.meta.url),'utf8'));
+  }
+ }
  const [disposalKnown,disposalUnknown]=[randomUUID(),randomUUID()];
  const tx=await db.connect();
  try{
@@ -410,6 +422,25 @@ try{
      const a=ok(await lossSend(path,body,key)),b=ok(await lossSend(path,body,key));assert.equal(a.eventId,b.eventId);
      return a;
    };
+   if(refundCost){
+     const sold=ok(await lossSend('/bills',{sourceLocationId:lossShelf,customer:{name:'Known original cost QA',phone:'01712345678'},lines:[{description:'Disposal known QA',quantity:'1',unitPriceMinor:100,productId:known}],payments:[{method:'MANUAL_BANK',amountMinor:100}]}));
+     const line=(await db.query('SELECT id FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2',[lossShop,sold.id])).rows[0].id;
+     const state=async()=> (await db.query("SELECT on_hand_base::text physical,known_asset_minor::text asset,unknown_base::text unknown FROM cogs_product_valuations WHERE shop_id=$1 AND product_id=$2",[lossShop,known])).rows[0];
+     assert.deepEqual(await state(),{physical:'2',asset:'67',unknown:'0'});
+     const path='/bills/'+sold.id+'/refund',body={confirmed:true,reason:'Inspected original sale exact cost',method:'MANUAL_BANK',expectedAmountMinor:100,branchId:lossBranch,receivedItems:[{invoiceLineId:line,returnLocationId:lossShelf,inspected:true}]},key=randomUUID();
+     const pair=await Promise.all([lossSend(path,body,key),lossSend(path,body,key)]);
+     assert.deepEqual(pair.map(x=>x.statusCode).sort(),[200,201],pair.map(x=>x.body).join(';'));
+     assert.deepEqual(await state(),{physical:'3',asset:'100',unknown:'0'});
+     const facts=(await db.query("SELECT c.kind,c.cost_minor::text cost,c.asset_before::text before,c.asset_after::text after,c.source_evidence,m.reverses_id FROM cogs_stock_events c JOIN stock_movements m ON m.shop_id=c.shop_id AND m.id=c.stock_movement_id WHERE c.shop_id=$1 AND c.invoice_line_id=$2 ORDER BY c.valuation_version",[lossShop,line])).rows;
+     assert.deepEqual(facts.map(x=>[x.kind,x.cost,x.before,x.after]),[['SALE','33','100','67'],['REFUND','33','67','100']]);
+     assert.deepEqual(facts[0].source_evidence,facts[1].source_evidence);
+     const proof=ok(await http.inject({method:'GET',url:'/api/shops/'+lossShop+'/retail/cogs/physical-evidence?productId='+known+'&limit=10',remoteAddress:'10.235.0.'+(++seq),headers:{cookie:'ozzyl_session='+token,'x-ozzyl-client':'1'}}));
+     const reversed=proof.events.find((e:any)=>e.movementKind==='REFUND');
+     assert.equal(reversed.status,'ORIGINAL_SALE_REFUND_COST_VERIFIED');assert.equal(reversed.verifiedPhysicalCostMinor,'33');
+     assert.equal(reversed.inventoryAssetDeltaVerified,true);
+     assert.equal((await lossSend(path,body)).statusCode,409);
+     console.log('PASS original full inspected immediate refund restores immutable sale cost exactly once and preserves known inventory pool');
+   }
    const hold=await movement(known,lossShelf,quarantine,'HOLD_DAMAGE',3);
    const v=async(sku:string)=>(await db.query("SELECT on_hand_base::text physical,known_asset_minor::text asset,unknown_base::text unknown FROM cogs_product_valuations WHERE shop_id=$1 AND product_id=$2",[lossShop,sku])).rows[0];
    assert.deepEqual(await v(known),{physical:'3',asset:'100',unknown:'0'});
